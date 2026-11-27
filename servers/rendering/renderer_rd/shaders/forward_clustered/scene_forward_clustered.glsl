@@ -125,6 +125,7 @@ layout(set = MATERIAL_UNIFORM_SET, binding = 0, std140) uniform MaterialUniforms
 #endif
 
 float global_time;
+bool in_previous_frame = false;
 
 #ifdef MODE_DUAL_PARABOLOID
 
@@ -800,6 +801,7 @@ void main() {
 			prev_vertex);
 
 	global_time = scene_data_block.prev_data.time;
+	in_previous_frame = true;
 	vertex_shader(prev_vertex,
 #ifdef NORMAL_USED
 			prev_normal,
@@ -843,6 +845,7 @@ void main() {
 
 	// Current vertex.
 	global_time = scene_data_block.data.time;
+	in_previous_frame = false;
 	vertex_shader(vertex,
 #ifdef NORMAL_USED
 			normal,
@@ -994,6 +997,7 @@ mat4 motion_prev_projection_matrix() {
 #endif
 
 #define global_time scene_data_block.data.time
+#define in_previous_frame false
 
 #if defined(ENABLE_SSS) && defined(ENABLE_TRANSMITTANCE)
 //both required for transmittance to be enabled

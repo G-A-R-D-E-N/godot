@@ -694,6 +694,7 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 		actions.renames["OUTPUT_IS_SRGB"] = "SHADER_IS_SRGB";
 		actions.renames["CLIP_SPACE_FAR"] = "SHADER_SPACE_FAR";
 		actions.renames["IN_SHADOW_PASS"] = "IN_SHADOW_PASS";
+		actions.renames["IN_PREVIOUS_FRAME"] = "false";
 		actions.renames["TEMPORAL_FRAME"] = "scene_data_block.data.taa_frame_count";
 		actions.renames["VIEWPORT_SIZE"] = "read_viewport_size";
 
