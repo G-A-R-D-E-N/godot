@@ -343,6 +343,7 @@ private:
 		SCREEN_SPACE_EFFECTS_FLAGS_COAT_MATCH = (1 << 15),
 		SCREEN_SPACE_EFFECTS_FLAGS_BLEND_FILL_SKIP = (1 << 16),
 		SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_PASS = (1 << 17),
+		SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_SSR = (1 << 18),
 	};
 
 	struct SceneState {
@@ -480,6 +481,7 @@ private:
 		bool used_normal_texture = false;
 		bool used_depth_texture = false;
 		bool used_back_depth_texture = false;
+		bool transparent_ssr = false;
 		bool used_sss = false;
 		bool used_sss_radius = false;
 		bool used_lightmap = false;

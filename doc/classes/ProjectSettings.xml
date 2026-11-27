@@ -3752,10 +3752,13 @@
 			If [code]true[/code], the horizon fade of the sky, local probes and clear coat reflections uses the geometric surface normal instead of the shading normal, so normal-mapped surfaces do not reflect from below the surface.
 		</member>
 		<member name="rendering/reflections/ssr_coat_match" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], the clear coat lobe only takes the global illumination rough specular fill and screen-space reflections in proportion to how well the coat roughness matches the base roughness. Where the coat reflects the ground below the horizon, it takes them in full.
+			If [code]true[/code], the clear coat lobe only takes the global illumination rough specular fill and screen-space reflections in proportion to how well the coat roughness matches the base roughness. For screen-space reflections the match is symmetric, so a coat lobe wider than the base lobe keeps its own wider reflection instead of taking the sharper screen-space one. Where the coat reflects the ground below the horizon, it takes the fill in full, and takes the screen-space reflections in full when the coat lobe is no wider than the base lobe.
 		</member>
 		<member name="rendering/reflections/blend_fill_skip" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], alpha-blended surfaces do not read the global illumination rough specular fill, which holds the opaque surface behind them.
+		</member>
+		<member name="rendering/reflections/transparent_ssr" type="bool" setter="" getter="" default="true">
+			If [code]true[/code] and screen-space reflections are enabled in the [Environment], alpha-blended surfaces such as glass and windows trace their own screen-space reflection against a copy of the opaque color and depth buffers taken before the transparent pass. Where the trace misses, the reflection probe and sky reflection remain. This adds one screen color copy with mipmaps and one depth copy per frame whenever transparent surfaces are drawn.
 		</member>
 		<member name="rendering/reflections/reflection_atlas/priority_fast_filter" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a [ReflectionProbe] whose priority set with [method RenderingServer.reflection_probe_set_priority] is not zero filters all its roughness levels in a single frame the first time it is captured, so it appears about one frame after the capture instead of after one frame per roughness level. This makes that frame more expensive. Probes that are already in the atlas are not affected.

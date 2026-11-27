@@ -239,6 +239,7 @@ layout(set = 0, binding = 2) uniform sampler shadow_sampler;
 #define SCREEN_SPACE_EFFECTS_FLAGS_COAT_MATCH (1 << 15)
 #define SCREEN_SPACE_EFFECTS_FLAGS_BLEND_FILL_SKIP (1 << 16)
 #define SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_PASS (1 << 17)
+#define SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_SSR (1 << 18)
 
 layout(set = 0, binding = 3, std430) restrict readonly buffer OmniLights {
 	LightData data[];

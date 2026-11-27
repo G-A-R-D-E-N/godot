@@ -3896,6 +3896,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/reflections/horizon_geometric", false);
 	GLOBAL_DEF("rendering/reflections/ssr_coat_match", true);
 	GLOBAL_DEF("rendering/reflections/blend_fill_skip", false);
+	GLOBAL_DEF("rendering/reflections/transparent_ssr", true);
 	GLOBAL_DEF("rendering/reflections/reflection_atlas/priority_fast_filter", false);
 
 	// Move the project setting definitions here so they are available when we init the rendering internals.
