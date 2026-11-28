@@ -54,6 +54,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_STATIC_ROTATION_RANDOM_AXIS 2048u
 #define FX_STATIC_GRAVITY_WORLD 4096u
 #define FX_SPLAT_MAX_AMOUNT 1048576.0
+#define FX_NO_HEAT 0xFFFFFFFFu
 
 #define FX_DISPATCH_WRITE 1u
 #define FX_DISPATCH_WRITE_PREVIOUS 2u
@@ -140,6 +141,7 @@ layout(push_constant, std430) uniform SplatPush {
 	uvec4 target;
 	vec4 splat;
 	uvec4 info;
+	vec4 heat;
 }
 push;
 
@@ -238,6 +240,8 @@ void main() {
 	ivec3 hi = min(ivec3(floor(l + vec3(radius))), dims - 1);
 	float inv_r2 = 1.0 / (radius * radius);
 	float scale = push.splat.x * density;
+	float kk = mix(push.heat.x, push.heat.y, t);
+	bool hot = push.info.y != FX_NO_HEAT && kk > 0.0;
 	uint dither = fx_hash(index ^ floatBitsToUint(part.position_age.w));
 	for (int z = lo.z; z <= hi.z; z++) {
 		for (int y = lo.y; y <= hi.y; y++) {
@@ -247,9 +251,17 @@ void main() {
 				if (d2 < 1.0) {
 					float w = (1.0 - d2) * (1.0 - d2);
 					float jitter = float(fx_hash(dither + uint(x) + 1973u * uint(y) + 9277u * uint(z)) >> 8u) * (1.0 / 16777216.0);
-					uint amount = uint(min(w * scale, FX_SPLAT_MAX_AMOUNT) + jitter);
+					float share = min(w * scale, FX_SPLAT_MAX_AMOUNT);
+					uint amount = uint(share + jitter);
+					uint point = uint(x) + uint(dims.x) * (uint(y) + uint(dims.y) * uint(z));
 					if (amount > 0u) {
-						atomicAdd(accum.data[push.target.x + uint(x) + uint(dims.x) * (uint(y) + uint(dims.y) * uint(z))], amount);
+						atomicAdd(accum.data[push.target.x + point], amount);
+					}
+					if (hot) {
+						uint heat = uint(share * kk + jitter);
+						if (heat > 0u) {
+							atomicAdd(accum.data[push.info.y + point], heat);
+						}
 					}
 				}
 			}

@@ -128,7 +128,7 @@ bool MediaRendererRD::_ensure_device() {
 	atlas_bricks = Vector3i(CLAMP(requested.x, 1, 227), CLAMP(requested.y, 1, 227), CLAMP(requested.z, 1, 227));
 	atlas_slots = uint32_t(atlas_bricks.x) * uint32_t(atlas_bricks.y) * uint32_t(atlas_bricks.z);
 	RD::TextureFormat format;
-	format.format = RD::DATA_FORMAT_R16_SFLOAT;
+	format.format = RD::DATA_FORMAT_R16G16_SFLOAT;
 	format.texture_type = RD::TEXTURE_TYPE_3D;
 	format.width = uint32_t(atlas_bricks.x) * BRICK_SAMPLES;
 	format.height = uint32_t(atlas_bricks.y) * BRICK_SAMPLES;
@@ -153,7 +153,11 @@ bool MediaRendererRD::_ensure_device() {
 	params_buffer = rd->uniform_buffer_create(sizeof(ParamsGPU));
 	rd->set_resource_name(params_buffer, "Garden Media Params");
 
-	device_ok = atlas.is_valid() && occupancy_buffer.is_valid() && accum_buffer.is_valid() && params_buffer.is_valid();
+	Vector<float> blackbody = GardenMedia::blackbody_table(BLACKBODY_SAMPLES, 0.0, BLACKBODY_MAX_KELVIN);
+	blackbody_buffer = rd->storage_buffer_create(blackbody.size() * sizeof(float), blackbody.to_byte_array());
+	rd->set_resource_name(blackbody_buffer, "Garden Media Blackbody");
+
+	device_ok = atlas.is_valid() && occupancy_buffer.is_valid() && accum_buffer.is_valid() && params_buffer.is_valid() && blackbody_buffer.is_valid();
 	return device_ok;
 }
 
@@ -183,9 +187,10 @@ void MediaRendererRD::_layout() {
 		}
 		if (s.source == GardenMediaServer::SOURCE_SPLAT) {
 			uint32_t points = uint32_t(a.lattice.x) * uint32_t(a.lattice.y) * uint32_t(a.lattice.z);
-			if (accum_cursor + points <= accum_capacity) {
+			if (uint64_t(accum_cursor) + uint64_t(points) * 2u <= uint64_t(accum_capacity)) {
 				a.accum_offset = accum_cursor;
-				accum_cursor += points;
+				a.heat_offset = accum_cursor + points;
+				accum_cursor += points * 2u;
 			} else if (!warned_splat) {
 				warned_splat = true;
 				WARN_PRINT(vformat("Garden media: the splat accumulator is full (%d points). Raise %s.", int(accum_capacity), GARDEN_MEDIA_SETTING("splat_capacity")));
@@ -226,6 +231,7 @@ void MediaRendererRD::_upload_instances() {
 		g.noise_offset[0] = float(offset.x);
 		g.noise_offset[1] = float(offset.y);
 		g.noise_offset[2] = float(offset.z);
+		g.noise_offset[3] = s.temperature * 0.001f;
 		g.bricks[0] = uint32_t(a.bricks.x);
 		g.bricks[1] = uint32_t(a.bricks.y);
 		g.bricks[2] = uint32_t(a.bricks.z);
@@ -235,6 +241,7 @@ void MediaRendererRD::_upload_instances() {
 		g.lattice[2] = uint32_t(a.lattice.z);
 		g.lattice[3] = a.accum_offset;
 		g.info[0] = uint32_t(s.source);
+		g.info[1] = a.heat_offset;
 		g.medium = s.medium.to_gpu();
 		gpu[i] = g;
 	}
@@ -350,6 +357,7 @@ bool MediaRendererRD::get_splat_target(RID p_instance, RendererRD::MediaSplatTar
 	const GardenMediaServer::Snapshot &s = snapshots[*index];
 	r_target.accum_buffer = accum_buffer;
 	r_target.accum_offset = a.accum_offset;
+	r_target.heat_offset = a.heat_offset;
 	r_target.lattice = a.lattice;
 	Transform3D local_to_lattice;
 	local_to_lattice.basis.scale(Vector3(1.0f, 1.0f, 1.0f) / s.voxel_size);
@@ -518,6 +526,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	}
 	uniforms.push_back(cloud_shadows);
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 21, material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED)));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 22, blackbody_buffer));
 
 	Ref<RendererRD::DDGI::Volume> ddgi;
 	if (p_view.render_buffers.is_valid() && p_view.render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
@@ -553,7 +562,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 void MediaRendererRD::free_device_resources() {
 	RenderingDevice *rd = RD::get_singleton();
 	if (rd != nullptr) {
-		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer };
+		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer };
 		for (RID *rid : owned) {
 			if (rid->is_valid()) {
 				rd->free_rid(*rid);

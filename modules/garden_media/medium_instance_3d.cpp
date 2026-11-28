@@ -18,6 +18,7 @@ void MediumInstance3D::_update_shape() {
 	server->instance_set_source(instance, GardenMediaServer::Source(shape));
 	server->instance_set_density(instance, density);
 	server->instance_set_shape(instance, edge_softness, noise_frequency, noise_amount, noise_scroll);
+	server->instance_set_temperature(instance, temperature);
 }
 
 void MediumInstance3D::_update_visibility() {
@@ -85,6 +86,11 @@ void MediumInstance3D::set_voxel_size(float p_size) {
 	_update_bounds();
 }
 
+void MediumInstance3D::set_temperature(float p_kelvin) {
+	temperature = MAX(p_kelvin, 0.0f);
+	_update_shape();
+}
+
 void MediumInstance3D::set_density(float p_density) {
 	density = MAX(p_density, 0.0f);
 	_update_shape();
@@ -129,6 +135,8 @@ void MediumInstance3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_noise_amount"), &MediumInstance3D::get_noise_amount);
 	ClassDB::bind_method(D_METHOD("set_noise_scroll", "scroll"), &MediumInstance3D::set_noise_scroll);
 	ClassDB::bind_method(D_METHOD("get_noise_scroll"), &MediumInstance3D::get_noise_scroll);
+	ClassDB::bind_method(D_METHOD("set_temperature", "kelvin"), &MediumInstance3D::set_temperature);
+	ClassDB::bind_method(D_METHOD("get_temperature"), &MediumInstance3D::get_temperature);
 	ClassDB::bind_method(D_METHOD("get_instance"), &MediumInstance3D::get_instance);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "material", PROPERTY_HINT_RESOURCE_TYPE, "MediumMaterial"), "set_material", "get_material");
@@ -140,6 +148,7 @@ void MediumInstance3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "noise_frequency", PROPERTY_HINT_RANGE, "0,32,0.001,or_greater,suffix:1/m"), "set_noise_frequency", "get_noise_frequency");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "noise_amount", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_noise_amount", "get_noise_amount");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "noise_scroll", PROPERTY_HINT_NONE, "suffix:m/s"), "set_noise_scroll", "get_noise_scroll");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "temperature", PROPERTY_HINT_RANGE, "0,6000,1,or_greater,suffix:K"), "set_temperature", "get_temperature");
 
 	BIND_ENUM_CONSTANT(SHAPE_BOX);
 	BIND_ENUM_CONSTANT(SHAPE_ELLIPSOID);

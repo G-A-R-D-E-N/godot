@@ -878,6 +878,16 @@ void FxEmitter::set_medium_max_radius(float p_voxels) {
 	_changed();
 }
 
+void FxEmitter::set_medium_temperature(float p_kelvin) {
+	medium_temperature = MAX(p_kelvin, 0.0f);
+	_changed();
+}
+
+void FxEmitter::set_medium_temperature_end(float p_kelvin) {
+	medium_temperature_end = MAX(p_kelvin, 0.0f);
+	_changed();
+}
+
 void FxEmitter::set_medium_conserve_mass(bool p_conserve) {
 	medium_conserve_mass = p_conserve;
 	_changed();
@@ -1054,6 +1064,10 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_casting_shadows"), &FxEmitter::is_casting_shadows);
 	ClassDB::bind_method(D_METHOD("set_medium_density", "density"), &FxEmitter::set_medium_density);
 	ClassDB::bind_method(D_METHOD("get_medium_density"), &FxEmitter::get_medium_density);
+	ClassDB::bind_method(D_METHOD("set_medium_temperature", "kelvin"), &FxEmitter::set_medium_temperature);
+	ClassDB::bind_method(D_METHOD("get_medium_temperature"), &FxEmitter::get_medium_temperature);
+	ClassDB::bind_method(D_METHOD("set_medium_temperature_end", "kelvin"), &FxEmitter::set_medium_temperature_end);
+	ClassDB::bind_method(D_METHOD("get_medium_temperature_end"), &FxEmitter::get_medium_temperature_end);
 	ClassDB::bind_method(D_METHOD("set_medium_max_radius", "voxels"), &FxEmitter::set_medium_max_radius);
 	ClassDB::bind_method(D_METHOD("get_medium_max_radius"), &FxEmitter::get_medium_max_radius);
 	ClassDB::bind_method(D_METHOD("set_medium_conserve_mass", "conserve"), &FxEmitter::set_medium_conserve_mass);
@@ -1150,6 +1164,8 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "medium_density", PROPERTY_HINT_RANGE, "0,64,0.001,or_greater"), "set_medium_density", "get_medium_density");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "medium_max_radius", PROPERTY_HINT_RANGE, "1,8,0.01,suffix:voxels"), "set_medium_max_radius", "get_medium_max_radius");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "medium_conserve_mass"), "set_medium_conserve_mass", "is_medium_conserving_mass");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "medium_temperature", PROPERTY_HINT_RANGE, "0,6000,1,or_greater,suffix:K"), "set_medium_temperature", "get_medium_temperature");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "medium_temperature_end", PROPERTY_HINT_RANGE, "0,6000,1,or_greater,suffix:K"), "set_medium_temperature_end", "get_medium_temperature_end");
 	ADD_PROPERTY(PropertyInfo(Variant::AABB, "visibility_aabb", PROPERTY_HINT_NONE, "suffix:m"), "set_visibility_aabb", "get_visibility_aabb");
 	ADD_GROUP("Distance Fade", "fade_");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_near_begin", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_near_begin", "get_fade_near_begin");

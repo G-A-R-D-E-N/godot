@@ -281,6 +281,8 @@ void FxServer::_frame_pre_draw() {
 				pe.medium_target = inst->medium_target;
 				pe.medium_density = em->get_medium_density();
 				pe.medium_max_radius = em->get_medium_max_radius();
+				pe.medium_temperature[0] = em->get_medium_temperature();
+				pe.medium_temperature[1] = em->get_medium_temperature_end();
 			}
 			pe.frame_first = packet.frames.size();
 			pe.frame_count = pre_iterations + 1;
@@ -573,6 +575,9 @@ void FxServer::_render_frame() {
 				pr.splat_push.splat[2] = pe.medium_density;
 				pr.splat_push.splat[3] = pe.medium_max_radius;
 				pr.splat_push.info[0] = pe.capacity;
+				pr.splat_push.info[1] = target.heat_offset;
+				pr.splat_push.heat[0] = pe.medium_temperature[0] * 0.001f;
+				pr.splat_push.heat[1] = pe.medium_temperature[1] * 0.001f;
 				pr.accum = target.accum_buffer;
 				pr.splat = true;
 			}

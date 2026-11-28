@@ -34,7 +34,7 @@ layout(set = 0, binding = 4, std430) restrict writeonly buffer Occupancy {
 }
 occupancy;
 
-layout(r16f, set = 0, binding = 5) uniform restrict writeonly image3D atlas;
+layout(rg16f, set = 0, binding = 5) uniform restrict writeonly image3D atlas;
 
 layout(push_constant, std430) uniform Params {
 	uvec4 atlas_bricks;
@@ -93,20 +93,27 @@ void main() {
 	uvec3 g = min(brick * MEDIA_BRICK_CELLS + l, lattice_dims - 1u);
 
 	float density;
+	float heat;
 	uint accum_offset = instances.data[index].lattice.w;
 	if (instances.data[index].info.x == MEDIA_SOURCE_SPLAT) {
-		density = accum_offset == MEDIA_NO_ACCUM ? 0.0 : float(accum.data[accum_offset + media_linear(g, lattice_dims)]) * (1.0 / MEDIA_SPLAT_SCALE);
+		uint point = media_linear(g, lattice_dims);
+		uint heat_offset = instances.data[index].info.y;
+		density = accum_offset == MEDIA_NO_ACCUM ? 0.0 : float(accum.data[accum_offset + point]) * (1.0 / MEDIA_SPLAT_SCALE);
+		heat = heat_offset == MEDIA_NO_ACCUM ? 0.0 : float(accum.data[heat_offset + point]) * (1.0 / MEDIA_SPLAT_SCALE);
 	} else {
 		density = shape_falloff(index, g);
+		heat = density * instances.data[index].noise_offset.w;
 	}
+	float factor = instances.data[index].shape.x;
 	if (density > 0.0) {
-		density *= shape_noise(index, g);
+		factor *= shape_noise(index, g);
 	}
-	density = max(density * instances.data[index].shape.x, 0.0);
+	density = max(density * factor, 0.0);
+	heat = max(heat * factor, 0.0);
 
 	if (slot != MEDIA_EMPTY_SLOT) {
 		uvec3 base = media_slot_coord(slot, params.atlas_bricks.xyz) * MEDIA_BRICK_SAMPLES;
-		imageStore(atlas, ivec3(base + l), vec4(density));
+		imageStore(atlas, ivec3(base + l), vec4(density, heat, 0.0, 0.0));
 	}
 
 	if (density > 0.0) {

@@ -92,6 +92,7 @@ public:
 		float noise_frequency = 1.0f;
 		float noise_amount = 0.0f;
 		Vector3 noise_scroll;
+		float temperature = 0.0f;
 	};
 
 private:
@@ -123,6 +124,7 @@ public:
 	void instance_set_source(RID p_instance, Source p_source);
 	void instance_set_density(RID p_instance, float p_density);
 	void instance_set_shape(RID p_instance, float p_edge_softness, float p_noise_frequency, float p_noise_amount, const Vector3 &p_noise_scroll);
+	void instance_set_temperature(RID p_instance, float p_kelvin);
 	void instance_set_visible(RID p_instance, bool p_visible);
 	int get_visible_count() const;
 

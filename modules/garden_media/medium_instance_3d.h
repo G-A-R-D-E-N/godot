@@ -25,6 +25,7 @@ private:
 	float noise_frequency = 1.5f;
 	float noise_amount = 0.6f;
 	Vector3 noise_scroll = Vector3(0, 0.3, 0);
+	float temperature = 0.0f;
 
 	void _update_bounds();
 	void _update_shape();
@@ -53,6 +54,8 @@ public:
 	float get_noise_amount() const { return noise_amount; }
 	void set_noise_scroll(const Vector3 &p_scroll);
 	Vector3 get_noise_scroll() const { return noise_scroll; }
+	void set_temperature(float p_kelvin);
+	float get_temperature() const { return temperature; }
 
 	RID get_instance() const { return instance; }
 

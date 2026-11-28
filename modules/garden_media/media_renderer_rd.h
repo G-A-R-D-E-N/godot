@@ -19,6 +19,8 @@ public:
 	static constexpr uint32_t NO_ACCUM = 0xFFFFFFFFu;
 	static constexpr uint32_t AMBIENT_POINTS = 27;
 	static constexpr float SPLAT_SCALE = 4096.0f;
+	static constexpr int BLACKBODY_SAMPLES = 1024;
+	static constexpr double BLACKBODY_MAX_KELVIN = 6000.0;
 
 	struct InstanceGPU {
 		float local_to_world[12];
@@ -115,6 +117,7 @@ private:
 		Vector3i bricks;
 		Vector3i lattice;
 		uint32_t accum_offset = NO_ACCUM;
+		uint32_t heat_offset = NO_ACCUM;
 		bool fits = false;
 	};
 
@@ -146,6 +149,7 @@ private:
 	RID ambient_buffer;
 	uint32_t ambient_capacity = 0;
 	RID params_buffer;
+	RID blackbody_buffer;
 
 	uint32_t layout_version = 0;
 	bool layout_valid = false;

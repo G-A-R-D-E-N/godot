@@ -194,6 +194,13 @@ void GardenMediaServer::instance_set_shape(RID p_instance, float p_edge_softness
 	instance->data.noise_scroll = p_noise_scroll;
 }
 
+void GardenMediaServer::instance_set_temperature(RID p_instance, float p_kelvin) {
+	MutexLock lock(mutex);
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+	instance->data.temperature = MAX(p_kelvin, 0.0f);
+}
+
 void GardenMediaServer::instance_set_visible(RID p_instance, bool p_visible) {
 	MutexLock lock(mutex);
 	Instance *instance = instance_owner.get_or_null(p_instance);
@@ -234,6 +241,7 @@ void GardenMediaServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("instance_set_source", "instance", "source"), &GardenMediaServer::instance_set_source);
 	ClassDB::bind_method(D_METHOD("instance_set_density", "instance", "density"), &GardenMediaServer::instance_set_density);
 	ClassDB::bind_method(D_METHOD("instance_set_shape", "instance", "edge_softness", "noise_frequency", "noise_amount", "noise_scroll"), &GardenMediaServer::instance_set_shape);
+	ClassDB::bind_method(D_METHOD("instance_set_temperature", "instance", "kelvin"), &GardenMediaServer::instance_set_temperature);
 	ClassDB::bind_method(D_METHOD("instance_set_visible", "instance", "visible"), &GardenMediaServer::instance_set_visible);
 	ClassDB::bind_method(D_METHOD("get_visible_count"), &GardenMediaServer::get_visible_count);
 

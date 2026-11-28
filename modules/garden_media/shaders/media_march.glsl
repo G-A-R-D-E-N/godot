@@ -24,6 +24,8 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define MEDIA_SHADOW_FADE 20.0
 #define MEDIA_SUN_SHADOW_FADE 10.0
 #define MEDIA_SUN_REACH 10000.0
+#define MEDIA_BLACKBODY_SAMPLES 1024u
+#define MEDIA_BLACKBODY_MAX_KK 6.0
 
 layout(set = 0, binding = 5, std430) restrict readonly buffer Instances {
 	MediaInstance data[];
@@ -161,26 +163,41 @@ layout(set = 0, binding = 19) uniform texture2D directional_shadow_atlas;
 layout(set = 0, binding = 20) uniform texture2D cloud_shadow_textures[MEDIA_MAX_DIRECTIONAL_LIGHTS];
 layout(set = 0, binding = 21) uniform sampler cloud_shadow_sampler;
 
+layout(set = 0, binding = 22, std430) restrict readonly buffer Blackbody {
+	vec4 data[];
+}
+blackbody;
+
 float max3(vec3 v) {
 	return max(v.x, max(v.y, v.z));
 }
 
-float media_density(uint p_index, vec3 p_box) {
+vec2 media_sample(uint p_index, vec3 p_box) {
 	float voxel = instances.data[p_index].origin_voxel.w;
 	vec3 g = p_box / voxel;
 	uvec3 bricks = instances.data[p_index].bricks.xyz;
 	vec3 limit = vec3(bricks * MEDIA_BRICK_CELLS);
 	if (any(lessThan(g, vec3(0.0))) || any(greaterThanEqual(g, limit))) {
-		return 0.0;
+		return vec2(0.0);
 	}
 	uvec3 brick = min(uvec3(g) / MEDIA_BRICK_CELLS, bricks - 1u);
 	uint slot = pages.data[instances.data[p_index].bricks.w + media_linear(brick, bricks)];
 	if (slot == MEDIA_EMPTY_SLOT || occupancy.data[slot].x == 0u) {
-		return 0.0;
+		return vec2(0.0);
 	}
 	vec3 local = g - vec3(brick * MEDIA_BRICK_CELLS);
 	vec3 texel = vec3(media_slot_coord(slot, params.atlas_bricks.xyz) * MEDIA_BRICK_SAMPLES) + local + 0.5;
-	return textureLod(sampler3D(atlas_texture, linear_sampler), texel * params.atlas_inv_size.xyz, 0.0).r;
+	return textureLod(sampler3D(atlas_texture, linear_sampler), texel * params.atlas_inv_size.xyz, 0.0).rg;
+}
+
+float media_density(uint p_index, vec3 p_box) {
+	return media_sample(p_index, p_box).x;
+}
+
+vec3 media_blackbody(float p_kk) {
+	float x = clamp(p_kk * (1.0 / MEDIA_BLACKBODY_MAX_KK), 0.0, 1.0) * float(MEDIA_BLACKBODY_SAMPLES - 1u);
+	uint i = min(uint(x), MEDIA_BLACKBODY_SAMPLES - 2u);
+	return mix(blackbody.data[i].rgb, blackbody.data[i + 1u].rgb, x - float(i));
 }
 
 vec3 media_ambient_at(uint p_visible, vec3 p_box, vec3 p_size) {
@@ -542,10 +559,15 @@ void main() {
 				MediaViewInstance vi = view_instances.data[v];
 				uint index = uint(vi.extent.w);
 				vec3 pb = media_box_point(vi, p);
-				float density = media_density(index, pb);
+				vec2 sampled = media_sample(index, pb);
+				float density = sampled.x;
 				if (density > 0.0) {
 					MediumParams m = instances.data[index].medium;
-					medium_accumulate(mp, m, density, vec3(0.0));
+					vec3 glow = vec3(0.0);
+					if (m.emission.w > 0.0 && sampled.y > 0.0) {
+						glow = m.sigma_a.rgb * (density * m.emission.w) * media_blackbody(sampled.y / density);
+					}
+					medium_accumulate(mp, m, density, glow);
 					ambient_in += m.sigma_s.rgb * density * media_ambient_at(v, pb, vi.extent.xyz);
 				}
 			}

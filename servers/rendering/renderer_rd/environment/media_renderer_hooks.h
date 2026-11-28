@@ -51,6 +51,7 @@ struct MediaFrameView {
 struct MediaSplatTarget {
 	RID accum_buffer;
 	uint32_t accum_offset = 0xFFFFFFFFu;
+	uint32_t heat_offset = 0xFFFFFFFFu;
 	Vector3i lattice;
 	Transform3D world_to_lattice;
 	float splat_scale = 4096.0f;

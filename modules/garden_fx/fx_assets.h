@@ -212,6 +212,8 @@ private:
 	float medium_density = 1.0f;
 	float medium_max_radius = 3.0f;
 	bool medium_conserve_mass = true;
+	float medium_temperature = 0.0f;
+	float medium_temperature_end = 0.0f;
 	AABB visibility_aabb = AABB(Vector3(-4, -4, -4), Vector3(8, 8, 8));
 	float fade_near_begin = 0.0f;
 	float fade_near_end = 0.0f;
@@ -396,6 +398,10 @@ public:
 	float get_medium_max_radius() const { return medium_max_radius; }
 	void set_medium_conserve_mass(bool p_conserve);
 	bool is_medium_conserving_mass() const { return medium_conserve_mass; }
+	void set_medium_temperature(float p_kelvin);
+	float get_medium_temperature() const { return medium_temperature; }
+	void set_medium_temperature_end(float p_kelvin);
+	float get_medium_temperature_end() const { return medium_temperature_end; }
 	void set_visibility_aabb(const AABB &p_aabb);
 	AABB get_visibility_aabb() const { return visibility_aabb; }
 	void set_fade_near_begin(float p_distance);

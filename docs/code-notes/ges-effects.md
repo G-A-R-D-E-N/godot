@@ -61,26 +61,30 @@
 
 - **A placeable medium:** a box or ellipsoid with soft edges and scrolling fBm noise, or a particle target that garden_fx splats into.
 - It owns one `GardenMedia` instance from entering the world to leaving it. Its bounds are centred on the node.
+- **`temperature`** (K) gives a box or ellipsoid one temperature everywhere, such as hot gas over a fire or a furnace mouth. It glows only where its material has absorption and `temperature_scale` above 0. A particle target takes its heat from the splats instead.
 
 ## modules/garden_media/media_renderer_rd.h:MediaRendererRD
 
 - **Bricks:**
-  - The atlas is a 3D R16F texture of `atlas_bricks` slots. Each slot is 9³ texels, holding one brick of 8³ cells on a lattice.
+  - The atlas is a 3D RG16F texture of `atlas_bricks` slots. Each slot is 9³ texels, holding one brick of 8³ cells on a lattice.
+  - R is density and G is heat, density × temperature in kK. Linear filtering interpolates both, so heat / density is the density-weighted temperature and a hot puff's rim does not cool against empty voxels.
   - Instance pages are dense in version 1: every brick of an instance's bounds gets a slot.
   - Occupancy per slot is a quarter mask plus the maximum density. Empty bricks return zero before the texture tap.
   - The layout is rebuilt only when `layout_version` changes or the visible set changes.
 - **Resolve, once a frame:**
   - One workgroup per brick, one thread per stored sample.
-  - Analytic sources are evaluated in place. Splat sources read the fixed-point accumulator (density × 4096 in a uint per lattice point).
+  - Analytic sources are evaluated in place, with heat = density × `temperature`. Splat sources read the fixed-point accumulator: two regions per instance, density × 4096 and heat × 4096, a uint per lattice point each. So a splat instance takes twice its lattice points of `splat_capacity`.
+  - The noise and the instance density scale multiply density and heat alike, so they leave the temperature unchanged.
   - The accumulator is cleared after the resolve, ready for the next frame's splats.
   - Every brick is re-resolved each frame in version 1. That is simple and lets the noise scroll; static media can skip it later.
 - **Per view:**
   - The instances go to view space; boxes wholly behind the camera are dropped.
   - Each visible instance gets view-to-box and box-to-camera-relative transforms. They are built in double precision on the CPU, so large world coordinates keep their precision on the GPU.
   - The ambient pass runs first, then the march.
-- **`get_splat_target`** gives garden_fx the accumulator buffer, the instance's offset, its lattice size and the world-to-lattice transform.
+- **`get_splat_target`** gives garden_fx the accumulator buffer, the instance's density and heat offsets, its lattice size and the world-to-lattice transform.
 - **Settings** live under `rendering/garden_media/`: enabled, atlas size, splat capacity, step scale, steps per segment, shadow steps, transmittance cutoff, ambient scale, sun scale and instances per view.
 - **Sun inputs** (bindings 18 to 21 of the march): the directional light UBO sized like the scene's (`MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS` from the light storage, set as a shader define), the directional shadow atlas (black when there is none, which reads as lit), the 8 cloud shadow textures (white when unset) and a repeating mipmapped sampler, as `Fog` binds them. `sun_scale` 0, a missing buffer or no directional light sets the count to 0 and skips the sun.
+- **Blackbody table** (binding 22 of the march): `blackbody_table(1024, 0, 6000 K)`, made once with the device. `BLACKBODY_SAMPLES` and `BLACKBODY_MAX_KELVIN` must equal `MEDIA_BLACKBODY_SAMPLES` and `MEDIA_BLACKBODY_MAX_KK` in the shader. The step is under 6 K, so the linear lookup stays within 1 % where Le climbs fastest (about 1.22× per step in red at 800 K).
 - **GPU timing:** `render()` captures a "Garden Media" timestamp first, so the profiler shows the resolve, ambient and march under that name instead of the pass before it.
 
 ## modules/garden_media/shaders/media_march.glsl (MODE_AMBIENT)
@@ -99,6 +103,7 @@
   - The step is the smallest voxel of those instances times `step_scale`, capped at `max_steps` per segment, with one interleaved-gradient-noise offset per pixel per frame.
 - **Each step:**
   - sums σs, σt, emission and the phase lobes of every medium present (`medium_accumulate`);
+  - for a medium with `temperature_scale` above 0, adds σa · density · Le(T) · `temperature_scale` to its emission, with T = heat / density from the atlas (Kirchhoff, as in the contract), clamped to the table's 6000 K;
   - adds ambient in-scattering from the instance's grid;
   - adds lamp and sun in-scattering.
 - **Lamps:**
@@ -247,13 +252,14 @@
 
 ## modules/garden_fx/shaders/fx_sim.glsl
 
-- **Sim (one thread per slot):** spawn when the slot's ring index is in this step's range, with a sub-step age. A particle born `age` before the end of the step starts where the emitter was then (the end pose minus the emitter velocity times `age`), so a moving emitter leaves an even trail. Then gravity (world-aligned if set), radial acceleration, curl-noise turbulence, the force list's accelerations, exact drag (v·e^(−drag·dt)), the force list's drags, plane collision with bounce and friction, the collider list (in order; die and spawn on collide), and spin. A particle that reaches its life end spawns its children first when the rule spawns on death.
+- **Sim (one thread per slot):** spawn when the slot's ring index is in this step's range, with a sub-step age. A particle born `age` before the end of the step starts where the emitter was then (the end pose minus the emitter velocity times `age`), so a moving emitter leaves an even trail. Then gravity (world-aligned if set), radial acceleration, curl-noise turbulence, the force list's accelerations, exact drag (v·e^(−drag·dt)), the force list's drags, plane collision with bounce and friction, the collider list (the earliest crossing; die and spawn on collide), and spin. A particle that reaches its life end spawns its children first when the rule spawns on death.
 - **Child slots:** a thread in the child ring spawns a child when its index (from the child cursor) is below the previous step's event count. Its seed comes from the emitter seed, the event step and the child index. It shares the birth draws for spin, size and flipbook with normal particles; the inherit draws are for normal particles only. `spin.w` holds the generation.
 - **Spawn order of the extra draws:** the inherit chance, the inherit variation and the spin sign are drawn last and only when in use, so effects without them keep their random sequence and look.
 - **MultiMesh write:** dead slots get a zero transform. Live slots get the colour times the ramp, custom data (rotation, life fraction, flipbook phase, random), the layout `BILLBOARD_PARTICLES` reads, and a basis whose X and Z columns are the size times the curve and whose Y column is the quad height (sprites: size times aspect plus speed stretch). In velocity alignment the Y column lies along the velocity.
 - **Flipbook:** the particle keeps its start frame (`extra.y`), its loop-start offset (`extra.x`) and its fps offset (`extra.w`); the write turns age or life fraction into a frame, wraps it into the loop range or holds the end, and writes frame / frames as the phase.
 - **Mesh shape:** a binary search over the running weights picks the element, then a uniform point on it (square-root barycentrics for a face). The random draws for the mesh shape, the random velocity axis, the loop start and the fps offset happen only when those are in use, so other emitters keep their random order.
 - **Splat (MODE_SPLAT):** one thread per live particle. The radius is half the particle's size in lattice points, clamped to the emitter's maximum. The kernel (1 − d²/R²)² adds fixed-point density with atomics.
+- **Heat:** with `medium_temperature` or `medium_temperature_end` above 0, each voxel also gets the same kernel share times the particle's temperature in kK, linear from `medium_temperature` at birth to `medium_temperature_end` at death (a flame puff cools as it rises and mixes). It uses the same dither, so heat / density in a voxel is the density-weighted temperature of the puffs in it. Emitters at 0 K write no heat and keep their result exactly.
 - **Mass conservation** (`medium_conserve_mass`, on by default): the peak density is scaled by (R_birth / R)³, both radii in lattice points after the clamp, so a puff keeps its total amount as it grows (the kernel integrates to 32πR³/105). `medium_density` is then the density at birth. Off, the peak stays at `medium_density` and a growing puff gains mass.
 - **Rounding:** each voxel's fixed-point amount is rounded with a hash dither (particle, age and voxel), not to nearest, so a large thin puff keeps its rim and its total in the mean instead of dropping every voxel under half a unit. One contribution is capped at 2^20 units (256 density at the 4096 scale), so a shrinking puff (ratio up to 512) cannot wrap the 32-bit accumulator unless thousands overlap one voxel.
 - The size curve is sampled over its own domain (`min_domain + t · domain_range`), not over 0..1.

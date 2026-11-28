@@ -43,8 +43,9 @@ public:
 		uint32_t target[4];
 		float splat[4];
 		uint32_t info[4];
+		float heat[4];
 	};
-	static_assert(sizeof(SplatPushGPU) == 96, "SplatPushGPU must match SplatPush in fx_sim.glsl");
+	static_assert(sizeof(SplatPushGPU) == 112, "SplatPushGPU must match SplatPush in fx_sim.glsl");
 
 	enum SimVariant {
 		SIM_VARIANT_SIM,
@@ -115,6 +116,7 @@ private:
 		Transform3D sim_to_world;
 		float medium_density = 1.0f;
 		float medium_max_radius = 3.0f;
+		float medium_temperature[2] = { 0.0f, 0.0f };
 		uint32_t ring = 0;
 		uint32_t child_capacity = 0;
 		uint32_t event_step = 0;
