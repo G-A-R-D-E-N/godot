@@ -242,10 +242,24 @@ void main() {
 	if (!(density > 0.0)) {
 		return;
 	}
+	vec3 vel = part.velocity_life.xyz;
+	vec3 vl = vec3(dot(push.lattice_x.xyz, vel), dot(push.lattice_y.xyz, vel), dot(push.lattice_z.xyz, vel));
+	float vlen = length(vl);
+	float along = min(radius + 0.5 * vlen * params.p.speed.w, max(radius, push.splat.w));
+	vec3 axis = vec3(0.0);
+	vec3 reach = vec3(radius);
+	if (along > radius && vlen > 0.0) {
+		axis = vl / vlen;
+		reach = sqrt(vec3(radius * radius) + (along * along - radius * radius) * axis * axis);
+		density *= radius / along;
+	} else {
+		along = radius;
+	}
 	ivec3 dims = ivec3(push.target.yzw);
-	ivec3 lo = max(ivec3(ceil(l - vec3(radius))), ivec3(0));
-	ivec3 hi = min(ivec3(floor(l + vec3(radius))), dims - 1);
+	ivec3 lo = max(ivec3(ceil(l - reach)), ivec3(0));
+	ivec3 hi = min(ivec3(floor(l + reach)), dims - 1);
 	float inv_r2 = 1.0 / (radius * radius);
+	float inv_a2 = 1.0 / (along * along);
 	float scale = push.splat.x * density;
 	float kk = mix(push.heat.x, push.heat.y, t);
 	bool hot = push.info.y != FX_NO_HEAT && kk > 0.0;
@@ -254,7 +268,8 @@ void main() {
 		for (int y = lo.y; y <= hi.y; y++) {
 			for (int x = lo.x; x <= hi.x; x++) {
 				vec3 d = vec3(x, y, z) - l;
-				float d2 = dot(d, d) * inv_r2;
+				float dp = dot(d, axis);
+				float d2 = (dot(d, d) - dp * dp) * inv_r2 + dp * dp * inv_a2;
 				if (d2 < 1.0) {
 					float w = (1.0 - d2) * (1.0 - d2);
 					float jitter = float(fx_hash(dither + uint(x) + 1973u * uint(y) + 9277u * uint(z)) >> 8u) * (1.0 / 16777216.0);
