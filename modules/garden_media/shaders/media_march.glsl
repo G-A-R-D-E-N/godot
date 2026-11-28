@@ -71,7 +71,7 @@ layout(set = 0, binding = 13, std140) uniform Params {
 	uint max_steps;
 	uint directional_light_count;
 	float sun_scale;
-	uint pad2;
+	float area_scale;
 	vec4 ambient_sky;
 	vec4 sky_basis[3];
 }
@@ -195,6 +195,17 @@ layout(set = 0, binding = 22, std430) restrict readonly buffer Blackbody {
 	vec4 data[];
 }
 blackbody;
+
+layout(set = 0, binding = 24) uniform sampler area_sampler;
+
+layout(set = 0, binding = 25, std430) restrict readonly buffer AreaLights {
+	LightData data[];
+}
+area_lights;
+
+layout(set = 0, binding = 26) uniform texture2D area_light_atlas;
+
+#include "../../../servers/rendering/renderer_rd/shaders/area_lights_inc.glsl"
 
 float max3(vec3 v) {
 	return max(v.x, max(v.y, v.z));
@@ -341,10 +352,84 @@ float media_spot_shadow(uint li, vec3 p) {
 	return mix(1.0 - spot_lights.data[li].shadow_opacity, 1.0, exp(min(0.0, (pos.z - depth)) / spot_lights.data[li].inv_radius * MEDIA_SHADOW_FADE));
 }
 
+float media_area_shadow(uint li, vec3 p) {
+	if (area_lights.data[li].shadow_opacity <= 0.001) {
+		return 1.0;
+	}
+	vec4 uv_rect = area_lights.data[li].atlas_rect;
+	float inv_center_range = area_lights.data[li].cone_attenuation;
+	vec3 local_vert = (area_lights.data[li].shadow_matrix * vec4(p, 1.0)).xyz;
+	float shadow_len = length(local_vert);
+	vec3 shadow_sample = safe_normalize(local_vert);
+	shadow_sample.z = 1.0 + abs(shadow_sample.z);
+	vec3 pos = vec3(shadow_sample.xy / shadow_sample.z, shadow_len - area_lights.data[li].shadow_bias);
+	pos.z *= inv_center_range;
+	pos.z = 1.0 - pos.z;
+	pos.xy = pos.xy * 0.5 + 0.5;
+	pos.xy = uv_rect.xy + pos.xy * uv_rect.zw;
+	float depth = textureLod(sampler2D(shadow_atlas, linear_sampler), pos.xy, 0.0).r;
+	return mix(1.0 - area_lights.data[li].shadow_opacity, 1.0, exp(min(0.0, (pos.z - depth)) / inv_center_range * MEDIA_SHADOW_FADE));
+}
+
+vec3 media_area_light(uint li, vec3 p, vec3 ray_dir, MediumPoint mp) {
+	vec3 width = area_lights.data[li].area_width;
+	vec3 height = area_lights.data[li].area_height;
+	float width_len = length(width);
+	float height_len = length(height);
+	if (width_len < 1.0e-4 || height_len < 1.0e-4) {
+		return vec3(0.0);
+	}
+	vec3 centre = area_lights.data[li].position;
+	vec3 rel = p - centre;
+	if (dot(area_lights.data[li].direction, rel) <= 0.0) {
+		return vec3(0.0);
+	}
+	vec3 width_dir = width / width_len;
+	vec3 height_dir = height / height_len;
+	vec2 half_size = vec2(width_len, height_len) * 0.5;
+	vec2 nearest = clamp(vec2(dot(rel, width_dir), dot(rel, height_dir)), -half_size, half_size);
+	vec3 closest = centre + width_dir * nearest.x + height_dir * nearest.y;
+	float d = max(length(closest - p), 1.0e-4);
+	float inv_radius = area_lights.data[li].inv_radius;
+	if (d * inv_radius >= 1.0) {
+		return vec3(0.0);
+	}
+	float range_falloff = d * inv_radius;
+	range_falloff *= range_falloff;
+	range_falloff = max(1.0 - range_falloff * range_falloff, 0.0);
+	float window = range_falloff * range_falloff * pow(d, 2.0 - area_lights.data[li].attenuation);
+	if (window <= 0.0) {
+		return vec3(0.0);
+	}
+	vec3 corners[4];
+	corners[0] = centre - width * 0.5 - height * 0.5 - p;
+	corners[1] = centre + width * 0.5 - height * 0.5 - p;
+	corners[2] = centre + width * 0.5 + height * 0.5 - p;
+	corners[3] = centre - width * 0.5 + height * 0.5 - p;
+	float solid_angle = quad_solid_angle(corners);
+	if (!(solid_angle > 0.0)) {
+		return vec3(0.0);
+	}
+	float shadow = media_area_shadow(li, p);
+	if (shadow <= 0.0) {
+		return vec3(0.0);
+	}
+	vec3 l = safe_normalize(safe_normalize(corners[0]) + safe_normalize(corners[1]) + safe_normalize(corners[2]) + safe_normalize(corners[3]));
+	vec3 color = area_lights.data[li].color;
+	if (area_lights.data[li].projector_rect != vec4(0.0)) {
+		float lod = log(2048.0 * d / sqrt(width_len * height_len)) / log(3.0);
+		vec2 uv = (nearest + half_size) / (half_size * 2.0);
+		color *= fetch_ltc_lod(vec2(1.0) - uv, area_lights.data[li].projector_rect, lod, area_lights.data[li].cone_angle, area_light_atlas, area_sampler);
+	}
+	vec3 transmittance = exp(-media_optical_depth(p, closest));
+	return color * (solid_angle * window * shadow * medium_phase(mp, dot(l, ray_dir))) * transmittance;
+}
+
 vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp) {
 	vec3 total = vec3(0.0);
 	uint cluster_z = uint(clamp((abs(p.z) / params.z_far) * 32.0, 0.0, 31.0));
-	for (uint kind = 0u; kind < 2u; kind++) {
+	uint kinds = params.area_scale > 0.0 ? 3u : 2u;
+	for (uint kind = 0u; kind < kinds; kind++) {
 		uint base = cluster_offset + kind * params.cluster_type_size;
 		uint item_min;
 		uint item_max;
@@ -357,6 +442,10 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp) {
 				uint bit = findMSB(mask);
 				mask &= ~(1u << bit);
 				uint li = 32u * i + bit;
+				if (kind == 2u) {
+					total += media_area_light(li, p, ray_dir, mp) * params.area_scale;
+					continue;
+				}
 				vec3 light_pos = kind == 0u ? omni_lights.data[li].position : spot_lights.data[li].position;
 				float inv_radius = kind == 0u ? omni_lights.data[li].inv_radius : spot_lights.data[li].inv_radius;
 				vec3 to_light = light_pos - p;

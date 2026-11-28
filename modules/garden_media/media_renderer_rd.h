@@ -75,7 +75,7 @@ public:
 		uint32_t max_steps;
 		uint32_t directional_light_count;
 		float sun_scale;
-		uint32_t pad;
+		float area_scale;
 		float ambient_sky[4];
 		float sky_basis[12];
 	};
@@ -109,6 +109,7 @@ public:
 		float transmittance_cutoff = 0.003f;
 		float ambient_scale = 1.0f;
 		float sun_scale = 1.0f;
+		float area_scale = 1.0f;
 		uint32_t max_view_instances = 64;
 	};
 

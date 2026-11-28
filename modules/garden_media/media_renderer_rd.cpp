@@ -51,6 +51,7 @@ void MediaRendererRD::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("transmittance_cutoff"), PROPERTY_HINT_RANGE, "0,0.1,0.0001"), 0.003);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("ambient_scale"), PROPERTY_HINT_RANGE, "0,4,0.01"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("sun_scale"), PROPERTY_HINT_RANGE, "0,4,0.01"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("area_scale"), PROPERTY_HINT_RANGE, "0,4,0.01"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("max_view_instances"), PROPERTY_HINT_RANGE, "1,256,1"), 64);
 }
 
@@ -62,6 +63,7 @@ void MediaRendererRD::_read_settings() {
 	settings.transmittance_cutoff = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("transmittance_cutoff"))), 0.0f, 0.1f);
 	settings.ambient_scale = MAX(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("ambient_scale"))), 0.0f);
 	settings.sun_scale = MAX(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("sun_scale"))), 0.0f);
+	settings.area_scale = MAX(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("area_scale"))), 0.0f);
 	settings.max_view_instances = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("max_view_instances"))), 1, 256));
 }
 
@@ -520,6 +522,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	bool sun = settings.sun_scale > 0.0f && p_view.directional_light_buffer.is_valid() && p_view.directional_light_count > 0;
 	params.directional_light_count = sun ? MIN(p_view.directional_light_count, RendererRD::LightStorage::get_singleton()->get_max_directional_lights()) : 0u;
 	params.sun_scale = settings.sun_scale;
+	params.area_scale = settings.area_scale;
 	bool sky_ambient = p_view.ambient_sky_mix > 0.0f;
 	params.ambient_sky[0] = sky_ambient ? p_view.ambient_sky_mix : 0.0f;
 	params.ambient_sky[1] = p_view.ambient_sky_energy;
@@ -572,6 +575,9 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	RID sky_black = texture_storage->texture_rd_get_default(sky_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 23, sky_ambient && p_view.sky_radiance.is_valid() ? p_view.sky_radiance : sky_black));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 24, material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED)));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 25, p_view.area_buffer.is_valid() ? p_view.area_buffer : light_storage->get_area_light_buffer()));
+	RID area_atlas = texture_storage->area_light_atlas_get_texture();
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 26, area_atlas.is_valid() ? area_atlas : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK)));
 
 	Ref<RendererRD::DDGI::Volume> ddgi;
 	if (p_view.render_buffers.is_valid() && p_view.render_buffers->has_custom_data(RB_SCOPE_DDGI)) {

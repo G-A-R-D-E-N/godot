@@ -16,6 +16,7 @@ struct MediaFrameView {
 	RID cluster_buffer;
 	RID omni_buffer;
 	RID spot_buffer;
+	RID area_buffer;
 	RID shadow_atlas;
 	RID volumetric_fog;
 	RID aerial_perspective;

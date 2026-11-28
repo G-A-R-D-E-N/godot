@@ -2993,6 +2993,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		media_view.cluster_buffer = p_render_data->cluster_buffer;
 		media_view.omni_buffer = light_storage->get_omni_light_buffer();
 		media_view.spot_buffer = light_storage->get_spot_light_buffer();
+		media_view.area_buffer = light_storage->get_area_light_buffer();
 		media_view.shadow_atlas = p_render_data->shadow_atlas.is_valid() && light_storage->owns_shadow_atlas(p_render_data->shadow_atlas) ? light_storage->shadow_atlas_get_texture(p_render_data->shadow_atlas) : RID();
 		media_view.projection = p_render_data->scene_data->get_cam_projection();
 		media_view.camera = p_render_data->scene_data->cam_transform;

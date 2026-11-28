@@ -89,7 +89,7 @@
   - Each visible instance gets view-to-box and box-to-camera-relative transforms. They are built in double precision on the CPU, so large world coordinates keep their precision on the GPU.
   - The ambient pass runs first, then the march.
 - **`get_splat_target`** gives garden_fx the accumulator buffer, the instance's density and heat offsets, its lattice size and the world-to-lattice transform.
-- **Settings** live under `rendering/garden_media/`: enabled, atlas size, splat capacity, step scale, steps per segment, shadow steps, transmittance cutoff, ambient scale, sun scale and instances per view.
+- **Settings** live under `rendering/garden_media/`: enabled, atlas size, splat capacity, step scale, steps per segment, shadow steps, transmittance cutoff, ambient scale, sun scale, area scale and instances per view. `area_scale` (0 to 4, default 1) scales the area lights in media; at 0 the march skips their cluster type, so a probe can turn it off between arms (the settings are read every frame).
 - **Sun inputs** (bindings 18 to 21 of the march): the directional light UBO sized like the scene's (`MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS` from the light storage, set as a shader define), the directional shadow atlas (black when there is none, which reads as lit), the 8 cloud shadow textures (white when unset) and a repeating mipmapped sampler, as `Fog` binds them. `sun_scale` 0, a missing buffer or no directional light sets the count to 0 and skips the sun.
 - **Blackbody table** (binding 22 of the march): `blackbody_table(1024, 0, 6000 K)`, made once with the device. `BLACKBODY_SAMPLES` and `BLACKBODY_MAX_KELVIN` must equal `MEDIA_BLACKBODY_SAMPLES` and `MEDIA_BLACKBODY_MAX_KK` in the shader. The step is under 6 K, so the linear lookup stays within 1 % where Le climbs fastest (about 1.22× per step in red at 800 K).
 - **GPU timing:** `render()` captures a "Garden Media" timestamp first, so the profiler shows the resolve, ambient and march under that name instead of the pass before it.
@@ -117,7 +117,15 @@
 - **Lamps:**
   - The engine clusters supply the omni and spot lights, with the same attenuation, cone and shadow-atlas lookups as `volumetric_fog_process.glsl`, at a sharper fade (20).
   - Volumetric self-shadowing in version 1 is a short march toward each lamp through every visible instance (up to `shadow_steps` samples at two voxels apart). The moment shadow maps of the plan replace it in version 1.1.
-  - Area lights are not in version 1.
+  - **Area lights** (cluster type 2, the light storage's area buffer at binding 25, its texture atlas at 26, the mipmapped clamp sampler at 24):
+    - A one-sided Lambertian rectangle of radiance L gives a point the fluence L × Ω, Ω being the rectangle's solid angle (`quad_solid_angle`, Ureña et al. 2013, from `area_lights_inc.glsl`). So the in-scattering is colour × Ω × phase × window × shadow × transmittance.
+    - The colour is the light's own: surfaces add colour × the LTC form factor, which makes it the panel's radiance in the renderer's units, so a medium and a wall under one panel agree. Like surfaces, this inherits Godot's area energy, flux / 2π per unit area with physical units, half a Lambertian panel's flux / π; changing that is Lighting's call, not the media's.
+    - The window is the range falloff without its inverse square: `get_omni_attenuation × d²` at the distance d to the nearest point of the rectangle, the same as surfaces' `light_attenuation_ltc` (their `saturateHalf` only caps at the half-float maximum, so it is not a clamp to 1). The solid angle already falls with distance. It is computed as falloff × d^(2 − attenuation), the same value, so an attenuation above 2 near the panel cannot overflow `pow(d, −attenuation)` to infinity first.
+    - Only the side the light faces is lit (`dot(direction, p − position) > 0`, as surfaces test).
+    - The phase uses the mean of the four corner directions as the light direction.
+    - The shadow is the paraboloid atlas lookup Godot's volumetric fog uses for area lights (`cone_attenuation` holds the inverse centre range), with the lamps' fade.
+    - A textured panel tints the light by its texture at the nearest point, at the level surfaces use for their isotropic colour (distance over the panel's size).
+    - The self-shadow march goes toward the nearest point.
 - **Sun** (each directional light with energy above 0, times `sun_scale`):
   - The geometry shadow is the cascade lookup of `volumetric_fog_process.glsl`: the split by view depth, the shadow matrix, the reverse-Z compare as exp(min(0, z − depth) · z_range · 10), the fade to lit between `fade_from` and `fade_to`, and the light's shadow opacity. Then the cloud shadow, with Weather's cloud shadow texture, exponent, strength and plane, the same way.
   - The medium's self-shadow is the same short march as for lamps, toward the light, up to 10 km.
