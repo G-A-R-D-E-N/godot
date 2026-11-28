@@ -1,3 +1,4 @@
+# Weekly bumps for Actions, platform/web npm, and Mono NuGet. CodeQL is not part of this configuration.
 version: 2
 updates:
   - package-ecosystem: github-actions
