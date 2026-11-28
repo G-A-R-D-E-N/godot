@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fx_force.h"
 #include "fx_track.h"
 
 #include "core/io/resource.h"
@@ -27,6 +28,9 @@ enum StaticFlags : uint32_t {
 	STATIC_VARIATION_ABSOLUTE = 128,
 	STATIC_SPEED_ASPECT = 256,
 	STATIC_FLIPBOOK_HOLD = 512,
+	STATIC_SPIN_RANDOM_SIGN = 1024,
+	STATIC_ROTATION_RANDOM_AXIS = 2048,
+	STATIC_GRAVITY_WORLD = 4096,
 };
 
 static constexpr uint32_t EMISSION_HEADER = 4;
@@ -45,8 +49,11 @@ struct EmitterParamsGPU {
 	uint32_t info[4];
 	float size_curve[CURVE_SAMPLES];
 	float color_curve[CURVE_SAMPLES * 4];
+	float motion[4];
+	float rotation_axis[4];
+	ForceGPU forces[MAX_FORCES];
 };
-static_assert(sizeof(EmitterParamsGPU) == 800, "EmitterParamsGPU must match EmitterParams in fx_sim.glsl");
+static_assert(sizeof(EmitterParamsGPU) == 1216, "EmitterParamsGPU must match EmitterParams in fx_sim.glsl");
 
 struct EmitterFrameGPU {
 	float emitter_rows[12];
@@ -59,8 +66,10 @@ struct EmitterFrameGPU {
 	float birth_angles[4];
 	float field[4];
 	float forces[4];
+	float force_scale[MAX_FORCES];
+	float world_rows[12];
 };
-static_assert(sizeof(EmitterFrameGPU) == 192, "EmitterFrameGPU must match EmitterFrame in fx_sim.glsl");
+static_assert(sizeof(EmitterFrameGPU) == 272, "EmitterFrameGPU must match EmitterFrame in fx_sim.glsl");
 
 } // namespace GardenFx
 
@@ -145,7 +154,10 @@ private:
 	float speed = 1.0f;
 	float speed_random = 0.0f;
 	float inherit_velocity = 0.0f;
+	float inherit_velocity_chance = 1.0f;
+	float inherit_velocity_random = 0.0f;
 	Vector3 gravity;
+	bool gravity_world_aligned = false;
 	float drag = 0.0f;
 	float radial_accel = 0.0f;
 	float turbulence_strength = 0.0f;
@@ -154,6 +166,9 @@ private:
 	float rotation_random = 180.0f;
 	float angular_speed = 0.0f;
 	float angular_speed_random = 0.0f;
+	bool angular_speed_random_sign = false;
+	Vector3 rotation_axis = Vector3(0, 1, 0);
+	bool rotation_random_axis = false;
 	float size = 0.25f;
 	float size_random = 0.0f;
 	Ref<Curve> size_curve;
@@ -194,6 +209,7 @@ private:
 	float fade_far_begin = 0.0f;
 	float fade_far_end = 0.0f;
 	TypedArray<FxTrack> tracks;
+	TypedArray<FxForce> forces;
 	uint64_t revision = 1;
 
 	void _changed();
@@ -264,8 +280,14 @@ public:
 	float get_speed_random() const { return speed_random; }
 	void set_inherit_velocity(float p_amount);
 	float get_inherit_velocity() const { return inherit_velocity; }
+	void set_inherit_velocity_chance(float p_chance);
+	float get_inherit_velocity_chance() const { return inherit_velocity_chance; }
+	void set_inherit_velocity_random(float p_random);
+	float get_inherit_velocity_random() const { return inherit_velocity_random; }
 	void set_gravity(const Vector3 &p_gravity);
 	Vector3 get_gravity() const { return gravity; }
+	void set_gravity_world_aligned(bool p_world);
+	bool is_gravity_world_aligned() const { return gravity_world_aligned; }
 	void set_drag(float p_drag);
 	float get_drag() const { return drag; }
 	void set_radial_accel(float p_accel);
@@ -282,6 +304,12 @@ public:
 	float get_angular_speed() const { return angular_speed; }
 	void set_angular_speed_random(float p_degrees);
 	float get_angular_speed_random() const { return angular_speed_random; }
+	void set_angular_speed_random_sign(bool p_random);
+	bool is_angular_speed_random_sign() const { return angular_speed_random_sign; }
+	void set_rotation_axis(const Vector3 &p_axis);
+	Vector3 get_rotation_axis() const { return rotation_axis; }
+	void set_rotation_random_axis(bool p_random);
+	bool is_rotation_random_axis() const { return rotation_random_axis; }
 	void set_size(float p_size);
 	float get_size() const { return size; }
 	void set_size_random(float p_random);
@@ -362,6 +390,8 @@ public:
 	float get_fade_far_end() const { return fade_far_end; }
 	void set_tracks(const TypedArray<FxTrack> &p_tracks);
 	TypedArray<FxTrack> get_tracks() const { return tracks; }
+	void set_forces(const TypedArray<FxForce> &p_forces);
+	TypedArray<FxForce> get_forces() const { return forces; }
 };
 
 VARIANT_ENUM_CAST(FxEmitter::Shape);

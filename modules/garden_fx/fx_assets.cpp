@@ -46,6 +46,19 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	r_params.collision[0] = collision_bounce;
 	r_params.collision[1] = collision_friction;
 	r_params.collision[2] = medium_density;
+	r_params.motion[0] = CLAMP(inherit_velocity_chance, 0.0f, 1.0f);
+	r_params.motion[1] = MAX(inherit_velocity_random, 0.0f);
+	Vector3 spin_axis = rotation_axis.length_squared() > 1.0e-12 ? rotation_axis.normalized() : Vector3(0, 1, 0);
+	r_params.rotation_axis[0] = float(spin_axis.x);
+	r_params.rotation_axis[1] = float(spin_axis.y);
+	r_params.rotation_axis[2] = float(spin_axis.z);
+	uint32_t force_count = uint32_t(MIN(forces.size(), int(GardenFx::MAX_FORCES)));
+	for (uint32_t i = 0; i < force_count; i++) {
+		Ref<FxForce> force = forces[i];
+		if (force.is_valid()) {
+			force->fill_gpu(r_params.forces[i]);
+		}
+	}
 	r_params.info[0] = uint32_t(shape);
 	uint32_t flags = 0;
 	if (collision_enabled) {
@@ -75,9 +88,18 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	if (!flipbook_loop) {
 		flags |= GardenFx::STATIC_FLIPBOOK_HOLD;
 	}
+	if (angular_speed_random_sign) {
+		flags |= GardenFx::STATIC_SPIN_RANDOM_SIGN;
+	}
+	if (rotation_random_axis) {
+		flags |= GardenFx::STATIC_ROTATION_RANDOM_AXIS;
+	}
+	if (gravity_world_aligned) {
+		flags |= GardenFx::STATIC_GRAVITY_WORLD;
+	}
 	r_params.info[1] = flags;
 	r_params.info[2] = uint32_t(render_mode);
-	r_params.info[3] = uint32_t(alignment) | (uint32_t(mesh_emission) << 4) | (uint32_t(mesh_velocity) << 8);
+	r_params.info[3] = uint32_t(alignment) | (uint32_t(mesh_emission) << 4) | (uint32_t(mesh_velocity) << 8) | (force_count << 12);
 	for (uint32_t i = 0; i < GardenFx::CURVE_SAMPLES; i++) {
 		float t = float(i) / float(GardenFx::CURVE_SAMPLES - 1);
 		r_params.size_curve[i] = size_curve.is_valid() ? float(size_curve->sample_baked(size_curve->get_min_domain() + t * size_curve->get_domain_range())) : 1.0f;
@@ -115,6 +137,12 @@ void FxEmitter::fill_dynamic(GardenFx::EmitterDynamic &r_dynamic) const {
 	r_dynamic.drag = drag;
 	r_dynamic.radial_accel = radial_accel;
 	r_dynamic.turbulence_strength = turbulence_strength;
+	int force_count = MIN(forces.size(), int(GardenFx::MAX_FORCES));
+	for (int i = 0; i < force_count; i++) {
+		Ref<FxForce> force = forces[i];
+		r_dynamic.force_strength[i] = force.is_valid() ? force->get_strength() : 0.0f;
+		r_dynamic.force_inactive[i] = force.is_null() || !force->is_enabled();
+	}
 }
 
 void FxEmitter::store_dynamic(const GardenFx::EmitterDynamic &p_dynamic, GardenFx::EmitterFrameGPU &r_frame) const {
@@ -142,6 +170,9 @@ void FxEmitter::store_dynamic(const GardenFx::EmitterDynamic &p_dynamic, GardenF
 	r_frame.forces[2] = float(g.z);
 	r_frame.forces[3] = p_dynamic.drag_active ? MAX(p_dynamic.drag, 0.0f) : 0.0f;
 	r_frame.time[1] = p_dynamic.spin_active ? 1.0f : 0.0f;
+	for (uint32_t i = 0; i < GardenFx::MAX_FORCES; i++) {
+		r_frame.force_scale[i] = p_dynamic.force_inactive[i] ? 0.0f : p_dynamic.force_strength[i];
+	}
 }
 
 float FxEmitter::get_dynamic_max_lifetime(const GardenFx::EmitterDynamic &p_dynamic) const {
@@ -339,6 +370,26 @@ void FxEmitter::set_tracks(const TypedArray<FxTrack> &p_tracks) {
 	_changed();
 }
 
+void FxEmitter::set_forces(const TypedArray<FxForce> &p_forces) {
+	for (int i = 0; i < forces.size(); i++) {
+		Ref<FxForce> force = forces[i];
+		if (force.is_valid()) {
+			force->disconnect_changed(callable_mp(this, &FxEmitter::_changed));
+		}
+	}
+	forces = p_forces;
+	if (forces.size() > int(GardenFx::MAX_FORCES)) {
+		WARN_PRINT(vformat("FxEmitter has %d forces; only the first %d are simulated.", forces.size(), int(GardenFx::MAX_FORCES)));
+	}
+	for (int i = 0; i < forces.size(); i++) {
+		Ref<FxForce> force = forces[i];
+		if (force.is_valid()) {
+			force->connect_changed(callable_mp(this, &FxEmitter::_changed));
+		}
+	}
+	_changed();
+}
+
 void FxEmitter::set_capacity(int p_capacity) {
 	capacity = CLAMP(p_capacity, 1, 1 << 20);
 	_changed();
@@ -495,8 +546,23 @@ void FxEmitter::set_inherit_velocity(float p_amount) {
 	_changed();
 }
 
+void FxEmitter::set_inherit_velocity_chance(float p_chance) {
+	inherit_velocity_chance = CLAMP(p_chance, 0.0f, 1.0f);
+	_changed();
+}
+
+void FxEmitter::set_inherit_velocity_random(float p_random) {
+	inherit_velocity_random = MAX(p_random, 0.0f);
+	_changed();
+}
+
 void FxEmitter::set_gravity(const Vector3 &p_gravity) {
 	gravity = p_gravity;
+	_changed();
+}
+
+void FxEmitter::set_gravity_world_aligned(bool p_world) {
+	gravity_world_aligned = p_world;
 	_changed();
 }
 
@@ -537,6 +603,21 @@ void FxEmitter::set_angular_speed(float p_degrees) {
 
 void FxEmitter::set_angular_speed_random(float p_degrees) {
 	angular_speed_random = MAX(p_degrees, 0.0f);
+	_changed();
+}
+
+void FxEmitter::set_angular_speed_random_sign(bool p_random) {
+	angular_speed_random_sign = p_random;
+	_changed();
+}
+
+void FxEmitter::set_rotation_axis(const Vector3 &p_axis) {
+	rotation_axis = p_axis;
+	_changed();
+}
+
+void FxEmitter::set_rotation_random_axis(bool p_random) {
+	rotation_random_axis = p_random;
 	_changed();
 }
 
@@ -770,6 +851,8 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fade_far_end"), &FxEmitter::get_fade_far_end);
 	ClassDB::bind_method(D_METHOD("set_tracks", "tracks"), &FxEmitter::set_tracks);
 	ClassDB::bind_method(D_METHOD("get_tracks"), &FxEmitter::get_tracks);
+	ClassDB::bind_method(D_METHOD("set_forces", "forces"), &FxEmitter::set_forces);
+	ClassDB::bind_method(D_METHOD("get_forces"), &FxEmitter::get_forces);
 	ClassDB::bind_method(D_METHOD("set_shape", "shape"), &FxEmitter::set_shape);
 	ClassDB::bind_method(D_METHOD("get_shape"), &FxEmitter::get_shape);
 	ClassDB::bind_method(D_METHOD("set_shape_extents", "extents"), &FxEmitter::set_shape_extents);
@@ -792,8 +875,14 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_speed_random"), &FxEmitter::get_speed_random);
 	ClassDB::bind_method(D_METHOD("set_inherit_velocity", "amount"), &FxEmitter::set_inherit_velocity);
 	ClassDB::bind_method(D_METHOD("get_inherit_velocity"), &FxEmitter::get_inherit_velocity);
+	ClassDB::bind_method(D_METHOD("set_inherit_velocity_chance", "chance"), &FxEmitter::set_inherit_velocity_chance);
+	ClassDB::bind_method(D_METHOD("get_inherit_velocity_chance"), &FxEmitter::get_inherit_velocity_chance);
+	ClassDB::bind_method(D_METHOD("set_inherit_velocity_random", "amount"), &FxEmitter::set_inherit_velocity_random);
+	ClassDB::bind_method(D_METHOD("get_inherit_velocity_random"), &FxEmitter::get_inherit_velocity_random);
 	ClassDB::bind_method(D_METHOD("set_gravity", "gravity"), &FxEmitter::set_gravity);
 	ClassDB::bind_method(D_METHOD("get_gravity"), &FxEmitter::get_gravity);
+	ClassDB::bind_method(D_METHOD("set_gravity_world_aligned", "world"), &FxEmitter::set_gravity_world_aligned);
+	ClassDB::bind_method(D_METHOD("is_gravity_world_aligned"), &FxEmitter::is_gravity_world_aligned);
 	ClassDB::bind_method(D_METHOD("set_drag", "drag"), &FxEmitter::set_drag);
 	ClassDB::bind_method(D_METHOD("get_drag"), &FxEmitter::get_drag);
 	ClassDB::bind_method(D_METHOD("set_radial_accel", "accel"), &FxEmitter::set_radial_accel);
@@ -810,6 +899,12 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_angular_speed"), &FxEmitter::get_angular_speed);
 	ClassDB::bind_method(D_METHOD("set_angular_speed_random", "degrees"), &FxEmitter::set_angular_speed_random);
 	ClassDB::bind_method(D_METHOD("get_angular_speed_random"), &FxEmitter::get_angular_speed_random);
+	ClassDB::bind_method(D_METHOD("set_angular_speed_random_sign", "random"), &FxEmitter::set_angular_speed_random_sign);
+	ClassDB::bind_method(D_METHOD("is_angular_speed_random_sign"), &FxEmitter::is_angular_speed_random_sign);
+	ClassDB::bind_method(D_METHOD("set_rotation_axis", "axis"), &FxEmitter::set_rotation_axis);
+	ClassDB::bind_method(D_METHOD("get_rotation_axis"), &FxEmitter::get_rotation_axis);
+	ClassDB::bind_method(D_METHOD("set_rotation_random_axis", "random"), &FxEmitter::set_rotation_random_axis);
+	ClassDB::bind_method(D_METHOD("is_rotation_random_axis"), &FxEmitter::is_rotation_random_axis);
 	ClassDB::bind_method(D_METHOD("set_size", "size"), &FxEmitter::set_size);
 	ClassDB::bind_method(D_METHOD("get_size"), &FxEmitter::get_size);
 	ClassDB::bind_method(D_METHOD("set_size_random", "amount"), &FxEmitter::set_size_random);
@@ -910,17 +1005,24 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed", PROPERTY_HINT_RANGE, "-100,100,0.001,or_less,or_greater,suffix:m/s"), "set_speed", "get_speed");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed_random", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater"), "set_speed_random", "get_speed_random");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "inherit_velocity", PROPERTY_HINT_RANGE, "-2,2,0.001"), "set_inherit_velocity", "get_inherit_velocity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "inherit_velocity_chance", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_inherit_velocity_chance", "get_inherit_velocity_chance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "inherit_velocity_random", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater"), "set_inherit_velocity_random", "get_inherit_velocity_random");
 	ADD_GROUP("Forces", "");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "gravity", PROPERTY_HINT_NONE, U"suffix:m/s²"), "set_gravity", "get_gravity");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gravity_world_aligned"), "set_gravity_world_aligned", "is_gravity_world_aligned");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag", PROPERTY_HINT_RANGE, "0,50,0.001,or_greater,suffix:1/s"), "set_drag", "get_drag");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "radial_accel", PROPERTY_HINT_RANGE, U"-100,100,0.001,or_less,or_greater,suffix:m/s²"), "set_radial_accel", "get_radial_accel");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "turbulence_strength", PROPERTY_HINT_RANGE, U"0,50,0.001,or_greater,suffix:m/s²"), "set_turbulence_strength", "get_turbulence_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "turbulence_scale", PROPERTY_HINT_RANGE, "0.001,20,0.001,or_greater,suffix:1/m"), "set_turbulence_scale", "get_turbulence_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "forces", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("FxForce")), "set_forces", "get_forces");
 	ADD_GROUP("Rotation", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rotation", PROPERTY_HINT_RANGE, "-360,360,0.1,degrees"), "set_rotation", "get_rotation");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rotation_random", PROPERTY_HINT_RANGE, "0,180,0.1,degrees"), "set_rotation_random", "get_rotation_random");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "angular_speed", PROPERTY_HINT_RANGE, U"-720,720,0.1,or_less,or_greater,suffix:°/s"), "set_angular_speed", "get_angular_speed");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "angular_speed_random", PROPERTY_HINT_RANGE, U"0,720,0.1,or_greater,suffix:°/s"), "set_angular_speed_random", "get_angular_speed_random");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "angular_speed_random_sign"), "set_angular_speed_random_sign", "is_angular_speed_random_sign");
+	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "rotation_axis"), "set_rotation_axis", "get_rotation_axis");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rotation_random_axis"), "set_rotation_random_axis", "is_rotation_random_axis");
 	ADD_GROUP("Size and Colour", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "size", PROPERTY_HINT_RANGE, "0,100,0.001,or_greater,suffix:m"), "set_size", "get_size");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "size_random", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater"), "set_size_random", "get_size_random");

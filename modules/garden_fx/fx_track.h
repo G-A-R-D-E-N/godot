@@ -7,6 +7,8 @@
 
 namespace GardenFx {
 
+static constexpr uint32_t MAX_FORCES = 8;
+
 struct EmitterDynamic {
 	float spawn_rate = 0.0f;
 	bool active = true;
@@ -33,6 +35,8 @@ struct EmitterDynamic {
 	bool radial_active = true;
 	bool turbulence_active = true;
 	bool spin_active = true;
+	float force_strength[MAX_FORCES] = {};
+	bool force_inactive[MAX_FORCES] = {};
 };
 
 } // namespace GardenFx
@@ -67,6 +71,8 @@ public:
 		TARGET_TURBULENCE_STRENGTH,
 		TARGET_TURBULENCE_ACTIVE,
 		TARGET_SPIN_ACTIVE,
+		TARGET_FORCE_STRENGTH,
+		TARGET_FORCE_ACTIVE,
 	};
 
 	enum Blend {
@@ -91,6 +97,7 @@ private:
 	float phase = 0.0f;
 	float start_time = 0.0f;
 	float stop_time = 0.0f;
+	int force_index = 0;
 
 protected:
 	static void _bind_methods();
@@ -123,6 +130,8 @@ public:
 	float get_start_time() const { return start_time; }
 	void set_stop_time(float p_time);
 	float get_stop_time() const { return stop_time; }
+	void set_force_index(int p_index);
+	int get_force_index() const { return force_index; }
 };
 
 VARIANT_ENUM_CAST(FxTrack::Target);

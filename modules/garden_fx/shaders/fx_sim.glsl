@@ -20,6 +20,18 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_MESH_VELOCITY_RANDOM 2u
 #define FX_EMISSION_HEADER 4u
 
+#define FX_MAX_FORCES 8u
+#define FX_FORCE_DIRECTIONAL 0u
+#define FX_FORCE_RADIAL 1u
+#define FX_FORCE_VORTEX 2u
+#define FX_FORCE_DRAG 3u
+#define FX_FORCE_TURBULENCE 4u
+#define FX_SYMMETRY_CYLINDRICAL 1u
+#define FX_SYMMETRY_PLANAR 2u
+#define FX_DECAY_LINEAR 1u
+#define FX_DECAY_EXPONENTIAL 2u
+#define FX_FORCE_FLAG_WORLD_AXIS 1u
+
 #define FX_STATIC_COLLIDE 1u
 #define FX_STATIC_FLIPBOOK_RANDOM 4u
 #define FX_STATIC_MESH_ROTATION 8u
@@ -29,6 +41,9 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_STATIC_VARIATION_ABSOLUTE 128u
 #define FX_STATIC_SPEED_ASPECT 256u
 #define FX_STATIC_FLIPBOOK_HOLD 512u
+#define FX_STATIC_SPIN_RANDOM_SIGN 1024u
+#define FX_STATIC_ROTATION_RANDOM_AXIS 2048u
+#define FX_STATIC_GRAVITY_WORLD 4096u
 #define FX_SPLAT_MAX_AMOUNT 1048576.0
 
 #define FX_DISPATCH_WRITE 1u
@@ -44,6 +59,12 @@ struct Particle {
 	vec4 extra;
 };
 
+struct ForceParams {
+	vec4 center_type;
+	vec4 axis_decay;
+	vec4 shape;
+};
+
 struct EmitterParams {
 	vec4 shape_extents;
 	vec4 direction_spread;
@@ -57,6 +78,9 @@ struct EmitterParams {
 	uvec4 info;
 	float size_curve[FX_CURVE_SAMPLES];
 	vec4 color_curve[FX_CURVE_SAMPLES];
+	vec4 motion;
+	vec4 rotation_axis;
+	ForceParams forces[FX_MAX_FORCES];
 };
 
 struct EmitterFrame {
@@ -72,6 +96,10 @@ struct EmitterFrame {
 	vec4 birth_angles;
 	vec4 field;
 	vec4 forces;
+	vec4 force_scale[2];
+	vec4 world_x;
+	vec4 world_y;
+	vec4 world_z;
 };
 
 layout(set = 0, binding = 0, std430) restrict buffer Particles {
@@ -327,6 +355,37 @@ vec3 fx_basis(EmitterFrame p_frame, vec3 p_dir) {
 	return vec3(dot(p_frame.emitter_x.xyz, p_dir), dot(p_frame.emitter_y.xyz, p_dir), dot(p_frame.emitter_z.xyz, p_dir));
 }
 
+vec3 fx_world_dir(EmitterFrame p_frame, vec3 p_dir) {
+	return vec3(dot(p_frame.world_x.xyz, p_dir), dot(p_frame.world_y.xyz, p_dir), dot(p_frame.world_z.xyz, p_dir));
+}
+
+float fx_force_scale(EmitterFrame p_frame, uint p_index) {
+	vec4 s = p_index < 4u ? p_frame.force_scale[0] : p_frame.force_scale[1];
+	uint c = p_index & 3u;
+	return c == 0u ? s.x : (c == 1u ? s.y : (c == 2u ? s.z : s.w));
+}
+
+float fx_force_falloff(ForceParams p_force, float p_dist) {
+	uint decay = (floatBitsToUint(p_force.center_type.w) >> 8u) & 15u;
+	float f = 1.0;
+	if (decay == FX_DECAY_LINEAR) {
+		f = max(1.0 - p_force.axis_decay.w * p_dist, 0.0);
+	} else if (decay == FX_DECAY_EXPONENTIAL) {
+		f = exp(-p_force.axis_decay.w * p_dist);
+	}
+	if (p_force.shape.x > 0.0 && p_dist > p_force.shape.x) {
+		f *= p_force.shape.y > 0.0 ? clamp(1.0 - (p_dist - p_force.shape.x) / p_force.shape.y, 0.0, 1.0) : 0.0;
+	}
+	return f;
+}
+
+vec3 fx_force_axis(EmitterFrame p_frame, ForceParams p_force) {
+	bool world = ((floatBitsToUint(p_force.center_type.w) >> 12u) & FX_FORCE_FLAG_WORLD_AXIS) != 0u;
+	vec3 a = world ? fx_world_dir(p_frame, p_force.axis_decay.xyz) : fx_basis(p_frame, p_force.axis_decay.xyz);
+	float len = length(a);
+	return len > 1.0e-6 ? a / len : vec3(0.0);
+}
+
 void fx_write(uint p_instance, Particle p_part) {
 	uint base = p_instance * push.mm_stride;
 	if (p_part.velocity_life.w <= 0.0) {
@@ -369,10 +428,22 @@ void fx_write(uint p_instance, Particle p_part) {
 		r1 = vec3(c0.y, c1.y, c2.y);
 		r2 = vec3(c0.z, c1.z, c2.z);
 	} else if ((params.p.info.y & FX_STATIC_MESH_ROTATION) != 0u) {
+		vec3 a = params.p.rotation_axis.xyz;
+		if ((params.p.info.y & FX_STATIC_ROTATION_RANDOM_AXIS) != 0u) {
+			uint h = fx_hash(floatBitsToUint(p_part.extra.z) ^ 0x5bd1e995u);
+			float z = float(h >> 8u) * (2.0 / 16777216.0) - 1.0;
+			h = fx_hash(h);
+			float az = float(h >> 8u) * (FX_TAU / 16777216.0);
+			float rs = sqrt(max(1.0 - z * z, 0.0));
+			a = vec3(rs * cos(az), z, rs * sin(az));
+		}
 		float c = cos(rot);
 		float n = sin(rot);
-		r0 = vec3(c * s, 0.0, n * s);
-		r2 = vec3(-n * s, 0.0, c * s);
+		float k = 1.0 - c;
+		vec3 scale = vec3(s, height, s);
+		r0 = vec3(c + a.x * a.x * k, a.x * a.y * k - a.z * n, a.x * a.z * k + a.y * n) * scale;
+		r1 = vec3(a.y * a.x * k + a.z * n, c + a.y * a.y * k, a.y * a.z * k - a.x * n) * scale;
+		r2 = vec3(a.z * a.x * k - a.y * n, a.z * a.y * k + a.x * n, c + a.z * a.z * k) * scale;
 	}
 	instances.data[base + 0u] = r0.x;
 	instances.data[base + 1u] = r0.y;
@@ -456,12 +527,10 @@ void main() {
 		vec3 dir = (params.p.info.y & FX_STATIC_DIRECTION_ANGLES) != 0u ? fx_angles(axis, frame.birth_angles, seed) : fx_cone(axis, params.p.direction_spread.w, seed);
 		float speed_r = fx_rand(seed) * 2.0 - 1.0;
 		float speed = absolute ? frame.birth.x + speed_r * frame.birth.y : frame.birth.x * (1.0 + speed_r * frame.birth.y);
-		vec3 velocity = normalize(fx_basis(frame, dir)) * speed + frame.velocity_dt.xyz * params.p.speed.z;
+		vec3 velocity = normalize(fx_basis(frame, dir)) * speed;
 		float life_r = fx_rand(seed);
 		float life = absolute ? frame.birth.z + (life_r * 2.0 - 1.0) * frame.birth.w : frame.birth.z * (1.0 - frame.birth.w * life_r);
 		float age = dt * (1.0 - (float(k) + 0.5) / float(max(spawn_count, 1u)));
-		part.position_age = vec4(fx_xform(frame, local) + (velocity - frame.velocity_dt.xyz) * age, age);
-		part.velocity_life = vec4(velocity, max(life, 1.0e-3));
 		part.spin.x = frame.birth_size.z + (fx_rand(seed) * 2.0 - 1.0) * frame.birth_size.w;
 		part.spin.y = frame.field.x + (fx_rand(seed) * 2.0 - 1.0) * frame.field.y;
 		float size_r = fx_rand(seed) * 2.0 - 1.0;
@@ -471,6 +540,23 @@ void main() {
 		part.extra.z = fx_rand(seed);
 		part.extra.x = params.p.flipbook_range.z > 0.0 ? floor(fx_rand(seed) * params.p.flipbook_range.z) : 0.0;
 		part.extra.w = params.p.flipbook_range.w > 0.0 ? (fx_rand(seed) * 2.0 - 1.0) * params.p.flipbook_range.w : 0.0;
+		float inherit = params.p.speed.z;
+		if (params.p.motion.x < 1.0) {
+			if (fx_rand(seed) >= params.p.motion.x) {
+				inherit = 0.0;
+			}
+		}
+		if (params.p.motion.y > 0.0) {
+			inherit *= 1.0 + (fx_rand(seed) * 2.0 - 1.0) * params.p.motion.y;
+		}
+		if ((params.p.info.y & FX_STATIC_SPIN_RANDOM_SIGN) != 0u) {
+			if (fx_rand(seed) < 0.5) {
+				part.spin.y = -part.spin.y;
+			}
+		}
+		velocity += frame.velocity_dt.xyz * inherit;
+		part.position_age = vec4(fx_xform(frame, local) + (velocity - frame.velocity_dt.xyz) * age, age);
+		part.velocity_life = vec4(velocity, max(life, 1.0e-3));
 	} else if (part.velocity_life.w > 0.0 && dt > 0.0) {
 		float age = part.position_age.w + dt;
 		if (age >= part.velocity_life.w) {
@@ -478,7 +564,7 @@ void main() {
 		} else {
 			vec3 pos = part.position_age.xyz;
 			vec3 v = part.velocity_life.xyz;
-			vec3 accel = frame.forces.xyz;
+			vec3 accel = (params.p.info.y & FX_STATIC_GRAVITY_WORLD) != 0u ? fx_world_dir(frame, frame.forces.xyz) : frame.forces.xyz;
 			vec3 away = pos - vec3(frame.emitter_x.w, frame.emitter_y.w, frame.emitter_z.w);
 			float away_len = length(away);
 			if (frame.field.z != 0.0 && away_len > 1.0e-4) {
@@ -487,8 +573,48 @@ void main() {
 			if (frame.field.w != 0.0) {
 				accel += fx_curl(pos * params.p.size.w + vec3(0.0, frame.time.x * 0.25, 0.0)) * frame.field.w;
 			}
+			uint force_count = min((params.p.info.w >> 12u) & 15u, FX_MAX_FORCES);
+			for (uint i = 0u; i < force_count; i++) {
+				float scale = fx_force_scale(frame, i);
+				ForceParams force = params.p.forces[i];
+				uint bits = floatBitsToUint(force.center_type.w);
+				uint type = bits & 15u;
+				if (scale == 0.0 || type == FX_FORCE_DRAG) {
+					continue;
+				}
+				vec3 axis = fx_force_axis(frame, force);
+				vec3 d = pos - fx_xform(frame, force.center_type.xyz);
+				if (type == FX_FORCE_DIRECTIONAL) {
+					accel += axis * (scale * fx_force_falloff(force, abs(dot(d, axis))));
+				} else if (type == FX_FORCE_RADIAL) {
+					uint symmetry = (bits >> 4u) & 15u;
+					vec3 dir = symmetry == FX_SYMMETRY_PLANAR ? axis * dot(d, axis) : (symmetry == FX_SYMMETRY_CYLINDRICAL ? d - axis * dot(d, axis) : d);
+					float dist = length(dir);
+					if (dist > 1.0e-4) {
+						accel += dir * (scale * fx_force_falloff(force, dist) / dist);
+					}
+				} else if (type == FX_FORCE_VORTEX) {
+					vec3 radial = d - axis * dot(d, axis);
+					float dist = length(radial);
+					if (dist > 1.0e-4) {
+						accel += cross(axis, radial) * (scale * fx_force_falloff(force, dist) / dist);
+					}
+				} else if (type == FX_FORCE_TURBULENCE) {
+					accel += fx_curl(pos * force.shape.z + vec3(0.0, frame.time.x * force.shape.w, 0.0)) * (scale * fx_force_falloff(force, length(d)));
+				}
+			}
 			v += accel * dt;
 			v *= exp(-frame.forces.w * dt);
+			for (uint i = 0u; i < force_count; i++) {
+				float scale = fx_force_scale(frame, i);
+				ForceParams force = params.p.forces[i];
+				if (scale <= 0.0 || (floatBitsToUint(force.center_type.w) & 15u) != FX_FORCE_DRAG) {
+					continue;
+				}
+				vec3 axis = fx_force_axis(frame, force);
+				float keep = exp(-scale * fx_force_falloff(force, length(pos - fx_xform(frame, force.center_type.xyz))) * dt);
+				v = dot(axis, axis) > 0.0 ? v - axis * (dot(v, axis) * (1.0 - keep)) : v * keep;
+			}
 			pos += v * dt;
 			if ((params.p.info.y & FX_STATIC_COLLIDE) != 0u) {
 				float dist = dot(frame.plane.xyz, pos) + frame.plane.w;

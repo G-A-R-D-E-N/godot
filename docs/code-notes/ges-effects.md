@@ -130,8 +130,8 @@
 
 ## modules/garden_fx/fx_assets.h:FxEmitter
 
-- **One emitter's description,** baked to `EmitterParamsGPU` (800 bytes) when its revision changes. The size curve and colour ramp are sampled 32 times.
-- **Static and per-frame values:** the params hold only what no track can change (shape, cone, inherit velocity, turbulence scale, flipbook, colour, collision, flags, curves). Everything a track can drive goes into each step's `EmitterFrameGPU` (192 bytes): `fill_dynamic` copies the base values, the system's tracks and then the emitter's tracks change them, and `store_dynamic` packs them (variation clamps, degrees to radians, inactive modules as zero).
+- **One emitter's description,** baked to `EmitterParamsGPU` (1216 bytes) when its revision changes. The size curve and colour ramp are sampled 32 times.
+- **Static and per-frame values:** the params hold only what no track can change (shape, cone, inherit velocity, turbulence scale, flipbook, colour, collision, flags, curves). Everything a track can drive goes into each step's `EmitterFrameGPU` (272 bytes): `fill_dynamic` copies the base values, the system's tracks and then the emitter's tracks change them, and `store_dynamic` packs them (variation clamps, degrees to radians, inactive modules as zero).
   - Params slots: `speed` z inherit velocity, w speed stretch; `aspect` (aspect ratio, speed-aspect ratio, low and high speed); `flipbook` (frames, fps, end frame, loop start) and `flipbook_range` (start frame, start random count, loop-start random count, fps random); `info` w packs the alignment (bits 0 to 3), the mesh emission mode (4 to 7) and the mesh velocity mode (8 to 11). Still unwritten: `speed` x and y, `size` x to z, `shape_extents` w, `collision` w.
 - **Mesh shape** (`SHAPE_MESH`, FO4 NiPSysMeshEmitter): particles start on `emission_mesh` (triangle surfaces, in the emitter's own space; the converter bakes FO4's emitter-mesh node transforms in).
   - `mesh_emission`: Vertices, Face Centers, Edge Centers, Face Surface (a uniform point inside a triangle) or Edge Surface (a uniform point along an edge). Edges are each triangle edge once per surface, by vertex index.
@@ -159,6 +159,23 @@
 - Every setter bumps `revision`; a structure change (capacity, render mode, alignment, mesh, material, shadows, bounds, local space) makes the server rebuild the emitter's render objects.
 - Render modes: sprite (a MultiMesh of quads: camera-facing through `BILLBOARD_PARTICLES`, or velocity-aligned through the server's velocity material), mesh (a MultiMesh of the given mesh), medium (no geometry; the particles splat density into a `MediumInstance3D` set to particles).
 
+- **`forces`** (up to 8 `FxForce`, FO4's gravity, drag and bomb modifiers, more than one per emitter): their shapes go into the params, and each step's strength (0 when off) into `force_scale` in the frame. Slot i is array entry i, so a track's `force_index` names one; a null entry is an empty slot. A force's `changed` signal bumps the emitter's revision. Over 8, the rest are warned about and not simulated.
+- **`gravity_world_aligned`** (FO4's World Aligned): the built-in gravity is a world direction, turned into sim space each step, so a local-space effect keeps falling down when its node turns. For world-space emitters the sim axes are the world's, so it changes nothing.
+- **Inherit velocity:** `inherit_velocity_chance` (0 to 1, FO4's Chance To Inherit as a fraction) is the share of particles that inherit, and `inherit_velocity_random` varies each particle's multiplier by ± that fraction (FO4's Velocity Variation).
+- **Spin and axis:** `angular_speed_random_sign` gives each particle's spin speed a random sign (FO4's Random Rot Speed Sign). Mesh particles turn about `rotation_axis` (Y by default, which is the old behaviour), or a random axis per particle with `rotation_random_axis` (FO4's Random Axis and Axis). Sprites always turn in screen space.
+
+## modules/garden_fx/fx_force.h:FxForce
+
+- **One force on an emitter's particles** (Niagara's force modules; FO4's NiPSysGravityModifier, NiPSysDragModifier and NiPSysBombModifier). `center` and `axis` are in the emitter's own space (they move with `emitter_transform`); `world_axis` takes the axis as a world direction instead.
+- **Types**, by `strength`:
+  - Directional: an acceleration (m/s²) along the axis. Distance for the falloff: from the plane through the centre normal to the axis (FO4 planar gravity).
+  - Radial: away from the centre, negative pulls in. `symmetry` Spherical (from the point), Cylindrical (from the axis line) or Planar (from the plane through the centre normal to the axis). FO4's spherical gravity is a negative radial force; its bomb is a positive one, switched by a Force Active track.
+  - Vortex: a tangential acceleration around the axis line through the centre, right-handed about the axis for positive strength (counter-clockwise when the axis points at the viewer).
+  - Drag: a rate (1/s), exact e^(−rate·f·dt), on the velocity along the axis, or on the whole velocity when the axis is zero. Distance: from the centre. Drags apply after all accelerations and the built-in drag.
+  - Turbulence: curl noise like the built-in one, with its own `turbulence_scale` (1/m) and `turbulence_speed` (drift, 1/s). Distance: from the centre.
+- **Falloff f** at that distance: `decay` None (1), Linear (max(1 − rate·d, 0)) or Exponential (e^(−rate·d)), with `decay_rate` in 1/m. Then a `range` above zero keeps full strength out to the range and fades linearly to zero over `range_falloff` metres beyond it (zero falloff is a hard edge). Range 0 means no limit. FO4's decay formulas and whether its Range Falloff is an extra width or an end distance are not in nif.xml; the converter maps them once real field values are read.
+- **GPU:** `ForceGPU`, 3 vec4: centre and packed type, symmetry, decay and flags; unit axis and decay rate; range, falloff, turbulence scale and speed.
+
 ## modules/garden_fx/fx_track.h:FxTrack
 
 - **One animated emitter value** over emitter time, FO4's particle controllers (NiPSysEmitterCtlr, NiPSysModifierActiveCtlr and the speed, radius, life span, gravity strength, declination, planar angle and spin controllers).
@@ -166,6 +183,7 @@
 - **Flag targets** (Emitter Active and the module Active targets) are steps, FO4's bool keys: the value is the y of the last point at or before the track time (the first point's before it), on at 0.5 or more. Multiply is an AND.
 - **Track time,** after Gamebryo's controller time: t = emitter time × `frequency` + `phase`, then Loop, Reverse (ping-pong) or Clamp over `start_time..stop_time`. A `stop_time` at or below the start means the curve's `max_domain`. A zero span gives the start time.
 - **Gravity Strength** Replace keeps the gravity direction and sets its length (straight down if the gravity is zero); Multiply scales the vector.
+- **Force Strength** and **Force Active** drive the emitter's force at `force_index` (0 to 7); FO4's NiPSysGravityStrengthCtlr and NiPSysModifierActiveCtlr on one of several modifiers.
 - **Module Active** off zeroes that module's per-frame input: gravity, drag, radial acceleration or turbulence. Spin Active off gives new particles no spin speed and stops the spin of live ones.
 - Order: the system's tracks, then the emitter's, each in array order. Evaluation runs on the main thread at each step's emitter time, also through the preprocess steps.
 
@@ -184,6 +202,7 @@
 - **Spaces:** world-space emitters simulate relative to an anchor (the first position), drawn at a translation to the anchor, so floats keep their precision near the effect. Local-space emitters simulate in the node's space and draw at its transform.
 - **Seeds:** 0 on the node means a seed from the node's position, so two placements of the same effect differ but one placement repeats.
 - **Time:** the step is the process step times the effective time scale (the game scale times the debugger's user scale, 0 when frozen), capped at 0.1 s, times the instance's speed scale and the system's `speed_scale`. A paused node (by the tree's pause) steps 0.
+- **World rows:** each step also carries the world-to-sim rotation (the sim-to-world basis, orthonormalised and transposed), which turns world-aligned axes into sim space.
 - **Emitter velocity** for `inherit_velocity` comes from the real step, not the capped one, and is dropped above 100 m/s (a teleport). It restarts after the instance was hidden.
 - **Redraws:** while a visible unpaused emitter is still spawning (an emitter with tracks counts as spawning while it emits, since a track may turn it on), or spawned within the longest life it has spawned with since the start (`get_dynamic_max_lifetime` of each spawning step: the lifetime in relative mode, lifetime + lifetime_random in absolute mode), `frame_post_draw` asks for another frame, so effects keep moving in low-processor mode and in the editor, as GPUParticles do. A finished effect stops asking. Turning emitting back on asks for one frame to restart the loop.
 - **The default sprite material** keeps the instance scale (`FLAG_BILLBOARD_KEEP_SCALE`), since the particle size and aspect are in the MultiMesh transform. A sprite material of your own needs the same flag.
@@ -194,7 +213,8 @@
 
 ## modules/garden_fx/shaders/fx_sim.glsl
 
-- **Sim (one thread per slot):** spawn when the slot's ring index is in this step's range, with a sub-step age. A particle born `age` before the end of the step starts where the emitter was then (the end pose minus the emitter velocity times `age`), so a moving emitter leaves an even trail. Then gravity, radial acceleration, curl-noise turbulence, exact drag (v·e^(−drag·dt)), plane collision with bounce and friction, and spin.
+- **Sim (one thread per slot):** spawn when the slot's ring index is in this step's range, with a sub-step age. A particle born `age` before the end of the step starts where the emitter was then (the end pose minus the emitter velocity times `age`), so a moving emitter leaves an even trail. Then gravity (world-aligned if set), radial acceleration, curl-noise turbulence, the force list's accelerations, exact drag (v·e^(−drag·dt)), the force list's drags, plane collision with bounce and friction, and spin.
+- **Spawn order of the extra draws:** the inherit chance, the inherit variation and the spin sign are drawn last and only when in use, so effects without them keep their random sequence and look.
 - **MultiMesh write:** dead slots get a zero transform. Live slots get the colour times the ramp, custom data (rotation, life fraction, flipbook phase, random), the layout `BILLBOARD_PARTICLES` reads, and a basis whose X and Z columns are the size times the curve and whose Y column is the quad height (sprites: size times aspect plus speed stretch). In velocity alignment the Y column lies along the velocity.
 - **Flipbook:** the particle keeps its start frame (`extra.y`), its loop-start offset (`extra.x`) and its fps offset (`extra.w`); the write turns age or life fraction into a frame, wraps it into the loop range or holds the end, and writes frame / frames as the phase.
 - **Mesh shape:** a binary search over the running weights picks the element, then a uniform point on it (square-root barycentrics for a face). The random draws for the mesh shape, the random velocity axis, the loop start and the fps offset happen only when those are in use, so other emitters keep their random order.

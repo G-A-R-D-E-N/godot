@@ -271,6 +271,7 @@ void FxServer::_frame_pre_draw() {
 			Plane plane = sim_emitter.xform(source_plane);
 			Transform3D emit_xform = sim_emitter * em->get_emitter_transform();
 			pe.sim_to_world = _sim_to_world(inst, es);
+			Transform3D world_to_sim(pe.sim_to_world.basis.orthonormalized().transposed(), Vector3());
 			if (es.render_mode == FxEmitter::RENDER_MEDIUM) {
 				pe.medium_target = inst->medium_target;
 				pe.medium_density = em->get_medium_density();
@@ -306,6 +307,7 @@ void FxServer::_frame_pre_draw() {
 				GardenFx::EmitterFrameGPU f = {};
 				_fx_store_rows(emit_xform, f.emitter_rows);
 				em->store_dynamic(dyn, f);
+				_fx_store_rows(world_to_sim, f.world_rows);
 				Vector3 velocity;
 				if (es.has_previous && raw_dt > 0.0 && it == pre_iterations) {
 					velocity = (emit_xform.origin - es.previous_origin) / raw_dt;

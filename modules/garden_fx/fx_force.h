@@ -1,0 +1,96 @@
+#pragma once
+
+#include "core/io/resource.h"
+#include "core/math/vector3.h"
+
+namespace GardenFx {
+
+enum ForceFlags : uint32_t {
+	FORCE_FLAG_WORLD_AXIS = 1,
+};
+
+struct ForceGPU {
+	float center_type[4];
+	float axis_decay[4];
+	float shape[4];
+};
+static_assert(sizeof(ForceGPU) == 48, "ForceGPU must match ForceParams in fx_sim.glsl");
+
+} // namespace GardenFx
+
+class FxForce : public Resource {
+	GDCLASS(FxForce, Resource);
+
+public:
+	enum Type {
+		TYPE_DIRECTIONAL,
+		TYPE_RADIAL,
+		TYPE_VORTEX,
+		TYPE_DRAG,
+		TYPE_TURBULENCE,
+	};
+
+	enum Symmetry {
+		SYMMETRY_SPHERICAL,
+		SYMMETRY_CYLINDRICAL,
+		SYMMETRY_PLANAR,
+	};
+
+	enum Decay {
+		DECAY_NONE,
+		DECAY_LINEAR,
+		DECAY_EXPONENTIAL,
+	};
+
+private:
+	bool enabled = true;
+	Type type = TYPE_DIRECTIONAL;
+	float strength = 1.0f;
+	Vector3 center;
+	Vector3 axis = Vector3(0, -1, 0);
+	bool world_axis = false;
+	Symmetry symmetry = SYMMETRY_SPHERICAL;
+	Decay decay = DECAY_NONE;
+	float decay_rate = 0.0f;
+	float range = 0.0f;
+	float range_falloff = 0.0f;
+	float turbulence_scale = 1.0f;
+	float turbulence_speed = 0.25f;
+
+protected:
+	static void _bind_methods();
+
+public:
+	void fill_gpu(GardenFx::ForceGPU &r_force) const;
+
+	void set_enabled(bool p_enabled);
+	bool is_enabled() const { return enabled; }
+	void set_type(Type p_type);
+	Type get_type() const { return type; }
+	void set_strength(float p_strength);
+	float get_strength() const { return strength; }
+	void set_center(const Vector3 &p_center);
+	Vector3 get_center() const { return center; }
+	void set_axis(const Vector3 &p_axis);
+	Vector3 get_axis() const { return axis; }
+	void set_world_axis(bool p_world);
+	bool is_world_axis() const { return world_axis; }
+	void set_symmetry(Symmetry p_symmetry);
+	Symmetry get_symmetry() const { return symmetry; }
+	void set_decay(Decay p_decay);
+	Decay get_decay() const { return decay; }
+	void set_decay_rate(float p_rate);
+	float get_decay_rate() const { return decay_rate; }
+	void set_range(float p_range);
+	float get_range() const { return range; }
+	void set_range_falloff(float p_width);
+	float get_range_falloff() const { return range_falloff; }
+	void set_turbulence_scale(float p_scale);
+	float get_turbulence_scale() const { return turbulence_scale; }
+	void set_turbulence_speed(float p_speed);
+	float get_turbulence_speed() const { return turbulence_speed; }
+};
+
+VARIANT_ENUM_CAST(FxForce::Type);
+VARIANT_ENUM_CAST(FxForce::Symmetry);
+VARIANT_ENUM_CAST(FxForce::Decay);

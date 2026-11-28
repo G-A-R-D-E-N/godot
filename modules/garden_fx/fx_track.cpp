@@ -10,6 +10,7 @@ bool FxTrack::is_flag_target(Target p_target) {
 		case TARGET_RADIAL_ACTIVE:
 		case TARGET_TURBULENCE_ACTIVE:
 		case TARGET_SPIN_ACTIVE:
+		case TARGET_FORCE_ACTIVE:
 			return true;
 		default:
 			return false;
@@ -159,6 +160,14 @@ void FxTrack::apply(double p_time, GardenFx::EmitterDynamic &r_dynamic) const {
 		case TARGET_SPIN_ACTIVE:
 			flag(r_dynamic.spin_active);
 			break;
+		case TARGET_FORCE_STRENGTH:
+			value(r_dynamic.force_strength[force_index]);
+			break;
+		case TARGET_FORCE_ACTIVE: {
+			bool on = !r_dynamic.force_inactive[force_index];
+			flag(on);
+			r_dynamic.force_inactive[force_index] = !on;
+		} break;
 	}
 }
 
@@ -212,6 +221,11 @@ void FxTrack::set_stop_time(float p_time) {
 	emit_changed();
 }
 
+void FxTrack::set_force_index(int p_index) {
+	force_index = CLAMP(p_index, 0, int(GardenFx::MAX_FORCES) - 1);
+	emit_changed();
+}
+
 void FxTrack::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_enabled", "enabled"), &FxTrack::set_enabled);
 	ClassDB::bind_method(D_METHOD("is_enabled"), &FxTrack::is_enabled);
@@ -233,11 +247,14 @@ void FxTrack::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_start_time"), &FxTrack::get_start_time);
 	ClassDB::bind_method(D_METHOD("set_stop_time", "seconds"), &FxTrack::set_stop_time);
 	ClassDB::bind_method(D_METHOD("get_stop_time"), &FxTrack::get_stop_time);
+	ClassDB::bind_method(D_METHOD("set_force_index", "index"), &FxTrack::set_force_index);
+	ClassDB::bind_method(D_METHOD("get_force_index"), &FxTrack::get_force_index);
 	ClassDB::bind_method(D_METHOD("get_track_time", "emitter_time"), &FxTrack::get_track_time);
 	ClassDB::bind_method(D_METHOD("sample", "emitter_time"), &FxTrack::sample);
 
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "enabled"), "set_enabled", "is_enabled");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "target", PROPERTY_HINT_ENUM, "Spawn Rate,Emitter Active,Speed,Speed Random,Lifetime,Lifetime Random,Size,Size Random,Declination,Declination Random,Planar Angle,Planar Angle Random,Rotation,Rotation Random,Angular Speed,Angular Speed Random,Gravity Strength,Gravity Active,Drag,Drag Active,Radial Accel,Radial Active,Turbulence Strength,Turbulence Active,Spin Active"), "set_target", "get_target");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "target", PROPERTY_HINT_ENUM, "Spawn Rate,Emitter Active,Speed,Speed Random,Lifetime,Lifetime Random,Size,Size Random,Declination,Declination Random,Planar Angle,Planar Angle Random,Rotation,Rotation Random,Angular Speed,Angular Speed Random,Gravity Strength,Gravity Active,Drag,Drag Active,Radial Accel,Radial Active,Turbulence Strength,Turbulence Active,Spin Active,Force Strength,Force Active"), "set_target", "get_target");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "force_index", PROPERTY_HINT_RANGE, "0,7,1"), "set_force_index", "get_force_index");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "curve", PROPERTY_HINT_RESOURCE_TYPE, "Curve"), "set_curve", "get_curve");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "value_scale", PROPERTY_HINT_RANGE, "-10000,10000,0.001,or_less,or_greater"), "set_value_scale", "get_value_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "blend", PROPERTY_HINT_ENUM, "Replace,Multiply"), "set_blend", "get_blend");
@@ -273,6 +290,8 @@ void FxTrack::_bind_methods() {
 	BIND_ENUM_CONSTANT(TARGET_TURBULENCE_STRENGTH);
 	BIND_ENUM_CONSTANT(TARGET_TURBULENCE_ACTIVE);
 	BIND_ENUM_CONSTANT(TARGET_SPIN_ACTIVE);
+	BIND_ENUM_CONSTANT(TARGET_FORCE_STRENGTH);
+	BIND_ENUM_CONSTANT(TARGET_FORCE_ACTIVE);
 	BIND_ENUM_CONSTANT(BLEND_REPLACE);
 	BIND_ENUM_CONSTANT(BLEND_MULTIPLY);
 	BIND_ENUM_CONSTANT(CYCLE_LOOP);
