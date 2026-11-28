@@ -353,10 +353,6 @@ SSEffects::SSEffects() {
 		sampler.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_BORDER;
 		sampler.border_color = RD::SAMPLER_BORDER_COLOR_INT_TRANSPARENT_BLACK;
 		cortao.border_uint_sampler = RD::get_singleton()->sampler_create(sampler);
-		sampler.repeat_u = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
-		sampler.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
-		sampler.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
-		cortao.clamp_sampler = RD::get_singleton()->sampler_create(sampler);
 
 		RD::TextureFormat tf;
 		tf.format = RD::DATA_FORMAT_R16_UINT;
@@ -737,7 +733,6 @@ SSEffects::~SSEffects() {
 		cortao.main_shader.version_free(cortao.main_shader_version);
 		cortao.filter_shader.version_free(cortao.filter_shader_version);
 		RD::get_singleton()->free_rid(cortao.border_uint_sampler);
-		RD::get_singleton()->free_rid(cortao.clamp_sampler);
 		RD::get_singleton()->free_rid(cortao.occluder_table);
 	}
 
@@ -1930,10 +1925,7 @@ bool SSEffects::cortao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffe
 		return false;
 	}
 
-	uint32_t mipmaps = 1;
-	while (mipmaps < CORTAO_MAX_MIPMAPS && (largest >> mipmaps) > 0) {
-		mipmaps++;
-	}
+	const uint32_t mipmaps = MIN(uint32_t(CORTAO_MAX_MIPMAPS), Math::nearest_shift(uint32_t(largest)));
 	const bool filter = p_settings.filter > 0;
 
 	if (p_cortao_buffers.size != size || p_cortao_buffers.mipmaps != mipmaps || p_cortao_buffers.filter != filter) {
@@ -2033,7 +2025,7 @@ void SSEffects::generate_cortao(Ref<RenderSceneBuffersRD> p_render_buffers, CORT
 	{
 		RID shader = cortao.prepass_shader.version_get_shader(cortao.prepass_shader_version, 0);
 
-		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ cortao.clamp_sampler, depth_texture }));
+		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ gtao.point_sampler, depth_texture }));
 		RD::Uniform u_normal(RD::UNIFORM_TYPE_IMAGE, 1, p_normal_buffer);
 
 		thread_local LocalVector<RD::Uniform> u_outputs;
@@ -2056,7 +2048,7 @@ void SSEffects::generate_cortao(Ref<RenderSceneBuffersRD> p_render_buffers, CORT
 
 		RD::Uniform u_packed(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ cortao.border_uint_sampler, packed_mips }));
 		RD::Uniform u_normal(RD::UNIFORM_TYPE_IMAGE, 1, p_normal_buffer);
-		RD::Uniform u_table(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ cortao.clamp_sampler, cortao.occluder_table }));
+		RD::Uniform u_table(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ gtao.point_sampler, cortao.occluder_table }));
 		RD::Uniform u_output(RD::UNIFORM_TYPE_IMAGE, 0, ao_raw);
 
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, cortao.main_pipelines[mode].get_rid());
@@ -2073,7 +2065,7 @@ void SSEffects::generate_cortao(Ref<RenderSceneBuffersRD> p_render_buffers, CORT
 		RID shader = cortao.filter_shader.version_get_shader(cortao.filter_shader_version, mode);
 
 		RD::Uniform u_packed(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ cortao.border_uint_sampler, packed_base }));
-		RD::Uniform u_ao(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ cortao.clamp_sampler, ao_raw }));
+		RD::Uniform u_ao(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ gtao.point_sampler, ao_raw }));
 		RD::Uniform u_output(RD::UNIFORM_TYPE_IMAGE, 0, ao_final);
 
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, cortao.filter_pipelines[mode].get_rid());

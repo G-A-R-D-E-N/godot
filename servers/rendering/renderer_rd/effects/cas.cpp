@@ -71,7 +71,6 @@ void CAS::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_rd_te
 	RD::TextureFormat source_format = RD::get_singleton()->texture_get_format(p_source_rd_texture);
 	Size2i source_size = Size2i(source_format.width, source_format.height);
 	Size2i dest_size = p_render_buffers->get_target_size();
-	ERR_FAIL_COND(!supports_sizes(source_size, dest_size));
 
 	CASMode mode = source_size == dest_size ? CAS_MODE_SHARPEN : CAS_MODE_SCALE;
 

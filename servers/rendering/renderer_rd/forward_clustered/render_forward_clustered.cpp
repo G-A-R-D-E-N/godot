@@ -1578,12 +1578,8 @@ void RenderForwardClustered::setup_added_decal(const Transform3D &p_transform, c
 
 /* Render scene */
 
-bool RenderForwardClustered::_ssao_uses_gtao(const Projection &p_projection) const {
-	return GLOBAL_GET_CACHED(int, "rendering/environment/ao/backend") == 1 && !p_projection.is_orthogonal();
-}
-
-bool RenderForwardClustered::_ssao_uses_cortao(const Projection &p_projection) const {
-	return GLOBAL_GET_CACHED(int, "rendering/environment/ao/backend") == 2 && !p_projection.is_orthogonal();
+int RenderForwardClustered::_ssao_backend(const Projection &p_projection) const {
+	return p_projection.is_orthogonal() ? 0 : GLOBAL_GET_CACHED(int, "rendering/environment/ao/backend");
 }
 
 RID RenderForwardClustered::_get_aerial_perspective_texture(RID p_environment) const {
@@ -1601,7 +1597,8 @@ void RenderForwardClustered::_process_ssao(Ref<RenderSceneBuffersRD> p_render_bu
 
 	RENDER_TIMESTAMP("Process SSAO");
 
-	if (_ssao_uses_cortao(p_projections[0])) {
+	const int ao_backend = _ssao_backend(p_projections[0]);
+	if (ao_backend == 2) {
 		if (p_render_buffers->has_texture(RB_SCOPE_GTAO, RB_GTAO_DEPTH)) {
 			p_render_buffers->clear_context(RB_SCOPE_GTAO);
 			rb_data->ss_effects_data.gtao = RendererRD::SSEffects::GTAORenderBuffers();
@@ -1639,7 +1636,7 @@ void RenderForwardClustered::_process_ssao(Ref<RenderSceneBuffersRD> p_render_bu
 		rb_data->ss_effects_data.cortao = RendererRD::SSEffects::CORTAORenderBuffers();
 	}
 
-	if (_ssao_uses_gtao(p_projections[0])) {
+	if (ao_backend == 1) {
 		RendererRD::SSEffects::GTAOSettings gtao_settings;
 		gtao_settings.radius = environment_get_ssao_radius(p_environment);
 		gtao_settings.intensity = environment_get_ssao_intensity(p_environment);
@@ -2095,7 +2092,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		if (p_use_ssao || use_gather_ssil) {
 			RENDER_TIMESTAMP("Prepare Depth for SSAO/SSIL");
 			// Convert our depth buffer data to linear data in
-			if (use_gather_ssil || (!_ssao_uses_gtao(p_render_data->scene_data->view_projection[0]) && !_ssao_uses_cortao(p_render_data->scene_data->view_projection[0]))) {
+			if (use_gather_ssil || _ssao_backend(p_render_data->scene_data->view_projection[0]) == 0) {
 				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 					ss_effects->downsample_depth(rb, v, p_render_data->scene_data->view_projection[v]);
 				}

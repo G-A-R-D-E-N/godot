@@ -118,6 +118,7 @@ private:
 		bool flip = false;
 		uint64_t last_frame = 0;
 		bool counted = false;
+		DirectDebugRest debug_rest;
 		uint64_t table_generation = 0;
 		Transform3D last_camera;
 		Projection last_projection;
@@ -259,6 +260,7 @@ private:
 	static Vector<String> _trace_modes();
 	bool _ensure_hw();
 	bool _ensure_quarter_hw();
+	void _reset_emitter_hit_hist();
 	void _filter(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const Settings &p_settings, bool p_external);
 	void _resolve(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const FrameInput &p_input);
 	RID _dump_target(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const StringName &p_name, RD::DataFormat p_format, RID p_unused);

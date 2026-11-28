@@ -41,7 +41,7 @@ void cortao_writeFilterOutput(ivec2 p_pixel, float p_ao) {
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 void main() {
-	uvec2 resolution = uvec2(params.cortao.packedResolution & 0xFFFFu, params.cortao.packedResolution >> 16u);
+	uvec2 resolution = cortao_getResolution(params.cortao.packedResolution);
 	ivec2 base = ivec2(gl_GlobalInvocationID.xy) * 2;
 	for (int i = 0; i < 4; i++) {
 		ivec2 pixel = base + ivec2(i & 1, i >> 1);

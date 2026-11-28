@@ -66,7 +66,7 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 void main() {
 	uvec2 pixel = gl_WorkGroupID.xy * gl_WorkGroupSize.xy + deinterleave(gl_LocalInvocationIndex);
-	uvec2 resolution = uvec2(params.cortao.packedResolution & 0xFFFFu, params.cortao.packedResolution >> 16u);
+	uvec2 resolution = cortao_getResolution(params.cortao.packedResolution);
 	if (any(greaterThanEqual(pixel, resolution))) {
 		return;
 	}

@@ -213,6 +213,7 @@ private:
 		uint32_t history_set = 0;
 		uint32_t head_state_set = 0;
 		uint64_t last_frame = 0;
+		RendererRD::DirectDebugRest debug_rest;
 		bool swap_sets = false;
 		bool swap_head_state = false;
 

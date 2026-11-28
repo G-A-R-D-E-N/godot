@@ -702,7 +702,6 @@ private:
 		RID filter_shader_version;
 		PipelineDeferredRD filter_pipelines[CORTAO_FILTER_MAX];
 		RID border_uint_sampler;
-		RID clamp_sampler;
 		RID occluder_table;
 	} cortao;
 

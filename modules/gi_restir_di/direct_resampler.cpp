@@ -443,6 +443,7 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		viewport.instantiate();
 		rb->set_custom_data(RB_SCOPE_DI_RESAMPLED, viewport);
 	}
+	const bool debug_due = emitter_active && viewport->debug_rest.due(p_input.camera, 30);
 	const bool reservoir_sets = settings.reservoirs != RESERVOIRS_OFF;
 	const bool head_state = settings.head_rank_visible && settings.head > 0;
 	if (viewport->size != size || viewport->head != settings.head || viewport->tail_samples != settings.tail_samples || viewport->reservoir_sets != reservoir_sets || viewport->head_state != head_state || viewport->emitters != emitter_active || viewport->emitter_temporal != emitter_temporal || !rb->has_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_RECORD)) {
@@ -696,71 +697,67 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(size.x), 8u), Math::division_round_up(uint32_t(size.y), 8u), 1);
 	rd->compute_list_end();
 	rd->draw_command_end_label();
-	if (emitter_active && p_input.frame >= 30) {
-		static bool rdi_samples_printed = false;
-		if (!rdi_samples_printed) {
-			rdi_samples_printed = true;
-			const Vector<uint8_t> data = rd->buffer_get_data(emitter_samples);
-			const uint32_t pixels = uint32_t(size.x) * uint32_t(size.y);
-			uint32_t nonzero = 0;
-			uint32_t rejected_area = 0;
-			uint32_t rejected_cos = 0;
-			uint32_t rejected_cos_room = 0;
-			uint32_t room_cos[257] = {};
-			uint32_t rejected_shadow = 0;
-			uint32_t rejected_other = 0;
-			float best = 0.0f;
-			Vector3 best_color;
-			double sum_r = 0.0;
-			double sum_g = 0.0;
-			double sum_b = 0.0;
-			const float *floats = reinterpret_cast<const float *>(data.ptr());
-			if (data.size() >= int(pixels) * 32) {
-				for (uint32_t i = 0; i < pixels; i++) {
-					const int o = int(i) * 8;
-					const float geometric = floats[o + 3];
-					const float lum = floats[o + 4] + floats[o + 5] + floats[o + 6];
-					if (geometric > 0.0f && lum > 0.0f) {
-						nonzero++;
-						sum_r += double(floats[o + 4]);
-						sum_g += double(floats[o + 5]);
-						sum_b += double(floats[o + 6]);
-						if (lum > best) {
-							best = lum;
-							best_color = Vector3(floats[o + 4], floats[o + 5], floats[o + 6]);
-						}
-					}
-					const uint32_t reason = uint32_t(floats[o + 7]);
-					if (reason == 1) {
-						rejected_area++;
-					} else if (reason == 2) {
-						rejected_shadow++;
-					} else if (reason == 3) {
-						rejected_cos++;
-					} else if (reason >= 100u && reason < 400u) {
-						rejected_cos_room++;
-						room_cos[reason - 100u]++;
-					} else if (reason != 0) {
-						rejected_other++;
+	if (emitter_active && debug_due) {
+		const Vector<uint8_t> data = rd->buffer_get_data(emitter_samples);
+		const uint32_t pixels = uint32_t(size.x) * uint32_t(size.y);
+		uint32_t nonzero = 0;
+		uint32_t rejected_area = 0;
+		uint32_t rejected_cos = 0;
+		uint32_t rejected_cos_room = 0;
+		uint32_t room_cos[257] = {};
+		uint32_t rejected_shadow = 0;
+		uint32_t rejected_other = 0;
+		float best = 0.0f;
+		Vector3 best_color;
+		double sum_r = 0.0;
+		double sum_g = 0.0;
+		double sum_b = 0.0;
+		const float *floats = reinterpret_cast<const float *>(data.ptr());
+		if (data.size() >= int(pixels) * 32) {
+			for (uint32_t i = 0; i < pixels; i++) {
+				const int o = int(i) * 8;
+				const float geometric = floats[o + 3];
+				const float lum = floats[o + 4] + floats[o + 5] + floats[o + 6];
+				if (geometric > 0.0f && lum > 0.0f) {
+					nonzero++;
+					sum_r += double(floats[o + 4]);
+					sum_g += double(floats[o + 5]);
+					sum_b += double(floats[o + 6]);
+					if (lum > best) {
+						best = lum;
+						best_color = Vector3(floats[o + 4], floats[o + 5], floats[o + 6]);
 					}
 				}
-			}
-			const double sum_lum = sum_r * 0.2126 + sum_g * 0.7152 + sum_b * 0.0722;
-			uint32_t room_ids = 0;
-			uint32_t top_room = 0;
-			uint32_t top_room_count = 0;
-			for (uint32_t i = 0; i < 257; i++) {
-				if (room_cos[i] != 0) {
-					room_ids++;
-					if (room_cos[i] > top_room_count) {
-						top_room_count = room_cos[i];
-						top_room = i;
-					}
+				const uint32_t reason = uint32_t(floats[o + 7]);
+				if (reason == 1) {
+					rejected_area++;
+				} else if (reason == 2) {
+					rejected_shadow++;
+				} else if (reason == 3) {
+					rejected_cos++;
+				} else if (reason >= 100u && reason < 400u) {
+					rejected_cos_room++;
+					room_cos[reason - 100u]++;
+				} else if (reason != 0) {
+					rejected_other++;
 				}
 			}
-			print_line(vformat("DIRECT_EMITTERS samples: pixels %d nonzero %d best_lum %.4f best_rgb %.3f %.3f %.3f rejected_area %d rejected_cos %d rejected_cos_room %d room_ids %d top_room %d top_room_count %d rejected_shadow %d rejected_other %d sample_sum_rgb %.6f %.6f %.6f sample_sum_lum %.6f", int(pixels), int(nonzero), best, best_color.x, best_color.y, best_color.z, int(rejected_area), int(rejected_cos), int(rejected_cos_room), int(room_ids), top_room > 0 ? int(top_room - 1) : -1, int(top_room_count), int(rejected_shadow), int(rejected_other), sum_r, sum_g, sum_b, sum_lum));
-			emitter_samples_before = data;
 		}
+		const double sum_lum = sum_r * 0.2126 + sum_g * 0.7152 + sum_b * 0.0722;
+		uint32_t room_ids = 0;
+		uint32_t top_room = 0;
+		uint32_t top_room_count = 0;
+		for (uint32_t i = 0; i < 257; i++) {
+			if (room_cos[i] != 0) {
+				room_ids++;
+				if (room_cos[i] > top_room_count) {
+					top_room_count = room_cos[i];
+					top_room = i;
+				}
+			}
+		}
+		print_line(vformat("DIRECT_EMITTERS samples: pixels %d nonzero %d best_lum %.4f best_rgb %.3f %.3f %.3f rejected_area %d rejected_cos %d rejected_cos_room %d room_ids %d top_room %d top_room_count %d rejected_shadow %d rejected_other %d sample_sum_rgb %.6f %.6f %.6f sample_sum_lum %.6f eye (%.2f %.2f %.2f)", int(pixels), int(nonzero), best, best_color.x, best_color.y, best_color.z, int(rejected_area), int(rejected_cos), int(rejected_cos_room), int(room_ids), top_room > 0 ? int(top_room - 1) : -1, int(top_room_count), int(rejected_shadow), int(rejected_other), sum_r, sum_g, sum_b, sum_lum, p_input.camera.origin.x, p_input.camera.origin.y, p_input.camera.origin.z));
+		emitter_samples_before = data;
 	}
 	if (emitter_active && settings.emitter_spatial && emitter_spatial_pipeline.get_rid().is_valid()) {
 		const RID emitter_spatial_rid = shader->version_get_shader(shader_version, VARIANT_EMITTER_SPATIAL);
@@ -774,35 +771,31 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		rd->compute_list_end();
 		rd->draw_command_end_label();
 	}
-	if (emitter_active && settings.emitter_spatial && p_input.frame >= 30) {
-		static bool spatial_change_printed = false;
-		if (!spatial_change_printed && emitter_samples_before.size() >= int(uint32_t(size.x) * uint32_t(size.y)) * 32) {
-			spatial_change_printed = true;
-			const Vector<uint8_t> after = rd->buffer_get_data(emitter_samples);
-			const uint32_t pixels = uint32_t(size.x) * uint32_t(size.y);
-			uint32_t changed = 0;
-			if (after.size() >= int(pixels) * 32) {
-				const float *before_floats = reinterpret_cast<const float *>(emitter_samples_before.ptr());
-				const float *after_floats = reinterpret_cast<const float *>(after.ptr());
-				for (uint32_t i = 0; i < pixels; i++) {
-					const int o = int(i) * 8;
-					for (int k = 0; k < 8; k++) {
-						if (before_floats[o + k] != after_floats[o + k]) {
-							changed++;
-							break;
-						}
+	if (emitter_active && settings.emitter_spatial && debug_due && emitter_samples_before.size() >= int(uint32_t(size.x) * uint32_t(size.y)) * 32) {
+		const Vector<uint8_t> after = rd->buffer_get_data(emitter_samples);
+		const uint32_t pixels = uint32_t(size.x) * uint32_t(size.y);
+		uint32_t changed = 0;
+		if (after.size() >= int(pixels) * 32) {
+			const float *before_floats = reinterpret_cast<const float *>(emitter_samples_before.ptr());
+			const float *after_floats = reinterpret_cast<const float *>(after.ptr());
+			for (uint32_t i = 0; i < pixels; i++) {
+				const int o = int(i) * 8;
+				for (int k = 0; k < 8; k++) {
+					if (before_floats[o + k] != after_floats[o + k]) {
+						changed++;
+						break;
 					}
 				}
 			}
-			uint32_t temporal_merged = 0;
-		if (emitter_reuse_counters.is_valid()) {
-			const Vector<uint8_t> reuse = rd->buffer_get_data(emitter_reuse_counters);
-			if (reuse.size() >= 8) {
-				temporal_merged = reinterpret_cast<const uint32_t *>(reuse.ptr())[0];
-			}
 		}
-		print_line(vformat("DIRECT_EMITTERS reuse: temporal_accepted %d spatial_pixels_rewritten %d", int(temporal_merged), int(changed)));
+		uint32_t temporal_merged = 0;
+	if (emitter_reuse_counters.is_valid()) {
+		const Vector<uint8_t> reuse = rd->buffer_get_data(emitter_reuse_counters);
+		if (reuse.size() >= 8) {
+			temporal_merged = reinterpret_cast<const uint32_t *>(reuse.ptr())[0];
 		}
+	}
+	print_line(vformat("DIRECT_EMITTERS reuse: temporal_accepted %d spatial_pixels_rewritten %d", int(temporal_merged), int(changed)));
 	}
 	if (emitter_active && settings.emitter_debug_reuse_readback && p_input.frame >= 31 && p_input.frame % 30 == 1 && emitter_reuse_counters.is_valid()) {
 		const Vector<uint8_t> reuse = rd->buffer_get_data(emitter_reuse_counters);

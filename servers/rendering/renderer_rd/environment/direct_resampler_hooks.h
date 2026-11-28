@@ -53,6 +53,26 @@ struct DirectFrameView {
 	uint64_t frame = 0;
 };
 
+struct DirectDebugRest {
+	Vector3 eye;
+	uint32_t still = 0;
+	uint32_t printed = 0;
+
+	bool due(const Transform3D &p_camera, uint32_t p_frames) {
+		if (p_camera.origin.distance_squared_to(eye) > 0.0625f) {
+			eye = p_camera.origin;
+			still = 0;
+			return false;
+		}
+		still++;
+		return still == p_frames && printed++ < 8;
+	}
+
+	bool armed(uint32_t p_frames) const {
+		return still == p_frames && printed < 8;
+	}
+};
+
 class DirectResampler {
 	static inline DirectResampler *singleton = nullptr;
 
