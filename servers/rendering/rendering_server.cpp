@@ -3868,9 +3868,13 @@ void RenderingServer::init() {
 		};
 		ProjectSettings *settings = ProjectSettings::get_singleton();
 		for (const char *const *pair : renamed_settings) {
-			if (settings->has_setting(pair[0])) {
+			if (!settings->has_setting(pair[0])) {
+				continue;
+			}
+			if (settings->get_setting(pair[1]) == settings->property_get_revert(pair[1])) {
 				settings->set_setting(pair[1], settings->get_setting(pair[0]));
 			}
+			settings->set_setting(pair[0], Variant());
 		}
 	}
 
