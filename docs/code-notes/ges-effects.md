@@ -73,12 +73,12 @@
   - The layout is rebuilt only when `layout_version` changes or the visible set changes.
 - **Resolve, once a frame:**
   - One workgroup per brick, one thread per stored sample.
-  - Analytic sources are evaluated in place, with heat = density × `temperature`. Splat sources read the fixed-point accumulator: two regions per instance, density × 4096 and heat × 4096, a uint per lattice point each. So a splat instance takes twice its lattice points of `splat_capacity`.
-  - The noise and the instance density scale multiply density and heat alike, so they leave the temperature unchanged.
+  - Analytic sources are evaluated in place, with heat = density × `temperature`. Splat sources read the fixed-point accumulator, a uint per lattice point: density × 4096, and for a hot instance a second region of heat × 4096. Hot means a splat source whose material has `temperature_scale` above 0, the only case the march reads heat in. So a cold splat instance (steam) takes its lattice points of `splat_capacity`, exactly as before heat existed, and a hot one twice that. A cold instance has the no-slot heat offset and resolves heat 0. A material crossing `temperature_scale` 0 forces a relayout.
+  - The noise and the instance density scale multiply density and heat alike, so they leave the temperature unchanged. Density takes them in the order the density-only resolve used (noise, then scale), so it is bit-identical to it.
   - The accumulator is cleared after the resolve, ready for the next frame's splats.
   - Every brick is re-resolved each frame in version 1. That is simple and lets the noise scroll; static media can skip it later.
 - **Per view:**
-  - The instances go to view space; boxes wholly behind the camera are dropped.
+  - The instances go to view space; boxes wholly behind the camera are dropped. The lamp and sun self-shadow marches loop over the same list, so in version 1 a medium behind the camera does not shadow one in front of it. With the sun behind the camera the 10 km sun march is where this shows.
   - Each visible instance gets view-to-box and box-to-camera-relative transforms. They are built in double precision on the CPU, so large world coordinates keep their precision on the GPU.
   - The ambient pass runs first, then the march.
 - **`get_splat_target`** gives garden_fx the accumulator buffer, the instance's density and heat offsets, its lattice size and the world-to-lattice transform.
@@ -119,7 +119,7 @@
   - The representative depth is the opacity-weighted mean depth.
   - The fog to that depth is rebuilt as the scene shader builds it, in the non-legacy blend: depth fog, then aerial perspective, then volumetric fog, then the water override.
   - Then C = T·C_s + (1 − T)·F + T_f·M.
-  - The write goes straight into the internal colour texture.
+  - The write goes straight into the internal colour texture, clamped to 65504 (`MEDIA_HALF_MAX`, the largest half float), so a flame of thousands of kelvin at a low exposure cannot write Inf into the rgba16f target.
 
 ## servers/rendering/renderer_rd/environment/media_renderer_hooks.h:MediaSplatTarget
 
@@ -260,6 +260,7 @@
 - **Mesh shape:** a binary search over the running weights picks the element, then a uniform point on it (square-root barycentrics for a face). The random draws for the mesh shape, the random velocity axis, the loop start and the fps offset happen only when those are in use, so other emitters keep their random order.
 - **Splat (MODE_SPLAT):** one thread per live particle. The radius is half the particle's size in lattice points, clamped to the emitter's maximum. The kernel (1 − d²/R²)² adds fixed-point density with atomics.
 - **Heat:** with `medium_temperature` or `medium_temperature_end` above 0, each voxel also gets the same kernel share times the particle's temperature in kK, linear from `medium_temperature` at birth to `medium_temperature_end` at death (a flame puff cools as it rises and mixes). It uses the same dither, so heat / density in a voxel is the density-weighted temperature of the puffs in it. Emitters at 0 K write no heat and keep their result exactly.
+- **Heat limits:** both temperatures are clamped to `MEDIA_MAX_KELVIN` (6000 K, the top of the blackbody table, so nothing visible is lost) before they reach the push constants. One heat contribution is then at most 6 × 2^20 units, so heat wraps the 32-bit accumulator no sooner than density does by more than that factor. A target without a heat region (its material has `temperature_scale` 0) gets no heat writes. An emitter that sets only `medium_temperature` cools to 0 K at death and goes dark below about 700 K: set `medium_temperature_end` for a puff that dies hot.
 - **Mass conservation** (`medium_conserve_mass`, on by default): the peak density is scaled by (R_birth / R)³, both radii in lattice points after the clamp, so a puff keeps its total amount as it grows (the kernel integrates to 32πR³/105). `medium_density` is then the density at birth. Off, the peak stays at `medium_density` and a growing puff gains mass.
 - **Rounding:** each voxel's fixed-point amount is rounded with a hash dither (particle, age and voxel), not to nearest, so a large thin puff keeps its rim and its total in the mean instead of dropping every voxel under half a unit. One contribution is capped at 2^20 units (256 density at the 4096 scale), so a shrinking puff (ratio up to 512) cannot wrap the 32-bit accumulator unless thousands overlap one voxel.
 - The size curve is sampled over its own domain (`min_domain + t · domain_range`), not over 0..1.

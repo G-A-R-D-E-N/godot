@@ -28,6 +28,10 @@ static void _store_projection(const Projection &p_projection, float *r_columns) 
 	}
 }
 
+static bool _wants_heat(const GardenMediaServer::Snapshot &p_snapshot) {
+	return p_snapshot.source == GardenMediaServer::SOURCE_SPLAT && p_snapshot.medium.temperature_scale > 0.0f;
+}
+
 static Vector3i _bricks_for(const AABB &p_bounds, float p_voxel) {
 	float cell = p_voxel * float(MediaRendererRD::BRICK_CELLS);
 	return Vector3i(
@@ -185,12 +189,16 @@ void MediaRendererRD::_layout() {
 			warned_atlas = true;
 			WARN_PRINT(vformat("Garden media: the brick atlas is full (%d bricks), so some media are not drawn. Raise %s.", int(atlas_slots), GARDEN_MEDIA_SETTING("atlas_bricks")));
 		}
+		a.hot = _wants_heat(s);
 		if (s.source == GardenMediaServer::SOURCE_SPLAT) {
 			uint32_t points = uint32_t(a.lattice.x) * uint32_t(a.lattice.y) * uint32_t(a.lattice.z);
-			if (uint64_t(accum_cursor) + uint64_t(points) * 2u <= uint64_t(accum_capacity)) {
+			uint32_t regions = a.hot ? 2u : 1u;
+			if (uint64_t(accum_cursor) + uint64_t(points) * regions <= uint64_t(accum_capacity)) {
 				a.accum_offset = accum_cursor;
-				a.heat_offset = accum_cursor + points;
-				accum_cursor += points * 2u;
+				if (a.hot) {
+					a.heat_offset = accum_cursor + points;
+				}
+				accum_cursor += points * regions;
 			} else if (!warned_splat) {
 				warned_splat = true;
 				WARN_PRINT(vformat("Garden media: the splat accumulator is full (%d points). Raise %s.", int(accum_capacity), GARDEN_MEDIA_SETTING("splat_capacity")));
@@ -318,7 +326,7 @@ void MediaRendererRD::_refresh(uint64_t p_frame) {
 	uint32_t version = server->snapshot(snapshots);
 	bool relayout = !layout_valid || version != layout_version || allocations.size() != snapshots.size();
 	for (uint32_t i = 0; i < snapshots.size() && !relayout; i++) {
-		relayout = allocations[i].rid != snapshots[i].rid;
+		relayout = allocations[i].rid != snapshots[i].rid || allocations[i].hot != _wants_heat(snapshots[i]);
 	}
 	if (relayout) {
 		layout_version = version;

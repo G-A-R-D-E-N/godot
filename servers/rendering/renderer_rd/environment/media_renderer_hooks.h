@@ -7,6 +7,8 @@
 
 namespace RendererRD {
 
+static constexpr float MEDIA_MAX_KELVIN = 6000.0f;
+
 struct MediaFrameView {
 	Ref<RenderSceneBuffersRD> render_buffers;
 	RID color;

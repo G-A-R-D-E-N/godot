@@ -20,7 +20,7 @@ public:
 	static constexpr uint32_t AMBIENT_POINTS = 27;
 	static constexpr float SPLAT_SCALE = 4096.0f;
 	static constexpr int BLACKBODY_SAMPLES = 1024;
-	static constexpr double BLACKBODY_MAX_KELVIN = 6000.0;
+	static constexpr double BLACKBODY_MAX_KELVIN = RendererRD::MEDIA_MAX_KELVIN;
 
 	struct InstanceGPU {
 		float local_to_world[12];
@@ -118,6 +118,7 @@ private:
 		Vector3i lattice;
 		uint32_t accum_offset = NO_ACCUM;
 		uint32_t heat_offset = NO_ACCUM;
+		bool hot = false;
 		bool fits = false;
 	};
 

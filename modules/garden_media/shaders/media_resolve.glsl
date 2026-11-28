@@ -104,12 +104,13 @@ void main() {
 		density = shape_falloff(index, g);
 		heat = density * instances.data[index].noise_offset.w;
 	}
-	float factor = instances.data[index].shape.x;
 	if (density > 0.0) {
-		factor *= shape_noise(index, g);
+		float noise = shape_noise(index, g);
+		density *= noise;
+		heat *= noise;
 	}
-	density = max(density * factor, 0.0);
-	heat = max(heat * factor, 0.0);
+	density = max(density * instances.data[index].shape.x, 0.0);
+	heat = max(heat * instances.data[index].shape.x, 0.0);
 
 	if (slot != MEDIA_EMPTY_SLOT) {
 		uvec3 base = media_slot_coord(slot, params.atlas_bricks.xyz) * MEDIA_BRICK_SAMPLES;

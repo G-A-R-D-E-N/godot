@@ -26,6 +26,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define MEDIA_SUN_REACH 10000.0
 #define MEDIA_BLACKBODY_SAMPLES 1024u
 #define MEDIA_BLACKBODY_MAX_KK 6.0
+#define MEDIA_HALF_MAX 65504.0
 
 layout(set = 0, binding = 5, std430) restrict readonly buffer Instances {
 	MediaInstance data[];
@@ -601,7 +602,7 @@ void main() {
 	vec4 fog = media_fog(ray_dir * representative, uv);
 	vec4 color = imageLoad(color_image, pixel);
 	vec3 composed = transmittance * color.rgb + (vec3(1.0) - transmittance) * fog.rgb + fog.a * radiance;
-	imageStore(color_image, pixel, vec4(composed, color.a));
+	imageStore(color_image, pixel, vec4(min(composed, vec3(MEDIA_HALF_MAX)), color.a));
 }
 
 #endif

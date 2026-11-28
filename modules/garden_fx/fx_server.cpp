@@ -576,8 +576,8 @@ void FxServer::_render_frame() {
 				pr.splat_push.splat[3] = pe.medium_max_radius;
 				pr.splat_push.info[0] = pe.capacity;
 				pr.splat_push.info[1] = target.heat_offset;
-				pr.splat_push.heat[0] = pe.medium_temperature[0] * 0.001f;
-				pr.splat_push.heat[1] = pe.medium_temperature[1] * 0.001f;
+				pr.splat_push.heat[0] = MIN(pe.medium_temperature[0], RendererRD::MEDIA_MAX_KELVIN) * 0.001f;
+				pr.splat_push.heat[1] = MIN(pe.medium_temperature[1], RendererRD::MEDIA_MAX_KELVIN) * 0.001f;
 				pr.accum = target.accum_buffer;
 				pr.splat = true;
 			}
