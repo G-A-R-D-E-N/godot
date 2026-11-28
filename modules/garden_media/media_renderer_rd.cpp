@@ -3,12 +3,13 @@
 #include "core/config/project_settings.h"
 #include "core/math/math_funcs_binary.h"
 #include "core/os/os.h"
+#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/environment/ddgi.h"
+#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
-#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/rendering_server_globals.h"
 
 static void _store_rows(const Transform3D &p_transform, float *r_rows) {
@@ -118,6 +119,13 @@ bool MediaRendererRD::_ensure_device() {
 	march_modes.push_back("\n#define MODE_AMBIENT\n#define USE_DDGI\n");
 	uint32_t max_directional = MAX(RendererRD::LightStorage::get_singleton()->get_max_directional_lights(), 1u);
 	String march_defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(max_directional) + "\n#define MEDIA_MAX_DIRECTIONAL_LIGHTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n";
+	RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
+	sky_octmap_array = scene_render != nullptr && scene_render->is_using_radiance_octmap_array();
+	int roughness_layers = scene_render != nullptr ? scene_render->get_roughness_layers() : 1;
+	march_defines += "\n#define MEDIA_SKY_LOD " + itos(MAX(roughness_layers - 1, 0)) + ".0\n";
+	if (sky_octmap_array) {
+		march_defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
+	}
 	march_shader->initialize(march_modes, march_defines);
 	march_version = march_shader->version_create();
 	if (!march_shader->version_is_valid(march_version)) {
@@ -512,6 +520,17 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	bool sun = settings.sun_scale > 0.0f && p_view.directional_light_buffer.is_valid() && p_view.directional_light_count > 0;
 	params.directional_light_count = sun ? MIN(p_view.directional_light_count, RendererRD::LightStorage::get_singleton()->get_max_directional_lights()) : 0u;
 	params.sun_scale = settings.sun_scale;
+	bool sky_ambient = p_view.ambient_sky_mix > 0.0f;
+	params.ambient_sky[0] = sky_ambient ? p_view.ambient_sky_mix : 0.0f;
+	params.ambient_sky[1] = p_view.ambient_sky_energy;
+	params.ambient_sky[2] = p_view.sky_border.x;
+	params.ambient_sky[3] = p_view.sky_border.y;
+	for (int r = 0; r < 3; r++) {
+		params.sky_basis[r * 4 + 0] = float(p_view.world_to_sky.rows[r].x);
+		params.sky_basis[r * 4 + 1] = float(p_view.world_to_sky.rows[r].y);
+		params.sky_basis[r * 4 + 2] = float(p_view.world_to_sky.rows[r].z);
+		params.sky_basis[r * 4 + 3] = 0.0f;
+	}
 	rd->buffer_update(params_buffer, 0, sizeof(ParamsGPU), &params);
 
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -550,6 +569,9 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	uniforms.push_back(cloud_shadows);
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 21, material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 22, blackbody_buffer));
+	RID sky_black = texture_storage->texture_rd_get_default(sky_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 23, sky_ambient && p_view.sky_radiance.is_valid() ? p_view.sky_radiance : sky_black));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 24, material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED)));
 
 	Ref<RendererRD::DDGI::Volume> ddgi;
 	if (p_view.render_buffers.is_valid() && p_view.render_buffers->has_custom_data(RB_SCOPE_DDGI)) {

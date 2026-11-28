@@ -35,6 +35,11 @@ struct MediaFrameView {
 	float aerial_perspective_exposure = 1.0f;
 	float emissive_exposure_normalization = 1.0f;
 	Vector3 ambient_light;
+	RID sky_radiance;
+	Basis world_to_sky;
+	Vector2 sky_border = Vector2(0.0f, 1.0f);
+	float ambient_sky_mix = 0.0f;
+	float ambient_sky_energy = 0.0f;
 	Vector3 fog_light_color;
 	float fog_density = 0.0f;
 	float fog_height = 0.0f;

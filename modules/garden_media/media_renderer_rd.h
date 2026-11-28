@@ -76,8 +76,10 @@ public:
 		uint32_t directional_light_count;
 		float sun_scale;
 		uint32_t pad;
+		float ambient_sky[4];
+		float sky_basis[12];
 	};
-	static_assert(sizeof(ParamsGPU) == 320, "ParamsGPU must match Params in media_march.glsl");
+	static_assert(sizeof(ParamsGPU) == 384, "ParamsGPU must match Params in media_march.glsl");
 
 	struct ResolvePush {
 		uint32_t atlas_bricks[4];
@@ -135,6 +137,7 @@ private:
 	Settings settings;
 	bool device_tried = false;
 	bool device_ok = false;
+	bool sky_octmap_array = false;
 	MediaResolveShaderRD *resolve_shader = nullptr;
 	MediaMarchShaderRD *march_shader = nullptr;
 	RID resolve_version;

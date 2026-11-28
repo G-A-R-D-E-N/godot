@@ -35,7 +35,9 @@
   - The fog inputs are the volumetric fog map, the aerial perspective texture, the water fog mask and the depth-fog parameters, so the composite can split the fog at the medium's depth.
   - The depth-fog parameters are copied from the environment the same way `RenderSceneDataRD::update_ubo` fills them.
   - Not copied: the sky-colour blend (`fog_aerial_perspective`) and sun scatter. The composite uses the plain fog light colour.
-  - `ambient_light` is the environment's ambient colour times energy times the exposure normalization. It is the fallback where DDGI has no coverage.
+  - The ambient inputs are the scene's own: `RenderSceneDataRD::get_current_ambient()` keeps what `update_ubo` wrote for surfaces. So the media honour the ambient source as surfaces do. Disabled gives no ambient. A colour background with the background source gives the background colour times its energy. Otherwise it is the ambient colour times energy times the exposure normalization.
+  - When surfaces read the sky (the sky source, or the background source over a sky background), `ambient_sky_mix` is the environment's sky contribution and `ambient_sky_energy` is the background energy times the IBL exposure normalization, the two factors surfaces put on the sky ambient. `sky_radiance` is the sky's radiance octmap, `sky_border` its border, and `world_to_sky` the inverse of the sky orientation.
+  - The ambient is the fallback where DDGI has no coverage.
 
 ## servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp:_render_scene (Participating Media)
 
@@ -95,9 +97,10 @@
 ## modules/garden_media/shaders/media_march.glsl (MODE_AMBIENT)
 
 - **One workgroup per visible instance,** one thread per point of a 3×3×3 grid over its box.
+- **Sky ambient:** each of the six axes takes the flat ambient mixed toward the sky's radiance in that direction, by the sky contribution, the way surfaces mix it. The radiance comes from the octmap's roughest level (`MEDIA_SKY_LOD`, the scene's roughness layers minus one; the layer in array mode, the mip otherwise), at bindings 23 and 24, black when there is no sky. That level is a wide lobe, so six axes give a close mean. The shader is built with `USE_RADIANCE_OCTMAP_ARRAY` when the scene renderer uses it. Without DDGI, the point keeps the six-axis mean; outdoors under the sky source, this is what lights mist and steam where DDGI does not reach.
 - With DDGI, each point averages six axis lookups. DDGI stores cosine-weighted mean radiance (`ddgi.glsl` divides Σ L·cosθ by Σ cosθ), so a uniform field returns L, and the mean of six axes approximates the mean incoming radiance.
   - The isotropic in-scattering σs·L_mean uses it; the lamp terms carry the phase.
-  - Where DDGI has partial coverage, the value blends to the flat ambient.
+  - Where DDGI has partial coverage, the value blends to that axis's flat or sky ambient.
 - Positions are camera-relative world, as DDGI expects (`rtgi.glsl` passes mat3(cam_transform) · view position).
 
 ## modules/garden_media/shaders/media_march.glsl (march)

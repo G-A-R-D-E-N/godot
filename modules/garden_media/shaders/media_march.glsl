@@ -72,6 +72,8 @@ layout(set = 0, binding = 13, std140) uniform Params {
 	uint directional_light_count;
 	float sun_scale;
 	uint pad2;
+	vec4 ambient_sky;
+	vec4 sky_basis[3];
 }
 params;
 
@@ -81,6 +83,8 @@ layout(set = 0, binding = 17, std430) restrict buffer Ambient {
 ambient;
 
 #ifdef MODE_AMBIENT
+
+#include "../../../servers/rendering/renderer_rd/shaders/oct_inc.glsl"
 
 #ifdef USE_DDGI
 #define DDGI_SET 1
@@ -93,6 +97,27 @@ layout(set = 1, binding = 4) uniform sampler ddgi_linear_sampler;
 #include "../../../servers/rendering/renderer_rd/shaders/environment/ddgi_inc.glsl"
 #endif
 
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+layout(set = 0, binding = 23) uniform texture2DArray sky_radiance;
+#else
+layout(set = 0, binding = 23) uniform texture2D sky_radiance;
+#endif
+layout(set = 0, binding = 24) uniform sampler sky_sampler;
+
+vec3 media_flat_ambient(vec3 p_axis) {
+	if (params.ambient_sky.x <= 0.0) {
+		return params.ambient_flat.rgb;
+	}
+	vec3 dir = vec3(dot(params.sky_basis[0].xyz, p_axis), dot(params.sky_basis[1].xyz, p_axis), dot(params.sky_basis[2].xyz, p_axis));
+	vec2 uv = vec3_to_oct_with_border(dir, params.ambient_sky.zw);
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+	vec3 sky_light = textureLod(sampler2DArray(sky_radiance, sky_sampler), vec3(uv, MEDIA_SKY_LOD), 0.0).rgb;
+#else
+	vec3 sky_light = textureLod(sampler2D(sky_radiance, sky_sampler), uv, MEDIA_SKY_LOD).rgb;
+#endif
+	return mix(params.ambient_flat.rgb, max(sky_light, vec3(0.0)) * params.ambient_sky.y, params.ambient_sky.x);
+}
+
 void main() {
 	uint v = gl_WorkGroupID.x;
 	uint i = gl_LocalInvocationIndex;
@@ -103,18 +128,20 @@ void main() {
 	uvec3 c = media_unlinear(i, uvec3(MEDIA_AMBIENT_GRID));
 	vec4 box = vec4(vi.extent.xyz * vec3(c) * 0.5, 1.0);
 	vec3 relative = vec3(dot(vi.box_to_relative_x, box), dot(vi.box_to_relative_y, box), dot(vi.box_to_relative_z, box));
-	vec3 radiance = params.ambient_flat.rgb;
+	const vec3 axes[6] = vec3[](vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, -1.0));
 #ifdef USE_DDGI
 	vec3 view = dot(relative, relative) > 1.0e-8 ? -normalize(relative) : vec3(0.0, 1.0, 0.0);
-	const vec3 axes[6] = vec3[](vec3(1.0, 0.0, 0.0), vec3(-1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), vec3(0.0, -1.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, 0.0, -1.0));
+#endif
 	vec3 sum = vec3(0.0);
 	for (int a = 0; a < 6; a++) {
+		vec3 axis_light = media_flat_ambient(axes[a]);
+#ifdef USE_DDGI
 		vec4 probe = ddgi_sample(relative, axes[a], view);
-		sum += mix(params.ambient_flat.rgb, max(probe.rgb, vec3(0.0)) * ddgi.energy, clamp(probe.a, 0.0, 1.0));
-	}
-	radiance = sum / 6.0;
+		axis_light = mix(axis_light, max(probe.rgb, vec3(0.0)) * ddgi.energy, clamp(probe.a, 0.0, 1.0));
 #endif
-	ambient.data[v * MEDIA_AMBIENT_POINTS + i] = vec4(radiance * params.ambient_flat.w, 1.0);
+		sum += axis_light;
+	}
+	ambient.data[v * MEDIA_AMBIENT_POINTS + i] = vec4(sum / 6.0 * params.ambient_flat.w, 1.0);
 }
 
 #else

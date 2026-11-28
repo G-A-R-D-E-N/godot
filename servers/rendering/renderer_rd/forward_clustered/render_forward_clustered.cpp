@@ -3003,10 +3003,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		media_view.z_far = p_render_data->scene_data->z_far;
 		media_view.emissive_exposure_normalization = p_render_data->scene_data->get_current_exposure_normalization();
 		media_view.frame = RSG::rasterizer->get_frame_number();
-		if (is_environment(p_render_data->environment)) {
-			Color media_ambient = environment_get_ambient_light(p_render_data->environment).srgb_to_linear();
-			float media_ambient_energy = environment_get_ambient_light_energy(p_render_data->environment) * media_view.emissive_exposure_normalization;
-			media_view.ambient_light = Vector3(media_ambient.r, media_ambient.g, media_ambient.b) * media_ambient_energy;
+		const RenderSceneDataRD::AmbientState &media_ambient = p_render_data->scene_data->get_current_ambient();
+		media_view.ambient_light = media_ambient.color;
+		media_view.ambient_sky_mix = media_ambient.sky_mix;
+		media_view.ambient_sky_energy = media_ambient.sky_energy;
+		RID media_sky = is_environment(p_render_data->environment) ? environment_get_sky(p_render_data->environment) : RID();
+		if (media_sky.is_valid() && media_ambient.sky_mix > 0.0f) {
+			media_view.sky_radiance = sky.sky_get_radiance_texture_rd(media_sky);
+			float media_border = sky.sky_get_uv_border_size(media_sky);
+			media_view.sky_border = Vector2(media_border, 1.0f - media_border * 2.0f);
+			media_view.world_to_sky = environment_get_sky_orientation(p_render_data->environment).inverse();
 		}
 		if (is_environment(p_render_data->environment) && environment_get_fog_enabled(p_render_data->environment)) {
 			RID media_env = p_render_data->environment;
