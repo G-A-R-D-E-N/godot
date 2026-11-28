@@ -363,6 +363,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		return;
 	}
 	RenderingDevice *rd = RD::get_singleton();
+	RENDER_TIMESTAMP("Garden Media");
 
 	if (resolved_frame != p_view.frame) {
 		if (snapshot_frame != p_view.frame) {

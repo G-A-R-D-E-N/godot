@@ -9,6 +9,7 @@
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server.h"
 #include "servers/rendering/rendering_server_default.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 static void _fx_store_rows(const Transform3D &p_transform, float *r_rows) {
 	for (int r = 0; r < 3; r++) {
@@ -339,6 +340,7 @@ void FxServer::_render_frame() {
 	if (rd == nullptr) {
 		return;
 	}
+	RENDER_TIMESTAMP("Garden Fx Simulation");
 	for (uint64_t id : packet.freed) {
 		RenderEmitter *re = render_emitters.getptr(id);
 		if (re) {

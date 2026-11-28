@@ -79,6 +79,7 @@
   - The ambient pass runs first, then the march.
 - **`get_splat_target`** gives garden_fx the accumulator buffer, the instance's offset, its lattice size and the world-to-lattice transform.
 - **Settings** live under `rendering/garden_media/`: enabled, atlas size, splat capacity, step scale, steps per segment, shadow steps, transmittance cutoff, ambient scale and instances per view.
+- **GPU timing:** `render()` captures a "Garden Media" timestamp first, so the profiler shows the resolve, ambient and march under that name instead of the pass before it.
 
 ## modules/garden_media/shaders/media_march.glsl (MODE_AMBIENT)
 
@@ -152,6 +153,7 @@
 - **Redraws:** while a visible unpaused emitter is still spawning, or spawned within its longest life (lifetime × (1 + lifetime_random)), `frame_post_draw` asks for another frame, so effects keep moving in low-processor mode and in the editor, as GPUParticles do. A finished effect stops asking. Turning emitting back on asks for one frame to restart the loop.
 - **The default sprite material** keeps the instance scale (`FLAG_BILLBOARD_KEEP_SCALE`), since the particle size is in the MultiMesh transform. A sprite material of your own needs the same flag.
 - Collision planes are normalised before they are moved into sim space; `Transform3D::xform(Plane)` assumes a unit normal.
+- **GPU timing:** the render-thread callable runs before `_draw` opens the frame with "Frame Begin", so without a timestamp of its own the sim would sit outside the frame's timed span. It captures "Garden Fx Simulation" before its uploads, which puts the sim inside the frame total under its own name.
 
 ## modules/garden_fx/shaders/fx_sim.glsl
 
