@@ -1341,14 +1341,14 @@ float direct_tail_pass(uint p_flags, vec3 p_live_color, int p_pass) {
 #endif
 
 float specular_occlusion_cone(float p_ao, float p_roughness, vec3 p_bent_normal, vec3 p_reflection) {
-	float cos_a_v = sqrt(1.0 - p_ao);
+	float cos_a_v = sqrt(1.0 - clamp(p_ao, 0.0, 1.0));
 	float limited_roughness = max(p_roughness, 0.01);
 	float cos_a_s = exp2((-log(10.0) / log(2.0)) * limited_roughness * limited_roughness);
 	float cos_b = dot(p_bent_normal, p_reflection);
 
-	float r1 = acos(cos_a_v);
-	float r2 = acos(cos_a_s);
-	float d = acos(cos_b);
+	float r1 = acos(clamp(cos_a_v, -1.0, 1.0));
+	float r2 = acos(clamp(cos_a_s, -1.0, 1.0));
+	float d = acos(clamp(cos_b, -1.0, 1.0));
 	float area = 0.0;
 
 	if (d <= max(r1, r2) - min(r1, r2)) {
@@ -2736,10 +2736,11 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS)) {
 #ifdef USE_MULTIVIEW
-			vec3 occlusion_bent_normal = normalize(textureLod(sampler2DArray(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0).xyz * 2.0 - 1.0);
+			vec3 occlusion_bent_normal = textureLod(sampler2DArray(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0).xyz * 2.0 - 1.0;
 #else
-			vec3 occlusion_bent_normal = normalize(textureLod(sampler2D(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0).xyz * 2.0 - 1.0);
+			vec3 occlusion_bent_normal = textureLod(sampler2D(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0).xyz * 2.0 - 1.0;
 #endif
+			occlusion_bent_normal = dot(occlusion_bent_normal, occlusion_bent_normal) > 0.0 ? normalize(occlusion_bent_normal) : normal;
 			specular_occlusion = specular_occlusion_cone(specular_ao, roughness, occlusion_bent_normal, reflect(-view, normal));
 #ifdef INDIRECT_COAT_NORMAL_ACTIVE
 			cc_specular_occlusion = cc_custom ? specular_occlusion_cone(specular_ao, indirect_coat_roughness, occlusion_bent_normal, reflect(-view, cc_normal)) : specular_occlusion;
