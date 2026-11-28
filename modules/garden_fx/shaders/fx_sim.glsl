@@ -645,6 +645,9 @@ void main() {
 		part.spin.y = frame.field.x + (fx_rand(seed) * 2.0 - 1.0) * frame.field.y;
 		float size_r = fx_rand(seed) * 2.0 - 1.0;
 		part.spin.z = max(absolute ? frame.birth_size.x + size_r * frame.birth_size.y : frame.birth_size.x * (1.0 + size_r * frame.birth_size.y), 0.0);
+		if (child) {
+			part.spin.z *= params.p.spawn_extra.z;
+		}
 		part.spin.w = generation;
 		part.extra.y = params.p.flipbook_range.x + ((params.p.info.y & FX_STATIC_FLIPBOOK_RANDOM) != 0u ? floor(fx_rand(seed) * params.p.flipbook_range.y) : 0.0);
 		part.extra.z = fx_rand(seed);

@@ -180,6 +180,11 @@ void FxSpawnRule::set_lifetime_random(float p_random) {
 	emit_changed();
 }
 
+void FxSpawnRule::set_size_scale(float p_scale) {
+	size_scale = MAX(p_scale, 0.0f);
+	emit_changed();
+}
+
 void FxSpawnRule::set_capacity(int p_capacity) {
 	capacity = CLAMP(p_capacity, 1, 65536);
 	emit_changed();
@@ -208,6 +213,8 @@ void FxSpawnRule::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_lifetime"), &FxSpawnRule::get_lifetime);
 	ClassDB::bind_method(D_METHOD("set_lifetime_random", "random"), &FxSpawnRule::set_lifetime_random);
 	ClassDB::bind_method(D_METHOD("get_lifetime_random"), &FxSpawnRule::get_lifetime_random);
+	ClassDB::bind_method(D_METHOD("set_size_scale", "scale"), &FxSpawnRule::set_size_scale);
+	ClassDB::bind_method(D_METHOD("get_size_scale"), &FxSpawnRule::get_size_scale);
 	ClassDB::bind_method(D_METHOD("set_capacity", "capacity"), &FxSpawnRule::set_capacity);
 	ClassDB::bind_method(D_METHOD("get_capacity"), &FxSpawnRule::get_capacity);
 
@@ -222,5 +229,6 @@ void FxSpawnRule::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "direction_random", PROPERTY_HINT_RANGE, U"0,180,0.01,degrees"), "set_direction_random", "get_direction_random");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lifetime", PROPERTY_HINT_RANGE, "0,600,0.001,or_greater,suffix:s"), "set_lifetime", "get_lifetime");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lifetime_random", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_lifetime_random", "get_lifetime_random");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "size_scale", PROPERTY_HINT_RANGE, "0,4,0.001,or_greater"), "set_size_scale", "get_size_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "capacity", PROPERTY_HINT_RANGE, "1,65536,1"), "set_capacity", "get_capacity");
 }

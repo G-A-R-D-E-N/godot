@@ -87,6 +87,7 @@ class FxSpawnRule : public Resource {
 	float direction_random = 0.0f;
 	float lifetime = 0.0f;
 	float lifetime_random = 0.0f;
+	float size_scale = 1.0f;
 	int capacity = 256;
 
 protected:
@@ -117,6 +118,8 @@ public:
 	float get_lifetime() const { return lifetime; }
 	void set_lifetime_random(float p_random);
 	float get_lifetime_random() const { return lifetime_random; }
+	void set_size_scale(float p_scale);
+	float get_size_scale() const { return size_scale; }
 	void set_capacity(int p_capacity);
 	int get_capacity() const { return capacity; }
 };

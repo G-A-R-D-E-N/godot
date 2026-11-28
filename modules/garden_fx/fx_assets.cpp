@@ -68,6 +68,7 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 		r_params.spawn_rule[3] = spawn_rule->get_lifetime();
 		r_params.spawn_extra[0] = spawn_rule->get_lifetime_random();
 		r_params.spawn_extra[1] = spawn_rule->get_inherit_velocity();
+		r_params.spawn_extra[2] = spawn_rule->get_size_scale();
 		r_params.spawn_info[0] = child_slots;
 		r_params.spawn_info[1] = uint32_t(spawn_rule->get_generations());
 		r_params.spawn_info[2] = spawn_rule->is_spawn_on_death() ? uint32_t(GardenFx::SPAWN_ON_DEATH) : 0u;
