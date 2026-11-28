@@ -32,6 +32,8 @@ enum StaticFlags : uint32_t {
 	STATIC_SPIN_RANDOM_SIGN = 1024,
 	STATIC_ROTATION_RANDOM_AXIS = 2048,
 	STATIC_GRAVITY_WORLD = 4096,
+	STATIC_ROTATION_HORIZONTAL_AXIS = 8192,
+	STATIC_REST = 16384,
 };
 
 static constexpr uint32_t EMISSION_HEADER = 4;
@@ -170,6 +172,11 @@ private:
 	float radial_accel = 0.0f;
 	float turbulence_strength = 0.0f;
 	float turbulence_scale = 1.0f;
+	float plate_drag = 0.0f;
+	float air_turbulence = 0.0f;
+	float air_turbulence_scale = 2.0f;
+	float air_turbulence_time = 1.5f;
+	float air_turbulence_floor = 0.0f;
 	float rotation = 0.0f;
 	float rotation_random = 180.0f;
 	float angular_speed = 0.0f;
@@ -177,6 +184,9 @@ private:
 	bool angular_speed_random_sign = false;
 	Vector3 rotation_axis = Vector3(0, 1, 0);
 	bool rotation_random_axis = false;
+	bool rotation_axis_horizontal = false;
+	float flutter_fraction = 0.0f;
+	float flutter_amplitude = 0.0f;
 	float size = 0.25f;
 	float size_random = 0.0f;
 	Ref<Curve> size_curve;
@@ -199,6 +209,9 @@ private:
 	float collision_friction = 0.2f;
 	TypedArray<FxCollider> colliders;
 	Vector<Ref<FxCollider>> collider_links;
+	float rest_lift_wind = 0.0f;
+	float rest_scuttle = 0.5f;
+	float rest_offset = 0.006f;
 	Ref<FxSpawnRule> spawn_rule;
 	RenderMode render_mode = RENDER_SPRITE;
 	Alignment alignment = ALIGN_CAMERA;
@@ -316,6 +329,16 @@ public:
 	float get_turbulence_strength() const { return turbulence_strength; }
 	void set_turbulence_scale(float p_scale);
 	float get_turbulence_scale() const { return turbulence_scale; }
+	void set_plate_drag(float p_ratio);
+	float get_plate_drag() const { return plate_drag; }
+	void set_air_turbulence(float p_fraction);
+	float get_air_turbulence() const { return air_turbulence; }
+	void set_air_turbulence_scale(float p_meters);
+	float get_air_turbulence_scale() const { return air_turbulence_scale; }
+	void set_air_turbulence_time(float p_seconds);
+	float get_air_turbulence_time() const { return air_turbulence_time; }
+	void set_air_turbulence_floor(float p_speed);
+	float get_air_turbulence_floor() const { return air_turbulence_floor; }
 	void set_rotation(float p_degrees);
 	float get_rotation() const { return rotation; }
 	void set_rotation_random(float p_degrees);
@@ -330,6 +353,12 @@ public:
 	Vector3 get_rotation_axis() const { return rotation_axis; }
 	void set_rotation_random_axis(bool p_random);
 	bool is_rotation_random_axis() const { return rotation_random_axis; }
+	void set_rotation_axis_horizontal(bool p_horizontal);
+	bool is_rotation_axis_horizontal() const { return rotation_axis_horizontal; }
+	void set_flutter_fraction(float p_fraction);
+	float get_flutter_fraction() const { return flutter_fraction; }
+	void set_flutter_amplitude(float p_radians);
+	float get_flutter_amplitude() const { return flutter_amplitude; }
 	void set_size(float p_size);
 	float get_size() const { return size; }
 	void set_size_random(float p_random);
@@ -372,6 +401,12 @@ public:
 	float get_collision_friction() const { return collision_friction; }
 	void set_colliders(const TypedArray<FxCollider> &p_colliders);
 	TypedArray<FxCollider> get_colliders() const { return colliders; }
+	void set_rest_lift_wind(float p_speed);
+	float get_rest_lift_wind() const { return rest_lift_wind; }
+	void set_rest_scuttle(float p_fraction);
+	float get_rest_scuttle() const { return rest_scuttle; }
+	void set_rest_offset(float p_meters);
+	float get_rest_offset() const { return rest_offset; }
 	void set_spawn_rule(const Ref<FxSpawnRule> &p_rule);
 	Ref<FxSpawnRule> get_spawn_rule() const { return spawn_rule; }
 	void set_render_mode(RenderMode p_mode);

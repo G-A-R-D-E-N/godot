@@ -28,6 +28,13 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	r_params.aspect[2] = speed_aspect_low;
 	r_params.aspect[3] = speed_aspect_high;
 	r_params.size[3] = turbulence_scale;
+	r_params.size[0] = air_turbulence;
+	r_params.size[1] = 1.0f / MAX(air_turbulence_scale, 0.01f);
+	r_params.size[2] = 1.0f / MAX(air_turbulence_time, 0.01f);
+	r_params.speed[0] = air_turbulence_floor;
+	r_params.speed[1] = rest_lift_wind;
+	r_params.collision[3] = rest_scuttle;
+	r_params.shape_extents[3] = rest_offset;
 	int end = _flipbook_end();
 	int start = CLAMP(flipbook_start_frame, 0, end);
 	int start_count = flipbook_random_start ? end + 1 - start : MAX(flipbook_start_random, 0);
@@ -48,10 +55,13 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	r_params.collision[2] = medium_density;
 	r_params.motion[0] = CLAMP(inherit_velocity_chance, 0.0f, 1.0f);
 	r_params.motion[1] = MAX(inherit_velocity_random, 0.0f);
+	r_params.motion[2] = flutter_fraction;
+	r_params.motion[3] = flutter_amplitude;
 	Vector3 spin_axis = rotation_axis.length_squared() > 1.0e-12 ? rotation_axis.normalized() : Vector3(0, 1, 0);
 	r_params.rotation_axis[0] = float(spin_axis.x);
 	r_params.rotation_axis[1] = float(spin_axis.y);
 	r_params.rotation_axis[2] = float(spin_axis.z);
+	r_params.rotation_axis[3] = render_mode == RENDER_MESH && alignment != ALIGN_VELOCITY ? plate_drag : 0.0f;
 	uint32_t force_count = uint32_t(MIN(forces.size(), int(GardenFx::MAX_FORCES)));
 	for (uint32_t i = 0; i < force_count; i++) {
 		Ref<FxForce> force = forces[i];
@@ -75,15 +85,26 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 		r_params.spawn_info[3] = uint32_t(spawn_rule->get_count_min()) | (uint32_t(spawn_rule->get_count_max()) << 16);
 	}
 	uint32_t collider_count = 0;
+	bool rest = false;
 	int collider_entries = MIN(colliders.size(), int(GardenFx::MAX_COLLIDERS));
 	for (int i = 0; i < collider_entries; i++) {
 		Ref<FxCollider> collider = colliders[i];
 		if (collider.is_valid() && collider->is_enabled()) {
 			collider->fill_response(r_params.colliders[collider_count]);
 			collider_count++;
+			rest = rest || (collider->is_rest() && !collider->is_die_on_collide());
 		}
 	}
+	if (rest) {
+		if (flipbook_fps_random > 0.0f) {
+			WARN_PRINT_ONCE("FxEmitter with a resting collider ignores flipbook_fps_random; the particle stores its rest state there.");
+		}
+		r_params.flipbook_range[3] = 0.0f;
+	}
 	uint32_t flags = 0;
+	if (rest) {
+		flags |= GardenFx::STATIC_REST;
+	}
 	if (collision_enabled) {
 		flags |= GardenFx::STATIC_COLLIDE;
 	}
@@ -116,6 +137,9 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	}
 	if (rotation_random_axis) {
 		flags |= GardenFx::STATIC_ROTATION_RANDOM_AXIS;
+	}
+	if (rotation_axis_horizontal) {
+		flags |= GardenFx::STATIC_ROTATION_HORIZONTAL_AXIS;
 	}
 	if (gravity_world_aligned) {
 		flags |= GardenFx::STATIC_GRAVITY_WORLD;
@@ -642,6 +666,31 @@ void FxEmitter::set_turbulence_scale(float p_scale) {
 	_changed();
 }
 
+void FxEmitter::set_plate_drag(float p_ratio) {
+	plate_drag = CLAMP(p_ratio, 0.0f, 32.0f);
+	_changed();
+}
+
+void FxEmitter::set_air_turbulence(float p_fraction) {
+	air_turbulence = CLAMP(p_fraction, 0.0f, 4.0f);
+	_changed();
+}
+
+void FxEmitter::set_air_turbulence_scale(float p_meters) {
+	air_turbulence_scale = MAX(p_meters, 0.01f);
+	_changed();
+}
+
+void FxEmitter::set_air_turbulence_time(float p_seconds) {
+	air_turbulence_time = MAX(p_seconds, 0.01f);
+	_changed();
+}
+
+void FxEmitter::set_air_turbulence_floor(float p_speed) {
+	air_turbulence_floor = MAX(p_speed, 0.0f);
+	_changed();
+}
+
 void FxEmitter::set_rotation(float p_degrees) {
 	rotation = p_degrees;
 	_changed();
@@ -674,6 +723,21 @@ void FxEmitter::set_rotation_axis(const Vector3 &p_axis) {
 
 void FxEmitter::set_rotation_random_axis(bool p_random) {
 	rotation_random_axis = p_random;
+	_changed();
+}
+
+void FxEmitter::set_rotation_axis_horizontal(bool p_horizontal) {
+	rotation_axis_horizontal = p_horizontal;
+	_changed();
+}
+
+void FxEmitter::set_flutter_fraction(float p_fraction) {
+	flutter_fraction = CLAMP(p_fraction, 0.0f, 1.0f);
+	_changed();
+}
+
+void FxEmitter::set_flutter_amplitude(float p_radians) {
+	flutter_amplitude = CLAMP(p_radians, 0.0f, float(Math::PI * 0.5));
 	_changed();
 }
 
@@ -805,6 +869,21 @@ void FxEmitter::set_colliders(const TypedArray<FxCollider> &p_colliders) {
 			collider_links.push_back(collider);
 		}
 	}
+	_changed();
+}
+
+void FxEmitter::set_rest_lift_wind(float p_speed) {
+	rest_lift_wind = MAX(p_speed, 0.0f);
+	_changed();
+}
+
+void FxEmitter::set_rest_scuttle(float p_fraction) {
+	rest_scuttle = CLAMP(p_fraction, 0.0f, 1.0f);
+	_changed();
+}
+
+void FxEmitter::set_rest_offset(float p_meters) {
+	rest_offset = MAX(p_meters, 0.0f);
 	_changed();
 }
 
@@ -989,6 +1068,16 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_turbulence_strength"), &FxEmitter::get_turbulence_strength);
 	ClassDB::bind_method(D_METHOD("set_turbulence_scale", "scale"), &FxEmitter::set_turbulence_scale);
 	ClassDB::bind_method(D_METHOD("get_turbulence_scale"), &FxEmitter::get_turbulence_scale);
+	ClassDB::bind_method(D_METHOD("set_plate_drag", "ratio"), &FxEmitter::set_plate_drag);
+	ClassDB::bind_method(D_METHOD("get_plate_drag"), &FxEmitter::get_plate_drag);
+	ClassDB::bind_method(D_METHOD("set_air_turbulence", "fraction"), &FxEmitter::set_air_turbulence);
+	ClassDB::bind_method(D_METHOD("get_air_turbulence"), &FxEmitter::get_air_turbulence);
+	ClassDB::bind_method(D_METHOD("set_air_turbulence_scale", "meters"), &FxEmitter::set_air_turbulence_scale);
+	ClassDB::bind_method(D_METHOD("get_air_turbulence_scale"), &FxEmitter::get_air_turbulence_scale);
+	ClassDB::bind_method(D_METHOD("set_air_turbulence_time", "seconds"), &FxEmitter::set_air_turbulence_time);
+	ClassDB::bind_method(D_METHOD("get_air_turbulence_time"), &FxEmitter::get_air_turbulence_time);
+	ClassDB::bind_method(D_METHOD("set_air_turbulence_floor", "speed"), &FxEmitter::set_air_turbulence_floor);
+	ClassDB::bind_method(D_METHOD("get_air_turbulence_floor"), &FxEmitter::get_air_turbulence_floor);
 	ClassDB::bind_method(D_METHOD("set_rotation", "degrees"), &FxEmitter::set_rotation);
 	ClassDB::bind_method(D_METHOD("get_rotation"), &FxEmitter::get_rotation);
 	ClassDB::bind_method(D_METHOD("set_rotation_random", "degrees"), &FxEmitter::set_rotation_random);
@@ -1003,6 +1092,12 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_rotation_axis"), &FxEmitter::get_rotation_axis);
 	ClassDB::bind_method(D_METHOD("set_rotation_random_axis", "random"), &FxEmitter::set_rotation_random_axis);
 	ClassDB::bind_method(D_METHOD("is_rotation_random_axis"), &FxEmitter::is_rotation_random_axis);
+	ClassDB::bind_method(D_METHOD("set_rotation_axis_horizontal", "horizontal"), &FxEmitter::set_rotation_axis_horizontal);
+	ClassDB::bind_method(D_METHOD("is_rotation_axis_horizontal"), &FxEmitter::is_rotation_axis_horizontal);
+	ClassDB::bind_method(D_METHOD("set_flutter_fraction", "fraction"), &FxEmitter::set_flutter_fraction);
+	ClassDB::bind_method(D_METHOD("get_flutter_fraction"), &FxEmitter::get_flutter_fraction);
+	ClassDB::bind_method(D_METHOD("set_flutter_amplitude", "radians"), &FxEmitter::set_flutter_amplitude);
+	ClassDB::bind_method(D_METHOD("get_flutter_amplitude"), &FxEmitter::get_flutter_amplitude);
 	ClassDB::bind_method(D_METHOD("set_size", "size"), &FxEmitter::set_size);
 	ClassDB::bind_method(D_METHOD("get_size"), &FxEmitter::get_size);
 	ClassDB::bind_method(D_METHOD("set_size_random", "amount"), &FxEmitter::set_size_random);
@@ -1045,6 +1140,12 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_collision_friction"), &FxEmitter::get_collision_friction);
 	ClassDB::bind_method(D_METHOD("set_colliders", "colliders"), &FxEmitter::set_colliders);
 	ClassDB::bind_method(D_METHOD("get_colliders"), &FxEmitter::get_colliders);
+	ClassDB::bind_method(D_METHOD("set_rest_lift_wind", "speed"), &FxEmitter::set_rest_lift_wind);
+	ClassDB::bind_method(D_METHOD("get_rest_lift_wind"), &FxEmitter::get_rest_lift_wind);
+	ClassDB::bind_method(D_METHOD("set_rest_scuttle", "fraction"), &FxEmitter::set_rest_scuttle);
+	ClassDB::bind_method(D_METHOD("get_rest_scuttle"), &FxEmitter::get_rest_scuttle);
+	ClassDB::bind_method(D_METHOD("set_rest_offset", "meters"), &FxEmitter::set_rest_offset);
+	ClassDB::bind_method(D_METHOD("get_rest_offset"), &FxEmitter::get_rest_offset);
 	ClassDB::bind_method(D_METHOD("set_spawn_rule", "rule"), &FxEmitter::set_spawn_rule);
 	ClassDB::bind_method(D_METHOD("get_spawn_rule"), &FxEmitter::get_spawn_rule);
 	ClassDB::bind_method(D_METHOD("get_child_capacity"), &FxEmitter::get_child_capacity);
@@ -1122,6 +1223,11 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "radial_accel", PROPERTY_HINT_RANGE, U"-100,100,0.001,or_less,or_greater,suffix:m/s²"), "set_radial_accel", "get_radial_accel");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "turbulence_strength", PROPERTY_HINT_RANGE, U"0,50,0.001,or_greater,suffix:m/s²"), "set_turbulence_strength", "get_turbulence_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "turbulence_scale", PROPERTY_HINT_RANGE, "0.001,20,0.001,or_greater,suffix:1/m"), "set_turbulence_scale", "get_turbulence_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "plate_drag", PROPERTY_HINT_RANGE, "0,32,0.01"), "set_plate_drag", "get_plate_drag");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "air_turbulence", PROPERTY_HINT_RANGE, "0,4,0.001"), "set_air_turbulence", "get_air_turbulence");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "air_turbulence_scale", PROPERTY_HINT_RANGE, "0.01,100,0.01,or_greater,suffix:m"), "set_air_turbulence_scale", "get_air_turbulence_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "air_turbulence_time", PROPERTY_HINT_RANGE, "0.01,60,0.01,or_greater,suffix:s"), "set_air_turbulence_time", "get_air_turbulence_time");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "air_turbulence_floor", PROPERTY_HINT_RANGE, "0,10,0.001,or_greater,suffix:m/s"), "set_air_turbulence_floor", "get_air_turbulence_floor");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "forces", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("FxForce")), "set_forces", "get_forces");
 	ADD_GROUP("Rotation", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rotation", PROPERTY_HINT_RANGE, "-360,360,0.1,degrees"), "set_rotation", "get_rotation");
@@ -1131,6 +1237,9 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "angular_speed_random_sign"), "set_angular_speed_random_sign", "is_angular_speed_random_sign");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "rotation_axis"), "set_rotation_axis", "get_rotation_axis");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rotation_random_axis"), "set_rotation_random_axis", "is_rotation_random_axis");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rotation_axis_horizontal"), "set_rotation_axis_horizontal", "is_rotation_axis_horizontal");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "flutter_fraction", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_flutter_fraction", "get_flutter_fraction");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "flutter_amplitude", PROPERTY_HINT_RANGE, "0,1.5708,0.001,suffix:rad"), "set_flutter_amplitude", "get_flutter_amplitude");
 	ADD_GROUP("Size and Colour", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "size", PROPERTY_HINT_RANGE, "0,100,0.001,or_greater,suffix:m"), "set_size", "get_size");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "size_random", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater"), "set_size_random", "get_size_random");
@@ -1156,6 +1265,9 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "collision_friction", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_collision_friction", "get_collision_friction");
 	ADD_GROUP("Colliders", "");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "colliders", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("FxCollider")), "set_colliders", "get_colliders");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rest_lift_wind", PROPERTY_HINT_RANGE, "0,40,0.01,or_greater,suffix:m/s"), "set_rest_lift_wind", "get_rest_lift_wind");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rest_scuttle", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_rest_scuttle", "get_rest_scuttle");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "rest_offset", PROPERTY_HINT_RANGE, "0,0.1,0.0001,or_greater,suffix:m"), "set_rest_offset", "get_rest_offset");
 	ADD_GROUP("Child Spawning", "");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "spawn_rule", PROPERTY_HINT_RESOURCE_TYPE, "FxSpawnRule"), "set_spawn_rule", "get_spawn_rule");
 	ADD_GROUP("Render", "");

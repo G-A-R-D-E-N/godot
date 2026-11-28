@@ -26,6 +26,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_FORCE_VORTEX 2u
 #define FX_FORCE_DRAG 3u
 #define FX_FORCE_TURBULENCE 4u
+#define FX_FORCE_AIR_VORTEX 5u
 #define FX_SYMMETRY_CYLINDRICAL 1u
 #define FX_SYMMETRY_PLANAR 2u
 #define FX_DECAY_LINEAR 1u
@@ -36,6 +37,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_COLLIDER_SPHERE 1u
 #define FX_COLLIDER_DIE 16u
 #define FX_COLLIDER_SPAWN 32u
+#define FX_COLLIDER_REST 64u
 #define FX_SPAWN_ON_DEATH 1u
 #define FX_MAX_CHILDREN_PER_EVENT 64u
 #define FX_COLLIDER_SKIN 0.001
@@ -53,6 +55,10 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_STATIC_SPIN_RANDOM_SIGN 1024u
 #define FX_STATIC_ROTATION_RANDOM_AXIS 2048u
 #define FX_STATIC_GRAVITY_WORLD 4096u
+#define FX_STATIC_ROTATION_HORIZONTAL_AXIS 8192u
+#define FX_STATIC_REST 16384u
+#define FX_AIR_NOISE_NORM 0.943
+#define FX_REST_LIFT_CLEAR 0.03
 #define FX_SPLAT_MAX_AMOUNT 1048576.0
 #define FX_NO_HEAT 0xFFFFFFFFu
 
@@ -424,7 +430,200 @@ vec3 fx_force_axis(EmitterFrame p_frame, ForceParams p_force) {
 	return len > 1.0e-6 ? a / len : vec3(0.0);
 }
 
-void fx_write(uint p_instance, Particle p_part) {
+float fx_unit_hash(Particle p_part, uint p_salt) {
+	return float(fx_hash(floatBitsToUint(p_part.extra.z) ^ p_salt) >> 8u) * (1.0 / 16777216.0);
+}
+
+vec3 fx_spin_axis(Particle p_part) {
+	if ((params.p.info.y & FX_STATIC_ROTATION_HORIZONTAL_AXIS) != 0u) {
+		float az = fx_unit_hash(p_part, 0x5bd1e995u) * FX_TAU;
+		return vec3(cos(az), 0.0, sin(az));
+	}
+	if ((params.p.info.y & FX_STATIC_ROTATION_RANDOM_AXIS) != 0u) {
+		uint h = fx_hash(floatBitsToUint(p_part.extra.z) ^ 0x5bd1e995u);
+		float z = float(h >> 8u) * (2.0 / 16777216.0) - 1.0;
+		h = fx_hash(h);
+		float az = float(h >> 8u) * (FX_TAU / 16777216.0);
+		float rs = sqrt(max(1.0 - z * z, 0.0));
+		return vec3(rs * cos(az), z, rs * sin(az));
+	}
+	return params.p.rotation_axis.xyz;
+}
+
+bool fx_flutters(Particle p_part) {
+	return params.p.motion.z > 0.0 && fx_unit_hash(p_part, 0x68e31da4u) < params.p.motion.z;
+}
+
+bool fx_resting(Particle p_part) {
+	return (params.p.info.y & FX_STATIC_REST) != 0u && p_part.extra.w <= -0.5;
+}
+
+float fx_angle(Particle p_part) {
+	if (!fx_resting(p_part) && fx_flutters(p_part)) {
+		return p_part.spin.x + params.p.motion.w * sin(p_part.spin.y * p_part.position_age.w);
+	}
+	return p_part.spin.x;
+}
+
+void fx_rotation(vec3 p_axis, float p_angle, out vec3 r_row0, out vec3 r_row1, out vec3 r_row2) {
+	vec3 a = p_axis;
+	float c = cos(p_angle);
+	float n = sin(p_angle);
+	float k = 1.0 - c;
+	r_row0 = vec3(c + a.x * a.x * k, a.x * a.y * k - a.z * n, a.x * a.z * k + a.y * n);
+	r_row1 = vec3(a.y * a.x * k + a.z * n, c + a.y * a.y * k, a.y * a.z * k - a.x * n);
+	r_row2 = vec3(a.z * a.x * k - a.y * n, a.z * a.y * k + a.x * n, c + a.z * a.z * k);
+}
+
+float fx_relax(float p_u, float p_accel, float p_k, float p_dt) {
+	if (p_k < 1.0e-4) {
+		return p_u + p_accel * p_dt;
+	}
+	float x = p_k * p_dt;
+	float m = x < 1.0e-3 ? x - 0.5 * x * x : 1.0 - exp(-x);
+	return p_u * exp(-x) + p_accel * (m / p_k);
+}
+
+vec3 fx_relax(vec3 p_u, vec3 p_accel, float p_k, float p_dt) {
+	if (p_k < 1.0e-4) {
+		return p_u + p_accel * p_dt;
+	}
+	float x = p_k * p_dt;
+	float m = x < 1.0e-3 ? x - 0.5 * x * x : 1.0 - exp(-x);
+	return p_u * exp(-x) + p_accel * (m / p_k);
+}
+
+vec3 fx_noise_offset(uint p_step) {
+	uint h0 = fx_hash(p_step ^ 0x7feb352du);
+	uint h1 = fx_hash(h0);
+	uint h2 = fx_hash(h1);
+	return vec3(float(h0 >> 8u), float(h1 >> 8u), float(h2 >> 8u)) * (256.0 / 16777216.0);
+}
+
+vec3 fx_air_noise(vec3 p_pos, float p_time) {
+	float i = floor(max(p_time, 0.0));
+	float w = (max(p_time, 0.0) - i) * (0.25 * FX_TAU);
+	uint step_index = uint(i);
+	vec3 a = fx_curl(p_pos + fx_noise_offset(step_index));
+	vec3 b = fx_curl(p_pos + fx_noise_offset(step_index + 1u));
+	return (a * cos(w) + b * sin(w)) * FX_AIR_NOISE_NORM;
+}
+
+vec3 fx_air(EmitterFrame p_frame, vec3 p_pos) {
+	vec3 wind = fx_world_dir(p_frame, p_frame.wind.xyz);
+	vec3 air = wind;
+	float sigma = params.p.size.x * length(wind) + params.p.speed.x;
+	if (sigma > 0.0) {
+		air += fx_air_noise(p_pos * params.p.size.y, p_frame.time.x * params.p.size.z) * sigma;
+	}
+	uint force_count = min((params.p.info.w >> 12u) & 15u, FX_MAX_FORCES);
+	for (uint i = 0u; i < force_count; i++) {
+		ForceParams force = params.p.forces[i];
+		if ((floatBitsToUint(force.center_type.w) & 15u) != FX_FORCE_AIR_VORTEX) {
+			continue;
+		}
+		float s = fx_force_scale(p_frame, i);
+		float rc = force.shape.x;
+		vec3 axis = fx_force_axis(p_frame, force);
+		if (s == 0.0 || rc <= 0.0 || dot(axis, axis) == 0.0) {
+			continue;
+		}
+		vec3 d = p_pos - fx_xform(p_frame, force.center_type.xyz);
+		float h = dot(d, axis);
+		vec3 rv = d - axis * h;
+		float r = length(rv);
+		float ro = max(force.shape.y, rc * 1.001);
+		if (h < 0.0 || r >= ro) {
+			continue;
+		}
+		float fade = 1.0 - smoothstep(rc, ro, r);
+		float fh = clamp(1.0 - h / max(force.axis_decay.w, 1.0e-3), 0.0, 1.0);
+		float q = r / rc;
+		float sa = abs(s);
+		air += axis * (force.shape.w * sa * exp(-q * q) * fh);
+		if (r > 1.0e-4) {
+			vec3 radial = rv / r;
+			air += cross(axis, radial) * (s * min(q, rc / r) * fade);
+			air -= radial * (force.shape.z * sa * min(q, 1.0) * fade * fh);
+		}
+	}
+	return air;
+}
+
+vec3 fx_rest_normal(EmitterFrame p_frame, uint p_collider, vec3 p_pos) {
+	vec3 n = p_frame.colliders[p_collider * 3u + 1u].xyz;
+	if ((floatBitsToUint(params.p.colliders[p_collider].z) & 15u) == FX_COLLIDER_SPHERE) {
+		vec3 d = p_pos - p_frame.colliders[p_collider * 3u].xyz;
+		float len = length(d);
+		if (len > 1.0e-6) {
+			n = d / len;
+		}
+	}
+	return n;
+}
+
+uint fx_rest_collider(Particle p_part) {
+	return uint(max(-p_part.extra.w - 0.5, 0.0));
+}
+
+vec4 fx_rest_state(EmitterFrame p_frame, Particle p_part) {
+	uint collider_count = min((params.p.info.w >> 16u) & 7u, FX_MAX_COLLIDERS);
+	if (p_part.velocity_life.w <= 0.0 || !fx_resting(p_part) || fx_rest_collider(p_part) >= collider_count) {
+		return vec4(0.0);
+	}
+	return vec4(fx_rest_normal(p_frame, fx_rest_collider(p_part), p_part.position_age.xyz), 1.0);
+}
+
+bool fx_rest_step(EmitterFrame p_frame, inout Particle r_part, float p_age, float p_dt) {
+	if (!fx_resting(r_part)) {
+		return false;
+	}
+	uint collider_count = min((params.p.info.w >> 16u) & 7u, FX_MAX_COLLIDERS);
+	uint rc = fx_rest_collider(r_part);
+	if (rc >= collider_count) {
+		r_part.extra.w = 0.0;
+		return false;
+	}
+	vec3 pos = r_part.position_age.xyz;
+	vec3 n = fx_rest_normal(p_frame, rc, pos);
+	float lift = params.p.speed.y;
+	if (lift > 0.0) {
+		vec3 air = fx_air(p_frame, pos);
+		float up = dot(air, n);
+		vec3 tangent = air - n * up;
+		float slide = length(tangent);
+		float limit = lift * (0.6 + 0.8 * fx_unit_hash(r_part, 0x2f6b7a91u));
+		if (slide > limit || up * p_frame.forces.w > length(p_frame.forces.xyz)) {
+			r_part.extra.w = 0.0;
+			r_part.position_age.xyz = pos + n * FX_REST_LIFT_CLEAR;
+			r_part.velocity_life.xyz = air * 0.3 + n * 0.5;
+			return false;
+		}
+		if (slide > params.p.collision.w * limit) {
+			pos += tangent * (0.3 * p_dt);
+		}
+	}
+	vec4 c0 = p_frame.colliders[rc * 3u];
+	vec4 c1 = p_frame.colliders[rc * 3u + 1u];
+	vec4 c2 = p_frame.colliders[rc * 3u + 2u];
+	float offset = params.p.shape_extents.w;
+	if ((floatBitsToUint(params.p.colliders[rc].z) & 15u) == FX_COLLIDER_SPHERE) {
+		pos = c0.xyz + fx_rest_normal(p_frame, rc, pos) * (c2.w + offset);
+	} else {
+		pos -= c1.xyz * (dot(c1.xyz, pos - c0.xyz) - offset);
+		vec3 rel = pos - c0.xyz;
+		bool inside_x = c0.w <= 0.0 || abs(dot(rel, c2.xyz)) <= c0.w;
+		bool inside_z = c1.w <= 0.0 || abs(dot(rel, cross(c2.xyz, c1.xyz))) <= c1.w;
+		if (!(inside_x && inside_z)) {
+			r_part.extra.w = 0.0;
+		}
+	}
+	r_part.position_age = vec4(pos, p_age);
+	r_part.velocity_life.xyz = vec3(0.0);
+	return true;
+}
+
+void fx_write(uint p_instance, Particle p_part, vec4 p_rest) {
 	uint base = p_instance * push.mm_stride;
 	if (p_part.velocity_life.w <= 0.0) {
 		for (uint i = 0u; i < 12u; i++) {
@@ -440,7 +639,7 @@ void fx_write(uint p_instance, Particle p_part) {
 	vec3 pos = p_part.position_age.xyz;
 	vec3 vel = p_part.velocity_life.xyz;
 	float speed = length(vel);
-	float rot = p_part.spin.x;
+	float rot = fx_angle(p_part);
 	float height = s;
 	if (params.p.info.z == FX_RENDER_SPRITE) {
 		float aspect = params.p.aspect.x;
@@ -454,7 +653,18 @@ void fx_write(uint p_instance, Particle p_part) {
 	vec3 r0 = vec3(s, 0.0, 0.0);
 	vec3 r1 = vec3(0.0, height, 0.0);
 	vec3 r2 = vec3(0.0, 0.0, s);
-	if ((params.p.info.w & 15u) == FX_ALIGN_VELOCITY) {
+	if (p_rest.w > 0.0 && (params.p.info.y & FX_STATIC_MESH_ROTATION) != 0u) {
+		vec3 n = p_rest.xyz;
+		vec3 ref = abs(n.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
+		vec3 t = normalize(ref - n * dot(n, ref));
+		vec3 side = t * cos(rot) + cross(n, t) * sin(rot);
+		vec3 c0 = side * s;
+		vec3 c1 = n * height;
+		vec3 c2 = cross(side, n) * s;
+		r0 = vec3(c0.x, c1.x, c2.x);
+		r1 = vec3(c0.y, c1.y, c2.y);
+		r2 = vec3(c0.z, c1.z, c2.z);
+	} else if ((params.p.info.w & 15u) == FX_ALIGN_VELOCITY) {
 		vec3 along = speed > 1.0e-6 ? vel / speed : vec3(0.0, 1.0, 0.0);
 		vec3 ref = abs(along.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
 		vec3 side = normalize(cross(ref, along));
@@ -466,22 +676,11 @@ void fx_write(uint p_instance, Particle p_part) {
 		r1 = vec3(c0.y, c1.y, c2.y);
 		r2 = vec3(c0.z, c1.z, c2.z);
 	} else if ((params.p.info.y & FX_STATIC_MESH_ROTATION) != 0u) {
-		vec3 a = params.p.rotation_axis.xyz;
-		if ((params.p.info.y & FX_STATIC_ROTATION_RANDOM_AXIS) != 0u) {
-			uint h = fx_hash(floatBitsToUint(p_part.extra.z) ^ 0x5bd1e995u);
-			float z = float(h >> 8u) * (2.0 / 16777216.0) - 1.0;
-			h = fx_hash(h);
-			float az = float(h >> 8u) * (FX_TAU / 16777216.0);
-			float rs = sqrt(max(1.0 - z * z, 0.0));
-			a = vec3(rs * cos(az), z, rs * sin(az));
-		}
-		float c = cos(rot);
-		float n = sin(rot);
-		float k = 1.0 - c;
+		fx_rotation(fx_spin_axis(p_part), rot, r0, r1, r2);
 		vec3 scale = vec3(s, height, s);
-		r0 = vec3(c + a.x * a.x * k, a.x * a.y * k - a.z * n, a.x * a.z * k + a.y * n) * scale;
-		r1 = vec3(a.y * a.x * k + a.z * n, c + a.y * a.y * k, a.y * a.z * k - a.x * n) * scale;
-		r2 = vec3(a.z * a.x * k - a.y * n, a.z * a.y * k + a.x * n, c + a.z * a.z * k) * scale;
+		r0 *= scale;
+		r1 *= scale;
+		r2 *= scale;
 	}
 	instances.data[base + 0u] = r0.x;
 	instances.data[base + 1u] = r0.y;
@@ -507,7 +706,8 @@ void fx_write(uint p_instance, Particle p_part) {
 	float end1 = params.p.flipbook.z + 1.0;
 	float frame;
 	if ((params.p.info.y & FX_STATIC_FLIPBOOK_FPS) != 0u) {
-		frame = p_part.extra.y + p_part.position_age.w * max(params.p.flipbook.y + p_part.extra.w, 0.0);
+		float jitter = params.p.flipbook_range.w > 0.0 ? p_part.extra.w : 0.0;
+		frame = p_part.extra.y + p_part.position_age.w * max(params.p.flipbook.y + jitter, 0.0);
 	} else {
 		frame = p_part.extra.y + t * (max(end1 - params.p.flipbook_range.x, 1.0) - 1.0e-3);
 	}
@@ -681,7 +881,7 @@ void main() {
 				fx_emit_children(part.position_age.xyz, part.velocity_life.xyz, part.spin.w, fx_hash((index * 0x9e3779b9u) ^ frame.spawn.w ^ fx_hash(push.event_step)));
 			}
 			part.velocity_life.w = 0.0;
-		} else {
+		} else if (!fx_rest_step(frame, part, age, dt)) {
 			vec3 pos = part.position_age.xyz;
 			vec3 v = part.velocity_life.xyz;
 			vec3 accel = (params.p.info.y & FX_STATIC_GRAVITY_WORLD) != 0u ? fx_world_dir(frame, frame.forces.xyz) : frame.forces.xyz;
@@ -699,7 +899,7 @@ void main() {
 				ForceParams force = params.p.forces[i];
 				uint bits = floatBitsToUint(force.center_type.w);
 				uint type = bits & 15u;
-				if (scale == 0.0 || type == FX_FORCE_DRAG) {
+				if (scale == 0.0 || type == FX_FORCE_DRAG || type == FX_FORCE_AIR_VORTEX) {
 					continue;
 				}
 				vec3 axis = fx_force_axis(frame, force);
@@ -723,9 +923,22 @@ void main() {
 					accel += fx_curl(pos * force.shape.z + vec3(0.0, frame.time.x * force.shape.w, 0.0)) * (scale * fx_force_falloff(force, length(d)));
 				}
 			}
-			v += accel * dt;
-			vec3 air = fx_world_dir(frame, frame.wind.xyz);
-			v = air + (v - air) * exp(-frame.forces.w * dt);
+			vec3 air = fx_air(frame, pos);
+			vec3 u = v - air;
+			float plate = params.p.rotation_axis.w;
+			if (plate > 0.0) {
+				vec3 r0;
+				vec3 r1;
+				vec3 r2;
+				fx_rotation(fx_spin_axis(part), fx_angle(part), r0, r1, r2);
+				vec3 normal = vec3(r0.y, r1.y, r2.y);
+				float un = dot(u, normal);
+				float an = dot(accel, normal);
+				u = fx_relax(u - normal * un, accel - normal * an, frame.forces.w / plate, dt) + normal * fx_relax(un, an, frame.forces.w, dt);
+			} else {
+				u = fx_relax(u, accel, frame.forces.w, dt);
+			}
+			v = air + u;
 			for (uint i = 0u; i < force_count; i++) {
 				float scale = fx_force_scale(frame, i);
 				ForceParams force = params.p.forces[i];
@@ -806,11 +1019,15 @@ void main() {
 				}
 				if ((bits & FX_COLLIDER_DIE) != 0u) {
 					part.velocity_life.w = 0.0;
+				} else if ((bits & FX_COLLIDER_REST) != 0u) {
+					part.extra.w = -(1.0 + float(hit_c));
+					v = vec3(0.0);
+					pos = hit_pos + hit_normal * (params.p.shape_extents.w - FX_COLLIDER_SKIN);
 				}
 			}
 			part.position_age = vec4(pos, age);
 			part.velocity_life.xyz = v;
-			if (frame.time.y != 0.0) {
+			if (frame.time.y != 0.0 && !fx_flutters(part)) {
 				part.spin.x += part.spin.y * dt;
 			}
 		}
@@ -818,9 +1035,10 @@ void main() {
 	particles.data[index] = part;
 
 	if ((push.flags & FX_DISPATCH_WRITE) != 0u) {
-		fx_write(push.mm_current + index, part);
+		vec4 rest = fx_rest_state(frame, part);
+		fx_write(push.mm_current + index, part, rest);
 		if (spawned || child || (push.flags & FX_DISPATCH_WRITE_PREVIOUS) != 0u) {
-			fx_write(push.mm_previous + index, part);
+			fx_write(push.mm_previous + index, part, rest);
 		}
 	}
 }

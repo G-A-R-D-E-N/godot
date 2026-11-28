@@ -24,6 +24,12 @@ void FxForce::fill_gpu(GardenFx::ForceGPU &r_force) const {
 	r_force.shape[1] = range_falloff;
 	r_force.shape[2] = turbulence_scale;
 	r_force.shape[3] = turbulence_speed;
+	if (type == TYPE_AIR_VORTEX) {
+		float per_strength = Math::abs(strength) > 1.0e-6f ? 1.0f / Math::abs(strength) : 1.0f;
+		r_force.axis_decay[3] = column_height;
+		r_force.shape[2] = inflow_speed * per_strength;
+		r_force.shape[3] = updraft_speed * per_strength;
+	}
 }
 
 void FxForce::set_enabled(bool p_enabled) {
@@ -91,6 +97,21 @@ void FxForce::set_turbulence_speed(float p_speed) {
 	emit_changed();
 }
 
+void FxForce::set_inflow_speed(float p_speed) {
+	inflow_speed = p_speed;
+	emit_changed();
+}
+
+void FxForce::set_updraft_speed(float p_speed) {
+	updraft_speed = p_speed;
+	emit_changed();
+}
+
+void FxForce::set_column_height(float p_height) {
+	column_height = MAX(p_height, 0.01f);
+	emit_changed();
+}
+
 void FxForce::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_enabled", "enabled"), &FxForce::set_enabled);
 	ClassDB::bind_method(D_METHOD("is_enabled"), &FxForce::is_enabled);
@@ -118,9 +139,15 @@ void FxForce::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_turbulence_scale"), &FxForce::get_turbulence_scale);
 	ClassDB::bind_method(D_METHOD("set_turbulence_speed", "speed"), &FxForce::set_turbulence_speed);
 	ClassDB::bind_method(D_METHOD("get_turbulence_speed"), &FxForce::get_turbulence_speed);
+	ClassDB::bind_method(D_METHOD("set_inflow_speed", "speed"), &FxForce::set_inflow_speed);
+	ClassDB::bind_method(D_METHOD("get_inflow_speed"), &FxForce::get_inflow_speed);
+	ClassDB::bind_method(D_METHOD("set_updraft_speed", "speed"), &FxForce::set_updraft_speed);
+	ClassDB::bind_method(D_METHOD("get_updraft_speed"), &FxForce::get_updraft_speed);
+	ClassDB::bind_method(D_METHOD("set_column_height", "height"), &FxForce::set_column_height);
+	ClassDB::bind_method(D_METHOD("get_column_height"), &FxForce::get_column_height);
 
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "enabled"), "set_enabled", "is_enabled");
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "type", PROPERTY_HINT_ENUM, "Directional,Radial,Vortex,Drag,Turbulence"), "set_type", "get_type");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "type", PROPERTY_HINT_ENUM, "Directional,Radial,Vortex,Drag,Turbulence,Air Vortex"), "set_type", "get_type");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "strength", PROPERTY_HINT_RANGE, "-1000,1000,0.001,or_less,or_greater"), "set_strength", "get_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "center", PROPERTY_HINT_NONE, "suffix:m"), "set_center", "get_center");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "axis"), "set_axis", "get_axis");
@@ -134,12 +161,17 @@ void FxForce::_bind_methods() {
 	ADD_GROUP("Turbulence", "turbulence_");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "turbulence_scale", PROPERTY_HINT_RANGE, "0.001,20,0.001,or_greater,suffix:1/m"), "set_turbulence_scale", "get_turbulence_scale");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "turbulence_speed", PROPERTY_HINT_RANGE, "-10,10,0.001,or_less,or_greater,suffix:1/s"), "set_turbulence_speed", "get_turbulence_speed");
+	ADD_GROUP("Air Vortex", "");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "inflow_speed", PROPERTY_HINT_RANGE, "-50,50,0.01,or_less,or_greater,suffix:m/s"), "set_inflow_speed", "get_inflow_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "updraft_speed", PROPERTY_HINT_RANGE, "-50,50,0.01,or_less,or_greater,suffix:m/s"), "set_updraft_speed", "get_updraft_speed");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "column_height", PROPERTY_HINT_RANGE, "0.01,100,0.01,or_greater,suffix:m"), "set_column_height", "get_column_height");
 
 	BIND_ENUM_CONSTANT(TYPE_DIRECTIONAL);
 	BIND_ENUM_CONSTANT(TYPE_RADIAL);
 	BIND_ENUM_CONSTANT(TYPE_VORTEX);
 	BIND_ENUM_CONSTANT(TYPE_DRAG);
 	BIND_ENUM_CONSTANT(TYPE_TURBULENCE);
+	BIND_ENUM_CONSTANT(TYPE_AIR_VORTEX);
 	BIND_ENUM_CONSTANT(SYMMETRY_SPHERICAL);
 	BIND_ENUM_CONSTANT(SYMMETRY_CYLINDRICAL);
 	BIND_ENUM_CONSTANT(SYMMETRY_PLANAR);

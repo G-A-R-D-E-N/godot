@@ -12,6 +12,7 @@ static constexpr uint32_t MAX_CHILDREN_PER_EVENT = 64;
 enum ColliderFlags : uint32_t {
 	COLLIDER_DIE = 16,
 	COLLIDER_SPAWN = 32,
+	COLLIDER_REST = 64,
 };
 
 enum SpawnFlags : uint32_t {
@@ -45,6 +46,7 @@ private:
 	float friction = 0.0f;
 	bool die_on_collide = false;
 	bool spawn_on_collide = false;
+	bool rest = false;
 
 protected:
 	static void _bind_methods();
@@ -71,6 +73,8 @@ public:
 	bool is_die_on_collide() const { return die_on_collide; }
 	void set_spawn_on_collide(bool p_spawn);
 	bool is_spawn_on_collide() const { return spawn_on_collide; }
+	void set_rest(bool p_rest);
+	bool is_rest() const { return rest; }
 };
 
 class FxSpawnRule : public Resource {

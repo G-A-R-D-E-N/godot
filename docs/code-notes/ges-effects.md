@@ -207,7 +207,7 @@
 
 - **One emitter's description,** baked to `EmitterParamsGPU` (1328 bytes) when its revision changes. The size curve and colour ramp are sampled 32 times.
 - **Static and per-frame values:** the params hold only what no track can change (shape, cone, inherit velocity, turbulence scale, flipbook, colour, collision, flags, curves). Everything a track can drive goes into each step's `EmitterFrameGPU` (480 bytes): `fill_dynamic` copies the base values, the system's tracks and then the emitter's tracks change them, and `store_dynamic` packs them (variation clamps, degrees to radians, inactive modules as zero).
-  - Params slots: `speed` z inherit velocity, w speed stretch; `aspect` (aspect ratio, speed-aspect ratio, low and high speed); `flipbook` (frames, fps, end frame, loop start) and `flipbook_range` (start frame, start random count, loop-start random count, fps random); `info` w packs the alignment (bits 0 to 3), the mesh emission mode (4 to 7) and the mesh velocity mode (8 to 11). Still unwritten: `speed` x and y, `size` x to z, `shape_extents` w, `collision` w.
+  - Params slots: `speed` z inherit velocity, w speed stretch; `aspect` (aspect ratio, speed-aspect ratio, low and high speed); `flipbook` (frames, fps, end frame, loop start) and `flipbook_range` (start frame, start random count, loop-start random count, fps random); `info` w packs the alignment (bits 0 to 3), the mesh emission mode (4 to 7) and the mesh velocity mode (8 to 11). The wind-litter fields fill the slots that were unwritten before (`speed` x and y, `size` x to z, `shape_extents` w, `collision` w, `motion` z and w, `rotation_axis` w); see FxEmitter::fill_params (wind litter) below. Still unwritten: `spawn_extra` w and each collider response's w.
 - **Mesh shape** (`SHAPE_MESH`, FO4 NiPSysMeshEmitter): particles start on `emission_mesh` (triangle surfaces, in the emitter's own space; the converter bakes FO4's emitter-mesh node transforms in).
   - `mesh_emission`: Vertices, Face Centers, Edge Centers, Face Surface (a uniform point inside a triangle) or Edge Surface (a uniform point along an edge). Edges are each triangle edge once per surface, by vertex index.
   - `mesh_area_weighted` on (the default): faces are picked in proportion to area and edges to length, so the density is even over the surface. Off: each surface is equally likely and each element in it equally likely, Gamebryo's pick of a random mesh and then a random element. Vertices are always equally likely.
@@ -274,7 +274,7 @@
   - Turbulence: curl noise like the built-in one, with its own `turbulence_scale` (1/m) and `turbulence_speed` (drift, 1/s). Distance: from the centre.
 - **Falloff f** at that distance: `decay` None (1), Linear (max(1 − rate·d, 0)) or Exponential (e^(−rate·d)), with `decay_rate` in 1/m. Then a `range` above zero keeps full strength out to the range and fades linearly to zero over `range_falloff` metres beyond it (zero falloff is a hard edge). Range 0 means no limit. FO4's decay formulas and whether its Range Falloff is an extra width or an end distance are not in nif.xml; the converter maps them once real field values are read.
 - **Links:** the emitter keeps its own list of the forces and colliders it is connected to and disconnects exactly those on the next set, so an array edited in place leaves no stale connection.
-- **GPU:** `ForceGPU`, 3 vec4: centre and packed type, symmetry, decay and flags; unit axis and decay rate; range, falloff, turbulence scale and speed.
+- **GPU:** `ForceGPU`, 3 vec4: centre and packed type, symmetry, decay and flags; unit axis and decay rate; range, falloff, turbulence scale and speed. The Air Vortex type reuses the decay rate and the two turbulence slots; see FxForce::TYPE_AIR_VORTEX below.
 
 ## modules/garden_fx/fx_track.h:FxTrack
 
@@ -317,11 +317,11 @@
 
 ## modules/garden_fx/shaders/fx_sim.glsl
 
-- **Sim (one thread per slot):** spawn when the slot's ring index is in this step's range, with a sub-step age. A particle born `age` before the end of the step starts where the emitter was then (the end pose minus the emitter velocity times `age`), so a moving emitter leaves an even trail. Then gravity (world-aligned if set), radial acceleration, curl-noise turbulence, the force list's accelerations, exact drag towards the air (v = a + (v − a)·e^(−drag·dt), with a the frame's wind in sim space, so still air gives v·e^(−drag·dt) exactly), the force list's drags, plane collision with bounce and friction, the collider list (the earliest crossing; die and spawn on collide), and spin. A particle that reaches its life end spawns its children first when the rule spawns on death.
+- **Sim (one thread per slot):** spawn when the slot's ring index is in this step's range, with a sub-step age. A particle born `age` before the end of the step starts where the emitter was then (the end pose minus the emitter velocity times `age`), so a moving emitter leaves an even trail. Then gravity (world-aligned if set), radial acceleration, curl-noise turbulence, the force list's accelerations, exact relaxation towards the air under constant acceleration (fx_relax below; the air is the frame's wind in sim space plus the air turbulence and air vortices of fx_air), the force list's drags, plane collision with bounce and friction, the collider list (the earliest crossing; die and spawn on collide), and spin. A particle that reaches its life end spawns its children first when the rule spawns on death.
 - **Child slots:** a thread in the child ring spawns a child when its index (from the child cursor) is below the previous step's event count. Its seed comes from the emitter seed, the event step and the child index. It shares the birth draws for spin, size and flipbook with normal particles; the inherit draws are for normal particles only. `spin.w` holds the generation.
 - **Spawn order of the extra draws:** the inherit chance, the inherit variation and the spin sign are drawn last and only when in use, so effects without them keep their random sequence and look.
 - **MultiMesh write:** dead slots get a zero transform. Live slots get the colour times the ramp, custom data (rotation, life fraction, flipbook phase, random), the layout `BILLBOARD_PARTICLES` reads, and a basis whose X and Z columns are the size times the curve and whose Y column is the quad height (sprites: size times aspect plus speed stretch). In velocity alignment the Y column lies along the velocity.
-- **Flipbook:** the particle keeps its start frame (`extra.y`), its loop-start offset (`extra.x`) and its fps offset (`extra.w`); the write turns age or life fraction into a frame, wraps it into the loop range or holds the end, and writes frame / frames as the phase.
+- **Flipbook:** the particle keeps its start frame (`extra.y`), its loop-start offset (`extra.x`) and its fps offset (`extra.w`, read only while the emitter's `flipbook_range` w is above 0, since an emitter with a resting collider keeps its rest state there); the write turns age or life fraction into a frame, wraps it into the loop range or holds the end, and writes frame / frames as the phase.
 - **Mesh shape:** a binary search over the running weights picks the element, then a uniform point on it (square-root barycentrics for a face). The random draws for the mesh shape, the random velocity axis, the loop start and the fps offset happen only when those are in use, so other emitters keep their random order.
 - **Splat (MODE_SPLAT):** one thread per live particle. The radius is half the particle's size in lattice points, clamped to the emitter's maximum. The kernel (1 − d²/R²)² adds fixed-point density with atomics.
 - **Heat:** with `medium_temperature` or `medium_temperature_end` above 0, each voxel also gets the same kernel share times the particle's temperature in kK, linear from `medium_temperature` at birth to `medium_temperature_end` at death (a flame puff cools as it rises and mixes). It uses the same dither, so heat / density in a voxel is the density-weighted temperature of the puffs in it. Emitters at 0 K write no heat and keep their result exactly.
@@ -335,3 +335,165 @@
 - **A placed effect:** owns one `GardenFx` instance from entering the world to leaving it.
 - It follows the node's transform, visibility and pause state.
 - `medium_target` is resolved through the target's `get_instance()`. While it is set, the node checks it every frame (internal process) and pushes it only when it changes, so a medium that enters later, leaves and comes back, or is replaced at the same path is followed.
+
+## modules/garden_fx/shaders/fx_sim.glsl:fx_relax
+
+- **Exact step for constant forcing and linear drag (E0, always on).** With u = v − air, x = k·dt and the step's acceleration a (gravity, radial, built-in turbulence and the force list, all taken at the start of the step): u' = u·e^(−x) + (a / k)(1 − e^(−x)). It has the exact fixed point a / k at any step, so terminal speed no longer depends on the frame rate. The old order (add a·dt, then decay) settled at a·dt / (e^(k·dt) − 1): 0.92 v_t for a leaf and 0.75 v_t for lint (k = 33) at 60 Hz, and 0.55 v_t for lint at 30 Hz.
+- 1 − e^(−x) is −expm1(−x). GLSL has no expm1, so below x = 1e-3 it is the series x − x²/2 (relative error under x²/6), else 1 − exp(−x).
+- k under 1e-4 gives u + a·dt, which is the old path exactly for drag 0, with or without wind.
+- **Change to landed effects:** every emitter with drag moves to the exact terminal speed. The old speed was x / (e^x − 1) of it with x = k·dt, so at 60 Hz the change is under 8 % up to k of about 10.4 and grows with stronger drag (25 % at k = 33). This is intended and is said at land.
+- The force list's drags still run after it, unchanged.
+- A float and a vec3 overload; the plate split (E1) calls both.
+
+## modules/garden_fx/shaders/fx_sim.glsl:fx_rotation
+
+- The one Rodrigues rotation (rows of R about a unit axis by an angle) shared by the MultiMesh write and the step. The write scales its columns by (size, height, size), as before, so mesh particles draw exactly as before.
+- The step reads the plate normal as R·(0, 1, 0), the middle column (r0.y, r1.y, r2.y): the mesh's local +Y after the render rotation, at this step's angle.
+
+## modules/garden_fx/shaders/fx_sim.glsl:fx_spin_axis
+
+- Order: `rotation_axis_horizontal` first, then `rotation_random_axis`, then `rotation_axis`. With both random flags set, the horizontal axis wins.
+- Horizontal: azimuth = hash(bits(extra.z) ^ 0x5bd1e995) · 2π, axis (cos, 0, sin). The hash is the first one the random axis already uses. Horizontal means sim-space Y up: the world for world-space emitters, the node's frame for local-space ones.
+
+## modules/garden_fx/shaders/fx_sim.glsl:fx_angle
+
+- **The drawn and stepped angle.** A particle is a flutterer when hash(bits(extra.z) ^ 0x68e31da4) mapped to [0, 1) is below `flutter_fraction` (params `motion` z). Its angle is spin.x + `flutter_amplitude`·sin(spin.y·age) (amplitude in `motion` w), and the step does not add spin.y·dt to its spin.x. So the birth angle is the centre of the swing and the spin speed is the swing's angular frequency.
+- The others keep spin.x, as before. A resting particle uses spin.x and does not add to it, so its angle is frozen. A flutterer's angle jumps by up to the amplitude when it lands or lifts; the landing already snaps the plate flat.
+- The MultiMesh custom rotation (float 16) carries this angle.
+- Limit: Spin Active off stops spin.x but not a flutterer's swing.
+
+## modules/garden_fx/shaders/fx_sim.glsl:fx_air
+
+- **The air a particle relaxes to:** the frame wind (the server wind times `wind_influence`, turned into sim space), plus the air turbulence (E3), plus every Air Vortex in the force list (E4). Moving particles use it in the drag step; resting particles use it for scuttle and lift.
+- **E3:** air += (`air_turbulence` · |wind| + `air_turbulence_floor`) · N(pos / `air_turbulence_scale`, time / `air_turbulence_time`), with N from fx_air_noise. Skipped when that sigma is 0, so the default costs nothing.
+- **E4:** see FxForce::TYPE_AIR_VORTEX.
+- No height profile (the wind is one value per frame, the 2 m wind), and the air does not see terrain.
+
+## modules/garden_fx/shaders/fx_sim.glsl:fx_air_noise
+
+- **A divergence-free velocity with about unit RMS per component.** N(p, τ) = 0.943 · [curl(p + o(i))·cos(πf/2) + curl(p + o(i + 1))·sin(πf/2)], where i = floor(τ), f = τ − i, and o(i) is a hashed offset in [0, 256)³ per time step.
+- The weights do not depend on position, so the sum stays divergence-free. cos² + sin² = 1, so the variance stays the same through a blend of two independent samples. The pattern changes on the time scale T without drifting. It is continuous in time, with a kink in slope at whole τ.
+- **The 0.943 factor** (`FX_AIR_NOISE_NORM`) normalises fx_curl, the curl noise of the Turbulence force. Its potential is value noise on a unit lattice with values uniform in [−1, 1] (variance 1/3) and a quintic fade s.
+  - With exact derivatives: E[s'²] = 900·B(5, 5) = 10/7, and E[(1 − s)² + s²] = 0.7835 per other axis. So Var(∂n/∂x) = 2 · (1/3) · (10/7) · 0.7835² = 0.585.
+  - A curl component is the difference of two independent derivatives: variance 1.169, RMS 1.081.
+  - fx_curl's central difference (e = 0.1) smooths that a little. A Monte Carlo over 400 000 points with the shader's own hash gives an RMS of 1.058, 1.062 and 1.060 per component, mean under 1e-3. So the factor is 1 / 1.06 = 0.943.
+- Time is the emitter time mod 3600 s, so the pattern jumps once an hour.
+- Cost: two curls (36 value-noise samples) per particle step, only while E3 is on.
+
+## modules/garden_fx/shaders/fx_sim.glsl:fx_rest_step
+
+- **Rest state (E2) lives in `extra.w`:** −(1 + c) means resting on collider slot c, so it is −1 to −4. The particle has no spare word, and `extra.w` otherwise holds only the flipbook fps offset, which an emitter with a resting collider forces to 0 (FxEmitter::fill_params). A particle counts as resting only when the params flag `STATIC_REST` (16384) is set and `extra.w` ≤ −0.5, so fps offsets of other emitters are never read as rest.
+- **Landing:** a hit on a collider with `rest` (and without `die_on_collide`; die wins) sets the state, v = 0 and pos = the hit point + normal · `rest_offset` (params `shape_extents` w). Spawn on collide is checked first, as for any hit.
+- **Each resting step:**
+  - It skips gravity, the force list, the old collision plane and the collider tests.
+  - The normal is recomputed from the collider: the plane normal `colliders[c*3+1]`, or normalize(pos − centre) for a sphere.
+  - Only with `rest_lift_wind` above 0 is the air at the particle (wind, E3 and E4) taken at all; at 0 the step costs no air lookup. The tangential air is t = air − n·(air·n) and s = |t|. Its own lift threshold is L = `rest_lift_wind` · (0.6 + 0.8·h), with h = hash(bits(extra.z) ^ 0x2f6b7a91) in [0, 1).
+  - **Lift** happens on either test: s > L (the wind along the ground), or (air·n)·k > |gravity| with k the drag (`frame.forces` w), so an updraft along the normal faster than the particle's own fall speed (an E4 column or an E3 gust) picks it up even with no tangential air.
+  - On lift it leaves rest (`extra.w` = 0), is put `FX_REST_LIFT_CLEAR` (0.03 m) out along the normal, takes v = 0.3·air + 0.5·n and runs the normal moving step in the same frame. The clearance is larger than one step's fall, so the same step's collider test cannot land it again at once.
+  - Otherwise, with s > `rest_scuttle`·L (params `collision` w), it slides by 0.3·t·dt along the surface.
+  - Either way it is put back at `rest_offset` from the surface, so it follows a moving plane or sphere.
+  - Age and life run, so the colour ramp fades it as usual.
+- **Leaving without lift:** a plane with bounds lets it go once it scuttles past an edge. A collider slot that no longer exists (the list shrank) frees it. Both set `extra.w` = 0 with v = 0, and it falls from the next step.
+- `rest_lift_wind` 0 (the default) never lifts and never scuttles.
+- **Limits:** the design assumes one rest collider per emitter. Each particle stores its own slot, so more than one works in the code, but that is untested. It is a collider plane or sphere, not the terrain. Grass versus pavement lift is not modelled.
+- **Live edits:** turning `rest` on for a collider of an emitter that already has living particles makes any particle whose old fps offset in `extra.w` is −0.5 or lower read it as rest slot floor(−w − 0.5). If that slot exists, the particle is snapped onto that collider and held like a landed one until it lifts, scuttles off an edge or dies. It only happens with `flipbook_fps_random` of 0.5 or more and an edit while the effect plays; a scene that loads with `rest` already on packs the fps random as 0 before the first spawn. Turning `rest` off frees every resting particle on the next step, since `STATIC_REST` gates the read.
+
+## modules/garden_fx/shaders/fx_sim.glsl:fx_rest_state
+
+- Computed once per thread after the step and passed to both MultiMesh writes: (normal, 1) for a live resting particle, else 0.
+- **Drawing at rest** (mesh emitters only; sprites stay camera-facing): the basis has its Y column on the normal and is turned about it by the particle's angle. The sense matches fx_rotation about +Y, so a plate resting on a level floor draws as the same mesh turned about Y. Size and height are unchanged.
+
+## modules/garden_fx/fx_assets.h:FxEmitter::fill_params (wind litter)
+
+- **Params slots,** all unread before this change (each one checked against every read of `params.p` in fx_sim.glsl):
+  - `rotation_axis` w: `plate_drag`, written only for `RENDER_MESH` without `ALIGN_VELOCITY` and 0 otherwise. Velocity alignment draws the Y axis along the velocity and would drop the plate.
+  - `motion` z and w: `flutter_fraction` and `flutter_amplitude`.
+  - `size` x: `air_turbulence`. `size` y and z: 1 / `air_turbulence_scale` and 1 / `air_turbulence_time`, each floored at 0.01.
+  - `speed` x: `air_turbulence_floor`. `speed` y: `rest_lift_wind`.
+  - `collision` w: `rest_scuttle`. `shape_extents` w: `rest_offset`.
+- **New flags:** `STATIC_ROTATION_HORIZONTAL_AXIS` 8192 and `STATIC_REST` 16384. `STATIC_REST` is set when any enabled collider of the first four has `rest`. Then `flipbook_range` w (fps random) is written as 0, so newborns start with `extra.w` = 0. One WARN_PRINT_ONCE fires when `flipbook_fps_random` was above 0.
+- EmitterParamsGPU stays 1328 bytes.
+
+## modules/garden_fx/fx_assets.h:FxEmitter.plate_drag
+
+- **Plates (E1),** 0 (the default) is off, up to 32. It is the ratio of broadside to edgewise drag (leaves and paper 8).
+- The relative air u and the acceleration are split along the plate normal (fx_rotation). The normal part relaxes at k_n = `drag`, and the in-plane part at k_t = `drag` / `plate_drag`, both through fx_relax.
+- Used only for mesh emitters with Camera alignment.
+- Since a turning plate is flat only at instants, the emitter's `drag` is set from the population's mean fall speed. The design's calibration is c = 1.5 for leaves, 1.45 for paper and 1.78 for flakes, on k = c·g / v_t.
+
+## modules/garden_fx/fx_assets.h:FxEmitter.rotation_axis_horizontal
+
+- Default false. On, each mesh particle turns about its own random horizontal axis (fx_spin_axis), for tumbling and fluttering plates. It wins over `rotation_random_axis`.
+
+## modules/garden_fx/fx_assets.h:FxEmitter.flutter_fraction
+
+- The share of particles (0 to 1, default 0) that swing instead of turning (fx_angle). The draw is a per-particle hash, so it is stable for each particle.
+
+## modules/garden_fx/fx_assets.h:FxEmitter.flutter_amplitude
+
+- The swing half-angle in radians (0 to π/2, default 0). The design uses 0.7 for leaves and 0.9 for paper.
+
+## modules/garden_fx/fx_assets.h:FxEmitter.rest_lift_wind
+
+- The tangential air speed in m/s at which a resting particle lifts. Each particle's own threshold is scaled by 0.6 to 1.4 from its seed. An updraft along the surface normal faster than the fall speed |gravity| / drag also lifts it (fx_rest_step). Default 0 means it never lifts or scuttles. The design uses 6 for leaves, 4.5 for paper and 8 for flakes.
+
+## modules/garden_fx/fx_assets.h:FxEmitter.rest_scuttle
+
+- The fraction of the lift threshold (0 to 1, default 0.5) above which a resting particle slides along the surface at 0.3 times the tangential air.
+
+## modules/garden_fx/fx_assets.h:FxEmitter.rest_offset
+
+- The height in metres (default 0.006) a resting particle keeps above the collider surface, so it is not buried in ground drawn a few millimetres off the collider.
+
+## modules/garden_fx/fx_assets.h:FxEmitter.air_turbulence
+
+- **E3,** 0 to 4, default 0. It is the turbulence intensity relative to the wind: the air gets sigma · N with sigma = `air_turbulence` · |wind| + `air_turbulence_floor` (fx_air, fx_air_noise).
+- It is a velocity added to the air, not an acceleration, so it reaches a particle through its drag, and resting particles feel it too.
+- The ground families use 0.2 (sigma_w about 1.25 u*, about 0.2 of the 2 m wind over short grass).
+
+## modules/garden_fx/fx_assets.h:FxEmitter.air_turbulence_scale
+
+- The noise cell size in metres (default 2, at least 0.01). The pattern varies on about this length.
+
+## modules/garden_fx/fx_assets.h:FxEmitter.air_turbulence_time
+
+- The time in seconds over which the pattern is replaced (default 1.5, at least 0.01).
+
+## modules/garden_fx/fx_assets.h:FxEmitter.air_turbulence_floor
+
+- A sigma in m/s that does not scale with the wind (default 0), so motes still drift in calm air or indoors (0.05 for dust).
+
+## modules/garden_fx/fx_collision.h:FxCollider.rest
+
+- Default false. On, a particle that hits this collider stops on it and stays (fx_rest_step) until the air lifts it or it dies.
+- Response bit `COLLIDER_REST` 64, next to DIE 16 and SPAWN 32. `die_on_collide` wins, and a collider with both set does not count as a rest collider for `STATIC_REST` (FxEmitter::fill_params), so it leaves the fps random alone.
+- Setting it on any enabled collider turns the emitter's flipbook fps random off (FxEmitter::fill_params).
+
+## modules/garden_fx/fx_force.h:FxForce::TYPE_AIR_VORTEX
+
+- **A Rankine vortex added to the air (E4),** not to the acceleration. Drag does the lifting, the centripetal slip and the throwing out of heavy bits. The acceleration loop skips this type.
+- `strength` is U, the tangential air speed in m/s at the core radius. `range` is the core radius r_c (0 turns the force off), `range_falloff` is the outer radius r_out (taken as at least 1.001·r_c), and `column_height` is H. `center` and `axis` follow the other forces, with h along the axis from the centre.
+- **Only for h ≥ 0 and r < r_out**, with r the distance from the axis:
+  - fade = 1 − smoothstep(r_c, r_out, r), which is 1 inside the core;
+  - fh = clamp(1 − h / H, 0, 1);
+  - tangential speed s·min(r / r_c, r_c / r)·fade along axis × radial, where s is the step's force scale (U through its tracks). The tangential part does not fade with height;
+  - inflow (inflow_speed)·|s / U|·min(r / r_c, 1)·fade·fh toward the axis;
+  - updraft (updraft_speed)·|s / U|·e^(−(r / r_c)²)·fh along the axis.
+- **Packing (fill_gpu, this type only):** `axis_decay` w = `column_height`. `shape` z = `inflow_speed` / |strength| and `shape` w = `updraft_speed` / |strength| (or the plain speeds when the strength is 0), so ForceParams stays 48 bytes.
+  - **Strength 0:** with no track the scale s is 0 and the force is skipped. With a Replace track on a strength-0 vortex, the inflow and updraft come out as `inflow_speed`·|s| and `updraft_speed`·|s|, so they read as speeds per 1 m/s of swirl instead of absolute speeds. Give the vortex its real strength and drive it with a Multiply track, as the design does.
+  - The shader multiplies both by |s|. A `TARGET_FORCE_STRENGTH` track (Replace or Multiply) then scales the swirl, the inflow and the updraft together through the same force scale. The design's on and off cycle is a Multiply track on a 0..1 curve.
+  - The decay mode and rate do not apply to this type.
+- A negative strength turns the swirl clockwise about the axis and keeps the inflow and updraft.
+- **Limits:** no ground boundary layer (the inflow is the same down to the ground, inside the column), and no height profile for the swirl.
+
+## modules/garden_fx/fx_force.h:FxForce.inflow_speed
+
+- U_in in m/s at the core edge and beyond (default 0), fading over the column height. A negative value blows outwards. The design uses 1.5.
+
+## modules/garden_fx/fx_force.h:FxForce.updraft_speed
+
+- W in m/s on the axis (default 0), Gaussian in r / r_c, fading over the column height. The design uses 2.5.
+
+## modules/garden_fx/fx_force.h:FxForce.column_height
+
+- H in metres (default 4, at least 0.01), over which the inflow and the updraft fade linearly to 0.

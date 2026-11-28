@@ -9,7 +9,7 @@ static float _fx_collider_bits(uint32_t p_value) {
 }
 
 void FxCollider::fill_response(float *r_response) const {
-	uint32_t bits = uint32_t(shape) | (die_on_collide ? uint32_t(GardenFx::COLLIDER_DIE) : 0u) | (spawn_on_collide ? uint32_t(GardenFx::COLLIDER_SPAWN) : 0u);
+	uint32_t bits = uint32_t(shape) | (die_on_collide ? uint32_t(GardenFx::COLLIDER_DIE) : 0u) | (spawn_on_collide ? uint32_t(GardenFx::COLLIDER_SPAWN) : 0u) | (rest ? uint32_t(GardenFx::COLLIDER_REST) : 0u);
 	r_response[0] = bounce;
 	r_response[1] = friction;
 	r_response[2] = _fx_collider_bits(bits);
@@ -83,6 +83,11 @@ void FxCollider::set_spawn_on_collide(bool p_spawn) {
 	emit_changed();
 }
 
+void FxCollider::set_rest(bool p_rest) {
+	rest = p_rest;
+	emit_changed();
+}
+
 void FxCollider::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_enabled", "enabled"), &FxCollider::set_enabled);
 	ClassDB::bind_method(D_METHOD("is_enabled"), &FxCollider::is_enabled);
@@ -102,6 +107,8 @@ void FxCollider::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_die_on_collide"), &FxCollider::is_die_on_collide);
 	ClassDB::bind_method(D_METHOD("set_spawn_on_collide", "spawn"), &FxCollider::set_spawn_on_collide);
 	ClassDB::bind_method(D_METHOD("is_spawn_on_collide"), &FxCollider::is_spawn_on_collide);
+	ClassDB::bind_method(D_METHOD("set_rest", "rest"), &FxCollider::set_rest);
+	ClassDB::bind_method(D_METHOD("is_rest"), &FxCollider::is_rest);
 
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "enabled"), "set_enabled", "is_enabled");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "shape", PROPERTY_HINT_ENUM, "Plane,Sphere"), "set_shape", "get_shape");
@@ -112,6 +119,7 @@ void FxCollider::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "friction", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_friction", "get_friction");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "die_on_collide"), "set_die_on_collide", "is_die_on_collide");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "spawn_on_collide"), "set_spawn_on_collide", "is_spawn_on_collide");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "rest"), "set_rest", "is_rest");
 
 	BIND_ENUM_CONSTANT(SHAPE_PLANE);
 	BIND_ENUM_CONSTANT(SHAPE_SPHERE);

@@ -28,6 +28,7 @@ public:
 		TYPE_VORTEX,
 		TYPE_DRAG,
 		TYPE_TURBULENCE,
+		TYPE_AIR_VORTEX,
 	};
 
 	enum Symmetry {
@@ -56,6 +57,9 @@ private:
 	float range_falloff = 0.0f;
 	float turbulence_scale = 1.0f;
 	float turbulence_speed = 0.25f;
+	float inflow_speed = 0.0f;
+	float updraft_speed = 0.0f;
+	float column_height = 4.0f;
 
 protected:
 	static void _bind_methods();
@@ -89,6 +93,12 @@ public:
 	float get_turbulence_scale() const { return turbulence_scale; }
 	void set_turbulence_speed(float p_speed);
 	float get_turbulence_speed() const { return turbulence_speed; }
+	void set_inflow_speed(float p_speed);
+	float get_inflow_speed() const { return inflow_speed; }
+	void set_updraft_speed(float p_speed);
+	float get_updraft_speed() const { return updraft_speed; }
+	void set_column_height(float p_height);
+	float get_column_height() const { return column_height; }
 };
 
 VARIANT_ENUM_CAST(FxForce::Type);
