@@ -6,7 +6,7 @@ Import("env_modules")
 
 env_garden_media = env_modules.Clone()
 
-shaders = ["media_resolve", "media_march"]
+shaders = ["media_resolve", "media_march", "media_lamp_rays"]
 
 if "RD_GLSL" in env["BUILDERS"]:
     for shader in shaders:
@@ -16,6 +16,7 @@ if "RD_GLSL" in env["BUILDERS"]:
             [
                 "shaders/medium_contract_inc.glsl",
                 "shaders/media_bricks_inc.glsl",
+                "shaders/media_params_inc.glsl",
                 "#glsl_builders.py",
             ],
         )
@@ -25,6 +26,15 @@ if "RD_GLSL" in env["BUILDERS"]:
             "#servers/rendering/renderer_rd/shaders/light_data_inc.glsl",
             "#servers/rendering/renderer_rd/shaders/environment/ddgi_inc.glsl",
             "#servers/rendering/renderer_rd/shaders/oct_inc.glsl",
+            "#servers/rendering/renderer_rd/shaders/area_lights_inc.glsl",
+        ],
+    )
+    env_garden_media.Depends(
+        "shaders/media_lamp_rays.glsl.gen.h",
+        [
+            "#servers/rendering/renderer_rd/shaders/light_data_inc.glsl",
+            "#servers/rendering/renderer_rd/shaders/environment/ray_scene_inc.glsl",
+            "#servers/rendering/renderer_rd/shaders/environment/ray_scene_hw_inc.glsl",
         ],
     )
 

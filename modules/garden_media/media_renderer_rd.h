@@ -6,6 +6,7 @@
 #include "servers/rendering/renderer_rd/environment/media_renderer_hooks.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 
+#include "modules/garden_media/shaders/media_lamp_rays.glsl.gen.h"
 #include "modules/garden_media/shaders/media_march.glsl.gen.h"
 #include "modules/garden_media/shaders/media_resolve.glsl.gen.h"
 
@@ -21,6 +22,9 @@ public:
 	static constexpr float SPLAT_SCALE = 4096.0f;
 	static constexpr int BLACKBODY_SAMPLES = 1024;
 	static constexpr double BLACKBODY_MAX_KELVIN = RendererRD::MEDIA_MAX_KELVIN;
+	static constexpr uint32_t LAMP_SLOTS = 8;
+	static constexpr uint32_t LAMP_STRIDE = 16;
+	static constexpr uint32_t MAX_VIEW_INSTANCES = 256;
 
 	struct InstanceGPU {
 		float local_to_world[12];
@@ -78,8 +82,16 @@ public:
 		float area_scale;
 		float ambient_sky[4];
 		float sky_basis[12];
+		uint32_t lamp_rays;
+		uint32_t lamp_ray_samples;
+		uint32_t lamp_ray_budget;
+		uint32_t lamp_ray_refresh;
+		float lamp_ray_bias;
+		uint32_t omni_count;
+		uint32_t spot_count;
+		uint32_t lamp_pad;
 	};
-	static_assert(sizeof(ParamsGPU) == 384, "ParamsGPU must match Params in media_march.glsl");
+	static_assert(sizeof(ParamsGPU) == 416, "ParamsGPU must match Params in media_params_inc.glsl");
 
 	struct ResolvePush {
 		uint32_t atlas_bricks[4];
@@ -89,6 +101,7 @@ public:
 		MARCH_VARIANT_MARCH,
 		MARCH_VARIANT_AMBIENT_FLAT,
 		MARCH_VARIANT_AMBIENT_DDGI,
+		MARCH_VARIANT_LAMP_PICK,
 		MARCH_VARIANT_MAX,
 	};
 
@@ -111,6 +124,11 @@ public:
 		float sun_scale = 1.0f;
 		float area_scale = 1.0f;
 		uint32_t max_view_instances = 64;
+		uint32_t lamp_rays = 8;
+		uint32_t lamp_ray_samples = 4;
+		uint32_t lamp_ray_budget = 65536;
+		uint32_t lamp_ray_refresh = 60;
+		float lamp_ray_bias = 0.01f;
 	};
 
 private:
@@ -145,6 +163,11 @@ private:
 	RID march_version;
 	PipelineDeferredRD resolve_pipeline;
 	PipelineDeferredRD march_pipelines[MARCH_VARIANT_MAX];
+	MediaLampRaysShaderRD *lamp_ray_shaders[2] = { nullptr, nullptr };
+	RID lamp_ray_versions[2];
+	PipelineDeferredRD lamp_ray_pipelines[2];
+	bool lamp_ray_tried[2] = { false, false };
+	bool lamp_ray_valid[2] = { false, false };
 
 	RID atlas;
 	Vector3i atlas_bricks;
@@ -165,6 +188,13 @@ private:
 	uint32_t ambient_capacity = 0;
 	RID params_buffer;
 	RID blackbody_buffer;
+	RID lamp_pick_buffer;
+	RID lamp_stamp_buffer;
+	RID lamp_budget_buffer;
+	RID lamp_exclude_dummy;
+	RID lamp_vis[2];
+	bool lamp_stamps_dirty = true;
+	uint64_t lamp_budget_frame = UINT64_MAX;
 
 	uint32_t layout_version = 0;
 	bool layout_valid = false;
@@ -179,6 +209,8 @@ private:
 
 	void _read_settings();
 	bool _ensure_device();
+	bool _ensure_lamp_rays(bool p_hardware);
+	RID _make_lamp_vis(const char *p_name);
 	bool _ensure_buffer(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_stride, const char *p_name);
 	void _layout();
 	void _upload_instances();

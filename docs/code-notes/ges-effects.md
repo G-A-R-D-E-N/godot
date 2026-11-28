@@ -38,12 +38,18 @@
   - The ambient inputs are the scene's own: `RenderSceneDataRD::get_current_ambient()` keeps what `update_ubo` wrote for surfaces. So the media honour the ambient source as surfaces do. Disabled gives no ambient. A colour background with the background source gives the background colour times its energy. Otherwise it is the ambient colour times energy times the exposure normalization.
   - When surfaces read the sky (the sky source, or the background source over a sky background), `ambient_sky_mix` is the environment's sky contribution and `ambient_sky_energy` is the background energy times the IBL exposure normalization, the two factors surfaces put on the sky ambient. `sky_radiance` is the sky's radiance octmap, `sky_border` its border, and `world_to_sky` the inverse of the sky orientation.
   - The ambient is the fallback where DDGI has no coverage.
+  - **Lamp ray inputs:** `omni_count` and `spot_count` are the entries in the omni and spot buffers this frame. `lamp_buffer` and `lamp_exclude_buffer` are `DirectShadows`' per-slot lamp data and exclude spans. They are set only when direct shadows processed this view, and stay empty otherwise, which turns the media's lamp rays off.
 
 ## servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.cpp:_render_scene (Participating Media)
 
 - **The call site.** It fills `MediaFrameView` from the render data and calls the registered `MediaRenderer` when it has work.
 - **The projection** is `get_cam_projection()`, with depth correction and TAA jitter, as `DirectShadows` uses. So the view position rebuilt from depth matches the opaque pass.
 - **Directional lights:** the light storage's directional buffer and shadow texture, and the frame's `directional_light_count` (set by `update_light_buffers` earlier in the frame).
+- **Lamp rays:** the omni and spot counts come from `water_omni_light_count` and `water_spot_light_count`, which `update_light_buffers` writes for every view. The lamp buffer and exclude buffer come from `DirectShadows` only when `direct_shadow_slots` is valid, that is when direct shadows ran for this view. The direct shadow block runs before this call, so the lamp buffer holds this frame's slots.
+
+## servers/rendering/renderer_rd/environment/direct_shadows.h:get_exclude_buffer
+
+- Returns the exclude spans `DirectLightTable::write_slots` builds for the lamps: a uvec2 (first material, count) per span, indexed by a lamp's `exclude` field (first span in the high bits, count in the low three). Garden media's lamp rays read it so a lamp's own shell does not shadow the light it gives a medium, as it does not for surfaces. It may be empty when no lamp has a shell; the media then bind a dummy.
 
 ## modules/garden_media/media_server.h:GardenMediaServer
 
@@ -90,6 +96,14 @@
   - The ambient pass runs first, then the march.
 - **`get_splat_target`** gives garden_fx the accumulator buffer, the instance's density and heat offsets, its lattice size and the world-to-lattice transform.
 - **Settings** live under `rendering/garden_media/`: enabled, atlas size, splat capacity, step scale, steps per segment, shadow steps, transmittance cutoff, ambient scale, sun scale, area scale and instances per view. `area_scale` (0 to 4, default 1) scales the area lights in media; at 0 the march skips their cluster type, so a probe can turn it off between arms (the settings are read every frame).
+- **Lamp ray settings:**
+  - `lamp_rays` (0 to 8, default 8) is how many lamps per medium get ray-traced visibility. 0 turns the feature off and the march keeps the shadow-atlas lookups.
+  - `lamp_ray_samples` (1 to 16, default 4) is the number of jittered points per 4-voxel sub-cell per trace, each casting one ray; the visibility is the fraction that reach the lamp.
+  - `lamp_ray_budget` (default 65536) caps the rays traced in one frame. The counter is cleared on the frame's first view only, so later views in the same frame draw on what is left.
+  - `lamp_ray_refresh` (0 to 600 frames, default 60) re-traces each cached brick and lamp at that period, staggered by slot, so a door or a body that moves near a lamp the table does not mark is caught within a second. 0 never refreshes.
+  - `lamp_ray_bias` (0 to 0.5 m, default 0.01) offsets each ray's start along the ray.
+- **Lamp rays run** only when `lamp_rays` is above 0, the view has a lamp buffer (direct shadows ran, which they do at High and Reference), the frame has omni or spot lights, the ray scene is ready, and the lamp ray shader for the ray scene's mode (software or hardware) compiled. Each mode compiles the first time it is needed. If one fails, the media keep the shadow-atlas path and print one warning; the ray scene's mode is left alone. Otherwise the lamp pick pass and the lamp ray pass run before the ambient pass, inside the same "Garden Media" timestamp.
+- **Lamp ray resources,** made with the device: the picks (16 uints for each of up to 256 view instances), the stamps (8 uints per atlas slot), a one-uint ray counter cleared on each frame's first view that runs lamp rays, a 16-byte exclude dummy, and two RGBA8 3D textures at twice the atlas size in bricks, so each slot has 2×2×2 texels with one lamp per channel (lamps 0 to 3 in A, 4 to 7 in B). A relayout clears the stamps before the next trace.
 - **Sun inputs** (bindings 18 to 21 of the march): the directional light UBO sized like the scene's (`MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS` from the light storage, set as a shader define), the directional shadow atlas (black when there is none, which reads as lit), the 8 cloud shadow textures (white when unset) and a repeating mipmapped sampler, as `Fog` binds them. `sun_scale` 0, a missing buffer or no directional light sets the count to 0 and skips the sun.
 - **Blackbody table** (binding 22 of the march): `blackbody_table(1024, 0, 6000 K)`, made once with the device. `BLACKBODY_SAMPLES` and `BLACKBODY_MAX_KELVIN` must equal `MEDIA_BLACKBODY_SAMPLES` and `MEDIA_BLACKBODY_MAX_KK` in the shader. The step is under 6 K, so the linear lookup stays within 1 % where Le climbs fastest (about 1.22× per step in red at 800 K).
 - **GPU timing:** `render()` captures a "Garden Media" timestamp first, so the profiler shows the resolve, ambient and march under that name instead of the pass before it.
@@ -117,6 +131,7 @@
 - **Lamps:**
   - The engine clusters supply the omni and spot lights, with the same attenuation, cone and shadow-atlas lookups as `volumetric_fog_process.glsl`, at a sharper fade (20).
   - Volumetric self-shadowing in version 1 is a short march toward each lamp through every visible instance (up to `shadow_steps` samples at two voxels apart). The moment shadow maps of the plan replace it in version 1.1.
+  - **Traced lamp visibility:** almost no lamp has a shadow-atlas shadow, so without it a lamp behind a wall lights the steam on the other side. When lamp rays run, each step also keeps the medium with the largest density × luminance(σs) at that point, with its atlas slot and position in the brick. For an omni or spot light that the pick pass chose for that medium and whose stamp is set, the visibility texture replaces the atlas shadow: trilinear between the slot's 2×2×2 texels, clamped inside the slot so a neighbour brick never bleeds in. Any other lamp keeps the atlas lookup. A lamp with zero attenuation skips the shadow lookup, which leaves the result unchanged.
   - **Area lights** (cluster type 2, the light storage's area buffer at binding 25, its texture atlas at 26, the mipmapped clamp sampler at 24):
     - A one-sided Lambertian rectangle of radiance L gives a point the fluence L × Ω, Ω being the rectangle's solid angle (`quad_solid_angle`, Ureña et al. 2013, from `area_lights_inc.glsl`). So the in-scattering is colour × Ω × phase × window × shadow × transmittance.
     - The colour is the light's own: surfaces add colour × the LTC form factor, which makes it the panel's radiance in the renderer's units, so a medium and a wall under one panel agree. Like surfaces, this inherits Godot's area energy, flux / 2π per unit area with physical units, half a Lambertian panel's flux / π; changing that is Lighting's call, not the media's.
@@ -136,6 +151,38 @@
   - The fog to that depth is rebuilt as the scene shader builds it, in the non-legacy blend: depth fog, then aerial perspective, then volumetric fog, then the water override.
   - Then C = T·C_s + (1 − T)·F + T_f·M.
   - The write goes straight into the internal colour texture, clamped to 65504 (`MEDIA_HALF_MAX`, the largest half float), so a flame of thousands of kelvin at a low exposure cannot write Inf into the rgba16f target.
+
+## modules/garden_media/shaders/media_params_inc.glsl
+
+- The march's `Params` block, shared by the march, the lamp pick mode and the lamp ray shader, with `media_box_relative` (box to camera-relative world) and `media_sub_coord` (the 2×2×2 sub-cell of index 0 to 7, x fastest). It must follow `media_bricks_inc.glsl`, which defines `MediaViewInstance`. The block is 416 bytes, matching `ParamsGPU`.
+- The lamp keys: a pick is the light's index in this frame's omni or spot buffer, with the top bit set for a spot (`MEDIA_LAMP_SPOT`); `MEDIA_LAMP_NONE` marks an empty pick.
+
+## modules/garden_media/shaders/media_march.glsl (MODE_LAMP_PICK)
+
+- **One workgroup of 64 threads per visible instance.** The threads split the frame's omni and spot lights between them.
+- **Only lamps direct shadows owns** (bit 0 of the light's flags) are scored; their `DirectLightTable` slot is bits 1 to 16.
+- **Score:** luminance of the light colour × the omni falloff at the distance from the lamp to the nearest point of the box (at least one voxel, so lamps inside a box rank by brightness instead of by a near-zero distance) × the spot cone. The nearest point clamps the lamp's box position to the extent, then maps it to camera-relative world, the same frame as the lamp position (mat3 of view-to-world times its view position). For a spot, the cone is evaluated at the angle to the box centre less the box's angular radius, so a cone that grazes any part of the box counts.
+- **Merge:** each thread keeps its best 8 in shared memory, sorted. Thread 0 merges the 64 lists up to `lamp_rays` picks, ties going to the lower slot, and sorts the picks by slot. So a lamp keeps its pick index while the set does not change, and its cached visibility stays in the same channel.
+- **Output:** `picks[v × 16 + k]` is the key, `picks[v × 16 + 8 + k]` the slot.
+
+## modules/garden_media/shaders/media_lamp_rays.glsl
+
+- **Dispatch:** (bricks of the largest visible instance, capped at 65535, visible instances). The workgroup loops over that instance's bricks in steps of the dispatch width, so a larger instance is still covered. Empty and unoccupied bricks are skipped, as the march never reads them.
+- **Threads:** 64 per brick, 8 picks × 8 sub-cells (2×2×2 cells of 4 voxels).
+- **Stamp** per slot and pick, never 0 (0 means no valid visibility). It hashes:
+  - the lamp: its slot, `reset_frame`, `anchor_offset`, size, clearance, caster mask and exclude spans from `DirectLightTable`, and its range (the inverse radius from the light buffer);
+  - the medium: the brick's world corner and the instance's local-to-world basis and voxel size, all from the instance's own data, so nothing depends on the camera;
+  - the settings that shape a trace: `lamp_ray_samples` and `lamp_ray_bias`.
+  - `reset_frame` changes when a lamp is made or hard-reset (caster mask, size, type or shells changed, or it moved past its reset distance), and `anchor_offset` whenever it moves at all. The table does not reset a lamp for a range or clearance change, so those are hashed directly: a lamp whose range grows re-traces the bricks that were out of range. A moved, turned or rescaled medium never reuses an old trace either.
+- **Verdict** per pick, by the sub-cell 0 thread:
+  - KEEP when the stamp matches, the lamp is not dynamic (`DirectLightTable` marks a lamp dynamic for a while after it moves or something moves within its range) and its refresh is not due (`(slot × 8 + k + frame) mod lamp_ray_refresh` is 0).
+  - Otherwise it reserves 8 × `lamp_ray_samples` rays from the frame's counter: TRACE within `lamp_ray_budget`, else KEEP if the stamp matched, else DROP (stamp 0, so the march falls back to the atlas).
+- **Trace:** each sub-cell thread casts `lamp_ray_samples` rays from points jittered over its 4-voxel cell to the lamp, the way `direct_shadows.glsl` `lamp_ray` does for surfaces: a cone sample toward a lamp of radius `size`, stopping `clearance` short, with the lamp's exclude spans and caster mask, through `ray_scene_unshadowed` from the anchored position (camera-relative + `camera_to_anchor`). There is no surface, so the ray direction stands in for the normal and `lamp_ray_bias` for the bias. A point beyond the lamp's range counts as visible (the march gives it no light anyway). Visibility is the fraction of rays that reach the lamp.
+- **Write:** threads 0 to 7 each own one sub-cell texel and write both textures. A KEEP channel keeps its old value. Then each TRACE pick stores its stamp, and each DROP or empty pick stores 0.
+- **Both modes:** built with the ray scene's stack sizes and alpha defines, plus the ray query defines for the hardware mode, like `DirectShadows`.
+- **Known limits:**
+  - Sample points are not kept in air. Where a medium's box crosses a wall, points inside the wall may count as blocked, darkening that sub-cell's visibility near the wall.
+  - The pick set has no hysteresis. A lamp ranked about 8th can switch between traced visibility and the atlas fallback from frame to frame when its score ties another's.
 
 ## servers/rendering/renderer_rd/environment/media_renderer_hooks.h:MediaSplatTarget
 

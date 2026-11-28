@@ -6,8 +6,10 @@
 
 #extension GL_EXT_samplerless_texture_functions : enable
 
-#ifdef MODE_AMBIENT
+#if defined(MODE_AMBIENT)
 layout(local_size_x = 27, local_size_y = 1, local_size_z = 1) in;
+#elif defined(MODE_LAMP_PICK)
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #endif
@@ -38,51 +40,23 @@ layout(set = 0, binding = 6, std430) restrict readonly buffer ViewInstances {
 }
 view_instances;
 
-layout(set = 0, binding = 13, std140) uniform Params {
-	mat4 inv_projection;
-	mat4 view_to_world;
-	vec2 pixel_size;
-	uvec2 screen_size;
-	uvec4 atlas_bricks;
-	vec4 atlas_inv_size;
-	uint cluster_shift;
-	uint cluster_width;
-	uint cluster_type_size;
-	uint max_cluster_element_count_div_32;
-	float z_near;
-	float z_far;
-	uint frame;
-	uint flags;
-	float vol_fog_inv_length;
-	float vol_fog_detail_spread;
-	float aerial_inv_distance;
-	float aerial_exposure;
-	vec4 fog_light_color;
-	float fog_height;
-	float fog_height_density;
-	float fog_depth_curve;
-	float fog_depth_begin;
-	float fog_depth_end;
-	float emissive_exposure;
-	float step_scale;
-	float shadow_steps;
-	vec4 ambient_flat;
-	vec4 camera_world;
-	uint max_steps;
-	uint directional_light_count;
-	float sun_scale;
-	float area_scale;
-	vec4 ambient_sky;
-	vec4 sky_basis[3];
-}
-params;
+#include "media_params_inc.glsl"
 
 layout(set = 0, binding = 17, std430) restrict buffer Ambient {
 	vec4 data[];
 }
 ambient;
 
-#ifdef MODE_AMBIENT
+float get_omni_attenuation(float dist, float inv_range, float decay) {
+	float nd = dist * inv_range;
+	nd *= nd;
+	nd *= nd;
+	nd = max(1.0 - nd, 0.0);
+	nd *= nd;
+	return nd * pow(max(dist, 0.0001), -decay);
+}
+
+#if defined(MODE_AMBIENT)
 
 #include "../../../servers/rendering/renderer_rd/shaders/oct_inc.glsl"
 
@@ -142,6 +116,155 @@ void main() {
 		sum += axis_light;
 	}
 	ambient.data[v * MEDIA_AMBIENT_POINTS + i] = vec4(sum / 6.0 * params.ambient_flat.w, 1.0);
+}
+
+#elif defined(MODE_LAMP_PICK)
+
+#define MEDIA_PICK_THREADS 64u
+
+layout(set = 0, binding = 10, std430) restrict readonly buffer OmniLights {
+	LightData data[];
+}
+omni_lights;
+
+layout(set = 0, binding = 11, std430) restrict readonly buffer SpotLights {
+	LightData data[];
+}
+spot_lights;
+
+layout(set = 0, binding = 27, std430) restrict writeonly buffer LampPicks {
+	uint data[];
+}
+lamp_picks;
+
+shared float pick_score[MEDIA_PICK_THREADS * MEDIA_LAMP_SLOTS];
+shared uint pick_key[MEDIA_PICK_THREADS * MEDIA_LAMP_SLOTS];
+shared uint pick_slot[MEDIA_PICK_THREADS * MEDIA_LAMP_SLOTS];
+shared uint pick_head[MEDIA_PICK_THREADS];
+
+float media_pick_cone(vec3 p_axis, vec3 p_to_centre, float p_radius, float p_cone_angle, float p_cone_attenuation) {
+	float dist = length(p_to_centre);
+	if (dist <= p_radius) {
+		return 1.0;
+	}
+	float angle = acos(clamp(dot(p_axis, p_to_centre / dist), -1.0, 1.0));
+	float spread = asin(clamp(p_radius / dist, 0.0, 1.0));
+	float scos = max(cos(max(angle - spread, 0.0)), p_cone_angle);
+	float rim = max(1.0e-4, (1.0 - scos) / (1.0 - p_cone_angle));
+	return 1.0 - pow(rim, p_cone_attenuation);
+}
+
+bool media_pick_better(float p_score, uint p_slot, float p_other_score, uint p_other_slot) {
+	return p_score > p_other_score || (p_score == p_other_score && p_slot < p_other_slot);
+}
+
+void media_pick_offer(uint p_base, float p_score, uint p_key, uint p_slot) {
+	uint last = p_base + MEDIA_LAMP_SLOTS - 1u;
+	if (pick_key[last] != MEDIA_LAMP_NONE && !media_pick_better(p_score, p_slot, pick_score[last], pick_slot[last])) {
+		return;
+	}
+	uint at = last;
+	while (at > p_base && (pick_key[at - 1u] == MEDIA_LAMP_NONE || media_pick_better(p_score, p_slot, pick_score[at - 1u], pick_slot[at - 1u]))) {
+		pick_score[at] = pick_score[at - 1u];
+		pick_key[at] = pick_key[at - 1u];
+		pick_slot[at] = pick_slot[at - 1u];
+		at--;
+	}
+	pick_score[at] = p_score;
+	pick_key[at] = p_key;
+	pick_slot[at] = p_slot;
+}
+
+void main() {
+	uint v = gl_WorkGroupID.x;
+	uint t = gl_LocalInvocationIndex;
+	if (v >= params.atlas_bricks.w) {
+		return;
+	}
+	MediaViewInstance vi = view_instances.data[v];
+	uint base = t * MEDIA_LAMP_SLOTS;
+	for (uint k = 0u; k < MEDIA_LAMP_SLOTS; k++) {
+		pick_score[base + k] = 0.0;
+		pick_key[base + k] = MEDIA_LAMP_NONE;
+		pick_slot[base + k] = MEDIA_LAMP_NONE;
+	}
+	pick_head[t] = 0u;
+	mat3 to_world = mat3(params.view_to_world);
+	vec3 extent = vi.extent.xyz;
+	vec3 centre = media_box_relative(vi, extent * 0.5);
+	float radius = 0.5 * length(media_box_relative(vi, extent) - media_box_relative(vi, vec3(0.0)));
+	float voxel = instances.data[uint(vi.extent.w)].origin_voxel.w;
+	uint total = params.omni_count + params.spot_count;
+	for (uint i = t; i < total; i += MEDIA_PICK_THREADS) {
+		bool spot = i >= params.omni_count;
+		uint li = spot ? i - params.omni_count : i;
+		LightData light = spot ? spot_lights.data[li] : omni_lights.data[li];
+		if ((light.flags & 1u) == 0u) {
+			continue;
+		}
+		uint slot = (light.flags >> 1u) & 0xFFFFu;
+		vec3 lamp = to_world * light.position;
+		vec3 nearest = media_box_relative(vi, clamp(media_box_point(vi, light.position), vec3(0.0), extent));
+		float d = length(lamp - nearest);
+		if (d * light.inv_radius >= 1.0) {
+			continue;
+		}
+		float score = medium_luminance(light.color) * get_omni_attenuation(max(d, voxel), light.inv_radius, light.attenuation);
+		if (spot) {
+			score *= media_pick_cone(normalize(to_world * light.direction), centre - lamp, radius, light.cone_angle, light.cone_attenuation);
+		}
+		if (!(score > 0.0)) {
+			continue;
+		}
+		media_pick_offer(base, score, (spot ? MEDIA_LAMP_SPOT : 0u) | li, slot);
+	}
+	barrier();
+	if (t != 0u) {
+		return;
+	}
+	uint keys[MEDIA_LAMP_SLOTS];
+	uint slots[MEDIA_LAMP_SLOTS];
+	uint wanted = min(params.lamp_rays, MEDIA_LAMP_SLOTS);
+	uint chosen = 0u;
+	for (; chosen < wanted; chosen++) {
+		uint best = MEDIA_LAMP_NONE;
+		for (uint j = 0u; j < MEDIA_PICK_THREADS; j++) {
+			uint h = pick_head[j];
+			if (h >= MEDIA_LAMP_SLOTS) {
+				continue;
+			}
+			uint at = j * MEDIA_LAMP_SLOTS + h;
+			if (pick_key[at] == MEDIA_LAMP_NONE) {
+				continue;
+			}
+			if (best == MEDIA_LAMP_NONE || media_pick_better(pick_score[at], pick_slot[at], pick_score[best], pick_slot[best])) {
+				best = at;
+			}
+		}
+		if (best == MEDIA_LAMP_NONE) {
+			break;
+		}
+		keys[chosen] = pick_key[best];
+		slots[chosen] = pick_slot[best];
+		pick_head[best / MEDIA_LAMP_SLOTS]++;
+	}
+	for (uint a = 1u; a < chosen; a++) {
+		uint key = keys[a];
+		uint slot = slots[a];
+		uint b = a;
+		while (b > 0u && slots[b - 1u] > slot) {
+			keys[b] = keys[b - 1u];
+			slots[b] = slots[b - 1u];
+			b--;
+		}
+		keys[b] = key;
+		slots[b] = slot;
+	}
+	uint out_base = v * MEDIA_LAMP_STRIDE;
+	for (uint k = 0u; k < MEDIA_LAMP_SLOTS; k++) {
+		lamp_picks.data[out_base + k] = k < chosen ? keys[k] : MEDIA_LAMP_NONE;
+		lamp_picks.data[out_base + MEDIA_LAMP_SLOTS + k] = k < chosen ? slots[k] : MEDIA_LAMP_NONE;
+	}
 }
 
 #else
@@ -205,13 +328,28 @@ area_lights;
 
 layout(set = 0, binding = 26) uniform texture2D area_light_atlas;
 
+layout(set = 0, binding = 27, std430) restrict readonly buffer LampPicks {
+	uint data[];
+}
+lamp_picks;
+
+layout(set = 0, binding = 28, std430) restrict readonly buffer LampStamps {
+	uint data[];
+}
+lamp_stamps;
+
+layout(set = 0, binding = 35) uniform texture3D lamp_vis_a;
+layout(set = 0, binding = 36) uniform texture3D lamp_vis_b;
+
 #include "../../../servers/rendering/renderer_rd/shaders/area_lights_inc.glsl"
 
 float max3(vec3 v) {
 	return max(v.x, max(v.y, v.z));
 }
 
-vec2 media_sample(uint p_index, vec3 p_box) {
+vec2 media_sample_slot(uint p_index, vec3 p_box, out uint r_slot, out vec3 r_local) {
+	r_slot = MEDIA_EMPTY_SLOT;
+	r_local = vec3(0.0);
 	float voxel = instances.data[p_index].origin_voxel.w;
 	vec3 g = p_box / voxel;
 	uvec3 bricks = instances.data[p_index].bricks.xyz;
@@ -225,8 +363,32 @@ vec2 media_sample(uint p_index, vec3 p_box) {
 		return vec2(0.0);
 	}
 	vec3 local = g - vec3(brick * MEDIA_BRICK_CELLS);
+	r_slot = slot;
+	r_local = local;
 	vec3 texel = vec3(media_slot_coord(slot, params.atlas_bricks.xyz) * MEDIA_BRICK_SAMPLES) + local + 0.5;
 	return textureLod(sampler3D(atlas_texture, linear_sampler), texel * params.atlas_inv_size.xyz, 0.0).rg;
+}
+
+vec2 media_sample(uint p_index, vec3 p_box) {
+	uint slot;
+	vec3 local;
+	return media_sample_slot(p_index, p_box, slot, local);
+}
+
+float media_traced_visibility(uint p_key, uint p_view, uint p_slot, vec3 p_local) {
+	uint base = p_view * MEDIA_LAMP_STRIDE;
+	for (uint k = 0u; k < MEDIA_LAMP_SLOTS; k++) {
+		if (lamp_picks.data[base + k] != p_key) {
+			continue;
+		}
+		if (lamp_stamps.data[p_slot * MEDIA_LAMP_SLOTS + k] == 0u) {
+			return -1.0;
+		}
+		vec3 coord = (vec3(media_slot_coord(p_slot, params.atlas_bricks.xyz) * 2u) + clamp(p_local * 0.25, vec3(0.5), vec3(1.5))) * (0.5 / vec3(params.atlas_bricks.xyz));
+		vec4 vis = k < 4u ? textureLod(sampler3D(lamp_vis_a, linear_sampler), coord, 0.0) : textureLod(sampler3D(lamp_vis_b, linear_sampler), coord, 0.0);
+		return vis[k & 3u];
+	}
+	return -1.0;
 }
 
 float media_density(uint p_index, vec3 p_box) {
@@ -287,15 +449,6 @@ vec3 media_optical_depth(vec3 p_from, vec3 p_to) {
 		tau += (instances.data[index].medium.sigma_s.rgb + instances.data[index].medium.sigma_a.rgb) * (sum * ds);
 	}
 	return tau;
-}
-
-float get_omni_attenuation(float dist, float inv_range, float decay) {
-	float nd = dist * inv_range;
-	nd *= nd;
-	nd *= nd;
-	nd = max(1.0 - nd, 0.0);
-	nd *= nd;
-	return nd * pow(max(dist, 0.0001), -decay);
 }
 
 void cluster_get_item_range(uint p_offset, out uint item_min, out uint item_max, out uint item_from, out uint item_to) {
@@ -425,10 +578,11 @@ vec3 media_area_light(uint li, vec3 p, vec3 ray_dir, MediumPoint mp) {
 	return color * (solid_angle * window * shadow * medium_phase(mp, dot(l, ray_dir))) * transmittance;
 }
 
-vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp) {
+vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint p_lamp_view, uint p_lamp_slot, vec3 p_lamp_local) {
 	vec3 total = vec3(0.0);
 	uint cluster_z = uint(clamp((abs(p.z) / params.z_far) * 32.0, 0.0, 31.0));
 	uint kinds = params.area_scale > 0.0 ? 3u : 2u;
+	bool traced = params.lamp_rays > 0u && p_lamp_slot != MEDIA_EMPTY_SLOT;
 	for (uint kind = 0u; kind < kinds; kind++) {
 		uint base = cluster_offset + kind * params.cluster_type_size;
 		uint item_min;
@@ -456,11 +610,9 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp) {
 				vec3 l = to_light / max(d, 1.0e-4);
 				float attenuation;
 				vec3 color;
-				float shadow;
 				if (kind == 0u) {
 					attenuation = get_omni_attenuation(d, inv_radius, omni_lights.data[li].attenuation);
 					color = omni_lights.data[li].color;
-					shadow = media_omni_shadow(li, p);
 				} else {
 					attenuation = get_omni_attenuation(d, inv_radius, spot_lights.data[li].attenuation);
 					float cone_angle = spot_lights.data[li].cone_angle;
@@ -468,9 +620,15 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp) {
 					float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cone_angle));
 					attenuation *= 1.0 - pow(spot_rim, spot_lights.data[li].cone_attenuation);
 					color = spot_lights.data[li].color;
-					shadow = media_spot_shadow(li, p);
 				}
-				if (attenuation * shadow <= 0.0) {
+				if (attenuation <= 0.0) {
+					continue;
+				}
+				float shadow = traced ? media_traced_visibility(kind == 0u ? li : (li | MEDIA_LAMP_SPOT), p_lamp_view, p_lamp_slot, p_lamp_local) : -1.0;
+				if (shadow < 0.0) {
+					shadow = kind == 0u ? media_omni_shadow(li, p) : media_spot_shadow(li, p);
+				}
+				if (shadow <= 0.0) {
 					continue;
 				}
 				vec3 transmittance = exp(-media_optical_depth(p, light_pos));
@@ -668,6 +826,10 @@ void main() {
 			vec3 p = ray_dir * t;
 			MediumPoint mp = medium_point_empty();
 			vec3 ambient_in = vec3(0.0);
+			uint lamp_view = MEDIA_LAMP_NONE;
+			uint lamp_slot = MEDIA_EMPTY_SLOT;
+			vec3 lamp_local = vec3(0.0);
+			float lamp_weight = 0.0;
 			for (uint i = 0u; i < n; i++) {
 				if ((mask & (1u << i)) == 0u) {
 					continue;
@@ -676,7 +838,9 @@ void main() {
 				MediaViewInstance vi = view_instances.data[v];
 				uint index = uint(vi.extent.w);
 				vec3 pb = media_box_point(vi, p);
-				vec2 sampled = media_sample(index, pb);
+				uint slot;
+				vec3 local;
+				vec2 sampled = media_sample_slot(index, pb, slot, local);
 				float density = sampled.x;
 				if (density > 0.0) {
 					MediumParams m = instances.data[index].medium;
@@ -686,6 +850,13 @@ void main() {
 					}
 					medium_accumulate(mp, m, density, glow);
 					ambient_in += m.sigma_s.rgb * density * media_ambient_at(v, pb, vi.extent.xyz);
+					float weight = density * medium_luminance(m.sigma_s.rgb);
+					if (weight > lamp_weight) {
+						lamp_weight = weight;
+						lamp_view = v;
+						lamp_slot = slot;
+						lamp_local = local;
+					}
 				}
 			}
 			if (max3(mp.sigma_t) <= 0.0 && max3(mp.emission) <= 0.0) {
@@ -693,7 +864,7 @@ void main() {
 			}
 			vec3 source = mp.emission * params.emissive_exposure + ambient_in;
 			if (max3(mp.sigma_s) > 0.0) {
-				vec3 light_in = media_lamps(p, ray_dir, cluster_offset, mp);
+				vec3 light_in = media_lamps(p, ray_dir, cluster_offset, mp, lamp_view, lamp_slot, lamp_local);
 				if (params.directional_light_count > 0u) {
 					light_in += media_sun(p, ray_dir, mp);
 				}

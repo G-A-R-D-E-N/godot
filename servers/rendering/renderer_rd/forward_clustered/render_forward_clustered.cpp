@@ -3046,6 +3046,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		media_view.directional_light_buffer = light_storage->get_directional_light_buffer();
 		media_view.directional_shadow_atlas = light_storage->directional_shadow_get_texture();
 		media_view.directional_light_count = uint32_t(p_render_data->directional_light_count);
+		media_view.omni_count = p_render_data->water_omni_light_count;
+		media_view.spot_count = p_render_data->water_spot_light_count;
+		if (direct_shadows && direct_shadow_slots.is_valid()) {
+			media_view.lamp_buffer = direct_shadows->get_lamp_buffer();
+			media_view.lamp_exclude_buffer = direct_shadows->get_exclude_buffer();
+		}
 		media_renderer->render(media_view);
 		RD::get_singleton()->draw_command_end_label();
 	} else if (media_renderer && rb_data.is_valid() && !is_reflection_probe && (use_msaa || p_render_data->scene_data->view_count != 1) && media_renderer->has_work()) {

@@ -23,6 +23,8 @@ struct MediaFrameView {
 	RID water_fog_mask;
 	RID directional_light_buffer;
 	RID directional_shadow_atlas;
+	RID lamp_buffer;
+	RID lamp_exclude_buffer;
 	Projection projection;
 	Transform3D camera;
 	Size2i size;
@@ -49,6 +51,8 @@ struct MediaFrameView {
 	float fog_depth_begin = 0.0f;
 	float fog_depth_end = 1.0f;
 	uint32_t directional_light_count = 0;
+	uint32_t omni_count = 0;
+	uint32_t spot_count = 0;
 	bool use_fog = false;
 	bool use_depth_fog = false;
 	bool volumetric_fog_enabled = false;

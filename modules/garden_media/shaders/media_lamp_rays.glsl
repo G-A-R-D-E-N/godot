@@ -1,0 +1,268 @@
+#[compute]
+
+#version 450
+
+#VERSION_DEFINES
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+#include "medium_contract_inc.glsl"
+#include "media_bricks_inc.glsl"
+#include "../../../servers/rendering/renderer_rd/shaders/light_data_inc.glsl"
+
+#define MEDIA_RAY_PI 3.14159265359
+#define MEDIA_RAY_KEEP 0u
+#define MEDIA_RAY_TRACE 1u
+#define MEDIA_RAY_DROP 2u
+#define MEDIA_RAY_NONE 3u
+
+struct MediaDirectLamp {
+	uint caster_mask;
+	float size;
+	uint reset_frame;
+	uint dynamic;
+	float clearance;
+	uint exclude;
+	float anchor_offset_x;
+	float anchor_offset_y;
+	float anchor_offset_z;
+	float mean_r;
+	float mean_g;
+	float mean_b;
+};
+
+layout(set = 0, binding = 5, std430) restrict readonly buffer Instances {
+	MediaInstance data[];
+}
+instances;
+
+layout(set = 0, binding = 6, std430) restrict readonly buffer ViewInstances {
+	MediaViewInstance data[];
+}
+view_instances;
+
+#include "media_params_inc.glsl"
+
+layout(set = 0, binding = 7, std430) restrict readonly buffer Pages {
+	uint data[];
+}
+pages;
+
+layout(set = 0, binding = 8, std430) restrict readonly buffer Occupancy {
+	uvec2 data[];
+}
+occupancy;
+
+layout(set = 0, binding = 10, std430) restrict readonly buffer OmniLights {
+	LightData data[];
+}
+omni_lights;
+
+layout(set = 0, binding = 11, std430) restrict readonly buffer SpotLights {
+	LightData data[];
+}
+spot_lights;
+
+layout(set = 0, binding = 27, std430) restrict readonly buffer LampPicks {
+	uint data[];
+}
+lamp_picks;
+
+layout(set = 0, binding = 28, std430) restrict buffer LampStamps {
+	uint data[];
+}
+lamp_stamps;
+
+layout(set = 0, binding = 30, std430) restrict buffer LampBudget {
+	uint used;
+}
+lamp_budget;
+
+layout(rgba8, set = 0, binding = 31) uniform restrict image3D lamp_vis_a;
+layout(rgba8, set = 0, binding = 32) uniform restrict image3D lamp_vis_b;
+
+layout(set = 0, binding = 33, std430) restrict readonly buffer DirectLamps {
+	MediaDirectLamp data[];
+}
+direct_lamps;
+
+layout(set = 0, binding = 34, std430) restrict readonly buffer DirectExcludes {
+	uvec2 data[];
+}
+direct_excludes;
+
+#define RAY_SCENE_EXCLUDE
+uint exclude_first = 0u;
+uint exclude_count = 0u;
+
+bool ray_scene_excluded(uint p_material) {
+	for (uint i = 0u; i < exclude_count; i++) {
+		uvec2 entry = direct_excludes.data[exclude_first + i];
+		if (p_material - entry.x < entry.y) {
+			return true;
+		}
+	}
+	return false;
+}
+
+#define RAY_SCENE_SET 1
+#include "../../../servers/rendering/renderer_rd/shaders/environment/ray_scene_inc.glsl"
+
+shared uint ray_verdict[MEDIA_LAMP_SLOTS];
+shared uint ray_stamp[MEDIA_LAMP_SLOTS];
+shared float ray_vis[64];
+
+uint ray_rng = 0u;
+
+float media_ray_random() {
+	ray_rng = ray_scene_hash(ray_rng);
+	return float(ray_rng >> 8u) * (1.0 / 16777216.0);
+}
+
+vec3 media_ray_world(uint p_index, vec3 p_local) {
+	vec4 l = vec4(p_local, 1.0);
+	return vec3(dot(instances.data[p_index].local_to_world_x, l), dot(instances.data[p_index].local_to_world_y, l), dot(instances.data[p_index].local_to_world_z, l));
+}
+
+uint media_ray_hash3(uint p_h, vec3 p_v) {
+	p_h = ray_scene_hash(p_h ^ floatBitsToUint(p_v.x));
+	p_h = ray_scene_hash(p_h ^ floatBitsToUint(p_v.y));
+	return ray_scene_hash(p_h ^ floatBitsToUint(p_v.z));
+}
+
+uint media_ray_stamp(uint p_dlt, MediaDirectLamp p_lamp, float p_inv_radius, uint p_index, vec3 p_corner) {
+	uint h = ray_scene_hash(p_dlt ^ 0x9e3779b9u);
+	h = ray_scene_hash(h ^ p_lamp.reset_frame);
+	h = media_ray_hash3(h, vec3(p_lamp.anchor_offset_x, p_lamp.anchor_offset_y, p_lamp.anchor_offset_z));
+	h = media_ray_hash3(h, vec3(p_lamp.size, p_lamp.clearance, p_inv_radius));
+	h = ray_scene_hash(h ^ p_lamp.caster_mask);
+	h = ray_scene_hash(h ^ p_lamp.exclude);
+	h = media_ray_hash3(h, p_corner);
+	h = media_ray_hash3(h, instances.data[p_index].local_to_world_x.xyz);
+	h = media_ray_hash3(h, instances.data[p_index].local_to_world_y.xyz);
+	h = media_ray_hash3(h, instances.data[p_index].local_to_world_z.xyz);
+	h = ray_scene_hash(h ^ floatBitsToUint(instances.data[p_index].origin_voxel.w));
+	h = ray_scene_hash(h ^ params.lamp_ray_samples);
+	h = ray_scene_hash(h ^ floatBitsToUint(params.lamp_ray_bias));
+	return max(h, 1u);
+}
+
+bool media_lamp_ray(vec3 p_rel, vec3 p_lamp, MediaDirectLamp p_data, float p_u, float p_v, uint p_seed) {
+	vec3 rel = p_lamp - p_rel;
+	float distance = length(rel);
+	vec3 axis = rel / max(distance, 1e-5);
+	float radius = max(p_data.size, 0.0);
+	float clear = max(p_data.clearance, radius);
+	if (clear > 0.0 && distance <= clear) {
+		return true;
+	}
+	vec3 direction = axis;
+	float reach = distance - clear;
+	if (radius > 0.0) {
+		float sin_max = radius / distance;
+		float cos_max = sqrt(max(1.0 - sin_max * sin_max, 0.0));
+		float cos_theta = mix(cos_max, 1.0, p_u);
+		float sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.0));
+		float phi = 2.0 * MEDIA_RAY_PI * p_v;
+		vec3 side = abs(axis.y) < 0.99 ? normalize(cross(axis, vec3(0.0, 1.0, 0.0))) : normalize(cross(axis, vec3(1.0, 0.0, 0.0)));
+		vec3 up = cross(axis, side);
+		direction = normalize(side * cos(phi) * sin_theta + up * sin(phi) * sin_theta + axis * cos_theta);
+		reach = distance * cos_theta - sqrt(max(clear * clear - distance * distance * sin_theta * sin_theta, 0.0));
+	}
+	exclude_first = p_data.exclude >> 3u;
+	exclude_count = p_data.exclude & 7u;
+	return ray_scene_unshadowed(p_rel + ray_scene.camera_to_anchor, direction, params.lamp_ray_bias, direction, reach, p_data.caster_mask, p_seed);
+}
+
+void main() {
+	uint v = gl_WorkGroupID.y;
+	uint t = gl_LocalInvocationIndex;
+	uint k = t >> 3u;
+	uint sub = t & 7u;
+	if (v >= params.atlas_bricks.w) {
+		return;
+	}
+	MediaViewInstance vi = view_instances.data[v];
+	uint index = uint(vi.extent.w);
+	uvec3 bricks = instances.data[index].bricks.xyz;
+	uint page = instances.data[index].bricks.w;
+	uint brick_count = bricks.x * bricks.y * bricks.z;
+	vec3 origin = instances.data[index].origin_voxel.xyz;
+	float voxel = instances.data[index].origin_voxel.w;
+	uint base = v * MEDIA_LAMP_STRIDE;
+	uint key = lamp_picks.data[base + k];
+	uint dlt = lamp_picks.data[base + MEDIA_LAMP_SLOTS + k];
+	bool has_lamp = key != MEDIA_LAMP_NONE;
+	vec3 lamp_rel = vec3(0.0);
+	float lamp_inv_radius = 0.0;
+	if (has_lamp) {
+		uint li = key & ~MEDIA_LAMP_SPOT;
+		bool spot = (key & MEDIA_LAMP_SPOT) != 0u;
+		lamp_rel = mat3(params.view_to_world) * (spot ? spot_lights.data[li].position : omni_lights.data[li].position);
+		lamp_inv_radius = spot ? spot_lights.data[li].inv_radius : omni_lights.data[li].inv_radius;
+	}
+	uint samples = max(params.lamp_ray_samples, 1u);
+	for (uint b = gl_WorkGroupID.x; b < brick_count; b += gl_NumWorkGroups.x) {
+		uint slot = pages.data[page + b];
+		if (slot == MEDIA_EMPTY_SLOT || occupancy.data[slot].x == 0u) {
+			continue;
+		}
+		uvec3 brick = media_unlinear(b, bricks);
+		if (sub == 0u) {
+			uint verdict = MEDIA_RAY_NONE;
+			uint stamp = 0u;
+			if (has_lamp) {
+				MediaDirectLamp lamp = direct_lamps.data[dlt];
+				stamp = media_ray_stamp(dlt, lamp, lamp_inv_radius, index, media_ray_world(index, origin + vec3(brick * MEDIA_BRICK_CELLS) * voxel));
+				bool matched = lamp_stamps.data[slot * MEDIA_LAMP_SLOTS + k] == stamp;
+				bool due = params.lamp_ray_refresh > 0u && (slot * MEDIA_LAMP_SLOTS + k + params.frame) % params.lamp_ray_refresh == 0u;
+				if (matched && lamp.dynamic == 0u && !due) {
+					verdict = MEDIA_RAY_KEEP;
+				} else {
+					uint cost = MEDIA_LAMP_SLOTS * samples;
+					uint used = atomicAdd(lamp_budget.used, cost);
+					verdict = used + cost <= params.lamp_ray_budget ? MEDIA_RAY_TRACE : (matched ? MEDIA_RAY_KEEP : MEDIA_RAY_DROP);
+				}
+			}
+			ray_verdict[k] = verdict;
+			ray_stamp[k] = stamp;
+		}
+		barrier();
+		float vis = 1.0;
+		if (ray_verdict[k] == MEDIA_RAY_TRACE) {
+			MediaDirectLamp lamp = direct_lamps.data[dlt];
+			uvec3 cell = brick * MEDIA_BRICK_CELLS + media_sub_coord(sub) * 4u;
+			ray_rng = ray_scene_hash(ray_scene_hash(slot * 64u + t) ^ ray_scene_hash(params.frame ^ 0x5bd1e995u));
+			float seen = 0.0;
+			for (uint s = 0u; s < samples; s++) {
+				vec3 jitter = vec3(media_ray_random(), media_ray_random(), media_ray_random()) * 4.0;
+				vec3 rel = media_box_relative(vi, (vec3(cell) + jitter) * voxel);
+				float u = media_ray_random();
+				float w = media_ray_random();
+				if (length(lamp_rel - rel) * lamp_inv_radius >= 1.0 || media_lamp_ray(rel, lamp_rel, lamp, u, w, ray_rng)) {
+					seen += 1.0;
+				}
+			}
+			vis = seen / float(samples);
+		}
+		ray_vis[t] = vis;
+		barrier();
+		if (t < 8u) {
+			ivec3 texel = ivec3(media_slot_coord(slot, params.atlas_bricks.xyz) * 2u + media_sub_coord(t));
+			vec4 old_a = imageLoad(lamp_vis_a, texel);
+			vec4 old_b = imageLoad(lamp_vis_b, texel);
+			vec4 new_a;
+			vec4 new_b;
+			for (uint c = 0u; c < 4u; c++) {
+				new_a[c] = ray_verdict[c] == MEDIA_RAY_KEEP ? old_a[c] : ray_vis[c * 8u + t];
+				new_b[c] = ray_verdict[c + 4u] == MEDIA_RAY_KEEP ? old_b[c] : ray_vis[(c + 4u) * 8u + t];
+			}
+			imageStore(lamp_vis_a, texel, new_a);
+			imageStore(lamp_vis_b, texel, new_b);
+		}
+		if (sub == 0u && ray_verdict[k] != MEDIA_RAY_KEEP) {
+			lamp_stamps.data[slot * MEDIA_LAMP_SLOTS + k] = ray_verdict[k] == MEDIA_RAY_TRACE ? ray_stamp[k] : 0u;
+		}
+		barrier();
+	}
+}
