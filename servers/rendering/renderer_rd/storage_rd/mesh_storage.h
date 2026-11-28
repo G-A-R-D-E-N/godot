@@ -692,6 +692,7 @@ public:
 	virtual RID _multimesh_get_command_buffer_rd_rid(RID p_multimesh) const override;
 	virtual RID _multimesh_get_buffer_rd_rid(RID p_multimesh) const override;
 	virtual Vector<float> _multimesh_get_buffer(RID p_multimesh) const override;
+	bool multimesh_gpu_write_begin(RID p_multimesh, RID &r_buffer, uint32_t &r_current_offset, uint32_t &r_previous_offset, uint32_t &r_stride);
 
 	virtual void _multimesh_set_visible_instances(RID p_multimesh, int p_visible) override;
 	virtual int _multimesh_get_visible_instances(RID p_multimesh) const override;

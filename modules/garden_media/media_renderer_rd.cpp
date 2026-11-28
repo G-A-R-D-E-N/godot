@@ -287,7 +287,7 @@ void MediaRendererRD::_resolve() {
 	}
 }
 
-bool MediaRendererRD::get_splat_target(RID p_instance, SplatTarget &r_target) const {
+bool MediaRendererRD::get_splat_target(RID p_instance, RendererRD::MediaSplatTarget &r_target) const {
 	const uint32_t *index = allocation_index.getptr(p_instance);
 	if (index == nullptr || *index >= allocations.size() || *index >= snapshots.size()) {
 		return false;
@@ -304,6 +304,7 @@ bool MediaRendererRD::get_splat_target(RID p_instance, SplatTarget &r_target) co
 	local_to_lattice.basis.scale(Vector3(1.0f, 1.0f, 1.0f) / s.voxel_size);
 	local_to_lattice.origin = -s.bounds.position / s.voxel_size;
 	r_target.world_to_lattice = local_to_lattice * s.transform.affine_inverse();
+	r_target.splat_scale = SPLAT_SCALE;
 	return true;
 }
 
@@ -330,6 +331,9 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		if (relayout) {
 			layout_version = version;
 			_layout();
+			if (accum_buffer.is_valid()) {
+				rd->buffer_clear(accum_buffer, 0, accum_capacity * 4u);
+			}
 		}
 		if (snapshots.is_empty()) {
 			resolved_frame = p_view.frame;

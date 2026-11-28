@@ -1,0 +1,236 @@
+#pragma once
+
+#include "core/io/resource.h"
+#include "core/math/aabb.h"
+#include "core/math/color.h"
+#include "core/math/plane.h"
+#include "core/variant/typed_array.h"
+#include "scene/resources/curve.h"
+#include "scene/resources/gradient.h"
+#include "scene/resources/material.h"
+#include "scene/resources/mesh.h"
+
+namespace GardenFx {
+
+static constexpr uint32_t CURVE_SAMPLES = 32;
+
+enum StaticFlags : uint32_t {
+	STATIC_COLLIDE = 1,
+	STATIC_TURBULENCE = 2,
+	STATIC_FLIPBOOK_RANDOM = 4,
+	STATIC_MESH_ROTATION = 8,
+	STATIC_FLIPBOOK_FPS = 16,
+};
+
+struct EmitterParamsGPU {
+	float shape_extents[4];
+	float direction_spread[4];
+	float speed[4];
+	float gravity_drag[4];
+	float rotation[4];
+	float size[4];
+	float flipbook[4];
+	float color[4];
+	float collision[4];
+	uint32_t info[4];
+	float size_curve[CURVE_SAMPLES];
+	float color_curve[CURVE_SAMPLES * 4];
+};
+static_assert(sizeof(EmitterParamsGPU) == 800, "EmitterParamsGPU must match EmitterParams in fx_sim.glsl");
+
+struct EmitterFrameGPU {
+	float emitter_rows[12];
+	float velocity_dt[4];
+	float plane[4];
+	uint32_t spawn[4];
+	float time[4];
+};
+static_assert(sizeof(EmitterFrameGPU) == 112, "EmitterFrameGPU must match EmitterFrame in fx_sim.glsl");
+
+} // namespace GardenFx
+
+class FxEmitter : public Resource {
+	GDCLASS(FxEmitter, Resource);
+
+public:
+	enum Shape {
+		SHAPE_POINT,
+		SHAPE_BOX,
+		SHAPE_SPHERE,
+		SHAPE_CYLINDER,
+	};
+
+	enum RenderMode {
+		RENDER_SPRITE,
+		RENDER_MESH,
+		RENDER_MEDIUM,
+	};
+
+	enum FlipbookMode {
+		FLIPBOOK_OVER_LIFE,
+		FLIPBOOK_FPS,
+	};
+
+private:
+	int capacity = 256;
+	float spawn_rate = 32.0f;
+	int burst_count = 0;
+	float lifetime = 2.0f;
+	float lifetime_random = 0.0f;
+	float emission_duration = 0.0f;
+	bool local_space = false;
+	Shape shape = SHAPE_POINT;
+	Vector3 shape_extents = Vector3(0.5, 0.5, 0.5);
+	Vector3 direction = Vector3(0, 1, 0);
+	float spread = 15.0f;
+	float speed = 1.0f;
+	float speed_random = 0.0f;
+	float inherit_velocity = 0.0f;
+	Vector3 gravity;
+	float drag = 0.0f;
+	float radial_accel = 0.0f;
+	float turbulence_strength = 0.0f;
+	float turbulence_scale = 1.0f;
+	float rotation = 0.0f;
+	float rotation_random = 180.0f;
+	float angular_speed = 0.0f;
+	float angular_speed_random = 0.0f;
+	float size = 0.25f;
+	float size_random = 0.0f;
+	Ref<Curve> size_curve;
+	Color color = Color(1, 1, 1, 1);
+	Ref<Gradient> color_ramp;
+	FlipbookMode flipbook_mode = FLIPBOOK_OVER_LIFE;
+	int flipbook_frames = 1;
+	float flipbook_fps = 15.0f;
+	bool flipbook_random_start = false;
+	bool collision_enabled = false;
+	Plane collision_plane = Plane(Vector3(0, 1, 0), 0);
+	float collision_bounce = 0.3f;
+	float collision_friction = 0.2f;
+	RenderMode render_mode = RENDER_SPRITE;
+	Ref<Mesh> mesh;
+	Ref<Material> material;
+	bool cast_shadows = false;
+	float medium_density = 1.0f;
+	float medium_max_radius = 3.0f;
+	AABB visibility_aabb = AABB(Vector3(-4, -4, -4), Vector3(8, 8, 8));
+	uint64_t revision = 1;
+
+	void _changed();
+
+protected:
+	static void _bind_methods();
+
+public:
+	uint64_t get_revision() const { return revision; }
+	void fill_params(GardenFx::EmitterParamsGPU &r_params) const;
+
+	void set_capacity(int p_capacity);
+	int get_capacity() const { return capacity; }
+	void set_spawn_rate(float p_rate);
+	float get_spawn_rate() const { return spawn_rate; }
+	void set_burst_count(int p_count);
+	int get_burst_count() const { return burst_count; }
+	void set_lifetime(float p_lifetime);
+	float get_lifetime() const { return lifetime; }
+	void set_lifetime_random(float p_random);
+	float get_lifetime_random() const { return lifetime_random; }
+	void set_emission_duration(float p_duration);
+	float get_emission_duration() const { return emission_duration; }
+	void set_local_space(bool p_local);
+	bool is_local_space() const { return local_space; }
+	void set_shape(Shape p_shape);
+	Shape get_shape() const { return shape; }
+	void set_shape_extents(const Vector3 &p_extents);
+	Vector3 get_shape_extents() const { return shape_extents; }
+	void set_direction(const Vector3 &p_direction);
+	Vector3 get_direction() const { return direction; }
+	void set_spread(float p_degrees);
+	float get_spread() const { return spread; }
+	void set_speed(float p_speed);
+	float get_speed() const { return speed; }
+	void set_speed_random(float p_random);
+	float get_speed_random() const { return speed_random; }
+	void set_inherit_velocity(float p_amount);
+	float get_inherit_velocity() const { return inherit_velocity; }
+	void set_gravity(const Vector3 &p_gravity);
+	Vector3 get_gravity() const { return gravity; }
+	void set_drag(float p_drag);
+	float get_drag() const { return drag; }
+	void set_radial_accel(float p_accel);
+	float get_radial_accel() const { return radial_accel; }
+	void set_turbulence_strength(float p_strength);
+	float get_turbulence_strength() const { return turbulence_strength; }
+	void set_turbulence_scale(float p_scale);
+	float get_turbulence_scale() const { return turbulence_scale; }
+	void set_rotation(float p_degrees);
+	float get_rotation() const { return rotation; }
+	void set_rotation_random(float p_degrees);
+	float get_rotation_random() const { return rotation_random; }
+	void set_angular_speed(float p_degrees);
+	float get_angular_speed() const { return angular_speed; }
+	void set_angular_speed_random(float p_degrees);
+	float get_angular_speed_random() const { return angular_speed_random; }
+	void set_size(float p_size);
+	float get_size() const { return size; }
+	void set_size_random(float p_random);
+	float get_size_random() const { return size_random; }
+	void set_size_curve(const Ref<Curve> &p_curve);
+	Ref<Curve> get_size_curve() const { return size_curve; }
+	void set_color(const Color &p_color);
+	Color get_color() const { return color; }
+	void set_color_ramp(const Ref<Gradient> &p_ramp);
+	Ref<Gradient> get_color_ramp() const { return color_ramp; }
+	void set_flipbook_mode(FlipbookMode p_mode);
+	FlipbookMode get_flipbook_mode() const { return flipbook_mode; }
+	void set_flipbook_frames(int p_frames);
+	int get_flipbook_frames() const { return flipbook_frames; }
+	void set_flipbook_fps(float p_fps);
+	float get_flipbook_fps() const { return flipbook_fps; }
+	void set_flipbook_random_start(bool p_random);
+	bool is_flipbook_random_start() const { return flipbook_random_start; }
+	void set_collision_enabled(bool p_enabled);
+	bool is_collision_enabled() const { return collision_enabled; }
+	void set_collision_plane(const Plane &p_plane);
+	Plane get_collision_plane() const { return collision_plane; }
+	void set_collision_bounce(float p_bounce);
+	float get_collision_bounce() const { return collision_bounce; }
+	void set_collision_friction(float p_friction);
+	float get_collision_friction() const { return collision_friction; }
+	void set_render_mode(RenderMode p_mode);
+	RenderMode get_render_mode() const { return render_mode; }
+	void set_mesh(const Ref<Mesh> &p_mesh);
+	Ref<Mesh> get_mesh() const { return mesh; }
+	void set_material(const Ref<Material> &p_material);
+	Ref<Material> get_material() const { return material; }
+	void set_cast_shadows(bool p_cast);
+	bool is_casting_shadows() const { return cast_shadows; }
+	void set_medium_density(float p_density);
+	float get_medium_density() const { return medium_density; }
+	void set_medium_max_radius(float p_voxels);
+	float get_medium_max_radius() const { return medium_max_radius; }
+	void set_visibility_aabb(const AABB &p_aabb);
+	AABB get_visibility_aabb() const { return visibility_aabb; }
+};
+
+VARIANT_ENUM_CAST(FxEmitter::Shape);
+VARIANT_ENUM_CAST(FxEmitter::RenderMode);
+VARIANT_ENUM_CAST(FxEmitter::FlipbookMode);
+
+class FxSystem : public Resource {
+	GDCLASS(FxSystem, Resource);
+
+	TypedArray<FxEmitter> emitters;
+	float preprocess = 0.0f;
+
+
+protected:
+	static void _bind_methods();
+
+public:
+	void set_emitters(const TypedArray<FxEmitter> &p_emitters);
+	TypedArray<FxEmitter> get_emitters() const { return emitters; }
+	void set_preprocess(float p_seconds);
+	float get_preprocess() const { return preprocess; }
+};

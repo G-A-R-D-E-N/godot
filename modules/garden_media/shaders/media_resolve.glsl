@@ -44,7 +44,7 @@ params;
 shared uint group_max;
 shared uint group_quarters;
 
-float shape_density(uint p_index, uvec3 p_lattice) {
+float shape_falloff(uint p_index, uvec3 p_lattice) {
 	vec3 p = vec3(p_lattice) * instances.data[p_index].origin_voxel.w;
 	vec3 size = instances.data[p_index].size_step.xyz;
 	float edge = instances.data[p_index].shape.y;
@@ -62,13 +62,17 @@ float shape_density(uint p_index, uvec3 p_lattice) {
 		float dist = min(inside.x, min(inside.y, inside.z));
 		falloff = edge > 0.0 ? smoothstep(0.0, edge, dist) : (dist >= 0.0 ? 1.0 : 0.0);
 	}
-	float amount = instances.data[p_index].shape.w;
-	if (amount > 0.0 && falloff > 0.0) {
-		vec3 q = (p + instances.data[p_index].noise_offset.xyz) * instances.data[p_index].shape.z;
-		float n = media_fbm(q);
-		falloff *= mix(1.0, smoothstep(0.3, 0.7, n), amount);
-	}
 	return falloff;
+}
+
+float shape_noise(uint p_index, uvec3 p_lattice) {
+	float amount = instances.data[p_index].shape.w;
+	if (amount <= 0.0) {
+		return 1.0;
+	}
+	vec3 p = vec3(p_lattice) * instances.data[p_index].origin_voxel.w;
+	vec3 q = (p + instances.data[p_index].noise_offset.xyz) * instances.data[p_index].shape.z;
+	return mix(1.0, smoothstep(0.3, 0.7, media_fbm(q)), amount);
 }
 
 void main() {
@@ -93,7 +97,10 @@ void main() {
 	if (instances.data[index].info.x == MEDIA_SOURCE_SPLAT) {
 		density = accum_offset == MEDIA_NO_ACCUM ? 0.0 : float(accum.data[accum_offset + media_linear(g, lattice_dims)]) * (1.0 / MEDIA_SPLAT_SCALE);
 	} else {
-		density = shape_density(index, g);
+		density = shape_falloff(index, g);
+	}
+	if (density > 0.0) {
+		density *= shape_noise(index, g);
 	}
 	density = max(density * instances.data[index].shape.x, 0.0);
 

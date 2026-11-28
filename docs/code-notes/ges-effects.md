@@ -107,3 +107,54 @@
   - The fog to that depth is rebuilt as the scene shader builds it, in the non-legacy blend: depth fog, then aerial perspective, then volumetric fog, then the water override.
   - Then C = T·C_s + (1 − T)·F + T_f·M.
   - The write goes straight into the internal colour texture.
+
+## servers/rendering/renderer_rd/environment/media_renderer_hooks.h:MediaSplatTarget
+
+- **What garden_fx needs to splat into a medium:** the accumulator buffer, the instance's offset in it, its lattice size, the world-to-lattice transform and the fixed-point scale.
+- It lives in the engine hook, not in the module, so garden_fx needs no header from garden_media.
+- `get_splat_target` returns false for an instance that has no splat slot this frame. A relayout clears the whole accumulator, so splats from before it never land in another instance's slot.
+
+## modules/garden_media/shaders/media_resolve.glsl:shape_noise
+
+- The fBm noise is a multiplier over any density source: analytic boxes and ellipsoids, and splats. Particle smoke then gets the same small-scale breakup as a placed volume.
+- `shape_falloff` is the edge falloff alone.
+
+## servers/rendering/renderer_rd/storage_rd/mesh_storage.h:multimesh_gpu_write_begin
+
+- **For compute writers of a MultiMesh** (garden_fx): returns the buffer, the current and previous halves (in instances) and the stride in floats, and marks the buffer set.
+- It enables motion vectors when a viewport or compositor effect uses them, and flips the halves once per frame, the same rule as `_multimesh_set_buffer`. So instance motion vectors work for GPU-written particles.
+- It refuses a MultiMesh that has a CPU data cache, because the cache would overwrite the GPU writes.
+
+## modules/garden_fx/fx_assets.h:FxEmitter
+
+- **One emitter's description,** baked to `EmitterParamsGPU` (800 bytes) when its revision changes. The size curve and colour ramp are sampled 32 times.
+- Every setter bumps `revision`; a structure change (capacity, render mode, mesh, material, shadows, bounds, local space) makes the server rebuild the emitter's render objects.
+- Render modes: sprite (a MultiMesh of camera-facing quads, `BILLBOARD_PARTICLES`), mesh (a MultiMesh of the given mesh), medium (no geometry; the particles splat density into a `MediumInstance3D` set to particles).
+
+## modules/garden_fx/fx_server.h:FxServer
+
+- **Runs every effect instance, once a frame.**
+- **Main thread, at `frame_pre_draw`:**
+  - Rebuilds emitters whose structure changed.
+  - Counts spawns from the rate, the burst and the accumulator; the preprocess time runs as up to 600 steps at about 30 per second on the first frame.
+  - Writes one `EmitterFrameGPU` per step: the emitter rows in sim space, the emitter velocity, the collision plane, the spawn ring range, the seed and the time.
+  - Pushes one packet and asks the render thread to run it before the frame draws.
+- **Render thread:**
+  - Pass 1 makes all uploads: particle and params buffers, the frame buffer, the MultiMesh write targets and the splat targets. RD refuses buffer updates inside a compute list, so nothing is uploaded in pass 2.
+  - Pass 2 is one compute list: the sim steps with barriers between them, the MultiMesh write on the last step, then the splat pass for medium emitters.
+- **Slots:** a ring, one slot per particle, no free list. A slot keeps its index for its whole life, so its previous transform is in the same place and motion vectors are right. A newborn writes both halves.
+- **Spaces:** world-space emitters simulate relative to an anchor (the first position), drawn at a translation to the anchor, so floats keep their precision near the effect. Local-space emitters simulate in the node's space and draw at its transform.
+- **Seeds:** 0 on the node means a seed from the node's position, so two placements of the same effect differ but one placement repeats.
+
+## modules/garden_fx/shaders/fx_sim.glsl
+
+- **Sim (one thread per slot):** spawn when the slot's ring index is in this step's range, with a sub-step age. Then gravity, radial acceleration, curl-noise turbulence, exact drag (v·e^(−drag·dt)), plane collision with bounce and friction, and spin.
+- **MultiMesh write:** dead slots get a zero transform. Live slots get the size times the curve, the colour times the ramp, and custom data (rotation, life fraction, flipbook phase, random), the layout `BILLBOARD_PARTICLES` reads.
+- **Flipbook:** over-life spreads the frames over the particle's life; fps mode plays at the given rate from a random start when asked.
+- **Splat (MODE_SPLAT):** one thread per live particle. The radius is half the particle's size in lattice points, clamped to the emitter's maximum. The kernel (1 − d²/R²)² adds fixed-point density with atomics.
+
+## modules/garden_fx/fx_instance_3d.h:FxInstance3D
+
+- **A placed effect:** owns one `GardenFx` instance from entering the world to leaving it.
+- It follows the node's transform, visibility and pause state.
+- `medium_target` is resolved through the target's `get_instance()`, on entering the world and again at ready, so a medium that enters after this node is still found.

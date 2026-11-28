@@ -79,13 +79,6 @@ public:
 		uint32_t atlas_bricks[4];
 	};
 
-	struct SplatTarget {
-		RID accum_buffer;
-		uint32_t accum_offset = NO_ACCUM;
-		Vector3i lattice;
-		Transform3D world_to_lattice;
-	};
-
 	enum MarchVariant {
 		MARCH_VARIANT_MARCH,
 		MARCH_VARIANT_AMBIENT_FLAT,
@@ -170,7 +163,7 @@ private:
 public:
 	static void register_settings();
 
-	bool get_splat_target(RID p_instance, SplatTarget &r_target) const;
+	bool get_splat_target(RID p_instance, RendererRD::MediaSplatTarget &r_target) const override;
 
 	bool has_work() const override;
 	void render(const RendererRD::MediaFrameView &p_view) override;

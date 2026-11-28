@@ -1,0 +1,650 @@
+#include "fx_server.h"
+
+#include "core/config/engine.h"
+#include "core/object/callable_mp.h"
+#include "core/object/class_db.h"
+#include "scene/resources/3d/primitive_meshes.h"
+#include "servers/rendering/renderer_rd/environment/media_renderer_hooks.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/rendering_server.h"
+
+static void _fx_store_rows(const Transform3D &p_transform, float *r_rows) {
+	for (int r = 0; r < 3; r++) {
+		r_rows[r * 4 + 0] = float(p_transform.basis.rows[r].x);
+		r_rows[r * 4 + 1] = float(p_transform.basis.rows[r].y);
+		r_rows[r * 4 + 2] = float(p_transform.basis.rows[r].z);
+		r_rows[r * 4 + 3] = float(p_transform.origin[r]);
+	}
+}
+
+static uint32_t _fx_mix_seed(uint32_t p_seed, uint32_t p_index) {
+	uint32_t h = p_seed ^ (p_index * 0x9E3779B9u);
+	h ^= h >> 16;
+	h *= 0x7FEB352Du;
+	h ^= h >> 15;
+	return h;
+}
+
+Ref<Mesh> FxServer::_get_default_quad() {
+	if (default_quad.is_null()) {
+		Ref<QuadMesh> quad;
+		quad.instantiate();
+		quad->set_size(Size2(1, 1));
+		default_quad = quad;
+	}
+	return default_quad;
+}
+
+Ref<Material> FxServer::_get_default_material() {
+	if (default_material.is_null()) {
+		Ref<StandardMaterial3D> material;
+		material.instantiate();
+		material->set_billboard_mode(BaseMaterial3D::BILLBOARD_PARTICLES);
+		material->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
+		material->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+		default_material = material;
+	}
+	return default_material;
+}
+
+Transform3D FxServer::_sim_to_world(const Instance *p_instance, const EmitterState &p_state) const {
+	return p_state.local_space ? p_instance->transform : Transform3D(Basis(), p_instance->anchor);
+}
+
+Transform3D FxServer::_sim_emitter(const Instance *p_instance, const EmitterState &p_state) const {
+	return p_state.local_space ? Transform3D() : Transform3D(Basis(), -p_instance->anchor) * p_instance->transform;
+}
+
+void FxServer::_free_emitters(Instance *p_instance) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (EmitterState &es : p_instance->emitters) {
+		if (rs) {
+			if (es.instance.is_valid()) {
+				rs->free_rid(es.instance);
+			}
+			if (es.multimesh.is_valid()) {
+				rs->free_rid(es.multimesh);
+			}
+		}
+		freed_ids.push_back(es.id);
+	}
+	p_instance->emitters.clear();
+}
+
+void FxServer::_build_emitters(Instance *p_instance) {
+	_free_emitters(p_instance);
+	p_instance->dirty = false;
+	p_instance->preprocess_pending = true;
+	if (p_instance->system.is_null()) {
+		return;
+	}
+	RenderingServer *rs = RenderingServer::get_singleton();
+	TypedArray<FxEmitter> list = p_instance->system->get_emitters();
+	for (int i = 0; i < list.size(); i++) {
+		Ref<FxEmitter> em = list[i];
+		if (em.is_null()) {
+			continue;
+		}
+		EmitterState es;
+		es.id = next_emitter_id++;
+		es.index = uint32_t(i);
+		es.emitter = em;
+		es.revision = 0;
+		es.capacity = uint32_t(em->get_capacity());
+		es.render_mode = em->get_render_mode();
+		es.mesh = em->get_mesh();
+		es.material = em->get_material();
+		es.cast_shadows = em->is_casting_shadows();
+		es.local_space = em->is_local_space();
+		es.aabb = em->get_visibility_aabb();
+		if (es.render_mode != FxEmitter::RENDER_MEDIUM && rs) {
+			Ref<Mesh> mesh = es.mesh.is_valid() ? es.mesh : _get_default_quad();
+			Ref<Material> material = es.material.is_valid() ? es.material : (es.mesh.is_valid() ? Ref<Material>() : _get_default_material());
+			es.multimesh = rs->multimesh_create();
+			rs->multimesh_allocate_data(es.multimesh, int(es.capacity), RSE::MULTIMESH_TRANSFORM_3D, true, true);
+			rs->multimesh_set_mesh(es.multimesh, mesh->get_rid());
+			es.instance = rs->instance_create2(es.multimesh, p_instance->scenario);
+			if (material.is_valid()) {
+				rs->instance_geometry_set_material_override(es.instance, material->get_rid());
+			}
+			rs->instance_geometry_set_cast_shadows_setting(es.instance, es.cast_shadows ? RSE::SHADOW_CASTING_SETTING_ON : RSE::SHADOW_CASTING_SETTING_OFF);
+		}
+		p_instance->emitters.push_back(es);
+	}
+	_update_rs(p_instance);
+}
+
+void FxServer::_update_rs(Instance *p_instance) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs == nullptr) {
+		return;
+	}
+	for (EmitterState &es : p_instance->emitters) {
+		if (es.instance.is_null()) {
+			continue;
+		}
+		rs->instance_set_transform(es.instance, _sim_to_world(p_instance, es));
+		AABB aabb = es.local_space ? es.aabb : _sim_emitter(p_instance, es).xform(es.aabb);
+		rs->multimesh_set_custom_aabb(es.multimesh, aabb);
+		rs->instance_set_visible(es.instance, p_instance->visible);
+	}
+}
+
+bool FxServer::_needs_rebuild(const Instance *p_instance) const {
+	if (p_instance->dirty) {
+		return true;
+	}
+	for (const EmitterState &es : p_instance->emitters) {
+		const Ref<FxEmitter> &em = es.emitter;
+		if (es.revision == em->get_revision()) {
+			continue;
+		}
+		if (es.capacity != uint32_t(em->get_capacity()) || es.render_mode != em->get_render_mode() || es.mesh != em->get_mesh() || es.material != em->get_material() || es.cast_shadows != em->is_casting_shadows() || es.local_space != em->is_local_space() || es.aabb != em->get_visibility_aabb()) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void FxServer::_frame_pre_draw() {
+	if (instances.is_empty() && freed_ids.is_empty()) {
+		return;
+	}
+	double step = CLAMP(Engine::get_singleton()->get_process_step(), 0.0, 0.1);
+	Packet packet;
+	packet.freed = freed_ids;
+	freed_ids.clear();
+	for (const RID &rid : instances) {
+		Instance *inst = instance_owner.get_or_null(rid);
+		if (inst == nullptr || !inst->visible || !inst->anchored) {
+			continue;
+		}
+		if (_needs_rebuild(inst)) {
+			_build_emitters(inst);
+		}
+		if (inst->emitters.is_empty()) {
+			continue;
+		}
+		double dt = inst->paused ? 0.0 : step * double(inst->speed_scale);
+		uint32_t pre_iterations = 0;
+		double pre_dt = 0.0;
+		if (inst->preprocess_pending) {
+			inst->preprocess_pending = false;
+			float pre = inst->system.is_valid() ? inst->system->get_preprocess() : 0.0f;
+			if (pre > 0.0f) {
+				pre_iterations = uint32_t(CLAMP(int(Math::ceil(pre * 30.0f)), 1, 600));
+				pre_dt = double(pre) / double(pre_iterations);
+			}
+		}
+		for (EmitterState &es : inst->emitters) {
+			const Ref<FxEmitter> &em = es.emitter;
+			PacketEmitter pe;
+			pe.id = es.id;
+			pe.capacity = es.capacity;
+			pe.reset = es.reset;
+			es.reset = false;
+			pe.multimesh = es.multimesh;
+			if (pe.reset || es.revision != em->get_revision()) {
+				pe.params_index = int32_t(packet.params.size());
+				packet.params.push_back(GardenFx::EmitterParamsGPU());
+				em->fill_params(packet.params[packet.params.size() - 1]);
+				es.revision = em->get_revision();
+			}
+			Transform3D sim_emitter = _sim_emitter(inst, es);
+			Plane plane = sim_emitter.xform(em->get_collision_plane());
+			pe.sim_to_world = _sim_to_world(inst, es);
+			if (es.render_mode == FxEmitter::RENDER_MEDIUM) {
+				pe.medium_target = inst->medium_target;
+				pe.medium_density = em->get_medium_density();
+				pe.medium_max_radius = em->get_medium_max_radius();
+			}
+			pe.frame_first = packet.frames.size();
+			pe.frame_count = pre_iterations + 1;
+			uint32_t seed = _fx_mix_seed(inst->seed, es.index);
+			for (uint32_t it = 0; it < pe.frame_count; it++) {
+				double d = it < pre_iterations ? pre_dt : dt;
+				float duration = em->get_emission_duration();
+				bool active = inst->emitting && (duration <= 0.0f || es.time < double(duration));
+				if (active) {
+					es.spawn_accum += double(em->get_spawn_rate()) * d;
+					if (!es.burst_done) {
+						es.spawn_accum += double(em->get_burst_count());
+						es.burst_done = true;
+					}
+				}
+				double whole = Math::floor(es.spawn_accum);
+				es.spawn_accum -= whole;
+				uint32_t count = uint32_t(MIN(whole, double(es.capacity)));
+				GardenFx::EmitterFrameGPU f = {};
+				_fx_store_rows(sim_emitter, f.emitter_rows);
+				Vector3 velocity = (es.has_previous && d > 0.0 && it == pre_iterations) ? (sim_emitter.origin - es.previous_origin) / d : Vector3();
+				f.velocity_dt[0] = float(velocity.x);
+				f.velocity_dt[1] = float(velocity.y);
+				f.velocity_dt[2] = float(velocity.z);
+				f.velocity_dt[3] = float(d);
+				f.plane[0] = float(plane.normal.x);
+				f.plane[1] = float(plane.normal.y);
+				f.plane[2] = float(plane.normal.z);
+				f.plane[3] = float(-plane.d);
+				f.spawn[0] = es.cursor;
+				f.spawn[1] = count;
+				f.spawn[2] = es.serial;
+				f.spawn[3] = seed;
+				f.time[0] = float(Math::fmod(es.time, 3600.0));
+				es.cursor = (es.cursor + count) % es.capacity;
+				es.serial += count;
+				es.time += d;
+				packet.frames.push_back(f);
+			}
+			es.previous_origin = sim_emitter.origin;
+			es.has_previous = true;
+			packet.emitters.push_back(pe);
+		}
+	}
+	if (packet.emitters.is_empty() && packet.freed.is_empty()) {
+		return;
+	}
+	{
+		MutexLock lock(queue_mutex);
+		queue.push_back(packet);
+	}
+	RenderingServer::get_singleton()->call_on_render_thread(callable_mp(this, &FxServer::_render_frame));
+}
+
+bool FxServer::_ensure_device() {
+	if (device_tried) {
+		return device_ok;
+	}
+	device_tried = true;
+	RenderingDevice *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return false;
+	}
+	sim_shader = memnew(FxSimShaderRD);
+	Vector<String> modes;
+	modes.push_back("\n");
+	modes.push_back("\n#define MODE_SPLAT\n");
+	sim_shader->initialize(modes, "");
+	sim_version = sim_shader->version_create();
+	if (!sim_shader->version_is_valid(sim_version)) {
+		ERR_PRINT("Garden effects: the simulation shader did not compile, so effects stay off.");
+		return false;
+	}
+	for (int i = 0; i < SIM_VARIANT_MAX; i++) {
+		pipelines[i].create_compute_pipeline(sim_shader->version_get_shader(sim_version, i));
+	}
+	dummy_buffer = rd->storage_buffer_create(256);
+	rd->set_resource_name(dummy_buffer, "Garden Fx Dummy");
+	device_ok = dummy_buffer.is_valid();
+	return device_ok;
+}
+
+void FxServer::_free_render_emitter(RenderEmitter &r_emitter) {
+	RenderingDevice *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return;
+	}
+	if (r_emitter.particles.is_valid()) {
+		rd->free_rid(r_emitter.particles);
+		r_emitter.particles = RID();
+	}
+	if (r_emitter.params.is_valid()) {
+		rd->free_rid(r_emitter.params);
+		r_emitter.params = RID();
+	}
+	r_emitter.capacity = 0;
+}
+
+void FxServer::_render_frame() {
+	Packet packet;
+	{
+		MutexLock lock(queue_mutex);
+		if (queue.is_empty()) {
+			return;
+		}
+		packet = queue[0];
+		queue.remove_at(0);
+	}
+	RenderingDevice *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return;
+	}
+	for (uint64_t id : packet.freed) {
+		RenderEmitter *re = render_emitters.getptr(id);
+		if (re) {
+			_free_render_emitter(*re);
+			render_emitters.erase(id);
+		}
+	}
+	if (packet.emitters.is_empty() || !_ensure_device()) {
+		return;
+	}
+
+	uint32_t frame_bytes = packet.frames.size() * sizeof(GardenFx::EmitterFrameGPU);
+	if (frame_buffer.is_null() || frame_capacity < packet.frames.size()) {
+		if (frame_buffer.is_valid()) {
+			rd->free_rid(frame_buffer);
+		}
+		frame_capacity = MAX(packet.frames.size(), frame_capacity * 2u);
+		frame_buffer = rd->storage_buffer_create(frame_capacity * sizeof(GardenFx::EmitterFrameGPU));
+		rd->set_resource_name(frame_buffer, "Garden Fx Frames");
+	}
+	rd->buffer_update(frame_buffer, 0, frame_bytes, packet.frames.ptr());
+
+	struct Prepared {
+		RID particles;
+		RID params;
+		RID instances;
+		uint32_t current = 0;
+		uint32_t previous = 0;
+		uint32_t stride = 0;
+		bool write = false;
+		bool write_previous = false;
+		bool splat = false;
+		RID accum;
+		SplatPushGPU splat_push = {};
+	};
+	LocalVector<Prepared> prepared;
+	prepared.resize(packet.emitters.size());
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	RendererRD::MediaRenderer *media = RendererRD::MediaRenderer::get_singleton();
+	for (uint32_t i = 0; i < packet.emitters.size(); i++) {
+		const PacketEmitter &pe = packet.emitters[i];
+		Prepared &pr = prepared[i];
+		if (!render_emitters.has(pe.id)) {
+			render_emitters.insert(pe.id, RenderEmitter());
+		}
+		RenderEmitter &re = render_emitters[pe.id];
+		bool fresh = false;
+		if (re.particles.is_null() || re.capacity != pe.capacity) {
+			if (re.particles.is_valid()) {
+				rd->free_rid(re.particles);
+			}
+			re.capacity = pe.capacity;
+			re.particles = rd->storage_buffer_create(re.capacity * PARTICLE_BYTES);
+			rd->set_resource_name(re.particles, "Garden Fx Particles");
+			fresh = true;
+		}
+		if (fresh || pe.reset) {
+			rd->buffer_clear(re.particles, 0, re.capacity * PARTICLE_BYTES);
+		}
+		if (re.params.is_null()) {
+			re.params = rd->storage_buffer_create(sizeof(GardenFx::EmitterParamsGPU));
+			rd->set_resource_name(re.params, "Garden Fx Params");
+		}
+		if (pe.params_index >= 0) {
+			rd->buffer_update(re.params, 0, sizeof(GardenFx::EmitterParamsGPU), &packet.params[pe.params_index]);
+		}
+		pr.particles = re.particles;
+		pr.params = re.params;
+		pr.instances = dummy_buffer;
+		if (pe.multimesh.is_valid() && mesh_storage) {
+			RID buffer;
+			if (mesh_storage->multimesh_gpu_write_begin(pe.multimesh, buffer, pr.current, pr.previous, pr.stride)) {
+				pr.instances = buffer;
+				pr.write = true;
+				pr.write_previous = fresh || pe.reset;
+			}
+		}
+		if (pe.medium_target.is_valid() && media) {
+			RendererRD::MediaSplatTarget target;
+			if (media->get_splat_target(pe.medium_target, target) && target.accum_buffer.is_valid()) {
+				Transform3D sim_to_lattice = target.world_to_lattice * pe.sim_to_world;
+				Vector3 scale = sim_to_lattice.basis.get_scale().abs();
+				_fx_store_rows(sim_to_lattice, pr.splat_push.lattice_rows);
+				pr.splat_push.target[0] = target.accum_offset;
+				pr.splat_push.target[1] = uint32_t(target.lattice.x);
+				pr.splat_push.target[2] = uint32_t(target.lattice.y);
+				pr.splat_push.target[3] = uint32_t(target.lattice.z);
+				pr.splat_push.splat[0] = target.splat_scale;
+				pr.splat_push.splat[1] = float((scale.x + scale.y + scale.z) / 3.0);
+				pr.splat_push.splat[2] = pe.medium_density;
+				pr.splat_push.splat[3] = pe.medium_max_radius;
+				pr.splat_push.info[0] = pe.capacity;
+				pr.accum = target.accum_buffer;
+				pr.splat = true;
+			}
+		}
+	}
+
+	RID sim = sim_shader->version_get_shader(sim_version, SIM_VARIANT_SIM);
+	RID splat = sim_shader->version_get_shader(sim_version, SIM_VARIANT_SPLAT);
+	rd->draw_command_begin_label("Garden Fx Simulation");
+	RD::ComputeListID list = rd->compute_list_begin();
+	for (uint32_t i = 0; i < packet.emitters.size(); i++) {
+		const PacketEmitter &pe = packet.emitters[i];
+		const Prepared &pr = prepared[i];
+		LocalVector<RD::Uniform> uniforms;
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, pr.particles));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pr.params));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, frame_buffer));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, pr.instances));
+		rd->compute_list_bind_compute_pipeline(list, pipelines[SIM_VARIANT_SIM].get_rid());
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(sim, 0, uniforms), 0);
+		uint32_t groups = Math::division_round_up(pe.capacity, GROUP_SIZE);
+		for (uint32_t it = 0; it < pe.frame_count; it++) {
+			bool last = it + 1 == pe.frame_count;
+			SimPushGPU push = {};
+			push.frame_index = pe.frame_first + it;
+			push.capacity = pe.capacity;
+			push.mm_current = pr.current;
+			push.mm_previous = pr.previous;
+			push.mm_stride = pr.write ? pr.stride : 0u;
+			push.flags = (last && pr.write ? DISPATCH_WRITE : 0u) | (last && pr.write_previous ? DISPATCH_WRITE_PREVIOUS : 0u);
+			rd->compute_list_set_push_constant(list, &push, sizeof(SimPushGPU));
+			rd->compute_list_dispatch(list, groups, 1, 1);
+			if (!last) {
+				rd->compute_list_add_barrier(list);
+			}
+		}
+		if (pr.splat) {
+			rd->compute_list_add_barrier(list);
+			LocalVector<RD::Uniform> splat_uniforms;
+			splat_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, pr.particles));
+			splat_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pr.params));
+			splat_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, pr.accum));
+			rd->compute_list_bind_compute_pipeline(list, pipelines[SIM_VARIANT_SPLAT].get_rid());
+			rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(splat, 0, splat_uniforms), 0);
+			rd->compute_list_set_push_constant(list, &pr.splat_push, sizeof(SplatPushGPU));
+			rd->compute_list_dispatch(list, groups, 1, 1);
+		}
+	}
+	rd->compute_list_end();
+	rd->draw_command_end_label();
+}
+
+RID FxServer::instance_create() {
+	RID rid = instance_owner.make_rid();
+	instances.push_back(rid);
+	return rid;
+}
+
+void FxServer::instance_free(RID p_instance) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(inst);
+	_free_emitters(inst);
+	instances.erase(p_instance);
+	instance_owner.free(p_instance);
+}
+
+void FxServer::instance_set_system(RID p_instance, const Ref<FxSystem> &p_system) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(inst);
+	inst->system = p_system;
+	inst->dirty = true;
+}
+
+void FxServer::instance_set_transform(RID p_instance, const Transform3D &p_transform) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(inst);
+	inst->transform = p_transform;
+	if (!inst->anchored) {
+		inst->anchor = p_transform.origin;
+		inst->anchored = true;
+	}
+	_update_rs(inst);
+}
+
+void FxServer::instance_set_scenario(RID p_instance, RID p_scenario) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(inst);
+	inst->scenario = p_scenario;
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (EmitterState &es : inst->emitters) {
+		if (es.instance.is_valid() && rs) {
+			rs->instance_set_scenario(es.instance, p_scenario);
+		}
+	}
+}
+
+void FxServer::instance_set_emitting(RID p_instance, bool p_emitting) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(inst);
+	if (p_emitting && !inst->emitting) {
+		for (EmitterState &es : inst->emitters) {
+			es.burst_done = false;
+			es.time = 0.0;
+		}
+	}
+	inst->emitting = p_emitting;
+}
+
+void FxServer::instance_set_visible(RID p_instance, bool p_visible) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(inst);
+	inst->visible = p_visible;
+	_update_rs(inst);
+}
+
+void FxServer::instance_set_paused(RID p_instance, bool p_paused) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(inst);
+	inst->paused = p_paused;
+}
+
+void FxServer::instance_set_seed(RID p_instance, uint32_t p_seed) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(inst);
+	inst->seed = p_seed;
+}
+
+void FxServer::instance_set_speed_scale(RID p_instance, float p_scale) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(inst);
+	inst->speed_scale = MAX(p_scale, 0.0f);
+}
+
+void FxServer::instance_set_medium_target(RID p_instance, RID p_medium) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(inst);
+	inst->medium_target = p_medium;
+}
+
+void FxServer::instance_restart(RID p_instance) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(inst);
+	for (EmitterState &es : inst->emitters) {
+		es.spawn_accum = 0.0;
+		es.cursor = 0;
+		es.serial = 0;
+		es.time = 0.0;
+		es.burst_done = false;
+		es.reset = true;
+		es.has_previous = false;
+	}
+	inst->preprocess_pending = true;
+}
+
+int FxServer::get_instance_count() const {
+	return int(instances.size());
+}
+
+void FxServer::connect_frame() {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs && !frame_connected) {
+		rs->connect(SNAME("frame_pre_draw"), callable_mp(this, &FxServer::_frame_pre_draw));
+		frame_connected = true;
+	}
+}
+
+void FxServer::shutdown() {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	if (rs && frame_connected) {
+		rs->disconnect(SNAME("frame_pre_draw"), callable_mp(this, &FxServer::_frame_pre_draw));
+		frame_connected = false;
+	}
+	for (const RID &rid : instances) {
+		Instance *inst = instance_owner.get_or_null(rid);
+		if (inst) {
+			_free_emitters(inst);
+			instance_owner.free(rid);
+		}
+	}
+	instances.clear();
+	freed_ids.clear();
+	default_quad.unref();
+	default_material.unref();
+}
+
+void FxServer::free_device_resources() {
+	for (KeyValue<uint64_t, RenderEmitter> &kv : render_emitters) {
+		_free_render_emitter(kv.value);
+	}
+	render_emitters.clear();
+	{
+		MutexLock lock(queue_mutex);
+		queue.clear();
+	}
+	RenderingDevice *rd = RD::get_singleton();
+	if (rd) {
+		if (frame_buffer.is_valid()) {
+			rd->free_rid(frame_buffer);
+			frame_buffer = RID();
+		}
+		if (dummy_buffer.is_valid()) {
+			rd->free_rid(dummy_buffer);
+			dummy_buffer = RID();
+		}
+	}
+	frame_capacity = 0;
+	for (int i = 0; i < SIM_VARIANT_MAX; i++) {
+		pipelines[i].free();
+	}
+	if (sim_shader) {
+		if (sim_version.is_valid()) {
+			sim_shader->version_free(sim_version);
+			sim_version = RID();
+		}
+		memdelete(sim_shader);
+		sim_shader = nullptr;
+	}
+	device_tried = false;
+	device_ok = false;
+}
+
+void FxServer::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("instance_create"), &FxServer::instance_create);
+	ClassDB::bind_method(D_METHOD("instance_free", "instance"), &FxServer::instance_free);
+	ClassDB::bind_method(D_METHOD("instance_set_system", "instance", "system"), &FxServer::instance_set_system);
+	ClassDB::bind_method(D_METHOD("instance_set_transform", "instance", "transform"), &FxServer::instance_set_transform);
+	ClassDB::bind_method(D_METHOD("instance_set_scenario", "instance", "scenario"), &FxServer::instance_set_scenario);
+	ClassDB::bind_method(D_METHOD("instance_set_emitting", "instance", "emitting"), &FxServer::instance_set_emitting);
+	ClassDB::bind_method(D_METHOD("instance_set_visible", "instance", "visible"), &FxServer::instance_set_visible);
+	ClassDB::bind_method(D_METHOD("instance_set_paused", "instance", "paused"), &FxServer::instance_set_paused);
+	ClassDB::bind_method(D_METHOD("instance_set_seed", "instance", "seed"), &FxServer::instance_set_seed);
+	ClassDB::bind_method(D_METHOD("instance_set_speed_scale", "instance", "scale"), &FxServer::instance_set_speed_scale);
+	ClassDB::bind_method(D_METHOD("instance_set_medium_target", "instance", "medium"), &FxServer::instance_set_medium_target);
+	ClassDB::bind_method(D_METHOD("instance_restart", "instance"), &FxServer::instance_restart);
+	ClassDB::bind_method(D_METHOD("get_instance_count"), &FxServer::get_instance_count);
+}
+
+FxServer::FxServer() {
+	singleton = this;
+}
+
+FxServer::~FxServer() {
+	if (singleton == this) {
+		singleton = nullptr;
+	}
+}

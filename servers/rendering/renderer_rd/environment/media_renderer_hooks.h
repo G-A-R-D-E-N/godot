@@ -45,12 +45,21 @@ struct MediaFrameView {
 	uint64_t frame = 0;
 };
 
+struct MediaSplatTarget {
+	RID accum_buffer;
+	uint32_t accum_offset = 0xFFFFFFFFu;
+	Vector3i lattice;
+	Transform3D world_to_lattice;
+	float splat_scale = 4096.0f;
+};
+
 class MediaRenderer {
 	static inline MediaRenderer *singleton = nullptr;
 
 public:
 	virtual bool has_work() const = 0;
 	virtual void render(const MediaFrameView &p_view) = 0;
+	virtual bool get_splat_target(RID p_instance, MediaSplatTarget &r_target) const = 0;
 	virtual void free_device_resources() = 0;
 	virtual ~MediaRenderer() {}
 
