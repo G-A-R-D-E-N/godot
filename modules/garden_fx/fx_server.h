@@ -7,6 +7,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
+#include "core/templates/safe_refcount.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 
 #include "modules/garden_fx/shaders/fx_sim.glsl.gen.h"
@@ -21,6 +22,7 @@ public:
 	static constexpr uint32_t GROUP_SIZE = 64;
 	static constexpr uint32_t DISPATCH_WRITE = 1;
 	static constexpr uint32_t DISPATCH_WRITE_PREVIOUS = 2;
+	static constexpr double MAX_INHERIT_SPEED = 100.0;
 
 	struct SimPushGPU {
 		uint32_t frame_index;
@@ -121,6 +123,7 @@ private:
 	LocalVector<uint64_t> freed_ids;
 	uint64_t next_emitter_id = 1;
 	bool frame_connected = false;
+	SafeFlag fx_active;
 	Ref<Mesh> default_quad;
 	Ref<Material> default_material;
 
@@ -146,6 +149,7 @@ private:
 	void _update_rs(Instance *p_instance);
 	bool _needs_rebuild(const Instance *p_instance) const;
 	void _frame_pre_draw();
+	void _frame_post_draw();
 	void _render_frame();
 	bool _ensure_device();
 	void _free_render_emitter(RenderEmitter &r_emitter);

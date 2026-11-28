@@ -16,6 +16,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_STATIC_FLIPBOOK_RANDOM 4u
 #define FX_STATIC_MESH_ROTATION 8u
 #define FX_STATIC_FLIPBOOK_FPS 16u
+#define FX_STATIC_CONSERVE_MASS 32u
 
 #define FX_DISPATCH_WRITE 1u
 #define FX_DISPATCH_WRITE_PREVIOUS 2u
@@ -148,6 +149,11 @@ void main() {
 	float radius_m = 0.5 * params.p.size.x * part.spin.z * fx_curve_size(t);
 	float radius = clamp(radius_m * push.splat.y, 1.0, push.splat.w);
 	float density = push.splat.z * params.p.color.a * fx_curve_color(t).a;
+	if ((params.p.info.y & FX_STATIC_CONSERVE_MASS) != 0u) {
+		float birth = clamp(0.5 * params.p.size.x * part.spin.z * fx_curve_size(0.0) * push.splat.y, 1.0, push.splat.w);
+		float ratio = birth / radius;
+		density *= ratio * ratio * ratio;
+	}
 	if (!(density > 0.0)) {
 		return;
 	}
@@ -324,7 +330,7 @@ void main() {
 		vec3 velocity = normalize(fx_basis(frame, dir)) * speed + frame.velocity_dt.xyz * params.p.speed.z;
 		float life = params.p.flipbook.w * (1.0 - params.p.speed.w * fx_rand(seed));
 		float age = dt * (1.0 - (float(k) + 0.5) / float(max(spawn_count, 1u)));
-		part.position_age = vec4(fx_xform(frame, local) + velocity * age, age);
+		part.position_age = vec4(fx_xform(frame, local) + (velocity - frame.velocity_dt.xyz) * age, age);
 		part.velocity_life = vec4(velocity, max(life, 1.0e-3));
 		part.spin.x = params.p.rotation.x + (fx_rand(seed) * 2.0 - 1.0) * params.p.rotation.y;
 		part.spin.y = params.p.rotation.z + (fx_rand(seed) * 2.0 - 1.0) * params.p.rotation.w;

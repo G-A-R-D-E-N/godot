@@ -8,6 +8,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server.h"
+#include "servers/rendering/rendering_server_default.h"
 
 static void _fx_store_rows(const Transform3D &p_transform, float *r_rows) {
 	for (int r = 0; r < 3; r++) {
@@ -43,6 +44,7 @@ Ref<Material> FxServer::_get_default_material() {
 		material->set_billboard_mode(BaseMaterial3D::BILLBOARD_PARTICLES);
 		material->set_transparency(BaseMaterial3D::TRANSPARENCY_ALPHA);
 		material->set_flag(BaseMaterial3D::FLAG_ALBEDO_FROM_VERTEX_COLOR, true);
+		material->set_flag(BaseMaterial3D::FLAG_BILLBOARD_KEEP_SCALE, true);
 		default_material = material;
 	}
 	return default_material;
@@ -151,13 +153,21 @@ void FxServer::_frame_pre_draw() {
 	if (instances.is_empty() && freed_ids.is_empty()) {
 		return;
 	}
-	double step = CLAMP(Engine::get_singleton()->get_process_step(), 0.0, 0.1);
+	double raw_step = MAX(Engine::get_singleton()->get_process_step() * Engine::get_singleton()->get_time_scale(), 0.0);
+	double step = MIN(raw_step, 0.1);
+	bool active = false;
 	Packet packet;
 	packet.freed = freed_ids;
 	freed_ids.clear();
 	for (const RID &rid : instances) {
 		Instance *inst = instance_owner.get_or_null(rid);
-		if (inst == nullptr || !inst->visible || !inst->anchored) {
+		if (inst == nullptr) {
+			continue;
+		}
+		if (!inst->visible || !inst->anchored) {
+			for (EmitterState &es : inst->emitters) {
+				es.has_previous = false;
+			}
 			continue;
 		}
 		if (_needs_rebuild(inst)) {
@@ -167,6 +177,10 @@ void FxServer::_frame_pre_draw() {
 			continue;
 		}
 		double dt = inst->paused ? 0.0 : step * double(inst->speed_scale);
+		double raw_dt = inst->paused ? 0.0 : raw_step * double(inst->speed_scale);
+		if (!inst->paused) {
+			active = true;
+		}
 		uint32_t pre_iterations = 0;
 		double pre_dt = 0.0;
 		if (inst->preprocess_pending) {
@@ -192,7 +206,11 @@ void FxServer::_frame_pre_draw() {
 				es.revision = em->get_revision();
 			}
 			Transform3D sim_emitter = _sim_emitter(inst, es);
-			Plane plane = sim_emitter.xform(em->get_collision_plane());
+			Plane source_plane = em->get_collision_plane();
+			if (source_plane.normal.length_squared() > 1.0e-12) {
+				source_plane.normalize();
+			}
+			Plane plane = sim_emitter.xform(source_plane);
 			pe.sim_to_world = _sim_to_world(inst, es);
 			if (es.render_mode == FxEmitter::RENDER_MEDIUM) {
 				pe.medium_target = inst->medium_target;
@@ -218,7 +236,13 @@ void FxServer::_frame_pre_draw() {
 				uint32_t count = uint32_t(MIN(whole, double(es.capacity)));
 				GardenFx::EmitterFrameGPU f = {};
 				_fx_store_rows(sim_emitter, f.emitter_rows);
-				Vector3 velocity = (es.has_previous && d > 0.0 && it == pre_iterations) ? (sim_emitter.origin - es.previous_origin) / d : Vector3();
+				Vector3 velocity;
+				if (es.has_previous && raw_dt > 0.0 && it == pre_iterations) {
+					velocity = (sim_emitter.origin - es.previous_origin) / raw_dt;
+					if (velocity.length_squared() > MAX_INHERIT_SPEED * MAX_INHERIT_SPEED) {
+						velocity = Vector3();
+					}
+				}
 				f.velocity_dt[0] = float(velocity.x);
 				f.velocity_dt[1] = float(velocity.y);
 				f.velocity_dt[2] = float(velocity.z);
@@ -242,6 +266,7 @@ void FxServer::_frame_pre_draw() {
 			packet.emitters.push_back(pe);
 		}
 	}
+	fx_active.set_to(active);
 	if (packet.emitters.is_empty() && packet.freed.is_empty()) {
 		return;
 	}
@@ -349,6 +374,15 @@ void FxServer::_render_frame() {
 	prepared.resize(packet.emitters.size());
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	RendererRD::MediaRenderer *media = RendererRD::MediaRenderer::get_singleton();
+	bool splats_ready = false;
+	if (media) {
+		for (const PacketEmitter &pe : packet.emitters) {
+			if (pe.medium_target.is_valid()) {
+				splats_ready = media->begin_splats();
+				break;
+			}
+		}
+	}
 	for (uint32_t i = 0; i < packet.emitters.size(); i++) {
 		const PacketEmitter &pe = packet.emitters[i];
 		Prepared &pr = prepared[i];
@@ -387,7 +421,7 @@ void FxServer::_render_frame() {
 				pr.write_previous = fresh || pe.reset;
 			}
 		}
-		if (pe.medium_target.is_valid() && media) {
+		if (pe.medium_target.is_valid() && splats_ready) {
 			RendererRD::MediaSplatTarget target;
 			if (media->get_splat_target(pe.medium_target, target) && target.accum_buffer.is_valid()) {
 				Transform3D sim_to_lattice = target.world_to_lattice * pe.sim_to_world;
@@ -560,10 +594,17 @@ int FxServer::get_instance_count() const {
 	return int(instances.size());
 }
 
+void FxServer::_frame_post_draw() {
+	if (fx_active.is_set()) {
+		RenderingServerDefault::redraw_request();
+	}
+}
+
 void FxServer::connect_frame() {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (rs && !frame_connected) {
 		rs->connect(SNAME("frame_pre_draw"), callable_mp(this, &FxServer::_frame_pre_draw));
+		rs->connect(SNAME("frame_post_draw"), callable_mp(this, &FxServer::_frame_post_draw));
 		frame_connected = true;
 	}
 }
@@ -572,6 +613,7 @@ void FxServer::shutdown() {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (rs && frame_connected) {
 		rs->disconnect(SNAME("frame_pre_draw"), callable_mp(this, &FxServer::_frame_pre_draw));
+		rs->disconnect(SNAME("frame_post_draw"), callable_mp(this, &FxServer::_frame_post_draw));
 		frame_connected = false;
 	}
 	for (const RID &rid : instances) {
@@ -583,6 +625,7 @@ void FxServer::shutdown() {
 	}
 	instances.clear();
 	freed_ids.clear();
+	fx_active.clear();
 	default_quad.unref();
 	default_material.unref();
 }

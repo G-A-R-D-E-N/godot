@@ -8,6 +8,7 @@ class FxInstance3D : public Node3D {
 	GDCLASS(FxInstance3D, Node3D);
 
 	RID instance;
+	RID pushed_medium;
 	Ref<FxSystem> system;
 	bool emitting = true;
 	int seed = 0;
@@ -16,6 +17,7 @@ class FxInstance3D : public Node3D {
 
 	uint32_t _resolve_seed() const;
 	RID _resolve_medium() const;
+	void _update_medium();
 	void _system_changed();
 	void _push_all();
 

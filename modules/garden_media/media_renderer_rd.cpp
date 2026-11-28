@@ -7,6 +7,8 @@
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_compositor.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 static void _store_rows(const Transform3D &p_transform, float *r_rows) {
 	for (int r = 0; r < 3; r++) {
@@ -252,6 +254,7 @@ void MediaRendererRD::_resolve() {
 	}
 	uint32_t job_count = jobs.size() / 2u;
 	if (job_count == 0) {
+		_clear_splats();
 		return;
 	}
 	ERR_FAIL_COND_MSG(job_count > 65535u, "Garden media: more than 65535 bricks to resolve in one frame.");
@@ -282,9 +285,52 @@ void MediaRendererRD::_resolve() {
 	rd->compute_list_dispatch(list, job_count, 1, 1);
 	rd->compute_list_end();
 
-	if (accum_used > 0) {
-		rd->buffer_clear(accum_buffer, 0, accum_used * 4u);
+	_clear_splats();
+}
+
+void MediaRendererRD::_clear_splats() {
+	if (accum_buffer.is_valid() && accum_used > 0) {
+		RD::get_singleton()->buffer_clear(accum_buffer, 0, accum_used * 4u);
 	}
+	splats_pending = false;
+}
+
+void MediaRendererRD::_refresh(uint64_t p_frame) {
+	GardenMediaServer *server = GardenMediaServer::get_singleton();
+	_read_settings();
+	snapshot_frame = p_frame;
+	if (!settings.enabled || server == nullptr) {
+		snapshots.clear();
+		return;
+	}
+	uint32_t version = server->snapshot(snapshots);
+	bool relayout = !layout_valid || version != layout_version || allocations.size() != snapshots.size();
+	for (uint32_t i = 0; i < snapshots.size() && !relayout; i++) {
+		relayout = allocations[i].rid != snapshots[i].rid;
+	}
+	if (relayout) {
+		layout_version = version;
+		_layout();
+		if (accum_buffer.is_valid()) {
+			RD::get_singleton()->buffer_clear(accum_buffer, 0, accum_capacity * 4u);
+		}
+		splats_pending = false;
+	}
+}
+
+bool MediaRendererRD::begin_splats() {
+	if (GardenMediaServer::get_singleton() == nullptr || !_ensure_device()) {
+		return false;
+	}
+	if (splats_pending) {
+		_clear_splats();
+	}
+	_refresh(RSG::rasterizer->get_frame_number() + 1);
+	if (!settings.enabled || snapshots.is_empty() || !accum_buffer.is_valid() || accum_used == 0) {
+		return false;
+	}
+	splats_pending = true;
+	return true;
 }
 
 bool MediaRendererRD::get_splat_target(RID p_instance, RendererRD::MediaSplatTarget &r_target) const {
@@ -319,21 +365,14 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	RenderingDevice *rd = RD::get_singleton();
 
 	if (resolved_frame != p_view.frame) {
-		_read_settings();
+		if (snapshot_frame != p_view.frame) {
+			if (splats_pending) {
+				_clear_splats();
+			}
+			_refresh(p_view.frame);
+		}
 		if (!settings.enabled) {
 			return;
-		}
-		uint32_t version = server->snapshot(snapshots);
-		bool relayout = !layout_valid || version != layout_version || allocations.size() != snapshots.size();
-		for (uint32_t i = 0; i < snapshots.size() && !relayout; i++) {
-			relayout = allocations[i].rid != snapshots[i].rid;
-		}
-		if (relayout) {
-			layout_version = version;
-			_layout();
-			if (accum_buffer.is_valid()) {
-				rd->buffer_clear(accum_buffer, 0, accum_capacity * 4u);
-			}
 		}
 		if (snapshots.is_empty()) {
 			resolved_frame = p_view.frame;

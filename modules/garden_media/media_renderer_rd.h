@@ -150,6 +150,8 @@ private:
 	LocalVector<Allocation> allocations;
 	HashMap<RID, uint32_t> allocation_index;
 	uint64_t resolved_frame = UINT64_MAX;
+	uint64_t snapshot_frame = UINT64_MAX;
+	bool splats_pending = false;
 	bool warned_atlas = false;
 	bool warned_splat = false;
 
@@ -159,10 +161,13 @@ private:
 	void _layout();
 	void _upload_instances();
 	void _resolve();
+	void _clear_splats();
+	void _refresh(uint64_t p_frame);
 
 public:
 	static void register_settings();
 
+	bool begin_splats() override;
 	bool get_splat_target(RID p_instance, RendererRD::MediaSplatTarget &r_target) const override;
 
 	bool has_work() const override;

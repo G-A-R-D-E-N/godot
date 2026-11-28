@@ -20,6 +20,7 @@ enum StaticFlags : uint32_t {
 	STATIC_FLIPBOOK_RANDOM = 4,
 	STATIC_MESH_ROTATION = 8,
 	STATIC_FLIPBOOK_FPS = 16,
+	STATIC_CONSERVE_MASS = 32,
 };
 
 struct EmitterParamsGPU {
@@ -114,6 +115,7 @@ private:
 	bool cast_shadows = false;
 	float medium_density = 1.0f;
 	float medium_max_radius = 3.0f;
+	bool medium_conserve_mass = true;
 	AABB visibility_aabb = AABB(Vector3(-4, -4, -4), Vector3(8, 8, 8));
 	uint64_t revision = 1;
 
@@ -210,6 +212,8 @@ public:
 	float get_medium_density() const { return medium_density; }
 	void set_medium_max_radius(float p_voxels);
 	float get_medium_max_radius() const { return medium_max_radius; }
+	void set_medium_conserve_mass(bool p_conserve);
+	bool is_medium_conserving_mass() const { return medium_conserve_mass; }
 	void set_visibility_aabb(const AABB &p_aabb);
 	AABB get_visibility_aabb() const { return visibility_aabb; }
 };

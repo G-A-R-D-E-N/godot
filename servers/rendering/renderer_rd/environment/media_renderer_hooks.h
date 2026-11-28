@@ -59,6 +59,7 @@ class MediaRenderer {
 public:
 	virtual bool has_work() const = 0;
 	virtual void render(const MediaFrameView &p_view) = 0;
+	virtual bool begin_splats() = 0;
 	virtual bool get_splat_target(RID p_instance, MediaSplatTarget &r_target) const = 0;
 	virtual void free_device_resources() = 0;
 	virtual ~MediaRenderer() {}

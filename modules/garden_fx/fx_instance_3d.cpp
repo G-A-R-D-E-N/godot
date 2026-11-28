@@ -30,6 +30,22 @@ RID FxInstance3D::_resolve_medium() const {
 	return rid.get_type() == Variant::RID ? RID(rid) : RID();
 }
 
+void FxInstance3D::_update_medium() {
+	FxServer *server = FxServer::get_singleton();
+	if (server == nullptr || instance.is_null()) {
+		return;
+	}
+	RID medium = _resolve_medium();
+	if (medium != pushed_medium) {
+		pushed_medium = medium;
+		server->instance_set_medium_target(instance, medium);
+	}
+	bool watch = !medium_target.is_empty();
+	if (is_processing_internal() != watch) {
+		set_process_internal(watch);
+	}
+}
+
 void FxInstance3D::_system_changed() {
 	FxServer *server = FxServer::get_singleton();
 	if (server && instance.is_valid()) {
@@ -50,7 +66,9 @@ void FxInstance3D::_push_all() {
 	server->instance_set_emitting(instance, emitting);
 	server->instance_set_visible(instance, is_visible_in_tree());
 	server->instance_set_paused(instance, !can_process());
-	server->instance_set_medium_target(instance, _resolve_medium());
+	pushed_medium = RID();
+	server->instance_set_medium_target(instance, RID());
+	_update_medium();
 }
 
 void FxInstance3D::_notification(int p_what) {
@@ -65,10 +83,9 @@ void FxInstance3D::_notification(int p_what) {
 			}
 			_push_all();
 		} break;
-		case NOTIFICATION_READY: {
-			if (server && instance.is_valid()) {
-				server->instance_set_medium_target(instance, _resolve_medium());
-			}
+		case NOTIFICATION_READY:
+		case NOTIFICATION_INTERNAL_PROCESS: {
+			_update_medium();
 		} break;
 		case NOTIFICATION_TRANSFORM_CHANGED: {
 			if (server && instance.is_valid()) {
@@ -91,6 +108,8 @@ void FxInstance3D::_notification(int p_what) {
 				server->instance_free(instance);
 			}
 			instance = RID();
+			pushed_medium = RID();
+			set_process_internal(false);
 		} break;
 	}
 }
@@ -135,9 +154,8 @@ void FxInstance3D::set_speed_scale(float p_scale) {
 
 void FxInstance3D::set_medium_target(const NodePath &p_path) {
 	medium_target = p_path;
-	FxServer *server = FxServer::get_singleton();
-	if (server && instance.is_valid()) {
-		server->instance_set_medium_target(instance, _resolve_medium());
+	if (is_inside_tree()) {
+		_update_medium();
 	}
 }
 

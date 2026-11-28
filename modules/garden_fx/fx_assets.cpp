@@ -62,11 +62,14 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	if (flipbook_mode == FLIPBOOK_FPS) {
 		flags |= GardenFx::STATIC_FLIPBOOK_FPS;
 	}
+	if (medium_conserve_mass) {
+		flags |= GardenFx::STATIC_CONSERVE_MASS;
+	}
 	r_params.info[1] = flags;
 	r_params.info[2] = uint32_t(render_mode);
 	for (uint32_t i = 0; i < GardenFx::CURVE_SAMPLES; i++) {
 		float t = float(i) / float(GardenFx::CURVE_SAMPLES - 1);
-		r_params.size_curve[i] = size_curve.is_valid() ? float(size_curve->sample_baked(t)) : 1.0f;
+		r_params.size_curve[i] = size_curve.is_valid() ? float(size_curve->sample_baked(size_curve->get_min_domain() + t * size_curve->get_domain_range())) : 1.0f;
 		Color c = color_ramp.is_valid() ? color_ramp->get_color_at_offset(t) : Color(1, 1, 1, 1);
 		r_params.color_curve[i * 4 + 0] = c.r;
 		r_params.color_curve[i * 4 + 1] = c.g;
@@ -297,6 +300,11 @@ void FxEmitter::set_medium_max_radius(float p_voxels) {
 	_changed();
 }
 
+void FxEmitter::set_medium_conserve_mass(bool p_conserve) {
+	medium_conserve_mass = p_conserve;
+	_changed();
+}
+
 void FxEmitter::set_visibility_aabb(const AABB &p_aabb) {
 	visibility_aabb = p_aabb;
 	_changed();
@@ -388,6 +396,8 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_medium_density"), &FxEmitter::get_medium_density);
 	ClassDB::bind_method(D_METHOD("set_medium_max_radius", "voxels"), &FxEmitter::set_medium_max_radius);
 	ClassDB::bind_method(D_METHOD("get_medium_max_radius"), &FxEmitter::get_medium_max_radius);
+	ClassDB::bind_method(D_METHOD("set_medium_conserve_mass", "conserve"), &FxEmitter::set_medium_conserve_mass);
+	ClassDB::bind_method(D_METHOD("is_medium_conserving_mass"), &FxEmitter::is_medium_conserving_mass);
 	ClassDB::bind_method(D_METHOD("set_visibility_aabb", "aabb"), &FxEmitter::set_visibility_aabb);
 	ClassDB::bind_method(D_METHOD("get_visibility_aabb"), &FxEmitter::get_visibility_aabb);
 
@@ -442,6 +452,7 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "cast_shadows"), "set_cast_shadows", "is_casting_shadows");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "medium_density", PROPERTY_HINT_RANGE, "0,64,0.001,or_greater"), "set_medium_density", "get_medium_density");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "medium_max_radius", PROPERTY_HINT_RANGE, "1,8,0.01,suffix:voxels"), "set_medium_max_radius", "get_medium_max_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "medium_conserve_mass"), "set_medium_conserve_mass", "is_medium_conserving_mass");
 	ADD_PROPERTY(PropertyInfo(Variant::AABB, "visibility_aabb", PROPERTY_HINT_NONE, "suffix:m"), "set_visibility_aabb", "get_visibility_aabb");
 
 	BIND_ENUM_CONSTANT(SHAPE_POINT);
