@@ -145,6 +145,7 @@ private:
 	uint64_t next_emitter_id = 1;
 	bool frame_connected = false;
 	SafeFlag fx_active;
+	Vector3 wind;
 	Ref<Mesh> default_quad;
 	Ref<Material> default_material;
 	Ref<Material> default_velocity_material;
@@ -198,6 +199,8 @@ public:
 	void instance_set_medium_target(RID p_instance, RID p_medium);
 	void instance_restart(RID p_instance);
 	int get_instance_count() const;
+	void set_wind(const Vector3 &p_wind);
+	Vector3 get_wind() const { return wind; }
 
 	void connect_frame();
 	void shutdown();

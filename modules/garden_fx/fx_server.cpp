@@ -287,6 +287,7 @@ void FxServer::_frame_pre_draw() {
 			pe.frame_first = packet.frames.size();
 			pe.frame_count = pre_iterations + 1;
 			uint32_t seed = _fx_mix_seed(inst->seed, es.index);
+			Vector3 air = wind * em->get_wind_influence();
 			for (uint32_t it = 0; it < pe.frame_count; it++) {
 				double d = it < pre_iterations ? pre_dt : dt;
 				GardenFx::EmitterDynamic dyn;
@@ -316,6 +317,9 @@ void FxServer::_frame_pre_draw() {
 				_fx_store_rows(emit_xform, f.emitter_rows);
 				em->store_dynamic(dyn, f);
 				_fx_store_rows(world_to_sim, f.world_rows);
+				f.wind[0] = float(air.x);
+				f.wind[1] = float(air.y);
+				f.wind[2] = float(air.z);
 				em->store_colliders(sim_emitter, f);
 				Vector3 velocity;
 				if (es.has_previous && raw_dt > 0.0 && it == pre_iterations) {
@@ -744,6 +748,11 @@ int FxServer::get_instance_count() const {
 	return int(instances.size());
 }
 
+void FxServer::set_wind(const Vector3 &p_wind) {
+	ERR_FAIL_COND(!p_wind.is_finite());
+	wind = p_wind;
+}
+
 void FxServer::_frame_post_draw() {
 	if (fx_active.is_set()) {
 		RenderingServerDefault::redraw_request();
@@ -839,6 +848,8 @@ void FxServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("instance_set_medium_target", "instance", "medium"), &FxServer::instance_set_medium_target);
 	ClassDB::bind_method(D_METHOD("instance_restart", "instance"), &FxServer::instance_restart);
 	ClassDB::bind_method(D_METHOD("get_instance_count"), &FxServer::get_instance_count);
+	ClassDB::bind_method(D_METHOD("set_wind", "wind"), &FxServer::set_wind);
+	ClassDB::bind_method(D_METHOD("get_wind"), &FxServer::get_wind);
 }
 
 FxServer::FxServer() {

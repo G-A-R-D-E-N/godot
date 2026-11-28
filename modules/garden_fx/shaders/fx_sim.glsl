@@ -114,6 +114,7 @@ struct EmitterFrame {
 	vec4 world_x;
 	vec4 world_y;
 	vec4 world_z;
+	vec4 wind;
 	vec4 colliders[12];
 };
 
@@ -723,7 +724,8 @@ void main() {
 				}
 			}
 			v += accel * dt;
-			v *= exp(-frame.forces.w * dt);
+			vec3 air = fx_world_dir(frame, frame.wind.xyz);
+			v = air + (v - air) * exp(-frame.forces.w * dt);
 			for (uint i = 0u; i < force_count; i++) {
 				float scale = fx_force_scale(frame, i);
 				ForceParams force = params.p.forces[i];

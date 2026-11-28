@@ -73,9 +73,10 @@ struct EmitterFrameGPU {
 	float forces[4];
 	float force_scale[MAX_FORCES];
 	float world_rows[12];
+	float wind[4];
 	float colliders[MAX_COLLIDERS * 12];
 };
-static_assert(sizeof(EmitterFrameGPU) == 464, "EmitterFrameGPU must match EmitterFrame in fx_sim.glsl");
+static_assert(sizeof(EmitterFrameGPU) == 480, "EmitterFrameGPU must match EmitterFrame in fx_sim.glsl");
 
 } // namespace GardenFx
 
@@ -165,6 +166,7 @@ private:
 	Vector3 gravity;
 	bool gravity_world_aligned = false;
 	float drag = 0.0f;
+	float wind_influence = 1.0f;
 	float radial_accel = 0.0f;
 	float turbulence_strength = 0.0f;
 	float turbulence_scale = 1.0f;
@@ -306,6 +308,8 @@ public:
 	bool is_gravity_world_aligned() const { return gravity_world_aligned; }
 	void set_drag(float p_drag);
 	float get_drag() const { return drag; }
+	void set_wind_influence(float p_influence);
+	float get_wind_influence() const { return wind_influence; }
 	void set_radial_accel(float p_accel);
 	float get_radial_accel() const { return radial_accel; }
 	void set_turbulence_strength(float p_strength);

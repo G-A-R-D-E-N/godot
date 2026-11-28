@@ -622,6 +622,11 @@ void FxEmitter::set_drag(float p_drag) {
 	_changed();
 }
 
+void FxEmitter::set_wind_influence(float p_influence) {
+	wind_influence = MAX(p_influence, 0.0f);
+	_changed();
+}
+
 void FxEmitter::set_radial_accel(float p_accel) {
 	radial_accel = p_accel;
 	_changed();
@@ -976,6 +981,8 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_gravity_world_aligned"), &FxEmitter::is_gravity_world_aligned);
 	ClassDB::bind_method(D_METHOD("set_drag", "drag"), &FxEmitter::set_drag);
 	ClassDB::bind_method(D_METHOD("get_drag"), &FxEmitter::get_drag);
+	ClassDB::bind_method(D_METHOD("set_wind_influence", "influence"), &FxEmitter::set_wind_influence);
+	ClassDB::bind_method(D_METHOD("get_wind_influence"), &FxEmitter::get_wind_influence);
 	ClassDB::bind_method(D_METHOD("set_radial_accel", "accel"), &FxEmitter::set_radial_accel);
 	ClassDB::bind_method(D_METHOD("get_radial_accel"), &FxEmitter::get_radial_accel);
 	ClassDB::bind_method(D_METHOD("set_turbulence_strength", "strength"), &FxEmitter::set_turbulence_strength);
@@ -1111,6 +1118,7 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "gravity", PROPERTY_HINT_NONE, U"suffix:m/s²"), "set_gravity", "get_gravity");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gravity_world_aligned"), "set_gravity_world_aligned", "is_gravity_world_aligned");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drag", PROPERTY_HINT_RANGE, "0,50,0.001,or_greater,suffix:1/s"), "set_drag", "get_drag");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "wind_influence", PROPERTY_HINT_RANGE, "0,2,0.001,or_greater"), "set_wind_influence", "get_wind_influence");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "radial_accel", PROPERTY_HINT_RANGE, U"-100,100,0.001,or_less,or_greater,suffix:m/s²"), "set_radial_accel", "get_radial_accel");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "turbulence_strength", PROPERTY_HINT_RANGE, U"0,50,0.001,or_greater,suffix:m/s²"), "set_turbulence_strength", "get_turbulence_strength");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "turbulence_scale", PROPERTY_HINT_RANGE, "0.001,20,0.001,or_greater,suffix:1/m"), "set_turbulence_scale", "get_turbulence_scale");
