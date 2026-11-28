@@ -422,12 +422,10 @@ void FxEmitter::set_tracks(const TypedArray<FxTrack> &p_tracks) {
 }
 
 void FxEmitter::set_forces(const TypedArray<FxForce> &p_forces) {
-	for (int i = 0; i < forces.size(); i++) {
-		Ref<FxForce> force = forces[i];
-		if (force.is_valid()) {
-			force->disconnect_changed(callable_mp(this, &FxEmitter::_changed));
-		}
+	for (const Ref<FxForce> &force : force_links) {
+		force->disconnect_changed(callable_mp(this, &FxEmitter::_changed));
 	}
+	force_links.clear();
 	forces = p_forces;
 	if (forces.size() > int(GardenFx::MAX_FORCES)) {
 		WARN_PRINT(vformat("FxEmitter has %d forces; only the first %d are simulated.", forces.size(), int(GardenFx::MAX_FORCES)));
@@ -436,6 +434,7 @@ void FxEmitter::set_forces(const TypedArray<FxForce> &p_forces) {
 		Ref<FxForce> force = forces[i];
 		if (force.is_valid()) {
 			force->connect_changed(callable_mp(this, &FxEmitter::_changed));
+			force_links.push_back(force);
 		}
 	}
 	_changed();
@@ -785,12 +784,10 @@ void FxEmitter::set_collision_friction(float p_friction) {
 }
 
 void FxEmitter::set_colliders(const TypedArray<FxCollider> &p_colliders) {
-	for (int i = 0; i < colliders.size(); i++) {
-		Ref<FxCollider> collider = colliders[i];
-		if (collider.is_valid()) {
-			collider->disconnect_changed(callable_mp(this, &FxEmitter::_changed));
-		}
+	for (const Ref<FxCollider> &collider : collider_links) {
+		collider->disconnect_changed(callable_mp(this, &FxEmitter::_changed));
 	}
+	collider_links.clear();
 	colliders = p_colliders;
 	if (colliders.size() > int(GardenFx::MAX_COLLIDERS)) {
 		WARN_PRINT(vformat("FxEmitter has %d colliders; only the first %d are simulated.", colliders.size(), int(GardenFx::MAX_COLLIDERS)));
@@ -799,6 +796,7 @@ void FxEmitter::set_colliders(const TypedArray<FxCollider> &p_colliders) {
 		Ref<FxCollider> collider = colliders[i];
 		if (collider.is_valid()) {
 			collider->connect_changed(callable_mp(this, &FxEmitter::_changed));
+			collider_links.push_back(collider);
 		}
 	}
 	_changed();

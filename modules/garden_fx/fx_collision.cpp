@@ -27,11 +27,11 @@ void FxCollider::fill_frame(const Transform3D &p_sim_from_system, float *r_rows)
 	r_rows[0] = float(t.origin.x);
 	r_rows[1] = float(t.origin.y);
 	r_rows[2] = float(t.origin.z);
-	r_rows[3] = 0.5f * float(plane_size.x) * float(cx.length());
+	r_rows[3] = plane_size.x > 0.0f ? MAX(0.5f * float(plane_size.x) * float(cx.length()), 1.0e-6f) : 0.0f;
 	r_rows[4] = float(n.x);
 	r_rows[5] = float(n.y);
 	r_rows[6] = float(n.z);
-	r_rows[7] = 0.5f * float(plane_size.y) * float(cz.length());
+	r_rows[7] = plane_size.y > 0.0f ? MAX(0.5f * float(plane_size.y) * float(cz.length()), 1.0e-6f) : 0.0f;
 	r_rows[8] = float(x.x);
 	r_rows[9] = float(x.y);
 	r_rows[10] = float(x.z);

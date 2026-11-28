@@ -196,6 +196,7 @@ private:
 	float collision_bounce = 0.3f;
 	float collision_friction = 0.2f;
 	TypedArray<FxCollider> colliders;
+	Vector<Ref<FxCollider>> collider_links;
 	Ref<FxSpawnRule> spawn_rule;
 	RenderMode render_mode = RENDER_SPRITE;
 	Alignment alignment = ALIGN_CAMERA;
@@ -218,6 +219,7 @@ private:
 	float fade_far_end = 0.0f;
 	TypedArray<FxTrack> tracks;
 	TypedArray<FxForce> forces;
+	Vector<Ref<FxForce>> force_links;
 	uint64_t revision = 1;
 
 	void _changed();

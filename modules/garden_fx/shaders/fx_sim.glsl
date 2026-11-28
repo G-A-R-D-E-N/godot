@@ -39,6 +39,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_SPAWN_ON_DEATH 1u
 #define FX_MAX_CHILDREN_PER_EVENT 64u
 #define FX_COLLIDER_SKIN 0.001
+#define FX_COLLIDER_SPAWN_SPEED 0.05
 
 #define FX_STATIC_COLLIDE 1u
 #define FX_STATIC_FLIPBOOK_RANDOM 4u
@@ -661,7 +662,7 @@ void main() {
 		float age = part.position_age.w + dt;
 		if (age >= part.velocity_life.w) {
 			if ((params.p.spawn_info.z & FX_SPAWN_ON_DEATH) != 0u && slots > 0u) {
-				fx_emit_children(part.position_age.xyz, part.velocity_life.xyz, part.spin.w, fx_hash((index * 0x9e3779b9u) ^ fx_hash(push.event_step)));
+				fx_emit_children(part.position_age.xyz, part.velocity_life.xyz, part.spin.w, fx_hash((index * 0x9e3779b9u) ^ frame.spawn.w ^ fx_hash(push.event_step)));
 			}
 			part.velocity_life.w = 0.0;
 		} else {
@@ -732,16 +733,16 @@ void main() {
 				}
 			}
 			uint collider_count = min((params.p.info.w >> 16u) & 7u, FX_MAX_COLLIDERS);
+			vec3 seg = pos - pos_old;
+			float hit_t = 2.0;
+			uint hit_c = 0u;
+			vec3 hit_normal = vec3(0.0);
+			vec3 hit_pos = pos;
 			for (uint c = 0u; c < collider_count; c++) {
-				vec4 response = params.p.colliders[c];
-				uint bits = floatBitsToUint(response.z);
 				vec4 c0 = frame.colliders[c * 3u];
 				vec4 c1 = frame.colliders[c * 3u + 1u];
 				vec4 c2 = frame.colliders[c * 3u + 2u];
-				vec3 seg = pos - pos_old;
-				vec3 hit_normal = vec3(0.0);
-				bool hit = false;
-				if ((bits & 15u) == FX_COLLIDER_SPHERE) {
+				if ((floatBitsToUint(params.p.colliders[c].z) & 15u) == FX_COLLIDER_SPHERE) {
 					vec3 d0 = pos_old - c0.xyz;
 					float a = dot(seg, seg);
 					float b = dot(d0, seg);
@@ -749,40 +750,45 @@ void main() {
 					float disc = b * b - a * q;
 					if (c2.w > 0.0 && q >= 0.0 && b < 0.0 && a > 1.0e-12 && disc >= 0.0) {
 						float t = (-b - sqrt(disc)) / a;
-						if (t <= 1.0) {
+						if (t <= 1.0 && t < hit_t) {
+							hit_t = t;
+							hit_c = c;
 							hit_normal = (pos_old + seg * t - c0.xyz) / c2.w;
-							pos = c0.xyz + hit_normal * (c2.w + FX_COLLIDER_SKIN);
-							hit = true;
+							hit_pos = c0.xyz + hit_normal * (c2.w + FX_COLLIDER_SKIN);
 						}
 					}
 				} else {
 					float d1 = dot(c1.xyz, pos - c0.xyz);
 					float d0 = dot(c1.xyz, pos_old - c0.xyz);
 					if (d1 < 0.0 && d0 >= 0.0) {
-						vec3 p = pos_old + seg * (d0 / max(d0 - d1, 1.0e-9));
+						float t = d0 / max(d0 - d1, 1.0e-9);
+						vec3 p = pos_old + seg * t;
 						vec3 rel = p - c0.xyz;
 						bool inside_x = c0.w <= 0.0 || abs(dot(rel, c2.xyz)) <= c0.w;
 						bool inside_z = c1.w <= 0.0 || abs(dot(rel, cross(c2.xyz, c1.xyz))) <= c1.w;
-						if (inside_x && inside_z) {
-							pos = p + c1.xyz * FX_COLLIDER_SKIN;
+						if (inside_x && inside_z && t < hit_t) {
+							hit_t = t;
+							hit_c = c;
 							hit_normal = c1.xyz;
-							hit = true;
+							hit_pos = p + c1.xyz * FX_COLLIDER_SKIN;
 						}
 					}
 				}
-				if (hit) {
-					float vn = dot(v, hit_normal);
-					if (vn < 0.0) {
-						v = (v - hit_normal * vn) * (1.0 - response.y) - hit_normal * (vn * response.x);
-					}
-					if ((bits & FX_COLLIDER_SPAWN) != 0u && slots > 0u) {
-						fx_emit_children(pos, v, part.spin.w, fx_hash((index * 0x9e3779b9u) ^ fx_hash(push.event_step + (c + 1u) * 0x85ebca6bu)));
-					}
-					if ((bits & FX_COLLIDER_DIE) != 0u) {
-						part.velocity_life.w = 0.0;
-						break;
-					}
-					pos_old = pos;
+			}
+			if (hit_t <= 1.0) {
+				vec4 response = params.p.colliders[hit_c];
+				uint bits = floatBitsToUint(response.z);
+				pos = hit_pos;
+				float vn = dot(v, hit_normal);
+				if (vn < 0.0) {
+					v = (v - hit_normal * vn) * (1.0 - response.y) - hit_normal * (vn * response.x);
+				}
+				float settle = 2.0 * abs(dot(accel, hit_normal)) * dt + FX_COLLIDER_SPAWN_SPEED;
+				if ((bits & FX_COLLIDER_SPAWN) != 0u && slots > 0u && -vn > settle) {
+					fx_emit_children(pos, v, part.spin.w, fx_hash((index * 0x9e3779b9u) ^ frame.spawn.w ^ fx_hash(push.event_step + (hit_c + 1u) * 0x85ebca6bu)));
+				}
+				if ((bits & FX_COLLIDER_DIE) != 0u) {
+					part.velocity_life.w = 0.0;
 				}
 			}
 			part.position_age = vec4(pos, age);
