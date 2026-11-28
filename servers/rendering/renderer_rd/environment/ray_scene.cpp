@@ -2048,7 +2048,6 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	material_cache.clear();
 	memset(albedo_sources, 0, sizeof(albedo_sources));
 	additive_skipped = 0;
-	emission_debug_logged = 0;
 	emission_scale = _param_float(MaterialStorage::get_singleton()->global_shader_parameter_get_internal(SNAME("openpbr_emission_scale")), 1.0f);
 	const Variant atlas_value = MaterialStorage::get_singleton()->global_shader_parameter_get_internal(SNAME("ray_emission_atlas"));
 	const Variant::Type atlas_type = atlas_value.get_type();
