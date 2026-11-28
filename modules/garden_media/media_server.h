@@ -10,6 +10,7 @@
 #include "core/os/mutex.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
+#include "core/templates/safe_refcount.h"
 #include "core/variant/binder_common.h"
 
 class MediumMaterial : public Resource {
@@ -92,6 +93,7 @@ public:
 		float noise_frequency = 1.0f;
 		float noise_amount = 0.0f;
 		Vector3 noise_scroll;
+		Vector3 noise_offset;
 		float temperature = 0.0f;
 	};
 
@@ -107,6 +109,10 @@ private:
 	LocalVector<RID> instances;
 	uint32_t layout_version = 1;
 	uint32_t visible_count = 0;
+	static constexpr uint64_t DRAWN_STALE_FRAMES = 2;
+
+	SafeNumeric<uint32_t> drawn_count;
+	SafeNumeric<uint64_t> drawn_frame;
 
 	void _recount();
 
@@ -124,9 +130,12 @@ public:
 	void instance_set_source(RID p_instance, Source p_source);
 	void instance_set_density(RID p_instance, float p_density);
 	void instance_set_shape(RID p_instance, float p_edge_softness, float p_noise_frequency, float p_noise_amount, const Vector3 &p_noise_scroll);
+	void instance_set_noise_offset(RID p_instance, const Vector3 &p_offset);
 	void instance_set_temperature(RID p_instance, float p_kelvin);
 	void instance_set_visible(RID p_instance, bool p_visible);
 	int get_visible_count() const;
+	void report_drawn(uint32_t p_count, uint64_t p_frame);
+	int get_drawn_count() const;
 
 	uint32_t snapshot(LocalVector<Snapshot> &r_out) const;
 

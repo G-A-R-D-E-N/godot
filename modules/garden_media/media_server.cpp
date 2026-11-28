@@ -1,6 +1,8 @@
 #include "media_server.h"
 
 #include "core/object/class_db.h"
+#include "servers/rendering/renderer_compositor.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 void MediumMaterial::set_extinction(float p_per_m) {
 	extinction = MAX(p_per_m, 0.0f);
@@ -157,6 +159,9 @@ void GardenMediaServer::instance_set_bounds(RID p_instance, const AABB &p_bounds
 	ERR_FAIL_NULL(instance);
 	ERR_FAIL_COND(!(p_voxel_size > 0.0f));
 	ERR_FAIL_COND(!(p_bounds.size.x > 0.0f && p_bounds.size.y > 0.0f && p_bounds.size.z > 0.0f));
+	if (instance->data.bounds == p_bounds && instance->data.voxel_size == p_voxel_size) {
+		return;
+	}
 	instance->data.bounds = p_bounds;
 	instance->data.voxel_size = p_voxel_size;
 	layout_version++;
@@ -173,6 +178,9 @@ void GardenMediaServer::instance_set_source(RID p_instance, Source p_source) {
 	MutexLock lock(mutex);
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
+	if (instance->data.source == p_source) {
+		return;
+	}
 	instance->data.source = p_source;
 	layout_version++;
 }
@@ -194,6 +202,14 @@ void GardenMediaServer::instance_set_shape(RID p_instance, float p_edge_softness
 	instance->data.noise_scroll = p_noise_scroll;
 }
 
+void GardenMediaServer::instance_set_noise_offset(RID p_instance, const Vector3 &p_offset) {
+	MutexLock lock(mutex);
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+	ERR_FAIL_COND(!p_offset.is_finite());
+	instance->data.noise_offset = p_offset;
+}
+
 void GardenMediaServer::instance_set_temperature(RID p_instance, float p_kelvin) {
 	MutexLock lock(mutex);
 	Instance *instance = instance_owner.get_or_null(p_instance);
@@ -212,6 +228,17 @@ void GardenMediaServer::instance_set_visible(RID p_instance, bool p_visible) {
 int GardenMediaServer::get_visible_count() const {
 	MutexLock lock(mutex);
 	return int(visible_count);
+}
+
+void GardenMediaServer::report_drawn(uint32_t p_count, uint64_t p_frame) {
+	drawn_count.set(p_count);
+	drawn_frame.set(p_frame);
+}
+
+int GardenMediaServer::get_drawn_count() const {
+	uint64_t frame = drawn_frame.get();
+	uint64_t now = RSG::rasterizer ? RSG::rasterizer->get_frame_number() : frame;
+	return frame + DRAWN_STALE_FRAMES >= now ? int(drawn_count.get()) : 0;
 }
 
 uint32_t GardenMediaServer::snapshot(LocalVector<Snapshot> &r_out) const {
@@ -241,6 +268,8 @@ void GardenMediaServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("instance_set_source", "instance", "source"), &GardenMediaServer::instance_set_source);
 	ClassDB::bind_method(D_METHOD("instance_set_density", "instance", "density"), &GardenMediaServer::instance_set_density);
 	ClassDB::bind_method(D_METHOD("instance_set_shape", "instance", "edge_softness", "noise_frequency", "noise_amount", "noise_scroll"), &GardenMediaServer::instance_set_shape);
+	ClassDB::bind_method(D_METHOD("instance_set_noise_offset", "instance", "offset"), &GardenMediaServer::instance_set_noise_offset);
+	ClassDB::bind_method(D_METHOD("get_drawn_count"), &GardenMediaServer::get_drawn_count);
 	ClassDB::bind_method(D_METHOD("instance_set_temperature", "instance", "kelvin"), &GardenMediaServer::instance_set_temperature);
 	ClassDB::bind_method(D_METHOD("instance_set_visible", "instance", "visible"), &GardenMediaServer::instance_set_visible);
 	ClassDB::bind_method(D_METHOD("get_visible_count"), &GardenMediaServer::get_visible_count);

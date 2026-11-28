@@ -30,7 +30,7 @@
 
 - **The engine's one hook for participating media,** in the same style as `DirectResampler`. A module registers a singleton, and the forward clustered renderer calls `render` once per view.
 - **When it runs:** after opaque, sky, subsurface scattering and the specular merge, and before the screen copy and the transparent pass. So refraction and screen-reading transparents see the medium.
-- **When it is skipped:** MSAA, multiview and reflection probes, for now. Each needs its own composite.
+- **When it is skipped:** MSAA, multiview and reflection probes, for now. Each needs its own composite. A view skipped for MSAA or multiview while there is media to draw prints one warning per run.
 - **`MediaFrameView`** carries everything the march reads: colour, depth, the cluster and light buffers, the shadow atlas, the directional light buffer and count with the directional shadow atlas, and the fog inputs.
   - The fog inputs are the volumetric fog map, the aerial perspective texture, the water fog mask and the depth-fog parameters, so the composite can split the fog at the medium's depth.
   - The depth-fog parameters are copied from the environment the same way `RenderSceneDataRD::update_ubo` fills them.
@@ -48,7 +48,9 @@
 - **The main-thread API for media instances,** exposed to scripts as the `GardenMedia` singleton.
 - An instance has a transform, local bounds, a voxel size, a `MediumMaterial`, a source (box, ellipsoid or particle splats), a density scale and the shape noise.
 - **Thread safety:** every call takes the mutex. The render thread copies the visible instances once a frame with `snapshot`, which also converts each material to a `Medium`.
-- **`layout_version`** goes up when an instance is created, freed, resized or changes source. The renderer then rebuilds its brick allocation.
+- **`layout_version`** goes up when an instance is created, freed, resized or changes source. The renderer then rebuilds its brick allocation. Setting the same bounds or the same source again does not count, so a script that rewrites a medium's density, temperature or noise every frame never rebuilds the atlas or clears the splats.
+- **Drawn count:** the renderer reports how many instances the last view drew, with its frame number. `get_drawn_count()` returns that count, or 0 when no view has drawn media for more than 2 frames (no work, media off, or the view skipped, as under MSAA). Probes log it to show whether a medium drew.
+- **`noise_offset`** (m) is how far the instance's noise pattern has been moved. A script that integrates a changing wind sets it each frame, so the pattern follows the wind without jumping.
 
 ## modules/garden_media/media_server.h:MediumMaterial
 
@@ -60,6 +62,8 @@
 ## modules/garden_media/medium_instance_3d.h:MediumInstance3D
 
 - **A placeable medium:** a box or ellipsoid with soft edges and scrolling fBm noise, or a particle target that garden_fx splats into.
+- **Noise** lives in world space, in the instance's axes: two media with the same axes, frequency and motion see one continuous pattern where they overlap. The pattern moves by `noise_scroll` (m/s) times the renderer's clock plus `noise_offset` (m). The clock is the rasterizer's total time, the same one shader `TIME` uses: it follows the frame step, stops with it, and rolls over at `rendering/limits/time/time_rollover_secs`.
+- **`set_density`** and **`set_temperature`** send only that value, so changing them each frame is cheap.
 - It owns one `GardenMedia` instance from entering the world to leaving it. Its bounds are centred on the node.
 - **`temperature`** (K) gives a box or ellipsoid one temperature everywhere, such as hot gas over a fire or a furnace mouth. It glows only where its material has absorption and `temperature_scale` above 0. A particle target takes its heat from the splats instead.
 
@@ -78,7 +82,8 @@
   - The accumulator is cleared after the resolve, ready for the next frame's splats.
   - Every brick is re-resolved each frame in version 1. That is simple and lets the noise scroll; static media can skip it later.
 - **Per view:**
-  - The instances go to view space; boxes wholly behind the camera are dropped. The lamp and sun self-shadow marches loop over the same list, so in version 1 a medium behind the camera does not shadow one in front of it. With the sun behind the camera the 10 km sun march is where this shows.
+  - The instances go to view space; boxes wholly behind the camera are dropped.
+  - The rest are sorted by the distance from the camera to the nearest point of their view-space bounds, and the nearest `max_view_instances` are kept. The march keeps the first 8 boxes a pixel's ray crosses in that order, so over either cap the farthest media drop out, never a near one. The lamp and sun self-shadow marches loop over the same list, so in version 1 a medium behind the camera does not shadow one in front of it. With the sun behind the camera the 10 km sun march is where this shows.
   - Each visible instance gets view-to-box and box-to-camera-relative transforms. They are built in double precision on the CPU, so large world coordinates keep their precision on the GPU.
   - The ambient pass runs first, then the march.
 - **`get_splat_target`** gives garden_fx the accumulator buffer, the instance's density and heat offsets, its lattice size and the world-to-lattice transform.

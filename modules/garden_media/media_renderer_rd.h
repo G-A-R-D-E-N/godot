@@ -122,6 +122,16 @@ private:
 		bool fits = false;
 	};
 
+	struct ViewCandidate {
+		real_t distance_squared = 0;
+		uint32_t index = 0;
+		Transform3D box_to_view;
+
+		bool operator<(const ViewCandidate &p_other) const {
+			return distance_squared < p_other.distance_squared || (distance_squared == p_other.distance_squared && index < p_other.index);
+		}
+	};
+
 	Settings settings;
 	bool device_tried = false;
 	bool device_ok = false;

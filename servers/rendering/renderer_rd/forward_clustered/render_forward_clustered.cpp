@@ -3041,6 +3041,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		media_view.directional_light_count = uint32_t(p_render_data->directional_light_count);
 		media_renderer->render(media_view);
 		RD::get_singleton()->draw_command_end_label();
+	} else if (media_renderer && rb_data.is_valid() && !is_reflection_probe && (use_msaa || p_render_data->scene_data->view_count != 1) && media_renderer->has_work()) {
+		WARN_PRINT_ONCE("Garden media is not drawn in a view with MSAA or multiview; turn MSAA off to see participating media.");
 	}
 
 	if (rb_data.is_valid() && using_upscaling) {

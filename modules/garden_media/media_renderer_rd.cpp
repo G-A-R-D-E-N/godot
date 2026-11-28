@@ -217,7 +217,7 @@ void MediaRendererRD::_layout() {
 void MediaRendererRD::_upload_instances() {
 	LocalVector<InstanceGPU> gpu;
 	gpu.resize(snapshots.size());
-	double time = double(OS::get_singleton()->get_ticks_usec()) * 1.0e-6;
+	double time = RSG::rasterizer->get_total_time();
 	for (uint32_t i = 0; i < snapshots.size(); i++) {
 		const GardenMediaServer::Snapshot &s = snapshots[i];
 		const Allocation &a = allocations[i];
@@ -235,7 +235,8 @@ void MediaRendererRD::_upload_instances() {
 		g.shape[1] = s.edge_softness;
 		g.shape[2] = s.noise_frequency;
 		g.shape[3] = s.noise_amount;
-		Vector3 offset = s.noise_scroll * Math::fmod(time, 10000.0);
+		Vector3 anchor = s.bounds.position - s.transform.affine_inverse().origin;
+		Vector3 offset = anchor - s.noise_offset - s.noise_scroll * time;
 		g.noise_offset[0] = float(offset.x);
 		g.noise_offset[1] = float(offset.y);
 		g.noise_offset[2] = float(offset.z);
@@ -411,8 +412,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	}
 
 	Transform3D world_to_view = p_view.camera.affine_inverse();
-	LocalVector<ViewInstanceGPU> view_instances;
-	for (uint32_t i = 0; i < snapshots.size() && view_instances.size() < settings.max_view_instances; i++) {
+	LocalVector<ViewCandidate> candidates;
+	for (uint32_t i = 0; i < snapshots.size(); i++) {
 		if (!allocations[i].fits) {
 			continue;
 		}
@@ -422,6 +423,17 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		if (box_view.position.z > 0.0f) {
 			continue;
 		}
+		Vector3 low = box_view.position;
+		Vector3 high = box_view.get_end();
+		Vector3 nearest(CLAMP(real_t(0), low.x, high.x), CLAMP(real_t(0), low.y, high.y), CLAMP(real_t(0), low.z, high.z));
+		candidates.push_back({ nearest.length_squared(), i, box_to_view });
+	}
+	candidates.sort();
+	LocalVector<ViewInstanceGPU> view_instances;
+	for (uint32_t k = 0; k < candidates.size() && view_instances.size() < settings.max_view_instances; k++) {
+		uint32_t i = candidates[k].index;
+		const GardenMediaServer::Snapshot &s = snapshots[i];
+		const Transform3D &box_to_view = candidates[k].box_to_view;
 		ViewInstanceGPU v = {};
 		_store_rows(box_to_view.affine_inverse(), v.view_to_box);
 		Transform3D box_to_relative = Transform3D(Basis(), -p_view.camera.origin) * s.transform * Transform3D(Basis(), s.bounds.position);
@@ -431,6 +443,9 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		v.extent[2] = float(s.bounds.size.z);
 		v.extent[3] = float(i);
 		view_instances.push_back(v);
+	}
+	if (GardenMediaServer *server = GardenMediaServer::get_singleton()) {
+		server->report_drawn(view_instances.size(), p_view.frame);
 	}
 	if (view_instances.is_empty()) {
 		return;
