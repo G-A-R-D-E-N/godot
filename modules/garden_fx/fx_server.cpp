@@ -592,9 +592,11 @@ void FxServer::_render_frame() {
 	RID splat = sim_shader->version_get_shader(sim_version, SIM_VARIANT_SPLAT);
 	rd->draw_command_begin_label("Garden Fx Simulation");
 	RD::ComputeListID list = rd->compute_list_begin();
+	bool any_splat = false;
 	for (uint32_t i = 0; i < packet.emitters.size(); i++) {
 		const PacketEmitter &pe = packet.emitters[i];
 		const Prepared &pr = prepared[i];
+		any_splat = any_splat || pr.splat;
 		LocalVector<RD::Uniform> uniforms;
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, pr.particles));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pr.params));
@@ -622,8 +624,15 @@ void FxServer::_render_frame() {
 				rd->compute_list_add_barrier(list);
 			}
 		}
+	}
+	if (any_splat) {
+		rd->compute_list_add_barrier(list);
+	}
+	for (uint32_t i = 0; any_splat && i < packet.emitters.size(); i++) {
+		const PacketEmitter &pe = packet.emitters[i];
+		const Prepared &pr = prepared[i];
 		if (pr.splat) {
-			rd->compute_list_add_barrier(list);
+			uint32_t groups = Math::division_round_up(pe.capacity, GROUP_SIZE);
 			LocalVector<RD::Uniform> splat_uniforms;
 			splat_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, pr.particles));
 			splat_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pr.params));
