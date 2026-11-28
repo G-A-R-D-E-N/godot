@@ -30,6 +30,8 @@
 
 #include "ss_effects.h"
 
+#include "thirdparty/cortao/cortao_occluder_lut_16.h"
+
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
 #include "servers/rendering/renderer_rd/environment/ddgi.h"
@@ -311,6 +313,63 @@ SSEffects::SSEffects() {
 		sampler.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
 		sampler.max_lod = 4;
 		gtao.point_sampler = RD::get_singleton()->sampler_create(sampler);
+	}
+
+	{
+		Vector<String> cortao_prepass_modes;
+		cortao_prepass_modes.push_back("\n");
+		cortao.prepass_shader.initialize(cortao_prepass_modes);
+		cortao.prepass_shader_version = cortao.prepass_shader.version_create();
+		cortao.prepass_pipeline.create_compute_pipeline(cortao.prepass_shader.version_get_shader(cortao.prepass_shader_version, 0));
+
+		Vector<String> cortao_main_modes;
+		cortao_main_modes.push_back("\n#define CORTAO_SAMPLE_COUNT 8\n");
+		cortao_main_modes.push_back("\n#define CORTAO_SAMPLE_COUNT 12\n");
+		cortao_main_modes.push_back("\n#define CORTAO_SAMPLE_COUNT 16\n");
+		cortao_main_modes.push_back("\n#define CORTAO_SAMPLE_COUNT 24\n");
+		cortao.main_shader.initialize(cortao_main_modes);
+		cortao.main_shader_version = cortao.main_shader.version_create();
+		for (int i = 0; i < CORTAO_MAIN_MAX; i++) {
+			cortao.main_pipelines[i].create_compute_pipeline(cortao.main_shader.version_get_shader(cortao.main_shader_version, i));
+		}
+
+		Vector<String> cortao_filter_modes;
+		cortao_filter_modes.push_back("\n#define CORTAO_LARGE_FILTER 0\n#define CORTAO_FILTER_SYMMETRY 0\n");
+		cortao_filter_modes.push_back("\n#define CORTAO_LARGE_FILTER 0\n#define CORTAO_FILTER_SYMMETRY 1\n");
+		cortao_filter_modes.push_back("\n#define CORTAO_LARGE_FILTER 1\n#define CORTAO_FILTER_SYMMETRY 0\n");
+		cortao_filter_modes.push_back("\n#define CORTAO_LARGE_FILTER 1\n#define CORTAO_FILTER_SYMMETRY 1\n");
+		cortao.filter_shader.initialize(cortao_filter_modes);
+		cortao.filter_shader_version = cortao.filter_shader.version_create();
+		for (int i = 0; i < CORTAO_FILTER_MAX; i++) {
+			cortao.filter_pipelines[i].create_compute_pipeline(cortao.filter_shader.version_get_shader(cortao.filter_shader_version, i));
+		}
+
+		RD::SamplerState sampler;
+		sampler.mag_filter = RD::SAMPLER_FILTER_NEAREST;
+		sampler.min_filter = RD::SAMPLER_FILTER_NEAREST;
+		sampler.mip_filter = RD::SAMPLER_FILTER_NEAREST;
+		sampler.repeat_u = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_BORDER;
+		sampler.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_BORDER;
+		sampler.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_BORDER;
+		sampler.border_color = RD::SAMPLER_BORDER_COLOR_INT_TRANSPARENT_BLACK;
+		cortao.border_uint_sampler = RD::get_singleton()->sampler_create(sampler);
+		sampler.repeat_u = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+		sampler.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+		sampler.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+		cortao.clamp_sampler = RD::get_singleton()->sampler_create(sampler);
+
+		RD::TextureFormat tf;
+		tf.format = RD::DATA_FORMAT_R16_UINT;
+		tf.texture_type = RD::TEXTURE_TYPE_3D;
+		tf.width = cortao_occluder_lut_16_size[0];
+		tf.height = cortao_occluder_lut_16_size[1];
+		tf.depth = cortao_occluder_lut_16_size[2];
+		tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
+		Vector<uint8_t> table;
+		table.resize(sizeof(cortao_occluder_lut_16));
+		memcpy(table.ptrw(), cortao_occluder_lut_16, sizeof(cortao_occluder_lut_16));
+		cortao.occluder_table = RD::get_singleton()->texture_create(tf, RD::TextureView(), Vector<Vector<uint8_t>>({ table }));
+		RD::get_singleton()->set_resource_name(cortao.occluder_table, "CORTAO occluder table");
 	}
 
 	// Screen Space Reflections
@@ -664,6 +723,22 @@ SSEffects::~SSEffects() {
 		}
 		gtao.shader.version_free(gtao.shader_version);
 		RD::get_singleton()->free_rid(gtao.point_sampler);
+	}
+
+	{
+		cortao.prepass_pipeline.free();
+		for (int i = 0; i < CORTAO_MAIN_MAX; i++) {
+			cortao.main_pipelines[i].free();
+		}
+		for (int i = 0; i < CORTAO_FILTER_MAX; i++) {
+			cortao.filter_pipelines[i].free();
+		}
+		cortao.prepass_shader.version_free(cortao.prepass_shader_version);
+		cortao.main_shader.version_free(cortao.main_shader_version);
+		cortao.filter_shader.version_free(cortao.filter_shader_version);
+		RD::get_singleton()->free_rid(cortao.border_uint_sampler);
+		RD::get_singleton()->free_rid(cortao.clamp_sampler);
+		RD::get_singleton()->free_rid(cortao.occluder_table);
 	}
 
 	{
@@ -1835,6 +1910,177 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader, 1, u_outputs), 1);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, full_size.x, full_size.y, 1);
+	}
+
+	RD::get_singleton()->draw_command_end_label();
+	RD::get_singleton()->compute_list_end();
+}
+
+bool SSEffects::cortao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, CORTAORenderBuffers &p_cortao_buffers, const CORTAOSettings &p_settings) {
+	const Size2i size = p_settings.full_screen_size;
+	const int largest = MAX(size.x, size.y);
+	if (largest < 16 || largest > 0xFFFF) {
+		if (p_render_buffers->has_texture(RB_SCOPE_CORTAO, RB_CORTAO_PACKED)) {
+			p_render_buffers->clear_context(RB_SCOPE_CORTAO);
+		}
+		if (p_render_buffers->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
+			p_render_buffers->clear_context(RB_SCOPE_SSAO);
+		}
+		p_cortao_buffers = CORTAORenderBuffers();
+		return false;
+	}
+
+	uint32_t mipmaps = 1;
+	while (mipmaps < CORTAO_MAX_MIPMAPS && (largest >> mipmaps) > 0) {
+		mipmaps++;
+	}
+	const bool filter = p_settings.filter > 0;
+
+	if (p_cortao_buffers.size != size || p_cortao_buffers.mipmaps != mipmaps || p_cortao_buffers.filter != filter) {
+		p_render_buffers->clear_context(RB_SCOPE_CORTAO);
+	}
+	p_cortao_buffers.size = size;
+	p_cortao_buffers.mipmaps = mipmaps;
+	p_cortao_buffers.filter = filter;
+
+	if (p_render_buffers->has_texture(RB_SCOPE_SSAO, RB_DEINTERLEAVED)) {
+		p_render_buffers->clear_context(RB_SCOPE_SSAO);
+	}
+
+	const uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
+	p_render_buffers->create_texture(RB_SCOPE_CORTAO, RB_CORTAO_PACKED, RD::DATA_FORMAT_R32_UINT, usage_bits, RD::TEXTURE_SAMPLES_1, size, 0, mipmaps);
+	if (filter) {
+		p_render_buffers->create_texture(RB_SCOPE_CORTAO, RB_CORTAO_RAW, RD::DATA_FORMAT_R8_UNORM, usage_bits, RD::TEXTURE_SAMPLES_1, size);
+	}
+	p_render_buffers->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, usage_bits, RD::TEXTURE_SAMPLES_1);
+	return true;
+}
+
+void SSEffects::generate_cortao(Ref<RenderSceneBuffersRD> p_render_buffers, CORTAORenderBuffers &p_cortao_buffers, uint32_t p_view, RID p_normal_buffer, const Projection &p_projection, const CORTAOSettings &p_settings) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+
+	const Size2i size = p_cortao_buffers.size;
+	const uint32_t mipmaps = p_cortao_buffers.mipmaps;
+	const bool filter = p_cortao_buffers.filter;
+	const uint32_t packed_resolution = uint32_t(size.x) | (uint32_t(size.y) << 16u);
+	const float final_power = MAX((p_settings.power / 1.5f) * (p_settings.intensity / 2.0f), 0.01f);
+
+	Projection correction;
+	correction.set_depth_correction(false);
+	const Projection temp = correction * p_projection;
+	const float depth_a = temp.columns[2][2];
+	const float depth_b = temp.columns[3][2];
+	ERR_FAIL_COND(Math::is_zero_approx(depth_b));
+
+	CORTAOPrepassPushConstant prepass_push;
+	memset(&prepass_push, 0, sizeof(CORTAOPrepassPushConstant));
+	prepass_push.packed_resolution = packed_resolution;
+	prepass_push.depth_scale = 1.0f / depth_b;
+	prepass_push.depth_offset = depth_a / depth_b;
+	prepass_push.random_seed = p_settings.random_seed;
+	prepass_push.mip_count = mipmaps;
+
+	const Projection inverse = p_projection.inverse();
+	const float proj_x = p_projection.columns[0][0];
+	const float proj_y = p_projection.columns[1][1];
+	const float proj_offset_x = p_projection.columns[2][0];
+	const float proj_offset_y = p_projection.columns[2][1];
+	const float inv_x = inverse.columns[0][0];
+	const float inv_y = inverse.columns[1][1];
+	const float inv_offset_x = inverse.columns[3][0];
+	const float inv_offset_y = inverse.columns[3][1];
+	const float max_apparent_circle_radius = inv_y * p_settings.screen_radius * 2.0f;
+
+	CORTAOMainPushConstant main_push;
+	memset(&main_push, 0, sizeof(CORTAOMainPushConstant));
+	main_push.packed_resolution = packed_resolution;
+	main_push.random_seed = p_settings.random_seed;
+	main_push.normal_bias = inv_x / float(size.x) * float(Math::SQRT2);
+	main_push.radius = p_settings.radius;
+	main_push.unproject_params[0] = 2.0f * inv_x;
+	main_push.unproject_params[1] = -2.0f * inv_y;
+	main_push.unproject_params[2] = -inv_x + inv_offset_x;
+	main_push.unproject_params[3] = inv_y + inv_offset_y;
+	main_push.projection_params[0] = 0.5f * proj_x;
+	main_push.projection_params[1] = -0.5f * proj_y;
+	main_push.projection_params[2] = -0.5f + 0.5f * proj_offset_x;
+	main_push.projection_params[3] = -0.5f - 0.5f * proj_offset_y;
+	main_push.max_apparent_circle_radius_coefficient = max_apparent_circle_radius / Math::sqrt(max_apparent_circle_radius * max_apparent_circle_radius + 1.0f);
+	main_push.mip_bias = Math::log2(proj_y * float(size.y) * 0.5f) + p_settings.mip_bias;
+	main_push.inverse_max_slope_compensation = 1.0f / MAX(p_settings.max_slope_compensation, 0.001f);
+	main_push.backface_threshold = p_settings.backface_threshold;
+	main_push.backface_boost = p_settings.backface_boost;
+	main_push.final_power = final_power;
+	main_push.apply_power = filter ? 0 : 1;
+
+	CORTAOFilterPushConstant filter_push;
+	memset(&filter_push, 0, sizeof(CORTAOFilterPushConstant));
+	filter_push.packed_resolution = packed_resolution;
+	filter_push.depth_sensitivity = p_settings.filter_depth_sensitivity;
+	filter_push.normal_sensitivity = p_settings.filter_normal_sensitivity;
+	filter_push.final_power = final_power;
+
+	RID depth_texture = p_render_buffers->get_depth_texture(p_view);
+	RID packed_mips = p_render_buffers->get_texture_slice(RB_SCOPE_CORTAO, RB_CORTAO_PACKED, p_view, 0, 1, mipmaps);
+	RID packed_base = p_render_buffers->get_texture_slice(RB_SCOPE_CORTAO, RB_CORTAO_PACKED, p_view, 0);
+	RID ao_final = p_render_buffers->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, p_view, 0);
+	RID ao_raw = filter ? p_render_buffers->get_texture_slice(RB_SCOPE_CORTAO, RB_CORTAO_RAW, p_view, 0) : ao_final;
+
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::get_singleton()->draw_command_begin_label("Process CORTAO");
+
+	{
+		RID shader = cortao.prepass_shader.version_get_shader(cortao.prepass_shader_version, 0);
+
+		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ cortao.clamp_sampler, depth_texture }));
+		RD::Uniform u_normal(RD::UNIFORM_TYPE_IMAGE, 1, p_normal_buffer);
+
+		thread_local LocalVector<RD::Uniform> u_outputs;
+		u_outputs.clear();
+		for (uint32_t i = 0; i < CORTAO_MAX_MIPMAPS; i++) {
+			u_outputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, i, p_render_buffers->get_texture_slice(RB_SCOPE_CORTAO, RB_CORTAO_PACKED, p_view, MIN(i, mipmaps - 1))));
+		}
+
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, cortao.prepass_pipeline.get_rid());
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_depth, u_normal), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader, 1, u_outputs), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &prepass_push, sizeof(CORTAOPrepassPushConstant));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, size.x, size.y, 1);
+		RD::get_singleton()->compute_list_add_barrier(compute_list);
+	}
+
+	{
+		const int mode = CLAMP(p_settings.quality, 0, int(CORTAO_MAIN_MAX) - 1);
+		RID shader = cortao.main_shader.version_get_shader(cortao.main_shader_version, mode);
+
+		RD::Uniform u_packed(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ cortao.border_uint_sampler, packed_mips }));
+		RD::Uniform u_normal(RD::UNIFORM_TYPE_IMAGE, 1, p_normal_buffer);
+		RD::Uniform u_table(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ cortao.clamp_sampler, cortao.occluder_table }));
+		RD::Uniform u_output(RD::UNIFORM_TYPE_IMAGE, 0, ao_raw);
+
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, cortao.main_pipelines[mode].get_rid());
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_packed, u_normal, u_table), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_output), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &main_push, sizeof(CORTAOMainPushConstant));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, size.x, size.y, 1);
+	}
+
+	if (filter) {
+		RD::get_singleton()->compute_list_add_barrier(compute_list);
+
+		const int mode = (p_settings.filter >= 2 ? CORTAO_FILTER_LARGE : CORTAO_FILTER_SMALL) + (p_settings.filter_symmetry ? 1 : 0);
+		RID shader = cortao.filter_shader.version_get_shader(cortao.filter_shader_version, mode);
+
+		RD::Uniform u_packed(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ cortao.border_uint_sampler, packed_base }));
+		RD::Uniform u_ao(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ cortao.clamp_sampler, ao_raw }));
+		RD::Uniform u_output(RD::UNIFORM_TYPE_IMAGE, 0, ao_final);
+
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, cortao.filter_pipelines[mode].get_rid());
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_packed, u_ao), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_output), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &filter_push, sizeof(CORTAOFilterPushConstant));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, (size.x + 1) / 2, (size.y + 1) / 2, 1);
 	}
 
 	RD::get_singleton()->draw_command_end_label();

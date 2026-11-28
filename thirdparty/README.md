@@ -137,6 +137,19 @@ Patches:
 - `0002-llvm-21-header.patch` ([GH-113857](https://github.com/godotengine/godot/pull/113857))
 
 
+## cortao
+
+- Upstream: https://github.com/carbonengine/CORTAO
+- Version: 1.0.3 (420b168, 2026)
+- License: MIT
+
+Files extracted from upstream source:
+
+- `src/shaders/CORTAOBase.h`, `CORTAOPrepass.h`, `CORTAOMainPass.h`, `CORTAOFilterPass.h`
+- `LICENSE` as `LICENSE.txt`
+- `cortao_occluder_lut_16.h`: `tables/occluder/24x24x16x16_R16_UINT.bin` as a C array
+
+
 ## cvtt
 
 - Upstream: https://github.com/elasota/ConvectionKernels

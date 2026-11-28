@@ -2976,6 +2976,36 @@
 		<member name="rendering/environment/auto_exposure/debug_log_hdr" type="bool" setter="" getter="" default="false">
 			Debug only, used with [member rendering/environment/auto_exposure/debug_log]. Also reads back the HDR scene buffer every frame (this stalls the GPU, so frame times are not representative) and adds to the log line the number of NaN, infinite and very large values, the mean of the largest color channel over the finite pixels, and the same mean over every pixel without the highlight limit, which is what the reduction measures. The covered share is always 1, because the reduction measures the whole frame.
 		</member>
+		<member name="rendering/environment/cortao/backface_boost" type="float" setter="" getter="" default="0.0">
+			How much CORTAO enlarges occluders it classifies as back-facing, which reduces light bleeding through thin surfaces. [code]0.0[/code] is the most accurate on average; [code]1.0[/code] gives the most contrast but can overshadow staircase-shaped geometry. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/backface_threshold" type="float" setter="" getter="" default="0.5">
+			Threshold CORTAO uses to classify an occluder as front-facing or back-facing. Lower values reduce light bleeding through thin surfaces but add self-occlusion; higher values reduce self-occlusion but lighten the occlusion behind thin surfaces. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/filter" type="int" setter="" getter="" default="2">
+			Depth and normal aware filter applied to the CORTAO result. [code]Disabled[/code] uses the raw result, [code]Small[/code] gathers 5 times per 2×2 pixel block and [code]Large[/code] gathers 13 times. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/filter_depth_sensitivity" type="float" setter="" getter="" default="512.0">
+			Depth sensitivity of the CORTAO filter. Higher values blur less across depth discontinuities; the filter compensates for the depth slope. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code] and [member rendering/environment/cortao/filter] is not [code]Disabled[/code].
+		</member>
+		<member name="rendering/environment/cortao/filter_normal_sensitivity" type="float" setter="" getter="" default="128.0">
+			Normal sensitivity of the CORTAO filter. Higher values blur less across normal discontinuities. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code] and [member rendering/environment/cortao/filter] is not [code]Disabled[/code].
+		</member>
+		<member name="rendering/environment/cortao/filter_symmetry" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the CORTAO filter uses centered kernel weights, which keeps contact shadows sharp but filters less near edges. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code] and [member rendering/environment/cortao/filter] is not [code]Disabled[/code].
+		</member>
+		<member name="rendering/environment/cortao/max_slope_compensation" type="float" setter="" getter="" default="4.0">
+			How much CORTAO may enlarge occluders on surfaces seen at a grazing angle. [code]1.0[/code] applies no compensation. Higher values give a more view-independent result but can pop as surfaces approach 90 degrees. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/mip_bias" type="float" setter="" getter="" default="-4.0">
+			Mip level bias used when CORTAO samples its packed depth and normal pyramid. Lower values are more stable and accurate but can thrash the cache and cost more; values closer to [code]0.0[/code] are faster but can flicker and self-occlude. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/quality" type="int" setter="" getter="" default="2">
+			Number of samples per pixel CORTAO takes: 8, 12, 16 or 24. Each sample tests a circular occluder against 16 rays through a lookup table. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/screen_radius" type="float" setter="" getter="" default="0.2">
+			Largest screen-space radius CORTAO samples, as a fraction of the screen height. The world-space radius is [member Environment.ao_radius]; this limit keeps nearby surfaces from sampling most of the screen. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
 		<member name="rendering/environment/defaults/default_clear_color" type="Color" setter="" getter="" default="Color(0.3, 0.3, 0.3, 1)">
 			Default background clear color. Overridable per [Viewport] using its [Environment]. See [member Environment.background_mode] and [member Environment.background_color] in particular. To change this default color programmatically, use [method RenderingServer.set_default_clear_color].
 		</member>
@@ -3059,7 +3089,7 @@
 			Quality target to use when [member rendering/environment/assao/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance.
 		</member>
 		<member name="rendering/environment/ao/backend" type="int" setter="" getter="" default="0">
-			Selects the screen-space ambient occlusion implementation. [code]ASSAO[/code] is the default adaptive SSAO. [code]GTAO[/code] uses ground-truth ambient occlusion (Intel XeGTAO) with the settings in [code]rendering/environment/gtao[/code]; [member Environment.ao_radius] is its world-space radius, and [member Environment.ao_intensity] and [member Environment.ao_power] scale its final power. Orthographic cameras always use ASSAO.
+			Selects the screen-space ambient occlusion implementation. [code]ASSAO[/code] is the default adaptive SSAO. [code]GTAO[/code] uses ground-truth ambient occlusion (Intel XeGTAO) with the settings in [code]rendering/environment/gtao[/code]; [member Environment.ao_radius] is its world-space radius, and [member Environment.ao_intensity] and [member Environment.ao_power] scale its final power. [code]CORTAO[/code] uses circular occluder ray-traced ambient occlusion at full resolution with the settings in [code]rendering/environment/cortao[/code]; [member Environment.ao_radius] is its world-space radius, and [member Environment.ao_intensity] and [member Environment.ao_power] scale its final power, which is [code]1.0[/code] at their defaults. Orthographic cameras always use ASSAO.
 		</member>
 		<member name="rendering/environment/assao/blur_passes" type="int" setter="" getter="" default="2">
 			Number of blur passes to use when computing screen-space ambient occlusion. A higher number will result in a smoother look, but will be slower to compute and will have less high-frequency detail.

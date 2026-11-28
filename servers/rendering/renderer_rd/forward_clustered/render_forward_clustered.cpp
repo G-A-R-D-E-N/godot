@@ -137,6 +137,7 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		render_buffers->clear_context(RB_SCOPE_SSIL);
 		render_buffers->clear_context(RB_SCOPE_SSAO);
 		render_buffers->clear_context(RB_SCOPE_GTAO);
+		render_buffers->clear_context(RB_SCOPE_CORTAO);
 		render_buffers->clear_context(RB_SCOPE_SSR);
 		render_buffers->clear_context(RB_SCOPE_SSCS);
 	}
@@ -1581,6 +1582,10 @@ bool RenderForwardClustered::_ssao_uses_gtao(const Projection &p_projection) con
 	return GLOBAL_GET_CACHED(int, "rendering/environment/ao/backend") == 1 && !p_projection.is_orthogonal();
 }
 
+bool RenderForwardClustered::_ssao_uses_cortao(const Projection &p_projection) const {
+	return GLOBAL_GET_CACHED(int, "rendering/environment/ao/backend") == 2 && !p_projection.is_orthogonal();
+}
+
 RID RenderForwardClustered::_get_aerial_perspective_texture(RID p_environment) const {
 	RID texture = environment_get_aerial_perspective_texture(p_environment);
 	return texture.is_valid() ? RendererRD::TextureStorage::get_singleton()->texture_get_rd_texture(texture) : RID();
@@ -1595,6 +1600,44 @@ void RenderForwardClustered::_process_ssao(Ref<RenderSceneBuffersRD> p_render_bu
 	ERR_FAIL_COND(rb_data.is_null());
 
 	RENDER_TIMESTAMP("Process SSAO");
+
+	if (_ssao_uses_cortao(p_projections[0])) {
+		if (p_render_buffers->has_texture(RB_SCOPE_GTAO, RB_GTAO_DEPTH)) {
+			p_render_buffers->clear_context(RB_SCOPE_GTAO);
+			rb_data->ss_effects_data.gtao = RendererRD::SSEffects::GTAORenderBuffers();
+		}
+
+		RendererRD::SSEffects::CORTAOSettings cortao_settings;
+		cortao_settings.radius = environment_get_ssao_radius(p_environment);
+		cortao_settings.intensity = environment_get_ssao_intensity(p_environment);
+		cortao_settings.power = environment_get_ssao_power(p_environment);
+		cortao_settings.quality = GLOBAL_GET_CACHED(int, "rendering/environment/cortao/quality");
+		cortao_settings.screen_radius = GLOBAL_GET_CACHED(float, "rendering/environment/cortao/screen_radius");
+		cortao_settings.mip_bias = GLOBAL_GET_CACHED(float, "rendering/environment/cortao/mip_bias");
+		cortao_settings.max_slope_compensation = GLOBAL_GET_CACHED(float, "rendering/environment/cortao/max_slope_compensation");
+		cortao_settings.backface_threshold = GLOBAL_GET_CACHED(float, "rendering/environment/cortao/backface_threshold");
+		cortao_settings.backface_boost = GLOBAL_GET_CACHED(float, "rendering/environment/cortao/backface_boost");
+		cortao_settings.filter = GLOBAL_GET_CACHED(int, "rendering/environment/cortao/filter");
+		cortao_settings.filter_symmetry = GLOBAL_GET_CACHED(bool, "rendering/environment/cortao/filter_symmetry");
+		cortao_settings.filter_depth_sensitivity = GLOBAL_GET_CACHED(float, "rendering/environment/cortao/filter_depth_sensitivity");
+		cortao_settings.filter_normal_sensitivity = GLOBAL_GET_CACHED(float, "rendering/environment/cortao/filter_normal_sensitivity");
+		cortao_settings.random_seed = hash_murmur3_one_32(uint32_t(p_taa_frame_count));
+		cortao_settings.full_screen_size = p_render_buffers->get_internal_size();
+
+		if (!ss_effects->cortao_allocate_buffers(p_render_buffers, rb_data->ss_effects_data.cortao, cortao_settings)) {
+			return;
+		}
+
+		for (uint32_t v = 0; v < p_render_buffers->get_view_count(); v++) {
+			ss_effects->generate_cortao(p_render_buffers, rb_data->ss_effects_data.cortao, v, p_normal_buffers[v], p_projections[v], cortao_settings);
+		}
+		return;
+	}
+
+	if (p_render_buffers->has_texture(RB_SCOPE_CORTAO, RB_CORTAO_PACKED)) {
+		p_render_buffers->clear_context(RB_SCOPE_CORTAO);
+		rb_data->ss_effects_data.cortao = RendererRD::SSEffects::CORTAORenderBuffers();
+	}
 
 	if (_ssao_uses_gtao(p_projections[0])) {
 		RendererRD::SSEffects::GTAOSettings gtao_settings;
@@ -2052,7 +2095,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		if (p_use_ssao || use_gather_ssil) {
 			RENDER_TIMESTAMP("Prepare Depth for SSAO/SSIL");
 			// Convert our depth buffer data to linear data in
-			if (use_gather_ssil || !_ssao_uses_gtao(p_render_data->scene_data->view_projection[0])) {
+			if (use_gather_ssil || (!_ssao_uses_gtao(p_render_data->scene_data->view_projection[0]) && !_ssao_uses_cortao(p_render_data->scene_data->view_projection[0]))) {
 				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 					ss_effects->downsample_depth(rb, v, p_render_data->scene_data->view_projection[v]);
 				}

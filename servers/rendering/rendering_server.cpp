@@ -3819,7 +3819,18 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/assao/blur_passes", PROPERTY_HINT_RANGE, "0,6"), 2);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/assao/fadeout_from", PROPERTY_HINT_RANGE, "0.0,512,0.1,or_greater"), 50.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/assao/fadeout_to", PROPERTY_HINT_RANGE, "64,65536,0.1,or_greater"), 300.0);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ao/backend", PROPERTY_HINT_ENUM, "ASSAO,GTAO"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ao/backend", PROPERTY_HINT_ENUM, "ASSAO,GTAO,CORTAO"), 0);
+
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/cortao/quality", PROPERTY_HINT_ENUM, "Low (8 Samples),Medium (12 Samples),High (16 Samples),Ultra (24 Samples)"), 2);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/cortao/screen_radius", PROPERTY_HINT_RANGE, "0.01,1.0,0.01"), 0.2);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/cortao/mip_bias", PROPERTY_HINT_RANGE, "-8.0,0.0,0.1"), -4.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/cortao/max_slope_compensation", PROPERTY_HINT_RANGE, "1.0,16.0,0.1"), 4.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/cortao/backface_threshold", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), 0.5);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/cortao/backface_boost", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/cortao/filter", PROPERTY_HINT_ENUM, "Disabled,Small (5 Taps),Large (13 Taps)"), 2);
+	GLOBAL_DEF("rendering/environment/cortao/filter_symmetry", true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/cortao/filter_depth_sensitivity", PROPERTY_HINT_RANGE, "0.0,4096.0,1.0"), 512.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/cortao/filter_normal_sensitivity", PROPERTY_HINT_RANGE, "0.0,1024.0,1.0"), 128.0);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/gtao/slices", PROPERTY_HINT_RANGE, "1,16,1"), 3);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/gtao/steps", PROPERTY_HINT_RANGE, "1,16,1"), 3);

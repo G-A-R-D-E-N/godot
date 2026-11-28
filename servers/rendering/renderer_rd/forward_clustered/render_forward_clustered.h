@@ -124,6 +124,7 @@ public:
 			RendererRD::SSEffects::SSILRenderBuffers ssil;
 			RendererRD::SSEffects::SSAORenderBuffers ssao;
 			RendererRD::SSEffects::GTAORenderBuffers gtao;
+			RendererRD::SSEffects::CORTAORenderBuffers cortao;
 			RendererRD::SSEffects::SSRRenderBuffers ssr;
 			RendererRD::SSEffects::SSCSRenderBuffers sscs;
 		} ss_effects_data;
@@ -842,6 +843,7 @@ private:
 
 	/* Render Scene */
 	bool _ssao_uses_gtao(const Projection &p_projection) const;
+	bool _ssao_uses_cortao(const Projection &p_projection) const;
 	RID _get_aerial_perspective_texture(RID p_environment) const;
 	void _process_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, float p_taa_frame_count);
 	float _get_screen_space_exposure(const RenderDataRD *p_render_data, RID &r_exposure_texture);
