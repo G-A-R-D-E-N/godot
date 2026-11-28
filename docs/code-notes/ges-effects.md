@@ -147,9 +147,9 @@
 - **Slots:** a ring, one slot per particle, no free list. A slot keeps its index for its whole life, so its previous transform is in the same place and motion vectors are right. A newborn writes both halves.
 - **Spaces:** world-space emitters simulate relative to an anchor (the first position), drawn at a translation to the anchor, so floats keep their precision near the effect. Local-space emitters simulate in the node's space and draw at its transform.
 - **Seeds:** 0 on the node means a seed from the node's position, so two placements of the same effect differ but one placement repeats.
-- **Time:** the step is the process step times `Engine.time_scale`, capped at 0.1 s, times the instance's speed scale. A paused node (by the tree's pause) steps 0.
+- **Time:** the step is the process step times the effective time scale (the game scale times the debugger's user scale, 0 when frozen), capped at 0.1 s, times the instance's speed scale. A paused node (by the tree's pause) steps 0.
 - **Emitter velocity** for `inherit_velocity` comes from the real step, not the capped one, and is dropped above 100 m/s (a teleport). It restarts after the instance was hidden.
-- **Redraws:** while any visible unpaused instance exists, `frame_post_draw` asks for another frame, so effects keep moving in low-processor mode and in the editor, as GPUParticles do.
+- **Redraws:** while a visible unpaused emitter is still spawning, or spawned within its longest life (lifetime × (1 + lifetime_random)), `frame_post_draw` asks for another frame, so effects keep moving in low-processor mode and in the editor, as GPUParticles do. A finished effect stops asking. Turning emitting back on asks for one frame to restart the loop.
 - **The default sprite material** keeps the instance scale (`FLAG_BILLBOARD_KEEP_SCALE`), since the particle size is in the MultiMesh transform. A sprite material of your own needs the same flag.
 - Collision planes are normalised before they are moved into sim space; `Transform3D::xform(Plane)` assumes a unit normal.
 
@@ -160,6 +160,7 @@
 - **Flipbook:** over-life spreads the frames over the particle's life; fps mode plays at the given rate from a random start when asked.
 - **Splat (MODE_SPLAT):** one thread per live particle. The radius is half the particle's size in lattice points, clamped to the emitter's maximum. The kernel (1 − d²/R²)² adds fixed-point density with atomics.
 - **Mass conservation** (`medium_conserve_mass`, on by default): the peak density is scaled by (R_birth / R)³, both radii in lattice points after the clamp, so a puff keeps its total amount as it grows (the kernel integrates to 32πR³/105). `medium_density` is then the density at birth. Off, the peak stays at `medium_density` and a growing puff gains mass.
+- **Rounding:** each voxel's fixed-point amount is rounded with a hash dither (particle, age and voxel), not to nearest, so a large thin puff keeps its rim and its total in the mean instead of dropping every voxel under half a unit. One contribution is capped at 2^20 units (256 density at the 4096 scale), so a shrinking puff (ratio up to 512) cannot wrap the 32-bit accumulator unless thousands overlap one voxel.
 - The size curve is sampled over its own domain (`min_domain + t · domain_range`), not over 0..1.
 
 ## modules/garden_fx/fx_instance_3d.h:FxInstance3D

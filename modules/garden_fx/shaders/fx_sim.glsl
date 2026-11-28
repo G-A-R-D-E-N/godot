@@ -17,6 +17,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_STATIC_MESH_ROTATION 8u
 #define FX_STATIC_FLIPBOOK_FPS 16u
 #define FX_STATIC_CONSERVE_MASS 32u
+#define FX_SPLAT_MAX_AMOUNT 1048576.0
 
 #define FX_DISPATCH_WRITE 1u
 #define FX_DISPATCH_WRITE_PREVIOUS 2u
@@ -162,6 +163,7 @@ void main() {
 	ivec3 hi = min(ivec3(floor(l + vec3(radius))), dims - 1);
 	float inv_r2 = 1.0 / (radius * radius);
 	float scale = push.splat.x * density;
+	uint dither = fx_hash(index ^ floatBitsToUint(part.position_age.w));
 	for (int z = lo.z; z <= hi.z; z++) {
 		for (int y = lo.y; y <= hi.y; y++) {
 			for (int x = lo.x; x <= hi.x; x++) {
@@ -169,7 +171,8 @@ void main() {
 				float d2 = dot(d, d) * inv_r2;
 				if (d2 < 1.0) {
 					float w = (1.0 - d2) * (1.0 - d2);
-					uint amount = uint(w * scale + 0.5);
+					float jitter = float(fx_hash(dither + uint(x) + 1973u * uint(y) + 9277u * uint(z)) >> 8u) * (1.0 / 16777216.0);
+					uint amount = uint(min(w * scale, FX_SPLAT_MAX_AMOUNT) + jitter);
 					if (amount > 0u) {
 						atomicAdd(accum.data[push.target.x + uint(x) + uint(dims.x) * (uint(y) + uint(dims.y) * uint(z))], amount);
 					}

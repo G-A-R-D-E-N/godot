@@ -153,7 +153,7 @@ void FxServer::_frame_pre_draw() {
 	if (instances.is_empty() && freed_ids.is_empty()) {
 		return;
 	}
-	double raw_step = MAX(Engine::get_singleton()->get_process_step() * Engine::get_singleton()->get_time_scale(), 0.0);
+	double raw_step = MAX(Engine::get_singleton()->get_process_step() * Engine::get_singleton()->get_effective_time_scale(), 0.0);
 	double step = MIN(raw_step, 0.1);
 	bool active = false;
 	Packet packet;
@@ -178,9 +178,6 @@ void FxServer::_frame_pre_draw() {
 		}
 		double dt = inst->paused ? 0.0 : step * double(inst->speed_scale);
 		double raw_dt = inst->paused ? 0.0 : raw_step * double(inst->speed_scale);
-		if (!inst->paused) {
-			active = true;
-		}
 		uint32_t pre_iterations = 0;
 		double pre_dt = 0.0;
 		if (inst->preprocess_pending) {
@@ -234,6 +231,7 @@ void FxServer::_frame_pre_draw() {
 				double whole = Math::floor(es.spawn_accum);
 				es.spawn_accum -= whole;
 				uint32_t count = uint32_t(MIN(whole, double(es.capacity)));
+				es.since_spawn = count > 0 ? 0.0 : es.since_spawn + d;
 				GardenFx::EmitterFrameGPU f = {};
 				_fx_store_rows(sim_emitter, f.emitter_rows);
 				Vector3 velocity;
@@ -263,6 +261,12 @@ void FxServer::_frame_pre_draw() {
 			}
 			es.previous_origin = sim_emitter.origin;
 			es.has_previous = true;
+			float duration = em->get_emission_duration();
+			bool spawning = inst->emitting && (duration <= 0.0f || es.time < double(duration));
+			double longest = double(em->get_lifetime()) * (1.0 + double(em->get_lifetime_random()));
+			if (!inst->paused && (spawning || es.since_spawn < longest)) {
+				active = true;
+			}
 			packet.emitters.push_back(pe);
 		}
 	}
@@ -542,6 +546,9 @@ void FxServer::instance_set_emitting(RID p_instance, bool p_emitting) {
 		}
 	}
 	inst->emitting = p_emitting;
+	if (p_emitting) {
+		RenderingServerDefault::redraw_request();
+	}
 }
 
 void FxServer::instance_set_visible(RID p_instance, bool p_visible) {

@@ -72,6 +72,7 @@ private:
 		bool reset = true;
 		bool has_previous = false;
 		Vector3 previous_origin;
+		double since_spawn = 1.0e9;
 	};
 
 	struct Instance {
