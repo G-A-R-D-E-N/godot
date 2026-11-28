@@ -17,6 +17,18 @@ Files extracted from upstream source:
 - `LICENSE-MIT`
 
 
+## amd-cas
+
+- Upstream: https://github.com/GPUOpen-Effects/FidelityFX-CAS
+- Version: 1.0 (9fabcc9a2c45f958aff55ddfda337e74ef894b7f, 2021)
+- License: MIT
+
+Files extracted from upstream source:
+
+- `ffx_cas.h` from `ffx-cas`
+- `LICENSE.txt`
+
+
 ## amd-fsr
 
 - Upstream: https://github.com/GPUOpen-Effects/FidelityFX-FSR

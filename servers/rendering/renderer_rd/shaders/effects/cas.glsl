@@ -1,0 +1,100 @@
+/**************************************************************************/
+/*  cas.glsl                                                              */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#[compute]
+
+#version 450
+
+#VERSION_DEFINES
+
+#define A_GPU
+#define A_GLSL
+
+#include "thirdparty/amd-fsr/ffx_a.h"
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D source_image;
+layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image2D dest_image;
+
+layout(push_constant, std430) uniform Params {
+	vec2 source_size;
+	vec2 dest_size;
+	float sharpness;
+	float pad1;
+	float pad2;
+	float pad3;
+}
+params;
+
+AU4 cas_const0;
+AU4 cas_const1;
+
+AF3 CasLoad(ASU2 p) {
+	ASU2 last = ASU2(params.source_size) - ASU2(1);
+	return texelFetch(source_image, clamp(p, ASU2(0), last), 0).rgb;
+}
+
+void CasInput(inout AF1 r, inout AF1 g, inout AF1 b) {
+	r *= r;
+	g *= g;
+	b *= b;
+}
+
+#include "thirdparty/amd-cas/ffx_cas.h"
+
+void cas_pass(AU2 ip) {
+	if (any(greaterThanEqual(AF2(ip), params.dest_size))) {
+		return;
+	}
+	AF3 color = AF3(0.0);
+#ifdef MODE_SCALE
+	CasFilter(color.r, color.g, color.b, ip, cas_const0, cas_const1, false);
+	AF1 alpha = textureLod(source_image, (AF2(ip) + AF2(0.5)) / params.dest_size, 0.0).a;
+#else
+	CasFilter(color.r, color.g, color.b, ip, cas_const0, cas_const1, true);
+	AF1 alpha = texelFetch(source_image, ASU2(ip), 0).a;
+#endif
+	imageStore(dest_image, ASU2(ip), AF4(sqrt(color), alpha));
+}
+
+void main() {
+	CasSetup(cas_const0, cas_const1, params.sharpness, params.source_size.x, params.source_size.y, params.dest_size.x, params.dest_size.y);
+
+	AU2 gxy = ARmp8x8(gl_LocalInvocationID.x) + AU2(gl_WorkGroupID.x << 4u, gl_WorkGroupID.y << 4u);
+
+	cas_pass(gxy);
+	gxy.x += 8u;
+	cas_pass(gxy);
+	gxy.y += 8u;
+	cas_pass(gxy);
+	gxy.x -= 8u;
+	cas_pass(gxy);
+}
