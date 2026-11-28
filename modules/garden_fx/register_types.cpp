@@ -3,6 +3,7 @@
 #include "fx_assets.h"
 #include "fx_instance_3d.h"
 #include "fx_server.h"
+#include "fx_track.h"
 
 #include "core/config/engine.h"
 #include "core/object/callable_mp.h"
@@ -21,6 +22,7 @@ void initialize_garden_fx_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
+	GDREGISTER_CLASS(FxTrack);
 	GDREGISTER_CLASS(FxEmitter);
 	GDREGISTER_CLASS(FxSystem);
 	GDREGISTER_CLASS(FxInstance3D);

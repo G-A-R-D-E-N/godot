@@ -75,6 +75,7 @@ private:
 		Vector3 previous_origin;
 		Vector4 fade;
 		double since_spawn = 1.0e9;
+		double longest_life = 0.0;
 	};
 
 	struct Instance {

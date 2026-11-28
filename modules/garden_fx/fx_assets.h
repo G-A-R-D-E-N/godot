@@ -1,5 +1,7 @@
 #pragma once
 
+#include "fx_track.h"
+
 #include "core/io/resource.h"
 #include "core/math/aabb.h"
 #include "core/math/color.h"
@@ -17,7 +19,6 @@ static constexpr uint32_t CURVE_SAMPLES = 32;
 
 enum StaticFlags : uint32_t {
 	STATIC_COLLIDE = 1,
-	STATIC_TURBULENCE = 2,
 	STATIC_FLIPBOOK_RANDOM = 4,
 	STATIC_MESH_ROTATION = 8,
 	STATIC_FLIPBOOK_FPS = 16,
@@ -36,12 +37,11 @@ struct EmitterParamsGPU {
 	float flipbook[4];
 	float color[4];
 	float collision[4];
-	float angles[4];
 	uint32_t info[4];
 	float size_curve[CURVE_SAMPLES];
 	float color_curve[CURVE_SAMPLES * 4];
 };
-static_assert(sizeof(EmitterParamsGPU) == 816, "EmitterParamsGPU must match EmitterParams in fx_sim.glsl");
+static_assert(sizeof(EmitterParamsGPU) == 800, "EmitterParamsGPU must match EmitterParams in fx_sim.glsl");
 
 struct EmitterFrameGPU {
 	float emitter_rows[12];
@@ -49,8 +49,13 @@ struct EmitterFrameGPU {
 	float plane[4];
 	uint32_t spawn[4];
 	float time[4];
+	float birth[4];
+	float birth_size[4];
+	float birth_angles[4];
+	float field[4];
+	float forces[4];
 };
-static_assert(sizeof(EmitterFrameGPU) == 112, "EmitterFrameGPU must match EmitterFrame in fx_sim.glsl");
+static_assert(sizeof(EmitterFrameGPU) == 192, "EmitterFrameGPU must match EmitterFrame in fx_sim.glsl");
 
 } // namespace GardenFx
 
@@ -143,6 +148,7 @@ private:
 	float fade_near_end = 0.0f;
 	float fade_far_begin = 0.0f;
 	float fade_far_end = 0.0f;
+	TypedArray<FxTrack> tracks;
 	uint64_t revision = 1;
 
 	void _changed();
@@ -154,6 +160,9 @@ public:
 	uint64_t get_revision() const { return revision; }
 	void fill_params(GardenFx::EmitterParamsGPU &r_params) const;
 	float get_max_lifetime() const;
+	void fill_dynamic(GardenFx::EmitterDynamic &r_dynamic) const;
+	void store_dynamic(const GardenFx::EmitterDynamic &p_dynamic, GardenFx::EmitterFrameGPU &r_frame) const;
+	float get_dynamic_max_lifetime(const GardenFx::EmitterDynamic &p_dynamic) const;
 
 	void set_capacity(int p_capacity);
 	int get_capacity() const { return capacity; }
@@ -267,6 +276,8 @@ public:
 	float get_fade_far_begin() const { return fade_far_begin; }
 	void set_fade_far_end(float p_distance);
 	float get_fade_far_end() const { return fade_far_end; }
+	void set_tracks(const TypedArray<FxTrack> &p_tracks);
+	TypedArray<FxTrack> get_tracks() const { return tracks; }
 };
 
 VARIANT_ENUM_CAST(FxEmitter::Shape);
@@ -281,7 +292,7 @@ class FxSystem : public Resource {
 	TypedArray<FxEmitter> emitters;
 	float preprocess = 0.0f;
 	float speed_scale = 1.0f;
-
+	TypedArray<FxTrack> tracks;
 
 protected:
 	static void _bind_methods();
@@ -293,4 +304,6 @@ public:
 	float get_preprocess() const { return preprocess; }
 	void set_speed_scale(float p_scale);
 	float get_speed_scale() const { return speed_scale; }
+	void set_tracks(const TypedArray<FxTrack> &p_tracks);
+	TypedArray<FxTrack> get_tracks() const { return tracks; }
 };

@@ -19,26 +19,10 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	r_params.direction_spread[2] = float(dir.z);
 	r_params.direction_spread[3] = Math::cos(Math::deg_to_rad(CLAMP(spread, 0.0f, 180.0f)));
 	bool relative = variation_mode == VARIATION_RELATIVE;
-	r_params.speed[0] = speed;
-	r_params.speed[1] = relative ? MIN(speed_random, 1.0f) : speed_random;
 	r_params.speed[2] = inherit_velocity;
-	r_params.speed[3] = relative ? MIN(lifetime_random, 1.0f) : lifetime_random;
-	r_params.gravity_drag[0] = float(gravity.x);
-	r_params.gravity_drag[1] = float(gravity.y);
-	r_params.gravity_drag[2] = float(gravity.z);
-	r_params.gravity_drag[3] = drag;
-	r_params.rotation[0] = Math::deg_to_rad(rotation);
-	r_params.rotation[1] = Math::deg_to_rad(rotation_random);
-	r_params.rotation[2] = Math::deg_to_rad(angular_speed);
-	r_params.rotation[3] = Math::deg_to_rad(angular_speed_random);
-	r_params.size[0] = size;
-	r_params.size[1] = relative ? MIN(size_random, 1.0f) : size_random;
-	r_params.size[2] = turbulence_strength;
 	r_params.size[3] = turbulence_scale;
 	r_params.flipbook[0] = float(MAX(flipbook_frames, 1));
 	r_params.flipbook[1] = flipbook_fps;
-	r_params.flipbook[2] = radial_accel;
-	r_params.flipbook[3] = lifetime;
 	r_params.color[0] = color.r;
 	r_params.color[1] = color.g;
 	r_params.color[2] = color.b;
@@ -46,17 +30,10 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	r_params.collision[0] = collision_bounce;
 	r_params.collision[1] = collision_friction;
 	r_params.collision[2] = medium_density;
-	r_params.angles[0] = Math::deg_to_rad(declination);
-	r_params.angles[1] = Math::deg_to_rad(declination_random);
-	r_params.angles[2] = Math::deg_to_rad(planar_angle);
-	r_params.angles[3] = Math::deg_to_rad(planar_angle_random);
 	r_params.info[0] = uint32_t(shape);
 	uint32_t flags = 0;
 	if (collision_enabled) {
 		flags |= GardenFx::STATIC_COLLIDE;
-	}
-	if (turbulence_strength != 0.0f) {
-		flags |= GardenFx::STATIC_TURBULENCE;
 	}
 	if (flipbook_random_start) {
 		flags |= GardenFx::STATIC_FLIPBOOK_RANDOM;
@@ -91,6 +68,67 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 
 float FxEmitter::get_max_lifetime() const {
 	return variation_mode == VARIATION_RELATIVE ? lifetime : lifetime + lifetime_random;
+}
+
+void FxEmitter::fill_dynamic(GardenFx::EmitterDynamic &r_dynamic) const {
+	r_dynamic = GardenFx::EmitterDynamic();
+	r_dynamic.spawn_rate = spawn_rate;
+	r_dynamic.active = emitter_active;
+	r_dynamic.speed = speed;
+	r_dynamic.speed_random = speed_random;
+	r_dynamic.lifetime = lifetime;
+	r_dynamic.lifetime_random = lifetime_random;
+	r_dynamic.size = size;
+	r_dynamic.size_random = size_random;
+	r_dynamic.declination = declination;
+	r_dynamic.declination_random = declination_random;
+	r_dynamic.planar_angle = planar_angle;
+	r_dynamic.planar_angle_random = planar_angle_random;
+	r_dynamic.rotation = rotation;
+	r_dynamic.rotation_random = rotation_random;
+	r_dynamic.angular_speed = angular_speed;
+	r_dynamic.angular_speed_random = angular_speed_random;
+	r_dynamic.gravity = gravity;
+	r_dynamic.drag = drag;
+	r_dynamic.radial_accel = radial_accel;
+	r_dynamic.turbulence_strength = turbulence_strength;
+}
+
+void FxEmitter::store_dynamic(const GardenFx::EmitterDynamic &p_dynamic, GardenFx::EmitterFrameGPU &r_frame) const {
+	bool relative = variation_mode == VARIATION_RELATIVE;
+	auto amount = [relative](float p_amount) { return relative ? CLAMP(p_amount, 0.0f, 1.0f) : MAX(p_amount, 0.0f); };
+	r_frame.birth[0] = p_dynamic.speed;
+	r_frame.birth[1] = amount(p_dynamic.speed_random);
+	r_frame.birth[2] = MAX(p_dynamic.lifetime, 0.001f);
+	r_frame.birth[3] = amount(p_dynamic.lifetime_random);
+	r_frame.birth_size[0] = MAX(p_dynamic.size, 0.0f);
+	r_frame.birth_size[1] = amount(p_dynamic.size_random);
+	r_frame.birth_size[2] = Math::deg_to_rad(p_dynamic.rotation);
+	r_frame.birth_size[3] = Math::deg_to_rad(MAX(p_dynamic.rotation_random, 0.0f));
+	r_frame.birth_angles[0] = Math::deg_to_rad(p_dynamic.declination);
+	r_frame.birth_angles[1] = Math::deg_to_rad(MAX(p_dynamic.declination_random, 0.0f));
+	r_frame.birth_angles[2] = Math::deg_to_rad(p_dynamic.planar_angle);
+	r_frame.birth_angles[3] = Math::deg_to_rad(MAX(p_dynamic.planar_angle_random, 0.0f));
+	r_frame.field[0] = p_dynamic.spin_active ? Math::deg_to_rad(p_dynamic.angular_speed) : 0.0f;
+	r_frame.field[1] = p_dynamic.spin_active ? Math::deg_to_rad(MAX(p_dynamic.angular_speed_random, 0.0f)) : 0.0f;
+	r_frame.field[2] = p_dynamic.radial_active ? p_dynamic.radial_accel : 0.0f;
+	r_frame.field[3] = p_dynamic.turbulence_active ? p_dynamic.turbulence_strength : 0.0f;
+	Vector3 g = p_dynamic.gravity_active ? p_dynamic.gravity : Vector3();
+	r_frame.forces[0] = float(g.x);
+	r_frame.forces[1] = float(g.y);
+	r_frame.forces[2] = float(g.z);
+	r_frame.forces[3] = p_dynamic.drag_active ? MAX(p_dynamic.drag, 0.0f) : 0.0f;
+	r_frame.time[1] = p_dynamic.spin_active ? 1.0f : 0.0f;
+}
+
+float FxEmitter::get_dynamic_max_lifetime(const GardenFx::EmitterDynamic &p_dynamic) const {
+	float life = MAX(p_dynamic.lifetime, 0.001f);
+	return variation_mode == VARIATION_RELATIVE ? life : life + MAX(p_dynamic.lifetime_random, 0.0f);
+}
+
+void FxEmitter::set_tracks(const TypedArray<FxTrack> &p_tracks) {
+	tracks = p_tracks;
+	_changed();
 }
 
 void FxEmitter::set_capacity(int p_capacity) {
@@ -426,6 +464,8 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fade_far_begin"), &FxEmitter::get_fade_far_begin);
 	ClassDB::bind_method(D_METHOD("set_fade_far_end", "distance"), &FxEmitter::set_fade_far_end);
 	ClassDB::bind_method(D_METHOD("get_fade_far_end"), &FxEmitter::get_fade_far_end);
+	ClassDB::bind_method(D_METHOD("set_tracks", "tracks"), &FxEmitter::set_tracks);
+	ClassDB::bind_method(D_METHOD("get_tracks"), &FxEmitter::get_tracks);
 	ClassDB::bind_method(D_METHOD("set_shape", "shape"), &FxEmitter::set_shape);
 	ClassDB::bind_method(D_METHOD("get_shape"), &FxEmitter::get_shape);
 	ClassDB::bind_method(D_METHOD("set_shape_extents", "extents"), &FxEmitter::set_shape_extents);
@@ -567,6 +607,8 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_near_end", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_near_end", "get_fade_near_end");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_far_begin", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_far_begin", "get_fade_far_begin");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_far_end", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_far_end", "get_fade_far_end");
+	ADD_GROUP("Tracks", "");
+	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "tracks", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("FxTrack")), "set_tracks", "get_tracks");
 
 	BIND_ENUM_CONSTANT(SHAPE_POINT);
 	BIND_ENUM_CONSTANT(SHAPE_BOX);
@@ -598,6 +640,11 @@ void FxSystem::set_speed_scale(float p_scale) {
 	emit_changed();
 }
 
+void FxSystem::set_tracks(const TypedArray<FxTrack> &p_tracks) {
+	tracks = p_tracks;
+	emit_changed();
+}
+
 void FxSystem::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_emitters", "emitters"), &FxSystem::set_emitters);
 	ClassDB::bind_method(D_METHOD("get_emitters"), &FxSystem::get_emitters);
@@ -605,8 +652,11 @@ void FxSystem::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_preprocess"), &FxSystem::get_preprocess);
 	ClassDB::bind_method(D_METHOD("set_speed_scale", "scale"), &FxSystem::set_speed_scale);
 	ClassDB::bind_method(D_METHOD("get_speed_scale"), &FxSystem::get_speed_scale);
+	ClassDB::bind_method(D_METHOD("set_tracks", "tracks"), &FxSystem::set_tracks);
+	ClassDB::bind_method(D_METHOD("get_tracks"), &FxSystem::get_tracks);
 
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "emitters", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("FxEmitter")), "set_emitters", "get_emitters");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "preprocess", PROPERTY_HINT_RANGE, "0,60,0.01,suffix:s"), "set_preprocess", "get_preprocess");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed_scale", PROPERTY_HINT_RANGE, "0,8,0.001,or_greater"), "set_speed_scale", "get_speed_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "tracks", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("FxTrack")), "set_tracks", "get_tracks");
 }

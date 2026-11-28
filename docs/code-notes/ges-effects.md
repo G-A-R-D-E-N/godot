@@ -130,7 +130,9 @@
 
 ## modules/garden_fx/fx_assets.h:FxEmitter
 
-- **One emitter's description,** baked to `EmitterParamsGPU` (816 bytes) when its revision changes. The size curve and colour ramp are sampled 32 times.
+- **One emitter's description,** baked to `EmitterParamsGPU` (800 bytes) when its revision changes. The size curve and colour ramp are sampled 32 times.
+- **Static and per-frame values:** the params hold only what no track can change (shape, cone, inherit velocity, turbulence scale, flipbook, colour, collision, flags, curves). Everything a track can drive goes into each step's `EmitterFrameGPU` (192 bytes): `fill_dynamic` copies the base values, the system's tracks and then the emitter's tracks change them, and `store_dynamic` packs them (variation clamps, degrees to radians, inactive modules as zero).
+  - The freed params slots (`speed` x, y and w; `gravity_drag`; `rotation`; `size` x to z; `flipbook` z and w) are kept, unwritten, until the per-module layout.
 - **Direction modes:**
   - Cone (the default): a cone of half-angle `spread` around `direction`, uniform in solid angle.
   - Angles (FO4 NiPSysEmitter): the polar angle from `direction` is `declination ± declination_random`, the azimuth is `planar_angle ± planar_angle_random`, both uniform in angle.
@@ -144,8 +146,19 @@
 - **`emitter_active`** off stops spawning but lets live particles finish (FO4's saved Active flag).
 - **Distance fade:** `fade_near_begin..fade_near_end` fades the emitter in and `fade_far_begin..fade_far_end` fades it out, in metres from the camera, through the instance visibility range in self-fade mode. The threshold is each pair's midpoint and the margin is half its span. Zero ends switch that side off, and a zero span gives a hard cut instead of a fade. Medium emitters have no instance, so the fade does not apply to their splats.
 - `FxSystem.speed_scale` multiplies the step for every emitter of the system (FO4's update controller Frequency), on top of the instance's own speed scale.
+- **`tracks`** on the emitter, and on `FxSystem` for every emitter of the system (FO4's multi-target controller), animate values over emitter time; see FxTrack.
 - Every setter bumps `revision`; a structure change (capacity, render mode, mesh, material, shadows, bounds, local space) makes the server rebuild the emitter's render objects.
 - Render modes: sprite (a MultiMesh of camera-facing quads, `BILLBOARD_PARTICLES`), mesh (a MultiMesh of the given mesh), medium (no geometry; the particles splat density into a `MediumInstance3D` set to particles).
+
+## modules/garden_fx/fx_track.h:FxTrack
+
+- **One animated emitter value** over emitter time, FO4's particle controllers (NiPSysEmitterCtlr, NiPSysModifierActiveCtlr and the speed, radius, life span, gravity strength, declination, planar angle and spin controllers).
+- **Value:** `curve` sampled at the track time, times `value_scale`. With no curve, or one without points, the value is `value_scale`, a constant. `blend` Replace sets the target; Multiply scales it. Angle targets are in degrees, like the emitter settings.
+- **Flag targets** (Emitter Active and the module Active targets) are steps, FO4's bool keys: the value is the y of the last point at or before the track time (the first point's before it), on at 0.5 or more. Multiply is an AND.
+- **Track time,** after Gamebryo's controller time: t = emitter time × `frequency` + `phase`, then Loop, Reverse (ping-pong) or Clamp over `start_time..stop_time`. A `stop_time` at or below the start means the curve's `max_domain`. A zero span gives the start time.
+- **Gravity Strength** Replace keeps the gravity direction and sets its length (straight down if the gravity is zero); Multiply scales the vector.
+- **Module Active** off zeroes that module's per-frame input: gravity, drag, radial acceleration or turbulence. Spin Active off gives new particles no spin speed and stops the spin of live ones.
+- Order: the system's tracks, then the emitter's, each in array order. Evaluation runs on the main thread at each step's emitter time, also through the preprocess steps.
 
 ## modules/garden_fx/fx_server.h:FxServer
 
@@ -153,7 +166,7 @@
 - **Main thread, at `frame_pre_draw`:**
   - Rebuilds emitters whose structure changed.
   - Counts spawns from the rate, the burst and the accumulator; the preprocess time runs as up to 600 steps at about 30 per second on the first frame.
-  - Writes one `EmitterFrameGPU` per step: the emitter rows in sim space, the emitter velocity, the collision plane, the spawn ring range, the seed and the time.
+  - Writes one `EmitterFrameGPU` per step: the emitter rows in sim space, the emitter velocity, the collision plane, the spawn ring range, the seed, the time (x: emitter time mod 3600 s; y: 1 while spin is on), and the tracked birth values and forces.
   - Pushes one packet and asks the render thread to run it before the frame draws.
 - **Render thread:**
   - Pass 1 makes all uploads: particle and params buffers, the frame buffer, the MultiMesh write targets and the splat targets. RD refuses buffer updates inside a compute list, so nothing is uploaded in pass 2.
@@ -163,7 +176,7 @@
 - **Seeds:** 0 on the node means a seed from the node's position, so two placements of the same effect differ but one placement repeats.
 - **Time:** the step is the process step times the effective time scale (the game scale times the debugger's user scale, 0 when frozen), capped at 0.1 s, times the instance's speed scale and the system's `speed_scale`. A paused node (by the tree's pause) steps 0.
 - **Emitter velocity** for `inherit_velocity` comes from the real step, not the capped one, and is dropped above 100 m/s (a teleport). It restarts after the instance was hidden.
-- **Redraws:** while a visible unpaused emitter is still spawning, or spawned within its longest life (`get_max_lifetime()`: the lifetime in relative mode, lifetime + lifetime_random in absolute mode), `frame_post_draw` asks for another frame, so effects keep moving in low-processor mode and in the editor, as GPUParticles do. A finished effect stops asking. Turning emitting back on asks for one frame to restart the loop.
+- **Redraws:** while a visible unpaused emitter is still spawning (an emitter with tracks counts as spawning while it emits, since a track may turn it on), or spawned within the longest life it has spawned with since the start (`get_dynamic_max_lifetime` of each spawning step: the lifetime in relative mode, lifetime + lifetime_random in absolute mode), `frame_post_draw` asks for another frame, so effects keep moving in low-processor mode and in the editor, as GPUParticles do. A finished effect stops asking. Turning emitting back on asks for one frame to restart the loop.
 - **The default sprite material** keeps the instance scale (`FLAG_BILLBOARD_KEEP_SCALE`), since the particle size is in the MultiMesh transform. A sprite material of your own needs the same flag.
 - Collision planes are normalised before they are moved into sim space; `Transform3D::xform(Plane)` assumes a unit normal.
 - **GPU timing:** the render-thread callable runs before `_draw` opens the frame with "Frame Begin", so without a timestamp of its own the sim would sit outside the frame's timed span. It captures "Garden Fx Simulation" before its uploads, which puts the sim inside the frame total under its own name.

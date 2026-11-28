@@ -239,10 +239,16 @@ void FxServer::_frame_pre_draw() {
 			uint32_t seed = _fx_mix_seed(inst->seed, es.index);
 			for (uint32_t it = 0; it < pe.frame_count; it++) {
 				double d = it < pre_iterations ? pre_dt : dt;
+				GardenFx::EmitterDynamic dyn;
+				em->fill_dynamic(dyn);
+				if (inst->system.is_valid()) {
+					FxTrack::apply_tracks(inst->system->get_tracks(), es.time, dyn);
+				}
+				FxTrack::apply_tracks(em->get_tracks(), es.time, dyn);
 				float duration = em->get_emission_duration();
-				bool spawn_now = inst->emitting && em->is_emitter_active() && (duration <= 0.0f || es.time < double(duration));
+				bool spawn_now = inst->emitting && dyn.active && (duration <= 0.0f || es.time < double(duration));
 				if (spawn_now) {
-					es.spawn_accum += double(em->get_spawn_rate()) * d;
+					es.spawn_accum += double(MAX(dyn.spawn_rate, 0.0f)) * d;
 					if (!es.burst_done) {
 						es.spawn_accum += double(em->get_burst_count());
 						es.burst_done = true;
@@ -252,8 +258,12 @@ void FxServer::_frame_pre_draw() {
 				es.spawn_accum -= whole;
 				uint32_t count = uint32_t(MIN(whole, double(es.capacity)));
 				es.since_spawn = count > 0 ? 0.0 : es.since_spawn + d;
+				if (count > 0) {
+					es.longest_life = MAX(es.longest_life, double(em->get_dynamic_max_lifetime(dyn)));
+				}
 				GardenFx::EmitterFrameGPU f = {};
 				_fx_store_rows(emit_xform, f.emitter_rows);
+				em->store_dynamic(dyn, f);
 				Vector3 velocity;
 				if (es.has_previous && raw_dt > 0.0 && it == pre_iterations) {
 					velocity = (emit_xform.origin - es.previous_origin) / raw_dt;
@@ -282,9 +292,9 @@ void FxServer::_frame_pre_draw() {
 			es.previous_origin = emit_xform.origin;
 			es.has_previous = true;
 			float duration = em->get_emission_duration();
-			bool spawning = inst->emitting && em->is_emitter_active() && (duration <= 0.0f || es.time < double(duration));
-			double longest = double(em->get_max_lifetime());
-			if (!inst->paused && (spawning || es.since_spawn < longest)) {
+			bool tracked = !em->get_tracks().is_empty() || (inst->system.is_valid() && !inst->system->get_tracks().is_empty());
+			bool spawning = inst->emitting && (em->is_emitter_active() || tracked) && (duration <= 0.0f || es.time < double(duration));
+			if (!inst->paused && (spawning || es.since_spawn < es.longest_life)) {
 				active = true;
 			}
 			packet.emitters.push_back(pe);
@@ -614,6 +624,7 @@ void FxServer::instance_restart(RID p_instance) {
 		es.burst_done = false;
 		es.reset = true;
 		es.has_previous = false;
+		es.longest_life = 0.0;
 	}
 	inst->preprocess_pending = true;
 }

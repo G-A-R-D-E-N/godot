@@ -12,7 +12,6 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_SHAPE_CYLINDER 3u
 
 #define FX_STATIC_COLLIDE 1u
-#define FX_STATIC_TURBULENCE 2u
 #define FX_STATIC_FLIPBOOK_RANDOM 4u
 #define FX_STATIC_MESH_ROTATION 8u
 #define FX_STATIC_FLIPBOOK_FPS 16u
@@ -44,7 +43,6 @@ struct EmitterParams {
 	vec4 flipbook;
 	vec4 color;
 	vec4 collision;
-	vec4 angles;
 	uvec4 info;
 	float size_curve[FX_CURVE_SAMPLES];
 	vec4 color_curve[FX_CURVE_SAMPLES];
@@ -58,6 +56,11 @@ struct EmitterFrame {
 	vec4 plane;
 	uvec4 spawn;
 	vec4 time;
+	vec4 birth;
+	vec4 birth_size;
+	vec4 birth_angles;
+	vec4 field;
+	vec4 forces;
 };
 
 layout(set = 0, binding = 0, std430) restrict buffer Particles {
@@ -342,19 +345,19 @@ void main() {
 		vec3 local = fx_shape_point(seed);
 		bool absolute = (params.p.info.y & FX_STATIC_VARIATION_ABSOLUTE) != 0u;
 		vec3 axis = normalize(params.p.direction_spread.xyz);
-		vec3 dir = (params.p.info.y & FX_STATIC_DIRECTION_ANGLES) != 0u ? fx_angles(axis, params.p.angles, seed) : fx_cone(axis, params.p.direction_spread.w, seed);
+		vec3 dir = (params.p.info.y & FX_STATIC_DIRECTION_ANGLES) != 0u ? fx_angles(axis, frame.birth_angles, seed) : fx_cone(axis, params.p.direction_spread.w, seed);
 		float speed_r = fx_rand(seed) * 2.0 - 1.0;
-		float speed = absolute ? params.p.speed.x + speed_r * params.p.speed.y : params.p.speed.x * (1.0 + speed_r * params.p.speed.y);
+		float speed = absolute ? frame.birth.x + speed_r * frame.birth.y : frame.birth.x * (1.0 + speed_r * frame.birth.y);
 		vec3 velocity = normalize(fx_basis(frame, dir)) * speed + frame.velocity_dt.xyz * params.p.speed.z;
 		float life_r = fx_rand(seed);
-		float life = absolute ? params.p.flipbook.w + (life_r * 2.0 - 1.0) * params.p.speed.w : params.p.flipbook.w * (1.0 - params.p.speed.w * life_r);
+		float life = absolute ? frame.birth.z + (life_r * 2.0 - 1.0) * frame.birth.w : frame.birth.z * (1.0 - frame.birth.w * life_r);
 		float age = dt * (1.0 - (float(k) + 0.5) / float(max(spawn_count, 1u)));
 		part.position_age = vec4(fx_xform(frame, local) + (velocity - frame.velocity_dt.xyz) * age, age);
 		part.velocity_life = vec4(velocity, max(life, 1.0e-3));
-		part.spin.x = params.p.rotation.x + (fx_rand(seed) * 2.0 - 1.0) * params.p.rotation.y;
-		part.spin.y = params.p.rotation.z + (fx_rand(seed) * 2.0 - 1.0) * params.p.rotation.w;
+		part.spin.x = frame.birth_size.z + (fx_rand(seed) * 2.0 - 1.0) * frame.birth_size.w;
+		part.spin.y = frame.field.x + (fx_rand(seed) * 2.0 - 1.0) * frame.field.y;
 		float size_r = fx_rand(seed) * 2.0 - 1.0;
-		part.spin.z = max(absolute ? params.p.size.x + size_r * params.p.size.y : params.p.size.x * (1.0 + size_r * params.p.size.y), 0.0);
+		part.spin.z = max(absolute ? frame.birth_size.x + size_r * frame.birth_size.y : frame.birth_size.x * (1.0 + size_r * frame.birth_size.y), 0.0);
 		part.spin.w = 0.0;
 		part.extra.x = 0.0;
 		part.extra.y = (params.p.info.y & FX_STATIC_FLIPBOOK_RANDOM) != 0u ? floor(fx_rand(seed) * max(params.p.flipbook.x, 1.0)) : 0.0;
@@ -367,17 +370,17 @@ void main() {
 		} else {
 			vec3 pos = part.position_age.xyz;
 			vec3 v = part.velocity_life.xyz;
-			vec3 accel = params.p.gravity_drag.xyz;
+			vec3 accel = frame.forces.xyz;
 			vec3 away = pos - vec3(frame.emitter_x.w, frame.emitter_y.w, frame.emitter_z.w);
 			float away_len = length(away);
-			if (params.p.flipbook.z != 0.0 && away_len > 1.0e-4) {
-				accel += away * (params.p.flipbook.z / away_len);
+			if (frame.field.z != 0.0 && away_len > 1.0e-4) {
+				accel += away * (frame.field.z / away_len);
 			}
-			if ((params.p.info.y & FX_STATIC_TURBULENCE) != 0u) {
-				accel += fx_curl(pos * params.p.size.w + vec3(0.0, frame.time.x * 0.25, 0.0)) * params.p.size.z;
+			if (frame.field.w != 0.0) {
+				accel += fx_curl(pos * params.p.size.w + vec3(0.0, frame.time.x * 0.25, 0.0)) * frame.field.w;
 			}
 			v += accel * dt;
-			v *= exp(-params.p.gravity_drag.w * dt);
+			v *= exp(-frame.forces.w * dt);
 			pos += v * dt;
 			if ((params.p.info.y & FX_STATIC_COLLIDE) != 0u) {
 				float dist = dot(frame.plane.xyz, pos) + frame.plane.w;
@@ -392,7 +395,9 @@ void main() {
 			}
 			part.position_age = vec4(pos, age);
 			part.velocity_life.xyz = v;
-			part.spin.x += part.spin.y * dt;
+			if (frame.time.y != 0.0) {
+				part.spin.x += part.spin.y * dt;
+			}
 		}
 	}
 	particles.data[index] = part;
