@@ -18,10 +18,11 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	r_params.direction_spread[1] = float(dir.y);
 	r_params.direction_spread[2] = float(dir.z);
 	r_params.direction_spread[3] = Math::cos(Math::deg_to_rad(CLAMP(spread, 0.0f, 180.0f)));
+	bool relative = variation_mode == VARIATION_RELATIVE;
 	r_params.speed[0] = speed;
-	r_params.speed[1] = speed_random;
+	r_params.speed[1] = relative ? MIN(speed_random, 1.0f) : speed_random;
 	r_params.speed[2] = inherit_velocity;
-	r_params.speed[3] = lifetime_random;
+	r_params.speed[3] = relative ? MIN(lifetime_random, 1.0f) : lifetime_random;
 	r_params.gravity_drag[0] = float(gravity.x);
 	r_params.gravity_drag[1] = float(gravity.y);
 	r_params.gravity_drag[2] = float(gravity.z);
@@ -31,7 +32,7 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	r_params.rotation[2] = Math::deg_to_rad(angular_speed);
 	r_params.rotation[3] = Math::deg_to_rad(angular_speed_random);
 	r_params.size[0] = size;
-	r_params.size[1] = size_random;
+	r_params.size[1] = relative ? MIN(size_random, 1.0f) : size_random;
 	r_params.size[2] = turbulence_strength;
 	r_params.size[3] = turbulence_scale;
 	r_params.flipbook[0] = float(MAX(flipbook_frames, 1));
@@ -45,6 +46,10 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	r_params.collision[0] = collision_bounce;
 	r_params.collision[1] = collision_friction;
 	r_params.collision[2] = medium_density;
+	r_params.angles[0] = Math::deg_to_rad(declination);
+	r_params.angles[1] = Math::deg_to_rad(declination_random);
+	r_params.angles[2] = Math::deg_to_rad(planar_angle);
+	r_params.angles[3] = Math::deg_to_rad(planar_angle_random);
 	r_params.info[0] = uint32_t(shape);
 	uint32_t flags = 0;
 	if (collision_enabled) {
@@ -65,6 +70,12 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	if (medium_conserve_mass) {
 		flags |= GardenFx::STATIC_CONSERVE_MASS;
 	}
+	if (direction_mode == DIRECTION_ANGLES) {
+		flags |= GardenFx::STATIC_DIRECTION_ANGLES;
+	}
+	if (!relative) {
+		flags |= GardenFx::STATIC_VARIATION_ABSOLUTE;
+	}
 	r_params.info[1] = flags;
 	r_params.info[2] = uint32_t(render_mode);
 	for (uint32_t i = 0; i < GardenFx::CURVE_SAMPLES; i++) {
@@ -76,6 +87,10 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 		r_params.color_curve[i * 4 + 2] = c.b;
 		r_params.color_curve[i * 4 + 3] = c.a;
 	}
+}
+
+float FxEmitter::get_max_lifetime() const {
+	return variation_mode == VARIATION_RELATIVE ? lifetime : lifetime + lifetime_random;
 }
 
 void FxEmitter::set_capacity(int p_capacity) {
@@ -99,7 +114,7 @@ void FxEmitter::set_lifetime(float p_lifetime) {
 }
 
 void FxEmitter::set_lifetime_random(float p_random) {
-	lifetime_random = CLAMP(p_random, 0.0f, 1.0f);
+	lifetime_random = MAX(p_random, 0.0f);
 	_changed();
 }
 
@@ -110,6 +125,66 @@ void FxEmitter::set_emission_duration(float p_duration) {
 
 void FxEmitter::set_local_space(bool p_local) {
 	local_space = p_local;
+	_changed();
+}
+
+void FxEmitter::set_emitter_active(bool p_active) {
+	emitter_active = p_active;
+	_changed();
+}
+
+void FxEmitter::set_variation_mode(VariationMode p_mode) {
+	variation_mode = p_mode;
+	_changed();
+}
+
+void FxEmitter::set_emitter_transform(const Transform3D &p_transform) {
+	emitter_transform = p_transform;
+	_changed();
+}
+
+void FxEmitter::set_direction_mode(DirectionMode p_mode) {
+	direction_mode = p_mode;
+	_changed();
+}
+
+void FxEmitter::set_declination(float p_degrees) {
+	declination = CLAMP(p_degrees, -180.0f, 180.0f);
+	_changed();
+}
+
+void FxEmitter::set_declination_random(float p_degrees) {
+	declination_random = CLAMP(p_degrees, 0.0f, 180.0f);
+	_changed();
+}
+
+void FxEmitter::set_planar_angle(float p_degrees) {
+	planar_angle = CLAMP(p_degrees, -360.0f, 360.0f);
+	_changed();
+}
+
+void FxEmitter::set_planar_angle_random(float p_degrees) {
+	planar_angle_random = CLAMP(p_degrees, 0.0f, 180.0f);
+	_changed();
+}
+
+void FxEmitter::set_fade_near_begin(float p_distance) {
+	fade_near_begin = MAX(p_distance, 0.0f);
+	_changed();
+}
+
+void FxEmitter::set_fade_near_end(float p_distance) {
+	fade_near_end = MAX(p_distance, 0.0f);
+	_changed();
+}
+
+void FxEmitter::set_fade_far_begin(float p_distance) {
+	fade_far_begin = MAX(p_distance, 0.0f);
+	_changed();
+}
+
+void FxEmitter::set_fade_far_end(float p_distance) {
+	fade_far_end = MAX(p_distance, 0.0f);
 	_changed();
 }
 
@@ -139,7 +214,7 @@ void FxEmitter::set_speed(float p_speed) {
 }
 
 void FxEmitter::set_speed_random(float p_random) {
-	speed_random = CLAMP(p_random, 0.0f, 1.0f);
+	speed_random = MAX(p_random, 0.0f);
 	_changed();
 }
 
@@ -199,7 +274,7 @@ void FxEmitter::set_size(float p_size) {
 }
 
 void FxEmitter::set_size_random(float p_random) {
-	size_random = CLAMP(p_random, 0.0f, 1.0f);
+	size_random = MAX(p_random, 0.0f);
 	_changed();
 }
 
@@ -326,6 +401,31 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_emission_duration"), &FxEmitter::get_emission_duration);
 	ClassDB::bind_method(D_METHOD("set_local_space", "local"), &FxEmitter::set_local_space);
 	ClassDB::bind_method(D_METHOD("is_local_space"), &FxEmitter::is_local_space);
+	ClassDB::bind_method(D_METHOD("set_emitter_active", "active"), &FxEmitter::set_emitter_active);
+	ClassDB::bind_method(D_METHOD("is_emitter_active"), &FxEmitter::is_emitter_active);
+	ClassDB::bind_method(D_METHOD("set_variation_mode", "mode"), &FxEmitter::set_variation_mode);
+	ClassDB::bind_method(D_METHOD("get_variation_mode"), &FxEmitter::get_variation_mode);
+	ClassDB::bind_method(D_METHOD("get_max_lifetime"), &FxEmitter::get_max_lifetime);
+	ClassDB::bind_method(D_METHOD("set_emitter_transform", "transform"), &FxEmitter::set_emitter_transform);
+	ClassDB::bind_method(D_METHOD("get_emitter_transform"), &FxEmitter::get_emitter_transform);
+	ClassDB::bind_method(D_METHOD("set_direction_mode", "mode"), &FxEmitter::set_direction_mode);
+	ClassDB::bind_method(D_METHOD("get_direction_mode"), &FxEmitter::get_direction_mode);
+	ClassDB::bind_method(D_METHOD("set_declination", "degrees"), &FxEmitter::set_declination);
+	ClassDB::bind_method(D_METHOD("get_declination"), &FxEmitter::get_declination);
+	ClassDB::bind_method(D_METHOD("set_declination_random", "degrees"), &FxEmitter::set_declination_random);
+	ClassDB::bind_method(D_METHOD("get_declination_random"), &FxEmitter::get_declination_random);
+	ClassDB::bind_method(D_METHOD("set_planar_angle", "degrees"), &FxEmitter::set_planar_angle);
+	ClassDB::bind_method(D_METHOD("get_planar_angle"), &FxEmitter::get_planar_angle);
+	ClassDB::bind_method(D_METHOD("set_planar_angle_random", "degrees"), &FxEmitter::set_planar_angle_random);
+	ClassDB::bind_method(D_METHOD("get_planar_angle_random"), &FxEmitter::get_planar_angle_random);
+	ClassDB::bind_method(D_METHOD("set_fade_near_begin", "distance"), &FxEmitter::set_fade_near_begin);
+	ClassDB::bind_method(D_METHOD("get_fade_near_begin"), &FxEmitter::get_fade_near_begin);
+	ClassDB::bind_method(D_METHOD("set_fade_near_end", "distance"), &FxEmitter::set_fade_near_end);
+	ClassDB::bind_method(D_METHOD("get_fade_near_end"), &FxEmitter::get_fade_near_end);
+	ClassDB::bind_method(D_METHOD("set_fade_far_begin", "distance"), &FxEmitter::set_fade_far_begin);
+	ClassDB::bind_method(D_METHOD("get_fade_far_begin"), &FxEmitter::get_fade_far_begin);
+	ClassDB::bind_method(D_METHOD("set_fade_far_end", "distance"), &FxEmitter::set_fade_far_end);
+	ClassDB::bind_method(D_METHOD("get_fade_far_end"), &FxEmitter::get_fade_far_end);
 	ClassDB::bind_method(D_METHOD("set_shape", "shape"), &FxEmitter::set_shape);
 	ClassDB::bind_method(D_METHOD("get_shape"), &FxEmitter::get_shape);
 	ClassDB::bind_method(D_METHOD("set_shape_extents", "extents"), &FxEmitter::set_shape_extents);
@@ -406,17 +506,25 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "spawn_rate", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:/s"), "set_spawn_rate", "get_spawn_rate");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "burst_count", PROPERTY_HINT_RANGE, "0,65536,1,or_greater"), "set_burst_count", "get_burst_count");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lifetime", PROPERTY_HINT_RANGE, "0.001,600,0.001,or_greater,suffix:s"), "set_lifetime", "get_lifetime");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lifetime_random", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_lifetime_random", "get_lifetime_random");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lifetime_random", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater"), "set_lifetime_random", "get_lifetime_random");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "emission_duration", PROPERTY_HINT_RANGE, "0,600,0.01,or_greater,suffix:s"), "set_emission_duration", "get_emission_duration");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "local_space"), "set_local_space", "is_local_space");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "emitter_active"), "set_emitter_active", "is_emitter_active");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "variation_mode", PROPERTY_HINT_ENUM, "Relative,Absolute"), "set_variation_mode", "get_variation_mode");
 	ADD_GROUP("Shape", "");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "shape", PROPERTY_HINT_ENUM, "Point,Box,Sphere,Cylinder"), "set_shape", "get_shape");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "shape_extents", PROPERTY_HINT_NONE, "suffix:m"), "set_shape_extents", "get_shape_extents");
+	ADD_PROPERTY(PropertyInfo(Variant::TRANSFORM3D, "emitter_transform", PROPERTY_HINT_NONE, "suffix:m"), "set_emitter_transform", "get_emitter_transform");
 	ADD_GROUP("Velocity", "");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "direction"), "set_direction", "get_direction");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "direction_mode", PROPERTY_HINT_ENUM, "Cone,Angles"), "set_direction_mode", "get_direction_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "spread", PROPERTY_HINT_RANGE, "0,180,0.1,degrees"), "set_spread", "get_spread");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "declination", PROPERTY_HINT_RANGE, "-180,180,0.1,degrees"), "set_declination", "get_declination");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "declination_random", PROPERTY_HINT_RANGE, "0,180,0.1,degrees"), "set_declination_random", "get_declination_random");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "planar_angle", PROPERTY_HINT_RANGE, "-360,360,0.1,degrees"), "set_planar_angle", "get_planar_angle");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "planar_angle_random", PROPERTY_HINT_RANGE, "0,180,0.1,degrees"), "set_planar_angle_random", "get_planar_angle_random");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed", PROPERTY_HINT_RANGE, "-100,100,0.001,or_less,or_greater,suffix:m/s"), "set_speed", "get_speed");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed_random", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_speed_random", "get_speed_random");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed_random", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater"), "set_speed_random", "get_speed_random");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "inherit_velocity", PROPERTY_HINT_RANGE, "-2,2,0.001"), "set_inherit_velocity", "get_inherit_velocity");
 	ADD_GROUP("Forces", "");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "gravity", PROPERTY_HINT_NONE, U"suffix:m/s²"), "set_gravity", "get_gravity");
@@ -431,7 +539,7 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "angular_speed_random", PROPERTY_HINT_RANGE, U"0,720,0.1,or_greater,suffix:°/s"), "set_angular_speed_random", "get_angular_speed_random");
 	ADD_GROUP("Size and Colour", "");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "size", PROPERTY_HINT_RANGE, "0,100,0.001,or_greater,suffix:m"), "set_size", "get_size");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "size_random", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_size_random", "get_size_random");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "size_random", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater"), "set_size_random", "get_size_random");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "size_curve", PROPERTY_HINT_RESOURCE_TYPE, "Curve"), "set_size_curve", "get_size_curve");
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "color"), "set_color", "get_color");
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "color_ramp", PROPERTY_HINT_RESOURCE_TYPE, "Gradient"), "set_color_ramp", "get_color_ramp");
@@ -454,6 +562,11 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "medium_max_radius", PROPERTY_HINT_RANGE, "1,8,0.01,suffix:voxels"), "set_medium_max_radius", "get_medium_max_radius");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "medium_conserve_mass"), "set_medium_conserve_mass", "is_medium_conserving_mass");
 	ADD_PROPERTY(PropertyInfo(Variant::AABB, "visibility_aabb", PROPERTY_HINT_NONE, "suffix:m"), "set_visibility_aabb", "get_visibility_aabb");
+	ADD_GROUP("Distance Fade", "fade_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_near_begin", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_near_begin", "get_fade_near_begin");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_near_end", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_near_end", "get_fade_near_end");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_far_begin", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_far_begin", "get_fade_far_begin");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_far_end", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_far_end", "get_fade_far_end");
 
 	BIND_ENUM_CONSTANT(SHAPE_POINT);
 	BIND_ENUM_CONSTANT(SHAPE_BOX);
@@ -464,6 +577,10 @@ void FxEmitter::_bind_methods() {
 	BIND_ENUM_CONSTANT(RENDER_MEDIUM);
 	BIND_ENUM_CONSTANT(FLIPBOOK_OVER_LIFE);
 	BIND_ENUM_CONSTANT(FLIPBOOK_FPS);
+	BIND_ENUM_CONSTANT(DIRECTION_CONE);
+	BIND_ENUM_CONSTANT(DIRECTION_ANGLES);
+	BIND_ENUM_CONSTANT(VARIATION_RELATIVE);
+	BIND_ENUM_CONSTANT(VARIATION_ABSOLUTE);
 }
 
 void FxSystem::set_emitters(const TypedArray<FxEmitter> &p_emitters) {
@@ -476,12 +593,20 @@ void FxSystem::set_preprocess(float p_seconds) {
 	emit_changed();
 }
 
+void FxSystem::set_speed_scale(float p_scale) {
+	speed_scale = MAX(p_scale, 0.0f);
+	emit_changed();
+}
+
 void FxSystem::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_emitters", "emitters"), &FxSystem::set_emitters);
 	ClassDB::bind_method(D_METHOD("get_emitters"), &FxSystem::get_emitters);
 	ClassDB::bind_method(D_METHOD("set_preprocess", "seconds"), &FxSystem::set_preprocess);
 	ClassDB::bind_method(D_METHOD("get_preprocess"), &FxSystem::get_preprocess);
+	ClassDB::bind_method(D_METHOD("set_speed_scale", "scale"), &FxSystem::set_speed_scale);
+	ClassDB::bind_method(D_METHOD("get_speed_scale"), &FxSystem::get_speed_scale);
 
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "emitters", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("FxEmitter")), "set_emitters", "get_emitters");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "preprocess", PROPERTY_HINT_RANGE, "0,60,0.01,suffix:s"), "set_preprocess", "get_preprocess");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "speed_scale", PROPERTY_HINT_RANGE, "0,8,0.001,or_greater"), "set_speed_scale", "get_speed_scale");
 }

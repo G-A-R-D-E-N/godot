@@ -17,6 +17,8 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_STATIC_MESH_ROTATION 8u
 #define FX_STATIC_FLIPBOOK_FPS 16u
 #define FX_STATIC_CONSERVE_MASS 32u
+#define FX_STATIC_DIRECTION_ANGLES 64u
+#define FX_STATIC_VARIATION_ABSOLUTE 128u
 #define FX_SPLAT_MAX_AMOUNT 1048576.0
 
 #define FX_DISPATCH_WRITE 1u
@@ -42,6 +44,7 @@ struct EmitterParams {
 	vec4 flipbook;
 	vec4 color;
 	vec4 collision;
+	vec4 angles;
 	uvec4 info;
 	float size_curve[FX_CURVE_SAMPLES];
 	vec4 color_curve[FX_CURVE_SAMPLES];
@@ -147,11 +150,11 @@ void main() {
 	float t = clamp(part.position_age.w / part.velocity_life.w, 0.0, 1.0);
 	vec3 pos = part.position_age.xyz;
 	vec3 l = vec3(dot(push.lattice_x.xyz, pos) + push.lattice_x.w, dot(push.lattice_y.xyz, pos) + push.lattice_y.w, dot(push.lattice_z.xyz, pos) + push.lattice_z.w);
-	float radius_m = 0.5 * params.p.size.x * part.spin.z * fx_curve_size(t);
+	float radius_m = 0.5 * part.spin.z * fx_curve_size(t);
 	float radius = clamp(radius_m * push.splat.y, 1.0, push.splat.w);
 	float density = push.splat.z * params.p.color.a * fx_curve_color(t).a;
 	if ((params.p.info.y & FX_STATIC_CONSERVE_MASS) != 0u) {
-		float birth = clamp(0.5 * params.p.size.x * part.spin.z * fx_curve_size(0.0) * push.splat.y, 1.0, push.splat.w);
+		float birth = clamp(0.5 * part.spin.z * fx_curve_size(0.0) * push.splat.y, 1.0, push.splat.w);
 		float ratio = birth / radius;
 		density *= ratio * ratio * ratio;
 	}
@@ -246,6 +249,15 @@ vec3 fx_cone(vec3 p_axis, float p_cos_spread, inout uint r_seed) {
 	return normalize(p_axis * c + (t * cos(a) + b * sin(a)) * s);
 }
 
+vec3 fx_angles(vec3 p_axis, vec4 p_angles, inout uint r_seed) {
+	float declination = p_angles.x + (fx_rand(r_seed) * 2.0 - 1.0) * p_angles.y;
+	float azimuth = p_angles.z + (fx_rand(r_seed) * 2.0 - 1.0) * p_angles.w;
+	vec3 ref = abs(p_axis.x) < 0.999 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, -1.0);
+	vec3 x_axis = normalize(ref - p_axis * dot(p_axis, ref));
+	vec3 y_axis = cross(p_axis, x_axis);
+	return normalize(p_axis * cos(declination) + (x_axis * cos(azimuth) + y_axis * sin(azimuth)) * sin(declination));
+}
+
 vec3 fx_xform(EmitterFrame p_frame, vec3 p_pos) {
 	return vec3(dot(p_frame.emitter_x.xyz, p_pos) + p_frame.emitter_x.w, dot(p_frame.emitter_y.xyz, p_pos) + p_frame.emitter_y.w, dot(p_frame.emitter_z.xyz, p_pos) + p_frame.emitter_z.w);
 }
@@ -266,7 +278,7 @@ void fx_write(uint p_instance, Particle p_part) {
 		return;
 	}
 	float t = clamp(p_part.position_age.w / p_part.velocity_life.w, 0.0, 1.0);
-	float s = max(params.p.size.x * p_part.spin.z * fx_curve_size(t), 0.0);
+	float s = max(p_part.spin.z * fx_curve_size(t), 0.0);
 	vec3 pos = p_part.position_age.xyz;
 	float rot = p_part.spin.x;
 	vec3 r0 = vec3(s, 0.0, 0.0);
@@ -328,16 +340,21 @@ void main() {
 	if (spawned) {
 		uint seed = fx_hash(frame.spawn.w ^ fx_hash(frame.spawn.z + k));
 		vec3 local = fx_shape_point(seed);
-		vec3 dir = fx_cone(normalize(params.p.direction_spread.xyz), params.p.direction_spread.w, seed);
-		float speed = params.p.speed.x * (1.0 + (fx_rand(seed) * 2.0 - 1.0) * params.p.speed.y);
+		bool absolute = (params.p.info.y & FX_STATIC_VARIATION_ABSOLUTE) != 0u;
+		vec3 axis = normalize(params.p.direction_spread.xyz);
+		vec3 dir = (params.p.info.y & FX_STATIC_DIRECTION_ANGLES) != 0u ? fx_angles(axis, params.p.angles, seed) : fx_cone(axis, params.p.direction_spread.w, seed);
+		float speed_r = fx_rand(seed) * 2.0 - 1.0;
+		float speed = absolute ? params.p.speed.x + speed_r * params.p.speed.y : params.p.speed.x * (1.0 + speed_r * params.p.speed.y);
 		vec3 velocity = normalize(fx_basis(frame, dir)) * speed + frame.velocity_dt.xyz * params.p.speed.z;
-		float life = params.p.flipbook.w * (1.0 - params.p.speed.w * fx_rand(seed));
+		float life_r = fx_rand(seed);
+		float life = absolute ? params.p.flipbook.w + (life_r * 2.0 - 1.0) * params.p.speed.w : params.p.flipbook.w * (1.0 - params.p.speed.w * life_r);
 		float age = dt * (1.0 - (float(k) + 0.5) / float(max(spawn_count, 1u)));
 		part.position_age = vec4(fx_xform(frame, local) + (velocity - frame.velocity_dt.xyz) * age, age);
 		part.velocity_life = vec4(velocity, max(life, 1.0e-3));
 		part.spin.x = params.p.rotation.x + (fx_rand(seed) * 2.0 - 1.0) * params.p.rotation.y;
 		part.spin.y = params.p.rotation.z + (fx_rand(seed) * 2.0 - 1.0) * params.p.rotation.w;
-		part.spin.z = max(1.0 + (fx_rand(seed) * 2.0 - 1.0) * params.p.size.y, 0.0);
+		float size_r = fx_rand(seed) * 2.0 - 1.0;
+		part.spin.z = max(absolute ? params.p.size.x + size_r * params.p.size.y : params.p.size.x * (1.0 + size_r * params.p.size.y), 0.0);
 		part.spin.w = 0.0;
 		part.extra.x = 0.0;
 		part.extra.y = (params.p.info.y & FX_STATIC_FLIPBOOK_RANDOM) != 0u ? floor(fx_rand(seed) * max(params.p.flipbook.x, 1.0)) : 0.0;

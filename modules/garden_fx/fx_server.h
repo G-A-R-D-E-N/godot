@@ -2,6 +2,7 @@
 
 #include "fx_assets.h"
 
+#include "core/math/vector4.h"
 #include "core/object/object.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
@@ -72,6 +73,7 @@ private:
 		bool reset = true;
 		bool has_previous = false;
 		Vector3 previous_origin;
+		Vector4 fade;
 		double since_spawn = 1.0e9;
 	};
 

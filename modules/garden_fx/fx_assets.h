@@ -4,6 +4,7 @@
 #include "core/math/aabb.h"
 #include "core/math/color.h"
 #include "core/math/plane.h"
+#include "core/math/transform_3d.h"
 #include "core/variant/typed_array.h"
 #include "scene/resources/curve.h"
 #include "scene/resources/gradient.h"
@@ -21,6 +22,8 @@ enum StaticFlags : uint32_t {
 	STATIC_MESH_ROTATION = 8,
 	STATIC_FLIPBOOK_FPS = 16,
 	STATIC_CONSERVE_MASS = 32,
+	STATIC_DIRECTION_ANGLES = 64,
+	STATIC_VARIATION_ABSOLUTE = 128,
 };
 
 struct EmitterParamsGPU {
@@ -33,11 +36,12 @@ struct EmitterParamsGPU {
 	float flipbook[4];
 	float color[4];
 	float collision[4];
+	float angles[4];
 	uint32_t info[4];
 	float size_curve[CURVE_SAMPLES];
 	float color_curve[CURVE_SAMPLES * 4];
 };
-static_assert(sizeof(EmitterParamsGPU) == 800, "EmitterParamsGPU must match EmitterParams in fx_sim.glsl");
+static_assert(sizeof(EmitterParamsGPU) == 816, "EmitterParamsGPU must match EmitterParams in fx_sim.glsl");
 
 struct EmitterFrameGPU {
 	float emitter_rows[12];
@@ -72,6 +76,16 @@ public:
 		FLIPBOOK_FPS,
 	};
 
+	enum DirectionMode {
+		DIRECTION_CONE,
+		DIRECTION_ANGLES,
+	};
+
+	enum VariationMode {
+		VARIATION_RELATIVE,
+		VARIATION_ABSOLUTE,
+	};
+
 private:
 	int capacity = 256;
 	float spawn_rate = 32.0f;
@@ -80,10 +94,18 @@ private:
 	float lifetime_random = 0.0f;
 	float emission_duration = 0.0f;
 	bool local_space = false;
+	bool emitter_active = true;
+	VariationMode variation_mode = VARIATION_RELATIVE;
 	Shape shape = SHAPE_POINT;
 	Vector3 shape_extents = Vector3(0.5, 0.5, 0.5);
+	Transform3D emitter_transform;
 	Vector3 direction = Vector3(0, 1, 0);
+	DirectionMode direction_mode = DIRECTION_CONE;
 	float spread = 15.0f;
+	float declination = 0.0f;
+	float declination_random = 0.0f;
+	float planar_angle = 0.0f;
+	float planar_angle_random = 180.0f;
 	float speed = 1.0f;
 	float speed_random = 0.0f;
 	float inherit_velocity = 0.0f;
@@ -117,6 +139,10 @@ private:
 	float medium_max_radius = 3.0f;
 	bool medium_conserve_mass = true;
 	AABB visibility_aabb = AABB(Vector3(-4, -4, -4), Vector3(8, 8, 8));
+	float fade_near_begin = 0.0f;
+	float fade_near_end = 0.0f;
+	float fade_far_begin = 0.0f;
+	float fade_far_end = 0.0f;
 	uint64_t revision = 1;
 
 	void _changed();
@@ -127,6 +153,7 @@ protected:
 public:
 	uint64_t get_revision() const { return revision; }
 	void fill_params(GardenFx::EmitterParamsGPU &r_params) const;
+	float get_max_lifetime() const;
 
 	void set_capacity(int p_capacity);
 	int get_capacity() const { return capacity; }
@@ -142,14 +169,30 @@ public:
 	float get_emission_duration() const { return emission_duration; }
 	void set_local_space(bool p_local);
 	bool is_local_space() const { return local_space; }
+	void set_emitter_active(bool p_active);
+	bool is_emitter_active() const { return emitter_active; }
+	void set_variation_mode(VariationMode p_mode);
+	VariationMode get_variation_mode() const { return variation_mode; }
 	void set_shape(Shape p_shape);
 	Shape get_shape() const { return shape; }
 	void set_shape_extents(const Vector3 &p_extents);
 	Vector3 get_shape_extents() const { return shape_extents; }
+	void set_emitter_transform(const Transform3D &p_transform);
+	Transform3D get_emitter_transform() const { return emitter_transform; }
 	void set_direction(const Vector3 &p_direction);
 	Vector3 get_direction() const { return direction; }
 	void set_spread(float p_degrees);
 	float get_spread() const { return spread; }
+	void set_direction_mode(DirectionMode p_mode);
+	DirectionMode get_direction_mode() const { return direction_mode; }
+	void set_declination(float p_degrees);
+	float get_declination() const { return declination; }
+	void set_declination_random(float p_degrees);
+	float get_declination_random() const { return declination_random; }
+	void set_planar_angle(float p_degrees);
+	float get_planar_angle() const { return planar_angle; }
+	void set_planar_angle_random(float p_degrees);
+	float get_planar_angle_random() const { return planar_angle_random; }
 	void set_speed(float p_speed);
 	float get_speed() const { return speed; }
 	void set_speed_random(float p_random);
@@ -216,17 +259,28 @@ public:
 	bool is_medium_conserving_mass() const { return medium_conserve_mass; }
 	void set_visibility_aabb(const AABB &p_aabb);
 	AABB get_visibility_aabb() const { return visibility_aabb; }
+	void set_fade_near_begin(float p_distance);
+	float get_fade_near_begin() const { return fade_near_begin; }
+	void set_fade_near_end(float p_distance);
+	float get_fade_near_end() const { return fade_near_end; }
+	void set_fade_far_begin(float p_distance);
+	float get_fade_far_begin() const { return fade_far_begin; }
+	void set_fade_far_end(float p_distance);
+	float get_fade_far_end() const { return fade_far_end; }
 };
 
 VARIANT_ENUM_CAST(FxEmitter::Shape);
 VARIANT_ENUM_CAST(FxEmitter::RenderMode);
 VARIANT_ENUM_CAST(FxEmitter::FlipbookMode);
+VARIANT_ENUM_CAST(FxEmitter::DirectionMode);
+VARIANT_ENUM_CAST(FxEmitter::VariationMode);
 
 class FxSystem : public Resource {
 	GDCLASS(FxSystem, Resource);
 
 	TypedArray<FxEmitter> emitters;
 	float preprocess = 0.0f;
+	float speed_scale = 1.0f;
 
 
 protected:
@@ -237,4 +291,6 @@ public:
 	TypedArray<FxEmitter> get_emitters() const { return emitters; }
 	void set_preprocess(float p_seconds);
 	float get_preprocess() const { return preprocess; }
+	void set_speed_scale(float p_scale);
+	float get_speed_scale() const { return speed_scale; }
 };

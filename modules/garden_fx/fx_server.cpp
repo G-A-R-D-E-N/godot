@@ -51,6 +51,10 @@ Ref<Material> FxServer::_get_default_material() {
 	return default_material;
 }
 
+static Vector4 _fx_fade(const Ref<FxEmitter> &p_emitter) {
+	return Vector4(p_emitter->get_fade_near_begin(), p_emitter->get_fade_near_end(), p_emitter->get_fade_far_begin(), p_emitter->get_fade_far_end());
+}
+
 Transform3D FxServer::_sim_to_world(const Instance *p_instance, const EmitterState &p_state) const {
 	return p_state.local_space ? p_instance->transform : Transform3D(Basis(), p_instance->anchor);
 }
@@ -101,6 +105,7 @@ void FxServer::_build_emitters(Instance *p_instance) {
 		es.cast_shadows = em->is_casting_shadows();
 		es.local_space = em->is_local_space();
 		es.aabb = em->get_visibility_aabb();
+		es.fade = _fx_fade(em);
 		if (es.render_mode != FxEmitter::RENDER_MEDIUM && rs) {
 			Ref<Mesh> mesh = es.mesh.is_valid() ? es.mesh : _get_default_quad();
 			Ref<Material> material = es.material.is_valid() ? es.material : (es.mesh.is_valid() ? Ref<Material>() : _get_default_material());
@@ -112,6 +117,18 @@ void FxServer::_build_emitters(Instance *p_instance) {
 				rs->instance_geometry_set_material_override(es.instance, material->get_rid());
 			}
 			rs->instance_geometry_set_cast_shadows_setting(es.instance, es.cast_shadows ? RSE::SHADOW_CASTING_SETTING_ON : RSE::SHADOW_CASTING_SETTING_OFF);
+			float near_begin = float(es.fade.x);
+			float near_end = MAX(float(es.fade.y), near_begin);
+			float far_begin = float(es.fade.z);
+			float far_end = MAX(float(es.fade.w), far_begin);
+			float begin = near_end > 0.0f ? 0.5f * (near_begin + near_end) : 0.0f;
+			float end = far_end > 0.0f ? 0.5f * (far_begin + far_end) : 0.0f;
+			if (begin > 0.0f || end > 0.0f) {
+				float begin_margin = 0.5f * (near_end - near_begin);
+				float end_margin = 0.5f * (far_end - far_begin);
+				RSE::VisibilityRangeFadeMode mode = (begin_margin > 0.0f || end_margin > 0.0f) ? RSE::VISIBILITY_RANGE_FADE_SELF : RSE::VISIBILITY_RANGE_FADE_DISABLED;
+				rs->instance_geometry_set_visibility_range(es.instance, begin, end, begin_margin, end_margin, mode);
+			}
 		}
 		p_instance->emitters.push_back(es);
 	}
@@ -143,7 +160,7 @@ bool FxServer::_needs_rebuild(const Instance *p_instance) const {
 		if (es.revision == em->get_revision()) {
 			continue;
 		}
-		if (es.capacity != uint32_t(em->get_capacity()) || es.render_mode != em->get_render_mode() || es.mesh != em->get_mesh() || es.material != em->get_material() || es.cast_shadows != em->is_casting_shadows() || es.local_space != em->is_local_space() || es.aabb != em->get_visibility_aabb()) {
+		if (es.capacity != uint32_t(em->get_capacity()) || es.render_mode != em->get_render_mode() || es.mesh != em->get_mesh() || es.material != em->get_material() || es.cast_shadows != em->is_casting_shadows() || es.local_space != em->is_local_space() || es.aabb != em->get_visibility_aabb() || es.fade != _fx_fade(em)) {
 			return true;
 		}
 	}
@@ -177,8 +194,9 @@ void FxServer::_frame_pre_draw() {
 		if (inst->emitters.is_empty()) {
 			continue;
 		}
-		double dt = inst->paused ? 0.0 : step * double(inst->speed_scale);
-		double raw_dt = inst->paused ? 0.0 : raw_step * double(inst->speed_scale);
+		double scale = double(inst->speed_scale) * (inst->system.is_valid() ? double(inst->system->get_speed_scale()) : 1.0);
+		double dt = inst->paused ? 0.0 : step * scale;
+		double raw_dt = inst->paused ? 0.0 : raw_step * scale;
 		uint32_t pre_iterations = 0;
 		double pre_dt = 0.0;
 		if (inst->preprocess_pending) {
@@ -209,6 +227,7 @@ void FxServer::_frame_pre_draw() {
 				source_plane.normalize();
 			}
 			Plane plane = sim_emitter.xform(source_plane);
+			Transform3D emit_xform = sim_emitter * em->get_emitter_transform();
 			pe.sim_to_world = _sim_to_world(inst, es);
 			if (es.render_mode == FxEmitter::RENDER_MEDIUM) {
 				pe.medium_target = inst->medium_target;
@@ -221,8 +240,8 @@ void FxServer::_frame_pre_draw() {
 			for (uint32_t it = 0; it < pe.frame_count; it++) {
 				double d = it < pre_iterations ? pre_dt : dt;
 				float duration = em->get_emission_duration();
-				bool active = inst->emitting && (duration <= 0.0f || es.time < double(duration));
-				if (active) {
+				bool spawn_now = inst->emitting && em->is_emitter_active() && (duration <= 0.0f || es.time < double(duration));
+				if (spawn_now) {
 					es.spawn_accum += double(em->get_spawn_rate()) * d;
 					if (!es.burst_done) {
 						es.spawn_accum += double(em->get_burst_count());
@@ -234,10 +253,10 @@ void FxServer::_frame_pre_draw() {
 				uint32_t count = uint32_t(MIN(whole, double(es.capacity)));
 				es.since_spawn = count > 0 ? 0.0 : es.since_spawn + d;
 				GardenFx::EmitterFrameGPU f = {};
-				_fx_store_rows(sim_emitter, f.emitter_rows);
+				_fx_store_rows(emit_xform, f.emitter_rows);
 				Vector3 velocity;
 				if (es.has_previous && raw_dt > 0.0 && it == pre_iterations) {
-					velocity = (sim_emitter.origin - es.previous_origin) / raw_dt;
+					velocity = (emit_xform.origin - es.previous_origin) / raw_dt;
 					if (velocity.length_squared() > MAX_INHERIT_SPEED * MAX_INHERIT_SPEED) {
 						velocity = Vector3();
 					}
@@ -260,11 +279,11 @@ void FxServer::_frame_pre_draw() {
 				es.time += d;
 				packet.frames.push_back(f);
 			}
-			es.previous_origin = sim_emitter.origin;
+			es.previous_origin = emit_xform.origin;
 			es.has_previous = true;
 			float duration = em->get_emission_duration();
-			bool spawning = inst->emitting && (duration <= 0.0f || es.time < double(duration));
-			double longest = double(em->get_lifetime()) * (1.0 + double(em->get_lifetime_random()));
+			bool spawning = inst->emitting && em->is_emitter_active() && (duration <= 0.0f || es.time < double(duration));
+			double longest = double(em->get_max_lifetime());
 			if (!inst->paused && (spawning || es.since_spawn < longest)) {
 				active = true;
 			}

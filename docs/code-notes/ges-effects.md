@@ -130,7 +130,20 @@
 
 ## modules/garden_fx/fx_assets.h:FxEmitter
 
-- **One emitter's description,** baked to `EmitterParamsGPU` (800 bytes) when its revision changes. The size curve and colour ramp are sampled 32 times.
+- **One emitter's description,** baked to `EmitterParamsGPU` (816 bytes) when its revision changes. The size curve and colour ramp are sampled 32 times.
+- **Direction modes:**
+  - Cone (the default): a cone of half-angle `spread` around `direction`, uniform in solid angle.
+  - Angles (FO4 NiPSysEmitter): the polar angle from `direction` is `declination ± declination_random`, the azimuth is `planar_angle ± planar_angle_random`, both uniform in angle.
+  - The azimuth is measured from the emitter's local X axis made perpendicular to `direction`, turning towards `direction × X` (or from −Z when `direction` is along X). With `direction` up, X is 0° and −Z is 90°, which is FO4's X and Y after the Z-up to Y-up conversion.
+- **Variation modes:**
+  - Relative (the default): `speed_random`, `size_random` and `lifetime_random` are fractions, used up to 1. Speed and size are the base times (1 ± r); life is the base times (1 − r·u), one-sided.
+  - Absolute (FO4 NIF amounts): value = base ± amount, uniform, symmetric for all three. Life is floored at 1 ms and size at 0. Speed may go negative, which reverses the direction.
+  - The FO4 meaning of a variation amount (half width or full width) is not stated in nif.xml; the converter decides, and this mode takes the half width.
+- **The birth size lives in the particle** (`spin.z` is the absolute size at birth, with its variation), so a later size change applies to new particles only. The size curve multiplies it over life, in the MultiMesh write and in the splat radius.
+- **`emitter_transform`** places and aims the emission volume inside the effect (FO4's Emitter Object and node transform). It moves the emitter rows: spawn positions, the direction basis, the radial-acceleration centre and the point whose motion `inherit_velocity` follows. It does not move the collision plane or `visibility_aabb`, which stay in the effect's own space.
+- **`emitter_active`** off stops spawning but lets live particles finish (FO4's saved Active flag).
+- **Distance fade:** `fade_near_begin..fade_near_end` fades the emitter in and `fade_far_begin..fade_far_end` fades it out, in metres from the camera, through the instance visibility range in self-fade mode. The threshold is each pair's midpoint and the margin is half its span. Zero ends switch that side off, and a zero span gives a hard cut instead of a fade. Medium emitters have no instance, so the fade does not apply to their splats.
+- `FxSystem.speed_scale` multiplies the step for every emitter of the system (FO4's update controller Frequency), on top of the instance's own speed scale.
 - Every setter bumps `revision`; a structure change (capacity, render mode, mesh, material, shadows, bounds, local space) makes the server rebuild the emitter's render objects.
 - Render modes: sprite (a MultiMesh of camera-facing quads, `BILLBOARD_PARTICLES`), mesh (a MultiMesh of the given mesh), medium (no geometry; the particles splat density into a `MediumInstance3D` set to particles).
 
@@ -148,9 +161,9 @@
 - **Slots:** a ring, one slot per particle, no free list. A slot keeps its index for its whole life, so its previous transform is in the same place and motion vectors are right. A newborn writes both halves.
 - **Spaces:** world-space emitters simulate relative to an anchor (the first position), drawn at a translation to the anchor, so floats keep their precision near the effect. Local-space emitters simulate in the node's space and draw at its transform.
 - **Seeds:** 0 on the node means a seed from the node's position, so two placements of the same effect differ but one placement repeats.
-- **Time:** the step is the process step times the effective time scale (the game scale times the debugger's user scale, 0 when frozen), capped at 0.1 s, times the instance's speed scale. A paused node (by the tree's pause) steps 0.
+- **Time:** the step is the process step times the effective time scale (the game scale times the debugger's user scale, 0 when frozen), capped at 0.1 s, times the instance's speed scale and the system's `speed_scale`. A paused node (by the tree's pause) steps 0.
 - **Emitter velocity** for `inherit_velocity` comes from the real step, not the capped one, and is dropped above 100 m/s (a teleport). It restarts after the instance was hidden.
-- **Redraws:** while a visible unpaused emitter is still spawning, or spawned within its longest life (lifetime × (1 + lifetime_random)), `frame_post_draw` asks for another frame, so effects keep moving in low-processor mode and in the editor, as GPUParticles do. A finished effect stops asking. Turning emitting back on asks for one frame to restart the loop.
+- **Redraws:** while a visible unpaused emitter is still spawning, or spawned within its longest life (`get_max_lifetime()`: the lifetime in relative mode, lifetime + lifetime_random in absolute mode), `frame_post_draw` asks for another frame, so effects keep moving in low-processor mode and in the editor, as GPUParticles do. A finished effect stops asking. Turning emitting back on asks for one frame to restart the loop.
 - **The default sprite material** keeps the instance scale (`FLAG_BILLBOARD_KEEP_SCALE`), since the particle size is in the MultiMesh transform. A sprite material of your own needs the same flag.
 - Collision planes are normalised before they are moved into sim space; `Transform3D::xform(Plane)` assumes a unit normal.
 - **GPU timing:** the render-thread callable runs before `_draw` opens the frame with "Frame Begin", so without a timestamp of its own the sim would sit outside the frame's timed span. It captures "Garden Fx Simulation" before its uploads, which puts the sim inside the frame total under its own name.
