@@ -25,14 +25,19 @@ enum StaticFlags : uint32_t {
 	STATIC_CONSERVE_MASS = 32,
 	STATIC_DIRECTION_ANGLES = 64,
 	STATIC_VARIATION_ABSOLUTE = 128,
+	STATIC_SPEED_ASPECT = 256,
+	STATIC_FLIPBOOK_HOLD = 512,
 };
+
+static constexpr uint32_t EMISSION_HEADER = 4;
+static constexpr uint32_t EMISSION_MAX_ELEMENTS = 1 << 18;
 
 struct EmitterParamsGPU {
 	float shape_extents[4];
 	float direction_spread[4];
 	float speed[4];
-	float gravity_drag[4];
-	float rotation[4];
+	float aspect[4];
+	float flipbook_range[4];
 	float size[4];
 	float flipbook[4];
 	float color[4];
@@ -68,6 +73,7 @@ public:
 		SHAPE_BOX,
 		SHAPE_SPHERE,
 		SHAPE_CYLINDER,
+		SHAPE_MESH,
 	};
 
 	enum RenderMode {
@@ -91,6 +97,25 @@ public:
 		VARIATION_ABSOLUTE,
 	};
 
+	enum MeshEmission {
+		MESH_EMIT_VERTICES,
+		MESH_EMIT_FACE_CENTERS,
+		MESH_EMIT_EDGE_CENTERS,
+		MESH_EMIT_FACE_SURFACE,
+		MESH_EMIT_EDGE_SURFACE,
+	};
+
+	enum MeshVelocity {
+		MESH_VELOCITY_DIRECTION,
+		MESH_VELOCITY_NORMALS,
+		MESH_VELOCITY_RANDOM,
+	};
+
+	enum Alignment {
+		ALIGN_CAMERA,
+		ALIGN_VELOCITY,
+	};
+
 private:
 	int capacity = 256;
 	float spawn_rate = 32.0f;
@@ -104,6 +129,12 @@ private:
 	Shape shape = SHAPE_POINT;
 	Vector3 shape_extents = Vector3(0.5, 0.5, 0.5);
 	Transform3D emitter_transform;
+	Ref<Mesh> emission_mesh;
+	MeshEmission mesh_emission = MESH_EMIT_VERTICES;
+	MeshVelocity mesh_velocity = MESH_VELOCITY_DIRECTION;
+	bool mesh_area_weighted = true;
+	mutable Vector<float> emission_cache;
+	mutable uint64_t emission_cache_revision = 0;
 	Vector3 direction = Vector3(0, 1, 0);
 	DirectionMode direction_mode = DIRECTION_CONE;
 	float spread = 15.0f;
@@ -132,11 +163,25 @@ private:
 	int flipbook_frames = 1;
 	float flipbook_fps = 15.0f;
 	bool flipbook_random_start = false;
+	int flipbook_start_frame = 0;
+	int flipbook_start_random = 0;
+	int flipbook_end_frame = -1;
+	int flipbook_loop_start = 0;
+	int flipbook_loop_start_random = 0;
+	bool flipbook_loop = true;
+	float flipbook_fps_random = 0.0f;
 	bool collision_enabled = false;
 	Plane collision_plane = Plane(Vector3(0, 1, 0), 0);
 	float collision_bounce = 0.3f;
 	float collision_friction = 0.2f;
 	RenderMode render_mode = RENDER_SPRITE;
+	Alignment alignment = ALIGN_CAMERA;
+	float aspect_ratio = 1.0f;
+	bool speed_aspect_enabled = false;
+	float speed_aspect_ratio = 1.0f;
+	float speed_aspect_low = 0.0f;
+	float speed_aspect_high = 1.0f;
+	float speed_stretch = 0.0f;
 	Ref<Mesh> mesh;
 	Ref<Material> material;
 	bool cast_shadows = false;
@@ -152,6 +197,8 @@ private:
 	uint64_t revision = 1;
 
 	void _changed();
+	int _flipbook_end() const;
+	Vector<float> _bake_emission() const;
 
 protected:
 	static void _bind_methods();
@@ -163,6 +210,7 @@ public:
 	void fill_dynamic(GardenFx::EmitterDynamic &r_dynamic) const;
 	void store_dynamic(const GardenFx::EmitterDynamic &p_dynamic, GardenFx::EmitterFrameGPU &r_frame) const;
 	float get_dynamic_max_lifetime(const GardenFx::EmitterDynamic &p_dynamic) const;
+	Vector<float> get_emission_data() const;
 
 	void set_capacity(int p_capacity);
 	int get_capacity() const { return capacity; }
@@ -186,6 +234,14 @@ public:
 	Shape get_shape() const { return shape; }
 	void set_shape_extents(const Vector3 &p_extents);
 	Vector3 get_shape_extents() const { return shape_extents; }
+	void set_emission_mesh(const Ref<Mesh> &p_mesh);
+	Ref<Mesh> get_emission_mesh() const { return emission_mesh; }
+	void set_mesh_emission(MeshEmission p_mode);
+	MeshEmission get_mesh_emission() const { return mesh_emission; }
+	void set_mesh_velocity(MeshVelocity p_mode);
+	MeshVelocity get_mesh_velocity() const { return mesh_velocity; }
+	void set_mesh_area_weighted(bool p_weighted);
+	bool is_mesh_area_weighted() const { return mesh_area_weighted; }
 	void set_emitter_transform(const Transform3D &p_transform);
 	Transform3D get_emitter_transform() const { return emitter_transform; }
 	void set_direction(const Vector3 &p_direction);
@@ -244,6 +300,20 @@ public:
 	float get_flipbook_fps() const { return flipbook_fps; }
 	void set_flipbook_random_start(bool p_random);
 	bool is_flipbook_random_start() const { return flipbook_random_start; }
+	void set_flipbook_start_frame(int p_frame);
+	int get_flipbook_start_frame() const { return flipbook_start_frame; }
+	void set_flipbook_start_random(int p_frames);
+	int get_flipbook_start_random() const { return flipbook_start_random; }
+	void set_flipbook_end_frame(int p_frame);
+	int get_flipbook_end_frame() const { return flipbook_end_frame; }
+	void set_flipbook_loop_start(int p_frame);
+	int get_flipbook_loop_start() const { return flipbook_loop_start; }
+	void set_flipbook_loop_start_random(int p_frames);
+	int get_flipbook_loop_start_random() const { return flipbook_loop_start_random; }
+	void set_flipbook_loop(bool p_loop);
+	bool is_flipbook_loop() const { return flipbook_loop; }
+	void set_flipbook_fps_random(float p_fps);
+	float get_flipbook_fps_random() const { return flipbook_fps_random; }
 	void set_collision_enabled(bool p_enabled);
 	bool is_collision_enabled() const { return collision_enabled; }
 	void set_collision_plane(const Plane &p_plane);
@@ -254,6 +324,20 @@ public:
 	float get_collision_friction() const { return collision_friction; }
 	void set_render_mode(RenderMode p_mode);
 	RenderMode get_render_mode() const { return render_mode; }
+	void set_alignment(Alignment p_alignment);
+	Alignment get_alignment() const { return alignment; }
+	void set_aspect_ratio(float p_ratio);
+	float get_aspect_ratio() const { return aspect_ratio; }
+	void set_speed_aspect_enabled(bool p_enabled);
+	bool is_speed_aspect_enabled() const { return speed_aspect_enabled; }
+	void set_speed_aspect_ratio(float p_ratio);
+	float get_speed_aspect_ratio() const { return speed_aspect_ratio; }
+	void set_speed_aspect_low(float p_speed);
+	float get_speed_aspect_low() const { return speed_aspect_low; }
+	void set_speed_aspect_high(float p_speed);
+	float get_speed_aspect_high() const { return speed_aspect_high; }
+	void set_speed_stretch(float p_seconds);
+	float get_speed_stretch() const { return speed_stretch; }
 	void set_mesh(const Ref<Mesh> &p_mesh);
 	Ref<Mesh> get_mesh() const { return mesh; }
 	void set_material(const Ref<Material> &p_material);
@@ -285,6 +369,9 @@ VARIANT_ENUM_CAST(FxEmitter::RenderMode);
 VARIANT_ENUM_CAST(FxEmitter::FlipbookMode);
 VARIANT_ENUM_CAST(FxEmitter::DirectionMode);
 VARIANT_ENUM_CAST(FxEmitter::VariationMode);
+VARIANT_ENUM_CAST(FxEmitter::MeshEmission);
+VARIANT_ENUM_CAST(FxEmitter::MeshVelocity);
+VARIANT_ENUM_CAST(FxEmitter::Alignment);
 
 class FxSystem : public Resource {
 	GDCLASS(FxSystem, Resource);

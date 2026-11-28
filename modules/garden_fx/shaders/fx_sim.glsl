@@ -10,6 +10,15 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_SHAPE_BOX 1u
 #define FX_SHAPE_SPHERE 2u
 #define FX_SHAPE_CYLINDER 3u
+#define FX_SHAPE_MESH 4u
+
+#define FX_RENDER_SPRITE 0u
+#define FX_ALIGN_VELOCITY 1u
+#define FX_MESH_FACE_SURFACE 3u
+#define FX_MESH_EDGE_SURFACE 4u
+#define FX_MESH_VELOCITY_NORMALS 1u
+#define FX_MESH_VELOCITY_RANDOM 2u
+#define FX_EMISSION_HEADER 4u
 
 #define FX_STATIC_COLLIDE 1u
 #define FX_STATIC_FLIPBOOK_RANDOM 4u
@@ -18,6 +27,8 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_STATIC_CONSERVE_MASS 32u
 #define FX_STATIC_DIRECTION_ANGLES 64u
 #define FX_STATIC_VARIATION_ABSOLUTE 128u
+#define FX_STATIC_SPEED_ASPECT 256u
+#define FX_STATIC_FLIPBOOK_HOLD 512u
 #define FX_SPLAT_MAX_AMOUNT 1048576.0
 
 #define FX_DISPATCH_WRITE 1u
@@ -37,8 +48,8 @@ struct EmitterParams {
 	vec4 shape_extents;
 	vec4 direction_spread;
 	vec4 speed;
-	vec4 gravity_drag;
-	vec4 rotation;
+	vec4 aspect;
+	vec4 flipbook_range;
 	vec4 size;
 	vec4 flipbook;
 	vec4 color;
@@ -101,6 +112,11 @@ layout(set = 0, binding = 3, std430) restrict writeonly buffer Instances {
 	float data[];
 }
 instances;
+
+layout(set = 0, binding = 5, std430) restrict readonly buffer Emission {
+	float data[];
+}
+emission;
 
 layout(push_constant, std430) uniform SimPush {
 	uint frame_index;
@@ -242,6 +258,48 @@ vec3 fx_shape_point(inout uint r_seed) {
 	return vec3(0.0);
 }
 
+vec3 fx_emission_vec(uint p_index) {
+	return vec3(emission.data[p_index], emission.data[p_index + 1u], emission.data[p_index + 2u]);
+}
+
+vec3 fx_mesh_point(inout uint r_seed, out vec3 r_normal) {
+	r_normal = vec3(0.0);
+	uint count = floatBitsToUint(emission.data[0]);
+	if (count == 0u) {
+		return vec3(0.0);
+	}
+	uint stride = floatBitsToUint(emission.data[2]);
+	float u = fx_rand(r_seed) * emission.data[1];
+	uint lo = 0u;
+	uint hi = count - 1u;
+	while (lo < hi) {
+		uint mid = (lo + hi) >> 1u;
+		if (emission.data[FX_EMISSION_HEADER + mid] > u) {
+			hi = mid;
+		} else {
+			lo = mid + 1u;
+		}
+	}
+	uint base = FX_EMISSION_HEADER + count + lo * stride;
+	uint mode = (params.p.info.w >> 4u) & 15u;
+	vec3 p0 = fx_emission_vec(base);
+	vec3 n0 = fx_emission_vec(base + 3u);
+	if (mode == FX_MESH_FACE_SURFACE && stride >= 18u) {
+		float r1 = sqrt(fx_rand(r_seed));
+		float r2 = fx_rand(r_seed);
+		vec3 w = vec3(1.0 - r1, r1 * (1.0 - r2), r1 * r2);
+		r_normal = n0 * w.x + fx_emission_vec(base + 9u) * w.y + fx_emission_vec(base + 15u) * w.z;
+		return p0 * w.x + fx_emission_vec(base + 6u) * w.y + fx_emission_vec(base + 12u) * w.z;
+	}
+	if (mode == FX_MESH_EDGE_SURFACE && stride >= 12u) {
+		float f = fx_rand(r_seed);
+		r_normal = mix(n0, fx_emission_vec(base + 9u), f);
+		return mix(p0, fx_emission_vec(base + 6u), f);
+	}
+	r_normal = n0;
+	return p0;
+}
+
 vec3 fx_cone(vec3 p_axis, float p_cos_spread, inout uint r_seed) {
 	float c = mix(1.0, p_cos_spread, fx_rand(r_seed));
 	float s = sqrt(max(1.0 - c * c, 0.0));
@@ -283,11 +341,34 @@ void fx_write(uint p_instance, Particle p_part) {
 	float t = clamp(p_part.position_age.w / p_part.velocity_life.w, 0.0, 1.0);
 	float s = max(p_part.spin.z * fx_curve_size(t), 0.0);
 	vec3 pos = p_part.position_age.xyz;
+	vec3 vel = p_part.velocity_life.xyz;
+	float speed = length(vel);
 	float rot = p_part.spin.x;
+	float height = s;
+	if (params.p.info.z == FX_RENDER_SPRITE) {
+		float aspect = params.p.aspect.x;
+		if ((params.p.info.y & FX_STATIC_SPEED_ASPECT) != 0u) {
+			float range = params.p.aspect.w - params.p.aspect.z;
+			float k = range > 1.0e-6 ? clamp((speed - params.p.aspect.z) / range, 0.0, 1.0) : step(params.p.aspect.w, speed);
+			aspect = mix(params.p.aspect.x, params.p.aspect.y, k);
+		}
+		height = s * max(aspect, 0.0) + speed * params.p.speed.w;
+	}
 	vec3 r0 = vec3(s, 0.0, 0.0);
-	vec3 r1 = vec3(0.0, s, 0.0);
+	vec3 r1 = vec3(0.0, height, 0.0);
 	vec3 r2 = vec3(0.0, 0.0, s);
-	if ((params.p.info.y & FX_STATIC_MESH_ROTATION) != 0u) {
+	if ((params.p.info.w & 15u) == FX_ALIGN_VELOCITY) {
+		vec3 along = speed > 1.0e-6 ? vel / speed : vec3(0.0, 1.0, 0.0);
+		vec3 ref = abs(along.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+		vec3 side = normalize(cross(ref, along));
+		vec3 depth = cross(side, along);
+		vec3 c0 = side * s;
+		vec3 c1 = along * height;
+		vec3 c2 = depth * s;
+		r0 = vec3(c0.x, c1.x, c2.x);
+		r1 = vec3(c0.y, c1.y, c2.y);
+		r2 = vec3(c0.z, c1.z, c2.z);
+	} else if ((params.p.info.y & FX_STATIC_MESH_ROTATION) != 0u) {
 		float c = cos(rot);
 		float n = sin(rot);
 		r0 = vec3(c * s, 0.0, n * s);
@@ -314,12 +395,22 @@ void fx_write(uint p_instance, Particle p_part) {
 	instances.data[base + 14u] = color.b;
 	instances.data[base + 15u] = color.a;
 	float frames = max(params.p.flipbook.x, 1.0);
-	float phase;
+	float end1 = params.p.flipbook.z + 1.0;
+	float frame;
 	if ((params.p.info.y & FX_STATIC_FLIPBOOK_FPS) != 0u) {
-		phase = fract((p_part.position_age.w * params.p.flipbook.y + p_part.extra.y) / frames);
+		frame = p_part.extra.y + p_part.position_age.w * max(params.p.flipbook.y + p_part.extra.w, 0.0);
 	} else {
-		phase = fract((p_part.extra.y + t * (frames - 1.0e-3)) / frames);
+		frame = p_part.extra.y + t * (max(end1 - params.p.flipbook_range.x, 1.0) - 1.0e-3);
 	}
+	if (frame >= end1) {
+		if ((params.p.info.y & FX_STATIC_FLIPBOOK_HOLD) != 0u) {
+			frame = end1 - 1.0e-3;
+		} else {
+			float loop_start = min(params.p.flipbook.w + p_part.extra.x, params.p.flipbook.z);
+			frame = loop_start + mod(frame - end1, end1 - loop_start);
+		}
+	}
+	float phase = frame / frames;
 	instances.data[base + 16u] = rot;
 	instances.data[base + 17u] = t;
 	instances.data[base + 18u] = phase;
@@ -342,9 +433,26 @@ void main() {
 
 	if (spawned) {
 		uint seed = fx_hash(frame.spawn.w ^ fx_hash(frame.spawn.z + k));
-		vec3 local = fx_shape_point(seed);
+		vec3 normal = vec3(0.0);
+		vec3 local;
+		if (params.p.info.x == FX_SHAPE_MESH) {
+			local = fx_mesh_point(seed, normal);
+		} else {
+			local = fx_shape_point(seed);
+		}
 		bool absolute = (params.p.info.y & FX_STATIC_VARIATION_ABSOLUTE) != 0u;
 		vec3 axis = normalize(params.p.direction_spread.xyz);
+		if (params.p.info.x == FX_SHAPE_MESH) {
+			uint mesh_velocity = (params.p.info.w >> 8u) & 15u;
+			if (mesh_velocity == FX_MESH_VELOCITY_NORMALS && dot(normal, normal) > 1.0e-12) {
+				axis = normalize(normal);
+			} else if (mesh_velocity == FX_MESH_VELOCITY_RANDOM) {
+				float rz = fx_rand(seed) * 2.0 - 1.0;
+				float ra = fx_rand(seed) * FX_TAU;
+				float rs = sqrt(max(1.0 - rz * rz, 0.0));
+				axis = vec3(rs * cos(ra), rz, rs * sin(ra));
+			}
+		}
 		vec3 dir = (params.p.info.y & FX_STATIC_DIRECTION_ANGLES) != 0u ? fx_angles(axis, frame.birth_angles, seed) : fx_cone(axis, params.p.direction_spread.w, seed);
 		float speed_r = fx_rand(seed) * 2.0 - 1.0;
 		float speed = absolute ? frame.birth.x + speed_r * frame.birth.y : frame.birth.x * (1.0 + speed_r * frame.birth.y);
@@ -359,10 +467,10 @@ void main() {
 		float size_r = fx_rand(seed) * 2.0 - 1.0;
 		part.spin.z = max(absolute ? frame.birth_size.x + size_r * frame.birth_size.y : frame.birth_size.x * (1.0 + size_r * frame.birth_size.y), 0.0);
 		part.spin.w = 0.0;
-		part.extra.x = 0.0;
-		part.extra.y = (params.p.info.y & FX_STATIC_FLIPBOOK_RANDOM) != 0u ? floor(fx_rand(seed) * max(params.p.flipbook.x, 1.0)) : 0.0;
+		part.extra.y = params.p.flipbook_range.x + ((params.p.info.y & FX_STATIC_FLIPBOOK_RANDOM) != 0u ? floor(fx_rand(seed) * params.p.flipbook_range.y) : 0.0);
 		part.extra.z = fx_rand(seed);
-		part.extra.w = 0.0;
+		part.extra.x = params.p.flipbook_range.z > 0.0 ? floor(fx_rand(seed) * params.p.flipbook_range.z) : 0.0;
+		part.extra.w = params.p.flipbook_range.w > 0.0 ? (fx_rand(seed) * 2.0 - 1.0) * params.p.flipbook_range.w : 0.0;
 	} else if (part.velocity_life.w > 0.0 && dt > 0.0) {
 		float age = part.position_age.w + dt;
 		if (age >= part.velocity_life.w) {

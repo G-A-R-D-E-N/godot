@@ -4,6 +4,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/resources/3d/primitive_meshes.h"
+#include "scene/resources/shader.h"
 #include "servers/rendering/renderer_rd/environment/media_renderer_hooks.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
@@ -49,6 +50,41 @@ Ref<Material> FxServer::_get_default_material() {
 		default_material = material;
 	}
 	return default_material;
+}
+
+Ref<Material> FxServer::_get_default_velocity_material() {
+	if (default_velocity_material.is_null()) {
+		Ref<Shader> shader;
+		shader.instantiate();
+		shader->set_code(R"(shader_type spatial;
+render_mode blend_mix, cull_disabled, depth_draw_opaque;
+
+void vertex() {
+	vec3 origin = MODEL_MATRIX[3].xyz;
+	vec3 axis = MODEL_MATRIX[1].xyz;
+	float height = length(axis);
+	float width = length(MODEL_MATRIX[0].xyz);
+	vec3 along = height > 1.0e-6 ? axis / height : vec3(0.0, 1.0, 0.0);
+	vec3 view = PROJECTION_MATRIX[3][3] != 0.0 ? INV_VIEW_MATRIX[2].xyz : CAMERA_POSITION_WORLD - origin;
+	vec3 side = cross(along, view);
+	float side_length = length(side);
+	side = side_length > 1.0e-6 ? side / side_length : INV_VIEW_MATRIX[0].xyz;
+	vec3 facing = cross(side, along);
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(vec4(side * width, 0.0), vec4(along * height, 0.0), vec4(facing, 0.0), vec4(origin, 1.0));
+	MODELVIEW_NORMAL_MATRIX = mat3(VIEW_MATRIX) * mat3(side, along, facing);
+}
+
+void fragment() {
+	ALBEDO = COLOR.rgb;
+	ALPHA = COLOR.a;
+}
+)");
+		Ref<ShaderMaterial> material;
+		material.instantiate();
+		material->set_shader(shader);
+		default_velocity_material = material;
+	}
+	return default_velocity_material;
 }
 
 static Vector4 _fx_fade(const Ref<FxEmitter> &p_emitter) {
@@ -100,6 +136,7 @@ void FxServer::_build_emitters(Instance *p_instance) {
 		es.revision = 0;
 		es.capacity = uint32_t(em->get_capacity());
 		es.render_mode = em->get_render_mode();
+		es.alignment = em->get_alignment();
 		es.mesh = em->get_mesh();
 		es.material = em->get_material();
 		es.cast_shadows = em->is_casting_shadows();
@@ -108,7 +145,10 @@ void FxServer::_build_emitters(Instance *p_instance) {
 		es.fade = _fx_fade(em);
 		if (es.render_mode != FxEmitter::RENDER_MEDIUM && rs) {
 			Ref<Mesh> mesh = es.mesh.is_valid() ? es.mesh : _get_default_quad();
-			Ref<Material> material = es.material.is_valid() ? es.material : (es.mesh.is_valid() ? Ref<Material>() : _get_default_material());
+			Ref<Material> material = es.material;
+			if (material.is_null() && es.mesh.is_null()) {
+				material = es.alignment == FxEmitter::ALIGN_VELOCITY ? _get_default_velocity_material() : _get_default_material();
+			}
 			es.multimesh = rs->multimesh_create();
 			rs->multimesh_allocate_data(es.multimesh, int(es.capacity), RSE::MULTIMESH_TRANSFORM_3D, true, true);
 			rs->multimesh_set_mesh(es.multimesh, mesh->get_rid());
@@ -160,7 +200,7 @@ bool FxServer::_needs_rebuild(const Instance *p_instance) const {
 		if (es.revision == em->get_revision()) {
 			continue;
 		}
-		if (es.capacity != uint32_t(em->get_capacity()) || es.render_mode != em->get_render_mode() || es.mesh != em->get_mesh() || es.material != em->get_material() || es.cast_shadows != em->is_casting_shadows() || es.local_space != em->is_local_space() || es.aabb != em->get_visibility_aabb() || es.fade != _fx_fade(em)) {
+		if (es.capacity != uint32_t(em->get_capacity()) || es.render_mode != em->get_render_mode() || es.alignment != em->get_alignment() || es.mesh != em->get_mesh() || es.material != em->get_material() || es.cast_shadows != em->is_casting_shadows() || es.local_space != em->is_local_space() || es.aabb != em->get_visibility_aabb() || es.fade != _fx_fade(em)) {
 			return true;
 		}
 	}
@@ -219,6 +259,8 @@ void FxServer::_frame_pre_draw() {
 				pe.params_index = int32_t(packet.params.size());
 				packet.params.push_back(GardenFx::EmitterParamsGPU());
 				em->fill_params(packet.params[packet.params.size() - 1]);
+				pe.emission_update = true;
+				pe.emission = em->get_emission_data();
 				es.revision = em->get_revision();
 			}
 			Transform3D sim_emitter = _sim_emitter(inst, es);
@@ -335,7 +377,11 @@ bool FxServer::_ensure_device() {
 	}
 	dummy_buffer = rd->storage_buffer_create(256);
 	rd->set_resource_name(dummy_buffer, "Garden Fx Dummy");
-	device_ok = dummy_buffer.is_valid();
+	LocalVector<uint8_t> zeros;
+	zeros.resize_initialized(256);
+	dummy_emission = rd->storage_buffer_create(256, zeros.span());
+	rd->set_resource_name(dummy_emission, "Garden Fx Dummy Emission");
+	device_ok = dummy_buffer.is_valid() && dummy_emission.is_valid();
 	return device_ok;
 }
 
@@ -352,7 +398,12 @@ void FxServer::_free_render_emitter(RenderEmitter &r_emitter) {
 		rd->free_rid(r_emitter.params);
 		r_emitter.params = RID();
 	}
+	if (r_emitter.emission.is_valid()) {
+		rd->free_rid(r_emitter.emission);
+		r_emitter.emission = RID();
+	}
 	r_emitter.capacity = 0;
+	r_emitter.emission_bytes = 0;
 }
 
 void FxServer::_render_frame() {
@@ -396,6 +447,7 @@ void FxServer::_render_frame() {
 		RID particles;
 		RID params;
 		RID instances;
+		RID emission;
 		uint32_t current = 0;
 		uint32_t previous = 0;
 		uint32_t stride = 0;
@@ -445,6 +497,23 @@ void FxServer::_render_frame() {
 		if (pe.params_index >= 0) {
 			rd->buffer_update(re.params, 0, sizeof(GardenFx::EmitterParamsGPU), &packet.params[pe.params_index]);
 		}
+		if (pe.emission_update) {
+			uint32_t bytes = uint32_t(pe.emission.size()) * sizeof(float);
+			if (re.emission.is_valid() && re.emission_bytes != bytes) {
+				rd->free_rid(re.emission);
+				re.emission = RID();
+				re.emission_bytes = 0;
+			}
+			if (bytes > 0) {
+				if (re.emission.is_null()) {
+					re.emission = rd->storage_buffer_create(bytes);
+					rd->set_resource_name(re.emission, "Garden Fx Emission");
+					re.emission_bytes = bytes;
+				}
+				rd->buffer_update(re.emission, 0, bytes, pe.emission.ptr());
+			}
+		}
+		pr.emission = re.emission.is_valid() ? re.emission : dummy_emission;
 		pr.particles = re.particles;
 		pr.params = re.params;
 		pr.instances = dummy_buffer;
@@ -489,6 +558,7 @@ void FxServer::_render_frame() {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pr.params));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, frame_buffer));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, pr.instances));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, pr.emission));
 		rd->compute_list_bind_compute_pipeline(list, pipelines[SIM_VARIANT_SIM].get_rid());
 		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(sim, 0, uniforms), 0);
 		uint32_t groups = Math::division_round_up(pe.capacity, GROUP_SIZE);
@@ -667,6 +737,7 @@ void FxServer::shutdown() {
 	fx_active.clear();
 	default_quad.unref();
 	default_material.unref();
+	default_velocity_material.unref();
 }
 
 void FxServer::free_device_resources() {
@@ -687,6 +758,10 @@ void FxServer::free_device_resources() {
 		if (dummy_buffer.is_valid()) {
 			rd->free_rid(dummy_buffer);
 			dummy_buffer = RID();
+		}
+		if (dummy_emission.is_valid()) {
+			rd->free_rid(dummy_emission);
+			dummy_emission = RID();
 		}
 	}
 	frame_capacity = 0;

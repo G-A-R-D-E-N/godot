@@ -58,6 +58,7 @@ private:
 		uint64_t revision = 0;
 		uint32_t capacity = 0;
 		FxEmitter::RenderMode render_mode = FxEmitter::RENDER_SPRITE;
+		FxEmitter::Alignment alignment = FxEmitter::ALIGN_CAMERA;
 		Ref<Mesh> mesh;
 		Ref<Material> material;
 		bool cast_shadows = false;
@@ -101,6 +102,8 @@ private:
 		bool reset = false;
 		RID multimesh;
 		int32_t params_index = -1;
+		bool emission_update = false;
+		Vector<float> emission;
 		uint32_t frame_first = 0;
 		uint32_t frame_count = 0;
 		RID medium_target;
@@ -119,7 +122,9 @@ private:
 	struct RenderEmitter {
 		RID particles;
 		RID params;
+		RID emission;
 		uint32_t capacity = 0;
+		uint32_t emission_bytes = 0;
 	};
 
 	RID_Owner<Instance> instance_owner;
@@ -130,6 +135,7 @@ private:
 	SafeFlag fx_active;
 	Ref<Mesh> default_quad;
 	Ref<Material> default_material;
+	Ref<Material> default_velocity_material;
 
 	Mutex queue_mutex;
 	LocalVector<Packet> queue;
@@ -143,9 +149,11 @@ private:
 	RID frame_buffer;
 	uint32_t frame_capacity = 0;
 	RID dummy_buffer;
+	RID dummy_emission;
 
 	Ref<Mesh> _get_default_quad();
 	Ref<Material> _get_default_material();
+	Ref<Material> _get_default_velocity_material();
 	Transform3D _sim_to_world(const Instance *p_instance, const EmitterState &p_state) const;
 	Transform3D _sim_emitter(const Instance *p_instance, const EmitterState &p_state) const;
 	void _free_emitters(Instance *p_instance);
