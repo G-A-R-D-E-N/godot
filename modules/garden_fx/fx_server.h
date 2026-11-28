@@ -20,6 +20,7 @@ class FxServer : public Object {
 
 public:
 	static constexpr uint32_t PARTICLE_BYTES = 64;
+	static constexpr uint32_t EVENT_HEADER_BYTES = 48;
 	static constexpr uint32_t GROUP_SIZE = 64;
 	static constexpr uint32_t DISPATCH_WRITE = 1;
 	static constexpr uint32_t DISPATCH_WRITE_PREVIOUS = 2;
@@ -32,7 +33,8 @@ public:
 		uint32_t mm_previous;
 		uint32_t mm_stride;
 		uint32_t flags;
-		uint32_t pad[2];
+		uint32_t ring;
+		uint32_t event_step;
 	};
 	static_assert(sizeof(SimPushGPU) == 32, "SimPushGPU must match SimPush in fx_sim.glsl");
 
@@ -77,6 +79,9 @@ private:
 		Vector4 fade;
 		double since_spawn = 1.0e9;
 		double longest_life = 0.0;
+		uint32_t ring = 0;
+		uint32_t child_capacity = 0;
+		uint32_t event_step = 0;
 	};
 
 	struct Instance {
@@ -110,6 +115,9 @@ private:
 		Transform3D sim_to_world;
 		float medium_density = 1.0f;
 		float medium_max_radius = 3.0f;
+		uint32_t ring = 0;
+		uint32_t child_capacity = 0;
+		uint32_t event_step = 0;
 	};
 
 	struct Packet {
@@ -123,8 +131,10 @@ private:
 		RID particles;
 		RID params;
 		RID emission;
+		RID events;
 		uint32_t capacity = 0;
 		uint32_t emission_bytes = 0;
+		uint32_t event_bytes = 0;
 	};
 
 	RID_Owner<Instance> instance_owner;
@@ -150,6 +160,7 @@ private:
 	uint32_t frame_capacity = 0;
 	RID dummy_buffer;
 	RID dummy_emission;
+	RID dummy_events;
 
 	Ref<Mesh> _get_default_quad();
 	Ref<Material> _get_default_material();

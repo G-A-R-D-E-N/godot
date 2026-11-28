@@ -32,6 +32,14 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #define FX_DECAY_EXPONENTIAL 2u
 #define FX_FORCE_FLAG_WORLD_AXIS 1u
 
+#define FX_MAX_COLLIDERS 4u
+#define FX_COLLIDER_SPHERE 1u
+#define FX_COLLIDER_DIE 16u
+#define FX_COLLIDER_SPAWN 32u
+#define FX_SPAWN_ON_DEATH 1u
+#define FX_MAX_CHILDREN_PER_EVENT 64u
+#define FX_COLLIDER_SKIN 0.001
+
 #define FX_STATIC_COLLIDE 1u
 #define FX_STATIC_FLIPBOOK_RANDOM 4u
 #define FX_STATIC_MESH_ROTATION 8u
@@ -81,6 +89,10 @@ struct EmitterParams {
 	vec4 motion;
 	vec4 rotation_axis;
 	ForceParams forces[FX_MAX_FORCES];
+	vec4 spawn_rule;
+	vec4 spawn_extra;
+	uvec4 spawn_info;
+	vec4 colliders[FX_MAX_COLLIDERS];
 };
 
 struct EmitterFrame {
@@ -100,6 +112,7 @@ struct EmitterFrame {
 	vec4 world_x;
 	vec4 world_y;
 	vec4 world_z;
+	vec4 colliders[12];
 };
 
 layout(set = 0, binding = 0, std430) restrict buffer Particles {
@@ -146,6 +159,17 @@ layout(set = 0, binding = 5, std430) restrict readonly buffer Emission {
 }
 emission;
 
+struct SpawnRecord {
+	vec4 position_generation;
+	vec4 velocity;
+};
+
+layout(set = 0, binding = 6, std430) restrict buffer Events {
+	uint header[12];
+	SpawnRecord records[];
+}
+events;
+
 layout(push_constant, std430) uniform SimPush {
 	uint frame_index;
 	uint capacity;
@@ -153,8 +177,8 @@ layout(push_constant, std430) uniform SimPush {
 	uint mm_previous;
 	uint mm_stride;
 	uint flags;
-	uint pad0;
-	uint pad1;
+	uint ring;
+	uint event_step;
 }
 push;
 
@@ -488,6 +512,33 @@ void fx_write(uint p_instance, Particle p_part) {
 	instances.data[base + 19u] = p_part.extra.z;
 }
 
+void fx_emit_children(vec3 p_pos, vec3 p_vel, float p_generation, uint p_seed) {
+	if (p_generation >= float(params.p.spawn_info.y)) {
+		return;
+	}
+	uint seed = p_seed;
+	if (params.p.spawn_rule.x < 1.0) {
+		if (fx_rand(seed) >= params.p.spawn_rule.x) {
+			return;
+		}
+	}
+	uint lo = min(params.p.spawn_info.w & 0xffffu, FX_MAX_CHILDREN_PER_EVENT);
+	uint hi = clamp(params.p.spawn_info.w >> 16u, lo, FX_MAX_CHILDREN_PER_EVENT);
+	uint count = lo;
+	if (hi > lo) {
+		count += min(uint(fx_rand(seed) * float(hi - lo + 1u)), hi - lo);
+	}
+	if (count == 0u) {
+		return;
+	}
+	uint slots = params.p.spawn_info.x;
+	uint write = push.event_step % 3u;
+	uint base = atomicAdd(events.header[write * 4u], count);
+	for (uint j = 0u; j < count && base + j < slots; j++) {
+		events.records[write * slots + base + j] = SpawnRecord(vec4(p_pos, p_generation + 1.0), vec4(p_vel, 0.0));
+	}
+}
+
 void main() {
 	uint index = gl_GlobalInvocationID.x;
 	if (index >= push.capacity) {
@@ -497,69 +548,121 @@ void main() {
 	float dt = frame.velocity_dt.w;
 	Particle part = particles.data[index];
 
+	uint ring = push.ring;
 	uint spawn_start = frame.spawn.x;
 	uint spawn_count = frame.spawn.y;
-	uint k = (index + push.capacity - spawn_start) % push.capacity;
-	bool spawned = k < spawn_count;
+	uint k = index < ring ? (index + ring - spawn_start) % ring : ring;
+	bool spawned = index < ring && k < spawn_count;
+	uint slots = params.p.spawn_info.x;
+	uint read_slot = (push.event_step + 2u) % 3u;
+	uint child_count = 0u;
+	uint child_cursor = 0u;
+	if (slots > 0u) {
+		child_count = min(events.header[read_slot * 4u], slots);
+		child_cursor = events.header[read_slot * 4u + 1u] % slots;
+		if (index == 0u) {
+			events.header[(push.event_step % 3u) * 4u + 1u] = (child_cursor + child_count) % slots;
+			events.header[((push.event_step + 1u) % 3u) * 4u] = 0u;
+		}
+	}
+	uint kc = index >= ring && slots > 0u ? (index - ring + slots - child_cursor) % slots : slots;
+	bool child = kc < child_count;
 
-	if (spawned) {
-		uint seed = fx_hash(frame.spawn.w ^ fx_hash(frame.spawn.z + k));
-		vec3 normal = vec3(0.0);
-		vec3 local;
-		if (params.p.info.x == FX_SHAPE_MESH) {
-			local = fx_mesh_point(seed, normal);
-		} else {
-			local = fx_shape_point(seed);
-		}
+	if (spawned || child) {
+		uint seed;
+		vec3 position;
+		vec3 velocity;
+		float life;
+		float age;
+		float generation = 0.0;
 		bool absolute = (params.p.info.y & FX_STATIC_VARIATION_ABSOLUTE) != 0u;
-		vec3 axis = normalize(params.p.direction_spread.xyz);
-		if (params.p.info.x == FX_SHAPE_MESH) {
-			uint mesh_velocity = (params.p.info.w >> 8u) & 15u;
-			if (mesh_velocity == FX_MESH_VELOCITY_NORMALS && dot(normal, normal) > 1.0e-12) {
-				axis = normalize(normal);
-			} else if (mesh_velocity == FX_MESH_VELOCITY_RANDOM) {
-				float rz = fx_rand(seed) * 2.0 - 1.0;
-				float ra = fx_rand(seed) * FX_TAU;
-				float rs = sqrt(max(1.0 - rz * rz, 0.0));
-				axis = vec3(rs * cos(ra), rz, rs * sin(ra));
+		if (spawned) {
+			seed = fx_hash(frame.spawn.w ^ fx_hash(frame.spawn.z + k));
+			vec3 normal = vec3(0.0);
+			vec3 local;
+			if (params.p.info.x == FX_SHAPE_MESH) {
+				local = fx_mesh_point(seed, normal);
+			} else {
+				local = fx_shape_point(seed);
 			}
+			vec3 axis = normalize(params.p.direction_spread.xyz);
+			if (params.p.info.x == FX_SHAPE_MESH) {
+				uint mesh_velocity = (params.p.info.w >> 8u) & 15u;
+				if (mesh_velocity == FX_MESH_VELOCITY_NORMALS && dot(normal, normal) > 1.0e-12) {
+					axis = normalize(normal);
+				} else if (mesh_velocity == FX_MESH_VELOCITY_RANDOM) {
+					float rz = fx_rand(seed) * 2.0 - 1.0;
+					float ra = fx_rand(seed) * FX_TAU;
+					float rs = sqrt(max(1.0 - rz * rz, 0.0));
+					axis = vec3(rs * cos(ra), rz, rs * sin(ra));
+				}
+			}
+			vec3 dir = (params.p.info.y & FX_STATIC_DIRECTION_ANGLES) != 0u ? fx_angles(axis, frame.birth_angles, seed) : fx_cone(axis, params.p.direction_spread.w, seed);
+			float speed_r = fx_rand(seed) * 2.0 - 1.0;
+			float speed = absolute ? frame.birth.x + speed_r * frame.birth.y : frame.birth.x * (1.0 + speed_r * frame.birth.y);
+			velocity = normalize(fx_basis(frame, dir)) * speed;
+			float life_r = fx_rand(seed);
+			life = absolute ? frame.birth.z + (life_r * 2.0 - 1.0) * frame.birth.w : frame.birth.z * (1.0 - frame.birth.w * life_r);
+			age = dt * (1.0 - (float(k) + 0.5) / float(max(spawn_count, 1u)));
+			position = fx_xform(frame, local);
+		} else {
+			SpawnRecord rec = events.records[read_slot * slots + kc];
+			seed = fx_hash(frame.spawn.w ^ fx_hash(0x632be5abu ^ (push.event_step * 0x9e3779b9u) ^ kc));
+			position = rec.position_generation.xyz;
+			generation = rec.position_generation.w;
+			velocity = rec.velocity.xyz * params.p.spawn_extra.y;
+			float speed = length(velocity);
+			vec3 dir = speed > 1.0e-6 ? velocity / speed : vec3(0.0, 1.0, 0.0);
+			if (params.p.spawn_rule.z < 1.0) {
+				dir = fx_cone(dir, params.p.spawn_rule.z, seed);
+			}
+			if (params.p.spawn_rule.y > 0.0) {
+				speed *= max(1.0 + (fx_rand(seed) * 2.0 - 1.0) * params.p.spawn_rule.y, 0.0);
+			}
+			velocity = dir * speed;
+			if (params.p.spawn_rule.w > 0.0) {
+				life = params.p.spawn_rule.w * max(1.0 + (fx_rand(seed) * 2.0 - 1.0) * params.p.spawn_extra.x, 0.0);
+			} else {
+				float life_r = fx_rand(seed);
+				life = absolute ? frame.birth.z + (life_r * 2.0 - 1.0) * frame.birth.w : frame.birth.z * (1.0 - frame.birth.w * life_r);
+			}
+			age = 0.0;
 		}
-		vec3 dir = (params.p.info.y & FX_STATIC_DIRECTION_ANGLES) != 0u ? fx_angles(axis, frame.birth_angles, seed) : fx_cone(axis, params.p.direction_spread.w, seed);
-		float speed_r = fx_rand(seed) * 2.0 - 1.0;
-		float speed = absolute ? frame.birth.x + speed_r * frame.birth.y : frame.birth.x * (1.0 + speed_r * frame.birth.y);
-		vec3 velocity = normalize(fx_basis(frame, dir)) * speed;
-		float life_r = fx_rand(seed);
-		float life = absolute ? frame.birth.z + (life_r * 2.0 - 1.0) * frame.birth.w : frame.birth.z * (1.0 - frame.birth.w * life_r);
-		float age = dt * (1.0 - (float(k) + 0.5) / float(max(spawn_count, 1u)));
 		part.spin.x = frame.birth_size.z + (fx_rand(seed) * 2.0 - 1.0) * frame.birth_size.w;
 		part.spin.y = frame.field.x + (fx_rand(seed) * 2.0 - 1.0) * frame.field.y;
 		float size_r = fx_rand(seed) * 2.0 - 1.0;
 		part.spin.z = max(absolute ? frame.birth_size.x + size_r * frame.birth_size.y : frame.birth_size.x * (1.0 + size_r * frame.birth_size.y), 0.0);
-		part.spin.w = 0.0;
+		part.spin.w = generation;
 		part.extra.y = params.p.flipbook_range.x + ((params.p.info.y & FX_STATIC_FLIPBOOK_RANDOM) != 0u ? floor(fx_rand(seed) * params.p.flipbook_range.y) : 0.0);
 		part.extra.z = fx_rand(seed);
 		part.extra.x = params.p.flipbook_range.z > 0.0 ? floor(fx_rand(seed) * params.p.flipbook_range.z) : 0.0;
 		part.extra.w = params.p.flipbook_range.w > 0.0 ? (fx_rand(seed) * 2.0 - 1.0) * params.p.flipbook_range.w : 0.0;
-		float inherit = params.p.speed.z;
-		if (params.p.motion.x < 1.0) {
-			if (fx_rand(seed) >= params.p.motion.x) {
-				inherit = 0.0;
+		if (spawned) {
+			float inherit = params.p.speed.z;
+			if (params.p.motion.x < 1.0) {
+				if (fx_rand(seed) >= params.p.motion.x) {
+					inherit = 0.0;
+				}
 			}
-		}
-		if (params.p.motion.y > 0.0) {
-			inherit *= 1.0 + (fx_rand(seed) * 2.0 - 1.0) * params.p.motion.y;
+			if (params.p.motion.y > 0.0) {
+				inherit *= 1.0 + (fx_rand(seed) * 2.0 - 1.0) * params.p.motion.y;
+			}
+			velocity += frame.velocity_dt.xyz * inherit;
+			position += (velocity - frame.velocity_dt.xyz) * age;
 		}
 		if ((params.p.info.y & FX_STATIC_SPIN_RANDOM_SIGN) != 0u) {
 			if (fx_rand(seed) < 0.5) {
 				part.spin.y = -part.spin.y;
 			}
 		}
-		velocity += frame.velocity_dt.xyz * inherit;
-		part.position_age = vec4(fx_xform(frame, local) + (velocity - frame.velocity_dt.xyz) * age, age);
+		part.position_age = vec4(position, age);
 		part.velocity_life = vec4(velocity, max(life, 1.0e-3));
 	} else if (part.velocity_life.w > 0.0 && dt > 0.0) {
 		float age = part.position_age.w + dt;
 		if (age >= part.velocity_life.w) {
+			if ((params.p.spawn_info.z & FX_SPAWN_ON_DEATH) != 0u && slots > 0u) {
+				fx_emit_children(part.position_age.xyz, part.velocity_life.xyz, part.spin.w, fx_hash((index * 0x9e3779b9u) ^ fx_hash(push.event_step)));
+			}
 			part.velocity_life.w = 0.0;
 		} else {
 			vec3 pos = part.position_age.xyz;
@@ -615,6 +718,7 @@ void main() {
 				float keep = exp(-scale * fx_force_falloff(force, length(pos - fx_xform(frame, force.center_type.xyz))) * dt);
 				v = dot(axis, axis) > 0.0 ? v - axis * (dot(v, axis) * (1.0 - keep)) : v * keep;
 			}
+			vec3 pos_old = pos;
 			pos += v * dt;
 			if ((params.p.info.y & FX_STATIC_COLLIDE) != 0u) {
 				float dist = dot(frame.plane.xyz, pos) + frame.plane.w;
@@ -625,6 +729,60 @@ void main() {
 						vec3 tangent = v - frame.plane.xyz * vn;
 						v = tangent * (1.0 - params.p.collision.y) - frame.plane.xyz * vn * params.p.collision.x;
 					}
+				}
+			}
+			uint collider_count = min((params.p.info.w >> 16u) & 7u, FX_MAX_COLLIDERS);
+			for (uint c = 0u; c < collider_count; c++) {
+				vec4 response = params.p.colliders[c];
+				uint bits = floatBitsToUint(response.z);
+				vec4 c0 = frame.colliders[c * 3u];
+				vec4 c1 = frame.colliders[c * 3u + 1u];
+				vec4 c2 = frame.colliders[c * 3u + 2u];
+				vec3 seg = pos - pos_old;
+				vec3 hit_normal = vec3(0.0);
+				bool hit = false;
+				if ((bits & 15u) == FX_COLLIDER_SPHERE) {
+					vec3 d0 = pos_old - c0.xyz;
+					float a = dot(seg, seg);
+					float b = dot(d0, seg);
+					float q = dot(d0, d0) - c2.w * c2.w;
+					float disc = b * b - a * q;
+					if (c2.w > 0.0 && q >= 0.0 && b < 0.0 && a > 1.0e-12 && disc >= 0.0) {
+						float t = (-b - sqrt(disc)) / a;
+						if (t <= 1.0) {
+							hit_normal = (pos_old + seg * t - c0.xyz) / c2.w;
+							pos = c0.xyz + hit_normal * (c2.w + FX_COLLIDER_SKIN);
+							hit = true;
+						}
+					}
+				} else {
+					float d1 = dot(c1.xyz, pos - c0.xyz);
+					float d0 = dot(c1.xyz, pos_old - c0.xyz);
+					if (d1 < 0.0 && d0 >= 0.0) {
+						vec3 p = pos_old + seg * (d0 / max(d0 - d1, 1.0e-9));
+						vec3 rel = p - c0.xyz;
+						bool inside_x = c0.w <= 0.0 || abs(dot(rel, c2.xyz)) <= c0.w;
+						bool inside_z = c1.w <= 0.0 || abs(dot(rel, cross(c2.xyz, c1.xyz))) <= c1.w;
+						if (inside_x && inside_z) {
+							pos = p + c1.xyz * FX_COLLIDER_SKIN;
+							hit_normal = c1.xyz;
+							hit = true;
+						}
+					}
+				}
+				if (hit) {
+					float vn = dot(v, hit_normal);
+					if (vn < 0.0) {
+						v = (v - hit_normal * vn) * (1.0 - response.y) - hit_normal * (vn * response.x);
+					}
+					if ((bits & FX_COLLIDER_SPAWN) != 0u && slots > 0u) {
+						fx_emit_children(pos, v, part.spin.w, fx_hash((index * 0x9e3779b9u) ^ fx_hash(push.event_step + (c + 1u) * 0x85ebca6bu)));
+					}
+					if ((bits & FX_COLLIDER_DIE) != 0u) {
+						part.velocity_life.w = 0.0;
+						break;
+					}
+					pos_old = pos;
 				}
 			}
 			part.position_age = vec4(pos, age);
@@ -638,7 +796,7 @@ void main() {
 
 	if ((push.flags & FX_DISPATCH_WRITE) != 0u) {
 		fx_write(push.mm_current + index, part);
-		if (spawned || (push.flags & FX_DISPATCH_WRITE_PREVIOUS) != 0u) {
+		if (spawned || child || (push.flags & FX_DISPATCH_WRITE_PREVIOUS) != 0u) {
 			fx_write(push.mm_previous + index, part);
 		}
 	}

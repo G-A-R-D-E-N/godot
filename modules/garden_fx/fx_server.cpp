@@ -134,7 +134,9 @@ void FxServer::_build_emitters(Instance *p_instance) {
 		es.index = uint32_t(i);
 		es.emitter = em;
 		es.revision = 0;
-		es.capacity = uint32_t(em->get_capacity());
+		es.ring = uint32_t(em->get_capacity());
+		es.child_capacity = uint32_t(em->get_child_capacity());
+		es.capacity = es.ring + es.child_capacity;
 		es.render_mode = em->get_render_mode();
 		es.alignment = em->get_alignment();
 		es.mesh = em->get_mesh();
@@ -200,7 +202,7 @@ bool FxServer::_needs_rebuild(const Instance *p_instance) const {
 		if (es.revision == em->get_revision()) {
 			continue;
 		}
-		if (es.capacity != uint32_t(em->get_capacity()) || es.render_mode != em->get_render_mode() || es.alignment != em->get_alignment() || es.mesh != em->get_mesh() || es.material != em->get_material() || es.cast_shadows != em->is_casting_shadows() || es.local_space != em->is_local_space() || es.aabb != em->get_visibility_aabb() || es.fade != _fx_fade(em)) {
+		if (es.capacity != uint32_t(em->get_total_capacity()) || es.child_capacity != uint32_t(em->get_child_capacity()) || es.render_mode != em->get_render_mode() || es.alignment != em->get_alignment() || es.mesh != em->get_mesh() || es.material != em->get_material() || es.cast_shadows != em->is_casting_shadows() || es.local_space != em->is_local_space() || es.aabb != em->get_visibility_aabb() || es.fade != _fx_fade(em)) {
 			return true;
 		}
 	}
@@ -252,6 +254,9 @@ void FxServer::_frame_pre_draw() {
 			PacketEmitter pe;
 			pe.id = es.id;
 			pe.capacity = es.capacity;
+			pe.ring = es.ring;
+			pe.child_capacity = es.child_capacity;
+			pe.event_step = es.event_step;
 			pe.reset = es.reset;
 			es.reset = false;
 			pe.multimesh = es.multimesh;
@@ -299,15 +304,17 @@ void FxServer::_frame_pre_draw() {
 				}
 				double whole = Math::floor(es.spawn_accum);
 				es.spawn_accum -= whole;
-				uint32_t count = uint32_t(MIN(whole, double(es.capacity)));
+				uint32_t count = uint32_t(MIN(whole, double(es.ring)));
 				es.since_spawn = count > 0 ? 0.0 : es.since_spawn + d;
 				if (count > 0) {
-					es.longest_life = MAX(es.longest_life, double(em->get_dynamic_max_lifetime(dyn)));
+					float life = em->get_dynamic_max_lifetime(dyn);
+					es.longest_life = MAX(es.longest_life, double(life + em->get_spawn_tail(life)));
 				}
 				GardenFx::EmitterFrameGPU f = {};
 				_fx_store_rows(emit_xform, f.emitter_rows);
 				em->store_dynamic(dyn, f);
 				_fx_store_rows(world_to_sim, f.world_rows);
+				em->store_colliders(sim_emitter, f);
 				Vector3 velocity;
 				if (es.has_previous && raw_dt > 0.0 && it == pre_iterations) {
 					velocity = (emit_xform.origin - es.previous_origin) / raw_dt;
@@ -328,12 +335,13 @@ void FxServer::_frame_pre_draw() {
 				f.spawn[2] = es.serial;
 				f.spawn[3] = seed;
 				f.time[0] = float(Math::fmod(es.time, 3600.0));
-				es.cursor = (es.cursor + count) % es.capacity;
+				es.cursor = (es.cursor + count) % es.ring;
 				es.serial += count;
 				es.time += d;
 				packet.frames.push_back(f);
 			}
 			es.previous_origin = emit_xform.origin;
+			es.event_step += pe.frame_count;
 			es.has_previous = true;
 			float duration = em->get_emission_duration();
 			bool tracked = !em->get_tracks().is_empty() || (inst->system.is_valid() && !inst->system->get_tracks().is_empty());
@@ -383,7 +391,9 @@ bool FxServer::_ensure_device() {
 	zeros.resize_initialized(256);
 	dummy_emission = rd->storage_buffer_create(256, zeros.span());
 	rd->set_resource_name(dummy_emission, "Garden Fx Dummy Emission");
-	device_ok = dummy_buffer.is_valid() && dummy_emission.is_valid();
+	dummy_events = rd->storage_buffer_create(256, zeros.span());
+	rd->set_resource_name(dummy_events, "Garden Fx Dummy Events");
+	device_ok = dummy_buffer.is_valid() && dummy_emission.is_valid() && dummy_events.is_valid();
 	return device_ok;
 }
 
@@ -404,8 +414,13 @@ void FxServer::_free_render_emitter(RenderEmitter &r_emitter) {
 		rd->free_rid(r_emitter.emission);
 		r_emitter.emission = RID();
 	}
+	if (r_emitter.events.is_valid()) {
+		rd->free_rid(r_emitter.events);
+		r_emitter.events = RID();
+	}
 	r_emitter.capacity = 0;
 	r_emitter.emission_bytes = 0;
+	r_emitter.event_bytes = 0;
 }
 
 void FxServer::_render_frame() {
@@ -450,6 +465,7 @@ void FxServer::_render_frame() {
 		RID params;
 		RID instances;
 		RID emission;
+		RID events;
 		uint32_t current = 0;
 		uint32_t previous = 0;
 		uint32_t stride = 0;
@@ -492,6 +508,20 @@ void FxServer::_render_frame() {
 		if (fresh || pe.reset) {
 			rd->buffer_clear(re.particles, 0, re.capacity * PARTICLE_BYTES);
 		}
+		uint32_t event_bytes = pe.child_capacity > 0 ? EVENT_HEADER_BYTES + 3u * pe.child_capacity * uint32_t(sizeof(GardenFx::SpawnRecordGPU)) : 0u;
+		if (re.events.is_valid() && re.event_bytes != event_bytes) {
+			rd->free_rid(re.events);
+			re.events = RID();
+			re.event_bytes = 0;
+		}
+		if (event_bytes > 0 && re.events.is_null()) {
+			re.events = rd->storage_buffer_create(event_bytes);
+			rd->set_resource_name(re.events, "Garden Fx Events");
+			re.event_bytes = event_bytes;
+			rd->buffer_clear(re.events, 0, event_bytes);
+		} else if (re.events.is_valid() && (fresh || pe.reset)) {
+			rd->buffer_clear(re.events, 0, event_bytes);
+		}
 		if (re.params.is_null()) {
 			re.params = rd->storage_buffer_create(sizeof(GardenFx::EmitterParamsGPU));
 			rd->set_resource_name(re.params, "Garden Fx Params");
@@ -516,6 +546,7 @@ void FxServer::_render_frame() {
 			}
 		}
 		pr.emission = re.emission.is_valid() ? re.emission : dummy_emission;
+		pr.events = re.events.is_valid() ? re.events : dummy_events;
 		pr.particles = re.particles;
 		pr.params = re.params;
 		pr.instances = dummy_buffer;
@@ -561,6 +592,7 @@ void FxServer::_render_frame() {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, frame_buffer));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, pr.instances));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, pr.emission));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, pr.events));
 		rd->compute_list_bind_compute_pipeline(list, pipelines[SIM_VARIANT_SIM].get_rid());
 		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(sim, 0, uniforms), 0);
 		uint32_t groups = Math::division_round_up(pe.capacity, GROUP_SIZE);
@@ -573,6 +605,8 @@ void FxServer::_render_frame() {
 			push.mm_previous = pr.previous;
 			push.mm_stride = pr.write ? pr.stride : 0u;
 			push.flags = (last && pr.write ? DISPATCH_WRITE : 0u) | (last && pr.write_previous ? DISPATCH_WRITE_PREVIOUS : 0u);
+			push.ring = pe.ring;
+			push.event_step = pe.event_step + it;
 			rd->compute_list_set_push_constant(list, &push, sizeof(SimPushGPU));
 			rd->compute_list_dispatch(list, groups, 1, 1);
 			if (!last) {
@@ -764,6 +798,10 @@ void FxServer::free_device_resources() {
 		if (dummy_emission.is_valid()) {
 			rd->free_rid(dummy_emission);
 			dummy_emission = RID();
+		}
+		if (dummy_events.is_valid()) {
+			rd->free_rid(dummy_events);
+			dummy_events = RID();
 		}
 	}
 	frame_capacity = 0;

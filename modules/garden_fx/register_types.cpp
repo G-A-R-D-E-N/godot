@@ -1,6 +1,7 @@
 #include "register_types.h"
 
 #include "fx_assets.h"
+#include "fx_collision.h"
 #include "fx_force.h"
 #include "fx_instance_3d.h"
 #include "fx_server.h"
@@ -25,6 +26,8 @@ void initialize_garden_fx_module(ModuleInitializationLevel p_level) {
 	}
 	GDREGISTER_CLASS(FxTrack);
 	GDREGISTER_CLASS(FxForce);
+	GDREGISTER_CLASS(FxCollider);
+	GDREGISTER_CLASS(FxSpawnRule);
 	GDREGISTER_CLASS(FxEmitter);
 	GDREGISTER_CLASS(FxSystem);
 	GDREGISTER_CLASS(FxInstance3D);

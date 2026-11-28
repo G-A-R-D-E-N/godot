@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fx_collision.h"
 #include "fx_force.h"
 #include "fx_track.h"
 
@@ -52,8 +53,12 @@ struct EmitterParamsGPU {
 	float motion[4];
 	float rotation_axis[4];
 	ForceGPU forces[MAX_FORCES];
+	float spawn_rule[4];
+	float spawn_extra[4];
+	uint32_t spawn_info[4];
+	float colliders[MAX_COLLIDERS][4];
 };
-static_assert(sizeof(EmitterParamsGPU) == 1216, "EmitterParamsGPU must match EmitterParams in fx_sim.glsl");
+static_assert(sizeof(EmitterParamsGPU) == 1328, "EmitterParamsGPU must match EmitterParams in fx_sim.glsl");
 
 struct EmitterFrameGPU {
 	float emitter_rows[12];
@@ -68,8 +73,9 @@ struct EmitterFrameGPU {
 	float forces[4];
 	float force_scale[MAX_FORCES];
 	float world_rows[12];
+	float colliders[MAX_COLLIDERS * 12];
 };
-static_assert(sizeof(EmitterFrameGPU) == 272, "EmitterFrameGPU must match EmitterFrame in fx_sim.glsl");
+static_assert(sizeof(EmitterFrameGPU) == 464, "EmitterFrameGPU must match EmitterFrame in fx_sim.glsl");
 
 } // namespace GardenFx
 
@@ -189,6 +195,8 @@ private:
 	Plane collision_plane = Plane(Vector3(0, 1, 0), 0);
 	float collision_bounce = 0.3f;
 	float collision_friction = 0.2f;
+	TypedArray<FxCollider> colliders;
+	Ref<FxSpawnRule> spawn_rule;
 	RenderMode render_mode = RENDER_SPRITE;
 	Alignment alignment = ALIGN_CAMERA;
 	float aspect_ratio = 1.0f;
@@ -227,6 +235,10 @@ public:
 	void store_dynamic(const GardenFx::EmitterDynamic &p_dynamic, GardenFx::EmitterFrameGPU &r_frame) const;
 	float get_dynamic_max_lifetime(const GardenFx::EmitterDynamic &p_dynamic) const;
 	Vector<float> get_emission_data() const;
+	int get_child_capacity() const;
+	int get_total_capacity() const { return capacity + get_child_capacity(); }
+	float get_spawn_tail(float p_parent_life) const;
+	void store_colliders(const Transform3D &p_sim_from_system, GardenFx::EmitterFrameGPU &r_frame) const;
 
 	void set_capacity(int p_capacity);
 	int get_capacity() const { return capacity; }
@@ -350,6 +362,10 @@ public:
 	float get_collision_bounce() const { return collision_bounce; }
 	void set_collision_friction(float p_friction);
 	float get_collision_friction() const { return collision_friction; }
+	void set_colliders(const TypedArray<FxCollider> &p_colliders);
+	TypedArray<FxCollider> get_colliders() const { return colliders; }
+	void set_spawn_rule(const Ref<FxSpawnRule> &p_rule);
+	Ref<FxSpawnRule> get_spawn_rule() const { return spawn_rule; }
 	void set_render_mode(RenderMode p_mode);
 	RenderMode get_render_mode() const { return render_mode; }
 	void set_alignment(Alignment p_alignment);

@@ -60,6 +60,28 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 		}
 	}
 	r_params.info[0] = uint32_t(shape);
+	uint32_t child_slots = uint32_t(get_child_capacity());
+	if (child_slots > 0) {
+		r_params.spawn_rule[0] = spawn_rule->get_chance();
+		r_params.spawn_rule[1] = spawn_rule->get_speed_random();
+		r_params.spawn_rule[2] = Math::cos(Math::deg_to_rad(spawn_rule->get_direction_random()));
+		r_params.spawn_rule[3] = spawn_rule->get_lifetime();
+		r_params.spawn_extra[0] = spawn_rule->get_lifetime_random();
+		r_params.spawn_extra[1] = spawn_rule->get_inherit_velocity();
+		r_params.spawn_info[0] = child_slots;
+		r_params.spawn_info[1] = uint32_t(spawn_rule->get_generations());
+		r_params.spawn_info[2] = spawn_rule->is_spawn_on_death() ? uint32_t(GardenFx::SPAWN_ON_DEATH) : 0u;
+		r_params.spawn_info[3] = uint32_t(spawn_rule->get_count_min()) | (uint32_t(spawn_rule->get_count_max()) << 16);
+	}
+	uint32_t collider_count = 0;
+	int collider_entries = MIN(colliders.size(), int(GardenFx::MAX_COLLIDERS));
+	for (int i = 0; i < collider_entries; i++) {
+		Ref<FxCollider> collider = colliders[i];
+		if (collider.is_valid() && collider->is_enabled()) {
+			collider->fill_response(r_params.colliders[collider_count]);
+			collider_count++;
+		}
+	}
 	uint32_t flags = 0;
 	if (collision_enabled) {
 		flags |= GardenFx::STATIC_COLLIDE;
@@ -99,7 +121,7 @@ void FxEmitter::fill_params(GardenFx::EmitterParamsGPU &r_params) const {
 	}
 	r_params.info[1] = flags;
 	r_params.info[2] = uint32_t(render_mode);
-	r_params.info[3] = uint32_t(alignment) | (uint32_t(mesh_emission) << 4) | (uint32_t(mesh_velocity) << 8) | (force_count << 12);
+	r_params.info[3] = uint32_t(alignment) | (uint32_t(mesh_emission) << 4) | (uint32_t(mesh_velocity) << 8) | (force_count << 12) | (collider_count << 16);
 	for (uint32_t i = 0; i < GardenFx::CURVE_SAMPLES; i++) {
 		float t = float(i) / float(GardenFx::CURVE_SAMPLES - 1);
 		r_params.size_curve[i] = size_curve.is_valid() ? float(size_curve->sample_baked(size_curve->get_min_domain() + t * size_curve->get_domain_range())) : 1.0f;
@@ -172,6 +194,35 @@ void FxEmitter::store_dynamic(const GardenFx::EmitterDynamic &p_dynamic, GardenF
 	r_frame.time[1] = p_dynamic.spin_active ? 1.0f : 0.0f;
 	for (uint32_t i = 0; i < GardenFx::MAX_FORCES; i++) {
 		r_frame.force_scale[i] = p_dynamic.force_inactive[i] ? 0.0f : p_dynamic.force_strength[i];
+	}
+}
+
+int FxEmitter::get_child_capacity() const {
+	if (spawn_rule.is_null() || !spawn_rule->is_enabled() || spawn_rule->get_generations() <= 0 || spawn_rule->get_count_max() <= 0) {
+		return 0;
+	}
+	bool used = spawn_rule->is_spawn_on_death();
+	int count = MIN(colliders.size(), int(GardenFx::MAX_COLLIDERS));
+	for (int i = 0; i < count && !used; i++) {
+		Ref<FxCollider> collider = colliders[i];
+		used = collider.is_valid() && collider->is_enabled() && collider->is_spawn_on_collide();
+	}
+	return used ? spawn_rule->get_capacity() : 0;
+}
+
+float FxEmitter::get_spawn_tail(float p_parent_life) const {
+	return get_child_capacity() > 0 ? spawn_rule->get_tail(p_parent_life) : 0.0f;
+}
+
+void FxEmitter::store_colliders(const Transform3D &p_sim_from_system, GardenFx::EmitterFrameGPU &r_frame) const {
+	uint32_t slot = 0;
+	int count = MIN(colliders.size(), int(GardenFx::MAX_COLLIDERS));
+	for (int i = 0; i < count; i++) {
+		Ref<FxCollider> collider = colliders[i];
+		if (collider.is_valid() && collider->is_enabled()) {
+			collider->fill_frame(p_sim_from_system, &r_frame.colliders[slot * 12]);
+			slot++;
+		}
 	}
 }
 
@@ -733,6 +784,37 @@ void FxEmitter::set_collision_friction(float p_friction) {
 	_changed();
 }
 
+void FxEmitter::set_colliders(const TypedArray<FxCollider> &p_colliders) {
+	for (int i = 0; i < colliders.size(); i++) {
+		Ref<FxCollider> collider = colliders[i];
+		if (collider.is_valid()) {
+			collider->disconnect_changed(callable_mp(this, &FxEmitter::_changed));
+		}
+	}
+	colliders = p_colliders;
+	if (colliders.size() > int(GardenFx::MAX_COLLIDERS)) {
+		WARN_PRINT(vformat("FxEmitter has %d colliders; only the first %d are simulated.", colliders.size(), int(GardenFx::MAX_COLLIDERS)));
+	}
+	for (int i = 0; i < colliders.size(); i++) {
+		Ref<FxCollider> collider = colliders[i];
+		if (collider.is_valid()) {
+			collider->connect_changed(callable_mp(this, &FxEmitter::_changed));
+		}
+	}
+	_changed();
+}
+
+void FxEmitter::set_spawn_rule(const Ref<FxSpawnRule> &p_rule) {
+	if (spawn_rule.is_valid()) {
+		spawn_rule->disconnect_changed(callable_mp(this, &FxEmitter::_changed));
+	}
+	spawn_rule = p_rule;
+	if (spawn_rule.is_valid()) {
+		spawn_rule->connect_changed(callable_mp(this, &FxEmitter::_changed));
+	}
+	_changed();
+}
+
 void FxEmitter::set_render_mode(RenderMode p_mode) {
 	render_mode = p_mode;
 	_changed();
@@ -945,6 +1027,11 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_collision_bounce"), &FxEmitter::get_collision_bounce);
 	ClassDB::bind_method(D_METHOD("set_collision_friction", "friction"), &FxEmitter::set_collision_friction);
 	ClassDB::bind_method(D_METHOD("get_collision_friction"), &FxEmitter::get_collision_friction);
+	ClassDB::bind_method(D_METHOD("set_colliders", "colliders"), &FxEmitter::set_colliders);
+	ClassDB::bind_method(D_METHOD("get_colliders"), &FxEmitter::get_colliders);
+	ClassDB::bind_method(D_METHOD("set_spawn_rule", "rule"), &FxEmitter::set_spawn_rule);
+	ClassDB::bind_method(D_METHOD("get_spawn_rule"), &FxEmitter::get_spawn_rule);
+	ClassDB::bind_method(D_METHOD("get_child_capacity"), &FxEmitter::get_child_capacity);
 	ClassDB::bind_method(D_METHOD("set_render_mode", "mode"), &FxEmitter::set_render_mode);
 	ClassDB::bind_method(D_METHOD("get_render_mode"), &FxEmitter::get_render_mode);
 	ClassDB::bind_method(D_METHOD("set_alignment", "alignment"), &FxEmitter::set_alignment);
@@ -1046,6 +1133,10 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::PLANE, "collision_plane"), "set_collision_plane", "get_collision_plane");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "collision_bounce", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_collision_bounce", "get_collision_bounce");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "collision_friction", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_collision_friction", "get_collision_friction");
+	ADD_GROUP("Colliders", "");
+	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "colliders", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("FxCollider")), "set_colliders", "get_colliders");
+	ADD_GROUP("Child Spawning", "");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "spawn_rule", PROPERTY_HINT_RESOURCE_TYPE, "FxSpawnRule"), "set_spawn_rule", "get_spawn_rule");
 	ADD_GROUP("Render", "");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "render_mode", PROPERTY_HINT_ENUM, "Sprite,Mesh,Medium"), "set_render_mode", "get_render_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "alignment", PROPERTY_HINT_ENUM, "Camera,Velocity"), "set_alignment", "get_alignment");
