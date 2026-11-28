@@ -4,6 +4,7 @@
 #include "core/math/math_funcs_binary.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/environment/ddgi.h"
+#include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
@@ -44,6 +45,7 @@ void MediaRendererRD::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("shadow_steps"), PROPERTY_HINT_RANGE, "1,64,1"), 8);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("transmittance_cutoff"), PROPERTY_HINT_RANGE, "0,0.1,0.0001"), 0.003);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("ambient_scale"), PROPERTY_HINT_RANGE, "0,4,0.01"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("sun_scale"), PROPERTY_HINT_RANGE, "0,4,0.01"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("max_view_instances"), PROPERTY_HINT_RANGE, "1,256,1"), 64);
 }
 
@@ -54,6 +56,7 @@ void MediaRendererRD::_read_settings() {
 	settings.shadow_steps = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("shadow_steps"))), 1, 64));
 	settings.transmittance_cutoff = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("transmittance_cutoff"))), 0.0f, 0.1f);
 	settings.ambient_scale = MAX(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("ambient_scale"))), 0.0f);
+	settings.sun_scale = MAX(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("sun_scale"))), 0.0f);
 	settings.max_view_instances = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("max_view_instances"))), 1, 256));
 }
 
@@ -109,7 +112,9 @@ bool MediaRendererRD::_ensure_device() {
 	march_modes.push_back("\n");
 	march_modes.push_back("\n#define MODE_AMBIENT\n");
 	march_modes.push_back("\n#define MODE_AMBIENT\n#define USE_DDGI\n");
-	march_shader->initialize(march_modes, "");
+	uint32_t max_directional = MAX(RendererRD::LightStorage::get_singleton()->get_max_directional_lights(), 1u);
+	String march_defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(max_directional) + "\n#define MEDIA_MAX_DIRECTIONAL_LIGHTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n";
+	march_shader->initialize(march_modes, march_defines);
 	march_version = march_shader->version_create();
 	if (!march_shader->version_is_valid(march_version)) {
 		ERR_PRINT("Garden media: the march shader did not compile, so participating media stay off.");
@@ -473,6 +478,9 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.camera_world[1] = float(p_view.camera.origin.y);
 	params.camera_world[2] = float(p_view.camera.origin.z);
 	params.max_steps = settings.max_steps;
+	bool sun = settings.sun_scale > 0.0f && p_view.directional_light_buffer.is_valid() && p_view.directional_light_count > 0;
+	params.directional_light_count = sun ? MIN(p_view.directional_light_count, RendererRD::LightStorage::get_singleton()->get_max_directional_lights()) : 0u;
+	params.sun_scale = settings.sun_scale;
 	rd->buffer_update(params_buffer, 0, sizeof(ParamsGPU), &params);
 
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -500,6 +508,16 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, (params.flags & FLAG_AERIAL) ? p_view.aerial_perspective : white_3d));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, p_view.water_fog_mask.is_valid() ? p_view.water_fog_mask : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 17, ambient_buffer));
+	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 18, p_view.directional_light_buffer.is_valid() ? p_view.directional_light_buffer : light_storage->get_directional_light_buffer()));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 19, p_view.directional_shadow_atlas.is_valid() ? p_view.directional_shadow_atlas : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK)));
+	RD::Uniform cloud_shadows(RD::UNIFORM_TYPE_TEXTURE, 20, Vector<RID>());
+	const RID *cloud_textures = light_storage->get_directional_cloud_shadow_textures();
+	for (uint32_t i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
+		cloud_shadows.append_id(cloud_textures[i].is_valid() ? cloud_textures[i] : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
+	}
+	uniforms.push_back(cloud_shadows);
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 21, material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED)));
 
 	Ref<RendererRD::DDGI::Volume> ddgi;
 	if (p_view.render_buffers.is_valid() && p_view.render_buffers->has_custom_data(RB_SCOPE_DDGI)) {

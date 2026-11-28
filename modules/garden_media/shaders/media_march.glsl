@@ -22,6 +22,8 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define MEDIA_FLAG_VOLUMETRIC_FOG 4u
 #define MEDIA_FLAG_AERIAL 8u
 #define MEDIA_SHADOW_FADE 20.0
+#define MEDIA_SUN_SHADOW_FADE 10.0
+#define MEDIA_SUN_REACH 10000.0
 
 layout(set = 0, binding = 5, std430) restrict readonly buffer Instances {
 	MediaInstance data[];
@@ -64,8 +66,8 @@ layout(set = 0, binding = 13, std140) uniform Params {
 	vec4 ambient_flat;
 	vec4 camera_world;
 	uint max_steps;
-	uint pad0;
-	uint pad1;
+	uint directional_light_count;
+	float sun_scale;
 	uint pad2;
 }
 params;
@@ -149,6 +151,15 @@ layout(set = 0, binding = 12) uniform texture2D shadow_atlas;
 layout(set = 0, binding = 14) uniform texture3D volumetric_fog_texture;
 layout(set = 0, binding = 15) uniform texture3D aerial_perspective_texture;
 layout(set = 0, binding = 16) uniform texture2DArray water_fog_mask;
+
+layout(set = 0, binding = 18, std140) uniform DirectionalLights {
+	DirectionalLightData data[MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS];
+}
+directional_lights;
+
+layout(set = 0, binding = 19) uniform texture2D directional_shadow_atlas;
+layout(set = 0, binding = 20) uniform texture2D cloud_shadow_textures[MEDIA_MAX_DIRECTIONAL_LIGHTS];
+layout(set = 0, binding = 21) uniform sampler cloud_shadow_sampler;
 
 float max3(vec3 v) {
 	return max(v.x, max(v.y, v.z));
@@ -336,6 +347,53 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp) {
 	return total;
 }
 
+vec3 media_sun(vec3 p, vec3 ray_dir, MediumPoint mp) {
+	vec3 total = vec3(0.0);
+	for (uint i = 0u; i < params.directional_light_count; i++) {
+		float energy = directional_lights.data[i].energy;
+		if (energy <= 0.0) {
+			continue;
+		}
+		vec3 l = directional_lights.data[i].direction;
+		vec3 shadow = vec3(1.0);
+		if (directional_lights.data[i].shadow_opacity > 0.001) {
+			float depth_z = -p.z;
+			vec4 v = vec4(p, 1.0);
+			vec4 coord;
+			float z_range;
+			if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
+				coord = directional_lights.data[i].shadow_matrix1 * v;
+				z_range = directional_lights.data[i].shadow_z_range.x;
+			} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
+				coord = directional_lights.data[i].shadow_matrix2 * v;
+				z_range = directional_lights.data[i].shadow_z_range.y;
+			} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
+				coord = directional_lights.data[i].shadow_matrix3 * v;
+				z_range = directional_lights.data[i].shadow_z_range.z;
+			} else {
+				coord = directional_lights.data[i].shadow_matrix4 * v;
+				z_range = directional_lights.data[i].shadow_z_range.w;
+			}
+			coord /= coord.w;
+			float depth = textureLod(sampler2D(directional_shadow_atlas, linear_sampler), coord.xy, 0.0).r;
+			float lit = exp(min(0.0, coord.z - depth) * z_range * MEDIA_SUN_SHADOW_FADE);
+			lit = mix(lit, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, p.z));
+			shadow = vec3(mix(1.0 - directional_lights.data[i].shadow_opacity, 1.0, lit));
+		}
+		if (directional_lights.data[i].cloud_shadow_strength > 0.0) {
+			vec2 cloud_uv = vec2(dot(directional_lights.data[i].cloud_shadow_u.xyz, p), dot(directional_lights.data[i].cloud_shadow_v.xyz, p)) + vec2(directional_lights.data[i].cloud_shadow_u.w, directional_lights.data[i].cloud_shadow_v.w);
+			float cloud = pow(textureLod(sampler2D(cloud_shadow_textures[i], cloud_shadow_sampler), cloud_uv, 0.0).r, directional_lights.data[i].cloud_shadow_exponent);
+			shadow *= mix(1.0, cloud, directional_lights.data[i].cloud_shadow_strength * clamp(-dot(directional_lights.data[i].cloud_shadow_plane, vec4(p, 1.0)), 0.0, 1.0));
+		}
+		if (max3(shadow) <= 0.0) {
+			continue;
+		}
+		vec3 transmittance = exp(-media_optical_depth(p, p + l * MEDIA_SUN_REACH));
+		total += directional_lights.data[i].color * (energy * medium_phase(mp, dot(l, ray_dir))) * shadow * transmittance;
+	}
+	return total * params.sun_scale;
+}
+
 vec4 media_fog(vec3 p_view, vec2 p_uv) {
 	vec4 fog = vec4(0.0, 0.0, 0.0, 1.0);
 	float dist = length(p_view);
@@ -496,7 +554,11 @@ void main() {
 			}
 			vec3 source = mp.emission * params.emissive_exposure + ambient_in;
 			if (max3(mp.sigma_s) > 0.0) {
-				source += mp.sigma_s * media_lamps(p, ray_dir, cluster_offset, mp);
+				vec3 light_in = media_lamps(p, ray_dir, cluster_offset, mp);
+				if (params.directional_light_count > 0u) {
+					light_in += media_sun(p, ray_dir, mp);
+				}
+				source += mp.sigma_s * light_in;
 			}
 			vec3 before = transmittance;
 			medium_integrate(radiance, transmittance, mp.sigma_t, source, ds);

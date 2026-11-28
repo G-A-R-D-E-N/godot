@@ -31,7 +31,7 @@
 - **The engine's one hook for participating media,** in the same style as `DirectResampler`. A module registers a singleton, and the forward clustered renderer calls `render` once per view.
 - **When it runs:** after opaque, sky, subsurface scattering and the specular merge, and before the screen copy and the transparent pass. So refraction and screen-reading transparents see the medium.
 - **When it is skipped:** MSAA, multiview and reflection probes, for now. Each needs its own composite.
-- **`MediaFrameView`** carries everything the march reads: colour, depth, the cluster and light buffers, the shadow atlas, and the fog inputs.
+- **`MediaFrameView`** carries everything the march reads: colour, depth, the cluster and light buffers, the shadow atlas, the directional light buffer and count with the directional shadow atlas, and the fog inputs.
   - The fog inputs are the volumetric fog map, the aerial perspective texture, the water fog mask and the depth-fog parameters, so the composite can split the fog at the medium's depth.
   - The depth-fog parameters are copied from the environment the same way `RenderSceneDataRD::update_ubo` fills them.
   - Not copied: the sky-colour blend (`fog_aerial_perspective`) and sun scatter. The composite uses the plain fog light colour.
@@ -41,6 +41,7 @@
 
 - **The call site.** It fills `MediaFrameView` from the render data and calls the registered `MediaRenderer` when it has work.
 - **The projection** is `get_cam_projection()`, with depth correction and TAA jitter, as `DirectShadows` uses. So the view position rebuilt from depth matches the opaque pass.
+- **Directional lights:** the light storage's directional buffer and shadow texture, and the frame's `directional_light_count` (set by `update_light_buffers` earlier in the frame).
 
 ## modules/garden_media/media_server.h:GardenMediaServer
 
@@ -78,7 +79,8 @@
   - Each visible instance gets view-to-box and box-to-camera-relative transforms. They are built in double precision on the CPU, so large world coordinates keep their precision on the GPU.
   - The ambient pass runs first, then the march.
 - **`get_splat_target`** gives garden_fx the accumulator buffer, the instance's offset, its lattice size and the world-to-lattice transform.
-- **Settings** live under `rendering/garden_media/`: enabled, atlas size, splat capacity, step scale, steps per segment, shadow steps, transmittance cutoff, ambient scale and instances per view.
+- **Settings** live under `rendering/garden_media/`: enabled, atlas size, splat capacity, step scale, steps per segment, shadow steps, transmittance cutoff, ambient scale, sun scale and instances per view.
+- **Sun inputs** (bindings 18 to 21 of the march): the directional light UBO sized like the scene's (`MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS` from the light storage, set as a shader define), the directional shadow atlas (black when there is none, which reads as lit), the 8 cloud shadow textures (white when unset) and a repeating mipmapped sampler, as `Fog` binds them. `sun_scale` 0, a missing buffer or no directional light sets the count to 0 and skips the sun.
 - **GPU timing:** `render()` captures a "Garden Media" timestamp first, so the profiler shows the resolve, ambient and march under that name instead of the pass before it.
 
 ## modules/garden_media/shaders/media_march.glsl (MODE_AMBIENT)
@@ -98,11 +100,16 @@
 - **Each step:**
   - sums σs, σt, emission and the phase lobes of every medium present (`medium_accumulate`);
   - adds ambient in-scattering from the instance's grid;
-  - adds lamp in-scattering.
+  - adds lamp and sun in-scattering.
 - **Lamps:**
   - The engine clusters supply the omni and spot lights, with the same attenuation, cone and shadow-atlas lookups as `volumetric_fog_process.glsl`, at a sharper fade (20).
   - Volumetric self-shadowing in version 1 is a short march toward each lamp through every visible instance (up to `shadow_steps` samples at two voxels apart). The moment shadow maps of the plan replace it in version 1.1.
-  - Area lights and the sun are not in version 1. The first pair is an interior lit by lamps.
+  - Area lights are not in version 1.
+- **Sun** (each directional light with energy above 0, times `sun_scale`):
+  - The geometry shadow is the cascade lookup of `volumetric_fog_process.glsl`: the split by view depth, the shadow matrix, the reverse-Z compare as exp(min(0, z − depth) · z_range · 10), the fade to lit between `fade_from` and `fade_to`, and the light's shadow opacity. Then the cloud shadow, with Weather's cloud shadow texture, exponent, strength and plane, the same way.
+  - The medium's self-shadow is the same short march as for lamps, toward the light, up to 10 km.
+  - In-scattering is colour × energy × phase(l · ray) × shadow × transmittance, with l the light's direction toward the light. That is how the fog and the lamps above weight it, so a medium and the volumetric fog lit by one sun match.
+  - The light's `volumetric_fog_energy` is not applied: it is a fog setting, and media follow `sun_scale` instead.
 - **Composite:**
   - The representative depth is the opacity-weighted mean depth.
   - The fog to that depth is rebuilt as the scene shader builds it, in the non-legacy blend: depth fog, then aerial perspective, then volumetric fog, then the water override.

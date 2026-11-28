@@ -71,7 +71,9 @@ public:
 		float ambient_flat[4];
 		float camera_world[4];
 		uint32_t max_steps;
-		uint32_t pad[3];
+		uint32_t directional_light_count;
+		float sun_scale;
+		uint32_t pad;
 	};
 	static_assert(sizeof(ParamsGPU) == 320, "ParamsGPU must match Params in media_march.glsl");
 
@@ -102,6 +104,7 @@ public:
 		uint32_t shadow_steps = 8;
 		float transmittance_cutoff = 0.003f;
 		float ambient_scale = 1.0f;
+		float sun_scale = 1.0f;
 		uint32_t max_view_instances = 64;
 	};
 
