@@ -245,16 +245,13 @@ DirectShadows::~DirectShadows() {
 }
 
 void DirectShadows::_reset_emitter_hit_hist() {
-	const int hist_bytes = int((EMITTER_HIT_INSTANCES + 1) * 16 * uint32_t(sizeof(uint32_t)));
-	Vector<uint8_t> hist_init;
-	hist_init.resize(hist_bytes);
-	for (int i = 0; i <= int(EMITTER_HIT_INSTANCES); i++) {
-		const int base = i * 16;
-		memset(hist_init.ptrw() + base * int(sizeof(uint32_t)), 0, 16 * int(sizeof(uint32_t)));
-		memset(hist_init.ptrw() + (base + 2) * int(sizeof(uint32_t)), 0xFF, int(sizeof(uint32_t)));
-		memset(hist_init.ptrw() + (base + 6) * int(sizeof(uint32_t)), 0xFF, int(sizeof(uint32_t)));
+	Vector<uint32_t> init;
+	init.resize_initialized((EMITTER_HIT_INSTANCES + 1) * 16);
+	for (uint32_t i = 0; i <= EMITTER_HIT_INSTANCES; i++) {
+		init.write[i * 16 + 2] = UINT32_MAX;
+		init.write[i * 16 + 6] = UINT32_MAX;
 	}
-	RD::get_singleton()->buffer_update(emitter_hit_hist, 0, hist_init.size(), hist_init.ptr());
+	RD::get_singleton()->buffer_update(emitter_hit_hist, 0, uint32_t(init.size() * sizeof(uint32_t)), init.ptr());
 }
 
 bool DirectShadows::_ensure_hw() {
