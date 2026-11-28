@@ -485,7 +485,14 @@ void RayScene::_poll_room_grid() {
 	const Variant value = MaterialStorage::get_singleton()->global_shader_parameter_get_internal(SNAME("ray_room_grid"));
 	const Variant::Type type = value.get_type();
 	const RID source = (type == Variant::RID || type == Variant::OBJECT) ? RID(value) : RID();
+	const Variant origin_value = MaterialStorage::get_singleton()->global_shader_parameter_get_internal(SNAME("ray_room_grid_origin_size"));
+	const Vector4 origin = origin_value.get_type() == Variant::VECTOR4 ? Vector4(origin_value) : Vector4();
+	if (source == room_grid_source && origin == room_grid_origin) {
+		return;
+	}
+	room_grid_origin = origin;
 	if (source == room_grid_source) {
+		triangle_emitters_built = false;
 		return;
 	}
 	room_grid_source = source;
@@ -496,12 +503,20 @@ void RayScene::_poll_room_grid() {
 
 void RayScene::_refresh_emitter_room_grid() {
 	EmitterRoomGrid &grid = emitter_room_grid;
-	grid.valid = false;
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	const Variant grid_value = material_storage->global_shader_parameter_get_internal(SNAME("ray_room_grid"));
 	const Variant origin_size_value = material_storage->global_shader_parameter_get_internal(SNAME("ray_room_grid_origin_size"));
 	const Variant::Type grid_type = grid_value.get_type();
 	const bool grid_is_texture = grid_type == Variant::RID || grid_type == Variant::OBJECT;
+	const RID grid_rid = grid_is_texture ? RID(grid_value) : RID();
+	const Vector4 read_origin = origin_size_value.get_type() == Variant::VECTOR4 ? Vector4(origin_size_value) : Vector4();
+	if (emitter_room_grid_read_done && grid_rid == emitter_room_grid_read && read_origin == emitter_room_grid_read_origin) {
+		return;
+	}
+	emitter_room_grid_read_done = true;
+	emitter_room_grid_read = grid_rid;
+	emitter_room_grid_read_origin = read_origin;
+	grid.valid = false;
 	if (!grid_is_texture || origin_size_value.get_type() != Variant::VECTOR4) {
 		print_line(vformat("Ray scene room grid: parameters %s %s", Variant::get_type_name(grid_type), Variant::get_type_name(origin_size_value.get_type())));
 		return;
@@ -741,12 +756,24 @@ void RayScene::_assemble(const LocalVector<RID> &p_meshes) {
 	blas_nodes.clear();
 	triangles.clear();
 	assembled_meshes.clear();
-	LocalVector<TriangleUv> triangle_uvs;
+	LocalVector<MeshEntry *> unique;
+	uint32_t node_total = 0;
+	uint32_t triangle_total = 0;
 	for (const RID &rid : p_meshes) {
 		MeshEntry *mesh = meshes.getptr(rid);
 		if (!mesh || assembled_meshes.has(rid)) {
 			continue;
 		}
+		assembled_meshes.insert(rid);
+		unique.push_back(mesh);
+		node_total += mesh->nodes.size();
+		triangle_total += mesh->bvh_triangles.size();
+	}
+	blas_nodes.reserve(node_total);
+	triangles.reserve(triangle_total);
+	LocalVector<TriangleUv> triangle_uvs;
+	triangle_uvs.reserve(triangle_total);
+	for (MeshEntry *mesh : unique) {
 		mesh->node_offset = blas_nodes.size();
 		mesh->triangle_offset = triangles.size();
 		for (const Node &source : mesh->nodes) {
@@ -760,7 +787,6 @@ void RayScene::_assemble(const LocalVector<RID> &p_meshes) {
 		for (uint32_t i = 0; i < mesh->bvh_triangles.size(); i++) {
 			triangle_uvs.push_back(i < mesh->bvh_uvs.size() ? mesh->bvh_uvs[i] : TriangleUv());
 		}
-		assembled_meshes.insert(rid);
 	}
 	if (blas_nodes.is_empty()) {
 		LocalVector<BuildPrimitive> no_primitives;
@@ -1978,10 +2004,16 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		GIEpochs::get_singleton()->bump(GIEpochs::SOURCE_ORIGIN);
 	}
 
+	sorted_instances.resize(p_instances.size());
+	for (uint32_t i = 0; i < p_instances.size(); i++) {
+		sorted_instances[i] = p_instances[i];
+	}
+	sorted_instances.sort();
+
 	LocalVector<RID> referenced;
 	bool need_assembly = assembly_dirty || blas_node_buffer.is_null();
-	for (uint32_t i = 0; i < p_instances.size(); i++) {
-		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(p_instances[i]);
+	for (uint32_t i = 0; i < sorted_instances.size(); i++) {
+		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(sorted_instances[i]);
 		if (!geometry->data || geometry->data->base_type != RSE::INSTANCE_MESH || geometry->data->skeleton.is_valid()) {
 			continue;
 		}
@@ -2055,8 +2087,8 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	uint32_t emission_state = HASH_MURMUR3_SEED;
 	LocalVector<TriangleEmitterSource> emitter_sources;
 	scene_members.clear();
-	for (uint32_t i = 0; i < p_instances.size(); i++) {
-		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(p_instances[i]);
+	for (uint32_t i = 0; i < sorted_instances.size(); i++) {
+		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(sorted_instances[i]);
 		if (!geometry->data || geometry->data->base_type != RSE::INSTANCE_MESH || geometry->data->skeleton.is_valid()) {
 			continue;
 		}
@@ -2079,7 +2111,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		instance.material_offset = materials.size();
 		instance.layer_mask = geometry->layer_mask;
 		if (!shell_geometry.is_empty()) {
-			const RID *shell = shell_geometry.getptr(p_instances[i]);
+			const RID *shell = shell_geometry.getptr(sorted_instances[i]);
 			if (shell) {
 				ShellRange range;
 				range.offset = instance.material_offset;
@@ -2157,7 +2189,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			}
 			if (pipboy_scan_logged < 96 && mesh_storage->mesh_get_path(mesh_rid).contains("npcpipboygroundtake01")) {
 				pipboy_scan_logged++;
-				print_line(vformat("Ray scene instance: surface %d instance %d scale %.4f bounce %.4f factor %.4f emission %.4f %.4f %.4f", int(s), int(p_instances[i]), instance_scale, instance_bounce, factor, materials[materials.size() - 1].emission[0], materials[materials.size() - 1].emission[1], materials[materials.size() - 1].emission[2]));
+				print_line(vformat("Ray scene instance: surface %d instance %d scale %.4f bounce %.4f factor %.4f emission %.4f %.4f %.4f", int(s), int(sorted_instances[i]), instance_scale, instance_bounce, factor, materials[materials.size() - 1].emission[0], materials[materials.size() - 1].emission[1], materials[materials.size() - 1].emission[2]));
 			}
 		}
 		bool instance_emissive = false;
@@ -2230,7 +2262,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			}
 		}
 		scene_signature = GISceneTracker::add_instance(scene_signature, scene_hash);
-		scene_members.push_back(GISceneTracker::member_key(p_instances[i], mesh_rid.get_id()));
+		scene_members.push_back(GISceneTracker::member_key(sorted_instances[i], mesh_rid.get_id()));
 	}
 	scene_signature = alpha_scene_signature(scene_signature, alpha_enabled);
 	GIEpochs::get_singleton()->apply(scene_tracker.update(scene_signature, scene_members));

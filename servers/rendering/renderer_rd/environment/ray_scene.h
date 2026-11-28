@@ -36,6 +36,7 @@
 #include "core/math/transform_3d.h"
 #include "core/math/vector2.h"
 #include "core/math/vector3i.h"
+#include "core/math/vector4.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
@@ -401,6 +402,7 @@ private:
 	Mutex mesh_mutex;
 	HashMap<RID, MeshEntry> meshes;
 	HashSet<RID> assembled_meshes;
+	LocalVector<RenderGeometryInstance *> sorted_instances;
 	bool assembly_dirty = false;
 	SafeNumeric<uint32_t> feed_consumers;
 	struct FeedRecord {
@@ -545,6 +547,7 @@ private:
 	RID triangle_emitter_buffer;
 	RID emission_dummy;
 	RID room_grid_source;
+	Vector4 room_grid_origin;
 	RID room_grid_texture;
 	RID room_grid_dummy;
 	RID emission_texture_array;
@@ -574,6 +577,9 @@ private:
 		bool valid = false;
 	};
 	EmitterRoomGrid emitter_room_grid;
+	RID emitter_room_grid_read;
+	Vector4 emitter_room_grid_read_origin;
+	bool emitter_room_grid_read_done = false;
 	uint32_t emitter_room_count = 0;
 	uint32_t emitter_room_table_generation = 0;
 	LocalVector<uint32_t> emitter_room_starts;
