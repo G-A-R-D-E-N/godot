@@ -2932,6 +2932,64 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_list_end();
 	}
 
+	RendererRD::MediaRenderer *media_renderer = RendererRD::MediaRenderer::get_singleton();
+	if (media_renderer && rb_data.is_valid() && !is_reflection_probe && !use_msaa && p_render_data->scene_data->view_count == 1 && p_render_data->cluster_buffer.is_valid() && media_renderer->has_work()) {
+		RENDER_TIMESTAMP("Participating Media");
+		RD::get_singleton()->draw_command_begin_label("Participating Media");
+		RendererRD::MediaFrameView media_view;
+		media_view.render_buffers = rb;
+		media_view.color = rb->get_internal_texture(0);
+		media_view.depth = rb->get_depth_texture(0);
+		media_view.cluster_buffer = p_render_data->cluster_buffer;
+		media_view.omni_buffer = light_storage->get_omni_light_buffer();
+		media_view.spot_buffer = light_storage->get_spot_light_buffer();
+		media_view.shadow_atlas = p_render_data->shadow_atlas.is_valid() && light_storage->owns_shadow_atlas(p_render_data->shadow_atlas) ? light_storage->shadow_atlas_get_texture(p_render_data->shadow_atlas) : RID();
+		media_view.projection = p_render_data->scene_data->get_cam_projection();
+		media_view.camera = p_render_data->scene_data->cam_transform;
+		media_view.size = rb->get_internal_size();
+		media_view.cluster_size = p_render_data->cluster_size;
+		media_view.cluster_max_elements = p_render_data->cluster_max_elements;
+		media_view.z_near = p_render_data->scene_data->z_near;
+		media_view.z_far = p_render_data->scene_data->z_far;
+		media_view.emissive_exposure_normalization = p_render_data->scene_data->get_current_exposure_normalization();
+		media_view.frame = RSG::rasterizer->get_frame_number();
+		if (is_environment(p_render_data->environment)) {
+			Color media_ambient = environment_get_ambient_light(p_render_data->environment).srgb_to_linear();
+			float media_ambient_energy = environment_get_ambient_light_energy(p_render_data->environment) * media_view.emissive_exposure_normalization;
+			media_view.ambient_light = Vector3(media_ambient.r, media_ambient.g, media_ambient.b) * media_ambient_energy;
+		}
+		if (is_environment(p_render_data->environment) && environment_get_fog_enabled(p_render_data->environment)) {
+			RID media_env = p_render_data->environment;
+			media_view.use_fog = true;
+			media_view.use_depth_fog = environment_get_fog_mode(media_env) == RSE::ENV_FOG_MODE_DEPTH;
+			media_view.fog_density = environment_get_fog_density(media_env);
+			media_view.fog_height = environment_get_fog_height(media_env);
+			media_view.fog_height_density = environment_get_fog_height_density(media_env);
+			media_view.fog_depth_curve = environment_get_fog_depth_curve(media_env);
+			media_view.fog_depth_end = environment_get_fog_depth_end(media_env) > 0.0 ? environment_get_fog_depth_end(media_env) : media_view.z_far;
+			media_view.fog_depth_begin = MIN(environment_get_fog_depth_begin(media_env), media_view.fog_depth_end - 0.001f);
+			Color media_fog_color = environment_get_fog_light_color(media_env).srgb_to_linear();
+			float media_fog_energy = environment_get_fog_light_energy(media_env) * media_view.emissive_exposure_normalization;
+			media_view.fog_light_color = Vector3(media_fog_color.r, media_fog_color.g, media_fog_color.b) * media_fog_energy;
+		}
+		if (scene_state.ubo.volumetric_fog_enabled && rb->has_custom_data(RB_SCOPE_FOG)) {
+			Ref<RendererRD::Fog::VolumetricFog> media_fog = rb->get_custom_data(RB_SCOPE_FOG);
+			media_view.volumetric_fog_enabled = media_fog.is_valid() && media_fog->fog_map.is_valid();
+			media_view.volumetric_fog = media_view.volumetric_fog_enabled ? media_fog->fog_map : RID();
+			media_view.volumetric_fog_inv_length = scene_state.ubo.volumetric_fog_inv_length;
+			media_view.volumetric_fog_detail_spread = scene_state.ubo.volumetric_fog_detail_spread;
+		}
+		if (scene_state.ubo.aerial_perspective_enabled) {
+			media_view.aerial_perspective_enabled = true;
+			media_view.aerial_perspective = _get_aerial_perspective_texture(p_render_data->environment);
+			media_view.aerial_perspective_inv_distance = scene_state.ubo.aerial_perspective_inv_distance;
+			media_view.aerial_perspective_exposure = scene_state.ubo.aerial_perspective_exposure;
+		}
+		media_view.water_fog_mask = p_render_data->water_fog_mask;
+		media_renderer->render(media_view);
+		RD::get_singleton()->draw_command_end_label();
+	}
+
 	if (rb_data.is_valid() && using_upscaling) {
 		// Make sure the upscaled texture is initialized, but not necessarily filled, before running screen copies
 		// so it properly detect if a dedicated copy texture should be used.
@@ -6139,6 +6197,9 @@ RenderForwardClustered::~RenderForwardClustered() {
 	RD::get_singleton()->free_rid(default_sky_sh_buffer);
 	if (RendererRD::DirectResampler::get_singleton()) {
 		RendererRD::DirectResampler::get_singleton()->free_device_resources();
+	}
+	if (RendererRD::MediaRenderer::get_singleton()) {
+		RendererRD::MediaRenderer::get_singleton()->free_device_resources();
 	}
 
 	if (ss_effects != nullptr) {

@@ -1,0 +1,61 @@
+#pragma once
+
+#include "core/math/projection.h"
+#include "core/math/transform_3d.h"
+#include "core/templates/rid.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
+
+namespace RendererRD {
+
+struct MediaFrameView {
+	Ref<RenderSceneBuffersRD> render_buffers;
+	RID color;
+	RID depth;
+	RID cluster_buffer;
+	RID omni_buffer;
+	RID spot_buffer;
+	RID shadow_atlas;
+	RID volumetric_fog;
+	RID aerial_perspective;
+	RID water_fog_mask;
+	Projection projection;
+	Transform3D camera;
+	Size2i size;
+	uint32_t cluster_size = 32;
+	uint32_t cluster_max_elements = 512;
+	float z_near = 0.05f;
+	float z_far = 1.0f;
+	float volumetric_fog_inv_length = 1.0f;
+	float volumetric_fog_detail_spread = 1.0f;
+	float aerial_perspective_inv_distance = 0.0f;
+	float aerial_perspective_exposure = 1.0f;
+	float emissive_exposure_normalization = 1.0f;
+	Vector3 ambient_light;
+	Vector3 fog_light_color;
+	float fog_density = 0.0f;
+	float fog_height = 0.0f;
+	float fog_height_density = 0.0f;
+	float fog_depth_curve = 1.0f;
+	float fog_depth_begin = 0.0f;
+	float fog_depth_end = 1.0f;
+	bool use_fog = false;
+	bool use_depth_fog = false;
+	bool volumetric_fog_enabled = false;
+	bool aerial_perspective_enabled = false;
+	uint64_t frame = 0;
+};
+
+class MediaRenderer {
+	static inline MediaRenderer *singleton = nullptr;
+
+public:
+	virtual bool has_work() const = 0;
+	virtual void render(const MediaFrameView &p_view) = 0;
+	virtual void free_device_resources() = 0;
+	virtual ~MediaRenderer() {}
+
+	static void set_singleton(MediaRenderer *p_singleton) { singleton = p_singleton; }
+	static MediaRenderer *get_singleton() { return singleton; }
+};
+
+} // namespace RendererRD

@@ -1,0 +1,180 @@
+#pragma once
+
+#include "media_server.h"
+
+#include "core/templates/hash_map.h"
+#include "servers/rendering/renderer_rd/environment/media_renderer_hooks.h"
+#include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
+
+#include "modules/garden_media/shaders/media_march.glsl.gen.h"
+#include "modules/garden_media/shaders/media_resolve.glsl.gen.h"
+
+#define GARDEN_MEDIA_SETTING(m_name) ("rendering/garden_media/" m_name)
+
+class MediaRendererRD : public RendererRD::MediaRenderer {
+public:
+	static constexpr uint32_t BRICK_CELLS = 8;
+	static constexpr uint32_t BRICK_SAMPLES = 9;
+	static constexpr uint32_t EMPTY_SLOT = 0xFFFFFFFFu;
+	static constexpr uint32_t NO_ACCUM = 0xFFFFFFFFu;
+	static constexpr uint32_t AMBIENT_POINTS = 27;
+	static constexpr float SPLAT_SCALE = 4096.0f;
+
+	struct InstanceGPU {
+		float local_to_world[12];
+		float origin_voxel[4];
+		float size_step[4];
+		float shape[4];
+		float noise_offset[4];
+		uint32_t bricks[4];
+		uint32_t lattice[4];
+		uint32_t info[4];
+		GardenMedia::MediumParamsGPU medium;
+	};
+	static_assert(sizeof(InstanceGPU) == 240, "InstanceGPU must match MediaInstance in media_bricks_inc.glsl");
+
+	struct ViewInstanceGPU {
+		float view_to_box[12];
+		float box_to_relative[12];
+		float extent[4];
+	};
+	static_assert(sizeof(ViewInstanceGPU) == 112, "ViewInstanceGPU must match MediaViewInstance in media_bricks_inc.glsl");
+
+	struct ParamsGPU {
+		float inv_projection[16];
+		float view_to_world[16];
+		float pixel_size[2];
+		uint32_t screen_size[2];
+		uint32_t atlas_bricks[4];
+		float atlas_inv_size[4];
+		uint32_t cluster_shift;
+		uint32_t cluster_width;
+		uint32_t cluster_type_size;
+		uint32_t max_cluster_element_count_div_32;
+		float z_near;
+		float z_far;
+		uint32_t frame;
+		uint32_t flags;
+		float vol_fog_inv_length;
+		float vol_fog_detail_spread;
+		float aerial_inv_distance;
+		float aerial_exposure;
+		float fog_light_color[4];
+		float fog_height;
+		float fog_height_density;
+		float fog_depth_curve;
+		float fog_depth_begin;
+		float fog_depth_end;
+		float emissive_exposure;
+		float step_scale;
+		float shadow_steps;
+		float ambient_flat[4];
+		float camera_world[4];
+		uint32_t max_steps;
+		uint32_t pad[3];
+	};
+	static_assert(sizeof(ParamsGPU) == 320, "ParamsGPU must match Params in media_march.glsl");
+
+	struct ResolvePush {
+		uint32_t atlas_bricks[4];
+	};
+
+	struct SplatTarget {
+		RID accum_buffer;
+		uint32_t accum_offset = NO_ACCUM;
+		Vector3i lattice;
+		Transform3D world_to_lattice;
+	};
+
+	enum MarchVariant {
+		MARCH_VARIANT_MARCH,
+		MARCH_VARIANT_AMBIENT_FLAT,
+		MARCH_VARIANT_AMBIENT_DDGI,
+		MARCH_VARIANT_MAX,
+	};
+
+	enum Flags {
+		FLAG_FOG = 1,
+		FLAG_DEPTH_FOG = 2,
+		FLAG_VOLUMETRIC_FOG = 4,
+		FLAG_AERIAL = 8,
+	};
+
+	struct Settings {
+		bool enabled = true;
+		Vector3i atlas_bricks = Vector3i(28, 28, 14);
+		uint32_t splat_capacity = 1u << 22;
+		float step_scale = 1.0f;
+		uint32_t max_steps = 96;
+		uint32_t shadow_steps = 8;
+		float transmittance_cutoff = 0.003f;
+		float ambient_scale = 1.0f;
+		uint32_t max_view_instances = 64;
+	};
+
+private:
+	struct Allocation {
+		RID rid;
+		uint32_t page_offset = 0;
+		Vector3i bricks;
+		Vector3i lattice;
+		uint32_t accum_offset = NO_ACCUM;
+		bool fits = false;
+	};
+
+	Settings settings;
+	bool device_tried = false;
+	bool device_ok = false;
+	MediaResolveShaderRD *resolve_shader = nullptr;
+	MediaMarchShaderRD *march_shader = nullptr;
+	RID resolve_version;
+	RID march_version;
+	PipelineDeferredRD resolve_pipeline;
+	PipelineDeferredRD march_pipelines[MARCH_VARIANT_MAX];
+
+	RID atlas;
+	Vector3i atlas_bricks;
+	uint32_t atlas_slots = 0;
+	RID instance_buffer;
+	uint32_t instance_capacity = 0;
+	RID view_buffer;
+	uint32_t view_capacity = 0;
+	RID page_buffer;
+	uint32_t page_capacity = 0;
+	RID occupancy_buffer;
+	RID accum_buffer;
+	uint32_t accum_capacity = 0;
+	uint32_t accum_used = 0;
+	RID job_buffer;
+	uint32_t job_capacity = 0;
+	RID ambient_buffer;
+	uint32_t ambient_capacity = 0;
+	RID params_buffer;
+
+	uint32_t layout_version = 0;
+	bool layout_valid = false;
+	LocalVector<GardenMediaServer::Snapshot> snapshots;
+	LocalVector<Allocation> allocations;
+	HashMap<RID, uint32_t> allocation_index;
+	uint64_t resolved_frame = UINT64_MAX;
+	bool warned_atlas = false;
+	bool warned_splat = false;
+
+	void _read_settings();
+	bool _ensure_device();
+	bool _ensure_buffer(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_stride, const char *p_name);
+	void _layout();
+	void _upload_instances();
+	void _resolve();
+
+public:
+	static void register_settings();
+
+	bool get_splat_target(RID p_instance, SplatTarget &r_target) const;
+
+	bool has_work() const override;
+	void render(const RendererRD::MediaFrameView &p_view) override;
+	void free_device_resources() override;
+
+	~MediaRendererRD() override;
+};

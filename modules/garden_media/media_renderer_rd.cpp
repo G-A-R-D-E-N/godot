@@ -1,0 +1,537 @@
+#include "media_renderer_rd.h"
+
+#include "core/config/project_settings.h"
+#include "core/math/math_funcs_binary.h"
+#include "core/os/os.h"
+#include "servers/rendering/renderer_rd/environment/ddgi.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+
+static void _store_rows(const Transform3D &p_transform, float *r_rows) {
+	for (int r = 0; r < 3; r++) {
+		r_rows[r * 4 + 0] = float(p_transform.basis.rows[r].x);
+		r_rows[r * 4 + 1] = float(p_transform.basis.rows[r].y);
+		r_rows[r * 4 + 2] = float(p_transform.basis.rows[r].z);
+		r_rows[r * 4 + 3] = float(p_transform.origin[r]);
+	}
+}
+
+static void _store_projection(const Projection &p_projection, float *r_columns) {
+	for (int c = 0; c < 4; c++) {
+		for (int r = 0; r < 4; r++) {
+			r_columns[c * 4 + r] = float(p_projection.columns[c][r]);
+		}
+	}
+}
+
+static Vector3i _bricks_for(const AABB &p_bounds, float p_voxel) {
+	float cell = p_voxel * float(MediaRendererRD::BRICK_CELLS);
+	return Vector3i(
+			MAX(1, int(Math::ceil(p_bounds.size.x / cell))),
+			MAX(1, int(Math::ceil(p_bounds.size.y / cell))),
+			MAX(1, int(Math::ceil(p_bounds.size.z / cell))));
+}
+
+void MediaRendererRD::register_settings() {
+	GLOBAL_DEF(GARDEN_MEDIA_SETTING("enabled"), true);
+	GLOBAL_DEF_RST(GARDEN_MEDIA_SETTING("atlas_bricks"), Vector3i(28, 28, 14));
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("splat_capacity"), PROPERTY_HINT_RANGE, "65536,67108864,1,or_greater"), 1 << 22);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("step_scale"), PROPERTY_HINT_RANGE, "0.25,4,0.01"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("max_steps_per_segment"), PROPERTY_HINT_RANGE, "4,512,1"), 96);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("shadow_steps"), PROPERTY_HINT_RANGE, "1,64,1"), 8);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("transmittance_cutoff"), PROPERTY_HINT_RANGE, "0,0.1,0.0001"), 0.003);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("ambient_scale"), PROPERTY_HINT_RANGE, "0,4,0.01"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("max_view_instances"), PROPERTY_HINT_RANGE, "1,256,1"), 64);
+}
+
+void MediaRendererRD::_read_settings() {
+	settings.enabled = GLOBAL_GET(GARDEN_MEDIA_SETTING("enabled"));
+	settings.step_scale = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("step_scale"))), 0.25f, 4.0f);
+	settings.max_steps = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("max_steps_per_segment"))), 4, 512));
+	settings.shadow_steps = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("shadow_steps"))), 1, 64));
+	settings.transmittance_cutoff = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("transmittance_cutoff"))), 0.0f, 0.1f);
+	settings.ambient_scale = MAX(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("ambient_scale"))), 0.0f);
+	settings.max_view_instances = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("max_view_instances"))), 1, 256));
+}
+
+bool MediaRendererRD::has_work() const {
+	GardenMediaServer *server = GardenMediaServer::get_singleton();
+	return server != nullptr && server->get_visible_count() > 0 && bool(GLOBAL_GET(GARDEN_MEDIA_SETTING("enabled")));
+}
+
+bool MediaRendererRD::_ensure_buffer(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_stride, const char *p_name) {
+	RenderingDevice *rd = RD::get_singleton();
+	uint32_t needed = MAX(p_needed, 1u);
+	if (r_buffer.is_valid() && r_capacity >= needed) {
+		return true;
+	}
+	if (r_buffer.is_valid()) {
+		rd->free_rid(r_buffer);
+		r_buffer = RID();
+	}
+	uint32_t capacity = MAX(needed, r_capacity * 2u);
+	r_buffer = rd->storage_buffer_create(capacity * p_stride);
+	if (r_buffer.is_null()) {
+		r_capacity = 0;
+		return false;
+	}
+	rd->set_resource_name(r_buffer, p_name);
+	r_capacity = capacity;
+	return true;
+}
+
+bool MediaRendererRD::_ensure_device() {
+	if (device_tried) {
+		return device_ok;
+	}
+	device_tried = true;
+	RenderingDevice *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return false;
+	}
+
+	resolve_shader = memnew(MediaResolveShaderRD);
+	Vector<String> resolve_modes;
+	resolve_modes.push_back("\n");
+	resolve_shader->initialize(resolve_modes, "");
+	resolve_version = resolve_shader->version_create();
+	if (!resolve_shader->version_is_valid(resolve_version)) {
+		ERR_PRINT("Garden media: the resolve shader did not compile, so participating media stay off.");
+		return false;
+	}
+	resolve_pipeline.create_compute_pipeline(resolve_shader->version_get_shader(resolve_version, 0));
+
+	march_shader = memnew(MediaMarchShaderRD);
+	Vector<String> march_modes;
+	march_modes.push_back("\n");
+	march_modes.push_back("\n#define MODE_AMBIENT\n");
+	march_modes.push_back("\n#define MODE_AMBIENT\n#define USE_DDGI\n");
+	march_shader->initialize(march_modes, "");
+	march_version = march_shader->version_create();
+	if (!march_shader->version_is_valid(march_version)) {
+		ERR_PRINT("Garden media: the march shader did not compile, so participating media stay off.");
+		return false;
+	}
+	for (int i = 0; i < MARCH_VARIANT_MAX; i++) {
+		march_pipelines[i].create_compute_pipeline(march_shader->version_get_shader(march_version, i));
+	}
+
+	Vector3i requested = GLOBAL_GET(GARDEN_MEDIA_SETTING("atlas_bricks"));
+	atlas_bricks = Vector3i(CLAMP(requested.x, 1, 227), CLAMP(requested.y, 1, 227), CLAMP(requested.z, 1, 227));
+	atlas_slots = uint32_t(atlas_bricks.x) * uint32_t(atlas_bricks.y) * uint32_t(atlas_bricks.z);
+	RD::TextureFormat format;
+	format.format = RD::DATA_FORMAT_R16_SFLOAT;
+	format.texture_type = RD::TEXTURE_TYPE_3D;
+	format.width = uint32_t(atlas_bricks.x) * BRICK_SAMPLES;
+	format.height = uint32_t(atlas_bricks.y) * BRICK_SAMPLES;
+	format.depth = uint32_t(atlas_bricks.z) * BRICK_SAMPLES;
+	format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
+	atlas = rd->texture_create(format, RD::TextureView());
+	if (atlas.is_null()) {
+		ERR_PRINT("Garden media: the brick atlas could not be made, so participating media stay off.");
+		return false;
+	}
+	rd->set_resource_name(atlas, "Garden Media Brick Atlas");
+
+	occupancy_buffer = rd->storage_buffer_create(atlas_slots * 8u);
+	rd->set_resource_name(occupancy_buffer, "Garden Media Occupancy");
+	rd->buffer_clear(occupancy_buffer, 0, atlas_slots * 8u);
+
+	accum_capacity = uint32_t(MAX(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("splat_capacity"))), 65536));
+	accum_buffer = rd->storage_buffer_create(accum_capacity * 4u);
+	rd->set_resource_name(accum_buffer, "Garden Media Splat Accumulator");
+	rd->buffer_clear(accum_buffer, 0, accum_capacity * 4u);
+
+	params_buffer = rd->uniform_buffer_create(sizeof(ParamsGPU));
+	rd->set_resource_name(params_buffer, "Garden Media Params");
+
+	device_ok = atlas.is_valid() && occupancy_buffer.is_valid() && accum_buffer.is_valid() && params_buffer.is_valid();
+	return device_ok;
+}
+
+void MediaRendererRD::_layout() {
+	allocations.clear();
+	allocation_index.clear();
+	LocalVector<uint32_t> pages;
+	uint32_t slot_cursor = 0;
+	uint32_t accum_cursor = 0;
+	for (uint32_t i = 0; i < snapshots.size(); i++) {
+		const GardenMediaServer::Snapshot &s = snapshots[i];
+		Allocation a;
+		a.rid = s.rid;
+		a.bricks = _bricks_for(s.bounds, s.voxel_size);
+		a.lattice = a.bricks * int(BRICK_CELLS) + Vector3i(1, 1, 1);
+		a.page_offset = pages.size();
+		uint32_t count = uint32_t(a.bricks.x) * uint32_t(a.bricks.y) * uint32_t(a.bricks.z);
+		a.fits = slot_cursor + count <= atlas_slots;
+		for (uint32_t j = 0; j < count; j++) {
+			pages.push_back(a.fits ? slot_cursor + j : EMPTY_SLOT);
+		}
+		if (a.fits) {
+			slot_cursor += count;
+		} else if (!warned_atlas) {
+			warned_atlas = true;
+			WARN_PRINT(vformat("Garden media: the brick atlas is full (%d bricks), so some media are not drawn. Raise %s.", int(atlas_slots), GARDEN_MEDIA_SETTING("atlas_bricks")));
+		}
+		if (s.source == GardenMediaServer::SOURCE_SPLAT) {
+			uint32_t points = uint32_t(a.lattice.x) * uint32_t(a.lattice.y) * uint32_t(a.lattice.z);
+			if (accum_cursor + points <= accum_capacity) {
+				a.accum_offset = accum_cursor;
+				accum_cursor += points;
+			} else if (!warned_splat) {
+				warned_splat = true;
+				WARN_PRINT(vformat("Garden media: the splat accumulator is full (%d points). Raise %s.", int(accum_capacity), GARDEN_MEDIA_SETTING("splat_capacity")));
+			}
+		}
+		allocation_index.insert(s.rid, i);
+		allocations.push_back(a);
+	}
+	accum_used = accum_cursor;
+	if (_ensure_buffer(page_buffer, page_capacity, pages.size(), 4u, "Garden Media Pages") && pages.size() > 0) {
+		RD::get_singleton()->buffer_update(page_buffer, 0, pages.size() * 4u, pages.ptr());
+	}
+	layout_valid = true;
+}
+
+void MediaRendererRD::_upload_instances() {
+	LocalVector<InstanceGPU> gpu;
+	gpu.resize(snapshots.size());
+	double time = double(OS::get_singleton()->get_ticks_usec()) * 1.0e-6;
+	for (uint32_t i = 0; i < snapshots.size(); i++) {
+		const GardenMediaServer::Snapshot &s = snapshots[i];
+		const Allocation &a = allocations[i];
+		InstanceGPU g = {};
+		_store_rows(s.transform, g.local_to_world);
+		g.origin_voxel[0] = float(s.bounds.position.x);
+		g.origin_voxel[1] = float(s.bounds.position.y);
+		g.origin_voxel[2] = float(s.bounds.position.z);
+		g.origin_voxel[3] = s.voxel_size;
+		g.size_step[0] = float(s.bounds.size.x);
+		g.size_step[1] = float(s.bounds.size.y);
+		g.size_step[2] = float(s.bounds.size.z);
+		g.size_step[3] = settings.step_scale;
+		g.shape[0] = s.density;
+		g.shape[1] = s.edge_softness;
+		g.shape[2] = s.noise_frequency;
+		g.shape[3] = s.noise_amount;
+		Vector3 offset = s.noise_scroll * Math::fmod(time, 10000.0);
+		g.noise_offset[0] = float(offset.x);
+		g.noise_offset[1] = float(offset.y);
+		g.noise_offset[2] = float(offset.z);
+		g.bricks[0] = uint32_t(a.bricks.x);
+		g.bricks[1] = uint32_t(a.bricks.y);
+		g.bricks[2] = uint32_t(a.bricks.z);
+		g.bricks[3] = a.page_offset;
+		g.lattice[0] = uint32_t(a.lattice.x);
+		g.lattice[1] = uint32_t(a.lattice.y);
+		g.lattice[2] = uint32_t(a.lattice.z);
+		g.lattice[3] = a.accum_offset;
+		g.info[0] = uint32_t(s.source);
+		g.medium = s.medium.to_gpu();
+		gpu[i] = g;
+	}
+	if (_ensure_buffer(instance_buffer, instance_capacity, gpu.size(), sizeof(InstanceGPU), "Garden Media Instances") && gpu.size() > 0) {
+		RD::get_singleton()->buffer_update(instance_buffer, 0, gpu.size() * sizeof(InstanceGPU), gpu.ptr());
+	}
+}
+
+void MediaRendererRD::_resolve() {
+	RenderingDevice *rd = RD::get_singleton();
+	LocalVector<uint32_t> jobs;
+	for (uint32_t i = 0; i < allocations.size(); i++) {
+		const Allocation &a = allocations[i];
+		if (!a.fits) {
+			continue;
+		}
+		uint32_t count = uint32_t(a.bricks.x) * uint32_t(a.bricks.y) * uint32_t(a.bricks.z);
+		for (uint32_t j = 0; j < count; j++) {
+			jobs.push_back(i);
+			jobs.push_back(j);
+		}
+	}
+	uint32_t job_count = jobs.size() / 2u;
+	if (job_count == 0) {
+		return;
+	}
+	ERR_FAIL_COND_MSG(job_count > 65535u, "Garden media: more than 65535 bricks to resolve in one frame.");
+	if (!_ensure_buffer(job_buffer, job_capacity, job_count, 8u, "Garden Media Resolve Jobs")) {
+		return;
+	}
+	rd->buffer_update(job_buffer, 0, job_count * 8u, jobs.ptr());
+
+	LocalVector<RD::Uniform> uniforms;
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, instance_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, page_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, accum_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, job_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, occupancy_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, atlas));
+
+	ResolvePush push = {};
+	push.atlas_bricks[0] = uint32_t(atlas_bricks.x);
+	push.atlas_bricks[1] = uint32_t(atlas_bricks.y);
+	push.atlas_bricks[2] = uint32_t(atlas_bricks.z);
+	push.atlas_bricks[3] = job_count;
+
+	RID shader = resolve_shader->version_get_shader(resolve_version, 0);
+	RD::ComputeListID list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, resolve_pipeline.get_rid());
+	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, uniforms), 0);
+	rd->compute_list_set_push_constant(list, &push, sizeof(ResolvePush));
+	rd->compute_list_dispatch(list, job_count, 1, 1);
+	rd->compute_list_end();
+
+	if (accum_used > 0) {
+		rd->buffer_clear(accum_buffer, 0, accum_used * 4u);
+	}
+}
+
+bool MediaRendererRD::get_splat_target(RID p_instance, SplatTarget &r_target) const {
+	const uint32_t *index = allocation_index.getptr(p_instance);
+	if (index == nullptr || *index >= allocations.size() || *index >= snapshots.size()) {
+		return false;
+	}
+	const Allocation &a = allocations[*index];
+	if (a.accum_offset == NO_ACCUM) {
+		return false;
+	}
+	const GardenMediaServer::Snapshot &s = snapshots[*index];
+	r_target.accum_buffer = accum_buffer;
+	r_target.accum_offset = a.accum_offset;
+	r_target.lattice = a.lattice;
+	Transform3D local_to_lattice;
+	local_to_lattice.basis.scale(Vector3(1.0f, 1.0f, 1.0f) / s.voxel_size);
+	local_to_lattice.origin = -s.bounds.position / s.voxel_size;
+	r_target.world_to_lattice = local_to_lattice * s.transform.affine_inverse();
+	return true;
+}
+
+void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
+	GardenMediaServer *server = GardenMediaServer::get_singleton();
+	if (server == nullptr || p_view.color.is_null() || p_view.depth.is_null()) {
+		return;
+	}
+	if (!_ensure_device()) {
+		return;
+	}
+	RenderingDevice *rd = RD::get_singleton();
+
+	if (resolved_frame != p_view.frame) {
+		_read_settings();
+		if (!settings.enabled) {
+			return;
+		}
+		uint32_t version = server->snapshot(snapshots);
+		bool relayout = !layout_valid || version != layout_version || allocations.size() != snapshots.size();
+		for (uint32_t i = 0; i < snapshots.size() && !relayout; i++) {
+			relayout = allocations[i].rid != snapshots[i].rid;
+		}
+		if (relayout) {
+			layout_version = version;
+			_layout();
+		}
+		if (snapshots.is_empty()) {
+			resolved_frame = p_view.frame;
+			return;
+		}
+		_upload_instances();
+		RD::get_singleton()->draw_command_begin_label("Garden Media Resolve");
+		_resolve();
+		RD::get_singleton()->draw_command_end_label();
+		resolved_frame = p_view.frame;
+	}
+	if (snapshots.is_empty()) {
+		return;
+	}
+
+	Transform3D world_to_view = p_view.camera.affine_inverse();
+	LocalVector<ViewInstanceGPU> view_instances;
+	for (uint32_t i = 0; i < snapshots.size() && view_instances.size() < settings.max_view_instances; i++) {
+		if (!allocations[i].fits) {
+			continue;
+		}
+		const GardenMediaServer::Snapshot &s = snapshots[i];
+		Transform3D box_to_view = world_to_view * s.transform * Transform3D(Basis(), s.bounds.position);
+		AABB box_view = box_to_view.xform(AABB(Vector3(), s.bounds.size));
+		if (box_view.position.z > 0.0f) {
+			continue;
+		}
+		ViewInstanceGPU v = {};
+		_store_rows(box_to_view.affine_inverse(), v.view_to_box);
+		Transform3D box_to_relative = Transform3D(Basis(), -p_view.camera.origin) * s.transform * Transform3D(Basis(), s.bounds.position);
+		_store_rows(box_to_relative, v.box_to_relative);
+		v.extent[0] = float(s.bounds.size.x);
+		v.extent[1] = float(s.bounds.size.y);
+		v.extent[2] = float(s.bounds.size.z);
+		v.extent[3] = float(i);
+		view_instances.push_back(v);
+	}
+	if (view_instances.is_empty()) {
+		return;
+	}
+	uint32_t visible = view_instances.size();
+	if (!_ensure_buffer(view_buffer, view_capacity, visible, sizeof(ViewInstanceGPU), "Garden Media View Instances")) {
+		return;
+	}
+	rd->buffer_update(view_buffer, 0, visible * sizeof(ViewInstanceGPU), view_instances.ptr());
+	if (!_ensure_buffer(ambient_buffer, ambient_capacity, visible * AMBIENT_POINTS, 16u, "Garden Media Ambient")) {
+		return;
+	}
+
+	ParamsGPU params = {};
+	_store_projection(p_view.projection.inverse(), params.inv_projection);
+	_store_projection(Projection(p_view.camera), params.view_to_world);
+	params.pixel_size[0] = 1.0f / float(MAX(p_view.size.x, 1));
+	params.pixel_size[1] = 1.0f / float(MAX(p_view.size.y, 1));
+	params.screen_size[0] = uint32_t(p_view.size.x);
+	params.screen_size[1] = uint32_t(p_view.size.y);
+	params.atlas_bricks[0] = uint32_t(atlas_bricks.x);
+	params.atlas_bricks[1] = uint32_t(atlas_bricks.y);
+	params.atlas_bricks[2] = uint32_t(atlas_bricks.z);
+	params.atlas_bricks[3] = visible;
+	params.atlas_inv_size[0] = 1.0f / float(atlas_bricks.x * int(BRICK_SAMPLES));
+	params.atlas_inv_size[1] = 1.0f / float(atlas_bricks.y * int(BRICK_SAMPLES));
+	params.atlas_inv_size[2] = 1.0f / float(atlas_bricks.z * int(BRICK_SAMPLES));
+	params.atlas_inv_size[3] = settings.transmittance_cutoff;
+	uint32_t cluster_size = MAX(p_view.cluster_size, 1u);
+	uint32_t cluster_screen_width = Math::division_round_up(uint32_t(p_view.size.x), cluster_size);
+	uint32_t cluster_screen_height = Math::division_round_up(uint32_t(p_view.size.y), cluster_size);
+	params.cluster_shift = Math::get_shift_from_power_of_2(cluster_size);
+	params.cluster_width = cluster_screen_width;
+	params.max_cluster_element_count_div_32 = p_view.cluster_max_elements / 32u;
+	params.cluster_type_size = cluster_screen_width * cluster_screen_height * (params.max_cluster_element_count_div_32 + 32u);
+	params.z_near = p_view.z_near;
+	params.z_far = p_view.z_far;
+	params.frame = uint32_t(p_view.frame & 0xFFFFFFFFu);
+	params.flags = (p_view.use_fog ? FLAG_FOG : 0) | (p_view.use_depth_fog ? FLAG_DEPTH_FOG : 0) | (p_view.volumetric_fog_enabled && p_view.volumetric_fog.is_valid() ? FLAG_VOLUMETRIC_FOG : 0) | (p_view.aerial_perspective_enabled && p_view.aerial_perspective.is_valid() ? FLAG_AERIAL : 0);
+	params.vol_fog_inv_length = p_view.volumetric_fog_inv_length;
+	params.vol_fog_detail_spread = p_view.volumetric_fog_detail_spread;
+	params.aerial_inv_distance = p_view.aerial_perspective_inv_distance;
+	params.aerial_exposure = p_view.aerial_perspective_exposure;
+	params.fog_light_color[0] = float(p_view.fog_light_color.x);
+	params.fog_light_color[1] = float(p_view.fog_light_color.y);
+	params.fog_light_color[2] = float(p_view.fog_light_color.z);
+	params.fog_light_color[3] = p_view.fog_density;
+	params.fog_height = p_view.fog_height;
+	params.fog_height_density = p_view.fog_height_density;
+	params.fog_depth_curve = p_view.fog_depth_curve;
+	params.fog_depth_begin = p_view.fog_depth_begin;
+	params.fog_depth_end = p_view.fog_depth_end;
+	params.emissive_exposure = p_view.emissive_exposure_normalization;
+	params.step_scale = settings.step_scale;
+	params.shadow_steps = float(settings.shadow_steps);
+	params.ambient_flat[0] = float(p_view.ambient_light.x);
+	params.ambient_flat[1] = float(p_view.ambient_light.y);
+	params.ambient_flat[2] = float(p_view.ambient_light.z);
+	params.ambient_flat[3] = settings.ambient_scale;
+	params.camera_world[0] = float(p_view.camera.origin.x);
+	params.camera_world[1] = float(p_view.camera.origin.y);
+	params.camera_world[2] = float(p_view.camera.origin.z);
+	params.max_steps = settings.max_steps;
+	rd->buffer_update(params_buffer, 0, sizeof(ParamsGPU), &params);
+
+	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	RID linear = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	RID white_3d = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
+
+	LocalVector<RD::Uniform> uniforms;
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 0, p_view.color));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_view.depth));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 2, nearest));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, atlas));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, linear));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, instance_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, view_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, page_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, occupancy_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, p_view.cluster_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, p_view.omni_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, p_view.spot_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, p_view.shadow_atlas.is_valid() ? p_view.shadow_atlas : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE)));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 13, params_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 14, (params.flags & FLAG_VOLUMETRIC_FOG) ? p_view.volumetric_fog : white_3d));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 15, (params.flags & FLAG_AERIAL) ? p_view.aerial_perspective : white_3d));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 16, p_view.water_fog_mask.is_valid() ? p_view.water_fog_mask : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK)));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 17, ambient_buffer));
+
+	Ref<RendererRD::DDGI::Volume> ddgi;
+	if (p_view.render_buffers.is_valid() && p_view.render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
+		ddgi = p_view.render_buffers->get_custom_data(RB_SCOPE_DDGI);
+	}
+	bool use_ddgi = ddgi.is_valid() && ddgi->irradiance.is_valid() && ddgi->distance.is_valid() && ddgi->probe_data.is_valid() && ddgi->ubo.is_valid();
+	MarchVariant ambient_variant = use_ddgi ? MARCH_VARIANT_AMBIENT_DDGI : MARCH_VARIANT_AMBIENT_FLAT;
+
+	RD::get_singleton()->draw_command_begin_label("Garden Media Ambient");
+	RID ambient_shader = march_shader->version_get_shader(march_version, ambient_variant);
+	RD::ComputeListID list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, march_pipelines[ambient_variant].get_rid());
+	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(ambient_shader, 0, uniforms), 0);
+	if (use_ddgi) {
+		LocalVector<RD::Uniform> ddgi_uniforms = ddgi->gather_uniforms();
+		ddgi_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, linear));
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(ambient_shader, 1, ddgi_uniforms), 1);
+	}
+	rd->compute_list_dispatch(list, visible, 1, 1);
+	rd->compute_list_end();
+	RD::get_singleton()->draw_command_end_label();
+
+	RD::get_singleton()->draw_command_begin_label("Garden Media March");
+	RID march = march_shader->version_get_shader(march_version, MARCH_VARIANT_MARCH);
+	list = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(list, march_pipelines[MARCH_VARIANT_MARCH].get_rid());
+	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(march, 0, uniforms), 0);
+	rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(p_view.size.x), 8u), Math::division_round_up(uint32_t(p_view.size.y), 8u), 1);
+	rd->compute_list_end();
+	RD::get_singleton()->draw_command_end_label();
+}
+
+void MediaRendererRD::free_device_resources() {
+	RenderingDevice *rd = RD::get_singleton();
+	if (rd != nullptr) {
+		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer };
+		for (RID *rid : owned) {
+			if (rid->is_valid()) {
+				rd->free_rid(*rid);
+				*rid = RID();
+			}
+		}
+	}
+	resolve_pipeline.free();
+	for (int i = 0; i < MARCH_VARIANT_MAX; i++) {
+		march_pipelines[i].free();
+	}
+	if (resolve_shader) {
+		if (resolve_version.is_valid()) {
+			resolve_shader->version_free(resolve_version);
+			resolve_version = RID();
+		}
+		memdelete(resolve_shader);
+		resolve_shader = nullptr;
+	}
+	if (march_shader) {
+		if (march_version.is_valid()) {
+			march_shader->version_free(march_version);
+			march_version = RID();
+		}
+		memdelete(march_shader);
+		march_shader = nullptr;
+	}
+	instance_capacity = 0;
+	view_capacity = 0;
+	page_capacity = 0;
+	job_capacity = 0;
+	ambient_capacity = 0;
+	accum_capacity = 0;
+	layout_valid = false;
+	device_tried = false;
+	device_ok = false;
+}
+
+MediaRendererRD::~MediaRendererRD() {
+	if (device_ok || device_tried) {
+		free_device_resources();
+	}
+}
