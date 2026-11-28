@@ -3011,9 +3011,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_SHADOW_ATLAS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_DIRECTIONAL_SHADOW_ATLAS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_SCENE_LUMINANCE);
-	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_SSAO);
-	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_GTAO);
-	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_SSIL);
+	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_AO);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_SSGI);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_PSSM_SPLITS);
 	BIND_ENUM_CONSTANT(RSE::VIEWPORT_DEBUG_DRAW_DECAL_ATLAS);
@@ -3133,7 +3131,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_set_tonemap_agx_shoulder_start", "env", "start"), &RenderingServer::environment_set_tonemap_agx_shoulder_start);
 	ClassDB::bind_method(D_METHOD("environment_set_adjustment", "env", "enable", "brightness", "contrast", "saturation", "use_1d_color_correction", "color_correction"), &RenderingServer::environment_set_adjustment);
 	ClassDB::bind_method(D_METHOD("environment_set_ssr", "env", "enable", "max_steps", "fade_in", "fade_out", "depth_tolerance"), &RenderingServer::environment_set_ssr);
-	ClassDB::bind_method(D_METHOD("environment_set_ssao", "env", "enable", "radius", "intensity", "power", "detail", "horizon", "sharpness", "light_affect", "ao_channel_affect"), &RenderingServer::environment_set_ssao);
+	ClassDB::bind_method(D_METHOD("environment_set_ao", "env", "enable", "radius", "intensity", "power", "detail", "horizon", "sharpness", "light_affect", "ao_channel_affect"), &RenderingServer::environment_set_ao);
 	ClassDB::bind_method(D_METHOD("environment_set_fog", "env", "enable", "light_color", "light_energy", "sun_scatter", "density", "height", "height_density", "aerial_perspective", "sky_affect", "fog_mode"), &RenderingServer::environment_set_fog, DEFVAL(RSE::ENV_FOG_MODE_EXPONENTIAL));
 	ClassDB::bind_method(D_METHOD("environment_set_fog_depth", "env", "curve", "begin", "end"), &RenderingServer::environment_set_fog_depth);
 	ClassDB::bind_method(D_METHOD("environment_set_aerial_perspective", "env", "enable", "texture", "max_distance"), &RenderingServer::environment_set_aerial_perspective);
@@ -3145,8 +3143,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("environment_glow_set_use_bicubic_upscale", "enable"), &RenderingServer::environment_glow_set_use_bicubic_upscale);
 	ClassDB::bind_method(D_METHOD("environment_set_ssr_half_size", "half_size"), &RenderingServer::environment_set_ssr_half_size);
 	ClassDB::bind_method(D_METHOD("environment_set_ssr_roughness_quality", "quality"), &RenderingServer::environment_set_ssr_roughness_quality);
-	ClassDB::bind_method(D_METHOD("environment_set_ssao_quality", "quality", "half_size", "adaptive_target", "blur_passes", "fadeout_from", "fadeout_to"), &RenderingServer::environment_set_ssao_quality);
-	ClassDB::bind_method(D_METHOD("environment_set_ssil_quality", "quality", "half_size", "adaptive_target", "blur_passes", "fadeout_from", "fadeout_to"), &RenderingServer::environment_set_ssil_quality);
+	ClassDB::bind_method(D_METHOD("environment_set_ao_quality", "quality", "half_size", "adaptive_target", "blur_passes", "fadeout_from", "fadeout_to"), &RenderingServer::environment_set_ao_quality);
+	ClassDB::bind_method(D_METHOD("environment_set_ssgi_quality", "quality", "half_size", "adaptive_target", "blur_passes", "fadeout_from", "fadeout_to"), &RenderingServer::environment_set_ssgi_quality);
 	ClassDB::bind_method(D_METHOD("environment_set_sdfgi_ray_count", "ray_count"), &RenderingServer::environment_set_sdfgi_ray_count);
 	ClassDB::bind_method(D_METHOD("environment_set_sdfgi_frames_to_converge", "frames"), &RenderingServer::environment_set_sdfgi_frames_to_converge);
 	ClassDB::bind_method(D_METHOD("environment_set_sdfgi_frames_to_update_light", "frames"), &RenderingServer::environment_set_sdfgi_frames_to_update_light);
@@ -3196,17 +3194,17 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::ENV_SSR_ROUGHNESS_QUALITY_MEDIUM);
 	BIND_ENUM_CONSTANT(RSE::ENV_SSR_ROUGHNESS_QUALITY_HIGH);
 
-	BIND_ENUM_CONSTANT(RSE::ENV_SSAO_QUALITY_VERY_LOW);
-	BIND_ENUM_CONSTANT(RSE::ENV_SSAO_QUALITY_LOW);
-	BIND_ENUM_CONSTANT(RSE::ENV_SSAO_QUALITY_MEDIUM);
-	BIND_ENUM_CONSTANT(RSE::ENV_SSAO_QUALITY_HIGH);
-	BIND_ENUM_CONSTANT(RSE::ENV_SSAO_QUALITY_ULTRA);
+	BIND_ENUM_CONSTANT(RSE::ENV_AO_QUALITY_VERY_LOW);
+	BIND_ENUM_CONSTANT(RSE::ENV_AO_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::ENV_AO_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::ENV_AO_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::ENV_AO_QUALITY_ULTRA);
 
-	BIND_ENUM_CONSTANT(RSE::ENV_SSIL_QUALITY_VERY_LOW);
-	BIND_ENUM_CONSTANT(RSE::ENV_SSIL_QUALITY_LOW);
-	BIND_ENUM_CONSTANT(RSE::ENV_SSIL_QUALITY_MEDIUM);
-	BIND_ENUM_CONSTANT(RSE::ENV_SSIL_QUALITY_HIGH);
-	BIND_ENUM_CONSTANT(RSE::ENV_SSIL_QUALITY_ULTRA);
+	BIND_ENUM_CONSTANT(RSE::ENV_SSGI_QUALITY_VERY_LOW);
+	BIND_ENUM_CONSTANT(RSE::ENV_SSGI_QUALITY_LOW);
+	BIND_ENUM_CONSTANT(RSE::ENV_SSGI_QUALITY_MEDIUM);
+	BIND_ENUM_CONSTANT(RSE::ENV_SSGI_QUALITY_HIGH);
+	BIND_ENUM_CONSTANT(RSE::ENV_SSGI_QUALITY_ULTRA);
 
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_50_PERCENT);
 	BIND_ENUM_CONSTANT(RSE::ENV_SDFGI_Y_SCALE_75_PERCENT);
@@ -3815,13 +3813,13 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log_hdr", false);
 	GLOBAL_DEF("rendering/environment/auto_exposure/clamp_adjust", true);
 
-	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssao/quality", PROPERTY_HINT_ENUM, "Very Low (Fast),Low (Fast),Medium (Average),High (Slow),Ultra (Custom)"), 2);
-	GLOBAL_DEF("rendering/environment/ssao/half_size", true);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssao/adaptive_target", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), 0.5);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssao/blur_passes", PROPERTY_HINT_RANGE, "0,6"), 2);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssao/fadeout_from", PROPERTY_HINT_RANGE, "0.0,512,0.1,or_greater"), 50.0);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssao/fadeout_to", PROPERTY_HINT_RANGE, "64,65536,0.1,or_greater"), 300.0);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssao/backend", PROPERTY_HINT_ENUM, "ASSAO,GTAO"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/assao/quality", PROPERTY_HINT_ENUM, "Very Low (Fast),Low (Fast),Medium (Average),High (Slow),Ultra (Custom)"), 2);
+	GLOBAL_DEF("rendering/environment/assao/half_size", true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/assao/adaptive_target", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), 0.5);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/assao/blur_passes", PROPERTY_HINT_RANGE, "0,6"), 2);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/assao/fadeout_from", PROPERTY_HINT_RANGE, "0.0,512,0.1,or_greater"), 50.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/assao/fadeout_to", PROPERTY_HINT_RANGE, "64,65536,0.1,or_greater"), 300.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ao/backend", PROPERTY_HINT_ENUM, "ASSAO,GTAO"), 0);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/gtao/slices", PROPERTY_HINT_RANGE, "1,16,1"), 3);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/gtao/steps", PROPERTY_HINT_RANGE, "1,16,1"), 3);
@@ -3844,6 +3842,37 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssgi/traced/firefly_luminance", PROPERTY_HINT_RANGE, "1.0,1024.0,0.1,or_greater"), 32.0);
 	GLOBAL_DEF("rendering/environment/ssgi/traced/temporal", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssgi/traced/history_frames", PROPERTY_HINT_RANGE, "1,255,1"), 32);
+	{
+		static const char *const renamed_settings[][2] = {
+			{ "rendering/environment/ssao/backend", "rendering/environment/ao/backend" },
+			{ "rendering/environment/ssao/quality", "rendering/environment/assao/quality" },
+			{ "rendering/environment/ssao/half_size", "rendering/environment/assao/half_size" },
+			{ "rendering/environment/ssao/adaptive_target", "rendering/environment/assao/adaptive_target" },
+			{ "rendering/environment/ssao/blur_passes", "rendering/environment/assao/blur_passes" },
+			{ "rendering/environment/ssao/fadeout_from", "rendering/environment/assao/fadeout_from" },
+			{ "rendering/environment/ssao/fadeout_to", "rendering/environment/assao/fadeout_to" },
+			{ "rendering/environment/ssil/quality", "rendering/environment/ssgi/quality" },
+			{ "rendering/environment/ssil/half_size", "rendering/environment/ssgi/half_size" },
+			{ "rendering/environment/ssil/adaptive_target", "rendering/environment/ssgi/adaptive_target" },
+			{ "rendering/environment/ssil/blur_passes", "rendering/environment/ssgi/blur_passes" },
+			{ "rendering/environment/ssil/fadeout_from", "rendering/environment/ssgi/fadeout_from" },
+			{ "rendering/environment/ssil/fadeout_to", "rendering/environment/ssgi/fadeout_to" },
+			{ "rendering/environment/ssil/backend", "rendering/environment/ssgi/backend" },
+			{ "rendering/environment/ssil/traced/half_size", "rendering/environment/ssgi/traced/half_size" },
+			{ "rendering/environment/ssil/traced/rays_per_pixel", "rendering/environment/ssgi/traced/rays_per_pixel" },
+			{ "rendering/environment/ssil/traced/max_steps", "rendering/environment/ssgi/traced/max_steps" },
+			{ "rendering/environment/ssil/traced/thickness", "rendering/environment/ssgi/traced/thickness" },
+			{ "rendering/environment/ssil/traced/firefly_luminance", "rendering/environment/ssgi/traced/firefly_luminance" },
+			{ "rendering/environment/ssil/traced/temporal", "rendering/environment/ssgi/traced/temporal" },
+			{ "rendering/environment/ssil/traced/history_frames", "rendering/environment/ssgi/traced/history_frames" },
+		};
+		ProjectSettings *settings = ProjectSettings::get_singleton();
+		for (const char *const *pair : renamed_settings) {
+			if (settings->has_setting(pair[0])) {
+				settings->set_setting(pair[1], settings->get_setting(pair[0]));
+			}
+		}
+	}
 
 	GLOBAL_DEF("rendering/environment/screen_space_lighting/legacy_last_frame_source", true);
 	GLOBAL_DEF("rendering/environment/screen_space_lighting/temporal_validation", false);

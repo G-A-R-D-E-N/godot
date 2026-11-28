@@ -335,89 +335,89 @@ void Environment::_update_ssr() {
 
 // SSAO
 
-void Environment::set_ssao_enabled(bool p_enabled) {
+void Environment::set_ao_enabled(bool p_enabled) {
 	ssao_enabled = p_enabled;
 	_update_ssao();
 }
 
-bool Environment::is_ssao_enabled() const {
+bool Environment::is_ao_enabled() const {
 	return ssao_enabled;
 }
 
-void Environment::set_ssao_radius(float p_radius) {
+void Environment::set_ao_radius(float p_radius) {
 	ssao_radius = p_radius;
 	_update_ssao();
 }
 
-float Environment::get_ssao_radius() const {
+float Environment::get_ao_radius() const {
 	return ssao_radius;
 }
 
-void Environment::set_ssao_intensity(float p_intensity) {
+void Environment::set_ao_intensity(float p_intensity) {
 	ssao_intensity = p_intensity;
 	_update_ssao();
 }
 
-float Environment::get_ssao_intensity() const {
+float Environment::get_ao_intensity() const {
 	return ssao_intensity;
 }
 
-void Environment::set_ssao_power(float p_power) {
+void Environment::set_ao_power(float p_power) {
 	ssao_power = p_power;
 	_update_ssao();
 }
 
-float Environment::get_ssao_power() const {
+float Environment::get_ao_power() const {
 	return ssao_power;
 }
 
-void Environment::set_ssao_detail(float p_detail) {
+void Environment::set_ao_detail(float p_detail) {
 	ssao_detail = p_detail;
 	_update_ssao();
 }
 
-float Environment::get_ssao_detail() const {
+float Environment::get_ao_detail() const {
 	return ssao_detail;
 }
 
-void Environment::set_ssao_horizon(float p_horizon) {
+void Environment::set_ao_horizon(float p_horizon) {
 	ssao_horizon = p_horizon;
 	_update_ssao();
 }
 
-float Environment::get_ssao_horizon() const {
+float Environment::get_ao_horizon() const {
 	return ssao_horizon;
 }
 
-void Environment::set_ssao_sharpness(float p_sharpness) {
+void Environment::set_ao_sharpness(float p_sharpness) {
 	ssao_sharpness = p_sharpness;
 	_update_ssao();
 }
 
-float Environment::get_ssao_sharpness() const {
+float Environment::get_ao_sharpness() const {
 	return ssao_sharpness;
 }
 
-void Environment::set_ssao_direct_light_affect(float p_direct_light_affect) {
+void Environment::set_ao_light_affect(float p_direct_light_affect) {
 	ssao_direct_light_affect = p_direct_light_affect;
 	_update_ssao();
 }
 
-float Environment::get_ssao_direct_light_affect() const {
+float Environment::get_ao_light_affect() const {
 	return ssao_direct_light_affect;
 }
 
-void Environment::set_ssao_ao_channel_affect(float p_ao_channel_affect) {
+void Environment::set_ao_channel_affect(float p_ao_channel_affect) {
 	ssao_ao_channel_affect = p_ao_channel_affect;
 	_update_ssao();
 }
 
-float Environment::get_ssao_ao_channel_affect() const {
+float Environment::get_ao_channel_affect() const {
 	return ssao_ao_channel_affect;
 }
 
 void Environment::_update_ssao() {
-	RS::get_singleton()->environment_set_ssao(
+	RS::get_singleton()->environment_set_ao(
 			environment,
 			ssao_enabled,
 			ssao_radius,
@@ -432,53 +432,53 @@ void Environment::_update_ssao() {
 
 // SSIL
 
-void Environment::set_ssil_enabled(bool p_enabled) {
+void Environment::set_ssgi_enabled(bool p_enabled) {
 	ssil_enabled = p_enabled;
 	_update_ssil();
 }
 
-bool Environment::is_ssil_enabled() const {
+bool Environment::is_ssgi_enabled() const {
 	return ssil_enabled;
 }
 
-void Environment::set_ssil_radius(float p_radius) {
+void Environment::set_ssgi_radius(float p_radius) {
 	ssil_radius = p_radius;
 	_update_ssil();
 }
 
-float Environment::get_ssil_radius() const {
+float Environment::get_ssgi_radius() const {
 	return ssil_radius;
 }
 
-void Environment::set_ssil_intensity(float p_intensity) {
+void Environment::set_ssgi_intensity(float p_intensity) {
 	ssil_intensity = p_intensity;
 	_update_ssil();
 }
 
-float Environment::get_ssil_intensity() const {
+float Environment::get_ssgi_intensity() const {
 	return ssil_intensity;
 }
 
-void Environment::set_ssil_sharpness(float p_sharpness) {
+void Environment::set_ssgi_sharpness(float p_sharpness) {
 	ssil_sharpness = p_sharpness;
 	_update_ssil();
 }
 
-float Environment::get_ssil_sharpness() const {
+float Environment::get_ssgi_sharpness() const {
 	return ssil_sharpness;
 }
 
-void Environment::set_ssil_normal_rejection(float p_normal_rejection) {
+void Environment::set_ssgi_normal_rejection(float p_normal_rejection) {
 	ssil_normal_rejection = p_normal_rejection;
 	_update_ssil();
 }
 
-float Environment::get_ssil_normal_rejection() const {
+float Environment::get_ssgi_normal_rejection() const {
 	return ssil_normal_rejection;
 }
 
 void Environment::_update_ssil() {
-	RS::get_singleton()->environment_set_ssil(
+	RS::get_singleton()->environment_set_ssgi(
 			environment,
 			ssil_enabled,
 			ssil_radius,
@@ -1378,8 +1378,8 @@ void Environment::_validate_property(PropertyInfo &p_property) const {
 
 	if (OS::get_singleton()->get_current_rendering_method() != "forward_plus") {
 		// Hide SSAO properties that only work in Forward+.
-		if (p_property.name.begins_with("gtao_")) {
-			if ((p_property.name != "gtao_enabled") && (p_property.name != "gtao_radius") && (p_property.name != "gtao_intensity")) {
+		if (p_property.name.begins_with("ao_")) {
+			if ((p_property.name != "ao_enabled") && (p_property.name != "ao_radius") && (p_property.name != "ao_intensity")) {
 				p_property.usage = PROPERTY_USAGE_NO_EDITOR;
 			}
 			return;
@@ -1426,12 +1426,13 @@ bool Environment::_set(const StringName &p_name, const Variant &p_value) {
 		set_sky_rotation(euler);
 		return true;
 	} else {
-		String s = p_name;
-		if (s.begins_with("ssao_")) {
+		const String ao = _ao_compat_name(p_name);
+		if (!ao.is_empty()) {
 			bool valid = false;
-			set("gtao_" + s.substr(5), p_value, &valid);
+			set(ao, p_value, &valid);
 			return valid;
 		}
+		String s = p_name;
 		if (s.begins_with("ssil_")) {
 			bool valid = false;
 			set("ssgi_" + s.substr(5), p_value, &valid);
@@ -1441,13 +1442,25 @@ bool Environment::_set(const StringName &p_name, const Variant &p_value) {
 	}
 }
 
+String Environment::_ao_compat_name(const String &p_name) {
+	if (!p_name.begins_with("ssao_") && !p_name.begins_with("gtao_")) {
+		return String();
+	}
+	String rest = p_name.substr(5);
+	if (rest.begins_with("ao_")) {
+		rest = rest.substr(3);
+	}
+	return "ao_" + rest;
+}
+
 bool Environment::_get(const StringName &p_name, Variant &r_ret) const {
-	String s = p_name;
-	if (s.begins_with("ssao_")) {
+	const String ao = _ao_compat_name(p_name);
+	if (!ao.is_empty()) {
 		bool valid = false;
-		r_ret = get("gtao_" + s.substr(5), &valid);
+		r_ret = get(ao, &valid);
 		return valid;
 	}
+	String s = p_name;
 	if (s.begins_with("ssil_")) {
 		bool valid = false;
 		r_ret = get("ssgi_" + s.substr(5), &valid);
@@ -1562,54 +1575,54 @@ void Environment::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssr_depth_tolerance", PROPERTY_HINT_RANGE, "0.01,128,0.1"), "set_ssr_depth_tolerance", "get_ssr_depth_tolerance");
 
 	// SSAO
-	ClassDB::bind_method(D_METHOD("set_ssao_enabled", "enabled"), &Environment::set_ssao_enabled);
-	ClassDB::bind_method(D_METHOD("is_ssao_enabled"), &Environment::is_ssao_enabled);
-	ClassDB::bind_method(D_METHOD("set_ssao_radius", "radius"), &Environment::set_ssao_radius);
-	ClassDB::bind_method(D_METHOD("get_ssao_radius"), &Environment::get_ssao_radius);
-	ClassDB::bind_method(D_METHOD("set_ssao_intensity", "intensity"), &Environment::set_ssao_intensity);
-	ClassDB::bind_method(D_METHOD("get_ssao_intensity"), &Environment::get_ssao_intensity);
-	ClassDB::bind_method(D_METHOD("set_ssao_power", "power"), &Environment::set_ssao_power);
-	ClassDB::bind_method(D_METHOD("get_ssao_power"), &Environment::get_ssao_power);
-	ClassDB::bind_method(D_METHOD("set_ssao_detail", "detail"), &Environment::set_ssao_detail);
-	ClassDB::bind_method(D_METHOD("get_ssao_detail"), &Environment::get_ssao_detail);
-	ClassDB::bind_method(D_METHOD("set_ssao_horizon", "horizon"), &Environment::set_ssao_horizon);
-	ClassDB::bind_method(D_METHOD("get_ssao_horizon"), &Environment::get_ssao_horizon);
-	ClassDB::bind_method(D_METHOD("set_ssao_sharpness", "sharpness"), &Environment::set_ssao_sharpness);
-	ClassDB::bind_method(D_METHOD("get_ssao_sharpness"), &Environment::get_ssao_sharpness);
-	ClassDB::bind_method(D_METHOD("set_ssao_direct_light_affect", "amount"), &Environment::set_ssao_direct_light_affect);
-	ClassDB::bind_method(D_METHOD("get_ssao_direct_light_affect"), &Environment::get_ssao_direct_light_affect);
-	ClassDB::bind_method(D_METHOD("set_ssao_ao_channel_affect", "amount"), &Environment::set_ssao_ao_channel_affect);
-	ClassDB::bind_method(D_METHOD("get_ssao_ao_channel_affect"), &Environment::get_ssao_ao_channel_affect);
+	ClassDB::bind_method(D_METHOD("set_ao_enabled", "enabled"), &Environment::set_ao_enabled);
+	ClassDB::bind_method(D_METHOD("is_ao_enabled"), &Environment::is_ao_enabled);
+	ClassDB::bind_method(D_METHOD("set_ao_radius", "radius"), &Environment::set_ao_radius);
+	ClassDB::bind_method(D_METHOD("get_ao_radius"), &Environment::get_ao_radius);
+	ClassDB::bind_method(D_METHOD("set_ao_intensity", "intensity"), &Environment::set_ao_intensity);
+	ClassDB::bind_method(D_METHOD("get_ao_intensity"), &Environment::get_ao_intensity);
+	ClassDB::bind_method(D_METHOD("set_ao_power", "power"), &Environment::set_ao_power);
+	ClassDB::bind_method(D_METHOD("get_ao_power"), &Environment::get_ao_power);
+	ClassDB::bind_method(D_METHOD("set_ao_detail", "detail"), &Environment::set_ao_detail);
+	ClassDB::bind_method(D_METHOD("get_ao_detail"), &Environment::get_ao_detail);
+	ClassDB::bind_method(D_METHOD("set_ao_horizon", "horizon"), &Environment::set_ao_horizon);
+	ClassDB::bind_method(D_METHOD("get_ao_horizon"), &Environment::get_ao_horizon);
+	ClassDB::bind_method(D_METHOD("set_ao_sharpness", "sharpness"), &Environment::set_ao_sharpness);
+	ClassDB::bind_method(D_METHOD("get_ao_sharpness"), &Environment::get_ao_sharpness);
+	ClassDB::bind_method(D_METHOD("set_ao_light_affect", "amount"), &Environment::set_ao_light_affect);
+	ClassDB::bind_method(D_METHOD("get_ao_light_affect"), &Environment::get_ao_light_affect);
+	ClassDB::bind_method(D_METHOD("set_ao_channel_affect", "amount"), &Environment::set_ao_channel_affect);
+	ClassDB::bind_method(D_METHOD("get_ao_channel_affect"), &Environment::get_ao_channel_affect);
 
-	ADD_GROUP("GTAO", "gtao_");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "gtao_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_ssao_enabled", "is_ssao_enabled");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gtao_radius", PROPERTY_HINT_RANGE, "0.01,16,0.01,or_greater"), "set_ssao_radius", "get_ssao_radius");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gtao_intensity", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_ssao_intensity", "get_ssao_intensity");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gtao_power", PROPERTY_HINT_EXP_EASING, "positive_only"), "set_ssao_power", "get_ssao_power");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gtao_detail", PROPERTY_HINT_RANGE, "0,5,0.01"), "set_ssao_detail", "get_ssao_detail");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gtao_horizon", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ssao_horizon", "get_ssao_horizon");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gtao_sharpness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ssao_sharpness", "get_ssao_sharpness");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gtao_light_affect", PROPERTY_HINT_RANGE, "0.00,1,0.01"), "set_ssao_direct_light_affect", "get_ssao_direct_light_affect");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gtao_ao_channel_affect", PROPERTY_HINT_RANGE, "0.00,1,0.01"), "set_ssao_ao_channel_affect", "get_ssao_ao_channel_affect");
+	ADD_GROUP("AO", "ao_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "ao_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_ao_enabled", "is_ao_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ao_radius", PROPERTY_HINT_RANGE, "0.01,16,0.01,or_greater"), "set_ao_radius", "get_ao_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ao_intensity", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_ao_intensity", "get_ao_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ao_power", PROPERTY_HINT_EXP_EASING, "positive_only"), "set_ao_power", "get_ao_power");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ao_detail", PROPERTY_HINT_RANGE, "0,5,0.01"), "set_ao_detail", "get_ao_detail");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ao_horizon", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ao_horizon", "get_ao_horizon");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ao_sharpness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ao_sharpness", "get_ao_sharpness");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ao_light_affect", PROPERTY_HINT_RANGE, "0.00,1,0.01"), "set_ao_light_affect", "get_ao_light_affect");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ao_channel_affect", PROPERTY_HINT_RANGE, "0.00,1,0.01"), "set_ao_channel_affect", "get_ao_channel_affect");
 
 	// SSIL
-	ClassDB::bind_method(D_METHOD("set_ssil_enabled", "enabled"), &Environment::set_ssil_enabled);
-	ClassDB::bind_method(D_METHOD("is_ssil_enabled"), &Environment::is_ssil_enabled);
-	ClassDB::bind_method(D_METHOD("set_ssil_radius", "radius"), &Environment::set_ssil_radius);
-	ClassDB::bind_method(D_METHOD("get_ssil_radius"), &Environment::get_ssil_radius);
-	ClassDB::bind_method(D_METHOD("set_ssil_intensity", "intensity"), &Environment::set_ssil_intensity);
-	ClassDB::bind_method(D_METHOD("get_ssil_intensity"), &Environment::get_ssil_intensity);
-	ClassDB::bind_method(D_METHOD("set_ssil_sharpness", "sharpness"), &Environment::set_ssil_sharpness);
-	ClassDB::bind_method(D_METHOD("get_ssil_sharpness"), &Environment::get_ssil_sharpness);
-	ClassDB::bind_method(D_METHOD("set_ssil_normal_rejection", "normal_rejection"), &Environment::set_ssil_normal_rejection);
-	ClassDB::bind_method(D_METHOD("get_ssil_normal_rejection"), &Environment::get_ssil_normal_rejection);
+	ClassDB::bind_method(D_METHOD("set_ssgi_enabled", "enabled"), &Environment::set_ssgi_enabled);
+	ClassDB::bind_method(D_METHOD("is_ssgi_enabled"), &Environment::is_ssgi_enabled);
+	ClassDB::bind_method(D_METHOD("set_ssgi_radius", "radius"), &Environment::set_ssgi_radius);
+	ClassDB::bind_method(D_METHOD("get_ssgi_radius"), &Environment::get_ssgi_radius);
+	ClassDB::bind_method(D_METHOD("set_ssgi_intensity", "intensity"), &Environment::set_ssgi_intensity);
+	ClassDB::bind_method(D_METHOD("get_ssgi_intensity"), &Environment::get_ssgi_intensity);
+	ClassDB::bind_method(D_METHOD("set_ssgi_sharpness", "sharpness"), &Environment::set_ssgi_sharpness);
+	ClassDB::bind_method(D_METHOD("get_ssgi_sharpness"), &Environment::get_ssgi_sharpness);
+	ClassDB::bind_method(D_METHOD("set_ssgi_normal_rejection", "normal_rejection"), &Environment::set_ssgi_normal_rejection);
+	ClassDB::bind_method(D_METHOD("get_ssgi_normal_rejection"), &Environment::get_ssgi_normal_rejection);
 
 	ADD_GROUP("SSGI", "ssgi_");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "ssgi_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_ssil_enabled", "is_ssil_enabled");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_radius", PROPERTY_HINT_RANGE, "0.01,16,0.01,or_greater,suffix:m"), "set_ssil_radius", "get_ssil_radius");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_intensity", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_ssil_intensity", "get_ssil_intensity");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_sharpness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ssil_sharpness", "get_ssil_sharpness");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_normal_rejection", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ssil_normal_rejection", "get_ssil_normal_rejection");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "ssgi_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_ssgi_enabled", "is_ssgi_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_radius", PROPERTY_HINT_RANGE, "0.01,16,0.01,or_greater,suffix:m"), "set_ssgi_radius", "get_ssgi_radius");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_intensity", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_ssgi_intensity", "get_ssgi_intensity");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_sharpness", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ssgi_sharpness", "get_ssgi_sharpness");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ssgi_normal_rejection", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_ssgi_normal_rejection", "get_ssgi_normal_rejection");
 
 	// SDFGI
 

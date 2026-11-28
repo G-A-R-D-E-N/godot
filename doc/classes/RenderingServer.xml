@@ -1578,7 +1578,7 @@
 				Sets the rotation of the background [Sky] expressed as a [Basis]. Equivalent to [member Environment.sky_rotation], where the rotation vector is used to construct the [Basis].
 			</description>
 		</method>
-		<method name="environment_set_ssao">
+		<method name="environment_set_ao">
 			<return type="void" />
 			<param index="0" name="env" type="RID" />
 			<param index="1" name="enable" type="bool" />
@@ -1594,9 +1594,9 @@
 				Sets the variables to be used with the screen-space ambient occlusion (SSAO) post-process effect. See [Environment] for more details.
 			</description>
 		</method>
-		<method name="environment_set_ssao_quality">
+		<method name="environment_set_ao_quality">
 			<return type="void" />
-			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentSSAOQuality" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentAOQuality" />
 			<param index="1" name="half_size" type="bool" />
 			<param index="2" name="adaptive_target" type="float" />
 			<param index="3" name="blur_passes" type="int" />
@@ -1606,9 +1606,9 @@
 				Sets the quality level of the screen-space ambient occlusion (SSAO) post-process effect. See [Environment] for more details.
 			</description>
 		</method>
-		<method name="environment_set_ssil_quality">
+		<method name="environment_set_ssgi_quality">
 			<return type="void" />
-			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentSSILQuality" />
+			<param index="0" name="quality" type="int" enum="RenderingServer.EnvironmentSSGIQuality" />
 			<param index="1" name="half_size" type="bool" />
 			<param index="2" name="adaptive_target" type="float" />
 			<param index="3" name="blur_passes" type="int" />
@@ -5882,12 +5882,12 @@
 			Draws the estimated scene luminance. This is a 1×1 texture that is generated when autoexposure is enabled to control the scene's exposure.
 			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
 		</constant>
-		<constant name="VIEWPORT_DEBUG_DRAW_SSAO" value="12" enum="ViewportDebugDraw">
-			Draws the screen space ambient occlusion texture instead of the scene so that you can clearly see how it is affecting objects. In order for this display mode to work, you must have [member Environment.ssao_enabled] set in your [WorldEnvironment].
+		<constant name="VIEWPORT_DEBUG_DRAW_AO" value="12" enum="ViewportDebugDraw">
+			Draws the screen space ambient occlusion texture instead of the scene so that you can clearly see how it is affecting objects. In order for this display mode to work, you must have [member Environment.ao_enabled] set in your [WorldEnvironment].
 			[b]Note:[/b] Only supported when using the Forward+ rendering method.
 		</constant>
-		<constant name="VIEWPORT_DEBUG_DRAW_SSIL" value="13" enum="ViewportDebugDraw">
-			Draws the screen space indirect lighting texture instead of the scene so that you can clearly see how it is affecting objects. In order for this display mode to work, you must have [member Environment.ssil_enabled] set in your [WorldEnvironment].
+		<constant name="VIEWPORT_DEBUG_DRAW_SSGI" value="13" enum="ViewportDebugDraw">
+			Draws the screen space indirect lighting texture instead of the scene so that you can clearly see how it is affecting objects. In order for this display mode to work, you must have [member Environment.ssgi_enabled] set in your [WorldEnvironment].
 			[b]Note:[/b] Only supported when using the Forward+ rendering method.
 		</constant>
 		<constant name="VIEWPORT_DEBUG_DRAW_PSSM_SPLITS" value="14" enum="ViewportDebugDraw">
@@ -6204,34 +6204,34 @@
 		<constant name="ENV_SSR_ROUGHNESS_QUALITY_HIGH" value="3" enum="EnvironmentSSRRoughnessQuality">
 			High quality of roughness filter for screen-space reflections. This is the slowest option.
 		</constant>
-		<constant name="ENV_SSAO_QUALITY_VERY_LOW" value="0" enum="EnvironmentSSAOQuality">
+		<constant name="ENV_AO_QUALITY_VERY_LOW" value="0" enum="EnvironmentAOQuality">
 			Lowest quality of screen-space ambient occlusion.
 		</constant>
-		<constant name="ENV_SSAO_QUALITY_LOW" value="1" enum="EnvironmentSSAOQuality">
+		<constant name="ENV_AO_QUALITY_LOW" value="1" enum="EnvironmentAOQuality">
 			Low quality screen-space ambient occlusion.
 		</constant>
-		<constant name="ENV_SSAO_QUALITY_MEDIUM" value="2" enum="EnvironmentSSAOQuality">
+		<constant name="ENV_AO_QUALITY_MEDIUM" value="2" enum="EnvironmentAOQuality">
 			Medium quality screen-space ambient occlusion.
 		</constant>
-		<constant name="ENV_SSAO_QUALITY_HIGH" value="3" enum="EnvironmentSSAOQuality">
+		<constant name="ENV_AO_QUALITY_HIGH" value="3" enum="EnvironmentAOQuality">
 			High quality screen-space ambient occlusion.
 		</constant>
-		<constant name="ENV_SSAO_QUALITY_ULTRA" value="4" enum="EnvironmentSSAOQuality">
+		<constant name="ENV_AO_QUALITY_ULTRA" value="4" enum="EnvironmentAOQuality">
 			Highest quality screen-space ambient occlusion. Uses the adaptive target setting which can be dynamically adjusted to smoothly balance performance and visual quality.
 		</constant>
-		<constant name="ENV_SSIL_QUALITY_VERY_LOW" value="0" enum="EnvironmentSSILQuality">
+		<constant name="ENV_SSGI_QUALITY_VERY_LOW" value="0" enum="EnvironmentSSGIQuality">
 			Lowest quality of screen-space indirect lighting.
 		</constant>
-		<constant name="ENV_SSIL_QUALITY_LOW" value="1" enum="EnvironmentSSILQuality">
+		<constant name="ENV_SSGI_QUALITY_LOW" value="1" enum="EnvironmentSSGIQuality">
 			Low quality screen-space indirect lighting.
 		</constant>
-		<constant name="ENV_SSIL_QUALITY_MEDIUM" value="2" enum="EnvironmentSSILQuality">
+		<constant name="ENV_SSGI_QUALITY_MEDIUM" value="2" enum="EnvironmentSSGIQuality">
 			High quality screen-space indirect lighting.
 		</constant>
-		<constant name="ENV_SSIL_QUALITY_HIGH" value="3" enum="EnvironmentSSILQuality">
+		<constant name="ENV_SSGI_QUALITY_HIGH" value="3" enum="EnvironmentSSGIQuality">
 			High quality screen-space indirect lighting.
 		</constant>
-		<constant name="ENV_SSIL_QUALITY_ULTRA" value="4" enum="EnvironmentSSILQuality">
+		<constant name="ENV_SSGI_QUALITY_ULTRA" value="4" enum="EnvironmentSSGIQuality">
 			Highest quality screen-space indirect lighting. Uses the adaptive target setting which can be dynamically adjusted to smoothly balance performance and visual quality.
 		</constant>
 		<constant name="ENV_SDFGI_Y_SCALE_50_PERCENT" value="0" enum="EnvironmentSDFGIYScale">

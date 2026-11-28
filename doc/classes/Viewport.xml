@@ -696,12 +696,12 @@
 			Draws the scene luminance buffer (if available) in the upper left quadrant of the [Viewport].
 			[b]Note:[/b] Only supported when using the Forward+ or Mobile rendering methods.
 		</constant>
-		<constant name="DEBUG_DRAW_SSAO" value="12" enum="DebugDraw">
-			Draws the screen-space ambient occlusion texture instead of the scene so that you can clearly see how it is affecting objects. In order for this display mode to work, you must have [member Environment.ssao_enabled] set in your [WorldEnvironment].
+		<constant name="DEBUG_DRAW_AO" value="12" enum="DebugDraw">
+			Draws the screen-space ambient occlusion texture instead of the scene so that you can clearly see how it is affecting objects. In order for this display mode to work, you must have [member Environment.ao_enabled] set in your [WorldEnvironment].
 			[b]Note:[/b] Only supported when using the Forward+ rendering method.
 		</constant>
-		<constant name="DEBUG_DRAW_SSIL" value="13" enum="DebugDraw">
-			Draws the screen-space indirect lighting texture instead of the scene so that you can clearly see how it is affecting objects. In order for this display mode to work, you must have [member Environment.ssil_enabled] set in your [WorldEnvironment].
+		<constant name="DEBUG_DRAW_SSGI" value="13" enum="DebugDraw">
+			Draws the screen-space indirect lighting texture instead of the scene so that you can clearly see how it is affecting objects. In order for this display mode to work, you must have [member Environment.ssgi_enabled] set in your [WorldEnvironment].
 			[b]Note:[/b] Only supported when using the Forward+ rendering method.
 		</constant>
 		<constant name="DEBUG_DRAW_PSSM_SPLITS" value="14" enum="DebugDraw">
@@ -773,7 +773,7 @@
 		</constant>
 		<constant name="DEBUG_DRAW_BENT_NORMALS" value="30" enum="DebugDraw">
 			Draws the view-space bent normals computed by the GTAO backend of screen-space ambient occlusion.
-			[b]Note:[/b] Only supported when using the Forward+ rendering method, with [member ProjectSettings.rendering/environment/ssao/backend] set to GTAO and [member ProjectSettings.rendering/environment/gtao/bent_normals] enabled.
+			[b]Note:[/b] Only supported when using the Forward+ rendering method, with [member ProjectSettings.rendering/environment/ao/backend] set to GTAO and [member ProjectSettings.rendering/environment/gtao/bent_normals] enabled.
 		</constant>
 		<constant name="DEBUG_DRAW_DIRECT_DIFFUSE" value="31" enum="DebugDraw">
 			Draws only the diffuse light from lights, after the material weight and direct-light ambient occlusion.
