@@ -317,8 +317,8 @@ void FxServer::_frame_pre_draw() {
 						LightBatch batch;
 						batch.born = es.time + d;
 						batch.life = MAX(dyn.lifetime, 0.001f);
-						batch.spread = MAX(dyn.lifetime_random, 0.0f);
 						batch.absolute = em->get_variation_mode() == FxEmitter::VARIATION_ABSOLUTE;
+						batch.spread = batch.absolute ? MAX(dyn.lifetime_random, 0.0f) : CLAMP(dyn.lifetime_random, 0.0f, 1.0f);
 						batch.count = count;
 						es.light_batches.push_back(batch);
 					}
@@ -704,6 +704,9 @@ void FxServer::instance_set_emitting(RID p_instance, bool p_emitting) {
 	ERR_FAIL_NULL(inst);
 	if (p_emitting && !inst->emitting) {
 		for (EmitterState &es : inst->emitters) {
+			for (LightBatch &batch : es.light_batches) {
+				batch.born -= es.time;
+			}
 			es.burst_done = false;
 			es.time = 0.0;
 		}

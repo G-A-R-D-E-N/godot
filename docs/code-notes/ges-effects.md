@@ -165,6 +165,9 @@
   - Checked in 1D against the same Monte Carlo: rms error 0.13 (steam), 0.12 (HG 0.5), 0.08 (isotropic), worst case 0.64×.
   - With the grid on, the lamp pick takes the 8 strongest lamps in range, tracked for rays or not, so the grid's lamps stay the same when lamp rays toggle; only the first `lamp_rays` tracked lamps by score keep their direct-light slot, the others store `MEDIA_LAMP_NONE` there, and `media_lamp_rays.glsl` traces only picks with a slot: the same lamps as with the grid off.
   - Box space is taken as metric, as in the rest of the march: h, D and the gradient are in box units.
+  - **Transmittance cache** (`media_march.glsl:media_tau_store`, `media_tau_cell`, `media_tau_lerp`; buffer `lamp_tau`, binding 38): at each cell centre the pass also stores the optical depth toward each of the 8 picks and toward the first directional light (9 slots, `MEDIA_TAU_SLOTS`, rgb half floats capped at 60000, `MEDIA_TAU_MAX`); a pick out of the lamp's range stores 0. The view march reads it trilinearly in place of `media_optical_depth` for picked lamps and the first directional light; lamps the volume did not pick keep the exact march.
+  - Within half a cell of the box face the lookup extrapolates linearly from the two outermost cells (u clamped to −0.5 … n − 0.5, the cell pair to 0 … n − 2), and the result is clamped at 0. Clamping to the outer centres instead gave the face that looks at a lamp or the sun the deeper optical depth of the centre half a cell inside, a dark rim.
+  - Within one cell diagonal of a lamp (`MediaTauCell.near`, |extent| / n) the march keeps the exact optical depth (`media_lamps`): there τ bends too fast for a linear lerp across the cell, and the lerp darkened the medium right around a flame.
 - **Composite:**
   - The representative depth is the opacity-weighted mean depth.
   - The fog to that depth is rebuilt as the scene shader builds it, in the non-legacy blend: depth fog, then aerial perspective, then volumetric fog, then the water override.
@@ -365,6 +368,8 @@ The light renderer, in its aggregate form: one flux figure per instance, which t
 - **Bookkeeping on the CPU, no readback:** every frame that spawns particles adds a batch (birth time, count, lifetime, lifetime spread, variation mode) to the emitter state. Each frame sums count x lumens x curve(age / life) over the live batches, with the lifetime spread taken at four quadrature points (u = 1/8, 3/8, 5/8, 7/8) of the same rule the sim kernel uses (`fx_sim.glsl`: relative life x (1 - random x u), absolute life + (2u - 1) x random). A batch whose four lives have all ended is dropped.
 - It is an expected value: particles killed early by a collider (`die_on_collide`) and child particles count as their parent's batch would. Neither is used by an emitter with a light yet.
 - It follows the emitter clock exactly (the 0.1 s step clamp, speed scale, pause, preprocess), so a burst and its light cannot drift apart. A hidden or unanchored instance reports 0; `instance_restart` clears the batches.
+- Re-enabling emission (`fx_server.cpp:FxServer::instance_set_emitting`) restarts the emitter clock at 0 and moves every live batch's birth back by the old clock, so particles still alive keep their age and their light instead of reading as newborn.
+- The batch's lifetime spread is clamped as `fx_assets.cpp:FxEmitter::store_dynamic` clamps it for the sim: 0 to 1 in relative mode, at least 0 in absolute mode. Unclamped, a relative spread above 1 gave quadrature lives below zero, which the sim never has.
 
 ## modules/garden_fx/shaders/fx_sim.glsl:fx_relax
 

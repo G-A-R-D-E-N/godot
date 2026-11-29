@@ -431,6 +431,7 @@ struct MediaTauCell {
 	uint row;
 	uint slab;
 	vec3 f;
+	float near;
 	bool valid;
 };
 
@@ -441,11 +442,14 @@ MediaTauCell media_tau_cell(uint p_view, vec3 p_box) {
 	cell.row = 0u;
 	cell.slab = 0u;
 	cell.f = vec3(0.0);
+	cell.near = 0.0;
 	if (cell.valid) {
 		uint n = params.ms_grid & 0xFFu;
-		vec3 u = clamp(p_box / max(view_instances.data[p_view].extent.xyz, vec3(1.0e-4)) * float(n) - 0.5, vec3(0.0), vec3(float(n) - 1.0));
-		uvec3 c0 = min(uvec3(u), uvec3(n - 2u));
+		vec3 extent = max(view_instances.data[p_view].extent.xyz, vec3(1.0e-4));
+		vec3 u = clamp(p_box / extent * float(n) - 0.5, vec3(-0.5), vec3(float(n) - 0.5));
+		uvec3 c0 = uvec3(clamp(floor(u), vec3(0.0), vec3(float(n) - 2.0)));
 		cell.f = u - vec3(c0);
+		cell.near = length(extent) / float(n);
 		cell.at = (p_view * n * n * n + media_linear(c0, uvec3(n))) * MEDIA_TAU_SLOTS;
 		cell.row = n * MEDIA_TAU_SLOTS;
 		cell.slab = n * n * MEDIA_TAU_SLOTS;
@@ -462,7 +466,7 @@ vec3 media_tau_lerp(MediaTauCell p_cell, uint p_k) {
 	vec3 b = mix(media_tau(i + y), media_tau(i + y + x), p_cell.f.x);
 	vec3 c = mix(media_tau(i + z), media_tau(i + z + x), p_cell.f.x);
 	vec3 d = mix(media_tau(i + y + z), media_tau(i + y + z + x), p_cell.f.x);
-	return mix(mix(a, b, p_cell.f.y), mix(c, d, p_cell.f.y), p_cell.f.z);
+	return max(mix(mix(a, b, p_cell.f.y), mix(c, d, p_cell.f.y), p_cell.f.z), vec3(0.0));
 }
 
 float media_density(uint p_index, vec3 p_box) {
@@ -727,7 +731,7 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 				if (shadow <= 0.0) {
 					continue;
 				}
-				vec3 tau = p_tau.valid && k < MEDIA_LAMP_SLOTS ? media_tau_lerp(p_tau, k) : media_optical_depth(p, light_pos);
+				vec3 tau = p_tau.valid && k < MEDIA_LAMP_SLOTS && d > p_tau.near ? media_tau_lerp(p_tau, k) : media_optical_depth(p, light_pos);
 				total += color * (attenuation * shadow) * media_scatter(mp, dot(l, ray_dir), tau, media_octaves(true));
 			}
 		}
