@@ -54,6 +54,14 @@ public:
 	};
 
 private:
+	struct LightBatch {
+		double born = 0.0;
+		float life = 1.0f;
+		float spread = 0.0f;
+		bool absolute = false;
+		uint32_t count = 0;
+	};
+
 	struct EmitterState {
 		uint64_t id = 0;
 		uint32_t index = 0;
@@ -83,6 +91,8 @@ private:
 		uint32_t ring = 0;
 		uint32_t child_capacity = 0;
 		uint32_t event_step = 0;
+		LocalVector<LightBatch> light_batches;
+		float light_flux = 0.0f;
 	};
 
 	struct Instance {
@@ -99,6 +109,7 @@ private:
 		bool paused = false;
 		bool preprocess_pending = true;
 		bool dirty = true;
+		float light_flux = 0.0f;
 		LocalVector<EmitterState> emitters;
 	};
 
@@ -172,6 +183,7 @@ private:
 	void _build_emitters(Instance *p_instance);
 	void _update_rs(Instance *p_instance);
 	bool _needs_rebuild(const Instance *p_instance) const;
+	static float _light_flux(EmitterState &r_state);
 	void _frame_pre_draw();
 	void _frame_post_draw();
 	void _render_frame();
@@ -196,6 +208,7 @@ public:
 	void instance_set_speed_scale(RID p_instance, float p_scale);
 	void instance_set_medium_target(RID p_instance, RID p_medium);
 	void instance_restart(RID p_instance);
+	float instance_get_light_flux(RID p_instance);
 	int get_instance_count() const;
 	void set_wind(const Vector3 &p_wind);
 	Vector3 get_wind() const { return wind; }

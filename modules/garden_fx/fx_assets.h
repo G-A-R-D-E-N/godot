@@ -229,6 +229,8 @@ private:
 	bool medium_conserve_mass = true;
 	float medium_temperature = 0.0f;
 	float medium_temperature_end = 0.0f;
+	float light_lumens = 0.0f;
+	Ref<Curve> light_curve;
 	AABB visibility_aabb = AABB(Vector3(-4, -4, -4), Vector3(8, 8, 8));
 	float fade_near_begin = 0.0f;
 	float fade_near_end = 0.0f;
@@ -441,6 +443,11 @@ public:
 	float get_medium_temperature() const { return medium_temperature; }
 	void set_medium_temperature_end(float p_kelvin);
 	float get_medium_temperature_end() const { return medium_temperature_end; }
+	void set_light_lumens(float p_lumens);
+	float get_light_lumens() const { return light_lumens; }
+	void set_light_curve(const Ref<Curve> &p_curve);
+	Ref<Curve> get_light_curve() const { return light_curve; }
+	float sample_light(float p_age_fraction) const;
 	void set_visibility_aabb(const AABB &p_aabb);
 	AABB get_visibility_aabb() const { return visibility_aabb; }
 	void set_fade_near_begin(float p_distance);

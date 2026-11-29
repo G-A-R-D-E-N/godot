@@ -224,6 +224,7 @@ void FxServer::_frame_pre_draw() {
 		if (inst == nullptr) {
 			continue;
 		}
+		inst->light_flux = 0.0f;
 		if (!inst->visible || !inst->anchored) {
 			for (EmitterState &es : inst->emitters) {
 				es.has_previous = false;
@@ -312,6 +313,15 @@ void FxServer::_frame_pre_draw() {
 				if (count > 0) {
 					float life = em->get_dynamic_max_lifetime(dyn);
 					es.longest_life = MAX(es.longest_life, double(life + em->get_spawn_tail(life)));
+					if (em->get_light_lumens() > 0.0f) {
+						LightBatch batch;
+						batch.born = es.time + d;
+						batch.life = MAX(dyn.lifetime, 0.001f);
+						batch.spread = MAX(dyn.lifetime_random, 0.0f);
+						batch.absolute = em->get_variation_mode() == FxEmitter::VARIATION_ABSOLUTE;
+						batch.count = count;
+						es.light_batches.push_back(batch);
+					}
 				}
 				GardenFx::EmitterFrameGPU f = {};
 				_fx_store_rows(emit_xform, f.emitter_rows);
@@ -349,6 +359,8 @@ void FxServer::_frame_pre_draw() {
 			es.previous_origin = emit_xform.origin;
 			es.event_step += pe.frame_count;
 			es.has_previous = true;
+			es.light_flux = _light_flux(es);
+			inst->light_flux += es.light_flux;
 			float duration = em->get_emission_duration();
 			bool tracked = !em->get_tracks().is_empty() || (inst->system.is_valid() && !inst->system->get_tracks().is_empty());
 			bool spawning = inst->emitting && (em->is_emitter_active() || tracked) && (duration <= 0.0f || es.time < double(duration));
@@ -745,8 +757,51 @@ void FxServer::instance_restart(RID p_instance) {
 		es.reset = true;
 		es.has_previous = false;
 		es.longest_life = 0.0;
+		es.light_batches.clear();
+		es.light_flux = 0.0f;
 	}
+	inst->light_flux = 0.0f;
 	inst->preprocess_pending = true;
+}
+
+float FxServer::instance_get_light_flux(RID p_instance) {
+	Instance *inst = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL_V(inst, 0.0f);
+	return inst->light_flux;
+}
+
+float FxServer::_light_flux(EmitterState &r_state) {
+	const Ref<FxEmitter> &em = r_state.emitter;
+	float lumens = em.is_valid() ? em->get_light_lumens() : 0.0f;
+	if (lumens <= 0.0f) {
+		r_state.light_batches.clear();
+		return 0.0f;
+	}
+	static constexpr float LIFE_SAMPLES[4] = { 0.125f, 0.375f, 0.625f, 0.875f };
+	double flux = 0.0;
+	uint32_t kept = 0;
+	for (uint32_t i = 0; i < r_state.light_batches.size(); i++) {
+		LightBatch batch = r_state.light_batches[i];
+		float age = MAX(float(r_state.time - batch.born), 0.0f);
+		bool alive = false;
+		double sum = 0.0;
+		for (float u : LIFE_SAMPLES) {
+			float life = batch.absolute ? batch.life + (u * 2.0f - 1.0f) * batch.spread : batch.life * (1.0f - batch.spread * u);
+			life = MAX(life, 0.001f);
+			if (age >= life) {
+				continue;
+			}
+			alive = true;
+			sum += double(em->sample_light(age / life));
+		}
+		if (!alive) {
+			continue;
+		}
+		flux += double(batch.count) * sum * 0.25;
+		r_state.light_batches[kept++] = batch;
+	}
+	r_state.light_batches.resize(kept);
+	return float(flux * double(lumens));
 }
 
 int FxServer::get_instance_count() const {
@@ -844,6 +899,7 @@ void FxServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("instance_set_speed_scale", "instance", "scale"), &FxServer::instance_set_speed_scale);
 	ClassDB::bind_method(D_METHOD("instance_set_medium_target", "instance", "medium"), &FxServer::instance_set_medium_target);
 	ClassDB::bind_method(D_METHOD("instance_restart", "instance"), &FxServer::instance_restart);
+	ClassDB::bind_method(D_METHOD("instance_get_light_flux", "instance"), &FxServer::instance_get_light_flux);
 	ClassDB::bind_method(D_METHOD("get_instance_count"), &FxServer::get_instance_count);
 	ClassDB::bind_method(D_METHOD("set_wind", "wind"), &FxServer::set_wind);
 	ClassDB::bind_method(D_METHOD("get_wind"), &FxServer::get_wind);

@@ -166,6 +166,11 @@ void FxInstance3D::restart() {
 	}
 }
 
+float FxInstance3D::get_light_flux() const {
+	FxServer *server = FxServer::get_singleton();
+	return server && instance.is_valid() ? server->instance_get_light_flux(instance) : 0.0f;
+}
+
 void FxInstance3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_system", "system"), &FxInstance3D::set_system);
 	ClassDB::bind_method(D_METHOD("get_system"), &FxInstance3D::get_system);
@@ -179,6 +184,7 @@ void FxInstance3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_medium_target"), &FxInstance3D::get_medium_target);
 	ClassDB::bind_method(D_METHOD("restart"), &FxInstance3D::restart);
 	ClassDB::bind_method(D_METHOD("get_instance"), &FxInstance3D::get_instance);
+	ClassDB::bind_method(D_METHOD("get_light_flux"), &FxInstance3D::get_light_flux);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "system", PROPERTY_HINT_RESOURCE_TYPE, "FxSystem"), "set_system", "get_system");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "emitting"), "set_emitting", "is_emitting");

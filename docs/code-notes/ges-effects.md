@@ -356,6 +356,15 @@
 - **A placed effect:** owns one `GardenFx` instance from entering the world to leaving it.
 - It follows the node's transform, visibility and pause state.
 - `medium_target` is resolved through the target's `get_instance()`. While it is set, the node checks it every frame (internal process) and pushes it only when it changes, so a medium that enters later, leaves and comes back, or is replaced at the same path is followed.
+- `get_light_flux()` returns the instance's live luminous flux in lumens (`FxServer::instance_get_light_flux`), for a game light that stands for the effect.
+
+## modules/garden_fx/fx_server.h:FxServer::_light_flux
+
+The light renderer, in its aggregate form: one flux figure per instance, which the game turns into one registered light. Niagara's light renderer makes a light per particle; a few dozen sparks or flame puffs light a room as one source, and the light registry ranks, shadows and budgets lights one by one, so one light per instance is the right grain.
+- **Asset** (`FxEmitter.light_lumens`, `FxEmitter.light_curve`): the flux of one particle in lumens, times the curve over its normalised age (`sample_light`, the curve's own domain as `size_curve`). 0 lumens (the default) means no light and no bookkeeping.
+- **Bookkeeping on the CPU, no readback:** every frame that spawns particles adds a batch (birth time, count, lifetime, lifetime spread, variation mode) to the emitter state. Each frame sums count x lumens x curve(age / life) over the live batches, with the lifetime spread taken at four quadrature points (u = 1/8, 3/8, 5/8, 7/8) of the same rule the sim kernel uses (`fx_sim.glsl`: relative life x (1 - random x u), absolute life + (2u - 1) x random). A batch whose four lives have all ended is dropped.
+- It is an expected value: particles killed early by a collider (`die_on_collide`) and child particles count as their parent's batch would. Neither is used by an emitter with a light yet.
+- It follows the emitter clock exactly (the 0.1 s step clamp, speed scale, pause, preprocess), so a burst and its light cannot drift apart. A hidden or unanchored instance reports 0; `instance_restart` clears the batches.
 
 ## modules/garden_fx/shaders/fx_sim.glsl:fx_relax
 

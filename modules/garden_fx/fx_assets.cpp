@@ -956,6 +956,30 @@ void FxEmitter::set_medium_temperature_end(float p_kelvin) {
 	_changed();
 }
 
+void FxEmitter::set_light_lumens(float p_lumens) {
+	light_lumens = Math::is_finite(p_lumens) ? MAX(p_lumens, 0.0f) : 0.0f;
+	_changed();
+}
+
+void FxEmitter::set_light_curve(const Ref<Curve> &p_curve) {
+	if (light_curve.is_valid()) {
+		light_curve->disconnect_changed(callable_mp(this, &FxEmitter::_changed));
+	}
+	light_curve = p_curve;
+	if (light_curve.is_valid()) {
+		light_curve->connect_changed(callable_mp(this, &FxEmitter::_changed));
+	}
+	_changed();
+}
+
+float FxEmitter::sample_light(float p_age_fraction) const {
+	if (light_curve.is_null()) {
+		return 1.0f;
+	}
+	float t = CLAMP(p_age_fraction, 0.0f, 1.0f);
+	return MAX(float(light_curve->sample_baked(light_curve->get_min_domain() + t * light_curve->get_domain_range())), 0.0f);
+}
+
 void FxEmitter::set_medium_conserve_mass(bool p_conserve) {
 	medium_conserve_mass = p_conserve;
 	_changed();
@@ -1159,6 +1183,11 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_medium_temperature"), &FxEmitter::get_medium_temperature);
 	ClassDB::bind_method(D_METHOD("set_medium_temperature_end", "kelvin"), &FxEmitter::set_medium_temperature_end);
 	ClassDB::bind_method(D_METHOD("get_medium_temperature_end"), &FxEmitter::get_medium_temperature_end);
+	ClassDB::bind_method(D_METHOD("set_light_lumens", "lumens"), &FxEmitter::set_light_lumens);
+	ClassDB::bind_method(D_METHOD("get_light_lumens"), &FxEmitter::get_light_lumens);
+	ClassDB::bind_method(D_METHOD("set_light_curve", "curve"), &FxEmitter::set_light_curve);
+	ClassDB::bind_method(D_METHOD("get_light_curve"), &FxEmitter::get_light_curve);
+	ClassDB::bind_method(D_METHOD("sample_light", "age_fraction"), &FxEmitter::sample_light);
 	ClassDB::bind_method(D_METHOD("set_medium_max_radius", "voxels"), &FxEmitter::set_medium_max_radius);
 	ClassDB::bind_method(D_METHOD("get_medium_max_radius"), &FxEmitter::get_medium_max_radius);
 	ClassDB::bind_method(D_METHOD("set_medium_conserve_mass", "conserve"), &FxEmitter::set_medium_conserve_mass);
@@ -1270,6 +1299,9 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "medium_temperature", PROPERTY_HINT_RANGE, "0,6000,1,or_greater,suffix:K"), "set_medium_temperature", "get_medium_temperature");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "medium_temperature_end", PROPERTY_HINT_RANGE, "0,6000,1,or_greater,suffix:K"), "set_medium_temperature_end", "get_medium_temperature_end");
 	ADD_PROPERTY(PropertyInfo(Variant::AABB, "visibility_aabb", PROPERTY_HINT_NONE, "suffix:m"), "set_visibility_aabb", "get_visibility_aabb");
+	ADD_GROUP("Light", "light_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "light_lumens", PROPERTY_HINT_RANGE, "0,10000,0.001,or_greater,suffix:lm"), "set_light_lumens", "get_light_lumens");
+	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "light_curve", PROPERTY_HINT_RESOURCE_TYPE, "Curve"), "set_light_curve", "get_light_curve");
 	ADD_GROUP("Distance Fade", "fade_");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_near_begin", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_near_begin", "get_fade_near_begin");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_near_end", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_near_end", "get_fade_near_end");

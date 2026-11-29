@@ -39,6 +39,7 @@ public:
 
 	void restart();
 	RID get_instance() const { return instance; }
+	float get_light_flux() const;
 
 	FxInstance3D();
 	~FxInstance3D();
