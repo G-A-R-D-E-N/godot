@@ -152,6 +152,13 @@ private:
 
 			RID uniform_set;
 
+			RID indirect_buffer;
+			uint32_t indirect_offset = 0;
+			RID indirect_count_buffer;
+			uint32_t indirect_count_offset = 0;
+			uint32_t indirect_max_draw_count = 0;
+			uint32_t indirect_stride = 0;
+
 			bool buffers_failed = false;
 		};
 
@@ -393,6 +400,7 @@ public:
 
 	virtual void mesh_surface_set_material(RID p_mesh, int p_surface, RID p_material) override;
 	virtual RID mesh_surface_get_material(RID p_mesh, int p_surface) const override;
+	virtual void mesh_surface_set_indirect_draw(RID p_mesh, int p_surface, RID p_indirect_buffer, uint32_t p_offset, RID p_count_buffer, uint32_t p_count_offset, uint32_t p_max_draw_count, uint32_t p_stride) override;
 
 	virtual RenderingServerTypes::SurfaceData mesh_get_surface(RID p_mesh, int p_surface) const override;
 
@@ -469,6 +477,21 @@ public:
 	_FORCE_INLINE_ bool mesh_surface_has_buffers(void *p_surface) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s && !s->buffers_failed;
+	}
+
+	_FORCE_INLINE_ bool mesh_surface_has_indirect_draw(void *p_surface) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		return s && s->indirect_buffer.is_valid() && s->indirect_max_draw_count > 0;
+	}
+
+	_FORCE_INLINE_ void mesh_surface_get_indirect_draw(void *p_surface, RID &r_indirect_buffer, uint32_t &r_offset, RID &r_count_buffer, uint32_t &r_count_offset, uint32_t &r_max_draw_count, uint32_t &r_stride) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		r_indirect_buffer = s->indirect_buffer;
+		r_offset = s->indirect_offset;
+		r_count_buffer = s->indirect_count_buffer;
+		r_count_offset = s->indirect_count_offset;
+		r_max_draw_count = s->indirect_max_draw_count;
+		r_stride = s->indirect_stride;
 	}
 
 	_FORCE_INLINE_ uint32_t mesh_surface_get_vertices_drawn_count(void *p_surface) const {

@@ -688,6 +688,19 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				RD::get_singleton()->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
 			} else if (indirect) {
 				RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
+			} else if (!shadow_pass && mesh_storage->mesh_surface_has_indirect_draw(mesh_surface)) {
+				RID ind_buf;
+				RID cnt_buf;
+				uint32_t ind_off = 0;
+				uint32_t cnt_off = 0;
+				uint32_t max_cnt = 0;
+				uint32_t stride = 0;
+				mesh_storage->mesh_surface_get_indirect_draw(mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
+				if (cnt_buf.is_valid()) {
+					RD::get_singleton()->draw_list_draw_indirect_count(draw_list, index_array_rd.is_valid(), ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
+				} else {
+					RD::get_singleton()->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), ind_buf, ind_off, max_cnt, stride);
+				}
 			} else {
 				RD::get_singleton()->draw_list_draw(draw_list, index_array_rd.is_valid(), instance_count);
 			}
