@@ -482,7 +482,8 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 		params.camera_basis[r * 4 + 2] = float(p_input.camera.basis.rows[r][2]);
 		params.region_half[r] = float(p_input.region_half[r]);
 	}
-	params.bias = float(GLOBAL_GET("rendering/global_illumination/direct/ray_bias")) + settings.emitter_shorten;
+	params.bias = GLOBAL_GET("rendering/global_illumination/direct/ray_bias");
+	params.emitter_bias = params.bias + settings.emitter_shorten;
 	params.size[0] = viewport->grid.x;
 	params.size[1] = viewport->grid.y;
 	params.full_size[0] = size.x;
@@ -522,11 +523,6 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	params.range_scale = settings.range_sigmas > 0.0f ? 0.5f / (settings.range_sigmas * settings.range_sigmas) : 0.0f;
 	params.world_per_pixel = (quarter ? 4.0f : 2.0f) * Math::abs(float(inverse.columns[1][1])) / float(size.y);
 	params.count = viewport->counted ? 1 : 0;
-	const Vector3 ray_anchor = RayScene::get_singleton()->get_anchor();
-	params.anchor[0] = ray_anchor.x;
-	params.anchor[1] = ray_anchor.y;
-	params.anchor[2] = ray_anchor.z;
-	params.anchor[3] = 0.0f;
 	rd->buffer_update(params_buffer, 0, sizeof(Params), &params);
 	if (viewport->counted) {
 		rd->buffer_clear(counter_buffer, 0, COUNTER_BYTES);
