@@ -3844,6 +3844,17 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/ssgi/traced/firefly_luminance", PROPERTY_HINT_RANGE, "1.0,1024.0,0.1,or_greater"), 32.0);
 	GLOBAL_DEF("rendering/environment/ssgi/traced/temporal", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/ssgi/traced/history_frames", PROPERTY_HINT_RANGE, "1,255,1"), 32);
+	{
+		const char *const ssgi_settings[] = { "quality", "half_size", "adaptive_target", "blur_passes", "fadeout_from", "fadeout_to", "backend", "traced/half_size", "traced/rays_per_pixel", "traced/max_steps", "traced/thickness", "traced/firefly_luminance", "traced/temporal", "traced/history_frames" };
+		ProjectSettings *project_settings = ProjectSettings::get_singleton();
+		for (const char *setting : ssgi_settings) {
+			const String old_name = String("rendering/environment/ssil/") + setting;
+			const String new_name = String("rendering/environment/ssgi/") + setting;
+			if (project_settings->has_setting(old_name) && project_settings->get_setting(new_name) == project_settings->property_get_revert(new_name)) {
+				project_settings->set_setting(new_name, project_settings->get_setting(old_name));
+			}
+		}
+	}
 
 	GLOBAL_DEF("rendering/environment/screen_space_lighting/legacy_last_frame_source", true);
 	GLOBAL_DEF("rendering/environment/screen_space_lighting/temporal_validation", false);

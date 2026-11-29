@@ -260,32 +260,41 @@ bool DirectResamplerRD::_ensure_emitter_buffers(uint32_t p_count) {
 	return emitter_cdf.is_valid() && emitter_scan.is_valid();
 }
 
-bool DirectResamplerRD::_ensure_emitter_samples(uint32_t p_pixels) {
+void DirectResamplerRD::ResampledViewportData::free_data() {
 	RD *rd = RD::get_singleton();
-	const uint32_t bytes = MAX(p_pixels, 1u) * EMITTER_SAMPLE_FLOATS * uint32_t(sizeof(float));
-	if (emitter_samples.is_valid() && emitter_samples_bytes == bytes) {
-		return true;
+	if (rd == nullptr) {
+		return;
 	}
-	if (emitter_samples.is_valid()) {
-		rd->free_rid(emitter_samples);
+	RID *owned[] = { &emitter_samples, &emitter_samples_snapshot };
+	for (RID *rid : owned) {
+		if (rid->is_valid()) {
+			rd->free_rid(*rid);
+			*rid = RID();
+		}
 	}
-	if (emitter_samples_snapshot.is_valid()) {
-		rd->free_rid(emitter_samples_snapshot);
-		emitter_samples_snapshot = RID();
-	}
-	emitter_samples = rd->storage_buffer_create(bytes);
-	rd->set_resource_name(emitter_samples, "Direct Resampler Emitter Samples");
-	emitter_samples_bytes = emitter_samples.is_valid() ? bytes : 0;
+	emitter_samples_bytes = 0;
+}
+
+bool DirectResamplerRD::_ensure_emitter_samples(ResampledViewportData *p_viewport, uint32_t p_pixels) {
+	RD *rd = RD::get_singleton();
 	if (reuse_counters && !emitter_reuse_counters.is_valid()) {
 		emitter_reuse_counters = rd->storage_buffer_create(EMITTER_REUSE_COUNTER_BYTES);
 		rd->set_resource_name(emitter_reuse_counters, "Direct Resampler Emitter Reuse Counters");
 	}
-	return emitter_samples.is_valid();
+	const uint32_t bytes = MAX(p_pixels, 1u) * EMITTER_SAMPLE_FLOATS * uint32_t(sizeof(float));
+	if (p_viewport->emitter_samples.is_valid() && p_viewport->emitter_samples_bytes == bytes) {
+		return true;
+	}
+	p_viewport->free_data();
+	p_viewport->emitter_samples = rd->storage_buffer_create(bytes);
+	rd->set_resource_name(p_viewport->emitter_samples, "Direct Resampler Emitter Samples");
+	p_viewport->emitter_samples_bytes = p_viewport->emitter_samples.is_valid() ? bytes : 0;
+	return p_viewport->emitter_samples.is_valid();
 }
 
 void DirectResamplerRD::_free_emitter_buffers() {
 	RD *rd = RD::get_singleton();
-	RID *owned[] = { &emitter_cdf, &emitter_scan, &emitter_samples, &emitter_samples_snapshot, &emitter_reuse_counters };
+	RID *owned[] = { &emitter_cdf, &emitter_scan, &emitter_reuse_counters };
 	for (RID *rid : owned) {
 		if (rid->is_valid()) {
 			rd->free_rid(*rid);
@@ -293,7 +302,6 @@ void DirectResamplerRD::_free_emitter_buffers() {
 		}
 	}
 	emitter_cdf_capacity = 0;
-	emitter_samples_bytes = 0;
 }
 
 void DirectResamplerRD::_write_debug_line() {
@@ -429,11 +437,6 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 #ifdef DI_RESAMPLER_LAB
 	emitter_active = emitter_active && !lab;
 #endif
-	if (emitter_active) {
-		emitter_active = _ensure_emitter_samples(uint32_t(size.x) * uint32_t(size.y)) && _ensure_emitter_buffers(ray_scene->get_triangle_emitter_count());
-	}
-	const bool emitter_temporal = emitter_active && settings.emitter_temporal && emitter_temporal_pipeline.get_rid().is_valid();
-
 	Ref<ResampledViewportData> viewport;
 	if (rb->has_custom_data(RB_SCOPE_DI_RESAMPLED)) {
 		viewport = rb->get_custom_data(RB_SCOPE_DI_RESAMPLED);
@@ -441,6 +444,10 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		viewport.instantiate();
 		rb->set_custom_data(RB_SCOPE_DI_RESAMPLED, viewport);
 	}
+	if (emitter_active) {
+		emitter_active = _ensure_emitter_samples(viewport.ptr(), uint32_t(size.x) * uint32_t(size.y)) && _ensure_emitter_buffers(ray_scene->get_triangle_emitter_count());
+	}
+	const bool emitter_temporal = emitter_active && settings.emitter_temporal && emitter_temporal_pipeline.get_rid().is_valid();
 	const bool reservoir_sets = settings.reservoirs != RESERVOIRS_OFF;
 	const bool head_state = settings.head_rank_visible && settings.head > 0;
 	if (viewport->size != size || viewport->head != settings.head || viewport->tail_samples != settings.tail_samples || viewport->reservoir_sets != reservoir_sets || viewport->head_state != head_state || viewport->emitters != emitter_active || viewport->emitter_temporal != emitter_temporal || !rb->has_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_RECORD)) {
@@ -615,7 +622,7 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	if (emitter_active) {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 22, emitter_cdf));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 23, emitter_scan));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 24, emitter_samples));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 24, viewport->emitter_samples));
 		ray_uniforms.reserve(8);
 		ray_scene->append_uniforms(ray_uniforms);
 	}
@@ -677,14 +684,14 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	rd->compute_list_end();
 	rd->draw_command_end_label();
 	if (emitter_active && settings.emitter_spatial && emitter_spatial_pipeline.get_rid().is_valid()) {
-		if (emitter_samples_snapshot.is_null()) {
-			emitter_samples_snapshot = rd->storage_buffer_create(emitter_samples_bytes);
-			if (emitter_samples_snapshot.is_valid()) {
-				rd->set_resource_name(emitter_samples_snapshot, "Direct Resampler Emitter Samples Snapshot");
+		if (viewport->emitter_samples_snapshot.is_null()) {
+			viewport->emitter_samples_snapshot = rd->storage_buffer_create(viewport->emitter_samples_bytes);
+			if (viewport->emitter_samples_snapshot.is_valid()) {
+				rd->set_resource_name(viewport->emitter_samples_snapshot, "Direct Resampler Emitter Samples Snapshot");
 			}
 		}
-		if (emitter_samples_snapshot.is_valid() && rd->buffer_copy(emitter_samples, emitter_samples_snapshot, 0, 0, emitter_samples_bytes) == OK) {
-			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 27, emitter_samples_snapshot));
+		if (viewport->emitter_samples_snapshot.is_valid() && rd->buffer_copy(viewport->emitter_samples, viewport->emitter_samples_snapshot, 0, 0, viewport->emitter_samples_bytes) == OK) {
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 27, viewport->emitter_samples_snapshot));
 			const RID emitter_spatial_rid = shader->version_get_shader(shader_version, VARIANT_EMITTER_SPATIAL);
 			RENDER_TIMESTAMP("Direct Resample Emitter Spatial");
 			rd->draw_command_begin_label("Direct Resample Emitter Spatial");
@@ -737,7 +744,7 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 
 	r_output.entries = entries;
 	r_output.record = record;
-	r_output.emitter_samples = emitter_active ? emitter_samples : RID();
+	r_output.emitter_samples = emitter_active ? viewport->emitter_samples : RID();
 	r_output.head_entries = settings.head;
 	r_output.tail_samples = settings.tail_samples;
 	r_output.tail_visibility = settings.tail_visibility;
@@ -760,9 +767,7 @@ void DirectResamplerRD::release(const Ref<RenderSceneBuffersRD> &p_render_buffer
 	viewport->head = 0;
 	viewport->tail_samples = 0;
 	viewport->emitters = false;
-	if (device_ready) {
-		_free_emitter_buffers();
-	}
+	viewport->free_data();
 }
 
 void DirectResamplerRD::free_device_resources() {

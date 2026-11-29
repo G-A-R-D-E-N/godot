@@ -602,11 +602,10 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 			break;
 		}
 	}
-	const Variant debug_near = ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_near", Variant());
-	if (debug_near.get_type() == Variant::VECTOR3) {
-		const Vector3 near_world = debug_near;
+	if (debug_near_enabled) {
+		const Vector3 near_world = debug_near_world;
 		const Vector3 near_ray = near_world - anchor;
-		const float radius = float(ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_radius", 8.0));
+		const float radius = debug_near_radius;
 		print_line(vformat("EMITTER_NEAR query world %s anchor %s radius %.2f sources %d", near_world, anchor, radius, int(p_sources.size())));
 		for (const TriangleEmitterSource &source : p_sources) {
 			const float distance = source.transform.origin.distance_to(near_ray);
@@ -1957,6 +1956,14 @@ bool RayScene::shell_material_range(RID p_instance, uint32_t &r_offset, uint32_t
 
 void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position) {
 	MutexLock lock(mesh_mutex);
+	{
+		const Variant debug_near = ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_near", Variant());
+		debug_near_enabled = debug_near.get_type() == Variant::VECTOR3;
+		if (debug_near_enabled) {
+			debug_near_world = debug_near;
+			debug_near_radius = float(ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_radius", 8.0));
+		}
+	}
 	feed_log_mode = CLAMP(int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/debug_dirty_feed")), 0, 2);
 	if (feed_log_mode != 0) {
 		acquire_dirty_feed(FEED_DEBUG);
@@ -2314,14 +2321,6 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	DDGILightTracker::begin(reset_on, RSG::rasterizer->get_frame_number(), MAX(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/probe_spacing"), 0.1f), GLOBAL_GET_CACHED(bool, "rendering/global_illumination/rtgi/enabled"));
 	const uint32_t fired_before = DDGILightTracker::stats().fired;
 	tracker_region = tracker_region_for(stable, p_camera_position, region_half);
-	{
-		const Variant debug_near = ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_near", Variant());
-		debug_near_enabled = debug_near.get_type() == Variant::VECTOR3;
-		if (debug_near_enabled) {
-			debug_near_world = debug_near;
-			debug_near_radius = float(ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_radius", 8.0));
-		}
-	}
 	for (const RID &light_instance : p_directional_lights) {
 		_pack_light(light_instance, physical_units, exposure, max_lights, lights);
 	}

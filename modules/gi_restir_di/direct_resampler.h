@@ -215,9 +215,12 @@ private:
 		uint64_t last_frame = 0;
 		bool swap_sets = false;
 		bool swap_head_state = false;
+		RID emitter_samples;
+		RID emitter_samples_snapshot;
+		uint32_t emitter_samples_bytes = 0;
 
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override {}
-		virtual void free_data() override {}
+		virtual void free_data() override;
 	};
 
 	enum ShaderVariant {
@@ -255,12 +258,9 @@ private:
 	RID debug_buffer;
 	RID emitter_cdf;
 	RID emitter_scan;
-	RID emitter_samples;
-	RID emitter_samples_snapshot;
 	RID emitter_reuse_counters;
 	bool reuse_counters = false;
 	uint32_t emitter_cdf_capacity = 0;
-	uint32_t emitter_samples_bytes = 0;
 	bool emitter_device_ready = false;
 	bool device_ready = false;
 	Ref<FileAccess> debug_file;
@@ -284,7 +284,7 @@ private:
 
 	bool _ensure_device();
 	bool _ensure_emitter_buffers(uint32_t p_count);
-	bool _ensure_emitter_samples(uint32_t p_pixels);
+	bool _ensure_emitter_samples(ResampledViewportData *p_viewport, uint32_t p_pixels);
 	void _free_emitter_buffers();
 	void _write_debug_line();
 	void _flush_debug_line();

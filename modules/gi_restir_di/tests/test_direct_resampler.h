@@ -209,7 +209,7 @@ TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
 		base = base.get_base_dir();
 	}
 	if (source.is_empty()) {
-		WARN_MESSAGE(false, "shader source not found from the executable path; the Params order was not checked");
+		FAIL_CHECK("shader source not found from the executable path; the Params order was not checked");
 		return;
 	}
 	const int at = source.find("uniform Params");
