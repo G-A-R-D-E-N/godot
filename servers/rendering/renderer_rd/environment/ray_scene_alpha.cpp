@@ -214,12 +214,11 @@ bool RayAlphaStore::_ensure_fallback_textures() {
 	format.depth = 1;
 	format.array_layers = 1;
 	format.mipmaps = 1;
-	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
+	format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
 	fallback_layer_texture = rd->texture_create(format, RD::TextureView());
 	if (fallback_layer_texture.is_null()) {
 		return false;
 	}
-	format.mipmaps = MEAN_MIP_COUNT;
 	fallback_mean_texture = rd->texture_create(format, RD::TextureView());
 	if (fallback_mean_texture.is_null()) {
 		_free_fallback_textures();
