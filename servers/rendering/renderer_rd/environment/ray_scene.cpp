@@ -1820,6 +1820,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	instances.clear();
 	instance_mesh_names.clear();
 	instance_mesh_positions.clear();
+	const bool fill_instance_table = !ray_scene_instance_table_printed && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/print_instances");
 	materials.clear();
 	material_cache.clear();
 	memset(albedo_sources, 0, sizeof(albedo_sources));
@@ -1996,8 +1997,10 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			_feed_observe(geometry, geometry->transform, mesh_rid, *mesh, hw_instance_usable, feed_state);
 		}
 		primitives.push_back(primitive);
-		instance_mesh_names.push_back(MeshStorage::get_singleton()->mesh_get_path(mesh_rid));
-		instance_mesh_positions.push_back(geometry->transform.origin);
+		if (fill_instance_table) {
+			instance_mesh_names.push_back(MeshStorage::get_singleton()->mesh_get_path(mesh_rid));
+			instance_mesh_positions.push_back(geometry->transform.origin);
+		}
 		instances.push_back(instance);
 		signature = hash_murmur3_buffer(&instance, sizeof(Instance), signature);
 
