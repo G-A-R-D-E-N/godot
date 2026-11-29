@@ -325,8 +325,7 @@ void di_emitter_commit(ivec2 p_pixel, vec3 p_point, vec3 p_color, float p_geomet
 #endif
 
 vec3 di_emitter_to_world(vec3 p_view) {
-	vec3 offset = params.camera_basis[0].xyz * p_view.x + params.camera_basis[1].xyz * p_view.y + params.camera_basis[2].xyz * p_view.z;
-	return ray_scene.camera_to_anchor + offset;
+	return ray_scene.camera_to_anchor + vec3(dot(params.camera_basis[0].xyz, p_view), dot(params.camera_basis[1].xyz, p_view), dot(params.camera_basis[2].xyz, p_view));
 }
 
 bool di_emitter_visible(vec3 p_vertex, vec3 p_normal, vec3 p_point, uint p_instance, float p_distance_sq, uint p_seed) {
@@ -351,13 +350,8 @@ bool di_emitter_visible(vec3 p_vertex, vec3 p_normal, vec3 p_point, uint p_insta
 #ifdef DI_EMITTER_ROOM_PICK
 layout(set = RAY_SCENE_SET, binding = 16) uniform sampler2D ray_room_grid;
 
-vec3 di_emitter_ray_space(vec3 p_view) {
-	mat3 to_ray = mat3(params.camera_basis[0].xyz, params.camera_basis[1].xyz, params.camera_basis[2].xyz);
-	return ray_scene.camera_to_anchor + to_ray * p_view;
-}
-
 uint di_emitter_room_of(vec3 p_view) {
-	vec3 ray_position = di_emitter_ray_space(p_view);
+	vec3 ray_position = di_emitter_to_world(p_view);
 	ivec2 extent = textureSize(ray_room_grid, 0);
 	float cell = max(ray_scene.room_grid_cell, 1e-3);
 	vec2 texel = (ray_position.xz - ray_scene.room_grid_origin) / cell;
