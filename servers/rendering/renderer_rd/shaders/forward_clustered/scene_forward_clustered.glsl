@@ -1274,7 +1274,7 @@ void direct_record_begin(in SceneData scene_data, vec3 p_vertex) {
 		return;
 	}
 	direct_record_normal = di_oct_decode(unpackSnorm2x16(head.x));
-	direct_record_tails = layers - 1;
+	direct_record_tails = layers - (sc_use_direct_emitters() ? 2 : 1);
 	direct_record_heads = textureSize(sampler2DArray(direct_shadow_slots, SAMPLER_NEAREST_CLAMP), 0).z - 1 - direct_record_tails;
 	direct_record_ok = direct_record_heads >= 0 && direct_record_heads <= 7 && direct_record_tails <= 7;
 	direct_record_check = direct_record_ok && (head.y & 0x80000000u) != 0u;
@@ -3603,9 +3603,9 @@ void fragment_shader(in SceneData scene_data) {
 		}
 	}
 #ifdef DIRECT_RESAMPLED_ROUTE
-	if (sc_use_direct_resampled() && sc_use_direct_emitters() && direct_record_ok && direct_record_tails > 0) {
+	if (sc_use_direct_resampled() && sc_use_direct_emitters() && direct_record_ok) {
 		ivec2 emitter_pixel = ivec2(gl_FragCoord.xy);
-		uvec2 emitter_record = texelFetch(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), ivec3(emitter_pixel, direct_record_tails), 0).xy;
+		uvec2 emitter_record = texelFetch(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), ivec3(emitter_pixel, direct_record_tails + 1), 0).xy;
 		float emitter_weight = abs(uintBitsToFloat(emitter_record.y));
 		if (emitter_record.x == 0xFFFFFFFFu && emitter_weight > 0.0) {
 			ivec3 emitter_size = textureSize(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), 0);
@@ -3615,7 +3615,7 @@ void fragment_shader(in SceneData scene_data) {
 			if (emitter_geometry.w > 0.0) {
 				int emitter_layer = direct_record_heads + direct_record_tails + 3;
 				float emitter_visible = texelFetch(sampler2DArray(direct_shadow_factors, SAMPLER_NEAREST_CLAMP), ivec3(emitter_pixel, emitter_layer), 0).r;
-				float emitter_scale = emitter_visible * emitter_weight / float(direct_record_tails);
+				float emitter_scale = emitter_visible * emitter_weight / float(direct_record_tails + 1);
 				if (emitter_scale > 0.0) {
 					hvec3 emitter_diffuse = hvec3(0.0);
 					hvec3 emitter_specular = hvec3(0.0);
