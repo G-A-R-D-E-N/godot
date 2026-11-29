@@ -105,7 +105,7 @@ inline float column_ndc(uint32_t p_index, uint32_t p_count) {
 
 inline float path_scale(const Vector2 &p_ndc, const Vector2 &p_size_begin, const Vector2 &p_size_end, float p_fog_end) {
 	const Vector2 slope = p_ndc * (p_size_end - p_size_begin) / p_fog_end;
-	return Math::sqrt(1.0f + slope.dot(slope));
+	return float(Math::sqrt(1.0f + float(slope.dot(slope))));
 }
 
 inline float in_scatter_weight(float p_step, float p_extinction) {
