@@ -98,8 +98,8 @@ layout(set = 0, binding = 4, std140) uniform Params {
 	uint emitter_room_pad1;
 	uint emitter_room_pad2;
 	uint emitter_half;
-	uint pad_emitter_a;
-	uint pad_emitter_b;
+	uint emitter_count_misses;
+	uint emitter_spatial_taps;
 	uint pad_emitter_c;
 	uint emitter_visibility;
 	uint pad_visibility_a;
@@ -216,6 +216,7 @@ float di_emitter_geometric = 0.0;
 uint di_emitter_instance = 0u;
 uint di_emitter_triangle = 0u;
 uint di_emitter_index = 0u;
+float di_emitter_prior_misses = 0.0;
 #endif
 
 float di_emitter_clamped_luminance(vec3 p_color, float p_total) {
@@ -1129,11 +1130,21 @@ bool di_emitter_history_valid(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal, inout
 	float stored_depth = uintBitsToFloat(r_surface.y);
 	vec3 stored_normal = di_oct_decode(unpackSnorm2x16(r_surface.x));
 	if (!(expected > 0.0 && abs(stored_depth - expected) < tolerance)) {
-		atomicAdd(emitter_reuse_counters.depth_reject, 1u);
+		if (r_header.z != 1u) {
+			atomicAdd(emitter_reuse_counters.depth_reject, 1u);
+		}
 		return false;
 	}
 	if (dot(mat3(params.prev_view_from_view) * p_normal, stored_normal) <= 0.9) {
-		atomicAdd(emitter_reuse_counters.normal_reject, 1u);
+		if (r_header.z != 1u) {
+			atomicAdd(emitter_reuse_counters.normal_reject, 1u);
+		}
+		return false;
+	}
+	if (r_header.z == 1u) {
+		if (params.emitter_count_misses != 0u) {
+			di_emitter_prior_misses = min(uintBitsToFloat(r_surface.z), 20.0);
+		}
 		return false;
 	}
 	return true;
@@ -1258,8 +1269,9 @@ void di_emitter_accumulate(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	uint age = 0u;
 	uint index = di_emitter_index;
 	uint instance = di_emitter_instance;
-	uint count = 1u;
-	float hit = 1.0;
+	uint count = 1u + uint(di_emitter_prior_misses);
+	float hit = 1.0 / float(count);
+	target *= hit;
 	if (merge) {
 		float total = 1.0 + held_m;
 		color = (held_color * held_m + new_color) / total;
@@ -1303,6 +1315,7 @@ bool di_emitter_hold(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	float next_mass = min(held_m + 1.0, 21.0);
 	float hit = di_emitter_hit_fraction(surface) * (held_m / (held_m + 1.0));
 	if (hit < 1e-3) {
+		di_emitter_prior_misses = held_m;
 		return false;
 	}
 	vec3 color = held_tail.rgb;
@@ -1429,8 +1442,6 @@ float di_emitter_sample_mass(vec4 p_color, vec4 p_point) {
 	return dot(max(p_color.rgb, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722)) * max(p_point.w, 0.0);
 }
 
-#define DI_EMITTER_SPATIAL_TAPS 12u
-
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(pixel, params.size))) {
@@ -1453,7 +1464,7 @@ void main() {
 	float view_depth = max(-vertex.z, 0.001);
 	float tolerance = view_depth * 0.05;
 	uint seed = di_hash(uint(pixel.y) * 65537u + uint(pixel.x)) ^ di_hash(params.frame ^ 0x51ed270bu);
-	uint neighbours = max(uint(params.spatial_neighbors), DI_EMITTER_SPATIAL_TAPS);
+	uint neighbours = max(params.emitter_spatial_taps, 12u);
 	for (uint i = 0u; i < neighbours; i++) {
 		float angle = (float(i) + di_emitter_hash(seed, i * 2u + 1u)) * 6.2831853 / float(max(neighbours, 1u));
 		float radius = sqrt(di_emitter_hash(seed, i * 2u + 2u)) * params.spatial_radius;
@@ -1534,7 +1545,13 @@ void main() {
 		di_emitter_accumulate(pixel, vertex, normal);
 	} else if (!di_emitter_hold(pixel, vertex, normal)) {
 		di_emitter_clear(pixel, 1u);
-		di_emitter_history_store(pixel, uvec4(0u), vec4(0.0), vec4(0.0), uvec4(0u));
+		uvec4 miss_header = uvec4(0u);
+		uvec4 miss_surface = uvec4(0u);
+		if (params.emitter_count_misses != 0u) {
+			miss_header = uvec4(0u, 0x100u, 1u, 0u);
+			miss_surface = uvec4(packSnorm2x16(di_oct_encode(normal)), floatBitsToUint(-vertex.z), floatBitsToUint(di_emitter_prior_misses + 1.0), 0u);
+		}
+		di_emitter_history_store(pixel, miss_header, vec4(0.0), vec4(0.0), miss_surface);
 	}
 #endif
 #endif

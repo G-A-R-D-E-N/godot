@@ -13,6 +13,14 @@ bright and pinned one lucky sample to a pixel indefinitely (vault 111: `held_onl
 is `colour * hit`. A stored zero bit pattern reads as 1 (entries written before the
 field existed); a pixel whose fraction falls below 1e-3 is released.
 
+Missed frames before the first success (`emitters/count_initial_misses`, default on): a pixel whose pick
+failed with no usable history used to store an empty history, so its misses were never counted and its first
+success entered at hit 1. At a success rate p = 0.01 per frame that reads about 3.4x too bright at frame 30.
+Such a pixel now stores a miss marker: header.z = 1, the valid flag, its packed normal and depth as usual, and
+surface.z = misses so far. `di_emitter_history_valid` treats a surface-matched marker as no history and hands
+its count (capped at 20) to `di_emitter_prior_misses`. The next success enters with mass 1 + misses and hit
+1 / mass. A held sample released below 1e-3 hands its mass on the same way. Off restores the old behaviour.
+
 ### MODE_EMITTER_SPATIAL main
 A depth/normal-guided filter of the emitter contribution (colour x geometric), 12
 taps minimum within `spatial_radius`. Zero-contribution neighbours on the same
@@ -22,6 +30,9 @@ returned for every pixel because it gated on the lamp-reservoir `tile_flags` sta
 (`spatial_pixels_rewritten 0`), and its depth test compared the non-linear depth
 buffer against a tolerance in metres. A pixel the filter fills gets its emitter mark
 set, otherwise the filter could only dim pixels.
+
+The tap count is the setting `emitters/spatial_taps` (12 to 64, default 64; 12 was the old constant). At about
+4 % sample density, 12 taps leave about 60 % of footprints with no lit tap, and 64 leave about 8 %.
 
 ## Emitter radiance units (ray_scene.cpp _store_material, di_resample.glsl emitter reads)
 Masked emission without texture ranges: the raster OpenPBR path computes

@@ -142,8 +142,8 @@ public:
 		uint32_t emitter_room_pad1;
 		uint32_t emitter_room_pad2;
 		uint32_t emitter_half;
-		uint32_t pad_emitter_a;
-		uint32_t pad_emitter_b;
+		uint32_t emitter_count_misses;
+		uint32_t emitter_spatial_taps;
 		uint32_t pad_emitter_c;
 		uint32_t emitter_visibility;
 		uint32_t pad_visibility_a;

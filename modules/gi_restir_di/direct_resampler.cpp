@@ -48,6 +48,8 @@ void DirectResamplerRD::register_settings() {
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/firefly_clamp"), 0.0);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/pick_radius"), 0.0);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/room_pick"), false);
+	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/count_initial_misses"), true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("emitters/spatial_taps"), PROPERTY_HINT_RANGE, "12,64,1"), 64);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/debug_reuse_readback"), false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("head"), PROPERTY_HINT_RANGE, "0,6,1"), 4);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("tail_samples"), PROPERTY_HINT_RANGE, "1,7,1"), 1);
@@ -371,7 +373,7 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		static bool rdi_settings_printed = false;
 		if (!rdi_settings_printed) {
 			rdi_settings_printed = true;
-			print_line(vformat("DIRECT_EMITTERS settings: master %s resampled %s emitters %s temporal %s spatial %s visibility %s room_pick %s room_count %d", GLOBAL_GET("rendering/global_illumination/direct/enabled"), GLOBAL_GET("rendering/global_illumination/direct/resampled/enabled"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/enabled"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/temporal"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/spatial"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/visibility"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/room_pick"), int(RendererRD::RayScene::get_singleton()->get_emitter_room_count())));
+			print_line(vformat("DIRECT_EMITTERS settings: master %s resampled %s emitters %s temporal %s spatial %s visibility %s room_pick %s room_count %d count_initial_misses %s spatial_taps %d", GLOBAL_GET("rendering/global_illumination/direct/enabled"), GLOBAL_GET("rendering/global_illumination/direct/resampled/enabled"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/enabled"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/temporal"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/spatial"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/visibility"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/room_pick"), int(RendererRD::RayScene::get_singleton()->get_emitter_room_count()), GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/count_initial_misses")), int(GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/spatial_taps")))));
 		}
 	}
 
@@ -580,8 +582,8 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	params.emitter_pick_radius = MAX(0.0f, settings.emitter_pick_radius);
 	params.emitter_room_pick = settings.emitter_room_pick ? 1u : 0u;
 	params.emitter_half = settings.emitters && !settings.emitter_temporal && GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/half_res")) ? 1u : 0u;
-	params.pad_emitter_a = 0u;
-	params.pad_emitter_b = 0u;
+	params.emitter_count_misses = bool(GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/count_initial_misses"))) ? 1u : 0u;
+	params.emitter_spatial_taps = uint32_t(CLAMP(int(GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/spatial_taps"))), 12, 64));
 	params.pad_emitter_c = 0u;
 	params.emitter_visibility = settings.emitters && settings.emitter_visibility ? 1u : 0u;
 	params.pad_visibility_a = 0u;
