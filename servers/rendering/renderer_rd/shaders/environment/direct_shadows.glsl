@@ -730,18 +730,18 @@ void main() {
 	uint emitter_traces = 0u;
 	if (emitter_tail && emitter_geometry.w > 0.0) {
 		vec3 emitter_point = to_world(emitter_geometry.xyz) + ray_scene.camera_to_anchor;
-		vec3 emitter_from = anchored + to_world(normal) * params.bias;
+		vec3 emitter_from = anchored + to_world(normal) * params.emitter_bias;
 		vec3 emitter_offset = emitter_point - emitter_from;
 		float emitter_reach = length(emitter_offset);
 		float emitter_ndotl = dot(to_world(normal), normalize(emitter_point - anchored));
 		if (emitter_ndotl <= 0.0) {
 			emitter_visible = 1.0;
 			emitter_traces = 0u;
-		} else if (emitter_reach <= params.bias) {
+		} else if (emitter_reach <= params.emitter_bias) {
 			emitter_visible = 1.0;
 			emitter_traces = 1u;
 		} else {
-			vec3 emitter_to = emitter_from + emitter_offset * (1.0 - params.bias / emitter_reach);
+			vec3 emitter_to = emitter_from + emitter_offset * (1.0 - params.emitter_bias / emitter_reach);
 			uint emitter_rays = params.reference != 0u ? REFERENCE_RAYS : 1u;
 			for (uint r = 0u; r < emitter_rays; r++) {
 				int skip_instance = params.pad1 != 0u ? int(params.pad1) - 1 : -1;

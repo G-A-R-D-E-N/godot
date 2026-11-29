@@ -165,7 +165,8 @@ private:
 		int32_t full_size[2];
 		float jitter_delta[2];
 		uint32_t pad[2];
-		float anchor[4];
+		float emitter_bias;
+		uint32_t pad_tail[3];
 	};
 	static_assert(sizeof(Params) == 416);
 
