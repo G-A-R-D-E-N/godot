@@ -435,7 +435,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	const bool external = p_input.entries.is_valid();
 	const bool emitters = external && p_input.emitter_samples.is_valid();
 	if (external) {
-		const uint32_t entries = p_input.head_entries + p_input.tail_samples + 1 + (emitters ? 1 : 0);
+		const uint32_t entries = external_entries(p_input.head_entries, p_input.tail_samples, emitters);
 		ERR_FAIL_COND_V_MSG(p_input.tail_samples == 0 || entries > 8, false, "External direct entries need at least one tail sample and at most 7 head and tail entries.");
 		settings.entries = entries;
 	}

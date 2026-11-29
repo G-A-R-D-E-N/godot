@@ -30,6 +30,9 @@
 
 #pragma once
 
+#include "core/io/file_access.h"
+#include "core/os/os.h"
+#include "servers/rendering/renderer_rd/environment/direct_shadows.h"
 #include "tests/test_macros.h"
 
 #include "modules/gi_restir_di/direct_resampler.h"
@@ -194,5 +197,56 @@ TEST_CASE("[DirectResampler] The lab mass bound is the registered one at the gat
 	CHECK(DirectResamplerRD::lab_settings_text(settings).contains(" no_stamp=1 mass_bound=1570"));
 }
 #endif
+
+static String source_from_executable(const String &p_path) {
+	String base = OS::get_singleton()->get_executable_path().get_base_dir();
+	for (int i = 0; i < 6; i++) {
+		const String candidate = base.path_join(p_path);
+		if (FileAccess::exists(candidate)) {
+			return FileAccess::get_file_as_string(candidate);
+		}
+		base = base.get_base_dir();
+	}
+	return String();
+}
+
+TEST_CASE("[DirectResampler] Emitter record and factor layers agree across the passes") {
+	for (uint32_t heads = 0; heads <= 7; heads++) {
+		for (uint32_t tails = 1; tails <= 7; tails++) {
+			const uint32_t plain_entries = RendererRD::DirectShadows::external_entries(heads, tails, false);
+			if (plain_entries <= 8) {
+				const uint32_t plain_records = DirectResamplerRD::record_layers(tails, false);
+				CHECK(plain_records - 1 == tails);
+				CHECK(plain_entries - 1 - (plain_records - 1) == heads);
+			}
+			const uint32_t entries = RendererRD::DirectShadows::external_entries(heads, tails, true);
+			if (entries > 8) {
+				continue;
+			}
+			const uint32_t records = DirectResamplerRD::record_layers(tails, true);
+			const uint32_t forward_tails = records - 2;
+			const uint32_t forward_heads = entries - 2 - forward_tails;
+			CHECK(forward_tails == tails);
+			CHECK(forward_heads == heads);
+			CHECK(forward_tails + 1 == records - 1);
+			CHECK(forward_heads + forward_tails + 4 == RendererRD::DirectShadows::emitter_factor_layer(entries));
+			CHECK(RendererRD::DirectShadows::emitter_factor_layer(entries) < RendererRD::DirectShadows::factor_layers(entries));
+		}
+	}
+
+	const String forward = source_from_executable("servers/rendering/renderer_rd/shaders/forward_clustered/scene_forward_clustered.glsl");
+	const String shadows = source_from_executable("servers/rendering/renderer_rd/shaders/environment/direct_shadows.glsl");
+	const String resample = source_from_executable("modules/gi_restir_di/shaders/di_resample.glsl");
+	if (forward.is_empty() || shadows.is_empty() || resample.is_empty()) {
+		WARN_MESSAGE(false, "shader sources not found from the executable path; the shader layer formulas were not checked");
+		return;
+	}
+	CHECK(forward.contains("direct_record_tails = layers - (sc_use_direct_emitters() ? 2 : 1);"));
+	CHECK(forward.contains("SAMPLER_NEAREST_CLAMP), 0).z - (sc_use_direct_emitters() ? 2 : 1) - direct_record_tails;"));
+	CHECK(forward.contains("ivec3(emitter_pixel, direct_record_tails + 1)"));
+	CHECK(forward.contains("int emitter_layer = direct_record_heads + direct_record_tails + 4;"));
+	CHECK(shadows.contains("emitter_tail_factor = params.entries + 2u;"));
+	CHECK(resample.contains("ivec3(p_pixel, int(params.tail_samples + 1u))"));
+}
 
 } // namespace TestDirectResampler

@@ -155,6 +155,7 @@ public:
 	static Settings clamp_settings(bool p_enabled, int p_head, int p_tail_samples, float p_floor, int p_energy_arm);
 	static void clamp_reservoir_settings(Settings &r_settings, int p_reservoirs, bool p_temporal_reuse, int p_spatial_neighbors, float p_spatial_radius, int p_c_full, int p_m_temporal_cap, int p_m_stored_cap, int p_dynamic_cap, int p_head_rank, float p_head_swap_margin, int p_head_swap_frames, bool p_head_window);
 	static uint32_t advance_counter(uint32_t p_counter, bool p_continuous);
+	static uint32_t record_layers(uint32_t p_tail_samples, bool p_emitters) { return p_tail_samples + 1 + (p_emitters ? 1 : 0); }
 	static Settings get_project_settings();
 #ifdef DI_RESAMPLER_LAB
 	static uint32_t lab_mass_bound(const Settings &p_settings);
