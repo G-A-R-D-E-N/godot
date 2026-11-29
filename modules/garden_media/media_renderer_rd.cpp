@@ -688,7 +688,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	MarchVariant ambient_variant = use_ddgi ? MARCH_VARIANT_AMBIENT_DDGI : MARCH_VARIANT_AMBIENT_FLAT;
 
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
-	auto dispatch_march = [&](const char *p_label, MarchVariant p_variant) {
+	auto dispatch_march = [&](Span<char> p_label, MarchVariant p_variant) {
 		rd->draw_command_begin_label(p_label);
 		RD::ComputeListID march_list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(march_list, march_pipelines[p_variant].get_rid());
