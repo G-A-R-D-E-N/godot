@@ -47,7 +47,7 @@ class MaterialStorage;
 
 class TextureStorage : public RendererTextureStorage {
 public:
-	const int SAMPLERS_BINDING_FIRST_INDEX = 4;
+	const int BLIT_TEXTURE_SAMPLERS_BINDING_FIRST_INDEX = 5;
 
 	enum DefaultRDTexture {
 		DEFAULT_RD_TEXTURE_WHITE,
@@ -204,6 +204,9 @@ private:
 
 		RID streaming_state;
 
+		uint64_t data_version = 0;
+		bool external_writes = false;
+
 		void cleanup();
 	};
 
@@ -229,6 +232,7 @@ private:
 	};
 
 	Ref<Image> _validate_texture_format(const Ref<Image> &p_image, TextureToRDFormat &r_format);
+	Texture *_texture_get_base(Texture *p_texture) const;
 	void _texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer = 0, bool p_immediate = false);
 
 	struct TextureFromRDFormat {
@@ -647,7 +651,11 @@ public:
 	virtual void texture_rd_initialize(RID p_texture, const RID &p_rd_texture, const RSE::TextureLayeredType p_layer_type = RSE::TEXTURE_LAYERED_2D_ARRAY) override;
 
 	virtual RID texture_get_rd_texture(RID p_texture, bool p_srgb = false) const override;
+	virtual RID texture_get_rd_texture_for_export(RID p_texture, bool p_srgb = false) const override;
 	virtual uint64_t texture_get_native_handle(RID p_texture, bool p_srgb = false) const override;
+
+	uint64_t texture_get_data_version(RID p_texture) const;
+	bool texture_has_external_writes(RID p_texture) const;
 
 	//internal usage
 	_FORCE_INLINE_ TextureType texture_get_type(RID p_texture) {
@@ -941,6 +949,7 @@ public:
 
 	static RD::DataFormat render_target_get_color_format(bool p_use_hdr, bool p_srgb);
 	static uint32_t render_target_get_color_usage_bits(bool p_msaa);
+	static RSE::ViewportMSAA render_target_get_nearest_supported_msaa(RSE::ViewportMSAA p_msaa, bool p_use_hdr);
 
 	virtual void texture_2d_attach_streaming_state(RID p_texture, RID p_streaming_state) override;
 };
