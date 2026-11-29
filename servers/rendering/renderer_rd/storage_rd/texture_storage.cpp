@@ -703,8 +703,7 @@ void TextureStorage::_tex_blit_shader_initialize() {
 		tex_blit_modes.push_back("\n#define USE_OUTPUT1\n#define USE_OUTPUT2\n"); // 3 Outputs
 		tex_blit_modes.push_back("\n#define USE_OUTPUT1\n#define USE_OUTPUT2\n#define USE_OUTPUT3\n"); // 4 Outputs
 		String global_defines;
-		global_defines += "\n#define SAMPLERS_BINDING_FIRST_INDEX " + itos(SAMPLERS_BINDING_FIRST_INDEX) + "\n";
-		global_defines += "#define MAX_GLOBAL_SHADER_UNIFORMS 256\n"; // TODO: this is arbitrary for now
+		global_defines += "\n#define SAMPLERS_BINDING_FIRST_INDEX " + itos(BLIT_TEXTURE_SAMPLERS_BINDING_FIRST_INDEX) + "\n";
 		tex_blit_shader.shader.initialize(tex_blit_modes, global_defines);
 	}
 	material_storage->shader_set_data_request_function(MaterialStorage::SHADER_TYPE_TEXTURE_BLIT, MaterialStorage::_create_tex_blit_shader_funcs);
@@ -732,6 +731,7 @@ void TextureStorage::_tex_blit_shader_initialize() {
 		actions.base_uniform_string = "material.";
 		actions.base_texture_binding_index = 1;
 		actions.texture_layout_set = 1;
+		actions.global_buffer_array_variable = "global_shader_uniforms.data";
 
 		tex_blit_shader.compiler.initialize(actions);
 	}
@@ -1629,6 +1629,13 @@ RID TextureStorage::texture_create_from_native_handle(RSE::TextureType p_type, I
 	return texture;
 }
 
+TextureStorage::Texture *TextureStorage::_texture_get_base(Texture *p_texture) const {
+	while (p_texture != nullptr && p_texture->is_proxy && p_texture->proxy_to.is_valid()) {
+		p_texture = texture_owner.get_or_null(p_texture->proxy_to);
+	}
+	return p_texture;
+}
+
 void TextureStorage::_texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer, bool p_immediate) {
 	ERR_FAIL_COND(p_image.is_null() || p_image->is_empty());
 
@@ -1648,7 +1655,16 @@ void TextureStorage::_texture_2d_update(RID p_texture, const Ref<Image> &p_image
 	TextureToRDFormat f;
 	Ref<Image> validated = _validate_texture_format(p_image, f);
 
-	RD::get_singleton()->texture_update(tex->rd_texture, p_layer, validated->get_data());
+	Texture *base = _texture_get_base(tex);
+	ERR_FAIL_NULL(base);
+	if (RD::get_singleton()->texture_update(tex->rd_texture, p_layer, validated->get_data()) == OK) {
+		base->data_version++;
+	}
+}
+
+uint64_t TextureStorage::texture_get_data_version(RID p_texture) const {
+	const Texture *base = _texture_get_base(texture_owner.get_or_null(p_texture));
+	return base != nullptr ? base->data_version : 0;
 }
 
 void TextureStorage::texture_2d_update(RID p_texture, const Ref<Image> &p_image, int p_layer) {
@@ -1690,7 +1706,11 @@ void TextureStorage::texture_3d_update(RID p_texture, const Vector<Ref<Image>> &
 		}
 	}
 
-	RD::get_singleton()->texture_update(tex->rd_texture, 0, all_data);
+	Texture *base = _texture_get_base(tex);
+	ERR_FAIL_NULL(base);
+	if (RD::get_singleton()->texture_update(tex->rd_texture, 0, all_data) == OK) {
+		base->data_version++;
+	}
 }
 
 void TextureStorage::texture_external_update(RID p_texture, int p_width, int p_height, uint64_t p_external_buffer) {
@@ -1766,7 +1786,7 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 	int TEX_BLIT_TEXTURE_SET = 0;
 	int srgb_mask = 0;
 	const int srgbMaskArray[4] = { 1, 2, 4, 8 };
-	LocalVector<RD::Uniform> texture_uniforms;
+	LocalVector<RD::Uniform> uniforms;
 
 	int i = 0;
 	while (i < 4) {
@@ -1796,9 +1816,17 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 		} else {
 			u.append_id(default_tex_rid);
 		}
-		texture_uniforms.push_back(u);
+		uniforms.push_back(u);
 
 		i += 1;
+	}
+
+	{
+		RD::Uniform u;
+		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
+		u.binding = 4;
+		u.append_id(RendererRD::MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer());
+		uniforms.push_back(u);
 	}
 
 	// Calculates the Rects Offset & Size in UV space for Shader to scale Vertex Quad correctly
@@ -1854,9 +1882,9 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(tex_blit_fb);
 	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, pipeline->get_render_pipeline(RD::INVALID_ID, fb_format, false, 0));
 
-	material_storage->samplers_rd_get_default().append_uniforms(texture_uniforms, 4);
+	material_storage->samplers_rd_get_default().append_uniforms(uniforms, BLIT_TEXTURE_SAMPLERS_BINDING_FIRST_INDEX);
 
-	uniform_texture_set = UniformSetCacheRD::get_singleton()->get_cache_vec(shaderRD, TEX_BLIT_TEXTURE_SET, texture_uniforms);
+	uniform_texture_set = UniformSetCacheRD::get_singleton()->get_cache_vec(shaderRD, TEX_BLIT_TEXTURE_SET, uniforms);
 
 	{
 		// Push Constants
@@ -1877,6 +1905,12 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 
 	RD::get_singleton()->draw_list_end();
 	RD::get_singleton()->draw_command_end_label();
+	for (int target = 0; target < MIN(p_textures.size(), 4); target++) {
+		Texture *base = _texture_get_base(get_texture(p_textures[target]));
+		if (base != nullptr) {
+			base->data_version++;
+		}
+	}
 	i = 0;
 	while (i < p_textures.size()) {
 		decal_atlas_mark_draw_on_texture(p_textures[i]);
@@ -2068,7 +2102,9 @@ void TextureStorage::texture_replace(RID p_texture, RID p_by_texture) {
 
 	RID streaming_state = tex->streaming_state;
 
+	const uint64_t previous_data_version = tex->data_version;
 	*tex = *by_tex;
+	tex->data_version = previous_data_version + 1;
 
 	tex->streaming_state = streaming_state; // restore streaming state
 
@@ -2116,7 +2152,9 @@ void TextureStorage::texture_replace_compatible(RID p_texture, RID p_by_texture)
 	Vector<RID> proxies_to_update = tex->proxies;
 	Vector<RID> proxies_to_redirect = by_tex->proxies;
 
+	const uint64_t previous_data_version = tex->data_version;
 	*tex = *by_tex;
+	tex->data_version = previous_data_version + 1;
 
 	tex->proxies = proxies_to_update; //restore proxies, so they can be updated
 
@@ -2323,6 +2361,7 @@ void TextureStorage::texture_rd_initialize(RID p_texture, const RID &p_rd_textur
 	texture.height_2d = texture.height;
 	texture.is_render_target = false;
 	texture.is_proxy = false;
+	texture.external_writes = true;
 
 	texture_owner.initialize_rid(p_texture, texture);
 }
@@ -2340,15 +2379,30 @@ RID TextureStorage::texture_get_rd_texture(RID p_texture, bool p_srgb) const {
 	return (p_srgb && tex->rd_texture_srgb.is_valid()) ? tex->rd_texture_srgb : tex->rd_texture;
 }
 
+RID TextureStorage::texture_get_rd_texture_for_export(RID p_texture, bool p_srgb) const {
+	const RID rd = texture_get_rd_texture(p_texture, p_srgb);
+	Texture *base = _texture_get_base(texture_owner.get_or_null(p_texture));
+	if (rd.is_valid() && base != nullptr) {
+		base->external_writes = true;
+	}
+	return rd;
+}
+
+bool TextureStorage::texture_has_external_writes(RID p_texture) const {
+	const Texture *base = _texture_get_base(texture_owner.get_or_null(p_texture));
+	return base != nullptr && (base->is_render_target || base->external_writes);
+}
+
 uint64_t TextureStorage::texture_get_native_handle(RID p_texture, bool p_srgb) const {
 	Texture *tex = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL_V(tex, 0);
-
-	if (p_srgb && tex->rd_texture_srgb.is_valid()) {
-		return RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, tex->rd_texture_srgb);
-	} else {
-		return RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, tex->rd_texture);
+	const RID rd = p_srgb && tex->rd_texture_srgb.is_valid() ? tex->rd_texture_srgb : tex->rd_texture;
+	const uint64_t handle = RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, rd);
+	Texture *base = _texture_get_base(tex);
+	if (handle != 0 && base != nullptr) {
+		base->external_writes = true;
 	}
+	return handle;
 }
 
 static Ref<Image> duplicate_and_convert(const Ref<Image> &p_source_image, Image::Format p_format) {
@@ -4478,6 +4532,7 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 
 	rt->color_format = render_target_get_color_format(rt->use_hdr, false);
 	rt->color_format_srgb = render_target_get_color_format(rt->use_hdr, true);
+	rt->msaa = render_target_get_nearest_supported_msaa(rt->msaa, rt->use_hdr);
 
 	if (rt->use_hdr) {
 		rt->image_format = rt->is_transparent ? Image::FORMAT_RGBAH : Image::FORMAT_RGBH;
@@ -5493,6 +5548,10 @@ uint32_t TextureStorage::render_target_get_color_usage_bits(bool p_msaa) {
 		// FIXME: Storage bit should only be requested when FSR is required.
 		return RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
 	}
+}
+
+RSE::ViewportMSAA TextureStorage::render_target_get_nearest_supported_msaa(RSE::ViewportMSAA p_msaa, bool p_use_hdr) {
+	return RenderSceneBuffersRD::get_nearest_supported_msaa(p_msaa, render_target_get_color_format(p_use_hdr, false), render_target_get_color_usage_bits(true));
 }
 
 void TextureStorage::texture_2d_attach_streaming_state(RID p_texture, RID p_streaming_state) {
