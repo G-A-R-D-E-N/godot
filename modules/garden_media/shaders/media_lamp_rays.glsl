@@ -192,7 +192,7 @@ void main() {
 	uint base = v * MEDIA_LAMP_STRIDE;
 	uint key = lamp_picks.data[base + k];
 	uint dlt = lamp_picks.data[base + MEDIA_LAMP_SLOTS + k];
-	bool has_lamp = key != MEDIA_LAMP_NONE;
+	bool has_lamp = key != MEDIA_LAMP_NONE && dlt != MEDIA_LAMP_NONE;
 	vec3 lamp_rel = vec3(0.0);
 	float lamp_inv_radius = 0.0;
 	if (has_lamp) {

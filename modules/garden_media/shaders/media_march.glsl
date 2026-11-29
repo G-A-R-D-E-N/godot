@@ -8,9 +8,7 @@
 
 #if defined(MODE_AMBIENT)
 layout(local_size_x = 27, local_size_y = 1, local_size_z = 1) in;
-#elif defined(MODE_LAMP_PICK)
-layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
-#elif defined(MODE_MULTISCATTER)
+#elif defined(MODE_LAMP_PICK) || defined(MODE_MULTISCATTER)
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -201,10 +199,11 @@ void main() {
 		bool spot = i >= params.omni_count;
 		uint li = spot ? i - params.omni_count : i;
 		LightData light = spot ? spot_lights.data[li] : omni_lights.data[li];
-		if ((light.flags & 1u) == 0u && params.lamp_rays > 0u) {
+		bool tracked = (light.flags & 1u) != 0u;
+		if (!tracked && params.ms_grid == 0u) {
 			continue;
 		}
-		uint slot = (light.flags >> 1u) & 0xFFFFu;
+		uint slot = tracked ? (light.flags >> 1u) & 0xFFFFu : MEDIA_LAMP_NONE;
 		vec3 lamp = to_world * light.position;
 		vec3 nearest = media_box_relative(vi, clamp(media_box_point(vi, light.position), vec3(0.0), extent));
 		float d = length(lamp - nearest);
@@ -226,8 +225,9 @@ void main() {
 	}
 	uint keys[MEDIA_LAMP_SLOTS];
 	uint slots[MEDIA_LAMP_SLOTS];
-	uint wanted = params.lamp_rays > 0u ? min(params.lamp_rays, MEDIA_LAMP_SLOTS) : ((params.ms_grid & MEDIA_MS_ON) != 0u ? MEDIA_LAMP_SLOTS : 0u);
+	uint wanted = params.ms_grid != 0u ? MEDIA_LAMP_SLOTS : min(params.lamp_rays, MEDIA_LAMP_SLOTS);
 	uint chosen = 0u;
+	uint rays = 0u;
 	for (; chosen < wanted; chosen++) {
 		uint best = MEDIA_LAMP_NONE;
 		for (uint j = 0u; j < MEDIA_PICK_THREADS; j++) {
@@ -246,8 +246,10 @@ void main() {
 		if (best == MEDIA_LAMP_NONE) {
 			break;
 		}
+		bool ray = pick_slot[best] != MEDIA_LAMP_NONE && rays < params.lamp_rays;
+		rays += ray ? 1u : 0u;
 		keys[chosen] = pick_key[best];
-		slots[chosen] = pick_slot[best];
+		slots[chosen] = ray ? pick_slot[best] : MEDIA_LAMP_NONE;
 		pick_head[best / MEDIA_LAMP_SLOTS]++;
 	}
 	for (uint a = 1u; a < chosen; a++) {
@@ -350,11 +352,6 @@ layout(set = 0, binding = 37, std430) restrict coherent buffer MsGrid {
 	vec4 data[];
 }
 ms_grid;
-
-layout(set = 0, binding = 38, std430) restrict coherent buffer MsSource {
-	vec4 data[];
-}
-ms_source;
 #else
 layout(set = 0, binding = 37, std430) restrict readonly buffer MsGrid {
 	vec4 data[];
@@ -468,14 +465,17 @@ vec3 media_optical_depth(vec3 p_from, vec3 p_to) {
 	return tau;
 }
 
-vec3 media_scatter(MediumPoint p_mp, float p_cos, vec3 p_tau) {
-	uint octaves = max(uint(params.multi_scatter.x), 1u);
+uint media_octaves(bool p_grid_lit) {
+	return p_grid_lit && params.ms_grid != 0u ? 1u : max(uint(params.multi_scatter.x), 1u);
+}
+
+vec3 media_scatter(MediumPoint p_mp, float p_cos, vec3 p_tau, uint p_octaves) {
 	float albedo = clamp(medium_luminance(p_mp.sigma_s) / max(medium_luminance(p_mp.sigma_t), 1.0e-12), 0.0, 1.0);
 	vec3 total = vec3(0.0);
 	float a = 1.0;
 	float b = 1.0;
 	float c = 1.0;
-	for (uint i = 0u; i < octaves; i++) {
+	for (uint i = 0u; i < p_octaves; i++) {
 		total += a * medium_phase_scaled(p_mp, p_cos, c) * exp(-b * p_tau);
 		a *= params.multi_scatter.y * albedo;
 		b *= params.multi_scatter.z;
@@ -607,7 +607,7 @@ vec3 media_area_light(uint li, vec3 p, vec3 ray_dir, MediumPoint mp) {
 		vec2 uv = (nearest + half_size) / (half_size * 2.0);
 		color *= fetch_ltc_lod(vec2(1.0) - uv, area_lights.data[li].projector_rect, lod, area_lights.data[li].cone_angle, area_light_atlas, area_sampler);
 	}
-	return color * (solid_angle * window * shadow) * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, closest));
+	return color * (solid_angle * window * shadow) * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, closest), media_octaves(false));
 }
 
 vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint p_lamp_view, uint p_lamp_slot, vec3 p_lamp_local) {
@@ -663,7 +663,7 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 				if (shadow <= 0.0) {
 					continue;
 				}
-				total += color * (attenuation * shadow) * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, light_pos));
+				total += color * (attenuation * shadow) * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, light_pos), media_octaves(true));
 			}
 		}
 	}
@@ -716,7 +716,7 @@ vec3 media_sun(vec3 p, vec3 ray_dir, MediumPoint mp) {
 		if (max3(shadow) <= 0.0) {
 			continue;
 		}
-		total += directional_lights.data[i].color * energy * shadow * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, p + l * MEDIA_SUN_REACH));
+		total += directional_lights.data[i].color * energy * shadow * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, p + l * MEDIA_SUN_REACH), media_octaves(true));
 	}
 	return total * params.sun_scale;
 }
@@ -769,7 +769,6 @@ vec4 media_fog(vec3 p_view, vec2 p_uv) {
 
 #ifdef MODE_MULTISCATTER
 
-#define MEDIA_MS_THREADS 64u
 #define MEDIA_MS_VACUUM 0.05
 #define MEDIA_MS_EXTRAPOLATION 2.131
 #define MEDIA_MS_SOR 1.5
@@ -824,10 +823,6 @@ vec3 media_ms_light(vec3 p, uint p_v, uint p_slot, vec3 p_local, float p_delta) 
 	return total + sun * params.sun_scale;
 }
 
-uint media_ms_index(uvec3 p_cell, uint p_n) {
-	return p_cell.x + p_n * (p_cell.y + p_n * p_cell.z);
-}
-
 void main() {
 	uint v = gl_WorkGroupID.x;
 	uint t = gl_LocalInvocationIndex;
@@ -838,20 +833,19 @@ void main() {
 	uint index = uint(vi.extent.w);
 	MediumParams m = instances.data[index].medium;
 	uint n = params.ms_grid & 0xFFu;
+	uvec3 dims = uvec3(n);
 	uint count = n * n * n;
 	uint base = v * count;
+	uint source = (params.atlas_bricks.w + v) * count;
 	vec3 h = vi.extent.xyz / float(n);
-	mat3 to_box = transpose(mat3(vi.view_to_box_x.xyz, vi.view_to_box_y.xyz, vi.view_to_box_z.xyz));
-	mat3 to_view = inverse(to_box);
+	mat3 to_view = inverse(transpose(mat3(vi.view_to_box_x.xyz, vi.view_to_box_y.xyz, vi.view_to_box_z.xyz)));
 	vec3 box_origin = vec3(vi.view_to_box_x.w, vi.view_to_box_y.w, vi.view_to_box_z.w);
 	vec2 moments = medium_moments(m);
-	float albedo = clamp(medium_luminance(m.sigma_s.rgb) / max(medium_luminance(m.sigma_s.rgb + m.sigma_a.rgb), 1.0e-12), 0.0, 1.0);
-	float delta = 1.0 - albedo * moments.y;
+	float delta = 1.0 - clamp(medium_luminance(m.sigma_s.rgb) / max(medium_luminance(m.sigma_s.rgb + m.sigma_a.rgb), 1.0e-12), 0.0, 1.0) * moments.y;
 	float min_h = min(h.x, min(h.y, h.z));
 
-	for (uint c = t; c < count; c += MEDIA_MS_THREADS) {
-		uvec3 cell = uvec3(c % n, (c / n) % n, c / (n * n));
-		vec3 centre = (vec3(cell) + 0.5) * h;
+	for (uint c = t; c < count; c += gl_WorkGroupSize.x) {
+		vec3 centre = (vec3(media_unlinear(c, dims)) + 0.5) * h;
 		float rho = 0.0;
 		for (uint sub = 0u; sub < 8u; sub++) {
 			rho += media_density(index, centre + (vec3(media_sub_coord(sub)) - 0.5) * 0.5 * h);
@@ -866,10 +860,9 @@ void main() {
 			uint slot;
 			vec3 local;
 			media_sample_slot(index, centre, slot, local);
-			vec3 p = to_view * (centre - box_origin);
-			q = s * (1.0 - moments.y) * media_ms_light(p, v, slot, local, delta);
+			q = s * (1.0 - moments.y) * media_ms_light(to_view * (centre - box_origin), v, slot, local, delta);
 		}
-		ms_source.data[base + c] = vec4(q, absorb);
+		ms_grid.data[source + c] = vec4(q, medium ? absorb : -1.0);
 		ms_grid.data[base + c] = vec4(0.0, 0.0, 0.0, medium ? 1.0 / (3.0 * sig_tr) : 0.0);
 	}
 	memoryBarrierBuffer();
@@ -879,38 +872,62 @@ void main() {
 	vec3 inv_h2 = 1.0 / (h * h);
 	for (uint it = 0u; it < iterations; it++) {
 		for (uint colour = 0u; colour < 2u; colour++) {
-			for (uint c = t; c < count; c += MEDIA_MS_THREADS) {
-				uvec3 cell = uvec3(c % n, (c / n) % n, c / (n * n));
+			for (uint c = t; c < count; c += gl_WorkGroupSize.x) {
+				uvec3 cell = media_unlinear(c, dims);
 				if (((cell.x + cell.y + cell.z) & 1u) != colour) {
 					continue;
 				}
 				vec4 here = ms_grid.data[base + c];
-				float d = here.w;
-				if (d <= 0.0) {
+				if (here.w <= 0.0) {
 					continue;
 				}
-				vec4 src = ms_source.data[base + c];
+				vec4 src = ms_grid.data[source + c];
 				vec3 sum = src.rgb;
 				float diag = src.w;
 				for (uint face = 0u; face < 6u; face++) {
 					uint axis = face >> 1u;
 					ivec3 nb = ivec3(cell);
 					nb[axis] += (face & 1u) == 0u ? -1 : 1;
-					bool inside = nb[axis] >= 0 && nb[axis] < int(n);
-					vec4 other = inside ? ms_grid.data[base + media_ms_index(uvec3(nb), n)] : vec4(0.0);
+					vec4 other = nb[axis] >= 0 && nb[axis] < int(n) ? ms_grid.data[base + media_linear(uvec3(nb), dims)] : vec4(0.0);
 					if (other.w > 0.0) {
-						float k = 2.0 * d * other.w / (d + other.w) * inv_h2[axis];
+						float k = 2.0 * here.w * other.w / (here.w + other.w) * inv_h2[axis];
 						sum += k * other.rgb;
 						diag += k;
 					} else {
-						diag += d / (h[axis] * (0.5 * h[axis] + MEDIA_MS_EXTRAPOLATION * d));
+						diag += here.w / (h[axis] * (0.5 * h[axis] + MEDIA_MS_EXTRAPOLATION * here.w));
 					}
 				}
-				vec3 phi = max(mix(here.rgb, sum / max(diag, 1.0e-12), MEDIA_MS_SOR), vec3(0.0));
-				ms_grid.data[base + c] = vec4(phi, d);
+				ms_grid.data[base + c] = vec4(max(mix(here.rgb, sum / max(diag, 1.0e-12), MEDIA_MS_SOR), vec3(0.0)), here.w);
 			}
 			memoryBarrierBuffer();
 			barrier();
+		}
+	}
+
+	for (uint c = t; c < count; c += gl_WorkGroupSize.x) {
+		if (ms_grid.data[source + c].w >= 0.0) {
+			continue;
+		}
+		uvec3 cell = media_unlinear(c, dims);
+		vec4 ghost = vec4(0.0);
+		float sides = 0.0;
+		for (uint face = 0u; face < 6u; face++) {
+			uint axis = face >> 1u;
+			ivec3 nb = ivec3(cell);
+			nb[axis] += (face & 1u) == 0u ? -1 : 1;
+			if (nb[axis] < 0 || nb[axis] >= int(n)) {
+				continue;
+			}
+			uint j = media_linear(uvec3(nb), dims);
+			if (ms_grid.data[source + j].w < 0.0) {
+				continue;
+			}
+			vec4 o = ms_grid.data[base + j];
+			ghost += vec4(o.rgb * max(1.0 - h[axis] / (0.5 * h[axis] + MEDIA_MS_EXTRAPOLATION * o.w), 0.0), o.w);
+			sides += 1.0;
+		}
+		if (sides > 0.0) {
+			ms_grid.data[base + c] = ghost / sides;
 		}
 	}
 }
@@ -922,18 +939,16 @@ vec3 media_ms_radiance(uint p_v, vec3 p_box, vec3 p_size, vec3 p_dir_box, float 
 	vec3 u = clamp(p_box / p_size * float(n) - 0.5, vec3(0.0), vec3(float(n) - 1.0));
 	uvec3 c0 = min(uvec3(u), uvec3(n - 2u));
 	vec3 f = u - vec3(c0);
-	uint base = p_v * n * n * n;
-	uint i000 = base + c0.x + n * (c0.y + n * c0.z);
-	uint sy = n;
+	uint i000 = p_v * n * n * n + media_linear(c0, uvec3(n));
 	uint sz = n * n;
 	vec4 v000 = ms_grid.data[i000];
 	vec4 v100 = ms_grid.data[i000 + 1u];
-	vec4 v010 = ms_grid.data[i000 + sy];
-	vec4 v110 = ms_grid.data[i000 + sy + 1u];
+	vec4 v010 = ms_grid.data[i000 + n];
+	vec4 v110 = ms_grid.data[i000 + n + 1u];
 	vec4 v001 = ms_grid.data[i000 + sz];
 	vec4 v101 = ms_grid.data[i000 + sz + 1u];
-	vec4 v011 = ms_grid.data[i000 + sz + sy];
-	vec4 v111 = ms_grid.data[i000 + sz + sy + 1u];
+	vec4 v011 = ms_grid.data[i000 + sz + n];
+	vec4 v111 = ms_grid.data[i000 + sz + n + 1u];
 	vec4 y0 = mix(mix(v000, v100, f.x), mix(v010, v110, f.x), f.y);
 	vec4 y1 = mix(mix(v001, v101, f.x), mix(v011, v111, f.x), f.y);
 	vec4 value = mix(y0, y1, f.z);
@@ -941,9 +956,8 @@ vec3 media_ms_radiance(uint p_v, vec3 p_box, vec3 p_size, vec3 p_dir_box, float 
 	vec3 dx = mix(mix(v100.rgb - v000.rgb, v110.rgb - v010.rgb, f.y), mix(v101.rgb - v001.rgb, v111.rgb - v011.rgb, f.y), f.z) * scale.x;
 	vec3 dy = mix(mix(v010.rgb - v000.rgb, v110.rgb - v100.rgb, f.x), mix(v011.rgb - v001.rgb, v111.rgb - v101.rgb, f.x), f.z) * scale.y;
 	vec3 dz = (y1.rgb - y0.rgb) * scale.z;
-	vec3 phi = max(value.rgb, vec3(0.0));
-	vec3 flux = clamp(-3.0 * value.w * (dx * p_dir_box.x + dy * p_dir_box.y + dz * p_dir_box.z), -phi, phi);
-	return (phi + p_g * flux) * MEDIUM_INV_4PI;
+	vec3 flux = clamp(-3.0 * value.w * (dx * p_dir_box.x + dy * p_dir_box.y + dz * p_dir_box.z), -value.rgb, value.rgb);
+	return (value.rgb + p_g * flux) * MEDIUM_INV_4PI;
 }
 
 void main() {
@@ -1064,7 +1078,7 @@ void main() {
 					}
 					medium_accumulate(mp, m, density, glow);
 					ambient_in += m.sigma_s.rgb * density * media_ambient_at(v, pb, vi.extent.xyz);
-					if ((params.ms_grid & MEDIA_MS_ON) != 0u) {
+					if (params.ms_grid != 0u) {
 						ambient_in += m.sigma_s.rgb * density * media_ms_radiance(v, pb, vi.extent.xyz, media_box_direction(vi, -ray_dir), medium_moments(m).x);
 					}
 					float weight = density * medium_luminance(m.sigma_s.rgb);

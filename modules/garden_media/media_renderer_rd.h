@@ -24,7 +24,6 @@ public:
 	static constexpr uint32_t LAMP_SLOTS = 8;
 	static constexpr uint32_t LAMP_STRIDE = 16;
 	static constexpr uint32_t MAX_VIEW_INSTANCES = 256;
-	static constexpr uint32_t MS_GRID_ON = 1u << 16;
 
 	struct InstanceGPU {
 		float local_to_world[12];
@@ -203,8 +202,6 @@ private:
 	RID lamp_vis[2];
 	RID ms_grid_buffer;
 	uint32_t ms_grid_capacity = 0;
-	RID ms_source_buffer;
-	uint32_t ms_source_capacity = 0;
 	bool lamp_stamps_dirty = true;
 	uint64_t lamp_budget_frame = UINT64_MAX;
 

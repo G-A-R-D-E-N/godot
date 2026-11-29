@@ -547,8 +547,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		return;
 	}
 	bool ms_grid = settings.multi_scatter_grid;
-	uint32_t ms_cells = settings.multi_scatter_grid_cells * settings.multi_scatter_grid_cells * settings.multi_scatter_grid_cells;
-	if (!_ensure_buffer(ms_grid_buffer, ms_grid_capacity, ms_grid ? visible * ms_cells : 1u, 16u, "Garden Media Scatter Grid") || !_ensure_buffer(ms_source_buffer, ms_source_capacity, ms_grid ? visible * ms_cells : 1u, 16u, "Garden Media Scatter Source")) {
+	uint32_t ms_n = settings.multi_scatter_grid_cells;
+	if (!_ensure_buffer(ms_grid_buffer, ms_grid_capacity, ms_grid ? 2u * visible * ms_n * ms_n * ms_n : 1u, 16u, "Garden Media Scatter Grid")) {
 		return;
 	}
 
@@ -606,8 +606,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.directional_light_count = sun ? MIN(p_view.directional_light_count, RendererRD::LightStorage::get_singleton()->get_max_directional_lights()) : 0u;
 	params.sun_scale = settings.sun_scale;
 	params.area_scale = settings.area_scale;
-	params.multi_scatter[0] = ms_grid ? 1.0f : float(settings.multi_scatter_octaves);
-	params.ms_grid = ms_grid ? (settings.multi_scatter_grid_cells | (settings.multi_scatter_grid_iterations << 8) | MS_GRID_ON) : 0u;
+	params.multi_scatter[0] = float(settings.multi_scatter_octaves);
+	params.ms_grid = ms_grid ? (ms_n | (settings.multi_scatter_grid_iterations << 8)) : 0u;
 	params.multi_scatter[1] = settings.multi_scatter_contribution;
 	params.multi_scatter[2] = settings.multi_scatter_occlusion;
 	params.multi_scatter[3] = settings.multi_scatter_eccentricity;
@@ -679,7 +679,6 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 35, lamp_vis[0]));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 36, lamp_vis[1]));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 37, ms_grid_buffer));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 38, ms_source_buffer));
 
 	Ref<RendererRD::DDGI::Volume> ddgi;
 	if (p_view.render_buffers.is_valid() && p_view.render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
@@ -689,15 +688,17 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	MarchVariant ambient_variant = use_ddgi ? MARCH_VARIANT_AMBIENT_DDGI : MARCH_VARIANT_AMBIENT_FLAT;
 
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
-	if (lamp_rays || ms_grid) {
-		RD::get_singleton()->draw_command_begin_label("Garden Media Lamp Pick");
-		RID pick_shader = march_shader->version_get_shader(march_version, MARCH_VARIANT_LAMP_PICK);
-		RD::ComputeListID pick_list = rd->compute_list_begin();
-		rd->compute_list_bind_compute_pipeline(pick_list, march_pipelines[MARCH_VARIANT_LAMP_PICK].get_rid());
-		rd->compute_list_bind_uniform_set(pick_list, cache->get_cache_vec(pick_shader, 0, uniforms), 0);
-		rd->compute_list_dispatch(pick_list, visible, 1, 1);
+	auto dispatch_march = [&](const char *p_label, MarchVariant p_variant) {
+		rd->draw_command_begin_label(p_label);
+		RD::ComputeListID march_list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(march_list, march_pipelines[p_variant].get_rid());
+		rd->compute_list_bind_uniform_set(march_list, cache->get_cache_vec(march_shader->version_get_shader(march_version, p_variant), 0, uniforms), 0);
+		rd->compute_list_dispatch(march_list, visible, 1, 1);
 		rd->compute_list_end();
-		RD::get_singleton()->draw_command_end_label();
+		rd->draw_command_end_label();
+	};
+	if (lamp_rays || ms_grid) {
+		dispatch_march("Garden Media Lamp Pick", MARCH_VARIANT_LAMP_PICK);
 	}
 
 	if (lamp_rays) {
@@ -739,14 +740,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	}
 
 	if (ms_grid) {
-		RD::get_singleton()->draw_command_begin_label("Garden Media Multiple Scattering");
-		RID ms_shader = march_shader->version_get_shader(march_version, MARCH_VARIANT_MULTISCATTER);
-		RD::ComputeListID ms_list = rd->compute_list_begin();
-		rd->compute_list_bind_compute_pipeline(ms_list, march_pipelines[MARCH_VARIANT_MULTISCATTER].get_rid());
-		rd->compute_list_bind_uniform_set(ms_list, cache->get_cache_vec(ms_shader, 0, uniforms), 0);
-		rd->compute_list_dispatch(ms_list, visible, 1, 1);
-		rd->compute_list_end();
-		RD::get_singleton()->draw_command_end_label();
+		dispatch_march("Garden Media Multiple Scattering", MARCH_VARIANT_MULTISCATTER);
 	}
 
 	RD::get_singleton()->draw_command_begin_label("Garden Media Ambient");
@@ -776,7 +770,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 void MediaRendererRD::free_device_resources() {
 	RenderingDevice *rd = RD::get_singleton();
 	if (rd != nullptr) {
-		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_vis[0], &lamp_vis[1], &ms_grid_buffer, &ms_source_buffer };
+		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_vis[0], &lamp_vis[1], &ms_grid_buffer };
 		for (RID *rid : owned) {
 			if (rid->is_valid()) {
 				rd->free_rid(*rid);
@@ -823,7 +817,6 @@ void MediaRendererRD::free_device_resources() {
 	job_capacity = 0;
 	ambient_capacity = 0;
 	ms_grid_capacity = 0;
-	ms_source_capacity = 0;
 	accum_capacity = 0;
 	layout_valid = false;
 	lamp_budget_frame = UINT64_MAX;
