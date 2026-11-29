@@ -63,6 +63,9 @@ void MediaRendererRD::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("multi_scatter_contribution"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("multi_scatter_occlusion"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("multi_scatter_eccentricity"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
+	GLOBAL_DEF(GARDEN_MEDIA_SETTING("multi_scatter_grid"), true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_cells"), PROPERTY_HINT_RANGE, "4,16,1"), 12);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_iterations"), PROPERTY_HINT_RANGE, "1,128,1"), 32);
 }
 
 void MediaRendererRD::_read_settings() {
@@ -84,6 +87,9 @@ void MediaRendererRD::_read_settings() {
 	settings.multi_scatter_contribution = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_contribution"))), 0.0f, 1.0f);
 	settings.multi_scatter_occlusion = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_occlusion"))), 0.0f, 1.0f);
 	settings.multi_scatter_eccentricity = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_eccentricity"))), 0.0f, 1.0f);
+	settings.multi_scatter_grid = GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid"));
+	settings.multi_scatter_grid_cells = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_cells"))), 4, 16));
+	settings.multi_scatter_grid_iterations = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_iterations"))), 1, 128));
 }
 
 bool MediaRendererRD::has_work() const {
@@ -180,6 +186,7 @@ bool MediaRendererRD::_ensure_device() {
 	march_modes.push_back("\n#define MODE_AMBIENT\n");
 	march_modes.push_back("\n#define MODE_AMBIENT\n#define USE_DDGI\n");
 	march_modes.push_back("\n#define MODE_LAMP_PICK\n");
+	march_modes.push_back("\n#define MODE_MULTISCATTER\n");
 	uint32_t max_directional = MAX(RendererRD::LightStorage::get_singleton()->get_max_directional_lights(), 1u);
 	String march_defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(max_directional) + "\n#define MEDIA_MAX_DIRECTIONAL_LIGHTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n";
 	RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
@@ -539,6 +546,11 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	if (!_ensure_buffer(ambient_buffer, ambient_capacity, visible * AMBIENT_POINTS, 16u, "Garden Media Ambient")) {
 		return;
 	}
+	bool ms_grid = settings.multi_scatter_grid;
+	uint32_t ms_cells = settings.multi_scatter_grid_cells * settings.multi_scatter_grid_cells * settings.multi_scatter_grid_cells;
+	if (!_ensure_buffer(ms_grid_buffer, ms_grid_capacity, ms_grid ? visible * ms_cells : 1u, 16u, "Garden Media Scatter Grid") || !_ensure_buffer(ms_source_buffer, ms_source_capacity, ms_grid ? visible * ms_cells : 1u, 16u, "Garden Media Scatter Source")) {
+		return;
+	}
 
 	ParamsGPU params = {};
 	_store_projection(p_view.projection.inverse(), params.inv_projection);
@@ -594,7 +606,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.directional_light_count = sun ? MIN(p_view.directional_light_count, RendererRD::LightStorage::get_singleton()->get_max_directional_lights()) : 0u;
 	params.sun_scale = settings.sun_scale;
 	params.area_scale = settings.area_scale;
-	params.multi_scatter[0] = float(settings.multi_scatter_octaves);
+	params.multi_scatter[0] = ms_grid ? 1.0f : float(settings.multi_scatter_octaves);
+	params.ms_grid = ms_grid ? (settings.multi_scatter_grid_cells | (settings.multi_scatter_grid_iterations << 8) | MS_GRID_ON) : 0u;
 	params.multi_scatter[1] = settings.multi_scatter_contribution;
 	params.multi_scatter[2] = settings.multi_scatter_occlusion;
 	params.multi_scatter[3] = settings.multi_scatter_eccentricity;
@@ -665,6 +678,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 28, lamp_stamp_buffer));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 35, lamp_vis[0]));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 36, lamp_vis[1]));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 37, ms_grid_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 38, ms_source_buffer));
 
 	Ref<RendererRD::DDGI::Volume> ddgi;
 	if (p_view.render_buffers.is_valid() && p_view.render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
@@ -673,16 +688,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	bool use_ddgi = ddgi.is_valid() && ddgi->irradiance.is_valid() && ddgi->distance.is_valid() && ddgi->probe_data.is_valid() && ddgi->ubo.is_valid();
 	MarchVariant ambient_variant = use_ddgi ? MARCH_VARIANT_AMBIENT_DDGI : MARCH_VARIANT_AMBIENT_FLAT;
 
-	if (lamp_rays) {
-		UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
-		if (lamp_stamps_dirty) {
-			rd->buffer_clear(lamp_stamp_buffer, 0, atlas_slots * LAMP_SLOTS * 4u);
-			lamp_stamps_dirty = false;
-		}
-		if (lamp_budget_frame != p_view.frame) {
-			rd->buffer_clear(lamp_budget_buffer, 0, 16u);
-			lamp_budget_frame = p_view.frame;
-		}
+	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
+	if (lamp_rays || ms_grid) {
 		RD::get_singleton()->draw_command_begin_label("Garden Media Lamp Pick");
 		RID pick_shader = march_shader->version_get_shader(march_version, MARCH_VARIANT_LAMP_PICK);
 		RD::ComputeListID pick_list = rd->compute_list_begin();
@@ -691,7 +698,17 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		rd->compute_list_dispatch(pick_list, visible, 1, 1);
 		rd->compute_list_end();
 		RD::get_singleton()->draw_command_end_label();
+	}
 
+	if (lamp_rays) {
+		if (lamp_stamps_dirty) {
+			rd->buffer_clear(lamp_stamp_buffer, 0, atlas_slots * LAMP_SLOTS * 4u);
+			lamp_stamps_dirty = false;
+		}
+		if (lamp_budget_frame != p_view.frame) {
+			rd->buffer_clear(lamp_budget_buffer, 0, 16u);
+			lamp_budget_frame = p_view.frame;
+		}
 		int variant = lamp_hardware ? 1 : 0;
 		LocalVector<RD::Uniform> ray_uniforms;
 		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, instance_buffer));
@@ -717,6 +734,17 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		rd->compute_list_bind_uniform_set(ray_list, cache->get_cache_vec(ray_shader, 0, ray_uniforms), 0);
 		rd->compute_list_bind_uniform_set(ray_list, cache->get_cache_vec(ray_shader, 1, scene_uniforms), 1);
 		rd->compute_list_dispatch(ray_list, CLAMP(max_bricks, 1u, 65535u), visible, 1);
+		rd->compute_list_end();
+		RD::get_singleton()->draw_command_end_label();
+	}
+
+	if (ms_grid) {
+		RD::get_singleton()->draw_command_begin_label("Garden Media Multiple Scattering");
+		RID ms_shader = march_shader->version_get_shader(march_version, MARCH_VARIANT_MULTISCATTER);
+		RD::ComputeListID ms_list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(ms_list, march_pipelines[MARCH_VARIANT_MULTISCATTER].get_rid());
+		rd->compute_list_bind_uniform_set(ms_list, cache->get_cache_vec(ms_shader, 0, uniforms), 0);
+		rd->compute_list_dispatch(ms_list, visible, 1, 1);
 		rd->compute_list_end();
 		RD::get_singleton()->draw_command_end_label();
 	}
@@ -748,7 +776,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 void MediaRendererRD::free_device_resources() {
 	RenderingDevice *rd = RD::get_singleton();
 	if (rd != nullptr) {
-		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_vis[0], &lamp_vis[1] };
+		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_vis[0], &lamp_vis[1], &ms_grid_buffer, &ms_source_buffer };
 		for (RID *rid : owned) {
 			if (rid->is_valid()) {
 				rd->free_rid(*rid);
@@ -794,6 +822,8 @@ void MediaRendererRD::free_device_resources() {
 	page_capacity = 0;
 	job_capacity = 0;
 	ambient_capacity = 0;
+	ms_grid_capacity = 0;
+	ms_source_capacity = 0;
 	accum_capacity = 0;
 	layout_valid = false;
 	lamp_budget_frame = UINT64_MAX;

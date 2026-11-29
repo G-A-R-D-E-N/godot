@@ -5,6 +5,7 @@
 #define MEDIA_LAMP_STRIDE 16u
 #define MEDIA_LAMP_NONE 0xFFFFFFFFu
 #define MEDIA_LAMP_SPOT 0x80000000u
+#define MEDIA_MS_ON 0x10000u
 
 layout(set = 0, binding = 13, std140) uniform Params {
 	mat4 inv_projection;
@@ -49,7 +50,7 @@ layout(set = 0, binding = 13, std140) uniform Params {
 	float lamp_ray_bias;
 	uint omni_count;
 	uint spot_count;
-	uint lamp_pad;
+	uint ms_grid;
 	vec4 multi_scatter;
 }
 params;

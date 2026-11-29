@@ -93,6 +93,23 @@ void medium_add_lobe(inout MediumPoint p, float w, float g, float alpha) {
 	p.lobe_total += w;
 }
 
+vec2 medium_moments(MediumParams m) {
+	uint kind = m.flags.x;
+	if (kind == MEDIUM_PHASE_HG) {
+		return vec2(m.phase.x, m.phase.x * m.phase.x);
+	}
+	if (kind == MEDIUM_PHASE_TWO_HG) {
+		return vec2(mix(m.phase.y, m.phase.x, m.phase.z), mix(m.phase.y * m.phase.y, m.phase.x * m.phase.x, m.phase.z));
+	}
+	if (kind == MEDIUM_PHASE_DRAINE) {
+		float g = m.phase.x;
+		float a = m.phase.w;
+		float mean = g * (1.0 + a * (3.0 + 2.0 * g * g) / 5.0) / (1.0 + a * (1.0 + 2.0 * g * g) / 3.0);
+		return vec2(mean, mean * mean);
+	}
+	return vec2(0.0);
+}
+
 void medium_accumulate(inout MediumPoint p, MediumParams m, float density, vec3 emission_field) {
 	if (density <= 0.0 && dot(emission_field, emission_field) <= 0.0) {
 		return;

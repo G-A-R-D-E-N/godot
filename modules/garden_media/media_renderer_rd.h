@@ -24,6 +24,7 @@ public:
 	static constexpr uint32_t LAMP_SLOTS = 8;
 	static constexpr uint32_t LAMP_STRIDE = 16;
 	static constexpr uint32_t MAX_VIEW_INSTANCES = 256;
+	static constexpr uint32_t MS_GRID_ON = 1u << 16;
 
 	struct InstanceGPU {
 		float local_to_world[12];
@@ -88,7 +89,7 @@ public:
 		float lamp_ray_bias;
 		uint32_t omni_count;
 		uint32_t spot_count;
-		uint32_t lamp_pad;
+		uint32_t ms_grid;
 		float multi_scatter[4];
 	};
 	static_assert(sizeof(ParamsGPU) == 432, "ParamsGPU must match Params in media_params_inc.glsl");
@@ -102,6 +103,7 @@ public:
 		MARCH_VARIANT_AMBIENT_FLAT,
 		MARCH_VARIANT_AMBIENT_DDGI,
 		MARCH_VARIANT_LAMP_PICK,
+		MARCH_VARIANT_MULTISCATTER,
 		MARCH_VARIANT_MAX,
 	};
 
@@ -133,6 +135,9 @@ public:
 		float multi_scatter_contribution = 0.5f;
 		float multi_scatter_occlusion = 0.5f;
 		float multi_scatter_eccentricity = 0.5f;
+		bool multi_scatter_grid = true;
+		uint32_t multi_scatter_grid_cells = 12;
+		uint32_t multi_scatter_grid_iterations = 32;
 	};
 
 private:
@@ -196,6 +201,10 @@ private:
 	RID lamp_stamp_buffer;
 	RID lamp_budget_buffer;
 	RID lamp_vis[2];
+	RID ms_grid_buffer;
+	uint32_t ms_grid_capacity = 0;
+	RID ms_source_buffer;
+	uint32_t ms_source_capacity = 0;
 	bool lamp_stamps_dirty = true;
 	uint64_t lamp_budget_frame = UINT64_MAX;
 
