@@ -561,7 +561,7 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	params.tail_samples = settings.tail_samples;
 	params.history_valid = history ? 1 : 0;
 	params.live_energy = settings.live_energy ? 1 : 0;
-	params.debug_flags = (settings.stale_prior ? DEBUG_FLAG_STALE_PRIOR : 0) | (counting ? DEBUG_FLAG_COUNT : 0);
+	params.debug_flags = (settings.stale_prior ? DEBUG_FLAG_STALE_PRIOR : 0) | (counting ? DEBUG_FLAG_COUNT : 0) | (settings.emitter_debug_reuse_readback || debug_due ? DEBUG_FLAG_REUSE : 0);
 #ifdef DI_RESAMPLER_LAB
 	params.debug_flags |= settings.no_stamp ? DEBUG_FLAG_NO_STAMP : 0;
 #endif

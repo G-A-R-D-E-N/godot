@@ -168,6 +168,7 @@ public:
 
 	static constexpr uint32_t DEBUG_FLAG_STALE_PRIOR = 1;
 	static constexpr uint32_t DEBUG_FLAG_COUNT = 2;
+	static constexpr uint32_t DEBUG_FLAG_REUSE = 8;
 	static constexpr uint32_t DEBUG_HEADER_WORDS = 4;
 	static constexpr uint32_t DEBUG_SLOTS = 65536;
 	static constexpr uint32_t DEBUG_BYTES = (DEBUG_HEADER_WORDS + DEBUG_SLOTS) * 4;

@@ -71,6 +71,10 @@ struct DirectDebugRest {
 	bool armed(uint32_t p_frames) const {
 		return still == p_frames && printed < 8;
 	}
+
+	bool counting(uint32_t p_arm, uint32_t p_print) const {
+		return printed < 8 && still + 1 >= p_arm && still + 1 < p_print;
+	}
 };
 
 class DirectResampler {

@@ -318,7 +318,9 @@ void read_entries(ivec2 p_pixel) {
 	tail_count = rest_layer - own_limit;
 	emitter_tail = (params.pad0 & 1u) != 0u && tail_count > 0u;
 	if (emitter_tail) {
-		atomicAdd(counters.emitter_pixels, 1u);
+		if (params.count != 0u) {
+			atomicAdd(counters.emitter_pixels, 1u);
+		}
 		tail_count--;
 		emitter_tail_factor = params.entries + 2u;
 		uint sample_index = uint(p_pixel.y) * uint(params.full_size[0]) + uint(p_pixel.x);
@@ -782,19 +784,21 @@ void main() {
 	const vec3 omni_anchor = vec3(-3.720, -0.857, -1.148) - params.anchor.xyz;
 	const float receiver_omni_distance = length(anchored - omni_anchor);
 	const float receiver_camera_distance = length(anchored - ray_scene.camera_to_anchor);
-	if (receiver_omni_distance < 3.0) {
-		if (dot(normal, view) < 0.0) { atomicAdd(counters.near3_back_cam, 1u); } else { atomicAdd(counters.near3_facing_cam, 1u); }
-	}
-		if (receiver_camera_distance < 1.0) { atomicAdd(counters.cam_005, 1u); } else if (receiver_camera_distance < 3.0) { atomicAdd(counters.cam_030, 1u); } else if (receiver_camera_distance < 10.0) { atomicAdd(counters.cam_200, 1u); } else { atomicAdd(counters.cam_far, 1u); }
-	{
-		if (receiver_omni_distance < 1.0) {
-			atomicAdd(counters.recv_near_005, 1u);
-		} else if (receiver_omni_distance < 3.0) {
-			atomicAdd(counters.recv_near_030, 1u);
-		} else if (receiver_omni_distance < 10.0) {
-			atomicAdd(counters.recv_near_200, 1u);
-		} else {
-			atomicAdd(counters.recv_near_far, 1u);
+	if (params.count != 0u) {
+		if (receiver_omni_distance < 3.0) {
+			if (dot(normal, view) < 0.0) { atomicAdd(counters.near3_back_cam, 1u); } else { atomicAdd(counters.near3_facing_cam, 1u); }
+		}
+			if (receiver_camera_distance < 1.0) { atomicAdd(counters.cam_005, 1u); } else if (receiver_camera_distance < 3.0) { atomicAdd(counters.cam_030, 1u); } else if (receiver_camera_distance < 10.0) { atomicAdd(counters.cam_200, 1u); } else { atomicAdd(counters.cam_far, 1u); }
+		{
+			if (receiver_omni_distance < 1.0) {
+				atomicAdd(counters.recv_near_005, 1u);
+			} else if (receiver_omni_distance < 3.0) {
+				atomicAdd(counters.recv_near_030, 1u);
+			} else if (receiver_omni_distance < 10.0) {
+				atomicAdd(counters.recv_near_200, 1u);
+			} else {
+				atomicAdd(counters.recv_near_far, 1u);
+			}
 		}
 	}
 	uint traced_rays = 0u;
@@ -806,7 +810,7 @@ void main() {
 	if (emitter_tail && emitter_geometry.w > 0.0 && (params.pad0 & 2u) == 0u) {
 		vec3 emitter_point = to_world(emitter_geometry.xyz) + ray_scene.camera_to_anchor;
 		vec3 emitter_from = anchored + to_world(normal) * params.bias;
-		if (abs(emitter_point.x) < 2048.0 && abs(emitter_point.y) < 2048.0 && abs(emitter_point.z) < 2048.0) {
+		if (params.count != 0u && abs(emitter_point.x) < 2048.0 && abs(emitter_point.y) < 2048.0 && abs(emitter_point.z) < 2048.0) {
 			uint sx = uint(clamp((emitter_point.x + 2048.0) * 16.0, 0.0, 131071.0));
 			uint sy = uint(clamp((emitter_point.y + 2048.0) * 16.0, 0.0, 131071.0));
 			uint sz = uint(clamp((emitter_point.z + 2048.0) * 16.0, 0.0, 131071.0));
@@ -824,10 +828,12 @@ void main() {
 		if (emitter_ndotl <= 0.0) {
 			emitter_visible = 1.0;
 			emitter_traces = 0u;
-			atomicAdd(counters.emitter_backface, 1u);
-			if (receiver_omni_distance < 1.0) { atomicAdd(counters.back_005, 1u); } else if (receiver_omni_distance < 3.0) { atomicAdd(counters.back_030, 1u); } else if (receiver_omni_distance < 10.0) { atomicAdd(counters.back_200, 1u); } else { atomicAdd(counters.back_far, 1u); }
-			if (receiver_omni_distance < 3.0) {
-				if (dot(normal, view) < 0.0) { atomicAdd(counters.near3_backface_back_cam, 1u); } else { atomicAdd(counters.near3_backface_facing_cam, 1u); }
+			if (params.count != 0u) {
+				atomicAdd(counters.emitter_backface, 1u);
+				if (receiver_omni_distance < 1.0) { atomicAdd(counters.back_005, 1u); } else if (receiver_omni_distance < 3.0) { atomicAdd(counters.back_030, 1u); } else if (receiver_omni_distance < 10.0) { atomicAdd(counters.back_200, 1u); } else { atomicAdd(counters.back_far, 1u); }
+				if (receiver_omni_distance < 3.0) {
+					if (dot(normal, view) < 0.0) { atomicAdd(counters.near3_backface_back_cam, 1u); } else { atomicAdd(counters.near3_backface_facing_cam, 1u); }
+				}
 			}
 		} else if (emitter_reach <= params.bias) {
 			emitter_visible = 1.0;
@@ -836,7 +842,9 @@ void main() {
 			vec3 emitter_to = emitter_from + emitter_offset * (1.0 - params.bias / emitter_reach);
 			uint emitter_rays = params.reference != 0u ? REFERENCE_RAYS : 1u;
 			float emitter_ray_length = length(emitter_to - emitter_from);
-			atomicMax(counters.min_ray_len, 4095u - uint(clamp(emitter_ray_length * 4.0, 0.0, 4095.0)));
+			if (params.count != 0u) {
+				atomicMax(counters.min_ray_len, 4095u - uint(clamp(emitter_ray_length * 4.0, 0.0, 4095.0)));
+			}
 			for (uint r = 0u; r < emitter_rays; r++) {
 				int skip_instance = params.pad1 != 0u ? int(params.pad1) - 1 : -1;
 				uint blocker = 0xFFFFFFFFu;
@@ -844,76 +852,80 @@ void main() {
 				float blocker_distance = 0.0;
 				bool emitter_unblocked = ray_scene_sampled_visibility_blocker(emitter_from, emitter_to, RAY_SCENE_ALL_CASTERS, rng_state + r, skip_instance, blocker, blocker_distance, blocker_triangle);
 								emitter_visible += emitter_unblocked ? 1.0 : 0.0;
-				if (emitter_ray_length < 1.0) {
-					if (emitter_unblocked) { atomicAdd(counters.len_u_1, 1u); } else { atomicAdd(counters.len_b_1, 1u); }
-				} else if (emitter_ray_length < 3.0) {
-					if (emitter_unblocked) { atomicAdd(counters.len_u_3, 1u); } else { atomicAdd(counters.len_b_3, 1u); }
-				} else if (emitter_ray_length < 10.0) {
-					if (emitter_unblocked) { atomicAdd(counters.len_u_10, 1u); } else { atomicAdd(counters.len_b_10, 1u); }
-				} else {
-					if (emitter_unblocked) { atomicAdd(counters.len_u_far, 1u); } else { atomicAdd(counters.len_b_far, 1u); }
-				}
-				if (emitter_unblocked) {
-					atomicAdd(counters.emitter_unblocked_front, 1u);
-				}
-				if (!emitter_unblocked) {
-					uint hist_id = blocker < EMITTER_HIT_INSTANCES ? blocker : EMITTER_HIT_INSTANCES;
-					uint hist_base = hist_id * 16u;
-					uint hist_distance = uint(clamp(blocker_distance, 0.0, 250.0) * 4.0);
-					atomicAdd(emitter_hit_hist.hits[hist_base], 1u);
-					atomicAdd(emitter_hit_hist.hits[hist_base + 1u], hist_distance);
-					atomicMin(emitter_hit_hist.hits[hist_base + 2u], hist_distance);
-					atomicMax(emitter_hit_hist.hits[hist_base + 3u], hist_distance);
-					#ifdef RAY_SCENE_ALPHA
-					RaySceneHit blocker_hit;
-					blocker_hit.instance = blocker;
-					blocker_hit.triangle = blocker_triangle;
-					const RaySceneMaterial blocker_material = ray_scene_hit_material(blocker_hit);
-					if ((blocker_material.flags >> RAY_SCENE_ALPHA_SHIFT) != 0u) {
-						atomicAdd(counters.blocked_alpha_surface, 1u);
+				if (params.count != 0u) {
+					if (emitter_ray_length < 1.0) {
+						if (emitter_unblocked) { atomicAdd(counters.len_u_1, 1u); } else { atomicAdd(counters.len_b_1, 1u); }
+					} else if (emitter_ray_length < 3.0) {
+						if (emitter_unblocked) { atomicAdd(counters.len_u_3, 1u); } else { atomicAdd(counters.len_b_3, 1u); }
+					} else if (emitter_ray_length < 10.0) {
+						if (emitter_unblocked) { atomicAdd(counters.len_u_10, 1u); } else { atomicAdd(counters.len_b_10, 1u); }
 					} else {
-						atomicAdd(counters.blocked_solid_surface, 1u);
+						if (emitter_unblocked) { atomicAdd(counters.len_u_far, 1u); } else { atomicAdd(counters.len_b_far, 1u); }
 					}
-					#else
-						atomicAdd(counters.blocked_split_unavailable, 1u);
-					#endif
-					atomicAdd(counters.emitter_blocked_front, 1u);
-					if (blocker_distance < 0.05) {
-						atomicAdd(counters.emitter_hist_005, 1u);
-					} else if (blocker_distance < 0.3) {
-						atomicAdd(counters.emitter_hist_030, 1u);
-					} else if (blocker_distance < 2.0) {
-						atomicAdd(counters.emitter_hist_200, 1u);
-					} else {
-						atomicAdd(counters.emitter_hist_far, 1u);
+					if (emitter_unblocked) {
+						atomicAdd(counters.emitter_unblocked_front, 1u);
 					}
-					float emitter_end_distance = max(emitter_ray_length - blocker_distance, 0.0);
-					uint hist_end_distance = uint(clamp(emitter_end_distance, 0.0, 250.0) * 4.0);
-					atomicAdd(emitter_hit_hist.hits[hist_base + 4u], 1u);
-					atomicAdd(emitter_hit_hist.hits[hist_base + 5u], hist_end_distance);
-					atomicMin(emitter_hit_hist.hits[hist_base + 6u], hist_end_distance);
-					atomicMax(emitter_hit_hist.hits[hist_base + 7u], hist_end_distance);
-					uint hist_rb = blocker_distance < 0.05 ? 8u : blocker_distance < 0.3 ? 9u : blocker_distance < 2.0 ? 10u : 11u;
-					uint hist_eb = emitter_end_distance < 0.05 ? 12u : emitter_end_distance < 0.3 ? 13u : emitter_end_distance < 2.0 ? 14u : 15u;
-					atomicAdd(emitter_hit_hist.hits[hist_base + hist_rb], 1u);
-					atomicAdd(emitter_hit_hist.hits[hist_base + hist_eb], 1u);
-					if (emitter_end_distance < 0.05) {
-						atomicAdd(counters.emitter_end_005, 1u);
-					} else if (emitter_end_distance < 0.3) {
-						atomicAdd(counters.emitter_end_030, 1u);
-					} else if (emitter_end_distance < 2.0) {
-						atomicAdd(counters.emitter_end_200, 1u);
-					} else {
-						atomicAdd(counters.emitter_end_far, 1u);
+					if (!emitter_unblocked) {
+						uint hist_id = blocker < EMITTER_HIT_INSTANCES ? blocker : EMITTER_HIT_INSTANCES;
+						uint hist_base = hist_id * 16u;
+						uint hist_distance = uint(clamp(blocker_distance, 0.0, 250.0) * 4.0);
+						atomicAdd(emitter_hit_hist.hits[hist_base], 1u);
+						atomicAdd(emitter_hit_hist.hits[hist_base + 1u], hist_distance);
+						atomicMin(emitter_hit_hist.hits[hist_base + 2u], hist_distance);
+						atomicMax(emitter_hit_hist.hits[hist_base + 3u], hist_distance);
+						#ifdef RAY_SCENE_ALPHA
+						RaySceneHit blocker_hit;
+						blocker_hit.instance = blocker;
+						blocker_hit.triangle = blocker_triangle;
+						const RaySceneMaterial blocker_material = ray_scene_hit_material(blocker_hit);
+						if ((blocker_material.flags >> RAY_SCENE_ALPHA_SHIFT) != 0u) {
+							atomicAdd(counters.blocked_alpha_surface, 1u);
+						} else {
+							atomicAdd(counters.blocked_solid_surface, 1u);
+						}
+						#else
+							atomicAdd(counters.blocked_split_unavailable, 1u);
+						#endif
+						atomicAdd(counters.emitter_blocked_front, 1u);
+						if (blocker_distance < 0.05) {
+							atomicAdd(counters.emitter_hist_005, 1u);
+						} else if (blocker_distance < 0.3) {
+							atomicAdd(counters.emitter_hist_030, 1u);
+						} else if (blocker_distance < 2.0) {
+							atomicAdd(counters.emitter_hist_200, 1u);
+						} else {
+							atomicAdd(counters.emitter_hist_far, 1u);
+						}
+						float emitter_end_distance = max(emitter_ray_length - blocker_distance, 0.0);
+						uint hist_end_distance = uint(clamp(emitter_end_distance, 0.0, 250.0) * 4.0);
+						atomicAdd(emitter_hit_hist.hits[hist_base + 4u], 1u);
+						atomicAdd(emitter_hit_hist.hits[hist_base + 5u], hist_end_distance);
+						atomicMin(emitter_hit_hist.hits[hist_base + 6u], hist_end_distance);
+						atomicMax(emitter_hit_hist.hits[hist_base + 7u], hist_end_distance);
+						uint hist_rb = blocker_distance < 0.05 ? 8u : blocker_distance < 0.3 ? 9u : blocker_distance < 2.0 ? 10u : 11u;
+						uint hist_eb = emitter_end_distance < 0.05 ? 12u : emitter_end_distance < 0.3 ? 13u : emitter_end_distance < 2.0 ? 14u : 15u;
+						atomicAdd(emitter_hit_hist.hits[hist_base + hist_rb], 1u);
+						atomicAdd(emitter_hit_hist.hits[hist_base + hist_eb], 1u);
+						if (emitter_end_distance < 0.05) {
+							atomicAdd(counters.emitter_end_005, 1u);
+						} else if (emitter_end_distance < 0.3) {
+							atomicAdd(counters.emitter_end_030, 1u);
+						} else if (emitter_end_distance < 2.0) {
+							atomicAdd(counters.emitter_end_200, 1u);
+						} else {
+							atomicAdd(counters.emitter_end_far, 1u);
+						}
 					}
 				}
 				emitter_traces++;
 			}
 		}
 		traced_rays += emitter_traces;
-		atomicAdd(counters.emitter_rays, emitter_traces);
-		if (emitter_traces > 0u) {
-			atomicAdd(counters.emitter_blocked, emitter_traces - uint(emitter_visible + 0.5));
+		if (params.count != 0u) {
+			atomicAdd(counters.emitter_rays, emitter_traces);
+			if (emitter_traces > 0u) {
+				atomicAdd(counters.emitter_blocked, emitter_traces - uint(emitter_visible + 0.5));
+			}
 		}
 	}
 #endif

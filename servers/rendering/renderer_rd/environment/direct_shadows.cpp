@@ -542,7 +542,9 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	params.kernel_floor = quarter ? 0.5f * settings.kernel_floor : settings.kernel_floor;
 	params.range_scale = settings.range_sigmas > 0.0f ? 0.5f / (settings.range_sigmas * settings.range_sigmas) : 0.0f;
 	params.world_per_pixel = (quarter ? 4.0f : 2.0f) * Math::abs(float(inverse.columns[1][1])) / float(size.y);
-	params.count = viewport->counted ? 1 : 0;
+	constexpr uint32_t rest_arm = 15;
+	constexpr uint32_t rest_print = 31;
+	params.count = (viewport->counted || viewport->debug_rest.counting(rest_arm, rest_print)) ? 1 : 0;
 	const Vector3 ray_anchor = RayScene::get_singleton()->get_anchor();
 	params.anchor[0] = ray_anchor.x;
 	params.anchor[1] = ray_anchor.y;
@@ -563,8 +565,6 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 			print_line(vformat("DIRECT_SHADOW_FACTOR layers: entries %d head %d rest %d tail %d emitter_write %d forward_read %d pad0 %d", int(settings.entries), int(own_limit), int(rest_layer), int(rest_layer > own_limit ? rest_layer - own_limit : 0), int(emitter_write), int(forward_read), emitters ? 1 : 0));
 			ERR_FAIL_COND_V_MSG(emitter_write != forward_read, false, "The emitter factor write layer must equal the layer the forward shader reads.");
 		}
-		constexpr uint32_t rest_arm = 15;
-		constexpr uint32_t rest_print = 31;
 		const bool counters_due = viewport->debug_rest.due(p_input.camera, rest_print);
 		if (!viewport->counted && viewport->debug_rest.armed(rest_arm)) {
 			rd->buffer_clear(counter_buffer, 0, COUNTER_BYTES);
