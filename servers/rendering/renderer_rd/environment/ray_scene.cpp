@@ -557,8 +557,9 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 		if (!mesh || !mesh->built || source.instance >= p_order.size()) {
 			continue;
 		}
-		for (uint32_t t = 0; t < uint32_t(mesh->triangle_surface.size()); t++) {
-			const uint32_t surface = mesh->triangle_surface[t];
+		for (uint32_t t = 0; t < uint32_t(mesh->bvh_triangles.size()); t++) {
+			const Triangle &triangle = mesh->bvh_triangles[t];
+			const uint32_t surface = triangle.surface;
 			if (surface >= source.surface_count || source.material_offset + surface >= materials.size()) {
 				continue;
 			}
@@ -575,8 +576,10 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 			}
 			TriangleEmitter emitter = {};
 			float *const corners[3] = { emitter.v0, emitter.v1, emitter.v2 };
+			const Vector3 local_v0(triangle.v0[0], triangle.v0[1], triangle.v0[2]);
+			const Vector3 local_corners[3] = { local_v0, local_v0 + Vector3(triangle.e1[0], triangle.e1[1], triangle.e1[2]), local_v0 + Vector3(triangle.e2[0], triangle.e2[1], triangle.e2[2]) };
 			for (uint32_t v = 0; v < 3; v++) {
-				const Vector3 position = source.transform.xform(mesh->positions[mesh->indices[t * 3 + v]]);
+				const Vector3 position = source.transform.xform(local_corners[v]);
 				corners[v][0] = position.x;
 				corners[v][1] = position.y;
 				corners[v][2] = position.z;
@@ -928,32 +931,19 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 	const Variant gi_value = material_storage->material_get_param(p_material, SNAME("gi_emission"));
 	Color gi_emission;
 	const bool gi_present = _param_color(gi_value, gi_emission);
-	const Variant color_value = material_storage->material_get_declared_param(p_material, SNAME("emission_color"));
-	Color authored_color;
-	const bool color_present = _param_color(color_value, authored_color);
 	const float authored_luminance = _param_float(material_storage->material_get_declared_param(p_material, SNAME("emission_luminance")), 0.0f);
-	int branch = 0;
 	if (RayScene::emission_has_value(gi_present ? gi_emission : Color())) {
-		branch = 1;
 		_store_color(r_material.emission, gi_emission, emission_scale);
 	} else if (_param_color(material_storage->material_get_declared_param(p_material, SNAME("emission_color")), emission)) {
-		branch = 2;
 		const float luminance = _param_float(material_storage->material_get_declared_param(p_material, SNAME("emission_luminance")), 0.0f);
 		const float bounce = _param_float(material_storage->material_get_declared_param(p_material, SNAME("emission_bounce_weight")), 1.0f);
 		emission = emission.srgb_to_linear();
 		const float multiplier = luminance * bounce * emission_scale;
 		_store_color(r_material.emission, emission, multiplier);
 	} else if (_param_color(material_storage->material_get_declared_param(p_material, SNAME("emission")), emission)) {
-		branch = 3;
 		const float multiplier = _param_float(material_storage->material_get_declared_param(p_material, SNAME("emission_energy")), 1.0f);
 		emission = emission.srgb_to_linear();
 		_store_color(r_material.emission, emission, multiplier);
-	}
-	const String scan_mesh = MeshStorage::get_singleton()->mesh_get_path(p_mesh);
-	if (pipboy_scan_logged < 64 && scan_mesh.contains("npcpipboygroundtake01")) {
-		pipboy_scan_logged++;
-		const bool mask_flag = material_storage->material_get_declared_param(p_material, SNAME("use_emission_mask_texture")).booleanize();
-		print_line(vformat("Ray scene scan: surface %d mesh \"%s\" gi_present %s gi_type %d gi_value %s color_present %s color_value %s luminance %.4f mask %s branch %d stored %.4f %.4f %.4f", int(p_surface), scan_mesh, gi_present ? "yes" : "no", int(gi_value.get_type()), String(gi_value), color_present ? "yes" : "no", String(color_value), authored_luminance, mask_flag ? "yes" : "no", branch, r_material.emission[0], r_material.emission[1], r_material.emission[2]));
 	}
 	if (emission_debug_logged < 32 && gi_present && !RayScene::emission_has_value(gi_emission) && RayScene::emission_has_value(Color(r_material.emission[0], r_material.emission[1], r_material.emission[2]))) {
 		emission_debug_logged++;
@@ -1327,11 +1317,9 @@ void RayScene::_pack_light(RID p_light_instance, bool p_physical_units, float p_
 	packed.caster_mask = light_storage->light_get_shadow_caster_mask(light);
 	packed.pad = p_light_instance.get_local_index();
 	{
-		static HashSet<RID> lamp_near_printed;
-		const Variant debug_near = ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_near", Variant());
-		if (debug_near.get_type() == Variant::VECTOR3 && !lamp_near_printed.has(p_light_instance)) {
-			const Vector3 near_world = debug_near;
-			const float radius = float(ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_radius", 8.0));
+		if (debug_near_enabled && !lamp_near_printed.has(p_light_instance)) {
+			const Vector3 near_world = debug_near_world;
+			const float radius = debug_near_radius;
 			const float distance = transform.origin.distance_to(near_world);
 			if (distance <= radius) {
 				lamp_near_printed.insert(p_light_instance);
@@ -2029,8 +2017,6 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 
 	MeshStorage *mesh_storage = MeshStorage::get_singleton();
 	instances.clear();
-	instance_mesh_names.clear();
-	instance_mesh_positions.clear();
 	materials.clear();
 	material_cache.clear();
 	memset(albedo_sources, 0, sizeof(albedo_sources));
@@ -2223,8 +2209,6 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			_feed_observe(geometry, geometry->transform, mesh_rid, *mesh, hw_instance_usable, feed_state);
 		}
 		primitives.push_back(primitive);
-		instance_mesh_names.push_back(MeshStorage::get_singleton()->mesh_get_path(mesh_rid));
-		instance_mesh_positions.push_back(geometry->transform.origin);
 		instances.push_back(instance);
 		signature = hash_murmur3_buffer(&instance, sizeof(Instance), signature);
 
@@ -2273,17 +2257,6 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		ordered.resize(MAX(1u, instances.size()));
 		for (uint32_t i = 0; i < primitives.size(); i++) {
 			ordered[i] = instances[primitives[i].index];
-		}
-		if (!ray_scene_instance_table_printed && GLOBAL_GET("rendering/global_illumination/ray_scene/print_instances")) {
-			ray_scene_instance_table_printed = true;
-			for (uint32_t order_index = 0; order_index < primitives.size(); order_index++) {
-				const uint32_t source_index = primitives[order_index].index;
-				if (source_index >= instance_mesh_names.size()) {
-					continue;
-				}
-				const Vector3 origin = instance_mesh_positions[source_index];
-				print_line(vformat("Ray scene instance table: %d mesh \"%s\" position %.2f %.2f %.2f", int(order_index), instance_mesh_names[source_index], origin.x, origin.y, origin.z));
-			}
 		}
 		if (instances.is_empty()) {
 			ordered[0] = Instance();
@@ -2341,6 +2314,14 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	DDGILightTracker::begin(reset_on, RSG::rasterizer->get_frame_number(), MAX(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/probe_spacing"), 0.1f), GLOBAL_GET_CACHED(bool, "rendering/global_illumination/rtgi/enabled"));
 	const uint32_t fired_before = DDGILightTracker::stats().fired;
 	tracker_region = tracker_region_for(stable, p_camera_position, region_half);
+	{
+		const Variant debug_near = ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_near", Variant());
+		debug_near_enabled = debug_near.get_type() == Variant::VECTOR3;
+		if (debug_near_enabled) {
+			debug_near_world = debug_near;
+			debug_near_radius = float(ProjectSettings::get_singleton()->get_setting("rendering/global_illumination/ray_scene/debug_emitters_radius", 8.0));
+		}
+	}
 	for (const RID &light_instance : p_directional_lights) {
 		_pack_light(light_instance, physical_units, exposure, max_lights, lights);
 	}

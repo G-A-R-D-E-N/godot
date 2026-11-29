@@ -165,12 +165,12 @@ private:
 		int32_t full_size[2];
 		float jitter_delta[2];
 		uint32_t pad[2];
-		float anchor[4];
+		float emitter_bias;
+		uint32_t pad_tail[3];
 	};
 	static_assert(sizeof(Params) == 416);
 
-	static constexpr uint32_t COUNTER_WORDS = 62;
-	static constexpr uint32_t EMITTER_HIT_INSTANCES = 4096;
+	static constexpr uint32_t COUNTER_WORDS = 13;
 	static constexpr uint32_t COUNTER_BYTES = COUNTER_WORDS * 4;
 
 	enum TraceMode {
@@ -230,7 +230,6 @@ private:
 	RID exclude_buffer;
 	uint32_t exclude_buffer_capacity = 0;
 	RID counter_buffer;
-	RID emitter_hit_hist;
 	RID debug_unused;
 	RID resampled_dummy;
 	RID lamp_dummy;

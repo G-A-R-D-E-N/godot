@@ -520,7 +520,6 @@ private:
 	bool skip_additive = true;
 	uint32_t additive_skipped = 0;
 	uint32_t emission_debug_logged = 0;
-	uint32_t pipboy_scan_logged = 0;
 	int64_t reported_additive_state = -2;
 	LocalVector<Light> lights;
 	LocalVector<Light> local_lights;
@@ -579,9 +578,10 @@ private:
 	uint32_t triangle_emitter_generation = 0;
 	uint32_t triangle_emitter_state = 0;
 	uint32_t triangles_logged = 0;
-	bool ray_scene_instance_table_printed = false;
-	LocalVector<String> instance_mesh_names;
-	LocalVector<Vector3> instance_mesh_positions;
+	bool debug_near_enabled = false;
+	Vector3 debug_near_world;
+	float debug_near_radius = 8.0f;
+	HashSet<RID> lamp_near_printed;
 	uint32_t triangle_emitter_emission_state = 0;
 	bool triangle_emitters_capped = false;
 	bool triangle_emitters_built = false;

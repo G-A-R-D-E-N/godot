@@ -48,7 +48,7 @@ void DirectResamplerRD::register_settings() {
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/firefly_clamp"), 0.0);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/pick_radius"), 0.0);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/room_pick"), false);
-	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/debug_reuse_readback"), false);
+	GLOBAL_DEF_RST(DI_RESAMPLED_SETTING("emitters/debug_reuse_readback"), false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("head"), PROPERTY_HINT_RANGE, "0,6,1"), 4);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("tail_samples"), PROPERTY_HINT_RANGE, "1,7,1"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, DI_RESAMPLED_SETTING("floor"), PROPERTY_HINT_RANGE, "0.0001,1,0.0001"), 0.0625);
@@ -205,7 +205,8 @@ bool DirectResamplerRD::_ensure_device() {
 	modes.push_back("\n#define DI_EMITTERS\n#define MODE_EMITTER_SPATIAL\n");
 	modes.push_back("\n#define DI_EMITTERS\n#define DI_EMITTER_TEMPORAL\n" + room_pick_define);
 	const String defines = vformat("\n#define RAY_SCENE_BLAS_STACK_SIZE %d\n#define RAY_SCENE_TLAS_STACK_SIZE %d\n%s", int(RendererRD::RayScene::BLAS_MAX_DEPTH), int(RendererRD::RayScene::TLAS_MAX_DEPTH), RendererRD::RayScene::get_singleton()->uses_hardware() ? "#define SHADER_GLSL_VERSION_460\n#extension GL_EXT_ray_query : require\n#define RAY_SCENE_HW\n" : "");
-	shader->initialize(modes, defines);
+	reuse_counters = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/debug_reuse_readback"));
+	shader->initialize(modes, reuse_counters ? defines + "#define DI_EMITTER_REUSE_COUNTERS\n" : defines);
 	shader_version = shader->version_create();
 	if (!shader->version_is_valid(shader_version)) {
 		return false;
@@ -268,10 +269,14 @@ bool DirectResamplerRD::_ensure_emitter_samples(uint32_t p_pixels) {
 	if (emitter_samples.is_valid()) {
 		rd->free_rid(emitter_samples);
 	}
+	if (emitter_samples_snapshot.is_valid()) {
+		rd->free_rid(emitter_samples_snapshot);
+		emitter_samples_snapshot = RID();
+	}
 	emitter_samples = rd->storage_buffer_create(bytes);
 	rd->set_resource_name(emitter_samples, "Direct Resampler Emitter Samples");
 	emitter_samples_bytes = emitter_samples.is_valid() ? bytes : 0;
-	if (!emitter_reuse_counters.is_valid()) {
+	if (reuse_counters && !emitter_reuse_counters.is_valid()) {
 		emitter_reuse_counters = rd->storage_buffer_create(EMITTER_REUSE_COUNTER_BYTES);
 		rd->set_resource_name(emitter_reuse_counters, "Direct Resampler Emitter Reuse Counters");
 	}
@@ -280,7 +285,7 @@ bool DirectResamplerRD::_ensure_emitter_samples(uint32_t p_pixels) {
 
 void DirectResamplerRD::_free_emitter_buffers() {
 	RD *rd = RD::get_singleton();
-	RID *owned[] = { &emitter_cdf, &emitter_scan, &emitter_samples, &emitter_reuse_counters };
+	RID *owned[] = { &emitter_cdf, &emitter_scan, &emitter_samples, &emitter_samples_snapshot, &emitter_reuse_counters };
 	for (RID *rid : owned) {
 		if (rid->is_valid()) {
 			rd->free_rid(*rid);
@@ -367,13 +372,6 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	sampler_lab.serve();
 #endif
 	const Settings settings = get_project_settings();
-	{
-		static bool rdi_settings_printed = false;
-		if (!rdi_settings_printed) {
-			rdi_settings_printed = true;
-			print_line(vformat("DIRECT_EMITTERS settings: master %s resampled %s emitters %s temporal %s spatial %s visibility %s room_pick %s room_count %d", GLOBAL_GET("rendering/global_illumination/direct/enabled"), GLOBAL_GET("rendering/global_illumination/direct/resampled/enabled"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/enabled"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/temporal"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/spatial"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/visibility"), GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/room_pick"), int(RendererRD::RayScene::get_singleton()->get_emitter_room_count())));
-		}
-	}
 
 	const Ref<RenderSceneBuffersRD> &rb = p_input.render_buffers;
 	if (!settings.enabled || rb.is_null() || !_ensure_device()) {
@@ -475,14 +473,6 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		}
 		rb->create_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_ENTRIES, RD::DATA_FORMAT_R32_UINT, RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, size, settings.head + 3 * settings.tail_samples, 1, true);
 		rb->create_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_RECORD, RD::DATA_FORMAT_R32G32_UINT, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT, RD::TEXTURE_SAMPLES_1, size, settings.tail_samples + 1 + (emitter_active ? 1 : 0), 1, true);
-		{
-			static bool rdi_temporal_printed = false;
-			if (!rdi_temporal_printed) {
-				rdi_temporal_printed = true;
-				const bool want_temporal = GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/temporal");
-				print_line(vformat("DIRECT_EMITTERS temporal: setting %s history %s", want_temporal, want_temporal ? "allocated" : "off"));
-			}
-		}
 		if (emitter_temporal) {
 			rd->texture_clear(rb->create_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_EMITTER_HISTORY, RD::DATA_FORMAT_R32G32B32A32_UINT, private_usage, RD::TEXTURE_SAMPLES_1, size, 4, 1, true), Color(0, 0, 0, 0), 0, 1, 0, 4);
 		}
@@ -664,14 +654,6 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 			const RID build_shader = shader->version_get_shader(shader_version, build_variants[pass]);
 			RD::ComputeListID build_list = rd->compute_list_begin();
 			rd->compute_list_bind_compute_pipeline(build_list, build_pipelines[pass]->get_rid());
-			{
-				const RID set0 = UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 0, uniforms);
-				const RID set1 = UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 1, ray_uniforms);
-				if (set0.is_null() || set1.is_null()) {
-					print_line(vformat("DIRECT_EMITTERS set null: set0 %s set1 %s uniforms %d ray_uniforms %d emitters %d", set0.is_null() ? "NULL" : "ok", set1.is_null() ? "NULL" : "ok", uniforms.size(), ray_uniforms.size(), int(ray_scene->get_triangle_emitter_count())));
-				}
-				print_line(vformat("DIRECT_EMITTERS dispatch pass %d emitters %d", pass, int(ray_scene->get_triangle_emitter_count())));
-			}
 			rd->compute_list_bind_uniform_set(build_list, UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 0, uniforms), 0);
 			rd->compute_list_bind_uniform_set(build_list, UniformSetCacheRD::get_singleton()->get_cache_vec(build_shader, 1, ray_uniforms), 1);
 			rd->compute_list_dispatch(build_list, build_groups[pass], 1, 1);
@@ -694,112 +676,25 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(size.x), 8u), Math::division_round_up(uint32_t(size.y), 8u), 1);
 	rd->compute_list_end();
 	rd->draw_command_end_label();
-	if (emitter_active && p_input.frame >= 30) {
-		static bool rdi_samples_printed = false;
-		if (!rdi_samples_printed) {
-			rdi_samples_printed = true;
-			const Vector<uint8_t> data = rd->buffer_get_data(emitter_samples);
-			const uint32_t pixels = uint32_t(size.x) * uint32_t(size.y);
-			uint32_t nonzero = 0;
-			uint32_t rejected_area = 0;
-			uint32_t rejected_cos = 0;
-			uint32_t rejected_cos_room = 0;
-			uint32_t room_cos[257] = {};
-			uint32_t rejected_shadow = 0;
-			uint32_t rejected_other = 0;
-			float best = 0.0f;
-			Vector3 best_color;
-			double sum_r = 0.0;
-			double sum_g = 0.0;
-			double sum_b = 0.0;
-			const float *floats = reinterpret_cast<const float *>(data.ptr());
-			if (data.size() >= int(pixels) * 32) {
-				for (uint32_t i = 0; i < pixels; i++) {
-					const int o = int(i) * 8;
-					const float geometric = floats[o + 3];
-					const float lum = floats[o + 4] + floats[o + 5] + floats[o + 6];
-					if (geometric > 0.0f && lum > 0.0f) {
-						nonzero++;
-						sum_r += double(floats[o + 4]);
-						sum_g += double(floats[o + 5]);
-						sum_b += double(floats[o + 6]);
-						if (lum > best) {
-							best = lum;
-							best_color = Vector3(floats[o + 4], floats[o + 5], floats[o + 6]);
-						}
-					}
-					const uint32_t reason = uint32_t(floats[o + 7]);
-					if (reason == 1) {
-						rejected_area++;
-					} else if (reason == 2) {
-						rejected_shadow++;
-					} else if (reason == 3) {
-						rejected_cos++;
-					} else if (reason >= 100u && reason < 400u) {
-						rejected_cos_room++;
-						room_cos[reason - 100u]++;
-					} else if (reason != 0) {
-						rejected_other++;
-					}
-				}
-			}
-			const double sum_lum = sum_r * 0.2126 + sum_g * 0.7152 + sum_b * 0.0722;
-			uint32_t room_ids = 0;
-			uint32_t top_room = 0;
-			uint32_t top_room_count = 0;
-			for (uint32_t i = 0; i < 257; i++) {
-				if (room_cos[i] != 0) {
-					room_ids++;
-					if (room_cos[i] > top_room_count) {
-						top_room_count = room_cos[i];
-						top_room = i;
-					}
-				}
-			}
-			print_line(vformat("DIRECT_EMITTERS samples: pixels %d nonzero %d best_lum %.4f best_rgb %.3f %.3f %.3f rejected_area %d rejected_cos %d rejected_cos_room %d room_ids %d top_room %d top_room_count %d rejected_shadow %d rejected_other %d sample_sum_rgb %.6f %.6f %.6f sample_sum_lum %.6f", int(pixels), int(nonzero), best, best_color.x, best_color.y, best_color.z, int(rejected_area), int(rejected_cos), int(rejected_cos_room), int(room_ids), top_room > 0 ? int(top_room - 1) : -1, int(top_room_count), int(rejected_shadow), int(rejected_other), sum_r, sum_g, sum_b, sum_lum));
-			emitter_samples_before = data;
-		}
-	}
 	if (emitter_active && settings.emitter_spatial && emitter_spatial_pipeline.get_rid().is_valid()) {
-		const RID emitter_spatial_rid = shader->version_get_shader(shader_version, VARIANT_EMITTER_SPATIAL);
-		RENDER_TIMESTAMP("Direct Resample Emitter Spatial");
-		rd->draw_command_begin_label("Direct Resample Emitter Spatial");
-		list = rd->compute_list_begin();
-		rd->compute_list_bind_compute_pipeline(list, emitter_spatial_pipeline.get_rid());
-		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 0, uniforms), 0);
-		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 1, ray_uniforms), 1);
-		rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(size.x), 8u), Math::division_round_up(uint32_t(size.y), 8u), 1);
-		rd->compute_list_end();
-		rd->draw_command_end_label();
-	}
-	if (emitter_active && settings.emitter_spatial && p_input.frame >= 30) {
-		static bool spatial_change_printed = false;
-		if (!spatial_change_printed && emitter_samples_before.size() >= int(uint32_t(size.x) * uint32_t(size.y)) * 32) {
-			spatial_change_printed = true;
-			const Vector<uint8_t> after = rd->buffer_get_data(emitter_samples);
-			const uint32_t pixels = uint32_t(size.x) * uint32_t(size.y);
-			uint32_t changed = 0;
-			if (after.size() >= int(pixels) * 32) {
-				const float *before_floats = reinterpret_cast<const float *>(emitter_samples_before.ptr());
-				const float *after_floats = reinterpret_cast<const float *>(after.ptr());
-				for (uint32_t i = 0; i < pixels; i++) {
-					const int o = int(i) * 8;
-					for (int k = 0; k < 8; k++) {
-						if (before_floats[o + k] != after_floats[o + k]) {
-							changed++;
-							break;
-						}
-					}
-				}
+		if (emitter_samples_snapshot.is_null()) {
+			emitter_samples_snapshot = rd->storage_buffer_create(emitter_samples_bytes);
+			if (emitter_samples_snapshot.is_valid()) {
+				rd->set_resource_name(emitter_samples_snapshot, "Direct Resampler Emitter Samples Snapshot");
 			}
-			uint32_t temporal_merged = 0;
-			if (emitter_reuse_counters.is_valid()) {
-				const Vector<uint8_t> reuse = rd->buffer_get_data(emitter_reuse_counters);
-				if (reuse.size() >= 8) {
-					temporal_merged = reinterpret_cast<const uint32_t *>(reuse.ptr())[0];
-				}
-			}
-			print_line(vformat("DIRECT_EMITTERS reuse: temporal_accepted %d spatial_pixels_rewritten %d", int(temporal_merged), int(changed)));
+		}
+		if (emitter_samples_snapshot.is_valid() && rd->buffer_copy(emitter_samples, emitter_samples_snapshot, 0, 0, emitter_samples_bytes) == OK) {
+			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 27, emitter_samples_snapshot));
+			const RID emitter_spatial_rid = shader->version_get_shader(shader_version, VARIANT_EMITTER_SPATIAL);
+			RENDER_TIMESTAMP("Direct Resample Emitter Spatial");
+			rd->draw_command_begin_label("Direct Resample Emitter Spatial");
+			list = rd->compute_list_begin();
+			rd->compute_list_bind_compute_pipeline(list, emitter_spatial_pipeline.get_rid());
+			rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 0, uniforms), 0);
+			rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 1, ray_uniforms), 1);
+			rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(size.x), 8u), Math::division_round_up(uint32_t(size.y), 8u), 1);
+			rd->compute_list_end();
+			rd->draw_command_end_label();
 		}
 	}
 	if (emitter_active && settings.emitter_debug_reuse_readback && p_input.frame >= 31 && p_input.frame % 30 == 1 && emitter_reuse_counters.is_valid()) {

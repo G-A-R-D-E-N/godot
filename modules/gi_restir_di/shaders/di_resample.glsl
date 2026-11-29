@@ -182,14 +182,17 @@ layout(set = 0, binding = 23, std430) buffer EmitterScan {
 emitter_scan;
 
 #if defined(MODE_EMITTER_SPATIAL)
-layout(set = 0, binding = 24, std430) restrict buffer EmitterSamples {
-#else
-layout(set = 0, binding = 24, std430) restrict writeonly buffer EmitterSamples {
+layout(set = 0, binding = 27, std430) restrict readonly buffer EmitterSamplesSnapshot {
+	vec4 data[];
+}
+emitter_samples_snapshot;
 #endif
+layout(set = 0, binding = 24, std430) restrict writeonly buffer EmitterSamples {
 	vec4 data[];
 }
 emitter_samples;
 
+#ifdef DI_EMITTER_REUSE_COUNTERS
 layout(set = 0, binding = 26, std430) restrict buffer EmitterReuseCounters {
 	uint temporal_accepted;
 	uint age_sum;
@@ -205,6 +208,10 @@ layout(set = 0, binding = 26, std430) restrict buffer EmitterReuseCounters {
 	uint damp_sum;
 }
 emitter_reuse_counters;
+#define DI_EMITTER_COUNT(m_field, m_value) atomicAdd(emitter_reuse_counters.m_field, m_value)
+#else
+#define DI_EMITTER_COUNT(m_field, m_value)
+#endif
 
 #ifdef DI_EMITTER_TEMPORAL
 layout(rgba32ui, set = 0, binding = 25) uniform restrict uimage2DArray emitter_history;
@@ -319,7 +326,7 @@ void di_emitter_commit(ivec2 p_pixel, vec3 p_point, vec3 p_color, float p_geomet
 }
 #else
 void di_emitter_commit(ivec2 p_pixel, vec3 p_point, vec3 p_color, float p_geometric, uint p_instance, uint p_triangle, uint p_index) {
-	atomicAdd(emitter_reuse_counters.plain_writes, 1u);
+	DI_EMITTER_COUNT(plain_writes, 1u);
 	di_emitter_write_block(p_pixel, p_point, p_color, p_geometric);
 }
 #endif
@@ -1135,11 +1142,11 @@ bool di_emitter_history_valid(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal, inout
 	float stored_depth = uintBitsToFloat(r_surface.y);
 	vec3 stored_normal = di_oct_decode(unpackSnorm2x16(r_surface.x));
 	if (!(expected > 0.0 && abs(stored_depth - expected) < tolerance)) {
-		atomicAdd(emitter_reuse_counters.depth_reject, 1u);
+		DI_EMITTER_COUNT(depth_reject, 1u);
 		return false;
 	}
 	if (dot(mat3(params.prev_view_from_view) * p_normal, stored_normal) <= 0.9) {
-		atomicAdd(emitter_reuse_counters.normal_reject, 1u);
+		DI_EMITTER_COUNT(normal_reject, 1u);
 		return false;
 	}
 	return true;
@@ -1219,16 +1226,17 @@ void di_emitter_accumulate(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 		uvec4 header = uvec4(0u);
 		uvec4 surface = uvec4(0u);
 		if (di_emitter_history_valid(p_pixel, p_vertex, p_normal, header, surface)) {
-			held_index = header.x & 0xFFFFu;
-			held_instance = header.x >> 16u;
+			held_index = header.z;
+			held_instance = header.x;
 			held_age = header.y & 0xFFu;
 			held_origin = uintBitsToFloat(header.w);
-			RaySceneTriangleEmitter emitter = ray_scene_triangle_emitter(held_index);
-			if (emitter.instance != held_instance) {
-				atomicAdd(emitter_reuse_counters.instance_mismatch, 1u);
+			bool held_known = held_index < ray_scene_triangle_emitter_count();
+			RaySceneTriangleEmitter emitter = ray_scene_triangle_emitter(held_known ? held_index : 0u);
+			if (!held_known || emitter.instance != held_instance) {
+				DI_EMITTER_COUNT(instance_mismatch, 1u);
 			} else {
-				if (held_instance != (di_emitter_instance & 0xFFFFu)) {
-					atomicAdd(emitter_reuse_counters.instance_mismatch, 1u);
+				if (held_instance != di_emitter_instance) {
+					DI_EMITTER_COUNT(instance_mismatch, 1u);
 				}
 				vec4 held_vec = di_emitter_history_load(p_pixel, 1);
 				held_point = (inverse(params.prev_view_from_view) * vec4(held_vec.xyz, 1.0)).xyz;
@@ -1272,14 +1280,14 @@ void di_emitter_accumulate(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 		target = di_emitter_target(color * hit, geometric);
 		count = uint(min(total, 21.0));
 		age = min(held_age + 1u, 0xFFu);
-		atomicAdd(emitter_reuse_counters.temporal_accepted, 1u);
-		atomicAdd(emitter_reuse_counters.age_sum, age);
-		atomicAdd(emitter_reuse_counters.mass_sum, count);
+		DI_EMITTER_COUNT(temporal_accepted, 1u);
+		DI_EMITTER_COUNT(age_sum, age);
+		DI_EMITTER_COUNT(mass_sum, count);
 	}
 	float damp = 1.0;
-	atomicAdd(emitter_reuse_counters.damp_sum, uint(damp * 65536.0));
+	DI_EMITTER_COUNT(damp_sum, uint(damp * 65536.0));
 
-	uvec4 header = uvec4((index & 0xFFFFu) | ((instance & 0xFFFFu) << 16u), age | 0x100u, 0u, floatBitsToUint(target));
+	uvec4 header = uvec4(instance, age | 0x100u, index, floatBitsToUint(target));
 	uvec4 surface = uvec4(packSnorm2x16(di_oct_encode(p_normal)), floatBitsToUint(-p_vertex.z), floatBitsToUint(float(count)), floatBitsToUint(hit));
 	di_emitter_history_store(p_pixel, header, vec4(point, geometric), vec4(color, damp), surface);
 	di_emitter_write(p_pixel, point, color * hit, geometric);
@@ -1292,8 +1300,11 @@ bool di_emitter_hold(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	if (!di_emitter_history_valid(p_pixel, p_vertex, p_normal, header, surface)) {
 		return false;
 	}
-	uint index = header.x & 0xFFFFu;
-	uint instance = header.x >> 16u;
+	uint index = header.z;
+	uint instance = header.x;
+	if (index >= ray_scene_triangle_emitter_count()) {
+		return false;
+	}
 	RaySceneTriangleEmitter emitter = ray_scene_triangle_emitter(index);
 	if (emitter.instance != instance) {
 		return false;
@@ -1318,16 +1329,16 @@ bool di_emitter_hold(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	di_emitter_history_store(p_pixel, next_header, vec4(point, geometric), vec4(color, damp), next_surface);
 	di_emitter_write(p_pixel, point, color * hit, geometric);
 	imageStore(record_image, ivec3(p_pixel, int(params.tail_samples + 1u)), uvec4(DI_EMITTER_MARK, floatBitsToUint(float(params.tail_samples + 1u) * damp), 0u, 0u));
-	atomicAdd(emitter_reuse_counters.held_only, 1u);
-	atomicAdd(emitter_reuse_counters.age_sum, age);
-	atomicAdd(emitter_reuse_counters.mass_sum, uint(mass));
+	DI_EMITTER_COUNT(held_only, 1u);
+	DI_EMITTER_COUNT(age_sum, age);
+	DI_EMITTER_COUNT(mass_sum, uint(mass));
 	return true;
 }
 #endif
 
 void write_empty(ivec2 p_pixel) {
 #ifdef DI_EMITTERS
-	di_emitter_clear_block(p_pixel, 0u);
+	di_emitter_clear(p_pixel, 0u);
 #ifdef DI_EMITTER_TEMPORAL
 	di_emitter_history_store(p_pixel, uvec4(0u), vec4(0.0), vec4(0.0), uvec4(0u));
 #endif
@@ -1449,8 +1460,8 @@ void main() {
 		return;
 	}
 	uint index = uint(pixel.y) * uint(params.size.x) + uint(pixel.x);
-	vec4 selected_point = emitter_samples.data[index * 2u];
-	vec4 selected_color = emitter_samples.data[index * 2u + 1u];
+	vec4 selected_point = emitter_samples_snapshot.data[index * 2u];
+	vec4 selected_color = emitter_samples_snapshot.data[index * 2u + 1u];
 	float total_mass = di_emitter_sample_mass(selected_color, selected_point);
 	vec3 total_contribution = max(selected_color.rgb, vec3(0.0)) * max(selected_point.w, 0.0);
 	float taps = 1.0;
@@ -1480,8 +1491,8 @@ void main() {
 			continue;
 		}
 		uint other_index = uint(other.y) * uint(params.size.x) + uint(other.x);
-		vec4 other_point = emitter_samples.data[other_index * 2u];
-		vec4 other_color = emitter_samples.data[other_index * 2u + 1u];
+		vec4 other_point = emitter_samples_snapshot.data[other_index * 2u];
+		vec4 other_color = emitter_samples_snapshot.data[other_index * 2u + 1u];
 		taps += 1.0;
 		float other_mass = di_emitter_sample_mass(other_color, other_point);
 		if (!(other_mass > 0.0)) {
