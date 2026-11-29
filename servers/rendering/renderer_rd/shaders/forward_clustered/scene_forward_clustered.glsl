@@ -1275,7 +1275,7 @@ void direct_record_begin(in SceneData scene_data, vec3 p_vertex) {
 	}
 	direct_record_normal = di_oct_decode(unpackSnorm2x16(head.x));
 	direct_record_tails = layers - (sc_use_direct_emitters() ? 2 : 1);
-	direct_record_heads = textureSize(sampler2DArray(direct_shadow_slots, SAMPLER_NEAREST_CLAMP), 0).z - 1 - direct_record_tails;
+	direct_record_heads = textureSize(sampler2DArray(direct_shadow_slots, SAMPLER_NEAREST_CLAMP), 0).z - (sc_use_direct_emitters() ? 2 : 1) - direct_record_tails;
 	direct_record_ok = direct_record_heads >= 0 && direct_record_heads <= 7 && direct_record_tails <= 7;
 	direct_record_check = direct_record_ok && (head.y & 0x80000000u) != 0u;
 }
@@ -3613,7 +3613,7 @@ void fragment_shader(in SceneData scene_data) {
 			vec4 emitter_geometry = direct_emitter_samples.data[emitter_index * 3u];
 			vec4 emitter_color = direct_emitter_samples.data[emitter_index * 3u + 1u];
 			if (emitter_geometry.w > 0.0) {
-				int emitter_layer = direct_record_heads + direct_record_tails + 3;
+				int emitter_layer = direct_record_heads + direct_record_tails + 4;
 				float emitter_visible = texelFetch(sampler2DArray(direct_shadow_factors, SAMPLER_NEAREST_CLAMP), ivec3(emitter_pixel, emitter_layer), 0).r;
 				float emitter_scale = emitter_visible * emitter_weight / float(direct_record_tails + 1);
 				if (emitter_scale > 0.0) {
