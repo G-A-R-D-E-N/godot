@@ -4,6 +4,10 @@
 
 #VERSION_DEFINES
 
+#ifdef ENABLE_DDGI
+#extension GL_EXT_samplerless_texture_functions : enable
+#endif
+
 #ifdef USE_VULKAN_MEMORY_MODEL
 #pragma use_vulkan_memory_model
 #endif
