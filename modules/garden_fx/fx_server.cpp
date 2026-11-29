@@ -391,15 +391,11 @@ bool FxServer::_ensure_device() {
 	for (int i = 0; i < SIM_VARIANT_MAX; i++) {
 		pipelines[i].create_compute_pipeline(sim_shader->version_get_shader(sim_version, i));
 	}
-	dummy_buffer = rd->storage_buffer_create(256);
-	rd->set_resource_name(dummy_buffer, "Garden Fx Dummy");
 	LocalVector<uint8_t> zeros;
 	zeros.resize_initialized(256);
-	dummy_emission = rd->storage_buffer_create(256, zeros.span());
-	rd->set_resource_name(dummy_emission, "Garden Fx Dummy Emission");
-	dummy_events = rd->storage_buffer_create(256, zeros.span());
-	rd->set_resource_name(dummy_events, "Garden Fx Dummy Events");
-	device_ok = dummy_buffer.is_valid() && dummy_emission.is_valid() && dummy_events.is_valid();
+	dummy_buffer = rd->storage_buffer_create(256, zeros.span());
+	rd->set_resource_name(dummy_buffer, "Garden Fx Dummy");
+	device_ok = dummy_buffer.is_valid();
 	return device_ok;
 }
 
@@ -551,8 +547,8 @@ void FxServer::_render_frame() {
 				rd->buffer_update(re.emission, 0, bytes, pe.emission.ptr());
 			}
 		}
-		pr.emission = re.emission.is_valid() ? re.emission : dummy_emission;
-		pr.events = re.events.is_valid() ? re.events : dummy_events;
+		pr.emission = re.emission.is_valid() ? re.emission : dummy_buffer;
+		pr.events = re.events.is_valid() ? re.events : dummy_buffer;
 		pr.particles = re.particles;
 		pr.params = re.params;
 		pr.instances = dummy_buffer;
@@ -817,14 +813,6 @@ void FxServer::free_device_resources() {
 		if (dummy_buffer.is_valid()) {
 			rd->free_rid(dummy_buffer);
 			dummy_buffer = RID();
-		}
-		if (dummy_emission.is_valid()) {
-			rd->free_rid(dummy_emission);
-			dummy_emission = RID();
-		}
-		if (dummy_events.is_valid()) {
-			rd->free_rid(dummy_events);
-			dummy_events = RID();
 		}
 	}
 	frame_capacity = 0;

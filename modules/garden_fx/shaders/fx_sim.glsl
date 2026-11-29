@@ -418,12 +418,6 @@ vec3 fx_world_dir(EmitterFrame p_frame, vec3 p_dir) {
 	return vec3(dot(p_frame.world_x.xyz, p_dir), dot(p_frame.world_y.xyz, p_dir), dot(p_frame.world_z.xyz, p_dir));
 }
 
-float fx_force_scale(EmitterFrame p_frame, uint p_index) {
-	vec4 s = p_index < 4u ? p_frame.force_scale[0] : p_frame.force_scale[1];
-	uint c = p_index & 3u;
-	return c == 0u ? s.x : (c == 1u ? s.y : (c == 2u ? s.z : s.w));
-}
-
 float fx_force_falloff(ForceParams p_force, float p_dist) {
 	uint decay = (floatBitsToUint(p_force.center_type.w) >> 8u) & 15u;
 	float f = 1.0;
@@ -490,15 +484,6 @@ void fx_rotation(vec3 p_axis, float p_angle, out vec3 r_row0, out vec3 r_row1, o
 	r_row2 = vec3(a.z * a.x * k - a.y * n, a.z * a.y * k + a.x * n, c + a.z * a.z * k);
 }
 
-float fx_relax(float p_u, float p_accel, float p_k, float p_dt) {
-	if (p_k < 1.0e-4) {
-		return p_u + p_accel * p_dt;
-	}
-	float x = p_k * p_dt;
-	float m = x < 1.0e-3 ? x - 0.5 * x * x : 1.0 - exp(-x);
-	return p_u * exp(-x) + p_accel * (m / p_k);
-}
-
 vec3 fx_relax(vec3 p_u, vec3 p_accel, float p_k, float p_dt) {
 	if (p_k < 1.0e-4) {
 		return p_u + p_accel * p_dt;
@@ -537,7 +522,7 @@ vec3 fx_air(EmitterFrame p_frame, vec3 p_pos) {
 		if ((floatBitsToUint(force.center_type.w) & 15u) != FX_FORCE_AIR_VORTEX) {
 			continue;
 		}
-		float s = fx_force_scale(p_frame, i);
+		float s = p_frame.force_scale[i >> 2u][i & 3u];
 		float rc = force.shape.x;
 		vec3 axis = fx_force_axis(p_frame, force);
 		if (s == 0.0 || rc <= 0.0 || dot(axis, axis) == 0.0) {
@@ -673,23 +658,18 @@ void fx_write(uint p_instance, Particle p_part, vec4 p_rest) {
 		vec3 ref = abs(n.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 0.0, 1.0);
 		vec3 t = normalize(ref - n * dot(n, ref));
 		vec3 side = t * cos(rot) + cross(n, t) * sin(rot);
-		vec3 c0 = side * s;
-		vec3 c1 = n * height;
-		vec3 c2 = cross(side, n) * s;
-		r0 = vec3(c0.x, c1.x, c2.x);
-		r1 = vec3(c0.y, c1.y, c2.y);
-		r2 = vec3(c0.z, c1.z, c2.z);
+		mat3 rows = transpose(mat3(side * s, n * height, cross(side, n) * s));
+		r0 = rows[0];
+		r1 = rows[1];
+		r2 = rows[2];
 	} else if ((params.p.info.w & 15u) == FX_ALIGN_VELOCITY) {
 		vec3 along = speed > 1.0e-6 ? vel / speed : vec3(0.0, 1.0, 0.0);
 		vec3 ref = abs(along.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
 		vec3 side = normalize(cross(ref, along));
-		vec3 depth = cross(side, along);
-		vec3 c0 = side * s;
-		vec3 c1 = along * height;
-		vec3 c2 = depth * s;
-		r0 = vec3(c0.x, c1.x, c2.x);
-		r1 = vec3(c0.y, c1.y, c2.y);
-		r2 = vec3(c0.z, c1.z, c2.z);
+		mat3 rows = transpose(mat3(side * s, along * height, cross(side, along) * s));
+		r0 = rows[0];
+		r1 = rows[1];
+		r2 = rows[2];
 	} else if ((params.p.info.y & FX_STATIC_MESH_ROTATION) != 0u) {
 		fx_rotation(fx_spin_axis(p_part), rot, r0, r1, r2);
 		vec3 scale = vec3(s, height, s);
@@ -910,7 +890,7 @@ void main() {
 			}
 			uint force_count = min((params.p.info.w >> 12u) & 15u, FX_MAX_FORCES);
 			for (uint i = 0u; i < force_count; i++) {
-				float scale = fx_force_scale(frame, i);
+				float scale = frame.force_scale[i >> 2u][i & 3u];
 				ForceParams force = params.p.forces[i];
 				uint bits = floatBitsToUint(force.center_type.w);
 				uint type = bits & 15u;
@@ -949,13 +929,13 @@ void main() {
 				vec3 normal = vec3(r0.y, r1.y, r2.y);
 				float un = dot(u, normal);
 				float an = dot(accel, normal);
-				u = fx_relax(u - normal * un, accel - normal * an, frame.forces.w / plate, dt) + normal * fx_relax(un, an, frame.forces.w, dt);
+				u = fx_relax(u - normal * un, accel - normal * an, frame.forces.w / plate, dt) + normal * fx_relax(vec3(un), vec3(an), frame.forces.w, dt).x;
 			} else {
 				u = fx_relax(u, accel, frame.forces.w, dt);
 			}
 			v = air + u;
 			for (uint i = 0u; i < force_count; i++) {
-				float scale = fx_force_scale(frame, i);
+				float scale = frame.force_scale[i >> 2u][i & 3u];
 				ForceParams force = params.p.forces[i];
 				if (scale <= 0.0 || (floatBitsToUint(force.center_type.w) & 15u) != FX_FORCE_DRAG) {
 					continue;

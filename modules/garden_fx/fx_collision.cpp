@@ -1,18 +1,13 @@
 #include "fx_collision.h"
+#include "fx_force.h"
 
 #include "core/object/class_db.h"
-
-static float _fx_collider_bits(uint32_t p_value) {
-	float f;
-	memcpy(&f, &p_value, sizeof(float));
-	return f;
-}
 
 void FxCollider::fill_response(float *r_response) const {
 	uint32_t bits = uint32_t(shape) | (die_on_collide ? uint32_t(GardenFx::COLLIDER_DIE) : 0u) | (spawn_on_collide ? uint32_t(GardenFx::COLLIDER_SPAWN) : 0u) | (rest ? uint32_t(GardenFx::COLLIDER_REST) : 0u);
 	r_response[0] = bounce;
 	r_response[1] = friction;
-	r_response[2] = _fx_collider_bits(bits);
+	r_response[2] = GardenFx::bits_to_float(bits);
 	r_response[3] = 0.0f;
 }
 

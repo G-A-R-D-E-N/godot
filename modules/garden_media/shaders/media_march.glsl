@@ -369,12 +369,6 @@ vec2 media_sample_slot(uint p_index, vec3 p_box, out uint r_slot, out vec3 r_loc
 	return textureLod(sampler3D(atlas_texture, linear_sampler), texel * params.atlas_inv_size.xyz, 0.0).rg;
 }
 
-vec2 media_sample(uint p_index, vec3 p_box) {
-	uint slot;
-	vec3 local;
-	return media_sample_slot(p_index, p_box, slot, local);
-}
-
 float media_traced_visibility(uint p_key, uint p_view, uint p_slot, vec3 p_local) {
 	uint base = p_view * MEDIA_LAMP_STRIDE;
 	for (uint k = 0u; k < MEDIA_LAMP_SLOTS; k++) {
@@ -392,7 +386,9 @@ float media_traced_visibility(uint p_key, uint p_view, uint p_slot, vec3 p_local
 }
 
 float media_density(uint p_index, vec3 p_box) {
-	return media_sample(p_index, p_box).x;
+	uint slot;
+	vec3 local;
+	return media_sample_slot(p_index, p_box, slot, local).x;
 }
 
 vec3 media_blackbody(float p_kk) {

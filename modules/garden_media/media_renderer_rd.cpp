@@ -228,7 +228,7 @@ bool MediaRendererRD::_ensure_device() {
 	params_buffer = rd->uniform_buffer_create(sizeof(ParamsGPU));
 	rd->set_resource_name(params_buffer, "Garden Media Params");
 
-	Vector<float> blackbody = GardenMedia::blackbody_table(BLACKBODY_SAMPLES, 0.0, BLACKBODY_MAX_KELVIN);
+	Vector<float> blackbody = GardenMedia::blackbody_table(BLACKBODY_SAMPLES, 0.0, RendererRD::MEDIA_MAX_KELVIN);
 	blackbody_buffer = rd->storage_buffer_create(blackbody.size() * sizeof(float), blackbody.to_byte_array());
 	rd->set_resource_name(blackbody_buffer, "Garden Media Blackbody");
 
@@ -236,16 +236,12 @@ bool MediaRendererRD::_ensure_device() {
 	rd->set_resource_name(lamp_pick_buffer, "Garden Media Lamp Picks");
 	lamp_stamp_buffer = rd->storage_buffer_create(atlas_slots * LAMP_SLOTS * 4u);
 	rd->set_resource_name(lamp_stamp_buffer, "Garden Media Lamp Stamps");
-	rd->buffer_clear(lamp_stamp_buffer, 0, atlas_slots * LAMP_SLOTS * 4u);
-	lamp_stamps_dirty = false;
 	lamp_budget_buffer = rd->storage_buffer_create(16u);
 	rd->set_resource_name(lamp_budget_buffer, "Garden Media Lamp Ray Budget");
-	lamp_exclude_dummy = rd->storage_buffer_create(16u);
-	rd->set_resource_name(lamp_exclude_dummy, "Garden Media Lamp Exclude Dummy");
 	lamp_vis[0] = _make_lamp_vis("Garden Media Lamp Visibility A");
 	lamp_vis[1] = _make_lamp_vis("Garden Media Lamp Visibility B");
 
-	device_ok = atlas.is_valid() && occupancy_buffer.is_valid() && accum_buffer.is_valid() && params_buffer.is_valid() && blackbody_buffer.is_valid() && lamp_pick_buffer.is_valid() && lamp_stamp_buffer.is_valid() && lamp_budget_buffer.is_valid() && lamp_exclude_dummy.is_valid() && lamp_vis[0].is_valid() && lamp_vis[1].is_valid();
+	device_ok = atlas.is_valid() && occupancy_buffer.is_valid() && accum_buffer.is_valid() && params_buffer.is_valid() && blackbody_buffer.is_valid() && lamp_pick_buffer.is_valid() && lamp_stamp_buffer.is_valid() && lamp_budget_buffer.is_valid() && lamp_vis[0].is_valid() && lamp_vis[1].is_valid();
 	return device_ok;
 }
 
@@ -508,9 +504,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		if (box_view.position.z > 0.0f) {
 			continue;
 		}
-		Vector3 low = box_view.position;
-		Vector3 high = box_view.get_end();
-		Vector3 nearest(CLAMP(real_t(0), low.x, high.x), CLAMP(real_t(0), low.y, high.y), CLAMP(real_t(0), low.z, high.z));
+		Vector3 nearest = Vector3().clamp(box_view.position, box_view.get_end());
 		candidates.push_back({ nearest.length_squared(), i, box_to_view });
 	}
 	candidates.sort();
@@ -609,14 +603,9 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.ambient_sky[1] = p_view.ambient_sky_energy;
 	params.ambient_sky[2] = p_view.sky_border.x;
 	params.ambient_sky[3] = p_view.sky_border.y;
-	for (int r = 0; r < 3; r++) {
-		params.sky_basis[r * 4 + 0] = float(p_view.world_to_sky.rows[r].x);
-		params.sky_basis[r * 4 + 1] = float(p_view.world_to_sky.rows[r].y);
-		params.sky_basis[r * 4 + 2] = float(p_view.world_to_sky.rows[r].z);
-		params.sky_basis[r * 4 + 3] = 0.0f;
-	}
+	_store_rows(Transform3D(p_view.world_to_sky, Vector3()), params.sky_basis);
 	RendererRD::RayScene *ray_scene = RendererRD::RayScene::get_singleton();
-	bool lamp_rays = settings.lamp_rays > 0 && p_view.lamp_buffer.is_valid() && p_view.omni_count + p_view.spot_count > 0 && ray_scene != nullptr && ray_scene->is_ready();
+	bool lamp_rays = settings.lamp_rays > 0 && p_view.lamp_buffer.is_valid() && p_view.lamp_exclude_buffer.is_valid() && p_view.omni_count + p_view.spot_count > 0 && ray_scene != nullptr && ray_scene->is_ready();
 	bool lamp_hardware = lamp_rays && ray_scene->uses_hardware();
 	if (lamp_rays) {
 		lamp_rays = _ensure_lamp_rays(lamp_hardware);
@@ -718,7 +707,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 31, lamp_vis[0]));
 		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 32, lamp_vis[1]));
 		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 33, p_view.lamp_buffer));
-		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 34, p_view.lamp_exclude_buffer.is_valid() ? p_view.lamp_exclude_buffer : lamp_exclude_dummy));
+		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 34, p_view.lamp_exclude_buffer));
 		LocalVector<RD::Uniform> scene_uniforms;
 		ray_scene->append_uniforms(scene_uniforms);
 		RID ray_shader = lamp_ray_shaders[variant]->version_get_shader(lamp_ray_versions[variant], 0);
@@ -759,7 +748,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 void MediaRendererRD::free_device_resources() {
 	RenderingDevice *rd = RD::get_singleton();
 	if (rd != nullptr) {
-		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_exclude_dummy, &lamp_vis[0], &lamp_vis[1] };
+		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_vis[0], &lamp_vis[1] };
 		for (RID *rid : owned) {
 			if (rid->is_valid()) {
 				rd->free_rid(*rid);
@@ -807,7 +796,6 @@ void MediaRendererRD::free_device_resources() {
 	ambient_capacity = 0;
 	accum_capacity = 0;
 	layout_valid = false;
-	lamp_stamps_dirty = true;
 	lamp_budget_frame = UINT64_MAX;
 	device_tried = false;
 	device_ok = false;

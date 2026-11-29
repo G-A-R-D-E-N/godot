@@ -16,6 +16,12 @@ struct ForceGPU {
 };
 static_assert(sizeof(ForceGPU) == 48, "ForceGPU must match ForceParams in fx_sim.glsl");
 
+inline float bits_to_float(uint32_t p_value) {
+	float f;
+	memcpy(&f, &p_value, sizeof(float));
+	return f;
+}
+
 } // namespace GardenFx
 
 class FxForce : public Resource {

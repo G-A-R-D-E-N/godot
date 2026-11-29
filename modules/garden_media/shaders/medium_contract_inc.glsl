@@ -129,10 +129,6 @@ float medium_phase_scaled(MediumPoint p, float cos_theta, float g_scale) {
 	return sum / p.lobe_total;
 }
 
-float medium_phase(MediumPoint p, float cos_theta) {
-	return medium_phase_scaled(p, cos_theta, 1.0);
-}
-
 vec3 medium_segment_factor(vec3 sigma_t, float len) {
 	vec3 x = sigma_t * len;
 	vec3 series = len * (1.0 - x * 0.5 + x * x / 6.0 - x * x * x / 24.0);

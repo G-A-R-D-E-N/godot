@@ -162,8 +162,6 @@ private:
 	RID frame_buffer;
 	uint32_t frame_capacity = 0;
 	RID dummy_buffer;
-	RID dummy_emission;
-	RID dummy_events;
 
 	Ref<Mesh> _get_default_quad();
 	Ref<Material> _get_default_material();

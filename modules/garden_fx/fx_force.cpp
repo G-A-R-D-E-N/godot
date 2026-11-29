@@ -2,19 +2,12 @@
 
 #include "core/object/class_db.h"
 
-static float _fx_force_bits(uint32_t p_value) {
-	float f;
-	memcpy(&f, &p_value, sizeof(float));
-	return f;
-}
-
 void FxForce::fill_gpu(GardenFx::ForceGPU &r_force) const {
-	r_force = {};
 	r_force.center_type[0] = float(center.x);
 	r_force.center_type[1] = float(center.y);
 	r_force.center_type[2] = float(center.z);
 	uint32_t flags = world_axis ? uint32_t(GardenFx::FORCE_FLAG_WORLD_AXIS) : 0u;
-	r_force.center_type[3] = _fx_force_bits(uint32_t(type) | (uint32_t(symmetry) << 4) | (uint32_t(decay) << 8) | (flags << 12));
+	r_force.center_type[3] = GardenFx::bits_to_float(uint32_t(type) | (uint32_t(symmetry) << 4) | (uint32_t(decay) << 8) | (flags << 12));
 	Vector3 a = axis.length_squared() > 1.0e-12 ? axis.normalized() : Vector3();
 	r_force.axis_decay[0] = float(a.x);
 	r_force.axis_decay[1] = float(a.y);

@@ -261,12 +261,6 @@ int FxEmitter::_flipbook_end() const {
 	return flipbook_end_frame < 0 ? last : MIN(flipbook_end_frame, last);
 }
 
-static float _fx_bits(uint32_t p_value) {
-	float f;
-	memcpy(&f, &p_value, sizeof(float));
-	return f;
-}
-
 Vector<float> FxEmitter::get_emission_data() const {
 	if (shape != SHAPE_MESH || emission_mesh.is_null()) {
 		return Vector<float>();
@@ -339,9 +333,6 @@ Vector<float> FxEmitter::_bake_emission() const {
 				vn[i] = normals[i];
 			}
 		} else {
-			for (int i = 0; i < vcount; i++) {
-				vn[i] = Vector3();
-			}
 			for (uint32_t t = 0; t + 2 < tris.size(); t += 3) {
 				const Vector3 &a = verts[tris[t]];
 				const Vector3 &b = verts[tris[t + 1]];
@@ -433,9 +424,9 @@ Vector<float> FxEmitter::_bake_emission() const {
 		run += uniform ? 1.0 : double(weights[i]);
 		w[GardenFx::EMISSION_HEADER + i] = float(run);
 	}
-	w[0] = _fx_bits(count);
+	w[0] = GardenFx::bits_to_float(count);
 	w[1] = w[GardenFx::EMISSION_HEADER + count - 1];
-	w[2] = _fx_bits(stride);
+	w[2] = GardenFx::bits_to_float(stride);
 	w[3] = 0.0f;
 	memcpy(w + GardenFx::EMISSION_HEADER + count, elements.ptr(), elements.size() * sizeof(float));
 	return out;
@@ -446,22 +437,27 @@ void FxEmitter::set_tracks(const TypedArray<FxTrack> &p_tracks) {
 	_changed();
 }
 
-void FxEmitter::set_forces(const TypedArray<FxForce> &p_forces) {
-	for (const Ref<FxForce> &force : force_links) {
-		force->disconnect_changed(callable_mp(this, &FxEmitter::_changed));
+template <typename T>
+static void _fx_relink(const Callable &p_changed, const TypedArray<T> &p_items, Vector<Ref<T>> &r_links, int p_max, const String &p_what) {
+	for (const Ref<T> &link : r_links) {
+		link->disconnect_changed(p_changed);
 	}
-	force_links.clear();
-	forces = p_forces;
-	if (forces.size() > int(GardenFx::MAX_FORCES)) {
-		WARN_PRINT(vformat("FxEmitter has %d forces; only the first %d are simulated.", forces.size(), int(GardenFx::MAX_FORCES)));
+	r_links.clear();
+	if (p_items.size() > p_max) {
+		WARN_PRINT(vformat("FxEmitter has %d %s; only the first %d are simulated.", p_items.size(), p_what, p_max));
 	}
-	for (int i = 0; i < forces.size(); i++) {
-		Ref<FxForce> force = forces[i];
-		if (force.is_valid()) {
-			force->connect_changed(callable_mp(this, &FxEmitter::_changed));
-			force_links.push_back(force);
+	for (int i = 0; i < p_items.size(); i++) {
+		Ref<T> item = p_items[i];
+		if (item.is_valid()) {
+			item->connect_changed(p_changed);
+			r_links.push_back(item);
 		}
 	}
+}
+
+void FxEmitter::set_forces(const TypedArray<FxForce> &p_forces) {
+	forces = p_forces;
+	_fx_relink(callable_mp(this, &FxEmitter::_changed), forces, force_links, int(GardenFx::MAX_FORCES), "forces");
 	_changed();
 }
 
@@ -854,21 +850,8 @@ void FxEmitter::set_collision_friction(float p_friction) {
 }
 
 void FxEmitter::set_colliders(const TypedArray<FxCollider> &p_colliders) {
-	for (const Ref<FxCollider> &collider : collider_links) {
-		collider->disconnect_changed(callable_mp(this, &FxEmitter::_changed));
-	}
-	collider_links.clear();
 	colliders = p_colliders;
-	if (colliders.size() > int(GardenFx::MAX_COLLIDERS)) {
-		WARN_PRINT(vformat("FxEmitter has %d colliders; only the first %d are simulated.", colliders.size(), int(GardenFx::MAX_COLLIDERS)));
-	}
-	for (int i = 0; i < colliders.size(); i++) {
-		Ref<FxCollider> collider = colliders[i];
-		if (collider.is_valid()) {
-			collider->connect_changed(callable_mp(this, &FxEmitter::_changed));
-			collider_links.push_back(collider);
-		}
-	}
+	_fx_relink(callable_mp(this, &FxEmitter::_changed), colliders, collider_links, int(GardenFx::MAX_COLLIDERS), "colliders");
 	_changed();
 }
 
@@ -1148,7 +1131,6 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_rest_offset"), &FxEmitter::get_rest_offset);
 	ClassDB::bind_method(D_METHOD("set_spawn_rule", "rule"), &FxEmitter::set_spawn_rule);
 	ClassDB::bind_method(D_METHOD("get_spawn_rule"), &FxEmitter::get_spawn_rule);
-	ClassDB::bind_method(D_METHOD("get_child_capacity"), &FxEmitter::get_child_capacity);
 	ClassDB::bind_method(D_METHOD("set_render_mode", "mode"), &FxEmitter::set_render_mode);
 	ClassDB::bind_method(D_METHOD("get_render_mode"), &FxEmitter::get_render_mode);
 	ClassDB::bind_method(D_METHOD("set_alignment", "alignment"), &FxEmitter::set_alignment);

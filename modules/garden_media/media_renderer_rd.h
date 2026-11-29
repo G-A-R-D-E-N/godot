@@ -21,7 +21,6 @@ public:
 	static constexpr uint32_t AMBIENT_POINTS = 27;
 	static constexpr float SPLAT_SCALE = 4096.0f;
 	static constexpr int BLACKBODY_SAMPLES = 1024;
-	static constexpr double BLACKBODY_MAX_KELVIN = RendererRD::MEDIA_MAX_KELVIN;
 	static constexpr uint32_t LAMP_SLOTS = 8;
 	static constexpr uint32_t LAMP_STRIDE = 16;
 	static constexpr uint32_t MAX_VIEW_INSTANCES = 256;
@@ -196,7 +195,6 @@ private:
 	RID lamp_pick_buffer;
 	RID lamp_stamp_buffer;
 	RID lamp_budget_buffer;
-	RID lamp_exclude_dummy;
 	RID lamp_vis[2];
 	bool lamp_stamps_dirty = true;
 	uint64_t lamp_budget_frame = UINT64_MAX;
