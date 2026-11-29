@@ -209,7 +209,7 @@ TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
 		base = base.get_base_dir();
 	}
 	if (source.is_empty()) {
-		MESSAGE("shader source not found from the executable path; skipping");
+		WARN_MESSAGE(false, "shader source not found from the executable path; the Params order was not checked");
 		return;
 	}
 	const int at = source.find("uniform Params");
@@ -262,6 +262,21 @@ TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
 		{ "emitter_clamp_pad1", offsetof(DirectResamplerRD::Params, emitter_clamp_pad1) },
 		{ "emitter_clamp_pad2", offsetof(DirectResamplerRD::Params, emitter_clamp_pad2) },
 		{ "emitter_pick_radius", offsetof(DirectResamplerRD::Params, emitter_pick_radius) },
+		{ "emitter_pick_pad0", offsetof(DirectResamplerRD::Params, emitter_pick_pad0) },
+		{ "emitter_pick_pad1", offsetof(DirectResamplerRD::Params, emitter_pick_pad1) },
+		{ "emitter_pick_pad2", offsetof(DirectResamplerRD::Params, emitter_pick_pad2) },
+		{ "emitter_room_pick", offsetof(DirectResamplerRD::Params, emitter_room_pick) },
+		{ "emitter_room_pad0", offsetof(DirectResamplerRD::Params, emitter_room_pad0) },
+		{ "emitter_room_pad1", offsetof(DirectResamplerRD::Params, emitter_room_pad1) },
+		{ "emitter_room_pad2", offsetof(DirectResamplerRD::Params, emitter_room_pad2) },
+		{ "emitter_half", offsetof(DirectResamplerRD::Params, emitter_half) },
+		{ "pad_emitter_a", offsetof(DirectResamplerRD::Params, pad_emitter_a) },
+		{ "pad_emitter_b", offsetof(DirectResamplerRD::Params, pad_emitter_b) },
+		{ "pad_emitter_c", offsetof(DirectResamplerRD::Params, pad_emitter_c) },
+		{ "emitter_visibility", offsetof(DirectResamplerRD::Params, emitter_visibility) },
+		{ "pad_visibility_a", offsetof(DirectResamplerRD::Params, pad_visibility_a) },
+		{ "pad_visibility_b", offsetof(DirectResamplerRD::Params, pad_visibility_b) },
+		{ "pad_visibility_c", offsetof(DirectResamplerRD::Params, pad_visibility_c) },
 	};
 	const int count = int(sizeof(fields) / sizeof(fields[0]));
 
@@ -286,4 +301,6 @@ TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
 		index++;
 	}
 	CHECK_MESSAGE(index == count, vformat("the shader block has %d fields and C++ expects %d", index, count));
+	const int extra = source.find(";", cursor);
+	CHECK_MESSAGE((extra < 0 || extra > close), "the shader block has more fields than C++ lists");
 }
