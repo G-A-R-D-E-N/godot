@@ -582,10 +582,10 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 				corners[v][2] = position.z;
 			}
 			{
-			const Vector3 centre = (Vector3(corners[0][0], corners[0][1], corners[0][2]) + Vector3(corners[1][0], corners[1][1], corners[1][2]) + Vector3(corners[2][0], corners[2][1], corners[2][2])) / 3.0f;
-			emitter.pad[0] = _emitter_room_at(centre);
-		}
-		emitter.instance = p_order[source.instance];
+				const Vector3 centre = (Vector3(corners[0][0], corners[0][1], corners[0][2]) + Vector3(corners[1][0], corners[1][1], corners[1][2]) + Vector3(corners[2][0], corners[2][1], corners[2][2])) / 3.0f;
+				emitter.pad[0] = _emitter_room_at(centre);
+			}
+			emitter.instance = p_order[source.instance];
 			if (emitter_filter >= 0 && int64_t(emitter.instance) != emitter_filter) {
 				continue;
 			}
@@ -2174,10 +2174,6 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 				}
 				instance_material.emission_mean_luminance *= factor;
 				instance_material.emission_texel_scale *= factor;
-			}
-			if (pipboy_scan_logged < 96 && mesh_storage->mesh_get_path(mesh_rid).contains("npcpipboygroundtake01")) {
-				pipboy_scan_logged++;
-				print_line(vformat("Ray scene instance: surface %d instance %d scale %.4f bounce %.4f factor %.4f emission %.4f %.4f %.4f", int(s), int(p_instances[i]), instance_scale, instance_bounce, factor, materials[materials.size() - 1].emission[0], materials[materials.size() - 1].emission[1], materials[materials.size() - 1].emission[2]));
 			}
 		}
 		bool instance_emissive = false;

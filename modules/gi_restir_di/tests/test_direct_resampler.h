@@ -197,7 +197,6 @@ TEST_CASE("[DirectResampler] The lab mass bound is the registered one at the gat
 
 } // namespace TestDirectResampler
 
-
 TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
 	String base = OS::get_singleton()->get_executable_path().get_base_dir();
 	String source;
@@ -210,7 +209,7 @@ TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
 		base = base.get_base_dir();
 	}
 	if (source.is_empty()) {
-		WARN("shader source not found from the executable path; skipping");
+		MESSAGE("shader source not found from the executable path; skipping");
 		return;
 	}
 	const int at = source.find("uniform Params");

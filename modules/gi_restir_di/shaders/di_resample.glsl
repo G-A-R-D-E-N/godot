@@ -1199,8 +1199,6 @@ float di_emitter_target(vec3 p_color, float p_geometric) {
 	return dot(max(p_color * p_geometric, vec3(0.0)), luminance_weights);
 }
 
-
-
 void di_emitter_accumulate(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	vec3 new_point = di_emitter_point;
 	vec3 new_color = di_emitter_color;
