@@ -409,6 +409,7 @@ private:
 		uint32_t instance = 0;
 		uint32_t material_offset = 0;
 		uint32_t surface_count = 0;
+		uint32_t emitter_material_offset = 0;
 		bool proxied = false;
 	};
 
@@ -485,6 +486,7 @@ private:
 	};
 
 	LocalVector<Material> materials;
+	LocalVector<Material> emitter_materials;
 	HashMap<RID, CachedMaterial> material_cache;
 	RayAlphaStore alpha_store;
 	AlphaCounts alpha_counts;
