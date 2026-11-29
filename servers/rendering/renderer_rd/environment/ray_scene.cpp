@@ -483,10 +483,10 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 		for (uint32_t t = 0; t < uint32_t(mesh->bvh_triangles.size()); t++) {
 			const Triangle &triangle = mesh->bvh_triangles[t];
 			const uint32_t surface = triangle.surface;
-			if (surface >= source.surface_count || source.material_offset + surface >= materials.size()) {
+			if (surface >= source.surface_count || source.emitter_material_offset + surface >= emitter_materials.size()) {
 				continue;
 			}
-			const Material &material = materials[source.material_offset + surface];
+			const Material &material = emitter_materials[source.emitter_material_offset + surface];
 			if (!(material.emission[0] > 0.0f || material.emission[1] > 0.0f || material.emission[2] > 0.0f) && material.emission_texture == 0) {
 				continue;
 			}
@@ -512,7 +512,7 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 			if (emitter_filter >= 0 && int64_t(emitter.instance) != emitter_filter) {
 				continue;
 			}
-			emitter.material = source.material_offset + surface;
+			emitter.material = materials.size() + source.emitter_material_offset + surface;
 			emitter.uv_index = mesh->triangle_offset + t;
 			emitter.flags = source.proxied ? TRIANGLE_EMITTER_PROXIED : 0u;
 			triangle_emitters.push_back(emitter);
@@ -554,10 +554,10 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 				HashSet<uint32_t> surfaces;
 				for (uint32_t t = 0; t < uint32_t(mesh->triangle_surface.size()); t++) {
 					const uint32_t surface = mesh->triangle_surface[t];
-					if (surface >= source.surface_count || source.material_offset + surface >= materials.size()) {
+					if (surface >= source.surface_count || source.emitter_material_offset + surface >= emitter_materials.size()) {
 						continue;
 					}
-					const Material &material = materials[source.material_offset + surface];
+					const Material &material = emitter_materials[source.emitter_material_offset + surface];
 					if (!(material.emission[0] > 0.0f || material.emission[1] > 0.0f || material.emission[2] > 0.0f) && material.emission_texture == 0) {
 						continue;
 					}
@@ -569,7 +569,7 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 				}
 				String surface_list;
 				for (const uint32_t &surface : surfaces) {
-					const Material &material = materials[source.material_offset + surface];
+					const Material &material = emitter_materials[source.emitter_material_offset + surface];
 					if (!surface_list.is_empty()) {
 						surface_list += ",";
 					}
@@ -1820,6 +1820,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	instances.clear();
 	instance_mesh_names.clear();
 	instance_mesh_positions.clear();
+	emitter_materials.clear();
 	const bool fill_instance_table = !ray_scene_instance_table_printed && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/print_instances");
 	materials.clear();
 	material_cache.clear();
@@ -1902,6 +1903,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		uint32_t feed_state = hash_murmur3_one_32(geometry->layer_mask);
 		bool instance_proxied = false;
 
+		LocalVector<Material> instance_emitter_materials;
 		for (uint32_t s = 0; s < mesh->surface_count; s++) {
 			RID material = geometry->data->material_override;
 			if (material.is_null() && s < uint32_t(geometry->data->surface_materials.size())) {
@@ -1941,17 +1943,24 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 				instance_proxied = true;
 			}
 			const float factor = MAX(instance_scale, 0.0f);
+			Material &instance_material = materials[materials.size() - 1];
 			if (factor != 1.0f) {
-				Material &instance_material = materials[materials.size() - 1];
 				for (int k = 0; k < 3; k++) {
 					instance_material.emission[k] *= factor;
 				}
 				instance_material.emission_mean_luminance *= factor;
 			}
+			instance_emitter_materials.push_back(instance_material);
+			const float bounce = MAX(instance_bounce, 0.0f);
+			if (bounce != 1.0f) {
+				for (int k = 0; k < 3; k++) {
+					instance_material.emission[k] *= bounce;
+				}
+				instance_material.emission_mean_luminance *= bounce;
+			}
 		}
 		bool instance_emissive = false;
-		for (uint32_t s = instance.material_offset; s < materials.size(); s++) {
-			const Material &surface_material = materials[s];
+		for (const Material &surface_material : instance_emitter_materials) {
 			const bool emissive = surface_material.emission[0] > 0.0f || surface_material.emission[1] > 0.0f || surface_material.emission[2] > 0.0f || surface_material.emission_texture != 0;
 			instance_emissive = instance_emissive || emissive;
 			emitter_state = hash_murmur3_one_32(emissive ? 1u : 0u, emitter_state);
@@ -1969,6 +1978,10 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			emitter_source.material_offset = instance.material_offset;
 			emitter_source.surface_count = mesh->surface_count;
 			emitter_source.proxied = instance_proxied;
+			emitter_source.emitter_material_offset = emitter_materials.size();
+			for (const Material &emitter_material : instance_emitter_materials) {
+				emitter_materials.push_back(emitter_material);
+			}
 			emitter_sources.push_back(emitter_source);
 		}
 		bool hw_instance_usable = true;
@@ -2095,8 +2108,11 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	if (materials.is_empty()) {
 		materials.push_back(Material());
 	}
-	_ensure_buffer(material_buffer, material_capacity, materials.size(), sizeof(Material), "Ray Scene Materials");
+	_ensure_buffer(material_buffer, material_capacity, materials.size() + emitter_materials.size(), sizeof(Material), "Ray Scene Materials");
 	RD::get_singleton()->buffer_update(material_buffer, 0, materials.size() * sizeof(Material), materials.ptr());
+	if (!emitter_materials.is_empty()) {
+		RD::get_singleton()->buffer_update(material_buffer, materials.size() * sizeof(Material), emitter_materials.size() * sizeof(Material), emitter_materials.ptr());
+	}
 
 	const bool physical_units = RendererSceneRenderRD::get_singleton()->is_using_physical_light_units();
 	const float exposure = p_camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) : 1.0f;
