@@ -451,6 +451,22 @@ vec3 media_optical_depth(vec3 p_from, vec3 p_to) {
 	return tau;
 }
 
+vec3 media_scatter(MediumPoint p_mp, float p_cos, vec3 p_tau) {
+	uint octaves = max(uint(params.multi_scatter.x), 1u);
+	float albedo = clamp(medium_luminance(p_mp.sigma_s) / max(medium_luminance(p_mp.sigma_t), 1.0e-12), 0.0, 1.0);
+	vec3 total = vec3(0.0);
+	float a = 1.0;
+	float b = 1.0;
+	float c = 1.0;
+	for (uint i = 0u; i < octaves; i++) {
+		total += a * medium_phase_scaled(p_mp, p_cos, c) * exp(-b * p_tau);
+		a *= params.multi_scatter.y * albedo;
+		b *= params.multi_scatter.z;
+		c *= params.multi_scatter.w;
+	}
+	return total;
+}
+
 void cluster_get_item_range(uint p_offset, out uint item_min, out uint item_max, out uint item_from, out uint item_to) {
 	uint item_min_max = cluster_buffer.data[p_offset];
 	item_min = item_min_max & 0xFFFFu;
@@ -574,8 +590,7 @@ vec3 media_area_light(uint li, vec3 p, vec3 ray_dir, MediumPoint mp) {
 		vec2 uv = (nearest + half_size) / (half_size * 2.0);
 		color *= fetch_ltc_lod(vec2(1.0) - uv, area_lights.data[li].projector_rect, lod, area_lights.data[li].cone_angle, area_light_atlas, area_sampler);
 	}
-	vec3 transmittance = exp(-media_optical_depth(p, closest));
-	return color * (solid_angle * window * shadow * medium_phase(mp, dot(l, ray_dir))) * transmittance;
+	return color * (solid_angle * window * shadow) * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, closest));
 }
 
 vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint p_lamp_view, uint p_lamp_slot, vec3 p_lamp_local) {
@@ -631,8 +646,7 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 				if (shadow <= 0.0) {
 					continue;
 				}
-				vec3 transmittance = exp(-media_optical_depth(p, light_pos));
-				total += color * (attenuation * shadow * medium_phase(mp, dot(l, ray_dir))) * transmittance;
+				total += color * (attenuation * shadow) * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, light_pos));
 			}
 		}
 	}
@@ -680,8 +694,7 @@ vec3 media_sun(vec3 p, vec3 ray_dir, MediumPoint mp) {
 		if (max3(shadow) <= 0.0) {
 			continue;
 		}
-		vec3 transmittance = exp(-media_optical_depth(p, p + l * MEDIA_SUN_REACH));
-		total += directional_lights.data[i].color * (energy * medium_phase(mp, dot(l, ray_dir))) * shadow * transmittance;
+		total += directional_lights.data[i].color * energy * shadow * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, p + l * MEDIA_SUN_REACH));
 	}
 	return total * params.sun_scale;
 }

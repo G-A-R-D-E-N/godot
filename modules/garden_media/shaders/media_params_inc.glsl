@@ -50,6 +50,7 @@ layout(set = 0, binding = 13, std140) uniform Params {
 	uint omni_count;
 	uint spot_count;
 	uint lamp_pad;
+	vec4 multi_scatter;
 }
 params;
 

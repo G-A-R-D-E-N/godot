@@ -59,6 +59,10 @@ void MediaRendererRD::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("lamp_ray_budget"), PROPERTY_HINT_RANGE, "1024,4194304,1,or_greater"), 65536);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("lamp_ray_refresh"), PROPERTY_HINT_RANGE, "0,600,1"), 60);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("lamp_ray_bias"), PROPERTY_HINT_RANGE, "0,0.5,0.001"), 0.01);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_octaves"), PROPERTY_HINT_RANGE, "1,4,1"), 3);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("multi_scatter_contribution"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("multi_scatter_occlusion"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("multi_scatter_eccentricity"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
 }
 
 void MediaRendererRD::_read_settings() {
@@ -76,6 +80,10 @@ void MediaRendererRD::_read_settings() {
 	settings.lamp_ray_budget = uint32_t(MAX(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_ray_budget"))), 1024));
 	settings.lamp_ray_refresh = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_ray_refresh"))), 0, 600));
 	settings.lamp_ray_bias = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_ray_bias"))), 0.0f, 0.5f);
+	settings.multi_scatter_octaves = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_octaves"))), 1, 4));
+	settings.multi_scatter_contribution = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_contribution"))), 0.0f, 1.0f);
+	settings.multi_scatter_occlusion = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_occlusion"))), 0.0f, 1.0f);
+	settings.multi_scatter_eccentricity = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_eccentricity"))), 0.0f, 1.0f);
 }
 
 bool MediaRendererRD::has_work() const {
@@ -592,6 +600,10 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.directional_light_count = sun ? MIN(p_view.directional_light_count, RendererRD::LightStorage::get_singleton()->get_max_directional_lights()) : 0u;
 	params.sun_scale = settings.sun_scale;
 	params.area_scale = settings.area_scale;
+	params.multi_scatter[0] = float(settings.multi_scatter_octaves);
+	params.multi_scatter[1] = settings.multi_scatter_contribution;
+	params.multi_scatter[2] = settings.multi_scatter_occlusion;
+	params.multi_scatter[3] = settings.multi_scatter_eccentricity;
 	bool sky_ambient = p_view.ambient_sky_mix > 0.0f;
 	params.ambient_sky[0] = sky_ambient ? p_view.ambient_sky_mix : 0.0f;
 	params.ambient_sky[1] = p_view.ambient_sky_energy;

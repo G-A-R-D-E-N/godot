@@ -127,7 +127,7 @@
   - sums σs, σt, emission and the phase lobes of every medium present (`medium_accumulate`);
   - for a medium with `temperature_scale` above 0, adds σa · density · Le(T) · `temperature_scale` to its emission, with T = heat / density from the atlas (Kirchhoff, as in the contract), clamped to the table's 6000 K;
   - adds ambient in-scattering from the instance's grid;
-  - adds lamp and sun in-scattering.
+  - adds lamp and sun in-scattering, each through `media_scatter` (multiple scattering, below).
 - **Lamps:**
   - The engine clusters supply the omni and spot lights, with the same attenuation, cone and shadow-atlas lookups as `volumetric_fog_process.glsl`, at a sharper fade (20).
   - Volumetric self-shadowing in version 1 is a short march toward each lamp through every visible instance (up to `shadow_steps` samples at two voxels apart). The moment shadow maps of the plan replace it in version 1.1.
@@ -146,6 +146,14 @@
   - The medium's self-shadow is the same short march as for lamps, toward the light, up to 10 km.
   - In-scattering is colour × energy × phase(l · ray) × shadow × transmittance, with l the light's direction toward the light. That is how the fog and the lamps above weight it, so a medium and the volumetric fog lit by one sun match.
   - The light's `volumetric_fog_energy` is not applied: it is a fog setting, and media follow `sun_scale` instead.
+- **Multiple scattering** (`media_scatter`, the octave approximation of Wrenninge et al. 2015, "Art-directable multiple volumetric scattering", as used for Frostbite's and Unreal's clouds):
+  - Every lamp, area light and sun replaces phase(θ) · exp(−τ) with the sum over octaves i = 0 … N−1 of aⁱ · phase(θ; gⁱ scaled by cⁱ) · exp(−bⁱ · τ), τ being the self-shadow optical depth toward the light.
+  - Octave 0 is the single scattering of before. Later octaves stand for light that scattered more than once inside the medium: weaker (a), less shadowed (b), more isotropic (c).
+  - Each octave's weight also takes the medium's single-scattering albedo ω = luminance(σs) / luminance(σt) at the step, so octave i weighs (a·ω)ⁱ: every extra bounce loses what the medium absorbs. Dark smoke and flames (low ω) gain almost nothing; steam and mist (ω near 1) gain the most.
+  - Without it a dense, white medium such as vent steam (albedo 0.995) goes grey inside: single scattering lights only the shell facing the lamp, while real steam glows through by multiple scattering.
+  - The settings, under `rendering/garden_media/`: `multi_scatter_octaves` N (1 to 4, default 3; 1 is single scattering only), `multi_scatter_contribution` a, `multi_scatter_occlusion` b, `multi_scatter_eccentricity` c (each 0 to 1, default 0.5). a ≤ b keeps the sum from adding energy faster than the shadowing removes it.
+  - The cost is N exponentials and phase evaluations per light per step; the optical-depth march runs once.
+  - Ambient in-scattering is unshadowed, so it takes no octaves.
 - **Composite:**
   - The representative depth is the opacity-weighted mean depth.
   - The fog to that depth is rebuilt as the scene shader builds it, in the non-legacy blend: depth fog, then aerial perspective, then volumetric fog, then the water override.
@@ -154,7 +162,7 @@
 
 ## modules/garden_media/shaders/media_params_inc.glsl
 
-- The march's `Params` block, shared by the march, the lamp pick mode and the lamp ray shader, with `media_box_relative` (box to camera-relative world) and `media_sub_coord` (the 2×2×2 sub-cell of index 0 to 7, x fastest). It must follow `media_bricks_inc.glsl`, which defines `MediaViewInstance`. The block is 416 bytes, matching `ParamsGPU`.
+- The march's `Params` block, shared by the march, the lamp pick mode and the lamp ray shader, with `media_box_relative` (box to camera-relative world) and `media_sub_coord` (the 2×2×2 sub-cell of index 0 to 7, x fastest). It must follow `media_bricks_inc.glsl`, which defines `MediaViewInstance`. The block is 432 bytes, matching `ParamsGPU`; its last vec4, `multi_scatter`, holds the octave count, a, b and c.
 - The lamp keys: a pick is the light's index in this frame's omni or spot buffer, with the top bit set for a spot (`MEDIA_LAMP_SPOT`); `MEDIA_LAMP_NONE` marks an empty pick.
 
 ## modules/garden_media/shaders/media_march.glsl (MODE_LAMP_PICK)

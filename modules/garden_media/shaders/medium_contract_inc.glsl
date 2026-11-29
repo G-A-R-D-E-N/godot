@@ -116,17 +116,21 @@ void medium_accumulate(inout MediumPoint p, MediumParams m, float density, vec3 
 	}
 }
 
-float medium_phase(MediumPoint p, float cos_theta) {
+float medium_phase_scaled(MediumPoint p, float cos_theta, float g_scale) {
 	if (p.lobe_total <= 0.0) {
 		return MEDIUM_INV_4PI;
 	}
 	float sum = 0.0;
 	for (int i = 0; i < MEDIUM_LOBES; i++) {
 		if (p.lobe_w[i] > 0.0) {
-			sum += p.lobe_w[i] * medium_draine(cos_theta, p.lobe_g[i], p.lobe_alpha[i]);
+			sum += p.lobe_w[i] * medium_draine(cos_theta, p.lobe_g[i] * g_scale, p.lobe_alpha[i]);
 		}
 	}
 	return sum / p.lobe_total;
+}
+
+float medium_phase(MediumPoint p, float cos_theta) {
+	return medium_phase_scaled(p, cos_theta, 1.0);
 }
 
 vec3 medium_segment_factor(vec3 sigma_t, float len) {

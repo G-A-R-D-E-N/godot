@@ -90,8 +90,9 @@ public:
 		uint32_t omni_count;
 		uint32_t spot_count;
 		uint32_t lamp_pad;
+		float multi_scatter[4];
 	};
-	static_assert(sizeof(ParamsGPU) == 416, "ParamsGPU must match Params in media_params_inc.glsl");
+	static_assert(sizeof(ParamsGPU) == 432, "ParamsGPU must match Params in media_params_inc.glsl");
 
 	struct ResolvePush {
 		uint32_t atlas_bricks[4];
@@ -129,6 +130,10 @@ public:
 		uint32_t lamp_ray_budget = 65536;
 		uint32_t lamp_ray_refresh = 60;
 		float lamp_ray_bias = 0.01f;
+		uint32_t multi_scatter_octaves = 3;
+		float multi_scatter_contribution = 0.5f;
+		float multi_scatter_occlusion = 0.5f;
+		float multi_scatter_eccentricity = 0.5f;
 	};
 
 private:
