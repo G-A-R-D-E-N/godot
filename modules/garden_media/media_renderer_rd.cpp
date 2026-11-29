@@ -551,6 +551,9 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	if (!_ensure_buffer(ms_grid_buffer, ms_grid_capacity, ms_grid ? 2u * visible * ms_n * ms_n * ms_n : 1u, 16u, "Garden Media Scatter Grid")) {
 		return;
 	}
+	if (!_ensure_buffer(lamp_tau_buffer, lamp_tau_capacity, ms_grid ? visible * ms_n * ms_n * ms_n * TAU_SLOTS : 1u, 8u, "Garden Media Lamp Transmittance")) {
+		return;
+	}
 
 	ParamsGPU params = {};
 	_store_projection(p_view.projection.inverse(), params.inv_projection);
@@ -679,6 +682,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 35, lamp_vis[0]));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 36, lamp_vis[1]));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 37, ms_grid_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 38, lamp_tau_buffer));
 
 	Ref<RendererRD::DDGI::Volume> ddgi;
 	if (p_view.render_buffers.is_valid() && p_view.render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
@@ -770,7 +774,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 void MediaRendererRD::free_device_resources() {
 	RenderingDevice *rd = RD::get_singleton();
 	if (rd != nullptr) {
-		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_vis[0], &lamp_vis[1], &ms_grid_buffer };
+		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_vis[0], &lamp_vis[1], &ms_grid_buffer, &lamp_tau_buffer };
 		for (RID *rid : owned) {
 			if (rid->is_valid()) {
 				rd->free_rid(*rid);
@@ -817,6 +821,7 @@ void MediaRendererRD::free_device_resources() {
 	job_capacity = 0;
 	ambient_capacity = 0;
 	ms_grid_capacity = 0;
+	lamp_tau_capacity = 0;
 	accum_capacity = 0;
 	layout_valid = false;
 	lamp_budget_frame = UINT64_MAX;

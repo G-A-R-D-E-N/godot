@@ -23,6 +23,7 @@ public:
 	static constexpr int BLACKBODY_SAMPLES = 1024;
 	static constexpr uint32_t LAMP_SLOTS = 8;
 	static constexpr uint32_t LAMP_STRIDE = 16;
+	static constexpr uint32_t TAU_SLOTS = LAMP_SLOTS + 1;
 	static constexpr uint32_t MAX_VIEW_INSTANCES = 256;
 
 	struct InstanceGPU {
@@ -202,6 +203,8 @@ private:
 	RID lamp_vis[2];
 	RID ms_grid_buffer;
 	uint32_t ms_grid_capacity = 0;
+	RID lamp_tau_buffer;
+	uint32_t lamp_tau_capacity = 0;
 	bool lamp_stamps_dirty = true;
 	uint64_t lamp_budget_frame = UINT64_MAX;
 
