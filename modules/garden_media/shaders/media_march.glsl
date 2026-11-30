@@ -931,12 +931,25 @@ void main() {
 		return;
 	}
 	MediaViewInstance vi = view_instances.data[v];
+	if ((vi.flags.x & MEDIA_VIEW_IN_FRUSTUM) == 0u) {
+		return;
+	}
 	uint index = uint(vi.extent.w);
 	MediumParams m = instances.data[index].medium;
 	uint n = params.ms_grid & 0xFFu;
 	uvec3 dims = uvec3(n);
 	uint count = n * n * n;
 	uint base = v * count;
+	bool lit = params.directional_light_count > 0u;
+	for (uint k = 0u; k < MEDIA_LAMP_SLOTS && !lit; k++) {
+		lit = lamp_picks.data[v * MEDIA_LAMP_STRIDE + k] != MEDIA_LAMP_NONE;
+	}
+	if (!lit) {
+		for (uint c = t; c < count; c += gl_WorkGroupSize.x) {
+			ms_grid.data[base + c] = vec4(0.0);
+		}
+		return;
+	}
 	uint source = (params.atlas_bricks.w + v) * count;
 	vec3 h = vi.extent.xyz / float(n);
 	mat3 to_view = inverse(transpose(mat3(vi.view_to_box_x.xyz, vi.view_to_box_y.xyz, vi.view_to_box_z.xyz)));

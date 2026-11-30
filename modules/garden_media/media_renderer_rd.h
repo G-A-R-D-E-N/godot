@@ -55,6 +55,7 @@ public:
 	static constexpr uint32_t LAMP_STRIDE = 16;
 	static constexpr uint32_t TAU_SLOTS = LAMP_SLOTS + 1;
 	static constexpr uint32_t MAX_VIEW_INSTANCES = 256;
+	static constexpr uint32_t VIEW_IN_FRUSTUM = 1;
 
 	struct InstanceGPU {
 		float local_to_world[12];
@@ -73,8 +74,9 @@ public:
 		float view_to_box[12];
 		float box_to_relative[12];
 		float extent[4];
+		uint32_t flags[4];
 	};
-	static_assert(sizeof(ViewInstanceGPU) == 112, "ViewInstanceGPU must match MediaViewInstance in media_bricks_inc.glsl");
+	static_assert(sizeof(ViewInstanceGPU) == 128, "ViewInstanceGPU must match MediaViewInstance in media_bricks_inc.glsl");
 
 	struct ParamsGPU {
 		float inv_projection[16];

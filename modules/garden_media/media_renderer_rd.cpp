@@ -547,6 +547,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	}
 	candidates.sort();
 	LocalVector<ViewInstanceGPU> view_instances;
+	Vector<Plane> frustum = p_view.projection.get_projection_planes(Transform3D());
 	uint32_t max_bricks = 0;
 	for (uint32_t k = 0; k < candidates.size() && view_instances.size() < settings.max_view_instances; k++) {
 		uint32_t i = candidates[k].index;
@@ -561,6 +562,12 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		v.extent[1] = float(s.bounds.size.y);
 		v.extent[2] = float(s.bounds.size.z);
 		v.extent[3] = float(i);
+		AABB box_view = box_to_view.xform(AABB(Vector3(), s.bounds.size));
+		bool in_frustum = true;
+		for (int plane = Projection::PLANE_LEFT; in_frustum && plane <= Projection::PLANE_BOTTOM && plane < frustum.size(); plane++) {
+			in_frustum = !frustum[plane].is_point_over(box_view.get_support(-frustum[plane].normal));
+		}
+		v.flags[0] = in_frustum ? VIEW_IN_FRUSTUM : 0u;
 		view_instances.push_back(v);
 	}
 	server->report_drawn(view_instances.size(), p_view.frame);
