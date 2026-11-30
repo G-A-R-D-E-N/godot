@@ -114,7 +114,7 @@ void write_none(ivec2 p_pixel, uint p_tier, float p_depth, uint p_normal) {
 	for (uint i = 0u; i < own_limit + 3u; i++) {
 		imageStore(factor_image, ivec3(p_pixel, int(i)), vec4(1.0));
 	}
-	if (params.count != 0u) {
+	if ((params.count & 1u) != 0u) {
 		imageStore(tier_image, p_pixel, uvec4(p_tier));
 		imageStore(depth_image, p_pixel, vec4(p_depth));
 		imageStore(normal_image, p_pixel, uvec4(p_normal));
@@ -135,7 +135,7 @@ void main() {
 		if (any(greaterThanEqual(pixel, params.full_size))) {
 			continue;
 		}
-		if (tile_any == 0u && params.count == 0u) {
+		if (tile_any == 0u && (params.count & 1u) == 0u) {
 			write_none(pixel, TIER_EMPTY, 0.0, 0u);
 			continue;
 		}
@@ -203,7 +203,7 @@ void main() {
 
 		if (used_count == 0u) {
 			write_none(pixel, TIER_EMPTY, depth, packed_normal);
-			if (params.count != 0u) {
+			if ((params.count & 1u) != 0u) {
 				atomicAdd(counters.resolve_tier3, 1u);
 			}
 			continue;
@@ -314,7 +314,7 @@ void main() {
 			imageStore(factor_image, ivec3(pixel, int(own_limit + c)), vec4(rest_total > 0.0 ? rest_sum[c] / rest_total : 1.0));
 		}
 
-		if (params.count != 0u) {
+		if ((params.count & 1u) != 0u) {
 			imageStore(tier_image, pixel, uvec4(tier));
 			imageStore(depth_image, pixel, vec4(depth));
 			imageStore(normal_image, pixel, uvec4(packed_normal));

@@ -544,7 +544,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	params.world_per_pixel = (quarter ? 4.0f : 2.0f) * Math::abs(float(inverse.columns[1][1])) / float(size.y);
 	constexpr uint32_t rest_arm = 15;
 	constexpr uint32_t rest_print = 31;
-	params.count = (viewport->counted || viewport->debug_rest.counting(rest_arm, rest_print)) ? 1 : 0;
+	params.count = (viewport->counted ? 1u : 0u) | (viewport->debug_rest.counting(rest_arm, rest_print) ? 2u : 0u);
 	const Vector3 ray_anchor = RayScene::get_singleton()->get_anchor();
 	params.anchor[0] = ray_anchor.x;
 	params.anchor[1] = ray_anchor.y;
