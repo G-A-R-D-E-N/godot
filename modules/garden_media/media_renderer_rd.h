@@ -75,8 +75,9 @@ public:
 		float box_to_relative[12];
 		float extent[4];
 		uint32_t flags[4];
+		float bound[4];
 	};
-	static_assert(sizeof(ViewInstanceGPU) == 128, "ViewInstanceGPU must match MediaViewInstance in media_bricks_inc.glsl");
+	static_assert(sizeof(ViewInstanceGPU) == 144, "ViewInstanceGPU must match MediaViewInstance in media_bricks_inc.glsl");
 
 	struct ParamsGPU {
 		float inv_projection[16];
@@ -126,7 +127,8 @@ public:
 		uint32_t march_low[4];
 		float march_depth_sharpness;
 		float march_edge_similarity;
-		float march_pad[2];
+		float lamp_cull;
+		float march_pad;
 	};
 	static_assert(sizeof(ParamsGPU) == 464, "ParamsGPU must match Params in media_params_inc.glsl");
 
@@ -179,6 +181,7 @@ public:
 		uint32_t march_downscale = 2;
 		float march_depth_sharpness = 32.0f;
 		float march_edge_similarity = 0.25f;
+		float lamp_cull = 0.004f;
 	};
 
 private:

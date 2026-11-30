@@ -54,8 +54,8 @@ layout(set = 0, binding = 13, std140) uniform Params {
 	uvec4 march_low;
 	float march_depth_sharpness;
 	float march_edge_similarity;
-	float march_pad_1;
-	float march_pad_2;
+	float lamp_cull;
+	float march_pad;
 }
 params;
 
