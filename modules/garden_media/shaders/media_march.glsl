@@ -1037,29 +1037,26 @@ void main() {
 
 #else
 
+vec4 media_ms_sample(uint p_v, uint p_n, vec3 p_u) {
+	vec3 u = clamp(p_u, vec3(0.0), vec3(float(p_n) - 1.0));
+	uvec3 c0 = min(uvec3(u), uvec3(p_n - 2u));
+	vec3 f = u - vec3(c0);
+	uint i000 = p_v * p_n * p_n * p_n + media_linear(c0, uvec3(p_n));
+	uint sz = p_n * p_n;
+	vec4 y0 = mix(mix(ms_grid.data[i000], ms_grid.data[i000 + 1u], f.x), mix(ms_grid.data[i000 + p_n], ms_grid.data[i000 + p_n + 1u], f.x), f.y);
+	vec4 y1 = mix(mix(ms_grid.data[i000 + sz], ms_grid.data[i000 + sz + 1u], f.x), mix(ms_grid.data[i000 + sz + p_n], ms_grid.data[i000 + sz + p_n + 1u], f.x), f.y);
+	return mix(y0, y1, f.z);
+}
+
 vec3 media_ms_radiance(uint p_v, vec3 p_box, vec3 p_size, vec3 p_dir_box, float p_g) {
 	uint n = params.ms_grid & 0xFFu;
-	vec3 u = clamp(p_box / p_size * float(n) - 0.5, vec3(0.0), vec3(float(n) - 1.0));
-	uvec3 c0 = min(uvec3(u), uvec3(n - 2u));
-	vec3 f = u - vec3(c0);
-	uint i000 = p_v * n * n * n + media_linear(c0, uvec3(n));
-	uint sz = n * n;
-	vec4 v000 = ms_grid.data[i000];
-	vec4 v100 = ms_grid.data[i000 + 1u];
-	vec4 v010 = ms_grid.data[i000 + n];
-	vec4 v110 = ms_grid.data[i000 + n + 1u];
-	vec4 v001 = ms_grid.data[i000 + sz];
-	vec4 v101 = ms_grid.data[i000 + sz + 1u];
-	vec4 v011 = ms_grid.data[i000 + sz + n];
-	vec4 v111 = ms_grid.data[i000 + sz + n + 1u];
-	vec4 y0 = mix(mix(v000, v100, f.x), mix(v010, v110, f.x), f.y);
-	vec4 y1 = mix(mix(v001, v101, f.x), mix(v011, v111, f.x), f.y);
-	vec4 value = mix(y0, y1, f.z);
-	vec3 scale = float(n) / p_size;
-	vec3 dx = mix(mix(v100.rgb - v000.rgb, v110.rgb - v010.rgb, f.y), mix(v101.rgb - v001.rgb, v111.rgb - v011.rgb, f.y), f.z) * scale.x;
-	vec3 dy = mix(mix(v010.rgb - v000.rgb, v110.rgb - v100.rgb, f.x), mix(v011.rgb - v001.rgb, v111.rgb - v101.rgb, f.x), f.z) * scale.y;
-	vec3 dz = (y1.rgb - y0.rgb) * scale.z;
-	vec3 flux = clamp(-3.0 * value.w * (dx * p_dir_box.x + dy * p_dir_box.y + dz * p_dir_box.z), -value.rgb, value.rgb);
+	vec3 to_grid = float(n) / p_size;
+	vec3 u = p_box * to_grid - 0.5;
+	vec4 value = media_ms_sample(p_v, n, u);
+	float half_step = 0.5 / max(to_grid.x, max(to_grid.y, to_grid.z));
+	vec3 du = p_dir_box * to_grid * half_step;
+	vec3 slope = (media_ms_sample(p_v, n, u + du).rgb - media_ms_sample(p_v, n, u - du).rgb) / (2.0 * half_step);
+	vec3 flux = clamp(-3.0 * value.w * slope, -value.rgb, value.rgb);
 	return (value.rgb + p_g * flux) * MEDIUM_INV_4PI;
 }
 
