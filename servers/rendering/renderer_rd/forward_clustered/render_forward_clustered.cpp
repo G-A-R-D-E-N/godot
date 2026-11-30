@@ -842,7 +842,7 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 			scene_state.ubo.gi_upscale_for_msaa = true;
 		}
 
-		if (rd->has_custom_data(RB_SCOPE_FOG)) {
+		if (rd->has_custom_data(RB_SCOPE_FOG) && !get_gi_hold()) {
 			Ref<RendererRD::Fog::VolumetricFog> fog = rd->get_custom_data(RB_SCOPE_FOG);
 
 			scene_state.ubo.volumetric_fog_enabled = true;
@@ -1532,7 +1532,7 @@ void RenderForwardClustered::_update_volumetric_fog(Ref<RenderSceneBuffersRD> p_
 		settings.area_light_atlas = RendererRD::TextureStorage::get_singleton()->area_light_atlas_get_texture();
 		settings.directional_shadow_depth = RendererRD::LightStorage::get_singleton()->directional_shadow_get_texture();
 		settings.directional_light_buffer = RendererRD::LightStorage::get_singleton()->get_directional_light_buffer();
-		settings.reset_history = p_render_buffers->get_history_reset();
+		settings.reset_history = p_render_buffers->get_history_reset() || p_render_buffers->get_history_cut();
 		settings.debug_history_clamp = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_FOG_HISTORY_CLAMP;
 		settings.exposure_normalization = is_using_physical_light_units() && p_camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) : 1.0f;
 
@@ -2062,7 +2062,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		rtgi_inputs.physical_units = RendererSceneRenderRD::get_singleton()->is_using_physical_light_units();
 		rtgi_inputs.lights = p_render_data->lights;
 		RendererRD::RtgiPass::process(rb, ddgi, rtgi_inputs);
-	} else {
+	} else if (!get_gi_hold()) {
 		RendererRD::RtgiPass::release(rb);
 	}
 
@@ -2154,7 +2154,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		current_cluster_builder->bake_cluster();
 	}
 
-	if (rb_data.is_valid()) {
+	if (rb_data.is_valid() && !get_gi_hold()) {
 		RENDER_TIMESTAMP("Update Volumetric Fog");
 		bool directional_shadows = RendererRD::LightStorage::get_singleton()->has_directional_shadows(directional_light_count);
 		_update_volumetric_fog(rb, p_render_data->environment, p_render_data->camera_attributes, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, p_render_data->scene_data->prev_cam_transform.affine_inverse(), p_render_data->shadow_atlas, directional_light_count, directional_shadows, positional_light_count, p_render_data->voxel_gi_count, *p_render_data->fog_volumes);
@@ -2165,12 +2165,12 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	direct_resampled = RID();
 	direct_emitter_samples = RID();
 	RendererRD::DirectResampler *resampler = RendererRD::DirectResampler::get_singleton();
-	if (rb_data.is_valid() && !(p_use_direct_lights && p_render_data->scene_data->view_count == 1 && p_render_data->cluster_buffer.is_valid())) {
+	if (rb_data.is_valid() && !get_gi_hold() && !(p_use_direct_lights && p_render_data->scene_data->view_count == 1 && p_render_data->cluster_buffer.is_valid())) {
 		direct_shadows->release(rb);
 		if (resampler) {
 			resampler->release(rb);
 		}
-	} else if (rb_data.is_valid()) {
+	} else if (rb_data.is_valid() && !get_gi_hold()) {
 		RENDER_TIMESTAMP("Direct Shadows");
 		RD::get_singleton()->draw_command_begin_label("Direct Shadows");
 		RendererRD::DirectShadows::FrameInput input;
@@ -2380,7 +2380,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool using_sdfgi = false;
 	bool using_voxelgi = false;
 	bool using_ddgi = false;
-	const bool using_direct_lights = !is_reflection_probe && rb_data.is_valid() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled") && RendererRD::RayScene::is_needed();
+	const bool using_direct_lights = !is_reflection_probe && rb_data.is_valid() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && !get_gi_hold() && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled") && RendererRD::RayScene::is_needed();
 	bool reverse_cull = p_render_data->scene_data->cam_transform.basis.determinant() < 0;
 	bool using_ssil = !is_reflection_probe && p_render_data->environment.is_valid() && environment_get_ssil_enabled(p_render_data->environment);
 	bool using_bounce_source = false;
@@ -2416,15 +2416,15 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			global_pipeline_data_required.use_motion_vectors = true;
 		}
 
-		if (p_render_data->voxel_gi_instances->size() > 0) {
+		if (p_render_data->voxel_gi_instances->size() > 0 && !get_gi_hold()) {
 			using_voxelgi = true;
 		}
 
 		if (p_render_data->environment.is_valid()) {
-			if (environment_get_sdfgi_enabled(p_render_data->environment) && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+			if (environment_get_sdfgi_enabled(p_render_data->environment) && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && !get_gi_hold()) {
 				using_sdfgi = true;
 			}
-			if (rb->has_custom_data(RB_SCOPE_DDGI) && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+			if (rb->has_custom_data(RB_SCOPE_DDGI) && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && !get_gi_hold()) {
 				using_ddgi = true;
 			}
 			if (environment_get_ssr_enabled(p_render_data->environment)) {
@@ -2606,7 +2606,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			case RSE::ENV_BG_COLOR: {
 				clear_color = bg_mode == RSE::ENV_BG_CLEAR_COLOR ? p_default_bg_color : environment_get_bg_color(p_render_data->environment);
 
-				if (!p_render_data->transparent_bg && (rb->has_custom_data(RB_SCOPE_FOG) || environment_get_fog_enabled(p_render_data->environment))) {
+				if (!p_render_data->transparent_bg && ((rb->has_custom_data(RB_SCOPE_FOG) && !get_gi_hold()) || environment_get_fog_enabled(p_render_data->environment))) {
 					draw_sky_fog_only = true;
 					RendererRD::MaterialStorage::get_singleton()->material_set_param(sky.sky_scene_state.fog_material, "clear_color", Variant(clear_color));
 				}
@@ -3029,7 +3029,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			float media_fog_energy = environment_get_fog_light_energy(media_env) * media_view.emissive_exposure_normalization;
 			media_view.fog_light_color = Vector3(media_fog_color.r, media_fog_color.g, media_fog_color.b) * media_fog_energy;
 		}
-		if (scene_state.ubo.volumetric_fog_enabled && rb->has_custom_data(RB_SCOPE_FOG)) {
+		if (scene_state.ubo.volumetric_fog_enabled && rb->has_custom_data(RB_SCOPE_FOG) && !get_gi_hold()) {
 			Ref<RendererRD::Fog::VolumetricFog> media_fog = rb->get_custom_data(RB_SCOPE_FOG);
 			media_view.volumetric_fog_enabled = media_fog.is_valid() && media_fog->fog_map.is_valid();
 			media_view.volumetric_fog = media_view.volumetric_fog_enabled ? media_fog->fog_map : RID();
@@ -3187,7 +3187,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	if (rb_data.is_valid() && (using_upscaling || using_taa)) {
-		const bool reset_history = rb->get_history_reset();
+		const bool reset_history = rb->get_history_reset() || rb->get_history_cut();
 
 		if (scale_type == SCALE_FSR2) {
 			rb_data->ensure_fsr2(fsr2_effect);
@@ -4488,7 +4488,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.binding = 33;
 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID vfog;
-		if (rb_data.is_valid() && rb->has_custom_data(RB_SCOPE_FOG)) {
+		if (rb_data.is_valid() && rb->has_custom_data(RB_SCOPE_FOG) && !get_gi_hold()) {
 			Ref<RendererRD::Fog::VolumetricFog> fog = rb->get_custom_data(RB_SCOPE_FOG);
 			vfog = fog->fog_map;
 			if (vfog.is_null()) {
@@ -4940,6 +4940,9 @@ RenderForwardClustered *RenderForwardClustered::singleton = nullptr;
 void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, const Vector3 &p_world_position) {
 	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
 	ERR_FAIL_COND(rb.is_null());
+	if (get_gi_hold()) {
+		return;
+	}
 	Ref<RendererRD::GI::SDFGI> sdfgi;
 	if (rb->has_custom_data(RB_SCOPE_SDFGI)) {
 		sdfgi = rb->get_custom_data(RB_SCOPE_SDFGI);
@@ -4986,6 +4989,9 @@ void RenderForwardClustered::sdfgi_update(const Ref<RenderSceneBuffers> &p_rende
 int RenderForwardClustered::sdfgi_get_pending_region_count(const Ref<RenderSceneBuffers> &p_render_buffers) const {
 	Ref<RenderSceneBuffersRD> rb = p_render_buffers;
 	ERR_FAIL_COND_V(rb.is_null(), 0);
+	if (get_gi_hold()) {
+		return 0;
+	}
 
 	if (!rb->has_custom_data(RB_SCOPE_SDFGI)) {
 		return 0;
