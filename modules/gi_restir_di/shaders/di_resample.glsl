@@ -1371,9 +1371,15 @@ bool di_emitter_hold(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 
 void write_empty(ivec2 p_pixel) {
 #ifdef DI_EMITTERS
-	di_emitter_clear_block(p_pixel, 0u);
 #ifdef DI_EMITTER_TEMPORAL
+	di_emitter_clear(p_pixel, 0u);
 	di_emitter_history_store(p_pixel, uvec4(0u), vec4(0.0), vec4(0.0), uvec4(0u));
+#else
+	if (params.emitter_half == 0u) {
+		di_emitter_clear(p_pixel, 0u);
+	} else if (((p_pixel.x & 1) == 0) && ((p_pixel.y & 1) == 0)) {
+		di_emitter_clear_block(p_pixel, 0u);
+	}
 #endif
 #endif
 #ifndef MODE_SPATIAL

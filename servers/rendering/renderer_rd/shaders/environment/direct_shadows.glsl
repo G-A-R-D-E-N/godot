@@ -832,17 +832,18 @@ void main() {
 			emitter_visible = 1.0;
 			emitter_traces = 0u;
 			if (params.count != 0u) {
+				const float receiver_camera_distance = length(anchored - ray_scene.camera_to_anchor);
 				atomicAdd(counters.emitter_backface, 1u);
-				if (receiver_omni_distance < 1.0) {
+				if (receiver_camera_distance < 1.0) {
 					atomicAdd(counters.back_005, 1u);
-				} else if (receiver_omni_distance < 3.0) {
+				} else if (receiver_camera_distance < 3.0) {
 					atomicAdd(counters.back_030, 1u);
-				} else if (receiver_omni_distance < 10.0) {
+				} else if (receiver_camera_distance < 10.0) {
 					atomicAdd(counters.back_200, 1u);
 				} else {
 					atomicAdd(counters.back_far, 1u);
 				}
-				if (receiver_omni_distance < 3.0) {
+				if (receiver_camera_distance < 3.0) {
 					if (dot(normal, view) < 0.0) {
 						atomicAdd(counters.near3_backface_back_cam, 1u);
 					} else {

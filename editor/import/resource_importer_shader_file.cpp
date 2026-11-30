@@ -145,7 +145,7 @@ Error ResourceImporterShaderFile::import(ResourceUID::ID p_source_id, const Stri
 	}
 
 	Error save_err = ResourceSaver::save(shader_file, p_save_path + ".res");
-	if (err == OK && save_err == OK) {
+	if (save_err == OK) {
 		Vector<String> keys;
 		for (const KeyValue<String, String> &E : ctx.include_md5s) {
 			keys.push_back(E.key);

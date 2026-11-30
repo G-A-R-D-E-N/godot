@@ -544,7 +544,8 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	params.world_per_pixel = (quarter ? 4.0f : 2.0f) * Math::abs(float(inverse.columns[1][1])) / float(size.y);
 	constexpr uint32_t rest_arm = 15;
 	constexpr uint32_t rest_print = 31;
-	params.count = (viewport->counted ? 1u : 0u) | (viewport->debug_rest.counting(rest_arm, rest_print) ? 2u : 0u);
+	const bool debug_readback = bool(GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/debug_reuse_readback"));
+	params.count = (viewport->counted ? 1u : 0u) | ((debug_readback && viewport->debug_rest.counting(rest_arm, rest_print)) ? 2u : 0u);
 	const Vector3 ray_anchor = RayScene::get_singleton()->get_anchor();
 	params.anchor[0] = ray_anchor.x;
 	params.anchor[1] = ray_anchor.y;
@@ -555,7 +556,6 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 		rd->buffer_clear(counter_buffer, 0, COUNTER_BYTES);
 	}
 	{
-		const bool debug_readback = bool(GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/debug_reuse_readback"));
 		const bool counters_due = debug_readback && viewport->debug_rest.due(p_input.camera, rest_print);
 		if (debug_readback && !viewport->counted && viewport->debug_rest.armed(rest_arm)) {
 			rd->buffer_clear(counter_buffer, 0, COUNTER_BYTES);
@@ -587,7 +587,6 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 					const int hist_bytes = int((EMITTER_HIT_INSTANCES + 1) * 16 * uint32_t(sizeof(uint32_t)));
 					if (hist.size() >= hist_bytes) {
 						const uint32_t *hits = reinterpret_cast<const uint32_t *>(hist.ptr());
-						print_line(vformat("DIRECT_EMITTERS blocker: instance 1225 hits %d", int(hits[1225 * 16])));
 						int printed[8] = { -1, -1, -1, -1, -1, -1, -1, -1 };
 						for (int pass = 0; pass < 8; pass++) {
 							int best = -1;

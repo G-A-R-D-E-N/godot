@@ -374,7 +374,7 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	sampler_lab.serve();
 #endif
 	const Settings settings = get_project_settings();
-	const bool debug_readback = bool(GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/debug_reuse_readback")));
+	const bool debug_readback = settings.emitter_debug_reuse_readback;
 	if (debug_readback) {
 		static bool rdi_settings_printed = false;
 		if (!rdi_settings_printed) {
@@ -484,12 +484,12 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		}
 		rb->create_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_ENTRIES, RD::DATA_FORMAT_R32_UINT, RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, size, settings.head + 3 * settings.tail_samples, 1, true);
 		rb->create_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_RECORD, RD::DATA_FORMAT_R32G32_UINT, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT, RD::TEXTURE_SAMPLES_1, size, settings.tail_samples + 1 + (emitter_active ? 1 : 0), 1, true);
-		{
+		if (debug_readback) {
 			static bool rdi_temporal_printed = false;
 			if (!rdi_temporal_printed) {
 				rdi_temporal_printed = true;
 				const bool want_temporal = GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/temporal");
-				print_line(vformat("DIRECT_EMITTERS temporal: setting %s history %s", want_temporal, want_temporal ? "allocated" : "off"));
+				print_verbose(vformat("DIRECT_EMITTERS temporal: setting %s history %s", want_temporal, want_temporal ? "allocated" : "off"));
 			}
 		}
 		if (emitter_temporal) {

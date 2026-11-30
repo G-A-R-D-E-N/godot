@@ -954,30 +954,22 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 	const Variant gi_value = material_storage->material_get_param(p_material, SNAME("gi_emission"));
 	Color gi_emission;
 	const bool gi_present = _param_color(gi_value, gi_emission);
-	const Variant color_value = material_storage->material_get_declared_param(p_material, SNAME("emission_color"));
-	Color authored_color;
-	const bool color_present = _param_color(color_value, authored_color);
-	const float authored_luminance = _param_float(material_storage->material_get_declared_param(p_material, SNAME("emission_luminance")), 0.0f);
-	int branch = 0;
 	if (RayScene::emission_has_value(gi_present ? gi_emission : Color())) {
-		branch = 1;
 		_store_color(r_material.emission, gi_emission, emission_scale);
 	} else if (_param_color(material_storage->material_get_declared_param(p_material, SNAME("emission_color")), emission)) {
-		branch = 2;
 		const float luminance = _param_float(material_storage->material_get_declared_param(p_material, SNAME("emission_luminance")), 0.0f);
 		const float bounce = _param_float(material_storage->material_get_declared_param(p_material, SNAME("emission_bounce_weight")), 1.0f);
 		emission = emission.srgb_to_linear();
 		const float multiplier = luminance * bounce * emission_scale;
 		_store_color(r_material.emission, emission, multiplier);
 	} else if (_param_color(material_storage->material_get_declared_param(p_material, SNAME("emission")), emission)) {
-		branch = 3;
 		const float multiplier = _param_float(material_storage->material_get_declared_param(p_material, SNAME("emission_energy")), 1.0f);
 		emission = emission.srgb_to_linear();
 		_store_color(r_material.emission, emission, multiplier);
 	}
 	if (emission_debug_logged < 32 && gi_present && !RayScene::emission_has_value(gi_emission) && RayScene::emission_has_value(Color(r_material.emission[0], r_material.emission[1], r_material.emission[2]))) {
 		emission_debug_logged++;
-		print_line(vformat("Ray scene emission debug: mesh \"%s\" surface %d gi_emission type %d value %s -> authored fallback %.3f %.3f %.3f", MeshStorage::get_singleton()->mesh_get_path(p_mesh), int(p_surface), int(gi_value.get_type()), String(gi_value), r_material.emission[0], r_material.emission[1], r_material.emission[2]));
+		print_verbose(vformat("Ray scene emission debug: mesh \"%s\" surface %d gi_emission type %d value %s -> authored fallback %.3f %.3f %.3f", MeshStorage::get_singleton()->mesh_get_path(p_mesh), int(p_surface), int(gi_value.get_type()), String(gi_value), r_material.emission[0], r_material.emission[1], r_material.emission[2]));
 	}
 	r_material.emission_mean_luminance = 0.2126f * r_material.emission[0] + 0.7152f * r_material.emission[1] + 0.0722f * r_material.emission[2];
 	if (material_storage->material_get_declared_param(p_material, SNAME("use_emission_mask_texture")).booleanize()) {
@@ -1009,6 +1001,7 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 			r_material.emission_flags |= EMISSION_FLAG_TEXTURE_RANGES;
 		}
 		r_material.emission_texel_scale = emission_scale;
+		const float authored_luminance = _param_float(material_storage->material_get_declared_param(p_material, SNAME("emission_luminance")), 0.0f);
 		if (!(r_material.emission_flags & EMISSION_FLAG_TEXTURE_RANGES) && authored_luminance > 0.0f) {
 			const float bounce = _param_float(material_storage->material_get_declared_param(p_material, SNAME("emission_bounce_weight")), 1.0f);
 			r_material.emission_texel_scale = authored_luminance * bounce * emission_scale;
