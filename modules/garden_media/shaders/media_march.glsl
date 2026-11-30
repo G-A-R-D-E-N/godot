@@ -24,6 +24,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define MEDIA_FLAG_VOLUMETRIC_FOG 4u
 #define MEDIA_FLAG_AERIAL 8u
 #define MEDIA_SHADOW_FADE 20.0
+#define MEDIA_FOG_ENERGY_MIN 0.001
 #define MEDIA_SUN_SHADOW_FADE 10.0
 #define MEDIA_SUN_REACH 10000.0
 #define MEDIA_BLACKBODY_SAMPLES 1024u
@@ -207,10 +208,10 @@ void main() {
 		vec3 lamp = to_world * light.position;
 		vec3 nearest = media_box_relative(vi, clamp(media_box_point(vi, light.position), vec3(0.0), extent));
 		float d = length(lamp - nearest);
-		if (d * light.inv_radius >= 1.0) {
+		if (d * light.inv_radius >= 1.0 || light.volumetric_fog_energy <= MEDIA_FOG_ENERGY_MIN) {
 			continue;
 		}
-		float score = medium_luminance(light.color) * get_omni_attenuation(max(d, voxel), light.inv_radius, light.attenuation);
+		float score = medium_luminance(light.color) * light.volumetric_fog_energy * get_omni_attenuation(max(d, voxel), light.inv_radius, light.attenuation);
 		if (spot) {
 			score *= media_pick_cone(normalize(to_world * light.direction), centre - lamp, radius, light.cone_angle, light.cone_attenuation);
 		}
@@ -699,11 +700,12 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 					total += media_area_light(li, p, ray_dir, mp) * params.area_scale;
 					continue;
 				}
+				float fog = kind == 0u ? omni_lights.data[li].volumetric_fog_energy : spot_lights.data[li].volumetric_fog_energy;
 				vec3 light_pos = kind == 0u ? omni_lights.data[li].position : spot_lights.data[li].position;
 				float inv_radius = kind == 0u ? omni_lights.data[li].inv_radius : spot_lights.data[li].inv_radius;
 				vec3 to_light = light_pos - p;
 				float d = length(to_light);
-				if (d * inv_radius >= 1.0) {
+				if (d * inv_radius >= 1.0 || fog <= MEDIA_FOG_ENERGY_MIN) {
 					continue;
 				}
 				vec3 l = to_light / max(d, 1.0e-4);
@@ -732,7 +734,7 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 					continue;
 				}
 				vec3 tau = p_tau.valid && k < MEDIA_LAMP_SLOTS && d > p_tau.near ? media_tau_lerp(p_tau, k) : media_optical_depth(p, light_pos);
-				total += color * (attenuation * shadow) * media_scatter(mp, dot(l, ray_dir), tau, media_octaves(true));
+				total += color * (attenuation * shadow * fog) * media_scatter(mp, dot(l, ray_dir), tau, media_octaves(true));
 			}
 		}
 	}
@@ -904,7 +906,7 @@ vec3 media_ms_light(vec3 p, uint p_v, uint p_slot, vec3 p_local, float p_delta, 
 		if (shadow <= 0.0) {
 			continue;
 		}
-		total += light.color * (attenuation * shadow) * exp(-p_delta * media_tau(p_at + k));
+		total += light.color * (attenuation * shadow * light.volumetric_fog_energy) * exp(-p_delta * media_tau(p_at + k));
 	}
 	vec3 sun = vec3(0.0);
 	for (uint i = 0u; i < params.directional_light_count; i++) {
