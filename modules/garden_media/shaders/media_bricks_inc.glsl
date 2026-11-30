@@ -1,6 +1,8 @@
 #ifndef MEDIA_BRICKS_INC_GLSL
 #define MEDIA_BRICKS_INC_GLSL
 
+#include "medium_contract_inc.glsl"
+
 #define MEDIA_BRICK_CELLS 8u
 #define MEDIA_BRICK_SAMPLES 9u
 #define MEDIA_SPLAT_SCALE 4096.0
