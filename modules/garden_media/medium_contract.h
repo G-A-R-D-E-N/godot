@@ -62,6 +62,7 @@ struct Medium {
 	float forward_weight = 1.0f;
 	float draine_alpha = 0.0f;
 	float temperature_scale = 0.0f;
+	bool display_emission = false;
 
 	static Medium from_albedo(const Vector3 &p_extinction_per_m, const Vector3 &p_albedo);
 	Vector3 extinction_per_m() const { return scattering_per_m + absorption_per_m; }

@@ -1177,6 +1177,11 @@ void main() {
 					if (m.emission.w > 0.0 && sampled.y > 0.0) {
 						glow = m.sigma_a.rgb * (density * m.emission.w) * media_blackbody(sampled.y / density);
 					}
+					if ((m.flags.y & MEDIUM_EMISSION_DISPLAY) != 0u) {
+						float unexposed = 1.0 / max(params.emissive_exposure, 1.0e-12);
+						m.emission.rgb *= unexposed;
+						glow *= unexposed;
+					}
 					medium_accumulate(mp, m, density, glow);
 					ambient_in += m.sigma_s.rgb * density * media_ambient_at(v, pb, vi.extent.xyz);
 					if (params.ms_grid != 0u) {

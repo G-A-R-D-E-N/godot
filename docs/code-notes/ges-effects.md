@@ -6,6 +6,7 @@
 - Units are meters. `scattering_per_m` (σs) and `absorption_per_m` (σa) are RGB coefficients in 1/m at density 1, in the renderer's linear Rec.709 primaries; σt = σs + σa.
 - `emission` is radiance added per meter of path (dL/ds) at density 1, in nits per meter, since the game runs with physical light units.
 - A temperature channel adds σa · Le(T) · `temperature_scale`. That is Kirchhoff's law: an absorbing medium at temperature T emits what it absorbs. Le(T) is `blackbody_radiance_nits`.
+- `display_emission` (`MediumMaterial.emission_display_referred`, `flags[1]` bit 0 on the GPU) makes both emission terms display values, as FO4's effect cards are: the march divides them by the camera's exposure normalisation before it multiplies all emission by it, so the glow reads the same on screen at any EV. Converted FO4 flames use it to keep the vanilla card's on-screen strength (parity); everything else stays physical.
 - Weather's cloud medium is in 1/km (`RegionalMedium.cs`). An adapter divides by 1000.
 - Phase kinds: isotropic, HG(g), two-term HG (g_forward, g_back, forward_weight), and Draine (g, alpha).
   - Each normalizes to 1 over the sphere. `phase_integral` checks this numerically.
@@ -127,6 +128,7 @@
 - **Each step:**
   - sums σs, σt, emission and the phase lobes of every medium present (`medium_accumulate`);
   - for a medium with `temperature_scale` above 0, adds σa · density · Le(T) · `temperature_scale` to its emission, with T = heat / density from the atlas (Kirchhoff, as in the contract), clamped to the table's 6000 K;
+  - for a medium with `display_emission`, divides its constant and temperature emission by `emissive_exposure`, so the later multiply by it cancels;
   - adds ambient in-scattering from the instance's grid;
   - adds lamp and sun in-scattering, each through `media_scatter` (multiple scattering, below).
 - **Lamps:**

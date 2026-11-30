@@ -89,6 +89,11 @@ void MediumMaterial::set_temperature_scale(float p_scale) {
 	emit_changed();
 }
 
+void MediumMaterial::set_emission_display_referred(bool p_enabled) {
+	emission_display_referred = p_enabled;
+	emit_changed();
+}
+
 GardenMedia::Medium MediumMaterial::to_medium() const {
 	Vector3 sigma_t = Vector3(extinction_tint.r, extinction_tint.g, extinction_tint.b) * extinction;
 	GardenMedia::Medium m = GardenMedia::Medium::from_albedo(sigma_t, Vector3(albedo.r, albedo.g, albedo.b));
@@ -99,6 +104,7 @@ GardenMedia::Medium MediumMaterial::to_medium() const {
 	m.forward_weight = forward_weight;
 	m.draine_alpha = draine_alpha;
 	m.temperature_scale = temperature_scale;
+	m.display_emission = emission_display_referred;
 	return m;
 }
 
@@ -125,6 +131,8 @@ void MediumMaterial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_draine_alpha"), &MediumMaterial::get_draine_alpha);
 	ClassDB::bind_method(D_METHOD("set_temperature_scale", "scale"), &MediumMaterial::set_temperature_scale);
 	ClassDB::bind_method(D_METHOD("get_temperature_scale"), &MediumMaterial::get_temperature_scale);
+	ClassDB::bind_method(D_METHOD("set_emission_display_referred", "enabled"), &MediumMaterial::set_emission_display_referred);
+	ClassDB::bind_method(D_METHOD("is_emission_display_referred"), &MediumMaterial::is_emission_display_referred);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "extinction", PROPERTY_HINT_RANGE, "0,100,0.001,or_greater,suffix:1/m"), "set_extinction", "get_extinction");
 	ADD_PROPERTY(PropertyInfo(Variant::COLOR, "extinction_tint", PROPERTY_HINT_COLOR_NO_ALPHA), "set_extinction_tint", "get_extinction_tint");
@@ -137,6 +145,7 @@ void MediumMaterial::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "forward_weight", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_forward_weight", "get_forward_weight");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "draine_alpha", PROPERTY_HINT_RANGE, "0,10,0.001,or_greater"), "set_draine_alpha", "get_draine_alpha");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "temperature_scale", PROPERTY_HINT_RANGE, "0,10,0.001,or_greater"), "set_temperature_scale", "get_temperature_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "emission_display_referred"), "set_emission_display_referred", "is_emission_display_referred");
 
 	BIND_ENUM_CONSTANT(PHASE_ISOTROPIC);
 	BIND_ENUM_CONSTANT(PHASE_HENYEY_GREENSTEIN);

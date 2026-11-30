@@ -135,6 +135,7 @@ MediumParamsGPU Medium::to_gpu() const {
 	g.phase[2] = forward_weight;
 	g.phase[3] = draine_alpha;
 	g.flags[0] = uint32_t(phase);
+	g.flags[1] = display_emission ? 1u : 0u;
 	return g;
 }
 
