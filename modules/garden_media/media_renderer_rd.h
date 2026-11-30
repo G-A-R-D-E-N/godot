@@ -123,8 +123,12 @@ public:
 		uint32_t spot_count;
 		uint32_t ms_grid;
 		float multi_scatter[4];
+		uint32_t march_low[4];
+		float march_depth_sharpness;
+		float march_edge_similarity;
+		float march_pad[2];
 	};
-	static_assert(sizeof(ParamsGPU) == 432, "ParamsGPU must match Params in media_params_inc.glsl");
+	static_assert(sizeof(ParamsGPU) == 464, "ParamsGPU must match Params in media_params_inc.glsl");
 
 	struct ResolvePush {
 		uint32_t atlas_bricks[4];
@@ -136,6 +140,8 @@ public:
 		MARCH_VARIANT_AMBIENT_DDGI,
 		MARCH_VARIANT_LAMP_PICK,
 		MARCH_VARIANT_MULTISCATTER,
+		MARCH_VARIANT_MARCH_LOW,
+		MARCH_VARIANT_UPSAMPLE,
 		MARCH_VARIANT_MAX,
 	};
 
@@ -170,6 +176,9 @@ public:
 		bool multi_scatter_grid = true;
 		uint32_t multi_scatter_grid_cells = 12;
 		uint32_t multi_scatter_grid_iterations = 32;
+		uint32_t march_downscale = 2;
+		float march_depth_sharpness = 32.0f;
+		float march_edge_similarity = 0.25f;
 	};
 
 private:

@@ -8,8 +8,10 @@
 
 #if defined(MODE_AMBIENT)
 layout(local_size_x = 27, local_size_y = 1, local_size_z = 1) in;
-#elif defined(MODE_LAMP_PICK) || defined(MODE_MULTISCATTER)
+#elif defined(MODE_LAMP_PICK)
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+#elif defined(MODE_MULTISCATTER)
+layout(local_size_x = MEDIA_GRID_THREADS, local_size_y = 1, local_size_z = 1) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #endif
@@ -277,6 +279,10 @@ void main() {
 #ifndef MODE_MULTISCATTER
 layout(rgba16f, set = 0, binding = 0) uniform restrict image2D color_image;
 layout(set = 0, binding = 1) uniform texture2D depth_texture;
+#endif
+#if defined(MODE_MARCH_LOW) || defined(MODE_UPSAMPLE)
+layout(rgba16f, set = 0, binding = 39) uniform restrict image2D march_low_light;
+layout(rgba16f, set = 0, binding = 40) uniform restrict image2D march_low_transmittance;
 #endif
 layout(set = 0, binding = 2) uniform sampler nearest_sampler;
 layout(set = 0, binding = 3) uniform texture3D atlas_texture;
@@ -1075,21 +1081,27 @@ vec3 media_ms_radiance(uint p_v, vec3 p_box, vec3 p_size, vec3 p_dir_box, float 
 	return (value.rgb + p_g * flux) * MEDIUM_INV_4PI;
 }
 
-void main() {
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-	if (any(greaterThanEqual(uvec2(pixel), params.screen_size))) {
-		return;
-	}
+vec3 media_pixel_point(ivec2 p_pixel, out float r_depth) {
+	r_depth = texelFetch(sampler2D(depth_texture, nearest_sampler), p_pixel, 0).r;
+	vec2 uv = (vec2(p_pixel) + 0.5) * params.pixel_size;
+	vec4 h = params.inv_projection * vec4(uv * 2.0 - 1.0, max(r_depth, 1.0e-7), 1.0);
+	return h.xyz / h.w;
+}
+
+bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, out vec3 r_radiance, out float r_dist) {
+	r_transmittance = vec3(1.0);
+	r_fog = vec4(0.0);
+	r_radiance = vec3(0.0);
 	uint count = params.atlas_bricks.w;
-	float depth = texelFetch(sampler2D(depth_texture, nearest_sampler), pixel, 0).r;
-	vec2 uv = (vec2(pixel) + 0.5) * params.pixel_size;
-	vec4 h = params.inv_projection * vec4(uv * 2.0 - 1.0, max(depth, 1.0e-7), 1.0);
-	vec3 point = h.xyz / h.w;
+	float depth;
+	vec3 point = media_pixel_point(p_pixel, depth);
+	vec2 uv = (vec2(p_pixel) + 0.5) * params.pixel_size;
 	float surface_dist = length(point);
 	vec3 ray_dir = point / max(surface_dist, 1.0e-6);
 	if (depth <= 0.0) {
 		surface_dist = params.z_far;
 	}
+	r_dist = surface_dist;
 
 	float enter[MEDIA_PIXEL_INSTANCES];
 	float leave[MEDIA_PIXEL_INSTANCES];
@@ -1097,6 +1109,9 @@ void main() {
 	uint n = 0u;
 	for (uint v = 0u; v < count && n < MEDIA_PIXEL_INSTANCES; v++) {
 		MediaViewInstance vi = view_instances.data[v];
+		if ((vi.flags.x & MEDIA_VIEW_IN_FRUSTUM) == 0u) {
+			continue;
+		}
 		vec3 o = vec3(vi.view_to_box_x.w, vi.view_to_box_y.w, vi.view_to_box_z.w);
 		vec3 d = media_box_direction(vi, ray_dir);
 		float t0;
@@ -1113,7 +1128,7 @@ void main() {
 		}
 	}
 	if (n == 0u) {
-		return;
+		return false;
 	}
 
 	float bounds[2u * MEDIA_PIXEL_INSTANCES];
@@ -1132,8 +1147,8 @@ void main() {
 		bounds[j + 1] = key;
 	}
 
-	float jitter = fract(52.9829189 * fract(dot(vec2(pixel) + 5.588238 * float(params.frame % 64u), vec2(0.06711056, 0.00583715))));
-	uvec2 cluster_pos = uvec2(pixel) >> params.cluster_shift;
+	float jitter = fract(52.9829189 * fract(dot(vec2(p_pixel) + 5.588238 * float(params.frame % 64u), vec2(0.06711056, 0.00583715))));
+	uvec2 cluster_pos = uvec2(p_pixel) >> params.cluster_shift;
 	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32u);
 	float cutoff = params.atlas_inv_size.w;
 
@@ -1237,14 +1252,105 @@ void main() {
 	}
 
 	if (depth_weight <= 0.0 && max3(radiance) <= 0.0) {
-		return;
+		return false;
 	}
 	float representative = depth_weight > 0.0 ? depth_sum / depth_weight : bounds[0];
-	vec4 fog = media_fog(ray_dir * representative, uv);
-	vec4 color = imageLoad(color_image, pixel);
-	vec3 composed = transmittance * color.rgb + (vec3(1.0) - transmittance) * fog.rgb + fog.a * radiance;
-	imageStore(color_image, pixel, vec4(min(composed, vec3(MEDIA_HALF_MAX)), color.a));
+	r_fog = media_fog(ray_dir * representative, uv);
+	r_transmittance = transmittance;
+	r_radiance = radiance;
+	return true;
 }
+
+void media_compose(ivec2 p_pixel, vec3 p_transmittance, vec4 p_fog, vec3 p_radiance) {
+	vec4 color = imageLoad(color_image, p_pixel);
+	vec3 composed = p_transmittance * color.rgb + (vec3(1.0) - p_transmittance) * p_fog.rgb + p_fog.a * p_radiance;
+	imageStore(color_image, p_pixel, vec4(min(composed, vec3(MEDIA_HALF_MAX)), color.a));
+}
+
+#if defined(MODE_UPSAMPLE)
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(uvec2(pixel), params.screen_size))) {
+		return;
+	}
+	ivec2 low_max = ivec2(params.march_low.xy) - 1;
+	vec2 f = (vec2(pixel) - float(params.march_low.w)) / float(params.march_low.z);
+	ivec2 base = ivec2(floor(f));
+	f -= vec2(base);
+	vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+	float depth;
+	float dist = length(media_pixel_point(pixel, depth));
+	dist = min(depth <= 0.0 ? params.z_far : dist, MEDIA_HALF_MAX);
+	vec3 added = vec3(0.0);
+	vec3 transmittance = vec3(0.0);
+	float total = 0.0;
+	float best = 0.0;
+	bool empty = true;
+	for (int i = 0; i < 4; i++) {
+		ivec2 q = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), low_max);
+		vec4 light = imageLoad(march_low_light, q);
+		vec3 trans = imageLoad(march_low_transmittance, q).rgb;
+		empty = empty && max3(light.rgb) <= 0.0 && min(trans.r, min(trans.g, trans.b)) >= 1.0;
+		float similar = 1.0 / (1.0 + params.march_depth_sharpness * abs(light.a - dist) / max(dist, params.z_near));
+		best = max(best, similar);
+		float w = (bilinear[i] + 1.0e-3) * similar * similar;
+		added += w * light.rgb;
+		transmittance += w * trans;
+		total += w;
+	}
+	if (best < params.march_edge_similarity) {
+		vec4 fog;
+		vec3 radiance;
+		if (media_march_pixel(pixel, transmittance, fog, radiance, dist)) {
+			media_compose(pixel, transmittance, fog, radiance);
+		}
+		return;
+	}
+	if (empty) {
+		return;
+	}
+	vec4 color = imageLoad(color_image, pixel);
+	imageStore(color_image, pixel, vec4(min(transmittance / total * color.rgb + added / total, vec3(MEDIA_HALF_MAX)), color.a));
+}
+
+#elif defined(MODE_MARCH_LOW)
+
+void main() {
+	ivec2 low = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(uvec2(low), params.march_low.xy))) {
+		return;
+	}
+	ivec2 pixel = min(low * int(params.march_low.z) + int(params.march_low.w), ivec2(params.screen_size) - 1);
+	vec3 transmittance;
+	vec4 fog;
+	vec3 radiance;
+	float dist;
+	vec3 added = vec3(0.0);
+	if (media_march_pixel(pixel, transmittance, fog, radiance, dist)) {
+		added = (vec3(1.0) - transmittance) * fog.rgb + fog.a * radiance;
+	}
+	imageStore(march_low_light, low, vec4(min(added, vec3(MEDIA_HALF_MAX)), min(dist, MEDIA_HALF_MAX)));
+	imageStore(march_low_transmittance, low, vec4(transmittance, 1.0));
+}
+
+#else
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(uvec2(pixel), params.screen_size))) {
+		return;
+	}
+	vec3 transmittance;
+	vec4 fog;
+	vec3 radiance;
+	float dist;
+	if (media_march_pixel(pixel, transmittance, fog, radiance, dist)) {
+		media_compose(pixel, transmittance, fog, radiance);
+	}
+}
+
+#endif
 
 #endif
 
