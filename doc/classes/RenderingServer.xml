@@ -4604,7 +4604,7 @@
 			<param index="0" name="viewport" type="RID" />
 			<param index="1" name="hold" type="bool" />
 			<description>
-				If [param hold] is [code]true[/code], the viewport stops updating its world-space lighting history: dynamic GI (DDGI, surfel GI and ray-traced GI), ray-traced direct lights, the shared ray scene and volumetric fog. Their state is kept as it was, so they resume unchanged when the hold is released. Camera effects such as auto exposure, local exposure, glow and tonemapping keep running. While held, and on the first frame after the hold is released, the viewport renders without TAA jitter and cuts its temporal history (TAA, FSR2, screen-space effects, ray-traced GI and volumetric fog), so nothing from the held frames carries over; exposure history is kept. Use it while a viewport only shows an image rendered elsewhere.
+				If [param hold] is [code]true[/code], the viewport stops updating its world-space lighting history: dynamic GI (DDGI, surfel GI, SDFGI, VoxelGI and ray-traced GI), ray-traced direct lights, the shared ray scene and volumetric fog. Their state is kept as it was, so they resume unchanged when the hold is released. Camera effects such as auto exposure, local exposure, glow and tonemapping keep running. While held, and on the first frame after the hold is released, the viewport renders without TAA jitter and cuts its temporal history (TAA, FSR2, MetalFX, screen-space effects, ray-traced GI and volumetric fog), so nothing from the held frames carries over; exposure history is kept. Use it while a viewport only shows an image rendered elsewhere.
 			</description>
 		</method>
 		<method name="viewport_set_global_canvas_transform">

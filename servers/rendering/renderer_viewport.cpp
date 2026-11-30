@@ -332,7 +332,7 @@ void RendererViewport::_draw_3d(Viewport *p_viewport) {
 	}
 
 	float screen_mesh_lod_threshold = p_viewport->mesh_lod_threshold / float(p_viewport->size.width);
-	RSG::scene->render_camera(p_viewport->render_buffers, p_viewport->camera, p_viewport->scenario, p_viewport->self, p_viewport->internal_size, p_viewport->gi_hold ? 0 : p_viewport->jitter_phase_count, screen_mesh_lod_threshold, p_viewport->shadow_atlas, p_viewport->window_output_max_value, &p_viewport->render_info);
+	RSG::scene->render_camera(p_viewport->render_buffers, p_viewport->camera, p_viewport->scenario, p_viewport->self, p_viewport->internal_size, (p_viewport->gi_hold || p_viewport->gi_hold_drawn) ? 0 : p_viewport->jitter_phase_count, screen_mesh_lod_threshold, p_viewport->shadow_atlas, p_viewport->window_output_max_value, &p_viewport->render_info);
 	p_viewport->gi_hold_drawn = p_viewport->gi_hold;
 
 	RENDER_TIMESTAMP("< Render 3D Scene");
@@ -690,6 +690,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
 			if (!can_draw_3d) {
 				RSG::scene->render_empty_scene(p_viewport->render_buffers, p_viewport->scenario, p_viewport->shadow_atlas, p_viewport->window_output_max_value);
+				p_viewport->gi_hold_drawn = p_viewport->gi_hold;
 			} else {
 				_draw_3d(p_viewport);
 			}
@@ -739,6 +740,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 				RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
 				if (!can_draw_3d) {
 					RSG::scene->render_empty_scene(p_viewport->render_buffers, p_viewport->scenario, p_viewport->shadow_atlas, p_viewport->window_output_max_value);
+					p_viewport->gi_hold_drawn = p_viewport->gi_hold;
 				} else {
 					_draw_3d(p_viewport);
 				}
@@ -755,6 +757,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
 			if (!can_draw_3d) {
 				RSG::scene->render_empty_scene(p_viewport->render_buffers, p_viewport->scenario, p_viewport->shadow_atlas, p_viewport->window_output_max_value);
+				p_viewport->gi_hold_drawn = p_viewport->gi_hold;
 			} else {
 				_draw_3d(p_viewport);
 			}
