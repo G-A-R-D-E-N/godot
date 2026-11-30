@@ -279,6 +279,10 @@ public:
 	bool get_history_reset() const { return history_reset; }
 	bool get_history_discard() const { return history_discard; }
 	bool get_history_cut() const { return history_cut; }
+	void cut_history() {
+		history_cut = true;
+		history_discard = true;
+	}
 	bool update_gi_sky(RID p_sky) {
 		const bool changed = gi_sky_known && gi_sky != p_sky;
 		gi_sky = p_sky;

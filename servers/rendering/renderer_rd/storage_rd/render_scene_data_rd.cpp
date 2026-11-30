@@ -313,6 +313,14 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 
 	uniform_buffer = p_uniform_buffer;
 	current_exposure_normalization = ubo.emissive_exposure_normalization;
+	current_ambient = AmbientState();
+	if (ubo.flags & SCENE_DATA_FLAGS_USE_AMBIENT_LIGHT) {
+		current_ambient.color = Vector3(ubo.ambient_light_color_energy[0], ubo.ambient_light_color_energy[1], ubo.ambient_light_color_energy[2]);
+		if (ubo.flags & SCENE_DATA_FLAGS_USE_AMBIENT_CUBEMAP) {
+			current_ambient.sky_mix = ubo.ambient_color_sky_mix;
+			current_ambient.sky_energy = ubo.ambient_light_color_energy[3] * ubo.IBL_exposure_normalization;
+		}
+	}
 	RD::get_singleton()->buffer_update(uniform_buffer, 0, sizeof(UBODATA), &ubo);
 }
 

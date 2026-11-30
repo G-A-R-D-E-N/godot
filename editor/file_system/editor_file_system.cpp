@@ -563,10 +563,7 @@ bool EditorFileSystem::_is_test_for_reimport_needed(const String &p_path, uint64
 	// The idea here is to trust the cache. If the last modification times in the cache correspond
 	// to the last modification times of the files on disk, it means the files have not changed since
 	// the last import, and the files in .godot/imported (p_import_dest_paths) should all be valid.
-	if (p_last_modification_time != p_modification_time) {
-		return true;
-	}
-	if (p_last_import_modification_time != p_import_modification_time) {
+	if (p_last_modification_time != p_modification_time || p_last_import_modification_time != p_import_modification_time) {
 		return true;
 	}
 	if (reimport_on_missing_imported_files) {
@@ -575,6 +572,9 @@ bool EditorFileSystem::_is_test_for_reimport_needed(const String &p_path, uint64
 				return true;
 			}
 		}
+	}
+	if (p_path.get_extension().nocasecmp_to("glsl") == 0 && !ResourceFormatImporter::get_singleton()->are_import_settings_valid(p_path)) {
+		return true;
 	}
 	return false;
 }

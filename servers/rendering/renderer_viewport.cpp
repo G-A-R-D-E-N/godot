@@ -332,7 +332,8 @@ void RendererViewport::_draw_3d(Viewport *p_viewport) {
 	}
 
 	float screen_mesh_lod_threshold = p_viewport->mesh_lod_threshold / float(p_viewport->size.width);
-	RSG::scene->render_camera(p_viewport->render_buffers, p_viewport->camera, p_viewport->scenario, p_viewport->self, p_viewport->internal_size, p_viewport->jitter_phase_count, screen_mesh_lod_threshold, p_viewport->shadow_atlas, p_viewport->window_output_max_value, &p_viewport->render_info);
+	RSG::scene->render_camera(p_viewport->render_buffers, p_viewport->camera, p_viewport->scenario, p_viewport->self, p_viewport->internal_size, (p_viewport->gi_hold || p_viewport->gi_hold_drawn) ? 0 : p_viewport->jitter_phase_count, screen_mesh_lod_threshold, p_viewport->shadow_atlas, p_viewport->window_output_max_value, &p_viewport->render_info);
+	p_viewport->gi_hold_drawn = p_viewport->gi_hold;
 
 	RENDER_TIMESTAMP("< Render 3D Scene");
 #endif // _3D_DISABLED
@@ -689,6 +690,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
 			if (!can_draw_3d) {
 				RSG::scene->render_empty_scene(p_viewport->render_buffers, p_viewport->scenario, p_viewport->shadow_atlas, p_viewport->window_output_max_value);
+				p_viewport->gi_hold_drawn = p_viewport->gi_hold;
 			} else {
 				_draw_3d(p_viewport);
 			}
@@ -738,6 +740,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 				RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
 				if (!can_draw_3d) {
 					RSG::scene->render_empty_scene(p_viewport->render_buffers, p_viewport->scenario, p_viewport->shadow_atlas, p_viewport->window_output_max_value);
+					p_viewport->gi_hold_drawn = p_viewport->gi_hold;
 				} else {
 					_draw_3d(p_viewport);
 				}
@@ -754,6 +757,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
 			if (!can_draw_3d) {
 				RSG::scene->render_empty_scene(p_viewport->render_buffers, p_viewport->scenario, p_viewport->shadow_atlas, p_viewport->window_output_max_value);
+				p_viewport->gi_hold_drawn = p_viewport->gi_hold;
 			} else {
 				_draw_3d(p_viewport);
 			}
@@ -924,6 +928,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 
 				// render...
 				RSG::scene->set_debug_draw_mode(vp->debug_draw);
+				RSG::scene->set_gi_hold(vp->gi_hold, vp->gi_hold || vp->gi_hold_drawn);
 
 				// and draw viewport
 				_draw_viewport(vp);
@@ -951,6 +956,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 #endif // XR_DISABLED
 		{
 			RSG::scene->set_debug_draw_mode(vp->debug_draw);
+			RSG::scene->set_gi_hold(vp->gi_hold, vp->gi_hold || vp->gi_hold_drawn);
 
 			// render standard mono camera
 			_draw_viewport(vp);
@@ -996,6 +1002,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 	}
 
 	RSG::scene->set_debug_draw_mode(RSE::VIEWPORT_DEBUG_DRAW_DISABLED);
+	RSG::scene->set_gi_hold(false, false);
 
 	total_objects_drawn = objects_drawn;
 	total_vertices_drawn = vertices_drawn;
@@ -1580,6 +1587,12 @@ int RendererViewport::viewport_get_render_info(RID p_viewport, RSE::ViewportRend
 	}
 
 	return viewport->render_info.info[p_type][p_info];
+}
+
+void RendererViewport::viewport_set_gi_hold(RID p_viewport, bool p_hold) {
+	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
+	ERR_FAIL_NULL(viewport);
+	viewport->gi_hold = p_hold;
 }
 
 void RendererViewport::viewport_set_debug_draw(RID p_viewport, RSE::ViewportDebugDraw p_draw) {

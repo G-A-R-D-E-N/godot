@@ -125,6 +125,7 @@ layout(set = MATERIAL_UNIFORM_SET, binding = 0, std140) uniform MaterialUniforms
 #endif
 
 float global_time;
+bool in_previous_frame = false;
 
 #ifdef MODE_DUAL_PARABOLOID
 
@@ -800,6 +801,7 @@ void main() {
 			prev_vertex);
 
 	global_time = scene_data_block.prev_data.time;
+	in_previous_frame = true;
 	vertex_shader(prev_vertex,
 #ifdef NORMAL_USED
 			prev_normal,
@@ -843,6 +845,7 @@ void main() {
 
 	// Current vertex.
 	global_time = scene_data_block.data.time;
+	in_previous_frame = false;
 	vertex_shader(vertex,
 #ifdef NORMAL_USED
 			normal,
@@ -994,6 +997,7 @@ mat4 motion_prev_projection_matrix() {
 #endif
 
 #define global_time scene_data_block.data.time
+#define in_previous_frame false
 
 #if defined(ENABLE_SSS) && defined(ENABLE_TRANSMITTANCE)
 //both required for transmittance to be enabled
@@ -1341,14 +1345,14 @@ float direct_tail_pass(uint p_flags, vec3 p_live_color, int p_pass) {
 #endif
 
 float specular_occlusion_cone(float p_ao, float p_roughness, vec3 p_bent_normal, vec3 p_reflection) {
-	float cos_a_v = sqrt(1.0 - p_ao);
+	float cos_a_v = sqrt(1.0 - clamp(p_ao, 0.0, 1.0));
 	float limited_roughness = max(p_roughness, 0.01);
 	float cos_a_s = exp2((-log(10.0) / log(2.0)) * limited_roughness * limited_roughness);
 	float cos_b = dot(p_bent_normal, p_reflection);
 
-	float r1 = acos(cos_a_v);
-	float r2 = acos(cos_a_s);
-	float d = acos(cos_b);
+	float r1 = acos(clamp(cos_a_v, -1.0, 1.0));
+	float r2 = acos(clamp(cos_a_s, -1.0, 1.0));
+	float d = acos(clamp(cos_b, -1.0, 1.0));
 	float area = 0.0;
 
 	if (d <= max(r1, r2) - min(r1, r2)) {
@@ -1395,6 +1399,97 @@ vec3 encode24(vec3 v) {
 
 float dithered_instance_fade_noise(vec2 p) {
 	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+}
+
+#ifdef USE_MULTIVIEW
+#define TRANSPARENT_SSR_DEPTH(m_uv) textureLod(sampler2DArray(depth_buffer, SAMPLER_NEAREST_CLAMP), vec3(m_uv, ViewIndex), 0.0).r
+#define TRANSPARENT_SSR_COLOR(m_uv, m_lod) textureLod(sampler2DArray(color_buffer, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec3(m_uv, ViewIndex), m_lod).rgb
+#else
+#define TRANSPARENT_SSR_DEPTH(m_uv) textureLod(sampler2D(depth_buffer, SAMPLER_NEAREST_CLAMP), m_uv, 0.0).r
+#define TRANSPARENT_SSR_COLOR(m_uv, m_lod) textureLod(sampler2D(color_buffer, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), m_uv, m_lod).rgb
+#endif
+
+bool transparent_ssr_scene_z(vec2 p_uv, mat4 p_inv_projection, out float r_z) {
+	float depth = TRANSPARENT_SSR_DEPTH(p_uv);
+	vec4 v = p_inv_projection * vec4(p_uv * 2.0 - 1.0, depth, 1.0);
+	r_z = v.z / v.w;
+	return depth > 0.0;
+}
+
+vec3 transparent_ssr_project(vec3 p_view, mat4 p_projection) {
+	vec4 c = p_projection * vec4(p_view, 1.0);
+	if (c.w <= 1e-6) {
+		return vec3(-1.0, -1.0, 0.0);
+	}
+	return vec3(c.xy / c.w * 0.5 + 0.5, c.w);
+}
+
+bool transparent_ssr_is_hit(vec3 p_point, float p_step, mat4 p_projection, mat4 p_inv_projection) {
+	vec3 s = transparent_ssr_project(p_point, p_projection);
+	float scene_z;
+	if (!transparent_ssr_scene_z(s.xy, p_inv_projection, scene_z)) {
+		return false;
+	}
+	float delta = scene_z - p_point.z;
+	return delta > max(0.01, -p_point.z * 0.001) && delta < max(0.25, p_step) - p_point.z * 0.02;
+}
+
+vec4 transparent_ssr_trace(vec3 p_vertex, vec3 p_normal, vec3 p_view, float p_roughness, mat4 p_projection, mat4 p_inv_projection, vec2 p_pixel_size, float p_frame) {
+	const int steps = 32;
+	const int refine_steps = 4;
+	const float max_distance = 64.0;
+	vec3 dir = reflect(-p_view, p_normal);
+	if (dir.z >= 0.75) {
+		return vec4(0.0);
+	}
+	vec3 origin = p_vertex + p_normal * max(0.02, -p_vertex.z * 0.002);
+	float ray_length = max_distance;
+	if (dir.z > 1e-4) {
+		ray_length = min(ray_length, max(-0.1 - origin.z, 0.0) / dir.z);
+	}
+	if (ray_length <= 0.0) {
+		return vec4(0.0);
+	}
+	float jitter = dithered_instance_fade_noise(gl_FragCoord.xy + vec2(5.588238) * p_frame);
+	float prev_t = 0.0;
+	float hit_t = -1.0;
+	for (int i = 0; i < steps; i++) {
+		float f = (float(i) + jitter) / float(steps);
+		float t = ray_length * f * f;
+		vec3 p = origin + dir * t;
+		vec2 uv = transparent_ssr_project(p, p_projection).xy;
+		if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+			break;
+		}
+		if (transparent_ssr_is_hit(p, abs(dir.z) * (t - prev_t), p_projection, p_inv_projection)) {
+			hit_t = t;
+			break;
+		}
+		prev_t = t;
+	}
+	if (hit_t < 0.0) {
+		return vec4(0.0);
+	}
+	float lo = prev_t;
+	float hi = hit_t;
+	float hit_step = abs(dir.z) * (hit_t - prev_t);
+	for (int i = 0; i < refine_steps; i++) {
+		float mid = 0.5 * (lo + hi);
+		if (transparent_ssr_is_hit(origin + dir * mid, hit_step, p_projection, p_inv_projection)) {
+			hi = mid;
+		} else {
+			lo = mid;
+		}
+	}
+	vec3 hit_clip = transparent_ssr_project(origin + dir * hi, p_projection);
+	vec2 hit_uv = hit_clip.xy;
+	vec2 edge = smoothstep(vec2(0.0), vec2(0.08), hit_uv) * smoothstep(vec2(0.0), vec2(0.08), vec2(1.0) - hit_uv);
+	float fade = edge.x * edge.y;
+	fade *= 1.0 - smoothstep(0.75 * max_distance, max_distance, hi);
+	fade *= 1.0 - smoothstep(0.25, 0.75, dir.z);
+	float cone_px = 2.0 * p_roughness * p_roughness * hi * abs(p_projection[1][1]) * 0.5 / (max(hit_clip.z, 1e-3) * p_pixel_size.y);
+	vec3 color = TRANSPARENT_SSR_COLOR(hit_uv, log2(max(cone_px, 1.0)));
+	return vec4(color * fade, fade);
 }
 
 void fragment_shader(in SceneData scene_data) {
@@ -2106,10 +2201,12 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef INDIRECT_COAT_USED
 	if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_COAT_MATCH)) {
 		coat_match_fill = min(1.0, smoothstep(0.5, 1.0, CLEARCOAT_IBL_ROUGHNESS) / max(smoothstep(0.5, 1.0, roughness), 1e-3));
-		coat_match_ssr = smoothstep(0.5, 1.0, (CLEARCOAT_IBL_ROUGHNESS * CLEARCOAT_IBL_ROUGHNESS) / max(roughness * roughness, 1e-6));
+		const float coat_alpha2 = max(CLEARCOAT_IBL_ROUGHNESS * CLEARCOAT_IBL_ROUGHNESS, 0.01);
+		const float base_alpha2 = max(roughness * roughness, 0.01);
+		coat_match_ssr = smoothstep(0.5, 1.0, min(coat_alpha2 / base_alpha2, base_alpha2 / coat_alpha2));
 		float coat_ground = smoothstep(0.0, 0.5, -dot(scene_data.inv_view_matrix[1].xyz, reflect(-view, CLEARCOAT_NORMAL)));
 		coat_match_fill = mix(coat_match_fill, 1.0, coat_ground);
-		coat_match_ssr = mix(coat_match_ssr, 1.0, coat_ground);
+		coat_match_ssr = mix(coat_match_ssr, 1.0, coat_alpha2 > base_alpha2 ? 0.0 : coat_ground);
 	}
 	cc_ref_vec = mix(reflect(-view, CLEARCOAT_NORMAL), CLEARCOAT_NORMAL, CLEARCOAT_IBL_BEND);
 #endif
@@ -2677,7 +2774,7 @@ void fragment_shader(in SceneData scene_data) {
 			ssil = textureLod(sampler2D(ssil_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0);
 #endif
 			ssil.rgb = max(ssil.rgb, vec3(0.0));
-			ambient_occlusion = min(ambient_ao, 1.0 - ssil.a);
+			ambient_occlusion = min(ambient_ao, mix(1.0 - ssil.a, 1.0, ambient_source.y));
 		}
 		vec3 policy_ambient_light = ambient_light;
 #ifdef MULTI_BOUNCE_OCCLUSION_ENABLED
@@ -2736,10 +2833,11 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS)) {
 #ifdef USE_MULTIVIEW
-			vec3 occlusion_bent_normal = normalize(textureLod(sampler2DArray(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0).xyz * 2.0 - 1.0);
+			vec3 occlusion_bent_normal = textureLod(sampler2DArray(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0).xyz * 2.0 - 1.0;
 #else
-			vec3 occlusion_bent_normal = normalize(textureLod(sampler2D(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0).xyz * 2.0 - 1.0);
+			vec3 occlusion_bent_normal = textureLod(sampler2D(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0).xyz * 2.0 - 1.0;
 #endif
+			occlusion_bent_normal = dot(occlusion_bent_normal, occlusion_bent_normal) > 0.0 ? normalize(occlusion_bent_normal) : normal;
 			specular_occlusion = specular_occlusion_cone(specular_ao, roughness, occlusion_bent_normal, reflect(-view, normal));
 #ifdef INDIRECT_COAT_NORMAL_ACTIVE
 			cc_specular_occlusion = cc_custom ? specular_occlusion_cone(specular_ao, indirect_coat_roughness, occlusion_bent_normal, reflect(-view, cc_normal)) : specular_occlusion;
@@ -2777,7 +2875,7 @@ void fragment_shader(in SceneData scene_data) {
 		ambient_light *= ambient_weight;
 
 		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL)) {
-			ambient_light *= lighting_sources ? 1.0 : 1.0 - ssil.a;
+			ambient_light *= lighting_sources ? 1.0 : mix(1.0 - ssil.a, 1.0, ambient_source.y);
 			ambient_light += ssil.rgb * ambient_weight;
 			float ssil_share = dot(ssil.rgb * ambient_weight, vec3(0.2126, 0.7152, 0.0722)) / max(dot(ambient_light, vec3(0.2126, 0.7152, 0.0722)), 1e-6);
 			ambient_source = ambient_source * (1.0 - ssil_share) + vec4(0.0, 0.0, 0.0, ssil_share);
@@ -2793,35 +2891,43 @@ void fragment_shader(in SceneData scene_data) {
 		reflection_debug.xyz = specular_source.xyz;
 
 		//process ssr
-		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR) && bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SSR)) {
-			bool resolve_ssr = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR);
+		const bool transparent_ssr = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_SSR);
+		if ((bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR) || transparent_ssr) && bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SSR)) {
+			vec4 ssr = vec4(0.0);
+			if (transparent_ssr) {
+				if (roughness < 0.7) {
+					ssr = transparent_ssr_trace(vertex, normal, view, roughness, projection_matrix, inv_projection_matrix, scene_data.screen_pixel_size, scene_data.taa_frame_count) * smoothstep(0.0, 1.0, 1.0 - clamp((roughness - 0.6) / (0.7 - 0.6), 0.0, 1.0));
+				}
+			} else {
+				bool resolve_ssr = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR);
 
-			float ssr_mip_level = 0.0;
-			if (resolve_ssr) {
+				float ssr_mip_level = 0.0;
+				if (resolve_ssr) {
 #ifdef USE_MULTIVIEW
-				ssr_mip_level = textureLod(sampler2DArray(ssr_mip_level_buffer, SAMPLER_NEAREST_CLAMP), vec3(screen_uv, ViewIndex), 0.0).x;
+					ssr_mip_level = textureLod(sampler2DArray(ssr_mip_level_buffer, SAMPLER_NEAREST_CLAMP), vec3(screen_uv, ViewIndex), 0.0).x;
 #else
-				ssr_mip_level = textureLod(sampler2D(ssr_mip_level_buffer, SAMPLER_NEAREST_CLAMP), screen_uv, 0.0).x;
+					ssr_mip_level = textureLod(sampler2D(ssr_mip_level_buffer, SAMPLER_NEAREST_CLAMP), screen_uv, 0.0).x;
 #endif // USE_MULTIVIEW
 
-				ssr_mip_level *= 14.0;
-			}
+					ssr_mip_level *= 14.0;
+				}
 
 #ifdef USE_MULTIVIEW
-			vec4 ssr = textureLod(sampler2DArray(ssr_buffer, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec3(screen_uv, ViewIndex), ssr_mip_level);
+				ssr = textureLod(sampler2DArray(ssr_buffer, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec3(screen_uv, ViewIndex), ssr_mip_level);
 #else
-			vec4 ssr = textureLod(sampler2D(ssr_buffer, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), screen_uv, ssr_mip_level);
+				ssr = textureLod(sampler2D(ssr_buffer, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), screen_uv, ssr_mip_level);
 #endif // USE_MULTIVIEW
 
-			if (resolve_ssr) {
-				const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
-				ssr.rgb /= 1.0 - dot(ssr.rgb, rec709_luminance_weights);
-				ssr.rgb /= implementation_data.ss_exposure / max(texelFetch(sampler2D(ss_exposure_texture, SAMPLER_NEAREST_CLAMP), ivec2(0, 0), 0).r, 1e-6);
+				if (resolve_ssr) {
+					const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
+					ssr.rgb /= 1.0 - dot(ssr.rgb, rec709_luminance_weights);
+					ssr.rgb /= implementation_data.ss_exposure / max(texelFetch(sampler2D(ss_exposure_texture, SAMPLER_NEAREST_CLAMP), ivec2(0, 0), 0).r, 1e-6);
+				}
 			}
 
 			ssr_confidence = ssr.a;
 			// Apply fade when approaching 0.7 roughness to smoothen the harsh cutoff in the main SSR trace pass.
-			if (!bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_STOCHASTIC_SSR)) {
+			if (!transparent_ssr && !bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_STOCHASTIC_SSR)) {
 				ssr *= smoothstep(0.0, 1.0, 1.0 - clamp((roughness - 0.6) / (0.7 - 0.6), 0.0, 1.0));
 			}
 
@@ -3602,6 +3708,47 @@ void fragment_shader(in SceneData scene_data) {
 			}
 		}
 	}
+#ifdef DIRECT_RESAMPLED_ROUTE
+	if (sc_use_direct_resampled() && sc_use_direct_emitters() && direct_record_ok && direct_record_tails > 0) {
+		ivec2 emitter_pixel = ivec2(gl_FragCoord.xy);
+		uvec2 emitter_record = texelFetch(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), ivec3(emitter_pixel, direct_record_tails), 0).xy;
+		float emitter_weight = abs(uintBitsToFloat(emitter_record.y));
+		if (emitter_record.x == 0xFFFFFFFFu && emitter_weight > 0.0) {
+			ivec3 emitter_size = textureSize(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), 0);
+			uint emitter_index = uint(emitter_pixel.y) * uint(emitter_size.x) + uint(emitter_pixel.x);
+			vec4 emitter_geometry = direct_emitter_samples.data[emitter_index * 2u];
+			vec4 emitter_color = direct_emitter_samples.data[emitter_index * 2u + 1u];
+			if (emitter_geometry.w > 0.0) {
+				int emitter_layer = direct_record_heads + direct_record_tails + 3;
+				float emitter_visible = texelFetch(sampler2DArray(direct_shadow_factors, SAMPLER_NEAREST_CLAMP), ivec3(emitter_pixel, emitter_layer), 0).r;
+				float emitter_scale = emitter_visible * emitter_weight / float(direct_record_tails);
+				if (emitter_scale > 0.0) {
+					hvec3 emitter_diffuse = hvec3(0.0);
+					hvec3 emitter_specular = hvec3(0.0);
+					light_process_emitter(emitter_geometry.xyz, hvec3(emitter_color.rgb), half(emitter_geometry.w), vertex, view, normal, f0, roughness, metallic, albedo, alpha, screen_uv, energy_compensation,
+#ifdef LIGHT_BACKLIGHT_USED
+							backlight,
+#endif
+#ifdef LIGHT_TRANSMITTANCE_USED
+							transmittance_color, transmittance_depth, transmittance_boost,
+#endif
+#ifdef LIGHT_RIM_USED
+							rim, rim_tint,
+#endif
+#ifdef LIGHT_CLEARCOAT_USED
+							clearcoat, clearcoat_roughness, CLEARCOAT_NORMAL,
+#endif
+#ifdef LIGHT_ANISOTROPY_USED
+							binormal, tangent, anisotropy,
+#endif
+							emitter_diffuse, emitter_specular);
+					diffuse_light += emitter_diffuse * hvec3(emitter_scale);
+					direct_specular_light += emitter_specular * hvec3(emitter_scale);
+				}
+			}
+		}
+	}
+#endif
 #endif // !USE_VERTEX_LIGHTING
 #endif //!defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 

@@ -3529,8 +3529,9 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 	}
 
-	cull.ray_scene_region = p_reflection_probe.is_null() ? scene_render->ray_scene_get_region(p_camera_data->main_transform.origin) : AABB();
-	cull.ray_scene_light_region = p_reflection_probe.is_null() ? scene_render->ray_scene_get_light_region(p_camera_data->main_transform.origin) : AABB();
+	const bool ray_scene_wanted = p_reflection_probe.is_null() && !scene_render->get_gi_hold();
+	cull.ray_scene_region = ray_scene_wanted ? scene_render->ray_scene_get_region(p_camera_data->main_transform.origin) : AABB();
+	cull.ray_scene_light_region = ray_scene_wanted ? scene_render->ray_scene_get_light_region(p_camera_data->main_transform.origin) : AABB();
 
 	scene_cull_result.clear();
 

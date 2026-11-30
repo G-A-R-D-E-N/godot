@@ -96,6 +96,13 @@ public:
 
 	float get_current_exposure_normalization() const { return current_exposure_normalization; }
 
+	struct AmbientState {
+		Vector3 color;
+		float sky_mix = 0.0f;
+		float sky_energy = 0.0f;
+	};
+	const AmbientState &get_current_ambient() const { return current_ambient; }
+
 	RID create_uniform_buffer();
 	void update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw p_debug_mode, RID p_env, RID p_reflection_probe_instance, RID p_camera_attributes, bool p_pancake_shadows, const Size2i &p_screen_size, const Size2 &p_viewport_size, const Color &p_default_bg_color, float p_luminance_multiplier, bool p_opaque_render_buffers, bool p_apply_alpha_multiplier);
 	virtual RID get_uniform_buffer() const override;
@@ -104,6 +111,7 @@ public:
 
 private:
 	float current_exposure_normalization = 1.0;
+	AmbientState current_ambient;
 	RID uniform_buffer; // loaded into this uniform buffer (supplied externally)
 
 	enum SceneDataFlags {
