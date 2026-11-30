@@ -63,9 +63,9 @@ public:
 	struct Settings {
 		bool enabled = false;
 		bool emitters = false;
-			bool emitter_temporal = false;
+		bool emitter_temporal = false;
 		bool emitter_spatial = false;
-	bool emitter_visibility = false;
+		bool emitter_visibility = false;
 		uint32_t head = 4;
 		uint32_t tail_samples = 1;
 		float floor_value = 0.0625f;
@@ -207,9 +207,9 @@ private:
 		bool reservoir_sets = false;
 		bool head_state = false;
 		bool emitters = false;
-			bool emitter_temporal = false;
+		bool emitter_temporal = false;
 		bool emitter_spatial = false;
-	bool emitter_visibility = false;
+		bool emitter_visibility = false;
 		uint32_t counter = 1;
 		uint32_t history_set = 0;
 		uint32_t head_state_set = 0;
@@ -258,6 +258,7 @@ private:
 	RID emitter_cdf;
 	RID emitter_scan;
 	RID emitter_samples;
+	RID emitter_samples_spatial;
 	Vector<uint8_t> emitter_samples_before;
 	RID emitter_reuse_counters;
 	uint32_t emitter_cdf_capacity = 0;
@@ -296,4 +297,3 @@ private:
 #endif
 	RID _dummy(RD::DataFormat p_format, RD::TextureType p_type, const char *p_name);
 };
-

@@ -3,8 +3,8 @@
 ## modules/garden_media/medium_contract.h:Medium
 
 - Every participating medium uses one contract: smoke, steam, dust, fire and local fog.
-- Units are metres. `scattering_per_m` (σs) and `absorption_per_m` (σa) are RGB coefficients in 1/m at density 1, in the renderer's linear Rec.709 primaries; σt = σs + σa.
-- `emission` is radiance added per metre of path (dL/ds) at density 1, in nits per metre, since the game runs with physical light units.
+- Units are meters. `scattering_per_m` (σs) and `absorption_per_m` (σa) are RGB coefficients in 1/m at density 1, in the renderer's linear Rec.709 primaries; σt = σs + σa.
+- `emission` is radiance added per meter of path (dL/ds) at density 1, in nits per meter, since the game runs with physical light units.
 - A temperature channel adds σa · Le(T) · `temperature_scale`. That is Kirchhoff's law: an absorbing medium at temperature T emits what it absorbs. Le(T) is `blackbody_radiance_nits`.
 - Weather's cloud medium is in 1/km (`RegionalMedium.cs`). An adapter divides by 1000.
 - Phase kinds: isotropic, HG(g), two-term HG (g_forward, g_back, forward_weight), and Draine (g, alpha).
@@ -36,7 +36,7 @@
   - The fog inputs are the volumetric fog map, the aerial perspective texture, the water fog mask and the depth-fog parameters, so the composite can split the fog at the medium's depth.
   - The depth-fog parameters are copied from the environment the same way `RenderSceneDataRD::update_ubo` fills them.
   - Not copied: the sky-colour blend (`fog_aerial_perspective`) and sun scatter. The composite uses the plain fog light colour.
-  - The ambient inputs are the scene's own: `RenderSceneDataRD::get_current_ambient()` keeps what `update_ubo` wrote for surfaces. So the media honour the ambient source as surfaces do. Disabled gives no ambient. A colour background with the background source gives the background colour times its energy. Otherwise it is the ambient colour times energy times the exposure normalization.
+  - The ambient inputs are the scene's own: `RenderSceneDataRD::get_current_ambient()` keeps what `update_ubo` wrote for surfaces. So the media honor the ambient source as surfaces do. Disabled gives no ambient. A colour background with the background source gives the background colour times its energy. Otherwise it is the ambient colour times energy times the exposure normalization.
   - When surfaces read the sky (the sky source, or the background source over a sky background), `ambient_sky_mix` is the environment's sky contribution and `ambient_sky_energy` is the background energy times the IBL exposure normalization, the two factors surfaces put on the sky ambient. `sky_radiance` is the sky's radiance octmap, `sky_border` its border, and `world_to_sky` the inverse of the sky orientation.
   - The ambient is the fallback where DDGI has no coverage.
   - **Lamp ray inputs:** `omni_count` and `spot_count` are the entries in the omni and spot buffers this frame. `lamp_buffer` and `lamp_exclude_buffer` are `DirectShadows`' per-slot lamp data and exclude spans. They are set only when direct shadows processed this view, and stay empty otherwise, which turns the media's lamp rays off.
@@ -65,7 +65,7 @@
 
 - **The artist-facing medium,** a Resource.
 - Extinction is one number in 1/m, with a tint for chromatic extinction, plus the single-scattering albedo. σs = σt·albedo and σa = σt − σs.
-- Emission is a colour times energy in nits per metre.
+- Emission is a colour times energy in nits per meter.
 - The phase choice and its parameters map one to one onto `Medium`.
 
 ## modules/garden_media/medium_instance_3d.h:MediumInstance3D
@@ -250,7 +250,7 @@
 - **The birth size lives in the particle** (`spin.z` is the absolute size at birth, with its variation), so a later size change applies to new particles only. The size curve multiplies it over life, in the MultiMesh write and in the splat radius.
 - **`emitter_transform`** places and aims the emission volume inside the effect (FO4's Emitter Object and node transform). It moves the emitter rows: spawn positions, the direction basis, the radial-acceleration centre and the point whose motion `inherit_velocity` follows. It does not move the collision plane or `visibility_aabb`, which stay in the effect's own space.
 - **`emitter_active`** off stops spawning but lets live particles finish (FO4's saved Active flag).
-- **Distance fade:** `fade_near_begin..fade_near_end` fades the emitter in and `fade_far_begin..fade_far_end` fades it out, in metres from the camera, through the instance visibility range in self-fade mode. The threshold is each pair's midpoint and the margin is half its span. Zero ends switch that side off, and a zero span gives a hard cut instead of a fade. Medium emitters have no instance, so the fade does not apply to their splats.
+- **Distance fade:** `fade_near_begin..fade_near_end` fades the emitter in and `fade_far_begin..fade_far_end` fades it out, in meters from the camera, through the instance visibility range in self-fade mode. The threshold is each pair's midpoint and the margin is half its span. Zero ends switch that side off, and a zero span gives a hard cut instead of a fade. Medium emitters have no instance, so the fade does not apply to their splats.
 - `FxSystem.speed_scale` multiplies the step for every emitter of the system (FO4's update controller Frequency), on top of the instance's own speed scale.
 - **`tracks`** on the emitter, and on `FxSystem` for every emitter of the system (FO4's multi-target controller), animate values over emitter time; see FxTrack.
 - Every setter bumps `revision`; a structure change (capacity, render mode, alignment, mesh, material, shadows, bounds, local space) makes the server rebuild the emitter's render objects.
@@ -269,7 +269,7 @@
 
 - **One collider** in the system's own space (the space of `collision_plane`), moved into sim space each step with the instance.
 - **Plane:** the plane through the transform's origin whose normal is the transform's Y axis. `plane_size` is the full size along its X and Z axes; 0 on an axis means unbounded. FO4 gives Width and Height along an X and a Y axis; the converter builds the transform from the Collider Object and those axes. Whether FO4's Width is the full or the half size is not in nif.xml.
-- **Sphere:** centre at the transform's origin, `radius` in metres. Both sizes scale with the transform and the instance (the radius by the mean axis scale).
+- **Sphere:** centre at the transform's origin, `radius` in meters. Both sizes scale with the transform and the instance (the radius by the mean axis scale).
 - **Hits:** a particle collides when its step crosses the surface from the front: from above the plane to below it, inside the bounds at the crossing point, or from outside the sphere into it (a segment and sphere test, so a fast particle does not tunnel through a small sphere). A particle that starts behind the plane or inside the sphere passes through. Of all colliders crossed in one step, the earliest crossing along the step is the hit, whatever the list order. The particle is put 1 mm in front of the surface (so float error cannot leave a resting particle just behind it, where the next step's test would let it through), and its velocity split into normal and tangential parts: v = tangent · (1 − `friction`) − normal part · `bounce`. FO4's Bounce maps to `bounce`; FO4 has no friction, so the converter sets 0.
 - **`die_on_collide`** kills the particle at the hit. **`spawn_on_collide`** asks the emitter's spawn rule for children at the hit point with the velocity after the bounce, but only for an impact: the normal speed into the surface must exceed twice what one step of the particle's own acceleration gives along the normal, plus 0.05 m/s. So a particle resting or sliding on a surface (which touches it again every step through the 1 mm skin) does not spawn every step, and a bouncing one stops spawning as its bounces die down. After a hit, the particle does not move further that step.
 - **Bounds:** a bounded half size is at least 1e-6 m after scaling, so a plane scaled to zero on an axis is not read as unbounded.
@@ -294,7 +294,7 @@
   - Vortex: a tangential acceleration around the axis line through the centre, right-handed about the axis for positive strength (counter-clockwise when the axis points at the viewer).
   - Drag: a rate (1/s), exact e^(−rate·f·dt), on the velocity along the axis, or on the whole velocity when the axis is zero. Distance: from the centre. Drags apply after all accelerations and the built-in drag.
   - Turbulence: curl noise like the built-in one, with its own `turbulence_scale` (1/m) and `turbulence_speed` (drift, 1/s). Distance: from the centre.
-- **Falloff f** at that distance: `decay` None (1), Linear (max(1 − rate·d, 0)) or Exponential (e^(−rate·d)), with `decay_rate` in 1/m. Then a `range` above zero keeps full strength out to the range and fades linearly to zero over `range_falloff` metres beyond it (zero falloff is a hard edge). Range 0 means no limit. FO4's decay formulas and whether its Range Falloff is an extra width or an end distance are not in nif.xml; the converter maps them once real field values are read.
+- **Falloff f** at that distance: `decay` None (1), Linear (max(1 − rate·d, 0)) or Exponential (e^(−rate·d)), with `decay_rate` in 1/m. Then a `range` above zero keeps full strength out to the range and fades linearly to zero over `range_falloff` meters beyond it (zero falloff is a hard edge). Range 0 means no limit. FO4's decay formulas and whether its Range Falloff is an extra width or an end distance are not in nif.xml; the converter maps them once real field values are read.
 - **Links:** the emitter keeps its own list of the forces and colliders it is connected to and disconnects exactly those on the next set, so an array edited in place leaves no stale connection.
 - **GPU:** `ForceGPU`, 3 vec4: centre and packed type, symmetry, decay and flags; unit axis and decay rate; range, falloff, turbulence scale and speed. The Air Vortex type reuses the decay rate and the two turbulence slots; see FxForce::TYPE_AIR_VORTEX below.
 
@@ -478,7 +478,7 @@ The light renderer, in its aggregate form: one flux figure per instance, which t
 
 ## modules/garden_fx/fx_assets.h:FxEmitter.rest_offset
 
-- The height in metres (default 0.006) a resting particle keeps above the collider surface, so it is not buried in ground drawn a few millimetres off the collider.
+- The height in meters (default 0.006) a resting particle keeps above the collider surface, so it is not buried in ground drawn a few millimeters off the collider.
 
 ## modules/garden_fx/fx_assets.h:FxEmitter.air_turbulence
 
@@ -488,7 +488,7 @@ The light renderer, in its aggregate form: one flux figure per instance, which t
 
 ## modules/garden_fx/fx_assets.h:FxEmitter.air_turbulence_scale
 
-- The noise cell size in metres (default 2, at least 0.01). The pattern varies on about this length.
+- The noise cell size in meters (default 2, at least 0.01). The pattern varies on about this length.
 
 ## modules/garden_fx/fx_assets.h:FxEmitter.air_turbulence_time
 
@@ -531,4 +531,4 @@ The light renderer, in its aggregate form: one flux figure per instance, which t
 
 ## modules/garden_fx/fx_force.h:FxForce.column_height
 
-- H in metres (default 4, at least 0.01), over which the inflow and the updraft fade linearly to 0.
+- H in meters (default 4, at least 0.01), over which the inflow and the updraft fade linearly to 0.

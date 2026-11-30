@@ -597,10 +597,10 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 				corners[v][2] = position.z;
 			}
 			{
-			const Vector3 centre = (Vector3(corners[0][0], corners[0][1], corners[0][2]) + Vector3(corners[1][0], corners[1][1], corners[1][2]) + Vector3(corners[2][0], corners[2][1], corners[2][2])) / 3.0f;
-			emitter.pad[0] = _emitter_room_at(centre);
-		}
-		emitter.instance = p_order[source.instance];
+				const Vector3 centre = (Vector3(corners[0][0], corners[0][1], corners[0][2]) + Vector3(corners[1][0], corners[1][1], corners[1][2]) + Vector3(corners[2][0], corners[2][1], corners[2][2])) / 3.0f;
+				emitter.pad[0] = _emitter_room_at(centre);
+			}
+			emitter.instance = p_order[source.instance];
 			if (emitter_filter >= 0 && int64_t(emitter.instance) != emitter_filter) {
 				continue;
 			}
@@ -974,12 +974,6 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 		const float multiplier = _param_float(material_storage->material_get_declared_param(p_material, SNAME("emission_energy")), 1.0f);
 		emission = emission.srgb_to_linear();
 		_store_color(r_material.emission, emission, multiplier);
-	}
-	const String scan_mesh = MeshStorage::get_singleton()->mesh_get_path(p_mesh);
-	if (pipboy_scan_logged < 64 && scan_mesh.contains("npcpipboygroundtake01")) {
-		pipboy_scan_logged++;
-		const bool mask_flag = material_storage->material_get_declared_param(p_material, SNAME("use_emission_mask_texture")).booleanize();
-		print_line(vformat("Ray scene scan: surface %d mesh \"%s\" gi_present %s gi_type %d gi_value %s color_present %s color_value %s luminance %.4f mask %s branch %d stored %.4f %.4f %.4f", int(p_surface), scan_mesh, gi_present ? "yes" : "no", int(gi_value.get_type()), String(gi_value), color_present ? "yes" : "no", String(color_value), authored_luminance, mask_flag ? "yes" : "no", branch, r_material.emission[0], r_material.emission[1], r_material.emission[2]));
 	}
 	if (emission_debug_logged < 32 && gi_present && !RayScene::emission_has_value(gi_emission) && RayScene::emission_has_value(Color(r_material.emission[0], r_material.emission[1], r_material.emission[2]))) {
 		emission_debug_logged++;
@@ -2060,6 +2054,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	}
 
 	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	const bool collect_instance_names = !ray_scene_instance_table_printed && GLOBAL_GET("rendering/global_illumination/ray_scene/print_instances");
 	instances.clear();
 	instance_mesh_names.clear();
 	instance_mesh_positions.clear();
@@ -2206,10 +2201,6 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 				instance_material.emission_mean_luminance *= factor;
 				instance_material.emission_texel_scale *= factor;
 			}
-			if (pipboy_scan_logged < 96 && mesh_storage->mesh_get_path(mesh_rid).contains("npcpipboygroundtake01")) {
-				pipboy_scan_logged++;
-				print_line(vformat("Ray scene instance: surface %d instance %d scale %.4f bounce %.4f factor %.4f emission %.4f %.4f %.4f", int(s), int(sorted_instances[i]), instance_scale, instance_bounce, factor, materials[materials.size() - 1].emission[0], materials[materials.size() - 1].emission[1], materials[materials.size() - 1].emission[2]));
-			}
 		}
 		bool instance_emissive = false;
 		for (uint32_t s = instance.material_offset; s < materials.size(); s++) {
@@ -2258,8 +2249,10 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			_feed_observe(geometry, geometry->transform, mesh_rid, *mesh, hw_instance_usable, feed_state);
 		}
 		primitives.push_back(primitive);
-		instance_mesh_names.push_back(MeshStorage::get_singleton()->mesh_get_path(mesh_rid));
-		instance_mesh_positions.push_back(geometry->transform.origin);
+		if (collect_instance_names) {
+			instance_mesh_names.push_back(MeshStorage::get_singleton()->mesh_get_path(mesh_rid));
+			instance_mesh_positions.push_back(geometry->transform.origin);
+		}
 		instances.push_back(instance);
 		signature = hash_murmur3_buffer(&instance, sizeof(Instance), signature);
 
@@ -2301,7 +2294,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		tlas_rebuilds++;
 		if (memcmp(albedo_sources, reported_albedo_sources, sizeof(albedo_sources)) != 0) {
 			memcpy(reported_albedo_sources, albedo_sources, sizeof(albedo_sources));
-			print_line(vformat("Ray scene albedo: gi_albedo %d (%d capped at 0.9), textured fallback %d, untextured %d, standard %d, default %d.", albedo_sources[ALBEDO_GI], albedo_sources[ALBEDO_GI_CAPPED], albedo_sources[ALBEDO_TEXTURED], albedo_sources[ALBEDO_UNTEXTURED], albedo_sources[ALBEDO_STANDARD], albedo_sources[ALBEDO_DEFAULT]));
+			print_verbose(vformat("Ray scene albedo: gi_albedo %d (%d capped at 0.9), textured fallback %d, untextured %d, standard %d, default %d.", albedo_sources[ALBEDO_GI], albedo_sources[ALBEDO_GI_CAPPED], albedo_sources[ALBEDO_TEXTURED], albedo_sources[ALBEDO_UNTEXTURED], albedo_sources[ALBEDO_STANDARD], albedo_sources[ALBEDO_DEFAULT]));
 		}
 		build_bvh(primitives, TLAS_LEAF_SIZE, TLAS_MAX_DEPTH, tlas_nodes);
 		LocalVector<Instance> ordered;

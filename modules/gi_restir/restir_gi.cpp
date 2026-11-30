@@ -304,13 +304,7 @@ RestirGiBackend::~RestirGiBackend() {
 }
 
 bool RestirGiBackend::is_active() const {
-	const bool enabled = restir_gi_enabled();
-	static int reported = -1;
-	if (reported != int(enabled)) {
-		reported = int(enabled);
-		print_line(vformat("RESTIR_GI active=%s", enabled ? "true" : "false"));
-	}
-	return enabled;
+	return restir_gi_enabled();
 }
 
 bool RestirGiBackend::wants_all_tiles() const {

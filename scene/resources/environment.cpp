@@ -1453,6 +1453,37 @@ String Environment::_ao_compat_name(const String &p_name) {
 	return "ao_" + rest;
 }
 
+void Environment::_bind_compatibility_methods() {
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssao_enabled", "enabled"), &Environment::set_ao_enabled);
+	ClassDB::bind_compatibility_method(D_METHOD("is_ssao_enabled"), &Environment::is_ao_enabled);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssao_radius", "radius"), &Environment::set_ao_radius);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssao_radius"), &Environment::get_ao_radius);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssao_intensity", "intensity"), &Environment::set_ao_intensity);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssao_intensity"), &Environment::get_ao_intensity);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssao_power", "power"), &Environment::set_ao_power);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssao_power"), &Environment::get_ao_power);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssao_detail", "detail"), &Environment::set_ao_detail);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssao_detail"), &Environment::get_ao_detail);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssao_horizon", "horizon"), &Environment::set_ao_horizon);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssao_horizon"), &Environment::get_ao_horizon);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssao_sharpness", "sharpness"), &Environment::set_ao_sharpness);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssao_sharpness"), &Environment::get_ao_sharpness);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssao_direct_light_affect", "amount"), &Environment::set_ao_light_affect);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssao_direct_light_affect"), &Environment::get_ao_light_affect);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssao_ao_channel_affect", "amount"), &Environment::set_ao_channel_affect);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssao_ao_channel_affect"), &Environment::get_ao_channel_affect);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssil_enabled", "enabled"), &Environment::set_ssgi_enabled);
+	ClassDB::bind_compatibility_method(D_METHOD("is_ssil_enabled"), &Environment::is_ssgi_enabled);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssil_radius", "radius"), &Environment::set_ssgi_radius);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssil_radius"), &Environment::get_ssgi_radius);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssil_intensity", "intensity"), &Environment::set_ssgi_intensity);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssil_intensity"), &Environment::get_ssgi_intensity);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssil_sharpness", "sharpness"), &Environment::set_ssgi_sharpness);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssil_sharpness"), &Environment::get_ssgi_sharpness);
+	ClassDB::bind_compatibility_method(D_METHOD("set_ssil_normal_rejection", "normal_rejection"), &Environment::set_ssgi_normal_rejection);
+	ClassDB::bind_compatibility_method(D_METHOD("get_ssil_normal_rejection"), &Environment::get_ssgi_normal_rejection);
+}
+
 bool Environment::_get(const StringName &p_name, Variant &r_ret) const {
 	const String ao = _ao_compat_name(p_name);
 	if (!ao.is_empty()) {

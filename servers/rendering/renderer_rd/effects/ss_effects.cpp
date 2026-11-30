@@ -30,8 +30,6 @@
 
 #include "ss_effects.h"
 
-#include "thirdparty/cortao/cortao_occluder_lut_16.h"
-
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
 #include "servers/rendering/renderer_rd/environment/ddgi.h"
@@ -39,6 +37,8 @@
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
+
+#include <thirdparty/cortao/cortao_occluder_lut_16.h>
 
 using namespace RendererRD;
 

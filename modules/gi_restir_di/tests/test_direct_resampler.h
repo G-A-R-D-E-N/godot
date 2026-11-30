@@ -197,22 +197,23 @@ TEST_CASE("[DirectResampler] The lab mass bound is the registered one at the gat
 
 } // namespace TestDirectResampler
 
-
 TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
-	String base = OS::get_singleton()->get_executable_path().get_base_dir();
 	String source;
-	for (int i = 0; i < 6; i++) {
-		const String candidate = base.path_join("modules/gi_restir_di/shaders/di_resample.glsl");
-		if (FileAccess::exists(candidate)) {
-			source = FileAccess::get_file_as_string(candidate);
-			break;
-		}
-		base = base.get_base_dir();
+	if (FileAccess::exists("modules/gi_restir_di/shaders/di_resample.glsl")) {
+		source = FileAccess::get_file_as_string("modules/gi_restir_di/shaders/di_resample.glsl");
 	}
 	if (source.is_empty()) {
-		WARN("shader source not found from the executable path; skipping");
-		return;
+		String base = OS::get_singleton()->get_executable_path().get_base_dir();
+		for (int i = 0; i < 6; i++) {
+			const String candidate = base.path_join("modules/gi_restir_di/shaders/di_resample.glsl");
+			if (FileAccess::exists(candidate)) {
+				source = FileAccess::get_file_as_string(candidate);
+				break;
+			}
+			base = base.get_base_dir();
+		}
 	}
+	REQUIRE_MESSAGE(!source.is_empty(), "shader source not found from CWD or executable path");
 	const int at = source.find("uniform Params");
 	REQUIRE(at >= 0);
 	const int open = source.find("{", at);
@@ -263,12 +264,27 @@ TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
 		{ "emitter_clamp_pad1", offsetof(DirectResamplerRD::Params, emitter_clamp_pad1) },
 		{ "emitter_clamp_pad2", offsetof(DirectResamplerRD::Params, emitter_clamp_pad2) },
 		{ "emitter_pick_radius", offsetof(DirectResamplerRD::Params, emitter_pick_radius) },
+		{ "emitter_pick_pad0", offsetof(DirectResamplerRD::Params, emitter_pick_pad0) },
+		{ "emitter_pick_pad1", offsetof(DirectResamplerRD::Params, emitter_pick_pad1) },
+		{ "emitter_pick_pad2", offsetof(DirectResamplerRD::Params, emitter_pick_pad2) },
+		{ "emitter_room_pick", offsetof(DirectResamplerRD::Params, emitter_room_pick) },
+		{ "emitter_room_pad0", offsetof(DirectResamplerRD::Params, emitter_room_pad0) },
+		{ "emitter_room_pad1", offsetof(DirectResamplerRD::Params, emitter_room_pad1) },
+		{ "emitter_room_pad2", offsetof(DirectResamplerRD::Params, emitter_room_pad2) },
+		{ "emitter_half", offsetof(DirectResamplerRD::Params, emitter_half) },
+		{ "emitter_count_misses", offsetof(DirectResamplerRD::Params, emitter_count_misses) },
+		{ "emitter_spatial_taps", offsetof(DirectResamplerRD::Params, emitter_spatial_taps) },
+		{ "pad_emitter_c", offsetof(DirectResamplerRD::Params, pad_emitter_c) },
+		{ "emitter_visibility", offsetof(DirectResamplerRD::Params, emitter_visibility) },
+		{ "pad_visibility_a", offsetof(DirectResamplerRD::Params, pad_visibility_a) },
+		{ "pad_visibility_b", offsetof(DirectResamplerRD::Params, pad_visibility_b) },
+		{ "pad_visibility_c", offsetof(DirectResamplerRD::Params, pad_visibility_c) },
 	};
 	const int count = int(sizeof(fields) / sizeof(fields[0]));
 
 	int index = 0;
 	int cursor = open + 1;
-	while (index < count) {
+	while (true) {
 		const int semi = source.find(";", cursor);
 		if (semi < 0 || semi > close) {
 			break;
@@ -283,6 +299,7 @@ TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
 		if (bracket >= 0) {
 			name = name.substr(0, bracket);
 		}
+		REQUIRE_MESSAGE(index < count, vformat("shader block has unexpected extra field %s at index %d", name, index));
 		CHECK_MESSAGE(name == fields[index].name, vformat("field %d is %s in the shader and %s in C++", index, name, fields[index].name));
 		index++;
 	}

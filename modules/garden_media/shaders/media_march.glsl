@@ -14,9 +14,9 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #endif
 
-#include "medium_contract_inc.glsl"
-#include "media_bricks_inc.glsl"
 #include "../../../servers/rendering/renderer_rd/shaders/light_data_inc.glsl"
+#include "media_bricks_inc.glsl"
+#include "medium_contract_inc.glsl"
 
 #define MEDIA_PIXEL_INSTANCES 8u
 #define MEDIA_FLAG_FOG 1u

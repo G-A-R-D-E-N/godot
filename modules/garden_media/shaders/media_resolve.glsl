@@ -6,8 +6,8 @@
 
 layout(local_size_x = 9, local_size_y = 9, local_size_z = 9) in;
 
-#include "medium_contract_inc.glsl"
 #include "media_bricks_inc.glsl"
+#include "medium_contract_inc.glsl"
 
 layout(set = 0, binding = 0, std430) restrict readonly buffer Instances {
 	MediaInstance data[];
@@ -76,7 +76,10 @@ float shape_noise(uint p_index, uvec3 p_lattice) {
 }
 
 void main() {
-	uint job_index = gl_WorkGroupID.x;
+	uint job_index = gl_WorkGroupID.y * 65535u + gl_WorkGroupID.x;
+	if (job_index >= params.atlas_bricks.w) {
+		return;
+	}
 	if (gl_LocalInvocationIndex == 0u) {
 		group_max = 0u;
 		group_quarters = 0u;

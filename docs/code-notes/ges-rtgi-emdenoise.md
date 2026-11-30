@@ -28,7 +28,7 @@ surface are counted, so shadowed surfaces are not biased bright. The direction k
 one neighbour's point drawn in proportion to contribution. Fixed on the way: the pass
 returned for every pixel because it gated on the lamp-reservoir `tile_flags` stamp
 (`spatial_pixels_rewritten 0`), and its depth test compared the non-linear depth
-buffer against a tolerance in metres. A pixel the filter fills gets its emitter mark
+buffer against a tolerance in meters. A pixel the filter fills gets its emitter mark
 set, otherwise the filter could only dim pixels.
 
 The tap count is the setting `emitters/spatial_taps` (12 to 64, default 64; 12 was the old constant). At about
@@ -59,10 +59,10 @@ EMITTER_NEAR also prints, per emissive surface, its triangle count, world area a
 LAMP_NEAR (ray_scene.cpp _pack_light): with debug_emitters_near set, each packed lamp within the radius is printed once with type, world position, intensity (lm), energy, indirect energy, linear colour, range and cull mask (0 = stood down), so traced surface flux can be compared with the authored lamp that stands for the same fixture.
 
 ## Per-instance emitter colour and scale (ray_scene.cpp _instance_slots / instance assembly; MaterialStorage vec4 instance read)
-The ray scene now honours the OpenPBR instance uniform `oc_emission_color` (vec4, alpha > 0 means placed) the way the raster OPBR_PLACED_EMISSION does: for an untextured emissive surface the stored emission becomes `placed.rgb x nits`, with nits = mean_luminance / luminance(linear emission_color). `oc_emission_scale` now also scales `emission_texel_scale`, so textured emitters follow it too. The game uses both to give a fixture traced in place of an authored lamp that lamp's chromaticity and lumens (MC decision 26 Nov 08:30).
+The ray scene now honors the OpenPBR instance uniform `oc_emission_color` (vec4, alpha > 0 means placed) the way the raster OPBR_PLACED_EMISSION does: for an untextured emissive surface the stored emission becomes `placed.rgb x nits`, with nits = mean_luminance / luminance(linear emission_color). `oc_emission_scale` now also scales `emission_texel_scale`, so textured emitters follow it too. The game uses both to give a fixture traced in place of an authored lamp that lamp's chromaticity and lumens (MC decision 26 Nov 08:30).
 
 ## Lamp window on traced fixtures (ray_scene.cpp instance assembly / _update_triangle_emitters, di_resample.glsl di_emitter_window)
-The placed instance colour's alpha carries the linked lamp's range in metres (the raster only tests alpha > 0). The ray scene keeps the max over the instance's surfaces as TriangleEmitterSource.window_range and stores it in the triangle emitter's pad[1] (GLSL pad1; pad[0] stays the room). The resampler multiplies the sample's geometric term by the lamp's own window (1-(d/r)^4)^2, for fresh and held samples alike, so a fixture traced in place of a lamp lights exactly where that lamp lit and nowhere past its radius (MC decision 26 Nov 09:18). Range 0 (no placement) means no window. EMITTER_NEAR prints window_range.
+The placed instance colour's alpha carries the linked lamp's range in meters (the raster only tests alpha > 0). The ray scene keeps the max over the instance's surfaces as TriangleEmitterSource.window_range and stores it in the triangle emitter's pad[1] (GLSL pad1; pad[0] stays the room). The resampler multiplies the sample's geometric term by the lamp's own window (1-(d/r)^4)^2, for fresh and held samples alike, so a fixture traced in place of a lamp lights exactly where that lamp lit and nowhere past its radius (MC decision 26 Nov 09:18). Range 0 (no placement) means no window. EMITTER_NEAR prints window_range.
 
 ## Emitter shadow ray sees the fixture's own housing (di_resample.glsl di_emitter_visible)
 The visibility ray used to skip the emitter's whole instance, so a fixture's own housing and shade (same mesh instance as the bulb) never shadowed it: a traced bulb lit the ceiling straight through its shade, while the authored lamp's shadow includes the housing. The ray now skips nothing; a hit on the emitter's own instance within DI_EMITTER_RAY_BIAS of the ray's end counts as reaching the light (the ray already stops that short of the sample point).
