@@ -74,6 +74,76 @@ layout(set = 1, binding = 4) uniform sampler ddgi_linear_sampler;
 #include "../../../servers/rendering/renderer_rd/shaders/environment/ddgi_inc.glsl"
 #endif
 
+#ifdef USE_SURFELS
+#define SURFEL_SET 2
+#define SURFEL_UBO_BINDING 0
+#include "../../../servers/rendering/renderer_rd/shaders/environment/surfel_inc.glsl"
+
+layout(set = 2, binding = 1, std430) restrict readonly buffer Surfels {
+	Surfel data[];
+}
+surfels;
+
+layout(set = 2, binding = 4, std430) restrict readonly buffer BucketOffsets {
+	uint data[];
+}
+surfel_offsets;
+
+layout(set = 2, binding = 5, std430) restrict readonly buffer Cells {
+	uint data[];
+}
+surfel_cells;
+
+#include "../../../servers/rendering/renderer_rd/shaders/environment/surfel_gather_inc.glsl"
+
+#define MEDIA_SURFEL_STEPS 32u
+
+float media_surfel_hit(vec3 p_pos, vec3 p_dir, float p_range) {
+	float t = 0.0;
+	for (uint k = 0u; k < MEDIA_SURFEL_STEPS && t < p_range; k++) {
+		vec3 x = p_pos + p_dir * t;
+		uint level = surfel_level(length(x - surfel_data.camera_to_anchor));
+		float size = surfel_cell_size(level);
+		ivec3 cell = ivec3(floor(x / size));
+		float t_exit = dot(p_dir, vec3(cell) * size + size * max(p_dir, vec3(0.0)) - p_pos);
+		uint bucket = surfel_bucket(level, cell);
+		uint begin = min(surfel_offsets.data[bucket], surfel_data.cell_capacity);
+		uint end = min(min(surfel_offsets.data[bucket + 1u], surfel_data.cell_capacity), begin + SURFEL_MAX_PER_LOOKUP);
+		float best = min(t_exit, p_range);
+		bool found = false;
+		for (uint e = begin; e < end; e++) {
+			uint index = surfel_cells.data[e];
+			vec3 n = surfels.data[index].normal;
+			float facing = -dot(n, p_dir);
+			if (facing < 0.5) {
+				continue;
+			}
+			vec3 q = surfels.data[index].position;
+			float th = dot(p_pos - q, n) / facing;
+			if (th < -0.5 * surfels.data[index].radius || th > best) {
+				continue;
+			}
+			vec3 d = p_pos + p_dir * th - q;
+			float reach = surfels.data[index].radius * SURFEL_REACH;
+			if (dot(d, d) >= reach * reach) {
+				continue;
+			}
+			uint clip = surfels.data[index].clip;
+			if (clip != SURFEL_NO_CLIP && surfel_clipped(d, n, reach, clip)) {
+				continue;
+			}
+			best = max(th, 0.0);
+			found = true;
+		}
+		if (found) {
+			return best;
+		}
+		t = max(t_exit, t) + size * 1.0e-3;
+	}
+	return -1.0;
+}
+#endif
+
 #ifdef USE_RADIANCE_OCTMAP_ARRAY
 layout(set = 0, binding = 23) uniform texture2DArray sky_radiance;
 #else
@@ -110,11 +180,27 @@ void main() {
 	vec3 view = dot(relative, relative) > 1.0e-8 ? -normalize(relative) : vec3(0.0, 1.0, 0.0);
 #endif
 	vec3 sum = vec3(0.0);
+#ifdef USE_SURFELS
+	bool surfel_ok = params.surfel_range > 0.0 && length(relative) <= surfel_data.max_distance;
+	vec3 anchor_pos = relative + surfel_data.camera_to_anchor;
+#endif
 	for (int a = 0; a < 6; a++) {
 		vec3 axis_light = media_flat_ambient(axes[a]);
 #ifdef USE_DDGI
 		vec4 probe = ddgi_sample(relative, axes[a], view);
 		axis_light = mix(axis_light, max(probe.rgb, vec3(0.0)) * ddgi.energy, clamp(probe.a, 0.0, 1.0));
+#endif
+#ifdef USE_SURFELS
+		if (surfel_ok) {
+			float th = media_surfel_hit(anchor_pos, -axes[a], params.surfel_range);
+			vec3 hit = anchor_pos - axes[a] * th;
+			if (th >= 0.0 && length(hit - surfel_data.camera_to_anchor) <= surfel_data.max_distance) {
+				SurfelLookup lookup = surfel_lookup(hit, axes[a], SURFEL_INVALID);
+				vec3 surfel_light = 2.0 * max(vec3(lookup.sh_r.x, lookup.sh_g.x, lookup.sh_b.x), vec3(0.0)) * ddgi.energy;
+				float blend = surfel_blend(lookup) * (1.0 - smoothstep(0.5 * params.surfel_range, params.surfel_range, th));
+				axis_light = mix(axis_light, surfel_light, blend);
+			}
+		}
 #endif
 		sum += axis_light;
 	}

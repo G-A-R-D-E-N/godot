@@ -130,9 +130,13 @@ public:
 		float march_depth_sharpness;
 		float march_edge_similarity;
 		float lamp_cull;
+		float surfel_range;
+		float lamp_pad_0;
+		float lamp_pad_1;
+		float lamp_pad_2;
 		float display_exposure;
 	};
-	static_assert(sizeof(ParamsGPU) == 464, "ParamsGPU must match Params in media_params_inc.glsl");
+	static_assert(sizeof(ParamsGPU) == 480, "ParamsGPU must match Params in media_params_inc.glsl");
 
 	struct ResolvePush {
 		uint32_t atlas_bricks[4];
@@ -187,6 +191,8 @@ public:
 		float march_depth_sharpness = 32.0f;
 		float march_edge_similarity = 0.25f;
 		float lamp_cull = 0.004f;
+		bool surfel_ambient = true;
+		float surfel_ambient_range = 4.0f;
 	};
 
 private:
@@ -226,6 +232,12 @@ private:
 	PipelineDeferredRD lamp_ray_pipelines[2];
 	bool lamp_ray_tried[2] = { false, false };
 	bool lamp_ray_valid[2] = { false, false };
+	MediaMarchShaderRD *surfel_ambient_shader = nullptr;
+	RID surfel_ambient_version;
+	PipelineDeferredRD surfel_ambient_pipeline;
+	bool surfel_ambient_tried = false;
+	bool surfel_ambient_valid = false;
+	String march_defines;
 
 	RID atlas;
 	Vector3i atlas_bricks;
@@ -271,6 +283,7 @@ private:
 	void _read_settings();
 	bool _ensure_device();
 	bool _ensure_lamp_rays(bool p_hardware);
+	bool _ensure_surfel_ambient();
 	RID _make_lamp_vis(const char *p_name);
 	bool _ensure_buffer(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_stride, const char *p_name);
 	void _layout();
