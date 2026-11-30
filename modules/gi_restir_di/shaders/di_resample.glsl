@@ -15,6 +15,10 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 #define MAX_ENTRIES 8
 #define MAX_NEIGHBORS 4
+#define DEBUG_STALE_PRIOR 1u
+#define DEBUG_COUNT 2u
+#define DEBUG_NO_STAMP 4u
+#define DEBUG_REUSE 8u
 
 struct DiSlot {
 	uint caster_mask;
@@ -565,10 +569,6 @@ float di_emitter_lane_sum(uint p_base, uint p_count) {
 #endif
 #endif
 
-#define DEBUG_STALE_PRIOR 1u
-#define DEBUG_COUNT 2u
-#define DEBUG_NO_STAMP 4u
-#define DEBUG_REUSE 8u
 #define RECORD_EXACT_CHECK 0x80000000u
 #define RESERVOIRS_OFF 0u
 #define RESERVOIRS_U1 2u
