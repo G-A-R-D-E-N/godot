@@ -38,6 +38,7 @@
 #include "fx_track.h"
 
 #include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "servers/rendering/rendering_server.h"
@@ -54,6 +55,8 @@ void initialize_garden_fx_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/garden_fx/lod_distance_scale", PROPERTY_HINT_RANGE, "0,16,0.01"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/garden_fx/lod_min_spawn_scale", PROPERTY_HINT_RANGE, "0,1,0.001"), 0.1);
 	GDREGISTER_CLASS(FxTrack);
 	GDREGISTER_CLASS(FxForce);
 	GDREGISTER_CLASS(FxCollider);

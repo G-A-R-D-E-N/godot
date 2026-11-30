@@ -31,9 +31,14 @@
 #include "fx_server.h"
 
 #include "core/config/engine.h"
+#include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/3d/camera_3d.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
 #include "scene/resources/3d/primitive_meshes.h"
+#include "scene/resources/3d/world_3d.h"
 #include "scene/resources/shader.h"
 #include "servers/rendering/renderer_rd/environment/media_renderer_hooks.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -119,6 +124,22 @@ void fragment() {
 
 static Vector4 _fx_fade(const Ref<FxEmitter> &p_emitter) {
 	return Vector4(p_emitter->get_fade_near_begin(), p_emitter->get_fade_near_end(), p_emitter->get_fade_far_begin(), p_emitter->get_fade_far_end());
+}
+
+static bool _fx_lod_view(RID &r_scenario, Vector3 &r_eye) {
+	SceneTree *tree = SceneTree::get_singleton();
+	Window *root = tree ? tree->get_root() : nullptr;
+	Camera3D *camera = root ? root->get_camera_3d() : nullptr;
+	if (camera == nullptr || !camera->is_inside_tree()) {
+		return false;
+	}
+	Ref<World3D> world = camera->get_world_3d();
+	if (world.is_null()) {
+		return false;
+	}
+	r_scenario = world->get_scenario();
+	r_eye = camera->get_global_transform().origin;
+	return true;
 }
 
 Transform3D FxServer::_sim_to_world(const Instance *p_instance, const EmitterState &p_state) const {
@@ -249,6 +270,13 @@ void FxServer::_frame_pre_draw() {
 	Packet packet;
 	packet.freed = freed_ids;
 	freed_ids.clear();
+	float lod_scale = MAX(GLOBAL_GET_CACHED(float, "rendering/garden_fx/lod_distance_scale"), 0.0f);
+	float lod_floor = CLAMP(GLOBAL_GET_CACHED(float, "rendering/garden_fx/lod_min_spawn_scale"), 0.0f, 1.0f);
+	RID lod_scenario;
+	Vector3 lod_eye;
+	if (lod_scale > 0.0f) {
+		_fx_lod_view(lod_scenario, lod_eye);
+	}
 	for (const RID &rid : instances) {
 		Instance *inst = instance_owner.get_or_null(rid);
 		if (inst == nullptr) {
@@ -308,6 +336,15 @@ void FxServer::_frame_pre_draw() {
 			Transform3D emit_xform = sim_emitter * em->get_emitter_transform();
 			pe.sim_to_world = _sim_to_world(inst, es);
 			Transform3D world_to_sim(pe.sim_to_world.basis.orthonormalized().transposed(), Vector3());
+			float lod_t = 0.0f;
+			float lod_begin = em->get_lod_begin_distance() * lod_scale;
+			float lod_end = em->get_lod_end_distance() * lod_scale;
+			if (lod_end > lod_begin && lod_scenario.is_valid() && lod_scenario == inst->scenario && es.render_mode != FxEmitter::RENDER_MEDIUM) {
+				float distance = float(lod_eye.distance_to(pe.sim_to_world.xform(emit_xform.origin)));
+				lod_t = CLAMP((distance - lod_begin) / (lod_end - lod_begin), 0.0f, 1.0f);
+			}
+			double spawn_scale = double(Math::lerp(1.0f, MAX(em->get_lod_end_spawn_scale(), lod_floor), lod_t));
+			float size_scale = Math::lerp(1.0f, em->get_lod_end_size_scale(), lod_t);
 			if (es.render_mode == FxEmitter::RENDER_MEDIUM) {
 				pe.medium_target = inst->medium_target;
 				pe.medium_density = em->get_medium_density();
@@ -329,29 +366,35 @@ void FxServer::_frame_pre_draw() {
 				FxTrack::apply_tracks(em->get_tracks(), es.time, dyn);
 				float duration = em->get_emission_duration();
 				bool spawn_now = inst->emitting && dyn.active && (duration <= 0.0f || es.time < double(duration));
+				double born = 0.0;
 				if (spawn_now) {
-					es.spawn_accum += double(MAX(dyn.spawn_rate, 0.0f)) * d;
+					born = double(MAX(dyn.spawn_rate, 0.0f)) * d;
 					if (!es.burst_done) {
-						es.spawn_accum += double(em->get_burst_count());
+						born += double(em->get_burst_count());
 						es.burst_done = true;
 					}
 				}
+				es.spawn_accum += born * spawn_scale;
+				es.light_accum += born;
 				double whole = Math::floor(es.spawn_accum);
 				es.spawn_accum -= whole;
 				uint32_t count = uint32_t(MIN(whole, double(es.ring)));
-				es.since_spawn = count > 0 ? 0.0 : es.since_spawn + d;
-				if (count > 0) {
+				double light_whole = Math::floor(es.light_accum);
+				es.light_accum -= light_whole;
+				uint32_t light_count = uint32_t(MIN(light_whole, double(es.ring)));
+				es.since_spawn = (count > 0 || light_count > 0) ? 0.0 : es.since_spawn + d;
+				if (count > 0 || light_count > 0) {
 					float life = em->get_dynamic_max_lifetime(dyn);
 					es.longest_life = MAX(es.longest_life, double(life + em->get_spawn_tail(life)));
-					if (em->get_light_lumens() > 0.0f) {
-						LightBatch batch;
-						batch.born = es.time + d;
-						batch.life = MAX(dyn.lifetime, 0.001f);
-						batch.absolute = em->get_variation_mode() == FxEmitter::VARIATION_ABSOLUTE;
-						batch.spread = batch.absolute ? MAX(dyn.lifetime_random, 0.0f) : CLAMP(dyn.lifetime_random, 0.0f, 1.0f);
-						batch.count = count;
-						es.light_batches.push_back(batch);
-					}
+				}
+				if (light_count > 0 && em->get_light_lumens() > 0.0f) {
+					LightBatch batch;
+					batch.born = es.time + d;
+					batch.life = MAX(dyn.lifetime, 0.001f);
+					batch.absolute = em->get_variation_mode() == FxEmitter::VARIATION_ABSOLUTE;
+					batch.spread = batch.absolute ? MAX(dyn.lifetime_random, 0.0f) : CLAMP(dyn.lifetime_random, 0.0f, 1.0f);
+					batch.count = light_count;
+					es.light_batches.push_back(batch);
 				}
 				GardenFx::EmitterFrameGPU f = {};
 				_fx_store_rows(emit_xform, f.emitter_rows);
@@ -381,6 +424,7 @@ void FxServer::_frame_pre_draw() {
 				f.spawn[2] = es.serial;
 				f.spawn[3] = seed;
 				f.time[0] = float(Math::fmod(es.time, 3600.0));
+				f.time[2] = size_scale;
 				es.cursor = (es.cursor + count) % es.ring;
 				es.serial += count;
 				es.time += d;
@@ -783,6 +827,7 @@ void FxServer::instance_restart(RID p_instance) {
 	ERR_FAIL_NULL(inst);
 	for (EmitterState &es : inst->emitters) {
 		es.spawn_accum = 0.0;
+		es.light_accum = 0.0;
 		es.cursor = 0;
 		es.serial = 0;
 		es.time = 0.0;

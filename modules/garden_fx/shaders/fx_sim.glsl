@@ -623,7 +623,7 @@ bool fx_rest_step(EmitterFrame p_frame, inout Particle r_part, float p_age, floa
 	return true;
 }
 
-void fx_write(uint p_instance, Particle p_part, vec4 p_rest) {
+void fx_write(uint p_instance, Particle p_part, vec4 p_rest, float p_size_scale) {
 	uint base = p_instance * push.mm_stride;
 	if (p_part.velocity_life.w <= 0.0) {
 		for (uint i = 0u; i < 12u; i++) {
@@ -635,7 +635,7 @@ void fx_write(uint p_instance, Particle p_part, vec4 p_rest) {
 		return;
 	}
 	float t = clamp(p_part.position_age.w / p_part.velocity_life.w, 0.0, 1.0);
-	float s = max(p_part.spin.z * fx_curve_size(t), 0.0);
+	float s = max(p_part.spin.z * fx_curve_size(t) * p_size_scale, 0.0);
 	vec3 pos = p_part.position_age.xyz;
 	vec3 vel = p_part.velocity_life.xyz;
 	float speed = length(vel);
@@ -1031,9 +1031,9 @@ void main() {
 
 	if ((push.flags & FX_DISPATCH_WRITE) != 0u) {
 		vec4 rest = fx_rest_state(frame, part);
-		fx_write(push.mm_current + index, part, rest);
+		fx_write(push.mm_current + index, part, rest, frame.time.z);
 		if (spawned || child || (push.flags & FX_DISPATCH_WRITE_PREVIOUS) != 0u) {
-			fx_write(push.mm_previous + index, part, rest);
+			fx_write(push.mm_previous + index, part, rest, frame.time.z);
 		}
 	}
 }

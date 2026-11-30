@@ -266,6 +266,10 @@ private:
 	float fade_near_end = 0.0f;
 	float fade_far_begin = 0.0f;
 	float fade_far_end = 0.0f;
+	float lod_begin_distance = 0.0f;
+	float lod_end_distance = 0.0f;
+	float lod_end_spawn_scale = 1.0f;
+	float lod_end_size_scale = 1.0f;
 	TypedArray<FxTrack> tracks;
 	TypedArray<FxForce> forces;
 	Vector<Ref<FxForce>> force_links;
@@ -488,6 +492,14 @@ public:
 	float get_fade_far_begin() const { return fade_far_begin; }
 	void set_fade_far_end(float p_distance);
 	float get_fade_far_end() const { return fade_far_end; }
+	void set_lod_begin_distance(float p_distance);
+	float get_lod_begin_distance() const { return lod_begin_distance; }
+	void set_lod_end_distance(float p_distance);
+	float get_lod_end_distance() const { return lod_end_distance; }
+	void set_lod_end_spawn_scale(float p_scale);
+	float get_lod_end_spawn_scale() const { return lod_end_spawn_scale; }
+	void set_lod_end_size_scale(float p_scale);
+	float get_lod_end_size_scale() const { return lod_end_size_scale; }
 	void set_tracks(const TypedArray<FxTrack> &p_tracks);
 	TypedArray<FxTrack> get_tracks() const { return tracks; }
 	void set_forces(const TypedArray<FxForce> &p_forces);
