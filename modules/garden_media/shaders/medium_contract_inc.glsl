@@ -12,6 +12,8 @@
 #define MEDIUM_PHASE_TWO_HG 2u
 #define MEDIUM_PHASE_DRAINE 3u
 
+#define MEDIUM_EMISSION_DISPLAY 1u
+
 struct MediumParams {
 	vec4 sigma_s;
 	vec4 sigma_a;

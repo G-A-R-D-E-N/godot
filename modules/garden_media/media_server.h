@@ -66,6 +66,7 @@ private:
 	float forward_weight = 1.0f;
 	float draine_alpha = 0.0f;
 	float temperature_scale = 0.0f;
+	bool emission_display_referred = false;
 
 protected:
 	static void _bind_methods();
@@ -93,6 +94,8 @@ public:
 	float get_draine_alpha() const { return draine_alpha; }
 	void set_temperature_scale(float p_scale);
 	float get_temperature_scale() const { return temperature_scale; }
+	void set_emission_display_referred(bool p_enabled);
+	bool is_emission_display_referred() const { return emission_display_referred; }
 
 	GardenMedia::Medium to_medium() const;
 };

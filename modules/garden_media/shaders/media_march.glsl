@@ -24,6 +24,7 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #define MEDIA_FLAG_VOLUMETRIC_FOG 4u
 #define MEDIA_FLAG_AERIAL 8u
 #define MEDIA_SHADOW_FADE 20.0
+#define MEDIA_FOG_ENERGY_MIN 0.001
 #define MEDIA_SUN_SHADOW_FADE 10.0
 #define MEDIA_SUN_REACH 10000.0
 #define MEDIA_BLACKBODY_SAMPLES 1024u
@@ -207,10 +208,10 @@ void main() {
 		vec3 lamp = to_world * light.position;
 		vec3 nearest = media_box_relative(vi, clamp(media_box_point(vi, light.position), vec3(0.0), extent));
 		float d = length(lamp - nearest);
-		if (d * light.inv_radius >= 1.0) {
+		if (d * light.inv_radius >= 1.0 || light.volumetric_fog_energy <= MEDIA_FOG_ENERGY_MIN) {
 			continue;
 		}
-		float score = medium_luminance(light.color) * get_omni_attenuation(max(d, voxel), light.inv_radius, light.attenuation);
+		float score = medium_luminance(light.color) * light.volumetric_fog_energy * get_omni_attenuation(max(d, voxel), light.inv_radius, light.attenuation);
 		if (spot) {
 			score *= media_pick_cone(normalize(to_world * light.direction), centre - lamp, radius, light.cone_angle, light.cone_attenuation);
 		}
@@ -699,11 +700,12 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 					total += media_area_light(li, p, ray_dir, mp) * params.area_scale;
 					continue;
 				}
+				float fog = kind == 0u ? omni_lights.data[li].volumetric_fog_energy : spot_lights.data[li].volumetric_fog_energy;
 				vec3 light_pos = kind == 0u ? omni_lights.data[li].position : spot_lights.data[li].position;
 				float inv_radius = kind == 0u ? omni_lights.data[li].inv_radius : spot_lights.data[li].inv_radius;
 				vec3 to_light = light_pos - p;
 				float d = length(to_light);
-				if (d * inv_radius >= 1.0) {
+				if (d * inv_radius >= 1.0 || fog <= MEDIA_FOG_ENERGY_MIN) {
 					continue;
 				}
 				vec3 l = to_light / max(d, 1.0e-4);
@@ -732,7 +734,7 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 					continue;
 				}
 				vec3 tau = p_tau.valid && k < MEDIA_LAMP_SLOTS && d > p_tau.near ? media_tau_lerp(p_tau, k) : media_optical_depth(p, light_pos);
-				total += color * (attenuation * shadow) * media_scatter(mp, dot(l, ray_dir), tau, media_octaves(true));
+				total += color * (attenuation * shadow * fog) * media_scatter(mp, dot(l, ray_dir), tau, media_octaves(true));
 			}
 		}
 	}
@@ -904,7 +906,7 @@ vec3 media_ms_light(vec3 p, uint p_v, uint p_slot, vec3 p_local, float p_delta, 
 		if (shadow <= 0.0) {
 			continue;
 		}
-		total += light.color * (attenuation * shadow) * exp(-p_delta * media_tau(p_at + k));
+		total += light.color * (attenuation * shadow * light.volumetric_fog_energy) * exp(-p_delta * media_tau(p_at + k));
 	}
 	vec3 sun = vec3(0.0);
 	for (uint i = 0u; i < params.directional_light_count; i++) {
@@ -1037,29 +1039,26 @@ void main() {
 
 #else
 
+vec4 media_ms_sample(uint p_v, uint p_n, vec3 p_u) {
+	vec3 u = clamp(p_u, vec3(0.0), vec3(float(p_n) - 1.0));
+	uvec3 c0 = min(uvec3(u), uvec3(p_n - 2u));
+	vec3 f = u - vec3(c0);
+	uint i000 = p_v * p_n * p_n * p_n + media_linear(c0, uvec3(p_n));
+	uint sz = p_n * p_n;
+	vec4 y0 = mix(mix(ms_grid.data[i000], ms_grid.data[i000 + 1u], f.x), mix(ms_grid.data[i000 + p_n], ms_grid.data[i000 + p_n + 1u], f.x), f.y);
+	vec4 y1 = mix(mix(ms_grid.data[i000 + sz], ms_grid.data[i000 + sz + 1u], f.x), mix(ms_grid.data[i000 + sz + p_n], ms_grid.data[i000 + sz + p_n + 1u], f.x), f.y);
+	return mix(y0, y1, f.z);
+}
+
 vec3 media_ms_radiance(uint p_v, vec3 p_box, vec3 p_size, vec3 p_dir_box, float p_g) {
 	uint n = params.ms_grid & 0xFFu;
-	vec3 u = clamp(p_box / p_size * float(n) - 0.5, vec3(0.0), vec3(float(n) - 1.0));
-	uvec3 c0 = min(uvec3(u), uvec3(n - 2u));
-	vec3 f = u - vec3(c0);
-	uint i000 = p_v * n * n * n + media_linear(c0, uvec3(n));
-	uint sz = n * n;
-	vec4 v000 = ms_grid.data[i000];
-	vec4 v100 = ms_grid.data[i000 + 1u];
-	vec4 v010 = ms_grid.data[i000 + n];
-	vec4 v110 = ms_grid.data[i000 + n + 1u];
-	vec4 v001 = ms_grid.data[i000 + sz];
-	vec4 v101 = ms_grid.data[i000 + sz + 1u];
-	vec4 v011 = ms_grid.data[i000 + sz + n];
-	vec4 v111 = ms_grid.data[i000 + sz + n + 1u];
-	vec4 y0 = mix(mix(v000, v100, f.x), mix(v010, v110, f.x), f.y);
-	vec4 y1 = mix(mix(v001, v101, f.x), mix(v011, v111, f.x), f.y);
-	vec4 value = mix(y0, y1, f.z);
-	vec3 scale = float(n) / p_size;
-	vec3 dx = mix(mix(v100.rgb - v000.rgb, v110.rgb - v010.rgb, f.y), mix(v101.rgb - v001.rgb, v111.rgb - v011.rgb, f.y), f.z) * scale.x;
-	vec3 dy = mix(mix(v010.rgb - v000.rgb, v110.rgb - v100.rgb, f.x), mix(v011.rgb - v001.rgb, v111.rgb - v101.rgb, f.x), f.z) * scale.y;
-	vec3 dz = (y1.rgb - y0.rgb) * scale.z;
-	vec3 flux = clamp(-3.0 * value.w * (dx * p_dir_box.x + dy * p_dir_box.y + dz * p_dir_box.z), -value.rgb, value.rgb);
+	vec3 to_grid = float(n) / p_size;
+	vec3 u = p_box * to_grid - 0.5;
+	vec4 value = media_ms_sample(p_v, n, u);
+	float half_step = 0.5 / max(to_grid.x, max(to_grid.y, to_grid.z));
+	vec3 du = p_dir_box * to_grid * half_step;
+	vec3 slope = (media_ms_sample(p_v, n, u + du).rgb - media_ms_sample(p_v, n, u - du).rgb) / (2.0 * half_step);
+	vec3 flux = clamp(-3.0 * value.w * slope, -value.rgb, value.rgb);
 	return (value.rgb + p_g * flux) * MEDIUM_INV_4PI;
 }
 
@@ -1179,6 +1178,11 @@ void main() {
 					vec3 glow = vec3(0.0);
 					if (m.emission.w > 0.0 && sampled.y > 0.0) {
 						glow = m.sigma_a.rgb * (density * m.emission.w) * media_blackbody(sampled.y / density);
+					}
+					if ((m.flags.y & MEDIUM_EMISSION_DISPLAY) != 0u) {
+						float unexposed = 1.0 / max(params.emissive_exposure, 1.0e-12);
+						m.emission.rgb *= unexposed;
+						glow *= unexposed;
 					}
 					medium_accumulate(mp, m, density, glow);
 					ambient_in += m.sigma_s.rgb * density * media_ambient_at(v, pb, vi.extent.xyz);
