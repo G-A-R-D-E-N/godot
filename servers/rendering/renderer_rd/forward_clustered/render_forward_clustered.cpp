@@ -3023,6 +3023,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		media_view.z_near = p_render_data->scene_data->z_near;
 		media_view.z_far = p_render_data->scene_data->z_far;
 		media_view.emissive_exposure_normalization = p_render_data->scene_data->get_current_exposure_normalization();
+		media_view.display_exposure = _get_screen_space_exposure(p_render_data, media_view.display_exposure_texture);
 		media_view.frame = RSG::rasterizer->get_frame_number();
 		const RenderSceneDataRD::AmbientState &media_ambient = p_render_data->scene_data->get_current_ambient();
 		media_view.ambient_light = media_ambient.color;

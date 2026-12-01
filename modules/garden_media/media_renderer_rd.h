@@ -128,7 +128,7 @@ public:
 		float march_depth_sharpness;
 		float march_edge_similarity;
 		float lamp_cull;
-		float march_pad;
+		float display_exposure;
 	};
 	static_assert(sizeof(ParamsGPU) == 464, "ParamsGPU must match Params in media_params_inc.glsl");
 

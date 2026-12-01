@@ -279,6 +279,7 @@ void main() {
 #ifndef MODE_MULTISCATTER
 layout(rgba16f, set = 0, binding = 0) uniform restrict image2D color_image;
 layout(set = 0, binding = 1) uniform texture2D depth_texture;
+layout(set = 0, binding = 29) uniform texture2D display_exposure_texture;
 #endif
 #if defined(MODE_MARCH_LOW) || defined(MODE_UPSAMPLE)
 layout(rgba16f, set = 0, binding = 39) uniform restrict image2D march_low_light;
@@ -1173,6 +1174,7 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 	uvec2 cluster_pos = uvec2(p_pixel) >> params.cluster_shift;
 	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32u);
 	float cutoff = params.atlas_inv_size.w;
+	float display = params.display_exposure / max(texelFetch(display_exposure_texture, ivec2(0), 0).r, 1.0e-6);
 
 	vec3 radiance = vec3(0.0);
 	vec3 transmittance = vec3(1.0);
@@ -1230,7 +1232,7 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 						glow = m.sigma_a.rgb * (density * m.emission.w) * media_blackbody(sampled.y / density);
 					}
 					if ((m.flags.y & MEDIUM_EMISSION_DISPLAY) != 0u) {
-						float unexposed = 1.0 / max(params.emissive_exposure, 1.0e-12);
+						float unexposed = 1.0 / max(params.emissive_exposure * display, 1.0e-12);
 						m.emission.rgb *= unexposed;
 						glow *= unexposed;
 					}

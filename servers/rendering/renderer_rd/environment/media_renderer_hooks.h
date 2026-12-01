@@ -67,6 +67,8 @@ struct MediaFrameView {
 	float aerial_perspective_inv_distance = 0.0f;
 	float aerial_perspective_exposure = 1.0f;
 	float emissive_exposure_normalization = 1.0f;
+	float display_exposure = 1.0f;
+	RID display_exposure_texture;
 	Vector3 ambient_light;
 	RID sky_radiance;
 	Basis world_to_sky;

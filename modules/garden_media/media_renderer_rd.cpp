@@ -649,6 +649,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.fog_depth_begin = p_view.fog_depth_begin;
 	params.fog_depth_end = p_view.fog_depth_end;
 	params.emissive_exposure = p_view.emissive_exposure_normalization;
+	params.display_exposure = p_view.display_exposure;
 	params.step_scale = settings.step_scale;
 	params.shadow_steps = float(settings.shadow_steps);
 	params.ambient_flat[0] = float(p_view.ambient_light.x);
@@ -765,6 +766,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 26, area_atlas.is_valid() ? area_atlas : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 27, lamp_pick_buffer));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 28, lamp_stamp_buffer));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 29, p_view.display_exposure_texture.is_valid() ? p_view.display_exposure_texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 35, lamp_vis[0]));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 36, lamp_vis[1]));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 37, ms_grid_buffer));

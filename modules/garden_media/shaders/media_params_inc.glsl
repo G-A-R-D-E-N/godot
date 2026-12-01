@@ -55,7 +55,7 @@ layout(set = 0, binding = 13, std140) uniform Params {
 	float march_depth_sharpness;
 	float march_edge_similarity;
 	float lamp_cull;
-	float march_pad;
+	float display_exposure;
 }
 params;
 
