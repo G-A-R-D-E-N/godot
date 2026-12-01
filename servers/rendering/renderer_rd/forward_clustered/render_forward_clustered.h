@@ -374,7 +374,8 @@ private:
 
 			float aerial_perspective_inv_distance;
 			float aerial_perspective_exposure;
-			uint32_t aerial_perspective_pad[2];
+			float display_exposure;
+			uint32_t aerial_perspective_pad;
 		};
 
 		struct PushConstantUbershader {
@@ -848,6 +849,7 @@ private:
 	RID _get_aerial_perspective_texture(RID p_environment) const;
 	void _process_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, float p_taa_frame_count);
 	float _get_screen_space_exposure(const RenderDataRD *p_render_data, RID &r_exposure_texture);
+	float _get_display_exposure(const RenderDataRD *p_render_data, RID &r_luminance_texture);
 	void _process_ssil(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, const Transform3D &p_transform, float p_exposure, RID p_exposure_texture);
 	void _process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, float p_exposure, RID p_exposure_texture);
 	void _process_ssgi(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, float p_exposure, RID p_exposure_texture);

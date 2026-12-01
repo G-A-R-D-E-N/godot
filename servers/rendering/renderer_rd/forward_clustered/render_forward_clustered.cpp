@@ -912,6 +912,8 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 	scene_state.ubo.ss_effects_flags |= (!p_opaque_render_buffers && scene_state.transparent_ssr) ? SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_SSR : 0;
 	RID ss_exposure_texture;
 	scene_state.ubo.ss_exposure = _get_screen_space_exposure(p_render_data, ss_exposure_texture);
+	RID display_luminance_texture;
+	scene_state.ubo.display_exposure = _get_display_exposure(p_render_data, display_luminance_texture);
 
 	if ((scene_state.ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO) && rd.is_valid() && rd->has_texture(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL)) {
 		scene_state.ubo.ss_effects_flags |= SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS;
@@ -1711,6 +1713,21 @@ float RenderForwardClustered::_get_screen_space_exposure(const RenderDataRD *p_r
 	RID luminance_texture = RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) ? luminance->get_current_luminance_buffer(rb) : RID();
 	if (luminance_texture.is_valid()) {
 		r_exposure_texture = luminance_texture;
+		return exposure * RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes);
+	}
+	return exposure * rb->get_luminance_multiplier();
+}
+
+float RenderForwardClustered::_get_display_exposure(const RenderDataRD *p_render_data, RID &r_luminance_texture) {
+	r_luminance_texture = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+	if (p_render_data == nullptr || p_render_data->render_buffers.is_null()) {
+		return 1.0f;
+	}
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	float exposure = is_environment(p_render_data->environment) ? environment_get_exposure(p_render_data->environment) : 1.0f;
+	RID luminance_texture = RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) ? luminance->get_current_luminance_buffer(rb) : RID();
+	if (luminance_texture.is_valid()) {
+		r_luminance_texture = luminance_texture;
 		return exposure * RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes);
 	}
 	return exposure * rb->get_luminance_multiplier();
@@ -4690,6 +4707,11 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 55, resampled_bound ? direct_shadows->get_lamp_buffer() : direct_shadows->get_lamp_dummy()));
 		const bool emitter_bound = resampled_bound && direct_emitter_samples.is_valid();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 57, emitter_bound ? direct_emitter_samples : direct_shadows->get_lamp_dummy()));
+	}
+	{
+		RID display_luminance_texture;
+		_get_display_exposure(p_render_data, display_luminance_texture);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 56, display_luminance_texture));
 	}
 
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(scene_shader.get_default_shader_rd(is_multiview), RENDER_PASS_UNIFORM_SET, uniforms);

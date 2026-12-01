@@ -390,7 +390,7 @@ struct ImplementationData {
 
 	float aerial_perspective_inv_distance;
 	float aerial_perspective_exposure;
-	uint aerial_perspective_pad0;
+	float display_exposure;
 	uint aerial_perspective_pad1;
 };
 
@@ -539,6 +539,7 @@ layout(set = 1, binding = 37) uniform texture2DArray sscs_buffer;
 layout(set = 1, binding = 39) uniform texture2D gtao_bent_normal_buffer;
 #endif // USE_MULTIVIEW
 layout(set = 1, binding = 40) uniform texture2D ss_exposure_texture;
+layout(set = 1, binding = 56) uniform texture2D display_exposure_texture;
 
 layout(set = 1, binding = 41) uniform texture2D cloud_shadow_textures[MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS];
 layout(set = 1, binding = 42) uniform texture3D aerial_perspective_texture;
@@ -626,6 +627,16 @@ layout(set = 1, binding = 45) uniform texture2D surfel_coverage_buffer;
 #endif
 
 #endif
+
+float display_exposure_value() {
+#ifdef MODE_RENDER_SDF
+	return 1.0 / scene_data_block.data.emissive_exposure_normalization;
+#else
+	float lum = texelFetch(sampler2D(display_exposure_texture, SAMPLER_NEAREST_CLAMP), ivec2(0, 0), 0).r;
+	float display = lum > 1.0e-6 ? implementation_data.display_exposure / lum : 1.0;
+	return 1.0 / max(scene_data_block.data.emissive_exposure_normalization * display, 1.0e-10);
+#endif
+}
 
 vec4 normal_roughness_compatibility(vec4 p_normal_roughness) {
 	float roughness = p_normal_roughness.w;
