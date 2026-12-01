@@ -38,7 +38,11 @@ struct MediaViewInstance {
 	vec4 box_to_relative_y;
 	vec4 box_to_relative_z;
 	vec4 extent;
+	uvec4 flags;
+	vec4 bound;
 };
+
+#define MEDIA_VIEW_IN_FRUSTUM 1u
 
 uvec3 media_slot_coord(uint p_slot, uvec3 p_atlas_bricks) {
 	return uvec3(p_slot % p_atlas_bricks.x, (p_slot / p_atlas_bricks.x) % p_atlas_bricks.y, p_slot / (p_atlas_bricks.x * p_atlas_bricks.y));

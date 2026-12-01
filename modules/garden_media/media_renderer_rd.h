@@ -55,6 +55,7 @@ public:
 	static constexpr uint32_t LAMP_STRIDE = 16;
 	static constexpr uint32_t TAU_SLOTS = LAMP_SLOTS + 1;
 	static constexpr uint32_t MAX_VIEW_INSTANCES = 256;
+	static constexpr uint32_t VIEW_IN_FRUSTUM = 1;
 
 	struct InstanceGPU {
 		float local_to_world[12];
@@ -73,8 +74,10 @@ public:
 		float view_to_box[12];
 		float box_to_relative[12];
 		float extent[4];
+		uint32_t flags[4];
+		float bound[4];
 	};
-	static_assert(sizeof(ViewInstanceGPU) == 112, "ViewInstanceGPU must match MediaViewInstance in media_bricks_inc.glsl");
+	static_assert(sizeof(ViewInstanceGPU) == 144, "ViewInstanceGPU must match MediaViewInstance in media_bricks_inc.glsl");
 
 	struct ParamsGPU {
 		float inv_projection[16];
@@ -121,8 +124,13 @@ public:
 		uint32_t spot_count;
 		uint32_t ms_grid;
 		float multi_scatter[4];
+		uint32_t march_low[4];
+		float march_depth_sharpness;
+		float march_edge_similarity;
+		float lamp_cull;
+		float march_pad;
 	};
-	static_assert(sizeof(ParamsGPU) == 432, "ParamsGPU must match Params in media_params_inc.glsl");
+	static_assert(sizeof(ParamsGPU) == 464, "ParamsGPU must match Params in media_params_inc.glsl");
 
 	struct ResolvePush {
 		uint32_t atlas_bricks[4];
@@ -134,6 +142,8 @@ public:
 		MARCH_VARIANT_AMBIENT_DDGI,
 		MARCH_VARIANT_LAMP_PICK,
 		MARCH_VARIANT_MULTISCATTER,
+		MARCH_VARIANT_MARCH_LOW,
+		MARCH_VARIANT_UPSAMPLE,
 		MARCH_VARIANT_MAX,
 	};
 
@@ -168,6 +178,10 @@ public:
 		bool multi_scatter_grid = true;
 		uint32_t multi_scatter_grid_cells = 12;
 		uint32_t multi_scatter_grid_iterations = 32;
+		uint32_t march_downscale = 2;
+		float march_depth_sharpness = 32.0f;
+		float march_edge_similarity = 0.25f;
+		float lamp_cull = 0.004f;
 	};
 
 private:

@@ -96,6 +96,11 @@ void MediaRendererRD::register_settings() {
 	GLOBAL_DEF(GARDEN_MEDIA_SETTING("multi_scatter_grid"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_cells"), PROPERTY_HINT_RANGE, "4,16,1"), 12);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_iterations"), PROPERTY_HINT_RANGE, "1,128,1"), 32);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_threads"), PROPERTY_HINT_RANGE, "64,256,64"), 256);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("march_downscale"), PROPERTY_HINT_RANGE, "1,4,1"), 2);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("march_depth_sharpness"), PROPERTY_HINT_RANGE, "0,256,0.5"), 32.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("march_edge_similarity"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.25);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("lamp_cull"), PROPERTY_HINT_RANGE, "0,0.05,0.001"), 0.004);
 }
 
 void MediaRendererRD::_read_settings() {
@@ -120,6 +125,10 @@ void MediaRendererRD::_read_settings() {
 	settings.multi_scatter_grid = GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid"));
 	settings.multi_scatter_grid_cells = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_cells"))), 4, 16));
 	settings.multi_scatter_grid_iterations = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_iterations"))), 1, 128));
+	settings.march_downscale = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_downscale"))), 1, 4));
+	settings.march_depth_sharpness = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_depth_sharpness"))), 0.0f, 256.0f);
+	settings.march_edge_similarity = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_edge_similarity"))), 0.0f, 1.0f);
+	settings.lamp_cull = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_cull"))), 0.0f, 0.05f);
 }
 
 bool MediaRendererRD::has_work() const {
@@ -216,7 +225,11 @@ bool MediaRendererRD::_ensure_device() {
 	march_modes.push_back("\n#define MODE_AMBIENT\n");
 	march_modes.push_back("\n#define MODE_AMBIENT\n#define USE_DDGI\n");
 	march_modes.push_back("\n#define MODE_LAMP_PICK\n");
-	march_modes.push_back("\n#define MODE_MULTISCATTER\n");
+	uint32_t device_threads = uint32_t(MIN(rd->limit_get(RD::LIMIT_MAX_COMPUTE_WORKGROUP_INVOCATIONS), rd->limit_get(RD::LIMIT_MAX_COMPUTE_WORKGROUP_SIZE_X)));
+	uint32_t grid_threads = MAX(64u, MIN(uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_threads"))), 64, 256)), device_threads) / 64u * 64u);
+	march_modes.push_back("\n#define MODE_MULTISCATTER\n#define MEDIA_GRID_THREADS " + itos(grid_threads) + "\n");
+	march_modes.push_back("\n#define MODE_MARCH_LOW\n");
+	march_modes.push_back("\n#define MODE_UPSAMPLE\n");
 	uint32_t max_directional = MAX(RendererRD::LightStorage::get_singleton()->get_max_directional_lights(), 1u);
 	String march_defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(max_directional) + "\n#define MEDIA_MAX_DIRECTIONAL_LIGHTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n";
 	RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
@@ -547,6 +560,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	}
 	candidates.sort();
 	LocalVector<ViewInstanceGPU> view_instances;
+	Vector<Plane> frustum = p_view.projection.get_projection_planes(Transform3D());
 	uint32_t max_bricks = 0;
 	for (uint32_t k = 0; k < candidates.size() && view_instances.size() < settings.max_view_instances; k++) {
 		uint32_t i = candidates[k].index;
@@ -561,6 +575,17 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		v.extent[1] = float(s.bounds.size.y);
 		v.extent[2] = float(s.bounds.size.z);
 		v.extent[3] = float(i);
+		AABB box_view = box_to_view.xform(AABB(Vector3(), s.bounds.size));
+		bool in_frustum = true;
+		for (int plane = Projection::PLANE_LEFT; in_frustum && plane <= Projection::PLANE_BOTTOM && plane < frustum.size(); plane++) {
+			in_frustum = !frustum[plane].is_point_over(box_view.get_support(-frustum[plane].normal));
+		}
+		v.flags[0] = in_frustum ? VIEW_IN_FRUSTUM : 0u;
+		Vector3 bound_centre = box_view.get_center();
+		v.bound[0] = float(bound_centre.x);
+		v.bound[1] = float(bound_centre.y);
+		v.bound[2] = float(bound_centre.z);
+		v.bound[3] = float(box_view.size.length() * 0.5 * 1.001 + 0.001);
 		view_instances.push_back(v);
 	}
 	server->report_drawn(view_instances.size(), p_view.frame);
@@ -662,6 +687,38 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.lamp_ray_bias = settings.lamp_ray_bias;
 	params.omni_count = p_view.omni_count;
 	params.spot_count = p_view.spot_count;
+	RID low_light;
+	RID low_transmittance;
+	uint32_t downscale = settings.march_downscale;
+	Size2i low_size(Math::division_round_up(uint32_t(p_view.size.x), downscale), Math::division_round_up(uint32_t(p_view.size.y), downscale));
+	if (downscale > 1u && p_view.render_buffers.is_valid()) {
+		Ref<RenderSceneBuffersRD> rb = p_view.render_buffers;
+		const StringName context = SNAME("garden_media");
+		const StringName light_name = SNAME("march_low_light");
+		const StringName transmittance_name = SNAME("march_low_transmittance");
+		if (rb->has_texture(context, light_name)) {
+			RD::TextureFormat format = rb->get_texture_format(context, light_name);
+			if (int(format.width) != low_size.x || int(format.height) != low_size.y) {
+				rb->clear_context(context);
+			}
+		}
+		if (!rb->has_texture(context, light_name)) {
+			rb->create_texture(context, light_name, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, low_size, 1);
+			rb->create_texture(context, transmittance_name, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, low_size, 1);
+		}
+		if (rb->has_texture(context, light_name) && rb->has_texture(context, transmittance_name)) {
+			low_light = rb->get_texture(context, light_name);
+			low_transmittance = rb->get_texture(context, transmittance_name);
+		}
+	}
+	bool march_low = low_light.is_valid() && low_transmittance.is_valid();
+	params.march_low[0] = march_low ? uint32_t(low_size.x) : 0u;
+	params.march_low[1] = march_low ? uint32_t(low_size.y) : 0u;
+	params.march_low[2] = march_low ? downscale : 1u;
+	params.march_low[3] = march_low ? downscale / 2u : 0u;
+	params.march_depth_sharpness = settings.march_depth_sharpness;
+	params.march_edge_similarity = settings.march_edge_similarity;
+	params.lamp_cull = settings.lamp_cull;
 	rd->buffer_update(params_buffer, 0, sizeof(ParamsGPU), &params);
 
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -712,6 +769,10 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 36, lamp_vis[1]));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 37, ms_grid_buffer));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 38, lamp_tau_buffer));
+	if (march_low) {
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 39, low_light));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 40, low_transmittance));
+	}
 
 	Ref<RendererRD::DDGI::Volume> ddgi;
 	if (p_view.render_buffers.is_valid() && p_view.render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
@@ -790,14 +851,21 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	rd->compute_list_end();
 	RD::get_singleton()->draw_command_end_label();
 
-	RD::get_singleton()->draw_command_begin_label("Garden Media March");
-	RID march = march_shader->version_get_shader(march_version, MARCH_VARIANT_MARCH);
-	list = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(list, march_pipelines[MARCH_VARIANT_MARCH].get_rid());
-	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(march, 0, uniforms), 0);
-	rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(p_view.size.x), 8u), Math::division_round_up(uint32_t(p_view.size.y), 8u), 1);
-	rd->compute_list_end();
-	RD::get_singleton()->draw_command_end_label();
+	auto dispatch_screen = [&](Span<char> p_label, MarchVariant p_variant, Size2i p_size) {
+		rd->draw_command_begin_label(p_label);
+		RD::ComputeListID screen_list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(screen_list, march_pipelines[p_variant].get_rid());
+		rd->compute_list_bind_uniform_set(screen_list, cache->get_cache_vec(march_shader->version_get_shader(march_version, p_variant), 0, uniforms), 0);
+		rd->compute_list_dispatch(screen_list, Math::division_round_up(uint32_t(p_size.x), 8u), Math::division_round_up(uint32_t(p_size.y), 8u), 1);
+		rd->compute_list_end();
+		rd->draw_command_end_label();
+	};
+	if (march_low) {
+		dispatch_screen("Garden Media March", MARCH_VARIANT_MARCH_LOW, low_size);
+		dispatch_screen("Garden Media Upsample", MARCH_VARIANT_UPSAMPLE, p_view.size);
+	} else {
+		dispatch_screen("Garden Media March", MARCH_VARIANT_MARCH, p_view.size);
+	}
 }
 
 void MediaRendererRD::free_device_resources() {
