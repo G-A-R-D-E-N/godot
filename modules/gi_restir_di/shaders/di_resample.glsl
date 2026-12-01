@@ -195,11 +195,13 @@ layout(set = 0, binding = 27, std430) restrict writeonly buffer EmitterSamplesOu
 	vec4 data[];
 }
 emitter_samples_out;
+#define DI_EMITTER_SAMPLES_WRITE emitter_samples_out
 #else
 layout(set = 0, binding = 24, std430) restrict writeonly buffer EmitterSamples {
 	vec4 data[];
 }
 emitter_samples;
+#define DI_EMITTER_SAMPLES_WRITE emitter_samples
 #endif
 
 layout(set = 0, binding = 26, std430) restrict buffer EmitterReuseCounters {
@@ -281,14 +283,14 @@ float di_emitter_hash(uint p_seed, uint p_salt) {
 
 void di_emitter_write(ivec2 p_pixel, vec3 p_point, vec3 p_color, float p_geometric) {
 	uint index = uint(p_pixel.y) * uint(params.size.x) + uint(p_pixel.x);
-	emitter_samples.data[index * 2u] = vec4(p_point, p_geometric);
-	emitter_samples.data[index * 2u + 1u] = vec4(p_color, 0.0);
+	DI_EMITTER_SAMPLES_WRITE.data[index * 2u] = vec4(p_point, p_geometric);
+	DI_EMITTER_SAMPLES_WRITE.data[index * 2u + 1u] = vec4(p_color, 0.0);
 }
 
 void di_emitter_clear(ivec2 p_pixel, uint p_reason) {
 	uint index = uint(p_pixel.y) * uint(params.size.x) + uint(p_pixel.x);
-	emitter_samples.data[index * 2u] = vec4(0.0);
-	emitter_samples.data[index * 2u + 1u] = vec4(0.0, 0.0, 0.0, float(p_reason));
+	DI_EMITTER_SAMPLES_WRITE.data[index * 2u] = vec4(0.0);
+	DI_EMITTER_SAMPLES_WRITE.data[index * 2u + 1u] = vec4(0.0, 0.0, 0.0, float(p_reason));
 	imageStore(record_image, ivec3(p_pixel, int(params.tail_samples + 1u)), uvec4(0u, 0u, 0u, 0u));
 }
 
