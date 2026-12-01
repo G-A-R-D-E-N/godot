@@ -131,9 +131,8 @@ public:
 		float march_edge_similarity;
 		float lamp_cull;
 		float surfel_range;
-		float lamp_pad_0;
-		float lamp_pad_1;
-		float lamp_pad_2;
+		float lamp_min_radius;
+		float lamp_pad[2];
 		float display_exposure;
 	};
 	static_assert(sizeof(ParamsGPU) == 480, "ParamsGPU must match Params in media_params_inc.glsl");
@@ -191,6 +190,7 @@ public:
 		float march_depth_sharpness = 32.0f;
 		float march_edge_similarity = 0.25f;
 		float lamp_cull = 0.004f;
+		float lamp_min_radius = 0.1f;
 		bool surfel_ambient = true;
 		float surfel_ambient_range = 4.0f;
 	};

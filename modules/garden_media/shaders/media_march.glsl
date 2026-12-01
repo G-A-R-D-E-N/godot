@@ -59,6 +59,11 @@ float get_omni_attenuation(float dist, float inv_range, float decay) {
 	return nd * pow(max(dist, 0.0001), -decay);
 }
 
+float media_lamp_falloff(float p_dist, float p_size, float p_inv_range, float p_decay) {
+	float core = params.lamp_min_radius > 0.0 ? max(p_size, params.lamp_min_radius) : 0.0;
+	return get_omni_attenuation(max(p_dist, core), p_inv_range, p_decay);
+}
+
 #if defined(MODE_AMBIENT)
 
 #include "../../../servers/rendering/renderer_rd/shaders/oct_inc.glsl"
@@ -299,7 +304,7 @@ void main() {
 		if (d * light.inv_radius >= 1.0 || light.volumetric_fog_energy <= MEDIA_FOG_ENERGY_MIN) {
 			continue;
 		}
-		float score = medium_luminance(light.color) * light.volumetric_fog_energy * get_omni_attenuation(max(d, voxel), light.inv_radius, light.attenuation);
+		float score = medium_luminance(light.color) * light.volumetric_fog_energy * media_lamp_falloff(max(d, voxel), light.size, light.inv_radius, light.attenuation);
 		if (spot) {
 			score *= media_pick_cone(normalize(to_world * light.direction), centre - lamp, radius, light.cone_angle, light.cone_attenuation);
 		}
@@ -812,10 +817,10 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 				float attenuation;
 				vec3 color;
 				if (kind == 0u) {
-					attenuation = get_omni_attenuation(d, inv_radius, omni_lights.data[li].attenuation);
+					attenuation = media_lamp_falloff(d, omni_lights.data[li].size, inv_radius, omni_lights.data[li].attenuation);
 					color = omni_lights.data[li].color;
 				} else {
-					attenuation = get_omni_attenuation(d, inv_radius, spot_lights.data[li].attenuation);
+					attenuation = media_lamp_falloff(d, spot_lights.data[li].size, inv_radius, spot_lights.data[li].attenuation);
 					float cone_angle = spot_lights.data[li].cone_angle;
 					float scos = max(dot(-l, spot_lights.data[li].direction), cone_angle);
 					float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cone_angle));
@@ -1005,7 +1010,7 @@ vec3 media_ms_light(vec3 p, uint p_v, uint p_slot, vec3 p_local, float p_delta, 
 			continue;
 		}
 		vec3 l = to_light / max(d, 1.0e-4);
-		float attenuation = get_omni_attenuation(d, light.inv_radius, light.attenuation);
+		float attenuation = media_lamp_falloff(d, light.size, light.inv_radius, light.attenuation);
 		if (spot) {
 			float scos = max(dot(-l, light.direction), light.cone_angle);
 			float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - light.cone_angle));

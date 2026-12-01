@@ -103,6 +103,7 @@ void MediaRendererRD::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("march_depth_sharpness"), PROPERTY_HINT_RANGE, "0,256,0.5"), 32.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("march_edge_similarity"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.25);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("lamp_cull"), PROPERTY_HINT_RANGE, "0,0.05,0.001"), 0.004);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("lamp_min_radius"), PROPERTY_HINT_RANGE, "0,1,0.01,suffix:m"), 0.1);
 	GLOBAL_DEF(GARDEN_MEDIA_SETTING("surfel_ambient"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("surfel_ambient_range"), PROPERTY_HINT_RANGE, "0.5,16,0.1,suffix:m"), 4.0);
 }
@@ -134,6 +135,7 @@ void MediaRendererRD::_read_settings() {
 	settings.march_depth_sharpness = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_depth_sharpness"))), 0.0f, 256.0f);
 	settings.march_edge_similarity = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_edge_similarity"))), 0.0f, 1.0f);
 	settings.lamp_cull = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_cull"))), 0.0f, 0.05f);
+	settings.lamp_min_radius = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_min_radius"))), 0.0f, 1.0f);
 	settings.surfel_ambient = GLOBAL_GET(GARDEN_MEDIA_SETTING("surfel_ambient"));
 	settings.surfel_ambient_range = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("surfel_ambient_range"))), 0.5f, 16.0f);
 }
@@ -751,6 +753,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.march_depth_sharpness = settings.march_depth_sharpness;
 	params.march_edge_similarity = settings.march_edge_similarity;
 	params.lamp_cull = settings.lamp_cull;
+	params.lamp_min_radius = settings.lamp_min_radius;
 	params.surfel_range = settings.surfel_ambient ? settings.surfel_ambient_range : 0.0f;
 	rd->buffer_update(params_buffer, 0, sizeof(ParamsGPU), &params);
 
