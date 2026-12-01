@@ -108,6 +108,7 @@ private:
 		RID multimesh;
 		RID instance;
 		double spawn_accum = 0.0;
+		double light_accum = 0.0;
 		uint32_t cursor = 0;
 		uint32_t serial = 0;
 		double time = 0.0;

@@ -586,6 +586,26 @@ void FxEmitter::set_fade_far_end(float p_distance) {
 	_changed();
 }
 
+void FxEmitter::set_lod_begin_distance(float p_distance) {
+	lod_begin_distance = MAX(p_distance, 0.0f);
+	_changed();
+}
+
+void FxEmitter::set_lod_end_distance(float p_distance) {
+	lod_end_distance = MAX(p_distance, 0.0f);
+	_changed();
+}
+
+void FxEmitter::set_lod_end_spawn_scale(float p_scale) {
+	lod_end_spawn_scale = MAX(p_scale, 0.0f);
+	_changed();
+}
+
+void FxEmitter::set_lod_end_size_scale(float p_scale) {
+	lod_end_size_scale = MAX(p_scale, 0.0f);
+	_changed();
+}
+
 void FxEmitter::set_shape(Shape p_shape) {
 	shape = p_shape;
 	_changed();
@@ -1061,6 +1081,14 @@ void FxEmitter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_fade_far_begin"), &FxEmitter::get_fade_far_begin);
 	ClassDB::bind_method(D_METHOD("set_fade_far_end", "distance"), &FxEmitter::set_fade_far_end);
 	ClassDB::bind_method(D_METHOD("get_fade_far_end"), &FxEmitter::get_fade_far_end);
+	ClassDB::bind_method(D_METHOD("set_lod_begin_distance", "distance"), &FxEmitter::set_lod_begin_distance);
+	ClassDB::bind_method(D_METHOD("get_lod_begin_distance"), &FxEmitter::get_lod_begin_distance);
+	ClassDB::bind_method(D_METHOD("set_lod_end_distance", "distance"), &FxEmitter::set_lod_end_distance);
+	ClassDB::bind_method(D_METHOD("get_lod_end_distance"), &FxEmitter::get_lod_end_distance);
+	ClassDB::bind_method(D_METHOD("set_lod_end_spawn_scale", "scale"), &FxEmitter::set_lod_end_spawn_scale);
+	ClassDB::bind_method(D_METHOD("get_lod_end_spawn_scale"), &FxEmitter::get_lod_end_spawn_scale);
+	ClassDB::bind_method(D_METHOD("set_lod_end_size_scale", "scale"), &FxEmitter::set_lod_end_size_scale);
+	ClassDB::bind_method(D_METHOD("get_lod_end_size_scale"), &FxEmitter::get_lod_end_size_scale);
 	ClassDB::bind_method(D_METHOD("set_tracks", "tracks"), &FxEmitter::set_tracks);
 	ClassDB::bind_method(D_METHOD("get_tracks"), &FxEmitter::get_tracks);
 	ClassDB::bind_method(D_METHOD("set_forces", "forces"), &FxEmitter::set_forces);
@@ -1337,6 +1365,11 @@ void FxEmitter::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_near_end", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_near_end", "get_fade_near_end");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_far_begin", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_far_begin", "get_fade_far_begin");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "fade_far_end", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_fade_far_end", "get_fade_far_end");
+	ADD_GROUP("Distance LOD", "lod_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lod_begin_distance", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_lod_begin_distance", "get_lod_begin_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lod_end_distance", PROPERTY_HINT_RANGE, "0,10000,0.01,or_greater,suffix:m"), "set_lod_end_distance", "get_lod_end_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lod_end_spawn_scale", PROPERTY_HINT_RANGE, "0,1,0.001,or_greater"), "set_lod_end_spawn_scale", "get_lod_end_spawn_scale");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "lod_end_size_scale", PROPERTY_HINT_RANGE, "0,4,0.001,or_greater"), "set_lod_end_size_scale", "get_lod_end_size_scale");
 	ADD_GROUP("Tracks", "");
 	ADD_PROPERTY(PropertyInfo(Variant::ARRAY, "tracks", PROPERTY_HINT_ARRAY_TYPE, MAKE_RESOURCE_TYPE_HINT("FxTrack")), "set_tracks", "get_tracks");
 

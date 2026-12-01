@@ -255,6 +255,12 @@
 - **`emitter_transform`** places and aims the emission volume inside the effect (FO4's Emitter Object and node transform). It moves the emitter rows: spawn positions, the direction basis, the radial-acceleration centre and the point whose motion `inherit_velocity` follows. It does not move the collision plane or `visibility_aabb`, which stay in the effect's own space.
 - **`emitter_active`** off stops spawning but lets live particles finish (FO4's saved Active flag).
 - **Distance fade:** `fade_near_begin..fade_near_end` fades the emitter in and `fade_far_begin..fade_far_end` fades it out, in meters from the camera, through the instance visibility range in self-fade mode. The threshold is each pair's midpoint and the margin is half its span. Zero ends switch that side off, and a zero span gives a hard cut instead of a fade. Medium emitters have no instance, so the fade does not apply to their splats.
+- **Distance LOD** (FO4's BSPSysLODModifier): between `lod_begin_distance` and `lod_end_distance`, in meters from the camera to the emitter origin, the spawn rate and burst scale linearly from 1 to `lod_end_spawn_scale`, and the drawn size of every live particle from 1 to `lod_end_size_scale` (the MultiMesh write only, through the step's `time.z`). An end distance not above the begin distance turns it off, which is the default.
+  - The camera is the root viewport's current Camera3D, read on the main thread at `frame_pre_draw`, and only instances in its scenario are scaled. The editor's views are not the root camera, so the editor shows the full rate.
+  - Medium emitters are left alone: their particles carry the medium's density, and their cost is the media march, not the particle count.
+  - The light renderer counts from an accumulator without the scale, so a thinned effect keeps its light.
+  - Settings: `rendering/garden_fx/lod_distance_scale` (default 1) multiplies both distances, and 0 turns distance LOD off everywhere. `rendering/garden_fx/lod_min_spawn_scale` (default 0.1) is the lowest spawn scale, so no effect stops emitting at the default; 0 gives FO4's exact thinning.
+  - FO4 stores both distances as fractions of a reference it does not state: all 1,681 vanilla modifiers lie between 0 and 1, most at 0.1 and 0.7. The converter scales them to meters.
 - `FxSystem.speed_scale` multiplies the step for every emitter of the system (FO4's update controller Frequency), on top of the instance's own speed scale.
 - **`tracks`** on the emitter, and on `FxSystem` for every emitter of the system (FO4's multi-target controller), animate values over emitter time; see FxTrack.
 - Every setter bumps `revision`; a structure change (capacity, render mode, alignment, mesh, material, shadows, bounds, local space) makes the server rebuild the emitter's render objects.
@@ -318,8 +324,8 @@
 - **Runs every effect instance, once a frame.**
 - **Main thread, at `frame_pre_draw`:**
   - Rebuilds emitters whose structure changed.
-  - Counts spawns from the rate, the burst and the accumulator; the preprocess time runs as up to 600 steps at about 30 per second on the first frame.
-  - Writes one `EmitterFrameGPU` per step: the emitter rows in sim space, the emitter velocity, the collision plane, the spawn ring range, the seed, the time (x: emitter time mod 3600 s; y: 1 while spin is on), and the tracked birth values and forces.
+  - Counts spawns from the rate, the burst and the accumulator, times the distance LOD spawn scale; the preprocess time runs as up to 600 steps at about 30 per second on the first frame.
+  - Writes one `EmitterFrameGPU` per step: the emitter rows in sim space, the emitter velocity, the collision plane, the spawn ring range, the seed, the time (x: emitter time mod 3600 s; y: 1 while spin is on; z: the distance LOD size scale), and the tracked birth values and forces.
   - Pushes one packet and asks the render thread to run it before the frame draws.
 - **Render thread:**
   - Pass 1 makes all uploads: particle and params buffers, the frame buffer, the MultiMesh write targets and the splat targets. RD refuses buffer updates inside a compute list, so nothing is uploaded in pass 2.
@@ -373,6 +379,7 @@ The light renderer, in its aggregate form: one flux figure per instance, which t
 - It is an expected value: particles killed early by a collider (`die_on_collide`) and child particles count as their parent's batch would. Neither is used by an emitter with a light yet.
 - It follows the emitter clock exactly (the 0.1 s step clamp, speed scale, pause, preprocess), so a burst and its light cannot drift apart. A hidden or unanchored instance reports 0; `instance_restart` clears the batches.
 - Re-enabling emission (`fx_server.cpp:FxServer::instance_set_emitting`) restarts the emitter clock at 0 and moves every live batch's birth back by the old clock, so particles still alive keep their age and their light instead of reading as newborn.
+- **Distance LOD:** batches count from `light_accum`, the spawn accumulator without the distance LOD scale, so the light of a thinned effect is the light of the full one. Without LOD both accumulators count the same.
 - The batch's lifetime spread is clamped as `fx_assets.cpp:FxEmitter::store_dynamic` clamps it for the sim: 0 to 1 in relative mode, at least 0 in absolute mode. Unclamped, a relative spread above 1 gave quadrature lives below zero, which the sim never has.
 
 ## modules/garden_fx/shaders/fx_sim.glsl:fx_relax
