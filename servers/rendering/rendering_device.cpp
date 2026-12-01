@@ -6411,6 +6411,7 @@ void RenderingDevice::draw_list_draw_indirect_count(DrawListID p_list, bool p_us
 	ERR_RENDER_THREAD_GUARD();
 
 	ERR_FAIL_COND(!draw_list.active);
+	ERR_FAIL_COND_MSG(!driver->has_feature(RDD::SUPPORTS_DRAW_INDIRECT_COUNT), "Device does not support indirect draw count.");
 
 	if (p_max_draw_count == 0) {
 		return;
@@ -6419,11 +6420,13 @@ void RenderingDevice::draw_list_draw_indirect_count(DrawListID p_list, bool p_us
 	Buffer *buffer = storage_buffer_owner.get_or_null(p_buffer);
 	ERR_FAIL_NULL(buffer);
 	ERR_FAIL_COND_MSG(!buffer->usage.has_flag(RDD::BUFFER_USAGE_INDIRECT_BIT), "Buffer provided was not created to do indirect dispatch.");
+	ERR_FAIL_COND_MSG((p_offset & 3u) != 0, "Offset must be a multiple of 4 bytes.");
 
 	Buffer *count_buffer = storage_buffer_owner.get_or_null(p_count_buffer);
 	ERR_FAIL_NULL(count_buffer);
 	ERR_FAIL_COND_MSG(!count_buffer->usage.has_flag(RDD::BUFFER_USAGE_INDIRECT_BIT), "Count buffer provided was not created to do indirect dispatch.");
-	ERR_FAIL_COND_MSG(p_count_offset + 4 > count_buffer->size, "Count offset provided (+4) is past the end of count buffer.");
+	ERR_FAIL_COND_MSG((p_count_offset & 3u) != 0, "Count offset must be a multiple of 4 bytes.");
+	ERR_FAIL_COND_MSG(uint64_t(p_count_offset) + 4 > count_buffer->size, "Count offset provided (+4) is past the end of count buffer.");
 
 #ifdef DEBUG_ENABLED
 	ERR_FAIL_COND_MSG(!draw_list.validation.pipeline_active,
@@ -6488,6 +6491,9 @@ void RenderingDevice::draw_list_draw_indirect_count(DrawListID p_list, bool p_us
 
 	const uint32_t min_stride = p_use_indices ? 20u : 16u;
 	const uint32_t stride = p_stride ? p_stride : min_stride;
+	ERR_FAIL_COND_MSG(stride < min_stride || (stride & 3u) != 0, "Stride must be at least command size and a multiple of 4 bytes.");
+	const uint64_t required_bytes = uint64_t(p_offset) + uint64_t(p_max_draw_count - 1) * uint64_t(stride) + uint64_t(min_stride);
+	ERR_FAIL_COND_MSG(required_bytes > buffer->size, "Indirect buffer is too small for offset, stride, and max_draw_count.");
 
 	if (p_use_indices) {
 #ifdef DEBUG_ENABLED
@@ -6498,12 +6504,8 @@ void RenderingDevice::draw_list_draw_indirect_count(DrawListID p_list, bool p_us
 				"The usage of restart indices in index buffer does not match the render primitive in the pipeline.");
 #endif
 
-		ERR_FAIL_COND_MSG(p_offset + 20 > buffer->size, "Offset provided (+20) is past the end of buffer.");
-
 		draw_graph.add_draw_list_draw_indexed_indirect_count(buffer->driver_id, p_offset, count_buffer->driver_id, p_count_offset, p_max_draw_count, stride);
 	} else {
-		ERR_FAIL_COND_MSG(p_offset + 16 > buffer->size, "Offset provided (+16) is past the end of buffer.");
-
 		draw_graph.add_draw_list_draw_indirect_count(buffer->driver_id, p_offset, count_buffer->driver_id, p_count_offset, p_max_draw_count, stride);
 	}
 

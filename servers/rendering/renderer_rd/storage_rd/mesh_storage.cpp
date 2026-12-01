@@ -563,13 +563,6 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 		RD::get_singleton()->free_rid(s.blend_shape_buffer);
 	}
 
-	s.indirect_buffer = RID();
-	s.indirect_offset = 0;
-	s.indirect_count_buffer = RID();
-	s.indirect_count_offset = 0;
-	s.indirect_max_draw_count = 0;
-	s.indirect_stride = 0;
-
 	memdelete(p_mesh->surfaces[p_surface]);
 }
 
