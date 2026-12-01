@@ -633,8 +633,9 @@ float display_exposure_value() {
 	return 1.0 / scene_data_block.data.emissive_exposure_normalization;
 #else
 	float lum = texelFetch(sampler2D(display_exposure_texture, SAMPLER_NEAREST_CLAMP), ivec2(0, 0), 0).r;
-	float display = lum > 1.0e-6 ? implementation_data.display_exposure / lum : 1.0;
-	return 1.0 / max(scene_data_block.data.emissive_exposure_normalization * display, 1.0e-10);
+	float display = lum > 0.0 ? implementation_data.display_exposure / lum : 1.0;
+	float stored = scene_data_block.data.emissive_exposure_normalization * display;
+	return stored > 0.0 ? 1.0 / stored : 0.0;
 #endif
 }
 

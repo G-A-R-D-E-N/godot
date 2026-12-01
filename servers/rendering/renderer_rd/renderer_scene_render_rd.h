@@ -134,6 +134,7 @@ protected:
 
 	virtual void _update_shader_quality_settings() {}
 	static bool _debug_draw_can_use_effects(RSE::ViewportDebugDraw p_debug_draw);
+	static bool _debug_draw_forces_unit_exposure(RSE::ViewportDebugDraw p_debug_draw);
 
 private:
 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
