@@ -35,10 +35,10 @@ surface entry points (`DDGI_SAMPLING`). The surface shaders see the same functio
 `ddgi_medium_level` is `ddgi_sample_level` without the normal and view bias and without the wrap weight (base 1). Under
 `DDGI_MEDIUM_VISIBILITY` it applies the same Chebyshev test, cube, 0.5 and 0.2 crush and 1e-6 floor, with the distance
 from the probe to the point. A point within 1e-4 of the probe looks up the +Y texel: `vec3_to_oct` divides by the sum of
-the absolute components, so a zero direction would give NaN. It reads the probe's mean texel, not the irradiance atlas. It returns the weight and a
-confidence, `sum(t * v) / sum(t)` over the non-skipped corners: NONE and INSIDE corners are renormalised away and do not
-lower it; hidden probes do. `ddgi_sample_medium` blends levels with `share = coverage * confidence * (1 - a)`, so a hidden
-level gives way to a coarser one and, at the end, to the stock ambient.
+the absolute components, so a zero direction would give NaN. It reads the probe's mean texel, not the irradiance atlas.
+It returns the weight and a confidence, `sum(t * v) / sum(t)` over the non-skipped corners: NONE and INSIDE corners are
+renormalised away and do not lower it; hidden probes do. `ddgi_sample_medium` blends levels with `share = coverage *
+confidence * (1 - a)`, so a hidden level gives way to a coarser one and, at the end, to the stock ambient.
 
 ### `shaders/environment/volumetric_fog_process.glsl`
 
