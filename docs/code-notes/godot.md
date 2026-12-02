@@ -39,3 +39,7 @@ Externally writable alpha sources receive a new observation revision at each ray
 ### `servers/rendering/renderer_rd/storage_rd/texture_storage.cpp:TextureStorage::texture_replace_compatible`
 
 `texture_storage.cpp:TextureStorage::texture_replace` and `TextureStorage::texture_replace_compatible` advance the target texture content version after adopting a replacement, even if the device texture identity happens to match. Successful 3D uploads also advance the backing content version.
+
+### `servers/rendering/renderer_rd/environment/direct_shadows.cpp:DirectShadows::get_history`
+
+Quarter resolve produces a full-resolution history guide in addition to its block guides. Each resolved pixel records its own depth and normal, including coherent blocks whose lighting is broadcast, so the direct resampler can safely reuse Quarter output when switching modes. Empty, sky and out-of-region pixels have an invalid guide. This adds eight bytes per pixel and one guide write per resolved pixel; the current change still needs GPU validation for odd sizes, both resolve settings, resize and disocclusion.

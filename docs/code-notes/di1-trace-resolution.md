@@ -82,6 +82,17 @@ slot). A kept lamp's factor is the weighted mean over the used blocks that hold 
 with the largest summed weight (ties: lower key) and the weighted mean of its three factors over the blocks with that
 key. The merge holds at most 32 distinct lamps; more count as a cut list.
 
+Block resolve (`block_resolve`, Quarter only, off on counted frames): a block resolves only its first pixel and copies
+the slots and factors to all four when `block_coherent` passes (all four sky or none, same side of the region, surface
+weight at least 0.95 to the first pixel) and `block_lists_agree` passes: the block's own guide is not empty, and every
+non-empty block in the 5x5 around it holds the same slot and rest words as the block itself. The 5x5 is every block any
+of the four pixels can read, tier 1 (bracket to bracket + 1) and tier 2 (bracket - 1 to bracket + 2), so each pixel's
+lamp list is the copied one; only the factors are the first pixel's. Without the list check a narrow lamp held only by
+the block to the right was lost on the right column. A block with an empty guide resolves per pixel, because its first
+pixel can reach a lit block in tier 2 that a pixel 3 px away on both axes cannot. If the first pixel still finds no
+block, the copy is off and the other three resolve on their own. Each pixel writes its own guide.
+`direct_quarter.h:block_lists_agree` mirrors the check.
+
 ### `servers/rendering/renderer_rd/environment/direct_quarter.h`
 
 The CPU mirror of the representative rule, the resolve and the history candidates and blend, in the same order and
