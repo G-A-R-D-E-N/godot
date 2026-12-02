@@ -8,7 +8,7 @@
 - `volumetric_fog_process.glsl` uses the same constant, and the two must change together.
 
 **Density limit.** `DENSITY_LIMIT` clamps each volume's density to ±32 per meter before it is quantised.
-- The sum is accumulated with saturating signed 32-bit compare-and-swap into `[-2147483647, 2147483647]` (just under ±2048 per meter), so 64 or more overlapping dense volumes saturate cleanly instead of wrapping negative or zero.
+- Positive density and negative carve-out magnitude are accumulated in separate unsigned 32-bit words (`DENSITY_WORDS = 2`) with atomic read-modify-write saturating compare-and-swap into `[0, 0xFFFFFFFF]` (just under 4096 per meter per sign, 127 volumes at ±32 before saturation). Because positive and negative sums accumulate independently, overlapping positive and negative volumes cancel to exact zero regardless of dispatch order (even 65 or more pairs at ±32), and saturating unsigned CAS never wraps negative or zero. When 3D texture depth limits prevent 2x depth on the image path, the shader falls back automatically to a single signed saturating word.
 - 32 per meter makes 1 cm of fog 27 % opaque, and FogMaterial's own range is ±8, so nothing real is cut.
 - Values are rounded with `floor(x + 0.5)`, the same on every driver and in the CPU tests. Above 8 per meter (2^23 counts) a float32 tie rounds to even, which moves the result by one count (9.5e-7 per meter).
 
@@ -47,7 +47,7 @@ There is no density clamp to 0..1, no emission cap of 4 and no packing, so the b
 - Stock used 5e-5, which left thin fade shells with extinction but no light.
 - One density step is 9.5e-7, so a single rounding remnant still skips the loop.
 
-**Path factor.** In MODE_FOG, `path_scale` turns the view-depth step between slice centres into the path length. Stock used the depth step, so off-axis extinction was low by cos(theta).
+**Path factor.** In MODE_FOG, `path_scale` turns the view-depth step between slice centres into the path length. Stock used the depth step, so off-axis extinction was low by cos(theta). If `fog_frustum_end <= 0.0` (e.g. `volumetric_fog_length` set to 0 via scripting), `MODE_FOG` short-circuits directly to a transparent fog map `(0, 0, 0, 1)` without dividing by zero.
 - A froxel column is a straight line in view space whatever the detail spread: x = n × (begin + (end - begin) t), z = -fog_end × t.
 - So each column has one exact factor, `sqrt(1 + |n × (end - begin) / fog_end|^2)`, taken at the column centre.
 - At the 16:9 corners it is 1.380, 1.545 and 1.857 for vertical FOV 50, 60 and 75 degrees. Orthographic cameras have begin = end, so it is 1.
@@ -66,7 +66,7 @@ There is no density clamp to 0..1, no emission cap of 4 and no packing, so the b
 **`Fog::VolumetricFog::init`** keeps requested and active apart.
 - `exact_color_requested` is what the validate check in `RenderForwardClustered::_update_volumetric_fog` compares with the setting, so changing the setting re-creates the volume once.
 - `exact_color_active` is decided here. It is false on the buffer path, or when 4 times the depth exceeds `LIMIT_MAX_TEXTURE_SIZE_3D`. So a fallback warns once and does not re-create the volume every frame.
-- Only the light and emission maps get the extra depth. The density map and the history clamp map keep theirs.
+- The density map gets `DENSITY_WORDS` (2x) depth when `2 * depth <= LIMIT_MAX_TEXTURE_SIZE_3D` (and 2x storage buffer size on the buffer path) to separate positive density and negative carve sums; light and emission maps get 4x and 3x depth when `exact_color_active` is true, and the history clamp map stays 2D.
 
 ### `servers/rendering/renderer_rd/environment/fog_precision.h`
 

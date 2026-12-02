@@ -500,16 +500,20 @@ void Fog::VolumetricFog::init(const Vector3i &fog_size, RID p_sky_shader, bool p
 	if (atomic_type == RD::UNIFORM_TYPE_STORAGE_BUFFER) {
 		Vector<uint8_t> dm;
 		dm.resize_initialized(fog_size.x * fog_size.y * fog_size.z * 4);
+		Vector<uint8_t> dm_density;
+		dm_density.resize_initialized(dm.size() * FogPrecision::DENSITY_WORDS);
 
-		density_map = RD::get_singleton()->storage_buffer_create(dm.size(), dm);
+		density_map = RD::get_singleton()->storage_buffer_create(dm_density.size(), dm_density);
 		RD::get_singleton()->set_resource_name(density_map, "Fog density map");
 		light_map = RD::get_singleton()->storage_buffer_create(dm.size(), dm);
 		RD::get_singleton()->set_resource_name(light_map, "Fog light map");
 		emissive_map = RD::get_singleton()->storage_buffer_create(dm.size(), dm);
 		RD::get_singleton()->set_resource_name(emissive_map, "Fog emissive map");
 	} else {
+		const bool split_density_active = uint64_t(fog_size.z) * FogPrecision::DENSITY_WORDS <= RD::get_singleton()->limit_get(RD::LIMIT_MAX_TEXTURE_SIZE_3D);
 		tf.format = RD::DATA_FORMAT_R32_UINT;
 		tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT;
+		tf.depth = split_density_active ? uint32_t(fog_size.z) * FogPrecision::DENSITY_WORDS : uint32_t(fog_size.z);
 		density_map = RD::get_singleton()->texture_create(tf, RD::TextureView());
 		RD::get_singleton()->set_resource_name(density_map, "Fog density map");
 		RD::get_singleton()->texture_clear(density_map, Color(0, 0, 0, 0), 0, 1, 0, 1);

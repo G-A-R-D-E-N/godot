@@ -88,7 +88,7 @@ TEST_CASE("[FogPrecision] Ten overlapped volumes sum without loss") {
 	CHECK(decode_density(word) == doctest::Approx(0.0150013).epsilon(1e-6));
 }
 
-TEST_CASE("[FogPrecision] 63 volumes at the density limit fit and 64 or more saturate without wrapping") {
+TEST_CASE("[FogPrecision] Split positive and negative density accumulation is order-independent and saturates without wrapping") {
 	CHECK(quantize_density(40.0f) == (1 << 25));
 	CHECK(quantize_density(-40.0f) == -(1 << 25));
 	const uint32_t fits = stack_density(40.0f, 63);
@@ -96,12 +96,38 @@ TEST_CASE("[FogPrecision] 63 volumes at the density limit fit and 64 or more sat
 	const uint32_t saturated = stack_density(40.0f, 64);
 	CHECK(saturated == uint32_t(INT32_MAX));
 	CHECK(total_density(0.0f, saturated) == doctest::Approx(2048.0).epsilon(1e-3));
-	const uint32_t neg_saturated = stack_density(-40.0f, 64);
-	CHECK(int32_t(neg_saturated) == -INT32_MAX);
-	CHECK(total_density(0.0f, neg_saturated) == 0.0f);
+
+	SplitDensity pos_first;
+	for (int i = 0; i < 65; i++) {
+		pos_first = accumulate_split_density(pos_first, quantize_density(32.0f));
+	}
+	for (int i = 0; i < 65; i++) {
+		pos_first = accumulate_split_density(pos_first, quantize_density(-32.0f));
+	}
+	SplitDensity interleaved;
+	for (int i = 0; i < 65; i++) {
+		interleaved = accumulate_split_density(interleaved, quantize_density(32.0f));
+		interleaved = accumulate_split_density(interleaved, quantize_density(-32.0f));
+	}
+	CHECK(decode_split_density(pos_first) == 0.0f);
+	CHECK(total_density(0.0f, pos_first) == 0.0f);
+	CHECK(decode_split_density(interleaved) == 0.0f);
+	CHECK(total_density(0.0f, interleaved) == 0.0f);
+
+	SplitDensity heavy;
+	for (int i = 0; i < 200; i++) {
+		heavy = accumulate_split_density(heavy, quantize_density(32.0f));
+	}
+	CHECK(heavy.positive == UINT32_MAX);
+	CHECK(total_density(0.0f, heavy) == doctest::Approx(4096.0).epsilon(1e-3));
+	for (int i = 0; i < 200; i++) {
+		heavy = accumulate_split_density(heavy, quantize_density(-32.0f));
+	}
+	CHECK(decode_split_density(heavy) == 0.0f);
+	CHECK(total_density(0.0f, heavy) == 0.0f);
 }
 
-TEST_CASE("[FogPrecision] Packed mode skips densities at or below 0.001 so extinction matches colour") {
+TEST_CASE("[FogPrecision] Packed mode skips densities at or below 0.001 so extinction matches color") {
 	CHECK(quantize_density(0.0009f, false) == 0);
 	CHECK(quantize_density(0.001f, false) == 0);
 	CHECK(quantize_density(-0.0009f, false) == 0);
@@ -203,6 +229,8 @@ TEST_CASE("[FogPrecision] The path scale matches the view ray at the corners") {
 	CHECK(path_scale(Vector2(column_ndc(40, 81), column_ndc(25, 51)), Vector2(0.05f, 0.03f), Vector2(60.0f, 34.0f), 64.0f) == 1.0f);
 	CHECK(column_ndc(80, 81) == doctest::Approx(0.98765).epsilon(1e-4));
 	CHECK(column_ndc(49, 50) == doctest::Approx(0.98).epsilon(1e-6));
+	CHECK(path_scale(Vector2(1.0f, 1.0f), Vector2(0.05f, 0.03f), Vector2(60.0f, 34.0f), 0.0f) == 1.0f);
+	CHECK(path_scale(Vector2(1.0f, 1.0f), Vector2(0.05f, 0.03f), Vector2(60.0f, 34.0f), -1.0f) == 1.0f);
 }
 
 TEST_CASE("[FogPrecision] The in-scatter weight matches the exact integral from thin dust to thick fog") {

@@ -374,12 +374,23 @@ void main() {
 
 	float total_density = params.base_density;
 #ifdef NO_IMAGE_ATOMICS
-	uint local_density = density_only_map[lpos];
+	uint pos_density = density_only_map[lpos * 2u];
+	uint neg_density = density_only_map[lpos * 2u + 1u];
+	float net_density = pos_density >= neg_density ? float(pos_density - neg_density) : -float(neg_density - pos_density);
+	total_density += net_density / DENSITY_SCALE;
 #else
-	uint local_density = imageLoad(density_only_map, pos).x;
+	bool split_density = imageSize(density_only_map).z > params.fog_volume_size.z;
+	if (split_density) {
+		ivec3 d_pos = ivec3(pos.xy, pos.z * 2);
+		uint pos_density = imageLoad(density_only_map, d_pos).x;
+		uint neg_density = imageLoad(density_only_map, d_pos + ivec3(0, 0, 1)).x;
+		float net_density = pos_density >= neg_density ? float(pos_density - neg_density) : -float(neg_density - pos_density);
+		total_density += net_density / DENSITY_SCALE;
+	} else {
+		uint local_density = imageLoad(density_only_map, pos).x;
+		total_density += float(int(local_density)) / DENSITY_SCALE;
+	}
 #endif
-
-	total_density += float(int(local_density)) / DENSITY_SCALE;
 	total_density = max(0.0, total_density);
 
 #ifdef NO_IMAGE_ATOMICS
@@ -840,11 +851,17 @@ void main() {
 
 	imageStore(density_map, pos, final_density);
 #ifdef NO_IMAGE_ATOMICS
-	density_only_map[lpos] = 0;
+	density_only_map[lpos * 2u] = 0;
+	density_only_map[lpos * 2u + 1u] = 0;
 	light_only_map[lpos] = 0;
 	emissive_only_map[lpos] = 0;
 #else
-	imageStore(density_only_map, pos, uvec4(0));
+	if (split_density) {
+		imageStore(density_only_map, ivec3(pos.xy, pos.z * 2), uvec4(0));
+		imageStore(density_only_map, ivec3(pos.xy, pos.z * 2 + 1), uvec4(0));
+	} else {
+		imageStore(density_only_map, pos, uvec4(0));
+	}
 	if (exact_color) {
 		for (int c = 0; c < 4; c++) {
 			imageStore(light_only_map, ivec3(pos.xy, pos.z * 4 + c), uvec4(0));
@@ -865,6 +882,13 @@ void main() {
 
 	if (any(greaterThanEqual(pos, params.fog_volume_size))) {
 		return; //do not compute
+	}
+
+	if (!(params.fog_frustum_end > 0.0)) {
+		for (int i = 0; i < params.fog_volume_size.z; i++) {
+			imageStore(fog_map, pos + ivec3(0, 0, i), vec4(0.0, 0.0, 0.0, 1.0));
+		}
+		return;
 	}
 
 	vec4 fog_accum = vec4(0.0, 0.0, 0.0, 1.0);

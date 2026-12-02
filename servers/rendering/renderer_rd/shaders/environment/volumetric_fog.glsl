@@ -118,6 +118,7 @@ const vec3 halton_map[TEMPORAL_FRAMES] = vec3[](
 		vec3(0.9375, 0.25925926, 0.12),
 		vec3(0.03125, 0.59259259, 0.32));
 
+#ifndef NO_IMAGE_ATOMICS
 int sat_add_i32(int a, int b) {
 	const int lim = 2147483647;
 	if (b > 0) {
@@ -125,18 +126,37 @@ int sat_add_i32(int a, int b) {
 	}
 	return a < -lim - b ? -lim : a + b;
 }
+#endif
 
 uint sat_add_u32(uint a, uint b) {
 	return b > 0xFFFFFFFFu - a ? 0xFFFFFFFFu : a + b;
 }
 
-#ifndef NO_IMAGE_ATOMICS
+#ifdef NO_IMAGE_ATOMICS
+#define SAT_ADD_BUFFER_U32(p_buf, p_idx, p_delta) \
+	{ \
+		uint _i = (p_idx); \
+		uint _d = (p_delta); \
+		uint _prev = atomicOr(p_buf[_i], 0u); \
+		while (true) { \
+			uint _next = sat_add_u32(_prev, _d); \
+			if (_next == _prev) { \
+				break; \
+			} \
+			uint _seen = atomicCompSwap(p_buf[_i], _prev, _next); \
+			if (_seen == _prev) { \
+				break; \
+			} \
+			_prev = _seen; \
+		} \
+	}
+#else
 #define SAT_ADD_IMAGE_U32(p_img, p_coord, p_delta) \
 	{ \
 		ivec3 _c = (p_coord); \
 		uint _d = (p_delta); \
-		uint _prev = imageLoad(p_img, _c).x; \
-		for (int _it = 0; _it < 64; _it++) { \
+		uint _prev = imageAtomicOr(p_img, _c, 0u); \
+		while (true) { \
 			uint _next = sat_add_u32(_prev, _d); \
 			if (_next == _prev) { \
 				break; \
@@ -271,30 +291,28 @@ void main() {
 			int final_density = int(floor(density * DENSITY_SCALE + 0.5));
 			if (final_density != 0) {
 #ifdef NO_IMAGE_ATOMICS
-				uint prev_d = density_only_map[lpos];
-				for (int it = 0; it < 64; it++) {
-					uint next_d = uint(sat_add_i32(int(prev_d), final_density));
-					if (next_d == prev_d) {
-						break;
-					}
-					uint seen_d = atomicCompSwap(density_only_map[lpos], prev_d, next_d);
-					if (seen_d == prev_d) {
-						break;
-					}
-					prev_d = seen_d;
-				}
+				uint d_idx = lpos * 2u + (final_density > 0 ? 0u : 1u);
+				uint d_mag = uint(abs(final_density));
+				SAT_ADD_BUFFER_U32(density_only_map, d_idx, d_mag)
 #else
-				uint prev_d = imageLoad(density_only_map, pos).x;
-				for (int it = 0; it < 64; it++) {
-					uint next_d = uint(sat_add_i32(int(prev_d), final_density));
-					if (next_d == prev_d) {
-						break;
+				bool split_density = imageSize(density_only_map).z > scene_params.fog_volume_size.z;
+				if (split_density) {
+					ivec3 d_pos = ivec3(pos.xy, pos.z * 2 + (final_density > 0 ? 0 : 1));
+					uint d_mag = uint(abs(final_density));
+					SAT_ADD_IMAGE_U32(density_only_map, d_pos, d_mag)
+				} else {
+					uint prev_d = imageAtomicOr(density_only_map, pos, 0u);
+					while (true) {
+						uint next_d = uint(sat_add_i32(int(prev_d), final_density));
+						if (next_d == prev_d) {
+							break;
+						}
+						uint seen_d = imageAtomicCompSwap(density_only_map, pos, prev_d, next_d);
+						if (seen_d == prev_d) {
+							break;
+						}
+						prev_d = seen_d;
 					}
-					uint seen_d = imageAtomicCompSwap(density_only_map, pos, prev_d, next_d);
-					if (seen_d == prev_d) {
-						break;
-					}
-					prev_d = seen_d;
 				}
 #endif
 			}

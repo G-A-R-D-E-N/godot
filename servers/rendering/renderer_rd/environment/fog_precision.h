@@ -45,8 +45,14 @@ constexpr float COLOR_LIMIT = 64.0f;
 constexpr float PACKED_DENSITY_GATE = 0.001f;
 constexpr float LIGHT_GATE = 1e-6f;
 constexpr float SERIES_SWITCH = 0.05f;
+constexpr uint32_t DENSITY_WORDS = 2;
 constexpr uint32_t LIGHT_WORDS = 4;
 constexpr uint32_t EMISSION_WORDS = 3;
+
+struct SplitDensity {
+	uint32_t positive = 0;
+	uint32_t negative = 0;
+};
 
 inline int32_t quantize_density(float p_density, bool p_exact_color = true) {
 	const float gate = p_exact_color ? 0.0f : PACKED_DENSITY_GATE;
@@ -68,6 +74,26 @@ inline uint32_t saturating_add_density(uint32_t p_word, int32_t p_delta) {
 
 inline uint32_t saturating_add_color(uint32_t p_word, uint32_t p_delta) {
 	return p_delta > UINT32_MAX - p_word ? UINT32_MAX : p_word + p_delta;
+}
+
+inline SplitDensity accumulate_split_density(SplitDensity p_acc, int32_t p_delta) {
+	if (p_delta > 0) {
+		p_acc.positive = saturating_add_color(p_acc.positive, uint32_t(p_delta));
+	} else if (p_delta < 0) {
+		p_acc.negative = saturating_add_color(p_acc.negative, 0u - uint32_t(p_delta));
+	}
+	return p_acc;
+}
+
+inline float decode_split_density(SplitDensity p_acc) {
+	const float net = p_acc.positive >= p_acc.negative
+			? float(p_acc.positive - p_acc.negative)
+			: -float(p_acc.negative - p_acc.positive);
+	return net / DENSITY_SCALE;
+}
+
+inline float total_density(float p_base_density, SplitDensity p_acc) {
+	return MAX(0.0f, p_base_density + decode_split_density(p_acc));
 }
 
 inline uint32_t quantize_color(float p_amount) {
@@ -119,6 +145,9 @@ inline float column_ndc(uint32_t p_index, uint32_t p_count) {
 }
 
 inline float path_scale(const Vector2 &p_ndc, const Vector2 &p_size_begin, const Vector2 &p_size_end, float p_fog_end) {
+	if (!(p_fog_end > 0.0f)) {
+		return 1.0f;
+	}
 	const Vector2 slope = p_ndc * (p_size_end - p_size_begin) / p_fog_end;
 	return float(Math::sqrt(1.0f + float(slope.dot(slope))));
 }
