@@ -72,7 +72,9 @@ float shape_noise(uint p_index, uvec3 p_lattice) {
 	}
 	vec3 p = vec3(p_lattice) * instances.data[p_index].origin_voxel.w;
 	vec3 q = (p + instances.data[p_index].noise_offset.xyz) * instances.data[p_index].shape.z;
-	return mix(1.0, smoothstep(0.3, 0.7, media_fbm(q)), amount);
+	q.y /= uintBitsToFloat(instances.data[p_index].info.w);
+	float half_width = 0.2 / uintBitsToFloat(instances.data[p_index].info.z);
+	return mix(1.0, smoothstep(0.5 - half_width, 0.5 + half_width, media_fbm(q)), amount);
 }
 
 void main() {

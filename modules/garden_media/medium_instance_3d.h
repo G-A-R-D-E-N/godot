@@ -54,6 +54,8 @@ private:
 	float edge_softness = 0.3f;
 	float noise_frequency = 1.5f;
 	float noise_amount = 0.6f;
+	float noise_contrast = 1.0f;
+	float noise_stretch = 1.0f;
 	Vector3 noise_scroll = Vector3(0, 0.3, 0);
 	Vector3 noise_offset;
 	float temperature = 0.0f;
@@ -83,6 +85,10 @@ public:
 	float get_noise_frequency() const { return noise_frequency; }
 	void set_noise_amount(float p_amount);
 	float get_noise_amount() const { return noise_amount; }
+	void set_noise_contrast(float p_contrast);
+	float get_noise_contrast() const { return noise_contrast; }
+	void set_noise_stretch(float p_stretch);
+	float get_noise_stretch() const { return noise_stretch; }
 	void set_noise_scroll(const Vector3 &p_scroll);
 	Vector3 get_noise_scroll() const { return noise_scroll; }
 	void set_noise_offset(const Vector3 &p_offset);

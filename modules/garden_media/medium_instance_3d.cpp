@@ -49,6 +49,7 @@ void MediumInstance3D::_update_shape() {
 	server->instance_set_density(instance, density);
 	server->instance_set_shape(instance, edge_softness, noise_frequency, noise_amount, noise_scroll);
 	server->instance_set_noise_offset(instance, noise_offset);
+	server->instance_set_noise_shape(instance, noise_contrast, noise_stretch);
 	server->instance_set_temperature(instance, temperature);
 }
 
@@ -148,6 +149,16 @@ void MediumInstance3D::set_noise_amount(float p_amount) {
 	_update_shape();
 }
 
+void MediumInstance3D::set_noise_contrast(float p_contrast) {
+	noise_contrast = CLAMP(p_contrast, 0.1f, 20.0f);
+	_update_shape();
+}
+
+void MediumInstance3D::set_noise_stretch(float p_stretch) {
+	noise_stretch = CLAMP(p_stretch, 0.1f, 10.0f);
+	_update_shape();
+}
+
 void MediumInstance3D::set_noise_scroll(const Vector3 &p_scroll) {
 	noise_scroll = p_scroll;
 	_update_shape();
@@ -179,6 +190,10 @@ void MediumInstance3D::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_noise_frequency"), &MediumInstance3D::get_noise_frequency);
 	ClassDB::bind_method(D_METHOD("set_noise_amount", "amount"), &MediumInstance3D::set_noise_amount);
 	ClassDB::bind_method(D_METHOD("get_noise_amount"), &MediumInstance3D::get_noise_amount);
+	ClassDB::bind_method(D_METHOD("set_noise_contrast", "contrast"), &MediumInstance3D::set_noise_contrast);
+	ClassDB::bind_method(D_METHOD("get_noise_contrast"), &MediumInstance3D::get_noise_contrast);
+	ClassDB::bind_method(D_METHOD("set_noise_stretch", "stretch"), &MediumInstance3D::set_noise_stretch);
+	ClassDB::bind_method(D_METHOD("get_noise_stretch"), &MediumInstance3D::get_noise_stretch);
 	ClassDB::bind_method(D_METHOD("set_noise_scroll", "scroll"), &MediumInstance3D::set_noise_scroll);
 	ClassDB::bind_method(D_METHOD("get_noise_scroll"), &MediumInstance3D::get_noise_scroll);
 	ClassDB::bind_method(D_METHOD("set_noise_offset", "offset"), &MediumInstance3D::set_noise_offset);
@@ -195,6 +210,8 @@ void MediumInstance3D::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "edge_softness", PROPERTY_HINT_RANGE, "0,8,0.001,or_greater,suffix:m"), "set_edge_softness", "get_edge_softness");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "noise_frequency", PROPERTY_HINT_RANGE, "0,32,0.001,or_greater,suffix:1/m"), "set_noise_frequency", "get_noise_frequency");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "noise_amount", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_noise_amount", "get_noise_amount");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "noise_contrast", PROPERTY_HINT_RANGE, "0.1,20,0.01"), "set_noise_contrast", "get_noise_contrast");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "noise_stretch", PROPERTY_HINT_RANGE, "0.1,10,0.01"), "set_noise_stretch", "get_noise_stretch");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "noise_scroll", PROPERTY_HINT_NONE, "suffix:m/s"), "set_noise_scroll", "get_noise_scroll");
 	ADD_PROPERTY(PropertyInfo(Variant::VECTOR3, "noise_offset", PROPERTY_HINT_NONE, "suffix:m"), "set_noise_offset", "get_noise_offset");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "temperature", PROPERTY_HINT_RANGE, "0,6000,1,or_greater,suffix:K"), "set_temperature", "get_temperature");

@@ -419,6 +419,8 @@ void MediaRendererRD::_upload_instances() {
 		g.lattice[3] = a.accum_offset;
 		g.info[0] = uint32_t(s.source);
 		g.info[1] = a.heat_offset;
+		memcpy(&g.info[2], &s.noise_contrast, sizeof(float));
+		memcpy(&g.info[3], &s.noise_stretch, sizeof(float));
 		g.medium = s.medium.to_gpu();
 		gpu[i] = g;
 	}
