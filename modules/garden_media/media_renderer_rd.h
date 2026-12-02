@@ -132,7 +132,8 @@ public:
 		float lamp_cull;
 		float surfel_range;
 		float lamp_min_radius;
-		float lamp_pad[2];
+		uint32_t lamp_segment_nodes;
+		float lamp_pad;
 		float display_exposure;
 	};
 	static_assert(sizeof(ParamsGPU) == 480, "ParamsGPU must match Params in media_params_inc.glsl");
@@ -191,6 +192,8 @@ public:
 		float march_edge_similarity = 0.25f;
 		float lamp_cull = 0.004f;
 		float lamp_min_radius = 0.1f;
+		bool lamp_segment_integral = true;
+		uint32_t lamp_segment_phase_nodes = 5;
 		bool surfel_ambient = true;
 		float surfel_ambient_range = 4.0f;
 	};

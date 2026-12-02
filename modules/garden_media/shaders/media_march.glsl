@@ -781,10 +781,75 @@ vec3 media_area_light(uint li, vec3 p, vec3 ray_dir, MediumPoint mp) {
 	return color * (solid_angle * window * shadow) * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, closest), media_octaves(false));
 }
 
-vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint p_lamp_view, uint p_lamp_slot, vec3 p_lamp_local, MediaTauCell p_tau, inout float p_cull) {
+const float MEDIA_GL_X[15] = float[](0.0, -0.57735027, 0.57735027, 0.0, -0.77459667, 0.77459667, -0.33998104, 0.33998104, -0.86113631, 0.86113631, 0.0, -0.53846931, 0.53846931, -0.90617985, 0.90617985);
+const float MEDIA_GL_W[15] = float[](2.0, 1.0, 1.0, 0.88888889, 0.55555556, 0.55555556, 0.65214515, 0.65214515, 0.34785485, 0.34785485, 0.56888889, 0.47862867, 0.47862867, 0.23692689, 0.23692689);
+
+vec2 media_lamp_node(vec4 p_arc, float p_x) {
+	float a = p_arc.x + p_arc.y * p_x;
+	return p_arc.w == 0.0 ? vec2(cos(a), sin(a)) : vec2(sin(a), p_arc.w * cos(a));
+}
+
+float media_lamp_window(float p_hr, float p_cos) {
+	float q = p_hr / max(p_cos, 1.0e-30);
+	q *= q;
+	q = max(1.0 - q * q, 0.0);
+	return q * q;
+}
+
+float media_lamp_segment(vec3 p_to_light, vec3 p_dir, vec2 p_seg, float p_size, float p_inv_range, uint p_nodes, out vec4 p_arc) {
+	p_arc = vec4(0.0);
+	float along = dot(p_to_light, p_dir);
+	float core = params.lamp_min_radius > 0.0 ? max(p_size, params.lamp_min_radius) : 0.0;
+	float h = max(length(p_to_light - along * p_dir), max(core, 1.0e-4));
+	float hr = h * p_inv_range;
+	if (hr >= 1.0 || p_seg.y <= p_seg.x) {
+		return 0.0;
+	}
+	float reach = sqrt(1.0 - hr * hr) / p_inv_range;
+	float x0 = clamp(p_seg.x - along, -reach, reach);
+	float x1 = clamp(p_seg.y - along, -reach, reach);
+	if (x1 <= x0) {
+		return 0.0;
+	}
+	float span = atan(h * (x1 - x0), h * h + x0 * x1);
+	if (x0 * x1 > 0.0) {
+		p_arc = vec4(atan(h, max(abs(x0), abs(x1))) + 0.5 * span, 0.5 * span, hr, sign(x0));
+	} else {
+		p_arc = vec4(atan(x0, h) + 0.5 * span, 0.5 * span, hr, 0.0);
+	}
+	uint first = p_nodes * (p_nodes - 1u) / 2u;
+	float window = 0.0;
+	for (uint i = 0u; i < p_nodes; i++) {
+		window += MEDIA_GL_W[first + i] * media_lamp_window(hr, media_lamp_node(p_arc, MEDIA_GL_X[first + i]).x);
+	}
+	return 0.5 * window * span / (h * (p_seg.y - p_seg.x));
+}
+
+vec3 media_lamp_phase(MediumPoint p_mp, vec4 p_arc, vec3 p_tau, uint p_octaves, uint p_nodes) {
+	uint first = p_nodes * (p_nodes - 1u) / 2u;
+	vec3 total = vec3(0.0);
+	float weight = 0.0;
+	for (uint i = 0u; i < p_nodes; i++) {
+		vec2 node = media_lamp_node(p_arc, MEDIA_GL_X[first + i]);
+		float w = MEDIA_GL_W[first + i] * media_lamp_window(p_arc.z, node.x);
+		total += w * media_scatter(p_mp, -node.y, p_tau, p_octaves);
+		weight += w;
+	}
+	return weight > 0.0 ? total / weight : media_scatter(p_mp, -media_lamp_node(p_arc, 0.0).y, p_tau, p_octaves);
+}
+
+uint media_cluster_slice(float p_z) {
+	return uint(clamp((abs(p_z) / params.z_far) * 32.0, 0.0, 31.0));
+}
+
+vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPoint mp, uint p_lamp_view, uint p_lamp_slot, vec3 p_lamp_local, MediaTauCell p_tau, inout float p_cull) {
 	vec3 total = vec3(0.0);
 	uint octaves = media_octaves(true);
-	uint cluster_z = uint(clamp((abs(p.z) / params.z_far) * 32.0, 0.0, 31.0));
+	uint nodes = min(params.lamp_segment_nodes, 5u);
+	float seg_reach = max(abs(p_seg.x), abs(p_seg.y));
+	uint cluster_z = media_cluster_slice(p.z);
+	uint z_first = nodes > 0u ? min(media_cluster_slice(p.z + ray_dir.z * p_seg.x), media_cluster_slice(p.z + ray_dir.z * p_seg.y)) : cluster_z;
+	uint z_last = nodes > 0u ? max(media_cluster_slice(p.z + ray_dir.z * p_seg.x), media_cluster_slice(p.z + ray_dir.z * p_seg.y)) : cluster_z;
 	uint kinds = params.area_scale > 0.0 ? 3u : 2u;
 	bool traced = params.lamp_rays > 0u && p_lamp_slot != MEDIA_EMPTY_SLOT;
 	bool picked = traced || p_tau.valid;
@@ -795,6 +860,20 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 		uint item_from;
 		uint item_to;
 		cluster_get_item_range(base + params.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
+		for (uint z = z_first; z <= z_last; z++) {
+			uint z_min;
+			uint z_max;
+			uint z_from;
+			uint z_to;
+			cluster_get_item_range(base + params.max_cluster_element_count_div_32 + z, z_min, z_max, z_from, z_to);
+			if (z_max > z_min) {
+				bool empty = item_max <= item_min;
+				item_min = empty ? z_min : min(item_min, z_min);
+				item_max = empty ? z_max : max(item_max, z_max);
+			}
+		}
+		item_from = item_min >> 5u;
+		item_to = (item_max == 0u) ? 0u : ((item_max - 1u) >> 5u) + 1u;
 		for (uint i = item_from; i < item_to; i++) {
 			uint mask = cluster_buffer.data[base + i] & cluster_get_range_clip_mask(i, item_min, item_max);
 			while (mask != 0u) {
@@ -810,17 +889,19 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 				float inv_radius = kind == 0u ? omni_lights.data[li].inv_radius : spot_lights.data[li].inv_radius;
 				vec3 to_light = light_pos - p;
 				float d = length(to_light);
-				if (d * inv_radius >= 1.0 || fog <= MEDIA_FOG_ENERGY_MIN) {
+				float size = kind == 0u ? omni_lights.data[li].size : spot_lights.data[li].size;
+				float decay = kind == 0u ? omni_lights.data[li].attenuation : spot_lights.data[li].attenuation;
+				bool segment = nodes > 0u && decay == 2.0;
+				if ((segment ? d - seg_reach : d) * inv_radius >= 1.0 || fog <= MEDIA_FOG_ENERGY_MIN) {
 					continue;
 				}
 				vec3 l = to_light / max(d, 1.0e-4);
-				float attenuation;
+				vec4 arc = vec4(0.0);
+				float attenuation = segment ? media_lamp_segment(to_light, ray_dir, p_seg, size, inv_radius, nodes, arc) : media_lamp_falloff(d, size, inv_radius, decay);
 				vec3 color;
 				if (kind == 0u) {
-					attenuation = media_lamp_falloff(d, omni_lights.data[li].size, inv_radius, omni_lights.data[li].attenuation);
 					color = omni_lights.data[li].color;
 				} else {
-					attenuation = media_lamp_falloff(d, spot_lights.data[li].size, inv_radius, spot_lights.data[li].attenuation);
 					float cone_angle = spot_lights.data[li].cone_angle;
 					float scos = max(dot(-l, spot_lights.data[li].direction), cone_angle);
 					float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cone_angle));
@@ -831,7 +912,7 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 					continue;
 				}
 				float cos_l = dot(l, ray_dir);
-				vec3 scatter_max = media_scatter(mp, cos_l, vec3(0.0), octaves);
+				vec3 scatter_max = segment ? media_lamp_phase(mp, arc, vec3(0.0), octaves, nodes) : media_scatter(mp, cos_l, vec3(0.0), octaves);
 				float bound = max3(abs(mp.sigma_s * color * (attenuation * fog) * scatter_max));
 				if (bound <= p_cull) {
 					p_cull -= bound;
@@ -846,7 +927,11 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 					continue;
 				}
 				vec3 tau = p_tau.valid && k < MEDIA_LAMP_SLOTS && d > p_tau.near ? media_tau_lerp(p_tau, k) : media_optical_depth(p, light_pos);
-				total += color * (attenuation * shadow * fog) * (octaves == 1u ? scatter_max * exp(-tau) : media_scatter(mp, cos_l, tau, octaves));
+				vec3 scatter = scatter_max * exp(-tau);
+				if (octaves != 1u) {
+					scatter = segment ? media_lamp_phase(mp, arc, tau, octaves, nodes) : media_scatter(mp, cos_l, tau, octaves);
+				}
+				total += color * (attenuation * shadow * fog) * scatter;
 			}
 		}
 	}
@@ -1446,7 +1531,7 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 			if (max3(mp.sigma_s) > 0.0) {
 				float lamp_cull = max3(source) * params.lamp_cull;
 				MediaTauCell tau_cell = media_tau_cell(lamp_view, lamp_box);
-				vec3 light_in = media_lamps(p, ray_dir, cluster_offset, mp, lamp_view, lamp_slot, lamp_local, tau_cell, lamp_cull);
+				vec3 light_in = media_lamps(p, ray_dir, vec2(-jitter, 1.0 - jitter) * ds, cluster_offset, mp, lamp_view, lamp_slot, lamp_local, tau_cell, lamp_cull);
 				if (params.directional_light_count > 0u) {
 					light_in += media_sun(p, ray_dir, mp, tau_cell, lamp_cull);
 				}

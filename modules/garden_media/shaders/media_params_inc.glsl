@@ -57,8 +57,8 @@ layout(set = 0, binding = 13, std140) uniform Params {
 	float lamp_cull;
 	float surfel_range;
 	float lamp_min_radius;
-	float lamp_pad_0;
-	float lamp_pad_1;
+	uint lamp_segment_nodes;
+	float lamp_pad;
 	float display_exposure;
 }
 params;
