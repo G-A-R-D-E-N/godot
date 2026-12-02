@@ -253,6 +253,7 @@ void GardenMediaServer::instance_set_noise_shape(RID p_instance, float p_contras
 	MutexLock lock(mutex);
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
+	ERR_FAIL_COND(!Math::is_finite(p_contrast) || !Math::is_finite(p_stretch));
 	instance->data.noise_contrast = CLAMP(p_contrast, 0.1f, 20.0f);
 	instance->data.noise_stretch = CLAMP(p_stretch, 0.1f, 10.0f);
 }

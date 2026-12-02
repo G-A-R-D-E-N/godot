@@ -150,11 +150,13 @@ void MediumInstance3D::set_noise_amount(float p_amount) {
 }
 
 void MediumInstance3D::set_noise_contrast(float p_contrast) {
+	ERR_FAIL_COND(!Math::is_finite(p_contrast));
 	noise_contrast = CLAMP(p_contrast, 0.1f, 20.0f);
 	_update_shape();
 }
 
 void MediumInstance3D::set_noise_stretch(float p_stretch) {
+	ERR_FAIL_COND(!Math::is_finite(p_stretch));
 	noise_stretch = CLAMP(p_stretch, 0.1f, 10.0f);
 	_update_shape();
 }
