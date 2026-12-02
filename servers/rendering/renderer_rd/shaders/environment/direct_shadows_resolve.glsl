@@ -145,6 +145,30 @@ bool block_coherent(ivec2 p_block) {
 	return true;
 }
 
+bool block_lists_agree(ivec2 p_block, ivec2 p_tile_origin) {
+	uint words = (own_limit + 2u) >> 1u;
+	uint reference = uint(TILE * TILE);
+	for (int dy = -2; dy <= 2; dy++) {
+		for (int dx = -2; dx <= 2; dx++) {
+			ivec2 at = p_block + ivec2(dx, dy) - p_tile_origin;
+			uint texel = uint(at.y * TILE + at.x);
+			if ((tile_guide[texel].x & ~3u) == 0u) {
+				continue;
+			}
+			if (reference == uint(TILE * TILE)) {
+				reference = texel;
+				continue;
+			}
+			for (uint w = 0u; w < words; w++) {
+				if (tile_slots[texel * TILE_SLOT_WORDS + w] != tile_slots[reference * TILE_SLOT_WORDS + w]) {
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
 bool broadcast_block = false;
 
 void store_slot(ivec2 p_pixel, int p_layer, float p_value) {
@@ -211,7 +235,7 @@ void main() {
 		return;
 	}
 
-	broadcast_block = params.block_resolve != 0u && block_coherent(block);
+	broadcast_block = params.block_resolve != 0u && block_coherent(block) && block_lists_agree(block, tile_origin);
 	for (uint q = 0u; q < 4u; q++) {
 		if (broadcast_block && q != 0u) {
 			break;
@@ -287,6 +311,7 @@ void main() {
 		}
 
 		if (used_count == 0u) {
+			broadcast_block = false;
 			write_none(pixel, TIER_EMPTY, depth, packed_normal);
 			if ((params.count & 1u) != 0u) {
 				atomicAdd(counters.resolve_tier3, 1u);

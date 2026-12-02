@@ -150,6 +150,29 @@ inline Vector2i bracket(const Vector2i &p_pixel) {
 	return Vector2i((p_pixel.x - 1) >> 1, (p_pixel.y - 1) >> 1);
 }
 
+template <typename BlockAt>
+bool block_lists_agree(const Vector2i &p_block, uint32_t p_entries, const BlockAt &p_block_at) {
+	const Block *reference = nullptr;
+	for (int dy = -2; dy <= 2; dy++) {
+		for (int dx = -2; dx <= 2; dx++) {
+			const Block *other = p_block_at(p_block + Vector2i(dx, dy));
+			if (other == nullptr || other->is_empty()) {
+				continue;
+			}
+			if (reference == nullptr) {
+				reference = other;
+				continue;
+			}
+			for (uint32_t r = 0; r < p_entries; r++) {
+				if (other->slots[r] != reference->slots[r]) {
+					return false;
+				}
+			}
+		}
+	}
+	return true;
+}
+
 enum CutKind : uint32_t {
 	CUT_NONE,
 	CUT_KEPT_ORDER,
