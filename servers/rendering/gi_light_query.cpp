@@ -193,8 +193,9 @@ void GiLightQuery::store_results(RID p_viewport, uint64_t p_generation, uint64_t
 	}
 	const uint64_t count = MIN(p_size / uint64_t(sizeof(Result)), uint64_t(MAX_QUERIES));
 	for (uint64_t i = 0; i < count; i++) {
+		const uint64_t offset = i * uint64_t(sizeof(Result));
 		Result result;
-		memcpy(&result, p_data + i * sizeof(Result), sizeof(Result));
+		memcpy(&result, &p_data[offset], sizeof(Result));
 		if (result.slot >= MAX_QUERIES) {
 			continue;
 		}

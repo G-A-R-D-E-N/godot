@@ -688,7 +688,8 @@ bool DDGI::trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target,
 		for (int k = 0; k < 3; k++) {
 			query.position[k] = float(double(query.position[k]) - double(anchor[k]));
 		}
-		memcpy(data.ptr() + sizeof(GiLightQuery::QueryHeader) + i * sizeof(GiLightQuery::Query), &query, sizeof(GiLightQuery::Query));
+		const uint32_t offset = uint32_t(sizeof(GiLightQuery::QueryHeader) + i * sizeof(GiLightQuery::Query));
+		memcpy(&data[offset], &query, sizeof(GiLightQuery::Query));
 	}
 	RD::get_singleton()->buffer_update(p_volume->light_query_buffer, 0, data.size(), data.ptr());
 
