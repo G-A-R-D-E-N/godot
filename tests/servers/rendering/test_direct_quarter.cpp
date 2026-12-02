@@ -529,6 +529,61 @@ TEST_CASE("[DirectQuarter] Equal lamp lists merge to that list with weighted mea
 	CHECK_FALSE(out.cut);
 }
 
+TEST_CASE("[DirectQuarter] A narrow lamp held only by the block to the right reaches the right column and stops the block copy") {
+	const Rebuild rebuild = flat_rebuild();
+	Grid grid;
+	grid.size = Vector2i(8, 8);
+	for (int y = 0; y < 8; y++) {
+		for (int x = 0; x < 8; x++) {
+			grid.at(x, y) = lamp_block(0, 5.0f, 7, 0.5f);
+		}
+	}
+	grid.at(4, 2).slots[1] = 9;
+	grid.at(4, 2).factors[1] = 0.0f;
+	const Resolved left = resolve(block_pixel(Vector2i(3, 2), 0), surface(5.0f), 4, rebuild, grid);
+	const Resolved right = resolve(block_pixel(Vector2i(3, 2), 1), surface(5.0f), 4, rebuild, grid);
+	CHECK_EQ(left.slots[1], 0u);
+	CHECK_EQ(right.slots[1], 9u);
+	CHECK_FALSE(block_lists_agree(Vector2i(3, 2), 4, grid));
+	CHECK_FALSE(block_lists_agree(Vector2i(6, 4), 4, grid));
+	CHECK(block_lists_agree(Vector2i(1, 6), 4, grid));
+	grid.at(4, 2).slots[1] = 0;
+	grid.at(4, 2).slots[3] = 9;
+	CHECK_FALSE(block_lists_agree(Vector2i(3, 2), 4, grid));
+}
+
+TEST_CASE("[DirectQuarter] When the blocks around agree, every pixel of the block keeps the same lamps") {
+	const Rebuild rebuild = flat_rebuild();
+	Grid grid;
+	grid.size = Vector2i(8, 8);
+	for (int y = 0; y < 8; y++) {
+		for (int x = 0; x < 8; x++) {
+			Block block = lamp_block(uint32_t(x + 2 * y) & 3u, 5.0f, 7, float((x * 3 + y) % 5) / 4.0f);
+			block.slots[1] = 12;
+			block.factors[1] = float((x + y) % 3) / 2.0f;
+			block.slots[3] = 40;
+			grid.at(x, y) = block;
+		}
+	}
+	grid.at(5, 5) = Block();
+	for (int by = 1; by < 7; by++) {
+		for (int bx = 1; bx < 7; bx++) {
+			if (bx == 5 && by == 5) {
+				CHECK_FALSE(block_lists_agree(Vector2i(bx, by), 4, grid));
+				continue;
+			}
+			REQUIRE(block_lists_agree(Vector2i(bx, by), 4, grid));
+			const Resolved first = resolve(block_pixel(Vector2i(bx, by), 0), surface(5.0f), 4, rebuild, grid);
+			for (uint32_t q = 1; q < 4; q++) {
+				const Resolved other = resolve(block_pixel(Vector2i(bx, by), q), surface(5.0f), 4, rebuild, grid);
+				for (int i = 0; i < 4; i++) {
+					CHECK_EQ(other.slots[i], first.slots[i]);
+				}
+			}
+		}
+	}
+}
+
 TEST_CASE("[DirectQuarter] Lists differing by one lamp keep the one with the higher score") {
 	const Rebuild rebuild = flat_rebuild();
 	for (int swap = 0; swap < 2; swap++) {

@@ -3345,6 +3345,7 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_RAY_SCENE_ONLY);
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_RAY_SCENE_OCCLUDER);
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_RAY_SCENE_EXCLUDE);
+	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_NO_RASTER_SHADOW);
 	BIND_ENUM_CONSTANT(RSE::INSTANCE_FLAG_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::SHADOW_CASTING_SETTING_OFF);
@@ -4063,6 +4064,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/global_illumination/direct/enabled", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/direct/entries", PROPERTY_HINT_ENUM, "4:4,6:6,8:8"), 6);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/direct/trace_resolution", PROPERTY_HINT_ENUM, "Full,Quarter"), 0);
+	GLOBAL_DEF("rendering/global_illumination/direct/block_resolve", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/direct/rays_per_pixel", PROPERTY_HINT_RANGE, "1,2,1"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/direct/ray_bias", PROPERTY_HINT_RANGE, "0,0.2,0.001"), 0.02);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/direct/emitter_ray_shorten", PROPERTY_HINT_RANGE, "0,0.2,0.001"), 0.0);
@@ -4099,6 +4101,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/volumetric_fog/volume_depth", PROPERTY_HINT_RANGE, "16,512,1"), 64);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/volumetric_fog/use_filter", PROPERTY_HINT_ENUM, "No (Faster),Yes (Higher Quality)"), 1);
 	GLOBAL_DEF("rendering/environment/volumetric_fog/use_temporal_clamp", false);
+	GLOBAL_DEF("rendering/environment/volumetric_fog/exact_volume_color", false);
 
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/spatial_indexer/update_iterations_per_frame", PROPERTY_HINT_RANGE, "0,1024,1"), 10);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/spatial_indexer/threaded_cull_minimum_instances", PROPERTY_HINT_RANGE, "32,65536,1"), 1000);

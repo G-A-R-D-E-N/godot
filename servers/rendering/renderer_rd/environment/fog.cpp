@@ -33,6 +33,7 @@
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/environment/fog_ddgi.h"
+#include "servers/rendering/renderer_rd/environment/fog_precision.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -530,11 +531,16 @@ bool Fog::VolumetricFog::sync_gi_dependent_sets_validity(bool p_ensure_freed) {
 	return valid;
 }
 
-void Fog::VolumetricFog::init(const Vector3i &fog_size, RID p_sky_shader) {
+void Fog::VolumetricFog::init(const Vector3i &fog_size, RID p_sky_shader, bool p_exact_color) {
 	width = fog_size.x;
 	height = fog_size.y;
 	depth = fog_size.z;
 	atomic_type = RD::get_singleton()->has_feature(RD::SUPPORTS_IMAGE_ATOMIC_32_BIT) ? RD::UNIFORM_TYPE_IMAGE : RD::UNIFORM_TYPE_STORAGE_BUFFER;
+	exact_color_requested = p_exact_color;
+	const bool exact_color_active = p_exact_color && atomic_type == RD::UNIFORM_TYPE_IMAGE && uint64_t(fog_size.z) * FogPrecision::LIGHT_WORDS <= RD::get_singleton()->limit_get(RD::LIMIT_MAX_TEXTURE_SIZE_3D);
+	if (p_exact_color && !exact_color_active) {
+		WARN_PRINT_ONCE("Exact volumetric fog color needs image atomics and a 3D texture depth of 4 times the fog volume depth; using packed fog color instead.");
+	}
 
 	RD::TextureFormat tf;
 	tf.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
@@ -542,7 +548,7 @@ void Fog::VolumetricFog::init(const Vector3i &fog_size, RID p_sky_shader) {
 	tf.height = fog_size.y;
 	tf.depth = fog_size.z;
 	tf.texture_type = RD::TEXTURE_TYPE_3D;
-	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 
 	light_density_map = RD::get_singleton()->texture_create(tf, RD::TextureView());
 	RD::get_singleton()->set_resource_name(light_density_map, "Fog light-density map");
@@ -553,7 +559,7 @@ void Fog::VolumetricFog::init(const Vector3i &fog_size, RID p_sky_shader) {
 	RD::get_singleton()->set_resource_name(prev_light_density_map, "Fog previous light-density map");
 	RD::get_singleton()->texture_clear(prev_light_density_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
 
-	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 
 	fog_map = RD::get_singleton()->texture_create(tf, RD::TextureView());
 	RD::get_singleton()->set_resource_name(fog_map, "Fog map");
@@ -561,22 +567,28 @@ void Fog::VolumetricFog::init(const Vector3i &fog_size, RID p_sky_shader) {
 	if (atomic_type == RD::UNIFORM_TYPE_STORAGE_BUFFER) {
 		Vector<uint8_t> dm;
 		dm.resize_initialized(fog_size.x * fog_size.y * fog_size.z * 4);
+		Vector<uint8_t> dm_density;
+		dm_density.resize_initialized(dm.size() * FogPrecision::DENSITY_WORDS);
 
-		density_map = RD::get_singleton()->storage_buffer_create(dm.size(), dm);
+		density_map = RD::get_singleton()->storage_buffer_create(dm_density.size(), dm_density);
 		RD::get_singleton()->set_resource_name(density_map, "Fog density map");
 		light_map = RD::get_singleton()->storage_buffer_create(dm.size(), dm);
 		RD::get_singleton()->set_resource_name(light_map, "Fog light map");
 		emissive_map = RD::get_singleton()->storage_buffer_create(dm.size(), dm);
 		RD::get_singleton()->set_resource_name(emissive_map, "Fog emissive map");
 	} else {
+		const bool split_density_active = uint64_t(fog_size.z) * FogPrecision::DENSITY_WORDS <= RD::get_singleton()->limit_get(RD::LIMIT_MAX_TEXTURE_SIZE_3D);
 		tf.format = RD::DATA_FORMAT_R32_UINT;
 		tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT;
+		tf.depth = split_density_active ? uint32_t(fog_size.z) * FogPrecision::DENSITY_WORDS : uint32_t(fog_size.z);
 		density_map = RD::get_singleton()->texture_create(tf, RD::TextureView());
 		RD::get_singleton()->set_resource_name(density_map, "Fog density map");
 		RD::get_singleton()->texture_clear(density_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		tf.depth = exact_color_active ? uint32_t(fog_size.z) * FogPrecision::LIGHT_WORDS : uint32_t(fog_size.z);
 		light_map = RD::get_singleton()->texture_create(tf, RD::TextureView());
 		RD::get_singleton()->set_resource_name(light_map, "Fog light map");
 		RD::get_singleton()->texture_clear(light_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		tf.depth = exact_color_active ? uint32_t(fog_size.z) * FogPrecision::EMISSION_WORDS : uint32_t(fog_size.z);
 		emissive_map = RD::get_singleton()->texture_create(tf, RD::TextureView());
 		RD::get_singleton()->set_resource_name(emissive_map, "Fog emissive map");
 		RD::get_singleton()->texture_clear(emissive_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
@@ -637,6 +649,9 @@ Fog::VolumetricFog::~VolumetricFog() {
 }
 
 Vector3i Fog::_point_get_position_in_froxel_volume(const Vector3 &p_point, float fog_end, const Vector2 &fog_near_size, const Vector2 &fog_far_size, float volumetric_fog_detail_spread, const Vector3 &fog_size, const Transform3D &p_cam_transform) {
+	if (!(fog_end > 0.0f)) {
+		return Vector3i();
+	}
 	Vector3 view_position = p_cam_transform.affine_inverse().xform(p_point);
 	view_position.z = MIN(view_position.z, -0.01); // Clamp to the front of camera
 	Vector3 fog_position = Vector3(0, 0, 0);
@@ -662,6 +677,24 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 	Ref<VolumetricFog> fog = p_settings.vfog;
 
+	const float fog_end = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
+	if (!(fog_end > 0.0f)) {
+		fog->length = fog_end;
+		fog->spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
+		fog->reset_history = true;
+		RD::get_singleton()->texture_clear(fog->fog_map, Color(0, 0, 0, 1), 0, 1, 0, 1);
+		RD::get_singleton()->texture_clear(fog->light_density_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		RD::get_singleton()->texture_clear(fog->prev_light_density_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		if (p_settings.debug_history_clamp && fog->history_clamp_map.is_valid()) {
+			RD::get_singleton()->texture_clear(fog->history_clamp_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		}
+		RENDER_TIMESTAMP("< Volumetric Fog");
+		RD::get_singleton()->draw_command_end_label();
+		return;
+	}
+
+	const bool reset_history = p_settings.reset_history || fog->reset_history;
+
 	if (p_fog_volumes.size() > 0) {
 		RD::get_singleton()->draw_command_begin_label("Render Volumetric Fog Volumes");
 
@@ -673,7 +706,6 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		Vector2 frustum_far_size = p_cam_projection.get_far_plane_half_extents();
 		float z_near = p_cam_projection.get_z_near();
 		float z_far = p_cam_projection.get_z_far();
-		float fog_end = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
 
 		Vector2 fog_far_size = frustum_near_size.lerp(frustum_far_size, (fog_end - z_near) / (z_far - z_near));
 		Vector2 fog_near_size;
@@ -701,7 +733,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		params.use_temporal_reprojection = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env);
 		params.temporal_frame = RSG::rasterizer->get_frame_number() % VolumetricFog::MAX_TEMPORAL_FRAMES;
 		params.detail_spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
-		params.temporal_blend = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
+		params.temporal_blend = reset_history ? 0.0f : RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
 
 		Transform3D to_prev_cam_view = p_prev_cam_inv_transform * p_cam_transform;
 		RendererRD::MaterialStorage::store_transform(to_prev_cam_view, params.to_prev_view);
@@ -1175,7 +1207,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		}
 	}
 
-	fog->length = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
+	fog->length = fog_end;
 	fog->spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
 
 	VolumetricFogShader::ParamsUBO params;
@@ -1184,7 +1216,6 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	Vector2 frustum_far_size = p_cam_projection.get_far_plane_half_extents();
 	float z_near = p_cam_projection.get_z_near();
 	float z_far = p_cam_projection.get_z_far();
-	float fog_end = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
 
 	Vector2 fog_far_size = frustum_near_size.lerp(frustum_far_size, (fog_end - z_near) / (z_far - z_near));
 	Vector2 fog_near_size;
@@ -1253,7 +1284,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	RendererRD::MaterialStorage::store_transform(to_prev_cam_view, params.to_prev_view);
 
 	params.use_temporal_reprojection = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env);
-	params.temporal_blend = p_settings.reset_history ? 0.0f : RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
+	params.temporal_blend = reset_history ? 0.0f : RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
 	params.temporal_clamp = params.use_temporal_reprojection && GLOBAL_GET_CACHED(bool, "rendering/environment/volumetric_fog/use_temporal_clamp");
 	params.debug_history_clamp = p_settings.debug_history_clamp && fog->history_clamp_map.is_valid();
 
@@ -1337,6 +1368,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, fog->copy_uniform_set, 0);
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, fog->width, fog->height, fog->depth);
 		RD::get_singleton()->compute_list_add_barrier(compute_list);
+		fog->reset_history = false;
 	}
 	RD::get_singleton()->draw_command_end_label();
 
