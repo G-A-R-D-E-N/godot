@@ -569,6 +569,7 @@ TEST_CASE("[DirectQuarter] When the blocks around agree, every pixel of the bloc
 	for (int by = 1; by < 7; by++) {
 		for (int bx = 1; bx < 7; bx++) {
 			if (bx == 5 && by == 5) {
+				CHECK_FALSE(block_lists_agree(Vector2i(bx, by), 4, grid));
 				continue;
 			}
 			REQUIRE(block_lists_agree(Vector2i(bx, by), 4, grid));

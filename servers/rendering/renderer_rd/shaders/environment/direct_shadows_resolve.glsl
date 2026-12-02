@@ -147,16 +147,16 @@ bool block_coherent(ivec2 p_block) {
 
 bool block_lists_agree(ivec2 p_block, ivec2 p_tile_origin) {
 	uint words = (own_limit + 2u) >> 1u;
-	uint reference = uint(TILE * TILE);
+	ivec2 own = p_block - p_tile_origin;
+	uint reference = uint(own.y * TILE + own.x);
+	if ((tile_guide[reference].x & ~3u) == 0u) {
+		return false;
+	}
 	for (int dy = -2; dy <= 2; dy++) {
 		for (int dx = -2; dx <= 2; dx++) {
 			ivec2 at = p_block + ivec2(dx, dy) - p_tile_origin;
 			uint texel = uint(at.y * TILE + at.x);
 			if ((tile_guide[texel].x & ~3u) == 0u) {
-				continue;
-			}
-			if (reference == uint(TILE * TILE)) {
-				reference = texel;
 				continue;
 			}
 			for (uint w = 0u; w < words; w++) {
