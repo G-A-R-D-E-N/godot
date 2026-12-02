@@ -233,7 +233,7 @@ bool MediaRendererRD::_ensure_device() {
 	march_modes.push_back("\n#define MODE_MARCH_LOW\n");
 	march_modes.push_back("\n#define MODE_UPSAMPLE\n");
 	march_modes.push_back("\n#define MODE_MULTISCATTER\n#define MEDIA_MS_INIT\n#define MEDIA_GRID_THREADS " + itos(MS_INIT_THREADS) + "\n");
-	uint32_t shared_cells = MAX(1u, MIN(MS_SHARED_MAX_CELLS, uint32_t(rd->limit_get(RD::LIMIT_MAX_COMPUTE_SHARED_MEMORY_SIZE)) / 16u));
+	uint32_t shared_cells = CLAMP(uint32_t(rd->limit_get(RD::LIMIT_MAX_COMPUTE_SHARED_MEMORY_SIZE)) / 16u, 1u, MS_SHARED_MAX_CELLS);
 	march_modes.push_back("\n#define MODE_MULTISCATTER\n#define MEDIA_MS_SOLVE\n#define MEDIA_GRID_THREADS " + itos(grid_threads) + "\n#define MEDIA_MS_SHARED_CELLS " + itos(shared_cells) + "\n");
 	uint32_t max_directional = MAX(RendererRD::LightStorage::get_singleton()->get_max_directional_lights(), 1u);
 	String march_defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(max_directional) + "\n#define MEDIA_MAX_DIRECTIONAL_LIGHTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n";

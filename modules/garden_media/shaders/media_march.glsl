@@ -955,7 +955,6 @@ vec3 media_ms_light(vec3 p, uint p_v, uint p_slot, vec3 p_local, float p_delta, 
 struct MediaMsGrid {
 	uint index;
 	uint n;
-	uvec3 dims;
 	uint count;
 	uint base;
 	uint source;
@@ -972,7 +971,6 @@ MediaMsGrid media_ms_grid_of(uint p_v, MediaViewInstance p_vi, MediumParams p_m)
 	MediaMsGrid g;
 	g.index = uint(p_vi.extent.w);
 	g.n = params.ms_grid & 0xFFu;
-	g.dims = uvec3(g.n);
 	g.count = g.n * g.n * g.n;
 	g.base = p_v * g.count;
 	g.source = (params.atlas_bricks.w + p_v) * g.count;
@@ -995,7 +993,7 @@ bool media_ms_lit(uint p_v) {
 }
 
 void media_ms_cell(uint p_v, MediaMsGrid p_g, MediumParams p_m, uint p_c) {
-	vec3 centre = (vec3(media_unlinear(p_c, p_g.dims)) + 0.5) * p_g.h;
+	vec3 centre = (vec3(media_unlinear(p_c, uvec3(p_g.n))) + 0.5) * p_g.h;
 	vec3 at_view = p_g.to_view * (centre - p_g.box_origin);
 	uint at = (p_g.base + p_c) * MEDIA_TAU_SLOTS;
 	media_tau_store(at_view, p_v, at, p_g.reach);
@@ -1022,14 +1020,6 @@ void media_ms_cell(uint p_v, MediaMsGrid p_g, MediumParams p_m, uint p_c) {
 #ifdef MEDIA_MS_SOLVE
 shared vec4 media_ms_shared[MEDIA_MS_SHARED_CELLS];
 #endif
-
-bool media_ms_in_shared(MediaMsGrid p_g) {
-#ifdef MEDIA_MS_SOLVE
-	return p_g.count <= MEDIA_MS_SHARED_CELLS;
-#else
-	return false;
-#endif
-}
 
 vec4 media_ms_get(MediaMsGrid p_g, bool p_shared, uint p_c) {
 #ifdef MEDIA_MS_SOLVE
@@ -1060,13 +1050,15 @@ void media_ms_sync() {
 
 void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 	uint stride = gl_WorkGroupSize.x;
-	bool in_shared = media_ms_in_shared(p_g);
 #ifdef MEDIA_MS_SOLVE
+	bool in_shared = p_g.count <= MEDIA_MS_SHARED_CELLS;
 	if (in_shared) {
 		for (uint c = p_t; c < p_g.count; c += stride) {
 			media_ms_shared[c] = ms_grid.data[p_g.base + c];
 		}
 	}
+#else
+	const bool in_shared = false;
 #endif
 	media_ms_sync();
 
@@ -1075,7 +1067,7 @@ void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 	for (uint it = 0u; it < iterations; it++) {
 		for (uint colour = 0u; colour < 2u; colour++) {
 			for (uint c = p_t; c < p_g.count; c += stride) {
-				uvec3 cell = media_unlinear(c, p_g.dims);
+				uvec3 cell = media_unlinear(c, uvec3(p_g.n));
 				if (((cell.x + cell.y + cell.z) & 1u) != colour) {
 					continue;
 				}
@@ -1090,7 +1082,7 @@ void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 					uint axis = face >> 1u;
 					ivec3 nb = ivec3(cell);
 					nb[axis] += (face & 1u) == 0u ? -1 : 1;
-					vec4 other = nb[axis] >= 0 && nb[axis] < int(p_g.n) ? media_ms_get(p_g, in_shared, media_linear(uvec3(nb), p_g.dims)) : vec4(0.0);
+					vec4 other = nb[axis] >= 0 && nb[axis] < int(p_g.n) ? media_ms_get(p_g, in_shared, media_linear(uvec3(nb), uvec3(p_g.n))) : vec4(0.0);
 					if (other.w > 0.0) {
 						float k = 2.0 * here.w * other.w / (here.w + other.w) * inv_h2[axis];
 						sum += k * other.rgb;
@@ -1109,7 +1101,7 @@ void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 		if (ms_grid.data[p_g.source + c].w >= 0.0) {
 			continue;
 		}
-		uvec3 cell = media_unlinear(c, p_g.dims);
+		uvec3 cell = media_unlinear(c, uvec3(p_g.n));
 		vec4 ghost = vec4(0.0);
 		float sides = 0.0;
 		for (uint face = 0u; face < 6u; face++) {
@@ -1119,7 +1111,7 @@ void media_ms_solve(MediaMsGrid p_g, uint p_t) {
 			if (nb[axis] < 0 || nb[axis] >= int(p_g.n)) {
 				continue;
 			}
-			uint j = media_linear(uvec3(nb), p_g.dims);
+			uint j = media_linear(uvec3(nb), uvec3(p_g.n));
 			if (ms_grid.data[p_g.source + j].w < 0.0) {
 				continue;
 			}
