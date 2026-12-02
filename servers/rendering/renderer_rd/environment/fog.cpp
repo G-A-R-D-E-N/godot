@@ -614,6 +614,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	if (!(fog_end > 0.0f)) {
 		fog->length = fog_end;
 		fog->spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
+		fog->reset_history = true;
 		RD::get_singleton()->texture_clear(fog->fog_map, Color(0, 0, 0, 1), 0, 1, 0, 1);
 		RD::get_singleton()->texture_clear(fog->light_density_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
 		RD::get_singleton()->texture_clear(fog->prev_light_density_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
@@ -624,6 +625,9 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		RD::get_singleton()->draw_command_end_label();
 		return;
 	}
+
+	const bool reset_history = p_settings.reset_history || fog->reset_history;
+	fog->reset_history = false;
 
 	if (p_fog_volumes.size() > 0) {
 		RD::get_singleton()->draw_command_begin_label("Render Volumetric Fog Volumes");
@@ -663,7 +667,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		params.use_temporal_reprojection = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env);
 		params.temporal_frame = RSG::rasterizer->get_frame_number() % VolumetricFog::MAX_TEMPORAL_FRAMES;
 		params.detail_spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
-		params.temporal_blend = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
+		params.temporal_blend = reset_history ? 0.0f : RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
 
 		Transform3D to_prev_cam_view = p_prev_cam_inv_transform * p_cam_transform;
 		RendererRD::MaterialStorage::store_transform(to_prev_cam_view, params.to_prev_view);
@@ -1196,7 +1200,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	RendererRD::MaterialStorage::store_transform(to_prev_cam_view, params.to_prev_view);
 
 	params.use_temporal_reprojection = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env);
-	params.temporal_blend = p_settings.reset_history ? 0.0f : RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
+	params.temporal_blend = reset_history ? 0.0f : RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
 	params.temporal_clamp = params.use_temporal_reprojection && GLOBAL_GET_CACHED(bool, "rendering/environment/volumetric_fog/use_temporal_clamp");
 	params.debug_history_clamp = p_settings.debug_history_clamp && fog->history_clamp_map.is_valid();
 

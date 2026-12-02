@@ -313,6 +313,7 @@ public:
 		float spread;
 
 		bool exact_color_requested = false;
+		bool reset_history = false;
 
 		RID light_density_map;
 		RID prev_light_density_map;

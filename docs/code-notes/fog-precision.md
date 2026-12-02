@@ -70,7 +70,7 @@ There is no density clamp to 0..1, no emission cap of 4 and no packing, so the b
 - `exact_color_active` is decided here. It is false on the buffer path, or when 4 times the depth exceeds `LIMIT_MAX_TEXTURE_SIZE_3D`. So a fallback warns once and does not re-create the volume every frame.
 - The density map gets `DENSITY_WORDS` (2x) depth when `2 * depth <= LIMIT_MAX_TEXTURE_SIZE_3D` (and 2x storage buffer size on the buffer path) to separate positive density and negative carve sums; light and emission maps get 4x and 3x depth when `exact_color_active` is true, and the history clamp map stays 2D.
 
-**`Fog::volumetric_fog_update`** guards `volumetric_fog_length <= 0` up front before local-volume froxel bounds, reprojection, and compute dispatches: it clears `fog_map` to transparent `(0, 0, 0, 1)` and clears the temporal light-density history maps to `(0, 0, 0, 0)` so no stage divides by zero or carries stale history when length is restored. `_point_get_position_in_froxel_volume` and `MODE_FOG` keep defensive `fog_end > 0` checks as well.
+**`Fog::volumetric_fog_update`** guards `volumetric_fog_length <= 0` up front before local-volume froxel bounds, reprojection, and compute dispatches: it clears `fog_map` to transparent `(0, 0, 0, 1)`, clears the temporal light-density history maps to `(0, 0, 0, 0)`, and marks `fog->reset_history = true` so the first frame after length becomes positive skips temporal blending (`temporal_blend = 0`) instead of fading in from cleared zeros. `_point_get_position_in_froxel_volume` and `MODE_FOG` keep defensive `fog_end > 0` checks as well.
 
 ### `servers/rendering/renderer_rd/environment/fog_precision.h`
 
