@@ -49,8 +49,9 @@ optional part of the build (`servers/rendering/SCsub`); a getter in `renderer_rd
   taken in this frame: DDGI off at run time, GI off for the viewport, no DDGI volume, ray scene not ready. Both drop every
   slot's result and remember the frame, so `get_results` returns no rows for that viewport until a new dispatch lands.
   C# then reads "no result" (`TryGet` false, the fallback), never a frozen row. A viewport that is not rendered at all
-  (hidden, update disabled) gets no `finish_frame`; its rows stay and both ages grow, so either is a staleness signal C#
-  can test.
+  (hidden, update disabled) gets no `finish_frame`; its rows stay and `age_ms` grows. `age_frames` grows only while some
+  other viewport is drawn (the live frame is the one the render thread last handed in, see below), so `age_ms` is the
+  staleness signal C# should test.
 - `get_results` copies the requested, valid slots under the mutex into rows `[slot, r, g, b, y, coverage, body_y, frame,
   flags, age_ms, age_frames]`. `age_ms` is the time since the dispatch, from `OS::get_ticks_usec`; `age_frames` is the
   live frame minus the result's dispatch frame, wrap-safe and never below 0; a landed result is usually one or two frames old.
@@ -90,9 +91,9 @@ when the render buffers hold `RB_SCOPE_SURFELS`.
 for a viewport render (render buffers, no reflection probe) and only when `GiLightQuery::is_active()`, calls
 `GiLightQuery::finish_frame` with the render target and the rasterizer frame number. `_post_prepass_render` runs inside
 `_render_scene` only when GI is in use and the buffers hold DDGI or SDFGI, so the dispatch itself cannot see the frames
-in which the query was not dispatched. `render_scene` is not called for a viewport that draws no 3D (no scenario, or
-a canvas background), so `servers/rendering/renderer_viewport.cpp:RendererViewport::_draw_viewport` makes the same
-`finish_frame` call in that case. Between them every drawn frame of a viewport with a list either dispatches or drops.
+in which the query was not dispatched. `render_scene` is not called for a viewport that draws no 3D (no camera, or 3D
+disabled, and no canvas background, whose 3D is drawn later with the canvas), so
+`servers/rendering/renderer_viewport.cpp:RendererViewport::_draw_viewport` makes the same `finish_frame` call in that case. Between them every drawn frame of a viewport with a list either dispatches or drops.
 
 ### `servers/rendering/renderer_rd/environment/ddgi.cpp`
 
@@ -112,9 +113,10 @@ a canvas background), so `servers/rendering/renderer_viewport.cpp:RendererViewpo
 - `_trace(TRACE_MODE_LIGHT_QUERY, ...)` binds set 0 with the volume's probe list and ray image as dummies (the variant
   reads neither), sets 1 and 2 as every trace, and set 3 = {queries, results} through the optional set-3 argument; one
   workgroup per query; the push constant is a copy of the volume's `trace_constant` from this frame's `process`, so
-  `emission_exposure` and the sky values match the probe trace. When the environment's ambient source is Sky, the copy
-  is refilled by `_fill_sky` with `p_force_sky` and the sky texture is passed to `_trace`, so the sky share reads the
-  Sky resource the forward pass uses also when the background is a colour (the probe trace then uses the colour).
+  `emission_exposure` and the sky values match the probe trace. The copy is refilled by `_fill_sky` with `p_force_sky`
+  and the sky texture is passed to `_trace`, so the sky share reads the Sky resource the forward pass uses also when the
+  background is a colour (the probe trace then uses the colour). The shader reads the sky only when the sky share is
+  above 0, which needs the ambient to come from the sky, so other environments get the same result as before.
   `RendererSceneRenderRD::render_scene` passes its `render_sky` for this.
 - `buffer_get_data_async` on the results, `count x 48` bytes, with `light_query_landed` bound to the viewport, the
   generation and the dispatch time. The callback runs on the render thread when the frame completes and calls

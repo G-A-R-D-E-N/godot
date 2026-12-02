@@ -698,9 +698,7 @@ bool DDGI::trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target,
 	RD::get_singleton()->draw_command_begin_label("GI Light Query");
 	TracePushConstant push_constant = p_volume->trace_constant;
 	RID sky_texture;
-	if (p_environment.is_valid() && RendererSceneRenderRD::get_singleton()->environment_get_ambient_source(p_environment) == RSE::ENV_AMBIENT_SOURCE_SKY) {
-		_fill_sky(push_constant, sky_texture, p_environment, p_sky, p_camera_attributes, true);
-	}
+	_fill_sky(push_constant, sky_texture, p_environment, p_sky, p_camera_attributes, true);
 	_trace(TRACE_MODE_LIGHT_QUERY, p_volume, p_volume->rays, push_constant, count, 1, RID(), 0, &uniforms, sky_texture);
 	RD::get_singleton()->draw_command_end_label();
 
