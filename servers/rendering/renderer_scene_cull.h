@@ -76,7 +76,7 @@ public:
 			PERSPECTIVE,
 			ORTHOGONAL,
 			FRUSTUM,
-			MULTIVIEW_PROJECTION,
+			XR,
 		};
 		Type type;
 		float fov;
@@ -121,6 +121,9 @@ public:
 	virtual void camera_set_compositor(RID p_camera, RID p_compositor);
 	virtual void camera_set_use_vertical_aspect(RID p_camera, bool p_enable);
 	virtual bool is_camera(RID p_camera) const;
+#ifndef XR_DISABLED
+	virtual bool is_xr_camera(RID p_camera) const;
+#endif
 
 	/* OCCLUDER API */
 
@@ -1364,7 +1367,7 @@ public:
 	PASS1(environment_set_ssr_roughness_quality, RSE::EnvironmentSSRRoughnessQuality)
 
 	// SSAO
-	PASS10(environment_set_ssao, RID, bool, float, float, float, float, float, float, float, float)
+	PASS10(environment_set_ao, RID, bool, float, float, float, float, float, float, float, float)
 
 	PASS1RC(bool, environment_get_ssao_enabled, RID)
 	PASS1RC(float, environment_get_ssao_radius, RID)
@@ -1376,10 +1379,10 @@ public:
 	PASS1RC(float, environment_get_ssao_direct_light_affect, RID)
 	PASS1RC(float, environment_get_ssao_ao_channel_affect, RID)
 
-	PASS6(environment_set_ssao_quality, RSE::EnvironmentSSAOQuality, bool, float, int, float, float)
+	PASS6(environment_set_ao_quality, RSE::EnvironmentAOQuality, bool, float, int, float, float)
 
 	// SSIL
-	PASS6(environment_set_ssil, RID, bool, float, float, float, float)
+	PASS6(environment_set_ssgi, RID, bool, float, float, float, float)
 
 	PASS1RC(bool, environment_get_ssil_enabled, RID)
 	PASS1RC(float, environment_get_ssil_radius, RID)
@@ -1387,7 +1390,7 @@ public:
 	PASS1RC(float, environment_get_ssil_sharpness, RID)
 	PASS1RC(float, environment_get_ssil_normal_rejection, RID)
 
-	PASS6(environment_set_ssil_quality, RSE::EnvironmentSSILQuality, bool, float, int, float, float)
+	PASS6(environment_set_ssgi_quality, RSE::EnvironmentSSGIQuality, bool, float, int, float, float)
 
 	// SDFGI
 
@@ -1436,6 +1439,7 @@ public:
 
 	/* Misc */
 	PASS1(set_debug_draw_mode, RSE::ViewportDebugDraw)
+	PASS2(set_gi_hold, bool, bool)
 
 	PASS1(decals_set_filter, RSE::DecalFilter)
 	PASS1(light_projectors_set_filter, RSE::LightProjectorFilter)

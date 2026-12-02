@@ -127,7 +127,7 @@ void RendererSceneCull::camera_set_xr_projections(RID p_camera, TypedArray<Proje
 
 	Camera *camera = camera_owner.get_or_null(p_camera);
 	ERR_FAIL_NULL(camera);
-	camera->type = Camera::MULTIVIEW_PROJECTION;
+	camera->type = Camera::XR;
 	camera->offsets.resize(p_projections.size());
 	camera->projections.resize(p_projections.size());
 	for (int i = 0; i < p_projections.size(); i++) {
@@ -181,6 +181,14 @@ void RendererSceneCull::camera_set_use_vertical_aspect(RID p_camera, bool p_enab
 bool RendererSceneCull::is_camera(RID p_camera) const {
 	return camera_owner.owns(p_camera);
 }
+
+#ifndef XR_DISABLED
+bool RendererSceneCull::is_xr_camera(RID p_camera) const {
+	Camera *camera = camera_owner.get_or_null(p_camera);
+	ERR_FAIL_NULL_V(camera, false);
+	return camera->type == Camera::XR;
+}
+#endif
 
 /* OCCLUDER API */
 
@@ -2836,7 +2844,7 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 			camera->projections.resize(1);
 			camera->projections[0] = projection;
 		} break;
-		case Camera::MULTIVIEW_PROJECTION:
+		case Camera::XR:
 			break;
 	}
 
@@ -3521,8 +3529,9 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 	}
 
-	cull.ray_scene_region = p_reflection_probe.is_null() ? scene_render->ray_scene_get_region(p_camera_data->main_transform.origin) : AABB();
-	cull.ray_scene_light_region = p_reflection_probe.is_null() ? scene_render->ray_scene_get_light_region(p_camera_data->main_transform.origin) : AABB();
+	const bool ray_scene_wanted = p_reflection_probe.is_null() && !scene_render->get_gi_hold();
+	cull.ray_scene_region = ray_scene_wanted ? scene_render->ray_scene_get_region(p_camera_data->main_transform.origin) : AABB();
+	cull.ray_scene_light_region = ray_scene_wanted ? scene_render->ray_scene_get_light_region(p_camera_data->main_transform.origin) : AABB();
 
 	scene_cull_result.clear();
 

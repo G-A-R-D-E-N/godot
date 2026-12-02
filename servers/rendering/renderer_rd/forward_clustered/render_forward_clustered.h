@@ -40,6 +40,7 @@
 #include "servers/rendering/renderer_rd/effects/taa.h"
 #include "servers/rendering/renderer_rd/environment/direct_resampler_hooks.h"
 #include "servers/rendering/renderer_rd/environment/direct_shadows.h"
+#include "servers/rendering/renderer_rd/environment/media_renderer_hooks.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
@@ -123,6 +124,7 @@ public:
 			RendererRD::SSEffects::SSILRenderBuffers ssil;
 			RendererRD::SSEffects::SSAORenderBuffers ssao;
 			RendererRD::SSEffects::GTAORenderBuffers gtao;
+			RendererRD::SSEffects::CORTAORenderBuffers cortao;
 			RendererRD::SSEffects::SSRRenderBuffers ssr;
 			RendererRD::SSEffects::SSCSRenderBuffers sscs;
 		} ss_effects_data;
@@ -341,6 +343,7 @@ private:
 		SCREEN_SPACE_EFFECTS_FLAGS_COAT_MATCH = (1 << 15),
 		SCREEN_SPACE_EFFECTS_FLAGS_BLEND_FILL_SKIP = (1 << 16),
 		SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_PASS = (1 << 17),
+		SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_SSR = (1 << 18),
 	};
 
 	struct SceneState {
@@ -478,6 +481,7 @@ private:
 		bool used_normal_texture = false;
 		bool used_depth_texture = false;
 		bool used_back_depth_texture = false;
+		bool transparent_ssr = false;
 		bool used_sss = false;
 		bool used_sss_radius = false;
 		bool used_lightmap = false;
@@ -811,6 +815,7 @@ private:
 	RID direct_shadow_slots;
 	RID direct_shadow_factors;
 	RID direct_resampled;
+	RID direct_emitter_samples;
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	RendererRD::MFXTemporalEffect *mfx_temporal_effect = nullptr;
@@ -839,7 +844,7 @@ private:
 	void _render_shadow_end();
 
 	/* Render Scene */
-	bool _ssao_uses_gtao(const Projection &p_projection) const;
+	int _ssao_backend(const Projection &p_projection) const;
 	RID _get_aerial_perspective_texture(RID p_environment) const;
 	void _process_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, float p_taa_frame_count);
 	float _get_screen_space_exposure(const RenderDataRD *p_render_data, RID &r_exposure_texture);
@@ -849,7 +854,7 @@ private:
 	void _select_local_contact_shadows(RenderDataRD *p_render_data);
 	void _process_sscs(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection *p_projections, const Transform3D &p_transform, const LocalVector<int> &p_contact_shadows, const LocalVector<RID> &p_local_contact_shadows, const RenderShadowData *p_render_shadows, float p_taa_frame_count);
 	void _copy_framebuffer_to_ss_effects(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr);
-	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, RID p_voxel_gi_buffer, bool p_use_direct_lights);
+	void _pre_opaque_render(RenderDataRD *p_render_data, bool p_use_ssao, bool p_use_ssil, bool p_use_ssr, bool p_use_sscs, bool p_use_gi, const RID *p_normal_roughness_slices, const RID *p_voxel_gi_buffer_slices, bool p_use_direct_lights);
 	void _process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written);
 
 	/* Debug */
@@ -861,8 +866,8 @@ protected:
 	virtual RID _render_buffers_get_normal_texture(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 	virtual RID _render_buffers_get_velocity_texture(Ref<RenderSceneBuffersRD> p_render_buffers) override;
 
-	virtual void environment_set_ssao_quality(RSE::EnvironmentSSAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) override;
-	virtual void environment_set_ssil_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) override;
+	virtual void environment_set_ao_quality(RSE::EnvironmentAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) override;
+	virtual void environment_set_ssgi_quality(RSE::EnvironmentSSGIQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) override;
 	virtual void environment_set_ssr_half_size(bool p_half_size) override;
 	virtual void environment_set_ssr_roughness_quality(RSE::EnvironmentSSRRoughnessQuality p_quality) override;
 

@@ -512,10 +512,10 @@ void EditorNode::_update_from_settings() {
 	RSE::DOFBlurQuality dof_quality = RSE::DOFBlurQuality(int(GLOBAL_GET("rendering/camera/depth_of_field/depth_of_field_bokeh_quality")));
 	bool dof_jitter = GLOBAL_GET("rendering/camera/depth_of_field/depth_of_field_use_jitter");
 	RS::get_singleton()->camera_attributes_set_dof_blur_quality(dof_quality, dof_jitter);
-	RS::get_singleton()->environment_set_ssao_quality(RSE::EnvironmentSSAOQuality(int(GLOBAL_GET("rendering/environment/ssao/quality"))), GLOBAL_GET("rendering/environment/ssao/half_size"), GLOBAL_GET("rendering/environment/ssao/adaptive_target"), GLOBAL_GET("rendering/environment/ssao/blur_passes"), GLOBAL_GET("rendering/environment/ssao/fadeout_from"), GLOBAL_GET("rendering/environment/ssao/fadeout_to"));
+	RS::get_singleton()->environment_set_ao_quality(RSE::EnvironmentAOQuality(int(GLOBAL_GET("rendering/environment/assao/quality"))), GLOBAL_GET("rendering/environment/assao/half_size"), GLOBAL_GET("rendering/environment/assao/adaptive_target"), GLOBAL_GET("rendering/environment/assao/blur_passes"), GLOBAL_GET("rendering/environment/assao/fadeout_from"), GLOBAL_GET("rendering/environment/assao/fadeout_to"));
 	RS::get_singleton()->screen_space_roughness_limiter_set_active(GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/enabled"), GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/amount"), GLOBAL_GET("rendering/anti_aliasing/screen_space_roughness_limiter/limit"));
 	bool glow_bicubic = int(GLOBAL_GET("rendering/environment/glow/upscale_mode")) > 0;
-	RS::get_singleton()->environment_set_ssil_quality(RSE::EnvironmentSSILQuality(int(GLOBAL_GET("rendering/environment/ssil/quality"))), GLOBAL_GET("rendering/environment/ssil/half_size"), GLOBAL_GET("rendering/environment/ssil/adaptive_target"), GLOBAL_GET("rendering/environment/ssil/blur_passes"), GLOBAL_GET("rendering/environment/ssil/fadeout_from"), GLOBAL_GET("rendering/environment/ssil/fadeout_to"));
+	RS::get_singleton()->environment_set_ssgi_quality(RSE::EnvironmentSSGIQuality(int(GLOBAL_GET("rendering/environment/ssgi/quality"))), GLOBAL_GET("rendering/environment/ssgi/half_size"), GLOBAL_GET("rendering/environment/ssgi/adaptive_target"), GLOBAL_GET("rendering/environment/ssgi/blur_passes"), GLOBAL_GET("rendering/environment/ssgi/fadeout_from"), GLOBAL_GET("rendering/environment/ssgi/fadeout_to"));
 	RS::get_singleton()->environment_glow_set_use_bicubic_upscale(glow_bicubic);
 	RS::get_singleton()->environment_set_ssr_half_size(GLOBAL_GET("rendering/environment/screen_space_reflection/half_size"));
 	RSE::SubSurfaceScatteringQuality sss_quality = RSE::SubSurfaceScatteringQuality(int(GLOBAL_GET("rendering/environment/subsurface_scattering/subsurface_scattering_quality")));
@@ -700,6 +700,19 @@ void EditorNode::_queue_translation_notification() {
 void EditorNode::_propagate_translation_notification() {
 	pending_translation_notification = false;
 	scene_root->propagate_notification(NOTIFICATION_TRANSLATION_CHANGED);
+}
+
+void EditorNode::_queue_resource_counter_changed() {
+	if (resource_counter_queued) {
+		return;
+	}
+	callable_mp(this, &EditorNode::_emit_resource_counter_changed).call_deferred();
+	resource_counter_queued = true;
+}
+
+void EditorNode::_emit_resource_counter_changed() {
+	resource_counter_queued = false;
+	emit_signal(SNAME("resource_counter_changed"));
 }
 
 void EditorNode::_update_system_menu_icons(bool p_dark_mode) {
@@ -2076,8 +2089,7 @@ void EditorNode::update_resource_count(Node *p_node, bool p_remove) {
 			resource_count[R].push_back(p_node);
 		}
 	}
-
-	emit_signal(SNAME("resource_counter_changed"));
+	_queue_resource_counter_changed();
 }
 
 int EditorNode::get_resource_count(Ref<Resource> p_res) {
@@ -2111,7 +2123,7 @@ void EditorNode::update_node_reference(const Variant &p_value, Node *p_node, boo
 			}
 		}
 	}
-	emit_signal(SNAME("resource_counter_changed"));
+	_queue_resource_counter_changed();
 }
 
 void EditorNode::clear_node_reference(Ref<Resource> p_res) {
@@ -2496,7 +2508,7 @@ void EditorNode::_save_scene_silently() {
 	// errors about parent node being busy setting up children
 	// when Save on Focus Loss kicks in.
 	Node *scene = editor_data.get_edited_scene_root();
-	if (scene && !scene->get_scene_file_path().is_empty() && DirAccess::exists(scene->get_scene_file_path().get_base_dir())) {
+	if (scene && !scene->get_scene_file_path().is_empty() && FileAccess::exists(scene->get_scene_file_path())) {
 		_save_scene(scene->get_scene_file_path());
 		save_editor_layout_delayed();
 	}
@@ -3012,8 +3024,8 @@ void EditorNode::edit_item(Object *p_object, Object *p_editing_owner, bool p_set
 	for (EditorPlugin *plugin : available_plugins) {
 		if (active_plugins[owner_id].has(plugin)) {
 			// Plugin was already active, just change the object and ensure it's visible.
-			plugin->make_visible(true);
 			plugin->edit(p_object);
+			plugin->make_visible(true);
 			if (p_set_current) {
 				plugin->set_current();
 			}
@@ -3022,8 +3034,8 @@ void EditorNode::edit_item(Object *p_object, Object *p_editing_owner, bool p_set
 
 		if (active_plugins.has(plugin->get_instance_id())) {
 			// Plugin is already active, but as self-owning, so it needs a separate check.
-			plugin->make_visible(true);
 			plugin->edit(p_object);
+			plugin->make_visible(true);
 			if (p_set_current) {
 				plugin->set_current();
 			}
@@ -3050,8 +3062,8 @@ void EditorNode::edit_item(Object *p_object, Object *p_editing_owner, bool p_set
 		}
 
 		if (!need_to_add && to_fold.is_empty()) {
-			plugin->make_visible(true);
 			plugin->edit(p_object);
+			plugin->make_visible(true);
 		} else {
 			for (EditorPropertyResource *epres : to_fold) {
 				epres->fold_resource();
@@ -5112,6 +5124,10 @@ Error EditorNode::open_scene(const String &p_scene, bool p_ignore_broken_deps, b
 	ERR_FAIL_NULL_V(new_scene, ERR_BUG);
 
 	_set_current_scene_nocheck(current_scene_idx, ignore_state);
+	if (editor_data.get_edited_scene_count() == 1) {
+		// When opening the first scene, the [empty] scene history is discarded, which may invalidate inspected object.
+		InspectorDock::get_inspector_singleton()->cleanup_object();
+	}
 
 	// When editor plugins load in, they might use node transforms during their own setup, so make sure they're up to date.
 	get_tree()->flush_transform_notifications();
@@ -5912,6 +5928,11 @@ Ref<Texture2D> EditorNode::_get_class_or_script_icon(const String &p_class, cons
 			String base_type;
 			if (ScriptServer::is_global_class(p_class)) {
 				base_type = ScriptServer::get_global_class_native_base(p_class);
+
+				// HACK: Due to a design flaw in `ScriptLanguage::get_global_class_name`, it is not always possible to determine the base class. See GH-122220.
+				if (base_type.is_empty()) {
+					base_type = Object::get_class_static();
+				}
 			} else {
 				Ref<Script> scr = ResourceLoader::load(p_script_path, "Script");
 				if (scr.is_valid()) {
@@ -9181,7 +9202,7 @@ EditorNode::EditorNode() {
 	ED_SHORTCUT_AND_COMMAND("editor/clear_project_cache", TTRC("Clear Project Cache..."));
 
 #ifdef WEB_ENABLED
-	ED_SHORTCUT_AND_COMMAND("editor/download_project_source", TTRC("Download Project Source"));
+	ED_SHORTCUT_AND_COMMAND("editor/download_project_source", TTRC("Download Project"));
 #endif
 
 	ED_SHORTCUT_AND_COMMAND("editor/reload_current_project", TTRC("Reload Current Project"));

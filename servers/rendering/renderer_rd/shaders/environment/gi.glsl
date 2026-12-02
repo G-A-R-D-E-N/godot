@@ -90,7 +90,7 @@ struct VoxelGIData {
 	bool blend_ambient; // 4 - 92
 	uint mipmaps; // 4 - 96
 
-	vec3 pad; // 12 - 108
+	vec3 octree_size; // 12 - 108
 	float exposure_normalization; // 4 - 112
 };
 
@@ -596,8 +596,8 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
 	float blend = clamp(1.0 - max(blendv.x, max(blendv.y, blendv.z)), 0.0, 1.0);
 	//float blend=1.0;
 
-	float max_distance = length(voxel_gi_instances.data[index].bounds);
-	vec3 cell_size = 1.0 / voxel_gi_instances.data[index].bounds;
+	float max_distance = length(voxel_gi_instances.data[index].octree_size);
+	vec3 cell_size = 1.0 / voxel_gi_instances.data[index].octree_size;
 
 	//irradiance
 
@@ -798,7 +798,7 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 #endif
 
 #ifdef USE_DDGI
-		reflection_light = vec4(ambient_light.rgb, ambient_light.a * smoothstep(0.5, 1.0, roughness));
+		reflection_light = vec4(ddgi_light.rgb * ddgi.energy, ddgi_light.a * smoothstep(0.5, 1.0, roughness));
 #endif
 
 #ifdef USE_VOXEL_GI_INSTANCES

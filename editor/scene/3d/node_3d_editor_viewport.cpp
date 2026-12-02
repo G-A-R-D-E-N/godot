@@ -1443,10 +1443,9 @@ void Node3DEditorViewport::_compute_edit(const Point2 &p_point) {
 				continue;
 			}
 
-			int child_count = sp->get_child_count();
-			for (int i = 0; i < child_count; i++) {
-				Node3D *child = Object::cast_to<Node3D>(sp->get_child(i));
-				if (child) {
+			for (Node *node_child : sp->iterate_children()) {
+				Node3D *child = Object::cast_to<Node3D>(node_child);
+				if (child) { // can_preserve_owned_children_transform() check is unnecessary here.
 					_edit.children_original_globals[child] = child->get_global_transform();
 				}
 			}
@@ -1778,15 +1777,15 @@ void Node3DEditorViewport::_transform_gizmo_apply(Node3D *p_node, const Transfor
 	}
 
 	bool preserve_children = spatial_editor->is_preserve_children_transform_enabled();
+	bool can_preserve_instance = spatial_editor->can_preserve_owned_children_transform(p_node);
 
 	Vector<Transform3D> children_global_transforms;
 	Vector<Node3D *> node3d_children;
 
 	if (preserve_children) {
-		int child_count = p_node->get_child_count();
-		for (int i = 0; i < child_count; i++) {
-			Node3D *child = Object::cast_to<Node3D>(p_node->get_child(i));
-			if (child) {
+		for (Node *node_child : p_node->iterate_children()) {
+			Node3D *child = Object::cast_to<Node3D>(node_child);
+			if (child && (can_preserve_instance || child->get_owner() != p_node)) {
 				children_global_transforms.push_back(child->get_global_transform());
 				node3d_children.push_back(child);
 			}
@@ -4750,8 +4749,8 @@ void Node3DEditorViewport::_menu_option(int p_option) {
 				Viewport::DEBUG_DRAW_VOXEL_GI_LIGHTING,
 				Viewport::DEBUG_DRAW_VOXEL_GI_EMISSION,
 				Viewport::DEBUG_DRAW_SCENE_LUMINANCE,
-				Viewport::DEBUG_DRAW_SSAO,
-				Viewport::DEBUG_DRAW_SSIL,
+				Viewport::DEBUG_DRAW_AO,
+				Viewport::DEBUG_DRAW_SSGI,
 				Viewport::DEBUG_DRAW_GI_BUFFER,
 				Viewport::DEBUG_DRAW_DISABLE_LOD,
 				Viewport::DEBUG_DRAW_PSSM_SPLITS,
@@ -7113,26 +7112,26 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Scene Luminance"), VIEW_DISPLAY_DEBUG_SCENE_LUMINANCE, SupportedRenderingMethods::FORWARD_PLUS_MOBILE,
 			TTRC("Displays the scene luminance computed from the 3D buffer. This is used for Auto Exposure calculation.\nRequires Auto Exposure to be enabled in CameraAttributes to have a visible effect."));
 	display_submenu->add_separator();
-	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("SSAO"), VIEW_DISPLAY_DEBUG_SSAO, SupportedRenderingMethods::FORWARD_PLUS,
-			TTRC("Displays the screen-space ambient occlusion buffer. Requires SSAO to be enabled in Environment to have a visible effect."));
-	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("SSIL"), VIEW_DISPLAY_DEBUG_SSIL, SupportedRenderingMethods::FORWARD_PLUS,
-			TTRC("Displays the screen-space indirect lighting buffer. Requires SSIL to be enabled in Environment to have a visible effect."));
+	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("AO"), VIEW_DISPLAY_DEBUG_SSAO, SupportedRenderingMethods::FORWARD_PLUS,
+			TTRC("Displays the ambient occlusion buffer. Requires AO to be enabled in Environment to have a visible effect."));
+	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("SSGI"), VIEW_DISPLAY_DEBUG_SSIL, SupportedRenderingMethods::FORWARD_PLUS,
+			TTRC("Displays the screen-space global illumination buffer. Requires SSGI to be enabled in Environment to have a visible effect."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Bent Normals"), VIEW_DISPLAY_DEBUG_BENT_NORMALS, SupportedRenderingMethods::FORWARD_PLUS,
-			TTRC("Displays the GTAO bent normal buffer. Requires SSAO with the GTAO backend and bent normals enabled in the project settings."));
+			TTRC("Displays the GTAO bent normal buffer. Requires AO with the GTAO backend and bent normals enabled in the project settings."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Contact Shadows"), VIEW_DISPLAY_DEBUG_CONTACT_SHADOWS, SupportedRenderingMethods::FORWARD_PLUS,
 			TTRC("Displays the combined screen-space contact shadow visibility of all lights. Requires contact shadows to be enabled in the project settings."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("SSR Confidence"), VIEW_DISPLAY_DEBUG_SSR_CONFIDENCE, SupportedRenderingMethods::FORWARD_PLUS,
 			TTRC("Displays the confidence of the screen-space reflection hit at each pixel, the alpha of the SSR buffer (white = the hit replaces the probe or sky reflection). Requires SSR to be enabled in Environment to have a visible effect."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Bounce Source"), VIEW_DISPLAY_DEBUG_BOUNCE_SOURCE, SupportedRenderingMethods::FORWARD_PLUS,
-			TTRC("Displays the radiance SSIL gathers in the next frame: direct diffuse light plus emission weighted by EMISSION_BOUNCE_WEIGHT. Requires SSIL to be enabled in Environment."));
+			TTRC("Displays the radiance SSGI gathers in the next frame: direct diffuse light plus emission weighted by EMISSION_BOUNCE_WEIGHT. Requires SSGI to be enabled in Environment."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Reflection Source"), VIEW_DISPLAY_DEBUG_REFLECTION_SOURCE, SupportedRenderingMethods::FORWARD_PLUS,
 			TTRC("Displays the radiance SSR samples in the next frame: the opaque image without the SSR term and without fog. Requires SSR to be enabled in Environment."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("SSR Hit Distance"), VIEW_DISPLAY_DEBUG_SSR_HIT_DISTANCE, SupportedRenderingMethods::FORWARD_PLUS,
 			TTRC("Displays the distance to the stochastic screen-space reflection hits as d / (d + 2) for d in meters (black = no hit). Requires SSR in Environment with the Stochastic backend in the project settings."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("SSGI Termination"), VIEW_DISPLAY_DEBUG_SSGI_TERMINATION, SupportedRenderingMethods::FORWARD_PLUS,
-			TTRC("Displays how each traced screen-space GI ray ended: green = valid hit, blue = left the screen, gray = no hit within the trace distance, yellow = out of steps, red = rejected. Requires SSIL in Environment with the Traced backend in the project settings."));
+			TTRC("Displays how each traced screen-space GI ray ended: green = valid hit, blue = left the screen, gray = no hit within the trace distance, yellow = out of steps, red = rejected. Requires SSGI in Environment with the Traced backend in the project settings."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("SSGI Confidence"), VIEW_DISPLAY_DEBUG_SSGI_CONFIDENCE, SupportedRenderingMethods::FORWARD_PLUS,
-			TTRC("Displays the traced screen-space GI confidence: white = screen-space result used fully, black = fallback ambient light used. Requires SSIL in Environment with the Traced backend in the project settings."));
+			TTRC("Displays the traced screen-space GI confidence: white = screen-space result used fully, black = fallback ambient light used. Requires SSGI in Environment with the Traced backend in the project settings."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Reflection Provider Weights"), VIEW_DISPLAY_DEBUG_REFLECTION_PROVIDER_WEIGHTS, SupportedRenderingMethods::FORWARD_PLUS,
 			TTRC("Displays the share of each reflection provider in the indirect specular light before SSR: red = sky, green = GI rough specular fill, blue = reflection probe. The shares add up to 1 where a provider exists."));
 	_add_advanced_debug_draw_mode_item(display_submenu, TTRC("Specular Occlusion"), VIEW_DISPLAY_DEBUG_SPECULAR_OCCLUSION, SupportedRenderingMethods::FORWARD_PLUS,
@@ -7256,7 +7255,7 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 	preview_camera->set_shortcut(ED_SHORTCUT("spatial_editor/toggle_camera_preview", TTRC("Toggle Camera Preview"), KeyModifierMask::CTRL | Key::P));
 	vbox->add_child(preview_camera);
 	preview_camera->set_h_size_flags(SIZE_SHRINK_BEGIN);
-	preview_camera->set_theme_type_variation("CheckBoxNoIconTint");
+	preview_camera->set_theme_type_variation("CheckBoxNoIconTintNoDim");
 	preview_camera->hide();
 	preview_camera->connect(SceneStringName(toggled), callable_mp(this, &Node3DEditorViewport::_toggle_camera_preview));
 
@@ -7266,7 +7265,7 @@ Node3DEditorViewport::Node3DEditorViewport(Node3DEditor *p_spatial_editor, int p
 	pilot_camera->set_shortcut(ED_SHORTCUT("spatial_editor/toggle_pilot_preview", TTRC("Toggle Pilot Mode in Preview")));
 	vbox->add_child(pilot_camera);
 	pilot_camera->set_h_size_flags(SIZE_SHRINK_BEGIN);
-	pilot_camera->set_theme_type_variation("CheckBoxNoIconTint");
+	pilot_camera->set_theme_type_variation("CheckBoxNoIconTintNoDim");
 	pilot_camera->hide();
 	pilot_camera->connect(SceneStringName(toggled), callable_mp(this, &Node3DEditorViewport::_toggle_pilot_preview));
 	previewing = nullptr;
