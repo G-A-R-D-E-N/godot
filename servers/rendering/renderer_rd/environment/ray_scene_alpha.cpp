@@ -219,7 +219,6 @@ bool RayAlphaStore::_ensure_fallback_textures() {
 	if (fallback_layer_texture.is_null()) {
 		return false;
 	}
-	format.mipmaps = MEAN_MIP_COUNT;
 	fallback_mean_texture = rd->texture_create(format, RD::TextureView());
 	if (fallback_mean_texture.is_null()) {
 		_free_fallback_textures();

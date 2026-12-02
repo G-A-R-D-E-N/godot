@@ -73,23 +73,56 @@ bool ResourceImporterShaderFile::get_option_visibility(const String &p_path, con
 }
 
 #ifdef RD_ENABLED
+struct _ShaderIncludeContext {
+	String base_path;
+	HashMap<String, String> include_md5s;
+};
+
 static String _include_function(const String &p_path, void *userpointer) {
 	Error err;
 
-	String *base_path = (String *)userpointer;
+	_ShaderIncludeContext *ctx = (_ShaderIncludeContext *)userpointer;
 
 	String include = p_path;
 	if (include.is_relative_path()) {
-		include = base_path->path_join(include);
+		include = ctx->base_path.path_join(include);
 	}
+	include = include.simplify_path();
 
 	Ref<FileAccess> file_inc = FileAccess::open(include, FileAccess::READ, &err);
 	if (err != OK) {
 		return String();
 	}
+	ctx->include_md5s.insert(include, FileAccess::get_md5(include));
 	return file_inc->get_as_utf8_string();
 }
 #endif // RD_ENABLED
+
+bool ResourceImporterShaderFile::are_import_settings_valid(const String &p_path, const Dictionary &p_meta) const {
+#ifdef RD_ENABLED
+	String base_path = ResourceFormatImporter::get_singleton()->get_import_base_path(p_path);
+	Ref<FileAccess> inc_md5 = FileAccess::open(base_path + ".includes.md5", FileAccess::READ);
+	if (inc_md5.is_null()) {
+		return false;
+	}
+	while (!inc_md5->eof_reached()) {
+		String line = inc_md5->get_line();
+		if (line.is_empty()) {
+			continue;
+		}
+		int sep = line.find_char(' ');
+		if (sep <= 0 || sep + 1 >= line.length()) {
+			return false;
+		}
+		String expected = line.substr(0, sep);
+		String inc_path = line.substr(sep + 1);
+		if (!FileAccess::exists(inc_path) || FileAccess::get_md5(inc_path) != expected) {
+			return false;
+		}
+	}
+#endif
+	return true;
+}
 
 Error ResourceImporterShaderFile::import(ResourceUID::ID p_source_id, const String &p_source_file, const String &p_save_path, const HashMap<StringName, Variant> &p_options, List<String> *r_platform_variants, List<String> *r_gen_files, Variant *r_metadata) {
 #ifdef RD_ENABLED
@@ -101,8 +134,9 @@ Error ResourceImporterShaderFile::import(ResourceUID::ID p_source_id, const Stri
 	String file_txt = file->get_as_utf8_string();
 	Ref<RDShaderFile> shader_file;
 	shader_file.instantiate();
-	String base_path = p_source_file.get_base_dir();
-	err = shader_file->parse_versions_from_text(file_txt, "", _include_function, &base_path);
+	_ShaderIncludeContext ctx;
+	ctx.base_path = p_source_file.get_base_dir();
+	err = shader_file->parse_versions_from_text(file_txt, "", _include_function, &ctx);
 
 	if (err != OK) {
 		if (!ShaderFileEditor::singleton->is_visible_in_tree()) {
@@ -110,7 +144,20 @@ Error ResourceImporterShaderFile::import(ResourceUID::ID p_source_id, const Stri
 		}
 	}
 
-	ResourceSaver::save(shader_file, p_save_path + ".res");
+	Error save_err = ResourceSaver::save(shader_file, p_save_path + ".res");
+	if (save_err == OK) {
+		Vector<String> keys;
+		for (const KeyValue<String, String> &E : ctx.include_md5s) {
+			keys.push_back(E.key);
+		}
+		keys.sort();
+		Ref<FileAccess> inc_md5 = FileAccess::open(p_save_path + ".includes.md5", FileAccess::WRITE);
+		if (inc_md5.is_valid()) {
+			for (const String &k : keys) {
+				inc_md5->store_line(ctx.include_md5s[k] + " " + k);
+			}
+		}
+	}
 
 	return OK;
 #else

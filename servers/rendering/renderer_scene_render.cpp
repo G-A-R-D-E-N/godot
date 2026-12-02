@@ -537,8 +537,8 @@ float RendererSceneRender::environment_get_ssr_depth_tolerance(RID p_env) const 
 
 // SSAO
 
-void RendererSceneRender::environment_set_ssao(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_power, float p_detail, float p_horizon, float p_sharpness, float p_light_affect, float p_ao_channel_affect) {
-	environment_storage.environment_set_ssao(p_env, p_enable, p_radius, p_intensity, p_power, p_detail, p_horizon, p_sharpness, p_light_affect, p_ao_channel_affect);
+void RendererSceneRender::environment_set_ao(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_power, float p_detail, float p_horizon, float p_sharpness, float p_light_affect, float p_ao_channel_affect) {
+	environment_storage.environment_set_ao(p_env, p_enable, p_radius, p_intensity, p_power, p_detail, p_horizon, p_sharpness, p_light_affect, p_ao_channel_affect);
 }
 
 bool RendererSceneRender::environment_get_ssao_enabled(RID p_env) const {
@@ -579,8 +579,8 @@ float RendererSceneRender::environment_get_ssao_ao_channel_affect(RID p_env) con
 
 // SSIL
 
-void RendererSceneRender::environment_set_ssil(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_sharpness, float p_normal_rejection) {
-	environment_storage.environment_set_ssil(p_env, p_enable, p_radius, p_intensity, p_sharpness, p_normal_rejection);
+void RendererSceneRender::environment_set_ssgi(RID p_env, bool p_enable, float p_radius, float p_intensity, float p_sharpness, float p_normal_rejection) {
+	environment_storage.environment_set_ssgi(p_env, p_enable, p_radius, p_intensity, p_sharpness, p_normal_rejection);
 }
 
 bool RendererSceneRender::environment_get_ssil_enabled(RID p_env) const {

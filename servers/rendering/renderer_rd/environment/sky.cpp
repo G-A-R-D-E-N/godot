@@ -1336,7 +1336,7 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 
 	// Setup fog variables.
 	sky_scene_state.ubo.volumetric_fog_enabled = false;
-	if (p_render_data->render_buffers->has_custom_data(RB_SCOPE_FOG)) {
+	if (p_render_data->render_buffers->has_custom_data(RB_SCOPE_FOG) && !RendererSceneRenderRD::get_singleton()->get_gi_hold()) {
 		Ref<RendererRD::Fog::VolumetricFog> fog = p_render_data->render_buffers->get_custom_data(RB_SCOPE_FOG);
 		sky_scene_state.ubo.volumetric_fog_enabled = true;
 
@@ -1684,7 +1684,7 @@ void SkyRD::draw_sky(RD::DrawListID p_draw_list, Ref<RenderSceneBuffersRD> p_ren
 	RID fog_override;
 	if (p_water_fog_mask.is_valid() && RD::get_singleton()->texture_is_valid(p_water_fog_mask)) {
 		RID volume = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
-		if (p_render_buffers->has_custom_data(RB_SCOPE_FOG)) {
+		if (p_render_buffers->has_custom_data(RB_SCOPE_FOG) && !RendererSceneRenderRD::get_singleton()->get_gi_hold()) {
 			Ref<Fog::VolumetricFog> fog = p_render_buffers->get_custom_data(RB_SCOPE_FOG);
 			if (fog.is_valid()) {
 				volume = fog->fog_map;

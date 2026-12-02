@@ -31,6 +31,9 @@
 #pragma once
 
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
+#include "servers/rendering/renderer_rd/shaders/effects/cortao_filter.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/cortao_main.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/cortao_prepass.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/gtao.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_contact_shadows.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/screen_space_contact_shadows_combine.glsl.gen.h"
@@ -62,6 +65,7 @@
 #define RB_SCOPE_SSR SNAME("rb_ssr")
 #define RB_SCOPE_SSCS SNAME("rb_sscs")
 #define RB_SCOPE_GTAO SNAME("rb_gtao")
+#define RB_SCOPE_CORTAO SNAME("rb_cortao")
 #define RB_SCOPE_BOUNCE_SOURCE SNAME("rb_bounce_source")
 #define RB_SCOPE_REFLECTION_SOURCE SNAME("rb_reflection_source")
 
@@ -98,6 +102,8 @@
 #define RB_GTAO_TERM SNAME("ao_term")
 #define RB_GTAO_TERM_PONG SNAME("ao_term_pong")
 #define RB_GTAO_BENT_NORMAL SNAME("bent_normal")
+#define RB_CORTAO_PACKED SNAME("packed_data")
+#define RB_CORTAO_RAW SNAME("ao_raw")
 
 class RenderSceneBuffersRD;
 
@@ -131,7 +137,7 @@ public:
 	void downsample_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, const Projection &p_projection);
 
 	/* SSIL */
-	void ssil_set_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to);
+	void ssil_set_quality(RSE::EnvironmentSSGIQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to);
 
 	struct SSILRenderBuffers {
 		bool half_size = false;
@@ -185,7 +191,7 @@ public:
 	RID ssil_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSILRenderBuffers &p_ssil_buffers, int p_view = -1) const;
 
 	/* SSAO */
-	void ssao_set_quality(RSE::EnvironmentSSAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to);
+	void ssao_set_quality(RSE::EnvironmentAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to);
 
 	struct SSAORenderBuffers {
 		bool half_size = false;
@@ -232,6 +238,35 @@ public:
 	static constexpr int GTAO_DEPTH_MIPMAPS = 5;
 	bool gtao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORenderBuffers &p_gtao_buffers, const GTAOSettings &p_settings);
 	void generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORenderBuffers &p_gtao_buffers, uint32_t p_view, RID p_normal_buffer, const Projection &p_projection, const GTAOSettings &p_settings);
+
+	struct CORTAORenderBuffers {
+		Size2i size;
+		uint32_t mipmaps = 0;
+		bool filter = false;
+	};
+
+	struct CORTAOSettings {
+		float radius = 1.0;
+		float intensity = 2.0;
+		float power = 1.5;
+		int quality = 2;
+		float screen_radius = 0.2;
+		float mip_bias = -4.0;
+		float max_slope_compensation = 4.0;
+		float backface_threshold = 0.5;
+		float backface_boost = 0.0;
+		int filter = 2;
+		bool filter_symmetry = true;
+		float filter_depth_sensitivity = 512.0;
+		float filter_normal_sensitivity = 128.0;
+		uint32_t random_seed = 0;
+
+		Size2i full_screen_size;
+	};
+
+	static constexpr uint32_t CORTAO_MAX_MIPMAPS = 8;
+	bool cortao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, CORTAORenderBuffers &p_cortao_buffers, const CORTAOSettings &p_settings);
+	void generate_cortao(Ref<RenderSceneBuffersRD> p_render_buffers, CORTAORenderBuffers &p_cortao_buffers, uint32_t p_view, RID p_normal_buffer, const Projection &p_projection, const CORTAOSettings &p_settings);
 
 	/* Screen Space Reflection */
 	void ssr_set_half_size(bool p_half_size);
@@ -285,14 +320,14 @@ public:
 private:
 	/* Settings */
 
-	RSE::EnvironmentSSAOQuality ssao_quality = RSE::ENV_SSAO_QUALITY_MEDIUM;
+	RSE::EnvironmentAOQuality ssao_quality = RSE::ENV_AO_QUALITY_MEDIUM;
 	bool ssao_half_size = false;
 	float ssao_adaptive_target = 0.5;
 	int ssao_blur_passes = 2;
 	float ssao_fadeout_from = 50.0;
 	float ssao_fadeout_to = 300.0;
 
-	RSE::EnvironmentSSILQuality ssil_quality = RSE::ENV_SSIL_QUALITY_MEDIUM;
+	RSE::EnvironmentSSGIQuality ssil_quality = RSE::ENV_SSGI_QUALITY_MEDIUM;
 	bool ssil_half_size = false;
 	float ssil_adaptive_target = 0.5;
 	int ssil_blur_passes = 4;
@@ -597,6 +632,78 @@ private:
 		PipelineDeferredRD pipelines[GTAO_MAX];
 		RID point_sampler;
 	} gtao;
+
+	enum CORTAOMainMode {
+		CORTAO_MAIN_8_SAMPLES,
+		CORTAO_MAIN_12_SAMPLES,
+		CORTAO_MAIN_16_SAMPLES,
+		CORTAO_MAIN_24_SAMPLES,
+		CORTAO_MAIN_MAX
+	};
+
+	enum CORTAOFilterMode {
+		CORTAO_FILTER_SMALL,
+		CORTAO_FILTER_SMALL_SYMMETRY,
+		CORTAO_FILTER_LARGE,
+		CORTAO_FILTER_LARGE_SYMMETRY,
+		CORTAO_FILTER_MAX
+	};
+
+	struct CORTAOPrepassPushConstant {
+		uint32_t packed_resolution;
+		float depth_scale;
+		float depth_offset;
+		uint32_t random_seed;
+
+		uint32_t mip_count;
+		uint32_t pad[3];
+	};
+
+	struct CORTAOMainPushConstant {
+		uint32_t packed_resolution;
+		uint32_t random_seed;
+		float normal_bias;
+		float radius;
+
+		float unproject_params[4];
+		float projection_params[4];
+
+		float max_apparent_circle_radius_coefficient;
+		float mip_bias;
+		float inverse_max_slope_compensation;
+		float backface_threshold;
+
+		float backface_boost;
+		uint32_t pad0[3];
+
+		float final_power;
+		uint32_t apply_power;
+		uint32_t pad1[2];
+	};
+
+	struct CORTAOFilterPushConstant {
+		uint32_t packed_resolution;
+		float depth_sensitivity;
+		float normal_sensitivity;
+		uint32_t pad0;
+
+		float final_power;
+		uint32_t pad1[3];
+	};
+
+	struct CORTAO {
+		CortaoPrepassShaderRD prepass_shader;
+		RID prepass_shader_version;
+		PipelineDeferredRD prepass_pipeline;
+		CortaoMainShaderRD main_shader;
+		RID main_shader_version;
+		PipelineDeferredRD main_pipelines[CORTAO_MAIN_MAX];
+		CortaoFilterShaderRD filter_shader;
+		RID filter_shader_version;
+		PipelineDeferredRD filter_pipelines[CORTAO_FILTER_MAX];
+		RID border_uint_sampler;
+		RID occluder_table;
+	} cortao;
 
 	/* Screen Space Reflection */
 

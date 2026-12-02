@@ -70,6 +70,7 @@ public:
 	struct FrameInput : DirectFrameView {
 		uint64_t table_generation = 0;
 		RID entries;
+		RID emitter_samples;
 		uint32_t head_entries = 0;
 		uint32_t tail_samples = 0;
 		uint32_t tail_visibility = 0;
@@ -77,6 +78,8 @@ public:
 	};
 
 	struct Settings {
+		float emitter_shorten = 0.0f;
+		int emitter_skip_instance = -1;
 		uint32_t entries = 6;
 		uint32_t rays = 1;
 		bool reference = false;
@@ -100,7 +103,7 @@ public:
 	};
 
 	static Settings get_project_settings();
-	static uint32_t factor_layers(uint32_t p_entries) { return p_entries + 2; }
+	static uint32_t factor_layers(uint32_t p_entries) { return p_entries + 3; }
 	static uint32_t accum_layers(uint32_t p_entries, bool p_precise) { return MAX(2u, p_precise ? p_entries : p_entries - 1); }
 	static Size2i block_grid(const Size2i &p_size) { return Size2i((p_size.x + 1) / 2, (p_size.y + 1) / 2); }
 
@@ -117,6 +120,7 @@ private:
 		bool flip = false;
 		uint64_t last_frame = 0;
 		bool counted = false;
+		DirectDebugRest debug_rest;
 		uint64_t table_generation = 0;
 		Transform3D last_camera;
 		Projection last_projection;
@@ -165,10 +169,12 @@ private:
 		float jitter_delta[2];
 		uint32_t block_resolve;
 		uint32_t pad;
+		float anchor[4];
 	};
-	static_assert(sizeof(Params) == 400);
+	static_assert(sizeof(Params) == 416);
 
-	static constexpr uint32_t COUNTER_WORDS = 13;
+	static constexpr uint32_t COUNTER_WORDS = 62;
+	static constexpr uint32_t EMITTER_HIT_INSTANCES = 4096;
 	static constexpr uint32_t COUNTER_BYTES = COUNTER_WORDS * 4;
 
 	enum TraceMode {
@@ -228,9 +234,11 @@ private:
 	RID exclude_buffer;
 	uint32_t exclude_buffer_capacity = 0;
 	RID counter_buffer;
+	RID emitter_hit_hist;
 	RID debug_unused;
 	RID resampled_dummy;
 	RID lamp_dummy;
+	RID emitter_dummy;
 	bool lamps_prepared = false;
 	String lamps_dump_request;
 	RID tier_unused;
@@ -255,6 +263,7 @@ private:
 	static Vector<String> _trace_modes();
 	bool _ensure_hw();
 	bool _ensure_quarter_hw();
+	void _reset_emitter_hit_hist();
 	void _filter(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const Settings &p_settings, bool p_external);
 	void _resolve(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const FrameInput &p_input);
 	RID _dump_target(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const StringName &p_name, RD::DataFormat p_format, RID p_unused);
@@ -267,6 +276,7 @@ public:
 	bool prepare_lamps(const FrameInput &p_input, DirectLightTable &p_table);
 	bool process(const FrameInput &p_input, DirectLightTable &p_table);
 	RID get_lamp_buffer() const { return lamp_buffer; }
+	RID get_exclude_buffer() const { return exclude_buffer; }
 	bool get_history(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint64_t p_table_generation, RID &r_slots, RID &r_factors, Transform3D &r_camera, Projection &r_projection, RID &r_guide) const;
 	RID get_resampled_dummy() const { return resampled_dummy; }
 	RID get_lamp_dummy() const { return lamp_dummy; }

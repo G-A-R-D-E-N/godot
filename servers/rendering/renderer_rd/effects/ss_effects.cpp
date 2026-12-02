@@ -38,6 +38,8 @@
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
+#include <thirdparty/cortao/cortao_occluder_lut_16.h>
+
 using namespace RendererRD;
 
 SSEffects *SSEffects::singleton = nullptr;
@@ -102,7 +104,7 @@ SSEffects::SSEffects() {
 	}
 
 	// Initialize Screen Space Indirect Lighting (SSIL)
-	ssil_set_quality(RSE::EnvironmentSSILQuality(int(GLOBAL_GET("rendering/environment/ssil/quality"))), GLOBAL_GET("rendering/environment/ssil/half_size"), GLOBAL_GET("rendering/environment/ssil/adaptive_target"), GLOBAL_GET("rendering/environment/ssil/blur_passes"), GLOBAL_GET("rendering/environment/ssil/fadeout_from"), GLOBAL_GET("rendering/environment/ssil/fadeout_to"));
+	ssil_set_quality(RSE::EnvironmentSSGIQuality(int(GLOBAL_GET("rendering/environment/ssgi/quality"))), GLOBAL_GET("rendering/environment/ssgi/half_size"), GLOBAL_GET("rendering/environment/ssgi/adaptive_target"), GLOBAL_GET("rendering/environment/ssgi/blur_passes"), GLOBAL_GET("rendering/environment/ssgi/fadeout_from"), GLOBAL_GET("rendering/environment/ssgi/fadeout_to"));
 
 	{
 		Vector<String> ssil_modes;
@@ -183,7 +185,7 @@ SSEffects::SSEffects() {
 	}
 
 	// Initialize Screen Space Ambient Occlusion (SSAO)
-	ssao_set_quality(RSE::EnvironmentSSAOQuality(int(GLOBAL_GET("rendering/environment/ssao/quality"))), GLOBAL_GET("rendering/environment/ssao/half_size"), GLOBAL_GET("rendering/environment/ssao/adaptive_target"), GLOBAL_GET("rendering/environment/ssao/blur_passes"), GLOBAL_GET("rendering/environment/ssao/fadeout_from"), GLOBAL_GET("rendering/environment/ssao/fadeout_to"));
+	ssao_set_quality(RSE::EnvironmentAOQuality(int(GLOBAL_GET("rendering/environment/assao/quality"))), GLOBAL_GET("rendering/environment/assao/half_size"), GLOBAL_GET("rendering/environment/assao/adaptive_target"), GLOBAL_GET("rendering/environment/assao/blur_passes"), GLOBAL_GET("rendering/environment/assao/fadeout_from"), GLOBAL_GET("rendering/environment/assao/fadeout_to"));
 
 	{
 		RD::SamplerState sampler;
@@ -311,6 +313,59 @@ SSEffects::SSEffects() {
 		sampler.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
 		sampler.max_lod = 4;
 		gtao.point_sampler = RD::get_singleton()->sampler_create(sampler);
+	}
+
+	{
+		Vector<String> cortao_prepass_modes;
+		cortao_prepass_modes.push_back("\n");
+		cortao.prepass_shader.initialize(cortao_prepass_modes);
+		cortao.prepass_shader_version = cortao.prepass_shader.version_create();
+		cortao.prepass_pipeline.create_compute_pipeline(cortao.prepass_shader.version_get_shader(cortao.prepass_shader_version, 0));
+
+		Vector<String> cortao_main_modes;
+		cortao_main_modes.push_back("\n#define CORTAO_SAMPLE_COUNT 8\n");
+		cortao_main_modes.push_back("\n#define CORTAO_SAMPLE_COUNT 12\n");
+		cortao_main_modes.push_back("\n#define CORTAO_SAMPLE_COUNT 16\n");
+		cortao_main_modes.push_back("\n#define CORTAO_SAMPLE_COUNT 24\n");
+		cortao.main_shader.initialize(cortao_main_modes);
+		cortao.main_shader_version = cortao.main_shader.version_create();
+		for (int i = 0; i < CORTAO_MAIN_MAX; i++) {
+			cortao.main_pipelines[i].create_compute_pipeline(cortao.main_shader.version_get_shader(cortao.main_shader_version, i));
+		}
+
+		Vector<String> cortao_filter_modes;
+		cortao_filter_modes.push_back("\n#define CORTAO_LARGE_FILTER 0\n#define CORTAO_FILTER_SYMMETRY 0\n");
+		cortao_filter_modes.push_back("\n#define CORTAO_LARGE_FILTER 0\n#define CORTAO_FILTER_SYMMETRY 1\n");
+		cortao_filter_modes.push_back("\n#define CORTAO_LARGE_FILTER 1\n#define CORTAO_FILTER_SYMMETRY 0\n");
+		cortao_filter_modes.push_back("\n#define CORTAO_LARGE_FILTER 1\n#define CORTAO_FILTER_SYMMETRY 1\n");
+		cortao.filter_shader.initialize(cortao_filter_modes);
+		cortao.filter_shader_version = cortao.filter_shader.version_create();
+		for (int i = 0; i < CORTAO_FILTER_MAX; i++) {
+			cortao.filter_pipelines[i].create_compute_pipeline(cortao.filter_shader.version_get_shader(cortao.filter_shader_version, i));
+		}
+
+		RD::SamplerState sampler;
+		sampler.mag_filter = RD::SAMPLER_FILTER_NEAREST;
+		sampler.min_filter = RD::SAMPLER_FILTER_NEAREST;
+		sampler.mip_filter = RD::SAMPLER_FILTER_NEAREST;
+		sampler.repeat_u = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_BORDER;
+		sampler.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_BORDER;
+		sampler.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_BORDER;
+		sampler.border_color = RD::SAMPLER_BORDER_COLOR_INT_TRANSPARENT_BLACK;
+		cortao.border_uint_sampler = RD::get_singleton()->sampler_create(sampler);
+
+		RD::TextureFormat tf;
+		tf.format = RD::DATA_FORMAT_R16_UINT;
+		tf.texture_type = RD::TEXTURE_TYPE_3D;
+		tf.width = cortao_occluder_lut_16_size[0];
+		tf.height = cortao_occluder_lut_16_size[1];
+		tf.depth = cortao_occluder_lut_16_size[2];
+		tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
+		Vector<uint8_t> table;
+		table.resize(sizeof(cortao_occluder_lut_16));
+		memcpy(table.ptrw(), cortao_occluder_lut_16, sizeof(cortao_occluder_lut_16));
+		cortao.occluder_table = RD::get_singleton()->texture_create(tf, RD::TextureView(), Vector<Vector<uint8_t>>({ table }));
+		RD::get_singleton()->set_resource_name(cortao.occluder_table, "CORTAO occluder table");
 	}
 
 	// Screen Space Reflections
@@ -667,6 +722,21 @@ SSEffects::~SSEffects() {
 	}
 
 	{
+		cortao.prepass_pipeline.free();
+		for (int i = 0; i < CORTAO_MAIN_MAX; i++) {
+			cortao.main_pipelines[i].free();
+		}
+		for (int i = 0; i < CORTAO_FILTER_MAX; i++) {
+			cortao.filter_pipelines[i].free();
+		}
+		cortao.prepass_shader.version_free(cortao.prepass_shader_version);
+		cortao.main_shader.version_free(cortao.main_shader_version);
+		cortao.filter_shader.version_free(cortao.filter_shader_version);
+		RD::get_singleton()->free_rid(cortao.border_uint_sampler);
+		RD::get_singleton()->free_rid(cortao.occluder_table);
+	}
+
+	{
 		// Cleanup Subsurface scattering
 		for (int i = 0; i < SUBSURFACE_SCATTERING_MODE_MAX; i++) {
 			sss.pipelines[i].free();
@@ -699,9 +769,9 @@ void SSEffects::downsample_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uin
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 
 	int downsample_mode = SS_EFFECTS_DOWNSAMPLE;
-	bool use_mips = ssao_quality > RSE::ENV_SSAO_QUALITY_MEDIUM || ssil_quality > RSE::ENV_SSIL_QUALITY_MEDIUM;
+	bool use_mips = ssao_quality > RSE::ENV_AO_QUALITY_MEDIUM || ssil_quality > RSE::ENV_SSGI_QUALITY_MEDIUM;
 
-	if (ssao_quality == RSE::ENV_SSAO_QUALITY_VERY_LOW && ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) {
+	if (ssao_quality == RSE::ENV_AO_QUALITY_VERY_LOW && ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) {
 		downsample_mode = SS_EFFECTS_DOWNSAMPLE_HALF;
 	} else if (use_mips) {
 		downsample_mode = SS_EFFECTS_DOWNSAMPLE_MIPMAP;
@@ -806,7 +876,7 @@ void SSEffects::downsample_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uin
 
 /* SSIL */
 
-void SSEffects::ssil_set_quality(RSE::EnvironmentSSILQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
+void SSEffects::ssil_set_quality(RSE::EnvironmentSSGIQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
 	ssil_quality = p_quality;
 	ssil_half_size = p_half_size;
 	ssil_adaptive_target = p_adaptive_target;
@@ -820,7 +890,7 @@ void SSEffects::gather_ssil(RD::ComputeListID p_compute_list, const RID *p_ssil_
 	ERR_FAIL_NULL(uniform_set_cache);
 
 	RD::get_singleton()->compute_list_bind_uniform_set(p_compute_list, p_gather_uniform_set, 0);
-	if ((ssil_quality == RSE::ENV_SSIL_QUALITY_ULTRA) && !p_adaptive_base_pass) {
+	if ((ssil_quality == RSE::ENV_SSGI_QUALITY_ULTRA) && !p_adaptive_base_pass) {
 		RD::get_singleton()->compute_list_bind_uniform_set(p_compute_list, p_importance_map_uniform_set, 1);
 	}
 	RD::get_singleton()->compute_list_bind_uniform_set(p_compute_list, p_projection_uniform_set, 3);
@@ -828,7 +898,7 @@ void SSEffects::gather_ssil(RD::ComputeListID p_compute_list, const RID *p_ssil_
 	RID shader = ssil.gather_shader.version_get_shader(ssil.gather_shader_version, p_settings.depth_ndc.y != 0.0f ? SSIL_VALIDATE_VARIANT : 0);
 
 	for (int i = 0; i < 4; i++) {
-		if ((ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
+		if ((ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
 			continue;
 		}
 
@@ -970,10 +1040,10 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 
 		ssil.gather_push_constant.radius = p_settings.radius;
 		float radius_near_limit = (p_settings.radius * 1.2f);
-		if (ssil_quality <= RSE::ENV_SSIL_QUALITY_LOW) {
+		if (ssil_quality <= RSE::ENV_SSGI_QUALITY_LOW) {
 			radius_near_limit *= 1.50f;
 
-			if (ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) {
+			if (ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) {
 				ssil.gather_push_constant.radius *= 0.8f;
 			}
 		}
@@ -1068,7 +1138,7 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 			importance_map_uniform_set = uniform_set_cache->get_cache(shader_adaptive, 1, u_pong, u_importance_map, u_load_counter);
 		}
 
-		if (ssil_quality == RSE::ENV_SSIL_QUALITY_ULTRA) {
+		if (ssil_quality == RSE::ENV_SSGI_QUALITY_ULTRA) {
 			RD::get_singleton()->draw_command_begin_label("Generate Importance Map");
 			ssil.importance_map_push_constant.half_screen_pixel_size[0] = 1.0 / p_ssil_buffers.buffer_width;
 			ssil.importance_map_push_constant.half_screen_pixel_size[1] = 1.0 / p_ssil_buffers.buffer_height;
@@ -1131,13 +1201,13 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 		ssil.blur_push_constant.half_screen_pixel_size[0] = 1.0 / p_ssil_buffers.buffer_width;
 		ssil.blur_push_constant.half_screen_pixel_size[1] = 1.0 / p_ssil_buffers.buffer_height;
 
-		int blur_passes = ssil_quality > RSE::ENV_SSIL_QUALITY_VERY_LOW ? ssil_blur_passes : 1;
+		int blur_passes = ssil_quality > RSE::ENV_SSGI_QUALITY_VERY_LOW ? ssil_blur_passes : 1;
 
 		shader = ssil.blur_shader.version_get_shader(ssil.blur_shader_version, 0);
 
 		for (int pass = 0; pass < blur_passes; pass++) {
 			int blur_pipeline = SSIL_BLUR_PASS;
-			if (ssil_quality > RSE::ENV_SSIL_QUALITY_VERY_LOW) {
+			if (ssil_quality > RSE::ENV_SSGI_QUALITY_VERY_LOW) {
 				blur_pipeline = SSIL_BLUR_PASS_SMART;
 				if (pass < blur_passes - 2) {
 					blur_pipeline = SSIL_BLUR_PASS_WIDE;
@@ -1147,13 +1217,13 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 			RID blur_shader = ssil.blur_shader.version_get_shader(ssil.blur_shader_version, blur_pipeline - SSIL_BLUR_PASS);
 
 			for (int i = 0; i < 4; i++) {
-				if ((ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
+				if ((ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
 					continue;
 				}
 
 				RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssil.pipelines[blur_pipeline].get_rid());
 				if (pass % 2 == 0) {
-					if (ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) {
+					if (ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) {
 						RD::Uniform u_ssil_slice(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, deinterleaved_slices[i] }));
 						RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 0, u_ssil_slice), 0);
 					} else {
@@ -1164,7 +1234,7 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 					RD::Uniform u_ssil_pong_slice(RD::UNIFORM_TYPE_IMAGE, 0, Vector<RID>({ deinterleaved_pong_slices[i] }));
 					RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 1, u_ssil_pong_slice), 1);
 				} else {
-					if (ssil_quality == RSE::ENV_SSIL_QUALITY_VERY_LOW) {
+					if (ssil_quality == RSE::ENV_SSGI_QUALITY_VERY_LOW) {
 						RD::Uniform u_ssil_pong_slice(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, deinterleaved_pong_slices[i] }));
 						RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 0, u_ssil_pong_slice), 0);
 					} else {
@@ -1202,9 +1272,9 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 		ssil.interleave_push_constant.size_modifier = uint32_t(ssil_half_size ? 4 : 2);
 
 		int interleave_pipeline = SSIL_INTERLEAVE_HALF;
-		if (ssil_quality == RSE::ENV_SSIL_QUALITY_LOW) {
+		if (ssil_quality == RSE::ENV_SSGI_QUALITY_LOW) {
 			interleave_pipeline = SSIL_INTERLEAVE;
-		} else if (ssil_quality >= RSE::ENV_SSIL_QUALITY_MEDIUM) {
+		} else if (ssil_quality >= RSE::ENV_SSGI_QUALITY_MEDIUM) {
 			interleave_pipeline = SSIL_INTERLEAVE_SMART;
 		}
 
@@ -1216,7 +1286,7 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 		RD::Uniform u_destination(RD::UNIFORM_TYPE_IMAGE, 0, Vector<RID>({ final }));
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_destination), 0);
 
-		if (ssil_quality > RSE::ENV_SSIL_QUALITY_VERY_LOW && ssil_blur_passes % 2 == 0) {
+		if (ssil_quality > RSE::ENV_SSGI_QUALITY_VERY_LOW && ssil_blur_passes % 2 == 0) {
 			RD::Uniform u_ssil(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, deinterleaved }));
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_ssil), 1);
 		} else {
@@ -1261,7 +1331,7 @@ void SSEffects::ssil_store_previous_depth(Ref<RenderSceneBuffersRD> p_render_buf
 
 /* SSAO */
 
-void SSEffects::ssao_set_quality(RSE::EnvironmentSSAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
+void SSEffects::ssao_set_quality(RSE::EnvironmentAOQuality p_quality, bool p_half_size, float p_adaptive_target, int p_blur_passes, float p_fadeout_from, float p_fadeout_to) {
 	ssao_quality = p_quality;
 	ssao_half_size = p_half_size;
 	ssao_adaptive_target = p_adaptive_target;
@@ -1275,14 +1345,14 @@ void SSEffects::gather_ssao(RD::ComputeListID p_compute_list, const RID *p_ao_sl
 	ERR_FAIL_NULL(uniform_set_cache);
 
 	RD::get_singleton()->compute_list_bind_uniform_set(p_compute_list, p_gather_uniform_set, 0);
-	if ((ssao_quality == RSE::ENV_SSAO_QUALITY_ULTRA) && !p_adaptive_base_pass) {
+	if ((ssao_quality == RSE::ENV_AO_QUALITY_ULTRA) && !p_adaptive_base_pass) {
 		RD::get_singleton()->compute_list_bind_uniform_set(p_compute_list, p_importance_map_uniform_set, 1);
 	}
 
 	RID shader = ssao.gather_shader.version_get_shader(ssao.gather_shader_version, 1); //
 
 	for (int i = 0; i < 4; i++) {
-		if ((ssao_quality == RSE::ENV_SSAO_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
+		if ((ssao_quality == RSE::ENV_AO_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
 			continue;
 		}
 
@@ -1396,10 +1466,10 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 
 		ssao.gather_push_constant.radius = p_settings.radius;
 		float radius_near_limit = (p_settings.radius * 1.2f);
-		if (ssao_quality <= RSE::ENV_SSAO_QUALITY_LOW) {
+		if (ssao_quality <= RSE::ENV_AO_QUALITY_LOW) {
 			radius_near_limit *= 1.50f;
 
-			if (ssao_quality == RSE::ENV_SSAO_QUALITY_VERY_LOW) {
+			if (ssao_quality == RSE::ENV_AO_QUALITY_VERY_LOW) {
 				ssao.gather_push_constant.radius *= 0.8f;
 			}
 		}
@@ -1468,7 +1538,7 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 			importance_map_uniform_set = uniform_set_cache->get_cache(shader_adaptive, 1, u_pong, u_importance_map, u_load_counter);
 		}
 
-		if (ssao_quality == RSE::ENV_SSAO_QUALITY_ULTRA) {
+		if (ssao_quality == RSE::ENV_AO_QUALITY_ULTRA) {
 			RD::get_singleton()->draw_command_begin_label("Generate Importance Map");
 			ssao.importance_map_push_constant.half_screen_pixel_size[0] = 1.0 / p_ssao_buffers.buffer_width;
 			ssao.importance_map_push_constant.half_screen_pixel_size[1] = 1.0 / p_ssao_buffers.buffer_height;
@@ -1539,13 +1609,13 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 		ssao.blur_push_constant.half_screen_pixel_size[0] = 1.0 / p_ssao_buffers.buffer_width;
 		ssao.blur_push_constant.half_screen_pixel_size[1] = 1.0 / p_ssao_buffers.buffer_height;
 
-		int blur_passes = ssao_quality > RSE::ENV_SSAO_QUALITY_VERY_LOW ? ssao_blur_passes : 1;
+		int blur_passes = ssao_quality > RSE::ENV_AO_QUALITY_VERY_LOW ? ssao_blur_passes : 1;
 
 		shader = ssao.blur_shader.version_get_shader(ssao.blur_shader_version, 0);
 
 		for (int pass = 0; pass < blur_passes; pass++) {
 			int blur_pipeline = SSAO_BLUR_PASS;
-			if (ssao_quality > RSE::ENV_SSAO_QUALITY_VERY_LOW) {
+			if (ssao_quality > RSE::ENV_AO_QUALITY_VERY_LOW) {
 				if (pass < blur_passes - 2) {
 					blur_pipeline = SSAO_BLUR_PASS_WIDE;
 				} else {
@@ -1554,14 +1624,14 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 			}
 
 			for (int i = 0; i < 4; i++) {
-				if ((ssao_quality == RSE::ENV_SSAO_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
+				if ((ssao_quality == RSE::ENV_AO_QUALITY_VERY_LOW) && ((i == 1) || (i == 2))) {
 					continue;
 				}
 
 				RID blur_shader = ssao.blur_shader.version_get_shader(ssao.blur_shader_version, blur_pipeline - SSAO_BLUR_PASS);
 				RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssao.pipelines[blur_pipeline].get_rid());
 				if (pass % 2 == 0) {
-					if (ssao_quality == RSE::ENV_SSAO_QUALITY_VERY_LOW) {
+					if (ssao_quality == RSE::ENV_AO_QUALITY_VERY_LOW) {
 						RD::Uniform u_ao_slices_with_sampler(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, ao_deinterleaved_slices[i] }));
 						RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 0, u_ao_slices_with_sampler), 0);
 					} else {
@@ -1572,7 +1642,7 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 					RD::Uniform u_ao_pong_slices(RD::UNIFORM_TYPE_IMAGE, 0, Vector<RID>({ ao_pong_slices[i] }));
 					RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 1, u_ao_pong_slices), 1);
 				} else {
-					if (ssao_quality == RSE::ENV_SSAO_QUALITY_VERY_LOW) {
+					if (ssao_quality == RSE::ENV_AO_QUALITY_VERY_LOW) {
 						RD::Uniform u_ao_pong_slices_with_sampler(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, ao_pong_slices[i] }));
 						RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 0, u_ao_pong_slices_with_sampler), 0);
 					} else {
@@ -1606,9 +1676,9 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 		shader = ssao.interleave_shader.version_get_shader(ssao.interleave_shader_version, 0);
 
 		int interleave_pipeline = SSAO_INTERLEAVE_HALF;
-		if (ssao_quality == RSE::ENV_SSAO_QUALITY_LOW) {
+		if (ssao_quality == RSE::ENV_AO_QUALITY_LOW) {
 			interleave_pipeline = SSAO_INTERLEAVE;
-		} else if (ssao_quality >= RSE::ENV_SSAO_QUALITY_MEDIUM) {
+		} else if (ssao_quality >= RSE::ENV_AO_QUALITY_MEDIUM) {
 			interleave_pipeline = SSAO_INTERLEAVE_SMART;
 		}
 
@@ -1618,7 +1688,7 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 		RD::Uniform u_upscale_buffer(RD::UNIFORM_TYPE_IMAGE, 0, Vector<RID>({ ao_final }));
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(interleave_shader, 0, u_upscale_buffer), 0);
 
-		if (ssao_quality > RSE::ENV_SSAO_QUALITY_VERY_LOW && ssao_blur_passes % 2 == 0) {
+		if (ssao_quality > RSE::ENV_AO_QUALITY_VERY_LOW && ssao_blur_passes % 2 == 0) {
 			RD::Uniform u_ao(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ default_sampler, ao_deinterleaved }));
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(interleave_shader, 1, u_ao), 1);
 		} else {
@@ -1723,7 +1793,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	push_constant.final_value_power = MAX(2.2f * (p_settings.power / 1.5f) * (p_settings.intensity / 2.0f), 0.01f);
 	push_constant.denoise_blur_beta = p_settings.denoise_passes == 0 ? 1e4f : 1.2f;
 	push_constant.sample_distribution_power = 2.0f;
-	push_constant.thin_occluder_compensation = 0.0f;
+	push_constant.thin_occluder_compensation = CLAMP(GLOBAL_GET_CACHED(float, "rendering/environment/gtao/thin_occluder_compensation"), 0.0f, 0.7f);
 	push_constant.depth_mip_sampling_offset = 3.30f;
 	push_constant.noise_index = p_settings.denoise_passes > 0 ? int32_t(p_settings.noise_index % 64) : 0;
 
@@ -1835,6 +1905,174 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader, 1, u_outputs), 1);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, full_size.x, full_size.y, 1);
+	}
+
+	RD::get_singleton()->draw_command_end_label();
+	RD::get_singleton()->compute_list_end();
+}
+
+bool SSEffects::cortao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, CORTAORenderBuffers &p_cortao_buffers, const CORTAOSettings &p_settings) {
+	const Size2i size = p_settings.full_screen_size;
+	const int largest = MAX(size.x, size.y);
+	if (largest < 16 || largest > 0xFFFF) {
+		if (p_render_buffers->has_texture(RB_SCOPE_CORTAO, RB_CORTAO_PACKED)) {
+			p_render_buffers->clear_context(RB_SCOPE_CORTAO);
+		}
+		if (p_render_buffers->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
+			p_render_buffers->clear_context(RB_SCOPE_SSAO);
+		}
+		p_cortao_buffers = CORTAORenderBuffers();
+		return false;
+	}
+
+	const uint32_t mipmaps = MIN(uint32_t(CORTAO_MAX_MIPMAPS), Math::nearest_shift(uint32_t(largest)));
+	const bool filter = p_settings.filter > 0;
+
+	if (p_cortao_buffers.size != size || p_cortao_buffers.mipmaps != mipmaps || p_cortao_buffers.filter != filter) {
+		p_render_buffers->clear_context(RB_SCOPE_CORTAO);
+	}
+	p_cortao_buffers.size = size;
+	p_cortao_buffers.mipmaps = mipmaps;
+	p_cortao_buffers.filter = filter;
+
+	if (p_render_buffers->has_texture(RB_SCOPE_SSAO, RB_DEINTERLEAVED)) {
+		p_render_buffers->clear_context(RB_SCOPE_SSAO);
+	}
+
+	const uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
+	p_render_buffers->create_texture(RB_SCOPE_CORTAO, RB_CORTAO_PACKED, RD::DATA_FORMAT_R32_UINT, usage_bits, RD::TEXTURE_SAMPLES_1, size, 0, mipmaps);
+	if (filter) {
+		p_render_buffers->create_texture(RB_SCOPE_CORTAO, RB_CORTAO_RAW, RD::DATA_FORMAT_R8_UNORM, usage_bits, RD::TEXTURE_SAMPLES_1, size);
+	}
+	p_render_buffers->create_texture(RB_SCOPE_SSAO, RB_FINAL, RD::DATA_FORMAT_R8_UNORM, usage_bits, RD::TEXTURE_SAMPLES_1);
+	return true;
+}
+
+void SSEffects::generate_cortao(Ref<RenderSceneBuffersRD> p_render_buffers, CORTAORenderBuffers &p_cortao_buffers, uint32_t p_view, RID p_normal_buffer, const Projection &p_projection, const CORTAOSettings &p_settings) {
+	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
+	ERR_FAIL_NULL(uniform_set_cache);
+
+	const Size2i size = p_cortao_buffers.size;
+	const uint32_t mipmaps = p_cortao_buffers.mipmaps;
+	const bool filter = p_cortao_buffers.filter;
+	const uint32_t packed_resolution = uint32_t(size.x) | (uint32_t(size.y) << 16u);
+	const float final_power = MAX((p_settings.power / 1.5f) * (p_settings.intensity / 2.0f), 0.01f);
+
+	Projection correction;
+	correction.set_depth_correction(false);
+	const Projection temp = correction * p_projection;
+	const float depth_a = temp.columns[2][2];
+	const float depth_b = temp.columns[3][2];
+	ERR_FAIL_COND(Math::is_zero_approx(depth_b));
+
+	CORTAOPrepassPushConstant prepass_push;
+	memset(&prepass_push, 0, sizeof(CORTAOPrepassPushConstant));
+	prepass_push.packed_resolution = packed_resolution;
+	prepass_push.depth_scale = 1.0f / depth_b;
+	prepass_push.depth_offset = depth_a / depth_b;
+	prepass_push.random_seed = p_settings.random_seed;
+	prepass_push.mip_count = mipmaps;
+
+	const Projection inverse = p_projection.inverse();
+	const float proj_x = p_projection.columns[0][0];
+	const float proj_y = p_projection.columns[1][1];
+	const float proj_offset_x = p_projection.columns[2][0];
+	const float proj_offset_y = p_projection.columns[2][1];
+	const float inv_x = inverse.columns[0][0];
+	const float inv_y = inverse.columns[1][1];
+	const float inv_offset_x = inverse.columns[3][0];
+	const float inv_offset_y = inverse.columns[3][1];
+	const float max_apparent_circle_radius = inv_y * p_settings.screen_radius * 2.0f;
+
+	CORTAOMainPushConstant main_push;
+	memset(&main_push, 0, sizeof(CORTAOMainPushConstant));
+	main_push.packed_resolution = packed_resolution;
+	main_push.random_seed = p_settings.random_seed;
+	main_push.normal_bias = inv_x / float(size.x) * float(Math::SQRT2);
+	main_push.radius = p_settings.radius;
+	main_push.unproject_params[0] = 2.0f * inv_x;
+	main_push.unproject_params[1] = -2.0f * inv_y;
+	main_push.unproject_params[2] = -inv_x + inv_offset_x;
+	main_push.unproject_params[3] = inv_y + inv_offset_y;
+	main_push.projection_params[0] = 0.5f * proj_x;
+	main_push.projection_params[1] = -0.5f * proj_y;
+	main_push.projection_params[2] = -0.5f + 0.5f * proj_offset_x;
+	main_push.projection_params[3] = -0.5f - 0.5f * proj_offset_y;
+	main_push.max_apparent_circle_radius_coefficient = max_apparent_circle_radius / Math::sqrt(max_apparent_circle_radius * max_apparent_circle_radius + 1.0f);
+	main_push.mip_bias = Math::log2(proj_y * float(size.y) * 0.5f) + p_settings.mip_bias;
+	main_push.inverse_max_slope_compensation = 1.0f / MAX(p_settings.max_slope_compensation, 0.001f);
+	main_push.backface_threshold = p_settings.backface_threshold;
+	main_push.backface_boost = p_settings.backface_boost;
+	main_push.final_power = final_power;
+	main_push.apply_power = filter ? 0 : 1;
+
+	CORTAOFilterPushConstant filter_push;
+	memset(&filter_push, 0, sizeof(CORTAOFilterPushConstant));
+	filter_push.packed_resolution = packed_resolution;
+	filter_push.depth_sensitivity = p_settings.filter_depth_sensitivity;
+	filter_push.normal_sensitivity = p_settings.filter_normal_sensitivity;
+	filter_push.final_power = final_power;
+
+	RID depth_texture = p_render_buffers->get_depth_texture(p_view);
+	RID packed_mips = p_render_buffers->get_texture_slice(RB_SCOPE_CORTAO, RB_CORTAO_PACKED, p_view, 0, 1, mipmaps);
+	RID packed_base = p_render_buffers->get_texture_slice(RB_SCOPE_CORTAO, RB_CORTAO_PACKED, p_view, 0);
+	RID ao_final = p_render_buffers->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, p_view, 0);
+	RID ao_raw = filter ? p_render_buffers->get_texture_slice(RB_SCOPE_CORTAO, RB_CORTAO_RAW, p_view, 0) : ao_final;
+
+	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::get_singleton()->draw_command_begin_label("Process CORTAO");
+
+	{
+		RID shader = cortao.prepass_shader.version_get_shader(cortao.prepass_shader_version, 0);
+
+		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ gtao.point_sampler, depth_texture }));
+		RD::Uniform u_normal(RD::UNIFORM_TYPE_IMAGE, 1, p_normal_buffer);
+
+		thread_local LocalVector<RD::Uniform> u_outputs;
+		u_outputs.clear();
+		for (uint32_t i = 0; i < CORTAO_MAX_MIPMAPS; i++) {
+			u_outputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, i, p_render_buffers->get_texture_slice(RB_SCOPE_CORTAO, RB_CORTAO_PACKED, p_view, MIN(i, mipmaps - 1))));
+		}
+
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, cortao.prepass_pipeline.get_rid());
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_depth, u_normal), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader, 1, u_outputs), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &prepass_push, sizeof(CORTAOPrepassPushConstant));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, size.x, size.y, 1);
+		RD::get_singleton()->compute_list_add_barrier(compute_list);
+	}
+
+	{
+		const int mode = CLAMP(p_settings.quality, 0, int(CORTAO_MAIN_MAX) - 1);
+		RID shader = cortao.main_shader.version_get_shader(cortao.main_shader_version, mode);
+
+		RD::Uniform u_packed(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ cortao.border_uint_sampler, packed_mips }));
+		RD::Uniform u_normal(RD::UNIFORM_TYPE_IMAGE, 1, p_normal_buffer);
+		RD::Uniform u_table(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ gtao.point_sampler, cortao.occluder_table }));
+		RD::Uniform u_output(RD::UNIFORM_TYPE_IMAGE, 0, ao_raw);
+
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, cortao.main_pipelines[mode].get_rid());
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_packed, u_normal, u_table), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_output), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &main_push, sizeof(CORTAOMainPushConstant));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, size.x, size.y, 1);
+	}
+
+	if (filter) {
+		RD::get_singleton()->compute_list_add_barrier(compute_list);
+
+		const int mode = (p_settings.filter >= 2 ? CORTAO_FILTER_LARGE : CORTAO_FILTER_SMALL) + (p_settings.filter_symmetry ? 1 : 0);
+		RID shader = cortao.filter_shader.version_get_shader(cortao.filter_shader_version, mode);
+
+		RD::Uniform u_packed(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ cortao.border_uint_sampler, packed_base }));
+		RD::Uniform u_ao(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ gtao.point_sampler, ao_raw }));
+		RD::Uniform u_output(RD::UNIFORM_TYPE_IMAGE, 0, ao_final);
+
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, cortao.filter_pipelines[mode].get_rid());
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_packed, u_ao), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_output), 1);
+		RD::get_singleton()->compute_list_set_push_constant(compute_list, &filter_push, sizeof(CORTAOFilterPushConstant));
+		RD::get_singleton()->compute_list_dispatch_threads(compute_list, (size.x + 1) / 2, (size.y + 1) / 2, 1);
 	}
 
 	RD::get_singleton()->draw_command_end_label();
@@ -2366,7 +2604,7 @@ void SSEffects::screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_r
 }
 
 bool SSEffects::ssil_traced_available(Ref<RenderSceneBuffersRD> p_render_buffers) const {
-	return GLOBAL_GET_CACHED(int, "rendering/environment/ssil/backend") == 1 && p_render_buffers->has_texture(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE);
+	return GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/backend") == 1 && p_render_buffers->has_texture(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE);
 }
 
 RID SSEffects::ssil_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSILRenderBuffers &p_ssil_buffers, int p_view) const {
@@ -2379,8 +2617,8 @@ RID SSEffects::ssil_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const
 }
 
 void SSEffects::ssgi_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSILRenderBuffers &p_ssil_buffers) {
-	const bool half_size = GLOBAL_GET_CACHED(bool, "rendering/environment/ssil/traced/half_size");
-	const uint32_t rays = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssil/traced/rays_per_pixel"), 1, 4);
+	const bool half_size = GLOBAL_GET_CACHED(bool, "rendering/environment/ssgi/traced/half_size");
+	const uint32_t rays = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/traced/rays_per_pixel"), 1, 4);
 	const Size2i internal_size = p_render_buffers->get_internal_size();
 	const Size2i trace_size = half_size ? Size2i(MAX(1, internal_size.width / 2), MAX(1, internal_size.height / 2)) : internal_size;
 
@@ -2440,11 +2678,11 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSIL
 	const int32_t rays = p_ssil_buffers.rays;
 	const bool half_size = p_ssil_buffers.traced_half_size;
 	const RD::TextureFormat source_format = p_render_buffers->get_texture_format(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE);
-	const bool temporal = GLOBAL_GET_CACHED(bool, "rendering/environment/ssil/traced/temporal") && p_settings.debug_mode == 0;
-	const int32_t num_steps = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssil/traced/max_steps"), 8, 256);
-	const float thickness = MAX(GLOBAL_GET_CACHED(float, "rendering/environment/ssil/traced/thickness"), 0.01f);
-	const float firefly_luminance = MAX(GLOBAL_GET_CACHED(float, "rendering/environment/ssil/traced/firefly_luminance"), 1.0f);
-	const int32_t history_frames = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssil/traced/history_frames"), 1, 255);
+	const bool temporal = GLOBAL_GET_CACHED(bool, "rendering/environment/ssgi/traced/temporal") && p_settings.debug_mode == 0;
+	const int32_t num_steps = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/traced/max_steps"), 8, 256);
+	const float thickness = MAX(GLOBAL_GET_CACHED(float, "rendering/environment/ssgi/traced/thickness"), 0.01f);
+	const float firefly_luminance = MAX(GLOBAL_GET_CACHED(float, "rendering/environment/ssgi/traced/firefly_luminance"), 1.0f);
+	const int32_t history_frames = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/traced/history_frames"), 1, 255);
 
 	_update_scene_data_ubo(ssgi.ubo, view_count, p_settings.projections, p_settings.reprojections, p_settings.eye_offsets, p_settings.prev_projections, p_settings.cur_to_prev);
 	_build_depth_pyramid(p_render_buffers, RB_SCOPE_SSGI, trace_size, p_ssil_buffers.mipmaps, half_size, p_normal_roughness_slices, p_copy_effects, "SSGI");
