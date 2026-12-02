@@ -64,7 +64,7 @@
   - No environment: env_exposure is 1, as in the tonemap. No render buffers: 1 and white.
   - The luminance texture is used only where the tonemap applies auto exposure: target at least 8x8 and a debug draw that allows camera effects (`_debug_draw_can_use_effects`), the tonemap's `can_use_effects`. Otherwise a luminance buffer kept from earlier frames would compensate for an exposure the tonemap does not apply.
   - Debug draws where the tonemap forces exposure 1 (`_debug_draw_forces_unit_exposure`: the AO, GI-source, reflection-weight and specular-occlusion views) use base exposure 1 here too. The tonemap and this helper share that predicate.
-  - The depth prepass builds its uniform set without render data; it passes the luminance texture `_get_display_exposure` picks for the same render data (`p_display_luminance`), so the prepass and the colour pass agree on `DISPLAY_EXPOSURE`.
+  - The depth prepass builds its uniform set without render data; it passes that render data as `p_exposure_data`, and binding 56 takes the luminance texture `_get_display_exposure` picks for it, so the prepass and the colour pass agree on `DISPLAY_EXPOSURE`.
 - The media pass (`_render_scene`, `MediaFrameView::display_exposure` and `display_exposure_texture`) takes its value and texture from it too, so the volume flames and the effect cards agree.
 - It does not reuse `_get_screen_space_exposure`. That helper returns 1 and a white texture while `rendering/environment/screen_space_lighting/legacy_last_frame_source` is on (the default) and when there is no environment, which would leave the built-in wrong.
 - The scene pass reads the luminance buffer before this frame's reduction swaps it, so the value is one frame old. No CPU readback.
