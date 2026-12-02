@@ -49,7 +49,7 @@ static float half_step() {
 static uint32_t stack_density(float p_density, int p_count) {
 	uint32_t word = 0;
 	for (int i = 0; i < p_count; i++) {
-		word += uint32_t(quantize_density(p_density));
+		word = saturating_add_density(word, quantize_density(p_density));
 	}
 	return word;
 }
@@ -57,7 +57,7 @@ static uint32_t stack_density(float p_density, int p_count) {
 static uint32_t stack_color(float p_amount, int p_count) {
 	uint32_t word = 0;
 	for (int i = 0; i < p_count; i++) {
-		word += quantize_color(p_amount);
+		word = saturating_add_color(word, quantize_color(p_amount));
 	}
 	return word;
 }
@@ -88,13 +88,25 @@ TEST_CASE("[FogPrecision] Ten overlapped volumes sum without loss") {
 	CHECK(decode_density(word) == doctest::Approx(0.0150013).epsilon(1e-6));
 }
 
-TEST_CASE("[FogPrecision] 63 volumes at the density limit fit and a 64th wraps") {
+TEST_CASE("[FogPrecision] 63 volumes at the density limit fit and 64 or more saturate without wrapping") {
 	CHECK(quantize_density(40.0f) == (1 << 25));
 	CHECK(quantize_density(-40.0f) == -(1 << 25));
 	const uint32_t fits = stack_density(40.0f, 63);
 	CHECK(total_density(0.0f, fits) == 2016.0f);
-	const uint32_t wraps = fits + uint32_t(quantize_density(40.0f));
-	CHECK(total_density(0.0f, wraps) == 0.0f);
+	const uint32_t saturated = stack_density(40.0f, 64);
+	CHECK(saturated == uint32_t(INT32_MAX));
+	CHECK(total_density(0.0f, saturated) == doctest::Approx(2048.0).epsilon(1e-3));
+	const uint32_t neg_saturated = stack_density(-40.0f, 64);
+	CHECK(int32_t(neg_saturated) == -INT32_MAX);
+	CHECK(total_density(0.0f, neg_saturated) == 0.0f);
+}
+
+TEST_CASE("[FogPrecision] Packed mode skips densities at or below 0.001 so extinction matches colour") {
+	CHECK(quantize_density(0.0009f, false) == 0);
+	CHECK(quantize_density(0.001f, false) == 0);
+	CHECK(quantize_density(-0.0009f, false) == 0);
+	CHECK(quantize_density(0.0011f, false) > 0);
+	CHECK(quantize_density(0.0009f, true) > 0);
 }
 
 TEST_CASE("[FogPrecision] NaN, zero and infinite densities") {
@@ -117,7 +129,8 @@ TEST_CASE("[FogPrecision] Colour words keep albedo above one out and clip emissi
 	CHECK(decode_color(stack_color(emission_amount(100.0f, 1.0f), 15)) == 960.0f);
 	const uint32_t fits = stack_color(COLOR_LIMIT, 63);
 	CHECK(decode_color(fits) == 4032.0f);
-	CHECK(fits + quantize_color(COLOR_LIMIT) == 0u);
+	CHECK(stack_color(COLOR_LIMIT, 64) == UINT32_MAX);
+	CHECK(decode_color(stack_color(COLOR_LIMIT, 64)) == doctest::Approx(4096.0).epsilon(1e-3));
 }
 
 TEST_CASE("[FogPrecision] Dust at 3e-3 with albedo 0.9 keeps all three channels") {

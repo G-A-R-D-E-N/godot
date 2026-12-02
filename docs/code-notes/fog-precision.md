@@ -8,11 +8,11 @@
 - `volumetric_fog_process.glsl` uses the same constant, and the two must change together.
 
 **Density limit.** `DENSITY_LIMIT` clamps each volume's density to ±32 per meter before it is quantised.
-- The sum is read back as a signed int32, so it holds just under 2048 per meter, and 63 volumes at the limit fit. Density and emission wrap independently: a 64th volume at the density limit wraps the signed net density word negative, the total density is then clamped to zero and the froxel is empty (the positive-density word is unsigned and still holds a large value, so `carve` is 0), while a 64th emission-heavy volume at the emission limit wraps only that channel. Scattering is `clamp(albedo, 0, 1) * density`, so it stays at or below the density's 32 per meter and can never reach the 64 per meter colour limit; only emission can. Emission-heavy, moderate-density stacks are the case to watch.
+- The sum is accumulated with saturating signed 32-bit compare-and-swap into `[-2147483647, 2147483647]` (just under ±2048 per meter), so 64 or more overlapping dense volumes saturate cleanly instead of wrapping negative or zero.
 - 32 per meter makes 1 cm of fog 27 % opaque, and FogMaterial's own range is ±8, so nothing real is cut.
 - Values are rounded with `floor(x + 0.5)`, the same on every driver and in the CPU tests. Above 8 per meter (2^23 counts) a float32 tie rounds to even, which moves the result by one count (9.5e-7 per meter).
 
-**Density gate.** The gate is `abs(density) > 0.0`. It is false for NaN, which keeps stock's implicit NaN guard, and it no longer drops densities at or below 0.001.
+**Density gate.** In exact-color mode the gate is `abs(density) > 0.0`. In default packed mode it stays `abs(density) > 0.001` so extinction and packed scattering/emission share the exact same threshold and thin fog below 0.001 cannot write dark extinction without scattering. Both gates are false for NaN, keeping stock's implicit NaN guard.
 
 **Exact colour.** The setting `rendering/environment/volumetric_fog/exact_volume_color` allocates the light map 4x deep and the emission map 3x deep.
 - The shaders read the mode from the map itself, `imageSize(light_only_map).z > fog_volume_size.z`, so they always agree with what was allocated.
@@ -24,13 +24,12 @@ Layout:
 - Light word 3 holds the positive density sum. It is written for every volume whose density rounds to a positive count, whether or not the material uses albedo, and it is the same count the density word gets. The colour words are written only for those volumes too, so a froxel never holds colour without the density that carries it.
 - Emission words hold max(emission, 0) × density per channel, clamped to 64 per volume.
 - Each colour channel is added only when its amount is above 0, which skips black channels and is false for NaN.
-- All six colour words are unsigned, at the density scale. They hold just under 4096 per meter, so 63 volumes at 64 fit.
-- The net density word is signed and wraps first, at 64 volumes at the density limit. The froxel is then empty, because `carve` is 0 while the positive word still holds a large value.
+- All six color words and the positive-density word are accumulated with saturating unsigned 32-bit compare-and-swap into `[0, 0xFFFFFFFF]` (just under 4096 per meter), so 64 or more emission-heavy volumes saturate cleanly instead of wrapping to zero.
 
 There is no density clamp to 0..1, no emission cap of 4 and no packing, so the blue-into-green carry of the packed format cannot happen.
 
 **Exact colour off.** The stock packed path runs as stock text.
-- Its gate stays `abs(density) > 0.001`, so the light and emission words are stock word for word.
+- Both density and packed light/emission share the `abs(density) > 0.001` gate, so thin volumes below 0.001 never write extinction without matching scattering or emission.
 - Clamping density to ±32 first changes nothing there, because the packed path clamps to 0..1 anyway.
 
 **Buffer path.** Exact colour needs image atomics.

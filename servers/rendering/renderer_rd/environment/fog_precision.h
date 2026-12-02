@@ -42,17 +42,32 @@ namespace FogPrecision {
 constexpr float DENSITY_SCALE = 1048576.0f;
 constexpr float DENSITY_LIMIT = 32.0f;
 constexpr float COLOR_LIMIT = 64.0f;
+constexpr float PACKED_DENSITY_GATE = 0.001f;
 constexpr float LIGHT_GATE = 1e-6f;
 constexpr float SERIES_SWITCH = 0.05f;
 constexpr uint32_t LIGHT_WORDS = 4;
 constexpr uint32_t EMISSION_WORDS = 3;
 
-inline int32_t quantize_density(float p_density) {
-	if (!(Math::abs(p_density) > 0.0f)) {
+inline int32_t quantize_density(float p_density, bool p_exact_color = true) {
+	const float gate = p_exact_color ? 0.0f : PACKED_DENSITY_GATE;
+	if (!(Math::abs(p_density) > gate)) {
 		return 0;
 	}
 	const float density = CLAMP(p_density, -DENSITY_LIMIT, DENSITY_LIMIT);
 	return int32_t(Math::floor(density * DENSITY_SCALE + 0.5f));
+}
+
+inline uint32_t saturating_add_density(uint32_t p_word, int32_t p_delta) {
+	constexpr int32_t lim = INT32_MAX;
+	const int32_t a = int32_t(p_word);
+	if (p_delta > 0) {
+		return uint32_t(a > lim - p_delta ? lim : a + p_delta);
+	}
+	return uint32_t(a < -lim - p_delta ? -lim : a + p_delta);
+}
+
+inline uint32_t saturating_add_color(uint32_t p_word, uint32_t p_delta) {
+	return p_delta > UINT32_MAX - p_word ? UINT32_MAX : p_word + p_delta;
 }
 
 inline uint32_t quantize_color(float p_amount) {
