@@ -8,7 +8,9 @@
 - `volumetric_fog_process.glsl` uses the same constant, and the two must change together.
 
 **Density limit.** `DENSITY_LIMIT` clamps each volume's density to ±32 per meter before it is quantised.
-- Positive density and negative carve-out magnitude are accumulated in separate unsigned 32-bit words (`DENSITY_WORDS = 2`) with atomic read-modify-write saturating compare-and-swap into `[0, 0xFFFFFFFF]` (just under 4096 per meter per sign, 127 volumes at ±32 before saturation). Because positive and negative sums accumulate independently, overlapping positive and negative volumes cancel to exact zero regardless of dispatch order (even 65 or more pairs at ±32), and saturating unsigned CAS never wraps negative or zero. When 3D texture depth limits prevent 2x depth on the image path, the shader falls back automatically to a single signed saturating word.
+- Positive density and negative carve-out magnitude are accumulated in separate unsigned 32-bit words (`DENSITY_WORDS = 2`) with atomic read-modify-write saturating compare-and-swap into `[0, 0xFFFFFFFF]` (just under 4096 per meter per sign, 127 volumes at ±32 before saturation). Because positive and negative sums accumulate independently, overlapping positive and negative volumes below the cap cancel to exact zero regardless of dispatch order (even 65 or more pairs at ±32), and saturating unsigned CAS never wraps negative or zero.
+- The 4096 per meter per-sign ceiling is an intentional clamp cap: if either sign channel saturates past 4096 per meter, extra density on that sign is clamped and does not carry residual past the ceiling (for example, 129 volumes at +32 and 128 at -32 both saturate at 4096 per meter and decode to 0).
+- When 3D texture depth limits prevent 2x depth on the image path, the shader falls back automatically to a single signed saturating 32-bit word (±2048 per meter, 63 volumes at ±32 before saturation), which clamps cleanly without wrapping but is dispatch-order-dependent once saturated.
 - 32 per meter makes 1 cm of fog 27 % opaque, and FogMaterial's own range is ±8, so nothing real is cut.
 - Values are rounded with `floor(x + 0.5)`, the same on every driver and in the CPU tests. Above 8 per meter (2^23 counts) a float32 tie rounds to even, which moves the result by one count (9.5e-7 per meter).
 
@@ -67,6 +69,8 @@ There is no density clamp to 0..1, no emission cap of 4 and no packing, so the b
 - `exact_color_requested` is what the validate check in `RenderForwardClustered::_update_volumetric_fog` compares with the setting, so changing the setting re-creates the volume once.
 - `exact_color_active` is decided here. It is false on the buffer path, or when 4 times the depth exceeds `LIMIT_MAX_TEXTURE_SIZE_3D`. So a fallback warns once and does not re-create the volume every frame.
 - The density map gets `DENSITY_WORDS` (2x) depth when `2 * depth <= LIMIT_MAX_TEXTURE_SIZE_3D` (and 2x storage buffer size on the buffer path) to separate positive density and negative carve sums; light and emission maps get 4x and 3x depth when `exact_color_active` is true, and the history clamp map stays 2D.
+
+**`Fog::volumetric_fog_update`** guards `volumetric_fog_length <= 0` up front before local-volume froxel bounds, reprojection, and compute dispatches: it clears `fog_map` to transparent `(0, 0, 0, 1)` and clears the temporal light-density history maps to `(0, 0, 0, 0)` so no stage divides by zero or carries stale history when length is restored. `_point_get_position_in_froxel_volume` and `MODE_FOG` keep defensive `fog_end > 0` checks as well.
 
 ### `servers/rendering/renderer_rd/environment/fog_precision.h`
 

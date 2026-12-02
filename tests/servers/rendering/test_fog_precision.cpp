@@ -115,14 +115,15 @@ TEST_CASE("[FogPrecision] Split positive and negative density accumulation is or
 	CHECK(total_density(0.0f, interleaved) == 0.0f);
 
 	SplitDensity heavy;
-	for (int i = 0; i < 200; i++) {
+	for (int i = 0; i < 129; i++) {
 		heavy = accumulate_split_density(heavy, quantize_density(32.0f));
 	}
 	CHECK(heavy.positive == UINT32_MAX);
 	CHECK(total_density(0.0f, heavy) == doctest::Approx(4096.0).epsilon(1e-3));
-	for (int i = 0; i < 200; i++) {
+	for (int i = 0; i < 128; i++) {
 		heavy = accumulate_split_density(heavy, quantize_density(-32.0f));
 	}
+	CHECK(heavy.negative == UINT32_MAX);
 	CHECK(decode_split_density(heavy) == 0.0f);
 	CHECK(total_density(0.0f, heavy) == 0.0f);
 }

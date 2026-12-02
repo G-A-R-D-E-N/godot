@@ -481,7 +481,7 @@ void Fog::VolumetricFog::init(const Vector3i &fog_size, RID p_sky_shader, bool p
 	tf.height = fog_size.y;
 	tf.depth = fog_size.z;
 	tf.texture_type = RD::TEXTURE_TYPE_3D;
-	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 
 	light_density_map = RD::get_singleton()->texture_create(tf, RD::TextureView());
 	RD::get_singleton()->set_resource_name(light_density_map, "Fog light-density map");
@@ -492,7 +492,7 @@ void Fog::VolumetricFog::init(const Vector3i &fog_size, RID p_sky_shader, bool p
 	RD::get_singleton()->set_resource_name(prev_light_density_map, "Fog previous light-density map");
 	RD::get_singleton()->texture_clear(prev_light_density_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
 
-	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 
 	fog_map = RD::get_singleton()->texture_create(tf, RD::TextureView());
 	RD::get_singleton()->set_resource_name(fog_map, "Fog map");
@@ -582,6 +582,9 @@ Fog::VolumetricFog::~VolumetricFog() {
 }
 
 Vector3i Fog::_point_get_position_in_froxel_volume(const Vector3 &p_point, float fog_end, const Vector2 &fog_near_size, const Vector2 &fog_far_size, float volumetric_fog_detail_spread, const Vector3 &fog_size, const Transform3D &p_cam_transform) {
+	if (!(fog_end > 0.0f)) {
+		return Vector3i();
+	}
 	Vector3 view_position = p_cam_transform.affine_inverse().xform(p_point);
 	view_position.z = MIN(view_position.z, -0.01); // Clamp to the front of camera
 	Vector3 fog_position = Vector3(0, 0, 0);
@@ -607,6 +610,21 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 	Ref<VolumetricFog> fog = p_settings.vfog;
 
+	const float fog_end = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
+	if (!(fog_end > 0.0f)) {
+		fog->length = fog_end;
+		fog->spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
+		RD::get_singleton()->texture_clear(fog->fog_map, Color(0, 0, 0, 1), 0, 1, 0, 1);
+		RD::get_singleton()->texture_clear(fog->light_density_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		RD::get_singleton()->texture_clear(fog->prev_light_density_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		if (p_settings.debug_history_clamp && fog->history_clamp_map.is_valid()) {
+			RD::get_singleton()->texture_clear(fog->history_clamp_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
+		}
+		RENDER_TIMESTAMP("< Volumetric Fog");
+		RD::get_singleton()->draw_command_end_label();
+		return;
+	}
+
 	if (p_fog_volumes.size() > 0) {
 		RD::get_singleton()->draw_command_begin_label("Render Volumetric Fog Volumes");
 
@@ -618,7 +636,6 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		Vector2 frustum_far_size = p_cam_projection.get_far_plane_half_extents();
 		float z_near = p_cam_projection.get_z_near();
 		float z_far = p_cam_projection.get_z_far();
-		float fog_end = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
 
 		Vector2 fog_far_size = frustum_near_size.lerp(frustum_far_size, (fog_end - z_near) / (z_far - z_near));
 		Vector2 fog_near_size;
@@ -1102,7 +1119,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		}
 	}
 
-	fog->length = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
+	fog->length = fog_end;
 	fog->spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
 
 	VolumetricFogShader::ParamsUBO params;
@@ -1111,7 +1128,6 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	Vector2 frustum_far_size = p_cam_projection.get_far_plane_half_extents();
 	float z_near = p_cam_projection.get_z_near();
 	float z_far = p_cam_projection.get_z_far();
-	float fog_end = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
 
 	Vector2 fog_far_size = frustum_near_size.lerp(frustum_far_size, (fog_end - z_near) / (z_far - z_near));
 	Vector2 fog_near_size;
