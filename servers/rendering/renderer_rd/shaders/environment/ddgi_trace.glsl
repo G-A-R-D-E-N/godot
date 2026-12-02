@@ -686,6 +686,7 @@ void main() {
 	vec3 rgb = light_query_clean((indirect + direct_sum + body_sum) * inv_exposure);
 	vec3 body_rgb = min(light_query_clean(body_sum * inv_exposure), rgb);
 	uint flags = light_queries.flags;
+	flags |= ray_scene.light_count > uint(GI_LIGHT_QUERY_MAX_LIGHTS) ? GI_LIGHT_QUERY_FLAG_TRIMMED : 0u;
 	flags |= query.sun_factor < 1.0 && light_queries.sun_mask != 0u ? GI_LIGHT_QUERY_FLAG_PARTIAL_CLOUD : 0u;
 	flags |= coverage <= 0.0 ? GI_LIGHT_QUERY_FLAG_NO_COVERAGE : 0u;
 

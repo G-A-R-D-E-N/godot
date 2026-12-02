@@ -31,7 +31,6 @@
 #include "gi_light_query.h"
 
 #include "core/math/math_funcs.h"
-#include "core/math/vector3.h"
 
 #include <cstring>
 
@@ -96,11 +95,12 @@ void GiLightQuery::pack(const PackedFloat32Array &p_queries, const PackedInt32Ar
 	r_queries.resize(count);
 	for (uint32_t i = 0; i < count; i++) {
 		const float *source = p_queries.ptr() + i * FLOATS_PER_QUERY;
-		const Vector3 facing = Vector3(source[3], source[4], source[5]).normalized();
+		const double facing[3] = { source[3], source[4], source[5] };
+		const double inverse_length = 1.0 / Math::sqrt(facing[0] * facing[0] + facing[1] * facing[1] + facing[2] * facing[2]);
 		Query &query = r_queries[i];
 		for (int k = 0; k < 3; k++) {
 			query.position[k] = source[k];
-			query.facing[k] = float(facing[k]);
+			query.facing[k] = float(facing[k] * inverse_length);
 		}
 		query.slot = uint32_t(p_slots[i]);
 		query.sun_factor = CLAMP(source[6], 0.0f, 1.0f);
@@ -167,6 +167,7 @@ void GiLightQuery::set_requests(RID p_viewport, RID p_render_target, const Local
 
 bool GiLightQuery::take_requests(RID p_render_target, uint32_t p_frame, RID &r_viewport, uint64_t &r_generation, LocalVector<Query> &r_queries) {
 	MutexLock lock(mutex);
+	frame = p_frame;
 	for (KeyValue<RID, ViewportTable> &E : viewports) {
 		if (E.value.render_target != p_render_target || E.value.queries.is_empty()) {
 			continue;
@@ -259,8 +260,14 @@ void GiLightQuery::skip(RID p_viewport, uint32_t p_frame) {
 	}
 }
 
+uint32_t GiLightQuery::get_frame() const {
+	MutexLock lock(mutex);
+	return frame;
+}
+
 void GiLightQuery::finish_frame(RID p_render_target, uint32_t p_frame) {
 	MutexLock lock(mutex);
+	frame = p_frame;
 	for (KeyValue<RID, ViewportTable> &E : viewports) {
 		if (E.value.render_target != p_render_target || E.value.queries.is_empty()) {
 			continue;

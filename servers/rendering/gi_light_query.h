@@ -131,6 +131,7 @@ public:
 	bool take_requests(RID p_render_target, uint32_t p_frame, RID &r_viewport, uint64_t &r_generation, LocalVector<Query> &r_queries);
 	void store_results(RID p_viewport, uint64_t p_generation, uint64_t p_dispatch_usec, const uint8_t *p_data, uint64_t p_size);
 	Array get_results(RID p_viewport, uint64_t p_now_usec, uint32_t p_now_frame) const;
+	uint32_t get_frame() const;
 	void skip(RID p_viewport, uint32_t p_frame);
 	void finish_frame(RID p_render_target, uint32_t p_frame);
 	void forget(RID p_viewport);
@@ -162,6 +163,7 @@ private:
 	HashMap<RID, ViewportTable> viewports;
 	SafeNumeric<uint32_t> active;
 	uint64_t generation_counter = 0;
+	uint32_t frame = 0;
 
 	void _update_active();
 	static void _skip(ViewportTable &r_table, uint32_t p_frame);

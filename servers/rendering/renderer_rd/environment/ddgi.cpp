@@ -465,7 +465,7 @@ void DDGI::_reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_po
 	RD::get_singleton()->compute_list_end();
 }
 
-void DDGI::_trace(TraceMode p_mode, const Ref<Volume> &p_volume, RID p_output, const TracePushConstant &p_push_constant, uint32_t p_x_groups, uint32_t p_y_groups, RID p_indirect_buffer, uint32_t p_indirect_offset, const LocalVector<RD::Uniform> *p_surfel_uniforms) {
+void DDGI::_trace(TraceMode p_mode, const Ref<Volume> &p_volume, RID p_output, const TracePushConstant &p_push_constant, uint32_t p_x_groups, uint32_t p_y_groups, RID p_indirect_buffer, uint32_t p_indirect_offset, const LocalVector<RD::Uniform> *p_surfel_uniforms, RID p_sky_texture) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
@@ -485,7 +485,7 @@ void DDGI::_trace(TraceMode p_mode, const Ref<Volume> &p_volume, RID p_output, c
 	scene_uniforms.reserve(8);
 	ray_scene->append_uniforms(scene_uniforms);
 
-	RID sky_texture = p_volume->sky_texture;
+	RID sky_texture = p_sky_texture.is_valid() ? p_sky_texture : p_volume->sky_texture;
 	if (sky_texture.is_null()) {
 		sky_texture = texture_storage->texture_rd_get_default(use_octmap_array ? TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE : TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	}
@@ -509,7 +509,7 @@ void DDGI::_trace(TraceMode p_mode, const Ref<Volume> &p_volume, RID p_output, c
 	RD::get_singleton()->compute_list_end();
 }
 
-void DDGI::_fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes) const {
+void DDGI::_fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, bool p_force_sky) const {
 	RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
 	const float exposure = p_camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) : 1.0f;
 	r_push_constant.emission_exposure = exposure;
@@ -519,7 +519,7 @@ void DDGI::_fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID
 	}
 
 	const RSE::EnvironmentBG background = scene_render->environment_get_background(p_environment);
-	if (background == RSE::ENV_BG_CLEAR_COLOR || background == RSE::ENV_BG_COLOR) {
+	if (!p_force_sky && (background == RSE::ENV_BG_CLEAR_COLOR || background == RSE::ENV_BG_COLOR)) {
 		const Color color = background == RSE::ENV_BG_CLEAR_COLOR ? RSG::texture_storage->get_default_clear_color().srgb_to_linear() : scene_render->environment_get_bg_color(p_environment);
 		const bool black_bg = color.r <= 0.0f && color.g <= 0.0f && color.b <= 0.0f;
 		if (background == RSE::ENV_BG_COLOR && black_bg && p_sky && p_sky->radiance.is_valid()) {
@@ -547,7 +547,7 @@ void DDGI::_fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID
 			r_push_constant.sky_color_or_orientation[2] = color.b;
 			r_push_constant.sky_energy = scene_render->environment_get_bg_energy_multiplier(p_environment) * exposure;
 		}
-	} else if (background == RSE::ENV_BG_SKY && p_sky && p_sky->radiance.is_valid()) {
+	} else if ((background == RSE::ENV_BG_SKY || p_force_sky) && p_sky && p_sky->radiance.is_valid()) {
 		const RID sky_rid = scene_render->environment_get_sky(p_environment);
 		float sky_energy = 1.0f;
 		if (scene_render->is_using_physical_light_units()) {
@@ -646,7 +646,7 @@ bool DDGI::_light_query_pipeline_ready(bool p_hardware) {
 	return true;
 }
 
-bool DDGI::trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target, RID p_environment, RID p_camera_attributes, uint32_t p_flags) {
+bool DDGI::trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, uint32_t p_flags) {
 	RayScene *ray_scene = RayScene::get_singleton();
 	if (p_volume.is_null() || p_volume->ubo.is_null() || !ray_scene || !ray_scene->is_ready()) {
 		return false;
@@ -696,7 +696,12 @@ bool DDGI::trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target,
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_volume->light_query_buffer));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_volume->light_result_buffer));
 	RD::get_singleton()->draw_command_begin_label("GI Light Query");
-	_trace(TRACE_MODE_LIGHT_QUERY, p_volume, p_volume->rays, p_volume->trace_constant, count, 1, RID(), 0, &uniforms);
+	TracePushConstant push_constant = p_volume->trace_constant;
+	RID sky_texture;
+	if (p_environment.is_valid() && RendererSceneRenderRD::get_singleton()->environment_get_ambient_source(p_environment) == RSE::ENV_AMBIENT_SOURCE_SKY) {
+		_fill_sky(push_constant, sky_texture, p_environment, p_sky, p_camera_attributes, true);
+	}
+	_trace(TRACE_MODE_LIGHT_QUERY, p_volume, p_volume->rays, push_constant, count, 1, RID(), 0, &uniforms, sky_texture);
 	RD::get_singleton()->draw_command_end_label();
 
 	const uint64_t dispatch_usec = OS::get_singleton()->get_ticks_usec();

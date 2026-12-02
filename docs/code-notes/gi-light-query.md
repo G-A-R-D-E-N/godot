@@ -28,7 +28,8 @@ optional part of the build (`servers/rendering/SCsub`); a getter in `renderer_rd
 
 - `validate` checks the list before it is packed: 7 floats per query, at most 32, one slot per query, slots 0..31 and
   unique, every value finite, facing not zero. `validation_text` gives the message for the `ERR_FAIL` in the setter.
-- `pack` normalizes F and clamps s to [0, 1].
+- `pack` normalizes F in double, so a huge finite facing (1e20, or 3e38 on every axis) still gives a unit vector
+  where a float length would overflow to infinity and give 0; it clamps s to [0, 1].
 - The table is keyed by viewport RID. Each viewport entry holds its render target (how the render side finds it), the
   current list, and 32 slots with the newest result, its dispatch time and its frame. One mutex guards it; `active`
   counts viewports with a non-empty list, so a frame with no queries tests one atomic and takes no lock.
@@ -52,8 +53,10 @@ optional part of the build (`servers/rendering/SCsub`); a getter in `renderer_rd
   can test.
 - `get_results` copies the requested, valid slots under the mutex into rows `[slot, r, g, b, y, coverage, body_y, frame,
   flags, age_ms, age_frames]`. `age_ms` is the time since the dispatch, from `OS::get_ticks_usec`; `age_frames` is the
-  live frame (`RSG::rasterizer->get_frame_number()`, passed in by `RenderingServerDefault::viewport_gi_light_query_results`)
-  minus the result's dispatch frame, wrap-safe and never below 0; a landed result is usually one or two frames old.
+  live frame minus the result's dispatch frame, wrap-safe and never below 0; a landed result is usually one or two frames old.
+- The live frame is the newest frame the render thread handed to `take_requests` or `finish_frame`, kept in the table
+  and read under the mutex by `get_frame`. `RenderingServerDefault::viewport_gi_light_query_results` passes it to
+  `get_results`, so the main thread never reads the rasterizer's frame counter while the render thread writes it.
 - `get_singleton` is a function-local static, so no server init or free hook is needed.
 
 ### `servers/rendering/rendering_server.h`
@@ -86,8 +89,10 @@ when the render buffers hold `RB_SCOPE_SURFELS`.
 `servers/rendering/renderer_rd/renderer_scene_render_rd.cpp:RendererSceneRenderRD::render_scene`. After `_render_scene`,
 for a viewport render (render buffers, no reflection probe) and only when `GiLightQuery::is_active()`, calls
 `GiLightQuery::finish_frame` with the render target and the rasterizer frame number. `_post_prepass_render` runs inside
-`_render_scene` only when GI is in use and the buffers hold DDGI or SDFGI, so this is the one place that sees every frame
-in which the query was not dispatched.
+`_render_scene` only when GI is in use and the buffers hold DDGI or SDFGI, so the dispatch itself cannot see the frames
+in which the query was not dispatched. `render_scene` is not called for a viewport that draws no 3D (no scenario, or
+a canvas background), so `servers/rendering/renderer_viewport.cpp:RendererViewport::_draw_viewport` makes the same
+`finish_frame` call in that case. Between them every drawn frame of a viewport with a list either dispatches or drops.
 
 ### `servers/rendering/renderer_rd/environment/ddgi.cpp`
 
@@ -100,13 +105,17 @@ in which the query was not dispatched.
 - The two buffers (`Volume::light_query_buffer`, 1056 B; `Volume::light_result_buffer`, 1536 B) are made on the first
   dispatch and freed with the volume in `Volume::free_data`.
 - Header: ambient colour and sky share (`_fill_light_query_ambient`), count, the rasterizer frame number (32 bits),
-  `sun_mask` from `RayScene::get_cloud_mapped_mask`, flags (`FLAG_TRIMMED` from `RayScene::is_light_list_trimmed`,
+  `sun_mask` from `RayScene::get_cloud_mapped_mask`, flags (`FLAG_TRIMMED` from `RayScene::is_light_list_trimmed`, which
+  the shader also sets, see `ray_scene.cpp` below,
   `FLAG_HARDWARE_RAYS`, and the caller's surfels flag).
 - Positions move from world to ray-scene anchor space on the CPU in double, as the ray scene stores lights.
 - `_trace(TRACE_MODE_LIGHT_QUERY, ...)` binds set 0 with the volume's probe list and ray image as dummies (the variant
   reads neither), sets 1 and 2 as every trace, and set 3 = {queries, results} through the optional set-3 argument; one
-  workgroup per query; the push constant is the volume's `trace_constant` from this frame's `process`, so
-  `emission_exposure` and the sky values match the probe trace.
+  workgroup per query; the push constant is a copy of the volume's `trace_constant` from this frame's `process`, so
+  `emission_exposure` and the sky values match the probe trace. When the environment's ambient source is Sky, the copy
+  is refilled by `_fill_sky` with `p_force_sky` and the sky texture is passed to `_trace`, so the sky share reads the
+  Sky resource the forward pass uses also when the background is a colour (the probe trace then uses the colour).
+  `RendererSceneRenderRD::render_scene` passes its `render_sky` for this.
 - `buffer_get_data_async` on the results, `count x 48` bytes, with `light_query_landed` bound to the viewport, the
   generation and the dispatch time. The callback runs on the render thread when the frame completes and calls
   `GiLightQuery::store_results`.
@@ -152,7 +161,10 @@ units, never on a colour background) the ambient would be read as colour / expos
 
 `servers/rendering/renderer_rd/environment/ray_scene.cpp:RayScene::_select_lights` sets `light_list_trimmed` when the
 frame's directional plus local lights exceed `MAX_LIGHTS` (design "Which lights are in it");
-`RayScene::is_light_list_trimmed` reads it.
+`RayScene::is_light_list_trimmed` reads it. `rendering/global_illumination/ray_scene/max_lights` can pack more than
+`MAX_LIGHTS` (256), while `MODE_LIGHT_QUERY` reads at most `GI_LIGHT_QUERY_MAX_LIGHTS` (= `MAX_LIGHTS`), its shared-memory
+lists; the shader sets `FLAG_TRIMMED` itself when `ray_scene.light_count` is above that, so the lights it leaves out are
+never dropped silently.
 
 `servers/rendering/renderer_rd/environment/ray_scene.cpp:RayScene::_pack_light` sets bit i of `cloud_mapped_mask` for the
 directional light packed at index i (directional lights are packed first, so i is its index in the GPU light list) when
@@ -216,7 +228,8 @@ the local size).
 and header offsets (with `sun_mask`); validation and packing; requests found by render target and stopped by an empty
 list or `forget`; newest-wins per slot with a late batch and a dropped one, ages in ms and frames; the frame age growing
 with the live frame while nothing is dispatched and across the 32-bit wrap; 32 slots landed in shuffled order; a
-slot left out and asked again ignoring an older batch; partial and foreign readback data; the 32-bit frame wrap; a frame without a dispatch (`finish_frame`, `skip`) dropping the results and the batches still in flight;
+slot left out and asked again ignoring an older batch; partial and foreign readback data; a huge finite facing packed
+to a unit vector; the live frame from `get_frame`; the 32-bit frame wrap; a frame without a dispatch (`finish_frame`, `skip`) dropping the results and the batches still in flight;
 and the flag values the shader gets.
 
 ### `servers/rendering/renderer_rd/environment/ddgi.h`

@@ -1650,7 +1650,7 @@ void RendererSceneRenderRD::_post_prepass_render(RenderDataRD *p_render_data, bo
 			surfel_gi.process(surfels, ddgi, volume);
 		}
 		if (GiLightQuery::get_singleton()->is_active()) {
-			ddgi.trace_light_queries(volume, p_render_data->render_buffers->get_render_target(), p_render_data->environment, p_render_data->camera_attributes, surfels_on ? uint32_t(GiLightQuery::FLAG_SURFELS_ON) : 0u);
+			ddgi.trace_light_queries(volume, p_render_data->render_buffers->get_render_target(), p_render_data->environment, render_sky, p_render_data->camera_attributes, surfels_on ? uint32_t(GiLightQuery::FLAG_SURFELS_ON) : 0u);
 		}
 	}
 }

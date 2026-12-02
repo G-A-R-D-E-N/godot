@@ -239,8 +239,8 @@ private:
 
 	void _dispatch(Mode p_mode, const Ref<Volume> &p_volume, uint32_t p_x_groups, int32_t p_indirect_offset = -1);
 	void _reset_counts(const Ref<Volume> &p_volume, const Vector3 &p_camera_position);
-	void _trace(TraceMode p_mode, const Ref<Volume> &p_volume, RID p_output, const TracePushConstant &p_push_constant, uint32_t p_x_groups, uint32_t p_y_groups, RID p_indirect_buffer = RID(), uint32_t p_indirect_offset = 0, const LocalVector<RD::Uniform> *p_surfel_uniforms = nullptr);
-	void _fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes) const;
+	void _trace(TraceMode p_mode, const Ref<Volume> &p_volume, RID p_output, const TracePushConstant &p_push_constant, uint32_t p_x_groups, uint32_t p_y_groups, RID p_indirect_buffer = RID(), uint32_t p_indirect_offset = 0, const LocalVector<RD::Uniform> *p_surfel_uniforms = nullptr, RID p_sky_texture = RID());
+	void _fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, bool p_force_sky = false) const;
 	void _fill_light_query_ambient(GiLightQuery::QueryHeader &r_header, RID p_environment, RID p_camera_attributes) const;
 
 public:
@@ -253,7 +253,7 @@ public:
 	void update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vector3 &p_camera_position);
 	void trace_surfels(const Ref<Volume> &p_volume, const LocalVector<RD::Uniform> &p_surfel_uniforms, RID p_indirect_buffer, uint32_t p_indirect_offset);
 	bool trace_rtgi(const Ref<Volume> &p_volume, RID p_output, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x_groups, uint32_t p_y_groups);
-	bool trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target, RID p_environment, RID p_camera_attributes, uint32_t p_flags);
+	bool trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, uint32_t p_flags);
 	void process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size);
 };
 

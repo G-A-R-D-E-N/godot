@@ -420,6 +420,8 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
 		}
 		_draw_3d(p_viewport);
+	} else if (!scenario_draw_canvas_bg && GiLightQuery::get_singleton()->is_active()) {
+		GiLightQuery::get_singleton()->finish_frame(p_viewport->render_target, uint32_t(RSG::rasterizer->get_frame_number()));
 	}
 
 	if (can_draw_2d) {

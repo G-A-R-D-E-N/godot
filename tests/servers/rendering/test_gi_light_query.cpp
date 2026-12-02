@@ -182,6 +182,43 @@ TEST_CASE("[GiLightQuery] Packing keeps the slot as an integer, normalizes the f
 	CHECK(packed[2].sun_factor == doctest::Approx(0.4f));
 }
 
+TEST_CASE("[GiLightQuery] A huge finite facing still packs to a unit vector") {
+	PackedFloat32Array queries = make_queries(2);
+	queries.set(3, 1e20f);
+	queries.set(4, 0.0f);
+	queries.set(5, 0.0f);
+	queries.set(10, 3e38f);
+	queries.set(11, 3e38f);
+	queries.set(12, 3e38f);
+	REQUIRE(GiLightQuery::validate(queries, make_slots(2)) == GiLightQuery::VALID);
+	LocalVector<GiLightQuery::Query> packed;
+	GiLightQuery::pack(queries, make_slots(2), packed);
+	REQUIRE(packed.size() == 2);
+	CHECK(packed[0].facing[0] == doctest::Approx(1.0f));
+	CHECK(packed[0].facing[1] == 0.0f);
+	CHECK(packed[0].facing[2] == 0.0f);
+	for (int k = 0; k < 3; k++) {
+		CHECK(packed[1].facing[k] == doctest::Approx(0.57735f));
+	}
+}
+
+TEST_CASE("[GiLightQuery] The live frame is the one last handed in by the render thread") {
+	GiLightQuery table;
+	const RID viewport = RID::from_uint64(25);
+	const RID target = RID::from_uint64(26);
+	CHECK(table.get_frame() == 0);
+	table.set_requests(viewport, target, requests_for({ 2 }));
+	RID found;
+	uint64_t generation = 0;
+	LocalVector<GiLightQuery::Query> queries;
+	REQUIRE(table.take_requests(target, 40, found, generation, queries));
+	CHECK(table.get_frame() == 40);
+	table.finish_frame(target, 41);
+	CHECK(table.get_frame() == 41);
+	table.finish_frame(RID::from_uint64(99), 42);
+	CHECK(table.get_frame() == 42);
+}
+
 TEST_CASE("[GiLightQuery] Requests are found by the viewport's render target and an empty list stops them") {
 	GiLightQuery table;
 	const RID viewport = RID::from_uint64(11);

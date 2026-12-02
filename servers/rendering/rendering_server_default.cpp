@@ -341,7 +341,8 @@ uint64_t RenderingServerDefault::get_frame_profile_frame() {
 }
 
 Array RenderingServerDefault::viewport_gi_light_query_results(RID p_viewport) const {
-	return GiLightQuery::get_singleton()->get_results(p_viewport, OS::get_singleton()->get_ticks_usec(), uint32_t(RSG::rasterizer->get_frame_number()));
+	GiLightQuery *light_query = GiLightQuery::get_singleton();
+	return light_query->get_results(p_viewport, OS::get_singleton()->get_ticks_usec(), light_query->get_frame());
 }
 
 Vector<RenderingServerTypes::FrameProfileArea> RenderingServerDefault::get_frame_profile() {
