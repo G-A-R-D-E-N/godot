@@ -552,7 +552,6 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	params.anchor[0] = ray_anchor.x;
 	params.anchor[1] = ray_anchor.y;
 	params.anchor[2] = ray_anchor.z;
-	params.anchor[3] = 0.0f;
 	params.block_resolve = quarter && settings.block_resolve && !viewport->counted ? 1 : 0;
 	rd->buffer_update(params_buffer, 0, sizeof(Params), &params);
 	if (viewport->counted) {

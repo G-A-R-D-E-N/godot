@@ -167,9 +167,9 @@ private:
 		uint32_t cold_frames;
 		int32_t full_size[2];
 		float jitter_delta[2];
+		uint32_t pad[2];
+		float anchor[3];
 		uint32_t block_resolve;
-		uint32_t pad;
-		float anchor[4];
 	};
 	static_assert(sizeof(Params) == 416);
 

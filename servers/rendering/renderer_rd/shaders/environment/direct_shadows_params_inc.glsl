@@ -50,9 +50,10 @@ layout(set = 0, binding = 4, std140) uniform Params {
 	uint cold_frames;
 	ivec2 full_size;
 	vec2 jitter_delta;
-	uint block_resolve;
+	uint pad0;
 	uint pad1;
-	vec4 anchor;
+	vec3 anchor;
+	uint block_resolve;
 }
 params;
 
