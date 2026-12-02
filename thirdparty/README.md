@@ -17,6 +17,18 @@ Files extracted from upstream source:
 - `LICENSE-MIT`
 
 
+## amd-cas
+
+- Upstream: https://github.com/GPUOpen-Effects/FidelityFX-CAS
+- Version: 1.0 (9fabcc9a2c45f958aff55ddfda337e74ef894b7f, 2021)
+- License: MIT
+
+Files extracted from upstream source:
+
+- `ffx_cas.h` from `ffx-cas`
+- `LICENSE.txt`
+
+
 ## amd-fsr
 
 - Upstream: https://github.com/GPUOpen-Effects/FidelityFX-FSR
@@ -135,6 +147,19 @@ Patches:
 
 - `0001-disable-exceptions.patch` ([GH-80796](https://github.com/godotengine/godot/pull/80796))
 - `0002-llvm-21-header.patch` ([GH-113857](https://github.com/godotengine/godot/pull/113857))
+
+
+## cortao
+
+- Upstream: https://github.com/carbonengine/CORTAO
+- Version: 1.0.3 (420b168, 2026)
+- License: MIT
+
+Files extracted from upstream source:
+
+- `src/shaders/CORTAOBase.h`, `CORTAOPrepass.h`, `CORTAOMainPass.h`, `CORTAOFilterPass.h`
+- `LICENSE` as `LICENSE.txt`
+- `cortao_occluder_lut_16.h`: `tables/occluder/24x24x16x16_R16_UINT.bin` as a C array
 
 
 ## cvtt

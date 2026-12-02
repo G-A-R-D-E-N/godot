@@ -215,7 +215,7 @@ vec3 ddgi_medium_level(uint p_level, vec3 p_position, out float r_weight, out fl
 		vec3 probe_position = ddgi_probe_position(p_level, local, ddgi_offset(data));
 		vec3 probe_to_point = p_position - probe_position;
 		float distance_to_point = length(probe_to_point);
-		vec2 distance_uv = (vec2(ddgi_tile_origin(slot, DDGI_DISTANCE_SIZE)) + 1.0 + vec3_to_oct(probe_to_point / max(distance_to_point, 1e-4)) * float(DDGI_DISTANCE_SIZE)) * ddgi.distance_texel_size;
+		vec2 distance_uv = (vec2(ddgi_tile_origin(slot, DDGI_DISTANCE_SIZE)) + 1.0 + vec3_to_oct(distance_to_point > 1e-4 ? probe_to_point / distance_to_point : vec3(0.0, 1.0, 0.0)) * float(DDGI_DISTANCE_SIZE)) * ddgi.distance_texel_size;
 		vec2 moments = textureLod(sampler2DArray(ddgi_distance_texture, ddgi_linear_sampler), vec3(distance_uv, float(p_level)), 0.0).xy;
 		if (distance_to_point > moments.x) {
 			float variance = abs(moments.y - moments.x * moments.x);

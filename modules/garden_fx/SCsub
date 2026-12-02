@@ -1,0 +1,13 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+Import("env_modules")
+
+env_garden_fx = env_modules.Clone()
+
+if "RD_GLSL" in env["BUILDERS"]:
+    env_garden_fx.RD_GLSL("shaders/fx_sim.glsl")
+    env_garden_fx.Depends("shaders/fx_sim.glsl.gen.h", ["#glsl_builders.py"])
+
+env_garden_fx.add_source_files(env.modules_sources, "*.cpp")

@@ -2892,6 +2892,13 @@
 			[b]Note:[/b] [Control] nodes are snapped to the nearest pixel by default. This is controlled by [member gui/common/snap_controls_to_pixels].
 			[b]Note:[/b] It is not recommended to use this setting together with [member rendering/2d/snap/snap_2d_transforms_to_pixel], as movement may appear even less smooth. Prefer only enabling that setting instead.
 		</member>
+		<member name="rendering/anti_aliasing/cas/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], AMD FidelityFX Contrast Adaptive Sharpening (CAS) runs after tonemapping and screen-space antialiasing. It sharpens each pixel by an amount that adapts to the local contrast, so edges that are already sharp ring less. When the 3D scene renders below the viewport size with bilinear scaling, CAS also performs the upscale, up to 4 times the pixel count. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method. CAS does not run when [member Viewport.scaling_3d_mode] is FSR 1.0 (which sharpens with its own RCAS pass) or MetalFX spatial, when the viewport uses [member Viewport.use_hdr_2d], when the 3D scene renders above the viewport size or below a quarter of its pixel count, or when the viewport is smaller than 8 pixels on either side.
+		</member>
+		<member name="rendering/anti_aliasing/cas/sharpness" type="float" setter="" getter="" default="0.0">
+			The sharpening strength of [member rendering/anti_aliasing/cas/enabled]. [code]0.0[/code] is the default strength with the least ringing, [code]1.0[/code] is the strongest. Can be changed at run-time.
+		</member>
 		<member name="rendering/anti_aliasing/quality/garden_taa" type="bool" setter="" getter="" default="false">
 			If [code]true[/code] and [member rendering/anti_aliasing/quality/temporal_transition_metadata] is enabled, temporal antialiasing uses the transition mask and object ID that surfaces write to the velocity buffer ([code]TEMPORAL_MASK[/code] and [code]TEMPORAL_ID[/code] in spatial shaders). Where a pixel or the front-most pixel around it is masked, the history is reprojected with the velocity of that front-most pixel and neither a change in velocity nor a change in brightness reduces how much history is kept, so a dithered cross-fade (such as [member rendering/visibility/dithered_instance_fade] with its per-frame noise) averages into a blend. Where the current and the reprojected object IDs are both non-zero and differ, the history is discarded. The closest velocity in each 3×3 neighborhood is taken from the nearest surface.
 			Without [member rendering/anti_aliasing/quality/temporal_transition_metadata], this setting has no effect. Can be changed at run-time.
@@ -2976,6 +2983,36 @@
 		<member name="rendering/environment/auto_exposure/debug_log_hdr" type="bool" setter="" getter="" default="false">
 			Debug only, used with [member rendering/environment/auto_exposure/debug_log]. Also reads back the HDR scene buffer every frame (this stalls the GPU, so frame times are not representative) and adds to the log line the number of NaN, infinite and very large values, the mean of the largest color channel over the finite pixels, and the same mean over every pixel without the highlight limit, which is what the reduction measures. The covered share is always 1, because the reduction measures the whole frame.
 		</member>
+		<member name="rendering/environment/cortao/backface_boost" type="float" setter="" getter="" default="0.0">
+			How much CORTAO enlarges occluders it classifies as back-facing, which reduces light bleeding through thin surfaces. [code]0.0[/code] is the most accurate on average; [code]1.0[/code] gives the most contrast but can overshadow staircase-shaped geometry. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/backface_threshold" type="float" setter="" getter="" default="0.5">
+			Threshold CORTAO uses to classify an occluder as front-facing or back-facing. Lower values reduce light bleeding through thin surfaces but add self-occlusion; higher values reduce self-occlusion but lighten the occlusion behind thin surfaces. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/filter" type="int" setter="" getter="" default="2">
+			Depth and normal aware filter applied to the CORTAO result. [code]Disabled[/code] uses the raw result, [code]Small[/code] gathers 5 times per 2×2 pixel block and [code]Large[/code] gathers 13 times. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/filter_depth_sensitivity" type="float" setter="" getter="" default="512.0">
+			Depth sensitivity of the CORTAO filter. Higher values blur less across depth discontinuities; the filter compensates for the depth slope. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code] and [member rendering/environment/cortao/filter] is not [code]Disabled[/code].
+		</member>
+		<member name="rendering/environment/cortao/filter_normal_sensitivity" type="float" setter="" getter="" default="128.0">
+			Normal sensitivity of the CORTAO filter. Higher values blur less across normal discontinuities. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code] and [member rendering/environment/cortao/filter] is not [code]Disabled[/code].
+		</member>
+		<member name="rendering/environment/cortao/filter_symmetry" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the CORTAO filter uses centered kernel weights, which keeps contact shadows sharp but filters less near edges. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code] and [member rendering/environment/cortao/filter] is not [code]Disabled[/code].
+		</member>
+		<member name="rendering/environment/cortao/max_slope_compensation" type="float" setter="" getter="" default="4.0">
+			How much CORTAO may enlarge occluders on surfaces seen at a grazing angle. [code]1.0[/code] applies no compensation. Higher values give a more view-independent result but can pop as surfaces approach 90 degrees. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/mip_bias" type="float" setter="" getter="" default="-4.0">
+			Mip level bias used when CORTAO samples its packed depth and normal pyramid. Lower values are more stable and accurate but can thrash the cache and cost more; values closer to [code]0.0[/code] are faster but can flicker and self-occlude. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/quality" type="int" setter="" getter="" default="2">
+			Number of samples per pixel CORTAO takes: 8, 12, 16 or 24. Each sample tests a circular occluder against 16 rays through a lookup table. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
+		<member name="rendering/environment/cortao/screen_radius" type="float" setter="" getter="" default="0.2">
+			Largest screen-space radius CORTAO samples, as a fraction of the screen height. The world-space radius is [member Environment.ao_radius]; this limit keeps nearby surfaces from sampling most of the screen. Only used when [member rendering/environment/ao/backend] is [code]CORTAO[/code].
+		</member>
 		<member name="rendering/environment/defaults/default_clear_color" type="Color" setter="" getter="" default="Color(0.3, 0.3, 0.3, 1)">
 			Default background clear color. Overridable per [Viewport] using its [Environment]. See [member Environment.background_mode] and [member Environment.background_color] in particular. To change this default color programmatically, use [method RenderingServer.set_default_clear_color].
 		</member>
@@ -2993,19 +3030,22 @@
 			Lower-end override for [member rendering/environment/glow/upscale_mode] on mobile devices, due to performance concerns or driver support.
 		</member>
 		<member name="rendering/environment/gtao/bent_normals" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], the GTAO backend also computes a bent normal per pixel. Materials without their own bent normal map then use it for cone-based specular occlusion. Only used when [member rendering/environment/ssao/backend] is [code]GTAO[/code].
+			If [code]true[/code], the GTAO backend also computes a bent normal per pixel. Materials without their own bent normal map then use it for cone-based specular occlusion. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
 		</member>
 		<member name="rendering/environment/gtao/denoise_passes" type="int" setter="" getter="" default="2">
-			Number of edge-aware denoise passes applied to the GTAO term. [code]0[/code] disables the blur but still resolves the term. Only used when [member rendering/environment/ssao/backend] is [code]GTAO[/code].
+			Number of edge-aware denoise passes applied to the GTAO term. [code]0[/code] disables the blur but still resolves the term. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
 		</member>
 		<member name="rendering/environment/gtao/half_size" type="bool" setter="" getter="" default="true" keywords="resolution">
-			If [code]true[/code], GTAO is computed at half resolution from its own depth pyramid and upsampled with depth and normal aware weights. Only used when [member rendering/environment/ssao/backend] is [code]GTAO[/code].
+			If [code]true[/code], GTAO is computed at half resolution from its own depth pyramid and upsampled with depth and normal aware weights. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
 		</member>
 		<member name="rendering/environment/gtao/slices" type="int" setter="" getter="" default="3">
-			Number of horizon slices per pixel used by GTAO. Only used when [member rendering/environment/ssao/backend] is [code]GTAO[/code].
+			Number of horizon slices per pixel used by GTAO. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
 		</member>
 		<member name="rendering/environment/gtao/steps" type="int" setter="" getter="" default="3">
-			Number of depth samples per slice side used by GTAO. Only used when [member rendering/environment/ssao/backend] is [code]GTAO[/code].
+			Number of depth samples per slice side used by GTAO. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
+		</member>
+		<member name="rendering/environment/gtao/thin_occluder_compensation" type="float" setter="" getter="" default="0.0">
+			How much GTAO discounts samples whose view depth differs from the shaded pixel's, in front or behind, so thin objects such as grass blades darken the surface behind them less. Higher values lighten the occlusion those objects cast, and also the occlusion thick objects cast on surfaces some way behind them. Clamped to the range [code]0.0[/code] to [code]0.7[/code]. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
 		</member>
 		<member name="rendering/environment/local_exposure/edge_range" type="float" setter="" getter="" default="1.0">
 			For the [code]Edge-Checked Blur[/code] method of [member rendering/environment/local_exposure/method]: the distance, in stops, between a pixel's own luminance and the blurred base at which the pixel starts to follow its own luminance instead of the base. At twice this distance the base is ignored. Lower values protect edges more and adapt less across them.
@@ -3052,67 +3092,67 @@
 		<member name="rendering/environment/screen_space_reflection/stochastic/temporal" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the stochastic screen-space reflection backend accumulates its result over frames. The history follows the reflected hit point, is clamped to the local variance of the current rays and is reset by [member rendering/anti_aliasing/quality/history_reset_serial] and exposure changes.
 		</member>
-		<member name="rendering/environment/ssao/adaptive_target" type="float" setter="" getter="" default="0.5">
-			Quality target to use when [member rendering/environment/ssao/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance.
+		<member name="rendering/environment/assao/adaptive_target" type="float" setter="" getter="" default="0.5">
+			Quality target to use when [member rendering/environment/assao/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance.
 		</member>
-		<member name="rendering/environment/ssao/backend" type="int" setter="" getter="" default="0">
-			Selects the screen-space ambient occlusion implementation. [code]ASSAO[/code] is the default adaptive SSAO. [code]GTAO[/code] uses ground-truth ambient occlusion (Intel XeGTAO) with the settings in [code]rendering/environment/gtao[/code]; [member Environment.ssao_radius] is its world-space radius, and [member Environment.ssao_intensity] and [member Environment.ssao_power] scale its final power. Orthographic cameras always use ASSAO.
+		<member name="rendering/environment/ao/backend" type="int" setter="" getter="" default="0">
+			Selects the screen-space ambient occlusion implementation. [code]ASSAO[/code] is the default adaptive SSAO. [code]GTAO[/code] uses ground-truth ambient occlusion (Intel XeGTAO) with the settings in [code]rendering/environment/gtao[/code]; [member Environment.ao_radius] is its world-space radius, and [member Environment.ao_intensity] and [member Environment.ao_power] scale its final power. [code]CORTAO[/code] uses circular occluder ray-traced ambient occlusion at full resolution with the settings in [code]rendering/environment/cortao[/code]; [member Environment.ao_radius] is its world-space radius, and [member Environment.ao_intensity] and [member Environment.ao_power] scale its final power, which is [code]1.0[/code] at their defaults. Orthographic cameras always use ASSAO.
 		</member>
-		<member name="rendering/environment/ssao/blur_passes" type="int" setter="" getter="" default="2">
+		<member name="rendering/environment/assao/blur_passes" type="int" setter="" getter="" default="2">
 			Number of blur passes to use when computing screen-space ambient occlusion. A higher number will result in a smoother look, but will be slower to compute and will have less high-frequency detail.
 		</member>
-		<member name="rendering/environment/ssao/fadeout_from" type="float" setter="" getter="" default="50.0">
+		<member name="rendering/environment/assao/fadeout_from" type="float" setter="" getter="" default="50.0">
 			Distance at which the screen-space ambient occlusion effect starts to fade out. Use this hide ambient occlusion from far away.
 		</member>
-		<member name="rendering/environment/ssao/fadeout_to" type="float" setter="" getter="" default="300.0">
+		<member name="rendering/environment/assao/fadeout_to" type="float" setter="" getter="" default="300.0">
 			Distance at which the screen-space ambient occlusion is fully faded out. Use this hide ambient occlusion from far away.
 		</member>
-		<member name="rendering/environment/ssao/half_size" type="bool" setter="" getter="" default="true" keywords="resolution">
+		<member name="rendering/environment/assao/half_size" type="bool" setter="" getter="" default="true" keywords="resolution">
 			If [code]true[/code], screen-space ambient occlusion will be rendered at half size and then upscaled before being added to the scene. This is significantly faster but may miss small details. If [code]false[/code], screen-space ambient occlusion will be rendered at full size.
 		</member>
-		<member name="rendering/environment/ssao/quality" type="int" setter="" getter="" default="2">
-			Sets the quality of the screen-space ambient occlusion effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssao/adaptive_target] setting.
+		<member name="rendering/environment/assao/quality" type="int" setter="" getter="" default="2">
+			Sets the quality of the screen-space ambient occlusion effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/assao/adaptive_target] setting.
 		</member>
-		<member name="rendering/environment/ssil/adaptive_target" type="float" setter="" getter="" default="0.5">
-			Quality target to use when [member rendering/environment/ssil/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance. When using the adaptive target, the performance cost scales with the complexity of the scene.
+		<member name="rendering/environment/ssgi/adaptive_target" type="float" setter="" getter="" default="0.5">
+			Quality target to use when [member rendering/environment/ssgi/quality] is set to [code]Ultra[/code]. A value of [code]0.0[/code] provides a quality and speed similar to [code]Medium[/code] while a value of [code]1.0[/code] provides much higher quality than any of the other settings at the cost of performance. When using the adaptive target, the performance cost scales with the complexity of the scene.
 		</member>
-		<member name="rendering/environment/ssil/backend" type="int" setter="" getter="" default="0">
-			Screen-space indirect lighting backend. [b]Gather[/b] is the original SSIL. [b]Traced[/b] traces cosine-distributed rays through the depth buffer (SSGI), reads the previous frame's bounce source and leaves rays that do not find a valid hit to the fallback ambient light. Traced needs [member rendering/environment/screen_space_lighting/legacy_last_frame_source] off and no MSAA; otherwise Gather is used. The trace distance is [member Environment.ssil_radius].
+		<member name="rendering/environment/ssgi/backend" type="int" setter="" getter="" default="0">
+			Screen-space indirect lighting backend. [b]Gather[/b] is the original SSIL. [b]Traced[/b] traces cosine-distributed rays through the depth buffer (SSGI), reads the previous frame's bounce source and leaves rays that do not find a valid hit to the fallback ambient light. Traced needs [member rendering/environment/screen_space_lighting/legacy_last_frame_source] off and no MSAA; otherwise Gather is used. The trace distance is [member Environment.ssgi_radius].
 		</member>
-		<member name="rendering/environment/ssil/blur_passes" type="int" setter="" getter="" default="4">
+		<member name="rendering/environment/ssgi/blur_passes" type="int" setter="" getter="" default="4">
 			Number of blur passes to use when computing screen-space indirect lighting. A higher number will result in a smoother look, but will be slower to compute and will have less high-frequency detail.
 		</member>
-		<member name="rendering/environment/ssil/fadeout_from" type="float" setter="" getter="" default="50.0">
+		<member name="rendering/environment/ssgi/fadeout_from" type="float" setter="" getter="" default="50.0">
 			Distance at which the screen-space indirect lighting effect starts to fade out. Use this to hide screen-space indirect lighting from far away.
 		</member>
-		<member name="rendering/environment/ssil/fadeout_to" type="float" setter="" getter="" default="300.0">
+		<member name="rendering/environment/ssgi/fadeout_to" type="float" setter="" getter="" default="300.0">
 			Distance at which the screen-space indirect lighting is fully faded out. Use this to hide screen-space indirect lighting from far away.
 		</member>
-		<member name="rendering/environment/ssil/half_size" type="bool" setter="" getter="" default="true" keywords="resolution">
+		<member name="rendering/environment/ssgi/half_size" type="bool" setter="" getter="" default="true" keywords="resolution">
 			If [code]true[/code], screen-space indirect lighting will be rendered at half size and then upscaled before being added to the scene. This is significantly faster but may miss small details and may result in some objects appearing to glow at their edges.
 		</member>
-		<member name="rendering/environment/ssil/quality" type="int" setter="" getter="" default="2">
-			Sets the quality of the screen-space indirect lighting effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssil/adaptive_target] setting.
+		<member name="rendering/environment/ssgi/quality" type="int" setter="" getter="" default="2">
+			Sets the quality of the screen-space indirect lighting effect. Higher values take more samples and so will result in better quality, at the cost of performance. Setting to [code]Ultra[/code] will use the [member rendering/environment/ssgi/adaptive_target] setting.
 		</member>
-		<member name="rendering/environment/ssil/traced/firefly_luminance" type="float" setter="" getter="" default="32.0">
+		<member name="rendering/environment/ssgi/traced/firefly_luminance" type="float" setter="" getter="" default="32.0">
 			Largest luminance, at the display exposure, of a single traced hit sample before it is scaled down. Limits fireflies from small bright surfaces.
 		</member>
-		<member name="rendering/environment/ssil/traced/half_size" type="bool" setter="" getter="" default="true">
+		<member name="rendering/environment/ssgi/traced/half_size" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the traced backend traces at half resolution and resolves at full resolution.
 		</member>
-		<member name="rendering/environment/ssil/traced/history_frames" type="int" setter="" getter="" default="32">
+		<member name="rendering/environment/ssgi/traced/history_frames" type="int" setter="" getter="" default="32">
 			Maximum number of frames the traced backend accumulates.
 		</member>
-		<member name="rendering/environment/ssil/traced/max_steps" type="int" setter="" getter="" default="48">
+		<member name="rendering/environment/ssgi/traced/max_steps" type="int" setter="" getter="" default="48">
 			Maximum hierarchical depth steps per traced ray. A ray that runs out of steps counts as unknown and uses the fallback.
 		</member>
-		<member name="rendering/environment/ssil/traced/rays_per_pixel" type="int" setter="" getter="" default="1">
+		<member name="rendering/environment/ssgi/traced/rays_per_pixel" type="int" setter="" getter="" default="1">
 			Rays traced per trace pixel each frame by the traced backend.
 		</member>
-		<member name="rendering/environment/ssil/traced/temporal" type="bool" setter="" getter="" default="true">
+		<member name="rendering/environment/ssgi/traced/temporal" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the traced backend accumulates its result over frames with history rejection on disocclusion. Reset by [member rendering/anti_aliasing/quality/history_reset_serial].
 		</member>
-		<member name="rendering/environment/ssil/traced/thickness" type="float" setter="" getter="" default="0.5">
+		<member name="rendering/environment/ssgi/traced/thickness" type="float" setter="" getter="" default="0.5">
 			Assumed thickness in meters of surfaces in the depth buffer for the traced backend. A ray passing further behind a surface than this does not hit it.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale" type="float" setter="" getter="" default="0.01">
@@ -3386,6 +3426,12 @@
 		</member>
 		<member name="rendering/global_illumination/ray_scene/alpha_mode" type="int" setter="" getter="" default="0">
 			How a cut-out hit is decided. [code]0[/code] (Stochastic) accepts a triangle where the layer coverage is larger than a random value per ray, which keeps the open share in expectation. [code]1[/code] (Threshold) accepts it where the coverage is at least one half, which is deterministic but can close holes narrower than about one layer texel. Read when the trace shaders are created, so a change needs a restart.
+		</member>
+		<member name="rendering/global_illumination/ray_scene/emitter_instance" type="int" setter="" getter="" default="-1">
+		Debug filter for the traced emissive triangles: when negative (default) every emitter instance is kept, and when zero or more only the emitters of that instance reach the consumers of the ray scene, so a single bulb can be isolated for a shadow test. The kept triangle count is printed with the census. Read on every ray scene update.
+		</member>
+		<member name="rendering/global_illumination/ray_scene/proxy_emitters" type="int" setter="" getter="" default="0">
+		Selects how the traced emissive triangles of instances that carry a derived-light proxy are offered to a sampling consumer. [b]Skip[/b] (default) stamps them with the proxied flag and the consumer skips them, so the derived proxy light is the only representation. [b]Trace[/b] keeps the flag but tells the consumer to sample them anyway: the high-tier state where the proxy lights are off and the shadowed traced emitter is the only representation. Read on every ray scene update.
 		</member>
 		<member name="rendering/global_illumination/ray_scene/alpha_test" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the rays of the DDGI, surfel and per-pixel ray-traced GI traces, including the shadow rays they trace, and the rays of the ReSTIR GI module read alpha-tested materials as cut-outs: each triangle of such a surface is hit or passed per ray, from a coverage layer made from its alpha texture. A material is alpha-tested when its shader declares [code]alpha_scissor_threshold[/code], or sets [code]alpha_test[/code] with [code]alpha_threshold[/code]. If [code]false[/code] (default), every surface is solid. The texture coordinates, the store and the alpha-capable trace shaders exist either way, so the setting can be changed while running: it is read on every ray scene update, the store keeps filling while it is off, and a change resets the DDGI and surfel histories. The software and hardware backends apply the same test. In Stochastic [member rendering/global_illumination/ray_scene/alpha_mode], a ray that tests a stored sample again draws a new random value on a partly covered texel unless it reuses the seed that made the sample. The ReSTIR GI module's re-tests (visibility, fresh radiance and replay) reuse it, so a sample that stopped on a partly covered texel is found again and cut-out edges are not darkened by the re-test. Threshold mode gives the same answer every time. The ray-traced direct shadows of [member rendering/global_illumination/direct/enabled] do not use cut-outs yet: their shadow rays treat every cut-out surface as solid.
@@ -3715,10 +3761,13 @@
 			If [code]true[/code], the horizon fade of the sky, local probes and clear coat reflections uses the geometric surface normal instead of the shading normal, so normal-mapped surfaces do not reflect from below the surface.
 		</member>
 		<member name="rendering/reflections/ssr_coat_match" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], the clear coat lobe only takes the global illumination rough specular fill and screen-space reflections in proportion to how well the coat roughness matches the base roughness. Where the coat reflects the ground below the horizon, it takes them in full.
+			If [code]true[/code], the clear coat lobe only takes the global illumination rough specular fill and screen-space reflections in proportion to how well the coat roughness matches the base roughness. For screen-space reflections the match is symmetric, so a coat lobe wider than the base lobe keeps its own wider reflection instead of taking the sharper screen-space one. Where the coat reflects the ground below the horizon, it takes the fill in full, and takes the screen-space reflections in full when the coat lobe is no wider than the base lobe.
 		</member>
 		<member name="rendering/reflections/blend_fill_skip" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], alpha-blended surfaces do not read the global illumination rough specular fill, which holds the opaque surface behind them.
+		</member>
+		<member name="rendering/reflections/transparent_ssr" type="bool" setter="" getter="" default="true">
+			If [code]true[/code] and screen-space reflections are enabled in the [Environment], alpha-blended surfaces such as glass and windows trace their own screen-space reflection against a copy of the opaque color and depth buffers taken before the transparent pass. Where the trace misses, the reflection probe and sky reflection remain. This adds one screen color copy with mipmaps and one depth copy per frame whenever transparent surfaces are drawn.
 		</member>
 		<member name="rendering/reflections/reflection_atlas/priority_fast_filter" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a [ReflectionProbe] whose priority set with [method RenderingServer.reflection_probe_set_priority] is not zero filters all its roughness levels in a single frame the first time it is captured, so it appears about one frame after the capture instead of after one frame per roughness level. This makes that frame more expensive. Probes that are already in the atlas are not affected.

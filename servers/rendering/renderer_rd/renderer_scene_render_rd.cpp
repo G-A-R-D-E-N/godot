@@ -622,6 +622,12 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 #endif
 		}
 	}
+	if (can_use_effects && !spatial_upscaler && cas && GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/cas/enabled") && !texture_storage->render_target_is_using_hdr(rb->get_render_target())) {
+		Size2i cas_source_size = use_upscaled_texture ? target_size : rb->get_internal_size();
+		if (RendererRD::CAS::supports_sizes(cas_source_size, target_size) && (cas_source_size == target_size || scale_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST)) {
+			spatial_upscaler = cas;
+		}
+	}
 
 	bool use_fxaa = rb->get_screen_space_aa() == RSE::VIEWPORT_SCREEN_SPACE_AA_FXAA;
 	bool use_smaa = smaa && rb->get_screen_space_aa() == RSE::VIEWPORT_SCREEN_SPACE_AA_SMAA;
@@ -1071,7 +1077,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 
 		RID dest_fb;
 		if (using_scaling_pass) {
-			rb->create_texture(SNAME("SMAA"), SNAME("destination"), rb->get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, Size2i(), 0, 1, true, true);
+			rb->create_texture(SNAME("SMAA"), SNAME("destination"), rb->get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, color_size, 0, 1, true, true);
 		}
 		if (rb->get_view_count() > 1) {
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
@@ -1091,7 +1097,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			RID source_texture = rb->get_texture(SNAME("Tonemapper"), SNAME("destination"));
 
 			if (using_scaling_pass) {
-				RID dest_texture = rb->create_texture(SNAME("SMAA"), SNAME("destination"), rb->get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, Size2i(), 0, 1, true, true);
+				RID dest_texture = rb->create_texture(SNAME("SMAA"), SNAME("destination"), rb->get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT, RD::TEXTURE_SAMPLES_1, color_size, 0, 1, true, true);
 				dest_fb = FramebufferCacheRD::get_singleton()->get_cache(dest_texture);
 			} else {
 				if (dest_is_msaa_2d) {
@@ -1292,8 +1298,8 @@ bool RendererSceneRenderRD::_debug_draw_can_use_effects(RSE::ViewportDebugDraw p
 		case RSE::VIEWPORT_DEBUG_DRAW_MOTION_VECTORS:
 		// Modes that draws a buffer over viewport needs camera effects because if the buffer is not available it will be equivalent to normal draw mode.
 		case RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER:
-		case RSE::VIEWPORT_DEBUG_DRAW_SSAO:
-		case RSE::VIEWPORT_DEBUG_DRAW_SSIL:
+		case RSE::VIEWPORT_DEBUG_DRAW_AO:
+		case RSE::VIEWPORT_DEBUG_DRAW_SSGI:
 		case RSE::VIEWPORT_DEBUG_DRAW_SDFGI:
 		case RSE::VIEWPORT_DEBUG_DRAW_GI_BUFFER:
 		case RSE::VIEWPORT_DEBUG_DRAW_OCCLUDERS:
@@ -1814,13 +1820,16 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 
 	Color clear_color;
 	if (p_render_buffers.is_valid() && p_reflection_probe.is_null()) {
-		if (is_dynamic_gi_supported() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+		if (is_dynamic_gi_supported() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && !gi_hold) {
 			ddgi.update(rb, p_camera_data->main_transform.origin);
 			surfel_gi.update(rb, RendererRD::RayScene::get_singleton()->get_anchor(), p_camera_data->main_projection, p_camera_data->main_transform, rb->get_internal_size());
 		}
 		clear_color = texture_storage->render_target_get_clear_request_color(rb->get_render_target());
 		float exposure_normalization = is_using_physical_light_units() && p_camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) : 1.0f;
 		rb->update_history_reset(RSG::rasterizer->get_frame_number(), GLOBAL_GET_CACHED(int, "rendering/anti_aliasing/quality/history_reset_serial"), exposure_normalization);
+		if (gi_hold_history_cut) {
+			rb->cut_history();
+		}
 	} else {
 		clear_color = RSG::texture_storage->get_default_clear_color();
 	}
@@ -2209,6 +2218,7 @@ void RendererSceneRenderRD::init() {
 	}
 	if (can_use_storage) {
 		fsr = memnew(RendererRD::FSR);
+		cas = memnew(RendererRD::CAS);
 	}
 #ifdef METAL_ENABLED
 	mfx_spatial = memnew(RendererRD::MFXSpatialEffect);
@@ -2230,6 +2240,7 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 	memdelete(tone_mapper);
 	memdelete(vrs);
 	memdelete(fsr);
+	memdelete(cas);
 #ifdef METAL_ENABLED
 	memdelete(mfx_spatial);
 #endif

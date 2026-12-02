@@ -688,6 +688,19 @@ void MeshStorage::mesh_surface_set_material(RID p_mesh, int p_surface, RID p_mat
 	mesh->material_cache.clear();
 }
 
+void MeshStorage::mesh_surface_set_indirect_draw(RID p_mesh, int p_surface, RID p_indirect_buffer, uint32_t p_offset, RID p_count_buffer, uint32_t p_count_offset, uint32_t p_max_draw_count, uint32_t p_stride) {
+	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+	ERR_FAIL_NULL(mesh);
+	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
+	Mesh::Surface *s = mesh->surfaces[p_surface];
+	s->indirect_buffer = p_indirect_buffer;
+	s->indirect_offset = p_offset;
+	s->indirect_count_buffer = p_count_buffer;
+	s->indirect_count_offset = p_count_offset;
+	s->indirect_max_draw_count = p_max_draw_count;
+	s->indirect_stride = p_stride;
+}
+
 RID MeshStorage::mesh_surface_get_material(RID p_mesh, int p_surface) const {
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, RID());
@@ -2244,6 +2257,32 @@ RID MeshStorage::_multimesh_get_buffer_rd_rid(RID p_multimesh) const {
 	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
 	ERR_FAIL_NULL_V(multimesh, RID());
 	return multimesh->buffer;
+}
+
+bool MeshStorage::multimesh_gpu_write_begin(RID p_multimesh, RID &r_buffer, uint32_t &r_current_offset, uint32_t &r_previous_offset, uint32_t &r_stride) {
+	MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);
+	ERR_FAIL_NULL_V(multimesh, false);
+	if (multimesh->instances == 0 || multimesh->buffer.is_null() || !multimesh->data_cache.is_empty()) {
+		return false;
+	}
+	bool uses_motion_vectors = (RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
+	if (uses_motion_vectors) {
+		_multimesh_enable_motion_vectors(multimesh);
+	}
+	if (multimesh->motion_vectors_enabled) {
+		uint32_t frame = RSG::rasterizer->get_frame_number();
+		if (multimesh->motion_vectors_last_change != frame) {
+			multimesh->motion_vectors_previous_offset = multimesh->motion_vectors_current_offset;
+			multimesh->motion_vectors_current_offset = multimesh->instances - multimesh->motion_vectors_current_offset;
+			multimesh->motion_vectors_last_change = frame;
+		}
+	}
+	multimesh->buffer_set = true;
+	r_buffer = multimesh->buffer;
+	r_current_offset = multimesh->motion_vectors_current_offset;
+	r_previous_offset = multimesh->motion_vectors_enabled ? multimesh->motion_vectors_previous_offset : multimesh->motion_vectors_current_offset;
+	r_stride = multimesh->stride_cache;
+	return true;
 }
 
 Vector<float> MeshStorage::_multimesh_get_buffer(RID p_multimesh) const {

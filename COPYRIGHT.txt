@@ -222,6 +222,11 @@ Comment: AccessKit
 Copyright: 2023, The AccessKit Authors.
 License: Expat
 
+Files: thirdparty/amd-cas/*
+Comment: AMD FidelityFX Contrast Adaptive Sharpening
+Copyright: 2017-2020, Advanced Micro Devices, Inc.
+License: Expat
+
 Files: thirdparty/amd-fsr/*
 Comment: AMD FidelityFX Super Resolution
 Copyright: 2021, Advanced Micro Devices, Inc.
@@ -261,6 +266,11 @@ Files: thirdparty/clipper2/*
 Comment: Clipper2
 Copyright: 2010-2025, Angus Johnson
 License: BSL-1.0
+
+Files: thirdparty/cortao/*
+Comment: CORTAO
+Copyright: 2026, Daniel Isheden
+License: Expat
 
 Files: thirdparty/cvtt/*
 Comment: Convection Texture Tools Stand-Alone Kernels

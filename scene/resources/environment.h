@@ -258,7 +258,10 @@ protected:
 	void _validate_property(PropertyInfo &p_property) const;
 #ifndef DISABLE_DEPRECATED
 	// Kept for compatibility from 3.x to 4.0.
+	static void _bind_compatibility_methods();
 	bool _set(const StringName &p_name, const Variant &p_value);
+	bool _get(const StringName &p_name, Variant &r_ret) const;
+	static String _ao_compat_name(const String &p_name);
 #endif
 
 public:
@@ -325,36 +328,36 @@ public:
 	float get_ssr_depth_tolerance() const;
 
 	// SSAO
-	void set_ssao_enabled(bool p_enabled);
-	bool is_ssao_enabled() const;
-	void set_ssao_radius(float p_radius);
-	float get_ssao_radius() const;
-	void set_ssao_intensity(float p_intensity);
-	float get_ssao_intensity() const;
-	void set_ssao_power(float p_power);
-	float get_ssao_power() const;
-	void set_ssao_detail(float p_detail);
-	float get_ssao_detail() const;
-	void set_ssao_horizon(float p_horizon);
-	float get_ssao_horizon() const;
-	void set_ssao_sharpness(float p_sharpness);
-	float get_ssao_sharpness() const;
-	void set_ssao_direct_light_affect(float p_direct_light_affect);
-	float get_ssao_direct_light_affect() const;
-	void set_ssao_ao_channel_affect(float p_ao_channel_affect);
-	float get_ssao_ao_channel_affect() const;
+	void set_ao_enabled(bool p_enabled);
+	bool is_ao_enabled() const;
+	void set_ao_radius(float p_radius);
+	float get_ao_radius() const;
+	void set_ao_intensity(float p_intensity);
+	float get_ao_intensity() const;
+	void set_ao_power(float p_power);
+	float get_ao_power() const;
+	void set_ao_detail(float p_detail);
+	float get_ao_detail() const;
+	void set_ao_horizon(float p_horizon);
+	float get_ao_horizon() const;
+	void set_ao_sharpness(float p_sharpness);
+	float get_ao_sharpness() const;
+	void set_ao_light_affect(float p_direct_light_affect);
+	float get_ao_light_affect() const;
+	void set_ao_channel_affect(float p_ao_channel_affect);
+	float get_ao_channel_affect() const;
 
 	// SSIL
-	void set_ssil_enabled(bool p_enabled);
-	bool is_ssil_enabled() const;
-	void set_ssil_radius(float p_radius);
-	float get_ssil_radius() const;
-	void set_ssil_intensity(float p_intensity);
-	float get_ssil_intensity() const;
-	void set_ssil_sharpness(float p_sharpness);
-	float get_ssil_sharpness() const;
-	void set_ssil_normal_rejection(float p_normal_rejection);
-	float get_ssil_normal_rejection() const;
+	void set_ssgi_enabled(bool p_enabled);
+	bool is_ssgi_enabled() const;
+	void set_ssgi_radius(float p_radius);
+	float get_ssgi_radius() const;
+	void set_ssgi_intensity(float p_intensity);
+	float get_ssgi_intensity() const;
+	void set_ssgi_sharpness(float p_sharpness);
+	float get_ssgi_sharpness() const;
+	void set_ssgi_normal_rejection(float p_normal_rejection);
+	float get_ssgi_normal_rejection() const;
 
 	// SDFGI
 	void set_sdfgi_enabled(bool p_enabled);

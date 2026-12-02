@@ -117,7 +117,7 @@ void CameraAttributes::_update_auto_exposure_response() {
 }
 
 void CameraAttributes::set_auto_exposure_meter(AutoExposureMeter p_meter) {
-	ERR_FAIL_INDEX(p_meter, AUTO_EXPOSURE_METER_LOG_HISTOGRAM + 1);
+	ERR_FAIL_INDEX((int)p_meter, (int)AUTO_EXPOSURE_METER_LOG_HISTOGRAM + 1);
 	auto_exposure_meter = p_meter;
 	_update_auto_exposure_meter();
 }

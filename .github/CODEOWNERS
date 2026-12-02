@@ -538,4 +538,12 @@ SCsub                                         @godotengine/buildsystem
 /modules/gi_restir_di/**/*.py                   @NomadsReach @godotengine/buildsystem
 /modules/gi_restir_di/**/SCsub                  @NomadsReach @godotengine/buildsystem
 /modules/gi_restir_di/tests/                    @NomadsReach @godotengine/tests
+/modules/garden_fx/                             @NomadsReach
+/modules/garden_fx/**/*.py                      @NomadsReach @godotengine/buildsystem
+/modules/garden_fx/**/SCsub                     @NomadsReach @godotengine/buildsystem
+/modules/garden_fx/tests/                       @NomadsReach @godotengine/tests
+/modules/garden_media/                          @NomadsReach
+/modules/garden_media/**/*.py                   @NomadsReach @godotengine/buildsystem
+/modules/garden_media/**/SCsub                  @NomadsReach @godotengine/buildsystem
+/modules/garden_media/tests/                    @NomadsReach @godotengine/tests
 /docs/code-notes/                               @NomadsReach

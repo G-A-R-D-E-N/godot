@@ -32,6 +32,7 @@
 
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/effects/bokeh_dof.h"
+#include "servers/rendering/renderer_rd/effects/cas.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
 #include "servers/rendering/renderer_rd/effects/debug_effects.h"
 #include "servers/rendering/renderer_rd/effects/fsr.h"
@@ -71,6 +72,7 @@ protected:
 	RendererRD::SMAA *smaa = nullptr;
 	RendererRD::ToneMapper *tone_mapper = nullptr;
 	RendererRD::FSR *fsr = nullptr;
+	RendererRD::CAS *cas = nullptr;
 	RendererRD::VRS *vrs = nullptr;
 	RendererRD::Resolve *resolve_effects = nullptr;
 #ifdef METAL_ENABLED
@@ -135,6 +137,8 @@ protected:
 
 private:
 	RSE::ViewportDebugDraw debug_draw = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
+	bool gi_hold = false;
+	bool gi_hold_history_cut = false;
 	static RendererSceneRenderRD *singleton;
 
 	/* Shadow atlas */
@@ -367,6 +371,11 @@ public:
 	_FORCE_INLINE_ RSE::ViewportDebugDraw get_debug_draw_mode() const {
 		return debug_draw;
 	}
+	virtual void set_gi_hold(bool p_hold, bool p_history_cut) override {
+		gi_hold = p_hold;
+		gi_hold_history_cut = p_history_cut;
+	}
+	virtual bool get_gi_hold() const override { return gi_hold; }
 
 	virtual void set_time(double p_time, double p_step) override;
 
