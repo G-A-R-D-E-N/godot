@@ -56,6 +56,8 @@ public:
 	static constexpr uint32_t TAU_SLOTS = LAMP_SLOTS + 1;
 	static constexpr uint32_t MAX_VIEW_INSTANCES = 256;
 	static constexpr uint32_t VIEW_IN_FRUSTUM = 1;
+	static constexpr uint32_t MS_SHARED_MAX_CELLS = 14 * 14 * 14;
+	static constexpr uint32_t MS_INIT_THREADS = 64;
 
 	struct InstanceGPU {
 		float local_to_world[12];
@@ -144,6 +146,8 @@ public:
 		MARCH_VARIANT_MULTISCATTER,
 		MARCH_VARIANT_MARCH_LOW,
 		MARCH_VARIANT_UPSAMPLE,
+		MARCH_VARIANT_MULTISCATTER_INIT,
+		MARCH_VARIANT_MULTISCATTER_SOLVE,
 		MARCH_VARIANT_MAX,
 	};
 
@@ -178,6 +182,7 @@ public:
 		bool multi_scatter_grid = true;
 		uint32_t multi_scatter_grid_cells = 12;
 		uint32_t multi_scatter_grid_iterations = 32;
+		bool multi_scatter_grid_split = true;
 		uint32_t march_downscale = 2;
 		float march_depth_sharpness = 32.0f;
 		float march_edge_similarity = 0.25f;

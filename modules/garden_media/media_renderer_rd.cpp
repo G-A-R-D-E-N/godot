@@ -97,6 +97,7 @@ void MediaRendererRD::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_cells"), PROPERTY_HINT_RANGE, "4,16,1"), 12);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_iterations"), PROPERTY_HINT_RANGE, "1,128,1"), 32);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_threads"), PROPERTY_HINT_RANGE, "64,256,64"), 256);
+	GLOBAL_DEF(GARDEN_MEDIA_SETTING("multi_scatter_grid_split"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("march_downscale"), PROPERTY_HINT_RANGE, "1,4,1"), 2);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("march_depth_sharpness"), PROPERTY_HINT_RANGE, "0,256,0.5"), 32.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("march_edge_similarity"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.25);
@@ -125,6 +126,7 @@ void MediaRendererRD::_read_settings() {
 	settings.multi_scatter_grid = GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid"));
 	settings.multi_scatter_grid_cells = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_cells"))), 4, 16));
 	settings.multi_scatter_grid_iterations = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_iterations"))), 1, 128));
+	settings.multi_scatter_grid_split = GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_split"));
 	settings.march_downscale = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_downscale"))), 1, 4));
 	settings.march_depth_sharpness = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_depth_sharpness"))), 0.0f, 256.0f);
 	settings.march_edge_similarity = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_edge_similarity"))), 0.0f, 1.0f);
@@ -230,6 +232,9 @@ bool MediaRendererRD::_ensure_device() {
 	march_modes.push_back("\n#define MODE_MULTISCATTER\n#define MEDIA_GRID_THREADS " + itos(grid_threads) + "\n");
 	march_modes.push_back("\n#define MODE_MARCH_LOW\n");
 	march_modes.push_back("\n#define MODE_UPSAMPLE\n");
+	march_modes.push_back("\n#define MODE_MULTISCATTER\n#define MEDIA_MS_INIT\n#define MEDIA_GRID_THREADS " + itos(MS_INIT_THREADS) + "\n");
+	uint32_t shared_cells = MAX(1u, MIN(MS_SHARED_MAX_CELLS, uint32_t(rd->limit_get(RD::LIMIT_MAX_COMPUTE_SHARED_MEMORY_SIZE)) / 16u));
+	march_modes.push_back("\n#define MODE_MULTISCATTER\n#define MEDIA_MS_SOLVE\n#define MEDIA_GRID_THREADS " + itos(grid_threads) + "\n#define MEDIA_MS_SHARED_CELLS " + itos(shared_cells) + "\n");
 	uint32_t max_directional = MAX(RendererRD::LightStorage::get_singleton()->get_max_directional_lights(), 1u);
 	String march_defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(max_directional) + "\n#define MEDIA_MAX_DIRECTIONAL_LIGHTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n";
 	RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
@@ -782,12 +787,12 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	MarchVariant ambient_variant = use_ddgi ? MARCH_VARIANT_AMBIENT_DDGI : MARCH_VARIANT_AMBIENT_FLAT;
 
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
-	auto dispatch_march = [&](Span<char> p_label, MarchVariant p_variant) {
+	auto dispatch_march = [&](Span<char> p_label, MarchVariant p_variant, uint32_t p_groups_y = 1u) {
 		rd->draw_command_begin_label(p_label);
 		RD::ComputeListID march_list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(march_list, march_pipelines[p_variant].get_rid());
 		rd->compute_list_bind_uniform_set(march_list, cache->get_cache_vec(march_shader->version_get_shader(march_version, p_variant), 0, uniforms), 0);
-		rd->compute_list_dispatch(march_list, visible, 1, 1);
+		rd->compute_list_dispatch(march_list, visible, p_groups_y, 1);
 		rd->compute_list_end();
 		rd->draw_command_end_label();
 	};
@@ -833,7 +838,10 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		RD::get_singleton()->draw_command_end_label();
 	}
 
-	if (ms_grid) {
+	if (ms_grid && settings.multi_scatter_grid_split) {
+		dispatch_march("Garden Media Multiple Scattering Cells", MARCH_VARIANT_MULTISCATTER_INIT, Math::division_round_up(ms_n * ms_n * ms_n, MS_INIT_THREADS));
+		dispatch_march("Garden Media Multiple Scattering Solve", MARCH_VARIANT_MULTISCATTER_SOLVE);
+	} else if (ms_grid) {
 		dispatch_march("Garden Media Multiple Scattering", MARCH_VARIANT_MULTISCATTER);
 	}
 

@@ -952,6 +952,196 @@ vec3 media_ms_light(vec3 p, uint p_v, uint p_slot, vec3 p_local, float p_delta, 
 	return total + sun * params.sun_scale;
 }
 
+struct MediaMsGrid {
+	uint index;
+	uint n;
+	uvec3 dims;
+	uint count;
+	uint base;
+	uint source;
+	vec3 h;
+	mat3 to_view;
+	vec3 box_origin;
+	vec2 moments;
+	float delta;
+	float min_h;
+	float reach;
+};
+
+MediaMsGrid media_ms_grid_of(uint p_v, MediaViewInstance p_vi, MediumParams p_m) {
+	MediaMsGrid g;
+	g.index = uint(p_vi.extent.w);
+	g.n = params.ms_grid & 0xFFu;
+	g.dims = uvec3(g.n);
+	g.count = g.n * g.n * g.n;
+	g.base = p_v * g.count;
+	g.source = (params.atlas_bricks.w + p_v) * g.count;
+	g.h = p_vi.extent.xyz / float(g.n);
+	g.to_view = inverse(transpose(mat3(p_vi.view_to_box_x.xyz, p_vi.view_to_box_y.xyz, p_vi.view_to_box_z.xyz)));
+	g.box_origin = vec3(p_vi.view_to_box_x.w, p_vi.view_to_box_y.w, p_vi.view_to_box_z.w);
+	g.moments = medium_moments(p_m);
+	g.delta = 1.0 - clamp(medium_luminance(p_m.sigma_s.rgb) / max(medium_luminance(p_m.sigma_s.rgb + p_m.sigma_a.rgb), 1.0e-12), 0.0, 1.0) * g.moments.y;
+	g.min_h = min(g.h.x, min(g.h.y, g.h.z));
+	g.reach = length(g.h);
+	return g;
+}
+
+bool media_ms_lit(uint p_v) {
+	bool lit = params.directional_light_count > 0u;
+	for (uint k = 0u; k < MEDIA_LAMP_SLOTS && !lit; k++) {
+		lit = lamp_picks.data[p_v * MEDIA_LAMP_STRIDE + k] != MEDIA_LAMP_NONE;
+	}
+	return lit;
+}
+
+void media_ms_cell(uint p_v, MediaMsGrid p_g, MediumParams p_m, uint p_c) {
+	vec3 centre = (vec3(media_unlinear(p_c, p_g.dims)) + 0.5) * p_g.h;
+	vec3 at_view = p_g.to_view * (centre - p_g.box_origin);
+	uint at = (p_g.base + p_c) * MEDIA_TAU_SLOTS;
+	media_tau_store(at_view, p_v, at, p_g.reach);
+	float rho = 0.0;
+	for (uint sub = 0u; sub < 8u; sub++) {
+		rho += media_density(p_g.index, centre + (vec3(media_sub_coord(sub)) - 0.5) * 0.5 * p_g.h);
+	}
+	rho *= 0.125;
+	vec3 s = p_m.sigma_s.rgb * rho;
+	float absorb = medium_luminance(p_m.sigma_a.rgb) * rho;
+	float sig_tr = medium_luminance(s) * (1.0 - p_g.moments.x) + absorb;
+	bool medium = sig_tr * p_g.min_h > MEDIA_MS_VACUUM;
+	vec3 q = vec3(0.0);
+	if (medium) {
+		uint slot;
+		vec3 local;
+		media_sample_slot(p_g.index, centre, slot, local);
+		q = s * (1.0 - p_g.moments.y) * media_ms_light(at_view, p_v, slot, local, p_g.delta, at);
+	}
+	ms_grid.data[p_g.source + p_c] = vec4(q, medium ? absorb : -1.0);
+	ms_grid.data[p_g.base + p_c] = vec4(0.0, 0.0, 0.0, medium ? 1.0 / (3.0 * sig_tr) : 0.0);
+}
+
+#ifdef MEDIA_MS_SOLVE
+shared vec4 media_ms_shared[MEDIA_MS_SHARED_CELLS];
+#endif
+
+bool media_ms_in_shared(MediaMsGrid p_g) {
+#ifdef MEDIA_MS_SOLVE
+	return p_g.count <= MEDIA_MS_SHARED_CELLS;
+#else
+	return false;
+#endif
+}
+
+vec4 media_ms_get(MediaMsGrid p_g, bool p_shared, uint p_c) {
+#ifdef MEDIA_MS_SOLVE
+	if (p_shared) {
+		return media_ms_shared[p_c];
+	}
+#endif
+	return ms_grid.data[p_g.base + p_c];
+}
+
+void media_ms_set(MediaMsGrid p_g, bool p_shared, uint p_c, vec4 p_value) {
+#ifdef MEDIA_MS_SOLVE
+	if (p_shared) {
+		media_ms_shared[p_c] = p_value;
+		return;
+	}
+#endif
+	ms_grid.data[p_g.base + p_c] = p_value;
+}
+
+void media_ms_sync() {
+#ifdef MEDIA_MS_SOLVE
+	memoryBarrierShared();
+#endif
+	memoryBarrierBuffer();
+	barrier();
+}
+
+void media_ms_solve(MediaMsGrid p_g, uint p_t) {
+	uint stride = gl_WorkGroupSize.x;
+	bool in_shared = media_ms_in_shared(p_g);
+#ifdef MEDIA_MS_SOLVE
+	if (in_shared) {
+		for (uint c = p_t; c < p_g.count; c += stride) {
+			media_ms_shared[c] = ms_grid.data[p_g.base + c];
+		}
+	}
+#endif
+	media_ms_sync();
+
+	uint iterations = (params.ms_grid >> 8u) & 0xFFu;
+	vec3 inv_h2 = 1.0 / (p_g.h * p_g.h);
+	for (uint it = 0u; it < iterations; it++) {
+		for (uint colour = 0u; colour < 2u; colour++) {
+			for (uint c = p_t; c < p_g.count; c += stride) {
+				uvec3 cell = media_unlinear(c, p_g.dims);
+				if (((cell.x + cell.y + cell.z) & 1u) != colour) {
+					continue;
+				}
+				vec4 here = media_ms_get(p_g, in_shared, c);
+				if (here.w <= 0.0) {
+					continue;
+				}
+				vec4 src = ms_grid.data[p_g.source + c];
+				vec3 sum = src.rgb;
+				float diag = src.w;
+				for (uint face = 0u; face < 6u; face++) {
+					uint axis = face >> 1u;
+					ivec3 nb = ivec3(cell);
+					nb[axis] += (face & 1u) == 0u ? -1 : 1;
+					vec4 other = nb[axis] >= 0 && nb[axis] < int(p_g.n) ? media_ms_get(p_g, in_shared, media_linear(uvec3(nb), p_g.dims)) : vec4(0.0);
+					if (other.w > 0.0) {
+						float k = 2.0 * here.w * other.w / (here.w + other.w) * inv_h2[axis];
+						sum += k * other.rgb;
+						diag += k;
+					} else {
+						diag += here.w / (p_g.h[axis] * (0.5 * p_g.h[axis] + MEDIA_MS_EXTRAPOLATION * here.w));
+					}
+				}
+				media_ms_set(p_g, in_shared, c, vec4(max(mix(here.rgb, sum / max(diag, 1.0e-12), MEDIA_MS_SOR), vec3(0.0)), here.w));
+			}
+			media_ms_sync();
+		}
+	}
+
+	for (uint c = p_t; c < p_g.count; c += stride) {
+		if (ms_grid.data[p_g.source + c].w >= 0.0) {
+			continue;
+		}
+		uvec3 cell = media_unlinear(c, p_g.dims);
+		vec4 ghost = vec4(0.0);
+		float sides = 0.0;
+		for (uint face = 0u; face < 6u; face++) {
+			uint axis = face >> 1u;
+			ivec3 nb = ivec3(cell);
+			nb[axis] += (face & 1u) == 0u ? -1 : 1;
+			if (nb[axis] < 0 || nb[axis] >= int(p_g.n)) {
+				continue;
+			}
+			uint j = media_linear(uvec3(nb), p_g.dims);
+			if (ms_grid.data[p_g.source + j].w < 0.0) {
+				continue;
+			}
+			vec4 o = media_ms_get(p_g, in_shared, j);
+			ghost += vec4(o.rgb * max(1.0 - p_g.h[axis] / (0.5 * p_g.h[axis] + MEDIA_MS_EXTRAPOLATION * o.w), 0.0), o.w);
+			sides += 1.0;
+		}
+		if (sides > 0.0) {
+			media_ms_set(p_g, in_shared, c, ghost / sides);
+		}
+	}
+
+#ifdef MEDIA_MS_SOLVE
+	if (in_shared) {
+		media_ms_sync();
+		for (uint c = p_t; c < p_g.count; c += stride) {
+			ms_grid.data[p_g.base + c] = media_ms_shared[c];
+		}
+	}
+#endif
+}
+
 void main() {
 	uint v = gl_WorkGroupID.x;
 	uint t = gl_LocalInvocationIndex;
@@ -962,122 +1152,37 @@ void main() {
 	if ((vi.flags.x & MEDIA_VIEW_IN_FRUSTUM) == 0u) {
 		return;
 	}
-	uint index = uint(vi.extent.w);
-	MediumParams m = instances.data[index].medium;
-	uint n = params.ms_grid & 0xFFu;
-	uvec3 dims = uvec3(n);
-	uint count = n * n * n;
-	uint base = v * count;
-	bool lit = params.directional_light_count > 0u;
-	for (uint k = 0u; k < MEDIA_LAMP_SLOTS && !lit; k++) {
-		lit = lamp_picks.data[v * MEDIA_LAMP_STRIDE + k] != MEDIA_LAMP_NONE;
+	MediumParams m = instances.data[uint(vi.extent.w)].medium;
+	MediaMsGrid g = media_ms_grid_of(v, vi, m);
+	bool lit = media_ms_lit(v);
+#if defined(MEDIA_MS_INIT)
+	uint c = gl_WorkGroupID.y * gl_WorkGroupSize.x + t;
+	if (c >= g.count) {
+		return;
 	}
 	if (!lit) {
-		for (uint c = t; c < count; c += gl_WorkGroupSize.x) {
-			ms_grid.data[base + c] = vec4(0.0);
+		ms_grid.data[g.base + c] = vec4(0.0);
+		return;
+	}
+	media_ms_cell(v, g, m, c);
+#elif defined(MEDIA_MS_SOLVE)
+	if (!lit) {
+		return;
+	}
+	media_ms_solve(g, t);
+#else
+	if (!lit) {
+		for (uint c = t; c < g.count; c += gl_WorkGroupSize.x) {
+			ms_grid.data[g.base + c] = vec4(0.0);
 		}
 		return;
 	}
-	uint source = (params.atlas_bricks.w + v) * count;
-	vec3 h = vi.extent.xyz / float(n);
-	mat3 to_view = inverse(transpose(mat3(vi.view_to_box_x.xyz, vi.view_to_box_y.xyz, vi.view_to_box_z.xyz)));
-	vec3 box_origin = vec3(vi.view_to_box_x.w, vi.view_to_box_y.w, vi.view_to_box_z.w);
-	vec2 moments = medium_moments(m);
-	float delta = 1.0 - clamp(medium_luminance(m.sigma_s.rgb) / max(medium_luminance(m.sigma_s.rgb + m.sigma_a.rgb), 1.0e-12), 0.0, 1.0) * moments.y;
-	float min_h = min(h.x, min(h.y, h.z));
-	float reach = length(h);
-
-	for (uint c = t; c < count; c += gl_WorkGroupSize.x) {
-		vec3 centre = (vec3(media_unlinear(c, dims)) + 0.5) * h;
-		vec3 at_view = to_view * (centre - box_origin);
-		uint at = (base + c) * MEDIA_TAU_SLOTS;
-		media_tau_store(at_view, v, at, reach);
-		float rho = 0.0;
-		for (uint sub = 0u; sub < 8u; sub++) {
-			rho += media_density(index, centre + (vec3(media_sub_coord(sub)) - 0.5) * 0.5 * h);
-		}
-		rho *= 0.125;
-		vec3 s = m.sigma_s.rgb * rho;
-		float absorb = medium_luminance(m.sigma_a.rgb) * rho;
-		float sig_tr = medium_luminance(s) * (1.0 - moments.x) + absorb;
-		bool medium = sig_tr * min_h > MEDIA_MS_VACUUM;
-		vec3 q = vec3(0.0);
-		if (medium) {
-			uint slot;
-			vec3 local;
-			media_sample_slot(index, centre, slot, local);
-			q = s * (1.0 - moments.y) * media_ms_light(at_view, v, slot, local, delta, at);
-		}
-		ms_grid.data[source + c] = vec4(q, medium ? absorb : -1.0);
-		ms_grid.data[base + c] = vec4(0.0, 0.0, 0.0, medium ? 1.0 / (3.0 * sig_tr) : 0.0);
+	for (uint c = t; c < g.count; c += gl_WorkGroupSize.x) {
+		media_ms_cell(v, g, m, c);
 	}
-	memoryBarrierBuffer();
-	barrier();
-
-	uint iterations = (params.ms_grid >> 8u) & 0xFFu;
-	vec3 inv_h2 = 1.0 / (h * h);
-	for (uint it = 0u; it < iterations; it++) {
-		for (uint colour = 0u; colour < 2u; colour++) {
-			for (uint c = t; c < count; c += gl_WorkGroupSize.x) {
-				uvec3 cell = media_unlinear(c, dims);
-				if (((cell.x + cell.y + cell.z) & 1u) != colour) {
-					continue;
-				}
-				vec4 here = ms_grid.data[base + c];
-				if (here.w <= 0.0) {
-					continue;
-				}
-				vec4 src = ms_grid.data[source + c];
-				vec3 sum = src.rgb;
-				float diag = src.w;
-				for (uint face = 0u; face < 6u; face++) {
-					uint axis = face >> 1u;
-					ivec3 nb = ivec3(cell);
-					nb[axis] += (face & 1u) == 0u ? -1 : 1;
-					vec4 other = nb[axis] >= 0 && nb[axis] < int(n) ? ms_grid.data[base + media_linear(uvec3(nb), dims)] : vec4(0.0);
-					if (other.w > 0.0) {
-						float k = 2.0 * here.w * other.w / (here.w + other.w) * inv_h2[axis];
-						sum += k * other.rgb;
-						diag += k;
-					} else {
-						diag += here.w / (h[axis] * (0.5 * h[axis] + MEDIA_MS_EXTRAPOLATION * here.w));
-					}
-				}
-				ms_grid.data[base + c] = vec4(max(mix(here.rgb, sum / max(diag, 1.0e-12), MEDIA_MS_SOR), vec3(0.0)), here.w);
-			}
-			memoryBarrierBuffer();
-			barrier();
-		}
-	}
-
-	for (uint c = t; c < count; c += gl_WorkGroupSize.x) {
-		if (ms_grid.data[source + c].w >= 0.0) {
-			continue;
-		}
-		uvec3 cell = media_unlinear(c, dims);
-		vec4 ghost = vec4(0.0);
-		float sides = 0.0;
-		for (uint face = 0u; face < 6u; face++) {
-			uint axis = face >> 1u;
-			ivec3 nb = ivec3(cell);
-			nb[axis] += (face & 1u) == 0u ? -1 : 1;
-			if (nb[axis] < 0 || nb[axis] >= int(n)) {
-				continue;
-			}
-			uint j = media_linear(uvec3(nb), dims);
-			if (ms_grid.data[source + j].w < 0.0) {
-				continue;
-			}
-			vec4 o = ms_grid.data[base + j];
-			ghost += vec4(o.rgb * max(1.0 - h[axis] / (0.5 * h[axis] + MEDIA_MS_EXTRAPOLATION * o.w), 0.0), o.w);
-			sides += 1.0;
-		}
-		if (sides > 0.0) {
-			ms_grid.data[base + c] = ghost / sides;
-		}
-	}
+	media_ms_solve(g, t);
+#endif
 }
-
 #else
 
 vec4 media_ms_sample(uint p_v, uint p_n, vec3 p_u) {
