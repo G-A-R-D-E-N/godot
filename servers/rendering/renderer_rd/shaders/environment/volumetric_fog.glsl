@@ -10,7 +10,9 @@
 
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 
-#define DENSITY_SCALE 1024.0
+#define DENSITY_SCALE 1048576.0
+#define DENSITY_LIMIT 32.0
+#define COLOR_LIMIT 64.0
 
 #include "../cluster_data_inc.glsl"
 #include "../light_data_inc.glsl"
@@ -115,6 +117,58 @@ const vec3 halton_map[TEMPORAL_FRAMES] = vec3[](
 		vec3(0.4375, 0.81481481, 0.88),
 		vec3(0.9375, 0.25925926, 0.12),
 		vec3(0.03125, 0.59259259, 0.32));
+
+#ifndef NO_IMAGE_ATOMICS
+int sat_add_i32(int a, int b) {
+	const int lim = 2147483647;
+	if (b > 0) {
+		return a > lim - b ? lim : a + b;
+	}
+	return a < -lim - b ? -lim : a + b;
+}
+#endif
+
+uint sat_add_u32(uint a, uint b) {
+	return b > 0xFFFFFFFFu - a ? 0xFFFFFFFFu : a + b;
+}
+
+#ifdef NO_IMAGE_ATOMICS
+#define SAT_ADD_BUFFER_U32(p_buf, p_idx, p_delta) \
+	{ \
+		uint _i = (p_idx); \
+		uint _d = (p_delta); \
+		uint _prev = atomicOr(p_buf[_i], 0u); \
+		while (true) { \
+			uint _next = sat_add_u32(_prev, _d); \
+			if (_next == _prev) { \
+				break; \
+			} \
+			uint _seen = atomicCompSwap(p_buf[_i], _prev, _next); \
+			if (_seen == _prev) { \
+				break; \
+			} \
+			_prev = _seen; \
+		} \
+	}
+#else
+#define SAT_ADD_IMAGE_U32(p_img, p_coord, p_delta) \
+	{ \
+		ivec3 _c = (p_coord); \
+		uint _d = (p_delta); \
+		uint _prev = imageAtomicOr(p_img, _c, 0u); \
+		while (true) { \
+			uint _next = sat_add_u32(_prev, _d); \
+			if (_next == _prev) { \
+				break; \
+			} \
+			uint _seen = imageAtomicCompSwap(p_img, _c, _prev, _next); \
+			if (_seen == _prev) { \
+				break; \
+			} \
+			_prev = _seen; \
+		} \
+	}
+#endif
 
 void main() {
 	vec3 fog_cell_size = 1.0 / vec3(scene_params.fog_volume_size);
@@ -226,14 +280,74 @@ void main() {
 
 #ifdef DENSITY_USED
 		density *= cull_mask;
-		if (abs(density) > 0.001) {
-			int final_density = int(density * DENSITY_SCALE);
-#ifdef NO_IMAGE_ATOMICS
-			atomicAdd(density_only_map[lpos], uint(final_density));
+#ifndef NO_IMAGE_ATOMICS
+		bool exact_color = imageSize(light_only_map).z > scene_params.fog_volume_size.z;
 #else
-			imageAtomicAdd(density_only_map, pos, uint(final_density));
+		bool exact_color = false;
 #endif
+		float min_density = exact_color ? 0.0 : 0.001;
+		if (abs(density) > min_density) {
+			density = clamp(density, -DENSITY_LIMIT, DENSITY_LIMIT);
+			int final_density = int(floor(density * DENSITY_SCALE + 0.5));
+			if (final_density != 0) {
+#ifdef NO_IMAGE_ATOMICS
+				uint d_idx = lpos * 2u + (final_density > 0 ? 0u : 1u);
+				uint d_mag = uint(abs(final_density));
+				SAT_ADD_BUFFER_U32(density_only_map, d_idx, d_mag)
+#else
+				bool split_density = imageSize(density_only_map).z > scene_params.fog_volume_size.z;
+				if (split_density) {
+					ivec3 d_pos = ivec3(pos.xy, pos.z * 2 + (final_density > 0 ? 0 : 1));
+					uint d_mag = uint(abs(final_density));
+					SAT_ADD_IMAGE_U32(density_only_map, d_pos, d_mag)
+				} else {
+					uint prev_d = imageAtomicOr(density_only_map, pos, 0u);
+					while (true) {
+						uint next_d = uint(sat_add_i32(int(prev_d), final_density));
+						if (next_d == prev_d) {
+							break;
+						}
+						uint seen_d = imageAtomicCompSwap(density_only_map, pos, prev_d, next_d);
+						if (seen_d == prev_d) {
+							break;
+						}
+						prev_d = seen_d;
+					}
+				}
+#endif
+			}
+#ifndef NO_IMAGE_ATOMICS
+			if (exact_color && final_density > 0) {
+				ivec3 light_pos = ivec3(pos.xy, pos.z * 4);
+				SAT_ADD_IMAGE_U32(light_only_map, light_pos + ivec3(0, 0, 3), uint(final_density))
+#ifdef EMISSION_USED
+				{
+					vec3 emission_amount = max(emission, vec3(0.0)) * density;
+					ivec3 emission_pos = ivec3(pos.xy, pos.z * 3);
+					for (int c = 0; c < 3; c++) {
+						uint add_e = uint(floor(min(emission_amount[c], COLOR_LIMIT) * DENSITY_SCALE + 0.5));
+						if (add_e > 0u) {
+							SAT_ADD_IMAGE_U32(emissive_only_map, emission_pos + ivec3(0, 0, c), add_e)
+						}
+					}
+				}
+#endif
+#ifdef ALBEDO_USED
+				{
+					vec3 scattering_amount = clamp(albedo, vec3(0.0), vec3(1.0)) * density;
+					for (int c = 0; c < 3; c++) {
+						uint add_s = uint(floor(min(scattering_amount[c], COLOR_LIMIT) * DENSITY_SCALE + 0.5));
+						if (add_s > 0u) {
+							SAT_ADD_IMAGE_U32(light_only_map, light_pos + ivec3(0, 0, c), add_s)
+						}
+					}
+				}
+#endif
+			}
+#endif
+		}
 
+		if (!exact_color && abs(density) > 0.001) {
 #ifdef EMISSION_USED
 			{
 				emission *= clamp(density, 0.0, 1.0);
