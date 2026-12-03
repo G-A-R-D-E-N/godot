@@ -162,8 +162,22 @@ layout(set = RAY_SCENE_SET, binding = 6, std140) uniform RaySceneData {
 	float room_grid_cell;
 	uint room_count;
 	uint room_start[258];
+	vec3 light_grid_origin;
+	float light_grid_inv_cell;
+	uvec3 light_grid_dims;
+	uint light_grid_prefix;
 }
 ray_scene;
+
+layout(set = RAY_SCENE_SET, binding = 11, std430) restrict readonly buffer RaySceneLightGridOffsets {
+	uint data[];
+}
+ray_scene_light_grid_offsets;
+
+layout(set = RAY_SCENE_SET, binding = 12, std430) restrict readonly buffer RaySceneLightGridEntries {
+	uint data[];
+}
+ray_scene_light_grid_entries;
 
 #ifdef RAY_SCENE_HW
 layout(set = RAY_SCENE_SET, binding = 7) uniform accelerationStructureEXT ray_scene_tlas;
@@ -723,6 +737,29 @@ bool ray_scene_unshadowed(vec3 p_position, vec3 p_normal, float p_bias, vec3 p_t
 	return !ray_scene_trace_masked_near(p_position + p_normal * p_bias, p_to_light, max(p_distance - p_bias, 0.0), true, true, 0u, p_caster_mask, p_seed, 0.25 * p_bias, shadow);
 }
 
+bool ray_scene_finite(vec3 p_value) {
+	uvec3 exponent = floatBitsToUint(p_value) & 0x7f800000u;
+	return all(notEqual(exponent, uvec3(0x7f800000u)));
+}
+
+uint ray_scene_light_list(vec3 p_position, out uint r_start, out bool r_listed) {
+	r_start = 0u;
+	r_listed = false;
+	if (!ray_scene_finite(p_position)) {
+		return ray_scene.light_count - ray_scene.light_grid_prefix;
+	}
+	r_listed = true;
+	uvec3 dims = ray_scene.light_grid_dims;
+	vec3 grid = (p_position - ray_scene.light_grid_origin) * ray_scene.light_grid_inv_cell;
+	if (!(all(greaterThanEqual(grid, vec3(0.0))) && all(lessThan(grid, vec3(dims))))) {
+		return 0u;
+	}
+	uvec3 cell = min(uvec3(grid), dims - 1u);
+	uint index = (cell.z * dims.y + cell.y) * dims.x + cell.x;
+	r_start = ray_scene_light_grid_offsets.data[index];
+	return ray_scene_light_grid_offsets.data[index + 1u] - r_start;
+}
+
 vec3 ray_scene_direct_light(vec3 p_position, vec3 p_normal, float p_bias, float p_max_distance, uint p_seed) {
 	vec3 light_sum = vec3(0.0);
 	vec3 chosen_light = vec3(0.0);
@@ -742,7 +779,12 @@ vec3 ray_scene_direct_light(vec3 p_position, vec3 p_normal, float p_bias, float 
 	float race_key = uintBitsToFloat(0x7f800000u);
 	uint race_id = 0xFFFFFFFFu;
 #endif
-	for (uint i = 0u; i < ray_scene.light_count; i++) {
+	uint grid_start;
+	bool grid_listed;
+	uint grid_prefix = ray_scene.light_grid_prefix;
+	uint light_total = grid_prefix + ray_scene_light_list(p_position, grid_start, grid_listed);
+	for (uint k = 0u; k < light_total; k++) {
+		uint i = (grid_listed && k >= grid_prefix) ? ray_scene_light_grid_entries.data[grid_start + (k - grid_prefix)] : k;
 		RaySceneLight light = ray_scene_lights.data[i];
 		vec3 to_light;
 		float attenuation = 1.0;
