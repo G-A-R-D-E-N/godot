@@ -6,7 +6,7 @@
 
 #extension GL_EXT_samplerless_texture_functions : enable
 
-#if defined(MODE_DEBUG_RAYS) || defined(MODE_RTGI)
+#if defined(MODE_DEBUG_RAYS) || defined(MODE_RTGI) || defined(MODE_REFLECT)
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #elif defined(MODE_LIGHT_QUERY)
 layout(local_size_x = GI_LIGHT_QUERY_THREADS, local_size_y = 1, local_size_z = 1) in;
@@ -32,7 +32,11 @@ layout(set = 0, binding = 1, std430) restrict readonly buffer ProbeList {
 }
 probe_list;
 
+#ifdef MODE_REFLECT
+layout(rgba16f, set = 0, binding = 2) uniform restrict image2D ray_image;
+#else
 layout(rgba16f, set = 0, binding = 2) uniform restrict writeonly image2D ray_image;
+#endif
 
 #ifdef MODE_RTGI
 #define RAY_SCENE_REPLAY
@@ -877,6 +881,147 @@ void main() {
 	imageStore(rtgi_candidate_first, trace_pixel, first);
 	imageStore(rtgi_candidate_second, trace_pixel, second);
 	imageStore(ray_image, trace_pixel, vec4(radiance, hit_distance));
+}
+
+#endif
+
+#ifdef MODE_REFLECT
+
+#define REFLECT_FLAG_FORCE 0x01u
+#define REFLECT_ORIGIN_BIAS 0.01
+#define REFLECT_ORIGIN_SLOPE 0.002
+#define REFLECT_FILL_RAMP 0.1
+
+layout(set = 3, binding = 0, std140) uniform ReflectData {
+	mat4 cam_transform;
+	ivec2 trace_size;
+	int rays;
+	uint frame;
+	float roughness_limit;
+	float max_distance;
+	float max_radiance;
+	uint view_index;
+	uint flags;
+	uint pad0;
+	uint pad1;
+	uint pad2;
+}
+reflect_data;
+
+layout(set = 3, binding = 1, std140) uniform ReflectSceneData {
+	mat4 projection[2];
+	mat4 inv_projection[2];
+	mat4 reprojection[2];
+	vec4 eye_offset[2];
+	mat4 prev_inv_projection[2];
+	mat4 cur_to_prev;
+}
+reflect_scene;
+
+layout(set = 3, binding = 2) uniform texture2D reflect_hiz;
+layout(set = 3, binding = 3) uniform texture2D reflect_normal_roughness;
+layout(rgba16f, set = 3, binding = 4) uniform restrict image2D reflect_ray_hit;
+
+float reflect_decode_roughness(float p_encoded) {
+	float roughness = p_encoded;
+	if (roughness > 0.5) {
+		roughness = 1.0 - roughness;
+	}
+	return roughness / (127.0 / 255.0);
+}
+
+vec3 reflect_view_pos(vec3 p_screen_pos) {
+	vec4 pos = reflect_scene.inv_projection[reflect_data.view_index] * vec4(p_screen_pos.xy * 2.0 - 1.0, p_screen_pos.z, 1.0);
+	return pos.xyz / pos.w;
+}
+
+vec3 reflect_geometric_normal(ivec2 p_pixel, float p_depth, vec3 p_view) {
+	vec4 h = vec4(
+			texelFetch(reflect_hiz, p_pixel + ivec2(-1, 0), 0).x,
+			texelFetch(reflect_hiz, p_pixel + ivec2(-2, 0), 0).x,
+			texelFetch(reflect_hiz, p_pixel + ivec2(1, 0), 0).x,
+			texelFetch(reflect_hiz, p_pixel + ivec2(2, 0), 0).x);
+	vec4 v = vec4(
+			texelFetch(reflect_hiz, p_pixel + ivec2(0, -1), 0).x,
+			texelFetch(reflect_hiz, p_pixel + ivec2(0, -2), 0).x,
+			texelFetch(reflect_hiz, p_pixel + ivec2(0, 1), 0).x,
+			texelFetch(reflect_hiz, p_pixel + ivec2(0, 2), 0).x);
+	vec2 he = abs((2.0 * h.xz - h.yw) - p_depth);
+	vec2 ve = abs((2.0 * v.xz - v.yw) - p_depth);
+	int h_sign = he.x < he.y ? -1 : 1;
+	int v_sign = ve.x < ve.y ? -1 : 1;
+	vec2 size = vec2(reflect_data.trace_size);
+	vec3 view_h = reflect_view_pos(vec3((vec2(p_pixel) + vec2(h_sign, 0) + 0.5) / size, h[1 + h_sign]));
+	vec3 view_v = reflect_view_pos(vec3((vec2(p_pixel) + vec2(0, v_sign) + 0.5) / size, v[1 + v_sign]));
+	return cross(float(v_sign) * (view_v - p_view), float(h_sign) * (view_h - p_view));
+}
+
+void main() {
+	ivec2 ray_pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (ray_pixel.x >= reflect_data.trace_size.x * reflect_data.rays || ray_pixel.y >= reflect_data.trace_size.y) {
+		return;
+	}
+
+	vec4 hit_vector = imageLoad(reflect_ray_hit, ray_pixel);
+	if (hit_vector.w == 0.0) {
+		return;
+	}
+	vec4 old_radiance = imageLoad(ray_image, ray_pixel);
+	bool force = (reflect_data.flags & REFLECT_FLAG_FORCE) != 0u;
+	if (!force && (old_radiance.a < 0.0 || old_radiance.a >= 1.0)) {
+		return;
+	}
+
+	ivec2 pixel = ivec2(ray_pixel.x % reflect_data.trace_size.x, ray_pixel.y);
+	float depth = texelFetch(reflect_hiz, pixel, 0).x;
+	if (depth == 0.0) {
+		return;
+	}
+	vec4 normal_roughness = texelFetch(reflect_normal_roughness, pixel, 0);
+	float roughness = reflect_decode_roughness(normal_roughness.w);
+	if (roughness >= reflect_data.roughness_limit) {
+		return;
+	}
+	float fill_weight = 1.0 - smoothstep(reflect_data.roughness_limit - REFLECT_FILL_RAMP, reflect_data.roughness_limit, roughness);
+
+	uint seed = ray_scene_hash(uint(ray_pixel.y * reflect_data.trace_size.x * reflect_data.rays + ray_pixel.x) ^ ray_scene_hash(reflect_data.frame));
+
+	vec2 uv = (vec2(pixel) + 0.5) / vec2(reflect_data.trace_size);
+	vec3 view_position = reflect_view_pos(vec3(uv, depth));
+	vec3 normal_view = normalize(normal_roughness.xyz * 2.0 - 1.0);
+	vec3 trace_vector = hit_vector.xyz;
+	if (old_radiance.a != 0.0) {
+		vec3 geom_normal = normalize(reflect_geometric_normal(pixel, depth, view_position));
+		trace_vector -= geom_normal * (1.0 - pow(clamp(dot(normal_view, geom_normal), 0.0, 1.0), 8.0));
+	}
+	mat3 to_world = mat3(reflect_data.cam_transform);
+	vec3 normal = normalize(to_world * normal_view);
+	vec3 dir_view = normalize(trace_vector);
+	vec3 direction = normalize(to_world * dir_view);
+	vec3 origin = to_world * view_position + ray_scene.camera_to_anchor + normal * (REFLECT_ORIGIN_BIAS + REFLECT_ORIGIN_SLOPE * length(view_position));
+	float max_distance = reflect_data.max_distance > 0.0 ? reflect_data.max_distance : ddgi.max_distance;
+
+	RaySceneHit hit;
+	if (!ray_scene_trace(origin, direction, max_distance, false, false, seed, hit)) {
+		return;
+	}
+	vec4 shaded = shade_hit(origin, direction, hit, seed);
+	if (shaded.a < 0.0 || any(isnan(shaded.rgb)) || any(isinf(shaded.rgb))) {
+		return;
+	}
+	vec3 radiance = max(shaded.rgb, vec3(0.0));
+	float radiance_luma = dot(radiance, luminance_weights);
+	if (radiance_luma > reflect_data.max_radiance) {
+		radiance *= reflect_data.max_radiance / radiance_luma;
+	}
+
+	float confidence = force ? 0.0 : max(old_radiance.a, 0.0);
+	float fill = (1.0 - confidence) * fill_weight;
+	float alpha = confidence + fill;
+	imageStore(ray_image, ray_pixel, vec4((confidence * old_radiance.rgb + fill * radiance) / max(alpha, 1e-4), alpha));
+	if (fill > confidence) {
+		imageStore(reflect_ray_hit, ray_pixel, vec4(dir_view * hit.t, hit_vector.w));
+	}
 }
 
 #endif

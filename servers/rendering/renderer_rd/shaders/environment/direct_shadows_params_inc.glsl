@@ -77,6 +77,23 @@ float direct_surface_weight(vec3 p_center_position, vec3 p_center_normal, float 
 	float facing = max(dot(p_center_normal, p_other_normal), 0.0);
 	return exp(-plane / max(0.01 * p_center_depth, 1e-4)) * facing * facing;
 }
+
+float direct_donor_plane() {
+	return float((params.pad0 >> 8u) & 0xFFFu) * 0.0001;
+}
+
+float direct_donor_weight(vec3 p_center_position, vec3 p_center_normal, float p_center_depth, vec3 p_other_position, vec3 p_other_normal) {
+	float plane = abs(dot(p_center_normal, p_other_position - p_center_position));
+	float facing = max(dot(p_center_normal, p_other_normal), 0.0);
+	facing *= facing;
+	facing *= facing;
+	facing *= facing;
+	return exp(-plane / max(direct_donor_plane() * p_center_depth, 1e-4)) * facing;
+}
+
+float direct_pack_known(float p_value, bool p_known) {
+	return p_known ? min(p_value, 65534.0 / 65535.0) : 1.0;
+}
 #endif
 
 vec2 direct_oct_encode(vec3 p_normal) {

@@ -289,6 +289,26 @@ public:
 		bool write_hit_distance = false;
 	};
 
+	struct SSRFillInputs {
+		RID scene_ubo;
+		RID hiz;
+		RID normal_roughness;
+		RID ray_radiance;
+		RID ray_hit;
+		Size2i trace_size;
+		uint32_t rays = 1;
+		uint32_t view = 0;
+		float roughness_cutoff = 1.0;
+	};
+
+	class SSRFill {
+	public:
+		virtual void fill(const SSRFillInputs &p_inputs) = 0;
+		virtual ~SSRFill() {}
+	};
+
+	void ssr_set_fill(SSRFill *p_fill) { ssr_fill = p_fill; }
+
 	void ssr_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSRRenderBuffers &p_ssr_buffers, const RD::DataFormat p_color_format);
 	void screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffers, SSRRenderBuffers &p_ssr_buffers, const RID *p_normal_roughness_slices, int p_max_steps, float p_fade_in, float p_fade_out, float p_tolerance, const Projection *p_projections, const Projection *p_reprojections, const Vector3 *p_eye_offsets, RendererRD::CopyEffects &p_copy_effects, float p_exposure, RID p_exposure_texture, const SSRTemporalData &p_temporal);
 	RID ssr_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const SSRRenderBuffers &p_ssr_buffers) const;
@@ -832,6 +852,8 @@ private:
 		RID stochastic_shader_version;
 		PipelineDeferredRD stochastic_pipelines[SCREEN_SPACE_REFLECTION_STOCHASTIC_MAX];
 	} ssr;
+
+	SSRFill *ssr_fill = nullptr;
 
 	void screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_render_buffers, SSRRenderBuffers &p_ssr_buffers, const RID *p_normal_roughness_slices, int p_max_steps, float p_fade_in, float p_fade_out, float p_tolerance, const Projection *p_projections, float p_exposure, RID p_exposure_texture, const SSRTemporalData &p_temporal);
 

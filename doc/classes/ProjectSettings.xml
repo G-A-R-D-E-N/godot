@@ -3300,6 +3300,9 @@
 		<member name="rendering/global_illumination/ddgi/rays_per_probe" type="int" setter="" getter="" default="128">
 			The number of rays traced from each updated probe per frame. More rays reduce noise but cost more GPU time.
 		</member>
+		<member name="rendering/global_illumination/ddgi/specular_fill_lobe" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the DDGI fill of indirect specular on surfaces rougher than 0.5 reads the probes along the reflected direction bent toward the normal by roughness squared, the bend the sky reflection uses, so a rough floor brightens toward a lit wall or sign in the direction the camera sees it. If [code]false[/code], the fill reads the irradiance along the surface normal, the same value as the diffuse term. On costs one extra probe lookup per pixel rougher than 0.5.
+		</member>
 		<member name="rendering/global_illumination/ddgi/view_bias" type="float" setter="" getter="" default="0.25">
 			Offset of the sample point towards the camera, in units of probe spacing, to reduce light leaking and self-shadowing.
 		</member>
@@ -3340,10 +3343,16 @@
 			How far a neighbour's shadow factor may sit from the pixel's own before the spatial filter stops using it, in standard errors of the two pixels' sample counts. Keeps hard shadow edges from bleeding. [code]0[/code] turns the test off.
 		</member>
 		<member name="rendering/global_illumination/direct/filter_second_pass" type="bool" setter="" getter="" default="false">
-			If [code]false[/code], the spatial filter runs only its first pass, which then writes the final shadow factors. Only used when [member rendering/global_illumination/direct/trace_resolution] is Quarter.
+			If [code]false[/code], the spatial filter runs only its first pass, which then writes the final shadow factors. Only used when [member rendering/global_illumination/direct/trace_resolution] is Quarter or [member rendering/global_illumination/direct/trace_resolution_resampled] is Half.
 		</member>
 		<member name="rendering/global_illumination/direct/force_factor_one" type="bool" setter="" getter="" default="false">
 			Debug: writes every shadow factor as [code]1[/code], so owned lamps with a matching entry shade as unshadowed.
+		</member>
+		<member name="rendering/global_illumination/direct/half_res_donor_plane" type="float" setter="" getter="" default="0.004">
+			Only used while [member rendering/global_illumination/direct/trace_resolution_resampled] is Half. How far, as a share of the pixel's depth, a nearby block's surface may sit off the plane of the pixel's own surface before the pixel stops taking that block's shadows. The blocks also have to face within about 33 degrees of the pixel. Lower values keep a pixel from borrowing the shadows of a step or a crease next to it, but leave more pixels with no matching block. Also decides which pixel of a block that spans two surfaces is traced.
+		</member>
+		<member name="rendering/global_illumination/direct/half_res_miss" type="int" setter="" getter="" default="0">
+			Only used while [member rendering/global_illumination/direct/trace_resolution_resampled] is Half. How a pixel's head or tail lamp is shadowed when none of the nearby blocks on its surface traced that lamp. [code]Rest Ratio[/code] takes the shadow those blocks found for their other lamps, weighted by the lamp's color. [code]Unshadowed[/code] leaves the lamp unshadowed, for comparisons.
 		</member>
 		<member name="rendering/global_illumination/direct/history_cap" type="int" setter="" getter="" default="32">
 			Samples kept in a lamp's history per pixel, cut to [member rendering/global_illumination/direct/dynamic_history_cap] while the lamp is dynamic. [code]0[/code] keeps every sample and uses the larger history format, for long-run measurements.
@@ -3372,6 +3381,9 @@
 		<member name="rendering/global_illumination/direct/resampled/debug/log" type="String" setter="" getter="" default="&quot;&quot;">
 			Debug: a test switch. If not empty, writes one line per frame to this text file: the frame number, the render size, the number of pixels that have tail lamps, and for each lamp slot with a non-zero count, [code]slot:count[/code], where the count is the number of pixels that kept the lamp in the head plus the number that used it as a tail sample, exactly or by a pick; picks made by a reservoir are not counted. The counts are read back from the GPU, which slows rendering. While it is set, a pixel whose tail lamps are all used exactly is drawn in magenta if a lamp that reaches it is in neither the head nor the tail, which marks a fault; no other pixel changes. Only written while resampling runs. A different path starts a new file.
 		</member>
+		<member name="rendering/global_illumination/direct/resampled/debug/skip_walks" type="int" setter="" getter="" default="0">
+			Debug: a timing switch. Skips lamp walks in the entry pass to bound their cost; the lighting it gives is wrong by design. [code]1[/code] runs only the walk that ranks the head lamps, so every tail is empty. [code]2[/code] runs no walk, so the head and the tail are empty. The range is [code]0[/code] to [code]2[/code].
+		</member>
 		<member name="rendering/global_illumination/direct/resampled/debug/stale_prior" type="bool" setter="" getter="" default="false">
 			Debug: a test switch. Reads the previous-frame shadow factor of every lamp with an even slot number as [code]0[/code], as if its history were stale, so those lamps take the [member rendering/global_illumination/direct/resampled/floor] weight when tail lamps are picked and, with [member rendering/global_illumination/direct/resampled/head_rank] set to [code]TV[/code], when head lamps are ranked. The tail weights of pixels handled by a [code]U1[/code] reservoir do not use history and are not affected.
 		</member>
@@ -3383,6 +3395,9 @@
 		</member>
 		<member name="rendering/global_illumination/direct/resampled/energy_arm" type="int" setter="" getter="" default="1">
 			The energy a tail lamp is shaded at. [code]Mean[/code] uses the flicker-mean energy set with [method RenderingServer.light_set_direct_mean_energy], so a single sample does not carry the lamp's flicker; a lamp with no mean set is shaded at its live energy. [code]Live[/code], the default, shades it at its live energy in the current frame. In both, lamps are ranked and picked by their mean energy.
+		</member>
+		<member name="rendering/global_illumination/direct/resampled/exact_early_out" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], a lamp whose range cannot reach the pixel is skipped before its lighting is computed. The lamps it skips are the ones that would add nothing, so the image is the same with it on or off. Applies only to lamps with a falloff between [code]0[/code] and [code]9[/code].
 		</member>
 		<member name="rendering/global_illumination/direct/resampled/floor" type="float" setter="" getter="" default="0.0625">
 			The lowest value a lamp's shadow factor from the previous frame takes when tail lamps are picked. A tail lamp is picked in proportion to its unshadowed contribution times that factor, held up to this floor, so a lamp found hidden can still be picked again and found visible. It also bounds that factor when [member rendering/global_illumination/direct/resampled/head_rank] is [code]TV[/code] and head lamps are ranked. [code]1[/code] ignores the history. The range is [code]0.0001[/code] to [code]1[/code].
@@ -3408,6 +3423,9 @@
 		<member name="rendering/global_illumination/direct/resampled/reservoirs" type="int" setter="" getter="" default="0">
 			How the lamp of a tail sample is picked once a pixel has more candidate tail lamps than [member rendering/global_illumination/direct/resampled/c_full]. [code]Off[/code] picks afresh every frame. [code]B1[/code] keeps a reservoir pick per pixel and combines it with the previous frame's pick and with neighbours' picks by mass alone, which is biased. [code]U1[/code] also weights each candidate by its contribution at the other pixel's surface, the unbiased combination; with [member rendering/global_illumination/direct/resampled/spatial_neighbors] above [code]0[/code], the spatial pass's result is what the next frame reuses. Reservoirs need [member rendering/global_illumination/direct/resampled/tail_samples] to be [code]1[/code]; with any other value this setting acts as [code]Off[/code].
 		</member>
+		<member name="rendering/global_illumination/direct/resampled/skip_empty_tail" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the walk that gathers tail lamps is skipped at a pixel where every lamp that reaches it is already a head lamp, so the tail is empty. The image is the same with it on or off. Applies only while [member rendering/global_illumination/direct/resampled/reservoirs] is [code]Off[/code] and [member rendering/global_illumination/direct/resampled/head_rank] is [code]T[/code].
+		</member>
 		<member name="rendering/global_illumination/direct/resampled/spatial_neighbors" type="int" setter="" getter="" default="2">
 			Applies while [member rendering/global_illumination/direct/resampled/reservoirs] is [code]B1[/code] or [code]U1[/code] and [member rendering/global_illumination/direct/resampled/tail_samples] is [code]1[/code]. The most other pixels each pixel takes a candidate pick from in a second pass, at random points within [member rendering/global_illumination/direct/resampled/spatial_radius] and only where that pixel holds a pick this frame and the surface has a similar depth and normal. The mass of a neighbour's pick is cut to [member rendering/global_illumination/direct/dynamic_history_cap] while its lamp is dynamic. [code]0[/code] turns the spatial pass off. The range is [code]0[/code] to [code]4[/code].
 		</member>
@@ -3421,7 +3439,10 @@
 			Applies while [member rendering/global_illumination/direct/resampled/reservoirs] is [code]B1[/code] or [code]U1[/code] and [member rendering/global_illumination/direct/resampled/tail_samples] is [code]1[/code]. If [code]true[/code], a pixel combines its fresh pick with the pick stored for the same surface in the previous frame, found by reprojection where the previous frame's depth and normal match. If [code]false[/code], every frame's pick starts fresh and only the spatial pass reuses picks.
 		</member>
 		<member name="rendering/global_illumination/direct/trace_resolution" type="int" setter="" getter="" default="0">
-			Full traces and filters the shadow entries at every pixel. Quarter traces and filters one pixel of each 2×2 block, chosen from the block's depths and normals, and a resolve pass then writes every pixel's entries from the nearby blocks on the same surface. Quarter costs less and is softer on hard shadow edges. A change starts the shadow history over. Quarter is not used while [member rendering/global_illumination/direct/reference] is on or [member rendering/global_illumination/direct/history_cap] is [code]0[/code], or while [member rendering/global_illumination/direct/resampled/enabled] supplies the entries, since the Quarter trace has no variant that reads resampled entries.
+			Full traces and filters the shadow entries at every pixel. Quarter traces and filters one pixel of each 2×2 block, chosen from the block's depths and normals, and a resolve pass then writes every pixel's entries from the nearby blocks on the same surface. Quarter costs less and is softer on hard shadow edges. A change starts the shadow history over. Quarter is not used while [member rendering/global_illumination/direct/reference] is on or [member rendering/global_illumination/direct/history_cap] is [code]0[/code], or while [member rendering/global_illumination/direct/resampled/enabled] supplies the entries; [member rendering/global_illumination/direct/trace_resolution_resampled] sets the resolution then.
+		</member>
+		<member name="rendering/global_illumination/direct/trace_resolution_resampled" type="int" setter="" getter="" default="0">
+			Only used while [member rendering/global_illumination/direct/resampled/enabled] supplies the entries. Full traces and filters every pixel. Half traces and filters one pixel of each 2×2 block, with twice [member rendering/global_illumination/direct/rays_per_pixel] rays per block, and a resolve pass then gives every pixel its own head and tail lamps, each shadowed by the nearby blocks on the same surface that traced that lamp (see [member rendering/global_illumination/direct/half_res_miss]). A change starts the shadow history over. Half is not used while [member rendering/global_illumination/direct/reference] is on or [member rendering/global_illumination/direct/history_cap] is [code]0[/code], or while [code]rendering/global_illumination/direct/resampled/emitters/enabled[/code] is on and [code]rendering/global_illumination/direct/resampled/emitters/visibility[/code] is off, since each pixel's emitter sample needs its own ray.
 		</member>
 		<member name="rendering/global_illumination/gi/use_half_resolution" type="bool" setter="" getter="" default="false" keywords="size">
 			If [code]true[/code], renders [VoxelGI] and SDFGI ([member Environment.sdfgi_enabled]) buffers at halved resolution (e.g. 960×540 when the viewport size is 1920×1080). This improves performance significantly when VoxelGI or SDFGI is enabled, at the cost of artifacts that may be visible on polygon edges. The loss in quality becomes less noticeable as the viewport resolution increases. [LightmapGI] rendering is not affected by this setting.
@@ -3789,6 +3810,21 @@
 		</member>
 		<member name="rendering/reflections/reflection_atlas/reflection_size.mobile" type="int" setter="" getter="" default="128">
 			Lower-end override for [member rendering/reflections/reflection_atlas/reflection_size] on mobile devices, due to performance concerns or driver support.
+		</member>
+		<member name="rendering/reflections/rt_fallback/debug_force" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the SSR fallback trace replaces every eligible stochastic screen-space reflection ray with its ray-traced result, including rays that screen-space reflections hit. Use this to compare ray-traced and screen-space reflection brightness on the same surface. Only has an effect when [member rendering/reflections/rt_fallback/enabled] is [code]true[/code].
+		</member>
+		<member name="rendering/reflections/rt_fallback/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], stochastic screen-space reflection rays that miss on screen, or hit with partial confidence, are traced against the ray-traced scene used by DDGI, and the shaded hit fills the missing share of the ray before the reflection resolve. The pass runs only in the Forward+ renderer, with [member rendering/environment/screen_space_reflection/backend] set to Stochastic, with DDGI enabled, when the ray-traced scene is ready, and for a single view. Hits are shaded with emission and diffuse lighting only, so they show no specular highlights. Where the ray also misses the ray-traced scene, the reflection probe and sky reflection remain.
+		</member>
+		<member name="rendering/reflections/rt_fallback/max_distance" type="float" setter="" getter="" default="0.0">
+			Maximum length in meters of an SSR fallback ray. [code]0.0[/code] uses the DDGI volume's maximum ray distance.
+		</member>
+		<member name="rendering/reflections/rt_fallback/max_radiance" type="float" setter="" getter="" default="64.0">
+			Highest luminance an SSR fallback hit may write. Brighter hits are scaled down to this luminance, keeping their color, to limit fireflies.
+		</member>
+		<member name="rendering/reflections/rt_fallback/roughness_limit" type="float" setter="" getter="" default="0.7">
+			Surfaces at or above this roughness are not filled by the SSR fallback. The limit is also capped by [member rendering/environment/screen_space_reflection/stochastic/roughness_cutoff].
 		</member>
 		<member name="rendering/reflections/sky_reflections/fast_filter_high_quality" type="bool" setter="" getter="" default="false">
 			Use a higher quality variant of the fast filtering algorithm. Significantly slower than using default quality, but results in smoother reflections. Should only be used when the scene is especially detailed.

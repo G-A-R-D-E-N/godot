@@ -59,20 +59,25 @@ DirectShadows::Settings DirectShadows::get_project_settings() {
 	settings.range_sigmas = GLOBAL_GET("rendering/global_illumination/direct/filter_range_sigmas");
 	settings.quarter = int(GLOBAL_GET("rendering/global_illumination/direct/trace_resolution")) == 1;
 	settings.block_resolve = GLOBAL_GET("rendering/global_illumination/direct/block_resolve");
+	settings.half_resampled = int(GLOBAL_GET("rendering/global_illumination/direct/trace_resolution_resampled")) == 1;
+	settings.half_miss_unshadowed = int(GLOBAL_GET("rendering/global_illumination/direct/half_res_miss")) == 1;
+	settings.half_donor_plane = GLOBAL_GET("rendering/global_illumination/direct/half_res_donor_plane");
 	settings.second_pass = GLOBAL_GET("rendering/global_illumination/direct/filter_second_pass");
 	settings.emitter_shorten = GLOBAL_GET("rendering/global_illumination/direct/emitter_ray_shorten");
 	settings.emitter_skip_instance = int(GLOBAL_GET("rendering/global_illumination/direct/emitter_skip_instance"));
 	static bool direct_settings_printed = false;
 	if (!direct_settings_printed) {
 		direct_settings_printed = true;
-		print_line(vformat("DIRECT_SHADOWS settings: force_factor_one %s block_resolve %s entries %d quarter %s bias %.4f emitter_skip %d alpha_test %s", settings.force_one ? "true" : "false", GLOBAL_GET("rendering/global_illumination/direct/block_resolve") ? "true" : "false", int(settings.entries), settings.quarter ? "true" : "false", settings.emitter_shorten + float(GLOBAL_GET("rendering/global_illumination/direct/ray_bias")), int(settings.emitter_skip_instance), GLOBAL_GET("rendering/global_illumination/ray_scene/alpha_test") ? "true" : "false"));
+		print_line(vformat("DIRECT_SHADOWS settings: force_factor_one %s half_resampled %s entries %d quarter %s bias %.4f emitter_skip %d alpha_test %s", settings.force_one ? "true" : "false", settings.half_resampled ? "true" : "false", int(settings.entries), settings.quarter ? "true" : "false", settings.emitter_shorten + float(GLOBAL_GET("rendering/global_illumination/direct/ray_bias")), int(settings.emitter_skip_instance), GLOBAL_GET("rendering/global_illumination/ray_scene/alpha_test") ? "true" : "false"));
 	}
 	return settings;
 }
 
-static Vector<String> quarter_trace_modes() {
+static constexpr char HW_DEFINES[] = "\n#define SHADER_GLSL_VERSION_460\n#extension GL_EXT_ray_query : require\n#define RAY_SCENE_HW\n";
+
+static Vector<String> quarter_trace_modes(bool p_external) {
 	Vector<String> modes;
-	modes.push_back("\n#define TRACE_QUARTER\n#define QUARTER\n");
+	modes.push_back(p_external ? "\n#define TRACE_QUARTER\n#define QUARTER\n#define EXTERNAL_ENTRIES\n" : "\n#define TRACE_QUARTER\n#define QUARTER\n");
 	return modes;
 }
 
@@ -113,7 +118,7 @@ DirectShadows::DirectShadows() {
 	for (int i = 0; i < FILTER_MAX; i++) {
 		filter_pipeline[i].create_compute_pipeline(filter_shader.version_get_shader(filter_shader_version, i));
 	}
-	quarter_shader.initialize(quarter_trace_modes(), defines);
+	quarter_shader.initialize(quarter_trace_modes(false), defines);
 	quarter_shader_version = quarter_shader.version_create();
 	quarter_valid = quarter_shader.version_is_valid(quarter_shader_version);
 	Vector<String> quarter_filter_modes;
@@ -130,16 +135,17 @@ DirectShadows::DirectShadows() {
 	resolve_shader_version = resolve_shader.version_create();
 	quarter_valid = quarter_valid && resolve_shader.version_is_valid(resolve_shader_version);
 	if (quarter_valid) {
-		quarter_pipeline.create_compute_pipeline(quarter_shader.version_get_shader(quarter_shader_version, 0));
-		for (int i = 0; i < QUARTER_MAX; i++) {
+		quarter_pipeline[false].create_compute_pipeline(quarter_shader.version_get_shader(quarter_shader_version, 0));
+		quarter_valid = quarter_pipeline[false].get_rid().is_valid();
+		for (int i = QUARTER_CLAMP; i <= QUARTER_FIRST_FINAL; i++) {
 			quarter_filter_pipeline[i].create_compute_pipeline(quarter_filter_shader.version_get_shader(quarter_filter_shader_version, i));
 			quarter_valid = quarter_valid && quarter_filter_pipeline[i].get_rid().is_valid();
 		}
-		resolve_pipeline.create_compute_pipeline(resolve_shader.version_get_shader(resolve_shader_version, 0));
-		quarter_valid = quarter_valid && quarter_pipeline.get_rid().is_valid() && resolve_pipeline.get_rid().is_valid();
+		resolve_pipeline[false].create_compute_pipeline(resolve_shader.version_get_shader(resolve_shader_version, 0));
+		quarter_valid = quarter_valid && resolve_pipeline[false].get_rid().is_valid();
 	}
 	if (!quarter_valid) {
-		WARN_PRINT("Direct shadows: the quarter-resolution shaders could not be made, so trace_resolution Quarter runs at Full.");
+		WARN_PRINT("Direct shadows: the quarter-resolution shaders could not be made, so trace_resolution Quarter and trace_resolution_resampled Half run at Full.");
 	}
 	params_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(Params));
 	counter_buffer = RD::get_singleton()->storage_buffer_create(COUNTER_BYTES);
@@ -184,12 +190,16 @@ DirectShadows::~DirectShadows() {
 	for (int i = 0; i < FILTER_MAX; i++) {
 		filter_pipeline[i].free();
 	}
-	quarter_pipeline.free();
-	quarter_pipeline_hw.free();
+	for (int i = 0; i < 2; i++) {
+		quarter_pipeline[i].free();
+		quarter_pipeline_hw[i].free();
+	}
 	for (int i = 0; i < QUARTER_MAX; i++) {
 		quarter_filter_pipeline[i].free();
 	}
-	resolve_pipeline.free();
+	for (PipelineDeferredRD &resolve : resolve_pipeline) {
+		resolve.free();
+	}
 	if (quarter_shader_version.is_valid()) {
 		quarter_shader.version_free(quarter_shader_version);
 	}
@@ -201,6 +211,18 @@ DirectShadows::~DirectShadows() {
 	}
 	if (resolve_shader_version.is_valid()) {
 		resolve_shader.version_free(resolve_shader_version);
+	}
+	if (half_shader_version.is_valid()) {
+		half_shader.version_free(half_shader_version);
+	}
+	if (half_shader_hw_version.is_valid()) {
+		half_shader_hw.version_free(half_shader_hw_version);
+	}
+	if (half_filter_shader_version.is_valid()) {
+		half_filter_shader.version_free(half_filter_shader_version);
+	}
+	if (half_resolve_shader_version.is_valid()) {
+		half_resolve_shader.version_free(half_resolve_shader_version);
 	}
 	for (const RID &unused : { tier_unused, depth_unused, normal_unused }) {
 		if (unused.is_valid()) {
@@ -259,7 +281,7 @@ bool DirectShadows::_ensure_hw() {
 	if (shader_hw_version.is_valid()) {
 		return hw_valid;
 	}
-	shader_hw.initialize(_trace_modes(), defines + "\n#define SHADER_GLSL_VERSION_460\n#extension GL_EXT_ray_query : require\n#define RAY_SCENE_HW\n");
+	shader_hw.initialize(_trace_modes(), defines + HW_DEFINES);
 	shader_hw_version = shader_hw.version_create();
 	hw_valid = shader_hw.version_is_valid(shader_hw_version);
 	for (int i = 0; hw_valid && i < TRACE_MAX; i++) {
@@ -267,30 +289,72 @@ bool DirectShadows::_ensure_hw() {
 		hw_valid = pipeline_hw[i].get_rid().is_valid();
 	}
 	if (hw_valid) {
-		_ensure_quarter_hw();
+		_ensure_quarter_hw(false);
 	}
 	return hw_valid;
 }
 
-bool DirectShadows::_ensure_quarter_hw() {
-	if (quarter_hw_tried) {
-		return quarter_hw_valid;
+bool DirectShadows::_ensure_quarter_hw(bool p_external) {
+	bool &valid = quarter_hw_valid[p_external];
+	if (quarter_hw_tried[p_external]) {
+		return valid;
 	}
-	quarter_hw_tried = true;
+	quarter_hw_tried[p_external] = true;
+	if (p_external ? (!hw_valid || !_ensure_half()) : !quarter_valid) {
+		return false;
+	}
+	DirectShadowsShaderRD &trace_shader = p_external ? half_shader_hw : quarter_shader_hw;
+	RID &version = p_external ? half_shader_hw_version : quarter_shader_hw_version;
+	trace_shader.initialize(quarter_trace_modes(p_external), defines + HW_DEFINES);
+	version = trace_shader.version_create();
+	valid = trace_shader.version_is_valid(version);
+	if (valid) {
+		quarter_pipeline_hw[p_external].create_compute_pipeline(trace_shader.version_get_shader(version, 0));
+		valid = quarter_pipeline_hw[p_external].get_rid().is_valid();
+	}
+	if (!valid) {
+		WARN_PRINT(p_external ? "Direct shadows: the resampled half-resolution hardware ray shader could not be made, so trace_resolution_resampled Half runs at Full on hardware rays."
+						  : "Direct shadows: the quarter-resolution hardware ray shader could not be made, so trace_resolution Quarter runs at Full on hardware rays.");
+	}
+	return valid;
+}
+
+bool DirectShadows::_ensure_half() {
+	if (half_tried) {
+		return half_valid;
+	}
+	half_tried = true;
 	if (!quarter_valid) {
 		return false;
 	}
-	quarter_shader_hw.initialize(quarter_trace_modes(), defines + "\n#define SHADER_GLSL_VERSION_460\n#extension GL_EXT_ray_query : require\n#define RAY_SCENE_HW\n");
-	quarter_shader_hw_version = quarter_shader_hw.version_create();
-	quarter_hw_valid = quarter_shader_hw.version_is_valid(quarter_shader_hw_version);
-	if (quarter_hw_valid) {
-		quarter_pipeline_hw.create_compute_pipeline(quarter_shader_hw.version_get_shader(quarter_shader_hw_version, 0));
-		quarter_hw_valid = quarter_pipeline_hw.get_rid().is_valid();
+	half_shader.initialize(quarter_trace_modes(true), defines);
+	half_shader_version = half_shader.version_create();
+	half_valid = half_shader.version_is_valid(half_shader_version);
+	Vector<String> half_filter_modes;
+	half_filter_modes.push_back("\n#define MODE_FIRST\n#define FIRST_FINAL\n#define QUARTER\n#define EXTERNAL_ENTRIES\n");
+	half_filter_modes.push_back("\n#define MODE_SECOND\n#define QUARTER\n#define EXTERNAL_ENTRIES\n");
+	half_filter_shader.initialize(half_filter_modes);
+	half_filter_shader_version = half_filter_shader.version_create();
+	half_valid = half_valid && half_filter_shader.version_is_valid(half_filter_shader_version);
+	Vector<String> half_resolve_modes;
+	half_resolve_modes.push_back("\n#define EXTERNAL_ENTRIES\n");
+	half_resolve_shader.initialize(half_resolve_modes);
+	half_resolve_shader_version = half_resolve_shader.version_create();
+	half_valid = half_valid && half_resolve_shader.version_is_valid(half_resolve_shader_version);
+	if (half_valid) {
+		quarter_pipeline[true].create_compute_pipeline(half_shader.version_get_shader(half_shader_version, 0));
+		half_valid = quarter_pipeline[true].get_rid().is_valid();
+		for (int i = QUARTER_FIRST_FINAL_EXTERNAL; i < QUARTER_MAX; i++) {
+			quarter_filter_pipeline[i].create_compute_pipeline(half_filter_shader.version_get_shader(half_filter_shader_version, i - QUARTER_FIRST_FINAL_EXTERNAL));
+			half_valid = half_valid && quarter_filter_pipeline[i].get_rid().is_valid();
+		}
+		resolve_pipeline[true].create_compute_pipeline(half_resolve_shader.version_get_shader(half_resolve_shader_version, 0));
+		half_valid = half_valid && resolve_pipeline[true].get_rid().is_valid();
 	}
-	if (!quarter_hw_valid) {
-		WARN_PRINT("Direct shadows: the quarter-resolution hardware ray shader could not be made, so trace_resolution Quarter runs at Full on hardware rays.");
+	if (!half_valid) {
+		WARN_PRINT("Direct shadows: the resampled half-resolution shaders could not be made, so trace_resolution_resampled Half runs at Full.");
 	}
-	return quarter_hw_valid;
+	return half_valid;
 }
 
 Ref<DirectShadows::ViewportData> DirectShadows::_viewport(const Ref<RenderSceneBuffersRD> &p_render_buffers) {
@@ -303,9 +367,9 @@ Ref<DirectShadows::ViewportData> DirectShadows::_viewport(const Ref<RenderSceneB
 	return viewport;
 }
 
-void DirectShadows::_ensure_textures(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const Settings &p_settings, bool p_quarter) {
+void DirectShadows::_ensure_textures(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const Settings &p_settings, bool p_quarter, bool p_guide_full) {
 	const Size2i size = p_render_buffers->get_internal_size();
-	if (p_viewport->entries == p_settings.entries && p_viewport->size == size && p_viewport->precise == p_settings.precise() && p_viewport->quarter == p_quarter && p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_SLOTS) && (!p_quarter || (p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_FACTORS_BLOCK) && p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_SLOTS_RESOLVED) && p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_GUIDE_RESOLVED)))) {
+	if (p_viewport->entries == p_settings.entries && p_viewport->size == size && p_viewport->precise == p_settings.precise() && p_viewport->quarter == p_quarter && p_viewport->guide_full == p_guide_full && p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_SLOTS) && (!p_quarter || (p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_FACTORS_BLOCK) && p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_SLOTS_RESOLVED))) && (!p_quarter || p_guide_full || p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_GUIDE_RESOLVED)) && (!p_guide_full || p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_GUIDE_FULL))) {
 		return;
 	}
 	p_render_buffers->clear_context(RB_SCOPE_DIRECT_SHADOWS);
@@ -313,6 +377,7 @@ void DirectShadows::_ensure_textures(const Ref<RenderSceneBuffersRD> &p_render_b
 	p_viewport->size = size;
 	p_viewport->precise = p_settings.precise();
 	p_viewport->quarter = p_quarter;
+	p_viewport->guide_full = p_guide_full;
 	p_viewport->grid = p_quarter ? block_grid(size) : size;
 	p_viewport->flip = false;
 	p_viewport->last_frame = 0;
@@ -341,7 +406,12 @@ void DirectShadows::_ensure_textures(const Ref<RenderSceneBuffersRD> &p_render_b
 	if (p_quarter) {
 		rd->texture_clear(p_render_buffers->create_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_FACTORS_BLOCK, RD::DATA_FORMAT_R16_UNORM, usage, RD::TEXTURE_SAMPLES_1, grid, layers, 1, true), Color(1, 1, 1, 1), 0, 1, 0, layers);
 		rd->texture_clear(p_render_buffers->create_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_SLOTS_RESOLVED, RD::DATA_FORMAT_R16_UNORM, usage, RD::TEXTURE_SAMPLES_1, size, p_settings.entries, 1, true), Color(0, 0, 0, 0), 0, 1, 0, p_settings.entries);
+	}
+	if (p_quarter && !p_guide_full) {
 		rd->texture_clear(p_render_buffers->create_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_GUIDE_RESOLVED, RD::DATA_FORMAT_R32G32_UINT, usage, RD::TEXTURE_SAMPLES_1, size, 1, 1, true), Color(0, 0, 0, 0), 0, 1, 0, 1);
+	}
+	if (p_guide_full) {
+		rd->texture_clear(p_render_buffers->create_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_GUIDE_FULL, RD::DATA_FORMAT_R32G32_UINT, usage, RD::TEXTURE_SAMPLES_1, size, 1, 1, true), Color(0, 0, 0, 0), 0, 1, 0, 1);
 	}
 }
 
@@ -462,8 +532,14 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 		settings.entries = entries;
 	}
 	Ref<ViewportData> viewport = _viewport(p_input.render_buffers);
-	const bool quarter = !external && settings.wants_quarter() && quarter_valid && (!hardware || quarter_hw_valid);
-	_ensure_textures(p_input.render_buffers, viewport, settings, quarter);
+	const bool emitter_visibility_traced = emitters && bool(GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/visibility")) && !bool(GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/spatial"));
+	const bool emitter_gate = !emitters || emitter_visibility_traced;
+	if (external && settings.half_resampled && !emitter_gate && !half_gate_printed) {
+		half_gate_printed = true;
+		print_line("Direct shadows: trace_resolution_resampled Half runs at Full while resampled emitters are on and rendering/global_illumination/direct/resampled/emitters/visibility is off.");
+	}
+	const bool quarter = external ? (settings.wants_half_resampled() && emitter_gate && _ensure_half() && (!hardware || _ensure_quarter_hw(true))) : (settings.wants_quarter() && quarter_valid && (!hardware || quarter_hw_valid[false]));
+	_ensure_textures(p_input.render_buffers, viewport, settings, quarter, quarter && external);
 
 	const Size2i frame_size = p_input.render_buffers->get_internal_size();
 	if (p_input.frame != size_frame) {
@@ -526,10 +602,9 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	params.entries = settings.entries;
 	params.head_entries = external ? p_input.head_entries : settings.entries - 1;
 	params.tail_visibility = external ? p_input.tail_visibility : 0;
-	const bool emitter_visibility_traced = emitters && bool(GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/visibility"));
-	params.pad[0] = (emitters ? 1u : 0u) | (emitter_visibility_traced ? 2u : 0u);
+	params.pad[0] = (emitters ? 1u : 0u) | (emitter_visibility_traced ? 2u : 0u) | (settings.half_miss_unshadowed ? 4u : 0u) | (uint32_t(CLAMP(Math::round(settings.half_donor_plane * 10000.0f), 10.0f, 400.0f)) << 8);
 	params.pad[1] = uint32_t(settings.emitter_skip_instance + 1);
-	params.rays = settings.rays;
+	params.rays = quarter && external ? 2 * settings.rays : settings.rays;
 	params.reference = settings.reference ? 1 : 0;
 	params.debug_view = settings.debug_view;
 	params.history_valid = viewport->last_frame != 0 ? 1 : 0;
@@ -552,7 +627,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	params.anchor[0] = ray_anchor.x;
 	params.anchor[1] = ray_anchor.y;
 	params.anchor[2] = ray_anchor.z;
-	params.block_resolve = quarter && settings.block_resolve && !viewport->counted ? 1 : 0;
+	params.block_resolve = quarter && !external && settings.block_resolve && !viewport->counted ? 1 : 0;
 	rd->buffer_update(params_buffer, 0, sizeof(Params), &params);
 	if (viewport->counted) {
 		rd->buffer_clear(counter_buffer, 0, COUNTER_BYTES);
@@ -629,8 +704,12 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	RID shader_rid;
 	RID pipeline_rid;
 	if (quarter) {
-		shader_rid = hardware ? quarter_shader_hw.version_get_shader(quarter_shader_hw_version, 0) : quarter_shader.version_get_shader(quarter_shader_version, 0);
-		pipeline_rid = (hardware ? quarter_pipeline_hw : quarter_pipeline).get_rid();
+		if (external) {
+			shader_rid = hardware ? half_shader_hw.version_get_shader(half_shader_hw_version, 0) : half_shader.version_get_shader(half_shader_version, 0);
+		} else {
+			shader_rid = hardware ? quarter_shader_hw.version_get_shader(quarter_shader_hw_version, 0) : quarter_shader.version_get_shader(quarter_shader_version, 0);
+		}
+		pipeline_rid = (hardware ? quarter_pipeline_hw[external] : quarter_pipeline[external]).get_rid();
 	} else {
 		shader_rid = hardware ? shader_hw.version_get_shader(shader_hw_version, trace_mode) : shader.version_get_shader(shader_version, trace_mode);
 		pipeline_rid = (hardware ? pipeline_hw[trace_mode] : pipeline[trace_mode]).get_rid();
@@ -709,11 +788,18 @@ void DirectShadows::_resolve(const Ref<RenderSceneBuffersRD> &p_render_buffers, 
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 20, _dump_target(p_render_buffers, p_viewport, RB_DIRECT_TIER, RD::DATA_FORMAT_R8_UINT, tier_unused)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 21, _dump_target(p_render_buffers, p_viewport, RB_DIRECT_DEPTH_FULL, RD::DATA_FORMAT_R32_SFLOAT, depth_unused)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 22, _dump_target(p_render_buffers, p_viewport, RB_DIRECT_NORMAL_FULL, RD::DATA_FORMAT_R32_UINT, normal_unused)));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 23, p_render_buffers->get_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_GUIDE_RESOLVED)));
-	const RID shader_rid = resolve_shader.version_get_shader(resolve_shader_version, 0);
+	const bool external = p_input.entries.is_valid();
+	if (external) {
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, lamp_buffer));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 23, p_input.entries));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 24, p_render_buffers->get_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_GUIDE_FULL)));
+	} else {
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 23, p_render_buffers->get_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_GUIDE_RESOLVED)));
+	}
+	const RID shader_rid = external ? half_resolve_shader.version_get_shader(half_resolve_shader_version, 0) : resolve_shader.version_get_shader(resolve_shader_version, 0);
 	RENDER_TIMESTAMP("Direct Shadows Resolve");
 	RD::ComputeListID list = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(list, resolve_pipeline.get_rid());
+	rd->compute_list_bind_compute_pipeline(list, resolve_pipeline[external].get_rid());
 	rd->compute_list_bind_uniform_set(list, cache->get_cache_vec(shader_rid, 0, uniforms), 0);
 	rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(p_viewport->grid.x), 8u), Math::division_round_up(uint32_t(p_viewport->grid.y), 8u), 1);
 	rd->compute_list_end();
@@ -739,7 +825,9 @@ void DirectShadows::_filter(const Ref<RenderSceneBuffersRD> &p_render_buffers, R
 		p_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 4, params_buffer));
 		p_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, slots));
 		p_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 17, guide));
-		const RID shader_rid = quarter ? quarter_filter_shader.version_get_shader(quarter_filter_shader_version, p_mode) : filter_shader.version_get_shader(filter_shader_version, p_mode);
+		const RID shader_rid = !quarter ? filter_shader.version_get_shader(filter_shader_version, p_mode)
+				: (p_mode >= QUARTER_FIRST_FINAL_EXTERNAL ? half_filter_shader.version_get_shader(half_filter_shader_version, p_mode - QUARTER_FIRST_FINAL_EXTERNAL)
+						: quarter_filter_shader.version_get_shader(quarter_filter_shader_version, p_mode));
 		RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, quarter ? quarter_filter_pipeline[p_mode].get_rid() : filter_pipeline[p_mode].get_rid());
 		rd->compute_list_bind_uniform_set(list, cache->get_cache_vec(shader_rid, 0, p_uniforms), 0);
@@ -759,7 +847,7 @@ void DirectShadows::_filter(const Ref<RenderSceneBuffersRD> &p_render_buffers, R
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, accum));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 18, ray));
 		RENDER_TIMESTAMP("Direct Shadows Clamp");
-		run(FILTER_CLAMP, uniforms);
+		run(quarter ? int(QUARTER_CLAMP) : int(FILTER_CLAMP), uniforms);
 	}
 	if (quarter && !p_settings.second_pass) {
 		LocalVector<RD::Uniform> uniforms;
@@ -768,7 +856,7 @@ void DirectShadows::_filter(const Ref<RenderSceneBuffersRD> &p_render_buffers, R
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, rest));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 11, _debug_target(p_render_buffers, p_settings)));
 		RENDER_TIMESTAMP("Direct Shadows Filter First");
-		run(QUARTER_FIRST_FINAL, uniforms);
+		run(p_external ? QUARTER_FIRST_FINAL_EXTERNAL : QUARTER_FIRST_FINAL, uniforms);
 		return;
 	}
 	{
@@ -777,7 +865,7 @@ void DirectShadows::_filter(const Ref<RenderSceneBuffersRD> &p_render_buffers, R
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, accum));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, rest));
 		RENDER_TIMESTAMP("Direct Shadows Filter First");
-		run(FILTER_FIRST, uniforms);
+		run(quarter ? int(QUARTER_FIRST) : int(FILTER_FIRST), uniforms);
 	}
 	{
 		LocalVector<RD::Uniform> uniforms;
@@ -786,7 +874,8 @@ void DirectShadows::_filter(const Ref<RenderSceneBuffersRD> &p_render_buffers, R
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 11, _debug_target(p_render_buffers, p_settings)));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 19, scratch));
 		RENDER_TIMESTAMP("Direct Shadows Filter Second");
-		run(p_external ? FILTER_SECOND_EXTERNAL : FILTER_SECOND, uniforms);
+		const int mode = quarter ? int(p_external ? QUARTER_SECOND_EXTERNAL : QUARTER_SECOND) : int(p_external ? FILTER_SECOND_EXTERNAL : FILTER_SECOND);
+		run(mode, uniforms);
 	}
 }
 
@@ -817,7 +906,12 @@ bool DirectShadows::get_history(const Ref<RenderSceneBuffersRD> &p_render_buffer
 	r_factors = get_factors(p_render_buffers);
 	r_camera = viewport->last_camera;
 	r_projection = viewport->last_projection;
-	const StringName guide = viewport->quarter ? RB_DIRECT_GUIDE_RESOLVED : (viewport->flip ? RB_DIRECT_GUIDE_OTHER : RB_DIRECT_GUIDE);
+	StringName guide = viewport->flip ? RB_DIRECT_GUIDE_OTHER : RB_DIRECT_GUIDE;
+	if (viewport->guide_full) {
+		guide = RB_DIRECT_GUIDE_FULL;
+	} else if (viewport->quarter) {
+		guide = RB_DIRECT_GUIDE_RESOLVED;
+	}
 	if (!p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, guide)) {
 		return false;
 	}
@@ -966,6 +1060,8 @@ void DirectShadows::serve_dump_request(const Ref<RenderSceneBuffersRD> &p_render
 		report["resolve_tier2"] = values[10];
 		report["resolve_tier3"] = values[11];
 		report["resolve_cut"] = values[12];
+		report["resolve_weak"] = values[62];
+		report["resolve_pulled"] = values[63];
 	}
 
 	Ref<FileAccess> json = FileAccess::open(request, FileAccess::WRITE);

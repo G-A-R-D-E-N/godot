@@ -126,6 +126,7 @@ public:
 		MATERIAL_FLAG_SHADOW_ONLY = 16,
 		MATERIAL_FLAG_SHADOW_TWO_SIDED = 32,
 		MATERIAL_FLAG_SKY_PORTAL = 64,
+		MATERIAL_FLAG_PROXIED_EMISSION = 128,
 	};
 
 	static constexpr uint32_t MATERIAL_ALPHA_SHIFT = 8;
@@ -530,6 +531,7 @@ private:
 	LightCensus census;
 	LightCensus printed_census;
 	LocalVector<Node> tlas_nodes;
+	LocalVector<uint32_t> tlas_instance_order;
 	uint64_t instance_signature = 0;
 	GISceneTracker scene_tracker;
 	uint32_t next_build_serial = 0;
@@ -583,6 +585,7 @@ private:
 	uint32_t triangle_emitter_generation = 0;
 	uint32_t triangle_emitter_state = 0;
 	uint32_t triangles_logged = 0;
+	uint64_t emitter_log_key = UINT64_MAX;
 	bool ray_scene_instance_table_printed = false;
 	LocalVector<String> instance_mesh_names;
 	LocalVector<Vector3> instance_mesh_positions;

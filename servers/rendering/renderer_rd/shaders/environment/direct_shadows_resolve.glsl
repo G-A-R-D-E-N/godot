@@ -32,7 +32,20 @@ layout(r16, set = 0, binding = 19) uniform restrict readonly image2DArray block_
 layout(r8ui, set = 0, binding = 20) uniform restrict writeonly uimage2D tier_image;
 layout(r32f, set = 0, binding = 21) uniform restrict writeonly image2D depth_image;
 layout(r32ui, set = 0, binding = 22) uniform restrict writeonly uimage2D normal_image;
+
+#ifndef EXTERNAL_ENTRIES
 layout(rg32ui, set = 0, binding = 23) uniform restrict writeonly uimage2D resolved_guide;
+#endif
+
+#ifdef EXTERNAL_ENTRIES
+layout(set = 0, binding = 3, std430) restrict readonly buffer DirectLamps {
+	DirectLamp data[];
+}
+direct_lamps;
+
+layout(r32ui, set = 0, binding = 23) uniform restrict readonly uimage2DArray entry_image;
+layout(rg32ui, set = 0, binding = 24) uniform restrict writeonly uimage2D full_guide;
+#endif
 
 layout(set = 0, binding = 12, std430) restrict buffer Counters {
 	uint lit_pixels;
@@ -48,6 +61,9 @@ layout(set = 0, binding = 12, std430) restrict buffer Counters {
 	uint resolve_tier2;
 	uint resolve_tier3;
 	uint resolve_cut;
+	uint skip[49];
+	uint resolve_weak;
+	uint resolve_pulled;
 }
 counters;
 
@@ -65,6 +81,12 @@ uint tile_slot(uint p_texel, uint p_layer) {
 float tile_factor(uint p_texel, uint p_layer) {
 	return float((tile_factors[p_texel * TILE_FACTOR_WORDS + (p_layer >> 1u)] >> ((p_layer & 1u) * 16u)) & 0xFFFFu) / 65535.0;
 }
+
+#ifdef EXTERNAL_ENTRIES
+bool tile_known(uint p_texel, uint p_layer) {
+	return ((tile_factors[p_texel * TILE_FACTOR_WORDS + (p_layer >> 1u)] >> ((p_layer & 1u) * 16u)) & 0xFFFFu) != 0xFFFFu;
+}
+#endif
 
 uint pack_layer(float p_value) {
 	return uint(round(clamp(p_value, 0.0, 1.0) * 65535.0));
@@ -108,6 +130,7 @@ vec3 to_world(vec3 p_view) {
 	return vec3(dot(params.camera_basis[0].xyz, p_view), dot(params.camera_basis[1].xyz, p_view), dot(params.camera_basis[2].xyz, p_view));
 }
 
+#ifndef EXTERNAL_ENTRIES
 bool block_coherent(ivec2 p_block) {
 	ivec2 first = direct_block_pixel(p_block, 0u);
 	float first_raw = texelFetch(depth_buffer, first, 0).r;
@@ -168,6 +191,7 @@ bool block_lists_agree(ivec2 p_block, ivec2 p_tile_origin) {
 	}
 	return true;
 }
+#endif
 
 bool broadcast_block = false;
 
@@ -188,7 +212,7 @@ void store_factor(ivec2 p_pixel, int p_layer, float p_value) {
 		}
 	}
 }
-
+#ifndef EXTERNAL_ENTRIES
 void store_guide(ivec2 p_pixel, bool p_valid, float p_depth, vec3 p_normal) {
 	for (uint q = 0u; q < (broadcast_block ? 4u : 1u); q++) {
 		ivec2 pixel = broadcast_block ? direct_block_pixel(p_pixel >> 1, q) : p_pixel;
@@ -210,6 +234,7 @@ void store_guide(ivec2 p_pixel, bool p_valid, float p_depth, vec3 p_normal) {
 		imageStore(resolved_guide, pixel, guide);
 	}
 }
+#endif
 
 void write_none(ivec2 p_pixel, uint p_tier, float p_depth, uint p_normal) {
 	for (uint i = 0u; i <= own_limit; i++) {
@@ -218,7 +243,11 @@ void write_none(ivec2 p_pixel, uint p_tier, float p_depth, uint p_normal) {
 	for (uint i = 0u; i < own_limit + 3u; i++) {
 		store_factor(p_pixel, int(i), 1.0);
 	}
+#ifdef EXTERNAL_ENTRIES
+	imageStore(full_guide, p_pixel, uvec4(0u));
+#else
 	store_guide(p_pixel, false, 0.0, vec3(0.0));
+#endif
 	if ((params.count & 1u) != 0u) {
 		imageStore(tier_image, p_pixel, uvec4(p_tier));
 		imageStore(depth_image, p_pixel, vec4(p_depth));
@@ -235,7 +264,9 @@ void main() {
 		return;
 	}
 
+#ifndef EXTERNAL_ENTRIES
 	broadcast_block = params.block_resolve != 0u && block_coherent(block) && block_lists_agree(block, tile_origin);
+#endif
 	for (uint q = 0u; q < 4u; q++) {
 		if (broadcast_block && q != 0u) {
 			break;
@@ -244,10 +275,12 @@ void main() {
 		if (any(greaterThanEqual(pixel, params.full_size))) {
 			continue;
 		}
+#ifndef EXTERNAL_ENTRIES
 		if (tile_any == 0u && (params.count & 1u) == 0u) {
 			write_none(pixel, TIER_EMPTY, 0.0, 0u);
 			continue;
 		}
+#endif
 		vec4 normal_roughness = texelFetch(normal_roughness_buffer, pixel, 0);
 		uint packed_normal = packUnorm4x8(normal_roughness);
 		float raw_depth = texelFetch(depth_buffer, pixel, 0).r;
@@ -270,8 +303,16 @@ void main() {
 		float used_weight[MAX_USED];
 		uint used_count = 0u;
 		uint tier = TIER_EMPTY;
+#ifdef EXTERNAL_ENTRIES
+		uint weak_texel[MAX_USED];
+		float weak_g[MAX_USED];
+		uint weak_count = 0u;
+#endif
 		ivec2 bracket = (pixel - 1) >> 1;
 		for (uint wide = 0u; wide < 2u && used_count == 0u; wide++) {
+#ifdef EXTERNAL_ENTRIES
+			weak_count = 0u;
+#endif
 			int reach = wide == 0u ? 1 : 2;
 			int from = wide == 0u ? 0 : -1;
 			for (int dy = from; dy <= reach; dy++) {
@@ -285,7 +326,16 @@ void main() {
 					}
 					ivec2 represented = direct_block_pixel(k, raw.x & 3u);
 					float other_depth = direct_guide_depth(raw.x);
+#ifdef EXTERNAL_ENTRIES
+					float g = direct_donor_weight(position, normal, depth, direct_rebuild_position(represented, other_depth), direct_oct_decode(unpackSnorm2x16(raw.y)));
+					if (g > 0.02) {
+						weak_texel[weak_count] = texel;
+						weak_g[weak_count] = g;
+						weak_count++;
+					}
+#else
 					float g = direct_surface_weight(position, normal, depth, direct_rebuild_position(represented, other_depth), direct_oct_decode(unpackSnorm2x16(raw.y)));
+#endif
 					if (g < 0.25) {
 						continue;
 					}
@@ -310,6 +360,23 @@ void main() {
 			}
 		}
 
+#ifdef EXTERNAL_ENTRIES
+		bool weak_only = false;
+		if (used_count == 0u && weak_count > 0u) {
+			for (uint w = 0u; w < weak_count; w++) {
+				used_texel[w] = weak_texel[w];
+				used_weight[w] = weak_g[w];
+			}
+			used_count = weak_count;
+			weak_only = true;
+		}
+		float total_all = 0.0;
+		for (uint u = 0u; u < used_count; u++) {
+			total_all += used_weight[u];
+		}
+		uint head_limit = min(params.head_entries, own_limit);
+		uint tail_end = own_limit - ((params.pad0 & 1u) != 0u ? 1u : 0u);
+#else
 		if (used_count == 0u) {
 			broadcast_block = false;
 			write_none(pixel, TIER_EMPTY, depth, packed_normal);
@@ -318,7 +385,132 @@ void main() {
 			}
 			continue;
 		}
+#endif
 
+		uint rest_key = 0u;
+		float rest_weight = 0.0;
+		for (uint u = 0u; u < used_count; u++) {
+			uint key = tile_slot(used_texel[u], own_limit);
+#ifdef EXTERNAL_ENTRIES
+			if (key == 0u || !tile_known(used_texel[u], own_limit)) {
+#else
+			if (key == 0u) {
+#endif
+				continue;
+			}
+			float summed = 0.0;
+			for (uint v = 0u; v < used_count; v++) {
+#ifdef EXTERNAL_ENTRIES
+				if (tile_slot(used_texel[v], own_limit) == key && tile_known(used_texel[v], own_limit)) {
+#else
+				if (tile_slot(used_texel[v], own_limit) == key) {
+#endif
+					summed += used_weight[v];
+				}
+			}
+			if (summed > rest_weight || (summed == rest_weight && key < rest_key)) {
+				rest_key = key;
+				rest_weight = summed;
+			}
+		}
+		vec3 rest_sum = vec3(0.0);
+#ifdef EXTERNAL_ENTRIES
+		vec3 rest_lo = vec3(1.0);
+#endif
+		float rest_total = 0.0;
+		for (uint u = 0u; rest_key != 0u && u < used_count; u++) {
+#ifdef EXTERNAL_ENTRIES
+			if (tile_slot(used_texel[u], own_limit) != rest_key || !tile_known(used_texel[u], own_limit)) {
+#else
+			if (tile_slot(used_texel[u], own_limit) != rest_key) {
+#endif
+				continue;
+			}
+			for (uint c = 0u; c < 3u; c++) {
+				float rest_held = tile_factor(used_texel[u], own_limit + c);
+				rest_sum[c] += used_weight[u] * rest_held;
+#ifdef EXTERNAL_ENTRIES
+				rest_lo[c] = min(rest_lo[c], rest_held);
+#endif
+			}
+			rest_total += used_weight[u];
+		}
+#ifdef EXTERNAL_ENTRIES
+		vec3 rest_rgb = rest_total > 0.0 ? (weak_only ? rest_lo : rest_sum / rest_total) : vec3(1.0);
+		rest_rgb = mix(rest_rgb, vec3(1.0), greaterThanEqual(rest_rgb, vec3(65534.0 / 65535.0)));
+		bool rest_ratio = rest_total > 0.0 && (params.pad0 & 4u) == 0u;
+
+		uint misses = 0u;
+		uint pulled = 0u;
+		bool has_entry = false;
+		for (uint i = 0u; i < own_limit; i++) {
+			uint slot = 0u;
+			if (i < head_limit) {
+				slot = imageLoad(entry_image, ivec3(pixel, int(i))).r & 0xFFFFu;
+			} else if (i < tail_end) {
+				slot = imageLoad(entry_image, ivec3(pixel, int(head_limit + 3u * (i - head_limit)))).r & 0xFFFFu;
+			}
+			float factor = 1.0;
+			if (slot != 0u) {
+				has_entry = true;
+				float sum = 0.0;
+				float total = 0.0;
+				float lo = 1.0;
+				uint first_end = i < head_limit ? head_limit : own_limit;
+				for (uint scan = 0u; scan < 2u && total == 0.0; scan++) {
+					uint r_begin = scan == 0u ? 0u : first_end;
+					uint r_end = scan == 0u ? first_end : max(tail_end, first_end);
+					for (uint u = 0u; u < used_count; u++) {
+						for (uint r = r_begin; r < r_end; r++) {
+							if (tile_slot(used_texel[u], r) == slot) {
+								if (r >= head_limit || tile_known(used_texel[u], r)) {
+									float held_factor = tile_factor(used_texel[u], r);
+									sum += used_weight[u] * held_factor;
+									total += used_weight[u];
+									lo = min(lo, held_factor);
+								}
+								break;
+							}
+						}
+					}
+				}
+				float miss_value = 1.0;
+				if (rest_ratio) {
+					vec3 mean_color = vec3(direct_lamps.data[slot].mean_r, direct_lamps.data[slot].mean_g, direct_lamps.data[slot].mean_b);
+					miss_value = clamp(dot(rest_rgb, mean_color) / max(mean_color.r + mean_color.g + mean_color.b, 1e-6), 0.0, 1.0);
+				}
+				if (total > 0.0) {
+					float held = weak_only ? lo : sum / total;
+					float trust = weak_only ? 0.0 : smoothstep(0.3, 0.6, total / max(total_all, 0.5));
+					factor = mix(min(held, miss_value), held, trust);
+					if (trust < 1.0 && miss_value < held) {
+						pulled++;
+					}
+				} else {
+					misses++;
+					factor = miss_value;
+				}
+				factor = factor >= 65534.0 / 65535.0 ? 1.0 : factor;
+			}
+			imageStore(slot_image, ivec3(pixel, int(i)), vec4(i < head_limit ? float(slot) / 65535.0 : 0.0));
+			imageStore(factor_image, ivec3(pixel, int(i)), vec4(factor));
+		}
+		if (has_entry) {
+			imageStore(slot_image, ivec3(pixel, int(own_limit)), vec4(float(rest_key) / 65535.0));
+			for (uint c = 0u; c < 3u; c++) {
+				imageStore(factor_image, ivec3(pixel, int(own_limit + c)), vec4(rest_rgb[c]));
+			}
+			imageStore(full_guide, pixel, uvec4(floatBitsToUint(depth), packSnorm2x16(direct_oct_encode(normal)), 0u, 0u));
+		} else {
+			imageStore(slot_image, ivec3(pixel, int(own_limit)), vec4(0.0));
+			for (uint c = 0u; c < 3u; c++) {
+				imageStore(factor_image, ivec3(pixel, int(own_limit + c)), vec4(1.0));
+			}
+			imageStore(full_guide, pixel, uvec4(0u));
+		}
+
+		bool cut = misses > 0u;
+#else
 		uint merged_slot[MAX_MERGED];
 		float merged_score[MAX_MERGED];
 		uint merged_count = 0u;
@@ -390,53 +582,36 @@ void main() {
 			store_factor(pixel, int(i), factor);
 		}
 
-		uint rest_key = 0u;
-		float rest_weight = 0.0;
-		for (uint u = 0u; u < used_count; u++) {
-			uint key = tile_slot(used_texel[u], own_limit);
-			if (key == 0u) {
-				continue;
-			}
-			float summed = 0.0;
-			for (uint v = 0u; v < used_count; v++) {
-				if (tile_slot(used_texel[v], own_limit) == key) {
-					summed += used_weight[v];
-				}
-			}
-			if (summed > rest_weight || (summed == rest_weight && key < rest_key)) {
-				rest_key = key;
-				rest_weight = summed;
-			}
-		}
-		vec3 rest_sum = vec3(0.0);
-		float rest_total = 0.0;
-		for (uint u = 0u; rest_key != 0u && u < used_count; u++) {
-			if (tile_slot(used_texel[u], own_limit) != rest_key) {
-				continue;
-			}
-			for (uint c = 0u; c < 3u; c++) {
-				rest_sum[c] += used_weight[u] * tile_factor(used_texel[u], own_limit + c);
-			}
-			rest_total += used_weight[u];
-		}
 		store_slot(pixel, int(own_limit), float(rest_key) / 65535.0);
 		for (uint c = 0u; c < 3u; c++) {
 			store_factor(pixel, int(own_limit + c), rest_total > 0.0 ? rest_sum[c] / rest_total : 1.0);
 		}
 
 		store_guide(pixel, kept != 0u || rest_key != 0u, depth, normal);
+		bool cut = merged_count > own_limit || overflow;
+#endif
 		if ((params.count & 1u) != 0u) {
 			imageStore(tier_image, pixel, uvec4(tier));
 			imageStore(depth_image, pixel, vec4(depth));
 			imageStore(normal_image, pixel, uvec4(packed_normal));
 			if (tier == TIER_NEAR) {
 				atomicAdd(counters.resolve_tier1, 1u);
-			} else {
+			} else if (tier == TIER_WIDE) {
 				atomicAdd(counters.resolve_tier2, 1u);
+			} else {
+				atomicAdd(counters.resolve_tier3, 1u);
 			}
-			if (merged_count > own_limit || overflow) {
+			if (cut) {
 				atomicAdd(counters.resolve_cut, 1u);
 			}
+#ifdef EXTERNAL_ENTRIES
+			if (weak_only) {
+				atomicAdd(counters.resolve_weak, 1u);
+			}
+			if (pulled > 0u) {
+				atomicAdd(counters.resolve_pulled, 1u);
+			}
+#endif
 		}
 	}
 }

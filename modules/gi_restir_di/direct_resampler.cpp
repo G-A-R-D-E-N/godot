@@ -42,11 +42,10 @@ void DirectResamplerRD::register_settings() {
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("enabled"), false);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/enabled"), false);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/temporal"), true);
-	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/spatial"), true);
+	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/spatial"), false);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/half_res"), false);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/visibility"), false);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/firefly_clamp"), 0.0);
-	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/pick_radius"), 0.0);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/room_pick"), false);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("emitters/count_initial_misses"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("emitters/spatial_taps"), PROPERTY_HINT_RANGE, "1,64,1"), 64);
@@ -59,13 +58,18 @@ void DirectResamplerRD::register_settings() {
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("temporal_reuse"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("spatial_neighbors"), PROPERTY_HINT_RANGE, "0,4,1"), 2);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, DI_RESAMPLED_SETTING("spatial_radius"), PROPERTY_HINT_RANGE, "1,64,0.5"), 16.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, DI_RESAMPLED_SETTING("reuse_normal"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.9);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, DI_RESAMPLED_SETTING("reuse_depth"), PROPERTY_HINT_RANGE, "0.001,0.2,0.001"), 0.01);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("c_full"), PROPERTY_HINT_RANGE, "1,255,1"), 32);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("m_temporal_cap"), PROPERTY_HINT_RANGE, "1,255,1"), 20);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("m_stored_cap"), PROPERTY_HINT_RANGE, "1,255,1"), 255);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("head_rank"), PROPERTY_HINT_ENUM, "T,TV"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, DI_RESAMPLED_SETTING("head_swap_margin"), PROPERTY_HINT_RANGE, "0,4,0.01"), 0.25);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("head_swap_frames"), PROPERTY_HINT_RANGE, "1,7,1"), 4);
+	GLOBAL_DEF(DI_RESAMPLED_SETTING("skip_empty_tail"), true);
+	GLOBAL_DEF(DI_RESAMPLED_SETTING("exact_early_out"), true);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("debug/head_swap_window"), false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("debug/skip_walks"), PROPERTY_HINT_RANGE, "0,2,1"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, DI_RESAMPLED_SETTING("debug/tail_visibility"), PROPERTY_HINT_ENUM, "Traced,Visible,Hashed"), 0);
 	GLOBAL_DEF(DI_RESAMPLED_SETTING("debug/stale_prior"), false);
 #ifdef DI_RESAMPLER_LAB
@@ -88,7 +92,7 @@ DirectResamplerRD::Settings DirectResamplerRD::clamp_settings(bool p_enabled, in
 	return settings;
 }
 
-void DirectResamplerRD::clamp_reservoir_settings(Settings &r_settings, int p_reservoirs, bool p_temporal_reuse, int p_spatial_neighbors, float p_spatial_radius, int p_c_full, int p_m_temporal_cap, int p_m_stored_cap, int p_dynamic_cap, int p_head_rank, float p_head_swap_margin, int p_head_swap_frames, bool p_head_window) {
+void DirectResamplerRD::clamp_reservoir_settings(Settings &r_settings, int p_reservoirs, bool p_temporal_reuse, int p_spatial_neighbors, float p_spatial_radius, int p_c_full, int p_m_temporal_cap, int p_m_stored_cap, int p_dynamic_cap, int p_head_rank, float p_head_swap_margin, int p_head_swap_frames, bool p_head_window, bool p_skip_empty_tail, bool p_exact_early_out, int p_skip_walks) {
 	r_settings.reservoirs = r_settings.tail_samples == 1 ? uint32_t(CLAMP(p_reservoirs, int(RESERVOIRS_OFF), int(RESERVOIRS_U1))) : RESERVOIRS_OFF;
 	r_settings.temporal_reuse = p_temporal_reuse;
 	r_settings.spatial_neighbors = uint32_t(CLAMP(p_spatial_neighbors, 0, int(MAX_NEIGHBORS)));
@@ -101,6 +105,9 @@ void DirectResamplerRD::clamp_reservoir_settings(Settings &r_settings, int p_res
 	r_settings.head_swap_margin = CLAMP(p_head_swap_margin, 0.0f, 4.0f);
 	r_settings.head_swap_frames = uint32_t(CLAMP(p_head_swap_frames, 1, int(MAX_SWAP_FRAMES)));
 	r_settings.head_window = p_head_window;
+	r_settings.skip_empty_tail = p_skip_empty_tail;
+	r_settings.exact_early_out = p_exact_early_out;
+	r_settings.skip_walks = uint32_t(CLAMP(p_skip_walks, 0, 2));
 }
 
 uint32_t DirectResamplerRD::advance_counter(uint32_t p_counter, bool p_continuous) {
@@ -116,7 +123,8 @@ DirectResamplerRD::Settings DirectResamplerRD::get_project_settings() {
 	settings.emitter_spatial = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/spatial"));
 	settings.emitter_visibility = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/visibility"));
 	settings.emitter_clamp = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/firefly_clamp"));
-	settings.emitter_pick_radius = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/pick_radius"));
+	settings.reuse_normal = CLAMP(float(GLOBAL_GET(DI_RESAMPLED_SETTING("reuse_normal"))), 0.0f, 1.0f);
+	settings.reuse_depth = CLAMP(float(GLOBAL_GET(DI_RESAMPLED_SETTING("reuse_depth"))), 0.001f, 0.2f);
 	settings.emitter_room_pick = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/room_pick"));
 	settings.emitter_debug_reuse_readback = GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/debug_reuse_readback"));
 	settings.stale_prior = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/stale_prior"));
@@ -125,7 +133,7 @@ DirectResamplerRD::Settings DirectResamplerRD::get_project_settings() {
 	settings.no_stamp = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/no_stamp"));
 	settings.lab_log = GLOBAL_GET(DI_RESAMPLED_SETTING("debug/lab_log"));
 #endif
-	clamp_reservoir_settings(settings, GLOBAL_GET(DI_RESAMPLED_SETTING("reservoirs")), GLOBAL_GET(DI_RESAMPLED_SETTING("temporal_reuse")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_neighbors")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_radius")), GLOBAL_GET(DI_RESAMPLED_SETTING("c_full")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_temporal_cap")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_stored_cap")), GLOBAL_GET("rendering/global_illumination/direct/dynamic_history_cap"), GLOBAL_GET(DI_RESAMPLED_SETTING("head_rank")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_margin")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_frames")), GLOBAL_GET(DI_RESAMPLED_SETTING("debug/head_swap_window")));
+	clamp_reservoir_settings(settings, GLOBAL_GET(DI_RESAMPLED_SETTING("reservoirs")), GLOBAL_GET(DI_RESAMPLED_SETTING("temporal_reuse")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_neighbors")), GLOBAL_GET(DI_RESAMPLED_SETTING("spatial_radius")), GLOBAL_GET(DI_RESAMPLED_SETTING("c_full")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_temporal_cap")), GLOBAL_GET(DI_RESAMPLED_SETTING("m_stored_cap")), GLOBAL_GET("rendering/global_illumination/direct/dynamic_history_cap"), GLOBAL_GET(DI_RESAMPLED_SETTING("head_rank")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_margin")), GLOBAL_GET(DI_RESAMPLED_SETTING("head_swap_frames")), GLOBAL_GET(DI_RESAMPLED_SETTING("debug/head_swap_window")), GLOBAL_GET(DI_RESAMPLED_SETTING("skip_empty_tail")), GLOBAL_GET(DI_RESAMPLED_SETTING("exact_early_out")), GLOBAL_GET(DI_RESAMPLED_SETTING("debug/skip_walks")));
 	return settings;
 }
 
@@ -206,7 +214,7 @@ bool DirectResamplerRD::_ensure_device() {
 #endif
 	modes.push_back("\n#define DI_EMITTERS\n#define MODE_EMITTER_SPATIAL\n");
 	modes.push_back("\n#define DI_EMITTERS\n#define DI_EMITTER_TEMPORAL\n" + room_pick_define);
-	const String defines = vformat("\n#define RAY_SCENE_BLAS_STACK_SIZE %d\n#define RAY_SCENE_TLAS_STACK_SIZE %d\n%s", int(RendererRD::RayScene::BLAS_MAX_DEPTH), int(RendererRD::RayScene::TLAS_MAX_DEPTH), RendererRD::RayScene::get_singleton()->uses_hardware() ? "#define SHADER_GLSL_VERSION_460\n#extension GL_EXT_ray_query : require\n#define RAY_SCENE_HW\n" : "");
+	const String defines = vformat("\n#define RAY_SCENE_BLAS_STACK_SIZE %d\n#define RAY_SCENE_TLAS_STACK_SIZE %d\n%s", int(RendererRD::RayScene::BLAS_MAX_DEPTH), int(RendererRD::RayScene::TLAS_MAX_DEPTH), RendererRD::RayScene::get_singleton()->uses_hardware() ? "#define SHADER_GLSL_VERSION_460\n#extension GL_EXT_ray_query : require\n#define RAY_SCENE_HW\n" : "") + RendererRD::RayScene::alpha_shader_defines();
 	shader->initialize(modes, defines);
 	shader_version = shader->version_create();
 	if (!shader->version_is_valid(shader_version)) {
@@ -585,16 +593,19 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	params.temporal_reuse = settings.temporal_reuse ? 1 : 0;
 	params.head_window = settings.head_window ? 1 : 0;
 	params.emitter_clamp = MAX(0.0f, settings.emitter_clamp);
-	params.emitter_pick_radius = MAX(0.0f, settings.emitter_pick_radius);
+	params.reuse_normal = settings.reuse_normal;
+	params.reuse_depth = settings.reuse_depth;
+	params.reuse_pad_a = 0u;
+	params.reuse_pad_b = 0u;
 	params.emitter_room_pick = settings.emitter_room_pick ? 1u : 0u;
 	params.emitter_half = settings.emitters && !settings.emitter_temporal && GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/half_res")) ? 1u : 0u;
 	params.emitter_count_misses = bool(GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/count_initial_misses"))) ? 1u : 0u;
 	params.emitter_spatial_taps = uint32_t(CLAMP(int(GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/spatial_taps"))), 1, 64));
 	params.pad_emitter_c = 0u;
 	params.emitter_visibility = settings.emitters && settings.emitter_visibility ? 1u : 0u;
-	params.pad_visibility_a = 0u;
-	params.pad_visibility_b = 0u;
-	params.pad_visibility_c = 0u;
+	params.pad_visibility_a = settings.skip_empty_tail ? 1u : 0u;
+	params.pad_visibility_b = settings.exact_early_out ? 1u : 0u;
+	params.pad_visibility_c = settings.skip_walks;
 	rd->buffer_update(params_buffer, 0, sizeof(Params), &params);
 
 	RID sampler = RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);

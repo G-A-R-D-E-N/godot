@@ -532,28 +532,44 @@ half light_contact_shadow(uint p_sscs_index, vec2 p_screen_uv) {
 
 #ifndef USING_MOBILE_RENDERER
 int direct_own = -1;
-uint direct_own_slots[7];
+uvec4 direct_own_pack = uvec4(0u);
 bool direct_has_rest = false;
 bool direct_ratio_loaded = false;
 vec3 direct_ratio = vec3(1.0);
+
+uint direct_slot_pair(uint p_slot) {
+	return bitfieldInsert(p_slot, p_slot, 16, 16);
+}
+
+uint direct_match_flags(uvec4 p_pack, uint p_pair) {
+	uvec4 diff = p_pack ^ uvec4(p_pair);
+	uvec4 zero = ~(((diff & uvec4(0x7FFF7FFFu)) + uvec4(0x7FFF7FFFu)) | diff) & uvec4(0x80008000u);
+	uint spread = (zero.x >> 15) | (zero.y >> 14) | (zero.z >> 13) | (zero.w >> 12);
+	return (spread | (spread >> 12)) & 0xFFu;
+}
 
 void direct_own_load(ivec2 p_pixel) {
 	if (direct_own >= 0) {
 		return;
 	}
 	direct_own = min(textureSize(sampler2DArray(direct_shadow_slots, SAMPLER_NEAREST_CLAMP), 0).z - 1, 7);
+	uvec4 packed_slots = uvec4(0u);
 	for (int i = 0; i < 7; i++) {
-		direct_own_slots[i] = 0u;
 		if (i < direct_own) {
-			direct_own_slots[i] = uint(round(texelFetch(sampler2DArray(direct_shadow_slots, SAMPLER_NEAREST_CLAMP), ivec3(p_pixel, i), 0).r * 65535.0));
+			packed_slots[i & 3] |= (uint(round(texelFetch(sampler2DArray(direct_shadow_slots, SAMPLER_NEAREST_CLAMP), ivec3(p_pixel, i), 0).r * 65535.0)) & 0xFFFFu) << uint((i >> 2) * 16);
 		}
 	}
+	direct_own_pack = packed_slots;
 	direct_has_rest = direct_own > 0 && texelFetch(sampler2DArray(direct_shadow_slots, SAMPLER_NEAREST_CLAMP), ivec3(p_pixel, direct_own), 0).r > 0.0;
 }
 
 bool direct_shadow_factor(uint p_flags, vec3 p_color, bool p_use_rest, inout half r_shadow) {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	if (sc_use_direct_resampled()) {
+		if (direct_tail_layer == -2) {
+			r_shadow = half(1.0);
+			return true;
+		}
 		int matched = direct_head_layer >= 0 ? direct_head_layer : direct_tail_layer;
 		if (matched >= 0) {
 			half strength = half(float((p_flags >> 17) & 0xFFu) / 255.0);
@@ -564,11 +580,10 @@ bool direct_shadow_factor(uint p_flags, vec3 p_color, bool p_use_rest, inout hal
 	direct_own_load(pixel);
 	uint slot = (p_flags >> 1) & 0xFFFFu;
 	half strength = half(float((p_flags >> 17) & 0xFFu) / 255.0);
-	for (int i = 0; i < 7; i++) {
-		if (i < direct_own && direct_own_slots[i] == slot) {
-			r_shadow = mix(half(1.0), half(texelFetch(sampler2DArray(direct_shadow_factors, SAMPLER_NEAREST_CLAMP), ivec3(pixel, i), 0).r), strength);
-			return true;
-		}
+	uint own_match = direct_match_flags(direct_own_pack, direct_slot_pair(slot));
+	if (own_match != 0u) {
+		r_shadow = mix(half(1.0), half(texelFetch(sampler2DArray(direct_shadow_factors, SAMPLER_NEAREST_CLAMP), ivec3(pixel, findLSB(own_match)), 0).r), strength);
+		return true;
 	}
 	if (p_use_rest && direct_has_rest) {
 		if (!direct_ratio_loaded) {
@@ -771,7 +786,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 	vec3 color = omni_lights.data[idx].color;
 #ifndef USING_MOBILE_RENDERER
-	if (sc_use_direct_resampled() && direct_tail_layer >= 0) {
+	if (sc_use_direct_resampled() && direct_tail_layer != -1) {
 		color = direct_tail_color;
 	}
 #endif
@@ -1041,7 +1056,7 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 	vec3 color = spot_lights.data[idx].color;
 #ifndef USING_MOBILE_RENDERER
-	if (sc_use_direct_resampled() && direct_tail_layer >= 0) {
+	if (sc_use_direct_resampled() && direct_tail_layer != -1) {
 		color = direct_tail_color;
 	}
 #endif

@@ -203,8 +203,15 @@ vec3 compute_geometric_normal(ivec2 pixel_pos, float depth_c, vec3 view_c, float
 	return cross(v_der, h_der);
 }
 
+uint sequence_hash(uint p_value) {
+	uint state = p_value * 747796405u + 2891336453u;
+	uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+	return (word >> 22u) ^ word;
+}
+
 vec2 sample_sequence(ivec2 p_pixel, uint p_index) {
-	vec2 offset = vec2(interleaved_gradient_noise(vec2(p_pixel)), interleaved_gradient_noise(vec2(p_pixel) + vec2(47.0, 17.0)));
+	uint hash = sequence_hash(uint(p_pixel.x) + sequence_hash(uint(p_pixel.y)));
+	vec2 offset = vec2(uvec2(hash, hash >> 16u) & 0xffffu) * (1.0 / 65536.0);
 	return fract(offset + float(p_index + 1u) * vec2(0.7548776662466927, 0.5698402909980532));
 }
 

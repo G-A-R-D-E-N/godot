@@ -42,6 +42,7 @@ layout(set = DDGI_SET, binding = DDGI_UBO_BINDING, std140) uniform DDGIData {
 	uint probe_capacity;
 
 	float change_threshold;
+	uint specular_lobe;
 }
 ddgi;
 

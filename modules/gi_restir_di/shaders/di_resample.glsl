@@ -93,10 +93,10 @@ layout(set = 0, binding = 4, std140) uniform Params {
 	uint emitter_clamp_pad0;
 	uint emitter_clamp_pad1;
 	uint emitter_clamp_pad2;
-	float emitter_pick_radius;
-	uint emitter_pick_pad0;
-	uint emitter_pick_pad1;
-	uint emitter_pick_pad2;
+	float reuse_normal;
+	float reuse_depth;
+	uint reuse_pad_a;
+	uint reuse_pad_b;
 	uint emitter_room_pick;
 	uint emitter_room_pad0;
 	uint emitter_room_pad1;
@@ -254,7 +254,8 @@ float di_emitter_weight(uint p_index) {
 	RaySceneTriangleEmitter emitter = ray_scene_triangle_emitter(p_index);
 	vec3 e1 = emitter.v1 - emitter.v0;
 	vec3 e2 = emitter.v2 - emitter.v0;
-	return 0.5 * length(cross(e1, e2)) * di_emitter_selection_luminance(emitter.material);
+	float weight = 0.5 * length(cross(e1, e2)) * di_emitter_selection_luminance(emitter.material);
+	return (isinf(weight) || isnan(weight)) ? 0.0 : weight;
 }
 
 float di_emitter_window(RaySceneTriangleEmitter p_emitter, float p_distance) {
@@ -479,6 +480,9 @@ void di_emitter_pick(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal, uint p_seed) {
 				inv_density = 1.0 / (0.5 / total + (in_room ? 0.5 / room_span : 0.0));
 			}
 		}
+		if (!(di_emitter_weight(cand_idx) > 0.0)) {
+			continue;
+		}
 		RaySceneTriangleEmitter emitter = ray_scene_triangle_emitter(cand_idx);
 		vec3 v0 = di_emitter_to_view(emitter.v0);
 		vec3 v1 = di_emitter_to_view(emitter.v1);
@@ -497,6 +501,15 @@ void di_emitter_pick(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal, uint p_seed) {
 		float root = sqrt(r1);
 		float b = root * (1.0 - r2);
 		float c = root * r2;
+#ifdef RAY_SCENE_ALPHA
+		uint alpha_index = ray_scene_materials.data[emitter.material].flags >> RAY_SCENE_ALPHA_SHIFT;
+		if (alpha_index != 0u) {
+			RaySceneAlphaEntry alpha_entry = ray_scene_alpha_table.data[alpha_index];
+			if (alpha_entry.state == RAY_SCENE_ALPHA_STATE_READY && !ray_scene_alpha_covered(alpha_entry, emitter.uv_index, emitter.instance, vec2(b, c), cseed)) {
+				continue;
+			}
+		}
+#endif
 		vec3 sample_point = v0 * (1.0 - root) + v1 * b + v2 * c;
 		vec3 rel = sample_point - p_vertex;
 		float dist_sq = dot(rel, rel);
@@ -608,6 +621,7 @@ uint history_slot[MAX_ENTRIES];
 float history_factor[MAX_ENTRIES];
 vec3 history_ratio = vec3(1.0);
 
+uint inset_count = 0u;
 uint tail_lamps = 0u;
 uint tail_candidates = 0u;
 float sum_weight = 0.0;
@@ -780,6 +794,14 @@ void visit(LightData p_light, bool p_spot, uint p_pass) {
 	if ((p_light.flags & 1u) == 0u) {
 		return;
 	}
+	if (params.pad_visibility_b != 0u && p_light.attenuation >= 0.0 && p_light.attenuation <= 9.0) {
+		vec3 rel = p_light.position - vertex;
+		float reach = dot(rel, rel);
+		float inv_range = p_light.inv_radius * p_light.inv_radius;
+		if (reach <= 1.0e30 && inv_range <= 1.0e30 && reach * inv_range >= 1.001) {
+			return;
+		}
+	}
 	DiGeometry geometry = di_geometry(p_light.position, p_light.inv_radius, p_light.attenuation, p_spot, p_light.direction, p_light.cone_angle, p_light.cone_attenuation, vertex);
 	if (!di_in_set(geometry, normal)) {
 		return;
@@ -788,6 +810,7 @@ void visit(LightData p_light, bool p_spot, uint p_pass) {
 	DiSlot data = di_slots.data[slot];
 	vec3 mean = vec3(data.mean_r, data.mean_g, data.mean_b);
 	if (p_pass == 0u) {
+		inset_count++;
 		vec3 anchor = p_light.position + (params.camera_basis[0].xyz * data.anchor_offset_x + params.camera_basis[1].xyz * data.anchor_offset_y + params.camera_basis[2].xyz * data.anchor_offset_z);
 		DiGeometry anchored = di_geometry(anchor, p_light.inv_radius, p_light.attenuation, p_spot, p_light.direction, p_light.cone_angle, p_light.cone_attenuation, vertex);
 		float rank = di_luminance(di_screen_target(mean, anchored, normal, view, roughness, p_light.specular_amount));
@@ -896,12 +919,12 @@ void load_history() {
 		return;
 	}
 	float expected = -prev_view.z;
-	float tolerance = expected * (0.01 + 0.02 / max(dot(normal, view), 0.05));
+	float tolerance = expected * (params.reuse_depth + 0.02 / max(dot(normal, view), 0.05));
 	if (abs(uintBitsToFloat(guide.x) - expected) > tolerance) {
 		return;
 	}
 	history_normal = di_oct_decode(unpackSnorm2x16(guide.y));
-	if (dot(mat3(params.prev_view_from_view) * normal, history_normal) < 0.9) {
+	if (dot(mat3(params.prev_view_from_view) * normal, history_normal) < params.reuse_normal) {
 		return;
 	}
 	history_pixel = pixel;
@@ -1139,7 +1162,7 @@ bool di_emitter_history_valid(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal, inout
 	}
 	r_surface = imageLoad(emitter_history, ivec3(p_pixel, 3));
 	float expected = -(params.prev_view_from_view * vec4(p_vertex, 1.0)).z;
-	float tolerance = expected * (0.01 + 0.02 / max(dot(p_normal, view), 0.05));
+	float tolerance = expected * (params.reuse_depth + 0.02 / max(dot(p_normal, view), 0.05));
 	float stored_depth = uintBitsToFloat(r_surface.y);
 	vec3 stored_normal = di_oct_decode(unpackSnorm2x16(r_surface.x));
 	if (!(expected > 0.0 && abs(stored_depth - expected) < tolerance)) {
@@ -1150,7 +1173,7 @@ bool di_emitter_history_valid(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal, inout
 		}
 		return false;
 	}
-	if (dot(mat3(params.prev_view_from_view) * p_normal, stored_normal) <= 0.9) {
+	if (dot(mat3(params.prev_view_from_view) * p_normal, stored_normal) <= params.reuse_normal) {
 		if ((r_header.y & 0x200u) == 0u) {
 			if ((params.debug_flags & DEBUG_REUSE) != 0u) {
 				atomicAdd(emitter_reuse_counters.normal_reject, 1u);
@@ -1170,7 +1193,7 @@ bool di_emitter_history_valid(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal, inout
 void di_emitter_history_store(ivec2 p_pixel, uvec4 p_header, vec4 p_point, vec4 p_color, uvec4 p_surface) {
 	imageStore(emitter_history, ivec3(p_pixel, 0), p_header);
 	imageStore(emitter_history, ivec3(p_pixel, 1), uvec4(floatBitsToUint(p_point.x), floatBitsToUint(p_point.y), floatBitsToUint(p_point.z), floatBitsToUint(p_point.w)));
-	imageStore(emitter_history, ivec3(p_pixel, 2), uvec4(floatBitsToUint(p_color.x), floatBitsToUint(p_color.y), floatBitsToUint(p_color.z), 0u));
+	imageStore(emitter_history, ivec3(p_pixel, 2), uvec4(floatBitsToUint(p_color.x), floatBitsToUint(p_color.y), floatBitsToUint(p_color.z), floatBitsToUint(p_color.w)));
 	imageStore(emitter_history, ivec3(p_pixel, 3), p_surface);
 }
 
@@ -1281,7 +1304,7 @@ void di_emitter_accumulate(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 					held_target = di_emitter_target(held_color, held_geometric);
 					held_m = min(uintBitsToFloat(surface.z), 20.0);
 					held_hit = di_emitter_hit_fraction(surface);
-					merge = held_m > 0.0 && held_geometric > 0.0;
+					merge = held_m > 0.0 && held_geometric > 0.0 && held_instance == di_emitter_instance;
 				}
 			}
 		}
@@ -1528,7 +1551,7 @@ void main() {
 		if (abs(-other_vertex.z - view_depth) > tolerance) {
 			continue;
 		}
-		if (dot(normal, other_normal) < 0.9) {
+		if (dot(normal, other_normal) < params.reuse_normal) {
 			continue;
 		}
 		uint other_index = uint(other.y) * uint(params.size.x) + uint(other.x);
@@ -1622,10 +1645,14 @@ void main() {
 	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32u);
 	uint cluster_z = uint(clamp((-vertex.z / params.z_far) * 32.0, 0.0, 31.0));
 	for (uint walk_pass = 0u; walk_pass < 2u; walk_pass++) {
-		walk(cluster_offset, cluster_z, false, walk_pass);
-		walk(cluster_offset + params.cluster_type_size, cluster_z, true, walk_pass);
+		if (params.pad_visibility_c < 2u - walk_pass) {
+			walk(cluster_offset, cluster_z, false, walk_pass);
+			walk(cluster_offset + params.cluster_type_size, cluster_z, true, walk_pass);
+		}
 		if (walk_pass == 0u && params.head_rank != 0u) {
 			settle_head(pixel);
+		} else if (params.pad_visibility_a != 0u && params.reservoirs == RESERVOIRS_OFF && inset_count == head_count) {
+			break;
 		}
 	}
 
@@ -1761,7 +1788,7 @@ void main() {
 	vec3 other_normal[MAX_NEIGHBORS];
 	float other_roughness[MAX_NEIGHBORS];
 	float expected = -vertex.z;
-	float tolerance = expected * (0.01 + 0.02 / max(dot(normal, view), 0.05));
+	float tolerance = expected * (params.reuse_depth + 0.02 / max(dot(normal, view), 0.05));
 	for (uint i = 0u; i < MAX_NEIGHBORS; i++) {
 		other_present[i] = false;
 		other_slot[i] = DI_SAMPLER_NO_PICK;
@@ -1785,7 +1812,7 @@ void main() {
 		if (!surface_at(at, other_vertex[i], other_normal[i], other_roughness[i], surface_packed_normal, surface_depth)) {
 			continue;
 		}
-		if (abs(-other_vertex[i].z - expected) > tolerance || dot(normal, other_normal[i]) < 0.9) {
+		if (abs(-other_vertex[i].z - expected) > tolerance || dot(normal, other_normal[i]) < params.reuse_normal) {
 			continue;
 		}
 		uvec2 held = imageLoad(current_values, at).xy;

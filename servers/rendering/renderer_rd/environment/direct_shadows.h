@@ -59,6 +59,7 @@
 #define RB_DIRECT_FACTORS_BLOCK SNAME("factors_block")
 #define RB_DIRECT_SLOTS_RESOLVED SNAME("slots_resolved")
 #define RB_DIRECT_GUIDE_RESOLVED SNAME("guide_resolved")
+#define RB_DIRECT_GUIDE_FULL SNAME("guide_full")
 #define RB_DIRECT_TIER SNAME("tier")
 #define RB_DIRECT_DEPTH_FULL SNAME("depth_full")
 #define RB_DIRECT_NORMAL_FULL SNAME("normal_full")
@@ -95,11 +96,15 @@ public:
 		float range_sigmas = 1.5f;
 		bool quarter = false;
 		bool block_resolve = false;
+		bool half_resampled = false;
+		bool half_miss_unshadowed = false;
+		float half_donor_plane = 0.004f;
 		bool second_pass = false;
 
 		bool precise() const { return reference || history_cap == 0; }
 		bool filtered() const { return filter && !precise(); }
 		bool wants_quarter() const { return quarter && !precise(); }
+		bool wants_half_resampled() const { return half_resampled && !precise(); }
 	};
 
 	static Settings get_project_settings();
@@ -116,6 +121,7 @@ private:
 		Size2i size;
 		bool precise = false;
 		bool quarter = false;
+		bool guide_full = false;
 		Size2i grid;
 		bool flip = false;
 		uint64_t last_frame = 0;
@@ -173,7 +179,7 @@ private:
 	};
 	static_assert(sizeof(Params) == 416);
 
-	static constexpr uint32_t COUNTER_WORDS = 62;
+	static constexpr uint32_t COUNTER_WORDS = 64;
 	static constexpr uint32_t EMITTER_HIT_INSTANCES = 4096;
 	static constexpr uint32_t COUNTER_BYTES = COUNTER_WORDS * 4;
 
@@ -198,6 +204,8 @@ private:
 		QUARTER_FIRST,
 		QUARTER_SECOND,
 		QUARTER_FIRST_FINAL,
+		QUARTER_FIRST_FINAL_EXTERNAL,
+		QUARTER_SECOND_EXTERNAL,
 		QUARTER_MAX,
 	};
 
@@ -213,19 +221,30 @@ private:
 	PipelineDeferredRD filter_pipeline[FILTER_MAX];
 	DirectShadowsShaderRD quarter_shader;
 	RID quarter_shader_version;
-	PipelineDeferredRD quarter_pipeline;
+	PipelineDeferredRD quarter_pipeline[2];
 	DirectShadowsShaderRD quarter_shader_hw;
 	RID quarter_shader_hw_version;
-	PipelineDeferredRD quarter_pipeline_hw;
+	PipelineDeferredRD quarter_pipeline_hw[2];
 	DirectShadowsFilterShaderRD quarter_filter_shader;
 	RID quarter_filter_shader_version;
 	PipelineDeferredRD quarter_filter_pipeline[QUARTER_MAX];
 	DirectShadowsResolveShaderRD resolve_shader;
 	RID resolve_shader_version;
-	PipelineDeferredRD resolve_pipeline;
+	PipelineDeferredRD resolve_pipeline[2];
+	DirectShadowsShaderRD half_shader;
+	RID half_shader_version;
+	DirectShadowsShaderRD half_shader_hw;
+	RID half_shader_hw_version;
+	DirectShadowsFilterShaderRD half_filter_shader;
+	RID half_filter_shader_version;
+	DirectShadowsResolveShaderRD half_resolve_shader;
+	RID half_resolve_shader_version;
 	bool quarter_valid = false;
-	bool quarter_hw_tried = false;
-	bool quarter_hw_valid = false;
+	bool quarter_hw_tried[2] = {};
+	bool quarter_hw_valid[2] = {};
+	bool half_tried = false;
+	bool half_valid = false;
+	bool half_gate_printed = false;
 	String defines;
 
 	RID params_buffer;
@@ -262,13 +281,14 @@ private:
 
 	static Vector<String> _trace_modes();
 	bool _ensure_hw();
-	bool _ensure_quarter_hw();
+	bool _ensure_quarter_hw(bool p_external);
+	bool _ensure_half();
 	void _reset_emitter_hit_hist();
 	void _filter(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const Settings &p_settings, bool p_external);
 	void _resolve(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const FrameInput &p_input);
 	RID _dump_target(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const StringName &p_name, RD::DataFormat p_format, RID p_unused);
 	RID _debug_target(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Settings &p_settings);
-	void _ensure_textures(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const Settings &p_settings, bool p_quarter);
+	void _ensure_textures(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const Settings &p_settings, bool p_quarter, bool p_guide_full);
 
 	Ref<ViewportData> _viewport(const Ref<RenderSceneBuffersRD> &p_render_buffers);
 

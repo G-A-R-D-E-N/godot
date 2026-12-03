@@ -1776,7 +1776,31 @@ static void _advance_view_history(uint32_t p_view_count, const Projection *p_pro
 	}
 }
 
-void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, float p_exposure, RID p_exposure_texture) {
+class SSRFallbackFill : public RendererRD::SSEffects::SSRFill {
+public:
+	RendererRD::DDGI *ddgi = nullptr;
+	Ref<RendererRD::DDGI::Volume> volume;
+	RendererRD::DDGI::ReflectInputs settings;
+
+	virtual void fill(const RendererRD::SSEffects::SSRFillInputs &p_inputs) override {
+		RENDER_TIMESTAMP("SSR Fallback Trace");
+		RD::get_singleton()->draw_command_begin_label("SSR Fallback Trace");
+		RendererRD::DDGI::ReflectInputs inputs = settings;
+		inputs.scene_ubo = p_inputs.scene_ubo;
+		inputs.hiz = p_inputs.hiz;
+		inputs.normal_roughness = p_inputs.normal_roughness;
+		inputs.ray_radiance = p_inputs.ray_radiance;
+		inputs.ray_hit = p_inputs.ray_hit;
+		inputs.trace_size = p_inputs.trace_size;
+		inputs.rays = p_inputs.rays;
+		inputs.view_index = p_inputs.view;
+		inputs.roughness_limit = MIN(settings.roughness_limit, p_inputs.roughness_cutoff);
+		ddgi->trace_reflect(volume, inputs);
+		RD::get_singleton()->draw_command_end_label();
+	}
+};
+
+void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, float p_exposure, RID p_exposure_texture, bool p_use_gi) {
 	ERR_FAIL_NULL(ss_effects);
 	ERR_FAIL_COND(p_render_buffers.is_null());
 
@@ -1800,7 +1824,29 @@ void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buf
 	temporal.write_hit_distance = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSR_HIT_DISTANCE;
 	rb_data->ss_effects_data.ssr_last_frame_transform = p_transform;
 
+	SSRFallbackFill fallback_fill;
+	bool rt_fallback = false;
+	if (p_use_gi && GLOBAL_GET_CACHED(bool, "rendering/reflections/rt_fallback/enabled") && rb_data->ss_effects_data.ssr.stochastic && p_render_buffers->get_view_count() == 1 && p_render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
+		RendererRD::RayScene *ray_scene = RendererRD::RayScene::get_singleton();
+		fallback_fill.volume = p_render_buffers->get_custom_data(RB_SCOPE_DDGI);
+		rt_fallback = ray_scene && ray_scene->is_ready() && fallback_fill.volume.is_valid() && fallback_fill.volume->ubo.is_valid();
+	}
+	if (rt_fallback) {
+		fallback_fill.ddgi = &ddgi;
+		fallback_fill.settings.camera_transform = p_transform;
+		fallback_fill.settings.frame = uint32_t(RSG::rasterizer->get_frame_number());
+		fallback_fill.settings.roughness_limit = CLAMP(GLOBAL_GET_CACHED(float, "rendering/reflections/rt_fallback/roughness_limit"), 0.0f, 1.0f);
+		fallback_fill.settings.max_distance = MAX(GLOBAL_GET_CACHED(float, "rendering/reflections/rt_fallback/max_distance"), 0.0f);
+		fallback_fill.settings.max_radiance = MAX(GLOBAL_GET_CACHED(float, "rendering/reflections/rt_fallback/max_radiance"), 0.001f);
+		fallback_fill.settings.force = GLOBAL_GET_CACHED(bool, "rendering/reflections/rt_fallback/debug_force");
+		ss_effects->ssr_set_fill(&fallback_fill);
+	}
+
 	ss_effects->screen_space_reflection(p_render_buffers, rb_data->ss_effects_data.ssr, p_normal_slices, environment_get_ssr_max_steps(p_environment), environment_get_ssr_fade_in(p_environment), environment_get_ssr_fade_out(p_environment), environment_get_ssr_depth_tolerance(p_environment), p_projections, reprojections, p_eye_offsets, *copy_effects, p_exposure, p_exposure_texture, temporal);
+
+	if (rt_fallback) {
+		ss_effects->ssr_set_fill(nullptr);
+	}
 }
 
 void RenderForwardClustered::_process_ssgi(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, float p_exposure, RID p_exposure_texture) {
@@ -2137,7 +2183,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		}
 
 		if (p_use_ssr) {
-			_process_ssr(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform, ss_exposure, ss_exposure_texture);
+			_process_ssr(rb, p_render_data->environment, p_normal_roughness_slices, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform, ss_exposure, ss_exposure_texture, p_use_gi);
 		}
 	}
 

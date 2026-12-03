@@ -655,6 +655,7 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 	triangle_emitter_count = triangle_emitters.size();
 	triangle_emitters_capped = capped;
 	emitter_room_starts.clear();
+	String room_log;
 	if (emitter_room_grid.valid && !capped) {
 		const uint32_t room_count = emitter_room_grid.room_count;
 		LocalVector<uint32_t> counts;
@@ -686,7 +687,7 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 		for (uint32_t r = 0; r <= room_count; r++) {
 			histogram += String(r > 0 ? "," : "") + itos(counts[r]);
 		}
-		print_line(vformat("Ray scene emitter rooms: %d rooms, grid %dx%d cell %.2f origin %.2f,%.2f anchor %.2f,%.2f, %d emitters sorted, %d unassigned, counts %s", int(room_count), emitter_room_grid.size.x, emitter_room_grid.size.y, emitter_room_grid.cell_size, emitter_room_grid.origin.x - anchor.x, emitter_room_grid.origin.y - anchor.z, anchor.x, anchor.z, int(triangle_emitter_count), int(counts[room_count]), histogram));
+		room_log = vformat("Ray scene emitter rooms: %d rooms, grid %dx%d cell %.2f origin %.2f,%.2f anchor %.2f,%.2f, %d emitters sorted, %d unassigned, counts %s", int(room_count), emitter_room_grid.size.x, emitter_room_grid.size.y, emitter_room_grid.cell_size, emitter_room_grid.origin.x - anchor.x, emitter_room_grid.origin.y - anchor.z, anchor.x, anchor.z, int(triangle_emitter_count), int(counts[room_count]), histogram);
 	} else {
 		emitter_room_count = 0;
 		emitter_room_table_generation++;
@@ -709,7 +710,14 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 	if (triangle_emitters.is_empty()) {
 		triangle_emitters.push_back(TriangleEmitter());
 	}
-	print_line(vformat("Ray scene triangle emitters: %d triangles across %d instances (%d proxied)%s", triangle_emitter_count, emitter_instances, emitter_proxied_instances, triangle_emitters_capped ? " (capped)" : ""));
+	const uint64_t log_key = (uint64_t(emitter_room_count) << 48) ^ (uint64_t(triangle_emitter_count) << 32) ^ (uint64_t(emitter_instances) << 8) ^ emitter_proxied_instances ^ (triangle_emitters_capped ? (uint64_t(1) << 63) : 0);
+	if (log_key != emitter_log_key) {
+		emitter_log_key = log_key;
+		if (!room_log.is_empty()) {
+			print_line(room_log);
+		}
+		print_line(vformat("Ray scene triangle emitters: %d triangles across %d instances (%d proxied)%s", triangle_emitter_count, emitter_instances, emitter_proxied_instances, triangle_emitters_capped ? " (capped)" : ""));
+	}
 	if (emitter_filter >= 0) {
 		print_line(vformat("Ray scene emitter filter: instance %d, %d triangles kept", int(emitter_filter), int(triangle_emitter_count)));
 	}
@@ -2178,6 +2186,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			const float instance_bounce = _instance_float(geometry->shader_uniforms_offset, cached->bounce_index);
 			if (instance_bounce <= 0.0f) {
 				instance_proxied = true;
+				materials[materials.size() - 1].flags |= MATERIAL_FLAG_PROXIED_EMISSION;
 			}
 			Color placed;
 			const bool has_placed = _instance_color(geometry->shader_uniforms_offset, cached->color_index, placed);
@@ -2211,8 +2220,12 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			emission_state = hash_murmur3_buffer(surface_material.emission, sizeof(surface_material.emission), emission_state);
 			emission_state = hash_murmur3_one_32(surface_material.emission_texture, emission_state);
 			emission_state = hash_murmur3_one_32(surface_material.emission_flags, emission_state);
+			emission_state = hash_murmur3_one_float(surface_material.emission_mean_luminance, emission_state);
+			emission_state = hash_murmur3_one_float(surface_material.emission_texel_scale, emission_state);
 		}
 		if (instance_emissive) {
+			emitter_state = hash_murmur3_one_32(instance_proxied ? 1u : 0u, emitter_state);
+			emitter_state = hash_murmur3_one_float(instance_window_range, emitter_state);
 			TriangleEmitterSource emitter_source;
 			emitter_source.transform = transform;
 			emitter_source.mesh = mesh_rid;
@@ -2297,6 +2310,10 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			print_verbose(vformat("Ray scene albedo: gi_albedo %d (%d capped at 0.9), textured fallback %d, untextured %d, standard %d, default %d.", albedo_sources[ALBEDO_GI], albedo_sources[ALBEDO_GI_CAPPED], albedo_sources[ALBEDO_TEXTURED], albedo_sources[ALBEDO_UNTEXTURED], albedo_sources[ALBEDO_STANDARD], albedo_sources[ALBEDO_DEFAULT]));
 		}
 		build_bvh(primitives, TLAS_LEAF_SIZE, TLAS_MAX_DEPTH, tlas_nodes);
+		tlas_instance_order.resize(instances.size());
+		for (uint32_t i = 0; i < primitives.size(); i++) {
+			tlas_instance_order[primitives[i].index] = i;
+		}
 		LocalVector<Instance> ordered;
 		ordered.resize(MAX(1u, instances.size()));
 		for (uint32_t i = 0; i < primitives.size(); i++) {
@@ -2325,12 +2342,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	_poll_room_grid();
 	const bool emitters_dirty = !triangle_emitters_built || rebuilt || emitter_state != triangle_emitter_state;
 	if (emitters_dirty) {
-		LocalVector<uint32_t> instance_order;
-		instance_order.resize(instances.size());
-		for (uint32_t i = 0; i < primitives.size(); i++) {
-			instance_order[primitives[i].index] = i;
-		}
-		_update_triangle_emitters(emitter_sources, instance_order);
+		_update_triangle_emitters(emitter_sources, tlas_instance_order);
 		triangle_emitter_state = emitter_state;
 		triangle_emitters_built = true;
 	}

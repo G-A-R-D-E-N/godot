@@ -12,6 +12,7 @@
 #define RAY_SCENE_MATERIAL_BLEND 4u
 #define RAY_SCENE_MATERIAL_SHADOW_PASS 8u
 #define RAY_SCENE_MATERIAL_SHADOW_ONLY 16u
+#define RAY_SCENE_MATERIAL_PROXIED_EMISSION 128u
 #define RAY_SCENE_BLEND_TIE 1e-4
 #define RAY_SCENE_TIE_ULPS 4.0
 #define RAY_SCENE_FLOAT_EPSILON 1.1920929e-7
@@ -670,6 +671,9 @@ vec3 ray_scene_hit_emission(RaySceneHit p_hit, vec3 p_position) {
 	RaySceneTriangle triangle = ray_scene_triangles.data[p_hit.triangle];
 	uint material_index = instance.material_offset + triangle.surface;
 	RaySceneMaterial material = ray_scene_materials.data[material_index];
+	if ((material.flags & RAY_SCENE_MATERIAL_PROXIED_EMISSION) != 0u && ray_scene.proxy_emitters_traced == 0u) {
+		return vec3(0.0);
+	}
 	if (ray_scene.hit_emission_texel == 0u || material.emission_texture == 0u || material.emission_texture > ray_scene.emission_texture_count) {
 		return material.emission;
 	}
