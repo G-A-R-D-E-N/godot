@@ -793,6 +793,11 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.lamp_segment_nodes = settings.lamp_segment_integral ? settings.lamp_segment_phase_nodes : 0u;
 	uint32_t reactive_q = (reactive_supported && p_view.reactive.is_valid()) ? uint32_t(Math::round(settings.reactive_strength * 255.0f)) : 0u;
 	params.detail_config = settings.detail_samples | (settings.detail_octaves << 8u) | (reactive_q << 16u);
+	uint32_t reactive_key = p_view.reactive_state | (reactive_supported ? 32u : 0u) | (p_view.reactive.is_valid() ? 64u : 0u) | (reactive_q << 8u);
+	if (reactive_key != reactive_logged) {
+		reactive_logged = reactive_key;
+		print_line(vformat("MEDIA_REACTIVE taa=%d upscaling=%d texture=%d storage=%d single_sample=%d supported=%d bound=%d q=%d", p_view.reactive_state & 1u, (p_view.reactive_state >> 1u) & 1u, (p_view.reactive_state >> 2u) & 1u, (p_view.reactive_state >> 3u) & 1u, (p_view.reactive_state >> 4u) & 1u, reactive_supported ? 1 : 0, p_view.reactive.is_valid() ? 1 : 0, reactive_q));
+	}
 	params.surfel_range = settings.surfel_ambient ? settings.surfel_ambient_range : 0.0f;
 	rd->buffer_update(params_buffer, 0, sizeof(ParamsGPU), &params);
 
