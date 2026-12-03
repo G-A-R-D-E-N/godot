@@ -1631,7 +1631,7 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 	r_radiance = radiance;
 	if (want_cover) {
 		float x = emit_acc * display;
-		r_cover = x / (x + MEDIA_REACTIVE_KNEE);
+		r_cover = x / (x + MEDIA_REACTIVE_KNEE) * clamp(r_fog.a, 0.0, 1.0);
 	}
 	return true;
 }
