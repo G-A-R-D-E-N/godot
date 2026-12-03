@@ -294,7 +294,7 @@ bool DDGI::_ensure_trace_hw() {
 	if (trace_shader_hw_version.is_valid()) {
 		return trace_hw_valid;
 	}
-	trace_shader_hw.initialize(_trace_modes(), trace_defines + "\n#define SHADER_GLSL_VERSION_460\n#extension GL_EXT_ray_query : require\n#define RAY_SCENE_HW\n");
+	trace_shader_hw.initialize(_trace_modes(), trace_defines + "\n#define SHADER_GLSL_VERSION_460\n#extension GL_EXT_ray_query : require\n#define RAY_SCENE_HW\n" + RayScene::position_fetch_shader_defines());
 	trace_shader_hw_version = trace_shader_hw.version_create();
 	trace_hw_valid = trace_shader_hw.version_is_valid(trace_shader_hw_version);
 	if (trace_hw_valid) {

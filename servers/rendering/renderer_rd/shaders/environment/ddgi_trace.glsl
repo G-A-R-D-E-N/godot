@@ -41,6 +41,9 @@ layout(rgba16f, set = 0, binding = 2) uniform restrict writeonly image2D ray_ima
 #ifdef MODE_RTGI
 #define RAY_SCENE_REPLAY
 #endif
+#if defined(MODE_PROBE_TRACE) || defined(MODE_SURFEL_TRACE)
+#define RAY_SCENE_STATIC_ONLY
+#endif
 #define RAY_SCENE_SET 1
 #include "ray_scene_inc.glsl"
 

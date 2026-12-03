@@ -1351,6 +1351,12 @@ private:
 		// --- Bottom Level ---
 		Vector<RDG::ResourceTracker *> draw_trackers;
 		HashSet<RID> untracked_buffers;
+		bool build_data_released = false;
+		bool allow_compaction = false;
+		bool allow_update = false;
+		bool compacted = false;
+		uint32_t compaction_query = UINT32_MAX;
+		uint64_t compaction_frame = 0;
 
 		// --- Top Level ---
 		uint32_t max_instance_count = 0;
@@ -1368,6 +1374,16 @@ private:
 
 	Error _acceleration_structure_scratch_buffer_create(AccelerationStructure *p_acceleration_structure);
 	void _blas_remove_tlas_dependencies(AccelerationStructure *p_blas, RID p_blas_id);
+	void _blas_drop_build_data(AccelerationStructure *p_blas, RID p_blas_id);
+
+	static constexpr uint32_t BLAS_COMPACTION_QUERY_COUNT = 4096;
+	RDD::QueryPoolID compaction_query_pool;
+	LocalVector<uint32_t> compaction_query_free;
+	struct CompactionQueryRetired {
+		uint32_t index = 0;
+		uint64_t frame = 0;
+	};
+	LocalVector<CompactionQueryRetired> compaction_query_retired;
 	void _tlas_remove_blas_dependencies(AccelerationStructure *p_tlas, RID p_tlas_id);
 
 	RID_Owner<AccelerationStructure, true> acceleration_structure_owner;
@@ -1400,6 +1416,11 @@ public:
 	};
 
 	Error blas_build(RID p_blas);
+	Error blas_update(RID p_blas);
+	Error blas_release_build_data(RID p_blas);
+	Error blas_compact_begin(RID p_blas);
+	Error blas_compact_end(RID p_blas);
+	uint64_t acceleration_structure_get_size_bytes(RID p_acceleration_structure);
 	Error tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances);
 
 private:

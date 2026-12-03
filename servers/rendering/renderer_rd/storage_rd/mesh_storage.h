@@ -576,6 +576,17 @@ public:
 		s->version_lock.unlock();
 	}
 
+	RID mesh_instance_surface_get_deformed_buffer(RID p_mesh_instance, uint32_t p_surface, uint64_t &r_last_change) const {
+		r_last_change = 0;
+		const MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
+		if (!mi || p_surface >= mi->surfaces.size()) {
+			return RID();
+		}
+		const MeshInstance::Surface &surface = mi->surfaces[p_surface];
+		r_last_change = surface.last_change;
+		return surface.vertex_buffer[surface.current_buffer];
+	}
+
 	_FORCE_INLINE_ void mesh_instance_surface_get_vertex_arrays_and_format(RID p_mesh_instance, uint64_t p_surface_index, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
 		MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
 		ERR_FAIL_NULL(mi);

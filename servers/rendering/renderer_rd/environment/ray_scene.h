@@ -142,7 +142,8 @@ public:
 	};
 
 	static constexpr uint32_t INSTANCE_CLASS_MASK = 3;
-	static constexpr uint32_t INSTANCE_REMAP_SHIFT = 2;
+	static constexpr uint32_t INSTANCE_POSED = 4;
+	static constexpr uint32_t INSTANCE_REMAP_SHIFT = 3;
 	static constexpr uint32_t HW_GROUP_COUNT = 7;
 	static constexpr uint32_t HW_BLEND_INSTANCES = 8;
 	static constexpr uint32_t HW_HEADER_WORDS = 9;
@@ -410,6 +411,19 @@ private:
 		uint32_t hw_region = 0;
 		bool hw_alpha_on = false;
 		LocalVector<uint32_t> hw_order;
+		LocalVector<uint32_t> surface_vertex_base;
+		LocalVector<uint32_t> bvh_source;
+		LocalVector<uint32_t> hw_gather;
+		LocalVector<uint32_t> hw_gather_ranges;
+		uint64_t hw_gather_generation = 0;
+		bool skinned = false;
+	};
+
+	struct SkinnedCandidate {
+		real_t distance = 0.0;
+		RenderGeometryInstance *geometry = nullptr;
+		RID skeleton;
+		bool operator<(const SkinnedCandidate &p_other) const { return distance < p_other.distance; }
 	};
 
 	struct TriangleEmitterSource {
@@ -631,6 +645,9 @@ private:
 	LocalVector<RID> hw_meshes;
 	LocalVector<uint32_t> hw_classes;
 	LocalVector<uint8_t> hw_usable;
+	LocalVector<RID> hw_skinned_instances;
+	HashSet<RenderGeometryInstance *> hw_skinned;
+	LocalVector<AABB> skinned_moved;
 	uint32_t hw_skipped_unbuilt = 0;
 	uint32_t hw_skipped_cap = 0;
 	uint32_t hw_groups[HW_GROUP_COUNT] = {};
@@ -668,7 +685,8 @@ private:
 	uint32_t _emitter_room_at(const Vector3 &p_position) const;
 	void _backend_tick();
 	void _hw_begin();
-	void _hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_material_candidates, uint64_t p_candidates, const Transform3D &p_transform, Instance &r_instance);
+	void _hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_material_candidates, uint64_t p_candidates, const Transform3D &p_transform, Instance &r_instance, RID p_mesh_instance);
+	void _hw_gather(MeshEntry &r_mesh);
 	void _hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool p_rebuilt);
 	void _hw_assembled();
 	void _hw_mesh_removed(RID p_mesh);
@@ -723,6 +741,7 @@ public:
 	bool is_alpha_enabled() const { return alpha_enabled; }
 	uint32_t get_alpha_generation() const { return alpha_generation; }
 	static String alpha_shader_defines();
+	static String position_fetch_shader_defines();
 	RID get_alpha_table_buffer() const { return alpha_store.get_table_buffer(); }
 	uint64_t get_alpha_change_serial() const { return alpha_store.get_change_serial(); }
 	RID get_alpha_layer_texture() const { return alpha_store.get_layer_texture(); }

@@ -3469,6 +3469,12 @@
 		<member name="rendering/global_illumination/ray_scene/backend" type="int" setter="" getter="" default="2">
 			Selects how GI rays (DDGI, surfel and shadow rays) find their hits in the ray scene. [b]Software[/b] walks the ray scene's own BVH in compute shaders and runs on every Vulkan, Direct3D 12 and Metal device. [b]Hardware[/b] traces the same triangles through Vulkan ray queries, building one bottom-level acceleration structure per mesh and one top-level structure per frame; it falls back to [b]Software[/b] with a warning when the device has no ray query support. [b]Auto[/b] (default) picks [b]Hardware[/b] when ray queries are available and [b]Software[/b] otherwise, without a warning. Both backends report the same hits, materials and shadow-caster rules. Read on every ray scene update, so a change applies on the next frame.
 		</member>
+		<member name="rendering/global_illumination/ray_scene/compact_blas" type="bool" setter="" getter="" default="true">
+			With the [b]Hardware[/b] ray scene backend, builds each bottom-level acceleration structure with compaction allowed, reads its compacted size back a few frames later and copies it into a structure of that size, then rebuilds the top-level structure in the same frame. Traced hits are unchanged and the structures take less video memory. At most as many structures as the per-frame build budget are compacted each frame. Read when a structure is built.
+		</member>
+		<member name="rendering/global_illumination/ray_scene/release_blas_build_data" type="bool" setter="" getter="" default="true">
+			With the [b]Hardware[/b] ray scene backend, frees each bottom-level acceleration structure's scratch buffer and triangle input buffer once its build is recorded, so a built mesh keeps only the structure itself in video memory. Traced hits are unchanged. A mesh whose triangles change is rebuilt into a new structure, so nothing is lost. Read when a structure is built.
+		</member>
 		<member name="rendering/global_illumination/ray_scene/dirty_box_cap" type="int" setter="" getter="" default="32">
 			Most boxes the ray scene dirty-box feed publishes per frame after merging. When more merged boxes are needed, the feed keeps the first ones and sets its overflow flag, which readers treat as "anything may have changed". The ring readers query keeps at most 32 boxes per frame, so values above 32 gain nothing: a frame with more than 32 merged boxes reads as overflow. The feed exists only while a lighting system that needs it holds it, and the setting costs nothing otherwise.
 		</member>
@@ -3498,6 +3504,18 @@
 		</member>
 		<member name="rendering/global_illumination/ray_scene/reserved_area_lights" type="int" setter="" getter="" default="16">
 			When the ray scene has to cut lights, up to this many area lights are kept first, ahead of omni and spot lights, so that a room full of point lights cannot push out every area light. The remaining area lights compete with the other lights. Clamped to [member rendering/global_illumination/ray_scene/max_lights] less the directional lights. Read on every ray scene update.
+		</member>
+		<member name="rendering/global_illumination/ray_scene/skinned_distance" type="float" setter="" getter="" default="40.0">
+			With the [b]Hardware[/b] ray scene backend, skinned characters farther than this many meters from the camera stay out of the ray scene. See [member rendering/global_illumination/ray_scene/skinned_instances].
+		</member>
+		<member name="rendering/global_illumination/ray_scene/skinned_hits" type="bool" setter="" getter="" default="true">
+			With the [b]Hardware[/b] ray scene backend on a GPU with ray tracing position fetch, the skinned characters chosen by [member rendering/global_illumination/ray_scene/skinned_instances] also take per-pixel global illumination, reflection and ReSTIR GI rays, shaded with the normal of the posed triangle that was hit, and cast ray traced shadows by their own shadow casting setting. When disabled, or on a GPU without position fetch, they block shadow rays only. Either way, DDGI probe and surfel rays, including the shadow rays that light those caches, pass through them, so those caches keep only static geometry.
+		</member>
+		<member name="rendering/global_illumination/ray_scene/skinned_instances" type="int" setter="" getter="" default="16">
+			With the [b]Hardware[/b] ray scene backend, the nearest this many skinned characters that cast shadows enter the ray scene in their current pose, also while off camera, each mesh through its own bottom-level acceleration structure that is refit every frame the pose changes. Lamps near a character whose pose changed treat their shadow as moving. Ray traced shadows include them, except in the DDGI probe and surfel caches, and [member rendering/global_illumination/ray_scene/skinned_hits] adds the other rays. [code]0[/code] leaves skinned characters out, as the software backend always does.
+		</member>
+		<member name="rendering/global_illumination/ray_scene/skinned_rebuild_interval" type="int" setter="" getter="" default="30">
+			A skinned character's acceleration structure is rebuilt in full after this many refits, so its traversal stays fast as the pose drifts from the one it was built in.
 		</member>
 		<member name="rendering/global_illumination/ray_scene/skip_additive_surfaces" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], surfaces whose spatial shader uses [code]blend_add[/code] are left out of the GI ray scene: DDGI, surfel and shadow rays pass through them, and they neither block nor bounce light. Additive surfaces add light to what is behind them and hide nothing, so they stand for light (glows, beams, screens), not matter. Their emission is not traced either. If [code]false[/code], they are opaque hits with their base color as albedo. Read on every ray scene update, so a change applies on the next frame.

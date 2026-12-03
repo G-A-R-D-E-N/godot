@@ -36,6 +36,7 @@
 #include "core/templates/local_vector.h"
 #include "core/variant/dictionary.h"
 #include "servers/rendering/renderer_rd/environment/ray_scene.h"
+#include "servers/rendering/renderer_rd/shaders/environment/ray_accel_gather.glsl.gen.h"
 #include "servers/rendering/rendering_device.h"
 
 namespace RendererRD {
@@ -55,10 +56,14 @@ public:
 		uint32_t max_instances = 262144;
 		uint32_t blas_per_frame = 64;
 		uint32_t blas_triangles_per_frame = 2000000;
+		bool release_build_data = true;
+		bool compact = true;
+		uint32_t skinned_rebuild_interval = 30;
 	};
 
 	struct InstanceRecord {
 		RID mesh;
+		RID skinned;
 		Transform3D transform;
 		uint32_t custom_index = 0;
 		uint32_t mask = 0xFF;
@@ -80,6 +85,18 @@ public:
 		uint64_t tlas_record_us = 0;
 		uint64_t tlas_last_record_us = 0;
 		uint64_t soup_bytes = 0;
+		uint64_t blas_storage_bytes = 0;
+		uint64_t triangles = 0;
+		uint32_t blas_released = 0;
+		uint32_t blas_compacted = 0;
+		uint32_t blas_compacting = 0;
+		uint64_t compaction_saved_bytes = 0;
+		uint32_t skinned_count = 0;
+		uint32_t skinned_refit_frame = 0;
+		uint32_t skinned_rebuilt_frame = 0;
+		uint32_t skinned_waiting_frame = 0;
+		uint64_t skinned_soup_bytes = 0;
+		uint64_t skinned_storage_bytes = 0;
 		uint32_t blas_built_frame = 0;
 		uint32_t blas_deferred_frame = 0;
 		uint32_t blas_freed_frame = 0;
@@ -101,8 +118,12 @@ private:
 		uint64_t split_key = 0;
 		uint32_t triangles = 0;
 		uint32_t soup_bytes = 0;
+		uint64_t storage_bytes = 0;
 		uint32_t geometries = 1;
 		bool failed = false;
+		bool released = false;
+		bool compacting = false;
+		bool compacted = false;
 	};
 
 	HashMap<RID, Blas> blases;
@@ -112,12 +133,49 @@ private:
 	bool blas_changed = false;
 	bool cap_logged = false;
 	HashSet<RID> deferred_seen;
+	struct CompactPending {
+		RID mesh;
+		RID blas;
+	};
+	LocalVector<CompactPending> compact_pending;
+
+	struct Skinned {
+		RID mesh;
+		uint64_t generation = 0;
+		uint64_t split_key = 0;
+		RID soup;
+		RID blas;
+		uint32_t soup_bytes = 0;
+		uint64_t storage_bytes = 0;
+		uint32_t refits = 0;
+		uint64_t seen = 0;
+		bool built = false;
+	};
+
+	struct Gather {
+		uint64_t generation = 0;
+		uint64_t split_key = 0;
+		RID table;
+		LocalVector<uint32_t> ranges;
+	};
+
+	HashMap<RID, Skinned> skinned;
+	HashMap<RID, Gather> gathers;
+	RayAccelGatherShaderRD *gather_shader = nullptr;
+	RID gather_version;
+	RID gather_pipeline;
+	bool gather_created = false;
 	Limits limits;
 	Counters counters;
 
 	void _free_blas(Blas &r_blas);
 	void _free_tlas();
+	void _finish_compactions();
 	void _release(RID p_rid);
+	void _free_skinned(Skinned &r_skinned);
+	bool _ensure_gather_pipeline();
+	static RID _create_soup(const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, bool p_writable);
+	static uint32_t _soup_geometries(RD::AccelerationStructureGeometry *r_geometries, RID p_soup, uint32_t p_count, uint32_t p_opaque_count);
 
 public:
 	RayAccel() {}
@@ -125,6 +183,8 @@ public:
 
 	void begin_frame(const Limits &p_limits);
 	BlasResult ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count);
+	BlasResult ensure_skinned(RID p_instance, RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const LocalVector<uint32_t> &p_gather, const LocalVector<uint32_t> &p_ranges);
+	void update_skinned();
 	void mesh_removed(RID p_mesh);
 	void reset();
 	bool update_tlas(const LocalVector<InstanceRecord> &p_records, bool p_force, uint32_t p_skipped_cap, uint32_t p_skipped_unbuilt);

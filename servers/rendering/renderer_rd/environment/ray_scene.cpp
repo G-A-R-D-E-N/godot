@@ -37,6 +37,7 @@
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/environment/ddgi.h"
 #include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
+#include "servers/rendering/renderer_rd/environment/ray_accel.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -366,7 +367,7 @@ void RayScene::_capture_surface(MeshEntry &r_mesh, uint32_t p_surface, const Ren
 		assembly_dirty = true;
 	}
 
-	if (p_surface_data.primitive != RSE::PRIMITIVE_TRIANGLES || (p_surface_data.format & RSE::ARRAY_FORMAT_BONES) || (p_surface_data.format & RSE::ARRAY_FLAG_USE_2D_VERTICES)) {
+	if (p_surface_data.primitive != RSE::PRIMITIVE_TRIANGLES || (p_surface_data.format & RSE::ARRAY_FLAG_USE_2D_VERTICES)) {
 		return;
 	}
 
@@ -378,6 +379,13 @@ void RayScene::_capture_surface(MeshEntry &r_mesh, uint32_t p_surface, const Ren
 	}
 
 	const uint32_t base = r_mesh.positions.size();
+	while (r_mesh.surface_vertex_base.size() <= p_surface) {
+		r_mesh.surface_vertex_base.push_back(0);
+	}
+	r_mesh.surface_vertex_base[p_surface] = base;
+	if (p_surface_data.format & RSE::ARRAY_FORMAT_BONES) {
+		r_mesh.skinned = true;
+	}
 	for (const Vector3 &v : vertices) {
 		r_mesh.positions.push_back(v);
 	}
@@ -442,6 +450,13 @@ void RayScene::_build_blas(MeshEntry &p_mesh) {
 	}
 
 	build_bvh(primitives, BLAS_LEAF_SIZE, BLAS_MAX_DEPTH, p_mesh.nodes);
+	p_mesh.bvh_source.clear();
+	if (p_mesh.skinned) {
+		p_mesh.bvh_source.resize(triangle_count);
+		for (uint32_t i = 0; i < triangle_count; i++) {
+			p_mesh.bvh_source[i] = primitives[i].index;
+		}
+	}
 
 	p_mesh.bvh_triangles.resize(triangle_count);
 	p_mesh.bvh_uvs.clear();
@@ -1213,6 +1228,14 @@ bool RayScene::_alpha_ready() const {
 	return alpha_store.has_bindable_textures();
 }
 
+String RayScene::position_fetch_shader_defines() {
+	RD *rd = RD::get_singleton();
+	if (!rd || !rd->has_feature(RD::SUPPORTS_RAY_TRACING_POSITION_FETCH)) {
+		return String();
+	}
+	return "\n#extension GL_EXT_ray_tracing_position_fetch : require\n#define RAY_SCENE_POSITION_FETCH\n";
+}
+
 String RayScene::alpha_shader_defines() {
 	if (!singleton || !singleton->alpha_enabled) {
 		return String();
@@ -1266,6 +1289,9 @@ void RayScene::_print_tlas_rebuilds(bool p_final) {
 	reported_tlas_rebuilds = tlas_rebuilds;
 	reported_hw_tlas_builds = hw_tlas_builds;
 	print_line(vformat("RAYSCENE_TLAS rebuilds %d hw_builds %d%s", tlas_rebuilds, hw_tlas_builds, p_final ? " final" : ""));
+	if (accel) {
+		print_line(accel->get_text());
+	}
 }
 
 uint32_t RayScene::shadow_cast_flags(RSE::ShadowCastingSetting p_setting, bool p_occluder) {
@@ -2031,18 +2057,37 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	}
 	sorted_instances.sort();
 
+	hw_skinned.clear();
+	skinned_moved.clear();
+	const uint32_t skinned_cap = accel ? uint32_t(MAX(0, int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/skinned_instances")))) : 0u;
+	const real_t skinned_reach = MAX(real_t(0.0), real_t(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ray_scene/skinned_distance")));
+	const real_t skinned_reach2 = skinned_reach * skinned_reach;
+	const bool skinned_hits = skinned_cap > 0 && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/skinned_hits") && RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_TRACING_POSITION_FETCH);
+	LocalVector<SkinnedCandidate> skinned_candidates;
+
 	LocalVector<RID> referenced;
 	bool need_assembly = assembly_dirty || blas_node_buffer.is_null();
 	for (uint32_t i = 0; i < sorted_instances.size(); i++) {
 		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(sorted_instances[i]);
-		if (!geometry->data || geometry->data->base_type != RSE::INSTANCE_MESH || geometry->data->skeleton.is_valid()) {
+		if (!geometry->data || geometry->data->base_type != RSE::INSTANCE_MESH) {
 			continue;
+		}
+		const bool skeletal = geometry->data->skeleton.is_valid();
+		real_t skinned_distance2 = 0.0;
+		if (skeletal) {
+			if (skinned_cap == 0 || geometry->mesh_instance.is_null() || geometry->data->cast_shadows == RSE::SHADOW_CASTING_SETTING_OFF) {
+				continue;
+			}
+			skinned_distance2 = geometry->transform.origin.distance_squared_to(p_camera_position);
+			if (skinned_distance2 > skinned_reach2) {
+				continue;
+			}
 		}
 		MeshEntry *mesh = meshes.getptr(geometry->data->base);
 		if (!mesh) {
 			mesh = _capture_mesh(geometry->data->base);
 		}
-		if (!mesh || mesh->triangle_surface.is_empty()) {
+		if (!mesh || mesh->triangle_surface.is_empty() || (skeletal && !mesh->skinned)) {
 			continue;
 		}
 		if (!mesh->built) {
@@ -2053,6 +2098,29 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			need_assembly = true;
 		}
 		referenced.push_back(geometry->data->base);
+		if (skeletal) {
+			SkinnedCandidate candidate;
+			candidate.distance = skinned_distance2;
+			candidate.geometry = sorted_instances[i];
+			candidate.skeleton = geometry->data->skeleton;
+			skinned_candidates.push_back(candidate);
+		}
+	}
+	skinned_candidates.sort();
+	HashSet<RID> skinned_characters;
+	MeshStorage *skin_storage = MeshStorage::get_singleton();
+	for (const SkinnedCandidate &candidate : skinned_candidates) {
+		if (!skinned_characters.has(candidate.skeleton)) {
+			if (skinned_characters.size() >= skinned_cap) {
+				continue;
+			}
+			skinned_characters.insert(candidate.skeleton);
+		}
+		hw_skinned.insert(candidate.geometry);
+		skin_storage->mesh_instance_check_for_update(static_cast<RenderGeometryInstanceBase *>(candidate.geometry)->mesh_instance);
+	}
+	if (!hw_skinned.is_empty()) {
+		skin_storage->update_mesh_instances();
 	}
 	if (need_assembly) {
 		_assemble(referenced);
@@ -2111,13 +2179,27 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	scene_members.clear();
 	for (uint32_t i = 0; i < sorted_instances.size(); i++) {
 		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(sorted_instances[i]);
-		if (!geometry->data || geometry->data->base_type != RSE::INSTANCE_MESH || geometry->data->skeleton.is_valid()) {
+		if (!geometry->data || geometry->data->base_type != RSE::INSTANCE_MESH) {
+			continue;
+		}
+		const bool skeletal = geometry->data->skeleton.is_valid();
+		if (skeletal && !hw_skinned.has(sorted_instances[i])) {
 			continue;
 		}
 		const RID mesh_rid = geometry->data->base;
 		MeshEntry *mesh = meshes.getptr(mesh_rid);
 		if (!mesh || !mesh->built || !assembled_meshes.has(mesh_rid)) {
 			continue;
+		}
+		if (skeletal) {
+			bool posed_now = false;
+			for (uint32_t s = 0; s < mesh->surface_count && !posed_now; s++) {
+				uint64_t last_change = 0;
+				posed_now = mesh_storage->mesh_instance_surface_get_deformed_buffer(geometry->mesh_instance, s, last_change).is_valid() && last_change == RSG::rasterizer->get_frame_number();
+			}
+			if (posed_now) {
+				skinned_moved.push_back(geometry->transformed_aabb.grow(0.1));
+			}
 		}
 		if (instances.size() >= (TLAS_LEAF_SIZE << TLAS_MAX_DEPTH)) {
 			break;
@@ -2141,7 +2223,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 				shell_ranges.insert(*shell, range);
 			}
 		}
-		const uint32_t cast_flags = shadow_cast_flags(geometry->data->cast_shadows, geometry->data->ray_scene_occluder);
+		const uint32_t cast_flags = (skeletal && !skinned_hits) ? (uint32_t(MATERIAL_FLAG_SHADOW_ONLY) | (shadow_cast_flags(geometry->data->cast_shadows) & uint32_t(MATERIAL_FLAG_SHADOW_TWO_SIDED))) : shadow_cast_flags(geometry->data->cast_shadows, geometry->data->ray_scene_occluder);
 		uint64_t material_candidates = 0;
 		uint64_t candidates = 0;
 		uint64_t alpha_split = 0;
@@ -2223,7 +2305,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			emission_state = hash_murmur3_one_float(surface_material.emission_mean_luminance, emission_state);
 			emission_state = hash_murmur3_one_float(surface_material.emission_texel_scale, emission_state);
 		}
-		if (instance_emissive) {
+		if (instance_emissive && !skeletal) {
 			emitter_state = hash_murmur3_one_32(instance_proxied ? 1u : 0u, emitter_state);
 			emitter_state = hash_murmur3_one_float(instance_window_range, emitter_state);
 			TriangleEmitterSource emitter_source;
@@ -2243,7 +2325,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 				mesh->hw_region = 0;
 			}
 			const bool hw_fresh = mesh->hw_generation == 0;
-			_hw_instance(mesh_rid, *mesh, material_candidates, candidates, transform, instance);
+			_hw_instance(mesh_rid, *mesh, material_candidates, candidates, transform, instance, skeletal ? geometry->mesh_instance : RID());
 			if (hw_fresh) {
 				mesh->hw_alpha_on = alpha_enabled;
 			}
