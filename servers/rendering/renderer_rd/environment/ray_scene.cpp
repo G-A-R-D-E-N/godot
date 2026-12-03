@@ -523,7 +523,7 @@ void RayScene::_update_light_grid() {
 	const bool on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/light_grid");
 	const float cell_setting = MAX(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ray_scene/light_grid_cell"), 0.25f);
 	const uint32_t count = lights.size();
-	LocalVector<float> shape;
+	thread_local LocalVector<float> shape;
 	shape.resize(count * LIGHT_GRID_SHAPE_STRIDE);
 	for (uint32_t i = 0; i < count; i++) {
 		const Light &light = lights[i];
