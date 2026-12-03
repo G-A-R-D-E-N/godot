@@ -1607,10 +1607,8 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 			vec3 radiance_before = radiance;
 			medium_integrate(radiance, transmittance, mp.sigma_t, source, ds);
 			if (want_cover) {
-				float source_l = medium_luminance(source);
-				if (source_l > 0.0) {
-					emit_acc += medium_luminance(radiance - radiance_before) * clamp(medium_luminance(eroded_emission * params.emissive_exposure) / source_l, 0.0, 1.0);
-				}
+				vec3 share = clamp(eroded_emission * params.emissive_exposure / max(source, vec3(1.0e-12)), vec3(0.0), vec3(1.0));
+				emit_acc += medium_luminance((radiance - radiance_before) * share);
 			}
 			float opacity_step = medium_luminance(before - transmittance);
 			depth_sum += opacity_step * t;
@@ -1630,8 +1628,8 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 	r_transmittance = transmittance;
 	r_radiance = radiance;
 	if (want_cover) {
-		float x = emit_acc * display;
-		r_cover = x / (x + MEDIA_REACTIVE_KNEE) * clamp(r_fog.a, 0.0, 1.0);
+		float x = emit_acc * display * clamp(r_fog.a, 0.0, 1.0);
+		r_cover = x / (x + MEDIA_REACTIVE_KNEE);
 	}
 	return true;
 }
