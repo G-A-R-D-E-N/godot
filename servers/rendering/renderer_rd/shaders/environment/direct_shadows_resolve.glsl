@@ -475,7 +475,7 @@ void main() {
 					}
 				}
 				float miss_value = 1.0;
-				if (rest_ratio) {
+				if (rest_ratio && slot < uint(direct_lamps.data.length())) {
 					vec3 mean_color = vec3(direct_lamps.data[slot].mean_r, direct_lamps.data[slot].mean_g, direct_lamps.data[slot].mean_b);
 					miss_value = clamp(dot(rest_rgb, mean_color) / max(mean_color.r + mean_color.g + mean_color.b, 1e-6), 0.0, 1.0);
 				}

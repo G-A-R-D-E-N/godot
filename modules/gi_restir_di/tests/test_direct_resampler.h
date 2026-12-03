@@ -30,13 +30,12 @@
 
 #pragma once
 
-#include "tests/test_macros.h"
-
-#include "modules/gi_restir_di/direct_resampler.h"
-
 #include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "core/string/ustring.h"
+#include "tests/test_macros.h"
+
+#include "modules/gi_restir_di/direct_resampler.h"
 
 #include <cstddef>
 #include <cstdint>

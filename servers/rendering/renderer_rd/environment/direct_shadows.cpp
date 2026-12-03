@@ -314,7 +314,7 @@ bool DirectShadows::_ensure_quarter_hw(bool p_external) {
 	}
 	if (!valid) {
 		WARN_PRINT(p_external ? "Direct shadows: the resampled half-resolution hardware ray shader could not be made, so trace_resolution_resampled Half runs at Full on hardware rays."
-						  : "Direct shadows: the quarter-resolution hardware ray shader could not be made, so trace_resolution Quarter runs at Full on hardware rays.");
+							  : "Direct shadows: the quarter-resolution hardware ray shader could not be made, so trace_resolution Quarter runs at Full on hardware rays.");
 	}
 	return valid;
 }
@@ -536,7 +536,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	const bool emitter_gate = !emitters || emitter_visibility_traced;
 	if (external && settings.half_resampled && !emitter_gate && !half_gate_printed) {
 		half_gate_printed = true;
-		print_line("Direct shadows: trace_resolution_resampled Half runs at Full while resampled emitters are on and rendering/global_illumination/direct/resampled/emitters/visibility is off.");
+		print_line("Direct shadows: trace_resolution_resampled Half runs at Full while resampled emitters are on and rendering/global_illumination/direct/resampled/emitters/visibility is off or rendering/global_illumination/direct/resampled/emitters/spatial is on.");
 	}
 	const bool quarter = external ? (settings.wants_half_resampled() && emitter_gate && _ensure_half() && (!hardware || _ensure_quarter_hw(true))) : (settings.wants_quarter() && quarter_valid && (!hardware || quarter_hw_valid[false]));
 	_ensure_textures(p_input.render_buffers, viewport, settings, quarter, quarter && external);
@@ -826,8 +826,8 @@ void DirectShadows::_filter(const Ref<RenderSceneBuffersRD> &p_render_buffers, R
 		p_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, slots));
 		p_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 17, guide));
 		const RID shader_rid = !quarter ? filter_shader.version_get_shader(filter_shader_version, p_mode)
-				: (p_mode >= QUARTER_FIRST_FINAL_EXTERNAL ? half_filter_shader.version_get_shader(half_filter_shader_version, p_mode - QUARTER_FIRST_FINAL_EXTERNAL)
-						: quarter_filter_shader.version_get_shader(quarter_filter_shader_version, p_mode));
+										: (p_mode >= QUARTER_FIRST_FINAL_EXTERNAL ? half_filter_shader.version_get_shader(half_filter_shader_version, p_mode - QUARTER_FIRST_FINAL_EXTERNAL)
+																				  : quarter_filter_shader.version_get_shader(quarter_filter_shader_version, p_mode));
 		RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, quarter ? quarter_filter_pipeline[p_mode].get_rid() : filter_pipeline[p_mode].get_rid());
 		rd->compute_list_bind_uniform_set(list, cache->get_cache_vec(shader_rid, 0, p_uniforms), 0);

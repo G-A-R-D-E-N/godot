@@ -14,10 +14,12 @@
 
 - With resampled entries, `quarter` follows `trace_resolution_resampled`; without them it follows `trace_resolution` as
   before. Reference mode and history cap 0 still force Full.
-- Emitter gate: with resampled emitters on and `resampled/emitters/visibility` off, each full pixel has its own emitter
-  sample point and the trace casts its emitter ray from it, so one ray per block cannot stand for the other three pixels.
-  That case stays Full and prints one line. With visibility on, the trace writes no emitter factor that the opaque pass
-  reads: full `factors` keeps its create-time 1.0 in layer `entries + 2`, as the Full path writes.
+- Emitter gate: with resampled emitters on and `resampled/emitters/visibility` off or `resampled/emitters/spatial` on,
+  each full pixel has its own emitter sample point and the trace casts its emitter ray from it, so one ray per block
+  cannot stand for the other three pixels. That case stays Full and prints one line. Spatial counts here because a
+  spatially reused pick was never visibility-tested at this pixel, so the trace tests it (`params.pad[0]` bit 1 clear).
+  With visibility on and spatial off, the trace writes no emitter factor that the opaque pass reads: full `factors`
+  keeps its create-time 1.0 in layer `entries + 2`, as the Full path writes.
 - Half traces `2 * rays_per_pixel` rays per block (0.5 per pixel at the default), because each block's history now
   stands for four pixels.
 - `params.pad[0]` bit 2 is the miss policy (Unshadowed when set). Params stays 416 bytes.
