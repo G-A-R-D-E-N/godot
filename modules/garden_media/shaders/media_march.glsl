@@ -530,7 +530,7 @@ vec2 media_detail_sample(uint p_index, MediaViewInstance p_vi, vec3 p_ray_dir, f
 		if (samples > 1u) {
 			uint slot;
 			vec3 local;
-			d = media_sample_slot(p_index, pb, slot, local);
+			d = min(media_sample_slot(p_index, pb, slot, local), vec2(65504.0));
 		}
 		if (d.x <= 0.0) {
 			continue;
@@ -538,10 +538,10 @@ vec2 media_detail_sample(uint p_index, MediaViewInstance p_vi, vec3 p_ray_dir, f
 		vec3 q = (pb + detail_offset.xyz) * detail.y;
 		q.y /= detail.w;
 		float n = smoothstep(0.5 - half_width, 0.5 + half_width, media_detail_fbm(q, octaves));
-		float keep = max(d.x - fade * amount * (1.0 - n), 0.0) / d.x;
+		float keep = max(d.x - amount * (1.0 - n), 0.0) / d.x;
 		sum += d * keep;
 	}
-	return sum / float(samples);
+	return mix(p_centre, sum / float(samples), fade);
 }
 
 uint media_pick_index(uint p_key, uint p_view) {
