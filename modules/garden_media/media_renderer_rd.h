@@ -200,6 +200,7 @@ public:
 		uint32_t detail_octaves = 2;
 		bool surfel_ambient = true;
 		float surfel_ambient_range = 4.0f;
+		float reactive_strength = 0.0f;
 	};
 
 private:
@@ -269,6 +270,8 @@ private:
 	RID lamp_stamp_buffer;
 	RID lamp_budget_buffer;
 	RID lamp_vis[2];
+	RID reactive_dummy;
+	bool reactive_supported = false;
 	RID ms_grid_buffer;
 	uint32_t ms_grid_capacity = 0;
 	RID lamp_tau_buffer;

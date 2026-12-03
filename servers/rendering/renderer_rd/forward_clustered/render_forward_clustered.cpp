@@ -3075,6 +3075,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RendererRD::MediaFrameView media_view;
 		media_view.render_buffers = rb;
 		media_view.color = rb->get_internal_texture(0);
+		if (using_taa && !using_upscaling && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
+			RD::TextureFormat reactive_format = rb->get_texture_format(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE);
+			if ((reactive_format.usage_bits & RD::TEXTURE_USAGE_STORAGE_BIT) && reactive_format.samples == RD::TEXTURE_SAMPLES_1) {
+				media_view.reactive = rb->get_reactive_buffer(false, 0);
+			}
+		}
 		media_view.depth = rb->get_depth_texture(0);
 		media_view.cluster_buffer = p_render_data->cluster_buffer;
 		media_view.omni_buffer = light_storage->get_omni_light_buffer();
@@ -5581,7 +5587,7 @@ static RD::FramebufferFormatID _get_color_framebuffer_format_for_pipeline(RD::Da
 		attachments.push_back(p_reflection_source ? attachment : unused_attachment);
 
 		attachment.format = RD::DATA_FORMAT_R8_UNORM;
-		attachment.usage_flags = RenderSceneBuffersRD::get_reactive_usage_bits(multisampling);
+		attachment.usage_flags = RenderSceneBuffersRD::get_reactive_usage_bits(multisampling, p_can_be_storage);
 		attachments.push_back(p_velocity ? attachment : unused_attachment);
 	}
 

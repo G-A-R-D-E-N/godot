@@ -376,6 +376,9 @@ layout(set = 0, binding = 29) uniform texture2D display_exposure_texture;
 layout(rgba16f, set = 0, binding = 39) uniform restrict image2D march_low_light;
 layout(rgba16f, set = 0, binding = 40) uniform restrict image2D march_low_transmittance;
 #endif
+#if !defined(MODE_MARCH_LOW) && !defined(MODE_MULTISCATTER) && !defined(MEDIA_NO_REACTIVE)
+layout(r8, set = 0, binding = 41) uniform restrict image2D reactive_image;
+#endif
 layout(set = 0, binding = 2) uniform sampler nearest_sampler;
 layout(set = 0, binding = 3) uniform texture3D atlas_texture;
 layout(set = 0, binding = 4) uniform sampler linear_sampler;
@@ -1430,10 +1433,18 @@ vec3 media_pixel_point(ivec2 p_pixel, out float r_depth) {
 	return h.xyz / h.w;
 }
 
-bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, out vec3 r_radiance, out float r_dist) {
+#define MEDIA_REACTIVE_KNEE 0.04
+#ifdef MEDIA_NO_REACTIVE
+#define MEDIA_REACTIVE_Q 0u
+#else
+#define MEDIA_REACTIVE_Q ((params.detail_config >> 16u) & 0xffu)
+#endif
+
+bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, out vec3 r_radiance, out float r_dist, out float r_cover) {
 	r_transmittance = vec3(1.0);
 	r_fog = vec4(0.0);
 	r_radiance = vec3(0.0);
+	r_cover = 0.0;
 	uint count = params.atlas_bricks.w;
 	float depth;
 	vec3 point = media_pixel_point(p_pixel, depth);
@@ -1494,6 +1505,8 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32u);
 	float cutoff = params.atlas_inv_size.w;
 	float display = params.display_exposure / max(texelFetch(display_exposure_texture, ivec2(0), 0).r, 1.0e-6);
+	bool want_cover = MEDIA_REACTIVE_Q != 0u;
+	float emit_acc = 0.0;
 
 	vec3 radiance = vec3(0.0);
 	vec3 transmittance = vec3(1.0);
@@ -1532,6 +1545,7 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 			vec3 lamp_local = vec3(0.0);
 			vec3 lamp_box = vec3(0.0);
 			float lamp_weight = 0.0;
+			vec3 eroded_emission = vec3(0.0);
 			for (uint i = 0u; i < n; i++) {
 				if ((mask & (1u << i)) == 0u) {
 					continue;
@@ -1557,6 +1571,9 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 						float unexposed = 1.0 / max(params.emissive_exposure * display, 1.0e-12);
 						m.emission.rgb *= unexposed;
 						glow *= unexposed;
+					}
+					if (want_cover && instances.data[index].detail.x > 0.0) {
+						eroded_emission += m.emission.rgb * density + glow;
 					}
 					medium_accumulate(mp, m, density, glow);
 					ambient_in += m.sigma_s.rgb * density * media_ambient_at(v, pb, vi.extent.xyz);
@@ -1587,7 +1604,14 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 				source += mp.sigma_s * light_in;
 			}
 			vec3 before = transmittance;
+			vec3 radiance_before = radiance;
 			medium_integrate(radiance, transmittance, mp.sigma_t, source, ds);
+			if (want_cover) {
+				float source_l = medium_luminance(source);
+				if (source_l > 0.0) {
+					emit_acc += medium_luminance(radiance - radiance_before) * clamp(medium_luminance(eroded_emission * params.emissive_exposure) / source_l, 0.0, 1.0);
+				}
+			}
 			float opacity_step = medium_luminance(before - transmittance);
 			depth_sum += opacity_step * t;
 			depth_weight += opacity_step;
@@ -1605,6 +1629,10 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 	r_fog = media_fog(ray_dir * representative, uv);
 	r_transmittance = transmittance;
 	r_radiance = radiance;
+	if (want_cover) {
+		float x = emit_acc * display;
+		r_cover = x / (x + MEDIA_REACTIVE_KNEE);
+	}
 	return true;
 }
 
@@ -1613,6 +1641,19 @@ void media_compose(ivec2 p_pixel, vec3 p_transmittance, vec4 p_fog, vec3 p_radia
 	vec3 composed = p_transmittance * color.rgb + (vec3(1.0) - p_transmittance) * p_fog.rgb + p_fog.a * p_radiance;
 	imageStore(color_image, p_pixel, vec4(min(composed, vec3(MEDIA_HALF_MAX)), color.a));
 }
+
+#ifndef MODE_MARCH_LOW
+void media_reactive_write(ivec2 p_pixel, float p_cover) {
+#ifndef MEDIA_NO_REACTIVE
+	uint q = MEDIA_REACTIVE_Q;
+	if (q != 0u && p_cover > 0.0) {
+		float value = float(q) * (1.0 / 255.0) * min(p_cover, 1.0);
+		float old = imageLoad(reactive_image, p_pixel).r;
+		imageStore(reactive_image, p_pixel, vec4(max(old, value), 0.0, 0.0, 0.0));
+	}
+#endif
+}
+#endif
 
 #if defined(MODE_UPSAMPLE)
 
@@ -1633,24 +1674,29 @@ void main() {
 	vec3 transmittance = vec3(0.0);
 	float total = 0.0;
 	float best = 0.0;
+	float cover = 0.0;
 	bool empty = true;
 	for (int i = 0; i < 4; i++) {
 		ivec2 q = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), low_max);
 		vec4 light = imageLoad(march_low_light, q);
-		vec3 trans = imageLoad(march_low_transmittance, q).rgb;
+		vec4 trans_tap = imageLoad(march_low_transmittance, q);
+		vec3 trans = trans_tap.rgb;
 		empty = empty && max3(light.rgb) <= 0.0 && min(trans.r, min(trans.g, trans.b)) >= 1.0;
 		float similar = 1.0 / (1.0 + params.march_depth_sharpness * abs(light.a - dist) / max(dist, params.z_near));
 		best = max(best, similar);
 		float w = (bilinear[i] + 1.0e-3) * similar * similar;
 		added += w * light.rgb;
 		transmittance += w * trans;
+		cover += w * trans_tap.a;
 		total += w;
 	}
 	if (best < params.march_edge_similarity) {
 		vec4 fog;
 		vec3 radiance;
-		if (media_march_pixel(pixel, transmittance, fog, radiance, dist)) {
+		float fallback_cover;
+		if (media_march_pixel(pixel, transmittance, fog, radiance, dist, fallback_cover)) {
 			media_compose(pixel, transmittance, fog, radiance);
+			media_reactive_write(pixel, fallback_cover);
 		}
 		return;
 	}
@@ -1659,6 +1705,7 @@ void main() {
 	}
 	vec4 color = imageLoad(color_image, pixel);
 	imageStore(color_image, pixel, vec4(min(transmittance / total * color.rgb + added / total, vec3(MEDIA_HALF_MAX)), color.a));
+	media_reactive_write(pixel, cover / total);
 }
 
 #elif defined(MODE_MARCH_LOW)
@@ -1673,12 +1720,13 @@ void main() {
 	vec4 fog;
 	vec3 radiance;
 	float dist;
+	float cover;
 	vec3 added = vec3(0.0);
-	if (media_march_pixel(pixel, transmittance, fog, radiance, dist)) {
+	if (media_march_pixel(pixel, transmittance, fog, radiance, dist, cover)) {
 		added = (vec3(1.0) - transmittance) * fog.rgb + fog.a * radiance;
 	}
 	imageStore(march_low_light, low, vec4(min(added, vec3(MEDIA_HALF_MAX)), min(dist, MEDIA_HALF_MAX)));
-	imageStore(march_low_transmittance, low, vec4(transmittance, 1.0));
+	imageStore(march_low_transmittance, low, vec4(transmittance, cover));
 }
 
 #else
@@ -1692,8 +1740,10 @@ void main() {
 	vec4 fog;
 	vec3 radiance;
 	float dist;
-	if (media_march_pixel(pixel, transmittance, fog, radiance, dist)) {
+	float cover;
+	if (media_march_pixel(pixel, transmittance, fog, radiance, dist, cover)) {
 		media_compose(pixel, transmittance, fog, radiance);
+		media_reactive_write(pixel, cover);
 	}
 }
 

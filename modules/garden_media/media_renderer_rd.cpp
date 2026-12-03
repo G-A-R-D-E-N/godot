@@ -108,6 +108,7 @@ void MediaRendererRD::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("lamp_segment_phase_nodes"), PROPERTY_HINT_RANGE, "1,5,1"), 5);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("detail_samples"), PROPERTY_HINT_RANGE, "1,8,1"), 4);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("detail_octaves"), PROPERTY_HINT_RANGE, "1,3,1"), 2);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("reactive_strength"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.0);
 	GLOBAL_DEF(GARDEN_MEDIA_SETTING("surfel_ambient"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("surfel_ambient_range"), PROPERTY_HINT_RANGE, "0.5,16,0.1,suffix:m"), 4.0);
 }
@@ -144,6 +145,7 @@ void MediaRendererRD::_read_settings() {
 	settings.lamp_segment_phase_nodes = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_segment_phase_nodes"))), 1, 5));
 	settings.detail_samples = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("detail_samples"))), 1, 8));
 	settings.detail_octaves = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("detail_octaves"))), 1, 3));
+	settings.reactive_strength = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("reactive_strength"))), 0.0f, 1.0f);
 	settings.surfel_ambient = GLOBAL_GET(GARDEN_MEDIA_SETTING("surfel_ambient"));
 	settings.surfel_ambient_range = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("surfel_ambient_range"))), 0.5f, 16.0f);
 }
@@ -279,6 +281,21 @@ bool MediaRendererRD::_ensure_device() {
 	march_defines += "\n#define MEDIA_SKY_LOD " + itos(MAX(roughness_layers - 1, 0)) + ".0\n";
 	if (sky_octmap_array) {
 		march_defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
+	}
+	reactive_supported = rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT);
+	if (reactive_supported) {
+		RD::TextureFormat dummy_format;
+		dummy_format.format = RD::DATA_FORMAT_R8_UNORM;
+		dummy_format.width = 1;
+		dummy_format.height = 1;
+		dummy_format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+		reactive_dummy = rd->texture_create(dummy_format, RD::TextureView());
+		reactive_supported = reactive_dummy.is_valid();
+	}
+	if (reactive_supported) {
+		rd->set_resource_name(reactive_dummy, "Garden Media Reactive Dummy");
+	} else {
+		march_defines += "\n#define MEDIA_NO_REACTIVE\n";
 	}
 	march_shader->initialize(march_modes, march_defines);
 	march_version = march_shader->version_create();
@@ -774,7 +791,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.lamp_cull = settings.lamp_cull;
 	params.lamp_min_radius = settings.lamp_min_radius;
 	params.lamp_segment_nodes = settings.lamp_segment_integral ? settings.lamp_segment_phase_nodes : 0u;
-	params.detail_config = settings.detail_samples | (settings.detail_octaves << 8u);
+	uint32_t reactive_q = (reactive_supported && p_view.reactive.is_valid()) ? uint32_t(Math::round(settings.reactive_strength * 255.0f)) : 0u;
+	params.detail_config = settings.detail_samples | (settings.detail_octaves << 8u) | (reactive_q << 16u);
 	params.surfel_range = settings.surfel_ambient ? settings.surfel_ambient_range : 0.0f;
 	rd->buffer_update(params_buffer, 0, sizeof(ParamsGPU), &params);
 
@@ -830,6 +848,9 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	if (march_low) {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 39, low_light));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 40, low_transmittance));
+	}
+	if (reactive_supported) {
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 41, reactive_q > 0u ? p_view.reactive : reactive_dummy));
 	}
 
 	Ref<RendererRD::DDGI::Volume> ddgi;
@@ -947,7 +968,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 void MediaRendererRD::free_device_resources() {
 	RenderingDevice *rd = RD::get_singleton();
 	if (rd != nullptr) {
-		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_vis[0], &lamp_vis[1], &ms_grid_buffer, &lamp_tau_buffer };
+		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_vis[0], &lamp_vis[1], &ms_grid_buffer, &lamp_tau_buffer, &reactive_dummy };
 		for (RID *rid : owned) {
 			if (rid->is_valid()) {
 				rd->free_rid(*rid);
