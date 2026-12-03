@@ -330,9 +330,13 @@ public:
 		float room_grid_cell;
 		uint32_t room_count;
 		uint32_t room_start[(MAX_EMITTER_ROOMS + 2) * 4];
+		float light_grid_origin[3];
+		float light_grid_inv_cell;
+		uint32_t light_grid_dims[3];
+		uint32_t light_grid_prefix;
 	};
 
-	static_assert(sizeof(SceneData) == 4192);
+	static_assert(sizeof(SceneData) == 4224);
 
 	struct BuildPrimitive {
 		float bmin[3];
@@ -582,6 +586,8 @@ private:
 	RID material_buffer;
 	RID light_buffer;
 	RID scene_data_buffer;
+	RID light_grid_offset_buffer;
+	RID light_grid_entry_buffer;
 	RID triangle_uv_buffer;
 	RID triangle_emitter_buffer;
 	RID emission_dummy;
@@ -630,6 +636,18 @@ private:
 	uint32_t tlas_node_capacity = 0;
 	uint32_t material_capacity = 0;
 	uint32_t light_capacity = 0;
+	uint32_t light_grid_offset_capacity = 0;
+	uint32_t light_grid_entry_capacity = 0;
+	LocalVector<uint32_t> light_grid_offsets;
+	LocalVector<uint32_t> light_grid_entries;
+	LocalVector<float> light_grid_shape;
+	Vector3 light_grid_origin;
+	float light_grid_inv_cell = 0.0f;
+	uint32_t light_grid_dims[3] = {};
+	uint32_t light_grid_prefix = 0;
+	float light_grid_cell_setting = -1.0f;
+	bool light_grid_on = false;
+	bool light_grid_built = false;
 
 	RayAccel *accel = nullptr;
 	int32_t backend_requested = -1;
@@ -679,6 +697,7 @@ private:
 	void _candidate_changes(double p_inv_exposure, uint32_t &r_in, uint32_t &r_out, uint32_t &r_changed);
 	void _pick_settings(float p_cell, bool p_stable);
 	static void _ensure_buffer(RID &r_buffer, uint32_t &r_capacity, uint32_t p_count, uint32_t p_stride, const char *p_name);
+	void _update_light_grid();
 	void _update_triangle_emitters(const LocalVector<TriangleEmitterSource> &p_sources, const LocalVector<uint32_t> &p_order);
 	void _refresh_emitter_room_grid();
 	void _poll_room_grid();

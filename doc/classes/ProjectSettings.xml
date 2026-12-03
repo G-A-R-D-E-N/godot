@@ -3481,6 +3481,12 @@
 		<member name="rendering/global_illumination/ray_scene/dirty_merge_distance" type="float" setter="" getter="" default="0.5">
 			Dirty boxes of the ray scene feed that lie closer to each other than this distance, in meters, are merged into one box. Boxes are in world space.
 		</member>
+		<member name="rendering/global_illumination/ray_scene/light_grid" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], ray hits shade only the packed lights whose range reaches the hit, found through a world grid over the packed lights, instead of looping over every packed light. The result is the same as the full loop: a light left out of a cell has zero falloff everywhere in it. The grid is rebuilt on the CPU only when a packed light moves, changes its range or shape, or the packed list changes. Lights it cannot bound (for example a negative or very large distance attenuation, [member OmniLight3D.omni_attenuation]) turn the grid off for that update. Read on every ray scene update.
+		</member>
+		<member name="rendering/global_illumination/ray_scene/light_grid_cell" type="float" setter="" getter="" default="4.0">
+			The smallest cell size of the ray scene light grid ([member rendering/global_illumination/ray_scene/light_grid]), in meters. The grid grows its cells past this size when the packed lights span too many cells or fill too many list entries. Read on every ray scene update.
+		</member>
 		<member name="rendering/global_illumination/ray_scene/light_keep_distance" type="float" setter="" getter="" default="-1.0">
 			In [b]Stable[/b] light pick mode ([member rendering/global_illumination/ray_scene/light_pick_mode]), how much nearer a light out of reach of the pick cell must be to take the place of a light the view already packs. The kept light's distance score is lowered by this many meters. A negative value uses the pick cell size ([member rendering/global_illumination/ray_scene/light_pick_cell]). Not used in [b]Camera[/b] mode. Read on every ray scene update.
 		</member>
