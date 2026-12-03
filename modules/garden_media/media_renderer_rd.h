@@ -68,9 +68,11 @@ public:
 		uint32_t bricks[4];
 		uint32_t lattice[4];
 		uint32_t info[4];
+		float detail[4];
+		float detail_offset[4];
 		GardenMedia::MediumParamsGPU medium;
 	};
-	static_assert(sizeof(InstanceGPU) == 240, "InstanceGPU must match MediaInstance in media_bricks_inc.glsl");
+	static_assert(sizeof(InstanceGPU) == 272, "InstanceGPU must match MediaInstance in media_bricks_inc.glsl");
 
 	struct ViewInstanceGPU {
 		float view_to_box[12];
@@ -133,7 +135,7 @@ public:
 		float surfel_range;
 		float lamp_min_radius;
 		uint32_t lamp_segment_nodes;
-		float lamp_pad;
+		uint32_t detail_config;
 		float display_exposure;
 	};
 	static_assert(sizeof(ParamsGPU) == 480, "ParamsGPU must match Params in media_params_inc.glsl");
@@ -194,6 +196,8 @@ public:
 		float lamp_min_radius = 0.1f;
 		bool lamp_segment_integral = true;
 		uint32_t lamp_segment_phase_nodes = 5;
+		uint32_t detail_samples = 4;
+		uint32_t detail_octaves = 2;
 		bool surfel_ambient = true;
 		float surfel_ambient_range = 4.0f;
 	};

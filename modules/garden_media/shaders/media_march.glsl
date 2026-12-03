@@ -498,6 +498,52 @@ vec2 media_sample_slot(uint p_index, vec3 p_box, out uint r_slot, out vec3 r_loc
 	return textureLod(sampler3D(atlas_texture, linear_sampler), texel * params.atlas_inv_size.xyz, 0.0).rg;
 }
 
+float media_detail_fbm(vec3 p_q, uint p_octaves) {
+	float sum = 0.0;
+	float amp = 0.5;
+	float norm = 0.0;
+	for (uint i = 0u; i < p_octaves; i++) {
+		sum += amp * media_value_noise(p_q);
+		norm += amp;
+		p_q = p_q * 2.03 + vec3(17.1, 9.7, 3.3);
+		amp *= 0.5;
+	}
+	return sum / max(norm, 1.0e-6);
+}
+
+vec2 media_detail_sample(uint p_index, MediaViewInstance p_vi, vec3 p_ray_dir, float p_t, float p_ds, float p_jitter, vec2 p_centre) {
+	vec4 detail = instances.data[p_index].detail;
+	vec4 detail_offset = instances.data[p_index].detail_offset;
+	float amount = detail.x;
+	float fade = 1.0 - smoothstep(amount, amount * detail_offset.w, p_centre.x);
+	if (fade <= 0.0) {
+		return p_centre;
+	}
+	uint samples = clamp(params.detail_config & 0xffu, 1u, 8u);
+	uint octaves = clamp((params.detail_config >> 8u) & 0xffu, 1u, 3u);
+	float half_width = 0.2 / detail.z;
+	vec2 sum = vec2(0.0);
+	for (uint j = 0u; j < samples; j++) {
+		float offset = ((float(j) + p_jitter) / float(samples) - p_jitter) * p_ds;
+		vec3 pb = media_box_point(p_vi, p_ray_dir * (p_t + offset));
+		vec2 d = p_centre;
+		if (samples > 1u) {
+			uint slot;
+			vec3 local;
+			d = media_sample_slot(p_index, pb, slot, local);
+		}
+		if (d.x <= 0.0) {
+			continue;
+		}
+		vec3 q = (pb + detail_offset.xyz) * detail.y;
+		q.y /= detail.w;
+		float n = smoothstep(0.5 - half_width, 0.5 + half_width, media_detail_fbm(q, octaves));
+		float keep = max(d.x - fade * amount * (1.0 - n), 0.0) / d.x;
+		sum += d * keep;
+	}
+	return sum / float(samples);
+}
+
 uint media_pick_index(uint p_key, uint p_view) {
 	if (p_view == MEDIA_LAMP_NONE) {
 		return MEDIA_LAMP_SLOTS;
@@ -1497,6 +1543,9 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 				uint slot;
 				vec3 local;
 				vec2 sampled = media_sample_slot(index, pb, slot, local);
+				if (sampled.x > 0.0 && instances.data[index].detail.x > 0.0) {
+					sampled = media_detail_sample(index, vi, ray_dir, t, ds, jitter, sampled);
+				}
 				float density = sampled.x;
 				if (density > 0.0) {
 					MediumParams m = instances.data[index].medium;

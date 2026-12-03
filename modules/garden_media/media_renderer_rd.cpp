@@ -106,6 +106,8 @@ void MediaRendererRD::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("lamp_min_radius"), PROPERTY_HINT_RANGE, "0,1,0.01,suffix:m"), 0.1);
 	GLOBAL_DEF(GARDEN_MEDIA_SETTING("lamp_segment_integral"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("lamp_segment_phase_nodes"), PROPERTY_HINT_RANGE, "1,5,1"), 5);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("detail_samples"), PROPERTY_HINT_RANGE, "1,8,1"), 4);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("detail_octaves"), PROPERTY_HINT_RANGE, "1,3,1"), 2);
 	GLOBAL_DEF(GARDEN_MEDIA_SETTING("surfel_ambient"), true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("surfel_ambient_range"), PROPERTY_HINT_RANGE, "0.5,16,0.1,suffix:m"), 4.0);
 }
@@ -140,6 +142,8 @@ void MediaRendererRD::_read_settings() {
 	settings.lamp_min_radius = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_min_radius"))), 0.0f, 1.0f);
 	settings.lamp_segment_integral = GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_segment_integral"));
 	settings.lamp_segment_phase_nodes = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_segment_phase_nodes"))), 1, 5));
+	settings.detail_samples = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("detail_samples"))), 1, 8));
+	settings.detail_octaves = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("detail_octaves"))), 1, 3));
 	settings.surfel_ambient = GLOBAL_GET(GARDEN_MEDIA_SETTING("surfel_ambient"));
 	settings.surfel_ambient_range = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("surfel_ambient_range"))), 0.5f, 16.0f);
 }
@@ -421,6 +425,15 @@ void MediaRendererRD::_upload_instances() {
 		g.info[1] = a.heat_offset;
 		memcpy(&g.info[2], &s.noise_contrast, sizeof(float));
 		memcpy(&g.info[3], &s.noise_stretch, sizeof(float));
+		g.detail[0] = s.detail_amount;
+		g.detail[1] = s.detail_frequency;
+		g.detail[2] = s.detail_contrast;
+		g.detail[3] = s.detail_stretch;
+		Vector3 detail_offset = anchor - s.noise_offset - s.detail_scroll * time;
+		g.detail_offset[0] = float(detail_offset.x);
+		g.detail_offset[1] = float(detail_offset.y);
+		g.detail_offset[2] = float(detail_offset.z);
+		g.detail_offset[3] = s.detail_core;
 		g.medium = s.medium.to_gpu();
 		gpu[i] = g;
 	}
@@ -761,6 +774,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.lamp_cull = settings.lamp_cull;
 	params.lamp_min_radius = settings.lamp_min_radius;
 	params.lamp_segment_nodes = settings.lamp_segment_integral ? settings.lamp_segment_phase_nodes : 0u;
+	params.detail_config = settings.detail_samples | (settings.detail_octaves << 8u);
 	params.surfel_range = settings.surfel_ambient ? settings.surfel_ambient_range : 0.0f;
 	rd->buffer_update(params_buffer, 0, sizeof(ParamsGPU), &params);
 
