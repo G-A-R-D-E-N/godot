@@ -37,11 +37,14 @@ using namespace RendererRD;
 
 void RayScene::collect_moved_instances(uint64_t &r_signature, Vector3 &r_anchor, HashMap<uint64_t, AABB> &r_known, LocalVector<AABB> &r_moved) const {
 	r_moved.clear();
+	MutexLock lock(mesh_mutex);
+	for (const AABB &box : skinned_moved) {
+		r_moved.push_back(box);
+	}
 	if (r_signature == instance_signature) {
 		return;
 	}
 	const bool report = !r_known.is_empty() && r_anchor == anchor;
-	MutexLock lock(mesh_mutex);
 	HashMap<uint32_t, AABB> mesh_bounds;
 	for (const RID &rid : assembled_meshes) {
 		const MeshEntry *mesh = meshes.getptr(rid);
@@ -154,6 +157,7 @@ void RayScene::_hw_free() {
 	hw_meshes.clear();
 	hw_classes.clear();
 	hw_usable.clear();
+	hw_skinned_instances.clear();
 	hw_group_count = 0;
 	memset(hw_groups, 0, sizeof(hw_groups));
 	for (KeyValue<RID, MeshEntry> &entry : meshes) {
@@ -228,16 +232,64 @@ void RayScene::append_uniforms(LocalVector<RD::Uniform> &r_uniforms) const {
 }
 
 void RayScene::_hw_begin() {
-	accel->begin_frame(RayAccel::Limits());
+	RayAccel::Limits limits;
+	limits.release_build_data = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/release_blas_build_data");
+	limits.compact = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/compact_blas");
+	limits.skinned_rebuild_interval = uint32_t(MAX(1, int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/skinned_rebuild_interval"))));
+	accel->begin_frame(limits);
 	hw_transforms.clear();
 	hw_meshes.clear();
 	hw_classes.clear();
 	hw_usable.clear();
+	hw_skinned_instances.clear();
 	hw_skipped_unbuilt = 0;
 	hw_skipped_cap = 0;
 }
 
-void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_material_candidates, uint64_t p_candidates, const Transform3D &p_transform, Instance &r_instance) {
+void RayScene::_hw_gather(MeshEntry &r_mesh) {
+	if (r_mesh.hw_gather_generation == r_mesh.hw_generation) {
+		return;
+	}
+	r_mesh.hw_gather_generation = r_mesh.hw_generation;
+	r_mesh.hw_gather.clear();
+	r_mesh.hw_gather_ranges.clear();
+	const uint32_t total = r_mesh.bvh_triangles.size();
+	if (r_mesh.bvh_source.size() != total) {
+		return;
+	}
+	const uint32_t surfaces = r_mesh.surface_count;
+	const bool ordered = !r_mesh.hw_order.is_empty();
+	r_mesh.hw_gather_ranges.resize(surfaces * 2);
+	for (uint32_t s = 0; s < surfaces * 2; s++) {
+		r_mesh.hw_gather_ranges[s] = 0;
+	}
+	for (uint32_t i = 0; i < total; i++) {
+		const uint32_t t = r_mesh.bvh_source[ordered ? r_mesh.hw_order[i] : i];
+		r_mesh.hw_gather_ranges[r_mesh.triangle_surface[t] * 2 + 1] += 3;
+	}
+	LocalVector<uint32_t> cursor;
+	cursor.resize(surfaces);
+	uint32_t offset = 0;
+	for (uint32_t s = 0; s < surfaces; s++) {
+		r_mesh.hw_gather_ranges[s * 2] = offset;
+		cursor[s] = offset;
+		offset += r_mesh.hw_gather_ranges[s * 2 + 1];
+	}
+	r_mesh.hw_gather.resize(offset * 2);
+	static const uint32_t corners[3] = { 0, 2, 1 };
+	for (uint32_t i = 0; i < total; i++) {
+		const uint32_t t = r_mesh.bvh_source[ordered ? r_mesh.hw_order[i] : i];
+		const uint32_t surface = r_mesh.triangle_surface[t];
+		const uint32_t base = surface < r_mesh.surface_vertex_base.size() ? r_mesh.surface_vertex_base[surface] : 0u;
+		for (uint32_t k = 0; k < 3; k++) {
+			const uint32_t slot = cursor[surface]++;
+			r_mesh.hw_gather[slot * 2] = i * 3 + k;
+			r_mesh.hw_gather[slot * 2 + 1] = r_mesh.indices[t * 3 + corners[k]] - base;
+		}
+	}
+}
+
+void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_material_candidates, uint64_t p_candidates, const Transform3D &p_transform, Instance &r_instance, RID p_mesh_instance) {
 	const uint32_t total = r_mesh.bvh_triangles.size();
 	if (r_mesh.hw_generation == 0) {
 		r_mesh.hw_generation = ++hw_mesh_generation;
@@ -268,13 +320,18 @@ void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_materi
 		hw_remap_dirty = true;
 	}
 
-	const uint32_t instance_class_value = instance_class(p_candidates, r_mesh.hw_split);
+	const uint32_t instance_class_value = p_mesh_instance.is_valid() ? uint32_t(INSTANCE_CLASS_CANDIDATE) : instance_class(p_candidates, r_mesh.hw_split);
 	r_instance.blas_root = r_mesh.triangle_offset;
-	r_instance.pad = instance_class_value | (r_mesh.hw_region << INSTANCE_REMAP_SHIFT);
+	r_instance.pad = instance_class_value | (p_mesh_instance.is_valid() ? INSTANCE_POSED : 0u) | (r_mesh.hw_region << INSTANCE_REMAP_SHIFT);
 
 	bool usable = false;
 	if (hw_meshes.size() >= accel->get_max_instances()) {
 		hw_skipped_cap++;
+	} else if (p_mesh_instance.is_valid()) {
+		_hw_gather(r_mesh);
+		const RayAccel::BlasResult result = accel->ensure_skinned(p_mesh_instance, p_mesh_rid, r_mesh.hw_generation, r_mesh.hw_split, r_mesh.bvh_triangles.ptr(), total, r_mesh.hw_order.is_empty() ? nullptr : r_mesh.hw_order.ptr(), r_mesh.hw_opaque, r_mesh.hw_gather, r_mesh.hw_gather_ranges);
+		usable = result == RayAccel::BLAS_READY;
+		hw_skipped_unbuilt += usable ? 0 : 1;
 	} else {
 		const RayAccel::BlasResult result = accel->ensure_blas(p_mesh_rid, r_mesh.hw_generation, r_mesh.hw_split, r_mesh.bvh_triangles.ptr(), total, r_mesh.hw_order.is_empty() ? nullptr : r_mesh.hw_order.ptr(), r_mesh.hw_opaque);
 		usable = result == RayAccel::BLAS_READY;
@@ -282,6 +339,7 @@ void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_materi
 	}
 	hw_transforms.push_back(p_transform);
 	hw_meshes.push_back(p_mesh_rid);
+	hw_skinned_instances.push_back(p_mesh_instance);
 	hw_classes.push_back(instance_class_value);
 	hw_usable.push_back(usable ? 1 : 0);
 }
@@ -340,6 +398,7 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 		hw_remap_dirty = false;
 	}
 
+	accel->update_skinned();
 	if (!p_rebuilt && !groups_changed && !accel->blas_changed_this_frame() && accel->is_ready()) {
 		return;
 	}
@@ -352,6 +411,7 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 		}
 		RayAccel::InstanceRecord record;
 		record.mesh = hw_meshes[i];
+		record.skinned = i < hw_skinned_instances.size() ? hw_skinned_instances[i] : RID();
 		record.transform = hw_transforms[i];
 		record.custom_index = j;
 		record.mask = hw_instance_mask(instances[i].layer_mask, hw_groups, hw_group_count);

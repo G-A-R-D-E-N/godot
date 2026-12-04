@@ -798,7 +798,12 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 #endif
 
 #ifdef USE_DDGI
-		reflection_light = vec4(ddgi_light.rgb * ddgi.energy, ddgi_light.a * smoothstep(0.5, 1.0, roughness));
+		vec4 fill_light = ddgi_light;
+		if (ddgi.specular_lobe != 0u && roughness > 0.5) {
+			fill_light = ddgi_sample_radiance(vertex, normal, view, normalize(mix(reflection, normal, roughness * roughness)), DDGI_NO_VIEW_LIMIT);
+			fill_light.rgb = max(fill_light.rgb, vec3(0.0));
+		}
+		reflection_light = vec4(fill_light.rgb * ddgi.energy, fill_light.a * smoothstep(0.5, 1.0, roughness));
 #endif
 
 #ifdef USE_VOXEL_GI_INSTANCES

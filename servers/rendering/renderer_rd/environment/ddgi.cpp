@@ -48,7 +48,7 @@
 using namespace RendererRD;
 
 static bool trace_mode_lazy(int p_mode) {
-	return p_mode == DDGI::TRACE_MODE_RTGI || p_mode == DDGI::TRACE_MODE_LIGHT_QUERY;
+	return p_mode == DDGI::TRACE_MODE_RTGI || p_mode == DDGI::TRACE_MODE_LIGHT_QUERY || p_mode == DDGI::TRACE_MODE_REFLECT;
 }
 
 static void light_query_landed(const Vector<uint8_t> &p_data, RID p_viewport, uint64_t p_generation, uint64_t p_dispatch_usec) {
@@ -76,6 +76,7 @@ DDGI::Settings DDGI::get_project_settings() {
 	settings.light_change_reset = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/light_change_reset");
 	settings.energy = MAX(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/energy"), 0.0f);
 	settings.bounce_energy = CLAMP(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/bounce_energy"), 0.0f, 1.0f);
+	settings.specular_lobe = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/specular_fill_lobe");
 	settings.debug_view = CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ddgi/debug_view"), 0, (int)DEBUG_VIEW_PROBE_VISIBILITY);
 	return settings;
 }
@@ -245,6 +246,7 @@ void DDGI::Volume::fill_ubo(UBO &r_ubo, const Vector3 &p_camera_position) const 
 	r_ubo.max_distance = settings.spacing * float(1 << (settings.level_count - 1)) * float(MAX(dims.x, MAX(dims.y, dims.z)));
 	r_ubo.probe_capacity = settings.probes_per_frame;
 	r_ubo.change_threshold = settings.change_threshold;
+	r_ubo.specular_lobe = settings.specular_lobe ? 1u : 0u;
 }
 
 void DDGI::init(SkyRD *p_sky) {
@@ -284,6 +286,7 @@ Vector<ShaderRD::VariantDefine> DDGI::_trace_modes() {
 	trace_modes.push_back(ShaderRD::VariantDefine(TRACE_GROUP_BASE, "\n#define MODE_SURFEL_TRACE\n", true));
 	trace_modes.push_back(ShaderRD::VariantDefine(TRACE_GROUP_RTGI, "\n#define MODE_RTGI\n", false));
 	trace_modes.push_back(ShaderRD::VariantDefine(TRACE_GROUP_LIGHT_QUERY, "\n#define MODE_LIGHT_QUERY\n" + GiLightQuery::shader_defines() + vformat("#define GI_LIGHT_QUERY_MAX_LIGHTS %d\n", int64_t(RayScene::MAX_LIGHTS)), false));
+	trace_modes.push_back(ShaderRD::VariantDefine(TRACE_GROUP_REFLECT, "\n#define MODE_REFLECT\n", false));
 	return trace_modes;
 }
 
@@ -291,7 +294,7 @@ bool DDGI::_ensure_trace_hw() {
 	if (trace_shader_hw_version.is_valid()) {
 		return trace_hw_valid;
 	}
-	trace_shader_hw.initialize(_trace_modes(), trace_defines + "\n#define SHADER_GLSL_VERSION_460\n#extension GL_EXT_ray_query : require\n#define RAY_SCENE_HW\n");
+	trace_shader_hw.initialize(_trace_modes(), trace_defines + "\n#define SHADER_GLSL_VERSION_460\n#extension GL_EXT_ray_query : require\n#define RAY_SCENE_HW\n" + RayScene::position_fetch_shader_defines());
 	trace_shader_hw_version = trace_shader_hw.version_create();
 	trace_hw_valid = trace_shader_hw.version_is_valid(trace_shader_hw_version);
 	if (trace_hw_valid) {
@@ -338,6 +341,10 @@ void DDGI::free() {
 		trace_shader_hw.version_free(trace_shader_hw_version);
 		trace_shader_hw_version = RID();
 		trace_hw_valid = false;
+	}
+	if (reflect_ubo.is_valid()) {
+		RD::get_singleton()->free_rid(reflect_ubo);
+		reflect_ubo = RID();
 	}
 }
 
@@ -728,6 +735,60 @@ bool DDGI::trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target,
 
 	const uint64_t dispatch_usec = OS::get_singleton()->get_ticks_usec();
 	RD::get_singleton()->buffer_get_data_async(p_volume->light_result_buffer, callable_mp_static(&light_query_landed).bind(viewport, generation, dispatch_usec), 0, uint32_t(count * sizeof(GiLightQuery::Result)));
+	return true;
+}
+
+bool DDGI::trace_reflect(const Ref<Volume> &p_volume, const ReflectInputs &p_inputs) {
+	RayScene *ray_scene = RayScene::get_singleton();
+	if (p_volume.is_null() || p_volume->ubo.is_null() || !ray_scene || !ray_scene->is_ready()) {
+		return false;
+	}
+	if (p_inputs.scene_ubo.is_null() || p_inputs.hiz.is_null() || p_inputs.normal_roughness.is_null() || p_inputs.ray_radiance.is_null() || p_inputs.ray_hit.is_null() || p_inputs.trace_size.x <= 0 || p_inputs.trace_size.y <= 0 || p_inputs.rays == 0) {
+		return false;
+	}
+	const bool hardware = ray_scene->uses_hardware();
+	if (hardware && !_ensure_trace_hw()) {
+		return false;
+	}
+	DdgiTraceShaderRD &reflect_shader = hardware ? trace_shader_hw : trace_shader;
+	PipelineDeferredRD &reflect_pipeline = hardware ? trace_pipelines_hw[TRACE_MODE_REFLECT] : trace_pipelines[TRACE_MODE_REFLECT];
+	if (!reflect_shader.is_group_enabled(TRACE_GROUP_REFLECT)) {
+		reflect_shader.enable_group(TRACE_GROUP_REFLECT);
+		RID reflect_shader_rid = reflect_shader.version_get_shader(hardware ? trace_shader_hw_version : trace_shader_version, TRACE_MODE_REFLECT);
+		if (reflect_shader_rid.is_valid()) {
+			reflect_pipeline.create_compute_pipeline(reflect_shader_rid);
+		}
+	}
+	if (!reflect_pipeline.get_rid().is_valid()) {
+		WARN_PRINT_ONCE("The SSR fallback trace pipeline could not be made; SSR misses are not filled.");
+		return false;
+	}
+
+	ReflectUBO ubo = {};
+	MaterialStorage::store_transform(p_inputs.camera_transform, ubo.cam_transform);
+	ubo.trace_size[0] = p_inputs.trace_size.x;
+	ubo.trace_size[1] = p_inputs.trace_size.y;
+	ubo.rays = int32_t(p_inputs.rays);
+	ubo.frame = p_inputs.frame;
+	ubo.roughness_limit = p_inputs.roughness_limit;
+	ubo.max_distance = p_inputs.max_distance;
+	ubo.max_radiance = p_inputs.max_radiance;
+	ubo.view_index = p_inputs.view_index;
+	ubo.flags = p_inputs.force ? uint32_t(REFLECT_FLAG_FORCE) : 0u;
+	if (reflect_ubo.is_null()) {
+		reflect_ubo = RD::get_singleton()->uniform_buffer_create(sizeof(ReflectUBO));
+		RD::get_singleton()->set_resource_name(reflect_ubo, "DDGI Reflect UBO");
+	}
+	RD::get_singleton()->buffer_update(reflect_ubo, 0, sizeof(ReflectUBO), &ubo);
+
+	LocalVector<RD::Uniform> uniforms;
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, reflect_ubo));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, p_inputs.scene_ubo));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.hiz));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_inputs.normal_roughness));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_inputs.ray_hit));
+	const uint32_t ray_width = uint32_t(p_inputs.trace_size.x) * p_inputs.rays;
+	_trace(TRACE_MODE_REFLECT, p_volume, p_inputs.ray_radiance, p_volume->trace_constant, Math::division_round_up(ray_width, 8u), Math::division_round_up(uint32_t(p_inputs.trace_size.y), 8u), RID(), 0, &uniforms);
 	return true;
 }
 

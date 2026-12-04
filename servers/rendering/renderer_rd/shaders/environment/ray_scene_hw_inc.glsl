@@ -1,7 +1,9 @@
 #define RAY_SCENE_HW_GROUP_COUNT 7u
 #define RAY_SCENE_HW_BLEND_INSTANCES 8u
 #define RAY_SCENE_HW_ALL_GROUPS 0x80u
-#define RAY_SCENE_HW_REMAP_SHIFT 2u
+#define RAY_SCENE_HW_REMAP_SHIFT 3u
+#define RAY_SCENE_HW_POSED 4u
+#define RAY_SCENE_HW_SINGLE_PASS 2u
 
 uint ray_scene_hw_triangle(uint p_instance, uint p_geometry, uint p_primitive) {
 	RaySceneInstance instance = ray_scene_instances.data[p_instance];
@@ -41,6 +43,10 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 	r_hit.triangle = 0u;
 	r_hit.backface = false;
 	r_hit.blend = false;
+#ifdef RAY_SCENE_POSITION_FETCH
+	r_hit.posed_normal = vec3(0.0);
+	r_hit.posed_bary = vec2(0.0);
+#endif
 	if (ray_scene.instance_count == 0u) {
 		return false;
 	}
@@ -59,17 +65,24 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 
 	float near_backface = min(p_near_backface, p_t_max);
 	rayQueryEXT query;
-	for (uint pass = near_backface > 0.0 ? 0u : 1u; pass < 2u; pass++) {
+	uint pass = near_backface > 0.0 ? (p_any ? RAY_SCENE_HW_SINGLE_PASS : 0u) : 1u;
+	while (true) {
 		bool near_pass = pass == 0u;
-		if (!near_pass && near_backface > 0.0 && near_backface >= p_t_max) {
+		bool single_pass = pass == RAY_SCENE_HW_SINGLE_PASS;
+		if (pass == 1u && near_backface > 0.0 && near_backface >= p_t_max) {
 			break;
 		}
-		rayQueryInitializeEXT(query, ray_scene_tlas, near_pass ? ray_flags | gl_RayFlagsNoOpaqueEXT : ray_flags, cull_mask, p_origin, near_pass ? 0.0 : near_backface, p_direction, near_pass ? near_backface : p_t_max);
+		rayQueryInitializeEXT(query, ray_scene_tlas, near_pass ? ray_flags | gl_RayFlagsNoOpaqueEXT : ray_flags, cull_mask, p_origin, pass == 1u ? near_backface : 0.0, p_direction, near_pass ? near_backface : p_t_max);
 		while (rayQueryProceedEXT(query)) {
 			uint index = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(query, false));
 			if (!exact && RAY_SCENE_CASTER_SKIPS(ray_scene_instances.data[index].layer_mask, p_caster_mask)) {
 				continue;
 			}
+#ifdef RAY_SCENE_STATIC_ONLY
+			if ((ray_scene_instances.data[index].pad & RAY_SCENE_HW_POSED) != 0u) {
+				continue;
+			}
+#endif
 			uint triangle = ray_scene_hw_triangle(index, uint(rayQueryGetIntersectionGeometryIndexEXT(query, false)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, false)));
 #ifdef RAY_SCENE_EXCLUDE
 			if (exclude_count != 0u && ray_scene_excluded(ray_scene_hw_material(index, triangle))) {
@@ -80,7 +93,7 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 			if ((material.flags & skip_mask) != 0u) {
 				continue;
 			}
-			if (near_pass && !rayQueryGetIntersectionFrontFaceEXT(query, false) && (material.flags & (RAY_SCENE_MATERIAL_TWO_SIDED | RAY_SCENE_MATERIAL_BLEND)) == 0u) {
+			if ((near_pass || (single_pass && rayQueryGetIntersectionTEXT(query, false) < near_backface)) && !rayQueryGetIntersectionFrontFaceEXT(query, false) && (material.flags & (RAY_SCENE_MATERIAL_TWO_SIDED | RAY_SCENE_MATERIAL_BLEND)) == 0u) {
 				continue;
 			}
 			bool blend = (material.flags & RAY_SCENE_MATERIAL_BLEND) != 0u;
@@ -103,9 +116,26 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 			}
 			rayQueryConfirmIntersectionEXT(query);
 		}
-		if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+		bool committed = rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+		if (single_pass) {
+			if (committed && rayQueryGetIntersectionTEXT(query, true) < near_backface) {
+				uint instance = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(query, true));
+				uint triangle = ray_scene_hw_triangle(instance, uint(rayQueryGetIntersectionGeometryIndexEXT(query, true)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)));
+				uint flags = ray_scene_materials.data[ray_scene_hw_material(instance, triangle)].flags;
+				if ((flags & skip_mask) != 0u || (!rayQueryGetIntersectionFrontFaceEXT(query, true) && (flags & (RAY_SCENE_MATERIAL_TWO_SIDED | RAY_SCENE_MATERIAL_BLEND)) == 0u)) {
+					r_hit.t = p_t_max;
+					r_hit.instance = RAY_SCENE_NO_HIT;
+					r_hit.blend = false;
+					pass = 0u;
+					continue;
+				}
+			}
 			break;
 		}
+		if (committed || pass == 1u) {
+			break;
+		}
+		pass = 1u;
 	}
 
 	if (rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
@@ -119,6 +149,14 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 	r_hit.triangle = ray_scene_hw_triangle(r_hit.instance, uint(rayQueryGetIntersectionGeometryIndexEXT(query, true)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)));
 	r_hit.backface = !rayQueryGetIntersectionFrontFaceEXT(query, true);
 	r_hit.blend = ray_scene_hw_blend(r_hit.instance, r_hit.triangle);
+#ifdef RAY_SCENE_POSITION_FETCH
+	if (!p_any && (ray_scene_instances.data[r_hit.instance].pad & RAY_SCENE_HW_POSED) != 0u) {
+		vec3 corners[3];
+		rayQueryGetIntersectionTriangleVertexPositionsEXT(query, true, corners);
+		r_hit.posed_normal = cross(corners[1] - corners[0], corners[2] - corners[0]);
+		r_hit.posed_bary = rayQueryGetIntersectionBarycentricsEXT(query, true).yx;
+	}
+#endif
 	if (p_any || r_hit.blend || (p_skip & RAY_SCENE_MATERIAL_BLEND) != 0u || ray_scene_hw_remap.data[RAY_SCENE_HW_BLEND_INSTANCES] == 0u) {
 		return true;
 	}
@@ -131,6 +169,11 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 		if (!exact && RAY_SCENE_CASTER_SKIPS(ray_scene_instances.data[index].layer_mask, p_caster_mask)) {
 			continue;
 		}
+#ifdef RAY_SCENE_STATIC_ONLY
+		if ((ray_scene_instances.data[index].pad & RAY_SCENE_HW_POSED) != 0u) {
+			continue;
+		}
+#endif
 		uint triangle = ray_scene_hw_triangle(index, uint(rayQueryGetIntersectionGeometryIndexEXT(tie_query, false)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(tie_query, false)));
 		RaySceneMaterial material = ray_scene_materials.data[ray_scene_hw_material(index, triangle)];
 		if ((material.flags & skip_mask) != 0u || (material.flags & RAY_SCENE_MATERIAL_BLEND) == 0u) {
@@ -152,6 +195,16 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 		r_hit.triangle = ray_scene_hw_triangle(r_hit.instance, uint(rayQueryGetIntersectionGeometryIndexEXT(tie_query, true)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(tie_query, true)));
 		r_hit.backface = !rayQueryGetIntersectionFrontFaceEXT(tie_query, true);
 		r_hit.blend = true;
+#ifdef RAY_SCENE_POSITION_FETCH
+		r_hit.posed_normal = vec3(0.0);
+		r_hit.posed_bary = vec2(0.0);
+		if ((ray_scene_instances.data[r_hit.instance].pad & RAY_SCENE_HW_POSED) != 0u) {
+			vec3 corners[3];
+			rayQueryGetIntersectionTriangleVertexPositionsEXT(tie_query, true, corners);
+			r_hit.posed_normal = cross(corners[1] - corners[0], corners[2] - corners[0]);
+			r_hit.posed_bary = rayQueryGetIntersectionBarycentricsEXT(tie_query, true).yx;
+		}
+#endif
 	}
 	return true;
 }

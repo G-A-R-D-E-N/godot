@@ -1139,11 +1139,23 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 		switch (command->type) {
 			case RecordedCommand::TYPE_BOTTOM_LEVEL_ACCELERATION_STRUCTURE_BUILD: {
 				const RecordedBottomLevelAccelerationStructureBuildCommand *blas_build_command = reinterpret_cast<const RecordedBottomLevelAccelerationStructureBuildCommand *>(command);
-				driver->command_build_blas(r_command_buffer, blas_build_command->acceleration_structure, blas_build_command->scratch_buffer);
+				if (blas_build_command->update) {
+					driver->command_update_blas(r_command_buffer, blas_build_command->acceleration_structure, blas_build_command->scratch_buffer);
+				} else {
+					driver->command_build_blas(r_command_buffer, blas_build_command->acceleration_structure, blas_build_command->scratch_buffer);
+				}
 			} break;
 			case RecordedCommand::TYPE_TOP_LEVEL_ACCELERATION_STRUCTURE_BUILD: {
 				const RecordedTopLevelAccelerationStructureBuildCommand *tlas_build_command = reinterpret_cast<const RecordedTopLevelAccelerationStructureBuildCommand *>(command);
 				driver->command_build_tlas(r_command_buffer, tlas_build_command->acceleration_structure, tlas_build_command->scratch_buffer, tlas_build_command->instance_buffer, tlas_build_command->instance_offset, tlas_build_command->instance_count);
+			} break;
+			case RecordedCommand::TYPE_ACCELERATION_STRUCTURE_SIZE_QUERY: {
+				const RecordedAccelerationStructureSizeQueryCommand *size_query_command = reinterpret_cast<const RecordedAccelerationStructureSizeQueryCommand *>(command);
+				driver->command_acceleration_structure_size_query(r_command_buffer, size_query_command->acceleration_structure, size_query_command->pool, size_query_command->index);
+			} break;
+			case RecordedCommand::TYPE_ACCELERATION_STRUCTURE_COPY: {
+				const RecordedAccelerationStructureCopyCommand *copy_command = reinterpret_cast<const RecordedAccelerationStructureCopyCommand *>(command);
+				driver->command_copy_acceleration_structure_compact(r_command_buffer, copy_command->source, copy_command->destination);
 			} break;
 			case RecordedCommand::TYPE_BUFFER_CLEAR: {
 				const RecordedBufferClearCommand *buffer_clear_command = reinterpret_cast<const RecordedBufferClearCommand *>(command);
@@ -1854,13 +1866,14 @@ void RenderingDeviceGraph::begin() {
 #endif
 }
 
-void RenderingDeviceGraph::add_blas_build(RDD::AccelerationStructureID p_acceleration_structure, RDD::BufferID p_scratch_buffer, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers) {
+void RenderingDeviceGraph::add_blas_build(RDD::AccelerationStructureID p_acceleration_structure, RDD::BufferID p_scratch_buffer, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers, bool p_update) {
 	int32_t command_index;
 	RecordedBottomLevelAccelerationStructureBuildCommand *command = static_cast<RecordedBottomLevelAccelerationStructureBuildCommand *>(_allocate_command(sizeof(RecordedBottomLevelAccelerationStructureBuildCommand), command_index));
 	command->type = RecordedCommand::TYPE_BOTTOM_LEVEL_ACCELERATION_STRUCTURE_BUILD;
 	command->self_stages = RDD::PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT;
 	command->acceleration_structure = p_acceleration_structure;
 	command->scratch_buffer = p_scratch_buffer;
+	command->update = p_update;
 
 	thread_local LocalVector<ResourceTracker *> trackers;
 	thread_local LocalVector<ResourceUsage> usages;
@@ -1909,6 +1922,32 @@ void RenderingDeviceGraph::add_tlas_build(RDD::AccelerationStructureID p_acceler
 	usages[resource_count - 1] = RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ_WRITE;
 
 	_add_command_to_graph(trackers.ptr(), usages.ptr(), usages.size(), command_index, command);
+}
+
+void RenderingDeviceGraph::add_acceleration_structure_size_query(RDD::AccelerationStructureID p_acceleration_structure, RDD::QueryPoolID p_pool, uint32_t p_index, ResourceTracker *p_tracker) {
+	int32_t command_index;
+	RecordedAccelerationStructureSizeQueryCommand *command = static_cast<RecordedAccelerationStructureSizeQueryCommand *>(_allocate_command(sizeof(RecordedAccelerationStructureSizeQueryCommand), command_index));
+	command->type = RecordedCommand::TYPE_ACCELERATION_STRUCTURE_SIZE_QUERY;
+	command->self_stages = RDD::PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT;
+	command->acceleration_structure = p_acceleration_structure;
+	command->pool = p_pool;
+	command->index = p_index;
+
+	ResourceUsage usage = RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ;
+	_add_command_to_graph(&p_tracker, &usage, 1, command_index, command);
+}
+
+void RenderingDeviceGraph::add_acceleration_structure_compact_copy(RDD::AccelerationStructureID p_source, RDD::AccelerationStructureID p_destination, ResourceTracker *p_source_tracker, ResourceTracker *p_destination_tracker) {
+	int32_t command_index;
+	RecordedAccelerationStructureCopyCommand *command = static_cast<RecordedAccelerationStructureCopyCommand *>(_allocate_command(sizeof(RecordedAccelerationStructureCopyCommand), command_index));
+	command->type = RecordedCommand::TYPE_ACCELERATION_STRUCTURE_COPY;
+	command->self_stages = RDD::PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT;
+	command->source = p_source;
+	command->destination = p_destination;
+
+	ResourceTracker *trackers[2] = { p_source_tracker, p_destination_tracker };
+	ResourceUsage usages[2] = { RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ, RESOURCE_USAGE_ACCELERATION_STRUCTURE_READ_WRITE };
+	_add_command_to_graph(trackers, usages, 2, command_index, command);
 }
 
 void RenderingDeviceGraph::add_buffer_clear(RDD::BufferID p_dst, ResourceTracker *p_dst_tracker, uint32_t p_offset, uint32_t p_size) {
@@ -2764,6 +2803,8 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			2, // TYPE_TEXTURE_UPDATE
 			2, // TYPE_CAPTURE_TIMESTAMP
 			5, // TYPE_DRIVER_CALLBACK
+			6,
+			6,
 		};
 		static_assert(std_size(PriorityTable) == RecordedCommand::TYPE_MAX, "PriorityTable must have one entry per RecordedCommand::Type");
 

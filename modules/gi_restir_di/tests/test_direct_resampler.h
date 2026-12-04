@@ -30,11 +30,15 @@
 
 #pragma once
 
+#include "core/io/file_access.h"
+#include "core/os/os.h"
+#include "core/string/ustring.h"
 #include "tests/test_macros.h"
 
 #include "modules/gi_restir_di/direct_resampler.h"
 
 #include <cstddef>
+#include <cstdint>
 
 namespace TestDirectResampler {
 
@@ -101,6 +105,114 @@ TEST_CASE("[DirectResampler] Params match the entry pass's std140 block") {
 	CHECK(offsetof(DirectResamplerRD::Params, head_window) == 428);
 	CHECK(sizeof(DirectResamplerRD::Params) == 512);
 	CHECK(DirectResamplerRD::DEBUG_BYTES == (4 + 65536) * 4);
+}
+
+static String shader_block_body(const String &p_source, const String &p_name) {
+	const int at = p_source.find(p_name);
+	if (at < 0) {
+		return String();
+	}
+	const int open = p_source.find("{", at);
+	const int close = p_source.find("}", open);
+	if (open < 0 || close < 0) {
+		return String();
+	}
+	return p_source.substr(open + 1, close - open - 1);
+}
+
+static int std140_align(const String &p_type) {
+	if (p_type.begins_with("mat4") || p_type.begins_with("vec4") || p_type.begins_with("uvec4") || p_type.begins_with("ivec4") || p_type.begins_with("vec3")) {
+		return 16;
+	}
+	if (p_type.begins_with("vec2") || p_type.begins_with("ivec2") || p_type.begins_with("uvec2")) {
+		return 8;
+	}
+	return 4;
+}
+
+static int std140_size(const String &p_type) {
+	if (p_type.begins_with("mat4")) {
+		return 64;
+	}
+	if (p_type.begins_with("vec4") || p_type.begins_with("uvec4") || p_type.begins_with("ivec4")) {
+		return 16;
+	}
+	if (p_type.begins_with("vec3")) {
+		return 12;
+	}
+	if (p_type.begins_with("vec2") || p_type.begins_with("ivec2") || p_type.begins_with("uvec2")) {
+		return 8;
+	}
+	return 4;
+}
+
+static int std140_block_size(const String &p_body) {
+	int offset = 0;
+	for (const String &raw : p_body.split(";")) {
+		const String line = raw.strip_edges();
+		if (line.is_empty()) {
+			continue;
+		}
+		const PackedStringArray parts = line.split(" ", false);
+		if (parts.size() < 2) {
+			continue;
+		}
+		const String type = parts[0];
+		String declarator = parts[parts.size() - 1];
+		int count = 1;
+		const int bracket = declarator.find("[");
+		if (bracket >= 0) {
+			count = declarator.substr(bracket + 1, declarator.find("]", bracket) - bracket - 1).to_int();
+			declarator = declarator.substr(0, bracket);
+		}
+		const int align = std140_align(type);
+		const int size = std140_size(type);
+		offset = ((offset + align - 1) / align) * align;
+		if (count > 1) {
+			const int stride = ((size + 15) / 16) * 16;
+			offset += stride * count;
+		} else {
+			offset += size;
+		}
+	}
+	return ((offset + 15) / 16) * 16;
+}
+
+static String find_shader_source() {
+	const String relative = "modules/gi_restir_di/shaders/di_resample.glsl";
+	if (FileAccess::exists(relative)) {
+		return FileAccess::get_file_as_string(relative);
+	}
+	String base = OS::get_singleton()->get_executable_path().get_base_dir();
+	for (int i = 0; i < 6; i++) {
+		const String candidate = base.path_join(relative);
+		if (FileAccess::exists(candidate)) {
+			return FileAccess::get_file_as_string(candidate);
+		}
+		base = base.get_base_dir();
+	}
+	return String();
+}
+
+TEST_CASE("[DirectResampler] Shader parameter blocks match the CPU structs") {
+	const String source = find_shader_source();
+	REQUIRE(!source.is_empty());
+
+	const String params = shader_block_body(source, "uniform Params");
+	REQUIRE(!params.is_empty());
+	CHECK(std140_block_size(params) == int(sizeof(DirectResamplerRD::Params)));
+
+	const String counters = shader_block_body(source, "buffer EmitterReuseCounters");
+	REQUIRE(!counters.is_empty());
+	int words = 0;
+	for (const String &raw : counters.split(";")) {
+		const String line = raw.strip_edges();
+		if (!line.is_empty() && line.begins_with("uint ")) {
+			words++;
+		}
+	}
+	CHECK(words == int(sizeof(DirectResamplerRD::EmitterReuseCounters) / sizeof(uint32_t)));
+	CHECK(words * 4 == int(DirectResamplerRD::EMITTER_REUSE_COUNTER_BYTES));
 }
 
 TEST_CASE("[DirectResampler] Reservoir settings stay inside the record's fields") {
@@ -198,21 +310,7 @@ TEST_CASE("[DirectResampler] The lab mass bound is the registered one at the gat
 } // namespace TestDirectResampler
 
 TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
-	String source;
-	if (FileAccess::exists("modules/gi_restir_di/shaders/di_resample.glsl")) {
-		source = FileAccess::get_file_as_string("modules/gi_restir_di/shaders/di_resample.glsl");
-	}
-	if (source.is_empty()) {
-		String base = OS::get_singleton()->get_executable_path().get_base_dir();
-		for (int i = 0; i < 6; i++) {
-			const String candidate = base.path_join("modules/gi_restir_di/shaders/di_resample.glsl");
-			if (FileAccess::exists(candidate)) {
-				source = FileAccess::get_file_as_string(candidate);
-				break;
-			}
-			base = base.get_base_dir();
-		}
-	}
+	const String source = TestDirectResampler::find_shader_source();
 	REQUIRE_MESSAGE(!source.is_empty(), "shader source not found from CWD or executable path");
 	const int at = source.find("uniform Params");
 	REQUIRE(at >= 0);
@@ -263,10 +361,10 @@ TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
 		{ "emitter_clamp_pad0", offsetof(DirectResamplerRD::Params, emitter_clamp_pad0) },
 		{ "emitter_clamp_pad1", offsetof(DirectResamplerRD::Params, emitter_clamp_pad1) },
 		{ "emitter_clamp_pad2", offsetof(DirectResamplerRD::Params, emitter_clamp_pad2) },
-		{ "emitter_pick_radius", offsetof(DirectResamplerRD::Params, emitter_pick_radius) },
-		{ "emitter_pick_pad0", offsetof(DirectResamplerRD::Params, emitter_pick_pad0) },
-		{ "emitter_pick_pad1", offsetof(DirectResamplerRD::Params, emitter_pick_pad1) },
-		{ "emitter_pick_pad2", offsetof(DirectResamplerRD::Params, emitter_pick_pad2) },
+		{ "reuse_normal", offsetof(DirectResamplerRD::Params, reuse_normal) },
+		{ "reuse_depth", offsetof(DirectResamplerRD::Params, reuse_depth) },
+		{ "reuse_pad_a", offsetof(DirectResamplerRD::Params, reuse_pad_a) },
+		{ "reuse_pad_b", offsetof(DirectResamplerRD::Params, reuse_pad_b) },
 		{ "emitter_room_pick", offsetof(DirectResamplerRD::Params, emitter_room_pick) },
 		{ "emitter_room_pad0", offsetof(DirectResamplerRD::Params, emitter_room_pad0) },
 		{ "emitter_room_pad1", offsetof(DirectResamplerRD::Params, emitter_room_pad1) },

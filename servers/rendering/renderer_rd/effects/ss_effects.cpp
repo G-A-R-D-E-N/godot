@@ -2531,6 +2531,22 @@ void SSEffects::screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_r
 
 	RD::get_singleton()->draw_command_end_label();
 
+	if (ssr_fill) {
+		for (uint32_t v = 0; v < view_count; v++) {
+			SSRFillInputs fill_inputs;
+			fill_inputs.scene_ubo = ssr.ubo;
+			fill_inputs.hiz = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_HIZ, v, 0);
+			fill_inputs.normal_roughness = ssr_half_size ? p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
+			fill_inputs.ray_radiance = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_SSR_RAY_RADIANCE, v, 0);
+			fill_inputs.ray_hit = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_SSR_RAY_HIT, v, 0);
+			fill_inputs.trace_size = p_ssr_buffers.size;
+			fill_inputs.rays = uint32_t(rays);
+			fill_inputs.view = v;
+			fill_inputs.roughness_cutoff = roughness_cutoff;
+			ssr_fill->fill(fill_inputs);
+		}
+	}
+
 	RENDER_TIMESTAMP("SSR Stochastic Resolve");
 	RD::get_singleton()->draw_command_begin_label("SSR Stochastic Resolve");
 

@@ -78,6 +78,7 @@ public:
 		TRACE_MODE_SURFELS,
 		TRACE_MODE_RTGI,
 		TRACE_MODE_LIGHT_QUERY,
+		TRACE_MODE_REFLECT,
 		TRACE_MODE_MAX
 	};
 
@@ -85,6 +86,11 @@ public:
 		TRACE_GROUP_BASE,
 		TRACE_GROUP_RTGI,
 		TRACE_GROUP_LIGHT_QUERY,
+		TRACE_GROUP_REFLECT,
+	};
+
+	enum ReflectFlags {
+		REFLECT_FLAG_FORCE = 1,
 	};
 
 	enum SkyFlags {
@@ -116,6 +122,7 @@ public:
 		bool light_change_reset = true;
 		float energy = 1.0;
 		float bounce_energy = 1.0;
+		bool specular_lobe = true;
 		uint32_t debug_view = DEBUG_VIEW_DISABLED;
 
 		bool same_storage(const Settings &p_other) const {
@@ -154,7 +161,8 @@ public:
 		uint32_t probe_capacity;
 
 		float change_threshold;
-		float pad[3];
+		uint32_t specular_lobe;
+		float pad[2];
 	};
 
 	static constexpr uint32_t RESET_BOXES = 32;
@@ -178,6 +186,36 @@ public:
 		float screen_size[2];
 
 		float debug_inv_view_projection[16];
+	};
+
+	struct ReflectUBO {
+		float cam_transform[16];
+		int32_t trace_size[2];
+		int32_t rays;
+		uint32_t frame;
+		float roughness_limit;
+		float max_distance;
+		float max_radiance;
+		uint32_t view_index;
+		uint32_t flags;
+		uint32_t pad[3];
+	};
+
+	struct ReflectInputs {
+		RID scene_ubo;
+		RID hiz;
+		RID normal_roughness;
+		RID ray_radiance;
+		RID ray_hit;
+		Size2i trace_size;
+		uint32_t rays = 1;
+		uint32_t view_index = 0;
+		uint32_t frame = 0;
+		Transform3D camera_transform;
+		float roughness_limit = 0.7;
+		float max_distance = 0.0;
+		float max_radiance = 64.0;
+		bool force = false;
 	};
 
 	class Volume : public RenderBufferCustomDataRD {
@@ -234,6 +272,7 @@ private:
 	String trace_defines;
 	bool trace_hw_valid = false;
 	bool use_octmap_array = false;
+	RID reflect_ubo;
 
 	static Vector<ShaderRD::VariantDefine> _trace_modes();
 	bool _ensure_trace_hw();
@@ -257,6 +296,7 @@ public:
 	void trace_surfels(const Ref<Volume> &p_volume, const LocalVector<RD::Uniform> &p_surfel_uniforms, RID p_indirect_buffer, uint32_t p_indirect_offset);
 	bool trace_rtgi(const Ref<Volume> &p_volume, RID p_output, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x_groups, uint32_t p_y_groups);
 	bool trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, uint32_t p_flags);
+	bool trace_reflect(const Ref<Volume> &p_volume, const ReflectInputs &p_inputs);
 	void process(const Ref<Volume> &p_volume, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size);
 };
 

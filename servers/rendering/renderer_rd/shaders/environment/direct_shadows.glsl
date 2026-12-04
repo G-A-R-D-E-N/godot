@@ -124,6 +124,8 @@ layout(set = 0, binding = 12, std430) restrict buffer Counters {
 	uint near3_facing_cam;
 	uint near3_backface_back_cam;
 	uint near3_backface_facing_cam;
+	uint resolve_weak;
+	uint resolve_pulled;
 }
 counters;
 
@@ -520,7 +522,11 @@ bool pick_representative(ivec2 p_block, out ivec2 r_pixel, out uint r_phase) {
 	bool on_surface[4];
 	bool smooth_block = true;
 	for (uint k = 0u; k < 4u; k++) {
+#ifdef EXTERNAL_ENTRIES
+		on_surface[k] = depth_of[k] > 0.0 && direct_donor_weight(position_of[nearest], normal_of[nearest], depth_of[nearest], position_of[k], normal_of[k]) >= 0.25;
+#else
 		on_surface[k] = depth_of[k] > 0.0 && direct_surface_weight(position_of[nearest], normal_of[nearest], depth_of[nearest], position_of[k], normal_of[k]) >= 0.25;
+#endif
 		smooth_block = smooth_block && (depth_of[k] <= 0.0 || on_surface[k]);
 	}
 	bool want_surface = ((p_block.x + p_block.y + (p_block.y >> 1)) & 1) == 0;
@@ -1115,7 +1121,11 @@ void main() {
 		imageStore(slot_image, ivec3(at, int(i)), vec4(used ? float(own[i].slot) / 65535.0 : 0.0));
 		imageStore(accum_image, ivec3(at, int(i)), vec4(used ? accum[i] : vec2(0.0), 0.0, 0.0));
 		if (params.filter_on == 0u) {
+#if defined(EXTERNAL_ENTRIES) && defined(TRACE_QUARTER)
+			imageStore(factor_image, ivec3(at, int(i)), vec4(direct_pack_known(params.force_one != 0u ? 1.0 : mean, params.force_one != 0u || (used && accum[i].y > 0.0))));
+#else
 			imageStore(factor_image, ivec3(at, int(i)), vec4(params.force_one != 0u ? 1.0 : mean));
+#endif
 		}
 		if (used) {
 			shown += own[i].target * mean;
@@ -1133,7 +1143,11 @@ void main() {
 			vec3 mean_color = vec3(lamp.mean_r, lamp.mean_g, lamp.mean_b);
 			visible = dot(rest_mean, mean_color) / max(mean_color.r + mean_color.g + mean_color.b, 1e-6);
 		}
+#ifdef TRACE_QUARTER
+		imageStore(slot_image, ivec3(at, int(own_limit + k)), vec4(tail_seen[k] ? float(tail_slot[k]) / 65535.0 : 0.0));
+#else
 		imageStore(slot_image, ivec3(at, int(own_limit + k)), vec4(0.0));
+#endif
 		imageStore(accum_image, ivec3(at, int(own_limit + k)), vec4(visible, 1.0, 0.0, 0.0));
 		if (params.filter_on == 0u) {
 			imageStore(factor_image, ivec3(at, int(own_limit + k)), vec4(params.force_one != 0u && params.tail_visibility != 2u ? 1.0 : visible));
@@ -1153,7 +1167,11 @@ void main() {
 	imageStore(rest_image, at, has_rest ? rest_accum : vec4(0.0));
 	if (params.filter_on == 0u) {
 		for (uint c = 0u; c < 3u; c++) {
+#if defined(EXTERNAL_ENTRIES) && defined(TRACE_QUARTER)
+			imageStore(factor_image, ivec3(at, int(rest_layer + c)), vec4(direct_pack_known(params.force_one != 0u ? 1.0 : rest_mean[c], params.force_one != 0u || rest_accum.a > 0.0)));
+#else
 			imageStore(factor_image, ivec3(at, int(rest_layer + c)), vec4(params.force_one != 0u ? 1.0 : rest_mean[c]));
+#endif
 		}
 	}
 

@@ -3963,6 +3963,11 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/screen_space_reflection/stochastic/rays_per_pixel", PROPERTY_HINT_RANGE, "1,4,1"), 1);
 	GLOBAL_DEF("rendering/environment/screen_space_reflection/stochastic/temporal", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/screen_space_reflection/stochastic/roughness_cutoff", PROPERTY_HINT_RANGE, "0.1,1.0,0.01"), 0.8);
+	GLOBAL_DEF("rendering/reflections/rt_fallback/enabled", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/reflections/rt_fallback/roughness_limit", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), 0.7);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/reflections/rt_fallback/max_distance", PROPERTY_HINT_RANGE, "0.0,4096.0,0.1,or_greater,suffix:m"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/reflections/rt_fallback/max_radiance", PROPERTY_HINT_RANGE, "0.001,65504.0,0.001,or_greater"), 64.0);
+	GLOBAL_DEF("rendering/reflections/rt_fallback/debug_force", false);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/subsurface_scattering/subsurface_scattering_quality", PROPERTY_HINT_ENUM, "Disabled (Fastest),Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/subsurface_scattering/subsurface_scattering_scale", PROPERTY_HINT_RANGE, "0.001,1,0.001"), 0.05);
@@ -4037,6 +4042,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/global_illumination/ddgi/light_change_reset_log", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ddgi/energy", PROPERTY_HINT_RANGE, "0.0,16.0,0.01"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ddgi/bounce_energy", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), 1.0);
+	GLOBAL_DEF("rendering/global_illumination/ddgi/specular_fill_lobe", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ddgi/debug_view", PROPERTY_HINT_ENUM, "Disabled,Irradiance,Ray Hits,Normals,Probe State,Probe Visibility"), 0);
 	GLOBAL_DEF("rendering/global_illumination/ddgi/volumetric_fog", RendererRD::FOG_DDGI_DEFAULT_ENABLED);
 	GLOBAL_DEF("rendering/global_illumination/ddgi/volumetric_fog_visibility", RendererRD::FOG_DDGI_DEFAULT_VISIBILITY);
@@ -4044,6 +4050,12 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/backend", PROPERTY_HINT_ENUM, "Software,Hardware,Auto"), 2);
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/skip_additive_surfaces", true);
+	GLOBAL_DEF("rendering/global_illumination/ray_scene/release_blas_build_data", true);
+	GLOBAL_DEF("rendering/global_illumination/ray_scene/compact_blas", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/skinned_instances", PROPERTY_HINT_RANGE, "0,256,1"), 16);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/skinned_distance", PROPERTY_HINT_RANGE, "0,500,0.5,suffix:m"), 40.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/skinned_rebuild_interval", PROPERTY_HINT_RANGE, "1,600,1"), 30);
+	GLOBAL_DEF("rendering/global_illumination/ray_scene/skinned_hits", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/dirty_box_cap", PROPERTY_HINT_RANGE, "1,256,1"), 32);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/dirty_merge_distance", PROPERTY_HINT_RANGE, "0,16,0.01,suffix:m"), 0.5);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/mover_frames", PROPERTY_HINT_RANGE, "1,8,1"), 3);
@@ -4068,6 +4080,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/direct/entries", PROPERTY_HINT_ENUM, "4:4,6:6,8:8"), 6);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/direct/trace_resolution", PROPERTY_HINT_ENUM, "Full,Quarter"), 0);
 	GLOBAL_DEF("rendering/global_illumination/direct/block_resolve", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/direct/trace_resolution_resampled", PROPERTY_HINT_ENUM, "Full,Half"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/direct/half_res_miss", PROPERTY_HINT_ENUM, "Rest Ratio,Unshadowed"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/direct/half_res_donor_plane", PROPERTY_HINT_RANGE, "0.001,0.04,0.001"), 0.004);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/direct/rays_per_pixel", PROPERTY_HINT_RANGE, "1,2,1"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/direct/ray_bias", PROPERTY_HINT_RANGE, "0,0.2,0.001"), 0.02);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/direct/emitter_ray_shorten", PROPERTY_HINT_RANGE, "0,0.2,0.001"), 0.0);

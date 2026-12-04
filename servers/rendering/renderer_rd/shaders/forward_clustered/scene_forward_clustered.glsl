@@ -1241,22 +1241,24 @@ uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {
 
 #if !defined(USE_SHADOW_TO_OPACITY) && !defined(USE_VERTEX_LIGHTING) && !defined(USE_MULTIVIEW) && !defined(MODE_RENDER_DEPTH) && !defined(MODE_UNSHADED)
 #define DIRECT_RESAMPLED_ROUTE
+#if !defined(LIGHT_CODE_USED) && !defined(LIGHT_RIM_USED) && !defined(LIGHT_TRANSMITTANCE_USED)
+#define DIRECT_TAIL_FOLD
+#endif
 #include "../environment/di_sampler_inc.glsl"
 
-bool direct_record_ok = false;
+uint direct_record_meta = 0u;
 vec3 direct_record_vertex = vec3(0.0);
 vec3 direct_record_normal = vec3(0.0);
-int direct_record_tails = 0;
-int direct_record_heads = 0;
-bool direct_record_check = false;
-bool direct_no_layer = false;
-bool direct_route_loaded = false;
-uint direct_tail_slots[7];
+uvec4 direct_tail_pack = uvec4(0u);
+#define direct_record_heads (int(direct_record_meta & 7u))
+#define direct_record_tails (int((direct_record_meta >> 3) & 7u))
+#define direct_record_ok ((direct_record_meta & 0x40u) != 0u)
+#define direct_record_check ((direct_record_meta & 0x80u) != 0u)
+#define direct_no_layer ((direct_record_meta & 0x100u) != 0u)
+#define direct_route_loaded ((direct_record_meta & 0x200u) != 0u)
 
 void direct_record_begin(in SceneData scene_data, vec3 p_vertex) {
-	direct_record_ok = false;
-	direct_record_check = false;
-	direct_route_loaded = false;
+	direct_record_meta = 0u;
 	if (!sc_use_direct_resampled()) {
 		return;
 	}
@@ -1278,10 +1280,11 @@ void direct_record_begin(in SceneData scene_data, vec3 p_vertex) {
 		return;
 	}
 	direct_record_normal = di_oct_decode(unpackSnorm2x16(head.x));
-	direct_record_tails = layers - 1;
-	direct_record_heads = textureSize(sampler2DArray(direct_shadow_slots, SAMPLER_NEAREST_CLAMP), 0).z - 1 - direct_record_tails;
-	direct_record_ok = direct_record_heads >= 0 && direct_record_heads <= 7 && direct_record_tails <= 7;
-	direct_record_check = direct_record_ok && (head.y & 0x80000000u) != 0u;
+	int tails = layers - 1;
+	int heads = textureSize(sampler2DArray(direct_shadow_slots, SAMPLER_NEAREST_CLAMP), 0).z - 1 - tails;
+	if (heads >= 0 && heads <= 7 && tails <= 7) {
+		direct_record_meta = uint(heads) | (uint(tails) << 3) | 0x40u | ((head.y & 0x80000000u) != 0u ? 0x80u : 0u);
+	}
 }
 
 int direct_route(uint p_flags, vec3 p_position, float p_inv_radius) {
@@ -1297,51 +1300,85 @@ int direct_route(uint p_flags, vec3 p_position, float p_inv_radius) {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
 	if (!direct_route_loaded) {
 		direct_own_load(pixel);
+		uvec4 packed_tails = uvec4(0u);
 		for (int k = 0; k < 7; k++) {
-			direct_tail_slots[k] = 0xFFFFFFFFu;
 			if (k < direct_record_tails) {
-				direct_tail_slots[k] = texelFetch(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), ivec3(pixel, k + 1), 0).x;
+				uint tail_slot = texelFetch(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), ivec3(pixel, k + 1), 0).x;
+				packed_tails[k & 3] |= (tail_slot <= 0xFFFFu ? tail_slot : 0u) << uint((k >> 2) * 16);
 			}
 		}
-		direct_route_loaded = true;
+		direct_tail_pack = packed_tails;
+		direct_record_meta |= 0x200u;
 	}
-	uint slot = (p_flags >> 1) & 0xFFFFu;
-	for (int i = 0; i < 7; i++) {
-		if (i < direct_record_heads && direct_own_slots[i] == slot) {
-			direct_head_layer = i;
-			return -1;
-		}
+	uint slot_pair = direct_slot_pair((p_flags >> 1) & 0xFFFFu);
+	uint head_match = direct_match_flags(direct_own_pack, slot_pair) & ((1u << uint(direct_record_heads)) - 1u);
+	if (head_match != 0u) {
+		direct_head_layer = findLSB(head_match);
+		return -1;
 	}
-	int passes = 0;
-	for (int k = 0; k < 7; k++) {
-		if (k < direct_record_tails && direct_tail_slots[k] == slot) {
-			passes++;
-		}
+	int passes = bitCount(direct_match_flags(direct_tail_pack, slot_pair) & ((1u << uint(direct_record_tails)) - 1u));
+	if (passes == 0 && direct_record_check) {
+		direct_record_meta |= 0x100u;
 	}
-	direct_no_layer = direct_no_layer || (passes == 0 && direct_record_check);
 	return passes;
 }
 
+#ifdef DIRECT_TAIL_FOLD
+void direct_tail_fold(uint p_flags, vec3 p_live_color) {
+	uint slot = (p_flags >> 1) & 0xFFFFu;
+	uint tail_match = direct_match_flags(direct_tail_pack, direct_slot_pair(slot)) & ((1u << uint(direct_record_tails)) - 1u);
+	ivec2 pixel = ivec2(gl_FragCoord.xy);
+#ifndef SHADOWS_DISABLED
+	bool use_factor = sc_use_direct_shadow();
+	half strength = half(float((p_flags >> 17) & 0xFFu) / 255.0);
+#endif
+	vec3 total = vec3(0.0);
+	vec3 mean_color = vec3(0.0);
+	bool mean_loaded = false;
+	while (tail_match != 0u) {
+		int k = findLSB(tail_match);
+		tail_match &= tail_match - 1u;
+		float weight = uintBitsToFloat(texelFetch(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), ivec3(pixel, k + 1), 0).y);
+		float scale = abs(weight) / float(max(direct_record_tails - (sc_use_direct_emitters() ? 1 : 0), 1));
+#ifndef SHADOWS_DISABLED
+		if (use_factor) {
+			scale *= float(mix(half(1.0), half(texelFetch(sampler2DArray(direct_shadow_factors, SAMPLER_NEAREST_CLAMP), ivec3(pixel, direct_record_heads + k), 0).r), strength));
+		}
+#endif
+		vec3 tail_color = p_live_color;
+		if (!(weight < 0.0)) {
+			if (!mean_loaded) {
+				DirectSlotData data = direct_slots.data[slot];
+				mean_color = vec3(data.mean_r, data.mean_g, data.mean_b);
+				mean_loaded = true;
+			}
+			tail_color = mean_color;
+		}
+		total += scale * tail_color;
+	}
+	direct_tail_layer = -2;
+	direct_tail_color = total;
+}
+#else
 float direct_tail_pass(uint p_flags, vec3 p_live_color, int p_pass) {
 	uint slot = (p_flags >> 1) & 0xFFFFu;
-	ivec2 pixel = ivec2(gl_FragCoord.xy);
-	int seen = 0;
-	for (int k = 0; k < 7; k++) {
-		if (k >= direct_record_tails || direct_tail_slots[k] != slot) {
-			continue;
-		}
-		if (seen == p_pass) {
-			uvec2 entry = texelFetch(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), ivec3(pixel, k + 1), 0).xy;
-			direct_tail_layer = direct_record_heads + k;
-			float weight = uintBitsToFloat(entry.y);
-			DirectSlotData data = direct_slots.data[slot];
-			direct_tail_color = weight < 0.0 ? p_live_color : vec3(data.mean_r, data.mean_g, data.mean_b);
-			return abs(weight) / float(direct_record_tails);
-		}
-		seen++;
+	uint tail_match = direct_match_flags(direct_tail_pack, direct_slot_pair(slot)) & ((1u << uint(direct_record_tails)) - 1u);
+	for (int p = 0; p < p_pass; p++) {
+		tail_match &= tail_match - 1u;
 	}
-	return 0.0;
+	if (tail_match == 0u) {
+		return 0.0;
+	}
+	int k = findLSB(tail_match);
+	ivec2 pixel = ivec2(gl_FragCoord.xy);
+	uvec2 entry = texelFetch(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), ivec3(pixel, k + 1), 0).xy;
+	direct_tail_layer = direct_record_heads + k;
+	float weight = uintBitsToFloat(entry.y);
+	DirectSlotData data = direct_slots.data[slot];
+	direct_tail_color = weight < 0.0 ? p_live_color : vec3(data.mean_r, data.mean_g, data.mean_b);
+	return abs(weight) / float(max(direct_record_tails - (sc_use_direct_emitters() ? 1 : 0), 1));
 }
+#endif
 #endif
 
 float specular_occlusion_cone(float p_ao, float p_roughness, vec3 p_bent_normal, vec3 p_reflection) {
@@ -3570,6 +3607,14 @@ void fragment_shader(in SceneData scene_data) {
 					if (direct_passes == 0) {
 						continue;
 					}
+#ifdef DIRECT_TAIL_FOLD
+					if (direct_passes > 0) {
+						direct_tail_fold(omni_lights.data[light_index].flags, omni_lights.data[light_index].color);
+						if (direct_tail_color == vec3(0.0)) {
+							continue;
+						}
+					}
+#else
 					for (int direct_pass = 0; direct_pass < max(direct_passes, 1); direct_pass++) {
 						float direct_scale = direct_passes > 0 ? direct_tail_pass(omni_lights.data[light_index].flags, omni_lights.data[light_index].color, direct_pass) : 1.0;
 						hvec3 lamp_diffuse = direct_passes > 0 ? hvec3(0.0) : diffuse_light;
@@ -3584,6 +3629,7 @@ void fragment_shader(in SceneData scene_data) {
 						}
 					}
 					continue;
+#endif
 				}
 #endif
 				light_process_omni(DIRECT_LAMP_ARGS diffuse_light, direct_specular_light);
@@ -3634,6 +3680,14 @@ void fragment_shader(in SceneData scene_data) {
 					if (direct_passes == 0) {
 						continue;
 					}
+#ifdef DIRECT_TAIL_FOLD
+					if (direct_passes > 0) {
+						direct_tail_fold(spot_lights.data[light_index].flags, spot_lights.data[light_index].color);
+						if (direct_tail_color == vec3(0.0)) {
+							continue;
+						}
+					}
+#else
 					for (int direct_pass = 0; direct_pass < max(direct_passes, 1); direct_pass++) {
 						float direct_scale = direct_passes > 0 ? direct_tail_pass(spot_lights.data[light_index].flags, spot_lights.data[light_index].color, direct_pass) : 1.0;
 						hvec3 lamp_diffuse = direct_passes > 0 ? hvec3(0.0) : diffuse_light;
@@ -3648,6 +3702,7 @@ void fragment_shader(in SceneData scene_data) {
 						}
 					}
 					continue;
+#endif
 				}
 #endif
 				light_process_spot(DIRECT_LAMP_ARGS diffuse_light, direct_specular_light);
@@ -3727,15 +3782,15 @@ void fragment_shader(in SceneData scene_data) {
 		uvec2 emitter_record = texelFetch(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), ivec3(emitter_pixel, direct_record_tails), 0).xy;
 		float emitter_weight = abs(uintBitsToFloat(emitter_record.y));
 		if (emitter_record.x == 0xFFFFFFFFu && emitter_weight > 0.0) {
-			ivec3 emitter_size = textureSize(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), 0);
-			uint emitter_index = uint(emitter_pixel.y) * uint(emitter_size.x) + uint(emitter_pixel.x);
-			vec4 emitter_geometry = direct_emitter_samples.data[emitter_index * 2u];
-			vec4 emitter_color = direct_emitter_samples.data[emitter_index * 2u + 1u];
-			if (emitter_geometry.w > 0.0) {
-				int emitter_layer = direct_record_heads + direct_record_tails + 3;
-				float emitter_visible = texelFetch(sampler2DArray(direct_shadow_factors, SAMPLER_NEAREST_CLAMP), ivec3(emitter_pixel, emitter_layer), 0).r;
-				float emitter_scale = emitter_visible * emitter_weight / float(direct_record_tails);
-				if (emitter_scale > 0.0) {
+			int emitter_layer = direct_record_heads + direct_record_tails + 3;
+			float emitter_visible = texelFetch(sampler2DArray(direct_shadow_factors, SAMPLER_NEAREST_CLAMP), ivec3(emitter_pixel, emitter_layer), 0).r;
+			float emitter_scale = emitter_visible * emitter_weight / float(direct_record_tails);
+			if (emitter_scale > 0.0) {
+				ivec3 emitter_size = textureSize(usampler2DArray(direct_resampled, SAMPLER_NEAREST_CLAMP), 0);
+				uint emitter_index = uint(emitter_pixel.y) * uint(emitter_size.x) + uint(emitter_pixel.x);
+				vec4 emitter_geometry = direct_emitter_samples.data[emitter_index * 2u];
+				vec4 emitter_color = direct_emitter_samples.data[emitter_index * 2u + 1u];
+				if (emitter_geometry.w > 0.0) {
 					hvec3 emitter_diffuse = hvec3(0.0);
 					hvec3 emitter_specular = hvec3(0.0);
 					light_process_emitter(emitter_geometry.xyz, hvec3(emitter_color.rgb), half(emitter_geometry.w), vertex, view, normal, f0, roughness, metallic, albedo, alpha, screen_uv, energy_compensation,

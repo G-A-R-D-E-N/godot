@@ -12,6 +12,9 @@
 #define RAY_SCENE_MATERIAL_BLEND 4u
 #define RAY_SCENE_MATERIAL_SHADOW_PASS 8u
 #define RAY_SCENE_MATERIAL_SHADOW_ONLY 16u
+#define RAY_SCENE_MATERIAL_SHADOW_TWO_SIDED 32u
+#define RAY_SCENE_MATERIAL_SKY_PORTAL 64u
+#define RAY_SCENE_MATERIAL_PROXIED_EMISSION 128u
 #define RAY_SCENE_BLEND_TIE 1e-4
 #define RAY_SCENE_TIE_ULPS 4.0
 #define RAY_SCENE_FLOAT_EPSILON 1.1920929e-7
@@ -181,8 +184,6 @@ ray_scene_triangle_uvs;
 #ifdef RAY_SCENE_ALPHA
 #define RAY_SCENE_ALPHA_SHIFT 8u
 #define RAY_SCENE_ALPHA_STATE_READY 2u
-#define RAY_SCENE_MATERIAL_SHADOW_TWO_SIDED 32u
-#define RAY_SCENE_MATERIAL_SKY_PORTAL 64u
 #define RAY_SCENE_ALPHA_CULL_MASK 3u
 #define RAY_SCENE_ALPHA_CULL_BACK 2u
 
@@ -216,6 +217,10 @@ struct RaySceneHit {
 	uint triangle;
 	bool backface;
 	bool blend;
+#ifdef RAY_SCENE_POSITION_FETCH
+	vec3 posed_normal;
+	vec2 posed_bary;
+#endif
 };
 
 RaySceneTriangleEmitter ray_scene_triangle_emitter(uint p_index) {
@@ -648,6 +653,11 @@ vec3 ray_scene_hit_position_object(RaySceneHit p_hit, vec3 p_position) {
 }
 
 vec2 ray_scene_hit_bary(RaySceneHit p_hit, vec3 p_position) {
+#ifdef RAY_SCENE_POSITION_FETCH
+	if (dot(p_hit.posed_normal, p_hit.posed_normal) > 0.0) {
+		return p_hit.posed_bary;
+	}
+#endif
 	RaySceneTriangle triangle = ray_scene_triangles.data[p_hit.triangle];
 	vec3 point = ray_scene_hit_position_object(p_hit, p_position);
 	vec3 e1 = triangle.e1.xyz;
@@ -670,6 +680,9 @@ vec3 ray_scene_hit_emission(RaySceneHit p_hit, vec3 p_position) {
 	RaySceneTriangle triangle = ray_scene_triangles.data[p_hit.triangle];
 	uint material_index = instance.material_offset + triangle.surface;
 	RaySceneMaterial material = ray_scene_materials.data[material_index];
+	if ((material.flags & RAY_SCENE_MATERIAL_PROXIED_EMISSION) != 0u && ray_scene.proxy_emitters_traced == 0u) {
+		return vec3(0.0);
+	}
 	if (ray_scene.hit_emission_texel == 0u || material.emission_texture == 0u || material.emission_texture > ray_scene.emission_texture_count) {
 		return material.emission;
 	}
@@ -681,7 +694,13 @@ vec3 ray_scene_hit_normal(RaySceneHit p_hit) {
 	RaySceneTriangle triangle = ray_scene_triangles.data[p_hit.triangle];
 	RaySceneInstance instance = ray_scene_instances.data[p_hit.instance];
 	mat3 normal_matrix = mat3(instance.world_to_object[0].xyz, instance.world_to_object[1].xyz, instance.world_to_object[2].xyz);
-	return normalize(normal_matrix * cross(triangle.e2.xyz, triangle.e1.xyz));
+	vec3 face = cross(triangle.e2.xyz, triangle.e1.xyz);
+#ifdef RAY_SCENE_POSITION_FETCH
+	if (dot(p_hit.posed_normal, p_hit.posed_normal) > 0.0) {
+		face = p_hit.posed_normal;
+	}
+#endif
+	return normalize(normal_matrix * face);
 }
 
 RaySceneMaterial ray_scene_hit_material(RaySceneHit p_hit) {

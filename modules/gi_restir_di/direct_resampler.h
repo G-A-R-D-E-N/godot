@@ -89,8 +89,12 @@ public:
 		float head_swap_margin = 0.25f;
 		uint32_t head_swap_frames = 4;
 		bool head_window = false;
+		bool skip_empty_tail = true;
+		bool exact_early_out = true;
+		uint32_t skip_walks = 0;
 		float emitter_clamp = 0.0f;
-		float emitter_pick_radius = 0.0f;
+		float reuse_normal = 0.9f;
+		float reuse_depth = 0.01f;
 		bool emitter_room_pick = false;
 		bool emitter_debug_reuse_readback = false;
 	};
@@ -133,10 +137,10 @@ public:
 		uint32_t emitter_clamp_pad0;
 		uint32_t emitter_clamp_pad1;
 		uint32_t emitter_clamp_pad2;
-		float emitter_pick_radius;
-		uint32_t emitter_pick_pad0;
-		uint32_t emitter_pick_pad1;
-		uint32_t emitter_pick_pad2;
+		float reuse_normal;
+		float reuse_depth;
+		uint32_t reuse_pad_a;
+		uint32_t reuse_pad_b;
 		uint32_t emitter_room_pick;
 		uint32_t emitter_room_pad0;
 		uint32_t emitter_room_pad1;
@@ -164,7 +168,24 @@ public:
 	static constexpr uint32_t EMITTER_CHUNK = 4096;
 	static constexpr uint32_t EMITTER_CHUNKS = 256;
 	static constexpr uint32_t EMITTER_SCAN_FLOATS = EMITTER_CHUNKS * 2 + 1;
-	static constexpr uint32_t EMITTER_REUSE_COUNTER_BYTES = 48;
+	struct EmitterReuseCounters {
+		uint32_t temporal_accepted;
+		uint32_t age_sum;
+		uint32_t plain_writes;
+		uint32_t instance_mismatch;
+		uint32_t depth_reject;
+		uint32_t normal_reject;
+		uint32_t held_selected;
+		uint32_t mass_sum;
+		uint32_t held_only;
+		uint32_t held_blocked;
+		uint32_t new_blocked;
+		uint32_t damp_sum;
+	};
+
+	static constexpr uint32_t EMITTER_REUSE_COUNTER_BYTES = sizeof(EmitterReuseCounters);
+	static_assert(sizeof(EmitterReuseCounters) == 48);
+	static_assert(sizeof(EmitterReuseCounters) == 12 * sizeof(uint32_t));
 
 	static constexpr uint32_t DEBUG_FLAG_STALE_PRIOR = 1;
 	static constexpr uint32_t DEBUG_FLAG_COUNT = 2;
@@ -181,7 +202,7 @@ public:
 
 	static void register_settings();
 	static Settings clamp_settings(bool p_enabled, int p_head, int p_tail_samples, float p_floor, int p_energy_arm);
-	static void clamp_reservoir_settings(Settings &r_settings, int p_reservoirs, bool p_temporal_reuse, int p_spatial_neighbors, float p_spatial_radius, int p_c_full, int p_m_temporal_cap, int p_m_stored_cap, int p_dynamic_cap, int p_head_rank, float p_head_swap_margin, int p_head_swap_frames, bool p_head_window);
+	static void clamp_reservoir_settings(Settings &r_settings, int p_reservoirs, bool p_temporal_reuse, int p_spatial_neighbors, float p_spatial_radius, int p_c_full, int p_m_temporal_cap, int p_m_stored_cap, int p_dynamic_cap, int p_head_rank, float p_head_swap_margin, int p_head_swap_frames, bool p_head_window, bool p_skip_empty_tail = true, bool p_exact_early_out = true, int p_skip_walks = 0);
 	static uint32_t advance_counter(uint32_t p_counter, bool p_continuous);
 	static Settings get_project_settings();
 #ifdef DI_RESAMPLER_LAB

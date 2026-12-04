@@ -372,6 +372,11 @@ void main() {
 		if (params.force_one != 0u && !(params.tail_visibility == 2u && i >= own_limit && i < rest_layer)) {
 			value = 1.0;
 		}
+#ifdef QUARTER
+		if (!(i >= own_limit && i < rest_layer)) {
+			value = direct_pack_known(value, total[i] > 0.0 || params.force_one != 0u);
+		}
+#endif
 #else
 		if (params.force_one != 0u) {
 			value = 1.0;
