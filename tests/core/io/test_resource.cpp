@@ -32,6 +32,7 @@
 
 TEST_FORCE_LINK(test_resource)
 
+#include "core/io/file_access_compressed.h"
 #include "core/io/resource.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
@@ -624,6 +625,74 @@ TEST_CASE("[Resource] Breaking circular references on save") {
 
 	// Break circular reference to avoid memory leak
 	resource_c->remove_meta("next");
+}
+
+TEST_CASE("[Resource] RSCC binary compression uses 256 KB blocks and reads legacy 4 KB blocks") {
+	Ref<Resource> src = memnew(Resource);
+	src->set_name("RsccPayload");
+	PackedByteArray payload;
+	payload.resize(512 * 1024);
+	uint8_t *w = payload.ptrw();
+	for (int i = 0; i < payload.size(); i++) {
+		w[i] = uint8_t(((i * 37) ^ (i >> 8)) & 0xff);
+	}
+	src->set_meta("blob", payload);
+
+	const String path_raw = TestUtils::get_temp_path("rscc_raw.res");
+	const String path_256k = TestUtils::get_temp_path("rscc_256k.res");
+	const String path_4k = TestUtils::get_temp_path("rscc_4k.res");
+
+	CHECK_EQ(ResourceSaver::save(src, path_raw, 0), OK);
+	CHECK_EQ(ResourceSaver::save(src, path_256k, ResourceSaver::FLAG_COMPRESS), OK);
+
+	Ref<FileAccess> f256 = FileAccess::open(path_256k, FileAccess::READ);
+	REQUIRE(f256.is_valid());
+	uint8_t magic[4] = {};
+	f256->get_buffer(magic, 4);
+	CHECK(magic[0] == 'R');
+	CHECK(magic[1] == 'S');
+	CHECK(magic[2] == 'C');
+	CHECK(magic[3] == 'C');
+	CHECK_EQ(f256->get_32(), uint32_t(Compression::MODE_ZSTD));
+	CHECK_EQ(f256->get_32(), uint32_t(256 * 1024));
+	const uint64_t size_256k = f256->get_length();
+	f256.unref();
+
+	Ref<Resource> loaded_256k = ResourceLoader::load(path_256k, "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(loaded_256k.is_valid());
+	CHECK_EQ(loaded_256k->get_name(), String("RsccPayload"));
+	CHECK(PackedByteArray(loaded_256k->get_meta("blob")) == payload);
+
+	Ref<FileAccessCompressed> fac256_read;
+	fac256_read.instantiate();
+	fac256_read->configure("RSCC");
+	REQUIRE_EQ(fac256_read->open_internal(path_256k, FileAccess::READ), OK);
+	const uint64_t inner_len = fac256_read->get_length();
+	PackedByteArray inner_bytes;
+	inner_bytes.resize(inner_len);
+	REQUIRE_EQ(fac256_read->get_buffer(inner_bytes.ptrw(), inner_len), inner_len);
+	fac256_read.unref();
+
+	Ref<FileAccessCompressed> fac4k;
+	fac4k.instantiate();
+	fac4k->configure("RSCC", Compression::MODE_ZSTD, 4096);
+	REQUIRE_EQ(fac4k->open_internal(path_4k, FileAccess::WRITE), OK);
+	fac4k->store_buffer(inner_bytes.ptr(), inner_bytes.size());
+	fac4k.unref();
+
+	Ref<FileAccess> f4k = FileAccess::open(path_4k, FileAccess::READ);
+	REQUIRE(f4k.is_valid());
+	f4k->seek(8);
+	CHECK_EQ(f4k->get_32(), uint32_t(4096));
+	const uint64_t size_4k = f4k->get_length();
+	f4k.unref();
+
+	CHECK(size_256k < size_4k);
+
+	Ref<Resource> loaded_4k = ResourceLoader::load(path_4k, "", ResourceFormatLoader::CACHE_MODE_IGNORE);
+	REQUIRE(loaded_4k.is_valid());
+	CHECK_EQ(loaded_4k->get_name(), String("RsccPayload"));
+	CHECK(PackedByteArray(loaded_4k->get_meta("blob")) == payload);
 }
 
 } // namespace TestResource
