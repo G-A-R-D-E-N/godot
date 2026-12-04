@@ -741,7 +741,7 @@ void RenderSceneBuffersRD::ensure_velocity() {
 	}
 	if (!has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
 		const bool msaa = msaa_3d != RSE::VIEWPORT_MSAA_DISABLED;
-		create_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE, RD::DATA_FORMAT_R8_UNORM, get_reactive_usage_bits(false));
+		create_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE, RD::DATA_FORMAT_R8_UNORM, get_reactive_usage_bits(false, can_be_storage));
 		if (msaa) {
 			create_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE_MSAA, RD::DATA_FORMAT_R8_UNORM, get_reactive_usage_bits(true), texture_samples, Size2i(), 0, 1, true, true);
 		}
@@ -892,8 +892,12 @@ uint32_t RenderSceneBuffersRD::get_velocity_usage_bits(bool p_resolve, bool p_ms
 	return get_color_usage_bits(p_resolve, p_msaa, p_storage);
 }
 
-uint32_t RenderSceneBuffersRD::get_reactive_usage_bits(bool p_msaa) {
-	return RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | (p_msaa ? RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT : 0);
+uint32_t RenderSceneBuffersRD::get_reactive_usage_bits(bool p_msaa, bool p_storage) {
+	uint32_t bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | (p_msaa ? RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT : 0);
+	if (p_storage && !p_msaa && RD::get_singleton()->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R8_UNORM, bits | RD::TEXTURE_USAGE_STORAGE_BIT)) {
+		bits |= RD::TEXTURE_USAGE_STORAGE_BIT;
+	}
+	return bits;
 }
 
 RD::DataFormat RenderSceneBuffersRD::get_vrs_format() {

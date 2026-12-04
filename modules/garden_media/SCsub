@@ -25,6 +25,8 @@ if "RD_GLSL" in env["BUILDERS"]:
         [
             "#servers/rendering/renderer_rd/shaders/light_data_inc.glsl",
             "#servers/rendering/renderer_rd/shaders/environment/ddgi_inc.glsl",
+            "#servers/rendering/renderer_rd/shaders/environment/surfel_inc.glsl",
+            "#servers/rendering/renderer_rd/shaders/environment/surfel_gather_inc.glsl",
             "#servers/rendering/renderer_rd/shaders/oct_inc.glsl",
             "#servers/rendering/renderer_rd/shaders/area_lights_inc.glsl",
         ],

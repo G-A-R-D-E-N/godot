@@ -249,6 +249,29 @@ void GardenMediaServer::instance_set_noise_offset(RID p_instance, const Vector3 
 	instance->data.noise_offset = p_offset;
 }
 
+void GardenMediaServer::instance_set_noise_shape(RID p_instance, float p_contrast, float p_stretch) {
+	MutexLock lock(mutex);
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+	ERR_FAIL_COND(!Math::is_finite(p_contrast) || !Math::is_finite(p_stretch));
+	instance->data.noise_contrast = CLAMP(p_contrast, 0.1f, 20.0f);
+	instance->data.noise_stretch = CLAMP(p_stretch, 0.1f, 10.0f);
+}
+
+void GardenMediaServer::instance_set_detail(RID p_instance, float p_amount, float p_frequency, float p_contrast, float p_stretch, float p_core, const Vector3 &p_scroll) {
+	MutexLock lock(mutex);
+	Instance *instance = instance_owner.get_or_null(p_instance);
+	ERR_FAIL_NULL(instance);
+	ERR_FAIL_COND(!Math::is_finite(p_amount) || !Math::is_finite(p_frequency) || !Math::is_finite(p_contrast));
+	ERR_FAIL_COND(!Math::is_finite(p_stretch) || !Math::is_finite(p_core) || !p_scroll.is_finite());
+	instance->data.detail_amount = CLAMP(p_amount, 0.0f, 16.0f);
+	instance->data.detail_frequency = CLAMP(p_frequency, 0.0f, 128.0f);
+	instance->data.detail_contrast = CLAMP(p_contrast, 0.1f, 20.0f);
+	instance->data.detail_stretch = CLAMP(p_stretch, 0.1f, 10.0f);
+	instance->data.detail_core = CLAMP(p_core, 1.5f, 16.0f);
+	instance->data.detail_scroll = p_scroll;
+}
+
 void GardenMediaServer::instance_set_temperature(RID p_instance, float p_kelvin) {
 	MutexLock lock(mutex);
 	Instance *instance = instance_owner.get_or_null(p_instance);
@@ -308,6 +331,8 @@ void GardenMediaServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("instance_set_density", "instance", "density"), &GardenMediaServer::instance_set_density);
 	ClassDB::bind_method(D_METHOD("instance_set_shape", "instance", "edge_softness", "noise_frequency", "noise_amount", "noise_scroll"), &GardenMediaServer::instance_set_shape);
 	ClassDB::bind_method(D_METHOD("instance_set_noise_offset", "instance", "offset"), &GardenMediaServer::instance_set_noise_offset);
+	ClassDB::bind_method(D_METHOD("instance_set_noise_shape", "instance", "contrast", "stretch"), &GardenMediaServer::instance_set_noise_shape);
+	ClassDB::bind_method(D_METHOD("instance_set_detail", "instance", "amount", "frequency", "contrast", "stretch", "core", "scroll"), &GardenMediaServer::instance_set_detail);
 	ClassDB::bind_method(D_METHOD("get_drawn_count"), &GardenMediaServer::get_drawn_count);
 	ClassDB::bind_method(D_METHOD("instance_set_temperature", "instance", "kelvin"), &GardenMediaServer::instance_set_temperature);
 	ClassDB::bind_method(D_METHOD("instance_set_visible", "instance", "visible"), &GardenMediaServer::instance_set_visible);

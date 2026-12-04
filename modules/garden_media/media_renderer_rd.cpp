@@ -36,6 +36,7 @@
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/environment/ddgi.h"
 #include "servers/rendering/renderer_rd/environment/ray_scene.h"
+#include "servers/rendering/renderer_rd/environment/surfel_gi.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -102,6 +103,14 @@ void MediaRendererRD::register_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("march_depth_sharpness"), PROPERTY_HINT_RANGE, "0,256,0.5"), 32.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("march_edge_similarity"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.25);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("lamp_cull"), PROPERTY_HINT_RANGE, "0,0.05,0.001"), 0.004);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("lamp_min_radius"), PROPERTY_HINT_RANGE, "0,1,0.01,suffix:m"), 0.1);
+	GLOBAL_DEF(GARDEN_MEDIA_SETTING("lamp_segment_integral"), true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("lamp_segment_phase_nodes"), PROPERTY_HINT_RANGE, "1,5,1"), 5);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("detail_samples"), PROPERTY_HINT_RANGE, "1,8,1"), 4);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("detail_octaves"), PROPERTY_HINT_RANGE, "1,3,1"), 2);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("reactive_strength"), PROPERTY_HINT_RANGE, "0,1,0.01"), 1.0);
+	GLOBAL_DEF(GARDEN_MEDIA_SETTING("surfel_ambient"), true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("surfel_ambient_range"), PROPERTY_HINT_RANGE, "0.5,16,0.1,suffix:m"), 4.0);
 }
 
 void MediaRendererRD::_read_settings() {
@@ -131,6 +140,14 @@ void MediaRendererRD::_read_settings() {
 	settings.march_depth_sharpness = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_depth_sharpness"))), 0.0f, 256.0f);
 	settings.march_edge_similarity = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_edge_similarity"))), 0.0f, 1.0f);
 	settings.lamp_cull = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_cull"))), 0.0f, 0.05f);
+	settings.lamp_min_radius = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_min_radius"))), 0.0f, 1.0f);
+	settings.lamp_segment_integral = GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_segment_integral"));
+	settings.lamp_segment_phase_nodes = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_segment_phase_nodes"))), 1, 5));
+	settings.detail_samples = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("detail_samples"))), 1, 8));
+	settings.detail_octaves = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("detail_octaves"))), 1, 3));
+	settings.reactive_strength = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("reactive_strength"))), 0.0f, 1.0f);
+	settings.surfel_ambient = GLOBAL_GET(GARDEN_MEDIA_SETTING("surfel_ambient"));
+	settings.surfel_ambient_range = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("surfel_ambient_range"))), 0.5f, 16.0f);
 }
 
 bool MediaRendererRD::has_work() const {
@@ -200,6 +217,27 @@ bool MediaRendererRD::_ensure_lamp_rays(bool p_hardware) {
 	return lamp_ray_valid[i];
 }
 
+bool MediaRendererRD::_ensure_surfel_ambient() {
+	if (surfel_ambient_tried) {
+		return surfel_ambient_valid;
+	}
+	surfel_ambient_tried = true;
+	surfel_ambient_shader = memnew(MediaMarchShaderRD);
+	Vector<String> modes;
+	modes.push_back("\n#define MODE_AMBIENT\n#define USE_DDGI\n#define USE_SURFELS\n");
+	surfel_ambient_shader->initialize(modes, march_defines);
+	surfel_ambient_version = surfel_ambient_shader->version_create();
+	surfel_ambient_valid = surfel_ambient_shader->version_is_valid(surfel_ambient_version);
+	if (surfel_ambient_valid) {
+		surfel_ambient_pipeline.create_compute_pipeline(surfel_ambient_shader->version_get_shader(surfel_ambient_version, 0));
+		surfel_ambient_valid = surfel_ambient_pipeline.get_rid().is_valid();
+	}
+	if (!surfel_ambient_valid) {
+		WARN_PRINT("Garden media: the surfel ambient shader did not compile, so media ambient keeps DDGI only.");
+	}
+	return surfel_ambient_valid;
+}
+
 bool MediaRendererRD::_ensure_device() {
 	if (device_tried) {
 		return device_ok;
@@ -236,13 +274,28 @@ bool MediaRendererRD::_ensure_device() {
 	uint32_t shared_cells = CLAMP(uint32_t(rd->limit_get(RD::LIMIT_MAX_COMPUTE_SHARED_MEMORY_SIZE)) / 16u, 1u, MS_SHARED_MAX_CELLS);
 	march_modes.push_back("\n#define MODE_MULTISCATTER\n#define MEDIA_MS_SOLVE\n#define MEDIA_GRID_THREADS " + itos(grid_threads) + "\n#define MEDIA_MS_SHARED_CELLS " + itos(shared_cells) + "\n");
 	uint32_t max_directional = MAX(RendererRD::LightStorage::get_singleton()->get_max_directional_lights(), 1u);
-	String march_defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(max_directional) + "\n#define MEDIA_MAX_DIRECTIONAL_LIGHTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n";
+	march_defines = "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS " + itos(max_directional) + "\n#define MEDIA_MAX_DIRECTIONAL_LIGHTS " + itos(RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) + "\n";
 	RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
 	sky_octmap_array = scene_render != nullptr && scene_render->is_using_radiance_octmap_array();
 	int roughness_layers = scene_render != nullptr ? scene_render->get_roughness_layers() : 1;
 	march_defines += "\n#define MEDIA_SKY_LOD " + itos(MAX(roughness_layers - 1, 0)) + ".0\n";
 	if (sky_octmap_array) {
 		march_defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY\n";
+	}
+	reactive_supported = rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R8_UNORM, RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT);
+	if (reactive_supported) {
+		RD::TextureFormat dummy_format;
+		dummy_format.format = RD::DATA_FORMAT_R8_UNORM;
+		dummy_format.width = 1;
+		dummy_format.height = 1;
+		dummy_format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+		reactive_dummy = rd->texture_create(dummy_format, RD::TextureView());
+		reactive_supported = reactive_dummy.is_valid();
+	}
+	if (reactive_supported) {
+		rd->set_resource_name(reactive_dummy, "Garden Media Reactive Dummy");
+	} else {
+		march_defines += "\n#define MEDIA_NO_REACTIVE\n";
 	}
 	march_shader->initialize(march_modes, march_defines);
 	march_version = march_shader->version_create();
@@ -387,6 +440,17 @@ void MediaRendererRD::_upload_instances() {
 		g.lattice[3] = a.accum_offset;
 		g.info[0] = uint32_t(s.source);
 		g.info[1] = a.heat_offset;
+		memcpy(&g.info[2], &s.noise_contrast, sizeof(float));
+		memcpy(&g.info[3], &s.noise_stretch, sizeof(float));
+		g.detail[0] = s.detail_amount;
+		g.detail[1] = s.detail_frequency;
+		g.detail[2] = s.detail_contrast;
+		g.detail[3] = s.detail_stretch;
+		Vector3 detail_offset = anchor - s.noise_offset - s.detail_scroll * time;
+		g.detail_offset[0] = float(detail_offset.x);
+		g.detail_offset[1] = float(detail_offset.y);
+		g.detail_offset[2] = float(detail_offset.z);
+		g.detail_offset[3] = s.detail_core;
 		g.medium = s.medium.to_gpu();
 		gpu[i] = g;
 	}
@@ -725,6 +789,16 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.march_depth_sharpness = settings.march_depth_sharpness;
 	params.march_edge_similarity = settings.march_edge_similarity;
 	params.lamp_cull = settings.lamp_cull;
+	params.lamp_min_radius = settings.lamp_min_radius;
+	params.lamp_segment_nodes = settings.lamp_segment_integral ? settings.lamp_segment_phase_nodes : 0u;
+	uint32_t reactive_q = (reactive_supported && p_view.reactive.is_valid()) ? uint32_t(Math::round(settings.reactive_strength * 255.0f)) : 0u;
+	params.detail_config = settings.detail_samples | (settings.detail_octaves << 8u) | (reactive_q << 16u);
+	uint32_t reactive_key = p_view.reactive_state | (reactive_supported ? 32u : 0u) | (p_view.reactive.is_valid() ? 64u : 0u) | (reactive_q << 8u);
+	if (reactive_key != reactive_logged) {
+		reactive_logged = reactive_key;
+		print_line(vformat("MEDIA_REACTIVE taa=%d upscaling=%d texture=%d storage=%d single_sample=%d supported=%d bound=%d q=%d", p_view.reactive_state & 1u, (p_view.reactive_state >> 1u) & 1u, (p_view.reactive_state >> 2u) & 1u, (p_view.reactive_state >> 3u) & 1u, (p_view.reactive_state >> 4u) & 1u, reactive_supported ? 1 : 0, p_view.reactive.is_valid() ? 1 : 0, reactive_q));
+	}
+	params.surfel_range = settings.surfel_ambient ? settings.surfel_ambient_range : 0.0f;
 	rd->buffer_update(params_buffer, 0, sizeof(ParamsGPU), &params);
 
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -780,6 +854,9 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 39, low_light));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 40, low_transmittance));
 	}
+	if (reactive_supported) {
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 41, reactive_q > 0u ? p_view.reactive : reactive_dummy));
+	}
 
 	Ref<RendererRD::DDGI::Volume> ddgi;
 	if (p_view.render_buffers.is_valid() && p_view.render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
@@ -787,6 +864,13 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	}
 	bool use_ddgi = ddgi.is_valid() && ddgi->irradiance.is_valid() && ddgi->distance.is_valid() && ddgi->probe_data.is_valid() && ddgi->ubo.is_valid();
 	MarchVariant ambient_variant = use_ddgi ? MARCH_VARIANT_AMBIENT_DDGI : MARCH_VARIANT_AMBIENT_FLAT;
+	Ref<RendererRD::SurfelGI::SurfelVolume> surfel_volume;
+	RendererSceneRenderRD *scene_rd = RendererSceneRenderRD::get_singleton();
+	bool gi_live = scene_rd != nullptr && !scene_rd->get_gi_hold() && scene_rd->get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED;
+	if (use_ddgi && settings.surfel_ambient && gi_live && p_view.render_buffers->has_custom_data(RB_SCOPE_SURFELS)) {
+		surfel_volume = p_view.render_buffers->get_custom_data(RB_SCOPE_SURFELS);
+	}
+	bool use_surfels = surfel_volume.is_valid() && surfel_volume->ubo.is_valid() && surfel_volume->surfels.is_valid() && surfel_volume->bucket_offsets.is_valid() && surfel_volume->cells.is_valid() && _ensure_surfel_ambient();
 
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 	auto dispatch_march = [&](Span<char> p_label, MarchVariant p_variant, uint32_t p_groups_y = 1u) {
@@ -848,14 +932,22 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	}
 
 	RD::get_singleton()->draw_command_begin_label("Garden Media Ambient");
-	RID ambient_shader = march_shader->version_get_shader(march_version, ambient_variant);
+	RID ambient_shader = use_surfels ? surfel_ambient_shader->version_get_shader(surfel_ambient_version, 0) : march_shader->version_get_shader(march_version, ambient_variant);
 	RD::ComputeListID list = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(list, march_pipelines[ambient_variant].get_rid());
+	rd->compute_list_bind_compute_pipeline(list, use_surfels ? surfel_ambient_pipeline.get_rid() : march_pipelines[ambient_variant].get_rid());
 	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(ambient_shader, 0, uniforms), 0);
 	if (use_ddgi) {
 		LocalVector<RD::Uniform> ddgi_uniforms = ddgi->gather_uniforms();
 		ddgi_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, linear));
 		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(ambient_shader, 1, ddgi_uniforms), 1);
+	}
+	if (use_surfels) {
+		LocalVector<RD::Uniform> surfel_uniforms;
+		surfel_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, surfel_volume->ubo));
+		surfel_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, surfel_volume->surfels));
+		surfel_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, surfel_volume->bucket_offsets));
+		surfel_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, surfel_volume->cells));
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(ambient_shader, 2, surfel_uniforms), 2);
 	}
 	rd->compute_list_dispatch(list, visible, 1, 1);
 	rd->compute_list_end();
@@ -881,7 +973,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 void MediaRendererRD::free_device_resources() {
 	RenderingDevice *rd = RD::get_singleton();
 	if (rd != nullptr) {
-		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_vis[0], &lamp_vis[1], &ms_grid_buffer, &lamp_tau_buffer };
+		RID *owned[] = { &atlas, &instance_buffer, &view_buffer, &page_buffer, &occupancy_buffer, &accum_buffer, &job_buffer, &ambient_buffer, &params_buffer, &blackbody_buffer, &lamp_pick_buffer, &lamp_stamp_buffer, &lamp_budget_buffer, &lamp_vis[0], &lamp_vis[1], &ms_grid_buffer, &lamp_tau_buffer, &reactive_dummy };
 		for (RID *rid : owned) {
 			if (rid->is_valid()) {
 				rd->free_rid(*rid);
@@ -906,6 +998,17 @@ void MediaRendererRD::free_device_resources() {
 		lamp_ray_tried[i] = false;
 		lamp_ray_valid[i] = false;
 	}
+	surfel_ambient_pipeline.free();
+	if (surfel_ambient_shader) {
+		if (surfel_ambient_version.is_valid()) {
+			surfel_ambient_shader->version_free(surfel_ambient_version);
+			surfel_ambient_version = RID();
+		}
+		memdelete(surfel_ambient_shader);
+		surfel_ambient_shader = nullptr;
+	}
+	surfel_ambient_tried = false;
+	surfel_ambient_valid = false;
 	if (resolve_shader) {
 		if (resolve_version.is_valid()) {
 			resolve_shader->version_free(resolve_version);

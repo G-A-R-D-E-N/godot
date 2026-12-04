@@ -27,6 +27,8 @@ struct MediaInstance {
 	uvec4 bricks;
 	uvec4 lattice;
 	uvec4 info;
+	vec4 detail;
+	vec4 detail_offset;
 	MediumParams medium;
 };
 

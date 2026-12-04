@@ -68,9 +68,11 @@ public:
 		uint32_t bricks[4];
 		uint32_t lattice[4];
 		uint32_t info[4];
+		float detail[4];
+		float detail_offset[4];
 		GardenMedia::MediumParamsGPU medium;
 	};
-	static_assert(sizeof(InstanceGPU) == 240, "InstanceGPU must match MediaInstance in media_bricks_inc.glsl");
+	static_assert(sizeof(InstanceGPU) == 272, "InstanceGPU must match MediaInstance in media_bricks_inc.glsl");
 
 	struct ViewInstanceGPU {
 		float view_to_box[12];
@@ -130,9 +132,13 @@ public:
 		float march_depth_sharpness;
 		float march_edge_similarity;
 		float lamp_cull;
+		float surfel_range;
+		float lamp_min_radius;
+		uint32_t lamp_segment_nodes;
+		uint32_t detail_config;
 		float display_exposure;
 	};
-	static_assert(sizeof(ParamsGPU) == 464, "ParamsGPU must match Params in media_params_inc.glsl");
+	static_assert(sizeof(ParamsGPU) == 480, "ParamsGPU must match Params in media_params_inc.glsl");
 
 	struct ResolvePush {
 		uint32_t atlas_bricks[4];
@@ -187,6 +193,14 @@ public:
 		float march_depth_sharpness = 32.0f;
 		float march_edge_similarity = 0.25f;
 		float lamp_cull = 0.004f;
+		float lamp_min_radius = 0.1f;
+		bool lamp_segment_integral = true;
+		uint32_t lamp_segment_phase_nodes = 5;
+		uint32_t detail_samples = 4;
+		uint32_t detail_octaves = 2;
+		bool surfel_ambient = true;
+		float surfel_ambient_range = 4.0f;
+		float reactive_strength = 0.0f;
 	};
 
 private:
@@ -226,6 +240,12 @@ private:
 	PipelineDeferredRD lamp_ray_pipelines[2];
 	bool lamp_ray_tried[2] = { false, false };
 	bool lamp_ray_valid[2] = { false, false };
+	MediaMarchShaderRD *surfel_ambient_shader = nullptr;
+	RID surfel_ambient_version;
+	PipelineDeferredRD surfel_ambient_pipeline;
+	bool surfel_ambient_tried = false;
+	bool surfel_ambient_valid = false;
+	String march_defines;
 
 	RID atlas;
 	Vector3i atlas_bricks;
@@ -250,6 +270,9 @@ private:
 	RID lamp_stamp_buffer;
 	RID lamp_budget_buffer;
 	RID lamp_vis[2];
+	RID reactive_dummy;
+	bool reactive_supported = false;
+	uint32_t reactive_logged = UINT32_MAX;
 	RID ms_grid_buffer;
 	uint32_t ms_grid_capacity = 0;
 	RID lamp_tau_buffer;
@@ -271,6 +294,7 @@ private:
 	void _read_settings();
 	bool _ensure_device();
 	bool _ensure_lamp_rays(bool p_hardware);
+	bool _ensure_surfel_ambient();
 	RID _make_lamp_vis(const char *p_name);
 	bool _ensure_buffer(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_stride, const char *p_name);
 	void _layout();

@@ -42,6 +42,8 @@ static constexpr float MEDIA_MAX_KELVIN = 6000.0f;
 struct MediaFrameView {
 	Ref<RenderSceneBuffersRD> render_buffers;
 	RID color;
+	RID reactive;
+	uint32_t reactive_state = 0;
 	RID depth;
 	RID cluster_buffer;
 	RID omni_buffer;

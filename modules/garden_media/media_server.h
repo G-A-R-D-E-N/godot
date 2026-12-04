@@ -125,6 +125,14 @@ public:
 		float edge_softness = 0.25f;
 		float noise_frequency = 1.0f;
 		float noise_amount = 0.0f;
+		float noise_contrast = 1.0f;
+		float noise_stretch = 1.0f;
+		float detail_amount = 0.0f;
+		float detail_frequency = 14.0f;
+		float detail_contrast = 4.0f;
+		float detail_stretch = 2.0f;
+		float detail_core = 4.0f;
+		Vector3 detail_scroll;
 		Vector3 noise_scroll;
 		Vector3 noise_offset;
 		float temperature = 0.0f;
@@ -164,6 +172,8 @@ public:
 	void instance_set_density(RID p_instance, float p_density);
 	void instance_set_shape(RID p_instance, float p_edge_softness, float p_noise_frequency, float p_noise_amount, const Vector3 &p_noise_scroll);
 	void instance_set_noise_offset(RID p_instance, const Vector3 &p_offset);
+	void instance_set_noise_shape(RID p_instance, float p_contrast, float p_stretch);
+	void instance_set_detail(RID p_instance, float p_amount, float p_frequency, float p_contrast, float p_stretch, float p_core, const Vector3 &p_scroll);
 	void instance_set_temperature(RID p_instance, float p_kelvin);
 	void instance_set_visible(RID p_instance, bool p_visible);
 	int get_visible_count() const;

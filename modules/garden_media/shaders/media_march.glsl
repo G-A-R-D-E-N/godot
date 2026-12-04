@@ -59,6 +59,11 @@ float get_omni_attenuation(float dist, float inv_range, float decay) {
 	return nd * pow(max(dist, 0.0001), -decay);
 }
 
+float media_lamp_falloff(float p_dist, float p_size, float p_inv_range, float p_decay) {
+	float core = params.lamp_min_radius > 0.0 ? max(p_size, params.lamp_min_radius) : 0.0;
+	return get_omni_attenuation(max(p_dist, core), p_inv_range, p_decay);
+}
+
 #if defined(MODE_AMBIENT)
 
 #include "../../../servers/rendering/renderer_rd/shaders/oct_inc.glsl"
@@ -72,6 +77,76 @@ layout(set = 1, binding = 2) uniform texture2DArray ddgi_irradiance_texture;
 layout(set = 1, binding = 3) uniform texture2DArray ddgi_distance_texture;
 layout(set = 1, binding = 4) uniform sampler ddgi_linear_sampler;
 #include "../../../servers/rendering/renderer_rd/shaders/environment/ddgi_inc.glsl"
+#endif
+
+#ifdef USE_SURFELS
+#define SURFEL_SET 2
+#define SURFEL_UBO_BINDING 0
+#include "../../../servers/rendering/renderer_rd/shaders/environment/surfel_inc.glsl"
+
+layout(set = 2, binding = 1, std430) restrict readonly buffer Surfels {
+	Surfel data[];
+}
+surfels;
+
+layout(set = 2, binding = 4, std430) restrict readonly buffer BucketOffsets {
+	uint data[];
+}
+surfel_offsets;
+
+layout(set = 2, binding = 5, std430) restrict readonly buffer Cells {
+	uint data[];
+}
+surfel_cells;
+
+#include "../../../servers/rendering/renderer_rd/shaders/environment/surfel_gather_inc.glsl"
+
+#define MEDIA_SURFEL_STEPS 32u
+
+float media_surfel_hit(vec3 p_pos, vec3 p_dir, float p_range) {
+	float t = 0.0;
+	for (uint k = 0u; k < MEDIA_SURFEL_STEPS && t < p_range; k++) {
+		vec3 x = p_pos + p_dir * t;
+		uint level = surfel_level(length(x - surfel_data.camera_to_anchor));
+		float size = surfel_cell_size(level);
+		ivec3 cell = ivec3(floor(x / size));
+		float t_exit = dot(p_dir, vec3(cell) * size + size * max(p_dir, vec3(0.0)) - p_pos);
+		uint bucket = surfel_bucket(level, cell);
+		uint begin = min(surfel_offsets.data[bucket], surfel_data.cell_capacity);
+		uint end = min(min(surfel_offsets.data[bucket + 1u], surfel_data.cell_capacity), begin + SURFEL_MAX_PER_LOOKUP);
+		float best = min(t_exit, p_range);
+		bool found = false;
+		for (uint e = begin; e < end; e++) {
+			uint index = surfel_cells.data[e];
+			vec3 n = surfels.data[index].normal;
+			float facing = -dot(n, p_dir);
+			if (facing < 0.5) {
+				continue;
+			}
+			vec3 q = surfels.data[index].position;
+			float th = dot(p_pos - q, n) / facing;
+			if (th < -0.5 * surfels.data[index].radius || th > best) {
+				continue;
+			}
+			vec3 d = p_pos + p_dir * th - q;
+			float reach = surfels.data[index].radius * SURFEL_REACH;
+			if (dot(d, d) >= reach * reach) {
+				continue;
+			}
+			uint clip = surfels.data[index].clip;
+			if (clip != SURFEL_NO_CLIP && surfel_clipped(d, n, reach, clip)) {
+				continue;
+			}
+			best = max(th, 0.0);
+			found = true;
+		}
+		if (found) {
+			return best;
+		}
+		t = max(t_exit, t) + size * 1.0e-3;
+	}
+	return -1.0;
+}
 #endif
 
 #ifdef USE_RADIANCE_OCTMAP_ARRAY
@@ -110,11 +185,27 @@ void main() {
 	vec3 view = dot(relative, relative) > 1.0e-8 ? -normalize(relative) : vec3(0.0, 1.0, 0.0);
 #endif
 	vec3 sum = vec3(0.0);
+#ifdef USE_SURFELS
+	bool surfel_ok = params.surfel_range > 0.0 && length(relative) <= surfel_data.max_distance;
+	vec3 anchor_pos = relative + surfel_data.camera_to_anchor;
+#endif
 	for (int a = 0; a < 6; a++) {
 		vec3 axis_light = media_flat_ambient(axes[a]);
 #ifdef USE_DDGI
 		vec4 probe = ddgi_sample(relative, axes[a], view);
 		axis_light = mix(axis_light, max(probe.rgb, vec3(0.0)) * ddgi.energy, clamp(probe.a, 0.0, 1.0));
+#endif
+#ifdef USE_SURFELS
+		if (surfel_ok) {
+			float th = media_surfel_hit(anchor_pos, -axes[a], params.surfel_range);
+			vec3 hit = anchor_pos - axes[a] * th;
+			if (th >= 0.0 && length(hit - surfel_data.camera_to_anchor) <= surfel_data.max_distance) {
+				SurfelLookup lookup = surfel_lookup(hit, axes[a], SURFEL_INVALID);
+				vec3 surfel_light = 2.0 * max(vec3(lookup.sh_r.x, lookup.sh_g.x, lookup.sh_b.x), vec3(0.0)) * ddgi.energy;
+				float blend = surfel_blend(lookup) * (1.0 - smoothstep(0.5 * params.surfel_range, params.surfel_range, th));
+				axis_light = mix(axis_light, surfel_light, blend);
+			}
+		}
 #endif
 		sum += axis_light;
 	}
@@ -213,7 +304,7 @@ void main() {
 		if (d * light.inv_radius >= 1.0 || light.volumetric_fog_energy <= MEDIA_FOG_ENERGY_MIN) {
 			continue;
 		}
-		float score = medium_luminance(light.color) * light.volumetric_fog_energy * get_omni_attenuation(max(d, voxel), light.inv_radius, light.attenuation);
+		float score = medium_luminance(light.color) * light.volumetric_fog_energy * media_lamp_falloff(max(d, voxel), light.size, light.inv_radius, light.attenuation);
 		if (spot) {
 			score *= media_pick_cone(normalize(to_world * light.direction), centre - lamp, radius, light.cone_angle, light.cone_attenuation);
 		}
@@ -284,6 +375,9 @@ layout(set = 0, binding = 29) uniform texture2D display_exposure_texture;
 #if defined(MODE_MARCH_LOW) || defined(MODE_UPSAMPLE)
 layout(rgba16f, set = 0, binding = 39) uniform restrict image2D march_low_light;
 layout(rgba16f, set = 0, binding = 40) uniform restrict image2D march_low_transmittance;
+#endif
+#if !defined(MODE_MARCH_LOW) && !defined(MODE_MULTISCATTER) && !defined(MEDIA_NO_REACTIVE)
+layout(r8, set = 0, binding = 41) uniform restrict image2D reactive_image;
 #endif
 layout(set = 0, binding = 2) uniform sampler nearest_sampler;
 layout(set = 0, binding = 3) uniform texture3D atlas_texture;
@@ -405,6 +499,52 @@ vec2 media_sample_slot(uint p_index, vec3 p_box, out uint r_slot, out vec3 r_loc
 	r_local = local;
 	vec3 texel = vec3(media_slot_coord(slot, params.atlas_bricks.xyz) * MEDIA_BRICK_SAMPLES) + local + 0.5;
 	return textureLod(sampler3D(atlas_texture, linear_sampler), texel * params.atlas_inv_size.xyz, 0.0).rg;
+}
+
+float media_detail_fbm(vec3 p_q, uint p_octaves) {
+	float sum = 0.0;
+	float amp = 0.5;
+	float norm = 0.0;
+	for (uint i = 0u; i < p_octaves; i++) {
+		sum += amp * media_value_noise(p_q);
+		norm += amp;
+		p_q = p_q * 2.03 + vec3(17.1, 9.7, 3.3);
+		amp *= 0.5;
+	}
+	return sum / max(norm, 1.0e-6);
+}
+
+vec2 media_detail_sample(uint p_index, MediaViewInstance p_vi, vec3 p_ray_dir, float p_t, float p_ds, float p_jitter, vec2 p_centre) {
+	vec4 detail = instances.data[p_index].detail;
+	vec4 detail_offset = instances.data[p_index].detail_offset;
+	float amount = detail.x;
+	float fade = 1.0 - smoothstep(amount, amount * detail_offset.w, p_centre.x);
+	if (fade <= 0.0) {
+		return p_centre;
+	}
+	uint samples = clamp(params.detail_config & 0xffu, 1u, 8u);
+	uint octaves = clamp((params.detail_config >> 8u) & 0xffu, 1u, 3u);
+	float half_width = 0.2 / detail.z;
+	vec2 sum = vec2(0.0);
+	for (uint j = 0u; j < samples; j++) {
+		float offset = ((float(j) + p_jitter) / float(samples) - p_jitter) * p_ds;
+		vec3 pb = media_box_point(p_vi, p_ray_dir * (p_t + offset));
+		vec2 d = p_centre;
+		if (samples > 1u) {
+			uint slot;
+			vec3 local;
+			d = min(media_sample_slot(p_index, pb, slot, local), vec2(65504.0));
+		}
+		if (d.x <= 0.0) {
+			continue;
+		}
+		vec3 q = (pb + detail_offset.xyz) * detail.y;
+		q.y /= detail.w;
+		float n = smoothstep(0.5 - half_width, 0.5 + half_width, media_detail_fbm(q, octaves));
+		float keep = max(d.x - amount * (1.0 - n), 0.0) / d.x;
+		sum += d * keep;
+	}
+	return mix(p_centre, sum / float(samples), fade);
 }
 
 uint media_pick_index(uint p_key, uint p_view) {
@@ -690,10 +830,75 @@ vec3 media_area_light(uint li, vec3 p, vec3 ray_dir, MediumPoint mp) {
 	return color * (solid_angle * window * shadow) * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, closest), media_octaves(false));
 }
 
-vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint p_lamp_view, uint p_lamp_slot, vec3 p_lamp_local, MediaTauCell p_tau, inout float p_cull) {
+const float MEDIA_GL_X[15] = float[](0.0, -0.57735027, 0.57735027, 0.0, -0.77459667, 0.77459667, -0.33998104, 0.33998104, -0.86113631, 0.86113631, 0.0, -0.53846931, 0.53846931, -0.90617985, 0.90617985);
+const float MEDIA_GL_W[15] = float[](2.0, 1.0, 1.0, 0.88888889, 0.55555556, 0.55555556, 0.65214515, 0.65214515, 0.34785485, 0.34785485, 0.56888889, 0.47862867, 0.47862867, 0.23692689, 0.23692689);
+
+vec2 media_lamp_node(vec4 p_arc, float p_x) {
+	float a = p_arc.x + p_arc.y * p_x;
+	return p_arc.w == 0.0 ? vec2(cos(a), sin(a)) : vec2(sin(a), p_arc.w * cos(a));
+}
+
+float media_lamp_window(float p_hr, float p_cos) {
+	float q = p_hr / max(p_cos, 1.0e-30);
+	q *= q;
+	q = max(1.0 - q * q, 0.0);
+	return q * q;
+}
+
+float media_lamp_segment(vec3 p_to_light, vec3 p_dir, vec2 p_seg, float p_size, float p_inv_range, uint p_nodes, out vec4 p_arc) {
+	p_arc = vec4(0.0);
+	float along = dot(p_to_light, p_dir);
+	float core = params.lamp_min_radius > 0.0 ? max(p_size, params.lamp_min_radius) : 0.0;
+	float h = max(length(p_to_light - along * p_dir), max(core, 1.0e-4));
+	float hr = h * p_inv_range;
+	if (hr >= 1.0 || p_seg.y <= p_seg.x) {
+		return 0.0;
+	}
+	float reach = sqrt(1.0 - hr * hr) / p_inv_range;
+	float x0 = clamp(p_seg.x - along, -reach, reach);
+	float x1 = clamp(p_seg.y - along, -reach, reach);
+	if (x1 <= x0) {
+		return 0.0;
+	}
+	float span = atan(h * (x1 - x0), h * h + x0 * x1);
+	if (x0 * x1 > 0.0) {
+		p_arc = vec4(atan(h, max(abs(x0), abs(x1))) + 0.5 * span, 0.5 * span, hr, sign(x0));
+	} else {
+		p_arc = vec4(atan(x0, h) + 0.5 * span, 0.5 * span, hr, 0.0);
+	}
+	uint first = p_nodes * (p_nodes - 1u) / 2u;
+	float window = 0.0;
+	for (uint i = 0u; i < p_nodes; i++) {
+		window += MEDIA_GL_W[first + i] * media_lamp_window(hr, media_lamp_node(p_arc, MEDIA_GL_X[first + i]).x);
+	}
+	return 0.5 * window * span / (h * (p_seg.y - p_seg.x));
+}
+
+vec3 media_lamp_phase(MediumPoint p_mp, vec4 p_arc, vec3 p_tau, uint p_octaves, uint p_nodes) {
+	uint first = p_nodes * (p_nodes - 1u) / 2u;
+	vec3 total = vec3(0.0);
+	float weight = 0.0;
+	for (uint i = 0u; i < p_nodes; i++) {
+		vec2 node = media_lamp_node(p_arc, MEDIA_GL_X[first + i]);
+		float w = MEDIA_GL_W[first + i] * media_lamp_window(p_arc.z, node.x);
+		total += w * media_scatter(p_mp, -node.y, p_tau, p_octaves);
+		weight += w;
+	}
+	return weight > 0.0 ? total / weight : media_scatter(p_mp, -media_lamp_node(p_arc, 0.0).y, p_tau, p_octaves);
+}
+
+uint media_cluster_slice(float p_z) {
+	return uint(clamp((abs(p_z) / params.z_far) * 32.0, 0.0, 31.0));
+}
+
+vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPoint mp, uint p_lamp_view, uint p_lamp_slot, vec3 p_lamp_local, MediaTauCell p_tau, inout float p_cull) {
 	vec3 total = vec3(0.0);
 	uint octaves = media_octaves(true);
-	uint cluster_z = uint(clamp((abs(p.z) / params.z_far) * 32.0, 0.0, 31.0));
+	uint nodes = min(params.lamp_segment_nodes, 5u);
+	float seg_reach = max(abs(p_seg.x), abs(p_seg.y));
+	uint cluster_z = media_cluster_slice(p.z);
+	uint z_first = nodes > 0u ? min(media_cluster_slice(p.z + ray_dir.z * p_seg.x), media_cluster_slice(p.z + ray_dir.z * p_seg.y)) : cluster_z;
+	uint z_last = nodes > 0u ? max(media_cluster_slice(p.z + ray_dir.z * p_seg.x), media_cluster_slice(p.z + ray_dir.z * p_seg.y)) : cluster_z;
 	uint kinds = params.area_scale > 0.0 ? 3u : 2u;
 	bool traced = params.lamp_rays > 0u && p_lamp_slot != MEDIA_EMPTY_SLOT;
 	bool picked = traced || p_tau.valid;
@@ -704,6 +909,20 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 		uint item_from;
 		uint item_to;
 		cluster_get_item_range(base + params.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
+		for (uint z = z_first; z <= z_last; z++) {
+			uint z_min;
+			uint z_max;
+			uint z_from;
+			uint z_to;
+			cluster_get_item_range(base + params.max_cluster_element_count_div_32 + z, z_min, z_max, z_from, z_to);
+			if (z_max > z_min) {
+				bool empty = item_max <= item_min;
+				item_min = empty ? z_min : min(item_min, z_min);
+				item_max = empty ? z_max : max(item_max, z_max);
+			}
+		}
+		item_from = item_min >> 5u;
+		item_to = (item_max == 0u) ? 0u : ((item_max - 1u) >> 5u) + 1u;
 		for (uint i = item_from; i < item_to; i++) {
 			uint mask = cluster_buffer.data[base + i] & cluster_get_range_clip_mask(i, item_min, item_max);
 			while (mask != 0u) {
@@ -719,17 +938,19 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 				float inv_radius = kind == 0u ? omni_lights.data[li].inv_radius : spot_lights.data[li].inv_radius;
 				vec3 to_light = light_pos - p;
 				float d = length(to_light);
-				if (d * inv_radius >= 1.0 || fog <= MEDIA_FOG_ENERGY_MIN) {
+				float size = kind == 0u ? omni_lights.data[li].size : spot_lights.data[li].size;
+				float decay = kind == 0u ? omni_lights.data[li].attenuation : spot_lights.data[li].attenuation;
+				bool segment = nodes > 0u && decay == 2.0;
+				if ((segment ? d - seg_reach : d) * inv_radius >= 1.0 || fog <= MEDIA_FOG_ENERGY_MIN) {
 					continue;
 				}
 				vec3 l = to_light / max(d, 1.0e-4);
-				float attenuation;
+				vec4 arc = vec4(0.0);
+				float attenuation = segment ? media_lamp_segment(to_light, ray_dir, p_seg, size, inv_radius, nodes, arc) : media_lamp_falloff(d, size, inv_radius, decay);
 				vec3 color;
 				if (kind == 0u) {
-					attenuation = get_omni_attenuation(d, inv_radius, omni_lights.data[li].attenuation);
 					color = omni_lights.data[li].color;
 				} else {
-					attenuation = get_omni_attenuation(d, inv_radius, spot_lights.data[li].attenuation);
 					float cone_angle = spot_lights.data[li].cone_angle;
 					float scos = max(dot(-l, spot_lights.data[li].direction), cone_angle);
 					float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cone_angle));
@@ -740,7 +961,7 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 					continue;
 				}
 				float cos_l = dot(l, ray_dir);
-				vec3 scatter_max = media_scatter(mp, cos_l, vec3(0.0), octaves);
+				vec3 scatter_max = segment ? media_lamp_phase(mp, arc, vec3(0.0), octaves, nodes) : media_scatter(mp, cos_l, vec3(0.0), octaves);
 				float bound = max3(abs(mp.sigma_s * color * (attenuation * fog) * scatter_max));
 				if (bound <= p_cull) {
 					p_cull -= bound;
@@ -755,7 +976,11 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, uint cluster_offset, MediumPoint mp, uint
 					continue;
 				}
 				vec3 tau = p_tau.valid && k < MEDIA_LAMP_SLOTS && d > p_tau.near ? media_tau_lerp(p_tau, k) : media_optical_depth(p, light_pos);
-				total += color * (attenuation * shadow * fog) * (octaves == 1u ? scatter_max * exp(-tau) : media_scatter(mp, cos_l, tau, octaves));
+				vec3 scatter = scatter_max * exp(-tau);
+				if (octaves != 1u) {
+					scatter = segment ? media_lamp_phase(mp, arc, tau, octaves, nodes) : media_scatter(mp, cos_l, tau, octaves);
+				}
+				total += color * (attenuation * shadow * fog) * scatter;
 			}
 		}
 	}
@@ -919,7 +1144,7 @@ vec3 media_ms_light(vec3 p, uint p_v, uint p_slot, vec3 p_local, float p_delta, 
 			continue;
 		}
 		vec3 l = to_light / max(d, 1.0e-4);
-		float attenuation = get_omni_attenuation(d, light.inv_radius, light.attenuation);
+		float attenuation = media_lamp_falloff(d, light.size, light.inv_radius, light.attenuation);
 		if (spot) {
 			float scos = max(dot(-l, light.direction), light.cone_angle);
 			float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - light.cone_angle));
@@ -1208,10 +1433,18 @@ vec3 media_pixel_point(ivec2 p_pixel, out float r_depth) {
 	return h.xyz / h.w;
 }
 
-bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, out vec3 r_radiance, out float r_dist) {
+#define MEDIA_REACTIVE_KNEE 0.04
+#ifdef MEDIA_NO_REACTIVE
+#define MEDIA_REACTIVE_Q 0u
+#else
+#define MEDIA_REACTIVE_Q ((params.detail_config >> 16u) & 0xffu)
+#endif
+
+bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, out vec3 r_radiance, out float r_dist, out float r_cover) {
 	r_transmittance = vec3(1.0);
 	r_fog = vec4(0.0);
 	r_radiance = vec3(0.0);
+	r_cover = 0.0;
 	uint count = params.atlas_bricks.w;
 	float depth;
 	vec3 point = media_pixel_point(p_pixel, depth);
@@ -1272,6 +1505,8 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32u);
 	float cutoff = params.atlas_inv_size.w;
 	float display = params.display_exposure / max(texelFetch(display_exposure_texture, ivec2(0), 0).r, 1.0e-6);
+	bool want_cover = MEDIA_REACTIVE_Q != 0u;
+	float emit_acc = 0.0;
 
 	vec3 radiance = vec3(0.0);
 	vec3 transmittance = vec3(1.0);
@@ -1310,6 +1545,7 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 			vec3 lamp_local = vec3(0.0);
 			vec3 lamp_box = vec3(0.0);
 			float lamp_weight = 0.0;
+			vec3 eroded_emission = vec3(0.0);
 			for (uint i = 0u; i < n; i++) {
 				if ((mask & (1u << i)) == 0u) {
 					continue;
@@ -1321,6 +1557,9 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 				uint slot;
 				vec3 local;
 				vec2 sampled = media_sample_slot(index, pb, slot, local);
+				if (sampled.x > 0.0 && instances.data[index].detail.x > 0.0) {
+					sampled = media_detail_sample(index, vi, ray_dir, t, ds, jitter, sampled);
+				}
 				float density = sampled.x;
 				if (density > 0.0) {
 					MediumParams m = instances.data[index].medium;
@@ -1332,6 +1571,9 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 						float unexposed = 1.0 / max(params.emissive_exposure * display, 1.0e-12);
 						m.emission.rgb *= unexposed;
 						glow *= unexposed;
+					}
+					if (want_cover && instances.data[index].detail.x > 0.0) {
+						eroded_emission += m.emission.rgb * density + glow;
 					}
 					medium_accumulate(mp, m, density, glow);
 					ambient_in += m.sigma_s.rgb * density * media_ambient_at(v, pb, vi.extent.xyz);
@@ -1355,14 +1597,19 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 			if (max3(mp.sigma_s) > 0.0) {
 				float lamp_cull = max3(source) * params.lamp_cull;
 				MediaTauCell tau_cell = media_tau_cell(lamp_view, lamp_box);
-				vec3 light_in = media_lamps(p, ray_dir, cluster_offset, mp, lamp_view, lamp_slot, lamp_local, tau_cell, lamp_cull);
+				vec3 light_in = media_lamps(p, ray_dir, vec2(-jitter, 1.0 - jitter) * ds, cluster_offset, mp, lamp_view, lamp_slot, lamp_local, tau_cell, lamp_cull);
 				if (params.directional_light_count > 0u) {
 					light_in += media_sun(p, ray_dir, mp, tau_cell, lamp_cull);
 				}
 				source += mp.sigma_s * light_in;
 			}
 			vec3 before = transmittance;
+			vec3 radiance_before = radiance;
 			medium_integrate(radiance, transmittance, mp.sigma_t, source, ds);
+			if (want_cover) {
+				vec3 share = clamp(eroded_emission * params.emissive_exposure / max(source, vec3(1.0e-12)), vec3(0.0), vec3(1.0));
+				emit_acc += medium_luminance((radiance - radiance_before) * share);
+			}
 			float opacity_step = medium_luminance(before - transmittance);
 			depth_sum += opacity_step * t;
 			depth_weight += opacity_step;
@@ -1380,6 +1627,10 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 	r_fog = media_fog(ray_dir * representative, uv);
 	r_transmittance = transmittance;
 	r_radiance = radiance;
+	if (want_cover) {
+		float x = emit_acc * display * clamp(r_fog.a, 0.0, 1.0);
+		r_cover = x / (x + MEDIA_REACTIVE_KNEE);
+	}
 	return true;
 }
 
@@ -1388,6 +1639,19 @@ void media_compose(ivec2 p_pixel, vec3 p_transmittance, vec4 p_fog, vec3 p_radia
 	vec3 composed = p_transmittance * color.rgb + (vec3(1.0) - p_transmittance) * p_fog.rgb + p_fog.a * p_radiance;
 	imageStore(color_image, p_pixel, vec4(min(composed, vec3(MEDIA_HALF_MAX)), color.a));
 }
+
+#ifndef MODE_MARCH_LOW
+void media_reactive_write(ivec2 p_pixel, float p_cover) {
+#ifndef MEDIA_NO_REACTIVE
+	uint q = MEDIA_REACTIVE_Q;
+	if (q != 0u && p_cover > 0.0) {
+		float value = float(q) * (1.0 / 255.0) * min(p_cover, 1.0);
+		float old = imageLoad(reactive_image, p_pixel).r;
+		imageStore(reactive_image, p_pixel, vec4(max(old, value), 0.0, 0.0, 0.0));
+	}
+#endif
+}
+#endif
 
 #if defined(MODE_UPSAMPLE)
 
@@ -1408,24 +1672,29 @@ void main() {
 	vec3 transmittance = vec3(0.0);
 	float total = 0.0;
 	float best = 0.0;
+	float cover = 0.0;
 	bool empty = true;
 	for (int i = 0; i < 4; i++) {
 		ivec2 q = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), low_max);
 		vec4 light = imageLoad(march_low_light, q);
-		vec3 trans = imageLoad(march_low_transmittance, q).rgb;
+		vec4 trans_tap = imageLoad(march_low_transmittance, q);
+		vec3 trans = trans_tap.rgb;
 		empty = empty && max3(light.rgb) <= 0.0 && min(trans.r, min(trans.g, trans.b)) >= 1.0;
 		float similar = 1.0 / (1.0 + params.march_depth_sharpness * abs(light.a - dist) / max(dist, params.z_near));
 		best = max(best, similar);
 		float w = (bilinear[i] + 1.0e-3) * similar * similar;
 		added += w * light.rgb;
 		transmittance += w * trans;
+		cover += w * trans_tap.a;
 		total += w;
 	}
 	if (best < params.march_edge_similarity) {
 		vec4 fog;
 		vec3 radiance;
-		if (media_march_pixel(pixel, transmittance, fog, radiance, dist)) {
+		float fallback_cover;
+		if (media_march_pixel(pixel, transmittance, fog, radiance, dist, fallback_cover)) {
 			media_compose(pixel, transmittance, fog, radiance);
+			media_reactive_write(pixel, fallback_cover);
 		}
 		return;
 	}
@@ -1434,6 +1703,7 @@ void main() {
 	}
 	vec4 color = imageLoad(color_image, pixel);
 	imageStore(color_image, pixel, vec4(min(transmittance / total * color.rgb + added / total, vec3(MEDIA_HALF_MAX)), color.a));
+	media_reactive_write(pixel, cover / total);
 }
 
 #elif defined(MODE_MARCH_LOW)
@@ -1448,12 +1718,13 @@ void main() {
 	vec4 fog;
 	vec3 radiance;
 	float dist;
+	float cover;
 	vec3 added = vec3(0.0);
-	if (media_march_pixel(pixel, transmittance, fog, radiance, dist)) {
+	if (media_march_pixel(pixel, transmittance, fog, radiance, dist, cover)) {
 		added = (vec3(1.0) - transmittance) * fog.rgb + fog.a * radiance;
 	}
 	imageStore(march_low_light, low, vec4(min(added, vec3(MEDIA_HALF_MAX)), min(dist, MEDIA_HALF_MAX)));
-	imageStore(march_low_transmittance, low, vec4(transmittance, 1.0));
+	imageStore(march_low_transmittance, low, vec4(transmittance, cover));
 }
 
 #else
@@ -1467,8 +1738,10 @@ void main() {
 	vec4 fog;
 	vec3 radiance;
 	float dist;
-	if (media_march_pixel(pixel, transmittance, fog, radiance, dist)) {
+	float cover;
+	if (media_march_pixel(pixel, transmittance, fog, radiance, dist, cover)) {
 		media_compose(pixel, transmittance, fog, radiance);
+		media_reactive_write(pixel, cover);
 	}
 }
 
