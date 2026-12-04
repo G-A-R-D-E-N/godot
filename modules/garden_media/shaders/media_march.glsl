@@ -978,7 +978,8 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPo
 					continue;
 				}
 				vec3 tau = p_tau.valid && k < MEDIA_LAMP_SLOTS && d > p_tau.near ? media_tau_lerp(p_tau, k) : media_optical_depth(p, light_pos);
-				total += color * (attenuation * shadow * fog) * (octaves == 1u ? scatter_max * exp(-tau) : segment ? media_lamp_phase(mp, arc, tau, octaves, nodes) : media_scatter(mp, cos_l, tau, octaves));
+				total += color * (attenuation * shadow * fog) * (octaves == 1u ? scatter_max * exp(-tau) : segment ? media_lamp_phase(mp, arc, tau, octaves, nodes)
+																												   : media_scatter(mp, cos_l, tau, octaves));
 			}
 		}
 	}
