@@ -906,6 +906,11 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPo
 		uint base = cluster_offset + kind * params.cluster_type_size;
 		uint item_min = 0u;
 		uint item_max = 0u;
+		if (cluster_z < z_first || cluster_z > z_last) {
+			uint z_from;
+			uint z_to;
+			cluster_get_item_range(base + params.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, z_from, z_to);
+		}
 		for (uint z = z_first; z <= z_last; z++) {
 			uint z_min;
 			uint z_max;
