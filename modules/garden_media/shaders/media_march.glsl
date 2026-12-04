@@ -904,11 +904,8 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPo
 	bool picked = traced || p_tau.valid;
 	for (uint kind = 0u; kind < kinds; kind++) {
 		uint base = cluster_offset + kind * params.cluster_type_size;
-		uint item_min;
-		uint item_max;
-		uint item_from;
-		uint item_to;
-		cluster_get_item_range(base + params.max_cluster_element_count_div_32 + cluster_z, item_min, item_max, item_from, item_to);
+		uint item_min = 0u;
+		uint item_max = 0u;
 		for (uint z = z_first; z <= z_last; z++) {
 			uint z_min;
 			uint z_max;
@@ -921,8 +918,8 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPo
 				item_max = empty ? z_max : max(item_max, z_max);
 			}
 		}
-		item_from = item_min >> 5u;
-		item_to = (item_max == 0u) ? 0u : ((item_max - 1u) >> 5u) + 1u;
+		uint item_from = item_min >> 5u;
+		uint item_to = (item_max == 0u) ? 0u : ((item_max - 1u) >> 5u) + 1u;
 		for (uint i = item_from; i < item_to; i++) {
 			uint mask = cluster_buffer.data[base + i] & cluster_get_range_clip_mask(i, item_min, item_max);
 			while (mask != 0u) {
@@ -976,11 +973,7 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPo
 					continue;
 				}
 				vec3 tau = p_tau.valid && k < MEDIA_LAMP_SLOTS && d > p_tau.near ? media_tau_lerp(p_tau, k) : media_optical_depth(p, light_pos);
-				vec3 scatter = scatter_max * exp(-tau);
-				if (octaves != 1u) {
-					scatter = segment ? media_lamp_phase(mp, arc, tau, octaves, nodes) : media_scatter(mp, cos_l, tau, octaves);
-				}
-				total += color * (attenuation * shadow * fog) * scatter;
+				total += color * (attenuation * shadow * fog) * (octaves == 1u ? scatter_max * exp(-tau) : segment ? media_lamp_phase(mp, arc, tau, octaves, nodes) : media_scatter(mp, cos_l, tau, octaves));
 			}
 		}
 	}
