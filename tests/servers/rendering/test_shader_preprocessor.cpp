@@ -416,6 +416,7 @@ TEST_CASE("[ShaderPreprocessor] Renderer feature macros are defined only where t
 	for (const char *method : { "forward_plus", "mobile", "gl_compatibility" }) {
 		CHECK_MESSAGE(defined(method, "INDIRECT_COAT_NORMAL_AVAILABLE"), method);
 		CHECK_MESSAGE(defined(method, "DIRECT_DIFFUSE_WEIGHT_AVAILABLE"), method);
+		CHECK_MESSAGE(defined(method, "DISPLAY_EXPOSURE_AVAILABLE"), method);
 	}
 
 	OS::get_singleton()->set_current_rendering_method(previous_method, previous_source);
