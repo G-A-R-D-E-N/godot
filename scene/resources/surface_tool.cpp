@@ -1321,6 +1321,10 @@ Vector<int> SurfaceTool::simplify_with_attributes(float p_threshold, int p_targe
 	ERR_FAIL_COND_V(index_array.size() < (unsigned int)p_target_index_count, lod);
 
 	const uint32_t vcount = vertex_array.size();
+	for (uint32_t i = 0; i < index_array.size(); i++) {
+		const int idx = index_array[i];
+		ERR_FAIL_COND_V_MSG(idx < 0 || (uint32_t)idx >= vcount, Vector<int>(), "SurfaceTool::simplify_with_attributes: index out of bounds.");
+	}
 	lod.resize(index_array.size());
 	LocalVector<float> vertices;
 	vertices.resize(vcount * 3);
