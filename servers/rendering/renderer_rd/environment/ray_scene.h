@@ -641,6 +641,7 @@ private:
 	LocalVector<uint32_t> light_grid_offsets;
 	LocalVector<uint32_t> light_grid_entries;
 	LocalVector<float> light_grid_shape;
+	LocalVector<float> light_grid_shape_scratch;
 	Vector3 light_grid_origin;
 	float light_grid_inv_cell = 0.0f;
 	uint32_t light_grid_dims[3] = {};
