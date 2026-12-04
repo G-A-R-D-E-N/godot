@@ -58,6 +58,7 @@ class StreamedTexture2D : public Texture2D {
 	};
 
 	struct StreamedTextureFileHeader {
+		uint32_t version = 1;
 		uint32_t width = 0;
 		uint32_t height = 0;
 		uint32_t data_size = 0;
@@ -67,7 +68,10 @@ class StreamedTexture2D : public Texture2D {
 		uint32_t flags = 0;
 		uint32_t streaming_min = 0;
 		uint32_t streaming_max = 0;
+		uint32_t dictionary_id = 0;
 	};
+
+	static constexpr uint32_t GSTF_MIP_COMPRESSED_BIT = 0x80000000u;
 
 	enum FormatBits {
 		FORMAT_BIT_DETECT_NORMAL = 1 << 0,

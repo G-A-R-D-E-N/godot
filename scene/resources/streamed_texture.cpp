@@ -31,6 +31,7 @@
 #include "streamed_texture.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/compression.h"
 #include "core/io/file_access.h"
 #include "core/io/image.h"
 #include "core/object/callable_mp.h"
@@ -138,10 +139,11 @@ Error StreamedTexture2D::_parse_header(const String &p_path, StreamedTextureFile
 
 	// Version.
 	uint32_t version = f->get_32();
-	constexpr uint32_t FORMAT_VERSION = 1;
-	if (version > FORMAT_VERSION) {
-		ERR_FAIL_V_MSG(ERR_FILE_CORRUPT, "Streamed texture file is too new.");
+	constexpr uint32_t FORMAT_VERSION = 2;
+	if (version == 0 || version > FORMAT_VERSION) {
+		ERR_FAIL_V_MSG(ERR_FILE_CORRUPT, "Streamed texture file version is unsupported.");
 	}
+	r_header.version = version;
 
 	// Read width, height.
 	r_header.width = f->get_32();
@@ -173,8 +175,7 @@ Error StreamedTexture2D::_parse_header(const String &p_path, StreamedTextureFile
 	r_header.streaming_min = f->get_32();
 	r_header.streaming_max = f->get_32();
 
-	// Reserved for future use.
-	f->get_32();
+	r_header.dictionary_id = f->get_32();
 
 	r_file = f;
 	return OK;
@@ -187,25 +188,70 @@ Error StreamedTexture2D::_load_mips_from_file(Ref<FileAccess> p_file, const Stre
 			vformat("Requested mip range [%d, %d) exceeds available mip range [0, %d).", int(p_start_mip), int(p_start_mip + p_mip_count), int(p_header.num_mipmaps + 1)));
 
 	uint64_t data_start = p_file->get_position();
+	uint64_t file_length = p_file->get_length();
 
-	// Calculate total size needed for all requested mips.
-	uint32_t total_size = 0;
-	for (uint32_t i = 0; i < p_mip_count; i++) {
-		total_size += p_header.mipmap_offset_size[p_start_mip + i].second;
+	if (p_header.version == 1) {
+		uint32_t total_size = 0;
+		for (uint32_t i = 0; i < p_mip_count; i++) {
+			total_size += p_header.mipmap_offset_size[p_start_mip + i].second;
+		}
+
+		r_mip_data.resize(total_size);
+		uint32_t write_offset = 0;
+		for (uint32_t i = 0; i < p_mip_count; i++) {
+			uint32_t mip_index = p_start_mip + i;
+			uint32_t mip_offset = p_header.mipmap_offset_size[mip_index].first;
+			uint32_t mip_size = p_header.mipmap_offset_size[mip_index].second;
+
+			p_file->seek(data_start + mip_offset);
+			uint64_t bytes_read = p_file->get_buffer(r_mip_data.ptrw() + write_offset, mip_size);
+			ERR_FAIL_COND_V_MSG(bytes_read != mip_size, ERR_FILE_CORRUPT, "Streamed texture file is truncated.");
+			write_offset += mip_size;
+		}
+		return OK;
 	}
 
-	// Load all mip data into a single buffer.
-	r_mip_data.resize(total_size);
-	uint32_t write_offset = 0;
+	LocalVector<uint32_t> raw_mip_sizes;
+	raw_mip_sizes.resize(p_mip_count);
+	uint64_t total_raw_size = 0;
+	for (uint32_t i = 0; i < p_mip_count; i++) {
+		uint32_t mip_index = p_start_mip + i;
+		uint32_t mip_w = MAX(1u, p_header.width >> mip_index);
+		uint32_t mip_h = MAX(1u, p_header.height >> mip_index);
+		int64_t raw_size = Image::get_image_data_size(mip_w, mip_h, p_header.format, false);
+		ERR_FAIL_COND_V_MSG(raw_size <= 0, ERR_FILE_CORRUPT, "Invalid GSTF v2 mip dimensions.");
+		raw_mip_sizes[i] = (uint32_t)raw_size;
+		total_raw_size += (uint64_t)raw_size;
+	}
+
+	r_mip_data.resize(total_raw_size);
+	Vector<uint8_t> comp_buf;
+	uint64_t write_offset = 0;
 	for (uint32_t i = 0; i < p_mip_count; i++) {
 		uint32_t mip_index = p_start_mip + i;
 		uint32_t mip_offset = p_header.mipmap_offset_size[mip_index].first;
-		uint32_t mip_size = p_header.mipmap_offset_size[mip_index].second;
+		uint32_t size_field = p_header.mipmap_offset_size[mip_index].second;
+		bool is_compressed = (size_field & GSTF_MIP_COMPRESSED_BIT) != 0;
+		uint32_t stored_size = is_compressed ? (size_field & ~GSTF_MIP_COMPRESSED_BIT) : size_field;
+		uint32_t raw_size = raw_mip_sizes[i];
 
+		ERR_FAIL_COND_V_MSG(data_start + mip_offset + stored_size > file_length, ERR_FILE_CORRUPT, "GSTF v2 mip payload exceeds file length.");
 		p_file->seek(data_start + mip_offset);
-		uint64_t bytes_read = p_file->get_buffer(r_mip_data.ptrw() + write_offset, mip_size);
-		ERR_FAIL_COND_V_MSG(bytes_read != mip_size, ERR_FILE_CORRUPT, "Streamed texture file is truncated.");
-		write_offset += mip_size;
+
+		if (!is_compressed) {
+			ERR_FAIL_COND_V_MSG(stored_size != raw_size, ERR_FILE_CORRUPT, "Uncompressed GSTF v2 mip size mismatch.");
+			uint64_t bytes_read = p_file->get_buffer(r_mip_data.ptrw() + write_offset, raw_size);
+			ERR_FAIL_COND_V_MSG(bytes_read != raw_size, ERR_FILE_CORRUPT, "Streamed texture file is truncated.");
+		} else {
+			if ((uint32_t)comp_buf.size() < stored_size) {
+				comp_buf.resize(stored_size);
+			}
+			uint64_t bytes_read = p_file->get_buffer(comp_buf.ptrw(), stored_size);
+			ERR_FAIL_COND_V_MSG(bytes_read != stored_size, ERR_FILE_CORRUPT, "Streamed texture file is truncated.");
+			int64_t decompressed = Compression::decompress(r_mip_data.ptrw() + write_offset, raw_size, comp_buf.ptr(), stored_size, Compression::MODE_ZSTD);
+			ERR_FAIL_COND_V_MSG(decompressed != (int64_t)raw_size, ERR_FILE_CORRUPT, "GSTF v2 Zstd mip decompression failed.");
+		}
+		write_offset += raw_size;
 	}
 
 	return OK;
@@ -239,10 +285,11 @@ Error StreamedTexture2D::_load_data(const String &p_path, const uint8_t p_mip_le
 	p_load_data.request_roughness = false;
 #endif
 
-	// Validate that the file contains enough data.
-	uint64_t header_end = f->get_position();
-	uint64_t file_length = f->get_length();
-	ERR_FAIL_COND_V_MSG(file_length < header_end + header.data_size, ERR_FILE_CORRUPT, "Streamed texture file is truncated (file too small for declared data size).");
+	if (header.version == 1) {
+		uint64_t header_end = f->get_position();
+		uint64_t file_length = f->get_length();
+		ERR_FAIL_COND_V_MSG(file_length < header_end + header.data_size, ERR_FILE_CORRUPT, "Streamed texture file is truncated (file too small for declared data size).");
+	}
 
 	// Clamp the mip level to valid range.
 	uint32_t load_mip = MIN((uint32_t)p_mip_level, header.num_mipmaps);
