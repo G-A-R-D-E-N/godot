@@ -109,7 +109,7 @@ RayScene::RayScene() {
 RayScene::~RayScene() {
 	_print_tlas_rebuilds(true);
 	_hw_free();
-	RID *owned[] = { &blas_node_buffer, &triangle_buffer, &instance_buffer, &tlas_node_buffer, &material_buffer, &light_buffer, &scene_data_buffer, &triangle_uv_buffer, &triangle_emitter_buffer, &emission_dummy, &room_grid_dummy };
+	RID *owned[] = { &blas_node_buffer, &triangle_buffer, &instance_buffer, &tlas_node_buffer, &material_buffer, &light_buffer, &scene_data_buffer, &light_grid_offset_buffer, &light_grid_entry_buffer, &triangle_uv_buffer, &triangle_emitter_buffer, &emission_dummy, &room_grid_dummy };
 	for (RID *rid : owned) {
 		if (rid->is_valid()) {
 			RD::get_singleton()->free_rid(*rid);
@@ -494,6 +494,217 @@ void RayScene::_ensure_buffer(RID &r_buffer, uint32_t &r_capacity, uint32_t p_co
 	r_capacity = MAX(MAX(p_count, r_capacity * 2), 64u);
 	r_buffer = RD::get_singleton()->storage_buffer_create(r_capacity * p_stride);
 	RD::get_singleton()->set_resource_name(r_buffer, p_name);
+}
+
+static constexpr uint32_t LIGHT_GRID_SHAPE_STRIDE = 12;
+static constexpr double LIGHT_GRID_MAX_CELLS = 262144.0;
+static constexpr double LIGHT_GRID_MAX_ENTRIES = 524288.0;
+static constexpr double LIGHT_GRID_MAX_EXTENT = 1.0e7;
+
+static bool light_grid_everywhere(const RayScene::Light &p_light) {
+	if (p_light.type == uint32_t(RSE::LIGHT_DIRECTIONAL)) {
+		return true;
+	}
+	if (!(p_light.inv_radius > 0.0f && Math::is_finite(p_light.inv_radius)) || !(p_light.attenuation >= 0.0f && p_light.attenuation <= 12.0f)) {
+		return true;
+	}
+	for (int k = 0; k < 3; k++) {
+		if (!Math::is_finite(p_light.position[k]) || !Math::is_finite(p_light.direction[k]) || !Math::is_finite(p_light.half_a[k]) || !Math::is_finite(p_light.half_b[k])) {
+			return true;
+		}
+	}
+	if (p_light.type == uint32_t(RSE::LIGHT_SPOT) && !(p_light.cos_spot_angle < 1.0f && Math::is_finite(p_light.cos_spot_angle) && Math::is_finite(p_light.inv_spot_attenuation))) {
+		return true;
+	}
+	return p_light.type == uint32_t(RSE::LIGHT_AREA) && !Math::is_finite(p_light.area);
+}
+
+void RayScene::_update_light_grid() {
+	const bool on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/light_grid");
+	const float cell_setting = MAX(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ray_scene/light_grid_cell"), 0.25f);
+	const uint32_t count = lights.size();
+	LocalVector<float> &shape = light_grid_shape_scratch;
+	shape.resize(count * LIGHT_GRID_SHAPE_STRIDE);
+	for (uint32_t i = 0; i < count; i++) {
+		const Light &light = lights[i];
+		float *key = shape.ptr() + i * LIGHT_GRID_SHAPE_STRIDE;
+		memset(key, 0, LIGHT_GRID_SHAPE_STRIDE * sizeof(float));
+		if (light_grid_everywhere(light)) {
+			key[0] = 1.0f;
+			continue;
+		}
+		const bool area = light.type == uint32_t(RSE::LIGHT_AREA);
+		key[1] = area ? 1.0f : 0.0f;
+		key[2] = light.inv_radius;
+		for (int k = 0; k < 3; k++) {
+			key[3 + k] = light.position[k];
+			key[6 + k] = area ? light.half_a[k] : 0.0f;
+			key[9 + k] = area ? light.half_b[k] : 0.0f;
+		}
+	}
+	const bool same_shape = shape.size() == light_grid_shape.size() && (shape.is_empty() || memcmp(shape.ptr(), light_grid_shape.ptr(), shape.size() * sizeof(float)) == 0);
+	if (light_grid_built && same_shape && on == light_grid_on && cell_setting == light_grid_cell_setting) {
+		return;
+	}
+	SWAP(light_grid_shape, light_grid_shape_scratch);
+	light_grid_on = on;
+	light_grid_cell_setting = cell_setting;
+	light_grid_built = true;
+	light_grid_prefix = count;
+	light_grid_origin = Vector3();
+	light_grid_inv_cell = 0.0f;
+	light_grid_dims[0] = light_grid_dims[1] = light_grid_dims[2] = 0;
+	light_grid_offsets.clear();
+	light_grid_entries.clear();
+
+	uint32_t prefix = 0;
+	while (prefix < count && light_grid_everywhere(lights[prefix])) {
+		prefix++;
+	}
+	bool usable = on && prefix < count;
+	LocalVector<double> bounds;
+	double extent = 0.0;
+	double lo[3] = { Math::INF, Math::INF, Math::INF };
+	double hi[3] = { -Math::INF, -Math::INF, -Math::INF };
+	if (usable) {
+		bounds.resize((count - prefix) * 4);
+		for (uint32_t i = prefix; i < count; i++) {
+			const Light &light = lights[i];
+			if (light_grid_everywhere(light)) {
+				usable = false;
+				break;
+			}
+			double reach = 1.0 / double(light.inv_radius);
+			if (light.type == uint32_t(RSE::LIGHT_AREA)) {
+				double half_a = 0.0;
+				double half_b = 0.0;
+				for (int k = 0; k < 3; k++) {
+					half_a += double(light.half_a[k]) * double(light.half_a[k]);
+					half_b += double(light.half_b[k]) * double(light.half_b[k]);
+				}
+				reach += Math::sqrt(half_a) + Math::sqrt(half_b);
+			}
+			double *bound = bounds.ptr() + (i - prefix) * 4;
+			for (int k = 0; k < 3; k++) {
+				bound[k] = light.position[k];
+				extent = MAX(extent, Math::abs(bound[k]) + reach);
+			}
+			bound[3] = reach;
+		}
+	}
+	if (usable && !(extent <= LIGHT_GRID_MAX_EXTENT)) {
+		usable = false;
+	}
+	if (usable) {
+		for (uint32_t b = 0; b < count - prefix; b++) {
+			double *bound = bounds.ptr() + b * 4;
+			bound[3] = bound[3] * 1.001 + 0.01 + 1.0e-6 * extent;
+			for (int k = 0; k < 3; k++) {
+				lo[k] = MIN(lo[k], bound[k] - bound[3]);
+				hi[k] = MAX(hi[k], bound[k] + bound[3]);
+			}
+		}
+	}
+	double cell = cell_setting;
+	int64_t dims[3] = { 0, 0, 0 };
+	if (usable) {
+		usable = false;
+		for (int attempt = 0; attempt < 96 && !usable; attempt++, cell *= 1.25) {
+			double cells = 1.0;
+			for (int k = 0; k < 3; k++) {
+				const double span = Math::ceil((hi[k] - lo[k]) / cell);
+				cells *= MAX(span, 1.0);
+			}
+			if (cells > LIGHT_GRID_MAX_CELLS) {
+				continue;
+			}
+			for (int k = 0; k < 3; k++) {
+				dims[k] = MAX(int64_t(Math::ceil((hi[k] - lo[k]) / cell)), int64_t(1));
+			}
+			double entries = 0.0;
+			for (uint32_t b = 0; b < count - prefix && entries <= LIGHT_GRID_MAX_ENTRIES; b++) {
+				const double *bound = bounds.ptr() + b * 4;
+				double touched = 1.0;
+				for (int k = 0; k < 3; k++) {
+					const int64_t first = CLAMP(int64_t(Math::floor((bound[k] - bound[3] - lo[k]) / cell)), int64_t(0), dims[k] - 1);
+					const int64_t last = CLAMP(int64_t(Math::floor((bound[k] + bound[3] - lo[k]) / cell)), int64_t(0), dims[k] - 1);
+					touched *= double(last - first + 1);
+				}
+				entries += touched;
+			}
+			if (entries <= LIGHT_GRID_MAX_ENTRIES) {
+				usable = true;
+				break;
+			}
+		}
+	}
+	if (usable) {
+		const uint32_t cell_count = uint32_t(dims[0] * dims[1] * dims[2]);
+		light_grid_offsets.resize(cell_count + 1);
+		memset(light_grid_offsets.ptr(), 0, light_grid_offsets.size() * sizeof(uint32_t));
+		for (int pass = 0; pass < 2; pass++) {
+			for (uint32_t i = prefix; i < count; i++) {
+				const double *bound = bounds.ptr() + (i - prefix) * 4;
+				const double reach_squared = bound[3] * bound[3];
+				int64_t first[3];
+				int64_t last[3];
+				for (int k = 0; k < 3; k++) {
+					first[k] = CLAMP(int64_t(Math::floor((bound[k] - bound[3] - lo[k]) / cell)), int64_t(0), dims[k] - 1);
+					last[k] = CLAMP(int64_t(Math::floor((bound[k] + bound[3] - lo[k]) / cell)), int64_t(0), dims[k] - 1);
+				}
+				for (int64_t z = first[2]; z <= last[2]; z++) {
+					for (int64_t y = first[1]; y <= last[1]; y++) {
+						for (int64_t x = first[0]; x <= last[0]; x++) {
+							const int64_t cell_index[3] = { x, y, z };
+							double distance_squared = 0.0;
+							for (int k = 0; k < 3; k++) {
+								const double low = lo[k] + double(cell_index[k]) * cell;
+								const double nearest = CLAMP(bound[k], low, low + cell);
+								distance_squared += (bound[k] - nearest) * (bound[k] - nearest);
+							}
+							if (distance_squared > reach_squared) {
+								continue;
+							}
+							const uint32_t flat = uint32_t((z * dims[1] + y) * dims[0] + x);
+							if (pass == 0) {
+								light_grid_offsets[flat + 1]++;
+							} else {
+								light_grid_entries[light_grid_offsets[flat]++] = i;
+							}
+						}
+					}
+				}
+			}
+			if (pass == 0) {
+				for (uint32_t c = 0; c < cell_count; c++) {
+					light_grid_offsets[c + 1] += light_grid_offsets[c];
+				}
+				light_grid_entries.resize(light_grid_offsets[cell_count]);
+			} else {
+				for (uint32_t c = cell_count; c > 0; c--) {
+					light_grid_offsets[c] = light_grid_offsets[c - 1];
+				}
+				light_grid_offsets[0] = 0;
+			}
+		}
+		light_grid_prefix = prefix;
+		light_grid_origin = Vector3(real_t(lo[0]), real_t(lo[1]), real_t(lo[2]));
+		light_grid_inv_cell = float(1.0 / cell);
+		for (int k = 0; k < 3; k++) {
+			light_grid_dims[k] = uint32_t(dims[k]);
+		}
+	}
+	_ensure_buffer(light_grid_offset_buffer, light_grid_offset_capacity, MAX(light_grid_offsets.size(), 1u), sizeof(uint32_t), "Ray Scene Light Grid Offsets");
+	_ensure_buffer(light_grid_entry_buffer, light_grid_entry_capacity, MAX(light_grid_entries.size(), 1u), sizeof(uint32_t), "Ray Scene Light Grid Entries");
+	if (light_grid_offsets.size()) {
+		RD::get_singleton()->buffer_update(light_grid_offset_buffer, 0, light_grid_offsets.size() * sizeof(uint32_t), light_grid_offsets.ptr());
+	}
+	if (light_grid_entries.size()) {
+		RD::get_singleton()->buffer_update(light_grid_entry_buffer, 0, light_grid_entries.size() * sizeof(uint32_t), light_grid_entries.ptr());
+	}
+	if (OS::get_singleton()->is_stdout_verbose()) {
+		print_line(vformat("RAYSCENE_LIGHT_GRID lights %d prefix %d dims %d,%d,%d cell %.3f entries %d", count, light_grid_prefix, light_grid_dims[0], light_grid_dims[1], light_grid_dims[2], light_grid_inv_cell > 0.0f ? 1.0f / light_grid_inv_cell : 0.0f, light_grid_entries.size()));
+	}
 }
 
 void RayScene::_poll_room_grid() {
@@ -2563,6 +2774,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	if (lights.size()) {
 		RD::get_singleton()->buffer_update(light_buffer, 0, lights.size() * sizeof(Light), lights.ptr());
 	}
+	_update_light_grid();
 	if (accel) {
 		_hw_update(primitives, rebuilt);
 	}
@@ -2592,6 +2804,12 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			scene_data.room_start[r * 4] = emitter_room_starts[r];
 		}
 	}
+	for (int k = 0; k < 3; k++) {
+		scene_data.light_grid_origin[k] = float(light_grid_origin[k]);
+		scene_data.light_grid_dims[k] = light_grid_dims[k];
+	}
+	scene_data.light_grid_inv_cell = light_grid_inv_cell;
+	scene_data.light_grid_prefix = light_grid_prefix;
 	if (scene_data_buffer.is_null()) {
 		scene_data_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(SceneData));
 		RD::get_singleton()->set_resource_name(scene_data_buffer, "Ray Scene Data");

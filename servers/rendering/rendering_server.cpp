@@ -4075,6 +4075,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/light_pick_cell", PROPERTY_HINT_ENUM, "8:8,16:16,32:32,64:64"), 16);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/light_keep_share", PROPERTY_HINT_RANGE, "0.0,4.0,0.01"), 0.25);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/light_keep_distance", PROPERTY_HINT_RANGE, "-1.0,64.0,0.01,suffix:m"), -1.0);
+	GLOBAL_DEF("rendering/global_illumination/ray_scene/light_grid", true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/light_grid_cell", PROPERTY_HINT_RANGE, "0.25,64.0,0.01,suffix:m"), 4.0);
 
 	GLOBAL_DEF("rendering/global_illumination/direct/enabled", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/direct/entries", PROPERTY_HINT_ENUM, "4:4,6:6,8:8"), 6);
