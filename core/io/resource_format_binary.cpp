@@ -2094,7 +2094,7 @@ Error ResourceFormatSaverBinaryInstance::save(const String &p_path, const Ref<Re
 	if (p_flags & ResourceSaver::FLAG_COMPRESS) {
 		Ref<FileAccessCompressed> fac;
 		fac.instantiate();
-		fac->configure("RSCC");
+		fac->configure("RSCC", Compression::MODE_ZSTD, 256 * 1024);
 		f = fac;
 		err = fac->open_internal(p_path, FileAccess::WRITE);
 	} else {
