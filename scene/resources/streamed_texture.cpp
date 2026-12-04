@@ -248,12 +248,7 @@ Error StreamedTexture2D::_load_mips_from_file(Ref<FileAccess> p_file, const Stre
 			}
 			uint64_t bytes_read = p_file->get_buffer(comp_buf.ptrw(), stored_size);
 			ERR_FAIL_COND_V_MSG(bytes_read != stored_size, ERR_FILE_CORRUPT, "Streamed texture file is truncated.");
-			int64_t decompressed = Compression::decompress(
-					r_mip_data.ptrw() + write_offset,
-					raw_size,
-					comp_buf.ptr(),
-					stored_size,
-					Compression::MODE_ZSTD);
+			int64_t decompressed = Compression::decompress(r_mip_data.ptrw() + write_offset, raw_size, comp_buf.ptr(), stored_size, Compression::MODE_ZSTD);
 			ERR_FAIL_COND_V_MSG(decompressed != (int64_t)raw_size, ERR_FILE_CORRUPT, "GSTF v2 Zstd mip decompression failed.");
 		}
 		write_offset += raw_size;

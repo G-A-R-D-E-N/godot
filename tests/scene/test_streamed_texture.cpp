@@ -39,6 +39,8 @@ TEST_FORCE_LINK(test_streamed_texture)
 #include "scene/resources/streamed_texture.h"
 #include "tests/test_utils.h"
 
+#ifdef RD_ENABLED
+
 namespace TestStreamedTexture {
 
 static Ref<Image> make_test_image_with_mips() {
@@ -167,4 +169,6 @@ TEST_CASE("[SceneTree][StreamedTexture2D] GSTF v2 rejects truncated payload") {
 	DirAccess::remove_absolute(p2);
 }
 
-}
+} // namespace TestStreamedTexture
+
+#endif
