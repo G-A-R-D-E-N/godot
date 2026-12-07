@@ -8,6 +8,7 @@
 #include "re-spirv.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <cstring>
@@ -71,6 +72,8 @@ namespace respv {
         case SpvOpDecorate:
         case SpvOpMemberDecorate:
         case SpvOpVectorShuffle:
+        case SpvOpVectorExtractDynamic:
+        case SpvOpVectorInsertDynamic:
         case SpvOpCompositeConstruct:
         case SpvOpCompositeExtract:
         case SpvOpCompositeInsert:
@@ -380,6 +383,7 @@ namespace respv {
             rOperandWordSkipString = false;
             return true;
         case SpvOpVectorShuffle:
+        case SpvOpVectorExtractDynamic:
         case SpvOpCompositeInsert:
         case SpvOpSampledImage:
         case SpvOpImageQuerySizeLod:
@@ -456,6 +460,7 @@ namespace respv {
             rOperandWordSkipString = false;
             return true;
         case SpvOpImageTexelPointer:
+        case SpvOpVectorInsertDynamic:
         case SpvOpSelect:
         case SpvOpBitFieldSExtract:
         case SpvOpBitFieldUExtract:
@@ -1858,7 +1863,12 @@ namespace respv {
             SpvOp opCode = SpvOp(dataWords[wordIndex] & 0xFFFFU);
             uint32_t wordCount = (dataWords[wordIndex] >> 16U) & 0xFFFFU;
             if (!SpvIsSupported(opCode)) {
-                fprintf(stderr, "%s is not supported yet.\n", SpvOpToString(opCode));
+                static std::atomic<uint32_t> reportedOps[0x10000 / 32] = {};
+                const uint32_t opIndex = uint32_t(opCode) & 0xFFFFU;
+                const uint32_t bit = 1U << (opIndex % 32U);
+                if ((reportedOps[opIndex / 32U].fetch_or(bit) & bit) == 0) {
+                    fprintf(stderr, "re-spirv: %s is not supported yet; shaders using it skip re-spirv optimization.\n", SpvOpToString(opCode));
+                }
                 return false;
             }
 
