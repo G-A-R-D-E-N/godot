@@ -1489,7 +1489,7 @@ void RayScene::_print_alpha() {
 }
 
 void RayScene::_print_tlas_rebuilds(bool p_final) {
-	if (tlas_rebuilds == reported_tlas_rebuilds && hw_tlas_builds == reported_hw_tlas_builds) {
+	if ((!p_final && !OS::get_singleton()->is_stdout_verbose()) || (tlas_rebuilds == reported_tlas_rebuilds && hw_tlas_builds == reported_hw_tlas_builds)) {
 		return;
 	}
 	const uint64_t now = OS::get_singleton()->get_ticks_msec();
