@@ -39,7 +39,7 @@ void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, out 
 
 	// Invert the tone mapping we applied in the main trace pass.
 	const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
-	color.rgb /= 1.0 - dot(color.rgb, rec709_luminance_weights);
+	color.rgb /= max(1.0 - dot(color.rgb, rec709_luminance_weights), 1e-4);
 	color.rgb /= params.exposure / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
 
 	const float DEPTH_FACTOR = 2048.0;
