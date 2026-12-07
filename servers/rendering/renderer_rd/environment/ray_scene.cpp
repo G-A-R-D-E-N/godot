@@ -947,7 +947,7 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 	if (emitter_filter >= 0) {
 		print_line(vformat("Ray scene emitter filter: instance %d, %d triangles kept", int(emitter_filter), int(triangle_emitter_count)));
 	}
-	if (triangles_logged < 64) {
+	if (triangles_logged < 64 && OS::get_singleton()->is_stdout_verbose()) {
 		triangles_logged++;
 		for (const TriangleEmitterSource &source : p_sources) {
 			const MeshEntry *mesh = meshes.getptr(source.mesh);
