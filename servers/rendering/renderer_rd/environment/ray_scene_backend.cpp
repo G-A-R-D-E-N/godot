@@ -238,6 +238,7 @@ void RayScene::_hw_begin() {
 	limits.release_build_data = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/release_blas_build_data");
 	limits.compact = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/compact_blas");
 	limits.skinned_rebuild_interval = uint32_t(MAX(1, int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/skinned_rebuild_interval"))));
+	limits.skinned_refit_interval = uint32_t(MAX(1, int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/skinned_refit_interval"))));
 	accel->begin_frame(limits);
 	hw_transforms.clear();
 	hw_meshes.clear();

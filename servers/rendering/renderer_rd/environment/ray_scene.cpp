@@ -2245,6 +2245,10 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		feed_update_start = OS::get_singleton()->get_ticks_usec();
 	}
 	_backend_tick();
+	const bool rtgi_on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/rtgi/enabled");
+	if (!_settings_need() && !rtgi_on && !feed_on && !feed_was_on) {
+		return;
+	}
 	const bool alpha_on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/alpha_test");
 	alpha_edge = alpha_on != alpha_enabled;
 	if (alpha_edge) {
@@ -2270,7 +2274,8 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 
 	hw_skinned.clear();
 	skinned_moved.clear();
-	const uint32_t skinned_cap = accel ? uint32_t(MAX(0, int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/skinned_instances")))) : 0u;
+	const bool dynamic_ray_user = rtgi_on || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled") || GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/backend") == 1 || GLOBAL_GET_CACHED(int, "rendering/environment/screen_space_reflection/backend") == 2;
+	const uint32_t skinned_cap = (accel && dynamic_ray_user) ? uint32_t(MAX(0, int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/skinned_instances")))) : 0u;
 	const real_t skinned_reach = MAX(real_t(0.0), real_t(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ray_scene/skinned_distance")));
 	const real_t skinned_reach2 = skinned_reach * skinned_reach;
 	const bool skinned_hits = skinned_cap > 0 && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/skinned_hits") && RD::get_singleton()->has_feature(RD::SUPPORTS_RAY_TRACING_POSITION_FETCH);

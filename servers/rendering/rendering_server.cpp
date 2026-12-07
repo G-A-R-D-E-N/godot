@@ -4055,6 +4055,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/skinned_instances", PROPERTY_HINT_RANGE, "0,256,1"), 16);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/skinned_distance", PROPERTY_HINT_RANGE, "0,500,0.5,suffix:m"), 40.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/skinned_rebuild_interval", PROPERTY_HINT_RANGE, "1,600,1"), 30);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/skinned_refit_interval", PROPERTY_HINT_RANGE, "1,60,1"), 2);
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/skinned_hits", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/dirty_box_cap", PROPERTY_HINT_RANGE, "1,256,1"), 32);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/dirty_merge_distance", PROPERTY_HINT_RANGE, "0,16,0.01,suffix:m"), 0.5);

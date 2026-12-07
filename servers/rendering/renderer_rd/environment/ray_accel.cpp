@@ -381,9 +381,11 @@ void RayAccel::update_skinned() {
 			continue;
 		}
 		bool moved = !entry.value.built;
-		for (uint32_t s = 0; s * 2 + 1 < gather->ranges.size() && !moved; s++) {
-			uint64_t last_change = 0;
-			moved = gather->ranges[s * 2 + 1] != 0 && mesh_storage->mesh_instance_surface_get_deformed_buffer(entry.key, s, last_change).is_valid() && last_change == frame;
+		if (!moved && (frame - entry.value.last_refit_frame) >= uint64_t(limits.skinned_refit_interval)) {
+			for (uint32_t s = 0; s * 2 + 1 < gather->ranges.size() && !moved; s++) {
+				uint64_t last_change = 0;
+				moved = gather->ranges[s * 2 + 1] != 0 && mesh_storage->mesh_instance_surface_get_deformed_buffer(entry.key, s, last_change).is_valid() && last_change > entry.value.last_refit_frame;
+			}
 		}
 		if (moved) {
 			work.push_back(entry.key);
@@ -449,6 +451,7 @@ void RayAccel::update_skinned() {
 			counters.skinned_storage_bytes += entry->storage_bytes;
 		}
 		entry->built = true;
+		entry->last_refit_frame = frame;
 		if (rebuild) {
 			entry->refits = 0;
 			counters.skinned_rebuilt_frame++;

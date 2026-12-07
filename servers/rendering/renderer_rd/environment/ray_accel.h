@@ -59,6 +59,7 @@ public:
 		bool release_build_data = true;
 		bool compact = true;
 		uint32_t skinned_rebuild_interval = 30;
+		uint32_t skinned_refit_interval = 2;
 	};
 
 	struct InstanceRecord {
@@ -149,6 +150,7 @@ private:
 		uint64_t storage_bytes = 0;
 		uint32_t refits = 0;
 		uint64_t seen = 0;
+		uint64_t last_refit_frame = 0;
 		bool built = false;
 	};
 
