@@ -260,6 +260,8 @@ vec4 ddgi_sample_medium(vec3 p_position
 #endif
 ) {
 	vec4 result = vec4(0.0);
+	float occluded_coverage = 0.0;
+	const float min_confidence = 1e-5;
 #ifdef DDGI_MEDIUM_DIRECTIONAL
 	r_moment = vec3[3](vec3(0.0), vec3(0.0), vec3(0.0));
 #endif
@@ -279,7 +281,11 @@ vec4 ddgi_sample_medium(vec3 p_position
 		if (weight_sum <= 0.0) {
 			continue;
 		}
-		float share = coverage * confidence * (1.0 - result.a);
+		if (confidence <= min_confidence) {
+			occluded_coverage = max(occluded_coverage, coverage);
+			continue;
+		}
+		float share = coverage * (1.0 - result.a);
 		result.rgb += mean * share;
 #ifdef DDGI_MEDIUM_DIRECTIONAL
 		for (uint c = 0u; c < 3u; c++) {
@@ -295,6 +301,9 @@ vec4 ddgi_sample_medium(vec3 p_position
 			r_moment[c] /= result.a;
 		}
 #endif
+		result.a = max(result.a, occluded_coverage);
+	} else if (occluded_coverage > 0.0) {
+		result.a = occluded_coverage;
 	}
 	return result;
 }

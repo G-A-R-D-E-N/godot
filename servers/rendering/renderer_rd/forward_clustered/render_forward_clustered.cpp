@@ -2276,6 +2276,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		input.frame = RSG::rasterizer->get_frame_number();
 		input.table_generation = light_storage->get_direct_lights().get_generation();
 		RID record;
+		bool direct_trace_label = false;
 		if (resampler && resampler->is_enabled() && direct_shadows->prepare_lamps(input, light_storage->get_direct_lights())) {
 			RendererRD::DirectResampler::Input resample_input;
 			static_cast<RendererRD::DirectFrameView &>(resample_input) = input;
@@ -2291,6 +2292,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 				record = resample_output.record;
 				RENDER_TIMESTAMP("Direct Shadows Trace");
 				RD::get_singleton()->draw_command_begin_label("Direct Shadows Trace");
+				direct_trace_label = true;
 			}
 		} else if (resampler) {
 			resampler->release(rb);
@@ -2300,6 +2302,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			direct_shadow_factors = direct_shadows->get_factors(rb);
 			direct_resampled = input.entries.is_valid() ? record : RID();
 			direct_emitter_samples = direct_resampled.is_valid() ? input.emitter_samples : RID();
+		}
+		if (direct_trace_label) {
+			RD::get_singleton()->draw_command_end_label();
 		}
 		RD::get_singleton()->draw_command_end_label();
 	}
