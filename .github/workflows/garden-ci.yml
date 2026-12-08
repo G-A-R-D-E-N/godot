@@ -10,11 +10,16 @@ on:
     paths-ignore:
       - "**/*.md"
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish a new GitHub engine release on main and notify Garden-Engine
+        type: boolean
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}|${{ github.ref }}
   # Tags and main must finish (especially publish-release); job-level engine-release is not enough alone.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
@@ -151,7 +156,7 @@ jobs:
     name: Linux editor (double, Mono)
     needs: editor-build-scope
     if: ${{ needs.editor-build-scope.outputs.build == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.USE_COLAB_RUNNER == 'true' && 'colab-linux' || 'ubuntu-24.04' }}
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -353,7 +358,7 @@ jobs:
   publish-release:
     name: Publish engine release
     needs: [static-checks, linux-editor, windows-editor]
-    if: ${{ github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/engine-4.8.0-dev-') || github.ref == 'refs/heads/main') }}
+    if: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/engine-4.8.0-dev-')) || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
