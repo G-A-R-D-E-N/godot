@@ -56,7 +56,8 @@
 #define RB_DI_SET_VALUES_1 SNAME("set_values_1")
 #define RB_DI_HEAD_STATE_0 SNAME("head_state_0")
 #define RB_DI_HEAD_STATE_1 SNAME("head_state_1")
-#define RB_DI_EMITTER_HISTORY SNAME("emitter_history")
+#define RB_DI_EMITTER_HISTORY_0 SNAME("emitter_history_0")
+#define RB_DI_EMITTER_HISTORY_1 SNAME("emitter_history_1")
 
 class DirectResamplerRD : public RendererRD::DirectResampler {
 public:
@@ -233,10 +234,12 @@ private:
 		uint32_t counter = 1;
 		uint32_t history_set = 0;
 		uint32_t head_state_set = 0;
+		uint32_t emitter_history_set = 0;
 		uint64_t last_frame = 0;
 		RendererRD::DirectDebugRest debug_rest;
 		bool swap_sets = false;
 		bool swap_head_state = false;
+		bool swap_emitter_history = false;
 
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override {}
 		virtual void free_data() override {}

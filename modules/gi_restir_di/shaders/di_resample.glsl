@@ -220,7 +220,8 @@ layout(set = 0, binding = 26, std430) restrict buffer EmitterReuseCounters {
 emitter_reuse_counters;
 
 #ifdef DI_EMITTER_TEMPORAL
-layout(rgba32ui, set = 0, binding = 25) uniform restrict uimage2DArray emitter_history;
+layout(rgba32ui, set = 0, binding = 25) uniform restrict readonly uimage2DArray emitter_history_previous;
+layout(rgba32ui, set = 0, binding = 28) uniform restrict writeonly uimage2DArray emitter_history_next;
 
 bool di_emitter_pending = false;
 vec3 di_emitter_point = vec3(0.0);
@@ -612,7 +613,9 @@ uint head_slot[MAX_ENTRIES];
 float head_rank[MAX_ENTRIES];
 
 bool has_history = false;
+bool has_reprojected = false;
 ivec2 history_pixel = ivec2(0);
+ivec2 reprojected_pixel = ivec2(0);
 float history_depth = 0.0;
 vec3 history_normal = vec3(0.0, 0.0, 1.0);
 uint history_count = 0u;
@@ -913,6 +916,8 @@ void load_history() {
 	if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, params.size))) {
 		return;
 	}
+	reprojected_pixel = pixel;
+	has_reprojected = true;
 	uvec2 guide = imageLoad(history_guide, pixel).xy;
 	if (guide.x == 0u) {
 		return;
@@ -1147,19 +1152,19 @@ void resample_reservoir(ivec2 p_pixel, uint p_cluster_offset, uint p_cluster_z) 
 
 #ifdef DI_EMITTER_TEMPORAL
 vec4 di_emitter_history_load(ivec2 p_pixel, int p_layer) {
-	uvec4 value = imageLoad(emitter_history, ivec3(p_pixel, p_layer));
+	uvec4 value = imageLoad(emitter_history_previous, ivec3(p_pixel, p_layer));
 	return vec4(uintBitsToFloat(value.x), uintBitsToFloat(value.y), uintBitsToFloat(value.z), uintBitsToFloat(value.w));
 }
 
 bool di_emitter_history_valid(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal, inout uvec4 r_header, inout uvec4 r_surface) {
-	if (params.history_valid == 0u) {
+	if (!has_reprojected) {
 		return false;
 	}
-	r_header = imageLoad(emitter_history, ivec3(p_pixel, 0));
+	r_header = imageLoad(emitter_history_previous, ivec3(p_pixel, 0));
 	if ((r_header.y & 0x100u) == 0u) {
 		return false;
 	}
-	r_surface = imageLoad(emitter_history, ivec3(p_pixel, 3));
+	r_surface = imageLoad(emitter_history_previous, ivec3(p_pixel, 3));
 	float expected = -(params.prev_view_from_view * vec4(p_vertex, 1.0)).z;
 	float tolerance = expected * (params.reuse_depth + 0.02 / max(dot(p_normal, view), 0.05));
 	float stored_depth = uintBitsToFloat(r_surface.y);
@@ -1190,10 +1195,33 @@ bool di_emitter_history_valid(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal, inout
 }
 
 void di_emitter_history_store(ivec2 p_pixel, uvec4 p_header, vec4 p_point, vec4 p_color, uvec4 p_surface) {
-	imageStore(emitter_history, ivec3(p_pixel, 0), p_header);
-	imageStore(emitter_history, ivec3(p_pixel, 1), uvec4(floatBitsToUint(p_point.x), floatBitsToUint(p_point.y), floatBitsToUint(p_point.z), floatBitsToUint(p_point.w)));
-	imageStore(emitter_history, ivec3(p_pixel, 2), uvec4(floatBitsToUint(p_color.x), floatBitsToUint(p_color.y), floatBitsToUint(p_color.z), floatBitsToUint(p_color.w)));
-	imageStore(emitter_history, ivec3(p_pixel, 3), p_surface);
+	imageStore(emitter_history_next, ivec3(p_pixel, 0), p_header);
+	imageStore(emitter_history_next, ivec3(p_pixel, 1), uvec4(floatBitsToUint(p_point.x), floatBitsToUint(p_point.y), floatBitsToUint(p_point.z), floatBitsToUint(p_point.w)));
+	imageStore(emitter_history_next, ivec3(p_pixel, 2), uvec4(floatBitsToUint(p_color.x), floatBitsToUint(p_color.y), floatBitsToUint(p_color.z), floatBitsToUint(p_color.w)));
+	imageStore(emitter_history_next, ivec3(p_pixel, 3), p_surface);
+}
+
+float di_emitter_point_geometric(RaySceneTriangleEmitter p_emitter, vec3 p_point, vec3 p_vertex, vec3 p_normal) {
+	vec3 v0 = di_emitter_to_view(p_emitter.v0);
+	vec3 v1 = di_emitter_to_view(p_emitter.v1);
+	vec3 v2 = di_emitter_to_view(p_emitter.v2);
+	vec3 light_normal = cross(v2 - v0, v1 - v0);
+	float normal_length = length(light_normal);
+	light_normal = normal_length > 0.0 ? light_normal / normal_length : vec3(0.0, 0.0, 1.0);
+	vec3 rel = p_point - p_vertex;
+	float distance_sq = dot(rel, rel);
+	if (!(distance_sq > 1e-12)) {
+		return 0.0;
+	}
+	vec3 to_light = rel * inversesqrt(distance_sq);
+	if (dot(p_normal, to_light) <= 0.0) {
+		return 0.0;
+	}
+	float cos_light = dot(light_normal, -to_light);
+	if ((ray_scene_materials.data[p_emitter.material].flags & RAY_SCENE_MATERIAL_TWO_SIDED) != 0u) {
+		cos_light = abs(cos_light);
+	}
+	return cos_light > 0.0 ? min(cos_light / max(distance_sq, 1e-8), 60000.0) * di_emitter_window(p_emitter, sqrt(distance_sq)) : 0.0;
 }
 
 vec2 di_emitter_uv_at(RaySceneTriangleEmitter p_emitter, vec3 p_point) {
@@ -1259,10 +1287,10 @@ void di_emitter_accumulate(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	float held_geometric = 0.0;
 	float held_hit = 1.0;
 	bool merge = false;
-	if (params.history_valid != 0u) {
+	if (has_reprojected) {
 		uvec4 header = uvec4(0u);
 		uvec4 surface = uvec4(0u);
-		if (di_emitter_history_valid(p_pixel, p_vertex, p_normal, header, surface)) {
+		if (di_emitter_history_valid(reprojected_pixel, p_vertex, p_normal, header, surface)) {
 			held_index = header.x;
 			held_instance = header.z;
 			held_age = header.y & 0xFFu;
@@ -1283,23 +1311,10 @@ void di_emitter_accumulate(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 							atomicAdd(emitter_reuse_counters.instance_mismatch, 1u);
 						}
 					}
-					vec4 held_vec = di_emitter_history_load(p_pixel, 1);
+					vec4 held_vec = di_emitter_history_load(reprojected_pixel, 1);
 					held_point = (inverse(params.prev_view_from_view) * vec4(held_vec.xyz, 1.0)).xyz;
-					vec3 v0 = di_emitter_to_view(emitter.v0);
-					vec3 v1 = di_emitter_to_view(emitter.v1);
-					vec3 v2 = di_emitter_to_view(emitter.v2);
-					vec3 light_normal = cross(v2 - v0, v1 - v0);
-					float normal_length = length(light_normal);
-					light_normal = normal_length > 0.0 ? light_normal / normal_length : vec3(0.0, 0.0, 1.0);
-					vec3 rel = held_point - p_vertex;
-					float distance_sq = dot(rel, rel);
-					vec3 to_light = distance_sq > 1e-12 ? rel * inversesqrt(distance_sq) : vec3(0.0);
-					float cos_light = dot(light_normal, -to_light);
-					if ((ray_scene_materials.data[emitter.material].flags & RAY_SCENE_MATERIAL_TWO_SIDED) != 0u) {
-						cos_light = abs(cos_light);
-					}
-					held_geometric = cos_light > 0.0 ? min(cos_light / max(distance_sq, 1e-8), 60000.0) * di_emitter_window(emitter, sqrt(distance_sq)) : 0.0;
-					held_color = di_emitter_history_load(p_pixel, 2).rgb;
+					held_geometric = di_emitter_point_geometric(emitter, held_point, p_vertex, p_normal);
+					held_color = di_emitter_history_load(reprojected_pixel, 2).rgb;
 					held_target = di_emitter_target(held_color, held_geometric);
 					held_m = min(uintBitsToFloat(surface.z), 20.0);
 					held_hit = di_emitter_hit_fraction(surface);
@@ -1348,7 +1363,7 @@ void di_emitter_accumulate(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 bool di_emitter_hold(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	uvec4 header = uvec4(0u);
 	uvec4 surface = uvec4(0u);
-	if (!di_emitter_history_valid(p_pixel, p_vertex, p_normal, header, surface)) {
+	if (!has_reprojected || !di_emitter_history_valid(reprojected_pixel, p_vertex, p_normal, header, surface)) {
 		return false;
 	}
 	uint index = header.x;
@@ -1363,10 +1378,13 @@ bool di_emitter_hold(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	if (emitter.instance != instance) {
 		return false;
 	}
-	vec4 held_vec = di_emitter_history_load(p_pixel, 1);
-	vec4 held_tail = di_emitter_history_load(p_pixel, 2);
+	vec4 held_vec = di_emitter_history_load(reprojected_pixel, 1);
+	vec4 held_tail = di_emitter_history_load(reprojected_pixel, 2);
 	vec3 point = (inverse(params.prev_view_from_view) * vec4(held_vec.xyz, 1.0)).xyz;
-	float geometric = held_vec.w;
+	float geometric = di_emitter_point_geometric(emitter, point, p_vertex, p_normal);
+	if (!(geometric > 0.0)) {
+		return false;
+	}
 	float mass = uintBitsToFloat(surface.z);
 	float held_m = min(mass, 20.0);
 	float next_mass = min(held_m + 1.0, 21.0);
@@ -1380,7 +1398,7 @@ bool di_emitter_hold(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	uint age = min((header.y & 0xFFu) + 1u, 0xFFu);
 	float damp = held_tail.w;
 	uvec4 next_header = uvec4(header.x, age | 0x100u, header.z, floatBitsToUint(target));
-	uvec4 next_surface = uvec4(surface.x, surface.y, floatBitsToUint(next_mass), floatBitsToUint(hit));
+	uvec4 next_surface = uvec4(packSnorm2x16(di_oct_encode(p_normal)), floatBitsToUint(-p_vertex.z), floatBitsToUint(next_mass), floatBitsToUint(hit));
 	di_emitter_history_store(p_pixel, next_header, vec4(point, geometric), vec4(color, damp), next_surface);
 	di_emitter_write(p_pixel, point, color * hit, geometric);
 	imageStore(record_image, ivec3(p_pixel, int(params.tail_samples + 1u)), uvec4(DI_EMITTER_MARK, floatBitsToUint(float(params.tail_samples + 1u) * damp), 0u, 0u));
