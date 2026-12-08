@@ -114,15 +114,15 @@ float XeGTAO_PackEdges(vec4 edgesLRTB) {
 }
 
 float XeGTAO_FastSqrt(float x) {
-	return intBitsToFloat(0x1fbd1df5 + (floatBitsToInt(x) >> 1));
+	return x <= 0.0 ? 0.0 : intBitsToFloat(0x1fbd1df5 + (floatBitsToInt(x) >> 1));
 }
 
 float XeGTAO_FastACos(float inX) {
 	const float PI = 3.141593;
 	const float HALF_PI = 1.570796;
-	float x = abs(inX);
+	float x = clamp(abs(inX), 0.0, 1.0);
 	float res = -0.156583 * x + HALF_PI;
-	res *= XeGTAO_FastSqrt(1.0 - x);
+	res *= XeGTAO_FastSqrt(max(0.0, 1.0 - x));
 	return (inX >= 0.0) ? res : PI - res;
 }
 
@@ -250,7 +250,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 			float signNorm = sign(dot(orthoDirectionVec, projectedNormalVec));
 
 			float projectedNormalVecLength = length(projectedNormalVec);
-			float cosNorm = clamp(dot(projectedNormalVec, viewVec) / projectedNormalVecLength, 0.0, 1.0);
+			float cosNorm = clamp(dot(projectedNormalVec, viewVec) / max(projectedNormalVecLength, 1e-6), 0.0, 1.0);
 
 			float n = signNorm * XeGTAO_FastACos(cosNorm);
 
@@ -291,16 +291,16 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 				float sampleDist0 = length(sampleDelta0);
 				float sampleDist1 = length(sampleDelta1);
 
-				vec3 sampleHorizonVec0 = sampleDelta0 / sampleDist0;
-				vec3 sampleHorizonVec1 = sampleDelta1 / sampleDist1;
+				vec3 sampleHorizonVec0 = sampleDelta0 / max(sampleDist0, 1e-6);
+				vec3 sampleHorizonVec1 = sampleDelta1 / max(sampleDist1, 1e-6);
 
 				float falloffBase0 = length(vec3(sampleDelta0.x, sampleDelta0.y, sampleDelta0.z * (1.0 + thinOccluderCompensation)));
 				float falloffBase1 = length(vec3(sampleDelta1.x, sampleDelta1.y, sampleDelta1.z * (1.0 + thinOccluderCompensation)));
 				float weight0 = clamp(falloffBase0 * falloffMul + falloffAdd, 0.0, 1.0);
 				float weight1 = clamp(falloffBase1 * falloffMul + falloffAdd, 0.0, 1.0);
 
-				float shc0 = dot(sampleHorizonVec0, viewVec);
-				float shc1 = dot(sampleHorizonVec1, viewVec);
+				float shc0 = clamp(dot(sampleHorizonVec0, viewVec), -1.0, 1.0);
+				float shc1 = clamp(dot(sampleHorizonVec1, viewVec), -1.0, 1.0);
 
 				shc0 = mix(lowHorizonCos0, shc0, weight0);
 				shc1 = mix(lowHorizonCos1, shc1, weight1);
@@ -311,6 +311,8 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 			projectedNormalVecLength = mix(projectedNormalVecLength, 1.0, 0.05);
 
+			horizonCos0 = clamp(horizonCos0, -1.0, 1.0);
+			horizonCos1 = clamp(horizonCos1, -1.0, 1.0);
 			float h0 = -XeGTAO_FastACos(horizonCos1);
 			float h1 = XeGTAO_FastACos(horizonCos0);
 
@@ -328,11 +330,11 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 #endif
 		}
 		visibility /= sliceCount;
-		visibility = pow(visibility, consts.FinalValuePower);
+		visibility = pow(max(0.0, visibility), consts.FinalValuePower);
 		visibility = max(0.03, visibility);
 
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
-		bentNormal = normalize(bentNormal);
+		bentNormal = dot(bentNormal, bentNormal) > 1e-8 ? normalize(bentNormal) : viewspaceNormal;
 #endif
 	}
 
@@ -383,7 +385,7 @@ void XeGTAO_AddSample(AOTermType ssaoValue, float edgeValue, inout AOTermType su
 uint XeGTAO_Output(AOTermType outputValue, const bool finalApply) {
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
 	float visibility = outputValue.w * ((finalApply) ? (float(XE_GTAO_OCCLUSION_TERM_SCALE)) : (1.0));
-	vec3 bentNormal = normalize(outputValue.xyz);
+	vec3 bentNormal = dot(outputValue.xyz, outputValue.xyz) > 1e-8 ? normalize(outputValue.xyz) : vec3(0.0, 0.0, -1.0);
 	return XeGTAO_EncodeVisibilityBentNormal(visibility, bentNormal);
 #else
 	outputValue *= (finalApply) ? (float(XE_GTAO_OCCLUSION_TERM_SCALE)) : (1.0);
