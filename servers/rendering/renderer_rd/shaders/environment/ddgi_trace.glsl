@@ -148,6 +148,13 @@ vec3 origin_surfel_position = vec3(0.0);
 vec3 origin_surfel_normal = vec3(0.0, 1.0, 0.0);
 #endif
 
+#ifdef MODE_RTGI
+#define RAY_SCENE_SHADE_NEAR_ORIGIN
+vec3 origin_receiver_position = vec3(0.0);
+vec3 origin_receiver_normal = vec3(0.0, 1.0, 0.0);
+vec3 origin_receiver_view = vec3(0.0, 1.0, 0.0);
+#endif
+
 #define RAY_SCENE_SHADE_MAX_DISTANCE ddgi.max_distance
 #define RAY_SCENE_SHADE_BOUNCE_ENERGY params.bounce_energy
 #define RAY_SCENE_SHADE_EMISSION_EXPOSURE params.emission_exposure
@@ -827,8 +834,12 @@ void main() {
 	float footprint;
 	vec3 geometric_view = rtgi_geometric_normal(pixel, view_position, shading_normal_view, footprint);
 	vec3 offset_normal = dot(geometric_view, shading_normal_view) > 0.7 ? normalize(to_world * geometric_view) : normal;
-	vec3 anchor_position = to_world * view_position + ray_scene.camera_to_anchor;
+	vec3 world_position = to_world * view_position;
+	vec3 anchor_position = world_position + ray_scene.camera_to_anchor;
 	vec3 origin = anchor_position + offset_normal * rtgi_origin_offset(view_distance, anchor_position, footprint);
+	origin_receiver_position = anchor_position;
+	origin_receiver_normal = normal;
+	origin_receiver_view = view_distance > 1e-6 ? -(world_position / view_distance) : normal;
 
 	vec2 u = rtgi_rand2(uvec2(trace_pixel), rtgi.frame, RTGI_RNG_DIRECTION, rtgi.seed);
 	vec3 direction = rtgi_cosine_direction(normal, u);

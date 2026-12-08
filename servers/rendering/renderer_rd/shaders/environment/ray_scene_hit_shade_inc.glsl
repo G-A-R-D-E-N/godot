@@ -39,10 +39,17 @@ vec4 shade_hit(vec3 p_origin, vec3 p_direction, RaySceneHit hit, uint p_seed) {
 		} else {
 			bounce = surfel_eval_irradiance(lookup.sh_r, lookup.sh_g, lookup.sh_b, normal);
 		}
-#else
+#elif defined(RAY_SCENE_SHADE_NEAR_ORIGIN)
+		float spacing = ddgi.levels[0].spacing;
+		near_origin = (1.0 - smoothstep(spacing, spacing * 2.0, hit.t)) * (1.0 - smoothstep(spacing * 0.4, spacing, max(dot(position - origin_receiver_position, origin_receiver_normal), 0.0)));
+		if (near_origin > 0.0) {
+			bounce = near_origin * ddgi_sample_direction(origin_receiver_position - ray_scene.camera_to_anchor, origin_receiver_normal, origin_receiver_view, normal, 0.0, DDGI_NO_VIEW_LIMIT).rgb;
+		}
 		if (near_origin < 1.0) {
 			bounce += (1.0 - near_origin) * ddgi_sample_direction(position - ray_scene.camera_to_anchor, normal, -p_direction, normal, 0.0, hit.t * 0.5).rgb;
 		}
+#else
+		bounce = ddgi_sample_direction(position - ray_scene.camera_to_anchor, normal, -p_direction, normal, 0.0, hit.t * 0.5).rgb;
 #endif
 		irradiance += bounce * RAY_SCENE_SHADE_BOUNCE_ENERGY;
 	}
