@@ -785,6 +785,7 @@ void main() {
 	if (params.count != 0u && has_history) {
 		atomicAdd(counters.history_accepted, 1u);
 	}
+	float rest_history = rest_accum.a;
 
 	vec3 anchored = relative + ray_scene.camera_to_anchor;
 	if (params.count != 0u) {
@@ -1136,12 +1137,12 @@ void main() {
 #ifdef EXTERNAL_ENTRIES
 	for (uint k = 0u; k < tail_count; k++) {
 		float visible = 1.0;
-		if (tail_rays[k] > 0.0 && (params.reference != 0u || params.tail_visibility != 0u || rest_accum.a <= 0.0)) {
-			visible = tail_hits[k] / tail_rays[k];
-		} else if (tail_seen[k]) {
+		if (tail_rays[k] > 0.0 || tail_seen[k]) {
 			DirectLamp lamp = direct_lamps.data[tail_slot[k]];
 			vec3 mean_color = vec3(lamp.mean_r, lamp.mean_g, lamp.mean_b);
-			visible = dot(rest_mean, mean_color) / max(mean_color.r + mean_color.g + mean_color.b, 1e-6);
+			float mean_sum = mean_color.r + mean_color.g + mean_color.b;
+			bool own_rays = tail_rays[k] > 0.0 && (params.reference != 0u || params.tail_visibility != 0u || rest_history <= 0.0 || mean_sum <= 1e-6);
+			visible = own_rays ? tail_hits[k] / tail_rays[k] : dot(rest_mean, mean_color) / max(mean_sum, 1e-6);
 		}
 #ifdef TRACE_QUARTER
 		imageStore(slot_image, ivec3(at, int(own_limit + k)), vec4(tail_seen[k] ? float(tail_slot[k]) / 65535.0 : 0.0));
