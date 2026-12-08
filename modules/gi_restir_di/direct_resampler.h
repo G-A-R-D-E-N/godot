@@ -139,8 +139,7 @@ public:
 		uint32_t emitter_clamp_pad2;
 		float reuse_normal;
 		float reuse_depth;
-		uint32_t reuse_pad_a;
-		uint32_t reuse_pad_b;
+		float jitter_delta[2];
 		uint32_t emitter_room_pick;
 		uint32_t emitter_room_pad0;
 		uint32_t emitter_room_pad1;

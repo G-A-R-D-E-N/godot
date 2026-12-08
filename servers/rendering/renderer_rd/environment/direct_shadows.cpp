@@ -891,7 +891,7 @@ RID DirectShadows::get_factors(const Ref<RenderSceneBuffersRD> &p_render_buffers
 	return p_render_buffers->get_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_FACTORS);
 }
 
-bool DirectShadows::get_history(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint64_t p_table_generation, RID &r_slots, RID &r_factors, Transform3D &r_camera, Projection &r_projection, RID &r_guide) const {
+bool DirectShadows::get_history(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint64_t p_table_generation, RID &r_slots, RID &r_factors, Transform3D &r_camera, Projection &r_projection, Vector2 &r_jitter, RID &r_guide) const {
 	if (!p_render_buffers->has_custom_data(RB_SCOPE_DIRECT_SHADOWS) || !p_render_buffers->has_texture(RB_SCOPE_DIRECT_SHADOWS, RB_DIRECT_FACTORS)) {
 		return false;
 	}
@@ -906,6 +906,7 @@ bool DirectShadows::get_history(const Ref<RenderSceneBuffersRD> &p_render_buffer
 	r_factors = get_factors(p_render_buffers);
 	r_camera = viewport->last_camera;
 	r_projection = viewport->last_projection;
+	r_jitter = viewport->last_jitter;
 	StringName guide = viewport->flip ? RB_DIRECT_GUIDE_OTHER : RB_DIRECT_GUIDE;
 	if (viewport->guide_full) {
 		guide = RB_DIRECT_GUIDE_FULL;

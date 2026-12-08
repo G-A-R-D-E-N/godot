@@ -75,7 +75,6 @@ public:
 		uint32_t head_entries = 0;
 		uint32_t tail_samples = 0;
 		uint32_t tail_visibility = 0;
-		Vector2 jitter;
 	};
 
 	struct Settings {
@@ -297,7 +296,7 @@ public:
 	bool process(const FrameInput &p_input, DirectLightTable &p_table);
 	RID get_lamp_buffer() const { return lamp_buffer; }
 	RID get_exclude_buffer() const { return exclude_buffer; }
-	bool get_history(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint64_t p_table_generation, RID &r_slots, RID &r_factors, Transform3D &r_camera, Projection &r_projection, RID &r_guide) const;
+	bool get_history(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint64_t p_table_generation, RID &r_slots, RID &r_factors, Transform3D &r_camera, Projection &r_projection, Vector2 &r_jitter, RID &r_guide) const;
 	RID get_resampled_dummy() const { return resampled_dummy; }
 	RID get_lamp_dummy() const { return lamp_dummy; }
 	RID get_slots(const Ref<RenderSceneBuffersRD> &p_render_buffers) const;

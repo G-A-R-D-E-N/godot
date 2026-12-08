@@ -459,7 +459,7 @@ bool find_history(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal, vec3 p_view, out 
 	if (prev_clip.w <= 0.0) {
 		return false;
 	}
-	r_pixel = ivec2(floor((prev_clip.xy / prev_clip.w * 0.5 + 0.5) * vec2(params.size)));
+	r_pixel = ivec2(floor((prev_clip.xy / prev_clip.w * 0.5 + 0.5) * vec2(params.size) - params.jitter_delta));
 	if (any(lessThan(r_pixel, ivec2(0))) || any(greaterThanEqual(r_pixel, params.size))) {
 		return false;
 	}
