@@ -750,12 +750,17 @@ float media_spot_shadow(uint li, vec3 p) {
 		return 1.0;
 	}
 	vec4 splane = spot_lights.data[li].shadow_matrix * vec4(p, 1.0);
-	splane.z -= spot_lights.data[li].shadow_bias;
+	splane.z += spot_lights.data[li].shadow_bias;
 	float safe_w = abs(splane.w) > 1e-6 ? splane.w : (splane.w >= 0.0 ? 1e-6 : -1e-6);
 	splane /= safe_w;
 	vec3 pos = vec3(splane.xy * spot_lights.data[li].atlas_rect.zw + spot_lights.data[li].atlas_rect.xy, splane.z);
 	float depth = textureLod(sampler2D(shadow_atlas, linear_sampler), pos.xy, 0.0).r;
-	return mix(1.0 - spot_lights.data[li].shadow_opacity, 1.0, exp(min(0.0, (pos.z - depth)) / spot_lights.data[li].inv_radius * MEDIA_SHADOW_FADE));
+	float z_far = 1.0 / max(spot_lights.data[li].inv_radius, 1e-6);
+	float z_near = min(0.025, z_far);
+	float z_diff = z_far - z_near;
+	float sample_dist = z_near * z_far / max(z_near + clamp(pos.z, 0.0, 1.0) * z_diff, 1e-6);
+	float occluder_dist = z_near * z_far / max(z_near + clamp(depth, 0.0, 1.0) * z_diff, 1e-6);
+	return mix(1.0 - spot_lights.data[li].shadow_opacity, 1.0, exp(min(0.0, occluder_dist - sample_dist) * MEDIA_SHADOW_FADE));
 }
 
 float media_area_shadow(uint li, vec3 p) {
@@ -993,13 +998,13 @@ vec3 media_sun_shadow(uint i, vec3 p) {
 		vec4 v = vec4(p, 1.0);
 		vec4 coord;
 		float z_range;
-		if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
+		if (depth_z < directional_lights.data[i].shadow_split_offsets.x || directional_lights.data[i].shadow_split_offsets.y <= 0.0) {
 			coord = directional_lights.data[i].shadow_matrix1 * v;
 			z_range = directional_lights.data[i].shadow_z_range.x;
-		} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
+		} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y || directional_lights.data[i].shadow_split_offsets.z <= 0.0) {
 			coord = directional_lights.data[i].shadow_matrix2 * v;
 			z_range = directional_lights.data[i].shadow_z_range.y;
-		} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
+		} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z || directional_lights.data[i].shadow_split_offsets.w <= 0.0) {
 			coord = directional_lights.data[i].shadow_matrix3 * v;
 			z_range = directional_lights.data[i].shadow_z_range.z;
 		} else {
@@ -1009,7 +1014,7 @@ vec3 media_sun_shadow(uint i, vec3 p) {
 		coord /= coord.w;
 		float depth = textureLod(sampler2D(directional_shadow_atlas, linear_sampler), coord.xy, 0.0).r;
 		float lit = exp(min(0.0, coord.z - depth) * z_range * MEDIA_SUN_SHADOW_FADE);
-		lit = mix(lit, 1.0, smoothstep(directional_lights.data[i].fade_from, directional_lights.data[i].fade_to, p.z));
+		lit = mix(lit, 1.0, smoothstep(-directional_lights.data[i].fade_from, -directional_lights.data[i].fade_to, depth_z));
 		shadow = vec3(mix(1.0 - directional_lights.data[i].shadow_opacity, 1.0, lit));
 	}
 	if (directional_lights.data[i].cloud_shadow_strength > 0.0) {
