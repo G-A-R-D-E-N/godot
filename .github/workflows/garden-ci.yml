@@ -42,6 +42,7 @@ jobs:
       pull-requests: read
     outputs:
       build: ${{ steps.scope.outputs.build }}
+      linux_runner: ${{ steps.runner_pick.outputs.linux_runner }}
     steps:
       - id: scope
         env:
@@ -63,6 +64,27 @@ jobs:
             fi
           fi
           echo "build=$build" >> "$GITHUB_OUTPUT"
+      - name: Choose Linux runner (Colab if idle, else spill to GitHub)
+        id: runner_pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          USE_COLAB: ${{ vars.USE_COLAB_RUNNER }}
+          EVENT_NAME: ${{ github.event_name }}
+          IS_SAME_REPO: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          runner="ubuntu-24.04"
+          if [ "$USE_COLAB" = "true" ] && [ "$IS_SAME_REPO" = "true" ]; then
+            if idle=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runners" \
+              --jq '[.runners[] | select(.status=="online" and .busy==false and (.labels | map(.name) | index("colab-linux")))] | length' 2>/dev/null); then
+              if [ "${idle:-0}" -gt 0 ]; then
+                runner="colab-linux"
+              fi
+            elif (( GITHUB_RUN_ID % 4 == 0 )); then
+              runner="colab-linux"
+            fi
+          fi
+          echo "Selected Linux runner: $runner"
+          echo "linux_runner=$runner" >> "$GITHUB_OUTPUT"
 
   static-checks:
     name: Static checks
@@ -156,7 +178,7 @@ jobs:
     name: Linux editor (double, Mono)
     needs: editor-build-scope
     if: ${{ needs.editor-build-scope.outputs.build == 'true' }}
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.USE_COLAB_RUNNER == 'true' && 'colab-linux' || 'ubuntu-24.04' }}
+    runs-on: ${{ needs.editor-build-scope.outputs.linux_runner || 'ubuntu-24.04' }}
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
