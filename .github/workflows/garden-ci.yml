@@ -156,7 +156,7 @@ jobs:
     name: Linux editor (double, Mono)
     needs: editor-build-scope
     if: ${{ needs.editor-build-scope.outputs.build == 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.USE_COLAB_RUNNER == 'true' && 'colab-linux' || 'ubuntu-24.04' }}
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
