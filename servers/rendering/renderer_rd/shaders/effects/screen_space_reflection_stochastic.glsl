@@ -324,9 +324,16 @@ void main() {
 		return;
 	}
 
-	vec3 geom_normal = normalize(compute_geometric_normal(pixel_pos, screen_pos.z, origin, 0.5));
-	vec3 pos = origin + geom_normal * (1.0 - pow(clamp(dot(normal, geom_normal), 0.0, 1.0), 8.0));
+	vec3 geom_normal_raw = compute_geometric_normal(pixel_pos, screen_pos.z, origin, 0.5);
+	vec3 geom_normal = dot(geom_normal_raw, geom_normal_raw) > 1e-12 ? normalize(geom_normal_raw) : normal;
+	float view_depth = params.orthogonal ? 1.0 : max(-origin.z, 1e-3);
+	float normal_bias = max(view_depth * 0.002, 0.005) * (1.0 + 4.0 * (1.0 - pow(clamp(dot(normal, geom_normal), 0.0, 1.0), 8.0)));
+	if (!params.orthogonal) {
+		normal_bias = min(normal_bias, view_depth * 0.25);
+	}
+	vec3 pos = origin + geom_normal * normal_bias;
 	vec3 ray_screen_pos = compute_screen_pos(pos);
+	vec2 source_size = vec2(textureSize(source_color, 0));
 	vec3 view_dir = params.orthogonal ? vec3(0.0, 0.0, -1.0) : normalize(pos - scene_data.eye_offset[params.view_index].xyz);
 	float alpha = max(roughness * roughness, 1e-4);
 	float n_dot_v = max(dot(normal, -view_dir), 1e-4);
@@ -388,10 +395,15 @@ void main() {
 		if (confidence > 0.0) {
 			hit_vector = hit_pos - origin;
 			vec4 hit_reprojected = scene_data.reprojection[params.view_index] * vec4(cur_screen_pos.xy * 2.0 - 1.0, hit_depth, 1.0);
-			if (params.validate_source && !params.orthogonal && !source_sample_valid(source_color, hit_reprojected, -hit_pos.z, vec2(params.screen_size))) {
+			vec2 previous_uv = hit_reprojected.w > 0.0 ? (hit_reprojected.xy / hit_reprojected.w * 0.5 + 0.5) : vec2(-1.0);
+			bool valid = hit_reprojected.w > 0.0 && all(greaterThanEqual(previous_uv, vec2(0.0))) && all(lessThanEqual(previous_uv, vec2(1.0)));
+			if (valid && params.validate_source && !params.orthogonal) {
+				valid = source_sample_valid(source_color, hit_reprojected, -hit_pos.z, source_size);
+			}
+			if (!valid) {
 				radiance = vec4(0.0, 0.0, 0.0, REJECTED_CONFIDENCE);
 			} else {
-				radiance = vec4(textureLod(source_color, hit_reprojected.xy / hit_reprojected.w * 0.5 + 0.5, params.source_mip).rgb, confidence);
+				radiance = vec4(textureLod(source_color, previous_uv, params.source_mip).rgb, confidence);
 			}
 		}
 
