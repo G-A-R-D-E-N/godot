@@ -1136,7 +1136,7 @@ void main() {
 #ifdef EXTERNAL_ENTRIES
 	for (uint k = 0u; k < tail_count; k++) {
 		float visible = 1.0;
-		if (tail_rays[k] > 0.0) {
+		if (tail_rays[k] > 0.0 && (params.reference != 0u || params.tail_visibility != 0u || rest_accum.a <= 0.0)) {
 			visible = tail_hits[k] / tail_rays[k];
 		} else if (tail_seen[k]) {
 			DirectLamp lamp = direct_lamps.data[tail_slot[k]];
