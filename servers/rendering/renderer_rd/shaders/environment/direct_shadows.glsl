@@ -240,8 +240,8 @@ float surface_response(vec3 p_to_light, vec3 p_normal, vec3 p_view, float p_roug
 	d = alpha2 / (PI * d * d);
 	float k = alpha * 0.5;
 	float g = 0.25 / ((n_dot_l * (1.0 - k) + k) * (n_dot_v * (1.0 - k) + k));
-	float f = 0.04 + 0.96 * pow(1.0 - v_dot_h, 5.0);
-	return n_dot_l * (1.0 / PI + d * g * f * p_specular);
+	float f = 0.06 + 0.94 * pow(1.0 - v_dot_h, 5.0);
+	return n_dot_l * (0.18 / PI + d * g * f * p_specular);
 }
 
 vec3 rest_sample(uint p_pick, float p_visible) {
