@@ -205,7 +205,7 @@ void LightStorage::_light_initialize(RID p_light, RSE::LightType p_type) {
 	light.param[RSE::LIGHT_PARAM_ENERGY] = 1.0;
 	light.param[RSE::LIGHT_PARAM_INDIRECT_ENERGY] = 1.0;
 	light.param[RSE::LIGHT_PARAM_VOLUMETRIC_FOG_ENERGY] = 1.0;
-	light.param[RSE::LIGHT_PARAM_SPECULAR] = 0.5;
+	light.param[RSE::LIGHT_PARAM_SPECULAR] = (p_type == RSE::LIGHT_AREA) ? 1.0 : 0.5;
 	light.param[RSE::LIGHT_PARAM_RANGE] = 1.0;
 	light.param[RSE::LIGHT_PARAM_SIZE] = 0.0;
 	light.param[RSE::LIGHT_PARAM_ATTENUATION] = 1.0;
@@ -1331,7 +1331,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 		light_data.color[0] = linear_col.r * energy;
 		light_data.color[1] = linear_col.g * energy;
 		light_data.color[2] = linear_col.b * energy;
-		light_data.specular_amount = light->param[RSE::LIGHT_PARAM_SPECULAR] * 2.0;
+		light_data.specular_amount = (type == RSE::LIGHT_AREA) ? light->param[RSE::LIGHT_PARAM_SPECULAR] : (light->param[RSE::LIGHT_PARAM_SPECULAR] * 2.0);
 		light_data.volumetric_fog_energy = light->param[RSE::LIGHT_PARAM_VOLUMETRIC_FOG_ENERGY];
 		light_data.bake_mode = light->bake_mode;
 
@@ -1372,9 +1372,11 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			if (light->area_normalize_energy) {
 				// normalization to make larger lights output same amount of light as smaller lights with same energy
 				float surface_area = area_size.x * area_size.y;
-				light_data.color[0] /= surface_area;
-				light_data.color[1] /= surface_area;
-				light_data.color[2] /= surface_area;
+				if (surface_area > 0.0f) {
+					light_data.color[0] /= surface_area;
+					light_data.color[1] /= surface_area;
+					light_data.color[2] /= surface_area;
+				}
 			}
 		}
 		light_data.mask = light->cull_mask;

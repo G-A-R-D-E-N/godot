@@ -364,10 +364,19 @@ half sample_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec3 coord, flo
 }
 
 half sample_omni_pcf_shadow(texture2D shadow, float blur_scale, vec2 coord, vec4 uv_rect, vec2 flip_offset, float depth, float taa_frame_count) {
+	bool single_hemisphere = flip_offset == vec2(0.0);
+	vec2 half_texel = scene_data_block.data.shadow_atlas_pixel_size * 0.5;
+	vec2 tile_mid = uv_rect.xy + uv_rect.zw * 0.5;
+	vec2 clamp_min = min(uv_rect.xy + half_texel, tile_mid);
+	vec2 clamp_max = max(uv_rect.xy + uv_rect.zw - half_texel, tile_mid);
+
 	//if only one sample is taken, take it from the center
 	if (sc_soft_shadow_samples() == 0) {
 		vec2 pos = coord * 0.5 + 0.5;
 		pos = uv_rect.xy + pos * uv_rect.zw;
+		if (single_hemisphere) {
+			pos = clamp(pos, clamp_min, clamp_max);
+		}
 		return half(textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(pos, depth, 1.0)));
 	}
 
@@ -388,11 +397,13 @@ half sample_omni_pcf_shadow(texture2D shadow, float blur_scale, vec2 coord, vec4
 		vec2 sample_coord = coord + offset;
 
 		float sample_coord_length_squared = dot(sample_coord, sample_coord);
-		bool do_flip = sample_coord_length_squared > 1.0;
+		bool do_flip = !single_hemisphere && sample_coord_length_squared > 1.0;
 
 		if (do_flip) {
 			float len = sqrt(sample_coord_length_squared);
 			sample_coord = sample_coord * (2.0 / len - 1.0);
+		} else if (single_hemisphere && sample_coord_length_squared > 1.0) {
+			sample_coord *= inversesqrt(sample_coord_length_squared);
 		}
 
 		sample_coord = sample_coord * 0.5 + 0.5;
@@ -400,6 +411,8 @@ half sample_omni_pcf_shadow(texture2D shadow, float blur_scale, vec2 coord, vec4
 
 		if (do_flip) {
 			sample_coord += flip_offset;
+		} else if (single_hemisphere) {
+			sample_coord = clamp(sample_coord, clamp_min, clamp_max);
 		}
 		avg += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(sample_coord, depth, 1.0));
 	}
@@ -1222,22 +1235,24 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 	half light_length = max(half(0.0), dist);
 	half light_attenuation_raw = saturateHalf(get_omni_attenuation(light_length, area_lights.data[idx].inv_radius, area_lights.data[idx].attenuation));
-	half light_attenuation_ltc = saturateHalf(light_attenuation_raw * light_length * light_length); // solid angle already decreases by inverse square, so attenuation power is 2.0 by default -> subtract 2.0
+	half light_attenuation_ltc = saturateHalf(get_omni_attenuation(light_length, area_lights.data[idx].inv_radius, area_lights.data[idx].attenuation - 2.0));
 	half shadow = half(1.0);
 
 #ifndef SHADOWS_DISABLED
 	// Area light shadow.
 	if (light_attenuation_raw > HALF_FLT_MIN && area_lights.data[idx].shadow_opacity > 0.001) {
 		// there is a shadowmap
-		vec2 texel_size = scene_data_block.data.shadow_atlas_pixel_size;
+		vec2 half_texel = scene_data_block.data.shadow_atlas_pixel_size * 0.5;
 		vec4 base_uv_rect = area_lights.data[idx].atlas_rect;
-		base_uv_rect.xy += texel_size;
-		base_uv_rect.zw -= texel_size * 2.0;
+		vec2 tile_mid = base_uv_rect.xy + base_uv_rect.zw * 0.5;
+		vec2 clamp_min = min(base_uv_rect.xy + half_texel, tile_mid);
+		vec2 clamp_max = max(base_uv_rect.xy + base_uv_rect.zw - half_texel, tile_mid);
 
 		vec3 local_vert = (area_lights.data[idx].shadow_matrix * vec4(vertex, 1.0)).xyz;
 
-		float shadow_len = length(local_vert); //need to remember shadow len from here
-		vec3 shadow_dir = normalize(local_vert);
+		float shadow_len2 = dot(local_vert, local_vert);
+		float shadow_len = sqrt(shadow_len2);
+		vec3 shadow_dir = shadow_len2 > 1e-12 ? (local_vert * inversesqrt(shadow_len2)) : vec3(0.0, 0.0, -1.0);
 
 		vec3 local_normal = normalize(mat3(area_lights.data[idx].shadow_matrix) * vec3(normal));
 		vec3 normal_bias = local_normal * area_lights.data[idx].shadow_normal_bias * (1.0 - abs(dot(local_normal, shadow_dir)));
@@ -1274,16 +1289,17 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
 
 				vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
-
-				pos = normalize(pos);
+				pos.z = min(pos.z, 0.0);
+				float pos_len2 = dot(pos, pos);
+				pos = pos_len2 > 1e-12 ? (pos * inversesqrt(pos_len2)) : shadow_dir;
 
 				vec4 uv_rect = base_uv_rect;
 
-				pos.z = 1.0 + abs(pos.z);
+				pos.z = 1.0 - pos.z;
 				pos.xy /= pos.z;
 
 				pos.xy = pos.xy * 0.5 + 0.5;
-				pos.xy = uv_rect.xy + pos.xy * uv_rect.zw;
+				pos.xy = clamp(uv_rect.xy + pos.xy * uv_rect.zw, clamp_min, clamp_max);
 
 				float d = textureLod(sampler2D(shadow_atlas, SAMPLER_LINEAR_CLAMP), pos.xy, 0.0).r;
 				if (d > z_norm) {
@@ -1307,17 +1323,21 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				for (uint i = 0; i < sc_penumbra_shadow_samples(); i++) {
 					vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
 					vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
-
-					pos = normalize(pos);
-					pos = normalize(pos + normal_bias);
+					pos.z = min(pos.z, 0.0);
+					float pos_len2 = dot(pos, pos);
+					pos = pos_len2 > 1e-12 ? (pos * inversesqrt(pos_len2)) : shadow_dir;
+					pos += normal_bias;
+					pos.z = min(pos.z, 0.0);
+					float biased_len2 = dot(pos, pos);
+					pos = biased_len2 > 1e-12 ? (pos * inversesqrt(biased_len2)) : shadow_dir;
 
 					vec4 uv_rect = base_uv_rect;
 
-					pos.z = 1.0 + abs(pos.z);
+					pos.z = 1.0 - pos.z;
 					pos.xy /= pos.z;
 
 					pos.xy = pos.xy * 0.5 + 0.5;
-					pos.xy = uv_rect.xy + pos.xy * uv_rect.zw;
+					pos.xy = clamp(uv_rect.xy + pos.xy * uv_rect.zw, clamp_min, clamp_max);
 					shadow += half(textureProj(sampler2DShadow(shadow_atlas, shadow_sampler), vec4(pos.xy, z_norm, 1.0)));
 				}
 
@@ -1331,9 +1351,12 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		} else {
 			vec4 uv_rect = base_uv_rect;
 
-			vec3 shadow_sample = normalize(shadow_dir + normal_bias);
+			vec3 shadow_sample = shadow_dir + normal_bias;
+			shadow_sample.z = min(shadow_sample.z, 0.0);
+			float sample_len2 = dot(shadow_sample, shadow_sample);
+			shadow_sample = sample_len2 > 1e-12 ? (shadow_sample * inversesqrt(sample_len2)) : shadow_dir;
 
-			shadow_sample.z = 1.0 + abs(shadow_sample.z);
+			shadow_sample.z = 1.0 - shadow_sample.z;
 			vec2 pos = shadow_sample.xy / shadow_sample.z;
 			float depth = shadow_len - area_lights.data[idx].shadow_bias;
 			depth *= inv_center_range;
@@ -1446,23 +1469,26 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #ifndef SHADOWS_DISABLED
 		if (area_lights.data[idx].shadow_opacity > 0.001) {
 			// Redo shadowmapping, but shrink the model a bit to avoid artifacts.
-			vec2 texel_size = scene_data_block.data.shadow_atlas_pixel_size;
+			vec2 half_texel = scene_data_block.data.shadow_atlas_pixel_size * 0.5;
 			vec4 uv_rect = area_lights.data[idx].atlas_rect;
-			uv_rect.xy += texel_size;
-			uv_rect.zw -= texel_size * 2.0;
+			vec2 tile_mid = uv_rect.xy + uv_rect.zw * 0.5;
+			vec2 clamp_min = min(uv_rect.xy + half_texel, tile_mid);
+			vec2 clamp_max = max(uv_rect.xy + uv_rect.zw - half_texel, tile_mid);
 			vec3 local_vert = (area_lights.data[idx].shadow_matrix * vec4(vertex - vec3(normal) * area_lights.data[idx].transmittance_bias, 1.0)).xyz;
 
-			float shadow_len = length(local_vert); //need to remember shadow len from here
-			vec3 shadow_sample = normalize(local_vert);
+			float shadow_len = length(local_vert);
+			local_vert.z = min(local_vert.z, 0.0);
+			float local_len2 = dot(local_vert, local_vert);
+			vec3 shadow_sample = local_len2 > 1e-12 ? (local_vert * inversesqrt(local_len2)) : vec3(0.0, 0.0, -1.0);
 
-			shadow_sample.z = 1.0 + abs(shadow_sample.z);
+			shadow_sample.z = 1.0 - shadow_sample.z;
 			vec2 pos = shadow_sample.xy / shadow_sample.z;
 			float inv_center_range = area_lights.data[idx].cone_attenuation;
 			float depth = shadow_len * inv_center_range;
 			depth = 1.0 - depth;
 
 			pos = pos * 0.5 + 0.5;
-			pos = uv_rect.xy + pos * uv_rect.zw;
+			pos = clamp(uv_rect.xy + pos * uv_rect.zw, clamp_min, clamp_max);
 			float shadow_z = textureLod(sampler2D(shadow_atlas, SAMPLER_LINEAR_CLAMP), pos, 0.0).r;
 			transmittance_z = half((depth - shadow_z) / inv_center_range);
 		}
