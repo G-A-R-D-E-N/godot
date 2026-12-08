@@ -187,10 +187,14 @@ void main() {
 
 	// We skipped a level, so gather 16 closest samples now.
 
-	vec4 color = textureLod(source_color, (block_pos + vec2(1.0, 1.0)) * blur.source_pixel_size, 0.0);
-	color += textureLod(source_color, (block_pos + vec2(1.0, 3.0)) * blur.source_pixel_size, 0.0);
-	color += textureLod(source_color, (block_pos + vec2(3.0, 1.0)) * blur.source_pixel_size, 0.0);
-	color += textureLod(source_color, (block_pos + vec2(3.0, 3.0)) * blur.source_pixel_size, 0.0);
+	const vec2 tap_offsets[4] = vec2[4](vec2(1.0, 1.0), vec2(1.0, 3.0), vec2(3.0, 1.0), vec2(3.0, 3.0));
+	vec4 color = vec4(0.0);
+	for (int t = 0; t < 4; t++) {
+		vec4 sample_val = textureLod(source_color, (block_pos + tap_offsets[t]) * blur.source_pixel_size, 0.0);
+		bvec3 bad = bvec3(isnan(sample_val.r) || isinf(sample_val.r), isnan(sample_val.g) || isinf(sample_val.g), isnan(sample_val.b) || isinf(sample_val.b));
+		sample_val.rgb = mix(clamp(sample_val.rgb, vec3(0.0), vec3(65504.0)), vec3(0.0), bad);
+		color += sample_val;
+	}
 	frag_color = color * 0.25;
 
 	// Apply strength a second time since it usually gets added at each level.
@@ -203,9 +207,9 @@ void main() {
 	frag_color *= blur.glow_exposure;
 
 	float max_value = max(frag_color.r, max(frag_color.g, frag_color.b));
-	float feedback = max(smoothstep(blur.glow_hdr_threshold, blur.glow_hdr_threshold + blur.glow_hdr_scale, max_value), blur.glow_bloom);
+	float feedback = max(smoothstep(blur.glow_hdr_threshold, blur.glow_hdr_threshold + max(blur.glow_hdr_scale, 1e-5), max_value), blur.glow_bloom);
 
-	frag_color = min(frag_color * feedback, vec4(blur.glow_luminance_cap)) / blur.luminance_multiplier;
+	frag_color = min(max(frag_color * feedback, vec4(0.0)), vec4(blur.glow_luminance_cap)) / blur.luminance_multiplier;
 #endif // MODE_GLOW_GATHER_WIDE
 
 #ifdef MODE_GLOW_DOWNSAMPLE

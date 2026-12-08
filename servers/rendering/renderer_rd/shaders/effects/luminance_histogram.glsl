@@ -178,13 +178,20 @@ void main() {
 			}
 			log_target = shift == raw ? stepped : log_target + shift;
 			float target = luminance_adapt(exp2(log_target), params.adaptation, params.adaptation_pivot);
-			if (params.set_immediate != 0u || !(prev > 0.0)) {
-				result = clamp(target, params.min_luminance, params.max_luminance);
+			if (isnan(target)) {
+				target = params.min_luminance;
+			} else if (isinf(target)) {
+				target = target > 0.0 ? params.max_luminance : params.min_luminance;
+			} else {
+				target = clamp(target, params.min_luminance, params.max_luminance);
+			}
+			if (params.set_immediate != 0u || !(prev > 0.0) || isinf(prev)) {
+				result = target;
 			} else if (params.exponential != 0u) {
 				float rate = target > prev ? params.light_adjust : params.dark_adjust;
 				result = clamp(prev * exp2(log2(target / prev) * rate), params.min_luminance, params.max_luminance);
 			} else {
-				result = clamp(prev + (target - prev) * params.exposure_adjust, params.min_luminance, params.max_luminance);
+				result = clamp(prev + (target - prev) * clamp(params.exposure_adjust, 0.0, 1.0), params.min_luminance, params.max_luminance);
 			}
 			if (params.light_limit > 0.0 && prev > 0.0) {
 				result = max(min(result, prev * params.light_limit), params.min_luminance);

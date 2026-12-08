@@ -52,10 +52,14 @@ void main() {
 	if (all(lessThan(pos, params.source_size))) {
 #ifdef READ_TEXTURE
 		vec3 v = texelFetch(source_texture, pos, 0).rgb;
-		float lum = max(v.r, max(v.g, v.b));
+		float lum = 0.0;
+		if (!any(isnan(v))) {
+			lum = max(v.r, max(v.g, v.b));
+			lum = isinf(lum) ? (lum > 0.0 ? params.max_luminance : 0.0) : max(lum, 0.0);
+		}
 		if (params.highlight_limit > 0.0) {
 			float prev_avg = texelFetch(prev_luminance, ivec2(0, 0), 0).r;
-			if (prev_avg > 0.0) {
+			if (prev_avg > 0.0 && !isinf(prev_avg)) {
 				lum = min(lum, luminance_unadapt(prev_avg, params.adaptation, params.adaptation_pivot) * params.highlight_limit);
 			}
 		}
@@ -86,16 +90,20 @@ void main() {
 		float avg = tmp_data[0] * params.block_scale;
 		if (params.final_level != 0u) {
 			avg = luminance_adapt(avg, params.adaptation, params.adaptation_pivot);
+			avg = (isnan(avg) || isinf(avg)) ? params.min_luminance : clamp(avg, params.min_luminance, params.max_luminance);
 		}
 		pos /= ivec2(BLOCK_SIZE);
 #ifdef WRITE_LUMINANCE
 		float prev_lum = texelFetch(prev_luminance, ivec2(0, 0), 0).r; //1 pixel previous exposure
-		avg = clamp(prev_lum + (avg - prev_lum) * params.exposure_adjust, params.min_luminance, params.max_luminance);
-		if (params.light_limit > 0.0 && prev_lum > 0.0) {
-			avg = max(min(avg, prev_lum * params.light_limit), params.min_luminance);
-		}
-		if (params.hold != 0u && prev_lum > 0.0) {
-			avg = prev_lum;
+		bool prev_valid = prev_lum > 0.0 && !isnan(prev_lum) && !isinf(prev_lum);
+		if (prev_valid) {
+			avg = clamp(prev_lum + (avg - prev_lum) * clamp(params.exposure_adjust, 0.0, 1.0), params.min_luminance, params.max_luminance);
+			if (params.light_limit > 0.0) {
+				avg = max(min(avg, prev_lum * params.light_limit), params.min_luminance);
+			}
+			if (params.hold != 0u) {
+				avg = prev_lum;
+			}
 		}
 #endif
 		imageStore(dest_luminance, pos, vec4(avg));
