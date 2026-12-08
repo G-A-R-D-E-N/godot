@@ -79,6 +79,7 @@ private:
 		TONEMAP_FLAG_USE_NIGHT_VISION = (1 << 7),
 		TONEMAP_FLAG_AGX_LATE_SHOULDER = (1 << 8),
 		TONEMAP_FLAG_USE_LOCAL_EXPOSURE = (1 << 9),
+		TONEMAP_FLAG_COLOR_CORRECTION_TO_LINEAR = (1 << 10),
 		TONEMAP_FLAG_HIGHLIGHT_RANGE_SHIFT = 16,
 	};
 
@@ -103,7 +104,8 @@ private:
 		TONEMAP_MOBILE_FLAG_GLOW_MODE_SOFTLIGHT = (1 << 15),
 		TONEMAP_MOBILE_FLAG_GLOW_MODE_REPLACE = (1 << 16),
 		TONEMAP_MOBILE_FLAG_GLOW_MODE_MIX = (1 << 17),
-		TONEMAP_MOBILE_ADRENO_BUG = (1 << 18), // Needs to be last so we force the pipeline cache to specify specializations for all variants.
+		TONEMAP_MOBILE_FLAG_COLOR_CORRECTION_TO_LINEAR = (1 << 18),
+		TONEMAP_MOBILE_ADRENO_BUG = (1 << 19),
 	};
 
 	struct TonemapPushConstant {
@@ -226,6 +228,7 @@ public:
 
 		bool use_color_correction = false;
 		bool use_1d_color_correction = false;
+		bool color_correction_to_linear = false;
 		RID color_correction_texture;
 
 		bool use_fxaa = false;

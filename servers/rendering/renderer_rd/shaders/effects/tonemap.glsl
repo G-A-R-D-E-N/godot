@@ -84,6 +84,7 @@ local_exposure;
 #define FLAG_USE_NIGHT_VISION (1 << 7)
 #define FLAG_AGX_LATE_SHOULDER (1 << 8)
 #define FLAG_USE_LOCAL_EXPOSURE (1 << 9)
+#define FLAG_COLOR_CORRECTION_TO_LINEAR (1 << 10)
 
 #define LOCAL_LOG_MIN -20.0
 #define LOCAL_LOG_MAX 16.0
@@ -1080,9 +1081,9 @@ void main() {
 		if (bool(params.flags & FLAG_USE_COLOR_CORRECTION)) {
 			color.rgb = clamp(color.rgb, vec3(0.0), vec3(1.0));
 			color.rgb = apply_color_correction(color.rgb);
-			// When using color correction and  FLAG_CONVERT_TO_SRGB is false, there
-			// is no need to convert back to linear because the color correction
-			// texture sampling does this for us.
+			if (bool(params.flags & FLAG_COLOR_CORRECTION_TO_LINEAR)) {
+				color.rgb = srgb_to_linear(color.rgb);
+			}
 		} else if (!bool(params.flags & FLAG_CONVERT_TO_SRGB)) {
 			color.rgb = srgb_to_linear(color.rgb);
 		}

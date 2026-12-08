@@ -78,6 +78,7 @@ layout(constant_id = 14) const bool glow_mode_screen = false;
 layout(constant_id = 15) const bool glow_mode_softlight = false;
 layout(constant_id = 16) const bool glow_mode_replace = false;
 layout(constant_id = 17) const bool glow_mode_mix = false;
+layout(constant_id = 18) const bool color_correction_to_linear = false;
 
 layout(push_constant, std430) uniform Params {
 	vec3 bcs;
@@ -888,9 +889,9 @@ void main() {
 		if (use_color_correction) {
 			color.rgb = clamp(color.rgb, vec3(0.0), vec3(1.0));
 			color.rgb = apply_color_correction(color.rgb);
-			// When using color correction and convert_to_srgb is false, there
-			// is no need to convert back to linear because the color correction
-			// texture sampling does this for us.
+			if (color_correction_to_linear) {
+				color.rgb = srgb_to_linear(color.rgb);
+			}
 		} else if (!convert_to_srgb) {
 			color.rgb = srgb_to_linear(color.rgb);
 		}
