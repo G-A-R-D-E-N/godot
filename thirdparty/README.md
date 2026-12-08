@@ -1062,6 +1062,11 @@ Files extracted from upstream source:
 - `re-spirv.h`
 - `LICENSE`
 
+Patches:
+
+- `0001-dynamic-vector-ops.patch` (Garden: parse and optimize shaders that use
+  `OpVectorExtractDynamic`/`OpVectorInsertDynamic`; report each unsupported opcode once)
+
 
 ## rvo2
 
