@@ -34,7 +34,7 @@ vec3 integrate_edge_hill(vec3 p0, vec3 p1) {
 	float theta_sintheta = a / b;
 
 	if (x < 0.0) {
-		theta_sintheta = M_PI * inversesqrt(1.0 - x * x) - theta_sintheta; // original paper: 0.5*inversesqrt(max(1.0 - x*x, 1e-7)) - theta_sintheta
+		theta_sintheta = M_PI * inversesqrt(max(1.0 - x * x, 1e-7)) - theta_sintheta;
 	}
 	return theta_sintheta * cross(p0, p1);
 }
@@ -44,8 +44,18 @@ float integrate_edge(vec3 p_proj0, vec3 p_proj1, vec3 p0, vec3 p1) {
 	bool opposite_sides = dot(p_proj0, p_proj1) < -1.0 + epsilon;
 	if (opposite_sides) {
 		// calculate the point on the line p0 to p1 that is closest to the vertex (origin)
-		vec3 half_point_t = p0 + normalize(p1 - p0) * dot(p0, normalize(p0 - p1));
-		vec3 half_point = normalize(half_point_t);
+		vec3 edge = p1 - p0;
+		float edge_len2 = dot(edge, edge);
+		if (edge_len2 < 1e-12) {
+			return 0.0;
+		}
+		vec3 edge_dir = edge * inversesqrt(edge_len2);
+		vec3 half_point_t = p0 - edge_dir * dot(p0, edge_dir);
+		float half_len2 = dot(half_point_t, half_point_t);
+		if (half_len2 < 1e-12) {
+			return 0.0;
+		}
+		vec3 half_point = half_point_t * inversesqrt(half_len2);
 
 		// Note: "integrate_edge_hill(p_proj0, half_point).y + integrate_edge_hill(half_point, p_proj1).y" code inlined to work around Adreno 650/660 shader compiler bug. Keep in sync with "modules/lightmapper_rd/lm_area_lights_inc.glsl" and "integrate_edge_hill" method.
 		float theta_sintheta = 0.0;
@@ -58,7 +68,7 @@ float integrate_edge(vec3 p_proj0, vec3 p_proj1, vec3 p0, vec3 p1) {
 			float b = 3.45068 + (4.18814 + y) * y;
 			theta_sintheta = a / b;
 			if (x < 0.0) {
-				theta_sintheta = M_PI * inversesqrt(1.0 - x * x) - theta_sintheta; // original paper: 0.5*inversesqrt(max(1.0 - x*x, 1e-7)) - theta_sintheta
+				theta_sintheta = M_PI * inversesqrt(max(1.0 - x * x, 1e-7)) - theta_sintheta;
 			}
 		}
 		float aa = (theta_sintheta * cross(p_proj0, half_point)).y;
@@ -71,7 +81,7 @@ float integrate_edge(vec3 p_proj0, vec3 p_proj1, vec3 p0, vec3 p1) {
 			float b = 3.45068 + (4.18814 + y) * y;
 			theta_sintheta = a / b;
 			if (x < 0.0) {
-				theta_sintheta = M_PI * inversesqrt(1.0 - x * x) - theta_sintheta; // original paper: 0.5*inversesqrt(max(1.0 - x*x, 1e-7)) - theta_sintheta
+				theta_sintheta = M_PI * inversesqrt(max(1.0 - x * x, 1e-7)) - theta_sintheta;
 			}
 		}
 		float bb = (theta_sintheta * cross(half_point, p_proj1)).y;
@@ -87,7 +97,7 @@ float integrate_edge(vec3 p_proj0, vec3 p_proj1, vec3 p0, vec3 p1) {
 		float theta_sintheta = a / b;
 
 		if (x < 0.0) {
-			theta_sintheta = M_PI * inversesqrt(1.0 - x * x) - theta_sintheta; // original paper: 0.5*inversesqrt(max(1.0 - x*x, 1e-7)) - theta_sintheta
+			theta_sintheta = M_PI * inversesqrt(max(1.0 - x * x, 1e-7)) - theta_sintheta;
 		}
 		return (theta_sintheta * cross(p_proj0, p_proj1)).y;
 	}
@@ -141,10 +151,17 @@ float quad_solid_angle(vec3 L[4]) {
 	vec3 c2 = cross(L[1], L[2]);
 	vec3 c3 = cross(L[2], L[3]);
 	vec3 c4 = cross(L[3], L[0]);
-	vec3 n0 = normalize(c1);
-	vec3 n1 = normalize(c2);
-	vec3 n2 = normalize(c3);
-	vec3 n3 = normalize(c4);
+	float l1 = dot(c1, c1);
+	float l2 = dot(c2, c2);
+	float l3 = dot(c3, c3);
+	float l4 = dot(c4, c4);
+	if (min(min(l1, l2), min(l3, l4)) < 1e-12) {
+		return 0.0;
+	}
+	vec3 n0 = c1 * inversesqrt(l1);
+	vec3 n1 = c2 * inversesqrt(l2);
+	vec3 n2 = c3 * inversesqrt(l3);
+	vec3 n3 = c4 * inversesqrt(l4);
 	float g0 = acos(clamp(dot(-n0, n1), -1.0, 1.0));
 	float g1 = acos(clamp(dot(-n1, n2), -1.0, 1.0));
 	float g2 = acos(clamp(dot(-n2, n3), -1.0, 1.0));
@@ -152,7 +169,7 @@ float quad_solid_angle(vec3 L[4]) {
 
 	float angle_sum = g0 + g1 + g2 + g3;
 
-	return clamp(angle_sum - M_TAU, 0.0, M_TAU);
+	return (angle_sum > M_TAU) ? min(angle_sum - M_TAU, M_TAU) : 0.0;
 }
 
 void clip_quad_to_horizon(inout vec3 L[5], out int vertex_count) {
@@ -263,7 +280,14 @@ void ltc_evaluate(vec3 normal, vec3 eye_vec, mat3 M_inv, vec3 points[4], vec4 te
 	tex_color = vec3(1.0);
 	// construct the orthonormal basis around the normal vector
 	vec3 x, z;
-	z = -normalize(eye_vec - normal * dot(eye_vec, normal)); // expanding the angle between view and normal vector to 90 degrees, this gives a normal vector
+	vec3 view_proj = eye_vec - normal * dot(eye_vec, normal);
+	float view_proj_len2 = dot(view_proj, view_proj);
+	if (view_proj_len2 < 1e-10) {
+		vec3 fallback = abs(normal.z) < 0.7 ? vec3(0.0, 0.0, -1.0) : vec3(1.0, 0.0, 0.0);
+		view_proj = fallback - normal * dot(fallback, normal);
+		view_proj_len2 = dot(view_proj, view_proj);
+	}
+	z = -view_proj * inversesqrt(max(view_proj_len2, 1e-12));
 	x = cross(normal, z);
 
 	// rotate area light in (T1, normal, T2) basis
