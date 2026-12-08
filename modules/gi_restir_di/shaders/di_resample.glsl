@@ -1277,15 +1277,13 @@ void di_emitter_accumulate(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	float new_geometric = di_emitter_geometric;
 	float new_target = di_emitter_target(new_color, new_geometric);
 	float held_target = 0.0;
-	float held_origin = 0.0;
 	float held_m = 0.0;
 	uint held_age = 0u;
 	uint held_index = 0u;
 	uint held_instance = 0u;
 	vec3 held_point = vec3(0.0);
-	vec3 held_color = vec3(0.0);
+	vec3 held_eff = vec3(0.0);
 	float held_geometric = 0.0;
-	float held_hit = 1.0;
 	bool merge = false;
 	if (has_reprojected) {
 		uvec4 header = uvec4(0u);
@@ -1294,7 +1292,6 @@ void di_emitter_accumulate(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 			held_index = header.x;
 			held_instance = header.z;
 			held_age = header.y & 0xFFu;
-			held_origin = uintBitsToFloat(header.w);
 			if (held_index >= ray_scene_triangle_emitter_count()) {
 				if ((params.debug_flags & DEBUG_REUSE) != 0u) {
 					atomicAdd(emitter_reuse_counters.instance_mismatch, 1u);
@@ -1314,32 +1311,47 @@ void di_emitter_accumulate(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 					vec4 held_vec = di_emitter_history_load(reprojected_pixel, 1);
 					held_point = (inverse(params.prev_view_from_view) * vec4(held_vec.xyz, 1.0)).xyz;
 					held_geometric = di_emitter_point_geometric(emitter, held_point, p_vertex, p_normal);
-					held_color = di_emitter_history_load(reprojected_pixel, 2).rgb;
-					held_target = di_emitter_target(held_color, held_geometric);
+					vec3 held_color = di_emitter_history_load(reprojected_pixel, 2).rgb;
 					held_m = min(uintBitsToFloat(surface.z), 20.0);
-					held_hit = di_emitter_hit_fraction(surface);
-					merge = held_m > 0.0 && held_geometric > 0.0 && held_instance == di_emitter_instance;
+					float held_hit = di_emitter_hit_fraction(surface);
+					held_eff = held_color * held_hit;
+					held_target = held_geometric > 0.0 ? di_emitter_target(held_eff, held_geometric) : 0.0;
+					merge = held_m > 0.0;
 				}
 			}
 		}
 	}
 
 	vec3 point = new_point;
-	vec3 color = new_color;
 	float geometric = new_geometric;
-	float target = new_target;
 	uint age = 0u;
 	uint index = di_emitter_index;
 	uint instance = di_emitter_instance;
 	uint count = 1u + uint(di_emitter_prior_misses);
-	float hit = 1.0 / float(count);
-	target *= hit;
+	vec3 color = new_color / float(count);
+	float hit = 1.0;
+	float target = di_emitter_target(color, geometric);
 	if (merge) {
 		float total = 1.0 + held_m;
-		color = (held_color * held_m + new_color) / total;
-		geometric = (held_geometric * held_m + new_geometric) / total;
-		hit = (held_hit * held_m + 1.0) / total;
-		target = di_emitter_target(color * hit, geometric);
+		float w_held = held_target * held_m;
+		float w_new = new_target;
+		float w_total = w_held + w_new;
+		bool pick_new = !(w_held > 0.0) || di_emitter_hash(stream_seed, 0x3c6ef372u) * w_total < w_new;
+		if (pick_new) {
+			point = new_point;
+			geometric = new_geometric;
+			index = di_emitter_index;
+			instance = di_emitter_instance;
+			color = (w_total > 0.0 && w_new > 0.0) ? new_color * (w_total / (total * w_new)) : vec3(0.0);
+		} else {
+			point = held_point;
+			geometric = held_geometric;
+			index = held_index;
+			instance = held_instance;
+			color = (w_total > 0.0 && held_target > 0.0) ? held_eff * (w_total / (total * held_target)) : vec3(0.0);
+		}
+		hit = 1.0;
+		target = di_emitter_target(color, geometric);
 		count = uint(min(total, 21.0));
 		age = min(held_age + 1u, 0xFFu);
 		if ((params.debug_flags & DEBUG_REUSE) != 0u) {
@@ -1383,6 +1395,7 @@ bool di_emitter_hold(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	vec3 point = (inverse(params.prev_view_from_view) * vec4(held_vec.xyz, 1.0)).xyz;
 	float geometric = di_emitter_point_geometric(emitter, point, p_vertex, p_normal);
 	if (!(geometric > 0.0)) {
+		di_emitter_prior_misses = min(uintBitsToFloat(surface.z), 20.0);
 		return false;
 	}
 	float mass = uintBitsToFloat(surface.z);
@@ -1543,9 +1556,18 @@ void main() {
 		emitter_samples_out.data[index * 2u + 1u] = selected_color;
 		return;
 	}
-	float total_mass = di_emitter_sample_mass(selected_color, selected_point);
-	vec3 total_contribution = max(selected_color.rgb, vec3(0.0)) * max(selected_point.w, 0.0);
+	float total_mass = 0.0;
+	vec3 total_contribution = vec3(0.0);
 	float taps = 1.0;
+	if (selected_point.w > 1e-6 && dot(normal, selected_point.xyz - vertex) > 0.0) {
+		total_mass = di_emitter_sample_mass(selected_color, selected_point);
+		if (total_mass > 0.0) {
+			total_contribution = max(selected_color.rgb, vec3(0.0)) * selected_point.w;
+		}
+	} else {
+		selected_point = vec4(0.0);
+		selected_color = vec4(0.0);
+	}
 	float view_depth = max(-vertex.z, 0.001);
 	float tolerance = view_depth * 0.05;
 	uint seed = di_hash(uint(pixel.y) * 65537u + uint(pixel.x)) ^ di_hash(params.frame ^ 0x51ed270bu);
@@ -1575,17 +1597,20 @@ void main() {
 		vec4 other_point = emitter_samples.data[other_index * 2u];
 		vec4 other_color = emitter_samples.data[other_index * 2u + 1u];
 		taps += 1.0;
+		if (!(other_point.w > 1e-6) || !(dot(normal, other_point.xyz - vertex) > 0.0)) {
+			continue;
+		}
 		float other_mass = di_emitter_sample_mass(other_color, other_point);
 		if (!(other_mass > 0.0)) {
 			continue;
 		}
-		total_contribution += max(other_color.rgb, vec3(0.0)) * max(other_point.w, 0.0);
+		total_contribution += max(other_color.rgb, vec3(0.0)) * other_point.w;
 		total_mass += other_mass;
 		if (di_emitter_hash(seed, i * 2u + 3u) * total_mass < other_mass) {
 			selected_point = other_point;
 		}
 	}
-	if (!(total_mass > 0.0) || !(selected_point.w > 0.0)) {
+	if (!(total_mass > 0.0) || !(selected_point.w > 1e-6)) {
 		emitter_samples_out.data[index * 2u] = selected_point;
 		emitter_samples_out.data[index * 2u + 1u] = selected_color;
 		return;
