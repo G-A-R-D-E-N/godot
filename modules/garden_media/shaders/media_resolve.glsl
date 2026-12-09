@@ -53,7 +53,7 @@ float shape_falloff(uint p_index, uvec3 p_lattice) {
 		vec3 half_size = size * 0.5;
 		float r = length((p - half_size) / max(half_size, vec3(1.0e-4)));
 		float e = clamp(edge / max(min(half_size.x, min(half_size.y, half_size.z)), 1.0e-4), 0.0, 1.0);
-		falloff = 1.0 - smoothstep(1.0 - e, 1.0, r);
+		falloff = e > 0.0 ? (1.0 - smoothstep(1.0 - e, 1.0, r)) : (r < 1.0 ? 1.0 : 0.0);
 		if (r >= 1.0) {
 			falloff = 0.0;
 		}
