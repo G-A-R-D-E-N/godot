@@ -4,20 +4,26 @@
 #define M_TAU 6.28318530718
 
 float acos_approx(float p_x) {
-	float x = abs(p_x);
+	float x = min(abs(p_x), 1.0f);
 	float res = -0.156583f * x + (M_PI / 2.0);
-	res *= sqrt(1.0f - x);
+	res *= sqrt(max(1.0f - x, 0.0f));
 	return (p_x >= 0) ? res : M_PI - res;
 }
 
 vec3 fetch_ltc_lod(vec2 uv, vec4 texture_rect, float lod, float max_mipmap, texture2D area_light_atlas, sampler texture_sampler) {
-	float low = min(max(floor(lod), 0.0), max_mipmap - 1.0);
-	float high = min(max(floor(lod + 1.0), 1.0), max_mipmap);
-	vec2 sample_pos = texture_rect.xy + clamp(uv, 0.0, 1.0) * texture_rect.zw; // take border into account
-	vec4 sample_col_low = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos, low);
-	vec4 sample_col_high = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos, high);
+	float clamped_max = max(max_mipmap, 0.0);
+	float low = clamp(floor(lod), 0.0, max(clamped_max - 1.0, 0.0));
+	float high = clamp(low + 1.0, 0.0, clamped_max);
+	vec2 base_pos = texture_rect.xy + clamp(uv, 0.0, 1.0) * texture_rect.zw;
+	vec2 rect_mid = texture_rect.xy + texture_rect.zw * 0.5;
+	vec2 half_texel_low = 0.5 / vec2(max(textureSize(sampler2D(area_light_atlas, texture_sampler), int(low)), ivec2(1)));
+	vec2 half_texel_high = 0.5 / vec2(max(textureSize(sampler2D(area_light_atlas, texture_sampler), int(high)), ivec2(1)));
+	vec2 sample_pos_low = clamp(base_pos, min(texture_rect.xy + half_texel_low, rect_mid), max(texture_rect.xy + texture_rect.zw - half_texel_low, rect_mid));
+	vec2 sample_pos_high = clamp(base_pos, min(texture_rect.xy + half_texel_high, rect_mid), max(texture_rect.xy + texture_rect.zw - half_texel_high, rect_mid));
+	vec4 sample_col_low = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos_low, low);
+	vec4 sample_col_high = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos_high, high);
 
-	float blend = high - clamp(lod, high - 1.0, high);
+	float blend = high - clamp(lod, low, high);
 	vec4 sample_col = mix(sample_col_high, sample_col_low, blend);
 	return sample_col.rgb * sample_col.a; // premultiply alpha channel
 }
@@ -347,7 +353,7 @@ void ltc_evaluate(vec3 normal, vec3 eye_vec, mat3 M_inv, vec3 points[4], vec4 te
 }
 
 void ltc_evaluate_specular(vec3 normal, vec3 eye_vec, float roughness, vec3 points[4], vec4 texture_rect, float max_mipmap, texture2D area_light_atlas, sampler texture_sampler, sampler lut_sampler, texture2D ltc_lut1, texture2D ltc_lut2, out float ltc_specular, out vec2 fresnel, out vec3 ltc_specular_tex_color) {
-	float theta = acos_approx(dot(normal, eye_vec));
+	float theta = acos_approx(clamp(dot(normal, eye_vec), 0.0, 1.0));
 	const float LTC_LUT_SIZE = float(64.0);
 	vec2 lut_pos = vec2(max(roughness, float(0.02)), theta / float(0.5 * M_PI));
 	vec2 lut_uv = vec2(lut_pos * (float(63.0) / LTC_LUT_SIZE) + vec2(float(0.5) / LTC_LUT_SIZE)); // offset by 1 pixel

@@ -1619,12 +1619,12 @@ void RenderForwardMobile::_render_shadow_pass(RID p_light, RID p_shadow_atlas, i
 				}
 
 			} else {
+				atlas_rect.position += p_pass * atlas_rect.size * dual_paraboloid_offset;
+
 				atlas_rect.position.x += 1;
 				atlas_rect.position.y += 1;
 				atlas_rect.size.x -= 2;
 				atlas_rect.size.y -= 2;
-
-				atlas_rect.position += p_pass * atlas_rect.size * dual_paraboloid_offset;
 
 				light_projection = light_storage->light_instance_get_shadow_camera(p_light, 0);
 				light_transform = light_storage->light_instance_get_shadow_transform(p_light, 0);
