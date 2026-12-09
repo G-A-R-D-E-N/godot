@@ -1279,13 +1279,12 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 	const bool is_sky_portal = sky_portal.get_type() == Variant::BOOL ? bool(sky_portal) : _param_float(sky_portal, 0.0f) > 0.5f;
 	const Variant scissor = material_storage->material_get_declared_param(p_material, SNAME("alpha_scissor_threshold"));
 	const Variant body_alpha_test = material_storage->material_get_declared_param(p_material, SNAME("alpha_test"));
-	const Variant opacity_tex = material_storage->material_get_declared_param(p_material, SNAME("use_base_color_opacity_texture"));
 	if (scissor.get_type() != Variant::NIL) {
 		r_alpha_threshold = _param_float(scissor, 0.5f);
 	} else if (body_alpha_test.get_type() == Variant::BOOL && bool(body_alpha_test)) {
 		r_alpha_threshold = _param_float(material_storage->material_get_declared_param(p_material, SNAME("alpha_threshold")), 0.5f);
 	}
-	const bool is_alpha_cutout = scissor.get_type() != Variant::NIL || (body_alpha_test.get_type() == Variant::BOOL && bool(body_alpha_test)) || (opacity_tex.get_type() == Variant::BOOL && bool(opacity_tex));
+	const bool is_alpha_cutout = r_alpha_threshold >= 0.0f;
 	const MaterialStorage::ShaderData *shader_data = material_storage->material_get_shader_data(p_material);
 	const bool is_additive = shader_data && shader_data->blends_additively();
 	const bool has_emission = r_material.emission_mean_luminance > 0.0f || r_material.emission_texture != 0;
