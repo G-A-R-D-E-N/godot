@@ -185,15 +185,26 @@ void main() {
 	vec3 view = dot(relative, relative) > 1.0e-8 ? -normalize(relative) : vec3(0.0, 1.0, 0.0);
 #endif
 	vec3 sum = vec3(0.0);
+#ifdef USE_DDGI
+	vec3 sky_sum = vec3(0.0);
+	vec3 gi_sum = vec3(0.0);
+	float alpha_sum = 0.0;
+#endif
 #ifdef USE_SURFELS
 	bool surfel_ok = params.surfel_range > 0.0 && length(relative) <= surfel_data.max_distance;
 	vec3 anchor_pos = relative + surfel_data.camera_to_anchor;
 #endif
 	for (int a = 0; a < 6; a++) {
-		vec3 axis_light = media_flat_ambient(axes[a]);
+		vec3 flat_light = media_flat_ambient(axes[a]);
+		vec3 axis_light = flat_light;
 #ifdef USE_DDGI
 		vec4 probe = ddgi_sample(relative, axes[a], view);
-		axis_light = mix(axis_light, max(probe.rgb, vec3(0.0)) * ddgi.energy, clamp(probe.a, 0.0, 1.0));
+		vec3 probe_light = max(probe.rgb, vec3(0.0)) * ddgi.energy;
+		float probe_alpha = clamp(probe.a, 0.0, 1.0);
+		axis_light = mix(axis_light, probe_light, probe_alpha);
+		sky_sum += max(flat_light, vec3(0.0)) * probe_alpha;
+		gi_sum += probe_light * probe_alpha;
+		alpha_sum += probe_alpha;
 #endif
 #ifdef USE_SURFELS
 		if (surfel_ok) {
@@ -209,7 +220,15 @@ void main() {
 #endif
 		sum += axis_light;
 	}
-	ambient.data[v * MEDIA_AMBIENT_POINTS + i] = vec4(sum / 6.0 * params.ambient_flat.w, 1.0);
+	float sky_vis = 1.0;
+#ifdef USE_DDGI
+	float sky_luma = medium_luminance(sky_sum);
+	if (alpha_sum > 0.0 && sky_luma > 1.0e-6) {
+		float gi_luma = medium_luminance(gi_sum);
+		sky_vis = mix(1.0, clamp(gi_luma / sky_luma, 0.0, 1.0), alpha_sum / 6.0);
+	}
+#endif
+	ambient.data[v * MEDIA_AMBIENT_POINTS + i] = vec4(sum / 6.0 * params.ambient_flat.w, sky_vis);
 }
 
 #elif defined(MODE_LAMP_PICK)
@@ -629,16 +648,16 @@ vec3 media_blackbody(float p_kk) {
 	return mix(blackbody.data[i].rgb, blackbody.data[i + 1u].rgb, x - float(i));
 }
 
-vec3 media_ambient_at(uint p_visible, vec3 p_box, vec3 p_size) {
+vec4 media_ambient_at(uint p_visible, vec3 p_box, vec3 p_size) {
 	vec3 a = clamp(p_box / max(p_size, vec3(1.0e-4)), vec3(0.0), vec3(1.0)) * 2.0;
 	uvec3 base = min(uvec3(a), uvec3(1u));
 	vec3 f = a - vec3(base);
-	vec3 sum = vec3(0.0);
+	vec4 sum = vec4(0.0);
 	for (uint k = 0u; k < 8u; k++) {
 		uvec3 corner = uvec3(k & 1u, (k >> 1u) & 1u, (k >> 2u) & 1u);
 		vec3 w3 = mix(1.0 - f, f, vec3(corner));
 		uint point = media_linear(base + corner, uvec3(MEDIA_AMBIENT_GRID));
-		sum += ambient.data[p_visible * MEDIA_AMBIENT_POINTS + point].rgb * (w3.x * w3.y * w3.z);
+		sum += ambient.data[p_visible * MEDIA_AMBIENT_POINTS + point] * (w3.x * w3.y * w3.z);
 	}
 	return sum;
 }
@@ -783,6 +802,10 @@ float media_area_shadow(uint li, vec3 p) {
 }
 
 vec3 media_area_light(uint li, vec3 p, vec3 ray_dir, MediumPoint mp) {
+	float fog = area_lights.data[li].volumetric_fog_energy;
+	if (fog <= MEDIA_FOG_ENERGY_MIN) {
+		return vec3(0.0);
+	}
 	vec3 width = area_lights.data[li].area_width;
 	vec3 height = area_lights.data[li].area_height;
 	float width_len = length(width);
@@ -832,7 +855,7 @@ vec3 media_area_light(uint li, vec3 p, vec3 ray_dir, MediumPoint mp) {
 		vec2 uv = (nearest + half_size) / (half_size * 2.0);
 		color *= fetch_ltc_lod(vec2(1.0) - uv, area_lights.data[li].projector_rect, lod, area_lights.data[li].cone_angle, area_light_atlas, area_sampler);
 	}
-	return color * (solid_angle * window * shadow) * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, closest), media_octaves(false));
+	return color * (solid_angle * window * shadow * fog) * media_scatter(mp, dot(l, ray_dir), media_optical_depth(p, closest), media_octaves(false));
 }
 
 const float MEDIA_GL_X[15] = float[](0.0, -0.57735027, 0.57735027, 0.0, -0.77459667, 0.77459667, -0.33998104, 0.33998104, -0.86113631, 0.86113631, 0.0, -0.53846931, 0.53846931, -0.90617985, 0.90617985);
@@ -1051,7 +1074,7 @@ vec3 media_sun(vec3 p, vec3 ray_dir, MediumPoint mp, MediaTauCell p_tau, inout f
 	return total * params.sun_scale;
 }
 
-vec4 media_fog(vec3 p_view, vec2 p_uv) {
+vec4 media_fog(vec3 p_view, vec2 p_uv, float p_aerial_vis) {
 	vec4 fog = vec4(0.0, 0.0, 0.0, 1.0);
 	float dist = length(p_view);
 	if ((params.flags & MEDIA_FLAG_FOG) != 0u) {
@@ -1073,7 +1096,8 @@ vec4 media_fog(vec3 p_view, vec2 p_uv) {
 		vec3 uvw = vec3(p_uv, dist * params.aerial_inv_distance);
 		vec4 aerial = textureLod(sampler3D(aerial_perspective_texture, linear_sampler), uvw, 0.0);
 		float slices = float(textureSize(sampler3D(aerial_perspective_texture, linear_sampler), 0).z);
-		aerial = mix(vec4(0.0, 0.0, 0.0, 1.0), aerial, clamp(uvw.z * slices * 2.0, 0.0, 1.0));
+		float aerial_vis = mix(p_aerial_vis, 1.0, smoothstep(20.0, 96.0, dist));
+		aerial = mix(vec4(0.0, 0.0, 0.0, 1.0), aerial, clamp(uvw.z * slices * 2.0, 0.0, 1.0) * aerial_vis);
 		fog = vec4(aerial.rgb * params.aerial_exposure * fog.a + fog.rgb, aerial.a * fog.a);
 	}
 	if ((params.flags & MEDIA_FLAG_VOLUMETRIC_FOG) != 0u) {
@@ -1516,6 +1540,7 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 	vec3 transmittance = vec3(1.0);
 	float depth_sum = 0.0;
 	float depth_weight = 0.0;
+	float aerial_vis_sum = 0.0;
 	bool done = false;
 
 	for (uint s = 0u; s + 1u < bound_count && !done; s++) {
@@ -1544,6 +1569,8 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 			vec3 p = ray_dir * t;
 			MediumPoint mp = medium_point_empty();
 			vec3 ambient_in = vec3(0.0);
+			float step_vis_sum = 0.0;
+			float step_vis_weight = 0.0;
 			uint lamp_view = MEDIA_LAMP_NONE;
 			uint lamp_slot = MEDIA_EMPTY_SLOT;
 			vec3 lamp_local = vec3(0.0);
@@ -1580,7 +1607,10 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 						eroded_emission += m.emission.rgb * density + glow;
 					}
 					medium_accumulate(mp, m, density, glow);
-					ambient_in += m.sigma_s.rgb * density * media_ambient_at(v, pb, vi.extent.xyz);
+					vec4 amb = media_ambient_at(v, pb, vi.extent.xyz);
+					ambient_in += m.sigma_s.rgb * density * amb.rgb;
+					step_vis_sum += density * amb.w;
+					step_vis_weight += density;
 					if (params.ms_grid != 0u) {
 						ambient_in += m.sigma_s.rgb * density * media_ms_radiance(v, pb, vi.extent.xyz, media_box_direction(vi, -ray_dir), medium_moments(m).x);
 					}
@@ -1617,6 +1647,7 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 			float opacity_step = medium_luminance(before - transmittance);
 			depth_sum += opacity_step * t;
 			depth_weight += opacity_step;
+			aerial_vis_sum += opacity_step * (step_vis_weight > 0.0 ? step_vis_sum / step_vis_weight : 1.0);
 			if (medium_luminance(transmittance) < cutoff) {
 				done = true;
 				break;
@@ -1628,7 +1659,8 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 		return false;
 	}
 	float representative = depth_weight > 0.0 ? depth_sum / depth_weight : bounds[0];
-	r_fog = media_fog(ray_dir * representative, uv);
+	float aerial_vis = depth_weight > 0.0 ? clamp(aerial_vis_sum / depth_weight, 0.0, 1.0) : 1.0;
+	r_fog = media_fog(ray_dir * representative, uv, aerial_vis);
 	r_transmittance = transmittance;
 	r_radiance = radiance;
 	if (want_cover) {
