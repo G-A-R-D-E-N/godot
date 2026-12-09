@@ -1143,6 +1143,8 @@ vec4 volumetric_fog_process(vec2 screen_uv, float z) {
 		return vec4(0.0, 0.0, 0.0, 1.0);
 	} else if (fog_pos.z < 1.0) {
 		fog_pos.z = pow(fog_pos.z, implementation_data.volumetric_fog_detail_spread);
+		float inv_depth = 1.0 / float(max(textureSize(sampler3D(volumetric_fog_texture, SAMPLER_LINEAR_CLAMP), 0).z, 1));
+		fog_pos.z = max(fog_pos.z - inv_depth, 0.0);
 	}
 
 	return texture(sampler3D(volumetric_fog_texture, SAMPLER_LINEAR_CLAMP), fog_pos);

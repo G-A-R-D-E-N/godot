@@ -259,13 +259,13 @@ vec3 hash3f(uvec3 x) {
 	return vec3(x & 0xFFFFF) / vec3(float(0xFFFFF));
 }
 
-float get_omni_attenuation(float dist, float inv_range, float decay) {
+float get_omni_attenuation(float dist, float inv_range, float decay, float min_dist) {
 	float nd = dist * inv_range;
 	nd *= nd;
 	nd *= nd; // nd^4
 	nd = max(1.0 - nd, 0.0);
 	nd *= nd; // nd^2
-	return nd * pow(max(dist, 0.0001), -decay);
+	return nd * pow(max(dist, min_dist), -decay);
 }
 
 void cluster_get_item_range(uint p_offset, out uint item_min, out uint item_max, out uint item_from, out uint item_to) {
@@ -314,7 +314,7 @@ const vec3 halton_map[TEMPORAL_FRAMES] = vec3[](
 		vec3(0.03125, 0.59259259, 0.32));
 
 // Higher values will make light in volumetric fog fade out sooner when it's occluded by shadow.
-const float INV_FOG_FADE = 10.0;
+const float INV_FOG_FADE = 30.0;
 
 void main() {
 	vec3 fog_cell_size = 1.0 / vec3(params.fog_volume_size);
@@ -574,7 +574,7 @@ void main() {
 					float shadow_attenuation = 1.0;
 
 					if (omni_lights.data[light_index].volumetric_fog_energy > 0.001 && d * omni_lights.data[light_index].inv_radius < 1.0) {
-						float attenuation = get_omni_attenuation(d, omni_lights.data[light_index].inv_radius, omni_lights.data[light_index].attenuation);
+						float attenuation = get_omni_attenuation(d, omni_lights.data[light_index].inv_radius, omni_lights.data[light_index].attenuation, max(omni_lights.data[light_index].size, 0.35));
 
 						vec3 light = omni_lights.data[light_index].color;
 
@@ -642,7 +642,7 @@ void main() {
 					float shadow_attenuation = 1.0;
 
 					if (spot_lights.data[light_index].volumetric_fog_energy > 0.001 && d * spot_lights.data[light_index].inv_radius < 1.0) {
-						float attenuation = get_omni_attenuation(d, spot_lights.data[light_index].inv_radius, spot_lights.data[light_index].attenuation);
+						float attenuation = get_omni_attenuation(d, spot_lights.data[light_index].inv_radius, spot_lights.data[light_index].attenuation, max(spot_lights.data[light_index].size, 0.35));
 
 						vec3 spot_dir = spot_lights.data[light_index].direction;
 						float cone_angle = spot_lights.data[light_index].cone_angle;
@@ -737,7 +737,7 @@ void main() {
 
 						if (d * inv_center_range < 1.0) { // view_pos in range
 							// solid angle already decreases by inverse square, but subtracting 1 leads to results closer to spotlight, I'm somewhat unsure why
-							float attenuation = get_omni_attenuation(d, area_lights.data[light_index].inv_radius, area_lights.data[light_index].attenuation - 1.0);
+							float attenuation = get_omni_attenuation(d, area_lights.data[light_index].inv_radius, area_lights.data[light_index].attenuation - 1.0, 0.0001);
 							vec3 h_area_width = area_width / 2.0;
 							vec3 h_area_height = area_height / 2.0;
 							vec3 light_points[4];
