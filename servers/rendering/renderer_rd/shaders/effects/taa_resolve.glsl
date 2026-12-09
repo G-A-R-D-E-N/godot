@@ -98,7 +98,8 @@ vec3 reinhard(vec3 hdr) {
 	return hdr / (hdr + 1.0);
 }
 vec3 reinhard_inverse(vec3 sdr) {
-	sdr = max(sdr, vec3(0.0));
+	bvec3 bad = bvec3(isnan(sdr.x) || isinf(sdr.x), isnan(sdr.y) || isinf(sdr.y), isnan(sdr.z) || isinf(sdr.z));
+	sdr = mix(clamp(sdr, vec3(0.0), vec3(1.0)), vec3(0.0), bad);
 	return min(sdr / max(1.0 - sdr, vec3(1e-5)), vec3(65504.0));
 }
 
@@ -336,10 +337,21 @@ float luminance(vec3 color) {
 	return max(dot(color, lumCoeff), 0.0001f);
 }
 
+ivec2 clamp_reprojected_coord(vec2 uv_reprojected) {
+	vec2 safe_uv = (any(isnan(uv_reprojected)) || any(isinf(uv_reprojected))) ? vec2(0.0) : clamp(uv_reprojected, vec2(0.0), vec2(1.0));
+	return clamp(ivec2(safe_uv * params.resolution), ivec2(0), max(ivec2(params.resolution) - ivec2(1), ivec2(0)));
+}
+
 // This is "velocity disocclusion" as described by https://www.elopezr.com/temporal-aa-and-the-quest-for-the-holy-trail/.
 // We use texel space, so our scale and threshold differ.
 float get_factor_disocclusion(vec2 uv_reprojected, vec2 velocity) {
-	vec2 velocity_previous = imageLoad(last_velocity_buffer, ivec2(uv_reprojected * params.resolution)).xy;
+	if (any(isnan(uv_reprojected)) || any(isinf(uv_reprojected)) || any(isnan(velocity)) || any(isinf(velocity))) {
+		return 1.0;
+	}
+	vec2 velocity_previous = imageLoad(last_velocity_buffer, clamp_reprojected_coord(uv_reprojected)).xy;
+	if (any(isnan(velocity_previous)) || any(isinf(velocity_previous))) {
+		return 1.0;
+	}
 	vec2 velocity_texels = velocity * params.resolution;
 	vec2 prev_velocity_texels = velocity_previous * params.resolution;
 	float disocclusion = length(prev_velocity_texels - velocity_texels) - params.disocclusion_threshold;
@@ -348,7 +360,10 @@ float get_factor_disocclusion(vec2 uv_reprojected, vec2 velocity) {
 
 #ifdef GARDEN_TAA
 float get_factor_garden_disocclusion(vec2 uv_reprojected, vec2 velocity, float mask, float id) {
-	float id_previous = imageLoad(last_velocity_buffer, ivec2(uv_reprojected * params.resolution)).w;
+	if (any(isnan(uv_reprojected)) || any(isinf(uv_reprojected))) {
+		return 1.0;
+	}
+	float id_previous = imageLoad(last_velocity_buffer, clamp_reprojected_coord(uv_reprojected)).w;
 	if (id > 0.5 && id_previous > 0.5 && abs(id - id_previous) > 0.5) {
 		return 1.0;
 	}
@@ -360,7 +375,7 @@ float get_factor_garden_disocclusion(vec2 uv_reprojected, vec2 velocity, float m
 void store_rejected_history(uvec2 pos_screen, vec2 uv_reprojected, float factor_screen, float factor_disocclusion, float reactive, vec3 color_input, vec3 history, vec3 history_clipped) {
 #ifdef GARDEN_TAA
 	float id = imageLoad(velocity_buffer, ivec2(pos_screen)).w;
-	float id_previous = imageLoad(last_velocity_buffer, ivec2(uv_reprojected * params.resolution)).w;
+	float id_previous = imageLoad(last_velocity_buffer, clamp_reprojected_coord(uv_reprojected)).w;
 	bool id_mismatch = id > 0.5 && id_previous > 0.5 && abs(id - id_previous) > 0.5;
 #else
 	bool id_mismatch = false;
@@ -381,11 +396,16 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 #ifdef GARDEN_TAA
 	vec4 velocity_mask_id = imageLoad(velocity_buffer, ivec2(pos_screen));
 	vec4 velocity_front = get_front_pixel_velocity_3x3(pos_group, pos_group_top_left);
-	float mask = max(velocity_mask_id.z, velocity_front.z);
+	float mask_raw = max(velocity_mask_id.z, velocity_front.z);
+	float mask = (isnan(mask_raw) || isinf(mask_raw)) ? 0.0 : clamp(mask_raw, 0.0, 1.0);
 	vec2 velocity = mix(velocity_mask_id.xy, velocity_front.xy, mask);
 #else
 	vec2 velocity = imageLoad(velocity_buffer, ivec2(pos_screen)).xy;
 #endif
+	bool vel_ok = !(any(isnan(velocity)) || any(isinf(velocity)));
+	if (!vel_ok) {
+		velocity = vec2(0.0);
+	}
 
 	// Get reprojected uv
 	vec2 uv_reprojected = uv + velocity;
@@ -394,7 +414,7 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	vec3 color_input = load_color(pos_group);
 
 	// Get history color (catmull-rom reduces a lot of the blurring that you get under motion)
-	vec3 color_history = sanitize_hdr(sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution).rgb);
+	vec3 color_history = vel_ok ? sanitize_hdr(sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution).rgb) : color_input;
 #ifdef MODE_REJECTED_HISTORY
 	vec3 history_unclipped = color_history;
 #endif
@@ -406,15 +426,20 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 #else
 	get_closest_pixel_velocity_3x3(pos_group, pos_group_top_left, velocity_closest);
 #endif
+	if (any(isnan(velocity_closest)) || any(isinf(velocity_closest))) {
+		velocity_closest = vec2(0.0);
+	}
 	color_history = clip_history_3x3(pos_group, color_history, velocity_closest);
 
-	float reactive = texelFetch(reactive_buffer, ivec2(pos_screen), 0).r;
+	float reactive_raw = texelFetch(reactive_buffer, ivec2(pos_screen), 0).r;
+	float reactive = (isnan(reactive_raw) || isinf(reactive_raw)) ? 1.0 : clamp(reactive_raw, 0.0, 1.0);
 
 	// Compute blend factor
 	float blend_factor = RPC_16; // We want to be able to accumulate as many jitter samples as we generated, that is, 16.
 	{
 		// If re-projected UV is out of screen, converge to current color immediately.
-		float factor_screen = any(lessThan(uv_reprojected, vec2(0.0))) || any(greaterThan(uv_reprojected, vec2(1.0))) ? 1.0 : 0.0;
+		bool in_screen = vel_ok && all(greaterThanEqual(uv_reprojected, vec2(0.0))) && all(lessThanEqual(uv_reprojected, vec2(1.0)));
+		float factor_screen = in_screen ? 0.0 : 1.0;
 
 		// Increase blend factor when there is disocclusion (fixes a lot of the remaining ghosting).
 #ifdef GARDEN_TAA
@@ -450,13 +475,15 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 		diff = mix(diff, 1.0, reactive);
 		blend_factor = mix(0.0, blend_factor, diff);
 
-		blend_factor = max(blend_factor, clamp(textureLod(water_reactivity, uv, 0.0).r, 0.0, 1.0));
+		float water_react_raw = textureLod(water_reactivity, uv, 0.0).r;
+		float water_react = (isnan(water_react_raw) || isinf(water_react_raw)) ? 1.0 : clamp(water_react_raw, 0.0, 1.0);
+		blend_factor = max(blend_factor, water_react);
 
 		// Lerp/blend
 		color_resolved = mix(color_history, color_input, blend_factor);
 
 		// Inverse tonemap
-		color_resolved = reinhard_inverse(color_resolved);
+		color_resolved = sanitize_hdr(reinhard_inverse(color_resolved));
 	}
 
 	return color_resolved;
