@@ -938,27 +938,6 @@ vec3 reflect_view_pos(vec3 p_screen_pos) {
 	return pos.xyz / pos.w;
 }
 
-vec3 reflect_geometric_normal(ivec2 p_pixel, float p_depth, vec3 p_view) {
-	vec4 h = vec4(
-			texelFetch(reflect_hiz, p_pixel + ivec2(-1, 0), 0).x,
-			texelFetch(reflect_hiz, p_pixel + ivec2(-2, 0), 0).x,
-			texelFetch(reflect_hiz, p_pixel + ivec2(1, 0), 0).x,
-			texelFetch(reflect_hiz, p_pixel + ivec2(2, 0), 0).x);
-	vec4 v = vec4(
-			texelFetch(reflect_hiz, p_pixel + ivec2(0, -1), 0).x,
-			texelFetch(reflect_hiz, p_pixel + ivec2(0, -2), 0).x,
-			texelFetch(reflect_hiz, p_pixel + ivec2(0, 1), 0).x,
-			texelFetch(reflect_hiz, p_pixel + ivec2(0, 2), 0).x);
-	vec2 he = abs((2.0 * h.xz - h.yw) - p_depth);
-	vec2 ve = abs((2.0 * v.xz - v.yw) - p_depth);
-	int h_sign = he.x < he.y ? -1 : 1;
-	int v_sign = ve.x < ve.y ? -1 : 1;
-	vec2 size = vec2(reflect_data.trace_size);
-	vec3 view_h = reflect_view_pos(vec3((vec2(p_pixel) + vec2(h_sign, 0) + 0.5) / size, h[1 + h_sign]));
-	vec3 view_v = reflect_view_pos(vec3((vec2(p_pixel) + vec2(0, v_sign) + 0.5) / size, v[1 + v_sign]));
-	return cross(float(v_sign) * (view_v - p_view), float(h_sign) * (view_h - p_view));
-}
-
 void main() {
 	ivec2 ray_pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (ray_pixel.x >= reflect_data.trace_size.x * reflect_data.rays || ray_pixel.y >= reflect_data.trace_size.y) {
@@ -993,9 +972,8 @@ void main() {
 	vec3 view_position = reflect_view_pos(vec3(uv, depth));
 	vec3 normal_view = normalize(normal_roughness.xyz * 2.0 - 1.0);
 	vec3 trace_vector = hit_vector.xyz;
-	if (old_radiance.a != 0.0) {
-		vec3 geom_normal = normalize(reflect_geometric_normal(pixel, depth, view_position));
-		trace_vector -= geom_normal * (1.0 - pow(clamp(dot(normal_view, geom_normal), 0.0, 1.0), 8.0));
+	if (dot(trace_vector, trace_vector) <= 1e-12) {
+		return;
 	}
 	mat3 to_world = mat3(reflect_data.cam_transform);
 	vec3 normal = normalize(to_world * normal_view);

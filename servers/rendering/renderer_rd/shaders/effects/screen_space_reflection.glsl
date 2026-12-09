@@ -136,10 +136,16 @@ void main() {
 			return;
 		}
 
-		vec3 geom_normal = normalize(compute_geometric_normal(pixel_pos, screen_pos.z, pos, 0.5));
+		vec3 geom_normal_raw = compute_geometric_normal(pixel_pos, screen_pos.z, pos, 0.5);
+		vec3 geom_normal = dot(geom_normal_raw, geom_normal_raw) > 1e-12 ? normalize(geom_normal_raw) : normal;
 
 		// Add a small bias towards the geometry normal to prevent self intersections.
-		pos += geom_normal * (1.0 - pow(clamp(dot(normal, geom_normal), 0.0, 1.0), 8.0));
+		float view_depth = params.orthogonal ? 1.0 : max(-pos.z, 1e-3);
+		float normal_bias = max(view_depth * 0.002, 0.005) * (1.0 + 4.0 * (1.0 - pow(clamp(dot(normal, geom_normal), 0.0, 1.0), 8.0)));
+		if (!params.orthogonal) {
+			normal_bias = min(normal_bias, view_depth * 0.25);
+		}
+		pos += geom_normal * normal_bias;
 		screen_pos = compute_screen_pos(pos);
 
 		vec3 view_dir = params.orthogonal ? vec3(0.0, 0.0, -1.0) : normalize(pos - scene_data.eye_offset[params.view_index].xyz);
@@ -234,11 +240,13 @@ void main() {
 		reprojected_pos.z = cur_screen_pos.z;
 		reprojected_pos.w = 1.0;
 		reprojected_pos = scene_data.reprojection[params.view_index] * reprojected_pos;
-		reprojected_pos.xy = reprojected_pos.xy / reprojected_pos.w * 0.5 + 0.5;
+		bool reprojected_valid = reprojected_pos.w > 0.0;
+		reprojected_pos.xy = reprojected_valid ? (reprojected_pos.xy / reprojected_pos.w * 0.5 + 0.5) : vec2(-1.0);
+		reprojected_valid = reprojected_valid && all(greaterThanEqual(reprojected_pos.xy, vec2(0.0))) && all(lessThanEqual(reprojected_pos.xy, vec2(1.0)));
 
 		// Instead of hard rejecting samples, write sample validity to the alpha channel.
 		// This allows invalid samples to write mip levels to let valid samples have smoother roughness transitions.
-		float validity = 1.0;
+		float validity = reprojected_valid ? 1.0 : 0.0;
 
 		// Hit validation logic is referenced from here:
 		// https://github.com/GPUOpen-Effects/FidelityFX-SSSR/blob/master/ffx-sssr/ffx_sssr.h
@@ -294,19 +302,19 @@ void main() {
 #ifdef VALIDATE_SOURCE
 		if (validity > 0.0 && !params.orthogonal) {
 			vec4 hit_reprojected = scene_data.reprojection[params.view_index] * vec4(cur_screen_pos.xy * 2.0 - 1.0, hit_depth, 1.0);
-			if (!source_sample_valid(source_depth_previous, hit_reprojected, -hit_pos.z, vec2(params.screen_size))) {
+			if (!source_sample_valid(source_depth_previous, hit_reprojected, -hit_pos.z, vec2(textureSize(source_depth_previous, 0)))) {
 				validity = 0.0;
 			}
 		}
 #endif
 
 		if (validity > 0.0) {
-			color = vec4(textureLod(source_last_frame, reprojected_pos.xy, 0).xyz, 1.0) * validity;
+			color = vec4(max(textureLod(source_last_frame, reprojected_pos.xy, 0).xyz, vec3(0.0)), 1.0) * validity;
 			color.rgb *= params.exposure / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
 
 			// Tone map the SSR color to have smoother roughness filtering across samples with varying luminance.
 			const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
-			color.rgb /= 1.0 + dot(color.rgb, rec709_luminance_weights);
+			color.rgb /= max(1.0 + dot(color.rgb, rec709_luminance_weights), 1e-4);
 		}
 
 		if (roughness > 0.001) {
