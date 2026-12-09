@@ -86,8 +86,6 @@ float geometry_weight(Guide p_center, Guide p_other) {
 	facing *= facing;
 	facing *= facing;
 	facing *= facing;
-	facing *= facing;
-	facing *= facing;
 	return depth_weight * facing;
 }
 
@@ -216,6 +214,12 @@ float sampling_noise(vec2 p_accum) {
 	return mean * (1.0 - mean) / count + 1.0 / (count * count);
 }
 
+float tail_noise(float p_value, float p_count) {
+	float count = max(min(p_count, max(params.history_cap, 1.0)), 1e-3);
+	float v = clamp(p_value, 0.0, 1.0);
+	return max(v * (1.0 - v), 0.125) / count + 1.0 / (count * count);
+}
+
 float range_weight(float p_own, float p_other, float p_noise) {
 	float gap = p_own - p_other;
 	return exp(-gap * gap * params.range_scale / p_noise);
@@ -266,6 +270,43 @@ void main() {
 		float own_seen = imageLoad(in_image, ivec3(pixel, int(i))).r;
 		if (own_seen > 0.0) {
 			own_value[i] = (own_seen - NO_EVIDENCE_GAP) / (1.0 - NO_EVIDENCE_GAP);
+		}
+#endif
+	}
+	uint tail_end = rest_layer - ((params.pad0 & 1u) != 0u && rest_layer > own_limit ? 1u : 0u);
+	bool filter_tail = own_limit < tail_end && params.tail_visibility == 0u;
+#ifndef MODE_FIRST
+	float pass2_count = min(max(params.history_cap, 1.0), 16.0);
+#endif
+	if (filter_tail) {
+#ifdef MODE_FIRST
+		float center_rest_a = imageLoad(rest_image, pixel).a;
+		bool center_rest_valid = center_rest_a > 0.0 && !isinf(center_rest_a);
+		for (uint i = own_limit; i < tail_end; i++) {
+			vec2 own_tail = imageLoad(accum_image, ivec3(pixel, int(i))).rg;
+			bool valid = own_tail.y > 0.0 && !isinf(own_tail.y);
+#ifdef QUARTER
+			valid = valid && tile_slot(center_texel, i) != 0u;
+#endif
+			float raw = valid ? own_tail.x / own_tail.y : 0.5;
+			valid = valid && !isnan(raw) && !isinf(raw);
+			own_value[i] = valid ? clamp(raw, 0.0, 1.0) : 0.5;
+			own_noise[i] = (valid && center_rest_valid) ? tail_noise(own_value[i], center_rest_a) : 1e6;
+		}
+#else
+		for (uint i = own_limit; i < tail_end; i++) {
+			float own_seen = imageLoad(in_image, ivec3(pixel, int(i))).r;
+			bool valid = own_seen > 0.0;
+#ifdef QUARTER
+			valid = valid && tile_slot(center_texel, i) != 0u;
+#endif
+			if (valid) {
+				own_value[i] = clamp((own_seen - NO_EVIDENCE_GAP) / (1.0 - NO_EVIDENCE_GAP), 0.0, 1.0);
+				own_noise[i] = tail_noise(own_value[i], pass2_count);
+			} else {
+				own_value[i] = 0.5;
+				own_noise[i] = 1e6;
+			}
 		}
 #endif
 	}
@@ -339,19 +380,58 @@ void main() {
 			if (rest_key != 0u && tile_slot(texel, rest_layer) == rest_key) {
 #ifdef MODE_FIRST
 				vec4 rest = imageLoad(rest_image, at);
-				if (rest.a > 0.0) {
-					float evidence = base * min(rest.a, params.history_cap);
+				if (rest.a > 0.0 && !isinf(rest.a)) {
+					float rest_count = min(rest.a, max(params.history_cap, 1.0));
+					float evidence = base * rest_count;
 					for (uint c = 0u; c < 3u; c++) {
-						sum[rest_layer + c] += evidence * clamp(rest[c] / rest.a, 0.0, 1.0);
-						total[rest_layer + c] += evidence;
+						float rc = rest[c] / rest.a;
+						if (!isnan(rc) && !isinf(rc)) {
+							sum[rest_layer + c] += evidence * clamp(rc, 0.0, 1.0);
+							total[rest_layer + c] += evidence;
+						}
+					}
+					if (filter_tail) {
+						for (uint i = own_limit; i < tail_end; i++) {
+#ifdef QUARTER
+							if (tile_slot(center_texel, i) == 0u || tile_slot(texel, i) == 0u) {
+								continue;
+							}
+#endif
+							vec2 tail = imageLoad(accum_image, ivec3(at, int(i))).rg;
+							if (tail.y > 0.0 && !isinf(tail.y)) {
+								float raw = tail.x / tail.y;
+								if (!isnan(raw) && !isinf(raw)) {
+									float value = clamp(raw, 0.0, 1.0);
+									float kept = evidence * range_weight(own_value[i], value, own_noise[i] + tail_noise(value, rest_count));
+									sum[i] += kept * value;
+									total[i] += kept;
+								}
+							}
+						}
 					}
 				}
 #else
 				for (uint c = 0u; c < 3u; c++) {
 					float seen = imageLoad(in_image, ivec3(at, int(rest_layer + c))).r;
 					if (seen > 0.0) {
-						sum[rest_layer + c] += base * (seen - NO_EVIDENCE_GAP) / (1.0 - NO_EVIDENCE_GAP);
+						sum[rest_layer + c] += base * clamp((seen - NO_EVIDENCE_GAP) / (1.0 - NO_EVIDENCE_GAP), 0.0, 1.0);
 						total[rest_layer + c] += base;
+					}
+				}
+				if (filter_tail) {
+					for (uint i = own_limit; i < tail_end; i++) {
+#ifdef QUARTER
+						if (tile_slot(center_texel, i) == 0u || tile_slot(texel, i) == 0u) {
+							continue;
+						}
+#endif
+						float seen = imageLoad(in_image, ivec3(at, int(i))).r;
+						if (seen > 0.0) {
+							float value = clamp((seen - NO_EVIDENCE_GAP) / (1.0 - NO_EVIDENCE_GAP), 0.0, 1.0);
+							float kept = base * range_weight(own_value[i], value, own_noise[i] + tail_noise(value, pass2_count));
+							sum[i] += kept * value;
+							total[i] += kept;
+						}
 					}
 				}
 #endif
@@ -359,15 +439,21 @@ void main() {
 		}
 	}
 	for (uint i = 0u; i < layers; i++) {
-		float value = total[i] > 0.0 ? sum[i] / total[i] : 1.0;
+		float value = total[i] > 0.0 ? clamp(sum[i] / total[i], 0.0, 1.0) : 1.0;
 #if defined(MODE_FIRST) && !defined(FIRST_FINAL)
 		value = total[i] > 0.0 ? NO_EVIDENCE_GAP + (1.0 - NO_EVIDENCE_GAP) * value : 0.0;
 #endif
 #if defined(MODE_SECOND) || defined(FIRST_FINAL)
 #ifdef EXTERNAL_ENTRIES
 		if (i >= own_limit && i < rest_layer) {
-			vec2 tail = imageLoad(accum_image, ivec3(pixel, int(i))).rg;
-			value = tail.y > 0.0 ? tail.x / tail.y : 1.0;
+			if (i >= tail_end) {
+				value = 1.0;
+			} else if (!filter_tail || total[i] <= 0.0) {
+				vec2 tail = imageLoad(accum_image, ivec3(pixel, int(i))).rg;
+				bool valid = tail.y > 0.0 && !isinf(tail.y);
+				float raw = valid ? tail.x / tail.y : 1.0;
+				value = valid && !isnan(raw) && !isinf(raw) ? clamp(raw, 0.0, 1.0) : 1.0;
+			}
 		}
 		if (params.force_one != 0u && !(params.tail_visibility == 2u && i >= own_limit && i < rest_layer)) {
 			value = 1.0;

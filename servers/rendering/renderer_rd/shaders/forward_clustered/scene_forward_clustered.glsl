@@ -2970,7 +2970,7 @@ void fragment_shader(in SceneData scene_data) {
 
 				if (resolve_ssr) {
 					const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
-					ssr.rgb /= 1.0 - dot(ssr.rgb, rec709_luminance_weights);
+					ssr.rgb /= max(1.0 - dot(ssr.rgb, rec709_luminance_weights), 1e-4);
 					ssr.rgb /= implementation_data.ss_exposure / max(texelFetch(sampler2D(ss_exposure_texture, SAMPLER_NEAREST_CLAMP), ivec2(0, 0), 0).r, 1e-6);
 				}
 			}

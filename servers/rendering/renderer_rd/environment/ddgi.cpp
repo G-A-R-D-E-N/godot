@@ -550,7 +550,7 @@ void DDGI::_fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID
 
 	const RSE::EnvironmentBG background = scene_render->environment_get_background(p_environment);
 	if (!p_force_sky && (background == RSE::ENV_BG_CLEAR_COLOR || background == RSE::ENV_BG_COLOR)) {
-		const Color color = background == RSE::ENV_BG_CLEAR_COLOR ? RSG::texture_storage->get_default_clear_color().srgb_to_linear() : scene_render->environment_get_bg_color(p_environment);
+		const Color color = background == RSE::ENV_BG_CLEAR_COLOR ? RSG::texture_storage->get_default_clear_color().srgb_to_linear() : scene_render->environment_get_bg_color(p_environment).srgb_to_linear();
 		const bool black_bg = color.r <= 0.0f && color.g <= 0.0f && color.b <= 0.0f;
 		if (background == RSE::ENV_BG_COLOR && black_bg && p_sky && p_sky->radiance.is_valid()) {
 			const RID sky_rid = scene_render->environment_get_sky(p_environment);
@@ -575,7 +575,7 @@ void DDGI::_fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID
 			r_push_constant.sky_color_or_orientation[0] = color.r;
 			r_push_constant.sky_color_or_orientation[1] = color.g;
 			r_push_constant.sky_color_or_orientation[2] = color.b;
-			r_push_constant.sky_energy = scene_render->environment_get_bg_energy_multiplier(p_environment) * exposure;
+			r_push_constant.sky_energy = scene_render->environment_get_bg_energy_multiplier(p_environment) * scene_render->environment_get_bg_intensity(p_environment) * exposure;
 		}
 	} else if ((background == RSE::ENV_BG_SKY || p_force_sky) && p_sky && p_sky->radiance.is_valid()) {
 		const RID sky_rid = scene_render->environment_get_sky(p_environment);

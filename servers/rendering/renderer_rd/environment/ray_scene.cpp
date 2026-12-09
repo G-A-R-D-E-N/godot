@@ -947,7 +947,7 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 	if (emitter_filter >= 0) {
 		print_line(vformat("Ray scene emitter filter: instance %d, %d triangles kept", int(emitter_filter), int(triangle_emitter_count)));
 	}
-	if (triangles_logged < 64) {
+	if (triangles_logged < 64 && OS::get_singleton()->is_stdout_verbose()) {
 		triangles_logged++;
 		for (const TriangleEmitterSource &source : p_sources) {
 			const MeshEntry *mesh = meshes.getptr(source.mesh);
@@ -1489,7 +1489,7 @@ void RayScene::_print_alpha() {
 }
 
 void RayScene::_print_tlas_rebuilds(bool p_final) {
-	if (tlas_rebuilds == reported_tlas_rebuilds && hw_tlas_builds == reported_hw_tlas_builds) {
+	if ((!p_final && !OS::get_singleton()->is_stdout_verbose()) || (tlas_rebuilds == reported_tlas_rebuilds && hw_tlas_builds == reported_hw_tlas_builds)) {
 		return;
 	}
 	const uint64_t now = OS::get_singleton()->get_ticks_msec();
