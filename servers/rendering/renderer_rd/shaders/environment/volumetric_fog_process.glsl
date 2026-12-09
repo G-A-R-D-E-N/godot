@@ -659,7 +659,7 @@ void main() {
 							vec4 v = vec4(view_pos, 1.0);
 
 							vec4 splane = (spot_lights.data[light_index].shadow_matrix * v);
-							splane.z -= spot_lights.data[light_index].shadow_bias;
+							splane.z += spot_lights.data[light_index].shadow_bias;
 							float safe_w = abs(splane.w) > 1e-6 ? splane.w : (splane.w >= 0.0 ? 1e-6 : -1e-6);
 							splane /= safe_w;
 
@@ -667,7 +667,13 @@ void main() {
 
 							float depth = texture(sampler2D(shadow_atlas, linear_sampler), pos.xy).r;
 
-							shadow_attenuation = mix(1.0 - spot_lights.data[light_index].shadow_opacity, 1.0, exp(min(0.0, (pos.z - depth)) / spot_lights.data[light_index].inv_radius * INV_FOG_FADE));
+							float z_far = 1.0 / max(spot_lights.data[light_index].inv_radius, 1e-6);
+							float z_near = min(0.025, z_far);
+							float z_diff = z_far - z_near;
+							float sample_dist = z_near * z_far / max(z_near + clamp(pos.z, 0.0, 1.0) * z_diff, 1e-6);
+							float occluder_dist = z_near * z_far / max(z_near + clamp(depth, 0.0, 1.0) * z_diff, 1e-6);
+
+							shadow_attenuation = mix(1.0 - spot_lights.data[light_index].shadow_opacity, 1.0, exp(min(0.0, occluder_dist - sample_dist) * INV_FOG_FADE));
 						}
 						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(safe_normalize(light_rel_vec), safe_normalize(view_pos)), params.phase_g) * spot_lights.data[light_index].volumetric_fog_energy;
 					}

@@ -343,7 +343,7 @@ public:
 			xform.origin -= xform.basis.get_column(Vector3::AXIS_Z) * scale.z; // translate center to center of box
 
 			float depth = -xform.origin.z;
-			float box_depth = Math::abs(xform.basis.xform_inv(Vector3(0, 0, -1)).dot(scale));
+			float box_depth = xform.basis.xform_inv(Vector3(0, 0, -1)).abs().dot(scale);
 
 			if (camera_orthogonal) {
 				e.touches_near = (depth - box_depth) < z_near;
@@ -389,7 +389,7 @@ public:
 			xform.basis.rows[i] /= s;
 		};
 
-		float box_depth = Math::abs(xform.basis.xform_inv(Vector3(0, 0, -1)).dot(scale));
+		float box_depth = xform.basis.xform_inv(Vector3(0, 0, -1)).abs().dot(scale);
 		float depth = -xform.origin.z;
 
 		if (camera_orthogonal) {

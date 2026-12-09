@@ -504,7 +504,7 @@ void rs_pick_gap(vec3 p_view, vec4 p_tap, float p_side, inout vec3 r_best, inout
 	}
 }
 
-vec3 rs_origin_offset_vector(vec3 p_view, vec3 p_anchor_position, vec3 p_view_normal, vec3 p_world_normal, vec4 p_left, vec4 p_right, vec4 p_up, vec4 p_down) {
+vec3 rs_origin_offset_vector(vec3 p_view, vec3 p_anchor_position, vec3 p_view_normal, vec3 p_world_normal, mat3 p_rot, vec4 p_left, vec4 p_right, vec4 p_up, vec4 p_down) {
 	vec3 best_x = vec3(0.0);
 	vec3 best_y = vec3(0.0);
 	float gap_x = 1e30;
@@ -522,7 +522,7 @@ vec3 rs_origin_offset_vector(vec3 p_view, vec3 p_anchor_position, vec3 p_view_no
 			n /= n_length;
 			n = dot(n, p_view) > 0.0 ? -n : n;
 			if (dot(n, p_view_normal) > 0.7) {
-				direction = normalize(rs_rot(rf.cam_rot0, rf.cam_rot1, rf.cam_rot2) * n);
+				direction = normalize(p_rot * n);
 			}
 		}
 	}
@@ -548,7 +548,7 @@ Receiver rs_receiver(texture2D p_pos, texture2D p_nrm, mat3 p_rot, vec3 p_anchor
 	vec4 right = texelFetch(p_pos, clamp(p_pixel + ivec2(1, 0), ivec2(0), limit), 0);
 	vec4 up = texelFetch(p_pos, clamp(p_pixel + ivec2(0, -1), ivec2(0), limit), 0);
 	vec4 down = texelFetch(p_pos, clamp(p_pixel + ivec2(0, 1), ivec2(0), limit), 0);
-	r.origin = r.pos + rs_origin_offset_vector(r.true_view, r.pos, shading_view, r.nrm, vec4(rs_true_view(left.xyz, p_shift), left.w), vec4(rs_true_view(right.xyz, p_shift), right.w), vec4(rs_true_view(up.xyz, p_shift), up.w), vec4(rs_true_view(down.xyz, p_shift), down.w));
+	r.origin = r.pos + rs_origin_offset_vector(r.true_view, r.pos, shading_view, r.nrm, p_rot, vec4(rs_true_view(left.xyz, p_shift), left.w), vec4(rs_true_view(right.xyz, p_shift), right.w), vec4(rs_true_view(up.xyz, p_shift), up.w), vec4(rs_true_view(down.xyz, p_shift), down.w));
 	r.rough = n.w;
 	r.depth = max(-g.z, 0.01);
 	return r;

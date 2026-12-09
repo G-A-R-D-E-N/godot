@@ -1145,8 +1145,14 @@ float rs_median_rad(ivec2 p_pixel, vec3 p_origin, vec3 p_nrm, out int r_count) {
 			}
 			Reservoir n = rs_load(np);
 			if (n.m > 0u && (n.flags & RF_VALID) != 0u && n.w > 0.0 && !isinf(n.w) && !isnan(n.w)) {
+				vec3 n_lo = n.lo;
+#ifdef RESTIR_SHADE
+				if ((rf.flags & F_SKY_REREAD) != 0u && rs_is_sky(n)) {
+					n_lo = rs_sky_radiance(normalize(n.xs));
+				}
+#endif
 				float c = max(dot(p_nrm, rs_dir_to(n, p_origin)), 0.0);
-				float lum = rs_luma(n.lo) * (c * n.w / RS_PI);
+				float lum = rs_luma(n_lo) * (c * n.w / RS_PI);
 				if (!isinf(lum) && !isnan(lum)) {
 					values[count] = lum;
 					count++;

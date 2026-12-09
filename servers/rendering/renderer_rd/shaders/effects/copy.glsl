@@ -108,10 +108,13 @@ void main() {
 	if (bool(params.flags & FLAG_GLOW_FIRST_PASS)) {
 		// Tonemap initial samples to reduce weight of fireflies: https://graphicrants.blogspot.com/2013/12/tone-mapping.html
 		vec3 tonemap_col = vec3(0.299, 0.587, 0.114) / max(params.glow_luminance_cap, 6.0);
-		local_cache[dest_index] /= 1.0 + dot(local_cache[dest_index].rgb, tonemap_col);
-		local_cache[dest_index + 1] /= 1.0 + dot(local_cache[dest_index + 1].rgb, tonemap_col);
-		local_cache[dest_index + 16] /= 1.0 + dot(local_cache[dest_index + 16].rgb, tonemap_col);
-		local_cache[dest_index + 16 + 1] /= 1.0 + dot(local_cache[dest_index + 16 + 1].rgb, tonemap_col);
+		uint tap_idx[4] = uint[4](dest_index, dest_index + 1u, dest_index + 16u, dest_index + 17u);
+		for (int t = 0; t < 4; t++) {
+			vec4 sample_val = local_cache[tap_idx[t]];
+			bvec3 bad = bvec3(isnan(sample_val.r) || isinf(sample_val.r), isnan(sample_val.g) || isinf(sample_val.g), isnan(sample_val.b) || isinf(sample_val.b));
+			sample_val.rgb = mix(clamp(sample_val.rgb, vec3(0.0), vec3(65504.0)), vec3(0.0), bad);
+			local_cache[tap_idx[t]] = sample_val / (1.0 + dot(sample_val.rgb, tonemap_col));
+		}
 	}
 	const float kernel[5] = { 0.2024, 0.1790, 0.1240, 0.0672, 0.0285 };
 #else
@@ -182,22 +185,24 @@ void main() {
 #ifdef MODE_GLOW
 	if (bool(params.flags & FLAG_GLOW_FIRST_PASS)) {
 		// Undo tonemap to restore range: https://graphicrants.blogspot.com/2013/12/tone-mapping.html
-		color /= 1.0 - dot(color.rgb, vec3(0.299, 0.587, 0.114) / max(params.glow_luminance_cap, 6.0));
+		color.rgb = max(color.rgb, vec3(0.0));
+		color /= max(1.0 - dot(color.rgb, vec3(0.299, 0.587, 0.114) / max(params.glow_luminance_cap, 6.0)), 1e-5);
 	}
 
 	color *= params.glow_strength;
 
 	if (bool(params.flags & FLAG_GLOW_FIRST_PASS)) {
 #ifdef GLOW_USE_AUTO_EXPOSURE
-
-		color /= texelFetch(source_auto_exposure, ivec2(0, 0), 0).r / params.glow_auto_exposure_scale;
+		float auto_exposure = texelFetch(source_auto_exposure, ivec2(0, 0), 0).r;
+		float exposure_denom = auto_exposure / max(params.glow_auto_exposure_scale, 1e-6);
+		color /= (isnan(exposure_denom) || isinf(exposure_denom)) ? 1.0 : max(exposure_denom, 1e-6);
 #endif
 		color *= params.glow_exposure;
 
 		float max_value = max(color.r, max(color.g, color.b));
 		float feedback = max(smoothstep(params.glow_hdr_threshold, params.glow_hdr_threshold + params.glow_hdr_scale, max_value), params.glow_bloom);
 
-		color = min(color * feedback, vec4(params.glow_luminance_cap));
+		color = min(max(color * feedback, vec4(0.0)), vec4(params.glow_luminance_cap));
 	}
 #endif // MODE_GLOW
 	imageStore(dest_buffer, pos + params.target, color);
