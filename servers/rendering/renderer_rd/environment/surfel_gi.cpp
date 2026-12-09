@@ -99,6 +99,7 @@ void SurfelGI::SurfelVolume::allocate(const Settings &p_settings) {
 	bucket_cursor = _create_buffer(bucket_count * sizeof(uint32_t), Vector<uint8_t>(), "Surfel Bucket Cursor");
 	bucket_blocks = _create_buffer(bucket_count / SCAN_GROUP * sizeof(uint32_t), Vector<uint8_t>(), "Surfel Bucket Blocks");
 	cells = _create_buffer(cell_capacity * sizeof(uint32_t), Vector<uint8_t>(), "Surfel Cells");
+	smooth_sh = _create_buffer(settings.updates_per_frame * 3 * 4 * sizeof(float), Vector<uint8_t>(), "Surfel Smooth SH");
 	dispatch_buffer = _create_buffer(6 * sizeof(uint32_t), _zeros(6 * sizeof(uint32_t)), "Surfel Dispatch", RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	ubo = RD::get_singleton()->uniform_buffer_create(sizeof(UBO));
 	RD::get_singleton()->set_resource_name(ubo, "Surfel UBO");
@@ -116,7 +117,7 @@ LocalVector<RD::Uniform> SurfelGI::SurfelVolume::gather_uniforms() const {
 }
 
 void SurfelGI::SurfelVolume::free_data() {
-	RID *owned[] = { &surfels, &counters, &free_list, &alive_list, &update_list, &bucket_counts, &bucket_offsets, &bucket_cursor, &bucket_blocks, &cells, &dispatch_buffer, &ubo };
+	RID *owned[] = { &surfels, &counters, &free_list, &alive_list, &update_list, &bucket_counts, &bucket_offsets, &bucket_cursor, &bucket_blocks, &cells, &smooth_sh, &dispatch_buffer, &ubo };
 	for (RID *rid : owned) {
 		if (rid->is_valid()) {
 			RD::get_singleton()->free_rid(*rid);
@@ -134,6 +135,8 @@ void SurfelGI::init() {
 	modes.push_back("\n#define MODE_SCAN_APPLY\n");
 	modes.push_back("\n#define MODE_INSERT\n");
 	modes.push_back("\n#define MODE_VALIDATE\n");
+	modes.push_back("\n#define MODE_SMOOTH_GATHER\n");
+	modes.push_back("\n#define MODE_SMOOTH_APPLY\n");
 	shader.initialize(modes);
 	shader_version = shader.version_create();
 	for (int i = 0; i < MODE_MAX; i++) {
@@ -243,12 +246,17 @@ void SurfelGI::_dispatch(Mode p_mode, const Ref<SurfelVolume> &p_volume, uint32_
 	if (p_mode == MODE_VALIDATE) {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, p_depth));
 	}
+	if (p_mode == MODE_SMOOTH_GATHER || p_mode == MODE_SMOOTH_APPLY) {
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 13, p_volume->smooth_sh));
+	}
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[p_mode].get_rid());
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader_rid, 0, uniforms), 0);
 	if (p_mode == MODE_INSERT || p_mode == MODE_VALIDATE) {
 		RD::get_singleton()->compute_list_dispatch_indirect(compute_list, p_volume->dispatch_buffer, ALIVE_ARGS_OFFSET);
+	} else if (p_mode == MODE_SMOOTH_GATHER || p_mode == MODE_SMOOTH_APPLY) {
+		RD::get_singleton()->compute_list_dispatch_indirect(compute_list, p_volume->dispatch_buffer, TRACE_ARGS_OFFSET);
 	} else {
 		RD::get_singleton()->compute_list_dispatch(compute_list, p_x_groups, 1, 1);
 	}
@@ -279,6 +287,9 @@ void SurfelGI::process(const Ref<SurfelVolume> &p_volume, DDGI &p_ddgi, const Re
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_volume->bucket_offsets));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_volume->cells));
 	p_ddgi.trace_surfels(p_ddgi_volume, uniforms, p_volume->dispatch_buffer, TRACE_ARGS_OFFSET);
+	RENDER_TIMESTAMP("Surfel Smooth");
+	_dispatch(MODE_SMOOTH_GATHER, p_volume, 0);
+	_dispatch(MODE_SMOOTH_APPLY, p_volume, 0);
 	RD::get_singleton()->draw_command_end_label();
 }
 

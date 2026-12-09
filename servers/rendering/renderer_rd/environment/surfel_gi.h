@@ -62,6 +62,8 @@ public:
 		MODE_SCAN_APPLY,
 		MODE_INSERT,
 		MODE_VALIDATE,
+		MODE_SMOOTH_GATHER,
+		MODE_SMOOTH_APPLY,
 		MODE_MAX
 	};
 
@@ -145,6 +147,7 @@ public:
 		RID bucket_cursor;
 		RID bucket_blocks;
 		RID cells;
+		RID smooth_sh;
 		RID dispatch_buffer;
 		RID ubo;
 

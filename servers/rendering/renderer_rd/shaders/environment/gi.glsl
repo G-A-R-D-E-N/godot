@@ -774,8 +774,19 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 		if (length(vertex) <= surfel_data.max_distance) {
 			SurfelLookup lookup = surfel_lookup(vertex + surfel_data.camera_to_anchor, normal, SURFEL_INVALID);
 			vec3 surfel_light = surfel_eval_irradiance(lookup.sh_r, lookup.sh_g, lookup.sh_b, normal) * ddgi.energy;
+			if (surfel_data.debug_view == 0u && ambient_light.a > 0.0) {
+				const vec3 lum_weights = vec3(0.2126, 0.7152, 0.0722);
+				float ddgi_luma = dot(ambient_light.rgb, lum_weights);
+				float surfel_luma = dot(surfel_light, lum_weights);
+				float max_luma = max(ddgi_luma * 1.5, 1e-4);
+				if (isnan(surfel_luma) || isinf(surfel_luma)) {
+					surfel_light = vec3(0.0);
+				} else if (surfel_luma > max_luma) {
+					surfel_light *= max_luma / surfel_luma;
+				}
+			}
 			float debug_scale = max(dot(max(ambient_light.rgb, surfel_light), vec3(0.2126, 0.7152, 0.0722)), 1e-6) * 2.0;
-			float blend = surfel_blend(lookup);
+			float blend = lookup.light_weight > 0.0 ? clamp(lookup.coverage / SURFEL_SPAWN_COVERAGE, 0.0, 1.0) * clamp(lookup.light_weight / 0.08, 0.0, 1.0) : 0.0;
 			float alpha = ambient_light.a + blend - ambient_light.a * blend;
 			ambient_light = alpha > 0.0 ? vec4((ambient_light.rgb * ambient_light.a * (1.0 - blend) + surfel_light * blend) / alpha, alpha) : ambient_light;
 			surfel_coverage = vec2(1.0 - surfel_data.ambient_occlusion_strength, 1.0) * blend;
