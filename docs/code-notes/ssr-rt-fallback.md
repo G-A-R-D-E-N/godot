@@ -17,13 +17,14 @@ hit), the pixel has depth, and its roughness is below the roughness limit. Rejec
 (`a >= 1`) are left alone. Partial hits are filled so the SSR-to-RT hand-over at screen borders, distance fade,
 thickness and grazing angles is a blend, not a band of probe/sky wash next to RT-filled misses.
 
-Direction: for a true miss (`a == 0`) the SSR trace stored `ray_dir * 1000` as the hit vector, so its direction is
-exact. For any other ray the hit vector is `hit_pos - origin`, but the SSR ray started at `origin` pushed along the
-depth-derived geometric normal by `1 - dot(normal, geom_normal)^8` (up to 1 m). `reflect_geometric_normal` rebuilds
-that normal from the same Hi-Z taps as the SSR trace's `compute_geometric_normal`, and the push is taken off the hit
-vector before it is normalized, so the fill traces the SSR ray's own direction at every hit distance. What remains is
-the gap between the depth-buffer hit point and the ray's point at the hit pixel, which the SSR thickness test keeps
-within its depth tolerance. The SSR trace itself is not changed, so the off path stays the same.
+Direction: for a true miss (`a == 0`) the SSR trace stored `ray_dir * MISS_DISTANCE` (1000 m) as the hit vector, so
+its direction is exact. For any other ray the stored hit vector is `hit_pos - origin`, where `origin` is the pixel's
+own view position before the SSR ray-origin bias (`pos = origin + geom_normal * normal_bias`, a physical-meter bias of
+millimeters to centimeters). The fill starts from that same pixel position, so it normalizes the hit vector as is and
+traces toward the SSR hit point; there is no geometric normal correction. A hit vector with squared length at or
+below 1e-12 is not traced. What remains is the gap between the depth-buffer hit point and the ray's point at the hit
+pixel, which the SSR thickness test keeps within its depth tolerance. The SSR trace itself is not changed, so the off
+path stays the same.
 
 Every eligible ray is traced every frame; there is no ray thinning. A hash-thinned fill needs the skipped rays'
 weight carried by the traced ones, and the resolve cannot carry it: it caps a sample's weight at `MAX_SAMPLE_WEIGHT`
