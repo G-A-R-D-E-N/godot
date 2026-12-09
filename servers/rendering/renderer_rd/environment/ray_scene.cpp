@@ -1130,6 +1130,27 @@ bool RayScene::emission_has_value(const Color &p_emission) {
 	return p_emission.r > 0.0f || p_emission.g > 0.0f || p_emission.b > 0.0f;
 }
 
+static bool _material_chain_casts_shadows(MaterialStorage *p_storage, RID p_material) {
+	constexpr int MAX_PASSES = 16;
+	RID visited[MAX_PASSES];
+	int count = 0;
+	RID current = p_material;
+	while (current.is_valid() && count < MAX_PASSES) {
+		for (int i = 0; i < count; i++) {
+			if (visited[i] == current) {
+				return false;
+			}
+		}
+		visited[count++] = current;
+		const MaterialStorage::ShaderData *sd = p_storage->material_get_shader_data(current);
+		if (!sd || sd->casts_shadows()) {
+			return true;
+		}
+		current = p_storage->material_get_next_pass(current);
+	}
+	return false;
+}
+
 void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, Material &r_material, float &r_alpha_threshold, uint32_t &r_cull) {
 	r_material = {};
 	r_material.albedo[0] = r_material.albedo[1] = r_material.albedo[2] = 0.48f;
@@ -1256,6 +1277,15 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 	}
 	const Variant sky_portal = material_storage->material_get_param(p_material, SNAME("gi_sky_portal"));
 	const bool is_sky_portal = sky_portal.get_type() == Variant::BOOL ? bool(sky_portal) : _param_float(sky_portal, 0.0f) > 0.5f;
+	const Variant scissor = material_storage->material_get_declared_param(p_material, SNAME("alpha_scissor_threshold"));
+	const Variant body_alpha_test = material_storage->material_get_declared_param(p_material, SNAME("alpha_test"));
+	const Variant opacity_tex = material_storage->material_get_declared_param(p_material, SNAME("use_base_color_opacity_texture"));
+	if (scissor.get_type() != Variant::NIL) {
+		r_alpha_threshold = _param_float(scissor, 0.5f);
+	} else if (body_alpha_test.get_type() == Variant::BOOL && bool(body_alpha_test)) {
+		r_alpha_threshold = _param_float(material_storage->material_get_declared_param(p_material, SNAME("alpha_threshold")), 0.5f);
+	}
+	const bool is_alpha_cutout = scissor.get_type() != Variant::NIL || (body_alpha_test.get_type() == Variant::BOOL && bool(body_alpha_test)) || (opacity_tex.get_type() == Variant::BOOL && bool(opacity_tex));
 	const MaterialStorage::ShaderData *shader_data = material_storage->material_get_shader_data(p_material);
 	const bool is_additive = shader_data && shader_data->blends_additively();
 	const bool has_emission = r_material.emission_mean_luminance > 0.0f || r_material.emission_texture != 0;
@@ -1264,7 +1294,7 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 			r_material.flags |= MATERIAL_FLAG_SKIP;
 			additive_skipped++;
 		}
-	} else if (material_skip_non_caster(material_storage->material_casts_shadows(p_material), !shader_data || shader_data->casts_shadows(), coverage, is_sky_portal, has_emission)) {
+	} else if (material_skip_non_caster(material_storage->material_casts_shadows(p_material), _material_chain_casts_shadows(material_storage, p_material), coverage, is_sky_portal, has_emission, is_alpha_cutout)) {
 		r_material.flags |= MATERIAL_FLAG_SKIP;
 	}
 	if (coverage >= 0.0f) {
@@ -1285,13 +1315,6 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 		} else {
 			r_material.albedo[0] = r_material.albedo[1] = r_material.albedo[2] = 1.0f;
 		}
-	}
-	const Variant scissor = material_storage->material_get_declared_param(p_material, SNAME("alpha_scissor_threshold"));
-	const Variant body_alpha_test = material_storage->material_get_declared_param(p_material, SNAME("alpha_test"));
-	if (scissor.get_type() != Variant::NIL) {
-		r_alpha_threshold = _param_float(scissor, 0.5f);
-	} else if (body_alpha_test.get_type() == Variant::BOOL && bool(body_alpha_test)) {
-		r_alpha_threshold = _param_float(material_storage->material_get_declared_param(p_material, SNAME("alpha_threshold")), 0.5f);
 	}
 }
 

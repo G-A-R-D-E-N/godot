@@ -148,6 +148,10 @@ TEST_CASE("[RayScene] Non-shadow-casting transparent FX skip guard preserves GI 
 	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, 0.5f, false, false));
 	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, -1.0f, true, false));
 	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, -1.0f, false, true));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, -1.0f, false, false, true));
+	CHECK_FALSE(RayScene::material_skip_non_caster(false, false, -1.0f, false, false, true));
+	CHECK(RayScene::material_skip_non_caster(true, false, -1.0f, false, false, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, true, -1.0f, false, false, false));
 }
 
 } // namespace TestRaySceneCast

@@ -354,8 +354,8 @@ public:
 	static uint32_t feed_surface_state(uint32_t p_state, uint32_t p_flags, float p_coverage) { return hash_murmur3_one_float(p_coverage, hash_murmur3_one_32(p_flags, p_state)); }
 	static uint32_t shadow_cast_flags(RSE::ShadowCastingSetting p_setting, bool p_occluder = false);
 	static uint32_t slot_cast_flags(uint32_t p_slot_flags, uint32_t p_cast_flags) { return (p_slot_flags & MATERIAL_ALPHA_MASK) != 0 ? p_cast_flags : p_cast_flags & ~uint32_t(MATERIAL_FLAG_SHADOW_TWO_SIDED); }
-	static bool material_skip_non_caster(bool p_material_casts, bool p_shader_casts, float p_coverage, bool p_sky_portal, bool p_has_emission) {
-		return (!p_material_casts || !p_shader_casts) && p_coverage < 0.0f && !p_sky_portal && !p_has_emission;
+	static bool material_skip_non_caster(bool p_material_casts, bool p_shader_casts, float p_coverage, bool p_sky_portal, bool p_has_emission, bool p_alpha_cutout = false) {
+		return (!p_material_casts || !p_shader_casts) && p_coverage < 0.0f && !p_sky_portal && !p_has_emission && !p_alpha_cutout;
 	}
 	static uint64_t surface_candidates(uint32_t p_surface, uint32_t p_flags);
 	static uint32_t alpha_slot_flags(uint32_t p_flags, bool p_alpha_on) { return p_alpha_on ? p_flags : p_flags & ~MATERIAL_ALPHA_MASK; }
