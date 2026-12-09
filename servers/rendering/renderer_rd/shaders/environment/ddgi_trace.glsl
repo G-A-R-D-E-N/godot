@@ -411,7 +411,7 @@ void main() {
 				if (params.debug_mode == 5u) {
 					float weight_sum;
 					ddgi_sample_level(level, position, normal, -direction, normal, 0.0, DDGI_NO_VIEW_LIMIT, weight_sum);
-					color = weight_sum > 0.0 ? mix(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), clamp(weight_sum / 0.5, 0.0, 1.0)) : vec3(1.0, 0.0, 1.0);
+					color = weight_sum > DDGI_MIN_WEIGHT ? mix(vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0), clamp(weight_sum / 0.5, 0.0, 1.0)) : vec3(1.0, 0.0, 1.0);
 					break;
 				}
 				vec3 grid = (position - ddgi.levels[level].origin) / ddgi.levels[level].spacing;

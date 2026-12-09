@@ -1061,16 +1061,7 @@ vec3 rs_fresh_lo(vec3 p_origin, vec3 p_receiver_pos, vec3 p_receiver_nrm, vec3 p
 	vec3 irradiance = gi_hit_direct_light(position, normal, bias, ddgi.max_distance, p_seed);
 	if (rf.shade_bounce_energy > 0.0) {
 		rs_shade_set_receiver(p_receiver_pos, p_receiver_nrm);
-		float spacing = ddgi.levels[0].spacing;
-		float near_origin = (1.0 - smoothstep(spacing, spacing * 2.0, hit.t)) * (1.0 - smoothstep(spacing * 0.4, spacing, max(dot(position - origin_receiver_position, origin_receiver_normal), 0.0)));
-		vec3 bounce = vec3(0.0);
-		if (near_origin > 0.0) {
-			bounce = near_origin * ddgi_sample_direction(origin_receiver_position - ray_scene.camera_to_anchor, origin_receiver_normal, origin_receiver_view, normal, 0.0, DDGI_NO_VIEW_LIMIT).rgb;
-		}
-		if (near_origin < 1.0) {
-			bounce += (1.0 - near_origin) * ddgi_sample_direction(position - ray_scene.camera_to_anchor, normal, -p_dir, normal, 0.0, hit.t * 0.5).rgb;
-		}
-		irradiance += bounce * rf.shade_bounce_energy;
+		irradiance += ray_scene_shade_near_origin_bounce(position, normal, p_dir, hit.t, origin_receiver_position, origin_receiver_normal, origin_receiver_view) * rf.shade_bounce_energy;
 	}
 	return min(ray_scene_hit_emission(hit, position) * rf.shade_exposure + material.albedo * irradiance, vec3(RS_LO_CLAMP));
 }
