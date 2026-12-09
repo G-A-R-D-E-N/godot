@@ -139,6 +139,17 @@ TEST_CASE("[RayScene] The double sided caster bit goes only onto live cut-out sl
 	}
 }
 
+TEST_CASE("[RayScene] Non-shadow-casting transparent FX skip guard preserves GI opt-ins") {
+	CHECK(RayScene::material_skip_non_caster(true, false, -1.0f, false, false));
+	CHECK(RayScene::material_skip_non_caster(false, true, -1.0f, false, false));
+	CHECK(RayScene::material_skip_non_caster(false, false, -1.0f, false, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, true, -1.0f, false, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, 0.0f, false, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, 0.5f, false, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, -1.0f, true, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, -1.0f, false, true));
+}
+
 } // namespace TestRaySceneCast
 
 #endif

@@ -1254,14 +1254,18 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 	if (cull_mode == RSE::CULL_MODE_DISABLED) {
 		r_material.flags |= MATERIAL_FLAG_TWO_SIDED;
 	}
-	if (!material_storage->material_casts_shadows(p_material)) {
-		r_material.flags |= MATERIAL_FLAG_SKIP;
-	} else if (skip_additive) {
-		const MaterialStorage::ShaderData *shader_data = material_storage->material_get_shader_data(p_material);
-		if (shader_data && shader_data->blends_additively()) {
+	const Variant sky_portal = material_storage->material_get_param(p_material, SNAME("gi_sky_portal"));
+	const bool is_sky_portal = sky_portal.get_type() == Variant::BOOL ? bool(sky_portal) : _param_float(sky_portal, 0.0f) > 0.5f;
+	const MaterialStorage::ShaderData *shader_data = material_storage->material_get_shader_data(p_material);
+	const bool is_additive = shader_data && shader_data->blends_additively();
+	const bool has_emission = r_material.emission_mean_luminance > 0.0f || r_material.emission_texture != 0;
+	if (is_additive) {
+		if (skip_additive) {
 			r_material.flags |= MATERIAL_FLAG_SKIP;
 			additive_skipped++;
 		}
+	} else if (material_skip_non_caster(material_storage->material_casts_shadows(p_material), !shader_data || shader_data->casts_shadows(), coverage, is_sky_portal, has_emission)) {
+		r_material.flags |= MATERIAL_FLAG_SKIP;
 	}
 	if (coverage >= 0.0f) {
 		r_material.flags |= MATERIAL_FLAG_BLEND;
@@ -1271,8 +1275,7 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 	if (shadow_pass.get_type() == Variant::BOOL ? bool(shadow_pass) : _param_float(shadow_pass, 0.0f) > 0.5f) {
 		r_material.flags |= MATERIAL_FLAG_SHADOW_PASS;
 	}
-	const Variant sky_portal = material_storage->material_get_param(p_material, SNAME("gi_sky_portal"));
-	if (sky_portal.get_type() == Variant::BOOL ? bool(sky_portal) : _param_float(sky_portal, 0.0f) > 0.5f) {
+	if (is_sky_portal) {
 		r_material.flags |= MATERIAL_FLAG_SKY_PORTAL;
 		Color portal_tint(1.0f, 1.0f, 1.0f);
 		if (_param_color(material_storage->material_get_param(p_material, SNAME("gi_portal_tint")), portal_tint)) {
