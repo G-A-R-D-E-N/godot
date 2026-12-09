@@ -47,7 +47,7 @@ void main() {
 	highp float value_limit = 3.0e38;
 	if (settings.highlight_limit > 0.0) {
 		highp float prev_avg = texelFetch(prev_luminance, ivec2(0, 0), 0).r;
-		if (prev_avg > 0.0) {
+		if (prev_avg > 0.0 && !isinf(prev_avg)) {
 			value_limit = luminance_unadapt(prev_avg, settings.adaptation, settings.adaptation_pivot) * settings.highlight_limit;
 		}
 	}
@@ -58,7 +58,12 @@ void main() {
 		for (int i = src_pos.x; i < src_end.x; i++) {
 			highp vec3 source_color = texelFetch(source_exposure, ivec2(i, j), 0).rgb;
 #ifdef FIRST_PASS
-			block_sum += min(max(source_color.r, max(source_color.g, source_color.b)), value_limit);
+			highp float lum = 0.0;
+			if (!any(isnan(source_color))) {
+				lum = max(source_color.r, max(source_color.g, source_color.b));
+				lum = isinf(lum) ? (lum > 0.0 ? settings.max_luminance : 0.0) : max(lum, 0.0);
+			}
+			block_sum += min(lum, value_limit);
 #else
 			block_sum += source_color.r;
 #endif
@@ -68,18 +73,20 @@ void main() {
 	luminance = block_sum * settings.block_scale;
 	if (settings.final_level != 0u) {
 		luminance = luminance_adapt(luminance, settings.adaptation, settings.adaptation_pivot);
+		luminance = (isnan(luminance) || isinf(luminance)) ? settings.min_luminance : clamp(luminance, settings.min_luminance, settings.max_luminance);
 	}
 
 #ifdef FINAL_PASS
-	luminance = clamp(luminance, settings.min_luminance, settings.max_luminance);
-
 	highp float prev_lum = texelFetch(prev_luminance, ivec2(0, 0), 0).r;
-	luminance = prev_lum + (luminance - prev_lum) * clamp(settings.exposure_adjust, 0.0, 1.0);
-	if (settings.light_limit > 0.0 && prev_lum > 0.0) {
-		luminance = min(luminance, prev_lum * settings.light_limit);
-	}
-	if (settings.hold != 0u && prev_lum > 0.0) {
-		luminance = prev_lum;
+	bool prev_valid = prev_lum > 0.0 && !isnan(prev_lum) && !isinf(prev_lum);
+	if (prev_valid) {
+		luminance = clamp(prev_lum + (luminance - prev_lum) * clamp(settings.exposure_adjust, 0.0, 1.0), settings.min_luminance, settings.max_luminance);
+		if (settings.light_limit > 0.0) {
+			luminance = max(min(luminance, prev_lum * settings.light_limit), settings.min_luminance);
+		}
+		if (settings.hold != 0u) {
+			luminance = prev_lum;
+		}
 	}
 #endif
 }
