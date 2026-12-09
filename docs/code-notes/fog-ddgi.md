@@ -37,14 +37,20 @@ surface entry points (`DDGI_SAMPLING`). The surface shaders see the same functio
 from the probe to the point. A point within 1e-4 of the probe looks up the +Y texel: `vec3_to_oct` divides by the sum of
 the absolute components, so a zero direction would give NaN. It reads the probe's mean texel, not the irradiance atlas.
 It returns the weight and a confidence, `sum(t * v) / sum(t)` over the non-skipped corners: NONE and INSIDE corners are
-renormalised away and do not lower it; hidden probes do. `ddgi_sample_medium` blends levels with `share = coverage *
-confidence * (1 - a)`, so a hidden level gives way to a coarser one and, at the end, to the stock ambient.
+renormalised away and do not lower it; hidden probes do. `ddgi_sample_medium` blends the levels whose confidence is
+above 1e-5 with `share = coverage * (1 - a)`; confidence does not scale the share, so a room whose exterior probes are
+hidden but whose indoor probes are valid gets the full coverage of that level. A level with confidence at or below
+1e-5 (every probe hidden) adds no light and gives way to a coarser level, but its coverage is kept as
+`occluded_coverage`. At the end `a = max(a, occluded_coverage)`, so a sealed room does not fall back to the stock
+(sky) ambient. Outside every volume, and where a volume is NONE, `a` stays 0 and the stock ambient is kept.
 
 ### `shaders/environment/volumetric_fog_process.glsl`
 
 Everything is inside `#ifdef ENABLE_DDGI`, in the light-loop branch: the stock ambient gets `* (1 - a)` and the fog adds
 `L * a * ddgi.energy * params.gi_inject`. The result is multiplied by the same `scattering` as every other light, so it
-must not be scaled by albedo or density again. Behind walls (a about 0) the froxel gets exactly the stock ambient.
+must not be scaled by albedo or density again. Where no DDGI level covers the froxel (a = 0) it gets exactly the stock
+ambient. Behind walls inside a volume (every level hidden) `a` is the occluded coverage, so the stock ambient is
+suppressed there too.
 
 Under `DDGI_MEDIUM_DIRECTIONAL`, L is `max(0, L_bar + 3 g (V . f))` per channel, with V = `safe_normalize` of the
 camera-relative froxel position and g = `params.phase_g`. That is the band 0 and band 1 part of any phase with mean cosine
