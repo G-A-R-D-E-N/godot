@@ -12,13 +12,19 @@ float acos_approx(float p_x) {
 }
 
 vec3 fetch_ltc_lod(vec2 uv, vec4 texture_rect, float lod, float max_mipmap, texture2D area_light_atlas, sampler texture_sampler) {
-	float low = min(max(floor(lod), 0.0), max_mipmap - 1.0);
-	float high = min(max(floor(lod + 1.0), 1.0), max_mipmap);
-	vec2 sample_pos = texture_rect.xy + clamp(uv, 0.0, 1.0) * texture_rect.zw; // take border into account
-	vec4 sample_col_low = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos, low);
-	vec4 sample_col_high = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos, high);
+	float clamped_max = max(max_mipmap, 0.0);
+	float low = clamp(floor(lod), 0.0, max(clamped_max - 1.0, 0.0));
+	float high = clamp(low + 1.0, 0.0, clamped_max);
+	vec2 base_pos = texture_rect.xy + clamp(uv, 0.0, 1.0) * texture_rect.zw;
+	vec2 rect_mid = texture_rect.xy + texture_rect.zw * 0.5;
+	vec2 half_texel_low = 0.5 / vec2(max(textureSize(sampler2D(area_light_atlas, texture_sampler), int(low)), ivec2(1)));
+	vec2 half_texel_high = 0.5 / vec2(max(textureSize(sampler2D(area_light_atlas, texture_sampler), int(high)), ivec2(1)));
+	vec2 sample_pos_low = clamp(base_pos, min(texture_rect.xy + half_texel_low, rect_mid), max(texture_rect.xy + texture_rect.zw - half_texel_low, rect_mid));
+	vec2 sample_pos_high = clamp(base_pos, min(texture_rect.xy + half_texel_high, rect_mid), max(texture_rect.xy + texture_rect.zw - half_texel_high, rect_mid));
+	vec4 sample_col_low = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos_low, low);
+	vec4 sample_col_high = textureLod(sampler2D(area_light_atlas, texture_sampler), sample_pos_high, high);
 
-	float blend = high - clamp(lod, high - 1.0, high);
+	float blend = high - clamp(lod, low, high);
 	vec4 sample_col = mix(sample_col_high, sample_col_low, blend);
 	return sample_col.rgb * sample_col.a; // premultiply alpha channel
 }
