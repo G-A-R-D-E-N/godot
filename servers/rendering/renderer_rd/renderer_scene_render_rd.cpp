@@ -987,6 +987,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 
 		tonemap.use_color_correction = false;
 		tonemap.use_1d_color_correction = false;
+		tonemap.color_correction_to_linear = false;
 		tonemap.color_correction_texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
 		tonemap.convert_to_srgb = !using_hdr;
 
@@ -996,9 +997,13 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			tonemap.contrast = environment_get_adjustments_contrast(p_render_data->environment);
 			tonemap.saturation = environment_get_adjustments_saturation(p_render_data->environment);
 			if (environment_get_adjustments_enabled(p_render_data->environment) && environment_get_color_correction(p_render_data->environment).is_valid()) {
+				RID cc_texture = environment_get_color_correction(p_render_data->environment);
+				RID cc_rd_linear = texture_storage->texture_get_rd_texture(cc_texture, false);
+				RID cc_rd_texture = texture_storage->texture_get_rd_texture(cc_texture, !tonemap.convert_to_srgb);
 				tonemap.use_color_correction = true;
 				tonemap.use_1d_color_correction = environment_get_use_1d_color_correction(p_render_data->environment);
-				tonemap.color_correction_texture = texture_storage->texture_get_rd_texture(environment_get_color_correction(p_render_data->environment), !tonemap.convert_to_srgb);
+				tonemap.color_correction_texture = cc_rd_texture;
+				tonemap.color_correction_to_linear = !tonemap.convert_to_srgb && cc_rd_texture.is_valid() && cc_rd_texture == cc_rd_linear;
 			}
 		}
 
@@ -1216,6 +1221,7 @@ void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_fr
 
 	tonemap.use_color_correction = false;
 	tonemap.use_1d_color_correction = false;
+	tonemap.color_correction_to_linear = false;
 	tonemap.color_correction_texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
 	tonemap.convert_to_srgb = !using_hdr;
 
@@ -1225,9 +1231,13 @@ void RendererSceneRenderRD::_post_process_subpass(RID p_source_texture, RID p_fr
 		tonemap.contrast = environment_get_adjustments_contrast(p_render_data->environment);
 		tonemap.saturation = environment_get_adjustments_saturation(p_render_data->environment);
 		if (environment_get_adjustments_enabled(p_render_data->environment) && environment_get_color_correction(p_render_data->environment).is_valid()) {
+			RID cc_texture = environment_get_color_correction(p_render_data->environment);
+			RID cc_rd_linear = texture_storage->texture_get_rd_texture(cc_texture, false);
+			RID cc_rd_texture = texture_storage->texture_get_rd_texture(cc_texture, !tonemap.convert_to_srgb);
 			tonemap.use_color_correction = true;
 			tonemap.use_1d_color_correction = environment_get_use_1d_color_correction(p_render_data->environment);
-			tonemap.color_correction_texture = texture_storage->texture_get_rd_texture(environment_get_color_correction(p_render_data->environment), !tonemap.convert_to_srgb);
+			tonemap.color_correction_texture = cc_rd_texture;
+			tonemap.color_correction_to_linear = !tonemap.convert_to_srgb && cc_rd_texture.is_valid() && cc_rd_texture == cc_rd_linear;
 		}
 	}
 
