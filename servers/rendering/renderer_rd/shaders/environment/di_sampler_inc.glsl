@@ -82,8 +82,8 @@ float di_surface_response(vec3 p_to_light, vec3 p_normal, vec3 p_view, float p_r
 	d = alpha2 / (DI_SAMPLER_PI * d * d);
 	float k = alpha * 0.5;
 	float g = 0.25 / ((n_dot_l * (1.0 - k) + k) * (n_dot_v * (1.0 - k) + k));
-	float f = 0.04 + 0.96 * pow(1.0 - v_dot_h, 5.0);
-	return n_dot_l * (1.0 / DI_SAMPLER_PI + d * g * f * p_specular);
+	float f = 0.06 + 0.94 * pow(1.0 - v_dot_h, 5.0);
+	return n_dot_l * (0.18 / DI_SAMPLER_PI + d * g * f * p_specular);
 }
 
 vec3 di_screen_target(vec3 p_color, DiGeometry p_geometry, vec3 p_normal, vec3 p_view, float p_roughness, float p_specular) {

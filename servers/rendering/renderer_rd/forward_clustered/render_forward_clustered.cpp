@@ -2281,7 +2281,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			RendererRD::DirectResampler::Input resample_input;
 			static_cast<RendererRD::DirectFrameView &>(resample_input) = input;
 			resample_input.lamp_buffer = direct_shadows->get_lamp_buffer();
-			direct_shadows->get_history(rb, input.table_generation, resample_input.history_slots, resample_input.history_factors, resample_input.history_camera, resample_input.history_projection, resample_input.history_guide);
+			direct_shadows->get_history(rb, input.table_generation, resample_input.history_slots, resample_input.history_factors, resample_input.history_camera, resample_input.history_projection, resample_input.history_jitter, resample_input.history_guide);
 			RendererRD::DirectResampler::Output resample_output;
 			if (resampler->run(resample_input, resample_output)) {
 				input.entries = resample_output.entries;

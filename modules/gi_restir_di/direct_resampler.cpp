@@ -595,8 +595,9 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	params.emitter_clamp = MAX(0.0f, settings.emitter_clamp);
 	params.reuse_normal = settings.reuse_normal;
 	params.reuse_depth = settings.reuse_depth;
-	params.reuse_pad_a = 0u;
-	params.reuse_pad_b = 0u;
+	const Vector2 jitter_delta = history ? (p_input.history_jitter - p_input.jitter) * Vector2(size) * 0.5f : Vector2();
+	params.jitter_delta[0] = float(jitter_delta.x);
+	params.jitter_delta[1] = float(jitter_delta.y);
 	params.emitter_room_pick = settings.emitter_room_pick ? 1u : 0u;
 	params.emitter_half = settings.emitters && !settings.emitter_temporal && GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/half_res")) ? 1u : 0u;
 	params.emitter_count_misses = bool(GLOBAL_GET(DI_RESAMPLED_SETTING("emitters/count_initial_misses"))) ? 1u : 0u;

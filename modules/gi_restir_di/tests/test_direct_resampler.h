@@ -103,6 +103,7 @@ TEST_CASE("[DirectResampler] Params match the entry pass's std140 block") {
 	CHECK(offsetof(DirectResamplerRD::Params, head_swap_frames) == 420);
 	CHECK(offsetof(DirectResamplerRD::Params, temporal_reuse) == 424);
 	CHECK(offsetof(DirectResamplerRD::Params, head_window) == 428);
+	CHECK(offsetof(DirectResamplerRD::Params, jitter_delta) == 456);
 	CHECK(sizeof(DirectResamplerRD::Params) == 512);
 	CHECK(DirectResamplerRD::DEBUG_BYTES == (4 + 65536) * 4);
 }
@@ -363,8 +364,7 @@ TEST_CASE("[DirectResampler] Params field order matches di_resample.glsl") {
 		{ "emitter_clamp_pad2", offsetof(DirectResamplerRD::Params, emitter_clamp_pad2) },
 		{ "reuse_normal", offsetof(DirectResamplerRD::Params, reuse_normal) },
 		{ "reuse_depth", offsetof(DirectResamplerRD::Params, reuse_depth) },
-		{ "reuse_pad_a", offsetof(DirectResamplerRD::Params, reuse_pad_a) },
-		{ "reuse_pad_b", offsetof(DirectResamplerRD::Params, reuse_pad_b) },
+		{ "jitter_delta", offsetof(DirectResamplerRD::Params, jitter_delta) },
 		{ "emitter_room_pick", offsetof(DirectResamplerRD::Params, emitter_room_pick) },
 		{ "emitter_room_pad0", offsetof(DirectResamplerRD::Params, emitter_room_pad0) },
 		{ "emitter_room_pad1", offsetof(DirectResamplerRD::Params, emitter_room_pad1) },

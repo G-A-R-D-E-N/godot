@@ -95,8 +95,7 @@ layout(set = 0, binding = 4, std140) uniform Params {
 	uint emitter_clamp_pad2;
 	float reuse_normal;
 	float reuse_depth;
-	uint reuse_pad_a;
-	uint reuse_pad_b;
+	vec2 jitter_delta;
 	uint emitter_room_pick;
 	uint emitter_room_pad0;
 	uint emitter_room_pad1;
@@ -910,7 +909,7 @@ void load_history() {
 	if (prev_clip.w <= 0.0) {
 		return;
 	}
-	ivec2 pixel = ivec2(floor((prev_clip.xy / prev_clip.w * 0.5 + 0.5) * vec2(params.size)));
+	ivec2 pixel = ivec2(floor((prev_clip.xy / prev_clip.w * 0.5 + 0.5) * vec2(params.size) - params.jitter_delta));
 	if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, params.size))) {
 		return;
 	}

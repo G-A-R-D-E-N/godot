@@ -32,6 +32,7 @@
 
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
+#include "core/math/vector2.h"
 #include "core/templates/rid.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
@@ -46,6 +47,7 @@ struct DirectFrameView {
 	RID spot_buffer;
 	Projection projection;
 	Transform3D camera;
+	Vector2 jitter;
 	Vector3 region_half;
 	uint32_t cluster_size = 32;
 	uint32_t cluster_max_elements = 512;
@@ -88,6 +90,7 @@ public:
 		RID history_guide;
 		Transform3D history_camera;
 		Projection history_projection;
+		Vector2 history_jitter;
 	};
 
 	struct Output {
