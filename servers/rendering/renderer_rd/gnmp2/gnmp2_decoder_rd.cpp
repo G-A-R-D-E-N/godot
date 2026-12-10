@@ -172,7 +172,7 @@ bool Gnmp2DecoderRD::decode_tile(
 		rd->compute_list_bind_compute_pipeline(cl, fuse4_pipeline);
 		rd->compute_list_bind_uniform_set(cl, us, 0);
 		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-		rd->compute_list_dispatch_threads(cl, f4_w, f4_h, 1u);
+		rd->compute_list_dispatch_threads(cl, f4_w, f4_h, hidden / 4u);
 		rd->compute_list_add_barrier(cl);
 	}
 
@@ -186,7 +186,7 @@ bool Gnmp2DecoderRD::decode_tile(
 			weights_meta.layers[1].weight_offset_f16, weights_meta.layers[1].bias_offset_f16, 0u, 0u };
 		rd->compute_list_bind_uniform_set(cl, us, 0);
 		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-		rd->compute_list_dispatch_threads(cl, f4_w, f4_h, 1u);
+		rd->compute_list_dispatch_threads(cl, f4_w, f4_h, hidden / 4u);
 		rd->compute_list_add_barrier(cl);
 	}
 
@@ -201,7 +201,7 @@ bool Gnmp2DecoderRD::decode_tile(
 		rd->compute_list_bind_compute_pipeline(cl, fuse2_pipeline);
 		rd->compute_list_bind_uniform_set(cl, us, 0);
 		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-		rd->compute_list_dispatch_threads(cl, f2_w, f2_h, 1u);
+		rd->compute_list_dispatch_threads(cl, f2_w, f2_h, hidden / 4u);
 		rd->compute_list_add_barrier(cl);
 	}
 
@@ -215,7 +215,7 @@ bool Gnmp2DecoderRD::decode_tile(
 			weights_meta.layers[3].weight_offset_f16, weights_meta.layers[3].bias_offset_f16 };
 		rd->compute_list_bind_uniform_set(cl, us, 0);
 		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-		rd->compute_list_dispatch_threads(cl, f2_w, f2_h, 1u);
+		rd->compute_list_dispatch_threads(cl, f2_w, f2_h, hidden / 4u);
 		rd->compute_list_add_barrier(cl);
 	}
 

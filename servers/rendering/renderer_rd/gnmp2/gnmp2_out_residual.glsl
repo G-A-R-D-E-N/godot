@@ -50,6 +50,8 @@ layout(set = 0, binding = 4, std430) restrict writeonly buffer PbrOutBuf {
 	float16_t pbr_out[];
 };
 
+shared float s_tile[18][18];
+
 float sample_f2_bilinear_half_pixel(uint c, int y1, int x1) {
 	if (y1 < 0 || y1 >= int(params.full_tile_h) || x1 < 0 || x1 >= int(params.full_tile_w)) {
 		return 0.0;
@@ -78,29 +80,53 @@ int read_residual_i8(uint elem_idx) {
 }
 
 void main() {
+	int base_x = int(gl_WorkGroupID.x * 16u + params.crop_x) - 1;
+	int base_y = int(gl_WorkGroupID.y * 16u + params.crop_y) - 1;
+	uint lx = gl_LocalInvocationID.x;
+	uint ly = gl_LocalInvocationID.y;
+	uint tid = ly * 16u + lx;
+
+	float f1[32];
+	for (uint mc = 0u; mc < params.mid_out_ch; ++mc) {
+		f1[mc] = float(weights[params.conv1_b_off + mc]);
+	}
+
+	uint stride_mc = params.hidden_ch * 9u;
+	for (uint ic = 0u; ic < params.hidden_ch; ++ic) {
+		for (uint idx = tid; idx < 324u; idx += 256u) {
+			uint sy = idx / 18u;
+			uint sx = idx - sy * 18u;
+			s_tile[sy][sx] = sample_f2_bilinear_half_pixel(ic, base_y + int(sy), base_x + int(sx));
+		}
+		barrier();
+
+		float p00 = s_tile[ly + 0u][lx + 0u];
+		float p01 = s_tile[ly + 0u][lx + 1u];
+		float p02 = s_tile[ly + 0u][lx + 2u];
+		float p10 = s_tile[ly + 1u][lx + 0u];
+		float p11 = s_tile[ly + 1u][lx + 1u];
+		float p12 = s_tile[ly + 1u][lx + 2u];
+		float p20 = s_tile[ly + 2u][lx + 0u];
+		float p21 = s_tile[ly + 2u][lx + 1u];
+		float p22 = s_tile[ly + 2u][lx + 2u];
+
+		uint ic_off = ic * 9u;
+		for (uint mc = 0u; mc < params.mid_out_ch; ++mc) {
+			uint w_ic = params.conv1_w_off + mc * stride_mc + ic_off;
+			f1[mc] += p00 * float(weights[w_ic + 0u]) + p01 * float(weights[w_ic + 1u]) + p02 * float(weights[w_ic + 2u])
+					+ p10 * float(weights[w_ic + 3u]) + p11 * float(weights[w_ic + 4u]) + p12 * float(weights[w_ic + 5u])
+					+ p20 * float(weights[w_ic + 6u]) + p21 * float(weights[w_ic + 7u]) + p22 * float(weights[w_ic + 8u]);
+		}
+		barrier();
+	}
+
 	uint ox = gl_GlobalInvocationID.x;
 	uint oy = gl_GlobalInvocationID.y;
 	if (ox >= params.out_w || oy >= params.out_h) {
 		return;
 	}
-	int tx = int(ox + params.crop_x);
-	int ty = int(oy + params.crop_y);
-
-	float f1[32];
 	for (uint mc = 0u; mc < params.mid_out_ch; ++mc) {
-		float acc = float(weights[params.conv1_b_off + mc]);
-		uint w_mc = params.conv1_w_off + mc * params.hidden_ch * 9u;
-		for (uint ic = 0u; ic < params.hidden_ch; ++ic) {
-			uint w_ic = w_mc + ic * 9u;
-			for (int ky = -1; ky <= 1; ++ky) {
-				for (int kx = -1; kx <= 1; ++kx) {
-					float v = sample_f2_bilinear_half_pixel(ic, ty + ky, tx + kx);
-					float w = float(weights[w_ic + uint((ky + 1) * 3 + (kx + 1))]);
-					acc += v * w;
-				}
-			}
-		}
-		f1[mc] = acc >= 0.0 ? acc : acc * 0.05;
+		f1[mc] = f1[mc] >= 0.0 ? f1[mc] : f1[mc] * 0.05;
 	}
 
 	uint spatial = params.out_h * params.out_w;

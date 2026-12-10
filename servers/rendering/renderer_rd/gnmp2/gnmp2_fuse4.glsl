@@ -41,6 +41,8 @@ layout(set = 0, binding = 3, std430) restrict writeonly buffer DstBuf {
 	float16_t dst_buf[];
 };
 
+shared float s_tile[18][18];
+
 float sample_coarse_bilinear_half_pixel(uint c, int y4, int x4) {
 	float fy = clamp((float(y4) + 0.5) * 0.5 - 0.5, 0.0, float(params.coarse_h) - 1.0);
 	float fx = clamp((float(x4) + 0.5) * 0.5 - 0.5, 0.0, float(params.coarse_w) - 1.0);
@@ -73,28 +75,60 @@ float load_input(uint c, int y, int x) {
 }
 
 void main() {
-	uint x = gl_GlobalInvocationID.x;
-	uint y = gl_GlobalInvocationID.y;
-	if (x >= params.tile_w || y >= params.tile_h) {
+	uint oc_base = gl_GlobalInvocationID.z * 4u;
+	if (oc_base >= params.out_ch) {
+		return;
+	}
+	int base_x = int(gl_WorkGroupID.x * 16u) - 1;
+	int base_y = int(gl_WorkGroupID.y * 16u) - 1;
+	uint lx = gl_LocalInvocationID.x;
+	uint ly = gl_LocalInvocationID.y;
+	uint tid = ly * 16u + lx;
+
+	vec4 acc = vec4(
+			float(weights[params.bias_offset + oc_base + 0u]),
+			float(weights[params.bias_offset + oc_base + 1u]),
+			float(weights[params.bias_offset + oc_base + 2u]),
+			float(weights[params.bias_offset + oc_base + 3u]));
+
+	uint stride_oc = params.in_ch * 9u;
+	uint w0_base = params.weight_offset + (oc_base + 0u) * stride_oc;
+	uint w1_base = params.weight_offset + (oc_base + 1u) * stride_oc;
+	uint w2_base = params.weight_offset + (oc_base + 2u) * stride_oc;
+	uint w3_base = params.weight_offset + (oc_base + 3u) * stride_oc;
+
+	for (uint ic = 0u; ic < params.in_ch; ++ic) {
+		for (uint idx = tid; idx < 324u; idx += 256u) {
+			uint sy = idx / 18u;
+			uint sx = idx - sy * 18u;
+			s_tile[sy][sx] = load_input(ic, base_y + int(sy), base_x + int(sx));
+		}
+		barrier();
+
+		uint ic_off = ic * 9u;
+		for (uint ky = 0u; ky < 3u; ++ky) {
+			for (uint kx = 0u; kx < 3u; ++kx) {
+				float v = s_tile[ly + ky][lx + kx];
+				uint k_idx = ic_off + ky * 3u + kx;
+				acc.x += v * float(weights[w0_base + k_idx]);
+				acc.y += v * float(weights[w1_base + k_idx]);
+				acc.z += v * float(weights[w2_base + k_idx]);
+				acc.w += v * float(weights[w3_base + k_idx]);
+			}
+		}
+		barrier();
+	}
+
+	uint gx = gl_GlobalInvocationID.x;
+	uint gy = gl_GlobalInvocationID.y;
+	if (gx >= params.tile_w || gy >= params.tile_h) {
 		return;
 	}
 	uint spatial = params.tile_h * params.tile_w;
-	uint pix = y * params.tile_w + x;
-
-	for (uint oc = 0u; oc < params.out_ch; ++oc) {
-		float acc = float(weights[params.bias_offset + oc]);
-		uint w_oc = params.weight_offset + oc * params.in_ch * 9u;
-		for (uint ic = 0u; ic < params.in_ch; ++ic) {
-			uint w_ic = w_oc + ic * 9u;
-			for (int ky = -1; ky <= 1; ++ky) {
-				for (int kx = -1; kx <= 1; ++kx) {
-					float v = load_input(ic, int(y) + ky, int(x) + kx);
-					float w = float(weights[w_ic + uint((ky + 1) * 3 + (kx + 1))]);
-					acc += v * w;
-				}
-			}
-		}
-		float act = acc >= 0.0 ? acc : acc * 0.05;
-		dst_buf[oc * spatial + pix] = float16_t(act);
-	}
+	uint pix = gy * params.tile_w + gx;
+	vec4 act = mix(acc * 0.05, acc, greaterThanEqual(acc, vec4(0.0)));
+	dst_buf[(oc_base + 0u) * spatial + pix] = float16_t(act.x);
+	dst_buf[(oc_base + 1u) * spatial + pix] = float16_t(act.y);
+	dst_buf[(oc_base + 2u) * spatial + pix] = float16_t(act.z);
+	dst_buf[(oc_base + 3u) * spatial + pix] = float16_t(act.w);
 }
