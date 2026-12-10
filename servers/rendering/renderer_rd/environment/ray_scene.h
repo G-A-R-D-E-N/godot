@@ -354,6 +354,27 @@ public:
 	static uint32_t feed_surface_state(uint32_t p_state, uint32_t p_flags, float p_coverage) { return hash_murmur3_one_float(p_coverage, hash_murmur3_one_32(p_flags, p_state)); }
 	static uint32_t shadow_cast_flags(RSE::ShadowCastingSetting p_setting, bool p_occluder = false);
 	static uint32_t slot_cast_flags(uint32_t p_slot_flags, uint32_t p_cast_flags) { return (p_slot_flags & MATERIAL_ALPHA_MASK) != 0 ? p_cast_flags : p_cast_flags & ~uint32_t(MATERIAL_FLAG_SHADOW_TWO_SIDED); }
+	template <typename CastsFn, typename NextFn>
+	static bool material_chain_casts_shadows(RID p_material, CastsFn p_casts, NextFn p_next) {
+		constexpr int MAX_PASSES = 16;
+		RID visited[MAX_PASSES];
+		int count = 0;
+		RID current = p_material;
+		while (current.is_valid() && count < MAX_PASSES) {
+			for (int i = 0; i < count; i++) {
+				if (visited[i] == current) {
+					return false;
+				}
+			}
+			visited[count++] = current;
+			if (p_casts(current)) {
+				return true;
+			}
+			current = p_next(current);
+		}
+		return false;
+	}
+	static bool material_skip_additive(bool p_additive, bool p_skip_additive) { return p_additive && p_skip_additive; }
 	static bool material_skip_non_caster(bool p_material_casts, bool p_shader_casts, float p_coverage, bool p_sky_portal, bool p_has_emission, bool p_alpha_cutout = false) {
 		return (!p_material_casts || !p_shader_casts) && p_coverage < 0.0f && !p_sky_portal && !p_has_emission && !p_alpha_cutout;
 	}

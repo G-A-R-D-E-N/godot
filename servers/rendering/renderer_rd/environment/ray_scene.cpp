@@ -1131,24 +1131,13 @@ bool RayScene::emission_has_value(const Color &p_emission) {
 }
 
 static bool _material_chain_casts_shadows(MaterialStorage *p_storage, RID p_material) {
-	constexpr int MAX_PASSES = 16;
-	RID visited[MAX_PASSES];
-	int count = 0;
-	RID current = p_material;
-	while (current.is_valid() && count < MAX_PASSES) {
-		for (int i = 0; i < count; i++) {
-			if (visited[i] == current) {
-				return false;
-			}
-		}
-		visited[count++] = current;
-		const MaterialStorage::ShaderData *sd = p_storage->material_get_shader_data(current);
-		if (!sd || sd->casts_shadows()) {
-			return true;
-		}
-		current = p_storage->material_get_next_pass(current);
-	}
-	return false;
+	return RayScene::material_chain_casts_shadows(
+			p_material,
+			[p_storage](RID p_pass) {
+				const MaterialStorage::ShaderData *sd = p_storage->material_get_shader_data(p_pass);
+				return !sd || sd->casts_shadows();
+			},
+			[p_storage](RID p_pass) { return p_storage->material_get_next_pass(p_pass); });
 }
 
 void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, Material &r_material, float &r_alpha_threshold, uint32_t &r_cull) {
@@ -1289,7 +1278,7 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 	const bool is_additive = shader_data && shader_data->blends_additively();
 	const bool has_emission = r_material.emission_mean_luminance > 0.0f || r_material.emission_texture != 0;
 	if (is_additive) {
-		if (skip_additive) {
+		if (material_skip_additive(is_additive, skip_additive)) {
 			r_material.flags |= MATERIAL_FLAG_SKIP;
 			additive_skipped++;
 		}
