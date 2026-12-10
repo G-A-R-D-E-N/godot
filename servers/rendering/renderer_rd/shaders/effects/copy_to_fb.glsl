@@ -107,11 +107,11 @@ layout(location = 0) out vec4 frag_color;
 
 vec3 linear_to_srgb(vec3 color) {
 	const vec3 a = vec3(0.055f);
-	return mix((vec3(1.0f) + a) * pow(color.rgb, vec3(1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
+	return mix((vec3(1.0f) + a) * pow(max(color.rgb, vec3(0.0)), vec3(1.0f / 2.4f)) - a, 12.92f * color.rgb, lessThan(color.rgb, vec3(0.0031308f)));
 }
 
 vec3 srgb_to_linear(vec3 color) {
-	return mix(pow((color.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(2.4)), color.rgb * (1.0 / 12.92), lessThan(color.rgb, vec3(0.04045)));
+	return mix(pow(max((color.rgb + vec3(0.055)) * (1.0 / (1.0 + 0.055)), vec3(0.0)), vec3(2.4)), color.rgb * (1.0 / 12.92), lessThan(color.rgb, vec3(0.04045)));
 }
 
 void main() {
@@ -141,7 +141,8 @@ void main() {
 
 	//now convert normal to panorama uv
 
-	vec2 st = vec2(atan(normal.x, normal.z), acos(normal.y));
+	float st_x = (abs(normal.x) + abs(normal.z) > 1e-6) ? atan(normal.x, normal.z) : 0.0;
+	vec2 st = vec2(st_x, acos(clamp(normal.y, -1.0, 1.0)));
 
 	if (st.x < 0.0) {
 		st.x += M_PI * 2.0;
@@ -186,9 +187,10 @@ void main() {
 		color.rgb = srgb_to_linear(color.rgb);
 	}
 	if (bool(params.flags & FLAG_NORMAL)) {
-		color.rgb = normalize(color.rgb * 2.0 - 1.0) * 0.5 + 0.5;
+		vec3 n = color.rgb * 2.0 - 1.0;
+		color.rgb = (dot(n, n) > 1e-8 ? normalize(n) : vec3(0.0, 0.0, 1.0)) * 0.5 + 0.5;
 	}
 
-	frag_color = color / params.luminance_multiplier;
+	frag_color = color / max(params.luminance_multiplier, 1e-6);
 #endif // MODE_SET_COLOR
 }
