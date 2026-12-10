@@ -113,9 +113,7 @@ void main() {
 		uint ic_off = ic * 9u;
 		for (uint mc = 0u; mc < params.mid_out_ch; ++mc) {
 			uint w_ic = params.conv1_w_off + mc * stride_mc + ic_off;
-			f1[mc] += p00 * float(weights[w_ic + 0u]) + p01 * float(weights[w_ic + 1u]) + p02 * float(weights[w_ic + 2u])
-					+ p10 * float(weights[w_ic + 3u]) + p11 * float(weights[w_ic + 4u]) + p12 * float(weights[w_ic + 5u])
-					+ p20 * float(weights[w_ic + 6u]) + p21 * float(weights[w_ic + 7u]) + p22 * float(weights[w_ic + 8u]);
+			f1[mc] += p00 * float(weights[w_ic + 0u]) + p01 * float(weights[w_ic + 1u]) + p02 * float(weights[w_ic + 2u]) + p10 * float(weights[w_ic + 3u]) + p11 * float(weights[w_ic + 4u]) + p12 * float(weights[w_ic + 5u]) + p20 * float(weights[w_ic + 6u]) + p21 * float(weights[w_ic + 7u]) + p22 * float(weights[w_ic + 8u]);
 		}
 		barrier();
 	}
