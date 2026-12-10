@@ -1,4 +1,36 @@
+/**************************************************************************/
+/*  test_gnmp2_tiled_decoder.cpp                                          */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
 #include "tests/test_macros.h"
+
+TEST_FORCE_LINK(test_gnmp2_tiled_decoder)
 
 #include "servers/rendering/renderer_rd/gnmp2/gnmp2_loader.h"
 #include "servers/rendering/renderer_rd/gnmp2/gnmp2_ntc_loader.h"
@@ -100,9 +132,15 @@ TEST_CASE("[Gnmp2] 2K/4K/8K clamped outer-edge tile schedule and exact 0.00e+00 
 	std::vector<float> zc(12u * (H / 8u) * (W / 8u));
 	std::vector<float> zm(8u * (H / 4u) * (W / 4u));
 	std::vector<float> zd(6u * (H / 2u) * (W / 2u));
-	for (size_t i = 0; i < zc.size(); ++i) zc[i] = std::sin(static_cast<float>(i) * 0.17f) * 0.5f;
-	for (size_t i = 0; i < zm.size(); ++i) zm[i] = std::cos(static_cast<float>(i) * 0.13f) * 0.4f;
-	for (size_t i = 0; i < zd.size(); ++i) zd[i] = std::sin(static_cast<float>(i) * 0.09f) * 0.3f;
+	for (size_t i = 0; i < zc.size(); ++i) {
+		zc[i] = std::sin(static_cast<float>(i) * 0.17f) * 0.5f;
+	}
+	for (size_t i = 0; i < zm.size(); ++i) {
+		zm[i] = std::cos(static_cast<float>(i) * 0.13f) * 0.4f;
+	}
+	for (size_t i = 0; i < zd.size(); ++i) {
+		zd[i] = std::sin(static_cast<float>(i) * 0.09f) * 0.3f;
+	}
 
 	std::vector<float> full = decode_tile_cpu_reference(zc.data(), zm.data(), zd.data(), H, W, 12u, 8u, 6u, w);
 
