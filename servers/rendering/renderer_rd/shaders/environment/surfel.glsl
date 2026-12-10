@@ -81,7 +81,16 @@ bucket_blocks;
 
 #ifdef MODE_VALIDATE
 layout(set = 0, binding = 11) uniform texture2D depth_texture;
+#endif
 
+#if defined(MODE_SMOOTH_GATHER) || defined(MODE_SMOOTH_APPLY)
+layout(set = 0, binding = 13, std430) restrict buffer SmoothSH {
+	vec4 data[];
+}
+smooth_sh;
+#endif
+
+#if defined(MODE_VALIDATE) || defined(MODE_SMOOTH_GATHER)
 #include "surfel_gather_inc.glsl"
 #endif
 
@@ -293,6 +302,70 @@ void main() {
 			atomicAdd(counters.data.saturated_kills, 1u);
 		}
 	}
+}
+
+#endif
+
+#ifdef MODE_SMOOTH_GATHER
+
+void main() {
+	uint tid = gl_GlobalInvocationID.x;
+	if (tid >= counters.data.update_count) {
+		return;
+	}
+	uint idx = update_list.data[tid];
+	vec3 position = surfels.data[idx].position;
+	vec3 normal = surfels.data[idx].normal;
+	vec4 sh_r = surfels.data[idx].sh_r;
+	vec4 sh_g = surfels.data[idx].sh_g;
+	vec4 sh_b = surfels.data[idx].sh_b;
+
+	SurfelLookup neighbors = surfel_lookup(position, normal, idx);
+	if (neighbors.light_weight >= 0.25) {
+		const vec3 lum_weights = vec3(0.2126, 0.7152, 0.0722);
+		float self_luma = dot(surfel_eval_irradiance(sh_r, sh_g, sh_b, normal), lum_weights);
+		float nbr_luma = dot(surfel_eval_irradiance(neighbors.sh_r, neighbors.sh_g, neighbors.sh_b, normal), lum_weights);
+		if (isnan(self_luma) || isinf(self_luma)) {
+			sh_r = vec4(0.0);
+			sh_g = vec4(0.0);
+			sh_b = vec4(0.0);
+			self_luma = 0.0;
+		}
+		if (!(isnan(nbr_luma) || isinf(nbr_luma))) {
+			float max_luma = max(nbr_luma * 1.5, 1e-4);
+			if (self_luma > max_luma) {
+				float scale = max_luma / self_luma;
+				sh_r *= scale;
+				sh_g *= scale;
+				sh_b *= scale;
+			}
+			float share = 0.15 * clamp(neighbors.light_weight / SURFEL_FULL_WEIGHT, 0.0, 1.0);
+			sh_r = mix(sh_r, neighbors.sh_r, share);
+			sh_g = mix(sh_g, neighbors.sh_g, share);
+			sh_b = mix(sh_b, neighbors.sh_b, share);
+		}
+	}
+
+	uint base = tid * 3u;
+	smooth_sh.data[base + 0u] = sh_r;
+	smooth_sh.data[base + 1u] = sh_g;
+	smooth_sh.data[base + 2u] = sh_b;
+}
+
+#endif
+
+#ifdef MODE_SMOOTH_APPLY
+
+void main() {
+	uint tid = gl_GlobalInvocationID.x;
+	if (tid >= counters.data.update_count) {
+		return;
+	}
+	uint idx = update_list.data[tid];
+	uint base = tid * 3u;
+	surfels.data[idx].sh_r = smooth_sh.data[base + 0u];
+	surfels.data[idx].sh_g = smooth_sh.data[base + 1u];
+	surfels.data[idx].sh_b = smooth_sh.data[base + 2u];
 }
 
 #endif
