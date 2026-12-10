@@ -45,7 +45,7 @@ void main() {
 	for (int i = 0; i < params.sample_count; i++) {
 		depth_avg += texelFetch(source_depth, pos, i).r;
 	}
-	depth_avg /= float(params.sample_count);
+	depth_avg /= float(max(params.sample_count, 1));
 	imageStore(dest_depth, pos, vec4(depth_avg));
 
 #endif
@@ -180,7 +180,7 @@ void main() {
 			min_f1 = freq1.w;
 		}
 
-		best_index = mix(best_index0, best_index1, min_f0 < min_f1);
+		best_index = min_f0 < min_f1 ? best_index0 : best_index1;
 	}
 
 #else
