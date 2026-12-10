@@ -1,3 +1,18 @@
+#if defined(MODE_SURFEL_TRACE) || defined(RAY_SCENE_SHADE_NEAR_ORIGIN)
+vec3 ray_scene_shade_near_origin_bounce(vec3 p_position, vec3 p_normal, vec3 p_direction, float p_hit_t, vec3 p_origin_position, vec3 p_origin_normal, vec3 p_origin_view) {
+	float spacing = ddgi.levels[0].spacing;
+	float near_origin = (1.0 - smoothstep(spacing, spacing * 2.0, p_hit_t)) * (1.0 - smoothstep(spacing * 0.4, spacing, max(dot(p_position - p_origin_position, p_origin_normal), 0.0)));
+	vec3 bounce = vec3(0.0);
+	if (near_origin > 0.0) {
+		bounce = near_origin * ddgi_sample_direction(p_origin_position - ray_scene.camera_to_anchor, p_origin_normal, p_origin_view, p_normal, 0.0, DDGI_NO_VIEW_LIMIT).rgb;
+	}
+	if (near_origin < 1.0) {
+		bounce += (1.0 - near_origin) * ddgi_sample_direction(p_position - ray_scene.camera_to_anchor, p_normal, -p_direction, p_normal, 0.0, p_hit_t * 0.5).rgb;
+	}
+	return bounce;
+}
+#endif
+
 vec4 shade_hit(vec3 p_origin, vec3 p_direction, RaySceneHit hit, uint p_seed) {
 	RaySceneMaterial material = ray_scene_hit_material(hit);
 	bool two_sided = hit.blend || bool(material.flags & RAY_SCENE_MATERIAL_TWO_SIDED);
@@ -22,27 +37,19 @@ vec4 shade_hit(vec3 p_origin, vec3 p_direction, RaySceneHit hit, uint p_seed) {
 	vec3 irradiance = gi_hit_direct_light(position, normal, bias, RAY_SCENE_SHADE_MAX_DISTANCE, p_seed);
 	if (RAY_SCENE_SHADE_BOUNCE_ENERGY > 0.0) {
 		vec3 bounce = vec3(0.0);
-		float near_origin = 0.0;
 #ifdef MODE_SURFEL_TRACE
 		SurfelLookup lookup = surfel_lookup(position, normal, SURFEL_INVALID);
 		float surfel_weight = surfel_blend(lookup);
 		if (surfel_weight < 1.0) {
-			float spacing = ddgi.levels[0].spacing;
-			near_origin = (1.0 - smoothstep(spacing, spacing * 2.0, hit.t)) * (1.0 - smoothstep(spacing * 0.4, spacing, max(dot(position - origin_surfel_position, origin_surfel_normal), 0.0)));
-			if (near_origin > 0.0) {
-				bounce = near_origin * ddgi_sample_direction(origin_surfel_position - ray_scene.camera_to_anchor, origin_surfel_normal, origin_surfel_normal, normal, 0.0, DDGI_NO_VIEW_LIMIT).rgb;
-			}
-			if (near_origin < 1.0) {
-				bounce += (1.0 - near_origin) * ddgi_sample_direction(position - ray_scene.camera_to_anchor, normal, -p_direction, normal, 0.0, hit.t * 0.5).rgb;
-			}
+			bounce = ray_scene_shade_near_origin_bounce(position, normal, p_direction, hit.t, origin_surfel_position, origin_surfel_normal, origin_surfel_normal);
 			bounce = mix(bounce, surfel_eval_irradiance(lookup.sh_r, lookup.sh_g, lookup.sh_b, normal), surfel_weight);
 		} else {
 			bounce = surfel_eval_irradiance(lookup.sh_r, lookup.sh_g, lookup.sh_b, normal);
 		}
+#elif defined(RAY_SCENE_SHADE_NEAR_ORIGIN)
+		bounce = ray_scene_shade_near_origin_bounce(position, normal, p_direction, hit.t, origin_receiver_position, origin_receiver_normal, origin_receiver_view);
 #else
-		if (near_origin < 1.0) {
-			bounce += (1.0 - near_origin) * ddgi_sample_direction(position - ray_scene.camera_to_anchor, normal, -p_direction, normal, 0.0, hit.t * 0.5).rgb;
-		}
+		bounce = ddgi_sample_direction(position - ray_scene.camera_to_anchor, normal, -p_direction, normal, 0.0, hit.t * 0.5).rgb;
 #endif
 		irradiance += bounce * RAY_SCENE_SHADE_BOUNCE_ENERGY;
 	}

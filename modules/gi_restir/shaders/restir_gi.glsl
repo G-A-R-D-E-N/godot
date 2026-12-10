@@ -55,9 +55,13 @@ layout(set = 2, binding = 8) uniform sampler sky_sampler;
 #include "restir_gi_inc.glsl"
 
 #ifdef RESTIR_SHADE
+#define RAY_SCENE_SHADE_NEAR_ORIGIN
 float rs_shade_max_distance = 0.0;
 float rs_shade_bounce_energy = 0.0;
 float rs_shade_emission_exposure = 0.0;
+vec3 origin_receiver_position = vec3(0.0);
+vec3 origin_receiver_normal = vec3(0.0, 1.0, 0.0);
+vec3 origin_receiver_view = vec3(0.0, 1.0, 0.0);
 #define RAY_SCENE_SHADE_MAX_DISTANCE rs_shade_max_distance
 #define RAY_SCENE_SHADE_BOUNCE_ENERGY rs_shade_bounce_energy
 #define RAY_SCENE_SHADE_EMISSION_EXPOSURE rs_shade_emission_exposure
@@ -65,6 +69,14 @@ float rs_shade_emission_exposure = 0.0;
 vec3 rs_portal_sky_radiance(vec3 p_direction);
 #define RAY_SCENE_PORTAL_SKY(dir) rs_portal_sky_radiance(dir)
 #include "restir_core_ray_scene_hit_shade_inc.glsl"
+
+void rs_shade_set_receiver(vec3 p_pos, vec3 p_nrm) {
+	origin_receiver_position = p_pos;
+	origin_receiver_normal = p_nrm;
+	vec3 cam_rel = p_pos - ray_scene.camera_to_anchor;
+	float cam_dist = length(cam_rel);
+	origin_receiver_view = cam_dist > 1e-6 ? -(cam_rel / cam_dist) : p_nrm;
+}
 
 void rs_shade_setup() {
 	ray_scene_replay = (rf.flags & F_REPLAY) != 0u;
@@ -1010,7 +1022,7 @@ void main() {
 #if defined(MODE_FINAL) || defined(MODE_VALIDATE)
 
 #ifdef RESTIR_RAYS
-vec3 rs_fresh_lo(vec3 p_origin, vec3 p_dir, float p_dist, uint p_seed, uint p_tag, out bool r_hit_here) {
+vec3 rs_fresh_lo(vec3 p_origin, vec3 p_receiver_pos, vec3 p_receiver_nrm, vec3 p_dir, float p_dist, uint p_seed, uint p_tag, out bool r_hit_here) {
 	RaySceneHit hit;
 	r_hit_here = false;
 	float eps = 0.02 + 0.002 * p_dist;
@@ -1048,13 +1060,13 @@ vec3 rs_fresh_lo(vec3 p_origin, vec3 p_dir, float p_dist, uint p_seed, uint p_ta
 	}
 	vec3 irradiance = gi_hit_direct_light(position, normal, bias, ddgi.max_distance, p_seed);
 	if (rf.shade_bounce_energy > 0.0) {
-		vec3 bounce = ddgi_sample_direction(position - ray_scene.camera_to_anchor, normal, -p_dir, normal, 0.0, hit.t * 0.5).rgb;
-		irradiance += bounce * rf.shade_bounce_energy;
+		rs_shade_set_receiver(p_receiver_pos, p_receiver_nrm);
+		irradiance += ray_scene_shade_near_origin_bounce(position, normal, p_dir, hit.t, origin_receiver_position, origin_receiver_normal, origin_receiver_view) * rf.shade_bounce_energy;
 	}
 	return min(ray_scene_hit_emission(hit, position) * rf.shade_exposure + material.albedo * irradiance, vec3(RS_LO_CLAMP));
 }
 
-vec3 rs_fresh_lo_replay(vec3 p_origin, vec3 p_dir, float p_dist, uint p_seed, out bool r_hit_here) {
+vec3 rs_fresh_lo_replay(vec3 p_origin, vec3 p_receiver_pos, vec3 p_receiver_nrm, vec3 p_dir, float p_dist, uint p_seed, out bool r_hit_here) {
 	RaySceneHit hit;
 	r_hit_here = false;
 	float eps = 0.02 + 0.002 * p_dist;
@@ -1065,6 +1077,7 @@ vec3 rs_fresh_lo_replay(vec3 p_origin, vec3 p_dir, float p_dist, uint p_seed, ou
 		return vec3(0.0);
 	}
 	r_hit_here = true;
+	rs_shade_set_receiver(p_receiver_pos, p_receiver_nrm);
 	rs_shade_setup();
 	return clamp(shade_hit(p_origin, p_dir, hit, p_seed).rgb, vec3(0.0), vec3(RS_LO_CLAMP));
 }
@@ -1086,11 +1099,12 @@ uint rs_replay_rehit(vec3 p_xs, vec3 p_ns, float p_dist, uint p_seed, out RaySce
 	return RS_REHIT_OK;
 }
 
-vec4 rs_replay_shade(vec3 p_origin, vec3 p_xs, RaySceneHit p_hit, uint p_seed) {
+vec4 rs_replay_shade(vec3 p_origin, vec3 p_receiver_pos, vec3 p_receiver_nrm, vec3 p_xs, RaySceneHit p_hit, uint p_seed) {
 	vec3 delta = p_xs - p_origin;
 	float dist = length(delta);
 	RaySceneHit hit = p_hit;
 	hit.t = dist;
+	rs_shade_set_receiver(p_receiver_pos, p_receiver_nrm);
 	rs_shade_setup();
 	vec4 shaded = shade_hit(p_origin, delta / dist, hit, p_seed);
 	return vec4(clamp(shaded.rgb, vec3(0.0), vec3(RS_LO_CLAMP)), shaded.a);
@@ -1229,9 +1243,9 @@ void main() {
 					bool hit_here;
 					vec3 fresh;
 					if ((rf.flags & F_REPLAY) != 0u) {
-						fresh = rs_fresh_lo_replay(origin, delta / max(dist, 1e-6), dist, s.tag, hit_here);
+						fresh = rs_fresh_lo_replay(origin, r.pos, r.nrm, delta / max(dist, 1e-6), dist, s.tag, hit_here);
 					} else {
-						fresh = rs_fresh_lo(origin, delta / max(dist, 1e-6), dist, uint(px.y) * 65537u + uint(px.x) + rf.frame * 6271u, s.tag, hit_here);
+						fresh = rs_fresh_lo(origin, r.pos, r.nrm, delta / max(dist, 1e-6), dist, uint(px.y) * 65537u + uint(px.x) + rf.frame * 6271u, s.tag, hit_here);
 					}
 					visible = hit_here;
 					if (hit_here) {
@@ -1411,6 +1425,7 @@ void main() {
 		normal_packed = rtgi_pack_normal(normal);
 		bool two_sided = hit.blend || bool(material.flags & RAY_SCENE_MATERIAL_TWO_SIDED);
 		if (replay) {
+			rs_shade_set_receiver(r.pos, r.nrm);
 			rs_shade_setup();
 			vec4 shaded = shade_hit(origin, direction, hit, shade_seed);
 			radiance = shaded.rgb;
@@ -1602,7 +1617,7 @@ void rs_validate_replay(ivec2 px, uvec4 a, uvec4 b, uvec4 c, Receiver q) {
 	uint status = rs_replay_rehit(xs, ns, dist, c.w, hit);
 	vec3 lo = vec3(0.0);
 	if (status == RS_REHIT_OK) {
-		vec4 shaded = rs_replay_shade(q.origin, xs, hit, c.w);
+		vec4 shaded = rs_replay_shade(q.origin, q.pos, q.nrm, xs, hit, c.w);
 		lo = rs_finite3(shaded.rgb) ? shaded.rgb : vec3(0.0);
 		flags = shaded.a < 0.0 ? (flags | RF_BACKFACE) : (flags & ~RF_BACKFACE);
 		vec3 normal = ray_scene_hit_normal(hit);
@@ -1761,7 +1776,7 @@ void rs_validate_pixel(ivec2 px) {
 		if (dist < 1e-3) {
 			return;
 		}
-		fresh = rs_fresh_lo(q.origin, delta / dist, dist, uint(px.y) * 65537u + uint(px.x) + rf.frame * 6271u, c.w, landed);
+		fresh = rs_fresh_lo(q.origin, q.pos, q.nrm, delta / dist, dist, uint(px.y) * 65537u + uint(px.x) + rf.frame * 6271u, c.w, landed);
 	}
 	float l_old = rs_luma(lo_old);
 	float l_new = rs_luma(fresh);

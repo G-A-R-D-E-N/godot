@@ -231,10 +231,14 @@ set to servers/rendering/renderer_rd/shaders/environment, and compiles the three
   include is needed at compile time whatever the value;
 - under MODE_SURFEL_TRACE only: ddgi.levels[0].spacing, the globals origin_surfel_position and
   origin_surfel_normal, and surfel_inc.glsl and surfel_gather_inc.glsl (surfel_lookup,
-  surfel_eval_irradiance, surfel_blend, SURFEL_INVALID).
+  surfel_eval_irradiance, surfel_blend, SURFEL_INVALID);
+- under RAY_SCENE_SHADE_NEAR_ORIGIN (when MODE_SURFEL_TRACE is not defined): ddgi.levels[0].spacing and the
+  globals origin_receiver_position, origin_receiver_normal and origin_receiver_view. Both paths share
+  `ray_scene_shade_near_origin_bounce` defined in `ray_scene_hit_shade_inc.glsl`.
 
 `modules/gi_restir/shaders/restir_gi.glsl` defines the four macros to the rs_shade_* variables (the max-radiance
-macro to RS_LO_CLAMP) and includes the shade file under RESTIR_SHADE. RESTIR_SHADE is defined for RESTIR_RAYS in
+macro to RS_LO_CLAMP), defines RAY_SCENE_SHADE_NEAR_ORIGIN with the origin_receiver_position,
+origin_receiver_normal and origin_receiver_view globals, and includes the shade file under RESTIR_SHADE. RESTIR_SHADE is defined for RESTIR_RAYS in
 MODE_FINAL, MODE_SOURCE and MODE_VALIDATE, and RAY_SCENE_REPLAY is defined under the same condition. The ray scene
 is in set 1 (RAY_SCENE_SET) under RESTIR_RAYS; under RESTIR_SHADE or RS_SKY_REREAD, DDGI is in set 2 with
 DDGI_UBO_BINDING 0. The DDGI textures (bindings 3 to 6) are bound under RESTIR_SHADE; the sky

@@ -10,6 +10,7 @@
 #define DDGI_LIST_HEADER 48
 #define DDGI_NO_VIEW_LIMIT 1e6
 #define DDGI_RADIANCE_SHARPEN 0.25
+#define DDGI_MIN_WEIGHT 1e-5
 
 #include "../oct_inc.glsl"
 
@@ -145,7 +146,7 @@ vec3 ddgi_sample_level(uint p_level, vec3 p_position, vec3 p_normal, vec3 p_view
 			weight *= weight < 0.5 ? pow(weight, 7.0) * 128.0 : 1.0;
 		}
 
-		weight = max(1e-6, weight);
+		weight = max(0.0, weight);
 		if (weight < 0.2) {
 			weight *= weight * weight * 25.0;
 		}
@@ -321,7 +322,7 @@ vec4 ddgi_sample_direction(vec3 p_position, vec3 p_normal, vec3 p_view, vec3 p_d
 		}
 		float weight_sum;
 		vec3 irradiance = ddgi_sample_level(level, p_position, p_normal, p_view, p_direction, p_sharpen, p_view_limit, weight_sum);
-		if (weight_sum <= 0.0) {
+		if (weight_sum <= DDGI_MIN_WEIGHT) {
 			continue;
 		}
 		float share = coverage * (1.0 - result.a);
