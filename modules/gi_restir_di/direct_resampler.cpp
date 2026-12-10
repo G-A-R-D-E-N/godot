@@ -474,9 +474,11 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		viewport->counter = 1;
 		viewport->history_set = 0;
 		viewport->head_state_set = 0;
+		viewport->emitter_history_set = 0;
 		viewport->last_frame = 0;
 		viewport->swap_sets = false;
 		viewport->swap_head_state = false;
+		viewport->swap_emitter_history = false;
 		const uint32_t private_usage = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 		if (reservoir_sets) {
 			const Size2i tiles = Size2i(Math::division_round_up(uint32_t(size.x), 8u), Math::division_round_up(uint32_t(size.y), 8u));
@@ -501,12 +503,12 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 			}
 		}
 		if (emitter_temporal) {
-			rd->texture_clear(rb->create_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_EMITTER_HISTORY, RD::DATA_FORMAT_R32G32B32A32_UINT, private_usage, RD::TEXTURE_SAMPLES_1, size, 4, 1, true), Color(0, 0, 0, 0), 0, 1, 0, 4);
+			rd->texture_clear(rb->create_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_EMITTER_HISTORY_0, RD::DATA_FORMAT_R32G32B32A32_UINT, private_usage, RD::TEXTURE_SAMPLES_1, size, 4, 1, true), Color(0, 0, 0, 0), 0, 1, 0, 4);
+			rd->texture_clear(rb->create_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_EMITTER_HISTORY_1, RD::DATA_FORMAT_R32G32B32A32_UINT, private_usage, RD::TEXTURE_SAMPLES_1, size, 4, 1, true), Color(0, 0, 0, 0), 0, 1, 0, 4);
 		}
 	}
 	const RID entries = rb->get_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_ENTRIES);
 	const RID record = rb->get_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_RECORD);
-	const RID emitter_history = emitter_temporal ? rb->get_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_EMITTER_HISTORY) : RID();
 
 	bool history = p_input.history_slots.is_valid() && p_input.history_factors.is_valid() && p_input.history_guide.is_valid();
 	if (history) {
@@ -528,14 +530,19 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		if (viewport->swap_head_state) {
 			viewport->head_state_set = 1 - viewport->head_state_set;
 		}
+		if (viewport->swap_emitter_history) {
+			viewport->emitter_history_set = 1 - viewport->emitter_history_set;
+		}
 	}
 	const bool spatial = reservoir_sets && settings.spatial_neighbors > 0;
 	const bool feedback = spatial && settings.reservoirs == RESERVOIRS_U1;
 	const StringName set_headers[2] = { RB_DI_SET_HEADER_0, RB_DI_SET_HEADER_1 };
 	const StringName set_values[2] = { RB_DI_SET_VALUES_0, RB_DI_SET_VALUES_1 };
 	const StringName head_states[2] = { RB_DI_HEAD_STATE_0, RB_DI_HEAD_STATE_1 };
+	const StringName emitter_histories[2] = { RB_DI_EMITTER_HISTORY_0, RB_DI_EMITTER_HISTORY_1 };
 	const uint32_t history_set = viewport->history_set;
 	const uint32_t head_state_set = viewport->head_state_set;
+	const uint32_t emitter_history_set = viewport->emitter_history_set;
 	const RID tiles = reservoir_sets ? rb->get_texture(RB_SCOPE_DI_RESAMPLED, RB_DI_TILES) : header_dummy;
 	const RID history_header = reservoir_sets ? rb->get_texture(RB_SCOPE_DI_RESAMPLED, set_headers[history_set]) : header_dummy;
 	const RID history_values = reservoir_sets ? rb->get_texture(RB_SCOPE_DI_RESAMPLED, set_values[history_set]) : history_guide_dummy;
@@ -543,6 +550,8 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	const RID current_values = reservoir_sets ? rb->get_texture(RB_SCOPE_DI_RESAMPLED, set_values[1 - history_set]) : history_guide_dummy;
 	const RID head_state_previous = head_state ? rb->get_texture(RB_SCOPE_DI_RESAMPLED, head_states[head_state_set]) : header_dummy;
 	const RID head_state_next = head_state ? rb->get_texture(RB_SCOPE_DI_RESAMPLED, head_states[1 - head_state_set]) : header_dummy;
+	const RID emitter_history_previous = emitter_temporal ? rb->get_texture(RB_SCOPE_DI_RESAMPLED, emitter_histories[emitter_history_set]) : RID();
+	const RID emitter_history_next = emitter_temporal ? rb->get_texture(RB_SCOPE_DI_RESAMPLED, emitter_histories[1 - emitter_history_set]) : RID();
 	Params params = {};
 	for (int c = 0; c < 4; c++) {
 		for (int r = 0; r < 4; r++) {
@@ -654,7 +663,8 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 26, emitter_reuse_counters));
 	}
 	if (emitter_temporal) {
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 25, emitter_history));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 25, emitter_history_previous));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 28, emitter_history_next));
 	}
 
 	int main_variant = VARIANT_MAIN;
@@ -779,23 +789,37 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		print_line(vformat("DIRECT_EMITTERS samples: pixels %d nonzero %d best_lum %.4f best_rgb %.3f %.3f %.3f rejected_area %d rejected_cos %d rejected_cos_room %d room_ids %d top_room %d top_room_count %d rejected_shadow %d rejected_other %d sample_sum_rgb %.6f %.6f %.6f sample_sum_lum %.6f eye (%.2f %.2f %.2f)", int(pixels), int(nonzero), best, best_color.x, best_color.y, best_color.z, int(rejected_area), int(rejected_cos), int(rejected_cos_room), int(room_ids), top_room > 0 ? int(top_room - 1) : -1, int(top_room_count), int(rejected_shadow), int(rejected_other), sum_r, sum_g, sum_b, sum_lum, p_input.camera.origin.x, p_input.camera.origin.y, p_input.camera.origin.z));
 		emitter_samples_before = data;
 	}
-	bool emitter_spatial_ran = false;
 	if (emitter_active && settings.emitter_spatial && emitter_spatial_pipeline.get_rid().is_valid()) {
 		const RID emitter_spatial_rid = shader->version_get_shader(shader_version, VARIANT_EMITTER_SPATIAL);
-		LocalVector<RD::Uniform> emitter_spatial_uniforms(uniforms);
-		emitter_spatial_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 27, emitter_samples_spatial));
+		LocalVector<RD::Uniform> emitter_spatial_pass0(uniforms);
+		emitter_spatial_pass0.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 27, emitter_samples_spatial));
+		LocalVector<RD::Uniform> emitter_spatial_pass1(uniforms);
+		for (RD::Uniform &u : emitter_spatial_pass1) {
+			if (u.binding == 24) {
+				u = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 24, emitter_samples_spatial);
+				break;
+			}
+		}
+		emitter_spatial_pass1.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 27, emitter_samples));
 		RENDER_TIMESTAMP("Direct Resample Emitter Spatial");
 		rd->draw_command_begin_label("Direct Resample Emitter Spatial");
 		list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, emitter_spatial_pipeline.get_rid());
-		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 0, emitter_spatial_uniforms), 0);
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 0, emitter_spatial_pass0), 0);
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 1, ray_uniforms), 1);
+		rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(size.x), 8u), Math::division_round_up(uint32_t(size.y), 8u), 1);
+		rd->compute_list_end();
+		params.pad_emitter_c = 1u;
+		rd->buffer_update(params_buffer, 0, sizeof(Params), &params);
+		list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(list, emitter_spatial_pipeline.get_rid());
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 0, emitter_spatial_pass1), 0);
 		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 1, ray_uniforms), 1);
 		rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(size.x), 8u), Math::division_round_up(uint32_t(size.y), 8u), 1);
 		rd->compute_list_end();
 		rd->draw_command_end_label();
-		emitter_spatial_ran = true;
 	}
-	const RID active_emitter_samples = emitter_spatial_ran ? emitter_samples_spatial : emitter_samples;
+	const RID active_emitter_samples = emitter_samples;
 	if (emitter_active && settings.emitter_spatial && debug_due && emitter_samples_before.size() >= int(uint32_t(size.x) * uint32_t(size.y)) * 32) {
 		const Vector<uint8_t> after = rd->buffer_get_data(active_emitter_samples);
 		const uint32_t pixels = uint32_t(size.x) * uint32_t(size.y);
@@ -847,6 +871,7 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 	}
 	viewport->swap_sets = reservoir_sets && !feedback;
 	viewport->swap_head_state = head_state;
+	viewport->swap_emitter_history = emitter_temporal;
 #ifdef DI_RESAMPLER_LAB
 	if (lab) {
 		lab_pending = true;
