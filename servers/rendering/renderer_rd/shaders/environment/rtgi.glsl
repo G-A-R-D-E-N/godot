@@ -410,14 +410,14 @@ void main() {
 				if (tap_position_previous.w < 0.5 || tap_history.a <= 0.0) {
 					continue;
 				}
+				if (!rtgi_is_finite(tap_history.rgb)) {
+					continue;
+				}
 				history_existed += bilinear;
 				vec4 tap_normal_encoded = texelFetch(geo_normal_previous, tap, 0);
 				vec3 tap_normal = rtgi_decode_normal(tap_normal_encoded);
 				float plane_distance = abs(dot(tap_normal, previous_position - tap_position_previous.xyz));
 				if (plane_distance > tolerance || dot(tap_normal, previous_normal) < 0.9 || (tap_normal_encoded.w > 0.5) != dynamic_current) {
-					continue;
-				}
-				if (!rtgi_is_finite(tap_history.rgb)) {
 					continue;
 				}
 				vec4 tap_moments = texelFetch(moments_previous, tap, 0);
@@ -481,10 +481,10 @@ void main() {
 	float blend = max(1.0 / (count_previous + 1.0), 1.0 / max(rtgi.history_cap, 1.0));
 	float count_current = min(count_previous + 1.0, max(rtgi.history_cap, 1.0));
 	vec3 radiance_current = count_previous > 0.0 ? mix(radiance_previous, radiance, blend) : radiance;
-	float luma = clamp(dot(radiance, rtgi_luma), 0.0, 65000.0);
-	float luma_sq = min(luma * luma, 65000.0);
-	float m1_current = min(count_previous > 0.0 ? mix(m1_previous, luma, blend) : luma, 65000.0);
-	float m2_current = min(count_previous > 0.0 ? mix(m2_previous, luma_sq, blend) : luma_sq, 65000.0);
+	float luma = clamp(dot(radiance, rtgi_luma), 0.0, 254.0);
+	float luma_sq = luma * luma;
+	float m1_current = count_previous > 0.0 ? mix(m1_previous, luma, blend) : luma;
+	float m2_current = count_previous > 0.0 ? mix(m2_previous, luma_sq, blend) : luma_sq;
 	float confidence_current = 0.0;
 	if (module_output) {
 		float m_packed = uintBitsToFloat(second.z);
