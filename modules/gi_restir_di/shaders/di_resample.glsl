@@ -1422,6 +1422,135 @@ bool di_emitter_hold(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
 	}
 	return true;
 }
+
+void di_emitter_spatiotemporal(ivec2 p_pixel, vec3 p_vertex, vec3 p_normal) {
+	float total_m = 1.0;
+	float w_total = 0.0;
+	vec3 sel_point = vec3(0.0);
+	float sel_geometric = 0.0;
+	uint sel_index = 0u;
+	uint sel_instance = 0u;
+	vec3 sel_eff = vec3(0.0);
+	float sel_target = 0.0;
+	uint sel_age = 0u;
+	bool sel_from_history = false;
+	bool sel_from_neighbor = false;
+
+	if (di_emitter_pending) {
+		float new_target = di_emitter_target(di_emitter_color, di_emitter_geometric);
+		if (new_target > 1e-12) {
+			w_total = new_target;
+			sel_point = di_emitter_point;
+			sel_geometric = di_emitter_geometric;
+			sel_index = di_emitter_index;
+			sel_instance = di_emitter_instance;
+			sel_eff = di_emitter_color;
+			sel_target = new_target;
+		}
+	}
+
+	if (has_reprojected) {
+		uint emitter_count = ray_scene_triangle_emitter_count();
+		float expected = -(params.prev_view_from_view * vec4(p_vertex, 1.0)).z;
+		float tolerance = expected * (params.reuse_depth + 0.02 / max(dot(p_normal, view), 0.05));
+		vec3 prev_normal = mat3(params.prev_view_from_view) * p_normal;
+		mat4 inv_prev_view = inverse(params.prev_view_from_view);
+		float spatial_radius = max(params.spatial_radius, 1.0);
+		uint st_seed = stream_seed ^ 0x51ed270bu;
+		for (uint tap = 0u; tap < 5u; tap++) {
+			ivec2 q = reprojected_pixel;
+			if (tap > 0u) {
+				float angle = (float(tap - 1u) + di_emitter_hash(st_seed, tap * 3u + 1u)) * 1.5707963;
+				float radius = sqrt(di_emitter_hash(st_seed, tap * 3u + 2u)) * spatial_radius;
+				q = reprojected_pixel + ivec2(round(cos(angle) * radius), round(sin(angle) * radius));
+				if (q == reprojected_pixel || any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, params.size))) {
+					continue;
+				}
+			}
+			uvec4 header = imageLoad(emitter_history_previous, ivec3(q, 0));
+			if ((header.y & 0x100u) == 0u) {
+				continue;
+			}
+			uvec4 surface = imageLoad(emitter_history_previous, ivec3(q, 3));
+			float stored_depth = uintBitsToFloat(surface.y);
+			vec3 stored_normal = di_oct_decode(unpackSnorm2x16(surface.x));
+			if (!(expected > 0.0 && abs(stored_depth - expected) < tolerance)) {
+				continue;
+			}
+			if (dot(prev_normal, stored_normal) <= params.reuse_normal) {
+				continue;
+			}
+			float m_cap = tap == 0u ? 20.0 : 4.0;
+			float m_j = min(uintBitsToFloat(surface.z), m_cap);
+			if (!(m_j > 0.0)) {
+				continue;
+			}
+			total_m += m_j;
+			if ((header.y & 0x200u) != 0u) {
+				continue;
+			}
+			uint index = header.x;
+			uint instance = header.z;
+			if (index >= emitter_count) {
+				continue;
+			}
+			RaySceneTriangleEmitter emitter = ray_scene_triangle_emitter(index);
+			if (emitter.instance != instance) {
+				continue;
+			}
+			vec4 held_vec = di_emitter_history_load(q, 1);
+			vec3 point = (inv_prev_view * vec4(held_vec.xyz, 1.0)).xyz;
+			float geometric = di_emitter_point_geometric(emitter, point, p_vertex, p_normal);
+			if (!(geometric > 0.0)) {
+				continue;
+			}
+			vec3 held_color = di_emitter_history_load(q, 2).rgb;
+			vec3 eff_j = held_color * di_emitter_hit_fraction(surface);
+			float t_j = di_emitter_target(eff_j, geometric);
+			float w_j = t_j * m_j;
+			if (!(w_j > 0.0) || isnan(w_j) || isinf(w_j)) {
+				continue;
+			}
+			w_total += w_j;
+			if (di_emitter_hash(st_seed, tap * 3u + 3u) * w_total < w_j) {
+				sel_point = point;
+				sel_geometric = geometric;
+				sel_index = index;
+				sel_instance = instance;
+				sel_eff = eff_j;
+				sel_target = t_j;
+				sel_age = header.y & 0xFFu;
+				sel_from_history = true;
+				sel_from_neighbor = tap > 0u;
+			}
+		}
+	}
+
+	float next_mass = min(total_m, 20.0);
+	if (w_total > 0.0 && sel_target > 1e-12 && total_m > 0.0 && sel_from_neighbor && params.emitter_visibility != 0u) {
+		vec3 rel = sel_point - p_vertex;
+		if (!di_emitter_visible(p_vertex, p_normal, sel_point, sel_instance, dot(rel, rel), stream_seed ^ 0x9e3779b9u)) {
+			w_total = 0.0;
+		}
+	}
+	if (w_total > 0.0 && sel_target > 1e-12 && total_m > 0.0) {
+		vec3 color = sel_eff * (w_total / (total_m * sel_target));
+		if (!any(isnan(color)) && !any(isinf(color))) {
+			uint age = sel_from_history ? min(sel_age + 1u, 0xFFu) : 0u;
+			float target = di_emitter_target(color, sel_geometric);
+			uvec4 out_header = uvec4(sel_index, age | 0x100u, sel_instance, floatBitsToUint(target));
+			uvec4 out_surface = uvec4(packSnorm2x16(di_oct_encode(p_normal)), floatBitsToUint(-p_vertex.z), floatBitsToUint(next_mass), floatBitsToUint(1.0));
+			di_emitter_history_store(p_pixel, out_header, vec4(sel_point, sel_geometric), vec4(color, 1.0), out_surface);
+			di_emitter_write(p_pixel, sel_point, color, sel_geometric);
+			imageStore(record_image, ivec3(p_pixel, int(params.tail_samples + 1u)), uvec4(DI_EMITTER_MARK, floatBitsToUint(float(params.tail_samples + 1u)), 0u, 0u));
+			return;
+		}
+	}
+	di_emitter_clear(p_pixel, 1u);
+	uvec4 miss_header = uvec4(0u, 0x300u, 0u, 0u);
+	uvec4 miss_surface = uvec4(packSnorm2x16(di_oct_encode(p_normal)), floatBitsToUint(-p_vertex.z), floatBitsToUint(next_mass), 0u);
+	di_emitter_history_store(p_pixel, miss_header, vec4(0.0), vec4(0.0), miss_surface);
+}
 #endif
 
 void write_empty(ivec2 p_pixel) {
@@ -1558,7 +1687,8 @@ void main() {
 	}
 	float total_mass = 0.0;
 	vec3 total_contribution = vec3(0.0);
-	float taps = 1.0;
+	float total_weight = 1.0;
+	float spatial_radius = max(params.spatial_radius, 1e-4);
 	if (selected_point.w > 1e-6 && dot(normal, selected_point.xyz - vertex) > 0.0) {
 		total_mass = di_emitter_sample_mass(selected_color, selected_point);
 		if (total_mass > 0.0) {
@@ -1570,11 +1700,11 @@ void main() {
 	}
 	float view_depth = max(-vertex.z, 0.001);
 	float tolerance = view_depth * 0.05;
-	uint seed = di_hash(uint(pixel.y) * 65537u + uint(pixel.x)) ^ di_hash(params.frame ^ 0x51ed270bu);
+	uint seed = di_hash(uint(pixel.y) * 65537u + uint(pixel.x)) ^ di_hash(params.frame ^ 0x51ed270bu ^ (params.pad_emitter_c * 0x9e3779b9u));
 	uint neighbours = max(params.emitter_spatial_taps, 1u);
 	for (uint i = 0u; i < neighbours; i++) {
-		float angle = (float(i) + di_emitter_hash(seed, i * 2u + 1u)) * 6.2831853 / float(max(neighbours, 1u));
-		float radius = sqrt(di_emitter_hash(seed, i * 2u + 2u)) * params.spatial_radius;
+		float angle = (float(i) + di_emitter_hash(seed, i * 3u + 1u)) * 6.2831853 / float(neighbours);
+		float radius = sqrt(di_emitter_hash(seed, i * 3u + 2u)) * spatial_radius;
 		ivec2 other = pixel + ivec2(round(cos(angle) * radius), round(sin(angle) * radius));
 		if (any(lessThan(other, ivec2(0))) || any(greaterThanEqual(other, params.size))) {
 			continue;
@@ -1596,7 +1726,9 @@ void main() {
 		uint other_index = uint(other.y) * uint(params.size.x) + uint(other.x);
 		vec4 other_point = emitter_samples.data[other_index * 2u];
 		vec4 other_color = emitter_samples.data[other_index * 2u + 1u];
-		taps += 1.0;
+		float r_norm = radius / spatial_radius;
+		float w = exp(-2.0 * r_norm * r_norm);
+		total_weight += w;
 		if (!(other_point.w > 1e-6) || !(dot(normal, other_point.xyz - vertex) > 0.0)) {
 			continue;
 		}
@@ -1604,9 +1736,10 @@ void main() {
 		if (!(other_mass > 0.0)) {
 			continue;
 		}
-		total_contribution += max(other_color.rgb, vec3(0.0)) * other_point.w;
-		total_mass += other_mass;
-		if (di_emitter_hash(seed, i * 2u + 3u) * total_mass < other_mass) {
+		float weighted_mass = other_mass * w;
+		total_contribution += max(other_color.rgb, vec3(0.0)) * other_point.w * w;
+		total_mass += weighted_mass;
+		if (di_emitter_hash(seed, i * 3u + 3u) * total_mass < weighted_mass) {
 			selected_point = other_point;
 		}
 	}
@@ -1615,7 +1748,7 @@ void main() {
 		emitter_samples_out.data[index * 2u + 1u] = selected_color;
 		return;
 	}
-	vec3 mean_contribution = total_contribution / taps;
+	vec3 mean_contribution = total_contribution / total_weight;
 	emitter_samples_out.data[index * 2u] = selected_point;
 	emitter_samples_out.data[index * 2u + 1u] = vec4(mean_contribution / selected_point.w, 0.0);
 	uint layer = params.tail_samples + 1u;
@@ -1653,17 +1786,13 @@ void main() {
 	di_emitter_pick(pixel, vertex, normal, stream_seed ^ 0x2545f491u);
 #endif
 #ifdef DI_EMITTER_TEMPORAL
-	if (di_emitter_pending) {
+	if (params.emitter_count_misses != 0u) {
+		di_emitter_spatiotemporal(pixel, vertex, normal);
+	} else if (di_emitter_pending) {
 		di_emitter_accumulate(pixel, vertex, normal);
 	} else if (!di_emitter_hold(pixel, vertex, normal)) {
 		di_emitter_clear(pixel, 1u);
-		uvec4 miss_header = uvec4(0u);
-		uvec4 miss_surface = uvec4(0u);
-		if (params.emitter_count_misses != 0u) {
-			miss_header = uvec4(0u, 0x300u, 0u, 0u);
-			miss_surface = uvec4(packSnorm2x16(di_oct_encode(normal)), floatBitsToUint(-vertex.z), floatBitsToUint(di_emitter_prior_misses + 1.0), 0u);
-		}
-		di_emitter_history_store(pixel, miss_header, vec4(0.0), vec4(0.0), miss_surface);
+		di_emitter_history_store(pixel, uvec4(0u), vec4(0.0), vec4(0.0), uvec4(0u));
 	}
 #endif
 #endif

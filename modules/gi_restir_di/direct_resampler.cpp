@@ -789,23 +789,37 @@ bool DirectResamplerRD::run(const Input &p_input, Output &r_output) {
 		print_line(vformat("DIRECT_EMITTERS samples: pixels %d nonzero %d best_lum %.4f best_rgb %.3f %.3f %.3f rejected_area %d rejected_cos %d rejected_cos_room %d room_ids %d top_room %d top_room_count %d rejected_shadow %d rejected_other %d sample_sum_rgb %.6f %.6f %.6f sample_sum_lum %.6f eye (%.2f %.2f %.2f)", int(pixels), int(nonzero), best, best_color.x, best_color.y, best_color.z, int(rejected_area), int(rejected_cos), int(rejected_cos_room), int(room_ids), top_room > 0 ? int(top_room - 1) : -1, int(top_room_count), int(rejected_shadow), int(rejected_other), sum_r, sum_g, sum_b, sum_lum, p_input.camera.origin.x, p_input.camera.origin.y, p_input.camera.origin.z));
 		emitter_samples_before = data;
 	}
-	bool emitter_spatial_ran = false;
 	if (emitter_active && settings.emitter_spatial && emitter_spatial_pipeline.get_rid().is_valid()) {
 		const RID emitter_spatial_rid = shader->version_get_shader(shader_version, VARIANT_EMITTER_SPATIAL);
-		LocalVector<RD::Uniform> emitter_spatial_uniforms(uniforms);
-		emitter_spatial_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 27, emitter_samples_spatial));
+		LocalVector<RD::Uniform> emitter_spatial_pass0(uniforms);
+		emitter_spatial_pass0.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 27, emitter_samples_spatial));
+		LocalVector<RD::Uniform> emitter_spatial_pass1(uniforms);
+		for (RD::Uniform &u : emitter_spatial_pass1) {
+			if (u.binding == 24) {
+				u = RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 24, emitter_samples_spatial);
+				break;
+			}
+		}
+		emitter_spatial_pass1.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 27, emitter_samples));
 		RENDER_TIMESTAMP("Direct Resample Emitter Spatial");
 		rd->draw_command_begin_label("Direct Resample Emitter Spatial");
 		list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, emitter_spatial_pipeline.get_rid());
-		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 0, emitter_spatial_uniforms), 0);
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 0, emitter_spatial_pass0), 0);
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 1, ray_uniforms), 1);
+		rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(size.x), 8u), Math::division_round_up(uint32_t(size.y), 8u), 1);
+		rd->compute_list_end();
+		params.pad_emitter_c = 1u;
+		rd->buffer_update(params_buffer, 0, sizeof(Params), &params);
+		list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(list, emitter_spatial_pipeline.get_rid());
+		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 0, emitter_spatial_pass1), 0);
 		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(emitter_spatial_rid, 1, ray_uniforms), 1);
 		rd->compute_list_dispatch(list, Math::division_round_up(uint32_t(size.x), 8u), Math::division_round_up(uint32_t(size.y), 8u), 1);
 		rd->compute_list_end();
 		rd->draw_command_end_label();
-		emitter_spatial_ran = true;
 	}
-	const RID active_emitter_samples = emitter_spatial_ran ? emitter_samples_spatial : emitter_samples;
+	const RID active_emitter_samples = emitter_samples;
 	if (emitter_active && settings.emitter_spatial && debug_due && emitter_samples_before.size() >= int(uint32_t(size.x) * uint32_t(size.y)) * 32) {
 		const Vector<uint8_t> after = rd->buffer_get_data(active_emitter_samples);
 		const uint32_t pixels = uint32_t(size.x) * uint32_t(size.y);
