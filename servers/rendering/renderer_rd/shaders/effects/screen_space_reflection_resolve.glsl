@@ -102,7 +102,7 @@ void main() {
 
 	vec4 result_color = color0 * weight0 + color1 * weight1 + color2 * weight2 + color3 * weight3;
 	float result_weight = weight0 + weight1 + weight2 + weight3;
-	if (result_weight > 1e-6) {
+	if (result_weight > 0.0) {
 		result_color /= result_weight;
 	} else {
 		result_color = vec4(0.0);
