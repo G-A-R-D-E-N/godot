@@ -57,8 +57,9 @@ RID GI::voxel_gi_allocate() {
 }
 
 void GI::voxel_gi_free(RID p_voxel_gi) {
-	voxel_gi_allocate_data(p_voxel_gi, Transform3D(), AABB(), Vector3i(), Vector<uint8_t>(), Vector<uint8_t>(), Vector<uint8_t>(), Vector<int>()); //deallocate
 	VoxelGI *voxel_gi = voxel_gi_owner.get_or_null(p_voxel_gi);
+	ERR_FAIL_NULL(voxel_gi);
+	voxel_gi_allocate_data(p_voxel_gi, Transform3D(), AABB(), Vector3i(), Vector<uint8_t>(), Vector<uint8_t>(), Vector<uint8_t>(), Vector<int>());
 	voxel_gi->dependency.deleted_notify(p_voxel_gi);
 	voxel_gi_owner.free(p_voxel_gi);
 }
@@ -231,7 +232,7 @@ Vector<uint8_t> GI::voxel_gi_get_distance_field(RID p_voxel_gi) const {
 	VoxelGI *voxel_gi = voxel_gi_owner.get_or_null(p_voxel_gi);
 	ERR_FAIL_NULL_V(voxel_gi, Vector<uint8_t>());
 
-	if (voxel_gi->data_buffer.is_valid()) {
+	if (voxel_gi->sdf_texture.is_valid()) {
 		return RD::get_singleton()->texture_get_data(voxel_gi->sdf_texture, 0);
 	}
 	return Vector<uint8_t>();
@@ -2973,7 +2974,7 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 	uint32_t light_count = 0;
 
 	if (p_update_light_instances || p_dynamic_objects.size() > 0) {
-		light_count = MIN(gi->voxel_gi_max_lights, (uint32_t)p_light_instances.size());
+		uint32_t max_lights = MIN(gi->voxel_gi_max_lights, (uint32_t)p_light_instances.size());
 
 		{
 			Transform3D to_cell = gi->voxel_gi_get_to_cell_xform(probe);
@@ -2981,16 +2982,18 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 
 			//update lights
 
-			for (uint32_t i = 0; i < light_count; i++) {
-				VoxelGILight &l = gi->voxel_gi_lights[i];
+			uint32_t out_count = 0;
+			for (uint32_t i = 0; i < max_lights; i++) {
 				RID light_instance = p_light_instances[i];
 				RID light = light_storage->light_instance_get_base_light(light_instance);
 
-				l.type = RSG::light_storage->light_get_type(light);
-				if (l.type == RSE::LIGHT_DIRECTIONAL && RSG::light_storage->light_directional_get_sky_mode(light) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY) {
-					light_count--;
+				RSE::LightType light_type = RSG::light_storage->light_get_type(light);
+				if (light_type == RSE::LIGHT_DIRECTIONAL && RSG::light_storage->light_directional_get_sky_mode(light) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY) {
 					continue;
 				}
+
+				VoxelGILight &l = gi->voxel_gi_lights[out_count++];
+				l.type = light_type;
 
 				l.attenuation = RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_ATTENUATION);
 				l.energy = RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_ENERGY) * RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_INDIRECT_ENERGY);
@@ -3019,7 +3022,7 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 				l.color[2] = color.b;
 
 				l.cos_spot_angle = Math::cos(Math::deg_to_rad(RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_SPOT_ANGLE)));
-				l.inv_spot_attenuation = 1.0f / RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_SPOT_ATTENUATION);
+				l.inv_spot_attenuation = 1.0f / MAX(RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_SPOT_ATTENUATION), 1e-6f);
 
 				Transform3D xform = light_storage->light_instance_get_base_transform(light_instance);
 
@@ -3059,13 +3062,16 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 					l.cos_spot_angle = MIN(Math::floor(Math::log2(MAX(MIN(texture_size.x, texture_size.y), 1.0f))), RendererRD::TextureStorage::get_singleton()->area_light_atlas_get_mipmaps()) - 1.0f; // max mipmaps
 					if (RSG::light_storage->light_area_get_normalize_energy(light)) {
 						// normalization to make larger lights output same amount of light as smaller lights with same energy
-						float surface_area = area_size.x * area_size.y;
+						float surface_area = MAX(area_size.x * area_size.y, 1e-6f);
 						l.energy /= surface_area;
 					}
 				}
 			}
 
-			RD::get_singleton()->buffer_update(gi->voxel_gi_lights_uniform, 0, sizeof(VoxelGILight) * light_count, gi->voxel_gi_lights);
+			light_count = out_count;
+			if (light_count > 0) {
+				RD::get_singleton()->buffer_update(gi->voxel_gi_lights_uniform, 0, sizeof(VoxelGILight) * light_count, gi->voxel_gi_lights);
+			}
 		}
 	}
 
@@ -3915,7 +3921,7 @@ void GI::setup_voxel_gi_instances(RenderDataRD *p_render_data, Ref<RenderSceneBu
 				gipd.exposure_normalization = 1.0;
 				if (p_render_data->camera_attributes.is_valid()) {
 					float exposure_normalization = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
-					gipd.exposure_normalization = exposure_normalization / voxel_gi_get_baked_exposure_normalization(base_probe);
+					gipd.exposure_normalization = exposure_normalization / MAX(voxel_gi_get_baked_exposure_normalization(base_probe), 1e-6f);
 				}
 			}
 
@@ -3987,13 +3993,12 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 
 	ERR_FAIL_COND_MSG(p_view_count > 2, "Maximum of 2 views supported for Processing GI.");
-
-	RD::get_singleton()->draw_command_begin_label("GI Render");
-
 	ERR_FAIL_COND(p_render_buffers.is_null());
 
 	Ref<RenderBuffersGI> rbgi = p_render_buffers->get_custom_data(RB_SCOPE_GI);
 	ERR_FAIL_COND(rbgi.is_null());
+
+	RD::get_singleton()->draw_command_begin_label("GI Render");
 
 	Size2i internal_size = p_render_buffers->get_internal_size();
 
@@ -4009,8 +4014,8 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 		}
 
 		if (half_resolution) {
-			size.x >>= 1;
-			size.y >>= 1;
+			size.x = MAX(size.x >> 1, 1);
+			size.y = MAX(size.y >> 1, 1);
 		}
 
 		p_render_buffers->create_texture(RB_SCOPE_GI, RB_TEX_AMBIENT, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage_bits, RD::TEXTURE_SAMPLES_1, size);
@@ -4317,7 +4322,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 
 		if (rbgi->using_half_size_gi) {
-			RD::get_singleton()->compute_list_dispatch_threads(compute_list, internal_size.x >> 1, internal_size.y >> 1, 1);
+			RD::get_singleton()->compute_list_dispatch_threads(compute_list, MAX(internal_size.x >> 1, 1), MAX(internal_size.y >> 1, 1), 1);
 		} else {
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, internal_size.x, internal_size.y, 1);
 		}
@@ -4340,6 +4345,7 @@ RID GI::voxel_gi_instance_create(RID p_base) {
 
 void GI::voxel_gi_instance_free(RID p_rid) {
 	GI::VoxelGIInstance *voxel_gi = voxel_gi_instance_owner.get_or_null(p_rid);
+	ERR_FAIL_NULL(voxel_gi);
 	voxel_gi->free_resources();
 	voxel_gi_instance_owner.free(p_rid);
 }
