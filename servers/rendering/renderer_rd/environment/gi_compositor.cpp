@@ -129,6 +129,10 @@ bool GICompositor::get_record(const Ref<RenderSceneBuffersRD> &p_render_buffers,
 void GICompositor::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint32_t p_view_count, bool p_setting_enabled, bool p_debug_provider) {
 	const Size2i size = ensure_slot_textures(p_render_buffers);
 	Ref<ViewportState> state = p_render_buffers->get_custom_data(RB_SCOPE_GI_EXTRA);
+	if (size.width <= 0 || size.height <= 0) {
+		state->written = false;
+		return;
+	}
 
 	if (p_debug_provider) {
 		RENDER_TIMESTAMP("GI Extra Synthetic");
