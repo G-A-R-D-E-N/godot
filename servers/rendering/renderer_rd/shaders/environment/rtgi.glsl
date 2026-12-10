@@ -88,7 +88,9 @@ rtgi;
 const vec3 rtgi_luma = vec3(0.2126, 0.7152, 0.0722);
 
 vec3 rtgi_decode_normal(vec4 p_encoded) {
-	return normalize(p_encoded.xyz * 2.0 - 1.0);
+	vec3 n = p_encoded.xyz * 2.0 - 1.0;
+	float len2 = dot(n, n);
+	return len2 > 1e-12 ? n * inversesqrt(len2) : vec3(0.0, 0.0, 1.0);
 }
 
 vec3 rtgi_view_position(ivec2 p_pixel, float p_depth) {
@@ -415,11 +417,16 @@ void main() {
 				if (plane_distance > tolerance || dot(tap_normal, previous_normal) < 0.9 || (tap_normal_encoded.w > 0.5) != dynamic_current) {
 					continue;
 				}
+				if (!rtgi_is_finite(tap_history.rgb)) {
+					continue;
+				}
 				vec4 tap_moments = texelFetch(moments_previous, tap, 0);
+				float tap_m1 = (isnan(tap_moments.x) || isinf(tap_moments.x)) ? 0.0 : clamp(tap_moments.x, 0.0, 65000.0);
+				float tap_m2 = (isnan(tap_moments.y) || isinf(tap_moments.y)) ? 0.0 : clamp(tap_moments.y, 0.0, 65000.0);
 				accumulated_radiance += tap_history.rgb * bilinear;
 				accumulated_count += tap_history.a * bilinear;
-				accumulated_m1 += tap_moments.x * bilinear;
-				accumulated_m2 += tap_moments.y * bilinear;
+				accumulated_m1 += tap_m1 * bilinear;
+				accumulated_m2 += tap_m2 * bilinear;
 				if (module_output) {
 					accumulated_confidence += tap_moments.w * bilinear;
 				}
@@ -474,9 +481,10 @@ void main() {
 	float blend = max(1.0 / (count_previous + 1.0), 1.0 / max(rtgi.history_cap, 1.0));
 	float count_current = min(count_previous + 1.0, max(rtgi.history_cap, 1.0));
 	vec3 radiance_current = count_previous > 0.0 ? mix(radiance_previous, radiance, blend) : radiance;
-	float luma = dot(radiance, rtgi_luma);
-	float m1_current = count_previous > 0.0 ? mix(m1_previous, luma, blend) : luma;
-	float m2_current = count_previous > 0.0 ? mix(m2_previous, luma * luma, blend) : luma * luma;
+	float luma = clamp(dot(radiance, rtgi_luma), 0.0, 65000.0);
+	float luma_sq = min(luma * luma, 65000.0);
+	float m1_current = min(count_previous > 0.0 ? mix(m1_previous, luma, blend) : luma, 65000.0);
+	float m2_current = min(count_previous > 0.0 ? mix(m2_previous, luma_sq, blend) : luma_sq, 65000.0);
 	float confidence_current = 0.0;
 	if (module_output) {
 		float m_packed = uintBitsToFloat(second.z);
@@ -543,6 +551,7 @@ void main() {
 		float mean = sum_luma / max(sum_weight, 1.0);
 		variance = max(sum_luma_squared / max(sum_weight, 1.0) - mean * mean, 0.0);
 	}
+	variance = (isnan(variance) || isinf(variance)) ? 0.0 : min(max(variance, 0.0), 65000.0);
 	imageStore(filter_output, pixel, vec4(history.rgb, variance));
 }
 
@@ -583,8 +592,12 @@ void main() {
 			if (texelFetch(history_texture, tap, 0).a <= 0.0) {
 				continue;
 			}
+			float tap_var = texelFetch(filter_input, tap, 0).a;
+			if (isnan(tap_var) || isinf(tap_var)) {
+				continue;
+			}
 			float w = rtgi_kernel[abs(x)] * rtgi_kernel[abs(y)];
-			prefiltered_variance += texelFetch(filter_input, tap, 0).a * w;
+			prefiltered_variance += max(tap_var, 0.0) * w;
 			prefilter_weight += w;
 		}
 	}
@@ -593,9 +606,11 @@ void main() {
 	float luma_dead_zone = rtgi.luma_dead_zone * sqrt(max(prefiltered_variance, 0.0));
 	float tolerance = rtgi.depth_sigma * 0.01 * max(-center_position.z, 0.1) + 0.005;
 
-	vec3 sum_radiance = center.rgb;
-	float sum_variance = center.a;
-	float sum_weight = 1.0;
+	float center_weight = rtgi_kernel[0] * rtgi_kernel[0];
+	float center_var = (isnan(center.a) || isinf(center.a)) ? 0.0 : max(center.a, 0.0);
+	vec3 sum_radiance = center.rgb * center_weight;
+	float sum_variance = center_var * center_weight * center_weight;
+	float sum_weight = center_weight;
 	for (int y = -2; y <= 2; y++) {
 		for (int x = -2; x <= 2; x++) {
 			if (x == 0 && y == 0) {
@@ -614,18 +629,22 @@ void main() {
 			}
 			vec3 tap_normal = rtgi_decode_normal(texelFetch(geo_normal_texture, tap, 0));
 			vec4 tap_value = texelFetch(filter_input, tap, 0);
+			if (!rtgi_is_finite(tap_value.rgb)) {
+				continue;
+			}
+			float tap_var = (isnan(tap_value.a) || isinf(tap_value.a)) ? 0.0 : max(tap_value.a, 0.0);
 			float plane_distance = abs(dot(center_normal, tap_position.xyz - center_position.xyz));
 			float w = rtgi_kernel[abs(x)] * rtgi_kernel[abs(y)];
 			w *= exp(-plane_distance / tolerance);
 			w *= pow(max(dot(center_normal, tap_normal), 0.0), rtgi.normal_sigma);
 			w *= exp(-max(abs(center_luma - dot(tap_value.rgb, rtgi_luma)) - luma_dead_zone, 0.0) / luma_scale);
 			sum_radiance += tap_value.rgb * w;
-			sum_variance += tap_value.a * w * w;
+			sum_variance += tap_var * w * w;
 			sum_weight += w;
 		}
 	}
 	float inverse_weight = 1.0 / sum_weight;
-	imageStore(filter_output, pixel, vec4(sum_radiance * inverse_weight, sum_variance * inverse_weight * inverse_weight));
+	imageStore(filter_output, pixel, vec4(sum_radiance * inverse_weight, min(sum_variance * inverse_weight * inverse_weight, 65000.0)));
 }
 
 #endif
