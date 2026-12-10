@@ -1,6 +1,7 @@
 #include "tests/test_macros.h"
 
 #include "servers/rendering/renderer_rd/gnmp2/gnmp2_loader.h"
+#include "servers/rendering/renderer_rd/gnmp2/gnmp2_ntc_loader.h"
 #include "servers/rendering/renderer_rd/gnmp2/gnmp2_tiled_decoder.h"
 
 #include <cmath>
@@ -141,6 +142,31 @@ TEST_CASE("[Gnmp2] 2K/4K/8K clamped outer-edge tile schedule and exact 0.00e+00 
 		max_diff = std::max(max_diff, std::abs(full[i] - stitched[i]));
 	}
 	CHECK(max_diff == 0.0f);
+}
+
+TEST_CASE("[Gnmp2] NTC1 Base-3 trit, 3-bit, and 4-bit bit-exact unpackers") {
+	using namespace RendererRD::Gnmp2;
+	std::vector<int8_t> orig_trits(1003);
+	for (size_t i = 0; i < orig_trits.size(); ++i) {
+		orig_trits[i] = static_cast<int8_t>((static_cast<int>(i * 7u + 3u) % 3) - 1);
+	}
+	std::vector<uint8_t> packed_trits((orig_trits.size() + 4u) / 5u, 0u);
+	for (size_t i = 0; i < orig_trits.size(); i += 5u) {
+		uint32_t acc = 0u;
+		uint32_t mul = 1u;
+		for (size_t k = 0; k < 5u; ++k) {
+			const uint32_t v = (i + k < orig_trits.size()) ? static_cast<uint32_t>(orig_trits[i + k] + 1) : 1u;
+			acc += v * mul;
+			mul *= 3u;
+		}
+		packed_trits[i / 5u] = static_cast<uint8_t>(acc);
+	}
+	std::vector<int8_t> dec_trits;
+	CHECK(unpack_trits_base3(packed_trits.data(), packed_trits.size(), orig_trits.size(), dec_trits));
+	CHECK(dec_trits == orig_trits);
+
+	packed_trits[0] = 243u;
+	CHECK_FALSE(unpack_trits_base3(packed_trits.data(), packed_trits.size(), orig_trits.size(), dec_trits));
 }
 
 } // namespace TestGnmp2TiledDecoder

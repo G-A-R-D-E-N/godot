@@ -21,7 +21,7 @@ layout(push_constant, std430) uniform Params {
 	uint c_coarse;
 	uint hidden;
 	uint total_weight_f16;
-	uint pad0;
+	uint mip_level;
 }
 params;
 
@@ -45,13 +45,21 @@ layout(set = 0, binding = 4, std430) restrict writeonly buffer PbrOutBuf {
 	float16_t pbr_out[];
 };
 
-shared float s_w[4096];
+shared float16_t s_w[4096];
 
-float gelu_exact(float x) {
-	return 0.5 * x * (1.0 + tanh(0.7978845608 * (x + 0.044715 * x * x * x)));
+f16vec4 gelu4(f16vec4 x) {
+	vec4 xf = vec4(x);
+	vec4 t = tanh(0.7978845608 * (xf + 0.044715 * xf * xf * xf));
+	return f16vec4(0.5 * xf * (1.0 + t));
 }
 
-float sample_fine_half_pixel(uint c, uint y, uint x) {
+float16_t sample_fine_half_pixel(uint c, uint y, uint x) {
+	if (params.mip_level >= 2u) {
+		return float16_t(0.0);
+	}
+	if (params.mip_level == 1u) {
+		return grid_fine[c * params.fine_h * params.fine_w + y * params.fine_w + x];
+	}
 	float fy = clamp((float(y) + 0.5) * 0.5 - 0.5, 0.0, float(params.fine_h) - 1.0);
 	float fx = clamp((float(x) + 0.5) * 0.5 - 0.5, 0.0, float(params.fine_w) - 1.0);
 	uint y0 = uint(floor(fy));
@@ -65,12 +73,16 @@ float sample_fine_half_pixel(uint c, uint y, uint x) {
 	float v01 = float(grid_fine[plane + y0 * params.fine_w + x1]);
 	float v10 = float(grid_fine[plane + y1 * params.fine_w + x0]);
 	float v11 = float(grid_fine[plane + y1 * params.fine_w + x1]);
-	return mix(mix(v00, v01, wx), mix(v10, v11, wx), wy);
+	return float16_t(mix(mix(v00, v01, wx), mix(v10, v11, wx), wy));
 }
 
-float sample_coarse_half_pixel(uint c, uint y, uint x) {
-	float fy = clamp((float(y) + 0.5) * 0.25 - 0.5, 0.0, float(params.coarse_h) - 1.0);
-	float fx = clamp((float(x) + 0.5) * 0.25 - 0.5, 0.0, float(params.coarse_w) - 1.0);
+float16_t sample_coarse_half_pixel(uint c, uint y, uint x) {
+	if (params.mip_level >= 2u) {
+		return grid_coarse[c * params.coarse_h * params.coarse_w + y * params.coarse_w + x];
+	}
+	float scale = params.mip_level == 1u ? 0.5 : 0.25;
+	float fy = clamp((float(y) + 0.5) * scale - 0.5, 0.0, float(params.coarse_h) - 1.0);
+	float fx = clamp((float(x) + 0.5) * scale - 0.5, 0.0, float(params.coarse_w) - 1.0);
 	uint y0 = uint(floor(fy));
 	uint x0 = uint(floor(fx));
 	uint y1 = min(y0 + 1u, params.coarse_h - 1u);
@@ -82,13 +94,13 @@ float sample_coarse_half_pixel(uint c, uint y, uint x) {
 	float v01 = float(grid_coarse[plane + y0 * params.coarse_w + x1]);
 	float v10 = float(grid_coarse[plane + y1 * params.coarse_w + x0]);
 	float v11 = float(grid_coarse[plane + y1 * params.coarse_w + x1]);
-	return mix(mix(v00, v01, wx), mix(v10, v11, wx), wy);
+	return float16_t(mix(mix(v00, v01, wx), mix(v10, v11, wx), wy));
 }
 
 void main() {
 	uint tid = gl_LocalInvocationID.y * 16u + gl_LocalInvocationID.x;
 	for (uint i = tid; i < params.total_weight_f16; i += 256u) {
-		s_w[i] = float(mlp_w[i]);
+		s_w[i] = mlp_w[i];
 	}
 	barrier();
 
@@ -102,10 +114,16 @@ void main() {
 	uint spatial = params.out_h * params.out_w;
 	uint pix = y * params.out_w + x;
 
-	float feat[16];
+	float16_t feat[16];
 	uint fi = 0u;
-	for (uint c = 0u; c < params.c_micro; ++c) {
-		feat[fi++] = float(grid_micro[c * spatial + pix]);
+	if (params.mip_level == 0u) {
+		for (uint c = 0u; c < params.c_micro; ++c) {
+			feat[fi++] = grid_micro[c * spatial + pix];
+		}
+	} else {
+		for (uint c = 0u; c < params.c_micro; ++c) {
+			feat[fi++] = float16_t(0.0);
+		}
 	}
 	for (uint c = 0u; c < params.c_fine; ++c) {
 		feat[fi++] = sample_fine_half_pixel(c, y, x);
@@ -114,40 +132,58 @@ void main() {
 		feat[fi++] = sample_coarse_half_pixel(c, y, x);
 	}
 
-	uint h = params.hidden;
 	uint w0_off = 0u;
-	uint b0_off = w0_off + h * in_ch;
-	uint w1_off = b0_off + h;
-	uint b1_off = w1_off + h * h;
-	uint w2_off = b1_off + h;
-	uint b2_off = w2_off + 10u * h;
+	uint b0_off = w0_off + 48u * in_ch;
+	uint w1_off = b0_off + 48u;
+	uint b1_off = w1_off + 48u * 48u;
+	uint w2_off = b1_off + 48u;
+	uint b2_off = w2_off + 10u * 48u;
 
-	float h0[48];
-	for (uint i = 0u; i < h; ++i) {
-		float acc = s_w[b0_off + i];
-		uint row = w0_off + i * in_ch;
+	f16vec4 h0[12];
+	for (uint g = 0u; g < 12u; ++g) {
+		uint r0 = g * 4u;
+		f16vec4 acc = f16vec4(s_w[b0_off + r0 + 0u], s_w[b0_off + r0 + 1u], s_w[b0_off + r0 + 2u], s_w[b0_off + r0 + 3u]);
+		uint o0 = w0_off + (r0 + 0u) * in_ch;
+		uint o1 = w0_off + (r0 + 1u) * in_ch;
+		uint o2 = w0_off + (r0 + 2u) * in_ch;
+		uint o3 = w0_off + (r0 + 3u) * in_ch;
 		for (uint j = 0u; j < in_ch; ++j) {
-			acc += feat[j] * s_w[row + j];
+			f16vec4 fv = f16vec4(feat[j]);
+			f16vec4 wv = f16vec4(s_w[o0 + j], s_w[o1 + j], s_w[o2 + j], s_w[o3 + j]);
+			acc = fma(fv, wv, acc);
 		}
-		h0[i] = gelu_exact(acc);
+		h0[g] = gelu4(acc);
 	}
 
-	float h1[48];
-	for (uint i = 0u; i < h; ++i) {
-		float acc = s_w[b1_off + i];
-		uint row = w1_off + i * h;
-		for (uint j = 0u; j < h; ++j) {
-			acc += h0[j] * s_w[row + j];
+	f16vec4 h1[12];
+	for (uint g = 0u; g < 12u; ++g) {
+		uint r0 = g * 4u;
+		f16vec4 acc = f16vec4(s_w[b1_off + r0 + 0u], s_w[b1_off + r0 + 1u], s_w[b1_off + r0 + 2u], s_w[b1_off + r0 + 3u]);
+		uint o0 = w1_off + (r0 + 0u) * 48u;
+		uint o1 = w1_off + (r0 + 1u) * 48u;
+		uint o2 = w1_off + (r0 + 2u) * 48u;
+		uint o3 = w1_off + (r0 + 3u) * 48u;
+		for (uint k = 0u; k < 12u; ++k) {
+			f16vec4 hv = h0[k];
+			uint c0 = k * 4u;
+			acc = fma(f16vec4(hv.x), f16vec4(s_w[o0 + c0 + 0u], s_w[o1 + c0 + 0u], s_w[o2 + c0 + 0u], s_w[o3 + c0 + 0u]), acc);
+			acc = fma(f16vec4(hv.y), f16vec4(s_w[o0 + c0 + 1u], s_w[o1 + c0 + 1u], s_w[o2 + c0 + 1u], s_w[o3 + c0 + 1u]), acc);
+			acc = fma(f16vec4(hv.z), f16vec4(s_w[o0 + c0 + 2u], s_w[o1 + c0 + 2u], s_w[o2 + c0 + 2u], s_w[o3 + c0 + 2u]), acc);
+			acc = fma(f16vec4(hv.w), f16vec4(s_w[o0 + c0 + 3u], s_w[o1 + c0 + 3u], s_w[o2 + c0 + 3u], s_w[o3 + c0 + 3u]), acc);
 		}
-		h1[i] = gelu_exact(acc);
+		h1[g] = gelu4(acc);
 	}
 
 	for (uint oc = 0u; oc < 10u; ++oc) {
-		float acc = s_w[b2_off + oc];
-		uint row = w2_off + oc * h;
-		for (uint j = 0u; j < h; ++j) {
-			acc += h1[j] * s_w[row + j];
+		float16_t acc = s_w[b2_off + oc];
+		uint row = w2_off + oc * 48u;
+		for (uint k = 0u; k < 12u; ++k) {
+			f16vec4 hv = h1[k];
+			uint c0 = k * 4u;
+			f16vec4 wv = f16vec4(s_w[row + c0 + 0u], s_w[row + c0 + 1u], s_w[row + c0 + 2u], s_w[row + c0 + 3u]);
+			f16vec4 prod = hv * wv;
+			acc += (prod.x + prod.y) + (prod.z + prod.w);
 		}
-		pbr_out[oc * spatial + pix] = float16_t(1.0 / (1.0 + exp(-acc)));
+		pbr_out[oc * spatial + pix] = float16_t(1.0 / (1.0 + exp(-float(acc))));
 	}
 }
