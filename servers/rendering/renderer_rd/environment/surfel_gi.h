@@ -171,7 +171,7 @@ public:
 	void init();
 	void free();
 
-	void update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vector3 &p_anchor, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size);
+	void update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vector3 &p_anchor, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size, bool p_reset = false);
 	void process(const Ref<SurfelVolume> &p_volume, DDGI &p_ddgi, const Ref<DDGI::Volume> &p_ddgi_volume);
 	void validate(const Ref<SurfelVolume> &p_volume, RID p_depth);
 };

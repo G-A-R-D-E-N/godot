@@ -292,7 +292,7 @@ public:
 	void init(SkyRD *p_sky);
 	void free();
 
-	void update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vector3 &p_camera_position);
+	void update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vector3 &p_camera_position, bool p_reset = false);
 	void trace_surfels(const Ref<Volume> &p_volume, const LocalVector<RD::Uniform> &p_surfel_uniforms, RID p_indirect_buffer, uint32_t p_indirect_offset);
 	bool trace_rtgi(const Ref<Volume> &p_volume, RID p_output, const LocalVector<RD::Uniform> &p_uniforms, uint32_t p_x_groups, uint32_t p_y_groups);
 	bool trace_light_queries(const Ref<Volume> &p_volume, RID p_render_target, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, uint32_t p_flags);

@@ -151,7 +151,7 @@ void SurfelGI::free() {
 	}
 }
 
-void SurfelGI::update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vector3 &p_anchor, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size) {
+void SurfelGI::update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vector3 &p_anchor, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size, bool p_reset) {
 	Ref<SurfelVolume> volume;
 	if (p_render_buffers->has_custom_data(RB_SCOPE_SURFELS)) {
 		volume = p_render_buffers->get_custom_data(RB_SCOPE_SURFELS);
@@ -167,7 +167,7 @@ void SurfelGI::update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const V
 	const Settings settings = get_project_settings();
 	RayScene *ray_scene = RayScene::get_singleton();
 	const uint32_t alpha_generation = ray_scene ? ray_scene->get_alpha_generation() : 0;
-	if (volume.is_null() || volume->ubo.is_null() || !volume->settings.same_storage(settings) || (ray_scene && volume->alpha_generation != alpha_generation)) {
+	if (volume.is_null() || volume->ubo.is_null() || !volume->settings.same_storage(settings) || (ray_scene && volume->alpha_generation != alpha_generation) || p_reset) {
 		volume.instantiate();
 		volume->allocate(settings);
 		volume->alpha_generation = alpha_generation;

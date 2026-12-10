@@ -82,6 +82,7 @@ private:
 	bool history_reset = false;
 	bool history_discard = false;
 	bool history_cut = false;
+	bool history_exposure_changed = false;
 	uint64_t history_frame = UINT64_MAX;
 	RID gi_sky;
 	bool gi_sky_known = false;
@@ -270,6 +271,7 @@ public:
 		}
 		history_frame = p_frame;
 		history_cut = p_serial != history_reset_serial;
+		history_exposure_changed = history_valid && p_exposure_normalization != history_exposure_normalization;
 		history_reset = history_cut || p_exposure_normalization != history_exposure_normalization;
 		history_discard = history_reset || !history_valid;
 		history_valid = true;
@@ -279,6 +281,7 @@ public:
 	bool get_history_reset() const { return history_reset; }
 	bool get_history_discard() const { return history_discard; }
 	bool get_history_cut() const { return history_cut; }
+	bool get_history_exposure_changed() const { return history_exposure_changed; }
 	void cut_history() {
 		history_cut = true;
 		history_discard = true;
