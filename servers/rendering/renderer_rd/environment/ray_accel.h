@@ -137,6 +137,7 @@ private:
 	bool tlas_built = false;
 	bool blas_changed = false;
 	bool cap_logged = false;
+	bool omm_logged = false;
 	HashSet<RID> deferred_seen;
 	struct CompactPending {
 		RID mesh;
@@ -188,6 +189,7 @@ public:
 	~RayAccel();
 
 	void begin_frame(const Limits &p_limits);
+	bool has_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key) const;
 	BlasResult ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input = nullptr);
 	BlasResult ensure_skinned(RID p_instance, RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const LocalVector<uint32_t> &p_gather, const LocalVector<uint32_t> &p_ranges);
 	void update_skinned();

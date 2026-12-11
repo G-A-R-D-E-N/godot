@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "servers/rendering/rendering_device.h"
 
@@ -47,6 +48,7 @@ public:
 	static constexpr int16_t SPECIAL_UNKNOWN_TRANSPARENT = -3;
 	static constexpr int16_t SPECIAL_UNKNOWN_OPAQUE = -4;
 	static constexpr uint16_t MAX_SUBDIVISION_LEVEL = 3;
+	static constexpr uint32_t INVALID_ALPHA_SOURCE = 0xFFFFFFFFu;
 
 	struct TriangleDescriptor {
 		uint32_t data_offset = 0;
@@ -61,12 +63,17 @@ public:
 		uint32_t width = 0;
 		uint32_t height = 0;
 		float alpha_cut = 0.5f;
+		float uv_scale[2] = { 1.0f, 1.0f };
+		float uv_offset[2] = { 0.0f, 0.0f };
+		bool invert_alpha = false;
 	};
 
 	struct BakeInput {
 		const float *triangle_uvs = nullptr;
+		const uint32_t *triangle_alpha_ids = nullptr;
+		const AlphaSource *alpha_sources = nullptr;
+		uint32_t alpha_source_count = 0;
 		uint32_t triangle_count = 0;
-		AlphaSource alpha;
 		uint16_t subdivision_level = 2;
 		Format format = FORMAT_4_STATE;
 	};
@@ -80,7 +87,25 @@ public:
 		uint64_t storage_bytes = 0;
 		uint32_t opaque_triangles = 0;
 		uint32_t transparent_triangles = 0;
+		uint32_t unknown_triangles = 0;
 		uint32_t encoded_triangles = 0;
+	};
+
+	class AlphaCache {
+	public:
+		struct Entry {
+			uint64_t data_version = 0;
+			uint32_t width = 0;
+			uint32_t height = 0;
+			LocalVector<uint8_t> alpha_bytes;
+			bool valid = false;
+		};
+
+		const Entry *get_or_extract(RID p_texture_rid);
+		void clear() { cache.clear(); }
+
+	private:
+		HashMap<RID, Entry> cache;
 	};
 
 	static bool is_hardware_omm_active();

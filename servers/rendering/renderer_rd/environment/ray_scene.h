@@ -44,6 +44,7 @@
 #include "core/templates/paged_array.h"
 #include "core/templates/safe_refcount.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
+#include "servers/rendering/renderer_rd/environment/ray_omm.h"
 #include "servers/rendering/renderer_rd/environment/ray_scene_alpha.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -542,6 +543,7 @@ private:
 	LocalVector<Material> materials;
 	HashMap<RID, CachedMaterial> material_cache;
 	RayAlphaStore alpha_store;
+	RayOmm::AlphaCache omm_alpha_cache;
 	AlphaCounts alpha_counts;
 	AlphaCounts reported_alpha_counts;
 	uint64_t tlas_rebuilds = 0;

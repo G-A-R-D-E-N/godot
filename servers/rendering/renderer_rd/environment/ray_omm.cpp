@@ -31,10 +31,69 @@
 #include "ray_omm.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/image.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 
 #include <cmath>
 
 namespace RendererRD {
+
+const RayOmm::AlphaCache::Entry *RayOmm::AlphaCache::get_or_extract(RID p_texture_rid) {
+	if (p_texture_rid.is_null()) {
+		return nullptr;
+	}
+	TextureStorage *ts = TextureStorage::get_singleton();
+	if (ts == nullptr) {
+		return nullptr;
+	}
+	const uint64_t version = ts->texture_get_data_version(p_texture_rid);
+	Entry *existing = cache.getptr(p_texture_rid);
+	if (existing != nullptr && existing->data_version == version) {
+		return existing->valid ? existing : nullptr;
+	}
+
+	Entry entry;
+	entry.data_version = version;
+	Ref<Image> img = ts->texture_2d_get(p_texture_rid);
+	if (img.is_valid() && !img->is_empty()) {
+		if (img->is_compressed()) {
+			img = img->duplicate();
+			if (img.is_valid() && img->decompress() != OK) {
+				img.unref();
+			}
+		}
+		if (img.is_valid() && !img->is_empty()) {
+			const uint32_t w = uint32_t(img->get_width());
+			const uint32_t h = uint32_t(img->get_height());
+			const uint64_t count = uint64_t(w) * uint64_t(h);
+			if (count > 0 && count <= 16777216ull) {
+				entry.width = w;
+				entry.height = h;
+				entry.alpha_bytes.resize(uint32_t(count));
+				if (img->get_format() == Image::FORMAT_RGBA8) {
+					const PackedByteArray raw = img->get_data();
+					const uint8_t *src = raw.ptr();
+					if (uint64_t(raw.size()) >= count * 4ull) {
+						for (uint32_t i = 0; i < uint32_t(count); i++) {
+							entry.alpha_bytes[i] = src[i * 4u + 3u];
+						}
+						entry.valid = true;
+					}
+				} else {
+					for (uint32_t y = 0; y < h; y++) {
+						for (uint32_t x = 0; x < w; x++) {
+							const float a = CLAMP(img->get_pixel(int(x), int(y)).a, 0.0f, 1.0f);
+							entry.alpha_bytes[y * w + x] = uint8_t(a * 255.0f + 0.5f);
+						}
+					}
+					entry.valid = true;
+				}
+			}
+		}
+	}
+	Entry &stored = cache.insert(p_texture_rid, entry)->value;
+	return stored.valid ? &stored : nullptr;
+}
 
 bool RayOmm::is_hardware_omm_active() {
 	if (!GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/hardware_omm")) {
@@ -48,11 +107,14 @@ float RayOmm::_sample_alpha(const AlphaSource &p_src, float p_u, float p_v) {
 	if (p_src.alpha_bytes == nullptr || p_src.width == 0 || p_src.height == 0) {
 		return 1.0f;
 	}
-	float u = p_u - std::floor(p_u);
-	float v = p_v - std::floor(p_v);
-	uint32_t x = MIN(uint32_t(u * float(p_src.width)), p_src.width - 1u);
-	uint32_t y = MIN(uint32_t(v * float(p_src.height)), p_src.height - 1u);
-	return float(p_src.alpha_bytes[y * p_src.width + x]) * (1.0f / 255.0f);
+	const float tu = p_u * p_src.uv_scale[0] + p_src.uv_offset[0];
+	const float tv = p_v * p_src.uv_scale[1] + p_src.uv_offset[1];
+	const float u = tu - std::floor(tu);
+	const float v = tv - std::floor(tv);
+	const uint32_t x = MIN(uint32_t(u * float(p_src.width)), p_src.width - 1u);
+	const uint32_t y = MIN(uint32_t(v * float(p_src.height)), p_src.height - 1u);
+	const float a = float(p_src.alpha_bytes[y * p_src.width + x]) * (1.0f / 255.0f);
+	return p_src.invert_alpha ? (1.0f - a) : a;
 }
 
 void RayOmm::_bary_from_index(uint32_t p_micro_idx, uint32_t p_subdiv, float &r_u0, float &r_v0, float &r_u1, float &r_v1, float &r_u2, float &r_v2) {
@@ -87,34 +149,51 @@ void RayOmm::_bary_from_index(uint32_t p_micro_idx, uint32_t p_subdiv, float &r_
 }
 
 uint8_t RayOmm::_classify_micro_triangle(const AlphaSource &p_src, const float *p_uv, float p_b0x, float p_b0y, float p_b1x, float p_b1y, float p_b2x, float p_b2y, Format p_format) {
-	const float cx = (p_b0x + p_b1x + p_b2x) * (1.0f / 3.0f);
-	const float cy = (p_b0y + p_b1y + p_b2y) * (1.0f / 3.0f);
-	const float bx[4] = { p_b0x, p_b1x, p_b2x, cx };
-	const float by[4] = { p_b0y, p_b1y, p_b2y, cy };
-	uint32_t pass_count = 0;
-	for (uint32_t i = 0; i < 4; i++) {
+	const float bx[7] = {
+		p_b0x, p_b1x, p_b2x,
+		0.5f * (p_b0x + p_b1x), 0.5f * (p_b1x + p_b2x), 0.5f * (p_b2x + p_b0x),
+		(p_b0x + p_b1x + p_b2x) * (1.0f / 3.0f)
+	};
+	const float by[7] = {
+		p_b0y, p_b1y, p_b2y,
+		0.5f * (p_b0y + p_b1y), 0.5f * (p_b1y + p_b2y), 0.5f * (p_b2y + p_b0y),
+		(p_b0y + p_b1y + p_b2y) * (1.0f / 3.0f)
+	};
+	const float hi_cut = MIN(p_src.alpha_cut + 0.02f, 1.0f);
+	const float lo_cut = MAX(p_src.alpha_cut - 0.02f, 0.0f);
+	uint32_t hi_pass = 0;
+	uint32_t lo_fail = 0;
+	uint32_t mid_pass = 0;
+	for (uint32_t i = 0; i < 7u; i++) {
 		const float bw = 1.0f - bx[i] - by[i];
 		const float u = bw * p_uv[0] + bx[i] * p_uv[2] + by[i] * p_uv[4];
 		const float v = bw * p_uv[1] + bx[i] * p_uv[3] + by[i] * p_uv[5];
-		if (_sample_alpha(p_src, u, v) >= p_src.alpha_cut) {
-			pass_count++;
+		const float a = _sample_alpha(p_src, u, v);
+		if (a >= hi_cut) {
+			hi_pass++;
+		}
+		if (a < lo_cut) {
+			lo_fail++;
+		}
+		if (a >= p_src.alpha_cut) {
+			mid_pass++;
 		}
 	}
-	if (pass_count == 4u) {
+	if (hi_pass == 7u) {
 		return 1u;
 	}
-	if (pass_count == 0u) {
+	if (lo_fail == 7u) {
 		return 0u;
 	}
 	if (p_format == FORMAT_2_STATE) {
-		return (pass_count >= 2u) ? 1u : 0u;
+		return (mid_pass >= 4u) ? 1u : 0u;
 	}
-	return (pass_count >= 2u) ? 3u : 2u;
+	return (mid_pass >= 4u) ? 3u : 2u;
 }
 
 bool RayOmm::bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out) {
 	free_micromap(r_out);
-	if (!is_hardware_omm_active() || p_input.triangle_count == 0 || p_input.triangle_uvs == nullptr || p_input.alpha.alpha_bytes == nullptr) {
+	if (!is_hardware_omm_active() || p_input.triangle_count == 0 || p_input.triangle_uvs == nullptr || p_input.triangle_alpha_ids == nullptr || p_input.alpha_sources == nullptr || p_input.alpha_source_count == 0) {
 		return false;
 	}
 
@@ -132,16 +211,25 @@ bool RayOmm::bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out) {
 	scratch.resize(bytes_per_tri);
 
 	for (uint32_t t = 0; t < p_input.triangle_count; t++) {
+		const uint32_t src_id = p_input.triangle_alpha_ids[t];
+		if (src_id >= p_input.alpha_source_count || p_input.alpha_sources[src_id].alpha_bytes == nullptr) {
+			tri_indices[t] = SPECIAL_UNKNOWN_OPAQUE;
+			r_out.unknown_triangles++;
+			continue;
+		}
+		const AlphaSource &src = p_input.alpha_sources[src_id];
 		const float *uv = p_input.triangle_uvs + t * 6u;
 		memset(scratch.ptr(), 0, bytes_per_tri);
 		bool all_opaque = true;
 		bool all_transparent = true;
+		bool any_definite = false;
 		for (uint32_t m = 0; m < micro_count; m++) {
 			float u0, v0, u1, v1, u2, v2;
 			_bary_from_index(m, subdiv, u0, v0, u1, v1, u2, v2);
-			const uint8_t state = _classify_micro_triangle(p_input.alpha, uv, u0, v0, u1, v1, u2, v2, p_input.format);
+			const uint8_t state = _classify_micro_triangle(src, uv, u0, v0, u1, v1, u2, v2, p_input.format);
 			all_opaque = all_opaque && (state == 1u);
 			all_transparent = all_transparent && (state == 0u);
+			any_definite = any_definite || (state == 0u || state == 1u);
 			const uint32_t bit_pos = m * bits_per_micro;
 			scratch[bit_pos >> 3u] |= uint8_t(state << (bit_pos & 7u));
 		}
@@ -155,6 +243,11 @@ bool RayOmm::bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out) {
 			r_out.transparent_triangles++;
 			continue;
 		}
+		if (!any_definite) {
+			tri_indices[t] = SPECIAL_UNKNOWN_OPAQUE;
+			r_out.unknown_triangles++;
+			continue;
+		}
 		const uint32_t desc_idx = descriptors.size();
 		TriangleDescriptor desc;
 		desc.data_offset = data_bytes.size();
@@ -166,6 +259,10 @@ bool RayOmm::bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out) {
 		memcpy(data_bytes.ptr() + base, scratch.ptr(), bytes_per_tri);
 		tri_indices[t] = int32_t(desc_idx);
 		r_out.encoded_triangles++;
+	}
+
+	if (r_out.opaque_triangles == 0 && r_out.transparent_triangles == 0 && r_out.encoded_triangles == 0) {
+		return false;
 	}
 
 	if (descriptors.is_empty()) {
@@ -230,6 +327,7 @@ void RayOmm::free_micromap(BuiltMicromap &r_omm) {
 	r_omm.storage_bytes = 0;
 	r_omm.opaque_triangles = 0;
 	r_omm.transparent_triangles = 0;
+	r_omm.unknown_triangles = 0;
 	r_omm.encoded_triangles = 0;
 }
 
