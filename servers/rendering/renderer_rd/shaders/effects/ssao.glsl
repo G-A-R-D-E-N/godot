@@ -389,7 +389,7 @@ void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 
 		float avg_total_importance = float(counter.sum) * params.load_counter_avg_div;
 
-		float importance_limiter = clamp(params.adaptive_sample_limit / avg_total_importance, 0.0, 1.0);
+		float importance_limiter = clamp(params.adaptive_sample_limit / max(avg_total_importance, 1e-6), 0.0, 1.0);
 		importance *= importance_limiter;
 
 		float additional_sample_count = SSAO_ADAPTIVE_TAP_FLEXIBLE_COUNT * importance;
@@ -409,9 +409,11 @@ void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 	}
 #endif
 
+	float safe_weight = max(weight_sum, 1e-6);
+
 	// early out for adaptive base - just output weight (used for the next pass)
 	if (p_adaptive_base) {
-		float obscurance = obscurance_sum / weight_sum;
+		float obscurance = obscurance_sum / safe_weight;
 
 		r_shadow_term = obscurance;
 		r_edges = vec4(0.0);
@@ -420,7 +422,7 @@ void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 	}
 
 	// calculate weighted average
-	float obscurance = obscurance_sum / weight_sum;
+	float obscurance = obscurance_sum / safe_weight;
 
 	// calculate fadeout (1 close, gradient, 0 far)
 	float fade_out = clamp(pix_center_pos.z * params.fade_out_mul + params.fade_out_add, 0.0, 1.0);

@@ -386,7 +386,7 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 
 		float avg_total_importance = float(counter.sum) * params.load_counter_avg_div;
 
-		float importance_limiter = clamp(params.adaptive_sample_limit / avg_total_importance, 0.0, 1.0);
+		float importance_limiter = clamp(params.adaptive_sample_limit / max(avg_total_importance, 1e-6), 0.0, 1.0);
 		importance *= importance_limiter;
 
 		float additional_sample_count = SSIL_ADAPTIVE_TAP_FLEXIBLE_COUNT * importance;
@@ -406,21 +406,26 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 	}
 #endif
 
+	float safe_weight = max(weight_sum, 1e-6);
+
 	// Early out for adaptive base
 	if (p_adaptive_base) {
-		vec3 color = color_sum / weight_sum;
+		vec3 color = max(color_sum / safe_weight, vec3(0.0));
+		if (any(isnan(color)) || any(isinf(color))) {
+			color = vec3(0.0);
+		}
 
-		r_color = color;
+		r_color = min(color, vec3(65000.0));
 		r_edges = vec4(0.0);
-		r_obscurance = obscurance_sum / weight_sum;
+		r_obscurance = clamp(obscurance_sum / safe_weight, 0.0, 1.0);
 		r_weight = weight_sum;
 		return;
 	}
 
 	// Calculate weighted average
-	vec3 color = color_sum / weight_sum;
-	color /= 1.0 - dot(color, vec3(0.299, 0.587, 0.114));
-	color /= sample_exposure;
+	vec3 color = max(color_sum / safe_weight, vec3(0.0));
+	color /= max(1.0 - dot(color, vec3(0.299, 0.587, 0.114)), 1e-4);
+	color /= max(sample_exposure, 1e-6);
 
 	// Calculate fadeout (1 close, gradient, 0 far)
 	float fade_out = clamp(pix_center_pos.z * params.fade_out_mul + params.fade_out_add, 0.0, 1.0);
@@ -436,11 +441,16 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 	color = params.intensity * color;
 
 	color *= fade_out;
+	if (any(isnan(color)) || any(isinf(color))) {
+		color = vec3(0.0);
+	} else {
+		color = clamp(color, vec3(0.0), vec3(65000.0));
+	}
 
 	// outputs!
 	r_color = color;
 	r_edges = edgesLRTB; // These are used to prevent blurring across edges, 1 means no edge, 0 means edge, 0.5 means half way there, etc.
-	r_obscurance = clamp((obscurance_sum / weight_sum) * params.intensity, 0.0, 1.0);
+	r_obscurance = clamp((obscurance_sum / safe_weight) * params.intensity, 0.0, 1.0);
 	r_weight = weight_sum;
 }
 

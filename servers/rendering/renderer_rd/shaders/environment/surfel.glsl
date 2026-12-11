@@ -308,6 +308,10 @@ void main() {
 
 #ifdef MODE_SMOOTH_GATHER
 
+bool surfel_sh_finite(vec4 p_sh) {
+	return !any(isnan(p_sh)) && !any(isinf(p_sh));
+}
+
 void main() {
 	uint tid = gl_GlobalInvocationID.x;
 	if (tid >= counters.data.update_count) {
@@ -316,12 +320,12 @@ void main() {
 	uint idx = update_list.data[tid];
 	vec3 position = surfels.data[idx].position;
 	vec3 normal = surfels.data[idx].normal;
-	vec4 sh_r = surfels.data[idx].sh_r;
-	vec4 sh_g = surfels.data[idx].sh_g;
-	vec4 sh_b = surfels.data[idx].sh_b;
+	vec4 sh_r = surfel_sh_finite(surfels.data[idx].sh_r) ? surfels.data[idx].sh_r : vec4(0.0);
+	vec4 sh_g = surfel_sh_finite(surfels.data[idx].sh_g) ? surfels.data[idx].sh_g : vec4(0.0);
+	vec4 sh_b = surfel_sh_finite(surfels.data[idx].sh_b) ? surfels.data[idx].sh_b : vec4(0.0);
 
 	SurfelLookup neighbors = surfel_lookup(position, normal, idx);
-	if (neighbors.light_weight >= 0.25) {
+	if (neighbors.light_weight >= 0.25 && surfel_sh_finite(neighbors.sh_r) && surfel_sh_finite(neighbors.sh_g) && surfel_sh_finite(neighbors.sh_b)) {
 		const vec3 lum_weights = vec3(0.2126, 0.7152, 0.0722);
 		float self_luma = dot(surfel_eval_irradiance(sh_r, sh_g, sh_b, normal), lum_weights);
 		float nbr_luma = dot(surfel_eval_irradiance(neighbors.sh_r, neighbors.sh_g, neighbors.sh_b, normal), lum_weights);
