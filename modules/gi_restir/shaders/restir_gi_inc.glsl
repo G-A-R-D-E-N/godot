@@ -497,7 +497,11 @@ void rs_pick_gap(vec3 p_view, vec4 p_tap, float p_side, inout vec3 r_best, inout
 		return;
 	}
 	vec3 delta = (p_tap.xyz - p_view) * p_side;
-	float gap = abs(dot(delta, normalize(p_view)));
+	float vl2 = dot(p_view, p_view);
+	if (!(vl2 > 1e-12)) {
+		return;
+	}
+	float gap = abs(dot(delta, p_view * inversesqrt(vl2)));
 	if (gap < r_gap) {
 		r_gap = gap;
 		r_best = delta;
@@ -522,7 +526,11 @@ vec3 rs_origin_offset_vector(vec3 p_view, vec3 p_anchor_position, vec3 p_view_no
 			n /= n_length;
 			n = dot(n, p_view) > 0.0 ? -n : n;
 			if (dot(n, p_view_normal) > 0.7) {
-				direction = normalize(p_rot * n);
+				vec3 wn = p_rot * n;
+				float wn2 = dot(wn, wn);
+				if (wn2 > 1e-12) {
+					direction = wn * inversesqrt(wn2);
+				}
 			}
 		}
 	}
@@ -537,20 +545,37 @@ Receiver rs_receiver(texture2D p_pos, texture2D p_nrm, mat3 p_rot, vec3 p_anchor
 	vec4 g = texelFetch(p_pos, p_pixel, 0);
 	vec4 n = texelFetch(p_nrm, p_pixel, 0);
 	Receiver r;
-	r.valid = g.w > 0.5;
+	r.valid = g.w > 0.5 && rs_finite3(g.xyz) && rs_finite3(n.xyz);
 	r.view = g.xyz;
 	r.true_view = rs_true_view(g.xyz, p_shift);
 	r.pos = p_rot * r.true_view + p_anchor;
-	r.nrm = normalize(p_rot * normalize(n.xyz * 2.0 - 1.0));
+	r.origin = r.pos;
+	r.nrm = vec3(0.0, 0.0, 1.0);
+	r.rough = n.w;
+	r.depth = max(-g.z, 0.01);
+	if (!r.valid) {
+		return r;
+	}
+	vec3 raw_n = n.xyz * 2.0 - 1.0;
+	float nl2 = dot(raw_n, raw_n);
+	if (!(nl2 > 1e-8)) {
+		r.valid = false;
+		return r;
+	}
+	vec3 shading_view = raw_n * inversesqrt(nl2);
+	vec3 world_n = p_rot * shading_view;
+	float wnl2 = dot(world_n, world_n);
+	if (!(wnl2 > 1e-8)) {
+		r.valid = false;
+		return r;
+	}
+	r.nrm = world_n * inversesqrt(wnl2);
 	ivec2 limit = textureSize(p_pos, 0) - 1;
-	vec3 shading_view = normalize(n.xyz * 2.0 - 1.0);
 	vec4 left = texelFetch(p_pos, clamp(p_pixel + ivec2(-1, 0), ivec2(0), limit), 0);
 	vec4 right = texelFetch(p_pos, clamp(p_pixel + ivec2(1, 0), ivec2(0), limit), 0);
 	vec4 up = texelFetch(p_pos, clamp(p_pixel + ivec2(0, -1), ivec2(0), limit), 0);
 	vec4 down = texelFetch(p_pos, clamp(p_pixel + ivec2(0, 1), ivec2(0), limit), 0);
 	r.origin = r.pos + rs_origin_offset_vector(r.true_view, r.pos, shading_view, r.nrm, p_rot, vec4(rs_true_view(left.xyz, p_shift), left.w), vec4(rs_true_view(right.xyz, p_shift), right.w), vec4(rs_true_view(up.xyz, p_shift), up.w), vec4(rs_true_view(down.xyz, p_shift), down.w));
-	r.rough = n.w;
-	r.depth = max(-g.z, 0.01);
 	return r;
 }
 #endif
@@ -605,7 +630,9 @@ bool rs_is_sky(Reservoir s) {
 }
 
 vec3 rs_dir_to(Reservoir s, vec3 p_pos) {
-	return rs_is_sky(s) ? s.xs : normalize(s.xs - p_pos);
+	vec3 d = rs_is_sky(s) ? s.xs : (s.xs - p_pos);
+	float l2 = dot(d, d);
+	return l2 > 1e-12 ? d * inversesqrt(l2) : vec3(0.0);
 }
 
 float rs_phat(Reservoir s, vec3 p_pos, vec3 p_nrm) {
