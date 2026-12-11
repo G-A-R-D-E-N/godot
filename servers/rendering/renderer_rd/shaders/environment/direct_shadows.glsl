@@ -230,7 +230,9 @@ float surface_response(vec3 p_to_light, vec3 p_normal, vec3 p_view, float p_roug
 	if (n_dot_l <= 0.0) {
 		return 0.0;
 	}
-	vec3 h = normalize(p_to_light + p_view);
+	vec3 hv = p_to_light + p_view;
+	float h_len2 = dot(hv, hv);
+	vec3 h = h_len2 > 1e-12 ? hv * inversesqrt(h_len2) : p_normal;
 	float n_dot_h = max(dot(p_normal, h), 0.0);
 	float n_dot_v = max(dot(p_normal, p_view), 1e-3);
 	float v_dot_h = clamp(dot(p_view, h), 0.0, 1.0);
@@ -359,16 +361,16 @@ void consider(LightData p_light, bool p_spot, vec3 p_vertex, vec3 p_normal, vec3
 	vec3 to_light = rel / max(distance, 1e-5);
 	if (p_spot) {
 		float scos = max(dot(-to_light, p_light.direction), p_light.cone_angle);
-		float rim = max(1e-4, (1.0 - scos) / (1.0 - p_light.cone_angle));
+		float rim = max(1e-4, (1.0 - scos) / max(1.0 - p_light.cone_angle, 1e-5));
 		attenuation *= 1.0 - pow(rim, p_light.cone_attenuation);
 	}
 	float response = surface_response(to_light, p_normal, p_view, p_roughness, p_light.specular_amount);
 	vec3 target = p_light.color * attenuation * response;
 	float weight = luminance(target);
 #ifdef EXTERNAL_ENTRIES
-	add_external((p_light.flags >> 1) & 0xFFFFu, max(weight, 0.0), p_light.position, target);
+	add_external((p_light.flags >> 1) & 0xFFFFu, weight > 0.0 && !isinf(weight) ? weight : 0.0, p_light.position, target);
 #else
-	if (weight <= 0.0) {
+	if (!(weight > 0.0) || isinf(weight)) {
 		return;
 	}
 	add_lamp((p_light.flags >> 1) & 0xFFFFu, weight, p_light.position, target);
@@ -1179,7 +1181,7 @@ void main() {
 	if (params.debug_view != 0u) {
 		vec3 color = vec3(0.0);
 		if (params.debug_view == 1u) {
-			color = vec3(accum[0].y > 0.0 ? accum[0].x / accum[0].y : 1.0);
+			color = vec3(own_count > 0u && accum[0].y > 0.0 ? accum[0].x / accum[0].y : 1.0);
 		} else if (params.debug_view == 2u) {
 			vec3 total_target = rest_target;
 			for (uint i = 0u; i < own_count; i++) {
@@ -1187,11 +1189,11 @@ void main() {
 			}
 			color = clamp((shown + rest_target * rest_mean) / max(total_target, vec3(1e-30)), vec3(0.0), vec3(1.0));
 		} else if (params.debug_view == 3u) {
-			color = slot_color(own[0].slot);
+			color = own_count > 0u ? slot_color(own[0].slot) : vec3(0.0);
 		} else if (params.debug_view == 4u) {
 			color = vec3(float(own_count + rest_count) / 16.0, has_rest ? 1.0 : 0.0, 0.0);
 		} else if (params.debug_view == 5u) {
-			color = vec3(min(accum[0].y / 256.0, 1.0));
+			color = vec3(own_count > 0u ? min(accum[0].y / 256.0, 1.0) : 0.0);
 		}
 		imageStore(debug_image, at, vec4(color, 1.0));
 	}
