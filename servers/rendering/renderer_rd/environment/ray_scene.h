@@ -189,8 +189,10 @@ public:
 		float emission_texel_scale;
 		uint32_t emission_flags;
 		float emission_mean_luminance;
-		float pad;
+		uint32_t pbr_packed;
 	};
+
+	static uint32_t pack_material_pbr(float p_roughness, float p_metallic, float p_f0);
 
 	// Ray scene space is world position minus the anchor. Layout must match ray_scene_inc.glsl: v0 at offset 0, instance at 12, v1 at 16, material at 28, v2 at 32, uv_index at 44, flags at 48, stride 64 (std430 rounds the 52-byte tail up to the 16-byte alignment of vec3).
 	struct TriangleEmitter {
@@ -334,9 +336,11 @@ public:
 		float light_grid_inv_cell;
 		uint32_t light_grid_dims[3];
 		uint32_t light_grid_prefix;
+		uint32_t pbr_secondary_hits;
+		uint32_t pt_pad[3];
 	};
 
-	static_assert(sizeof(SceneData) == 4224);
+	static_assert(sizeof(SceneData) == 4240);
 
 	struct BuildPrimitive {
 		float bmin[3];
