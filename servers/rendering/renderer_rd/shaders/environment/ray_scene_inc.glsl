@@ -35,6 +35,8 @@
 
 const vec3 luminance_weights = vec3(0.2126, 0.7152, 0.0722);
 
+#include "sharc_cache_inc.glsl"
+
 struct RaySceneNode {
 	vec3 bmin;
 	uint left_first;
@@ -166,8 +168,77 @@ layout(set = RAY_SCENE_SET, binding = 6, std140) uniform RaySceneData {
 	float light_grid_inv_cell;
 	uvec3 light_grid_dims;
 	uint light_grid_prefix;
+	uint sharc_capacity;
+	float sharc_voxel_size;
+	uint sharc_frame;
+	uint sharc_pad;
 }
 ray_scene;
+
+layout(set = RAY_SCENE_SET, binding = 17, std430) restrict buffer RaySceneSharcResolved {
+	SharcResolvedEntry entries[];
+}
+ray_scene_sharc_resolved;
+
+layout(set = RAY_SCENE_SET, binding = 18, std430) restrict buffer RaySceneSharcAccum {
+	SharcAccumEntry entries[];
+}
+ray_scene_sharc_accum;
+
+bool ray_scene_sharc_query(vec3 p_pos, vec3 p_normal, out vec3 r_radiance, out float r_samples) {
+	r_radiance = vec3(0.0);
+	r_samples = 0.0;
+	uint cap = ray_scene.sharc_capacity;
+	if (cap == 0u) {
+		return false;
+	}
+	uvec2 key = sharc_spatial_key(p_pos, p_normal, ray_scene.camera_to_anchor, ray_scene.sharc_voxel_size);
+	uint mask = cap - 1u;
+	uint base = key.x & mask;
+	for (uint s = 0u; s < SHARC_PROBE_STEPS; s++) {
+		uint slot = (base + s) & mask;
+		uvec4 kf = ray_scene_sharc_resolved.entries[slot].key_frame;
+		if (kf.x == key.x && kf.y == key.y) {
+			vec4 rs = ray_scene_sharc_resolved.entries[slot].radiance_samples;
+			if (rs.a >= 1.0 && !any(isnan(rs.rgb)) && !any(isinf(rs.rgb))) {
+				r_radiance = max(rs.rgb, vec3(0.0));
+				r_samples = rs.a;
+				return true;
+			}
+			return false;
+		}
+		if (kf.x == 0u && kf.y == 0u) {
+			return false;
+		}
+	}
+	return false;
+}
+
+void ray_scene_sharc_update(vec3 p_pos, vec3 p_normal, vec3 p_radiance) {
+	uint cap = ray_scene.sharc_capacity;
+	if (cap == 0u || any(isnan(p_radiance)) || any(isinf(p_radiance))) {
+		return;
+	}
+	vec3 clamped = clamp(p_radiance, vec3(0.0), vec3(SHARC_MAX_RADIANCE));
+	uvec2 key = sharc_spatial_key(p_pos, p_normal, ray_scene.camera_to_anchor, ray_scene.sharc_voxel_size);
+	uint mask = cap - 1u;
+	uint base = key.x & mask;
+	for (uint s = 0u; s < SHARC_PROBE_STEPS; s++) {
+		uint slot = (base + s) & mask;
+		uint prev = atomicCompSwap(ray_scene_sharc_resolved.entries[slot].key_frame.x, 0u, key.x);
+		if (prev == 0u) {
+			ray_scene_sharc_resolved.entries[slot].key_frame.y = key.y;
+			ray_scene_sharc_resolved.entries[slot].key_frame.z = ray_scene.sharc_frame;
+		} else if (prev != key.x || ray_scene_sharc_resolved.entries[slot].key_frame.y != key.y) {
+			continue;
+		}
+		atomicAdd(ray_scene_sharc_accum.entries[slot].r, uint(clamped.r * SHARC_FIXED_SCALE));
+		atomicAdd(ray_scene_sharc_accum.entries[slot].g, uint(clamped.g * SHARC_FIXED_SCALE));
+		atomicAdd(ray_scene_sharc_accum.entries[slot].b, uint(clamped.b * SHARC_FIXED_SCALE));
+		atomicAdd(ray_scene_sharc_accum.entries[slot].count, 1u);
+		return;
+	}
+}
 
 layout(set = RAY_SCENE_SET, binding = 11, std430) restrict readonly buffer RaySceneLightGridOffsets {
 	uint data[];

@@ -81,9 +81,12 @@ public:
 	void release();
 
 	bool is_enabled() const { return config.enabled && resolved_buffer.is_valid() && accum_buffer.is_valid(); }
+	uint32_t get_active_capacity() const { return is_enabled() ? allocated_capacity : 0; }
 	const Config &get_config() const { return config; }
 	RID get_resolved_buffer() const { return resolved_buffer; }
 	RID get_accum_buffer() const { return accum_buffer; }
+	RID get_bind_resolved_buffer() const;
+	RID get_bind_accum_buffer() const;
 
 private:
 	Config config;
@@ -97,6 +100,8 @@ private:
 	RID resolved_buffer;
 	RID accum_buffer;
 	RID resolve_uniform_set;
+	mutable RID dummy_resolved_buffer;
+	mutable RID dummy_accum_buffer;
 
 	bool _ensure_resources(uint32_t p_capacity);
 	void _free_buffers();

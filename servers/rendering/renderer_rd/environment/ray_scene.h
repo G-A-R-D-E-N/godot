@@ -335,9 +335,13 @@ public:
 		float light_grid_inv_cell;
 		uint32_t light_grid_dims[3];
 		uint32_t light_grid_prefix;
+		uint32_t sharc_capacity;
+		float sharc_voxel_size;
+		uint32_t sharc_frame;
+		uint32_t sharc_pad;
 	};
 
-	static_assert(sizeof(SceneData) == 4224);
+	static_assert(sizeof(SceneData) == 4240);
 
 	struct BuildPrimitive {
 		float bmin[3];

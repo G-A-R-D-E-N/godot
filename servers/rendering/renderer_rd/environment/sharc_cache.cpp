@@ -92,6 +92,14 @@ void SharcCache::release() {
 		rd->free_rid(resolve_pipeline);
 		resolve_pipeline = RID();
 	}
+	if (dummy_resolved_buffer.is_valid() && rd) {
+		rd->free_rid(dummy_resolved_buffer);
+		dummy_resolved_buffer = RID();
+	}
+	if (dummy_accum_buffer.is_valid() && rd) {
+		rd->free_rid(dummy_accum_buffer);
+		dummy_accum_buffer = RID();
+	}
 	if (resolve_shader) {
 		if (resolve_version.is_valid()) {
 			resolve_shader->version_free(resolve_version);
@@ -183,6 +191,38 @@ void SharcCache::sync_settings() {
 	if (_ensure_resources(capacity) && voxel_changed) {
 		pending_clear = true;
 	}
+}
+
+RID SharcCache::get_bind_resolved_buffer() const {
+	if (is_enabled()) {
+		return resolved_buffer;
+	}
+	if (!dummy_resolved_buffer.is_valid()) {
+		RD *rd = RD::get_singleton();
+		if (rd) {
+			Vector<uint8_t> zero;
+			zero.resize(RESOLVED_ENTRY_BYTES);
+			memset(zero.ptrw(), 0, RESOLVED_ENTRY_BYTES);
+			dummy_resolved_buffer = rd->storage_buffer_create(RESOLVED_ENTRY_BYTES, zero);
+		}
+	}
+	return dummy_resolved_buffer;
+}
+
+RID SharcCache::get_bind_accum_buffer() const {
+	if (is_enabled()) {
+		return accum_buffer;
+	}
+	if (!dummy_accum_buffer.is_valid()) {
+		RD *rd = RD::get_singleton();
+		if (rd) {
+			Vector<uint8_t> zero;
+			zero.resize(ACCUM_ENTRY_BYTES);
+			memset(zero.ptrw(), 0, ACCUM_ENTRY_BYTES);
+			dummy_accum_buffer = rd->storage_buffer_create(ACCUM_ENTRY_BYTES, zero);
+		}
+	}
+	return dummy_accum_buffer;
 }
 
 void SharcCache::request_clear() {

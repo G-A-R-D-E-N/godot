@@ -2279,6 +2279,9 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	anchor = snapped;
 	if (anchor_moved || GIEpochs::get_singleton()->get(GIEpochs::SOURCE_ORIGIN) == 0) {
 		GIEpochs::get_singleton()->bump(GIEpochs::SOURCE_ORIGIN);
+		if (anchor_moved) {
+			sharc_cache.request_clear();
+		}
 	}
 
 	sorted_instances.resize(p_instances.size());
@@ -2837,6 +2840,10 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	}
 	scene_data.light_grid_inv_cell = light_grid_inv_cell;
 	scene_data.light_grid_prefix = light_grid_prefix;
+	scene_data.sharc_capacity = sharc_cache.get_active_capacity();
+	scene_data.sharc_voxel_size = sharc_cache.get_config().voxel_size;
+	scene_data.sharc_frame = sharc_frame_index;
+	scene_data.sharc_pad = 0;
 	if (scene_data_buffer.is_null()) {
 		scene_data_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(SceneData));
 		RD::get_singleton()->set_resource_name(scene_data_buffer, "Ray Scene Data");

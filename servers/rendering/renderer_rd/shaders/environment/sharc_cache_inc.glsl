@@ -51,7 +51,7 @@ uvec2 sharc_spatial_key(vec3 p_world_pos, vec3 p_normal, vec3 p_camera_pos, floa
 	uint hy = sharc_hash32(uint(cell.z) * 0xc2b2ae3du ^ (lod * 0x27d4eb2fu) ^ (nb * 0x165667b1u));
 	uint k0 = sharc_hash32(hx ^ (hy * 0x9e3779b9u));
 	uint k1 = sharc_hash32(hy ^ (hx * 0x85ebca6bu) ^ 0xa5a5a5a5u);
-	if (k0 == 0u && k1 == 0u) {
+	if (k0 == 0u) {
 		k0 = 1u;
 	}
 	return uvec2(k0, k1);
