@@ -150,9 +150,13 @@ bool PtSignals::sync_buffers(const Size2i &p_size) {
 	const bool want = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers");
 	enabled = want;
 	if (!want) {
-		if (allocated_size != Size2i()) {
-			release_textures();
+		if (allocated_size != Size2i() || mv_pipeline.is_valid()) {
+			release();
 		}
+		return false;
+	}
+	if (p_size.width <= 0 || p_size.height <= 0 || p_size.width > 16384 || p_size.height > 16384) {
+		release_textures();
 		return false;
 	}
 	if (allocated_size != p_size || !is_enabled()) {
