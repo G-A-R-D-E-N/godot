@@ -35,12 +35,20 @@
 #include "core/math/vector2i.h"
 #include "servers/rendering/rendering_device.h"
 
+class PtDemodPackShaderRD;
 class PtSpecularMvShaderRD;
 
 namespace RendererRD {
 
 class PtSignals {
 public:
+	struct DemodPackInputs {
+		RID depth_texture;
+		RID normal_roughness_texture;
+		RID color_texture;
+		RID reactive_texture;
+	};
+
 	struct SpecularMvInputs {
 		RID depth_texture;
 		RID normal_roughness_texture;
@@ -54,6 +62,7 @@ public:
 	~PtSignals();
 
 	bool sync_buffers(const Size2i &p_size);
+	void dispatch_frame(const DemodPackInputs &p_demod, const SpecularMvInputs &p_mv);
 	void compute_specular_mv(const SpecularMvInputs &p_inputs);
 	void release_textures();
 	void release();
@@ -65,6 +74,16 @@ public:
 	RID get_specular_mv() const { return specular_mv; }
 
 private:
+	struct DemodPackParamsUbo {
+		float inv_size[2];
+		uint32_t width;
+		uint32_t height;
+		uint32_t has_reactive;
+		uint32_t pad0;
+		uint32_t pad1;
+		uint32_t pad2;
+	};
+
 	struct SpecularMvParamsUbo {
 		float inv_proj[16];
 		float inv_view[16];
@@ -78,6 +97,7 @@ private:
 		uint32_t pad2;
 	};
 
+	static_assert(sizeof(DemodPackParamsUbo) == 32);
 	static_assert(sizeof(SpecularMvParamsUbo) == 224);
 
 	bool enabled = false;
@@ -86,14 +106,22 @@ private:
 	RID specular_f0_rough;
 	RID specular_mv;
 	RID dummy_hit_distance;
+	RID dummy_reactive;
 	RID nearest_sampler;
+	RID demod_params_ubo;
 	RID params_ubo;
+	PtDemodPackShaderRD *demod_shader = nullptr;
+	RID demod_version;
+	RID demod_pipeline;
 	PtSpecularMvShaderRD *mv_shader = nullptr;
 	RID mv_version;
 	RID mv_pipeline;
 
-	bool _ensure_pipeline();
+	bool _ensure_pipelines();
+	bool _ensure_shared_resources(RD *p_rd);
 	bool _allocate_textures(const Size2i &p_size);
+	RID _build_demod_uniform_set(RD *p_rd, const DemodPackInputs &p_inputs);
+	RID _build_mv_uniform_set(RD *p_rd, const SpecularMvInputs &p_inputs);
 	static void _store_projection(const Projection &p_proj, float *r_out);
 	static void _store_transform(const Transform3D &p_xform, float *r_out);
 };

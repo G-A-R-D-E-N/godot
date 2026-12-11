@@ -31,6 +31,7 @@
 #include "pt_signals.h"
 
 #include "core/config/project_settings.h"
+#include "servers/rendering/renderer_rd/shaders/environment/pt_demod_pack.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/pt_specular_mv.glsl.gen.h"
 
 namespace RendererRD {
@@ -66,36 +67,20 @@ void PtSignals::_store_transform(const Transform3D &p_xform, float *r_out) {
 	r_out[15] = 1.0f;
 }
 
-bool PtSignals::_ensure_pipeline() {
-	if (mv_pipeline.is_valid()) {
-		return true;
-	}
-	RD *rd = RD::get_singleton();
-	if (rd == nullptr) {
-		return false;
-	}
-	if (mv_shader == nullptr) {
-		mv_shader = memnew(PtSpecularMvShaderRD);
-		Vector<String> modes;
-		modes.push_back("");
-		mv_shader->initialize(modes);
-		mv_version = mv_shader->version_create();
-	}
-	RID shader_rid = mv_shader->version_get_shader(mv_version, 0);
-	if (shader_rid.is_null()) {
-		return false;
-	}
-	mv_pipeline = rd->compute_pipeline_create(shader_rid);
+bool PtSignals::_ensure_shared_resources(RD *p_rd) {
 	if (nearest_sampler.is_null()) {
 		RD::SamplerState sstate;
 		sstate.mag_filter = RD::SAMPLER_FILTER_NEAREST;
 		sstate.min_filter = RD::SAMPLER_FILTER_NEAREST;
 		sstate.repeat_u = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
 		sstate.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
-		nearest_sampler = rd->sampler_create(sstate);
+		nearest_sampler = p_rd->sampler_create(sstate);
+	}
+	if (demod_params_ubo.is_null()) {
+		demod_params_ubo = p_rd->uniform_buffer_create(sizeof(DemodPackParamsUbo));
 	}
 	if (params_ubo.is_null()) {
-		params_ubo = rd->uniform_buffer_create(sizeof(SpecularMvParamsUbo));
+		params_ubo = p_rd->uniform_buffer_create(sizeof(SpecularMvParamsUbo));
 	}
 	if (dummy_hit_distance.is_null()) {
 		RD::TextureFormat tf;
@@ -108,9 +93,59 @@ bool PtSignals::_ensure_pipeline() {
 		memset(zero.ptrw(), 0, 2);
 		Vector<Vector<uint8_t>> data;
 		data.push_back(zero);
-		dummy_hit_distance = rd->texture_create(tf, RD::TextureView(), data);
+		dummy_hit_distance = p_rd->texture_create(tf, RD::TextureView(), data);
 	}
-	return mv_pipeline.is_valid() && nearest_sampler.is_valid() && params_ubo.is_valid() && dummy_hit_distance.is_valid();
+	if (dummy_reactive.is_null()) {
+		RD::TextureFormat tf;
+		tf.width = 1;
+		tf.height = 1;
+		tf.format = RD::DATA_FORMAT_R8_UNORM;
+		tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
+		Vector<uint8_t> zero;
+		zero.resize(1);
+		zero.write[0] = 0;
+		Vector<Vector<uint8_t>> data;
+		data.push_back(zero);
+		dummy_reactive = p_rd->texture_create(tf, RD::TextureView(), data);
+	}
+	return nearest_sampler.is_valid() && demod_params_ubo.is_valid() && params_ubo.is_valid() && dummy_hit_distance.is_valid() && dummy_reactive.is_valid();
+}
+
+bool PtSignals::_ensure_pipelines() {
+	if (demod_pipeline.is_valid() && mv_pipeline.is_valid()) {
+		return true;
+	}
+	RD *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return false;
+	}
+	if (demod_shader == nullptr) {
+		demod_shader = memnew(PtDemodPackShaderRD);
+		Vector<String> modes;
+		modes.push_back("");
+		demod_shader->initialize(modes);
+		demod_version = demod_shader->version_create();
+	}
+	if (demod_pipeline.is_null()) {
+		RID shader_rid = demod_shader->version_get_shader(demod_version, 0);
+		if (shader_rid.is_valid()) {
+			demod_pipeline = rd->compute_pipeline_create(shader_rid);
+		}
+	}
+	if (mv_shader == nullptr) {
+		mv_shader = memnew(PtSpecularMvShaderRD);
+		Vector<String> modes;
+		modes.push_back("");
+		mv_shader->initialize(modes);
+		mv_version = mv_shader->version_create();
+	}
+	if (mv_pipeline.is_null()) {
+		RID shader_rid = mv_shader->version_get_shader(mv_version, 0);
+		if (shader_rid.is_valid()) {
+			mv_pipeline = rd->compute_pipeline_create(shader_rid);
+		}
+	}
+	return demod_pipeline.is_valid() && mv_pipeline.is_valid() && _ensure_shared_resources(rd);
 }
 
 bool PtSignals::_allocate_textures(const Size2i &p_size) {
@@ -150,7 +185,7 @@ bool PtSignals::sync_buffers(const Size2i &p_size) {
 	const bool want = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers");
 	enabled = want;
 	if (!want) {
-		if (allocated_size != Size2i() || mv_pipeline.is_valid()) {
+		if (allocated_size != Size2i() || mv_pipeline.is_valid() || demod_pipeline.is_valid()) {
 			release();
 		}
 		return false;
@@ -164,16 +199,38 @@ bool PtSignals::sync_buffers(const Size2i &p_size) {
 			return false;
 		}
 	}
-	return _ensure_pipeline();
+	return _ensure_pipelines();
 }
 
-void PtSignals::compute_specular_mv(const SpecularMvInputs &p_inputs) {
-	if (!is_enabled() || !mv_pipeline.is_valid() || p_inputs.depth_texture.is_null() || p_inputs.normal_roughness_texture.is_null()) {
-		return;
+RID PtSignals::_build_demod_uniform_set(RD *p_rd, const DemodPackInputs &p_inputs) {
+	if (!demod_pipeline.is_valid() || p_inputs.depth_texture.is_null() || p_inputs.normal_roughness_texture.is_null() || p_inputs.color_texture.is_null()) {
+		return RID();
 	}
-	RD *rd = RD::get_singleton();
-	if (rd == nullptr) {
-		return;
+	DemodPackParamsUbo ubo = {};
+	ubo.inv_size[0] = 1.0f / float(allocated_size.width);
+	ubo.inv_size[1] = 1.0f / float(allocated_size.height);
+	ubo.width = uint32_t(allocated_size.width);
+	ubo.height = uint32_t(allocated_size.height);
+	ubo.has_reactive = p_inputs.reactive_texture.is_valid() ? 1u : 0u;
+	p_rd->buffer_update(demod_params_ubo, 0, sizeof(DemodPackParamsUbo), &ubo);
+
+	Vector<RD::Uniform> uniforms;
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.color_texture));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_inputs.reactive_texture.is_valid() ? p_inputs.reactive_texture : dummy_reactive));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, nearest_sampler));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, diffuse_albedo));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, specular_f0_rough));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 7, demod_params_ubo));
+
+	RID shader_rid = demod_shader->version_get_shader(demod_version, 0);
+	return p_rd->uniform_set_create(uniforms, shader_rid, 0);
+}
+
+RID PtSignals::_build_mv_uniform_set(RD *p_rd, const SpecularMvInputs &p_inputs) {
+	if (!mv_pipeline.is_valid() || p_inputs.depth_texture.is_null() || p_inputs.normal_roughness_texture.is_null()) {
+		return RID();
 	}
 	SpecularMvParamsUbo ubo = {};
 	_store_projection(p_inputs.inv_projection, ubo.inv_proj);
@@ -184,7 +241,7 @@ void PtSignals::compute_specular_mv(const SpecularMvInputs &p_inputs) {
 	ubo.width = uint32_t(allocated_size.width);
 	ubo.height = uint32_t(allocated_size.height);
 	ubo.has_hit_distance = p_inputs.hit_distance_texture.is_valid() ? 1u : 0u;
-	rd->buffer_update(params_ubo, 0, sizeof(SpecularMvParamsUbo), &ubo);
+	p_rd->buffer_update(params_ubo, 0, sizeof(SpecularMvParamsUbo), &ubo);
 
 	Vector<RD::Uniform> uniforms;
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture));
@@ -195,15 +252,63 @@ void PtSignals::compute_specular_mv(const SpecularMvInputs &p_inputs) {
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 5, params_ubo));
 
 	RID shader_rid = mv_shader->version_get_shader(mv_version, 0);
-	RID uniform_set = rd->uniform_set_create(uniforms, shader_rid, 0);
+	return p_rd->uniform_set_create(uniforms, shader_rid, 0);
+}
+
+void PtSignals::dispatch_frame(const DemodPackInputs &p_demod, const SpecularMvInputs &p_mv) {
+	if (!is_enabled()) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return;
+	}
+	RID demod_set = _build_demod_uniform_set(rd, p_demod);
+	RID mv_set = _build_mv_uniform_set(rd, p_mv);
+	if (demod_set.is_null() && mv_set.is_null()) {
+		return;
+	}
+	const uint32_t gx = (uint32_t(allocated_size.width) + 7u) / 8u;
+	const uint32_t gy = (uint32_t(allocated_size.height) + 7u) / 8u;
+	RD::ComputeListID cl = rd->compute_list_begin();
+	if (demod_set.is_valid()) {
+		rd->compute_list_bind_compute_pipeline(cl, demod_pipeline);
+		rd->compute_list_bind_uniform_set(cl, demod_set, 0);
+		rd->compute_list_dispatch(cl, gx, gy, 1u);
+	}
+	if (demod_set.is_valid() && mv_set.is_valid()) {
+		rd->compute_list_add_barrier(cl);
+	}
+	if (mv_set.is_valid()) {
+		rd->compute_list_bind_compute_pipeline(cl, mv_pipeline);
+		rd->compute_list_bind_uniform_set(cl, mv_set, 0);
+		rd->compute_list_dispatch(cl, gx, gy, 1u);
+	}
+	rd->compute_list_end();
+	if (demod_set.is_valid()) {
+		rd->free_rid(demod_set);
+	}
+	if (mv_set.is_valid()) {
+		rd->free_rid(mv_set);
+	}
+}
+
+void PtSignals::compute_specular_mv(const SpecularMvInputs &p_inputs) {
+	if (!is_enabled()) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return;
+	}
+	RID uniform_set = _build_mv_uniform_set(rd, p_inputs);
 	if (uniform_set.is_null()) {
 		return;
 	}
-
 	RD::ComputeListID cl = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(cl, mv_pipeline);
 	rd->compute_list_bind_uniform_set(cl, uniform_set, 0);
-	rd->compute_list_dispatch(cl, (ubo.width + 7u) / 8u, (ubo.height + 7u) / 8u, 1u);
+	rd->compute_list_dispatch(cl, (uint32_t(allocated_size.width) + 7u) / 8u, (uint32_t(allocated_size.height) + 7u) / 8u, 1u);
 	rd->compute_list_end();
 	rd->free_rid(uniform_set);
 }
@@ -231,8 +336,14 @@ void PtSignals::release() {
 	release_textures();
 	RD *rd = RD::get_singleton();
 	if (rd != nullptr) {
+		if (demod_pipeline.is_valid()) {
+			rd->free_rid(demod_pipeline);
+		}
 		if (mv_pipeline.is_valid()) {
 			rd->free_rid(mv_pipeline);
+		}
+		if (demod_params_ubo.is_valid()) {
+			rd->free_rid(demod_params_ubo);
 		}
 		if (params_ubo.is_valid()) {
 			rd->free_rid(params_ubo);
@@ -243,19 +354,33 @@ void PtSignals::release() {
 		if (dummy_hit_distance.is_valid()) {
 			rd->free_rid(dummy_hit_distance);
 		}
+		if (dummy_reactive.is_valid()) {
+			rd->free_rid(dummy_reactive);
+		}
 	}
+	demod_pipeline = RID();
 	mv_pipeline = RID();
+	demod_params_ubo = RID();
 	params_ubo = RID();
 	nearest_sampler = RID();
 	dummy_hit_distance = RID();
+	dummy_reactive = RID();
+	if (demod_shader != nullptr) {
+		if (demod_version.is_valid()) {
+			demod_shader->version_free(demod_version);
+		}
+		memdelete(demod_shader);
+		demod_shader = nullptr;
+	}
+	demod_version = RID();
 	if (mv_shader != nullptr) {
 		if (mv_version.is_valid()) {
 			mv_shader->version_free(mv_version);
-			mv_version = RID();
 		}
 		memdelete(mv_shader);
 		mv_shader = nullptr;
 	}
+	mv_version = RID();
 	enabled = false;
 }
 
