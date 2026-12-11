@@ -584,7 +584,7 @@ void main() {
 
 		vec3 raw_normal = imageLoad(source_normal, uv_xy).xyz * 2.0 - 1.0;
 		float normal_len2 = dot(raw_normal, raw_normal);
-		vec3 normal = normal_len2 > 1e-12 ? raw_normal * inversesqrt(normal_len2) : vec3(0.0, 0.0, 1.0);
+		vec3 normal = normal_len2 > 1e-12 ? raw_normal * inversesqrt(normal_len2) : vec3(0.0);
 		normal = vec3(params.x_dir) * normal.x * mix(1.0, -1.0, params.flip_x) + vec3(params.y_dir) * normal.y * mix(1.0, -1.0, params.flip_y) - vec3(params.z_dir) * normal.z;
 
 		vec4 albedo = imageLoad(source_albedo, uv_xy);
