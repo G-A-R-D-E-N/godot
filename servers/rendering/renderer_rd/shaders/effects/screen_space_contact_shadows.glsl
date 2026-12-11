@@ -102,7 +102,7 @@ void organise_groups(vec4 light, in float converging, int group_id, ivec2 group_
 	float main_axis_end = max(main_axis_start - float(WAVE_SIZE), 0.0);
 
 	group_start = xy_f + light_xy;
-	group_end = mix(light.xy, group_start, main_axis_end / main_axis_start);
+	group_end = main_axis_start > 1e-6 ? mix(light.xy, group_start, main_axis_end / main_axis_start) : group_start;
 
 	// Bake direction into delta so caller can use: pixel_pos += out_delta (same as custom version)
 	float thread_step = float(thread_id ^ (converging > 0.0 ? (WAVE_SIZE - 1) : 0));
@@ -210,14 +210,13 @@ void main() {
 		float stored_depth;
 		if (converging != 0) {
 			sample_distance[i] = pixel_distance + (WAVE_SIZE * i) * converging;
-			stored_depth = (shadowing_depth[i] - light.z) / sample_distance[i];
+			stored_depth = sample_distance[i] > 1e-5 ? (shadowing_depth[i] - light.z) / sample_distance[i] : 1e10;
 		} else {
 			sample_distance[i] = pixel_distance + (WAVE_SIZE * i);
 			stored_depth = shadowing_depth[i] - light.z * sample_distance[i];
-		}
-
-		if (i != 0) {
-			stored_depth = sample_distance[i] > 0.0 ? stored_depth : 1e10;
+			if (i != 0 && sample_distance[i] <= 0.0) {
+				stored_depth = 1e10;
+			}
 		}
 
 		int idx = (i * WAVE_SIZE) + thread_id;
@@ -228,7 +227,7 @@ void main() {
 			atomicMin(ScreenIndexFirst, idx);
 			atomicMax(ScreenIndexLast, idx);
 		}
-		if (sample_distance[i] > 0.0) {
+		if (sample_distance[i] > (converging != 0 ? 1e-5 : 0.0)) {
 			atomicMin(RayIndexFirst, idx);
 			atomicMax(RayIndexLast, idx);
 		}
@@ -243,16 +242,23 @@ void main() {
 		return;
 	}
 
+	if (converging != 0 && sample_distance[0] <= 1e-5) {
+		imageStore(output_shadow, write_xy, vec4(1.0, 0.0, 0.0, 0.0));
+		return;
+	}
+
+	float safe_thickness = max(params.surface_thickness, 1e-6);
+	float safe_thickness_scale = max(depth_thickness_scale[0], 1e-6);
 	float depth_scale;
 	float start_depth = sampling_depth[0];
 	if (converging != 0) {
-		depth_scale = (1.0 / params.surface_thickness) * sample_distance[0] / depth_thickness_scale[0];
+		depth_scale = (1.0 / safe_thickness) * sample_distance[0] / safe_thickness_scale;
 		start_depth = (start_depth - light.z) / sample_distance[0];
 		start_depth = start_depth * depth_scale - Z_SIGN;
 	} else {
 		// In orthogonal case it no longer makes sense to use sample distance in depth_scaling
 		// 10x is used because it looked best visually
-		depth_scale = (10.0 / params.surface_thickness) / depth_thickness_scale[0];
+		depth_scale = (10.0 / safe_thickness) / safe_thickness_scale;
 		start_depth = (start_depth - light.z * sample_distance[0]) * depth_scale - Z_SIGN;
 	}
 

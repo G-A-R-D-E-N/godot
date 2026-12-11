@@ -300,6 +300,11 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 #endif // LIGHT_CODE_USED
 }
 
+vec3 light_safe_normalize(vec3 v, vec3 fallback) {
+	float len2 = dot(v, v);
+	return len2 > 1e-12 ? v * inversesqrt(len2) : fallback;
+}
+
 #ifndef SHADOWS_DISABLED
 
 // Interleaved Gradient Noise
@@ -309,8 +314,17 @@ float quick_hash(vec2 pos) {
 	return fract(magic.z * fract(dot(pos, magic.xy)));
 }
 
-half sample_directional_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec4 coord, float taa_frame_count) {
-	vec2 pos = coord.xy;
+vec4 directional_shadow_pcf_bounds(vec2 pssm_uv, vec4 split_ends, uint cascade, vec2 light_atlas_size, vec2 texel) {
+	vec2 light_min = floor(clamp(pssm_uv, vec2(0.0), vec2(1.0 - 1e-6)) / light_atlas_size) * light_atlas_size;
+	vec2 quad_size = split_ends.w > 0.0 ? (light_atlas_size * 0.5) : (split_ends.y > 0.0 ? vec2(light_atlas_size.x, light_atlas_size.y * 0.5) : light_atlas_size);
+	vec2 quad_offset = split_ends.w > 0.0 ? vec2(float(cascade & 1u), float(cascade >> 1u)) : (split_ends.y > 0.0 ? vec2(0.0, float(min(cascade, 1u))) : vec2(0.0));
+	vec2 quad_min = light_min + quad_offset * quad_size;
+	vec2 quad_mid = quad_min + quad_size * 0.5;
+	return vec4(min(quad_min + texel, quad_mid), max(quad_min + quad_size - texel, quad_mid));
+}
+
+half sample_directional_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec4 coord, vec4 uv_bounds, float taa_frame_count) {
+	vec2 pos = clamp(coord.xy, uv_bounds.xy, uv_bounds.zw);
 	float depth = coord.z;
 
 	//if only one sample is taken, take it from the center
@@ -330,14 +344,19 @@ half sample_directional_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec
 
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0; i < sc_directional_soft_shadow_samples(); i++) {
-		avg += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(pos + shadow_pixel_size * (disk_rotation * scene_data_block.data.directional_soft_shadow_kernel[i].xy), depth, 1.0));
+		vec2 suv = clamp(pos + shadow_pixel_size * (disk_rotation * scene_data_block.data.directional_soft_shadow_kernel[i].xy), uv_bounds.xy, uv_bounds.zw);
+		avg += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(suv, depth, 1.0));
 	}
 
 	return half(avg * (1.0 / float(sc_directional_soft_shadow_samples())));
 }
 
-half sample_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec3 coord, float taa_frame_count) {
-	vec2 pos = coord.xy;
+half sample_directional_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec4 coord, float taa_frame_count) {
+	return sample_directional_pcf_shadow(shadow, shadow_pixel_size, coord, vec4(0.0, 0.0, 1.0, 1.0), taa_frame_count);
+}
+
+half sample_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec3 coord, vec4 uv_bounds, float taa_frame_count) {
+	vec2 pos = clamp(coord.xy, uv_bounds.xy, uv_bounds.zw);
 	float depth = coord.z;
 
 	//if only one sample is taken, take it from the center
@@ -357,7 +376,8 @@ half sample_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec3 coord, flo
 
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0; i < sc_soft_shadow_samples(); i++) {
-		avg += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(pos + shadow_pixel_size * (disk_rotation * scene_data_block.data.soft_shadow_kernel[i].xy), depth, 1.0));
+		vec2 suv = clamp(pos + shadow_pixel_size * (disk_rotation * scene_data_block.data.soft_shadow_kernel[i].xy), uv_bounds.xy, uv_bounds.zw);
+		avg += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(suv, depth, 1.0));
 	}
 
 	return half(avg * (1.0 / float(sc_soft_shadow_samples())));
@@ -463,7 +483,7 @@ half sample_directional_soft_shadow(texture2D shadow, vec3 pssm_coord, vec2 tex_
 }
 
 vec2 directional_shadow_depth_gradient(mat4 shadow_matrix, vec3 normal, vec3 light_dir) {
-	if (dot(normal, light_dir) < 0.05) {
+	if (!(dot(normal, light_dir) >= 0.05)) {
 		return vec2(0.0);
 	}
 	vec3 row_u = vec3(shadow_matrix[0][0], shadow_matrix[1][0], shadow_matrix[2][0]);
@@ -471,7 +491,13 @@ vec2 directional_shadow_depth_gradient(mat4 shadow_matrix, vec3 normal, vec3 lig
 	vec3 row_d = vec3(shadow_matrix[0][2], shadow_matrix[1][2], shadow_matrix[2][2]);
 	vec3 along_u = cross(normal, row_v);
 	vec3 along_v = cross(normal, row_u);
-	return vec2(dot(row_d, along_u) / dot(row_u, along_u), dot(row_d, along_v) / dot(row_v, along_v));
+	float denom_u = dot(row_u, along_u);
+	float denom_v = dot(row_v, along_v);
+	if (!(abs(denom_u) > 1e-8) || !(abs(denom_v) > 1e-8)) {
+		return vec2(0.0);
+	}
+	vec2 grad = vec2(dot(row_d, along_u) / denom_u, dot(row_d, along_v) / denom_v);
+	return (any(isnan(grad)) || any(isinf(grad))) ? vec2(0.0) : grad;
 }
 
 vec4 directional_shadow_gather_plane(vec2 uv, vec2 texel, vec2 depth_gradient) {
@@ -484,6 +510,7 @@ vec4 directional_shadow_gather_plane(vec2 uv, vec2 texel, vec2 depth_gradient) {
 half sample_directional_thin_caster_shadow(texture2D shadow, vec3 pssm_coord, vec2 depth_gradient, vec2 uv_per_meter, float z_range, float penumbra_scale, vec2 texel, float taa_frame_count) {
 	float blocker_count = 0.0;
 	float blocker_sum = 0.0;
+	uv_per_meter = max(uv_per_meter, vec2(1e-6));
 	for (uint i = 0u; i < 4u; i++) {
 		vec2 offset = vec2((i & 1u) != 0u ? 1.0 : -1.0, (i & 2u) != 0u ? 1.0 : -1.0) * texel;
 		vec2 suv = pssm_coord.xy + offset;
@@ -496,7 +523,7 @@ half sample_directional_thin_caster_shadow(texture2D shadow, vec3 pssm_coord, ve
 	float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 	mat2 disk_rotation = mat2(vec2(cos(r), -sin(r)), vec2(sin(r), cos(r)));
 
-	float penumbra_per_depth = z_range * penumbra_scale;
+	float penumbra_per_depth = max(z_range * penumbra_scale, 1e-6);
 	if (blocker_count == 0.0) {
 		vec2 search = max(uv_per_meter * (penumbra_per_depth * (1.0 - pssm_coord.z)), texel * 3.0);
 		float texel_meters = texel.x / uv_per_meter.x;
@@ -518,13 +545,13 @@ half sample_directional_thin_caster_shadow(texture2D shadow, vec3 pssm_coord, ve
 		}
 	}
 
-	vec2 penumbra = max(uv_per_meter * (penumbra_per_depth * (blocker_sum / blocker_count - pssm_coord.z)), texel * 0.75);
+	vec2 penumbra = clamp(uv_per_meter * (penumbra_per_depth * (blocker_sum / blocker_count - pssm_coord.z)), min(texel * 0.75, vec2(0.125)), vec2(0.125));
 	float s = 0.0;
 
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0; i < sc_directional_penumbra_shadow_samples(); i++) {
 		vec2 offset = (disk_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy) * penumbra;
-		s += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(pssm_coord.xy + offset, pssm_coord.z + dot(depth_gradient, offset), 1.0));
+		s += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(pssm_coord.xy + offset, clamp(pssm_coord.z + dot(depth_gradient, offset), 0.0, 1.0), 1.0));
 	}
 
 	return half(s / float(sc_directional_penumbra_shadow_samples()));
@@ -676,9 +703,9 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		vec3 local_vert = (omni_lights.data[idx].shadow_matrix * vec4(vertex, 1.0)).xyz;
 
 		float shadow_len = length(local_vert); //need to remember shadow len from here
-		vec3 shadow_dir = normalize(local_vert);
+		vec3 shadow_dir = shadow_len > 1e-6 ? (local_vert / shadow_len) : vec3(0.0, 0.0, 1.0);
 
-		vec3 local_normal = normalize(mat3(omni_lights.data[idx].shadow_matrix) * vec3(normal));
+		vec3 local_normal = light_safe_normalize(mat3(omni_lights.data[idx].shadow_matrix) * vec3(normal), shadow_dir);
 		vec3 normal_bias = local_normal * omni_lights.data[idx].shadow_normal_bias * (1.0 - abs(dot(local_normal, shadow_dir)));
 
 		if (sc_use_light_soft_shadows() && omni_lights.data[idx].soft_shadow_size > 0.0) {
@@ -712,7 +739,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 				vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
 
-				pos = normalize(pos);
+				pos = light_safe_normalize(pos, shadow_dir);
 
 				vec4 uv_rect = base_uv_rect;
 
@@ -749,8 +776,8 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 					vec2 disk = disk_rotation * scene_data_block.data.penumbra_shadow_kernel[i].xy;
 					vec3 pos = local_vert + tangent * disk.x + bitangent * disk.y;
 
-					pos = normalize(pos);
-					pos = normalize(pos + normal_bias);
+					pos = light_safe_normalize(pos, shadow_dir);
+					pos = light_safe_normalize(pos + normal_bias, pos);
 
 					vec4 uv_rect = base_uv_rect;
 
@@ -776,7 +803,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		} else {
 			vec4 uv_rect = base_uv_rect;
 
-			vec3 shadow_sample = normalize(shadow_dir + normal_bias);
+			vec3 shadow_sample = light_safe_normalize(shadow_dir + normal_bias, shadow_dir);
 			if (shadow_sample.z >= 0.0) {
 				uv_rect.xy += flip_offset;
 				flip_offset *= -1.0;
@@ -821,7 +848,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		vec3 local_vert = (omni_lights.data[idx].shadow_matrix * vec4(vertex - normal * omni_lights.data[idx].transmittance_bias, 1.0)).xyz;
 
 		float shadow_len = length(local_vert); //need to remember shadow len from here
-		vec3 shadow_sample = normalize(local_vert);
+		vec3 shadow_sample = shadow_len > 1e-6 ? (local_vert / shadow_len) : vec3(0.0, 0.0, 1.0);
 
 		if (shadow_sample.z >= 0.0) {
 			uv_rect.xy += flip_offset;
@@ -843,7 +870,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 	if (sc_use_light_projector() && omni_lights.data[idx].projector_rect != vec4(0.0)) {
 		vec3 local_v = (omni_lights.data[idx].shadow_matrix * vec4(vertex, 1.0)).xyz;
-		local_v = normalize(local_v);
+		local_v = light_safe_normalize(local_v, vec3(0.0, 0.0, 1.0));
 
 		vec4 atlas_rect = omni_lights.data[idx].projector_rect;
 
@@ -866,7 +893,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			vec2 proj_uv_ddy;
 			{
 				vec3 local_v_ddx = (omni_lights.data[idx].shadow_matrix * vec4(vertex + vertex_ddx, 1.0)).xyz;
-				local_v_ddx = normalize(local_v_ddx);
+				local_v_ddx = light_safe_normalize(local_v_ddx, vec3(0.0, 0.0, 1.0));
 
 				if (local_v_ddx.z >= 0.0) {
 					local_v_ddx.z += 1.0;
@@ -880,7 +907,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				proj_uv_ddx = local_v_ddx.xy * atlas_rect.zw - proj_uv;
 
 				vec3 local_v_ddy = (omni_lights.data[idx].shadow_matrix * vec4(vertex + vertex_ddy, 1.0)).xyz;
-				local_v_ddy = normalize(local_v_ddy);
+				local_v_ddy = light_safe_normalize(local_v_ddy, vec3(0.0, 0.0, 1.0));
 
 				if (local_v_ddy.z >= 0.0) {
 					local_v_ddy.z += 1.0;
@@ -902,7 +929,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		}
 	}
 
-	vec3 light_rel_vec_norm = light_rel_vec / light_length;
+	vec3 light_rel_vec_norm = light_length > 1e-6 ? (light_rel_vec / light_length) : vec3(normal);
 	light_compute(normal, hvec3(light_rel_vec_norm), eye_vec, size, hvec3(color), false, omni_attenuation * shadow, f0, roughness, metallic, half(omni_lights.data[idx].specular_amount), albedo, alpha, screen_uv, energy_compensation,
 #ifdef LIGHT_BACKLIGHT_USED
 			backlight,
@@ -962,14 +989,14 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	// Spot light attenuation.
 	vec3 light_rel_vec = spot_lights.data[idx].position - vertex;
 	float light_length = length(light_rel_vec);
-	hvec3 light_rel_vec_norm = hvec3(light_rel_vec / light_length);
+	hvec3 light_rel_vec_norm = hvec3(light_length > 1e-6 ? (light_rel_vec / light_length) : -spot_lights.data[idx].direction);
 	half spot_attenuation = get_omni_attenuation(light_length, spot_lights.data[idx].inv_radius, spot_lights.data[idx].attenuation);
 	vec3 spot_dir = spot_lights.data[idx].direction;
 	float cone_angle = spot_lights.data[idx].cone_angle;
 	float scos = max(dot(-vec3(light_rel_vec_norm), spot_dir), cone_angle);
 
 	// This conversion to a highp float is crucial to prevent light leaking due to precision errors.
-	float spot_rim = max(1e-4, (1.0 - scos) / (1.0 - cone_angle));
+	float spot_rim = max(1e-4, (1.0 - scos) / max(1.0 - cone_angle, 1e-5));
 	spot_attenuation *= half(1.0 - pow(spot_rim, spot_lights.data[idx].cone_attenuation));
 
 	// Compute size.
@@ -997,9 +1024,14 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 		vec4 splane = (spot_lights.data[idx].shadow_matrix * v);
 		splane.z += spot_lights.data[idx].shadow_bias;
-		splane /= splane.w;
+		bool splane_valid = splane.w > 1e-6;
+		if (splane_valid) {
+			splane /= splane.w;
+		}
 
-		if (sc_use_light_soft_shadows() && spot_lights.data[idx].soft_shadow_size > 0.0) {
+		if (!splane_valid) {
+			shadow = half(1.0);
+		} else if (sc_use_light_soft_shadows() && spot_lights.data[idx].soft_shadow_size > 0.0) {
 			//soft shadow
 
 			//find blocker
@@ -1056,8 +1088,11 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 			}
 		} else {
 			//hard shadow
+			vec2 half_texel = scene_data_block.data.shadow_atlas_pixel_size * 0.5;
+			vec2 tile_mid = spot_lights.data[idx].atlas_rect.xy + spot_lights.data[idx].atlas_rect.zw * 0.5;
+			vec4 uv_bounds = vec4(min(spot_lights.data[idx].atlas_rect.xy + half_texel, tile_mid), max(spot_lights.data[idx].atlas_rect.xy + spot_lights.data[idx].atlas_rect.zw - half_texel, tile_mid));
 			vec3 shadow_uv = vec3(splane.xy * spot_lights.data[idx].atlas_rect.zw + spot_lights.data[idx].atlas_rect.xy, splane.z);
-			shadow = mix(half(1.0), sample_pcf_shadow(shadow_atlas, spot_lights.data[idx].soft_shadow_scale * scene_data_block.data.shadow_atlas_pixel_size, shadow_uv, taa_frame_count), half(spot_lights.data[idx].shadow_opacity));
+			shadow = mix(half(1.0), sample_pcf_shadow(shadow_atlas, spot_lights.data[idx].soft_shadow_scale * scene_data_block.data.shadow_atlas_pixel_size, shadow_uv, uv_bounds, taa_frame_count), half(spot_lights.data[idx].shadow_opacity));
 		}
 	}
 #ifndef USING_MOBILE_RENDERER
@@ -1080,43 +1115,47 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 #ifndef SHADOWS_DISABLED
 	if (spot_lights.data[idx].shadow_opacity > 0.001) {
 		vec4 splane = (spot_lights.data[idx].shadow_matrix * vec4(vertex - vec3(normal) * spot_lights.data[idx].transmittance_bias, 1.0));
-		splane /= splane.w;
+		if (splane.w > 1e-6) {
+			splane /= splane.w;
 
-		vec3 shadow_uv = vec3(splane.xy * spot_lights.data[idx].atlas_rect.zw + spot_lights.data[idx].atlas_rect.xy, splane.z);
-		float shadow_z = textureLod(sampler2D(shadow_atlas, SAMPLER_LINEAR_CLAMP), shadow_uv.xy, 0.0).r;
+			vec3 shadow_uv = vec3(splane.xy * spot_lights.data[idx].atlas_rect.zw + spot_lights.data[idx].atlas_rect.xy, splane.z);
+			float shadow_z = textureLod(sampler2D(shadow_atlas, SAMPLER_LINEAR_CLAMP), shadow_uv.xy, 0.0).r;
 
-		float z_far = 1.0 / max(spot_lights.data[idx].inv_radius, 1e-6);
-		float z_near = min(0.025, z_far);
-		shadow_z = z_near * z_far / max(z_near + clamp(shadow_z, 0.0, 1.0) * (z_far - z_near), 1e-6);
+			float z_far = 1.0 / max(spot_lights.data[idx].inv_radius, 1e-6);
+			float z_near = min(0.025, z_far);
+			shadow_z = z_near * z_far / max(z_near + clamp(shadow_z, 0.0, 1.0) * (z_far - z_near), 1e-6);
 
-		//distance to light plane
-		float z = dot(spot_dir, -light_rel_vec);
-		transmittance_z = half(z - shadow_z);
+			//distance to light plane
+			float z = dot(spot_dir, -light_rel_vec);
+			transmittance_z = half(z - shadow_z);
+		}
 	}
 #endif // !SHADOWS_DISABLED
 #endif // LIGHT_TRANSMITTANCE_USED
 
 	if (sc_use_light_projector() && spot_lights.data[idx].projector_rect != vec4(0.0)) {
 		vec4 splane = (spot_lights.data[idx].shadow_matrix * vec4(vertex, 1.0));
-		splane /= splane.w;
+		if (splane.w > 1e-6) {
+			splane /= splane.w;
 
-		vec2 proj_uv = splane.xy * spot_lights.data[idx].projector_rect.zw;
+			vec2 proj_uv = splane.xy * spot_lights.data[idx].projector_rect.zw;
 
-		if (sc_projector_use_mipmaps()) {
-			//ensure we have proper mipmaps
-			vec4 splane_ddx = (spot_lights.data[idx].shadow_matrix * vec4(vertex + vertex_ddx, 1.0));
-			splane_ddx /= splane_ddx.w;
-			vec2 proj_uv_ddx = splane_ddx.xy * spot_lights.data[idx].projector_rect.zw - proj_uv;
+			if (sc_projector_use_mipmaps()) {
+				//ensure we have proper mipmaps
+				vec4 splane_ddx = (spot_lights.data[idx].shadow_matrix * vec4(vertex + vertex_ddx, 1.0));
+				splane_ddx /= abs(splane_ddx.w) > 1e-6 ? splane_ddx.w : 1.0;
+				vec2 proj_uv_ddx = splane_ddx.xy * spot_lights.data[idx].projector_rect.zw - proj_uv;
 
-			vec4 splane_ddy = (spot_lights.data[idx].shadow_matrix * vec4(vertex + vertex_ddy, 1.0));
-			splane_ddy /= splane_ddy.w;
-			vec2 proj_uv_ddy = splane_ddy.xy * spot_lights.data[idx].projector_rect.zw - proj_uv;
+				vec4 splane_ddy = (spot_lights.data[idx].shadow_matrix * vec4(vertex + vertex_ddy, 1.0));
+				splane_ddy /= abs(splane_ddy.w) > 1e-6 ? splane_ddy.w : 1.0;
+				vec2 proj_uv_ddy = splane_ddy.xy * spot_lights.data[idx].projector_rect.zw - proj_uv;
 
-			vec4 proj = textureGrad(sampler2D(decal_atlas_srgb, light_projector_sampler), proj_uv + spot_lights.data[idx].projector_rect.xy, proj_uv_ddx, proj_uv_ddy);
-			color *= proj.rgb * proj.a;
-		} else {
-			vec4 proj = textureLod(sampler2D(decal_atlas_srgb, light_projector_sampler), proj_uv + spot_lights.data[idx].projector_rect.xy, 0.0);
-			color *= proj.rgb * proj.a;
+				vec4 proj = textureGrad(sampler2D(decal_atlas_srgb, light_projector_sampler), proj_uv + spot_lights.data[idx].projector_rect.xy, proj_uv_ddx, proj_uv_ddy);
+				color *= proj.rgb * proj.a;
+			} else {
+				vec4 proj = textureLod(sampler2D(decal_atlas_srgb, light_projector_sampler), proj_uv + spot_lights.data[idx].projector_rect.xy, 0.0);
+				color *= proj.rgb * proj.a;
+			}
 		}
 	}
 
