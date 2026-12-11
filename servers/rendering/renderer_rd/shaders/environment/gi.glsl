@@ -811,7 +811,10 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 #ifdef USE_DDGI
 		vec4 fill_light = ddgi_light;
 		if (ddgi.specular_lobe != 0u && roughness > 0.5) {
-			fill_light = ddgi_sample_radiance(vertex, normal, view, normalize(mix(reflection, normal, roughness * roughness)), DDGI_NO_VIEW_LIMIT);
+			vec3 spec_dir = mix(reflection, normal, roughness * roughness);
+			float spec_len2 = dot(spec_dir, spec_dir);
+			spec_dir = spec_len2 > 1e-12 ? spec_dir * inversesqrt(spec_len2) : normal;
+			fill_light = ddgi_sample_radiance(vertex, normal, view, spec_dir, DDGI_NO_VIEW_LIMIT);
 			fill_light.rgb = max(fill_light.rgb, vec3(0.0));
 		}
 		reflection_light = vec4(fill_light.rgb * ddgi.energy, fill_light.a * smoothstep(0.5, 1.0, roughness));
@@ -855,6 +858,11 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 		}
 #endif
 	}
+}
+
+vec4 gi_sanitize_rgba16f(vec4 p_v) {
+	bvec4 bad = bvec4(isnan(p_v.x) || isinf(p_v.x), isnan(p_v.y) || isinf(p_v.y), isnan(p_v.z) || isinf(p_v.z), isnan(p_v.w) || isinf(p_v.w));
+	return mix(vec4(clamp(p_v.rgb, vec3(0.0), vec3(65000.0)), clamp(p_v.a, 0.0, 1.0)), vec4(0.0), bad);
 }
 
 void main() {
@@ -905,6 +913,9 @@ void main() {
 	if (sc_half_res) {
 		pos >>= 1;
 	}
+
+	ambient_light = gi_sanitize_rgba16f(ambient_light);
+	reflection_light = gi_sanitize_rgba16f(reflection_light);
 
 	imageStore(ambient_buffer, pos, ambient_light);
 	imageStore(reflection_buffer, pos, reflection_light);
