@@ -263,7 +263,7 @@ float media_pick_cone(vec3 p_axis, vec3 p_to_centre, float p_radius, float p_con
 	float angle = acos(clamp(dot(p_axis, p_to_centre / dist), -1.0, 1.0));
 	float spread = asin(clamp(p_radius / dist, 0.0, 1.0));
 	float scos = max(cos(max(angle - spread, 0.0)), p_cone_angle);
-	float rim = max(1.0e-4, (1.0 - scos) / (1.0 - p_cone_angle));
+	float rim = max(1.0e-4, (1.0 - scos) / max(1.0 - p_cone_angle, 1.0e-5));
 	return 1.0 - pow(rim, p_cone_attenuation);
 }
 
@@ -983,7 +983,7 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPo
 				} else {
 					float cone_angle = spot_lights.data[li].cone_angle;
 					float scos = max(dot(-l, spot_lights.data[li].direction), cone_angle);
-					float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cone_angle));
+					float spot_rim = max(0.0001, (1.0 - scos) / max(1.0 - cone_angle, 1.0e-5));
 					attenuation *= 1.0 - pow(spot_rim, spot_lights.data[li].cone_attenuation);
 					color = spot_lights.data[li].color;
 				}
@@ -1175,7 +1175,7 @@ vec3 media_ms_light(vec3 p, uint p_v, uint p_slot, vec3 p_local, float p_delta, 
 		float attenuation = media_lamp_falloff(d, light.size, light.inv_radius, light.attenuation);
 		if (spot) {
 			float scos = max(dot(-l, light.direction), light.cone_angle);
-			float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - light.cone_angle));
+			float spot_rim = max(0.0001, (1.0 - scos) / max(1.0 - light.cone_angle, 1.0e-5));
 			attenuation *= 1.0 - pow(spot_rim, light.cone_attenuation);
 		}
 		if (attenuation <= 0.0) {
