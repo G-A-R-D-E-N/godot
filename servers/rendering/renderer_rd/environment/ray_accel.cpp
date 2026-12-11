@@ -528,8 +528,8 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 				counters.omm_storage_bytes += blas.omm.storage_bytes;
 				if (!omm_logged) {
 					omm_logged = true;
-					print_line(vformat("Ray accel HW OMM active: first BLAS baked %u non-opaque tris (opaque=%u transparent=%u encoded=%u unknown=%u, %u B)",
-							p_omm_input->triangle_count, blas.omm.opaque_triangles, blas.omm.transparent_triangles, blas.omm.encoded_triangles, blas.omm.unknown_triangles, uint32_t(blas.omm.storage_bytes)));
+					print_line(vformat("Ray accel HW OMM active: first BLAS baked %d non-opaque tris (opaque=%d transparent=%d encoded=%d unknown=%d, %d B)",
+							int64_t(p_omm_input->triangle_count), int64_t(blas.omm.opaque_triangles), int64_t(blas.omm.transparent_triangles), int64_t(blas.omm.encoded_triangles), int64_t(blas.omm.unknown_triangles), int64_t(blas.omm.storage_bytes)));
 				}
 			}
 		}

@@ -868,7 +868,9 @@ private:
 			ShaderInfo,
 			UniformSetInfo,
 			RenderPassInfo,
-			CommandBufferInfo>;
+			CommandBufferInfo,
+			AccelerationStructureInfo,
+			MicromapInfo>;
 	PagedAllocator<VersatileResource, true> resources_allocator;
 
 	/******************/

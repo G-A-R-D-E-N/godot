@@ -2092,6 +2092,9 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 		// This shouldn't be a problem since it's often <= 16 bytes. But do it just in case.
 		alignment = MAX(alignment, physical_device_properties.limits.minStorageBufferOffsetAlignment);
 	}
+	if (p_usage.has_flag(BUFFER_USAGE_MICROMAP_STORAGE_BIT) || p_usage.has_flag(BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT)) {
+		alignment = MAX(alignment, 256u);
+	}
 	// Align the size. This is specially important for BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT buffers.
 	// For the rest, it should work thanks to VMA taking care of the details. But still align just in case.
 	p_size = STEPIFY(p_size, alignment);
@@ -6794,6 +6797,18 @@ void RenderingDeviceDriverVulkan::command_build_blas(CommandBufferID p_cmd_buffe
 		}
 		accel_info->pending_micromaps.clear();
 		if (!omm_builds.is_empty()) {
+			VkMemoryBarrier2 pre_barrier = {};
+			pre_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+			pre_barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+			pre_barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+			pre_barrier.dstStageMask = VK_PIPELINE_STAGE_2_MICROMAP_BUILD_BIT_EXT | VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
+			pre_barrier.dstAccessMask = VK_ACCESS_2_MICROMAP_READ_BIT_EXT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+			VkDependencyInfo pre_dep = {};
+			pre_dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
+			pre_dep.memoryBarrierCount = 1;
+			pre_dep.pMemoryBarriers = &pre_barrier;
+			device_functions.CmdPipelineBarrier2(command_buffer->vk_command_buffer, &pre_dep);
+
 			device_functions.CmdBuildMicromapsEXT(command_buffer->vk_command_buffer, omm_builds.size(), omm_builds.ptr());
 			VkMemoryBarrier2 barrier = {};
 			barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;

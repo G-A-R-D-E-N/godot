@@ -76,6 +76,7 @@ struct VersatileResourceTemplate {
 
 	template <typename T>
 	static T *allocate(PagedAllocator<VersatileResourceTemplate, true> &p_allocator) {
+		static_assert(sizeof(T) <= MAX_RESOURCE_SIZE, "Resource type exceeds VersatileResourceTemplate size.");
 		T *obj = (T *)p_allocator.alloc();
 		memnew_placement(obj, T);
 		return obj;
