@@ -73,6 +73,10 @@ void RayAccel::_free_blas(Blas &r_blas) {
 		_release(r_blas.soup);
 		r_blas.soup = RID();
 	}
+	if (r_blas.omm.micromap.is_valid()) {
+		counters.omm_storage_bytes -= MIN(counters.omm_storage_bytes, r_blas.omm.storage_bytes);
+		RayOmm::free_micromap(r_blas.omm);
+	}
 	counters.soup_bytes -= MIN(counters.soup_bytes, uint64_t(r_blas.soup_bytes));
 	r_blas.soup_bytes = 0;
 	counters.blas_storage_bytes -= MIN(counters.blas_storage_bytes, r_blas.storage_bytes);
@@ -463,7 +467,7 @@ void RayAccel::update_skinned() {
 	}
 }
 
-RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count) {
+RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input) {
 	Blas *existing = blases.getptr(p_mesh);
 	if (existing && existing->generation == p_generation && existing->split_key == p_split_key) {
 		return existing->failed ? BLAS_FAILED : BLAS_READY;
@@ -504,6 +508,17 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 		RD::AccelerationStructureGeometry geometries[2];
 		const uint32_t geometry_count = _soup_geometries(geometries, blas.soup, p_count, split ? p_opaque_count : 0u);
 		blas.geometries = geometry_count;
+		if (split && geometry_count == 2 && p_omm_input != nullptr && RayOmm::is_hardware_omm_active()) {
+			if (RayOmm::bake_and_create(*p_omm_input, blas.omm)) {
+				geometries[1].opacity_micromap = blas.omm.micromap;
+				geometries[1].opacity_micromap_index_buffer = blas.omm.index_buffer;
+				geometries[1].opacity_micromap_index_offset = 0;
+				geometries[1].opacity_micromap_index_stride = sizeof(int32_t);
+				geometries[1].opacity_micromap_usage_counts = Span<RDD::OpacityMicromapUsageCount>(blas.omm.usage_counts.ptr(), blas.omm.usage_counts.size());
+				counters.omm_built_total++;
+				counters.omm_storage_bytes += blas.omm.storage_bytes;
+			}
+		}
 		uint32_t flags = RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT;
 		if (limits.compact) {
 			flags |= RD::ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT;
@@ -526,6 +541,10 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 			blas.soup = RID();
 			counters.soup_bytes -= MIN(counters.soup_bytes, uint64_t(blas.soup_bytes));
 			blas.soup_bytes = 0;
+		}
+		if (blas.omm.micromap.is_valid()) {
+			counters.omm_storage_bytes -= MIN(counters.omm_storage_bytes, blas.omm.storage_bytes);
+			RayOmm::free_micromap(blas.omm);
 		}
 		blases.insert(p_mesh, blas);
 		counters.blas_count = blases.size();

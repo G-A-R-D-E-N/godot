@@ -417,6 +417,22 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 
 			_check_transfer_worker_buffer(index_buffer);
 		}
+
+		if (rd_geometry.opacity_micromap.is_valid()) {
+			ERR_FAIL_COND_V_MSG(!has_feature(SUPPORTS_OPACITY_MICROMAP), RID(), "The current rendering device does not support opacity micromaps.");
+			OpacityMicromap *omm = opacity_micromap_owner.get_or_null(rd_geometry.opacity_micromap);
+			ERR_FAIL_NULL_V(omm, RID());
+			rdd_geometry.opacity_micromap = omm->driver_id;
+			rdd_geometry.opacity_micromap_usage_counts = VectorView<RDD::OpacityMicromapUsageCount>(rd_geometry.opacity_micromap_usage_counts.ptr(), rd_geometry.opacity_micromap_usage_counts.size());
+			if (rd_geometry.opacity_micromap_index_buffer.is_valid()) {
+				Buffer *omm_idx = storage_buffer_owner.get_or_null(rd_geometry.opacity_micromap_index_buffer);
+				ERR_FAIL_NULL_V(omm_idx, RID());
+				rdd_geometry.opacity_micromap_index_buffer = omm_idx->driver_id;
+				rdd_geometry.opacity_micromap_index_offset = rd_geometry.opacity_micromap_index_offset;
+				rdd_geometry.opacity_micromap_index_stride = rd_geometry.opacity_micromap_index_stride;
+				_check_transfer_worker_buffer(omm_idx);
+			}
+		}
 	}
 
 	AccelerationStructure acceleration_structure;
@@ -446,9 +462,40 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 		if (geometry.index_buffer.is_valid()) {
 			_add_dependency(id, geometry.index_buffer);
 		}
+		if (geometry.opacity_micromap.is_valid()) {
+			_add_dependency(id, geometry.opacity_micromap);
+		}
+		if (geometry.opacity_micromap_index_buffer.is_valid()) {
+			_add_dependency(id, geometry.opacity_micromap_index_buffer);
+		}
 	}
 
 	return id;
+}
+
+RID RenderingDevice::opacity_micromap_create(Span<RDD::OpacityMicromapUsageCount> p_usage_counts, RID p_data_buffer, RID p_triangle_buffer) {
+	ERR_FAIL_COND_V_MSG(!has_feature(SUPPORTS_OPACITY_MICROMAP), RID(), "The current rendering device does not support opacity micromaps.");
+	ERR_FAIL_COND_V(p_usage_counts.is_empty(), RID());
+	Buffer *data_buf = storage_buffer_owner.get_or_null(p_data_buffer);
+	Buffer *tri_buf = storage_buffer_owner.get_or_null(p_triangle_buffer);
+	ERR_FAIL_NULL_V(data_buf, RID());
+	ERR_FAIL_NULL_V(tri_buf, RID());
+	_check_transfer_worker_buffer(data_buf);
+	_check_transfer_worker_buffer(tri_buf);
+
+	OpacityMicromap omm;
+	omm.driver_id = driver->opacity_micromap_create(VectorView<RDD::OpacityMicromapUsageCount>(p_usage_counts.ptr(), p_usage_counts.size()), data_buf->driver_id, tri_buf->driver_id);
+	ERR_FAIL_COND_V_MSG(!omm.driver_id, RID(), "Failed to create opacity micromap.");
+	RID id = opacity_micromap_owner.make_rid(omm);
+	_add_dependency(id, p_data_buffer);
+	_add_dependency(id, p_triangle_buffer);
+	return id;
+}
+
+uint64_t RenderingDevice::opacity_micromap_get_size_bytes(RID p_micromap) {
+	OpacityMicromap *omm = opacity_micromap_owner.get_or_null(p_micromap);
+	ERR_FAIL_NULL_V(omm, 0);
+	return driver->opacity_micromap_get_size_bytes(omm->driver_id);
 }
 
 BitField<RDD::BufferUsageBits> RenderingDevice::_creation_to_usage_bits(BitField<RD::BufferCreationBits> p_creation_bits) {
@@ -472,6 +519,14 @@ BitField<RDD::BufferUsageBits> RenderingDevice::_creation_to_usage_bits(BitField
 				"The GPU doesn't support acceleration structure build input flag.");
 #endif
 		usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
+	}
+
+	if (p_creation_bits.has_flag(BUFFER_CREATION_MICROMAP_BUILD_INPUT_READ_ONLY_BIT)) {
+#ifdef DEBUG_ENABLED
+		ERR_FAIL_COND_V_MSG(!has_feature(SUPPORTS_OPACITY_MICROMAP), 0,
+				"The GPU doesn't support opacity micromap build input flag.");
+#endif
+		usage.set_flag(RDD::BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT);
 	}
 
 	return usage;
@@ -4127,6 +4182,9 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
 	}
 	if (p_creation_bits.has_flag(BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT)) {
 		buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
+	}
+	if (p_creation_bits.has_flag(BUFFER_CREATION_MICROMAP_BUILD_INPUT_READ_ONLY_BIT)) {
+		buffer.usage.set_flag(RDD::BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT);
 	}
 
 	buffer.alloc_type = _get_buffer_alloc_type(!p_data.is_empty(), Thread::get_caller_id());
@@ -8177,6 +8235,10 @@ void RenderingDevice::_free_internal(RID p_id) {
 		RDG::resource_tracker_free(acceleration_structure->draw_tracker);
 		frames[frame].acceleration_structures_to_dispose_of.push_back(*acceleration_structure);
 		acceleration_structure_owner.free(p_id);
+	} else if (opacity_micromap_owner.owns(p_id)) {
+		OpacityMicromap *omm = opacity_micromap_owner.get_or_null(p_id);
+		frames[frame].opacity_micromaps_to_dispose_of.push_back(*omm);
+		opacity_micromap_owner.free(p_id);
 	} else if (raytracing_pipeline_owner.owns(p_id)) {
 		RaytracingPipeline *pipeline = raytracing_pipeline_owner.get_or_null(p_id);
 		frames[frame].raytracing_pipelines_to_dispose_of.push_back(*pipeline);
@@ -8523,6 +8585,12 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 		}
 
 		frames[p_frame].acceleration_structures_to_dispose_of.pop_front();
+	}
+
+	while (frames[p_frame].opacity_micromaps_to_dispose_of.front()) {
+		OpacityMicromap &omm = frames[p_frame].opacity_micromaps_to_dispose_of.front()->get();
+		driver->opacity_micromap_free(omm.driver_id);
+		frames[p_frame].opacity_micromaps_to_dispose_of.pop_front();
 	}
 
 	// Uniform sets.

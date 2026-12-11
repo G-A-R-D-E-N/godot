@@ -142,6 +142,7 @@ public:
 	DEFINE_ID(Fence);
 	DEFINE_ID(Semaphore);
 	DEFINE_ID(AccelerationStructure);
+	DEFINE_ID(Micromap);
 	DEFINE_ID(RaytracingPipeline);
 
 public:
@@ -178,6 +179,8 @@ public:
 		BUFFER_USAGE_DEVICE_ADDRESS_BIT = (1 << 17),
 		BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT = (1 << 19),
 		BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT = (1 << 20),
+		BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT = (1 << 23),
+		BUFFER_USAGE_MICROMAP_STORAGE_BIT = (1 << 24),
 		// There are no Vulkan-equivalent. Try to use unused/unclaimed bits.
 		BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT = (1 << 31),
 	};
@@ -751,6 +754,12 @@ public:
 
 	// ----- ACCELERATION STRUCTURE -----
 
+	struct OpacityMicromapUsageCount {
+		uint32_t count = 0;
+		uint32_t subdivision_level = 0;
+		uint32_t format = 1;
+	};
+
 	struct AccelerationStructureGeometry {
 		BitField<AccelerationStructureGeometryFlagBits> flags = {};
 		BufferID vertex_buffer;
@@ -762,7 +771,16 @@ public:
 		uint32_t index_offset = 0;
 		uint32_t index_count = 0;
 		IndexBufferFormat index_format = {};
+		MicromapID opacity_micromap;
+		BufferID opacity_micromap_index_buffer;
+		uint32_t opacity_micromap_index_offset = 0;
+		uint32_t opacity_micromap_index_stride = 0;
+		VectorView<OpacityMicromapUsageCount> opacity_micromap_usage_counts;
 	};
+
+	virtual MicromapID opacity_micromap_create(VectorView<OpacityMicromapUsageCount> p_usage_counts, BufferID p_data_buffer, BufferID p_triangle_buffer) { return MicromapID(); }
+	virtual void opacity_micromap_free(MicromapID p_micromap) {}
+	virtual uint64_t opacity_micromap_get_size_bytes(MicromapID p_micromap) { return 0; }
 
 	virtual AccelerationStructureID blas_create(VectorView<AccelerationStructureGeometry> p_geometries, BitField<AccelerationStructureFlagBits> p_flags) = 0;
 

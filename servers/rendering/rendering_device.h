@@ -866,6 +866,7 @@ public:
 		BUFFER_CREATION_AS_STORAGE_BIT = (1 << 1),
 		BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT = (1 << 2),
 		BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT = (1 << 3),
+		BUFFER_CREATION_MICROMAP_BUILD_INPUT_READ_ONLY_BIT = (1 << 4),
 	};
 
 	enum StorageBufferUsage {
@@ -1386,7 +1387,12 @@ private:
 	LocalVector<CompactionQueryRetired> compaction_query_retired;
 	void _tlas_remove_blas_dependencies(AccelerationStructure *p_tlas, RID p_tlas_id);
 
+	struct OpacityMicromap {
+		RDD::MicromapID driver_id;
+	};
+
 	RID_Owner<AccelerationStructure, true> acceleration_structure_owner;
+	RID_Owner<OpacityMicromap, true> opacity_micromap_owner;
 
 public:
 	struct AccelerationStructureGeometry {
@@ -1399,7 +1405,15 @@ public:
 		RID index_buffer;
 		uint32_t index_offset = 0;
 		uint32_t index_count = 0;
+		RID opacity_micromap;
+		RID opacity_micromap_index_buffer;
+		uint32_t opacity_micromap_index_offset = 0;
+		uint32_t opacity_micromap_index_stride = 0;
+		Span<RDD::OpacityMicromapUsageCount> opacity_micromap_usage_counts;
 	};
+
+	RID opacity_micromap_create(Span<RDD::OpacityMicromapUsageCount> p_usage_counts, RID p_data_buffer, RID p_triangle_buffer);
+	uint64_t opacity_micromap_get_size_bytes(RID p_micromap);
 
 	RID blas_create(Span<AccelerationStructureGeometry> p_geometries, BitField<AccelerationStructureFlagBits> p_flags);
 	RID tlas_create(uint32_t p_max_instance_count, BitField<AccelerationStructureFlagBits> p_flags);
@@ -1834,6 +1848,7 @@ private:
 		List<RenderPipeline> render_pipelines_to_dispose_of;
 		List<ComputePipeline> compute_pipelines_to_dispose_of;
 		List<AccelerationStructure> acceleration_structures_to_dispose_of;
+		List<OpacityMicromap> opacity_micromaps_to_dispose_of;
 		List<RaytracingPipeline> raytracing_pipelines_to_dispose_of;
 
 		// Pending asynchronous data transfer for buffers.
