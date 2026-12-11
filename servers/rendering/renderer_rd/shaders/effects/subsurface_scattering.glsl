@@ -127,6 +127,11 @@ float interleaved_gradient_noise(vec2 p) {
 	return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
 
+vec3 sss_sanitize_rgb(vec3 p_v) {
+	bvec3 bad = bvec3(isnan(p_v.x) || isinf(p_v.x), isnan(p_v.y) || isinf(p_v.y), isnan(p_v.z) || isinf(p_v.z));
+	return mix(clamp(p_v, vec3(0.0), vec3(65000.0)), vec3(0.0), bad);
+}
+
 void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 inv_two_sigma2, float growth, int taps, float jitter, vec2 gather_shift) {
 	float log_growth = log(growth);
 	for (int i = 0; i < taps; i++) {
@@ -139,6 +144,9 @@ void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 
 		}
 
 		vec4 color = textureLod(source_image, at, 0.0);
+		if (any(isnan(color.rgb)) || any(isinf(color.rgb))) {
+			continue;
+		}
 		vec3 w = exp(-x * x * inv_two_sigma2) * (x * log_growth);
 		color_accum += color.rgb * w;
 		divisor += w;
@@ -146,14 +154,15 @@ void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 
 }
 
 void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, bool p_skin) {
-	// Accumulate the other samples:
 	for (int i = 1; i < kernel_size; i++) {
-		// Fetch color and depth for current sample:
 		vec2 offset = uv + kernel[i].y * step;
 		vec4 color = texture(source_image, offset);
 
 		if (abs(color.a) < 0.001) {
-			break; //mix no more
+			break;
+		}
+		if (any(isnan(color.rgb)) || any(isinf(color.rgb))) {
+			continue;
 		}
 
 		vec3 w;
@@ -181,21 +190,22 @@ void main() {
 
 	// Fetch color of current pixel:
 	vec4 base_color = texture(source_image, uv);
+	base_color.rgb = sss_sanitize_rgb(base_color.rgb);
 	float strength = abs(base_color.a);
 
 	if (strength > 0.0) {
 		vec2 dir = params.vertical ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
 
-		// Fetch linear depth of current pixel:
 		float depth = texture(source_depth, uv).r * 2.0 - 1.0;
 		float depth_scale;
 
 		if (params.orthogonal) {
 			depth = -(depth * (params.camera_z_far - params.camera_z_near) - (params.camera_z_far + params.camera_z_near)) / 2.0;
-			depth_scale = params.unit_size; //remember depth is negative by default in OpenGL
+			depth_scale = params.unit_size;
 		} else {
-			depth = 2.0 * params.camera_z_near * params.camera_z_far / (params.camera_z_far + params.camera_z_near + depth * (params.camera_z_far - params.camera_z_near));
-			depth_scale = params.unit_size / depth; //remember depth is negative by default in OpenGL
+			float depth_denom = max(params.camera_z_far + params.camera_z_near + depth * (params.camera_z_far - params.camera_z_near), 1e-6);
+			depth = max(2.0 * params.camera_z_near * params.camera_z_far / depth_denom, max(params.camera_z_near, 1e-4));
+			depth_scale = params.unit_size / depth;
 		}
 
 		float scale = mix(params.scale, depth_scale, params.depth_scale);
@@ -206,7 +216,7 @@ void main() {
 			float unit_uv = (params.vertical ? params.unit_uv_y : params.unit_uv_x) / (params.orthogonal ? 1.0 : depth);
 			float screen_dim = params.vertical ? float(params.screen_size.y) : float(params.screen_size.x);
 			float px_per_unit = unit_uv * screen_dim;
-			float reach_px = RADIUS_REACH * radius_max * px_per_unit;
+			float reach_px = min(RADIUS_REACH * radius_max * px_per_unit, screen_dim);
 			if (reach_px > RADIUS_START_PX) {
 				float span = log(reach_px / RADIUS_START_PX);
 				int taps = clamp(int(ceil(span / log(RADIUS_GROWTH))), RADIUS_TAPS_MIN, RADIUS_TAPS_MAX);
@@ -221,7 +231,7 @@ void main() {
 				vec3 radius_color = base_color.rgb;
 				do_filter_radius(radius_color, radius_divisor, uv, px_step, inv_two_sigma2, growth, taps, jitter, gather_shift);
 				do_filter_radius(radius_color, radius_divisor, uv, -px_step, inv_two_sigma2, growth, taps, fract(jitter + 0.5), gather_shift);
-				base_color.rgb = mix(base_color.rgb, radius_color / radius_divisor, strength);
+				base_color.rgb = sss_sanitize_rgb(mix(base_color.rgb, radius_color / radius_divisor, strength));
 			}
 			imageStore(dest_image, ssC, base_color);
 			return;
@@ -248,7 +258,7 @@ void main() {
 		do_filter(color, divisor, uv, step, skin);
 		do_filter(color, divisor, uv, -step, skin);
 
-		base_color.rgb = color / divisor;
+		base_color.rgb = sss_sanitize_rgb(color / divisor);
 	}
 
 	imageStore(dest_image, ssC, base_color);
