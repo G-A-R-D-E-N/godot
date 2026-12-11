@@ -63,7 +63,6 @@ public:
 		BACKEND_HARDWARE,
 		BACKEND_AUTO,
 	};
-
 	static constexpr uint32_t BLAS_LEAF_SIZE = 4;
 	static constexpr uint32_t TLAS_LEAF_SIZE = 1;
 	static constexpr uint32_t BLAS_MAX_DEPTH = 24;
@@ -75,18 +74,14 @@ public:
 	static constexpr uint32_t MIN_LIGHTS = 16;
 	static constexpr uint32_t PICK_CELL_SLOTS = 4;
 	static constexpr double ANCHOR_GRID = 64.0;
-
 	static bool emission_has_value(const Color &p_emission);
-
 	enum FeedConsumer : uint32_t {
 		FEED_MODULE = 16,
 		FEED_DEBUG = 32,
 	};
-
 	static constexpr uint32_t FEED_HISTORY_FRAMES = 8;
 	static constexpr uint32_t FEED_RAW_LIMIT = 4096;
 	static constexpr uint32_t FEED_EPOCH_HISTORY = 32;
-
 	struct DirtyFeed {
 		LocalVector<AABB> boxes;
 		LocalVector<AABB> mover_boxes;
@@ -98,18 +93,15 @@ public:
 		uint32_t tracked = 0;
 		uint32_t mover_count = 0;
 	};
-
 	enum LightPickMode {
 		LIGHT_PICK_CAMERA,
 		LIGHT_PICK_STABLE,
 	};
-
 	enum AlphaCutoffCoverage {
 		ALPHA_CUTOFF_TEXTURE,
 		ALPHA_CUTOFF_SOLID,
 		ALPHA_CUTOFF_SKIP,
 	};
-
 	static AlphaCutoffCoverage classify_alpha_cutoff(float p_cutoff, bool p_invert) {
 		if (p_invert) {
 			return p_cutoff < 0.0f ? ALPHA_CUTOFF_SKIP : p_cutoff >= 1.0f ? ALPHA_CUTOFF_SOLID
@@ -556,7 +548,15 @@ private:
 	uint64_t reported_tlas_rebuilds = 0;
 	uint64_t reported_hw_tlas_builds = 0;
 	uint64_t tlas_report_msec = 0;
-	enum AlbedoSource { ALBEDO_GI, ALBEDO_GI_CAPPED, ALBEDO_TEXTURED, ALBEDO_UNTEXTURED, ALBEDO_STANDARD, ALBEDO_DEFAULT, ALBEDO_SOURCE_MAX };
+	enum AlbedoSource {
+		ALBEDO_GI,
+		ALBEDO_GI_CAPPED,
+		ALBEDO_TEXTURED,
+		ALBEDO_UNTEXTURED,
+		ALBEDO_STANDARD,
+		ALBEDO_DEFAULT,
+		ALBEDO_SOURCE_MAX,
+	};
 	uint32_t albedo_sources[ALBEDO_SOURCE_MAX] = {};
 	uint32_t reported_albedo_sources[ALBEDO_SOURCE_MAX] = {};
 	HashSet<RID> albedo_fallback_warned;
