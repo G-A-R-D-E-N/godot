@@ -2466,13 +2466,13 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 		{
 			Projection ortho_camera;
-			real_t half_x = (x_max_cam - x_min_cam) * 0.5;
-			real_t half_y = (y_max_cam - y_min_cam) * 0.5;
+			real_t dx = x_max_cam - x_min_cam;
+			real_t dy = y_max_cam - y_min_cam;
+			real_t half_x = MAX(dx * 0.5, CMP_EPSILON);
+			real_t half_y = MAX(dy * 0.5, CMP_EPSILON);
 
 			ortho_camera.set_orthogonal(-half_x, half_x, -half_y, half_y, 0, (z_max - z_min_cam));
 
-			real_t dx = x_max_cam - x_min_cam;
-			real_t dy = y_max_cam - y_min_cam;
 			Vector2 uv_scale(dx > CMP_EPSILON ? 1.0 / dx : 0.0, dy > CMP_EPSILON ? 1.0 / dy : 0.0);
 
 			Transform3D ortho_transform;
