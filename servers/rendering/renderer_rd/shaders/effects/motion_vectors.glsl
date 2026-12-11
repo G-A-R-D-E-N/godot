@@ -69,7 +69,7 @@ void main() {
 	vec2 cell_pos_delta_uv = cell_pos_uv - cell_pos_previous_uv;
 	bool motion_active = length(cell_pos_delta_uv) > epsilon;
 	vec3 color;
-	if (any(isnan(cell_pos_delta_uv))) {
+	if (any(isnan(cell_pos_delta_uv)) || all(greaterThanEqual(cell_pos_velocity, vec2(2.0f)))) {
 		color = nan_color;
 	} else if (motion_active) {
 		color = active_color;
