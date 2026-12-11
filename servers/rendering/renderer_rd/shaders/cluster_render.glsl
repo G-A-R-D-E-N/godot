@@ -119,8 +119,8 @@ void main() {
 
 	//find the current element in the depth usage list and mark the current depth as used
 	float unit_depth = depth_interp * state.inv_z_far;
-
-	uint z_bit = clamp(uint(floor(unit_depth * 32.0)), 0, 31);
+	float safe_depth = isnan(unit_depth) ? 0.0 : clamp(unit_depth, 0.0, 1.0);
+	uint z_bit = uint(clamp(floor(safe_depth * 32.0), 0.0, 31.0));
 
 	uint z_write_offset = cluster_offset + state.cluster_depth_offset + element_index;
 	uint z_write_bit = 1 << z_bit;
