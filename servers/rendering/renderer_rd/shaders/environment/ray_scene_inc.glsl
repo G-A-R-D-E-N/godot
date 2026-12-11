@@ -175,12 +175,12 @@ layout(set = RAY_SCENE_SET, binding = 6, std140) uniform RaySceneData {
 }
 ray_scene;
 
-layout(set = RAY_SCENE_SET, binding = 17, std430) restrict buffer RaySceneSharcResolved {
+layout(set = RAY_SCENE_SET, binding = 17, std430) coherent restrict buffer RaySceneSharcResolved {
 	SharcResolvedEntry entries[];
 }
 ray_scene_sharc_resolved;
 
-layout(set = RAY_SCENE_SET, binding = 18, std430) restrict buffer RaySceneSharcAccum {
+layout(set = RAY_SCENE_SET, binding = 18, std430) coherent restrict buffer RaySceneSharcAccum {
 	SharcAccumEntry entries[];
 }
 ray_scene_sharc_accum;

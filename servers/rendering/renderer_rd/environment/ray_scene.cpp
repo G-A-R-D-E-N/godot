@@ -2805,10 +2805,11 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	_update_light_grid();
 	sharc_cache.sync_settings();
 	if (sharc_cache.is_enabled()) {
-		if (sharc_frame_index == 0) {
+		sharc_cache.resolve(sharc_frame_index);
+		if (++sharc_frame_index == 0) {
+			sharc_frame_index = 1;
 			sharc_cache.request_clear();
 		}
-		sharc_cache.resolve(sharc_frame_index++);
 	}
 	if (accel) {
 		_hw_update(primitives, rebuilt);

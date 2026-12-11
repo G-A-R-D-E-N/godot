@@ -20,12 +20,12 @@ layout(push_constant, std430) uniform Params {
 }
 params;
 
-layout(set = 0, binding = 0, std430) restrict buffer SharcResolvedBuffer {
+layout(set = 0, binding = 0, std430) coherent restrict buffer SharcResolvedBuffer {
 	SharcResolvedEntry entries[];
 }
 sharc_resolved;
 
-layout(set = 0, binding = 1, std430) restrict buffer SharcAccumBuffer {
+layout(set = 0, binding = 1, std430) coherent restrict buffer SharcAccumBuffer {
 	SharcAccumEntry entries[];
 }
 sharc_accum;
