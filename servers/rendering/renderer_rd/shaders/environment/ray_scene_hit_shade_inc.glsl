@@ -33,6 +33,7 @@ vec4 shade_hit(vec3 p_origin, vec3 p_direction, RaySceneHit hit, uint p_seed) {
 		normal = -normal;
 	}
 	vec3 position = p_origin + p_direction * hit.t;
+#ifndef RAY_SCENE_REPLAY
 	if (ray_scene.sharc_capacity > 0u) {
 		bool sharc_refresh = (((p_seed ^ (ray_scene.sharc_frame * 0x9e3779b9u)) & 3u) == 0u);
 		if (!sharc_refresh) {
@@ -43,6 +44,7 @@ vec4 shade_hit(vec3 p_origin, vec3 p_direction, RaySceneHit hit, uint p_seed) {
 			}
 		}
 	}
+#endif
 	float bias = 0.01 + hit.t * 0.001;
 	vec3 irradiance = gi_hit_direct_light(position, normal, bias, RAY_SCENE_SHADE_MAX_DISTANCE, p_seed);
 	if (RAY_SCENE_SHADE_BOUNCE_ENERGY > 0.0) {

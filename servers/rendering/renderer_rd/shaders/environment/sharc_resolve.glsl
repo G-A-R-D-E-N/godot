@@ -49,17 +49,23 @@ void main() {
 	}
 
 	SharcResolvedEntry cur = sharc_resolved.entries[idx];
-	bool occupied = (cur.key_frame.x != 0u) || (cur.key_frame.y != 0u);
+	if (cur.key_frame.x == SHARC_KEY_RESERVED) {
+		sharc_resolved.entries[idx].radiance_samples = vec4(0.0);
+		sharc_resolved.entries[idx].key_frame = uvec4(0u);
+		return;
+	}
+	bool occupied = cur.key_frame.x != SHARC_KEY_EMPTY;
 	if (!occupied) {
 		return;
 	}
 
 	if (acc.count > 0u) {
-		float inv_scale = 1.0 / (SHARC_FIXED_SCALE * float(acc.count));
-		vec3 frame_rad = vec3(float(acc.r), float(acc.g), float(acc.b)) * inv_scale;
+		uint clamped_count = min(acc.count, SHARC_MAX_ACCUM_SAMPLES);
+		float inv_scale = 1.0 / (SHARC_FIXED_SCALE * float(clamped_count));
+		vec3 frame_rad = clamp(vec3(float(acc.r), float(acc.g), float(acc.b)) * inv_scale, vec3(0.0), vec3(SHARC_MAX_RADIANCE));
 		float prev_samples = max(cur.radiance_samples.a, 0.0);
-		float next_samples = min(prev_samples + float(acc.count), params.max_history);
-		float alpha = prev_samples <= 0.0 ? 1.0 : max(float(acc.count) / max(next_samples, 1.0), params.min_blend);
+		float next_samples = min(prev_samples + float(clamped_count), params.max_history);
+		float alpha = prev_samples <= 0.0 ? 1.0 : max(float(clamped_count) / max(next_samples, 1.0), params.min_blend);
 		vec3 blended = mix(cur.radiance_samples.rgb, frame_rad, clamp(alpha, 0.0, 1.0));
 		sharc_resolved.entries[idx].radiance_samples = vec4(blended, next_samples);
 		sharc_resolved.entries[idx].key_frame.z = params.frame_index;

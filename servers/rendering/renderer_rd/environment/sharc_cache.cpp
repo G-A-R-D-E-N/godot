@@ -242,12 +242,14 @@ void SharcCache::resolve(uint32_t p_frame_index) {
 	push.max_history = 32.0f;
 	push.min_blend = 0.08f;
 
+	rd->barrier(RD::BARRIER_MASK_COMPUTE, RD::BARRIER_MASK_COMPUTE);
 	RD::ComputeListID compute_list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(compute_list, resolve_pipeline);
 	rd->compute_list_bind_uniform_set(compute_list, resolve_uniform_set, 0);
 	rd->compute_list_set_push_constant(compute_list, &push, sizeof(PushConstant));
 	rd->compute_list_dispatch(compute_list, (allocated_capacity + 63u) / 64u, 1, 1);
 	rd->compute_list_end();
+	rd->barrier(RD::BARRIER_MASK_COMPUTE, RD::BARRIER_MASK_COMPUTE);
 
 	pending_clear = false;
 }

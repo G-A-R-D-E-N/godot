@@ -2262,6 +2262,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	_backend_tick();
 	const bool rtgi_on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/rtgi/enabled");
 	if (!_settings_need() && !rtgi_on && !feed_on && !feed_was_on) {
+		sharc_cache.sync_settings();
 		return;
 	}
 	const bool alpha_on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/alpha_test");
@@ -2612,7 +2613,11 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		scene_signature = GISceneTracker::add_instance(scene_signature, scene_hash);
 	}
 	scene_signature = alpha_scene_signature(scene_signature, alpha_enabled);
-	GIEpochs::get_singleton()->apply(scene_tracker.update(scene_signature, scene_members));
+	const GISceneTracker::Change scene_change = scene_tracker.update(scene_signature, scene_members);
+	GIEpochs::get_singleton()->apply(scene_change);
+	if (scene_change.world) {
+		sharc_cache.request_clear();
+	}
 	if (alpha_enabled) {
 		_print_alpha();
 	}

@@ -3,8 +3,11 @@
 
 #define SHARC_FIXED_SCALE 1024.0
 #define SHARC_MAX_RADIANCE 64.0
+#define SHARC_MAX_ACCUM_SAMPLES 65535u
 #define SHARC_PROBE_STEPS 4u
 #define SHARC_MAX_LOD 7u
+#define SHARC_KEY_EMPTY 0u
+#define SHARC_KEY_RESERVED 0xFFFFFFFFu
 
 struct SharcResolvedEntry {
 	vec4 radiance_samples;
@@ -47,11 +50,14 @@ uvec2 sharc_spatial_key(vec3 p_world_pos, vec3 p_normal, vec3 p_camera_pos, floa
 	ivec3 cell = ivec3(floor(p_world_pos / cell_size));
 	uint nb = sharc_normal_bucket(p_normal);
 
-	uint hx = sharc_hash32(uint(cell.x) * 0x9e3779b1u ^ uint(cell.y) * 0x85ebca77u);
-	uint hy = sharc_hash32(uint(cell.z) * 0xc2b2ae3du ^ (lod * 0x27d4eb2fu) ^ (nb * 0x165667b1u));
-	uint k0 = sharc_hash32(hx ^ (hy * 0x9e3779b9u));
-	uint k1 = sharc_hash32(hy ^ (hx * 0x85ebca6bu) ^ 0xa5a5a5a5u);
-	if (k0 == 0u) {
+	uint ux = sharc_hash32(uint(cell.x) ^ 0x9e3779b1u);
+	uint uy = sharc_hash32(uint(cell.y) ^ 0x85ebca77u);
+	uint uz = sharc_hash32(uint(cell.z) ^ 0xc2b2ae3du);
+	uint ul = sharc_hash32(lod ^ (nb << 8u) ^ 0x27d4eb2fu);
+
+	uint k0 = sharc_hash32(ux ^ sharc_hash32(uy + 0x165667b1u) ^ sharc_hash32(uz + 0xd3a2646cu) ^ ul);
+	uint k1 = sharc_hash32((ux * 0x85ebca6bu) ^ sharc_hash32(uy ^ 0xa5a5a5a5u) ^ sharc_hash32(uz * 0x27d4eb2fu) ^ sharc_hash32(ul + 0x9e3779b9u));
+	if (k0 == SHARC_KEY_EMPTY || k0 == SHARC_KEY_RESERVED) {
 		k0 = 1u;
 	}
 	return uvec2(k0, k1);
