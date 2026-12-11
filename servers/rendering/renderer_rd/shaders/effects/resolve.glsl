@@ -180,7 +180,7 @@ void main() {
 			min_f1 = freq1.w;
 		}
 
-		best_index = min_f0 < min_f1 ? best_index0 : best_index1;
+		best_index = min_f1 < min_f0 ? best_index1 : best_index0;
 	}
 
 #else
