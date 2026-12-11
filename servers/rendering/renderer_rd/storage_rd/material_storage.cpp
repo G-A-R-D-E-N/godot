@@ -658,6 +658,10 @@ bool MaterialStorage::ShaderData::blends_additively() const {
 	return false;
 }
 
+bool MaterialStorage::ShaderData::uses_alpha_discard() const {
+	return false;
+}
+
 RD::PipelineColorBlendState::Attachment MaterialStorage::ShaderData::blend_mode_to_blend_attachment(BlendMode p_mode) {
 	RD::PipelineColorBlendState::Attachment attachment;
 
