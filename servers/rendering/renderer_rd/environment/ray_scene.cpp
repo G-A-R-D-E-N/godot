@@ -108,6 +108,7 @@ RayScene::RayScene() {
 
 RayScene::~RayScene() {
 	_print_tlas_rebuilds(true);
+	sharc_cache.release();
 	_hw_free();
 	RID *owned[] = { &blas_node_buffer, &triangle_buffer, &instance_buffer, &tlas_node_buffer, &material_buffer, &light_buffer, &scene_data_buffer, &light_grid_offset_buffer, &light_grid_entry_buffer, &triangle_uv_buffer, &triangle_emitter_buffer, &emission_dummy, &room_grid_dummy };
 	for (RID *rid : owned) {
@@ -2794,6 +2795,13 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		RD::get_singleton()->buffer_update(light_buffer, 0, lights.size() * sizeof(Light), lights.ptr());
 	}
 	_update_light_grid();
+	sharc_cache.sync_settings();
+	if (sharc_cache.is_enabled()) {
+		if (rebuilt) {
+			sharc_cache.request_clear();
+		}
+		sharc_cache.resolve(sharc_frame_index++);
+	}
 	if (accel) {
 		_hw_update(primitives, rebuilt);
 	}

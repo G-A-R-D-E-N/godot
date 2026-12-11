@@ -45,6 +45,7 @@
 #include "core/templates/safe_refcount.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/environment/ray_scene_alpha.h"
+#include "servers/rendering/renderer_rd/environment/sharc_cache.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -790,7 +791,14 @@ public:
 	uint64_t get_alpha_change_serial() const { return alpha_store.get_change_serial(); }
 	RID get_alpha_layer_texture() const { return alpha_store.get_layer_texture(); }
 	const RayAlphaStore &get_alpha_store() const { return alpha_store; }
+	SharcCache &get_sharc_cache() { return sharc_cache; }
+	const SharcCache &get_sharc_cache() const { return sharc_cache; }
 
+private:
+	SharcCache sharc_cache;
+	uint32_t sharc_frame_index = 1;
+
+public:
 	RayScene();
 	~RayScene();
 };
