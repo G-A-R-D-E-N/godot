@@ -2800,7 +2800,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	_update_light_grid();
 	sharc_cache.sync_settings();
 	if (sharc_cache.is_enabled()) {
-		if (rebuilt) {
+		if (sharc_frame_index == 0) {
 			sharc_cache.request_clear();
 		}
 		sharc_cache.resolve(sharc_frame_index++);
