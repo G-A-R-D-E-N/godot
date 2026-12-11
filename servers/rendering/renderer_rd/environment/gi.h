@@ -473,6 +473,12 @@ public:
 
 		virtual void configure(RenderSceneBuffersRD *p_render_buffers) override {}
 		virtual void free_data() override;
+
+		~RenderBuffersGI() {
+			if (RenderingDevice::get_singleton()) {
+				free_data();
+			}
+		}
 	};
 
 	/* VOXEL GI API */
