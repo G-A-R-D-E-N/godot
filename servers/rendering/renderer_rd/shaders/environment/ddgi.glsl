@@ -95,8 +95,12 @@ float probe_shift_keep(ProbeRef p_probe) {
 	if ((p_probe.state != DDGI_STATE_ACTIVE && p_probe.state != DDGI_STATE_IDLE) || p_probe.stats.z < DDGI_SHIFT_WARMUP) {
 		return 1.0;
 	}
-	float sigma = max(unpackHalf2x16(p_probe.stats.y).y, DDGI_SHIFT_NOISE_FLOOR) * sqrt((1.0 - DDGI_SHIFT_DECAY) / (1.0 + DDGI_SHIFT_DECAY));
-	float excess = max(abs(unpackHalf2x16(p_probe.stats.y).x) / sigma - DDGI_SHIFT_START, 0.0) / DDGI_SHIFT_SCALE;
+	vec2 stats_xy = unpackHalf2x16(p_probe.stats.y);
+	if (any(isnan(stats_xy)) || any(isinf(stats_xy))) {
+		return 1.0;
+	}
+	float sigma = max(stats_xy.y, DDGI_SHIFT_NOISE_FLOOR) * sqrt((1.0 - DDGI_SHIFT_DECAY) / (1.0 + DDGI_SHIFT_DECAY));
+	float excess = max(abs(stats_xy.x) / sigma - DDGI_SHIFT_START, 0.0) / DDGI_SHIFT_SCALE;
 	return 1.0 / (1.0 + excess * excess);
 }
 
@@ -158,22 +162,23 @@ void main() {
 		float weight_sum = 0.0;
 		for (uint r = 0; r < ddgi.rays_per_probe; r++) {
 			vec4 ray = ray_values[r];
-			if (ray.a < 0.0) {
+			if (ray.a < 0.0 || any(isnan(ray)) || any(isinf(ray))) {
 				continue;
 			}
 			float weight = max(0.0, dot(direction, ray_directions[r]));
-			sum += weight * ray.rgb;
+			sum += weight * clamp(ray.rgb, vec3(0.0), vec3(65000.0));
 			weight_sum += weight;
 		}
-		vec3 result = weight_sum > 0.0 ? sum / weight_sum : vec3(0.0);
+		vec3 result = weight_sum > 0.0 ? clamp(sum / weight_sum, vec3(0.0), vec3(65000.0)) : vec3(0.0);
 		vec4 previous = imageLoad(irradiance_image, ivec3(tile_origin + texel + 1, int(probe.level)));
-		float hysteresis = probe_hysteresis(probe);
+		bool prev_valid = !any(isnan(previous)) && !any(isinf(previous));
+		float hysteresis = prev_valid ? probe_hysteresis(probe) : 0.0;
 		float updates = hysteresis > 0.0 ? previous.a : 0.0;
 		hysteresis = min(hysteresis * keep, updates / (updates + 1.0));
-		if (max3(abs(result - previous.rgb)) > ddgi.change_threshold * max(max3(previous.rgb), max3(result))) {
+		if (hysteresis > 0.0 && max3(abs(result - previous.rgb)) > ddgi.change_threshold * max(max3(previous.rgb), max3(result))) {
 			hysteresis *= 0.5;
 		}
-		tile[texel.y][texel.x] = vec4(mix(result, previous.rgb, hysteresis), min(updates + 1.0, DDGI_MAX_UPDATES));
+		tile[texel.y][texel.x] = vec4(hysteresis > 0.0 ? mix(result, previous.rgb, hysteresis) : result, min(updates + 1.0, DDGI_MAX_UPDATES));
 	}
 	barrier();
 
@@ -187,31 +192,35 @@ void main() {
 		vec3 moment_b = vec3(0.0);
 		float count = 0.0;
 		for (uint r = 0; r < ddgi.rays_per_probe; r++) {
-			if (ray_values[r].a < 0.0) {
+			vec4 ray = ray_values[r];
+			if (ray.a < 0.0 || any(isnan(ray)) || any(isinf(ray))) {
 				continue;
 			}
-			sum += ray_values[r].rgb;
-			moment_r += ray_values[r].r * ray_directions[r];
-			moment_g += ray_values[r].g * ray_directions[r];
-			moment_b += ray_values[r].b * ray_directions[r];
+			vec3 ray_rgb = clamp(ray.rgb, vec3(0.0), vec3(65000.0));
+			sum += ray_rgb;
+			moment_r += ray_rgb.r * ray_directions[r];
+			moment_g += ray_rgb.g * ray_directions[r];
+			moment_b += ray_rgb.b * ray_directions[r];
 			count += 1.0;
 		}
-		vec3 result = count > 0.0 ? sum / count : vec3(0.0);
+		vec3 result = count > 0.0 ? clamp(sum / count, vec3(0.0), vec3(65000.0)) : vec3(0.0);
 		ivec3 mean_texel = ddgi_probe_texel(probe.level, probe.slot);
 		vec3 previous = imageLoad(mean_image, mean_texel).rgb;
-		float hysteresis = probe_hysteresis(probe);
+		bool prev_valid = !any(isnan(previous)) && !any(isinf(previous));
+		float hysteresis = prev_valid ? probe_hysteresis(probe) : 0.0;
 		float updates = hysteresis > 0.0 ? tile[0][0].a - 1.0 : 0.0;
 		hysteresis = min(hysteresis * keep, updates / (updates + 1.0));
-		if (max3(abs(result - previous)) > ddgi.change_threshold * max(max3(previous), max3(result))) {
+		if (hysteresis > 0.0 && max3(abs(result - previous)) > ddgi.change_threshold * max(max3(previous), max3(result))) {
 			hysteresis *= 0.5;
 		}
-		imageStore(mean_image, mean_texel, vec4(mix(result, previous, hysteresis), 1.0));
+		imageStore(mean_image, mean_texel, vec4(hysteresis > 0.0 ? mix(result, previous, hysteresis) : result, 1.0));
 		vec3 moments[3] = vec3[3](moment_r, moment_g, moment_b);
 		for (uint c = 0u; c < 3u; c++) {
 			ivec3 moment_texel = ddgi_moment_texel(probe.level, probe.slot, c);
-			vec3 moment = count > 0.0 ? moments[c] / count : vec3(0.0);
+			vec3 moment = count > 0.0 ? clamp(moments[c] / count, vec3(-65000.0), vec3(65000.0)) : vec3(0.0);
 			vec3 previous_moment = imageLoad(moment_image, moment_texel).xyz;
-			imageStore(moment_image, moment_texel, vec4(mix(moment, previous_moment, hysteresis), 0.0));
+			bool prev_moment_valid = !any(isnan(previous_moment)) && !any(isinf(previous_moment));
+			imageStore(moment_image, moment_texel, vec4(hysteresis > 0.0 && prev_moment_valid ? mix(moment, previous_moment, hysteresis) : moment, 0.0));
 		}
 	}
 }
@@ -238,6 +247,9 @@ void main() {
 		float weight_sum = 0.0;
 		for (uint r = 0; r < ddgi.rays_per_probe; r++) {
 			float hit = ray_values[r].a;
+			if (isnan(hit) || isinf(hit)) {
+				continue;
+			}
 			float distance = min(hit < 0.0 ? -hit * 0.2 : hit, max_distance);
 			float weight = pow(max(0.0, dot(direction, ray_directions[r])), DDGI_DISTANCE_SHARPNESS);
 			sum += weight * vec2(distance, distance * distance);
@@ -245,8 +257,9 @@ void main() {
 		}
 		vec2 result = weight_sum > 0.0 ? sum / weight_sum : vec2(max_distance, max_distance * max_distance);
 		vec2 previous = imageLoad(distance_image, ivec3(tile_origin + texel + 1, int(probe.level))).xy;
-		float hysteresis = probe_hysteresis(probe) * keep;
-		if (abs(result.x - previous.x) > DDGI_CHANGE_THRESHOLD * spacing) {
+		bool prev_valid = !any(isnan(previous)) && !any(isinf(previous));
+		float hysteresis = prev_valid ? probe_hysteresis(probe) * keep : 0.0;
+		if (hysteresis > 0.0 && abs(result.x - previous.x) > DDGI_CHANGE_THRESHOLD * spacing) {
 			hysteresis *= 0.5;
 		}
 		tile[texel.y][texel.x] = hysteresis > 0.0 ? mix(result, previous, hysteresis) : result;
@@ -272,6 +285,7 @@ void main() {
 	vec3 offset = probe.state == DDGI_STATE_NONE ? vec3(0.0) : ddgi_offset(probe.data);
 
 	uint backfaces = 0;
+	uint front_rays = 0u;
 	float closest_front = 1e20;
 	float closest_back = 1e20;
 	float farthest_front = 0.0;
@@ -284,7 +298,10 @@ void main() {
 	for (uint r = 0; r < ddgi.rays_per_probe; r++) {
 		vec4 ray = imageLoad(ray_image, ivec2(r, list_index));
 		float hit = imageLoad(ray_image, ivec2(ddgi.rays_per_probe + r, list_index)).a;
-		if (ray.a >= 0.0) {
+		if (isnan(hit) || isinf(hit)) {
+			continue;
+		}
+		if (ray.a >= 0.0 && !isnan(ray.a) && !isinf(ray.a)) {
 			closest_surface = min(closest_surface, ray.a);
 		}
 		vec3 direction = ddgi_ray_direction(r);
@@ -295,9 +312,14 @@ void main() {
 				closest_back_direction = direction;
 			}
 		} else {
-			float value = log(max(dot(ray.rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0) + DDGI_LOG_EPSILON);
+			if (any(isnan(ray.rgb)) || any(isinf(ray.rgb))) {
+				continue;
+			}
+			vec3 ray_rgb = clamp(ray.rgb, vec3(0.0), vec3(65000.0));
+			float value = log(max(dot(ray_rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0) + DDGI_LOG_EPSILON);
 			log_sum += value;
 			log_square_sum += value * value;
+			front_rays++;
 			if (hit < closest_front) {
 				closest_front = hit;
 				closest_front_direction = direction;
@@ -322,17 +344,23 @@ void main() {
 		offset = moved;
 	}
 
-	float front_count = max(float(ddgi.rays_per_probe - backfaces), 1.0);
+	float front_count = max(float(front_rays), 1.0);
 	float log_mean = log_sum / front_count;
 	float log_variance = max(log_square_sum / front_count - log_mean * log_mean, 0.0);
 	float innovation = 0.0;
 	uint updates = probe.state == DDGI_STATE_NONE ? 0u : probe.stats.z;
 	if (probe.state == DDGI_STATE_ACTIVE || probe.state == DDGI_STATE_IDLE) {
 		float previous_mean = uintBitsToFloat(probe.stats.x);
-		if (updates >= DDGI_SHIFT_WARMUP) {
-			innovation = mix(log_mean - previous_mean, unpackHalf2x16(probe.stats.y).x, DDGI_SHIFT_DECAY);
+		if (!isnan(previous_mean) && !isinf(previous_mean)) {
+			if (updates >= DDGI_SHIFT_WARMUP) {
+				float prev_innov = unpackHalf2x16(probe.stats.y).x;
+				if (isnan(prev_innov) || isinf(prev_innov)) {
+					prev_innov = 0.0;
+				}
+				innovation = mix(log_mean - previous_mean, prev_innov, DDGI_SHIFT_DECAY);
+			}
+			log_mean = mix(log_mean, previous_mean, min(ddgi.hysteresis * probe_shift_keep(probe), float(updates) / (float(updates) + 1.0)));
 		}
-		log_mean = mix(log_mean, previous_mean, min(ddgi.hysteresis * probe_shift_keep(probe), float(updates) / (float(updates) + 1.0)));
 	}
 	uint state = DDGI_STATE_ACTIVE;
 	if (inside) {

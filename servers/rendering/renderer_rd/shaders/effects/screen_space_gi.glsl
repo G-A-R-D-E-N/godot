@@ -160,6 +160,18 @@ float luminance(vec3 p_color) {
 	return dot(p_color, vec3(0.2126, 0.7152, 0.0722));
 }
 
+vec3 ssgi_safe_normalize(vec3 p_v, vec3 p_fallback) {
+	float len2 = dot(p_v, p_v);
+	return len2 > 1e-12 ? p_v * inversesqrt(len2) : p_fallback;
+}
+
+vec4 ssgi_sanitize_rgba(vec4 p_v) {
+	if (any(isnan(p_v)) || any(isinf(p_v))) {
+		return vec4(0.0);
+	}
+	return vec4(clamp(p_v.rgb, vec3(0.0), vec3(65504.0)), clamp(p_v.a, 0.0, 1.0));
+}
+
 #ifdef MODE_TRACE
 
 vec2 compute_cell_count(int level) {
@@ -319,14 +331,14 @@ void main() {
 	}
 
 	vec3 origin = compute_view_pos(screen_pos);
-	vec3 normal = normalize(texelFetch(source_normal_roughness, pixel_pos, 0).xyz * 2.0 - 1.0);
-	vec3 geom_normal = normalize(compute_geometric_normal(pixel_pos, screen_pos.z, origin, 0.5));
+	vec3 normal = ssgi_safe_normalize(texelFetch(source_normal_roughness, pixel_pos, 0).xyz * 2.0 - 1.0, vec3(0.0, 0.0, 1.0));
+	vec3 geom_normal = ssgi_safe_normalize(compute_geometric_normal(pixel_pos, screen_pos.z, origin, 0.5), normal);
 	float view_depth = params.orthogonal ? 1.0 : max(-origin.z, 1e-3);
 	vec3 pos = origin + geom_normal * max(view_depth * 0.002, 0.005);
 	vec3 ray_screen_pos = compute_screen_pos(pos);
 	vec2 source_size = vec2(textureSize(source_color, 0));
 
-	vec3 tangent = normalize(cross(abs(normal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), normal));
+	vec3 tangent = ssgi_safe_normalize(cross(abs(normal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), normal), vec3(1.0, 0.0, 0.0));
 	vec3 bitangent = cross(normal, tangent);
 
 	for (int r = 0; r < params.rays; r++) {
@@ -357,7 +369,7 @@ void main() {
 			if (hit_depth != 0.0) {
 				vec3 cur_pos = compute_view_pos(hit_screen_pos);
 				vec3 hit_pos = compute_view_pos(vec3(hit_screen_pos.xy, hit_depth));
-				vec3 hit_normal = normalize(texelFetch(source_normal_roughness, hit_pixel, 0).xyz * 2.0 - 1.0);
+				vec3 hit_normal = ssgi_safe_normalize(texelFetch(source_normal_roughness, hit_pixel, 0).xyz * 2.0 - 1.0, -ray_dir);
 
 				float confidence = all(lessThan(abs(hit_screen_pos.xy - screen_pos.xy) * params.screen_size, vec2(1.0))) ? 0.0 : 1.0;
 				confidence *= smoothstep(0.0, 0.1, dot(hit_normal, -ray_dir));
@@ -379,7 +391,16 @@ void main() {
 						float expected_depth = params.orthogonal ? -(scene_data.cur_to_prev * vec4(hit_pos, 1.0)).z : -hit_pos.z;
 						valid = source_sample_valid(source_color, hit_reprojected, expected_depth, source_size);
 					}
-					radiance = valid ? vec4(textureLod(source_color, previous_uv, params.source_mip).rgb, confidence) : vec4(0.0, 0.0, 0.0, STATE_DISOCCLUDED);
+					if (!valid) {
+						radiance = vec4(0.0, 0.0, 0.0, STATE_DISOCCLUDED);
+					} else {
+						vec3 sampled = textureLod(source_color, previous_uv, params.source_mip).rgb;
+						if (any(isnan(sampled)) || any(isinf(sampled))) {
+							radiance = vec4(0.0, 0.0, 0.0, STATE_DISOCCLUDED);
+						} else {
+							radiance = vec4(clamp(sampled, vec3(0.0), vec3(65504.0)), confidence);
+						}
+					}
 				}
 			} else {
 				radiance = vec4(0.0, 0.0, 0.0, STATE_OPEN);
@@ -452,7 +473,7 @@ void main() {
 	if (depth != 0.0) {
 		vec2 uv = (vec2(pixel_pos) + 0.5) / vec2(params.screen_size);
 		vec3 pos = compute_view_pos(vec3(uv, depth));
-		vec3 normal = normalize(texelFetch(source_normal_roughness, pixel_pos, 0).xyz * 2.0 - 1.0);
+		vec3 normal = ssgi_safe_normalize(texelFetch(source_normal_roughness, pixel_pos, 0).xyz * 2.0 - 1.0, vec3(0.0, 0.0, 1.0));
 		float view_depth = params.orthogonal ? 1.0 : max(-pos.z, 1e-3);
 		float exposure_scale = params.exposure / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
 
@@ -490,7 +511,7 @@ void main() {
 				continue;
 			}
 			vec3 trace_origin = compute_view_pos(vec3((vec2(trace_pixel) + 0.5) / vec2(params.trace_size), trace_depth));
-			vec3 trace_normal = normalize(texelFetch(source_normal_roughness_trace, trace_pixel, 0).xyz * 2.0 - 1.0);
+			vec3 trace_normal = ssgi_safe_normalize(texelFetch(source_normal_roughness_trace, trace_pixel, 0).xyz * 2.0 - 1.0, normal);
 			float plane_distance = abs(dot(normal, trace_origin - pos)) / view_depth;
 			float geometry = (1.0 - smoothstep(0.005, 0.03, plane_distance)) * pow(clamp(dot(normal, trace_normal), 0.0, 1.0), 8.0);
 			if (geometry <= 0.0) {
@@ -499,13 +520,21 @@ void main() {
 
 			for (int r = 0; r < params.rays; r++) {
 				vec4 hit = texelFetch(ray_hit, ivec2(trace_pixel.x + r * params.trace_size.x, trace_pixel.y), 0);
-				if (hit.w <= 0.0) {
+				if (hit.w <= 0.0 || any(isnan(hit)) || any(isinf(hit))) {
 					continue;
 				}
 				vec4 radiance = texelFetch(ray_radiance, ivec2(trace_pixel.x + r * params.trace_size.x, trace_pixel.y), 0);
-				radiance.rgb = min(radiance.rgb, vec3(65504.0));
+				if (any(isnan(radiance)) || any(isinf(radiance))) {
+					continue;
+				}
+				radiance.rgb = clamp(radiance.rgb, vec3(0.0), vec3(65504.0));
 				vec3 hit_point = trace_origin + hit.xyz;
-				vec3 light = normalize(hit_point - pos);
+				vec3 to_hit = hit_point - pos;
+				float to_hit_len2 = dot(to_hit, to_hit);
+				if (to_hit_len2 <= 1e-12) {
+					continue;
+				}
+				vec3 light = to_hit * inversesqrt(to_hit_len2);
 				float n_dot_l = dot(normal, light);
 				if (n_dot_l <= 0.0) {
 					continue;
@@ -561,7 +590,7 @@ bool find_history(vec2 p_uv, float p_depth, vec3 p_normal, vec3 p_pos, out vec2 
 		vec2 previous_size = vec2(textureSize(source_previous, 0));
 		vec2 gather_uv = (floor(r_history_uv * previous_size - 0.5) + 1.0) / previous_size;
 		vec4 previous_depths = textureGather(source_previous, gather_uv, 3);
-		vec3 previous_normal = normalize(mat3(scene_data.cur_to_prev) * p_normal);
+		vec3 previous_normal = ssgi_safe_normalize(mat3(scene_data.cur_to_prev) * p_normal, p_normal);
 		vec3 previous_pos = (scene_data.cur_to_prev * vec4(p_pos, 1.0)).xyz;
 		history_found = false;
 		for (int i = 0; i < 4; i++) {
@@ -589,20 +618,23 @@ void main() {
 		return;
 	}
 
-	vec4 current = texelFetch(resolved, pixel_pos, 0);
+	vec4 current = ssgi_sanitize_rgba(texelFetch(resolved, pixel_pos, 0));
 	float depth = texelFetch(source_depth, pixel_pos, 0).x;
 	if (!params.history_valid || depth == 0.0 || texelFetch(resolved_info, pixel_pos, 0).x < 0.0) {
 		imageStore(output_color, pixel_pos, current);
 		return;
 	}
 
-	vec3 normal = normalize(texelFetch(source_normal_roughness, pixel_pos, 0).xyz * 2.0 - 1.0);
+	vec3 normal = ssgi_safe_normalize(texelFetch(source_normal_roughness, pixel_pos, 0).xyz * 2.0 - 1.0, vec3(0.0, 0.0, 1.0));
 	vec2 uv = (vec2(pixel_pos) + 0.5) / vec2(params.screen_size);
 	vec2 history_uv;
 	vec4 result = current;
 	if (find_history(uv, depth, normal, compute_view_pos(vec3(uv, depth)), history_uv)) {
 		float blend = max(1.0 / (read_history_length(history_uv) + 1.0), FAST_BLEND);
-		result = mix(textureLod(history, history_uv, 0.0), current, blend);
+		vec4 prev_fast = textureLod(history, history_uv, 0.0);
+		if (!any(isnan(prev_fast)) && !any(isinf(prev_fast))) {
+			result = mix(prev_fast, current, blend);
+		}
 	}
 	imageStore(output_color, pixel_pos, result);
 }
