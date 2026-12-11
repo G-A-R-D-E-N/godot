@@ -3275,8 +3275,12 @@ void fragment_shader(in SceneData scene_data) {
 					} else { //no soft shadows
 
 						uint shadow_dir_count = 0u;
+						uint shadow_idx = 0u;
 						for (uint j = 0u; j < 8u && j < scene_data.directional_light_count; j++) {
 							if (directional_lights.data[j].shadow_opacity > 0.001) {
+								if (j == i) {
+									shadow_idx = shadow_dir_count;
+								}
 								shadow_dir_count++;
 							}
 						}
@@ -3290,6 +3294,7 @@ void fragment_shader(in SceneData scene_data) {
 							}
 						}
 						vec2 pcf_atlas_size = vec2(1.0 / float(dir_split_h), 1.0 / float(dir_split_v));
+						vec2 pcf_light_min = vec2(float(shadow_idx % dir_split_h), float(shadow_idx / dir_split_h)) * pcf_atlas_size;
 						vec4 split_ends = directional_lights.data[i].shadow_split_offsets;
 
 						vec4 pssm_coord;
@@ -3335,7 +3340,7 @@ void fragment_shader(in SceneData scene_data) {
 
 						pssm_coord /= pssm_coord.w;
 
-						vec4 uv_bounds = directional_shadow_pcf_bounds(pssm_coord.xy, split_ends, cascade, pcf_atlas_size, scene_data.directional_shadow_pixel_size);
+						vec4 uv_bounds = directional_shadow_pcf_bounds(pcf_light_min, split_ends, cascade, pcf_atlas_size, scene_data.directional_shadow_pixel_size);
 						shadow = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor + (1.0 - blur_factor) * float(directional_lights.data[i].blend_splits)), pssm_coord, uv_bounds, scene_data.taa_frame_count);
 
 						if (directional_lights.data[i].blend_splits) {
@@ -3375,7 +3380,7 @@ void fragment_shader(in SceneData scene_data) {
 							if (pssm_blend > 0.0) {
 								pssm_coord /= pssm_coord.w;
 
-								vec4 uv_bounds2 = directional_shadow_pcf_bounds(pssm_coord.xy, split_ends, cascade2, pcf_atlas_size, scene_data.directional_shadow_pixel_size);
+								vec4 uv_bounds2 = directional_shadow_pcf_bounds(pcf_light_min, split_ends, cascade2, pcf_atlas_size, scene_data.directional_shadow_pixel_size);
 								float shadow2 = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor2 + (1.0 - blur_factor2) * float(directional_lights.data[i].blend_splits)), pssm_coord, uv_bounds2, scene_data.taa_frame_count);
 								shadow = mix(shadow, shadow2, pssm_blend);
 							}

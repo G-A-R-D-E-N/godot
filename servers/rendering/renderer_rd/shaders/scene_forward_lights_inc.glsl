@@ -314,8 +314,7 @@ float quick_hash(vec2 pos) {
 	return fract(magic.z * fract(dot(pos, magic.xy)));
 }
 
-vec4 directional_shadow_pcf_bounds(vec2 pssm_uv, vec4 split_ends, uint cascade, vec2 light_atlas_size, vec2 texel) {
-	vec2 light_min = floor(clamp(pssm_uv, vec2(0.0), vec2(1.0 - 1e-6)) / light_atlas_size) * light_atlas_size;
+vec4 directional_shadow_pcf_bounds(vec2 light_min, vec4 split_ends, uint cascade, vec2 light_atlas_size, vec2 texel) {
 	vec2 quad_size = split_ends.w > 0.0 ? (light_atlas_size * 0.5) : (split_ends.y > 0.0 ? vec2(light_atlas_size.x, light_atlas_size.y * 0.5) : light_atlas_size);
 	vec2 quad_offset = split_ends.w > 0.0 ? vec2(float(cascade & 1u), float(cascade >> 1u)) : (split_ends.y > 0.0 ? vec2(0.0, float(min(cascade, 1u))) : vec2(0.0));
 	vec2 quad_min = light_min + quad_offset * quad_size;
