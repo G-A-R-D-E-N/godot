@@ -595,7 +595,7 @@ float QUALITY(float q) {
 }
 
 float rgb2luma(vec3 rgb) {
-	return sqrt(dot(rgb, vec3(0.299, 0.587, 0.114)));
+	return sqrt(max(dot(rgb, vec3(0.299, 0.587, 0.114)), 0.0));
 }
 
 vec3 do_fxaa(vec3 color, float exposure, vec2 uv_interp) {
@@ -907,7 +907,7 @@ vec3 night_vision_sample(vec2 uv) {
 
 vec3 apply_night_vision(vec3 color, float exposure) {
 	float luminance = dot(color, vec3(0.2126, 0.7152, 0.0722));
-	float photopic = smoothstep(0.0, 1.0, (log2(max(luminance, 1e-30)) - log2(exposure) - params.night_vision_log_min) * params.night_vision_inv_range);
+	float photopic = smoothstep(0.0, 1.0, (log2(max(luminance, 1e-30)) - log2(max(exposure, 1e-20)) - params.night_vision_log_min) * params.night_vision_inv_range);
 	if (photopic >= 1.0) {
 		return color;
 	}
@@ -920,7 +920,8 @@ vec3 apply_night_vision(vec3 color, float exposure) {
 		rod = 0.5 * rod + 0.125 * dot(taps, NIGHT_VISION_ROD_WEIGHTS) * params.luminance_multiplier * exposure;
 	}
 	vec2 xy = unpackHalf2x16(params.night_vision_chromaticity);
-	vec3 tint = mat3(vec3(3.2404542, -0.9692660, 0.0556434), vec3(-1.5371385, 1.8760108, -0.2040259), vec3(-0.4985314, 0.0415560, 1.0572252)) * vec3(xy.x / xy.y, 1.0, (1.0 - xy.x - xy.y) / xy.y);
+	float inv_y = 1.0 / max(xy.y, 1e-4);
+	vec3 tint = mat3(vec3(3.2404542, -0.9692660, 0.0556434), vec3(-1.5371385, 1.8760108, -0.2040259), vec3(-0.4985314, 0.0415560, 1.0572252)) * vec3(xy.x * inv_y, 1.0, (1.0 - xy.x - xy.y) * inv_y);
 	return mix(color, rod * tint, (1.0 - photopic) * strength_acuity.x);
 }
 
@@ -962,13 +963,14 @@ float local_exposure_gain(vec3 p_exposed, vec2 p_uv, float p_exposure) {
 		base = cell.g > 1e-4 ? cell.r / cell.g : own;
 		base = mix(base, wide, local_exposure.wide_blend);
 	} else {
-		float edge = smoothstep(local_exposure.edge_range, 2.0 * local_exposure.edge_range, abs(own - wide));
+		float er = max(local_exposure.edge_range, 1e-4);
+		float edge = smoothstep(er, 2.0 * er, abs(own - wide));
 		base = mix(wide, own, edge);
 	}
 	float pivot = local_exposure.pivot_log;
 	if (local_exposure.pivot_source == 1u) {
 		float median = textureLod(source_local_median, vec2(0.5), 0.0).r;
-		if (median < LOCAL_LOG_MAX) {
+		if (median >= LOCAL_LOG_MIN && median < LOCAL_LOG_MAX) {
 			pivot = median + log2(scale) + local_exposure.pivot_offset;
 		}
 	}
@@ -997,7 +999,9 @@ void main() {
 	float exposure = params.exposure;
 
 	if (bool(params.flags & FLAG_USE_AUTO_EXPOSURE)) {
-		exposure *= 1.0 / (texelFetch(source_auto_exposure, ivec2(0, 0), 0).r * params.luminance_multiplier / params.auto_exposure_scale);
+		float auto_exposure = texelFetch(source_auto_exposure, ivec2(0, 0), 0).r;
+		float exposure_denom = auto_exposure * params.luminance_multiplier / max(params.auto_exposure_scale, 1e-6);
+		exposure *= 1.0 / ((isnan(exposure_denom) || isinf(exposure_denom)) ? 1.0 : max(exposure_denom, 1e-6));
 	}
 
 	color.rgb *= exposure;
