@@ -28,7 +28,7 @@ const float WEIGHTS[7] = float[7](
 		0.07130343198685299);
 
 float get_weight(vec4 c) {
-	return mix(clamp(params.mip_level * 0.2, 0.0, 1.0), 1.0, c.a);
+	return mix(clamp(params.mip_level * 0.2, 0.0, 1.0), 1.0, clamp(c.a, 0.0, 1.0));
 }
 
 vec4 apply_gaus_horz(ivec2 local) {
@@ -56,7 +56,7 @@ vec4 apply_gaus_horz(ivec2 local) {
 	vec4 c = c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3 + c4 * w4 + c5 * w5 + c6 * w6;
 	float w = w0 + w1 + w2 + w3 + w4 + w5 + w6;
 
-	if (w > 0.0) {
+	if (w > 1e-6) {
 		c /= w;
 	} else {
 		c = vec4(0.0);
@@ -92,7 +92,7 @@ vec4 apply_gaus_vert(ivec2 local) {
 	vec4 c = c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3 + c4 * w4 + c5 * w5 + c6 * w6;
 	float w = w0 + w1 + w2 + w3 + w4 + w5 + w6;
 
-	if (w > 0.0) {
+	if (w > 1e-6) {
 		c /= w;
 	} else {
 		c = vec4(0.0);
@@ -102,7 +102,13 @@ vec4 apply_gaus_vert(ivec2 local) {
 }
 
 vec4 get_sample(ivec2 pixel_pos) {
-	return textureLod(source, (vec2(pixel_pos) + 0.5) / params.screen_size, 0);
+	vec4 s = textureLod(source, (vec2(pixel_pos) + 0.5) / vec2(max(params.screen_size, ivec2(1))), 0);
+	if (any(isnan(s)) || any(isinf(s))) {
+		return vec4(0.0);
+	}
+	s.rgb = clamp(s.rgb, vec3(0.0), vec3(65000.0));
+	s.a = clamp(s.a, 0.0, 1.0);
+	return s;
 }
 
 void main() {
@@ -127,5 +133,12 @@ void main() {
 		return;
 	}
 
-	imageStore(dest, global, apply_gaus_vert(local + ivec2(0, 4)));
+	vec4 res = apply_gaus_vert(local + ivec2(0, 4));
+	if (any(isnan(res)) || any(isinf(res))) {
+		res = vec4(0.0);
+	} else {
+		res.rgb = clamp(res.rgb, vec3(0.0), vec3(65000.0));
+		res.a = clamp(res.a, 0.0, 1.0);
+	}
+	imageStore(dest, global, res);
 }
