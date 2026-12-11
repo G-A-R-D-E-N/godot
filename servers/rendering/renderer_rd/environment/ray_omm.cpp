@@ -91,6 +91,13 @@ const RayOmm::AlphaCache::Entry *RayOmm::AlphaCache::get_or_extract(RID p_textur
 			}
 		}
 	}
+	if (existing != nullptr) {
+		cached_bytes -= MIN(cached_bytes, uint64_t(existing->alpha_bytes.size()));
+	}
+	if (cache.size() >= MAX_CACHE_ENTRIES || cached_bytes + entry.alpha_bytes.size() > MAX_CACHE_BYTES) {
+		clear();
+	}
+	cached_bytes += entry.alpha_bytes.size();
 	Entry &stored = cache.insert(p_texture_rid, entry)->value;
 	return stored.valid ? &stored : nullptr;
 }
@@ -117,7 +124,8 @@ float RayOmm::_sample_alpha(const AlphaSource &p_src, float p_u, float p_v) {
 	return p_src.invert_alpha ? (1.0f - a) : a;
 }
 
-void RayOmm::_bary_from_index(uint32_t p_micro_idx, uint32_t p_subdiv, float &r_u0, float &r_v0, float &r_u1, float &r_v1, float &r_u2, float &r_v2) {
+RayOmm::BaryTri RayOmm::_bary_from_index(uint32_t p_micro_idx, uint32_t p_subdiv) {
+	BaryTri out = {};
 	const uint32_t n = 1u << p_subdiv;
 	const float inv = 1.0f / float(n);
 	uint32_t row = 0;
@@ -132,32 +140,33 @@ void RayOmm::_bary_from_index(uint32_t p_micro_idx, uint32_t p_subdiv, float &r_
 	}
 	const uint32_t col = rem >> 1u;
 	if ((rem & 1u) == 0u) {
-		r_u0 = float(col) * inv;
-		r_v0 = float(row) * inv;
-		r_u1 = float(col + 1u) * inv;
-		r_v1 = float(row) * inv;
-		r_u2 = float(col) * inv;
-		r_v2 = float(row + 1u) * inv;
+		out.u[0] = float(col) * inv;
+		out.v[0] = float(row) * inv;
+		out.u[1] = float(col + 1u) * inv;
+		out.v[1] = float(row) * inv;
+		out.u[2] = float(col) * inv;
+		out.v[2] = float(row + 1u) * inv;
 	} else {
-		r_u0 = float(col + 1u) * inv;
-		r_v0 = float(row) * inv;
-		r_u1 = float(col + 1u) * inv;
-		r_v1 = float(row + 1u) * inv;
-		r_u2 = float(col) * inv;
-		r_v2 = float(row + 1u) * inv;
+		out.u[0] = float(col + 1u) * inv;
+		out.v[0] = float(row) * inv;
+		out.u[1] = float(col + 1u) * inv;
+		out.v[1] = float(row + 1u) * inv;
+		out.u[2] = float(col) * inv;
+		out.v[2] = float(row + 1u) * inv;
 	}
+	return out;
 }
 
-uint8_t RayOmm::_classify_micro_triangle(const AlphaSource &p_src, const float *p_uv, float p_b0x, float p_b0y, float p_b1x, float p_b1y, float p_b2x, float p_b2y, Format p_format) {
+uint8_t RayOmm::_classify_micro_triangle(const AlphaSource &p_src, const float *p_uv, const BaryTri &p_bary, Format p_format) {
 	const float bx[7] = {
-		p_b0x, p_b1x, p_b2x,
-		0.5f * (p_b0x + p_b1x), 0.5f * (p_b1x + p_b2x), 0.5f * (p_b2x + p_b0x),
-		(p_b0x + p_b1x + p_b2x) * (1.0f / 3.0f)
+		p_bary.u[0], p_bary.u[1], p_bary.u[2],
+		0.5f * (p_bary.u[0] + p_bary.u[1]), 0.5f * (p_bary.u[1] + p_bary.u[2]), 0.5f * (p_bary.u[2] + p_bary.u[0]),
+		(p_bary.u[0] + p_bary.u[1] + p_bary.u[2]) * (1.0f / 3.0f)
 	};
 	const float by[7] = {
-		p_b0y, p_b1y, p_b2y,
-		0.5f * (p_b0y + p_b1y), 0.5f * (p_b1y + p_b2y), 0.5f * (p_b2y + p_b0y),
-		(p_b0y + p_b1y + p_b2y) * (1.0f / 3.0f)
+		p_bary.v[0], p_bary.v[1], p_bary.v[2],
+		0.5f * (p_bary.v[0] + p_bary.v[1]), 0.5f * (p_bary.v[1] + p_bary.v[2]), 0.5f * (p_bary.v[2] + p_bary.v[0]),
+		(p_bary.v[0] + p_bary.v[1] + p_bary.v[2]) * (1.0f / 3.0f)
 	};
 	const float hi_cut = MIN(p_src.alpha_cut + 0.02f, 1.0f);
 	const float lo_cut = MAX(p_src.alpha_cut - 0.02f, 0.0f);
@@ -224,9 +233,8 @@ bool RayOmm::bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out) {
 		bool all_transparent = true;
 		bool any_definite = false;
 		for (uint32_t m = 0; m < micro_count; m++) {
-			float u0, v0, u1, v1, u2, v2;
-			_bary_from_index(m, subdiv, u0, v0, u1, v1, u2, v2);
-			const uint8_t state = _classify_micro_triangle(src, uv, u0, v0, u1, v1, u2, v2, p_input.format);
+			const BaryTri bary = _bary_from_index(m, subdiv);
+			const uint8_t state = _classify_micro_triangle(src, uv, bary, p_input.format);
 			all_opaque = all_opaque && (state == 1u);
 			all_transparent = all_transparent && (state == 0u);
 			any_definite = any_definite || (state == 0u || state == 1u);

@@ -93,6 +93,9 @@ public:
 
 	class AlphaCache {
 	public:
+		static constexpr uint64_t MAX_CACHE_BYTES = 32ull * 1024ull * 1024ull;
+		static constexpr uint32_t MAX_CACHE_ENTRIES = 256u;
+
 		struct Entry {
 			uint64_t data_version = 0;
 			uint32_t width = 0;
@@ -102,10 +105,15 @@ public:
 		};
 
 		const Entry *get_or_extract(RID p_texture_rid);
-		void clear() { cache.clear(); }
+		void clear() {
+			cache.clear();
+			cached_bytes = 0;
+		}
+		bool is_empty() const { return cache.is_empty(); }
 
 	private:
 		HashMap<RID, Entry> cache;
+		uint64_t cached_bytes = 0;
 	};
 
 	static bool is_hardware_omm_active();
@@ -113,9 +121,14 @@ public:
 	static void free_micromap(BuiltMicromap &r_omm);
 
 private:
+	struct BaryTri {
+		float u[3];
+		float v[3];
+	};
+
 	static float _sample_alpha(const AlphaSource &p_src, float p_u, float p_v);
-	static uint8_t _classify_micro_triangle(const AlphaSource &p_src, const float *p_uv, float p_b0x, float p_b0y, float p_b1x, float p_b1y, float p_b2x, float p_b2y, Format p_format);
-	static void _bary_from_index(uint32_t p_micro_idx, uint32_t p_subdiv, float &r_u0, float &r_v0, float &r_u1, float &r_v1, float &r_u2, float &r_v2);
+	static uint8_t _classify_micro_triangle(const AlphaSource &p_src, const float *p_uv, const BaryTri &p_bary, Format p_format);
+	static BaryTri _bary_from_index(uint32_t p_micro_idx, uint32_t p_subdiv);
 };
 
 } // namespace RendererRD

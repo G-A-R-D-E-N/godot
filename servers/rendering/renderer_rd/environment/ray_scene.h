@@ -551,15 +551,7 @@ private:
 	uint64_t reported_tlas_rebuilds = 0;
 	uint64_t reported_hw_tlas_builds = 0;
 	uint64_t tlas_report_msec = 0;
-	enum AlbedoSource {
-		ALBEDO_GI,
-		ALBEDO_GI_CAPPED,
-		ALBEDO_TEXTURED,
-		ALBEDO_UNTEXTURED,
-		ALBEDO_STANDARD,
-		ALBEDO_DEFAULT,
-		ALBEDO_SOURCE_MAX,
-	};
+	enum AlbedoSource { ALBEDO_GI, ALBEDO_GI_CAPPED, ALBEDO_TEXTURED, ALBEDO_UNTEXTURED, ALBEDO_STANDARD, ALBEDO_DEFAULT, ALBEDO_SOURCE_MAX };
 	uint32_t albedo_sources[ALBEDO_SOURCE_MAX] = {};
 	uint32_t reported_albedo_sources[ALBEDO_SOURCE_MAX] = {};
 	HashSet<RID> albedo_fallback_warned;
@@ -731,6 +723,7 @@ private:
 	uint32_t _emitter_room_at(const Vector3 &p_position) const;
 	void _backend_tick();
 	void _hw_begin();
+	bool _build_omm_input(const MeshEntry &p_mesh, const Instance &p_instance, LocalVector<float> &r_uvs, LocalVector<uint32_t> &r_alpha_ids, LocalVector<RayOmm::AlphaSource> &r_sources, RayOmm::BakeInput &r_out);
 	void _hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_material_candidates, uint64_t p_candidates, const Transform3D &p_transform, Instance &r_instance, RID p_mesh_instance);
 	void _hw_gather(MeshEntry &r_mesh);
 	void _hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool p_rebuilt);

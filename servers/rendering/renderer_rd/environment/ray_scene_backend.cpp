@@ -292,6 +292,68 @@ void RayScene::_hw_gather(MeshEntry &r_mesh) {
 	}
 }
 
+bool RayScene::_build_omm_input(const MeshEntry &p_mesh, const Instance &p_instance, LocalVector<float> &r_uvs, LocalVector<uint32_t> &r_alpha_ids, LocalVector<RayOmm::AlphaSource> &r_sources, RayOmm::BakeInput &r_out) {
+	const uint32_t total = p_mesh.bvh_triangles.size();
+	const bool split = !p_mesh.hw_order.is_empty() && p_mesh.hw_opaque > 0 && p_mesh.hw_opaque < total;
+	const uint32_t start = split ? p_mesh.hw_opaque : 0u;
+	const uint32_t tri_count = total - start;
+	if (tri_count == 0) {
+		return false;
+	}
+	r_sources.resize(p_mesh.surface_count);
+	bool any_alpha = false;
+	for (uint32_t s = 0; s < p_mesh.surface_count; s++) {
+		const uint32_t mat_idx = p_instance.material_offset + s;
+		if (mat_idx >= materials.size()) {
+			continue;
+		}
+		const uint32_t alpha_entry = materials[mat_idx].flags >> MATERIAL_ALPHA_SHIFT;
+		if (alpha_entry == 0 || alpha_entry >= alpha_store.get_entry_count()) {
+			continue;
+		}
+		const RayAlphaStore::TableEntry &te = alpha_store.get_entry(alpha_entry);
+		if (te.state != RayAlphaStore::LAYER_READY || te.layer >= alpha_store.get_layer_count()) {
+			continue;
+		}
+		const RayOmm::AlphaCache::Entry *cached = omm_alpha_cache.get_or_extract(alpha_store.get_layer_source(te.layer));
+		if (cached == nullptr) {
+			continue;
+		}
+		RayOmm::AlphaSource &src = r_sources[s];
+		src.alpha_bytes = cached->alpha_bytes.ptr();
+		src.width = cached->width;
+		src.height = cached->height;
+		src.alpha_cut = float(alpha_store.get_layer_cutoff(te.layer)) * (1.0f / 255.0f);
+		src.uv_scale[0] = te.scale[0];
+		src.uv_scale[1] = te.scale[1];
+		src.uv_offset[0] = te.offset[0];
+		src.uv_offset[1] = te.offset[1];
+		src.invert_alpha = (te.bits & RayAlphaStore::ENTRY_ALPHA_INVERT_MASK) != 0;
+		any_alpha = true;
+	}
+	if (!any_alpha) {
+		return false;
+	}
+	r_uvs.resize(tri_count * 6u);
+	r_alpha_ids.resize(tri_count);
+	for (uint32_t i = 0; i < tri_count; i++) {
+		const uint32_t tri = split ? p_mesh.hw_order[start + i] : i;
+		const uint32_t surf = p_mesh.bvh_triangles[tri].surface;
+		r_alpha_ids[i] = (surf < r_sources.size() && r_sources[surf].alpha_bytes != nullptr) ? surf : RayOmm::INVALID_ALPHA_SOURCE;
+		const TriangleUv &tuv = p_mesh.bvh_uvs[tri];
+		for (uint32_t v = 0; v < 3u; v++) {
+			r_uvs[i * 6u + v * 2u + 0u] = Math::half_to_float(uint16_t(tuv.uv[v] & 0xFFFFu));
+			r_uvs[i * 6u + v * 2u + 1u] = Math::half_to_float(uint16_t(tuv.uv[v] >> 16u));
+		}
+	}
+	r_out.triangle_uvs = r_uvs.ptr();
+	r_out.triangle_alpha_ids = r_alpha_ids.ptr();
+	r_out.alpha_sources = r_sources.ptr();
+	r_out.alpha_source_count = r_sources.size();
+	r_out.triangle_count = tri_count;
+	return true;
+}
+
 void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_material_candidates, uint64_t p_candidates, const Transform3D &p_transform, Instance &r_instance, RID p_mesh_instance) {
 	const uint32_t total = r_mesh.bvh_triangles.size();
 	if (r_mesh.hw_generation == 0) {
@@ -342,58 +404,7 @@ void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_materi
 		LocalVector<uint32_t> omm_alpha_ids;
 		LocalVector<RayOmm::AlphaSource> omm_sources;
 		if (p_candidates != 0 && !r_mesh.bvh_uvs.is_empty() && RayOmm::is_hardware_omm_active() && !accel->has_blas(p_mesh_rid, r_mesh.hw_generation, r_mesh.hw_split)) {
-			const bool split = !r_mesh.hw_order.is_empty() && r_mesh.hw_opaque > 0 && r_mesh.hw_opaque < total;
-			const uint32_t start = split ? r_mesh.hw_opaque : 0u;
-			const uint32_t tri_count = total - start;
-			omm_sources.resize(r_mesh.surface_count);
-			bool any_alpha = false;
-			for (uint32_t s = 0; s < r_mesh.surface_count; s++) {
-				const uint32_t mat_idx = r_instance.material_offset + s;
-				if (mat_idx >= materials.size()) {
-					continue;
-				}
-				const uint32_t alpha_entry = materials[mat_idx].flags >> MATERIAL_ALPHA_SHIFT;
-				if (alpha_entry == 0 || alpha_entry >= alpha_store.get_entry_count()) {
-					continue;
-				}
-				const RayAlphaStore::TableEntry &te = alpha_store.get_entry(alpha_entry);
-				if (te.layer >= alpha_store.get_layer_count()) {
-					continue;
-				}
-				const RayOmm::AlphaCache::Entry *cached = omm_alpha_cache.get_or_extract(alpha_store.get_layer_source(te.layer));
-				if (cached == nullptr) {
-					continue;
-				}
-				RayOmm::AlphaSource &src = omm_sources[s];
-				src.alpha_bytes = cached->alpha_bytes.ptr();
-				src.width = cached->width;
-				src.height = cached->height;
-				src.alpha_cut = float(alpha_store.get_layer_cutoff(te.layer)) * (1.0f / 255.0f);
-				src.uv_scale[0] = te.scale[0];
-				src.uv_scale[1] = te.scale[1];
-				src.uv_offset[0] = te.offset[0];
-				src.uv_offset[1] = te.offset[1];
-				src.invert_alpha = (te.bits & RayAlphaStore::ENTRY_ALPHA_INVERT_MASK) != 0;
-				any_alpha = true;
-			}
-			if (any_alpha && tri_count > 0) {
-				omm_uvs.resize(tri_count * 6u);
-				omm_alpha_ids.resize(tri_count);
-				for (uint32_t i = 0; i < tri_count; i++) {
-					const uint32_t tri = split ? r_mesh.hw_order[start + i] : i;
-					const uint32_t surf = r_mesh.bvh_triangles[tri].surface;
-					omm_alpha_ids[i] = (surf < omm_sources.size() && omm_sources[surf].alpha_bytes != nullptr) ? surf : RayOmm::INVALID_ALPHA_SOURCE;
-					const TriangleUv &tuv = r_mesh.bvh_uvs[tri];
-					for (uint32_t v = 0; v < 3u; v++) {
-						omm_uvs[i * 6u + v * 2u + 0u] = Math::half_to_float(uint16_t(tuv.uv[v] & 0xFFFFu));
-						omm_uvs[i * 6u + v * 2u + 1u] = Math::half_to_float(uint16_t(tuv.uv[v] >> 16u));
-					}
-				}
-				omm_input.triangle_uvs = omm_uvs.ptr();
-				omm_input.triangle_alpha_ids = omm_alpha_ids.ptr();
-				omm_input.alpha_sources = omm_sources.ptr();
-				omm_input.alpha_source_count = omm_sources.size();
-				omm_input.triangle_count = tri_count;
+			if (_build_omm_input(r_mesh, r_instance, omm_uvs, omm_alpha_ids, omm_sources, omm_input)) {
 				omm_ptr = &omm_input;
 			}
 		}

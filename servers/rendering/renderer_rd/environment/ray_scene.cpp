@@ -2261,7 +2261,13 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	_backend_tick();
 	const bool rtgi_on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/rtgi/enabled");
 	if (!_settings_need() && !rtgi_on && !feed_on && !feed_was_on) {
+		if (!omm_alpha_cache.is_empty() && !RayOmm::is_hardware_omm_active()) {
+			omm_alpha_cache.clear();
+		}
 		return;
+	}
+	if (!omm_alpha_cache.is_empty() && !RayOmm::is_hardware_omm_active()) {
+		omm_alpha_cache.clear();
 	}
 	const bool alpha_on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/alpha_test");
 	alpha_edge = alpha_on != alpha_enabled;
