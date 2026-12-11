@@ -285,7 +285,7 @@ uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {
 
 float henyey_greenstein(float cos_theta, float g) {
 	const float k = 0.0795774715459; // 1 / (4 * PI)
-	return k * (1.0 - g * g) / (pow(1.0 + g * g - 2.0 * g * cos_theta, 1.5));
+	return k * (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cos_theta, 1e-4), 1.5);
 }
 
 vec3 safe_normalize(vec3 v) {
@@ -491,7 +491,7 @@ void main() {
 
 				if (directional_lights.data[i].cloud_shadow_strength > 0.0) {
 					vec2 cloud_uv = vec2(dot(directional_lights.data[i].cloud_shadow_u.xyz, view_pos), dot(directional_lights.data[i].cloud_shadow_v.xyz, view_pos)) + vec2(directional_lights.data[i].cloud_shadow_u.w, directional_lights.data[i].cloud_shadow_v.w);
-					shadow_attenuation *= mix(1.0, pow(textureLod(sampler2D(cloud_shadow_textures[i], cloud_shadow_sampler), cloud_uv, 0.0).r, directional_lights.data[i].cloud_shadow_exponent), directional_lights.data[i].cloud_shadow_strength * clamp(-dot(directional_lights.data[i].cloud_shadow_plane, vec4(view_pos, 1.0)), 0.0, 1.0));
+					shadow_attenuation *= mix(1.0, pow(max(textureLod(sampler2D(cloud_shadow_textures[i], cloud_shadow_sampler), cloud_uv, 0.0).r, 0.0), directional_lights.data[i].cloud_shadow_exponent), directional_lights.data[i].cloud_shadow_strength * clamp(-dot(directional_lights.data[i].cloud_shadow_plane, vec4(view_pos, 1.0)), 0.0, 1.0));
 				}
 
 				total_light += shadow_attenuation * directional_lights.data[i].color * directional_lights.data[i].energy * henyey_greenstein(dot(safe_normalize(view_pos), safe_normalize(directional_lights.data[i].direction)), params.phase_g) * directional_lights.data[i].volumetric_fog_energy;
@@ -730,10 +730,7 @@ void main() {
 						// Due to jitter, we get extreme flickering at voxels intersecting the light.
 						// A quick fix is to set the distance to be at least 1.0. This has the side effect,
 						// that a light with a range of less than 1.0 will not affect fog, but that is an uncommon scenario.
-						vec3 light_vec = light_rel_vec / d;
-						if (d < EPSILON) {
-							light_vec = area_direction;
-						}
+						vec3 light_vec = d >= EPSILON ? light_rel_vec / d : area_direction;
 						d = max(d, 1.0);
 
 						if (d * inv_center_range < 1.0) { // view_pos in range
@@ -763,7 +760,7 @@ void main() {
 								vec3 local_vert = (area_lights.data[light_index].shadow_matrix * vec4(view_pos, 1.0)).xyz;
 
 								float shadow_len = length(local_vert); //need to remember shadow len from here
-								vec3 shadow_sample = normalize(local_vert);
+								vec3 shadow_sample = safe_normalize(local_vert);
 
 								shadow_sample.z = 1.0 + abs(shadow_sample.z);
 								vec3 pos = vec3(shadow_sample.xy / shadow_sample.z, shadow_len - area_lights.data[light_index].shadow_bias);
@@ -779,7 +776,7 @@ void main() {
 							}
 							float cos_theta = 0.0;
 							if (dot(light_rel_vec, light_rel_vec) > EPSILON) {
-								cos_theta = dot(normalize(light_rel_vec), normalize(view_pos));
+								cos_theta = dot(normalize(light_rel_vec), safe_normalize(view_pos));
 							}
 							total_light += light_color * attenuation * shadow_attenuation * henyey_greenstein(cos_theta, params.phase_g) * area_lights.data[light_index].volumetric_fog_energy;
 						}
