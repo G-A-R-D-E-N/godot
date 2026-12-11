@@ -139,6 +139,82 @@ TEST_CASE("[RayScene] The double sided caster bit goes only onto live cut-out sl
 	}
 }
 
+TEST_CASE("[RayScene] Non-shadow-casting transparent FX skip guard preserves GI opt-ins") {
+	CHECK(RayScene::material_skip_non_caster(true, false, -1.0f, false, false));
+	CHECK(RayScene::material_skip_non_caster(false, true, -1.0f, false, false));
+	CHECK(RayScene::material_skip_non_caster(false, false, -1.0f, false, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, true, -1.0f, false, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, 0.0f, false, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, 0.5f, false, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, -1.0f, true, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, -1.0f, false, true));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, false, -1.0f, false, false, true));
+	CHECK_FALSE(RayScene::material_skip_non_caster(false, false, -1.0f, false, false, true));
+	CHECK(RayScene::material_skip_non_caster(true, false, -1.0f, false, false, false));
+	CHECK_FALSE(RayScene::material_skip_non_caster(true, true, -1.0f, false, false, false));
+}
+
+TEST_CASE("[RayScene] The next_pass shadow chain keeps a material when any pass casts") {
+	HashMap<uint64_t, bool> casts;
+	HashMap<uint64_t, uint64_t> next;
+	auto casts_fn = [&](RID p_pass) {
+		const bool *found = casts.getptr(p_pass.get_id());
+		return !found || *found;
+	};
+	auto next_fn = [&](RID p_pass) {
+		const uint64_t *found = next.getptr(p_pass.get_id());
+		return found ? RID::from_uint64(*found) : RID();
+	};
+
+	casts[1] = true;
+	CHECK(RayScene::material_chain_casts_shadows(RID::from_uint64(1), casts_fn, next_fn));
+
+	casts[1] = false;
+	CHECK_FALSE(RayScene::material_chain_casts_shadows(RID::from_uint64(1), casts_fn, next_fn));
+
+	next[1] = 2;
+	casts[2] = false;
+	CHECK_FALSE(RayScene::material_chain_casts_shadows(RID::from_uint64(1), casts_fn, next_fn));
+
+	casts[2] = true;
+	CHECK(RayScene::material_chain_casts_shadows(RID::from_uint64(1), casts_fn, next_fn));
+
+	CHECK_FALSE(RayScene::material_chain_casts_shadows(RID(), casts_fn, next_fn));
+}
+
+TEST_CASE("[RayScene] A next_pass cycle or an over-long chain terminates as non-casting") {
+	HashMap<uint64_t, bool> casts;
+	HashMap<uint64_t, uint64_t> next;
+	auto casts_fn = [&](RID p_pass) {
+		const bool *found = casts.getptr(p_pass.get_id());
+		return !found || *found;
+	};
+	auto next_fn = [&](RID p_pass) {
+		const uint64_t *found = next.getptr(p_pass.get_id());
+		return found ? RID::from_uint64(*found) : RID();
+	};
+
+	casts[1] = false;
+	casts[2] = false;
+	next[1] = 2;
+	next[2] = 1;
+	CHECK_FALSE(RayScene::material_chain_casts_shadows(RID::from_uint64(1), casts_fn, next_fn));
+
+	for (uint64_t i = 1; i <= 20; i++) {
+		casts[i] = false;
+		next[i] = i + 1;
+	}
+	casts[21] = true;
+	CHECK_FALSE(RayScene::material_chain_casts_shadows(RID::from_uint64(1), casts_fn, next_fn));
+}
+
+TEST_CASE("[RayScene] The additive skip honors the project setting") {
+	CHECK(RayScene::material_skip_additive(true, true));
+	CHECK_FALSE(RayScene::material_skip_additive(true, false));
+	CHECK_FALSE(RayScene::material_skip_additive(false, true));
+	CHECK_FALSE(RayScene::material_skip_additive(false, false));
+}
+
 } // namespace TestRaySceneCast
 
 #endif
