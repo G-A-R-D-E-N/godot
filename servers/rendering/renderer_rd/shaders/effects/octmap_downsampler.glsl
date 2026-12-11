@@ -69,10 +69,27 @@ void main() {
 			weights[i] = weights[i] * wsum + 0.125;
 		}
 
-		vec4 color = textureLod(source_octmap, vec2(u0, v0) * 0.5f + 0.5f, 0.0) * weights[0];
-		color += textureLod(source_octmap, vec2(u1, v0) * 0.5f + 0.5f, 0.0) * weights[1];
-		color += textureLod(source_octmap, vec2(u0, v1) * 0.5f + 0.5f, 0.0) * weights[2];
-		color += textureLod(source_octmap, vec2(u1, v1) * 0.5f + 0.5f, 0.0) * weights[3];
+		vec2 sample_uvs[4] = vec2[](
+				vec2(u0, v0) * 0.5f + 0.5f,
+				vec2(u1, v0) * 0.5f + 0.5f,
+				vec2(u0, v1) * 0.5f + 0.5f,
+				vec2(u1, v1) * 0.5f + 0.5f);
+		vec4 color = vec4(0.0);
+		float valid_w = 0.0;
+		for (int i = 0; i < 4; i++) {
+			vec4 tap = textureLod(source_octmap, sample_uvs[i], 0.0);
+			if (!any(isnan(tap)) && !any(isinf(tap))) {
+				color += tap * weights[i];
+				valid_w += weights[i];
+			}
+		}
+		if (valid_w > 1e-6) {
+			color /= valid_w;
+			color.rgb = clamp(color.rgb, vec3(0.0), vec3(65000.0));
+			color.a = clamp(color.a, 0.0, 1.0);
+		} else {
+			color = vec4(0.0, 0.0, 0.0, 1.0);
+		}
 		imageStore(dest_octmap, ivec2(id), color);
 	}
 }
