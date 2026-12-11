@@ -285,6 +285,7 @@ void main() {
 	vec3 offset = probe.state == DDGI_STATE_NONE ? vec3(0.0) : ddgi_offset(probe.data);
 
 	uint backfaces = 0;
+	uint front_rays = 0u;
 	float closest_front = 1e20;
 	float closest_back = 1e20;
 	float farthest_front = 0.0;
@@ -311,10 +312,14 @@ void main() {
 				closest_back_direction = direction;
 			}
 		} else {
-			vec3 ray_rgb = (any(isnan(ray.rgb)) || any(isinf(ray.rgb))) ? vec3(0.0) : clamp(ray.rgb, vec3(0.0), vec3(65000.0));
+			if (any(isnan(ray.rgb)) || any(isinf(ray.rgb))) {
+				continue;
+			}
+			vec3 ray_rgb = clamp(ray.rgb, vec3(0.0), vec3(65000.0));
 			float value = log(max(dot(ray_rgb, vec3(0.2126, 0.7152, 0.0722)), 0.0) + DDGI_LOG_EPSILON);
 			log_sum += value;
 			log_square_sum += value * value;
+			front_rays++;
 			if (hit < closest_front) {
 				closest_front = hit;
 				closest_front_direction = direction;
@@ -339,7 +344,7 @@ void main() {
 		offset = moved;
 	}
 
-	float front_count = max(float(ddgi.rays_per_probe - backfaces), 1.0);
+	float front_count = max(float(front_rays), 1.0);
 	float log_mean = log_sum / front_count;
 	float log_variance = max(log_square_sum / front_count - log_mean * log_mean, 0.0);
 	float innovation = 0.0;
