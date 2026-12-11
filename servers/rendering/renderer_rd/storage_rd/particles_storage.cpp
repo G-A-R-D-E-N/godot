@@ -236,6 +236,7 @@ void ParticlesStorage::particles_initialize(RID p_rid) {
 
 void ParticlesStorage::particles_free(RID p_rid) {
 	Particles *particles = particles_owner.get_or_null(p_rid);
+	ERR_FAIL_NULL(particles);
 
 	particles->dependency.deleted_notify(p_rid);
 	particles->update_list.remove_from_list();
@@ -1867,6 +1868,7 @@ void ParticlesStorage::particles_collision_initialize(RID p_rid) {
 
 void ParticlesStorage::particles_collision_free(RID p_rid) {
 	ParticlesCollision *particles_collision = particles_collision_owner.get_or_null(p_rid);
+	ERR_FAIL_NULL(particles_collision);
 
 	if (particles_collision->heightfield_texture.is_valid()) {
 		RD::get_singleton()->free_rid(particles_collision->heightfield_texture);
@@ -1883,14 +1885,18 @@ RID ParticlesStorage::particles_collision_get_heightfield_framebuffer(RID p_part
 	if (particles_collision->heightfield_texture == RID()) {
 		//create
 		const int resolutions[RSE::PARTICLES_COLLISION_HEIGHTFIELD_RESOLUTION_MAX] = { 256, 512, 1024, 2048, 4096, 8192 };
+		int res = resolutions[particles_collision->heightfield_resolution];
 		Size2i size;
-		if (particles_collision->extents.x > particles_collision->extents.z) {
-			size.x = resolutions[particles_collision->heightfield_resolution];
+		if (MAX(particles_collision->extents.x, particles_collision->extents.z) <= 0.0f) {
+			size = Size2i(res, res);
+		} else if (particles_collision->extents.x > particles_collision->extents.z) {
+			size.x = res;
 			size.y = int32_t(particles_collision->extents.z / particles_collision->extents.x * size.x);
 		} else {
-			size.y = resolutions[particles_collision->heightfield_resolution];
+			size.y = res;
 			size.x = int32_t(particles_collision->extents.x / particles_collision->extents.z * size.y);
 		}
+		size = size.maxi(1);
 
 		RD::TextureFormat tf;
 		tf.format = RD::DATA_FORMAT_D32_SFLOAT;
