@@ -1,0 +1,76 @@
+/**************************************************************************/
+/*  rendering_device_omm.cpp                                              */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "servers/rendering/rendering_device.h"
+
+bool RenderingDevice::_attach_blas_geometry_omm(const AccelerationStructureGeometry &p_rd_geometry, RDD::AccelerationStructureGeometry &r_rdd_geometry) {
+	if (!p_rd_geometry.opacity_micromap.is_valid()) {
+		return true;
+	}
+	ERR_FAIL_COND_V_MSG(!has_feature(SUPPORTS_OPACITY_MICROMAP), false, "The current rendering device does not support opacity micromaps.");
+	OpacityMicromap *omm = opacity_micromap_owner.get_or_null(p_rd_geometry.opacity_micromap);
+	ERR_FAIL_NULL_V(omm, false);
+	r_rdd_geometry.opacity_micromap = omm->driver_id;
+	r_rdd_geometry.opacity_micromap_usage_counts = VectorView<RDD::OpacityMicromapUsageCount>(p_rd_geometry.opacity_micromap_usage_counts.ptr(), p_rd_geometry.opacity_micromap_usage_counts.size());
+	if (p_rd_geometry.opacity_micromap_index_buffer.is_valid()) {
+		Buffer *omm_idx = storage_buffer_owner.get_or_null(p_rd_geometry.opacity_micromap_index_buffer);
+		ERR_FAIL_NULL_V(omm_idx, false);
+		r_rdd_geometry.opacity_micromap_index_buffer = omm_idx->driver_id;
+		r_rdd_geometry.opacity_micromap_index_offset = p_rd_geometry.opacity_micromap_index_offset;
+		r_rdd_geometry.opacity_micromap_index_stride = p_rd_geometry.opacity_micromap_index_stride;
+		_check_transfer_worker_buffer(omm_idx);
+	}
+	return true;
+}
+
+RID RenderingDevice::opacity_micromap_create(Span<RDD::OpacityMicromapUsageCount> p_usage_counts, RID p_data_buffer, RID p_triangle_buffer) {
+	ERR_FAIL_COND_V_MSG(!has_feature(SUPPORTS_OPACITY_MICROMAP), RID(), "The current rendering device does not support opacity micromaps.");
+	ERR_FAIL_COND_V(p_usage_counts.is_empty(), RID());
+	Buffer *data_buf = storage_buffer_owner.get_or_null(p_data_buffer);
+	Buffer *tri_buf = storage_buffer_owner.get_or_null(p_triangle_buffer);
+	ERR_FAIL_NULL_V(data_buf, RID());
+	ERR_FAIL_NULL_V(tri_buf, RID());
+	_check_transfer_worker_buffer(data_buf);
+	_check_transfer_worker_buffer(tri_buf);
+
+	OpacityMicromap omm;
+	omm.driver_id = driver->opacity_micromap_create(VectorView<RDD::OpacityMicromapUsageCount>(p_usage_counts.ptr(), p_usage_counts.size()), data_buf->driver_id, tri_buf->driver_id);
+	ERR_FAIL_COND_V_MSG(!omm.driver_id, RID(), "Failed to create opacity micromap.");
+	RID id = opacity_micromap_owner.make_rid(omm);
+	_add_dependency(id, p_data_buffer);
+	_add_dependency(id, p_triangle_buffer);
+	return id;
+}
+
+uint64_t RenderingDevice::opacity_micromap_get_size_bytes(RID p_micromap) {
+	OpacityMicromap *omm = opacity_micromap_owner.get_or_null(p_micromap);
+	ERR_FAIL_NULL_V(omm, 0);
+	return driver->opacity_micromap_get_size_bytes(omm->driver_id);
+}

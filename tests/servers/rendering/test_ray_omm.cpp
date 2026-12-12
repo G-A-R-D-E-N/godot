@@ -34,6 +34,7 @@ TEST_FORCE_LINK(test_ray_omm)
 
 #ifdef RD_ENABLED
 
+#include "core/templates/hash_set.h"
 #include "servers/rendering/renderer_rd/environment/ray_omm.h"
 
 #include <limits>
@@ -168,6 +169,50 @@ TEST_CASE("[RayOmm] COW alpha_bytes survives backing cache eviction and handles 
 	CHECK(RayOmm::bake_cpu_data(input, bake));
 	CHECK(bake.transparent_triangles == 1u);
 	CHECK(bake.tri_indices[0] == RayOmm::SPECIAL_TRANSPARENT);
+}
+
+TEST_CASE("[RayOmm] bary_from_index follows VK_EXT_opacity_micromap recursive 4-way subdivision for levels 0..5") {
+	for (uint32_t subdiv = 0u; subdiv <= 5u; subdiv++) {
+		const uint32_t count = 1u << (2u * subdiv);
+		const double expected_area = 0.5 / double(count);
+		double total_area = 0.0;
+		HashSet<uint64_t> centroids;
+		for (uint32_t m = 0u; m < count; m++) {
+			const RayOmm::BaryTri tri = RayOmm::bary_from_index(m, subdiv);
+			for (uint32_t k = 0u; k < 3u; k++) {
+				CHECK(tri.u[k] >= -1e-6f);
+				CHECK(tri.v[k] >= -1e-6f);
+				CHECK(tri.u[k] + tri.v[k] <= 1.0f + 1e-6f);
+			}
+			const double du1 = double(tri.u[1]) - double(tri.u[0]);
+			const double dv1 = double(tri.v[1]) - double(tri.v[0]);
+			const double du2 = double(tri.u[2]) - double(tri.u[0]);
+			const double dv2 = double(tri.v[2]) - double(tri.v[0]);
+			const double area = 0.5 * (du1 * dv2 - dv1 * du2);
+			CHECK(area == doctest::Approx(expected_area).epsilon(1e-6));
+			total_area += area;
+			const uint32_t cu = uint32_t((tri.u[0] + tri.u[1] + tri.u[2]) * float(1u << subdiv) + 0.5f);
+			const uint32_t cv = uint32_t((tri.v[0] + tri.v[1] + tri.v[2]) * float(1u << subdiv) + 0.5f);
+			const uint64_t key = (uint64_t(cu) << 32u) | uint64_t(cv);
+			CHECK(!centroids.has(key));
+			centroids.insert(key);
+		}
+		CHECK(total_area == doctest::Approx(0.5).epsilon(1e-5));
+		CHECK(centroids.size() == count);
+	}
+
+	const RayOmm::BaryTri l1_0 = RayOmm::bary_from_index(0u, 1u);
+	CHECK(l1_0.u[0] == doctest::Approx(0.0f));
+	CHECK(l1_0.v[0] == doctest::Approx(0.0f));
+	const RayOmm::BaryTri l1_1 = RayOmm::bary_from_index(1u, 1u);
+	CHECK(l1_1.u[0] == doctest::Approx(0.5f));
+	CHECK(l1_1.v[0] == doctest::Approx(0.5f));
+	const RayOmm::BaryTri l1_2 = RayOmm::bary_from_index(2u, 1u);
+	CHECK(l1_2.u[1] == doctest::Approx(1.0f));
+	CHECK(l1_2.v[1] == doctest::Approx(0.0f));
+	const RayOmm::BaryTri l1_3 = RayOmm::bary_from_index(3u, 1u);
+	CHECK(l1_3.u[2] == doctest::Approx(0.0f));
+	CHECK(l1_3.v[2] == doctest::Approx(1.0f));
 }
 
 } // namespace TestRayOmm

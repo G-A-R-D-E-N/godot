@@ -131,17 +131,22 @@ void RayAccel::reset() {
 	counters.skinned_count = 0;
 	counters.skinned_soup_bytes = 0;
 	counters.skinned_storage_bytes = 0;
-	for (KeyValue<RID, Blas> &entry : blases) {
+	for (KeyValue<BlasKey, Blas> &entry : blases) {
 		if (entry.value.blas.is_valid()) {
 			_release(entry.value.blas);
 		}
 	}
-	for (KeyValue<RID, Blas> &entry : blases) {
+	for (KeyValue<BlasKey, Blas> &entry : blases) {
 		if (entry.value.soup.is_valid()) {
 			_release(entry.value.soup);
 		}
+		if (entry.value.omm.micromap.is_valid()) {
+			RayOmm::free_micromap(entry.value.omm);
+		}
 	}
 	blases.clear();
+	omm_alpha_cache.clear();
+	counters.omm_storage_bytes = 0;
 	counters.soup_bytes = 0;
 	counters.blas_storage_bytes = 0;
 	counters.triangles = 0;
@@ -170,6 +175,9 @@ void RayAccel::begin_frame(const Limits &p_limits) {
 	counters.skinned_rebuilt_frame = 0;
 	counters.skinned_waiting_frame = 0;
 	deferred_seen.clear();
+	if (!omm_alpha_cache.is_empty() && !RayOmm::is_hardware_omm_active()) {
+		omm_alpha_cache.clear();
+	}
 	_finish_compactions();
 }
 
@@ -182,7 +190,7 @@ void RayAccel::_finish_compactions() {
 	uint32_t kept = 0;
 	for (uint32_t i = 0; i < compact_pending.size(); i++) {
 		const CompactPending pending = compact_pending[i];
-		Blas *blas = blases.getptr(pending.mesh);
+		Blas *blas = blases.getptr(pending.key);
 		if (!blas || !blas->compacting || blas->blas != pending.blas) {
 			continue;
 		}
@@ -467,13 +475,14 @@ void RayAccel::update_skinned() {
 	}
 }
 
-bool RayAccel::has_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key) const {
-	const Blas *existing = blases.getptr(p_mesh);
+bool RayAccel::has_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature) const {
+	const Blas *existing = blases.getptr(BlasKey{ p_mesh, p_omm_signature });
 	return existing != nullptr && existing->generation == p_generation && existing->split_key == p_split_key;
 }
 
-RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input) {
-	Blas *existing = blases.getptr(p_mesh);
+RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input) {
+	const BlasKey blas_key{ p_mesh, p_omm_signature };
+	Blas *existing = blases.getptr(blas_key);
 	if (existing && existing->generation == p_generation && existing->split_key == p_split_key) {
 		return existing->failed ? BLAS_FAILED : BLAS_READY;
 	}
@@ -482,15 +491,15 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 	}
 	if (existing) {
 		_free_blas(*existing);
-		blases.erase(p_mesh);
+		blases.erase(blas_key);
 		counters.blas_count = blases.size();
 		blas_changed = true;
 	}
 	const bool over_count = counters.blas_built_frame >= limits.blas_per_frame;
 	const bool over_triangles = counters.triangles_built_frame > 0 && uint64_t(counters.triangles_built_frame) + p_count > limits.blas_triangles_per_frame;
 	if (over_count || over_triangles) {
-		if (!deferred_seen.has(p_mesh)) {
-			deferred_seen.insert(p_mesh);
+		if (!deferred_seen.has(blas_key)) {
+			deferred_seen.insert(blas_key);
 			counters.blas_deferred_frame++;
 			counters.blas_deferred_total++;
 		}
@@ -526,11 +535,6 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 				geometries[omm_geom].opacity_micromap_usage_counts = Span<RDD::OpacityMicromapUsageCount>(blas.omm.usage_counts.ptr(), blas.omm.usage_counts.size());
 				counters.omm_built_total++;
 				counters.omm_storage_bytes += blas.omm.storage_bytes;
-				if (!omm_logged) {
-					omm_logged = true;
-					print_line(vformat("Ray accel HW OMM active: first BLAS baked %d non-opaque tris (opaque=%d transparent=%d encoded=%d unknown=%d, %d B)",
-							int64_t(p_omm_input->triangle_count), int64_t(blas.omm.opaque_triangles), int64_t(blas.omm.transparent_triangles), int64_t(blas.omm.encoded_triangles), int64_t(blas.omm.unknown_triangles), int64_t(blas.omm.storage_bytes)));
-				}
 			}
 		}
 		uint32_t flags = RD::ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT;
@@ -560,7 +564,7 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 			counters.omm_storage_bytes -= MIN(counters.omm_storage_bytes, blas.omm.storage_bytes);
 			RayOmm::free_micromap(blas.omm);
 		}
-		blases.insert(p_mesh, blas);
+		blases.insert(blas_key, blas);
 		counters.blas_count = blases.size();
 		return BLAS_FAILED;
 	}
@@ -573,7 +577,7 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 		blas.compacting = true;
 		counters.blas_compacting++;
 		CompactPending pending;
-		pending.mesh = p_mesh;
+		pending.key = blas_key;
 		pending.blas = blas.blas;
 		compact_pending.push_back(pending);
 	}
@@ -586,7 +590,7 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 		counters.blas_released++;
 	}
 
-	blases.insert(p_mesh, blas);
+	blases.insert(blas_key, blas);
 	counters.blas_count = blases.size();
 	counters.blas_geometries += blas.geometries;
 	if (split) {
@@ -609,12 +613,22 @@ void RayAccel::mesh_removed(RID p_mesh) {
 		}
 		gathers.erase(p_mesh);
 	}
-	Blas *blas = blases.getptr(p_mesh);
-	if (!blas) {
+	LocalVector<BlasKey> to_erase;
+	for (const KeyValue<BlasKey, Blas> &entry : blases) {
+		if (entry.key.mesh == p_mesh) {
+			to_erase.push_back(entry.key);
+		}
+	}
+	if (to_erase.is_empty()) {
 		return;
 	}
-	_free_blas(*blas);
-	blases.erase(p_mesh);
+	for (const BlasKey &key : to_erase) {
+		Blas *blas = blases.getptr(key);
+		if (blas != nullptr) {
+			_free_blas(*blas);
+			blases.erase(key);
+		}
+	}
 	counters.blas_count = blases.size();
 	blas_changed = true;
 }
@@ -665,7 +679,7 @@ bool RayAccel::update_tlas(const LocalVector<InstanceRecord> &p_records, bool p_
 			}
 			blas_rid = entry->blas;
 		} else {
-			const Blas *blas = blases.getptr(record.mesh);
+			const Blas *blas = blases.getptr(BlasKey{ record.mesh, record.omm_signature });
 			if (!blas || blas->failed) {
 				continue;
 			}

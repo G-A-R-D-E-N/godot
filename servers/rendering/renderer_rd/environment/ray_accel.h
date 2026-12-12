@@ -66,6 +66,7 @@ public:
 	struct InstanceRecord {
 		RID mesh;
 		RID skinned;
+		uint64_t omm_signature = 0;
 		Transform3D transform;
 		uint32_t custom_index = 0;
 		uint32_t mask = 0xFF;
@@ -131,16 +132,31 @@ private:
 		bool compacted = false;
 	};
 
-	HashMap<RID, Blas> blases;
+	struct BlasKey {
+		RID mesh;
+		uint64_t omm_signature = 0;
+
+		bool operator==(const BlasKey &p_other) const {
+			return mesh == p_other.mesh && omm_signature == p_other.omm_signature;
+		}
+	};
+
+	struct BlasKeyHasher {
+		static uint32_t hash(const BlasKey &p_key) {
+			return hash_one_uint64(p_key.mesh.get_id() ^ (p_key.omm_signature * 0x9e3779b97f4a7c15ull));
+		}
+	};
+
+	HashMap<BlasKey, Blas, BlasKeyHasher> blases;
+	RayOmm::AlphaCache omm_alpha_cache;
 	RID tlas;
 	uint32_t tlas_capacity = 0;
 	bool tlas_built = false;
 	bool blas_changed = false;
 	bool cap_logged = false;
-	bool omm_logged = false;
-	HashSet<RID> deferred_seen;
+	HashSet<BlasKey, BlasKeyHasher> deferred_seen;
 	struct CompactPending {
-		RID mesh;
+		BlasKey key;
 		RID blas;
 	};
 	LocalVector<CompactPending> compact_pending;
@@ -189,8 +205,9 @@ public:
 	~RayAccel();
 
 	void begin_frame(const Limits &p_limits);
-	bool has_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key) const;
-	BlasResult ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input = nullptr);
+	RayOmm::AlphaCache &get_omm_alpha_cache() { return omm_alpha_cache; }
+	bool has_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature = 0) const;
+	BlasResult ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input = nullptr);
 	BlasResult ensure_skinned(RID p_instance, RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const LocalVector<uint32_t> &p_gather, const LocalVector<uint32_t> &p_ranges);
 	void update_skinned();
 	void mesh_removed(RID p_mesh);

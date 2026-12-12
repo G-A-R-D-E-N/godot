@@ -1643,19 +1643,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 			device_functions.CmdTraceRaysKHR = PFN_vkCmdTraceRaysKHR(functions.GetDeviceProcAddr(vk_device, "vkCmdTraceRaysKHR"));
 		}
 
-		if (opacity_micromap_support) {
-			device_functions.CreateMicromapEXT = PFN_vkCreateMicromapEXT(functions.GetDeviceProcAddr(vk_device, "vkCreateMicromapEXT"));
-			device_functions.DestroyMicromapEXT = PFN_vkDestroyMicromapEXT(functions.GetDeviceProcAddr(vk_device, "vkDestroyMicromapEXT"));
-			device_functions.GetMicromapBuildSizesEXT = PFN_vkGetMicromapBuildSizesEXT(functions.GetDeviceProcAddr(vk_device, "vkGetMicromapBuildSizesEXT"));
-			device_functions.CmdBuildMicromapsEXT = PFN_vkCmdBuildMicromapsEXT(functions.GetDeviceProcAddr(vk_device, "vkCmdBuildMicromapsEXT"));
-			device_functions.CmdPipelineBarrier2 = PFN_vkCmdPipelineBarrier2(functions.GetDeviceProcAddr(vk_device, "vkCmdPipelineBarrier2"));
-			if (device_functions.CmdPipelineBarrier2 == nullptr) {
-				device_functions.CmdPipelineBarrier2 = PFN_vkCmdPipelineBarrier2(functions.GetDeviceProcAddr(vk_device, "vkCmdPipelineBarrier2KHR"));
-			}
-			if (!device_functions.CreateMicromapEXT || !device_functions.DestroyMicromapEXT || !device_functions.GetMicromapBuildSizesEXT || !device_functions.CmdBuildMicromapsEXT || !device_functions.CmdPipelineBarrier2) {
-				opacity_micromap_support = false;
-			}
-		}
+		_load_opacity_micromap_functions();
 	}
 
 	return OK;
@@ -6466,8 +6454,8 @@ RDD::AccelerationStructureID RenderingDeviceDriverVulkan::blas_create(VectorView
 
 	accel_info->geometries.resize(p_geometries.size());
 	accel_info->range_infos.resize(p_geometries.size());
-	accel_info->omm_infos.resize(p_geometries.size());
-	accel_info->omm_usages.resize(p_geometries.size());
+	accel_info->omm.omm_infos.resize(p_geometries.size());
+	accel_info->omm.omm_usages.resize(p_geometries.size());
 
 	thread_local LocalVector<uint32_t> max_primitive_counts;
 	max_primitive_counts.resize(p_geometries.size());
@@ -6488,32 +6476,7 @@ RDD::AccelerationStructureID RenderingDeviceDriverVulkan::blas_create(VectorView
 		// Number of vertices in vertexData minus one, aka max vertex index.
 		vk_geometry.geometry.triangles.maxVertex = (geometry.vertex_count ? (geometry.vertex_count - 1) : 0);
 
-		if (opacity_micromap_support && geometry.opacity_micromap != MicromapID()) {
-			MicromapInfo *omm = (MicromapInfo *)geometry.opacity_micromap.id;
-			VkAccelerationStructureTrianglesOpacityMicromapEXT &vk_omm = accel_info->omm_infos[i];
-			vk_omm = {};
-			vk_omm.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_TRIANGLES_OPACITY_MICROMAP_EXT;
-			vk_omm.micromap = omm->vk_micromap;
-			if (geometry.opacity_micromap_index_buffer != BufferID()) {
-				vk_omm.indexType = (geometry.opacity_micromap_index_stride == 4) ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16;
-				vk_omm.indexBuffer.deviceAddress = buffer_get_device_address(geometry.opacity_micromap_index_buffer) + geometry.opacity_micromap_index_offset;
-				vk_omm.indexStride = geometry.opacity_micromap_index_stride;
-			} else {
-				vk_omm.indexType = VK_INDEX_TYPE_NONE_KHR;
-			}
-			accel_info->omm_usages[i].resize(geometry.opacity_micromap_usage_counts.size());
-			for (uint32_t u = 0; u < geometry.opacity_micromap_usage_counts.size(); u++) {
-				accel_info->omm_usages[i][u].count = geometry.opacity_micromap_usage_counts[u].count;
-				accel_info->omm_usages[i][u].subdivisionLevel = geometry.opacity_micromap_usage_counts[u].subdivision_level;
-				accel_info->omm_usages[i][u].format = geometry.opacity_micromap_usage_counts[u].format;
-			}
-			vk_omm.usageCountsCount = accel_info->omm_usages[i].size();
-			vk_omm.pUsageCounts = accel_info->omm_usages[i].ptr();
-			vk_geometry.geometry.triangles.pNext = &vk_omm;
-			if (!omm->built) {
-				accel_info->pending_micromaps.push_back(omm);
-			}
-		}
+		_attach_blas_opacity_micromap(accel_info, i, geometry, vk_geometry);
 
 		// Info for building BLAS.
 		uint32_t primitive_count;
@@ -6786,43 +6749,7 @@ void RenderingDeviceDriverVulkan::command_build_blas(CommandBufferID p_cmd_buffe
 	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
 	AccelerationStructureInfo *accel_info = (AccelerationStructureInfo *)p_acceleration_structure.id;
 
-	if (opacity_micromap_support && !accel_info->pending_micromaps.is_empty()) {
-		LocalVector<VkMicromapBuildInfoEXT> omm_builds;
-		for (uint32_t i = 0; i < accel_info->pending_micromaps.size(); i++) {
-			MicromapInfo *omm = accel_info->pending_micromaps[i];
-			if (omm && !omm->built && omm->vk_micromap != VK_NULL_HANDLE) {
-				omm_builds.push_back(omm->build_info);
-				omm->built = true;
-			}
-		}
-		accel_info->pending_micromaps.clear();
-		if (!omm_builds.is_empty()) {
-			VkMemoryBarrier2 pre_barrier = {};
-			pre_barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-			pre_barrier.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-			pre_barrier.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-			pre_barrier.dstStageMask = VK_PIPELINE_STAGE_2_MICROMAP_BUILD_BIT_EXT | VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
-			pre_barrier.dstAccessMask = VK_ACCESS_2_MICROMAP_READ_BIT_EXT | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
-			VkDependencyInfo pre_dep = {};
-			pre_dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-			pre_dep.memoryBarrierCount = 1;
-			pre_dep.pMemoryBarriers = &pre_barrier;
-			device_functions.CmdPipelineBarrier2(command_buffer->vk_command_buffer, &pre_dep);
-
-			device_functions.CmdBuildMicromapsEXT(command_buffer->vk_command_buffer, omm_builds.size(), omm_builds.ptr());
-			VkMemoryBarrier2 barrier = {};
-			barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
-			barrier.srcStageMask = VK_PIPELINE_STAGE_2_MICROMAP_BUILD_BIT_EXT;
-			barrier.srcAccessMask = VK_ACCESS_2_MICROMAP_WRITE_BIT_EXT;
-			barrier.dstStageMask = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
-			barrier.dstAccessMask = VK_ACCESS_2_MICROMAP_READ_BIT_EXT;
-			VkDependencyInfo dep = {};
-			dep.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO;
-			dep.memoryBarrierCount = 1;
-			dep.pMemoryBarriers = &barrier;
-			device_functions.CmdPipelineBarrier2(command_buffer->vk_command_buffer, &dep);
-		}
-	}
+	_build_pending_micromaps(command_buffer->vk_command_buffer, accel_info);
 
 	VkAccelerationStructureBuildGeometryInfoKHR *build_info = &accel_info->build_info;
 	VkDeviceAddress scratch_address = buffer_get_device_address(p_scratch_buffer);
@@ -6832,95 +6759,6 @@ void RenderingDeviceDriverVulkan::command_build_blas(CommandBufferID p_cmd_buffe
 
 	device_functions.CmdBuildAccelerationStructuresKHR(command_buffer->vk_command_buffer, 1, build_info, &range_infos);
 #endif
-}
-
-RDD::MicromapID RenderingDeviceDriverVulkan::opacity_micromap_create(VectorView<OpacityMicromapUsageCount> p_usage_counts, BufferID p_data_buffer, BufferID p_triangle_buffer) {
-#if VULKAN_RAYTRACING_ENABLED
-	ERR_FAIL_COND_V(!opacity_micromap_support || p_usage_counts.size() == 0, MicromapID());
-	MicromapInfo *omm = VersatileResource::allocate<MicromapInfo>(resources_allocator);
-	omm->usage_counts.resize(p_usage_counts.size());
-	for (uint32_t i = 0; i < p_usage_counts.size(); i++) {
-		omm->usage_counts[i].count = p_usage_counts[i].count;
-		omm->usage_counts[i].subdivisionLevel = p_usage_counts[i].subdivision_level;
-		omm->usage_counts[i].format = p_usage_counts[i].format;
-	}
-
-	omm->build_info = {};
-	omm->build_info.sType = VK_STRUCTURE_TYPE_MICROMAP_BUILD_INFO_EXT;
-	omm->build_info.type = VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT;
-	omm->build_info.flags = VK_BUILD_MICROMAP_PREFER_FAST_TRACE_BIT_EXT;
-	omm->build_info.mode = VK_BUILD_MICROMAP_MODE_BUILD_EXT;
-	omm->build_info.usageCountsCount = omm->usage_counts.size();
-	omm->build_info.pUsageCounts = omm->usage_counts.ptr();
-	omm->build_info.data.deviceAddress = buffer_get_device_address(p_data_buffer);
-	omm->build_info.triangleArray.deviceAddress = buffer_get_device_address(p_triangle_buffer);
-	omm->build_info.triangleArrayStride = sizeof(VkMicromapTriangleEXT);
-
-	VkMicromapBuildSizesInfoEXT sizes = {};
-	sizes.sType = VK_STRUCTURE_TYPE_MICROMAP_BUILD_SIZES_INFO_EXT;
-	device_functions.GetMicromapBuildSizesEXT(vk_device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &omm->build_info, &sizes);
-	if (sizes.micromapSize == 0) {
-		VersatileResource::free(resources_allocator, omm);
-		return MicromapID();
-	}
-
-	omm->buffer = buffer_create(sizes.micromapSize, RDD::BUFFER_USAGE_MICROMAP_STORAGE_BIT | RDD::BUFFER_USAGE_DEVICE_ADDRESS_BIT, RDD::MEMORY_ALLOCATION_TYPE_GPU, UINT64_MAX);
-	if (!omm->buffer) {
-		VersatileResource::free(resources_allocator, omm);
-		return MicromapID();
-	}
-	omm->size = sizes.micromapSize;
-
-	const uint64_t scratch_align = MAX<uint64_t>(acceleration_structure_capabilities.min_acceleration_structure_scratch_offset_alignment, 256u);
-	omm->scratch_size = MAX<uint64_t>(sizes.buildScratchSize, 256u) + scratch_align;
-	omm->scratch_buffer = buffer_create(omm->scratch_size, RDD::BUFFER_USAGE_STORAGE_BIT | RDD::BUFFER_USAGE_DEVICE_ADDRESS_BIT, RDD::MEMORY_ALLOCATION_TYPE_GPU, UINT64_MAX);
-	if (!omm->scratch_buffer) {
-		buffer_free(omm->buffer);
-		VersatileResource::free(resources_allocator, omm);
-		return MicromapID();
-	}
-
-	VkMicromapCreateInfoEXT create_info = {};
-	create_info.sType = VK_STRUCTURE_TYPE_MICROMAP_CREATE_INFO_EXT;
-	create_info.buffer = ((const BufferInfo *)omm->buffer.id)->vk_buffer;
-	create_info.size = sizes.micromapSize;
-	create_info.type = VK_MICROMAP_TYPE_OPACITY_MICROMAP_EXT;
-	VkResult err = device_functions.CreateMicromapEXT(vk_device, &create_info, nullptr, &omm->vk_micromap);
-	if (err != VK_SUCCESS) {
-		omm->vk_micromap = VK_NULL_HANDLE;
-		opacity_micromap_free(MicromapID(omm));
-		return MicromapID();
-	}
-
-	omm->build_info.dstMicromap = omm->vk_micromap;
-	omm->build_info.scratchData.deviceAddress = _align_up_address(buffer_get_device_address(omm->scratch_buffer), scratch_align);
-	return MicromapID(omm);
-#else
-	return MicromapID();
-#endif
-}
-
-void RenderingDeviceDriverVulkan::opacity_micromap_free(MicromapID p_micromap) {
-#if VULKAN_RAYTRACING_ENABLED
-	MicromapInfo *omm = (MicromapInfo *)p_micromap.id;
-	ERR_FAIL_NULL(omm);
-	if (omm->vk_micromap != VK_NULL_HANDLE) {
-		device_functions.DestroyMicromapEXT(vk_device, omm->vk_micromap, nullptr);
-	}
-	if (omm->scratch_buffer) {
-		buffer_free(omm->scratch_buffer);
-	}
-	if (omm->buffer) {
-		buffer_free(omm->buffer);
-	}
-	VersatileResource::free(resources_allocator, omm);
-#endif
-}
-
-uint64_t RenderingDeviceDriverVulkan::opacity_micromap_get_size_bytes(MicromapID p_micromap) {
-	const MicromapInfo *omm = (const MicromapInfo *)p_micromap.id;
-	ERR_FAIL_NULL_V(omm, 0);
-	return omm->size;
 }
 
 void RenderingDeviceDriverVulkan::command_update_blas(CommandBufferID p_cmd_buffer, AccelerationStructureID p_acceleration_structure, BufferID p_scratch_buffer) {

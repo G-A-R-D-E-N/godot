@@ -133,36 +133,62 @@ float RayOmm::_sample_alpha(const AlphaSource &p_src, float p_u, float p_v) {
 	return p_src.invert_alpha ? (1.0f - a) : a;
 }
 
-RayOmm::BaryTri RayOmm::_bary_from_index(uint32_t p_micro_idx, uint32_t p_subdiv) {
+RayOmm::BaryTri RayOmm::bary_from_index(uint32_t p_micro_idx, uint32_t p_subdiv) {
 	BaryTri out = {};
-	const uint32_t n = 1u << p_subdiv;
-	const float inv = 1.0f / float(n);
-	uint32_t row = 0;
-	uint32_t rem = p_micro_idx;
-	while (row < n) {
-		const uint32_t tris_in_row = 2u * (n - row) - 1u;
-		if (rem < tris_in_row) {
-			break;
+	const uint32_t scale = 1u << p_subdiv;
+	const float inv = 1.0f / float(scale);
+	uint32_t v0u = 0u;
+	uint32_t v0v = 0u;
+	uint32_t v1u = scale;
+	uint32_t v1v = 0u;
+	uint32_t v2u = 0u;
+	uint32_t v2v = scale;
+
+	for (uint32_t level = p_subdiv; level > 0u; level--) {
+		const uint32_t shift = (level - 1u) * 2u;
+		const uint32_t sub = (p_micro_idx >> shift) & 3u;
+		const uint32_t m01u = (v0u + v1u) >> 1u;
+		const uint32_t m01v = (v0v + v1v) >> 1u;
+		const uint32_t m12u = (v1u + v2u) >> 1u;
+		const uint32_t m12v = (v1v + v2v) >> 1u;
+		const uint32_t m20u = (v2u + v0u) >> 1u;
+		const uint32_t m20v = (v2v + v0v) >> 1u;
+		switch (sub) {
+			case 0u:
+				v1u = m01u;
+				v1v = m01v;
+				v2u = m20u;
+				v2v = m20v;
+				break;
+			case 1u:
+				v0u = m12u;
+				v0v = m12v;
+				v1u = m20u;
+				v1v = m20v;
+				v2u = m01u;
+				v2v = m01v;
+				break;
+			case 2u:
+				v0u = m01u;
+				v0v = m01v;
+				v2u = m12u;
+				v2v = m12v;
+				break;
+			case 3u:
+				v0u = m20u;
+				v0v = m20v;
+				v1u = m12u;
+				v1v = m12v;
+				break;
 		}
-		rem -= tris_in_row;
-		row++;
 	}
-	const uint32_t col = rem >> 1u;
-	if ((rem & 1u) == 0u) {
-		out.u[0] = float(col) * inv;
-		out.v[0] = float(row) * inv;
-		out.u[1] = float(col + 1u) * inv;
-		out.v[1] = float(row) * inv;
-		out.u[2] = float(col) * inv;
-		out.v[2] = float(row + 1u) * inv;
-	} else {
-		out.u[0] = float(col + 1u) * inv;
-		out.v[0] = float(row) * inv;
-		out.u[1] = float(col + 1u) * inv;
-		out.v[1] = float(row + 1u) * inv;
-		out.u[2] = float(col) * inv;
-		out.v[2] = float(row + 1u) * inv;
-	}
+
+	out.u[0] = float(v0u) * inv;
+	out.v[0] = float(v0v) * inv;
+	out.u[1] = float(v1u) * inv;
+	out.v[1] = float(v1v) * inv;
+	out.u[2] = float(v2u) * inv;
+	out.v[2] = float(v2v) * inv;
 	return out;
 }
 
@@ -239,7 +265,7 @@ bool RayOmm::bake_cpu_data(const BakeInput &p_input, CpuBake &r_cpu) {
 		bool all_transparent = true;
 		bool any_definite = false;
 		for (uint32_t m = 0; m < micro_count; m++) {
-			const BaryTri bary = _bary_from_index(m, subdiv);
+			const BaryTri bary = bary_from_index(m, subdiv);
 			const uint8_t state = _classify_micro_triangle(src, uv, bary, p_input.format);
 			all_opaque = all_opaque && (state == 1u);
 			all_transparent = all_transparent && (state == 0u);

@@ -418,20 +418,8 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 			_check_transfer_worker_buffer(index_buffer);
 		}
 
-		if (rd_geometry.opacity_micromap.is_valid()) {
-			ERR_FAIL_COND_V_MSG(!has_feature(SUPPORTS_OPACITY_MICROMAP), RID(), "The current rendering device does not support opacity micromaps.");
-			OpacityMicromap *omm = opacity_micromap_owner.get_or_null(rd_geometry.opacity_micromap);
-			ERR_FAIL_NULL_V(omm, RID());
-			rdd_geometry.opacity_micromap = omm->driver_id;
-			rdd_geometry.opacity_micromap_usage_counts = VectorView<RDD::OpacityMicromapUsageCount>(rd_geometry.opacity_micromap_usage_counts.ptr(), rd_geometry.opacity_micromap_usage_counts.size());
-			if (rd_geometry.opacity_micromap_index_buffer.is_valid()) {
-				Buffer *omm_idx = storage_buffer_owner.get_or_null(rd_geometry.opacity_micromap_index_buffer);
-				ERR_FAIL_NULL_V(omm_idx, RID());
-				rdd_geometry.opacity_micromap_index_buffer = omm_idx->driver_id;
-				rdd_geometry.opacity_micromap_index_offset = rd_geometry.opacity_micromap_index_offset;
-				rdd_geometry.opacity_micromap_index_stride = rd_geometry.opacity_micromap_index_stride;
-				_check_transfer_worker_buffer(omm_idx);
-			}
+		if (!_attach_blas_geometry_omm(rd_geometry, rdd_geometry)) {
+			return RID();
 		}
 	}
 
@@ -471,31 +459,6 @@ RID RenderingDevice::blas_create(Span<AccelerationStructureGeometry> p_geometrie
 	}
 
 	return id;
-}
-
-RID RenderingDevice::opacity_micromap_create(Span<RDD::OpacityMicromapUsageCount> p_usage_counts, RID p_data_buffer, RID p_triangle_buffer) {
-	ERR_FAIL_COND_V_MSG(!has_feature(SUPPORTS_OPACITY_MICROMAP), RID(), "The current rendering device does not support opacity micromaps.");
-	ERR_FAIL_COND_V(p_usage_counts.is_empty(), RID());
-	Buffer *data_buf = storage_buffer_owner.get_or_null(p_data_buffer);
-	Buffer *tri_buf = storage_buffer_owner.get_or_null(p_triangle_buffer);
-	ERR_FAIL_NULL_V(data_buf, RID());
-	ERR_FAIL_NULL_V(tri_buf, RID());
-	_check_transfer_worker_buffer(data_buf);
-	_check_transfer_worker_buffer(tri_buf);
-
-	OpacityMicromap omm;
-	omm.driver_id = driver->opacity_micromap_create(VectorView<RDD::OpacityMicromapUsageCount>(p_usage_counts.ptr(), p_usage_counts.size()), data_buf->driver_id, tri_buf->driver_id);
-	ERR_FAIL_COND_V_MSG(!omm.driver_id, RID(), "Failed to create opacity micromap.");
-	RID id = opacity_micromap_owner.make_rid(omm);
-	_add_dependency(id, p_data_buffer);
-	_add_dependency(id, p_triangle_buffer);
-	return id;
-}
-
-uint64_t RenderingDevice::opacity_micromap_get_size_bytes(RID p_micromap) {
-	OpacityMicromap *omm = opacity_micromap_owner.get_or_null(p_micromap);
-	ERR_FAIL_NULL_V(omm, 0);
-	return driver->opacity_micromap_get_size_bytes(omm->driver_id);
 }
 
 BitField<RDD::BufferUsageBits> RenderingDevice::_creation_to_usage_bits(BitField<RD::BufferCreationBits> p_creation_bits) {

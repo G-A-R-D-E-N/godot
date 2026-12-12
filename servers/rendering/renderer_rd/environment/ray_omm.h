@@ -127,20 +127,20 @@ public:
 		uint64_t cached_bytes = 0;
 	};
 
-	static bool is_hardware_omm_active();
-	static bool bake_cpu_data(const BakeInput &p_input, CpuBake &r_cpu);
-	static bool bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out);
-	static void free_micromap(BuiltMicromap &r_omm);
-
-private:
 	struct BaryTri {
 		float u[3];
 		float v[3];
 	};
 
+	static bool is_hardware_omm_active();
+	static BaryTri bary_from_index(uint32_t p_micro_idx, uint32_t p_subdiv);
+	static bool bake_cpu_data(const BakeInput &p_input, CpuBake &r_cpu);
+	static bool bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out);
+	static void free_micromap(BuiltMicromap &r_omm);
+
+private:
 	static float _sample_alpha(const AlphaSource &p_src, float p_u, float p_v);
 	static uint8_t _classify_micro_triangle(const AlphaSource &p_src, const float *p_uv, const BaryTri &p_bary, Format p_format);
-	static BaryTri _bary_from_index(uint32_t p_micro_idx, uint32_t p_subdiv);
 };
 
 } // namespace RendererRD
