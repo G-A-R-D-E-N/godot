@@ -138,6 +138,11 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkCreateRayTracingPipelinesKHR CreateRaytracingPipelinesKHR = nullptr;
 		PFN_vkGetRayTracingShaderGroupHandlesKHR GetRayTracingShaderGroupHandlesKHR = nullptr;
 		PFN_vkCmdTraceRaysKHR CmdTraceRaysKHR = nullptr;
+		PFN_vkCreateMicromapEXT CreateMicromapEXT = nullptr;
+		PFN_vkDestroyMicromapEXT DestroyMicromapEXT = nullptr;
+		PFN_vkGetMicromapBuildSizesEXT GetMicromapBuildSizesEXT = nullptr;
+		PFN_vkCmdBuildMicromapsEXT CmdBuildMicromapsEXT = nullptr;
+		PFN_vkCmdPipelineBarrier2 CmdPipelineBarrier2 = nullptr;
 	};
 	// Debug marker extensions.
 	VkDebugReportObjectTypeEXT _convert_to_debug_report_objectType(VkObjectType p_object_type);
@@ -170,6 +175,9 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	AccelerationStructureCapabilities acceleration_structure_capabilities;
 	bool ray_query_support = false;
 	bool ray_tracing_position_fetch_support = false;
+	bool opacity_micromap_support = false;
+	uint32_t opacity_micromap_max_2state_subdiv = 0;
+	uint32_t opacity_micromap_max_4state_subdiv = 0;
 	RaytracingCapabilities raytracing_capabilities;
 	bool pipeline_cache_control_support = false;
 	bool device_fault_support = false;
@@ -714,6 +722,17 @@ public:
 
 	// ----- ACCELERATION STRUCTURE -----
 
+	struct MicromapInfo {
+		VkMicromapEXT vk_micromap = VK_NULL_HANDLE;
+		RDD::BufferID buffer;
+		RDD::BufferID scratch_buffer;
+		uint64_t size = 0;
+		uint64_t scratch_size = 0;
+		TightLocalVector<VkMicromapUsageEXT> usage_counts;
+		VkMicromapBuildInfoEXT build_info = {};
+		bool built = false;
+	};
+
 	struct AccelerationStructureInfo {
 		VkAccelerationStructureKHR vk_acceleration_structure = VK_NULL_HANDLE;
 		// Buffer used for the structure
@@ -728,9 +747,16 @@ public:
 
 		// Required for building
 		TightLocalVector<VkAccelerationStructureGeometryKHR> geometries;
+		TightLocalVector<VkAccelerationStructureTrianglesOpacityMicromapEXT> omm_infos;
+		TightLocalVector<TightLocalVector<VkMicromapUsageEXT>> omm_usages;
+		LocalVector<MicromapInfo *> pending_micromaps;
 		VkAccelerationStructureBuildGeometryInfoKHR build_info;
 		TightLocalVector<VkAccelerationStructureBuildRangeInfoKHR> range_infos;
 	};
+
+	virtual MicromapID opacity_micromap_create(VectorView<OpacityMicromapUsageCount> p_usage_counts, BufferID p_data_buffer, BufferID p_triangle_buffer) override final;
+	virtual void opacity_micromap_free(MicromapID p_micromap) override final;
+	virtual uint64_t opacity_micromap_get_size_bytes(MicromapID p_micromap) override final;
 
 	virtual AccelerationStructureID blas_create(VectorView<AccelerationStructureGeometry> p_geometries, BitField<AccelerationStructureFlagBits> p_flags) override final;
 	virtual AccelerationStructureID tlas_create(uint32_t p_max_instance_count, BitField<AccelerationStructureFlagBits> p_flags) override final;
@@ -842,7 +868,9 @@ private:
 			ShaderInfo,
 			UniformSetInfo,
 			RenderPassInfo,
-			CommandBufferInfo>;
+			CommandBufferInfo,
+			AccelerationStructureInfo,
+			MicromapInfo>;
 	PagedAllocator<VersatileResource, true> resources_allocator;
 
 	/******************/
