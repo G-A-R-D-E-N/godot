@@ -78,6 +78,17 @@ public:
 		Format format = FORMAT_4_STATE;
 	};
 
+	struct CpuBake {
+		LocalVector<uint8_t> data_bytes;
+		LocalVector<TriangleDescriptor> descriptors;
+		LocalVector<int32_t> tri_indices;
+		uint16_t subdiv = 0;
+		uint32_t opaque_triangles = 0;
+		uint32_t transparent_triangles = 0;
+		uint32_t unknown_triangles = 0;
+		uint32_t encoded_triangles = 0;
+	};
+
 	struct BuiltMicromap {
 		RID micromap;
 		RID data_buffer;
@@ -117,6 +128,7 @@ public:
 	};
 
 	static bool is_hardware_omm_active();
+	static bool bake_cpu_data(const BakeInput &p_input, CpuBake &r_cpu);
 	static bool bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out);
 	static void free_micromap(BuiltMicromap &r_omm);
 

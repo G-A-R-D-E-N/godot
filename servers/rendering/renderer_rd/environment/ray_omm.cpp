@@ -209,9 +209,9 @@ uint8_t RayOmm::_classify_micro_triangle(const AlphaSource &p_src, const float *
 	return (mid_pass >= 4u) ? 3u : 2u;
 }
 
-bool RayOmm::bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out) {
-	free_micromap(r_out);
-	if (!is_hardware_omm_active() || p_input.triangle_count == 0 || p_input.triangle_uvs == nullptr || p_input.triangle_alpha_ids == nullptr || p_input.alpha_sources == nullptr || p_input.alpha_source_count == 0) {
+bool RayOmm::bake_cpu_data(const BakeInput &p_input, CpuBake &r_cpu) {
+	r_cpu = CpuBake{};
+	if (p_input.triangle_count == 0 || p_input.triangle_uvs == nullptr || p_input.triangle_alpha_ids == nullptr || p_input.alpha_sources == nullptr || p_input.alpha_source_count == 0) {
 		return false;
 	}
 
@@ -219,11 +219,8 @@ bool RayOmm::bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out) {
 	const uint32_t micro_count = 1u << (2u * subdiv);
 	const uint32_t bits_per_micro = (p_input.format == FORMAT_4_STATE) ? 2u : 1u;
 	const uint32_t bytes_per_tri = MAX<uint32_t>((micro_count * bits_per_micro + 7u) / 8u, 1u);
-
-	LocalVector<uint8_t> data_bytes;
-	LocalVector<TriangleDescriptor> descriptors;
-	LocalVector<int32_t> tri_indices;
-	tri_indices.resize(p_input.triangle_count);
+	r_cpu.subdiv = subdiv;
+	r_cpu.tri_indices.resize(p_input.triangle_count);
 
 	LocalVector<uint8_t> scratch;
 	scratch.resize(bytes_per_tri);
@@ -231,8 +228,8 @@ bool RayOmm::bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out) {
 	for (uint32_t t = 0; t < p_input.triangle_count; t++) {
 		const uint32_t src_id = p_input.triangle_alpha_ids[t];
 		if (src_id >= p_input.alpha_source_count || p_input.alpha_sources[src_id].alpha_bytes.is_empty()) {
-			tri_indices[t] = SPECIAL_UNKNOWN_OPAQUE;
-			r_out.unknown_triangles++;
+			r_cpu.tri_indices[t] = SPECIAL_UNKNOWN_OPAQUE;
+			r_cpu.unknown_triangles++;
 			continue;
 		}
 		const AlphaSource &src = p_input.alpha_sources[src_id];
@@ -251,62 +248,75 @@ bool RayOmm::bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out) {
 			scratch[bit_pos >> 3u] |= uint8_t(state << (bit_pos & 7u));
 		}
 		if (all_opaque) {
-			tri_indices[t] = SPECIAL_OPAQUE;
-			r_out.opaque_triangles++;
+			r_cpu.tri_indices[t] = SPECIAL_OPAQUE;
+			r_cpu.opaque_triangles++;
 			continue;
 		}
 		if (all_transparent) {
-			tri_indices[t] = SPECIAL_TRANSPARENT;
-			r_out.transparent_triangles++;
+			r_cpu.tri_indices[t] = SPECIAL_TRANSPARENT;
+			r_cpu.transparent_triangles++;
 			continue;
 		}
 		if (!any_definite) {
-			tri_indices[t] = SPECIAL_UNKNOWN_OPAQUE;
-			r_out.unknown_triangles++;
+			r_cpu.tri_indices[t] = SPECIAL_UNKNOWN_OPAQUE;
+			r_cpu.unknown_triangles++;
 			continue;
 		}
-		const uint32_t desc_idx = descriptors.size();
+		const uint32_t desc_idx = r_cpu.descriptors.size();
 		TriangleDescriptor desc;
-		desc.data_offset = data_bytes.size();
+		desc.data_offset = r_cpu.data_bytes.size();
 		desc.subdivision_level = subdiv;
 		desc.format = p_input.format;
-		descriptors.push_back(desc);
-		const uint32_t base = data_bytes.size();
-		data_bytes.resize(base + bytes_per_tri);
-		memcpy(data_bytes.ptr() + base, scratch.ptr(), bytes_per_tri);
-		tri_indices[t] = int32_t(desc_idx);
-		r_out.encoded_triangles++;
+		r_cpu.descriptors.push_back(desc);
+		const uint32_t base = r_cpu.data_bytes.size();
+		r_cpu.data_bytes.resize(base + bytes_per_tri);
+		memcpy(r_cpu.data_bytes.ptr() + base, scratch.ptr(), bytes_per_tri);
+		r_cpu.tri_indices[t] = int32_t(desc_idx);
+		r_cpu.encoded_triangles++;
 	}
 
-	if (r_out.opaque_triangles == 0 && r_out.transparent_triangles == 0 && r_out.encoded_triangles == 0) {
+	return r_cpu.opaque_triangles > 0 || r_cpu.transparent_triangles > 0 || r_cpu.encoded_triangles > 0;
+}
+
+bool RayOmm::bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out) {
+	free_micromap(r_out);
+	if (!is_hardware_omm_active()) {
 		return false;
 	}
+	CpuBake cpu;
+	if (!bake_cpu_data(p_input, cpu)) {
+		return false;
+	}
+	r_out.opaque_triangles = cpu.opaque_triangles;
+	r_out.transparent_triangles = cpu.transparent_triangles;
+	r_out.unknown_triangles = cpu.unknown_triangles;
+	r_out.encoded_triangles = cpu.encoded_triangles;
 
-	if (descriptors.is_empty()) {
+	if (cpu.descriptors.is_empty()) {
 		TriangleDescriptor dummy;
 		dummy.data_offset = 0;
 		dummy.subdivision_level = 0;
 		dummy.format = p_input.format;
-		descriptors.push_back(dummy);
-		data_bytes.resize(4);
-		memset(data_bytes.ptr(), 0x55, 4);
+		cpu.descriptors.push_back(dummy);
+		cpu.data_bytes.resize(4);
+		memset(cpu.data_bytes.ptr(), 0x55, 4);
 	}
 
 	RD *rd = RD::get_singleton();
 	const BitField<RD::BufferCreationBits> omm_bits(RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT | RD::BUFFER_CREATION_MICROMAP_BUILD_INPUT_READ_ONLY_BIT);
 	const BitField<RD::BufferCreationBits> idx_bits(RD::BUFFER_CREATION_DEVICE_ADDRESS_BIT | RD::BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT | RD::BUFFER_CREATION_MICROMAP_BUILD_INPUT_READ_ONLY_BIT);
 
-	r_out.data_buffer = rd->storage_buffer_create(data_bytes.size(), Span<uint8_t>(data_bytes.ptr(), data_bytes.size()), BitField<RD::StorageBufferUsage>(0), omm_bits);
-	r_out.triangle_buffer = rd->storage_buffer_create(descriptors.size() * sizeof(TriangleDescriptor), Span<uint8_t>(reinterpret_cast<const uint8_t *>(descriptors.ptr()), descriptors.size() * sizeof(TriangleDescriptor)), BitField<RD::StorageBufferUsage>(0), omm_bits);
-	r_out.index_buffer = rd->storage_buffer_create(tri_indices.size() * sizeof(int32_t), Span<uint8_t>(reinterpret_cast<const uint8_t *>(tri_indices.ptr()), tri_indices.size() * sizeof(int32_t)), BitField<RD::StorageBufferUsage>(0), idx_bits);
+	r_out.data_buffer = rd->storage_buffer_create(cpu.data_bytes.size(), Span<uint8_t>(cpu.data_bytes.ptr(), cpu.data_bytes.size()), BitField<RD::StorageBufferUsage>(0), omm_bits);
+	r_out.triangle_buffer = rd->storage_buffer_create(cpu.descriptors.size() * sizeof(TriangleDescriptor), Span<uint8_t>(reinterpret_cast<const uint8_t *>(cpu.descriptors.ptr()), cpu.descriptors.size() * sizeof(TriangleDescriptor)), BitField<RD::StorageBufferUsage>(0), omm_bits);
+	r_out.index_buffer = rd->storage_buffer_create(cpu.tri_indices.size() * sizeof(int32_t), Span<uint8_t>(reinterpret_cast<const uint8_t *>(cpu.tri_indices.ptr()), cpu.tri_indices.size() * sizeof(int32_t)), BitField<RD::StorageBufferUsage>(0), idx_bits);
 	if (r_out.data_buffer.is_null() || r_out.triangle_buffer.is_null() || r_out.index_buffer.is_null()) {
 		free_micromap(r_out);
 		return false;
 	}
 
 	RDD::OpacityMicromapUsageCount usage;
-	usage.count = descriptors.size();
-	usage.subdivision_level = (r_out.encoded_triangles > 0) ? subdiv : 0u;
+	usage.count = cpu.descriptors.size();
+	usage.subdivision_level = (r_out.encoded_triangles > 0) ? cpu.subdiv : 0u;
 	usage.format = p_input.format;
 	r_out.usage_counts.clear();
 	r_out.usage_counts.push_back(usage);
