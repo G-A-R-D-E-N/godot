@@ -135,6 +135,10 @@ inline float fp16_to_f32(uint16_t h) {
 }
 
 inline void resize_2x_half_pixel_cpu(const float *src, uint32_t ch, uint32_t h, uint32_t w, std::vector<float> &dst) {
+	if (src == nullptr || ch == 0u || h == 0u || w == 0u) {
+		dst.clear();
+		return;
+	}
 	const uint32_t oh = h * 2u;
 	const uint32_t ow = w * 2u;
 	const size_t out_spatial = static_cast<size_t>(oh) * ow;
@@ -209,6 +213,10 @@ inline void conv2d_cpu(
 		uint32_t layer_idx,
 		bool leaky_relu,
 		std::vector<float> &dst) {
+	if (src == nullptr || h == 0u || w == 0u || layer_idx >= 6u) {
+		dst.clear();
+		return;
+	}
 	const Gmw2LayerDesc &d = weights.layers[layer_idx];
 	const Conv2dCpuCtx ctx{ src, &weights, &d, h, w, (d.kh == 3u) ? 1 : 0 };
 	dst.resize(static_cast<size_t>(d.out_ch) * h * w);
@@ -235,6 +243,9 @@ inline std::vector<float> decode_tile_cpu_reference(
 		uint32_t mid_ch,
 		uint32_t detail_ch,
 		const Gmw2Weights &weights) {
+	if (zc == nullptr || zm == nullptr || zd == nullptr || full_h < 8u || full_w < 8u || (full_h & 7u) != 0u || (full_w & 7u) != 0u) {
+		return {};
+	}
 	const uint32_t hc = full_h / 8u, wc = full_w / 8u;
 	const uint32_t hm = full_h / 4u, wm = full_w / 4u;
 	const uint32_t hd = full_h / 2u, wd = full_w / 2u;

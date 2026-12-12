@@ -46,7 +46,7 @@ bool Gnmp2NtcDecoderRD::initialize() {
 		return true;
 	}
 	RD *rd = RD::get_singleton();
-	if (rd == nullptr) {
+	if (rd == nullptr || !rd->has_feature(RD::SUPPORTS_HALF_FLOAT)) {
 		return false;
 	}
 	if (!shaders_initialized) {
@@ -97,7 +97,15 @@ bool Gnmp2NtcDecoderRD::decode_to_buffer(
 		RID fine_buf,
 		RID coarse_buf,
 		RID pbr_out_buf) {
-	if (!initialized) {
+	if (!initialized || base_width < 4u || base_height < 4u) {
+		return false;
+	}
+	const uint32_t in_ch = c_micro + c_fine + c_coarse;
+	const uint32_t required_weights = 48u * in_ch + 48u + 48u * 48u + 48u + 10u * 48u + 10u;
+	if (hidden != 48u || in_ch == 0u || in_ch > 16u || total_weight_f16 < required_weights || total_weight_f16 > 4096u) {
+		return false;
+	}
+	if (!mlp_weights_buf.is_valid() || !micro_buf.is_valid() || !fine_buf.is_valid() || !coarse_buf.is_valid() || !pbr_out_buf.is_valid()) {
 		return false;
 	}
 	RD *rd = RD::get_singleton();
@@ -110,12 +118,19 @@ bool Gnmp2NtcDecoderRD::decode_to_buffer(
 	const uint32_t out_w = std::max(1u, base_width >> clamped_mip);
 	const uint32_t out_h = std::max(1u, base_height >> clamped_mip);
 
+	const RID shader_rid = ntc_shader.version_get_shader(ntc_version, 0);
+	if (!shader_rid.is_valid()) {
+		return false;
+	}
 	RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, mlp_weights_buf);
 	RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, micro_buf);
 	RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, fine_buf);
 	RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, coarse_buf);
 	RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, pbr_out_buf);
-	RID us = usc->get_cache(ntc_shader.version_get_shader(ntc_version, 0), 0, u0, u1, u2, u3, u4);
+	RID us = usc->get_cache(shader_rid, 0, u0, u1, u2, u3, u4);
+	if (!us.is_valid()) {
+		return false;
+	}
 
 	NtcPushConstant pc{
 		out_w, out_h, base_width / 2u, base_height / 2u, base_width / 4u, base_height / 4u,
@@ -123,6 +138,9 @@ bool Gnmp2NtcDecoderRD::decode_to_buffer(
 	};
 
 	RD::ComputeListID cl = rd->compute_list_begin();
+	if (cl == RD::INVALID_ID) {
+		return false;
+	}
 	rd->compute_list_bind_compute_pipeline(cl, ntc_pipeline);
 	rd->compute_list_bind_uniform_set(cl, us, 0);
 	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
@@ -146,6 +164,10 @@ Gnmp2DecodedTextureSet Gnmp2NtcDecoderRD::transcode_pbr_to_bcn_images(
 	out.decoded_width = width;
 	out.decoded_height = height;
 	out.mip_level = mip_level;
+	if (pbr_fp16_chw == nullptr || width == 0u || height == 0u) {
+		out.compression_error = ERR_INVALID_PARAMETER;
+		return out;
+	}
 
 	const size_t pixels = static_cast<size_t>(width) * height;
 	PackedByteArray alb_bytes;
@@ -182,7 +204,7 @@ Gnmp2DecodedTextureSet Gnmp2NtcDecoderRD::transcode_pbr_to_bcn_images(
 	out.albedo_alpha = Image::create_from_data(static_cast<int>(width), static_cast<int>(height), false, Image::FORMAT_RGBA8, alb_bytes);
 	out.normal_xy = Image::create_from_data(static_cast<int>(width), static_cast<int>(height), false, Image::FORMAT_RG8, nrm_bytes);
 	out.rmos = Image::create_from_data(static_cast<int>(width), static_cast<int>(height), false, Image::FORMAT_RGBA8, rmos_bytes);
-	out.height = Image::create_from_data(static_cast<int>(width), static_cast<int>(height), false, Image::FORMAT_L8, h_bytes);
+	out.height = Image::create_from_data(static_cast<int>(width), static_cast<int>(height), false, Image::FORMAT_R8, h_bytes);
 
 	out.albedo_alpha->generate_mipmaps();
 	out.normal_xy->generate_mipmaps();
@@ -190,10 +212,21 @@ Gnmp2DecodedTextureSet Gnmp2NtcDecoderRD::transcode_pbr_to_bcn_images(
 	out.height->generate_mipmaps();
 
 	if (compress_bcn) {
-		out.albedo_alpha->compress(Image::COMPRESS_BPTC, Image::COMPRESS_SOURCE_SRGB);
-		out.normal_xy->compress(Image::COMPRESS_S3TC, Image::COMPRESS_SOURCE_NORMAL);
-		out.rmos->compress(Image::COMPRESS_BPTC, Image::COMPRESS_SOURCE_GENERIC);
-		out.height->compress(Image::COMPRESS_S3TC, Image::COMPRESS_SOURCE_GENERIC);
+		if ((width & 3u) != 0u || (height & 3u) != 0u) {
+			out.compression_error = ERR_INVALID_PARAMETER;
+			return out;
+		}
+		Error err = out.albedo_alpha->compress(Image::COMPRESS_BPTC, Image::COMPRESS_SOURCE_SRGB);
+		if (err == OK) {
+			err = out.normal_xy->compress(Image::COMPRESS_S3TC, Image::COMPRESS_SOURCE_NORMAL);
+		}
+		if (err == OK) {
+			err = out.rmos->compress(Image::COMPRESS_BPTC, Image::COMPRESS_SOURCE_GENERIC);
+		}
+		if (err == OK) {
+			err = out.height->compress(Image::COMPRESS_S3TC, Image::COMPRESS_SOURCE_GENERIC);
+		}
+		out.compression_error = err;
 	}
 	return out;
 }

@@ -45,6 +45,7 @@ struct Gnmp2DecodedTextureSet {
 	uint32_t decoded_width = 0;
 	uint32_t decoded_height = 0;
 	uint32_t mip_level = 0;
+	Error compression_error = OK;
 };
 
 class Gnmp2NtcDecoderRD {

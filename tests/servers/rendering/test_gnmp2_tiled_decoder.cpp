@@ -207,4 +207,22 @@ TEST_CASE("[Gnmp2] NTC1 Base-3 trit, 3-bit, and 4-bit bit-exact unpackers") {
 	CHECK_FALSE(unpack_trits_base3(packed_trits.data(), packed_trits.size(), orig_trits.size(), dec_trits));
 }
 
+TEST_CASE("[Gnmp2] Rejects non-multiple-of-8 CPU tiles and malformed GMW2 layer shapes") {
+	using namespace RendererRD::Gnmp2;
+	const std::vector<uint8_t> good_blob = build_synthetic_gmw2(16u, 12u, 8u, 6u);
+	Gmw2Weights w;
+	std::string err;
+	REQUIRE(parse_gmw2_weights(good_blob.data(), good_blob.size(), w, err));
+
+	std::vector<float> dummy(64u, 0.0f);
+	CHECK(decode_tile_cpu_reference(dummy.data(), dummy.data(), dummy.data(), 10u, 10u, 12u, 8u, 6u, w).empty());
+	CHECK(decode_tile_cpu_reference(dummy.data(), dummy.data(), dummy.data(), 16u, 12u, 12u, 8u, 6u, w).empty());
+
+	std::vector<uint8_t> bad_k = good_blob;
+	const uint32_t bad_kh = 5u;
+	std::memcpy(bad_k.data() + 12u + 8u, &bad_kh, sizeof(uint32_t));
+	Gmw2Weights bad_w;
+	CHECK_FALSE(parse_gmw2_weights(bad_k.data(), bad_k.size(), bad_w, err));
+}
+
 } // namespace TestGnmp2TiledDecoder

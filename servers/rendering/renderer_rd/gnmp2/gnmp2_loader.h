@@ -114,6 +114,35 @@ inline uint32_t compute_crc32(const uint8_t *data, size_t size) {
 	return ~crc;
 }
 
+inline bool validate_gmw2_layer_shapes(const Gmw2Weights &w, std::string &err) {
+	const uint32_t hidden = w.layers[0].out_ch;
+	if (hidden == 0u || hidden > 64u || (hidden & 3u) != 0u) {
+		err = "Invalid GMW2 hidden channel count";
+		return false;
+	}
+	const uint32_t mid_out = hidden / 2u;
+	const bool k3_ok = w.layers[0].kh == 3u && w.layers[0].kw == 3u &&
+			w.layers[1].kh == 3u && w.layers[1].kw == 3u &&
+			w.layers[2].kh == 3u && w.layers[2].kw == 3u &&
+			w.layers[3].kh == 3u && w.layers[3].kw == 3u &&
+			w.layers[4].kh == 3u && w.layers[4].kw == 3u;
+	if (!k3_ok || w.layers[5].kh != 1u || w.layers[5].kw != 1u) {
+		err = "Unsupported GMW2 kernel dimensions";
+		return false;
+	}
+	const bool ch_ok = w.layers[0].in_ch > 0u &&
+			w.layers[1].in_ch == hidden && w.layers[1].out_ch == hidden &&
+			w.layers[2].in_ch > hidden && w.layers[2].out_ch == hidden &&
+			w.layers[3].in_ch == hidden && w.layers[3].out_ch == hidden &&
+			w.layers[4].in_ch == hidden && w.layers[4].out_ch == mid_out &&
+			w.layers[5].in_ch == mid_out && w.layers[5].out_ch == GNM2_CHANNELS;
+	if (!ch_ok) {
+		err = "Mismatched GMW2 layer channel dimensions";
+		return false;
+	}
+	return true;
+}
+
 inline bool parse_gmw2_weights(const uint8_t *data, size_t size, Gmw2Weights &out, std::string &err) {
 	if (size < 12u) {
 		err = "GMW2 buffer too small";
@@ -141,10 +170,14 @@ inline bool parse_gmw2_weights(const uint8_t *data, size_t size, Gmw2Weights &ou
 		d.kw = read_u32_le(data + off + 12u);
 		off += 16u;
 
+		if (d.out_ch == 0u || d.in_ch == 0u || d.kh == 0u || d.kw == 0u || d.out_ch > 256u || d.in_ch > 256u || d.kh > 3u || d.kw > 3u) {
+			err = "Invalid GMW2 layer dimensions";
+			return false;
+		}
 		const size_t w_elems = static_cast<size_t>(d.out_ch) * d.in_ch * d.kh * d.kw;
 		const size_t b_elems = static_cast<size_t>(d.out_ch);
 		const size_t bytes_needed = (w_elems + b_elems) * sizeof(uint16_t);
-		if (w_elems == 0u || bytes_needed > size - off) {
+		if (bytes_needed > size - off) {
 			err = "Truncated GMW2 FP16 tensor payload";
 			return false;
 		}
@@ -157,6 +190,10 @@ inline bool parse_gmw2_weights(const uint8_t *data, size_t size, Gmw2Weights &ou
 		out.packed_fp16.resize(out.packed_fp16.size() + b_elems);
 		std::memcpy(out.packed_fp16.data() + d.bias_offset_f16, data + off, b_elems * sizeof(uint16_t));
 		off += b_elems * sizeof(uint16_t);
+	}
+	if (!validate_gmw2_layer_shapes(out, err)) {
+		out.packed_fp16.clear();
+		return false;
 	}
 	out.hidden = out.layers[0].out_ch;
 	return true;

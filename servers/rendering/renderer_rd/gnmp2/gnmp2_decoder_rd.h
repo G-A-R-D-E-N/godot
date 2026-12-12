@@ -112,8 +112,9 @@ class Gnmp2DecoderRD {
 		uint32_t has_residual;
 	};
 
-	void _ensure_scratch_buffers(uint32_t hidden);
+	bool _ensure_scratch_buffers(uint32_t hidden);
 	void _free_scratch_buffers();
+	bool _validate_decode_tile(const Gnmp2TileRect &tile, uint32_t coarse_ch, uint32_t mid_ch, uint32_t detail_ch) const;
 
 public:
 	Gnmp2DecoderRD() = default;
