@@ -152,6 +152,8 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		fsr2_context = nullptr;
 	}
 
+	pt_signals.release();
+
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	if (mfx_temporal_context) {
 		memdelete(mfx_temporal_context);
@@ -1841,7 +1843,7 @@ void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buf
 	temporal.frame = uint32_t(RSG::rasterizer->get_frame_number() & 1023);
 	temporal.validate_source = GLOBAL_GET_CACHED(bool, "rendering/environment/screen_space_lighting/temporal_validation");
 	temporal.history_valid = !p_render_buffers->get_history_discard();
-	temporal.write_hit_distance = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSR_HIT_DISTANCE;
+	temporal.write_hit_distance = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSR_HIT_DISTANCE || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers");
 	rb_data->ss_effects_data.ssr_last_frame_transform = p_transform;
 
 	SSRFallbackFill fallback_fill;
@@ -2582,10 +2584,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	RD::get_singleton()->draw_command_end_label();
 
 	if (!is_reflection_probe) {
+		const bool using_pt_signals = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers");
 		if (using_voxelgi) {
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI;
 		} else if (p_render_data->environment.is_valid()) {
 			if (using_ssr ||
+					using_pt_signals ||
 					using_sdfgi ||
 					using_ddgi ||
 					using_direct_lights ||
@@ -2597,7 +2601,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					scene_state.used_normal_texture) {
 				depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
 			}
-		} else if (using_direct_lights || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER || scene_state.used_normal_texture) {
+		} else if (using_pt_signals || using_direct_lights || get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_NORMAL_BUFFER || scene_state.used_normal_texture) {
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS;
 		}
 
@@ -3288,6 +3292,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, p_render_data);
 	}
 
+	if (!is_reflection_probe && rb_data.is_valid()) {
+		_update_pt_signals(p_render_data);
+	}
+
 	if (rb_data.is_valid() && (using_upscaling || using_taa)) {
 		const bool reset_history = rb->get_history_reset() || rb->get_history_cut();
 
@@ -3402,6 +3410,50 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			sdfgi->debug_draw(p_render_data->scene_data->view_count, p_render_data->scene_data->view_projection, p_render_data->scene_data->cam_transform, size.x, size.y, rb->get_render_target(), source_texture, view_rids);
 		}
 	}
+}
+
+void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_data) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (rb.is_null()) {
+		return;
+	}
+	Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+	if (rb_data.is_null() || !rb_data->pt_signals.sync_buffers(rb->get_internal_size())) {
+		return;
+	}
+	RID depth = rb->get_depth_texture(0);
+	RID normal_roughness = rb_data->has_normal_roughness() ? rb_data->get_normal_roughness(0) : RID();
+	if (depth.is_null() || normal_roughness.is_null()) {
+		return;
+	}
+
+	RendererRD::PtSignals::DemodPackInputs demod;
+	demod.depth_texture = depth;
+	demod.normal_roughness_texture = normal_roughness;
+	demod.color_texture = rb->get_internal_texture(0);
+	if (rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
+		demod.reactive_texture = rb->get_internal_texture_reactive(0);
+	}
+
+	Projection correction;
+	correction.set_depth_correction(true, true, false);
+	const Projection &cur_proj = p_render_data->scene_data->cam_projection;
+	const Projection &prev_proj = p_render_data->scene_data->prev_cam_projection;
+
+	RendererRD::PtSignals::SpecularMvInputs mv;
+	mv.depth_texture = depth;
+	mv.normal_roughness_texture = normal_roughness;
+	if (rb->has_texture(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE)) {
+		mv.hit_distance_texture = rb->get_texture_slice(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE, 0, 0);
+	}
+	mv.inv_projection = (correction * cur_proj).inverse();
+	mv.inv_view = p_render_data->scene_data->cam_transform;
+	mv.prev_view_projection = (correction * prev_proj) * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
+
+	RD::get_singleton()->draw_command_begin_label("PT Signals");
+	RENDER_TIMESTAMP("PT Signals");
+	rb_data->pt_signals.dispatch_frame(demod, mv);
+	RD::get_singleton()->draw_command_end_label();
 }
 
 void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_render_data) {

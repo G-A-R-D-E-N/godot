@@ -46,7 +46,8 @@ vec4 shade_hit(vec3 p_origin, vec3 p_direction, RaySceneHit hit, uint p_seed) {
 	}
 #endif
 	float bias = 0.01 + hit.t * 0.001;
-	vec3 irradiance = gi_hit_direct_light(position, normal, bias, RAY_SCENE_SHADE_MAX_DISTANCE, p_seed);
+	vec3 direct_irradiance = gi_hit_direct_light(position, normal, bias, RAY_SCENE_SHADE_MAX_DISTANCE, p_seed);
+	vec3 bounce_irradiance = vec3(0.0);
 	if (RAY_SCENE_SHADE_BOUNCE_ENERGY > 0.0) {
 		vec3 bounce = vec3(0.0);
 #ifdef MODE_SURFEL_TRACE
@@ -63,9 +64,12 @@ vec4 shade_hit(vec3 p_origin, vec3 p_direction, RaySceneHit hit, uint p_seed) {
 #else
 		bounce = ddgi_sample_direction(position - ray_scene.camera_to_anchor, normal, -p_direction, normal, 0.0, hit.t * 0.5).rgb;
 #endif
-		irradiance += bounce * RAY_SCENE_SHADE_BOUNCE_ENERGY;
+		bounce_irradiance = bounce * RAY_SCENE_SHADE_BOUNCE_ENERGY;
 	}
-	vec3 radiance = ray_scene_hit_emission(hit, position) * RAY_SCENE_SHADE_EMISSION_EXPOSURE + material.albedo * irradiance;
+	vec3 surface_radiance = (ray_scene.pbr_secondary_hits != 0u)
+			? ray_scene_eval_pbr_secondary(material, normal, -p_direction, direct_irradiance, bounce_irradiance)
+			: material.albedo * (direct_irradiance + bounce_irradiance);
+	vec3 radiance = ray_scene_hit_emission(hit, position) * RAY_SCENE_SHADE_EMISSION_EXPOSURE + surface_radiance;
 	vec3 final_radiance = min(radiance, vec3(RAY_SCENE_SHADE_MAX_RADIANCE));
 	if (ray_scene.sharc_capacity > 0u) {
 		ray_scene_sharc_update(position, normal, final_radiance);
