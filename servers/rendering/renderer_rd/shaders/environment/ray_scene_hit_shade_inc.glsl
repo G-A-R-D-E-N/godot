@@ -33,6 +33,18 @@ vec4 shade_hit(vec3 p_origin, vec3 p_direction, RaySceneHit hit, uint p_seed) {
 		normal = -normal;
 	}
 	vec3 position = p_origin + p_direction * hit.t;
+#ifndef RAY_SCENE_REPLAY
+	if (ray_scene.sharc_capacity > 0u) {
+		bool sharc_refresh = (((p_seed ^ (ray_scene.sharc_frame * 0x9e3779b9u)) & 3u) == 0u);
+		if (!sharc_refresh) {
+			vec3 sharc_rad;
+			float sharc_samples;
+			if (ray_scene_sharc_query(position, normal, sharc_rad, sharc_samples) && sharc_samples >= 4.0) {
+				return vec4(min(sharc_rad, vec3(RAY_SCENE_SHADE_MAX_RADIANCE)), hit.t);
+			}
+		}
+	}
+#endif
 	float bias = 0.01 + hit.t * 0.001;
 	vec3 direct_irradiance = gi_hit_direct_light(position, normal, bias, RAY_SCENE_SHADE_MAX_DISTANCE, p_seed);
 	vec3 bounce_irradiance = vec3(0.0);
@@ -58,5 +70,9 @@ vec4 shade_hit(vec3 p_origin, vec3 p_direction, RaySceneHit hit, uint p_seed) {
 			? ray_scene_eval_pbr_secondary(material, normal, -p_direction, direct_irradiance, bounce_irradiance)
 			: material.albedo * (direct_irradiance + bounce_irradiance);
 	vec3 radiance = ray_scene_hit_emission(hit, position) * RAY_SCENE_SHADE_EMISSION_EXPOSURE + surface_radiance;
-	return vec4(min(radiance, vec3(RAY_SCENE_SHADE_MAX_RADIANCE)), hit.t);
+	vec3 final_radiance = min(radiance, vec3(RAY_SCENE_SHADE_MAX_RADIANCE));
+	if (ray_scene.sharc_capacity > 0u) {
+		ray_scene_sharc_update(position, normal, final_radiance);
+	}
+	return vec4(final_radiance, hit.t);
 }
