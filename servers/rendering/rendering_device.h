@@ -1419,7 +1419,6 @@ private:
 	bool _attach_blas_geometry_omm(const AccelerationStructureGeometry &p_rd_geometry, RDD::AccelerationStructureGeometry &r_rdd_geometry);
 
 public:
-
 	RID blas_create(Span<AccelerationStructureGeometry> p_geometries, BitField<AccelerationStructureFlagBits> p_flags);
 	RID tlas_create(uint32_t p_max_instance_count, BitField<AccelerationStructureFlagBits> p_flags);
 
