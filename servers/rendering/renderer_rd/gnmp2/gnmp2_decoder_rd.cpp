@@ -220,8 +220,7 @@ bool Gnmp2DecoderRD::decode_tile(
 		RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, f4_buf_a);
 		RID us = usc->get_cache(fuse4_shader.version_get_shader(fuse4_version, 0), 0, u0, u1, u2, u3);
 		Fuse4PushConstant pc{ f4_w, f4_h, tile.src_w / 8u, tile.src_h / 8u, coarse_ch + mid_ch, hidden, coarse_ch, 0u,
-			weights_meta.layers[0].weight_offset_f16, weights_meta.layers[0].bias_offset_f16,
-			tile.src_x == 0u ? 1u : 0u, tile.src_y == 0u ? 1u : 0u };
+			weights_meta.layers[0].weight_offset_f16, weights_meta.layers[0].bias_offset_f16, 0u, 0u };
 		rd->compute_list_bind_compute_pipeline(cl, fuse4_pipeline);
 		rd->compute_list_bind_uniform_set(cl, us, 0);
 		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));

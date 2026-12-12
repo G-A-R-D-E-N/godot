@@ -79,7 +79,7 @@ inline std::vector<Gnmp2TileRect> build_zero_seam_tile_schedule(
 			const uint32_t sx0 = (x0 >= halo) ? (x0 - halo) : 0u;
 			const uint32_t sx1 = std::min(full_w, x1 + halo);
 
-			Gnmp2TileRect r{};
+			Gnmp2TileRect r;
 			r.dst_x = x0;
 			r.dst_y = y0;
 			r.dst_w = x1 - x0;
@@ -137,28 +137,29 @@ inline float fp16_to_f32(uint16_t h) {
 inline void resize_2x_half_pixel_cpu(const float *src, uint32_t ch, uint32_t h, uint32_t w, std::vector<float> &dst) {
 	const uint32_t oh = h * 2u;
 	const uint32_t ow = w * 2u;
-	dst.resize(static_cast<size_t>(ch) * oh * ow);
+	const size_t out_spatial = static_cast<size_t>(oh) * ow;
+	dst.resize(static_cast<size_t>(ch) * out_spatial);
 	for (uint32_t c = 0; c < ch; ++c) {
 		const float *sp = src + static_cast<size_t>(c) * h * w;
-		float *dp = dst.data() + static_cast<size_t>(c) * oh * ow;
-		for (uint32_t y = 0; y < oh; ++y) {
+		float *dp = dst.data() + static_cast<size_t>(c) * out_spatial;
+		for (size_t p = 0; p < out_spatial; ++p) {
+			const uint32_t y = static_cast<uint32_t>(p / ow);
+			const uint32_t x = static_cast<uint32_t>(p - static_cast<size_t>(y) * ow);
 			const float fy = std::clamp((static_cast<float>(y) + 0.5f) * 0.5f - 0.5f, 0.0f, static_cast<float>(h - 1u));
 			const uint32_t y0 = static_cast<uint32_t>(std::floor(fy));
 			const uint32_t y1 = std::min(y0 + 1u, h - 1u);
 			const float wy = fy - static_cast<float>(y0);
-			for (uint32_t x = 0; x < ow; ++x) {
-				const float fx = std::clamp((static_cast<float>(x) + 0.5f) * 0.5f - 0.5f, 0.0f, static_cast<float>(w - 1u));
-				const uint32_t x0 = static_cast<uint32_t>(std::floor(fx));
-				const uint32_t x1 = std::min(x0 + 1u, w - 1u);
-				const float wx = fx - static_cast<float>(x0);
-				const float v00 = sp[y0 * w + x0];
-				const float v01 = sp[y0 * w + x1];
-				const float v10 = sp[y1 * w + x0];
-				const float v11 = sp[y1 * w + x1];
-				const float v0 = v00 + (v01 - v00) * wx;
-				const float v1 = v10 + (v11 - v10) * wx;
-				dp[y * ow + x] = v0 + (v1 - v0) * wy;
-			}
+			const float fx = std::clamp((static_cast<float>(x) + 0.5f) * 0.5f - 0.5f, 0.0f, static_cast<float>(w - 1u));
+			const uint32_t x0 = static_cast<uint32_t>(std::floor(fx));
+			const uint32_t x1 = std::min(x0 + 1u, w - 1u);
+			const float wx = fx - static_cast<float>(x0);
+			const float v00 = sp[y0 * w + x0];
+			const float v01 = sp[y0 * w + x1];
+			const float v10 = sp[y1 * w + x0];
+			const float v11 = sp[y1 * w + x1];
+			const float v0 = v00 + (v01 - v00) * wx;
+			const float v1 = v10 + (v11 - v10) * wx;
+			dp[p] = v0 + (v1 - v0) * wy;
 		}
 	}
 }
@@ -172,6 +173,22 @@ struct Conv2dCpuCtx {
 	int pad;
 };
 
+inline float conv2d_cpu_channel_tap(const Conv2dCpuCtx &ctx, const float *sp, uint32_t w_base, uint32_t y, uint32_t x) {
+	const Gmw2LayerDesc &d = *ctx.desc;
+	const uint32_t k_total = d.kh * d.kw;
+	float acc = 0.0f;
+	for (uint32_t k = 0; k < k_total; ++k) {
+		const uint32_t ky = k / d.kw;
+		const uint32_t kx = k - ky * d.kw;
+		const int iy = static_cast<int>(y) + static_cast<int>(ky) - ctx.pad;
+		const int ix = static_cast<int>(x) + static_cast<int>(kx) - ctx.pad;
+		if (iy >= 0 && iy < static_cast<int>(ctx.h) && ix >= 0 && ix < static_cast<int>(ctx.w)) {
+			acc += sp[static_cast<size_t>(iy) * ctx.w + static_cast<size_t>(ix)] * fp16_to_f32(ctx.weights->packed_fp16[w_base + k]);
+		}
+	}
+	return acc;
+}
+
 inline float conv2d_cpu_pixel(const Conv2dCpuCtx &ctx, uint32_t oc, uint32_t y, uint32_t x, float bias) {
 	const Gmw2LayerDesc &d = *ctx.desc;
 	const size_t spatial = static_cast<size_t>(ctx.h) * ctx.w;
@@ -179,20 +196,7 @@ inline float conv2d_cpu_pixel(const Conv2dCpuCtx &ctx, uint32_t oc, uint32_t y, 
 	for (uint32_t ic = 0; ic < d.in_ch; ++ic) {
 		const float *sp = ctx.src + static_cast<size_t>(ic) * spatial;
 		const uint32_t w_base = d.weight_offset_f16 + (oc * d.in_ch + ic) * d.kh * d.kw;
-		for (uint32_t ky = 0; ky < d.kh; ++ky) {
-			const int iy = static_cast<int>(y) + static_cast<int>(ky) - ctx.pad;
-			if (iy < 0 || iy >= static_cast<int>(ctx.h)) {
-				continue;
-			}
-			const float *row = sp + static_cast<size_t>(iy) * ctx.w;
-			const uint32_t w_row = w_base + ky * d.kw;
-			for (uint32_t kx = 0; kx < d.kw; ++kx) {
-				const int ix = static_cast<int>(x) + static_cast<int>(kx) - ctx.pad;
-				if (ix >= 0 && ix < static_cast<int>(ctx.w)) {
-					acc += row[static_cast<size_t>(ix)] * fp16_to_f32(ctx.weights->packed_fp16[w_row + kx]);
-				}
-			}
-		}
+		acc += conv2d_cpu_channel_tap(ctx, sp, w_base, y, x);
 	}
 	return acc;
 }
@@ -212,14 +216,11 @@ inline void conv2d_cpu(
 	for (uint32_t oc = 0; oc < d.out_ch; ++oc) {
 		const float bias = fp16_to_f32(weights.packed_fp16[d.bias_offset_f16 + oc]);
 		float *dp = dst.data() + static_cast<size_t>(oc) * spatial;
-		for (uint32_t y = 0; y < h; ++y) {
-			for (uint32_t x = 0; x < w; ++x) {
-				float acc = conv2d_cpu_pixel(ctx, oc, y, x, bias);
-				if (leaky_relu) {
-					acc = (acc >= 0.0f) ? acc : (acc * 0.05f);
-				}
-				dp[static_cast<size_t>(y) * w + x] = acc;
-			}
+		for (size_t p = 0; p < spatial; ++p) {
+			const uint32_t y = static_cast<uint32_t>(p / w);
+			const uint32_t x = static_cast<uint32_t>(p - static_cast<size_t>(y) * w);
+			const float raw = conv2d_cpu_pixel(ctx, oc, y, x, bias);
+			dp[p] = (leaky_relu && raw < 0.0f) ? (raw * 0.05f) : raw;
 		}
 	}
 }

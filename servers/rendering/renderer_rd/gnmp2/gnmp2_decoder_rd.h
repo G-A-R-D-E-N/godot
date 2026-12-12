@@ -76,8 +76,8 @@ class Gnmp2DecoderRD {
 		uint32_t pass_idx;
 		uint32_t weight_offset;
 		uint32_t bias_offset;
-		uint32_t pad_left;
-		uint32_t pad_top;
+		uint32_t reserved0;
+		uint32_t reserved1;
 	};
 
 	struct Fuse2PushConstant {

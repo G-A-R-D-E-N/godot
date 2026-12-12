@@ -20,8 +20,8 @@ layout(push_constant, std430) uniform Params {
 	uint pass_idx;
 	uint weight_offset;
 	uint bias_offset;
-	uint pad_left;
-	uint pad_top;
+	uint reserved0;
+	uint reserved1;
 }
 params;
 

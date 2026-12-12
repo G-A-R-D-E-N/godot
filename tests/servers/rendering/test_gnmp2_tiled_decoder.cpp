@@ -147,13 +147,13 @@ TEST_CASE("[Gnmp2] 2K/4K/8K clamped outer-edge tile schedule and exact 0.00e+00 
 	auto slice_plane = [](const std::vector<float> &src, uint32_t ch, uint32_t sh, uint32_t sw, uint32_t y0, uint32_t y1, uint32_t x0, uint32_t x1) {
 		const uint32_t dh = y1 - y0, dw = x1 - x0;
 		std::vector<float> dst(static_cast<size_t>(ch) * dh * dw);
-		for (uint32_t c = 0; c < ch; ++c) {
-			for (uint32_t y = 0; y < dh; ++y) {
-				std::memcpy(
-						dst.data() + (static_cast<size_t>(c) * dh + y) * dw,
-						src.data() + (static_cast<size_t>(c) * sh + (y0 + y)) * sw + x0,
-						dw * sizeof(float));
-			}
+		for (uint32_t cy = 0; cy < ch * dh; ++cy) {
+			const uint32_t c = cy / dh;
+			const uint32_t y = cy - c * dh;
+			std::memcpy(
+					dst.data() + (static_cast<size_t>(c) * dh + y) * dw,
+					src.data() + (static_cast<size_t>(c) * sh + (y0 + y)) * sw + x0,
+					dw * sizeof(float));
 		}
 		return dst;
 	};
@@ -165,13 +165,13 @@ TEST_CASE("[Gnmp2] 2K/4K/8K clamped outer-edge tile schedule and exact 0.00e+00 
 		auto tm = slice_plane(zm, 8u, H / 4u, W / 4u, t.src_y / 4u, (t.src_y + t.src_h) / 4u, t.src_x / 4u, (t.src_x + t.src_w) / 4u);
 		auto td = slice_plane(zd, 6u, H / 2u, W / 2u, t.src_y / 2u, (t.src_y + t.src_h) / 2u, t.src_x / 2u, (t.src_x + t.src_w) / 2u);
 		std::vector<float> tile_out = decode_tile_cpu_reference(tc.data(), tm.data(), td.data(), t.src_h, t.src_w, 12u, 8u, 6u, w);
-		for (uint32_t c = 0; c < 10u; ++c) {
-			for (uint32_t y = 0; y < t.dst_h; ++y) {
-				std::memcpy(
-						stitched.data() + (static_cast<size_t>(c) * H + (t.dst_y + y)) * W + t.dst_x,
-						tile_out.data() + (static_cast<size_t>(c) * t.src_h + (t.crop_y + y)) * t.src_w + t.crop_x,
-						t.dst_w * sizeof(float));
-			}
+		for (uint32_t cy = 0; cy < 10u * t.dst_h; ++cy) {
+			const uint32_t c = cy / t.dst_h;
+			const uint32_t y = cy - c * t.dst_h;
+			std::memcpy(
+					stitched.data() + (static_cast<size_t>(c) * H + (t.dst_y + y)) * W + t.dst_x,
+					tile_out.data() + (static_cast<size_t>(c) * t.src_h + (t.crop_y + y)) * t.src_w + t.crop_x,
+					t.dst_w * sizeof(float));
 		}
 	}
 
