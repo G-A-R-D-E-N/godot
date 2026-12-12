@@ -66,14 +66,22 @@ layout(location = 0) out vec4 frag_color;
 
 void main() {
 	frag_color = texture(specular, uv_interp);
+	if (any(isnan(frag_color.rgb)) || any(isinf(frag_color.rgb))) {
+		frag_color.rgb = vec3(0.0);
+	}
 #ifdef MODE_SSR
 
 	vec4 ssr_color = texture(ssr, uv_interp);
-	frag_color.rgb = mix(frag_color.rgb, ssr_color.rgb, ssr_color.a);
+	if (!any(isnan(ssr_color)) && !any(isinf(ssr_color))) {
+		frag_color.rgb = mix(frag_color.rgb, ssr_color.rgb, clamp(ssr_color.a, 0.0, 1.0));
+	}
 #endif
 
 #ifdef MODE_MERGE
-	frag_color.rgb += texture(diffuse, uv_interp).rgb;
+	vec3 diffuse_color = texture(diffuse, uv_interp).rgb;
+	if (!any(isnan(diffuse_color)) && !any(isinf(diffuse_color))) {
+		frag_color.rgb += diffuse_color;
+	}
 #endif
 	//added using additive blend
 }

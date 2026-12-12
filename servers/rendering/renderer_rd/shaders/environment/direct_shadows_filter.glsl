@@ -210,7 +210,8 @@ void load_tile(ivec2 p_origin, uint p_layers) {
 
 float sampling_noise(vec2 p_accum) {
 	float count = max(min(p_accum.y, params.history_cap), 1e-3);
-	float mean = p_accum.y > 0.0 ? p_accum.x / p_accum.y : 0.5;
+	float raw = (p_accum.y > 0.0 && !isinf(p_accum.y)) ? p_accum.x / p_accum.y : 0.5;
+	float mean = (!isnan(raw) && !isinf(raw)) ? clamp(raw, 0.0, 1.0) : 0.5;
 	return mean * (1.0 - mean) / count + 1.0 / (count * count);
 }
 
@@ -222,7 +223,7 @@ float tail_noise(float p_value, float p_count) {
 
 float range_weight(float p_own, float p_other, float p_noise) {
 	float gap = p_own - p_other;
-	return exp(-gap * gap * params.range_scale / p_noise);
+	return exp(-gap * gap * params.range_scale / max(p_noise, 1e-6));
 }
 
 void main() {
@@ -262,6 +263,7 @@ void main() {
 			float reach = params.inv_projection[2][3] == 0.0 ? 1.0 : center.depth;
 			sigma = max(sigma, params.kernel_scale * direct_lamps.data[slots[i]].size / max(reach * params.world_per_pixel, 1e-6));
 		}
+		sigma = max(sigma, 1e-3);
 		inv_two_sigma[i] = 1.0 / (2.0 * sigma * sigma);
 		vec2 own_accum = imageLoad(accum_image, ivec3(pixel, int(i))).rg;
 		own_noise[i] = sampling_noise(own_accum);

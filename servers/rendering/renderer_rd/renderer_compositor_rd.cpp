@@ -78,6 +78,7 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
 		}
 
 		Size2 screen_size(RD::get_singleton()->screen_get_width(p_screen), RD::get_singleton()->screen_get_height(p_screen));
+		ERR_CONTINUE(screen_size.width <= 0 || screen_size.height <= 0);
 
 		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, blit_pipelines.pipelines[mode]);
 		RD::get_singleton()->draw_list_bind_index_array(draw_list, blit.array);
@@ -127,7 +128,9 @@ void RendererCompositorRD::begin_frame(double frame_step) {
 	time += frame_step;
 
 	double time_roll_over = GLOBAL_GET_CACHED(double, "rendering/limits/time/time_rollover_secs");
-	time = Math::fmod(time, time_roll_over);
+	if (time_roll_over > 0.0) {
+		time = Math::fmod(time, time_roll_over);
+	}
 
 	canvas->set_time(time);
 	scene->set_time(time, frame_step);
@@ -209,7 +212,7 @@ RendererCompositorRD::BlitPipelines RendererCompositorRD::_get_blit_pipelines_fo
 float RendererCompositorRD::_compute_reference_multiplier(RD::ColorSpace p_color_space, const float p_reference_luminance, const float p_linear_luminance_scale) {
 	switch (p_color_space) {
 		case RD::COLOR_SPACE_REC709_LINEAR:
-			return p_reference_luminance / p_linear_luminance_scale;
+			return p_linear_luminance_scale > 0.0f ? (p_reference_luminance / p_linear_luminance_scale) : 1.0f;
 		default:
 			return 1.0f;
 	}
@@ -251,6 +254,11 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
 	}
 
 	Size2 window_size = DisplayServer::get_singleton()->window_get_size();
+	if (window_size.x <= 0 || window_size.y <= 0) {
+		texture_storage->texture_free(texture);
+		RD::get_singleton()->free_rid(sampler);
+		return;
+	}
 
 	Rect2 screenrect = RenderingServerTypes::get_splash_stretched_screen_rect(p_image->get_size(), window_size, p_stretch_mode);
 	screenrect.position /= window_size;
@@ -273,42 +281,43 @@ void RendererCompositorRD::set_boot_image_with_stretch(const Ref<Image> &p_image
 	}
 
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin_for_screen(DisplayServerEnums::MAIN_WINDOW_ID, clear_color);
+	if (draw_list != RD::INVALID_ID) {
+		RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, blit_pipelines.pipelines[BLIT_MODE_NORMAL_ALPHA]);
+		RD::get_singleton()->draw_list_bind_index_array(draw_list, blit.array);
+		RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uset, 0);
 
-	RD::get_singleton()->draw_list_bind_render_pipeline(draw_list, blit_pipelines.pipelines[BLIT_MODE_NORMAL_ALPHA]);
-	RD::get_singleton()->draw_list_bind_index_array(draw_list, blit.array);
-	RD::get_singleton()->draw_list_bind_uniform_set(draw_list, uset, 0);
+		const int screen_rotation_degrees = -RD::get_singleton()->screen_get_pre_rotation_degrees(DisplayServerEnums::MAIN_WINDOW_ID);
+		float screen_rotation = Math::deg_to_rad((float)screen_rotation_degrees);
+		blit.push_constant.rotation_cos = Math::cos(screen_rotation);
+		blit.push_constant.rotation_sin = Math::sin(screen_rotation);
+		blit.push_constant.src_rect[0] = 0.0;
+		blit.push_constant.src_rect[1] = 0.0;
+		blit.push_constant.src_rect[2] = 1.0;
+		blit.push_constant.src_rect[3] = 1.0;
+		blit.push_constant.dst_rect[0] = screenrect.position.x;
+		blit.push_constant.dst_rect[1] = screenrect.position.y;
+		blit.push_constant.dst_rect[2] = screenrect.size.width;
+		blit.push_constant.dst_rect[3] = screenrect.size.height;
+		blit.push_constant.layer = 0;
+		blit.push_constant.eye_center[0] = 0;
+		blit.push_constant.eye_center[1] = 0;
+		blit.push_constant.k1 = 0;
+		blit.push_constant.k2 = 0;
+		blit.push_constant.upscale = 1.0;
+		blit.push_constant.aspect_ratio = 1.0;
+		blit.push_constant.source_is_srgb = true;
+		blit.push_constant.use_debanding = false;
+		blit.push_constant.target_color_space = color_space;
+		blit.push_constant.reference_multiplier = reference_multiplier;
+		blit.push_constant.output_max_value = output_max_value;
 
-	const int screen_rotation_degrees = -RD::get_singleton()->screen_get_pre_rotation_degrees(DisplayServerEnums::MAIN_WINDOW_ID);
-	float screen_rotation = Math::deg_to_rad((float)screen_rotation_degrees);
-	blit.push_constant.rotation_cos = Math::cos(screen_rotation);
-	blit.push_constant.rotation_sin = Math::sin(screen_rotation);
-	blit.push_constant.src_rect[0] = 0.0;
-	blit.push_constant.src_rect[1] = 0.0;
-	blit.push_constant.src_rect[2] = 1.0;
-	blit.push_constant.src_rect[3] = 1.0;
-	blit.push_constant.dst_rect[0] = screenrect.position.x;
-	blit.push_constant.dst_rect[1] = screenrect.position.y;
-	blit.push_constant.dst_rect[2] = screenrect.size.width;
-	blit.push_constant.dst_rect[3] = screenrect.size.height;
-	blit.push_constant.layer = 0;
-	blit.push_constant.eye_center[0] = 0;
-	blit.push_constant.eye_center[1] = 0;
-	blit.push_constant.k1 = 0;
-	blit.push_constant.k2 = 0;
-	blit.push_constant.upscale = 1.0;
-	blit.push_constant.aspect_ratio = 1.0;
-	blit.push_constant.source_is_srgb = true;
-	blit.push_constant.use_debanding = false;
-	blit.push_constant.target_color_space = color_space;
-	blit.push_constant.reference_multiplier = reference_multiplier;
-	blit.push_constant.output_max_value = output_max_value;
+		RD::get_singleton()->draw_list_set_push_constant(draw_list, &blit.push_constant, sizeof(BlitPushConstant));
+		RD::get_singleton()->draw_list_draw(draw_list, true);
 
-	RD::get_singleton()->draw_list_set_push_constant(draw_list, &blit.push_constant, sizeof(BlitPushConstant));
-	RD::get_singleton()->draw_list_draw(draw_list, true);
+		RD::get_singleton()->draw_list_end();
 
-	RD::get_singleton()->draw_list_end();
-
-	RD::get_singleton()->swap_buffers(true);
+		RD::get_singleton()->swap_buffers(true);
+	}
 
 	texture_storage->texture_free(texture);
 	RD::get_singleton()->free_rid(sampler);

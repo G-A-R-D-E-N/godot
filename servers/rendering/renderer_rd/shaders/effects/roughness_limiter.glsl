@@ -21,15 +21,18 @@ params;
 void main() {
 	// Pixel being shaded
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
-	if (any(greaterThan(pos, params.screen_size))) { //too large, do nothing
+	if (any(greaterThanEqual(pos, params.screen_size))) {
 		return;
 	}
 
+	ivec2 normal_max = textureSize(source_normal, 0) - ivec2(1);
 	vec3 normal_accum = vec3(0.0);
 	float accum = 0.0;
 	for (int i = 0; i <= 1; i++) {
 		for (int j = 0; j <= 1; j++) {
-			normal_accum += normalize(texelFetch(source_normal, pos + ivec2(i, j), 0).xyz * 2.0 - 1.0);
+			vec3 n = texelFetch(source_normal, clamp(pos + ivec2(i, j), ivec2(0), normal_max), 0).xyz * 2.0 - 1.0;
+			float len2 = dot(n, n);
+			normal_accum += len2 > 1e-12 ? n * inversesqrt(len2) : vec3(0.0, 0.0, 1.0);
 			accum += 1.0;
 		}
 	}
@@ -59,7 +62,7 @@ void main() {
 		limit = min(sqrt(roughness), threshold); //convert to perceptual roughness and apply threshold
 		*/
 
-		limit = min(sqrt(pow(acos(max(0.0, r)) / HALF_PI, params.curve)), threshold); //convert to perceptual roughness and apply threshold
+		limit = min(sqrt(pow(acos(clamp(r, 0.0, 1.0)) / HALF_PI, params.curve)), threshold);
 
 		//limit = 0.5;
 	} else {

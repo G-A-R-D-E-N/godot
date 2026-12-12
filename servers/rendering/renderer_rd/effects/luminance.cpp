@@ -162,8 +162,11 @@ void Luminance::LuminanceBuffers::free_data() {
 }
 
 Luminance::LuminanceBuffers::~LuminanceBuffers() {
-	if (current.is_valid() && RD::get_singleton()) {
-		RD::get_singleton()->free_rid(current);
+	if (RD::get_singleton()) {
+		free_data();
+		if (current.is_valid()) {
+			RD::get_singleton()->free_rid(current);
+		}
 	}
 }
 

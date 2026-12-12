@@ -1753,13 +1753,17 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 
 		if (p_shadow_atlas.is_valid()) {
 			int shadow_atlas_size = light_storage->shadow_atlas_get_size(p_shadow_atlas);
-			scene_data.shadow_atlas_pixel_size.x = 1.0 / shadow_atlas_size;
-			scene_data.shadow_atlas_pixel_size.y = 1.0 / shadow_atlas_size;
+			if (shadow_atlas_size > 0) {
+				scene_data.shadow_atlas_pixel_size.x = 1.0 / shadow_atlas_size;
+				scene_data.shadow_atlas_pixel_size.y = 1.0 / shadow_atlas_size;
+			}
 		}
 		{
 			int directional_shadow_size = light_storage->directional_shadow_get_size();
-			scene_data.directional_shadow_pixel_size.x = 1.0 / directional_shadow_size;
-			scene_data.directional_shadow_pixel_size.y = 1.0 / directional_shadow_size;
+			if (directional_shadow_size > 0) {
+				scene_data.directional_shadow_pixel_size.x = 1.0 / directional_shadow_size;
+				scene_data.directional_shadow_pixel_size.y = 1.0 / directional_shadow_size;
+			}
 		}
 
 		const RID sky_rid = p_environment.is_valid() ? environment_get_sky(p_environment) : RID();
@@ -1770,7 +1774,9 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 		if (p_environment.is_valid()) {
 			if (sky_rid.is_valid()) {
 				int radiance_size = sky.sky_get_radiance_size(sky_rid);
-				scene_data.radiance_pixel_size = 1.0f / radiance_size;
+				if (radiance_size > 0) {
+					scene_data.radiance_pixel_size = 1.0f / radiance_size;
+				}
 				float uv_border_size = sky.sky_get_uv_border_size(sky_rid);
 				scene_data.radiance_border_size = uv_border_size;
 			}
@@ -1946,6 +1952,10 @@ float RendererSceneRenderRD::screen_space_roughness_limiter_get_limit() const {
 TypedArray<Image> RendererSceneRenderRD::bake_render_uv2(RID p_base, const TypedArray<RID> &p_material_overrides, const Size2i &p_image_size) {
 	ERR_FAIL_COND_V_MSG(p_image_size.width <= 0, TypedArray<Image>(), "Image width must be greater than 0.");
 	ERR_FAIL_COND_V_MSG(p_image_size.height <= 0, TypedArray<Image>(), "Image height must be greater than 0.");
+
+	RenderGeometryInstance *gi_inst = geometry_instance_create(p_base);
+	ERR_FAIL_NULL_V(gi_inst, TypedArray<Image>());
+
 	RD::TextureFormat tf;
 	tf.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 	tf.width = p_image_size.width; // Always 64x64
@@ -1977,9 +1987,6 @@ TypedArray<Image> RendererSceneRenderRD::bake_render_uv2(RID p_base, const Typed
 	RID fb = RD::get_singleton()->framebuffer_create(fb_tex);
 
 	//RID sampled_light;
-
-	RenderGeometryInstance *gi_inst = geometry_instance_create(p_base);
-	ERR_FAIL_NULL_V(gi_inst, TypedArray<Image>());
 
 	uint32_t sc = RSG::mesh_storage->mesh_get_surface_count(p_base);
 	Vector<RID> materials;
@@ -2064,13 +2071,17 @@ PackedByteArray RendererSceneRenderRD::bake_render_area_light_atlas(const TypedA
 		RID prev_blur_texture;
 
 		for (int i = 0; i < p_mipmaps; i++) {
+			Vector2i mip_size = p_size / pow(2, i);
+			Vector2i mip_tex_size = uv_rect.size * mip_size;
+			if (mip_tex_size.width <= 0 || mip_tex_size.height <= 0) {
+				break;
+			}
+
 			RID mip_tex = RD::get_singleton()->texture_create_shared_from_slice(RD::TextureView(), area_light_atlas_texture, 0, i);
 			Vector<RID> fb;
 			fb.push_back(mip_tex);
 			RID mip_fb = RD::get_singleton()->framebuffer_create(fb);
 
-			Vector2i mip_size = p_size / pow(2, i);
-			Vector2i mip_tex_size = uv_rect.size * mip_size;
 			Rect2i uv_recti = Rect2i(uv_rect.position * mip_size, uv_rect.size * mip_size);
 			RID rd_texture = RendererRD::TextureStorage::get_singleton()->texture_get_rd_texture(texture);
 

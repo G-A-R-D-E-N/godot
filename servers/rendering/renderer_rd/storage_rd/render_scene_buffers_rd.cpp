@@ -385,7 +385,7 @@ RID RenderSceneBuffersRD::create_texture_view(const StringName &p_context, const
 	Array arr = { p_context, p_view_name };
 	RD::get_singleton()->set_resource_name(view_texture.texture, String("RenderBuffer View {0}/{1}").format(arr));
 
-	update_sizes(named_texture);
+	update_sizes(view_texture);
 
 	return view_texture.texture;
 }
@@ -535,7 +535,7 @@ void RenderSceneBuffersRD::allocate_blur_textures() {
 	}
 
 	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, blur_size, view_count, mipmaps_required);
-	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, Size2i(blur_size.x >> 1, blur_size.y >> 1), view_count, mipmaps_required - 1);
+	create_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_1, get_base_data_format(), usage_bits, RD::TEXTURE_SAMPLES_1, Size2i(MAX(1, blur_size.x >> 1), MAX(1, blur_size.y >> 1)), view_count, mipmaps_required > 1 ? mipmaps_required - 1 : 1);
 
 	// TODO redo this:
 	if (!can_be_storage) {

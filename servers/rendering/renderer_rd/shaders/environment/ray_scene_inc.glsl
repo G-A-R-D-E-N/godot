@@ -35,6 +35,8 @@
 
 const vec3 luminance_weights = vec3(0.2126, 0.7152, 0.0722);
 
+#include "sharc_cache_inc.glsl"
+
 struct RaySceneNode {
 	vec3 bmin;
 	uint left_first;
@@ -166,8 +168,107 @@ layout(set = RAY_SCENE_SET, binding = 6, std140) uniform RaySceneData {
 	float light_grid_inv_cell;
 	uvec3 light_grid_dims;
 	uint light_grid_prefix;
+	uint sharc_capacity;
+	float sharc_voxel_size;
+	uint sharc_frame;
+	uint sharc_pad;
 }
 ray_scene;
+
+layout(set = RAY_SCENE_SET, binding = 17, std430) coherent restrict buffer RaySceneSharcResolved {
+	SharcResolvedEntry entries[];
+}
+ray_scene_sharc_resolved;
+
+layout(set = RAY_SCENE_SET, binding = 18, std430) coherent restrict buffer RaySceneSharcAccum {
+	SharcAccumEntry entries[];
+}
+ray_scene_sharc_accum;
+
+bool ray_scene_sharc_query(vec3 p_pos, vec3 p_normal, out vec3 r_radiance, out float r_samples) {
+	r_radiance = vec3(0.0);
+	r_samples = 0.0;
+	uint cap = ray_scene.sharc_capacity;
+	if (cap == 0u) {
+		return false;
+	}
+	uvec2 key = sharc_spatial_key(p_pos, p_normal, ray_scene.camera_to_anchor, ray_scene.sharc_voxel_size);
+	uint mask = cap - 1u;
+	uint base = key.x & mask;
+	for (uint s = 0u; s < SHARC_PROBE_STEPS; s++) {
+		uint slot = (base + s) & mask;
+		uint kx = atomicAdd(ray_scene_sharc_resolved.entries[slot].key_frame.x, 0u);
+		if (kx == key.x) {
+			if (ray_scene_sharc_resolved.entries[slot].key_frame.y == key.y) {
+				vec4 rs = ray_scene_sharc_resolved.entries[slot].radiance_samples;
+				if (rs.a >= 1.0 && !any(isnan(rs.rgb)) && !any(isinf(rs.rgb))) {
+					r_radiance = max(rs.rgb, vec3(0.0));
+					r_samples = rs.a;
+					return true;
+				}
+				return false;
+			}
+		}
+	}
+	return false;
+}
+
+void ray_scene_sharc_update(vec3 p_pos, vec3 p_normal, vec3 p_radiance) {
+	uint cap = ray_scene.sharc_capacity;
+	if (cap == 0u || any(isnan(p_radiance)) || any(isinf(p_radiance))) {
+		return;
+	}
+	vec3 clamped = clamp(p_radiance, vec3(0.0), vec3(SHARC_MAX_RADIANCE));
+	uvec2 key = sharc_spatial_key(p_pos, p_normal, ray_scene.camera_to_anchor, ray_scene.sharc_voxel_size);
+	uint mask = cap - 1u;
+	uint base = key.x & mask;
+	uint target_slot = 0xFFFFFFFFu;
+	uint empty_slot = 0xFFFFFFFFu;
+	for (uint s = 0u; s < SHARC_PROBE_STEPS; s++) {
+		uint slot = (base + s) & mask;
+		uint kx = atomicAdd(ray_scene_sharc_resolved.entries[slot].key_frame.x, 0u);
+		if (kx == key.x && ray_scene_sharc_resolved.entries[slot].key_frame.y == key.y) {
+			target_slot = slot;
+			break;
+		}
+		if (kx == SHARC_KEY_EMPTY && empty_slot == 0xFFFFFFFFu) {
+			empty_slot = slot;
+		}
+	}
+	if (target_slot == 0xFFFFFFFFu && empty_slot != 0xFFFFFFFFu) {
+		uint prev = atomicCompSwap(ray_scene_sharc_resolved.entries[empty_slot].key_frame.x, SHARC_KEY_EMPTY, SHARC_KEY_RESERVED);
+		if (prev == SHARC_KEY_EMPTY) {
+			ray_scene_sharc_resolved.entries[empty_slot].key_frame.y = key.y;
+			ray_scene_sharc_resolved.entries[empty_slot].key_frame.z = ray_scene.sharc_frame;
+			memoryBarrierBuffer();
+			atomicExchange(ray_scene_sharc_resolved.entries[empty_slot].key_frame.x, key.x);
+			target_slot = empty_slot;
+		} else if (prev == key.x && ray_scene_sharc_resolved.entries[empty_slot].key_frame.y == key.y) {
+			target_slot = empty_slot;
+		}
+	}
+	if (target_slot == 0xFFFFFFFFu) {
+		return;
+	}
+	uint cur_count = atomicAdd(ray_scene_sharc_accum.entries[target_slot].count, 0u);
+	bool accepted = false;
+	for (uint attempt = 0u; attempt < 4u; attempt++) {
+		if (cur_count >= SHARC_MAX_ACCUM_SAMPLES) {
+			break;
+		}
+		uint prev_count = atomicCompSwap(ray_scene_sharc_accum.entries[target_slot].count, cur_count, cur_count + 1u);
+		if (prev_count == cur_count) {
+			accepted = true;
+			break;
+		}
+		cur_count = prev_count;
+	}
+	if (accepted) {
+		atomicAdd(ray_scene_sharc_accum.entries[target_slot].r, uint(clamped.r * SHARC_FIXED_SCALE + 0.5));
+		atomicAdd(ray_scene_sharc_accum.entries[target_slot].g, uint(clamped.g * SHARC_FIXED_SCALE + 0.5));
+		atomicAdd(ray_scene_sharc_accum.entries[target_slot].b, uint(clamped.b * SHARC_FIXED_SCALE + 0.5));
+	}
+}
 
 layout(set = RAY_SCENE_SET, binding = 11, std430) restrict readonly buffer RaySceneLightGridOffsets {
 	uint data[];

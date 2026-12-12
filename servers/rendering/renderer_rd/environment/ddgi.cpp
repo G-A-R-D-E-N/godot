@@ -644,7 +644,7 @@ void DDGI::_fill_light_query_ambient(GiLightQuery::QueryHeader &r_header, RID p_
 	Color color;
 	if (source == RSE::ENV_AMBIENT_SOURCE_BG && (background == RSE::ENV_BG_CLEAR_COLOR || background == RSE::ENV_BG_COLOR)) {
 		const Color background_color = background == RSE::ENV_BG_CLEAR_COLOR ? RSG::texture_storage->get_default_clear_color() : scene_render->environment_get_bg_color(p_environment);
-		color = background_color.srgb_to_linear() * (scene_render->environment_get_bg_energy_multiplier(p_environment) * exposure);
+		color = background_color.srgb_to_linear() * (scene_render->environment_get_bg_energy_multiplier(p_environment) * scene_render->environment_get_bg_intensity(p_environment) * exposure);
 	} else {
 		const bool use_sky = (source == RSE::ENV_AMBIENT_SOURCE_BG && background == RSE::ENV_BG_SKY) || source == RSE::ENV_AMBIENT_SOURCE_SKY;
 		if (!use_sky && source != RSE::ENV_AMBIENT_SOURCE_COLOR) {
@@ -746,10 +746,10 @@ bool DDGI::trace_reflect(const Ref<Volume> &p_volume, const ReflectInputs &p_inp
 	if (p_inputs.scene_ubo.is_null() || p_inputs.hiz.is_null() || p_inputs.normal_roughness.is_null() || p_inputs.ray_radiance.is_null() || p_inputs.ray_hit.is_null() || p_inputs.trace_size.x <= 0 || p_inputs.trace_size.y <= 0 || p_inputs.rays == 0) {
 		return false;
 	}
-	const bool hardware = ray_scene->uses_hardware();
-	if (hardware && !_ensure_trace_hw()) {
+	if (!_trace_usable(ray_scene)) {
 		return false;
 	}
+	const bool hardware = ray_scene->uses_hardware();
 	DdgiTraceShaderRD &reflect_shader = hardware ? trace_shader_hw : trace_shader;
 	PipelineDeferredRD &reflect_pipeline = hardware ? trace_pipelines_hw[TRACE_MODE_REFLECT] : trace_pipelines[TRACE_MODE_REFLECT];
 	if (!reflect_shader.is_group_enabled(TRACE_GROUP_REFLECT)) {
@@ -760,6 +760,9 @@ bool DDGI::trace_reflect(const Ref<Volume> &p_volume, const ReflectInputs &p_inp
 		}
 	}
 	if (!reflect_pipeline.get_rid().is_valid()) {
+		if (hardware) {
+			ray_scene->refuse_hardware("the hardware SSR fallback trace pipeline could not be made");
+		}
 		WARN_PRINT_ONCE("The SSR fallback trace pipeline could not be made; SSR misses are not filled.");
 		return false;
 	}

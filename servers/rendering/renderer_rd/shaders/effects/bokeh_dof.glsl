@@ -55,7 +55,7 @@ float get_blur_size(float depth) {
 		if (params.use_physical_far) {
 			// Physically-based.
 			float d = abs(params.blur_far_begin - depth);
-			return (d / (params.blur_far_begin + d)) * params.blur_size_far + DEPTH_GAP;
+			return (d / max(params.blur_far_begin + d, 1e-4)) * params.blur_size_far + DEPTH_GAP;
 		} else {
 			// Non-physically-based.
 			return smoothstep(params.blur_far_begin, params.blur_far_end, depth) * params.blur_size + DEPTH_GAP;
@@ -76,7 +76,7 @@ vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size) {
 	vec4 accum = color;
 	float total = 1.0;
 
-	float blur_scale = params.blur_size / float(params.blur_steps);
+	float blur_scale = params.blur_size / max(float(params.blur_steps), 1.0);
 
 	if (params.use_jitter) {
 		uv += dir * (hash12n(uv + params.jitter_seed) - 0.5);
@@ -188,7 +188,8 @@ void main() {
 	vec4 color = texture(color_texture, uv);
 	float initial_blur = color.a;
 	float accum = 1.0;
-	float radius = params.blur_scale;
+	float safe_scale = max(params.blur_scale, 1e-4);
+	float radius = safe_scale;
 
 	for (float ang = 0.0; radius < params.blur_size; ang += GOLDEN_ANGLE) {
 		vec2 suv = uv + vec2(cos(ang), sin(ang)) * pixel_size * radius;
@@ -201,7 +202,7 @@ void main() {
 		float m = smoothstep(radius - 0.5, radius + 0.5, sample_size);
 		color += mix(color / accum, sample_color, m);
 		accum += 1.0;
-		radius += params.blur_scale / radius;
+		radius += safe_scale / max(radius, 1e-4);
 	}
 
 	color /= accum;

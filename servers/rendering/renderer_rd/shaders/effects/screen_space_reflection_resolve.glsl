@@ -23,24 +23,33 @@ layout(push_constant, std430) uniform Params {
 params;
 
 void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, out vec4 color, out float weight) {
-	float sample_depth = texelFetch(source_depth_half, pixel_pos, 0).x;
-	vec4 sample_normal_roughness = texelFetch(source_normal_roughness_half, pixel_pos, 0);
-	vec3 sample_normal = normalize(sample_normal_roughness.xyz * 2.0 - 1.0);
+	ivec2 half_size = max(textureSize(source_depth_half, 0), ivec2(1));
+	ivec2 clamped_pos = clamp(pixel_pos, ivec2(0), half_size - ivec2(1));
+	float sample_depth = texelFetch(source_depth_half, clamped_pos, 0).x;
+	vec4 sample_normal_roughness = texelFetch(source_normal_roughness_half, clamped_pos, 0);
+	vec3 sample_normal_raw = sample_normal_roughness.xyz * 2.0 - 1.0;
+	vec3 sample_normal = dot(sample_normal_raw, sample_normal_raw) > 1e-8 ? normalize(sample_normal_raw) : vec3(0.0, 0.0, 1.0);
 	float sample_roughness = sample_normal_roughness.w;
 	if (sample_roughness > 0.5) {
 		sample_roughness = 1.0 - sample_roughness;
 	}
 	sample_roughness /= (127.0 / 255.0);
 
-	vec2 uv = (pixel_pos + 0.5) / (params.screen_size * 0.5);
+	vec2 uv = (vec2(clamped_pos) + 0.5) / vec2(half_size);
 
-	float mip_level = texelFetch(source_mip_level, pixel_pos, 0).x * 14.0;
+	float mip_level = texelFetch(source_mip_level, clamped_pos, 0).x * 14.0;
 	color = textureLod(source_color, uv, mip_level);
+	if (any(isnan(color)) || any(isinf(color))) {
+		color = vec4(0.0);
+		weight = 0.0;
+		return;
+	}
 
-	// Invert the tone mapping we applied in the main trace pass.
 	const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
 	color.rgb /= max(1.0 - dot(color.rgb, rec709_luminance_weights), 1e-4);
-	color.rgb /= params.exposure / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
+	color.rgb /= max(params.exposure, 1e-6) / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
+	color.rgb = clamp(color.rgb, vec3(0.0), vec3(65000.0));
+	color.a = clamp(color.a, 0.0, 1.0);
 
 	const float DEPTH_FACTOR = 2048.0;
 	const float NORMAL_FACTOR = 32.0;
@@ -67,7 +76,8 @@ void main() {
 
 	float depth = texelFetch(source_depth, pixel_pos, 0).x;
 	vec4 normal_roughness = texelFetch(source_normal_roughness, pixel_pos, 0);
-	vec3 normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
+	vec3 normal_raw = normal_roughness.xyz * 2.0 - 1.0;
+	vec3 normal = dot(normal_raw, normal_raw) > 1e-8 ? normalize(normal_raw) : vec3(0.0, 0.0, 1.0);
 	float roughness = normal_roughness.w;
 	if (roughness > 0.5) {
 		roughness = 1.0 - roughness;
@@ -96,6 +106,12 @@ void main() {
 		result_color /= result_weight;
 	} else {
 		result_color = vec4(0.0);
+	}
+	if (any(isnan(result_color)) || any(isinf(result_color))) {
+		result_color = vec4(0.0);
+	} else {
+		result_color.rgb = clamp(result_color.rgb, vec3(0.0), vec3(65000.0));
+		result_color.a = clamp(result_color.a, 0.0, 1.0);
 	}
 
 	imageStore(output_color, pixel_pos, result_color);

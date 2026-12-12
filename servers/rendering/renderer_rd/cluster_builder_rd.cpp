@@ -313,10 +313,11 @@ void ClusterBuilderRD::setup(Size2i p_screen_size, uint32_t p_max_elements, RID 
 	element_buffer = RD::get_singleton()->storage_buffer_create(sizeof(RenderElementData) * render_element_max);
 
 	uint32_t div_value = 1 << divisor;
+	Size2i fb_size(Math::division_round_up((uint32_t)p_screen_size.x, div_value), Math::division_round_up((uint32_t)p_screen_size.y, div_value));
 	if (use_msaa) {
-		framebuffer = RD::get_singleton()->framebuffer_create_empty(p_screen_size / div_value, RD::TEXTURE_SAMPLES_4);
+		framebuffer = RD::get_singleton()->framebuffer_create_empty(fb_size, RD::TEXTURE_SAMPLES_4);
 	} else {
-		framebuffer = RD::get_singleton()->framebuffer_create_empty(p_screen_size / div_value);
+		framebuffer = RD::get_singleton()->framebuffer_create_empty(fb_size);
 	}
 
 	{

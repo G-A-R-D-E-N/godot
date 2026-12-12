@@ -28,7 +28,7 @@ float di_window(float p_distance, float p_inv_range, float p_decay) {
 
 float di_spot_cone(vec3 p_to_light, vec3 p_direction, float p_cos_angle, float p_cone_attenuation) {
 	float spot_cos = max(dot(-p_to_light, p_direction), p_cos_angle);
-	float rim = max(1e-4, (1.0 - spot_cos) / (1.0 - p_cos_angle));
+	float rim = max(1e-4, (1.0 - spot_cos) / max(1.0 - p_cos_angle, 1e-5));
 	return 1.0 - pow(rim, p_cone_attenuation);
 }
 
@@ -72,7 +72,9 @@ float di_surface_response(vec3 p_to_light, vec3 p_normal, vec3 p_view, float p_r
 	if (n_dot_l <= 0.0) {
 		return 0.0;
 	}
-	vec3 h = normalize(p_to_light + p_view);
+	vec3 hv = p_to_light + p_view;
+	float h_len2 = dot(hv, hv);
+	vec3 h = h_len2 > 1e-12 ? hv * inversesqrt(h_len2) : p_normal;
 	float n_dot_h = max(dot(p_normal, h), 0.0);
 	float n_dot_v = max(dot(p_normal, p_view), 1e-3);
 	float v_dot_h = clamp(dot(p_view, h), 0.0, 1.0);
@@ -222,7 +224,7 @@ DiList di_list_begin(uint p_seed) {
 }
 
 void di_list_step(inout DiList r_list, float p_target, uint p_position, uint p_index) {
-	if (p_target <= 0.0) {
+	if (!(p_target > 0.0) || isinf(p_target)) {
 		return;
 	}
 	r_list.total += p_target;

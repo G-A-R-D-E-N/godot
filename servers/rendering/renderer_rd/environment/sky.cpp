@@ -1430,6 +1430,7 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 	ERR_FAIL_NULL(shader_data);
 
 	Sky *sky = get_sky(RendererSceneRenderRD::get_singleton()->environment_get_sky(p_env));
+	ERR_FAIL_NULL(sky);
 
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
 	_publish_if_due(sky, frame);
@@ -1593,6 +1594,9 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 		return;
 	}
 
+	Sky *sky = get_sky(RendererSceneRenderRD::get_singleton()->environment_get_sky(p_env));
+	ERR_FAIL_NULL(sky);
+
 	material_data->set_as_used();
 
 	RENDER_TIMESTAMP("Setup Sky Resolution Buffers");
@@ -1605,8 +1609,6 @@ void SkyRD::update_res_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p
 	Projection projection = sky_scene_state.cam_projection;
 	sky_transform = sky_transform * sky_scene_state.cam_transform.basis;
 	bool is_multiview = sky_scene_state.view_count > 1;
-
-	Sky *sky = get_sky(RendererSceneRenderRD::get_singleton()->environment_get_sky(p_env));
 
 	if (shader_data->uses_quarter_res) {
 		PipelineCacheRD *pipeline = &shader_data->pipelines[is_multiview ? SKY_VERSION_QUARTER_RES_MULTIVIEW : SKY_VERSION_QUARTER_RES];
@@ -2104,6 +2106,19 @@ SkyRD::Sky *SkyRD::get_sky(RID p_sky) const {
 void SkyRD::free_sky(RID p_sky) {
 	Sky *sky = get_sky(p_sky);
 	ERR_FAIL_NULL(sky);
+
+	if (sky->dirty) {
+		Sky **curr = &dirty_sky_list;
+		while (*curr) {
+			if (*curr == sky) {
+				*curr = sky->dirty_list;
+				break;
+			}
+			curr = &(*curr)->dirty_list;
+		}
+		sky->dirty = false;
+		sky->dirty_list = nullptr;
+	}
 
 	sky->free();
 	sky_owner.free(p_sky);

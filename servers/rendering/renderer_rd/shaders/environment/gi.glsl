@@ -774,8 +774,19 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 		if (length(vertex) <= surfel_data.max_distance) {
 			SurfelLookup lookup = surfel_lookup(vertex + surfel_data.camera_to_anchor, normal, SURFEL_INVALID);
 			vec3 surfel_light = surfel_eval_irradiance(lookup.sh_r, lookup.sh_g, lookup.sh_b, normal) * ddgi.energy;
+			if (surfel_data.debug_view == 0u && ambient_light.a > 0.0) {
+				const vec3 lum_weights = vec3(0.2126, 0.7152, 0.0722);
+				float ddgi_luma = dot(ambient_light.rgb, lum_weights);
+				float surfel_luma = dot(surfel_light, lum_weights);
+				float max_luma = max(ddgi_luma * 1.5, 1e-4);
+				if (isnan(surfel_luma) || isinf(surfel_luma)) {
+					surfel_light = vec3(0.0);
+				} else if (surfel_luma > max_luma) {
+					surfel_light *= max_luma / surfel_luma;
+				}
+			}
 			float debug_scale = max(dot(max(ambient_light.rgb, surfel_light), vec3(0.2126, 0.7152, 0.0722)), 1e-6) * 2.0;
-			float blend = surfel_blend(lookup);
+			float blend = lookup.light_weight > 0.0 ? clamp(lookup.coverage / SURFEL_SPAWN_COVERAGE, 0.0, 1.0) * clamp(lookup.light_weight / 0.08, 0.0, 1.0) : 0.0;
 			float alpha = ambient_light.a + blend - ambient_light.a * blend;
 			ambient_light = alpha > 0.0 ? vec4((ambient_light.rgb * ambient_light.a * (1.0 - blend) + surfel_light * blend) / alpha, alpha) : ambient_light;
 			surfel_coverage = vec2(1.0 - surfel_data.ambient_occlusion_strength, 1.0) * blend;
@@ -800,7 +811,10 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 #ifdef USE_DDGI
 		vec4 fill_light = ddgi_light;
 		if (ddgi.specular_lobe != 0u && roughness > 0.5) {
-			fill_light = ddgi_sample_radiance(vertex, normal, view, normalize(mix(reflection, normal, roughness * roughness)), DDGI_NO_VIEW_LIMIT);
+			vec3 spec_dir = mix(reflection, normal, roughness * roughness);
+			float spec_len2 = dot(spec_dir, spec_dir);
+			spec_dir = spec_len2 > 1e-12 ? spec_dir * inversesqrt(spec_len2) : normal;
+			fill_light = ddgi_sample_radiance(vertex, normal, view, spec_dir, DDGI_NO_VIEW_LIMIT);
 			fill_light.rgb = max(fill_light.rgb, vec3(0.0));
 		}
 		reflection_light = vec4(fill_light.rgb * ddgi.energy, fill_light.a * smoothstep(0.5, 1.0, roughness));
@@ -844,6 +858,11 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 		}
 #endif
 	}
+}
+
+vec4 gi_sanitize_rgba16f(vec4 p_v) {
+	bvec4 bad = bvec4(isnan(p_v.x) || isinf(p_v.x), isnan(p_v.y) || isinf(p_v.y), isnan(p_v.z) || isinf(p_v.z), isnan(p_v.w) || isinf(p_v.w));
+	return mix(vec4(clamp(p_v.rgb, vec3(0.0), vec3(65000.0)), clamp(p_v.a, 0.0, 1.0)), vec4(0.0), bad);
 }
 
 void main() {
@@ -894,6 +913,9 @@ void main() {
 	if (sc_half_res) {
 		pos >>= 1;
 	}
+
+	ambient_light = gi_sanitize_rgba16f(ambient_light);
+	reflection_light = gi_sanitize_rgba16f(reflection_light);
 
 	imageStore(ambient_buffer, pos, ambient_light);
 	imageStore(reflection_buffer, pos, reflection_light);

@@ -65,7 +65,8 @@ void main() {
 		}
 		tmp_data[t] = lum;
 #else
-		tmp_data[t] = imageLoad(source_luminance, pos).r;
+		float lum = imageLoad(source_luminance, pos).r;
+		tmp_data[t] = (isnan(lum) || isinf(lum)) ? 0.0 : max(lum, 0.0);
 #endif
 	} else {
 		tmp_data[t] = 0.0;
@@ -91,6 +92,8 @@ void main() {
 		if (params.final_level != 0u) {
 			avg = luminance_adapt(avg, params.adaptation, params.adaptation_pivot);
 			avg = (isnan(avg) || isinf(avg)) ? params.min_luminance : clamp(avg, params.min_luminance, params.max_luminance);
+		} else if (isnan(avg) || isinf(avg)) {
+			avg = 0.0;
 		}
 		pos /= ivec2(BLOCK_SIZE);
 #ifdef WRITE_LUMINANCE

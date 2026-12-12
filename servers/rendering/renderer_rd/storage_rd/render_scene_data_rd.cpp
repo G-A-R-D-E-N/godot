@@ -133,7 +133,7 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 	ubo.viewport_size[0] = p_viewport_size.x;
 	ubo.viewport_size[1] = p_viewport_size.y;
 
-	Size2 screen_pixel_size = Vector2(1.0, 1.0) / Size2(p_screen_size);
+	Size2 screen_pixel_size = Vector2(1.0, 1.0) / Size2(MAX(1, p_screen_size.x), MAX(1, p_screen_size.y));
 	ubo.screen_pixel_size[0] = screen_pixel_size.x;
 	ubo.screen_pixel_size[1] = screen_pixel_size.y;
 
@@ -271,7 +271,7 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 		float current_exposure = camera_exposure * render_scene_render->environment_get_bg_intensity(p_env);
 		ubo.IBL_exposure_normalization = current_exposure / MAX(1e-6f, render_scene_render->get_sky()->sky_get_baked_exposure(sky_rid));
 	} else if (sky_rid.is_valid() && p_camera_attributes.is_valid()) {
-		float current_exposure = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) * render_scene_render->environment_get_bg_intensity(p_env) / p_luminance_multiplier;
+		float current_exposure = RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) * render_scene_render->environment_get_bg_intensity(p_env) / MAX(p_luminance_multiplier, 1e-6f);
 		ubo.IBL_exposure_normalization = current_exposure / MAX(0.001, render_scene_render->get_sky()->sky_get_baked_exposure(sky_rid));
 	}
 
@@ -302,7 +302,7 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 #endif
 
 		for (uint32_t v = 0; v < view_count; v++) {
-			prev_projection = prev_correction * view_projection[v];
+			prev_projection = prev_correction * prev_view_projection[v];
 			RendererRD::MaterialStorage::store_camera(prev_projection, prev_ubo.projection_matrix_view[v]);
 			RendererRD::MaterialStorage::store_camera(prev_projection.inverse(), prev_ubo.inv_projection_matrix_view[v]);
 		}

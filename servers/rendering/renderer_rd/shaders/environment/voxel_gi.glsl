@@ -225,7 +225,9 @@ bool compute_light_vector(uint light, vec3 pos, out float attenuation, out vec3 
 				lights.data[light].attenuation);
 
 		if (lights.data[light].type == LIGHT_TYPE_SPOT) {
-			vec3 rel = normalize(pos - light_pos);
+			vec3 rel_raw = pos - light_pos;
+			float rel_len2 = dot(rel_raw, rel_raw);
+			vec3 rel = rel_len2 > 1e-12 ? rel_raw * inversesqrt(rel_len2) : lights.data[light].direction;
 			float cos_spot_angle = lights.data[light].cos_spot_angle;
 			float cos_angle = dot(rel, lights.data[light].direction);
 			if (cos_angle < cos_spot_angle) {
@@ -288,7 +290,12 @@ bool compute_light_at_pos(uint index, vec3 pos, vec3 normal, inout vec3 light, i
 		return false;
 	}
 
-	light_dir = normalize(pos - light_pos);
+	vec3 light_delta = pos - light_pos;
+	float light_len2 = dot(light_delta, light_delta);
+	if (light_len2 <= 1e-12) {
+		return false;
+	}
+	light_dir = light_delta * inversesqrt(light_len2);
 
 	if (attenuation < 0.01 || (length(normal) > 0.2 && dot(normal, light_dir) >= 0)) {
 		return false; //not facing the light, or attenuation is near zero
@@ -538,7 +545,7 @@ void main() {
 			count += 1.0;
 		}
 
-		float divisor = mix(8.0, count, params.propagation);
+		float divisor = max(mix(8.0, count, params.propagation), 1e-6);
 		outputs.data[cell_index] = vec4(light_accum / divisor, 0.0);
 	}
 #endif
@@ -575,7 +582,9 @@ void main() {
 
 		ivec3 pos = params.x_dir * (params.rect_pos.x + pos_xy.x) + params.y_dir * (params.rect_pos.y + pos_xy.y) + abs(params.z_dir) * int(z);
 
-		vec3 normal = normalize(imageLoad(source_normal, uv_xy).xyz * 2.0 - 1.0);
+		vec3 raw_normal = imageLoad(source_normal, uv_xy).xyz * 2.0 - 1.0;
+		float normal_len2 = dot(raw_normal, raw_normal);
+		vec3 normal = normal_len2 > 1e-12 ? raw_normal * inversesqrt(normal_len2) : vec3(0.0);
 		normal = vec3(params.x_dir) * normal.x * mix(1.0, -1.0, params.flip_x) + vec3(params.y_dir) * normal.y * mix(1.0, -1.0, params.flip_y) - vec3(params.z_dir) * normal.z;
 
 		vec4 albedo = imageLoad(source_albedo, uv_xy);
@@ -644,7 +653,7 @@ void main() {
 		}
 
 		if (params.on_mipmap) {
-			accum.rgb /= mix(8.0, count, params.propagation);
+			accum.rgb /= max(mix(8.0, count, params.propagation), 1e-6);
 			accum.a /= 8.0;
 		} else {
 			accum /= 4.0;

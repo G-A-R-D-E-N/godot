@@ -1038,8 +1038,9 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 		ssil.gather_push_constant.z_far = p_projection.get_z_far();
 		ssil.gather_push_constant.is_orthogonal = p_projection.is_orthogonal();
 
-		ssil.gather_push_constant.radius = p_settings.radius;
-		float radius_near_limit = (p_settings.radius * 1.2f);
+		float ssil_radius = MAX(p_settings.radius, 1e-4f);
+		ssil.gather_push_constant.radius = ssil_radius;
+		float radius_near_limit = (ssil_radius * 1.2f);
 		if (ssil_quality <= RSE::ENV_SSGI_QUALITY_LOW) {
 			radius_near_limit *= 1.50f;
 
@@ -1049,8 +1050,14 @@ void SSEffects::screen_space_indirect_lighting(Ref<RenderSceneBuffersRD> p_rende
 		}
 		radius_near_limit /= tan_half_fov_y;
 		ssil.gather_push_constant.intensity = p_settings.intensity * Math::PI;
-		ssil.gather_push_constant.fade_out_mul = -1.0 / (ssil_fadeout_to - ssil_fadeout_from);
-		ssil.gather_push_constant.fade_out_add = ssil_fadeout_from / (ssil_fadeout_to - ssil_fadeout_from) + 1.0;
+		float ssil_fade_range = ssil_fadeout_to - ssil_fadeout_from;
+		if (Math::is_zero_approx(ssil_fade_range)) {
+			ssil.gather_push_constant.fade_out_mul = 0.0f;
+			ssil.gather_push_constant.fade_out_add = 1.0f;
+		} else {
+			ssil.gather_push_constant.fade_out_mul = -1.0f / ssil_fade_range;
+			ssil.gather_push_constant.fade_out_add = ssil_fadeout_from / ssil_fade_range + 1.0f;
+		}
 		ssil.gather_push_constant.inv_radius_near_limit = 1.0f / radius_near_limit;
 		ssil.gather_push_constant.neg_inv_radius = -1.0 / ssil.gather_push_constant.radius;
 		ssil.gather_push_constant.normal_rejection_amount = p_settings.normal_rejection;
@@ -1464,8 +1471,9 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 		ssao.gather_push_constant.NDC_to_view_add[1] = tan_half_fov_y;
 		ssao.gather_push_constant.is_orthogonal = p_projection.is_orthogonal();
 
-		ssao.gather_push_constant.radius = p_settings.radius;
-		float radius_near_limit = (p_settings.radius * 1.2f);
+		float ssao_radius = MAX(p_settings.radius, 1e-4f);
+		ssao.gather_push_constant.radius = ssao_radius;
+		float radius_near_limit = (ssao_radius * 1.2f);
 		if (ssao_quality <= RSE::ENV_AO_QUALITY_LOW) {
 			radius_near_limit *= 1.50f;
 
@@ -1477,8 +1485,14 @@ void SSEffects::generate_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, SSAORe
 		ssao.gather_push_constant.intensity = p_settings.intensity;
 		ssao.gather_push_constant.shadow_power = p_settings.power;
 		ssao.gather_push_constant.shadow_clamp = 0.98;
-		ssao.gather_push_constant.fade_out_mul = -1.0 / (ssao_fadeout_to - ssao_fadeout_from);
-		ssao.gather_push_constant.fade_out_add = ssao_fadeout_from / (ssao_fadeout_to - ssao_fadeout_from) + 1.0;
+		float ssao_fade_range = ssao_fadeout_to - ssao_fadeout_from;
+		if (Math::is_zero_approx(ssao_fade_range)) {
+			ssao.gather_push_constant.fade_out_mul = 0.0f;
+			ssao.gather_push_constant.fade_out_add = 1.0f;
+		} else {
+			ssao.gather_push_constant.fade_out_mul = -1.0f / ssao_fade_range;
+			ssao.gather_push_constant.fade_out_add = ssao_fadeout_from / ssao_fade_range + 1.0f;
+		}
 		ssao.gather_push_constant.horizon_angle_threshold = p_settings.horizon;
 		ssao.gather_push_constant.inv_radius_near_limit = 1.0f / radius_near_limit;
 		ssao.gather_push_constant.neg_inv_radius = -1.0 / ssao.gather_push_constant.radius;

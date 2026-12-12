@@ -155,8 +155,9 @@ void main() {
 
 	if (t == 0u) {
 		float prev = texelFetch(prev_luminance, ivec2(0, 0), 0).r;
-		float result = clamp(prev > 0.0 ? prev : params.min_luminance, params.min_luminance, params.max_luminance);
-		bool shift_valid = histogram.shift_valid > 0.5 && prev > 0.0 && params.set_immediate == 0u && params.shift_stale == 0u;
+		bool prev_ok = prev > 0.0 && !isinf(prev);
+		float result = clamp(prev_ok ? prev : params.min_luminance, params.min_luminance, params.max_luminance);
+		bool shift_valid = histogram.shift_valid > 0.5 && prev_ok && params.set_immediate == 0u && params.shift_stale == 0u;
 		float shift = shift_valid ? histogram.shift : 0.0;
 		if (local_kept[0] > 0.0) {
 			float log_target = local_sum[0] / local_kept[0];
@@ -185,19 +186,19 @@ void main() {
 			} else {
 				target = clamp(target, params.min_luminance, params.max_luminance);
 			}
-			if (params.set_immediate != 0u || !(prev > 0.0) || isinf(prev)) {
+			if (params.set_immediate != 0u || !prev_ok) {
 				result = target;
 			} else if (params.exponential != 0u) {
 				float rate = target > prev ? params.light_adjust : params.dark_adjust;
-				result = clamp(prev * exp2(log2(target / prev) * rate), params.min_luminance, params.max_luminance);
+				result = rate > 0.0 ? clamp(prev * exp2(log2(max(target, 1e-30) / prev) * rate), params.min_luminance, params.max_luminance) : clamp(prev, params.min_luminance, params.max_luminance);
 			} else {
 				result = clamp(prev + (target - prev) * clamp(params.exposure_adjust, 0.0, 1.0), params.min_luminance, params.max_luminance);
 			}
-			if (params.light_limit > 0.0 && prev > 0.0) {
+			if (params.light_limit > 0.0 && prev_ok) {
 				result = max(min(result, prev * params.light_limit), params.min_luminance);
 			}
 		}
-		if (params.hold != 0u && prev > 0.0) {
+		if (params.hold != 0u && prev_ok) {
 			result = prev;
 		}
 		histogram.shift = shift;

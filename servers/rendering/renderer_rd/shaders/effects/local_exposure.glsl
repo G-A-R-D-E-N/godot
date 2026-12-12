@@ -219,7 +219,8 @@ void main() {
 				float middle = running + 0.5 * bin_weight[i];
 				running += bin_weight[i];
 				if (middle >= half_weight) {
-					median = !has_previous ? mean : previous_mean + (half_weight - previous_middle) / (middle - previous_middle) * (mean - previous_mean);
+					float span = middle - previous_middle;
+					median = (!has_previous || !(span > 1e-12)) ? mean : previous_mean + clamp((half_weight - previous_middle) / span, 0.0, 1.0) * (mean - previous_mean);
 					break;
 				}
 				previous_middle = middle;

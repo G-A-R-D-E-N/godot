@@ -2313,6 +2313,11 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	cull.shadows[p_shadow_index].light_instance = light->instance;
 	cull.shadows[p_shadow_index].caster_mask = RSG::light_storage->light_get_shadow_caster_mask(p_instance->base);
 
+	if (texture_size <= 2.0) {
+		cull.shadows[p_shadow_index].cascade_count = 0;
+		return;
+	}
+
 	for (int i = 0; i < splits; i++) {
 		RENDER_TIMESTAMP("Cull DirectionalLight3D, Split " + itos(i));
 
@@ -2466,7 +2471,9 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 
 			ortho_camera.set_orthogonal(-half_x, half_x, -half_y, half_y, 0, (z_max - z_min_cam));
 
-			Vector2 uv_scale(1.0 / (x_max_cam - x_min_cam), 1.0 / (y_max_cam - y_min_cam));
+			real_t dx = x_max_cam - x_min_cam;
+			real_t dy = y_max_cam - y_min_cam;
+			Vector2 uv_scale(dx > CMP_EPSILON ? 1.0 / dx : 0.0, dy > CMP_EPSILON ? 1.0 / dy : 0.0);
 
 			Transform3D ortho_transform;
 			ortho_transform.basis = transform.basis;
@@ -3441,6 +3448,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	light_culler->prepare_camera(p_camera_data->main_transform, p_camera_data->main_projection);
 
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
+	ERR_FAIL_NULL(scenario);
 	Vector3 camera_position = p_camera_data->main_transform.origin;
 
 	ERR_FAIL_COND(p_render_buffers.is_null());
@@ -3907,6 +3915,7 @@ RID RendererSceneCull::_render_get_compositor(RID p_camera, RID p_scenario) {
 void RendererSceneCull::render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value) {
 #ifndef _3D_DISABLED
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
+	ERR_FAIL_NULL(scenario);
 
 	RID environment;
 	if (scenario->environment.is_valid()) {
@@ -3964,7 +3973,7 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 		Vector3 origin_offset = RSG::light_storage->reflection_probe_get_origin_offset(p_instance->base);
 		float max_distance = RSG::light_storage->reflection_probe_get_origin_max_distance(p_instance->base);
 		float atlas_size = RSG::light_storage->reflection_atlas_get_size(scenario->reflection_atlas);
-		float mesh_lod_threshold = RSG::light_storage->reflection_probe_get_mesh_lod_threshold(p_instance->base) / atlas_size;
+		float mesh_lod_threshold = atlas_size > 0.0f ? (RSG::light_storage->reflection_probe_get_mesh_lod_threshold(p_instance->base) / atlas_size) : 0.0f;
 		bool use_shadows = RSG::light_storage->reflection_probe_renders_shadows(p_instance->base);
 		RID shadow_atlas = use_shadows ? scenario->reflection_probe_shadow_atlas : RID();
 		RID environment = scenario->environment.is_valid() ? scenario->environment : scenario->fallback_environment;
@@ -3977,7 +3986,7 @@ bool RendererSceneCull::_render_reflection_probe_step(Instance *p_instance, int 
 
 			// Render cubemap side.
 			Projection cm;
-			cm.set_perspective(90, 1, 0.01, max_distance);
+			cm.set_perspective(90, 1, 0.01, MAX(max_distance, 0.02f));
 
 			Transform3D local_view;
 			local_view.set_look_at(origin_offset, origin_offset + view_normals[face], view_up[face]);

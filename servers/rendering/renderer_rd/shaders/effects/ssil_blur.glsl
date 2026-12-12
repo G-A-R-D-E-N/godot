@@ -50,8 +50,16 @@ vec4 unpack_edges(float p_packed_val) {
 	return clamp(edgesLRTB + params.edge_sharpness, 0.0, 1.0);
 }
 
+vec4 sanitize_ssil(vec4 p_v) {
+	bvec4 bad = bvec4(isnan(p_v.x) || isinf(p_v.x), isnan(p_v.y) || isinf(p_v.y), isnan(p_v.z) || isinf(p_v.z), isnan(p_v.w) || isinf(p_v.w));
+	return mix(clamp(p_v, vec4(0.0), vec4(65000.0)), vec4(0.0), bad);
+}
+
 void add_sample(vec4 p_ssil_value, float p_edge_value, inout vec4 r_sum, inout float r_sum_weight) {
 	float weight = p_edge_value;
+	if (weight <= 0.0 || any(isnan(p_ssil_value)) || any(isinf(p_ssil_value))) {
+		return;
+	}
 
 	r_sum += (weight * p_ssil_value);
 	r_sum_weight += weight;
@@ -59,17 +67,18 @@ void add_sample(vec4 p_ssil_value, float p_edge_value, inout vec4 r_sum, inout f
 
 #ifdef MODE_WIDE
 vec4 sample_blurred_wide(ivec2 p_pos, vec2 p_coord) {
-	vec4 ssil_value = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 0));
+	vec4 ssil_value = sanitize_ssil(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 0)));
 	vec4 ssil_valueL = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(-2, 0));
 	vec4 ssil_valueT = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, -2));
 	vec4 ssil_valueR = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(2, 0));
 	vec4 ssil_valueB = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 2));
 
-	vec4 edgesLRTB = unpack_edges(imageLoad(source_edges, p_pos).r);
-	edgesLRTB.x *= unpack_edges(imageLoad(source_edges, p_pos + ivec2(-2, 0)).r).y;
-	edgesLRTB.z *= unpack_edges(imageLoad(source_edges, p_pos + ivec2(0, -2)).r).w;
-	edgesLRTB.y *= unpack_edges(imageLoad(source_edges, p_pos + ivec2(2, 0)).r).x;
-	edgesLRTB.w *= unpack_edges(imageLoad(source_edges, p_pos + ivec2(0, 2)).r).z;
+	ivec2 edges_max = imageSize(source_edges) - ivec2(1);
+	vec4 edgesLRTB = unpack_edges(imageLoad(source_edges, clamp(p_pos, ivec2(0), edges_max)).r);
+	edgesLRTB.x *= unpack_edges(imageLoad(source_edges, clamp(p_pos + ivec2(-2, 0), ivec2(0), edges_max)).r).y;
+	edgesLRTB.z *= unpack_edges(imageLoad(source_edges, clamp(p_pos + ivec2(0, -2), ivec2(0), edges_max)).r).w;
+	edgesLRTB.y *= unpack_edges(imageLoad(source_edges, clamp(p_pos + ivec2(2, 0), ivec2(0), edges_max)).r).x;
+	edgesLRTB.w *= unpack_edges(imageLoad(source_edges, clamp(p_pos + ivec2(0, 2), ivec2(0), edges_max)).r).z;
 
 	float sum_weight = 0.8;
 	vec4 sum = ssil_value * sum_weight;
@@ -89,7 +98,7 @@ vec4 sample_blurred_wide(ivec2 p_pos, vec2 p_coord) {
 
 #ifdef MODE_SMART
 vec4 sample_blurred(ivec2 p_pos, vec2 p_coord) {
-	vec4 vC = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 0));
+	vec4 vC = sanitize_ssil(textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, 0)));
 	vec4 vL = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(-1, 0));
 	vec4 vT = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(0, -1));
 	vec4 vR = textureLodOffset(source_ssil, vec2(p_coord), 0.0, ivec2(1, 0));
@@ -117,6 +126,9 @@ vec4 sample_blurred(ivec2 p_pos, vec2 p_coord) {
 void main() {
 	// Pixel being shaded
 	ivec2 ssC = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(ssC, imageSize(dest_image)))) {
+		return;
+	}
 
 #ifdef MODE_NON_SMART
 
@@ -124,14 +136,14 @@ void main() {
 
 	vec2 uv = (vec2(gl_GlobalInvocationID.xy) + vec2(0.5, 0.5)) * params.half_screen_pixel_size;
 
-	vec4 center = textureLod(source_ssil, uv, 0.0);
+	vec4 center = sanitize_ssil(textureLod(source_ssil, uv, 0.0));
 
-	vec4 value = textureLod(source_ssil, vec2(uv + vec2(-half_pixel.x * 3, -half_pixel.y)), 0.0) * 0.2;
-	value += textureLod(source_ssil, vec2(uv + vec2(+half_pixel.x, -half_pixel.y * 3)), 0.0) * 0.2;
-	value += textureLod(source_ssil, vec2(uv + vec2(-half_pixel.x, +half_pixel.y * 3)), 0.0) * 0.2;
-	value += textureLod(source_ssil, vec2(uv + vec2(+half_pixel.x * 3, +half_pixel.y)), 0.0) * 0.2;
+	vec4 value = sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(-half_pixel.x * 3, -half_pixel.y)), 0.0)) * 0.2;
+	value += sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(+half_pixel.x, -half_pixel.y * 3)), 0.0)) * 0.2;
+	value += sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(-half_pixel.x, +half_pixel.y * 3)), 0.0)) * 0.2;
+	value += sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(+half_pixel.x * 3, +half_pixel.y)), 0.0)) * 0.2;
 
-	vec4 sampled = value + center * 0.2;
+	vec4 sampled = sanitize_ssil(value + center * 0.2);
 
 #else
 #ifdef MODE_SMART

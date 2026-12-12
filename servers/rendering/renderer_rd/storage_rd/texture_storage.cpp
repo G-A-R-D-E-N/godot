@@ -4235,6 +4235,7 @@ RID TextureStorage::decal_instance_create(RID p_decal) {
 
 void TextureStorage::decal_instance_free(RID p_decal_instance) {
 	DecalInstance *di = decal_instance_owner.get_or_null(p_decal_instance);
+	ERR_FAIL_NULL(di);
 	ForwardIDStorage::get_singleton()->free_forward_id(FORWARD_ID_TYPE_DECAL, di->forward_id);
 	decal_instance_owner.free(p_decal_instance);
 }
@@ -4299,6 +4300,12 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 			continue;
 		}
 		Decal *decal = decal_owner.get_or_null(decal_instance->decal);
+		if (!decal) {
+			continue;
+		}
+		if (!decal->textures[RSE::DECAL_TEXTURE_ALBEDO].is_valid() && !decal->textures[RSE::DECAL_TEXTURE_EMISSION].is_valid()) {
+			continue;
+		}
 
 		Transform3D xform = decal_instance->transform;
 
@@ -4381,9 +4388,6 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 			dd.albedo_rect[2] = rect.size.x;
 			dd.albedo_rect[3] = rect.size.y;
 		} else {
-			if (!emission_tex.is_valid()) {
-				continue; //no albedo, no emission, no decal.
-			}
 			dd.albedo_rect[0] = 0;
 			dd.albedo_rect[1] = 0;
 			dd.albedo_rect[2] = 0;
@@ -5284,14 +5288,14 @@ void TextureStorage::render_target_sdf_process(RID p_render_target) {
 
 	switch (rt->sdf_scale) {
 		case RSE::VIEWPORT_SDF_SCALE_50_PERCENT: {
-			push_constant.size[0] >>= 1;
-			push_constant.size[1] >>= 1;
+			push_constant.size[0] = MAX(1, push_constant.size[0] >> 1);
+			push_constant.size[1] = MAX(1, push_constant.size[1] >> 1);
 			push_constant.shift = 1;
 			shrink = true;
 		} break;
 		case RSE::VIEWPORT_SDF_SCALE_25_PERCENT: {
-			push_constant.size[0] >>= 2;
-			push_constant.size[1] >>= 2;
+			push_constant.size[0] = MAX(1, push_constant.size[0] >> 2);
+			push_constant.size[1] = MAX(1, push_constant.size[1] >> 2);
 			push_constant.shift = 2;
 			shrink = true;
 		} break;

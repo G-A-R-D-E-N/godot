@@ -271,6 +271,10 @@ bool SceneShaderForwardClustered::ShaderData::blends_additively() const {
 	return blend_mode == BLEND_MODE_ADD;
 }
 
+bool SceneShaderForwardClustered::ShaderData::uses_alpha_discard() const {
+	return uses_discard || uses_alpha_clip;
+}
+
 RenderingServerTypes::ShaderNativeSourceCode SceneShaderForwardClustered::ShaderData::get_native_source_code() const {
 	if (version.is_valid()) {
 		return SceneShaderForwardClustered::singleton->shader.version_get_native_source_code(version);

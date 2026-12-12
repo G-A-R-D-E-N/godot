@@ -109,7 +109,7 @@ vec3 rs_sample_sky_map(vec3 p_direction) {
 
 vec3 rs_sky_radiance(vec3 p_direction) {
 	if ((rf.flags & F_REAL_SKY) == 0u) {
-		return min(rf.test_sky.xyz, vec3(RS_LO_CLAMP));
+		return rs_finite3(rf.test_sky.xyz) ? clamp(rf.test_sky.xyz, vec3(0.0), vec3(RS_LO_CLAMP)) : vec3(0.0);
 	}
 	vec3 radiance = vec3(0.0);
 	if ((rf.shade_sky_flags & RS_SKY_SKY) != 0u) {
@@ -117,15 +117,16 @@ vec3 rs_sky_radiance(vec3 p_direction) {
 	} else if ((rf.shade_sky_flags & RS_SKY_COLOR) != 0u) {
 		radiance = rf.shade_sky * rf.shade_sky_energy;
 	}
-	return min(radiance, vec3(RS_LO_CLAMP));
+	return rs_finite3(radiance) ? clamp(radiance, vec3(0.0), vec3(RS_LO_CLAMP)) : vec3(0.0);
 }
 
 vec3 rs_portal_sky_radiance(vec3 p_direction) {
 	if ((rf.flags & F_REAL_SKY) == 0u) {
-		return min(rf.test_sky.xyz, vec3(RS_LO_CLAMP));
+		return rs_finite3(rf.test_sky.xyz) ? clamp(rf.test_sky.xyz, vec3(0.0), vec3(RS_LO_CLAMP)) : vec3(0.0);
 	}
 	if ((rf.shade_sky_flags & (RS_SKY_SKY | RS_SKY_PORTAL)) != 0u) {
-		return min(rs_sample_sky_map(p_direction), vec3(RS_LO_CLAMP));
+		vec3 radiance = rs_sample_sky_map(p_direction);
+		return rs_finite3(radiance) ? clamp(radiance, vec3(0.0), vec3(RS_LO_CLAMP)) : vec3(0.0);
 	}
 	return rs_sky_radiance(p_direction);
 }
@@ -364,17 +365,28 @@ Reservoir rs_from_candidate(ivec2 p_pixel, Receiver p_r) {
 		res.m = 1u;
 		return res;
 	}
+	vec3 raw_xs = uintBitsToFloat(first.xyz);
+	if (!rs_finite3(raw_xs)) {
+		res.m = 1u;
+		return res;
+	}
 	res.lo = clamp(lo, vec3(0.0), vec3(RS_LO_CLAMP));
 	res.flags = RF_VALID;
 	if ((cflags & RTGI_FLAG_MISS_SKY) != 0u) {
+		float xl2 = dot(raw_xs, raw_xs);
+		if (!(xl2 > 1e-12)) {
+			res.flags = 0u;
+			res.m = 1u;
+			return res;
+		}
 		res.flags |= RF_SKY;
-		res.xs = normalize(uintBitsToFloat(first.xyz));
+		res.xs = raw_xs * inversesqrt(xl2);
 		res.ns = vec3(0.0, 0.0, 1.0);
 #ifdef RS_SKY_REREAD
-		res.lo = rs_sky_radiance(normalize(res.xs));
+		res.lo = rs_sky_radiance(res.xs);
 #endif
 	} else {
-		res.xs = uintBitsToFloat(first.xyz);
+		res.xs = raw_xs;
 		res.ns = rtgi_unpack_normal(first.w);
 	}
 	if ((cflags & RTGI_FLAG_BACKFACE) != 0u) {
@@ -746,7 +758,7 @@ vec2 rs_spatial_offset(int p_index, uvec2 p_pixel) {
 #define COMPAT_START_DIM 160u
 
 float rs_compat_score(Receiver p_r, Receiver p_q) {
-	float scale = length(p_r.true_view) * rf.compat_scale;
+	float scale = max(length(p_r.true_view) * rf.compat_scale, 1e-6);
 	float hp = exp(-length(p_r.true_view - p_q.true_view) / scale);
 	float c = clamp(dot(p_r.nrm, p_q.nrm), 0.0, 1.0);
 	float c2 = c * c;
@@ -1272,9 +1284,6 @@ void main() {
 			if (tested) {
 				info |= INFO_VIS_TESTED;
 			}
-			if (clamped) {
-				info |= INFO_CLAMPED;
-			}
 			float cos_r = has ? max(dot(r.nrm, rs_dir_to(s, r.origin)), 0.0) : 0.0;
 			radiance = lo * (cos_r * w / RS_PI);
 			if (!rs_finite3(radiance)) {
@@ -1290,6 +1299,9 @@ void main() {
 					radiance *= rad_cap / rad_lum;
 					clamped = true;
 				}
+			}
+			if (clamped) {
+				info |= INFO_CLAMPED;
 			}
 			coverage = (held && (!(has && !visible) || (rf.flags & F_KEEP_BLOCKED) != 0u)) ? clamp(float(s.m) / float(max(rf.n_target, 1u)), 0.0, 1.0) : 0.0;
 
@@ -1778,6 +1790,7 @@ void rs_validate_pixel(ivec2 px) {
 		}
 		fresh = rs_fresh_lo(q.origin, q.pos, q.nrm, delta / dist, dist, uint(px.y) * 65537u + uint(px.x) + rf.frame * 6271u, c.w, landed);
 	}
+	fresh = rs_finite3(fresh) ? max(fresh, vec3(0.0)) : vec3(0.0);
 	float l_old = rs_luma(lo_old);
 	float l_new = rs_luma(fresh);
 	if (!landed) {

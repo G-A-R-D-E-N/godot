@@ -195,9 +195,13 @@ void main() {
 
 					sample_weight *= frameweight;
 
+					float max_comp = max(abs(sample_dir[0]), max(abs(sample_dir[1]), abs(sample_dir[2])));
+					if (max_comp <= 1e-6) {
+						continue;
+					}
 #ifdef USE_HIGH_QUALITY
 					// Adjust for Jacobian.
-					sample_dir /= max(abs(sample_dir[0]), max(abs(sample_dir[1]), abs(sample_dir[2])));
+					sample_dir /= max_comp;
 					sample_level += 0.75 * log2(dot(sample_dir, sample_dir));
 #endif
 
@@ -206,15 +210,20 @@ void main() {
 #endif
 					// Sample Octmap.
 					vec2 sample_uv = vec3_to_oct_with_border(normalize(sample_dir), params.border_size);
-					color.rgb += textureLod(source_octmap, sample_uv, sample_level).rgb * sample_weight;
-					color.a += sample_weight;
+					vec3 tap = textureLod(source_octmap, sample_uv, sample_level).rgb;
+					if (!any(isnan(tap)) && !any(isinf(tap))) {
+						color.rgb += tap * sample_weight;
+						color.a += sample_weight;
+					}
 				}
 			}
 		}
 	}
 
 	// Write out the result.
-	color = vec4(max(vec3(0.0), color.rgb / color.a), 1.0);
+	vec3 filtered = color.a > 1e-6 ? color.rgb / color.a : vec3(0.0);
+	filtered = (any(isnan(filtered)) || any(isinf(filtered))) ? vec3(0.0) : clamp(filtered, vec3(0.0), vec3(65000.0));
+	color = vec4(filtered, 1.0);
 
 #ifdef USE_TEXTURE_ARRAY
 	id.xy *= uvec2(2, 2);

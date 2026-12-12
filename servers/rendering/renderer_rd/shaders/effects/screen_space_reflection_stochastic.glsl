@@ -162,17 +162,18 @@ float linearize_depth(float depth) {
 }
 
 vec3 compute_geometric_normal(ivec2 pixel_pos, float depth_c, vec3 view_c, float pixel_offset) {
+	ivec2 last = params.screen_size - 1;
 	vec4 H = vec4(
-			texelFetch(source_hiz, pixel_pos + ivec2(-1, 0), 0).x,
-			texelFetch(source_hiz, pixel_pos + ivec2(-2, 0), 0).x,
-			texelFetch(source_hiz, pixel_pos + ivec2(1, 0), 0).x,
-			texelFetch(source_hiz, pixel_pos + ivec2(2, 0), 0).x);
+			texelFetch(source_hiz, clamp(pixel_pos + ivec2(-1, 0), ivec2(0), last), 0).x,
+			texelFetch(source_hiz, clamp(pixel_pos + ivec2(-2, 0), ivec2(0), last), 0).x,
+			texelFetch(source_hiz, clamp(pixel_pos + ivec2(1, 0), ivec2(0), last), 0).x,
+			texelFetch(source_hiz, clamp(pixel_pos + ivec2(2, 0), ivec2(0), last), 0).x);
 
 	vec4 V = vec4(
-			texelFetch(source_hiz, pixel_pos + ivec2(0, -1), 0).x,
-			texelFetch(source_hiz, pixel_pos + ivec2(0, -2), 0).x,
-			texelFetch(source_hiz, pixel_pos + ivec2(0, 1), 0).x,
-			texelFetch(source_hiz, pixel_pos + ivec2(0, 2), 0).x);
+			texelFetch(source_hiz, clamp(pixel_pos + ivec2(0, -1), ivec2(0), last), 0).x,
+			texelFetch(source_hiz, clamp(pixel_pos + ivec2(0, -2), ivec2(0), last), 0).x,
+			texelFetch(source_hiz, clamp(pixel_pos + ivec2(0, 1), ivec2(0), last), 0).x,
+			texelFetch(source_hiz, clamp(pixel_pos + ivec2(0, 2), ivec2(0), last), 0).x);
 
 	vec2 he = abs((2.0 * H.xz - H.yw) - depth_c);
 	vec2 ve = abs((2.0 * V.xz - V.yw) - depth_c);

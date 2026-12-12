@@ -108,6 +108,7 @@ RayScene::RayScene() {
 
 RayScene::~RayScene() {
 	_print_tlas_rebuilds(true);
+	sharc_cache.release();
 	_hw_free();
 	RID *owned[] = { &blas_node_buffer, &triangle_buffer, &instance_buffer, &tlas_node_buffer, &material_buffer, &light_buffer, &scene_data_buffer, &light_grid_offset_buffer, &light_grid_entry_buffer, &triangle_uv_buffer, &triangle_emitter_buffer, &emission_dummy, &room_grid_dummy };
 	for (RID *rid : owned) {
@@ -1130,6 +1131,16 @@ bool RayScene::emission_has_value(const Color &p_emission) {
 	return p_emission.r > 0.0f || p_emission.g > 0.0f || p_emission.b > 0.0f;
 }
 
+static bool _material_chain_casts_shadows(MaterialStorage *p_storage, RID p_material) {
+	return RayScene::material_chain_casts_shadows(
+			p_material,
+			[p_storage](RID p_pass) {
+				const MaterialStorage::ShaderData *sd = p_storage->material_get_shader_data(p_pass);
+				return !sd || sd->casts_shadows();
+			},
+			[p_storage](RID p_pass) { return p_storage->material_get_next_pass(p_pass); });
+}
+
 void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, Material &r_material, float &r_alpha_threshold, uint32_t &r_cull) {
 	r_material = {};
 	r_material.albedo[0] = r_material.albedo[1] = r_material.albedo[2] = 0.48f;
@@ -1254,14 +1265,26 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 	if (cull_mode == RSE::CULL_MODE_DISABLED) {
 		r_material.flags |= MATERIAL_FLAG_TWO_SIDED;
 	}
-	if (!material_storage->material_casts_shadows(p_material)) {
-		r_material.flags |= MATERIAL_FLAG_SKIP;
-	} else if (skip_additive) {
-		const MaterialStorage::ShaderData *shader_data = material_storage->material_get_shader_data(p_material);
-		if (shader_data && shader_data->blends_additively()) {
+	const Variant sky_portal = material_storage->material_get_param(p_material, SNAME("gi_sky_portal"));
+	const bool is_sky_portal = sky_portal.get_type() == Variant::BOOL ? bool(sky_portal) : _param_float(sky_portal, 0.0f) > 0.5f;
+	const Variant scissor = material_storage->material_get_declared_param(p_material, SNAME("alpha_scissor_threshold"));
+	const Variant body_alpha_test = material_storage->material_get_declared_param(p_material, SNAME("alpha_test"));
+	if (scissor.get_type() != Variant::NIL) {
+		r_alpha_threshold = _param_float(scissor, 0.5f);
+	} else if (body_alpha_test.get_type() == Variant::BOOL && bool(body_alpha_test)) {
+		r_alpha_threshold = _param_float(material_storage->material_get_declared_param(p_material, SNAME("alpha_threshold")), 0.5f);
+	}
+	const MaterialStorage::ShaderData *shader_data = material_storage->material_get_shader_data(p_material);
+	const bool is_alpha_cutout = r_alpha_threshold >= 0.0f || (shader_data && shader_data->uses_alpha_discard());
+	const bool is_additive = shader_data && shader_data->blends_additively();
+	const bool has_emission = r_material.emission_mean_luminance > 0.0f || r_material.emission_texture != 0;
+	if (is_additive) {
+		if (material_skip_additive(is_additive, skip_additive)) {
 			r_material.flags |= MATERIAL_FLAG_SKIP;
 			additive_skipped++;
 		}
+	} else if (material_skip_non_caster(material_storage->material_casts_shadows(p_material), _material_chain_casts_shadows(material_storage, p_material), coverage, is_sky_portal, has_emission, is_alpha_cutout)) {
+		r_material.flags |= MATERIAL_FLAG_SKIP;
 	}
 	if (coverage >= 0.0f) {
 		r_material.flags |= MATERIAL_FLAG_BLEND;
@@ -1271,8 +1294,7 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 	if (shadow_pass.get_type() == Variant::BOOL ? bool(shadow_pass) : _param_float(shadow_pass, 0.0f) > 0.5f) {
 		r_material.flags |= MATERIAL_FLAG_SHADOW_PASS;
 	}
-	const Variant sky_portal = material_storage->material_get_param(p_material, SNAME("gi_sky_portal"));
-	if (sky_portal.get_type() == Variant::BOOL ? bool(sky_portal) : _param_float(sky_portal, 0.0f) > 0.5f) {
+	if (is_sky_portal) {
 		r_material.flags |= MATERIAL_FLAG_SKY_PORTAL;
 		Color portal_tint(1.0f, 1.0f, 1.0f);
 		if (_param_color(material_storage->material_get_param(p_material, SNAME("gi_portal_tint")), portal_tint)) {
@@ -1282,13 +1304,6 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 		} else {
 			r_material.albedo[0] = r_material.albedo[1] = r_material.albedo[2] = 1.0f;
 		}
-	}
-	const Variant scissor = material_storage->material_get_declared_param(p_material, SNAME("alpha_scissor_threshold"));
-	const Variant body_alpha_test = material_storage->material_get_declared_param(p_material, SNAME("alpha_test"));
-	if (scissor.get_type() != Variant::NIL) {
-		r_alpha_threshold = _param_float(scissor, 0.5f);
-	} else if (body_alpha_test.get_type() == Variant::BOOL && bool(body_alpha_test)) {
-		r_alpha_threshold = _param_float(material_storage->material_get_declared_param(p_material, SNAME("alpha_threshold")), 0.5f);
 	}
 }
 
@@ -2247,6 +2262,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	_backend_tick();
 	const bool rtgi_on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/rtgi/enabled");
 	if (!_settings_need() && !rtgi_on && !feed_on && !feed_was_on) {
+		sharc_cache.sync_settings();
 		return;
 	}
 	const bool alpha_on = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/alpha_test");
@@ -2264,6 +2280,9 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	anchor = snapped;
 	if (anchor_moved || GIEpochs::get_singleton()->get(GIEpochs::SOURCE_ORIGIN) == 0) {
 		GIEpochs::get_singleton()->bump(GIEpochs::SOURCE_ORIGIN);
+		if (anchor_moved) {
+			sharc_cache.request_clear();
+		}
 	}
 
 	sorted_instances.resize(p_instances.size());
@@ -2594,7 +2613,11 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		scene_signature = GISceneTracker::add_instance(scene_signature, scene_hash);
 	}
 	scene_signature = alpha_scene_signature(scene_signature, alpha_enabled);
-	GIEpochs::get_singleton()->apply(scene_tracker.update(scene_signature, scene_members));
+	const GISceneTracker::Change scene_change = scene_tracker.update(scene_signature, scene_members);
+	GIEpochs::get_singleton()->apply(scene_change);
+	if (scene_change.world) {
+		sharc_cache.request_clear();
+	}
 	if (alpha_enabled) {
 		_print_alpha();
 	}
@@ -2780,6 +2803,14 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		RD::get_singleton()->buffer_update(light_buffer, 0, lights.size() * sizeof(Light), lights.ptr());
 	}
 	_update_light_grid();
+	sharc_cache.sync_settings();
+	if (sharc_cache.is_enabled()) {
+		sharc_cache.resolve(sharc_frame_index);
+		if (++sharc_frame_index == 0) {
+			sharc_frame_index = 1;
+			sharc_cache.request_clear();
+		}
+	}
 	if (accel) {
 		_hw_update(primitives, rebuilt);
 	}
@@ -2815,6 +2846,10 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	}
 	scene_data.light_grid_inv_cell = light_grid_inv_cell;
 	scene_data.light_grid_prefix = light_grid_prefix;
+	scene_data.sharc_capacity = sharc_cache.get_active_capacity();
+	scene_data.sharc_voxel_size = sharc_cache.get_config().voxel_size;
+	scene_data.sharc_frame = sharc_frame_index;
+	scene_data.sharc_pad = 0;
 	if (scene_data_buffer.is_null()) {
 		scene_data_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(SceneData));
 		RD::get_singleton()->set_resource_name(scene_data_buffer, "Ray Scene Data");

@@ -52,13 +52,16 @@ void RendererSceneOcclusionCull::HZBuffer::clear() {
 	}
 
 	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RS::get_singleton()->free_rid(debug_texture);
+	if (debug_texture.is_valid()) {
+		RS::get_singleton()->free_rid(debug_texture);
+		debug_texture = RID();
+	}
 }
 
 void RendererSceneOcclusionCull::HZBuffer::resize(const Size2i &p_size) {
 	occlusion_buffer_size = p_size;
 
-	if (p_size == Size2i()) {
+	if (p_size.x <= 0 || p_size.y <= 0) {
 		clear();
 		return;
 	}
@@ -173,8 +176,9 @@ RID RendererSceneOcclusionCull::HZBuffer::get_debug_texture() {
 	}
 
 	unsigned char *ptrw = debug_data.ptrw();
+	float denom = Math::log(1.0f + MAX(debug_tex_range, 1e-4f));
 	for (int i = 0; i < debug_data.size(); i++) {
-		ptrw[i] = MIN(Math::log(1.0 + mips[0][i]) / Math::log(1.0 + debug_tex_range), 1.0) * 255;
+		ptrw[i] = MIN(Math::log(1.0f + MAX(mips[0][i], 0.0f)) / denom, 1.0f) * 255;
 	}
 
 	debug_image->set_data(sizes[0].x, sizes[0].y, false, Image::FORMAT_L8, debug_data);

@@ -89,6 +89,7 @@ void Fog::fog_volume_initialize(RID p_rid) {
 
 void Fog::fog_volume_free(RID p_rid) {
 	FogVolume *fog_volume = fog_volume_owner.get_or_null(p_rid);
+	ERR_FAIL_NULL(fog_volume);
 	fog_volume->dependency.deleted_notify(p_rid);
 	fog_volume_owner.free(p_rid);
 }
@@ -660,7 +661,7 @@ Vector3i Fog::_point_get_position_in_froxel_volume(const Vector3 &p_point, float
 	fog_position.z = -view_position.z / fog_end;
 	fog_position.x = (view_position.x / (2 * (fog_near_size.x * (1.0 - fog_position.z) + fog_far_size.x * fog_position.z))) + 0.5;
 	fog_position.y = (view_position.y / (2 * (fog_near_size.y * (1.0 - fog_position.z) + fog_far_size.y * fog_position.z))) + 0.5;
-	fog_position.z = Math::pow(float(fog_position.z), float(1.0 / volumetric_fog_detail_spread));
+	fog_position.z = Math::pow(float(fog_position.z), float(1.0 / MAX(volumetric_fog_detail_spread, 1e-4f)));
 	fog_position = fog_position * fog_size - Vector3(0.5, 0.5, 0.5);
 
 	fog_position = fog_position.clamp(Vector3(), fog_size);
@@ -785,7 +786,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 		for (int i = 0; i < (int)p_fog_volumes.size(); i++) {
 			FogVolumeInstance *fog_volume_instance = fog_volume_instance_owner.get_or_null(p_fog_volumes[i]);
-			ERR_FAIL_NULL(fog_volume_instance);
+			ERR_CONTINUE(!fog_volume_instance);
 			RID fog_volume = fog_volume_instance->volume;
 
 			RID fog_material = RendererRD::Fog::get_singleton()->fog_volume_get_material(fog_volume);
@@ -804,11 +805,11 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 				material = static_cast<FogMaterialData *>(material_storage->material_get_data(fog_material, RendererRD::MaterialStorage::SHADER_TYPE_FOG));
 			}
 
-			ERR_FAIL_NULL(material);
+			ERR_CONTINUE(!material);
 
 			FogShaderData *shader_data = material->shader_data;
 
-			ERR_FAIL_NULL(shader_data);
+			ERR_CONTINUE(!shader_data);
 
 			any_uses_time |= shader_data->uses_time;
 
