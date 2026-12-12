@@ -553,7 +553,13 @@ private:
 	uint64_t reported_tlas_rebuilds = 0;
 	uint64_t reported_hw_tlas_builds = 0;
 	uint64_t tlas_report_msec = 0;
-	enum AlbedoSource { ALBEDO_GI, ALBEDO_GI_CAPPED, ALBEDO_TEXTURED, ALBEDO_UNTEXTURED, ALBEDO_STANDARD, ALBEDO_DEFAULT, ALBEDO_SOURCE_MAX };
+	enum AlbedoSource { ALBEDO_GI,
+		ALBEDO_GI_CAPPED,
+		ALBEDO_TEXTURED,
+		ALBEDO_UNTEXTURED,
+		ALBEDO_STANDARD,
+		ALBEDO_DEFAULT,
+		ALBEDO_SOURCE_MAX };
 	uint32_t albedo_sources[ALBEDO_SOURCE_MAX] = {};
 	uint32_t reported_albedo_sources[ALBEDO_SOURCE_MAX] = {};
 	HashSet<RID> albedo_fallback_warned;
