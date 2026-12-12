@@ -114,29 +114,43 @@ inline uint32_t compute_crc32(const uint8_t *data, size_t size) {
 	return ~crc;
 }
 
+inline bool validate_gmw2_kernels(const Gmw2Weights &w) {
+	for (uint32_t i = 0; i < 5u; ++i) {
+		if (w.layers[i].kh != 3u || w.layers[i].kw != 3u) {
+			return false;
+		}
+	}
+	return w.layers[5].kh == 1u && w.layers[5].kw == 1u;
+}
+
+inline bool validate_gmw2_channels(const Gmw2Weights &w, uint32_t hidden) {
+	const uint32_t mid_out = hidden / 2u;
+	if (w.layers[0].in_ch == 0u || w.layers[2].in_ch <= hidden) {
+		return false;
+	}
+	if (w.layers[1].in_ch != hidden || w.layers[1].out_ch != hidden) {
+		return false;
+	}
+	if (w.layers[2].out_ch != hidden || w.layers[3].in_ch != hidden || w.layers[3].out_ch != hidden) {
+		return false;
+	}
+	if (w.layers[4].in_ch != hidden || w.layers[4].out_ch != mid_out) {
+		return false;
+	}
+	return w.layers[5].in_ch == mid_out && w.layers[5].out_ch == GNM2_CHANNELS;
+}
+
 inline bool validate_gmw2_layer_shapes(const Gmw2Weights &w, std::string &err) {
 	const uint32_t hidden = w.layers[0].out_ch;
 	if (hidden == 0u || hidden > 64u || (hidden & 3u) != 0u) {
 		err = "Invalid GMW2 hidden channel count";
 		return false;
 	}
-	const uint32_t mid_out = hidden / 2u;
-	const bool k3_ok = w.layers[0].kh == 3u && w.layers[0].kw == 3u &&
-			w.layers[1].kh == 3u && w.layers[1].kw == 3u &&
-			w.layers[2].kh == 3u && w.layers[2].kw == 3u &&
-			w.layers[3].kh == 3u && w.layers[3].kw == 3u &&
-			w.layers[4].kh == 3u && w.layers[4].kw == 3u;
-	if (!k3_ok || w.layers[5].kh != 1u || w.layers[5].kw != 1u) {
+	if (!validate_gmw2_kernels(w)) {
 		err = "Unsupported GMW2 kernel dimensions";
 		return false;
 	}
-	const bool ch_ok = w.layers[0].in_ch > 0u &&
-			w.layers[1].in_ch == hidden && w.layers[1].out_ch == hidden &&
-			w.layers[2].in_ch > hidden && w.layers[2].out_ch == hidden &&
-			w.layers[3].in_ch == hidden && w.layers[3].out_ch == hidden &&
-			w.layers[4].in_ch == hidden && w.layers[4].out_ch == mid_out &&
-			w.layers[5].in_ch == mid_out && w.layers[5].out_ch == GNM2_CHANNELS;
-	if (!ch_ok) {
+	if (!validate_gmw2_channels(w, hidden)) {
 		err = "Mismatched GMW2 layer channel dimensions";
 		return false;
 	}
