@@ -1119,18 +1119,6 @@ static RID _param_texture(const Variant &p_value) {
 	return p_value.get_type() == Variant::RID ? RID(p_value) : RID();
 }
 
-void RayScene::_warn_albedo_fallback(RID p_material, RID p_texture, RID p_mesh, uint32_t p_surface) {
-	if (albedo_fallback_warned.has(p_material)) {
-		return;
-	}
-	albedo_fallback_warned.insert(p_material);
-	WARN_PRINT(vformat("Ray scene: a material without gi_albedo takes the texture-mean albedo fallback (mesh \"%s\", surface %d, texture \"%s\").", MeshStorage::get_singleton()->mesh_get_path(p_mesh), p_surface, TextureStorage::get_singleton()->texture_get_path(p_texture)));
-}
-
-bool RayScene::emission_has_value(const Color &p_emission) {
-	return p_emission.r > 0.0f || p_emission.g > 0.0f || p_emission.b > 0.0f;
-}
-
 static bool _material_chain_casts_shadows(MaterialStorage *p_storage, RID p_material) {
 	return RayScene::material_chain_casts_shadows(
 			p_material,
