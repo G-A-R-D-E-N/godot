@@ -59,7 +59,7 @@ public:
 	static_assert(sizeof(TriangleDescriptor) == 8);
 
 	struct AlphaSource {
-		const uint8_t *alpha_bytes = nullptr;
+		Vector<uint8_t> alpha_bytes;
 		uint32_t width = 0;
 		uint32_t height = 0;
 		float alpha_cut = 0.5f;
@@ -100,7 +100,7 @@ public:
 			uint64_t data_version = 0;
 			uint32_t width = 0;
 			uint32_t height = 0;
-			LocalVector<uint8_t> alpha_bytes;
+			Vector<uint8_t> alpha_bytes;
 			bool valid = false;
 		};
 

@@ -320,7 +320,7 @@ bool RayScene::_build_omm_input(const MeshEntry &p_mesh, const Instance &p_insta
 			continue;
 		}
 		RayOmm::AlphaSource &src = r_sources[s];
-		src.alpha_bytes = cached->alpha_bytes.ptr();
+		src.alpha_bytes = cached->alpha_bytes;
 		src.width = cached->width;
 		src.height = cached->height;
 		src.alpha_cut = float(alpha_store.get_layer_cutoff(te.layer)) * (1.0f / 255.0f);
@@ -339,7 +339,7 @@ bool RayScene::_build_omm_input(const MeshEntry &p_mesh, const Instance &p_insta
 	for (uint32_t i = 0; i < tri_count; i++) {
 		const uint32_t tri = split ? p_mesh.hw_order[start + i] : i;
 		const uint32_t surf = p_mesh.bvh_triangles[tri].surface;
-		r_alpha_ids[i] = (surf < r_sources.size() && r_sources[surf].alpha_bytes != nullptr) ? surf : RayOmm::INVALID_ALPHA_SOURCE;
+		r_alpha_ids[i] = (surf < r_sources.size() && !r_sources[surf].alpha_bytes.is_empty()) ? surf : RayOmm::INVALID_ALPHA_SOURCE;
 		const TriangleUv &tuv = p_mesh.bvh_uvs[tri];
 		for (uint32_t v = 0; v < 3u; v++) {
 			r_uvs[i * 6u + v * 2u + 0u] = Math::half_to_float(uint16_t(tuv.uv[v] & 0xFFFFu));

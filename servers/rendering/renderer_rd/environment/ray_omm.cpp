@@ -69,13 +69,14 @@ const RayOmm::AlphaCache::Entry *RayOmm::AlphaCache::get_or_extract(RID p_textur
 			if (count > 0 && count <= 16777216ull) {
 				entry.width = w;
 				entry.height = h;
-				entry.alpha_bytes.resize(uint32_t(count));
+				entry.alpha_bytes.resize(int64_t(count));
+				uint8_t *dst = entry.alpha_bytes.ptrw();
 				if (img->get_format() == Image::FORMAT_RGBA8) {
 					const PackedByteArray raw = img->get_data();
 					const uint8_t *src = raw.ptr();
 					if (uint64_t(raw.size()) >= count * 4ull) {
 						for (uint32_t i = 0; i < uint32_t(count); i++) {
-							entry.alpha_bytes[i] = src[i * 4u + 3u];
+							dst[i] = src[i * 4u + 3u];
 						}
 						entry.valid = true;
 					}
@@ -83,7 +84,7 @@ const RayOmm::AlphaCache::Entry *RayOmm::AlphaCache::get_or_extract(RID p_textur
 					for (uint32_t y = 0; y < h; y++) {
 						for (uint32_t x = 0; x < w; x++) {
 							const float a = CLAMP(img->get_pixel(int(x), int(y)).a, 0.0f, 1.0f);
-							entry.alpha_bytes[y * w + x] = uint8_t(a * 255.0f + 0.5f);
+							dst[y * w + x] = uint8_t(a * 255.0f + 0.5f);
 						}
 					}
 					entry.valid = true;
@@ -111,16 +112,24 @@ bool RayOmm::is_hardware_omm_active() {
 }
 
 float RayOmm::_sample_alpha(const AlphaSource &p_src, float p_u, float p_v) {
-	if (p_src.alpha_bytes == nullptr || p_src.width == 0 || p_src.height == 0) {
+	const uint8_t *bytes = p_src.alpha_bytes.ptr();
+	if (bytes == nullptr || p_src.width == 0 || p_src.height == 0 || !std::isfinite(p_u) || !std::isfinite(p_v)) {
 		return 1.0f;
 	}
 	const float tu = p_u * p_src.uv_scale[0] + p_src.uv_offset[0];
 	const float tv = p_v * p_src.uv_scale[1] + p_src.uv_offset[1];
+	if (!std::isfinite(tu) || !std::isfinite(tv)) {
+		return 1.0f;
+	}
 	const float u = tu - std::floor(tu);
 	const float v = tv - std::floor(tv);
 	const uint32_t x = MIN(uint32_t(u * float(p_src.width)), p_src.width - 1u);
 	const uint32_t y = MIN(uint32_t(v * float(p_src.height)), p_src.height - 1u);
-	const float a = float(p_src.alpha_bytes[y * p_src.width + x]) * (1.0f / 255.0f);
+	const uint64_t idx = uint64_t(y) * uint64_t(p_src.width) + uint64_t(x);
+	if (idx >= uint64_t(p_src.alpha_bytes.size())) {
+		return 1.0f;
+	}
+	const float a = float(bytes[idx]) * (1.0f / 255.0f);
 	return p_src.invert_alpha ? (1.0f - a) : a;
 }
 
@@ -221,7 +230,7 @@ bool RayOmm::bake_and_create(const BakeInput &p_input, BuiltMicromap &r_out) {
 
 	for (uint32_t t = 0; t < p_input.triangle_count; t++) {
 		const uint32_t src_id = p_input.triangle_alpha_ids[t];
-		if (src_id >= p_input.alpha_source_count || p_input.alpha_sources[src_id].alpha_bytes == nullptr) {
+		if (src_id >= p_input.alpha_source_count || p_input.alpha_sources[src_id].alpha_bytes.is_empty()) {
 			tri_indices[t] = SPECIAL_UNKNOWN_OPAQUE;
 			r_out.unknown_triangles++;
 			continue;
