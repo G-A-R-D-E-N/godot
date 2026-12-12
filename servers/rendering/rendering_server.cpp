@@ -4078,6 +4078,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/light_keep_distance", PROPERTY_HINT_RANGE, "-1.0,64.0,0.01,suffix:m"), -1.0);
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/light_grid", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/light_grid_cell", PROPERTY_HINT_RANGE, "0.25,64.0,0.01,suffix:m"), 4.0);
+	GLOBAL_DEF("rendering/global_illumination/ray_scene/hardware_omm", false);
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/pbr_secondary_hits", false);
 	GLOBAL_DEF("rendering/global_illumination/path_tracing/signal_buffers", false);
 	GLOBAL_DEF("rendering/global_illumination/sharc/enabled", false);

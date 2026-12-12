@@ -688,6 +688,7 @@ private:
 	LocalVector<uint32_t> hw_order;
 	LocalVector<Transform3D> hw_transforms;
 	LocalVector<RID> hw_meshes;
+	LocalVector<uint64_t> hw_omm_signatures;
 	LocalVector<uint32_t> hw_classes;
 	LocalVector<uint8_t> hw_usable;
 	LocalVector<RID> hw_skinned_instances;
