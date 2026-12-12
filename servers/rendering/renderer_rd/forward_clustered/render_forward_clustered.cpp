@@ -3412,50 +3412,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 }
 
-void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_data) {
-	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
-	if (rb.is_null()) {
-		return;
-	}
-	Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
-	if (rb_data.is_null() || !rb_data->pt_signals.sync_buffers(rb->get_internal_size())) {
-		return;
-	}
-	RID depth = rb->get_depth_texture(0);
-	RID normal_roughness = rb_data->has_normal_roughness() ? rb_data->get_normal_roughness(0) : RID();
-	if (depth.is_null() || normal_roughness.is_null()) {
-		return;
-	}
-
-	RendererRD::PtSignals::DemodPackInputs demod;
-	demod.depth_texture = depth;
-	demod.normal_roughness_texture = normal_roughness;
-	demod.color_texture = rb->get_internal_texture(0);
-	if (rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
-		demod.reactive_texture = rb->get_internal_texture_reactive(0);
-	}
-
-	Projection correction;
-	correction.set_depth_correction(true, true, false);
-	const Projection &cur_proj = p_render_data->scene_data->cam_projection;
-	const Projection &prev_proj = p_render_data->scene_data->prev_cam_projection;
-
-	RendererRD::PtSignals::SpecularMvInputs mv;
-	mv.depth_texture = depth;
-	mv.normal_roughness_texture = normal_roughness;
-	if (rb->has_texture(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE)) {
-		mv.hit_distance_texture = rb->get_texture_slice(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE, 0, 0);
-	}
-	mv.inv_projection = (correction * cur_proj).inverse();
-	mv.inv_view = p_render_data->scene_data->cam_transform;
-	mv.prev_view_projection = (correction * prev_proj) * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
-
-	RD::get_singleton()->draw_command_begin_label("PT Signals");
-	RENDER_TIMESTAMP("PT Signals");
-	rb_data->pt_signals.dispatch_frame(demod, mv);
-	RD::get_singleton()->draw_command_end_label();
-}
-
 void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_render_data) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 

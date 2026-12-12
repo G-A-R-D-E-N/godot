@@ -1,0 +1,80 @@
+/**************************************************************************/
+/*  render_forward_clustered_pt_signals.cpp                               */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "render_forward_clustered.h"
+
+#include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_server_default.h"
+
+using namespace RendererSceneRenderImplementation;
+
+void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_data) {
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (rb.is_null()) {
+		return;
+	}
+	Ref<RenderBufferDataForwardClustered> rb_data = rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+	if (rb_data.is_null() || !rb_data->pt_signals.sync_buffers(rb->get_internal_size())) {
+		return;
+	}
+	RID depth = rb->get_depth_texture(0);
+	RID normal_roughness = rb_data->has_normal_roughness() ? rb_data->get_normal_roughness(0) : RID();
+	if (depth.is_null() || normal_roughness.is_null()) {
+		return;
+	}
+
+	RendererRD::PtSignals::DemodPackInputs demod;
+	demod.depth_texture = depth;
+	demod.normal_roughness_texture = normal_roughness;
+	demod.color_texture = rb->get_internal_texture(0);
+	if (rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
+		demod.reactive_texture = rb->get_internal_texture_reactive(0);
+	}
+
+	Projection correction;
+	correction.set_depth_correction(true, true, false);
+	const Projection &cur_proj = p_render_data->scene_data->cam_projection;
+	const Projection &prev_proj = p_render_data->scene_data->prev_cam_projection;
+
+	RendererRD::PtSignals::SpecularMvInputs mv;
+	mv.depth_texture = depth;
+	mv.normal_roughness_texture = normal_roughness;
+	if (rb->has_texture(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE)) {
+		mv.hit_distance_texture = rb->get_texture_slice(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE, 0, 0);
+	}
+	mv.inv_projection = (correction * cur_proj).inverse();
+	mv.inv_view = p_render_data->scene_data->cam_transform;
+	mv.prev_view_projection = (correction * prev_proj) * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
+
+	RD::get_singleton()->draw_command_begin_label("PT Signals");
+	RENDER_TIMESTAMP("PT Signals");
+	rb_data->pt_signals.dispatch_frame(demod, mv);
+	RD::get_singleton()->draw_command_end_label();
+}

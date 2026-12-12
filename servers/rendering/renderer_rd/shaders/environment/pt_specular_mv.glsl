@@ -61,7 +61,11 @@ void main() {
 	}
 
 	vec4 nr = textureLod(sampler2D(normal_roughness_tex, nearest_sampler), uv, 0.0);
-	float roughness = clamp(nr.a, 0.0, 1.0);
+	float roughness = nr.a;
+	if (roughness > 0.5) {
+		roughness = 1.0 - roughness;
+	}
+	roughness = clamp(roughness / (127.0 / 255.0), 0.0, 1.0);
 	float virtual_weight = clamp(1.0 - roughness * roughness, 0.0, 1.0);
 	vec3 virtual_pos = world_pos + view_dir * (hit_dist * virtual_weight);
 

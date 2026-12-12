@@ -1141,13 +1141,6 @@ static bool _material_chain_casts_shadows(MaterialStorage *p_storage, RID p_mate
 			[p_storage](RID p_pass) { return p_storage->material_get_next_pass(p_pass); });
 }
 
-uint32_t RayScene::pack_material_pbr(float p_roughness, float p_metallic, float p_f0) {
-	const uint32_t r = uint32_t(CLAMP(p_roughness, 0.0f, 1.0f) * 255.0f + 0.5f) & 0xFFu;
-	const uint32_t m = uint32_t(CLAMP(p_metallic, 0.0f, 1.0f) * 255.0f + 0.5f) & 0xFFu;
-	const uint32_t f = uint32_t(CLAMP(p_f0 * 4.0f, 0.0f, 1.0f) * 255.0f + 0.5f) & 0xFFu;
-	return r | (m << 8u) | (f << 16u) | (1u << 24u);
-}
-
 void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, Material &r_material, float &r_alpha_threshold, uint32_t &r_cull) {
 	r_material = {};
 	r_material.albedo[0] = r_material.albedo[1] = r_material.albedo[2] = 0.48f;
@@ -1204,22 +1197,7 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 		albedo_sources[ALBEDO_DEFAULT]++;
 	}
 
-	float pbr_roughness = _param_float(material_storage->material_get_declared_param(p_material, SNAME("specular_roughness")), -1.0f);
-	if (pbr_roughness < 0.0f) {
-		pbr_roughness = _param_float(material_storage->material_get_declared_param(p_material, SNAME("roughness")), 0.7f);
-	}
-	float pbr_metallic = _param_float(material_storage->material_get_declared_param(p_material, SNAME("base_metalness")), -1.0f);
-	if (pbr_metallic < 0.0f) {
-		pbr_metallic = _param_float(material_storage->material_get_declared_param(p_material, SNAME("metallic")), 0.0f);
-	}
-	float pbr_f0 = 0.04f;
-	const float spec_ior = _param_float(material_storage->material_get_declared_param(p_material, SNAME("specular_ior")), -1.0f);
-	if (spec_ior > 1.0f) {
-		const float k = (spec_ior - 1.0f) / (spec_ior + 1.0f);
-		const float spec_w = CLAMP(_param_float(material_storage->material_get_declared_param(p_material, SNAME("specular_weight")), 1.0f), 0.0f, 1.0f);
-		pbr_f0 = CLAMP(k * k * spec_w, 0.0f, 0.25f);
-	}
-	r_material.pbr_packed = pack_material_pbr(pbr_roughness, pbr_metallic, pbr_f0);
+	r_material.pbr_packed = pack_declared_material_pbr(p_material);
 
 	const Variant gi_value = material_storage->material_get_param(p_material, SNAME("gi_emission"));
 	Color gi_emission;

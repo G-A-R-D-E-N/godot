@@ -186,6 +186,7 @@ public:
 	};
 
 	static uint32_t pack_material_pbr(float p_roughness, float p_metallic, float p_f0);
+	static uint32_t pack_declared_material_pbr(RID p_material);
 
 	// Ray scene space is world position minus the anchor. Layout must match ray_scene_inc.glsl: v0 at offset 0, instance at 12, v1 at 16, material at 28, v2 at 32, uv_index at 44, flags at 48, stride 64 (std430 rounds the 52-byte tail up to the 16-byte alignment of vec3).
 	struct TriangleEmitter {
@@ -550,13 +551,15 @@ private:
 	uint64_t reported_tlas_rebuilds = 0;
 	uint64_t reported_hw_tlas_builds = 0;
 	uint64_t tlas_report_msec = 0;
-	enum AlbedoSource { ALBEDO_GI,
+	enum AlbedoSource {
+		ALBEDO_GI,
 		ALBEDO_GI_CAPPED,
 		ALBEDO_TEXTURED,
 		ALBEDO_UNTEXTURED,
 		ALBEDO_STANDARD,
 		ALBEDO_DEFAULT,
-		ALBEDO_SOURCE_MAX };
+		ALBEDO_SOURCE_MAX,
+	};
 	uint32_t albedo_sources[ALBEDO_SOURCE_MAX] = {};
 	uint32_t reported_albedo_sources[ALBEDO_SOURCE_MAX] = {};
 	HashSet<RID> albedo_fallback_warned;

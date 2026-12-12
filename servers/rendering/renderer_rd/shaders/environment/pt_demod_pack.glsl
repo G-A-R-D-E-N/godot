@@ -49,7 +49,11 @@ void main() {
 	}
 
 	vec4 nr = textureLod(sampler2D(normal_roughness_tex, nearest_sampler), uv, 0.0);
-	float roughness = clamp(nr.a, 0.0, 1.0);
+	float roughness = nr.a;
+	if (roughness > 0.5) {
+		roughness = 1.0 - roughness;
+	}
+	roughness = clamp(roughness / (127.0 / 255.0), 0.0, 1.0);
 
 	vec3 color = textureLod(sampler2D(color_tex, nearest_sampler), uv, 0.0).rgb;
 	if (any(isnan(color)) || any(isinf(color))) {
