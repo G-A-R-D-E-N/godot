@@ -155,6 +155,7 @@ void RayScene::_hw_free() {
 	hw_order.clear();
 	hw_transforms.clear();
 	hw_meshes.clear();
+	hw_omm_signatures.clear();
 	hw_classes.clear();
 	hw_usable.clear();
 	hw_skinned_instances.clear();
@@ -244,6 +245,7 @@ void RayScene::_hw_begin() {
 	accel->begin_frame(limits);
 	hw_transforms.clear();
 	hw_meshes.clear();
+	hw_omm_signatures.clear();
 	hw_classes.clear();
 	hw_usable.clear();
 	hw_skinned_instances.clear();
@@ -294,6 +296,127 @@ void RayScene::_hw_gather(MeshEntry &r_mesh) {
 	}
 }
 
+static void _omm_hash_u64(uint64_t &r_hash, uint64_t p_val) {
+	r_hash ^= p_val;
+	r_hash *= 0x100000001b3ull;
+}
+
+static uint64_t _compute_omm_signature(uint32_t p_surface_count, uint32_t p_material_offset, const LocalVector<RayScene::Material> &p_materials, const RayAlphaStore &p_alpha_store) {
+	uint64_t sig = 0xcbf29ce484222325ull;
+	bool any_alpha = false;
+	for (uint32_t s = 0; s < p_surface_count; s++) {
+		const uint32_t mat_idx = p_material_offset + s;
+		if (mat_idx >= p_materials.size()) {
+			_omm_hash_u64(sig, 0u);
+			continue;
+		}
+		const uint32_t alpha_entry = p_materials[mat_idx].flags >> RayScene::MATERIAL_ALPHA_SHIFT;
+		if (alpha_entry == 0 || alpha_entry >= p_alpha_store.get_entry_count()) {
+			_omm_hash_u64(sig, 0u);
+			continue;
+		}
+		const RayAlphaStore::TableEntry &te = p_alpha_store.get_entry(alpha_entry);
+		if (te.state != RayAlphaStore::LAYER_READY || te.layer >= p_alpha_store.get_layer_count()) {
+			_omm_hash_u64(sig, 0u);
+			continue;
+		}
+		any_alpha = true;
+		_omm_hash_u64(sig, p_alpha_store.get_layer_source(te.layer).get_id());
+		_omm_hash_u64(sig, uint64_t(p_alpha_store.get_layer_cutoff(te.layer)) | (uint64_t(te.bits & RayAlphaStore::ENTRY_ALPHA_INVERT_MASK) << 8u));
+		uint32_t uv_bits[4];
+		memcpy(uv_bits, te.scale, sizeof(float) * 2u);
+		memcpy(uv_bits + 2, te.offset, sizeof(float) * 2u);
+		_omm_hash_u64(sig, uint64_t(uv_bits[0]) | (uint64_t(uv_bits[1]) << 32u));
+		_omm_hash_u64(sig, uint64_t(uv_bits[2]) | (uint64_t(uv_bits[3]) << 32u));
+	}
+	return any_alpha ? (sig == 0u ? 1u : sig) : 0u;
+}
+
+struct OmmBuildSource {
+	const LocalVector<RayScene::Triangle> *bvh_triangles = nullptr;
+	const LocalVector<RayScene::TriangleUv> *bvh_uvs = nullptr;
+	const LocalVector<uint32_t> *hw_order = nullptr;
+	uint32_t hw_opaque = 0;
+	uint32_t surface_count = 0;
+	uint32_t material_offset = 0;
+	const LocalVector<RayScene::Material> *materials = nullptr;
+	const RayAlphaStore *alpha_store = nullptr;
+	RayOmm::AlphaCache *alpha_cache = nullptr;
+};
+
+struct OmmBuildBuffers {
+	LocalVector<float> uvs;
+	LocalVector<uint32_t> alpha_ids;
+	LocalVector<RayOmm::AlphaSource> sources;
+};
+
+static bool _build_omm_input(const OmmBuildSource &p_src, OmmBuildBuffers &r_bufs, RayOmm::BakeInput &r_out) {
+	const LocalVector<RayScene::Triangle> &bvh_triangles = *p_src.bvh_triangles;
+	const LocalVector<RayScene::TriangleUv> &bvh_uvs = *p_src.bvh_uvs;
+	const LocalVector<uint32_t> &hw_order = *p_src.hw_order;
+	const LocalVector<RayScene::Material> &materials = *p_src.materials;
+	const RayAlphaStore &alpha_store = *p_src.alpha_store;
+	const uint32_t total = bvh_triangles.size();
+	const bool split = !hw_order.is_empty() && p_src.hw_opaque > 0 && p_src.hw_opaque < total;
+	const uint32_t start = split ? p_src.hw_opaque : 0u;
+	const uint32_t tri_count = total - start;
+	if (tri_count == 0) {
+		return false;
+	}
+	r_bufs.sources.resize(p_src.surface_count);
+	bool any_alpha = false;
+	for (uint32_t s = 0; s < p_src.surface_count; s++) {
+		const uint32_t mat_idx = p_src.material_offset + s;
+		if (mat_idx >= materials.size()) {
+			continue;
+		}
+		const uint32_t alpha_entry = materials[mat_idx].flags >> RayScene::MATERIAL_ALPHA_SHIFT;
+		if (alpha_entry == 0 || alpha_entry >= alpha_store.get_entry_count()) {
+			continue;
+		}
+		const RayAlphaStore::TableEntry &te = alpha_store.get_entry(alpha_entry);
+		if (te.state != RayAlphaStore::LAYER_READY || te.layer >= alpha_store.get_layer_count()) {
+			continue;
+		}
+		const RayOmm::AlphaCache::Entry *cached = p_src.alpha_cache->get_or_extract(alpha_store.get_layer_source(te.layer));
+		if (cached == nullptr) {
+			continue;
+		}
+		RayOmm::AlphaSource &src = r_bufs.sources[s];
+		src.alpha_bytes = cached->alpha_bytes;
+		src.width = cached->width;
+		src.height = cached->height;
+		src.alpha_cut = float(alpha_store.get_layer_cutoff(te.layer)) * (1.0f / 255.0f);
+		src.uv_scale[0] = te.scale[0];
+		src.uv_scale[1] = te.scale[1];
+		src.uv_offset[0] = te.offset[0];
+		src.uv_offset[1] = te.offset[1];
+		src.invert_alpha = (te.bits & RayAlphaStore::ENTRY_ALPHA_INVERT_MASK) != 0;
+		any_alpha = true;
+	}
+	if (!any_alpha) {
+		return false;
+	}
+	r_bufs.uvs.resize(tri_count * 6u);
+	r_bufs.alpha_ids.resize(tri_count);
+	for (uint32_t i = 0; i < tri_count; i++) {
+		const uint32_t tri = split ? hw_order[start + i] : i;
+		const uint32_t surf = bvh_triangles[tri].surface;
+		r_bufs.alpha_ids[i] = (surf < r_bufs.sources.size() && !r_bufs.sources[surf].alpha_bytes.is_empty()) ? surf : RayOmm::INVALID_ALPHA_SOURCE;
+		const RayScene::TriangleUv &tuv = bvh_uvs[tri];
+		for (uint32_t v = 0; v < 3u; v++) {
+			r_bufs.uvs[i * 6u + v * 2u + 0u] = Math::half_to_float(uint16_t(tuv.uv[v] & 0xFFFFu));
+			r_bufs.uvs[i * 6u + v * 2u + 1u] = Math::half_to_float(uint16_t(tuv.uv[v] >> 16u));
+		}
+	}
+	r_out.triangle_uvs = r_bufs.uvs.ptr();
+	r_out.triangle_alpha_ids = r_bufs.alpha_ids.ptr();
+	r_out.alpha_sources = r_bufs.sources.ptr();
+	r_out.alpha_source_count = r_bufs.sources.size();
+	r_out.triangle_count = tri_count;
+	return true;
+}
+
 void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_material_candidates, uint64_t p_candidates, const Transform3D &p_transform, Instance &r_instance, RID p_mesh_instance) {
 	const uint32_t total = r_mesh.bvh_triangles.size();
 	if (r_mesh.hw_generation == 0) {
@@ -330,6 +453,7 @@ void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_materi
 	r_instance.pad = instance_class_value | (p_mesh_instance.is_valid() ? INSTANCE_POSED : 0u) | (r_mesh.hw_region << INSTANCE_REMAP_SHIFT);
 
 	bool usable = false;
+	uint64_t omm_signature = 0;
 	if (hw_meshes.size() >= accel->get_max_instances()) {
 		hw_skipped_cap++;
 	} else if (p_mesh_instance.is_valid()) {
@@ -338,12 +462,25 @@ void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_materi
 		usable = result == RayAccel::BLAS_READY;
 		hw_skipped_unbuilt += usable ? 0 : 1;
 	} else {
-		const RayAccel::BlasResult result = accel->ensure_blas(p_mesh_rid, r_mesh.hw_generation, r_mesh.hw_split, r_mesh.bvh_triangles.ptr(), total, r_mesh.hw_order.is_empty() ? nullptr : r_mesh.hw_order.ptr(), r_mesh.hw_opaque);
+		const RayOmm::BakeInput *omm_ptr = nullptr;
+		RayOmm::BakeInput omm_input;
+		OmmBuildBuffers omm_bufs;
+		if (p_candidates != 0 && !r_mesh.bvh_uvs.is_empty() && RayOmm::is_hardware_omm_active()) {
+			omm_signature = _compute_omm_signature(r_mesh.surface_count, r_instance.material_offset, materials, alpha_store);
+			if (omm_signature != 0 && !accel->has_blas(p_mesh_rid, r_mesh.hw_generation, r_mesh.hw_split, omm_signature)) {
+				const OmmBuildSource omm_src{ &r_mesh.bvh_triangles, &r_mesh.bvh_uvs, &r_mesh.hw_order, r_mesh.hw_opaque, r_mesh.surface_count, r_instance.material_offset, &materials, &alpha_store, &accel->get_omm_alpha_cache() };
+				if (_build_omm_input(omm_src, omm_bufs, omm_input)) {
+					omm_ptr = &omm_input;
+				}
+			}
+		}
+		const RayAccel::BlasResult result = accel->ensure_blas(p_mesh_rid, r_mesh.hw_generation, r_mesh.hw_split, omm_signature, r_mesh.bvh_triangles.ptr(), total, r_mesh.hw_order.is_empty() ? nullptr : r_mesh.hw_order.ptr(), r_mesh.hw_opaque, omm_ptr);
 		usable = result == RayAccel::BLAS_READY;
 		hw_skipped_unbuilt += usable ? 0 : 1;
 	}
 	hw_transforms.push_back(p_transform);
 	hw_meshes.push_back(p_mesh_rid);
+	hw_omm_signatures.push_back(omm_signature);
 	hw_skinned_instances.push_back(p_mesh_instance);
 	hw_classes.push_back(instance_class_value);
 	hw_usable.push_back(usable ? 1 : 0);
@@ -417,6 +554,7 @@ void RayScene::_hw_update(const LocalVector<BuildPrimitive> &p_primitives, bool 
 		RayAccel::InstanceRecord record;
 		record.mesh = hw_meshes[i];
 		record.skinned = i < hw_skinned_instances.size() ? hw_skinned_instances[i] : RID();
+		record.omm_signature = i < hw_omm_signatures.size() ? hw_omm_signatures[i] : 0u;
 		record.transform = hw_transforms[i];
 		record.custom_index = j;
 		record.mask = hw_instance_mask(instances[i].layer_mask, hw_groups, hw_group_count);
