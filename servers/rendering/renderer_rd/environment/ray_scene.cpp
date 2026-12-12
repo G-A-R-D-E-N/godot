@@ -108,6 +108,7 @@ RayScene::RayScene() {
 
 RayScene::~RayScene() {
 	_print_tlas_rebuilds(true);
+	sharc_cache.release();
 	_hw_free();
 	RID *owned[] = { &blas_node_buffer, &triangle_buffer, &instance_buffer, &tlas_node_buffer, &material_buffer, &light_buffer, &scene_data_buffer, &light_grid_offset_buffer, &light_grid_entry_buffer, &triangle_uv_buffer, &triangle_emitter_buffer, &emission_dummy, &room_grid_dummy };
 	for (RID *rid : owned) {
@@ -2264,6 +2265,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		if (!omm_alpha_cache.is_empty() && !RayOmm::is_hardware_omm_active()) {
 			omm_alpha_cache.clear();
 		}
+		sharc_cache.sync_settings();
 		return;
 	}
 	if (!omm_alpha_cache.is_empty() && !RayOmm::is_hardware_omm_active()) {
@@ -2284,6 +2286,9 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	anchor = snapped;
 	if (anchor_moved || GIEpochs::get_singleton()->get(GIEpochs::SOURCE_ORIGIN) == 0) {
 		GIEpochs::get_singleton()->bump(GIEpochs::SOURCE_ORIGIN);
+		if (anchor_moved) {
+			sharc_cache.request_clear();
+		}
 	}
 
 	sorted_instances.resize(p_instances.size());
@@ -2614,7 +2619,11 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		scene_signature = GISceneTracker::add_instance(scene_signature, scene_hash);
 	}
 	scene_signature = alpha_scene_signature(scene_signature, alpha_enabled);
-	GIEpochs::get_singleton()->apply(scene_tracker.update(scene_signature, scene_members));
+	const GISceneTracker::Change scene_change = scene_tracker.update(scene_signature, scene_members);
+	GIEpochs::get_singleton()->apply(scene_change);
+	if (scene_change.world) {
+		sharc_cache.request_clear();
+	}
 	if (alpha_enabled) {
 		_print_alpha();
 	}
@@ -2800,6 +2809,14 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		RD::get_singleton()->buffer_update(light_buffer, 0, lights.size() * sizeof(Light), lights.ptr());
 	}
 	_update_light_grid();
+	sharc_cache.sync_settings();
+	if (sharc_cache.is_enabled()) {
+		sharc_cache.resolve(sharc_frame_index);
+		if (++sharc_frame_index == 0) {
+			sharc_frame_index = 1;
+			sharc_cache.request_clear();
+		}
+	}
 	if (accel) {
 		_hw_update(primitives, rebuilt);
 	}
@@ -2835,6 +2852,10 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	}
 	scene_data.light_grid_inv_cell = light_grid_inv_cell;
 	scene_data.light_grid_prefix = light_grid_prefix;
+	scene_data.sharc_capacity = sharc_cache.get_active_capacity();
+	scene_data.sharc_voxel_size = sharc_cache.get_config().voxel_size;
+	scene_data.sharc_frame = sharc_frame_index;
+	scene_data.sharc_pad = 0;
 	if (scene_data_buffer.is_null()) {
 		scene_data_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(SceneData));
 		RD::get_singleton()->set_resource_name(scene_data_buffer, "Ray Scene Data");
