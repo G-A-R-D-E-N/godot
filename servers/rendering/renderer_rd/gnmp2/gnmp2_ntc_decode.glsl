@@ -98,6 +98,12 @@ float16_t sample_coarse_half_pixel(uint c, uint y, uint x) {
 }
 
 void main() {
+	uint in_ch = params.c_micro + params.c_fine + params.c_coarse;
+	uint required_weights = 48u * in_ch + 48u + 48u * 48u + 48u + 10u * 48u + 10u;
+	if (params.hidden != 48u || in_ch == 0u || in_ch > 16u || params.total_weight_f16 < required_weights || params.total_weight_f16 > 4096u) {
+		return;
+	}
+
 	uint tid = gl_LocalInvocationID.y * 16u + gl_LocalInvocationID.x;
 	for (uint i = tid; i < params.total_weight_f16; i += 256u) {
 		s_w[i] = mlp_w[i];
@@ -110,7 +116,6 @@ void main() {
 		return;
 	}
 
-	uint in_ch = params.c_micro + params.c_fine + params.c_coarse;
 	uint spatial = params.out_h * params.out_w;
 	uint pix = y * params.out_w + x;
 

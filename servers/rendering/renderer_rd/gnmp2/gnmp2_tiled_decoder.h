@@ -163,6 +163,40 @@ inline void resize_2x_half_pixel_cpu(const float *src, uint32_t ch, uint32_t h, 
 	}
 }
 
+struct Conv2dCpuCtx {
+	const float *src;
+	const Gmw2Weights *weights;
+	const Gmw2LayerDesc *desc;
+	uint32_t h;
+	uint32_t w;
+	int pad;
+};
+
+inline float conv2d_cpu_pixel(const Conv2dCpuCtx &ctx, uint32_t oc, uint32_t y, uint32_t x, float bias) {
+	const Gmw2LayerDesc &d = *ctx.desc;
+	const size_t spatial = static_cast<size_t>(ctx.h) * ctx.w;
+	float acc = bias;
+	for (uint32_t ic = 0; ic < d.in_ch; ++ic) {
+		const float *sp = ctx.src + static_cast<size_t>(ic) * spatial;
+		const uint32_t w_base = d.weight_offset_f16 + (oc * d.in_ch + ic) * d.kh * d.kw;
+		for (uint32_t ky = 0; ky < d.kh; ++ky) {
+			const int iy = static_cast<int>(y) + static_cast<int>(ky) - ctx.pad;
+			if (iy < 0 || iy >= static_cast<int>(ctx.h)) {
+				continue;
+			}
+			const float *row = sp + static_cast<size_t>(iy) * ctx.w;
+			const uint32_t w_row = w_base + ky * d.kw;
+			for (uint32_t kx = 0; kx < d.kw; ++kx) {
+				const int ix = static_cast<int>(x) + static_cast<int>(kx) - ctx.pad;
+				if (ix >= 0 && ix < static_cast<int>(ctx.w)) {
+					acc += row[static_cast<size_t>(ix)] * fp16_to_f32(ctx.weights->packed_fp16[w_row + kx]);
+				}
+			}
+		}
+	}
+	return acc;
+}
+
 inline void conv2d_cpu(
 		const float *src,
 		uint32_t h,
@@ -172,7 +206,7 @@ inline void conv2d_cpu(
 		bool leaky_relu,
 		std::vector<float> &dst) {
 	const Gmw2LayerDesc &d = weights.layers[layer_idx];
-	const int pad = (d.kh == 3u) ? 1 : 0;
+	const Conv2dCpuCtx ctx{ src, &weights, &d, h, w, (d.kh == 3u) ? 1 : 0 };
 	dst.resize(static_cast<size_t>(d.out_ch) * h * w);
 	const size_t spatial = static_cast<size_t>(h) * w;
 	for (uint32_t oc = 0; oc < d.out_ch; ++oc) {
@@ -180,25 +214,7 @@ inline void conv2d_cpu(
 		float *dp = dst.data() + static_cast<size_t>(oc) * spatial;
 		for (uint32_t y = 0; y < h; ++y) {
 			for (uint32_t x = 0; x < w; ++x) {
-				float acc = bias;
-				for (uint32_t ic = 0; ic < d.in_ch; ++ic) {
-					const float *sp = src + static_cast<size_t>(ic) * spatial;
-					const uint32_t w_base = d.weight_offset_f16 + (oc * d.in_ch + ic) * d.kh * d.kw;
-					for (uint32_t ky = 0; ky < d.kh; ++ky) {
-						const int iy = static_cast<int>(y) + static_cast<int>(ky) - pad;
-						if (iy < 0 || iy >= static_cast<int>(h)) {
-							continue;
-						}
-						for (uint32_t kx = 0; kx < d.kw; ++kx) {
-							const int ix = static_cast<int>(x) + static_cast<int>(kx) - pad;
-							if (ix < 0 || ix >= static_cast<int>(w)) {
-								continue;
-							}
-							const float wv = fp16_to_f32(weights.packed_fp16[w_base + ky * d.kw + kx]);
-							acc += sp[static_cast<size_t>(iy) * w + static_cast<size_t>(ix)] * wv;
-						}
-					}
-				}
+				float acc = conv2d_cpu_pixel(ctx, oc, y, x, bias);
 				if (leaky_relu) {
 					acc = (acc >= 0.0f) ? acc : (acc * 0.05f);
 				}

@@ -99,30 +99,53 @@ bool Gnmp2DecoderRD::initialize(const uint8_t *gmw2_data, size_t gmw2_size, std:
 		return false;
 	}
 
-	Vector<String> modes;
-	modes.push_back("\n");
+	if (!shaders_initialized) {
+		Vector<String> modes;
+		modes.push_back("\n");
+		fuse4_shader.initialize(modes);
+		fuse2_shader.initialize(modes);
+		out_shader.initialize(modes);
+		shaders_initialized = true;
+	}
 
-	fuse4_shader.initialize(modes);
 	fuse4_version = fuse4_shader.version_create();
-	fuse4_pipeline = rd->compute_pipeline_create(fuse4_shader.version_get_shader(fuse4_version, 0));
+	RID fuse4_rid = fuse4_version.is_valid() ? fuse4_shader.version_get_shader(fuse4_version, 0) : RID();
+	if (fuse4_rid.is_valid()) {
+		fuse4_pipeline = rd->compute_pipeline_create(fuse4_rid);
+	}
 
-	fuse2_shader.initialize(modes);
 	fuse2_version = fuse2_shader.version_create();
-	fuse2_pipeline = rd->compute_pipeline_create(fuse2_shader.version_get_shader(fuse2_version, 0));
+	RID fuse2_rid = fuse2_version.is_valid() ? fuse2_shader.version_get_shader(fuse2_version, 0) : RID();
+	if (fuse2_rid.is_valid()) {
+		fuse2_pipeline = rd->compute_pipeline_create(fuse2_rid);
+	}
 
-	out_shader.initialize(modes);
 	out_version = out_shader.version_create();
-	out_pipeline = rd->compute_pipeline_create(out_shader.version_get_shader(out_version, 0));
+	RID out_rid = out_version.is_valid() ? out_shader.version_get_shader(out_version, 0) : RID();
+	if (out_rid.is_valid()) {
+		out_pipeline = rd->compute_pipeline_create(out_rid);
+	}
+
+	if (!fuse4_pipeline.is_valid() || !fuse2_pipeline.is_valid() || !out_pipeline.is_valid()) {
+		shutdown();
+		err = "Failed to initialize GNMP2 compute shader pipelines";
+		return false;
+	}
 
 	const uint32_t weight_bytes = static_cast<uint32_t>(weights_meta.packed_fp16.size() * sizeof(uint16_t));
 	Vector<uint8_t> weight_vec;
 	weight_vec.resize(weight_bytes);
 	std::memcpy(weight_vec.ptrw(), weights_meta.packed_fp16.data(), weight_bytes);
 	weights_buffer = rd->storage_buffer_create(weight_bytes, weight_vec);
+	if (!weights_buffer.is_valid()) {
+		shutdown();
+		err = "Failed to allocate GNMP2 weights storage buffer";
+		return false;
+	}
 
 	_ensure_scratch_buffers(weights_meta.hidden);
-	initialized = fuse4_pipeline.is_valid() && fuse2_pipeline.is_valid() && out_pipeline.is_valid() && weights_buffer.is_valid();
-	return initialized;
+	initialized = true;
+	return true;
 }
 
 void Gnmp2DecoderRD::shutdown() {

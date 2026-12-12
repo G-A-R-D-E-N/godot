@@ -80,6 +80,10 @@ int read_residual_i8(uint elem_idx) {
 }
 
 void main() {
+	if (params.hidden_ch == 0u || params.hidden_ch > 64u || (params.hidden_ch & 1u) != 0u || params.mid_out_ch == 0u || params.mid_out_ch > 32u) {
+		return;
+	}
+
 	int base_x = int(gl_WorkGroupID.x * 16u + params.crop_x) - 1;
 	int base_y = int(gl_WorkGroupID.y * 16u + params.crop_y) - 1;
 	uint lx = gl_LocalInvocationID.x;

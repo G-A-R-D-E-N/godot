@@ -62,6 +62,7 @@ class Gnmp2DecoderRD {
 	RID pbr_tile_buf;
 	uint32_t allocated_hidden = 0;
 
+	bool shaders_initialized = false;
 	bool initialized = false;
 
 	struct Fuse4PushConstant {

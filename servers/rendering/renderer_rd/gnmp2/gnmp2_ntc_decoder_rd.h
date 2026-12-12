@@ -51,6 +51,7 @@ class Gnmp2NtcDecoderRD {
 	Gnmp2NtcDecodeShaderRD ntc_shader;
 	RID ntc_version;
 	RID ntc_pipeline;
+	bool shaders_initialized = false;
 	bool initialized = false;
 
 	struct NtcPushConstant {

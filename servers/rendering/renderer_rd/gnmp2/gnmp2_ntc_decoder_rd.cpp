@@ -49,13 +49,23 @@ bool Gnmp2NtcDecoderRD::initialize() {
 	if (rd == nullptr) {
 		return false;
 	}
-	Vector<String> modes;
-	modes.push_back("\n");
-	ntc_shader.initialize(modes);
+	if (!shaders_initialized) {
+		Vector<String> modes;
+		modes.push_back("\n");
+		ntc_shader.initialize(modes);
+		shaders_initialized = true;
+	}
 	ntc_version = ntc_shader.version_create();
-	ntc_pipeline = rd->compute_pipeline_create(ntc_shader.version_get_shader(ntc_version, 0));
-	initialized = ntc_pipeline.is_valid();
-	return initialized;
+	RID ntc_rid = ntc_version.is_valid() ? ntc_shader.version_get_shader(ntc_version, 0) : RID();
+	if (ntc_rid.is_valid()) {
+		ntc_pipeline = rd->compute_pipeline_create(ntc_rid);
+	}
+	if (!ntc_pipeline.is_valid()) {
+		shutdown();
+		return false;
+	}
+	initialized = true;
+	return true;
 }
 
 void Gnmp2NtcDecoderRD::shutdown() {
