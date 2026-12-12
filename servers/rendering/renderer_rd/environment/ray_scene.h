@@ -45,6 +45,7 @@
 #include "core/templates/safe_refcount.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/environment/ray_scene_alpha.h"
+#include "servers/rendering/renderer_rd/environment/sharc_cache.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -62,7 +63,6 @@ public:
 		BACKEND_HARDWARE,
 		BACKEND_AUTO,
 	};
-
 	static constexpr uint32_t BLAS_LEAF_SIZE = 4;
 	static constexpr uint32_t TLAS_LEAF_SIZE = 1;
 	static constexpr uint32_t BLAS_MAX_DEPTH = 24;
@@ -74,18 +74,14 @@ public:
 	static constexpr uint32_t MIN_LIGHTS = 16;
 	static constexpr uint32_t PICK_CELL_SLOTS = 4;
 	static constexpr double ANCHOR_GRID = 64.0;
-
 	static bool emission_has_value(const Color &p_emission);
-
 	enum FeedConsumer : uint32_t {
 		FEED_MODULE = 16,
 		FEED_DEBUG = 32,
 	};
-
 	static constexpr uint32_t FEED_HISTORY_FRAMES = 8;
 	static constexpr uint32_t FEED_RAW_LIMIT = 4096;
 	static constexpr uint32_t FEED_EPOCH_HISTORY = 32;
-
 	struct DirtyFeed {
 		LocalVector<AABB> boxes;
 		LocalVector<AABB> mover_boxes;
@@ -97,18 +93,15 @@ public:
 		uint32_t tracked = 0;
 		uint32_t mover_count = 0;
 	};
-
 	enum LightPickMode {
 		LIGHT_PICK_CAMERA,
 		LIGHT_PICK_STABLE,
 	};
-
 	enum AlphaCutoffCoverage {
 		ALPHA_CUTOFF_TEXTURE,
 		ALPHA_CUTOFF_SOLID,
 		ALPHA_CUTOFF_SKIP,
 	};
-
 	static AlphaCutoffCoverage classify_alpha_cutoff(float p_cutoff, bool p_invert) {
 		if (p_invert) {
 			return p_cutoff < 0.0f ? ALPHA_CUTOFF_SKIP : p_cutoff >= 1.0f ? ALPHA_CUTOFF_SOLID
@@ -334,9 +327,13 @@ public:
 		float light_grid_inv_cell;
 		uint32_t light_grid_dims[3];
 		uint32_t light_grid_prefix;
+		uint32_t sharc_capacity;
+		float sharc_voxel_size;
+		uint32_t sharc_frame;
+		uint32_t sharc_pad;
 	};
 
-	static_assert(sizeof(SceneData) == 4224);
+	static_assert(sizeof(SceneData) == 4240);
 
 	struct BuildPrimitive {
 		float bmin[3];
@@ -542,6 +539,8 @@ private:
 	LocalVector<Material> materials;
 	HashMap<RID, CachedMaterial> material_cache;
 	RayAlphaStore alpha_store;
+	SharcCache sharc_cache;
+	uint32_t sharc_frame_index = 1;
 	AlphaCounts alpha_counts;
 	AlphaCounts reported_alpha_counts;
 	uint64_t tlas_rebuilds = 0;
@@ -790,7 +789,6 @@ public:
 	uint64_t get_alpha_change_serial() const { return alpha_store.get_change_serial(); }
 	RID get_alpha_layer_texture() const { return alpha_store.get_layer_texture(); }
 	const RayAlphaStore &get_alpha_store() const { return alpha_store; }
-
 	RayScene();
 	~RayScene();
 };
