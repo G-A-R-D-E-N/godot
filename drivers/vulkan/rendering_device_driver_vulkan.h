@@ -34,8 +34,8 @@
 #include "core/templates/paged_allocator.h"
 #include "core/templates/rb_map.h"
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
-#include "drivers/vulkan/rendering_device_driver_vulkan_omm.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
+#include "drivers/vulkan/vulkan_omm_types.h"
 #include "servers/rendering/rendering_device_driver.h"
 
 #ifdef DEBUG_ENABLED
@@ -718,25 +718,7 @@ public:
 	// ----- ACCELERATION STRUCTURE -----
 
 	using MicromapInfo = VulkanMicromapInfo;
-
-	struct AccelerationStructureInfo {
-		VkAccelerationStructureKHR vk_acceleration_structure = VK_NULL_HANDLE;
-		// Buffer used for the structure
-		RDD::BufferID buffer;
-
-		// Alignment of the scratch buffer for building the structure
-		uint32_t scratch_alignment;
-		// Size of the scratch buffer for building the structure
-		uint32_t scratch_size;
-		uint64_t size = 0;
-		VkDeviceAddress device_address = 0;
-
-		// Required for building
-		TightLocalVector<VkAccelerationStructureGeometryKHR> geometries;
-		VulkanAccelOmmState omm;
-		VkAccelerationStructureBuildGeometryInfoKHR build_info;
-		TightLocalVector<VkAccelerationStructureBuildRangeInfoKHR> range_infos;
-	};
+	using AccelerationStructureInfo = VulkanAccelerationStructureInfo;
 
 	void _load_opacity_micromap_functions();
 	void _attach_blas_opacity_micromap(AccelerationStructureInfo *p_accel_info, uint32_t p_geometry_index, const AccelerationStructureGeometry &p_geometry, VkAccelerationStructureGeometryKHR &r_vk_geometry);

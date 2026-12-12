@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  rendering_device_driver_vulkan_omm.h                                  */
+/*  vulkan_omm_types.h                                                    */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -58,4 +58,17 @@ struct VulkanAccelOmmState {
 	TightLocalVector<VkAccelerationStructureTrianglesOpacityMicromapEXT> omm_infos;
 	TightLocalVector<TightLocalVector<VkMicromapUsageEXT>> omm_usages;
 	LocalVector<VulkanMicromapInfo *> pending_micromaps;
+};
+
+struct VulkanAccelerationStructureInfo {
+	VkAccelerationStructureKHR vk_acceleration_structure = VK_NULL_HANDLE;
+	RenderingDeviceDriver::BufferID buffer;
+	uint32_t scratch_alignment = 0;
+	uint32_t scratch_size = 0;
+	uint64_t size = 0;
+	VkDeviceAddress device_address = 0;
+	TightLocalVector<VkAccelerationStructureGeometryKHR> geometries;
+	VulkanAccelOmmState omm;
+	VkAccelerationStructureBuildGeometryInfoKHR build_info = {};
+	TightLocalVector<VkAccelerationStructureBuildRangeInfoKHR> range_infos;
 };

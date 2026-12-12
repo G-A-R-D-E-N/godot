@@ -332,38 +332,61 @@ static uint64_t _compute_omm_signature(uint32_t p_surface_count, uint32_t p_mate
 	return any_alpha ? (sig == 0u ? 1u : sig) : 0u;
 }
 
-static bool _build_omm_input(const LocalVector<RayScene::Triangle> &p_bvh_triangles, const LocalVector<RayScene::TriangleUv> &p_bvh_uvs, const LocalVector<uint32_t> &p_hw_order, uint32_t p_hw_opaque, uint32_t p_surface_count, uint32_t p_material_offset, const LocalVector<RayScene::Material> &p_materials, const RayAlphaStore &p_alpha_store, RayOmm::AlphaCache &r_omm_alpha_cache, LocalVector<float> &r_uvs, LocalVector<uint32_t> &r_alpha_ids, LocalVector<RayOmm::AlphaSource> &r_sources, RayOmm::BakeInput &r_out) {
-	const uint32_t total = p_bvh_triangles.size();
-	const bool split = !p_hw_order.is_empty() && p_hw_opaque > 0 && p_hw_opaque < total;
-	const uint32_t start = split ? p_hw_opaque : 0u;
+struct OmmBuildSource {
+	const LocalVector<RayScene::Triangle> *bvh_triangles = nullptr;
+	const LocalVector<RayScene::TriangleUv> *bvh_uvs = nullptr;
+	const LocalVector<uint32_t> *hw_order = nullptr;
+	uint32_t hw_opaque = 0;
+	uint32_t surface_count = 0;
+	uint32_t material_offset = 0;
+	const LocalVector<RayScene::Material> *materials = nullptr;
+	const RayAlphaStore *alpha_store = nullptr;
+	RayOmm::AlphaCache *alpha_cache = nullptr;
+};
+
+struct OmmBuildBuffers {
+	LocalVector<float> uvs;
+	LocalVector<uint32_t> alpha_ids;
+	LocalVector<RayOmm::AlphaSource> sources;
+};
+
+static bool _build_omm_input(const OmmBuildSource &p_src, OmmBuildBuffers &r_bufs, RayOmm::BakeInput &r_out) {
+	const LocalVector<RayScene::Triangle> &bvh_triangles = *p_src.bvh_triangles;
+	const LocalVector<RayScene::TriangleUv> &bvh_uvs = *p_src.bvh_uvs;
+	const LocalVector<uint32_t> &hw_order = *p_src.hw_order;
+	const LocalVector<RayScene::Material> &materials = *p_src.materials;
+	const RayAlphaStore &alpha_store = *p_src.alpha_store;
+	const uint32_t total = bvh_triangles.size();
+	const bool split = !hw_order.is_empty() && p_src.hw_opaque > 0 && p_src.hw_opaque < total;
+	const uint32_t start = split ? p_src.hw_opaque : 0u;
 	const uint32_t tri_count = total - start;
 	if (tri_count == 0) {
 		return false;
 	}
-	r_sources.resize(p_surface_count);
+	r_bufs.sources.resize(p_src.surface_count);
 	bool any_alpha = false;
-	for (uint32_t s = 0; s < p_surface_count; s++) {
-		const uint32_t mat_idx = p_material_offset + s;
-		if (mat_idx >= p_materials.size()) {
+	for (uint32_t s = 0; s < p_src.surface_count; s++) {
+		const uint32_t mat_idx = p_src.material_offset + s;
+		if (mat_idx >= materials.size()) {
 			continue;
 		}
-		const uint32_t alpha_entry = p_materials[mat_idx].flags >> RayScene::MATERIAL_ALPHA_SHIFT;
-		if (alpha_entry == 0 || alpha_entry >= p_alpha_store.get_entry_count()) {
+		const uint32_t alpha_entry = materials[mat_idx].flags >> RayScene::MATERIAL_ALPHA_SHIFT;
+		if (alpha_entry == 0 || alpha_entry >= alpha_store.get_entry_count()) {
 			continue;
 		}
-		const RayAlphaStore::TableEntry &te = p_alpha_store.get_entry(alpha_entry);
-		if (te.state != RayAlphaStore::LAYER_READY || te.layer >= p_alpha_store.get_layer_count()) {
+		const RayAlphaStore::TableEntry &te = alpha_store.get_entry(alpha_entry);
+		if (te.state != RayAlphaStore::LAYER_READY || te.layer >= alpha_store.get_layer_count()) {
 			continue;
 		}
-		const RayOmm::AlphaCache::Entry *cached = r_omm_alpha_cache.get_or_extract(p_alpha_store.get_layer_source(te.layer));
+		const RayOmm::AlphaCache::Entry *cached = p_src.alpha_cache->get_or_extract(alpha_store.get_layer_source(te.layer));
 		if (cached == nullptr) {
 			continue;
 		}
-		RayOmm::AlphaSource &src = r_sources[s];
+		RayOmm::AlphaSource &src = r_bufs.sources[s];
 		src.alpha_bytes = cached->alpha_bytes;
 		src.width = cached->width;
 		src.height = cached->height;
-		src.alpha_cut = float(p_alpha_store.get_layer_cutoff(te.layer)) * (1.0f / 255.0f);
+		src.alpha_cut = float(alpha_store.get_layer_cutoff(te.layer)) * (1.0f / 255.0f);
 		src.uv_scale[0] = te.scale[0];
 		src.uv_scale[1] = te.scale[1];
 		src.uv_offset[0] = te.offset[0];
@@ -374,22 +397,22 @@ static bool _build_omm_input(const LocalVector<RayScene::Triangle> &p_bvh_triang
 	if (!any_alpha) {
 		return false;
 	}
-	r_uvs.resize(tri_count * 6u);
-	r_alpha_ids.resize(tri_count);
+	r_bufs.uvs.resize(tri_count * 6u);
+	r_bufs.alpha_ids.resize(tri_count);
 	for (uint32_t i = 0; i < tri_count; i++) {
-		const uint32_t tri = split ? p_hw_order[start + i] : i;
-		const uint32_t surf = p_bvh_triangles[tri].surface;
-		r_alpha_ids[i] = (surf < r_sources.size() && !r_sources[surf].alpha_bytes.is_empty()) ? surf : RayOmm::INVALID_ALPHA_SOURCE;
-		const RayScene::TriangleUv &tuv = p_bvh_uvs[tri];
+		const uint32_t tri = split ? hw_order[start + i] : i;
+		const uint32_t surf = bvh_triangles[tri].surface;
+		r_bufs.alpha_ids[i] = (surf < r_bufs.sources.size() && !r_bufs.sources[surf].alpha_bytes.is_empty()) ? surf : RayOmm::INVALID_ALPHA_SOURCE;
+		const RayScene::TriangleUv &tuv = bvh_uvs[tri];
 		for (uint32_t v = 0; v < 3u; v++) {
-			r_uvs[i * 6u + v * 2u + 0u] = Math::half_to_float(uint16_t(tuv.uv[v] & 0xFFFFu));
-			r_uvs[i * 6u + v * 2u + 1u] = Math::half_to_float(uint16_t(tuv.uv[v] >> 16u));
+			r_bufs.uvs[i * 6u + v * 2u + 0u] = Math::half_to_float(uint16_t(tuv.uv[v] & 0xFFFFu));
+			r_bufs.uvs[i * 6u + v * 2u + 1u] = Math::half_to_float(uint16_t(tuv.uv[v] >> 16u));
 		}
 	}
-	r_out.triangle_uvs = r_uvs.ptr();
-	r_out.triangle_alpha_ids = r_alpha_ids.ptr();
-	r_out.alpha_sources = r_sources.ptr();
-	r_out.alpha_source_count = r_sources.size();
+	r_out.triangle_uvs = r_bufs.uvs.ptr();
+	r_out.triangle_alpha_ids = r_bufs.alpha_ids.ptr();
+	r_out.alpha_sources = r_bufs.sources.ptr();
+	r_out.alpha_source_count = r_bufs.sources.size();
 	r_out.triangle_count = tri_count;
 	return true;
 }
@@ -441,13 +464,12 @@ void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_materi
 	} else {
 		const RayOmm::BakeInput *omm_ptr = nullptr;
 		RayOmm::BakeInput omm_input;
-		LocalVector<float> omm_uvs;
-		LocalVector<uint32_t> omm_alpha_ids;
-		LocalVector<RayOmm::AlphaSource> omm_sources;
+		OmmBuildBuffers omm_bufs;
 		if (p_candidates != 0 && !r_mesh.bvh_uvs.is_empty() && RayOmm::is_hardware_omm_active()) {
 			omm_signature = _compute_omm_signature(r_mesh.surface_count, r_instance.material_offset, materials, alpha_store);
 			if (omm_signature != 0 && !accel->has_blas(p_mesh_rid, r_mesh.hw_generation, r_mesh.hw_split, omm_signature)) {
-				if (_build_omm_input(r_mesh.bvh_triangles, r_mesh.bvh_uvs, r_mesh.hw_order, r_mesh.hw_opaque, r_mesh.surface_count, r_instance.material_offset, materials, alpha_store, accel->get_omm_alpha_cache(), omm_uvs, omm_alpha_ids, omm_sources, omm_input)) {
+				const OmmBuildSource omm_src{ &r_mesh.bvh_triangles, &r_mesh.bvh_uvs, &r_mesh.hw_order, r_mesh.hw_opaque, r_mesh.surface_count, r_instance.material_offset, &materials, &alpha_store, &accel->get_omm_alpha_cache() };
+				if (_build_omm_input(omm_src, omm_bufs, omm_input)) {
 					omm_ptr = &omm_input;
 				}
 			}
