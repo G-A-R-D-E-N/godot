@@ -59,4 +59,4 @@ struct DepthPyramidCacheEntry {
 	}
 };
 
-}
+} //namespace RendererRD

@@ -73,6 +73,6 @@ TEST_CASE("[SSEffects] DepthPyramidCacheEntry matches identical same-frame pyram
 	CHECK_FALSE(empty_cached.matches(wanted));
 }
 
-}
+} //namespace TestSSEffectsHiz
 
 #endif
