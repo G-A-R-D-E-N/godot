@@ -34,6 +34,7 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
+#include "core/templates/safe_refcount.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_types.h"
 
@@ -91,6 +92,7 @@ private:
 			RID placeholder;
 			RID shader;
 			bool failed = false;
+			SafeFlag done;
 		};
 
 		Vector<Vector<uint8_t>> variant_data;
@@ -98,7 +100,8 @@ private:
 		Vector<bool> variant_compiled;
 		Vector<bool> variant_failed;
 		WorkerThreadPool::GroupID lazy_precompile_task = 0;
-		LocalVector<LazyPrecompileSlot> lazy_precompile_slots;
+		LazyPrecompileSlot *lazy_precompile_slots = nullptr;
+		uint32_t lazy_precompile_slot_count = 0;
 
 		bool valid;
 		bool creation_group_failed = false;

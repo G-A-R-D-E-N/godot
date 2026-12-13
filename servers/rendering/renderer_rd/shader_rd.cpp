@@ -902,7 +902,9 @@ bool ShaderRD::version_is_valid(RID p_version) {
 		_prepare_version(version);
 	}
 
-	_compile_ensure_finished(version);
+	if (!per_variant_lazy) {
+		_compile_ensure_finished(version);
+	}
 
 	return version->valid;
 }
