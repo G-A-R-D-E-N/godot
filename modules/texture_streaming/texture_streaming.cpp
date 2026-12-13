@@ -134,15 +134,20 @@ RID TextureStreaming::texture_configure_streaming(RID p_texture, Image::Format p
 	ERR_FAIL_COND_V(p_height == 0, RID());
 	ERR_FAIL_COND_V(!p_reload_callable.is_valid(), RID());
 
-	return push_and_wait<RID>("_texture_configure_streaming_impl", this, &TextureStreaming::_texture_configure_streaming_impl,
-			p_texture, p_format, p_width, p_height, p_min_lod, p_max_lod, p_reload_callable);
+	RID rid = streaming_info_owner.allocate_rid();
+	if (feedback_buffer_thread.is_started()) {
+		command_queue.push_internal("_texture_configure_streaming_impl", this, &TextureStreaming::_texture_configure_streaming_impl,
+				rid, p_texture, p_format, p_width, p_height, p_min_lod, p_max_lod, p_reload_callable);
+	} else {
+		_texture_configure_streaming_impl(rid, p_texture, p_format, p_width, p_height, p_min_lod, p_max_lod, p_reload_callable);
+	}
+	return rid;
 }
 
-void TextureStreaming::_texture_configure_streaming_impl(Completion<RID> *p_completion, RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod, int p_max_lod, const Callable &p_reload_callable) {
+void TextureStreaming::_texture_configure_streaming_impl(RID p_rid, RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod, int p_max_lod, const Callable &p_reload_callable) {
 	print_verbose(vformat("TextureStreaming: Configuring streaming for texture RID(%d) size(%dx%d) format(%d) min_lod(%d) max_lod(%d)",
 			p_texture.get_id(), p_width, p_height, int(p_format), p_min_lod, p_max_lod));
 
-	RID rid = streaming_info_owner.allocate_rid();
 	StreamingState state;
 	state.texture = p_texture;
 	state.format = p_format;
@@ -155,11 +160,9 @@ void TextureStreaming::_texture_configure_streaming_impl(Completion<RID> *p_comp
 	state.pending_reload_mip.store(INVALID_MIP, std::memory_order_relaxed);
 	state.requested_tick_msec = 0;
 
-	streaming_info_owner.initialize_rid(rid, state);
+	streaming_info_owner.initialize_rid(p_rid, state);
 
-	RS::get_singleton()->texture_2d_attach_streaming_state(p_texture, rid);
-
-	p_completion->complete(rid);
+	RS::get_singleton()->texture_2d_attach_streaming_state(p_texture, p_rid);
 }
 
 void TextureStreaming::texture_remove(RID p_rid) {
@@ -184,10 +187,14 @@ void TextureStreaming::_texture_remove_impl(CompletionVoid *p_completion, RID p_
 }
 
 void TextureStreaming::texture_update(RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod) {
-	push_and_sync("_texture_update_impl", this, &TextureStreaming::_texture_update_impl, p_rid, p_width, p_height, p_min_lod, p_max_lod);
+	if (feedback_buffer_thread.is_started()) {
+		command_queue.push_internal("_texture_update_impl", this, &TextureStreaming::_texture_update_impl, p_rid, p_width, p_height, p_min_lod, p_max_lod);
+	} else {
+		_texture_update_impl(p_rid, p_width, p_height, p_min_lod, p_max_lod);
+	}
 }
 
-void TextureStreaming::_texture_update_impl(CompletionVoid *p_completion, RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod) {
+void TextureStreaming::_texture_update_impl(RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod) {
 	StreamingState *state = streaming_info_owner.get_or_null(p_rid);
 	if (state) {
 		state->width = p_width;
@@ -195,7 +202,6 @@ void TextureStreaming::_texture_update_impl(CompletionVoid *p_completion, RID p_
 		state->min_lod_override = uint8_t(CLAMP(p_min_lod, int(LOD_NO_OVERRIDE), int(MAX_LOD_OVERRIDE)));
 		state->max_lod_override = uint8_t(CLAMP(p_max_lod, int(LOD_NO_OVERRIDE), int(MAX_LOD_OVERRIDE)));
 	}
-	p_completion->complete();
 }
 
 RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures) {
@@ -826,17 +832,7 @@ void TextureStreaming::_do_texture_reload(RID p_state_rid) {
 		}
 	}
 
-	uint8_t next_mip;
-	if (is_flushing) {
-		// During flush, jump directly to target mip level.
-		next_mip = target_mip;
-	} else if (target_mip < current) {
-		next_mip = current - 1; // Improving quality.
-	} else {
-		next_mip = current + 1; // Reducing quality.
-	}
-
-	// Perform the actual texture reload at the new mip level.
+	const uint8_t next_mip = target_mip;
 	state->reload_callable.call(next_mip);
 	state->current_mip.store(next_mip, std::memory_order_relaxed);
 

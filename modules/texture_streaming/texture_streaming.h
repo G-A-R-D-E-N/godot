@@ -526,31 +526,6 @@ private:
 	std::atomic<bool> initialized{ false };
 	std::atomic<uint32_t> flushing_count{ 0 };
 
-	// Completion helper for synchronous command queue calls.
-	// Used to wait for a result from a command executed on the feedback thread.
-	template <typename T>
-	struct Completion {
-		BinaryMutex mutex;
-		ConditionVariable condvar;
-		bool done = false;
-		T result;
-
-		void wait() {
-			MutexLock<BinaryMutex> lock(mutex);
-			while (!done) {
-				condvar.wait(lock);
-			}
-		}
-
-		void complete(const T &p_result) {
-			MutexLock<BinaryMutex> lock(mutex);
-			result = p_result;
-			done = true;
-			condvar.notify_all();
-		}
-	};
-
-	// Separate struct for void completion (commands that don't return a value).
 	struct CompletionVoid {
 		BinaryMutex mutex;
 		ConditionVariable condvar;
@@ -572,20 +547,6 @@ private:
 
 	mutable SimpleCommandQueue command_queue;
 
-	// Push a command and wait for a return value. Runs inline if the processing thread is not active.
-	template <typename R, typename T, typename M, typename... Args>
-	_FORCE_INLINE_ R push_and_wait(const char *p_method_name, T *p_instance, M p_method, Args &&...p_args) {
-		Completion<R> completion;
-		if (!feedback_buffer_thread.is_started()) {
-			(p_instance->*p_method)(&completion, std::forward<Args>(p_args)...);
-		} else {
-			command_queue.push_internal(p_method_name, p_instance, p_method, &completion, std::forward<Args>(p_args)...);
-			completion.wait();
-		}
-		return completion.result;
-	}
-
-	// Push a command and wait for completion. Runs inline if the processing thread is not active.
 	template <typename T, typename M, typename... Args>
 	_FORCE_INLINE_ void push_and_sync(const char *p_method_name, T *p_instance, M p_method, Args &&...p_args) {
 		CompletionVoid completion;
@@ -597,9 +558,8 @@ private:
 		}
 	}
 
-	// Internal implementations usually called on the feedback thread.
-	void _texture_configure_streaming_impl(Completion<RID> *p_completion, RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod, int p_max_lod, const Callable &p_reload_callable);
-	void _texture_update_impl(CompletionVoid *p_completion, RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod);
+	void _texture_configure_streaming_impl(RID p_rid, RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod, int p_max_lod, const Callable &p_reload_callable);
+	void _texture_update_impl(RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod);
 	void _texture_remove_impl(CompletionVoid *p_completion, RID p_rid);
 
 	void _process_material_feedback_buffer(MaterialFeedbackBuffer *p_mb, uint64_t p_ticks_msec);
