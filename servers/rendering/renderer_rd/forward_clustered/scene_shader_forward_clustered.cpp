@@ -751,6 +751,10 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 				shader.set_variant_enabled(ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + i, false);
 			}
 		}
+		shader.register_lazy_precompile_variant(ShaderVersion::SHADER_VERSION_DEPTH_PASS);
+		shader.register_lazy_precompile_variant(ShaderVersion::SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS);
+		shader.register_lazy_precompile_variant(ShaderVersion::SHADER_VERSION_COLOR_PASS * 2);
+		shader.register_lazy_precompile_variant(ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + SHADER_COLOR_PASS_FLAG_MOTION_VECTORS);
 
 		if (RendererCompositorRD::get_singleton()->is_xr_enabled()) {
 			shader.enable_group(SHADER_GROUP_MULTIVIEW);

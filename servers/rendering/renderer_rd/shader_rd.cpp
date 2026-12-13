@@ -818,6 +818,7 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
 }
 
 void ShaderRD::_compile_ensure_finished(Version *p_version) {
+	_lazy_precompile_end(p_version);
 	// Wait for compilation of existing groups if necessary.
 	for (int i = 0; i < group_enabled.size(); i++) {
 		_compile_version_end(p_version, i);
@@ -1110,6 +1111,7 @@ void ShaderRD::initialize(const Vector<VariantDefine> &p_variant_defines, const 
 		variant_defines.push_back(p_variant_defines[i]);
 		variants_enabled.push_back(true);
 		variant_to_group.push_back(p_variant_defines[i].group);
+		lazy_precompile_registered.push_back(0);
 
 		// Map variant array index to group id, so we can iterate over groups later.
 		if (!group_to_variant_map.has(p_variant_defines[i].group)) {

@@ -86,10 +86,19 @@ private:
 		Vector<bool> group_started;
 		Vector<bool> group_lazy;
 
+		struct LazyPrecompileSlot {
+			int variant = -1;
+			RID placeholder;
+			RID shader;
+			bool failed = false;
+		};
+
 		Vector<Vector<uint8_t>> variant_data;
 		Vector<RID> variants;
 		Vector<bool> variant_compiled;
 		Vector<bool> variant_failed;
+		WorkerThreadPool::GroupID lazy_precompile_task = 0;
+		LocalVector<LazyPrecompileSlot> lazy_precompile_slots;
 
 		bool valid;
 		bool creation_group_failed = false;
@@ -112,17 +121,24 @@ private:
 	void _compile_version_end(Version *p_version, int p_group);
 	void _compile_ensure_finished(Version *p_version);
 	void _allocate_placeholders(Version *p_version, int p_group);
-	void _initialize_lazy_version(Version *p_version);
+	void _initialize_lazy_version(Version *p_version, bool p_start_async = true);
 	void _prepare_version(Version *p_version);
 	RID _version_get_lazy_shader(Version *p_version, int p_variant);
 	String _get_single_variant_cache_relative_path(Version *p_version, int p_group, int p_variant, const String &p_api_name) const;
-	bool _try_load_single_variant_cache_file(Version *p_version, int p_variant, const String &p_path);
-	bool _try_load_single_variant_cache(Version *p_version, int p_variant, const String &p_rel_path);
-	bool _try_load_variant_from_group_cache_file(Version *p_version, int p_group, int p_variant, const String &p_path);
-	bool _try_load_variant_from_group_cache(Version *p_version, int p_group, int p_variant, const String &p_api_name);
+	bool _try_load_single_variant_cache_file(RID p_placeholder, const String &p_path, RID &r_shader);
+	bool _try_load_single_variant_cache(RID p_placeholder, const String &p_rel_path, RID &r_shader);
+	bool _try_load_variant_from_group_cache_file(int p_group, int p_variant, RID p_placeholder, const String &p_path, RID &r_shader);
+	bool _try_load_variant_from_group_cache(Version *p_version, int p_group, int p_variant, RID p_placeholder, const String &p_api_name, RID &r_shader);
 	void _save_single_variant_cache(const String &p_rel_path, const Vector<uint8_t> &p_shader_data) const;
+	bool _compile_variant_into_rid(Version *p_version, int p_variant, RID p_placeholder, RID &r_shader);
 	void _compile_single_variant(Version *p_version, int p_variant);
+	void _lazy_precompile_start(Version *p_version);
+	void _lazy_precompile_end(Version *p_version);
+	void _compile_lazy_precompile_slot(uint32_t p_index, Version *p_version);
 	bool per_variant_lazy = false;
+	Mutex lazy_precompile_mutex;
+	LocalVector<int> lazy_precompile_variants;
+	LocalVector<uint8_t> lazy_precompile_registered;
 
 	RID_Owner<Version, true> version_owner;
 	Mutex versions_mutex;
@@ -228,7 +244,7 @@ public:
 		MutexLock lock(*version->mutex);
 
 		if (per_variant_lazy) {
-			if (likely(!version->dirty && version->valid && version->variant_compiled.size() > p_variant && version->variant_compiled[p_variant])) {
+			if (likely(!version->dirty && version->valid && version->lazy_precompile_task == 0 && version->variant_compiled.size() > p_variant && version->variant_compiled[p_variant])) {
 				return !version->variant_failed[p_variant] ? version->variants[p_variant] : RID();
 			}
 			return _version_get_lazy_shader(version, p_variant);
@@ -255,6 +271,7 @@ public:
 	bool version_free(RID p_version);
 
 	void set_per_variant_lazy(bool p_enable) { per_variant_lazy = p_enable; }
+	void register_lazy_precompile_variant(int p_variant);
 
 	// Enable/disable variants for things that you know won't be used at engine initialization time .
 	void set_variant_enabled(int p_variant, bool p_enabled);

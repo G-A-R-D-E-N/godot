@@ -84,7 +84,19 @@ static bool _write_single_variant_cache_payload(const Ref<FileAccess> &p_file, c
 	return ok && p_file->get_error() == OK;
 }
 
-void ShaderRD::_initialize_lazy_version(Version *p_version) {
+void ShaderRD::register_lazy_precompile_variant(int p_variant) {
+	if (p_variant < 0 || p_variant >= variant_defines.size() || !variants_enabled[p_variant]) {
+		return;
+	}
+	MutexLock lock(lazy_precompile_mutex);
+	if (uint32_t(p_variant) >= lazy_precompile_registered.size() || lazy_precompile_registered[p_variant]) {
+		return;
+	}
+	lazy_precompile_registered[p_variant] = 1;
+	lazy_precompile_variants.push_back(p_variant);
+}
+
+void ShaderRD::_initialize_lazy_version(Version *p_version, bool p_start_async) {
 	_initialize_version(p_version);
 	p_version->variant_compiled.resize_initialized(variant_defines.size());
 	p_version->variant_compiled.fill(false);
@@ -94,11 +106,14 @@ void ShaderRD::_initialize_lazy_version(Version *p_version) {
 		_allocate_placeholders(p_version, i);
 	}
 	p_version->valid = true;
+	if (p_start_async) {
+		_lazy_precompile_start(p_version);
+	}
 }
 
 void ShaderRD::_prepare_version(Version *p_version) {
 	if (per_variant_lazy) {
-		_initialize_lazy_version(p_version);
+		_initialize_lazy_version(p_version, true);
 		return;
 	}
 	_initialize_version(p_version);
@@ -111,10 +126,80 @@ void ShaderRD::_prepare_version(Version *p_version) {
 	}
 }
 
-RID ShaderRD::_version_get_lazy_shader(Version *p_version, int p_variant) {
-	if (p_version->dirty || !p_version->valid || p_version->variant_compiled.size() <= p_variant) {
-		_initialize_lazy_version(p_version);
+void ShaderRD::_lazy_precompile_start(Version *p_version) {
+	if (WorkerThreadPool::get_singleton() == nullptr) {
+		return;
 	}
+
+	LocalVector<int> targets;
+	{
+		MutexLock lock(lazy_precompile_mutex);
+		targets = lazy_precompile_variants;
+	}
+	if (targets.is_empty()) {
+		return;
+	}
+
+	p_version->lazy_precompile_slots.clear();
+	for (uint32_t i = 0; i < targets.size(); i++) {
+		int variant = targets[i];
+		if (variant < 0 || variant >= variant_defines.size() || !variants_enabled[variant]) {
+			continue;
+		}
+		if (p_version->variant_compiled[variant]) {
+			continue;
+		}
+		Version::LazyPrecompileSlot slot;
+		slot.variant = variant;
+		slot.placeholder = p_version->variants[variant];
+		p_version->lazy_precompile_slots.push_back(slot);
+	}
+
+	if (p_version->lazy_precompile_slots.is_empty()) {
+		return;
+	}
+
+	p_version->lazy_precompile_task = WorkerThreadPool::get_singleton()->add_template_group_task(
+			this,
+			&ShaderRD::_compile_lazy_precompile_slot,
+			p_version,
+			p_version->lazy_precompile_slots.size(),
+			-1,
+			false,
+			SNAME("ShaderLazyPrecompile"));
+}
+
+void ShaderRD::_lazy_precompile_end(Version *p_version) {
+	if (p_version->lazy_precompile_task == 0) {
+		return;
+	}
+
+	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(p_version->lazy_precompile_task);
+	p_version->lazy_precompile_task = 0;
+
+	for (uint32_t i = 0; i < p_version->lazy_precompile_slots.size(); i++) {
+		const Version::LazyPrecompileSlot &slot = p_version->lazy_precompile_slots[i];
+		p_version->variant_compiled.write[slot.variant] = true;
+		if (slot.failed || slot.shader.is_null()) {
+			p_version->variant_failed.write[slot.variant] = true;
+		} else {
+			p_version->variants.write[slot.variant] = slot.shader;
+		}
+	}
+	p_version->lazy_precompile_slots.clear();
+}
+
+void ShaderRD::_compile_lazy_precompile_slot(uint32_t p_index, Version *p_version) {
+	Version::LazyPrecompileSlot &slot = p_version->lazy_precompile_slots[p_index];
+	slot.failed = !_compile_variant_into_rid(p_version, slot.variant, slot.placeholder, slot.shader);
+}
+
+RID ShaderRD::_version_get_lazy_shader(Version *p_version, int p_variant) {
+	register_lazy_precompile_variant(p_variant);
+	if (p_version->dirty || !p_version->valid || p_version->variant_compiled.size() <= p_variant) {
+		_initialize_lazy_version(p_version, false);
+	}
+	_lazy_precompile_end(p_version);
 	if (!p_version->variant_compiled[p_variant]) {
 		_compile_single_variant(p_version, p_variant);
 	}
@@ -126,7 +211,7 @@ String ShaderRD::_get_single_variant_cache_relative_path(Version *p_version, int
 	return name.path_join(group_sha256[p_group]).path_join(sha1) + "_v" + itos(p_variant) + "." + p_api_name + ".cache";
 }
 
-bool ShaderRD::_try_load_single_variant_cache_file(Version *p_version, int p_variant, const String &p_path) {
+bool ShaderRD::_try_load_single_variant_cache_file(RID p_placeholder, const String &p_path, RID &r_shader) {
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ);
 	if (f.is_null()) {
 		return false;
@@ -141,26 +226,20 @@ bool ShaderRD::_try_load_single_variant_cache_file(Version *p_version, int p_var
 		return false;
 	}
 
-	RID shader;
-	if (!_read_and_create_cached_variant(f, variant_size, p_version->variants[p_variant], immutable_samplers, shader)) {
-		return false;
-	}
-
-	p_version->variants.write[p_variant] = shader;
-	return true;
+	return _read_and_create_cached_variant(f, variant_size, p_placeholder, immutable_samplers, r_shader);
 }
 
-bool ShaderRD::_try_load_single_variant_cache(Version *p_version, int p_variant, const String &p_rel_path) {
-	if (shader_cache_user_dir_valid && _try_load_single_variant_cache_file(p_version, p_variant, shader_cache_user_dir.path_join(p_rel_path))) {
+bool ShaderRD::_try_load_single_variant_cache(RID p_placeholder, const String &p_rel_path, RID &r_shader) {
+	if (shader_cache_user_dir_valid && _try_load_single_variant_cache_file(p_placeholder, shader_cache_user_dir.path_join(p_rel_path), r_shader)) {
 		return true;
 	}
-	if (shader_cache_res_dir_valid && _try_load_single_variant_cache_file(p_version, p_variant, shader_cache_res_dir.path_join(p_rel_path))) {
+	if (shader_cache_res_dir_valid && _try_load_single_variant_cache_file(p_placeholder, shader_cache_res_dir.path_join(p_rel_path), r_shader)) {
 		return true;
 	}
 	return false;
 }
 
-bool ShaderRD::_try_load_variant_from_group_cache_file(Version *p_version, int p_group, int p_variant, const String &p_path) {
+bool ShaderRD::_try_load_variant_from_group_cache_file(int p_group, int p_variant, RID p_placeholder, const String &p_path, RID &r_shader) {
 	Ref<FileAccess> gf = FileAccess::open(p_path, FileAccess::READ);
 	if (gf.is_null()) {
 		return false;
@@ -196,23 +275,17 @@ bool ShaderRD::_try_load_variant_from_group_cache_file(Version *p_version, int p
 			return false;
 		}
 
-		RID shader;
-		if (!_read_and_create_cached_variant(gf, variant_size, p_version->variants[p_variant], immutable_samplers, shader)) {
-			return false;
-		}
-
-		p_version->variants.write[p_variant] = shader;
-		return true;
+		return _read_and_create_cached_variant(gf, variant_size, p_placeholder, immutable_samplers, r_shader);
 	}
 
 	return false;
 }
 
-bool ShaderRD::_try_load_variant_from_group_cache(Version *p_version, int p_group, int p_variant, const String &p_api_name) {
-	if (shader_cache_user_dir_valid && _try_load_variant_from_group_cache_file(p_version, p_group, p_variant, _get_cache_file_path(p_version, p_group, p_api_name, true))) {
+bool ShaderRD::_try_load_variant_from_group_cache(Version *p_version, int p_group, int p_variant, RID p_placeholder, const String &p_api_name, RID &r_shader) {
+	if (shader_cache_user_dir_valid && _try_load_variant_from_group_cache_file(p_group, p_variant, p_placeholder, _get_cache_file_path(p_version, p_group, p_api_name, true), r_shader)) {
 		return true;
 	}
-	if (shader_cache_res_dir_valid && _try_load_variant_from_group_cache_file(p_version, p_group, p_variant, _get_cache_file_path(p_version, p_group, p_api_name, false))) {
+	if (shader_cache_res_dir_valid && _try_load_variant_from_group_cache_file(p_group, p_variant, p_placeholder, _get_cache_file_path(p_version, p_group, p_api_name, false), r_shader)) {
 		return true;
 	}
 	return false;
@@ -250,11 +323,9 @@ void ShaderRD::_save_single_variant_cache(const String &p_rel_path, const Vector
 	}
 }
 
-void ShaderRD::_compile_single_variant(Version *p_version, int p_variant) {
-	p_version->variant_compiled.write[p_variant] = true;
+bool ShaderRD::_compile_variant_into_rid(Version *p_version, int p_variant, RID p_placeholder, RID &r_shader) {
 	if (!variants_enabled[p_variant]) {
-		p_version->variant_failed.write[p_variant] = true;
-		return;
+		return false;
 	}
 
 	int group = variant_to_group[p_variant];
@@ -265,11 +336,11 @@ void ShaderRD::_compile_single_variant(Version *p_version, int p_variant) {
 	if (cache_available) {
 		String api_safe_name = String(RD::get_singleton()->get_device_api_name()).validate_filename().to_lower();
 		rel_path = _get_single_variant_cache_relative_path(p_version, group, p_variant, api_safe_name);
-		if (_try_load_single_variant_cache(p_version, p_variant, rel_path)) {
-			return;
+		if (_try_load_single_variant_cache(p_placeholder, rel_path, r_shader)) {
+			return true;
 		}
-		if (_try_load_variant_from_group_cache(p_version, group, p_variant, api_safe_name)) {
-			return;
+		if (_try_load_variant_from_group_cache(p_version, group, p_variant, p_placeholder, api_safe_name, r_shader)) {
+			return true;
 		}
 	}
 #endif
@@ -281,25 +352,33 @@ void ShaderRD::_compile_single_variant(Version *p_version, int p_variant) {
 	Vector<String> variant_stage_sources = _build_variant_stage_sources(p_variant, compile_data);
 	Vector<RD::ShaderStageSPIRVData> variant_stages = compile_stages(variant_stage_sources, dynamic_buffers);
 	if (unlikely(variant_stages.is_empty())) {
-		p_version->variant_failed.write[p_variant] = true;
-		return;
+		return false;
 	}
 
 	Vector<uint8_t> shader_data = RD::get_singleton()->shader_compile_binary_from_spirv(variant_stages, name + ":" + itos(p_variant));
 	if (unlikely(shader_data.is_empty())) {
-		p_version->variant_failed.write[p_variant] = true;
-		return;
+		return false;
 	}
 
-	RID shader = RD::get_singleton()->shader_create_from_bytecode_with_samplers(shader_data, p_version->variants[p_variant], immutable_samplers);
+	RID shader = RD::get_singleton()->shader_create_from_bytecode_with_samplers(shader_data, p_placeholder, immutable_samplers);
 	if (unlikely(shader.is_null())) {
-		p_version->variant_failed.write[p_variant] = true;
-		return;
+		return false;
 	}
 
-	p_version->variants.write[p_variant] = shader;
+	r_shader = shader;
 
 #if ENABLE_SHADER_CACHE
 	_save_single_variant_cache(rel_path, shader_data);
 #endif
+	return true;
+}
+
+void ShaderRD::_compile_single_variant(Version *p_version, int p_variant) {
+	p_version->variant_compiled.write[p_variant] = true;
+	RID shader;
+	if (!_compile_variant_into_rid(p_version, p_variant, p_version->variants[p_variant], shader)) {
+		p_version->variant_failed.write[p_variant] = true;
+		return;
+	}
+	p_version->variants.write[p_variant] = shader;
 }
