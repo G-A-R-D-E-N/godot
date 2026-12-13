@@ -73,86 +73,9 @@ static Vector3i _bricks_for(const AABB &p_bounds, float p_voxel) {
 			MAX(1, int(Math::ceil(p_bounds.size.z / cell))));
 }
 
-void MediaRendererRD::register_settings() {
-	GLOBAL_DEF(GARDEN_MEDIA_SETTING("enabled"), true);
-	GLOBAL_DEF_RST(GARDEN_MEDIA_SETTING("atlas_bricks"), Vector3i(28, 28, 14));
-	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("splat_capacity"), PROPERTY_HINT_RANGE, "65536,67108864,1,or_greater"), 1 << 22);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("step_scale"), PROPERTY_HINT_RANGE, "0.25,4,0.01"), 1.0);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("max_steps_per_segment"), PROPERTY_HINT_RANGE, "4,512,1"), 96);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("shadow_steps"), PROPERTY_HINT_RANGE, "1,64,1"), 8);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("transmittance_cutoff"), PROPERTY_HINT_RANGE, "0,0.1,0.0001"), 0.003);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("ambient_scale"), PROPERTY_HINT_RANGE, "0,4,0.01"), 1.0);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("sun_scale"), PROPERTY_HINT_RANGE, "0,4,0.01"), 1.0);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("area_scale"), PROPERTY_HINT_RANGE, "0,4,0.01"), 1.0);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("max_view_instances"), PROPERTY_HINT_RANGE, "1,256,1"), 64);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("lamp_rays"), PROPERTY_HINT_RANGE, "0,8,1"), 8);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("lamp_ray_samples"), PROPERTY_HINT_RANGE, "1,16,1"), 4);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("lamp_ray_budget"), PROPERTY_HINT_RANGE, "1024,4194304,1,or_greater"), 65536);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("lamp_ray_refresh"), PROPERTY_HINT_RANGE, "0,600,1"), 60);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("lamp_ray_bias"), PROPERTY_HINT_RANGE, "0,0.5,0.001"), 0.01);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_octaves"), PROPERTY_HINT_RANGE, "1,4,1"), 3);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("multi_scatter_contribution"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("multi_scatter_occlusion"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("multi_scatter_eccentricity"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.5);
-	GLOBAL_DEF(GARDEN_MEDIA_SETTING("multi_scatter_grid"), true);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_cells"), PROPERTY_HINT_RANGE, "4,16,1"), 12);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_iterations"), PROPERTY_HINT_RANGE, "1,128,1"), 32);
-	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("multi_scatter_grid_threads"), PROPERTY_HINT_RANGE, "64,256,64"), 256);
-	GLOBAL_DEF(GARDEN_MEDIA_SETTING("multi_scatter_grid_split"), true);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("march_downscale"), PROPERTY_HINT_RANGE, "1,4,1"), 2);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("march_depth_sharpness"), PROPERTY_HINT_RANGE, "0,256,0.5"), 32.0);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("march_edge_similarity"), PROPERTY_HINT_RANGE, "0,1,0.01"), 0.25);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("lamp_cull"), PROPERTY_HINT_RANGE, "0,0.05,0.001"), 0.004);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("lamp_min_radius"), PROPERTY_HINT_RANGE, "0,1,0.01,suffix:m"), 0.1);
-	GLOBAL_DEF(GARDEN_MEDIA_SETTING("lamp_segment_integral"), true);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("lamp_segment_phase_nodes"), PROPERTY_HINT_RANGE, "1,5,1"), 5);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("detail_samples"), PROPERTY_HINT_RANGE, "1,8,1"), 4);
-	GLOBAL_DEF(PropertyInfo(Variant::INT, GARDEN_MEDIA_SETTING("detail_octaves"), PROPERTY_HINT_RANGE, "1,3,1"), 2);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("reactive_strength"), PROPERTY_HINT_RANGE, "0,1,0.01"), 1.0);
-	GLOBAL_DEF(GARDEN_MEDIA_SETTING("surfel_ambient"), true);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, GARDEN_MEDIA_SETTING("surfel_ambient_range"), PROPERTY_HINT_RANGE, "0.5,16,0.1,suffix:m"), 4.0);
-}
-
-void MediaRendererRD::_read_settings() {
-	settings.enabled = GLOBAL_GET(GARDEN_MEDIA_SETTING("enabled"));
-	settings.step_scale = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("step_scale"))), 0.25f, 4.0f);
-	settings.max_steps = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("max_steps_per_segment"))), 4, 512));
-	settings.shadow_steps = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("shadow_steps"))), 1, 64));
-	settings.transmittance_cutoff = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("transmittance_cutoff"))), 0.0f, 0.1f);
-	settings.ambient_scale = MAX(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("ambient_scale"))), 0.0f);
-	settings.sun_scale = MAX(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("sun_scale"))), 0.0f);
-	settings.area_scale = MAX(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("area_scale"))), 0.0f);
-	settings.max_view_instances = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("max_view_instances"))), 1, int(MAX_VIEW_INSTANCES)));
-	settings.lamp_rays = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_rays"))), 0, int(LAMP_SLOTS)));
-	settings.lamp_ray_samples = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_ray_samples"))), 1, 16));
-	settings.lamp_ray_budget = uint32_t(MAX(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_ray_budget"))), 1024));
-	settings.lamp_ray_refresh = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_ray_refresh"))), 0, 600));
-	settings.lamp_ray_bias = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_ray_bias"))), 0.0f, 0.5f);
-	settings.multi_scatter_octaves = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_octaves"))), 1, 4));
-	settings.multi_scatter_contribution = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_contribution"))), 0.0f, 1.0f);
-	settings.multi_scatter_occlusion = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_occlusion"))), 0.0f, 1.0f);
-	settings.multi_scatter_eccentricity = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_eccentricity"))), 0.0f, 1.0f);
-	settings.multi_scatter_grid = GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid"));
-	settings.multi_scatter_grid_cells = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_cells"))), 4, 16));
-	settings.multi_scatter_grid_iterations = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_iterations"))), 1, 128));
-	settings.multi_scatter_grid_split = GLOBAL_GET(GARDEN_MEDIA_SETTING("multi_scatter_grid_split"));
-	settings.march_downscale = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_downscale"))), 1, 4));
-	settings.march_depth_sharpness = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_depth_sharpness"))), 0.0f, 256.0f);
-	settings.march_edge_similarity = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("march_edge_similarity"))), 0.0f, 1.0f);
-	settings.lamp_cull = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_cull"))), 0.0f, 0.05f);
-	settings.lamp_min_radius = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_min_radius"))), 0.0f, 1.0f);
-	settings.lamp_segment_integral = GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_segment_integral"));
-	settings.lamp_segment_phase_nodes = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("lamp_segment_phase_nodes"))), 1, 5));
-	settings.detail_samples = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("detail_samples"))), 1, 8));
-	settings.detail_octaves = uint32_t(CLAMP(int(GLOBAL_GET(GARDEN_MEDIA_SETTING("detail_octaves"))), 1, 3));
-	settings.reactive_strength = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("reactive_strength"))), 0.0f, 1.0f);
-	settings.surfel_ambient = GLOBAL_GET(GARDEN_MEDIA_SETTING("surfel_ambient"));
-	settings.surfel_ambient_range = CLAMP(float(GLOBAL_GET(GARDEN_MEDIA_SETTING("surfel_ambient_range"))), 0.5f, 16.0f);
-}
-
 bool MediaRendererRD::has_work() const {
 	GardenMediaServer *server = GardenMediaServer::get_singleton();
-	return server != nullptr && server->get_visible_count() > 0 && bool(GLOBAL_GET(GARDEN_MEDIA_SETTING("enabled")));
+	return server != nullptr && server->get_visible_count() > 0 && GLOBAL_GET_CACHED(bool, GARDEN_MEDIA_SETTING("enabled"));
 }
 
 bool MediaRendererRD::_ensure_buffer(RID &r_buffer, uint32_t &r_capacity, uint32_t p_needed, uint32_t p_stride, const char *p_name) {
@@ -406,6 +329,7 @@ void MediaRendererRD::_layout() {
 void MediaRendererRD::_upload_instances() {
 	LocalVector<InstanceGPU> gpu;
 	gpu.resize(snapshots.size());
+	pending_resolve_hashes.resize(snapshots.size());
 	double time = RSG::rasterizer->get_total_time();
 	for (uint32_t i = 0; i < snapshots.size(); i++) {
 		const GardenMediaServer::Snapshot &s = snapshots[i];
@@ -452,6 +376,7 @@ void MediaRendererRD::_upload_instances() {
 		g.detail_offset[2] = float(detail_offset.z);
 		g.detail_offset[3] = s.detail_core;
 		g.medium = s.medium.to_gpu();
+		pending_resolve_hashes[i] = compute_static_resolve_hash(g);
 		gpu[i] = g;
 	}
 	if (_ensure_buffer(instance_buffer, instance_capacity, gpu.size(), sizeof(InstanceGPU), "Garden Media Instances") && gpu.size() > 0) {
@@ -462,10 +387,17 @@ void MediaRendererRD::_upload_instances() {
 void MediaRendererRD::_resolve() {
 	RenderingDevice *rd = RD::get_singleton();
 	LocalVector<uint32_t> jobs;
+	LocalVector<uint32_t> resolved_static_indices;
 	for (uint32_t i = 0; i < allocations.size(); i++) {
 		const Allocation &a = allocations[i];
 		if (!a.fits) {
 			continue;
+		}
+		if (snapshots[i].source != GardenMediaServer::SOURCE_SPLAT) {
+			if (a.static_resolved && a.static_resolve_hash == pending_resolve_hashes[i]) {
+				continue;
+			}
+			resolved_static_indices.push_back(i);
 		}
 		uint32_t count = uint32_t(a.bricks.x) * uint32_t(a.bricks.y) * uint32_t(a.bricks.z);
 		for (uint32_t j = 0; j < count; j++) {
@@ -507,6 +439,12 @@ void MediaRendererRD::_resolve() {
 	rd->compute_list_dispatch(list, groups_x, groups_y, 1);
 	rd->compute_list_end();
 
+	for (uint32_t k = 0; k < resolved_static_indices.size(); k++) {
+		uint32_t idx = resolved_static_indices[k];
+		allocations[idx].static_resolve_hash = pending_resolve_hashes[idx];
+		allocations[idx].static_resolved = true;
+	}
+
 	_clear_splats();
 }
 
@@ -533,8 +471,8 @@ void MediaRendererRD::_refresh(uint64_t p_frame) {
 	if (relayout) {
 		layout_version = version;
 		_layout();
-		if (accum_buffer.is_valid()) {
-			RD::get_singleton()->buffer_clear(accum_buffer, 0, accum_capacity * 4u);
+		if (accum_buffer.is_valid() && accum_used > 0) {
+			RD::get_singleton()->buffer_clear(accum_buffer, 0, accum_used * 4u);
 		}
 		splats_pending = false;
 	}
@@ -625,12 +563,13 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 			continue;
 		}
 		Vector3 nearest = Vector3().clamp(box_view.position, box_view.get_end());
-		candidates.push_back({ nearest.length_squared(), i, box_to_view });
+		candidates.push_back({ nearest.length_squared(), i, box_to_view, box_view });
 	}
 	candidates.sort();
 	LocalVector<ViewInstanceGPU> view_instances;
 	Vector<Plane> frustum = p_view.projection.get_projection_planes(Transform3D());
 	uint32_t max_bricks = 0;
+	uint32_t in_frustum_count = 0;
 	for (uint32_t k = 0; k < candidates.size() && view_instances.size() < settings.max_view_instances; k++) {
 		uint32_t i = candidates[k].index;
 		max_bricks = MAX(max_bricks, uint32_t(allocations[i].bricks.x) * uint32_t(allocations[i].bricks.y) * uint32_t(allocations[i].bricks.z));
@@ -644,10 +583,13 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		v.extent[1] = float(s.bounds.size.y);
 		v.extent[2] = float(s.bounds.size.z);
 		v.extent[3] = float(i);
-		AABB box_view = box_to_view.xform(AABB(Vector3(), s.bounds.size));
+		const AABB &box_view = candidates[k].box_view;
 		bool in_frustum = true;
 		for (int plane = Projection::PLANE_LEFT; in_frustum && plane <= Projection::PLANE_BOTTOM && plane < frustum.size(); plane++) {
 			in_frustum = !frustum[plane].is_point_over(box_view.get_support(-frustum[plane].normal));
+		}
+		if (in_frustum) {
+			in_frustum_count++;
 		}
 		v.flags[0] = in_frustum ? VIEW_IN_FRUSTUM : 0u;
 		Vector3 bound_centre = box_view.get_center();
@@ -659,6 +601,15 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	}
 	server->report_drawn(view_instances.size(), p_view.frame);
 	if (view_instances.is_empty()) {
+		return;
+	}
+	RendererRD::RayScene *ray_scene = RendererRD::RayScene::get_singleton();
+	bool lamp_rays = settings.lamp_rays > 0 && p_view.lamp_buffer.is_valid() && p_view.lamp_exclude_buffer.is_valid() && p_view.omni_count + p_view.spot_count > 0 && ray_scene != nullptr && ray_scene->is_ready();
+	bool lamp_hardware = lamp_rays && ray_scene->uses_hardware();
+	if (lamp_rays) {
+		lamp_rays = _ensure_lamp_rays(lamp_hardware);
+	}
+	if (in_frustum_count == 0 && !lamp_rays) {
 		return;
 	}
 	uint32_t visible = view_instances.size();
@@ -744,12 +695,6 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	params.ambient_sky[2] = p_view.sky_border.x;
 	params.ambient_sky[3] = p_view.sky_border.y;
 	_store_rows(Transform3D(p_view.world_to_sky, Vector3()), params.sky_basis);
-	RendererRD::RayScene *ray_scene = RendererRD::RayScene::get_singleton();
-	bool lamp_rays = settings.lamp_rays > 0 && p_view.lamp_buffer.is_valid() && p_view.lamp_exclude_buffer.is_valid() && p_view.omni_count + p_view.spot_count > 0 && ray_scene != nullptr && ray_scene->is_ready();
-	bool lamp_hardware = lamp_rays && ray_scene->uses_hardware();
-	if (lamp_rays) {
-		lamp_rays = _ensure_lamp_rays(lamp_hardware);
-	}
 	params.lamp_rays = lamp_rays ? settings.lamp_rays : 0u;
 	params.lamp_ray_samples = settings.lamp_ray_samples;
 	params.lamp_ray_budget = settings.lamp_ray_budget;
@@ -761,7 +706,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	RID low_transmittance;
 	uint32_t downscale = settings.march_downscale;
 	Size2i low_size(Math::division_round_up(uint32_t(p_view.size.x), downscale), Math::division_round_up(uint32_t(p_view.size.y), downscale));
-	if (downscale > 1u && p_view.render_buffers.is_valid()) {
+	if (in_frustum_count > 0 && downscale > 1u && p_view.render_buffers.is_valid()) {
 		Ref<RenderSceneBuffersRD> rb = p_view.render_buffers;
 		const StringName context = SNAME("garden_media");
 		const StringName light_name = SNAME("march_low_light");
@@ -922,6 +867,10 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		rd->compute_list_dispatch(ray_list, CLAMP(max_bricks, 1u, 65535u), visible, 1);
 		rd->compute_list_end();
 		RD::get_singleton()->draw_command_end_label();
+	}
+
+	if (in_frustum_count == 0) {
+		return;
 	}
 
 	if (ms_grid && settings.multi_scatter_grid_split) {
