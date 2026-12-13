@@ -598,7 +598,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME, false);
+	if (vulkan_omm_setting_enabled()) {
+		_register_requested_device_extension(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME, false);
+	}
 	_register_requested_device_extension(VK_KHR_SPIRV_1_4_EXTENSION_NAME, false);
 
 	// We don't actually use this extension, but some runtime components on some platforms
@@ -1528,13 +1530,8 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &position_fetch_features;
 	}
 
-	VkPhysicalDeviceOpacityMicromapFeaturesEXT opacity_micromap_features = {};
-	if (opacity_micromap_support) {
-		opacity_micromap_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT;
-		opacity_micromap_features.pNext = create_info_next;
-		opacity_micromap_features.micromap = VK_TRUE;
-		create_info_next = &opacity_micromap_features;
-	}
+	VulkanOmmDeviceFeatures omm_device_features;
+	vulkan_omm_chain_device_features(opacity_micromap_support, omm_device_features, create_info_next);
 
 	VkPhysicalDeviceVulkan11Features vulkan_1_1_features = {};
 	VkPhysicalDevice16BitStorageFeaturesKHR storage_features = {};
@@ -6454,8 +6451,6 @@ RDD::AccelerationStructureID RenderingDeviceDriverVulkan::blas_create(VectorView
 
 	accel_info->geometries.resize(p_geometries.size());
 	accel_info->range_infos.resize(p_geometries.size());
-	accel_info->omm.omm_infos.resize(p_geometries.size());
-	accel_info->omm.omm_usages.resize(p_geometries.size());
 
 	thread_local LocalVector<uint32_t> max_primitive_counts;
 	max_primitive_counts.resize(p_geometries.size());
