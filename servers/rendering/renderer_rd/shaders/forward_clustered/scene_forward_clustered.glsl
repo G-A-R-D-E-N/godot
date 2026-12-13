@@ -1032,6 +1032,10 @@ layout(location = 0) out vec4 normal_roughness_output_buffer;
 #ifdef MODE_RENDER_VOXEL_GI
 layout(location = 1) out uvec2 voxel_gi_buffer;
 #endif
+#ifdef MODE_RENDER_PT_SIGNALS
+layout(location = 1) out vec4 pt_albedo_metallic_output_buffer;
+layout(location = 2) out vec4 pt_specular_f0_output_buffer;
+#endif
 
 #endif //MODE_RENDER_NORMAL
 #else // RENDER DEPTH
@@ -4011,6 +4015,14 @@ void fragment_shader(in SceneData scene_data) {
 		voxel_gi_buffer.x = 0xFF;
 		voxel_gi_buffer.y = 0xFF;
 	}
+#endif
+
+#ifdef MODE_RENDER_PT_SIGNALS
+	vec3 pt_albedo = clamp(albedo, vec3(0.0), vec3(1.0));
+	float pt_metallic = clamp(metallic, 0.0, 1.0);
+	pt_albedo_metallic_output_buffer = vec4(pt_albedo, pt_metallic);
+	vec3 pt_f0 = mix(vec3(0.16 * specular * specular), pt_albedo, pt_metallic);
+	pt_specular_f0_output_buffer = vec4(clamp(pt_f0, vec3(0.0), vec3(1.0)), clamp(roughness, 0.0, 1.0));
 #endif
 
 #endif //MODE_RENDER_NORMAL_ROUGHNESS

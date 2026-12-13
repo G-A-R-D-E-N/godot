@@ -166,6 +166,11 @@ bool PtSignals::_allocate_textures(const Size2i &p_size) {
 	diffuse_albedo = rd->texture_create(rgba_fmt, RD::TextureView());
 	specular_f0_rough = rd->texture_create(rgba_fmt, RD::TextureView());
 
+	RD::TextureFormat gbuf_fmt = rgba_fmt;
+	gbuf_fmt.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT;
+	gbuf_albedo_metallic = rd->texture_create(gbuf_fmt, RD::TextureView());
+	gbuf_specular_f0 = rd->texture_create(gbuf_fmt, RD::TextureView());
+
 	RD::TextureFormat mv_fmt;
 	mv_fmt.width = uint32_t(p_size.width);
 	mv_fmt.height = uint32_t(p_size.height);
@@ -173,7 +178,7 @@ bool PtSignals::_allocate_textures(const Size2i &p_size) {
 	mv_fmt.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
 	specular_mv = rd->texture_create(mv_fmt, RD::TextureView());
 
-	if (diffuse_albedo.is_null() || specular_f0_rough.is_null() || specular_mv.is_null()) {
+	if (diffuse_albedo.is_null() || specular_f0_rough.is_null() || specular_mv.is_null() || gbuf_albedo_metallic.is_null() || gbuf_specular_f0.is_null()) {
 		release_textures();
 		return false;
 	}
@@ -211,7 +216,9 @@ RID PtSignals::_build_demod_uniform_set(RD *p_rd, const DemodPackInputs &p_input
 	ubo.inv_size[1] = 1.0f / float(allocated_size.height);
 	ubo.width = uint32_t(allocated_size.width);
 	ubo.height = uint32_t(allocated_size.height);
+	const bool has_gbuf = p_inputs.gbuf_albedo_metallic_texture.is_valid() && p_inputs.gbuf_specular_f0_texture.is_valid();
 	ubo.has_reactive = p_inputs.reactive_texture.is_valid() ? 1u : 0u;
+	ubo.has_material_gbuffer = has_gbuf ? 1u : 0u;
 	p_rd->buffer_update(demod_params_ubo, 0, sizeof(DemodPackParamsUbo), &ubo);
 
 	Vector<RD::Uniform> uniforms;
@@ -223,6 +230,8 @@ RID PtSignals::_build_demod_uniform_set(RD *p_rd, const DemodPackInputs &p_input
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, diffuse_albedo));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, specular_f0_rough));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 7, demod_params_ubo));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, has_gbuf ? p_inputs.gbuf_albedo_metallic_texture : p_inputs.color_texture));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, has_gbuf ? p_inputs.gbuf_specular_f0_texture : p_inputs.color_texture));
 
 	RID shader_rid = demod_shader->version_get_shader(demod_version, 0);
 	return p_rd->uniform_set_create(uniforms, shader_rid, 0);
@@ -325,10 +334,18 @@ void PtSignals::release_textures() {
 		if (specular_mv.is_valid()) {
 			rd->free_rid(specular_mv);
 		}
+		if (gbuf_albedo_metallic.is_valid()) {
+			rd->free_rid(gbuf_albedo_metallic);
+		}
+		if (gbuf_specular_f0.is_valid()) {
+			rd->free_rid(gbuf_specular_f0);
+		}
 	}
 	diffuse_albedo = RID();
 	specular_f0_rough = RID();
 	specular_mv = RID();
+	gbuf_albedo_metallic = RID();
+	gbuf_specular_f0 = RID();
 	allocated_size = Size2i();
 }
 

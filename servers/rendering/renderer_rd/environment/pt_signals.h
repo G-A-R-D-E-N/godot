@@ -47,6 +47,8 @@ public:
 		RID normal_roughness_texture;
 		RID color_texture;
 		RID reactive_texture;
+		RID gbuf_albedo_metallic_texture;
+		RID gbuf_specular_f0_texture;
 	};
 
 	struct SpecularMvInputs {
@@ -72,6 +74,8 @@ public:
 	RID get_diffuse_albedo() const { return diffuse_albedo; }
 	RID get_specular_f0_rough() const { return specular_f0_rough; }
 	RID get_specular_mv() const { return specular_mv; }
+	RID get_gbuf_albedo_metallic() const { return gbuf_albedo_metallic; }
+	RID get_gbuf_specular_f0() const { return gbuf_specular_f0; }
 
 private:
 	struct DemodPackParamsUbo {
@@ -79,7 +83,7 @@ private:
 		uint32_t width;
 		uint32_t height;
 		uint32_t has_reactive;
-		uint32_t pad0;
+		uint32_t has_material_gbuffer;
 		uint32_t pad1;
 		uint32_t pad2;
 	};
@@ -105,6 +109,8 @@ private:
 	RID diffuse_albedo;
 	RID specular_f0_rough;
 	RID specular_mv;
+	RID gbuf_albedo_metallic;
+	RID gbuf_specular_f0;
 	RID dummy_hit_distance;
 	RID dummy_reactive;
 	RID nearest_sampler;

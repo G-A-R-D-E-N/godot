@@ -48,15 +48,17 @@ void main() {
 	vec3 view_pos = view_h.xyz / view_h.w;
 	vec3 world_pos = (params.inv_view * vec4(view_pos, 1.0)).xyz;
 	vec3 cam_pos = params.inv_view[3].xyz;
+	vec3 cam_fwd = normalize(-params.inv_view[2].xyz);
 	vec3 to_hit = world_pos - cam_pos;
 	float primary_dist = length(to_hit);
-	vec3 view_dir = primary_dist > 1e-5 ? (to_hit / primary_dist) : vec3(0.0, 0.0, -1.0);
+	bool is_ortho = abs(params.inv_proj[2][3]) < 1e-6;
+	vec3 view_dir = is_ortho ? cam_fwd : (primary_dist > 1e-5 ? (to_hit / primary_dist) : cam_fwd);
 
 	float hit_dist = 0.0;
 	if (params.has_hit_distance != 0u) {
 		float raw_hd = textureLod(sampler2D(hit_distance_tex, nearest_sampler), uv, 0.0).r;
 		if (!isnan(raw_hd) && !isinf(raw_hd) && raw_hd > 0.0) {
-			hit_dist = min(raw_hd, 512.0);
+			hit_dist = (raw_hd >= 0.996) ? 512.0 : min(2.0 * raw_hd / max(1.0 - raw_hd, 1e-4), 512.0);
 		}
 	}
 

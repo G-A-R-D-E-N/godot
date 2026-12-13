@@ -133,7 +133,8 @@ public:
 		enum DepthFrameBufferType {
 			DEPTH_FB,
 			DEPTH_FB_ROUGHNESS,
-			DEPTH_FB_ROUGHNESS_VOXELGI
+			DEPTH_FB_ROUGHNESS_VOXELGI,
+			DEPTH_FB_ROUGHNESS_PT_SIGNALS
 		};
 
 		RID render_sdfgi_uniform_set;
@@ -229,6 +230,7 @@ private:
 		PASS_MODE_DEPTH,
 		PASS_MODE_DEPTH_NORMAL_ROUGHNESS,
 		PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI,
+		PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS,
 		PASS_MODE_DEPTH_MATERIAL,
 		PASS_MODE_SDF,
 		PASS_MODE_BACK_DEPTH,
@@ -734,6 +736,7 @@ private:
 				uint32_t use_shadow_dual_paraboloid : 1;
 				uint32_t used_source_combos : 6;
 				uint32_t use_sss_radius : 1;
+				uint32_t use_pt_signals : 1;
 			};
 		};
 	};

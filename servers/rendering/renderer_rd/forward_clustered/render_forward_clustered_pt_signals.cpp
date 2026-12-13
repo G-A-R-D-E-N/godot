@@ -59,6 +59,10 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 	if (rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
 		demod.reactive_texture = rb->get_internal_texture_reactive(0);
 	}
+	if (rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && rb->get_view_count() == 1 && !rb_data->has_voxelgi()) {
+		demod.gbuf_albedo_metallic_texture = rb_data->pt_signals.get_gbuf_albedo_metallic();
+		demod.gbuf_specular_f0_texture = rb_data->pt_signals.get_gbuf_specular_f0();
+	}
 
 	Projection correction;
 	correction.set_depth_correction(true, true, false);

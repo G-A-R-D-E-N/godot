@@ -19,11 +19,14 @@ layout(set = 0, binding = 7, std140) uniform PtDemodPackParams {
 	uint width;
 	uint height;
 	uint has_reactive;
-	uint pad0;
+	uint has_material_gbuffer;
 	uint pad1;
 	uint pad2;
 }
 params;
+
+layout(set = 0, binding = 8) uniform texture2D gbuf_albedo_metallic_tex;
+layout(set = 0, binding = 9) uniform texture2D gbuf_specular_f0_tex;
 
 void main() {
 	uvec2 gid = gl_GlobalInvocationID.xy;
@@ -55,14 +58,24 @@ void main() {
 	}
 	roughness = clamp(roughness / (127.0 / 255.0), 0.0, 1.0);
 
-	vec3 color = textureLod(sampler2D(color_tex, nearest_sampler), uv, 0.0).rgb;
-	if (any(isnan(color)) || any(isinf(color))) {
-		color = vec3(0.5);
+	vec3 albedo;
+	vec3 f0;
+	if (params.has_material_gbuffer != 0u) {
+		vec4 am = textureLod(sampler2D(gbuf_albedo_metallic_tex, nearest_sampler), uv, 0.0);
+		vec4 sf = textureLod(sampler2D(gbuf_specular_f0_tex, nearest_sampler), uv, 0.0);
+		float metallic = clamp(am.a, 0.0, 1.0);
+		albedo = clamp(am.rgb * (1.0 - metallic), vec3(0.0), vec3(1.0));
+		f0 = clamp(sf.rgb, vec3(0.0), vec3(1.0));
+	} else {
+		vec3 color = textureLod(sampler2D(color_tex, nearest_sampler), uv, 0.0).rgb;
+		if (any(isnan(color)) || any(isinf(color))) {
+			color = vec3(0.5);
+		}
+		color = max(color, vec3(0.0));
+		float peak = max(color.r, max(color.g, color.b));
+		albedo = clamp(color / (1.0 + peak), vec3(0.03), vec3(1.0));
+		f0 = mix(vec3(0.04), clamp(albedo, vec3(0.04), vec3(1.0)), clamp((1.0 - roughness) * 0.25, 0.0, 0.25));
 	}
-	color = max(color, vec3(0.0));
-	float peak = max(color.r, max(color.g, color.b));
-	vec3 albedo = clamp(color / (1.0 + peak), vec3(0.03), vec3(1.0));
-	vec3 f0 = mix(vec3(0.04), clamp(albedo, vec3(0.04), vec3(1.0)), clamp((1.0 - roughness) * 0.25, 0.0, 0.25));
 
 	imageStore(out_diffuse_albedo, px, vec4(albedo, reactive));
 	imageStore(out_specular_f0_rough, px, vec4(f0, roughness));
