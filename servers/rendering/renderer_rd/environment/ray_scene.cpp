@@ -78,6 +78,7 @@ static bool _alpha_texture_live(RID p_texture) {
 
 RayScene::RayScene() {
 	singleton = this;
+	_init_budget_settings();
 	alpha_enabled = GLOBAL_GET("rendering/global_illumination/ray_scene/alpha_test");
 	alpha_store.set_liveness(&_alpha_texture_live);
 	RD::TextureFormat emission_format;
@@ -985,62 +986,6 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 	}
 	_ensure_buffer(triangle_emitter_buffer, triangle_emitter_capacity, triangle_emitters.size(), sizeof(TriangleEmitter), "Ray Scene Triangle Emitters");
 	RD::get_singleton()->buffer_update(triangle_emitter_buffer, 0, triangle_emitters.size() * sizeof(TriangleEmitter), triangle_emitters.ptr());
-}
-
-void RayScene::_assemble(const LocalVector<RID> &p_meshes) {
-	blas_nodes.clear();
-	triangles.clear();
-	assembled_meshes.clear();
-	LocalVector<MeshEntry *> unique;
-	uint32_t node_total = 0;
-	uint32_t triangle_total = 0;
-	for (const RID &rid : p_meshes) {
-		MeshEntry *mesh = meshes.getptr(rid);
-		if (!mesh || assembled_meshes.has(rid)) {
-			continue;
-		}
-		assembled_meshes.insert(rid);
-		unique.push_back(mesh);
-		node_total += mesh->nodes.size();
-		triangle_total += mesh->bvh_triangles.size();
-	}
-	blas_nodes.reserve(node_total);
-	triangles.reserve(triangle_total);
-	LocalVector<TriangleUv> triangle_uvs;
-	triangle_uvs.reserve(triangle_total);
-	for (MeshEntry *mesh : unique) {
-		mesh->node_offset = blas_nodes.size();
-		mesh->triangle_offset = triangles.size();
-		for (const Node &source : mesh->nodes) {
-			Node node = source;
-			node.left_first += node.count ? mesh->triangle_offset : mesh->node_offset;
-			blas_nodes.push_back(node);
-		}
-		for (const Triangle &triangle : mesh->bvh_triangles) {
-			triangles.push_back(triangle);
-		}
-		for (uint32_t i = 0; i < mesh->bvh_triangles.size(); i++) {
-			triangle_uvs.push_back(i < mesh->bvh_uvs.size() ? mesh->bvh_uvs[i] : TriangleUv());
-		}
-	}
-	if (blas_nodes.is_empty()) {
-		LocalVector<BuildPrimitive> no_primitives;
-		build_bvh(no_primitives, BLAS_LEAF_SIZE, BLAS_MAX_DEPTH, blas_nodes);
-	}
-	if (triangles.is_empty()) {
-		triangles.push_back(Triangle());
-	}
-	_ensure_buffer(blas_node_buffer, blas_node_capacity, blas_nodes.size(), sizeof(Node), "Ray Scene BLAS Nodes");
-	_ensure_buffer(triangle_buffer, triangle_capacity, triangles.size(), sizeof(Triangle), "Ray Scene Triangles");
-	RD::get_singleton()->buffer_update(blas_node_buffer, 0, blas_nodes.size() * sizeof(Node), blas_nodes.ptr());
-	RD::get_singleton()->buffer_update(triangle_buffer, 0, triangles.size() * sizeof(Triangle), triangles.ptr());
-	if (triangle_uvs.is_empty()) {
-		triangle_uvs.push_back(TriangleUv());
-	}
-	_ensure_buffer(triangle_uv_buffer, triangle_uv_capacity, triangle_uvs.size(), sizeof(TriangleUv), "Ray Scene Triangle UVs");
-	RD::get_singleton()->buffer_update(triangle_uv_buffer, 0, triangle_uvs.size() * sizeof(TriangleUv), triangle_uvs.ptr());
-	_hw_assembled();
-	assembly_dirty = false;
 }
 
 static bool _param_color(const Variant &p_value, Color &r_color) {
@@ -2301,46 +2246,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	LocalVector<SkinnedCandidate> skinned_candidates;
 
 	LocalVector<RID> referenced;
-	bool need_assembly = assembly_dirty || blas_node_buffer.is_null();
-	for (uint32_t i = 0; i < sorted_instances.size(); i++) {
-		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(sorted_instances[i]);
-		if (!geometry->data || geometry->data->base_type != RSE::INSTANCE_MESH) {
-			continue;
-		}
-		const bool skeletal = geometry->data->skeleton.is_valid();
-		real_t skinned_distance2 = 0.0;
-		if (skeletal) {
-			if (skinned_cap == 0 || geometry->mesh_instance.is_null() || geometry->data->cast_shadows == RSE::SHADOW_CASTING_SETTING_OFF) {
-				continue;
-			}
-			skinned_distance2 = geometry->transform.origin.distance_squared_to(p_camera_position);
-			if (skinned_distance2 > skinned_reach2) {
-				continue;
-			}
-		}
-		MeshEntry *mesh = meshes.getptr(geometry->data->base);
-		if (!mesh) {
-			mesh = _capture_mesh(geometry->data->base);
-		}
-		if (!mesh || mesh->triangle_surface.is_empty() || (skeletal && !mesh->skinned)) {
-			continue;
-		}
-		if (!mesh->built) {
-			_build_blas(*mesh);
-			need_assembly = true;
-		}
-		if (!assembled_meshes.has(geometry->data->base)) {
-			need_assembly = true;
-		}
-		referenced.push_back(geometry->data->base);
-		if (skeletal) {
-			SkinnedCandidate candidate;
-			candidate.distance = skinned_distance2;
-			candidate.geometry = sorted_instances[i];
-			candidate.skeleton = geometry->data->skeleton;
-			skinned_candidates.push_back(candidate);
-		}
-	}
+	const bool need_assembly = _prepare_referenced_meshes(p_camera_position, skinned_cap, skinned_reach2, referenced, skinned_candidates);
 	skinned_candidates.sort();
 	HashSet<RID> skinned_characters;
 	MeshStorage *skin_storage = MeshStorage::get_singleton();
@@ -2678,11 +2584,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		print_line(vformat("Ray scene additive skip: %s, %d materials skipped.", skip_additive ? "on" : "off", additive_skipped));
 	}
 
-	if (materials.is_empty()) {
-		materials.push_back(Material());
-	}
-	_ensure_buffer(material_buffer, material_capacity, materials.size(), sizeof(Material), "Ray Scene Materials");
-	RD::get_singleton()->buffer_update(material_buffer, 0, materials.size() * sizeof(Material), materials.ptr());
+	_upload_materials_if_changed();
 
 	const bool physical_units = RendererSceneRenderRD::get_singleton()->is_using_physical_light_units();
 	const float exposure = p_camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) : 1.0f;

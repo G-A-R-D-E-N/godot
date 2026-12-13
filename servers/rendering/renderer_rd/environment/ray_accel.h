@@ -57,10 +57,12 @@ public:
 		uint32_t max_instances = 262144;
 		uint32_t blas_per_frame = 64;
 		uint32_t blas_triangles_per_frame = 2000000;
+		uint32_t blas_budget_us = 2000;
 		bool release_build_data = true;
 		bool compact = true;
 		uint32_t skinned_rebuild_interval = 30;
 		uint32_t skinned_refit_interval = 2;
+		uint32_t skinned_rebuilds_per_frame = 4;
 	};
 
 	struct InstanceRecord {
@@ -101,6 +103,7 @@ public:
 		uint64_t skinned_soup_bytes = 0;
 		uint64_t skinned_storage_bytes = 0;
 		uint32_t blas_built_frame = 0;
+		uint64_t blas_frame_us = 0;
 		uint32_t blas_deferred_frame = 0;
 		uint32_t blas_freed_frame = 0;
 		uint32_t triangles_built_frame = 0;
