@@ -7510,11 +7510,11 @@ void RenderingDevice::compute_list_end() {
 
 #ifndef DISABLE_DEPRECATED
 void RenderingDevice::barrier(BitField<BarrierMask> p_from, BitField<BarrierMask> p_to) {
-	WARN_PRINT("Deprecated. Barriers are automatically inserted by RenderingDevice.");
+	WARN_PRINT_ONCE("Deprecated. Barriers are automatically inserted by RenderingDevice.");
 }
 
 void RenderingDevice::full_barrier() {
-	WARN_PRINT("Deprecated. Barriers are automatically inserted by RenderingDevice.");
+	WARN_PRINT_ONCE("Deprecated. Barriers are automatically inserted by RenderingDevice.");
 }
 #endif
 
