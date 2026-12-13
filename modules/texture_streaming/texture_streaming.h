@@ -558,7 +558,6 @@ private:
 		}
 	}
 
-	void _texture_configure_streaming_impl(RID p_rid, RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod, int p_max_lod, const Callable &p_reload_callable);
 	void _texture_update_impl(RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod);
 	void _texture_remove_impl(CompletionVoid *p_completion, RID p_rid);
 

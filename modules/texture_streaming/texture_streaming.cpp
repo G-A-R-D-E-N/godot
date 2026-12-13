@@ -134,17 +134,6 @@ RID TextureStreaming::texture_configure_streaming(RID p_texture, Image::Format p
 	ERR_FAIL_COND_V(p_height == 0, RID());
 	ERR_FAIL_COND_V(!p_reload_callable.is_valid(), RID());
 
-	RID rid = streaming_info_owner.allocate_rid();
-	if (feedback_buffer_thread.is_started()) {
-		command_queue.push_internal("_texture_configure_streaming_impl", this, &TextureStreaming::_texture_configure_streaming_impl,
-				rid, p_texture, p_format, p_width, p_height, p_min_lod, p_max_lod, p_reload_callable);
-	} else {
-		_texture_configure_streaming_impl(rid, p_texture, p_format, p_width, p_height, p_min_lod, p_max_lod, p_reload_callable);
-	}
-	return rid;
-}
-
-void TextureStreaming::_texture_configure_streaming_impl(RID p_rid, RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod, int p_max_lod, const Callable &p_reload_callable) {
 	print_verbose(vformat("TextureStreaming: Configuring streaming for texture RID(%d) size(%dx%d) format(%d) min_lod(%d) max_lod(%d)",
 			p_texture.get_id(), p_width, p_height, int(p_format), p_min_lod, p_max_lod));
 
@@ -160,9 +149,9 @@ void TextureStreaming::_texture_configure_streaming_impl(RID p_rid, RID p_textur
 	state.pending_reload_mip.store(INVALID_MIP, std::memory_order_relaxed);
 	state.requested_tick_msec = 0;
 
-	streaming_info_owner.initialize_rid(p_rid, state);
-
-	RS::get_singleton()->texture_2d_attach_streaming_state(p_texture, p_rid);
+	RID rid = streaming_info_owner.make_rid(state);
+	RS::get_singleton()->texture_2d_attach_streaming_state(p_texture, rid);
+	return rid;
 }
 
 void TextureStreaming::texture_remove(RID p_rid) {
