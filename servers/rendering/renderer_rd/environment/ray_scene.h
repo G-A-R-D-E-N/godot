@@ -743,6 +743,7 @@ private:
 	void _hw_assembled();
 	void _hw_mesh_removed(RID p_mesh);
 	void _hw_free();
+	void _hw_log_stats() const;
 	bool _hw_ready() const;
 
 public:

@@ -3382,15 +3382,11 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 				const bool is_inactive_particle = (shadow_base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(idata.base_rid);
 				if (!is_inactive_particle && VIS_CHECK) {
 					const InstanceBounds &sb = cull_data.scenario->instance_aabbs[i];
-					const float max_dim = MAX(sb.bounds[3] - sb.bounds[0], MAX(sb.bounds[4] - sb.bounds[1], sb.bounds[5] - sb.bounds[2]));
 					for (uint32_t j = 0; j < cull_data.cull->shadow_count; j++) {
 						if (!(LAYER_CHECK & cull_data.cull->shadows[j].caster_mask)) {
 							continue;
 						}
 						for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
-							if ((k >= 2 && max_dim < 0.35f) || (k == 1 && max_dim < 0.12f)) {
-								continue;
-							}
 							if (light_culler->cull_directional_light(sb, j, k) && IN_FRUSTUM(cull_data.cull->shadows[j].cascades[k].frustum)) {
 								cull_result.directional_shadows[j].cascade_geometry_instances[k].push_back(idata.instance_geometry);
 								mesh_visible = true;

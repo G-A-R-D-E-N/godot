@@ -141,6 +141,12 @@ void RayScene::_backend_tick() {
 	print_line(hardware ? "Ray scene backend: hardware." : "Ray scene backend: software.");
 }
 
+void RayScene::_hw_log_stats() const {
+	if (accel) {
+		print_line(accel->get_text());
+	}
+}
+
 void RayScene::_hw_free() {
 	if (accel) {
 		memdelete(accel);

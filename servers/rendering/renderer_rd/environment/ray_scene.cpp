@@ -38,7 +38,6 @@
 #include "servers/rendering/renderer_rd/environment/ddgi.h"
 #include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
-#include "servers/rendering/renderer_rd/environment/ray_accel.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -1460,9 +1459,7 @@ void RayScene::_print_tlas_rebuilds(bool p_final) {
 	reported_tlas_rebuilds = tlas_rebuilds;
 	reported_hw_tlas_builds = hw_tlas_builds;
 	print_line(vformat("RAYSCENE_TLAS rebuilds %d hw_builds %d%s", tlas_rebuilds, hw_tlas_builds, p_final ? " final" : ""));
-	if (accel) {
-		print_line(accel->get_text());
-	}
+	_hw_log_stats();
 }
 
 uint32_t RayScene::shadow_cast_flags(RSE::ShadowCastingSetting p_setting, bool p_occluder) {
