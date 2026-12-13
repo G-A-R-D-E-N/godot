@@ -106,6 +106,7 @@ Patches:
 - `0004-clang-warning-exclude.patch` ([GH-111346](https://github.com/godotengine/godot/pull/111346))
 - `0005-unused-typedef.patch` ([GH-111445](https://github.com/godotengine/godot/pull/111445))
 - `0006-explicit-includes.patch` ([GH-111767](https://github.com/godotengine/godot/pull/111767))
+- `0007-unused-value.patch` ([GH-125561](https://github.com/godotengine/godot/pull/125561))
 
 
 ## brotli
@@ -268,7 +269,7 @@ relevant files from the latest Embree release and apply patches automatically.
 ## enet
 
 - Upstream: https://github.com/lsalzman/enet
-- Version: 1.3.18 (2662c0de09e36f2a2030ccc2c528a3e4c9e8138a, 2024)
+- Version: git (5a9c537fd464b3c6d3c55e1d3bd47588faf71b42, 2026)
 - License: MIT
 
 Files extracted from upstream source:
@@ -918,7 +919,7 @@ Collection of single-file libraries used in Godot components.
   * Modifications: Added implementation through `qoa.c`.
 - `r128.{c,h}`
   * Upstream: https://github.com/fahickman/r128
-  * Version: 1.6.2 (69ba68f1ea666c9136cf56e0105b0cbbe9cd1534, 2026)
+  * Version: 1.6.3 (ce167b04a5935846181f7f4fc31a961561b18a79, 2026)
   * License: Public Domain or Unlicense
   * Modifications: Added implementation through `r128.c`.
   * Patches:
@@ -1413,6 +1414,10 @@ Files extracted from upstream source:
 
 - `source/xatlas/xatlas.{cpp,h}`
 - `LICENSE`
+
+Patches:
+
+- `0001-missing-stdlib-include.patch` ([GH-126238](https://github.com/godotengine/godot/pull/126238))
 
 
 ## zlib

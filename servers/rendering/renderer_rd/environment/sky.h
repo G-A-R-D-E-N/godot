@@ -343,6 +343,7 @@ public:
 		uint64_t prev_material_version = 0;
 		LocalVector<SkyDirectionalLightData> prev_lights;
 		Vector3 prev_position;
+		Basis prev_orientation;
 		float prev_time;
 		float prev_fog_aerial_perspective = 0.0;
 		Color prev_fog_light_color;
