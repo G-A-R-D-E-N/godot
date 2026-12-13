@@ -34,7 +34,6 @@
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
-#include "core/templates/safe_refcount.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_types.h"
 
@@ -88,20 +87,21 @@ private:
 		Vector<bool> group_lazy;
 
 		struct LazyPrecompileSlot {
+			Version *version = nullptr;
 			int variant = -1;
 			RID placeholder;
 			RID shader;
 			bool failed = false;
-			SafeFlag done;
+			WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
 		};
 
 		Vector<Vector<uint8_t>> variant_data;
 		Vector<RID> variants;
 		Vector<bool> variant_compiled;
 		Vector<bool> variant_failed;
-		WorkerThreadPool::GroupID lazy_precompile_task = 0;
 		LazyPrecompileSlot *lazy_precompile_slots = nullptr;
 		uint32_t lazy_precompile_slot_count = 0;
+		uint32_t lazy_precompile_pending = 0;
 
 		bool valid;
 		bool creation_group_failed = false;
@@ -137,7 +137,8 @@ private:
 	void _compile_single_variant(Version *p_version, int p_variant);
 	void _lazy_precompile_start(Version *p_version);
 	void _lazy_precompile_end(Version *p_version);
-	void _compile_lazy_precompile_slot(uint32_t p_index, Version *p_version);
+	void _commit_lazy_precompile_slot(Version *p_version, Version::LazyPrecompileSlot &p_slot);
+	void _compile_lazy_precompile_slot(Version::LazyPrecompileSlot *p_slot);
 	bool per_variant_lazy = false;
 	Mutex lazy_precompile_mutex;
 	LocalVector<int> lazy_precompile_variants;
@@ -247,7 +248,7 @@ public:
 		MutexLock lock(*version->mutex);
 
 		if (per_variant_lazy) {
-			if (likely(!version->dirty && version->valid && version->lazy_precompile_task == 0 && version->variant_compiled.size() > p_variant && version->variant_compiled[p_variant])) {
+			if (likely(!version->dirty && version->valid && version->variant_compiled.size() > p_variant && version->variant_compiled[p_variant])) {
 				return !version->variant_failed[p_variant] ? version->variants[p_variant] : RID();
 			}
 			return _version_get_lazy_shader(version, p_variant);
