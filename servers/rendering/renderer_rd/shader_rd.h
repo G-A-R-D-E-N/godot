@@ -88,6 +88,8 @@ private:
 
 		Vector<Vector<uint8_t>> variant_data;
 		Vector<RID> variants;
+		Vector<bool> variant_compiled;
+		Vector<bool> variant_failed;
 
 		bool valid;
 		bool creation_group_failed = false;
@@ -110,6 +112,17 @@ private:
 	void _compile_version_end(Version *p_version, int p_group);
 	void _compile_ensure_finished(Version *p_version);
 	void _allocate_placeholders(Version *p_version, int p_group);
+	void _initialize_lazy_version(Version *p_version);
+	void _prepare_version(Version *p_version);
+	RID _version_get_lazy_shader(Version *p_version, int p_variant);
+	String _get_single_variant_cache_relative_path(Version *p_version, int p_group, int p_variant, const String &p_api_name) const;
+	bool _try_load_single_variant_cache_file(Version *p_version, int p_variant, const String &p_path);
+	bool _try_load_single_variant_cache(Version *p_version, int p_variant, const String &p_rel_path);
+	bool _try_load_variant_from_group_cache_file(Version *p_version, int p_group, int p_variant, const String &p_path);
+	bool _try_load_variant_from_group_cache(Version *p_version, int p_group, int p_variant, const String &p_api_name);
+	void _save_single_variant_cache(const String &p_rel_path, const Vector<uint8_t> &p_shader_data) const;
+	void _compile_single_variant(Version *p_version, int p_variant);
+	bool per_variant_lazy = false;
 
 	RID_Owner<Version, true> version_owner;
 	Mutex versions_mutex;
@@ -150,6 +163,9 @@ private:
 
 	static inline ShaderVersionPairSet shader_versions_embedded_set;
 	static inline Mutex shader_versions_embedded_set_mutex;
+
+	static constexpr const char *shader_file_header = "GDSC";
+	static constexpr uint32_t cache_file_version = 4;
 
 	static String shader_cache_user_dir;
 	static String shader_cache_res_dir;
@@ -211,15 +227,15 @@ public:
 
 		MutexLock lock(*version->mutex);
 
-		if (version->dirty) {
-			_initialize_version(version);
-			for (int i = 0; i < group_enabled.size(); i++) {
-				if (!group_enabled[i]) {
-					_allocate_placeholders(version, i);
-					continue;
-				}
-				_compile_version_start(version, i);
+		if (per_variant_lazy) {
+			if (likely(!version->dirty && version->valid && version->variant_compiled.size() > p_variant && version->variant_compiled[p_variant])) {
+				return !version->variant_failed[p_variant] ? version->variants[p_variant] : RID();
 			}
+			return _version_get_lazy_shader(version, p_variant);
+		}
+
+		if (version->dirty) {
+			_prepare_version(version);
 		}
 
 		uint32_t group = variant_to_group[p_variant];
@@ -237,6 +253,8 @@ public:
 	bool version_is_valid(RID p_version);
 
 	bool version_free(RID p_version);
+
+	void set_per_variant_lazy(bool p_enable) { per_variant_lazy = p_enable; }
 
 	// Enable/disable variants for things that you know won't be used at engine initialization time .
 	void set_variant_enabled(int p_variant, bool p_enabled);

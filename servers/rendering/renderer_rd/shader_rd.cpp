@@ -625,9 +625,6 @@ String ShaderRD::_version_get_sha1(Version *p_version) const {
 	return hash_build.as_string().sha1_text();
 }
 
-static const char *shader_file_header = "GDSC";
-static const uint32_t cache_file_version = 4;
-
 String ShaderRD::_get_cache_file_relative_path(Version *p_version, int p_group, const String &p_api_name) {
 	String sha1 = _version_get_sha1(p_version);
 	return name.path_join(group_sha256[p_group]).path_join(sha1) + "." + p_api_name + ".cache";
@@ -840,14 +837,7 @@ void ShaderRD::_version_set(Version *p_version, const HashMap<String, String> &p
 
 	p_version->dirty = true;
 	if (p_version->initialize_needed) {
-		_initialize_version(p_version);
-		for (int i = 0; i < group_enabled.size(); i++) {
-			if (!group_enabled[i]) {
-				_allocate_placeholders(p_version, i);
-				continue;
-			}
-			_compile_version_start(p_version, i);
-		}
+		_prepare_version(p_version);
 		p_version->initialize_needed = false;
 	}
 }
@@ -908,14 +898,7 @@ bool ShaderRD::version_is_valid(RID p_version) {
 	MutexLock lock(*version->mutex);
 
 	if (version->dirty) {
-		_initialize_version(version);
-		for (int i = 0; i < group_enabled.size(); i++) {
-			if (!group_enabled[i]) {
-				_allocate_placeholders(version, i);
-				continue;
-			}
-			_compile_version_start(version, i);
-		}
+		_prepare_version(version);
 	}
 
 	_compile_ensure_finished(version);
@@ -976,6 +959,9 @@ void ShaderRD::enable_group(int p_group) {
 	}
 
 	group_enabled.write[p_group] = true;
+	if (per_variant_lazy) {
+		return;
+	}
 
 	// Compile all versions again to include the new group.
 	for (const RID &version_rid : version_owner.get_owned_list()) {
