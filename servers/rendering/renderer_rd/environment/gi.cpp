@@ -3732,10 +3732,8 @@ void GI::init(SkyRD *p_sky) {
 			Group group = vrs ? GROUP_VRS : GROUP_NORMAL;
 			bool default_enabled = vrs == 0;
 			variants.push_back(ShaderRD::VariantDefine(group, vrs_base + "\n#define USE_VOXEL_GI_INSTANCES\n", default_enabled)); // MODE_VOXEL_GI
-			variants.push_back(ShaderRD::VariantDefine(group, vrs_base + "\n#define USE_VOXEL_GI_INSTANCES\n#define SAMPLE_VOXEL_GI_NEAREST\n", default_enabled)); // MODE_VOXEL_GI_WITHOUT_SAMPLER
 			variants.push_back(ShaderRD::VariantDefine(group, vrs_base + "\n#define USE_SDFGI\n", default_enabled)); // MODE_SDFGI
 			variants.push_back(ShaderRD::VariantDefine(group, vrs_base + "\n#define USE_SDFGI\n\n#define USE_VOXEL_GI_INSTANCES\n", default_enabled)); // MODE_COMBINED
-			variants.push_back(ShaderRD::VariantDefine(group, vrs_base + "\n#define USE_SDFGI\n\n#define USE_VOXEL_GI_INSTANCES\n#define SAMPLE_VOXEL_GI_NEAREST\n", default_enabled)); // MODE_COMBINED_WITHOUT_SAMPLER
 			variants.push_back(ShaderRD::VariantDefine(group, vrs_base + "\n#define USE_DDGI\n", default_enabled));
 			variants.push_back(ShaderRD::VariantDefine(group, vrs_base + "\n#define USE_DDGI\n#define USE_SURFELS\n", default_enabled));
 		}
@@ -4108,7 +4106,6 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 		pipeline_specialization |= SHADER_SPECIALIZATION_USE_VRS;
 	}
 
-	bool without_sampler = RD::get_singleton()->sampler_is_format_supported_for_filter(RD::DATA_FORMAT_R8G8_UINT, RD::SAMPLER_FILTER_LINEAR);
 	Ref<DDGI::Volume> ddgi_volume;
 	if (p_render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
 		ddgi_volume = p_render_buffers->get_custom_data(RB_SCOPE_DDGI);
@@ -4125,11 +4122,11 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 	} else if (ddgi_volume.is_valid()) {
 		mode = MODE_DDGI;
 	} else if (use_sdfgi && use_voxel_gi_instances) {
-		mode = without_sampler ? MODE_COMBINED_WITHOUT_SAMPLER : MODE_COMBINED;
+		mode = MODE_COMBINED;
 	} else if (use_sdfgi) {
 		mode = MODE_SDFGI;
 	} else {
-		mode = without_sampler ? MODE_VOXEL_GI_WITHOUT_SAMPLER : MODE_VOXEL_GI;
+		mode = MODE_VOXEL_GI;
 	}
 
 	for (uint32_t v = 0; v < p_view_count; v++) {
