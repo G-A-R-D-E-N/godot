@@ -35,6 +35,14 @@
 
 #include <drivers/vulkan/godot_vulkan.h>
 
+struct VulkanOmmDeviceFeatures {
+	VkPhysicalDeviceSynchronization2FeaturesKHR sync_2 = {};
+	VkPhysicalDeviceOpacityMicromapFeaturesEXT omm = {};
+};
+
+bool vulkan_omm_setting_enabled();
+void vulkan_omm_chain_device_features(bool p_supported, VulkanOmmDeviceFeatures &r_features, void *&r_next);
+
 struct VulkanMicromapFunctions {
 	PFN_vkCreateMicromapEXT CreateMicromapEXT = nullptr;
 	PFN_vkDestroyMicromapEXT DestroyMicromapEXT = nullptr;

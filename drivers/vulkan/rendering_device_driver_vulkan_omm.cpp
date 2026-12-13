@@ -28,7 +28,28 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "core/config/project_settings.h"
 #include "drivers/vulkan/rendering_device_driver_vulkan.h"
+
+bool vulkan_omm_setting_enabled() {
+	const ProjectSettings *ps = ProjectSettings::get_singleton();
+	return ps != nullptr && ps->has_setting("rendering/global_illumination/ray_scene/hardware_omm") && bool(ps->get("rendering/global_illumination/ray_scene/hardware_omm"));
+}
+
+void vulkan_omm_chain_device_features(bool p_supported, VulkanOmmDeviceFeatures &r_features, void *&r_next) {
+	if (!p_supported) {
+		return;
+	}
+	r_features.sync_2 = {};
+	r_features.sync_2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES_KHR;
+	r_features.sync_2.pNext = r_next;
+	r_features.sync_2.synchronization2 = VK_TRUE;
+	r_features.omm = {};
+	r_features.omm.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT;
+	r_features.omm.pNext = &r_features.sync_2;
+	r_features.omm.micromap = VK_TRUE;
+	r_next = &r_features.omm;
+}
 
 #if VULKAN_RAYTRACING_ENABLED
 static VkDeviceAddress _omm_align_up_address(VkDeviceAddress p_address, VkDeviceAddress p_alignment) {
@@ -58,6 +79,10 @@ void RenderingDeviceDriverVulkan::_attach_blas_opacity_micromap(AccelerationStru
 #if VULKAN_RAYTRACING_ENABLED
 	if (!opacity_micromap_support || p_geometry.opacity_micromap == MicromapID()) {
 		return;
+	}
+	if (p_accel_info->omm.omm_infos.is_empty()) {
+		p_accel_info->omm.omm_infos.resize(p_accel_info->geometries.size());
+		p_accel_info->omm.omm_usages.resize(p_accel_info->geometries.size());
 	}
 	MicromapInfo *omm = (MicromapInfo *)p_geometry.opacity_micromap.id;
 	VkAccelerationStructureTrianglesOpacityMicromapEXT &vk_omm = p_accel_info->omm.omm_infos[p_geometry_index];
