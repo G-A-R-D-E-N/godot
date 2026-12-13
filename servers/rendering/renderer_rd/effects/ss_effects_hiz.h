@@ -36,6 +36,12 @@
 namespace RendererRD {
 
 struct DepthPyramidCacheEntry {
+	enum Scope : uint8_t {
+		SCOPE_NONE,
+		SCOPE_SSR,
+		SCOPE_SSGI,
+	};
+
 	uint64_t frame = UINT64_MAX;
 	uintptr_t buffers_ptr = 0;
 	uint32_t view_count = 0;
@@ -45,6 +51,7 @@ struct DepthPyramidCacheEntry {
 	uint32_t mipmaps = 0;
 	bool half_size = false;
 	bool valid = false;
+	Scope scope = SCOPE_NONE;
 
 	bool matches(const DepthPyramidCacheEntry &p_other) const {
 		return valid &&

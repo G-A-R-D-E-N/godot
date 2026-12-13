@@ -61,7 +61,7 @@ DirectShadows::Settings DirectShadows::get_project_settings() {
 	settings.block_resolve = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/block_resolve");
 	settings.half_resampled = GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/trace_resolution_resampled") == 1;
 	settings.half_miss_unshadowed = GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/half_res_miss") == 1;
-	settings.half_donor_plane = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/half_res_donor_plane");
+	settings.half_donor_plane = GLOBAL_GET_CACHED(float, "rendering/global_illumination/direct/half_res_donor_plane");
 	settings.second_pass = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/filter_second_pass");
 	settings.emitter_shorten = GLOBAL_GET_CACHED(float, "rendering/global_illumination/direct/emitter_ray_shorten");
 	settings.emitter_skip_instance = GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/emitter_skip_instance");

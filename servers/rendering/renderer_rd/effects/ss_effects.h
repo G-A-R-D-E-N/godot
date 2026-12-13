@@ -278,6 +278,7 @@ public:
 		bool stochastic = false;
 		uint32_t rays = 1;
 		uint32_t history_index = 0;
+		StringName hiz_scope;
 	};
 
 	struct SSRTemporalData {

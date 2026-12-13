@@ -320,7 +320,6 @@ bool ProjectSettings::_set(const StringName &p_name, const Variant &p_value) {
 				custom_features.insert(custom_feature_array[i]);
 			}
 
-			_version++;
 			_queue_changed(p_name);
 			return true;
 		}
@@ -378,7 +377,6 @@ bool ProjectSettings::_set(const StringName &p_name, const Variant &p_value) {
 		}
 	}
 
-	_version++;
 	_queue_changed(p_name);
 	return true;
 }
@@ -556,6 +554,7 @@ void ProjectSettings::_get_property_list(List<PropertyInfo> *p_list) const {
 }
 
 void ProjectSettings::_queue_changed(const StringName &p_name) {
+	_version++;
 	changed_settings.insert(p_name);
 
 	if (!MessageQueue::get_singleton() || MessageQueue::get_singleton()->get_max_buffer_usage() == 0) {

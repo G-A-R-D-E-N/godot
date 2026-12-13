@@ -49,9 +49,17 @@ TEST_CASE("[SSEffects] DepthPyramidCacheEntry matches identical same-frame pyram
 	cached.mipmaps = 10;
 	cached.half_size = true;
 	cached.valid = true;
+	cached.scope = RendererRD::DepthPyramidCacheEntry::SCOPE_SSGI;
 
 	RendererRD::DepthPyramidCacheEntry wanted = cached;
+	wanted.scope = RendererRD::DepthPyramidCacheEntry::SCOPE_SSR;
 	CHECK(cached.matches(wanted));
+	CHECK(cached.scope == RendererRD::DepthPyramidCacheEntry::SCOPE_SSGI);
+
+	cached.scope = RendererRD::DepthPyramidCacheEntry::SCOPE_SSR;
+	wanted.scope = RendererRD::DepthPyramidCacheEntry::SCOPE_SSGI;
+	CHECK(cached.matches(wanted));
+	CHECK(cached.scope == RendererRD::DepthPyramidCacheEntry::SCOPE_SSR);
 
 	RendererRD::DepthPyramidCacheEntry wrong_frame = wanted;
 	wrong_frame.frame = 43;

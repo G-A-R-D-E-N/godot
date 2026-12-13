@@ -44,16 +44,38 @@ namespace {
 
 static DepthPyramidCacheEntry s_last_hiz_pyramid;
 
-static bool _can_reuse_ssr_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, const DepthPyramidCacheEntry &p_wanted) {
-	if (!s_last_hiz_pyramid.matches(p_wanted)) {
+static DepthPyramidCacheEntry::Scope _scope_from_context(const StringName &p_context) {
+	if (p_context == RB_SCOPE_SSR) {
+		return DepthPyramidCacheEntry::SCOPE_SSR;
+	}
+	if (p_context == RB_SCOPE_SSGI) {
+		return DepthPyramidCacheEntry::SCOPE_SSGI;
+	}
+	return DepthPyramidCacheEntry::SCOPE_NONE;
+}
+
+static StringName _context_from_scope(DepthPyramidCacheEntry::Scope p_scope) {
+	if (p_scope == DepthPyramidCacheEntry::SCOPE_SSR) {
+		return RB_SCOPE_SSR;
+	}
+	if (p_scope == DepthPyramidCacheEntry::SCOPE_SSGI) {
+		return RB_SCOPE_SSGI;
+	}
+	return StringName();
+}
+
+static bool _can_reuse_cached_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, const DepthPyramidCacheEntry &p_wanted, StringName &r_context) {
+	if (!s_last_hiz_pyramid.matches(p_wanted) || s_last_hiz_pyramid.scope == DepthPyramidCacheEntry::SCOPE_NONE) {
 		return false;
 	}
-	if (!p_render_buffers->has_texture(RB_SCOPE_SSR, RB_HIZ)) {
+	const StringName cached_context = _context_from_scope(s_last_hiz_pyramid.scope);
+	if (!p_render_buffers->has_texture(cached_context, RB_HIZ)) {
 		return false;
 	}
-	if (p_wanted.half_size && !p_render_buffers->has_texture(RB_SCOPE_SSR, RB_NORMAL_ROUGHNESS)) {
+	if (p_wanted.half_size && !p_render_buffers->has_texture(cached_context, RB_NORMAL_ROUGHNESS)) {
 		return false;
 	}
+	r_context = cached_context;
 	return true;
 }
 
@@ -92,8 +114,10 @@ StringName SSEffects::_build_depth_pyramid(Ref<RenderSceneBuffersRD> p_render_bu
 	wanted.half_size = p_half_size;
 	wanted.valid = true;
 
-	if (p_context == RB_SCOPE_SSGI && wanted.frame != UINT64_MAX && _can_reuse_ssr_pyramid(p_render_buffers, wanted)) {
-		return RB_SCOPE_SSR;
+	const DepthPyramidCacheEntry::Scope req_scope = _scope_from_context(p_context);
+	StringName cached_context;
+	if (req_scope != DepthPyramidCacheEntry::SCOPE_NONE && wanted.frame != UINT64_MAX && _can_reuse_cached_pyramid(p_render_buffers, wanted, cached_context)) {
+		return cached_context;
 	}
 
 	RID nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
@@ -193,7 +217,8 @@ StringName SSEffects::_build_depth_pyramid(Ref<RenderSceneBuffersRD> p_render_bu
 
 	RD::get_singleton()->draw_command_end_label();
 
-	if (p_context == RB_SCOPE_SSR && wanted.frame != UINT64_MAX) {
+	if (req_scope != DepthPyramidCacheEntry::SCOPE_NONE && wanted.frame != UINT64_MAX) {
+		wanted.scope = req_scope;
 		s_last_hiz_pyramid = wanted;
 	}
 	return p_context;
