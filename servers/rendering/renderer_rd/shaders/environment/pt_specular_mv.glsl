@@ -39,7 +39,7 @@ void main() {
 		return;
 	}
 
-	vec4 clip_pos = vec4(uv * 2.0 - 1.0, depth, 1.0);
+	vec4 clip_pos = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
 	vec4 view_h = params.inv_proj * clip_pos;
 	if (abs(view_h.w) < 1e-6) {
 		imageStore(out_specular_mv, px, vec4(0.0));

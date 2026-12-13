@@ -37,7 +37,7 @@
 
 using namespace RendererSceneRenderImplementation;
 
-void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_data) {
+void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_data, bool p_using_ssr) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	if (rb.is_null()) {
 		return;
@@ -72,7 +72,7 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 	RendererRD::PtSignals::SpecularMvInputs mv;
 	mv.depth_texture = depth;
 	mv.normal_roughness_texture = normal_roughness;
-	if (rb->has_texture(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE)) {
+	if (p_using_ssr && rb->has_texture(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE)) {
 		mv.hit_distance_texture = rb->get_texture_slice(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE, 0, 0);
 	}
 	mv.inv_projection = (correction * cur_proj).inverse();
