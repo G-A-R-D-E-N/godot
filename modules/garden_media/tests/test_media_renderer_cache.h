@@ -79,6 +79,6 @@ TEST_CASE("[GardenMedia] compute_static_resolve_hash tracks resolve inputs and i
 	CHECK(MediaRendererRD::compute_static_resolve_hash(reboxed) != h0);
 }
 
-}
+} //namespace TestGardenMediaCache
 
 #endif

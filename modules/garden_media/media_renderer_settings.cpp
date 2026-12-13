@@ -28,9 +28,9 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "modules/garden_media/media_renderer_rd.h"
-
 #include "core/config/project_settings.h"
+
+#include "modules/garden_media/media_renderer_rd.h"
 
 #include <cstring>
 
