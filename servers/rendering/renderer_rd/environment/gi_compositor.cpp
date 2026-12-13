@@ -164,9 +164,9 @@ void GICompositor::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, u
 
 void GICompositor::_run_synthetic(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint32_t p_view_count, const Size2i &p_size, ViewportState *r_state) {
 	SyntheticPushConstant push_constant;
-	push_constant.pattern = uint32_t(CLAMP(int(GLOBAL_GET("rendering/global_illumination/compositor/debug_pattern")), 0, int(GI_COMPOSITOR_SYNTHETIC_PATTERN_COUNT) - 1));
-	push_constant.coverage = float(GLOBAL_GET("rendering/global_illumination/compositor/debug_coverage"));
-	push_constant.radiance = float(GLOBAL_GET("rendering/global_illumination/compositor/debug_radiance"));
+	push_constant.pattern = uint32_t(CLAMP(int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/compositor/debug_pattern")), 0, int(GI_COMPOSITOR_SYNTHETIC_PATTERN_COUNT) - 1));
+	push_constant.coverage = float(GLOBAL_GET_CACHED(float, "rendering/global_illumination/compositor/debug_coverage"));
+	push_constant.radiance = float(GLOBAL_GET_CACHED(float, "rendering/global_illumination/compositor/debug_radiance"));
 	push_constant.pad = 0;
 
 	const RID shader = synthetic_shader.version_get_shader(synthetic_version, 0);

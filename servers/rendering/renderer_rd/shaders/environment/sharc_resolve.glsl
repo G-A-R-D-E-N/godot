@@ -37,10 +37,12 @@ void main() {
 	}
 
 	SharcAccumEntry acc = sharc_accum.entries[idx];
-	sharc_accum.entries[idx].r = 0u;
-	sharc_accum.entries[idx].g = 0u;
-	sharc_accum.entries[idx].b = 0u;
-	sharc_accum.entries[idx].count = 0u;
+	if ((acc.count | acc.r | acc.g | acc.b) != 0u) {
+		sharc_accum.entries[idx].r = 0u;
+		sharc_accum.entries[idx].g = 0u;
+		sharc_accum.entries[idx].b = 0u;
+		sharc_accum.entries[idx].count = 0u;
+	}
 
 	if (params.clear_all != 0u) {
 		sharc_resolved.entries[idx].radiance_samples = vec4(0.0);

@@ -76,13 +76,16 @@ Guide read_guide(ivec2 p_pixel) {
 	return guide_from(imageLoad(guide_image, p_pixel).xy, p_pixel);
 }
 
-float geometry_weight(Guide p_center, Guide p_other) {
+float geometry_weight(Guide p_center, Guide p_other, float p_inv_plane_scale) {
 	if (p_other.depth <= 0.0) {
 		return 0.0;
 	}
+	float facing = dot(p_center.normal, p_other.normal);
+	if (facing <= 0.0) {
+		return 0.0;
+	}
 	float plane = abs(dot(p_center.normal, p_other.position - p_center.position));
-	float depth_weight = exp(-plane / max(0.01 * p_center.depth, 1e-4));
-	float facing = max(dot(p_center.normal, p_other.normal), 0.0);
+	float depth_weight = exp(-plane * p_inv_plane_scale);
 	facing *= facing;
 	facing *= facing;
 	facing *= facing;
@@ -92,12 +95,16 @@ float geometry_weight(Guide p_center, Guide p_other) {
 #ifdef MODE_CLAMP
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (any(greaterThanEqual(pixel, params.size))) {
+		return;
+	}
+	uvec2 center_raw = imageLoad(guide_image, pixel).xy;
 #ifdef QUARTER
-	if (any(greaterThanEqual(pixel, params.size)) || (imageLoad(guide_image, pixel).x & ~3u) == 0u) {
+	if ((center_raw.x & ~3u) == 0u) {
 		return;
 	}
 #else
-	if (any(greaterThanEqual(pixel, params.size)) || imageLoad(guide_image, pixel).x == 0u) {
+	if (center_raw.x == 0u) {
 		return;
 	}
 #endif
@@ -118,7 +125,8 @@ void main() {
 	if (!wanted) {
 		return;
 	}
-	Guide center = read_guide(pixel);
+	Guide center = guide_from(center_raw, pixel);
+	float inv_plane_scale = 1.0 / max(0.01 * center.depth, 1e-4);
 	for (int dy = -CLAMP_RADIUS; dy <= CLAMP_RADIUS; dy++) {
 		for (int dx = -CLAMP_RADIUS; dx <= CLAMP_RADIUS; dx++) {
 			ivec2 at = pixel + ivec2(dx, dy);
@@ -140,7 +148,7 @@ void main() {
 			if (match < 0) {
 				continue;
 			}
-			if ((dx != 0 || dy != 0) && geometry_weight(center, read_guide(at)) < 0.5) {
+			if ((dx != 0 || dy != 0) && geometry_weight(center, read_guide(at), inv_plane_scale) < 0.5) {
 				continue;
 			}
 			rays[match] += 1.0;
@@ -323,15 +331,16 @@ void main() {
 	const int step_size = 2;
 #endif
 	const float kernel[3] = float[3](0.25, 0.5, 0.25);
+	const float inv_plane_scale = 1.0 / max(0.01 * center.depth, 1e-4);
 	float ring_weight[MAX_ENTRIES * 3];
 	for (uint i = 0u; i < own_limit; i++) {
 		if (slots[i] == 0u) {
 			continue;
 		}
-		for (uint r = 0u; r < 3u; r++) {
-			float dist2 = float(r) * float(step_size * step_size);
-			ring_weight[i * 3u + r] = exp(-dist2 * inv_two_sigma[i]);
-		}
+		float r1 = exp(-float(step_size * step_size) * inv_two_sigma[i]);
+		ring_weight[i * 3u + 0u] = 1.0;
+		ring_weight[i * 3u + 1u] = r1;
+		ring_weight[i * 3u + 2u] = r1 * r1;
 	}
 	for (int dy = -1; dy <= 1; dy++) {
 		for (int dx = -1; dx <= 1; dx++) {
@@ -343,7 +352,7 @@ void main() {
 			uint texel = uint(tile_at.y * TILE + tile_at.x);
 			float base = kernel[dx + 1] * kernel[dy + 1];
 			if (dx != 0 || dy != 0) {
-				base *= geometry_weight(center, guide_from(tile_guide[texel], at));
+				base *= geometry_weight(center, guide_from(tile_guide[texel], at), inv_plane_scale);
 				if (base <= 0.0) {
 					continue;
 				}

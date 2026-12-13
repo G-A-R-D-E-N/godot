@@ -336,11 +336,6 @@ void main() {
 
 	vec3 fog_unit_pos = posf * fog_cell_size + fog_cell_size * 0.5; //center of voxels
 
-	uvec2 screen_pos = uvec2(fog_unit_pos.xy * params.screen_size);
-	uvec2 cluster_pos = screen_pos >> params.cluster_shift;
-	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32);
-	//positions in screen are too spread apart, no hopes for optimizing with subgroups
-
 	fog_unit_pos.z = pow(fog_unit_pos.z, params.detail_spread);
 
 	vec3 view_pos;
@@ -374,11 +369,6 @@ void main() {
 
 			fog_unit_pos = posf * fog_cell_size + fog_cell_size * halton_map[params.temporal_frame]; //center of voxels, offset by halton table
 
-			screen_pos = uvec2(fog_unit_pos.xy * params.screen_size);
-			cluster_pos = screen_pos >> params.cluster_shift;
-			cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32);
-			//positions in screen are too spread apart, no hopes for optimizing with subgroups
-
 			fog_unit_pos.z = pow(fog_unit_pos.z, params.detail_spread);
 
 			view_pos.xy = (fog_unit_pos.xy * 2.0 - 1.0) * mix(params.fog_frustum_size_begin, params.fog_frustum_size_end, vec2(fog_unit_pos.z));
@@ -386,6 +376,10 @@ void main() {
 			view_pos.y = -view_pos.y;
 		}
 	}
+
+	uvec2 screen_pos = uvec2(fog_unit_pos.xy * params.screen_size);
+	uvec2 cluster_pos = screen_pos >> params.cluster_shift;
+	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32);
 
 	uint cluster_z = uint(clamp((abs(view_pos.z) / params.z_far) * 32.0, 0.0, 31.0));
 
@@ -412,22 +406,8 @@ void main() {
 #endif
 	total_density = max(0.0, total_density);
 
-#ifdef NO_IMAGE_ATOMICS
-	uint scattering_u = light_only_map[lpos];
-#else
-	uint scattering_u = imageLoad(light_only_map, pos).x;
-#endif
-	vec3 scattering = vec3(scattering_u >> 21, (scattering_u << 11) >> 21, scattering_u % 1024) / vec3(2047.0, 2047.0, 1023.0);
-	scattering += params.base_scattering * params.base_density;
-
-#ifdef NO_IMAGE_ATOMICS
-	uint emission_u = emissive_only_map[lpos];
-#else
-	uint emission_u = imageLoad(emissive_only_map, pos).x;
-#endif
-	vec3 emission = vec3(emission_u >> 21, (emission_u << 11) >> 21, emission_u % 1024) / vec3(511.0, 511.0, 255.0);
-	emission += params.base_emission * params.base_density;
-
+	vec3 scattering;
+	vec3 emission;
 	bool exact_color = false;
 #ifndef NO_IMAGE_ATOMICS
 	exact_color = imageSize(light_only_map).z > params.fog_volume_size.z;
@@ -441,8 +421,25 @@ void main() {
 		float carve = medium > 0.0 ? min(1.0, total_density / medium) : 0.0;
 		scattering = (volume_scattering + params.base_scattering * params.base_density) * carve;
 		emission = (volume_emission + params.base_emission * params.base_density) * carve;
-	}
+	} else
 #endif
+	{
+#ifdef NO_IMAGE_ATOMICS
+		uint scattering_u = light_only_map[lpos];
+#else
+		uint scattering_u = imageLoad(light_only_map, pos).x;
+#endif
+		scattering = vec3(scattering_u >> 21, (scattering_u << 11) >> 21, scattering_u % 1024) / vec3(2047.0, 2047.0, 1023.0);
+		scattering += params.base_scattering * params.base_density;
+
+#ifdef NO_IMAGE_ATOMICS
+		uint emission_u = emissive_only_map[lpos];
+#else
+		uint emission_u = imageLoad(emissive_only_map, pos).x;
+#endif
+		emission = vec3(emission_u >> 21, (emission_u << 11) >> 21, emission_u % 1024) / vec3(511.0, 511.0, 255.0);
+		emission += params.base_emission * params.base_density;
+	}
 
 	float cell_depth_size = abs(view_pos.z - get_depth_at_pos(fog_cell_size.z, pos.z + 1));
 	//compute directional lights

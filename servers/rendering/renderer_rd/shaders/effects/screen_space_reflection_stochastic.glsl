@@ -367,29 +367,31 @@ void main() {
 		float screen_length;
 		bool found = trace_ray(pos, ray_screen_pos, ray_dir, cur_screen_pos, screen_length);
 
-		ivec2 hit_pixel = ivec2(cur_screen_pos.xy * params.screen_size);
-		float hit_depth = texelFetch(source_hiz, hit_pixel, 0).x;
-		float confidence = (found && hit_depth != 0.0 && all(greaterThanEqual(cur_screen_pos.xy, vec2(0.0))) && all(lessThanEqual(cur_screen_pos.xy, vec2(1.0)))) ? 1.0 : 0.0;
+		float hit_depth = 0.0;
+		float confidence = 0.0;
+		vec3 hit_pos = vec3(0.0);
+		if (found && all(greaterThanEqual(cur_screen_pos.xy, vec2(0.0))) && all(lessThanEqual(cur_screen_pos.xy, vec2(1.0))) && !all(lessThan(abs(cur_screen_pos.xy - screen_pos.xy) * params.screen_size, vec2(2.0)))) {
+			ivec2 hit_pixel = ivec2(cur_screen_pos.xy * params.screen_size);
+			hit_depth = texelFetch(source_hiz, hit_pixel, 0).x;
+			if (hit_depth != 0.0) {
+				vec3 hit_normal = normalize(texelFetch(source_normal_roughness, hit_pixel, 0).xyz * 2.0 - 1.0);
+				confidence = smoothstep(0.0, 0.15, dot(hit_normal, -ray_dir));
+				if (confidence > 0.0) {
+					vec3 cur_pos = compute_view_pos(cur_screen_pos);
+					hit_pos = compute_view_pos(vec3(cur_screen_pos.xy, hit_depth));
+					float thickness = 1.0 - smoothstep(0.0, params.depth_tolerance, length(cur_pos - hit_pos));
+					confidence *= thickness * thickness;
 
-		if (all(lessThan(abs(cur_screen_pos.xy - screen_pos.xy) * params.screen_size, vec2(2.0)))) {
-			confidence = 0.0;
+					vec2 border_size = 0.05 * vec2(float(params.screen_size.y) / float(params.screen_size.x), 1.0);
+					vec2 border = smoothstep(vec2(0.0), border_size, cur_screen_pos.xy) * (1.0 - smoothstep(vec2(1.0) - border_size, vec2(1.0), cur_screen_pos.xy));
+					confidence *= border.x * border.y;
+
+					float fade_in = params.curve_fade_in == 0.0 ? 1.0 : pow(clamp(screen_length, 0.0, 1.0), params.curve_fade_in);
+					float fade_out = params.distance_fade == 0.0 ? 1.0 : pow(clamp(1.0 - screen_length, 0.0, 1.0), params.distance_fade);
+					confidence *= fade_in * fade_out;
+				}
+			}
 		}
-
-		vec3 hit_normal = normalize(texelFetch(source_normal_roughness, hit_pixel, 0).xyz * 2.0 - 1.0);
-		confidence *= smoothstep(0.0, 0.15, dot(hit_normal, -ray_dir));
-
-		vec3 cur_pos = compute_view_pos(cur_screen_pos);
-		vec3 hit_pos = compute_view_pos(vec3(cur_screen_pos.xy, hit_depth));
-		float thickness = 1.0 - smoothstep(0.0, params.depth_tolerance, length(cur_pos - hit_pos));
-		confidence *= thickness * thickness;
-
-		vec2 border_size = 0.05 * vec2(float(params.screen_size.y) / float(params.screen_size.x), 1.0);
-		vec2 border = smoothstep(vec2(0.0), border_size, cur_screen_pos.xy) * (1.0 - smoothstep(vec2(1.0) - border_size, vec2(1.0), cur_screen_pos.xy));
-		confidence *= border.x * border.y;
-
-		float fade_in = params.curve_fade_in == 0.0 ? 1.0 : pow(clamp(screen_length, 0.0, 1.0), params.curve_fade_in);
-		float fade_out = params.distance_fade == 0.0 ? 1.0 : pow(clamp(1.0 - screen_length, 0.0, 1.0), params.distance_fade);
-		confidence *= fade_in * fade_out;
 
 		vec4 radiance = vec4(0.0);
 		vec3 hit_vector = ray_dir * MISS_DISTANCE;
@@ -569,8 +571,10 @@ vec4 clip_to_box(vec4 p_box_min, vec4 p_box_max, vec4 p_value) {
 	return largest > 1.0 ? center + offset / largest : p_value;
 }
 
+const float NEIGHBORHOOD_WEIGHTS[5] = float[5](1.0, 0.88692044, 0.61878339, 0.33959553, 0.14660696);
+
 float neighborhood_weight(int p_offset) {
-	return exp(-NEIGHBORHOOD_GAUSSIAN_K * float(p_offset * p_offset) / float((NEIGHBORHOOD_RADIUS + 1) * (NEIGHBORHOOD_RADIUS + 1)));
+	return NEIGHBORHOOD_WEIGHTS[abs(p_offset)];
 }
 
 shared vec4 neighborhood[16][16];
@@ -599,10 +603,11 @@ void main() {
 		vec4 sum2 = vec4(0.0);
 		vec2 noise_sum = vec2(0.0);
 		for (int x = -NEIGHBORHOOD_RADIUS; x <= NEIGHBORHOOD_RADIUS; x++) {
+			float wx = neighborhood_weight(x);
 			vec4 neighbor = neighborhood[row][local_pos.x + NEIGHBORHOOD_RADIUS + x];
-			sum1 += neighbor * neighborhood_weight(x);
-			sum2 += neighbor * neighbor * neighborhood_weight(x);
-			noise_sum += neighborhood_noise[row][local_pos.x + NEIGHBORHOOD_RADIUS + x] * neighborhood_weight(x);
+			sum1 += neighbor * wx;
+			sum2 += neighbor * neighbor * wx;
+			noise_sum += neighborhood_noise[row][local_pos.x + NEIGHBORHOOD_RADIUS + x] * wx;
 		}
 		row_moment1[row][local_pos.x] = sum1;
 		row_moment2[row][local_pos.x] = sum2;
@@ -615,7 +620,7 @@ void main() {
 		return;
 	}
 
-	vec4 current = texelFetch(resolved, pixel_pos, 0);
+	vec4 current = neighborhood[local_pos.y + NEIGHBORHOOD_RADIUS][local_pos.x + NEIGHBORHOOD_RADIUS];
 	float depth = texelFetch(source_depth, pixel_pos, 0).x;
 	if (!params.temporal || !params.history_valid || depth == 0.0) {
 		imageStore(output_color, pixel_pos, current);
@@ -638,10 +643,11 @@ void main() {
 	vec2 noise = vec2(0.0);
 	float moment_weight = 0.0;
 	for (int y = -NEIGHBORHOOD_RADIUS; y <= NEIGHBORHOOD_RADIUS; y++) {
-		moment1 += row_moment1[local_pos.y + NEIGHBORHOOD_RADIUS + y][local_pos.x] * neighborhood_weight(y);
-		moment2 += row_moment2[local_pos.y + NEIGHBORHOOD_RADIUS + y][local_pos.x] * neighborhood_weight(y);
-		noise += row_noise[local_pos.y + NEIGHBORHOOD_RADIUS + y][local_pos.x] * neighborhood_weight(y);
-		moment_weight += neighborhood_weight(y);
+		float wy = neighborhood_weight(y);
+		moment1 += row_moment1[local_pos.y + NEIGHBORHOOD_RADIUS + y][local_pos.x] * wy;
+		moment2 += row_moment2[local_pos.y + NEIGHBORHOOD_RADIUS + y][local_pos.x] * wy;
+		noise += row_noise[local_pos.y + NEIGHBORHOOD_RADIUS + y][local_pos.x] * wy;
+		moment_weight += wy;
 	}
 	moment1 /= moment_weight * moment_weight;
 	moment2 /= moment_weight * moment_weight;

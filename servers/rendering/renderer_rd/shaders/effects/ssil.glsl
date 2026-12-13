@@ -179,8 +179,10 @@ vec3 load_normal(ivec2 p_pos, ivec2 p_offset) {
 float sample_exposure;
 
 #ifdef VALIDATE_SOURCE
+vec2 inv_prev_depth_size;
+
 bool previous_depth_matches(vec2 p_uv, float p_mip_level, float p_expected) {
-	vec2 texel = exp2(clamp(floor(p_mip_level + 0.5), 0.0, float(SSIL_DEPTH_MIP_LEVELS - 1))) / vec2(textureSize(previous_depth_mipmaps, 0).xy);
+	vec2 texel = exp2(clamp(floor(p_mip_level + 0.5), 0.0, float(SSIL_DEPTH_MIP_LEVELS - 1))) * inv_prev_depth_size;
 	vec4 previous = vec4(
 			textureLod(previous_depth_mipmaps, vec3(p_uv + vec2(-0.5, -0.5) * texel, params.pass), p_mip_level).x,
 			textureLod(previous_depth_mipmaps, vec3(p_uv + vec2(0.5, -0.5) * texel, params.pass), p_mip_level).x,
@@ -190,35 +192,33 @@ bool previous_depth_matches(vec2 p_uv, float p_mip_level, float p_expected) {
 }
 #endif
 
-// all vectors in viewspace
-float calculate_pixel_obscurance(vec3 p_pixel_normal, vec3 p_hit_delta, float p_fallof_sq) {
-	float length_sq = dot(p_hit_delta, p_hit_delta);
-	float NdotD = dot(p_pixel_normal, p_hit_delta) / sqrt(length_sq);
-
-	float falloff_mult = max(0.0, length_sq * p_fallof_sq + 1.0);
-
-	return max(0, NdotD - 0.05) * falloff_mult;
-}
-
 void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout float r_obscurance_sum, inout float r_weight_sum, const vec2 p_sampling_uv, const float p_mip_level, const vec3 p_pix_center_pos, vec3 p_pixel_normal, const float p_fallof_sq, const float p_weight_mod) {
-	// get depth at sample
 	float viewspace_sample_z = textureLod(source_depth_mipmaps, vec3(p_sampling_uv, params.pass), p_mip_level).x;
-	vec3 sample_normal = load_normal(ivec2(p_sampling_uv * vec2(params.screen_size)));
 
-	// convert to viewspace
 	vec3 hit_pos = NDC_to_view_space(p_sampling_uv.xy, viewspace_sample_z);
 	vec3 hit_delta = hit_pos - p_pix_center_pos;
 
-	float obscurance = calculate_pixel_obscurance(p_pixel_normal, hit_delta, p_fallof_sq);
 	float weight = 1.0;
-
 	if (p_quality_level >= SSIL_HALOING_REDUCTION_ENABLE_AT_QUALITY_PRESET) {
-		float reduce = max(0, -hit_delta.z);
+		float reduce = max(0.0, -hit_delta.z);
 		reduce = clamp(reduce * params.neg_inv_radius + 2.0, 0.0, 1.0);
 		weight = SSIL_HALOING_REDUCTION_AMOUNT * reduce + (1.0 - SSIL_HALOING_REDUCTION_AMOUNT);
 	}
+	weight *= p_weight_mod;
+	r_weight_sum += weight;
 
-	// Translate sampling_uv to last screen's coordinates
+	float length_sq = dot(hit_delta, hit_delta);
+	float falloff_mult = max(0.0, length_sq * p_fallof_sq + 1.0);
+	if (falloff_mult <= 0.0) {
+		return;
+	}
+	float inv_len = inversesqrt(max(length_sq, 1e-12));
+	float NdotD = dot(p_pixel_normal, hit_delta) * inv_len;
+	float obscurance = max(0.0, NdotD - 0.05) * falloff_mult;
+	if (obscurance <= 0.0) {
+		return;
+	}
+
 #ifdef VALIDATE_SOURCE
 	const vec4 sample_pos = projection_constants.reprojection * vec4(p_sampling_uv * 2.0 - 1.0, params.depth_ndc.x + params.depth_ndc.y / viewspace_sample_z, 1.0);
 #else
@@ -227,19 +227,16 @@ void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout flo
 	vec2 reprojected_sampling_uv = (sample_pos.xy / sample_pos.w) * 0.5 + 0.5;
 #ifdef VALIDATE_SOURCE
 	if (!previous_depth_matches(reprojected_sampling_uv, p_mip_level, sample_pos.w * viewspace_sample_z)) {
-		obscurance = 0.0;
+		return;
 	}
 #endif
 
-	weight *= p_weight_mod;
-
+	vec3 sample_normal = load_normal(ivec2(p_sampling_uv * vec2(params.screen_size)));
 	r_obscurance_sum += obscurance * weight;
 
 	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb * sample_exposure;
-	// Reduce impact of fireflies by tonemapping before averaging: http://graphicrants.blogspot.com/2013/12/tone-mapping.html
 	sample_color /= (1.0 + dot(sample_color, vec3(0.299, 0.587, 0.114)));
-	r_color_sum += sample_color * obscurance * weight * mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, normalize(hit_delta))), params.normal_rejection_amount);
-	r_weight_sum += weight;
+	r_color_sum += sample_color * obscurance * weight * mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, hit_delta) * inv_len), params.normal_rejection_amount);
 }
 
 void SSILTap(const int p_quality_level, inout vec3 r_color_sum, inout float r_obscurance_sum, inout float r_weight_sum, const int p_tap_index, const mat2 p_rot_scale, const vec3 p_pix_center_pos, vec3 p_pixel_normal, const vec2 p_normalized_screen_pos, const float p_mip_offset, const float p_fallof_sq, float p_weight_mod, vec2 p_norm_xy, float p_norm_xy_length) {
@@ -284,6 +281,9 @@ void SSILTap(const int p_quality_level, inout vec3 r_color_sum, inout float r_ob
 
 void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, out float r_weight, const vec2 p_pos, int p_quality_level, bool p_adaptive_base) {
 	sample_exposure = params.exposure / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
+#ifdef VALIDATE_SOURCE
+	inv_prev_depth_size = 1.0 / vec2(textureSize(previous_depth_mipmaps, 0).xy);
+#endif
 	vec2 pos_rounded = trunc(p_pos);
 	uvec2 upos = uvec2(pos_rounded);
 
@@ -355,12 +355,14 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 	const float global_mip_offset = SSIL_DEPTH_MIPS_GLOBAL_OFFSET;
 	float mip_offset = (p_quality_level < SSIL_DEPTH_MIPS_ENABLE_AT_QUALITY_PRESET) ? (0) : (log2(pixel_lookup_radius) + global_mip_offset);
 
-	// Used to tilt the second set of samples so that the disk is effectively rotated by the normal
-	// effective at removing one set of artifacts, but too expensive for lower quality settings
-	vec2 norm_xy = vec2(pixel_normal.x, pixel_normal.y);
-	float norm_xy_length = length(norm_xy);
-	norm_xy /= vec2(norm_xy_length, -norm_xy_length);
-	norm_xy_length *= SSIL_TILT_SAMPLES_AMOUNT;
+	vec2 norm_xy = vec2(0.0);
+	float norm_xy_length = 0.0;
+	if (p_quality_level >= SSIL_TILT_SAMPLES_ENABLE_AT_QUALITY_PRESET) {
+		norm_xy = vec2(pixel_normal.x, pixel_normal.y);
+		norm_xy_length = length(norm_xy);
+		norm_xy /= vec2(norm_xy_length, -norm_xy_length);
+		norm_xy_length *= SSIL_TILT_SAMPLES_AMOUNT;
+	}
 
 	// standard, non-adaptive approach
 	if ((p_quality_level != 3) || p_adaptive_base) {

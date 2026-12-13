@@ -45,30 +45,30 @@ using namespace RendererRD;
 
 DirectShadows::Settings DirectShadows::get_project_settings() {
 	Settings settings;
-	settings.entries = CLAMP(int(GLOBAL_GET("rendering/global_illumination/direct/entries")), 2, 8);
-	settings.rays = CLAMP(int(GLOBAL_GET("rendering/global_illumination/direct/rays_per_pixel")), 1, 2);
-	settings.reference = GLOBAL_GET("rendering/global_illumination/direct/reference");
-	settings.debug_view = MAX(int(GLOBAL_GET("rendering/global_illumination/direct/debug_view")), 0);
-	settings.filter = GLOBAL_GET("rendering/global_illumination/direct/filter");
-	settings.force_one = GLOBAL_GET("rendering/global_illumination/direct/force_factor_one");
-	settings.cold_frames = CLAMP(int(GLOBAL_GET("rendering/global_illumination/direct/debug_cold_frames")), 0, 64);
-	settings.history_cap = MAX(int(GLOBAL_GET("rendering/global_illumination/direct/history_cap")), 0);
-	settings.dynamic_history_cap = MAX(int(GLOBAL_GET("rendering/global_illumination/direct/dynamic_history_cap")), 1);
-	settings.clamp_sigmas = GLOBAL_GET("rendering/global_illumination/direct/clamp_sigmas");
-	settings.kernel_scale = GLOBAL_GET("rendering/global_illumination/direct/filter_kernel_scale");
-	settings.range_sigmas = GLOBAL_GET("rendering/global_illumination/direct/filter_range_sigmas");
-	settings.quarter = int(GLOBAL_GET("rendering/global_illumination/direct/trace_resolution")) == 1;
-	settings.block_resolve = GLOBAL_GET("rendering/global_illumination/direct/block_resolve");
-	settings.half_resampled = int(GLOBAL_GET("rendering/global_illumination/direct/trace_resolution_resampled")) == 1;
-	settings.half_miss_unshadowed = int(GLOBAL_GET("rendering/global_illumination/direct/half_res_miss")) == 1;
-	settings.half_donor_plane = GLOBAL_GET("rendering/global_illumination/direct/half_res_donor_plane");
-	settings.second_pass = GLOBAL_GET("rendering/global_illumination/direct/filter_second_pass");
-	settings.emitter_shorten = GLOBAL_GET("rendering/global_illumination/direct/emitter_ray_shorten");
-	settings.emitter_skip_instance = int(GLOBAL_GET("rendering/global_illumination/direct/emitter_skip_instance"));
+	settings.entries = CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/entries"), 2, 8);
+	settings.rays = CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/rays_per_pixel"), 1, 2);
+	settings.reference = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/reference");
+	settings.debug_view = MAX(GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/debug_view"), 0);
+	settings.filter = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/filter");
+	settings.force_one = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/force_factor_one");
+	settings.cold_frames = CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/debug_cold_frames"), 0, 64);
+	settings.history_cap = MAX(GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/history_cap"), 0);
+	settings.dynamic_history_cap = MAX(GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/dynamic_history_cap"), 1);
+	settings.clamp_sigmas = GLOBAL_GET_CACHED(float, "rendering/global_illumination/direct/clamp_sigmas");
+	settings.kernel_scale = GLOBAL_GET_CACHED(float, "rendering/global_illumination/direct/filter_kernel_scale");
+	settings.range_sigmas = GLOBAL_GET_CACHED(float, "rendering/global_illumination/direct/filter_range_sigmas");
+	settings.quarter = GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/trace_resolution") == 1;
+	settings.block_resolve = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/block_resolve");
+	settings.half_resampled = GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/trace_resolution_resampled") == 1;
+	settings.half_miss_unshadowed = GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/half_res_miss") == 1;
+	settings.half_donor_plane = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/half_res_donor_plane");
+	settings.second_pass = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/filter_second_pass");
+	settings.emitter_shorten = GLOBAL_GET_CACHED(float, "rendering/global_illumination/direct/emitter_ray_shorten");
+	settings.emitter_skip_instance = GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/emitter_skip_instance");
 	static bool direct_settings_printed = false;
 	if (!direct_settings_printed) {
 		direct_settings_printed = true;
-		print_line(vformat("DIRECT_SHADOWS settings: force_factor_one %s half_resampled %s entries %d quarter %s bias %.4f emitter_skip %d alpha_test %s", settings.force_one ? "true" : "false", settings.half_resampled ? "true" : "false", int(settings.entries), settings.quarter ? "true" : "false", settings.emitter_shorten + float(GLOBAL_GET("rendering/global_illumination/direct/ray_bias")), int(settings.emitter_skip_instance), GLOBAL_GET("rendering/global_illumination/ray_scene/alpha_test") ? "true" : "false"));
+		print_line(vformat("DIRECT_SHADOWS settings: force_factor_one %s half_resampled %s entries %d quarter %s bias %.4f emitter_skip %d alpha_test %s", settings.force_one ? "true" : "false", settings.half_resampled ? "true" : "false", int(settings.entries), settings.quarter ? "true" : "false", settings.emitter_shorten + GLOBAL_GET_CACHED(float, "rendering/global_illumination/direct/ray_bias"), int(settings.emitter_skip_instance), GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/alpha_test") ? "true" : "false"));
 	}
 	return settings;
 }
@@ -136,12 +136,14 @@ DirectShadows::DirectShadows() {
 	quarter_valid = quarter_valid && resolve_shader.version_is_valid(resolve_shader_version);
 	if (quarter_valid) {
 		quarter_pipeline[false].create_compute_pipeline(quarter_shader.version_get_shader(quarter_shader_version, 0));
-		quarter_valid = quarter_pipeline[false].get_rid().is_valid();
 		for (int i = QUARTER_CLAMP; i <= QUARTER_FIRST_FINAL; i++) {
 			quarter_filter_pipeline[i].create_compute_pipeline(quarter_filter_shader.version_get_shader(quarter_filter_shader_version, i));
-			quarter_valid = quarter_valid && quarter_filter_pipeline[i].get_rid().is_valid();
 		}
 		resolve_pipeline[false].create_compute_pipeline(resolve_shader.version_get_shader(resolve_shader_version, 0));
+		quarter_valid = quarter_pipeline[false].get_rid().is_valid();
+		for (int i = QUARTER_CLAMP; quarter_valid && i <= QUARTER_FIRST_FINAL; i++) {
+			quarter_valid = quarter_filter_pipeline[i].get_rid().is_valid();
+		}
 		quarter_valid = quarter_valid && resolve_pipeline[false].get_rid().is_valid();
 	}
 	if (!quarter_valid) {
@@ -284,9 +286,13 @@ bool DirectShadows::_ensure_hw() {
 	shader_hw.initialize(_trace_modes(), defines + HW_DEFINES);
 	shader_hw_version = shader_hw.version_create();
 	hw_valid = shader_hw.version_is_valid(shader_hw_version);
-	for (int i = 0; hw_valid && i < TRACE_MAX; i++) {
-		pipeline_hw[i].create_compute_pipeline(shader_hw.version_get_shader(shader_hw_version, i));
-		hw_valid = pipeline_hw[i].get_rid().is_valid();
+	if (hw_valid) {
+		for (int i = 0; i < TRACE_MAX; i++) {
+			pipeline_hw[i].create_compute_pipeline(shader_hw.version_get_shader(shader_hw_version, i));
+		}
+		for (int i = 0; hw_valid && i < TRACE_MAX; i++) {
+			hw_valid = pipeline_hw[i].get_rid().is_valid();
+		}
 	}
 	if (hw_valid) {
 		_ensure_quarter_hw(false);
@@ -343,12 +349,14 @@ bool DirectShadows::_ensure_half() {
 	half_valid = half_valid && half_resolve_shader.version_is_valid(half_resolve_shader_version);
 	if (half_valid) {
 		quarter_pipeline[true].create_compute_pipeline(half_shader.version_get_shader(half_shader_version, 0));
-		half_valid = quarter_pipeline[true].get_rid().is_valid();
 		for (int i = QUARTER_FIRST_FINAL_EXTERNAL; i < QUARTER_MAX; i++) {
 			quarter_filter_pipeline[i].create_compute_pipeline(half_filter_shader.version_get_shader(half_filter_shader_version, i - QUARTER_FIRST_FINAL_EXTERNAL));
-			half_valid = half_valid && quarter_filter_pipeline[i].get_rid().is_valid();
 		}
 		resolve_pipeline[true].create_compute_pipeline(half_resolve_shader.version_get_shader(half_resolve_shader_version, 0));
+		half_valid = quarter_pipeline[true].get_rid().is_valid();
+		for (int i = QUARTER_FIRST_FINAL_EXTERNAL; half_valid && i < QUARTER_MAX; i++) {
+			half_valid = quarter_filter_pipeline[i].get_rid().is_valid();
+		}
 		half_valid = half_valid && resolve_pipeline[true].get_rid().is_valid();
 	}
 	if (!half_valid) {
@@ -532,7 +540,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 		settings.entries = entries;
 	}
 	Ref<ViewportData> viewport = _viewport(p_input.render_buffers);
-	const bool emitter_visibility_traced = emitters && bool(GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/visibility")) && !bool(GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/spatial"));
+	const bool emitter_visibility_traced = emitters && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/resampled/emitters/visibility") && !GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/resampled/emitters/spatial");
 	const bool emitter_gate = !emitters || emitter_visibility_traced;
 	if (external && settings.half_resampled && !emitter_gate && !half_gate_printed) {
 		half_gate_printed = true;
@@ -580,7 +588,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 		params.camera_basis[r * 4 + 2] = float(p_input.camera.basis.rows[r][2]);
 		params.region_half[r] = float(p_input.region_half[r]);
 	}
-	params.bias = float(GLOBAL_GET("rendering/global_illumination/direct/ray_bias")) + settings.emitter_shorten;
+	params.bias = GLOBAL_GET_CACHED(float, "rendering/global_illumination/direct/ray_bias") + settings.emitter_shorten;
 	params.size[0] = viewport->grid.x;
 	params.size[1] = viewport->grid.y;
 	params.full_size[0] = size.x;
@@ -621,7 +629,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	params.world_per_pixel = (quarter ? 4.0f : 2.0f) * Math::abs(float(inverse.columns[1][1])) / float(size.y);
 	constexpr uint32_t rest_arm = 15;
 	constexpr uint32_t rest_print = 31;
-	const bool debug_readback = bool(GLOBAL_GET("rendering/global_illumination/direct/resampled/emitters/debug_reuse_readback"));
+	const bool debug_readback = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/resampled/emitters/debug_reuse_readback");
 	params.count = (viewport->counted ? 1u : 0u) | ((debug_readback && viewport->debug_rest.counting(rest_arm, rest_print)) ? 2u : 0u);
 	const Vector3 ray_anchor = RayScene::get_singleton()->get_anchor();
 	params.anchor[0] = ray_anchor.x;

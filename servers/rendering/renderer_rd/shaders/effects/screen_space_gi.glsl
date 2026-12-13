@@ -650,8 +650,10 @@ vec4 clip_to_box(vec4 p_box_min, vec4 p_box_max, vec4 p_value) {
 	return largest > 1.0 ? center + offset / largest : p_value;
 }
 
+const float NEIGHBORHOOD_WEIGHTS[5] = float[5](1.0, 0.88692044, 0.61878339, 0.33959553, 0.14660696);
+
 float neighborhood_weight(int p_offset) {
-	return exp(-NEIGHBORHOOD_GAUSSIAN_K * float(p_offset * p_offset) / float((NEIGHBORHOOD_RADIUS + 1) * (NEIGHBORHOOD_RADIUS + 1)));
+	return NEIGHBORHOOD_WEIGHTS[abs(p_offset)];
 }
 
 shared vec4 neighborhood[16][16];
@@ -685,27 +687,29 @@ void main() {
 		return;
 	}
 
-	vec3 normal = normalize(texelFetch(source_normal_roughness, pixel_pos, 0).xyz * 2.0 - 1.0);
+	vec3 centre_normal = neighborhood_normal[local_pos.y + NEIGHBORHOOD_RADIUS][local_pos.x + NEIGHBORHOOD_RADIUS];
+	vec3 normal = centre_normal;
 	vec2 uv = (vec2(pixel_pos) + 0.5) / vec2(params.screen_size);
 	bool reactive = texelFetch(resolved_info, pixel_pos, 0).x < 0.0;
 
-	vec3 centre_normal = neighborhood_normal[local_pos.y + NEIGHBORHOOD_RADIUS][local_pos.x + NEIGHBORHOOD_RADIUS];
 	vec4 moment1 = vec4(0.0);
 	vec4 moment2 = vec4(0.0);
 	vec2 noise = vec2(0.0);
 	float moment_weight = 0.0;
 	for (int y = -NEIGHBORHOOD_RADIUS; y <= NEIGHBORHOOD_RADIUS; y++) {
+		float wy = neighborhood_weight(y);
+		int tile_y = local_pos.y + y + NEIGHBORHOOD_RADIUS;
 		for (int x = -NEIGHBORHOOD_RADIUS; x <= NEIGHBORHOOD_RADIUS; x++) {
-			ivec2 tile_pos = local_pos + ivec2(x, y) + NEIGHBORHOOD_RADIUS;
-			float same_surface = clamp(dot(centre_normal, neighborhood_normal[tile_pos.y][tile_pos.x]), 0.0, 1.0);
+			int tile_x = local_pos.x + x + NEIGHBORHOOD_RADIUS;
+			float same_surface = clamp(dot(centre_normal, neighborhood_normal[tile_y][tile_x]), 0.0, 1.0);
 			same_surface *= same_surface;
 			same_surface *= same_surface;
 			same_surface *= same_surface;
-			float weight = neighborhood_weight(x) * neighborhood_weight(y) * same_surface;
-			vec4 neighbor = neighborhood[tile_pos.y][tile_pos.x];
+			float weight = neighborhood_weight(x) * wy * same_surface;
+			vec4 neighbor = neighborhood[tile_y][tile_x];
 			moment1 += neighbor * weight;
 			moment2 += neighbor * neighbor * weight;
-			noise += neighborhood_noise[tile_pos.y][tile_pos.x] * weight;
+			noise += neighborhood_noise[tile_y][tile_x] * weight;
 			moment_weight += weight;
 		}
 	}
