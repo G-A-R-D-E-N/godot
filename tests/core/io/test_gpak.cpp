@@ -760,20 +760,22 @@ TEST_CASE("[SceneTree][Gpak] In-memory add_resource round-trip for Resource, Pac
 
 	const String gpak_path = TestUtils::get_temp_path("gpak_add_resource.gpak");
 
-	// 1. Plain Resource with name and metadata.
+	// 1. Plain Resource with explicit scene_unique_id (for dedup check) and metadata.
 	Ref<Resource> plain_res;
 	plain_res.instantiate();
+	plain_res->set_scene_unique_id("gpak_plain_uid");
 	plain_res->set_name("gpak_test_res");
 	plain_res->set_meta("label", String("in-memory-resource"));
 	plain_res->set_meta("count", int64_t(42));
 	plain_res->set_meta("vec", Vector3(1.5, -2.25, 3.75));
 	plain_res->set_meta("bytes", make_compressible_bytes(512, 19));
 
-	// 2. Resource saved with ResourceSaver::FLAG_COMPRESS (RSCC in-memory wrapper).
+	// 2. Resource saved with ResourceSaver::FLAG_COMPRESS (>256 KiB exercises multi-block RSCC table).
 	Ref<Resource> rscc_res;
 	rscc_res.instantiate();
 	rscc_res->set_name("gpak_test_res_rscc");
-	rscc_res->set_meta("payload", make_compressible_bytes(8192, 91));
+	const PackedByteArray rscc_payload = make_compressible_bytes(300 * 1024, 91);
+	rscc_res->set_meta("payload", rscc_payload);
 
 	// 3. PackedScene with parent/child Node hierarchy.
 	Node *scene_root = memnew(Node);
@@ -814,10 +816,36 @@ TEST_CASE("[SceneTree][Gpak] In-memory add_resource round-trip for Resource, Pac
 		CHECK(writer->open(gpak_path, 0, "user://respack/", false, 1) == OK);
 		CHECK(writer->add_resource("null.res", Ref<Resource>()) == ERR_INVALID_PARAMETER);
 		CHECK(writer->add_resource("../escape.res", plain_res) == ERR_INVALID_PARAMETER);
+		CHECK(writer->add_resource("bad_bundle.res", plain_res, GpakWriter::COMPRESSION_ZSTD, ResourceSaver::FLAG_BUNDLE_RESOURCES) == ERR_UNAVAILABLE);
+		CHECK(writer->add_resource("bad_takeover.res", plain_res, GpakWriter::COMPRESSION_ZSTD, ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS) == ERR_UNAVAILABLE);
+
+		// Root marked _skip_save_ must be rejected rather than writing an empty resource table.
+		Ref<Resource> skipped_root;
+		skipped_root.instantiate();
+		skipped_root->set_meta(SNAME("_skip_save_"), true);
+		CHECK(writer->add_resource("skipped.res", skipped_root) == ERR_INVALID_PARAMETER);
+
+		// Cyclic Array and Dictionary properties must be rejected with ERR_CYCLIC_LINK.
+		Ref<Resource> cyclic_arr_res;
+		cyclic_arr_res.instantiate();
+		Array self_arr;
+		self_arr.push_back(self_arr);
+		cyclic_arr_res->set_meta("cycle", self_arr);
+		CHECK(writer->add_resource("cyclic_arr.res", cyclic_arr_res) == ERR_CYCLIC_LINK);
+		self_arr.clear();
+
+		Ref<Resource> cyclic_dict_res;
+		cyclic_dict_res.instantiate();
+		Dictionary self_dict;
+		self_dict["self"] = self_dict;
+		cyclic_dict_res->set_meta("cycle", self_dict);
+		CHECK(writer->add_resource("cyclic_dict.res", cyclic_dict_res) == ERR_CYCLIC_LINK);
+		self_dict.clear();
 
 		CHECK(writer->add_resource("data/plain.res", plain_res, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
 		CHECK(writer->add_resource("data/plain_dup.res", plain_res, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
 		CHECK(writer->add_resource("data/compressed.res", rscc_res, GpakWriter::COMPRESSION_RAW, ResourceSaver::FLAG_COMPRESS) == OK);
+		CHECK(rscc_res->get_scene_unique_id().is_empty());
 		CHECK(writer->add_resource("scenes/test_scene.scn", packed_scene, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
 		CHECK(writer->add_resource("meshes/tri.mesh", tri_mesh, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
 		CHECK(writer->finish() == OK);
@@ -844,14 +872,21 @@ TEST_CASE("[SceneTree][Gpak] In-memory add_resource round-trip for Resource, Pac
 		CHECK(PackedByteArray(loaded->get_meta("bytes")) == make_compressible_bytes(512, 19));
 	}
 
-	// Verify RSCC FLAG_COMPRESS Resource loadback.
+	// Verify RSCC FLAG_COMPRESS stream header and Resource loadback.
 	{
+		const PackedByteArray rscc_raw = read_all_file_bytes("user://respack/data/compressed.res");
+		REQUIRE(rscc_raw.size() >= 16);
+		CHECK(rscc_raw[0] == 'R');
+		CHECK(rscc_raw[1] == 'S');
+		CHECK(rscc_raw[2] == 'C');
+		CHECK(rscc_raw[3] == 'C');
+
 		Error load_err = OK;
 		Ref<Resource> loaded = ResourceLoader::load("user://respack/data/compressed.res", "", ResourceFormatLoader::CACHE_MODE_IGNORE, &load_err);
 		CHECK(load_err == OK);
 		REQUIRE(loaded.is_valid());
 		CHECK(loaded->get_name() == "gpak_test_res_rscc");
-		CHECK(PackedByteArray(loaded->get_meta("payload")) == make_compressible_bytes(8192, 91));
+		CHECK(PackedByteArray(loaded->get_meta("payload")) == rscc_payload);
 	}
 
 	// Verify PackedScene loadback and instantiation.

@@ -39,7 +39,6 @@
 #include "core/io/resource_format_binary.h"
 #include "core/io/resource_saver.h"
 #include "core/object/script_language.h"
-#include "core/templates/rb_map.h"
 #include "core/version.h"
 #include "scene/property_utils.h"
 
@@ -84,13 +83,8 @@ public:
 		return std::move(buffer);
 	}
 
-	virtual Error open_internal(const String &p_path, int p_mode_flags) override {
-		return ERR_UNAVAILABLE;
-	}
-
-	virtual bool is_open() const override {
-		return file_open;
-	}
+	virtual Error open_internal(const String &p_path, int p_mode_flags) override { return ERR_UNAVAILABLE; }
+	virtual bool is_open() const override { return file_open; }
 
 	virtual void seek(uint64_t p_position) override {
 		if (p_position > static_cast<uint64_t>(SIZE_MAX)) {
@@ -118,17 +112,9 @@ public:
 		seek(target);
 	}
 
-	virtual uint64_t get_position() const override {
-		return pos;
-	}
-
-	virtual uint64_t get_length() const override {
-		return static_cast<uint64_t>(buffer.size());
-	}
-
-	virtual bool eof_reached() const override {
-		return pos >= static_cast<uint64_t>(buffer.size());
-	}
+	virtual uint64_t get_position() const override { return pos; }
+	virtual uint64_t get_length() const override { return static_cast<uint64_t>(buffer.size()); }
+	virtual bool eof_reached() const override { return pos >= static_cast<uint64_t>(buffer.size()); }
 
 	virtual uint64_t get_buffer(uint8_t *p_dst, uint64_t p_length) const override {
 		if (p_length == 0 || p_dst == nullptr) {
@@ -144,9 +130,7 @@ public:
 		return to_read;
 	}
 
-	virtual Error get_error() const override {
-		return last_error;
-	}
+	virtual Error get_error() const override { return last_error; }
 
 	virtual Error resize(int64_t p_length) override {
 		if (p_length < 0 || static_cast<uint64_t>(p_length) > static_cast<uint64_t>(SIZE_MAX)) {
@@ -183,13 +167,8 @@ public:
 		return true;
 	}
 
-	virtual void close() override {
-		file_open = false;
-	}
-
-	virtual bool file_exists(const String &p_name) override {
-		return false;
-	}
+	virtual void close() override { file_open = false; }
+	virtual bool file_exists(const String &p_name) override { return false; }
 
 	virtual uint64_t _get_modified_time(const String &p_file) override { return 0; }
 	virtual uint64_t _get_access_time(const String &p_file) override { return 0; }
@@ -207,24 +186,14 @@ class InMemoryResourceBinarySaver {
 	String res_path;
 
 	bool relative_paths = false;
-	bool bundle_resources = false;
 	bool skip_editor = false;
 	bool big_endian = false;
-	bool takeover_paths = false;
+	Error discovery_error = OK;
+
 	HashSet<Ref<Resource>> resource_set;
-
-	struct NonPersistentKey {
-		Ref<Resource> base;
-		StringName property;
-		bool operator<(const NonPersistentKey &p_key) const {
-			return base == p_key.base ? property < p_key.property : base < p_key.base;
-		}
-	};
-
-	RBMap<NonPersistentKey, Variant> non_persistent_map;
+	HashSet<const void *> active_containers;
 	HashMap<StringName, int> string_map;
 	Vector<StringName> strings;
-
 	HashMap<Ref<Resource>, int> external_resources;
 	List<Ref<Resource>> saved_resources;
 
@@ -238,6 +207,8 @@ class InMemoryResourceBinarySaver {
 		String type;
 		List<Property> properties;
 	};
+
+	List<ResourceData> captured_resources;
 
 	static String _resource_get_class(const Ref<Resource> &p_resource) {
 		Ref<MissingResource> missing_resource = p_resource;
@@ -269,35 +240,40 @@ class InMemoryResourceBinarySaver {
 		return idx;
 	}
 
-	void _find_object_property(const Ref<Resource> &p_res, const PropertyInfo &p_prop) {
-		if ((p_prop.usage & PROPERTY_USAGE_STORAGE) == 0) {
-			return;
+	bool _try_capture_property(const Ref<Resource> &p_res, const Dictionary &p_missing_props, const PropertyInfo &p_prop, Property &r_out) {
+		if (skip_editor && p_prop.name.begins_with("__editor")) {
+			return false;
 		}
-		Variant value = p_res->get(p_prop.name);
-		if ((p_prop.usage & PROPERTY_USAGE_RESOURCE_NOT_PERSISTENT) == 0) {
-			_find_resources(value);
-			return;
+		if (p_prop.name == META_PROPERTY_MISSING_RESOURCES) {
+			return false;
 		}
-		NonPersistentKey npk;
-		npk.base = p_res;
-		npk.property = p_prop.name;
-		non_persistent_map[npk] = value;
+		const bool has_missing = p_missing_props.has(p_prop.name);
+		if ((p_prop.usage & PROPERTY_USAGE_STORAGE) == 0 && !has_missing) {
+			return false;
+		}
 
-		Ref<Resource> sres = value;
-		if (sres.is_valid()) {
-			resource_set.insert(sres);
-			saved_resources.push_back(sres);
-		} else {
-			_find_resources(value);
+		r_out.value = p_res->get(p_prop.name);
+		if (p_prop.type == Variant::OBJECT && has_missing && Ref<Resource>(r_out.value).is_null()) {
+			r_out.value = p_missing_props[p_prop.name];
 		}
+
+		const bool is_script = p_prop.name == CoreStringName(script);
+		Variant default_value = is_script ? Variant() : PropertyUtils::get_property_default_value(p_res.ptr(), p_prop.name);
+		if (default_value.get_type() != Variant::NIL && bool(Variant::evaluate(Variant::OP_EQUAL, r_out.value, default_value))) {
+			return false;
+		}
+
+		r_out.name_idx = _get_string_index(p_prop.name);
+		r_out.pi = p_prop;
+		return true;
 	}
 
 	void _find_object_resources(const Ref<Resource> &p_res, bool p_main) {
-		if (p_res.is_null() || external_resources.has(p_res) || p_res->get_meta(SNAME("_skip_save_"), false)) {
+		if (discovery_error != OK || p_res.is_null() || external_resources.has(p_res) || p_res->get_meta(SNAME("_skip_save_"), false)) {
 			return;
 		}
 
-		if (!p_main && !bundle_resources && !p_res->is_built_in()) {
+		if (!p_main && !p_res->is_built_in()) {
 			if (p_res->get_path() == res_path) {
 				ERR_PRINT(vformat("Circular reference to resource being saved found: '%s' will be null next time it's loaded.", local_path));
 				return;
@@ -312,28 +288,65 @@ class InMemoryResourceBinarySaver {
 		}
 		resource_set.insert(p_res);
 
+		ResourceData rd;
+		rd.type = _resource_get_class(p_res);
+		Dictionary missing_props = p_res->get_meta(META_MISSING_RESOURCES, Dictionary());
 		List<PropertyInfo> property_list;
 		p_res->get_property_list(&property_list);
+
+		// Capture each stored property once so dependency discovery and encoding see identical values.
 		for (const PropertyInfo &prop : property_list) {
-			_find_object_property(p_res, prop);
+			Property p;
+			if (_try_capture_property(p_res, missing_props, prop, p)) {
+				rd.properties.push_back(p);
+			}
 		}
+
+		for (const Property &p : rd.properties) {
+			_find_resources(p.value);
+			if (discovery_error != OK) {
+				return;
+			}
+		}
+
 		saved_resources.push_back(p_res);
+		captured_resources.push_back(std::move(rd));
 	}
 
 	void _find_array_resources(const Array &p_array) {
+		const void *cid = p_array.id();
+		if (active_containers.has(cid)) {
+			discovery_error = ERR_CYCLIC_LINK;
+			return;
+		}
+		active_containers.insert(cid);
 		_find_resources(p_array.get_typed_script());
 		for (const Variant &v : p_array) {
+			if (discovery_error != OK) {
+				break;
+			}
 			_find_resources(v);
 		}
+		active_containers.erase(cid);
 	}
 
 	void _find_dictionary_resources(const Dictionary &p_dict) {
+		const void *cid = p_dict.id();
+		if (active_containers.has(cid)) {
+			discovery_error = ERR_CYCLIC_LINK;
+			return;
+		}
+		active_containers.insert(cid);
 		_find_resources(p_dict.get_typed_key_script());
 		_find_resources(p_dict.get_typed_value_script());
 		for (const KeyValue<Variant, Variant> &kv : p_dict) {
+			if (discovery_error != OK) {
+				break;
+			}
 			_find_resources(kv.key);
 			_find_resources(kv.value);
 		}
+		active_containers.erase(cid);
 	}
 
 	void _find_node_path_resources(const NodePath &p_np) {
@@ -346,6 +359,9 @@ class InMemoryResourceBinarySaver {
 	}
 
 	void _find_resources(const Variant &p_variant, bool p_main = false) {
+		if (discovery_error != OK) {
+			return;
+		}
 		switch (p_variant.get_type()) {
 			case Variant::OBJECT:
 				_find_object_resources(p_variant, p_main);
@@ -361,53 +377,6 @@ class InMemoryResourceBinarySaver {
 				break;
 			default:
 				break;
-		}
-	}
-
-	bool _try_collect_property(const Ref<Resource> &p_res, const Dictionary &p_missing_props, const PropertyInfo &p_prop, Property &r_out) {
-		if (skip_editor && p_prop.name.begins_with("__editor")) {
-			return false;
-		}
-		if (p_prop.name == META_PROPERTY_MISSING_RESOURCES) {
-			return false;
-		}
-		const bool has_missing = p_missing_props.has(p_prop.name);
-		if ((p_prop.usage & PROPERTY_USAGE_STORAGE) == 0 && !has_missing) {
-			return false;
-		}
-
-		r_out.name_idx = _get_string_index(p_prop.name);
-		if (p_prop.usage & PROPERTY_USAGE_RESOURCE_NOT_PERSISTENT) {
-			NonPersistentKey npk{ p_res, p_prop.name };
-			r_out.value = non_persistent_map.has(npk) ? non_persistent_map[npk] : Variant();
-		} else {
-			r_out.value = p_res->get(p_prop.name);
-		}
-
-		if (p_prop.type == Variant::OBJECT && has_missing && Ref<Resource>(r_out.value).is_null()) {
-			r_out.value = p_missing_props[p_prop.name];
-		}
-
-		const bool is_script = p_prop.name == CoreStringName(script);
-		Variant default_value = is_script ? Variant() : PropertyUtils::get_property_default_value(p_res.ptr(), p_prop.name);
-		if (default_value.get_type() != Variant::NIL && bool(Variant::evaluate(Variant::OP_EQUAL, r_out.value, default_value))) {
-			return false;
-		}
-
-		r_out.pi = p_prop;
-		return true;
-	}
-
-	void _collect_resource_properties(const Ref<Resource> &p_res, ResourceData &r_rd) {
-		Dictionary missing_props = p_res->get_meta(META_MISSING_RESOURCES, Dictionary());
-		List<PropertyInfo> property_list;
-		p_res->get_property_list(&property_list);
-
-		for (const PropertyInfo &prop : property_list) {
-			Property p;
-			if (_try_collect_property(p_res, missing_props, prop, p)) {
-				r_rd.properties.push_back(p);
-			}
 		}
 	}
 
@@ -479,63 +448,42 @@ class InMemoryResourceBinarySaver {
 		}
 	}
 
-	void _dedup_scene_unique_ids(HashSet<String> &r_used_unique_ids) {
-		for (Ref<Resource> &r : saved_resources) {
-			if (!r->is_built_in() || r->get_scene_unique_id().is_empty()) {
-				continue;
-			}
-			if (r_used_unique_ids.has(r->get_scene_unique_id())) {
-				r->set_scene_unique_id("");
-			} else {
-				r_used_unique_ids.insert(r->get_scene_unique_id());
-			}
-		}
-	}
-
-	void _ensure_scene_unique_id(Ref<Resource> &p_res, HashSet<String> &r_used_unique_ids) const {
-		if (!p_res->get_scene_unique_id().is_empty()) {
-			return;
+	// Keep all generated scene IDs in serializer-local state so concurrent add_resource never mutates live Resources.
+	String _resolve_local_scene_id(const Ref<Resource> &p_res, HashSet<String> &r_used_unique_ids) const {
+		const String existing = p_res->get_scene_unique_id();
+		if (!existing.is_empty() && !r_used_unique_ids.has(existing)) {
+			r_used_unique_ids.insert(existing);
+			return existing;
 		}
 		String new_id;
 		do {
 			new_id = _resource_get_class(p_res) + "_" + Resource::generate_scene_unique_id();
 		} while (r_used_unique_ids.has(new_id));
-		p_res->set_scene_unique_id(new_id);
 		r_used_unique_ids.insert(new_id);
+		return new_id;
 	}
 
-	void _write_single_internal_resource(const Ref<FileAccess> &r_file, const String &p_path, Ref<Resource> &r_res, HashSet<String> &r_used_unique_ids) const {
-		if (!r_res->is_built_in()) {
-			_save_unicode_string(r_file, r_res->get_path());
-			return;
-		}
-		_ensure_scene_unique_id(r_res, r_used_unique_ids);
-		_save_unicode_string(r_file, "local://" + r_res->get_scene_unique_id());
-		if (takeover_paths) {
-			r_res->set_path(p_path + "::" + r_res->get_scene_unique_id(), true);
-		}
-#ifdef TOOLS_ENABLED
-		r_res->set_edited(false);
-#endif
-	}
-
-	void _write_internal_resources(const Ref<FileAccess> &r_file, const String &p_path, Vector<uint64_t> &r_ofs_pos, HashMap<Ref<Resource>, int> &r_resource_map) {
+	void _write_internal_resources(const Ref<FileAccess> &r_file, Vector<uint64_t> &r_ofs_pos, HashMap<Ref<Resource>, int> &r_resource_map) const {
 		r_file->store_32(static_cast<uint32_t>(saved_resources.size()));
 		HashSet<String> used_unique_ids;
-		_dedup_scene_unique_ids(used_unique_ids);
 
 		int res_index = 0;
-		for (Ref<Resource> &r : saved_resources) {
-			_write_single_internal_resource(r_file, p_path, r, used_unique_ids);
+		for (const Ref<Resource> &r : saved_resources) {
+			if (r->is_built_in()) {
+				const String local_id = _resolve_local_scene_id(r, used_unique_ids);
+				_save_unicode_string(r_file, "local://" + local_id);
+			} else {
+				_save_unicode_string(r_file, r->get_path());
+			}
 			r_ofs_pos.push_back(r_file->get_position());
 			r_file->store_64(0);
 			r_resource_map[r] = res_index++;
 		}
 	}
 
-	void _write_resource_bodies(const Ref<FileAccess> &r_file, const List<ResourceData> &p_resources, HashMap<Ref<Resource>, int> &r_resource_map, const Vector<uint64_t> &p_ofs_pos) {
+	void _write_resource_bodies(const Ref<FileAccess> &r_file, HashMap<Ref<Resource>, int> &r_resource_map, const Vector<uint64_t> &p_ofs_pos) {
 		Vector<uint64_t> ofs_table;
-		for (const ResourceData &rd : p_resources) {
+		for (const ResourceData &rd : captured_resources) {
 			ofs_table.push_back(r_file->get_position());
 			_save_unicode_string(r_file, rd.type);
 			r_file->store_32(static_cast<uint32_t>(rd.properties.size()));
@@ -614,6 +562,10 @@ class InMemoryResourceBinarySaver {
 
 public:
 	Error save(const String &p_path, const Ref<Resource> &p_resource, uint32_t p_flags, std::vector<uint8_t> &r_out) {
+		if ((p_flags & (ResourceSaver::FLAG_BUNDLE_RESOURCES | ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS)) != 0) {
+			return ERR_UNAVAILABLE;
+		}
+
 		Resource::seed_scene_unique_id(p_path.hash());
 
 		Ref<GrowableMemoryFileAccess> mem_file;
@@ -622,30 +574,23 @@ public:
 
 		relative_paths = (p_flags & ResourceSaver::FLAG_RELATIVE_PATHS) != 0;
 		skip_editor = (p_flags & ResourceSaver::FLAG_OMIT_EDITOR_PROPERTIES) != 0;
-		bundle_resources = (p_flags & ResourceSaver::FLAG_BUNDLE_RESOURCES) != 0;
 		big_endian = (p_flags & ResourceSaver::FLAG_SAVE_BIG_ENDIAN) != 0;
-		takeover_paths = (p_flags & ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS) != 0;
 		const bool compress_resource = (p_flags & ResourceSaver::FLAG_COMPRESS) != 0;
-
-		if (!p_path.begins_with("res://")) {
-			takeover_paths = false;
-		}
 
 		local_path = p_path.get_base_dir();
 		res_path = ProjectSettings::get_singleton() ? ProjectSettings::get_singleton()->localize_path(p_path) : p_path;
 
 		_find_resources(p_resource, true);
+		if (discovery_error != OK) {
+			return discovery_error;
+		}
+		if (saved_resources.is_empty() || saved_resources.back()->get() != p_resource) {
+			return ERR_INVALID_PARAMETER;
+		}
 
 		const Error hdr_err = _write_header(f, p_path, p_resource, compress_resource);
 		if (hdr_err != OK) {
 			return hdr_err;
-		}
-
-		List<ResourceData> resources;
-		for (const Ref<Resource> &E : saved_resources) {
-			ResourceData &rd = resources.push_back(ResourceData())->get();
-			rd.type = _resource_get_class(E);
-			_collect_resource_properties(E, rd);
 		}
 
 		f->store_32(static_cast<uint32_t>(strings.size()));
@@ -657,8 +602,8 @@ public:
 
 		Vector<uint64_t> ofs_pos;
 		HashMap<Ref<Resource>, int> resource_map;
-		_write_internal_resources(f, p_path, ofs_pos, resource_map);
-		_write_resource_bodies(f, resources, resource_map, ofs_pos);
+		_write_internal_resources(f, ofs_pos, resource_map);
+		_write_resource_bodies(f, resource_map, ofs_pos);
 
 		f->seek_end();
 		f->store_buffer(reinterpret_cast<const uint8_t *>("RSRC"), 4);
@@ -676,6 +621,16 @@ public:
 	}
 };
 
+static String _normalize_effective_resource_path(const String &p_mount_prefix, const String &p_virtual_path) {
+	String base_prefix = p_mount_prefix;
+	if (base_prefix.is_empty()) {
+		base_prefix = "res://";
+	} else if (!base_prefix.contains("://")) {
+		base_prefix = "res://" + base_prefix.trim_prefix("/");
+	}
+	return base_prefix.ends_with("/") ? (base_prefix + p_virtual_path) : (base_prefix + "/" + p_virtual_path);
+}
+
 } // namespace
 
 Error gpak_serialize_resource_binary_to_memory(const String &p_path, const Ref<Resource> &p_resource, uint32_t p_flags, std::vector<uint8_t> &r_out) {
@@ -692,6 +647,9 @@ Error GpakWriter::add_resource(const String &p_virtual_path, const Ref<Resource>
 	}
 	if (p_mode != COMPRESSION_RAW && p_mode != COMPRESSION_ZSTD) {
 		return ERR_INVALID_PARAMETER;
+	}
+	if ((p_saver_flags & (ResourceSaver::FLAG_BUNDLE_RESOURCES | ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS)) != 0) {
+		return ERR_UNAVAILABLE;
 	}
 
 	const CharString path_utf8 = p_virtual_path.utf8();
@@ -715,20 +673,16 @@ Error GpakWriter::add_resource(const String &p_virtual_path, const Ref<Resource>
 		expected_session = session_id;
 	}
 
-	String effective_path;
-	if (prefix_snapshot.is_empty()) {
-		effective_path = "res://" + p_virtual_path;
-	} else if (prefix_snapshot.ends_with("/")) {
-		effective_path = prefix_snapshot + p_virtual_path;
-	} else {
-		effective_path = prefix_snapshot + "/" + p_virtual_path;
-	}
-
+	const String effective_path = _normalize_effective_resource_path(prefix_snapshot, p_virtual_path);
 	const bool change_path = (p_saver_flags & ResourceSaver::FLAG_CHANGE_PATH) != 0;
 	const String old_path = change_path ? p_resource->get_path() : String();
 	if (change_path) {
 		const String localized = ProjectSettings::get_singleton() ? ProjectSettings::get_singleton()->localize_path(effective_path) : effective_path;
 		p_resource->set_path(localized);
+		if (p_resource->get_path() != localized) {
+			p_resource->set_path(old_path);
+			return ERR_ALREADY_IN_USE;
+		}
 	}
 
 	std::vector<uint8_t> serialized;
@@ -736,6 +690,9 @@ Error GpakWriter::add_resource(const String &p_virtual_path, const Ref<Resource>
 
 	if (change_path) {
 		p_resource->set_path(old_path);
+		if (p_resource->get_path() != old_path) {
+			return save_err != OK ? save_err : ERR_ALREADY_IN_USE;
+		}
 	}
 
 	if (save_err != OK) {
