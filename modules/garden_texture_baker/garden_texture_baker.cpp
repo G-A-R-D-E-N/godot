@@ -160,22 +160,12 @@ int64_t GardenTextureBaker::begin_batch() {
 	return id;
 }
 
-int32_t GardenTextureBaker::enqueue_pack_texture(
-		int64_t p_batch_id,
-		const TypedArray<PackedByteArray> &p_channel_sources,
-		const PackedInt32Array &p_source_dims,
-		const PackedFloat32Array &p_constant_fills,
-		int p_out_width,
-		int p_out_height,
-		BakeFormat p_format,
-		uint32_t p_mip_flags,
-		float p_alpha_coverage_threshold,
-		float p_rdo_lambda,
-		const PackedByteArray &p_normal_for_roughness,
-		int p_normal_width,
-		int p_normal_height) {
-	ERR_FAIL_COND_V(p_out_width <= 0 || p_out_height <= 0, -1);
-	ERR_FAIL_COND_V_MSG(!GardenBaker::is_valid_bake_format(p_format), -1, "Invalid GardenTextureBaker BakeFormat.");
+int32_t GardenTextureBaker::enqueue_pack_texture(int64_t p_batch_id, const Dictionary &p_spec) {
+	const int out_width = int(p_spec.get("out_width", 0));
+	const int out_height = int(p_spec.get("out_height", 0));
+	const int fmt = int(p_spec.get("format", FORMAT_BC7));
+	ERR_FAIL_COND_V(out_width <= 0 || out_height <= 0, -1);
+	ERR_FAIL_COND_V_MSG(!GardenBaker::is_valid_bake_format(fmt), -1, "Invalid GardenTextureBaker BakeFormat.");
 
 	MutexLock lock(state_mutex);
 	BatchState **batch_ptr = batches.getptr(p_batch_id);
@@ -186,35 +176,37 @@ int32_t GardenTextureBaker::enqueue_pack_texture(
 	GardenBaker::BakeJob job;
 	job.job_id = static_cast<int32_t>(batch->jobs.size());
 	job.kind = GardenBaker::JOB_PACK_TEXTURE;
-	job.pack.out_width = p_out_width;
-	job.pack.out_height = p_out_height;
-	job.pack.format = static_cast<GardenBaker::BakeFormat>(p_format);
-	job.pack.mip_flags = p_mip_flags;
-	job.pack.alpha_coverage_threshold = p_alpha_coverage_threshold;
-	job.pack.rdo_lambda = p_rdo_lambda;
-	job.pack.normal_for_roughness = packed_to_vector(p_normal_for_roughness);
-	job.pack.normal_width = p_normal_width;
-	job.pack.normal_height = p_normal_height;
+	job.pack.out_width = out_width;
+	job.pack.out_height = out_height;
+	job.pack.format = static_cast<GardenBaker::BakeFormat>(fmt);
+	job.pack.mip_flags = uint32_t(int64_t(p_spec.get("mip_flags", 0)));
+	job.pack.alpha_coverage_threshold = float(p_spec.get("alpha_coverage_threshold", 0.0f));
+	job.pack.rdo_lambda = float(p_spec.get("rdo_lambda", 0.0f));
+	job.pack.normal_for_roughness = packed_to_vector(p_spec.get("normal_for_roughness", PackedByteArray()));
+	job.pack.normal_width = int(p_spec.get("normal_width", 0));
+	job.pack.normal_height = int(p_spec.get("normal_height", 0));
 
-	const int src_count = p_channel_sources.size();
-	job.pack.channel_sources.resize(src_count);
-	for (int i = 0; i < src_count; i++) {
-		const PackedByteArray arr = p_channel_sources[i];
+	const Array channel_sources = p_spec.get("channel_sources", Array());
+	job.pack.channel_sources.resize(channel_sources.size());
+	for (int i = 0; i < channel_sources.size(); i++) {
+		const PackedByteArray arr = channel_sources[i];
 		job.pack.channel_sources.write[i] = packed_to_vector(arr);
 	}
 
+	const PackedInt32Array source_dims = p_spec.get("source_dims", PackedInt32Array());
+	const PackedFloat32Array constant_fills = p_spec.get("constant_fills", PackedFloat32Array());
 	for (int c = 0; c < 4; c++) {
-		if (c < p_constant_fills.size()) {
-			job.pack.constant_fills[c] = p_constant_fills[c];
+		if (c < constant_fills.size()) {
+			job.pack.constant_fills[c] = constant_fills[c];
 		}
 		const int base = c * 6;
-		if (base + 5 < p_source_dims.size()) {
-			job.pack.channels[c].src_idx = p_source_dims[base + 0];
-			job.pack.channels[c].width = p_source_dims[base + 1];
-			job.pack.channels[c].height = p_source_dims[base + 2];
-			job.pack.channels[c].format = p_source_dims[base + 3];
-			job.pack.channels[c].channel = p_source_dims[base + 4];
-			job.pack.channels[c].invert = p_source_dims[base + 5];
+		if (base + 5 < source_dims.size()) {
+			job.pack.channels[c].src_idx = source_dims[base + 0];
+			job.pack.channels[c].width = source_dims[base + 1];
+			job.pack.channels[c].height = source_dims[base + 2];
+			job.pack.channels[c].format = source_dims[base + 3];
+			job.pack.channels[c].channel = source_dims[base + 4];
+			job.pack.channels[c].invert = source_dims[base + 5];
 		}
 	}
 
@@ -222,20 +214,12 @@ int32_t GardenTextureBaker::enqueue_pack_texture(
 	return job.job_id;
 }
 
-int32_t GardenTextureBaker::enqueue_normal_to_height(
-		int64_t p_batch_id,
-		const PackedByteArray &p_normal_pixels,
-		int p_width,
-		int p_height,
-		int p_bytes_per_pixel,
-		bool p_green_down,
-		int p_max_side,
-		float p_low_cut_fraction,
-		float p_clip_tail,
-		BakeFormat p_output_format,
-		float p_rdo_lambda) {
-	ERR_FAIL_COND_V(p_width <= 0 || p_height <= 0, -1);
-	ERR_FAIL_COND_V_MSG(!GardenBaker::is_valid_bake_format(p_output_format), -1, "Invalid GardenTextureBaker output BakeFormat.");
+int32_t GardenTextureBaker::enqueue_normal_to_height(int64_t p_batch_id, const Dictionary &p_spec) {
+	const int width = int(p_spec.get("width", 0));
+	const int height = int(p_spec.get("height", 0));
+	const int out_fmt = int(p_spec.get("output_format", FORMAT_R16));
+	ERR_FAIL_COND_V(width <= 0 || height <= 0, -1);
+	ERR_FAIL_COND_V_MSG(!GardenBaker::is_valid_bake_format(out_fmt), -1, "Invalid GardenTextureBaker output BakeFormat.");
 
 	MutexLock lock(state_mutex);
 	BatchState **batch_ptr = batches.getptr(p_batch_id);
@@ -246,16 +230,16 @@ int32_t GardenTextureBaker::enqueue_normal_to_height(
 	GardenBaker::BakeJob job;
 	job.job_id = static_cast<int32_t>(batch->jobs.size());
 	job.kind = GardenBaker::JOB_NORMAL_TO_HEIGHT;
-	job.normal_height.normal_pixels = packed_to_vector(p_normal_pixels);
-	job.normal_height.width = p_width;
-	job.normal_height.height = p_height;
-	job.normal_height.bytes_per_pixel = p_bytes_per_pixel;
-	job.normal_height.green_down = p_green_down;
-	job.normal_height.max_side = p_max_side;
-	job.normal_height.low_cut_fraction = p_low_cut_fraction;
-	job.normal_height.clip_tail = p_clip_tail;
-	job.normal_height.output_format = static_cast<GardenBaker::BakeFormat>(p_output_format);
-	job.normal_height.rdo_lambda = p_rdo_lambda;
+	job.normal_height.normal_pixels = packed_to_vector(p_spec.get("normal_pixels", PackedByteArray()));
+	job.normal_height.width = width;
+	job.normal_height.height = height;
+	job.normal_height.bytes_per_pixel = int(p_spec.get("bytes_per_pixel", 4));
+	job.normal_height.green_down = bool(p_spec.get("green_down", true));
+	job.normal_height.max_side = int(p_spec.get("max_side", 1024));
+	job.normal_height.low_cut_fraction = float(p_spec.get("low_cut_fraction", 0.0f));
+	job.normal_height.clip_tail = float(p_spec.get("clip_tail", 0.01f));
+	job.normal_height.output_format = static_cast<GardenBaker::BakeFormat>(out_fmt);
+	job.normal_height.rdo_lambda = float(p_spec.get("rdo_lambda", 0.0f));
 
 	batch->jobs.push_back(job);
 	return job.job_id;
@@ -377,42 +361,8 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_vram_budget_mb", "budget_mb"), &GardenTextureBaker::set_vram_budget_mb);
 
 	ClassDB::bind_method(D_METHOD("begin_batch"), &GardenTextureBaker::begin_batch);
-	ClassDB::bind_method(
-			D_METHOD("enqueue_pack_texture",
-					"batch_id",
-					"channel_sources",
-					"source_dims",
-					"constant_fills",
-					"out_width",
-					"out_height",
-					"format",
-					"mip_flags",
-					"alpha_coverage_threshold",
-					"rdo_lambda",
-					"normal_for_roughness",
-					"normal_width",
-					"normal_height"),
-			&GardenTextureBaker::enqueue_pack_texture,
-			DEFVAL(0.0f),
-			DEFVAL(0.0f),
-			DEFVAL(PackedByteArray()),
-			DEFVAL(0),
-			DEFVAL(0));
-	ClassDB::bind_method(
-			D_METHOD("enqueue_normal_to_height",
-					"batch_id",
-					"normal_pixels",
-					"width",
-					"height",
-					"bytes_per_pixel",
-					"green_down",
-					"max_side",
-					"low_cut_fraction",
-					"clip_tail",
-					"output_format",
-					"rdo_lambda"),
-			&GardenTextureBaker::enqueue_normal_to_height,
-			DEFVAL(0.0f));
+	ClassDB::bind_method(D_METHOD("enqueue_pack_texture", "batch_id", "spec"), &GardenTextureBaker::enqueue_pack_texture);
+	ClassDB::bind_method(D_METHOD("enqueue_normal_to_height", "batch_id", "spec"), &GardenTextureBaker::enqueue_normal_to_height);
 	ClassDB::bind_method(
 			D_METHOD("enqueue_linear_mips_tail",
 					"batch_id",

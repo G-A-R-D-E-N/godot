@@ -39,7 +39,7 @@
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
 #include "core/variant/binder_common.h"
-#include "core/variant/typed_array.h"
+#include "core/variant/dictionary.h"
 
 class GardenTextureBaker : public Object {
 	GDCLASS(GardenTextureBaker, Object);
@@ -114,33 +114,8 @@ public:
 
 	int64_t begin_batch();
 
-	int32_t enqueue_pack_texture(
-			int64_t p_batch_id,
-			const TypedArray<PackedByteArray> &p_channel_sources,
-			const PackedInt32Array &p_source_dims,
-			const PackedFloat32Array &p_constant_fills,
-			int p_out_width,
-			int p_out_height,
-			BakeFormat p_format,
-			uint32_t p_mip_flags,
-			float p_alpha_coverage_threshold = 0.0f,
-			float p_rdo_lambda = 0.0f,
-			const PackedByteArray &p_normal_for_roughness = PackedByteArray(),
-			int p_normal_width = 0,
-			int p_normal_height = 0);
-
-	int32_t enqueue_normal_to_height(
-			int64_t p_batch_id,
-			const PackedByteArray &p_normal_pixels,
-			int p_width,
-			int p_height,
-			int p_bytes_per_pixel,
-			bool p_green_down,
-			int p_max_side,
-			float p_low_cut_fraction,
-			float p_clip_tail,
-			BakeFormat p_output_format,
-			float p_rdo_lambda = 0.0f);
+	int32_t enqueue_pack_texture(int64_t p_batch_id, const Dictionary &p_spec);
+	int32_t enqueue_normal_to_height(int64_t p_batch_id, const Dictionary &p_spec);
 
 	int32_t enqueue_linear_mips_tail(
 			int64_t p_batch_id,

@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "baker_cpu_bc.h"
+#include "baker_types.h"
 
 #include <algorithm>
 #include <cmath>
@@ -63,5 +63,9 @@ void encode_bc1_color_block(const uint8_t p_rgba[64], uint8_t r_out[8]);
 void encode_bc2_block(const uint8_t p_rgba[64], uint8_t r_out[16]);
 void encode_bc3_block(const uint8_t p_rgba[64], uint8_t r_out[16]);
 float encode_bc7_block(const uint8_t p_rgba[64], uint8_t r_out[16]);
+void decode_bc1_block(const uint8_t p_block[8], uint8_t r_rgba[64]);
+void decode_bc3_block(const uint8_t p_block[16], uint8_t r_rgba[64]);
+void decode_bc4_block(const uint8_t p_block[8], uint8_t r_chan[16]);
+void decode_bc7_block(const uint8_t p_block[16], uint8_t r_rgba[64]);
 
 } // namespace GardenBaker

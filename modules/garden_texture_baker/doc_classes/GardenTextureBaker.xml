@@ -31,37 +31,17 @@
 		<method name="enqueue_normal_to_height">
 			<return type="int" />
 			<param index="0" name="batch_id" type="int" />
-			<param index="1" name="normal_pixels" type="PackedByteArray" />
-			<param index="2" name="width" type="int" />
-			<param index="3" name="height" type="int" />
-			<param index="4" name="bytes_per_pixel" type="int" />
-			<param index="5" name="green_down" type="bool" />
-			<param index="6" name="max_side" type="int" />
-			<param index="7" name="low_cut_fraction" type="float" />
-			<param index="8" name="clip_tail" type="float" />
-			<param index="9" name="output_format" type="int" enum="GardenTextureBaker.BakeFormat" />
-			<param index="10" name="rdo_lambda" type="float" default="0.0" />
+			<param index="1" name="spec" type="Dictionary" />
 			<description>
-				Enqueues a 2D FFT Poisson normal-to-height integration job with optional low-cut high-pass filtering, tail quantile clipping, and direct [constant FORMAT_R16], [constant FORMAT_R32F], or [constant FORMAT_BC4] output encoding.
+				Enqueues a 2D FFT Poisson normal-to-height integration job using keys in [param spec]: [code]normal_pixels[/code] ([PackedByteArray]), [code]width[/code] ([int]), [code]height[/code] ([int]), [code]bytes_per_pixel[/code] ([int], default [code]4[/code]), [code]green_down[/code] ([bool], default [code]true[/code]), [code]max_side[/code] ([int], default [code]1024[/code]), [code]low_cut_fraction[/code] ([float], default [code]0.0[/code]), [code]clip_tail[/code] ([float], default [code]0.01[/code]), [code]output_format[/code] ([enum BakeFormat], default [constant FORMAT_R16]), and [code]rdo_lambda[/code] ([float], default [code]0.0[/code]).
 			</description>
 		</method>
 		<method name="enqueue_pack_texture">
 			<return type="int" />
 			<param index="0" name="batch_id" type="int" />
-			<param index="1" name="channel_sources" type="PackedByteArray[]" />
-			<param index="2" name="source_dims" type="PackedInt32Array" />
-			<param index="3" name="constant_fills" type="PackedFloat32Array" />
-			<param index="4" name="out_width" type="int" />
-			<param index="5" name="out_height" type="int" />
-			<param index="6" name="format" type="int" enum="GardenTextureBaker.BakeFormat" />
-			<param index="7" name="mip_flags" type="int" />
-			<param index="8" name="alpha_coverage_threshold" type="float" default="0.0" />
-			<param index="9" name="rdo_lambda" type="float" default="0.0" />
-			<param index="10" name="normal_for_roughness" type="PackedByteArray" default="PackedByteArray()" />
-			<param index="11" name="normal_width" type="int" default="0" />
-			<param index="12" name="normal_height" type="int" default="0" />
+			<param index="1" name="spec" type="Dictionary" />
 			<description>
-				Enqueues an OpenPBR channel-packing, mipmap generation (optional sRGB/normal/alpha-weighted/Toksvig specular AA/alpha coverage), and block compression job.
+				Enqueues an OpenPBR channel-packing, mipmap generation, and block compression job using keys in [param spec]: [code]channel_sources[/code] ([Array] of [PackedByteArray]), [code]source_dims[/code] ([PackedInt32Array]), [code]constant_fills[/code] ([PackedFloat32Array]), [code]out_width[/code] ([int]), [code]out_height[/code] ([int]), [code]format[/code] ([enum BakeFormat]), [code]mip_flags[/code] ([int]), [code]alpha_coverage_threshold[/code] ([float]), [code]rdo_lambda[/code] ([float]), [code]normal_for_roughness[/code] ([PackedByteArray]), [code]normal_width[/code] ([int]), and [code]normal_height[/code] ([int]).
 			</description>
 		</method>
 		<method name="get_backend" qualifiers="const">

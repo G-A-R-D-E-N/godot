@@ -99,6 +99,70 @@ float sample_channel_bilinear(const Vector<uint8_t> &p_src, const ChannelDesc &p
 	return (s00 * (1.0f - fx) + s10 * fx) * (1.0f - fy) + (s01 * (1.0f - fx) + s11 * fx) * fy;
 }
 
+void average_texel_2x2(const float *p_src, const int p_idx[4], bool p_alpha_weighted, float r_avg[4]) {
+	float r = 0.0f, g = 0.0f, b = 0.0f, a = 0.0f;
+	if (!p_alpha_weighted) {
+		for (int i = 0; i < 4; i++) {
+			r += p_src[p_idx[i] + 0] * 0.25f;
+			g += p_src[p_idx[i] + 1] * 0.25f;
+			b += p_src[p_idx[i] + 2] * 0.25f;
+			a += p_src[p_idx[i] + 3] * 0.25f;
+		}
+		r_avg[0] = r;
+		r_avg[1] = g;
+		r_avg[2] = b;
+		r_avg[3] = a;
+		return;
+	}
+
+	float sum_a = 0.0f;
+	for (int i = 0; i < 4; i++) {
+		const float ta = p_src[p_idx[i] + 3];
+		r += p_src[p_idx[i] + 0] * ta;
+		g += p_src[p_idx[i] + 1] * ta;
+		b += p_src[p_idx[i] + 2] * ta;
+		sum_a += ta;
+	}
+	if (sum_a > 1e-6f) {
+		r_avg[0] = r / sum_a;
+		r_avg[1] = g / sum_a;
+		r_avg[2] = b / sum_a;
+		r_avg[3] = sum_a * 0.25f;
+		return;
+	}
+	r_avg[0] = r_avg[1] = r_avg[2] = 0.0f;
+	for (int i = 0; i < 4; i++) {
+		r_avg[0] += p_src[p_idx[i] + 0] * 0.25f;
+		r_avg[1] += p_src[p_idx[i] + 1] * 0.25f;
+		r_avg[2] += p_src[p_idx[i] + 2] * 0.25f;
+	}
+	r_avg[3] = 0.0f;
+}
+
+void write_downsampled_texel(const float p_avg[4], bool p_is_normal, float *r_dst, float *r_nlen) {
+	if (!p_is_normal) {
+		r_dst[0] = p_avg[0];
+		r_dst[1] = p_avg[1];
+		r_dst[2] = p_avg[2];
+		r_dst[3] = p_avg[3];
+		return;
+	}
+	const float len = std::sqrt(p_avg[0] * p_avg[0] + p_avg[1] * p_avg[1] + p_avg[2] * p_avg[2]);
+	if (r_nlen) {
+		*r_nlen = std::min(1.0f, len);
+	}
+	if (len > 1e-6f) {
+		r_dst[0] = p_avg[0] / len;
+		r_dst[1] = p_avg[1] / len;
+		r_dst[2] = p_avg[2] / len;
+	} else {
+		r_dst[0] = 0.0f;
+		r_dst[1] = 0.0f;
+		r_dst[2] = 1.0f;
+	}
+	r_dst[3] = p_avg[3];
+}
+
 void downsample_level_2x2(const MipLevelRGBAF &p_src, uint32_t p_flags, MipLevelRGBAF &r_dst, Vector<float> *r_normal_len) {
 	const int dw = std::max(1, p_src.width >> 1);
 	const int dh = std::max(1, p_src.height >> 1);
@@ -127,60 +191,9 @@ void downsample_level_2x2(const MipLevelRGBAF &p_src, uint32_t p_flags, MipLevel
 				(sy1 * p_src.width + sx0) * 4,
 				(sy1 * p_src.width + sx1) * 4,
 			};
-
-			float r = 0.0f, g = 0.0f, b = 0.0f, a = 0.0f;
-			if (alpha_weighted) {
-				float sum_a = 0.0f;
-				for (int i = 0; i < 4; i++) {
-					const float ta = src[idx[i] + 3];
-					r += src[idx[i] + 0] * ta;
-					g += src[idx[i] + 1] * ta;
-					b += src[idx[i] + 2] * ta;
-					sum_a += ta;
-				}
-				if (sum_a > 1e-6f) {
-					r /= sum_a;
-					g /= sum_a;
-					b /= sum_a;
-				} else {
-					for (int i = 0; i < 4; i++) {
-						r += src[idx[i] + 0] * 0.25f;
-						g += src[idx[i] + 1] * 0.25f;
-						b += src[idx[i] + 2] * 0.25f;
-					}
-				}
-				a = sum_a * 0.25f;
-			} else {
-				for (int i = 0; i < 4; i++) {
-					r += src[idx[i] + 0] * 0.25f;
-					g += src[idx[i] + 1] * 0.25f;
-					b += src[idx[i] + 2] * 0.25f;
-					a += src[idx[i] + 3] * 0.25f;
-				}
-			}
-
-			const int out_i = (y * dw + x) * 4;
-			if (is_normal) {
-				const float len = std::sqrt(r * r + g * g + b * b);
-				if (nlen) {
-					nlen[y * dw + x] = std::min(1.0f, len);
-				}
-				if (len > 1e-6f) {
-					dst[out_i + 0] = r / len;
-					dst[out_i + 1] = g / len;
-					dst[out_i + 2] = b / len;
-				} else {
-					dst[out_i + 0] = 0.0f;
-					dst[out_i + 1] = 0.0f;
-					dst[out_i + 2] = 1.0f;
-				}
-				dst[out_i + 3] = a;
-			} else {
-				dst[out_i + 0] = r;
-				dst[out_i + 1] = g;
-				dst[out_i + 2] = b;
-				dst[out_i + 3] = a;
-			}
+			float avg[4];
+			average_texel_2x2(src, idx, alpha_weighted, avg);
+			write_downsampled_texel(avg, is_normal, dst + (y * dw + x) * 4, nlen ? (nlen + y * dw + x) : nullptr);
 		}
 	}
 }

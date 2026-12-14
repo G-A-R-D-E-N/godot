@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "baker_cpu_bc.h"
 #include "baker_cpu_bc_internal.h"
 
 #include <array>

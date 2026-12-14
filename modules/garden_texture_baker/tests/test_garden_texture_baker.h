@@ -291,4 +291,42 @@ TEST_CASE("[GardenTextureBaker] CPU backend batch execution and budget clamping"
 	CHECK(cpu.execute_batch(bad_jobs, bad_results) == ERR_INVALID_PARAMETER);
 }
 
+TEST_CASE("[GardenTextureBaker] Dictionary spec enqueue API round-trip") {
+	GardenTextureBaker baker;
+	const int64_t batch_id = baker.begin_batch();
+	REQUIRE(batch_id > 0);
+
+	Dictionary pack_spec;
+	pack_spec["out_width"] = 4;
+	pack_spec["out_height"] = 4;
+	pack_spec["format"] = GardenTextureBaker::FORMAT_BC1;
+	PackedFloat32Array fills;
+	fills.push_back(0.5f);
+	fills.push_back(0.5f);
+	fills.push_back(0.5f);
+	fills.push_back(1.0f);
+	pack_spec["constant_fills"] = fills;
+	CHECK(baker.enqueue_pack_texture(batch_id, pack_spec) == 0);
+
+	Dictionary nh_spec;
+	PackedByteArray flat;
+	flat.resize(8 * 8 * 4);
+	for (int i = 0; i < 64; i++) {
+		flat.write[i * 4 + 0] = 128;
+		flat.write[i * 4 + 1] = 128;
+		flat.write[i * 4 + 2] = 255;
+		flat.write[i * 4 + 3] = 255;
+	}
+	nh_spec["normal_pixels"] = flat;
+	nh_spec["width"] = 8;
+	nh_spec["height"] = 8;
+	nh_spec["max_side"] = 8;
+	nh_spec["output_format"] = GardenTextureBaker::FORMAT_R16;
+	CHECK(baker.enqueue_normal_to_height(batch_id, nh_spec) == 1);
+
+	CHECK(baker.submit_batch(batch_id) == OK);
+	const Array out = baker.wait_batch(batch_id);
+	REQUIRE(out.size() == 2);
+}
+
 } // namespace TestGardenTextureBaker
