@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/error/error_list.h"
 #include "core/string/ustring.h"
 #include "core/templates/vector.h"
 

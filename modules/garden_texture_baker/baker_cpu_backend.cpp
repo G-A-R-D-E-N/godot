@@ -123,14 +123,14 @@ void run_linear_mips_tail_job(const LinearMipsTailJob &p_job, BakeJobResult &r_r
 }
 
 struct BatchWorkContext {
-	const Vector<BakeJob> *jobs = nullptr;
-	Vector<BakeJobResult> *results = nullptr;
+	const BakeJob *jobs = nullptr;
+	BakeJobResult *results = nullptr;
 };
 
 void execute_batch_item_cb(void *p_userdata, uint32_t p_index) {
 	BatchWorkContext *ctx = static_cast<BatchWorkContext *>(p_userdata);
-	const BakeJob &job = (*ctx->jobs)[p_index];
-	BakeJobResult &res = ctx->results->write[p_index];
+	const BakeJob &job = ctx->jobs[p_index];
+	BakeJobResult &res = ctx->results[p_index];
 	res.job_id = job.job_id;
 	res.status = OK;
 	switch (job.kind) {
@@ -177,7 +177,7 @@ Error BakerCpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJ
 
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	if (wtp != nullptr && count > 1) {
-		BatchWorkContext ctx{ &p_jobs, &r_results };
+		BatchWorkContext ctx{ p_jobs.ptr(), r_results.ptrw() };
 		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
 				&execute_batch_item_cb, &ctx, count, -1, true, "GardenBakerCPU");
 		wtp->wait_for_group_task_completion(gid);

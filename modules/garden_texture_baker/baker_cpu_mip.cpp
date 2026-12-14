@@ -387,6 +387,10 @@ void apply_toksvig_specular_aa(MipPyramid &r_roughness_pyramid, const Vector<uin
 	if (p_normal_rgba8.is_empty() || p_normal_w <= 0 || p_normal_h <= 0 || r_roughness_pyramid.levels.is_empty()) {
 		return;
 	}
+	const int64_t texel_count = int64_t(p_normal_w) * int64_t(p_normal_h);
+	if (int64_t(p_normal_rgba8.size()) < texel_count * 2) {
+		return;
+	}
 
 	MipLevelRGBAF normal_mip0;
 	normal_mip0.width = p_normal_w;

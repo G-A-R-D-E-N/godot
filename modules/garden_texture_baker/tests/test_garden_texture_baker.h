@@ -184,6 +184,14 @@ TEST_CASE("[GardenTextureBaker] FFT Poisson normal-to-height flat and sinusoidal
 	Vector<uint8_t> bc4;
 	GardenBaker::encode_bc4_from_float(wave_out.normalized_heights.ptr(), 16, 16, 0.0f, bc4);
 	CHECK(bc4.size() == 4 * 4 * 8);
+
+	// 3) Non-power-of-two max_side must clamp down to a power of two (12 -> 8) without OOB.
+	GardenBaker::NormalToHeightJob non_pow2_job = wave_job;
+	non_pow2_job.max_side = 12;
+	GardenBaker::NormalHeightSolveOutput non_pow2_out;
+	GardenBaker::solve_normal_to_height_cpu(non_pow2_job, non_pow2_out);
+	CHECK(non_pow2_out.width == 8);
+	CHECK(non_pow2_out.height == 8);
 }
 
 TEST_CASE("[GardenTextureBaker] BC1/BC3/BC4/BC5/BC7 block encoding round-trip") {

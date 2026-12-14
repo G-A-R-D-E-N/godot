@@ -25,6 +25,6 @@ if env["rendering_device"]:
     ]
     for shader in baker_shaders:
         env_baker.GLSL_HEADER(shader)
-    env_baker.Depends(Glob("shaders/*.glsl.gen.h"), ["#glsl_builders.py"])
+    env_baker.Depends([s + ".gen.h" for s in baker_shaders], ["#glsl_builders.py"])
 
 env_baker.add_source_files(env.modules_sources, "*.cpp")

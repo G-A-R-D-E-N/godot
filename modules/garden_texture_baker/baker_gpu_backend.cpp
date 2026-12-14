@@ -288,6 +288,11 @@ bool BakerGpuBackend::encode_mip_gpu(const uint8_t *p_rgba8, int p_w, int p_h, B
 		uniforms.push_back(u1);
 	}
 	RID uset = rd->uniform_set_create(uniforms, pipelines[shader_id].shader, 0);
+	if (uset.is_null()) {
+		rd->free_rid(dst_buf);
+		rd->free_rid(src_buf);
+		return false;
+	}
 
 	BcEncodePushConstants pc;
 	pc.width = static_cast<uint32_t>(p_w);
@@ -303,6 +308,12 @@ bool BakerGpuBackend::encode_mip_gpu(const uint8_t *p_rgba8, int p_w, int p_h, B
 	const bool run_rdo = (p_format == FORMAT_BC7 && p_rdo_lambda > 0.0f);
 	if (run_rdo) {
 		rdo_buf = rd->storage_buffer_create(dst_bytes);
+		if (rdo_buf.is_null()) {
+			rd->free_rid(uset);
+			rd->free_rid(dst_buf);
+			rd->free_rid(src_buf);
+			return false;
+		}
 		Vector<RenderingDevice::Uniform> rdo_uniforms;
 		RenderingDevice::Uniform ru0;
 		ru0.uniform_type = RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
@@ -317,6 +328,13 @@ bool BakerGpuBackend::encode_mip_gpu(const uint8_t *p_rgba8, int p_w, int p_h, B
 		rdo_uniforms.push_back(ru1);
 
 		rdo_uset = rd->uniform_set_create(rdo_uniforms, pipelines[SHADER_BC_RDO_TILE_MATCH].shader, 0);
+		if (rdo_uset.is_null()) {
+			rd->free_rid(rdo_buf);
+			rd->free_rid(uset);
+			rd->free_rid(dst_buf);
+			rd->free_rid(src_buf);
+			return false;
+		}
 		final_buf = rdo_buf;
 	}
 

@@ -48,11 +48,15 @@ struct ComplexD {
 };
 
 int next_pow2_clamped(int p_val, int p_max_val) {
-	int v = 1;
-	while (v < p_val && v < p_max_val) {
+	int max_pow2 = 2;
+	while ((max_pow2 << 1) <= p_max_val) {
+		max_pow2 <<= 1;
+	}
+	int v = 2;
+	while (v < p_val && v < max_pow2) {
 		v <<= 1;
 	}
-	return std::max(2, std::min(v, p_max_val));
+	return std::min(v, max_pow2);
 }
 
 void fft_1d_radix2(ComplexD *p_data, int p_n, bool p_inverse) {
