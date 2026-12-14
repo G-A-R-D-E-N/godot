@@ -1,0 +1,22 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+Import("env_modules")
+
+env_baker = env_modules.Clone()
+
+if env["rendering_device"]:
+    baker_shaders = [
+        "shaders/mip_downsample.glsl",
+        "shaders/mip_finalize.glsl",
+        "shaders/bc1_bc3_encode.glsl",
+        "shaders/bc_rgtc_encode.glsl",
+        "shaders/bc7_mode6_mode1.glsl",
+        "shaders/bc_rdo_tile_match.glsl",
+    ]
+    for shader in baker_shaders:
+        env_baker.GLSL_HEADER(shader)
+    env_baker.Depends([s + ".gen.h" for s in baker_shaders], ["#glsl_builders.py"])
+
+env_baker.add_source_files(env.modules_sources, "*.cpp")

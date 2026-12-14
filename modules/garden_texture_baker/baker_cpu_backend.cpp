@@ -1,0 +1,214 @@
+/**************************************************************************/
+/*  baker_cpu_backend.cpp                                                 */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "baker_cpu_backend.h"
+
+#include "baker_cpu_bc.h"
+#include "baker_cpu_fft.h"
+#include "baker_cpu_mip.h"
+
+#include "core/object/worker_thread_pool.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace GardenBaker {
+
+namespace {
+
+void append_bytes(Vector<uint8_t> &r_dst, const Vector<uint8_t> &p_src) {
+	if (p_src.is_empty()) {
+		return;
+	}
+	const int old_sz = r_dst.size();
+	r_dst.resize(old_sz + p_src.size());
+	std::memcpy(r_dst.ptrw() + old_sz, p_src.ptr(), static_cast<size_t>(p_src.size()));
+}
+
+void run_pack_texture_job(const PackTextureJob &p_job, BakeJobResult &r_res) {
+	if (!is_valid_bake_format(p_job.format)) {
+		r_res.status = ERR_INVALID_PARAMETER;
+		return;
+	}
+	MipLevelRGBAF mip0;
+	assemble_pack_mip0(p_job, mip0);
+
+	MipPyramid pyr;
+	build_mip_pyramid(mip0, p_job.mip_flags, p_job.alpha_coverage_threshold, pyr);
+
+	if ((p_job.mip_flags & MIP_FLAG_SPECULAR_AA) != 0 && !p_job.normal_for_roughness.is_empty()) {
+		apply_toksvig_specular_aa(pyr, p_job.normal_for_roughness, p_job.normal_width, p_job.normal_height);
+	}
+
+	r_res.width = mip0.width;
+	r_res.height = mip0.height;
+	r_res.mip_count = pyr.levels.size();
+	r_res.data.clear();
+
+	for (int k = 0; k < pyr.levels.size(); k++) {
+		Vector<uint8_t> rgba8;
+		finalize_mip_to_rgba8(pyr.levels[k], p_job.mip_flags, rgba8);
+		Vector<uint8_t> encoded;
+		encode_mip_rgba8(rgba8.ptr(), pyr.levels[k].width, pyr.levels[k].height, p_job.format, p_job.rdo_lambda, encoded);
+		append_bytes(r_res.data, encoded);
+	}
+}
+
+void run_normal_to_height_job(const NormalToHeightJob &p_job, BakeJobResult &r_res) {
+	if (!is_valid_height_format(p_job.output_format)) {
+		r_res.status = ERR_INVALID_PARAMETER;
+		return;
+	}
+	NormalHeightSolveOutput solve;
+	solve_normal_to_height_cpu(p_job, solve);
+
+	r_res.width = solve.width;
+	r_res.height = solve.height;
+	r_res.mip_count = 1;
+	r_res.scale = solve.scale;
+	r_res.reference_offset = solve.reference_offset;
+	r_res.slope_residual = solve.slope_residual;
+
+	switch (p_job.output_format) {
+		case FORMAT_R32F:
+			encode_heights_to_r32f(solve.raw_heights, r_res.data);
+			break;
+		case FORMAT_BC4:
+			encode_bc4_from_float(solve.normalized_heights.ptr(), solve.width, solve.height, p_job.rdo_lambda, r_res.data);
+			break;
+		case FORMAT_R16:
+			encode_heights_to_r16(solve.normalized_heights, r_res.data);
+			break;
+		default:
+			r_res.status = ERR_INVALID_PARAMETER;
+			break;
+	}
+}
+
+void run_linear_mips_tail_job(const LinearMipsTailJob &p_job, BakeJobResult &r_res) {
+	if (!is_valid_bake_format(p_job.format)) {
+		r_res.status = ERR_INVALID_PARAMETER;
+		return;
+	}
+	Vector<Vector<uint8_t>> mips_rgba8;
+	rebuild_linear_mips_tail_rgba8(p_job, mips_rgba8);
+
+	r_res.width = std::max(1, p_job.width);
+	r_res.height = std::max(1, p_job.height);
+	r_res.mip_count = mips_rgba8.size();
+	r_res.data.clear();
+
+	int mw = r_res.width;
+	int mh = r_res.height;
+	for (int k = 0; k < mips_rgba8.size(); k++) {
+		Vector<uint8_t> encoded;
+		encode_mip_rgba8(mips_rgba8[k].ptr(), mw, mh, p_job.format, 0.0f, encoded);
+		append_bytes(r_res.data, encoded);
+		mw = std::max(1, mw >> 1);
+		mh = std::max(1, mh >> 1);
+	}
+}
+
+struct BatchWorkContext {
+	const BakeJob *jobs = nullptr;
+	BakeJobResult *results = nullptr;
+};
+
+void execute_batch_item_cb(void *p_userdata, uint32_t p_index) {
+	BatchWorkContext *ctx = static_cast<BatchWorkContext *>(p_userdata);
+	const BakeJob &job = ctx->jobs[p_index];
+	BakeJobResult &res = ctx->results[p_index];
+	res.job_id = job.job_id;
+	res.status = OK;
+	switch (job.kind) {
+		case JOB_PACK_TEXTURE:
+			run_pack_texture_job(job.pack, res);
+			break;
+		case JOB_NORMAL_TO_HEIGHT:
+			run_normal_to_height_job(job.normal_height, res);
+			break;
+		case JOB_LINEAR_MIPS_TAIL:
+			run_linear_mips_tail_job(job.linear_mips, res);
+			break;
+	}
+}
+
+} // namespace
+
+void BakerCpuBackend::set_vram_budget_mb(int p_budget_mb) {
+	vram_budget_mb = std::max(128, std::min(1920, p_budget_mb));
+}
+
+void BakerCpuBackend::execute_single_job(const BakeJob &p_job, BakeJobResult &r_result) {
+	r_result.job_id = p_job.job_id;
+	r_result.status = OK;
+	switch (p_job.kind) {
+		case JOB_PACK_TEXTURE:
+			run_pack_texture_job(p_job.pack, r_result);
+			break;
+		case JOB_NORMAL_TO_HEIGHT:
+			run_normal_to_height_job(p_job.normal_height, r_result);
+			break;
+		case JOB_LINEAR_MIPS_TAIL:
+			run_linear_mips_tail_job(p_job.linear_mips, r_result);
+			break;
+	}
+}
+
+Error BakerCpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJobResult> &r_results) {
+	const int count = p_jobs.size();
+	r_results.resize(count);
+	if (count == 0) {
+		return OK;
+	}
+
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	const bool on_pool_worker = (wtp != nullptr) &&
+			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
+					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
+	if (wtp != nullptr && count > 1 && !on_pool_worker) {
+		BatchWorkContext ctx{ p_jobs.ptr(), r_results.ptrw() };
+		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
+				&execute_batch_item_cb, &ctx, count, -1, true, "GardenBakerCPU");
+		wtp->wait_for_group_task_completion(gid);
+	} else {
+		for (int i = 0; i < count; i++) {
+			execute_single_job(p_jobs[i], r_results.write[i]);
+		}
+	}
+	for (int i = 0; i < count; i++) {
+		if (r_results[i].status != OK) {
+			return r_results[i].status;
+		}
+	}
+	return OK;
+}
+
+} // namespace GardenBaker
