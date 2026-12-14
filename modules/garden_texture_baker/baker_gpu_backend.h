@@ -73,6 +73,9 @@ public:
 		const Vector<BakeJob> *jobs = nullptr;
 		Vector<BakeJobResult> *results = nullptr;
 		Vector<PreparedGpuJob> prepared;
+		const BakeJob *jobs_ptr = nullptr;
+		BakeJobResult *results_ptr = nullptr;
+		PreparedGpuJob *prepared_ptr = nullptr;
 		uint32_t ready_shader_mask = 0;
 		uint64_t budget_bytes = 0;
 	};

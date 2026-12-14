@@ -271,7 +271,7 @@ void GardenTextureBaker::_execute_batch_task(void *p_userdata) {
 
 void GardenTextureBaker::_execute_cpu_group_item(void *p_userdata, uint32_t p_index) {
 	BatchState *batch = static_cast<BatchState *>(p_userdata);
-	GardenBaker::BakerCpuBackend::execute_single_job(batch->jobs[p_index], batch->results.write[p_index]);
+	GardenBaker::BakerCpuBackend::execute_single_job(batch->cpu_group_jobs_ptr[p_index], batch->cpu_group_results_ptr[p_index]);
 }
 
 void GardenTextureBaker::_run_batch_now(BatchState *p_batch) {
@@ -313,6 +313,8 @@ Error GardenTextureBaker::submit_batch(int64_t p_batch_id) {
 					"GardenTextureBakerPrep");
 		} else {
 			batch->results.resize(batch->jobs.size());
+			batch->cpu_group_jobs_ptr = batch->jobs.ptr();
+			batch->cpu_group_results_ptr = batch->results.ptrw();
 			batch->using_cpu_group = true;
 			batch->group_id = wtp->add_native_group_task(
 					&_execute_cpu_group_item,

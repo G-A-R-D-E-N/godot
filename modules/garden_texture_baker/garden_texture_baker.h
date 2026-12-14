@@ -77,6 +77,8 @@ private:
 		Vector<GardenBaker::BakeJob> jobs;
 		Vector<GardenBaker::BakeJobResult> results;
 		GardenBaker::BakerGpuBackend::PreparedBatch gpu_prepared;
+		const GardenBaker::BakeJob *cpu_group_jobs_ptr = nullptr;
+		GardenBaker::BakeJobResult *cpu_group_results_ptr = nullptr;
 		WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
 		WorkerThreadPool::GroupID group_id = WorkerThreadPool::INVALID_TASK_ID;
 		bool using_gpu_two_phase = false;

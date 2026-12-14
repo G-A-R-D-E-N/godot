@@ -162,15 +162,15 @@ void pack_mips_into_contiguous_rgba8(const Vector<Vector<uint8_t>> &p_mips, uint
 }
 
 struct FallbackWorkContext {
-	const Vector<BakeJob> *jobs = nullptr;
-	const Vector<int> *indices = nullptr;
-	Vector<BakeJobResult> *results = nullptr;
+	const BakeJob *jobs = nullptr;
+	const int *indices = nullptr;
+	BakeJobResult *results = nullptr;
 };
 
 void run_fallback_item_cb(void *p_userdata, uint32_t p_i) {
 	FallbackWorkContext *ctx = static_cast<FallbackWorkContext *>(p_userdata);
-	const int orig_idx = (*ctx->indices)[p_i];
-	BakerCpuBackend::execute_single_job((*ctx->jobs)[orig_idx], ctx->results->write[orig_idx]);
+	const int orig_idx = ctx->indices[p_i];
+	BakerCpuBackend::execute_single_job(ctx->jobs[orig_idx], ctx->results[orig_idx]);
 }
 
 void run_cpu_fallback_for_indices(const Vector<BakeJob> &p_jobs, const Vector<int> &p_indices, Vector<BakeJobResult> &r_results) {
@@ -178,19 +178,20 @@ void run_cpu_fallback_for_indices(const Vector<BakeJob> &p_jobs, const Vector<in
 	if (n == 0) {
 		return;
 	}
+	BakeJobResult *results_ptr = r_results.ptrw();
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	const bool on_pool_worker = (wtp != nullptr) &&
 			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
 					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
 	if (wtp != nullptr && n > 1 && !on_pool_worker) {
-		FallbackWorkContext ctx{ &p_jobs, &p_indices, &r_results };
+		FallbackWorkContext ctx{ p_jobs.ptr(), p_indices.ptr(), results_ptr };
 		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
 				&run_fallback_item_cb, &ctx, n, -1, true, "GardenBakerCpuFallback");
 		wtp->wait_for_group_task_completion(gid);
 	} else {
 		for (int i = 0; i < n; i++) {
 			const int orig_idx = p_indices[i];
-			BakerCpuBackend::execute_single_job(p_jobs[orig_idx], r_results.write[orig_idx]);
+			BakerCpuBackend::execute_single_job(p_jobs[orig_idx], results_ptr[orig_idx]);
 		}
 	}
 }
@@ -1131,6 +1132,10 @@ void BakerGpuBackend::init_prepared_batch(const Vector<BakeJob> &p_jobs, Vector<
 	r_batch.jobs = &p_jobs;
 	r_batch.results = &r_results;
 	r_batch.prepared.resize(count);
+	// Detach CowData once on the submitting thread so WorkerThreadPool workers never race on _copy_on_write().
+	r_batch.jobs_ptr = p_jobs.ptr();
+	r_batch.results_ptr = r_results.ptrw();
+	r_batch.prepared_ptr = r_batch.prepared.ptrw();
 	r_batch.ready_shader_mask = ready_shader_mask.load(std::memory_order_acquire);
 	r_batch.budget_bytes = static_cast<uint64_t>(vram_budget_mb.load(std::memory_order_relaxed)) * 1024ull * 1024ull;
 }
@@ -1138,9 +1143,9 @@ void BakerGpuBackend::init_prepared_batch(const Vector<BakeJob> &p_jobs, Vector<
 void BakerGpuBackend::prepare_batch_item_cb(void *p_userdata, uint32_t p_index) {
 	PreparedBatch *batch = static_cast<PreparedBatch *>(p_userdata);
 	const int idx = static_cast<int>(p_index);
-	const BakeJob &job = (*batch->jobs)[idx];
-	BakeJobResult &res = batch->results->write[idx];
-	PreparedGpuJob &prep = batch->prepared.write[idx];
+	const BakeJob &job = batch->jobs_ptr[idx];
+	BakeJobResult &res = batch->results_ptr[idx];
+	PreparedGpuJob &prep = batch->prepared_ptr[idx];
 	prep.valid = false;
 	res.job_id = job.job_id;
 	res.status = OK;
