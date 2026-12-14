@@ -241,10 +241,33 @@ TEST_CASE("[GardenTextureBaker] BC1/BC3/BC4/BC5/BC7 block encoding round-trip") 
 	mse_bc4 /= 16.0;
 	mse_bc7 /= 64.0;
 	CHECK(mse_bc4 < 25.0);
-	CHECK(mse_bc7 < 400.0);
+	// Orthogonal X (R/B) vs Y (G/A) gradients have a 1062.5 MSE theoretical floor for 1-subset Mode 6.
+	CHECK(mse_bc7 < 1500.0);
 	CHECK(dec_bc3[3] >= 90);
 	CHECK(dec_bc3[3] <= 110);
 	CHECK(dec_bc1[3] == 255);
+
+	// Collinear 4D RGBA ramp verifies BC7 Mode 6 bit-packing & decoding achieves tight precision.
+	Vector<uint8_t> ramp;
+	ramp.resize(4 * 4 * 4);
+	for (int i = 0; i < 16; i++) {
+		ramp.write[i * 4 + 0] = static_cast<uint8_t>(20 + i * 14);
+		ramp.write[i * 4 + 1] = static_cast<uint8_t>(240 - i * 12);
+		ramp.write[i * 4 + 2] = static_cast<uint8_t>(40 + i * 10);
+		ramp.write[i * 4 + 3] = static_cast<uint8_t>(80 + i * 11);
+	}
+	Vector<uint8_t> bc7_ramp;
+	GardenBaker::encode_mip_rgba8(ramp.ptr(), 4, 4, GardenBaker::FORMAT_BC7, 0.0f, bc7_ramp);
+	REQUIRE(bc7_ramp.size() == 16);
+	uint8_t dec_ramp[64];
+	GardenBaker::decode_bc7_block(bc7_ramp.ptr(), dec_ramp);
+	double mse_ramp = 0.0;
+	for (int i = 0; i < 64; i++) {
+		const double d = static_cast<double>(ramp[i]) - static_cast<double>(dec_ramp[i]);
+		mse_ramp += d * d;
+	}
+	mse_ramp /= 64.0;
+	CHECK(mse_ramp < 10.0);
 }
 
 TEST_CASE("[GardenTextureBaker] CPU backend batch execution and budget clamping") {
