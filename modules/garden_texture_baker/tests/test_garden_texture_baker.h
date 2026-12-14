@@ -34,6 +34,7 @@
 
 #include "modules/garden_texture_baker/baker_cpu_backend.h"
 #include "modules/garden_texture_baker/baker_cpu_bc.h"
+#include "modules/garden_texture_baker/baker_cpu_bc_internal.h"
 #include "modules/garden_texture_baker/baker_cpu_fft.h"
 #include "modules/garden_texture_baker/baker_cpu_mip.h"
 #include "modules/garden_texture_baker/garden_texture_baker.h"
@@ -350,6 +351,86 @@ TEST_CASE("[GardenTextureBaker] Dictionary spec enqueue API round-trip") {
 	CHECK(baker.submit_batch(batch_id) == OK);
 	const Array out = baker.wait_batch(batch_id);
 	REQUIRE(out.size() == 2);
+}
+
+TEST_CASE("[GardenTextureBaker] sRGB linear downsampling and RGTC constant-block SSE") {
+	// 1) sRGB 2x1 black+white source packed into 1x1 must blend RGB in linear space (~188 sRGB) and alpha linearly (~128).
+	GardenBaker::PackTextureJob srgb_job;
+	srgb_job.out_width = 1;
+	srgb_job.out_height = 1;
+	srgb_job.format = GardenBaker::FORMAT_RGBA8;
+	srgb_job.mip_flags = GardenBaker::MIP_FLAG_SRGB;
+	Vector<uint8_t> bw_src;
+	bw_src.resize(2 * 1 * 4);
+	bw_src.write[0] = 0;
+	bw_src.write[1] = 0;
+	bw_src.write[2] = 0;
+	bw_src.write[3] = 255;
+	bw_src.write[4] = 255;
+	bw_src.write[5] = 255;
+	bw_src.write[6] = 255;
+	bw_src.write[7] = 0;
+	srgb_job.channel_sources.push_back(bw_src);
+	for (int c = 0; c < 4; c++) {
+		srgb_job.channels[c] = { 0, 2, 1, GardenBaker::SRC_FMT_RGBA8, c, 0 };
+	}
+	GardenBaker::MipLevelRGBAF srgb_mip0;
+	GardenBaker::assemble_pack_mip0(srgb_job, srgb_mip0);
+	Vector<uint8_t> srgb_rgba8;
+	GardenBaker::finalize_mip_to_rgba8(srgb_mip0, srgb_job.mip_flags, srgb_rgba8);
+	REQUIRE(srgb_rgba8.size() == 4);
+	CHECK(srgb_rgba8[0] >= 184);
+	CHECK(srgb_rgba8[0] <= 192);
+	CHECK(srgb_rgba8[3] >= 127);
+	CHECK(srgb_rgba8[3] <= 128);
+
+	// 2) Constant-endpoint RGTC blocks must report actual quantization SSE, and 0 for exact integers.
+	float frac_vals[16];
+	float exact_vals[16];
+	for (int i = 0; i < 16; i++) {
+		frac_vals[i] = 100.49f;
+		exact_vals[i] = 100.0f;
+	}
+	uint8_t bc4_frac[8] = {};
+	uint8_t bc4_exact[8] = {};
+	const float frac_sse = GardenBaker::encode_bc4_block(frac_vals, bc4_frac);
+	const float exact_sse = GardenBaker::encode_bc4_block(exact_vals, bc4_exact);
+	CHECK(bc4_frac[0] == 100);
+	CHECK(bc4_frac[1] == 100);
+	CHECK(frac_sse == doctest::Approx(16.0f * 0.49f * 0.49f).epsilon(1e-3));
+	CHECK(bc4_exact[0] == 100);
+	CHECK(exact_sse == doctest::Approx(0.0f).epsilon(1e-6));
+}
+
+TEST_CASE("[GardenTextureBaker] Toksvig specular AA preserves normal variance across coarse mips") {
+	GardenBaker::MipLevelRGBAF rough0;
+	rough0.width = 4;
+	rough0.height = 4;
+	rough0.rgba.resize(4 * 4 * 4);
+	for (int i = 0; i < 16; i++) {
+		rough0.rgba.write[i * 4 + 0] = 1.0f;
+		rough0.rgba.write[i * 4 + 1] = 0.0f;
+		rough0.rgba.write[i * 4 + 2] = 0.0f;
+		rough0.rgba.write[i * 4 + 3] = 1.0f;
+	}
+	GardenBaker::MipPyramid rough_pyr;
+	GardenBaker::build_mip_pyramid(rough0, GardenBaker::MIP_FLAG_NONE, 0.0f, rough_pyr);
+	REQUIRE(rough_pyr.levels.size() == 3);
+
+	Vector<uint8_t> normals;
+	normals.resize(4 * 4 * 4);
+	for (int y = 0; y < 4; y++) {
+		for (int x = 0; x < 4; x++) {
+			const int i = (y * 4 + x) * 4;
+			normals.write[i + 0] = ((x + y) & 1) ? 255 : 0;
+			normals.write[i + 1] = 128;
+			normals.write[i + 2] = 128;
+			normals.write[i + 3] = 255;
+		}
+	}
+	GardenBaker::apply_toksvig_specular_aa(rough_pyr, normals, 4, 4);
+	CHECK(rough_pyr.levels[1].rgba[1] > 0.1f);
+	CHECK(rough_pyr.levels[2].rgba[1] > 0.1f);
 }
 
 } // namespace TestGardenTextureBaker

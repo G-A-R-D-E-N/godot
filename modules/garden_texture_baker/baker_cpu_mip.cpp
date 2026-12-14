@@ -84,7 +84,7 @@ float read_source_texel_channel(const SourceView &p_view, int p_x, int p_y) {
 	return 0.0f;
 }
 
-float sample_channel_bilinear(const Vector<uint8_t> &p_src, const ChannelDesc &p_desc, int p_x, int p_y, int p_out_w, int p_out_h) {
+float sample_channel_bilinear(const Vector<uint8_t> &p_src, const ChannelDesc &p_desc, int p_x, int p_y, int p_out_w, int p_out_h, bool p_is_srgb) {
 	const SourceView view{ p_src.ptr(), p_src.size(), p_desc.width, p_desc.height, p_desc.format, p_desc.channel };
 	if (p_desc.width == p_out_w && p_desc.height == p_out_h) {
 		return read_source_texel_channel(view, p_x, p_y);
@@ -96,11 +96,18 @@ float sample_channel_bilinear(const Vector<uint8_t> &p_src, const ChannelDesc &p
 	const float fx = u - static_cast<float>(x0);
 	const float fy = v - static_cast<float>(y0);
 
-	const float s00 = read_source_texel_channel(view, x0, y0);
-	const float s10 = read_source_texel_channel(view, x0 + 1, y0);
-	const float s01 = read_source_texel_channel(view, x0, y0 + 1);
-	const float s11 = read_source_texel_channel(view, x0 + 1, y0 + 1);
-	return (s00 * (1.0f - fx) + s10 * fx) * (1.0f - fy) + (s01 * (1.0f - fx) + s11 * fx) * fy;
+	float s00 = read_source_texel_channel(view, x0, y0);
+	float s10 = read_source_texel_channel(view, x0 + 1, y0);
+	float s01 = read_source_texel_channel(view, x0, y0 + 1);
+	float s11 = read_source_texel_channel(view, x0 + 1, y0 + 1);
+	if (p_is_srgb) {
+		s00 = srgb_to_linear(s00);
+		s10 = srgb_to_linear(s10);
+		s01 = srgb_to_linear(s01);
+		s11 = srgb_to_linear(s11);
+	}
+	const float blended = (s00 * (1.0f - fx) + s10 * fx) * (1.0f - fy) + (s01 * (1.0f - fx) + s11 * fx) * fy;
+	return p_is_srgb ? linear_to_srgb(blended) : blended;
 }
 
 void average_texel_2x2(const float *p_src, const int p_idx[4], bool p_alpha_weighted, float r_avg[4]) {
@@ -167,7 +174,7 @@ void write_downsampled_texel(const float p_avg[4], bool p_is_normal, float *r_ds
 	r_dst[3] = p_avg[3];
 }
 
-void downsample_level_2x2(const MipLevelRGBAF &p_src, uint32_t p_flags, MipLevelRGBAF &r_dst, Vector<float> *r_normal_len) {
+void downsample_level_2x2(const MipLevelRGBAF &p_src, uint32_t p_flags, MipLevelRGBAF &r_dst, Vector<float> *r_normal_len, MipLevelRGBAF *r_unnorm_dst = nullptr) {
 	const int dw = std::max(1, p_src.width >> 1);
 	const int dh = std::max(1, p_src.height >> 1);
 	r_dst.width = dw;
@@ -176,12 +183,18 @@ void downsample_level_2x2(const MipLevelRGBAF &p_src, uint32_t p_flags, MipLevel
 	if (r_normal_len) {
 		r_normal_len->resize(dw * dh);
 	}
+	if (r_unnorm_dst) {
+		r_unnorm_dst->width = dw;
+		r_unnorm_dst->height = dh;
+		r_unnorm_dst->rgba.resize(dw * dh * 4);
+	}
 
 	const bool is_normal = (p_flags & MIP_FLAG_NORMAL) != 0;
 	const bool alpha_weighted = (p_flags & MIP_FLAG_ALPHA_WEIGHTED) != 0 && !is_normal;
 	const float *src = p_src.rgba.ptr();
 	float *dst = r_dst.rgba.ptrw();
 	float *nlen = r_normal_len ? r_normal_len->ptrw() : nullptr;
+	float *unnorm = r_unnorm_dst ? r_unnorm_dst->rgba.ptrw() : nullptr;
 
 	for (int y = 0; y < dh; y++) {
 		const int sy0 = std::min(p_src.height - 1, y * 2);
@@ -197,7 +210,14 @@ void downsample_level_2x2(const MipLevelRGBAF &p_src, uint32_t p_flags, MipLevel
 			};
 			float avg[4];
 			average_texel_2x2(src, idx, alpha_weighted, avg);
-			write_downsampled_texel(avg, is_normal, dst + (y * dw + x) * 4, nlen ? (nlen + y * dw + x) : nullptr);
+			const int di = (y * dw + x) * 4;
+			if (unnorm) {
+				unnorm[di + 0] = avg[0];
+				unnorm[di + 1] = avg[1];
+				unnorm[di + 2] = avg[2];
+				unnorm[di + 3] = avg[3];
+			}
+			write_downsampled_texel(avg, is_normal, dst + di, nlen ? (nlen + y * dw + x) : nullptr);
 		}
 	}
 }
@@ -339,7 +359,8 @@ void assemble_pack_mip0(const PackTextureJob &p_job, MipLevelRGBAF &r_mip0) {
 				const ChannelDesc &desc = p_job.channels[c];
 				float v = p_job.constant_fills[c];
 				if (desc.src_idx >= 0 && desc.src_idx < p_job.channel_sources.size() && desc.width > 0 && desc.height > 0) {
-					v = sample_channel_bilinear(p_job.channel_sources[desc.src_idx], desc, x, y, w, h);
+					const bool linearize_srgb = is_srgb && !is_normal && c < 3;
+					v = sample_channel_bilinear(p_job.channel_sources[desc.src_idx], desc, x, y, w, h, linearize_srgb);
 				}
 				if (desc.invert != 0) {
 					v = 1.0f - v;
@@ -396,9 +417,18 @@ void build_mip_pyramid(const MipLevelRGBAF &p_mip0, uint32_t p_mip_flags, float 
 		r_pyramid.normal_lengths.clear();
 	}
 
+	MipLevelRGBAF unnorm_cur;
+	if (is_normal) {
+		unnorm_cur = p_mip0;
+	}
 	for (int k = 0; k < mip_count - 1; k++) {
-		Vector<float> *nlen = is_normal ? &r_pyramid.normal_lengths.write[k + 1] : nullptr;
-		downsample_level_2x2(r_pyramid.levels[k], p_mip_flags, r_pyramid.levels.write[k + 1], nlen);
+		if (is_normal) {
+			MipLevelRGBAF unnorm_next;
+			downsample_level_2x2(unnorm_cur, p_mip_flags, r_pyramid.levels.write[k + 1], &r_pyramid.normal_lengths.write[k + 1], &unnorm_next);
+			unnorm_cur = unnorm_next;
+		} else {
+			downsample_level_2x2(r_pyramid.levels[k], p_mip_flags, r_pyramid.levels.write[k + 1], nullptr);
+		}
 	}
 
 	if ((p_mip_flags & MIP_FLAG_ALPHA_WEIGHTED) != 0 && !is_normal) {
