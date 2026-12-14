@@ -211,6 +211,8 @@ private:
 		Vector3i lattice;
 		uint32_t accum_offset = NO_ACCUM;
 		uint32_t heat_offset = NO_ACCUM;
+		uint64_t static_resolve_hash = 0;
+		bool static_resolved = false;
 		bool hot = false;
 		bool fits = false;
 	};
@@ -219,6 +221,7 @@ private:
 		real_t distance_squared = 0;
 		uint32_t index = 0;
 		Transform3D box_to_view;
+		AABB box_view;
 
 		bool operator<(const ViewCandidate &p_other) const {
 			return distance_squared < p_other.distance_squared || (distance_squared == p_other.distance_squared && index < p_other.index);
@@ -284,6 +287,7 @@ private:
 	bool layout_valid = false;
 	LocalVector<GardenMediaServer::Snapshot> snapshots;
 	LocalVector<Allocation> allocations;
+	LocalVector<uint64_t> pending_resolve_hashes;
 	HashMap<RID, uint32_t> allocation_index;
 	uint64_t resolved_frame = UINT64_MAX;
 	uint64_t snapshot_frame = UINT64_MAX;
@@ -305,6 +309,7 @@ private:
 
 public:
 	static void register_settings();
+	static uint64_t compute_static_resolve_hash(const InstanceGPU &p_instance);
 
 	bool begin_splats() override;
 	bool get_splat_target(RID p_instance, RendererRD::MediaSplatTarget &r_target) const override;

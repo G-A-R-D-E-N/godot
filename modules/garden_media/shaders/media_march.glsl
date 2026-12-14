@@ -177,6 +177,9 @@ void main() {
 		return;
 	}
 	MediaViewInstance vi = view_instances.data[v];
+	if ((vi.flags.x & MEDIA_VIEW_IN_FRUSTUM) == 0u) {
+		return;
+	}
 	uvec3 c = media_unlinear(i, uvec3(MEDIA_AMBIENT_GRID));
 	vec4 box = vec4(vi.extent.xyz * vec3(c) * 0.5, 1.0);
 	vec3 relative = vec3(dot(vi.box_to_relative_x, box), dot(vi.box_to_relative_y, box), dot(vi.box_to_relative_z, box));
