@@ -184,60 +184,58 @@ static _FORCE_INLINE_ uint32_t gpak_crc32(const uint8_t *p_data, size_t p_len) {
 	return gpak_crc32_update(0, p_data, p_len);
 }
 
+static _FORCE_INLINE_ size_t _gpak_utf8_seq_len(uint8_t p_lead) {
+	if (p_lead <= 0x7F) {
+		return 1;
+	}
+	if ((p_lead & 0xE0) == 0xC0) {
+		return 2;
+	}
+	if ((p_lead & 0xF0) == 0xE0) {
+		return 3;
+	}
+	if ((p_lead & 0xF8) == 0xF0) {
+		return 4;
+	}
+	return 0;
+}
+
+static inline bool _gpak_validate_utf8_seq(const uint8_t *p_data, size_t p_len, size_t p_i, size_t p_seq_len) {
+	if (p_seq_len == 0 || p_i + p_seq_len > p_len) {
+		return false;
+	}
+	for (size_t k = 1; k < p_seq_len; k++) {
+		if ((p_data[p_i + k] & 0xC0) != 0x80) {
+			return false;
+		}
+	}
+	const uint8_t c0 = p_data[p_i];
+	if (p_seq_len == 2) {
+		return c0 >= 0xC2;
+	}
+	const uint8_t c1 = p_data[p_i + 1];
+	if (p_seq_len == 3) {
+		return !(c0 == 0xE0 && c1 < 0xA0) && !(c0 == 0xED && c1 >= 0xA0);
+	}
+	return !(c0 == 0xF0 && c1 < 0x90) && !(c0 > 0xF4 || (c0 == 0xF4 && c1 > 0x8F));
+}
+
 static inline bool gpak_is_valid_utf8_no_nul(const uint8_t *p_data, size_t p_len) {
 	size_t i = 0;
 	while (i < p_len) {
-		uint8_t c = p_data[i];
+		const uint8_t c = p_data[i];
 		if (c == 0) {
 			return false;
 		}
 		if (c <= 0x7F) {
 			i += 1;
-		} else if ((c & 0xE0) == 0xC0) {
-			if (i + 1 >= p_len) {
-				return false;
-			}
-			uint8_t c1 = p_data[i + 1];
-			if ((c1 & 0xC0) != 0x80 || c < 0xC2) {
-				return false;
-			}
-			i += 2;
-		} else if ((c & 0xF0) == 0xE0) {
-			if (i + 2 >= p_len) {
-				return false;
-			}
-			uint8_t c1 = p_data[i + 1];
-			uint8_t c2 = p_data[i + 2];
-			if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) {
-				return false;
-			}
-			if (c == 0xE0 && c1 < 0xA0) {
-				return false; // Overlong.
-			}
-			if (c == 0xED && c1 >= 0xA0) {
-				return false; // UTF-16 surrogate.
-			}
-			i += 3;
-		} else if ((c & 0xF8) == 0xF0) {
-			if (i + 3 >= p_len) {
-				return false;
-			}
-			uint8_t c1 = p_data[i + 1];
-			uint8_t c2 = p_data[i + 2];
-			uint8_t c3 = p_data[i + 3];
-			if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) {
-				return false;
-			}
-			if (c == 0xF0 && c1 < 0x90) {
-				return false; // Overlong.
-			}
-			if (c > 0xF4 || (c == 0xF4 && c1 > 0x8F)) {
-				return false; // > U+10FFFF.
-			}
-			i += 4;
-		} else {
+			continue;
+		}
+		const size_t seq_len = _gpak_utf8_seq_len(c);
+		if (!_gpak_validate_utf8_seq(p_data, p_len, i, seq_len)) {
 			return false;
 		}
+		i += seq_len;
 	}
 	return true;
 }
@@ -387,17 +385,15 @@ static inline void gpak_decode_footer(const uint8_t p_buf[GPAK_FOOTER_SIZE], Gpa
 	r_f.footer_crc32 = decode_uint32(p_buf + 60);
 }
 
-static inline bool gpak_validate_layout_bounds(uint64_t p_archive_size, const GpakHeader &p_h, const GpakFooter &p_f) {
-	if (p_archive_size < static_cast<uint64_t>(GPAK_HEADER_SIZE) + static_cast<uint64_t>(GPAK_FOOTER_SIZE)) {
+static inline bool _gpak_validate_header_footer_fields(uint64_t p_archive_size, const GpakHeader &p_h, const GpakFooter &p_f) {
+	const uint64_t min_size = static_cast<uint64_t>(GPAK_HEADER_SIZE) + static_cast<uint64_t>(GPAK_FOOTER_SIZE);
+	if (p_archive_size < min_size) {
 		return false;
 	}
 	if (p_h.magic != GPAK_HEADER_MAGIC || p_h.version != GPAK_FORMAT_VERSION_V1 || p_h.header_size != GPAK_HEADER_SIZE) {
 		return false;
 	}
-	if ((p_h.flags & GPAK_HEADER_FLAG_FINALIZED) == 0 || (p_h.flags & ~GPAK_HEADER_FLAGS_KNOWN_MASK) != 0) {
-		return false;
-	}
-	if (p_h.reserved != 0) {
+	if ((p_h.flags & GPAK_HEADER_FLAG_FINALIZED) == 0 || (p_h.flags & ~GPAK_HEADER_FLAGS_KNOWN_MASK) != 0 || p_h.reserved != 0) {
 		return false;
 	}
 	if (p_h.footer_offset != p_archive_size - GPAK_FOOTER_SIZE) {
@@ -409,55 +405,35 @@ static inline bool gpak_validate_layout_bounds(uint64_t p_archive_size, const Gp
 	if (p_h.toc_offset < GPAK_HEADER_SIZE || p_f.blob_table_offset != p_h.toc_offset) {
 		return false;
 	}
-	if (p_h.blob_count >= GPAK_INVALID_INDEX || p_h.entry_count >= GPAK_INVALID_INDEX) {
+	return p_h.blob_count < GPAK_INVALID_INDEX && p_h.entry_count < GPAK_INVALID_INDEX;
+}
+
+static inline bool _gpak_validate_table_span(uint64_t p_offset, uint64_t p_count, uint64_t p_elem_size, uint64_t p_limit) {
+	uint64_t byte_len = 0;
+	uint64_t end_ofs = 0;
+	return gpak_checked_mul(p_count, p_elem_size, byte_len) &&
+			gpak_checked_add(p_offset, byte_len, end_ofs) &&
+			end_ofs <= p_limit;
+}
+
+static inline bool gpak_validate_layout_bounds(uint64_t p_archive_size, const GpakHeader &p_h, const GpakFooter &p_f) {
+	if (!_gpak_validate_header_footer_fields(p_archive_size, p_h, p_f)) {
 		return false;
 	}
-
-	uint64_t blob_table_bytes = 0;
-	uint64_t blob_table_end = 0;
-	if (!gpak_checked_mul(p_h.blob_count, 64ULL, blob_table_bytes) ||
-			!gpak_checked_add(p_f.blob_table_offset, blob_table_bytes, blob_table_end) ||
-			blob_table_end > p_f.entry_table_offset) {
+	if (!_gpak_validate_table_span(p_f.blob_table_offset, p_h.blob_count, 64ULL, p_f.entry_table_offset)) {
 		return false;
 	}
-
-	uint64_t entry_table_bytes = 0;
-	uint64_t entry_table_end = 0;
-	if (!gpak_checked_mul(p_h.entry_count, 32ULL, entry_table_bytes) ||
-			!gpak_checked_add(p_f.entry_table_offset, entry_table_bytes, entry_table_end) ||
-			entry_table_end > p_f.string_table_offset) {
+	if (!_gpak_validate_table_span(p_f.entry_table_offset, p_h.entry_count, 32ULL, p_f.string_table_offset)) {
 		return false;
 	}
-
-	uint64_t string_table_end = 0;
-	if (!gpak_checked_add(p_f.string_table_offset, p_f.string_table_size, string_table_end) ||
-			string_table_end > p_f.hash_table_offset) {
+	if (!_gpak_validate_table_span(p_f.string_table_offset, p_f.string_table_size, 1ULL, p_f.hash_table_offset)) {
 		return false;
 	}
-
-	if (p_h.entry_count == 0) {
-		if (p_f.hash_bucket_count != 0) {
-			return false;
-		}
-	} else {
-		if (!gpak_is_power_of_two(p_f.hash_bucket_count) || p_f.hash_bucket_count < p_h.entry_count) {
-			return false;
-		}
-	}
-
-	uint64_t hash_table_bytes = 0;
-	uint64_t hash_table_end = 0;
-	if (!gpak_checked_mul(p_f.hash_bucket_count, 16ULL, hash_table_bytes) ||
-			!gpak_checked_add(p_f.hash_table_offset, hash_table_bytes, hash_table_end) ||
-			hash_table_end > p_h.footer_offset) {
+	const bool buckets_ok = (p_h.entry_count == 0)
+			? (p_f.hash_bucket_count == 0)
+			: (gpak_is_power_of_two(p_f.hash_bucket_count) && p_f.hash_bucket_count >= p_h.entry_count);
+	if (!buckets_ok || !_gpak_validate_table_span(p_f.hash_table_offset, p_f.hash_bucket_count, 16ULL, p_h.footer_offset)) {
 		return false;
 	}
-
-	uint64_t prefix_end = 0;
-	if (!gpak_checked_add(static_cast<uint64_t>(p_h.mount_prefix_offset), static_cast<uint64_t>(p_h.mount_prefix_length), prefix_end) ||
-			prefix_end > p_f.string_table_size) {
-		return false;
-	}
-
-	return true;
+	return _gpak_validate_table_span(p_h.mount_prefix_offset, p_h.mount_prefix_length, 1ULL, p_f.string_table_size);
 }

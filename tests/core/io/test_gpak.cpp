@@ -37,6 +37,7 @@ TEST_FORCE_LINK(test_gpak)
 #include "core/io/file_access.h"
 #include "core/io/file_access_gpak.h"
 #include "core/io/file_access_pack.h"
+#include "core/io/gpak_archive.h"
 #include "core/io/gpak_format.h"
 #include "core/io/gpak_writer.h"
 #include "core/os/thread.h"
@@ -330,6 +331,20 @@ TEST_CASE("[Gpak] Chunk rollover produces independently valid chunks") {
 	CHECK(GpakArchive::mount(chunks[1], true) == OK);
 	CHECK(read_all_file_bytes("user://rollover/a.bin") == chunk_a);
 	CHECK(read_all_file_bytes("user://rollover/b.bin") == chunk_b);
+
+	const String single_base = TestUtils::get_temp_path("gpak_single_flush.gpak");
+	Ref<GpakWriter> single_w;
+	single_w.instantiate();
+	CHECK(single_w->open(single_base, 0, "user://singleflush/", false, 3) == OK);
+	CHECK(single_w->add_bytes("first.bin", String("first").to_utf8_buffer(), GpakWriter::COMPRESSION_RAW) == OK);
+	CHECK(single_w->flush_chunk() == OK);
+	CHECK(single_w->add_bytes("second.bin", String("second").to_utf8_buffer(), GpakWriter::COMPRESSION_RAW) == OK);
+	CHECK(single_w->finish() == OK);
+	const PackedStringArray flushed_chunks = single_w->get_written_chunks();
+	REQUIRE(flushed_chunks.size() == 2);
+	CHECK(flushed_chunks[0] != flushed_chunks[1]);
+	CHECK(GpakArchive::verify(flushed_chunks[0], true));
+	CHECK(GpakArchive::verify(flushed_chunks[1], true));
 }
 
 TEST_CASE("[Gpak] Mod/delta overlay precedence and tombstones") {
@@ -478,6 +493,7 @@ TEST_CASE("[Gpak] Corrupt, truncated, unfinalized, and malicious archive rejecti
 	}
 }
 
+#ifdef THREADS_ENABLED
 struct ConcurrentReadJob {
 	String raw_path;
 	String zstd_path;
@@ -529,5 +545,6 @@ TEST_CASE("[Gpak] Concurrent multi-threaded RAW and Zstd reads") {
 
 	CHECK(job.failures.load() == 0);
 }
+#endif
 
 } // namespace TestGpak

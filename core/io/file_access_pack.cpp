@@ -31,7 +31,6 @@
 #include "file_access_pack.h"
 
 #include "core/io/file_access_encrypted.h"
-#include "core/io/file_access_gpak.h"
 #include "core/io/file_access_patched.h"
 #include "core/object/script_language.h"
 #include "core/os/os.h"
@@ -189,12 +188,14 @@ void PackedData::clear() {
 	root = memnew(PackedDir);
 }
 
+extern PackSource *create_gpak_pack_source();
+
 PackedData::PackedData() {
 	singleton = this;
 	root = memnew(PackedDir);
 
 	add_pack_source(memnew(PackedSourcePCK));
-	add_pack_source(memnew(GpakPackSource));
+	add_pack_source(create_gpak_pack_source());
 }
 
 void PackedData::_free_packed_dirs(PackedDir *p_dir) {

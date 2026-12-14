@@ -32,11 +32,8 @@
 
 #include "core/io/file_access_pack.h"
 #include "core/io/gpak_format.h"
-#include "core/object/ref_counted.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
-#include "core/variant/dictionary.h"
-#include "core/variant/variant.h"
 
 struct ZSTD_DCtx_s;
 
@@ -97,7 +94,10 @@ class FileAccessGpak : public FileAccess {
 	mutable bool eof = false;
 	mutable Error last_error = OK;
 
+	bool _open_zstd_single_shot();
+	bool _open_zstd_streaming();
 	bool _reset_zstd_stream() const;
+	bool _refill_zstd_input() const;
 	uint64_t _read_zstd_stream(uint8_t *p_dst, uint64_t p_length) const;
 	void _cleanup();
 
@@ -141,16 +141,4 @@ public:
 
 	FileAccessGpak(const String &p_path, const GpakPackSource::MountedEntry &p_entry);
 	virtual ~FileAccessGpak();
-};
-
-class GpakArchive : public RefCounted {
-	GDCLASS(GpakArchive, RefCounted);
-
-	static void _bind_methods();
-
-public:
-	static Error mount(const String &p_path, bool p_replace_files = true, const String &p_mount_prefix_override = String());
-	static PackedStringArray list_entries(const String &p_path);
-	static Dictionary inspect(const String &p_path);
-	static bool verify(const String &p_path, bool p_verify_blobs = false);
 };

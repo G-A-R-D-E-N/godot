@@ -48,8 +48,7 @@
 #include "core/io/config_file.h"
 #include "core/io/dir_access.h"
 #include "core/io/dtls_server.h"
-#include "core/io/file_access_gpak.h"
-#include "core/io/gpak_writer.h"
+#include "core/io/gpak_archive.h"
 #include "core/io/http_client.h"
 #include "core/io/image_loader.h"
 #include "core/io/image_resource_format.h"
@@ -284,8 +283,7 @@ void register_core_types() {
 	GDREGISTER_CLASS(ConfigFile);
 
 	GDREGISTER_CLASS(PCKPacker);
-	GDREGISTER_CLASS(GpakWriter);
-	GDREGISTER_CLASS(GpakArchive);
+	register_gpak_types();
 
 	GDREGISTER_CLASS(AStar3D);
 	GDREGISTER_CLASS(AStar2D);

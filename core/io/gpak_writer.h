@@ -75,6 +75,7 @@ private:
 
 	mutable Mutex mutex;
 	bool opened = false;
+	Error sticky_error = OK;
 	String base_path;
 	String mount_prefix;
 	CharString mount_prefix_utf8;
@@ -106,11 +107,16 @@ private:
 	static void _bind_methods();
 
 	String _make_chunk_path(uint32_t p_index) const;
+	String _make_unique_tmp_path(const String &p_chunk_path) const;
 	uint64_t _estimate_toc_bytes(uint64_t p_extra_blobs, uint64_t p_extra_entries, uint64_t p_extra_string_bytes) const;
+	Error _fail_chunk_locked(Error p_err);
 	Error _open_chunk_locked();
+	Error _build_toc_locked(Vector<uint8_t> &r_string_table, Vector<GpakEntryRecord> &r_entries, Vector<GpakHashBucket> &r_buckets) const;
+	Error _write_toc_and_footer_locked(uint64_t p_blob_table_offset, const Vector<uint8_t> &p_string_table, const Vector<GpakEntryRecord> &p_entries, const Vector<GpakHashBucket> &p_buckets, uint64_t &r_footer_offset);
 	Error _commit_chunk_locked();
 	void _reset_chunk_state_locked();
 	void _abort_locked();
+	Error _write_new_blob_locked(const BlobKey &p_key, const uint8_t *p_data, uint64_t p_size, CompressionMode p_mode, size_t p_path_len, uint32_t &r_blob_index);
 	Error _add_raw_bytes_locked(const String &p_virtual_path, const uint8_t *p_data, uint64_t p_size, CompressionMode p_mode);
 
 public:
