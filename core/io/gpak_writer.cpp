@@ -123,8 +123,13 @@ String GpakWriter::_make_chunk_path(uint32_t p_index) const {
 
 String GpakWriter::_make_unique_tmp_path(const String &p_chunk_path) const {
 	const int64_t pid = OS::get_singleton() ? static_cast<int64_t>(OS::get_singleton()->get_process_id()) : 0;
-	const uint64_t seq = g_gpak_staging_seq.fetch_add(1ULL, std::memory_order_relaxed) + 1ULL;
-	return p_chunk_path + "." + itos(pid) + "." + itos(static_cast<int64_t>(seq)) + ".tmp";
+	const uint64_t ticks = OS::get_singleton() ? OS::get_singleton()->get_ticks_usec() : 0;
+	String candidate;
+	do {
+		const uint64_t seq = g_gpak_staging_seq.fetch_add(1ULL, std::memory_order_relaxed) + 1ULL;
+		candidate = p_chunk_path + "." + itos(pid) + "." + itos(static_cast<int64_t>(ticks)) + "." + itos(static_cast<int64_t>(seq)) + ".tmp";
+	} while (FileAccess::exists(candidate));
+	return candidate;
 }
 
 uint64_t GpakWriter::_estimate_toc_bytes(uint64_t p_extra_blobs, uint64_t p_extra_entries, uint64_t p_extra_string_bytes) const {
@@ -343,6 +348,9 @@ Error GpakWriter::_commit_chunk_locked() {
 	if (write_err != OK) {
 		return _fail_chunk_locked(write_err);
 	}
+	if (chunk_file->get_error() != OK) {
+		return _fail_chunk_locked(chunk_file->get_error());
+	}
 
 	GpakHeader header;
 	header.magic = GPAK_HEADER_MAGIC;
@@ -361,8 +369,8 @@ Error GpakWriter::_commit_chunk_locked() {
 	uint8_t header_buf[GPAK_HEADER_SIZE];
 	gpak_encode_header(header, header_buf);
 	chunk_file->seek(0);
-	if (!chunk_file->store_buffer(header_buf, GPAK_HEADER_SIZE)) {
-		return _fail_chunk_locked(ERR_FILE_CANT_WRITE);
+	if (!chunk_file->store_buffer(header_buf, GPAK_HEADER_SIZE) || chunk_file->get_error() != OK) {
+		return _fail_chunk_locked(chunk_file->get_error() != OK ? chunk_file->get_error() : ERR_FILE_CANT_WRITE);
 	}
 
 	chunk_file->flush();
@@ -403,17 +411,18 @@ void GpakWriter::_abort_locked() {
 	opened = false;
 }
 
-Error GpakWriter::open(const String &p_base_path, uint64_t p_max_chunk_bytes, const String &p_mount_prefix, bool p_is_delta, int p_zstd_level) {
+Error GpakWriter::open(const String &p_base_path, int64_t p_max_chunk_bytes, const String &p_mount_prefix, bool p_is_delta, int p_zstd_level) {
 	MutexLock lock(mutex);
 
 	if (opened) {
 		_abort_locked();
 	}
 
-	if (p_base_path.is_empty()) {
+	if (p_base_path.is_empty() || p_max_chunk_bytes < 0) {
 		return ERR_INVALID_PARAMETER;
 	}
-	if (p_max_chunk_bytes != 0 && p_max_chunk_bytes < GPAK_MIN_CHUNK_BYTES) {
+	const uint64_t chunk_limit = static_cast<uint64_t>(p_max_chunk_bytes);
+	if (chunk_limit != 0 && chunk_limit < GPAK_MIN_CHUNK_BYTES) {
 		return ERR_INVALID_PARAMETER;
 	}
 
@@ -423,7 +432,7 @@ Error GpakWriter::open(const String &p_base_path, uint64_t p_max_chunk_bytes, co
 	}
 
 	base_path = p_base_path;
-	max_chunk_bytes = p_max_chunk_bytes;
+	max_chunk_bytes = chunk_limit;
 	mount_prefix = p_mount_prefix;
 	mount_prefix_utf8 = prefix_utf8;
 	is_delta = p_is_delta;

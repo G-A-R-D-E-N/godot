@@ -314,6 +314,7 @@ TEST_CASE("[Gpak] Chunk rollover produces independently valid chunks") {
 
 	Ref<GpakWriter> writer;
 	writer.instantiate();
+	CHECK(writer->open(base_path, -1, "user://rollover/", false, 3) == ERR_INVALID_PARAMETER);
 	CHECK(writer->open(base_path, GPAK_MIN_CHUNK_BYTES, "user://rollover/", false, 3) == OK);
 	CHECK(writer->add_bytes("a.bin", chunk_a, GpakWriter::COMPRESSION_RAW) == OK);
 	CHECK(writer->add_bytes("b.bin", chunk_b, GpakWriter::COMPRESSION_RAW) == OK);

@@ -121,7 +121,7 @@ private:
 
 public:
 	Error open(const String &p_base_path,
-			uint64_t p_max_chunk_bytes = GPAK_DEFAULT_CHUNK_BYTES,
+			int64_t p_max_chunk_bytes = static_cast<int64_t>(GPAK_DEFAULT_CHUNK_BYTES),
 			const String &p_mount_prefix = String(),
 			bool p_is_delta = false,
 			int p_zstd_level = 3);
