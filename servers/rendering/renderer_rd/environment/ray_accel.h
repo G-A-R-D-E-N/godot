@@ -210,6 +210,7 @@ public:
 	void begin_frame(const Limits &p_limits);
 	RayOmm::AlphaCache &get_omm_alpha_cache() { return omm_alpha_cache; }
 	bool has_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature = 0) const;
+	bool can_build_blas(uint32_t p_count) const;
 	BlasResult ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input = nullptr);
 	BlasResult ensure_skinned(RID p_instance, RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const LocalVector<uint32_t> &p_gather, const LocalVector<uint32_t> &p_ranges);
 	void update_skinned();

@@ -473,7 +473,7 @@ void RayScene::_hw_instance(RID p_mesh_rid, MeshEntry &r_mesh, uint64_t p_materi
 		OmmBuildBuffers omm_bufs;
 		if (p_candidates != 0 && !r_mesh.bvh_uvs.is_empty() && RayOmm::is_hardware_omm_active()) {
 			omm_signature = _compute_omm_signature(r_mesh.surface_count, r_instance.material_offset, materials, alpha_store);
-			if (omm_signature != 0 && !accel->has_blas(p_mesh_rid, r_mesh.hw_generation, r_mesh.hw_split, omm_signature)) {
+			if (omm_signature != 0 && !accel->has_blas(p_mesh_rid, r_mesh.hw_generation, r_mesh.hw_split, omm_signature) && accel->can_build_blas(total)) {
 				const OmmBuildSource omm_src{ &r_mesh.bvh_triangles, &r_mesh.bvh_uvs, &r_mesh.hw_order, r_mesh.hw_opaque, r_mesh.surface_count, r_instance.material_offset, &materials, &alpha_store, &accel->get_omm_alpha_cache() };
 				if (_build_omm_input(omm_src, omm_bufs, omm_input)) {
 					omm_ptr = &omm_input;

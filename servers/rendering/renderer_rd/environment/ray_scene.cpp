@@ -38,7 +38,6 @@
 #include "servers/rendering/renderer_rd/environment/ddgi.h"
 #include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
-#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -2583,7 +2582,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 
 	_upload_materials_if_changed();
 
-	const bool physical_units = RendererSceneRenderRD::get_singleton()->is_using_physical_light_units();
+	const bool physical_units = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/use_physical_light_units");
 	const float exposure = p_camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) : 1.0f;
 	const double inv_exposure = exposure > 0.0f ? 1.0 / double(exposure) : 0.0;
 	max_lights = uint32_t(CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/max_lights"), int(MIN_LIGHTS), int(MAX_CANDIDATE_LIGHTS)));

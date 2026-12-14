@@ -31,9 +31,11 @@
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "core/templates/hashfuncs.h"
+#include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/environment/ray_scene.h"
-#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/rendering_device.h"
+
+#include <cstring>
 
 using namespace RendererRD;
 
@@ -102,16 +104,23 @@ bool RayScene::_prepare_referenced_meshes(const Vector3 &p_camera_position, uint
 		if ((!mesh || !mesh->built) && _cpu_blas_budget_hit(builds_this_frame, max_builds, start_us, budget_us)) {
 			continue;
 		}
+		bool captured = false;
 		if (!mesh) {
 			mesh = _capture_mesh(geometry->data->base);
+			captured = true;
 		}
 		if (!mesh || mesh->triangle_surface.is_empty() || (skeletal && !mesh->skinned)) {
+			if (captured) {
+				builds_this_frame++;
+			}
 			continue;
 		}
 		if (!mesh->built) {
 			_build_blas(*mesh);
 			builds_this_frame++;
 			need_assembly = true;
+		} else if (captured) {
+			builds_this_frame++;
 		}
 		if (!assembled_meshes.has(geometry->data->base)) {
 			need_assembly = true;
@@ -231,12 +240,14 @@ void RayScene::_upload_materials_if_changed() {
 	if (materials.is_empty()) {
 		materials.push_back(Material());
 	}
-	const uint32_t mat_hash = hash_murmur3_buffer(materials.ptr(), materials.size() * sizeof(Material));
-	if (material_buffer.is_valid() && material_buffer_uploaded_count == materials.size() && material_buffer_hash == mat_hash) {
+	const size_t byte_size = materials.size() * sizeof(Material);
+	const uint32_t mat_hash = hash_murmur3_buffer(materials.ptr(), byte_size);
+	if (material_buffer.is_valid() && material_buffer_hash == mat_hash && material_buffer_uploaded.size() == materials.size() && memcmp(material_buffer_uploaded.ptr(), materials.ptr(), byte_size) == 0) {
 		return;
 	}
 	_ensure_buffer(material_buffer, material_capacity, materials.size(), sizeof(Material), "Ray Scene Materials");
-	RD::get_singleton()->buffer_update(material_buffer, 0, materials.size() * sizeof(Material), materials.ptr());
-	material_buffer_hash = mat_hash;
-	material_buffer_uploaded_count = materials.size();
+	if (material_buffer.is_valid() && RD::get_singleton()->buffer_update(material_buffer, 0, byte_size, materials.ptr()) == OK) {
+		material_buffer_hash = mat_hash;
+		material_buffer_uploaded = materials;
+	}
 }

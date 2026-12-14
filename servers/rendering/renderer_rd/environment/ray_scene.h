@@ -659,7 +659,7 @@ private:
 	uint32_t tlas_node_capacity = 0;
 	uint32_t material_capacity = 0;
 	uint32_t material_buffer_hash = 0;
-	uint32_t material_buffer_uploaded_count = 0;
+	LocalVector<Material> material_buffer_uploaded;
 	uint32_t light_capacity = 0;
 	uint32_t light_grid_offset_capacity = 0;
 	uint32_t light_grid_entry_capacity = 0;
