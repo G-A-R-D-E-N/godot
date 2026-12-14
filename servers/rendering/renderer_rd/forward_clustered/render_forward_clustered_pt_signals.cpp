@@ -37,7 +37,7 @@
 
 using namespace RendererSceneRenderImplementation;
 
-void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_data, bool p_using_ssr) {
+void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_data, bool p_using_ssr, bool p_has_pt_gbuffer) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	if (rb.is_null()) {
 		return;
@@ -59,13 +59,17 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 	if (rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
 		demod.reactive_texture = rb->get_internal_texture_reactive(0);
 	}
-	if (rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && rb->get_view_count() == 1 && !rb_data->has_voxelgi()) {
+	if (p_has_pt_gbuffer) {
 		demod.gbuf_albedo_metallic_texture = rb_data->pt_signals.get_gbuf_albedo_metallic();
 		demod.gbuf_specular_f0_texture = rb_data->pt_signals.get_gbuf_specular_f0();
 	}
 
-	Projection correction;
-	correction.set_depth_correction(true, true, false);
+	Projection cur_correction;
+	cur_correction.set_depth_correction(p_render_data->scene_data->flip_y, true, false);
+	cur_correction.add_jitter_offset(p_render_data->scene_data->taa_jitter);
+	Projection prev_correction;
+	prev_correction.set_depth_correction(p_render_data->scene_data->flip_y, true, false);
+	prev_correction.add_jitter_offset(p_render_data->scene_data->prev_taa_jitter);
 	const Projection &cur_proj = p_render_data->scene_data->cam_projection;
 	const Projection &prev_proj = p_render_data->scene_data->prev_cam_projection;
 
@@ -75,9 +79,9 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 	if (p_using_ssr && rb->has_texture(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE)) {
 		mv.hit_distance_texture = rb->get_texture_slice(RB_SCOPE_SSR, RB_SSR_HIT_DISTANCE, 0, 0);
 	}
-	mv.inv_projection = (correction * cur_proj).inverse();
+	mv.inv_projection = (cur_correction * cur_proj).inverse();
 	mv.inv_view = p_render_data->scene_data->cam_transform;
-	mv.prev_view_projection = (correction * prev_proj) * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
+	mv.prev_view_projection = (prev_correction * prev_proj) * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
 
 	RD::get_singleton()->draw_command_begin_label("PT Signals");
 	RENDER_TIMESTAMP("PT Signals");

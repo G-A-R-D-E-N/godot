@@ -34,7 +34,7 @@ vec4 shade_hit(vec3 p_origin, vec3 p_direction, RaySceneHit hit, uint p_seed) {
 	}
 	vec3 position = p_origin + p_direction * hit.t;
 #ifndef RAY_SCENE_REPLAY
-	if (ray_scene.sharc_capacity > 0u) {
+	if (ray_scene.sharc_capacity > 0u && ray_scene.pbr_secondary_hits == 0u) {
 		bool sharc_refresh = (((p_seed ^ (ray_scene.sharc_frame * 0x9e3779b9u)) & 3u) == 0u);
 		if (!sharc_refresh) {
 			vec3 sharc_rad;
@@ -71,7 +71,7 @@ vec4 shade_hit(vec3 p_origin, vec3 p_direction, RaySceneHit hit, uint p_seed) {
 			: material.albedo * (direct_irradiance + bounce_irradiance);
 	vec3 radiance = ray_scene_hit_emission(hit, position) * RAY_SCENE_SHADE_EMISSION_EXPOSURE + surface_radiance;
 	vec3 final_radiance = min(radiance, vec3(RAY_SCENE_SHADE_MAX_RADIANCE));
-	if (ray_scene.sharc_capacity > 0u) {
+	if (ray_scene.sharc_capacity > 0u && ray_scene.pbr_secondary_hits == 0u) {
 		ray_scene_sharc_update(position, normal, final_radiance);
 	}
 	return vec4(final_radiance, hit.t);

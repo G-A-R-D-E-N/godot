@@ -3320,7 +3320,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	if (!is_reflection_probe && rb_data.is_valid()) {
-		_update_pt_signals(p_render_data, using_ssr);
+		_update_pt_signals(p_render_data, using_ssr, depth_pre_pass && depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS);
 	}
 
 	if (rb_data.is_valid() && (using_upscaling || using_taa)) {

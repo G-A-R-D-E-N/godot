@@ -112,12 +112,12 @@ bool PtSignals::_ensure_shared_resources(RD *p_rd) {
 }
 
 bool PtSignals::_ensure_pipelines() {
-	if (demod_pipeline.is_valid() && mv_pipeline.is_valid()) {
-		return true;
-	}
 	RD *rd = RD::get_singleton();
 	if (rd == nullptr) {
 		return false;
+	}
+	if (demod_pipeline.is_valid() && mv_pipeline.is_valid()) {
+		return _ensure_shared_resources(rd);
 	}
 	if (demod_shader == nullptr) {
 		demod_shader = memnew(PtDemodPackShaderRD);

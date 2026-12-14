@@ -62,6 +62,9 @@ uint32_t RayScene::pack_declared_material_pbr(RID p_material) {
 		const float k = (spec_ior - 1.0f) / (spec_ior + 1.0f);
 		const float spec_w = CLAMP(_pbr_param_float(material_storage->material_get_declared_param(p_material, SNAME("specular_weight")), 1.0f), 0.0f, 1.0f);
 		pbr_f0 = CLAMP(k * k * spec_w, 0.0f, 0.25f);
+	} else {
+		const float spec = CLAMP(_pbr_param_float(material_storage->material_get_declared_param(p_material, SNAME("specular")), 0.5f), 0.0f, 1.0f);
+		pbr_f0 = CLAMP(0.16f * spec * spec, 0.0f, 0.25f);
 	}
 	return pack_material_pbr(pbr_roughness, pbr_metallic, pbr_f0);
 }
