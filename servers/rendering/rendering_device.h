@@ -201,6 +201,9 @@ private:
 	void update_perf_report();
 	// Flag for batching descriptor sets.
 	bool descriptor_set_batching = true;
+	bool driver_honors_pipeline_barriers = true;
+	uint32_t driver_max_bound_uniform_sets = MAX_UNIFORM_SETS;
+	uint64_t driver_shader_change_invalidation = 0;
 	// When true, the final draw call that copies our offscreen result into the Swapchain is put into its
 	// own cmd buffer, so that the whole rendering can start early instead of having to wait for the
 	// swapchain semaphore to be signaled (which causes bubbles).
@@ -833,6 +836,7 @@ private:
 		Vector<int32_t> transfer_worker_indices;
 		Vector<uint64_t> transfer_worker_operations;
 		HashSet<RID> untracked_buffers;
+		bool has_dynamic_buffers = false;
 	};
 
 	RID_Owner<VertexArray, true> vertex_array_owner;
@@ -1180,6 +1184,7 @@ private:
 		// Stored for uniform set re-creation during texture replacement.
 		LocalVector<Uniform> bound_uniforms;
 		bool is_linear_pool = false;
+		bool has_dynamic_buffers = false;
 	};
 
 	RID_Owner<UniformSet, true> uniform_set_owner;
@@ -1490,21 +1495,23 @@ private:
 	// validation is cheap so most of it can
 	// also run in release builds.
 
+	struct ListSetState {
+		uint32_t pipeline_expected_format = 0;
+		uint32_t uniform_set_format = 0;
+		RDD::UniformSetID uniform_set_driver_id;
+		RID uniform_set;
+		UniformSet *uniform_set_ptr = nullptr;
+		bool bound = false;
+	};
+
 	struct DrawList {
 		Rect2i viewport;
 		bool active = false;
 
-		struct SetState {
-			uint32_t pipeline_expected_format = 0;
-			uint32_t uniform_set_format = 0;
-			RDD::UniformSetID uniform_set_driver_id;
-			RID uniform_set;
-			bool bound = false;
-		};
-
 		struct State {
-			SetState sets[MAX_UNIFORM_SETS];
+			ListSetState sets[MAX_UNIFORM_SETS];
 			uint32_t set_count = 0;
+			uint32_t dirty_sets_mask = 0;
 			RID pipeline;
 			RID pipeline_shader;
 			RDD::ShaderID pipeline_shader_driver_id;
@@ -1603,6 +1610,7 @@ public:
 	void draw_list_set_blend_constants(DrawListID p_list, const Color &p_color);
 	void draw_list_bind_render_pipeline(DrawListID p_list, RID p_render_pipeline);
 	void draw_list_bind_uniform_set(DrawListID p_list, RID p_uniform_set, uint32_t p_index);
+	bool draw_list_try_bind_uniform_set(DrawListID p_list, RID p_uniform_set, uint32_t p_index);
 	void draw_list_bind_vertex_array(DrawListID p_list, RID p_vertex_array);
 	void draw_list_bind_vertex_buffers_format(DrawListID p_list, VertexFormatID p_vertex_format, uint32_t p_vertex_count, const Span<RID> &p_vertex_buffers, const Span<uint64_t> &p_offsets = Vector<uint64_t>());
 	void draw_list_bind_index_array(DrawListID p_list, RID p_index_array);
@@ -1629,16 +1637,9 @@ private:
 
 	struct RaytracingList {
 		bool active = false;
-		struct SetState {
-			uint32_t pipeline_expected_format = 0;
-			uint32_t uniform_set_format = 0;
-			RDD::UniformSetID uniform_set_driver_id;
-			RID uniform_set;
-			bool bound = false;
-		};
 
 		struct State {
-			SetState sets[MAX_UNIFORM_SETS];
+			ListSetState sets[MAX_UNIFORM_SETS];
 			uint32_t set_count = 0;
 			RID pipeline;
 			RDD::RaytracingPipelineID pipeline_driver_id;
@@ -1687,16 +1688,9 @@ private:
 
 	struct ComputeList {
 		bool active = false;
-		struct SetState {
-			uint32_t pipeline_expected_format = 0;
-			uint32_t uniform_set_format = 0;
-			RDD::UniformSetID uniform_set_driver_id;
-			RID uniform_set;
-			bool bound = false;
-		};
 
 		struct State {
-			SetState sets[MAX_UNIFORM_SETS];
+			ListSetState sets[MAX_UNIFORM_SETS];
 			uint32_t set_count = 0;
 			RID pipeline;
 			RID pipeline_shader;
@@ -1780,6 +1774,8 @@ private:
 	void _wait_for_transfer_worker(TransferWorker *p_transfer_worker);
 	void _flush_barriers_for_transfer_worker(TransferWorker *p_transfer_worker);
 	void _check_transfer_worker_operation(uint32_t p_transfer_worker_index, uint64_t p_transfer_worker_operation);
+	void _compute_list_bind_dirty_sets(bool p_allow_batching);
+	void _invalidate_cached_uniform_set(RID p_id);
 	void _check_transfer_worker_buffer(Buffer *p_buffer);
 	void _check_transfer_worker_texture(Texture *p_texture);
 	void _check_transfer_worker_vertex_array(VertexArray *p_vertex_array);

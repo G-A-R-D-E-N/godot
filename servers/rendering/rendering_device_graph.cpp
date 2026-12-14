@@ -30,6 +30,15 @@
 
 #include "rendering_device_graph.h"
 
+#if defined(_MSC_VER) && (defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
+#include <xmmintrin.h>
+#define RDG_PREFETCH(ptr) _mm_prefetch(reinterpret_cast<const char *>(ptr), _MM_HINT_T0)
+#elif defined(__GNUC__) || defined(__clang__)
+#define RDG_PREFETCH(ptr) __builtin_prefetch((ptr), 0, 3)
+#else
+#define RDG_PREFETCH(ptr) ((void)0)
+#endif
+
 #define PRINT_RENDER_GRAPH 0
 #define FORCE_FULL_ACCESS_BITS 0
 #define PRINT_RESOURCE_TRACKER_TOTAL 0
@@ -421,6 +430,9 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 	}
 
 	for (uint32_t i = 0; i < p_resource_count; i++) {
+		if (i + 4 < p_resource_count) {
+			RDG_PREFETCH(p_resource_trackers[i + 4]);
+		}
 		ResourceTracker *resource_tracker = p_resource_trackers[i];
 		DEV_ASSERT(resource_tracker != nullptr);
 
@@ -431,16 +443,24 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 	}
 
 	for (uint32_t i = 0; i < p_resource_count; i++) {
+		if (i + 4 < p_resource_count) {
+			RDG_PREFETCH(p_resource_trackers[i + 4]);
+		}
 		ResourceTracker *resource_tracker = p_resource_trackers[i];
-
-		const RDD::TextureSubresourceRange &subresources = resource_tracker->texture_subresources;
-		const Rect2i resource_tracker_rect(subresources.base_mipmap, subresources.base_layer, subresources.mipmap_count, subresources.layer_count);
-		Rect2i search_tracker_rect = resource_tracker_rect;
-
 		ResourceUsage new_resource_usage = p_resource_usages[i];
 		bool write_usage = _is_write_usage(new_resource_usage);
 		BitField<RDD::BarrierAccessBits> new_usage_access = _usage_to_access_bits(new_resource_usage);
 		bool is_resource_a_slice = resource_tracker->parent != nullptr;
+		if (likely(!is_resource_a_slice && resource_tracker->dirty_shared_list == nullptr && !write_usage && resource_tracker->usage == new_resource_usage && resource_tracker->write_command_or_list_index < 0 && resource_tracker->previous_frame_stages.is_empty())) {
+			resource_tracker->usage_access = new_usage_access;
+			resource_tracker->usage_stages = r_command->self_stages;
+			resource_tracker->current_frame_stages = resource_tracker->current_frame_stages | r_command->self_stages;
+			resource_tracker->read_full_command_list_index = _add_to_command_list(p_command_index, resource_tracker->read_full_command_list_index);
+			continue;
+		}
+		const RDD::TextureSubresourceRange &subresources = resource_tracker->texture_subresources;
+		const Rect2i resource_tracker_rect(subresources.base_mipmap, subresources.base_layer, subresources.mipmap_count, subresources.layer_count);
+		Rect2i search_tracker_rect = resource_tracker_rect;
 		if (is_resource_a_slice) {
 			// This resource depends on a parent resource.
 			resource_tracker->parent->reset_if_outdated(tracking_frame);
@@ -1104,28 +1124,13 @@ void RenderingDeviceGraph::_add_draw_list_begin(FramebufferCache *p_framebuffer_
 	}
 
 	draw_instruction_list.split_cmd_buffer = p_split_cmd_buffer;
+	draw_instruction_list.has_subpasses = false;
 
 #if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
 	draw_instruction_list.breadcrumb = p_breadcrumb;
 #endif
 
 	workarounds_state.bound_any_draw_list_pipeline = false;
-}
-
-void RenderingDeviceGraph::_run_secondary_command_buffer_task(const SecondaryCommandBuffer *p_secondary) {
-	driver->command_buffer_begin_secondary(p_secondary->command_buffer, p_secondary->render_pass, 0, p_secondary->framebuffer);
-	_run_draw_list_command(p_secondary->command_buffer, p_secondary->instruction_data.ptr(), p_secondary->instruction_data.size());
-	driver->command_buffer_end(p_secondary->command_buffer);
-}
-
-void RenderingDeviceGraph::_wait_for_secondary_command_buffer_tasks() {
-	for (uint32_t i = 0; i < frames[frame].secondary_command_buffers_used; i++) {
-		WorkerThreadPool::TaskID &task = frames[frame].secondary_command_buffers[i].task;
-		if (task != WorkerThreadPool::INVALID_TASK_ID) {
-			WorkerThreadPool::get_singleton()->wait_for_task_completion(task);
-			task = WorkerThreadPool::INVALID_TASK_ID;
-		}
-	}
 }
 
 void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, int32_t &r_current_label_index, int32_t &r_current_label_level) {
@@ -1249,9 +1254,20 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 				}
 
 				if (framebuffer && render_pass) {
-					driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, draw_list_command->command_buffer_type, draw_list_command->region, clear_values);
-					_run_draw_list_command(r_command_buffer, draw_list_command->instruction_data(), draw_list_command->instruction_data_size);
-					driver->command_end_render_pass(r_command_buffer);
+					if (draw_list_command->secondary_index >= 0) {
+						SecondaryCommandBuffer &sec = frames[frame].secondary_command_buffers[draw_list_command->secondary_index];
+						if (sec.task != WorkerThreadPool::INVALID_TASK_ID) {
+							WorkerThreadPool::get_singleton()->wait_for_task_completion(sec.task);
+							sec.task = WorkerThreadPool::INVALID_TASK_ID;
+						}
+						driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, RDD::COMMAND_BUFFER_TYPE_SECONDARY, draw_list_command->region, clear_values);
+						driver->command_buffer_execute_secondary(r_command_buffer, sec.command_buffer);
+						driver->command_end_render_pass(r_command_buffer);
+					} else {
+						driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, draw_list_command->command_buffer_type, draw_list_command->region, clear_values);
+						_run_draw_list_command(r_command_buffer, draw_list_command->instruction_data(), draw_list_command->instruction_data_size);
+						driver->command_end_render_pass(r_command_buffer);
+					}
 				}
 			} break;
 			case RecordedCommand::TYPE_TEXTURE_CLEAR_COLOR: {
@@ -1793,50 +1809,6 @@ void RenderingDeviceGraph::_print_compute_list(const uint8_t *p_instruction_data
 	}
 }
 
-void RenderingDeviceGraph::initialize(RDD *p_driver, RenderPassCreationFunction p_render_pass_creation_function, uint32_t p_frame_count, RDD::CommandQueueFamilyID p_secondary_command_queue_family, uint32_t p_secondary_command_buffers_per_frame) {
-	DEV_ASSERT(p_driver != nullptr);
-	DEV_ASSERT(p_render_pass_creation_function != nullptr);
-	DEV_ASSERT(p_frame_count > 0);
-
-	driver = p_driver;
-	driver_workarounds = p_driver->get_driver_workarounds();
-	render_pass_creation_function = p_render_pass_creation_function;
-	frames.resize(p_frame_count);
-
-	for (uint32_t i = 0; i < p_frame_count; i++) {
-		frames[i].secondary_command_buffers.resize(p_secondary_command_buffers_per_frame);
-
-		for (uint32_t j = 0; j < p_secondary_command_buffers_per_frame; j++) {
-			SecondaryCommandBuffer &secondary = frames[i].secondary_command_buffers[j];
-			secondary.command_pool = driver->command_pool_create(p_secondary_command_queue_family, RDD::COMMAND_BUFFER_TYPE_SECONDARY);
-			secondary.command_buffer = driver->command_buffer_create(secondary.command_pool);
-			secondary.task = WorkerThreadPool::INVALID_TASK_ID;
-		}
-	}
-
-	driver_honors_barriers = driver->api_trait_get(RDD::API_TRAIT_HONORS_PIPELINE_BARRIERS);
-	driver_buffer_clears_with_copy_engine = driver->api_trait_get(RDD::API_TRAIT_BUFFER_CLEARS_WITH_COPY_ENGINE);
-	driver_texture_clears_with_copy_engine = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_CLEARS_WITH_COPY_ENGINE);
-	driver_buffers_require_transitions = driver->api_trait_get(RDD::API_TRAIT_BUFFERS_REQUIRE_TRANSITIONS);
-	driver_textures_require_layout_transitions = driver->api_trait_get(RDD::API_TRAIT_TEXTURES_REQUIRE_LAYOUT_TRANSITIONS);
-}
-
-void RenderingDeviceGraph::finalize() {
-	if (!frames.is_empty()) {
-		_wait_for_secondary_command_buffer_tasks();
-	}
-
-	for (Frame &f : frames) {
-		for (SecondaryCommandBuffer &secondary : f.secondary_command_buffers) {
-			if (secondary.command_pool.id != 0) {
-				driver->command_pool_free(secondary.command_pool);
-			}
-		}
-	}
-
-	frames.clear();
-}
-
 void RenderingDeviceGraph::begin() {
 	command_data.clear();
 	command_data_offsets.clear();
@@ -1856,7 +1828,6 @@ void RenderingDeviceGraph::begin() {
 	command_synchronization_index = -1;
 	command_synchronization_pending = false;
 	command_label_index = -1;
-	frames[frame].secondary_command_buffers_used = 0;
 	draw_instruction_list.index = 0;
 	compute_instruction_list.index = 0;
 	tracking_frame++;
@@ -2266,7 +2237,7 @@ void RenderingDeviceGraph::add_draw_list_bind_uniform_set(RDD::ShaderID p_shader
 	add_draw_list_bind_uniform_sets(p_shader, VectorView(&p_uniform_set, 1), set_index, 1);
 }
 
-void RenderingDeviceGraph::add_draw_list_bind_uniform_sets(RDD::ShaderID p_shader, VectorView<RDD::UniformSetID> p_uniform_sets, uint32_t p_first_index, uint32_t p_set_count) {
+void RenderingDeviceGraph::add_draw_list_bind_uniform_sets(RDD::ShaderID p_shader, VectorView<RDD::UniformSetID> p_uniform_sets, uint32_t p_first_index, uint32_t p_set_count, bool p_has_dynamic_buffers) {
 	DEV_ASSERT(p_uniform_sets.size() >= p_set_count);
 
 	uint32_t instruction_size = sizeof(DrawListBindUniformSetsInstruction) + sizeof(RDD::UniformSetID) * p_set_count;
@@ -2275,21 +2246,21 @@ void RenderingDeviceGraph::add_draw_list_bind_uniform_sets(RDD::ShaderID p_shade
 	instruction->shader = p_shader;
 	instruction->first_set_index = p_first_index;
 	instruction->set_count = p_set_count;
-	instruction->dynamic_offsets_mask = driver->uniform_sets_get_dynamic_offsets(p_uniform_sets, p_shader, p_first_index, p_set_count);
+	instruction->dynamic_offsets_mask = p_has_dynamic_buffers ? driver->uniform_sets_get_dynamic_offsets(p_uniform_sets, p_shader, p_first_index, p_set_count) : 0;
 
 	for (uint32_t i = 0; i < p_set_count; i++) {
 		instruction->uniform_set_ids()[i] = p_uniform_sets[i];
 	}
 }
 
-void RenderingDeviceGraph::add_draw_list_bind_vertex_buffers(Span<RDD::BufferID> p_vertex_buffers, Span<uint64_t> p_vertex_buffer_offsets) {
+void RenderingDeviceGraph::add_draw_list_bind_vertex_buffers(Span<RDD::BufferID> p_vertex_buffers, Span<uint64_t> p_vertex_buffer_offsets, bool p_has_dynamic_buffers) {
 	DEV_ASSERT(p_vertex_buffers.size() == p_vertex_buffer_offsets.size());
 
 	uint32_t instruction_size = sizeof(DrawListBindVertexBuffersInstruction) + sizeof(RDD::BufferID) * p_vertex_buffers.size() + sizeof(uint64_t) * p_vertex_buffer_offsets.size();
 	DrawListBindVertexBuffersInstruction *instruction = reinterpret_cast<DrawListBindVertexBuffersInstruction *>(_allocate_draw_list_instruction(instruction_size));
 	instruction->type = DrawListInstruction::TYPE_BIND_VERTEX_BUFFERS;
 	instruction->vertex_buffers_count = p_vertex_buffers.size();
-	instruction->dynamic_offsets_mask = driver->buffer_get_dynamic_offsets(p_vertex_buffers);
+	instruction->dynamic_offsets_mask = p_has_dynamic_buffers ? driver->buffer_get_dynamic_offsets(p_vertex_buffers) : 0;
 
 	RDD::BufferID *vertex_buffers = instruction->vertex_buffers();
 	uint64_t *vertex_buffer_offsets = instruction->vertex_buffer_offsets();
@@ -2390,6 +2361,7 @@ void RenderingDeviceGraph::add_draw_list_next_subpass(RDD::CommandBufferType p_c
 	DrawListNextSubpassInstruction *instruction = reinterpret_cast<DrawListNextSubpassInstruction *>(_allocate_draw_list_instruction(sizeof(DrawListNextSubpassInstruction)));
 	instruction->type = DrawListInstruction::TYPE_NEXT_SUBPASS;
 	instruction->command_buffer_type = p_command_buffer_type;
+	draw_instruction_list.has_subpasses = true;
 }
 
 void RenderingDeviceGraph::add_draw_list_set_blend_constants(const Color &p_color) {
@@ -2478,6 +2450,8 @@ void RenderingDeviceGraph::add_draw_list_end() {
 	command->breadcrumb = draw_instruction_list.breadcrumb;
 #endif
 	command->split_cmd_buffer = draw_instruction_list.split_cmd_buffer;
+	command->has_subpasses = draw_instruction_list.has_subpasses;
+	command->secondary_index = -1;
 	command->clear_values_count = draw_instruction_list.attachment_clear_values.size();
 	command->trackers_count = trackers_count;
 
@@ -2862,6 +2836,7 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 #endif
 
 			commands_sorted.sort();
+			_dispatch_secondary_draw_lists(commands_sorted.ptr(), command_count);
 
 #if PRINT_RENDER_GRAPH
 			print_line("AFTER SORT");
@@ -2897,12 +2872,14 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			print_line("COMMANDS", command_count, "LEVELS", current_level + 1);
 #endif
 		} else {
+			_dispatch_secondary_draw_lists(commands_sorted.ptr(), command_count);
 			for (uint32_t i = 0; i < command_count; i++) {
 				_group_barriers_for_render_commands(r_command_buffer, &commands_sorted[i], 1, p_full_barriers);
 				_run_render_commands(i, &commands_sorted[i], 1, r_command_buffer, r_command_buffer_pool, current_label_index, current_label_level);
 			}
 		}
 
+		_wait_for_secondary_command_buffer_tasks();
 		_run_label_command_change(r_command_buffer, -1, -1, false, false, nullptr, 0, current_label_index, current_label_level);
 
 #if PRINT_DRAW_LIST_STATS
@@ -2912,9 +2889,6 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 		print_line(vformat("Recorded %d commands", command_count));
 #endif
 	}
-
-	// Advance the frame counter. It's not necessary to do this if no commands are recorded because that means no secondary command buffers were used.
-	frame = (frame + 1) % frames.size();
 }
 
 #if PRINT_RESOURCE_TRACKER_TOTAL

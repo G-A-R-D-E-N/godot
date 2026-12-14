@@ -39,6 +39,8 @@
 #include "servers/rendering/storage/mesh_storage.h"
 #include "servers/rendering/storage/utilities.h"
 
+#include <atomic>
+
 namespace RendererRD {
 
 class MeshStorage : public RendererMeshStorage {
@@ -160,6 +162,9 @@ private:
 			uint32_t indirect_stride = 0;
 
 			bool buffers_failed = false;
+			static constexpr uint32_t INLINE_VERSION_COUNT = 2;
+			std::atomic<uint32_t> inline_version_count{ 0 };
+			Version inline_versions[INLINE_VERSION_COUNT];
 		};
 
 		uint32_t blend_shape_count = 0;
@@ -222,6 +227,7 @@ private:
 
 	RD::VertexFormatID _mesh_surface_generate_vertex_format(uint64_t p_surface_format, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated, uint32_t &r_position_stride);
 	void _mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, MeshInstance::Surface *mis = nullptr, uint32_t p_current_buffer = 0, uint32_t p_previous_buffer = 0);
+	void _mesh_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format);
 	void _mesh_surface_clear(Mesh *p_mesh, int p_surface);
 
 	void _mesh_instance_clear(MeshInstance *mi);
@@ -546,34 +552,16 @@ public:
 
 	_FORCE_INLINE_ void mesh_surface_get_vertex_arrays_and_format(void *p_surface, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
-
-		s->version_lock.lock();
-
-		//there will never be more than, at much, 3 or 4 versions, so iterating is the fastest way
-
-		for (uint32_t i = 0; i < s->version_count; i++) {
-			if (s->versions[i].input_mask != p_input_mask || s->versions[i].input_motion_vectors != p_input_motion_vectors || s->versions[i].point_size_emulated != p_point_size_emulated) {
-				// Find the version that matches the inputs required.
-				continue;
+		uint32_t inline_count = s->inline_version_count.load(std::memory_order_acquire);
+		for (uint32_t i = 0; i < inline_count; i++) {
+			const Mesh::Surface::Version &v = s->inline_versions[i];
+			if (v.input_mask == p_input_mask && v.input_motion_vectors == p_input_motion_vectors && v.point_size_emulated == p_point_size_emulated) {
+				r_vertex_format = v.vertex_format;
+				r_vertex_array_rd = v.vertex_array;
+				return;
 			}
-
-			//we have this version, hooray
-			r_vertex_format = s->versions[i].vertex_format;
-			r_vertex_array_rd = s->versions[i].vertex_array;
-			s->version_lock.unlock();
-			return;
 		}
-
-		uint32_t version = s->version_count;
-		s->version_count++;
-		s->versions = (Mesh::Surface::Version *)memrealloc(s->versions, sizeof(Mesh::Surface::Version) * s->version_count);
-
-		_mesh_surface_generate_version_for_input_mask(s->versions[version], s, p_input_mask, p_input_motion_vectors, p_point_size_emulated);
-
-		r_vertex_format = s->versions[version].vertex_format;
-		r_vertex_array_rd = s->versions[version].vertex_array;
-
-		s->version_lock.unlock();
+		_mesh_surface_get_vertex_arrays_and_format_slow(s, p_input_mask, p_input_motion_vectors, p_point_size_emulated, r_vertex_array_rd, r_vertex_format);
 	}
 
 	RID mesh_instance_surface_get_deformed_buffer(RID p_mesh_instance, uint32_t p_surface, uint64_t &r_last_change) const {
