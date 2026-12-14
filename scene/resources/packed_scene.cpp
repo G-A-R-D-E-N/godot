@@ -44,6 +44,7 @@
 #include "scene/main/instance_placeholder.h"
 #include "scene/main/missing_node.h"
 #include "scene/property_utils.h"
+#include "scene/resources/packed_scene_instantiate_helpers.h"
 
 #ifndef _2D_DISABLED
 #include "scene/2d/node_2d.h"
@@ -263,6 +264,9 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 	ret_nodes[0] = nullptr; // Sidesteps "maybe uninitialized" false-positives on GCC.
 
 	bool gen_node_path_cache = p_edit_state != GEN_EDIT_STATE_DISABLED && node_path_cache.is_empty();
+	const bool is_editor = Engine::get_singleton()->is_editor_hint();
+	const bool create_missing = ResourceLoader::is_creating_missing_resources_if_class_unavailable_enabled();
+	PackedSceneInstantiateHelpers::MetaKeyCache meta_key_cache;
 
 	HashMap<Node *, HashMap<Ref<Resource>, Ref<Resource>>> resources_local_to_scenes; // Record the mappings in sub-scenes.
 
@@ -438,8 +442,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 			int nprop_count = n.properties.size();
 			if (nprop_count) {
 				const NodeData::Property *nprops = &n.properties[0];
-
-				Dictionary missing_resource_properties;
+				LocalVector<Pair<StringName, Variant>> missing_resource_properties;
 
 				for (int j = 0; j < nprop_count; j++) {
 					bool valid;
@@ -447,7 +450,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 					ERR_FAIL_INDEX_V(nprops[j].value, prop_count, nullptr);
 
 					if (nprops[j].name & FLAG_PATH_PROPERTY_IS_NODE) {
-						if (!Engine::get_singleton()->is_editor_hint() && node->get_scene_instance_load_placeholder()) {
+						if (!is_editor && node->get_scene_instance_load_placeholder()) {
 							// We cannot know if the referenced nodes exist yet, so instead of deferring, we write the NodePaths directly.
 
 							uint32_t name_idx = nprops[j].name & (FLAG_PATH_PROPERTY_IS_NODE - 1);
@@ -505,15 +508,19 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 						}
 					} else {
 						Variant value = props[nprops[j].value];
+						const Variant::Type val_type = value.get_type();
 
-						if (value.get_type() == Variant::OBJECT) {
-							Ref<Resource> res = value;
-							if (p_edit_state == GEN_EDIT_STATE_DISABLED) {
-								value = make_local_resource(value, n, resources_local_to_scenes, node, snames[nprops[j].name], i, ret_nodes, p_edit_state);
-							} else if (p_edit_state == GEN_EDIT_STATE_MAIN && res.is_valid() && res->is_local_to_scene()) {
-								Node *base = (i == 0 || node->is_instance()) ? node : (node->get_owner() ? node->get_owner() : ret_nodes[0]);
-								res->configure_for_local_scene(base, resources_local_to_scenes[base]);
-								resources_local_to_scenes[base][res] = res;
+						if (val_type == Variant::OBJECT) {
+							Resource *local_res = PackedSceneInstantiateHelpers::get_local_to_scene_resource(value);
+							if (local_res) {
+								if (p_edit_state == GEN_EDIT_STATE_DISABLED) {
+									value = make_local_resource(value, n, resources_local_to_scenes, node, snames[nprops[j].name], i, ret_nodes, p_edit_state);
+								} else if (p_edit_state == GEN_EDIT_STATE_MAIN) {
+									Ref<Resource> res(local_res);
+									Node *base = (i == 0 || node->is_instance()) ? node : (node->get_owner() ? node->get_owner() : ret_nodes[0]);
+									res->configure_for_local_scene(base, resources_local_to_scenes[base]);
+									resources_local_to_scenes[base][res] = res;
+								}
 							}
 						} else {
 							// Making sure that instances of inherited scenes don't share the same
@@ -523,7 +530,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 							}
 						}
 
-						if (value.get_type() == Variant::ARRAY) {
+						if (val_type == Variant::ARRAY) {
 							Array set_array = value;
 							bool is_get_valid = false;
 							Variant get_value = node->get(snames[nprops[j].name], &is_get_valid);
@@ -538,9 +545,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 							}
 
 							value = setup_resources_in_array(set_array, n, resources_local_to_scenes, node, snames[nprops[j].name], i, ret_nodes, p_edit_state);
-						}
-
-						if (value.get_type() == Variant::DICTIONARY) {
+						} else if (val_type == Variant::DICTIONARY) {
 							Dictionary set_dict = value;
 							bool is_get_valid = false;
 							Variant get_value = node->get(snames[nprops[j].name], &is_get_valid);
@@ -558,15 +563,11 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 						}
 
 						bool set_valid = true;
-						if (ResourceLoader::is_creating_missing_resources_if_class_unavailable_enabled() && value.get_type() == Variant::OBJECT) {
-							Ref<MissingResource> mr = value;
-							if (mr.is_valid()) {
-								missing_resource_properties[snames[nprops[j].name]] = mr;
-								set_valid = false;
-							}
+						if (create_missing && value.get_type() == Variant::OBJECT) {
+							set_valid = !PackedSceneInstantiateHelpers::try_record_missing_resource(value, snames[nprops[j].name], missing_resource_properties);
 						}
 
-						if (set_valid) {
+						if (set_valid && !meta_key_cache.try_apply_metadata(node, nprops[j].name, snames[nprops[j].name], value, is_editor)) {
 							node->set(snames[nprops[j].name], value, &valid);
 						}
 						if (p_edit_state == GEN_EDIT_STATE_INSTANCE && value.get_type() != Variant::OBJECT) {
@@ -574,9 +575,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 						}
 					}
 				}
-				if (!missing_resource_properties.is_empty()) {
-					node->set_meta(META_MISSING_RESOURCES, missing_resource_properties);
-				}
+				PackedSceneInstantiateHelpers::apply_missing_resource_meta(node, missing_resource_properties, META_MISSING_RESOURCES);
 			}
 
 			//name
@@ -653,8 +652,8 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 			// We only want to deal with pinned flag if instantiating as pure main (no instance, no inheriting.)
 			if (p_edit_state == GEN_EDIT_STATE_MAIN) {
 				_sanitize_node_pinned_properties(node);
-			} else {
-				node->remove_meta("_edit_pinned_properties_");
+			} else if (node->has_meta(SNAME("_edit_pinned_properties_"))) {
+				node->remove_meta(SNAME("_edit_pinned_properties_"));
 			}
 		}
 

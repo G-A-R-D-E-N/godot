@@ -49,12 +49,15 @@ class CollisionShape3D : public Node3D {
 
 #ifdef DEBUG_ENABLED
 	void _shape_changed();
-#endif // DEBUG_ENABLED
+#endif
 
 #ifndef DISABLE_DEPRECATED
 	void resource_changed(Ref<Resource> res);
 #endif
 	bool disabled = false;
+#ifdef TOOLS_ENABLED
+	bool gizmo_signal_connected = false;
+#endif
 
 protected:
 	void _update_in_shape_owner(bool p_xform_only = false);
@@ -67,7 +70,7 @@ protected:
 	bool _property_can_revert(const StringName &p_name) const;
 	bool _property_get_revert(const StringName &p_name, Variant &r_property) const;
 	void _validate_property(PropertyInfo &p_property) const;
-#endif // DEBUG_ENABLED
+#endif
 
 public:
 	void make_convex_from_siblings();

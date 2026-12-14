@@ -30,6 +30,7 @@
 
 #include "collision_shape_3d.h"
 
+#include "core/config/engine.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "scene/3d/mesh_instance_3d.h"
@@ -200,10 +201,21 @@ void CollisionShape3D::set_shape(const Ref<Shape3D> &p_shape) {
 #ifdef DEBUG_ENABLED
 		shape->disconnect_changed(callable_mp(this, &CollisionShape3D::_shape_changed));
 #endif // DEBUG_ENABLED
-		shape->disconnect_changed(callable_mp((Node3D *)this, &Node3D::update_gizmos));
+#ifdef TOOLS_ENABLED
+		if (gizmo_signal_connected) {
+			shape->disconnect_changed(callable_mp((Node3D *)this, &Node3D::update_gizmos));
+			gizmo_signal_connected = false;
+		}
+#endif
 	}
 	shape = p_shape;
 	if (shape.is_valid()) {
+#ifdef TOOLS_ENABLED
+		if (Engine::get_singleton()->is_editor_hint()) {
+			shape->connect_changed(callable_mp((Node3D *)this, &Node3D::update_gizmos));
+			gizmo_signal_connected = true;
+		}
+#endif
 #ifdef DEBUG_ENABLED
 		if (shape->are_debug_properties_edited()) {
 			set_debug_color(shape->get_debug_color());
@@ -212,10 +224,6 @@ void CollisionShape3D::set_shape(const Ref<Shape3D> &p_shape) {
 			shape->set_debug_color(debug_color);
 			shape->set_debug_fill(debug_fill);
 		}
-#endif // DEBUG_ENABLED
-
-		shape->connect_changed(callable_mp((Node3D *)this, &Node3D::update_gizmos));
-#ifdef DEBUG_ENABLED
 		shape->connect_changed(callable_mp(this, &CollisionShape3D::_shape_changed));
 #endif // DEBUG_ENABLED
 	}

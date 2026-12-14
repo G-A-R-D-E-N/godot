@@ -245,12 +245,7 @@ void Node3D::_notification(int p_what) {
 			ERR_MAIN_THREAD_GUARD;
 
 			data.inside_world = true;
-			data.viewport = nullptr;
-			Node *parent = get_parent();
-			while (parent && !data.viewport) {
-				data.viewport = Object::cast_to<Viewport>(parent);
-				parent = parent->get_parent();
-			}
+			data.viewport = get_viewport();
 
 			ERR_FAIL_NULL(data.viewport);
 
@@ -859,7 +854,7 @@ Vector3 Node3D::get_scale() const {
 void Node3D::update_gizmos() {
 	ERR_THREAD_GUARD;
 #ifdef TOOLS_ENABLED
-	if (!is_inside_world()) {
+	if (!is_inside_world() || !Engine::get_singleton()->is_editor_hint()) {
 		return;
 	}
 
