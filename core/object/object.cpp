@@ -1134,7 +1134,9 @@ Variant Object::get_meta(const StringName &p_name, const Variant &p_default) con
 }
 
 void Object::remove_meta(const StringName &p_name) {
-	set_meta(p_name, Variant());
+	if (!metadata.is_empty()) {
+		set_meta(p_name, Variant());
+	}
 }
 
 void Object::merge_meta_from(const Object *p_src) {
@@ -1257,6 +1259,9 @@ Error Object::emit_signalp(const StringName &p_name, const Variant **p_args, int
 	if (_block_signals) {
 		return ERR_CANT_ACQUIRE_RESOURCE; //no emit, signals blocked
 	}
+	if (!signal_mutex && signal_map.is_empty() && !script_instance) {
+		return ERR_UNAVAILABLE;
+	}
 
 	constexpr int MAX_SLOTS_ON_STACK = 5;
 	// Don't default initialize the Callable objects on the stack, just reserve the space - we'll memnew_placement() them later.
@@ -1273,7 +1278,7 @@ Error Object::emit_signalp(const StringName &p_name, const Variant **p_args, int
 		SignalData *s = signal_map.getptr(p_name);
 		if (!s) {
 #ifdef DEBUG_ENABLED
-			const GDType::Member *member = get_gdtype().members().getptr(p_name);
+			const GDType::Member *member = script_instance ? get_gdtype().members().getptr(p_name) : nullptr;
 			bool signal_is_valid = member && member->type == GDType::Member::Type::SIGNAL;
 			//check in script
 			ERR_FAIL_COND_V_MSG(!signal_is_valid && script_instance && !script_instance->get_script()->has_script_signal(p_name), ERR_UNAVAILABLE, vformat("Can't emit non-existing signal \"%s\".", p_name));
@@ -1896,6 +1901,9 @@ void Object::clear_internal_resource_paths() {
 }
 
 void Object::notify_property_list_changed() {
+	if (!signal_mutex && signal_map.is_empty() && !script_instance) {
+		return;
+	}
 	emit_signal(CoreStringName(property_list_changed));
 }
 

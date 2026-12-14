@@ -282,4 +282,33 @@ TEST_CASE("[PackedScene] Recreate State") {
 	memdelete(scene);
 }
 
+TEST_CASE("[PackedScene] Metadata And Local Resources Preserved On Instantiate") {
+	Node *root = memnew(Node);
+	root->set_name("Root");
+	for (int i = 0; i < 6; i++) {
+		Node *child = memnew(Node);
+		child->set_name(vformat("Child%d", i));
+		child->set_meta("fo4_form_key", vformat("000%d", i));
+		child->set_meta("_internal_tag", i);
+		root->add_child(child);
+		child->set_owner(root);
+	}
+
+	PackedScene packed_scene;
+	CHECK(packed_scene.pack(root) == OK);
+
+	Node *inst = packed_scene.instantiate(PackedScene::GEN_EDIT_STATE_DISABLED);
+	REQUIRE(inst != nullptr);
+	CHECK(inst->get_child_count() == 6);
+	for (int i = 0; i < 6; i++) {
+		Node *child = inst->get_child(i);
+		CHECK(child->get_meta("fo4_form_key") == vformat("000%d", i));
+		CHECK(child->get_meta("_internal_tag") == Variant(i));
+		CHECK_FALSE(child->has_meta("_edit_pinned_properties_"));
+	}
+
+	memdelete(inst);
+	memdelete(root);
+}
+
 } // namespace TestPackedScene

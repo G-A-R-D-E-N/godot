@@ -4382,15 +4382,18 @@ bool String::is_valid_unicode_identifier() const {
 		return false; // Empty string.
 	}
 
-	if (!is_unicode_identifier_start(str[0])) {
+	const char32_t first = str[0];
+	if (first < 0x80 ? !(is_ascii_alphabet_char(first) || first == '_') : !is_unicode_identifier_start(first)) {
 		return false;
 	}
 
 	for (int i = 1; i < len; i++) {
-		if (!is_unicode_identifier_continue(str[i])) {
+		const char32_t c = str[i];
+		if (c < 0x80 ? !is_ascii_identifier_char(c) : !is_unicode_identifier_continue(c)) {
 			return false;
 		}
 	}
+
 	return true;
 }
 
