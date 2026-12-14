@@ -32,12 +32,12 @@
   - Mie phase (already in the code), Wrenninge octaves calibrated against CloudTracer with a thin-limit ramp, energy-conserving integration, Nubis³-style light grids and profile ambient, sun/moon dominant-light switching and a settlement-glow term at night.
   - A GPU-built cloud shadow fed to the existing `light_directional_set_cloud_shadow` plumbing, plus new engine work so ray-traced GI reads it.
   - A far layer with Cb column impostors out to 150–300 km.
-- **Budget [est].** High on an RTX 4090 at 1440p: 0.5–0.9 ms clear, 0.9–1.55 ms with a storm in view (1080p: 0.35–0.65 / 0.6–1.0). Standard at 1080p: 0.28–0.49 ms. VRAM: High 110–146 MB, Reference 185–255 MB (≤ 200 MB with a library cap), Standard 38–55 MB. Disk 0.9–1.4 GB.
-- **The budget holds only with a lean march:** at most 2 clipmap-only near-field light taps per sample. Five full-detail taps push a storm frame to 1.7–2.8 ms (§5.6).
+- **Budget [est].** High on an RTX 4090 at 1440p: 0.5–0.9 ms clear, 0.9–1.55 ms with a storm in view, whose upper end is just over the 1.5 ms gate (1080p: 0.35–0.65 / 0.6–1.0). Standard at 1080p: 0.28–0.49 ms. VRAM: High 105–125 MB, Reference 175–220 MB (≤ 200 MB with library residency capped at 40 MB), Standard 37–50 MB. Disk about 0.6–1.05 GB.
+- **The budget holds only with a lean march:** at most 2 clipmap-only near-field light taps per sample. Five full-detail taps push the storm raymarch (P5) alone to 1.66–2.76 ms, and a storm frame to about 1.9–3.3 ms (§5.6).
 
 **3. Rejected, with evidence (§2, §3, §4):**
 - **Full-sky VDB/3D-texture loops:** 2.6 GB per frame at 25 m over 64 km [calc]; tiles repeat about 490× across the visible sky [calc]; HZD's own attempt "fell apart when we put the clouds in motion".
-- **Runtime 3D fluid simulation:** no shipped game found. A *2D* weather simulation driving coverage has shipped (HZD), so it stays an optional Phase-3 driver.
+- **Runtime 3D fluid simulation:** no shipped game found. HZD generated its cloud maps with a *2D* weather-simulation shader, but the sources do not establish that it ran during gameplay. That is a weak precedent, so a 2D coverage driver stays optional (Phase 3.6) and the team decides whether it meets the "proven" rule.
 - **Path-traced clouds:** 61 ms for unbiased 4-spp path tracing plus denoising [Hofmann-2021] and 55–142 ms for volumetric ReSTIR (single scattering to three bounces) [VolReSTIR-2021], at 1080p on an RTX 3090; still 12–70× over budget on a 5090 [est].
 - **NanoVDB / NeuralVDB as runtime formats:** NanoVDB samples through software tree walks with no hardware filtering, which a ~100-sample march multiplies (§2.4). NeuralVDB random access is 46–52× slower than NanoVDB trilinear. Both are kept as disk/interchange formats.
 
@@ -68,7 +68,7 @@ The production Houdini path therefore only exists on the tier nobody gets by def
 
 ### 1.2 What is already good and must be kept
 
-- **Phase function.** Octave 0 samples a tabulated Mie log-phase LUT (`opencw/data/weather/cloud_phase_mie.bin`, 512 forward + 128 backward nodes with `u=(1−cosθ)^¼` warping, `Core/Cloud/CloudPhaseTable.cs`, `cloud_volume.gdshaderinc:380-393,590`). Higher octaves use the Jendersie & d'Eon 2023 HG+Draine droplet fit with a glory back-lobe (`Core/Cloud/CloudDropletPhase.cs:3-54`, `cloud_volume.gdshaderinc:91-93,351-378`). This is already state of the art for the single-scatter lobe.
+- **Phase function.** Octave 0 samples a tabulated Mie log-phase LUT (`opencw/data/weather/cloud_phase_mie.bin`, 512 forward + 128 backward nodes with `u=(1−cosθ)^¼` warping, `Core/Cloud/CloudPhaseTable.cs`, `cloud_volume.gdshaderinc:380-393,590`). Higher octaves use the Jendersie & d'Eon 2023 HG+Draine droplet functional form with in-house scale factors on its four parameters (g_HG ×0.995, g_D ×1.011, α ×0.593, w_D ×1.047; `CloudDropletPhase.cs:8-11`, `cloud_volume.gdshaderinc:91`; at 15 µm, α ≈ 14.8 and g_HG ≈ 0.988 instead of the paper's 25 and 0.993) plus a glory back-lobe (`Core/Cloud/CloudDropletPhase.cs:3-54`, `cloud_volume.gdshaderinc:91-93,351-378`). This is already state of the art for the single-scatter lobe.
 - **Air compositing.** `SKY_AIR_SEGMENTS` integrates air in-scatter per cloud segment against the transmittance and multi-scatter LUTs and composites `p + c·(bg − q)` (`cloud_air.gdshaderinc:426-450`, `sky_cloud_volume.gdshaderinc:604-628`). Curved-shell intersection uses the atmosphere's bottom radius (`cloud_volume.gdshaderinc:291-343`, written from `AtmosphereModel.BottomRadiusKm`).
 - **Camera-anchored quadratic step grid** (`cloud_volume.gdshaderinc:536-558`). It keeps samples world-stable under rotation, which is the right base for temporal accumulation.
 - **The `.ocv4` bake pipeline skeleton**: lifecycle-indexed keyframes, stage descriptors, velocity-advected two-frame morph, 8³ occupancy brick mask for empty-space skipping, background inflate worker (`Regional/CloudBox/Vdb/*`, `shaders/weather/cloudvdb/vdb_morph.glsl`).
@@ -105,7 +105,7 @@ The production Houdini path therefore only exists on the tier nobody gets by def
 **C5. Light transport on bakes is a geometric light march with heuristic ambient and multiple scattering.** Verified.
 - **Sun transmittance:** on Reference, 32 light steps with growth 1.5 (`cloud_volume.gdshaderinc:28,509-516`), because Reference leaves `CloudLightStepMeters` at 0 and no C# writes the split-mode uniforms. The shader also has a fixed-step mode (C#-driven via `CloudLightStepMeters`; Standard uses 600 m, the unused `HighAccurateLight` preset 400 m with 16–32 steps, `LightingQualitySettings.Weather.cs:76-82`) and an unused near/far split mode (`cloud_light_split_km`, `cloud_light_far_steps`, `cloud_light_far_taps`, `cloud_volume.gdshaderinc:29-31,482-508`). For a 22 km sun path the first step is 2.5 cm, about 24 of 32 steps fall inside the first kilometre, and the last step is D/3 ≈ 7 km with one unjittered tap.
   - Cores and anvils at σ 100–280 km⁻¹ get a 6–8-tap optical-depth estimate, which causes light leaks and banding.
-  - The CPU sun-depth table cannot help bakes: it is built from the procedural `CloudVolume` (`Optics/CloudSunDepthPublisher.cs:80-84`), so skipping it inside the bake (`:470`) is correct today.
+  - The CPU sun-depth table cannot help bakes: it is built from the procedural `CloudVolume` (`Optics/CloudSunDepthPublisher.cs:80-84`), so skipping it inside the bake (`cloud_volume.gdshaderinc:470`) is correct today.
 - **Multiple-scattering octaves are unnormalised:** total weight 1.75 for storm/congestus (3 octaves, 0.5/0.5/0.5) and 2.24 for fair weather (4 octaves, a=0.46, b=0.62, c=0.56) (`CloudVolumeHost.cs:580-586`; `cloud_octave_normalise=false`, `cloud_volume.gdshaderinc:44`). Thin edges are over-bright and deep cores are ambient-only.
 - **Ambient:** an 8-tap sky-view-LUT average (`sky_cloud_volume.gdshaderinc:189-206`), occluded by `exp(−0.5·τ_sun·max(sun.y,0.25))`, which is the **sun-direction** optical depth, not sky visibility. The occluded part is replaced by grey luma (`cloud_volume.gdshaderinc:747-748`). Height visibility `0.35 + 0.65·h` uses a noise-driven pseudo-height that can leave [0,1], making ground bounce negative (`cloud_live_field.gdshaderinc:547-595`; `cloud_volume.gdshaderinc:754`).
 - **Two-stream deck top-up:** reads the *procedural* CPU thickness map, not the bake (`sky_cloud_volume.gdshaderinc:264-306`).
@@ -113,7 +113,7 @@ The production Houdini path therefore only exists on the tier nobody gets by def
 **C6. Baked clouds cast no shadow, and no ray-traced path reads any cloud shadow.** Verified.
 - Terrain, water and fog god rays read `CloudShadowMap`, which is built on the CPU from the procedural `CloudVolume` (`WeatherHost.cs:737-748`; `Volume/CloudShadowMap.cs`). `BuildMedium`/`KeyForMedium` have no callers (`CloudShadowMap.cs:75-87`).
 - Cloud ground irradiance in the sky shader uses a separate scalar, `sky_cloud_shadow` (`sky_cloud_volume.gdshaderinc:240`), from `CloudField.SkyShadow` (`Climate/WeatherBlend.cs:196`).
-- DDGI probe rays and the ReSTIR GI path have no cloud term (godot `ray_scene_hit_shade_inc.glsl`, `modules/gi_restir*`). The only hook, `MODE_LIGHT_QUERY` (`ddgi_trace.glsl:575-576`), is never used by Garden-Engine. GI bounce light therefore ignores clouds entirely.
+- DDGI probe rays and the ReSTIR GI path have no cloud term: both light their hits through `ray_scene_direct_light` (godot `ray_scene_inc.glsl:864,926-931`; `ray_scene_hit_shade_inc.glsl:49`; `restir_gi.glsl:1070,1073,1452`). The only hook, `MODE_LIGHT_QUERY` (`ddgi_trace.glsl:575-576`), is never used by Garden-Engine. GI bounce light therefore ignores clouds entirely.
 - Under a baked supercell the ground is lit by a different random field.
 
 **C7. Morph artifacts.** Verified.
@@ -134,12 +134,12 @@ The production Houdini path therefore only exists on the tier nobody gets by def
 
 **C10. Air, haze and layers are not cloud-shadowed and are hand-tinted.**
 - The air in-scatter along the view ray has no cloud shadowing. The sky shows a procedural sin-sum fan instead of shafts (`sky_weather_optics.gdshaderinc:28-96`), and a scalar `sky_cloud_shadow` dims everything (`atmosphere_sky_body.gdshaderinc:22`).
-- The 2.5D slab layers use view-ray transmittance as a sun-shadow proxy, then multiply again (`sky_mid_clouds.gdshaderinc:370`; `sky_cloud_volume.gdshaderinc:579-583`). They clamp the sun path at `max(sun.y, 0.24)` and add hard-coded warm tints of about (1.5, 0.8, 0.5) on top of LUT-reddened sunlight (`sky_mid_clouds.gdshaderinc:375,411,462,525,732`). This double-reddens sunsets.
+- The 2.5D slab layers use view-ray transmittance as a sun-shadow proxy, then multiply again (`sky_mid_clouds.gdshaderinc:370`; `sky_cloud_volume.gdshaderinc:579-583,595,620`). They clamp the sun path at `max(sun.y, 0.24)` and add hard-coded warm tints of about (1.5, 0.8, 0.5) on top of LUT-reddened sunlight (`sky_mid_clouds.gdshaderinc:375,411,462,525,732`). This double-reddens sunsets.
 - Rain shafts are never sun-lit: they are ambient luma × 0.14–0.36 (`sky_cloud_volume.gdshaderinc:425,599`).
 
 **C11. CPU hitches and mirror code.**
 - Five `CloudField` builds run on the main thread (`CloudVolumeHost.cs:538-543`). `new CloudVolume()` re-bakes the noise without the disk cache in four places (`Volume/CloudVolume.cs:31-32`; `RegionalShapeSampler.cs:17`).
-- The shadow map uses an uncapped `Parallel.For` (`CloudShadowMap.cs:146`). The rebuild key grid fires every 0.354° of sun elevation (`Core/Cloud/CloudKeyGrid.cs:8-15`). Each sun-depth publish leaks an `ImageTexture3D` until GC (`Optics/CloudSunDepthPublisher.cs:139`).
+- The shadow map uses an uncapped `Parallel.For` (`CloudShadowMap.cs:146`). The rebuild key grid snaps the sun to 0.643° cells and rebuilds once it moves 0.354° from the published cell centre, i.e. about every 0.64° of sun elevation (`Core/Cloud/CloudKeyGrid.cs:10-15,55-63`; `CloudShadowMap.cs:196-209`). Each sun-depth publish leaks an `ImageTexture3D` until GC (`Optics/CloudSunDepthPublisher.cs:139`).
 - The C# `CloudVolume` is a hand-maintained copy of the shader density, which is why nothing CPU-side can see the bakes.
 
 **C12. No edge/crevice contrast term.**
@@ -193,7 +193,7 @@ This is Nubis³'s shipped representation [Nubis3-2023], extended from one static
 - **Bake** a smooth dimensional profile P, a detail type T and a density scale K, plus an SDF, per genus and per lifecycle keyframe. Nubis³ shipped BC6 (1 B/voxel) + BC1 (0.5 B/voxel); we use BC7 with ice in alpha + a ½-res BC4 SDF (§5.2).
 - **Up-rez** at runtime with a 128³ 4-channel noise. Nubis³: 8 m voxels reach "0.5 meter precision", and up-rez "avoids a memory bottleneck".
 - **Cost** (shipped; hardware not stated, PS5 inferred): 2.2–4 ms at 960×540 for a flyable hero cloudscape; 2.1 ms in 40/60 Hz mode with the near/far split. That is *hero* content seen from inside; an ordinary sky costs far less (Nubis Evolved: 0.33–0.43 ms [NubisEvolved-2022]).
-- **Memory**: 25.166 MB per 4 × 4 km cloudscape (shipped). Our library estimate is 0.9–1.4 GB on disk and 3–92 MB resident depending on tier and weather (§5.2).
+- **Memory**: 25.166 MB per 4 × 4 km cloudscape (shipped). Our library estimate is about 0.6–1.05 GB on disk and 2–58 MB resident depending on tier and weather (§5.2).
 - **What it fixes**: it gives the macro silhouette, P keeps erosion inside the authored shape (ceiling C4), and T replaces the ~40 hand-tuned thresholds.
 - **What it cannot do**: true evolution. Nubis³ rates the voxel method "Pseudomotion Only". Our answer is **population dynamics** (§5.3): every instance runs its own birth-to-decay keyframe clock, and weather sets birth rate, genus mix and lifetime. **That part has no shipped precedent and is the main risk** (Phase 2 gate G2.3).
 
@@ -215,7 +215,7 @@ NeuralVDB: its storage configuration is about 60× smaller (Disney Cloud 1.5 GB 
 
 - **Pre-lit volumes fix the time of day.** Lighting baked per instance is also wrong as soon as instances shadow each other or rotate.
 - **Precedent.** HZD 2015 modelled clouds "as polygons from our fluid simulations", baking lighting "using spherical harmonics", which "only worked for the thick clouds and not whispy ones" [HZD-2015].
-- **Directional optical-depth bakes** (for example 6 directions or L1 SH of τ per voxel) cost 4–9 channels and still miss inter-cloud shadowing. Budget [calc]: 6 directions × 1 B = 6 B/voxel, about 4× the whole (P, T, K, I) + SDF payload, so roughly 3–5 GB of disk and 4× the residency.
+- **Directional optical-depth bakes** (for example 6 directions or L1 SH of τ per voxel) cost 4–9 channels and still miss inter-cloud shadowing. Budget [calc]: 6 directions × 1 B = 6 B/voxel, about 5.6× the whole (P, T, K, I) + ½-res SDF payload (1.06 B/voxel), so roughly 3–5 GB of disk and 5–6× the residency.
 - **What Nubis³ does instead.** The baked **dimensional profile** serves as a lighting proxy: ambient = `pow(1 − P, 0.5)·exp(−summed_ambient_density)`, and multi-scatter uses P too. Sun-dependent optical depth comes from a runtime light grid of summed density, which costs "0.1 to 0.2ms every 8 frames"; the deck's tables show 20–39 % render-time savings [Nubis3-2023].
 - **So:** bake P (which serves erosion, ambient and multi-scatter alike) and compute τ_sun and τ_up at runtime from the composed field.
 
@@ -226,7 +226,7 @@ NeuralVDB: its storage configuration is about 60× smaller (Disney Cloud 1.5 GB 
 - **Our own morph** (`vdb_morph.glsl`) already shows the failure modes: one-sided displacement and a blend weight that does not match the advection weight (ceiling C7).
 - **Plan.**
   - Ship a P cross-fade first. Because detail is added after the blend, cross-fading smooth profiles does not double-image the way cross-fading raw density does.
-  - Keep the bidirectional V± fields as an A/B experiment (gate G2.3). Budget [calc]: V± at ¼ res per axis in RGBA8 adds about 8 % to the library.
+  - Keep the bidirectional V± fields as an A/B experiment (gate G2.3). Budget [calc]: V± at ¼ res per axis in RGBA8 adds about 12 % to the library (0.125 B on 1.06 B/voxel).
   - Use 2D flow, from the synoptic wind and the storm outflow, only to advect the weather map and the instance positions.
 
 ### 2.7 What this means for the existing `.ocv4` assets
@@ -252,8 +252,8 @@ Unless a line says otherwise, each claim below was fetched from a primary source
 
 | System | Representation | Lighting | Reconstruction / cost | Relevance to us |
 |---|---|---|---|---|
-| **HZD Nubis (2015)** [HZD-2015] | 2.5D: weather map (coverage, precipitation, type) × height-gradient presets; the map is modulated by "a simulation that progresses during gameplay"; 128³ Perlin-Worley + 32³ Worley + 128² curl; low clouds 1.5–4 km volumetric, alto/cirro as 2D scrolling layers; drawn within 35 km, horizon biased to ~50 % cumulus beyond 15 km | Beer × HG × powder `1 − e^(−2d)`, rain absorption multiplier; 6 cone light samples, last one far | ~20 ms naive → target ~2 ms with ¼-res, 1/16 pixel per frame, reprojection; ~20 MB | Template for the stratiform layers, the horizon trick and a gameplay-time 2D weather simulation |
-| **Nubis (2017)** [Nubis-2017] | Same family; 54–96 view samples, 5 LOD-decreasing cone samples | Replaces powder with `max(e^(−d), 0.7·e^(−0.25d))` plus an in-scatter probability term | — | Replaces the HZD powder term; in 2015 Schneider had already pointed to Wrenninge's brute-force multiple-scattering talk for the real effect [HZD-2015] |
+| **HZD Nubis (2015)** [HZD-2015] | 2.5D: weather map (coverage, precipitation, type) × height-gradient presets; the map is modulated by "a simulation that progresses during gameplay" (2015 prototype; see §3.3); 128³ Perlin-Worley + 32³ Worley + 128² curl; low clouds 1.5–4 km volumetric, alto/cirro as 2D scrolling layers; drawn within 35 km, horizon biased to ~50 % cumulus beyond 15 km | Beer × HG × powder `1 − e^(−2d)`, rain absorption multiplier; 6 cone light samples, last one far | ~20 ms naive → target ~2 ms with ¼-res, 1/16 pixel per frame, reprojection; ~20 MB | Template for the stratiform layers and the horizon trick; weak precedent for a 2D weather driver (§3.3) |
+| **Nubis (2017)** [Nubis-2017] | Same family; 54–96 view samples, 5 LOD-decreasing cone samples | Replaces plain Beer's law with `max(e^(−d), 0.7·e^(−0.25d))` (a Wrenninge-style multiple-scattering stand-in) and replaces the powder term with an in-scatter probability term (depth probability × vertical probability). The max() formula comes from one verifier's reading of the deck, not a voted claim | — | Replaces the HZD powder term with the in-scatter probability function; in 2015 Schneider had already pointed to Wrenninge's brute-force multiple-scattering talk for the real effect [HZD-2015] |
 | **Nubis Evolved (Forbidden West 2022)** [NubisEvolved-2022] | Vertical-profile method for tropospheric clouds **and superstorms** (superstorm NDFs, a gradient-plus-cirrus-NDF anvil, a mesocyclone); envelope models for **orographic** clouds | Same family | Ordinary sky **0.33–0.43 ms** (profiler capture, hardware not stated); superstorm ≤ 4 ms (PS4 settings, 960×540) / ≤ 2–3 ms (PS5) | Budget anchor; proves procedural storms with anvils; storms cost 5–10× an ordinary sky, so a storm clamp is needed |
 | **Nubis³ (Burning Shores 2023)** [Nubis3-2023] | Static authored cloudscapes (a 4 × 4 km DLC map plus bespoke ones such as the Stormbird fight) grown with the Aero solver and composited: NVDF P/T/K in BC6 + BC1 SDF, 25.166 MB per 4×4 km; up-rez to 0.5 m | Direct = T·HG + MS·HG (two HG lobes) + ambient `pow(1−P,0.5)·e^(−Σρ_amb)` + secondary (P-driven); 256×256×32 summed-density light voxels | 10 → 6.1 → 2.2 ms (and 12 → 4.0, 10 → 4.0) at 960×540, hardware not stated; near/far split 2.1 ms | **The template for our hero library** (§5) |
 | **RDR2 (2019)** [RDR2-2019] | 512² R16G16 cloud map over 32 km (two layers), 1×128 LUT strips blended per weather, 8 km 2D cirrus; procedural noise | Two HG octaves of direct light (octave 0 = single scatter, octave 1 = one attenuated multi-scatter octave) [Wrenninge-2013]; back-scatter clamp "not physically based"; 768² ESM cloud shadow; 32×32 SH sky probes | Half-res, 1 ray per 2×2 tile, 3×3 AABB clamp with depth rejection, checkerboard min/max depth placement, closest-depth upsample; PS4 pass sum ≈ 2.6 ms (raymarch 1.31) | Template for the pass graph, reconstruction and weather LUT blending |
@@ -281,14 +281,14 @@ None of the verified sources gives a method for 100–300 km anvils. Our far lay
 
 ### 3.3 Runtime fluid / convection simulation
 
-**Verdict: no shipped game runs a cloud fluid solver that shapes volumetric clouds. One shipped game documents a 2D weather simulation that drives cloud coverage.**
-- **HZD 2015** modulates its weather map (coverage, precipitation, type) with "a simulation that progresses during gameplay", with controls "to bias the simulation to keep things art direct-able" [HZD-2015]. The talk does not say what the simulation solves. This is a shipped precedent for a runtime **2D coverage driver**, which meets the team's "only if proven in another game" rule.
+**Verdict: no shipped game runs a cloud fluid solver that shapes volumetric clouds. One shipped game (HZD) documents a 2D weather-simulation shader that generated its cloud maps; whether it ran during gameplay is not established.**
+- **HZD 2015** modulates its weather map (coverage, precipitation, type) with "a simulation that progresses during gameplay", with controls "to bias the simulation to keep things art direct-able" [HZD-2015]. That talk describes a pre-release prototype. The shipped-game evidence is Nubis 2017: the weather simulation (a shader) produced the cloud maps "for most of the game", with image-editor overrides and a scheduler of authored weather states; it does not say the simulation progresses during gameplay [Nubis-2017]. A gameplay-time version of this claim failed a 0–3 research vote and was re-checked only against the two decks. Treat it as a **weak precedent** for a runtime **2D coverage driver**: whether it meets the team's "only if proven in another game" rule is the team's call.
 - **Shape solvers stay offline.** Guerrilla's Aero solver (Houdini, 2014) has only ever been used offline; HZD 2015 calls its custom solver "hard for artists to control if they had not had any fluid simulation experience". Nubis³ returned to Aero with Atlas tooling and rates the result "Pseudomotion Only". HZD fakes fluid motion at runtime with curl noise.
 - **Research solvers** such as Stormscapes (Hädrich et al. 2020) take 0.02–0.25 s per simulation frame (1-minute time step, double precision, GTX 1080) on 128×32×16 to 410×160×320 grids. The authors explore results with an interactive ray caster but render final images offline in Cycles. None has shipped in a game.
 
 This matches the team's own result with its in-game solver. **Do not revive a 3D solver.**
 
-**2D coverage driver (allowed, optional).** Advect temperature and humidity on a 2D map with synoptic wind and orographic lift, and output **coverage, genus and birth rate** for the instancing in §5.3, never shapes. Cost [est]: a 256² × 4-field semi-Lagrangian step with 20 Jacobi iterations is about 0.03–0.1 ms on a 4090, dominated by ~25 dependent dispatches, and can be time-sliced to < 0.01 ms per frame. Cost is not the blocker. The remaining gate is an in-house A/B against the authored synoptic director on plate P8 (Phase 3).
+**2D coverage driver (optional; weak precedent).** Advect temperature and humidity on a 2D map with synoptic wind and orographic lift, and output **coverage, genus and birth rate** for the instancing in §5.3, never shapes. Cost [est]: a 256² × 4-field semi-Lagrangian step with 20 Jacobi iterations is about 0.03–0.1 ms on a 4090, dominated by ~25 dependent dispatches, and can be time-sliced to < 0.01 ms per frame. Cost is not the blocker. The remaining gates are the team's call on whether the HZD evidence counts as "proven", then an in-house A/B against the authored synoptic director on plate P8 (Phase 3).
 
 ### 3.4 Lighting and scattering models compared
 
@@ -297,7 +297,7 @@ This matches the team's own result with its in-game solver. **Do not revive a 3D
 | Beer + HG + powder (HZD 2015) | `e^(−d·r)·HG·(1−e^(−2d))` | Schneider notes it has no literature basis and is view-dependent; replaced in 2017 | Do not use as the physics; at most an art term |
 | Wrenninge octaves (2013) | Σ bⁱ·L·T^{aⁱ}·p(θ; cⁱg): attenuated, less-forward copies of single scattering | Shipped in RDR2 (octave 0 + 1, i.e. one extra octave) and UE5 (≤ 2 extra octaves, 1 recommended). N = 3 has only UE5's maximum setting as precedent | **Adopt**: N = 2 on High/Standard, 3 on Reference; **constants calibrated against CloudTracer**; octaves ≥ 1 ramped by (1 − e^{−τ}) so the thin limit is single scatter |
 | Hillaire energy-conserving step | `S_int = (S − S·e^(−σΔ))/σ` | Toft 2016 shows naive integration makes brightness depend on step length, and derives this step | **Adopt** (cheap, removes a whole class of step-count artifacts) |
-| Mie phase (tabulated or HG+Draine) | Jendersie & d'Eon 2023: HG + Draine fit by droplet diameter; at d = 15 µm g_HG ≈ 0.993, g_D ≈ 0.58, α ≈ 25, w_D ≈ 0.49. Forward half only: the talk notes it produces no fogbow or glory | Talk shows HG-only and double-HG miss brightness/detail against tabulated Mie | **Already in Garden-Engine**: octave 0 uses the tabulated Mie LUT, whose 128 back nodes resolve the fogbow (~140°) and glory; higher octaves use the fit plus an in-house glory back-lobe. Keep; add sun-disk convolution and per-octave rows |
+| Mie phase (tabulated or HG+Draine) | Jendersie & d'Eon 2023: HG + Draine fit by droplet diameter; at d = 15 µm g_HG ≈ 0.993, g_D ≈ 0.58, α ≈ 25, w_D ≈ 0.49. Forward half only: the talk notes it produces no fogbow or glory | Talk shows HG-only and double-HG miss brightness/detail against tabulated Mie | **Already in Garden-Engine**: octave 0 uses the tabulated Mie LUT, whose 128 back nodes resolve the fogbow (~140°) and glory; higher octaves use the fit's functional form with in-house scale factors (at 15 µm α ≈ 14.8, g_HG ≈ 0.988; `CloudDropletPhase.cs:8-11`) plus an in-house glory back-lobe. Keep; add sun-disk convolution and per-octave rows |
 | Dual-lobe HG (a forward and a backward lobe blended) + octaves | The usual cheap stand-in for Mie in Frostbite/UE-style renderers (exact constants not verified here) | — | Cheaper than the LUT, but misses glory and fogbow; Baseline only |
 | Depth-dependent g (GoT) | g from −0.15 deep to 0.85 at edges; ×2.16 back-scatter | Shipped PS4 | Cheap Baseline option if octaves are too costly |
 | Nubis³ P-driven ambient/MS | `pow(1−P,0.5)·e^(−Σρ_amb)`; MS from P and summed sun density | Shipped 2023 | **Adopt** for ambient; MS only as fallback to calibrated octaves |
@@ -311,11 +311,11 @@ This matches the team's own result with its in-game solver. **Do not revive a 3D
 ### 3.5 Path-traced clouds, ReSTIR and DLSS-RR
 
 - **RTX Volumetrics** (NVIDIA, GDC 2025) applies volume-based ReSTIR to volumetric light and shadow. It shipped inside RTX Remix (Half-Life 2 RTX demo) for light beams, not sky clouds, with no cost figure and no claim of multiple scattering in thick media.
-- **Cyberpunk 2077's** path tracer renders volumetrics separately from the path-traced domain.
+- **Cyberpunk 2077's** path tracer reportedly renders volumetrics separately from the path-traced domain (press interview [CDPR-2023]; not verified here).
 - **No verified source** describes DLSS Ray Reconstruction's treatment of participating media. The fork has no DLSS (including 4.5 RR) or NRD integration in source.
 - **Viability** [est]: on a 5090 the best measured methods would still cost about 18–71 ms at 1080p, 12–70× over budget (§4).
 
-Conclusion: render clouds as a dedicated pass and feed the path tracer three things: the cloud shadow (sun visibility), a cloud-inclusive sky radiance map (misses), and correct motion vectors. **No ray-traced path reads the cloud shadow today**: DDGI probe hits (`ray_scene_hit_shade_inc.glsl`) and `modules/gi_restir*` have no cloud term, and the only hook (`ddgi_trace.glsl:575-576`, `MODE_LIGHT_QUERY`) is never used by Garden-Engine. Item 1.10b adds it.
+Conclusion: render clouds as a dedicated pass and feed the path tracer three things: the cloud shadow (sun visibility), a cloud-inclusive sky radiance map (misses), and correct motion vectors. **No ray-traced path reads the cloud shadow today**: DDGI probe hits and ReSTIR GI both light through `ray_scene_direct_light` (`ray_scene_inc.glsl:926-931`), which has no cloud term, and the only hook (`ddgi_trace.glsl:575-576`, `MODE_LIGHT_QUERY`) is never used by Garden-Engine. Item 1.10b adds it.
 
 ### 3.6 Temporal reconstruction and sampling
 
@@ -358,14 +358,14 @@ No row has an RTX measurement yet; Phase 1 gate G1.0 produces the first one.
 | **Silhouette and macro structure** | 4: true sim shapes, but blobby up close and periodic | **4–5**: sim shapes with up-rez detail inside them. Small Cu keep ≥ 15 profile voxels only within ~13 km; congestus, Cb and storms keep theirs much further (§5.2B) | 3: cotton-ball look on convective genera; good for St/Sc/As/Ci | n/a: drives coverage, not shape | n/a: the renderer; the shape comes from 1–3 | 4: same shapes as row 1 |
 | **Lighting and multiple scattering** | 3: live lighting possible, but expensive at dense resolution | **4**: profile-driven ambient and octave multi-scatter plus light grids, calibrated to CloudTracer | 4: same lighting model | n/a | **5**: unbiased reference | 3 |
 | **Golden hour, storm drama, horizon depth** | 2: a loop ends at its tile; nothing on the horizon | **4**: Cb column impostors to 150–300 km; baked anvils | 3: procedural superstorms with anvils shipped in Forbidden West, but convective detail is generic [NubisEvolved-2022] | n/a | 5 (offline) | 2 |
-| **Dynamic weather and time of day** | 1: one loop per state; hard swaps; "fell apart when we put the clouds in motion" [HZD-2015] | **4**: population dynamics; full live time of day. Per-cell evolution is our extension, unproven | **5**: weather map plus LUT-strip blends [RDR2-2019] | 5 in principle. A 2D weather simulation "that progresses during gameplay" drives HZD's weather map [HZD-2015]; a convection solver is not proven | 5 | 1 |
-| **VRAM / disk** | 1: 2.6 GB per frame at 25 m over 64 km (BC7) [calc]; up to 3.2 GB VRAM at today's 1024×1024×256 cap [code] | **4**: 110–146 MB High, 185–255 MB Reference, 38–55 MB Standard; disk 0.9–1.4 GB with storms ≤ 256² [calc] | **5**: about 20 MB [shipped, HZD] | 5: a few MB for a 256² multi-field 2D state [est] | 5 if procedural | **5 on disk**: up to about 60× [NeuralVDB-2024] |
+| **Dynamic weather and time of day** | 1: one loop per state; hard swaps; "fell apart when we put the clouds in motion" [HZD-2015] | **4**: population dynamics; full live time of day. Per-cell evolution is our extension, unproven | **5**: weather map plus LUT-strip blends [RDR2-2019] | 5 in principle. HZD's cloud maps came from a weather-simulation shader [Nubis-2017], but whether it ran during gameplay is not established (weak precedent, §3.3); a convection solver is not proven | 5 | 1 |
+| **VRAM / disk** | 1: 2.6 GB per frame at 25 m over 64 km (BC7) [calc]; up to 3.2 GB VRAM at today's 1024×1024×256 cap [code] | **4**: 105–125 MB High, 175–220 MB Reference, 37–50 MB Standard; disk about 0.6–1.05 GB with storms ≤ 256² [calc] | **5**: about 20 MB [HZD-2015 prototype figure] | 5: a few MB for a 256² multi-field 2D state [est] | 5 if procedural | **5 on disk**: up to about 60× [NeuralVDB-2024] |
 | **GPU ms, High-class GPU, 1080p** | 1: 16–27 [code, Reference on a 5090; per-pixel march in `sky()`] | **4**: 0.35–0.65 fair, 0.6–1.0 storm [est, 4090] | **5**: 0.3–0.6 fair, 0.55–0.95 storm [est]; ordinary sky 0.33–0.43 ms [shipped, Nubis Evolved] | row 3 + 0.03–0.1 sim [est] | **1**: 18–71 on a 5090 [est: 3090 figures ÷ 2–3] | **1**: 6–30 [est: P5 sampling × 46–52] |
 | **GPU ms, High-class GPU, 1440p** | 1: ≈ 28–48 [est, ×1.78 pixels]; dense sampling 30+ ms at 960×540 [shipped, Nubis³] | **4**: 0.5–0.9 fair, 0.9–1.55 storm [est, 4090]; 0.45–0.85 / 0.85–1.45 on Reference (5090) | **5**: 0.45–0.85 fair, 0.8–1.4 storm [est] | row 3 + 0.03–0.1 | **1**: 33–126 [est] | **1**: 10–54 [est] |
 | **GPU ms, Standard, 1080p (mid-range)** | not viable | **4**: 0.28–0.45 fair, 0.31–0.49 storm with the sample cap [est] | 5: 0.25–0.4 [est] | row 3 + 0.03–0.1 | not viable | not viable |
 | **Authoring and iteration** | 3: Houdini as today, but every weather state is a sim | **3**: one HDA exports (P, T, K, I) + SDF per genus; WYSIWYG preview in Houdini; a CloudTracer plate in CI | 4: tweak curves and LUTs; poor at hero shapes | 1: no shipped precedent for art-directing a runtime 3D solver; HZD's custom solver was "hard for artists to control if they had not had any fluid simulation experience" (offline) | 4 | 2: minutes-long encode per volume |
 | **Fit with Forward+ and the path-traced renderer** | 2 | **4**: one field feeds the march, the shadow map, the light grids, froxel fog and the PT miss lookup. Forward, fog and sky already read `light_directional_set_cloud_shadow`; ray-traced hit shading needs new plumbing (item 1.10b) | 4: same plumbing | 3: only as a weather-map source | 3: photo mode or reference only; CloudTracer already exists | 1 at runtime; 3 as a disk codec |
-| **Overall** | **Reject** | **Adopt (#1)** | **Adopt for the stratiform layers and as the Baseline tier** | **Allowed as a 2D coverage driver** (HZD precedent); reject any 3D solver for rendering | **Reference / photo mode only** | **Disk codec only** |
+| **Overall** | **Reject** | **Adopt (#1)** | **Adopt for the stratiform layers and as the Baseline tier** | **Optional 2D coverage driver** (weak HZD precedent; the team decides whether it meets the "proven" rule); reject any 3D solver for rendering | **Reference / photo mode only** | **Disk codec only** |
 
 The team's verdict on its in-game fluid solver ("too expensive and didn't look good") is the team's own statement during this review [team], not a code label; the report treats it as a fixed constraint.
 
@@ -376,7 +376,7 @@ The team's verdict on its in-game fluid solver ("too expensive and didn't look g
 - Volumetric ReSTIR took 55 ms for single scattering and 142 ms for three bounces on its Bunny Cloud (Fig. 1), and its bias grows with camera motion [VolReSTIR-2021].
 - A 5090 is perhaps 2–3× a 3090 [est]. That still leaves about 18–30 ms for single scattering at 4 spp and 47–71 ms for three bounces: 12–70× over a 1–1.5 ms budget.
 - The newest neural alternative, HaloRT, averages 10.66 ms per 512×512 image on an RTX 5090, with one inference pass per illumination component and colour channel [HaloRT-2026].
-- Cyberpunk 2077's path tracer renders volumetrics outside the path-tracing domain [CDPR-2023].
+- Cyberpunk 2077's path tracer reportedly renders volumetrics outside the path-tracing domain (press interview [CDPR-2023]; not verified here).
 - So clouds should stay a dedicated ray-marched pass. The path tracer *consumes* them through the shadow map and the sky radiance map (§5.6).
 
 ---
@@ -424,8 +424,8 @@ Grids above 128³ are needed only where the extent demands it: a 24 km Cb at 128
 | **T** | Detail type: 0 = wispy, 1 = billowy (Nubis convention: `noise_composite = lerp(wispy, billowy, T)`) | BC7 G | full | From the sim's condensation tendency: growing condensate gives billows, evaporating condensate gives wisps. The deck's own cue is "Decreasing Density = Curly Layered Wisps / Increasing Density = Layered Billows". This replaces today's ~40 hand thresholds. |
 | **K** | Density scale: smoothed sim extinction ÷ σ_max(asset) | BC7 B, sqrt-encoded | full | Carries the physical optical thickness, so cores are dense and outflow is thin. It also drives the deck's sharpening exponent `pow(d, lerp(0.3, 0.6, K⁴))`. |
 | **I** | Ice fraction | BC7 A | full | From the Houdini temperature field: 0 above −5 °C, 1 below −38 °C (homogeneous freezing), smooth in between. Drives the ice-phase LUT on anvils and tops, and so whether halos can appear. |
-| **SDF** | Signed distance to the P > 0 surface | **BC4 UNORM at ½ res per axis** (0.06 B/voxel effective) | ½ | Empty-space skipping, with step = max(SDF, max(1, 0.08·√dist)) + jitter. This took Nubis³ from 6.1 to 2.2 ms. SDFs also **union by `min`**, so instance composition is exact. |
-| **V+**, **V−** (optional) | Displacement to the next and previous keyframe, from Houdini **rest-field** advection | RGBA8 signed, `0.5 + 0.5·d/maxDisp` | ¼ | **Our extension; no shipped precedent.** Blending smooth P fields with a plain cross-fade already removes most double-imaging, because detail is added *after* the blend. Ship V± only if the Phase-2 prototype shows a visible win over a P cross-fade (+8 % size [calc]). |
+| **SDF** | Signed distance to the P > 0 surface | **BC4 UNORM at ½ res per axis** (0.06 B/voxel effective) | ½ | Empty-space skipping, with step = max(SDF, max(1, 0.08·√dist)) + jitter. Adaptive stepping plus SDF skipping together took one Nubis³ scene from 6.1 to 2.2 ms (the other two went 8.2 → 4.0 and 8.0 → 4.0). SDFs also **union by `min`**, so instance composition is exact. |
+| **V+**, **V−** (optional) | Displacement to the next and previous keyframe, from Houdini **rest-field** advection | RGBA8 signed, `0.5 + 0.5·d/maxDisp` | ¼ | **Our extension; no shipped precedent.** Blending smooth P fields with a plain cross-fade already removes most double-imaging, because detail is added *after* the blend. Ship V± only if the Phase-2 prototype shows a visible win over a P cross-fade (+12 % size [calc]). |
 
 **Format choice** (per voxel, 4 channels unless noted):
 
@@ -453,25 +453,26 @@ The acceptance test is a side-by-side render: up-rezzed P/T/K against the raw si
 - Genus id and a nominal lifetime in real minutes.
 - Mean column optical depth and cover fraction per keyframe, used for the far layer and for statistics.
 
-**Sizes** [calc] at about 1.63 B/voxel (BC7 1 B + SDF + optional V±, rounded up) and ~35 % brick occupancy:
+**Sizes** [calc] at about 1.19 B/voxel (BC7 1 B + ½-res BC4 SDF 0.06 B + optional V± 0.125 B; 1.06 B without V±) and ~35 % brick occupancy. Brick aprons and page tables are not included; measure them on real pages.
 
 | Asset | Per keyframe (sparse) | All keyframes × variants |
 |---|---|---|
-| Cu humilis | 0.34 MB | 10.8 MB |
-| Cu mediocris | 0.9 MB | 36 MB |
-| Cu congestus | 1.8 MB | 86 MB |
-| Cb incus | 6.0 MB | 240 MB |
-| Storm archetype at ≤ 256×256×160 | 6.0 MB | ~0.5–1.0 GB (7 × 12–24) |
-| Storm archetype kept at 512×512×160 | 24 MB | ~2.0–4.0 GB |
+| Cu humilis | 0.25 MB | 7.8 MB |
+| Cu mediocris | 0.65 MB | 26 MB |
+| Cu congestus | 1.3 MB | 63 MB |
+| Mammatus / lenticular patches | 0.74 MB | 5.9 MB (2 × 4) |
+| Cb incus | 4.4 MB | 140–210 MB (2 × 16–24) |
+| Storm archetype at ≤ 256×256×160 | 4.4 MB | 0.37–0.73 GB (7 × 12–24) |
+| Storm archetype kept at 512×512×160 | 17.4 MB | 1.5–2.9 GB |
 
-- **Disk: about 0.9–1.4 GB** before zstd with storms re-gridded to ≤ 256×256×160, or **2.4–4.4 GB** if they stay at 512². zstd over BC blocks typically saves little; measure it on real pages before fixing the disk gate.
+- **Disk: about 0.6–1.05 GB** before zstd with storms re-gridded to ≤ 256×256×160, or **1.7–3.2 GB** if they stay at 512². zstd over BC blocks typically saves little; measure it on real pages before fixing the disk gate.
 - For comparison: one 1024×1024×256 RGBA8 `.ocv4` frame is **1 GiB raw**, and today's VDB path holds several such textures (up to about 3.2 GB VRAM at the cap; ceiling C8).
 
 **Disk-only option**: NeuralVDB compresses up to about 60× in its storage configuration, but that configuration is "too slow for real-time"; its random-access configuration is only about 16× on leaves and still samples 46–52× slower than trilinear NanoVDB [NeuralVDB-2024]. Use it only as a download codec that decodes to BC at install or load time, never at runtime.
 
 #### B. Runtime, GPU-resident, camera-centred
 
-**Nested clipmap.** Four 2×-nested levels with the same texel count, so every level's outer edge sits at about the same on-screen voxel size: 9.7 px per voxel at 1440p and 7.3 px at 1080p (60° vertical FOV; 0.80 m/km at 1440p, 1.07 m/km at 1080p) [calc]. The finest level holding a sample is used; a 1-voxel band blends adjacent levels.
+**Nested clipmap.** Four 2×-nested levels with the same texel count, so every level's outer edge sits at about the same on-screen voxel size: 9.7 px per voxel at 1440p and 7.3 px at 1080p on Reference (High's 67 m C0: 13.0 / 9.8 px; Standard's 100 m C0 at 1080p: 14.6 px) (60° vertical FOV; 0.80 m/km at 1440p, 1.07 m/km at 1080p) [calc]. The finest level holding a sample is used; a 1-voxel band blends adjacent levels.
 
 | Resource | Size and format | Coverage | VRAM (Reference / High / Standard) | Update |
 |---|---|---|---|---|
@@ -480,23 +481,23 @@ The acceptance test is a side-by-side render: up-rezzed P/T/K against the raw si
 | **Instance buffer** | ≤ 16384 × 64 B (Standard 8192) | — | 1.0 / 1.0 / 0.5 MB | Spawn and kill on the world-anchored grids (§5.3) |
 | **Clipmap C0–C3**: composed (P, T, K, SDF) | Reference: 4 × 256×256×96 RGBA8. High: 4 × 192×192×80. Standard: 3 × 128×128×64 | Reference: C0 50 m (12.8 km wide, 0–8 km at 83 m); C1 100 m (25.6 km, 0–16 km at 167 m); C2 200 m (51.2 km); C3 400 m (102.4 km). High: same widths at 67/133/267/533 m. Standard: C0–C2 at 100/200/400 m (12.8/25.6/51.2 km) | 100.7 / 47.2 / 12.6 MB | Toroidal scroll; dirty-brick re-splat, C0 at 1/8, C1 1/16, C2 1/32, C3 1/64 of bricks per frame |
 | **Occupancy bricks** | 8³ bits per level | — | < 0.5 MB | With each re-splat |
-| **Ice side volume** | R8 at ¼ res of C0–C1 | — | ≈ 0.3–0.5 MB | With each re-splat |
-| **Far layer F** | 1024² RGBA16F: base, top, τ_column, ice (Standard 512²) | ±300 km (586 m/texel); Standard ±150 km | 8.4 / 8.4 / 2.1 MB | Columns of C3 + Cb/storm column impostors + procedural layers; 1/32 per frame |
+| **Ice side volume** | R8 at ¼ res per axis of C0–C1 | — | ≈ 0.2 / 0.1 / 0.03 MB | With each re-splat |
+| **Far layer F** | 1024² RGBA16F: base, top (the anvil-top height on Cb/storm impostor texels), τ_column, ice (Standard 512²) | ±300 km (586 m/texel); Standard ±150 km | 8.4 / 8.4 / 2.1 MB | Columns of C3 + Cb/storm column impostors + procedural layers; 1/32 per frame |
 | **Light grid LG0** | 256×256×48 RG16F: τ_sun, τ_up (summed density toward the light and toward the sky). High 192×192×40, Standard 128×128×32 | C1 extent (25.6 km), 0–16 km | 12.6 / 5.9 / 2.1 MB | 1/8 of slices per frame. The Nubis³ lighting figures label a 256×256×32 voxel grid at "0.1 to 0.2ms every 8 frames"; the deck's tables show 20–39 % render-time savings [Nubis3-2023]. |
-| **Light grid LG1** | 128×128×40 RG16F (Standard 64×64×32) | C3 extent (102.4 km), 0–16 km | 2.6 / 2.1 / 0.5 MB | 1/16 of slices per frame |
+| **Light grid LG1** | 128×128×40 RG16F (High 128×128×32, Standard 64×64×32) | C3 extent (102.4 km), 0–16 km | 2.6 / 2.1 / 0.5 MB | 1/16 of slices per frame |
 | **Cloud shadow map** | 1024² **R16 UNORM**: R = transmittance exp(−τ) **pre-raised to 1/`cloud_shadow_exponent`**, as `CloudShadowMap.cs:154` already does; mips filter R as transmittance (Standard 512²) | 51.2 km along the light | 2.8 / 2.8 / 0.7 MB | 1/16 time-sliced [RDR2: 768² ESM, 1/16 rays]. The engine samples it with REPEAT (`scene_forward_clustered.glsl:1156-1160`), so a camera-centred map needs a clamp-to-border sampler with a fade to F's τ_column (fork change, item 1.10) |
 | **Noise** | 128³, 4 channels: low/high-frequency "curly-alligator" (wisps) and low/high-frequency alligator (billows), **with mips**, 2 B/texel. Nubis³ ships the same layout at 2 B/texel = 4.194 MB. Plus 128² curl for the procedural layers. | tiles every ~100–150 m | 4.8 MB | Static. Generate it ourselves with Houdini's alligator noise (SideFX HDK example). The Nubis Voxel Cloud Pack states no license. |
 | **Phase LUTs** | Mie (existing) **convolved with the 0.53° sun disk**, one row per octave; ice-crystal row | — | < 0.1 MB | Static |
 | **Trace and history** | trace RGBA16F (in-scatter, T) + R16F depth, double-buffered, plus the ¼-res near-field buffer | 1280×720 at 1440p; 960×540 at 1080p | 23.0 (1440p) / 13.0 (1080p) / 10.4 MB | Per frame |
 | **Cloud radiance octahedral map** | 256² RGBA16F ×2 (Standard 128²) | sky | 1.0 / 1.0 / 0.3 MB | 1/16 per frame |
-| **Library residency** | BC7 + BC4 pages at the mip matching C0 (≈ 50 m Reference, 67 m High, 100 m Standard); full bake resolution only for ≤ 2 Cb within C1 | — | fair 24 / 10 / 3 MB; storm day 92 / 47 / 20 MB | Streamed by lifecycle phase; Cb and storms beyond C1 use mip 1 (1/8) |
+| **Library residency** | BC7 + BC4 pages (+ V± if shipped; 1.19 B/voxel) at the mip matching C0 (≈ 50 m Reference, 67 m High, 100 m Standard); full bake resolution only for ≤ 2 Cb within C1 | — | fair 17 / 7 / 2 MB; storm day 58 / 25 / 14 MB (storms at ≤ 256²) | Streamed by lifecycle phase; Cb and storms beyond C1 use mip 1 (1/8) |
 
 **Why the library is small at runtime.** The clipmap's voxel caps the useful asset resolution: a 15.6 m humilis splatted into a 50 m C0 is downsampled anyway. So the resident pages are the asset mip that matches C0, and full bake resolution is kept for offline validation (CloudTracer), for close-range Cb, and for the optional direct-sampling mode below.
 
 **Totals** [calc]:
-- **Reference** (RTX 5090, 1440p): ≈ 160 MB without the library; **185–255 MB** with it. Storm days exceed the brief's 200 MB; capping library residency at 40 MB brings it under 200 MB.
-- **High** (RTX 4090, 1440p): ≈ 99 MB plus library → **110–146 MB** (1080p: 99–136 MB).
-- **Standard** (1080p, mid-range): ≈ 35 MB plus library at ½ res per axis → **38–55 MB**; disk for the ½-res library ≤ 0.15 GB.
+- **Reference** (RTX 5090, 1440p): ≈ 160 MB without the library; **175–220 MB** with it. Storm days exceed the brief's 200 MB; capping library residency at 40 MB keeps it at or under 200 MB.
+- **High** (RTX 4090, 1440p): ≈ 99 MB plus library → **105–125 MB** (1080p: 95–115 MB).
+- **Standard** (1080p, mid-range): ≈ 35 MB plus library at ½ res per axis → **37–50 MB**; disk for the ½-res library ≈ 0.08–0.13 GB (1/8 of the full library).
 - **Baseline** (integrated GPUs and CPU adapters, `LightingStartTier.cs:96`): the Standard graph at 1/16 update with its own history (no TAA dependency), 32 view samples, C0–C1 only, far layer beyond 12.8 km, ≤ 40 MB.
 
 **Silhouette fidelity by distance** (Reference, 1440p) [calc]: a Cu humilis (1.5 km) is 30 voxels across in C0 (≤ 6.4 km), 15 in C1 (≤ 12.8 km), 7–8 in C2 (≤ 25.6 km) and about 4 in C3 (≤ 51.2 km), where the whole cloud covers about 37 px. Beyond about 13 km a humilis therefore reads mostly as up-rez noise inside a correct envelope. Mediocris, congestus and Cb keep their bake silhouettes much further. **Option, behind a P1 A/B:** in C2–C3, sample instance assets directly through a per-1-km-tile instance list (one extra indirection per full-phase sample, +0.1–0.2 ms [est]).
@@ -561,7 +562,7 @@ d       = pow(d, lerp(0.3, 0.6, max(ε, pow(saturate(K), 4))))       // ✓ shar
 σ_t     = d * σ_max(level)
 ```
 
-- Once one profile voxel spans less than about 2 px (C3 beyond ~40 km at 1440p), the march uses `P·K` at a coarse noise mip.
+- Beyond an explicit distance (about 40 km, inside C3), the march uses `P·K` at a coarse noise mip. A pixel-size rule would never fire inside the clipmap: a 400 m C3 voxel still spans about 9.7 px at the 51.2 km C3 edge at 1440p and reaches 2 px only at about 250 km, so the far layer F is the only place a footprint rule applies.
 - The same function runs in the Houdini preview HDA (a VEX port), so artists see the up-rezzed result while authoring. This is the WYSIWYG fix for ceiling C4.
 - Scale check: the pixel footprint at 1440p and 60° vertical FOV is 0.80 m at 1 km, 4.0 m at 5 km and 16 m at 20 km [calc]. The runtime profile voxel is 50 m (C0) against a noise texel of about 0.8–1.2 m, i.e. 43–64:1; Nubis³'s 8 m profile against 0.5 m precision is 16:1. Our profile is coarser by design, because a ground observer sees cumulus from ≥ 1 km. If P1 or P6 shows profile blockiness, Reference can add a 25 m level inside 3.2 km (+25 MB).
 
@@ -576,8 +577,8 @@ T_light(x) = exp(−τ_near(x) − τ_grid(x + L_near · ŝ))
 ```
 - τ_near is at most **2 fixed-length steps** over the first L_near = 150–300 m, reading the clipmap only (no detail noise), and only for samples within 2 km of the camera. Beyond that, T_light uses the light grid alone. Reference may use 3 steps.
 - τ_grid comes from LG0 (inside C1) or LG1, read at the **end** of the near segment so the two terms do not double-count. Today's geometric 1.5× march (ceiling C5) is removed.
-- Why only 2 taps: in a texture-rate model of P5, 5 near taps with full noise are 73 % of all lookups and push a storm frame to 1.7–2.8 ms on a 4090; 2 clipmap-only taps bring it to 0.6–1.0 ms (§5.6).
-- **Dominant light**: LG0/LG1 and the shadow map are built toward the sun when its elevation is above −4°, otherwise toward the moon. Today's 512² moon shadow map and its scheduler (`_moonShadowScheduler`, `WeatherHost.cs:46,124-128`) are kept for the non-dominant light.
+- Why only 2 taps: in a texture-rate model of P5, 5 near taps with full noise are 73 % of all lookups and push the storm raymarch (P5) to 1.66–2.76 ms on a 4090 at 1440p (a storm frame of about 1.9–3.3 ms); 2 clipmap-only taps bring P5 to 0.62–1.03 ms and the storm frame to 0.9–1.55 ms (§5.6).
+- **Dominant light**: LG0/LG1 and the shadow map are built toward the sun when its elevation is above −4°, otherwise toward the moon. Today's moon shadow map (512² on Reference, 256² on other tiers; `WeatherHost.cs:129-130`) and its scheduler (`_moonShadowScheduler`, `WeatherHost.cs:46,717-735`) are kept for the non-dominant light.
 - **Moon**: `L_moon = E_moon(phase) · T_moon · p(θ)`, with the 0.52° moon disk using the sun-disk LUT row.
 
 **Multiple scattering**: Wrenninge-style octaves [Wrenninge-2013], shipped in RDR2 as octave 0 plus one attenuated octave and in UE5 with 0–2 extra octaves, 1 recommended:
@@ -658,8 +659,8 @@ There is no RTX measurement yet; gate G1.0 replaces this model with GPU timestam
 | P7 | Cloud radiance octahedral map for the sky cubemap, GI miss and reflections | 256², 1/16 per frame, 32 steps | 0.02–0.05 | 0.02–0.05 | 0.01–0.02 | RDR2 reflection cubemap 0.15 ms (PS4) |
 | P8 | Composite under froxel fog, aerial perspective | full res | 0.02–0.03 | 0.01–0.02 | 0.02 | — |
 | P9 | Far layer F update | 1/32 per frame | 0.01–0.02 | 0.01–0.02 | 0.01 | — |
-| | **Total, clear/fair sky** | | **≈ 0.5–0.9 ms** | **≈ 0.35–0.65 ms** | **≈ 0.28–0.45 ms** | gate: High ≤ 1.0, Standard ≤ 0.5 |
-| | **Total, storm or fly-through** | | **≈ 0.9–1.55 ms** | **≈ 0.6–1.0 ms** | **≈ 0.31–0.49 ms** | gate: High ≤ 1.5, Standard ≤ 0.5 |
+| | **Total, clear/fair sky** | | **≈ 0.5–0.9 ms** | **≈ 0.35–0.65 ms** | **≈ 0.28–0.45 ms** | gate: High ≤ 1.0 (1440p) / ≤ 0.7 (1080p), Standard ≤ 0.45 |
+| | **Total, storm or fly-through** | | **≈ 0.9–1.55 ms** | **≈ 0.6–1.0 ms** | **≈ 0.31–0.49 ms** | gate: High ≤ 1.5 (1440p) / ≤ 1.1 (1080p); the 1440p estimate tops out at 1.55, so passing needs storm P5 ≤ 0.97 ms or a trimmed fixed-pass budget. Standard ≤ 0.5 |
 
 - **Reference** (RTX 5090, 1440p, 3 near taps, N = 3): P5 fair 0.19–0.31, storm 0.55–0.91 ms [calc]; totals ≈ 0.45–0.85 ms fair, 0.85–1.45 ms storm.
 - **What breaks the budget**: 5 near-field taps with full noise (storm P5 1.66–2.76 ms on a 4090), or High settings on a 4060 Ti-class GPU (storm P5 2.3–3.8 ms). The Standard settings exist for the second case.
@@ -695,8 +696,8 @@ There is no RTX measurement yet; gate G1.0 replaces this model with GPU timestam
   - Clouds are **not** in the BVH.
   - Miss and environment lookups read the sky cubemap, which now includes clouds from P7.
   - Forward shading, froxel fog and sky sun-scatter already sample the per-light cloud-shadow texture (godot `scene_forward_clustered.glsl:1156-1160`, `volumetric_fog_process.glsl:492-494`, `sky.glsl:173-174`).
-  - **No ray-traced path reads it today.** DDGI probe rays shade hits in `ray_scene_hit_shade_inc.glsl`, which has no cloud term. The only cloud hook is the GI light-query mode (`ddgi_trace.glsl:575-576`, inside `MODE_LIGHT_QUERY`), which scales the sun by a caller-supplied scalar for lights flagged at `ray_scene.cpp:1632-1634`; Garden-Engine never issues those queries. `modules/gi_restir*` has no cloud reference either.
-  - New engine work (item 1.10b): bind the cloud-shadow texture and its plane into the ray-scene descriptor set and multiply the sun term in `ray_scene_hit_shade_inc.glsl`. Without it, cloud shadows exist on directly lit surfaces but not in GI bounce light.
+  - **No ray-traced path reads it today.** DDGI probe rays shade hits through `ray_scene_direct_light` (`ray_scene_inc.glsl:864`, called via `ray_scene_hit_shade_inc.glsl:49`), which has no cloud term. The only cloud hook is the GI light-query mode (`ddgi_trace.glsl:575-576`, inside `MODE_LIGHT_QUERY`), which scales the sun by a caller-supplied scalar for lights flagged at `ray_scene.cpp:1632-1634`; Garden-Engine never issues those queries. ReSTIR GI calls the same function, so it has no cloud term either.
+  - New engine work (item 1.10b): bind the cloud-shadow texture and its plane into the ray-scene descriptor set and multiply the directional-light term in `ray_scene_direct_light` (godot `ray_scene_inc.glsl:926-931`). DDGI hit shading reaches it through `gi_hit_direct_light` (`ray_scene_hit_shade_inc.glsl:49`), and ReSTIR GI compiles the same function (`restir_gi.glsl:1070,1073,1452`), so the ReSTIR pipeline must bind the texture as well. Without it, cloud shadows exist on directly lit surfaces but not in GI bounce light.
 - **DLSS-RR**: the fork has no DLSS (including 4.5 RR) or NRD integration in source today. If RR is added, feed clouds as already-resolved radiance with correct motion vectors. §3.5 covers what is known.
 
 ### 5.7 Standard-tier fallback
@@ -751,7 +752,7 @@ Effort is relative: **S** is days, **M** is 1–3 weeks, **L** is 3–6 weeks fo
 
 ### 6.0 Measurement harness (before Phase 1, S–M)
 
-- **G1.0 GPU timing.** Add GPU timestamps around the cloud work in `sky()` and in the reflection/radiance captures. Measure the current High and Reference paths on the 4090/5090 and on the Standard reference GPU (proposed: an RTX 4060 / RX 7600-class card; the team should pick the actual target). This replaces the [est] figures in §4 with real numbers.
+- **G1.0 GPU timing.** Add GPU timestamps around the cloud work in `sky()` and in the reflection/radiance captures. Measure the current High and Reference paths on the 4090/5090 and on the Standard reference GPU (proposed: an RTX 4060 Ti / RX 7600-class card, the class §5.6 budgets; a plain RTX 4060 has about 32 % less texture rate and would put Standard over the §6.5 limits; the team should pick the actual target). This replaces the [est] figures in §4 with real numbers.
 - **G1.1 Plate rig.**
   - A scripted camera, time and weather for each plate in §6.4.
   - Each plate is rendered three ways: (a) in engine; (b) in CloudTracer, from a density dump of the same field; (c) against a folder of reference photographs.
@@ -769,16 +770,16 @@ All items are local edits on today's code. They do not need the new architecture
 | 1.1 | Frame-varying jitter: golden-ratio offset on IGN, or STBN. Remove the ×0.08 jitter scale in tiled-bake mode and the fade-to-zero above 100 m steps. Jitter the cubemap pass and slab layers too (remove the dead `0.0 * ign`). | C1 (wood-grain slicing) | `atmosphere_sky.gdshader:229`; `sky_cloud_volume.gdshaderinc:359`; `cloud_volume.gdshaderinc:681`; `sky_mid_clouds.gdshaderinc:373,579,629` | S |
 | 1.2 | World-anchored tile hash: hash the **absolute** tile index (offset + world origin, not camera-relative). Wrap advected coordinates instead of clamping them. | C3 (tile pops) | `cloud_live_field.gdshaderinc:40-58`; `vdb_morph.glsl:44-45`; `LiveCloudField.cs:274-276` | S |
 | 1.3 | Consistent morph: use the same t for displacement and blend (linear or smoothstep in both, not mixed). Optionally sample frame A's velocity at the midpoint position (semi-Lagrangian). Remove the fixed per-stamp A/B overrides. Make the swirl phase continuous. | C7 (ghosting, keyframe jumps) | `vdb_morph.glsl:36-50,69-70,85`; `VdbCloudSource.cs:389`; `VdbCloudVolume.cs:124-131,429` | S–M |
-| 1.4 | Light march on bakes: set Reference to the shader's existing split mode (write `cloud_light_split_km` ≈ 0.3, `cloud_light_far_steps` 6–10, `cloud_light_far_taps` 2–4 from `CloudVolumeHost`) and add per-step jitter. Keep the CPU sun-depth table **off** inside bakes: it is built from the procedural `CloudVolume`. A bake-aware light term arrives with 1.10's GPU pass. | C5 (light leaks, banding in cores) | `cloud_volume.gdshaderinc:29-33,403-441,482-516`; `CloudVolumeHost.cs:199,256-260`; `LightingQualitySettings.cs:369-389` | S |
+| 1.4 | Light march on bakes: set Reference to the shader's existing split mode (write `cloud_light_split_km` ≈ 0.3, `cloud_light_far_steps` 6–10, `cloud_light_far_taps` 2–4 from `CloudVolumeHost`, and lower Reference's `CloudLightSamples` from 32 to about 6–8, because split mode uses `cloud_light_steps` as its uniform near-step count, `cloud_volume.gdshaderinc:491,496`; left at 32, the light march grows from 32 to 44–72 taps) and add per-step jitter. Keep the CPU sun-depth table **off** inside bakes: it is built from the procedural `CloudVolume`. A bake-aware light term arrives with 1.10's GPU pass. | C5 (light leaks, banding in cores) | `cloud_volume.gdshaderinc:29-33,403-441,482-516`; `CloudVolumeHost.cs:199,256-260`; `LightingQualitySettings.cs:369-389` | S |
 | 1.5 | Multi-scatter thin limit: keep octave 0 at weight 1 and scale octaves i ≥ 1 by (1 − e^{−τ_local}), so thin edges are exactly single scatter and thick cores keep their energy. Leave `cloud_octave_normalise` false except as an A/B: it divides octave 0 too and dims the silver lining. Then fit a, b, c per genus against CloudTracer plates. Fix the ambient term: use sky visibility (τ upward), not sun τ, and replace grey luma with sky SH. | C5 (over-bright edges, flat cores) | `CloudVolumeHost.cs:580-586`; `cloud_volume.gdshaderinc:44,597-614,747-748`; `sky_cloud_volume.gdshaderinc:189-206` | M |
 | 1.6 | Keep the procedural field beyond the bake fade. Stop zeroing it whenever a bake outlook is live; drive its coverage and genus from the bake's outlook, so the sky past 6–38 km is not empty. | C2 (empty horizon on Reference) | `cloud_live_field.gdshaderinc:486,504,523,529-541` | M |
 | 1.7 | "Bake fidelity" mode, default-on for Reference: bypass the σ threshold and squash, procedural carve, base cut, extinction caps and altitude colour multipliers. Keep the old path behind a toggle for comparison. | C4 (not WYSIWYG) | `cloud_live_field.gdshaderinc:300-463,597-642`; `sky_cloud_volume.gdshaderinc:487-489` | S |
-| 1.8 | Slab layers: remove the view-transmittance-as-sun-shadow double multiply, the `max(sun.y, 0.24)` clamp and the hard-coded warm tints. Sunlight already arrives reddened from the transmittance LUT. | C10 (double-reddened sunsets) | `sky_mid_clouds.gdshaderinc:370,375,411,462,525,732`; `sky_cloud_volume.gdshaderinc:579-583` | S |
+| 1.8 | Slab layers: remove the view-transmittance-as-sun-shadow double multiply, the `max(sun.y, 0.24)` clamp and the hard-coded warm tints. Sunlight already arrives reddened from the transmittance LUT. | C10 (double-reddened sunsets) | `sky_mid_clouds.gdshaderinc:370,375,411,462,525,732`; `sky_cloud_volume.gdshaderinc:579-583,595,620` | S |
 | 1.9 | Clamp the pseudo-height to [0, 1] where it is returned, so ground bounce can never go negative. | C5 | `cloud_live_field.gdshaderinc:594` (return); call sites `cloud_volume.gdshaderinc:736-737,750` (and `:754` for variants without `SKY_AIR_SEGMENTS`) | S |
 | 1.10 | Shadow from the bakes: add a GPU compute pass that integrates τ through the **same** live field along the sun and writes the texture passed to `light_directional_set_cloud_shadow` (godot `rendering_server.h:343`). R = transmittance pre-raised to 1/`cloud_shadow_exponent`, as `CloudShadowMap.cs:154` does today. Terrain, water and froxel god rays then follow the bakes. If the map becomes camera-centred, switch the three engine consumers from REPEAT to a clamp-to-border sampler with a distance fade. | C6 (bakes cast no shadow) | new `cloud_shadow_bake.glsl`; `WeatherHost.cs:737-748`; godot `scene_forward_clustered.glsl:1156-1160`, `volumetric_fog_process.glsl:492-494`, `sky.glsl:173-174` | M |
-| 1.10b | Cloud shadow in ray-traced hit shading (engine fork): bind the cloud-shadow texture and its plane into the ray-scene descriptor set and multiply the sun term in `ray_scene_hit_shade_inc.glsl`, so DDGI probes and GI bounce light see clouds. Today no RT path reads it. | C6 (GI ignores clouds) | godot `ray_scene_hit_shade_inc.glsl`, `ray_scene.cpp`, `ddgi_trace.glsl` | M |
+| 1.10b | Cloud shadow in ray-traced hit shading (engine fork): bind the cloud-shadow texture and its plane into the ray-scene descriptor set and multiply the directional-light term in `ray_scene_direct_light` (godot `ray_scene_inc.glsl:926-931`, aliased as `gi_hit_direct_light` at `:972` and called from `ray_scene_hit_shade_inc.glsl:49`), so DDGI probes and GI bounce light see clouds. ReSTIR GI compiles the same function (`modules/gi_restir/restir_shim.py:5-8`; `restir_gi.glsl:1070,1073,1452`), so its pipeline must bind the texture in the same change, or the term must sit behind a define. Today no RT path reads it. | C6 (GI ignores clouds) | godot `ray_scene_inc.glsl:864,926-931,972`, `ray_scene.cpp`, `modules/gi_restir/shaders/restir_gi.glsl`, `modules/gi_restir/restir_shim.py` | M |
 | 1.11 | sqrt-encode σ in `.ocv4` R (1–10 km⁻¹ goes from about 6 to about 29 codes; step ≈ 15 % at 1 km⁻¹). Add a header flag and a re-export; every reader decodes `R²`. Decoding after hardware filtering thins edges (half-way to empty decodes to σ/4), so check silhouettes on P1. Alternative: decode once in `vdb_morph` and keep its output in R16F (`CloudLiveVdbRgba8Out=false`). | C8 (contouring in wisps and virga) | exporter; `vdb_morph.glsl:49,88` (blend and stamp weight in decoded space); `cloud_live_field.gdshaderinc:205,208,393-398,405-406,513-514,736`; `VdbCloudSource.cs:225` | S |
-| 1.12 | CPU hitches:<br>- move the `CloudField` builds off the main thread;<br>- reuse the noise disk cache in all four `new CloudVolume()` sites;<br>- cap `Parallel.For`;<br>- dispose the `ImageTexture3D` per publish;<br>- coarsen the 0.354° key grid;<br>- ping-pong the A/B slots instead of re-uploading both on each advance, and upload the new keyframe in slices across frames. | C11, C8 (upload stalls) | `CloudVolumeHost.cs:538-543`; `Volume/CloudVolume.cs:31-32`; `RegionalShapeSampler.cs:17`; `CloudShadowMap.cs:146`; `Optics/CloudSunDepthPublisher.cs:139`; `Core/Cloud/CloudKeyGrid.cs:8-15`; `VdbCloudSource.cs:636-652` | M |
+| 1.12 | CPU hitches:<br>- move the `CloudField` builds off the main thread;<br>- reuse the noise disk cache in all four `new CloudVolume()` sites;<br>- cap `Parallel.For`;<br>- dispose the `ImageTexture3D` per publish;<br>- coarsen the 0.643° sun key grid;<br>- ping-pong the A/B slots instead of re-uploading both on each advance, and upload the new keyframe in slices across frames. | C11, C8 (upload stalls) | `CloudVolumeHost.cs:538-543`; `Volume/CloudVolume.cs:31-32`; `RegionalShapeSampler.cs:17`; `CloudShadowMap.cs:146`; `Optics/CloudSunDepthPublisher.cs:139`; `Core/Cloud/CloudKeyGrid.cs:10-15,55-63`; `VdbCloudSource.cs:636-652` | M |
 | 1.13 | Housekeeping:<br>- unregister the CloudBox fallback `[ModuleInitializer]`;<br>- reword the "Simulated clouds" label and give it a cost;<br>- delete or wire `cloud_genera.json` / `cloud_families.json`. | — | `CloudBoxLiveHost.cs:116-131`; `LightingQualitySettings.Weather.cs:93` | S |
 
 **Gate G1.** Plates P1, P3, P6 and P7 at the existing architecture (Reference tier, where the bakes run) must show:
@@ -819,8 +820,8 @@ Phase 1 alone does **not** reach budget, because the march still runs in `sky()`
 | 3.2 | Physically placed lightning: a point source with an 8-tap τ march and a diffusion broadening factor fitted to CloudTracer. Nubis³'s `pow(1 − d/r, 12)·(1 − sat(5ρ))` glow is the cheap fallback | M |
 | 3.3 | Rain shafts and virga as a lit medium, using the bake rain map and σ_rain | M |
 | 3.4 | Cloud-shadowed air in-scatter: shadow-map taps inside `SKY_AIR_SEGMENTS`. This gives real crepuscular rays across the distant sky; retire the sin-sum fan | M |
-| 3.5 | Path-tracer integration:<br>- the P7 cloud radiance map feeds the miss shader and environment;<br>- extend 1.10b's cloud-shadow term to the sun samples in `modules/gi_restir*` (no cloud reference today);<br>- add correct cloud motion vectors for any future DLSS-RR | M |
-| 3.6 | Optional 2D coverage driver (§3.3): a 256² temperature/humidity advection map that outputs coverage, genus and birth rate, A/B-tested against the authored synoptic director on P8 | M |
+| 3.5 | Path-tracer integration:<br>- the P7 cloud radiance map feeds the miss shader and environment;<br>- confirm that 1.10b's cloud-shadow term reaches ReSTIR GI, whose hit lighting calls the same `ray_scene_direct_light` (`restir_gi.glsl:1070,1073,1452`); the ReSTIR pipeline binds the texture in the same change as 1.10b;<br>- add correct cloud motion vectors for any future DLSS-RR | M |
+| 3.6 | Optional 2D coverage driver (§3.3; weak precedent, so the team decides whether it meets the "proven" rule): a 256² temperature/humidity advection map that outputs coverage, genus and birth rate, A/B-tested against the authored synoptic director on P8 | M |
 | 3.7 | Multi-scatter calibration v2: a 2D LUT, indexed by (τ_sun, P) per genus, of the ratio of CloudTracer's full multi-scatter to engine single scatter. It replaces hand octaves where it wins FLIP | M |
 | 3.8 | Photo mode: progressive in-engine delta tracking over the same clipmap, using CloudTracer's estimator | L |
 | 3.9 | Radstorm emission and absorption channel, authored in Houdini (§5.5) | S–M |
@@ -853,8 +854,8 @@ Estimates behind these limits are in §5.6 (time) and §5.2B (memory).
 | Clear and fair weather | ≤ 1.0 ms | ≤ 1.0 ms | ≤ 0.7 ms | ≤ 0.45 ms |
 | Storm in view | ≤ 1.5 ms | ≤ 1.5 ms | ≤ 1.1 ms | ≤ 0.5 ms (sample cap 48, impostor beyond 12.8 km) |
 | Inside a cloud (fly-through) | ≤ 2.0 ms (transient) | ≤ 2.0 ms (transient) | ≤ 1.5 ms | ≤ 0.8 ms |
-| VRAM resident | ≤ 255 MB (≤ 200 MB with the library capped at 40 MB) | ≤ 150 MB | ≤ 140 MB | ≤ 55 MB |
-| Disk (cloud library) | ≤ 1.4 GB (storms ≤ 256×256×160) | same | — | ½-res library ≤ 0.15 GB |
+| VRAM resident | ≤ 220 MB (≤ 200 MB with the library capped at 40 MB) | ≤ 130 MB | ≤ 120 MB | ≤ 50 MB |
+| Disk (cloud library) | ≤ 1.1 GB (storms ≤ 256×256×160; brick aprons and page tables measured, not estimated) | same | — | ½-res library ≤ 0.15 GB |
 | CPU main thread | ≤ 0.1 ms per frame; no hitch over 2 ms | same | — | — |
 
 ---
@@ -870,7 +871,7 @@ Estimates behind these limits are in §5.6 (time) and §5.2B (memory).
 | Whether 50 m profile voxels (43–64:1 against the noise, vs Nubis³'s 16:1) read as blocky up close | Near-field silhouettes | P1/P10; Reference can add a 25 m level within 3.2 km (+25 MB) |
 | 100–300 km horizon method (far layer F with column impostors) | Plate P2 | Engineering extrapolation of GoT/RDR2/HZD; prove on P2 |
 | MSFS, Avatar, GT7, Star Citizen, God of War, Sea of Thieves and AC Shadows internals | Possible precedents (AC Shadows "Atmos" for coverage simulation) | Primary talks not reachable or not published; revisit if GDC Vault material becomes available |
-| What HZD's gameplay-time weather simulation solves | Design of the optional 2D coverage driver (§3.3) | The talk gives only its outputs (coverage, precipitation, type) and art-direction controls; build and A/B our own on P8 |
+| What HZD's weather-simulation shader solves, and whether it ran during gameplay | Whether the optional 2D coverage driver (§3.3) has a real shipped precedent | The 2015 prototype talk gives only its outputs (coverage, precipitation, type) and art-direction controls; Nubis 2017 says it produced the cloud maps for most of the game but not when it ran. Ask Guerrilla or treat it as unproven; if built, A/B our own on P8 |
 | Hillaire 2016 and Wrenninge 2013 primary texts were not fetched | The integration step and octave form are quoted via Toft 2016, RDR2 and UE5 | Read the originals before finalising §5.5 constants |
 | Cost and correctness of the new cloud-shadow term in ray-traced hit shading (item 1.10b) | GI bounce light under clouds; today no RT path reads the shadow | Implement, then check P7 with GI on |
 | DLSS Ray Reconstruction behaviour with participating media | Future DLSS-RR integration | No official statement found; the fork has no DLSS integration in source |
