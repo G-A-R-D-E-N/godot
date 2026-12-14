@@ -44,6 +44,7 @@ class RenderingDevice;
 namespace GardenBaker {
 
 class BakerGpuBackend : public IBakerBackend {
+	mutable Mutex submit_mutex;
 	mutable BinaryMutex queue_mutex;
 	ConditionVariable queue_cv;
 	ConditionVariable done_cv;

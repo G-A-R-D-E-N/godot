@@ -262,6 +262,7 @@ void BakerGpuBackend::shutdown() {
 		}
 		shutdown_requested = true;
 		queue_cv.notify_all();
+		done_cv.notify_all();
 	}
 	gpu_thread.wait_to_finish();
 }
@@ -588,6 +589,7 @@ Error BakerGpuBackend::_execute_batch_on_gpu_thread(const Vector<BakeJob> &p_job
 }
 
 Error BakerGpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJobResult> &r_results) {
+	MutexLock submit_lock(submit_mutex);
 	MutexLock<BinaryMutex> lock(queue_mutex);
 	if (!initialized || shutdown_requested) {
 		return cpu_fallback.execute_batch(p_jobs, r_results);
@@ -600,7 +602,7 @@ Error BakerGpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJ
 	while (!batch_done && !shutdown_requested) {
 		done_cv.wait(lock);
 	}
-	return pending_status;
+	return batch_done ? pending_status : ERR_UNAVAILABLE;
 }
 
 } // namespace GardenBaker
