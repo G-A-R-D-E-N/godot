@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/io/gpak_format.h"
+#include "core/io/resource.h"
 #include "core/object/ref_counted.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
@@ -38,7 +39,6 @@
 #include "core/variant/variant.h"
 
 class FileAccess;
-struct ZSTD_CCtx_s;
 
 class GpakWriter : public RefCounted {
 	GDCLASS(GpakWriter, RefCounted);
@@ -96,8 +96,6 @@ private:
 	HashMap<BlobKey, uint32_t, BlobKeyHasher> chunk_dedup;
 	uint64_t chunk_string_bytes = 0;
 
-	ZSTD_CCtx_s *cctx = nullptr;
-
 	PackedStringArray written_chunks;
 	uint64_t total_entries = 0;
 	uint64_t total_unique_blobs = 0;
@@ -117,8 +115,9 @@ private:
 	Error _commit_chunk_locked();
 	void _reset_chunk_state_locked();
 	void _abort_locked();
-	Error _write_new_blob_locked(const BlobKey &p_key, const uint8_t *p_data, uint64_t p_size, CompressionMode p_mode, size_t p_path_len, uint32_t &r_blob_index);
-	Error _add_raw_bytes_locked(const String &p_virtual_path, const uint8_t *p_data, uint64_t p_size, CompressionMode p_mode);
+	void _record_entry_locked(const String &p_virtual_path, const CharString &p_path_utf8, uint64_t p_path_hash, uint32_t p_blob_index);
+	Error _write_prepared_blob_locked(const BlobKey &p_key, const uint8_t *p_store_data, uint64_t p_store_size, uint64_t p_uncompressed_size, uint8_t p_codec, uint32_t p_payload_crc, size_t p_path_len, uint32_t &r_blob_index);
+	Error _add_raw_bytes(const String &p_virtual_path, const uint8_t *p_data, uint64_t p_size, CompressionMode p_mode);
 
 public:
 	Error open(const String &p_base_path,
@@ -134,6 +133,11 @@ public:
 	Error add_file(const String &p_virtual_path,
 			const String &p_source_file_path,
 			CompressionMode p_mode = COMPRESSION_ZSTD);
+
+	Error add_resource(const String &p_virtual_path,
+			const Ref<Resource> &p_resource,
+			CompressionMode p_mode = COMPRESSION_ZSTD,
+			uint32_t p_saver_flags = 0);
 
 	Error add_tombstone(const String &p_virtual_path);
 
