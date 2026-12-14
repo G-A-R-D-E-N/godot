@@ -31,10 +31,12 @@
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "core/templates/hashfuncs.h"
+#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
 #include "servers/rendering/renderer_rd/environment/ray_scene.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_server_globals.h"
 
 #include <cstring>
 
@@ -90,8 +92,12 @@ bool RayScene::_prepare_referenced_meshes(const Vector3 &p_camera_position, uint
 	const float budget_ms = MAX(0.0f, float(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ray_scene/cpu_blas_budget_ms")));
 	const uint64_t budget_us = uint64_t(budget_ms * 1000.0f);
 	const uint32_t max_builds = uint32_t(MAX(0, int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/cpu_blas_per_frame"))));
-	const uint64_t start_us = OS::get_singleton()->get_ticks_usec();
-	uint32_t builds_this_frame = 0;
+	const uint64_t current_frame = RSG::rasterizer ? RSG::rasterizer->get_frame_number() : (cpu_blas_budget_frame + 1);
+	if (current_frame != cpu_blas_budget_frame) {
+		cpu_blas_budget_frame = current_frame;
+		cpu_blas_frame_start_us = OS::get_singleton()->get_ticks_usec();
+		cpu_blas_builds_frame = 0;
+	}
 	bool need_assembly = assembly_dirty || blas_node_buffer.is_null();
 
 	for (uint32_t i = 0; i < sorted_instances.size(); i++) {
@@ -102,7 +108,7 @@ bool RayScene::_prepare_referenced_meshes(const Vector3 &p_camera_position, uint
 			continue;
 		}
 		MeshEntry *mesh = meshes.getptr(geometry->data->base);
-		if ((!mesh || !mesh->built) && _cpu_blas_budget_hit(builds_this_frame, max_builds, start_us, budget_us)) {
+		if ((!mesh || !mesh->built) && _cpu_blas_budget_hit(cpu_blas_builds_frame, max_builds, cpu_blas_frame_start_us, budget_us)) {
 			continue;
 		}
 		bool captured = false;
@@ -112,16 +118,16 @@ bool RayScene::_prepare_referenced_meshes(const Vector3 &p_camera_position, uint
 		}
 		if (!mesh || mesh->triangle_surface.is_empty() || (skeletal && !mesh->skinned)) {
 			if (captured) {
-				builds_this_frame++;
+				cpu_blas_builds_frame++;
 			}
 			continue;
 		}
 		if (!mesh->built) {
 			_build_blas(*mesh);
-			builds_this_frame++;
+			cpu_blas_builds_frame++;
 			need_assembly = true;
 		} else if (captured) {
-			builds_this_frame++;
+			cpu_blas_builds_frame++;
 		}
 		if (!assembled_meshes.has(geometry->data->base)) {
 			need_assembly = true;
@@ -246,6 +252,7 @@ void RayScene::_upload_materials_if_changed() {
 	if (material_buffer.is_valid() && material_buffer_hash == mat_hash && material_buffer_uploaded.size() == materials.size() && memcmp(material_buffer_uploaded.ptr(), materials.ptr(), byte_size) == 0) {
 		return;
 	}
+	material_buffer_uploaded.clear();
 	_ensure_buffer(material_buffer, material_capacity, materials.size(), sizeof(Material), "Ray Scene Materials");
 	if (material_buffer.is_valid() && RD::get_singleton()->buffer_update(material_buffer, 0, byte_size, materials.ptr()) == OK) {
 		material_buffer_hash = mat_hash;

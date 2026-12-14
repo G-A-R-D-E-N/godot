@@ -150,6 +150,7 @@ RID TextureStreaming::texture_configure_streaming(RID p_texture, Image::Format p
 	state.requested_tick_msec = 0;
 
 	RID rid = streaming_info_owner.make_rid(state);
+	ERR_FAIL_COND_V(!rid.is_valid(), RID());
 	RS::get_singleton()->texture_2d_attach_streaming_state(p_texture, rid);
 	return rid;
 }

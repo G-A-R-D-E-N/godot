@@ -660,6 +660,9 @@ private:
 	uint32_t material_capacity = 0;
 	uint32_t material_buffer_hash = 0;
 	LocalVector<Material> material_buffer_uploaded;
+	uint64_t cpu_blas_budget_frame = UINT64_MAX;
+	uint64_t cpu_blas_frame_start_us = 0;
+	uint32_t cpu_blas_builds_frame = 0;
 	uint32_t light_capacity = 0;
 	uint32_t light_grid_offset_capacity = 0;
 	uint32_t light_grid_entry_capacity = 0;
