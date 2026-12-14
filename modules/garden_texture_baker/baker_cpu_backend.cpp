@@ -82,7 +82,7 @@ void run_pack_texture_job(const PackTextureJob &p_job, BakeJobResult &r_res) {
 }
 
 void run_normal_to_height_job(const NormalToHeightJob &p_job, BakeJobResult &r_res) {
-	if (!is_valid_bake_format(p_job.output_format)) {
+	if (!is_valid_height_format(p_job.output_format)) {
 		r_res.status = ERR_INVALID_PARAMETER;
 		return;
 	}
@@ -104,8 +104,10 @@ void run_normal_to_height_job(const NormalToHeightJob &p_job, BakeJobResult &r_r
 			encode_bc4_from_float(solve.normalized_heights.ptr(), solve.width, solve.height, p_job.rdo_lambda, r_res.data);
 			break;
 		case FORMAT_R16:
-		default:
 			encode_heights_to_r16(solve.normalized_heights, r_res.data);
+			break;
+		default:
+			r_res.status = ERR_INVALID_PARAMETER;
 			break;
 	}
 }
@@ -188,7 +190,10 @@ Error BakerCpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJ
 	}
 
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-	if (wtp != nullptr && count > 1) {
+	const bool on_pool_worker = (wtp != nullptr) &&
+			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
+					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
+	if (wtp != nullptr && count > 1 && !on_pool_worker) {
 		BatchWorkContext ctx{ p_jobs.ptr(), r_results.ptrw() };
 		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
 				&execute_batch_item_cb, &ctx, count, -1, true, "GardenBakerCPU");

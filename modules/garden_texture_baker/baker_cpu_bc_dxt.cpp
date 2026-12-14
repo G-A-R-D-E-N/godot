@@ -106,7 +106,16 @@ void fit_rgb_pca_axis(const uint8_t p_rgba[64], float r_mean[3], float r_axis[3]
 		const float nz = cov[2] * r_axis[0] + cov[4] * r_axis[1] + cov[5] * r_axis[2];
 		const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
 		if (len <= 1e-6f) {
-			break;
+			// Recover when seed is orthogonal to variance (e.g. chroma-only gradient).
+			const float diag[3] = { cov[0], cov[3], cov[5] };
+			const int best = (diag[1] > diag[0]) ? ((diag[2] > diag[1]) ? 2 : 1) : ((diag[2] > diag[0]) ? 2 : 0);
+			r_axis[0] = (best == 0) ? 1.0f : 0.0f;
+			r_axis[1] = (best == 1) ? 1.0f : 0.0f;
+			r_axis[2] = (best == 2) ? 1.0f : 0.0f;
+			if (diag[best] <= 1e-6f) {
+				break;
+			}
+			continue;
 		}
 		r_axis[0] = nx / len;
 		r_axis[1] = ny / len;

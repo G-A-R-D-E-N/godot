@@ -237,7 +237,7 @@ bool BakerGpuBackend::initialize() {
 		if (is_cpu_forced_by_env_or_settings()) {
 			return false;
 		}
-#ifdef RD_ENABLED
+#if defined(RD_ENABLED) && defined(THREADS_ENABLED)
 		init_finished = false;
 		shutdown_requested = false;
 		gpu_thread.start(&_gpu_thread_entry, this);
@@ -347,7 +347,7 @@ bool run_single_mip_step_gpu(const MipStepParams &p_step, RID p_cur_buf, Vector<
 	free_if_valid(rd, nlen_buf);
 	free_if_valid(rd, fin_set);
 	free_if_valid(rd, out_rgba8);
-	return true;
+	return r_rgba8.size() == static_cast<int>(rgba8_bytes);
 }
 #endif
 

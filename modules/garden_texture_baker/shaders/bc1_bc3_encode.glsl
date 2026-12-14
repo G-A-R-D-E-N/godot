@@ -63,7 +63,20 @@ uvec2 encode_bc1_color(vec4 tex[16]) {
 	for (int it = 0; it < 8; it++) {
 		vec3 next_a = cov * axis;
 		float len = length(next_a);
-		if (len <= 1e-6) break;
+		if (len <= 1e-6) {
+			vec3 diag = vec3(cov[0][0], cov[1][1], cov[2][2]);
+			if (diag.x >= diag.y && diag.x >= diag.z) {
+				axis = vec3(1.0, 0.0, 0.0);
+			} else if (diag.y >= diag.z) {
+				axis = vec3(0.0, 1.0, 0.0);
+			} else {
+				axis = vec3(0.0, 0.0, 1.0);
+			}
+			if (max(diag.x, max(diag.y, diag.z)) <= 1e-6) {
+				break;
+			}
+			continue;
+		}
 		axis = next_a / len;
 	}
 

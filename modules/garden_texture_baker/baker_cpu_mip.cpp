@@ -52,24 +52,28 @@ struct SourceView {
 };
 
 float read_source_texel_channel(const SourceView &p_view, int p_x, int p_y) {
-	const int cx = std::max(0, std::min(p_view.width - 1, p_x));
-	const int cy = std::max(0, std::min(p_view.height - 1, p_y));
-	const int idx = cy * p_view.width + cx;
+	if (p_view.data == nullptr || p_view.width <= 0 || p_view.height <= 0 || p_view.size <= 0) {
+		return 0.0f;
+	}
+	const int64_t cx = std::max(0, std::min(p_view.width - 1, p_x));
+	const int64_t cy = std::max(0, std::min(p_view.height - 1, p_y));
+	const int64_t idx = cy * int64_t(p_view.width) + cx;
+	const int64_t total_size = int64_t(p_view.size);
 
 	switch (p_view.format) {
 		case SRC_FMT_R8:
-			return idx < p_view.size ? static_cast<float>(p_view.data[idx]) / 255.0f : 0.0f;
+			return idx < total_size ? static_cast<float>(p_view.data[idx]) / 255.0f : 0.0f;
 		case SRC_FMT_RG8: {
-			const int off = idx * 2 + (p_view.channel & 1);
-			return off < p_view.size ? static_cast<float>(p_view.data[off]) / 255.0f : 0.0f;
+			const int64_t off = idx * 2 + (p_view.channel & 1);
+			return off < total_size ? static_cast<float>(p_view.data[off]) / 255.0f : 0.0f;
 		}
 		case SRC_FMT_RGBA8: {
-			const int off = idx * 4 + (p_view.channel & 3);
-			return off < p_view.size ? static_cast<float>(p_view.data[off]) / 255.0f : 0.0f;
+			const int64_t off = idx * 4 + (p_view.channel & 3);
+			return off < total_size ? static_cast<float>(p_view.data[off]) / 255.0f : 0.0f;
 		}
 		case SRC_FMT_RGBAF: {
-			const int off = (idx * 4 + (p_view.channel & 3)) * 4;
-			if (off + 4 <= p_view.size) {
+			const int64_t off = (idx * 4 + (p_view.channel & 3)) * 4;
+			if (off + 4 <= total_size) {
 				float val = 0.0f;
 				std::memcpy(&val, p_view.data + off, sizeof(float));
 				return val;
@@ -311,11 +315,18 @@ uint8_t quantize_unorm8(float p_val) {
 }
 
 void assemble_pack_mip0(const PackTextureJob &p_job, MipLevelRGBAF &r_mip0) {
-	const int w = std::max(1, p_job.out_width);
-	const int h = std::max(1, p_job.out_height);
+	const int w = std::max(1, std::min(16384, p_job.out_width));
+	const int h = std::max(1, std::min(16384, p_job.out_height));
+	const int64_t texels = int64_t(w) * int64_t(h);
+	if (texels <= 0 || texels > (int64_t(16384) * int64_t(16384)) / 4) {
+		r_mip0.width = 0;
+		r_mip0.height = 0;
+		r_mip0.rgba.clear();
+		return;
+	}
 	r_mip0.width = w;
 	r_mip0.height = h;
-	r_mip0.rgba.resize(w * h * 4);
+	r_mip0.rgba.resize(static_cast<int>(texels * 4));
 	float *dst = r_mip0.rgba.ptrw();
 
 	const bool is_srgb = (p_job.mip_flags & MIP_FLAG_SRGB) != 0;

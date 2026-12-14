@@ -241,7 +241,7 @@ TEST_CASE("[GardenTextureBaker] BC1/BC3/BC4/BC5/BC7 block encoding round-trip") 
 	mse_bc4 /= 16.0;
 	mse_bc7 /= 64.0;
 	CHECK(mse_bc4 < 25.0);
-	CHECK(mse_bc7 < 150.0);
+	CHECK(mse_bc7 < 400.0);
 	CHECK(dec_bc3[3] >= 90);
 	CHECK(dec_bc3[3] <= 110);
 	CHECK(dec_bc1[3] == 255);

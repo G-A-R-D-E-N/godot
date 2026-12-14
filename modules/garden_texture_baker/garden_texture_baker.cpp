@@ -219,7 +219,7 @@ int32_t GardenTextureBaker::enqueue_normal_to_height(int64_t p_batch_id, const D
 	const int height = int(p_spec.get("height", 0));
 	const int out_fmt = int(p_spec.get("output_format", FORMAT_R16));
 	ERR_FAIL_COND_V(width <= 0 || height <= 0, -1);
-	ERR_FAIL_COND_V_MSG(!GardenBaker::is_valid_bake_format(out_fmt), -1, "Invalid GardenTextureBaker output BakeFormat.");
+	ERR_FAIL_COND_V_MSG(!GardenBaker::is_valid_height_format(out_fmt), -1, "Invalid GardenTextureBaker height output BakeFormat.");
 
 	MutexLock lock(state_mutex);
 	BatchState **batch_ptr = batches.getptr(p_batch_id);
@@ -315,22 +315,34 @@ Error GardenTextureBaker::submit_batch(int64_t p_batch_id) {
 
 Array GardenTextureBaker::wait_batch(int64_t p_batch_id) {
 	BatchState *batch = nullptr;
+	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
+	bool was_submitted = false;
 	{
 		MutexLock lock(state_mutex);
 		BatchState **batch_ptr = batches.getptr(p_batch_id);
 		ERR_FAIL_NULL_V_MSG(batch_ptr, Array(), "Invalid GardenTextureBaker batch ID.");
 		batch = *batch_ptr;
-		batches.erase(p_batch_id);
+		was_submitted = batch->submitted;
+		task_id = batch->task_id;
 	}
 
-	if (!batch->submitted) {
+	if (!was_submitted) {
 		ensure_backend_initialized();
 		_run_batch_now(batch);
-	} else if (batch->task_id != WorkerThreadPool::INVALID_TASK_ID) {
+	} else if (task_id != WorkerThreadPool::INVALID_TASK_ID) {
 		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 		if (wtp != nullptr) {
-			wtp->wait_for_task_completion(batch->task_id);
+			const Error wait_err = wtp->wait_for_task_completion(task_id);
+			if (wait_err != OK) {
+				// Keep the batch entry alive so callers/destructor can retry or clean up safely.
+				return Array();
+			}
 		}
+	}
+
+	{
+		MutexLock lock(state_mutex);
+		batches.erase(p_batch_id);
 	}
 
 	Array out;

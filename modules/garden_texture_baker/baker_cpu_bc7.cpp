@@ -140,7 +140,19 @@ void fit_rgba_pca_endpoints(const uint8_t p_rgba[64], uint8_t r_ep0[4], uint8_t 
 		}
 		const float len = std::sqrt(next[0] * next[0] + next[1] * next[1] + next[2] * next[2] + next[3] * next[3]);
 		if (len <= 1e-6f) {
-			break;
+			int best = 0;
+			for (int c = 1; c < 4; c++) {
+				if (cov[c][c] > cov[best][best]) {
+					best = c;
+				}
+			}
+			for (int c = 0; c < 4; c++) {
+				axis[c] = (c == best) ? 1.0f : 0.0f;
+			}
+			if (cov[best][best] <= 1e-6f) {
+				break;
+			}
+			continue;
 		}
 		for (int c = 0; c < 4; c++) {
 			axis[c] = next[c] / len;

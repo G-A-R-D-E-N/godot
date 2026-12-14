@@ -136,11 +136,11 @@ void accumulate_cell_slope(const SlopeSampleContext &p_ctx, int p_r, int p_c, do
 	const int base_y = (p_r * p_ctx.src_h) / p_ctx.dst_h;
 	const int base_x = (p_c * p_ctx.src_w) / p_ctx.dst_w;
 	for (int dy = 0; dy < p_ctx.factor; dy++) {
-		const int sy = std::min(p_ctx.src_h - 1, base_y + dy);
+		const int64_t sy = std::min<int64_t>(int64_t(p_ctx.src_h) - 1, int64_t(base_y) + dy);
 		for (int dx = 0; dx < p_ctx.factor; dx++) {
-			const int sx = std::min(p_ctx.src_w - 1, base_x + dx);
-			const int off = (sy * p_ctx.src_w + sx) * p_ctx.bpp;
-			if (off + 1 >= p_ctx.src_size) {
+			const int64_t sx = std::min<int64_t>(int64_t(p_ctx.src_w) - 1, int64_t(base_x) + dx);
+			const int64_t off = (sy * int64_t(p_ctx.src_w) + sx) * int64_t(p_ctx.bpp);
+			if (off < 0 || off + 1 >= int64_t(p_ctx.src_size)) {
 				continue;
 			}
 			const double nx = (static_cast<double>(p_ctx.src[off + 0]) / 255.0) * 2.0 - 1.0;
