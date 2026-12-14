@@ -163,7 +163,13 @@ float encode_bc4_block(const float p_vals[16], uint8_t r_out[8]) {
 	if (init0 == init1) {
 		uint8_t zeros[16] = {};
 		pack_bc4_block(init0, init1, zeros, r_out);
-		return 0.0f;
+		float sse = 0.0f;
+		const float ep = static_cast<float>(init0);
+		for (int i = 0; i < 16; i++) {
+			const float d = p_vals[i] - ep;
+			sse += d * d;
+		}
+		return sse;
 	}
 
 	RgtcBest best;

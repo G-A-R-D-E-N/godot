@@ -42,6 +42,21 @@
 			<param index="1" name="spec" type="Dictionary" />
 			<description>
 				Enqueues an OpenPBR channel-packing, mipmap generation, and block compression job using keys in [param spec]: [code]channel_sources[/code] ([Array] of [PackedByteArray]), [code]source_dims[/code] ([PackedInt32Array]), [code]constant_fills[/code] ([PackedFloat32Array]), [code]out_width[/code] ([int]), [code]out_height[/code] ([int]), [code]format[/code] ([enum BakeFormat]), [code]mip_flags[/code] ([int]), [code]alpha_coverage_threshold[/code] ([float]), [code]rdo_lambda[/code] ([float]), [code]normal_for_roughness[/code] ([PackedByteArray]), [code]normal_width[/code] ([int]), and [code]normal_height[/code] ([int]).
+				[code]source_dims[/code] stores six integers per output channel (R, G, B, A — up to 24 integers total) in the order [code][src_idx, width, height, format, channel, invert][/code]:
+				- [code]src_idx[/code]: zero-based index into [code]channel_sources[/code], or [code]-1[/code] to use the corresponding [code]constant_fills[/code] entry instead.
+				- [code]width[/code], [code]height[/code]: dimensions of the source buffer in pixels.
+				- [code]format[/code]: numeric source pixel format ([code]0[/code] = R8, [code]1[/code] = RG8, [code]2[/code] = RGBA8, [code]3[/code] = RGBAF).
+				- [code]channel[/code]: source channel index ([code]0..3[/code]).
+				- [code]invert[/code]: non-zero to invert the sampled value as [code]1.0 - v[/code].
+				Short or omitted records leave the remaining output channels using their [code]constant_fills[/code] defaults.
+				Example packing an inverted R8 gloss map (source 0, 512x512) into G (roughness) while filling R, B, and A from [code]constant_fills[/code]:
+				[codeblock]
+				# R: constant fill | G: src 0 (512x512 R8, ch 0, invert=1) | B, A: constant fill
+				spec["source_dims"] = PackedInt32Array([
+					-1, 0, 0, 0, 0, 0,
+					0, 512, 512, 0, 0, 1,
+				])
+				[/codeblock]
 			</description>
 		</method>
 		<method name="get_backend" qualifiers="const">

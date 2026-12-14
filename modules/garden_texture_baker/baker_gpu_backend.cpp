@@ -110,14 +110,14 @@ BakerGpuBackend::~BakerGpuBackend() {
 }
 
 void BakerGpuBackend::set_vram_budget_mb(int p_budget_mb) {
+	const int clamped = std::max(128, std::min(1920, p_budget_mb));
+	vram_budget_mb.store(static_cast<int64_t>(clamped), std::memory_order_relaxed);
 	MutexLock<BinaryMutex> lock(queue_mutex);
-	vram_budget_mb = std::max(128, std::min(1920, p_budget_mb));
-	cpu_fallback.set_vram_budget_mb(vram_budget_mb);
+	cpu_fallback.set_vram_budget_mb(clamped);
 }
 
 int BakerGpuBackend::get_vram_budget_mb() const {
-	MutexLock<BinaryMutex> lock(queue_mutex);
-	return vram_budget_mb;
+	return static_cast<int>(vram_budget_mb.load(std::memory_order_relaxed));
 }
 
 bool BakerGpuBackend::is_gpu_backend() const {
@@ -353,13 +353,25 @@ bool run_single_mip_step_gpu(const MipStepParams &p_step, RID p_cur_buf, Vector<
 
 bool BakerGpuBackend::downsample_and_finalize_gpu(const Vector<float> &p_mip0_rgba, int p_w, int p_h, uint32_t p_flags, Vector<Vector<uint8_t>> &r_mips_rgba8) {
 #ifdef RD_ENABLED
-	if (!pipelines.is_ready(SHADER_MIP_DOWNSAMPLE) || !pipelines.is_ready(SHADER_MIP_FINALIZE)) {
+	if (!pipelines.is_ready(SHADER_MIP_DOWNSAMPLE) || !pipelines.is_ready(SHADER_MIP_FINALIZE) || p_w <= 0 || p_h <= 0) {
 		return false;
 	}
 	const int mip_count = compute_mip_count(p_w, p_h);
-	r_mips_rgba8.resize(mip_count);
+	const uint64_t mip0_bytes_u64 = static_cast<uint64_t>(p_mip0_rgba.size()) * sizeof(float);
+	const uint64_t out0_bytes = static_cast<uint64_t>(p_w) * static_cast<uint64_t>(p_h) * 4ull;
+	uint64_t next_bytes = 0;
+	if (mip_count > 1) {
+		const uint64_t next_w = static_cast<uint64_t>(std::max(1, p_w >> 1));
+		const uint64_t next_h = static_cast<uint64_t>(std::max(1, p_h >> 1));
+		next_bytes = next_w * next_h * 20ull; // RGBA32F next mip (16 B) + normal length (4 B).
+	}
+	const uint64_t budget_bytes = static_cast<uint64_t>(vram_budget_mb.load(std::memory_order_relaxed)) * 1024ull * 1024ull;
+	if (mip0_bytes_u64 == 0 || mip0_bytes_u64 > UINT32_MAX || mip0_bytes_u64 + out0_bytes + next_bytes > budget_bytes) {
+		return false;
+	}
 
-	const uint32_t mip0_bytes = static_cast<uint32_t>(p_mip0_rgba.size()) * sizeof(float);
+	r_mips_rgba8.resize(mip_count);
+	const uint32_t mip0_bytes = static_cast<uint32_t>(mip0_bytes_u64);
 	RID cur_buf = rd->storage_buffer_create(mip0_bytes, Span<uint8_t>(reinterpret_cast<const uint8_t *>(p_mip0_rgba.ptr()), mip0_bytes));
 	if (cur_buf.is_null()) {
 		return false;
@@ -399,7 +411,7 @@ bool BakerGpuBackend::encode_mip_gpu(const uint8_t *p_rgba8, int p_w, int p_h, B
 
 	const uint32_t src_bytes = static_cast<uint32_t>(p_w) * static_cast<uint32_t>(p_h) * 4u;
 	const uint32_t dst_bytes = format_mip_byte_size(p_w, p_h, p_format);
-	const uint64_t budget_bytes = static_cast<uint64_t>(vram_budget_mb) * 1024ull * 1024ull;
+	const uint64_t budget_bytes = static_cast<uint64_t>(vram_budget_mb.load(std::memory_order_relaxed)) * 1024ull * 1024ull;
 	if (static_cast<uint64_t>(src_bytes) + static_cast<uint64_t>(dst_bytes) * 2ull > budget_bytes) {
 		return false;
 	}

@@ -38,6 +38,8 @@
 #include "core/os/mutex.h"
 #include "core/os/thread.h"
 
+#include <atomic>
+
 class RenderingContextDriver;
 class RenderingDevice;
 
@@ -57,7 +59,7 @@ class BakerGpuBackend : public IBakerBackend {
 	BakerCpuBackend cpu_fallback;
 
 	String device_name;
-	int vram_budget_mb = 512;
+	std::atomic<int64_t> vram_budget_mb{ 512 };
 	bool initialized = false;
 	bool init_finished = false;
 	bool shutdown_requested = false;
