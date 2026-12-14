@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GpakWriter" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Creates chunked, Zstd-compressed, content-deduplicated [code].gpak[/code] v1 archives.
+	</brief_description>
+	<description>
+		[GpakWriter] streams virtual files into crash-safe, atomically committed [code].gpak[/code] v1 archives with 64-bit offsets, SHA-256 content-addressed deduplication, per-entry Zstd compression with automatic raw fallback, and optional 2-4 GiB chunk rollover.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="abort">
+			<return type="void" />
+			<description>
+				Closes the writer and removes any uncommitted temporary staging file without modifying existing committed chunks.
+			</description>
+		</method>
+		<method name="add_bytes">
+			<return type="int" enum="Error" />
+			<param index="0" name="virtual_path" type="String" />
+			<param index="1" name="data" type="PackedByteArray" />
+			<param index="2" name="mode" type="int" enum="GpakWriter.CompressionMode" default="1" />
+			<description>
+				Adds [param data] under canonical [param virtual_path] using [param mode]. Identical payloads within the same chunk are deduplicated via SHA-256 and uncompressed length.
+			</description>
+		</method>
+		<method name="add_file">
+			<return type="int" enum="Error" />
+			<param index="0" name="virtual_path" type="String" />
+			<param index="1" name="source_file_path" type="String" />
+			<param index="2" name="mode" type="int" enum="GpakWriter.CompressionMode" default="1" />
+			<description>
+				Reads [param source_file_path] from disk and adds its bytes under canonical [param virtual_path] using [param mode].
+			</description>
+		</method>
+		<method name="add_tombstone">
+			<return type="int" enum="Error" />
+			<param index="0" name="virtual_path" type="String" />
+			<description>
+				Records a tombstone entry that erases [param virtual_path] from lower-priority packs when mounted with replacement enabled. Requires the writer to be opened with [code]is_delta = true[/code].
+			</description>
+		</method>
+		<method name="finish">
+			<return type="int" enum="Error" />
+			<description>
+				Atomically commits any pending chunk, releases compression resources, and closes the writer.
+			</description>
+		</method>
+		<method name="flush_chunk">
+			<return type="int" enum="Error" />
+			<description>
+				Atomically commits the current chunk if it contains entries and prepares the writer for the next chunk.
+			</description>
+		</method>
+		<method name="get_dedup_bytes_saved" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the cumulative uncompressed bytes saved by content-addressed deduplication across this writer session.
+			</description>
+		</method>
+		<method name="get_entry_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the total number of virtual entries written across this writer session.
+			</description>
+		</method>
+		<method name="get_total_compressed_bytes" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the total stored payload bytes written across all unique blobs in this writer session.
+			</description>
+		</method>
+		<method name="get_total_uncompressed_bytes" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the total logical uncompressed bytes across all entries in this writer session.
+			</description>
+		</method>
+		<method name="get_unique_blob_count" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the total number of unique payload blobs stored across this writer session.
+			</description>
+		</method>
+		<method name="get_written_chunks" qualifiers="const">
+			<return type="PackedStringArray" />
+			<description>
+				Returns the list of committed chunk file paths produced by this writer session.
+			</description>
+		</method>
+		<method name="open">
+			<return type="int" enum="Error" />
+			<param index="0" name="base_path" type="String" />
+			<param index="1" name="max_chunk_bytes" type="int" default="2147483648" />
+			<param index="2" name="mount_prefix" type="String" default="&quot;&quot;" />
+			<param index="3" name="is_delta" type="bool" default="false" />
+			<param index="4" name="zstd_level" type="int" default="3" />
+			<description>
+				Opens a new [code].gpak[/code] writer session at [param base_path]. Pass [code]0[/code] for [param max_chunk_bytes] to disable chunk rollover and write a single file; otherwise values must be at least 1 MiB.
+			</description>
+		</method>
+	</methods>
+	<constants>
+		<constant name="COMPRESSION_RAW" value="0" enum="CompressionMode">
+			Store payload bytes uncompressed.
+		</constant>
+		<constant name="COMPRESSION_ZSTD" value="1" enum="CompressionMode">
+			Compress payload bytes with Zstd, automatically falling back to raw storage for payloads of 64 bytes or less or when compression does not reduce size.
+		</constant>
+	</constants>
+</class>

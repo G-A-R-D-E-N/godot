@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GpakArchive" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Utility class for mounting, inspecting, and verifying [code].gpak[/code] v1 archives.
+	</brief_description>
+	<description>
+		[GpakArchive] provides static helper methods to mount [code].gpak[/code] v1 archives with optional mount prefix overrides, list virtual entries, inspect archive metadata, and verify header, TOC, and payload integrity.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="inspect" qualifiers="static">
+			<return type="Dictionary" />
+			<param index="0" name="path" type="String" />
+			<description>
+				Parses and validates the [code].gpak[/code] archive at [param path] and returns a [Dictionary] containing [code]version[/code], [code]chunk_index[/code], [code]is_delta[/code], [code]mount_prefix[/code], [code]entry_count[/code], [code]blob_count[/code], [code]total_uncompressed_bytes[/code], and [code]total_compressed_bytes[/code]. Returns an empty [Dictionary] if the archive is missing or invalid.
+			</description>
+		</method>
+		<method name="list_entries" qualifiers="static">
+			<return type="PackedStringArray" />
+			<param index="0" name="path" type="String" />
+			<description>
+				Returns all virtual entry paths stored in the [code].gpak[/code] archive at [param path]. Returns an empty [PackedStringArray] if the archive is missing or invalid.
+			</description>
+		</method>
+		<method name="mount" qualifiers="static">
+			<return type="int" enum="Error" />
+			<param index="0" name="path" type="String" />
+			<param index="1" name="replace_files" type="bool" default="true" />
+			<param index="2" name="mount_prefix_override" type="String" default="&quot;&quot;" />
+			<description>
+				Mounts the [code].gpak[/code] archive at [param path] into Godot's [PackedData] virtual filesystem. When [param mount_prefix_override] is non-empty, it overrides the archive's stored mount prefix.
+			</description>
+		</method>
+		<method name="verify" qualifiers="static">
+			<return type="bool" />
+			<param index="0" name="path" type="String" />
+			<param index="1" name="verify_blobs" type="bool" default="false" />
+			<description>
+				Validates the header, footer, TOC CRC-32, bounds, and hash index of the [code].gpak[/code] archive at [param path]. When [param verify_blobs] is [code]true[/code], also verifies every stored payload's CRC-32, Zstd decompression, and uncompressed SHA-256 hash.
+			</description>
+		</method>
+	</methods>
+</class>
