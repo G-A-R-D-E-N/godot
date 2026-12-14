@@ -1,0 +1,169 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GardenTextureBaker" inherits="Object" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Batched Vulkan compute and CPU-fallback texture baker for OpenPBR packing, linear mipmaps, normal-to-height integration, and BCn/RDO block compression.
+	</brief_description>
+	<description>
+		[GardenTextureBaker] is an engine singleton that accelerates bulk texture baking on a local Vulkan [RenderingDevice] compute backend, with a deterministic multi-threaded C++ CPU fallback for headless CI or non-Vulkan environments.
+		Set the environment variable [code]GARDEN_BAKER_CPU=1[/code] or the project setting [code]garden/baker/force_cpu[/code] to force the CPU fallback backend.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="begin_batch">
+			<return type="int" />
+			<description>
+				Creates a new texture-baking batch and returns its unique batch ID.
+			</description>
+		</method>
+		<method name="enqueue_linear_mips_tail">
+			<return type="int" />
+			<param index="0" name="batch_id" type="int" />
+			<param index="1" name="rgba8_mip_chain" type="PackedByteArray" />
+			<param index="2" name="width" type="int" />
+			<param index="3" name="height" type="int" />
+			<param index="4" name="mip_count" type="int" />
+			<param index="5" name="format" type="int" enum="GardenTextureBaker.BakeFormat" />
+			<description>
+				Enqueues a linear-light sRGB mipmap tail rebuild that preserves mip 0 and stored alpha channels, then encodes each mip into [param format]. Returns the job ID within the batch, or [code]-1[/code] on error.
+			</description>
+		</method>
+		<method name="enqueue_normal_to_height">
+			<return type="int" />
+			<param index="0" name="batch_id" type="int" />
+			<param index="1" name="normal_pixels" type="PackedByteArray" />
+			<param index="2" name="width" type="int" />
+			<param index="3" name="height" type="int" />
+			<param index="4" name="bytes_per_pixel" type="int" />
+			<param index="5" name="green_down" type="bool" />
+			<param index="6" name="max_side" type="int" />
+			<param index="7" name="low_cut_fraction" type="float" />
+			<param index="8" name="clip_tail" type="float" />
+			<param index="9" name="output_format" type="int" enum="GardenTextureBaker.BakeFormat" />
+			<param index="10" name="rdo_lambda" type="float" default="0.0" />
+			<description>
+				Enqueues a 2D FFT Poisson normal-to-height integration job with optional low-cut high-pass filtering, tail quantile clipping, and direct [constant FORMAT_R16], [constant FORMAT_R32F], or [constant FORMAT_BC4] output encoding.
+			</description>
+		</method>
+		<method name="enqueue_pack_texture">
+			<return type="int" />
+			<param index="0" name="batch_id" type="int" />
+			<param index="1" name="channel_sources" type="PackedByteArray[]" />
+			<param index="2" name="source_dims" type="PackedInt32Array" />
+			<param index="3" name="constant_fills" type="PackedFloat32Array" />
+			<param index="4" name="out_width" type="int" />
+			<param index="5" name="out_height" type="int" />
+			<param index="6" name="format" type="int" enum="GardenTextureBaker.BakeFormat" />
+			<param index="7" name="mip_flags" type="int" />
+			<param index="8" name="alpha_coverage_threshold" type="float" default="0.0" />
+			<param index="9" name="rdo_lambda" type="float" default="0.0" />
+			<param index="10" name="normal_for_roughness" type="PackedByteArray" default="PackedByteArray()" />
+			<param index="11" name="normal_width" type="int" default="0" />
+			<param index="12" name="normal_height" type="int" default="0" />
+			<description>
+				Enqueues an OpenPBR channel-packing, mipmap generation (optional sRGB/normal/alpha-weighted/Toksvig specular AA/alpha coverage), and block compression job.
+			</description>
+		</method>
+		<method name="get_backend" qualifiers="const">
+			<return type="int" enum="GardenTextureBaker.Backend" />
+			<description>
+				Returns the active backend enum ([constant BACKEND_VULKAN_COMPUTE] or [constant BACKEND_CPU_FALLBACK]).
+			</description>
+		</method>
+		<method name="get_backend_name" qualifiers="const">
+			<return type="String" />
+			<description>
+				Returns a human-readable description of the active baking backend and GPU device name when running on Vulkan.
+			</description>
+		</method>
+		<method name="get_vram_budget_mb" qualifiers="const">
+			<return type="int" />
+			<description>
+				Returns the current VRAM working-set budget in megabytes (clamped to [code][128, 1920][/code]).
+			</description>
+		</method>
+		<method name="is_gpu_available" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] if the local Vulkan compute backend is active and ready.
+			</description>
+		</method>
+		<method name="set_vram_budget_mb">
+			<return type="void" />
+			<param index="0" name="budget_mb" type="int" />
+			<description>
+				Sets the VRAM working-set budget in megabytes, clamped to [code][128, 1920][/code].
+			</description>
+		</method>
+		<method name="submit_batch">
+			<return type="int" enum="Error" />
+			<param index="0" name="batch_id" type="int" />
+			<description>
+				Submits the batch for asynchronous execution on the worker thread pool.
+			</description>
+		</method>
+		<method name="wait_batch">
+			<return type="Array" />
+			<param index="0" name="batch_id" type="int" />
+			<description>
+				Waits for [param batch_id] to finish and returns an [Array] of [Dictionary] entries with keys [code]job_id[/code], [code]data[/code], [code]width[/code], [code]height[/code], [code]mip_count[/code], [code]scale[/code], [code]reference_offset[/code], and [code]slope_residual[/code].
+			</description>
+		</method>
+	</methods>
+	<constants>
+		<constant name="BACKEND_VULKAN_COMPUTE" value="0" enum="Backend">
+			Vulkan compute backend using a local [RenderingDevice].
+		</constant>
+		<constant name="BACKEND_CPU_FALLBACK" value="1" enum="Backend">
+			Deterministic multi-threaded C++ CPU fallback backend.
+		</constant>
+		<constant name="FORMAT_BC1" value="0" enum="BakeFormat">
+			BC1 / DXT1 4x4 RGB block compression (8 bytes per block).
+		</constant>
+		<constant name="FORMAT_BC2" value="1" enum="BakeFormat">
+			BC2 / DXT3 4x4 RGBA block compression with explicit 4-bit alpha (16 bytes per block).
+		</constant>
+		<constant name="FORMAT_BC3" value="2" enum="BakeFormat">
+			BC3 / DXT5 4x4 RGBA block compression with interpolated alpha (16 bytes per block).
+		</constant>
+		<constant name="FORMAT_BC4" value="3" enum="BakeFormat">
+			BC4 / RGTC1 single-channel block compression (8 bytes per block).
+		</constant>
+		<constant name="FORMAT_BC5" value="4" enum="BakeFormat">
+			BC5 / RGTC2 two-channel block compression (16 bytes per block).
+		</constant>
+		<constant name="FORMAT_BC7" value="5" enum="BakeFormat">
+			BC7 / BPTC high-quality RGBA block compression (16 bytes per block).
+		</constant>
+		<constant name="FORMAT_R16" value="6" enum="BakeFormat">
+			Uncompressed 16-bit unsigned normalized single-channel format.
+		</constant>
+		<constant name="FORMAT_RGBA8" value="7" enum="BakeFormat">
+			Uncompressed 8-bit per channel RGBA format.
+		</constant>
+		<constant name="FORMAT_R32F" value="8" enum="BakeFormat">
+			Uncompressed 32-bit IEEE 754 floating-point single-channel format.
+		</constant>
+		<constant name="MIP_FLAG_NONE" value="0" enum="MipFlag">
+			No special mipmap processing flags.
+		</constant>
+		<constant name="MIP_FLAG_SRGB" value="1" enum="MipFlag">
+			Convert RGB from sRGB to linear before downsampling and back to sRGB when finalizing.
+		</constant>
+		<constant name="MIP_FLAG_NORMAL" value="2" enum="MipFlag">
+			Decode tangent-space RG normals, average unit vectors across mips, and renormalize.
+		</constant>
+		<constant name="MIP_FLAG_ALPHA_WEIGHTED" value="4" enum="MipFlag">
+			Weight RGB contributions by texel alpha during downsampling and dilate transparent RGB top-down.
+		</constant>
+		<constant name="MIP_FLAG_SPECULAR_AA" value="8" enum="MipFlag">
+			Apply Toksvig specular anti-aliasing variance to the roughness channel using the supplied normal map.
+		</constant>
+		<constant name="MIP_FLAG_PRESERVE_ALPHA_COV" value="16" enum="MipFlag">
+			Scale mip alpha channels via binary search to preserve filtered alpha-test coverage across mip levels.
+		</constant>
+		<constant name="MIP_FLAG_PRESERVE_STORED_ALPHA" value="32" enum="MipFlag">
+			Preserve stored mip alpha channels verbatim when rebuilding linear sRGB mip tails.
+		</constant>
+	</constants>
+</class>
