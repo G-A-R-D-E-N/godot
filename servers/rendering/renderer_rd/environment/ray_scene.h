@@ -744,6 +744,9 @@ private:
 	void _hw_mesh_removed(RID p_mesh);
 	void _hw_free();
 	void _hw_log_stats() const;
+	static uint32_t _light_tracker_begin(bool p_reset_on, uint64_t p_frame);
+	static void _light_tracker_observe(RID p_light_instance, const Light &p_packed, const Vector3 &p_anchor);
+	static void _light_tracker_end(uint32_t p_fired_before, uint32_t &r_fired, uint32_t &r_pending);
 	bool _hw_ready() const;
 
 public:

@@ -32,6 +32,7 @@
 #include "core/os/os.h"
 #include "core/templates/hashfuncs.h"
 #include "servers/rendering/renderer_geometry_instance.h"
+#include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
 #include "servers/rendering/renderer_rd/environment/ray_scene.h"
 #include "servers/rendering/rendering_device.h"
 
@@ -250,4 +251,19 @@ void RayScene::_upload_materials_if_changed() {
 		material_buffer_hash = mat_hash;
 		material_buffer_uploaded = materials;
 	}
+}
+
+uint32_t RayScene::_light_tracker_begin(bool p_reset_on, uint64_t p_frame) {
+	DDGILightTracker::begin(p_reset_on, p_frame, MAX(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/probe_spacing"), 0.1f), GLOBAL_GET_CACHED(bool, "rendering/global_illumination/rtgi/enabled"));
+	return DDGILightTracker::stats().fired;
+}
+
+void RayScene::_light_tracker_observe(RID p_light_instance, const Light &p_packed, const Vector3 &p_anchor) {
+	DDGILightTracker::observe(p_light_instance, p_packed, p_anchor);
+}
+
+void RayScene::_light_tracker_end(uint32_t p_fired_before, uint32_t &r_fired, uint32_t &r_pending) {
+	DDGILightTracker::end();
+	r_fired = DDGILightTracker::stats().fired - p_fired_before;
+	r_pending = DDGILightTracker::pending_count();
 }

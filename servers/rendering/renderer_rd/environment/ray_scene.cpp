@@ -35,8 +35,6 @@
 #include "core/templates/hashfuncs.h"
 #include "core/templates/sort_array.h"
 #include "servers/rendering/renderer_geometry_instance.h"
-#include "servers/rendering/renderer_rd/environment/ddgi.h"
-#include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -54,7 +52,7 @@ RayScene *RayScene::singleton = nullptr;
 SafeFlag RayScene::needed;
 
 bool RayScene::_settings_need() {
-	return DDGI::is_enabled() || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled");
+	return GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/enabled") || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled");
 }
 
 bool RayScene::is_needed() {
@@ -1565,7 +1563,7 @@ void RayScene::_pack_light(RID p_light_instance, bool p_physical_units, float p_
 		census.masked_candidates += packed.caster_mask != 0xFFFFFFFFu;
 	}
 	if (tracker_observes(type, tracker_region, light_storage->light_instance_get_base_aabb(p_light_instance))) {
-		DDGILightTracker::observe(p_light_instance, packed, anchor);
+		_light_tracker_observe(p_light_instance, packed, anchor);
 	}
 	if (r_ids) {
 		r_ids->push_back(p_light_instance);
@@ -2599,8 +2597,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	cloud_mapped_mask = 0;
 	light_list_trimmed = false;
 	census = LightCensus();
-	DDGILightTracker::begin(reset_on, RSG::rasterizer->get_frame_number(), MAX(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/probe_spacing"), 0.1f), GLOBAL_GET_CACHED(bool, "rendering/global_illumination/rtgi/enabled"));
-	const uint32_t fired_before = DDGILightTracker::stats().fired;
+	const uint32_t fired_before = _light_tracker_begin(reset_on, RSG::rasterizer->get_frame_number());
 	tracker_region = tracker_region_for(stable, p_camera_position, region_half);
 	for (const RID &light_instance : p_directional_lights) {
 		_pack_light(light_instance, physical_units, exposure, max_lights, lights);
@@ -2676,11 +2673,11 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	census.pick_cell = cell_key;
 	census.pick_mode = stable ? LIGHT_PICK_STABLE : LIGHT_PICK_CAMERA;
 	census.max_lights = max_lights;
-	DDGILightTracker::end();
+	uint32_t fired = 0;
+	uint32_t pending = 0;
+	_light_tracker_end(fired_before, fired, pending);
 	if (verbose) {
 		_print_census();
-		const uint32_t fired = DDGILightTracker::stats().fired - fired_before;
-		const uint32_t pending = DDGILightTracker::pending_count();
 		const bool region_moved = census.has_region && census.region_cell != last_pick_region;
 		const bool moved = !pick_logged || cell_key != last_pick_cell || region_moved || slot_index != last_pick_slot;
 		if (moved || pick.slot_new || cand_in || cand_out || cand_changed || pick.packed_in || pick.packed_out || pick.slot_in || pick.slot_out || fired) {
