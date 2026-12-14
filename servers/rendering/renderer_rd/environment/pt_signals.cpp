@@ -208,7 +208,7 @@ bool PtSignals::sync_buffers(const Size2i &p_size) {
 }
 
 RID PtSignals::_build_demod_uniform_set(RD *p_rd, const DemodPackInputs &p_inputs) {
-	if (!demod_pipeline.is_valid() || p_inputs.depth_texture.is_null() || p_inputs.normal_roughness_texture.is_null() || p_inputs.color_texture.is_null()) {
+	if (!demod_pipeline.is_valid() || p_inputs.depth_texture.is_null() || p_inputs.normal_roughness_texture.is_null()) {
 		return RID();
 	}
 	DemodPackParamsUbo ubo = {};
@@ -224,14 +224,13 @@ RID PtSignals::_build_demod_uniform_set(RD *p_rd, const DemodPackInputs &p_input
 	Vector<RD::Uniform> uniforms;
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, p_inputs.depth_texture));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_inputs.normal_roughness_texture));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.color_texture));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_inputs.reactive_texture.is_valid() ? p_inputs.reactive_texture : dummy_reactive));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, nearest_sampler));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, diffuse_albedo));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, specular_f0_rough));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 7, demod_params_ubo));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, has_gbuf ? p_inputs.gbuf_albedo_metallic_texture : p_inputs.color_texture));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, has_gbuf ? p_inputs.gbuf_specular_f0_texture : p_inputs.color_texture));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, has_gbuf ? p_inputs.gbuf_albedo_metallic_texture : dummy_reactive));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, has_gbuf ? p_inputs.gbuf_specular_f0_texture : dummy_reactive));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.reactive_texture.is_valid() ? p_inputs.reactive_texture : dummy_reactive));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 5, nearest_sampler));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, diffuse_albedo));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, specular_f0_rough));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, demod_params_ubo));
 
 	RID shader_rid = demod_shader->version_get_shader(demod_version, 0);
 	return p_rd->uniform_set_create(uniforms, shader_rid, 0);

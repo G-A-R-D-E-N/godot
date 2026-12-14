@@ -68,7 +68,7 @@ void main() {
 		roughness = 1.0 - roughness;
 	}
 	roughness = clamp(roughness / (127.0 / 255.0), 0.0, 1.0);
-	float virtual_weight = clamp(1.0 - roughness * roughness, 0.0, 1.0);
+	float virtual_weight = is_ortho ? 0.0 : clamp(1.0 - roughness * roughness, 0.0, 1.0);
 	vec3 virtual_pos = world_pos + view_dir * (hit_dist * virtual_weight);
 
 	vec4 prev_clip = params.prev_view_proj * vec4(virtual_pos, 1.0);

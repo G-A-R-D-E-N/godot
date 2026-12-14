@@ -55,7 +55,6 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 	RendererRD::PtSignals::DemodPackInputs demod;
 	demod.depth_texture = depth;
 	demod.normal_roughness_texture = normal_roughness;
-	demod.color_texture = rb->get_internal_texture(0);
 	if (rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
 		demod.reactive_texture = rb->get_internal_texture_reactive(0);
 	}

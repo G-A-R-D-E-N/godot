@@ -45,7 +45,6 @@ public:
 	struct DemodPackInputs {
 		RID depth_texture;
 		RID normal_roughness_texture;
-		RID color_texture;
 		RID reactive_texture;
 		RID gbuf_albedo_metallic_texture;
 		RID gbuf_specular_f0_texture;
