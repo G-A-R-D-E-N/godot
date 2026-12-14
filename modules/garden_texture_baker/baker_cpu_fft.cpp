@@ -120,7 +120,7 @@ void fft_2d_inplace(Vector<ComplexD> &r_grid, int p_w, int p_h, bool p_inverse) 
 
 struct SlopeSampleContext {
 	const uint8_t *src = nullptr;
-	int src_size = 0;
+	int64_t src_size = 0;
 	int src_w = 0;
 	int src_h = 0;
 	int dst_w = 0;

@@ -44,7 +44,7 @@ inline float clamp01(float p_v) {
 
 struct SourceView {
 	const uint8_t *data = nullptr;
-	int size = 0;
+	int64_t size = 0;
 	int width = 0;
 	int height = 0;
 	int format = SRC_FMT_RGBA8;
