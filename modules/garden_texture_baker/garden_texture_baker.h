@@ -78,6 +78,7 @@ private:
 		Vector<GardenBaker::BakeJobResult> results;
 		WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
 		bool submitted = false;
+		bool waiting = false;
 		bool completed = false;
 		Error status = OK;
 	};

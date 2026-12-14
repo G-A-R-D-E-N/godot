@@ -322,6 +322,10 @@ Array GardenTextureBaker::wait_batch(int64_t p_batch_id) {
 		BatchState **batch_ptr = batches.getptr(p_batch_id);
 		ERR_FAIL_NULL_V_MSG(batch_ptr, Array(), "Invalid GardenTextureBaker batch ID.");
 		batch = *batch_ptr;
+		if (batch->waiting) {
+			return Array();
+		}
+		batch->waiting = true;
 		was_submitted = batch->submitted;
 		task_id = batch->task_id;
 	}
@@ -334,7 +338,8 @@ Array GardenTextureBaker::wait_batch(int64_t p_batch_id) {
 		if (wtp != nullptr) {
 			const Error wait_err = wtp->wait_for_task_completion(task_id);
 			if (wait_err != OK) {
-				// Keep the batch entry alive so callers/destructor can retry or clean up safely.
+				MutexLock lock(state_mutex);
+				batch->waiting = false;
 				return Array();
 			}
 		}
