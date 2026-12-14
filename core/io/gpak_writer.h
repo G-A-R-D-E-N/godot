@@ -34,6 +34,7 @@
 #include "core/object/ref_counted.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
+#include "core/variant/binder_common.h"
 #include "core/variant/variant.h"
 
 class FileAccess;
