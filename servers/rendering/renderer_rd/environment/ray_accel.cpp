@@ -168,6 +168,7 @@ void RayAccel::begin_frame(const Limits &p_limits) {
 	limits.blas_triangles_per_frame = MAX(limits.blas_triangles_per_frame, 1u);
 	counters.frames++;
 	counters.blas_built_frame = 0;
+	counters.blas_frame_us = 0;
 	counters.blas_deferred_frame = 0;
 	counters.blas_freed_frame = 0;
 	counters.triangles_built_frame = 0;
@@ -454,7 +455,8 @@ void RayAccel::update_skinned() {
 	rd->compute_list_end();
 	for (const RID &instance : work) {
 		Skinned *entry = skinned.getptr(instance);
-		const bool rebuild = !entry->built || entry->refits >= limits.skinned_rebuild_interval;
+		const bool want_rebuild = !entry->built || entry->refits >= limits.skinned_rebuild_interval;
+		const bool rebuild = want_rebuild && (!entry->built || limits.skinned_rebuilds_per_frame == 0 || counters.skinned_rebuilt_frame < limits.skinned_rebuilds_per_frame);
 		if ((rebuild ? rd->blas_build(entry->blas) : rd->blas_update(entry->blas)) != OK) {
 			continue;
 		}
@@ -480,6 +482,13 @@ bool RayAccel::has_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key,
 	return existing != nullptr && existing->generation == p_generation && existing->split_key == p_split_key;
 }
 
+bool RayAccel::can_build_blas(uint32_t p_count) const {
+	const bool over_count = counters.blas_built_frame >= limits.blas_per_frame;
+	const bool over_triangles = counters.triangles_built_frame > 0 && uint64_t(counters.triangles_built_frame) + p_count > limits.blas_triangles_per_frame;
+	const bool over_time = limits.blas_budget_us > 0 && counters.blas_built_frame > 0 && counters.blas_frame_us >= limits.blas_budget_us;
+	return !(over_count || over_triangles || over_time);
+}
+
 RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input) {
 	const BlasKey blas_key{ p_mesh, p_omm_signature };
 	Blas *existing = blases.getptr(blas_key);
@@ -495,9 +504,7 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 		counters.blas_count = blases.size();
 		blas_changed = true;
 	}
-	const bool over_count = counters.blas_built_frame >= limits.blas_per_frame;
-	const bool over_triangles = counters.triangles_built_frame > 0 && uint64_t(counters.triangles_built_frame) + p_count > limits.blas_triangles_per_frame;
-	if (over_count || over_triangles) {
+	if (!can_build_blas(p_count)) {
 		if (!deferred_seen.has(blas_key)) {
 			deferred_seen.insert(blas_key);
 			counters.blas_deferred_frame++;
@@ -600,7 +607,9 @@ RayAccel::BlasResult RayAccel::ensure_blas(RID p_mesh, uint64_t p_generation, ui
 	counters.blas_built_total++;
 	counters.blas_built_frame++;
 	counters.triangles_built_frame += p_count;
-	counters.blas_record_us += OS::get_singleton()->get_ticks_usec() - start;
+	const uint64_t elapsed_us = OS::get_singleton()->get_ticks_usec() - start;
+	counters.blas_record_us += elapsed_us;
+	counters.blas_frame_us += elapsed_us;
 	blas_changed = true;
 	return BLAS_READY;
 }

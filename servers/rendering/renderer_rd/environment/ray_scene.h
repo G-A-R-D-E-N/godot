@@ -661,6 +661,11 @@ private:
 	uint32_t instance_capacity = 0;
 	uint32_t tlas_node_capacity = 0;
 	uint32_t material_capacity = 0;
+	uint32_t material_buffer_hash = 0;
+	LocalVector<Material> material_buffer_uploaded;
+	uint64_t cpu_blas_budget_frame = UINT64_MAX;
+	uint64_t cpu_blas_frame_start_us = 0;
+	uint32_t cpu_blas_builds_frame = 0;
 	uint32_t light_capacity = 0;
 	uint32_t light_grid_offset_capacity = 0;
 	uint32_t light_grid_entry_capacity = 0;
@@ -708,7 +713,13 @@ private:
 	MeshEntry *_capture_mesh(RID p_mesh);
 	void _capture_surface(MeshEntry &r_mesh, uint32_t p_surface, const RenderingServerTypes::SurfaceData &p_surface_data);
 	void _build_blas(MeshEntry &p_mesh);
+	static void _init_budget_settings();
+	static void _append_mesh_to_buffers(MeshEntry *p_mesh, LocalVector<Node> &r_nodes, LocalVector<Triangle> &r_triangles, LocalVector<TriangleUv> &r_uvs);
+	bool _prepare_referenced_meshes(const Vector3 &p_camera_position, uint32_t p_skinned_cap, real_t p_skinned_reach2, LocalVector<RID> &r_referenced, LocalVector<SkinnedCandidate> &r_skinned_candidates);
+	bool _can_append_incremental() const;
+	bool _try_assemble_incremental(const LocalVector<RID> &p_meshes);
 	void _assemble(const LocalVector<RID> &p_meshes);
+	void _upload_materials_if_changed();
 	void _material_entry(RID p_material, RID p_mesh, uint32_t p_surface, Material &r_material, float &r_alpha_threshold, uint32_t &r_cull);
 	void _alpha_entry(RID p_material, Material &r_material, float p_alpha_threshold, uint32_t p_cull);
 	bool _surface_uv_unsafe(const MeshEntry &p_mesh, uint32_t p_surface, uint32_t p_entry) const;
@@ -738,6 +749,10 @@ private:
 	void _hw_assembled();
 	void _hw_mesh_removed(RID p_mesh);
 	void _hw_free();
+	void _hw_log_stats() const;
+	static uint32_t _light_tracker_begin(bool p_reset_on, uint64_t p_frame);
+	static void _light_tracker_observe(RID p_light_instance, const Light &p_packed, const Vector3 &p_anchor);
+	static void _light_tracker_end(uint32_t p_fired_before, uint32_t &r_fired, uint32_t &r_pending);
 	bool _hw_ready() const;
 
 public:

@@ -35,11 +35,7 @@
 #include "core/templates/hashfuncs.h"
 #include "core/templates/sort_array.h"
 #include "servers/rendering/renderer_geometry_instance.h"
-#include "servers/rendering/renderer_rd/environment/ddgi.h"
-#include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
-#include "servers/rendering/renderer_rd/environment/ray_accel.h"
-#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -56,7 +52,7 @@ RayScene *RayScene::singleton = nullptr;
 SafeFlag RayScene::needed;
 
 bool RayScene::_settings_need() {
-	return DDGI::is_enabled() || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled");
+	return GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/enabled") || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled");
 }
 
 bool RayScene::is_needed() {
@@ -78,6 +74,7 @@ static bool _alpha_texture_live(RID p_texture) {
 
 RayScene::RayScene() {
 	singleton = this;
+	_init_budget_settings();
 	alpha_enabled = GLOBAL_GET("rendering/global_illumination/ray_scene/alpha_test");
 	alpha_store.set_liveness(&_alpha_texture_live);
 	RD::TextureFormat emission_format;
@@ -987,62 +984,6 @@ void RayScene::_update_triangle_emitters(const LocalVector<TriangleEmitterSource
 	RD::get_singleton()->buffer_update(triangle_emitter_buffer, 0, triangle_emitters.size() * sizeof(TriangleEmitter), triangle_emitters.ptr());
 }
 
-void RayScene::_assemble(const LocalVector<RID> &p_meshes) {
-	blas_nodes.clear();
-	triangles.clear();
-	assembled_meshes.clear();
-	LocalVector<MeshEntry *> unique;
-	uint32_t node_total = 0;
-	uint32_t triangle_total = 0;
-	for (const RID &rid : p_meshes) {
-		MeshEntry *mesh = meshes.getptr(rid);
-		if (!mesh || assembled_meshes.has(rid)) {
-			continue;
-		}
-		assembled_meshes.insert(rid);
-		unique.push_back(mesh);
-		node_total += mesh->nodes.size();
-		triangle_total += mesh->bvh_triangles.size();
-	}
-	blas_nodes.reserve(node_total);
-	triangles.reserve(triangle_total);
-	LocalVector<TriangleUv> triangle_uvs;
-	triangle_uvs.reserve(triangle_total);
-	for (MeshEntry *mesh : unique) {
-		mesh->node_offset = blas_nodes.size();
-		mesh->triangle_offset = triangles.size();
-		for (const Node &source : mesh->nodes) {
-			Node node = source;
-			node.left_first += node.count ? mesh->triangle_offset : mesh->node_offset;
-			blas_nodes.push_back(node);
-		}
-		for (const Triangle &triangle : mesh->bvh_triangles) {
-			triangles.push_back(triangle);
-		}
-		for (uint32_t i = 0; i < mesh->bvh_triangles.size(); i++) {
-			triangle_uvs.push_back(i < mesh->bvh_uvs.size() ? mesh->bvh_uvs[i] : TriangleUv());
-		}
-	}
-	if (blas_nodes.is_empty()) {
-		LocalVector<BuildPrimitive> no_primitives;
-		build_bvh(no_primitives, BLAS_LEAF_SIZE, BLAS_MAX_DEPTH, blas_nodes);
-	}
-	if (triangles.is_empty()) {
-		triangles.push_back(Triangle());
-	}
-	_ensure_buffer(blas_node_buffer, blas_node_capacity, blas_nodes.size(), sizeof(Node), "Ray Scene BLAS Nodes");
-	_ensure_buffer(triangle_buffer, triangle_capacity, triangles.size(), sizeof(Triangle), "Ray Scene Triangles");
-	RD::get_singleton()->buffer_update(blas_node_buffer, 0, blas_nodes.size() * sizeof(Node), blas_nodes.ptr());
-	RD::get_singleton()->buffer_update(triangle_buffer, 0, triangles.size() * sizeof(Triangle), triangles.ptr());
-	if (triangle_uvs.is_empty()) {
-		triangle_uvs.push_back(TriangleUv());
-	}
-	_ensure_buffer(triangle_uv_buffer, triangle_uv_capacity, triangle_uvs.size(), sizeof(TriangleUv), "Ray Scene Triangle UVs");
-	RD::get_singleton()->buffer_update(triangle_uv_buffer, 0, triangle_uvs.size() * sizeof(TriangleUv), triangle_uvs.ptr());
-	_hw_assembled();
-	assembly_dirty = false;
-}
-
 static bool _param_color(const Variant &p_value, Color &r_color) {
 	if (p_value.get_type() == Variant::COLOR) {
 		r_color = p_value;
@@ -1506,9 +1447,7 @@ void RayScene::_print_tlas_rebuilds(bool p_final) {
 	reported_tlas_rebuilds = tlas_rebuilds;
 	reported_hw_tlas_builds = hw_tlas_builds;
 	print_line(vformat("RAYSCENE_TLAS rebuilds %d hw_builds %d%s", tlas_rebuilds, hw_tlas_builds, p_final ? " final" : ""));
-	if (accel) {
-		print_line(accel->get_text());
-	}
+	_hw_log_stats();
 }
 
 uint32_t RayScene::shadow_cast_flags(RSE::ShadowCastingSetting p_setting, bool p_occluder) {
@@ -1615,7 +1554,7 @@ void RayScene::_pack_light(RID p_light_instance, bool p_physical_units, float p_
 		census.masked_candidates += packed.caster_mask != 0xFFFFFFFFu;
 	}
 	if (tracker_observes(type, tracker_region, light_storage->light_instance_get_base_aabb(p_light_instance))) {
-		DDGILightTracker::observe(p_light_instance, packed, anchor);
+		_light_tracker_observe(p_light_instance, packed, anchor);
 	}
 	if (r_ids) {
 		r_ids->push_back(p_light_instance);
@@ -2292,46 +2231,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	LocalVector<SkinnedCandidate> skinned_candidates;
 
 	LocalVector<RID> referenced;
-	bool need_assembly = assembly_dirty || blas_node_buffer.is_null();
-	for (uint32_t i = 0; i < sorted_instances.size(); i++) {
-		RenderGeometryInstanceBase *geometry = static_cast<RenderGeometryInstanceBase *>(sorted_instances[i]);
-		if (!geometry->data || geometry->data->base_type != RSE::INSTANCE_MESH) {
-			continue;
-		}
-		const bool skeletal = geometry->data->skeleton.is_valid();
-		real_t skinned_distance2 = 0.0;
-		if (skeletal) {
-			if (skinned_cap == 0 || geometry->mesh_instance.is_null() || geometry->data->cast_shadows == RSE::SHADOW_CASTING_SETTING_OFF) {
-				continue;
-			}
-			skinned_distance2 = geometry->transform.origin.distance_squared_to(p_camera_position);
-			if (skinned_distance2 > skinned_reach2) {
-				continue;
-			}
-		}
-		MeshEntry *mesh = meshes.getptr(geometry->data->base);
-		if (!mesh) {
-			mesh = _capture_mesh(geometry->data->base);
-		}
-		if (!mesh || mesh->triangle_surface.is_empty() || (skeletal && !mesh->skinned)) {
-			continue;
-		}
-		if (!mesh->built) {
-			_build_blas(*mesh);
-			need_assembly = true;
-		}
-		if (!assembled_meshes.has(geometry->data->base)) {
-			need_assembly = true;
-		}
-		referenced.push_back(geometry->data->base);
-		if (skeletal) {
-			SkinnedCandidate candidate;
-			candidate.distance = skinned_distance2;
-			candidate.geometry = sorted_instances[i];
-			candidate.skeleton = geometry->data->skeleton;
-			skinned_candidates.push_back(candidate);
-		}
-	}
+	const bool need_assembly = _prepare_referenced_meshes(p_camera_position, skinned_cap, skinned_reach2, referenced, skinned_candidates);
 	skinned_candidates.sort();
 	HashSet<RID> skinned_characters;
 	MeshStorage *skin_storage = MeshStorage::get_singleton();
@@ -2669,13 +2569,9 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		print_line(vformat("Ray scene additive skip: %s, %d materials skipped.", skip_additive ? "on" : "off", additive_skipped));
 	}
 
-	if (materials.is_empty()) {
-		materials.push_back(Material());
-	}
-	_ensure_buffer(material_buffer, material_capacity, materials.size(), sizeof(Material), "Ray Scene Materials");
-	RD::get_singleton()->buffer_update(material_buffer, 0, materials.size() * sizeof(Material), materials.ptr());
+	_upload_materials_if_changed();
 
-	const bool physical_units = RendererSceneRenderRD::get_singleton()->is_using_physical_light_units();
+	const bool physical_units = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/use_physical_light_units");
 	const float exposure = p_camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) : 1.0f;
 	const double inv_exposure = exposure > 0.0f ? 1.0 / double(exposure) : 0.0;
 	max_lights = uint32_t(CLAMP(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/max_lights"), int(MIN_LIGHTS), int(MAX_CANDIDATE_LIGHTS)));
@@ -2692,8 +2588,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	cloud_mapped_mask = 0;
 	light_list_trimmed = false;
 	census = LightCensus();
-	DDGILightTracker::begin(reset_on, RSG::rasterizer->get_frame_number(), MAX(GLOBAL_GET_CACHED(float, "rendering/global_illumination/ddgi/probe_spacing"), 0.1f), GLOBAL_GET_CACHED(bool, "rendering/global_illumination/rtgi/enabled"));
-	const uint32_t fired_before = DDGILightTracker::stats().fired;
+	const uint32_t fired_before = _light_tracker_begin(reset_on, RSG::rasterizer->get_frame_number());
 	tracker_region = tracker_region_for(stable, p_camera_position, region_half);
 	for (const RID &light_instance : p_directional_lights) {
 		_pack_light(light_instance, physical_units, exposure, max_lights, lights);
@@ -2769,11 +2664,11 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	census.pick_cell = cell_key;
 	census.pick_mode = stable ? LIGHT_PICK_STABLE : LIGHT_PICK_CAMERA;
 	census.max_lights = max_lights;
-	DDGILightTracker::end();
+	uint32_t fired = 0;
+	uint32_t pending = 0;
+	_light_tracker_end(fired_before, fired, pending);
 	if (verbose) {
 		_print_census();
-		const uint32_t fired = DDGILightTracker::stats().fired - fired_before;
-		const uint32_t pending = DDGILightTracker::pending_count();
 		const bool region_moved = census.has_region && census.region_cell != last_pick_region;
 		const bool moved = !pick_logged || cell_key != last_pick_cell || region_moved || slot_index != last_pick_slot;
 		if (moved || pick.slot_new || cand_in || cand_out || cand_changed || pick.packed_in || pick.packed_out || pick.slot_in || pick.slot_out || fired) {

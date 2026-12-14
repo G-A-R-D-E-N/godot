@@ -57,10 +57,12 @@ public:
 		uint32_t max_instances = 262144;
 		uint32_t blas_per_frame = 64;
 		uint32_t blas_triangles_per_frame = 2000000;
+		uint32_t blas_budget_us = 2000;
 		bool release_build_data = true;
 		bool compact = true;
 		uint32_t skinned_rebuild_interval = 30;
 		uint32_t skinned_refit_interval = 2;
+		uint32_t skinned_rebuilds_per_frame = 4;
 	};
 
 	struct InstanceRecord {
@@ -101,6 +103,7 @@ public:
 		uint64_t skinned_soup_bytes = 0;
 		uint64_t skinned_storage_bytes = 0;
 		uint32_t blas_built_frame = 0;
+		uint64_t blas_frame_us = 0;
 		uint32_t blas_deferred_frame = 0;
 		uint32_t blas_freed_frame = 0;
 		uint32_t triangles_built_frame = 0;
@@ -207,6 +210,7 @@ public:
 	void begin_frame(const Limits &p_limits);
 	RayOmm::AlphaCache &get_omm_alpha_cache() { return omm_alpha_cache; }
 	bool has_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature = 0) const;
+	bool can_build_blas(uint32_t p_count) const;
 	BlasResult ensure_blas(RID p_mesh, uint64_t p_generation, uint64_t p_split_key, uint64_t p_omm_signature, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const RayOmm::BakeInput *p_omm_input = nullptr);
 	BlasResult ensure_skinned(RID p_instance, RID p_mesh, uint64_t p_generation, uint64_t p_split_key, const RayScene::Triangle *p_triangles, uint32_t p_count, const uint32_t *p_order, uint32_t p_opaque_count, const LocalVector<uint32_t> &p_gather, const LocalVector<uint32_t> &p_ranges);
 	void update_skinned();
