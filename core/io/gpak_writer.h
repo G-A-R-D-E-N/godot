@@ -76,6 +76,7 @@ private:
 
 	mutable Mutex mutex;
 	bool opened = false;
+	uint64_t session_id = 0;
 	Error sticky_error = OK;
 	String base_path;
 	String mount_prefix;
@@ -104,6 +105,7 @@ private:
 	uint64_t total_compressed_bytes = 0;
 
 	static void _bind_methods();
+	static bool _write_zero_padding(const Ref<FileAccess> &p_f, uint64_t p_pad_bytes);
 
 	String _make_chunk_path(uint32_t p_index) const;
 	String _make_unique_tmp_path(const String &p_chunk_path) const;
@@ -116,8 +118,10 @@ private:
 	void _reset_chunk_state_locked();
 	void _abort_locked();
 	void _record_entry_locked(const String &p_virtual_path, const CharString &p_path_utf8, uint64_t p_path_hash, uint32_t p_blob_index);
+	bool _try_dedup_locked(const BlobKey &p_key, const String &p_virtual_path, const CharString &p_path_utf8, uint64_t p_path_hash);
+	Error _ensure_active_chunk_locked(bool p_check_session, uint64_t p_expected_session_id);
 	Error _write_prepared_blob_locked(const BlobKey &p_key, const uint8_t *p_store_data, uint64_t p_store_size, uint64_t p_uncompressed_size, uint8_t p_codec, uint32_t p_payload_crc, size_t p_path_len, uint32_t &r_blob_index);
-	Error _add_raw_bytes(const String &p_virtual_path, const uint8_t *p_data, uint64_t p_size, CompressionMode p_mode);
+	Error _add_raw_bytes(const String &p_virtual_path, const uint8_t *p_data, uint64_t p_size, CompressionMode p_mode, bool p_has_expected_session = false, uint64_t p_expected_session_id = 0);
 
 public:
 	Error open(const String &p_base_path,
