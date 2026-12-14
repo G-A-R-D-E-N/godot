@@ -42,30 +42,36 @@ inline float clamp01(float p_v) {
 	return p_v < 0.0f ? 0.0f : (p_v > 1.0f ? 1.0f : p_v);
 }
 
-float read_source_texel_channel(const uint8_t *p_data, int p_data_size, int p_w, int p_h, int p_fmt, int p_ch, int p_x, int p_y) {
-	const int cx = std::max(0, std::min(p_w - 1, p_x));
-	const int cy = std::max(0, std::min(p_h - 1, p_y));
-	const int idx = cy * p_w + cx;
+struct SourceView {
+	const uint8_t *data = nullptr;
+	int size = 0;
+	int width = 0;
+	int height = 0;
+	int format = SRC_FMT_RGBA8;
+	int channel = 0;
+};
 
-	switch (p_fmt) {
+float read_source_texel_channel(const SourceView &p_view, int p_x, int p_y) {
+	const int cx = std::max(0, std::min(p_view.width - 1, p_x));
+	const int cy = std::max(0, std::min(p_view.height - 1, p_y));
+	const int idx = cy * p_view.width + cx;
+
+	switch (p_view.format) {
 		case SRC_FMT_R8:
-			if (idx < p_data_size) {
-				return static_cast<float>(p_data[idx]) / 255.0f;
-			}
-			return 0.0f;
+			return idx < p_view.size ? static_cast<float>(p_view.data[idx]) / 255.0f : 0.0f;
 		case SRC_FMT_RG8: {
-			const int off = idx * 2 + (p_ch & 1);
-			return off < p_data_size ? static_cast<float>(p_data[off]) / 255.0f : 0.0f;
+			const int off = idx * 2 + (p_view.channel & 1);
+			return off < p_view.size ? static_cast<float>(p_view.data[off]) / 255.0f : 0.0f;
 		}
 		case SRC_FMT_RGBA8: {
-			const int off = idx * 4 + (p_ch & 3);
-			return off < p_data_size ? static_cast<float>(p_data[off]) / 255.0f : 0.0f;
+			const int off = idx * 4 + (p_view.channel & 3);
+			return off < p_view.size ? static_cast<float>(p_view.data[off]) / 255.0f : 0.0f;
 		}
 		case SRC_FMT_RGBAF: {
-			const int off = (idx * 4 + (p_ch & 3)) * 4;
-			if (off + 4 <= p_data_size) {
+			const int off = (idx * 4 + (p_view.channel & 3)) * 4;
+			if (off + 4 <= p_view.size) {
 				float val = 0.0f;
-				std::memcpy(&val, p_data + off, sizeof(float));
+				std::memcpy(&val, p_view.data + off, sizeof(float));
 				return val;
 			}
 			return 0.0f;
@@ -75,10 +81,9 @@ float read_source_texel_channel(const uint8_t *p_data, int p_data_size, int p_w,
 }
 
 float sample_channel_bilinear(const Vector<uint8_t> &p_src, const ChannelDesc &p_desc, int p_x, int p_y, int p_out_w, int p_out_h) {
-	const uint8_t *ptr = p_src.ptr();
-	const int sz = p_src.size();
+	const SourceView view{ p_src.ptr(), p_src.size(), p_desc.width, p_desc.height, p_desc.format, p_desc.channel };
 	if (p_desc.width == p_out_w && p_desc.height == p_out_h) {
-		return read_source_texel_channel(ptr, sz, p_desc.width, p_desc.height, p_desc.format, p_desc.channel, p_x, p_y);
+		return read_source_texel_channel(view, p_x, p_y);
 	}
 	const float u = (static_cast<float>(p_x) + 0.5f) * static_cast<float>(p_desc.width) / static_cast<float>(p_out_w) - 0.5f;
 	const float v = (static_cast<float>(p_y) + 0.5f) * static_cast<float>(p_desc.height) / static_cast<float>(p_out_h) - 0.5f;
@@ -87,10 +92,10 @@ float sample_channel_bilinear(const Vector<uint8_t> &p_src, const ChannelDesc &p
 	const float fx = u - static_cast<float>(x0);
 	const float fy = v - static_cast<float>(y0);
 
-	const float s00 = read_source_texel_channel(ptr, sz, p_desc.width, p_desc.height, p_desc.format, p_desc.channel, x0, y0);
-	const float s10 = read_source_texel_channel(ptr, sz, p_desc.width, p_desc.height, p_desc.format, p_desc.channel, x0 + 1, y0);
-	const float s01 = read_source_texel_channel(ptr, sz, p_desc.width, p_desc.height, p_desc.format, p_desc.channel, x0, y0 + 1);
-	const float s11 = read_source_texel_channel(ptr, sz, p_desc.width, p_desc.height, p_desc.format, p_desc.channel, x0 + 1, y0 + 1);
+	const float s00 = read_source_texel_channel(view, x0, y0);
+	const float s10 = read_source_texel_channel(view, x0 + 1, y0);
+	const float s01 = read_source_texel_channel(view, x0, y0 + 1);
+	const float s11 = read_source_texel_channel(view, x0 + 1, y0 + 1);
 	return (s00 * (1.0f - fx) + s10 * fx) * (1.0f - fy) + (s01 * (1.0f - fx) + s11 * fx) * fy;
 }
 

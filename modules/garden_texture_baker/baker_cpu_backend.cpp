@@ -53,6 +53,10 @@ void append_bytes(Vector<uint8_t> &r_dst, const Vector<uint8_t> &p_src) {
 }
 
 void run_pack_texture_job(const PackTextureJob &p_job, BakeJobResult &r_res) {
+	if (!is_valid_bake_format(p_job.format)) {
+		r_res.status = ERR_INVALID_PARAMETER;
+		return;
+	}
 	MipLevelRGBAF mip0;
 	assemble_pack_mip0(p_job, mip0);
 
@@ -78,6 +82,10 @@ void run_pack_texture_job(const PackTextureJob &p_job, BakeJobResult &r_res) {
 }
 
 void run_normal_to_height_job(const NormalToHeightJob &p_job, BakeJobResult &r_res) {
+	if (!is_valid_bake_format(p_job.output_format)) {
+		r_res.status = ERR_INVALID_PARAMETER;
+		return;
+	}
 	NormalHeightSolveOutput solve;
 	solve_normal_to_height_cpu(p_job, solve);
 
@@ -103,6 +111,10 @@ void run_normal_to_height_job(const NormalToHeightJob &p_job, BakeJobResult &r_r
 }
 
 void run_linear_mips_tail_job(const LinearMipsTailJob &p_job, BakeJobResult &r_res) {
+	if (!is_valid_bake_format(p_job.format)) {
+		r_res.status = ERR_INVALID_PARAMETER;
+		return;
+	}
 	Vector<Vector<uint8_t>> mips_rgba8;
 	rebuild_linear_mips_tail_rgba8(p_job, mips_rgba8);
 
@@ -184,6 +196,11 @@ Error BakerCpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJ
 	} else {
 		for (int i = 0; i < count; i++) {
 			execute_single_job(p_jobs[i], r_results.write[i]);
+		}
+	}
+	for (int i = 0; i < count; i++) {
+		if (r_results[i].status != OK) {
+			return r_results[i].status;
 		}
 	}
 	return OK;

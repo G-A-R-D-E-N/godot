@@ -175,6 +175,7 @@ int32_t GardenTextureBaker::enqueue_pack_texture(
 		int p_normal_width,
 		int p_normal_height) {
 	ERR_FAIL_COND_V(p_out_width <= 0 || p_out_height <= 0, -1);
+	ERR_FAIL_COND_V_MSG(!GardenBaker::is_valid_bake_format(p_format), -1, "Invalid GardenTextureBaker BakeFormat.");
 
 	MutexLock lock(state_mutex);
 	BatchState **batch_ptr = batches.getptr(p_batch_id);
@@ -234,6 +235,7 @@ int32_t GardenTextureBaker::enqueue_normal_to_height(
 		BakeFormat p_output_format,
 		float p_rdo_lambda) {
 	ERR_FAIL_COND_V(p_width <= 0 || p_height <= 0, -1);
+	ERR_FAIL_COND_V_MSG(!GardenBaker::is_valid_bake_format(p_output_format), -1, "Invalid GardenTextureBaker output BakeFormat.");
 
 	MutexLock lock(state_mutex);
 	BatchState **batch_ptr = batches.getptr(p_batch_id);
@@ -267,6 +269,7 @@ int32_t GardenTextureBaker::enqueue_linear_mips_tail(
 		int p_mip_count,
 		BakeFormat p_format) {
 	ERR_FAIL_COND_V(p_width <= 0 || p_height <= 0, -1);
+	ERR_FAIL_COND_V_MSG(!GardenBaker::is_valid_bake_format(p_format), -1, "Invalid GardenTextureBaker BakeFormat.");
 
 	MutexLock lock(state_mutex);
 	BatchState **batch_ptr = batches.getptr(p_batch_id);

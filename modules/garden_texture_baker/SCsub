@@ -8,16 +8,8 @@ env_baker = env_modules.Clone()
 
 if env["rendering_device"]:
     baker_shaders = [
-        "shaders/mip_assemble.glsl",
         "shaders/mip_downsample.glsl",
-        "shaders/mip_dilate_rgb.glsl",
-        "shaders/mip_alpha_coverage.glsl",
-        "shaders/mip_specular_aa.glsl",
         "shaders/mip_finalize.glsl",
-        "shaders/nh_slope_downsample.glsl",
-        "shaders/fft_1d_radix2.glsl",
-        "shaders/nh_poisson_spectral.glsl",
-        "shaders/nh_clip_encode.glsl",
         "shaders/bc1_bc3_encode.glsl",
         "shaders/bc_rgtc_encode.glsl",
         "shaders/bc7_mode6_mode1.glsl",

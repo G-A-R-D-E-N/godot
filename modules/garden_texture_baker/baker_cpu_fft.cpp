@@ -118,6 +118,45 @@ void fft_2d_inplace(Vector<ComplexD> &r_grid, int p_w, int p_h, bool p_inverse) 
 	}
 }
 
+struct SlopeSampleContext {
+	const uint8_t *src = nullptr;
+	int src_size = 0;
+	int src_w = 0;
+	int src_h = 0;
+	int dst_w = 0;
+	int dst_h = 0;
+	int bpp = 4;
+	int factor = 1;
+	double y_sign = -1.0;
+};
+
+void accumulate_cell_slope(const SlopeSampleContext &p_ctx, int p_r, int p_c, double &r_p, double &r_q) {
+	double sum_p = 0.0;
+	double sum_q = 0.0;
+	const int base_y = (p_r * p_ctx.src_h) / p_ctx.dst_h;
+	const int base_x = (p_c * p_ctx.src_w) / p_ctx.dst_w;
+	for (int dy = 0; dy < p_ctx.factor; dy++) {
+		const int sy = std::min(p_ctx.src_h - 1, base_y + dy);
+		for (int dx = 0; dx < p_ctx.factor; dx++) {
+			const int sx = std::min(p_ctx.src_w - 1, base_x + dx);
+			const int off = (sy * p_ctx.src_w + sx) * p_ctx.bpp;
+			if (off + 1 >= p_ctx.src_size) {
+				continue;
+			}
+			const double nx = (static_cast<double>(p_ctx.src[off + 0]) / 255.0) * 2.0 - 1.0;
+			const double ny = (static_cast<double>(p_ctx.src[off + 1]) / 255.0) * 2.0 - 1.0;
+			const double nz = std::sqrt(std::max(0.0, 1.0 - nx * nx - ny * ny));
+			if (nz > kMinNz) {
+				sum_p += -nx / nz;
+				sum_q += p_ctx.y_sign * ny / nz;
+			}
+		}
+	}
+	const double inv_area = 1.0 / static_cast<double>(p_ctx.factor * p_ctx.factor);
+	r_p = sum_p * inv_area;
+	r_q = sum_q * inv_area;
+}
+
 void build_staggered_slope_pair(const NormalToHeightJob &p_job, int p_w, int p_h, int p_factor, Vector<ComplexD> &r_z) {
 	Vector<double> p_grid;
 	Vector<double> q_grid;
@@ -126,36 +165,21 @@ void build_staggered_slope_pair(const NormalToHeightJob &p_job, int p_w, int p_h
 	double *p_ptr = p_grid.ptrw();
 	double *q_ptr = q_grid.ptrw();
 
-	const uint8_t *src = p_job.normal_pixels.ptr();
-	const int src_size = p_job.normal_pixels.size();
-	const int bpp = std::max(2, p_job.bytes_per_pixel);
-	const double y_sign = p_job.green_down ? -1.0 : 1.0;
-	const double inv_area = 1.0 / static_cast<double>(p_factor * p_factor);
+	const SlopeSampleContext ctx{
+		p_job.normal_pixels.ptr(),
+		p_job.normal_pixels.size(),
+		p_job.width,
+		p_job.height,
+		p_w,
+		p_h,
+		std::max(2, p_job.bytes_per_pixel),
+		p_factor,
+		p_job.green_down ? -1.0 : 1.0,
+	};
 
 	for (int r = 0; r < p_h; r++) {
 		for (int c = 0; c < p_w; c++) {
-			double sum_p = 0.0;
-			double sum_q = 0.0;
-			for (int dy = 0; dy < p_factor; dy++) {
-				const int sy = std::min(p_job.height - 1, (r * p_job.height) / p_h + dy);
-				for (int dx = 0; dx < p_factor; dx++) {
-					const int sx = std::min(p_job.width - 1, (c * p_job.width) / p_w + dx);
-					const int off = (sy * p_job.width + sx) * bpp;
-					if (off + 1 >= src_size) {
-						continue;
-					}
-					const double nx = (static_cast<double>(src[off + 0]) / 255.0) * 2.0 - 1.0;
-					const double ny = (static_cast<double>(src[off + 1]) / 255.0) * 2.0 - 1.0;
-					const double nz_sq = std::max(0.0, 1.0 - nx * nx - ny * ny);
-					const double nz = std::sqrt(nz_sq);
-					if (nz > kMinNz) {
-						sum_p += -nx / nz;
-						sum_q += y_sign * ny / nz;
-					}
-				}
-			}
-			p_ptr[r * p_w + c] = sum_p * inv_area;
-			q_ptr[r * p_w + c] = sum_q * inv_area;
+			accumulate_cell_slope(ctx, r, c, p_ptr[r * p_w + c], q_ptr[r * p_w + c]);
 		}
 	}
 

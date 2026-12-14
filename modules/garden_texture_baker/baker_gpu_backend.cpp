@@ -39,30 +39,14 @@
 #include <cstring>
 
 #ifdef RD_ENABLED
-#include "shaders/bc1_bc3_encode.glsl.gen.h"
-#include "shaders/bc7_mode6_mode1.glsl.gen.h"
-#include "shaders/bc_rdo_tile_match.glsl.gen.h"
-#include "shaders/bc_rgtc_encode.glsl.gen.h"
-#include "shaders/fft_1d_radix2.glsl.gen.h"
-#include "shaders/mip_alpha_coverage.glsl.gen.h"
-#include "shaders/mip_assemble.glsl.gen.h"
-#include "shaders/mip_dilate_rgb.glsl.gen.h"
-#include "shaders/mip_downsample.glsl.gen.h"
-#include "shaders/mip_finalize.glsl.gen.h"
-#include "shaders/mip_specular_aa.glsl.gen.h"
-#include "shaders/nh_clip_encode.glsl.gen.h"
-#include "shaders/nh_poisson_spectral.glsl.gen.h"
-#include "shaders/nh_slope_downsample.glsl.gen.h"
-
 #include "servers/rendering/rendering_context_driver.h"
 #include "servers/rendering/rendering_device.h"
-#include "servers/rendering/rendering_device_binds.h"
 #include "servers/rendering/rendering_server.h"
 
 #ifdef VULKAN_ENABLED
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #endif
-#endif // RD_ENABLED
+#endif
 
 namespace GardenBaker {
 
@@ -89,6 +73,36 @@ void append_bytes_gpu(Vector<uint8_t> &r_dst, const Vector<uint8_t> &p_src) {
 	std::memcpy(r_dst.ptrw() + old_sz, p_src.ptr(), static_cast<size_t>(p_src.size()));
 }
 
+#ifdef RD_ENABLED
+RenderingDevice::Uniform make_ssbo_uniform(uint32_t p_binding, RID p_buf) {
+	RenderingDevice::Uniform u;
+	u.uniform_type = RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
+	u.binding = p_binding;
+	u.append_id(p_buf);
+	return u;
+}
+
+void free_if_valid(RenderingDevice *p_rd, RID &r_rid) {
+	if (r_rid.is_valid()) {
+		p_rd->free_rid(r_rid);
+		r_rid = RID();
+	}
+}
+
+BakerShaderId format_to_bc_shader(BakeFormat p_format) {
+	if (p_format == FORMAT_BC1 || p_format == FORMAT_BC2 || p_format == FORMAT_BC3) {
+		return SHADER_BC1_BC3_ENCODE;
+	}
+	if (p_format == FORMAT_BC4 || p_format == FORMAT_BC5) {
+		return SHADER_BC_RGTC_ENCODE;
+	}
+	if (p_format == FORMAT_BC7) {
+		return SHADER_BC7_MODE6_MODE1;
+	}
+	return SHADER_MAX;
+}
+#endif
+
 } // namespace
 
 BakerGpuBackend::~BakerGpuBackend() {
@@ -96,103 +110,34 @@ BakerGpuBackend::~BakerGpuBackend() {
 }
 
 void BakerGpuBackend::set_vram_budget_mb(int p_budget_mb) {
-	MutexLock lock(gpu_mutex);
+	MutexLock<BinaryMutex> lock(queue_mutex);
 	vram_budget_mb = std::max(128, std::min(1920, p_budget_mb));
 	cpu_fallback.set_vram_budget_mb(vram_budget_mb);
 }
 
+int BakerGpuBackend::get_vram_budget_mb() const {
+	MutexLock<BinaryMutex> lock(queue_mutex);
+	return vram_budget_mb;
+}
+
+bool BakerGpuBackend::is_gpu_backend() const {
+	MutexLock<BinaryMutex> lock(queue_mutex);
+	return initialized;
+}
+
 String BakerGpuBackend::get_backend_name() const {
-	MutexLock lock(gpu_mutex);
+	MutexLock<BinaryMutex> lock(queue_mutex);
 	if (!initialized) {
 		return "Vulkan Compute (Unavailable)";
 	}
 	return device_name.is_empty() ? String("Vulkan Compute") : ("Vulkan Compute (" + device_name + ")");
 }
 
-bool BakerGpuBackend::compile_shader(BakerShaderId p_id, const char *p_glsl_source, const char *p_label) {
-#ifdef RD_ENABLED
-	Ref<RDShaderFile> shader_file;
-	shader_file.instantiate();
-	const Error err = shader_file->parse_versions_from_text(p_glsl_source);
-	if (err != OK) {
-		shader_file->print_errors(p_label);
-		return false;
-	}
-	RID shader_rid = rd->shader_create_from_spirv(shader_file->get_spirv_stages());
-	if (shader_rid.is_null()) {
-		return false;
-	}
-	RID pipe_rid = rd->compute_pipeline_create(shader_rid);
-	if (pipe_rid.is_null()) {
-		rd->free_rid(shader_rid);
-		return false;
-	}
-	pipelines[p_id].shader = shader_rid;
-	pipelines[p_id].pipeline = pipe_rid;
-	return true;
-#else
-	(void)p_id;
-	(void)p_glsl_source;
-	(void)p_label;
-	return false;
-#endif
+void BakerGpuBackend::_gpu_thread_entry(void *p_userdata) {
+	static_cast<BakerGpuBackend *>(p_userdata)->_gpu_thread_loop();
 }
 
-bool BakerGpuBackend::compile_all_shaders() {
-#ifdef RD_ENABLED
-	return compile_shader(SHADER_MIP_ASSEMBLE, mip_assemble_shader_glsl, "garden_baker_mip_assemble") &&
-			compile_shader(SHADER_MIP_DOWNSAMPLE, mip_downsample_shader_glsl, "garden_baker_mip_downsample") &&
-			compile_shader(SHADER_MIP_DILATE_RGB, mip_dilate_rgb_shader_glsl, "garden_baker_mip_dilate_rgb") &&
-			compile_shader(SHADER_MIP_ALPHA_COVERAGE, mip_alpha_coverage_shader_glsl, "garden_baker_mip_alpha_coverage") &&
-			compile_shader(SHADER_MIP_SPECULAR_AA, mip_specular_aa_shader_glsl, "garden_baker_mip_specular_aa") &&
-			compile_shader(SHADER_MIP_FINALIZE, mip_finalize_shader_glsl, "garden_baker_mip_finalize") &&
-			compile_shader(SHADER_NH_SLOPE_DOWNSAMPLE, nh_slope_downsample_shader_glsl, "garden_baker_nh_slope") &&
-			compile_shader(SHADER_FFT_1D_RADIX2, fft_1d_radix2_shader_glsl, "garden_baker_fft_1d") &&
-			compile_shader(SHADER_NH_POISSON_SPECTRAL, nh_poisson_spectral_shader_glsl, "garden_baker_nh_poisson") &&
-			compile_shader(SHADER_NH_CLIP_ENCODE, nh_clip_encode_shader_glsl, "garden_baker_nh_clip") &&
-			compile_shader(SHADER_BC1_BC3_ENCODE, bc1_bc3_encode_shader_glsl, "garden_baker_bc1_bc3") &&
-			compile_shader(SHADER_BC_RGTC_ENCODE, bc_rgtc_encode_shader_glsl, "garden_baker_bc_rgtc") &&
-			compile_shader(SHADER_BC7_MODE6_MODE1, bc7_mode6_mode1_shader_glsl, "garden_baker_bc7") &&
-			compile_shader(SHADER_BC_RDO_TILE_MATCH, bc_rdo_tile_match_shader_glsl, "garden_baker_bc_rdo");
-#else
-	return false;
-#endif
-}
-
-void BakerGpuBackend::release_resources() {
-#ifdef RD_ENABLED
-	if (rd != nullptr) {
-		for (int i = 0; i < SHADER_MAX; i++) {
-			if (pipelines[i].pipeline.is_valid()) {
-				rd->free_rid(pipelines[i].pipeline);
-				pipelines[i].pipeline = RID();
-			}
-			if (pipelines[i].shader.is_valid()) {
-				rd->free_rid(pipelines[i].shader);
-				pipelines[i].shader = RID();
-			}
-		}
-		memdelete(rd);
-		rd = nullptr;
-	}
-	if (rcd != nullptr) {
-		memdelete(rcd);
-		rcd = nullptr;
-	}
-#endif
-	initialized = false;
-	device_name = String();
-}
-
-bool BakerGpuBackend::initialize() {
-	MutexLock lock(gpu_mutex);
-	if (initialized) {
-		return true;
-	}
-	if (is_cpu_forced_by_env_or_settings()) {
-		return false;
-	}
-
+void BakerGpuBackend::_init_on_gpu_thread() {
 #ifdef RD_ENABLED
 	if (RenderingServer::get_singleton() != nullptr) {
 		rd = RenderingServer::get_singleton()->create_local_rendering_device();
@@ -213,44 +158,241 @@ bool BakerGpuBackend::initialize() {
 			rcd = nullptr;
 		}
 	}
-#endif // VULKAN_ENABLED
+#endif
 
-	if (rd == nullptr) {
-		return false;
+	if (rd != nullptr && pipelines.compile_available(rd) > 0) {
+		device_name = rd->get_device_name();
+		initialized = true;
+	} else {
+		_release_on_gpu_thread();
+	}
+#endif
+}
+
+void BakerGpuBackend::_release_on_gpu_thread() {
+#ifdef RD_ENABLED
+	pipelines.release_all(rd);
+	if (rd != nullptr) {
+		memdelete(rd);
+		rd = nullptr;
+	}
+	if (rcd != nullptr) {
+		memdelete(rcd);
+		rcd = nullptr;
+	}
+#endif
+	initialized = false;
+	device_name = String();
+}
+
+void BakerGpuBackend::_gpu_thread_loop() {
+	_init_on_gpu_thread();
+	{
+		MutexLock<BinaryMutex> lock(queue_mutex);
+		init_finished = true;
+		done_cv.notify_all();
 	}
 
-	if (!compile_all_shaders()) {
-		release_resources();
-		return false;
+	if (!initialized) {
+		return;
 	}
 
-	device_name = rd->get_device_name();
-	initialized = true;
-	return true;
-#else
-	return false;
-#endif // RD_ENABLED
+	while (true) {
+		const Vector<BakeJob> *jobs = nullptr;
+		Vector<BakeJobResult> *results = nullptr;
+		{
+			MutexLock<BinaryMutex> lock(queue_mutex);
+			while (!batch_pending && !shutdown_requested) {
+				queue_cv.wait(lock);
+			}
+			if (shutdown_requested) {
+				break;
+			}
+			jobs = pending_jobs;
+			results = pending_results;
+			batch_pending = false;
+		}
+
+		const Error err = _execute_batch_on_gpu_thread(*jobs, *results);
+
+		{
+			MutexLock<BinaryMutex> lock(queue_mutex);
+			pending_status = err;
+			batch_done = true;
+			done_cv.notify_all();
+		}
+	}
+
+	_release_on_gpu_thread();
+}
+
+bool BakerGpuBackend::initialize() {
+	bool needs_join = false;
+	bool ok = false;
+	{
+		MutexLock<BinaryMutex> lock(queue_mutex);
+		if (initialized) {
+			return true;
+		}
+		if (is_cpu_forced_by_env_or_settings()) {
+			return false;
+		}
+#ifdef RD_ENABLED
+		init_finished = false;
+		shutdown_requested = false;
+		gpu_thread.start(&_gpu_thread_entry, this);
+		while (!init_finished) {
+			done_cv.wait(lock);
+		}
+		ok = initialized;
+		needs_join = (!ok && gpu_thread.is_started());
+#endif
+	}
+	if (needs_join) {
+		gpu_thread.wait_to_finish();
+	}
+	return ok;
 }
 
 void BakerGpuBackend::shutdown() {
-	MutexLock lock(gpu_mutex);
-	release_resources();
+	{
+		MutexLock<BinaryMutex> lock(queue_mutex);
+		if (!gpu_thread.is_started()) {
+			return;
+		}
+		shutdown_requested = true;
+		queue_cv.notify_all();
+	}
+	gpu_thread.wait_to_finish();
+}
+
+#ifdef RD_ENABLED
+struct MipStepParams {
+	RenderingDevice *rd = nullptr;
+	const BakerGpuPipelines *pipelines = nullptr;
+	int cur_w = 0;
+	int cur_h = 0;
+	uint32_t flags = 0;
+	bool has_next = false;
+};
+
+bool run_single_mip_step_gpu(const MipStepParams &p_step, RID p_cur_buf, Vector<uint8_t> &r_rgba8, RID &r_next_buf) {
+	RenderingDevice *rd = p_step.rd;
+	const uint32_t rgba8_bytes = static_cast<uint32_t>(p_step.cur_w) * static_cast<uint32_t>(p_step.cur_h) * 4u;
+	RID out_rgba8 = rd->storage_buffer_create(rgba8_bytes);
+	if (out_rgba8.is_null()) {
+		return false;
+	}
+
+	Vector<RenderingDevice::Uniform> fin_u;
+	fin_u.push_back(make_ssbo_uniform(0, p_cur_buf));
+	fin_u.push_back(make_ssbo_uniform(1, out_rgba8));
+	RID fin_set = rd->uniform_set_create(fin_u, p_step.pipelines->get(SHADER_MIP_FINALIZE).shader, 0);
+	if (fin_set.is_null()) {
+		free_if_valid(rd, out_rgba8);
+		return false;
+	}
+
+	const int next_w = std::max(1, p_step.cur_w >> 1);
+	const int next_h = std::max(1, p_step.cur_h >> 1);
+	RID nlen_buf;
+	RID ds_set;
+	if (p_step.has_next) {
+		r_next_buf = rd->storage_buffer_create(static_cast<uint32_t>(next_w * next_h) * 16u);
+		nlen_buf = rd->storage_buffer_create(static_cast<uint32_t>(next_w * next_h) * 4u);
+		if (r_next_buf.is_valid() && nlen_buf.is_valid()) {
+			Vector<RenderingDevice::Uniform> ds_u;
+			ds_u.push_back(make_ssbo_uniform(0, p_cur_buf));
+			ds_u.push_back(make_ssbo_uniform(1, r_next_buf));
+			ds_u.push_back(make_ssbo_uniform(2, nlen_buf));
+			ds_set = rd->uniform_set_create(ds_u, p_step.pipelines->get(SHADER_MIP_DOWNSAMPLE).shader, 0);
+		}
+		if (ds_set.is_null()) {
+			free_if_valid(rd, nlen_buf);
+			free_if_valid(rd, r_next_buf);
+			free_if_valid(rd, fin_set);
+			free_if_valid(rd, out_rgba8);
+			return false;
+		}
+	}
+
+	MipPushConstants pc;
+	pc.src_w = static_cast<uint32_t>(p_step.cur_w);
+	pc.src_h = static_cast<uint32_t>(p_step.cur_h);
+	pc.dst_w = pc.src_w;
+	pc.dst_h = pc.src_h;
+	pc.flags = p_step.flags;
+
+	RenderingDevice::ComputeListID cl = rd->compute_list_begin();
+	rd->compute_list_bind_compute_pipeline(cl, p_step.pipelines->get(SHADER_MIP_FINALIZE).pipeline);
+	rd->compute_list_bind_uniform_set(cl, fin_set, 0);
+	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
+	rd->compute_list_dispatch(cl, (pc.dst_w + 7u) / 8u, (pc.dst_h + 7u) / 8u, 1u);
+	if (p_step.has_next) {
+		MipPushConstants ds_pc = pc;
+		ds_pc.dst_w = static_cast<uint32_t>(next_w);
+		ds_pc.dst_h = static_cast<uint32_t>(next_h);
+		rd->compute_list_bind_compute_pipeline(cl, p_step.pipelines->get(SHADER_MIP_DOWNSAMPLE).pipeline);
+		rd->compute_list_bind_uniform_set(cl, ds_set, 0);
+		rd->compute_list_set_push_constant(cl, &ds_pc, sizeof(ds_pc));
+		rd->compute_list_dispatch(cl, (ds_pc.dst_w + 7u) / 8u, (ds_pc.dst_h + 7u) / 8u, 1u);
+	}
+	rd->compute_list_end();
+	rd->submit();
+	rd->sync();
+
+	r_rgba8 = rd->buffer_get_data(out_rgba8);
+	free_if_valid(rd, ds_set);
+	free_if_valid(rd, nlen_buf);
+	free_if_valid(rd, fin_set);
+	free_if_valid(rd, out_rgba8);
+	return true;
+}
+#endif
+
+bool BakerGpuBackend::downsample_and_finalize_gpu(const Vector<float> &p_mip0_rgba, int p_w, int p_h, uint32_t p_flags, Vector<Vector<uint8_t>> &r_mips_rgba8) {
+#ifdef RD_ENABLED
+	if (!pipelines.is_ready(SHADER_MIP_DOWNSAMPLE) || !pipelines.is_ready(SHADER_MIP_FINALIZE)) {
+		return false;
+	}
+	const int mip_count = compute_mip_count(p_w, p_h);
+	r_mips_rgba8.resize(mip_count);
+
+	const uint32_t mip0_bytes = static_cast<uint32_t>(p_mip0_rgba.size()) * sizeof(float);
+	RID cur_buf = rd->storage_buffer_create(mip0_bytes, Span<uint8_t>(reinterpret_cast<const uint8_t *>(p_mip0_rgba.ptr()), mip0_bytes));
+	if (cur_buf.is_null()) {
+		return false;
+	}
+
+	int cur_w = p_w;
+	int cur_h = p_h;
+	bool ok = true;
+	for (int k = 0; k < mip_count && ok; k++) {
+		MipStepParams step{ rd, &pipelines, cur_w, cur_h, p_flags, (k + 1 < mip_count) };
+		RID next_buf;
+		ok = run_single_mip_step_gpu(step, cur_buf, r_mips_rgba8.write[k], next_buf);
+		free_if_valid(rd, cur_buf);
+		cur_buf = next_buf;
+		cur_w = std::max(1, cur_w >> 1);
+		cur_h = std::max(1, cur_h >> 1);
+	}
+
+	free_if_valid(rd, cur_buf);
+	return ok;
+#else
+	(void)p_mip0_rgba;
+	(void)p_w;
+	(void)p_h;
+	(void)p_flags;
+	(void)r_mips_rgba8;
+	return false;
+#endif
 }
 
 bool BakerGpuBackend::encode_mip_gpu(const uint8_t *p_rgba8, int p_w, int p_h, BakeFormat p_format, float p_rdo_lambda, Vector<uint8_t> &r_out) {
 #ifdef RD_ENABLED
-	if (!initialized || rd == nullptr || p_w <= 0 || p_h <= 0) {
-		return false;
-	}
-
-	BakerShaderId shader_id = SHADER_MAX;
-	if (p_format == FORMAT_BC1 || p_format == FORMAT_BC2 || p_format == FORMAT_BC3) {
-		shader_id = SHADER_BC1_BC3_ENCODE;
-	} else if (p_format == FORMAT_BC4 || p_format == FORMAT_BC5) {
-		shader_id = SHADER_BC_RGTC_ENCODE;
-	} else if (p_format == FORMAT_BC7) {
-		shader_id = SHADER_BC7_MODE6_MODE1;
-	} else {
+	const BakerShaderId shader_id = format_to_bc_shader(p_format);
+	if (shader_id == SHADER_MAX || !pipelines.is_ready(shader_id) || p_w <= 0 || p_h <= 0) {
 		return false;
 	}
 
@@ -263,34 +405,16 @@ bool BakerGpuBackend::encode_mip_gpu(const uint8_t *p_rgba8, int p_w, int p_h, B
 
 	RID src_buf = rd->storage_buffer_create(src_bytes, Span<uint8_t>(p_rgba8, src_bytes));
 	RID dst_buf = rd->storage_buffer_create(dst_bytes);
-	if (src_buf.is_null() || dst_buf.is_null()) {
-		if (src_buf.is_valid()) {
-			rd->free_rid(src_buf);
-		}
-		if (dst_buf.is_valid()) {
-			rd->free_rid(dst_buf);
-		}
-		return false;
+	RID uset;
+	if (src_buf.is_valid() && dst_buf.is_valid()) {
+		Vector<RenderingDevice::Uniform> uniforms;
+		uniforms.push_back(make_ssbo_uniform(0, src_buf));
+		uniforms.push_back(make_ssbo_uniform(1, dst_buf));
+		uset = rd->uniform_set_create(uniforms, pipelines.get(shader_id).shader, 0);
 	}
-
-	Vector<RenderingDevice::Uniform> uniforms;
-	{
-		RenderingDevice::Uniform u0;
-		u0.uniform_type = RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
-		u0.binding = 0;
-		u0.append_id(src_buf);
-		uniforms.push_back(u0);
-
-		RenderingDevice::Uniform u1;
-		u1.uniform_type = RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
-		u1.binding = 1;
-		u1.append_id(dst_buf);
-		uniforms.push_back(u1);
-	}
-	RID uset = rd->uniform_set_create(uniforms, pipelines[shader_id].shader, 0);
 	if (uset.is_null()) {
-		rd->free_rid(dst_buf);
-		rd->free_rid(src_buf);
+		free_if_valid(rd, dst_buf);
+		free_if_valid(rd, src_buf);
 		return false;
 	}
 
@@ -301,52 +425,40 @@ bool BakerGpuBackend::encode_mip_gpu(const uint8_t *p_rgba8, int p_w, int p_h, B
 	pc.blocks_y = (pc.height + 3u) / 4u;
 	pc.format = static_cast<uint32_t>(p_format);
 	pc.rdo_lambda = p_rdo_lambda;
+	pc.max_block_sse = p_rdo_lambda * 640.0f;
+	pc.bonus = p_rdo_lambda * 480.0f;
 
 	RID final_buf = dst_buf;
 	RID rdo_buf;
 	RID rdo_uset;
-	const bool run_rdo = (p_format == FORMAT_BC7 && p_rdo_lambda > 0.0f);
+	const bool run_rdo = (p_format == FORMAT_BC7 && p_rdo_lambda > 0.0f && pipelines.is_ready(SHADER_BC_RDO_TILE_MATCH));
 	if (run_rdo) {
 		rdo_buf = rd->storage_buffer_create(dst_bytes);
-		if (rdo_buf.is_null()) {
-			rd->free_rid(uset);
-			rd->free_rid(dst_buf);
-			rd->free_rid(src_buf);
-			return false;
+		if (rdo_buf.is_valid()) {
+			Vector<RenderingDevice::Uniform> rdo_u;
+			rdo_u.push_back(make_ssbo_uniform(0, dst_buf));
+			rdo_u.push_back(make_ssbo_uniform(1, rdo_buf));
+			rdo_u.push_back(make_ssbo_uniform(2, src_buf));
+			rdo_uset = rd->uniform_set_create(rdo_u, pipelines.get(SHADER_BC_RDO_TILE_MATCH).shader, 0);
 		}
-		Vector<RenderingDevice::Uniform> rdo_uniforms;
-		RenderingDevice::Uniform ru0;
-		ru0.uniform_type = RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
-		ru0.binding = 0;
-		ru0.append_id(dst_buf);
-		rdo_uniforms.push_back(ru0);
-
-		RenderingDevice::Uniform ru1;
-		ru1.uniform_type = RenderingDevice::UNIFORM_TYPE_STORAGE_BUFFER;
-		ru1.binding = 1;
-		ru1.append_id(rdo_buf);
-		rdo_uniforms.push_back(ru1);
-
-		rdo_uset = rd->uniform_set_create(rdo_uniforms, pipelines[SHADER_BC_RDO_TILE_MATCH].shader, 0);
 		if (rdo_uset.is_null()) {
-			rd->free_rid(rdo_buf);
-			rd->free_rid(uset);
-			rd->free_rid(dst_buf);
-			rd->free_rid(src_buf);
+			free_if_valid(rd, rdo_buf);
+			free_if_valid(rd, uset);
+			free_if_valid(rd, dst_buf);
+			free_if_valid(rd, src_buf);
 			return false;
 		}
 		final_buf = rdo_buf;
 	}
 
 	RenderingDevice::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, pipelines[shader_id].pipeline);
+	rd->compute_list_bind_compute_pipeline(cl, pipelines.get(shader_id).pipeline);
 	rd->compute_list_bind_uniform_set(cl, uset, 0);
 	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
 	rd->compute_list_dispatch(cl, (pc.blocks_x + 7u) / 8u, (pc.blocks_y + 7u) / 8u, 1u);
-
 	if (run_rdo) {
 		rd->compute_list_add_barrier(cl);
-		rd->compute_list_bind_compute_pipeline(cl, pipelines[SHADER_BC_RDO_TILE_MATCH].pipeline);
+		rd->compute_list_bind_compute_pipeline(cl, pipelines.get(SHADER_BC_RDO_TILE_MATCH).pipeline);
 		rd->compute_list_bind_uniform_set(cl, rdo_uset, 0);
 		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
 		rd->compute_list_dispatch(cl, (pc.blocks_x + 15u) / 16u, (pc.blocks_y + 7u) / 8u, 1u);
@@ -357,16 +469,11 @@ bool BakerGpuBackend::encode_mip_gpu(const uint8_t *p_rgba8, int p_w, int p_h, B
 	rd->sync();
 
 	r_out = rd->buffer_get_data(final_buf);
-
-	if (rdo_uset.is_valid()) {
-		rd->free_rid(rdo_uset);
-	}
-	if (rdo_buf.is_valid()) {
-		rd->free_rid(rdo_buf);
-	}
-	rd->free_rid(uset);
-	rd->free_rid(dst_buf);
-	rd->free_rid(src_buf);
+	free_if_valid(rd, rdo_uset);
+	free_if_valid(rd, rdo_buf);
+	free_if_valid(rd, uset);
+	free_if_valid(rd, dst_buf);
+	free_if_valid(rd, src_buf);
 	return r_out.size() == static_cast<int>(dst_bytes);
 #else
 	(void)p_rgba8;
@@ -383,28 +490,41 @@ bool BakerGpuBackend::run_pack_texture_gpu(const PackTextureJob &p_job, BakeJobR
 	if (p_job.format == FORMAT_RGBA8 || p_job.format == FORMAT_R16 || p_job.format == FORMAT_R32F) {
 		return false;
 	}
+
 	MipLevelRGBAF mip0;
 	assemble_pack_mip0(p_job, mip0);
 
-	MipPyramid pyr;
-	build_mip_pyramid(mip0, p_job.mip_flags, p_job.alpha_coverage_threshold, pyr);
-	if ((p_job.mip_flags & MIP_FLAG_SPECULAR_AA) != 0 && !p_job.normal_for_roughness.is_empty()) {
-		apply_toksvig_specular_aa(pyr, p_job.normal_for_roughness, p_job.normal_width, p_job.normal_height);
+	const bool needs_cpu_mip_features = (p_job.mip_flags & (MIP_FLAG_ALPHA_WEIGHTED | MIP_FLAG_SPECULAR_AA | MIP_FLAG_PRESERVE_ALPHA_COV)) != 0;
+	Vector<Vector<uint8_t>> mips_rgba8;
+	if (!needs_cpu_mip_features && downsample_and_finalize_gpu(mip0.rgba, mip0.width, mip0.height, p_job.mip_flags, mips_rgba8)) {
+		// GPU mip downsample + finalize succeeded.
+	} else {
+		MipPyramid pyr;
+		build_mip_pyramid(mip0, p_job.mip_flags, p_job.alpha_coverage_threshold, pyr);
+		if ((p_job.mip_flags & MIP_FLAG_SPECULAR_AA) != 0 && !p_job.normal_for_roughness.is_empty()) {
+			apply_toksvig_specular_aa(pyr, p_job.normal_for_roughness, p_job.normal_width, p_job.normal_height);
+		}
+		mips_rgba8.resize(pyr.levels.size());
+		for (int k = 0; k < pyr.levels.size(); k++) {
+			finalize_mip_to_rgba8(pyr.levels[k], p_job.mip_flags, mips_rgba8.write[k]);
+		}
 	}
 
 	r_res.width = mip0.width;
 	r_res.height = mip0.height;
-	r_res.mip_count = pyr.levels.size();
+	r_res.mip_count = mips_rgba8.size();
 	r_res.data.clear();
 
-	for (int k = 0; k < pyr.levels.size(); k++) {
-		Vector<uint8_t> rgba8;
-		finalize_mip_to_rgba8(pyr.levels[k], p_job.mip_flags, rgba8);
+	int mw = mip0.width;
+	int mh = mip0.height;
+	for (int k = 0; k < mips_rgba8.size(); k++) {
 		Vector<uint8_t> encoded;
-		if (!encode_mip_gpu(rgba8.ptr(), pyr.levels[k].width, pyr.levels[k].height, p_job.format, p_job.rdo_lambda, encoded)) {
+		if (!encode_mip_gpu(mips_rgba8[k].ptr(), mw, mh, p_job.format, p_job.rdo_lambda, encoded)) {
 			return false;
 		}
 		append_bytes_gpu(r_res.data, encoded);
+		mw = std::max(1, mw >> 1);
+		mh = std::max(1, mh >> 1);
 	}
 	return true;
 }
@@ -435,14 +555,10 @@ bool BakerGpuBackend::run_linear_mips_gpu(const LinearMipsTailJob &p_job, BakeJo
 	return true;
 }
 
-Error BakerGpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJobResult> &r_results) {
-	MutexLock lock(gpu_mutex);
-	if (!initialized) {
-		return cpu_fallback.execute_batch(p_jobs, r_results);
-	}
-
+Error BakerGpuBackend::_execute_batch_on_gpu_thread(const Vector<BakeJob> &p_jobs, Vector<BakeJobResult> &r_results) {
 	const int count = p_jobs.size();
 	r_results.resize(count);
+	Error batch_err = OK;
 	for (int i = 0; i < count; i++) {
 		const BakeJob &job = p_jobs[i];
 		BakeJobResult &res = r_results.write[i];
@@ -459,13 +575,32 @@ Error BakerGpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJ
 			Vector<BakeJob> single;
 			single.push_back(job);
 			Vector<BakeJobResult> single_res;
-			cpu_fallback.execute_batch(single, single_res);
+			const Error err = cpu_fallback.execute_batch(single, single_res);
 			if (!single_res.is_empty()) {
 				res = single_res[0];
 			}
+			if (err != OK) {
+				batch_err = err;
+			}
 		}
 	}
-	return OK;
+	return batch_err;
+}
+
+Error BakerGpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJobResult> &r_results) {
+	MutexLock<BinaryMutex> lock(queue_mutex);
+	if (!initialized || shutdown_requested) {
+		return cpu_fallback.execute_batch(p_jobs, r_results);
+	}
+	pending_jobs = &p_jobs;
+	pending_results = &r_results;
+	batch_done = false;
+	batch_pending = true;
+	queue_cv.notify_one();
+	while (!batch_done && !shutdown_requested) {
+		done_cv.wait(lock);
+	}
+	return pending_status;
 }
 
 } // namespace GardenBaker

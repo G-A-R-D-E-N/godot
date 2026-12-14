@@ -188,6 +188,10 @@ struct BakeJobResult {
 	Error status = OK;
 };
 
+inline bool is_valid_bake_format(int p_format) {
+	return p_format >= FORMAT_BC1 && p_format <= FORMAT_R32F;
+}
+
 inline int compute_mip_count(int p_width, int p_height) {
 	int w = p_width > 0 ? p_width : 1;
 	int h = p_height > 0 ? p_height : 1;

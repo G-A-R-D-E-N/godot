@@ -281,6 +281,14 @@ TEST_CASE("[GardenTextureBaker] CPU backend batch execution and budget clamping"
 	CHECK(results[0].mip_count == 3);
 	// 3 mip levels (4x4, 2x2, 1x1) => 1 + 1 + 1 = 3 BC1 blocks = 24 bytes.
 	CHECK(results[0].data.size() == 24);
+
+	// Invalid format must return ERR_INVALID_PARAMETER instead of OK with empty data.
+	Vector<GardenBaker::BakeJob> bad_jobs;
+	GardenBaker::BakeJob bad = j;
+	bad.linear_mips.format = static_cast<GardenBaker::BakeFormat>(99);
+	bad_jobs.push_back(bad);
+	Vector<GardenBaker::BakeJobResult> bad_results;
+	CHECK(cpu.execute_batch(bad_jobs, bad_results) == ERR_INVALID_PARAMETER);
 }
 
 } // namespace TestGardenTextureBaker
