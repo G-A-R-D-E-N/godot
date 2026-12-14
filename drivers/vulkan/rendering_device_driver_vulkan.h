@@ -36,6 +36,7 @@
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
 #include "drivers/vulkan/vulkan_omm_types.h"
+#include "drivers/vulkan/vulkan_ser_types.h"
 #include "servers/rendering/rendering_device_driver.h"
 
 #ifdef DEBUG_ENABLED
@@ -173,6 +174,8 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool ray_query_support = false;
 	bool ray_tracing_position_fetch_support = false;
 	bool opacity_micromap_support = false;
+	VulkanSerCapabilities ser_caps;
+	RayTracingInvocationReorderMode ser_mode = RAY_TRACING_INVOCATION_REORDER_MODE_NONE;
 	RaytracingCapabilities raytracing_capabilities;
 	bool pipeline_cache_control_support = false;
 	bool device_fault_support = false;
@@ -721,6 +724,8 @@ public:
 	using AccelerationStructureInfo = VulkanAccelerationStructureInfo;
 
 	void _load_opacity_micromap_functions();
+	void _probe_ser_capabilities(const RenderingContextDriverVulkan::Functions &p_functions);
+	virtual RayTracingInvocationReorderMode get_ray_tracing_invocation_reorder_mode() const override final;
 	void _attach_blas_opacity_micromap(AccelerationStructureInfo *p_accel_info, uint32_t p_geometry_index, const AccelerationStructureGeometry &p_geometry, VkAccelerationStructureGeometryKHR &r_vk_geometry);
 	void _build_pending_micromaps(VkCommandBuffer p_cmd_buffer, AccelerationStructureInfo *p_accel_info);
 	virtual MicromapID opacity_micromap_create(VectorView<OpacityMicromapUsageCount> p_usage_counts, BufferID p_data_buffer, BufferID p_triangle_buffer) override final;

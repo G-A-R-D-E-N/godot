@@ -1889,6 +1889,11 @@ RenderingDevice *RenderingServer::get_rendering_device() const {
 	return RenderingDevice::get_singleton();
 }
 
+int RenderingServer::get_ray_tracing_invocation_reorder_mode() const {
+	RenderingDevice *device = RenderingDevice::get_singleton();
+	return device ? int(device->get_ray_tracing_invocation_reorder_mode()) : 0;
+}
+
 RenderingDevice *RenderingServer::create_local_rendering_device() const {
 	RenderingDevice *device = RenderingDevice::get_singleton();
 	if (!device) {
@@ -3654,6 +3659,7 @@ void RenderingServer::_bind_methods() {
 #ifdef RD_ENABLED
 	ClassDB::bind_method(D_METHOD("get_rendering_device"), &RenderingServer::get_rendering_device);
 	ClassDB::bind_method(D_METHOD("create_local_rendering_device"), &RenderingServer::create_local_rendering_device);
+	ClassDB::bind_method(D_METHOD("get_ray_tracing_invocation_reorder_mode"), &RenderingServer::get_ray_tracing_invocation_reorder_mode);
 #endif // RD_ENABLED
 
 	ClassDB::bind_method(D_METHOD("is_on_render_thread"), &RenderingServer::is_on_render_thread);

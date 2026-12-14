@@ -1,0 +1,518 @@
+/**************************************************************************/
+/*  pt_denoiser.cpp                                                       */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "servers/rendering/renderer_rd/environment/pt_denoiser.h"
+
+#include "core/string/print_string.h"
+#include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_atrous.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_remodulate.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_temporal.glsl.gen.h"
+#include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+
+using namespace RendererRD;
+
+static void _free_rid_if_valid(RD *p_rd, RID &r_rid) {
+	if (r_rid.is_valid()) {
+		p_rd->free_rid(r_rid);
+		r_rid = RID();
+	}
+}
+
+PtDenoiser::Config PtDenoiser::Config::sanitized(const Config &p_cfg) {
+	Config out = p_cfg;
+	if (int(out.backend) < 0 || int(out.backend) >= BACKEND_MAX) {
+		out.backend = BACKEND_NATIVE_REBLUR;
+	}
+	out.atrous_iterations = CLAMP(out.atrous_iterations, 1u, MAX_ATROUS_ITERS);
+	out.max_accum_frames = CLAMP(out.max_accum_frames, 1.0f, 128.0f);
+	out.disocclusion_normal_cos = CLAMP(out.disocclusion_normal_cos, 0.0f, 0.999f);
+	out.disocclusion_depth_rel = CLAMP(out.disocclusion_depth_rel, 0.001f, 0.5f);
+	out.firefly_clamp_k = CLAMP(out.firefly_clamp_k, 0.5f, 8.0f);
+	out.fast_history_weight = CLAMP(out.fast_history_weight, 0.02f, 1.0f);
+	out.phi_normal = CLAMP(out.phi_normal, 1.0f, 256.0f);
+	out.phi_depth = CLAMP(out.phi_depth, 0.1f, 32.0f);
+	out.phi_luma = CLAMP(out.phi_luma, 0.25f, 32.0f);
+	out.max_radiance = CLAMP(out.max_radiance, 1.0f, 65000.0f);
+	return out;
+}
+
+bool PtDenoiser::FrameInputs::is_valid_for_dispatch() const {
+	if (size.x <= 0 || size.y <= 0 || size.x > 16384 || size.y > 16384) {
+		return false;
+	}
+	const bool core_ok = raw_diffuse.is_valid() && raw_specular.is_valid() &&
+			diffuse_albedo.is_valid() && specular_f0_rough.is_valid();
+	const bool guides_ok = normal_roughness.is_valid() && depth.is_valid() &&
+			primary_mv.is_valid() && specular_mv.is_valid() && output_hdr.is_valid();
+	return core_ok && guides_ok;
+}
+
+PtDenoiser::~PtDenoiser() {
+	release();
+}
+
+void PtDenoiser::register_external_backend(Backend p_backend, const ExternalBackendHook &p_hook) {
+	if (p_backend != BACKEND_EXTERNAL_NRD && p_backend != BACKEND_EXTERNAL_DLSS_RR) {
+		return;
+	}
+	unregister_external_backend(p_backend);
+	external_hooks[p_backend] = p_hook;
+}
+
+void PtDenoiser::unregister_external_backend(Backend p_backend) {
+	if (p_backend != BACKEND_EXTERNAL_NRD && p_backend != BACKEND_EXTERNAL_DLSS_RR) {
+		return;
+	}
+	ExternalBackendHook &hook = external_hooks[p_backend];
+	if (hook.release != nullptr) {
+		hook.release(hook.user_data);
+	}
+	hook = {};
+}
+
+bool PtDenoiser::has_external_backend(Backend p_backend) const {
+	if (p_backend != BACKEND_EXTERNAL_NRD && p_backend != BACKEND_EXTERNAL_DLSS_RR) {
+		return false;
+	}
+	return external_hooks[p_backend].is_valid();
+}
+
+PtDenoiser::Backend PtDenoiser::resolve_active_backend(const Config &p_config) const {
+	if ((p_config.backend == BACKEND_EXTERNAL_NRD || p_config.backend == BACKEND_EXTERNAL_DLSS_RR) && external_hooks[p_config.backend].is_valid()) {
+		return p_config.backend;
+	}
+	return BACKEND_NATIVE_REBLUR;
+}
+
+bool PtDenoiser::_ensure_pipelines() {
+	RD *rd = RD::get_singleton();
+	if (rd == nullptr) {
+		return false;
+	}
+	Vector<String> modes;
+	modes.push_back("\n");
+
+	if (temporal_shader == nullptr) {
+		temporal_shader = memnew(PtDenoiseTemporalShaderRD);
+		temporal_shader->initialize(modes);
+		temporal_version = temporal_shader->version_create();
+		RID sh = temporal_version.is_valid() ? temporal_shader->version_get_shader(temporal_version, 0) : RID();
+		if (sh.is_valid()) {
+			temporal_pipeline = rd->compute_pipeline_create(sh);
+		}
+	}
+	if (atrous_shader == nullptr) {
+		atrous_shader = memnew(PtDenoiseAtrousShaderRD);
+		atrous_shader->initialize(modes);
+		atrous_version = atrous_shader->version_create();
+		RID sh = atrous_version.is_valid() ? atrous_shader->version_get_shader(atrous_version, 0) : RID();
+		if (sh.is_valid()) {
+			atrous_pipeline = rd->compute_pipeline_create(sh);
+		}
+	}
+	if (remod_shader == nullptr) {
+		remod_shader = memnew(PtDenoiseRemodulateShaderRD);
+		remod_shader->initialize(modes);
+		remod_version = remod_shader->version_create();
+		RID sh = remod_version.is_valid() ? remod_shader->version_get_shader(remod_version, 0) : RID();
+		if (sh.is_valid()) {
+			remod_pipeline = rd->compute_pipeline_create(sh);
+		}
+	}
+	return temporal_pipeline.is_valid() && atrous_pipeline.is_valid() && remod_pipeline.is_valid();
+}
+
+bool PtDenoiser::_ensure_shared_resources(RD *p_rd) {
+	if (!linear_sampler.is_valid()) {
+		RD::SamplerState st;
+		st.min_filter = RD::SAMPLER_FILTER_LINEAR;
+		st.mag_filter = RD::SAMPLER_FILTER_LINEAR;
+		st.repeat_u = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+		st.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+		linear_sampler = p_rd->sampler_create(st);
+	}
+	if (!nearest_sampler.is_valid()) {
+		RD::SamplerState st;
+		st.min_filter = RD::SAMPLER_FILTER_NEAREST;
+		st.mag_filter = RD::SAMPLER_FILTER_NEAREST;
+		st.repeat_u = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+		st.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+		nearest_sampler = p_rd->sampler_create(st);
+	}
+	if (!dummy_black.is_valid()) {
+		RD::TextureFormat tf;
+		tf.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+		tf.width = 1;
+		tf.height = 1;
+		tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
+		Vector<uint8_t> zeros;
+		zeros.resize_initialized(8);
+		Vector<Vector<uint8_t>> data;
+		data.push_back(zeros);
+		dummy_black = p_rd->texture_create(tf, RD::TextureView(), data);
+	}
+	if (!temporal_ubo.is_valid()) {
+		temporal_ubo = p_rd->uniform_buffer_create(sizeof(TemporalParamsUbo));
+	}
+	for (uint32_t i = 0; i < MAX_ATROUS_ITERS; i++) {
+		if (!atrous_ubos[i].is_valid()) {
+			atrous_ubos[i] = p_rd->uniform_buffer_create(sizeof(AtrousParamsUbo));
+		}
+	}
+	if (!remod_ubo.is_valid()) {
+		remod_ubo = p_rd->uniform_buffer_create(sizeof(RemodulateParamsUbo));
+	}
+	return linear_sampler.is_valid() && nearest_sampler.is_valid() && dummy_black.is_valid() && temporal_ubo.is_valid() && remod_ubo.is_valid();
+}
+
+bool PtDenoiser::_allocate_textures(const Size2i &p_size, RD::DataFormat p_nr_format) {
+	RD *rd = RD::get_singleton();
+	if (rd == nullptr || p_size.x <= 0 || p_size.y <= 0 || p_size.x > 16384 || p_size.y > 16384) {
+		return false;
+	}
+	release_textures();
+
+	RD::TextureFormat tf;
+	tf.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+	tf.width = uint32_t(p_size.x);
+	tf.height = uint32_t(p_size.y);
+	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+
+	for (uint32_t i = 0; i < 2; i++) {
+		diffuse_ping[i] = rd->texture_create(tf, RD::TextureView());
+		specular_ping[i] = rd->texture_create(tf, RD::TextureView());
+		moments_ping[i] = rd->texture_create(tf, RD::TextureView());
+		if (!diffuse_ping[i].is_valid() || !specular_ping[i].is_valid() || !moments_ping[i].is_valid()) {
+			release_textures();
+			return false;
+		}
+	}
+	atrous_diffuse_tmp = rd->texture_create(tf, RD::TextureView());
+	atrous_specular_tmp = rd->texture_create(tf, RD::TextureView());
+	if (!atrous_diffuse_tmp.is_valid() || !atrous_specular_tmp.is_valid()) {
+		release_textures();
+		return false;
+	}
+
+	RD::TextureFormat nr_tf = tf;
+	nr_tf.format = (p_nr_format != RD::DATA_FORMAT_MAX) ? p_nr_format : RD::DATA_FORMAT_R8G8B8A8_UNORM;
+	nr_tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+	prev_normal_roughness = rd->texture_create(nr_tf, RD::TextureView());
+	if (!prev_normal_roughness.is_valid()) {
+		release_textures();
+		return false;
+	}
+
+	allocated_size = p_size;
+	allocated_nr_format = nr_tf.format;
+	history_valid = false;
+	history_index = 0;
+	return true;
+}
+
+bool PtDenoiser::sync_buffers(const Size2i &p_size, RD::DataFormat p_nr_format) {
+	if (p_size.x <= 0 || p_size.y <= 0 || p_size.x > 16384 || p_size.y > 16384) {
+		return false;
+	}
+	const RD::DataFormat wanted_nr = (p_nr_format != RD::DATA_FORMAT_MAX) ? p_nr_format : RD::DATA_FORMAT_R8G8B8A8_UNORM;
+	if (allocated_size == p_size && allocated_nr_format == wanted_nr && diffuse_ping[0].is_valid() && prev_normal_roughness.is_valid()) {
+		return true;
+	}
+	return _allocate_textures(p_size, wanted_nr);
+}
+
+bool PtDenoiser::_dispatch_temporal(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, uint32_t p_dst_slot) {
+	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
+	const RID sh = temporal_shader->version_get_shader(temporal_version, 0);
+	if (usc == nullptr || !sh.is_valid()) {
+		return false;
+	}
+	const uint32_t src_slot = p_dst_slot ^ 1u;
+	TemporalParamsUbo ubo = {};
+	ubo.inv_size[0] = 1.0f / float(p_inputs.size.x);
+	ubo.inv_size[1] = 1.0f / float(p_inputs.size.y);
+	ubo.width = uint32_t(p_inputs.size.x);
+	ubo.height = uint32_t(p_inputs.size.y);
+	ubo.history_valid = (history_valid && !p_inputs.history_reset) ? 1u : 0u;
+	ubo.max_accum_frames = p_cfg.max_accum_frames;
+	ubo.disocclusion_normal_cos = p_cfg.disocclusion_normal_cos;
+	ubo.disocclusion_depth_rel = p_cfg.disocclusion_depth_rel;
+	ubo.firefly_clamp_k = p_cfg.firefly_clamp_k;
+	ubo.fast_history_weight = p_cfg.fast_history_weight;
+	p_rd->buffer_update(temporal_ubo, 0, sizeof(ubo), &ubo);
+
+	const RID us = usc->get_cache(sh, 0,
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, temporal_ubo),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, linear_sampler),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 2, nearest_sampler),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_inputs.raw_diffuse),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.raw_specular),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.depth),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_inputs.normal_roughness),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_inputs.primary_mv),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_inputs.specular_mv),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 9, diffuse_ping[src_slot]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 10, specular_ping[src_slot]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 11, moments_ping[src_slot]),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 12, prev_normal_roughness),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 13, diffuse_ping[p_dst_slot]),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 14, specular_ping[p_dst_slot]),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 15, moments_ping[p_dst_slot]));
+	if (!us.is_valid()) {
+		return false;
+	}
+	RD::ComputeListID cl = p_rd->compute_list_begin();
+	if (cl == RD::INVALID_ID) {
+		return false;
+	}
+	p_rd->compute_list_bind_compute_pipeline(cl, temporal_pipeline);
+	p_rd->compute_list_bind_uniform_set(cl, us, 0);
+	p_rd->compute_list_dispatch_threads(cl, uint32_t(p_inputs.size.x), uint32_t(p_inputs.size.y), 1);
+	p_rd->compute_list_end();
+	return true;
+}
+
+bool PtDenoiser::_dispatch_atrous(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, uint32_t p_slot, RID &r_final_diff, RID &r_final_spec) {
+	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
+	const RID sh = atrous_shader->version_get_shader(atrous_version, 0);
+	if (usc == nullptr || !sh.is_valid()) {
+		return false;
+	}
+	RID cur_diff = diffuse_ping[p_slot];
+	RID cur_spec = specular_ping[p_slot];
+	RID dst_diff = atrous_diffuse_tmp;
+	RID dst_spec = atrous_specular_tmp;
+
+	for (uint32_t iter = 0; iter < p_cfg.atrous_iterations; iter++) {
+		AtrousParamsUbo ubo = {};
+		ubo.inv_size[0] = 1.0f / float(p_inputs.size.x);
+		ubo.inv_size[1] = 1.0f / float(p_inputs.size.y);
+		ubo.width = uint32_t(p_inputs.size.x);
+		ubo.height = uint32_t(p_inputs.size.y);
+		ubo.step_size = int32_t(1u << iter);
+		ubo.phi_normal = p_cfg.phi_normal;
+		ubo.phi_depth = p_cfg.phi_depth;
+		ubo.phi_luma = p_cfg.phi_luma;
+		p_rd->buffer_update(atrous_ubos[iter], 0, sizeof(ubo), &ubo);
+
+		const RID us = usc->get_cache(sh, 0,
+				RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, atrous_ubos[iter]),
+				RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, nearest_sampler),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, cur_diff),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, cur_spec),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.depth),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.normal_roughness),
+				RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 6, dst_diff),
+				RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, dst_spec));
+		if (!us.is_valid()) {
+			return false;
+		}
+		RD::ComputeListID cl = p_rd->compute_list_begin();
+		if (cl == RD::INVALID_ID) {
+			return false;
+		}
+		p_rd->compute_list_bind_compute_pipeline(cl, atrous_pipeline);
+		p_rd->compute_list_bind_uniform_set(cl, us, 0);
+		p_rd->compute_list_dispatch_threads(cl, uint32_t(p_inputs.size.x), uint32_t(p_inputs.size.y), 1);
+		p_rd->compute_list_end();
+
+		SWAP(cur_diff, dst_diff);
+		SWAP(cur_spec, dst_spec);
+	}
+	r_final_diff = cur_diff;
+	r_final_spec = cur_spec;
+	return true;
+}
+
+bool PtDenoiser::_dispatch_remodulate(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, RID p_diff, RID p_spec, bool p_decode_ycocg) {
+	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
+	const RID sh = remod_shader->version_get_shader(remod_version, 0);
+	if (usc == nullptr || !sh.is_valid()) {
+		return false;
+	}
+	RemodulateParamsUbo ubo = {};
+	ubo.inv_size[0] = 1.0f / float(p_inputs.size.x);
+	ubo.inv_size[1] = 1.0f / float(p_inputs.size.y);
+	ubo.width = uint32_t(p_inputs.size.x);
+	ubo.height = uint32_t(p_inputs.size.y);
+	ubo.has_emission = p_inputs.emission.is_valid() ? 1u : 0u;
+	ubo.max_radiance = p_cfg.max_radiance;
+	ubo.decode_ycocg = p_decode_ycocg ? 1u : 0u;
+	p_rd->buffer_update(remod_ubo, 0, sizeof(ubo), &ubo);
+
+	const RID us = usc->get_cache(sh, 0,
+			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, remod_ubo),
+			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, nearest_sampler),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_diff),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, p_spec),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.diffuse_albedo),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.specular_f0_rough),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_inputs.emission.is_valid() ? p_inputs.emission : dummy_black),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, p_inputs.output_hdr));
+	if (!us.is_valid()) {
+		return false;
+	}
+	RD::ComputeListID cl = p_rd->compute_list_begin();
+	if (cl == RD::INVALID_ID) {
+		return false;
+	}
+	p_rd->compute_list_bind_compute_pipeline(cl, remod_pipeline);
+	p_rd->compute_list_bind_uniform_set(cl, us, 0);
+	p_rd->compute_list_dispatch_threads(cl, uint32_t(p_inputs.size.x), uint32_t(p_inputs.size.y), 1);
+	p_rd->compute_list_end();
+	return true;
+}
+
+void PtDenoiser::_copy_prev_normal_roughness(RD *p_rd, const FrameInputs &p_inputs) {
+	if (!prev_normal_roughness.is_valid() || !p_inputs.normal_roughness.is_valid()) {
+		return;
+	}
+	const RD::TextureFormat src_fmt = p_rd->texture_get_format(p_inputs.normal_roughness);
+	const RD::TextureFormat dst_fmt = p_rd->texture_get_format(prev_normal_roughness);
+	if (src_fmt.format == dst_fmt.format && src_fmt.width == dst_fmt.width && src_fmt.height == dst_fmt.height) {
+		p_rd->texture_copy(p_inputs.normal_roughness, prev_normal_roughness, Vector3(0, 0, 0), Vector3(0, 0, 0), Vector3(float(p_inputs.size.x), float(p_inputs.size.y), 1.0f), 0, 0, 0, 0);
+	}
+}
+
+bool PtDenoiser::dispatch_remodulate_external(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, RID p_diff, RID p_spec, bool p_decode_ycocg) {
+	if (p_rd == nullptr || !_ensure_pipelines() || !_ensure_shared_resources(p_rd)) {
+		return false;
+	}
+	return _dispatch_remodulate(p_rd, p_inputs, p_cfg, p_diff, p_spec, p_decode_ycocg);
+}
+
+bool PtDenoiser::denoise(const FrameInputs &p_inputs, const Config &p_config) {
+	if (!p_inputs.is_valid_for_dispatch()) {
+		return false;
+	}
+	const Config cfg = Config::sanitized(p_config);
+	if (!default_backends_registered && (cfg.backend == BACKEND_EXTERNAL_NRD || cfg.backend == BACKEND_EXTERNAL_DLSS_RR) && !external_hooks[cfg.backend].is_valid()) {
+		register_default_external_backends();
+	}
+	const Backend active = resolve_active_backend(cfg);
+	if (active != BACKEND_NATIVE_REBLUR && external_hooks[active].dispatch(p_inputs, cfg, external_hooks[active].user_data)) {
+		last_logged_backend = active;
+		return true;
+	}
+
+	RD *rd = RD::get_singleton();
+	if (rd == nullptr || !_ensure_pipelines() || !_ensure_shared_resources(rd)) {
+		return false;
+	}
+	const RD::DataFormat nr_format = rd->texture_get_format(p_inputs.normal_roughness).format;
+	if (!sync_buffers(p_inputs.size, nr_format)) {
+		return false;
+	}
+
+	const uint32_t dst_slot = history_index ^ 1u;
+	RID final_diff;
+	RID final_spec;
+	if (!_dispatch_temporal(rd, p_inputs, cfg, dst_slot)) {
+		return false;
+	}
+	if (!_dispatch_atrous(rd, p_inputs, cfg, dst_slot, final_diff, final_spec)) {
+		return false;
+	}
+	if (!_dispatch_remodulate(rd, p_inputs, cfg, final_diff, final_spec, false)) {
+		return false;
+	}
+
+	_copy_prev_normal_roughness(rd, p_inputs);
+	history_index = dst_slot;
+	history_valid = true;
+	if (last_logged_backend != BACKEND_NATIVE_REBLUR) {
+		last_logged_backend = BACKEND_NATIVE_REBLUR;
+		print_line(vformat("PT_DENOISER backend=NATIVE_REBLUR atrous=%d size=%dx%d", int(cfg.atrous_iterations), p_inputs.size.x, p_inputs.size.y));
+	}
+	return true;
+}
+
+void PtDenoiser::release_textures() {
+	RD *rd = RD::get_singleton();
+	if (rd != nullptr) {
+		for (uint32_t i = 0; i < 2; i++) {
+			_free_rid_if_valid(rd, diffuse_ping[i]);
+			_free_rid_if_valid(rd, specular_ping[i]);
+			_free_rid_if_valid(rd, moments_ping[i]);
+		}
+		_free_rid_if_valid(rd, atrous_diffuse_tmp);
+		_free_rid_if_valid(rd, atrous_specular_tmp);
+		_free_rid_if_valid(rd, prev_normal_roughness);
+	}
+	allocated_size = Size2i();
+	allocated_nr_format = RD::DATA_FORMAT_MAX;
+	history_valid = false;
+	history_index = 0;
+}
+
+void PtDenoiser::release() {
+	unregister_external_backend(BACKEND_EXTERNAL_NRD);
+	unregister_external_backend(BACKEND_EXTERNAL_DLSS_RR);
+	release_textures();
+
+	RD *rd = RD::get_singleton();
+	if (rd != nullptr) {
+		_free_rid_if_valid(rd, dummy_black);
+		_free_rid_if_valid(rd, linear_sampler);
+		_free_rid_if_valid(rd, nearest_sampler);
+		_free_rid_if_valid(rd, temporal_ubo);
+		for (uint32_t i = 0; i < MAX_ATROUS_ITERS; i++) {
+			_free_rid_if_valid(rd, atrous_ubos[i]);
+		}
+		_free_rid_if_valid(rd, remod_ubo);
+		_free_rid_if_valid(rd, temporal_pipeline);
+		_free_rid_if_valid(rd, atrous_pipeline);
+		_free_rid_if_valid(rd, remod_pipeline);
+	}
+	if (temporal_shader != nullptr) {
+		if (temporal_version.is_valid()) {
+			temporal_shader->version_free(temporal_version);
+			temporal_version = RID();
+		}
+		memdelete(temporal_shader);
+		temporal_shader = nullptr;
+	}
+	if (atrous_shader != nullptr) {
+		if (atrous_version.is_valid()) {
+			atrous_shader->version_free(atrous_version);
+			atrous_version = RID();
+		}
+		memdelete(atrous_shader);
+		atrous_shader = nullptr;
+	}
+	if (remod_shader != nullptr) {
+		if (remod_version.is_valid()) {
+			remod_shader->version_free(remod_version);
+			remod_version = RID();
+		}
+		memdelete(remod_shader);
+		remod_shader = nullptr;
+	}
+}

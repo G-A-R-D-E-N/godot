@@ -981,6 +981,7 @@ public:
 	virtual uint64_t limit_get(Limit p_limit) = 0;
 	virtual uint64_t api_trait_get(ApiTrait p_trait);
 	virtual bool has_feature(Features p_feature) = 0;
+	virtual RayTracingInvocationReorderMode get_ray_tracing_invocation_reorder_mode() const { return RAY_TRACING_INVOCATION_REORDER_MODE_NONE; }
 	virtual const MultiviewCapabilities &get_multiview_capabilities() = 0;
 	virtual const FragmentShadingRateCapabilities &get_fragment_shading_rate_capabilities() = 0;
 	virtual const FragmentDensityMapCapabilities &get_fragment_density_map_capabilities() = 0;

@@ -601,7 +601,12 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	if (vulkan_omm_setting_enabled()) {
 		_register_requested_device_extension(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME, false);
 	}
+	_register_requested_device_extension(VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_NV_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_SPIRV_1_4_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_NVX_BINARY_IMPORT_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, false);
 
 	// We don't actually use this extension, but some runtime components on some platforms
 	// can and will fill the validation layers with useless info otherwise if not enabled.
@@ -1154,6 +1159,7 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			opacity_micromap_support = opacity_micromap_features.micromap;
 		}
 	}
+	_probe_ser_capabilities(functions);
 
 	if (functions.GetPhysicalDeviceProperties2 != nullptr) {
 		void *next_properties = nullptr;
@@ -1532,6 +1538,8 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 
 	VulkanOmmDeviceFeatures omm_device_features;
 	vulkan_omm_chain_device_features(opacity_micromap_support, omm_device_features, create_info_next);
+	VulkanSerDeviceChain ser_device_chain;
+	ser_device_chain.attach_device_create_pnext(ser_caps, create_info_next);
 
 	VkPhysicalDeviceVulkan11Features vulkan_1_1_features = {};
 	VkPhysicalDevice16BitStorageFeaturesKHR storage_features = {};
@@ -4544,7 +4552,7 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 			} else {
 				shader_info.respv_stage_code.push_back(decoded_spirv);
 			}
-		} else if (use_respv) {
+		} else if (use_respv && !(decoded_spirv.size() >= 8 && *reinterpret_cast<const uint32_t *>(decoded_spirv.ptr() + 4) >= 0x10500u && shader_refl.specialization_constants.is_empty())) {
 			respv::Shader respv_shader(decoded_spirv.ptr(), decoded_spirv.size(), RESPV_ONLY_INLINE_SHADERS_WITH_SPEC_CONSTANTS == 0);
 			if (respv_shader.empty()) {
 #if RESPV_VERBOSE
@@ -6711,15 +6719,6 @@ RDD::QueryPoolID RenderingDeviceDriverVulkan::acceleration_structure_size_query_
 #endif
 }
 
-void RenderingDeviceDriverVulkan::acceleration_structure_size_query_pool_free(QueryPoolID p_pool_id) {
-	vkDestroyQueryPool(vk_device, (VkQueryPool)p_pool_id.id, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_QUERY_POOL));
-}
-
-bool RenderingDeviceDriverVulkan::acceleration_structure_size_query_get_result(QueryPoolID p_pool_id, uint32_t p_index, uint64_t *r_size) {
-	const VkResult err = vkGetQueryPoolResults(vk_device, (VkQueryPool)p_pool_id.id, p_index, 1, sizeof(uint64_t), r_size, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
-	return err == VK_SUCCESS;
-}
-
 VkStridedDeviceAddressRegionKHR RenderingDeviceDriverVulkan::_sbt_to_vk_strided_device_address_region(const ShaderBindingTable &p_sbt) {
 	VkStridedDeviceAddressRegionKHR vk_strided_device_address_region = {};
 	if (p_sbt.buffer) {
@@ -6751,18 +6750,6 @@ void RenderingDeviceDriverVulkan::command_build_tlas(CommandBufferID p_cmd_buffe
 
 	device_functions.CmdBuildAccelerationStructuresKHR(command_buffer->vk_command_buffer, 1, build_info, &range_infos);
 #endif
-}
-
-void RenderingDeviceDriverVulkan::command_bind_raytracing_pipeline(CommandBufferID p_cmd_buffer, RaytracingPipelineID p_pipeline) {
-	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
-	vkCmdBindPipeline(command_buffer->vk_command_buffer, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, (VkPipeline)p_pipeline.id);
-}
-
-void RenderingDeviceDriverVulkan::command_bind_raytracing_uniform_set(CommandBufferID p_cmd_buffer, UniformSetID p_uniform_set, ShaderID p_shader, uint32_t p_set_index) {
-	const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)p_cmd_buffer.id;
-	const ShaderInfo *shader_info = (const ShaderInfo *)p_shader.id;
-	const UniformSetInfo *usi = (const UniformSetInfo *)p_uniform_set.id;
-	vkCmdBindDescriptorSets(command_buffer->vk_command_buffer, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR, shader_info->vk_pipeline_layout, p_set_index, 1, &usi->vk_descriptor_set, 0, nullptr);
 }
 
 void RenderingDeviceDriverVulkan::command_trace_rays(CommandBufferID p_cmd_buffer, const ShaderBindingTable &p_raygen_sbt, const ShaderBindingTable &p_miss_sbt, const ShaderBindingTable &p_hit_sbt, uint32_t p_width, uint32_t p_height, uint32_t p_depth) {
@@ -7470,6 +7457,10 @@ uint64_t RenderingDeviceDriverVulkan::get_resource_native_handle(DriverResource 
 			const CommandQueue *queue_info = (const CommandQueue *)p_driver_id.id;
 			return (uint64_t)queue_families[queue_info->queue_family][queue_info->queue_index].queue;
 		}
+		case DRIVER_RESOURCE_COMMAND_BUFFER: {
+			const CommandBufferInfo *cmd_info = (const CommandBufferInfo *)p_driver_id.id;
+			return cmd_info ? (uint64_t)cmd_info->vk_command_buffer : 0;
+		}
 		case DRIVER_RESOURCE_QUEUE_FAMILY: {
 			return uint32_t(p_driver_id.id) - 1;
 		}
@@ -7701,6 +7692,8 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 #else
 			return false;
 #endif
+		case SUPPORTS_RAY_TRACING_INVOCATION_REORDER:
+			return get_ray_tracing_invocation_reorder_mode() != RAY_TRACING_INVOCATION_REORDER_MODE_NONE;
 		case SUPPORTS_HDR_OUTPUT:
 #if defined(WINDOWS_ENABLED)
 			// When using a Vulkan swapchain on Windows, some configurations

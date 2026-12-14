@@ -1,0 +1,103 @@
+#[compute]
+
+#version 450
+
+#VERSION_DEFINES
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std140) uniform Params {
+	vec2 inv_size;
+	uint width;
+	uint height;
+	float z_near;
+	float z_far;
+	float hit_dist_a;
+	float hit_dist_b;
+}
+params;
+
+layout(set = 0, binding = 1) uniform sampler nearest_sampler;
+layout(set = 0, binding = 2) uniform texture2D raw_diffuse_tex;
+layout(set = 0, binding = 3) uniform texture2D raw_specular_tex;
+layout(set = 0, binding = 4) uniform texture2D normal_roughness_tex;
+layout(set = 0, binding = 5) uniform texture2D depth_tex;
+layout(set = 0, binding = 6) uniform texture2D primary_mv_tex;
+layout(set = 0, binding = 7, rgba16f) uniform restrict writeonly image2D out_nrd_diff;
+layout(set = 0, binding = 8, rgba16f) uniform restrict writeonly image2D out_nrd_spec;
+layout(set = 0, binding = 9, rgb10_a2) uniform restrict writeonly image2D out_nrd_nr;
+layout(set = 0, binding = 10, r32f) uniform restrict writeonly image2D out_nrd_viewz;
+layout(set = 0, binding = 11, rg16f) uniform restrict writeonly image2D out_nrd_mv;
+
+vec3 decode_normal(vec3 p_enc) {
+	vec3 n = p_enc * 2.0 - 1.0;
+	float len = length(n);
+	return len > 1e-4 ? (n / len) : vec3(0.0, 0.0, 1.0);
+}
+
+float decode_roughness(float p_enc) {
+	float r = p_enc > 0.5 ? (1.0 - p_enc) : p_enc;
+	return clamp(r / (127.0 / 255.0), 0.0, 1.0);
+}
+
+vec3 linear_to_ycocg(vec3 p_c) {
+	float y = dot(p_c, vec3(0.25, 0.5, 0.25));
+	float co = dot(p_c, vec3(0.5, 0.0, -0.5));
+	float cg = dot(p_c, vec3(-0.25, 0.5, -0.25));
+	return vec3(y, co, cg);
+}
+
+vec4 encode_nrd_nr1010102(vec3 p_n, float p_roughness) {
+	vec3 n = p_n / max(abs(p_n.x) + abs(p_n.y) + abs(p_n.z), 1e-6);
+	vec3 r;
+	r.y = n.y * 0.5 + 0.5;
+	r.x = n.x * 0.5 + r.y;
+	r.y -= n.x * 0.5;
+	float rough = max(p_roughness, 1.5 / 512.0);
+	float s = n.z < 0.0 ? -rough : rough;
+	r.z = s * 0.5 + 0.5;
+	return vec4(clamp(r, 0.0, 1.0), 0.0);
+}
+
+vec3 sanitize_rgb(vec3 p_c) {
+	if (any(isnan(p_c)) || any(isinf(p_c))) {
+		return vec3(0.0);
+	}
+	return clamp(p_c, vec3(0.0), vec3(65504.0));
+}
+
+void main() {
+	uvec2 gid = gl_GlobalInvocationID.xy;
+	if (gid.x >= params.width || gid.y >= params.height) {
+		return;
+	}
+	ivec2 px = ivec2(gid);
+	vec2 uv = (vec2(gid) + 0.5) * params.inv_size;
+
+	float depth = textureLod(sampler2D(depth_tex, nearest_sampler), uv, 0.0).r;
+	float view_z = 600000.0;
+	if (!isnan(depth) && !isinf(depth) && depth > 1e-6) {
+		view_z = (params.z_near * params.z_far) / max(params.z_near + depth * (params.z_far - params.z_near), 1e-6);
+	}
+
+	vec4 nr = textureLod(sampler2D(normal_roughness_tex, nearest_sampler), uv, 0.0);
+	vec3 normal = decode_normal(nr.xyz);
+	float roughness = decode_roughness(nr.a);
+
+	vec4 diff = textureLod(sampler2D(raw_diffuse_tex, nearest_sampler), uv, 0.0);
+	vec4 spec = textureLod(sampler2D(raw_specular_tex, nearest_sampler), uv, 0.0);
+	float norm_scale = max(params.hit_dist_a + view_z * params.hit_dist_b, 1e-3);
+	float diff_hit = clamp(diff.a / norm_scale, 0.0, 1.0);
+	float spec_hit = clamp(spec.a / norm_scale, 0.0, 1.0);
+
+	vec2 mv = textureLod(sampler2D(primary_mv_tex, nearest_sampler), uv, 0.0).xy;
+	if (any(isnan(mv)) || any(isinf(mv))) {
+		mv = vec2(0.0);
+	}
+
+	imageStore(out_nrd_diff, px, vec4(linear_to_ycocg(sanitize_rgb(diff.rgb)), diff_hit));
+	imageStore(out_nrd_spec, px, vec4(linear_to_ycocg(sanitize_rgb(spec.rgb)), spec_hit));
+	imageStore(out_nrd_nr, px, encode_nrd_nr1010102(normal, roughness));
+	imageStore(out_nrd_viewz, px, vec4(view_z, 0.0, 0.0, 0.0));
+	imageStore(out_nrd_mv, px, vec4(mv, 0.0, 0.0));
+}

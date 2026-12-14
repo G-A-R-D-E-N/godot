@@ -1414,6 +1414,9 @@ public:
 
 	RID opacity_micromap_create(Span<RDD::OpacityMicromapUsageCount> p_usage_counts, RID p_data_buffer, RID p_triangle_buffer);
 	uint64_t opacity_micromap_get_size_bytes(RID p_micromap);
+	RayTracingInvocationReorderMode get_ray_tracing_invocation_reorder_mode() const;
+	static String get_ser_shader_defines(RayTracingInvocationReorderMode p_mode);
+	void flush_and_wait_idle();
 
 private:
 	bool _attach_blas_geometry_omm(const AccelerationStructureGeometry &p_rd_geometry, RDD::AccelerationStructureGeometry &r_rdd_geometry);
