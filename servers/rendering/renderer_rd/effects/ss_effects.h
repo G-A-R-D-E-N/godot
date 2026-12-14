@@ -278,6 +278,7 @@ public:
 		bool stochastic = false;
 		uint32_t rays = 1;
 		uint32_t history_index = 0;
+		StringName hiz_scope;
 	};
 
 	struct SSRTemporalData {
@@ -745,6 +746,7 @@ private:
 		SCREEN_SPACE_REFLECTION_HIZ_ODD_WIDTH,
 		SCREEN_SPACE_REFLECTION_HIZ_ODD_HEIGHT,
 		SCREEN_SPACE_REFLECTION_HIZ_ODD_WIDTH_AND_HEIGHT,
+		SCREEN_SPACE_REFLECTION_HIZ_DUAL,
 		SCREEN_SPACE_REFLECTION_HIZ_MAX
 	};
 
@@ -858,7 +860,7 @@ private:
 	void screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_render_buffers, SSRRenderBuffers &p_ssr_buffers, const RID *p_normal_roughness_slices, int p_max_steps, float p_fade_in, float p_fade_out, float p_tolerance, const Projection *p_projections, float p_exposure, RID p_exposure_texture, const SSRTemporalData &p_temporal);
 
 	static uint32_t _depth_pyramid_mipmaps(const Size2i &p_size);
-	void _build_depth_pyramid(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const char *p_label);
+	StringName _build_depth_pyramid(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const char *p_label);
 	void _update_scene_data_ubo(RID &r_ubo, uint32_t p_view_count, const Projection *p_projections, const Projection *p_reprojections, const Vector3 *p_eye_offsets, const Projection *p_prev_projections, const Transform3D &p_cur_to_prev);
 
 	struct ScreenSpaceGITracePushConstant {

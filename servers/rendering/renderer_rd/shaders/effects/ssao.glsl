@@ -173,14 +173,14 @@ vec3 load_normal(ivec2 p_pos, ivec2 p_offset) {
 	return encoded_normal;
 }
 
-// all vectors in viewspace
 float calculate_pixel_obscurance(vec3 p_pixel_normal, vec3 p_hit_delta, float p_fallof_sq) {
 	float length_sq = dot(p_hit_delta, p_hit_delta);
-	float NdotD = dot(p_pixel_normal, p_hit_delta) / sqrt(length_sq);
-
 	float falloff_mult = max(0.0, length_sq * p_fallof_sq + 1.0);
-
-	return max(0, NdotD - params.horizon_angle_threshold) * falloff_mult;
+	if (falloff_mult <= 0.0) {
+		return 0.0;
+	}
+	float NdotD = dot(p_pixel_normal, p_hit_delta) * inversesqrt(max(length_sq, 1e-12));
+	return max(0.0, NdotD - params.horizon_angle_threshold) * falloff_mult;
 }
 
 void SSAO_tap_inner(const int p_quality_level, inout float r_obscurance_sum, inout float r_weight_sum, const vec2 p_sampling_uv, const float p_mip_level, const vec3 p_pix_center_pos, vec3 p_pixel_normal, const float p_fallof_sq, const float p_weight_mod) {

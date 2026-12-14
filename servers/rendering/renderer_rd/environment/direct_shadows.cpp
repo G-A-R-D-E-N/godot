@@ -136,12 +136,14 @@ DirectShadows::DirectShadows() {
 	quarter_valid = quarter_valid && resolve_shader.version_is_valid(resolve_shader_version);
 	if (quarter_valid) {
 		quarter_pipeline[false].create_compute_pipeline(quarter_shader.version_get_shader(quarter_shader_version, 0));
-		quarter_valid = quarter_pipeline[false].get_rid().is_valid();
 		for (int i = QUARTER_CLAMP; i <= QUARTER_FIRST_FINAL; i++) {
 			quarter_filter_pipeline[i].create_compute_pipeline(quarter_filter_shader.version_get_shader(quarter_filter_shader_version, i));
-			quarter_valid = quarter_valid && quarter_filter_pipeline[i].get_rid().is_valid();
 		}
 		resolve_pipeline[false].create_compute_pipeline(resolve_shader.version_get_shader(resolve_shader_version, 0));
+		quarter_valid = quarter_pipeline[false].get_rid().is_valid();
+		for (int i = QUARTER_CLAMP; quarter_valid && i <= QUARTER_FIRST_FINAL; i++) {
+			quarter_valid = quarter_filter_pipeline[i].get_rid().is_valid();
+		}
 		quarter_valid = quarter_valid && resolve_pipeline[false].get_rid().is_valid();
 	}
 	if (!quarter_valid) {
@@ -284,9 +286,13 @@ bool DirectShadows::_ensure_hw() {
 	shader_hw.initialize(_trace_modes(), defines + HW_DEFINES);
 	shader_hw_version = shader_hw.version_create();
 	hw_valid = shader_hw.version_is_valid(shader_hw_version);
-	for (int i = 0; hw_valid && i < TRACE_MAX; i++) {
-		pipeline_hw[i].create_compute_pipeline(shader_hw.version_get_shader(shader_hw_version, i));
-		hw_valid = pipeline_hw[i].get_rid().is_valid();
+	if (hw_valid) {
+		for (int i = 0; i < TRACE_MAX; i++) {
+			pipeline_hw[i].create_compute_pipeline(shader_hw.version_get_shader(shader_hw_version, i));
+		}
+		for (int i = 0; hw_valid && i < TRACE_MAX; i++) {
+			hw_valid = pipeline_hw[i].get_rid().is_valid();
+		}
 	}
 	if (hw_valid) {
 		_ensure_quarter_hw(false);
@@ -343,12 +349,14 @@ bool DirectShadows::_ensure_half() {
 	half_valid = half_valid && half_resolve_shader.version_is_valid(half_resolve_shader_version);
 	if (half_valid) {
 		quarter_pipeline[true].create_compute_pipeline(half_shader.version_get_shader(half_shader_version, 0));
-		half_valid = quarter_pipeline[true].get_rid().is_valid();
 		for (int i = QUARTER_FIRST_FINAL_EXTERNAL; i < QUARTER_MAX; i++) {
 			quarter_filter_pipeline[i].create_compute_pipeline(half_filter_shader.version_get_shader(half_filter_shader_version, i - QUARTER_FIRST_FINAL_EXTERNAL));
-			half_valid = half_valid && quarter_filter_pipeline[i].get_rid().is_valid();
 		}
 		resolve_pipeline[true].create_compute_pipeline(half_resolve_shader.version_get_shader(half_resolve_shader_version, 0));
+		half_valid = quarter_pipeline[true].get_rid().is_valid();
+		for (int i = QUARTER_FIRST_FINAL_EXTERNAL; half_valid && i < QUARTER_MAX; i++) {
+			half_valid = quarter_filter_pipeline[i].get_rid().is_valid();
+		}
 		half_valid = half_valid && resolve_pipeline[true].get_rid().is_valid();
 	}
 	if (!half_valid) {

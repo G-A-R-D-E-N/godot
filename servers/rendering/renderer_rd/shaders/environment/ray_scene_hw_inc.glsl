@@ -63,6 +63,7 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 	}
 #endif
 
+	bool has_blend_instances = ray_scene_hw_remap.data[RAY_SCENE_HW_BLEND_INSTANCES] != 0u;
 	float near_backface = min(p_near_backface, p_t_max);
 	rayQueryEXT query;
 	uint pass = near_backface > 0.0 ? (p_any ? RAY_SCENE_HW_SINGLE_PASS : 0u) : 1u;
@@ -84,34 +85,35 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 			}
 #endif
 			uint triangle = ray_scene_hw_triangle(index, uint(rayQueryGetIntersectionGeometryIndexEXT(query, false)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, false)));
+			uint mat_idx = ray_scene_hw_material(index, triangle);
 #ifdef RAY_SCENE_EXCLUDE
-			if (exclude_count != 0u && ray_scene_excluded(ray_scene_hw_material(index, triangle))) {
+			if (exclude_count != 0u && ray_scene_excluded(mat_idx)) {
 				continue;
 			}
 #endif
-			RaySceneMaterial material = ray_scene_materials.data[ray_scene_hw_material(index, triangle)];
-			if ((material.flags & skip_mask) != 0u) {
+			uint flags = ray_scene_materials.data[mat_idx].flags;
+			if ((flags & skip_mask) != 0u) {
 				continue;
 			}
-			if ((near_pass || (single_pass && rayQueryGetIntersectionTEXT(query, false) < near_backface)) && !rayQueryGetIntersectionFrontFaceEXT(query, false) && (material.flags & (RAY_SCENE_MATERIAL_TWO_SIDED | RAY_SCENE_MATERIAL_BLEND)) == 0u) {
+			if ((near_pass || (single_pass && rayQueryGetIntersectionTEXT(query, false) < near_backface)) && !rayQueryGetIntersectionFrontFaceEXT(query, false) && (flags & (RAY_SCENE_MATERIAL_TWO_SIDED | RAY_SCENE_MATERIAL_BLEND)) == 0u) {
 				continue;
 			}
-			bool blend = (material.flags & RAY_SCENE_MATERIAL_BLEND) != 0u;
+			bool blend = (flags & RAY_SCENE_MATERIAL_BLEND) != 0u;
 			if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
 				r_hit.t = rayQueryGetIntersectionTEXT(query, true);
 				r_hit.instance = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(query, true));
-				r_hit.blend = ray_scene_hw_blend(r_hit.instance, ray_scene_hw_triangle(r_hit.instance, uint(rayQueryGetIntersectionGeometryIndexEXT(query, true)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true))));
+				r_hit.blend = has_blend_instances && ray_scene_hw_blend(r_hit.instance, ray_scene_hw_triangle(r_hit.instance, uint(rayQueryGetIntersectionGeometryIndexEXT(query, true)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true))));
 			}
 			RAY_SCENE_TIE_LIMIT(limit, r_hit, blend, tie_scale);
 			if (rayQueryGetIntersectionTEXT(query, false) >= limit) {
 				continue;
 			}
 #ifdef RAY_SCENE_ALPHA
-			if (!ray_scene_alpha_passes(material.flags, triangle, index, rayQueryGetIntersectionBarycentricsEXT(query, false).yx, seed, !rayQueryGetIntersectionFrontFaceEXT(query, false), p_shadow)) {
+			if (!ray_scene_alpha_passes(flags, triangle, index, rayQueryGetIntersectionBarycentricsEXT(query, false).yx, seed, !rayQueryGetIntersectionFrontFaceEXT(query, false), p_shadow)) {
 				continue;
 			}
 #endif
-			if (blend && RAY_SCENE_COVERAGE_MISSES(seed, triangle, index, material.coverage)) {
+			if (blend && RAY_SCENE_COVERAGE_MISSES(seed, triangle, index, ray_scene_materials.data[mat_idx].coverage)) {
 				continue;
 			}
 			rayQueryConfirmIntersectionEXT(query);
@@ -157,15 +159,14 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 		r_hit.posed_bary = rayQueryGetIntersectionBarycentricsEXT(query, true).yx;
 	}
 #endif
-	if (p_any || r_hit.blend || (p_skip & RAY_SCENE_MATERIAL_BLEND) != 0u || ray_scene_hw_remap.data[RAY_SCENE_HW_BLEND_INSTANCES] == 0u) {
+	if (p_any || r_hit.blend || (p_skip & RAY_SCENE_MATERIAL_BLEND) != 0u || !has_blend_instances) {
 		return true;
 	}
 
-	rayQueryEXT tie_query;
 	float tie_floor = max(r_hit.t - RAY_SCENE_TIE_ABS(r_hit.t, tie_scale), 0.0);
-	rayQueryInitializeEXT(tie_query, ray_scene_tlas, gl_RayFlagsCullOpaqueEXT, cull_mask, p_origin, tie_floor, p_direction, RAY_SCENE_TIE_REACH(r_hit.t, tie_scale));
-	while (rayQueryProceedEXT(tie_query)) {
-		uint index = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(tie_query, false));
+	rayQueryInitializeEXT(query, ray_scene_tlas, gl_RayFlagsCullOpaqueEXT, cull_mask, p_origin, tie_floor, p_direction, RAY_SCENE_TIE_REACH(r_hit.t, tie_scale));
+	while (rayQueryProceedEXT(query)) {
+		uint index = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(query, false));
 		if (!exact && RAY_SCENE_CASTER_SKIPS(ray_scene_instances.data[index].layer_mask, p_caster_mask)) {
 			continue;
 		}
@@ -174,35 +175,36 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 			continue;
 		}
 #endif
-		uint triangle = ray_scene_hw_triangle(index, uint(rayQueryGetIntersectionGeometryIndexEXT(tie_query, false)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(tie_query, false)));
-		RaySceneMaterial material = ray_scene_materials.data[ray_scene_hw_material(index, triangle)];
-		if ((material.flags & skip_mask) != 0u || (material.flags & RAY_SCENE_MATERIAL_BLEND) == 0u) {
+		uint triangle = ray_scene_hw_triangle(index, uint(rayQueryGetIntersectionGeometryIndexEXT(query, false)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, false)));
+		uint mat_idx = ray_scene_hw_material(index, triangle);
+		uint flags = ray_scene_materials.data[mat_idx].flags;
+		if ((flags & skip_mask) != 0u || (flags & RAY_SCENE_MATERIAL_BLEND) == 0u) {
 			continue;
 		}
 #ifdef RAY_SCENE_ALPHA
-		if (!ray_scene_alpha_passes(material.flags, triangle, index, rayQueryGetIntersectionBarycentricsEXT(tie_query, false).yx, seed, !rayQueryGetIntersectionFrontFaceEXT(tie_query, false), p_shadow)) {
+		if (!ray_scene_alpha_passes(flags, triangle, index, rayQueryGetIntersectionBarycentricsEXT(query, false).yx, seed, !rayQueryGetIntersectionFrontFaceEXT(query, false), p_shadow)) {
 			continue;
 		}
 #endif
-		if (RAY_SCENE_COVERAGE_MISSES(seed, triangle, index, material.coverage)) {
+		if (RAY_SCENE_COVERAGE_MISSES(seed, triangle, index, ray_scene_materials.data[mat_idx].coverage)) {
 			continue;
 		}
-		rayQueryConfirmIntersectionEXT(tie_query);
+		rayQueryConfirmIntersectionEXT(query);
 	}
-	if (rayQueryGetIntersectionTypeEXT(tie_query, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
-		r_hit.t = rayQueryGetIntersectionTEXT(tie_query, true);
-		r_hit.instance = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(tie_query, true));
-		r_hit.triangle = ray_scene_hw_triangle(r_hit.instance, uint(rayQueryGetIntersectionGeometryIndexEXT(tie_query, true)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(tie_query, true)));
-		r_hit.backface = !rayQueryGetIntersectionFrontFaceEXT(tie_query, true);
+	if (rayQueryGetIntersectionTypeEXT(query, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+		r_hit.t = rayQueryGetIntersectionTEXT(query, true);
+		r_hit.instance = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(query, true));
+		r_hit.triangle = ray_scene_hw_triangle(r_hit.instance, uint(rayQueryGetIntersectionGeometryIndexEXT(query, true)), uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, true)));
+		r_hit.backface = !rayQueryGetIntersectionFrontFaceEXT(query, true);
 		r_hit.blend = true;
 #ifdef RAY_SCENE_POSITION_FETCH
 		r_hit.posed_normal = vec3(0.0);
 		r_hit.posed_bary = vec2(0.0);
 		if ((ray_scene_instances.data[r_hit.instance].pad & RAY_SCENE_HW_POSED) != 0u) {
 			vec3 corners[3];
-			rayQueryGetIntersectionTriangleVertexPositionsEXT(tie_query, true, corners);
+			rayQueryGetIntersectionTriangleVertexPositionsEXT(query, true, corners);
 			r_hit.posed_normal = cross(corners[1] - corners[0], corners[2] - corners[0]);
-			r_hit.posed_bary = rayQueryGetIntersectionBarycentricsEXT(tie_query, true).yx;
+			r_hit.posed_bary = rayQueryGetIntersectionBarycentricsEXT(query, true).yx;
 		}
 #endif
 	}

@@ -757,8 +757,8 @@ vec3 rtgi_view_position_at(ivec2 p_pixel, float p_depth) {
 	return clip.xyz / clip.w;
 }
 
-vec3 rtgi_geometric_normal(ivec2 p_pixel, vec3 p_view_position, vec3 p_fallback, out float r_footprint) {
-	r_footprint = length(rtgi_view_position_at(p_pixel + ivec2(1, 0), texelFetch(rtgi_depth, p_pixel, 0).x) - p_view_position);
+vec3 rtgi_geometric_normal(ivec2 p_pixel, float p_depth, vec3 p_view_position, vec3 p_view_dir, vec3 p_fallback, out float r_footprint) {
+	r_footprint = length(rtgi_view_position_at(p_pixel + ivec2(1, 0), p_depth) - p_view_position);
 	ivec2 limit = rtgi.screen_size - 1;
 	vec3 best[2];
 	float best_gap[2];
@@ -772,7 +772,7 @@ vec3 rtgi_geometric_normal(ivec2 p_pixel, vec3 p_view_position, vec3 p_fallback,
 				continue;
 			}
 			vec3 delta = (rtgi_view_position_at(tap, tap_depth) - p_view_position) * float(side);
-			float gap = abs(dot(delta, normalize(p_view_position)));
+			float gap = abs(dot(delta, p_view_dir));
 			if (gap < best_gap[axis]) {
 				best_gap[axis] = gap;
 				best[axis] = delta;
@@ -828,11 +828,12 @@ void main() {
 	vec4 clip = rtgi.inv_projection * vec4(uv * 2.0 - 1.0, depth, 1.0);
 	vec3 view_position = clip.xyz / clip.w;
 	mat3 to_world = mat3(rtgi.cam_transform);
-	vec3 normal = normalize(to_world * normalize(normal_roughness.xyz * 2.0 - 1.0));
-	float view_distance = length(view_position);
 	vec3 shading_normal_view = normalize(normal_roughness.xyz * 2.0 - 1.0);
+	vec3 normal = normalize(to_world * shading_normal_view);
+	float view_distance = length(view_position);
+	vec3 view_dir = view_distance > 1e-6 ? (view_position / view_distance) : vec3(0.0, 0.0, -1.0);
 	float footprint;
-	vec3 geometric_view = rtgi_geometric_normal(pixel, view_position, shading_normal_view, footprint);
+	vec3 geometric_view = rtgi_geometric_normal(pixel, depth, view_position, view_dir, shading_normal_view, footprint);
 	vec3 offset_normal = dot(geometric_view, shading_normal_view) > 0.7 ? normalize(to_world * geometric_view) : normal;
 	vec3 world_position = to_world * view_position;
 	vec3 anchor_position = world_position + ray_scene.camera_to_anchor;
