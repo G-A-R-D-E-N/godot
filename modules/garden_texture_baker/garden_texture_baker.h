@@ -76,7 +76,11 @@ private:
 	struct BatchState {
 		Vector<GardenBaker::BakeJob> jobs;
 		Vector<GardenBaker::BakeJobResult> results;
+		GardenBaker::BakerGpuBackend::PreparedBatch gpu_prepared;
 		WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
+		WorkerThreadPool::GroupID group_id = WorkerThreadPool::INVALID_TASK_ID;
+		bool using_gpu_two_phase = false;
+		bool using_cpu_group = false;
 		bool submitted = false;
 		bool waiting = false;
 		bool completed = false;
@@ -95,6 +99,7 @@ private:
 
 	void ensure_backend_initialized() const;
 	static void _execute_batch_task(void *p_userdata);
+	static void _execute_cpu_group_item(void *p_userdata, uint32_t p_index);
 	void _run_batch_now(BatchState *p_batch);
 
 protected:

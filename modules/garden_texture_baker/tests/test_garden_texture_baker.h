@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/os/thread.h"
 #include "tests/test_macros.h"
 
 #include "modules/garden_texture_baker/baker_cpu_backend.h"
@@ -37,6 +38,7 @@
 #include "modules/garden_texture_baker/baker_cpu_bc_internal.h"
 #include "modules/garden_texture_baker/baker_cpu_fft.h"
 #include "modules/garden_texture_baker/baker_cpu_mip.h"
+#include "modules/garden_texture_baker/baker_gpu_backend.h"
 #include "modules/garden_texture_baker/garden_texture_baker.h"
 
 #include <cmath>
@@ -431,6 +433,442 @@ TEST_CASE("[GardenTextureBaker] Toksvig specular AA preserves normal variance ac
 	GardenBaker::apply_toksvig_specular_aa(rough_pyr, normals, 4, 4);
 	CHECK(rough_pyr.levels[1].rgba[1] > 0.1f);
 	CHECK(rough_pyr.levels[2].rgba[1] > 0.1f);
+}
+
+TEST_CASE("[GardenTextureBaker] assemble_pack_mip0 fast-path matches generic path") {
+	constexpr int w = 8;
+	constexpr int h = 8;
+	Vector<uint8_t> rgba;
+	rgba.resize(w * h * 4);
+	for (int y = 0; y < h; y++) {
+		for (int x = 0; x < w; x++) {
+			const int i = (y * w + x) * 4;
+			rgba.write[i + 0] = static_cast<uint8_t>((x * 33 + y * 7) & 255);
+			rgba.write[i + 1] = static_cast<uint8_t>((y * 31 + x * 11) & 255);
+			rgba.write[i + 2] = static_cast<uint8_t>((255 - x * 25 + y * 5) & 255);
+			rgba.write[i + 3] = static_cast<uint8_t>((x == 0 && y == 0) ? 0 : (64 + ((x + y) * 13) % 192));
+		}
+	}
+
+	const uint32_t modes[3] = {
+		GardenBaker::MIP_FLAG_NONE,
+		GardenBaker::MIP_FLAG_SRGB,
+		GardenBaker::MIP_FLAG_NORMAL,
+	};
+	for (int m = 0; m < 3; m++) {
+		GardenBaker::PackTextureJob fast_job;
+		fast_job.out_width = w;
+		fast_job.out_height = h;
+		fast_job.format = GardenBaker::FORMAT_RGBA8;
+		fast_job.mip_flags = modes[m];
+		fast_job.channel_sources.push_back(rgba);
+		for (int c = 0; c < 4; c++) {
+			fast_job.channels[c] = { 0, w, h, GardenBaker::SRC_FMT_RGBA8, c, 0 };
+		}
+
+		// Force generic path by using src_idx == 1 for the same pixel data.
+		GardenBaker::PackTextureJob generic_job = fast_job;
+		generic_job.channel_sources.push_back(rgba);
+		for (int c = 0; c < 4; c++) {
+			generic_job.channels[c].src_idx = 1;
+		}
+
+		GardenBaker::MipLevelRGBAF fast_mip0;
+		GardenBaker::MipLevelRGBAF generic_mip0;
+		GardenBaker::assemble_pack_mip0(fast_job, fast_mip0);
+		GardenBaker::assemble_pack_mip0(generic_job, generic_mip0);
+		REQUIRE(fast_mip0.rgba.size() == generic_mip0.rgba.size());
+		for (int i = 0; i < fast_mip0.rgba.size(); i++) {
+			CHECK(fast_mip0.rgba[i] == doctest::Approx(generic_mip0.rgba[i]).epsilon(1e-6));
+		}
+	}
+}
+
+TEST_CASE("[GardenTextureBaker] RGTC O(1) projection quantization matches exhaustive 8-way palette") {
+	auto eval_exhaustive = [](const float p_vals[16], uint32_t p_e0, uint32_t p_e1, uint32_t r_idx[16]) -> float {
+		float pal[8];
+		pal[0] = static_cast<float>(p_e0);
+		pal[1] = static_cast<float>(p_e1);
+		for (int i = 1; i <= 6; i++) {
+			pal[i + 1] = ((7.0f - static_cast<float>(i)) * pal[0] + static_cast<float>(i) * pal[1]) / 7.0f;
+		}
+		float sse = 0.0f;
+		for (int i = 0; i < 16; i++) {
+			float best_d = 1e30f;
+			uint32_t best_k = 0u;
+			for (uint32_t k = 0u; k < 8u; k++) {
+				const float d = p_vals[i] - pal[k];
+				if (d * d < best_d) {
+					best_d = d * d;
+					best_k = k;
+				}
+			}
+			r_idx[i] = best_k;
+			sse += best_d;
+		}
+		return sse;
+	};
+
+	auto eval_o1 = [](const float p_vals[16], uint32_t p_e0, uint32_t p_e1, uint32_t r_idx[16]) -> float {
+		const float f0 = static_cast<float>(p_e0);
+		const float f1 = static_cast<float>(p_e1);
+		const float inv_span = 7.0f / (f0 - f1);
+		float sse = 0.0f;
+		for (int i = 0; i < 16; i++) {
+			const float qf = std::max(0.0f, std::min(7.0f, std::floor((f0 - p_vals[i]) * inv_span + 0.5f)));
+			const float p = ((7.0f - qf) * f0 + qf * f1) / 7.0f;
+			const float d = p_vals[i] - p;
+			sse += d * d;
+			const uint32_t q = static_cast<uint32_t>(qf);
+			r_idx[i] = (q == 0u) ? 0u : ((q == 7u) ? 1u : (q + 1u));
+		}
+		return sse;
+	};
+
+	const uint32_t pairs[][2] = {
+		{ 255u, 0u },
+		{ 1u, 0u },
+		{ 255u, 254u },
+		{ 200u, 50u },
+		{ 130u, 120u },
+	};
+	float test_blocks[3][16];
+	for (int i = 0; i < 16; i++) {
+		test_blocks[0][i] = static_cast<float>(i * 17); // 0..255 exact boundaries
+		test_blocks[1][i] = 45.0f + static_cast<float>(i) * 10.3f; // interior + overshoot
+		test_blocks[2][i] = (i & 1) ? 0.0f : 255.0f; // extremes
+	}
+
+	for (int b = 0; b < 3; b++) {
+		for (int p = 0; p < 5; p++) {
+			uint32_t idx_ref[16] = {};
+			uint32_t idx_fast[16] = {};
+			const float sse_ref = eval_exhaustive(test_blocks[b], pairs[p][0], pairs[p][1], idx_ref);
+			const float sse_fast = eval_o1(test_blocks[b], pairs[p][0], pairs[p][1], idx_fast);
+			CHECK(sse_fast == doctest::Approx(sse_ref).epsilon(1e-3));
+			// Compare reconstructed palette values (handles exact midpoint tie-breaking).
+			for (int i = 0; i < 16; i++) {
+				const float f0 = static_cast<float>(pairs[p][0]);
+				const float f1 = static_cast<float>(pairs[p][1]);
+				auto decode_pal = [&](uint32_t k) -> float {
+					if (k == 0u) {
+						return f0;
+					}
+					if (k == 1u) {
+						return f1;
+					}
+					return ((7.0f - static_cast<float>(k - 1u)) * f0 + static_cast<float>(k - 1u) * f1) / 7.0f;
+				};
+				const float err_ref = std::abs(test_blocks[b][i] - decode_pal(idx_ref[i]));
+				const float err_fast = std::abs(test_blocks[b][i] - decode_pal(idx_fast[i]));
+				CHECK(err_fast == doctest::Approx(err_ref).epsilon(1e-4));
+			}
+		}
+	}
+}
+
+TEST_CASE("[GardenTextureBaker] NormalToHeight threshold early-out and generate_mipmaps") {
+	GardenBaker::BakerCpuBackend cpu;
+
+	// Build a flat normal map (scale == 0 -> relief_texels == 0) and a sinusoidal normal map.
+	Vector<uint8_t> flat_normals;
+	Vector<uint8_t> wave_normals;
+	flat_normals.resize(16 * 16 * 4);
+	wave_normals.resize(16 * 16 * 4);
+	const double two_pi = 6.28318530717958647692;
+	for (int y = 0; y < 16; y++) {
+		for (int x = 0; x < 16; x++) {
+			const int i = (y * 16 + x) * 4;
+			flat_normals.write[i + 0] = 128;
+			flat_normals.write[i + 1] = 128;
+			flat_normals.write[i + 2] = 255;
+			flat_normals.write[i + 3] = 255;
+
+			const double dx = 0.35 * std::cos(two_pi * x / 16.0);
+			const double dy = 0.35 * std::cos(two_pi * y / 16.0);
+			const double inv_len = 1.0 / std::sqrt(dx * dx + dy * dy + 1.0);
+			wave_normals.write[i + 0] = GardenBaker::quantize_unorm8(static_cast<float>(-dx * inv_len * 0.5 + 0.5));
+			wave_normals.write[i + 1] = GardenBaker::quantize_unorm8(static_cast<float>(-dy * inv_len * 0.5 + 0.5));
+			wave_normals.write[i + 2] = 255;
+			wave_normals.write[i + 3] = 255;
+		}
+	}
+
+	// 1) min_relief_texels early-out skips BC4 encoding on flat map while keeping metadata.
+	Vector<GardenBaker::BakeJob> jobs;
+	{
+		GardenBaker::BakeJob j;
+		j.job_id = 0;
+		j.kind = GardenBaker::JOB_NORMAL_TO_HEIGHT;
+		j.normal_height.normal_pixels = flat_normals;
+		j.normal_height.width = 16;
+		j.normal_height.height = 16;
+		j.normal_height.max_side = 16;
+		j.normal_height.output_format = GardenBaker::FORMAT_BC4;
+		j.normal_height.min_relief_texels = 0.25f;
+		j.normal_height.generate_mipmaps = true;
+		jobs.push_back(j);
+	}
+	// 2) max_slope_residual early-out skips encoding on noisy non-integrable curl map.
+	{
+		Vector<uint8_t> curl_normals;
+		curl_normals.resize(16 * 16 * 4);
+		for (int y = 0; y < 16; y++) {
+			for (int x = 0; x < 16; x++) {
+				const int i = (y * 16 + x) * 4;
+				// Pure rotational (divergence-free) slope field has maximal curl residual.
+				const double nx = 0.4 * std::sin(two_pi * y / 16.0);
+				const double ny = -0.4 * std::sin(two_pi * x / 16.0);
+				curl_normals.write[i + 0] = GardenBaker::quantize_unorm8(static_cast<float>(nx * 0.5 + 0.5));
+				curl_normals.write[i + 1] = GardenBaker::quantize_unorm8(static_cast<float>(ny * 0.5 + 0.5));
+				curl_normals.write[i + 2] = 255;
+				curl_normals.write[i + 3] = 255;
+			}
+		}
+		GardenBaker::BakeJob j;
+		j.job_id = 1;
+		j.kind = GardenBaker::JOB_NORMAL_TO_HEIGHT;
+		j.normal_height.normal_pixels = curl_normals;
+		j.normal_height.width = 16;
+		j.normal_height.height = 16;
+		j.normal_height.max_side = 16;
+		j.normal_height.green_down = false;
+		j.normal_height.output_format = GardenBaker::FORMAT_BC4;
+		j.normal_height.max_slope_residual = 0.5f;
+		jobs.push_back(j);
+	}
+	// 3) generate_mipmaps = true for FORMAT_BC4 produces full 5-mip chain (184 bytes).
+	{
+		GardenBaker::BakeJob j;
+		j.job_id = 2;
+		j.kind = GardenBaker::JOB_NORMAL_TO_HEIGHT;
+		j.normal_height.normal_pixels = wave_normals;
+		j.normal_height.width = 16;
+		j.normal_height.height = 16;
+		j.normal_height.max_side = 16;
+		j.normal_height.green_down = false;
+		j.normal_height.output_format = GardenBaker::FORMAT_BC4;
+		j.normal_height.max_slope_residual = 0.6f;
+		j.normal_height.min_relief_texels = 0.1f;
+		j.normal_height.generate_mipmaps = true;
+		jobs.push_back(j);
+	}
+	// 4) generate_mipmaps = true for FORMAT_R16 produces full 5-mip chain (682 bytes).
+	{
+		GardenBaker::BakeJob j = jobs[2];
+		j.job_id = 3;
+		j.normal_height.output_format = GardenBaker::FORMAT_R16;
+		jobs.push_back(j);
+	}
+
+	Vector<GardenBaker::BakeJobResult> results;
+	CHECK(cpu.execute_batch(jobs, results) == OK);
+	REQUIRE(results.size() == 4);
+
+	CHECK(results[0].data.is_empty());
+	CHECK(results[0].width == 16);
+	CHECK(results[0].height == 16);
+	CHECK(results[0].scale == doctest::Approx(0.0f).epsilon(1e-4));
+
+	CHECK(results[1].data.is_empty());
+	CHECK(results[1].slope_residual > 0.5f);
+
+	CHECK(results[2].mip_count == 5);
+	CHECK(results[2].data.size() == (16 + 4 + 1 + 1 + 1) * 8);
+	CHECK(results[2].scale > 0.01f);
+
+	CHECK(results[3].mip_count == 5);
+	CHECK(results[3].data.size() == (256 + 64 + 16 + 4 + 1) * 2);
+
+	// Verify Dictionary spec API forwards the new optional keys.
+	GardenTextureBaker baker;
+	const int64_t bid = baker.begin_batch();
+	Dictionary spec;
+	spec["normal_pixels"] = flat_normals;
+	spec["width"] = 16;
+	spec["height"] = 16;
+	spec["max_side"] = 16;
+	spec["output_format"] = GardenTextureBaker::FORMAT_BC4;
+	spec["min_relief_texels"] = 0.25f;
+	spec["generate_mipmaps"] = true;
+	CHECK(baker.enqueue_normal_to_height(bid, spec) == 0);
+	CHECK(baker.submit_batch(bid) == OK);
+	const Array out = baker.wait_batch(bid);
+	REQUIRE(out.size() == 1);
+	const Dictionary res0 = out[0];
+	const PackedByteArray d0 = res0["data"];
+	CHECK(d0.is_empty());
+	CHECK(int(res0["mip_count"]) == 5);
+}
+
+TEST_CASE("[GardenTextureBaker] Multi-job wave batching, GPU alpha-weighted parity, and concurrent mixed batches") {
+	// Helper to build a patterned RGBA8 image with alpha-transparent regions for alpha-weighted testing.
+	auto make_rgba_pattern = [](int p_w, int p_h, bool p_with_transparent_holes) -> Vector<uint8_t> {
+		Vector<uint8_t> buf;
+		buf.resize(p_w * p_h * 4);
+		for (int y = 0; y < p_h; y++) {
+			for (int x = 0; x < p_w; x++) {
+				const int i = (y * p_w + x) * 4;
+				const bool hole = p_with_transparent_holes && ((x & 1) == 0 && (y & 1) == 0);
+				if (hole) {
+					buf.write[i + 0] = 0;
+					buf.write[i + 1] = 0;
+					buf.write[i + 2] = 0;
+					buf.write[i + 3] = 0;
+				} else {
+					buf.write[i + 0] = static_cast<uint8_t>(180 + ((x * 7) % 70));
+					buf.write[i + 1] = static_cast<uint8_t>(40 + ((y * 9) % 80));
+					buf.write[i + 2] = static_cast<uint8_t>(30 + (((x + y) * 5) % 60));
+					buf.write[i + 3] = 255;
+				}
+			}
+		}
+		return buf;
+	};
+
+	auto make_pack_job = [&](int32_t p_id, int p_w, int p_h, GardenBaker::BakeFormat p_fmt, uint32_t p_flags, float p_rdo, bool p_holes) {
+		GardenBaker::BakeJob j;
+		j.job_id = p_id;
+		j.kind = GardenBaker::JOB_PACK_TEXTURE;
+		j.pack.out_width = p_w;
+		j.pack.out_height = p_h;
+		j.pack.format = p_fmt;
+		j.pack.mip_flags = p_flags;
+		j.pack.rdo_lambda = p_rdo;
+		j.pack.channel_sources.push_back(make_rgba_pattern(p_w, p_h, p_holes));
+		for (int c = 0; c < 4; c++) {
+			j.pack.channels[c] = { 0, p_w, p_h, GardenBaker::SRC_FMT_RGBA8, c, 0 };
+		}
+		return j;
+	};
+
+	Vector<GardenBaker::BakeJob> wave_jobs;
+	wave_jobs.push_back(make_pack_job(0, 16, 16, GardenBaker::FORMAT_BC1, GardenBaker::MIP_FLAG_SRGB, 0.0f, false));
+	wave_jobs.push_back(make_pack_job(1, 8, 8, GardenBaker::FORMAT_BC3, GardenBaker::MIP_FLAG_SRGB | GardenBaker::MIP_FLAG_ALPHA_WEIGHTED, 0.0f, true));
+	wave_jobs.push_back(make_pack_job(2, 16, 16, GardenBaker::FORMAT_BC4, GardenBaker::MIP_FLAG_NONE, 0.0f, false));
+	wave_jobs.push_back(make_pack_job(3, 8, 8, GardenBaker::FORMAT_BC5, GardenBaker::MIP_FLAG_NORMAL, 0.0f, false));
+	wave_jobs.push_back(make_pack_job(4, 8, 8, GardenBaker::FORMAT_BC7, GardenBaker::MIP_FLAG_SRGB | GardenBaker::MIP_FLAG_ALPHA_WEIGHTED, 0.0f, true));
+	wave_jobs.push_back(make_pack_job(5, 8, 8, GardenBaker::FORMAT_BC7, GardenBaker::MIP_FLAG_SRGB, 0.35f, false));
+	{
+		GardenBaker::BakeJob lm;
+		lm.job_id = 6;
+		lm.kind = GardenBaker::JOB_LINEAR_MIPS_TAIL;
+		lm.linear_mips.width = 8;
+		lm.linear_mips.height = 8;
+		lm.linear_mips.mip_count = 4;
+		lm.linear_mips.format = GardenBaker::FORMAT_BC1;
+		lm.linear_mips.rgba8_mip_chain = make_rgba_pattern(8, 8, false);
+		wave_jobs.push_back(lm);
+	}
+	{
+		GardenBaker::BakeJob nh;
+		nh.job_id = 7;
+		nh.kind = GardenBaker::JOB_NORMAL_TO_HEIGHT;
+		nh.normal_height.width = 8;
+		nh.normal_height.height = 8;
+		nh.normal_height.max_side = 8;
+		nh.normal_height.output_format = GardenBaker::FORMAT_BC4;
+		nh.normal_height.generate_mipmaps = true;
+		nh.normal_height.normal_pixels.resize(8 * 8 * 4);
+		for (int i = 0; i < 64; i++) {
+			nh.normal_height.normal_pixels.write[i * 4 + 0] = static_cast<uint8_t>(110 + (i % 32));
+			nh.normal_height.normal_pixels.write[i * 4 + 1] = 128;
+			nh.normal_height.normal_pixels.write[i * 4 + 2] = 255;
+			nh.normal_height.normal_pixels.write[i * 4 + 3] = 255;
+		}
+		wave_jobs.push_back(nh);
+	}
+
+	GardenBaker::BakerCpuBackend cpu;
+	Vector<GardenBaker::BakeJobResult> cpu_res;
+	CHECK(cpu.execute_batch(wave_jobs, cpu_res) == OK);
+	REQUIRE(cpu_res.size() == wave_jobs.size());
+
+	// Verify GPU wave batching & parity if Vulkan compute is available on this host.
+	GardenBaker::BakerGpuBackend gpu;
+	GardenBaker::IBakerBackend *shared_backend = &cpu;
+	if (gpu.initialize()) {
+		shared_backend = &gpu;
+		Vector<GardenBaker::BakeJobResult> gpu_res;
+		CHECK(gpu.execute_batch(wave_jobs, gpu_res) == OK);
+		REQUIRE(gpu_res.size() == cpu_res.size());
+
+		for (int i = 0; i < wave_jobs.size(); i++) {
+			CHECK(gpu_res[i].job_id == cpu_res[i].job_id);
+			CHECK(gpu_res[i].width == cpu_res[i].width);
+			CHECK(gpu_res[i].height == cpu_res[i].height);
+			CHECK(gpu_res[i].mip_count == cpu_res[i].mip_count);
+			CHECK(gpu_res[i].data.size() == cpu_res[i].data.size());
+		}
+
+		// Verify GPU MIP_FLAG_ALPHA_WEIGHTED + top-down dilation parity on BC3 mip 0 and mip 1 (job 1).
+		uint8_t cpu_bc3_m0[64], gpu_bc3_m0[64];
+		GardenBaker::decode_bc3_block(cpu_res[1].data.ptr(), cpu_bc3_m0);
+		GardenBaker::decode_bc3_block(gpu_res[1].data.ptr(), gpu_bc3_m0);
+		double mse_aw_m0 = 0.0;
+		for (int k = 0; k < 64; k++) {
+			const double d = static_cast<double>(cpu_bc3_m0[k]) - static_cast<double>(gpu_bc3_m0[k]);
+			mse_aw_m0 += d * d;
+		}
+		mse_aw_m0 /= 64.0;
+		CHECK(mse_aw_m0 < 64.0);
+		// Transparent pixel (0,0) must have dilated red RGB (>140), not black.
+		CHECK(gpu_bc3_m0[0] > 140);
+
+		// Verify GPU RGTC (BC4 job 2) O(1) projection parity against CPU reference.
+		uint8_t cpu_bc4[16], gpu_bc4[16];
+		GardenBaker::decode_bc4_block(cpu_res[2].data.ptr(), cpu_bc4);
+		GardenBaker::decode_bc4_block(gpu_res[2].data.ptr(), gpu_bc4);
+		double mse_bc4 = 0.0;
+		for (int k = 0; k < 16; k++) {
+			const double d = static_cast<double>(cpu_bc4[k]) - static_cast<double>(gpu_bc4[k]);
+			mse_bc4 += d * d;
+		}
+		mse_bc4 /= 16.0;
+		CHECK(mse_bc4 < 25.0);
+
+		// Second wave reuses the persistent arena (and survives dynamic budget adjustment).
+		gpu.set_vram_budget_mb(256);
+		Vector<GardenBaker::BakeJobResult> gpu_res2;
+		CHECK(gpu.execute_batch(wave_jobs, gpu_res2) == OK);
+		REQUIRE(gpu_res2.size() == cpu_res.size());
+		CHECK(gpu_res2[4].data == gpu_res[4].data);
+	}
+
+#ifdef THREADS_ENABLED
+	// Concurrent execute_batch from multiple threads with mixed GPU + JOB_NORMAL_TO_HEIGHT jobs.
+	struct WorkerCtx {
+		GardenBaker::IBakerBackend *backend = nullptr;
+		const Vector<GardenBaker::BakeJob> *jobs = nullptr;
+		Vector<GardenBaker::BakeJobResult> results;
+		Error status = ERR_UNCONFIGURED;
+	};
+	constexpr int kThreads = 4;
+	WorkerCtx ctxs[kThreads];
+	Thread threads[kThreads];
+	Thread::Callback worker_fn = [](void *p_ud) {
+		WorkerCtx *c = static_cast<WorkerCtx *>(p_ud);
+		c->status = c->backend->execute_batch(*c->jobs, c->results);
+	};
+	for (int t = 0; t < kThreads; t++) {
+		ctxs[t].backend = shared_backend;
+		ctxs[t].jobs = &wave_jobs;
+		threads[t].start(worker_fn, &ctxs[t]);
+	}
+	for (int t = 0; t < kThreads; t++) {
+		threads[t].wait_to_finish();
+		CHECK(ctxs[t].status == OK);
+		REQUIRE(ctxs[t].results.size() == wave_jobs.size());
+		for (int i = 0; i < wave_jobs.size(); i++) {
+			CHECK(ctxs[t].results[i].job_id == cpu_res[i].job_id);
+			CHECK(ctxs[t].results[i].data.size() == cpu_res[i].data.size());
+		}
+	}
+#else
+	(void)shared_backend;
+#endif
+
+	gpu.shutdown();
 }
 
 } // namespace TestGardenTextureBaker

@@ -31,6 +31,7 @@
 #include "baker_cpu_mip.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 
@@ -40,6 +41,28 @@ namespace {
 
 inline float clamp01(float p_v) {
 	return p_v < 0.0f ? 0.0f : (p_v > 1.0f ? 1.0f : p_v);
+}
+
+const float *get_unorm8_lut() {
+	static const std::array<float, 256> lut = []() {
+		std::array<float, 256> t{};
+		for (int i = 0; i < 256; i++) {
+			t[i] = static_cast<float>(i) / 255.0f;
+		}
+		return t;
+	}();
+	return lut.data();
+}
+
+const float *get_srgb_u8_to_linear_lut() {
+	static const std::array<float, 256> lut = []() {
+		std::array<float, 256> t{};
+		for (int i = 0; i < 256; i++) {
+			t[i] = srgb_to_linear(static_cast<float>(i) / 255.0f);
+		}
+		return t;
+	}();
+	return lut.data();
 }
 
 struct SourceView {
@@ -352,6 +375,58 @@ void assemble_pack_mip0(const PackTextureJob &p_job, MipLevelRGBAF &r_mip0) {
 	const bool is_srgb = (p_job.mip_flags & MIP_FLAG_SRGB) != 0;
 	const bool is_normal = (p_job.mip_flags & MIP_FLAG_NORMAL) != 0;
 
+	// Fast path: single RGBA8 source matching output dimensions, identity channel order (0,1,2,3), no invert.
+	bool can_fast_rgba8 = !p_job.channel_sources.is_empty() && int64_t(p_job.channel_sources[0].size()) >= texels * 4;
+	for (int c = 0; c < 4 && can_fast_rgba8; c++) {
+		const ChannelDesc &desc = p_job.channels[c];
+		if (desc.src_idx != 0 || desc.width != w || desc.height != h ||
+				desc.format != SRC_FMT_RGBA8 || desc.channel != c || desc.invert != 0) {
+			can_fast_rgba8 = false;
+		}
+	}
+	if (can_fast_rgba8) {
+		const uint8_t *src = p_job.channel_sources[0].ptr();
+		const float *unorm_lut = get_unorm8_lut();
+		if (is_normal) {
+			for (int64_t i = 0; i < texels; i++) {
+				const int64_t o = i * 4;
+				const float nx = unorm_lut[src[o + 0]] * 2.0f - 1.0f;
+				const float ny = unorm_lut[src[o + 1]] * 2.0f - 1.0f;
+				const float nz_sq = std::max(0.0f, 1.0f - nx * nx - ny * ny);
+				const float nz = std::sqrt(nz_sq);
+				const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+				if (len > 1e-6f) {
+					dst[o + 0] = nx / len;
+					dst[o + 1] = ny / len;
+					dst[o + 2] = nz / len;
+				} else {
+					dst[o + 0] = 0.0f;
+					dst[o + 1] = 0.0f;
+					dst[o + 2] = 1.0f;
+				}
+				dst[o + 3] = unorm_lut[src[o + 3]];
+			}
+		} else if (is_srgb) {
+			const float *srgb_lut = get_srgb_u8_to_linear_lut();
+			for (int64_t i = 0; i < texels; i++) {
+				const int64_t o = i * 4;
+				dst[o + 0] = srgb_lut[src[o + 0]];
+				dst[o + 1] = srgb_lut[src[o + 1]];
+				dst[o + 2] = srgb_lut[src[o + 2]];
+				dst[o + 3] = unorm_lut[src[o + 3]];
+			}
+		} else {
+			for (int64_t i = 0; i < texels; i++) {
+				const int64_t o = i * 4;
+				dst[o + 0] = unorm_lut[src[o + 0]];
+				dst[o + 1] = unorm_lut[src[o + 1]];
+				dst[o + 2] = unorm_lut[src[o + 2]];
+				dst[o + 3] = unorm_lut[src[o + 3]];
+			}
+		}
+		return;
+	}
+
 	for (int y = 0; y < h; y++) {
 		for (int x = 0; x < w; x++) {
 			float ch_val[4];
@@ -542,6 +617,8 @@ void rebuild_linear_mips_tail_rgba8(const LinearMipsTailJob &p_job, Vector<Vecto
 	uint8_t *m0_out = r_mip_rgba8.write[0].ptrw();
 	float *m0_lin = mip0.rgba.ptrw();
 
+	const float *srgb_lut = get_srgb_u8_to_linear_lut();
+	const float *unorm_lut = get_unorm8_lut();
 	for (int i = 0; i < w0 * h0; i++) {
 		const int off = i * 4;
 		const uint8_t r = (off + 0 < chain_size) ? chain[off + 0] : 0;
@@ -552,10 +629,10 @@ void rebuild_linear_mips_tail_rgba8(const LinearMipsTailJob &p_job, Vector<Vecto
 		m0_out[off + 1] = g;
 		m0_out[off + 2] = b;
 		m0_out[off + 3] = a;
-		m0_lin[off + 0] = srgb_to_linear(static_cast<float>(r) / 255.0f);
-		m0_lin[off + 1] = srgb_to_linear(static_cast<float>(g) / 255.0f);
-		m0_lin[off + 2] = srgb_to_linear(static_cast<float>(b) / 255.0f);
-		m0_lin[off + 3] = static_cast<float>(a) / 255.0f;
+		m0_lin[off + 0] = srgb_lut[r];
+		m0_lin[off + 1] = srgb_lut[g];
+		m0_lin[off + 2] = srgb_lut[b];
+		m0_lin[off + 3] = unorm_lut[a];
 	}
 
 	MipPyramid pyr;

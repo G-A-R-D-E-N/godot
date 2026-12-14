@@ -18,8 +18,8 @@ layout(push_constant, std430) uniform Params {
 	uint dst_h;
 	uint flags;
 	uint channel_map;
-	uint pad0;
-	uint pad1;
+	uint src_offset_u32;
+	uint dst_offset_u32;
 	float alpha_thresh;
 	float var_scale;
 	float max_var;
@@ -42,8 +42,8 @@ void main() {
 		return;
 	}
 
-	uint idx = gid.y * params.dst_w + gid.x;
-	vec4 c = src_rgba[idx];
+	uint local_idx = gid.y * params.dst_w + gid.x;
+	vec4 c = src_rgba[params.src_offset_u32 + local_idx];
 	vec4 out_v;
 	if ((params.flags & 2u) != 0u) {
 		out_v = vec4(c.rgb * 0.5 + 0.5, c.a);
@@ -52,5 +52,5 @@ void main() {
 	} else {
 		out_v = c;
 	}
-	dst_rgba8[idx] = pack_u8(out_v);
+	dst_rgba8[params.dst_offset_u32 + local_idx] = pack_u8(out_v);
 }

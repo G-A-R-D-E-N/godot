@@ -89,12 +89,58 @@ void run_normal_to_height_job(const NormalToHeightJob &p_job, BakeJobResult &r_r
 	NormalHeightSolveOutput solve;
 	solve_normal_to_height_cpu(p_job, solve);
 
+	const bool gen_mips = p_job.generate_mipmaps &&
+			(p_job.output_format == FORMAT_BC4 || p_job.output_format == FORMAT_R16);
 	r_res.width = solve.width;
 	r_res.height = solve.height;
-	r_res.mip_count = 1;
+	r_res.mip_count = gen_mips ? compute_mip_count(solve.width, solve.height) : 1;
 	r_res.scale = solve.scale;
 	r_res.reference_offset = solve.reference_offset;
 	r_res.slope_residual = solve.slope_residual;
+	r_res.data.clear();
+
+	const double relief_texels = static_cast<double>(solve.scale) * static_cast<double>(std::max(solve.width, solve.height));
+	if ((p_job.max_slope_residual > 0.0f && solve.slope_residual > p_job.max_slope_residual) ||
+			(p_job.min_relief_texels > 0.0f && relief_texels < static_cast<double>(p_job.min_relief_texels))) {
+		return;
+	}
+
+	if (gen_mips) {
+		int mw = solve.width;
+		int mh = solve.height;
+		Vector<float> cur = solve.normalized_heights;
+		const int mip_count = r_res.mip_count;
+		for (int k = 0; k < mip_count; k++) {
+			Vector<uint8_t> encoded;
+			if (p_job.output_format == FORMAT_BC4) {
+				encode_bc4_from_float(cur.ptr(), mw, mh, p_job.rdo_lambda, encoded);
+			} else {
+				encode_heights_to_r16(cur, encoded);
+			}
+			append_bytes(r_res.data, encoded);
+			if (k + 1 < mip_count) {
+				const int nw = std::max(1, mw >> 1);
+				const int nh = std::max(1, mh >> 1);
+				Vector<float> next;
+				next.resize(nw * nh);
+				const float *src = cur.ptr();
+				float *dst = next.ptrw();
+				for (int y = 0; y < nh; y++) {
+					const int sy0 = std::min(mh - 1, y * 2);
+					const int sy1 = std::min(mh - 1, y * 2 + 1);
+					for (int x = 0; x < nw; x++) {
+						const int sx0 = std::min(mw - 1, x * 2);
+						const int sx1 = std::min(mw - 1, x * 2 + 1);
+						dst[y * nw + x] = 0.25f * (src[sy0 * mw + sx0] + src[sy0 * mw + sx1] + src[sy1 * mw + sx0] + src[sy1 * mw + sx1]);
+					}
+				}
+				cur = next;
+				mw = nw;
+				mh = nh;
+			}
+		}
+		return;
+	}
 
 	switch (p_job.output_format) {
 		case FORMAT_R32F:
