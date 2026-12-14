@@ -1119,18 +1119,6 @@ static RID _param_texture(const Variant &p_value) {
 	return p_value.get_type() == Variant::RID ? RID(p_value) : RID();
 }
 
-void RayScene::_warn_albedo_fallback(RID p_material, RID p_texture, RID p_mesh, uint32_t p_surface) {
-	if (albedo_fallback_warned.has(p_material)) {
-		return;
-	}
-	albedo_fallback_warned.insert(p_material);
-	WARN_PRINT(vformat("Ray scene: a material without gi_albedo takes the texture-mean albedo fallback (mesh \"%s\", surface %d, texture \"%s\").", MeshStorage::get_singleton()->mesh_get_path(p_mesh), p_surface, TextureStorage::get_singleton()->texture_get_path(p_texture)));
-}
-
-bool RayScene::emission_has_value(const Color &p_emission) {
-	return p_emission.r > 0.0f || p_emission.g > 0.0f || p_emission.b > 0.0f;
-}
-
 static bool _material_chain_casts_shadows(MaterialStorage *p_storage, RID p_material) {
 	return RayScene::material_chain_casts_shadows(
 			p_material,
@@ -1146,6 +1134,7 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 	r_material.albedo[0] = r_material.albedo[1] = r_material.albedo[2] = 0.48f;
 	r_material.emission_uv_scale[0] = 1.0f;
 	r_material.emission_uv_scale[1] = 1.0f;
+	r_material.pbr_packed = pack_material_pbr(0.7f, 0.0f, 0.04f);
 	r_alpha_threshold = -1.0f;
 	r_cull = uint32_t(RSE::CULL_MODE_DISABLED);
 	if (p_material.is_null()) {
@@ -1195,6 +1184,8 @@ void RayScene::_material_entry(RID p_material, RID p_mesh, uint32_t p_surface, M
 	} else {
 		albedo_sources[ALBEDO_DEFAULT]++;
 	}
+
+	r_material.pbr_packed = pack_declared_material_pbr(p_material);
 
 	const Variant gi_value = material_storage->material_get_param(p_material, SNAME("gi_emission"));
 	Color gi_emission;
@@ -2849,7 +2840,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	scene_data.sharc_capacity = sharc_cache.get_active_capacity();
 	scene_data.sharc_voxel_size = sharc_cache.get_config().voxel_size;
 	scene_data.sharc_frame = sharc_frame_index;
-	scene_data.sharc_pad = 0;
+	scene_data.pbr_secondary_hits = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ray_scene/pbr_secondary_hits") ? 1u : 0u;
 	if (scene_data_buffer.is_null()) {
 		scene_data_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(SceneData));
 		RD::get_singleton()->set_resource_name(scene_data_buffer, "Ray Scene Data");

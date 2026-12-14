@@ -72,8 +72,34 @@ struct RaySceneMaterial {
 	float emission_texel_scale;
 	uint emission_flags;
 	float emission_mean_luminance;
-	float pad;
+	uint pbr_packed;
 };
+
+void ray_scene_material_pbr(RaySceneMaterial p_mat, out float r_roughness, out float r_metallic, out float r_f0) {
+	if ((p_mat.pbr_packed & (1u << 24u)) == 0u) {
+		r_roughness = 0.7;
+		r_metallic = 0.0;
+		r_f0 = 0.04;
+		return;
+	}
+	r_roughness = float(p_mat.pbr_packed & 0xFFu) * (1.0 / 255.0);
+	r_metallic = float((p_mat.pbr_packed >> 8u) & 0xFFu) * (1.0 / 255.0);
+	r_f0 = float((p_mat.pbr_packed >> 16u) & 0xFFu) * (0.25 / 255.0);
+}
+
+vec3 ray_scene_eval_pbr_secondary(RaySceneMaterial p_mat, vec3 p_normal, vec3 p_view_dir, vec3 p_direct_irr, vec3 p_bounce_irr) {
+	float roughness, metallic, f0_s;
+	ray_scene_material_pbr(p_mat, roughness, metallic, f0_s);
+	float ndv = clamp(dot(p_normal, p_view_dir), 0.0, 1.0);
+	vec3 f0 = mix(vec3(f0_s), p_mat.albedo, metallic);
+	float om = 1.0 - ndv;
+	float om2 = om * om;
+	vec3 fresnel = f0 + (vec3(1.0) - f0) * (om2 * om2 * om) * (1.0 - roughness * 0.5);
+	vec3 kd = (vec3(1.0) - fresnel) * (1.0 - metallic);
+	vec3 diff_term = p_mat.albedo * kd * (p_direct_irr + p_bounce_irr);
+	vec3 spec_term = fresnel * mix(0.35, 1.0, 1.0 - roughness) * (p_direct_irr * 0.25 + p_bounce_irr);
+	return max(diff_term + spec_term, vec3(0.0));
+}
 
 #define RAY_SCENE_EMISSION_TEXTURE_RANGES 1
 
@@ -171,7 +197,7 @@ layout(set = RAY_SCENE_SET, binding = 6, std140) uniform RaySceneData {
 	uint sharc_capacity;
 	float sharc_voxel_size;
 	uint sharc_frame;
-	uint sharc_pad;
+	uint pbr_secondary_hits;
 }
 ray_scene;
 
