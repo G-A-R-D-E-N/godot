@@ -331,6 +331,96 @@ bool can_use_worker_pool(int p_count) {
 			wtp->get_caller_group_id() == WorkerThreadPool::INVALID_TASK_ID;
 }
 
+void parse_dds_batch_specs(const Array &p_specs, std::vector<DdsBatchItem> &r_items) {
+	const int count = p_specs.size();
+	r_items.resize(static_cast<size_t>(count));
+	for (int i = 0; i < count; i++) {
+		const Dictionary spec = p_specs[i];
+		DdsBatchItem &it = r_items[static_cast<size_t>(i)];
+		it.dds_path = String(spec.get("dds_path", String()));
+		it.inline_dds = PackedByteArray(spec.get("dds_bytes", PackedByteArray()));
+		it.virtual_path = String(spec.get("virtual_path", String()));
+		it.srgb = bool(spec.get("srgb", false));
+		it.max_dim = int(spec.get("max_dim", 0));
+		it.streaming_min = static_cast<uint32_t>(std::max<int64_t>(0, int64_t(spec.get("streaming_min", 0))));
+		it.streaming_max = static_cast<uint32_t>(std::max<int64_t>(0, int64_t(spec.get("streaming_max", 0))));
+		it.zstd_level = int(spec.get("zstd_level", 3));
+		it.need_thumbnail = bool(spec.get("need_thumbnail", true));
+	}
+}
+
+void run_dds_prep_phase(std::vector<DdsBatchItem> &r_items) {
+	const int count = static_cast<int>(r_items.size());
+	if (can_use_worker_pool(count)) {
+		PrepContext prep_ctx{ r_items.data() };
+		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&prep_item_cb, &prep_ctx, count, -1, true, "GardenDdsPrep");
+		wtp->wait_for_group_task_completion(gid);
+		return;
+	}
+	for (int i = 0; i < count; i++) {
+		prepare_single_dds_item(r_items[static_cast<size_t>(i)]);
+	}
+}
+
+void run_dds_bake_wave(IBakerBackend *p_backend, std::vector<DdsBatchItem> &r_items, Vector<BakeJobResult> &r_results) {
+	Vector<BakeJob> bake_jobs;
+	for (DdsBatchItem &it : r_items) {
+		if (!it.ok) {
+			continue;
+		}
+		const bool is_lin = (it.baker_job.kind == JOB_LINEAR_MIPS_TAIL && !it.baker_job.linear_mips.rgba8_mip_chain.is_empty());
+		const bool is_pack = (it.baker_job.kind == JOB_PACK_TEXTURE && !it.baker_job.pack.channel_sources.is_empty());
+		if (is_lin || is_pack) {
+			it.baker_job.job_id = static_cast<int32_t>(bake_jobs.size());
+			it.baker_job_index = static_cast<int>(bake_jobs.size());
+			bake_jobs.push_back(it.baker_job);
+		}
+	}
+	if (!bake_jobs.is_empty() && p_backend != nullptr) {
+		p_backend->execute_batch(bake_jobs, r_results);
+	}
+}
+
+void run_dds_pack_phase(std::vector<DdsBatchItem> &r_items, const Vector<BakeJobResult> &p_bake_results) {
+	const int count = static_cast<int>(r_items.size());
+	if (can_use_worker_pool(count)) {
+		PackContext pack_ctx{ r_items.data(), &p_bake_results };
+		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&pack_item_cb, &pack_ctx, count, -1, true, "GardenDdsStexPack");
+		wtp->wait_for_group_task_completion(gid);
+		return;
+	}
+	for (int i = 0; i < count; i++) {
+		pack_single_dds_item(r_items[static_cast<size_t>(i)], p_bake_results);
+	}
+}
+
+Dictionary build_dds_item_result(DdsBatchItem &r_item, GpakWriter *p_writer) {
+	if (r_item.ok && p_writer != nullptr && !r_item.virtual_path.is_empty()) {
+		const Error add_err = p_writer->add_bytes(r_item.virtual_path, r_item.stex_bytes, GpakWriter::COMPRESSION_RAW);
+		if (add_err != OK) {
+			r_item.ok = false;
+			r_item.error = vformat("gpak add_bytes failed (%d)", static_cast<int>(add_err));
+		}
+		r_item.stex_bytes.clear();
+	}
+	Dictionary d;
+	d["ok"] = r_item.ok;
+	d["error"] = r_item.error;
+	d["width"] = r_item.width;
+	d["height"] = r_item.height;
+	d["godot_format"] = r_item.godot_format;
+	d["rebuilt_linear_mips"] = r_item.rebuilt_linear_mips;
+	d["thumb_width"] = r_item.thumb.width;
+	d["thumb_height"] = r_item.thumb.height;
+	d["thumb_rgba8"] = r_item.thumb.rgba8;
+	if (p_writer == nullptr) {
+		d["stex_bytes"] = r_item.stex_bytes;
+	}
+	return d;
+}
+
 } // namespace
 
 Array execute_dds_stex_batch(
@@ -343,89 +433,18 @@ Array execute_dds_stex_batch(
 		return out;
 	}
 
-	std::vector<DdsBatchItem> items(static_cast<size_t>(count));
-	for (int i = 0; i < count; i++) {
-		const Dictionary spec = p_specs[i];
-		DdsBatchItem &it = items[static_cast<size_t>(i)];
-		it.dds_path = String(spec.get("dds_path", String()));
-		it.inline_dds = PackedByteArray(spec.get("dds_bytes", PackedByteArray()));
-		it.virtual_path = String(spec.get("virtual_path", String()));
-		it.srgb = bool(spec.get("srgb", false));
-		it.max_dim = int(spec.get("max_dim", 0));
-		it.streaming_min = static_cast<uint32_t>(std::max<int64_t>(0, int64_t(spec.get("streaming_min", 0))));
-		it.streaming_max = static_cast<uint32_t>(std::max<int64_t>(0, int64_t(spec.get("streaming_max", 0))));
-		it.zstd_level = int(spec.get("zstd_level", 3));
-		it.need_thumbnail = bool(spec.get("need_thumbnail", true));
-	}
-
-	if (can_use_worker_pool(count)) {
-		PrepContext prep_ctx{ items.data() };
-		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&prep_item_cb, &prep_ctx, count, -1, true, "GardenDdsPrep");
-		wtp->wait_for_group_task_completion(gid);
-	} else {
-		for (int i = 0; i < count; i++) {
-			prepare_single_dds_item(items[static_cast<size_t>(i)]);
-		}
-	}
-
-	Vector<BakeJob> bake_jobs;
-	for (int i = 0; i < count; i++) {
-		DdsBatchItem &it = items[static_cast<size_t>(i)];
-		if (!it.ok) {
-			continue;
-		}
-		const bool has_bake = (it.baker_job.kind == JOB_LINEAR_MIPS_TAIL && !it.baker_job.linear_mips.rgba8_mip_chain.is_empty()) ||
-				(it.baker_job.kind == JOB_PACK_TEXTURE && !it.baker_job.pack.channel_sources.is_empty());
-		if (has_bake) {
-			it.baker_job.job_id = static_cast<int32_t>(bake_jobs.size());
-			it.baker_job_index = static_cast<int>(bake_jobs.size());
-			bake_jobs.push_back(it.baker_job);
-		}
-	}
+	std::vector<DdsBatchItem> items;
+	parse_dds_batch_specs(p_specs, items);
+	run_dds_prep_phase(items);
 
 	Vector<BakeJobResult> bake_results;
-	if (!bake_jobs.is_empty() && p_backend != nullptr) {
-		p_backend->execute_batch(bake_jobs, bake_results);
-	}
-
-	if (can_use_worker_pool(count)) {
-		PackContext pack_ctx{ items.data(), &bake_results };
-		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&pack_item_cb, &pack_ctx, count, -1, true, "GardenDdsStexPack");
-		wtp->wait_for_group_task_completion(gid);
-	} else {
-		for (int i = 0; i < count; i++) {
-			pack_single_dds_item(items[static_cast<size_t>(i)], bake_results);
-		}
-	}
+	run_dds_bake_wave(p_backend, items, bake_results);
+	run_dds_pack_phase(items, bake_results);
 
 	GpakWriter *writer_ptr = p_writer.is_valid() ? p_writer.ptr() : nullptr;
 	out.resize(count);
 	for (int i = 0; i < count; i++) {
-		DdsBatchItem &it = items[static_cast<size_t>(i)];
-		if (it.ok && writer_ptr != nullptr && !it.virtual_path.is_empty()) {
-			const Error add_err = writer_ptr->add_bytes(it.virtual_path, it.stex_bytes, GpakWriter::COMPRESSION_RAW);
-			if (add_err != OK) {
-				it.ok = false;
-				it.error = vformat("gpak add_bytes failed (%d)", static_cast<int>(add_err));
-			}
-			it.stex_bytes.clear();
-		}
-		Dictionary d;
-		d["ok"] = it.ok;
-		d["error"] = it.error;
-		d["width"] = it.width;
-		d["height"] = it.height;
-		d["godot_format"] = it.godot_format;
-		d["rebuilt_linear_mips"] = it.rebuilt_linear_mips;
-		d["thumb_width"] = it.thumb.width;
-		d["thumb_height"] = it.thumb.height;
-		d["thumb_rgba8"] = it.thumb.rgba8;
-		if (writer_ptr == nullptr) {
-			d["stex_bytes"] = it.stex_bytes;
-		}
-		out[i] = d;
+		out[i] = build_dds_item_result(items[static_cast<size_t>(i)], writer_ptr);
 	}
 	return out;
 }

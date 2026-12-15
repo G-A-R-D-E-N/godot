@@ -526,6 +526,58 @@ void hex_job_cb(void *p_ud, uint32_t p_idx) {
 	run_hex_job(static_cast<HexBatchCtx *>(p_ud)->jobs[p_idx]);
 }
 
+HexJob parse_hex_job_spec(const Dictionary &p_s) {
+	HexJob j;
+	j.normal_dds_path = String(p_s.get("normal_dds_path", String()));
+	j.albedo_dds_path = String(p_s.get("albedo_dds_path", String()));
+	j.normal_rgba8 = PackedByteArray(p_s.get("normal_rgba8", PackedByteArray()));
+	j.normal_w = int(p_s.get("normal_width", 0));
+	j.normal_h = int(p_s.get("normal_height", 0));
+	j.albedo_rgba8 = PackedByteArray(p_s.get("albedo_rgba8", PackedByteArray()));
+	j.albedo_w = int(p_s.get("albedo_width", 0));
+	j.albedo_h = int(p_s.get("albedo_height", 0));
+	j.options.max_side = std::max(16, int(p_s.get("max_side", 256)));
+	j.options.min_lattice_corr = double(p_s.get("min_lattice_correlation", 0.5));
+	j.options.max_stochastic_corr = double(p_s.get("max_stochastic_correlation", 0.2));
+	j.options.far_radius_tiles = double(p_s.get("far_radius_tiles", 0.125));
+	j.options.max_offsets = std::max(2, int(p_s.get("max_offsets", 64)));
+	j.options.slab_grids = bool(p_s.get("slab_grids", true));
+	j.options.joint_segments = std::max(1, int(p_s.get("joint_segments", 16)));
+	j.options.joint_sigma = double(p_s.get("joint_sigma", 3.0));
+	j.options.joint_peak_fraction = double(p_s.get("joint_peak_fraction", 0.5));
+	j.options.joint_grid_coverage = double(p_s.get("joint_grid_coverage", 0.6));
+	j.options.joint_bond_coverage = double(p_s.get("joint_bond_coverage", 0.35));
+	j.options.joint_line_coverage = double(p_s.get("joint_line_coverage", 0.75));
+	j.options.joint_max_count = std::max(2, int(p_s.get("joint_max_count", 32)));
+	j.options.joint_min_side = std::max(16, int(p_s.get("joint_min_side", 128)));
+	j.options.joint_bond_contrast = double(p_s.get("joint_bond_contrast", 1.25));
+	return j;
+}
+
+Dictionary build_hex_result_dict(const HexLatticeResult &p_r) {
+	Dictionary d;
+	d["ok"] = p_r.ok;
+	d["a"] = p_r.a;
+	d["b"] = p_r.b;
+	d["d"] = p_r.d;
+	d["min_correlation"] = p_r.min_corr;
+	d["far_correlation"] = p_r.far_corr;
+	d["flat"] = p_r.flat;
+	d["height_exact"] = p_r.height_exact;
+	d["seam"] = p_r.seam;
+	d["density"] = p_r.density;
+	d["grid_kind"] = p_r.grid.kind;
+	d["grid_u"] = p_r.grid.u;
+	d["grid_v"] = p_r.grid.v;
+	d["grid_phase_u"] = p_r.grid.phase_u;
+	d["grid_phase_v"] = p_r.grid.phase_v;
+	d["grid_score"] = p_r.grid.score;
+	d["grid_bond"] = p_r.grid.bond;
+	d["grid_cell_phase_u"] = p_r.grid.cell_phase_u;
+	d["grid_cell_phase_v"] = p_r.grid.cell_phase_v;
+	return d;
+}
+
 } // namespace
 
 Array execute_hex_lattice_batch(const Array &p_specs) {
@@ -537,31 +589,7 @@ Array execute_hex_lattice_batch(const Array &p_specs) {
 
 	std::vector<HexJob> jobs(static_cast<size_t>(count));
 	for (int i = 0; i < count; i++) {
-		const Dictionary s = p_specs[i];
-		HexJob &j = jobs[static_cast<size_t>(i)];
-		j.normal_dds_path = String(s.get("normal_dds_path", String()));
-		j.albedo_dds_path = String(s.get("albedo_dds_path", String()));
-		j.normal_rgba8 = PackedByteArray(s.get("normal_rgba8", PackedByteArray()));
-		j.normal_w = int(s.get("normal_width", 0));
-		j.normal_h = int(s.get("normal_height", 0));
-		j.albedo_rgba8 = PackedByteArray(s.get("albedo_rgba8", PackedByteArray()));
-		j.albedo_w = int(s.get("albedo_width", 0));
-		j.albedo_h = int(s.get("albedo_height", 0));
-		j.options.max_side = std::max(16, int(s.get("max_side", 256)));
-		j.options.min_lattice_corr = double(s.get("min_lattice_correlation", 0.5));
-		j.options.max_stochastic_corr = double(s.get("max_stochastic_correlation", 0.2));
-		j.options.far_radius_tiles = double(s.get("far_radius_tiles", 0.125));
-		j.options.max_offsets = std::max(2, int(s.get("max_offsets", 64)));
-		j.options.slab_grids = bool(s.get("slab_grids", true));
-		j.options.joint_segments = std::max(1, int(s.get("joint_segments", 16)));
-		j.options.joint_sigma = double(s.get("joint_sigma", 3.0));
-		j.options.joint_peak_fraction = double(s.get("joint_peak_fraction", 0.5));
-		j.options.joint_grid_coverage = double(s.get("joint_grid_coverage", 0.6));
-		j.options.joint_bond_coverage = double(s.get("joint_bond_coverage", 0.35));
-		j.options.joint_line_coverage = double(s.get("joint_line_coverage", 0.75));
-		j.options.joint_max_count = std::max(2, int(s.get("joint_max_count", 32)));
-		j.options.joint_min_side = std::max(16, int(s.get("joint_min_side", 128)));
-		j.options.joint_bond_contrast = double(s.get("joint_bond_contrast", 1.25));
+		jobs[static_cast<size_t>(i)] = parse_hex_job_spec(p_specs[i]);
 	}
 
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
@@ -580,28 +608,7 @@ Array execute_hex_lattice_batch(const Array &p_specs) {
 
 	out.resize(count);
 	for (int i = 0; i < count; i++) {
-		const HexLatticeResult &r = jobs[static_cast<size_t>(i)].result;
-		Dictionary d;
-		d["ok"] = r.ok;
-		d["a"] = r.a;
-		d["b"] = r.b;
-		d["d"] = r.d;
-		d["min_correlation"] = r.min_corr;
-		d["far_correlation"] = r.far_corr;
-		d["flat"] = r.flat;
-		d["height_exact"] = r.height_exact;
-		d["seam"] = r.seam;
-		d["density"] = r.density;
-		d["grid_kind"] = r.grid.kind;
-		d["grid_u"] = r.grid.u;
-		d["grid_v"] = r.grid.v;
-		d["grid_phase_u"] = r.grid.phase_u;
-		d["grid_phase_v"] = r.grid.phase_v;
-		d["grid_score"] = r.grid.score;
-		d["grid_bond"] = r.grid.bond;
-		d["grid_cell_phase_u"] = r.grid.cell_phase_u;
-		d["grid_cell_phase_v"] = r.grid.cell_phase_v;
-		out[i] = d;
+		out[i] = build_hex_result_dict(jobs[static_cast<size_t>(i)].result);
 	}
 	return out;
 }

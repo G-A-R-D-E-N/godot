@@ -360,41 +360,57 @@ void build_axis_slope_profiles(const std::vector<uint8_t> &p_px, int p_w, int p_
 	}
 }
 
+bool is_even_bond_pair(int p_primary, int p_secondary, const JointComb &p_bond) {
+	if (p_primary < 2 || p_secondary != 0 || !p_bond.valid) {
+		return false;
+	}
+	return p_bond.k >= 4 && (p_bond.k % 2) == 0 && (p_primary % 2) == 0;
+}
+
+void apply_bond_reduction(const JointAxis &p_u, const JointAxis &p_v, HexGridResult &r_res) {
+	if (is_even_bond_pair(r_res.v, r_res.u, p_u.bond)) {
+		r_res.u = p_u.bond.k / 2;
+		r_res.phase_u = p_u.bond.phase;
+		r_res.v /= 2;
+		r_res.bond = 1;
+		r_res.score = std::min(r_res.score, p_u.bond.min_val);
+		return;
+	}
+	if (is_even_bond_pair(r_res.u, r_res.v, p_v.bond)) {
+		r_res.v = p_v.bond.k / 2;
+		r_res.phase_v = p_v.bond.phase;
+		r_res.u /= 2;
+		r_res.bond = 2;
+		r_res.score = std::min(r_res.score, p_v.bond.min_val);
+	}
+}
+
+int determine_joint_kind(const JointAxis &p_u, const JointAxis &p_v, const HexGridResult &p_res, const HexOptions &p_o) {
+	int kind = (p_res.u >= 2 || p_res.v >= 2) ? 1 : 0;
+	if (kind == 1 && p_res.bond == 0) {
+		const bool cross_u = (p_res.v >= 2 && p_res.u == 0 && p_u.best4 >= p_o.joint_bond_coverage);
+		const bool cross_v = (p_res.u >= 2 && p_res.v == 0 && p_v.best4 >= p_o.joint_bond_coverage);
+		if (cross_u || cross_v) {
+			return 2;
+		}
+	}
+	if (kind == 0 && (p_u.line_count >= 2 || p_v.line_count >= 2)) {
+		return 2;
+	}
+	return kind;
+}
+
 HexGridResult classify_joint_axes(const JointAxis &p_u, const JointAxis &p_v, const HexOptions &p_o) {
 	HexGridResult res;
 	res.u = p_u.grid.valid ? p_u.grid.k : 0;
 	res.v = p_v.grid.valid ? p_v.grid.k : 0;
 	res.phase_u = p_u.grid.valid ? p_u.grid.phase : 0;
 	res.phase_v = p_v.grid.valid ? p_v.grid.phase : 0;
-	res.score = std::min(p_u.grid.valid ? p_u.grid.min_val : std::numeric_limits<double>::max(),
-			p_v.grid.valid ? p_v.grid.min_val : std::numeric_limits<double>::max());
-
-	const bool row_bond = res.v >= 2 && res.u == 0 && p_u.bond.valid && p_u.bond.k >= 4 && (p_u.bond.k % 2) == 0 && (res.v % 2) == 0;
-	const bool col_bond = res.u >= 2 && res.v == 0 && p_v.bond.valid && p_v.bond.k >= 4 && (p_v.bond.k % 2) == 0 && (res.u % 2) == 0;
-	if (row_bond) {
-		res.u = p_u.bond.k / 2;
-		res.phase_u = p_u.bond.phase;
-		res.v /= 2;
-		res.bond = 1;
-		res.score = std::min(res.score, p_u.bond.min_val);
-	} else if (col_bond) {
-		res.v = p_v.bond.k / 2;
-		res.phase_v = p_v.bond.phase;
-		res.u /= 2;
-		res.bond = 2;
-		res.score = std::min(res.score, p_v.bond.min_val);
-	}
-
-	int kind = (res.u >= 2 || res.v >= 2) ? 1 : 0;
-	const bool unbonded_cross = (res.v >= 2 && res.u == 0 && p_u.best4 >= p_o.joint_bond_coverage) ||
-			(res.u >= 2 && res.v == 0 && p_v.best4 >= p_o.joint_bond_coverage);
-	if (kind == 1 && res.bond == 0 && unbonded_cross) {
-		kind = 2;
-	}
-	if (kind == 0 && (p_u.line_count >= 2 || p_v.line_count >= 2)) {
-		kind = 2;
-	}
-	res.kind = kind;
+	const double score_u = p_u.grid.valid ? p_u.grid.min_val : std::numeric_limits<double>::max();
+	const double score_v = p_v.grid.valid ? p_v.grid.min_val : std::numeric_limits<double>::max();
+	res.score = std::min(score_u, score_v);
+	apply_bond_reduction(p_u, p_v, res);
+	res.kind = determine_joint_kind(p_u, p_v, res, p_o);
 	return res;
 }
 
