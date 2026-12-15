@@ -30,6 +30,8 @@
 
 #include "baker_openpbr_slots.h"
 
+#include "baker_cpu_backend.h"
+
 #include "core/crypto/crypto_core.h"
 #include "core/io/gpak_stex_packer.h"
 #include "core/io/image.h"
@@ -115,13 +117,6 @@ bool compute_packed_key(const uint8_t *p_rgbaf, int p_w, int p_h, int p_ch, Stri
 	return h.finish_hex16(r_hex);
 }
 
-struct DdsTopResult {
-	int width = 0;
-	int height = 0;
-	std::vector<uint8_t> rgba8;
-	String error;
-};
-
 bool decode_dds_via_godot_image(const uint8_t *p_raw, size_t p_len, int p_max_dim, DdsTopResult &r_out) {
 	if (p_raw == nullptr || p_len < 128u || std::memcmp(p_raw, "DDS ", 4) != 0 || (decode_uint32(p_raw + 112) & 0x200200u) != 0u) {
 		return false;
@@ -136,11 +131,11 @@ bool decode_dds_via_godot_image(const uint8_t *p_raw, size_t p_len, int p_max_di
 	if (img->load_dds_from_buffer(buf) != OK || img->is_empty()) {
 		return false;
 	}
-	if (img->is_compressed() && img->decompress() != OK) {
-		return false;
-	}
 	if (img->has_mipmaps()) {
 		img->clear_mipmaps();
+	}
+	if (img->is_compressed() && img->decompress() != OK) {
+		return false;
 	}
 	if (img->get_format() != Image::FORMAT_RGBA8) {
 		img->convert(Image::FORMAT_RGBA8);
@@ -259,14 +254,16 @@ bool commit_texture_output(TextureOutput &r_out, const TextureOutput *p_dup, Gpa
 		return true;
 	}
 	if (p_dup != nullptr) {
-		r_out.error = p_dup->ready ? String() : p_dup->error;
+		const bool dup_ok = p_dup->ready && p_dup->committed;
+		r_out.error = dup_ok ? String() : (p_dup->error.is_empty() ? String("duplicate owner output not committed") : p_dup->error);
 		r_out.width = p_dup->width;
 		r_out.height = p_dup->height;
-		r_out.ready = p_dup->ready;
-		if (p_dup->ready && p_writer == nullptr) {
+		r_out.ready = dup_ok;
+		r_out.committed = dup_ok;
+		if (dup_ok && p_writer == nullptr) {
 			r_out.stex_bytes = p_dup->stex_bytes;
 		}
-		return p_dup->ready;
+		return dup_ok;
 	}
 	if (!r_out.ready) {
 		return false;
@@ -276,24 +273,27 @@ bool commit_texture_output(TextureOutput &r_out, const TextureOutput *p_dup, Gpa
 		r_out.stex_bytes.clear();
 		if (err != OK) {
 			r_out.ready = false;
+			r_out.committed = false;
 			r_out.error = vformat("gpak add_bytes failed (%d)", static_cast<int>(err));
 			return false;
 		}
 	}
+	r_out.committed = true;
 	r_wrote = true;
 	return true;
 }
 
-template <typename T, void (*Fn)(T &)>
-void prep_cb(void *p_ud, uint32_t p_i) {
-	Fn(static_cast<T *>(p_ud)[p_i]);
+void run_bake_wave(IBakerBackend *p_backend, const Vector<BakeJob> &p_jobs, Vector<BakeJobResult> &r_results) {
+	if (p_jobs.is_empty()) {
+		return;
+	}
+	if (p_backend != nullptr) {
+		p_backend->execute_batch(p_jobs, r_results);
+		return;
+	}
+	BakerCpuBackend cpu_fallback;
+	cpu_fallback.execute_batch(p_jobs, r_results);
 }
-
-template <typename T>
-struct PackCtx {
-	T *items = nullptr;
-	const Vector<BakeJobResult> *results = nullptr;
-};
 
 bool fill_slot_buffers(const std::vector<uint8_t> &p_rgba, const uint8_t *p_tint, bool p_grey, SlotItem &r_it, SlotBuffers &r_b) {
 	const size_t n = static_cast<size_t>(r_it.src_width) * static_cast<size_t>(r_it.src_height);
@@ -357,14 +357,6 @@ bool build_slot_cache_key(const DdsTopResult &p_dec, const uint8_t *p_tint, cons
 	r_it.cache_key = p_base + String(".") + hash;
 	return true;
 }
-
-struct SlotOutInit {
-	const String *base_key = nullptr;
-	const char *suffix = nullptr;
-	int key_ch = 2;
-	int godot_fmt = 0;
-	RgbafJobDesc job_desc;
-};
 
 bool init_slot_out(const SlotOutInit &p_in, const Vector<uint8_t> &p_buf, TextureOutput &r_out, String &r_err) {
 	String hash;
@@ -445,6 +437,9 @@ void slot_pack_cb(void *p_ud, uint32_t p_i) {
 	} else if (!pack_output_stex(it.spec_out, it.common, *ctx->results)) {
 		it.ok = false;
 		it.error = it.spec_out.error;
+		it.rough_out.ready = false;
+		it.rough_out.error = it.spec_out.error;
+		it.rough_out.stex_bytes.clear();
 	}
 }
 
@@ -586,6 +581,7 @@ Dictionary commit_haze_dict(std::vector<HazeItem> &r_items, size_t p_i, GpakWrit
 		const TextureOutput *dup = (it.mask_out.dup_owner >= 0) ? &r_items[static_cast<size_t>(it.mask_out.dup_owner)].mask_out : nullptr;
 		if (!commit_texture_output(it.mask_out, dup, p_writer, it.written)) {
 			it.ok = false;
+			it.reused = false;
 			it.error = it.mask_out.error;
 		}
 	}
@@ -639,9 +635,7 @@ Array execute_openpbr_slots_batch(IBakerBackend *p_backend, const Array &p_specs
 		enqueue_unique_output(items[i].spec_out, static_cast<int>(i), seen, jobs);
 	}
 	Vector<BakeJobResult> results;
-	if (!jobs.is_empty() && p_backend != nullptr) {
-		p_backend->execute_batch(jobs, results);
-	}
+	run_bake_wave(p_backend, jobs, results);
 	PackCtx<SlotItem> ctx{ items.data(), &results };
 	run_group_or_serial(&slot_pack_cb, &ctx, count, "GardenOpenPbrSlotsPack");
 	GpakWriter *writer = p_writer.is_valid() ? p_writer.ptr() : nullptr;
@@ -679,9 +673,7 @@ Array execute_openpbr_haze_retro_batch(IBakerBackend *p_backend, const Array &p_
 		items[i].reused = (items[i].mask_out.dup_owner >= 0);
 	}
 	Vector<BakeJobResult> results;
-	if (!jobs.is_empty() && p_backend != nullptr) {
-		p_backend->execute_batch(jobs, results);
-	}
+	run_bake_wave(p_backend, jobs, results);
 	PackCtx<HazeItem> ctx{ items.data(), &results };
 	run_group_or_serial(&haze_pack_cb, &ctx, count, "GardenOpenPbrHazePack");
 	GpakWriter *writer = p_writer.is_valid() ? p_writer.ptr() : nullptr;

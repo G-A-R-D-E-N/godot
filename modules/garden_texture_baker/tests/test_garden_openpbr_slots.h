@@ -356,13 +356,13 @@ TEST_CASE("[GardenOpenPbrSlots] haze/retro channel mapping and custom box outsid
 	CHECK(bool(ri["uniform"]) == false);
 	CHECK(is_valid_gstf_v2(PackedByteArray(ri["stex_bytes"]), 16, 16, Image::FORMAT_BPTC_RGBA));
 
-	// Uncompressed 32-bit RGBA8 DDS fallback via Image::load_dds_from_buffer.
+	// Uncompressed 32-bit RGBA8 DDS fallback + null backend CPU fallback.
 	Array raw_specs;
 	Dictionary sr;
 	sr["dds_bytes"] = make_uncompressed_rgba8_dds(8, 160, 200);
 	sr["smooth_spec_rel_path"] = "textures/props/uncompressed_s.dds";
 	raw_specs.push_back(sr);
-	const Array raw_res = GardenBaker::execute_openpbr_slots_batch(&backend, raw_specs, Ref<GpakWriter>());
+	const Array raw_res = GardenBaker::execute_openpbr_slots_batch(nullptr, raw_specs, Ref<GpakWriter>());
 	REQUIRE(raw_res.size() == 1);
 	const Dictionary rr = raw_res[0];
 	CHECK(bool(rr["ok"]) == true);

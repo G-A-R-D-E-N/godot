@@ -96,8 +96,16 @@ struct TextureOutput {
 	int job_idx = -1;
 	int dup_owner = -1;
 	bool ready = false;
+	bool committed = false;
 	BakeJob job;
 	PackedByteArray stex_bytes;
+};
+
+struct DdsTopResult {
+	int width = 0;
+	int height = 0;
+	std::vector<uint8_t> rgba8;
+	String error;
 };
 
 inline float clamp_f(float p_v, float p_lo, float p_hi) {
@@ -338,6 +346,25 @@ inline void build_haze_outside(const HazeItem &p_it, std::vector<TexelBoxI> &r_b
 		}
 	}
 }
+
+struct SlotOutInit {
+	const String *base_key = nullptr;
+	const char *suffix = nullptr;
+	int key_ch = 2;
+	int godot_fmt = 0;
+	RgbafJobDesc job_desc;
+};
+
+template <typename T, void (*Fn)(T &)>
+inline void prep_cb(void *p_ud, uint32_t p_i) {
+	Fn(static_cast<T *>(p_ud)[p_i]);
+}
+
+template <typename T>
+struct PackCtx {
+	T *items = nullptr;
+	const Vector<BakeJobResult> *results = nullptr;
+};
 
 } // namespace OpenPbrSlotsDetail
 
