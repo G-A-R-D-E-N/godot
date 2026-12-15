@@ -43,13 +43,16 @@ namespace GardenBaker {
 
 namespace {
 
-void append_bytes(Vector<uint8_t> &r_dst, const Vector<uint8_t> &p_src) {
+bool append_bytes(Vector<uint8_t> &r_dst, const Vector<uint8_t> &p_src) {
 	if (p_src.is_empty()) {
-		return;
+		return true;
 	}
-	const int old_sz = r_dst.size();
-	r_dst.resize(old_sz + p_src.size());
+	const int64_t old_sz = r_dst.size();
+	if (r_dst.resize(old_sz + p_src.size()) != OK) {
+		return false;
+	}
 	std::memcpy(r_dst.ptrw() + old_sz, p_src.ptr(), static_cast<size_t>(p_src.size()));
+	return true;
 }
 
 void run_pack_texture_job(const PackTextureJob &p_job, BakeJobResult &r_res) {
@@ -77,14 +80,21 @@ void run_pack_texture_job(const PackTextureJob &p_job, BakeJobResult &r_res) {
 		finalize_mip_to_rgba8(pyr.levels[k], p_job.mip_flags, rgba8);
 		Vector<uint8_t> encoded;
 		encode_mip_rgba8(rgba8.ptr(), pyr.levels[k].width, pyr.levels[k].height, p_job.format, p_job.rdo_lambda, encoded);
-		append_bytes(r_res.data, encoded);
+		if (!append_bytes(r_res.data, encoded)) {
+			r_res.data.clear();
+			r_res.mip_count = 0;
+			r_res.status = ERR_OUT_OF_MEMORY;
+			return;
+		}
 	}
 }
 
-void downsample_height_box_2x2(const Vector<float> &p_src, int p_w, int p_h, Vector<float> &r_dst) {
+bool downsample_height_box_2x2(const Vector<float> &p_src, int p_w, int p_h, Vector<float> &r_dst) {
 	const int nw = std::max(1, p_w >> 1);
 	const int nh = std::max(1, p_h >> 1);
-	r_dst.resize(nw * nh);
+	if (r_dst.resize(int64_t(nw) * int64_t(nh)) != OK) {
+		return false;
+	}
 	const float *src = p_src.ptr();
 	float *dst = r_dst.ptrw();
 	for (int y = 0; y < nh; y++) {
@@ -96,6 +106,7 @@ void downsample_height_box_2x2(const Vector<float> &p_src, int p_w, int p_h, Vec
 			dst[y * nw + x] = 0.25f * (src[sy0 * p_w + sx0] + src[sy0 * p_w + sx1] + src[sy1 * p_w + sx0] + src[sy1 * p_w + sx1]);
 		}
 	}
+	return true;
 }
 
 void encode_height_mip_chain(const NormalHeightSolveOutput &p_solve, const NormalToHeightJob &p_job, BakeJobResult &r_res) {
@@ -110,10 +121,21 @@ void encode_height_mip_chain(const NormalHeightSolveOutput &p_solve, const Norma
 		} else {
 			encode_heights_to_r16(cur, encoded);
 		}
-		append_bytes(r_res.data, encoded);
+		const uint32_t expected_bytes = format_mip_byte_size(mw, mh, p_job.output_format);
+		if (encoded.size() != static_cast<int64_t>(expected_bytes) || !append_bytes(r_res.data, encoded)) {
+			r_res.data.clear();
+			r_res.mip_count = 0;
+			r_res.status = ERR_OUT_OF_MEMORY;
+			return;
+		}
 		if (k + 1 < mip_count) {
 			Vector<float> next;
-			downsample_height_box_2x2(cur, mw, mh, next);
+			if (!downsample_height_box_2x2(cur, mw, mh, next)) {
+				r_res.data.clear();
+				r_res.mip_count = 0;
+				r_res.status = ERR_OUT_OF_MEMORY;
+				return;
+			}
 			cur = next;
 			mw = std::max(1, mw >> 1);
 			mh = std::max(1, mh >> 1);
@@ -185,7 +207,12 @@ void run_linear_mips_tail_job(const LinearMipsTailJob &p_job, BakeJobResult &r_r
 	for (int k = 0; k < mips_rgba8.size(); k++) {
 		Vector<uint8_t> encoded;
 		encode_mip_rgba8(mips_rgba8[k].ptr(), mw, mh, p_job.format, 0.0f, encoded);
-		append_bytes(r_res.data, encoded);
+		if (!append_bytes(r_res.data, encoded)) {
+			r_res.data.clear();
+			r_res.mip_count = 0;
+			r_res.status = ERR_OUT_OF_MEMORY;
+			return;
+		}
 		mw = std::max(1, mw >> 1);
 		mh = std::max(1, mh >> 1);
 	}

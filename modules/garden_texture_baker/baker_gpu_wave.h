@@ -37,7 +37,9 @@ class RenderingDevice;
 
 namespace GardenBaker {
 
-constexpr uint64_t kMaxSingleBufferBytes = 1920ull * 1024ull * 1024ull;
+// Vulkan 1.0 guaranteed minimum maxStorageBufferRange (128 MiB) ensures every single SSBO
+// descriptor is valid on all compliant devices without requiring shader64BitIndexing.
+constexpr uint64_t kMaxSingleBufferBytes = 128ull * 1024ull * 1024ull;
 
 inline uint64_t align_up_16_u64(uint64_t p_v) {
 	return (p_v + 15ull) & ~15ull;
@@ -109,6 +111,7 @@ struct PreparedBatch {
 	const BakeJob *jobs_ptr = nullptr;
 	BakeJobResult *results_ptr = nullptr;
 	PreparedGpuJob *prepared_ptr = nullptr;
+	int window_start = 0;
 	uint32_t ready_shader_mask = 0;
 	uint64_t budget_bytes = 0;
 };
@@ -139,12 +142,13 @@ struct GpuArena {
 
 	void release_uniform_sets(RenderingDevice *p_rd);
 	void release_all(RenderingDevice *p_rd);
+	void trim_to_budget(RenderingDevice *p_rd, uint64_t p_budget_bytes);
 	bool ensure_capacity(RenderingDevice *p_rd, const ArenaRequest &p_req, uint64_t p_budget_bytes);
 	bool ensure_uniform_sets(RenderingDevice *p_rd, const BakerGpuPipelines &p_pipelines, uint32_t p_needed_mask);
 };
 
 struct WaveExecParams {
-	const PreparedBatch *batch = nullptr;
+	PreparedBatch *batch = nullptr;
 	const Vector<int> *wave_indices = nullptr;
 	uint64_t budget_bytes = 0;
 	bool is_rdo_wave = false;

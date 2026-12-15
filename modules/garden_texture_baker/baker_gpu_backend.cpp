@@ -171,7 +171,8 @@ void prepare_pack_texture_item(const PreparedBatch &p_batch, int p_idx, BakeJobR
 	const int mip_count = compute_mip_count(mip0.width, mip0.height);
 	const bool use_rdo = (pack.format == FORMAT_BC7 && pack.rdo_lambda > 0.0f &&
 			shader_mask_has(p_batch.ready_shader_mask, SHADER_BC_RDO_TILE_MATCH));
-	const bool needs_cpu_mips = (pack.mip_flags & (MIP_FLAG_SPECULAR_AA | MIP_FLAG_PRESERVE_ALPHA_COV)) != 0u;
+	const bool has_normal_and_aw = ((pack.mip_flags & MIP_FLAG_NORMAL) != 0u) && ((pack.mip_flags & MIP_FLAG_ALPHA_WEIGHTED) != 0u);
+	const bool needs_cpu_mips = ((pack.mip_flags & (MIP_FLAG_SPECULAR_AA | MIP_FLAG_PRESERVE_ALPHA_COV)) != 0u) || has_normal_and_aw;
 	const bool has_mip_shaders = shader_mask_has(p_batch.ready_shader_mask, SHADER_MIP_DOWNSAMPLE) &&
 			shader_mask_has(p_batch.ready_shader_mask, SHADER_MIP_FINALIZE);
 
@@ -304,9 +305,13 @@ BakerGpuBackend::~BakerGpuBackend() {
 
 void BakerGpuBackend::set_vram_budget_mb(int p_budget_mb) {
 	const int clamped = std::max(128, std::min(1920, p_budget_mb));
-	vram_budget_mb.store(static_cast<int64_t>(clamped), std::memory_order_relaxed);
+	const int64_t prev = vram_budget_mb.exchange(static_cast<int64_t>(clamped), std::memory_order_relaxed);
 	MutexLock<BinaryMutex> lock(queue_mutex);
 	cpu_fallback.set_vram_budget_mb(clamped);
+	if (clamped < prev && initialized && !shutdown_requested) {
+		arena_trim_requested = true;
+		queue_cv.notify_one();
+	}
 }
 
 int BakerGpuBackend::get_vram_budget_mb() const {
@@ -400,13 +405,14 @@ void BakerGpuBackend::_gpu_thread_loop() {
 	}
 
 	while (true) {
-		const PreparedBatch *prepared = nullptr;
+		PreparedBatch *prepared = nullptr;
 		const Vector<int> *gpu_indices = nullptr;
 		Vector<BakeJobResult> *results = nullptr;
 		Vector<int> *fallback_indices = nullptr;
+		bool do_trim = false;
 		{
 			MutexLock<BinaryMutex> lock(queue_mutex);
-			while (!batch_pending && !shutdown_requested) {
+			while (!batch_pending && !arena_trim_requested && !shutdown_requested) {
 				queue_cv.wait(lock);
 			}
 			if (shutdown_requested) {
@@ -417,12 +423,23 @@ void BakerGpuBackend::_gpu_thread_loop() {
 				}
 				break;
 			}
-			prepared = pending_prepared;
-			gpu_indices = pending_gpu_indices;
-			results = pending_results;
-			fallback_indices = pending_fallback_indices;
-			batch_pending = false;
-			gpu_busy = true;
+			if (batch_pending) {
+				prepared = pending_prepared;
+				gpu_indices = pending_gpu_indices;
+				results = pending_results;
+				fallback_indices = pending_fallback_indices;
+				batch_pending = false;
+				gpu_busy = true;
+			} else if (arena_trim_requested) {
+				arena_trim_requested = false;
+				do_trim = true;
+			}
+		}
+
+		if (do_trim) {
+			const uint64_t budget_bytes = static_cast<uint64_t>(vram_budget_mb.load(std::memory_order_relaxed)) * 1024ull * 1024ull;
+			arena.trim_to_budget(rd, budget_bytes);
+			continue;
 		}
 
 		const Error err = _execute_prepared_on_gpu_thread(*prepared, *gpu_indices, *results, *fallback_indices);
@@ -522,7 +539,7 @@ bool try_add_job_to_wave(const PreparedGpuJob &p_job, bool p_is_rdo, uint64_t p_
 } // namespace
 
 void BakerGpuBackend::_run_homogeneous_waves_on_gpu_thread(
-		const PreparedBatch &p_batch,
+		PreparedBatch &p_batch,
 		const Vector<int> &p_indices,
 		bool p_is_rdo_wave,
 		Vector<BakeJobResult> &r_results,
@@ -539,9 +556,11 @@ void BakerGpuBackend::_run_homogeneous_waves_on_gpu_thread(
 		WavePackAccum acc;
 		while (cursor < total) {
 			const int prep_idx = p_indices[cursor];
-			const PreparedGpuJob &job = p_batch.prepared[prep_idx];
+			PreparedGpuJob &job = p_batch.prepared_ptr[prep_idx];
 			if (!try_add_job_to_wave(job, p_is_rdo_wave, budget_bytes, acc)) {
 				if (wave.is_empty()) {
+					job.mip0_rgba.clear();
+					job.rgba8_chain.clear();
 					r_fallback_indices.push_back(job.original_index);
 					cursor++;
 				}
@@ -553,9 +572,15 @@ void BakerGpuBackend::_run_homogeneous_waves_on_gpu_thread(
 
 		if (!wave.is_empty()) {
 			const WaveExecParams params{ &p_batch, &wave, budget_bytes, p_is_rdo_wave, &r_results };
-			if (!execute_gpu_wave(rd, pipelines, arena, params)) {
+			if (execute_gpu_wave(rd, pipelines, arena, params)) {
+				gpu_waves_executed.fetch_add(1u, std::memory_order_relaxed);
+				gpu_jobs_executed.fetch_add(static_cast<uint64_t>(wave.size()), std::memory_order_relaxed);
+			} else {
 				for (int w = 0; w < wave.size(); w++) {
-					r_fallback_indices.push_back(p_batch.prepared[wave[w]].original_index);
+					PreparedGpuJob &job = p_batch.prepared_ptr[wave[w]];
+					job.mip0_rgba.clear();
+					job.rgba8_chain.clear();
+					r_fallback_indices.push_back(job.original_index);
 				}
 			}
 		}
@@ -563,7 +588,7 @@ void BakerGpuBackend::_run_homogeneous_waves_on_gpu_thread(
 }
 
 Error BakerGpuBackend::_execute_prepared_on_gpu_thread(
-		const PreparedBatch &p_batch,
+		PreparedBatch &p_batch,
 		const Vector<int> &p_gpu_indices,
 		Vector<BakeJobResult> &r_results,
 		Vector<int> &r_fallback_indices) {
@@ -590,50 +615,55 @@ Error BakerGpuBackend::_execute_prepared_on_gpu_thread(
 	return OK;
 }
 
-void BakerGpuBackend::init_prepared_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJobResult> &r_results, PreparedBatch &r_batch) const {
-	const int count = p_jobs.size();
-	r_results.resize(count);
-	r_batch.jobs = &p_jobs;
-	r_batch.results = &r_results;
-	r_batch.prepared.resize(count);
-	// Detach CowData once on the submitting thread so WorkerThreadPool workers never race on _copy_on_write().
-	r_batch.jobs_ptr = p_jobs.ptr();
-	r_batch.results_ptr = r_results.ptrw();
-	r_batch.prepared_ptr = r_batch.prepared.ptrw();
-	r_batch.ready_shader_mask = ready_shader_mask.load(std::memory_order_acquire);
-	r_batch.budget_bytes = static_cast<uint64_t>(vram_budget_mb.load(std::memory_order_relaxed)) * 1024ull * 1024ull;
-}
-
-void BakerGpuBackend::prepare_batch_item_cb(void *p_userdata, uint32_t p_index) {
+static void prepare_window_item_cb(void *p_userdata, uint32_t p_local_index) {
 	PreparedBatch *batch = static_cast<PreparedBatch *>(p_userdata);
-	const int idx = static_cast<int>(p_index);
-	const BakeJob &job = batch->jobs_ptr[idx];
-	BakeJobResult &res = batch->results_ptr[idx];
-	PreparedGpuJob &prep = batch->prepared_ptr[idx];
+	const int local_idx = static_cast<int>(p_local_index);
+	const int orig_idx = batch->window_start + local_idx;
+	const BakeJob &job = batch->jobs_ptr[orig_idx];
+	BakeJobResult &res = batch->results_ptr[orig_idx];
+	PreparedGpuJob &prep = batch->prepared_ptr[local_idx];
 	prep.valid = false;
 	res.job_id = job.job_id;
 	res.status = OK;
 
 	if (job.kind == JOB_PACK_TEXTURE) {
-		prepare_pack_texture_item(*batch, idx, res, prep);
+		prepare_pack_texture_item(*batch, orig_idx, res, prep);
 	} else if (job.kind == JOB_LINEAR_MIPS_TAIL) {
-		prepare_linear_mips_item(*batch, idx, res, prep);
+		prepare_linear_mips_item(*batch, orig_idx, res, prep);
 	} else {
 		BakerCpuBackend::execute_single_job(job, res);
 	}
 }
 
-Error BakerGpuBackend::finish_prepared_batch(PreparedBatch &p_batch) {
-	if (p_batch.jobs == nullptr || p_batch.results == nullptr) {
-		return OK;
+Error BakerGpuBackend::_execute_window(const Vector<BakeJob> &p_jobs, int p_start, int p_count, Vector<BakeJobResult> &r_results) {
+	PreparedBatch batch;
+	batch.jobs = &p_jobs;
+	batch.results = &r_results;
+	batch.prepared.resize(p_count);
+	batch.jobs_ptr = p_jobs.ptr();
+	batch.results_ptr = r_results.ptrw();
+	batch.prepared_ptr = batch.prepared.ptrw();
+	batch.window_start = p_start;
+	batch.ready_shader_mask = ready_shader_mask.load(std::memory_order_acquire);
+	batch.budget_bytes = static_cast<uint64_t>(vram_budget_mb.load(std::memory_order_relaxed)) * 1024ull * 1024ull;
+
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	const bool on_pool_worker = (wtp != nullptr) &&
+			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
+					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
+	if (wtp != nullptr && p_count > 1 && !on_pool_worker) {
+		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
+				&prepare_window_item_cb, &batch, p_count, -1, true, "GardenBakerPrep");
+		wtp->wait_for_group_task_completion(gid);
+	} else {
+		for (int i = 0; i < p_count; i++) {
+			prepare_window_item_cb(&batch, static_cast<uint32_t>(i));
+		}
 	}
-	const Vector<BakeJob> &jobs = *p_batch.jobs;
-	Vector<BakeJobResult> &results = *p_batch.results;
-	const int count = jobs.size();
 
 	Vector<int> gpu_indices;
-	for (int i = 0; i < count; i++) {
-		if (p_batch.prepared[i].valid) {
+	for (int i = 0; i < p_count; i++) {
+		if (batch.prepared_ptr[i].valid) {
 			gpu_indices.push_back(i);
 		}
 	}
@@ -644,11 +674,13 @@ Error BakerGpuBackend::finish_prepared_batch(PreparedBatch &p_batch) {
 		MutexLock submit_lock(submit_mutex);
 		MutexLock<BinaryMutex> lock(queue_mutex);
 		if (!initialized || shutdown_requested) {
-			fallback_indices = gpu_indices;
+			for (int i = 0; i < gpu_indices.size(); i++) {
+				fallback_indices.push_back(batch.prepared_ptr[gpu_indices[i]].original_index);
+			}
 		} else {
-			pending_prepared = &p_batch;
+			pending_prepared = &batch;
 			pending_gpu_indices = &gpu_indices;
-			pending_results = &results;
+			pending_results = &r_results;
 			pending_fallback_indices = &fallback_indices;
 			batch_done = false;
 			batch_pending = true;
@@ -660,19 +692,16 @@ Error BakerGpuBackend::finish_prepared_batch(PreparedBatch &p_batch) {
 				gpu_err = pending_status;
 			} else {
 				batch_pending = false;
-				fallback_indices = gpu_indices;
+				for (int i = 0; i < gpu_indices.size(); i++) {
+					fallback_indices.push_back(batch.prepared_ptr[gpu_indices[i]].original_index);
+				}
 			}
 		}
 	}
 
+	batch.prepared.clear();
 	if (!fallback_indices.is_empty()) {
-		run_cpu_fallback_for_indices(jobs, fallback_indices, results);
-	}
-
-	for (int i = 0; i < count; i++) {
-		if (results[i].status != OK) {
-			return results[i].status;
-		}
+		run_cpu_fallback_for_indices(p_jobs, fallback_indices, r_results);
 	}
 	return gpu_err;
 }
@@ -687,24 +716,23 @@ Error BakerGpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJ
 		return cpu_fallback.execute_batch(p_jobs, r_results);
 	}
 
-	PreparedBatch prepared;
-	init_prepared_batch(p_jobs, r_results, prepared);
-
-	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-	const bool on_pool_worker = (wtp != nullptr) &&
-			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
-					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
-	if (wtp != nullptr && count > 1 && !on_pool_worker) {
-		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
-				&prepare_batch_item_cb, &prepared, count, -1, true, "GardenBakerPrep");
-		wtp->wait_for_group_task_completion(gid);
-	} else {
-		for (int i = 0; i < count; i++) {
-			prepare_batch_item_cb(&prepared, static_cast<uint32_t>(i));
+	// Process large batches in bounded preparation windows so peak host RAM stays bounded
+	// while still saturating WorkerThreadPool and multi-job GPU waves.
+	constexpr int kMaxPrepWindowJobs = 32;
+	Error batch_err = OK;
+	for (int start = 0; start < count; start += kMaxPrepWindowJobs) {
+		const int window_count = std::min(kMaxPrepWindowJobs, count - start);
+		const Error err = _execute_window(p_jobs, start, window_count, r_results);
+		if (err != OK && batch_err == OK) {
+			batch_err = err;
 		}
 	}
-
-	return finish_prepared_batch(prepared);
+	for (int i = 0; i < count; i++) {
+		if (r_results[i].status != OK) {
+			return r_results[i].status;
+		}
+	}
+	return batch_err;
 }
 
 } // namespace GardenBaker

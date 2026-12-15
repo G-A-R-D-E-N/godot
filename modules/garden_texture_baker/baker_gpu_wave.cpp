@@ -495,6 +495,14 @@ void GpuArena::release_all(RenderingDevice *p_rd) {
 	bc_rdo_bytes = 0;
 }
 
+void GpuArena::trim_to_budget(RenderingDevice *p_rd, uint64_t p_budget_bytes) {
+	const uint64_t total = uint64_t(mip_ping_bytes) + uint64_t(mip_pong_bytes) + uint64_t(nlen_bytes) +
+			uint64_t(rgba8_chain_bytes) + uint64_t(bc_out_bytes) + uint64_t(bc_rdo_bytes);
+	if (total > p_budget_bytes) {
+		release_all(p_rd);
+	}
+}
+
 #ifdef RD_ENABLED
 static bool compute_arena_target_sizes(const uint32_t p_req[6], const uint32_t p_cur[6], uint64_t p_budget_bytes, uint32_t r_target[6]) {
 	uint64_t req_sum = 0;
@@ -658,6 +666,13 @@ bool execute_gpu_wave(
 	}
 	if (!upload_wave_inputs(p_rd, r_arena, *p_params.batch, plan)) {
 		return false;
+	}
+
+	// Host inputs are now staged in GPU VRAM; release them immediately to keep host RAM bounded.
+	for (int w = 0; w < plan.jobs.size(); w++) {
+		PreparedGpuJob &job = p_params.batch->prepared_ptr[plan.jobs[w].prepared_idx];
+		job.mip0_rgba.clear();
+		job.rgba8_chain.clear();
 	}
 
 	const RenderingDevice::ComputeListID cl = p_rd->compute_list_begin();

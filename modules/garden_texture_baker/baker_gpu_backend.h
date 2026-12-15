@@ -68,12 +68,15 @@ private:
 	String device_name;
 	std::atomic<int64_t> vram_budget_mb{ 512 };
 	std::atomic<uint32_t> ready_shader_mask{ 0 };
+	std::atomic<uint64_t> gpu_waves_executed{ 0 };
+	std::atomic<uint64_t> gpu_jobs_executed{ 0 };
 	bool initialized = false;
 	bool init_finished = false;
 	bool shutdown_requested = false;
+	bool arena_trim_requested = false;
 
 	// Pending GPU wave handoff to gpu_thread (guarded by submit_mutex + queue_mutex).
-	const PreparedBatch *pending_prepared = nullptr;
+	PreparedBatch *pending_prepared = nullptr;
 	const Vector<int> *pending_gpu_indices = nullptr;
 	Vector<BakeJobResult> *pending_results = nullptr;
 	Vector<int> *pending_fallback_indices = nullptr;
@@ -88,16 +91,17 @@ private:
 	void _release_on_gpu_thread();
 
 	void _run_homogeneous_waves_on_gpu_thread(
-			const PreparedBatch &p_batch,
+			PreparedBatch &p_batch,
 			const Vector<int> &p_indices,
 			bool p_is_rdo_wave,
 			Vector<BakeJobResult> &r_results,
 			Vector<int> &r_fallback_indices);
 	Error _execute_prepared_on_gpu_thread(
-			const PreparedBatch &p_batch,
+			PreparedBatch &p_batch,
 			const Vector<int> &p_gpu_indices,
 			Vector<BakeJobResult> &r_results,
 			Vector<int> &r_fallback_indices);
+	Error _execute_window(const Vector<BakeJob> &p_jobs, int p_start, int p_count, Vector<BakeJobResult> &r_results);
 
 public:
 	BakerGpuBackend() = default;
@@ -109,15 +113,11 @@ public:
 	BackendType get_backend_type() const override { return BACKEND_VULKAN_COMPUTE; }
 	String get_backend_name() const override;
 	bool is_gpu_backend() const override;
+	uint64_t get_gpu_waves_executed() const { return gpu_waves_executed.load(std::memory_order_relaxed); }
+	uint64_t get_gpu_jobs_executed() const { return gpu_jobs_executed.load(std::memory_order_relaxed); }
 
 	void set_vram_budget_mb(int p_budget_mb) override;
 	int get_vram_budget_mb() const override;
-
-	// Two-phase helpers allowing callers (e.g. GardenTextureBaker::submit_batch) to fan out CPU prep
-	// on WorkerThreadPool without nesting inside another WorkerThreadPool task.
-	void init_prepared_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJobResult> &r_results, PreparedBatch &r_batch) const;
-	static void prepare_batch_item_cb(void *p_userdata, uint32_t p_index);
-	Error finish_prepared_batch(PreparedBatch &p_batch);
 
 	Error execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJobResult> &r_results) override;
 };

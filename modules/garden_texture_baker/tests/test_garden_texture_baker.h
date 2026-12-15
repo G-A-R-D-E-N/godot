@@ -791,9 +791,12 @@ TEST_CASE("[GardenTextureBaker] Multi-job wave batching, GPU alpha-weighted pari
 	GardenBaker::IBakerBackend *shared_backend = &cpu;
 	if (gpu.initialize()) {
 		shared_backend = &gpu;
+		const uint64_t gpu_jobs_before_1 = gpu.get_gpu_jobs_executed();
 		Vector<GardenBaker::BakeJobResult> gpu_res;
 		CHECK(gpu.execute_batch(wave_jobs, gpu_res) == OK);
 		REQUIRE(gpu_res.size() == cpu_res.size());
+		// All 7 GPU-eligible jobs (jobs 0..6, including BC7 + BC7 RDO + BC3 alpha-weighted + BC4) must run on Vulkan.
+		CHECK(gpu.get_gpu_jobs_executed() - gpu_jobs_before_1 == 7u);
 
 		for (int i = 0; i < wave_jobs.size(); i++) {
 			CHECK(gpu_res[i].job_id == cpu_res[i].job_id);
@@ -829,11 +832,13 @@ TEST_CASE("[GardenTextureBaker] Multi-job wave batching, GPU alpha-weighted pari
 		mse_bc4 /= 16.0;
 		CHECK(mse_bc4 < 25.0);
 
-		// Second wave reuses the persistent arena (and survives dynamic budget adjustment).
+		// Second wave reuses the persistent arena after budget decrease and must also run all 7 jobs on Vulkan.
 		gpu.set_vram_budget_mb(256);
+		const uint64_t gpu_jobs_before_2 = gpu.get_gpu_jobs_executed();
 		Vector<GardenBaker::BakeJobResult> gpu_res2;
 		CHECK(gpu.execute_batch(wave_jobs, gpu_res2) == OK);
 		REQUIRE(gpu_res2.size() == cpu_res.size());
+		CHECK(gpu.get_gpu_jobs_executed() - gpu_jobs_before_2 == 7u);
 		CHECK(gpu_res2[4].data == gpu_res[4].data);
 	}
 

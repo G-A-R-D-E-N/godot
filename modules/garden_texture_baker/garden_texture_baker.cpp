@@ -32,24 +32,12 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/variant/dictionary.h"
 
 #include <algorithm>
 
 GardenTextureBaker *GardenTextureBaker::singleton = nullptr;
-
-namespace {
-
-struct AsyncBatchRunner {
-	GardenTextureBaker *baker = nullptr;
-	GardenBaker::IBakerBackend *backend = nullptr;
-	Vector<GardenBaker::BakeJob> *jobs = nullptr;
-	Vector<GardenBaker::BakeJobResult> *results = nullptr;
-	Error *status = nullptr;
-	bool *completed = nullptr;
-};
-
-} // namespace
 
 void GardenTextureBaker::register_project_settings() {
 	GLOBAL_DEF("garden/baker/force_cpu", false);
@@ -67,6 +55,15 @@ GardenTextureBaker::GardenTextureBaker() {
 }
 
 GardenTextureBaker::~GardenTextureBaker() {
+	{
+		MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+		batch_thread_shutdown = true;
+		batch_queue_cv.notify_all();
+		batch_done_cv.notify_all();
+	}
+	if (batch_thread.is_started()) {
+		batch_thread.wait_to_finish();
+	}
 	Vector<BatchState *> pending;
 	{
 		MutexLock lock(state_mutex);
@@ -75,16 +72,7 @@ GardenTextureBaker::~GardenTextureBaker() {
 		}
 		batches.clear();
 	}
-	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	for (BatchState *batch : pending) {
-		if (wtp) {
-			if (batch->group_id != WorkerThreadPool::INVALID_TASK_ID) {
-				wtp->wait_for_group_task_completion(batch->group_id);
-			}
-			if (batch->task_id != WorkerThreadPool::INVALID_TASK_ID) {
-				wtp->wait_for_task_completion(batch->task_id);
-			}
-		}
 		memdelete(batch);
 	}
 	gpu_backend.shutdown();
@@ -262,16 +250,33 @@ int32_t GardenTextureBaker::enqueue_linear_mips_tail(
 	return job.job_id;
 }
 
-void GardenTextureBaker::_execute_batch_task(void *p_userdata) {
-	AsyncBatchRunner *runner = static_cast<AsyncBatchRunner *>(p_userdata);
-	*runner->status = runner->backend->execute_batch(*runner->jobs, *runner->results);
-	*runner->completed = true;
-	memdelete(runner);
+void GardenTextureBaker::_batch_thread_entry(void *p_userdata) {
+	static_cast<GardenTextureBaker *>(p_userdata)->_batch_thread_loop();
 }
 
-void GardenTextureBaker::_execute_cpu_group_item(void *p_userdata, uint32_t p_index) {
-	BatchState *batch = static_cast<BatchState *>(p_userdata);
-	GardenBaker::BakerCpuBackend::execute_single_job(batch->cpu_group_jobs_ptr[p_index], batch->cpu_group_results_ptr[p_index]);
+void GardenTextureBaker::_batch_thread_loop() {
+	while (true) {
+		BatchState *batch = nullptr;
+		{
+			MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+			while (submitted_queue.is_empty() && !batch_thread_shutdown) {
+				batch_queue_cv.wait(qlock);
+			}
+			if (batch_thread_shutdown) {
+				break;
+			}
+			batch = submitted_queue[0];
+			submitted_queue.remove_at(0);
+		}
+
+		batch->status = active_backend->execute_batch(batch->jobs, batch->results);
+
+		{
+			MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+			batch->completed = true;
+			batch_done_cv.notify_all();
+		}
+	}
 }
 
 void GardenTextureBaker::_run_batch_now(BatchState *p_batch) {
@@ -281,71 +286,49 @@ void GardenTextureBaker::_run_batch_now(BatchState *p_batch) {
 
 Error GardenTextureBaker::submit_batch(int64_t p_batch_id) {
 	ensure_backend_initialized();
-	MutexLock lock(state_mutex);
-	BatchState **batch_ptr = batches.getptr(p_batch_id);
-	ERR_FAIL_NULL_V_MSG(batch_ptr, ERR_INVALID_PARAMETER, "Invalid GardenTextureBaker batch ID.");
-	BatchState *batch = *batch_ptr;
-	if (batch->submitted) {
-		return OK;
-	}
-	batch->submitted = true;
-	if (batch->jobs.is_empty()) {
-		batch->completed = true;
-		return OK;
+	BatchState *batch = nullptr;
+	{
+		MutexLock lock(state_mutex);
+		BatchState **batch_ptr = batches.getptr(p_batch_id);
+		ERR_FAIL_NULL_V_MSG(batch_ptr, ERR_INVALID_PARAMETER, "Invalid GardenTextureBaker batch ID.");
+		batch = *batch_ptr;
+		if (batch->submitted) {
+			return OK;
+		}
+		batch->submitted = true;
+		if (batch->jobs.is_empty()) {
+			batch->completed = true;
+			return OK;
+		}
 	}
 
-	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-	const bool on_pool_worker = (wtp != nullptr) &&
-			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
-					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
-	if (wtp != nullptr && batch->jobs.size() > 1 && !on_pool_worker) {
-		// Fan out multi-job CPU prep and CPU-only jobs directly as a WorkerThreadPool group task
-		// without nesting inside a single worker task.
-		if (active_backend == &gpu_backend) {
-			gpu_backend.init_prepared_batch(batch->jobs, batch->results, batch->gpu_prepared);
-			batch->using_gpu_two_phase = true;
-			batch->group_id = wtp->add_native_group_task(
-					&GardenBaker::BakerGpuBackend::prepare_batch_item_cb,
-					&batch->gpu_prepared,
-					batch->jobs.size(),
-					-1,
-					true,
-					"GardenTextureBakerPrep");
-		} else {
-			batch->results.resize(batch->jobs.size());
-			batch->cpu_group_jobs_ptr = batch->jobs.ptr();
-			batch->cpu_group_results_ptr = batch->results.ptrw();
-			batch->using_cpu_group = true;
-			batch->group_id = wtp->add_native_group_task(
-					&_execute_cpu_group_item,
-					batch,
-					batch->jobs.size(),
-					-1,
-					true,
-					"GardenTextureBakerCPU");
+#ifdef THREADS_ENABLED
+	{
+		MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+		if (batch_thread_shutdown) {
+			return ERR_UNAVAILABLE;
 		}
-	} else if (wtp != nullptr) {
-		AsyncBatchRunner *runner = memnew(AsyncBatchRunner);
-		runner->baker = this;
-		runner->backend = active_backend;
-		runner->jobs = &batch->jobs;
-		runner->results = &batch->results;
-		runner->status = &batch->status;
-		runner->completed = &batch->completed;
-		batch->task_id = wtp->add_native_task(&_execute_batch_task, runner, false, "GardenTextureBakerBatch");
-	} else {
-		_run_batch_now(batch);
+		if (!batch_thread_started) {
+			batch_thread.start(&_batch_thread_entry, this);
+			batch_thread_started = true;
+		}
+		submitted_queue.push_back(batch);
+		batch_queue_cv.notify_one();
 	}
+#else
+	_run_batch_now(batch);
+#endif
 	return OK;
 }
 
 Array GardenTextureBaker::wait_batch(int64_t p_batch_id) {
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	const bool on_pool_worker = (wtp != nullptr) &&
+			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
+					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
+
 	BatchState *batch = nullptr;
-	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
-	WorkerThreadPool::GroupID group_id = WorkerThreadPool::INVALID_TASK_ID;
 	bool was_submitted = false;
-	bool using_gpu_two_phase = false;
-	bool using_cpu_group = false;
 	{
 		MutexLock lock(state_mutex);
 		BatchState **batch_ptr = batches.getptr(p_batch_id);
@@ -354,43 +337,32 @@ Array GardenTextureBaker::wait_batch(int64_t p_batch_id) {
 		if (batch->waiting) {
 			return Array();
 		}
+		if (batch->submitted) {
+			MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+			if (on_pool_worker && !batch->completed) {
+				ERR_FAIL_V_MSG(Array(), "Cannot block a WorkerThreadPool thread waiting on an in-flight GardenTextureBaker batch.");
+			}
+		}
 		batch->waiting = true;
 		was_submitted = batch->submitted;
-		task_id = batch->task_id;
-		group_id = batch->group_id;
-		using_gpu_two_phase = batch->using_gpu_two_phase;
-		using_cpu_group = batch->using_cpu_group;
 	}
 
 	if (!was_submitted) {
 		ensure_backend_initialized();
 		_run_batch_now(batch);
-	} else if (group_id != WorkerThreadPool::INVALID_TASK_ID) {
-		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-		if (wtp != nullptr) {
-			wtp->wait_for_group_task_completion(group_id);
-		}
-		if (using_gpu_two_phase) {
-			batch->status = gpu_backend.finish_prepared_batch(batch->gpu_prepared);
-		} else if (using_cpu_group) {
-			batch->status = OK;
-			for (int i = 0; i < batch->results.size(); i++) {
-				if (batch->results[i].status != OK) {
-					batch->status = batch->results[i].status;
-					break;
-				}
+	} else {
+		bool is_done = false;
+		{
+			MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+			while (!batch->completed && !batch_thread_shutdown) {
+				batch_done_cv.wait(qlock);
 			}
+			is_done = batch->completed;
 		}
-		batch->completed = true;
-	} else if (task_id != WorkerThreadPool::INVALID_TASK_ID) {
-		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-		if (wtp != nullptr) {
-			const Error wait_err = wtp->wait_for_task_completion(task_id);
-			if (wait_err != OK) {
-				MutexLock lock(state_mutex);
-				batch->waiting = false;
-				return Array();
-			}
+		if (!is_done) {
+			MutexLock lock(state_mutex);
+			batch->waiting = false;
+			return Array();
 		}
 	}
 
