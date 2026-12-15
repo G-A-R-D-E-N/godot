@@ -103,6 +103,7 @@ private:
 	HashMap<int64_t, BatchState *> batches;
 
 	void ensure_backend_initialized() const;
+	GardenBaker::IBakerBackend *_get_active_backend();
 	static void _batch_thread_entry(void *p_userdata);
 	void _batch_thread_loop();
 	void _run_batch_now(BatchState *p_batch);
@@ -140,6 +141,15 @@ public:
 	Array wait_batch(int64_t p_batch_id);
 
 	Array bake_dds_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_openpbr_heights_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_openpbr_slots_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_openpbr_haze_retro_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	PackedFloat32Array bake_vertex_occlusion(
+			const PackedVector3Array &p_positions,
+			const PackedVector3Array &p_normals,
+			const PackedInt32Array &p_indices,
+			const Dictionary &p_options = Dictionary());
+	Array bake_vertex_occlusion_batch(const Array &p_specs);
 	Array detect_hex_lattice_batch(const Array &p_specs);
 };
 

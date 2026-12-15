@@ -18,6 +18,47 @@
 				Processes a batch of DDS textures in parallel across C++ worker threads, rebuilds sRGB linear mip tails and partial mip chains in a single GPU/CPU wave, extracts 16x16 GI tone thumbnails directly from the matching mip level, packs each texture into GSTF v2 format with Zstd-compressed mips, and optionally commits the resulting [code].stex[/code] entries directly into [param writer].
 			</description>
 		</method>
+		<method name="bake_openpbr_haze_retro_batch_to_gpak">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<param index="1" name="writer" type="GpakWriter" default="null" />
+			<description>
+				Processes a batch of Fallout 4 [code]_s.dds[/code] specular maps in parallel across C++ worker threads, applies non-sheeting atlas masks and uniform-level shortcuts, encodes BC7 haze/retro mask mip chains in a single GPU/CPU wave, packs each result into GSTF v2 [code].stex[/code], and optionally commits entries directly into [param writer].
+			</description>
+		</method>
+		<method name="bake_openpbr_heights_batch_to_gpak">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<param index="1" name="writer" type="GpakWriter" default="null" />
+			<description>
+				Decodes a batch of Fallout 4 normal maps in parallel across C++ worker threads, rejects flat/unusable/high-residual maps, runs Poisson FFT normal-to-height integration and BC4/R16 mipmap encoding in a single GPU/CPU wave, packs GSTF v2 [code].stex[/code] and JSON sidecar metadata, and optionally commits both entries directly into [param writer].
+			</description>
+		</method>
+		<method name="bake_openpbr_slots_batch_to_gpak">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<param index="1" name="writer" type="GpakWriter" default="null" />
+			<description>
+				Decodes a batch of Fallout 4 [code]_s.dds[/code] specular/gloss maps (and optional RGB8 specular tints) in parallel across C++ worker threads, computes SHA-256 cache/content keys and roughness/weight/specular-color buffers, encodes BC5/BC4/BC7 mip chains in a single GPU/CPU wave, packs GSTF v2 [code].stex[/code], and optionally commits deduplicated entries directly into [param writer].
+			</description>
+		</method>
+		<method name="bake_vertex_occlusion">
+			<return type="PackedFloat32Array" />
+			<param index="0" name="positions" type="PackedVector3Array" />
+			<param index="1" name="normals" type="PackedVector3Array" />
+			<param index="2" name="indices" type="PackedInt32Array" />
+			<param index="3" name="options" type="Dictionary" default="{}" />
+			<description>
+				Computes per-vertex ambient obscurance in [code][0.0, 1.0][/code] using a flat-array BVH with SSE2 slab traversal, cosine-weighted Fibonacci hemisphere ray casting, and area-weighted triangle sampling across C++ worker threads. Supports explicit occluder geometry, two-sided/alpha-tested/transmissive flags, and optional SAH splits via [param options].
+			</description>
+		</method>
+		<method name="bake_vertex_occlusion_batch">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<description>
+				Runs vertex occlusion baking for a batch of single-shape or multi-shape mesh specifications in parallel across C++ worker threads, sharing one BVH across all shapes within each multi-shape specification and optionally packing outputs directly to neutral-tinted RGBA8 [PackedByteArray] buffers.
+			</description>
+		</method>
 		<method name="begin_batch">
 			<return type="int" />
 			<description>

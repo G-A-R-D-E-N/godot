@@ -32,6 +32,9 @@
 
 #include "baker_dds_batch.h"
 #include "baker_hex_tiling.h"
+#include "baker_openpbr_heights.h"
+#include "baker_openpbr_slots.h"
+#include "baker_vertex_occlusion.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
@@ -416,14 +419,38 @@ Array GardenTextureBaker::wait_batch(int64_t p_batch_id) {
 	return out;
 }
 
-Array GardenTextureBaker::bake_dds_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+GardenBaker::IBakerBackend *GardenTextureBaker::_get_active_backend() {
 	ensure_backend_initialized();
-	GardenBaker::IBakerBackend *backend = nullptr;
-	{
-		MutexLock lock(state_mutex);
-		backend = active_backend;
-	}
-	return GardenBaker::execute_dds_stex_batch(backend, p_specs, p_writer);
+	MutexLock lock(state_mutex);
+	return active_backend;
+}
+
+Array GardenTextureBaker::bake_dds_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+	return GardenBaker::execute_dds_stex_batch(_get_active_backend(), p_specs, p_writer);
+}
+
+Array GardenTextureBaker::bake_openpbr_heights_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+	return GardenBaker::execute_openpbr_heights_batch(_get_active_backend(), p_specs, p_writer);
+}
+
+Array GardenTextureBaker::bake_openpbr_slots_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+	return GardenBaker::execute_openpbr_slots_batch(_get_active_backend(), p_specs, p_writer);
+}
+
+Array GardenTextureBaker::bake_openpbr_haze_retro_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+	return GardenBaker::execute_openpbr_haze_retro_batch(_get_active_backend(), p_specs, p_writer);
+}
+
+PackedFloat32Array GardenTextureBaker::bake_vertex_occlusion(
+		const PackedVector3Array &p_positions,
+		const PackedVector3Array &p_normals,
+		const PackedInt32Array &p_indices,
+		const Dictionary &p_options) {
+	return GardenBaker::bake_vertex_occlusion(p_positions, p_normals, p_indices, p_options);
+}
+
+Array GardenTextureBaker::bake_vertex_occlusion_batch(const Array &p_specs) {
+	return GardenBaker::bake_vertex_occlusion_batch(p_specs);
 }
 
 Array GardenTextureBaker::detect_hex_lattice_batch(const Array &p_specs) {
@@ -452,6 +479,11 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("submit_batch", "batch_id"), &GardenTextureBaker::submit_batch);
 	ClassDB::bind_method(D_METHOD("wait_batch", "batch_id"), &GardenTextureBaker::wait_batch);
 	ClassDB::bind_method(D_METHOD("bake_dds_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_dds_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
+	ClassDB::bind_method(D_METHOD("bake_openpbr_heights_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_openpbr_heights_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
+	ClassDB::bind_method(D_METHOD("bake_openpbr_slots_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_openpbr_slots_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
+	ClassDB::bind_method(D_METHOD("bake_openpbr_haze_retro_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_openpbr_haze_retro_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
+	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion", "positions", "normals", "indices", "options"), &GardenTextureBaker::bake_vertex_occlusion, DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion_batch", "specs"), &GardenTextureBaker::bake_vertex_occlusion_batch);
 	ClassDB::bind_method(D_METHOD("detect_hex_lattice_batch", "specs"), &GardenTextureBaker::detect_hex_lattice_batch);
 
 	BIND_ENUM_CONSTANT(BACKEND_VULKAN_COMPUTE);
