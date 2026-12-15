@@ -2450,19 +2450,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	bool using_upscaling = scale_type != SCALE_NONE;
 
-	// check if we need motion vectors
-	bool motion_vectors_required;
-	if (using_debug_mvs) {
-		motion_vectors_required = true;
-	} else if (ce_needs_motion_vectors) {
-		motion_vectors_required = true;
-	} else if (!is_reflection_probe && using_taa) {
-		motion_vectors_required = true;
-	} else if (!is_reflection_probe && using_upscaling) {
-		motion_vectors_required = true;
-	} else {
-		motion_vectors_required = false;
-	}
+	const bool using_pt_signals_mv = !is_reflection_probe && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers");
+	bool motion_vectors_required = using_debug_mvs || ce_needs_motion_vectors || (!is_reflection_probe && (using_taa || using_upscaling)) || using_pt_signals_mv;
 
 	//p_render_data->scene_data->subsurface_scatter_width = subsurface_scatter_size;
 	p_render_data->scene_data->calculate_motion_vectors = motion_vectors_required;
