@@ -40,7 +40,7 @@
 			<param index="2" name="mode" type="int" enum="GpakWriter.CompressionMode" default="1" />
 			<param index="3" name="saver_flags" type="int" default="0" />
 			<description>
-				Serializes [param resource] in Godot binary resource format directly in memory without creating temporary files on disk and adds the resulting bytes under canonical [param virtual_path] using [param mode]. Optional [param saver_flags] accepts a bitmask of [enum ResourceSaver.SaverFlags] values; [constant ResourceSaver.FLAG_BUNDLE_RESOURCES] and [constant ResourceSaver.FLAG_REPLACE_SUBRESOURCE_PATHS] are not supported and return [constant ERR_UNAVAILABLE]. Packing does not mutate the live resource's scene IDs or editor dirty state unless [constant ResourceSaver.FLAG_CHANGE_PATH] is specified.
+				Serializes [param resource] in Godot binary resource format directly in memory without creating temporary files on disk and adds the resulting bytes under canonical [param virtual_path] using [param mode]. Text resource extensions ([code].tres[/code], [code].tscn[/code]) are rejected with [constant ERR_INVALID_PARAMETER]. Optional [param saver_flags] accepts a bitmask of [enum ResourceSaver.SaverFlags] values; [constant ResourceSaver.FLAG_BUNDLE_RESOURCES], [constant ResourceSaver.FLAG_CHANGE_PATH], and [constant ResourceSaver.FLAG_REPLACE_SUBRESOURCE_PATHS] are not supported and return [constant ERR_UNAVAILABLE]. Packing does not mutate the live resource's path, scene IDs, or editor dirty state.
 			</description>
 		</method>
 		<method name="add_tombstone">

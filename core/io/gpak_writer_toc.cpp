@@ -260,7 +260,17 @@ Error GpakWriter::_commit_chunk_locked() {
 	}
 
 	chunk_file->close();
+	const Error close_err = chunk_file->get_error();
 	chunk_file = Ref<FileAccess>();
+	if (close_err != OK) {
+		return _fail_chunk_locked(close_err);
+	}
+
+	const uint64_t expected_size = footer_offset + GPAK_FOOTER_SIZE;
+	const int64_t actual_size = FileAccess::get_size(current_tmp_path);
+	if (actual_size < 0 || static_cast<uint64_t>(actual_size) != expected_size) {
+		return _fail_chunk_locked(ERR_FILE_CANT_WRITE);
+	}
 
 	const String tmp_path = current_tmp_path;
 	const String final_path = current_chunk_path;

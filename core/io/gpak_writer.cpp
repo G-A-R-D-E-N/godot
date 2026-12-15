@@ -30,7 +30,6 @@
 
 #include "gpak_writer.h"
 
-#include "core/config/project_settings.h"
 #include "core/crypto/crypto_core.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
@@ -49,6 +48,9 @@
 namespace {
 
 static constexpr size_t GPAK_TLS_MAX_RETAINED_SCRATCH = 4ULL * 1024ULL * 1024ULL;
+static constexpr size_t GPAK_TLS_MAX_RETAINED_CCTX = 4ULL * 1024ULL * 1024ULL;
+static constexpr uint32_t GPAK_UNSUPPORTED_SAVER_FLAGS =
+		ResourceSaver::FLAG_BUNDLE_RESOURCES | ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS | ResourceSaver::FLAG_CHANGE_PATH;
 
 static std::atomic<uint64_t> g_gpak_staging_seq{ 0 };
 
@@ -93,6 +95,10 @@ struct ThreadZstdState {
 			std::free(scratch);
 			scratch = nullptr;
 			scratch_capacity = 0;
+		}
+		if (cctx != nullptr && ZSTD_sizeof_CCtx(cctx) > GPAK_TLS_MAX_RETAINED_CCTX) {
+			ZSTD_freeCCtx(cctx);
+			cctx = nullptr;
 		}
 	}
 };
@@ -534,8 +540,13 @@ Error GpakWriter::add_resource(const String &p_virtual_path, const Ref<Resource>
 	if (p_mode != COMPRESSION_RAW && p_mode != COMPRESSION_ZSTD) {
 		return ERR_INVALID_PARAMETER;
 	}
-	if ((p_saver_flags & (ResourceSaver::FLAG_BUNDLE_RESOURCES | ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS)) != 0) {
+	if ((p_saver_flags & GPAK_UNSUPPORTED_SAVER_FLAGS) != 0) {
 		return ERR_UNAVAILABLE;
+	}
+
+	const String ext = p_virtual_path.get_extension().to_lower();
+	if (ext == "tres" || ext == "tscn") {
+		return ERR_INVALID_PARAMETER;
 	}
 
 	const CharString path_utf8 = p_virtual_path.utf8();
@@ -560,27 +571,8 @@ Error GpakWriter::add_resource(const String &p_virtual_path, const Ref<Resource>
 	}
 
 	const String effective_path = _normalize_effective_resource_path(prefix_snapshot, p_virtual_path);
-	const bool change_path = (p_saver_flags & ResourceSaver::FLAG_CHANGE_PATH) != 0;
-	const String old_path = change_path ? p_resource->get_path() : String();
-	if (change_path) {
-		const String localized = ProjectSettings::get_singleton() ? ProjectSettings::get_singleton()->localize_path(effective_path) : effective_path;
-		p_resource->set_path(localized);
-		if (p_resource->get_path() != localized) {
-			p_resource->set_path(old_path);
-			return ERR_ALREADY_IN_USE;
-		}
-	}
-
 	std::vector<uint8_t> serialized;
 	const Error save_err = gpak_serialize_resource_binary_to_memory(effective_path, p_resource, p_saver_flags, serialized);
-
-	if (change_path) {
-		p_resource->set_path(old_path);
-		if (p_resource->get_path() != old_path) {
-			return save_err != OK ? save_err : ERR_ALREADY_IN_USE;
-		}
-	}
-
 	if (save_err != OK) {
 		return save_err;
 	}

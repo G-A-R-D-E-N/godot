@@ -808,6 +808,9 @@ TEST_CASE("[SceneTree][Gpak] In-memory add_resource round-trip for Resource, Pac
 	mesh_arrays[Mesh::ARRAY_VERTEX] = verts;
 	mesh_arrays[Mesh::ARRAY_NORMAL] = norms;
 	tri_mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, mesh_arrays);
+	const Array expected_mesh_arrays = tri_mesh->surface_get_arrays(0);
+	const PackedVector3Array expected_verts = expected_mesh_arrays[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array expected_norms = expected_mesh_arrays[Mesh::ARRAY_NORMAL];
 
 	{
 		Ref<GpakWriter> writer;
@@ -816,7 +819,11 @@ TEST_CASE("[SceneTree][Gpak] In-memory add_resource round-trip for Resource, Pac
 		CHECK(writer->open(gpak_path, 0, "user://respack/", false, 1) == OK);
 		CHECK(writer->add_resource("null.res", Ref<Resource>()) == ERR_INVALID_PARAMETER);
 		CHECK(writer->add_resource("../escape.res", plain_res) == ERR_INVALID_PARAMETER);
+		CHECK(writer->add_resource("text/bad.tres", plain_res) == ERR_INVALID_PARAMETER);
+		CHECK(writer->add_resource("text/bad.TRES", plain_res) == ERR_INVALID_PARAMETER);
+		CHECK(writer->add_resource("text/bad.tscn", packed_scene) == ERR_INVALID_PARAMETER);
 		CHECK(writer->add_resource("bad_bundle.res", plain_res, GpakWriter::COMPRESSION_ZSTD, ResourceSaver::FLAG_BUNDLE_RESOURCES) == ERR_UNAVAILABLE);
+		CHECK(writer->add_resource("bad_change.res", plain_res, GpakWriter::COMPRESSION_ZSTD, ResourceSaver::FLAG_CHANGE_PATH) == ERR_UNAVAILABLE);
 		CHECK(writer->add_resource("bad_takeover.res", plain_res, GpakWriter::COMPRESSION_ZSTD, ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS) == ERR_UNAVAILABLE);
 
 		// Root marked _skip_save_ must be rejected rather than writing an empty resource table.
@@ -824,6 +831,13 @@ TEST_CASE("[SceneTree][Gpak] In-memory add_resource round-trip for Resource, Pac
 		skipped_root.instantiate();
 		skipped_root->set_meta(SNAME("_skip_save_"), true);
 		CHECK(writer->add_resource("skipped.res", skipped_root) == ERR_INVALID_PARAMETER);
+
+		// Self-referencing Resource cycle must be rejected with ERR_CYCLIC_LINK.
+		Ref<Resource> cyclic_res;
+		cyclic_res.instantiate();
+		cyclic_res->set_meta("self", cyclic_res);
+		CHECK(writer->add_resource("cyclic_res.res", cyclic_res) == ERR_CYCLIC_LINK);
+		cyclic_res->remove_meta("self");
 
 		// Cyclic Array and Dictionary properties must be rejected with ERR_CYCLIC_LINK.
 		Ref<Resource> cyclic_arr_res;
@@ -919,11 +933,11 @@ TEST_CASE("[SceneTree][Gpak] In-memory add_resource round-trip for Resource, Pac
 		REQUIRE(loaded_arrays.size() == Mesh::ARRAY_MAX);
 		const PackedVector3Array loaded_verts = loaded_arrays[Mesh::ARRAY_VERTEX];
 		const PackedVector3Array loaded_norms = loaded_arrays[Mesh::ARRAY_NORMAL];
-		REQUIRE(loaded_verts.size() == 3);
-		REQUIRE(loaded_norms.size() == 3);
-		for (int i = 0; i < 3; i++) {
-			CHECK(loaded_verts[i].is_equal_approx(verts[i]));
-			CHECK(loaded_norms[i].is_equal_approx(norms[i]));
+		REQUIRE(loaded_verts.size() == expected_verts.size());
+		REQUIRE(loaded_norms.size() == expected_norms.size());
+		for (int64_t i = 0; i < expected_verts.size(); i++) {
+			CHECK(loaded_verts[i].is_equal_approx(expected_verts[i]));
+			CHECK(loaded_norms[i].is_equal_approx(expected_norms[i]));
 		}
 	}
 }

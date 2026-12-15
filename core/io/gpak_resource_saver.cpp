@@ -46,6 +46,10 @@ namespace {
 
 static constexpr uint32_t GPAK_BINARY_RES_FORMAT_VERSION = 6; // Matches FORMAT_VERSION in core/io/resource_format_binary.cpp.
 static constexpr uint32_t GPAK_RSCC_BLOCK_SIZE = 256U * 1024U;
+static constexpr uint64_t GPAK_MAX_EXPANDED_CONTAINER_WORK = 1ULL << 20;
+static constexpr uint32_t GPAK_MAX_CONTAINER_DEPTH = 128U;
+static constexpr uint32_t GPAK_UNSUPPORTED_SAVER_FLAGS =
+		ResourceSaver::FLAG_BUNDLE_RESOURCES | ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS | ResourceSaver::FLAG_CHANGE_PATH;
 
 class GrowableMemoryFileAccess : public FileAccess {
 	GDSOFTCLASS(GrowableMemoryFileAccess, FileAccess);
@@ -189,8 +193,11 @@ class InMemoryResourceBinarySaver {
 	bool skip_editor = false;
 	bool big_endian = false;
 	Error discovery_error = OK;
+	uint64_t expanded_work = 0;
+	uint32_t container_depth = 0;
 
 	HashSet<Ref<Resource>> resource_set;
+	HashSet<Ref<Resource>> active_resources;
 	HashSet<const void *> active_containers;
 	HashMap<StringName, int> string_map;
 	Vector<StringName> strings;
@@ -283,9 +290,14 @@ class InMemoryResourceBinarySaver {
 			return;
 		}
 
+		if (active_resources.has(p_res)) {
+			discovery_error = ERR_CYCLIC_LINK;
+			return;
+		}
 		if (resource_set.has(p_res)) {
 			return;
 		}
+		active_resources.insert(p_res);
 		resource_set.insert(p_res);
 
 		ResourceData rd;
@@ -294,7 +306,7 @@ class InMemoryResourceBinarySaver {
 		List<PropertyInfo> property_list;
 		p_res->get_property_list(&property_list);
 
-		// Capture each stored property once so dependency discovery and encoding see identical values.
+		// Capture each stored property once and snapshot mutable containers so write_variant never sees later mutations.
 		for (const PropertyInfo &prop : property_list) {
 			Property p;
 			if (_try_capture_property(p_res, missing_props, prop, p)) {
@@ -302,54 +314,117 @@ class InMemoryResourceBinarySaver {
 			}
 		}
 
-		for (const Property &p : rd.properties) {
-			_find_resources(p.value);
+		for (Property &p : rd.properties) {
+			_snapshot_and_discover(p.value, false);
 			if (discovery_error != OK) {
+				active_resources.erase(p_res);
 				return;
 			}
 		}
 
+		active_resources.erase(p_res);
 		saved_resources.push_back(p_res);
 		captured_resources.push_back(std::move(rd));
 	}
 
-	void _find_array_resources(const Array &p_array) {
-		const void *cid = p_array.id();
-		if (active_containers.has(cid)) {
-			discovery_error = ERR_CYCLIC_LINK;
-			return;
+	bool _charge_container_work() {
+		expanded_work++;
+		if (expanded_work > GPAK_MAX_EXPANDED_CONTAINER_WORK) {
+			discovery_error = ERR_OUT_OF_MEMORY;
+			return false;
 		}
-		active_containers.insert(cid);
-		_find_resources(p_array.get_typed_script());
-		for (const Variant &v : p_array) {
-			if (discovery_error != OK) {
-				break;
-			}
-			_find_resources(v);
-		}
-		active_containers.erase(cid);
+		return true;
 	}
 
-	void _find_dictionary_resources(const Dictionary &p_dict) {
-		const void *cid = p_dict.id();
+	void _snapshot_array(Variant &r_variant) {
+		const Array src = r_variant;
+		const void *cid = src.id();
 		if (active_containers.has(cid)) {
 			discovery_error = ERR_CYCLIC_LINK;
 			return;
 		}
+		if (container_depth >= GPAK_MAX_CONTAINER_DEPTH || !_charge_container_work()) {
+			discovery_error = ERR_OUT_OF_MEMORY;
+			return;
+		}
+
 		active_containers.insert(cid);
-		_find_resources(p_dict.get_typed_key_script());
-		_find_resources(p_dict.get_typed_value_script());
-		for (const KeyValue<Variant, Variant> &kv : p_dict) {
-			if (discovery_error != OK) {
+		container_depth++;
+
+		Variant typed_script = src.get_typed_script();
+		_snapshot_and_discover(typed_script, false);
+
+		Array copy;
+		if (src.is_typed()) {
+			copy.set_typed(src.get_typed_builtin(), src.get_typed_class_name(), src.get_typed_script());
+		}
+		copy.resize(src.size());
+		for (int i = 0; i < src.size() && discovery_error == OK; i++) {
+			if (!_charge_container_work()) {
 				break;
 			}
-			_find_resources(kv.key);
-			_find_resources(kv.value);
+			Variant elem = src[i];
+			_snapshot_and_discover(elem, false);
+			copy[i] = elem;
 		}
+
+		container_depth--;
 		active_containers.erase(cid);
+		if (discovery_error == OK) {
+			r_variant = copy;
+		}
+	}
+
+	void _snapshot_dictionary(Variant &r_variant) {
+		const Dictionary src = r_variant;
+		const void *cid = src.id();
+		if (active_containers.has(cid)) {
+			discovery_error = ERR_CYCLIC_LINK;
+			return;
+		}
+		if (container_depth >= GPAK_MAX_CONTAINER_DEPTH || !_charge_container_work()) {
+			discovery_error = ERR_OUT_OF_MEMORY;
+			return;
+		}
+
+		active_containers.insert(cid);
+		container_depth++;
+
+		Variant key_script = src.get_typed_key_script();
+		Variant val_script = src.get_typed_value_script();
+		_snapshot_and_discover(key_script, false);
+		_snapshot_and_discover(val_script, false);
+
+		Dictionary copy;
+		if (src.is_typed()) {
+			copy.set_typed(src.get_typed_key_builtin(), src.get_typed_key_class_name(), src.get_typed_key_script(),
+					src.get_typed_value_builtin(), src.get_typed_value_class_name(), src.get_typed_value_script());
+		}
+		for (const KeyValue<Variant, Variant> &kv : src) {
+			if (discovery_error != OK || !_charge_container_work()) {
+				break;
+			}
+			Variant k = kv.key;
+			Variant v = kv.value;
+			_snapshot_and_discover(k, false);
+			_snapshot_and_discover(v, false);
+			if (discovery_error == OK) {
+				copy[k] = v;
+			}
+		}
+
+		container_depth--;
+		active_containers.erase(cid);
+		if (discovery_error == OK) {
+			r_variant = copy;
+		}
 	}
 
 	void _find_node_path_resources(const NodePath &p_np) {
+		if (p_np.get_name_count() > 0xFFFF || p_np.get_subname_count() > 0x7FFF) {
+			discovery_error = ERR_INVALID_DATA;
+			return;
+		}
 		for (int i = 0; i < p_np.get_name_count(); i++) {
 			_get_string_index(p_np.get_name(i));
 		}
@@ -358,22 +433,22 @@ class InMemoryResourceBinarySaver {
 		}
 	}
 
-	void _find_resources(const Variant &p_variant, bool p_main = false) {
+	void _snapshot_and_discover(Variant &r_variant, bool p_main) {
 		if (discovery_error != OK) {
 			return;
 		}
-		switch (p_variant.get_type()) {
+		switch (r_variant.get_type()) {
 			case Variant::OBJECT:
-				_find_object_resources(p_variant, p_main);
+				_find_object_resources(r_variant, p_main);
 				break;
 			case Variant::ARRAY:
-				_find_array_resources(p_variant);
+				_snapshot_array(r_variant);
 				break;
 			case Variant::DICTIONARY:
-				_find_dictionary_resources(p_variant);
+				_snapshot_dictionary(r_variant);
 				break;
 			case Variant::NODE_PATH:
-				_find_node_path_resources(p_variant);
+				_find_node_path_resources(r_variant);
 				break;
 			default:
 				break;
@@ -562,7 +637,7 @@ class InMemoryResourceBinarySaver {
 
 public:
 	Error save(const String &p_path, const Ref<Resource> &p_resource, uint32_t p_flags, std::vector<uint8_t> &r_out) {
-		if ((p_flags & (ResourceSaver::FLAG_BUNDLE_RESOURCES | ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS)) != 0) {
+		if ((p_flags & GPAK_UNSUPPORTED_SAVER_FLAGS) != 0) {
 			return ERR_UNAVAILABLE;
 		}
 
@@ -580,7 +655,8 @@ public:
 		local_path = p_path.get_base_dir();
 		res_path = ProjectSettings::get_singleton() ? ProjectSettings::get_singleton()->localize_path(p_path) : p_path;
 
-		_find_resources(p_resource, true);
+		Variant root_var = p_resource;
+		_snapshot_and_discover(root_var, true);
 		if (discovery_error != OK) {
 			return discovery_error;
 		}
