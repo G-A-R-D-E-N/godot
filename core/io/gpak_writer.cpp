@@ -33,52 +33,117 @@
 #include "core/crypto/crypto_core.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/gpak_resource_saver.h"
+#include "core/io/gpak_writer_toc.h"
+#include "core/io/resource_saver.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 
 #include <zstd.h>
 
 #include <atomic>
+#include <cstdlib>
+#include <vector>
 
 namespace {
 
+static constexpr size_t GPAK_TLS_MAX_RETAINED_SCRATCH = 4ULL * 1024ULL * 1024ULL;
+static constexpr size_t GPAK_TLS_MAX_RETAINED_CCTX = 4ULL * 1024ULL * 1024ULL;
+static constexpr uint32_t GPAK_UNSUPPORTED_SAVER_FLAGS =
+		ResourceSaver::FLAG_BUNDLE_RESOURCES | ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS | ResourceSaver::FLAG_CHANGE_PATH;
+
 static std::atomic<uint64_t> g_gpak_staging_seq{ 0 };
 
-static uint64_t _next_pow2_u64(uint64_t p_v) {
-	if (p_v <= 1ULL) {
-		return 1ULL;
-	}
-	p_v--;
-	p_v |= p_v >> 1;
-	p_v |= p_v >> 2;
-	p_v |= p_v >> 4;
-	p_v |= p_v >> 8;
-	p_v |= p_v >> 16;
-	p_v |= p_v >> 32;
-	return p_v + 1ULL;
-}
+struct ThreadZstdState {
+	ZSTD_CCtx *cctx = nullptr;
+	uint8_t *scratch = nullptr;
+	size_t scratch_capacity = 0;
 
-static uint64_t _compute_hash_bucket_count(uint64_t p_entry_count) {
-	if (p_entry_count == 0) {
-		return 0;
-	}
-	uint64_t doubled = 0;
-	if (!gpak_checked_mul(p_entry_count, 2ULL, doubled)) {
-		return 0;
-	}
-	return _next_pow2_u64(MAX(16ULL, doubled));
-}
-
-static bool _write_zero_padding(const Ref<FileAccess> &p_f, uint64_t p_pad_bytes) {
-	static const uint8_t zeros[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
-	while (p_pad_bytes > 0) {
-		const uint64_t n = MIN(p_pad_bytes, 8ULL);
-		if (!p_f->store_buffer(zeros, n)) {
-			return false;
+	~ThreadZstdState() {
+		if (cctx != nullptr) {
+			ZSTD_freeCCtx(cctx);
+			cctx = nullptr;
 		}
-		p_pad_bytes -= n;
+		if (scratch != nullptr) {
+			std::free(scratch);
+			scratch = nullptr;
+			scratch_capacity = 0;
+		}
 	}
+
+	ZSTD_CCtx *ensure_cctx() {
+		if (cctx == nullptr) {
+			cctx = ZSTD_createCCtx();
+		}
+		return cctx;
+	}
+
+	uint8_t *ensure_scratch(size_t p_needed) {
+		if (p_needed > scratch_capacity) {
+			uint8_t *new_buf = static_cast<uint8_t *>(std::realloc(scratch, p_needed));
+			if (new_buf == nullptr) {
+				return nullptr;
+			}
+			scratch = new_buf;
+			scratch_capacity = p_needed;
+		}
+		return scratch;
+	}
+
+	void trim_if_oversized() {
+		if (scratch_capacity > GPAK_TLS_MAX_RETAINED_SCRATCH) {
+			std::free(scratch);
+			scratch = nullptr;
+			scratch_capacity = 0;
+		}
+		if (cctx != nullptr && ZSTD_sizeof_CCtx(cctx) > GPAK_TLS_MAX_RETAINED_CCTX) {
+			ZSTD_freeCCtx(cctx);
+			cctx = nullptr;
+		}
+	}
+};
+
+struct ThreadZstdScratchTrimmer {
+	ThreadZstdState &state;
+
+	~ThreadZstdScratchTrimmer() {
+		state.trim_if_oversized();
+	}
+};
+
+static bool _try_compress_zstd_tls(ThreadZstdState &r_tls, const uint8_t *p_data, uint64_t p_size, int p_level, const uint8_t *&r_out_ptr, uint64_t &r_out_size) {
+	if (p_size > static_cast<uint64_t>(SIZE_MAX)) {
+		return false;
+	}
+	ZSTD_CCtx *local_cctx = r_tls.ensure_cctx();
+	if (local_cctx == nullptr) {
+		return false;
+	}
+	const size_t bound = ZSTD_compressBound(static_cast<size_t>(p_size));
+	if (ZSTD_isError(bound)) {
+		return false;
+	}
+	uint8_t *scratch_ptr = r_tls.ensure_scratch(bound);
+	if (scratch_ptr == nullptr) {
+		return false;
+	}
+	const size_t csize = ZSTD_compressCCtx(local_cctx, scratch_ptr, bound, p_data, static_cast<size_t>(p_size), p_level);
+	if (ZSTD_isError(csize) || static_cast<uint64_t>(csize) >= p_size) {
+		return false;
+	}
+	r_out_ptr = scratch_ptr;
+	r_out_size = static_cast<uint64_t>(csize);
 	return true;
+}
+
+static String _normalize_effective_resource_path(const String &p_mount_prefix, const String &p_virtual_path) {
+	String base_prefix = p_mount_prefix;
+	if (base_prefix.is_empty()) {
+		base_prefix = "res://";
+	} else if (!base_prefix.contains("://")) {
+		base_prefix = "res://" + base_prefix.trim_prefix("/");
+	}
+	return base_prefix.ends_with("/") ? (base_prefix + p_virtual_path) : (base_prefix + "/" + p_virtual_path);
 }
 
 } // namespace
@@ -93,6 +158,7 @@ void GpakWriter::_bind_methods() {
 			DEFVAL(3));
 	ClassDB::bind_method(D_METHOD("add_bytes", "virtual_path", "data", "mode"), &GpakWriter::add_bytes, DEFVAL(COMPRESSION_ZSTD));
 	ClassDB::bind_method(D_METHOD("add_file", "virtual_path", "source_file_path", "mode"), &GpakWriter::add_file, DEFVAL(COMPRESSION_ZSTD));
+	ClassDB::bind_method(D_METHOD("add_resource", "virtual_path", "resource", "mode", "saver_flags"), &GpakWriter::add_resource, DEFVAL(COMPRESSION_ZSTD), DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("add_tombstone", "virtual_path"), &GpakWriter::add_tombstone);
 	ClassDB::bind_method(D_METHOD("flush_chunk"), &GpakWriter::flush_chunk);
 	ClassDB::bind_method(D_METHOD("finish"), &GpakWriter::finish);
@@ -130,14 +196,6 @@ String GpakWriter::_make_unique_tmp_path(const String &p_chunk_path) const {
 		candidate = p_chunk_path + "." + itos(pid) + "." + itos(static_cast<int64_t>(ticks)) + "." + itos(static_cast<int64_t>(seq)) + ".tmp";
 	} while (FileAccess::exists(candidate));
 	return candidate;
-}
-
-uint64_t GpakWriter::_estimate_toc_bytes(uint64_t p_extra_blobs, uint64_t p_extra_entries, uint64_t p_extra_string_bytes) const {
-	const uint64_t blobs = static_cast<uint64_t>(chunk_blobs.size()) + p_extra_blobs;
-	const uint64_t entries = static_cast<uint64_t>(chunk_entries.size()) + p_extra_entries;
-	const uint64_t strings = chunk_string_bytes + p_extra_string_bytes;
-	const uint64_t buckets = _compute_hash_bucket_count(entries);
-	return blobs * 64ULL + entries * 32ULL + strings + buckets * 16ULL + GPAK_FOOTER_SIZE;
 }
 
 void GpakWriter::_reset_chunk_state_locked() {
@@ -204,197 +262,6 @@ Error GpakWriter::_open_chunk_locked() {
 	return OK;
 }
 
-Error GpakWriter::_build_toc_locked(Vector<uint8_t> &r_string_table, Vector<GpakEntryRecord> &r_entries, Vector<GpakHashBucket> &r_buckets) const {
-	const uint64_t entry_count = static_cast<uint64_t>(chunk_entries.size());
-	const uint32_t mount_prefix_length = static_cast<uint32_t>(mount_prefix_utf8.length());
-
-	uint64_t total_str_size = mount_prefix_length;
-	for (int64_t i = 0; i < chunk_entries.size(); i++) {
-		total_str_size += static_cast<uint64_t>(chunk_entries[i].path_utf8.length());
-	}
-	if (r_string_table.resize(static_cast<int64_t>(total_str_size)) != OK ||
-			r_entries.resize(chunk_entries.size()) != OK) {
-		return ERR_OUT_OF_MEMORY;
-	}
-
-	uint64_t str_cursor = 0;
-	if (mount_prefix_length > 0) {
-		memcpy(r_string_table.ptrw(), mount_prefix_utf8.get_data(), mount_prefix_length);
-		str_cursor += mount_prefix_length;
-	}
-
-	for (int64_t i = 0; i < chunk_entries.size(); i++) {
-		const PendingEntry &pe = chunk_entries[i];
-		const uint32_t plen = static_cast<uint32_t>(pe.path_utf8.length());
-		memcpy(r_string_table.ptrw() + str_cursor, pe.path_utf8.get_data(), plen);
-
-		GpakEntryRecord rec;
-		rec.path_hash = pe.path_hash;
-		rec.path_offset = str_cursor;
-		rec.path_length = plen;
-		rec.blob_index = pe.blob_index;
-		rec.entry_flags = pe.entry_flags;
-		rec.reserved = 0;
-		r_entries.write[i] = rec;
-		str_cursor += plen;
-	}
-
-	const uint64_t hash_bucket_count = _compute_hash_bucket_count(entry_count);
-	if (r_buckets.resize(static_cast<int64_t>(hash_bucket_count)) != OK) {
-		return ERR_OUT_OF_MEMORY;
-	}
-	if (hash_bucket_count > 0) {
-		const uint64_t mask = hash_bucket_count - 1ULL;
-		for (uint64_t i = 0; i < entry_count; i++) {
-			const uint64_t h = r_entries[static_cast<int64_t>(i)].path_hash;
-			uint64_t slot = h & mask;
-			while (r_buckets[static_cast<int64_t>(slot)].entry_index != GPAK_INVALID_INDEX) {
-				slot = (slot + 1ULL) & mask;
-			}
-			r_buckets.write[static_cast<int64_t>(slot)].path_hash = h;
-			r_buckets.write[static_cast<int64_t>(slot)].entry_index = static_cast<uint32_t>(i);
-			r_buckets.write[static_cast<int64_t>(slot)].reserved = 0;
-		}
-	}
-	return OK;
-}
-
-Error GpakWriter::_write_toc_and_footer_locked(uint64_t p_blob_table_offset, const Vector<uint8_t> &p_string_table, const Vector<GpakEntryRecord> &p_entries, const Vector<GpakHashBucket> &p_buckets, uint64_t &r_footer_offset) {
-	uint32_t toc_crc = 0;
-	uint8_t blob_buf[64];
-	for (int64_t i = 0; i < chunk_blobs.size(); i++) {
-		gpak_encode_blob(chunk_blobs[i], blob_buf);
-		if (!chunk_file->store_buffer(blob_buf, 64)) {
-			return ERR_FILE_CANT_WRITE;
-		}
-		toc_crc = gpak_crc32_update(toc_crc, blob_buf, 64);
-	}
-
-	uint8_t entry_buf[32];
-	for (int64_t i = 0; i < p_entries.size(); i++) {
-		gpak_encode_entry(p_entries[i], entry_buf);
-		if (!chunk_file->store_buffer(entry_buf, 32)) {
-			return ERR_FILE_CANT_WRITE;
-		}
-		toc_crc = gpak_crc32_update(toc_crc, entry_buf, 32);
-	}
-
-	const uint64_t str_size = static_cast<uint64_t>(p_string_table.size());
-	if (str_size > 0) {
-		if (!chunk_file->store_buffer(p_string_table.ptr(), str_size)) {
-			return ERR_FILE_CANT_WRITE;
-		}
-		toc_crc = gpak_crc32_update(toc_crc, p_string_table.ptr(), static_cast<size_t>(str_size));
-	}
-
-	uint8_t bucket_buf[16];
-	for (int64_t i = 0; i < p_buckets.size(); i++) {
-		gpak_encode_bucket(p_buckets[i], bucket_buf);
-		if (!chunk_file->store_buffer(bucket_buf, 16)) {
-			return ERR_FILE_CANT_WRITE;
-		}
-		toc_crc = gpak_crc32_update(toc_crc, bucket_buf, 16);
-	}
-
-	const uint64_t entry_table_offset = p_blob_table_offset + static_cast<uint64_t>(chunk_blobs.size()) * 64ULL;
-	const uint64_t string_table_offset = entry_table_offset + static_cast<uint64_t>(p_entries.size()) * 32ULL;
-	const uint64_t hash_table_offset = string_table_offset + str_size;
-	const uint64_t hash_bucket_count = static_cast<uint64_t>(p_buckets.size());
-	r_footer_offset = hash_table_offset + hash_bucket_count * 16ULL;
-
-	GpakFooter footer;
-	footer.blob_table_offset = p_blob_table_offset;
-	footer.entry_table_offset = entry_table_offset;
-	footer.string_table_offset = string_table_offset;
-	footer.string_table_size = str_size;
-	footer.hash_table_offset = hash_table_offset;
-	footer.hash_bucket_count = hash_bucket_count;
-	footer.toc_crc32 = toc_crc;
-	footer.version = GPAK_FORMAT_VERSION_V1;
-	footer.magic = GPAK_FOOTER_MAGIC;
-
-	uint8_t footer_buf[GPAK_FOOTER_SIZE];
-	gpak_encode_footer(footer, footer_buf);
-	return chunk_file->store_buffer(footer_buf, GPAK_FOOTER_SIZE) ? OK : ERR_FILE_CANT_WRITE;
-}
-
-Error GpakWriter::_commit_chunk_locked() {
-	if (chunk_file.is_null()) {
-		return ERR_UNCONFIGURED;
-	}
-
-	const uint64_t aligned_toc = gpak_align_up_8(current_data_pos);
-	if (!_write_zero_padding(chunk_file, aligned_toc - current_data_pos)) {
-		return _fail_chunk_locked(ERR_FILE_CANT_WRITE);
-	}
-	current_data_pos = aligned_toc;
-
-	const uint64_t blob_count = static_cast<uint64_t>(chunk_blobs.size());
-	const uint64_t entry_count = static_cast<uint64_t>(chunk_entries.size());
-	if (blob_count >= GPAK_INVALID_INDEX || entry_count >= GPAK_INVALID_INDEX) {
-		return _fail_chunk_locked(ERR_OUT_OF_MEMORY);
-	}
-
-	Vector<uint8_t> string_table;
-	Vector<GpakEntryRecord> entry_records;
-	Vector<GpakHashBucket> buckets;
-	const Error build_err = _build_toc_locked(string_table, entry_records, buckets);
-	if (build_err != OK) {
-		return _fail_chunk_locked(build_err);
-	}
-
-	uint64_t footer_offset = 0;
-	const Error write_err = _write_toc_and_footer_locked(current_data_pos, string_table, entry_records, buckets, footer_offset);
-	if (write_err != OK) {
-		return _fail_chunk_locked(write_err);
-	}
-	if (chunk_file->get_error() != OK) {
-		return _fail_chunk_locked(chunk_file->get_error());
-	}
-
-	GpakHeader header;
-	header.magic = GPAK_HEADER_MAGIC;
-	header.version = GPAK_FORMAT_VERSION_V1;
-	header.header_size = GPAK_HEADER_SIZE;
-	header.flags = GPAK_HEADER_FLAG_FINALIZED | (is_delta ? GPAK_HEADER_FLAG_DELTA : 0U);
-	header.chunk_index = chunk_index;
-	header.footer_offset = footer_offset;
-	header.toc_offset = current_data_pos;
-	header.blob_count = blob_count;
-	header.entry_count = entry_count;
-	header.mount_prefix_offset = 0;
-	header.mount_prefix_length = static_cast<uint32_t>(mount_prefix_utf8.length());
-	header.reserved = 0;
-
-	uint8_t header_buf[GPAK_HEADER_SIZE];
-	gpak_encode_header(header, header_buf);
-	chunk_file->seek(0);
-	if (!chunk_file->store_buffer(header_buf, GPAK_HEADER_SIZE) || chunk_file->get_error() != OK) {
-		return _fail_chunk_locked(chunk_file->get_error() != OK ? chunk_file->get_error() : ERR_FILE_CANT_WRITE);
-	}
-
-	chunk_file->flush();
-	const Error flush_err = chunk_file->get_error();
-	if (flush_err != OK) {
-		return _fail_chunk_locked(flush_err);
-	}
-
-	chunk_file->close();
-	chunk_file = Ref<FileAccess>();
-
-	const String tmp_path = current_tmp_path;
-	const String final_path = current_chunk_path;
-	const Error rename_err = DirAccess::rename_absolute(tmp_path, final_path);
-	if (rename_err != OK) {
-		return _fail_chunk_locked(rename_err);
-	}
-
-	written_chunks.push_back(final_path);
-	chunk_index++;
-	_reset_chunk_state_locked();
-	return OK;
-}
-
 void GpakWriter::_abort_locked() {
 	if (chunk_file.is_valid()) {
 		chunk_file->close();
@@ -404,11 +271,8 @@ void GpakWriter::_abort_locked() {
 		DirAccess::remove_absolute(current_tmp_path);
 	}
 	_reset_chunk_state_locked();
-	if (cctx != nullptr) {
-		ZSTD_freeCCtx(cctx);
-		cctx = nullptr;
-	}
 	opened = false;
+	session_id++;
 }
 
 Error GpakWriter::open(const String &p_base_path, int64_t p_max_chunk_bytes, const String &p_mount_prefix, bool p_is_delta, int p_zstd_level) {
@@ -447,45 +311,44 @@ Error GpakWriter::open(const String &p_base_path, int64_t p_max_chunk_bytes, con
 	total_uncompressed_bytes = 0;
 	total_compressed_bytes = 0;
 
-	if (cctx == nullptr) {
-		cctx = ZSTD_createCCtx();
-		if (cctx == nullptr) {
-			return ERR_OUT_OF_MEMORY;
-		}
-	}
-
 	const Error err = _open_chunk_locked();
 	if (err != OK) {
 		_abort_locked();
 		return err;
 	}
 
+	session_id++;
 	opened = true;
 	return OK;
 }
 
-Error GpakWriter::_write_new_blob_locked(const BlobKey &p_key, const uint8_t *p_data, uint64_t p_size, CompressionMode p_mode, size_t p_path_len, uint32_t &r_blob_index) {
-	Vector<uint8_t> compressed_buf;
-	const uint8_t *store_ptr = p_data;
-	uint64_t store_size = p_size;
-	uint8_t codec = GPAK_CODEC_RAW;
+void GpakWriter::_record_entry_locked(const String &p_virtual_path, const CharString &p_path_utf8, uint64_t p_path_hash, uint32_t p_blob_index) {
+	HashMap<String, uint32_t>::Iterator existing = chunk_path_to_entry.find(p_virtual_path);
+	if (existing) {
+		PendingEntry &pe = chunk_entries.write[static_cast<int64_t>(existing->value)];
+		pe.blob_index = p_blob_index;
+		pe.entry_flags = 0;
+	} else {
+		PendingEntry pe;
+		pe.path = p_virtual_path;
+		pe.path_utf8 = p_path_utf8;
+		pe.path_hash = p_path_hash;
+		pe.blob_index = p_blob_index;
+		pe.entry_flags = 0;
 
-	if (p_mode == COMPRESSION_ZSTD && p_size >= GPAK_ZSTD_MIN_COMPRESS_SIZE) {
-		const size_t bound = ZSTD_compressBound(static_cast<size_t>(p_size));
-		if (!ZSTD_isError(bound) && compressed_buf.resize(static_cast<int64_t>(bound)) == OK) {
-			const size_t csize = ZSTD_compressCCtx(cctx, compressed_buf.ptrw(), bound, p_data, static_cast<size_t>(p_size), zstd_level);
-			if (!ZSTD_isError(csize) && static_cast<uint64_t>(csize) < p_size) {
-				store_ptr = compressed_buf.ptr();
-				store_size = static_cast<uint64_t>(csize);
-				codec = GPAK_CODEC_ZSTD;
-			}
-		}
+		const uint32_t entry_idx = static_cast<uint32_t>(chunk_entries.size());
+		chunk_entries.push_back(pe);
+		chunk_path_to_entry[p_virtual_path] = entry_idx;
+		chunk_string_bytes += static_cast<uint64_t>(p_path_utf8.length());
+		total_entries++;
 	}
+}
 
+Error GpakWriter::_write_prepared_blob_locked(const BlobKey &p_key, const uint8_t *p_store_data, uint64_t p_store_size, uint64_t p_uncompressed_size, uint8_t p_codec, uint32_t p_payload_crc, size_t p_path_len, uint32_t &r_blob_index) {
 	const uint64_t aligned_pos = gpak_align_up_8(current_data_pos);
 	const uint64_t projected_toc = _estimate_toc_bytes(1ULL, 1ULL, p_path_len);
 	uint64_t projected_total = 0;
-	const bool overflowed = !gpak_checked_add(aligned_pos, store_size, projected_total) ||
+	const bool overflowed = !gpak_checked_add(aligned_pos, p_store_size, projected_total) ||
 			!gpak_checked_add(projected_total, projected_toc, projected_total);
 
 	if (max_chunk_bytes > 0 && !chunk_entries.is_empty() && (overflowed || projected_total > max_chunk_bytes)) {
@@ -500,50 +363,69 @@ Error GpakWriter::_write_new_blob_locked(const BlobKey &p_key, const uint8_t *p_
 	}
 
 	uint64_t data_offset = GPAK_HEADER_SIZE;
-	uint32_t payload_crc = 0;
-	if (p_size > 0) {
+	if (p_uncompressed_size > 0) {
 		const uint64_t aligned = gpak_align_up_8(current_data_pos);
-		if (!_write_zero_padding(chunk_file, aligned - current_data_pos)) {
+		if (!gpak_write_zero_padding(chunk_file, aligned - current_data_pos)) {
 			return _fail_chunk_locked(ERR_FILE_CANT_WRITE);
 		}
 		current_data_pos = aligned;
 		data_offset = current_data_pos;
 
-		if (!chunk_file->store_buffer(store_ptr, store_size)) {
+		if (!chunk_file->store_buffer(p_store_data, p_store_size)) {
 			return _fail_chunk_locked(ERR_FILE_CANT_WRITE);
 		}
-		current_data_pos += store_size;
-		payload_crc = gpak_crc32(store_ptr, static_cast<size_t>(store_size));
+		current_data_pos += p_store_size;
 	}
 
 	GpakBlobRecord blob;
 	memcpy(blob.content_sha256, p_key.sha256, 32);
 	blob.data_offset = data_offset;
-	blob.compressed_size = store_size;
-	blob.uncompressed_size = p_size;
-	blob.codec = codec;
+	blob.compressed_size = p_store_size;
+	blob.uncompressed_size = p_uncompressed_size;
+	blob.codec = p_codec;
 	blob.blob_flags = 0;
 	blob.reserved = 0;
-	blob.payload_crc32 = payload_crc;
+	blob.payload_crc32 = p_uncompressed_size > 0 ? p_payload_crc : 0;
 
 	r_blob_index = static_cast<uint32_t>(chunk_blobs.size());
 	chunk_blobs.push_back(blob);
 	chunk_dedup[p_key] = r_blob_index;
 
 	total_unique_blobs++;
-	total_uncompressed_bytes += p_size;
-	total_compressed_bytes += store_size;
+	total_uncompressed_bytes += p_uncompressed_size;
+	total_compressed_bytes += p_store_size;
 	return OK;
 }
 
-Error GpakWriter::_add_raw_bytes_locked(const String &p_virtual_path, const uint8_t *p_data, uint64_t p_size, CompressionMode p_mode) {
-	if (!opened) {
+bool GpakWriter::_try_dedup_locked(const BlobKey &p_key, const String &p_virtual_path, const CharString &p_path_utf8, uint64_t p_path_hash) {
+	const HashMap<BlobKey, uint32_t, BlobKeyHasher>::ConstIterator dedup_it = chunk_dedup.find(p_key);
+	if (!dedup_it) {
+		return false;
+	}
+	total_dedup_bytes_saved += p_key.uncompressed_size;
+	total_uncompressed_bytes += p_key.uncompressed_size;
+	_record_entry_locked(p_virtual_path, p_path_utf8, p_path_hash, dedup_it->value);
+	return true;
+}
+
+Error GpakWriter::_ensure_active_chunk_locked(bool p_check_session, uint64_t p_expected_session_id) {
+	if (!opened || (p_check_session && session_id != p_expected_session_id)) {
 		return ERR_UNCONFIGURED;
 	}
 	if (sticky_error != OK) {
 		return sticky_error;
 	}
+	if (chunk_file.is_null()) {
+		return _open_chunk_locked();
+	}
+	return OK;
+}
+
+Error GpakWriter::_add_raw_bytes(const String &p_virtual_path, const uint8_t *p_data, uint64_t p_size, CompressionMode p_mode, bool p_has_expected_session, uint64_t p_expected_session_id) {
 	if (p_mode != COMPRESSION_RAW && p_mode != COMPRESSION_ZSTD) {
+		return ERR_INVALID_PARAMETER;
+	}
+	if (p_size > 0 && p_data == nullptr) {
 		return ERR_INVALID_PARAMETER;
 	}
 
@@ -554,12 +436,8 @@ Error GpakWriter::_add_raw_bytes_locked(const String &p_virtual_path, const uint
 		return ERR_INVALID_PARAMETER;
 	}
 
-	if (chunk_file.is_null()) {
-		const Error open_err = _open_chunk_locked();
-		if (open_err != OK) {
-			return open_err;
-		}
-	}
+	// Lock-free path hash and SHA-256 computation before acquiring the writer mutex.
+	const uint64_t path_hash = gpak_fnv1a_64(path_bytes, path_len);
 
 	BlobKey key;
 	key.uncompressed_size = p_size;
@@ -568,45 +446,69 @@ Error GpakWriter::_add_raw_bytes_locked(const String &p_virtual_path, const uint
 		return FAILED;
 	}
 
-	uint32_t blob_index = GPAK_INVALID_INDEX;
-	const HashMap<BlobKey, uint32_t, BlobKeyHasher>::ConstIterator dedup_it = chunk_dedup.find(key);
-	if (dedup_it) {
-		blob_index = dedup_it->value;
-		total_dedup_bytes_saved += p_size;
-		total_uncompressed_bytes += p_size;
-	} else {
-		const Error blob_err = _write_new_blob_locked(key, p_data, p_size, p_mode, path_len, blob_index);
-		if (blob_err != OK) {
-			return blob_err;
+	int level = 3;
+	uint64_t active_session = 0;
+	{
+		MutexLock lock(mutex);
+		const Error state_err = _ensure_active_chunk_locked(p_has_expected_session, p_expected_session_id);
+		if (state_err != OK) {
+			return state_err;
 		}
+		// Dedup-before-compress: skip Zstd/CRC entirely when the blob already exists in the current chunk.
+		if (_try_dedup_locked(key, p_virtual_path, path_utf8, path_hash)) {
+			return OK;
+		}
+		// Tiny payloads (<= 64 bytes) never use Zstd and CRC in nanoseconds; commit directly without a second lock.
+		if (p_size < GPAK_ZSTD_MIN_COMPRESS_SIZE) {
+			const uint32_t payload_crc = p_size > 0 ? gpak_crc32(p_data, static_cast<size_t>(p_size)) : 0;
+			uint32_t blob_index = GPAK_INVALID_INDEX;
+			const Error blob_err = _write_prepared_blob_locked(key, p_data, p_size, p_size, GPAK_CODEC_RAW, payload_crc, path_len, blob_index);
+			if (blob_err != OK) {
+				return blob_err;
+			}
+			_record_entry_locked(p_virtual_path, path_utf8, path_hash, blob_index);
+			return OK;
+		}
+		level = zstd_level;
+		active_session = session_id;
 	}
 
-	const uint64_t path_hash = gpak_fnv1a_64(path_bytes, path_len);
-	HashMap<String, uint32_t>::Iterator existing = chunk_path_to_entry.find(p_virtual_path);
-	if (existing) {
-		PendingEntry &pe = chunk_entries.write[static_cast<int64_t>(existing->value)];
-		pe.blob_index = blob_index;
-		pe.entry_flags = 0;
-	} else {
-		PendingEntry pe;
-		pe.path = p_virtual_path;
-		pe.path_utf8 = path_utf8;
-		pe.path_hash = path_hash;
-		pe.blob_index = blob_index;
-		pe.entry_flags = 0;
+	// Lock-free Zstd compression and payload CRC32 outside the writer mutex.
+	thread_local ThreadZstdState tls_zstd;
+	ThreadZstdScratchTrimmer scratch_trimmer{ tls_zstd };
 
-		const uint32_t entry_idx = static_cast<uint32_t>(chunk_entries.size());
-		chunk_entries.push_back(pe);
-		chunk_path_to_entry[p_virtual_path] = entry_idx;
-		chunk_string_bytes += path_len;
-		total_entries++;
+	const uint8_t *store_ptr = p_data;
+	uint64_t store_size = p_size;
+	uint8_t codec = GPAK_CODEC_RAW;
+
+	if (p_mode == COMPRESSION_ZSTD && _try_compress_zstd_tls(tls_zstd, p_data, p_size, level, store_ptr, store_size)) {
+		codec = GPAK_CODEC_ZSTD;
 	}
+
+	const uint32_t payload_crc = store_size > 0 ? gpak_crc32(store_ptr, static_cast<size_t>(store_size)) : 0;
+
+	// Re-acquire mutex to check session identity, concurrent dedup, handle rollover, and write sequentially.
+	MutexLock lock(mutex);
+	const Error state_err = _ensure_active_chunk_locked(true, active_session);
+	if (state_err != OK) {
+		return state_err;
+	}
+	if (_try_dedup_locked(key, p_virtual_path, path_utf8, path_hash)) {
+		return OK;
+	}
+
+	uint32_t blob_index = GPAK_INVALID_INDEX;
+	const Error blob_err = _write_prepared_blob_locked(key, store_ptr, store_size, p_size, codec, payload_crc, path_len, blob_index);
+	if (blob_err != OK) {
+		return blob_err;
+	}
+
+	_record_entry_locked(p_virtual_path, path_utf8, path_hash, blob_index);
 	return OK;
 }
 
 Error GpakWriter::add_bytes(const String &p_virtual_path, const PackedByteArray &p_data, CompressionMode p_mode) {
-	MutexLock lock(mutex);
-	return _add_raw_bytes_locked(p_virtual_path, p_data.ptr(), static_cast<uint64_t>(p_data.size()), p_mode);
+	return _add_raw_bytes(p_virtual_path, p_data.ptr(), static_cast<uint64_t>(p_data.size()), p_mode);
 }
 
 Error GpakWriter::add_file(const String &p_virtual_path, const String &p_source_file_path, CompressionMode p_mode) {
@@ -628,8 +530,54 @@ Error GpakWriter::add_file(const String &p_virtual_path, const String &p_source_
 	}
 	src->close();
 
-	MutexLock lock(mutex);
-	return _add_raw_bytes_locked(p_virtual_path, data.ptr(), len, p_mode);
+	return _add_raw_bytes(p_virtual_path, data.ptr(), len, p_mode);
+}
+
+Error GpakWriter::add_resource(const String &p_virtual_path, const Ref<Resource> &p_resource, CompressionMode p_mode, uint32_t p_saver_flags) {
+	if (p_resource.is_null()) {
+		return ERR_INVALID_PARAMETER;
+	}
+	if (p_mode != COMPRESSION_RAW && p_mode != COMPRESSION_ZSTD) {
+		return ERR_INVALID_PARAMETER;
+	}
+	if ((p_saver_flags & GPAK_UNSUPPORTED_SAVER_FLAGS) != 0) {
+		return ERR_UNAVAILABLE;
+	}
+
+	const String ext = p_virtual_path.get_extension().to_lower();
+	if (ext == "tres" || ext == "tscn") {
+		return ERR_INVALID_PARAMETER;
+	}
+
+	const CharString path_utf8 = p_virtual_path.utf8();
+	const uint8_t *path_bytes = reinterpret_cast<const uint8_t *>(path_utf8.get_data());
+	const size_t path_len = static_cast<size_t>(path_utf8.length());
+	if (!gpak_validate_virtual_path_utf8(path_bytes, path_len)) {
+		return ERR_INVALID_PARAMETER;
+	}
+
+	String prefix_snapshot;
+	uint64_t expected_session = 0;
+	{
+		MutexLock lock(mutex);
+		if (!opened) {
+			return ERR_UNCONFIGURED;
+		}
+		if (sticky_error != OK) {
+			return sticky_error;
+		}
+		prefix_snapshot = mount_prefix;
+		expected_session = session_id;
+	}
+
+	const String effective_path = _normalize_effective_resource_path(prefix_snapshot, p_virtual_path);
+	std::vector<uint8_t> serialized;
+	const Error save_err = gpak_serialize_resource_binary_to_memory(effective_path, p_resource, p_saver_flags, serialized);
+	if (save_err != OK) {
+		return save_err;
+	}
+
+	return _add_raw_bytes(p_virtual_path, serialized.data(), static_cast<uint64_t>(serialized.size()), p_mode, true, expected_session);
 }
 
 Error GpakWriter::add_tombstone(const String &p_virtual_path) {
@@ -713,11 +661,8 @@ Error GpakWriter::finish() {
 		_reset_chunk_state_locked();
 	}
 
-	if (cctx != nullptr) {
-		ZSTD_freeCCtx(cctx);
-		cctx = nullptr;
-	}
 	opened = false;
+	session_id++;
 	return err != OK ? err : sticky_error;
 }
 
