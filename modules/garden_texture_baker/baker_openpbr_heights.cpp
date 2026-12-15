@@ -223,7 +223,7 @@ bool read_raw_dds_bytes(const String &p_path, std::vector<uint8_t> &r_bytes, Str
 	return true;
 }
 
-bool decode_dds_via_godot_image(const uint8_t *p_bytes, size_t p_size, HeightBatchItem &r_item, std::vector<uint8_t> &r_rgba) {
+bool load_dds_rgba8_image(const uint8_t *p_bytes, size_t p_size, HeightBatchItem &r_item, Ref<Image> &r_img) {
 	if (p_bytes == nullptr || p_size < 128u || std::memcmp(p_bytes, "DDS ", 4) != 0 || (decode_uint32(p_bytes + 112) & 0x200200u) != 0u) {
 		return fail_item(r_item, STATUS_UNUSABLE, "unsupported or invalid DDS normal map");
 	}
@@ -232,25 +232,31 @@ bool decode_dds_via_godot_image(const uint8_t *p_bytes, size_t p_size, HeightBat
 		return fail_item(r_item, STATUS_FAILED, "out of memory decoding DDS normal map");
 	}
 	std::memcpy(buf.ptrw(), p_bytes, p_size);
-	Ref<Image> img;
-	img.instantiate();
-	if (img->load_dds_from_buffer(buf) != OK || img->is_empty()) {
+	r_img.instantiate();
+	if (r_img->load_dds_from_buffer(buf) != OK || r_img->is_empty()) {
 		return fail_item(r_item, STATUS_UNUSABLE, "unsupported or invalid DDS normal map");
 	}
-	if (img->has_mipmaps()) {
-		img->clear_mipmaps();
+	if (r_img->has_mipmaps()) {
+		r_img->clear_mipmaps();
 	}
-	if (img->is_compressed() && img->decompress() != OK) {
+	if (r_img->is_compressed() && r_img->decompress() != OK) {
 		return fail_item(r_item, STATUS_UNUSABLE, "failed to decompress DDS normal map");
 	}
-	if (img->get_format() != Image::FORMAT_RGBA8) {
-		img->convert(Image::FORMAT_RGBA8);
+	if (r_img->get_format() != Image::FORMAT_RGBA8) {
+		r_img->convert(Image::FORMAT_RGBA8);
+	}
+	return true;
+}
+
+bool decode_dds_via_godot_image(const uint8_t *p_bytes, size_t p_size, HeightBatchItem &r_item, std::vector<uint8_t> &r_rgba) {
+	Ref<Image> img;
+	if (!load_dds_rgba8_image(p_bytes, p_size, r_item, img)) {
+		return false;
 	}
 	while (r_item.dds_max_dim > 0 && std::max(img->get_width(), img->get_height()) > r_item.dds_max_dim && img->get_width() >= 2 && img->get_height() >= 2) {
 		img->shrink_x2();
 	}
-	const int w = img->get_width();
-	const int h = img->get_height();
+	const int w = img->get_width(), h = img->get_height();
 	r_item.width = w;
 	r_item.height = h;
 	if (!is_pow2_pos(w) || !is_pow2_pos(h) || w > 16384 || h > 16384 || std::min(w, h) < r_item.min_dim) {
@@ -369,16 +375,10 @@ void height_prep_cb(void *p_ud, uint32_t p_idx) {
 		return;
 	}
 	if (is_constant_normal_rg(rgba.data(), item.width, item.height)) {
-		int solved_w = 0;
-		int solved_h = 0;
+		int solved_w = 0, solved_h = 0;
 		compute_solved_dims(item.width, item.height, item.max_dim, solved_w, solved_h);
 		item.width = solved_w;
 		item.height = solved_h;
-		item.scale = 0.0;
-		item.reference_offset = 0.5;
-		item.height_reference = 0.5;
-		item.slope_residual = 0.0;
-		item.relief_texels = 0.0;
 		fail_item(item, STATUS_FLAT, "flat normal map");
 		return;
 	}

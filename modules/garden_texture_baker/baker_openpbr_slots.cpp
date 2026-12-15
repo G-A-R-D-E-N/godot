@@ -117,6 +117,26 @@ bool compute_packed_key(const uint8_t *p_rgbaf, int p_w, int p_h, int p_ch, Stri
 	return h.finish_hex16(r_hex);
 }
 
+bool extract_resized_rgba8(const Ref<Image> &p_img, int p_max_dim, DdsTopResult &r_out) {
+	while (p_max_dim > 0 && std::max(p_img->get_width(), p_img->get_height()) > p_max_dim) {
+		if (p_img->get_width() >= 2 && p_img->get_height() >= 2) {
+			p_img->shrink_x2();
+		} else {
+			p_img->resize(std::max(1, p_img->get_width() / 2), std::max(1, p_img->get_height() / 2), Image::INTERPOLATE_BILINEAR);
+		}
+	}
+	const int w = p_img->get_width(), h = p_img->get_height();
+	const Vector<uint8_t> data = p_img->get_data();
+	const size_t expected = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+	if (w < 1 || h < 1 || w > 16384 || h > 16384 || static_cast<size_t>(data.size()) < expected) {
+		return false;
+	}
+	r_out.width = w;
+	r_out.height = h;
+	r_out.rgba8.assign(data.ptr(), data.ptr() + expected);
+	return true;
+}
+
 bool decode_dds_via_godot_image(const uint8_t *p_raw, size_t p_len, int p_max_dim, DdsTopResult &r_out) {
 	if (p_raw == nullptr || p_len < 128u || std::memcmp(p_raw, "DDS ", 4) != 0 || (decode_uint32(p_raw + 112) & 0x200200u) != 0u) {
 		return false;
@@ -140,24 +160,7 @@ bool decode_dds_via_godot_image(const uint8_t *p_raw, size_t p_len, int p_max_di
 	if (img->get_format() != Image::FORMAT_RGBA8) {
 		img->convert(Image::FORMAT_RGBA8);
 	}
-	while (p_max_dim > 0 && std::max(img->get_width(), img->get_height()) > p_max_dim) {
-		if (img->get_width() >= 2 && img->get_height() >= 2) {
-			img->shrink_x2();
-		} else {
-			img->resize(std::max(1, img->get_width() / 2), std::max(1, img->get_height() / 2), Image::INTERPOLATE_BILINEAR);
-		}
-	}
-	const int w = img->get_width();
-	const int h = img->get_height();
-	const Vector<uint8_t> data = img->get_data();
-	const size_t expected = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
-	if (w < 1 || h < 1 || w > 16384 || h > 16384 || static_cast<size_t>(data.size()) < expected) {
-		return false;
-	}
-	r_out.width = w;
-	r_out.height = h;
-	r_out.rgba8.assign(data.ptr(), data.ptr() + expected);
-	return true;
+	return extract_resized_rgba8(img, p_max_dim, r_out);
 }
 
 bool decode_dds_top_rgba8(const CommonSpec &p_spec, DdsTopResult &r_out) {
@@ -374,6 +377,22 @@ bool init_slot_out(const SlotOutInit &p_in, const Vector<uint8_t> &p_buf, Textur
 	return true;
 }
 
+bool emit_slot_outputs(const String &p_base, const DdsTopResult &p_dec, bool p_grey, const SlotBuffers &p_bufs, SlotItem &r_it) {
+	r_it.packing = p_grey ? SPEC_PACKING_ROUGHNESS_WEIGHT : SPEC_PACKING_ROUGHNESS;
+	const SlotOutInit r_in{ &p_base, p_grey ? ".openpbr_rw." : ".openpbr_r.", p_grey ? 2 : 1,
+		static_cast<int>(p_grey ? Image::FORMAT_RGTC_RG : Image::FORMAT_RGTC_R),
+		{ p_dec.width, p_dec.height, 2, p_grey ? FORMAT_BC5 : FORMAT_BC4, MIP_FLAG_NONE, r_it.common.rdo_lambda } };
+	if (!init_slot_out(r_in, p_bufs.rough, r_it.rough_out, r_it.error)) {
+		return false;
+	}
+	if (p_grey) {
+		return true;
+	}
+	const SlotOutInit s_in{ &p_base, ".openpbr_spec.", 4, static_cast<int>(Image::FORMAT_BPTC_RGBA),
+		{ p_dec.width, p_dec.height, 4, FORMAT_BC7, MIP_FLAG_SRGB, r_it.common.rdo_lambda } };
+	return init_slot_out(s_in, p_bufs.spec, r_it.spec_out, r_it.error);
+}
+
 void prepare_slot_item(SlotItem &r_it) {
 	const String base = compute_texture_key(r_it.common.smooth_spec_rel_path);
 	DdsTopResult dec;
@@ -386,43 +405,16 @@ void prepare_slot_item(SlotItem &r_it) {
 	r_it.rough_out.width = round_up4(dec.width);
 	r_it.rough_out.height = round_up4(dec.height);
 	const size_t n = static_cast<size_t>(dec.width) * static_cast<size_t>(dec.height);
-	const uint8_t *tint = nullptr;
-	if (!r_it.spec_tint_rgb8.is_empty()) {
-		const bool match = r_it.spec_tint_width == dec.width && r_it.spec_tint_height == dec.height &&
-				r_it.spec_tint_rgb8.size() == static_cast<int64_t>(n * 3u);
-		tint = match ? r_it.spec_tint_rgb8.ptr() : nullptr;
-		r_it.tinted = match;
-		r_it.tint_mismatch = !match;
-	}
+	const uint8_t *tint = resolve_slot_tint(r_it, dec.width, dec.height);
 	if (!build_slot_cache_key(dec, tint, base, r_it)) {
 		return;
 	}
-	bool grey = true;
-	for (size_t i = 0; tint != nullptr && i < n; i++) {
-		if (tint[i * 3u] != tint[i * 3u + 1u] || tint[i * 3u] != tint[i * 3u + 2u]) {
-			grey = false;
-			break;
-		}
-	}
+	const bool grey = is_tint_grey(tint, n);
 	SlotBuffers bufs;
 	if (!fill_slot_buffers(dec.rgba8, tint, grey, r_it, bufs)) {
 		return;
 	}
-	r_it.packing = grey ? SPEC_PACKING_ROUGHNESS_WEIGHT : SPEC_PACKING_ROUGHNESS;
-	const SlotOutInit r_in{ &base, grey ? ".openpbr_rw." : ".openpbr_r.", grey ? 2 : 1,
-		static_cast<int>(grey ? Image::FORMAT_RGTC_RG : Image::FORMAT_RGTC_R),
-		{ dec.width, dec.height, 2, grey ? FORMAT_BC5 : FORMAT_BC4, MIP_FLAG_NONE, r_it.common.rdo_lambda } };
-	if (!init_slot_out(r_in, bufs.rough, r_it.rough_out, r_it.error)) {
-		return;
-	}
-	if (!grey) {
-		const SlotOutInit s_in{ &base, ".openpbr_spec.", 4, static_cast<int>(Image::FORMAT_BPTC_RGBA),
-			{ dec.width, dec.height, 4, FORMAT_BC7, MIP_FLAG_SRGB, r_it.common.rdo_lambda } };
-		if (!init_slot_out(s_in, bufs.spec, r_it.spec_out, r_it.error)) {
-			return;
-		}
-	}
-	r_it.ok = true;
+	r_it.ok = emit_slot_outputs(base, dec, grey, bufs, r_it);
 }
 
 void slot_pack_cb(void *p_ud, uint32_t p_i) {

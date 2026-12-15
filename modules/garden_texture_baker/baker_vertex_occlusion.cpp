@@ -28,7 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "baker_vertex_occlusion.h"
+#include "baker_vertex_occlusion_internal.h"
 
 #include "core/object/worker_thread_pool.h"
 
@@ -178,35 +178,50 @@ void build_flat_bvh(BvhBuildState &r_st, bool p_use_sah, FlatBvh &r_bvh) {
 	}
 }
 
+inline bool tri_u_inside(float p_u, float p_det, bool p_back) {
+	return p_back ? (p_u >= 0.0f && p_u <= p_det) : (p_u <= 0.0f && p_u >= p_det);
+}
+
+inline bool tri_bary_inside(float p_u, float p_v, float p_det, bool p_back) {
+	if (p_back) {
+		return p_u >= 0.0f && p_v >= 0.0f && p_u + p_v <= p_det;
+	}
+	return p_u <= 0.0f && p_v <= 0.0f && p_u + p_v >= p_det;
+}
+
+inline void intersect_tri(const BvhTri *p_tris, int p_idx, const RaySpec &p_ray, RayHit &r_hit) {
+	const BvhTri &tri = p_tris[p_idx];
+	const Vec3f p = p_ray.dir.cross(tri.e2);
+	const float det = tri.e1.dot(p);
+	const bool back = det > 0.0f;
+	if (det == 0.0f || (back && (tri.flags & OCC_FLAG_TWO_SIDED) == 0)) {
+		return;
+	}
+	const Vec3f s = p_ray.origin - tri.a;
+	const float u_num = s.dot(p);
+	if (!tri_u_inside(u_num, det, back)) {
+		return;
+	}
+	const Vec3f q = s.cross(tri.e1);
+	const float v_num = p_ray.dir.dot(q);
+	if (!tri_bary_inside(u_num, v_num, det, back)) {
+		return;
+	}
+	const float hit_t = tri.e2.dot(q) / det;
+	if (!(hit_t > p_ray.t_min && hit_t <= r_hit.t) || (back && hit_t < p_ray.back_face_min)) {
+		return;
+	}
+	const bool tie_opaque = r_hit.tri >= 0 && p_tris[r_hit.tri].see_through != 0 && tri.see_through == 0;
+	if (hit_t < r_hit.t || tie_opaque) {
+		r_hit = { hit_t, p_idx };
+	}
+}
+
 inline void intersect_leaf(const FlatBvh &p_bvh, const BvhNode &p_node, const RaySpec &p_ray, RayHit &r_hit) {
 	const int end = p_node.child_or_start + p_node.count;
 	const BvhTri *tris = p_bvh.tris.data();
 	for (int i = p_node.child_or_start; i < end; i++) {
-		const BvhTri &tri = tris[i];
-		const Vec3f p = p_ray.dir.cross(tri.e2);
-		const float det = tri.e1.dot(p);
-		const bool back = det > 0.0f;
-		if (det == 0.0f || (back && (tri.flags & OCC_FLAG_TWO_SIDED) == 0)) {
-			continue;
-		}
-		const Vec3f s = p_ray.origin - tri.a;
-		const float u_num = s.dot(p);
-		if (back ? (u_num < 0.0f || u_num > det) : (u_num > 0.0f || u_num < det)) {
-			continue;
-		}
-		const Vec3f q = s.cross(tri.e1);
-		const float v_num = p_ray.dir.dot(q);
-		if (back ? (v_num < 0.0f || u_num + v_num > det) : (v_num > 0.0f || u_num + v_num < det)) {
-			continue;
-		}
-		const float hit_t = tri.e2.dot(q) / det;
-		if (!(hit_t > p_ray.t_min && hit_t <= r_hit.t) || (back && hit_t < p_ray.back_face_min)) {
-			continue;
-		}
-		const bool tie_opaque = r_hit.tri >= 0 && tris[r_hit.tri].see_through != 0 && tri.see_through == 0;
-		if (hit_t < r_hit.t || tie_opaque) {
-			r_hit = { hit_t, i };
-		}
+		intersect_tri(tris, i, p_ray, r_hit);
 	}
 }
 

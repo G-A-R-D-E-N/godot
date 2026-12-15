@@ -49,14 +49,15 @@
 			<param index="2" name="indices" type="PackedInt32Array" />
 			<param index="3" name="options" type="Dictionary" default="{}" />
 			<description>
-				Computes per-vertex ambient obscurance in [code][0.0, 1.0][/code] using a flat-array BVH with SSE2 slab traversal, cosine-weighted Fibonacci hemisphere ray casting, and area-weighted triangle sampling across C++ worker threads. Supports explicit occluder geometry, two-sided/alpha-tested/transmissive flags, and optional SAH splits via [param options].
+				Computes per-vertex ambient obscurance in [code][0.0, 1.0][/code] using a flat-array BVH with SSE2 slab traversal, cosine-weighted Fibonacci hemisphere ray casting, and area-weighted triangle sampling across C++ worker threads.
+				Optional [param options] keys: [code]radius[/code] ([float], auto-computed from bounds when [code]&lt;= 0[/code]), [code]bbox_min[/code]/[code]bbox_max[/code] ([Vector3]), [code]bias[/code] ([float], default [code]radius * 0.002[/code]), [code]rays[/code] ([int], default [code]24[/code]), [code]surface_area_splits[/code] ([bool], default [code]false[/code]), [code]parallel[/code] ([bool], default [code]true[/code]), [code]occluder_corners[/code] ([PackedVector3Array]), [code]occluder_flags[/code]/[code]occluder_opacity[/code] ([PackedByteArray]), [code]is_occluder[/code] ([bool], default [code]true[/code]), [code]flags[/code] ([int] bitmask: [code]1[/code]=alpha-tested, [code]2[/code]=two-sided, [code]4[/code]=transmissive), [code]alpha_tested[/code]/[code]two_sided[/code] ([bool]), [code]opacity[/code] ([int], default [code]255[/code]), and [code]triangle_flags[/code]/[code]triangle_opacity[/code] ([PackedByteArray]).
 			</description>
 		</method>
 		<method name="bake_vertex_occlusion_batch">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
 			<description>
-				Runs vertex occlusion baking for a batch of single-shape or multi-shape mesh specifications in parallel across C++ worker threads, sharing one BVH across all shapes within each multi-shape specification and optionally packing outputs directly to neutral-tinted RGBA8 [PackedByteArray] buffers.
+				Runs vertex occlusion baking for a batch of single-shape or multi-shape mesh specifications in parallel across C++ worker threads. Each specification [Dictionary] accepts the same keys as [method bake_vertex_occlusion] plus [code]positions[/code]/[code]normals[/code]/[code]indices[/code] (or [code]shapes[/code], an [Array] of per-shape [Dictionary] entries sharing one BVH) and [code]output_rgba8[/code] ([bool], default [code]false[/code], returning neutral-tinted RGBA8 [PackedByteArray] buffers when [code]true[/code]).
 			</description>
 		</method>
 		<method name="begin_batch">

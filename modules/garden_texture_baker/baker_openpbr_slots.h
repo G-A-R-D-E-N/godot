@@ -366,6 +366,30 @@ struct PackCtx {
 	const Vector<BakeJobResult> *results = nullptr;
 };
 
+inline const uint8_t *resolve_slot_tint(SlotItem &r_it, int p_w, int p_h) {
+	if (r_it.spec_tint_rgb8.is_empty()) {
+		return nullptr;
+	}
+	const size_t n = static_cast<size_t>(p_w) * static_cast<size_t>(p_h);
+	const bool match = r_it.spec_tint_width == p_w && r_it.spec_tint_height == p_h &&
+			r_it.spec_tint_rgb8.size() == static_cast<int64_t>(n * 3u);
+	r_it.tinted = match;
+	r_it.tint_mismatch = !match;
+	return match ? r_it.spec_tint_rgb8.ptr() : nullptr;
+}
+
+inline bool is_tint_grey(const uint8_t *p_tint, size_t p_n) {
+	if (p_tint == nullptr) {
+		return true;
+	}
+	for (size_t i = 0; i < p_n; i++) {
+		if (p_tint[i * 3u] != p_tint[i * 3u + 1u] || p_tint[i * 3u] != p_tint[i * 3u + 2u]) {
+			return false;
+		}
+	}
+	return true;
+}
+
 } // namespace OpenPbrSlotsDetail
 
 Array execute_openpbr_slots_batch(
