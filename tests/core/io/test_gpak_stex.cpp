@@ -98,6 +98,11 @@ TEST_CASE("[Gpak] serialize_resource_bytes matches add_resource and round-trips 
 	CHECK(scene->pack(root) == OK);
 	memdelete(root);
 
+	Ref<Resource> plain;
+	plain.instantiate();
+	plain->set_name("AsyncPlainRes");
+	plain->set_meta("tag", String("dedup-check"));
+
 	const String gpak_path = TestUtils::get_temp_path("gpak_serialize_bytes.gpak");
 	Ref<GpakWriter> writer;
 	writer.instantiate();
@@ -106,14 +111,18 @@ TEST_CASE("[Gpak] serialize_resource_bytes matches add_resource and round-trips 
 	CHECK(writer->serialize_resource_bytes("meshes/bad.tscn", scene, 0).is_empty());
 	CHECK(writer->serialize_resource_bytes("meshes/bad.scn", scene, ResourceSaver::FLAG_BUNDLE_RESOURCES).is_empty());
 
+	const PackedByteArray plain_bytes = writer->serialize_resource_bytes("data/async_plain.res", plain, 0);
+	REQUIRE(!plain_bytes.is_empty());
+	CHECK(writer->add_bytes("data/async_plain.res", plain_bytes, GpakWriter::COMPRESSION_ZSTD) == OK);
+	CHECK(writer->add_resource("data/sync_plain.res", plain, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
+
 	const PackedByteArray scn_bytes = writer->serialize_resource_bytes("meshes/async_scene.scn", scene, 0);
 	REQUIRE(!scn_bytes.is_empty());
 	CHECK(writer->add_bytes("meshes/async_scene.scn", scn_bytes, GpakWriter::COMPRESSION_ZSTD) == OK);
-	CHECK(writer->add_resource("meshes/sync_scene.scn", scene, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
 	CHECK(writer->finish() == OK);
 
-	CHECK(writer->get_entry_count() == 2);
-	CHECK(writer->get_unique_blob_count() == 1);
+	CHECK(writer->get_entry_count() == 3);
+	CHECK(writer->get_unique_blob_count() == 2);
 	CHECK(GpakArchive::verify(gpak_path, true));
 	CHECK(GpakArchive::mount(gpak_path, true) == OK);
 

@@ -28,7 +28,7 @@
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
 			<description>
-				Runs Fallout 4 hex-tiling lattice and slab-joint analysis in parallel across C++ worker threads for a batch of normal and optional albedo DDS textures (or RGBA8 buffers), decoding albedo directly from the downsampled mip level.
+				Runs Fallout 4 hex-tiling lattice and slab-joint analysis in parallel across C++ worker threads for a batch of power-of-two normal and optional albedo DDS textures (or RGBA8 buffers), decoding albedo directly from the downsampled mip level. Non-power-of-two inputs return [code]ok = false[/code] so callers skip hex tiling or apply their own fallback.
 			</description>
 		</method>
 		<method name="enqueue_linear_mips_tail">
