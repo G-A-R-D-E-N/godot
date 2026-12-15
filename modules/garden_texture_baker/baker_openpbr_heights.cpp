@@ -223,10 +223,52 @@ bool read_raw_dds_bytes(const String &p_path, std::vector<uint8_t> &r_bytes, Str
 	return true;
 }
 
+bool decode_dds_via_godot_image(const uint8_t *p_bytes, size_t p_size, HeightBatchItem &r_item, std::vector<uint8_t> &r_rgba) {
+	if (p_bytes == nullptr || p_size < 128u || std::memcmp(p_bytes, "DDS ", 4) != 0 || (decode_uint32(p_bytes + 112) & 0x200200u) != 0u) {
+		return fail_item(r_item, STATUS_UNUSABLE, "unsupported or invalid DDS normal map");
+	}
+	Vector<uint8_t> buf;
+	if (buf.resize(static_cast<int64_t>(p_size)) != OK) {
+		return fail_item(r_item, STATUS_FAILED, "out of memory decoding DDS normal map");
+	}
+	std::memcpy(buf.ptrw(), p_bytes, p_size);
+	Ref<Image> img;
+	img.instantiate();
+	if (img->load_dds_from_buffer(buf) != OK || img->is_empty()) {
+		return fail_item(r_item, STATUS_UNUSABLE, "unsupported or invalid DDS normal map");
+	}
+	if (img->has_mipmaps()) {
+		img->clear_mipmaps();
+	}
+	if (img->is_compressed() && img->decompress() != OK) {
+		return fail_item(r_item, STATUS_UNUSABLE, "failed to decompress DDS normal map");
+	}
+	if (img->get_format() != Image::FORMAT_RGBA8) {
+		img->convert(Image::FORMAT_RGBA8);
+	}
+	while (r_item.dds_max_dim > 0 && std::max(img->get_width(), img->get_height()) > r_item.dds_max_dim && img->get_width() >= 2 && img->get_height() >= 2) {
+		img->shrink_x2();
+	}
+	const int w = img->get_width();
+	const int h = img->get_height();
+	r_item.width = w;
+	r_item.height = h;
+	if (!is_pow2_pos(w) || !is_pow2_pos(h) || w > 16384 || h > 16384 || std::min(w, h) < r_item.min_dim) {
+		return fail_item(r_item, STATUS_UNUSABLE, "normal map dimensions are not power-of-two or below min_dim");
+	}
+	const Vector<uint8_t> data = img->get_data();
+	const size_t expected = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
+	if (static_cast<size_t>(data.size()) < expected) {
+		return fail_item(r_item, STATUS_UNUSABLE, "decoded DDS normal buffer truncated");
+	}
+	r_rgba.assign(data.ptr(), data.ptr() + expected);
+	return true;
+}
+
 bool decode_dds_normal_bytes(const uint8_t *p_bytes, size_t p_size, HeightBatchItem &r_item, std::vector<uint8_t> &r_rgba) {
 	ParsedDdsHeader hdr;
 	if (!parse_dds_header(p_bytes, p_size, hdr)) {
-		return fail_item(r_item, STATUS_UNUSABLE, "unsupported or invalid DDS normal map");
+		return decode_dds_via_godot_image(p_bytes, p_size, r_item, r_rgba);
 	}
 	int skip = 0;
 	if (r_item.dds_max_dim > 0) {
@@ -537,19 +579,13 @@ bool stex_v2_has_compressed_mips(const PackedByteArray &p_stex) {
 }
 
 String build_sidecar_json(const HeightBatchItem &p_item) {
-	const int longest = std::max(1, std::max(p_item.width, p_item.height));
-	const double inv_longest = 1.0 / static_cast<double>(longest);
+	const double inv_longest = 1.0 / static_cast<double>(std::max(1, std::max(p_item.width, p_item.height)));
 	const String settings = !p_item.settings_override.is_empty()
 			? p_item.settings_override
-			: String("v") + String::num_int64(HEIGHT_FORMAT_VERSION) +
-					" max " + String::num_int64(p_item.max_dim) +
-					" min " + String::num_int64(p_item.min_dim) +
-					" lowcut " + String::num_scientific(p_item.low_cut) +
-					" relief " + String::num_scientific(p_item.min_relief) +
-					" clip " + String::num_scientific(p_item.clip_tail) +
-					" resid " + String::num_scientific(p_item.max_residual) +
-					(p_item.dx ? " dx" : " gl");
-
+			: String("v") + String::num_int64(HEIGHT_FORMAT_VERSION) + " max " + String::num_int64(p_item.max_dim) +
+					" min " + String::num_int64(p_item.min_dim) + " lowcut " + String::num_scientific(p_item.low_cut) +
+					" relief " + String::num_scientific(p_item.min_relief) + " clip " + String::num_scientific(p_item.clip_tail) +
+					" resid " + String::num_scientific(p_item.max_residual) + (p_item.dx ? " dx" : " gl");
 	Dictionary encoding, domain, generator, root;
 	encoding["S"] = p_item.scale;
 	encoding["reference_offset"] = p_item.reference_offset;

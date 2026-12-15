@@ -77,6 +77,31 @@ static PackedByteArray build_bc5_dds_from_rgba(const PackedByteArray &p_rgba, in
 	return out;
 }
 
+static PackedByteArray build_rgba8_dds_from_rgba(const PackedByteArray &p_rgba, int p_w, int p_h) {
+	PackedByteArray out;
+	out.resize(128 + p_rgba.size());
+	uint8_t *b = out.ptrw();
+	std::memset(b, 0, 128);
+	std::memcpy(b, "DDS ", 4);
+	encode_uint32(124u, b + 4);
+	encode_uint32(0x1007u, b + 8);
+	encode_uint32(static_cast<uint32_t>(p_h), b + 12);
+	encode_uint32(static_cast<uint32_t>(p_w), b + 16);
+	encode_uint32(1u, b + 28);
+	encode_uint32(32u, b + 76);
+	encode_uint32(0x41u, b + 80); // DDPF_RGB | DDPF_ALPHAPIXELS
+	encode_uint32(32u, b + 88);
+	encode_uint32(0x000000FFu, b + 92);
+	encode_uint32(0x0000FF00u, b + 96);
+	encode_uint32(0x00FF0000u, b + 100);
+	encode_uint32(0xFF000000u, b + 104);
+	encode_uint32(0x1000u, b + 108); // DDSCAPS_TEXTURE
+	if (!p_rgba.is_empty()) {
+		std::memcpy(b + 128, p_rgba.ptr(), static_cast<size_t>(p_rgba.size()));
+	}
+	return out;
+}
+
 static PackedByteArray make_flat_normal_rgba(int p_size) {
 	PackedByteArray px;
 	px.resize(p_size * p_size * 4);
@@ -250,23 +275,28 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights bakes BC5 DDS to GSTF v2 stex, s
 	check_sidecar_json(r0, 64);
 }
 
-TEST_CASE("[GardenTextureBaker] OpenPBR heights null-writer mode returns valid GSTF v2 stex_bytes") {
+TEST_CASE("[GardenTextureBaker] OpenPBR heights null-writer mode returns valid GSTF v2 stex_bytes for BC5 and uncompressed RGBA8 DDS") {
 	GardenBaker::BakerCpuBackend cpu;
+	const PackedByteArray bump_rgba = make_bumpy_normal_rgba(64, 2.0, 4);
 	Array specs;
-	specs.push_back(make_dds_spec(build_bc5_dds_from_rgba(make_bumpy_normal_rgba(64, 2.0, 4), 64, 64), String()));
+	specs.push_back(make_dds_spec(build_bc5_dds_from_rgba(bump_rgba, 64, 64), String()));
+	specs.push_back(make_dds_spec(build_rgba8_dds_from_rgba(bump_rgba, 64, 64), String()));
 
 	const Array res = GardenBaker::execute_openpbr_heights_batch(&cpu, specs, Ref<GpakWriter>());
-	REQUIRE(res.size() == 1);
-	const Dictionary r0 = res[0];
-	CHECK(bool(r0["ok"]) == true);
-	const PackedByteArray stex = r0["stex_bytes"];
-	REQUIRE(stex.size() > 44);
-	CHECK(std::memcmp(stex.ptr(), "GSTF", 4) == 0);
-	CHECK(decode_uint32(stex.ptr() + 4) == 2u);
-	CHECK(decode_uint32(stex.ptr() + 8) == 64u);
-	CHECK(decode_uint32(stex.ptr() + 12) == 64u);
-	CHECK(decode_uint32(stex.ptr() + 20) == static_cast<uint32_t>(Image::FORMAT_RGTC_R));
-	CHECK(decode_uint32(stex.ptr() + 24) == 6u);
+	REQUIRE(res.size() == 2);
+	for (int i = 0; i < 2; i++) {
+		const Dictionary ri = res[i];
+		CHECK(bool(ri["ok"]) == true);
+		CHECK(String(ri["status"]) == "baked");
+		const PackedByteArray stex = ri["stex_bytes"];
+		REQUIRE(stex.size() > 44);
+		CHECK(std::memcmp(stex.ptr(), "GSTF", 4) == 0);
+		CHECK(decode_uint32(stex.ptr() + 4) == 2u);
+		CHECK(decode_uint32(stex.ptr() + 8) == 64u);
+		CHECK(decode_uint32(stex.ptr() + 12) == 64u);
+		CHECK(decode_uint32(stex.ptr() + 20) == static_cast<uint32_t>(Image::FORMAT_RGTC_R));
+		CHECK(decode_uint32(stex.ptr() + 24) == 6u);
+	}
 }
 
 TEST_CASE("[GardenTextureBaker] OpenPBR heights parity with solve_normal_to_height_cpu, R32F fallback, and max_dim") {
