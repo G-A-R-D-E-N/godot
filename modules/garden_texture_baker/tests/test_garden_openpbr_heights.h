@@ -191,8 +191,7 @@ static void check_sidecar_json(const Dictionary &p_res, int p_expected_side) {
 
 TEST_CASE("[GardenTextureBaker] OpenPBR heights rejects flat, curl non-surface, unusable, and missing inputs") {
 	GardenBaker::BakerCpuBackend cpu;
-	PackedByteArray near_flat = make_flat_normal_rgba(32);
-	near_flat.write[0] = 129;
+	const PackedByteArray near_flat = make_bumpy_normal_rgba(64, 0.10, 4);
 	PackedByteArray corrupt_dds;
 	corrupt_dds.resize(32);
 	std::memset(corrupt_dds.ptrw(), 0xAA, 32);
@@ -203,7 +202,7 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights rejects flat, curl non-surface, 
 
 	Array specs;
 	specs.push_back(make_dds_spec(build_bc5_dds_from_rgba(make_flat_normal_rgba(32), 32, 32), "textures/flat_h.stex"));
-	specs.push_back(make_rgba_spec(near_flat, 32, "textures/near_flat_h.stex"));
+	specs.push_back(make_rgba_spec(near_flat, 64, "textures/near_flat_h.stex"));
 	specs.push_back(make_rgba_spec(make_curl_normal_rgba(64), 64, "textures/curl_h.stex"));
 	specs.push_back(make_dds_spec(build_bc5_dds_from_rgba(make_flat_normal_rgba(8), 8, 8), "textures/small_h.stex"));
 	specs.push_back(make_dds_spec(build_bc5_dds_from_rgba(make_flat_normal_rgba(24), 24, 24), "textures/nonpow2_h.stex"));
