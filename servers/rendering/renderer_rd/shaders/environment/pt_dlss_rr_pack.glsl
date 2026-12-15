@@ -31,6 +31,7 @@ layout(set = 0, binding = 7, rgba16f) uniform restrict writeonly image2D out_inp
 layout(set = 0, binding = 8, rgba16f) uniform restrict writeonly image2D out_normals;
 layout(set = 0, binding = 9, r16f) uniform restrict writeonly image2D out_roughness;
 layout(set = 0, binding = 10, r16f) uniform restrict writeonly image2D out_spec_hit_dist;
+layout(set = 0, binding = 11, rgba16f) uniform restrict writeonly image2D out_hdr_fallback;
 #endif
 
 vec3 sanitize_rgb(vec3 p_c, float p_max_r) {
@@ -79,6 +80,7 @@ void main() {
 	float hit_dist = (isnan(spec.a) || isinf(spec.a)) ? 0.0 : max(spec.a, 0.0);
 
 	imageStore(out_input_color, px, vec4(hdr, 1.0));
+	imageStore(out_hdr_fallback, px, vec4(hdr, 1.0));
 	imageStore(out_normals, px, vec4(normal, 0.0));
 	imageStore(out_roughness, px, vec4(roughness, 0.0, 0.0, 0.0));
 	imageStore(out_spec_hit_dist, px, vec4(hit_dist, 0.0, 0.0, 0.0));

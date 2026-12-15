@@ -80,16 +80,6 @@ RenderingDevice::RayTracingInvocationReorderMode RenderingDevice::get_ray_tracin
 	return driver->get_ray_tracing_invocation_reorder_mode();
 }
 
-String RenderingDevice::get_ser_shader_defines(RayTracingInvocationReorderMode p_mode) {
-	if (p_mode == RAY_TRACING_INVOCATION_REORDER_MODE_EXT) {
-		return "\n#define USE_SER_EXT 1\n";
-	}
-	if (p_mode == RAY_TRACING_INVOCATION_REORDER_MODE_NV) {
-		return "\n#define USE_SER_NV 1\n";
-	}
-	return String();
-}
-
 BitField<RDD::BufferUsageBits> RenderingDevice::_creation_to_usage_bits(BitField<RD::BufferCreationBits> p_creation_bits) {
 	BitField<RDD::BufferUsageBits> usage = 0;
 

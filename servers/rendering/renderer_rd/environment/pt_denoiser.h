@@ -117,18 +117,12 @@ public:
 	Backend resolve_active_backend(const Config &p_config) const;
 	static void register_project_settings();
 	static Backend resolve_configured_backend();
-	static const char *get_backend_name(Backend p_backend);
 	bool dispatch_remodulate_external(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, RID p_diff, RID p_spec, bool p_decode_ycocg);
 
 	bool sync_buffers(const Size2i &p_size, RD::DataFormat p_nr_format = RD::DATA_FORMAT_R8G8B8A8_UNORM);
 	bool denoise(const FrameInputs &p_inputs, const Config &p_config);
 	void release_textures();
 	void release();
-
-	Size2i get_size() const { return allocated_size; }
-	bool has_valid_history() const { return history_valid; }
-	RID get_last_denoised_diffuse() const { return diffuse_ping[history_index]; }
-	RID get_last_denoised_specular() const { return specular_ping[history_index]; }
 
 private:
 	struct TemporalParamsUbo {

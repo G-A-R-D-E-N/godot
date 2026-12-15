@@ -400,7 +400,8 @@ bool PtDenoiserDlssRr::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, in_color),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 8, in_normals),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, in_roughness),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, in_spec_hit_dist));
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, in_spec_hit_dist),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 11, p_inputs.output_hdr));
 	if (set.is_null()) {
 		return false;
 	}
@@ -562,7 +563,6 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	for (int i = 0; i < 9; i++) {
 		cb_res[i] = { rids[i], RD::CALLBACK_RESOURCE_TYPE_TEXTURE, usages[i] };
 	}
-	rd->texture_copy(in_color, p_inputs.output_hdr, Vector3(), Vector3(), Vector3(float(p_inputs.size.x), float(p_inputs.size.y), 1.0f), 0, 0, 0, 0);
 	if (rd->driver_callback_add(&_sl_eval_driver_callback, payload, VectorView<RD::CallbackResource>(cb_res, 9)) != OK) {
 		s_sl_eval_failed = true;
 		memdelete(payload);

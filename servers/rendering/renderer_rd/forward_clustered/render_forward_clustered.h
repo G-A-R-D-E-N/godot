@@ -169,7 +169,6 @@ public:
 		RendererRD::PtDenoiser pt_denoiser;
 		RendererRD::PtSignals &get_pt_signals() { return pt_signals; }
 		const RendererRD::PtSignals &get_pt_signals() const { return pt_signals; }
-		RendererRD::PtDenoiser &get_pt_denoiser() { return pt_denoiser; }
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 		bool ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect);

@@ -62,12 +62,6 @@ static void dummy_release(void *p_user_data) {
 	st->release_calls++;
 }
 
-TEST_CASE("[PT SER] RenderingDevice shader defines map EXT, NV, and NONE modes cleanly") {
-	CHECK(RenderingDevice::get_ser_shader_defines(RenderingDevice::RAY_TRACING_INVOCATION_REORDER_MODE_EXT).contains("USE_SER_EXT"));
-	CHECK(RenderingDevice::get_ser_shader_defines(RenderingDevice::RAY_TRACING_INVOCATION_REORDER_MODE_NV).contains("USE_SER_NV"));
-	CHECK(RenderingDevice::get_ser_shader_defines(RenderingDevice::RAY_TRACING_INVOCATION_REORDER_MODE_NONE).is_empty());
-}
-
 #ifdef VULKAN_ENABLED
 TEST_CASE("[PT SER] VulkanSerCapabilities prefers EXT over NV, falls back to NV, and rejects non-reordering hints") {
 	VulkanSerCapabilities caps;

@@ -36,17 +36,6 @@
 
 using namespace RendererRD;
 
-const char *PtDenoiser::get_backend_name(Backend p_backend) {
-	switch (p_backend) {
-		case BACKEND_EXTERNAL_NRD:
-			return "nrd";
-		case BACKEND_EXTERNAL_DLSS_RR:
-			return "dlss_rr";
-		default:
-			return "native";
-	}
-}
-
 void PtDenoiser::register_project_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/path_tracing/denoiser_backend", PROPERTY_HINT_ENUM, "Native,NRD,DLSS-RR"), 0);
 }

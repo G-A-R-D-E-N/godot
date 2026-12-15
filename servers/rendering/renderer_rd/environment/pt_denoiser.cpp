@@ -105,7 +105,7 @@ bool PtDenoiser::has_external_backend(Backend p_backend) const {
 }
 
 PtDenoiser::Backend PtDenoiser::resolve_active_backend(const Config &p_config) const {
-	if ((p_config.backend == BACKEND_EXTERNAL_NRD || p_config.backend == BACKEND_EXTERNAL_DLSS_RR) && external_hooks[p_config.backend].is_valid()) {
+	if (has_external_backend(p_config.backend)) {
 		return p_config.backend;
 	}
 	return BACKEND_NATIVE_REBLUR;
