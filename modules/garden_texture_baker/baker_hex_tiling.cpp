@@ -597,11 +597,20 @@ Dictionary build_hex_result_dict(const HexLatticeResult &p_r) {
 }
 
 uint64_t estimate_hex_job_bytes(const HexJob &p_job) {
+	uint64_t bytes = 0;
 	if (!p_job.normal_rgba8.is_empty() && p_job.normal_w > 0 && p_job.normal_h > 0) {
-		return static_cast<uint64_t>(p_job.normal_w) * static_cast<uint64_t>(p_job.normal_h) * 4ULL;
+		bytes += static_cast<uint64_t>(p_job.normal_w) * static_cast<uint64_t>(p_job.normal_h) * 4ULL;
+	} else if (!p_job.normal_dds_path.is_empty()) {
+		// Conservative 4K RGBA8 estimate when reading an unknown-dimension DDS from disk.
+		bytes += 64ULL * 1024ULL * 1024ULL;
 	}
-	// Conservative 4K RGBA8 estimate when reading an unknown-dimension DDS from disk.
-	return 64ULL * 1024ULL * 1024ULL;
+	if (!p_job.albedo_rgba8.is_empty() && p_job.albedo_w > 0 && p_job.albedo_h > 0) {
+		bytes += static_cast<uint64_t>(p_job.albedo_w) * static_cast<uint64_t>(p_job.albedo_h) * 4ULL;
+	} else if (!p_job.albedo_dds_path.is_empty()) {
+		const uint64_t side = static_cast<uint64_t>(std::max(16, p_job.options.max_side));
+		bytes += side * side * 4ULL;
+	}
+	return std::max<uint64_t>(bytes, 1024ULL * 1024ULL);
 }
 
 int compute_hex_wave_size(const std::vector<HexJob> &p_jobs, int p_base) {
