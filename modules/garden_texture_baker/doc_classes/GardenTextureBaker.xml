@@ -10,10 +10,25 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="bake_dds_batch_to_gpak">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<param index="1" name="writer" type="GpakWriter" default="null" />
+			<description>
+				Processes a batch of DDS textures in parallel across C++ worker threads, rebuilds sRGB linear mip tails and partial mip chains in a single GPU/CPU wave, extracts 16x16 GI tone thumbnails directly from the matching mip level, packs each texture into GSTF v2 format with Zstd-compressed mips, and optionally commits the resulting [code].stex[/code] entries directly into [param writer].
+			</description>
+		</method>
 		<method name="begin_batch">
 			<return type="int" />
 			<description>
 				Creates a new texture-baking batch and returns its unique batch ID.
+			</description>
+		</method>
+		<method name="detect_hex_lattice_batch">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<description>
+				Runs Fallout 4 hex-tiling lattice and slab-joint analysis in parallel across C++ worker threads for a batch of normal and optional albedo DDS textures (or RGBA8 buffers), decoding albedo directly from the downsampled mip level.
 			</description>
 		</method>
 		<method name="enqueue_linear_mips_tail">
