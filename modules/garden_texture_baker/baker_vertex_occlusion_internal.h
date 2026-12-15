@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "baker_vertex_occlusion.h"
+#include "core/math/vector3.h"
 
 #include <algorithm>
 #include <cmath>

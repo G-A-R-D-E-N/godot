@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "baker_vertex_occlusion.h"
 #include "baker_vertex_occlusion_internal.h"
 
 #include "core/object/worker_thread_pool.h"
@@ -348,7 +349,8 @@ void sample_single_triangle(const ObscuranceKernel &p_k, const MeshData &p_mesh,
 	if (!(area > 0.0f) || !std::isfinite(area)) {
 		return;
 	}
-	const int n = std::clamp(static_cast<int>(std::ceil(area / (OCC_SAMPLE_AREA * p_k.params.radius * p_k.params.radius))), 1, OCC_MAX_TRIANGLE_SAMPLES);
+	const float raw_samples = std::ceil(area / (OCC_SAMPLE_AREA * p_k.params.radius * p_k.params.radius));
+	const int n = static_cast<int>(std::clamp(raw_samples, 1.0f, static_cast<float>(OCC_MAX_TRIANGLE_SAMPLES)));
 	const Vec3f n0 = p_mesh.normals[static_cast<size_t>(i0)], n1 = p_mesh.normals[static_cast<size_t>(i1)], n2 = p_mesh.normals[static_cast<size_t>(i2)];
 	if (n == 1) {
 		constexpr float THIRD = 1.0f / 3.0f;
@@ -452,11 +454,6 @@ void append_mesh_occluders(const MeshData &p_mesh, BvhBuildState &r_st) {
 		return;
 	}
 	const int vcount = static_cast<int>(p_mesh.positions.size()), tri_count = static_cast<int>(p_mesh.indices.size()) / 3;
-	const size_t cap = r_st.src_tris.size() + static_cast<size_t>(tri_count);
-	r_st.src_tris.reserve(cap);
-	r_st.tri_min.reserve(cap);
-	r_st.tri_max.reserve(cap);
-	r_st.centroids.reserve(cap);
 	const bool has_tf = static_cast<int>(p_mesh.tri_flags.size()) >= tri_count, has_to = static_cast<int>(p_mesh.tri_opacity.size()) >= tri_count;
 	for (int t = 0; t < tri_count; t++) {
 		const int32_t i0 = p_mesh.indices[static_cast<size_t>(t) * 3 + 0], i1 = p_mesh.indices[static_cast<size_t>(t) * 3 + 1], i2 = p_mesh.indices[static_cast<size_t>(t) * 3 + 2];

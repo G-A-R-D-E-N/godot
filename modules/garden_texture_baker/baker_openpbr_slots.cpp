@@ -119,10 +119,14 @@ bool compute_packed_key(const uint8_t *p_rgbaf, int p_w, int p_h, int p_ch, Stri
 
 bool extract_resized_rgba8(const Ref<Image> &p_img, int p_max_dim, DdsTopResult &r_out) {
 	while (p_max_dim > 0 && std::max(p_img->get_width(), p_img->get_height()) > p_max_dim) {
-		if (p_img->get_width() >= 2 && p_img->get_height() >= 2) {
+		const int prev_w = p_img->get_width(), prev_h = p_img->get_height();
+		if (prev_w >= 2 && prev_h >= 2) {
 			p_img->shrink_x2();
 		} else {
-			p_img->resize(std::max(1, p_img->get_width() / 2), std::max(1, p_img->get_height() / 2), Image::INTERPOLATE_BILINEAR);
+			p_img->resize(std::max(1, prev_w / 2), std::max(1, prev_h / 2), Image::INTERPOLATE_BILINEAR);
+		}
+		if (p_img->get_width() == prev_w && p_img->get_height() == prev_h) {
+			return false;
 		}
 	}
 	const int w = p_img->get_width(), h = p_img->get_height();

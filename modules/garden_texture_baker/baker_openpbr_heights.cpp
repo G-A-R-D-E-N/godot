@@ -254,7 +254,11 @@ bool decode_dds_via_godot_image(const uint8_t *p_bytes, size_t p_size, HeightBat
 		return false;
 	}
 	while (r_item.dds_max_dim > 0 && std::max(img->get_width(), img->get_height()) > r_item.dds_max_dim && img->get_width() >= 2 && img->get_height() >= 2) {
+		const int prev_w = img->get_width(), prev_h = img->get_height();
 		img->shrink_x2();
+		if (img->get_width() == prev_w && img->get_height() == prev_h) {
+			return fail_item(r_item, STATUS_UNUSABLE, "failed to shrink DDS normal map");
+		}
 	}
 	const int w = img->get_width(), h = img->get_height();
 	r_item.width = w;
@@ -603,8 +607,8 @@ String build_sidecar_json(const HeightBatchItem &p_item) {
 }
 
 void commit_height_to_writer(HeightBatchItem &r_item, GpakWriter *p_writer) {
-	if (r_item.virtual_path.is_empty()) {
-		fail_item(r_item, STATUS_FAILED, "empty virtual_path with GpakWriter");
+	if (r_item.virtual_path.is_empty() || r_item.virtual_path == r_item.sidecar_virtual_path) {
+		fail_item(r_item, STATUS_FAILED, r_item.virtual_path.is_empty() ? "empty virtual_path with GpakWriter" : "virtual_path collides with sidecar_virtual_path");
 		r_item.stex_bytes.clear();
 		return;
 	}
