@@ -138,7 +138,7 @@ TEST_CASE("[Gpak] pack_stex_v2 and add_stex_v2 emit valid GSTF v2 headers and Zs
 		ptr[i] = static_cast<uint8_t>((i < 128) ? 0x55 : (i & 0xFF));
 	}
 
-	const PackedByteArray packed = GpakWriter::pack_stex_v2(Image::FORMAT_DXT1, 16, 16, chain, 0, 0, 3);
+	const PackedByteArray packed = GpakWriter::pack_stex_v2(Image::FORMAT_DXT1, 16, 16, chain, Vector2i(0, 0), 3);
 	REQUIRE(packed.size() > 36);
 	CHECK(std::memcmp(packed.ptr(), "GSTF", 4) == 0);
 	CHECK(decode_uint32(packed.ptr() + 4) == 2u);
@@ -160,13 +160,13 @@ TEST_CASE("[Gpak] pack_stex_v2 and add_stex_v2 emit valid GSTF v2 headers and Zs
 	// Invalid size must fail cleanly.
 	PackedByteArray bad_chain;
 	bad_chain.resize(100);
-	CHECK(GpakWriter::pack_stex_v2(Image::FORMAT_DXT1, 16, 16, bad_chain, 0, 0, 3).is_empty());
+	CHECK(GpakWriter::pack_stex_v2(Image::FORMAT_DXT1, 16, 16, bad_chain, Vector2i(0, 0), 3).is_empty());
 
 	const String gpak_path = TestUtils::get_temp_path("gpak_stex_v2.gpak");
 	Ref<GpakWriter> writer;
 	writer.instantiate();
 	CHECK(writer->open(gpak_path, 0, "user://stexpack/", false, 3) == OK);
-	CHECK(writer->add_stex_v2("textures/test_d.stex", Image::FORMAT_DXT1, 16, 16, chain, 0, 0, 3) == OK);
+	CHECK(writer->add_stex_v2("textures/test_d.stex", Image::FORMAT_DXT1, 16, 16, chain, Vector2i(0, 0), 3) == OK);
 	CHECK(writer->finish() == OK);
 
 	CHECK(GpakArchive::verify(gpak_path, true));

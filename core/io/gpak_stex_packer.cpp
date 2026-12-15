@@ -44,6 +44,11 @@ namespace {
 static constexpr size_t STEX_TLS_MAX_RETAINED_SCRATCH = 4ULL * 1024ULL * 1024ULL;
 static constexpr size_t STEX_TLS_MAX_RETAINED_CCTX = 4ULL * 1024ULL * 1024ULL;
 static constexpr uint32_t STEX_MIN_COMPRESS_MIP_BYTES = 65u;
+static constexpr uint32_t GSTF_VERSION_V2 = 2u;
+static constexpr uint32_t GSTF_HEADER_SIZE_V2 = 36u;
+static constexpr uint32_t GSTF_MIP_ENTRY_SIZE_V2 = 20u;
+static constexpr uint32_t GSTF_FLAG_ZSTD_MIPS = 1u;
+static constexpr uint32_t GSTF_MIP_FLAG_ZSTD = 1u;
 
 struct StexThreadZstdState {
 	ZSTD_CCtx *cctx = nullptr;
@@ -99,6 +104,13 @@ struct StexZstdTrimmer {
 	~StexZstdTrimmer() { state.trim_if_oversized(); }
 };
 
+struct PackedMipEntry {
+	uint32_t uncompressed_size = 0;
+	uint32_t stored_size = 0;
+	uint32_t flags = 0;
+	std::vector<uint8_t> payload;
+};
+
 static bool _try_format_block_info(int p_godot_format, uint32_t &r_block_side, uint32_t &r_block_bytes) {
 	switch (static_cast<Image::Format>(p_godot_format)) {
 		case Image::FORMAT_DXT1:
@@ -124,141 +136,143 @@ static bool _try_format_block_info(int p_godot_format, uint32_t &r_block_side, u
 	}
 }
 
-static inline void _append_u32(std::vector<uint8_t> &r_out, uint32_t p_val) {
-	uint8_t buf[4];
-	encode_uint32(p_val, buf);
-	r_out.insert(r_out.end(), buf, buf + 4);
+static bool _try_compress_mip_zstd(StexThreadZstdState &r_tls, const uint8_t *p_src, uint32_t p_len, int p_level, std::vector<uint8_t> &r_dst) {
+	if (p_len < STEX_MIN_COMPRESS_MIP_BYTES) {
+		return false;
+	}
+	ZSTD_CCtx *cctx = r_tls.ensure_cctx();
+	if (cctx == nullptr) {
+		return false;
+	}
+	const size_t bound = ZSTD_compressBound(static_cast<size_t>(p_len));
+	if (ZSTD_isError(bound)) {
+		return false;
+	}
+	uint8_t *scratch = r_tls.ensure_scratch(bound);
+	if (scratch == nullptr) {
+		return false;
+	}
+	const size_t csize = ZSTD_compressCCtx(cctx, scratch, bound, p_src, static_cast<size_t>(p_len), p_level);
+	if (ZSTD_isError(csize) || csize == 0 || csize >= static_cast<size_t>(p_len)) {
+		return false;
+	}
+	r_dst.assign(scratch, scratch + csize);
+	return true;
+}
+
+static void _pack_single_mip(StexThreadZstdState &r_tls, const uint8_t *p_src, uint32_t p_len, int p_level, PackedMipEntry &r_entry) {
+	r_entry.uncompressed_size = p_len;
+	if (_try_compress_mip_zstd(r_tls, p_src, p_len, p_level, r_entry.payload)) {
+		r_entry.stored_size = static_cast<uint32_t>(r_entry.payload.size());
+		r_entry.flags = GSTF_MIP_FLAG_ZSTD;
+	} else {
+		r_entry.payload.assign(p_src, p_src + p_len);
+		r_entry.stored_size = p_len;
+		r_entry.flags = 0u;
+	}
+}
+
+static void _write_stex_v2_header(uint8_t *p_dst, const GpakStexPackRequest &p_req, uint32_t p_mip_count, uint32_t p_file_flags) {
+	std::memcpy(p_dst, "GSTF", 4);
+	encode_uint32(GSTF_VERSION_V2, p_dst + 4);
+	encode_uint32(static_cast<uint32_t>(p_req.godot_format), p_dst + 8);
+	encode_uint32(static_cast<uint32_t>(p_req.width), p_dst + 12);
+	encode_uint32(static_cast<uint32_t>(p_req.height), p_dst + 16);
+	encode_uint32(p_mip_count, p_dst + 20);
+	encode_uint32(p_req.streaming_min, p_dst + 24);
+	encode_uint32(p_req.streaming_max, p_dst + 28);
+	encode_uint32(p_file_flags, p_dst + 32);
 }
 
 } // namespace
 
-bool gpak_try_stex_level_sizes(int p_godot_format, int p_width, int p_height, uint64_t p_data_size, Vector<uint32_t> &r_sizes) {
-	r_sizes.clear();
+bool gpak_try_stex_level_sizes(
+		int p_godot_format,
+		int p_width,
+		int p_height,
+		uint64_t p_data_length,
+		std::vector<uint32_t> &r_level_sizes) {
+	r_level_sizes.clear();
+	if (p_width < 1 || p_height < 1) {
+		return false;
+	}
 	uint32_t block_side = 0;
 	uint32_t block_bytes = 0;
 	if (!_try_format_block_info(p_godot_format, block_side, block_bytes)) {
 		return false;
 	}
-	if (p_width < 1 || p_height < 1 || p_data_size == 0 || p_data_size > 0xFFFFFFFFULL) {
-		return false;
-	}
-	if (block_side == 4u && (p_width < 4 || p_height < 4 || (p_width & 3) != 0 || (p_height & 3) != 0)) {
-		return false;
-	}
 
-	uint64_t total = 0;
 	int w = p_width;
 	int h = p_height;
+	uint64_t total = 0;
 	while (true) {
-		const uint64_t bx = static_cast<uint64_t>(std::max(1, (w + static_cast<int>(block_side) - 1) / static_cast<int>(block_side)));
-		const uint64_t by = static_cast<uint64_t>(std::max(1, (h + static_cast<int>(block_side) - 1) / static_cast<int>(block_side)));
-		const uint64_t level_bytes = bx * by * static_cast<uint64_t>(block_bytes);
-		if (level_bytes == 0 || level_bytes > 0x7FFFFFFFULL) {
-			r_sizes.clear();
+		const uint64_t bx = (block_side == 1u) ? static_cast<uint64_t>(w) : static_cast<uint64_t>(std::max(1, (w + 3) >> 2));
+		const uint64_t by = (block_side == 1u) ? static_cast<uint64_t>(h) : static_cast<uint64_t>(std::max(1, (h + 3) >> 2));
+		const uint64_t lvl_bytes = bx * by * static_cast<uint64_t>(block_bytes);
+		if (lvl_bytes > static_cast<uint64_t>(UINT32_MAX)) {
+			r_level_sizes.clear();
 			return false;
 		}
-		r_sizes.push_back(static_cast<uint32_t>(level_bytes));
-		total += level_bytes;
-		if (total > p_data_size || static_cast<uint32_t>(r_sizes.size() - 1) > GPAK_GSTF_MAX_MIPMAPS) {
-			r_sizes.clear();
-			return false;
-		}
+		r_level_sizes.push_back(static_cast<uint32_t>(lvl_bytes));
+		total += lvl_bytes;
 		if (w == 1 && h == 1) {
 			break;
 		}
 		w = std::max(1, w >> 1);
 		h = std::max(1, h >> 1);
 	}
-
-	if (total != p_data_size) {
-		r_sizes.clear();
+	if (total != p_data_length) {
+		r_level_sizes.clear();
 		return false;
 	}
 	return true;
 }
 
-Error gpak_pack_stex_v2(
-		int p_godot_format,
-		int p_width,
-		int p_height,
-		const uint8_t *p_raw_data,
-		uint64_t p_raw_size,
-		uint32_t p_streaming_min,
-		uint32_t p_streaming_max,
-		int p_zstd_level,
-		std::vector<uint8_t> &r_out) {
+Error gpak_pack_stex_v2(const GpakStexPackRequest &p_req, std::vector<uint8_t> &r_out) {
 	r_out.clear();
-	if (p_raw_data == nullptr || p_raw_size == 0) {
+	if (p_req.raw_data == nullptr || p_req.raw_size == 0) {
+		return ERR_INVALID_PARAMETER;
+	}
+	std::vector<uint32_t> level_sizes;
+	if (!gpak_try_stex_level_sizes(p_req.godot_format, p_req.width, p_req.height, p_req.raw_size, level_sizes)) {
 		return ERR_INVALID_PARAMETER;
 	}
 
-	Vector<uint32_t> raw_sizes;
-	if (!gpak_try_stex_level_sizes(p_godot_format, p_width, p_height, p_raw_size, raw_sizes)) {
-		return ERR_INVALID_PARAMETER;
-	}
+	const int level = std::max(1, std::min(19, p_req.zstd_level));
+	const size_t mip_count = level_sizes.size();
+	std::vector<PackedMipEntry> packed(mip_count);
+	thread_local StexThreadZstdState tls;
+	StexZstdTrimmer trimmer{ tls };
 
-	const int level = std::max(1, std::min(p_zstd_level, 22));
-	const int mip_count = raw_sizes.size();
-	std::vector<uint32_t> mip_offsets(static_cast<size_t>(mip_count), 0u);
-	std::vector<uint32_t> mip_stored_sizes(static_cast<size_t>(mip_count), 0u);
-	std::vector<uint8_t> payload_buf;
-	payload_buf.reserve(static_cast<size_t>(p_raw_size));
-
-	thread_local StexThreadZstdState tls_zstd;
-	StexZstdTrimmer trimmer{ tls_zstd };
-	ZSTD_CCtx *cctx = tls_zstd.ensure_cctx();
-
-	uint64_t src_offset = 0;
-	for (int i = 0; i < mip_count; i++) {
-		const uint32_t raw_len = raw_sizes[i];
-		const uint8_t *mip_ptr = p_raw_data + src_offset;
-		src_offset += raw_len;
-
-		const uint32_t dst_offset = static_cast<uint32_t>(payload_buf.size());
-		mip_offsets[static_cast<size_t>(i)] = dst_offset;
-
-		bool compressed = false;
-		if (cctx != nullptr && raw_len >= STEX_MIN_COMPRESS_MIP_BYTES) {
-			const size_t bound = ZSTD_compressBound(static_cast<size_t>(raw_len));
-			if (!ZSTD_isError(bound)) {
-				uint8_t *scratch = tls_zstd.ensure_scratch(bound);
-				if (scratch != nullptr) {
-					const size_t csize = ZSTD_compressCCtx(cctx, scratch, bound, mip_ptr, static_cast<size_t>(raw_len), level);
-					if (!ZSTD_isError(csize) && csize < static_cast<size_t>(raw_len) && csize <= 0x7FFFFFFFULL) {
-						payload_buf.insert(payload_buf.end(), scratch, scratch + csize);
-						mip_stored_sizes[static_cast<size_t>(i)] = static_cast<uint32_t>(csize) | GPAK_GSTF_MIP_COMPRESSED_BIT;
-						compressed = true;
-					}
-				}
-			}
+	uint64_t raw_off = 0;
+	uint64_t total_payload_bytes = 0;
+	uint32_t file_flags = 0u;
+	for (size_t i = 0; i < mip_count; i++) {
+		_pack_single_mip(tls, p_req.raw_data + raw_off, level_sizes[i], level, packed[i]);
+		if (packed[i].flags != 0u) {
+			file_flags = GSTF_FLAG_ZSTD_MIPS;
 		}
+		raw_off += level_sizes[i];
+		total_payload_bytes += packed[i].stored_size;
+	}
 
-		if (!compressed) {
-			payload_buf.insert(payload_buf.end(), mip_ptr, mip_ptr + raw_len);
-			mip_stored_sizes[static_cast<size_t>(i)] = raw_len;
+	const uint64_t table_bytes = static_cast<uint64_t>(mip_count) * GSTF_MIP_ENTRY_SIZE_V2;
+	const uint64_t header_and_table = static_cast<uint64_t>(GSTF_HEADER_SIZE_V2) + table_bytes;
+	r_out.resize(static_cast<size_t>(header_and_table + total_payload_bytes));
+	uint8_t *dst = r_out.data();
+	_write_stex_v2_header(dst, p_req, static_cast<uint32_t>(mip_count), file_flags);
+
+	uint64_t data_off = header_and_table;
+	for (size_t i = 0; i < mip_count; i++) {
+		uint8_t *entry = dst + GSTF_HEADER_SIZE_V2 + i * GSTF_MIP_ENTRY_SIZE_V2;
+		encode_uint64(data_off, entry + 0);
+		encode_uint32(packed[i].uncompressed_size, entry + 8);
+		encode_uint32(packed[i].stored_size, entry + 12);
+		encode_uint32(packed[i].flags, entry + 16);
+		if (packed[i].stored_size > 0) {
+			std::memcpy(dst + data_off, packed[i].payload.data(), packed[i].stored_size);
 		}
+		data_off += packed[i].stored_size;
 	}
-
-	const size_t header_bytes = 28u + static_cast<size_t>(mip_count) * 8u + 16u;
-	r_out.reserve(header_bytes + payload_buf.size());
-	r_out.push_back('G');
-	r_out.push_back('S');
-	r_out.push_back('T');
-	r_out.push_back('F');
-	_append_u32(r_out, GPAK_GSTF_VERSION_V2);
-	_append_u32(r_out, static_cast<uint32_t>(p_width));
-	_append_u32(r_out, static_cast<uint32_t>(p_height));
-	_append_u32(r_out, static_cast<uint32_t>(p_raw_size));
-	_append_u32(r_out, static_cast<uint32_t>(p_godot_format));
-	_append_u32(r_out, static_cast<uint32_t>(mip_count - 1));
-	for (int i = 0; i < mip_count; i++) {
-		_append_u32(r_out, mip_offsets[static_cast<size_t>(i)]);
-		_append_u32(r_out, mip_stored_sizes[static_cast<size_t>(i)]);
-	}
-	_append_u32(r_out, GPAK_GSTF_FLAG_ZSTD_MIPS);
-	_append_u32(r_out, p_streaming_min);
-	_append_u32(r_out, p_streaming_max);
-	_append_u32(r_out, 0u);
-	r_out.insert(r_out.end(), payload_buf.begin(), payload_buf.end());
 	return OK;
 }

@@ -151,16 +151,14 @@ public:
 			int p_width,
 			int p_height,
 			const PackedByteArray &p_raw_mip_chain,
-			uint32_t p_streaming_min = 0,
-			uint32_t p_streaming_max = 0,
+			const Vector2i &p_streaming_bounds = Vector2i(),
 			int p_zstd_level = 3);
 
 	static PackedByteArray pack_stex_v2(int p_godot_format,
 			int p_width,
 			int p_height,
 			const PackedByteArray &p_raw_mip_chain,
-			uint32_t p_streaming_min = 0,
-			uint32_t p_streaming_max = 0,
+			const Vector2i &p_streaming_bounds = Vector2i(),
 			int p_zstd_level = 3);
 
 	Error add_tombstone(const String &p_virtual_path);

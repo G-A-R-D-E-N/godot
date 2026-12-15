@@ -51,22 +51,42 @@ static constexpr double HEX_MAX_SEAM_RATIO_CAP = 1e6;
 static constexpr double HEX_MIN_NZ = 0.05;
 static constexpr double HEX_TWO_PI = 6.28318530717958647692;
 
+inline int wrap_index(int p_v, int p_n) {
+	const int m = p_v % p_n;
+	return m < 0 ? m + p_n : m;
+}
+
+inline bool is_pow2_pos(int p_v) {
+	return p_v > 0 && (p_v & (p_v - 1)) == 0;
+}
+
+int compute_pow2_downsample_factor(int p_w, int p_h, int p_max_side) {
+	int factor = 1;
+	const int limit = std::max(1, p_max_side);
+	while (std::max(p_w / factor, p_h / factor) > limit && (p_w / factor) > 1 && (p_h / factor) > 1) {
+		factor <<= 1;
+	}
+	return factor;
+}
+
 struct HexChannel {
 	std::vector<double> r;
 	int width = 0;
 	int height = 0;
 
 	double at(double p_u, double p_v) const {
-		const double x = (p_u - std::floor(p_u)) * width;
-		const double y = (p_v - std::floor(p_v)) * height;
-		int x0 = static_cast<int>(std::floor(x));
-		int y0 = static_cast<int>(std::floor(y));
-		const double fx = x - x0;
-		const double fy = y - y0;
+		const double fu = p_u - std::floor(p_u);
+		const double fv = p_v - std::floor(p_v);
+		const double x = fu * width;
+		const double y = fv * height;
+		const int ix = static_cast<int>(std::floor(x));
+		const int iy = static_cast<int>(std::floor(y));
+		const double fx = x - ix;
+		const double fy = y - iy;
+		const int x0 = wrap_index(ix, width);
+		const int y0 = wrap_index(iy, height);
 		const int x1 = (x0 + 1) % width;
 		const int y1 = (y0 + 1) % height;
-		x0 %= width;
-		y0 %= height;
 		const double r00 = r[static_cast<size_t>(y0) * width + x0];
 		const double r01 = r[static_cast<size_t>(y0) * width + x1];
 		const double r10 = r[static_cast<size_t>(y1) * width + x0];
@@ -111,10 +131,6 @@ struct HexLatticeResult {
 	double density = 1.0;
 	HexGridResult grid;
 };
-
-inline bool is_pow2_pos(int p_v) {
-	return p_v > 0 && (p_v & (p_v - 1)) == 0;
-}
 
 void fft_1d(double *p_re, double *p_im, int p_n, bool p_inverse) {
 	for (int i = 1, j = 0; i < p_n; i++) {
@@ -277,7 +293,7 @@ HexField correlate_fields(std::vector<double> &r_p, std::vector<double> &r_q, in
 }
 
 HexField build_normal_field(const std::vector<uint8_t> &p_px, int p_w, int p_h, const HexOptions &p_o) {
-	const int factor = std::min(std::min(p_w, p_h), std::max(1, std::max(p_w, p_h) / p_o.max_side));
+	const int factor = compute_pow2_downsample_factor(p_w, p_h, p_o.max_side);
 	const int sw = p_w / factor;
 	const int sh = p_h / factor;
 	std::vector<double> p(static_cast<size_t>(sw) * sh, 0.0);
@@ -310,7 +326,7 @@ HexField build_normal_field(const std::vector<uint8_t> &p_px, int p_w, int p_h, 
 }
 
 HexField build_albedo_field(const std::vector<uint8_t> &p_px, int p_w, int p_h, int p_max_side) {
-	const int factor = std::min(std::min(p_w, p_h), std::max(1, std::max(p_w, p_h) / p_max_side));
+	const int factor = compute_pow2_downsample_factor(p_w, p_h, p_max_side);
 	const int sw = p_w / factor;
 	const int sh = p_h / factor;
 	std::vector<double> lum(static_cast<size_t>(sw) * sh, 0.0);
@@ -334,22 +350,43 @@ HexField build_albedo_field(const std::vector<uint8_t> &p_px, int p_w, int p_h, 
 	return correlate_fields(p, q, sw, sh, true);
 }
 
-HexLatticeResult detect_lattice(const HexField &p_normal, const HexField *p_albedo, const HexOptions &p_o) {
-	HexLatticeResult out;
-	out.ok = true;
-	if (p_normal.flat) {
-		out.flat = true;
-		return out;
+double min_channel_corr(const std::vector<const HexChannel *> &p_channels, double p_u, double p_v) {
+	double corr = std::numeric_limits<double>::max();
+	for (const HexChannel *ch : p_channels) {
+		corr = std::min(corr, ch->at(p_u, p_v));
 	}
-	out.flat = false;
-	out.grid = p_normal.grid;
+	return corr;
+}
 
-	std::vector<const HexChannel *> structured;
+double evaluate_lattice_candidate(const std::vector<const HexChannel *> &p_channels, int p_a, int p_b, int p_d, double p_min_corr) {
+	const int n = p_a * p_d;
+	double mn = std::numeric_limits<double>::max();
+	for (int i = 0; i < p_a; i++) {
+		for (int j = 0; j < p_d; j++) {
+			if (i == 0 && j == 0) {
+				continue;
+			}
+			const double u = static_cast<double>(i) / static_cast<double>(p_a);
+			const double v = static_cast<double>(j * p_a - i * p_b) / static_cast<double>(n);
+			mn = std::min(mn, min_channel_corr(p_channels, u, v));
+			if (mn < p_min_corr) {
+				return mn;
+			}
+		}
+	}
+	return mn;
+}
+
+void collect_structured_channels(
+		const HexField &p_normal,
+		const HexField *p_albedo,
+		const HexOptions &p_o,
+		std::vector<const HexChannel *> &r_structured,
+		HexLatticeResult &r_out) {
 	double far_val = -std::numeric_limits<double>::max();
 	double seam = 0.0;
 	double density = 1.0;
 	bool height_exact = !p_normal.channels.empty();
-
 	const HexField *fields[2] = { &p_normal, p_albedo };
 	for (int f = 0; f < 2; f++) {
 		if (fields[f] == nullptr || fields[f]->flat) {
@@ -361,62 +398,36 @@ HexLatticeResult detect_lattice(const HexField &p_normal, const HexField *p_albe
 			const double fv = ch.far_max(p_o.far_radius_tiles);
 			far_val = std::max(far_val, fv);
 			if (fv >= p_o.max_stochastic_corr) {
-				structured.push_back(&ch);
+				r_structured.push_back(&ch);
 			} else if (f == 0) {
 				height_exact = false;
 			}
 		}
 	}
+	r_out.far_corr = far_val;
+	r_out.seam = seam;
+	r_out.density = density;
+	r_out.height_exact = height_exact;
+}
 
-	out.far_corr = far_val;
-	out.seam = seam;
-	out.density = density;
-	if (structured.empty()) {
-		out.height_exact = false;
-		return out;
-	}
-
-	int min_w = structured[0]->width;
-	int min_h = structured[0]->height;
-	for (const HexChannel *ch : structured) {
+void search_best_lattice(const std::vector<const HexChannel *> &p_structured, const HexOptions &p_o, HexLatticeResult &r_out) {
+	int min_w = p_structured[0]->width;
+	int min_h = p_structured[0]->height;
+	for (const HexChannel *ch : p_structured) {
 		min_w = std::min(min_w, ch->width);
 		min_h = std::min(min_h, ch->height);
 	}
-
 	int best_a = 0, best_b = 0, best_d = 0;
 	double best_c = -std::numeric_limits<double>::max();
 	for (int n = 2; n <= p_o.max_offsets; n++) {
 		for (int a = 1; a <= n; a++) {
-			if ((n % a) != 0) {
-				continue;
-			}
-			const int d = n / a;
-			if (a > min_w / 2 || d > min_h / 2) {
+			const int d = ((n % a) == 0) ? (n / a) : 0;
+			if (d == 0 || a > min_w / 2 || d > min_h / 2) {
 				continue;
 			}
 			for (int b = 0; b < a; b++) {
-				double mn = std::numeric_limits<double>::max();
-				for (int i = 0; i < a && mn >= p_o.min_lattice_corr; i++) {
-					for (int j = 0; j < d; j++) {
-						if (i == 0 && j == 0) {
-							continue;
-						}
-						const double u = static_cast<double>(i) / static_cast<double>(a);
-						const double v = static_cast<double>(j * a - i * b) / static_cast<double>(n);
-						double corr = std::numeric_limits<double>::max();
-						for (const HexChannel *ch : structured) {
-							corr = std::min(corr, ch->at(u, v));
-						}
-						mn = std::min(mn, corr);
-						if (mn < p_o.min_lattice_corr) {
-							break;
-						}
-					}
-				}
-				if (mn < p_o.min_lattice_corr) {
-					continue;
-				}
-				if (a * d > best_a * best_d || (a * d == best_a * best_d && mn > best_c)) {
+				const double mn = evaluate_lattice_candidate(p_structured, a, b, d, p_o.min_lattice_corr);
+				if (mn >= p_o.min_lattice_corr && (a * d > best_a * best_d || (a * d == best_a * best_d && mn > best_c))) {
 					best_a = a;
 					best_b = b;
 					best_d = d;
@@ -425,12 +436,30 @@ HexLatticeResult detect_lattice(const HexField &p_normal, const HexField *p_albe
 			}
 		}
 	}
+	r_out.a = best_a;
+	r_out.b = best_b;
+	r_out.d = best_d;
+	r_out.min_corr = best_a > 0 ? best_c : 0.0;
+	r_out.height_exact = best_a > 0 && r_out.height_exact;
+}
 
-	out.a = best_a;
-	out.b = best_b;
-	out.d = best_d;
-	out.min_corr = best_a > 0 ? best_c : 0.0;
-	out.height_exact = best_a > 0 && height_exact;
+HexLatticeResult detect_lattice(const HexField &p_normal, const HexField *p_albedo, const HexOptions &p_o) {
+	HexLatticeResult out;
+	out.ok = true;
+	if (p_normal.flat) {
+		out.flat = true;
+		return out;
+	}
+	out.flat = false;
+	out.grid = p_normal.grid;
+
+	std::vector<const HexChannel *> structured;
+	collect_structured_channels(p_normal, p_albedo, p_o, structured, out);
+	if (structured.empty()) {
+		out.height_exact = false;
+		return out;
+	}
+	search_best_lattice(structured, p_o, out);
 	return out;
 }
 

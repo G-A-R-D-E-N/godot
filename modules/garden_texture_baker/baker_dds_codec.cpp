@@ -142,31 +142,109 @@ void decode_bc2_block(const uint8_t p_block[16], uint8_t r_rgba[64]) {
 	}
 }
 
-void downsample_rgba8_to_thumbnail(const uint8_t *p_src, int p_w, int p_h, int p_dst_w, int p_dst_h, PackedByteArray &r_out) {
-	r_out.resize(p_dst_w * p_dst_h * 4);
-	uint8_t *dst = r_out.ptrw();
-	for (int y = 0; y < p_dst_h; y++) {
-		const int y0 = (y * p_h) / p_dst_h;
-		const int y1 = std::max(y0 + 1, ((y + 1) * p_h) / p_dst_h);
-		for (int x = 0; x < p_dst_w; x++) {
-			const int x0 = (x * p_w) / p_dst_w;
-			const int x1 = std::max(x0 + 1, ((x + 1) * p_w) / p_dst_w);
-			uint32_t sr = 0, sg = 0, sb = 0, sa = 0, cnt = 0;
-			for (int sy = y0; sy < y1; sy++) {
-				for (int sx = x0; sx < x1; sx++) {
-					const int idx = (sy * p_w + sx) * 4;
-					sr += p_src[idx + 0];
-					sg += p_src[idx + 1];
-					sb += p_src[idx + 2];
-					sa += p_src[idx + 3];
-					cnt++;
-				}
+bool decode_single_bc_block(int p_godot_format, const uint8_t *p_src, bool p_signed_rgtc, uint8_t r_tile[64]) {
+	uint8_t tmp_blk[16];
+	switch (static_cast<Image::Format>(p_godot_format)) {
+		case Image::FORMAT_DXT1:
+			decode_bc1_block(p_src, r_tile);
+			return true;
+		case Image::FORMAT_DXT3:
+			decode_bc2_block(p_src, r_tile);
+			return true;
+		case Image::FORMAT_DXT5:
+			decode_bc3_block(p_src, r_tile);
+			return true;
+		case Image::FORMAT_RGTC_R: {
+			std::memcpy(tmp_blk, p_src, 8);
+			if (p_signed_rgtc) {
+				fix_signed_rgtc_inplace(tmp_blk, 8, p_godot_format);
 			}
-			const int di = (y * p_dst_w + x) * 4;
-			dst[di + 0] = static_cast<uint8_t>((sr + (cnt >> 1)) / cnt);
-			dst[di + 1] = static_cast<uint8_t>((sg + (cnt >> 1)) / cnt);
-			dst[di + 2] = static_cast<uint8_t>((sb + (cnt >> 1)) / cnt);
-			dst[di + 3] = static_cast<uint8_t>((sa + (cnt >> 1)) / cnt);
+			uint8_t ch[16];
+			decode_bc4_block(tmp_blk, ch);
+			for (int i = 0; i < 16; i++) {
+				r_tile[i * 4 + 0] = ch[i];
+				r_tile[i * 4 + 1] = 0;
+				r_tile[i * 4 + 2] = 0;
+				r_tile[i * 4 + 3] = 255;
+			}
+			return true;
+		}
+		case Image::FORMAT_RGTC_RG: {
+			std::memcpy(tmp_blk, p_src, 16);
+			if (p_signed_rgtc) {
+				fix_signed_rgtc_inplace(tmp_blk, 16, p_godot_format);
+			}
+			uint8_t rch[16], gch[16];
+			decode_bc4_block(tmp_blk, rch);
+			decode_bc4_block(tmp_blk + 8, gch);
+			for (int i = 0; i < 16; i++) {
+				r_tile[i * 4 + 0] = rch[i];
+				r_tile[i * 4 + 1] = gch[i];
+				r_tile[i * 4 + 2] = 255;
+				r_tile[i * 4 + 3] = 255;
+			}
+			return true;
+		}
+		case Image::FORMAT_BPTC_RGBA:
+			decode_bc7_block(p_src, r_tile);
+			return true;
+		default:
+			return false;
+	}
+}
+
+void blit_bc_tile_4x4(const uint8_t p_tile[64], int p_bx, int p_by, const BcDecodeRequest &p_req, std::vector<uint8_t> &r_rgba8, bool &r_any_alpha) {
+	const int y_end = std::min(4, p_req.height - p_by * 4);
+	const int x_end = std::min(4, p_req.width - p_bx * 4);
+	for (int py = 0; py < y_end; py++) {
+		const int y = p_by * 4 + py;
+		for (int px = 0; px < x_end; px++) {
+			const int si = (py * 4 + px) * 4;
+			const size_t di = (static_cast<size_t>(y) * p_req.width + (p_bx * 4 + px)) * 4u;
+			r_rgba8[di + 0] = p_tile[si + 0];
+			r_rgba8[di + 1] = p_tile[si + 1];
+			r_rgba8[di + 2] = p_tile[si + 2];
+			r_rgba8[di + 3] = p_tile[si + 3];
+			if (p_tile[si + 3] < 255) {
+				r_any_alpha = true;
+			}
+		}
+	}
+}
+
+void average_box_rgba8(const uint8_t *p_src, int p_w, int p_x0, int p_x1, int p_y0, int p_y1, uint8_t r_out[4]) {
+	uint32_t sr = 0, sg = 0, sb = 0, sa = 0, cnt = 0;
+	for (int sy = p_y0; sy < p_y1; sy++) {
+		for (int sx = p_x0; sx < p_x1; sx++) {
+			const size_t idx = (static_cast<size_t>(sy) * p_w + sx) * 4u;
+			sr += p_src[idx + 0];
+			sg += p_src[idx + 1];
+			sb += p_src[idx + 2];
+			sa += p_src[idx + 3];
+			cnt++;
+		}
+	}
+	const uint32_t denom = std::max(1u, cnt);
+	r_out[0] = static_cast<uint8_t>((sr + (denom >> 1)) / denom);
+	r_out[1] = static_cast<uint8_t>((sg + (denom >> 1)) / denom);
+	r_out[2] = static_cast<uint8_t>((sb + (denom >> 1)) / denom);
+	r_out[3] = static_cast<uint8_t>((sa + (denom >> 1)) / denom);
+}
+
+void downsample_rgba8_to_thumbnail(const uint8_t *p_src, int p_w, int p_h, GiThumbnailOut &r_out) {
+	if (p_src == nullptr || p_w < 1 || p_h < 1 || r_out.width < 1 || r_out.height < 1) {
+		r_out = GiThumbnailOut();
+		return;
+	}
+	r_out.rgba8.resize(r_out.width * r_out.height * 4);
+	uint8_t *dst = r_out.rgba8.ptrw();
+	for (int y = 0; y < r_out.height; y++) {
+		const int y0 = std::min(p_h - 1, (y * p_h) / r_out.height);
+		const int y1 = std::min(p_h, std::max(y0 + 1, ((y + 1) * p_h) / r_out.height));
+		for (int x = 0; x < r_out.width; x++) {
+			const int x0 = std::min(p_w - 1, (x * p_w) / r_out.width);
+			const int x1 = std::min(p_w, std::max(x0 + 1, ((x + 1) * p_w) / r_out.width));
+			average_box_rgba8(p_src, p_w, x0, x1, y0, y1, dst + (y * r_out.width + x) * 4);
 		}
 	}
 }
@@ -248,19 +326,12 @@ uint64_t dds_block_chain_bytes(int p_orig_w, int p_orig_h, int p_skip, int p_lev
 
 bool parse_dds_header(const uint8_t *p_bytes, size_t p_size, ParsedDdsHeader &r_out) {
 	r_out = ParsedDdsHeader();
-	if (p_bytes == nullptr || p_size < 128u || std::memcmp(p_bytes, "DDS ", 4) != 0) {
-		return false;
-	}
-	if (decode_uint32(p_bytes + 4) != 124u) {
+	if (p_bytes == nullptr || p_size < 128u || std::memcmp(p_bytes, "DDS ", 4) != 0 || decode_uint32(p_bytes + 4) != 124u) {
 		return false;
 	}
 	const uint32_t height = decode_uint32(p_bytes + 12);
 	const uint32_t width = decode_uint32(p_bytes + 16);
-	if (width < 4u || height < 4u || width > 16384u || height > 16384u) {
-		return false;
-	}
-	const uint32_t raw_mips = decode_uint32(p_bytes + 28);
-	if ((decode_uint32(p_bytes + 80) & 0x4u) == 0) {
+	if (width < 4u || height < 4u || width > 16384u || height > 16384u || (decode_uint32(p_bytes + 80) & 0x4u) == 0) {
 		return false;
 	}
 
@@ -279,6 +350,7 @@ bool parse_dds_header(const uint8_t *p_bytes, size_t p_size, ParsedDdsHeader &r_
 	if (!map_dxgi_format(dxgi, r_out.godot_format, r_out.block_bytes, r_out.signed_rgtc)) {
 		return false;
 	}
+	const uint32_t raw_mips = decode_uint32(p_bytes + 28);
 	const int max_mips = compute_mip_count(static_cast<int>(width), static_cast<int>(height));
 	const int clamped_mips = std::max(1, std::min(static_cast<int>(raw_mips == 0 ? 1u : raw_mips), max_mips));
 	r_out.orig_width = static_cast<int>(width);
@@ -289,133 +361,46 @@ bool parse_dds_header(const uint8_t *p_bytes, size_t p_size, ParsedDdsHeader &r_
 	return true;
 }
 
-bool decode_bc_level_to_rgba8(
-		int p_godot_format,
-		const uint8_t *p_blocks,
-		size_t p_block_size,
-		int p_width,
-		int p_height,
-		bool p_signed_rgtc,
-		std::vector<uint8_t> &r_rgba8,
-		bool *r_has_alpha) {
-	if (p_blocks == nullptr || p_width < 1 || p_height < 1) {
+bool decode_bc_level_to_rgba8(const BcDecodeRequest &p_req, std::vector<uint8_t> &r_rgba8, bool *r_has_alpha) {
+	if (p_req.blocks == nullptr || p_req.width < 1 || p_req.height < 1) {
 		return false;
 	}
-	const int bx_count = std::max(1, (p_width + 3) >> 2);
-	const int by_count = std::max(1, (p_height + 3) >> 2);
-	const int block_bytes = (p_godot_format == Image::FORMAT_DXT1 || p_godot_format == Image::FORMAT_RGTC_R) ? 8 : 16;
-	if (p_block_size < static_cast<size_t>(bx_count) * static_cast<size_t>(by_count) * static_cast<size_t>(block_bytes)) {
+	const int bx_count = std::max(1, (p_req.width + 3) >> 2);
+	const int by_count = std::max(1, (p_req.height + 3) >> 2);
+	const int block_bytes = (p_req.godot_format == Image::FORMAT_DXT1 || p_req.godot_format == Image::FORMAT_RGTC_R) ? 8 : 16;
+	if (p_req.block_size < static_cast<size_t>(bx_count) * static_cast<size_t>(by_count) * static_cast<size_t>(block_bytes)) {
 		return false;
 	}
 
-	r_rgba8.resize(static_cast<size_t>(p_width) * static_cast<size_t>(p_height) * 4u);
+	r_rgba8.resize(static_cast<size_t>(p_req.width) * static_cast<size_t>(p_req.height) * 4u);
 	bool any_alpha = false;
-	uint8_t tmp_blk[16];
 	uint8_t tile[64];
-
 	for (int by = 0; by < by_count; by++) {
 		for (int bx = 0; bx < bx_count; bx++) {
-			const uint8_t *src_blk = p_blocks + (static_cast<size_t>(by) * bx_count + bx) * block_bytes;
-			switch (static_cast<Image::Format>(p_godot_format)) {
-				case Image::FORMAT_DXT1:
-					decode_bc1_block(src_blk, tile);
-					break;
-				case Image::FORMAT_DXT3:
-					decode_bc2_block(src_blk, tile);
-					break;
-				case Image::FORMAT_DXT5:
-					decode_bc3_block(src_blk, tile);
-					break;
-				case Image::FORMAT_RGTC_R: {
-					std::memcpy(tmp_blk, src_blk, 8);
-					if (p_signed_rgtc) {
-						fix_signed_rgtc_inplace(tmp_blk, 8, p_godot_format);
-					}
-					uint8_t ch[16];
-					decode_bc4_block(tmp_blk, ch);
-					for (int i = 0; i < 16; i++) {
-						tile[i * 4 + 0] = ch[i];
-						tile[i * 4 + 1] = 0;
-						tile[i * 4 + 2] = 0;
-						tile[i * 4 + 3] = 255;
-					}
-					break;
-				}
-				case Image::FORMAT_RGTC_RG: {
-					std::memcpy(tmp_blk, src_blk, 16);
-					if (p_signed_rgtc) {
-						fix_signed_rgtc_inplace(tmp_blk, 16, p_godot_format);
-					}
-					uint8_t rch[16], gch[16];
-					decode_bc4_block(tmp_blk, rch);
-					decode_bc4_block(tmp_blk + 8, gch);
-					for (int i = 0; i < 16; i++) {
-						tile[i * 4 + 0] = rch[i];
-						tile[i * 4 + 1] = gch[i];
-						tile[i * 4 + 2] = 255;
-						tile[i * 4 + 3] = 255;
-					}
-					break;
-				}
-				case Image::FORMAT_BPTC_RGBA:
-					decode_bc7_block(src_blk, tile);
-					break;
-				default:
-					return false;
+			const uint8_t *src_blk = p_req.blocks + (static_cast<size_t>(by) * bx_count + bx) * block_bytes;
+			if (!decode_single_bc_block(p_req.godot_format, src_blk, p_req.signed_rgtc, tile)) {
+				return false;
 			}
-
-			for (int py = 0; py < 4; py++) {
-				const int y = by * 4 + py;
-				if (y >= p_height) {
-					continue;
-				}
-				for (int px = 0; px < 4; px++) {
-					const int x = bx * 4 + px;
-					if (x >= p_width) {
-						continue;
-					}
-					const int si = (py * 4 + px) * 4;
-					const size_t di = (static_cast<size_t>(y) * p_width + x) * 4u;
-					r_rgba8[di + 0] = tile[si + 0];
-					r_rgba8[di + 1] = tile[si + 1];
-					r_rgba8[di + 2] = tile[si + 2];
-					r_rgba8[di + 3] = tile[si + 3];
-					if (tile[si + 3] < 255) {
-						any_alpha = true;
-					}
-				}
-			}
+			blit_bc_tile_4x4(tile, bx, by, p_req, r_rgba8, any_alpha);
 		}
 	}
-
 	if (r_has_alpha != nullptr) {
 		*r_has_alpha = any_alpha;
 	}
 	return true;
 }
 
-void extract_gi_thumbnail(
-		int p_godot_format,
-		const uint8_t *p_chain,
-		size_t p_chain_size,
-		int p_width,
-		int p_height,
-		int p_mip_count,
-		int p_block_bytes,
-		int &r_thumb_w,
-		int &r_thumb_h,
-		PackedByteArray &r_thumb_rgba8) {
-	r_thumb_w = 0;
-	r_thumb_h = 0;
-	r_thumb_rgba8.clear();
-	if (p_godot_format == Image::FORMAT_BPTC_RGBF || p_godot_format == Image::FORMAT_BPTC_RGBFU) {
+void extract_gi_thumbnail(const GiThumbnailRequest &p_req, GiThumbnailOut &r_out) {
+	r_out = GiThumbnailOut();
+	if (p_req.chain == nullptr || p_req.width < 1 || p_req.height < 1 ||
+			p_req.godot_format == Image::FORMAT_BPTC_RGBF || p_req.godot_format == Image::FORMAT_BPTC_RGBFU) {
 		return;
 	}
 
 	int pick_level = 0;
-	for (int lvl = 0; lvl + 1 < p_mip_count; lvl++) {
-		const int nw = std::max(1, p_width >> (lvl + 1));
-		const int nh = std::max(1, p_height >> (lvl + 1));
+	for (int lvl = 0; lvl + 1 < p_req.mip_count; lvl++) {
+		const int nw = std::max(1, p_req.width >> (lvl + 1));
+		const int nh = std::max(1, p_req.height >> (lvl + 1));
 		if (std::min(nw, nh) >= GI_THUMBNAIL_SIZE) {
 			pick_level = lvl + 1;
 		} else {
@@ -423,22 +408,23 @@ void extract_gi_thumbnail(
 		}
 	}
 
-	const uint64_t off = dds_block_chain_bytes(p_width, p_height, 0, pick_level, p_block_bytes);
-	const int mw = std::max(1, p_width >> pick_level);
-	const int mh = std::max(1, p_height >> pick_level);
-	const uint64_t lvl_bytes = dds_block_level_bytes(mw, mh, p_block_bytes);
-	if (off + lvl_bytes > p_chain_size) {
+	const uint64_t off = dds_block_chain_bytes(p_req.width, p_req.height, 0, pick_level, p_req.block_bytes);
+	const int mw = std::max(1, p_req.width >> pick_level);
+	const int mh = std::max(1, p_req.height >> pick_level);
+	const uint64_t lvl_bytes = dds_block_level_bytes(mw, mh, p_req.block_bytes);
+	if (off + lvl_bytes > p_req.chain_size) {
 		return;
 	}
 
 	std::vector<uint8_t> decoded;
-	if (!decode_bc_level_to_rgba8(p_godot_format, p_chain + off, static_cast<size_t>(lvl_bytes), mw, mh, false, decoded)) {
+	const BcDecodeRequest dec_req{ p_req.godot_format, p_req.chain + off, static_cast<size_t>(lvl_bytes), mw, mh, p_req.signed_rgtc };
+	if (!decode_bc_level_to_rgba8(dec_req, decoded)) {
 		return;
 	}
 
-	r_thumb_w = std::min(mw, GI_THUMBNAIL_SIZE);
-	r_thumb_h = std::min(mh, GI_THUMBNAIL_SIZE);
-	downsample_rgba8_to_thumbnail(decoded.data(), mw, mh, r_thumb_w, r_thumb_h, r_thumb_rgba8);
+	r_out.width = std::min(mw, GI_THUMBNAIL_SIZE);
+	r_out.height = std::min(mh, GI_THUMBNAIL_SIZE);
+	downsample_rgba8_to_thumbnail(decoded.data(), mw, mh, r_out);
 }
 
 bool load_dds_mip_rgba8_from_file(
@@ -475,7 +461,8 @@ bool load_dds_mip_rgba8_from_file(
 	if (off + lvl_bytes > file_buf.size()) {
 		return false;
 	}
-	return decode_bc_level_to_rgba8(hdr.godot_format, file_buf.data() + off, static_cast<size_t>(lvl_bytes), r_width, r_height, hdr.signed_rgtc, r_rgba8);
+	const BcDecodeRequest dec_req{ hdr.godot_format, file_buf.data() + off, static_cast<size_t>(lvl_bytes), r_width, r_height, hdr.signed_rgtc };
+	return decode_bc_level_to_rgba8(dec_req, r_rgba8);
 }
 
 } // namespace GardenBaker

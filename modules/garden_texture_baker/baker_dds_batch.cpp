@@ -62,9 +62,7 @@ struct DdsBatchItem {
 	int block_bytes = 0;
 	int mip_count = 0;
 	bool rebuilt_linear_mips = false;
-	int thumb_w = 0;
-	int thumb_h = 0;
-	PackedByteArray thumb_rgba8;
+	GiThumbnailOut thumb;
 
 	std::vector<uint8_t> block_chain;
 	uint64_t mip0_bytes = 0;
@@ -74,6 +72,79 @@ struct DdsBatchItem {
 	PackedByteArray stex_bytes;
 };
 
+int compute_size_cap_skip(const ParsedDdsHeader &p_hdr, int p_max_dim) {
+	if (p_max_dim <= 0) {
+		return 0;
+	}
+	int skip = 0;
+	int w = p_hdr.orig_width;
+	int h = p_hdr.orig_height;
+	while (skip + 1 < p_hdr.stored_mips && std::max(w, h) > p_max_dim) {
+		w = std::max(1, w >> 1);
+		h = std::max(1, h >> 1);
+		skip++;
+	}
+	return skip;
+}
+
+bool load_and_slice_dds_chain(DdsBatchItem &r_item, bool &r_use_mips) {
+	std::vector<uint8_t> file_buf;
+	const uint8_t *raw_ptr = nullptr;
+	size_t raw_len = 0;
+	if (!r_item.inline_dds.is_empty()) {
+		raw_ptr = r_item.inline_dds.ptr();
+		raw_len = static_cast<size_t>(r_item.inline_dds.size());
+	} else {
+		if (!read_dds_file_bytes(r_item.dds_path, file_buf, r_item.error)) {
+			return false;
+		}
+		raw_ptr = file_buf.data();
+		raw_len = file_buf.size();
+	}
+
+	ParsedDdsHeader hdr;
+	if (!parse_dds_header(raw_ptr, raw_len, hdr)) {
+		r_item.error = "unsupported or invalid DDS header";
+		return false;
+	}
+
+	const int skip = compute_size_cap_skip(hdr, r_item.max_dim);
+	const int top_w = std::max(1, hdr.orig_width >> skip);
+	const int top_h = std::max(1, hdr.orig_height >> skip);
+	const int levels = hdr.stored_mips - skip;
+	if (top_w < 4 || top_h < 4 || (top_w & 3) != 0 || (top_h & 3) != 0) {
+		r_item.error = "unsupported non-4x4-aligned DDS dimensions";
+		return false;
+	}
+
+	const uint64_t start = static_cast<uint64_t>(hdr.data_offset) + dds_block_chain_bytes(hdr.orig_width, hdr.orig_height, 0, skip, hdr.block_bytes);
+	if (start >= raw_len) {
+		r_item.error = "DDS data offset past EOF";
+		return false;
+	}
+	const uint64_t avail = raw_len - start;
+	const uint64_t full_bytes = dds_block_chain_bytes(hdr.orig_width, hdr.orig_height, skip, levels, hdr.block_bytes);
+	const uint64_t mip0_bytes = dds_block_level_bytes(top_w, top_h, hdr.block_bytes);
+	r_use_mips = hdr.full_chain && levels > 1 && avail >= full_bytes;
+	const uint64_t needed = r_use_mips ? full_bytes : mip0_bytes;
+	if (avail < needed) {
+		r_item.error = "DDS block payload truncated";
+		return false;
+	}
+
+	r_item.width = top_w;
+	r_item.height = top_h;
+	r_item.godot_format = hdr.godot_format;
+	r_item.block_bytes = hdr.block_bytes;
+	r_item.mip_count = r_use_mips ? levels : 1;
+	r_item.mip0_bytes = mip0_bytes;
+	r_item.block_chain.assign(raw_ptr + start, raw_ptr + start + needed);
+	if (hdr.signed_rgtc) {
+		fix_signed_rgtc_inplace(r_item.block_chain.data(), r_item.block_chain.size(), hdr.godot_format);
+	}
+	return true;
+}
+
 void prepare_srgb_linear_mip_job(DdsBatchItem &r_item, BakeFormat p_bake_fmt) {
 	uint64_t total_rgba_bytes = 0;
 	for (int k = 0; k < r_item.mip_count; k++) {
@@ -81,7 +152,7 @@ void prepare_srgb_linear_mip_job(DdsBatchItem &r_item, BakeFormat p_bake_fmt) {
 		const int mh = std::max(1, r_item.height >> k);
 		total_rgba_bytes += static_cast<uint64_t>(mw) * static_cast<uint64_t>(mh) * 4ULL;
 	}
-	PackedByteArray rgba_chain;
+	Vector<uint8_t> rgba_chain;
 	if (rgba_chain.resize(static_cast<int64_t>(total_rgba_bytes)) != OK) {
 		return;
 	}
@@ -94,7 +165,8 @@ void prepare_srgb_linear_mip_job(DdsBatchItem &r_item, BakeFormat p_bake_fmt) {
 		const uint64_t lvl_blk = dds_block_level_bytes(mw, mh, r_item.block_bytes);
 		std::vector<uint8_t> lvl_rgba;
 		bool lvl_alpha = false;
-		if (!decode_bc_level_to_rgba8(r_item.godot_format, r_item.block_chain.data() + src_off, static_cast<size_t>(lvl_blk), mw, mh, false, lvl_rgba, &lvl_alpha)) {
+		const BcDecodeRequest dec_req{ r_item.godot_format, r_item.block_chain.data() + src_off, static_cast<size_t>(lvl_blk), mw, mh, false };
+		if (!decode_bc_level_to_rgba8(dec_req, lvl_rgba, &lvl_alpha)) {
 			return;
 		}
 		if (r_item.godot_format == Image::FORMAT_DXT1 && lvl_alpha) {
@@ -112,116 +184,60 @@ void prepare_srgb_linear_mip_job(DdsBatchItem &r_item, BakeFormat p_bake_fmt) {
 	r_item.baker_job.linear_mips.format = p_bake_fmt;
 }
 
+bool setup_partial_mip_rebuild(DdsBatchItem &r_item, BakeFormat p_bake_fmt) {
+	std::vector<uint8_t> mip0_rgba;
+	bool has_alpha = false;
+	const BcDecodeRequest dec_req{ r_item.godot_format, r_item.block_chain.data(), static_cast<size_t>(r_item.mip0_bytes), r_item.width, r_item.height, false };
+	if (!decode_bc_level_to_rgba8(dec_req, mip0_rgba, &has_alpha)) {
+		r_item.error = "failed to decode partial DDS mip 0";
+		return false;
+	}
+	if (r_item.godot_format == Image::FORMAT_DXT1 && has_alpha) {
+		r_item.godot_format = Image::FORMAT_DXT5;
+		r_item.block_bytes = 16;
+		p_bake_fmt = FORMAT_BC3;
+	}
+	Vector<uint8_t> src_buf;
+	if (src_buf.resize(static_cast<int64_t>(mip0_rgba.size())) != OK) {
+		r_item.error = "out of memory decoding partial DDS mip 0";
+		return false;
+	}
+	std::memcpy(src_buf.ptrw(), mip0_rgba.data(), mip0_rgba.size());
+	r_item.is_partial_rebuild = true;
+	r_item.baker_job.kind = JOB_PACK_TEXTURE;
+	r_item.baker_job.pack.out_width = r_item.width;
+	r_item.baker_job.pack.out_height = r_item.height;
+	r_item.baker_job.pack.format = p_bake_fmt;
+	r_item.baker_job.pack.mip_flags = r_item.srgb ? MIP_FLAG_SRGB : MIP_FLAG_NONE;
+	r_item.baker_job.pack.channel_sources.push_back(src_buf);
+	for (int c = 0; c < 4; c++) {
+		r_item.baker_job.pack.channels[c] = { 0, r_item.width, r_item.height, SRC_FMT_RGBA8, c, 0 };
+	}
+	return true;
+}
+
 void prepare_single_dds_item(DdsBatchItem &r_item) {
-	std::vector<uint8_t> file_buf;
-	const uint8_t *raw_ptr = nullptr;
-	size_t raw_len = 0;
-
-	if (!r_item.inline_dds.is_empty()) {
-		raw_ptr = r_item.inline_dds.ptr();
-		raw_len = static_cast<size_t>(r_item.inline_dds.size());
-	} else {
-		if (!read_dds_file_bytes(r_item.dds_path, file_buf, r_item.error)) {
-			return;
-		}
-		raw_ptr = file_buf.data();
-		raw_len = file_buf.size();
-	}
-
-	ParsedDdsHeader hdr;
-	if (!parse_dds_header(raw_ptr, raw_len, hdr)) {
-		r_item.error = "unsupported or invalid DDS header";
+	bool use_mips = false;
+	if (!load_and_slice_dds_chain(r_item, use_mips)) {
 		return;
 	}
-
-	int skip = 0;
-	if (r_item.max_dim > 0) {
-		int w = hdr.orig_width;
-		int h = hdr.orig_height;
-		while (skip + 1 < hdr.stored_mips && std::max(w, h) > r_item.max_dim) {
-			w = std::max(1, w >> 1);
-			h = std::max(1, h >> 1);
-			skip++;
-		}
-	}
-
-	const int top_w = std::max(1, hdr.orig_width >> skip);
-	const int top_h = std::max(1, hdr.orig_height >> skip);
-	const int levels = hdr.stored_mips - skip;
-	if (top_w < 4 || top_h < 4 || (top_w & 3) != 0 || (top_h & 3) != 0) {
-		r_item.error = "unsupported non-4x4-aligned DDS dimensions";
-		return;
-	}
-
-	const uint64_t start = static_cast<uint64_t>(hdr.data_offset) + dds_block_chain_bytes(hdr.orig_width, hdr.orig_height, 0, skip, hdr.block_bytes);
-	if (start >= raw_len) {
-		r_item.error = "DDS data offset past EOF";
-		return;
-	}
-	const uint64_t avail = raw_len - start;
-	const uint64_t full_bytes = dds_block_chain_bytes(hdr.orig_width, hdr.orig_height, skip, levels, hdr.block_bytes);
-	const uint64_t mip0_bytes = dds_block_level_bytes(top_w, top_h, hdr.block_bytes);
-	const bool use_mips = hdr.full_chain && levels > 1 && avail >= full_bytes;
-	const uint64_t needed = use_mips ? full_bytes : mip0_bytes;
-	if (avail < needed) {
-		r_item.error = "DDS block payload truncated";
-		return;
-	}
-
-	r_item.width = top_w;
-	r_item.height = top_h;
-	r_item.godot_format = hdr.godot_format;
-	r_item.block_bytes = hdr.block_bytes;
-	r_item.mip_count = use_mips ? levels : 1;
-	r_item.mip0_bytes = mip0_bytes;
-	r_item.block_chain.assign(raw_ptr + start, raw_ptr + start + needed);
-	if (hdr.signed_rgtc) {
-		fix_signed_rgtc_inplace(r_item.block_chain.data(), r_item.block_chain.size(), hdr.godot_format);
-	}
-
 	BakeFormat bake_fmt = FORMAT_BC7;
 	const bool can_bake = bake_format_for_godot(r_item.godot_format, bake_fmt);
-
 	if (!use_mips) {
 		if (!can_bake) {
 			r_item.error = "partial DDS mip chain requires fallback rebuild";
 			return;
 		}
-		std::vector<uint8_t> mip0_rgba;
-		bool has_alpha = false;
-		if (!decode_bc_level_to_rgba8(r_item.godot_format, r_item.block_chain.data(), static_cast<size_t>(mip0_bytes), top_w, top_h, false, mip0_rgba, &has_alpha)) {
-			r_item.error = "failed to decode partial DDS mip 0";
-			return;
-		}
-		if (r_item.godot_format == Image::FORMAT_DXT1 && has_alpha) {
-			r_item.godot_format = Image::FORMAT_DXT5;
-			r_item.block_bytes = 16;
-			bake_fmt = FORMAT_BC3;
-		}
-		r_item.is_partial_rebuild = true;
-		r_item.baker_job.kind = JOB_PACK_TEXTURE;
-		r_item.baker_job.pack.out_width = top_w;
-		r_item.baker_job.pack.out_height = top_h;
-		r_item.baker_job.pack.format = bake_fmt;
-		r_item.baker_job.pack.mip_flags = r_item.srgb ? MIP_FLAG_SRGB : MIP_FLAG_NONE;
-		PackedByteArray src_buf;
-		src_buf.resize(static_cast<int64_t>(mip0_rgba.size()));
-		std::memcpy(src_buf.ptrw(), mip0_rgba.data(), mip0_rgba.size());
-		r_item.baker_job.pack.channel_sources.push_back(src_buf);
-		for (int c = 0; c < 4; c++) {
-			r_item.baker_job.pack.channels[c] = { 0, top_w, top_h, SRC_FMT_RGBA8, c, 0 };
-		}
-		r_item.ok = true;
+		r_item.ok = setup_partial_mip_rebuild(r_item, bake_fmt);
 		return;
 	}
-
-	if (r_item.srgb && can_bake && (top_w >= 2 || top_h >= 2)) {
+	if (r_item.srgb && can_bake && (r_item.width >= 2 || r_item.height >= 2)) {
 		prepare_srgb_linear_mip_job(r_item, bake_fmt);
 	}
 	r_item.ok = true;
 }
 
-void finalize_single_dds_item(DdsBatchItem &r_item, const Vector<BakeJobResult> &p_bake_results, GpakWriter *p_writer) {
+void pack_single_dds_item(DdsBatchItem &r_item, const Vector<BakeJobResult> &p_bake_results) {
 	if (!r_item.ok) {
 		return;
 	}
@@ -247,54 +263,42 @@ void finalize_single_dds_item(DdsBatchItem &r_item, const Vector<BakeJobResult> 
 	}
 
 	if (r_item.need_thumbnail) {
-		extract_gi_thumbnail(
-				r_item.godot_format,
-				r_item.block_chain.data(),
-				r_item.block_chain.size(),
-				r_item.width,
-				r_item.height,
-				r_item.mip_count,
-				r_item.block_bytes,
-				r_item.thumb_w,
-				r_item.thumb_h,
-				r_item.thumb_rgba8);
-	}
-
-	std::vector<uint8_t> stex_buf;
-	const Error pack_err = gpak_pack_stex_v2(
+		// Signed RGTC endpoints were already normalized to unsigned in load_and_slice_dds_chain.
+		const GiThumbnailRequest treq{
 			r_item.godot_format,
+			r_item.block_chain.data(),
+			r_item.block_chain.size(),
 			r_item.width,
 			r_item.height,
-			r_item.block_chain.data(),
-			static_cast<uint64_t>(r_item.block_chain.size()),
-			r_item.streaming_min,
-			r_item.streaming_max,
-			r_item.zstd_level,
-			stex_buf);
-	if (pack_err != OK) {
+			r_item.mip_count,
+			r_item.block_bytes,
+			false,
+		};
+		extract_gi_thumbnail(treq, r_item.thumb);
+	}
+
+	const GpakStexPackRequest preq{
+		r_item.godot_format,
+		r_item.width,
+		r_item.height,
+		r_item.block_chain.data(),
+		static_cast<uint64_t>(r_item.block_chain.size()),
+		r_item.streaming_min,
+		r_item.streaming_max,
+		r_item.zstd_level,
+	};
+	std::vector<uint8_t> stex_buf;
+	if (gpak_pack_stex_v2(preq, stex_buf) != OK) {
 		r_item.ok = false;
 		r_item.error = "GSTF v2 packing failed";
 		return;
 	}
-
-	PackedByteArray stex_pba;
-	if (stex_pba.resize(static_cast<int64_t>(stex_buf.size())) != OK) {
+	if (r_item.stex_bytes.resize(static_cast<int64_t>(stex_buf.size())) != OK) {
 		r_item.ok = false;
 		r_item.error = "out of memory allocating STEX buffer";
 		return;
 	}
-	std::memcpy(stex_pba.ptrw(), stex_buf.data(), stex_buf.size());
-
-	if (p_writer != nullptr && !r_item.virtual_path.is_empty()) {
-		const Error add_err = p_writer->add_bytes(r_item.virtual_path, stex_pba, GpakWriter::COMPRESSION_RAW);
-		if (add_err != OK) {
-			r_item.ok = false;
-			r_item.error = vformat("gpak add_bytes failed (%d)", static_cast<int>(add_err));
-			return;
-		}
-	} else {
-		r_item.stex_bytes = stex_pba;
-	}
+	std::memcpy(r_item.stex_bytes.ptrw(), stex_buf.data(), stex_buf.size());
 }
 
 struct PrepContext {
@@ -305,15 +309,14 @@ void prep_item_cb(void *p_ud, uint32_t p_idx) {
 	prepare_single_dds_item(static_cast<PrepContext *>(p_ud)->items[p_idx]);
 }
 
-struct FinalizeContext {
+struct PackContext {
 	DdsBatchItem *items = nullptr;
 	const Vector<BakeJobResult> *results = nullptr;
-	GpakWriter *writer = nullptr;
 };
 
-void finalize_item_cb(void *p_ud, uint32_t p_idx) {
-	FinalizeContext *ctx = static_cast<FinalizeContext *>(p_ud);
-	finalize_single_dds_item(ctx->items[p_idx], *ctx->results, ctx->writer);
+void pack_item_cb(void *p_ud, uint32_t p_idx) {
+	PackContext *ctx = static_cast<PackContext *>(p_ud);
+	pack_single_dds_item(ctx->items[p_idx], *ctx->results);
 }
 
 bool can_use_worker_pool(int p_count) {
@@ -386,21 +389,29 @@ Array execute_dds_stex_batch(
 		p_backend->execute_batch(bake_jobs, bake_results);
 	}
 
-	GpakWriter *writer_ptr = p_writer.is_valid() ? p_writer.ptr() : nullptr;
 	if (can_use_worker_pool(count)) {
-		FinalizeContext fin_ctx{ items.data(), &bake_results, writer_ptr };
+		PackContext pack_ctx{ items.data(), &bake_results };
 		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&finalize_item_cb, &fin_ctx, count, -1, true, "GardenDdsStexPack");
+		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&pack_item_cb, &pack_ctx, count, -1, true, "GardenDdsStexPack");
 		wtp->wait_for_group_task_completion(gid);
 	} else {
 		for (int i = 0; i < count; i++) {
-			finalize_single_dds_item(items[static_cast<size_t>(i)], bake_results, writer_ptr);
+			pack_single_dds_item(items[static_cast<size_t>(i)], bake_results);
 		}
 	}
 
+	GpakWriter *writer_ptr = p_writer.is_valid() ? p_writer.ptr() : nullptr;
 	out.resize(count);
 	for (int i = 0; i < count; i++) {
-		const DdsBatchItem &it = items[static_cast<size_t>(i)];
+		DdsBatchItem &it = items[static_cast<size_t>(i)];
+		if (it.ok && writer_ptr != nullptr && !it.virtual_path.is_empty()) {
+			const Error add_err = writer_ptr->add_bytes(it.virtual_path, it.stex_bytes, GpakWriter::COMPRESSION_RAW);
+			if (add_err != OK) {
+				it.ok = false;
+				it.error = vformat("gpak add_bytes failed (%d)", static_cast<int>(add_err));
+			}
+			it.stex_bytes.clear();
+		}
 		Dictionary d;
 		d["ok"] = it.ok;
 		d["error"] = it.error;
@@ -408,9 +419,9 @@ Array execute_dds_stex_batch(
 		d["height"] = it.height;
 		d["godot_format"] = it.godot_format;
 		d["rebuilt_linear_mips"] = it.rebuilt_linear_mips;
-		d["thumb_width"] = it.thumb_w;
-		d["thumb_height"] = it.thumb_h;
-		d["thumb_rgba8"] = it.thumb_rgba8;
+		d["thumb_width"] = it.thumb.width;
+		d["thumb_height"] = it.thumb.height;
+		d["thumb_rgba8"] = it.thumb.rgba8;
 		if (writer_ptr == nullptr) {
 			d["stex_bytes"] = it.stex_bytes;
 		}

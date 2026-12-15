@@ -31,25 +31,26 @@
 #pragma once
 
 #include "core/error/error_list.h"
-#include "core/templates/vector.h"
 
 #include <cstdint>
 #include <vector>
 
-static constexpr uint32_t GPAK_GSTF_VERSION_V2 = 2u;
-static constexpr uint32_t GPAK_GSTF_FLAG_ZSTD_MIPS = 1u;
-static constexpr uint32_t GPAK_GSTF_MIP_COMPRESSED_BIT = 0x80000000u;
-static constexpr uint32_t GPAK_GSTF_MAX_MIPMAPS = 16u;
+struct GpakStexPackRequest {
+	int godot_format = 0;
+	int width = 0;
+	int height = 0;
+	const uint8_t *raw_data = nullptr;
+	uint64_t raw_size = 0;
+	uint32_t streaming_min = 0;
+	uint32_t streaming_max = 0;
+	int zstd_level = 3;
+};
 
-bool gpak_try_stex_level_sizes(int p_godot_format, int p_width, int p_height, uint64_t p_data_size, Vector<uint32_t> &r_sizes);
-
-Error gpak_pack_stex_v2(
+bool gpak_try_stex_level_sizes(
 		int p_godot_format,
 		int p_width,
 		int p_height,
-		const uint8_t *p_raw_data,
-		uint64_t p_raw_size,
-		uint32_t p_streaming_min,
-		uint32_t p_streaming_max,
-		int p_zstd_level,
-		std::vector<uint8_t> &r_out);
+		uint64_t p_data_length,
+		std::vector<uint32_t> &r_level_sizes);
+
+Error gpak_pack_stex_v2(const GpakStexPackRequest &p_req, std::vector<uint8_t> &r_out);

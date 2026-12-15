@@ -50,11 +50,10 @@
 			<param index="2" name="width" type="int" />
 			<param index="3" name="height" type="int" />
 			<param index="4" name="raw_mip_chain" type="PackedByteArray" />
-			<param index="5" name="streaming_min" type="int" default="0" />
-			<param index="6" name="streaming_max" type="int" default="0" />
-			<param index="7" name="zstd_level" type="int" default="3" />
+			<param index="5" name="streaming_bounds" type="Vector2i" default="Vector2i(0, 0)" />
+			<param index="6" name="zstd_level" type="int" default="3" />
 			<description>
-				Packs a block-compressed or R16 mip chain into GSTF v2 format with per-mip Zstd compression in C++ and writes it directly into the archive under [param virtual_path] using raw storage to avoid double compression.
+				Packs a block-compressed or R16 mip chain into GSTF v2 format with per-mip Zstd compression in C++ and writes it directly into the archive under [param virtual_path] using raw storage to avoid double compression. [param streaming_bounds] encodes optional [code](streaming_min, streaming_max)[/code] mip bounds.
 			</description>
 		</method>
 		<method name="add_tombstone">
@@ -129,11 +128,10 @@
 			<param index="1" name="width" type="int" />
 			<param index="2" name="height" type="int" />
 			<param index="3" name="raw_mip_chain" type="PackedByteArray" />
-			<param index="4" name="streaming_min" type="int" default="0" />
-			<param index="5" name="streaming_max" type="int" default="0" />
-			<param index="6" name="zstd_level" type="int" default="3" />
+			<param index="4" name="streaming_bounds" type="Vector2i" default="Vector2i(0, 0)" />
+			<param index="5" name="zstd_level" type="int" default="3" />
 			<description>
-				Encodes a complete block-compressed or R16 mip chain into GSTF v2 bytes with per-mip Zstd compression. Returns an empty array if the dimensions, format, or mip chain size are invalid.
+				Encodes a complete block-compressed or R16 mip chain into GSTF v2 bytes with per-mip Zstd compression. [param streaming_bounds] encodes optional [code](streaming_min, streaming_max)[/code] mip bounds. Returns an empty array if the dimensions, format, or mip chain size are invalid.
 			</description>
 		</method>
 		<method name="serialize_resource_bytes" qualifiers="const">
