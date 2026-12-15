@@ -1774,7 +1774,7 @@ private:
 	void _wait_for_transfer_worker(TransferWorker *p_transfer_worker);
 	void _flush_barriers_for_transfer_worker(TransferWorker *p_transfer_worker);
 	void _check_transfer_worker_operation(uint32_t p_transfer_worker_index, uint64_t p_transfer_worker_operation);
-	void _compute_list_bind_dirty_sets(bool p_allow_batching);
+	bool _compute_list_bind_dirty_sets(bool p_allow_batching);
 	void _invalidate_cached_uniform_set(RID p_id);
 	void _check_transfer_worker_buffer(Buffer *p_buffer);
 	void _check_transfer_worker_texture(Texture *p_texture);

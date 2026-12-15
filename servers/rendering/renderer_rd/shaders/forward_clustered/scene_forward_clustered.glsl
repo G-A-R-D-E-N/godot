@@ -2064,7 +2064,7 @@ void fragment_shader(in SceneData scene_data) {
 	const bool unified_lookup = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_UNIFIED_LOOKUP);
 	const bool horizon_geometric = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_HORIZON_GEOMETRIC);
 	const vec3 horizon_normal = horizon_geometric ? geo_normal : normal;
-#ifdef INDIRECT_SPECULAR_WEIGHT_USED
+#if defined(INDIRECT_SPECULAR_WEIGHT_USED) && !defined(DIFFUSE_TOON)
 	bool has_ind_spec = any(greaterThan(indirect_specular_weight, vec3(0.0))) || decal_coverage > 0.0;
 #ifdef INDIRECT_COAT_USED
 	has_ind_spec = has_ind_spec || any(greaterThan(indirect_coat_weight, vec3(0.0)));
@@ -2170,7 +2170,7 @@ void fragment_shader(in SceneData scene_data) {
 	bool has_coat = clearcoat > 0.0;
 #endif
 	vec3 cc_specular_light = vec3(0.0);
-	vec3 cc_ref_vec = vec3(0.0);
+	vec3 cc_ref_vec = vec3(0.0, 1.0, 0.0);
 	float coat_match_fill = 1.0;
 	float coat_match_ssr = 1.0;
 	if (subgroupBroadcastFirst(subgroupOr(uint(has_coat))) != 0u) {

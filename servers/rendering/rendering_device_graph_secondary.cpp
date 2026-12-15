@@ -84,17 +84,23 @@ void RenderingDeviceGraph::begin_frame(uint32_t p_frame) {
 }
 
 void RenderingDeviceGraph::_run_secondary_command_buffer_task_static(void *p_userdata) {
-	const SecondaryCommandBuffer *sec = static_cast<const SecondaryCommandBuffer *>(p_userdata);
+	SecondaryCommandBuffer *sec = static_cast<SecondaryCommandBuffer *>(p_userdata);
 	sec->graph->_run_secondary_command_buffer_task(sec);
 }
 
-void RenderingDeviceGraph::_run_secondary_command_buffer_task(const SecondaryCommandBuffer *p_secondary) {
-	driver->command_pool_reset(p_secondary->command_pool);
-	driver->command_buffer_begin_secondary(p_secondary->command_buffer, p_secondary->render_pass, 0, p_secondary->framebuffer);
+void RenderingDeviceGraph::_run_secondary_command_buffer_task(SecondaryCommandBuffer *p_secondary) {
+	p_secondary->recorded = false;
+	if (!driver->command_pool_reset(p_secondary->command_pool)) {
+		return;
+	}
+	if (!driver->command_buffer_begin_secondary(p_secondary->command_buffer, p_secondary->render_pass, 0, p_secondary->framebuffer)) {
+		return;
+	}
 	const uint8_t *data = p_secondary->raw_instruction_data != nullptr ? p_secondary->raw_instruction_data : p_secondary->instruction_data.ptr();
 	uint32_t size = p_secondary->raw_instruction_data != nullptr ? p_secondary->raw_instruction_data_size : p_secondary->instruction_data.size();
 	_run_draw_list_command(p_secondary->command_buffer, data, size);
 	driver->command_buffer_end(p_secondary->command_buffer);
+	p_secondary->recorded = true;
 }
 
 void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count) {

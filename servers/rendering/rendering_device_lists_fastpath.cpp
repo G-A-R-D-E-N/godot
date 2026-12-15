@@ -51,10 +51,24 @@ bool RenderingDevice::draw_list_try_bind_uniform_set(DrawListID p_list, RID p_un
 	draw_list.state.sets[p_index].uniform_set = p_uniform_set;
 	draw_list.state.sets[p_index].uniform_set_ptr = uniform_set;
 	draw_list.state.dirty_sets_mask |= (1u << p_index);
+#ifdef DEBUG_ENABLED
+	{
+		uint32_t attachable_count = uniform_set->attachable_textures.size();
+		const UniformSet::AttachableTexture *attachable_ptr = uniform_set->attachable_textures.ptr();
+		uint32_t bound_count = draw_list_bound_textures.size();
+		const RID *bound_ptr = draw_list_bound_textures.ptr();
+		for (uint32_t i = 0; i < attachable_count; i++) {
+			for (uint32_t j = 0; j < bound_count; j++) {
+				ERR_FAIL_COND_V_MSG(attachable_ptr[i].texture == bound_ptr[j], false,
+						"Attempted to use the same texture in framebuffer attachment and a uniform (set: " + itos(p_index) + ", binding: " + itos(attachable_ptr[i].bind) + "), this is not allowed.");
+			}
+		}
+	}
+#endif
 	return true;
 }
 
-void RenderingDevice::_compute_list_bind_dirty_sets(bool p_allow_batching) {
+bool RenderingDevice::_compute_list_bind_dirty_sets(bool p_allow_batching) {
 	RDD::UniformSetID valid_descriptor_ids[MAX_UNIFORM_SETS];
 	uint32_t valid_set_count = 0;
 	uint32_t first_set_index = 0;
@@ -65,12 +79,20 @@ void RenderingDevice::_compute_list_bind_dirty_sets(bool p_allow_batching) {
 		if (compute_list.state.sets[i].pipeline_expected_format == 0) {
 			continue;
 		}
-		if (!compute_list.state.sets[i].bound && !found_first_set) {
-			first_set_index = i;
-			found_first_set = true;
+		if (!compute_list.state.sets[i].bound) {
+			ERR_FAIL_NULL_V(compute_list.state.sets[i].uniform_set_ptr, false);
+			if (!found_first_set) {
+				first_set_index = i;
+				found_first_set = true;
+			}
 		}
-		if (!driver_honors_pipeline_barriers) {
-			draw_graph.add_compute_list_uniform_set_prepare_for_use(compute_list.state.pipeline_shader_driver_id, compute_list.state.sets[i].uniform_set_driver_id, i);
+	}
+
+	if (!driver_honors_pipeline_barriers) {
+		for (uint32_t i = 0; i < compute_list.state.set_count; i++) {
+			if (compute_list.state.sets[i].pipeline_expected_format != 0) {
+				draw_graph.add_compute_list_uniform_set_prepare_for_use(compute_list.state.pipeline_shader_driver_id, compute_list.state.sets[i].uniform_set_driver_id, i);
+			}
 		}
 	}
 
@@ -79,7 +101,6 @@ void RenderingDevice::_compute_list_bind_dirty_sets(bool p_allow_batching) {
 			continue;
 		}
 		UniformSet *uniform_set = compute_list.state.sets[i].uniform_set_ptr;
-		ERR_FAIL_NULL(uniform_set);
 		if (p_allow_batching) {
 			if (valid_set_count > 0 && i - last_set_index > 1) {
 				draw_graph.add_compute_list_bind_uniform_sets(compute_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(valid_descriptor_ids, valid_set_count), first_set_index, valid_set_count);
@@ -105,6 +126,7 @@ void RenderingDevice::_compute_list_bind_dirty_sets(bool p_allow_batching) {
 	if (valid_set_count > 0) {
 		draw_graph.add_compute_list_bind_uniform_sets(compute_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(valid_descriptor_ids, valid_set_count), first_set_index, valid_set_count);
 	}
+	return true;
 }
 
 void RenderingDevice::_invalidate_cached_uniform_set(RID p_id) {

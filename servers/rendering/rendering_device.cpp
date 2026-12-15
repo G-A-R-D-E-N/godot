@@ -7294,7 +7294,9 @@ void RenderingDevice::compute_list_dispatch(ComputeListID p_list, uint32_t p_x_g
 		}
 	}
 #endif
-	_compute_list_bind_dirty_sets(descriptor_set_batching);
+	if (!_compute_list_bind_dirty_sets(descriptor_set_batching)) {
+		return;
+	}
 	draw_graph.add_compute_list_dispatch(p_x_groups, p_y_groups, p_z_groups);
 	compute_list.state.dispatch_count++;
 }
@@ -7370,7 +7372,9 @@ void RenderingDevice::compute_list_dispatch_indirect(ComputeListID p_list, RID p
 		}
 	}
 #endif
-	_compute_list_bind_dirty_sets(true);
+	if (!_compute_list_bind_dirty_sets(true)) {
+		return;
+	}
 	draw_graph.add_compute_list_dispatch_indirect(buffer->driver_id, p_offset);
 	compute_list.state.dispatch_count++;
 
@@ -9023,7 +9027,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	driver_honors_pipeline_barriers = driver->api_trait_get(RDD::API_TRAIT_HONORS_PIPELINE_BARRIERS);
 	driver_max_bound_uniform_sets = uint32_t(driver->limit_get(LIMIT_MAX_BOUND_UNIFORM_SETS));
 	driver_shader_change_invalidation = driver->api_trait_get(RDD::API_TRAIT_SHADER_CHANGE_INVALIDATION);
-	uint32_t secondary_count = (driver_honors_pipeline_barriers && !driver->api_trait_get(RDD::API_TRAIT_BUFFERS_REQUIRE_TRANSITIONS)) ? 8 : SECONDARY_COMMAND_BUFFERS_PER_FRAME;
+	uint32_t secondary_count = (driver_honors_pipeline_barriers && !driver->api_trait_get(RDD::API_TRAIT_BUFFERS_REQUIRE_TRANSITIONS) && driver->get_api_name() == "Vulkan") ? 8 : SECONDARY_COMMAND_BUFFERS_PER_FRAME;
 	draw_graph.initialize(driver, &_render_pass_create_from_graph, frames.size(), main_queue_family, secondary_count);
 	draw_graph.begin();
 

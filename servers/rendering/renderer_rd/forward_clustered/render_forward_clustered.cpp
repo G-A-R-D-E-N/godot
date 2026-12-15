@@ -144,6 +144,9 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 	}
 
 	if (cluster_builder) {
+		if (RenderForwardClustered::get_singleton() && RenderForwardClustered::get_singleton()->current_cluster_builder == cluster_builder) {
+			RenderForwardClustered::get_singleton()->current_cluster_builder = nullptr;
+		}
 		memdelete(cluster_builder);
 		cluster_builder = nullptr;
 	}
@@ -956,7 +959,7 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 	if ((scene_state.ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO) && rd.is_valid() && rd->has_texture(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL)) {
 		scene_state.ubo.ss_effects_flags |= SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS;
 	}
-	if (current_cluster_builder != nullptr) {
+	if (rd.is_valid() && current_cluster_builder != nullptr) {
 		scene_state.ubo.ss_effects_flags |= current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_OMNI_LIGHT) != 0 ? SCREEN_SPACE_EFFECTS_FLAGS_HAS_OMNI_LIGHTS : 0;
 		scene_state.ubo.ss_effects_flags |= current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_SPOT_LIGHT) != 0 ? SCREEN_SPACE_EFFECTS_FLAGS_HAS_SPOT_LIGHTS : 0;
 		scene_state.ubo.ss_effects_flags |= current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_DECAL) != 0 ? SCREEN_SPACE_EFFECTS_FLAGS_HAS_DECALS : 0;
