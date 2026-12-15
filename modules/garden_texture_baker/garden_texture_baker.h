@@ -34,6 +34,7 @@
 #include "baker_gpu_backend.h"
 #include "baker_types.h"
 
+#include "core/io/gpak_writer.h"
 #include "core/object/object.h"
 #include "core/os/condition_variable.h"
 #include "core/os/mutex.h"
@@ -137,6 +138,9 @@ public:
 
 	Error submit_batch(int64_t p_batch_id);
 	Array wait_batch(int64_t p_batch_id);
+
+	Array bake_dds_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array detect_hex_lattice_batch(const Array &p_specs);
 };
 
 VARIANT_ENUM_CAST(GardenTextureBaker::Backend);

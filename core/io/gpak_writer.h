@@ -142,6 +142,25 @@ public:
 			CompressionMode p_mode = COMPRESSION_ZSTD,
 			uint32_t p_saver_flags = 0);
 
+	PackedByteArray serialize_resource_bytes(const String &p_virtual_path,
+			const Ref<Resource> &p_resource,
+			uint32_t p_saver_flags = 0) const;
+
+	Error add_stex_v2(const String &p_virtual_path,
+			int p_godot_format,
+			int p_width,
+			int p_height,
+			const PackedByteArray &p_raw_mip_chain,
+			const Vector2i &p_streaming_bounds = Vector2i(),
+			int p_zstd_level = 3);
+
+	static PackedByteArray pack_stex_v2(int p_godot_format,
+			int p_width,
+			int p_height,
+			const PackedByteArray &p_raw_mip_chain,
+			const Vector2i &p_streaming_bounds = Vector2i(),
+			int p_zstd_level = 3);
+
 	Error add_tombstone(const String &p_virtual_path);
 
 	Error flush_chunk();

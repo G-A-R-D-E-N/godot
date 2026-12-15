@@ -34,6 +34,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/gpak_resource_saver.h"
+#include "core/io/gpak_stex_packer.h"
 #include "core/io/gpak_writer_toc.h"
 #include "core/io/resource_saver.h"
 #include "core/object/class_db.h"
@@ -43,6 +44,7 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -159,6 +161,18 @@ void GpakWriter::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_bytes", "virtual_path", "data", "mode"), &GpakWriter::add_bytes, DEFVAL(COMPRESSION_ZSTD));
 	ClassDB::bind_method(D_METHOD("add_file", "virtual_path", "source_file_path", "mode"), &GpakWriter::add_file, DEFVAL(COMPRESSION_ZSTD));
 	ClassDB::bind_method(D_METHOD("add_resource", "virtual_path", "resource", "mode", "saver_flags"), &GpakWriter::add_resource, DEFVAL(COMPRESSION_ZSTD), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("serialize_resource_bytes", "virtual_path", "resource", "saver_flags"), &GpakWriter::serialize_resource_bytes, DEFVAL(0));
+	ClassDB::bind_method(
+			D_METHOD("add_stex_v2", "virtual_path", "godot_format", "width", "height", "raw_mip_chain", "streaming_bounds", "zstd_level"),
+			&GpakWriter::add_stex_v2,
+			DEFVAL(Vector2i()),
+			DEFVAL(3));
+	ClassDB::bind_static_method(
+			"GpakWriter",
+			D_METHOD("pack_stex_v2", "godot_format", "width", "height", "raw_mip_chain", "streaming_bounds", "zstd_level"),
+			&GpakWriter::pack_stex_v2,
+			DEFVAL(Vector2i()),
+			DEFVAL(3));
 	ClassDB::bind_method(D_METHOD("add_tombstone", "virtual_path"), &GpakWriter::add_tombstone);
 	ClassDB::bind_method(D_METHOD("flush_chunk"), &GpakWriter::flush_chunk);
 	ClassDB::bind_method(D_METHOD("finish"), &GpakWriter::finish);
@@ -578,6 +592,60 @@ Error GpakWriter::add_resource(const String &p_virtual_path, const Ref<Resource>
 	}
 
 	return _add_raw_bytes(p_virtual_path, serialized.data(), static_cast<uint64_t>(serialized.size()), p_mode, true, expected_session);
+}
+
+PackedByteArray GpakWriter::serialize_resource_bytes(const String &p_virtual_path, const Ref<Resource> &p_resource, uint32_t p_saver_flags) const {
+	if (p_resource.is_null() || (p_saver_flags & GPAK_UNSUPPORTED_SAVER_FLAGS) != 0) {
+		return PackedByteArray();
+	}
+	const String ext = p_virtual_path.get_extension().to_lower();
+	const CharString path_utf8 = p_virtual_path.utf8();
+	if (ext == "tres" || ext == "tscn" || !gpak_validate_virtual_path_utf8(reinterpret_cast<const uint8_t *>(path_utf8.get_data()), static_cast<size_t>(path_utf8.length()))) {
+		return PackedByteArray();
+	}
+	String prefix_snapshot;
+	{
+		MutexLock lock(mutex);
+		if (!opened || sticky_error != OK) {
+			return PackedByteArray();
+		}
+		prefix_snapshot = mount_prefix;
+	}
+	std::vector<uint8_t> serialized;
+	if (gpak_serialize_resource_binary_to_memory(_normalize_effective_resource_path(prefix_snapshot, p_virtual_path), p_resource, p_saver_flags, serialized) != OK || serialized.empty()) {
+		return PackedByteArray();
+	}
+	PackedByteArray out;
+	if (out.resize(static_cast<int64_t>(serialized.size())) != OK) {
+		return PackedByteArray();
+	}
+	std::memcpy(out.ptrw(), serialized.data(), serialized.size());
+	return out;
+}
+
+PackedByteArray GpakWriter::pack_stex_v2(int p_godot_format, int p_width, int p_height, const PackedByteArray &p_raw_mip_chain, const Vector2i &p_streaming_bounds, int p_zstd_level) {
+	const uint32_t smin = p_streaming_bounds.x > 0 ? static_cast<uint32_t>(p_streaming_bounds.x) : 0u;
+	const uint32_t smax = p_streaming_bounds.y > 0 ? static_cast<uint32_t>(p_streaming_bounds.y) : 0u;
+	GpakStexPackRequest req{ p_godot_format, p_width, p_height, p_raw_mip_chain.ptr(), static_cast<uint64_t>(p_raw_mip_chain.size()), smin, smax, p_zstd_level };
+	std::vector<uint8_t> packed;
+	if (gpak_pack_stex_v2(req, packed) != OK) {
+		return PackedByteArray();
+	}
+	PackedByteArray out;
+	if (out.resize(static_cast<int64_t>(packed.size())) != OK) {
+		return PackedByteArray();
+	}
+	std::memcpy(out.ptrw(), packed.data(), packed.size());
+	return out;
+}
+
+Error GpakWriter::add_stex_v2(const String &p_virtual_path, int p_godot_format, int p_width, int p_height, const PackedByteArray &p_raw_mip_chain, const Vector2i &p_streaming_bounds, int p_zstd_level) {
+	const uint32_t smin = p_streaming_bounds.x > 0 ? static_cast<uint32_t>(p_streaming_bounds.x) : 0u;
+	const uint32_t smax = p_streaming_bounds.y > 0 ? static_cast<uint32_t>(p_streaming_bounds.y) : 0u;
+	GpakStexPackRequest req{ p_godot_format, p_width, p_height, p_raw_mip_chain.ptr(), static_cast<uint64_t>(p_raw_mip_chain.size()), smin, smax, p_zstd_level };
+	std::vector<uint8_t> packed;
+	const Error err = gpak_pack_stex_v2(req, packed);
+	return err != OK ? err : _add_raw_bytes(p_virtual_path, packed.data(), static_cast<uint64_t>(packed.size()), COMPRESSION_RAW);
 }
 
 Error GpakWriter::add_tombstone(const String &p_virtual_path) {

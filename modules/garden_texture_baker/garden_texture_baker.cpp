@@ -30,6 +30,9 @@
 
 #include "garden_texture_baker.h"
 
+#include "baker_dds_batch.h"
+#include "baker_hex_tiling.h"
+
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 #include "core/object/worker_thread_pool.h"
@@ -413,6 +416,20 @@ Array GardenTextureBaker::wait_batch(int64_t p_batch_id) {
 	return out;
 }
 
+Array GardenTextureBaker::bake_dds_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+	ensure_backend_initialized();
+	GardenBaker::IBakerBackend *backend = nullptr;
+	{
+		MutexLock lock(state_mutex);
+		backend = active_backend;
+	}
+	return GardenBaker::execute_dds_stex_batch(backend, p_specs, p_writer);
+}
+
+Array GardenTextureBaker::detect_hex_lattice_batch(const Array &p_specs) {
+	return GardenBaker::execute_hex_lattice_batch(p_specs);
+}
+
 void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_backend"), &GardenTextureBaker::get_backend);
 	ClassDB::bind_method(D_METHOD("get_backend_name"), &GardenTextureBaker::get_backend_name);
@@ -434,6 +451,8 @@ void GardenTextureBaker::_bind_methods() {
 			&GardenTextureBaker::enqueue_linear_mips_tail);
 	ClassDB::bind_method(D_METHOD("submit_batch", "batch_id"), &GardenTextureBaker::submit_batch);
 	ClassDB::bind_method(D_METHOD("wait_batch", "batch_id"), &GardenTextureBaker::wait_batch);
+	ClassDB::bind_method(D_METHOD("bake_dds_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_dds_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
+	ClassDB::bind_method(D_METHOD("detect_hex_lattice_batch", "specs"), &GardenTextureBaker::detect_hex_lattice_batch);
 
 	BIND_ENUM_CONSTANT(BACKEND_VULKAN_COMPUTE);
 	BIND_ENUM_CONSTANT(BACKEND_CPU_FALLBACK);
