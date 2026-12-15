@@ -105,7 +105,6 @@ private:
 	uint64_t total_compressed_bytes = 0;
 
 	static void _bind_methods();
-	static bool _write_zero_padding(const Ref<FileAccess> &p_f, uint64_t p_pad_bytes);
 
 	String _make_chunk_path(uint32_t p_index) const;
 	String _make_unique_tmp_path(const String &p_chunk_path) const;

@@ -28,8 +28,9 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "gpak_writer_toc.h"
+
 #include "core/io/dir_access.h"
-#include "core/io/file_access.h"
 #include "core/io/gpak_writer.h"
 
 namespace {
@@ -61,7 +62,7 @@ static uint64_t _compute_hash_bucket_count(uint64_t p_entry_count) {
 
 } // namespace
 
-bool GpakWriter::_write_zero_padding(const Ref<FileAccess> &p_f, uint64_t p_pad_bytes) {
+bool gpak_write_zero_padding(const Ref<FileAccess> &p_f, uint64_t p_pad_bytes) {
 	static const uint8_t zeros[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
 	while (p_pad_bytes > 0) {
 		const uint64_t n = MIN(p_pad_bytes, 8ULL);
@@ -203,7 +204,7 @@ Error GpakWriter::_commit_chunk_locked() {
 	}
 
 	const uint64_t aligned_toc = gpak_align_up_8(current_data_pos);
-	if (!_write_zero_padding(chunk_file, aligned_toc - current_data_pos)) {
+	if (!gpak_write_zero_padding(chunk_file, aligned_toc - current_data_pos)) {
 		return _fail_chunk_locked(ERR_FILE_CANT_WRITE);
 	}
 	current_data_pos = aligned_toc;

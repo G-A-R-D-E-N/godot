@@ -35,6 +35,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/gpak_resource_saver.h"
+#include "core/io/gpak_writer_toc.h"
 #include "core/io/resource_saver.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
@@ -358,7 +359,7 @@ Error GpakWriter::_write_prepared_blob_locked(const BlobKey &p_key, const uint8_
 	uint64_t data_offset = GPAK_HEADER_SIZE;
 	if (p_uncompressed_size > 0) {
 		const uint64_t aligned = gpak_align_up_8(current_data_pos);
-		if (!_write_zero_padding(chunk_file, aligned - current_data_pos)) {
+		if (!gpak_write_zero_padding(chunk_file, aligned - current_data_pos)) {
 			return _fail_chunk_locked(ERR_FILE_CANT_WRITE);
 		}
 		current_data_pos = aligned;
