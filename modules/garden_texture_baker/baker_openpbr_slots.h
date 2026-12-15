@@ -263,7 +263,7 @@ inline void parse_custom_boxes(const Array &p_arr, std::vector<NonSheetingBoxF> 
 		const Variant &v = p_arr[i];
 		if (v.get_type() == Variant::VECTOR4) {
 			const Vector4 vec = v;
-			r_out.push_back({ vec.x, vec.y, vec.z, vec.w });
+			r_out.push_back({ static_cast<float>(vec.x), static_cast<float>(vec.y), static_cast<float>(vec.z), static_cast<float>(vec.w) });
 			continue;
 		}
 		if (v.get_type() != Variant::ARRAY) {
