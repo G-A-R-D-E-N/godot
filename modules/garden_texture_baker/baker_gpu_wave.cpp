@@ -444,7 +444,13 @@ bool readback_and_slice_wave(
 		res.height = job.height;
 		res.mip_count = job.mip_count;
 		res.status = OK;
-		res.data.resize(static_cast<int64_t>(job.total_bc_bytes));
+		if (res.data.resize(static_cast<int64_t>(job.total_bc_bytes)) != OK ||
+				res.data.size() < static_cast<int64_t>(job.total_bc_bytes)) {
+			res.data.clear();
+			res.mip_count = 0;
+			res.status = ERR_OUT_OF_MEMORY;
+			return false;
+		}
 		if (job.total_bc_bytes > 0) {
 			std::memcpy(res.data.ptrw(), packed_ptr + lay.bc_byte_base, static_cast<size_t>(job.total_bc_bytes));
 		}
@@ -500,6 +506,13 @@ void GpuArena::trim_to_budget(RenderingDevice *p_rd, uint64_t p_budget_bytes) {
 			uint64_t(rgba8_chain_bytes) + uint64_t(bc_out_bytes) + uint64_t(bc_rdo_bytes);
 	if (total > p_budget_bytes) {
 		release_all(p_rd);
+#ifdef RD_ENABLED
+		if (p_rd != nullptr) {
+			// Flush deferred resource frees on the local RenderingDevice before going idle.
+			p_rd->submit();
+			p_rd->sync();
+		}
+#endif
 	}
 }
 

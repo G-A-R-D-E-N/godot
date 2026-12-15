@@ -284,7 +284,7 @@ void run_cpu_fallback_for_indices(const Vector<BakeJob> &p_jobs, const Vector<in
 	const bool on_pool_worker = (wtp != nullptr) &&
 			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
 					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
-	if (wtp != nullptr && n > 1 && !on_pool_worker) {
+	if (wtp != nullptr && wtp->get_thread_count() > 1 && n > 1 && !on_pool_worker) {
 		FallbackWorkContext ctx{ p_jobs.ptr(), p_indices.ptr(), results_ptr };
 		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
 				&run_fallback_item_cb, &ctx, n, -1, true, "GardenBakerCpuFallback");
@@ -662,7 +662,7 @@ Error BakerGpuBackend::_execute_window(const Vector<BakeJob> &p_jobs, int p_star
 	const bool on_pool_worker = (wtp != nullptr) &&
 			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
 					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
-	if (wtp != nullptr && p_count > 1 && !on_pool_worker) {
+	if (wtp != nullptr && wtp->get_thread_count() > 1 && p_count > 1 && !on_pool_worker) {
 		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
 				&prepare_window_item_cb, &batch, p_count, -1, true, "GardenBakerPrep");
 		wtp->wait_for_group_task_completion(gid);
@@ -718,6 +718,20 @@ Error BakerGpuBackend::_execute_window(const Vector<BakeJob> &p_jobs, int p_star
 	return gpu_err;
 }
 
+static uint64_t estimate_job_host_bytes(const BakeJob &p_job) {
+	if (p_job.kind == JOB_PACK_TEXTURE) {
+		const uint64_t w = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.pack.out_width)));
+		const uint64_t h = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.pack.out_height)));
+		return w * h * 16ull;
+	}
+	if (p_job.kind == JOB_LINEAR_MIPS_TAIL) {
+		const uint64_t w = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.linear_mips.width)));
+		const uint64_t h = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.linear_mips.height)));
+		return (w * h * 16ull) / 3ull;
+	}
+	return 0ull;
+}
+
 Error BakerGpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJobResult> &r_results) {
 	const int count = p_jobs.size();
 	r_results.resize(count);
@@ -728,16 +742,28 @@ Error BakerGpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJ
 		return cpu_fallback.execute_batch(p_jobs, r_results);
 	}
 
-	// Process large batches in bounded preparation windows so peak host RAM stays bounded
-	// while still saturating WorkerThreadPool and multi-job GPU waves.
+	// Process large batches in windows bounded by both job count and estimated host memory
+	// so peak host RAM stays bounded while still saturating WorkerThreadPool and GPU waves.
 	constexpr int kMaxPrepWindowJobs = 32;
+	constexpr uint64_t kMaxPrepWindowHostBytes = 256ull * 1024ull * 1024ull;
 	Error batch_err = OK;
-	for (int start = 0; start < count; start += kMaxPrepWindowJobs) {
-		const int window_count = std::min(kMaxPrepWindowJobs, count - start);
+	int start = 0;
+	while (start < count) {
+		int window_count = 0;
+		uint64_t window_host_bytes = 0;
+		while (start + window_count < count && window_count < kMaxPrepWindowJobs) {
+			const uint64_t est = estimate_job_host_bytes(p_jobs[start + window_count]);
+			if (window_count > 0 && window_host_bytes + est > kMaxPrepWindowHostBytes) {
+				break;
+			}
+			window_host_bytes += est;
+			window_count++;
+		}
 		const Error err = _execute_window(p_jobs, start, window_count, r_results);
 		if (err != OK && batch_err == OK) {
 			batch_err = err;
 		}
+		start += window_count;
 	}
 	for (int i = 0; i < count; i++) {
 		if (r_results[i].status != OK) {

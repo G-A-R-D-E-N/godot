@@ -275,7 +275,7 @@ Error BakerCpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJ
 	const bool on_pool_worker = (wtp != nullptr) &&
 			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
 					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
-	if (wtp != nullptr && count > 1 && !on_pool_worker) {
+	if (wtp != nullptr && wtp->get_thread_count() > 1 && count > 1 && !on_pool_worker) {
 		BatchWorkContext ctx{ p_jobs.ptr(), r_results.ptrw() };
 		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
 				&execute_batch_item_cb, &ctx, count, -1, true, "GardenBakerCPU");

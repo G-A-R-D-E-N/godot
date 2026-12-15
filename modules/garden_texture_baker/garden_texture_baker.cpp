@@ -281,12 +281,20 @@ void GardenTextureBaker::_batch_thread_loop() {
 
 void GardenTextureBaker::_run_batch_now(BatchState *p_batch) {
 	p_batch->status = active_backend->execute_batch(p_batch->jobs, p_batch->results);
+	MutexLock<BinaryMutex> qlock(batch_queue_mutex);
 	p_batch->completed = true;
+	batch_done_cv.notify_all();
 }
 
 Error GardenTextureBaker::submit_batch(int64_t p_batch_id) {
 	ensure_backend_initialized();
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	const bool on_pool_worker = (wtp != nullptr) &&
+			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
+					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
+
 	BatchState *batch = nullptr;
+	bool run_inline = false;
 	{
 		MutexLock lock(state_mutex);
 		BatchState **batch_ptr = batches.getptr(p_batch_id);
@@ -295,29 +303,43 @@ Error GardenTextureBaker::submit_batch(int64_t p_batch_id) {
 		if (batch->submitted) {
 			return OK;
 		}
-		batch->submitted = true;
 		if (batch->jobs.is_empty()) {
+			batch->submitted = true;
 			batch->completed = true;
 			return OK;
 		}
-	}
 
 #ifdef THREADS_ENABLED
-	{
-		MutexLock<BinaryMutex> qlock(batch_queue_mutex);
-		if (batch_thread_shutdown) {
-			return ERR_UNAVAILABLE;
+		if (on_pool_worker) {
+			// Run inline when submitted from a WorkerThreadPool worker so ~GardenTextureBaker()
+			// on that worker can never block joining batch_thread while it waits on the pool.
+			batch->submitted = true;
+			run_inline = true;
+		} else {
+			MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+			if (batch_thread_shutdown) {
+				return ERR_UNAVAILABLE;
+			}
+			if (submitted_queue.push_back(batch)) {
+				return ERR_OUT_OF_MEMORY;
+			}
+			if (!batch_thread_started) {
+				batch_thread.start(&_batch_thread_entry, this);
+				batch_thread_started = true;
+			}
+			batch->submitted = true;
+			batch_queue_cv.notify_one();
 		}
-		if (!batch_thread_started) {
-			batch_thread.start(&_batch_thread_entry, this);
-			batch_thread_started = true;
-		}
-		submitted_queue.push_back(batch);
-		batch_queue_cv.notify_one();
-	}
 #else
-	_run_batch_now(batch);
+		(void)on_pool_worker;
+		batch->submitted = true;
+		run_inline = true;
 #endif
+	}
+
+	if (run_inline) {
+		_run_batch_now(batch);
+	}
 	return OK;
 }
 
