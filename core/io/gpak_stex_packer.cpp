@@ -155,7 +155,7 @@ static bool _try_compress_mip_zstd(StexThreadZstdState &r_tls, const uint8_t *p_
 		return false;
 	}
 	const size_t csize = ZSTD_compressCCtx(cctx, scratch, bound, p_src, static_cast<size_t>(p_len), p_level);
-	if (ZSTD_isError(csize) || csize == 0 || csize >= static_cast<size_t>(p_len)) {
+	if (ZSTD_isError(csize) || csize == 0 || csize >= static_cast<size_t>(p_len) || csize > GSTF_MAX_STORED_BYTES) {
 		return false;
 	}
 	r_dst.assign(scratch, scratch + csize);
@@ -227,7 +227,7 @@ bool gpak_try_stex_level_sizes(
 		w = std::max(1, w >> 1);
 		h = std::max(1, h >> 1);
 	}
-	if (r_level_sizes.size() - 1u > GSTF_MAX_MIPMAPS || total != p_data_length) {
+	if (r_level_sizes.empty() || r_level_sizes.size() - 1u > GSTF_MAX_MIPMAPS || total != p_data_length) {
 		r_level_sizes.clear();
 		return false;
 	}

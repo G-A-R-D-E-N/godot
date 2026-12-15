@@ -97,34 +97,42 @@ TEST_CASE("[Gpak] serialize_resource_bytes matches add_resource and round-trips 
 	root->set_meta("marker", String("serialized-in-memory"));
 	CHECK(scene->pack(root) == OK);
 	memdelete(root);
+	scene->set_scene_unique_id("async_mesh_fixed_id");
 
-	Ref<Resource> plain;
-	plain.instantiate();
-	plain->set_name("AsyncPlainRes");
-	plain->set_meta("tag", String("dedup-check"));
+	const String gpak_async = TestUtils::get_temp_path("gpak_serialize_bytes_async.gpak");
+	const String gpak_sync = TestUtils::get_temp_path("gpak_serialize_bytes_sync.gpak");
 
-	const String gpak_path = TestUtils::get_temp_path("gpak_serialize_bytes.gpak");
-	Ref<GpakWriter> writer;
-	writer.instantiate();
-	CHECK(writer->open(gpak_path, 0, "user://asyncres/", false, 3) == OK);
+	Ref<GpakWriter> writer_async;
+	writer_async.instantiate();
+	CHECK(writer_async->open(gpak_async, 0, "user://asyncres/", false, 3) == OK);
 
-	CHECK(writer->serialize_resource_bytes("meshes/bad.tscn", scene, 0).is_empty());
-	CHECK(writer->serialize_resource_bytes("meshes/bad.scn", scene, ResourceSaver::FLAG_BUNDLE_RESOURCES).is_empty());
+	CHECK(writer_async->serialize_resource_bytes("meshes/bad.tscn", scene, 0).is_empty());
+	CHECK(writer_async->serialize_resource_bytes("meshes/bad.scn", scene, ResourceSaver::FLAG_BUNDLE_RESOURCES).is_empty());
 
-	const PackedByteArray plain_bytes = writer->serialize_resource_bytes("data/async_plain.res", plain, 0);
-	REQUIRE(!plain_bytes.is_empty());
-	CHECK(writer->add_bytes("data/async_plain.res", plain_bytes, GpakWriter::COMPRESSION_ZSTD) == OK);
-	CHECK(writer->add_resource("data/sync_plain.res", plain, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
-
-	const PackedByteArray scn_bytes = writer->serialize_resource_bytes("meshes/async_scene.scn", scene, 0);
+	const PackedByteArray scn_bytes = writer_async->serialize_resource_bytes("meshes/async_scene.scn", scene, 0);
 	REQUIRE(!scn_bytes.is_empty());
-	CHECK(writer->add_bytes("meshes/async_scene.scn", scn_bytes, GpakWriter::COMPRESSION_ZSTD) == OK);
-	CHECK(writer->finish() == OK);
+	CHECK(writer_async->add_bytes("meshes/async_scene.scn", scn_bytes, GpakWriter::COMPRESSION_ZSTD) == OK);
+	CHECK(writer_async->add_bytes("meshes/async_scene_copy.scn", scn_bytes, GpakWriter::COMPRESSION_ZSTD) == OK);
+	CHECK(writer_async->finish() == OK);
 
-	CHECK(writer->get_entry_count() == 3);
-	CHECK(writer->get_unique_blob_count() == 2);
-	CHECK(GpakArchive::verify(gpak_path, true));
-	CHECK(GpakArchive::mount(gpak_path, true) == OK);
+	CHECK(writer_async->get_entry_count() == 2);
+	CHECK(writer_async->get_unique_blob_count() == 1);
+	CHECK(GpakArchive::verify(gpak_async, true));
+
+	Ref<GpakWriter> writer_sync;
+	writer_sync.instantiate();
+	CHECK(writer_sync->open(gpak_sync, 0, "user://asyncres/", false, 3) == OK);
+	CHECK(writer_sync->add_resource("meshes/async_scene.scn", scene, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
+	CHECK(writer_sync->finish() == OK);
+	CHECK(GpakArchive::verify(gpak_sync, true));
+
+	// Verify exact byte-for-byte parity between serialize_resource_bytes and add_resource for the same effective path.
+	CHECK(GpakArchive::mount(gpak_sync, true) == OK);
+	CHECK(read_all_bytes("user://asyncres/meshes/async_scene.scn") == scn_bytes);
+
+	// Mount the async-written archive and verify live PackedScene round-trip load.
+	CHECK(GpakArchive::mount(gpak_async, true) == OK);
+	CHECK(read_all_bytes("user://asyncres/meshes/async_scene.scn") == scn_bytes);
 
 	Error load_err = OK;
 	Ref<PackedScene> loaded = ResourceLoader::load("user://asyncres/meshes/async_scene.scn", "PackedScene", ResourceFormatLoader::CACHE_MODE_IGNORE, &load_err);

@@ -596,6 +596,31 @@ Dictionary build_hex_result_dict(const HexLatticeResult &p_r) {
 	return d;
 }
 
+uint64_t estimate_hex_job_bytes(const HexJob &p_job) {
+	if (!p_job.normal_rgba8.is_empty() && p_job.normal_w > 0 && p_job.normal_h > 0) {
+		return static_cast<uint64_t>(p_job.normal_w) * static_cast<uint64_t>(p_job.normal_h) * 4ULL;
+	}
+	// Conservative 4K RGBA8 estimate when reading an unknown-dimension DDS from disk.
+	return 64ULL * 1024ULL * 1024ULL;
+}
+
+int compute_hex_wave_size(const std::vector<HexJob> &p_jobs, int p_base) {
+	constexpr int HEX_MAX_WAVE_JOBS = 8;
+	constexpr uint64_t HEX_WAVE_MEMORY_BUDGET = 256ULL * 1024ULL * 1024ULL;
+	const int count = static_cast<int>(p_jobs.size());
+	uint64_t wave_bytes = 0;
+	int wave = 0;
+	while (p_base + wave < count && wave < HEX_MAX_WAVE_JOBS) {
+		const uint64_t job_bytes = estimate_hex_job_bytes(p_jobs[static_cast<size_t>(p_base + wave)]);
+		if (wave > 0 && wave_bytes + job_bytes > HEX_WAVE_MEMORY_BUDGET) {
+			break;
+		}
+		wave_bytes += job_bytes;
+		wave++;
+	}
+	return std::max(1, wave);
+}
+
 } // namespace
 
 Array execute_hex_lattice_batch(const Array &p_specs) {
@@ -615,12 +640,12 @@ Array execute_hex_lattice_batch(const Array &p_specs) {
 			wtp->get_caller_task_id() == WorkerThreadPool::INVALID_TASK_ID &&
 			wtp->get_caller_group_id() == WorkerThreadPool::INVALID_TASK_ID;
 	if (use_pool) {
-		constexpr int HEX_MEMORY_WAVE_LIMIT = 4;
-		for (int base = 0; base < count; base += HEX_MEMORY_WAVE_LIMIT) {
-			const int wave = std::min(HEX_MEMORY_WAVE_LIMIT, count - base);
+		for (int base = 0; base < count;) {
+			const int wave = compute_hex_wave_size(jobs, base);
 			HexBatchCtx ctx{ jobs.data() + base };
 			WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&hex_job_cb, &ctx, wave, -1, true, "GardenHexTiling");
 			wtp->wait_for_group_task_completion(gid);
+			base += wave;
 		}
 	} else {
 		for (int i = 0; i < count; i++) {

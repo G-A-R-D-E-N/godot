@@ -536,6 +536,11 @@ bool load_dds_mip_rgba8_from_file(
 	if (!parse_dds_header(file_buf.data(), file_buf.size(), hdr)) {
 		return false;
 	}
+	const bool orig_pow2 = hdr.orig_width > 0 && (hdr.orig_width & (hdr.orig_width - 1)) == 0 &&
+			hdr.orig_height > 0 && (hdr.orig_height & (hdr.orig_height - 1)) == 0;
+	if (!orig_pow2) {
+		return false;
+	}
 
 	int pick = 0;
 	if (p_max_side > 0) {

@@ -214,7 +214,7 @@ JointComb search_comb_for_k(const JointCoverageStats &p_st, int p_n, int p_k, do
 }
 
 int count_joint_lines(const std::vector<double> &p_cov, int p_n, double p_line_cov) {
-	if (p_n <= 0 || !std::isfinite(p_line_cov)) {
+	if (p_n <= 0 || static_cast<size_t>(p_n) > p_cov.size() || !std::isfinite(p_line_cov)) {
 		return 0;
 	}
 	const bool first = p_cov[0] >= p_line_cov;
@@ -435,12 +435,14 @@ HexGridResult measure_hex_joints(const std::vector<uint8_t> &p_px, int p_w, int 
 	if (v1.valid) {
 		int sa = 0;
 		const AlignedProfileQuery q{ &p_px, p_w, p_h, true, v1.k, v1.phase, sg };
-		u = joint_profile(aligned_profile(q, sa), p_w, sa, p_o);
+		const std::vector<double> aligned = aligned_profile(q, sa);
+		u = joint_profile(aligned, p_w, sa, p_o);
 	}
 	if (u1.valid) {
 		int sb = 0;
 		const AlignedProfileQuery q{ &p_px, p_w, p_h, false, u1.k, u1.phase, sg };
-		v = joint_profile(aligned_profile(q, sb), p_h, sb, p_o);
+		const std::vector<double> aligned = aligned_profile(q, sb);
+		v = joint_profile(aligned, p_h, sb, p_o);
 	}
 
 	HexGridResult res = classify_joint_axes(u, v, p_o);
