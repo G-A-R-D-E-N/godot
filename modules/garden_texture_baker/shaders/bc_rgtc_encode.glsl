@@ -17,7 +17,7 @@ layout(push_constant, std430) uniform Params {
 	uint blocks_x;
 	uint blocks_y;
 	uint format; // 3 = BC4, 4 = BC5
-	uint ep_quant_shift;
+	uint src_offset_u32;
 	uint sel_quant_range;
 	uint out_offset_u32;
 	float rdo_lambda;
@@ -26,33 +26,29 @@ layout(push_constant, std430) uniform Params {
 	float collapse_factor;
 } params;
 
-float eval_rgtc(float vals[16], uint e0, uint e1, out uint out_idx[16]) {
-	float pal[8];
-	pal[0] = float(e0);
-	pal[1] = float(e1);
-	if (e0 > e1) {
-		for (int i = 1; i <= 6; i++) {
-			pal[i + 1] = ((7.0 - float(i)) * pal[0] + float(i) * pal[1]) / 7.0;
-		}
-	} else {
-		for (int i = 1; i <= 4; i++) {
-			pal[i + 1] = ((5.0 - float(i)) * pal[0] + float(i) * pal[1]) / 5.0;
-		}
-		pal[6] = 0.0;
-		pal[7] = 255.0;
-	}
+// O(1) direct projection SSE evaluation for the 8-entry interpolated RGTC mode (e0 > e1).
+float eval_rgtc_sse_only(float vals[16], uint e0, uint e1) {
+	float f0 = float(e0);
+	float f1 = float(e1);
+	float inv_span = 7.0 / (f0 - f1);
 	float sse = 0.0;
 	for (int i = 0; i < 16; i++) {
-		float best_d = 1e30;
-		uint best_k = 0u;
-		for (uint k = 0u; k < 8u; k++) {
-			float d = vals[i] - pal[k];
-			if (d * d < best_d) { best_d = d * d; best_k = k; }
-		}
-		out_idx[i] = best_k;
-		sse += best_d;
+		float q = clamp(ceil((f0 - vals[i]) * inv_span - 0.5), 0.0, 7.0);
+		float p = ((7.0 - q) * f0 + q * f1) / 7.0;
+		float d = vals[i] - p;
+		sse += d * d;
 	}
 	return sse;
+}
+
+void compute_rgtc_indices(float vals[16], uint e0, uint e1, out uint out_idx[16]) {
+	float f0 = float(e0);
+	float f1 = float(e1);
+	float inv_span = 7.0 / (f0 - f1);
+	for (int i = 0; i < 16; i++) {
+		uint q = uint(clamp(ceil((f0 - vals[i]) * inv_span - 0.5), 0.0, 7.0));
+		out_idx[i] = (q == 0u) ? 0u : ((q == 7u) ? 1u : (q + 1u));
+	}
 }
 
 uvec2 encode_rgtc_chan(float vals[16]) {
@@ -68,8 +64,7 @@ uvec2 encode_rgtc_chan(float vals[16]) {
 		return uvec2(best_e0 | (best_e1 << 8u), 0u);
 	}
 
-	uint best_idx[16];
-	float best_sse = eval_rgtc(vals, best_e0, best_e1, best_idx);
+	float best_sse = eval_rgtc_sse_only(vals, best_e0, best_e1);
 
 	int lo_min = max(0, int(floor(lo)) - 4);
 	int lo_max = min(255, int(ceil(lo)) + 4);
@@ -79,16 +74,17 @@ uvec2 encode_rgtc_chan(float vals[16]) {
 	for (int e0 = hi_min; e0 <= hi_max; e0++) {
 		for (int e1 = lo_min; e1 <= lo_max; e1++) {
 			if (e0 <= e1) continue;
-			uint idx[16];
-			float sse = eval_rgtc(vals, uint(e0), uint(e1), idx);
+			float sse = eval_rgtc_sse_only(vals, uint(e0), uint(e1));
 			if (sse < best_sse) {
 				best_sse = sse;
 				best_e0 = uint(e0);
 				best_e1 = uint(e1);
-				best_idx = idx;
 			}
 		}
 	}
+
+	uint best_idx[16];
+	compute_rgtc_indices(vals, best_e0, best_e1, best_idx);
 
 	uint w0 = best_e0 | (best_e1 << 8u);
 	uint w1 = 0u;
@@ -117,7 +113,7 @@ void main() {
 		uint sy = min(params.height - 1u, bg.y * 4u + py);
 		for (uint px = 0u; px < 4u; px++) {
 			uint sx = min(params.width - 1u, bg.x * 4u + px);
-			uint p = src_rgba8[sy * params.width + sx];
+			uint p = src_rgba8[params.src_offset_u32 + sy * params.width + sx];
 			r_vals[py * 4u + px] = float(p & 0xFFu);
 			g_vals[py * 4u + px] = float((p >> 8u) & 0xFFu);
 		}

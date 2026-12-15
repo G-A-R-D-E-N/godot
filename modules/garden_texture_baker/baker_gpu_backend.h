@@ -32,6 +32,7 @@
 
 #include "baker_cpu_backend.h"
 #include "baker_gpu_pipelines.h"
+#include "baker_gpu_wave.h"
 #include "baker_types.h"
 
 #include "core/os/condition_variable.h"
@@ -46,6 +47,11 @@ class RenderingDevice;
 namespace GardenBaker {
 
 class BakerGpuBackend : public IBakerBackend {
+public:
+	using PreparedGpuJob = GardenBaker::PreparedGpuJob;
+	using PreparedBatch = GardenBaker::PreparedBatch;
+
+private:
 	mutable Mutex submit_mutex;
 	mutable BinaryMutex queue_mutex;
 	ConditionVariable queue_cv;
@@ -56,31 +62,47 @@ class BakerGpuBackend : public IBakerBackend {
 	RenderingContextDriver *rcd = nullptr;
 	RenderingDevice *rd = nullptr;
 	BakerGpuPipelines pipelines;
+	GpuArena arena;
 	BakerCpuBackend cpu_fallback;
 
 	String device_name;
 	std::atomic<int64_t> vram_budget_mb{ 512 };
+	std::atomic<uint32_t> ready_shader_mask{ 0 };
+	std::atomic<uint64_t> gpu_waves_executed{ 0 };
+	std::atomic<uint64_t> gpu_jobs_executed{ 0 };
 	bool initialized = false;
 	bool init_finished = false;
 	bool shutdown_requested = false;
+	bool arena_trim_requested = false;
 
-	// Pending batch handoff to gpu_thread.
-	const Vector<BakeJob> *pending_jobs = nullptr;
+	// Pending GPU wave handoff to gpu_thread (guarded by submit_mutex + queue_mutex).
+	PreparedBatch *pending_prepared = nullptr;
+	const Vector<int> *pending_gpu_indices = nullptr;
 	Vector<BakeJobResult> *pending_results = nullptr;
+	Vector<int> *pending_fallback_indices = nullptr;
 	Error pending_status = OK;
 	bool batch_pending = false;
+	bool gpu_busy = false;
 	bool batch_done = false;
+	bool batch_aborted = false;
 
 	static void _gpu_thread_entry(void *p_userdata);
 	void _gpu_thread_loop();
 	void _init_on_gpu_thread();
 	void _release_on_gpu_thread();
-	Error _execute_batch_on_gpu_thread(const Vector<BakeJob> &p_jobs, Vector<BakeJobResult> &r_results);
 
-	bool downsample_and_finalize_gpu(const Vector<float> &p_mip0_rgba, int p_w, int p_h, uint32_t p_flags, Vector<Vector<uint8_t>> &r_mips_rgba8);
-	bool encode_mip_gpu(const uint8_t *p_rgba8, int p_w, int p_h, BakeFormat p_format, float p_rdo_lambda, Vector<uint8_t> &r_out);
-	bool run_pack_texture_gpu(const PackTextureJob &p_job, BakeJobResult &r_res);
-	bool run_linear_mips_gpu(const LinearMipsTailJob &p_job, BakeJobResult &r_res);
+	void _run_homogeneous_waves_on_gpu_thread(
+			PreparedBatch &p_batch,
+			const Vector<int> &p_indices,
+			bool p_is_rdo_wave,
+			Vector<BakeJobResult> &r_results,
+			Vector<int> &r_fallback_indices);
+	Error _execute_prepared_on_gpu_thread(
+			PreparedBatch &p_batch,
+			const Vector<int> &p_gpu_indices,
+			Vector<BakeJobResult> &r_results,
+			Vector<int> &r_fallback_indices);
+	Error _execute_window(const Vector<BakeJob> &p_jobs, int p_start, int p_count, Vector<BakeJobResult> &r_results);
 
 public:
 	BakerGpuBackend() = default;
@@ -92,6 +114,8 @@ public:
 	BackendType get_backend_type() const override { return BACKEND_VULKAN_COMPUTE; }
 	String get_backend_name() const override;
 	bool is_gpu_backend() const override;
+	uint64_t get_gpu_waves_executed() const { return gpu_waves_executed.load(std::memory_order_relaxed); }
+	uint64_t get_gpu_jobs_executed() const { return gpu_jobs_executed.load(std::memory_order_relaxed); }
 
 	void set_vram_budget_mb(int p_budget_mb) override;
 	int get_vram_budget_mb() const override;

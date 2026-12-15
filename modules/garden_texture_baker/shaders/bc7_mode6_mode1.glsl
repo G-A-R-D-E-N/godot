@@ -17,7 +17,7 @@ layout(push_constant, std430) uniform Params {
 	uint blocks_x;
 	uint blocks_y;
 	uint format;
-	uint ep_quant_shift;
+	uint src_offset_u32;
 	uint sel_quant_range;
 	uint out_offset_u32;
 	float rdo_lambda;
@@ -60,7 +60,7 @@ void main() {
 		uint sy = min(params.height - 1u, bg.y * 4u + py);
 		for (uint px = 0u; px < 4u; px++) {
 			uint sx = min(params.width - 1u, bg.x * 4u + px);
-			vec4 v = unpack_u8(src_rgba8[sy * params.width + sx]);
+			vec4 v = unpack_u8(src_rgba8[params.src_offset_u32 + sy * params.width + sx]);
 			tex[py * 4u + px] = v;
 			mean_c += v;
 		}
@@ -140,5 +140,5 @@ void main() {
 		write_bits(blk, pos, idx[i], 4u);
 	}
 
-	dst_blocks[params.out_offset_u32 + bg.y * params.blocks_x + bg.x] = blk;
+	dst_blocks[(params.out_offset_u32 >> 2u) + bg.y * params.blocks_x + bg.x] = blk;
 }

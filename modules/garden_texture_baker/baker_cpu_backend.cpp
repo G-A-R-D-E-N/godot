@@ -43,13 +43,16 @@ namespace GardenBaker {
 
 namespace {
 
-void append_bytes(Vector<uint8_t> &r_dst, const Vector<uint8_t> &p_src) {
+bool append_bytes(Vector<uint8_t> &r_dst, const Vector<uint8_t> &p_src) {
 	if (p_src.is_empty()) {
-		return;
+		return true;
 	}
-	const int old_sz = r_dst.size();
-	r_dst.resize(old_sz + p_src.size());
+	const int64_t old_sz = r_dst.size();
+	if (r_dst.resize(old_sz + p_src.size()) != OK) {
+		return false;
+	}
 	std::memcpy(r_dst.ptrw() + old_sz, p_src.ptr(), static_cast<size_t>(p_src.size()));
+	return true;
 }
 
 void run_pack_texture_job(const PackTextureJob &p_job, BakeJobResult &r_res) {
@@ -77,7 +80,66 @@ void run_pack_texture_job(const PackTextureJob &p_job, BakeJobResult &r_res) {
 		finalize_mip_to_rgba8(pyr.levels[k], p_job.mip_flags, rgba8);
 		Vector<uint8_t> encoded;
 		encode_mip_rgba8(rgba8.ptr(), pyr.levels[k].width, pyr.levels[k].height, p_job.format, p_job.rdo_lambda, encoded);
-		append_bytes(r_res.data, encoded);
+		if (!append_bytes(r_res.data, encoded)) {
+			r_res.data.clear();
+			r_res.mip_count = 0;
+			r_res.status = ERR_OUT_OF_MEMORY;
+			return;
+		}
+	}
+}
+
+bool downsample_height_box_2x2(const Vector<float> &p_src, int p_w, int p_h, Vector<float> &r_dst) {
+	const int nw = std::max(1, p_w >> 1);
+	const int nh = std::max(1, p_h >> 1);
+	if (r_dst.resize(int64_t(nw) * int64_t(nh)) != OK) {
+		return false;
+	}
+	const float *src = p_src.ptr();
+	float *dst = r_dst.ptrw();
+	for (int y = 0; y < nh; y++) {
+		const int sy0 = std::min(p_h - 1, y * 2);
+		const int sy1 = std::min(p_h - 1, y * 2 + 1);
+		for (int x = 0; x < nw; x++) {
+			const int sx0 = std::min(p_w - 1, x * 2);
+			const int sx1 = std::min(p_w - 1, x * 2 + 1);
+			dst[y * nw + x] = 0.25f * (src[sy0 * p_w + sx0] + src[sy0 * p_w + sx1] + src[sy1 * p_w + sx0] + src[sy1 * p_w + sx1]);
+		}
+	}
+	return true;
+}
+
+void encode_height_mip_chain(const NormalHeightSolveOutput &p_solve, const NormalToHeightJob &p_job, BakeJobResult &r_res) {
+	int mw = p_solve.width;
+	int mh = p_solve.height;
+	Vector<float> cur = p_solve.normalized_heights;
+	const int mip_count = r_res.mip_count;
+	for (int k = 0; k < mip_count; k++) {
+		Vector<uint8_t> encoded;
+		if (p_job.output_format == FORMAT_BC4) {
+			encode_bc4_from_float(cur.ptr(), mw, mh, p_job.rdo_lambda, encoded);
+		} else {
+			encode_heights_to_r16(cur, encoded);
+		}
+		const uint32_t expected_bytes = format_mip_byte_size(mw, mh, p_job.output_format);
+		if (encoded.size() != static_cast<int64_t>(expected_bytes) || !append_bytes(r_res.data, encoded)) {
+			r_res.data.clear();
+			r_res.mip_count = 0;
+			r_res.status = ERR_OUT_OF_MEMORY;
+			return;
+		}
+		if (k + 1 < mip_count) {
+			Vector<float> next;
+			if (!downsample_height_box_2x2(cur, mw, mh, next)) {
+				r_res.data.clear();
+				r_res.mip_count = 0;
+				r_res.status = ERR_OUT_OF_MEMORY;
+				return;
+			}
+			cur = next;
+			mw = std::max(1, mw >> 1);
+			mh = std::max(1, mh >> 1);
+		}
 	}
 }
 
@@ -91,10 +153,25 @@ void run_normal_to_height_job(const NormalToHeightJob &p_job, BakeJobResult &r_r
 
 	r_res.width = solve.width;
 	r_res.height = solve.height;
-	r_res.mip_count = 1;
 	r_res.scale = solve.scale;
 	r_res.reference_offset = solve.reference_offset;
 	r_res.slope_residual = solve.slope_residual;
+	r_res.data.clear();
+
+	const double relief_texels = static_cast<double>(solve.scale) * static_cast<double>(std::max(solve.width, solve.height));
+	if ((p_job.max_slope_residual > 0.0f && solve.slope_residual > p_job.max_slope_residual) ||
+			(p_job.min_relief_texels > 0.0f && relief_texels < static_cast<double>(p_job.min_relief_texels))) {
+		r_res.mip_count = 0;
+		return;
+	}
+
+	const bool gen_mips = p_job.generate_mipmaps &&
+			(p_job.output_format == FORMAT_BC4 || p_job.output_format == FORMAT_R16);
+	r_res.mip_count = gen_mips ? compute_mip_count(solve.width, solve.height) : 1;
+	if (gen_mips) {
+		encode_height_mip_chain(solve, p_job, r_res);
+		return;
+	}
 
 	switch (p_job.output_format) {
 		case FORMAT_R32F:
@@ -130,7 +207,12 @@ void run_linear_mips_tail_job(const LinearMipsTailJob &p_job, BakeJobResult &r_r
 	for (int k = 0; k < mips_rgba8.size(); k++) {
 		Vector<uint8_t> encoded;
 		encode_mip_rgba8(mips_rgba8[k].ptr(), mw, mh, p_job.format, 0.0f, encoded);
-		append_bytes(r_res.data, encoded);
+		if (!append_bytes(r_res.data, encoded)) {
+			r_res.data.clear();
+			r_res.mip_count = 0;
+			r_res.status = ERR_OUT_OF_MEMORY;
+			return;
+		}
 		mw = std::max(1, mw >> 1);
 		mh = std::max(1, mh >> 1);
 	}
@@ -193,7 +275,7 @@ Error BakerCpuBackend::execute_batch(const Vector<BakeJob> &p_jobs, Vector<BakeJ
 	const bool on_pool_worker = (wtp != nullptr) &&
 			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
 					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
-	if (wtp != nullptr && count > 1 && !on_pool_worker) {
+	if (wtp != nullptr && wtp->get_thread_count() > 1 && count > 1 && !on_pool_worker) {
 		BatchWorkContext ctx{ p_jobs.ptr(), r_results.ptrw() };
 		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(
 				&execute_batch_item_cb, &ctx, count, -1, true, "GardenBakerCPU");

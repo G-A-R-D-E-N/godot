@@ -35,8 +35,9 @@
 #include "baker_types.h"
 
 #include "core/object/object.h"
-#include "core/object/worker_thread_pool.h"
+#include "core/os/condition_variable.h"
 #include "core/os/mutex.h"
+#include "core/os/thread.h"
 #include "core/templates/hash_map.h"
 #include "core/variant/binder_common.h"
 #include "core/variant/dictionary.h"
@@ -76,7 +77,6 @@ private:
 	struct BatchState {
 		Vector<GardenBaker::BakeJob> jobs;
 		Vector<GardenBaker::BakeJobResult> results;
-		WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
 		bool submitted = false;
 		bool waiting = false;
 		bool completed = false;
@@ -86,6 +86,14 @@ private:
 	static GardenTextureBaker *singleton;
 
 	mutable Mutex state_mutex;
+	mutable BinaryMutex batch_queue_mutex;
+	ConditionVariable batch_queue_cv;
+	ConditionVariable batch_done_cv;
+	Vector<BatchState *> submitted_queue;
+	Thread batch_thread;
+	bool batch_thread_started = false;
+	bool batch_thread_shutdown = false;
+
 	GardenBaker::BakerGpuBackend gpu_backend;
 	GardenBaker::BakerCpuBackend cpu_backend;
 	GardenBaker::IBakerBackend *active_backend = nullptr;
@@ -94,7 +102,8 @@ private:
 	HashMap<int64_t, BatchState *> batches;
 
 	void ensure_backend_initialized() const;
-	static void _execute_batch_task(void *p_userdata);
+	static void _batch_thread_entry(void *p_userdata);
+	void _batch_thread_loop();
 	void _run_batch_now(BatchState *p_batch);
 
 protected:

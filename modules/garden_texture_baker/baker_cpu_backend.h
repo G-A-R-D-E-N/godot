@@ -37,9 +37,9 @@ namespace GardenBaker {
 class BakerCpuBackend : public IBakerBackend {
 	int vram_budget_mb = 512;
 
+public:
 	static void execute_single_job(const BakeJob &p_job, BakeJobResult &r_result);
 
-public:
 	BackendType get_backend_type() const override { return BACKEND_CPU_FALLBACK; }
 	String get_backend_name() const override { return "CPU Fallback (Deterministic C++)"; }
 	bool is_gpu_backend() const override { return false; }

@@ -32,43 +32,12 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/variant/dictionary.h"
 
 #include <algorithm>
-#include <cstring>
 
 GardenTextureBaker *GardenTextureBaker::singleton = nullptr;
-
-namespace {
-
-struct AsyncBatchRunner {
-	GardenTextureBaker *baker = nullptr;
-	GardenBaker::IBakerBackend *backend = nullptr;
-	Vector<GardenBaker::BakeJob> *jobs = nullptr;
-	Vector<GardenBaker::BakeJobResult> *results = nullptr;
-	Error *status = nullptr;
-	bool *completed = nullptr;
-};
-
-PackedByteArray vector_to_packed(const Vector<uint8_t> &p_vec) {
-	PackedByteArray out;
-	if (!p_vec.is_empty()) {
-		out.resize(p_vec.size());
-		std::memcpy(out.ptrw(), p_vec.ptr(), static_cast<size_t>(p_vec.size()));
-	}
-	return out;
-}
-
-Vector<uint8_t> packed_to_vector(const PackedByteArray &p_arr) {
-	Vector<uint8_t> out;
-	if (!p_arr.is_empty()) {
-		out.resize(p_arr.size());
-		std::memcpy(out.ptrw(), p_arr.ptr(), static_cast<size_t>(p_arr.size()));
-	}
-	return out;
-}
-
-} // namespace
 
 void GardenTextureBaker::register_project_settings() {
 	GLOBAL_DEF("garden/baker/force_cpu", false);
@@ -86,6 +55,15 @@ GardenTextureBaker::GardenTextureBaker() {
 }
 
 GardenTextureBaker::~GardenTextureBaker() {
+	{
+		MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+		batch_thread_shutdown = true;
+		batch_queue_cv.notify_all();
+		batch_done_cv.notify_all();
+	}
+	if (batch_thread.is_started()) {
+		batch_thread.wait_to_finish();
+	}
 	Vector<BatchState *> pending;
 	{
 		MutexLock lock(state_mutex);
@@ -94,11 +72,7 @@ GardenTextureBaker::~GardenTextureBaker() {
 		}
 		batches.clear();
 	}
-	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	for (BatchState *batch : pending) {
-		if (wtp && batch->task_id != WorkerThreadPool::INVALID_TASK_ID) {
-			wtp->wait_for_task_completion(batch->task_id);
-		}
 		memdelete(batch);
 	}
 	gpu_backend.shutdown();
@@ -182,15 +156,14 @@ int32_t GardenTextureBaker::enqueue_pack_texture(int64_t p_batch_id, const Dicti
 	job.pack.mip_flags = uint32_t(int64_t(p_spec.get("mip_flags", 0)));
 	job.pack.alpha_coverage_threshold = float(p_spec.get("alpha_coverage_threshold", 0.0f));
 	job.pack.rdo_lambda = float(p_spec.get("rdo_lambda", 0.0f));
-	job.pack.normal_for_roughness = packed_to_vector(p_spec.get("normal_for_roughness", PackedByteArray()));
+	job.pack.normal_for_roughness = PackedByteArray(p_spec.get("normal_for_roughness", PackedByteArray()));
 	job.pack.normal_width = int(p_spec.get("normal_width", 0));
 	job.pack.normal_height = int(p_spec.get("normal_height", 0));
 
 	const Array channel_sources = p_spec.get("channel_sources", Array());
 	job.pack.channel_sources.resize(channel_sources.size());
 	for (int i = 0; i < channel_sources.size(); i++) {
-		const PackedByteArray arr = channel_sources[i];
-		job.pack.channel_sources.write[i] = packed_to_vector(arr);
+		job.pack.channel_sources.write[i] = PackedByteArray(channel_sources[i]);
 	}
 
 	const PackedInt32Array source_dims = p_spec.get("source_dims", PackedInt32Array());
@@ -230,7 +203,7 @@ int32_t GardenTextureBaker::enqueue_normal_to_height(int64_t p_batch_id, const D
 	GardenBaker::BakeJob job;
 	job.job_id = static_cast<int32_t>(batch->jobs.size());
 	job.kind = GardenBaker::JOB_NORMAL_TO_HEIGHT;
-	job.normal_height.normal_pixels = packed_to_vector(p_spec.get("normal_pixels", PackedByteArray()));
+	job.normal_height.normal_pixels = PackedByteArray(p_spec.get("normal_pixels", PackedByteArray()));
 	job.normal_height.width = width;
 	job.normal_height.height = height;
 	job.normal_height.bytes_per_pixel = int(p_spec.get("bytes_per_pixel", 4));
@@ -240,6 +213,9 @@ int32_t GardenTextureBaker::enqueue_normal_to_height(int64_t p_batch_id, const D
 	job.normal_height.clip_tail = float(p_spec.get("clip_tail", 0.01f));
 	job.normal_height.output_format = static_cast<GardenBaker::BakeFormat>(out_fmt);
 	job.normal_height.rdo_lambda = float(p_spec.get("rdo_lambda", 0.0f));
+	job.normal_height.max_slope_residual = float(p_spec.get("max_slope_residual", 0.0f));
+	job.normal_height.min_relief_texels = float(p_spec.get("min_relief_texels", 0.0f));
+	job.normal_height.generate_mipmaps = bool(p_spec.get("generate_mipmaps", false));
 
 	batch->jobs.push_back(job);
 	return job.job_id;
@@ -264,7 +240,7 @@ int32_t GardenTextureBaker::enqueue_linear_mips_tail(
 	GardenBaker::BakeJob job;
 	job.job_id = static_cast<int32_t>(batch->jobs.size());
 	job.kind = GardenBaker::JOB_LINEAR_MIPS_TAIL;
-	job.linear_mips.rgba8_mip_chain = packed_to_vector(p_rgba8_mip_chain);
+	job.linear_mips.rgba8_mip_chain = p_rgba8_mip_chain;
 	job.linear_mips.width = p_width;
 	job.linear_mips.height = p_height;
 	job.linear_mips.mip_count = p_mip_count;
@@ -274,48 +250,106 @@ int32_t GardenTextureBaker::enqueue_linear_mips_tail(
 	return job.job_id;
 }
 
-void GardenTextureBaker::_execute_batch_task(void *p_userdata) {
-	AsyncBatchRunner *runner = static_cast<AsyncBatchRunner *>(p_userdata);
-	*runner->status = runner->backend->execute_batch(*runner->jobs, *runner->results);
-	*runner->completed = true;
-	memdelete(runner);
+void GardenTextureBaker::_batch_thread_entry(void *p_userdata) {
+	static_cast<GardenTextureBaker *>(p_userdata)->_batch_thread_loop();
+}
+
+void GardenTextureBaker::_batch_thread_loop() {
+	while (true) {
+		BatchState *batch = nullptr;
+		{
+			MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+			while (submitted_queue.is_empty() && !batch_thread_shutdown) {
+				batch_queue_cv.wait(qlock);
+			}
+			if (batch_thread_shutdown) {
+				break;
+			}
+			batch = submitted_queue[0];
+			submitted_queue.remove_at(0);
+		}
+
+		batch->status = active_backend->execute_batch(batch->jobs, batch->results);
+
+		{
+			MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+			batch->completed = true;
+			batch_done_cv.notify_all();
+		}
+	}
 }
 
 void GardenTextureBaker::_run_batch_now(BatchState *p_batch) {
 	p_batch->status = active_backend->execute_batch(p_batch->jobs, p_batch->results);
+	MutexLock<BinaryMutex> qlock(batch_queue_mutex);
 	p_batch->completed = true;
+	batch_done_cv.notify_all();
 }
 
 Error GardenTextureBaker::submit_batch(int64_t p_batch_id) {
 	ensure_backend_initialized();
-	MutexLock lock(state_mutex);
-	BatchState **batch_ptr = batches.getptr(p_batch_id);
-	ERR_FAIL_NULL_V_MSG(batch_ptr, ERR_INVALID_PARAMETER, "Invalid GardenTextureBaker batch ID.");
-	BatchState *batch = *batch_ptr;
-	if (batch->submitted) {
-		return OK;
-	}
-	batch->submitted = true;
-
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-	if (wtp != nullptr) {
-		AsyncBatchRunner *runner = memnew(AsyncBatchRunner);
-		runner->baker = this;
-		runner->backend = active_backend;
-		runner->jobs = &batch->jobs;
-		runner->results = &batch->results;
-		runner->status = &batch->status;
-		runner->completed = &batch->completed;
-		batch->task_id = wtp->add_native_task(&_execute_batch_task, runner, false, "GardenTextureBakerBatch");
-	} else {
+	const bool on_pool_worker = (wtp != nullptr) &&
+			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
+					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
+
+	BatchState *batch = nullptr;
+	bool run_inline = false;
+	{
+		MutexLock lock(state_mutex);
+		BatchState **batch_ptr = batches.getptr(p_batch_id);
+		ERR_FAIL_NULL_V_MSG(batch_ptr, ERR_INVALID_PARAMETER, "Invalid GardenTextureBaker batch ID.");
+		batch = *batch_ptr;
+		if (batch->submitted) {
+			return OK;
+		}
+		if (batch->jobs.is_empty()) {
+			batch->submitted = true;
+			batch->completed = true;
+			return OK;
+		}
+
+#ifdef THREADS_ENABLED
+		if (on_pool_worker) {
+			// Run inline when submitted from a WorkerThreadPool worker so ~GardenTextureBaker()
+			// on that worker can never block joining batch_thread while it waits on the pool.
+			batch->submitted = true;
+			run_inline = true;
+		} else {
+			MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+			if (batch_thread_shutdown) {
+				return ERR_UNAVAILABLE;
+			}
+			if (submitted_queue.push_back(batch)) {
+				return ERR_OUT_OF_MEMORY;
+			}
+			if (!batch_thread_started) {
+				batch_thread.start(&_batch_thread_entry, this);
+				batch_thread_started = true;
+			}
+			batch->submitted = true;
+			batch_queue_cv.notify_one();
+		}
+#else
+		(void)on_pool_worker;
+		batch->submitted = true;
+		run_inline = true;
+#endif
+	}
+
+	if (run_inline) {
 		_run_batch_now(batch);
 	}
 	return OK;
 }
 
 Array GardenTextureBaker::wait_batch(int64_t p_batch_id) {
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	const bool on_pool_worker = (wtp != nullptr) &&
+			(wtp->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
+					wtp->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
+
 	BatchState *batch = nullptr;
-	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
 	bool was_submitted = false;
 	{
 		MutexLock lock(state_mutex);
@@ -325,23 +359,32 @@ Array GardenTextureBaker::wait_batch(int64_t p_batch_id) {
 		if (batch->waiting) {
 			return Array();
 		}
+		if (batch->submitted) {
+			MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+			if (on_pool_worker && !batch->completed) {
+				ERR_FAIL_V_MSG(Array(), "Cannot block a WorkerThreadPool thread waiting on an in-flight GardenTextureBaker batch.");
+			}
+		}
 		batch->waiting = true;
 		was_submitted = batch->submitted;
-		task_id = batch->task_id;
 	}
 
 	if (!was_submitted) {
 		ensure_backend_initialized();
 		_run_batch_now(batch);
-	} else if (task_id != WorkerThreadPool::INVALID_TASK_ID) {
-		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-		if (wtp != nullptr) {
-			const Error wait_err = wtp->wait_for_task_completion(task_id);
-			if (wait_err != OK) {
-				MutexLock lock(state_mutex);
-				batch->waiting = false;
-				return Array();
+	} else {
+		bool is_done = false;
+		{
+			MutexLock<BinaryMutex> qlock(batch_queue_mutex);
+			while (!batch->completed && !batch_thread_shutdown) {
+				batch_done_cv.wait(qlock);
 			}
+			is_done = batch->completed;
+		}
+		if (!is_done) {
+			MutexLock lock(state_mutex);
+			batch->waiting = false;
+			return Array();
 		}
 	}
 
@@ -356,7 +399,7 @@ Array GardenTextureBaker::wait_batch(int64_t p_batch_id) {
 		const GardenBaker::BakeJobResult &r = batch->results[i];
 		Dictionary d;
 		d["job_id"] = r.job_id;
-		d["data"] = vector_to_packed(r.data);
+		d["data"] = r.data;
 		d["width"] = r.width;
 		d["height"] = r.height;
 		d["mip_count"] = r.mip_count;
