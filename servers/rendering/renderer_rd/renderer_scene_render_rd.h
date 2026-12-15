@@ -369,7 +369,7 @@ public:
 	virtual void update() override;
 
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) override;
-	_FORCE_INLINE_ RSE::ViewportDebugDraw get_debug_draw_mode() const {
+	virtual RSE::ViewportDebugDraw get_debug_draw_mode() const override {
 		return debug_draw;
 	}
 	virtual void set_gi_hold(bool p_hold, bool p_history_cut) override {
