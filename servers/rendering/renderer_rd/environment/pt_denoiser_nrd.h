@@ -60,9 +60,13 @@ private:
 		float z_far;
 		float hit_dist_a;
 		float hit_dist_b;
+		float hit_dist_c;
+		float pad0;
+		float pad1;
+		float pad2;
 	};
 
-	static_assert(sizeof(PackParamsUbo) == 32);
+	static_assert(sizeof(PackParamsUbo) == 48);
 
 	struct CompiledPipeline {
 		RID shader;
@@ -75,6 +79,7 @@ private:
 	PtDenoiser *owner = nullptr;
 	void *dll_handle = nullptr;
 	bool load_attempted = false;
+	bool nrd_ready = false;
 	bool banner_printed = false;
 
 	NrdAbi::CreateInstanceFn fn_create_instance = nullptr;
@@ -113,6 +118,7 @@ private:
 	bool _load_library();
 	bool _resolve_symbols();
 	bool _create_nrd_instance(RD *p_rd);
+	void _release_instance(RD *p_rd);
 	bool _compile_nrd_pipelines(RD *p_rd);
 	bool _ensure_pack_pipeline(RD *p_rd);
 	bool _sync_textures(RD *p_rd, const Size2i &p_size);

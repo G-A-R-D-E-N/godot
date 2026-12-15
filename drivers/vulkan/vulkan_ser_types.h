@@ -34,6 +34,12 @@
 
 #include <drivers/vulkan/godot_vulkan.h>
 
+#if !(defined(MACOS_ENABLED) || defined(IOS_ENABLED))
+#define VULKAN_RAYTRACING_ENABLED 1
+#else
+#define VULKAN_RAYTRACING_ENABLED 0
+#endif
+
 struct VulkanSerCapabilities {
 	bool ext_extension_enabled = false;
 	bool nv_extension_enabled = false;

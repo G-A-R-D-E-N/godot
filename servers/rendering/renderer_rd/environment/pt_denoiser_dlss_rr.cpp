@@ -41,7 +41,6 @@
 using namespace RendererRD;
 
 static constexpr uint32_t VK_LAYOUT_GENERAL = 1;
-static constexpr uint32_t VK_LAYOUT_DEPTH_STENCIL_READ_ONLY = 4;
 static constexpr uint32_t VK_LAYOUT_SHADER_READ_ONLY = 5;
 static constexpr uint32_t VK_USAGE_SAMPLED_STORAGE = 0x00000004u | 0x00000008u;
 
@@ -522,7 +521,7 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	payload->fn_hook_after_present = fn_sl_hook_vk_after_present;
 	payload->frame_token = frame_token;
 	payload->viewport = viewport;
-	payload->resources[0] = _make_vk_resource(rd, p_inputs.depth, p_inputs.size, VK_LAYOUT_DEPTH_STENCIL_READ_ONLY, VK_USAGE_SAMPLED_STORAGE);
+	payload->resources[0] = _make_vk_resource(rd, p_inputs.depth, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY, VK_USAGE_SAMPLED_STORAGE);
 	payload->resources[1] = _make_vk_resource(rd, p_inputs.primary_mv, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY, VK_USAGE_SAMPLED_STORAGE);
 	payload->resources[2] = _make_vk_resource(rd, in_color, p_inputs.size, VK_LAYOUT_GENERAL, VK_USAGE_SAMPLED_STORAGE);
 	payload->resources[3] = _make_vk_resource(rd, p_inputs.output_hdr, p_inputs.size, VK_LAYOUT_GENERAL, VK_USAGE_SAMPLED_STORAGE);
@@ -563,6 +562,7 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	for (int i = 0; i < 9; i++) {
 		cb_res[i] = { rids[i], RD::CALLBACK_RESOURCE_TYPE_TEXTURE, usages[i] };
 	}
+	rd->texture_copy(in_color, p_inputs.output_hdr, Vector3(), Vector3(), Vector3(float(p_inputs.size.x), float(p_inputs.size.y), 1.0f), 0, 0, 0, 0);
 	if (rd->driver_callback_add(&_sl_eval_driver_callback, payload, VectorView<RD::CallbackResource>(cb_res, 9)) != OK) {
 		s_sl_eval_failed = true;
 		memdelete(payload);

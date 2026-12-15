@@ -47,8 +47,12 @@ const char *PtDenoiser::get_backend_name(Backend p_backend) {
 	}
 }
 
-PtDenoiser::Backend PtDenoiser::resolve_configured_backend() {
+void PtDenoiser::register_project_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/path_tracing/denoiser_backend", PROPERTY_HINT_ENUM, "Native,NRD,DLSS-RR"), 0);
+}
+
+PtDenoiser::Backend PtDenoiser::resolve_configured_backend() {
+	register_project_settings();
 	OS *os = OS::get_singleton();
 	if (os != nullptr) {
 		const String env = os->get_environment("GARDEN_PT_DENOISER_BACKEND").strip_edges().to_lower();

@@ -115,6 +115,7 @@ public:
 	void register_default_external_backends();
 	bool has_external_backend(Backend p_backend) const;
 	Backend resolve_active_backend(const Config &p_config) const;
+	static void register_project_settings();
 	static Backend resolve_configured_backend();
 	static const char *get_backend_name(Backend p_backend);
 	bool dispatch_remodulate_external(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, RID p_diff, RID p_spec, bool p_decode_ycocg);

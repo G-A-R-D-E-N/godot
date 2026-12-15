@@ -14,6 +14,10 @@ layout(set = 0, binding = 0, std140) uniform Params {
 	float z_far;
 	float hit_dist_a;
 	float hit_dist_b;
+	float hit_dist_c;
+	float pad0;
+	float pad1;
+	float pad2;
 }
 params;
 
@@ -66,6 +70,12 @@ vec3 sanitize_rgb(vec3 p_c) {
 	return clamp(p_c, vec3(0.0), vec3(65504.0));
 }
 
+float nrd_hit_dist_norm(float p_view_z, float p_roughness) {
+	float f = 1.0 - exp2(-200.0 * p_roughness * p_roughness);
+	float smc = f * sqrt(clamp(p_roughness, 0.0, 1.0));
+	return max((params.hit_dist_a + abs(p_view_z) * params.hit_dist_b) * mix(params.hit_dist_c, 1.0, smc), 1e-3);
+}
+
 void main() {
 	uvec2 gid = gl_GlobalInvocationID.xy;
 	if (gid.x >= params.width || gid.y >= params.height) {
@@ -86,9 +96,8 @@ void main() {
 
 	vec4 diff = textureLod(sampler2D(raw_diffuse_tex, nearest_sampler), uv, 0.0);
 	vec4 spec = textureLod(sampler2D(raw_specular_tex, nearest_sampler), uv, 0.0);
-	float norm_scale = max(params.hit_dist_a + view_z * params.hit_dist_b, 1e-3);
-	float diff_hit = clamp(diff.a / norm_scale, 0.0, 1.0);
-	float spec_hit = clamp(spec.a / norm_scale, 0.0, 1.0);
+	float diff_hit = clamp(diff.a / nrd_hit_dist_norm(view_z, 1.0), 0.0, 1.0);
+	float spec_hit = clamp(spec.a / nrd_hit_dist_norm(view_z, roughness), 0.0, 1.0);
 
 	vec2 mv = textureLod(sampler2D(primary_mv_tex, nearest_sampler), uv, 0.0).xy;
 	if (any(isnan(mv)) || any(isinf(mv))) {

@@ -379,6 +379,7 @@ RendererCompositorRD::RendererCompositorRD() {
 	material_storage = memnew(RendererRD::MaterialStorage);
 	mesh_storage = memnew(RendererRD::MeshStorage);
 	ray_scene = memnew(RendererRD::RayScene);
+	RendererRD::PtDenoiser::register_project_settings();
 	light_storage = memnew(RendererRD::LightStorage);
 	particles_storage = memnew(RendererRD::ParticlesStorage);
 	fog = memnew(RendererRD::Fog);

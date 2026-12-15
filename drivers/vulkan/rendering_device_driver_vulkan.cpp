@@ -48,13 +48,6 @@
 
 #define ARRAY_SIZE(a) std_size(a)
 
-// Disable raytracing support on macOS and iOS due to MoltenVK limitations.
-#if !(defined(MACOS_ENABLED) || defined(IOS_ENABLED))
-#define VULKAN_RAYTRACING_ENABLED 1
-#else
-#define VULKAN_RAYTRACING_ENABLED 0
-#endif
-
 #define PRINT_NATIVE_COMMANDS 0
 
 // Enable the use of re-spirv for optimizing shaders after applying specialization constants.

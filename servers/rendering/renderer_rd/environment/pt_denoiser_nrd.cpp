@@ -177,8 +177,26 @@ bool PtDenoiserNrd::_resolve_symbols() {
 			load_sym("GetComputeDispatches", fn_get_compute_dispatches);
 }
 
+void PtDenoiserNrd::_release_instance(RD *p_rd) {
+	nrd_ready = false;
+	if (p_rd != nullptr) {
+		for (CompiledPipeline &cp : pipelines) {
+			_free_rd_rid(p_rd, cp.pipeline);
+			_free_rd_rid(p_rd, cp.shader);
+		}
+		pipelines.clear();
+		_free_rd_rid(p_rd, nrd_ubo);
+		_free_rd_rid(p_rd, sampler_nearest);
+		_free_rd_rid(p_rd, sampler_linear);
+	}
+	if (nrd_instance != nullptr && fn_destroy_instance != nullptr) {
+		fn_destroy_instance(*nrd_instance);
+		nrd_instance = nullptr;
+	}
+}
+
 bool PtDenoiserNrd::_create_nrd_instance(RD *p_rd) {
-	if (nrd_instance != nullptr) {
+	if (nrd_ready) {
 		return true;
 	}
 	const NrdAbi::LibraryDesc *ld = fn_get_library_desc();
@@ -196,6 +214,7 @@ bool PtDenoiserNrd::_create_nrd_instance(RD *p_rd) {
 	}
 	const NrdAbi::InstanceDesc *id = fn_get_instance_desc(*nrd_instance);
 	if (id == nullptr || id->pipelinesNum == 0) {
+		_release_instance(p_rd);
 		return false;
 	}
 	inst_desc = *id;
@@ -210,7 +229,12 @@ bool PtDenoiserNrd::_create_nrd_instance(RD *p_rd) {
 	s_lin.mag_filter = RD::SAMPLER_FILTER_LINEAR;
 	s_lin.min_filter = RD::SAMPLER_FILTER_LINEAR;
 	sampler_linear = p_rd->sampler_create(s_lin);
-	return nrd_ubo.is_valid() && sampler_nearest.is_valid() && sampler_linear.is_valid() && _compile_nrd_pipelines(p_rd);
+	if (!nrd_ubo.is_valid() || !sampler_nearest.is_valid() || !sampler_linear.is_valid() || !_compile_nrd_pipelines(p_rd)) {
+		_release_instance(p_rd);
+		return false;
+	}
+	nrd_ready = true;
+	return true;
 }
 
 static void _scan_nrd_spirv_set1_samplers(const void *p_bytecode, uint64_t p_size, uint32_t p_cb_space, uint32_t p_s0, uint32_t p_s1, bool &r_uses_s0, bool &r_uses_s1) {
@@ -372,6 +396,7 @@ bool PtDenoiserNrd::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_in
 	ubo.z_far = MAX(p_inputs.camera_far, ubo.z_near + 1.0f);
 	ubo.hit_dist_a = 3.0f;
 	ubo.hit_dist_b = 0.1f;
+	ubo.hit_dist_c = 20.0f;
 	p_rd->buffer_update(pack_ubo, 0, sizeof(PackParamsUbo), &ubo);
 
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
@@ -537,13 +562,9 @@ bool PtDenoiserNrd::dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDe
 
 void PtDenoiserNrd::release() {
 	RD *rd = RD::get_singleton();
+	_release_instance(rd);
 	if (rd != nullptr) {
 		_release_textures(rd);
-		for (CompiledPipeline &cp : pipelines) {
-			_free_rd_rid(rd, cp.pipeline);
-			_free_rd_rid(rd, cp.shader);
-		}
-		pipelines.clear();
 		_free_rd_rid(rd, pack_pipeline);
 		if (pack_shader != nullptr) {
 			if (pack_version.is_valid()) {
@@ -554,13 +575,6 @@ void PtDenoiserNrd::release() {
 			pack_shader = nullptr;
 		}
 		_free_rd_rid(rd, pack_ubo);
-		_free_rd_rid(rd, nrd_ubo);
-		_free_rd_rid(rd, sampler_nearest);
-		_free_rd_rid(rd, sampler_linear);
-	}
-	if (nrd_instance != nullptr && fn_destroy_instance != nullptr) {
-		fn_destroy_instance(*nrd_instance);
-		nrd_instance = nullptr;
 	}
 	if (dll_handle != nullptr) {
 		OS::get_singleton()->close_dynamic_library(dll_handle);
