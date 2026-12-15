@@ -32,6 +32,7 @@
 
 #include "baker_cpu_backend.h"
 #include "baker_gpu_pipelines.h"
+#include "baker_gpu_wave.h"
 #include "baker_types.h"
 
 #include "core/os/condition_variable.h"
@@ -47,68 +48,10 @@ namespace GardenBaker {
 
 class BakerGpuBackend : public IBakerBackend {
 public:
-	struct PreparedGpuJob {
-		int original_index = -1;
-		int32_t job_id = 0;
-		int width = 0;
-		int height = 0;
-		int mip_count = 1;
-		BakeFormat format = FORMAT_BC7;
-		uint32_t mip_flags = MIP_FLAG_NONE;
-		float rdo_lambda = 0.0f;
-		bool gpu_mip_gen = false;
-		bool use_rdo = false;
-		bool valid = false;
-
-		Vector<float> mip0_rgba;
-		Vector<uint8_t> rgba8_chain;
-
-		uint32_t total_ping_texels = 0;
-		uint32_t total_pong_texels = 0;
-		uint32_t total_rgba8_texels = 0;
-		uint32_t total_bc_bytes = 0;
-	};
-
-	struct PreparedBatch {
-		const Vector<BakeJob> *jobs = nullptr;
-		Vector<BakeJobResult> *results = nullptr;
-		Vector<PreparedGpuJob> prepared;
-		const BakeJob *jobs_ptr = nullptr;
-		BakeJobResult *results_ptr = nullptr;
-		PreparedGpuJob *prepared_ptr = nullptr;
-		uint32_t ready_shader_mask = 0;
-		uint64_t budget_bytes = 0;
-	};
+	using PreparedGpuJob = GardenBaker::PreparedGpuJob;
+	using PreparedBatch = GardenBaker::PreparedBatch;
 
 private:
-	struct GpuArena {
-		RID mip_ping_buf;
-		RID mip_pong_buf;
-		RID nlen_buf;
-		RID rgba8_chain_buf;
-		RID bc_out_buf;
-		RID bc_rdo_buf;
-
-		uint32_t mip_ping_bytes = 0;
-		uint32_t mip_pong_bytes = 0;
-		uint32_t nlen_bytes = 0;
-		uint32_t rgba8_chain_bytes = 0;
-		uint32_t bc_out_bytes = 0;
-		uint32_t bc_rdo_bytes = 0;
-
-		RID ds_ping_to_pong_set;
-		RID ds_pong_to_ping_set;
-		RID fin_ping_set;
-		RID fin_pong_set;
-		RID bc1_bc3_set;
-		RID bc_rgtc_set;
-		RID bc7_set;
-		RID bc_rdo_set;
-
-		void release_uniform_sets(RenderingDevice *p_rd);
-		void release_all(RenderingDevice *p_rd);
-	};
-
 	mutable Mutex submit_mutex;
 	mutable BinaryMutex queue_mutex;
 	ConditionVariable queue_cv;
@@ -144,28 +87,12 @@ private:
 	void _init_on_gpu_thread();
 	void _release_on_gpu_thread();
 
-	bool _ensure_arena_capacity(
-			uint32_t p_req_ping,
-			uint32_t p_req_pong,
-			uint32_t p_req_nlen,
-			uint32_t p_req_rgba8,
-			uint32_t p_req_bc_out,
-			uint32_t p_req_bc_rdo,
-			uint64_t p_budget_bytes);
-	bool _ensure_wave_uniform_sets(
-			bool p_need_ds_p2p,
-			bool p_need_ds_p2p_rev,
-			bool p_need_fin_ping,
-			bool p_need_fin_pong,
-			bool p_need_bc1_bc3,
-			bool p_need_bc_rgtc,
-			bool p_need_bc7,
-			bool p_need_bc_rdo);
-	bool _execute_wave_on_gpu_thread(
+	void _run_homogeneous_waves_on_gpu_thread(
 			const PreparedBatch &p_batch,
-			const Vector<int> &p_wave_indices,
-			uint64_t p_budget_bytes,
-			Vector<BakeJobResult> &r_results);
+			const Vector<int> &p_indices,
+			bool p_is_rdo_wave,
+			Vector<BakeJobResult> &r_results,
+			Vector<int> &r_fallback_indices);
 	Error _execute_prepared_on_gpu_thread(
 			const PreparedBatch &p_batch,
 			const Vector<int> &p_gpu_indices,

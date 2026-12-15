@@ -515,7 +515,7 @@ TEST_CASE("[GardenTextureBaker] RGTC O(1) projection quantization matches exhaus
 		const float inv_span = 7.0f / (f0 - f1);
 		float sse = 0.0f;
 		for (int i = 0; i < 16; i++) {
-			const float qf = std::max(0.0f, std::min(7.0f, std::floor((f0 - p_vals[i]) * inv_span + 0.5f)));
+			const float qf = std::max(0.0f, std::min(7.0f, std::ceil((f0 - p_vals[i]) * inv_span - 0.5f)));
 			const float p = ((7.0f - qf) * f0 + qf * f1) / 7.0f;
 			const float d = p_vals[i] - p;
 			sse += d * d;
@@ -666,11 +666,13 @@ TEST_CASE("[GardenTextureBaker] NormalToHeight threshold early-out and generate_
 	REQUIRE(results.size() == 4);
 
 	CHECK(results[0].data.is_empty());
+	CHECK(results[0].mip_count == 0);
 	CHECK(results[0].width == 16);
 	CHECK(results[0].height == 16);
 	CHECK(results[0].scale == doctest::Approx(0.0f).epsilon(1e-4));
 
 	CHECK(results[1].data.is_empty());
+	CHECK(results[1].mip_count == 0);
 	CHECK(results[1].slope_residual > 0.5f);
 
 	CHECK(results[2].mip_count == 5);
@@ -698,7 +700,7 @@ TEST_CASE("[GardenTextureBaker] NormalToHeight threshold early-out and generate_
 	const Dictionary res0 = out[0];
 	const PackedByteArray d0 = res0["data"];
 	CHECK(d0.is_empty());
-	CHECK(int(res0["mip_count"]) == 5);
+	CHECK(int(res0["mip_count"]) == 0);
 }
 
 TEST_CASE("[GardenTextureBaker] Multi-job wave batching, GPU alpha-weighted parity, and concurrent mixed batches") {

@@ -357,6 +357,126 @@ uint8_t quantize_unorm8(float p_val) {
 	return static_cast<uint8_t>(std::floor(c * 255.0f + 0.5f));
 }
 
+namespace {
+
+bool is_identity_rgba8_source(const PackTextureJob &p_job, int p_w, int p_h, int64_t p_texels) {
+	if (p_job.channel_sources.is_empty() || int64_t(p_job.channel_sources[0].size()) < p_texels * 4) {
+		return false;
+	}
+	for (int c = 0; c < 4; c++) {
+		const ChannelDesc &desc = p_job.channels[c];
+		if (desc.src_idx != 0 || desc.width != p_w || desc.height != p_h ||
+				desc.format != SRC_FMT_RGBA8 || desc.channel != c || desc.invert != 0) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void assemble_pack_mip0_fast_rgba8(const uint8_t *p_src, int64_t p_texels, uint32_t p_flags, float *r_dst) {
+	const bool is_srgb = (p_flags & MIP_FLAG_SRGB) != 0;
+	const bool is_normal = (p_flags & MIP_FLAG_NORMAL) != 0;
+	const float *unorm_lut = get_unorm8_lut();
+	if (is_normal) {
+		for (int64_t i = 0; i < p_texels; i++) {
+			const int64_t o = i * 4;
+			const float nx = unorm_lut[p_src[o + 0]] * 2.0f - 1.0f;
+			const float ny = unorm_lut[p_src[o + 1]] * 2.0f - 1.0f;
+			const float nz = std::sqrt(std::max(0.0f, 1.0f - nx * nx - ny * ny));
+			const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+			if (len > 1e-6f) {
+				r_dst[o + 0] = nx / len;
+				r_dst[o + 1] = ny / len;
+				r_dst[o + 2] = nz / len;
+			} else {
+				r_dst[o + 0] = 0.0f;
+				r_dst[o + 1] = 0.0f;
+				r_dst[o + 2] = 1.0f;
+			}
+			r_dst[o + 3] = unorm_lut[p_src[o + 3]];
+		}
+		return;
+	}
+	if (is_srgb) {
+		const float *srgb_lut = get_srgb_u8_to_linear_lut();
+		for (int64_t i = 0; i < p_texels; i++) {
+			const int64_t o = i * 4;
+			r_dst[o + 0] = srgb_lut[p_src[o + 0]];
+			r_dst[o + 1] = srgb_lut[p_src[o + 1]];
+			r_dst[o + 2] = srgb_lut[p_src[o + 2]];
+			r_dst[o + 3] = unorm_lut[p_src[o + 3]];
+		}
+		return;
+	}
+	for (int64_t i = 0; i < p_texels; i++) {
+		const int64_t o = i * 4;
+		r_dst[o + 0] = unorm_lut[p_src[o + 0]];
+		r_dst[o + 1] = unorm_lut[p_src[o + 1]];
+		r_dst[o + 2] = unorm_lut[p_src[o + 2]];
+		r_dst[o + 3] = unorm_lut[p_src[o + 3]];
+	}
+}
+
+void write_assembled_texel(const float p_ch[4], bool p_is_normal, bool p_is_srgb, float *r_out) {
+	if (p_is_normal) {
+		const float nx = p_ch[0] * 2.0f - 1.0f;
+		const float ny = p_ch[1] * 2.0f - 1.0f;
+		const float nz = std::sqrt(std::max(0.0f, 1.0f - nx * nx - ny * ny));
+		const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
+		if (len > 1e-6f) {
+			r_out[0] = nx / len;
+			r_out[1] = ny / len;
+			r_out[2] = nz / len;
+		} else {
+			r_out[0] = 0.0f;
+			r_out[1] = 0.0f;
+			r_out[2] = 1.0f;
+		}
+		r_out[3] = p_ch[3];
+	} else if (p_is_srgb) {
+		r_out[0] = srgb_to_linear(p_ch[0]);
+		r_out[1] = srgb_to_linear(p_ch[1]);
+		r_out[2] = srgb_to_linear(p_ch[2]);
+		r_out[3] = clamp01(p_ch[3]);
+	} else {
+		r_out[0] = clamp01(p_ch[0]);
+		r_out[1] = clamp01(p_ch[1]);
+		r_out[2] = clamp01(p_ch[2]);
+		r_out[3] = clamp01(p_ch[3]);
+	}
+}
+
+void sample_packed_texel(const PackTextureJob &p_job, int p_x, int p_y, int p_w, int p_h, float r_ch[4]) {
+	const bool is_srgb = (p_job.mip_flags & MIP_FLAG_SRGB) != 0;
+	const bool is_normal = (p_job.mip_flags & MIP_FLAG_NORMAL) != 0;
+	for (int c = 0; c < 4; c++) {
+		const ChannelDesc &desc = p_job.channels[c];
+		float v = p_job.constant_fills[c];
+		if (desc.src_idx >= 0 && desc.src_idx < p_job.channel_sources.size() && desc.width > 0 && desc.height > 0) {
+			const bool linearize_srgb = is_srgb && !is_normal && c < 3;
+			v = sample_channel_bilinear(p_job.channel_sources[desc.src_idx], desc, p_x, p_y, p_w, p_h, linearize_srgb);
+		}
+		if (desc.invert != 0) {
+			v = 1.0f - v;
+		}
+		r_ch[c] = v;
+	}
+}
+
+void assemble_pack_mip0_generic(const PackTextureJob &p_job, int p_w, int p_h, float *r_dst) {
+	const bool is_srgb = (p_job.mip_flags & MIP_FLAG_SRGB) != 0;
+	const bool is_normal = (p_job.mip_flags & MIP_FLAG_NORMAL) != 0;
+	for (int y = 0; y < p_h; y++) {
+		for (int x = 0; x < p_w; x++) {
+			float ch_val[4];
+			sample_packed_texel(p_job, x, y, p_w, p_h, ch_val);
+			write_assembled_texel(ch_val, is_normal, is_srgb, r_dst + (y * p_w + x) * 4);
+		}
+	}
+}
+
+} // namespace
+
 void assemble_pack_mip0(const PackTextureJob &p_job, MipLevelRGBAF &r_mip0) {
 	const int w = std::max(1, std::min(16384, p_job.out_width));
 	const int h = std::max(1, std::min(16384, p_job.out_height));
@@ -372,106 +492,10 @@ void assemble_pack_mip0(const PackTextureJob &p_job, MipLevelRGBAF &r_mip0) {
 	r_mip0.rgba.resize(static_cast<int>(texels * 4));
 	float *dst = r_mip0.rgba.ptrw();
 
-	const bool is_srgb = (p_job.mip_flags & MIP_FLAG_SRGB) != 0;
-	const bool is_normal = (p_job.mip_flags & MIP_FLAG_NORMAL) != 0;
-
-	// Fast path: single RGBA8 source matching output dimensions, identity channel order (0,1,2,3), no invert.
-	bool can_fast_rgba8 = !p_job.channel_sources.is_empty() && int64_t(p_job.channel_sources[0].size()) >= texels * 4;
-	for (int c = 0; c < 4 && can_fast_rgba8; c++) {
-		const ChannelDesc &desc = p_job.channels[c];
-		if (desc.src_idx != 0 || desc.width != w || desc.height != h ||
-				desc.format != SRC_FMT_RGBA8 || desc.channel != c || desc.invert != 0) {
-			can_fast_rgba8 = false;
-		}
-	}
-	if (can_fast_rgba8) {
-		const uint8_t *src = p_job.channel_sources[0].ptr();
-		const float *unorm_lut = get_unorm8_lut();
-		if (is_normal) {
-			for (int64_t i = 0; i < texels; i++) {
-				const int64_t o = i * 4;
-				const float nx = unorm_lut[src[o + 0]] * 2.0f - 1.0f;
-				const float ny = unorm_lut[src[o + 1]] * 2.0f - 1.0f;
-				const float nz_sq = std::max(0.0f, 1.0f - nx * nx - ny * ny);
-				const float nz = std::sqrt(nz_sq);
-				const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
-				if (len > 1e-6f) {
-					dst[o + 0] = nx / len;
-					dst[o + 1] = ny / len;
-					dst[o + 2] = nz / len;
-				} else {
-					dst[o + 0] = 0.0f;
-					dst[o + 1] = 0.0f;
-					dst[o + 2] = 1.0f;
-				}
-				dst[o + 3] = unorm_lut[src[o + 3]];
-			}
-		} else if (is_srgb) {
-			const float *srgb_lut = get_srgb_u8_to_linear_lut();
-			for (int64_t i = 0; i < texels; i++) {
-				const int64_t o = i * 4;
-				dst[o + 0] = srgb_lut[src[o + 0]];
-				dst[o + 1] = srgb_lut[src[o + 1]];
-				dst[o + 2] = srgb_lut[src[o + 2]];
-				dst[o + 3] = unorm_lut[src[o + 3]];
-			}
-		} else {
-			for (int64_t i = 0; i < texels; i++) {
-				const int64_t o = i * 4;
-				dst[o + 0] = unorm_lut[src[o + 0]];
-				dst[o + 1] = unorm_lut[src[o + 1]];
-				dst[o + 2] = unorm_lut[src[o + 2]];
-				dst[o + 3] = unorm_lut[src[o + 3]];
-			}
-		}
-		return;
-	}
-
-	for (int y = 0; y < h; y++) {
-		for (int x = 0; x < w; x++) {
-			float ch_val[4];
-			for (int c = 0; c < 4; c++) {
-				const ChannelDesc &desc = p_job.channels[c];
-				float v = p_job.constant_fills[c];
-				if (desc.src_idx >= 0 && desc.src_idx < p_job.channel_sources.size() && desc.width > 0 && desc.height > 0) {
-					const bool linearize_srgb = is_srgb && !is_normal && c < 3;
-					v = sample_channel_bilinear(p_job.channel_sources[desc.src_idx], desc, x, y, w, h, linearize_srgb);
-				}
-				if (desc.invert != 0) {
-					v = 1.0f - v;
-				}
-				ch_val[c] = v;
-			}
-
-			const int out_i = (y * w + x) * 4;
-			if (is_normal) {
-				const float nx = ch_val[0] * 2.0f - 1.0f;
-				const float ny = ch_val[1] * 2.0f - 1.0f;
-				const float nz_sq = std::max(0.0f, 1.0f - nx * nx - ny * ny);
-				const float nz = std::sqrt(nz_sq);
-				const float len = std::sqrt(nx * nx + ny * ny + nz * nz);
-				if (len > 1e-6f) {
-					dst[out_i + 0] = nx / len;
-					dst[out_i + 1] = ny / len;
-					dst[out_i + 2] = nz / len;
-				} else {
-					dst[out_i + 0] = 0.0f;
-					dst[out_i + 1] = 0.0f;
-					dst[out_i + 2] = 1.0f;
-				}
-				dst[out_i + 3] = ch_val[3];
-			} else if (is_srgb) {
-				dst[out_i + 0] = srgb_to_linear(ch_val[0]);
-				dst[out_i + 1] = srgb_to_linear(ch_val[1]);
-				dst[out_i + 2] = srgb_to_linear(ch_val[2]);
-				dst[out_i + 3] = clamp01(ch_val[3]);
-			} else {
-				dst[out_i + 0] = clamp01(ch_val[0]);
-				dst[out_i + 1] = clamp01(ch_val[1]);
-				dst[out_i + 2] = clamp01(ch_val[2]);
-				dst[out_i + 3] = clamp01(ch_val[3]);
-			}
-		}
+	if (is_identity_rgba8_source(p_job, w, h, texels)) {
+		assemble_pack_mip0_fast_rgba8(p_job.channel_sources[0].ptr(), texels, p_job.mip_flags, dst);
+	} else {
+		assemble_pack_mip0_generic(p_job, w, h, dst);
 	}
 }
 

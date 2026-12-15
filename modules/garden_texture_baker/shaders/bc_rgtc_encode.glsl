@@ -33,7 +33,7 @@ float eval_rgtc_sse_only(float vals[16], uint e0, uint e1) {
 	float inv_span = 7.0 / (f0 - f1);
 	float sse = 0.0;
 	for (int i = 0; i < 16; i++) {
-		float q = clamp(floor((f0 - vals[i]) * inv_span + 0.5), 0.0, 7.0);
+		float q = clamp(ceil((f0 - vals[i]) * inv_span - 0.5), 0.0, 7.0);
 		float p = ((7.0 - q) * f0 + q * f1) / 7.0;
 		float d = vals[i] - p;
 		sse += d * d;
@@ -46,7 +46,7 @@ void compute_rgtc_indices(float vals[16], uint e0, uint e1, out uint out_idx[16]
 	float f1 = float(e1);
 	float inv_span = 7.0 / (f0 - f1);
 	for (int i = 0; i < 16; i++) {
-		uint q = uint(clamp(floor((f0 - vals[i]) * inv_span + 0.5), 0.0, 7.0));
+		uint q = uint(clamp(ceil((f0 - vals[i]) * inv_span - 0.5), 0.0, 7.0));
 		out_idx[i] = (q == 0u) ? 0u : ((q == 7u) ? 1u : (q + 1u));
 	}
 }
