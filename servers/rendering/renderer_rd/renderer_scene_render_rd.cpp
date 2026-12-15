@@ -84,6 +84,10 @@ Ref<Image> RendererSceneRenderRD::sky_bake_panorama(RID p_sky, float p_energy, b
 	return sky.sky_bake_panorama(p_sky, p_energy, p_bake_irradiance, p_size);
 }
 
+void RendererSceneRenderRD::sky_bake_panorama_async(RID p_sky, float p_energy, bool p_bake_irradiance, const Size2i &p_size, const Callable &p_callback) {
+	sky.sky_bake_panorama_async(p_sky, p_energy, p_bake_irradiance, p_size, p_callback);
+}
+
 Dictionary RendererSceneRenderRD::sky_get_update_stats(RID p_sky) const {
 	return sky.sky_get_update_stats(p_sky);
 }
