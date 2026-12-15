@@ -417,12 +417,19 @@ void search_best_lattice(const std::vector<const HexChannel *> &p_structured, co
 		min_w = std::min(min_w, ch->width);
 		min_h = std::min(min_h, ch->height);
 	}
+	const int half_w = min_w / 2;
+	const int half_h = min_h / 2;
+	if (half_w < 1 || half_h < 1) {
+		return;
+	}
+	const int64_t dim_cap = static_cast<int64_t>(half_w) * static_cast<int64_t>(half_h);
+	const int max_n = static_cast<int>(std::min<int64_t>(p_o.max_offsets, dim_cap));
 	int best_a = 0, best_b = 0, best_d = 0;
 	double best_c = -std::numeric_limits<double>::max();
-	for (int n = 2; n <= p_o.max_offsets; n++) {
+	for (int n = 2; n <= max_n; n++) {
 		for (int a = 1; a <= n; a++) {
 			const int d = ((n % a) == 0) ? (n / a) : 0;
-			if (d == 0 || a > min_w / 2 || d > min_h / 2) {
+			if (d == 0 || a > half_w || d > half_h) {
 				continue;
 			}
 			for (int b = 0; b < a; b++) {
@@ -476,24 +483,32 @@ struct HexJob {
 	HexLatticeResult result;
 };
 
+bool load_rgba8_input(const PackedByteArray &p_buf, int p_w, int p_h, std::vector<uint8_t> &r_out) {
+	if (p_w < 1 || p_h < 1 || p_w > 16384 || p_h > 16384 || !is_pow2_pos(p_w) || !is_pow2_pos(p_h)) {
+		return false;
+	}
+	const uint64_t needed = static_cast<uint64_t>(p_w) * static_cast<uint64_t>(p_h) * 4ULL;
+	if (static_cast<uint64_t>(p_buf.size()) < needed) {
+		return false;
+	}
+	r_out.assign(p_buf.ptr(), p_buf.ptr() + static_cast<size_t>(needed));
+	return true;
+}
+
 void run_hex_job(HexJob &r_job) {
 	std::vector<uint8_t> norm_px;
 	int nw = 0, nh = 0;
-	if (!r_job.normal_rgba8.is_empty() && r_job.normal_w > 0 && r_job.normal_h > 0) {
+	if (!r_job.normal_rgba8.is_empty()) {
 		nw = r_job.normal_w;
 		nh = r_job.normal_h;
-		if (static_cast<size_t>(r_job.normal_rgba8.size()) < static_cast<size_t>(nw) * nh * 4u) {
+		if (!load_rgba8_input(r_job.normal_rgba8, nw, nh, norm_px)) {
 			return;
 		}
-		norm_px.assign(r_job.normal_rgba8.ptr(), r_job.normal_rgba8.ptr() + static_cast<size_t>(nw) * nh * 4u);
 	} else if (!r_job.normal_dds_path.is_empty()) {
-		if (!load_dds_mip_rgba8_from_file(r_job.normal_dds_path, 0, nw, nh, norm_px)) {
+		if (!load_dds_mip_rgba8_from_file(r_job.normal_dds_path, 0, nw, nh, norm_px) || !is_pow2_pos(nw) || !is_pow2_pos(nh)) {
 			return;
 		}
 	} else {
-		return;
-	}
-	if (!is_pow2_pos(nw) || !is_pow2_pos(nh)) {
 		return;
 	}
 
@@ -502,15 +517,18 @@ void run_hex_job(HexJob &r_job) {
 	const HexField *albedo_ptr = nullptr;
 	std::vector<uint8_t> alb_px;
 	int aw = 0, ah = 0;
-	if (!r_job.albedo_rgba8.is_empty() && r_job.albedo_w > 0 && r_job.albedo_h > 0 &&
-			static_cast<size_t>(r_job.albedo_rgba8.size()) >= static_cast<size_t>(r_job.albedo_w) * r_job.albedo_h * 4u) {
+	if (!r_job.albedo_rgba8.is_empty()) {
 		aw = r_job.albedo_w;
 		ah = r_job.albedo_h;
-		alb_px.assign(r_job.albedo_rgba8.ptr(), r_job.albedo_rgba8.ptr() + static_cast<size_t>(aw) * ah * 4u);
+		if (!load_rgba8_input(r_job.albedo_rgba8, aw, ah, alb_px)) {
+			return;
+		}
 	} else if (!r_job.albedo_dds_path.is_empty()) {
-		load_dds_mip_rgba8_from_file(r_job.albedo_dds_path, r_job.options.max_side, aw, ah, alb_px);
+		if (!load_dds_mip_rgba8_from_file(r_job.albedo_dds_path, r_job.options.max_side, aw, ah, alb_px) || !is_pow2_pos(aw) || !is_pow2_pos(ah)) {
+			return;
+		}
 	}
-	if (!alb_px.empty() && is_pow2_pos(aw) && is_pow2_pos(ah)) {
+	if (!alb_px.empty()) {
 		albedo_field = build_albedo_field(alb_px, aw, ah, r_job.options.max_side);
 		albedo_ptr = &albedo_field;
 	}
@@ -597,9 +615,13 @@ Array execute_hex_lattice_batch(const Array &p_specs) {
 			wtp->get_caller_task_id() == WorkerThreadPool::INVALID_TASK_ID &&
 			wtp->get_caller_group_id() == WorkerThreadPool::INVALID_TASK_ID;
 	if (use_pool) {
-		HexBatchCtx ctx{ jobs.data() };
-		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&hex_job_cb, &ctx, count, -1, true, "GardenHexTiling");
-		wtp->wait_for_group_task_completion(gid);
+		constexpr int HEX_MEMORY_WAVE_LIMIT = 4;
+		for (int base = 0; base < count; base += HEX_MEMORY_WAVE_LIMIT) {
+			const int wave = std::min(HEX_MEMORY_WAVE_LIMIT, count - base);
+			HexBatchCtx ctx{ jobs.data() + base };
+			WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&hex_job_cb, &ctx, wave, -1, true, "GardenHexTiling");
+			wtp->wait_for_group_task_completion(gid);
+		}
 	} else {
 		for (int i = 0; i < count; i++) {
 			run_hex_job(jobs[static_cast<size_t>(i)]);

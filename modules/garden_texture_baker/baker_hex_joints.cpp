@@ -214,11 +214,14 @@ JointComb search_comb_for_k(const JointCoverageStats &p_st, int p_n, int p_k, do
 }
 
 int count_joint_lines(const std::vector<double> &p_cov, int p_n, double p_line_cov) {
+	if (p_n <= 0 || !std::isfinite(p_line_cov)) {
+		return 0;
+	}
 	const bool first = p_cov[0] >= p_line_cov;
 	const bool last = p_cov[static_cast<size_t>(p_n - 1)] >= p_line_cov;
 	int lines = 0;
 	for (int t = 0; t < p_n;) {
-		if (p_cov[static_cast<size_t>(t)] < p_line_cov) {
+		if (!(p_cov[static_cast<size_t>(t)] >= p_line_cov)) {
 			t++;
 			continue;
 		}

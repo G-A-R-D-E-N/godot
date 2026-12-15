@@ -397,11 +397,16 @@ void run_dds_pack_phase(std::vector<DdsBatchItem> &r_items, const Vector<BakeJob
 }
 
 Dictionary build_dds_item_result(DdsBatchItem &r_item, GpakWriter *p_writer) {
-	if (r_item.ok && p_writer != nullptr && !r_item.virtual_path.is_empty()) {
-		const Error add_err = p_writer->add_bytes(r_item.virtual_path, r_item.stex_bytes, GpakWriter::COMPRESSION_RAW);
-		if (add_err != OK) {
+	if (r_item.ok && p_writer != nullptr) {
+		if (r_item.virtual_path.is_empty()) {
 			r_item.ok = false;
-			r_item.error = vformat("gpak add_bytes failed (%d)", static_cast<int>(add_err));
+			r_item.error = "empty virtual_path with GpakWriter";
+		} else {
+			const Error add_err = p_writer->add_bytes(r_item.virtual_path, r_item.stex_bytes, GpakWriter::COMPRESSION_RAW);
+			if (add_err != OK) {
+				r_item.ok = false;
+				r_item.error = vformat("gpak add_bytes failed (%d)", static_cast<int>(add_err));
+			}
 		}
 		r_item.stex_bytes.clear();
 	}

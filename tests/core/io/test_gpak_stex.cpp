@@ -44,6 +44,7 @@ TEST_FORCE_LINK(test_gpak_stex)
 #include "core/io/resource_saver.h"
 #include "scene/main/node.h"
 #include "scene/resources/packed_scene.h"
+#include "scene/resources/streamed_texture.h"
 #include "tests/test_utils.h"
 
 #include <cstring>
@@ -127,7 +128,7 @@ TEST_CASE("[Gpak] serialize_resource_bytes matches add_resource and round-trips 
 	memdelete(inst);
 }
 
-TEST_CASE("[Gpak] pack_stex_v2 and add_stex_v2 emit valid GSTF v2 headers and Zstd mip payloads") {
+TEST_CASE("[SceneTree][Gpak] pack_stex_v2 and add_stex_v2 match StreamedTexture2D GSTF v2 reader") {
 	ScopedPackedData pd;
 
 	// 16x16 DXT1 full mip chain: 16x16 (128B) + 8x8 (32B) + 4x4 (8B) + 2x2 (8B) + 1x1 (8B) = 184 bytes.
@@ -138,24 +139,29 @@ TEST_CASE("[Gpak] pack_stex_v2 and add_stex_v2 emit valid GSTF v2 headers and Zs
 		ptr[i] = static_cast<uint8_t>((i < 128) ? 0x55 : (i & 0xFF));
 	}
 
-	const PackedByteArray packed = GpakWriter::pack_stex_v2(Image::FORMAT_DXT1, 16, 16, chain, Vector2i(0, 0), 3);
-	REQUIRE(packed.size() > 36);
+	const PackedByteArray packed = GpakWriter::pack_stex_v2(Image::FORMAT_DXT1, 16, 16, chain, Vector2i(4, 16), 3);
+	// Header = 28 prefix + 5*8 mip pairs + 16 trailer = 84 bytes.
+	REQUIRE(packed.size() > 84);
 	CHECK(std::memcmp(packed.ptr(), "GSTF", 4) == 0);
 	CHECK(decode_uint32(packed.ptr() + 4) == 2u);
-	CHECK(decode_uint32(packed.ptr() + 8) == static_cast<uint32_t>(Image::FORMAT_DXT1));
+	CHECK(decode_uint32(packed.ptr() + 8) == 16u);
 	CHECK(decode_uint32(packed.ptr() + 12) == 16u);
-	CHECK(decode_uint32(packed.ptr() + 16) == 16u);
-	CHECK(decode_uint32(packed.ptr() + 20) == 5u);
-	// Level 0 (128B of uniform 0x55) compresses cleanly with Zstd flag bit set.
-	const uint32_t lvl0_flags = decode_uint32(packed.ptr() + 36 + 16);
-	const uint32_t lvl0_stored = decode_uint32(packed.ptr() + 36 + 12);
-	const uint32_t lvl0_uncomp = decode_uint32(packed.ptr() + 36 + 8);
-	CHECK(lvl0_flags == 1u);
-	CHECK(lvl0_uncomp == 128u);
-	CHECK(lvl0_stored < 128u);
-	// Level 1 (32B <= 64B threshold) stays raw (flags == 0).
-	const uint32_t lvl1_flags = decode_uint32(packed.ptr() + 36 + 20 + 16);
-	CHECK(lvl1_flags == 0u);
+	CHECK(decode_uint32(packed.ptr() + 16) == 184u);
+	CHECK(decode_uint32(packed.ptr() + 20) == static_cast<uint32_t>(Image::FORMAT_DXT1));
+	CHECK(decode_uint32(packed.ptr() + 24) == 4u); // num_mipmaps = 5 - 1
+	// Level 0 (128B of uniform 0x55) compresses cleanly with 0x80000000 bit set.
+	const uint32_t lvl0_field = decode_uint32(packed.ptr() + 28 + 4);
+	CHECK((lvl0_field & 0x80000000u) != 0u);
+	CHECK((lvl0_field & ~0x80000000u) < 128u);
+	// Level 1 (32B <= 64B threshold) stays raw (compressed bit clear).
+	const uint32_t lvl1_field = decode_uint32(packed.ptr() + 28 + 8 + 4);
+	CHECK((lvl1_field & 0x80000000u) == 0u);
+	CHECK(lvl1_field == 32u);
+	// Trailer flags, streaming_min, streaming_max, dictionary_id at offset 68.
+	CHECK(decode_uint32(packed.ptr() + 68) == 1u);
+	CHECK(decode_uint32(packed.ptr() + 72) == 4u);
+	CHECK(decode_uint32(packed.ptr() + 76) == 16u);
+	CHECK(decode_uint32(packed.ptr() + 80) == 0u);
 
 	// Invalid size must fail cleanly.
 	PackedByteArray bad_chain;
@@ -166,12 +172,23 @@ TEST_CASE("[Gpak] pack_stex_v2 and add_stex_v2 emit valid GSTF v2 headers and Zs
 	Ref<GpakWriter> writer;
 	writer.instantiate();
 	CHECK(writer->open(gpak_path, 0, "user://stexpack/", false, 3) == OK);
-	CHECK(writer->add_stex_v2("textures/test_d.stex", Image::FORMAT_DXT1, 16, 16, chain, Vector2i(0, 0), 3) == OK);
+	CHECK(writer->add_stex_v2("textures/test_d.stex", Image::FORMAT_DXT1, 16, 16, chain, Vector2i(4, 16), 3) == OK);
 	CHECK(writer->finish() == OK);
 
 	CHECK(GpakArchive::verify(gpak_path, true));
 	CHECK(GpakArchive::mount(gpak_path, true) == OK);
 	CHECK(read_all_bytes("user://stexpack/textures/test_d.stex") == packed);
+
+	// Verify StreamedTexture2D actually parses and decompresses our packed GSTF v2 file byte-for-byte.
+	Ref<StreamedTexture2D> stex;
+	stex.instantiate();
+	CHECK(stex->load("user://stexpack/textures/test_d.stex") == OK);
+	CHECK(stex->get_width() == 16);
+	CHECK(stex->get_height() == 16);
+	Ref<Image> img = stex->get_image();
+	REQUIRE(img.is_valid());
+	CHECK(img->get_format() == Image::FORMAT_DXT1);
+	CHECK(img->get_data() == chain);
 }
 
 } // namespace TestGpakStex

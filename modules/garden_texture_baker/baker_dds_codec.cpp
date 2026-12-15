@@ -44,6 +44,10 @@ namespace GardenBaker {
 namespace {
 
 static constexpr uint64_t DDS_MAX_FILE_BYTES = 1ULL << 29;
+static constexpr uint32_t DDS_CAPS2_CUBEMAP = 0x200u;
+static constexpr uint32_t DDS_CAPS2_VOLUME = 0x200000u;
+static constexpr uint32_t DX10_DIM_TEXTURE2D = 3u;
+static constexpr uint32_t DX10_MISC_TEXTURECUBE = 0x4u;
 static constexpr int GI_THUMBNAIL_SIZE = 16;
 
 bool map_dxgi_format(uint32_t p_dxgi, int &r_godot_format, int &r_block_bytes, bool &r_signed_rgtc) {
@@ -133,8 +137,37 @@ bool map_fourcc_to_dxgi(const uint8_t p_fourcc[4], uint32_t &r_dxgi) {
 	return false;
 }
 
+void unpack_rgb565(uint16_t p_c, uint8_t r_rgb[3]) {
+	const uint8_t r5 = static_cast<uint8_t>((p_c >> 11) & 31u);
+	const uint8_t g6 = static_cast<uint8_t>((p_c >> 5) & 63u);
+	const uint8_t b5 = static_cast<uint8_t>(p_c & 31u);
+	r_rgb[0] = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+	r_rgb[1] = static_cast<uint8_t>((g6 << 2) | (g6 >> 4));
+	r_rgb[2] = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
+}
+
+void decode_bc_4color_block(const uint8_t p_block[8], uint8_t r_rgba[64]) {
+	const uint16_t c0 = static_cast<uint16_t>(p_block[0] | (p_block[1] << 8));
+	const uint16_t c1 = static_cast<uint16_t>(p_block[2] | (p_block[3] << 8));
+	uint8_t pal[4][3];
+	unpack_rgb565(c0, pal[0]);
+	unpack_rgb565(c1, pal[1]);
+	for (int c = 0; c < 3; c++) {
+		pal[2][c] = static_cast<uint8_t>((2 * pal[0][c] + pal[1][c] + 1) / 3);
+		pal[3][c] = static_cast<uint8_t>((pal[0][c] + 2 * pal[1][c] + 1) / 3);
+	}
+	const uint32_t idx = decode_uint32(p_block + 4);
+	for (int i = 0; i < 16; i++) {
+		const uint32_t sel = (idx >> (i * 2)) & 3u;
+		r_rgba[i * 4 + 0] = pal[sel][0];
+		r_rgba[i * 4 + 1] = pal[sel][1];
+		r_rgba[i * 4 + 2] = pal[sel][2];
+		r_rgba[i * 4 + 3] = 255;
+	}
+}
+
 void decode_bc2_block(const uint8_t p_block[16], uint8_t r_rgba[64]) {
-	decode_bc1_block(p_block + 8, r_rgba);
+	decode_bc_4color_block(p_block + 8, r_rgba);
 	for (int i = 0; i < 16; i++) {
 		const uint8_t byte_val = p_block[i >> 1];
 		const uint8_t a4 = (i & 1) ? ((byte_val >> 4) & 0x0Fu) : (byte_val & 0x0Fu);
@@ -142,7 +175,16 @@ void decode_bc2_block(const uint8_t p_block[16], uint8_t r_rgba[64]) {
 	}
 }
 
-bool decode_single_bc_block(int p_godot_format, const uint8_t *p_src, bool p_signed_rgtc, uint8_t r_tile[64]) {
+void decode_bc3_4color_block(const uint8_t p_block[16], uint8_t r_rgba[64]) {
+	uint8_t alpha[16];
+	decode_bc4_block(p_block, alpha);
+	decode_bc_4color_block(p_block + 8, r_rgba);
+	for (int i = 0; i < 16; i++) {
+		r_rgba[i * 4 + 3] = alpha[i];
+	}
+}
+
+bool decode_single_bc_block_fallback(int p_godot_format, const uint8_t *p_src, bool p_signed_rgtc, uint8_t r_tile[64]) {
 	uint8_t tmp_blk[16];
 	switch (static_cast<Image::Format>(p_godot_format)) {
 		case Image::FORMAT_DXT1:
@@ -152,7 +194,7 @@ bool decode_single_bc_block(int p_godot_format, const uint8_t *p_src, bool p_sig
 			decode_bc2_block(p_src, r_tile);
 			return true;
 		case Image::FORMAT_DXT5:
-			decode_bc3_block(p_src, r_tile);
+			decode_bc3_4color_block(p_src, r_tile);
 			return true;
 		case Image::FORMAT_RGTC_R: {
 			std::memcpy(tmp_blk, p_src, 8);
@@ -185,9 +227,6 @@ bool decode_single_bc_block(int p_godot_format, const uint8_t *p_src, bool p_sig
 			}
 			return true;
 		}
-		case Image::FORMAT_BPTC_RGBA:
-			decode_bc7_block(p_src, r_tile);
-			return true;
 		default:
 			return false;
 	}
@@ -210,6 +249,47 @@ void blit_bc_tile_4x4(const uint8_t p_tile[64], int p_bx, int p_by, const BcDeco
 			}
 		}
 	}
+}
+
+bool try_decode_via_godot_image(const BcDecodeRequest &p_req, size_t p_needed_bytes, std::vector<uint8_t> &r_rgba8, bool *r_has_alpha) {
+	const Image::Format fmt = static_cast<Image::Format>(p_req.godot_format);
+	const bool is_bptc = (fmt == Image::FORMAT_BPTC_RGBA);
+	const bool is_s3tc = (fmt >= Image::FORMAT_DXT1 && fmt <= Image::FORMAT_RGTC_RG);
+	if ((is_bptc && !Image::can_decompress("bptc")) || (is_s3tc && !Image::can_decompress("s3tc")) || (!is_bptc && !is_s3tc)) {
+		return false;
+	}
+	Vector<uint8_t> buf;
+	if (buf.resize(static_cast<int64_t>(p_needed_bytes)) != OK) {
+		return false;
+	}
+	std::memcpy(buf.ptrw(), p_req.blocks, p_needed_bytes);
+	if (p_req.signed_rgtc && (fmt == Image::FORMAT_RGTC_R || fmt == Image::FORMAT_RGTC_RG)) {
+		fix_signed_rgtc_inplace(buf.ptrw(), p_needed_bytes, p_req.godot_format);
+	}
+	Ref<Image> img = Image::create_from_data(p_req.width, p_req.height, false, fmt, buf);
+	if (img.is_null() || img->is_empty() || img->decompress() != OK) {
+		return false;
+	}
+	if (img->get_format() != Image::FORMAT_RGBA8) {
+		img->convert(Image::FORMAT_RGBA8);
+	}
+	const Vector<uint8_t> data = img->get_data();
+	const size_t expected = static_cast<size_t>(p_req.width) * static_cast<size_t>(p_req.height) * 4u;
+	if (static_cast<size_t>(data.size()) < expected) {
+		return false;
+	}
+	r_rgba8.assign(data.ptr(), data.ptr() + expected);
+	if (r_has_alpha != nullptr) {
+		bool any_alpha = false;
+		for (size_t i = 3; i < expected; i += 4u) {
+			if (r_rgba8[i] < 255) {
+				any_alpha = true;
+				break;
+			}
+		}
+		*r_has_alpha = any_alpha;
+	}
+	return true;
 }
 
 void average_box_rgba8(const uint8_t *p_src, int p_w, int p_x0, int p_x1, int p_y0, int p_y1, uint8_t r_out[4]) {
@@ -331,7 +411,11 @@ bool parse_dds_header(const uint8_t *p_bytes, size_t p_size, ParsedDdsHeader &r_
 	}
 	const uint32_t height = decode_uint32(p_bytes + 12);
 	const uint32_t width = decode_uint32(p_bytes + 16);
+	const uint32_t caps2 = decode_uint32(p_bytes + 112);
 	if (width < 4u || height < 4u || width > 16384u || height > 16384u || (decode_uint32(p_bytes + 80) & 0x4u) == 0) {
+		return false;
+	}
+	if ((caps2 & (DDS_CAPS2_CUBEMAP | DDS_CAPS2_VOLUME)) != 0u) {
 		return false;
 	}
 
@@ -339,6 +423,12 @@ bool parse_dds_header(const uint8_t *p_bytes, size_t p_size, ParsedDdsHeader &r_
 	int data_offset = 128;
 	if (std::memcmp(p_bytes + 84, "DX10", 4) == 0) {
 		if (p_size < 148u) {
+			return false;
+		}
+		const uint32_t res_dim = decode_uint32(p_bytes + 132);
+		const uint32_t misc_flag = decode_uint32(p_bytes + 136);
+		const uint32_t array_size = decode_uint32(p_bytes + 140);
+		if (res_dim != DX10_DIM_TEXTURE2D || array_size != 1u || (misc_flag & DX10_MISC_TEXTURECUBE) != 0u) {
 			return false;
 		}
 		dxgi = decode_uint32(p_bytes + 128);
@@ -362,14 +452,18 @@ bool parse_dds_header(const uint8_t *p_bytes, size_t p_size, ParsedDdsHeader &r_
 }
 
 bool decode_bc_level_to_rgba8(const BcDecodeRequest &p_req, std::vector<uint8_t> &r_rgba8, bool *r_has_alpha) {
-	if (p_req.blocks == nullptr || p_req.width < 1 || p_req.height < 1) {
+	if (p_req.blocks == nullptr || p_req.width < 1 || p_req.height < 1 || p_req.width > 16384 || p_req.height > 16384) {
 		return false;
 	}
 	const int bx_count = std::max(1, (p_req.width + 3) >> 2);
 	const int by_count = std::max(1, (p_req.height + 3) >> 2);
 	const int block_bytes = (p_req.godot_format == Image::FORMAT_DXT1 || p_req.godot_format == Image::FORMAT_RGTC_R) ? 8 : 16;
-	if (p_req.block_size < static_cast<size_t>(bx_count) * static_cast<size_t>(by_count) * static_cast<size_t>(block_bytes)) {
+	const size_t needed = static_cast<size_t>(bx_count) * static_cast<size_t>(by_count) * static_cast<size_t>(block_bytes);
+	if (p_req.block_size < needed) {
 		return false;
+	}
+	if (try_decode_via_godot_image(p_req, needed, r_rgba8, r_has_alpha)) {
+		return true;
 	}
 
 	r_rgba8.resize(static_cast<size_t>(p_req.width) * static_cast<size_t>(p_req.height) * 4u);
@@ -378,7 +472,7 @@ bool decode_bc_level_to_rgba8(const BcDecodeRequest &p_req, std::vector<uint8_t>
 	for (int by = 0; by < by_count; by++) {
 		for (int bx = 0; bx < bx_count; bx++) {
 			const uint8_t *src_blk = p_req.blocks + (static_cast<size_t>(by) * bx_count + bx) * block_bytes;
-			if (!decode_single_bc_block(p_req.godot_format, src_blk, p_req.signed_rgtc, tile)) {
+			if (!decode_single_bc_block_fallback(p_req.godot_format, src_blk, p_req.signed_rgtc, tile)) {
 				return false;
 			}
 			blit_bc_tile_4x4(tile, bx, by, p_req, r_rgba8, any_alpha);
