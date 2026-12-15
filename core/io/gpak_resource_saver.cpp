@@ -34,7 +34,7 @@
 #include "core/core_string_names.h"
 #include "core/io/compression.h"
 #include "core/io/file_access.h"
-#include "core/io/gpak_writer.h"
+#include "core/io/gpak_format.h"
 #include "core/io/missing_resource.h"
 #include "core/io/resource_format_binary.h"
 #include "core/io/resource_saver.h"
@@ -621,16 +621,6 @@ public:
 	}
 };
 
-static String _normalize_effective_resource_path(const String &p_mount_prefix, const String &p_virtual_path) {
-	String base_prefix = p_mount_prefix;
-	if (base_prefix.is_empty()) {
-		base_prefix = "res://";
-	} else if (!base_prefix.contains("://")) {
-		base_prefix = "res://" + base_prefix.trim_prefix("/");
-	}
-	return base_prefix.ends_with("/") ? (base_prefix + p_virtual_path) : (base_prefix + "/" + p_virtual_path);
-}
-
 } // namespace
 
 Error gpak_serialize_resource_binary_to_memory(const String &p_path, const Ref<Resource> &p_resource, uint32_t p_flags, std::vector<uint8_t> &r_out) {
@@ -639,65 +629,4 @@ Error gpak_serialize_resource_binary_to_memory(const String &p_path, const Ref<R
 	}
 	InMemoryResourceBinarySaver saver;
 	return saver.save(p_path, p_resource, p_flags, r_out);
-}
-
-Error GpakWriter::add_resource(const String &p_virtual_path, const Ref<Resource> &p_resource, CompressionMode p_mode, uint32_t p_saver_flags) {
-	if (p_resource.is_null()) {
-		return ERR_INVALID_PARAMETER;
-	}
-	if (p_mode != COMPRESSION_RAW && p_mode != COMPRESSION_ZSTD) {
-		return ERR_INVALID_PARAMETER;
-	}
-	if ((p_saver_flags & (ResourceSaver::FLAG_BUNDLE_RESOURCES | ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS)) != 0) {
-		return ERR_UNAVAILABLE;
-	}
-
-	const CharString path_utf8 = p_virtual_path.utf8();
-	const uint8_t *path_bytes = reinterpret_cast<const uint8_t *>(path_utf8.get_data());
-	const size_t path_len = static_cast<size_t>(path_utf8.length());
-	if (!gpak_validate_virtual_path_utf8(path_bytes, path_len)) {
-		return ERR_INVALID_PARAMETER;
-	}
-
-	String prefix_snapshot;
-	uint64_t expected_session = 0;
-	{
-		MutexLock lock(mutex);
-		if (!opened) {
-			return ERR_UNCONFIGURED;
-		}
-		if (sticky_error != OK) {
-			return sticky_error;
-		}
-		prefix_snapshot = mount_prefix;
-		expected_session = session_id;
-	}
-
-	const String effective_path = _normalize_effective_resource_path(prefix_snapshot, p_virtual_path);
-	const bool change_path = (p_saver_flags & ResourceSaver::FLAG_CHANGE_PATH) != 0;
-	const String old_path = change_path ? p_resource->get_path() : String();
-	if (change_path) {
-		const String localized = ProjectSettings::get_singleton() ? ProjectSettings::get_singleton()->localize_path(effective_path) : effective_path;
-		p_resource->set_path(localized);
-		if (p_resource->get_path() != localized) {
-			p_resource->set_path(old_path);
-			return ERR_ALREADY_IN_USE;
-		}
-	}
-
-	std::vector<uint8_t> serialized;
-	const Error save_err = gpak_serialize_resource_binary_to_memory(effective_path, p_resource, p_saver_flags, serialized);
-
-	if (change_path) {
-		p_resource->set_path(old_path);
-		if (p_resource->get_path() != old_path) {
-			return save_err != OK ? save_err : ERR_ALREADY_IN_USE;
-		}
-	}
-
-	if (save_err != OK) {
-		return save_err;
-	}
-
-	return _add_raw_bytes(p_virtual_path, serialized.data(), static_cast<uint64_t>(serialized.size()), p_mode, true, expected_session);
 }
