@@ -84,6 +84,7 @@ private:
 	bool batch_pending = false;
 	bool gpu_busy = false;
 	bool batch_done = false;
+	bool batch_aborted = false;
 
 	static void _gpu_thread_entry(void *p_userdata);
 	void _gpu_thread_loop();

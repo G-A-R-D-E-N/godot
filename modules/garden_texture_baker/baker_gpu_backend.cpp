@@ -388,8 +388,17 @@ void BakerGpuBackend::_release_on_gpu_thread() {
 	}
 #endif
 	ready_shader_mask.store(0u, std::memory_order_release);
+	MutexLock<BinaryMutex> lock(queue_mutex);
 	initialized = false;
 	device_name = String();
+	gpu_busy = false;
+	if (batch_pending) {
+		batch_pending = false;
+		batch_aborted = true;
+		pending_status = ERR_UNAVAILABLE;
+		batch_done = true;
+	}
+	done_cv.notify_all();
 }
 
 void BakerGpuBackend::_gpu_thread_loop() {
@@ -418,7 +427,9 @@ void BakerGpuBackend::_gpu_thread_loop() {
 			if (shutdown_requested) {
 				if (batch_pending) {
 					batch_pending = false;
+					batch_aborted = true;
 					pending_status = ERR_UNAVAILABLE;
+					batch_done = true;
 					done_cv.notify_all();
 				}
 				break;
@@ -683,12 +694,13 @@ Error BakerGpuBackend::_execute_window(const Vector<BakeJob> &p_jobs, int p_star
 			pending_results = &r_results;
 			pending_fallback_indices = &fallback_indices;
 			batch_done = false;
+			batch_aborted = false;
 			batch_pending = true;
 			queue_cv.notify_one();
 			while (!batch_done && (gpu_busy || !shutdown_requested)) {
 				done_cv.wait(lock);
 			}
-			if (batch_done) {
+			if (batch_done && !batch_aborted) {
 				gpu_err = pending_status;
 			} else {
 				batch_pending = false;
