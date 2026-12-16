@@ -162,7 +162,8 @@ Dictionary execute_animation_batch(
 		result["ok"] = false;
 		result["failed"] = static_cast<int64_t>(result["failed"]) + errors.size();
 		result["first_error"] = errors[0];
-		errors.append_array(result["errors"]);
+		const PackedStringArray pack_errors = result["errors"];
+		errors.append_array(pack_errors);
 		result["errors"] = errors;
 	}
 	return result;
