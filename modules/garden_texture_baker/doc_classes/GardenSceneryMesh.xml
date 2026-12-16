@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GardenSceneryMesh" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		One triangle soup with a search tree and roofline, used to measure scenery simplification error.
+	</brief_description>
+	<description>
+		Call [method set_triangles] once; after that threads may query the instance in parallel.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="lost_error" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="level" type="GardenSceneryMesh" />
+			<param index="1" name="samples" type="int" />
+			<param index="2" name="percentile" type="float" />
+			<param index="3" name="seed" type="int" />
+			<description>
+				Returns how far this mesh's surface lies from [param level].
+			</description>
+		</method>
+		<method name="roofline_error" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="other" type="GardenSceneryMesh" />
+			<param index="1" name="percentile" type="float" />
+			<description>
+				Returns the roofline difference against [param other].
+			</description>
+		</method>
+		<method name="set_triangles">
+			<return type="bool" />
+			<param index="0" name="version" type="int" />
+			<param index="1" name="triangles" type="PackedFloat64Array" />
+			<param index="2" name="roof_azimuths" type="int" />
+			<param index="3" name="roof_bin" type="float" />
+			<description>
+				Builds the search tree and roofline. Returns [code]false[/code] when [param version] does not match or the triangles are rejected.
+			</description>
+		</method>
+		<method name="surface_error" qualifiers="const">
+			<return type="float" />
+			<param index="0" name="other" type="GardenSceneryMesh" />
+			<param index="1" name="samples" type="int" />
+			<param index="2" name="percentile" type="float" />
+			<param index="3" name="seed" type="int" />
+			<description>
+				Returns the sampled surface distance between this mesh and [param other].
+			</description>
+		</method>
+	</methods>
+</class>

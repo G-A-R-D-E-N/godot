@@ -153,6 +153,48 @@ public:
 			const Dictionary &p_options = Dictionary());
 	Array bake_vertex_occlusion_batch(const Array &p_specs);
 	Array detect_hex_lattice_batch(const Array &p_specs);
+	Dictionary pack_animation_batch_to_gpak(
+			const PackedStringArray &p_virtual_paths,
+			const Array &p_items,
+			const Ref<GpakWriter> &p_writer,
+			int p_compression_mode = GpakWriter::COMPRESSION_ZSTD);
+	Array palette_bake_batch(const Array &p_specs);
+	Array composite_tint_layers_batch(const Array &p_specs);
+	PackedByteArray apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts);
+	PackedByteArray bake_cubemap_layer(
+			const PackedByteArray &p_rgba,
+			int p_width,
+			int p_height,
+			const PackedFloat64Array &p_layer,
+			int p_layer_width,
+			int p_layer_height,
+			bool p_chain);
+	PackedByteArray bake_cubemap_atlas_layer(
+			const PackedByteArray &p_rgba,
+			const PackedFloat64Array &p_layer,
+			int p_layer_width,
+			int p_layer_height,
+			int p_diffuse_width,
+			int p_atlas_width,
+			int p_atlas_height,
+			const PackedInt32Array &p_source_levels,
+			const PackedFloat32Array &p_source_uvs,
+			bool p_clamp);
+	Dictionary far_shadow_raster_region(
+			const PackedFloat32Array &p_positions,
+			const PackedInt32Array &p_mesh_triangle_counts,
+			const PackedInt32Array &p_placement_meshes,
+			const PackedFloat64Array &p_matrices,
+			int p_min_cell_x,
+			int p_min_cell_y,
+			int p_max_cell_x,
+			int p_max_cell_y,
+			double p_cell_metres,
+			double p_texel_metres,
+			int p_texels_per_cell,
+			int p_sub_samples,
+			double p_spacing,
+			const Dictionary &p_tests = Dictionary());
 	Dictionary pack_ba2_audio_batch_to_gpak(
 			const PackedStringArray &p_ba2_paths,
 			const Dictionary &p_options,

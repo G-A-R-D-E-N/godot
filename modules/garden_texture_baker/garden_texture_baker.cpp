@@ -30,13 +30,18 @@
 
 #include "garden_texture_baker.h"
 
+#include "baker_animation_batch.h"
 #include "baker_audio_batch.h"
+#include "baker_cubemap_layer.h"
 #include "baker_dds_batch.h"
+#include "baker_far_shadow_raster.h"
 #include "baker_hex_tiling.h"
 #include "baker_nif_converter.h"
 #include "baker_openpbr_heights.h"
 #include "baker_openpbr_slots.h"
+#include "baker_palette_bake.h"
 #include "baker_scene_emitter.h"
+#include "baker_skin_tint.h"
 #include "baker_vertex_occlusion.h"
 
 #include "core/config/project_settings.h"
@@ -485,6 +490,69 @@ Dictionary GardenTextureBaker::pack_resources_batch_to_gpak(
 	return GardenBaker::execute_resources_batch(p_virtual_paths, p_resources, p_writer, p_compression_mode, p_saver_flags);
 }
 
+Dictionary GardenTextureBaker::pack_animation_batch_to_gpak(
+		const PackedStringArray &p_virtual_paths,
+		const Array &p_items,
+		const Ref<GpakWriter> &p_writer,
+		int p_compression_mode) {
+	return GardenBaker::execute_animation_batch(p_virtual_paths, p_items, p_writer, p_compression_mode);
+}
+
+Array GardenTextureBaker::palette_bake_batch(const Array &p_specs) {
+	return GardenBaker::palette_bake_batch(p_specs);
+}
+
+Array GardenTextureBaker::composite_tint_layers_batch(const Array &p_specs) {
+	return GardenBaker::composite_tint_layers_batch(p_specs);
+}
+
+PackedByteArray GardenTextureBaker::apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts) {
+	return GardenBaker::apply_rgb_luts(p_pixels, p_luts);
+}
+
+PackedByteArray GardenTextureBaker::bake_cubemap_layer(
+		const PackedByteArray &p_rgba,
+		int p_width,
+		int p_height,
+		const PackedFloat64Array &p_layer,
+		int p_layer_width,
+		int p_layer_height,
+		bool p_chain) {
+	return GardenBaker::bake_cubemap_layer(p_rgba, p_width, p_height, p_layer, p_layer_width, p_layer_height, p_chain);
+}
+
+PackedByteArray GardenTextureBaker::bake_cubemap_atlas_layer(
+		const PackedByteArray &p_rgba,
+		const PackedFloat64Array &p_layer,
+		int p_layer_width,
+		int p_layer_height,
+		int p_diffuse_width,
+		int p_atlas_width,
+		int p_atlas_height,
+		const PackedInt32Array &p_source_levels,
+		const PackedFloat32Array &p_source_uvs,
+		bool p_clamp) {
+	return GardenBaker::bake_cubemap_atlas_layer(p_rgba, p_layer, p_layer_width, p_layer_height, p_diffuse_width, p_atlas_width, p_atlas_height, p_source_levels, p_source_uvs, p_clamp);
+}
+
+Dictionary GardenTextureBaker::far_shadow_raster_region(
+		const PackedFloat32Array &p_positions,
+		const PackedInt32Array &p_mesh_triangle_counts,
+		const PackedInt32Array &p_placement_meshes,
+		const PackedFloat64Array &p_matrices,
+		int p_min_cell_x,
+		int p_min_cell_y,
+		int p_max_cell_x,
+		int p_max_cell_y,
+		double p_cell_metres,
+		double p_texel_metres,
+		int p_texels_per_cell,
+		int p_sub_samples,
+		double p_spacing,
+		const Dictionary &p_tests) {
+	return GardenBaker::far_shadow_raster_region(p_positions, p_mesh_triangle_counts, p_placement_meshes, p_matrices, p_min_cell_x, p_min_cell_y, p_max_cell_x, p_max_cell_y, p_cell_metres, p_texel_metres, p_texels_per_cell, p_sub_samples, p_spacing, p_tests);
+}
+
 void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_backend"), &GardenTextureBaker::get_backend);
 	ClassDB::bind_method(D_METHOD("get_backend_name"), &GardenTextureBaker::get_backend_name);
@@ -523,6 +591,23 @@ void GardenTextureBaker::_bind_methods() {
 			&GardenTextureBaker::pack_resources_batch_to_gpak,
 			DEFVAL(GpakWriter::COMPRESSION_ZSTD),
 			DEFVAL(0));
+	ClassDB::bind_method(
+			D_METHOD("pack_animation_batch_to_gpak", "virtual_paths", "items", "writer", "compression_mode"),
+			&GardenTextureBaker::pack_animation_batch_to_gpak,
+			DEFVAL(GpakWriter::COMPRESSION_ZSTD));
+	ClassDB::bind_method(D_METHOD("palette_bake_batch", "specs"), &GardenTextureBaker::palette_bake_batch);
+	ClassDB::bind_method(D_METHOD("composite_tint_layers_batch", "specs"), &GardenTextureBaker::composite_tint_layers_batch);
+	ClassDB::bind_method(D_METHOD("apply_rgb_luts", "pixels", "luts"), &GardenTextureBaker::apply_rgb_luts);
+	ClassDB::bind_method(
+			D_METHOD("bake_cubemap_layer", "rgba", "width", "height", "layer", "layer_width", "layer_height", "chain"),
+			&GardenTextureBaker::bake_cubemap_layer);
+	ClassDB::bind_method(
+			D_METHOD("bake_cubemap_atlas_layer", "rgba", "layer", "layer_width", "layer_height", "diffuse_width", "atlas_width", "atlas_height", "source_levels", "source_uvs", "clamp"),
+			&GardenTextureBaker::bake_cubemap_atlas_layer);
+	ClassDB::bind_method(
+			D_METHOD("far_shadow_raster_region", "positions", "mesh_triangle_counts", "placement_meshes", "matrices", "min_cell_x", "min_cell_y", "max_cell_x", "max_cell_y", "cell_metres", "texel_metres", "texels_per_cell", "sub_samples", "spacing", "tests"),
+			&GardenTextureBaker::far_shadow_raster_region,
+			DEFVAL(Dictionary()));
 
 	BIND_ENUM_CONSTANT(BACKEND_VULKAN_COMPUTE);
 	BIND_ENUM_CONSTANT(BACKEND_CPU_FALLBACK);

@@ -15,6 +15,8 @@ def get_doc_classes():
         "GardenAmbientOcclusion",
         "GardenImpostorBaker",
         "GardenSceneryBaker",
+        "GardenSceneryGeometry",
+        "GardenSceneryMesh",
         "GardenTextureBaker",
     ]
 
