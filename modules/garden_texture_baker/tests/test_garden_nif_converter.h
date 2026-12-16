@@ -36,6 +36,7 @@
 #include "modules/garden_texture_baker/baker_nif_converter.h"
 #include "modules/garden_texture_baker/baker_nif_gi.h"
 #include "modules/garden_texture_baker/baker_nif_math.h"
+#include "modules/garden_texture_baker/baker_nif_scene_build.h"
 #include "modules/garden_texture_baker/baker_nif_skin.h"
 #include "modules/garden_texture_baker/baker_nif_skycover.h"
 #include "modules/garden_texture_baker/garden_texture_baker.h"
@@ -222,6 +223,26 @@ TEST_CASE("[GardenTextureBaker] NIF Havok layer filter, collision basis, and GI 
 	REQUIRE(gi.valid);
 	CHECK(gi.gi_albedo.x == doctest::Approx(1.0).epsilon(1e-3));
 	CHECK(gi.gi_albedo.y == doctest::Approx(0.0).epsilon(1e-3));
+
+#if GARDEN_NIF_HAS_SCENE_EMITTER
+	GardenBaker::SceneSpec scene;
+	scene.materials.push_back(GardenBaker::MaterialSpec());
+	GardenBaker::nif_conv_detail::PreparedPart part;
+	part.spec.material_index = 0;
+	part.spec.gi_hint = hint;
+	part.verts = v;
+	part.tris = t;
+	part.uvs = uv;
+	const GardenBaker::MeshSurfaceSpec surf = GardenBaker::nif_conv_detail::make_part_surface(scene, part);
+	REQUIRE(scene.materials.size() == 2);
+	CHECK(surf.material_index == 1);
+	CHECK(surf.vertices.size() == 3);
+	bool has_gi_albedo = false;
+	for (const std::pair<String, GardenBaker::SpecValue> &param : scene.materials[1].params) {
+		has_gi_albedo = has_gi_albedo || param.first == "gi_albedo";
+	}
+	CHECK(has_gi_albedo);
+#endif
 }
 
 TEST_CASE("[GardenTextureBaker] NIF batch gracefully falls back when radicle library is absent") {
