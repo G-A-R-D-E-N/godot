@@ -18,6 +18,14 @@
 				Processes a batch of DDS textures in parallel across C++ worker threads, rebuilds sRGB linear mip tails and partial mip chains in a single GPU/CPU wave, extracts 16x16 GI tone thumbnails directly from the matching mip level, packs each texture into GSTF v2 format with Zstd-compressed mips, and optionally commits the resulting [code].stex[/code] entries directly into [param writer].
 			</description>
 		</method>
+		<method name="bake_mesh_scenes_batch_to_gpak">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<param index="1" name="writer" type="GpakWriter" default="null" />
+			<description>
+				Emits Godot binary [code].scn[/code] ([code]RSRC[/code] v6 [PackedScene]) payloads directly from mesh, material, collision shape, and node descriptors in parallel across C++ worker threads without touching [RenderingServer], [PhysicsServer3D], [Node], or [SceneTree]. When [param writer] is provided, each scene is compressed with Zstd and committed directly into [param writer]; when [param writer] is [code]null[/code], raw [code]scn_bytes[/code] are returned per item. Unsupported node, material, shape, or variant features return [code]fallback = true[/code] without failing the rest of the batch.
+			</description>
+		</method>
 		<method name="bake_openpbr_haze_retro_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
