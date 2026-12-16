@@ -31,6 +31,7 @@
 #pragma once
 
 #include "tests/test_macros.h"
+
 #include "modules/garden_texture_baker/baker_skin_tint.h"
 
 #include <initializer_list>

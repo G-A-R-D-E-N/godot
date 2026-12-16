@@ -30,13 +30,13 @@
 
 #pragma once
 
-#include "tests/test_macros.h"
-
 #include "core/io/dir_access.h"
 #include "core/io/gpak_archive.h"
 #include "core/io/gpak_writer.h"
-#include "modules/garden_texture_baker/baker_animation_batch.h"
+#include "tests/test_macros.h"
 #include "tests/test_utils.h"
+
+#include "modules/garden_texture_baker/baker_animation_batch.h"
 
 namespace TestGardenAnimationBatch {
 

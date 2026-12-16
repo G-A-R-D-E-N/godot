@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  baker_impostor_trace.cpp                                            */
+/*  baker_impostor_trace.cpp                                              */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -187,7 +187,7 @@ void Tracer::overlay(const Hit &hit, Vec &r_colour, double &r_alpha) const {
 	double mask_specular = 1;
 	if (m.smooth_spec.rgba != nullptr) {
 		const int c = has(m, GardenScenery::MATERIAL_PACKED_SMOOTH_SPEC_BIT) ? 3 : has(m, GardenScenery::MATERIAL_SMOOTHNESS_IN_G_BIT) ? 0
-																																	  : 1;
+																																	   : 1;
 		mask_specular = sample_wrapped(m.smooth_spec, tu, tv, c, nullptr);
 	}
 	r_colour = diffuse(m, base, m.specular * mask_specular);
