@@ -47,7 +47,7 @@ Error PackedData::add_pack(const String &p_path, bool p_replace_files, uint64_t 
 }
 
 void PackedData::add_path(const String &p_pkg_path, const String &p_path, uint64_t p_ofs, uint64_t p_size, const uint8_t *p_md5, PackSource *p_src, bool p_replace_files, bool p_encrypted, bool p_bundle, bool p_delta, const String &p_salt) {
-	String simplified_path = p_path.simplify_path().trim_prefix("res://");
+	String simplified_path = p_path.replace_char('\\', '/').simplify_path().trim_prefix("res://");
 	PathMD5 pmd5(simplified_path.md5_buffer());
 
 	bool exists = files.has(pmd5);
@@ -100,7 +100,7 @@ void PackedData::add_path(const String &p_pkg_path, const String &p_path, uint64
 }
 
 void PackedData::remove_path(const String &p_path) {
-	String simplified_path = p_path.simplify_path().trim_prefix("res://");
+	String simplified_path = p_path.replace_char('\\', '/').simplify_path().trim_prefix("res://");
 	PathMD5 pmd5(simplified_path.md5_buffer());
 	if (!files.has(pmd5)) {
 		return;
@@ -133,7 +133,7 @@ void PackedData::add_pack_source(PackSource *p_source) {
 }
 
 uint8_t *PackedData::get_file_hash(const String &p_path) {
-	String simplified_path = p_path.simplify_path().trim_prefix("res://");
+	String simplified_path = p_path.replace_char('\\', '/').simplify_path().trim_prefix("res://");
 	PathMD5 pmd5(simplified_path.md5_buffer());
 	HashMap<PathMD5, PackedFile, PathMD5>::Iterator E = files.find(pmd5);
 	if (!E) {
@@ -144,7 +144,7 @@ uint8_t *PackedData::get_file_hash(const String &p_path) {
 }
 
 Vector<PackedData::PackedFile> PackedData::get_delta_patches(const String &p_path) const {
-	String simplified_path = p_path.simplify_path().trim_prefix("res://");
+	String simplified_path = p_path.replace_char('\\', '/').simplify_path().trim_prefix("res://");
 	PathMD5 pmd5(simplified_path.md5_buffer());
 	HashMap<PathMD5, Vector<PackedFile>, PathMD5>::ConstIterator E = delta_patches.find(pmd5);
 	if (!E) {
@@ -155,7 +155,7 @@ Vector<PackedData::PackedFile> PackedData::get_delta_patches(const String &p_pat
 }
 
 bool PackedData::has_delta_patches(const String &p_path) const {
-	String simplified_path = p_path.simplify_path().trim_prefix("res://");
+	String simplified_path = p_path.replace_char('\\', '/').simplify_path().trim_prefix("res://");
 	PathMD5 pmd5(simplified_path.md5_buffer());
 	HashMap<PathMD5, Vector<PackedFile>, PathMD5>::ConstIterator E = delta_patches.find(pmd5);
 	if (!E) {
