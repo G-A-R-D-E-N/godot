@@ -131,6 +131,11 @@ Error parse_ba2_entry_table(
 				r_error = vformat("BA2 entry %d chunk %d out of bounds", static_cast<int64_t>(i), c);
 				return ERR_FILE_CORRUPT;
 			}
+			// Above zlib's worst-case expansion, so packed_size alone cannot force a huge scratch buffer.
+			if (packed_size != 0U && packed_size > uint64_t(unpacked_size) + (unpacked_size >> 8) + 64U) {
+				r_error = vformat("BA2 entry %d chunk %d packed size larger than its data", static_cast<int64_t>(i), c);
+				return ERR_FILE_CORRUPT;
+			}
 			if (unpacked_size > BA2_MAX_EXTRACT_BYTES - meta.unpacked_total) {
 				r_error = vformat("BA2 entry %d exceeds extraction size limit", static_cast<int64_t>(i));
 				return ERR_FILE_CORRUPT;
