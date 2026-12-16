@@ -59,6 +59,14 @@
 				Decodes a batch of Fallout 4 [code]_s.dds[/code] specular/gloss maps (and optional RGB8 specular tints) in parallel across C++ worker threads, computes SHA-256 cache/content keys and roughness/weight/specular-color buffers, encodes BC5/BC4/BC7 mip chains in a single GPU/CPU wave, packs GSTF v2 [code].stex[/code], and optionally commits deduplicated entries directly into [param writer].
 			</description>
 		</method>
+		<method name="bake_skin_tint_batch_to_gpak">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<param index="1" name="writer" type="GpakWriter" default="null" />
+			<description>
+				Batches character and NPC skin tinting, face tint layer compositing, hair tinting, and palette LUT row remapping across C++ worker threads. Decodes shared base diffuse, mask, and palette DDS files once per unique path across the batch, composites tint LUTs and face layers in parallel, runs GPU/CPU mipmap generation and BC1/BC3/BC7 encoding in a single wave, packs GSTF v2 [code].stex[/code] payloads (or returns raw RGBA8 when [code]return_rgba8[/code] is [code]true[/code]), and optionally commits entries directly into [param writer].
+			</description>
+		</method>
 		<method name="bake_vertex_occlusion">
 			<return type="PackedFloat32Array" />
 			<param index="0" name="positions" type="PackedVector3Array" />

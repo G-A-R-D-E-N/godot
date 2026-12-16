@@ -57,6 +57,8 @@ baker_sources = [
     "baker_rsrc_variants.cpp",
     "baker_rsrc_writer.cpp",
     "baker_scene_emitter.cpp",
+    "baker_skin_tint_batch.cpp",
+    "baker_skin_tint_math.cpp",
     "baker_scene_nodes.cpp",
     "baker_scene_spec.cpp",
     "baker_vertex_occlusion.cpp",
