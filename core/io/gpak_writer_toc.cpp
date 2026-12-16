@@ -30,8 +30,14 @@
 
 #include "gpak_writer_toc.h"
 
+#include "core/crypto/crypto_core.h"
 #include "core/io/dir_access.h"
 #include "core/io/gpak_writer.h"
+
+#include <zstd.h>
+
+#include <cstring>
+#include <utility>
 
 namespace {
 
@@ -283,4 +289,111 @@ Error GpakWriter::_commit_chunk_locked() {
 	chunk_index++;
 	_reset_chunk_state_locked();
 	return OK;
+}
+
+Error GpakWriter::prepare_blob_bytes(const String &p_virtual_path, std::vector<uint8_t> &&p_data, CompressionMode p_mode, int p_zstd_level, PreparedBlob &r_out) {
+	if (p_mode != COMPRESSION_RAW && p_mode != COMPRESSION_ZSTD) {
+		return ERR_INVALID_PARAMETER;
+	}
+	const CharString path_utf8 = p_virtual_path.utf8();
+	const uint8_t *path_bytes = reinterpret_cast<const uint8_t *>(path_utf8.get_data());
+	const size_t path_len = static_cast<size_t>(path_utf8.length());
+	if (!gpak_validate_virtual_path_utf8(path_bytes, path_len)) {
+		return ERR_INVALID_PARAMETER;
+	}
+
+	const uint64_t p_size = static_cast<uint64_t>(p_data.size());
+	const uint8_t *raw_ptr = p_data.empty() ? nullptr : p_data.data();
+
+	r_out.virtual_path = p_virtual_path;
+	r_out.path_utf8 = path_utf8;
+	r_out.path_hash = gpak_fnv1a_64(path_bytes, path_len);
+	r_out.uncompressed_size = p_size;
+	r_out.codec = GPAK_CODEC_RAW;
+	r_out.store_bytes.clear();
+
+	CryptoCore::SHA256Context sha;
+	if (sha.start() != OK || (p_size > 0 && sha.update(raw_ptr, static_cast<size_t>(p_size)) != OK) || sha.finish(r_out.sha256) != OK) {
+		return FAILED;
+	}
+	if (p_size == 0) {
+		r_out.payload_crc32 = 0;
+		return OK;
+	}
+
+	bool compressed = false;
+	if (p_mode == COMPRESSION_ZSTD && p_size >= GPAK_ZSTD_MIN_COMPRESS_SIZE) {
+		thread_local struct BatchZstdCtx {
+			ZSTD_CCtx *cctx = nullptr;
+			~BatchZstdCtx() {
+				if (cctx != nullptr) {
+					ZSTD_freeCCtx(cctx);
+				}
+			}
+		} tls_ctx;
+		if (tls_ctx.cctx == nullptr) {
+			tls_ctx.cctx = ZSTD_createCCtx();
+		}
+		const size_t bound = ZSTD_compressBound(static_cast<size_t>(p_size));
+		if (tls_ctx.cctx != nullptr && !ZSTD_isError(bound)) {
+			r_out.store_bytes.resize(bound);
+			const size_t csize = ZSTD_compressCCtx(tls_ctx.cctx, r_out.store_bytes.data(), bound, raw_ptr, static_cast<size_t>(p_size), p_zstd_level);
+			if (!ZSTD_isError(csize) && static_cast<uint64_t>(csize) < p_size) {
+				r_out.store_bytes.resize(csize);
+				r_out.codec = GPAK_CODEC_ZSTD;
+				compressed = true;
+			}
+		}
+	}
+	if (!compressed) {
+		r_out.store_bytes = std::move(p_data);
+		r_out.codec = GPAK_CODEC_RAW;
+	}
+	r_out.payload_crc32 = gpak_crc32(r_out.store_bytes.data(), r_out.store_bytes.size());
+	return OK;
+}
+
+Error GpakWriter::add_prepared_blob(const PreparedBlob &p_blob) {
+	MutexLock lock(mutex);
+	const Error state_err = _ensure_active_chunk_locked(false, 0);
+	if (state_err != OK) {
+		return state_err;
+	}
+	BlobKey key;
+	memcpy(key.sha256, p_blob.sha256, 32);
+	key.uncompressed_size = p_blob.uncompressed_size;
+	if (_try_dedup_locked(key, p_blob.virtual_path, p_blob.path_utf8, p_blob.path_hash)) {
+		return OK;
+	}
+	uint32_t blob_index = GPAK_INVALID_INDEX;
+	const uint8_t *store_ptr = p_blob.store_bytes.empty() ? nullptr : p_blob.store_bytes.data();
+	const Error blob_err = _write_prepared_blob_locked(
+			key,
+			store_ptr,
+			static_cast<uint64_t>(p_blob.store_bytes.size()),
+			p_blob.uncompressed_size,
+			p_blob.codec,
+			p_blob.payload_crc32,
+			static_cast<size_t>(p_blob.path_utf8.length()),
+			blob_index);
+	if (blob_err != OK) {
+		return blob_err;
+	}
+	_record_entry_locked(p_blob.virtual_path, p_blob.path_utf8, p_blob.path_hash, blob_index);
+	return OK;
+}
+
+int GpakWriter::get_zstd_level() const {
+	MutexLock lock(mutex);
+	return zstd_level;
+}
+
+String GpakWriter::get_mount_prefix() const {
+	MutexLock lock(mutex);
+	return mount_prefix;
+}
+
+bool GpakWriter::is_opened() const {
+	MutexLock lock(mutex);
+	return opened && sticky_error == OK;
 }

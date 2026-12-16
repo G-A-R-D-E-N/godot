@@ -152,6 +152,16 @@ public:
 			const Dictionary &p_options = Dictionary());
 	Array bake_vertex_occlusion_batch(const Array &p_specs);
 	Array detect_hex_lattice_batch(const Array &p_specs);
+	Dictionary pack_ba2_audio_batch_to_gpak(
+			const PackedStringArray &p_ba2_paths,
+			const Dictionary &p_options,
+			const Ref<GpakWriter> &p_writer);
+	Dictionary pack_resources_batch_to_gpak(
+			const PackedStringArray &p_virtual_paths,
+			const Array &p_resources,
+			const Ref<GpakWriter> &p_writer,
+			int p_compression_mode = GpakWriter::COMPRESSION_ZSTD,
+			int p_saver_flags = 0);
 };
 
 VARIANT_ENUM_CAST(GardenTextureBaker::Backend);

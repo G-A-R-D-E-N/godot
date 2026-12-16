@@ -30,6 +30,7 @@
 
 #include "garden_texture_baker.h"
 
+#include "baker_audio_batch.h"
 #include "baker_dds_batch.h"
 #include "baker_hex_tiling.h"
 #include "baker_openpbr_heights.h"
@@ -462,6 +463,22 @@ Array GardenTextureBaker::detect_hex_lattice_batch(const Array &p_specs) {
 	return GardenBaker::execute_hex_lattice_batch(p_specs);
 }
 
+Dictionary GardenTextureBaker::pack_ba2_audio_batch_to_gpak(
+		const PackedStringArray &p_ba2_paths,
+		const Dictionary &p_options,
+		const Ref<GpakWriter> &p_writer) {
+	return GardenBaker::execute_ba2_audio_batch(p_ba2_paths, p_options, p_writer);
+}
+
+Dictionary GardenTextureBaker::pack_resources_batch_to_gpak(
+		const PackedStringArray &p_virtual_paths,
+		const Array &p_resources,
+		const Ref<GpakWriter> &p_writer,
+		int p_compression_mode,
+		int p_saver_flags) {
+	return GardenBaker::execute_resources_batch(p_virtual_paths, p_resources, p_writer, p_compression_mode, p_saver_flags);
+}
+
 void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_backend"), &GardenTextureBaker::get_backend);
 	ClassDB::bind_method(D_METHOD("get_backend_name"), &GardenTextureBaker::get_backend_name);
@@ -491,6 +508,14 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion", "positions", "normals", "indices", "options"), &GardenTextureBaker::bake_vertex_occlusion, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion_batch", "specs"), &GardenTextureBaker::bake_vertex_occlusion_batch);
 	ClassDB::bind_method(D_METHOD("detect_hex_lattice_batch", "specs"), &GardenTextureBaker::detect_hex_lattice_batch);
+	ClassDB::bind_method(
+			D_METHOD("pack_ba2_audio_batch_to_gpak", "ba2_paths", "options", "writer"),
+			&GardenTextureBaker::pack_ba2_audio_batch_to_gpak);
+	ClassDB::bind_method(
+			D_METHOD("pack_resources_batch_to_gpak", "virtual_paths", "resources", "writer", "compression_mode", "saver_flags"),
+			&GardenTextureBaker::pack_resources_batch_to_gpak,
+			DEFVAL(GpakWriter::COMPRESSION_ZSTD),
+			DEFVAL(0));
 
 	BIND_ENUM_CONSTANT(BACKEND_VULKAN_COMPUTE);
 	BIND_ENUM_CONSTANT(BACKEND_CPU_FALLBACK);
