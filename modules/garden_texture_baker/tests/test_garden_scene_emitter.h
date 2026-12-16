@@ -373,7 +373,7 @@ static Dictionary make_ref_scene(int p_mat0_mesh_ref, int p_mat0_mat_ref, int p_
 	return spec;
 }
 
-TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak orders resources so forward $mesh and $material refs resolve") {
+TEST_CASE("[SceneTree][GardenTextureBaker] bake_mesh_scenes_batch_to_gpak orders resources so forward $mesh and $material refs resolve") {
 	GardenTextureBaker baker;
 	const Array specs = Array({
 			make_ref_scene(0, -1, 1, -1),
@@ -386,6 +386,29 @@ TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak orders resources 
 		const Dictionary r = results[i];
 		CHECK(String(r["error"]).is_empty());
 		CHECK(bool(r["ok"]) == true);
+#ifndef _3D_DISABLED
+		const PackedByteArray scn_bytes = r["scn_bytes"];
+		REQUIRE(scn_bytes.size() > 32);
+		const String scn_path = TestUtils::get_temp_path(vformat("garden_scene_emitter_refs_%d.scn", i));
+		REQUIRE(write_bytes_file(scn_path, scn_bytes));
+		Error load_err = OK;
+		Ref<PackedScene> packed = ResourceLoader::load(scn_path, "PackedScene", ResourceFormatLoader::CACHE_MODE_IGNORE, &load_err);
+		REQUIRE(load_err == OK);
+		REQUIRE(packed.is_valid());
+		Node *root_node = packed->instantiate();
+		MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(root_node);
+		REQUIRE(mi != nullptr);
+		const Ref<Mesh> mesh = mi->get_mesh();
+		REQUIRE(mesh.is_valid());
+		CHECK(mesh->get_surface_count() == 1);
+		if (i == 0) {
+			CHECK(mesh->surface_get_material(0).is_valid());
+		}
+		if (i == 2) {
+			CHECK(Ref<Mesh>(mesh->get_meta("link")).is_valid());
+		}
+		memdelete(root_node);
+#endif
 	}
 	const Dictionary cyc = results[3];
 	CHECK(bool(cyc["ok"]) == false);
