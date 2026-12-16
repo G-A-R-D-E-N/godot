@@ -35,6 +35,11 @@ namespace GardenBaker {
 namespace {
 
 constexpr int MAX_SPEC_NEST_DEPTH = 32;
+constexpr size_t MAX_SPEC_VALUES_PER_SCENE = 1U << 20;
+
+int32_t spec_index(const Variant &p_value) {
+	return static_cast<int32_t>(CLAMP(static_cast<int64_t>(p_value), static_cast<int64_t>(INT32_MIN), static_cast<int64_t>(INT32_MAX)));
+}
 
 bool is_supported_value_variant(Variant::Type p_type) {
 	return p_type != Variant::OBJECT &&
@@ -67,17 +72,17 @@ bool is_supported_material_type(const String &p_type) {
 bool parse_ref_dict(const Dictionary &p_dict, SpecValue &r_out) {
 	if (p_dict.size() == 1 && p_dict.has("$mesh")) {
 		r_out.kind = SpecValue::REF_MESH;
-		r_out.ref_index = int32_t(p_dict["$mesh"]);
+		r_out.ref_index = spec_index(p_dict["$mesh"]);
 		return true;
 	}
 	if (p_dict.size() == 1 && p_dict.has("$material")) {
 		r_out.kind = SpecValue::REF_MATERIAL;
-		r_out.ref_index = int32_t(p_dict["$material"]);
+		r_out.ref_index = spec_index(p_dict["$material"]);
 		return true;
 	}
 	if (p_dict.size() == 1 && p_dict.has("$shape")) {
 		r_out.kind = SpecValue::REF_SHAPE;
-		r_out.ref_index = int32_t(p_dict["$shape"]);
+		r_out.ref_index = spec_index(p_dict["$shape"]);
 		return true;
 	}
 	if (p_dict.has("$ext_path")) {
@@ -90,19 +95,30 @@ bool parse_ref_dict(const Dictionary &p_dict, SpecValue &r_out) {
 	return false;
 }
 
-bool parse_spec_value(const Variant &p_var, int p_depth, SpecValue &r_out, SceneEmitJob &r_job) {
+bool parse_spec_value(const Variant &p_var, int p_depth, SpecValue &r_out, SceneEmitJob &r_job, size_t &r_budget) {
 	if (p_depth > MAX_SPEC_NEST_DEPTH) {
 		r_job.fallback = true;
 		r_job.error = "spec nesting depth exceeded";
 		return false;
 	}
+	if (r_budget == 0U) {
+		r_job.fallback = true;
+		r_job.error = "spec value budget exceeded";
+		return false;
+	}
+	r_budget--;
 	const Variant::Type vt = p_var.get_type();
 	if (vt == Variant::ARRAY) {
 		const Array arr = p_var;
+		if (static_cast<size_t>(arr.size()) > r_budget) {
+			r_job.fallback = true;
+			r_job.error = "spec value budget exceeded";
+			return false;
+		}
 		r_out.kind = SpecValue::ARRAY;
 		r_out.array_items.resize(static_cast<size_t>(arr.size()));
 		for (int i = 0; i < arr.size(); i++) {
-			if (!parse_spec_value(arr[i], p_depth + 1, r_out.array_items[static_cast<size_t>(i)], r_job)) {
+			if (!parse_spec_value(arr[i], p_depth + 1, r_out.array_items[static_cast<size_t>(i)], r_job, r_budget)) {
 				return false;
 			}
 		}
@@ -113,13 +129,18 @@ bool parse_spec_value(const Variant &p_var, int p_depth, SpecValue &r_out, Scene
 		if (parse_ref_dict(dict, r_out)) {
 			return true;
 		}
+		if (static_cast<size_t>(dict.size()) > r_budget) {
+			r_job.fallback = true;
+			r_job.error = "spec value budget exceeded";
+			return false;
+		}
 		r_out.kind = SpecValue::DICT;
 		r_out.dict_items.reserve(static_cast<size_t>(dict.size()));
 		for (const KeyValue<Variant, Variant> &kv : dict) {
 			SpecValue k_val;
 			SpecValue v_val;
-			if (!parse_spec_value(kv.key, p_depth + 1, k_val, r_job) ||
-					!parse_spec_value(kv.value, p_depth + 1, v_val, r_job)) {
+			if (!parse_spec_value(kv.key, p_depth + 1, k_val, r_job, r_budget) ||
+					!parse_spec_value(kv.value, p_depth + 1, v_val, r_job, r_budget)) {
 				return false;
 			}
 			r_out.dict_items.emplace_back(std::move(k_val), std::move(v_val));
@@ -136,11 +157,11 @@ bool parse_spec_value(const Variant &p_var, int p_depth, SpecValue &r_out, Scene
 	return true;
 }
 
-bool parse_kv_dict(const Dictionary &p_dict, std::vector<std::pair<String, SpecValue>> &r_out, SceneEmitJob &r_job) {
+bool parse_kv_dict(const Dictionary &p_dict, std::vector<std::pair<String, SpecValue>> &r_out, SceneEmitJob &r_job, size_t &r_budget) {
 	r_out.reserve(static_cast<size_t>(p_dict.size()));
 	for (const KeyValue<Variant, Variant> &kv : p_dict) {
 		SpecValue val;
-		if (!parse_spec_value(kv.value, 0, val, r_job)) {
+		if (!parse_spec_value(kv.value, 0, val, r_job, r_budget)) {
 			return false;
 		}
 		r_out.emplace_back(String(kv.key), std::move(val));
@@ -148,7 +169,7 @@ bool parse_kv_dict(const Dictionary &p_dict, std::vector<std::pair<String, SpecV
 	return true;
 }
 
-bool parse_material_spec(const Dictionary &p_d, MaterialSpec &r_mat, SceneEmitJob &r_job) {
+bool parse_material_spec(const Dictionary &p_d, MaterialSpec &r_mat, SceneEmitJob &r_job, size_t &r_budget) {
 	r_mat.type = String(p_d.get("type", String("ShaderMaterial")));
 	if (!is_supported_material_type(r_mat.type)) {
 		r_job.fallback = true;
@@ -159,15 +180,15 @@ bool parse_material_spec(const Dictionary &p_d, MaterialSpec &r_mat, SceneEmitJo
 	r_mat.shader_type = String(p_d.get("shader_type", String("Shader")));
 	r_mat.shader_uid = int64_t(p_d.get("shader_uid", int64_t(-1)));
 	r_mat.render_priority = int32_t(p_d.get("render_priority", 0));
-	r_mat.next_pass = int32_t(p_d.get("next_pass", -1));
+	r_mat.next_pass = spec_index(p_d.get("next_pass", -1));
 
-	if (p_d.has("params") && !parse_kv_dict(Dictionary(p_d["params"]), r_mat.params, r_job)) {
+	if (p_d.has("params") && !parse_kv_dict(Dictionary(p_d["params"]), r_mat.params, r_job, r_budget)) {
 		return false;
 	}
-	if (p_d.has("properties") && !parse_kv_dict(Dictionary(p_d["properties"]), r_mat.properties, r_job)) {
+	if (p_d.has("properties") && !parse_kv_dict(Dictionary(p_d["properties"]), r_mat.properties, r_job, r_budget)) {
 		return false;
 	}
-	if (p_d.has("meta") && !parse_kv_dict(Dictionary(p_d["meta"]), r_mat.meta, r_job)) {
+	if (p_d.has("meta") && !parse_kv_dict(Dictionary(p_d["meta"]), r_mat.meta, r_job, r_budget)) {
 		return false;
 	}
 	if (p_d.has("textures")) {
@@ -184,8 +205,12 @@ bool parse_material_spec(const Dictionary &p_d, MaterialSpec &r_mat, SceneEmitJo
 			} else if (kv.value.get_type() == Variant::STRING || kv.value.get_type() == Variant::STRING_NAME) {
 				tref.path = String(kv.value);
 				tref.type = infer_ext_resource_type(tref.path, String());
-			} else {
+			} else if (kv.value.get_type() == Variant::NIL) {
 				continue;
+			} else {
+				r_job.fallback = true;
+				r_job.error = vformat("unsupported texture descriptor for '%s'", tref.param_name);
+				return false;
 			}
 			if (!tref.path.is_empty()) {
 				r_mat.textures.push_back(std::move(tref));
@@ -231,7 +256,7 @@ void parse_surface_spec(const Dictionary &p_sd, MeshSurfaceSpec &r_surf) {
 		r_surf.has_aabb = true;
 		r_surf.aabb = AABB(p_sd["aabb"]);
 	}
-	r_surf.material_index = int32_t(p_sd.get("material", -1));
+	r_surf.material_index = spec_index(p_sd.get("material", -1));
 	r_surf.name = String(p_sd.get("name", String()));
 	if (p_sd.has("lods")) {
 		const Array lods = p_sd["lods"];
@@ -246,7 +271,7 @@ void parse_surface_spec(const Dictionary &p_sd, MeshSurfaceSpec &r_surf) {
 	}
 }
 
-bool parse_mesh_spec(const Dictionary &p_d, MeshSpec &r_mesh, SceneEmitJob &r_job) {
+bool parse_mesh_spec(const Dictionary &p_d, MeshSpec &r_mesh, SceneEmitJob &r_job, size_t &r_budget) {
 	const Array surfs = p_d.get("surfaces", Array());
 	r_mesh.surfaces.resize(static_cast<size_t>(surfs.size()));
 	for (int i = 0; i < surfs.size(); i++) {
@@ -260,7 +285,7 @@ bool parse_mesh_spec(const Dictionary &p_d, MeshSpec &r_mesh, SceneEmitJob &r_jo
 		r_mesh.has_lightmap_size_hint = true;
 		r_mesh.lightmap_size_hint = Vector2i(p_d["lightmap_size_hint"]);
 	}
-	if (p_d.has("meta") && !parse_kv_dict(Dictionary(p_d["meta"]), r_mesh.meta, r_job)) {
+	if (p_d.has("meta") && !parse_kv_dict(Dictionary(p_d["meta"]), r_mesh.meta, r_job, r_budget)) {
 		return false;
 	}
 	return true;
@@ -289,7 +314,7 @@ bool parse_shape_spec(const Dictionary &p_d, ShapeSpec &r_shape, SceneEmitJob &r
 	return true;
 }
 
-bool parse_node_spec(const Dictionary &p_d, int p_idx, NodeSpec &r_node, SceneEmitJob &r_job) {
+bool parse_node_spec(const Dictionary &p_d, int p_idx, NodeSpec &r_node, SceneEmitJob &r_job, size_t &r_budget) {
 	r_node.type = String(p_d.get("type", String()));
 	if (!is_supported_node_type(r_node.type)) {
 		r_job.fallback = true;
@@ -301,13 +326,13 @@ bool parse_node_spec(const Dictionary &p_d, int p_idx, NodeSpec &r_node, SceneEm
 		r_job.error = "node name must not be empty";
 		return false;
 	}
-	r_node.parent = int32_t(p_d.get("parent", p_idx == 0 ? -1 : 0));
+	r_node.parent = spec_index(p_d.get("parent", p_idx == 0 ? -1 : 0));
 	if (p_d.has("transform")) {
 		r_node.has_transform = true;
 		r_node.transform = Transform3D(p_d["transform"]);
 	}
 	r_node.visible = bool(p_d.get("visible", true));
-	r_node.mesh_index = int32_t(p_d.get("mesh", -1));
+	r_node.mesh_index = spec_index(p_d.get("mesh", -1));
 	r_node.cast_shadow = int32_t(p_d.get("cast_shadow", 1));
 	r_node.layers = static_cast<uint32_t>(int64_t(p_d.get("layers", 1)));
 	r_node.visibility_range_begin = float(p_d.get("visibility_range_begin", 0.0f));
@@ -318,14 +343,14 @@ bool parse_node_spec(const Dictionary &p_d, int p_idx, NodeSpec &r_node, SceneEm
 	r_node.extra_cull_margin = float(p_d.get("extra_cull_margin", 0.0f));
 	r_node.collision_layer = static_cast<uint32_t>(int64_t(p_d.get("collision_layer", 1)));
 	r_node.collision_mask = static_cast<uint32_t>(int64_t(p_d.get("collision_mask", 1)));
-	r_node.shape_index = int32_t(p_d.get("shape", -1));
+	r_node.shape_index = spec_index(p_d.get("shape", -1));
 	r_node.disabled = bool(p_d.get("disabled", false));
 	r_node.groups = PackedStringArray(p_d.get("groups", PackedStringArray()));
 
-	if (p_d.has("meta") && !parse_kv_dict(Dictionary(p_d["meta"]), r_node.meta, r_job)) {
+	if (p_d.has("meta") && !parse_kv_dict(Dictionary(p_d["meta"]), r_node.meta, r_job, r_budget)) {
 		return false;
 	}
-	if (p_d.has("properties") && !parse_kv_dict(Dictionary(p_d["properties"]), r_node.properties, r_job)) {
+	if (p_d.has("properties") && !parse_kv_dict(Dictionary(p_d["properties"]), r_node.properties, r_job, r_budget)) {
 		return false;
 	}
 	return true;
@@ -351,11 +376,12 @@ bool parse_scene_spec(const Dictionary &p_spec, SceneEmitJob &r_job) {
 	r_job.virtual_path = String(p_spec.get("virtual_path", String()));
 	r_job.uid = int64_t(p_spec.get("uid", int64_t(-1)));
 	r_job.compress_resource = bool(p_spec.get("compress_resource", false));
+	size_t budget = MAX_SPEC_VALUES_PER_SCENE;
 
 	const Array mats = p_spec.get("materials", Array());
 	r_job.materials.resize(static_cast<size_t>(mats.size()));
 	for (int i = 0; i < mats.size(); i++) {
-		if (!parse_material_spec(Dictionary(mats[i]), r_job.materials[static_cast<size_t>(i)], r_job)) {
+		if (!parse_material_spec(Dictionary(mats[i]), r_job.materials[static_cast<size_t>(i)], r_job, budget)) {
 			return false;
 		}
 	}
@@ -363,7 +389,7 @@ bool parse_scene_spec(const Dictionary &p_spec, SceneEmitJob &r_job) {
 	const Array meshes = p_spec.get("meshes", Array());
 	r_job.meshes.resize(static_cast<size_t>(meshes.size()));
 	for (int i = 0; i < meshes.size(); i++) {
-		if (!parse_mesh_spec(Dictionary(meshes[i]), r_job.meshes[static_cast<size_t>(i)], r_job)) {
+		if (!parse_mesh_spec(Dictionary(meshes[i]), r_job.meshes[static_cast<size_t>(i)], r_job, budget)) {
 			return false;
 		}
 	}
@@ -383,7 +409,7 @@ bool parse_scene_spec(const Dictionary &p_spec, SceneEmitJob &r_job) {
 	}
 	r_job.nodes.resize(static_cast<size_t>(nodes.size()));
 	for (int i = 0; i < nodes.size(); i++) {
-		if (!parse_node_spec(Dictionary(nodes[i]), i, r_job.nodes[static_cast<size_t>(i)], r_job)) {
+		if (!parse_node_spec(Dictionary(nodes[i]), i, r_job.nodes[static_cast<size_t>(i)], r_job, budget)) {
 			return false;
 		}
 	}

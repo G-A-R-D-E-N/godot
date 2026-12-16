@@ -131,7 +131,9 @@ void scan_loose_subdir(const String &p_dir_abs, const String &p_rel_prefix, Hash
 		const String child_abs = p_dir_abs.path_join(name);
 		const String child_rel = p_rel_prefix + "/" + name.to_lower();
 		if (dir->current_is_dir()) {
-			scan_loose_subdir(child_abs, child_rel, r_map);
+			if (!dir->is_link(child_abs)) {
+				scan_loose_subdir(child_abs, child_rel, r_map);
+			}
 		} else {
 			insert_loose_entry(child_rel, child_abs, r_map);
 		}
@@ -329,6 +331,7 @@ void commit_audio_wave(
 		AudioWaveResult *p_results,
 		int p_wave_len,
 		GpakWriter *p_writer,
+		uint64_t p_session_id,
 		AudioCommitStats &r_stats) {
 	for (int i = 0; i < p_wave_len; i++) {
 		const AudioWorkEntry &we = p_entries[i];
@@ -344,7 +347,7 @@ void commit_audio_wave(
 			}
 			continue;
 		}
-		const Error add_err = p_writer->add_prepared_blob(wr.prepared);
+		const Error add_err = p_writer->add_prepared_blob(wr.prepared, true, p_session_id);
 		wr.prepared.store_bytes.clear();
 		wr.prepared.store_bytes.shrink_to_fit();
 		if (add_err != OK) {
@@ -381,6 +384,7 @@ Dictionary execute_ba2_audio_batch(
 		const Ref<GpakWriter> &p_writer) {
 	const uint64_t start_ms = now_ms();
 	AudioCommitStats stats;
+	const uint64_t session_id = p_writer.is_valid() ? p_writer->get_session_id() : 0;
 	if (p_writer.is_null() || !p_writer->is_opened()) {
 		stats.first_error = "GpakWriter is null or not open";
 		return make_audio_result_dict(false, 0, stats, start_ms);
@@ -426,7 +430,7 @@ Dictionary execute_ba2_audio_batch(
 			}
 		}
 
-		commit_audio_wave(plan.data() + cursor, wave_res.data(), wave_len, p_writer.ptr(), stats);
+		commit_audio_wave(plan.data() + cursor, wave_res.data(), wave_len, p_writer.ptr(), session_id, stats);
 		if (opt.progress_callback.is_valid()) {
 			opt.progress_callback.call(stats.done, total, stats.failed, static_cast<int64_t>(stats.bytes_written));
 		}

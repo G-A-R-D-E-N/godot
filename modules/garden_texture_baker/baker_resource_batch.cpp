@@ -158,6 +158,7 @@ Dictionary execute_resources_batch(
 		int p_compression_mode,
 		int p_saver_flags) {
 	const uint64_t start_ms = now_ms_res();
+	const uint64_t session_id = p_writer.is_valid() ? p_writer->get_session_id() : 0;
 	if (p_writer.is_null() || !p_writer->is_opened()) {
 		return make_resource_error_dict("GpakWriter is null or not open", start_ms);
 	}
@@ -216,7 +217,7 @@ Dictionary execute_resources_batch(
 				}
 				continue;
 			}
-			const Error add_err = p_writer->add_prepared_blob(it.prepared);
+			const Error add_err = p_writer->add_prepared_blob(it.prepared, true, session_id);
 			it.prepared.store_bytes.clear();
 			it.prepared.store_bytes.shrink_to_fit();
 			if (add_err != OK) {

@@ -40,9 +40,11 @@
 #include "core/io/resource_loader.h"
 #include "modules/garden_texture_baker/baker_scene_emitter.h"
 #include "modules/garden_texture_baker/garden_texture_baker.h"
+#ifndef _3D_DISABLED
 #include "scene/3d/marker_3d.h"
 #include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/node_3d.h"
+#endif
 #include "scene/resources/material.h"
 #include "scene/resources/mesh.h"
 #include "scene/resources/packed_scene.h"
@@ -63,6 +65,7 @@
 
 namespace TestGardenSceneEmitter {
 
+#ifndef _3D_DISABLED
 static bool write_bytes_file(const String &p_path, const PackedByteArray &p_bytes) {
 	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE);
 	if (f.is_null()) {
@@ -82,6 +85,7 @@ static bool write_text_file(const String &p_path, const String &p_text) {
 	f->close();
 	return true;
 }
+#endif
 
 static Dictionary make_triangle_surface(int p_mat_idx, const String &p_name, bool p_with_extras) {
 	PackedVector3Array verts = { Vector3(0.0f, 0.0f, 0.0f), Vector3(2.0f, 0.0f, 0.0f), Vector3(0.0f, 3.0f, 1.0f) };
@@ -110,6 +114,8 @@ static Dictionary make_triangle_surface(int p_mat_idx, const String &p_name, boo
 	return surf;
 }
 
+#ifndef _3D_DISABLED
+#ifndef PHYSICS_3D_DISABLED
 static Array make_all_collision_shapes() {
 	Dictionary box; box["type"] = "BoxShape3D"; box["size"] = Vector3(2.0f, 3.0f, 4.0f);
 	Dictionary sph; sph["type"] = "SphereShape3D"; sph["radius"] = 1.25f;
@@ -123,6 +129,7 @@ static Array make_all_collision_shapes() {
 	ccv["backface_collision"] = true;
 	return Array({ box, sph, cap, cvx, ccv });
 }
+#endif
 
 static Array make_test_materials(const String &p_shader_path, const String &p_stex_path) {
 	Dictionary params;
@@ -162,7 +169,9 @@ static Dictionary make_full_scene_spec(const String &p_shader_path, const String
 	mesh1["surfaces"] = Array({ make_triangle_surface(1, "TwinSurface", false) });
 	meshes.push_back(mesh1);
 	spec["meshes"] = meshes;
+#ifndef PHYSICS_3D_DISABLED
 	spec["shapes"] = make_all_collision_shapes();
+#endif
 
 	Array nodes;
 	Dictionary root;
@@ -193,6 +202,7 @@ static Dictionary make_full_scene_spec(const String &p_shader_path, const String
 	overflow["groups"] = PackedStringArray({ "fo4_overflow" });
 	nodes.push_back(overflow);
 
+#ifndef PHYSICS_3D_DISABLED
 	Dictionary body;
 	body["type"] = "StaticBody3D";
 	body["name"] = "Collision";
@@ -215,6 +225,7 @@ static Dictionary make_full_scene_spec(const String &p_shader_path, const String
 		cs["transform"] = Transform3D(Basis(), Vector3(static_cast<float>(i), 0.5f, 0.0f));
 		nodes.push_back(cs);
 	}
+#endif
 	spec["nodes"] = nodes;
 	return spec;
 }
@@ -254,6 +265,7 @@ static void check_collision_tree(MeshInstance3D *p_mi) {
 	(void)p_mi;
 #endif
 }
+#endif
 
 TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak runs headless without SceneTree, handles parallel GpakWriter, fallback, and errors") {
 	GardenTextureBaker baker;
@@ -358,6 +370,7 @@ TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak rejects later dup
 	CHECK(String(second["error"]) == "duplicate virtual_path: meshes/dup/same.scn");
 }
 
+#ifndef _3D_DISABLED
 TEST_CASE("[SceneTree][GardenTextureBaker] bake_mesh_scenes_batch_to_gpak round-trips through ResourceLoader and PackedScene::instantiate with full parity") {
 	const String shader_path = TestUtils::get_temp_path("garden_scene_emitter_test.gdshader");
 	const String stex_path = TestUtils::get_temp_path("garden_scene_emitter_test.stex");
@@ -464,5 +477,6 @@ TEST_CASE("[SceneTree][GardenTextureBaker] bake_mesh_scenes_batch_to_gpak round-
 	CHECK(rscc_root->get_name() == StringName("VaultDoor01"));
 	memdelete(rscc_root);
 }
+#endif
 
 } // namespace TestGardenSceneEmitter

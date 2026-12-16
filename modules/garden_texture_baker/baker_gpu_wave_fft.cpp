@@ -33,8 +33,6 @@
 #include "baker_cpu_bc.h"
 #include "baker_cpu_fft.h"
 
-#include "core/object/worker_thread_pool.h"
-
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -364,17 +362,9 @@ bool readback_and_finalize_fft_wave(
 		reinterpret_cast<const float *>(packed_energy.ptr()),
 		r_results.ptrw(),
 	};
-	WorkerThreadPool *wtp = (count > 1) ? WorkerThreadPool::get_singleton() : nullptr;
-	const bool can_pool = wtp != nullptr && wtp->get_thread_count() > 1 &&
-			wtp->get_caller_task_id() == WorkerThreadPool::INVALID_TASK_ID &&
-			wtp->get_caller_group_id() == WorkerThreadPool::INVALID_TASK_ID;
-	if (can_pool) {
-		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&fft_finalize_item_cb, &fctx, count, -1, true, "GardenBakerFftFin");
-		wtp->wait_for_group_task_completion(gid);
-	} else {
-		for (int w = 0; w < count; w++) {
-			fft_finalize_item_cb(&fctx, static_cast<uint32_t>(w));
-		}
+	// Runs on the GPU thread: pool tasks could starve when every worker is blocked submitting to this thread.
+	for (int w = 0; w < count; w++) {
+		fft_finalize_item_cb(&fctx, static_cast<uint32_t>(w));
 	}
 	return true;
 }

@@ -143,7 +143,12 @@ bool prepare_single_part(
 	const int64_t vc = static_cast<int64_t>(p_raw.vertex_count);
 	copy_part_positions(pos, vc, r_out.verts, r_bounds);
 	fill_part_normals(nrm, vc, r_out);
-	build_plain_tangents(nrm, tng, r_out.normals, r_out.tangents);
+	if (p_posed.posed && p_posed.tangents.size() == static_cast<size_t>(vc) * 4u) {
+		r_out.tangents.resize(vc * 4);
+		std::copy(p_posed.tangents.begin(), p_posed.tangents.end(), r_out.tangents.ptrw());
+	} else {
+		build_plain_tangents(nrm, tng, r_out.normals, r_out.tangents);
+	}
 	fill_part_uvs_colors(p_raw, vc, r_out);
 	return true;
 }
@@ -292,6 +297,10 @@ bool build_nif_job_scene(const RadicleAbi &p_abi, NifBatchJob &r_job, SceneSpec 
 	CollisionBuildOutput col;
 	PartBounds bounds;
 	if (!extract_nif_parts_and_collision(p_abi, raw_nif, r_job, kept, col, bounds)) {
+		return false;
+	}
+	if (kept.empty() && !col.pick_shapes.empty()) {
+		r_job.fallback = true;
 		return false;
 	}
 

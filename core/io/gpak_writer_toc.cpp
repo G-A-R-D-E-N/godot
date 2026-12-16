@@ -353,9 +353,9 @@ Error GpakWriter::prepare_blob_bytes(const String &p_virtual_path, std::vector<u
 	return OK;
 }
 
-Error GpakWriter::add_prepared_blob(const PreparedBlob &p_blob) {
+Error GpakWriter::add_prepared_blob(const PreparedBlob &p_blob, bool p_has_expected_session, uint64_t p_expected_session_id) {
 	MutexLock lock(mutex);
-	const Error state_err = _ensure_active_chunk_locked(false, 0);
+	const Error state_err = _ensure_active_chunk_locked(p_has_expected_session, p_expected_session_id);
 	if (state_err != OK) {
 		return state_err;
 	}
@@ -381,6 +381,11 @@ Error GpakWriter::add_prepared_blob(const PreparedBlob &p_blob) {
 	}
 	_record_entry_locked(p_blob.virtual_path, p_blob.path_utf8, p_blob.path_hash, blob_index);
 	return OK;
+}
+
+uint64_t GpakWriter::get_session_id() const {
+	MutexLock lock(mutex);
+	return session_id;
 }
 
 int GpakWriter::get_zstd_level() const {

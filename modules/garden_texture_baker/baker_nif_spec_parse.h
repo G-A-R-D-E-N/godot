@@ -56,7 +56,7 @@ inline GiAlbedoHint parse_gi_hint(const Dictionary &p_d) {
 	h.width = int(p_d.get("width", 0));
 	h.height = int(p_d.get("height", 0));
 	h.rgba8 = p_d.get("rgba8", PackedByteArray());
-	h.present = h.width > 0 && h.height > 0 && h.rgba8.size() >= static_cast<int64_t>(h.width) * h.height * 4;
+	h.present = h.width > 0 && h.height > 0 && static_cast<int64_t>(h.width) * h.height <= h.rgba8.size() / 4;
 	h.opacity_range = p_d.get("opacity_range", Vector2(0.0f, 1.0f));
 	h.alpha_scissor = float(p_d.get("alpha_scissor", 0.5f));
 	h.opacity_mode = int32_t(int(p_d.get("opacity_mode", 0)));

@@ -41,6 +41,7 @@ namespace GardenBaker {
 namespace {
 
 constexpr Vector3 SMALL_AABB_EXTENT = Vector3(CMP_EPSILON, CMP_EPSILON, CMP_EPSILON);
+constexpr int32_t MAX_SKIN_BONE_INDEX = UINT16_MAX;
 
 uint32_t custom_channel_byte_size(int32_t p_custom_fmt) {
 	switch (p_custom_fmt) {
@@ -78,8 +79,10 @@ AABB compute_vertices_aabb(const Vector3 *p_verts, int p_count) {
 }
 
 void encode_octahedral_pair(const Vector2 &p_enc, uint16_t r_out[2], bool p_sanitize_tangent) {
-	r_out[0] = static_cast<uint16_t>(CLAMP(p_enc.x * 65535.0, 0.0, 65535.0));
-	r_out[1] = static_cast<uint16_t>(CLAMP(p_enc.y * 65535.0, 0.0, 65535.0));
+	const double x = Math::is_finite(p_enc.x) ? static_cast<double>(p_enc.x) : 0.0;
+	const double y = Math::is_finite(p_enc.y) ? static_cast<double>(p_enc.y) : 0.0;
+	r_out[0] = static_cast<uint16_t>(CLAMP(x * 65535.0, 0.0, 65535.0));
+	r_out[1] = static_cast<uint16_t>(CLAMP(y * 65535.0, 0.0, 65535.0));
 	if (p_sanitize_tangent && r_out[0] == 0U && r_out[1] == 65535U) {
 		r_out[0] = 65535U;
 	}
@@ -115,6 +118,10 @@ bool pack_vertex_and_normal_buffer(const MeshSurfaceSpec &p_surf, int p_vcount, 
 	const bool has_normal = (p_format & RSE::ARRAY_FORMAT_NORMAL) != 0;
 	const bool has_tangent = (p_format & RSE::ARRAY_FORMAT_TANGENT) != 0;
 	const uint32_t v_stride = 12U;
+	if (has_tangent && !has_normal) {
+		r_error = "tangents require normals";
+		return false;
+	}
 	const uint32_t nt_stride = (has_normal ? 4U : 0U) + (has_tangent ? 4U : 0U);
 	const uint32_t nt_base = v_stride * static_cast<uint32_t>(p_vcount);
 	if (r_vertex_data.resize(static_cast<int64_t>(v_stride + nt_stride) * static_cast<int64_t>(p_vcount)) != OK) {
@@ -254,6 +261,10 @@ bool pack_skin_buffer(const MeshSurfaceSpec &p_surf, int p_vcount, uint64_t p_fo
 	if (!has_bones && !has_weights) {
 		return true;
 	}
+	if (has_bones != has_weights) {
+		r_error = "skin surface needs both bones and weights";
+		return false;
+	}
 	const uint32_t bone_count = (p_format & RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS) ? 8U : 4U;
 	const uint32_t b_size = has_bones ? (2U * bone_count) : 0U;
 	const uint32_t w_size = has_weights ? (2U * bone_count) : 0U;
@@ -262,6 +273,13 @@ bool pack_skin_buffer(const MeshSurfaceSpec &p_surf, int p_vcount, uint64_t p_fo
 			(has_weights && p_surf.weights.size() != p_vcount * static_cast<int>(bone_count))) {
 		r_error = "skin bones/weights array length mismatch";
 		return false;
+	}
+	const int32_t *all_bones = p_surf.bones.ptr();
+	for (int i = 0; i < p_surf.bones.size(); i++) {
+		if (all_bones[i] < 0 || all_bones[i] > MAX_SKIN_BONE_INDEX) {
+			r_error = vformat("skin bone index %d out of range [0, %d]", all_bones[i], MAX_SKIN_BONE_INDEX);
+			return false;
+		}
 	}
 	if (r_skin_data.resize(static_cast<int64_t>(stride) * static_cast<int64_t>(p_vcount)) != OK) {
 		r_error = "out of memory allocating skin buffer";

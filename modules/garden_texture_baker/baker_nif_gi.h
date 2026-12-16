@@ -134,7 +134,7 @@ struct ToneTex {
 			const int oy = static_cast<int>((static_cast<int64_t>(y) * h) / p_h);
 			for (int x = 0; x < p_w; x++) {
 				const size_t o = static_cast<size_t>(oy * w + static_cast<int>((static_cast<int64_t>(x) * w) / p_w));
-				const size_t s = static_cast<size_t>(y * p_w + x) * 4;
+				const size_t s = (static_cast<size_t>(y) * static_cast<size_t>(p_w) + static_cast<size_t>(x)) * 4;
 				tot[o]++;
 				if (p_rgba[s + 3] < thr) {
 					continue;
@@ -350,7 +350,7 @@ inline bool accumulate_tone_mean(
 
 inline bool gi_hint_usable(const GiAlbedoHint &p_hint) {
 	return p_hint.present && p_hint.width > 0 && p_hint.height > 0 &&
-			p_hint.rgba8.size() >= static_cast<int64_t>(p_hint.width) * p_hint.height * 4;
+			static_cast<int64_t>(p_hint.width) * static_cast<int64_t>(p_hint.height) <= p_hint.rgba8.size() / 4;
 }
 
 inline float gi_alpha_threshold(const GiAlbedoHint &p_hint) {

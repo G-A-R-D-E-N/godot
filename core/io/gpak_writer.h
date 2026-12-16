@@ -152,7 +152,8 @@ public:
 			int p_zstd_level,
 			PreparedBlob &r_out);
 
-	Error add_prepared_blob(const PreparedBlob &p_blob);
+	Error add_prepared_blob(const PreparedBlob &p_blob, bool p_has_expected_session = false, uint64_t p_expected_session_id = 0);
+	uint64_t get_session_id() const;
 	int get_zstd_level() const;
 	String get_mount_prefix() const;
 	bool is_opened() const;

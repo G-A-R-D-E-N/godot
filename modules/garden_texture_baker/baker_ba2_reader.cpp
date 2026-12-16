@@ -89,6 +89,11 @@ Error parse_ba2_entry_table(
 		std::vector<Ba2Chunk> &r_chunks,
 		std::vector<RawEntryMeta> &r_entries,
 		String &r_error) {
+	const uint64_t table_bytes = p_file_len - MIN(p_file_len, p_file->get_position());
+	if (p_file_count > table_bytes / BA2_ENTRY_HDR_BYTES) {
+		r_error = "BA2 file count exceeds record table size";
+		return ERR_FILE_CORRUPT;
+	}
 	r_entries.reserve(p_file_count);
 	r_chunks.reserve(p_file_count);
 
@@ -325,6 +330,10 @@ Error index_ba2_gnrl_archive(
 	return parse_ba2_string_table(str_src, p_audio_only, all_chunks, raw_entries, r_index, r_error);
 }
 
+static uint64_t ba2_max_packed_size(uint64_t p_unpacked) {
+	return p_unpacked + (p_unpacked >> 12) + (p_unpacked >> 14) + (p_unpacked >> 25) + 13U;
+}
+
 Error read_ba2_entry_from_file(
 		FileAccess *p_file,
 		const Ba2ArchiveIndex &p_archive,
@@ -356,6 +365,10 @@ Error read_ba2_entry_from_file(
 			}
 			write_pos += ch.unpacked_size;
 			continue;
+		}
+		if (ch.packed_size > ba2_max_packed_size(ch.unpacked_size)) {
+			r_error = "BA2 compressed chunk larger than its deflate bound";
+			return ERR_FILE_CORRUPT;
 		}
 		r_scratch.resize(ch.packed_size);
 		if (p_file->get_buffer(r_scratch.data(), ch.packed_size) != ch.packed_size) {
