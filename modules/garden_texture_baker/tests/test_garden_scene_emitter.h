@@ -375,8 +375,8 @@ static Dictionary make_ref_scene(int p_mat0_mesh_ref, int p_mat0_mat_ref, int p_
 TEST_CASE("[SceneTree][GardenTextureBaker] bake_mesh_scenes_batch_to_gpak orders resources so forward $mesh and $material refs resolve") {
 	GardenTextureBaker baker;
 	const Array specs = Array({
-			make_ref_scene(0, -1, 1, -1),
-			make_ref_scene(-1, 1, -1, -1),
+			make_ref_scene(1, -1, 0, -1),
+			make_ref_scene(-1, 1, 0, -1),
 			make_ref_scene(-1, -1, -1, 1),
 			make_ref_scene(0, -1, 0, -1) });
 	const Array results = baker.bake_mesh_scenes_batch_to_gpak(specs, Ref<GpakWriter>());
@@ -400,8 +400,14 @@ TEST_CASE("[SceneTree][GardenTextureBaker] bake_mesh_scenes_batch_to_gpak orders
 		const Ref<Mesh> mesh = mi->get_mesh();
 		REQUIRE(mesh.is_valid());
 		CHECK(mesh->get_surface_count() == 1);
-		if (i == 0) {
-			CHECK(mesh->surface_get_material(0).is_valid());
+		if (i < 2) {
+			const Ref<Material> mat = mesh->surface_get_material(0);
+			REQUIRE(mat.is_valid());
+			if (i == 0) {
+				CHECK(Ref<Mesh>(mat->get_meta("link")).is_valid());
+			} else {
+				CHECK(Ref<Material>(mat->get_meta("link")).is_valid());
+			}
 		}
 		if (i == 2) {
 			CHECK(Ref<Mesh>(mesh->get_meta("link")).is_valid());

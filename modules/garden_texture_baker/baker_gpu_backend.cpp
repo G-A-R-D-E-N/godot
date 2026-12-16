@@ -453,12 +453,18 @@ static void prepare_window_item_cb(void *p_userdata, uint32_t p_local_index) {
 	}
 }
 
+static void append_fallback_index(const PreparedBatch &p_batch, int p_original_index, Vector<int> &r_fallback) {
+	if (r_fallback.push_back(p_original_index)) {
+		p_batch.results_ptr[p_original_index].status = ERR_OUT_OF_MEMORY;
+	}
+}
+
 static void append_fallback_indices(const PreparedBatch &p_batch, const Vector<int> &p_gpu, const Vector<int> &p_fft, Vector<int> &r_fallback) {
 	for (int i = 0; i < p_gpu.size(); i++) {
-		r_fallback.push_back(p_batch.prepared_ptr[p_gpu[i]].original_index);
+		append_fallback_index(p_batch, p_batch.prepared_ptr[p_gpu[i]].original_index, r_fallback);
 	}
 	for (int i = 0; i < p_fft.size(); i++) {
-		r_fallback.push_back(p_batch.prepared_fft_ptr[p_fft[i]].original_index);
+		append_fallback_index(p_batch, p_batch.prepared_fft_ptr[p_fft[i]].original_index, r_fallback);
 	}
 }
 
@@ -525,11 +531,11 @@ Error BakerGpuBackend::_execute_window(const Vector<BakeJob> &p_jobs, int p_star
 	Vector<int> gpu_indices;
 	Vector<int> fft_indices;
 	for (int i = 0; i < p_count; i++) {
-		if (batch.prepared_ptr[i].valid) {
-			gpu_indices.push_back(i);
+		if (batch.prepared_ptr[i].valid && gpu_indices.push_back(i)) {
+			batch.results_ptr[batch.window_start + i].status = ERR_OUT_OF_MEMORY;
 		}
-		if (batch.prepared_fft_ptr[i].valid) {
-			fft_indices.push_back(i);
+		if (batch.prepared_fft_ptr[i].valid && fft_indices.push_back(i)) {
+			batch.results_ptr[batch.window_start + i].status = ERR_OUT_OF_MEMORY;
 		}
 	}
 
