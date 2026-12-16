@@ -50,7 +50,7 @@ struct GiAlbedoHint {
 	PackedByteArray rgba8;
 	Vector2 opacity_range = Vector2(0.0f, 1.0f);
 	float alpha_scissor = 0.5f;
-	int32_t opacity_mode = 0; // 0=Opaque, 1=AlphaClip, 2=AlphaBlend
+	int32_t opacity_mode = 0;
 	Color tint_linear = Color(1, 1, 1, 1);
 	float base_weight = 1.0f;
 	float base_metalness = 0.0f;

@@ -482,7 +482,6 @@ TEST_CASE("[GardenTextureBaker] FFT CPU rectangular/downsampled and GPU Vulkan p
 			CHECK(max_diff < 1e-3f);
 		}
 
-		// Verify OpenPBR heights automatically routes FORMAT_BC4 through GPU FFT + GPU JOB_PACK_TEXTURE even when single_pass_bc4=true.
 		Array specs;
 		specs.push_back(make_rgba_spec(sq64, 64, String()));
 		specs.push_back(make_rgba_spec(sq64, 64, String()));

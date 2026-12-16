@@ -167,7 +167,7 @@ void write_rsrc_header(RsrcByteSink &r_sink, const RsrcDocument &p_doc) {
 	if (!p_doc.compress_resource) {
 		r_sink.put_bytes("RSRC", 4);
 	}
-	r_sink.put_u32(0); // little-endian
+	r_sink.put_u32(0);
 	r_sink.put_u32(0); // 64-bit offsets flag (unused/0)
 	r_sink.put_u32(GODOT_VERSION_MAJOR);
 	r_sink.put_u32(GODOT_VERSION_MINOR);

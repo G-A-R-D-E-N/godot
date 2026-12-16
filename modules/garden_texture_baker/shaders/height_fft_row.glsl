@@ -12,12 +12,12 @@ layout(set = 0, binding = 1, std430) writeonly buffer DstFloat {
 };
 
 layout(push_constant, std430) uniform Params {
-	uint src_w; // unused here
-	uint src_h; // unused here
-	uint dst_w; // cols: 1D FFT length N (power of two in [2, 2048])
-	uint dst_h; // rows: number of 1D rows to transform
-	uint flags; // bit 0: inverse, bit 1: transpose_out, bit 2: real_only_out
-	uint factor; // unused
+	uint src_w;
+	uint src_h;
+	uint dst_w;
+	uint dst_h;
+	uint flags;
+	uint factor;
 	uint src_offset_u32; // vec2 element offset in src_data
 	uint dst_offset_u32; // element offset in dst_raw (vec2 offset if complex, float offset if real_only)
 	uint energy_offset_u32;
@@ -26,7 +26,6 @@ layout(push_constant, std430) uniform Params {
 	float out_scale;
 } params;
 
-// 2048 * 8 bytes = 16,384 bytes (fits within Vulkan 1.0 guaranteed minimum maxComputeSharedMemorySize).
 shared vec2 s_data[2048];
 
 const float kTwoPi = 6.28318530717958647692;
@@ -42,7 +41,6 @@ void main() {
 	uint log2n = uint(findMSB(n));
 	uint row_src_base = params.src_offset_u32 + row * n;
 
-	// Bit-reversed load into shared memory.
 	for (uint i = tid; i < n; i += 256u) {
 		uint rev = bitfieldReverse(i) >> (32u - log2n);
 		s_data[rev] = src_data[row_src_base + i];

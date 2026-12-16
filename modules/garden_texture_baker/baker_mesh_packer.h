@@ -48,13 +48,13 @@ struct MeshLodSpec {
 
 struct MeshCustomChannelSpec {
 	bool present = false;
-	int32_t format = 0; // RenderingServerEnums::ArrayCustomFormat
+	int32_t format = 0;
 	PackedByteArray bytes;
 	PackedFloat32Array floats;
 };
 
 struct MeshSurfaceSpec {
-	int32_t primitive = 3; // PRIMITIVE_TRIANGLES
+	int32_t primitive = 3;
 	PackedVector3Array vertices;
 	PackedVector3Array normals;
 	PackedFloat32Array tangents;
@@ -72,7 +72,6 @@ struct MeshSurfaceSpec {
 	String name;
 };
 
-// Pure CPU ArrayMesh surface packer matching RenderingServer::mesh_create_surface_data_from_arrays.
 // Thread-safe and touches zero RenderingServer state.
 bool pack_array_mesh_surface(
 		const MeshSurfaceSpec &p_surf,

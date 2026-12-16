@@ -264,10 +264,10 @@ bool emit_packed_scene_resource(
 		}
 
 		nodes_blob.push_back(ns.parent);
-		nodes_blob.push_back(i == 0 ? -1 : 0); // owner
+		nodes_blob.push_back(i == 0 ? -1 : 0);
 		nodes_blob.push_back(type_idx);
 		nodes_blob.push_back(name_idx);
-		nodes_blob.push_back(-1); // instance
+		nodes_blob.push_back(-1);
 		nodes_blob.push_back(static_cast<int32_t>(props.size()));
 		for (const auto &pv : props) {
 			nodes_blob.push_back(pv.first);

@@ -130,8 +130,6 @@ struct RsrcDocument {
 	int32_t add_int_resource(const String &p_local_id, const String &p_type);
 };
 
-// Pure off-main-thread Godot binary RSRC v6 serializer.
-// Never touches Object, Resource, RenderingServer, PhysicsServer, or SceneTree.
 bool serialize_rsrc_document(const RsrcDocument &p_doc, std::vector<uint8_t> &r_out, String &r_error);
 
 } // namespace GardenBaker

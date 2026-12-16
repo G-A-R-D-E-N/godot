@@ -47,7 +47,7 @@ namespace GardenBaker {
 
 constexpr float NIF_DEFAULT_UNITS_PER_METRE = 69.99125f;
 constexpr uint32_t NIF_NO_LAYER = UINT32_MAX;
-constexpr uint32_t NIF_DEFAULT_PICK_ONLY_LAYER_BIT = 1u << 9; // PhysicsLayers.Bit(10)
+constexpr uint32_t NIF_DEFAULT_PICK_ONLY_LAYER_BIT = 1u << 9;
 
 enum NifPickRule : int32_t {
 	NIF_PICK_NONE = 0,
@@ -144,7 +144,6 @@ inline void compute_vertex_normals(
 	}
 }
 
-// Matches Fo4TangentFrame.FromNif verbatim.
 inline void fo4_tangent_from_nif(
 		const Vector3 &p_normal,
 		const Vector3 &p_nif_tangent,
@@ -160,7 +159,6 @@ inline void fo4_tangent_from_nif(
 	r_sign = p_normal.cross(r_tangent).dot(p_nif_tangent) < static_cast<real_t>(0) ? -1.0f : 1.0f;
 }
 
-// Matches AssetConverterMain.BuildPlainTangents verbatim.
 inline bool build_plain_tangents(
 		const float *p_raw_normals,
 		const float *p_raw_tangents,
@@ -194,7 +192,6 @@ inline bool build_plain_tangents(
 	return true;
 }
 
-// Double-precision NIF transform matching OpenCommonwealth.Services.NifXf verbatim.
 struct NifXf {
 	double r[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 	double t[3] = { 0, 0, 0 };

@@ -36,7 +36,6 @@
 
 namespace GardenBaker {
 
-// Implemented in baker_audio_pcm.cpp.
 AudioEncodeResult encode_pcm_wav_to_gfuz(
 		AudioByteSpan p_raw_bytes,
 		AudioByteSpan p_lip,
@@ -248,7 +247,7 @@ void encode_brotli_uncompressed(AudioByteSpan p_input, std::vector<uint8_t> &r_o
 	r_out.reserve(p_input.size + (p_input.size / kMaxMetaBlock) * 6U + 16U);
 
 	BrotliBitWriter bw{ r_out };
-	bw.put(0U, 1); // WBITS = 16.
+	bw.put(0U, 1);
 
 	size_t offset = 0;
 	while (offset < p_input.size) {
@@ -263,17 +262,17 @@ void encode_brotli_uncompressed(AudioByteSpan p_input, std::vector<uint8_t> &r_o
 			mnibbles = 1;
 			mlen_bits = 20;
 		}
-		bw.put(0U, 1); // ISLAST = 0.
+		bw.put(0U, 1);
 		bw.put(static_cast<uint64_t>(mnibbles), 2);
 		bw.put(static_cast<uint64_t>(mlen_m1), mlen_bits);
-		bw.put(1U, 1); // ISUNCOMPRESSED = 1.
+		bw.put(1U, 1);
 		bw.align_zero();
 		r_out.insert(r_out.end(), p_input.data + offset, p_input.data + offset + chunk);
 		offset += chunk;
 	}
 
-	bw.put(1U, 1); // ISLAST = 1.
-	bw.put(1U, 1); // ISLASTEMPTY = 1.
+	bw.put(1U, 1);
+	bw.put(1U, 1);
 	bw.align_zero();
 }
 

@@ -50,7 +50,7 @@ static constexpr uint64_t BA2_MAX_EXTRACT_BYTES = 512ULL * 1024ULL * 1024ULL;
 
 struct Ba2Chunk {
 	uint64_t offset = 0;
-	uint32_t packed_size = 0; // 0 means stored/uncompressed.
+	uint32_t packed_size = 0;
 	uint32_t unpacked_size = 0;
 };
 
@@ -90,7 +90,6 @@ Error read_ba2_entry_from_file(
 		String &r_error);
 
 // Call-scoped pool of per-worker BA2 FileAccess handle sets (zero global read lock,
-// deterministic teardown before batch returns — never leaks thread_local Godot Refs).
 struct Ba2WorkerSlot {
 	std::vector<Ref<FileAccess>> handles;
 	std::vector<uint8_t> read_scratch;

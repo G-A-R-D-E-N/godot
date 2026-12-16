@@ -242,7 +242,7 @@ inline ChunkAcc &chunk_for_part(ChunkLists &r_lists, bool p_is_sky, bool p_casts
 
 inline MeshSurfaceSpec make_part_surface(SceneSpec &r_scene, PreparedPart &r_part) {
 	MeshSurfaceSpec surf;
-	surf.primitive = 3; // PRIMITIVE_TRIANGLES
+	surf.primitive = 3;
 	surf.material_index = resolve_part_material_index(r_scene, r_part);
 	surf.vertices = std::move(r_part.verts);
 	surf.normals = std::move(r_part.normals);
@@ -252,7 +252,7 @@ inline MeshSurfaceSpec make_part_surface(SceneSpec &r_scene, PreparedPart &r_par
 	surf.indices = std::move(r_part.tris);
 	if (!r_part.occlusion.is_empty()) {
 		surf.custom[1].present = true;
-		surf.custom[1].format = 0; // ARRAY_CUSTOM_RGBA8_UNORM
+		surf.custom[1].format = 0;
 		surf.custom[1].bytes = std::move(r_part.occlusion);
 	}
 	surf.name = r_part.name;
@@ -335,7 +335,7 @@ inline void build_scene_spec_from_parts(
 	attach_collision_nodes(r_scene, p_col, p_job.pick_only_layer);
 }
 
-#endif // GARDEN_NIF_HAS_SCENE_EMITTER
+#endif
 
 } // namespace nif_conv_detail
 

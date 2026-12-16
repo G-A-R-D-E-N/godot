@@ -132,7 +132,6 @@ void GpuArena::trim_to_budget(RenderingDevice *p_rd, uint64_t p_budget_bytes) {
 		release_all(p_rd);
 #ifdef RD_ENABLED
 		if (p_rd != nullptr) {
-			// Flush deferred resource frees on the local RenderingDevice before going idle.
 			p_rd->submit();
 			p_rd->sync();
 		}

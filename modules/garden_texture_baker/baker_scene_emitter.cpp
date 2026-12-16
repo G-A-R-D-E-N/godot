@@ -73,7 +73,6 @@ struct EmitCtx {
 	int depth = 0;
 };
 
-// Bounds native stack use on long $mesh/$material/next_pass chains.
 constexpr int MAX_EMIT_DEPTH = 256;
 
 struct EmitDepthGuard {

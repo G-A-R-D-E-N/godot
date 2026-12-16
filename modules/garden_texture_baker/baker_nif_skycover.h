@@ -42,7 +42,6 @@
 
 namespace GardenBaker {
 
-// Exact port of OpenCommonwealth.Services.SkyCover.
 struct SkyCoverSurfaceInput {
 	const PackedVector3Array *verts = nullptr;
 	const PackedInt32Array *tris = nullptr;

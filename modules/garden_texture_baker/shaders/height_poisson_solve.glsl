@@ -12,16 +12,16 @@ layout(set = 0, binding = 1, std430) writeonly buffer DstSpectrum {
 };
 
 layout(set = 0, binding = 2, std430) writeonly buffer DstEnergy {
-	vec2 wg_energy[]; // x = missed_energy, y = total_energy
+	vec2 wg_energy[];
 };
 
 layout(push_constant, std430) uniform Params {
-	uint src_w; // unused
-	uint src_h; // unused
-	uint dst_w; // w (kx in 0..w-1)
-	uint dst_h; // h (ky in 0..h-1), stored transposed as idx = kx * h + ky
-	uint flags; // bit 0: has_low_cut
-	uint factor; // unused
+	uint src_w;
+	uint src_h;
+	uint dst_w;
+	uint dst_h;
+	uint flags;
+	uint factor;
 	uint src_offset_u32; // vec2 offset in z_freq
 	uint dst_offset_u32; // vec2 offset in h_freq
 	uint energy_offset_u32; // vec2 offset in wg_energy

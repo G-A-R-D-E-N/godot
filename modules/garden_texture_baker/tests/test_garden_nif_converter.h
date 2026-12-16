@@ -55,7 +55,6 @@ TEST_CASE("[GardenTextureBaker] NIF frame round-trip, winding flip, and normals 
 	std::vector<float> nif, back;
 	GardenBaker::nif_frame_from_engine(eng, 6, GardenBaker::NIF_DEFAULT_UNITS_PER_METRE, nif);
 	REQUIRE(nif.size() == 6);
-	// Engine (x, y, z) -> NIF (x*s, -z*s, y*s)
 	CHECK(nif[0] == doctest::Approx(1.0f * GardenBaker::NIF_DEFAULT_UNITS_PER_METRE));
 	CHECK(nif[1] == doctest::Approx(-3.0f * GardenBaker::NIF_DEFAULT_UNITS_PER_METRE));
 	CHECK(nif[2] == doctest::Approx(2.0f * GardenBaker::NIF_DEFAULT_UNITS_PER_METRE));
@@ -98,8 +97,6 @@ TEST_CASE("[GardenTextureBaker] NIF Fo4TangentFrame handedness and degenerate fa
 	norm_normals.push_back(Vector3(0, 1, 0));
 	norm_normals.push_back(Vector3(0, 1, 0));
 	const float raw_n[6] = { 0, 1, 0, 0, 1, 0 };
-	// Vertex 0: T=(1,0,0), w=+1 -> B = +1*(N x T) = (0,0,-1); N x B = (-1,0,0), dot T = -1 -> sign=-1.
-	// Vertex 1: T=(1,0,0), w=-1 -> B = -1*(N x T) = (0,0,+1); N x B = (+1,0,0), dot T = +1 -> sign=+1.
 	const float raw_t[8] = { 1, 0, 0, 1.0f, 1, 0, 0, -1.0f };
 	PackedFloat32Array out_t;
 	REQUIRE(GardenBaker::build_plain_tangents(raw_n, raw_t, norm_normals, out_t));
@@ -133,7 +130,6 @@ TEST_CASE("[GardenTextureBaker] NIF NifXf and SkinRestPose deform off-bind bone 
 	const float id_rot[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
 	const float z0[3] = { 0, 0, 0 };
 	const float shift[3] = { 5.0f, 0.0f, 0.0f };
-	// Bone 0 at bind, Bone 1 shifted +5 along X from bind.
 	skin.bone_to_global = { NifXf::from_floats(id_rot, z0, 1.0f), NifXf::from_floats(id_rot, shift, 1.0f) };
 	skin.skin_to_bone = { NifXf::identity(), NifXf::identity() };
 	skin.indices = { 0, 0, 0, 0, 1, 0, 0, 0 };

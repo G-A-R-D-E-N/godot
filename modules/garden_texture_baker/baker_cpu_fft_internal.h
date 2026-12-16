@@ -48,7 +48,7 @@ namespace FftInternal {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kTwoPi = 6.28318530717958647692;
-constexpr int kMaxFftLog2 = 11; // Supports up to 2048.
+constexpr int kMaxFftLog2 = 11;
 constexpr int kMaxFftSize = 1 << kMaxFftLog2;
 constexpr size_t kTlsMaxRetainedElems = 1024u * 1024u;
 

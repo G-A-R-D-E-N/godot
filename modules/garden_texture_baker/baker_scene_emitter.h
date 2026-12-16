@@ -40,12 +40,10 @@
 
 namespace GardenBaker {
 
-// Pure off-main-thread C++ entry point (zero Dictionary/Variant marshaling).
 // Thread-safe; never touches RenderingServer, PhysicsServer, Node, or SceneTree.
 bool emit_scene_rsrc_bytes(const SceneSpec &p_spec, std::vector<uint8_t> &r_out, String &r_error);
 bool emit_scene_rsrc_bytes(const SceneSpec &p_spec, PackedByteArray &r_out, String &r_error);
 
-// Batch entry point bound to GardenTextureBaker.bake_mesh_scenes_batch_to_gpak.
 Array execute_mesh_scenes_batch(const Array &p_specs, const Ref<GpakWriter> &p_writer);
 
 } // namespace GardenBaker
