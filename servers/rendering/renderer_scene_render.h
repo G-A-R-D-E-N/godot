@@ -315,7 +315,10 @@ public:
 	struct RenderShadowData {
 		RID light;
 		int pass = 0;
+		bool static_cache_hit = false;
+		bool static_cache_rebuild = false;
 		PagedArray<RenderGeometryInstance *> instances;
+		PagedArray<RenderGeometryInstance *> static_instances;
 	};
 
 	struct RenderSDFGIData {

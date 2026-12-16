@@ -511,7 +511,9 @@ private:
 
 	struct DirectionalShadow {
 		RID depth;
-		RID fb; //when renderign direct
+		RID fb;
+		RID static_depth;
+		RID static_fb;
 
 		int light_count = 0;
 		int size = 0;
@@ -1269,9 +1271,18 @@ public:
 
 	Rect2i get_directional_shadow_rect();
 	void update_directional_shadow_atlas();
+	void ensure_directional_shadow_static_atlas();
 
 	_FORCE_INLINE_ RID directional_shadow_get_texture() {
 		return directional_shadow.depth;
+	}
+
+	_FORCE_INLINE_ RID directional_shadow_get_static_texture() {
+		return directional_shadow.static_depth;
+	}
+
+	_FORCE_INLINE_ RID directional_shadow_get_static_fb() {
+		return directional_shadow.static_fb;
 	}
 
 	_FORCE_INLINE_ int directional_shadow_get_size() {
