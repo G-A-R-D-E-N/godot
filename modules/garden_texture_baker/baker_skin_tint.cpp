@@ -31,6 +31,7 @@
 #include "baker_skin_tint.h"
 
 #include "core/variant/dictionary.h"
+#include "core/variant/variant.h"
 
 #include <algorithm>
 #include <cmath>
