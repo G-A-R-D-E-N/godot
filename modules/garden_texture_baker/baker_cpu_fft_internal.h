@@ -84,6 +84,8 @@ struct ThreadFftScratch {
 	std::vector<float> fy_mag2;
 	std::vector<float> keep_x;
 	std::vector<float> keep_y;
+	std::vector<float> expo_x;
+	std::vector<float> expo_y;
 	std::vector<float> bucket_lo;
 	std::vector<float> bucket_hi;
 

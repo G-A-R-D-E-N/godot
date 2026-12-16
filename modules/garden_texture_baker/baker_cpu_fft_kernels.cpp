@@ -349,29 +349,38 @@ void fft_1d_row_f32(const float *p_in_re, const float *p_in_im, float *r_out_re,
 
 namespace {
 
+struct TransposeTile {
+	int src_w = 0;
+	int src_h = 0;
+	int x0 = 0;
+	int x1 = 0;
+	int y0 = 0;
+	int y1 = 0;
+};
+
 #if GARDEN_BAKER_HAS_SSE2
-void transpose_tile_sse(const float *p_src, float *r_dst, int p_src_w, int p_src_h, int p_x0, int p_x1, int p_y0, int p_y1) {
-	for (int y = p_y0; y < p_y1; y += 4) {
-		for (int x = p_x0; x < p_x1; x += 4) {
-			__m128 r0 = _mm_loadu_ps(p_src + static_cast<size_t>(y + 0) * static_cast<size_t>(p_src_w) + x);
-			__m128 r1 = _mm_loadu_ps(p_src + static_cast<size_t>(y + 1) * static_cast<size_t>(p_src_w) + x);
-			__m128 r2 = _mm_loadu_ps(p_src + static_cast<size_t>(y + 2) * static_cast<size_t>(p_src_w) + x);
-			__m128 r3 = _mm_loadu_ps(p_src + static_cast<size_t>(y + 3) * static_cast<size_t>(p_src_w) + x);
+void transpose_tile_sse(const float *p_src, float *r_dst, const TransposeTile &p_t) {
+	for (int y = p_t.y0; y < p_t.y1; y += 4) {
+		for (int x = p_t.x0; x < p_t.x1; x += 4) {
+			__m128 r0 = _mm_loadu_ps(p_src + static_cast<size_t>(y + 0) * static_cast<size_t>(p_t.src_w) + x);
+			__m128 r1 = _mm_loadu_ps(p_src + static_cast<size_t>(y + 1) * static_cast<size_t>(p_t.src_w) + x);
+			__m128 r2 = _mm_loadu_ps(p_src + static_cast<size_t>(y + 2) * static_cast<size_t>(p_t.src_w) + x);
+			__m128 r3 = _mm_loadu_ps(p_src + static_cast<size_t>(y + 3) * static_cast<size_t>(p_t.src_w) + x);
 			_MM_TRANSPOSE4_PS(r0, r1, r2, r3);
-			_mm_storeu_ps(r_dst + static_cast<size_t>(x + 0) * static_cast<size_t>(p_src_h) + y, r0);
-			_mm_storeu_ps(r_dst + static_cast<size_t>(x + 1) * static_cast<size_t>(p_src_h) + y, r1);
-			_mm_storeu_ps(r_dst + static_cast<size_t>(x + 2) * static_cast<size_t>(p_src_h) + y, r2);
-			_mm_storeu_ps(r_dst + static_cast<size_t>(x + 3) * static_cast<size_t>(p_src_h) + y, r3);
+			_mm_storeu_ps(r_dst + static_cast<size_t>(x + 0) * static_cast<size_t>(p_t.src_h) + y, r0);
+			_mm_storeu_ps(r_dst + static_cast<size_t>(x + 1) * static_cast<size_t>(p_t.src_h) + y, r1);
+			_mm_storeu_ps(r_dst + static_cast<size_t>(x + 2) * static_cast<size_t>(p_t.src_h) + y, r2);
+			_mm_storeu_ps(r_dst + static_cast<size_t>(x + 3) * static_cast<size_t>(p_t.src_h) + y, r3);
 		}
 	}
 }
 #endif
 
-void transpose_tile_scalar(const float *p_src, float *r_dst, int p_src_w, int p_src_h, int p_x0, int p_x1, int p_y0, int p_y1) {
-	for (int y = p_y0; y < p_y1; y++) {
-		const float *src_row = p_src + static_cast<size_t>(y) * static_cast<size_t>(p_src_w);
-		for (int x = p_x0; x < p_x1; x++) {
-			r_dst[static_cast<size_t>(x) * static_cast<size_t>(p_src_h) + static_cast<size_t>(y)] = src_row[x];
+void transpose_tile_scalar(const float *p_src, float *r_dst, const TransposeTile &p_t) {
+	for (int y = p_t.y0; y < p_t.y1; y++) {
+		const float *src_row = p_src + static_cast<size_t>(y) * static_cast<size_t>(p_t.src_w);
+		for (int x = p_t.x0; x < p_t.x1; x++) {
+			r_dst[static_cast<size_t>(x) * static_cast<size_t>(p_t.src_h) + static_cast<size_t>(y)] = src_row[x];
 		}
 	}
 }
@@ -386,7 +395,7 @@ void transpose_blocked_f32(const float *p_src, float *r_dst, int p_src_w, int p_
 			const int y1 = std::min(y0 + kTile, p_src_h);
 			for (int x0 = 0; x0 < p_src_w; x0 += kTile) {
 				const int x1 = std::min(x0 + kTile, p_src_w);
-				transpose_tile_sse(p_src, r_dst, p_src_w, p_src_h, x0, x1, y0, y1);
+				transpose_tile_sse(p_src, r_dst, TransposeTile{ p_src_w, p_src_h, x0, x1, y0, y1 });
 			}
 		}
 		return;
@@ -396,7 +405,7 @@ void transpose_blocked_f32(const float *p_src, float *r_dst, int p_src_w, int p_
 		const int y1 = std::min(y0 + kTile, p_src_h);
 		for (int x0 = 0; x0 < p_src_w; x0 += kTile) {
 			const int x1 = std::min(x0 + kTile, p_src_w);
-			transpose_tile_scalar(p_src, r_dst, p_src_w, p_src_h, x0, x1, y0, y1);
+			transpose_tile_scalar(p_src, r_dst, TransposeTile{ p_src_w, p_src_h, x0, x1, y0, y1 });
 		}
 	}
 }

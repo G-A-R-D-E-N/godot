@@ -363,6 +363,13 @@ bool write_packed_array_variant(RsrcByteSink &r_out, const Variant &p_var) {
 } // namespace
 
 bool write_rsrc_variant_value(RsrcByteSink &r_out, const Variant &p_var, const RsrcStringTable &p_st, String &r_error) {
+	if (p_var.get_type() == Variant::NODE_PATH) {
+		const NodePath np = p_var;
+		if (np.get_name_count() > 0xFFFF || np.get_subname_count() > 0x7FFF) {
+			r_error = vformat("NodePath has too many components for RSRC (%d names, %d subnames)", np.get_name_count(), np.get_subname_count());
+			return false;
+		}
+	}
 	if (write_scalar_variant(r_out, p_var, p_st) ||
 			write_vec_variant(r_out, p_var) ||
 			write_spatial_variant(r_out, p_var) ||

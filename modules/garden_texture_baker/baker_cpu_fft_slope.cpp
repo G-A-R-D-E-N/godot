@@ -180,6 +180,8 @@ void build_staggered_slope_pair(const NormalToHeightJob &p_job, int p_w, int p_h
 
 namespace {
 
+constexpr float kLowCutSeriesBelow = 1e-3f;
+
 void prepare_poisson_axes(int p_w, int p_h, float p_low_cut_fraction, ThreadFftScratch &r_s) {
 	r_s.fx_re.resize(static_cast<size_t>(p_w));
 	r_s.fx_im.resize(static_cast<size_t>(p_w));
@@ -188,6 +190,8 @@ void prepare_poisson_axes(int p_w, int p_h, float p_low_cut_fraction, ThreadFftS
 	r_s.fy_mag2.resize(static_cast<size_t>(p_h));
 	r_s.keep_x.resize(static_cast<size_t>(p_w));
 	r_s.keep_y.resize(static_cast<size_t>(p_h));
+	r_s.expo_x.resize(static_cast<size_t>(p_w));
+	r_s.expo_y.resize(static_cast<size_t>(p_h));
 
 	const double d_inv = static_cast<double>(std::max(p_w, p_h));
 	const double sigma_cells = p_low_cut_fraction > 0.0f ? static_cast<double>(p_low_cut_fraction) * d_inv : 0.0;
@@ -200,6 +204,7 @@ void prepare_poisson_axes(int p_w, int p_h, float p_low_cut_fraction, ThreadFftS
 		const int kx_s = (kx <= p_w / 2) ? kx : (kx - p_w);
 		const double fn = static_cast<double>(kx_s) / static_cast<double>(p_w);
 		r_s.keep_x[static_cast<size_t>(kx)] = sigma_cells > 0.0 ? static_cast<float>(std::exp(-two_pi_sq_sig2 * fn * fn)) : 0.0f;
+		r_s.expo_x[static_cast<size_t>(kx)] = static_cast<float>(two_pi_sq_sig2 * fn * fn);
 	}
 	for (int ky = 0; ky < p_h; ky++) {
 		const double ay = kTwoPi * static_cast<double>(ky) / static_cast<double>(p_h);
@@ -211,6 +216,7 @@ void prepare_poisson_axes(int p_w, int p_h, float p_low_cut_fraction, ThreadFftS
 		const int ky_s = (ky <= p_h / 2) ? ky : (ky - p_h);
 		const double fn = static_cast<double>(ky_s) / static_cast<double>(p_h);
 		r_s.keep_y[static_cast<size_t>(ky)] = sigma_cells > 0.0 ? static_cast<float>(std::exp(-two_pi_sq_sig2 * fn * fn)) : 0.0f;
+		r_s.expo_y[static_cast<size_t>(ky)] = static_cast<float>(two_pi_sq_sig2 * fn * fn);
 	}
 }
 
@@ -232,10 +238,12 @@ void solve_poisson_column_kx(const PoissonRowArgs &p_a, double &r_missed, double
 	const float fxi = p_a.s->fx_im[static_cast<size_t>(p_a.kx)];
 	const float fx_mag2 = fxr * fxr + fxi * fxi;
 	const float exp_x = p_a.s->keep_x[static_cast<size_t>(p_a.kx)];
+	const float expo_x = p_a.s->expo_x[static_cast<size_t>(p_a.kx)];
 	const float *fy_re_arr = p_a.s->fy_re.data();
 	const float *fy_im_arr = p_a.s->fy_im.data();
 	const float *fy_mag2_arr = p_a.s->fy_mag2.data();
 	const float *ky_keep = p_a.s->keep_y.data();
+	const float *ky_expo = p_a.s->expo_y.data();
 
 	const size_t off_k = static_cast<size_t>(p_a.kx) * static_cast<size_t>(h);
 	const size_t off_m = static_cast<size_t>(p_a.kx_neg) * static_cast<size_t>(h);
@@ -285,7 +293,11 @@ void solve_poisson_column_kx(const PoissonRowArgs &p_a, double &r_missed, double
 		row_missed += rxr * rxr + rxi * rxi + ryr * ryr + ryi * ryi;
 		row_total += gxr * gxr + gxi * gxi + gyr * gyr + gyi * gyi;
 
-		const float keep = p_a.has_low_cut ? (1.0f - exp_x * ky_keep[ky]) : 1.0f;
+		float keep = 1.0f;
+		if (p_a.has_low_cut) {
+			const float x = expo_x + ky_expo[ky];
+			keep = x < kLowCutSeriesBelow ? x * (1.0f - 0.5f * x) : (1.0f - exp_x * ky_keep[ky]);
+		}
 		hk_re[ky] = hr * keep;
 		hk_im[ky] = hi * keep;
 	}

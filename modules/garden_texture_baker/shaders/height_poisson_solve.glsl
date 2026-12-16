@@ -80,7 +80,8 @@ void main() {
 					int ky_s = (ky <= (params.dst_h >> 1u)) ? int(ky) : (int(ky) - int(params.dst_h));
 					float fx_n = float(kx_s) / float(params.dst_w);
 					float fy_n = float(ky_s) / float(params.dst_h);
-					float keep = 1.0 - exp(-params.two_pi_sq_sig2 * (fx_n * fx_n + fy_n * fy_n));
+					float cut = params.two_pi_sq_sig2 * (fx_n * fx_n + fy_n * fy_n);
+					float keep = cut < 1e-3 ? cut * (1.0 - 0.5 * cut) : 1.0 - exp(-cut);
 					h *= keep;
 				}
 				h_freq[params.dst_offset_u32 + idx] = h;

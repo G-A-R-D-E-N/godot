@@ -194,7 +194,7 @@ inline void build_empty_mesh_scene(
 		const CollisionBuildOutput &p_col,
 		SceneSpec &r_scene,
 		NifConvertStats &r_stats) {
-	if (p_col.solid_shapes.empty()) {
+	if (!p_col.any()) {
 		r_stats.has_collision = false;
 		r_stats.collision_source = "none";
 		r_stats.is_marker = true;

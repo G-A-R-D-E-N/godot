@@ -151,42 +151,7 @@ void run_normal_to_height_job(const NormalToHeightJob &p_job, BakeJobResult &r_r
 	NormalHeightSolveOutput solve;
 	solve_normal_to_height_cpu(p_job, solve);
 
-	r_res.width = solve.width;
-	r_res.height = solve.height;
-	r_res.scale = solve.scale;
-	r_res.reference_offset = solve.reference_offset;
-	r_res.slope_residual = solve.slope_residual;
-	r_res.data.clear();
-
-	const double relief_texels = static_cast<double>(solve.scale) * static_cast<double>(std::max(solve.width, solve.height));
-	if ((p_job.max_slope_residual > 0.0f && solve.slope_residual > p_job.max_slope_residual) ||
-			(p_job.min_relief_texels > 0.0f && relief_texels < static_cast<double>(p_job.min_relief_texels))) {
-		r_res.mip_count = 0;
-		return;
-	}
-
-	const bool gen_mips = p_job.generate_mipmaps &&
-			(p_job.output_format == FORMAT_BC4 || p_job.output_format == FORMAT_R16);
-	r_res.mip_count = gen_mips ? compute_mip_count(solve.width, solve.height) : 1;
-	if (gen_mips) {
-		encode_height_mip_chain(solve, p_job, r_res);
-		return;
-	}
-
-	switch (p_job.output_format) {
-		case FORMAT_R32F:
-			encode_heights_to_r32f(solve.raw_heights, r_res.data);
-			break;
-		case FORMAT_BC4:
-			encode_bc4_from_float(solve.normalized_heights.ptr(), solve.width, solve.height, p_job.rdo_lambda, r_res.data);
-			break;
-		case FORMAT_R16:
-			encode_heights_to_r16(solve.normalized_heights, r_res.data);
-			break;
-		default:
-			r_res.status = ERR_INVALID_PARAMETER;
-			break;
-	}
+	encode_height_result(solve, p_job, r_res);
 }
 
 void run_linear_mips_tail_job(const LinearMipsTailJob &p_job, BakeJobResult &r_res) {
@@ -243,6 +208,38 @@ void execute_batch_item_cb(void *p_userdata, uint32_t p_index) {
 }
 
 } // namespace
+
+void encode_height_result(const NormalHeightSolveOutput &p_solve, const NormalToHeightJob &p_job, BakeJobResult &r_res) {
+	r_res.width = p_solve.width;
+	r_res.height = p_solve.height;
+	r_res.scale = p_solve.scale;
+	r_res.reference_offset = p_solve.reference_offset;
+	r_res.slope_residual = p_solve.slope_residual;
+	r_res.status = OK;
+	r_res.data.clear();
+
+	const double relief_texels = static_cast<double>(p_solve.scale) * static_cast<double>(std::max(p_solve.width, p_solve.height));
+	if ((p_job.max_slope_residual > 0.0f && p_solve.slope_residual > p_job.max_slope_residual) ||
+			(p_job.min_relief_texels > 0.0f && relief_texels < static_cast<double>(p_job.min_relief_texels))) {
+		r_res.mip_count = 0;
+		return;
+	}
+
+	const bool gen_mips = p_job.generate_mipmaps && (p_job.output_format == FORMAT_BC4 || p_job.output_format == FORMAT_R16);
+	r_res.mip_count = gen_mips ? compute_mip_count(p_solve.width, p_solve.height) : 1;
+	if (!gen_mips) {
+		if (p_job.output_format == FORMAT_R32F) {
+			encode_heights_to_r32f(p_solve.raw_heights, r_res.data);
+		} else if (p_job.output_format == FORMAT_BC4) {
+			encode_bc4_from_float(p_solve.normalized_heights.ptr(), p_solve.width, p_solve.height, p_job.rdo_lambda, r_res.data);
+		} else {
+			encode_heights_to_r16(p_solve.normalized_heights, r_res.data);
+		}
+		return;
+	}
+
+	encode_height_mip_chain(p_solve, p_job, r_res);
+}
 
 void BakerCpuBackend::set_vram_budget_mb(int p_budget_mb) {
 	vram_budget_mb = std::max(128, std::min(1920, p_budget_mb));

@@ -97,8 +97,14 @@ int BakerGpuPipelines::compile_available(RenderingDevice *p_rd) {
 		{ SHADER_HEIGHT_FFT_ROW, height_fft_row_shader_glsl, "garden_baker_height_fft_row" },
 		{ SHADER_HEIGHT_POISSON_SOLVE, height_poisson_solve_shader_glsl, "garden_baker_height_poisson_solve" },
 	};
+	const bool height_ok = p_rd != nullptr && p_rd->limit_get(RenderingDevice::LIMIT_MAX_COMPUTE_WORKGROUP_INVOCATIONS) >= 256 &&
+			p_rd->limit_get(RenderingDevice::LIMIT_MAX_COMPUTE_WORKGROUP_SIZE_X) >= 256 &&
+			p_rd->limit_get(RenderingDevice::LIMIT_MAX_COMPUTE_WORKGROUP_SIZE_Y) >= 16;
 	int ready = 0;
 	for (int i = 0; i < SHADER_MAX; i++) {
+		if (!height_ok && (specs[i].id == SHADER_HEIGHT_FFT_ROW || specs[i].id == SHADER_HEIGHT_POISSON_SOLVE)) {
+			continue;
+		}
 		if (compile_one(p_rd, specs[i].id, specs[i].glsl, specs[i].label)) {
 			ready++;
 		}

@@ -337,6 +337,61 @@ TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak runs headless wit
 	CHECK(std::memcmp(direct_bytes.ptr(), "RSRC", 4) == 0);
 }
 
+static Dictionary make_ref_dict(const char *p_key, int p_idx) {
+	Dictionary ref;
+	ref[p_key] = p_idx;
+	Dictionary meta;
+	meta["link"] = ref;
+	return meta;
+}
+
+static Dictionary make_ref_scene(int p_mat0_mesh_ref, int p_mat0_mat_ref, int p_mesh0_surface_mat, int p_mesh0_mesh_ref) {
+	Dictionary spec;
+	Dictionary m0;
+	m0["type"] = "StandardMaterial3D";
+	if (p_mat0_mesh_ref >= 0) {
+		m0["meta"] = make_ref_dict("$mesh", p_mat0_mesh_ref);
+	} else if (p_mat0_mat_ref >= 0) {
+		m0["meta"] = make_ref_dict("$material", p_mat0_mat_ref);
+	}
+	Dictionary m1;
+	m1["type"] = "StandardMaterial3D";
+	spec["materials"] = Array({ m0, m1 });
+	Dictionary mesh0;
+	mesh0["surfaces"] = Array({ make_triangle_surface(p_mesh0_surface_mat, "S0", false) });
+	if (p_mesh0_mesh_ref >= 0) {
+		mesh0["meta"] = make_ref_dict("$mesh", p_mesh0_mesh_ref);
+	}
+	Dictionary mesh1;
+	mesh1["surfaces"] = Array({ make_triangle_surface(-1, "S1", false) });
+	spec["meshes"] = Array({ mesh0, mesh1 });
+	Dictionary root;
+	root["type"] = "MeshInstance3D";
+	root["name"] = "Root";
+	root["mesh"] = 0;
+	spec["nodes"] = Array({ root });
+	return spec;
+}
+
+TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak orders resources so forward $mesh and $material refs resolve") {
+	GardenTextureBaker baker;
+	const Array specs = Array({
+			make_ref_scene(0, -1, 1, -1),
+			make_ref_scene(-1, 1, -1, -1),
+			make_ref_scene(-1, -1, -1, 1),
+			make_ref_scene(0, -1, 0, -1) });
+	const Array results = baker.bake_mesh_scenes_batch_to_gpak(specs, Ref<GpakWriter>());
+	REQUIRE(results.size() == 4);
+	for (int i = 0; i < 3; i++) {
+		const Dictionary r = results[i];
+		CHECK(String(r["error"]).is_empty());
+		CHECK(bool(r["ok"]) == true);
+	}
+	const Dictionary cyc = results[3];
+	CHECK(bool(cyc["ok"]) == false);
+	CHECK(String(cyc["error"]).contains("cyclic"));
+}
+
 TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak rejects later duplicate virtual_path and keeps the first") {
 	GardenTextureBaker baker;
 	Array specs;

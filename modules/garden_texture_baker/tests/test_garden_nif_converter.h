@@ -336,4 +336,36 @@ TEST_CASE("[GardenTextureBaker] NIF batch rejects later duplicate virtual_path w
 	CHECK(String(second["error"]) == "duplicate virtual_path: meshes/dup/same.scn");
 }
 
+#if GARDEN_NIF_HAS_SCENE_EMITTER
+TEST_CASE("[GardenTextureBaker] NIF collision-only scene with only pick shapes keeps a collision root like C# BuildCollisionOnlySpec") {
+	GardenBaker::nif_conv_detail::NifBatchJob job;
+	job.root_name = "PickOnly";
+	GardenBaker::CollisionBuildOutput col;
+	col.pick_shapes.push_back(GardenBaker::PlacedCollisionShape());
+	std::vector<GardenBaker::nif_conv_detail::PreparedPart> parts;
+	GardenBaker::SceneSpec scene;
+	GardenBaker::NifConvertStats stats;
+	GardenBaker::nif_conv_detail::build_scene_spec_from_parts(job, parts, std::vector<uint8_t>(), col, scene, stats);
+	CHECK(stats.is_collision_only);
+	CHECK_FALSE(stats.is_marker);
+	REQUIRE(scene.nodes.size() == 1);
+	CHECK(scene.nodes[0].type == "StaticBody3D");
+	CHECK(scene.nodes[0].name == "PickOnly");
+	CHECK(scene.nodes[0].parent == -1);
+}
+
+TEST_CASE("[GardenTextureBaker] NIF pick-only collision beside meshes still emits the PickCollision body") {
+	GardenBaker::nif_conv_detail::NifBatchJob job;
+	job.root_name = "PickMesh";
+	GardenBaker::CollisionBuildOutput col;
+	col.pick_shapes.push_back(GardenBaker::PlacedCollisionShape());
+	GardenBaker::SceneSpec scene;
+	GardenBaker::nif_conv_detail::attach_collision_nodes(scene, col, 7U);
+	REQUIRE(scene.nodes.size() == 2);
+	CHECK(scene.nodes[0].name == "PickCollision");
+	CHECK(scene.nodes[0].collision_layer == 7U);
+	CHECK(scene.nodes[1].type == "CollisionShape3D");
+}
+#endif
+
 } // namespace TestGardenNifConverter

@@ -242,7 +242,7 @@ bool extract_nif_parts_and_collision(
 	r_job.stats.skin_vertices_moved = skin_sum.vertices_moved;
 	r_job.stats.skin_complete = skin_sum.complete;
 
-	if (r_job.read_collision && !extract_nif_collision(p_abi, p_nif, r_job.pick_rule, r_job.layer_filter, r_col, r_job.error)) {
+	if (r_job.read_collision && !extract_nif_collision(p_abi, p_nif, raw_mesh->part_count == 0 ? NIF_PICK_NONE : r_job.pick_rule, r_job.layer_filter, r_col, r_job.error)) {
 		return false;
 	}
 	r_job.stats.has_collision = r_col.any();

@@ -281,18 +281,23 @@ TEST_CASE("[GardenTextureBaker] GFUZ codec parity, FUZ split, WAV PCM, and RFC 7
 	CHECK(fuz_hdr.codec == GardenBaker::GFUZ_CODEC_NATIVE_XWM);
 	CHECK(fuz_hdr.audio_bytes == static_cast<int32_t>(xwm.size()));
 	CHECK(fuz_hdr.lip_bytes > 0);
+#ifdef BROTLI_ENABLED
 	std::vector<uint8_t> dec_lip(lip.size());
 	CHECK(Compression::decompress(dec_lip.data(), static_cast<int64_t>(dec_lip.size()), fuz_res.gfuz_bytes.data() + 32 + fuz_hdr.audio_bytes, fuz_hdr.lip_bytes, Compression::MODE_BROTLI) == static_cast<int64_t>(lip.size()));
 	CHECK(dec_lip == lip);
+#endif
 
 	// Large >64 KiB RFC 7932 uncompressed Brotli (5-nibble MLEN path) round-trip.
-	std::vector<uint8_t> big_in(70000U), big_br, big_out(70000U);
+	std::vector<uint8_t> big_in(70000U), big_br;
 	for (size_t i = 0; i < big_in.size(); i++) {
 		big_in[i] = static_cast<uint8_t>((i * 37U + 13U) & 0xFFU);
 	}
 	GardenBaker::encode_brotli_uncompressed({ big_in.data(), big_in.size() }, big_br);
+#ifdef BROTLI_ENABLED
+	std::vector<uint8_t> big_out(70000U);
 	CHECK(Compression::decompress(big_out.data(), static_cast<int64_t>(big_out.size()), big_br.data(), static_cast<int64_t>(big_br.size()), Compression::MODE_BROTLI) == static_cast<int64_t>(big_in.size()));
 	CHECK(big_out == big_in);
+#endif
 
 	// 16-bit WAV with JUNK prefix -> LosslessDeltaBrotli, plus non-PCM fallback.
 	const std::vector<uint8_t> pcm16 = { 0x00, 0x01, 0x10, 0x02, 0x20, 0x03, 0x30, 0x04 };

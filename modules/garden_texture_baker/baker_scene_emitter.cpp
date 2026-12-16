@@ -64,33 +64,83 @@ bool append_resolved_kv_list(
 	return true;
 }
 
-bool emit_material_recursive(
-		size_t p_mat_idx,
-		const SceneSpec &p_spec,
-		RsrcDocument &r_doc,
-		EmitIndexMap &r_map,
-		std::vector<uint8_t> &r_visit,
-		String &r_error) {
-	if (r_visit[p_mat_idx] == 2) {
+struct EmitCtx {
+	const SceneSpec &spec;
+	RsrcDocument &doc;
+	EmitIndexMap &map;
+	std::vector<uint8_t> mat_visit;
+	std::vector<uint8_t> mesh_visit;
+};
+
+bool emit_material(EmitCtx &p_ctx, size_t p_mat_idx, String &r_error);
+bool emit_mesh(EmitCtx &p_ctx, size_t p_mesh_idx, String &r_error);
+
+bool emit_value_deps(EmitCtx &p_ctx, const SpecValue &p_val, String &r_error) {
+	switch (p_val.kind) {
+		case SpecValue::REF_MESH:
+			if (p_val.ref_index >= 0 && static_cast<size_t>(p_val.ref_index) < p_ctx.spec.meshes.size()) {
+				return emit_mesh(p_ctx, static_cast<size_t>(p_val.ref_index), r_error);
+			}
+			return true;
+		case SpecValue::REF_MATERIAL:
+			if (p_val.ref_index >= 0 && static_cast<size_t>(p_val.ref_index) < p_ctx.spec.materials.size()) {
+				return emit_material(p_ctx, static_cast<size_t>(p_val.ref_index), r_error);
+			}
+			return true;
+		case SpecValue::ARRAY:
+			for (const SpecValue &item : p_val.array_items) {
+				if (!emit_value_deps(p_ctx, item, r_error)) {
+					return false;
+				}
+			}
+			return true;
+		case SpecValue::DICT:
+			for (const auto &kv : p_val.dict_items) {
+				if (!emit_value_deps(p_ctx, kv.first, r_error) || !emit_value_deps(p_ctx, kv.second, r_error)) {
+					return false;
+				}
+			}
+			return true;
+		default:
+			return true;
+	}
+}
+
+bool emit_kv_deps(EmitCtx &p_ctx, const std::vector<std::pair<String, SpecValue>> &p_items, String &r_error) {
+	for (const auto &kv : p_items) {
+		if (!emit_value_deps(p_ctx, kv.second, r_error)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool emit_material(EmitCtx &p_ctx, size_t p_mat_idx, String &r_error) {
+	if (p_ctx.mat_visit[p_mat_idx] == 2) {
 		return true;
 	}
-	if (r_visit[p_mat_idx] == 1) {
-		r_error = "cyclic material next_pass reference";
+	if (p_ctx.mat_visit[p_mat_idx] == 1) {
+		r_error = "cyclic material reference";
 		return false;
 	}
-	r_visit[p_mat_idx] = 1;
+	p_ctx.mat_visit[p_mat_idx] = 1;
 
-	const MaterialSpec &ms = p_spec.materials[p_mat_idx];
+	const MaterialSpec &ms = p_ctx.spec.materials[p_mat_idx];
 	if (ms.next_pass >= 0) {
-		if (static_cast<size_t>(ms.next_pass) >= p_spec.materials.size()) {
+		if (static_cast<size_t>(ms.next_pass) >= p_ctx.spec.materials.size()) {
 			r_error = vformat("material next_pass out of range (%d)", ms.next_pass);
 			return false;
 		}
-		if (!emit_material_recursive(static_cast<size_t>(ms.next_pass), p_spec, r_doc, r_map, r_visit, r_error)) {
+		if (!emit_material(p_ctx, static_cast<size_t>(ms.next_pass), r_error)) {
 			return false;
 		}
 	}
+	if (!emit_kv_deps(p_ctx, ms.properties, r_error) || !emit_kv_deps(p_ctx, ms.params, r_error) || !emit_kv_deps(p_ctx, ms.meta, r_error)) {
+		return false;
+	}
 
+	RsrcDocument &r_doc = p_ctx.doc;
+	EmitIndexMap &r_map = p_ctx.map;
 	const int32_t int_idx = r_doc.add_int_resource(vformat("%s_%d", ms.type, static_cast<int>(p_mat_idx)), ms.type);
 	r_map.material_int_idx[p_mat_idx] = int_idx;
 	RsrcIntResource &res = r_doc.int_resources[static_cast<size_t>(int_idx)];
@@ -119,45 +169,67 @@ bool emit_material_recursive(
 	if (!append_resolved_kv_list(ms.meta, String("metadata/"), r_doc, r_map, res, r_error)) {
 		return false;
 	}
-	r_visit[p_mat_idx] = 2;
+	p_ctx.mat_visit[p_mat_idx] = 2;
 	return true;
 }
 
-bool emit_meshes(const SceneSpec &p_spec, RsrcDocument &r_doc, EmitIndexMap &r_map, String &r_error) {
-	for (size_t m = 0; m < p_spec.meshes.size(); m++) {
-		const MeshSpec &ms = p_spec.meshes[m];
-		const int32_t int_idx = r_doc.add_int_resource(vformat("ArrayMesh_%d", static_cast<int>(m)), "ArrayMesh");
-		r_map.mesh_int_idx[m] = int_idx;
-		RsrcIntResource &res = r_doc.int_resources[static_cast<size_t>(int_idx)];
+bool emit_mesh(EmitCtx &p_ctx, size_t p_mesh_idx, String &r_error) {
+	if (p_ctx.mesh_visit[p_mesh_idx] == 2) {
+		return true;
+	}
+	if (p_ctx.mesh_visit[p_mesh_idx] == 1) {
+		r_error = "cyclic mesh reference";
+		return false;
+	}
+	p_ctx.mesh_visit[p_mesh_idx] = 1;
 
-		RsrcValue surfaces_arr = RsrcValue::make_array();
-		surfaces_arr.array_items.reserve(ms.surfaces.size());
-		for (const MeshSurfaceSpec &surf : ms.surfaces) {
-			RsrcRef mat_ref = RsrcRef::empty();
-			if (surf.material_index >= 0) {
-				if (static_cast<size_t>(surf.material_index) >= r_map.material_int_idx.size()) {
-					r_error = vformat("surface material index out of range (%d)", surf.material_index);
-					return false;
-				}
-				mat_ref = RsrcRef::internal(r_map.material_int_idx[static_cast<size_t>(surf.material_index)]);
-			}
-			RsrcValue surf_dict;
-			if (!pack_array_mesh_surface(surf, mat_ref, surf_dict, r_error)) {
-				return false;
-			}
-			surfaces_arr.push_array(std::move(surf_dict));
+	const MeshSpec &ms = p_ctx.spec.meshes[p_mesh_idx];
+	for (const MeshSurfaceSpec &surf : ms.surfaces) {
+		if (surf.material_index < 0) {
+			continue;
 		}
-		res.add_property("_surfaces", std::move(surfaces_arr));
-		if (ms.has_custom_aabb) {
-			res.add_property("custom_aabb", RsrcValue::from_variant(ms.custom_aabb));
+		if (static_cast<size_t>(surf.material_index) >= p_ctx.map.material_int_idx.size()) {
+			r_error = vformat("surface material index out of range (%d)", surf.material_index);
+			return false;
 		}
-		if (ms.has_lightmap_size_hint) {
-			res.add_property("lightmap_size_hint", RsrcValue::from_variant(ms.lightmap_size_hint));
-		}
-		if (!append_resolved_kv_list(ms.meta, String("metadata/"), r_doc, r_map, res, r_error)) {
+		if (!emit_material(p_ctx, static_cast<size_t>(surf.material_index), r_error)) {
 			return false;
 		}
 	}
+	if (!emit_kv_deps(p_ctx, ms.meta, r_error)) {
+		return false;
+	}
+
+	RsrcDocument &r_doc = p_ctx.doc;
+	EmitIndexMap &r_map = p_ctx.map;
+	const int32_t int_idx = r_doc.add_int_resource(vformat("ArrayMesh_%d", static_cast<int>(p_mesh_idx)), "ArrayMesh");
+	r_map.mesh_int_idx[p_mesh_idx] = int_idx;
+	RsrcIntResource &res = r_doc.int_resources[static_cast<size_t>(int_idx)];
+
+	RsrcValue surfaces_arr = RsrcValue::make_array();
+	surfaces_arr.array_items.reserve(ms.surfaces.size());
+	for (const MeshSurfaceSpec &surf : ms.surfaces) {
+		RsrcRef mat_ref = RsrcRef::empty();
+		if (surf.material_index >= 0) {
+			mat_ref = RsrcRef::internal(r_map.material_int_idx[static_cast<size_t>(surf.material_index)]);
+		}
+		RsrcValue surf_dict;
+		if (!pack_array_mesh_surface(surf, mat_ref, surf_dict, r_error)) {
+			return false;
+		}
+		surfaces_arr.push_array(std::move(surf_dict));
+	}
+	res.add_property("_surfaces", std::move(surfaces_arr));
+	if (ms.has_custom_aabb) {
+		res.add_property("custom_aabb", RsrcValue::from_variant(ms.custom_aabb));
+	}
+	if (ms.has_lightmap_size_hint) {
+		res.add_property("lightmap_size_hint", RsrcValue::from_variant(ms.lightmap_size_hint));
+	}
+	if (!append_resolved_kv_list(ms.meta, String("metadata/"), r_doc, r_map, res, r_error)) {
+		return false;
+	}
+	p_ctx.mesh_visit[p_mesh_idx] = 2;
 	return true;
 }
 
@@ -272,14 +344,16 @@ bool emit_scene_rsrc_bytes(const SceneSpec &p_spec, std::vector<uint8_t> &r_out,
 	map.shape_int_idx.assign(p_spec.shapes.size(), -1);
 
 	emit_shapes(p_spec, doc, map);
-	std::vector<uint8_t> mat_visit(p_spec.materials.size(), 0);
+	EmitCtx ctx{ p_spec, doc, map, std::vector<uint8_t>(p_spec.materials.size(), 0), std::vector<uint8_t>(p_spec.meshes.size(), 0) };
 	for (size_t i = 0; i < p_spec.materials.size(); i++) {
-		if (!emit_material_recursive(i, p_spec, doc, map, mat_visit, r_error)) {
+		if (!emit_material(ctx, i, r_error)) {
 			return false;
 		}
 	}
-	if (!emit_meshes(p_spec, doc, map, r_error)) {
-		return false;
+	for (size_t i = 0; i < p_spec.meshes.size(); i++) {
+		if (!emit_mesh(ctx, i, r_error)) {
+			return false;
+		}
 	}
 	if (!emit_packed_scene_resource(p_spec, doc, map, r_error)) {
 		return false;

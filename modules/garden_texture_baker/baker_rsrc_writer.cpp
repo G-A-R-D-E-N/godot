@@ -190,7 +190,7 @@ void write_rsrc_header(RsrcByteSink &r_sink, const RsrcDocument &p_doc) {
 
 int32_t RsrcDocument::add_ext_resource(const String &p_type, const String &p_path, int64_t p_uid) {
 	for (size_t i = 0; i < ext_resources.size(); i++) {
-		if (ext_resources[i].type == p_type && ext_resources[i].path == p_path) {
+		if (ext_resources[i].type == p_type && ext_resources[i].path == p_path && ext_resources[i].uid == p_uid) {
 			return static_cast<int32_t>(i);
 		}
 	}
@@ -217,6 +217,10 @@ bool serialize_rsrc_document(const RsrcDocument &p_doc, std::vector<uint8_t> &r_
 	RsrcStringTable st;
 	for (const RsrcIntResource &res : p_doc.int_resources) {
 		for (const auto &prop : res.properties) {
+			if (prop.first.is_empty()) {
+				r_error = vformat("RSRC resource '%s' (%s) has an empty property name", res.local_id, res.type);
+				return false;
+			}
 			st.intern(prop.first);
 			collect_value_strings(prop.second, st);
 		}

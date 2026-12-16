@@ -30,6 +30,7 @@
 
 #include "baker_gpu_wave.h"
 
+#include "baker_cpu_backend.h"
 #include "baker_cpu_bc.h"
 #include "baker_cpu_fft.h"
 
@@ -218,98 +219,6 @@ void record_fft_wave_dispatches(RenderingDevice *p_rd, RenderingDevice::ComputeL
 	record_fft_row_stage(p_rd, p_cl, p_batch, p_plan, { p_arena.fft_ping_to_out_set, 5u, false, true });
 }
 
-bool append_height_bytes(Vector<uint8_t> &r_dst, const Vector<uint8_t> &p_src) {
-	if (p_src.is_empty()) {
-		return true;
-	}
-	const int64_t old_sz = r_dst.size();
-	if (r_dst.resize(old_sz + p_src.size()) != OK) {
-		return false;
-	}
-	std::memcpy(r_dst.ptrw() + old_sz, p_src.ptr(), static_cast<size_t>(p_src.size()));
-	return true;
-}
-
-bool downsample_height_2x2(const Vector<float> &p_src, int p_w, int p_h, Vector<float> &r_dst) {
-	const int nw = std::max(1, p_w >> 1);
-	const int nh = std::max(1, p_h >> 1);
-	if (r_dst.resize(int64_t(nw) * int64_t(nh)) != OK) {
-		return false;
-	}
-	const float *src = p_src.ptr();
-	float *dst = r_dst.ptrw();
-	for (int y = 0; y < nh; y++) {
-		const int sy0 = std::min(p_h - 1, y * 2);
-		const int sy1 = std::min(p_h - 1, y * 2 + 1);
-		for (int x = 0; x < nw; x++) {
-			const int sx0 = std::min(p_w - 1, x * 2);
-			const int sx1 = std::min(p_w - 1, x * 2 + 1);
-			dst[y * nw + x] = 0.25f * (src[sy0 * p_w + sx0] + src[sy0 * p_w + sx1] + src[sy1 * p_w + sx0] + src[sy1 * p_w + sx1]);
-		}
-	}
-	return true;
-}
-
-void encode_height_result_from_solve(const NormalHeightSolveOutput &p_solve, const NormalToHeightJob &p_job, BakeJobResult &r_res) {
-	r_res.width = p_solve.width;
-	r_res.height = p_solve.height;
-	r_res.scale = p_solve.scale;
-	r_res.reference_offset = p_solve.reference_offset;
-	r_res.slope_residual = p_solve.slope_residual;
-	r_res.status = OK;
-	r_res.data.clear();
-
-	const double relief_texels = static_cast<double>(p_solve.scale) * static_cast<double>(std::max(p_solve.width, p_solve.height));
-	if ((p_job.max_slope_residual > 0.0f && p_solve.slope_residual > p_job.max_slope_residual) ||
-			(p_job.min_relief_texels > 0.0f && relief_texels < static_cast<double>(p_job.min_relief_texels))) {
-		r_res.mip_count = 0;
-		return;
-	}
-
-	const bool gen_mips = p_job.generate_mipmaps && (p_job.output_format == FORMAT_BC4 || p_job.output_format == FORMAT_R16);
-	r_res.mip_count = gen_mips ? compute_mip_count(p_solve.width, p_solve.height) : 1;
-	if (!gen_mips) {
-		if (p_job.output_format == FORMAT_R32F) {
-			encode_heights_to_r32f(p_solve.raw_heights, r_res.data);
-		} else if (p_job.output_format == FORMAT_BC4) {
-			encode_bc4_from_float(p_solve.normalized_heights.ptr(), p_solve.width, p_solve.height, p_job.rdo_lambda, r_res.data);
-		} else {
-			encode_heights_to_r16(p_solve.normalized_heights, r_res.data);
-		}
-		return;
-	}
-
-	int mw = p_solve.width;
-	int mh = p_solve.height;
-	Vector<float> cur = p_solve.normalized_heights;
-	for (int k = 0; k < r_res.mip_count; k++) {
-		Vector<uint8_t> encoded;
-		if (p_job.output_format == FORMAT_BC4) {
-			encode_bc4_from_float(cur.ptr(), mw, mh, p_job.rdo_lambda, encoded);
-		} else {
-			encode_heights_to_r16(cur, encoded);
-		}
-		if (encoded.size() != static_cast<int64_t>(format_mip_byte_size(mw, mh, p_job.output_format)) || !append_height_bytes(r_res.data, encoded)) {
-			r_res.data.clear();
-			r_res.mip_count = 0;
-			r_res.status = ERR_OUT_OF_MEMORY;
-			return;
-		}
-		if (k + 1 < r_res.mip_count) {
-			Vector<float> next;
-			if (!downsample_height_2x2(cur, mw, mh, next)) {
-				r_res.data.clear();
-				r_res.mip_count = 0;
-				r_res.status = ERR_OUT_OF_MEMORY;
-				return;
-			}
-			cur = next;
-			mw = std::max(1, mw >> 1);
-			mh = std::max(1, mh >> 1);
-		}
-	}
-}
-
 struct FftFinalizeCtx {
 	const PreparedBatch *batch = nullptr;
 	const FftWavePlan *plan = nullptr;
@@ -338,7 +247,7 @@ void fft_finalize_item_cb(void *p_ud, uint32_t p_w) {
 
 	BakeJobResult &res = ctx.results_ptr[job.original_index];
 	res.job_id = job.job_id;
-	encode_height_result_from_solve(solve, nh, res);
+	encode_height_result(solve, nh, res);
 }
 
 bool readback_and_finalize_fft_wave(
