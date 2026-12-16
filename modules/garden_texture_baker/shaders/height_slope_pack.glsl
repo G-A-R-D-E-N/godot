@@ -16,7 +16,7 @@ layout(push_constant, std430) uniform Params {
 	uint src_h;
 	uint dst_w;
 	uint dst_h;
-	uint flags; // bit 0: green_down (1 = DX -ny/nz, 0 = GL +ny/nz)
+	uint flags;
 	uint factor;
 	uint src_offset_u32;
 	uint dst_offset_u32;

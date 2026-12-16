@@ -227,7 +227,6 @@ Error solve_normal_to_height_cpu(const NormalToHeightJob &p_job, NormalHeightSol
 	const FftPlan1D &plan_w = tables.plans[pow2_log2(w)];
 	const FftPlan1D &plan_h = tables.plans[pow2_log2(h)];
 
-	// Forward 2D FFT -> transposed (kx, ky) in (b_re, b_im).
 	for (int y = 0; y < h; y++) {
 		const size_t off = static_cast<size_t>(y) * static_cast<size_t>(w);
 		fft_1d_row_f32(s.a_re.data() + off, s.a_im.data() + off, s.a_re.data() + off, s.a_im.data() + off, plan_w, false, 1.0f);
@@ -239,11 +238,8 @@ Error solve_normal_to_height_cpu(const NormalToHeightJob &p_job, NormalHeightSol
 		fft_1d_row_f32(s.b_re.data() + off, s.b_im.data() + off, s.b_re.data() + off, s.b_im.data() + off, plan_h, false, 1.0f);
 	}
 
-	// Solve Poisson spectrum directly in transposed (kx, ky): reads b, writes a.
 	const float residual = static_cast<float>(solve_poisson_spectrum_transposed(w, h, p_job.low_cut_fraction, s));
 
-	// Inverse 2D FFT from Hermitian half-plane transposed (kx, ky) in a -> spatial real heights in a_re.
-	// F(w - kx, y) = conj(F(kx, y)), so only kx = 0..w/2 need 1D IFFTs along ky.
 	const int half_w = w >> 1;
 	for (int x = 0; x <= half_w; x++) {
 		const size_t off = static_cast<size_t>(x) * static_cast<size_t>(h);
@@ -261,7 +257,6 @@ Error solve_normal_to_height_cpu(const NormalToHeightJob &p_job, NormalHeightSol
 	transpose_blocked_f32(s.a_re.data(), s.b_re.data(), h, w);
 	transpose_blocked_f32(s.a_im.data(), s.b_im.data(), h, w);
 
-	// Pack pairs of Hermitian rows (y, y+1) into one complex 1D IFFT: C = F_y + i * F_{y+1}.
 	const float inv_n = 1.0f / static_cast<float>(n);
 	alignas(32) float pair_re[kMaxFftSize];
 	alignas(32) float pair_im[kMaxFftSize];

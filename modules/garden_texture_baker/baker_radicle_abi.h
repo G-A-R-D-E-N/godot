@@ -38,7 +38,6 @@
 
 namespace GardenBaker {
 
-// Matches Radicle fo4/c_api.h, fo4/c_api_nif.h, fo4/c_api_nif_mesh.h, fo4/c_api_collision_plain.h.
 constexpr uint32_t RADICLE_EXPECTED_ABI_MAJOR = 7u;
 
 enum RadicleStatus : int32_t {
@@ -265,7 +264,6 @@ struct RadicleAbi {
 	}
 };
 
-// RAII guards guaranteeing zero leaks on every error/fallback path.
 template <typename T, void (*RadicleAbi::*DestroyFn)(T *)>
 struct RadiclePtrGuard {
 	const RadicleAbi *abi = nullptr;
@@ -295,7 +293,6 @@ using RadicleU16Guard = RadiclePtrGuard<uint16_t, &RadicleAbi::fn_free_triangles
 using RadicleU32Guard = RadiclePtrGuard<uint32_t, &RadicleAbi::fn_free_node_refs>;
 
 // Thread-safe dynamic loader + process-lifetime cache for radicle.dll / libradicle.so.
-// Returns false with r_error set if library cannot be loaded, ABI major != 7, or any symbol is missing.
 bool acquire_radicle_abi(const String &p_lib_path, const RadicleAbi *&r_abi, String &r_error);
 
 } // namespace GardenBaker

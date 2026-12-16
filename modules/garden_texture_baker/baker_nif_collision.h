@@ -43,7 +43,7 @@
 namespace GardenBaker {
 
 struct PlacedCollisionShape {
-	uint32_t kind = 0; // RadicleCollisionShapeKind
+	uint32_t kind = 0;
 	Transform3D xform;
 	Vector3 box_size = Vector3(1, 1, 1);
 	float radius = 0.5f;

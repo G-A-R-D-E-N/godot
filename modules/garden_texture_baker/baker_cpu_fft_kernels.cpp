@@ -266,7 +266,6 @@ void fft_1d_row_f32(const float *p_in_re, const float *p_in_im, float *r_out_re,
 		li[i] = p_in_im[r];
 	}
 
-	// Stage len=2 (half=1): twiddle is (1, 0), zero multiplications.
 	for (int i = 0; i < n; i += 2) {
 		const float ar = lr[i];
 		const float ai = li[i];
@@ -278,7 +277,6 @@ void fft_1d_row_f32(const float *p_in_re, const float *p_in_im, float *r_out_re,
 		li[i + 1] = ai - bi;
 	}
 
-	// Stage len=4 (half=2): twiddles are (1, 0) and (0, +-1), zero multiplications.
 	if (n >= 4) {
 		const float s = p_inverse ? 1.0f : -1.0f;
 		for (int i = 0; i < n; i += 4) {

@@ -43,9 +43,6 @@
 
 namespace GardenBaker {
 
-// End-to-end multi-threaded native C++ NIF -> Radicle -> SkinRestPose -> Winding/Tangents ->
-// Wave 2 Vertex Occlusion -> SkyCover -> Collision -> Lane 1 Binary .scn -> Zstd -> GpakWriter.
-// Bound to GardenTextureBaker.bake_nif_batch_to_gpak.
 Array execute_nif_batch_to_gpak(
 		const String &p_radicle_lib_path,
 		const Array &p_specs,

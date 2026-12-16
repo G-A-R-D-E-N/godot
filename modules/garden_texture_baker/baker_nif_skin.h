@@ -310,7 +310,6 @@ inline SkinRestResult pose_skin_rest_shape(
 	return res;
 }
 
-// Reads NIF node hierarchy + per-shape bone transforms once via Radicle and poses all skinned parts.
 void apply_skin_rest_pose_for_nif(
 		const RadicleAbi &p_abi,
 		const radicle_nif *p_nif,

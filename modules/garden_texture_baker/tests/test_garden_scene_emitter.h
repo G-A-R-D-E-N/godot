@@ -323,7 +323,6 @@ TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak runs headless wit
 	CHECK(bool(Dictionary(results[13])["ok"]) == false);
 	CHECK(bool(Dictionary(results[13])["fallback"]) == false);
 
-	// Direct pure-C++ emit_scene_rsrc_bytes entry point (used by Lane 5 without Dictionary marshaling).
 	GardenBaker::SceneSpec cpp_spec;
 	GardenBaker::NodeSpec cpp_root;
 	cpp_root.type = "Marker3D";

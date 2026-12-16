@@ -93,8 +93,6 @@ AudioByteSpan extract_fuz_audio_payload(AudioByteSpan p_raw_fuz);
 
 bool try_parse_xwma_header(AudioByteSpan p_xwm, int32_t &r_sample_rate, int32_t &r_channels);
 
-// Emits a valid RFC 7932 Brotli stream using uncompressed meta-blocks (ISUNCOMPRESSED=1).
-// Decodable identically by both Godot thirdparty/brotli and .NET BrotliStream.
 void encode_brotli_uncompressed(AudioByteSpan p_input, std::vector<uint8_t> &r_out);
 
 void encode_ima_adpcm(
@@ -116,8 +114,6 @@ bool write_gfuz_container(
 
 bool try_read_gfuz_header(AudioByteSpan p_data, GfuzParsedHeader &r_header);
 
-// Encodes a single Fallout 4 audio entry (.fuz / .xwm / .wav) matching C# ConvertStageMain.EncodeAudioEntry.
-// Returns AUDIO_ENCODE_FALLBACK for formats requiring Radicle XWMA->PCM decode or non-PCM WAV.
 AudioEncodeResult encode_audio_entry_to_gfuz(
 		const std::string &p_norm_game_path,
 		AudioByteSpan p_raw_bytes,

@@ -163,7 +163,6 @@ void record_fft_wave_dispatches(RenderingDevice *p_rd, RenderingDevice::ComputeL
 		const BakerGpuPipelines &p_pipelines, const GpuArena &p_arena, const PreparedBatch &p_batch, const FftWavePlan &p_plan) {
 	constexpr double kPi = 3.14159265358979323846;
 
-	// Pass 1: staggered slope pack (rgba8 -> ping).
 	p_rd->compute_list_bind_compute_pipeline(p_cl, p_pipelines.get(SHADER_HEIGHT_SLOPE_PACK).pipeline);
 	p_rd->compute_list_bind_uniform_set(p_cl, p_arena.fft_slope_set, 0);
 	for (int w = 0; w < p_plan.jobs.size(); w++) {
@@ -184,14 +183,12 @@ void record_fft_wave_dispatches(RenderingDevice *p_rd, RenderingDevice::ComputeL
 	}
 	p_rd->compute_list_add_barrier(p_cl);
 
-	// Passes 2 & 3: forward 2D FFT (ping -> pong transposed -> ping transposed).
 	p_rd->compute_list_bind_compute_pipeline(p_cl, p_pipelines.get(SHADER_HEIGHT_FFT_ROW).pipeline);
 	record_fft_row_stage(p_rd, p_cl, p_batch, p_plan, { p_arena.fft_ping_to_pong_set, 2u, false, false });
 	p_rd->compute_list_add_barrier(p_cl);
 	record_fft_row_stage(p_rd, p_cl, p_batch, p_plan, { p_arena.fft_pong_to_ping_set, 0u, true, false });
 	p_rd->compute_list_add_barrier(p_cl);
 
-	// Pass 4: Poisson spectrum solve + workgroup energy reduction (ping -> pong, nlen).
 	p_rd->compute_list_bind_compute_pipeline(p_cl, p_pipelines.get(SHADER_HEIGHT_POISSON_SOLVE).pipeline);
 	p_rd->compute_list_bind_uniform_set(p_cl, p_arena.fft_poisson_set, 0);
 	for (int w = 0; w < p_plan.jobs.size(); w++) {
@@ -214,7 +211,6 @@ void record_fft_wave_dispatches(RenderingDevice *p_rd, RenderingDevice::ComputeL
 	}
 	p_rd->compute_list_add_barrier(p_cl);
 
-	// Passes 5 & 6: inverse 2D FFT (pong -> ping transposed -> bc_out real float).
 	p_rd->compute_list_bind_compute_pipeline(p_cl, p_pipelines.get(SHADER_HEIGHT_FFT_ROW).pipeline);
 	record_fft_row_stage(p_rd, p_cl, p_batch, p_plan, { p_arena.fft_pong_to_ping_set, 3u, true, false });
 	p_rd->compute_list_add_barrier(p_cl);
@@ -277,7 +273,6 @@ bool readback_and_finalize_fft_wave(
 		reinterpret_cast<const float *>(packed_energy.ptr()),
 		r_results.ptrw(),
 	};
-	// Runs on the GPU thread: pool tasks could starve when every worker is blocked submitting to this thread.
 	bool all_ok = true;
 	for (int w = 0; w < count; w++) {
 		if (!fft_finalize_item_cb(&fctx, static_cast<uint32_t>(w))) {

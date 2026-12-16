@@ -254,7 +254,6 @@ TEST_CASE("[GardenTextureBaker] GFUZ codec parity, FUZ split, WAV PCM, and RFC 7
 	CHECK_FALSE(GardenBaker::build_virtual_gfuz_path("../escape.fuz", vpath));
 	CHECK_FALSE(GardenBaker::build_virtual_gfuz_path("C:/abs/a.wav", vpath));
 
-	// Byte-for-byte parity for NativeXwm (.xwm, no lip) against C# AudioArchiveCodec.EncodeNativeXwmGfuz.
 	const std::vector<uint8_t> xwm = make_test_xwma(44100U, 2U, { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88 });
 	const GardenBaker::AudioEncodeResult xwm_res = GardenBaker::encode_audio_entry_to_gfuz("music/test.xwm", { xwm.data(), xwm.size() }, GardenBaker::GFUZ_CODEC_NATIVE_XWM);
 	REQUIRE(xwm_res.status == GardenBaker::AUDIO_ENCODE_OK);
@@ -271,7 +270,6 @@ TEST_CASE("[GardenTextureBaker] GFUZ codec parity, FUZ split, WAV PCM, and RFC 7
 	CHECK(decode_uint32(xwm_res.gfuz_bytes.data() + 28) == gpak_crc32(xwm.data(), xwm.size()));
 	CHECK(std::memcmp(xwm_res.gfuz_bytes.data() + 32, xwm.data(), xwm.size()) == 0);
 
-	// FUZ with LIP: verify XWMA verbatim + Brotli lip round-trips via thirdparty/brotli/dec.
 	const std::vector<uint8_t> lip = { 'L', 'I', 'P', '0', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };
 	const std::vector<uint8_t> fuz = make_test_fuz(lip, xwm);
 	const GardenBaker::AudioEncodeResult fuz_res = GardenBaker::encode_audio_entry_to_gfuz("sound/voice/a.fuz", { fuz.data(), fuz.size() }, GardenBaker::GFUZ_CODEC_NATIVE_XWM);
@@ -287,7 +285,6 @@ TEST_CASE("[GardenTextureBaker] GFUZ codec parity, FUZ split, WAV PCM, and RFC 7
 	CHECK(dec_lip == lip);
 #endif
 
-	// Large >64 KiB RFC 7932 uncompressed Brotli (5-nibble MLEN path) round-trip.
 	std::vector<uint8_t> big_in(70000U), big_br;
 	for (size_t i = 0; i < big_in.size(); i++) {
 		big_in[i] = static_cast<uint8_t>((i * 37U + 13U) & 0xFFU);
@@ -299,7 +296,6 @@ TEST_CASE("[GardenTextureBaker] GFUZ codec parity, FUZ split, WAV PCM, and RFC 7
 	CHECK(big_out == big_in);
 #endif
 
-	// 16-bit WAV with JUNK prefix -> LosslessDeltaBrotli, plus non-PCM fallback.
 	const std::vector<uint8_t> pcm16 = { 0x00, 0x01, 0x10, 0x02, 0x20, 0x03, 0x30, 0x04 };
 	const std::vector<uint8_t> wav16 = make_test_pcm_wav(22050U, 1U, 16U, pcm16, true, 1U);
 	const GardenBaker::AudioEncodeResult wav_res = GardenBaker::encode_audio_entry_to_gfuz("sound/fx/click.wav", { wav16.data(), wav16.size() }, GardenBaker::GFUZ_CODEC_NATIVE_XWM);
@@ -339,7 +335,6 @@ TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak multi-BA2, zlib, ov
 													{ "music\\theme.xwm", { xwm_v2 }, { true } },
 											}));
 
-	// Write a minimal DX10 header to verify skip_non_gnrl ignores it cleanly.
 	std::vector<uint8_t> dx10;
 	append_u32(dx10, GardenBaker::BA2_MAGIC_BTDX);
 	append_u32(dx10, 1U);
@@ -376,7 +371,6 @@ TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak multi-BA2, zlib, ov
 	CHECK(GpakArchive::verify(gpak_path, true));
 	const PackedStringArray listed = GpakArchive::list_entries(gpak_path);
 	REQUIRE(listed.size() == 4);
-	// Verify deterministic sorted order.
 	CHECK(listed[0] == "audio/music/theme_xwm.gfuz");
 	CHECK(listed[1] == "audio/sound/fx/multichunk_wav.gfuz");
 	CHECK(listed[2] == "audio/sound/voice/fallout4.esm/a/line1_fuz.gfuz");
@@ -384,14 +378,12 @@ TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak multi-BA2, zlib, ov
 
 	REQUIRE(GpakArchive::mount(gpak_path, true) == OK);
 
-	// Verify mod_ba2 overrode base_ba2 for music/theme.xwm (48000Hz stereo).
 	const PackedByteArray theme_gfuz = read_mounted_bytes("user://audiobatch/audio/music/theme_xwm.gfuz");
 	GardenBaker::GfuzParsedHeader th;
 	REQUIRE(GardenBaker::try_read_gfuz_header(GardenBaker::AudioByteSpan{ theme_gfuz.ptr(), static_cast<size_t>(theme_gfuz.size()) }, th));
 	CHECK(th.sample_rate == 48000);
 	CHECK(th.channels == 2);
 
-	// Verify loose override content (44100Hz stereo).
 	const PackedByteArray ov_gfuz = read_mounted_bytes("user://audiobatch/audio/sound/voice/override_xwm.gfuz");
 	GardenBaker::GfuzParsedHeader oh;
 	REQUIRE(GardenBaker::try_read_gfuz_header(GardenBaker::AudioByteSpan{ ov_gfuz.ptr(), static_cast<size_t>(ov_gfuz.size()) }, oh));

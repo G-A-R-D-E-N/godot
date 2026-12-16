@@ -142,7 +142,7 @@ void build_staggered_slope_pair(const NormalToHeightJob &p_job, int p_w, int p_h
 	r_s.row_q0.resize(static_cast<size_t>(p_w));
 	r_s.row_q_cur.resize(static_cast<size_t>(p_w));
 	r_s.row_q_next.resize(static_cast<size_t>(p_w));
-	r_s.fx_re.resize(static_cast<size_t>(p_w)); // Reuse as p_next during slope pass.
+	r_s.fx_re.resize(static_cast<size_t>(p_w));
 
 	float *p_cur = r_s.row_p.data();
 	float *p_next = r_s.fx_re.data();
@@ -308,8 +308,6 @@ void solve_poisson_column_kx(const PoissonRowArgs &p_a, double &r_missed, double
 
 } // namespace
 
-// Solves Poisson spectrum directly in transposed (kx, ky) layout exploiting Hermitian symmetry.
-// Reads from (b_re, b_im) and writes H_freq into (a_re, a_im).
 double solve_poisson_spectrum_transposed(int p_w, int p_h, float p_low_cut_fraction, ThreadFftScratch &r_s) {
 	prepare_poisson_axes(p_w, p_h, p_low_cut_fraction, r_s);
 
