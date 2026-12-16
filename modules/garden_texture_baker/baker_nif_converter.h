@@ -30,8 +30,7 @@
 
 #pragma once
 
-#include "baker_nif_gi.h"
-#include "baker_nif_math.h"
+#include "baker_nif_batch_types.h"
 #include "baker_radicle_abi.h"
 
 #include "core/io/gpak_writer.h"
@@ -43,36 +42,6 @@
 #include <vector>
 
 namespace GardenBaker {
-
-struct NifPartSpec {
-	int32_t part_index = -1;
-	bool hidden = false;
-	int32_t material_index = -1;
-	bool is_effect = false;
-	int32_t alpha_mode = NIF_ALPHA_OPAQUE;
-	bool two_sided = false;
-	bool decal = false;
-	bool casts_shadow = true;
-	bool double_sided_material = false;
-	bool is_glass_texture = false;
-	String surface_name;
-	GiAlbedoHint gi_hint;
-};
-
-struct NifConvertStats {
-	bool is_marker = false;
-	bool is_collision_only = false;
-	bool has_collision = false;
-	String collision_source = "none";
-	uint32_t collision_skipped_shapes = 0;
-	uint32_t collision_undecodable_systems = 0;
-	int32_t shape_count = 0;
-	int32_t vertex_count = 0;
-	int32_t occlusion_vertices = 0;
-	int32_t skinned_shapes = 0;
-	int32_t skin_vertices_moved = 0;
-	bool skin_complete = true;
-};
 
 // End-to-end multi-threaded native C++ NIF -> Radicle -> SkinRestPose -> Winding/Tangents ->
 // Wave 2 Vertex Occlusion -> SkyCover -> Collision -> Lane 1 Binary .scn -> Zstd -> GpakWriter.

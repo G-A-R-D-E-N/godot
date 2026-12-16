@@ -32,6 +32,9 @@
 
 #include "baker_nif_scene_build.h"
 
+#include "core/variant/array.h"
+#include "core/variant/dictionary.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -88,16 +91,17 @@ inline NifPartSpec parse_part_spec(const Dictionary &p_d, int32_t p_default_idx)
 }
 
 inline void parse_layer_filter(const Dictionary &p_d, HavokLayerFilter &r_filter) {
+	r_filter.collides_with_nothing.clear();
 	if (p_d.has("collides_with_nothing_layers")) {
 		const PackedInt32Array layers = p_d.get("collides_with_nothing_layers", PackedInt32Array());
-		r_filter.collides_with_nothing.clear();
 		for (int64_t i = 0; i < layers.size(); i++) {
 			if (layers[i] >= 0) {
 				r_filter.collides_with_nothing.insert(static_cast<uint32_t>(layers[i]));
 			}
 		}
 	}
-	r_filter.non_collidable = static_cast<uint32_t>(std::max(0, int(p_d.get("non_collidable_layer", int(NIF_DEFAULT_NON_COLLIDABLE_LAYER)))));
+	const int non_collidable = int(p_d.get("non_collidable_layer", -1));
+	r_filter.non_collidable = non_collidable >= 0 ? static_cast<uint32_t>(non_collidable) : NIF_NO_LAYER;
 }
 
 inline void parse_nif_job(const Dictionary &p_d, NifBatchJob &r_job) {

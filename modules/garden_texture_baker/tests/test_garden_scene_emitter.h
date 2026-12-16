@@ -325,6 +325,39 @@ TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak runs headless wit
 	CHECK(std::memcmp(direct_bytes.ptr(), "RSRC", 4) == 0);
 }
 
+TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak rejects later duplicate virtual_path and keeps the first") {
+	GardenTextureBaker baker;
+	Array specs;
+	for (int i = 0; i < 2; i++) {
+		Dictionary s;
+		s["virtual_path"] = "meshes/dup/same.scn";
+		Dictionary root;
+		root["type"] = "Marker3D";
+		root["name"] = vformat("Dup%d", i);
+		s["nodes"] = Array({ root });
+		specs.push_back(s);
+	}
+
+	const String gpak_path = TestUtils::get_temp_path("garden_scene_emitter_dup.gpak");
+	Ref<GpakWriter> writer;
+	writer.instantiate();
+	REQUIRE(writer->open(gpak_path, 0, "user://scndup/", false, 1) == OK);
+
+	const Array results = baker.bake_mesh_scenes_batch_to_gpak(specs, writer);
+	CHECK(writer->finish() == OK);
+	REQUIRE(results.size() == 2);
+	CHECK(writer->get_entry_count() == 1);
+
+	const Dictionary first = results[0];
+	CHECK(bool(first["ok"]) == true);
+	CHECK(String(first["error"]).is_empty());
+	const Dictionary second = results[1];
+	CHECK(bool(second["ok"]) == false);
+	CHECK(bool(second["fallback"]) == false);
+	CHECK(int64_t(second["bytes_written"]) == 0);
+	CHECK(String(second["error"]) == "duplicate virtual_path: meshes/dup/same.scn");
+}
+
 TEST_CASE("[SceneTree][GardenTextureBaker] bake_mesh_scenes_batch_to_gpak round-trips through ResourceLoader and PackedScene::instantiate with full parity") {
 	const String shader_path = TestUtils::get_temp_path("garden_scene_emitter_test.gdshader");
 	const String stex_path = TestUtils::get_temp_path("garden_scene_emitter_test.stex");

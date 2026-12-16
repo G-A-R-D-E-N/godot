@@ -36,6 +36,7 @@
 #include "baker_scene_spec.h"
 
 #include "core/object/worker_thread_pool.h"
+#include "core/templates/hash_set.h"
 #include "core/variant/dictionary.h"
 
 #include <algorithm>
@@ -236,6 +237,23 @@ bool can_use_worker_pool(int p_count) {
 			wtp->get_caller_group_id() == WorkerThreadPool::INVALID_TASK_ID;
 }
 
+void reject_duplicate_scene_paths(std::vector<SceneEmitJob> &r_jobs) {
+	HashSet<String> seen;
+	for (SceneEmitJob &j : r_jobs) {
+		if (j.virtual_path.is_empty()) {
+			continue;
+		}
+		const String key = j.virtual_path.replace("\\", "/").trim_prefix("/");
+		if (seen.has(key)) {
+			j.ok = false;
+			j.fallback = false;
+			j.error = vformat("duplicate virtual_path: %s", j.virtual_path);
+		} else {
+			seen.insert(key);
+		}
+	}
+}
+
 } // namespace
 
 bool emit_scene_rsrc_bytes(const SceneSpec &p_spec, std::vector<uint8_t> &r_out, String &r_error) {
@@ -253,6 +271,7 @@ bool emit_scene_rsrc_bytes(const SceneSpec &p_spec, std::vector<uint8_t> &r_out,
 	map.mesh_int_idx.assign(p_spec.meshes.size(), -1);
 	map.shape_int_idx.assign(p_spec.shapes.size(), -1);
 
+	emit_shapes(p_spec, doc, map);
 	std::vector<uint8_t> mat_visit(p_spec.materials.size(), 0);
 	for (size_t i = 0; i < p_spec.materials.size(); i++) {
 		if (!emit_material_recursive(i, p_spec, doc, map, mat_visit, r_error)) {
@@ -262,7 +281,6 @@ bool emit_scene_rsrc_bytes(const SceneSpec &p_spec, std::vector<uint8_t> &r_out,
 	if (!emit_meshes(p_spec, doc, map, r_error)) {
 		return false;
 	}
-	emit_shapes(p_spec, doc, map);
 	if (!emit_packed_scene_resource(p_spec, doc, map, r_error)) {
 		return false;
 	}
@@ -301,6 +319,9 @@ Array execute_mesh_scenes_batch(const Array &p_specs, const Ref<GpakWriter> &p_w
 	}
 
 	GpakWriter *writer_ptr = p_writer.is_valid() ? p_writer.ptr() : nullptr;
+	if (writer_ptr != nullptr) {
+		reject_duplicate_scene_paths(jobs);
+	}
 	if (can_use_worker_pool(count)) {
 		EmitPoolContext ctx{ jobs.data(), writer_ptr };
 		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();

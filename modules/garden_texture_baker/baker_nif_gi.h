@@ -91,6 +91,19 @@ struct ToneTex {
 		return static_cast<int>(m < 0 ? m + p_n : m);
 	}
 
+	static void downsample_texel(const ToneMip &p_prev, ToneMip &r_next, int p_x, int p_y) {
+		const size_t o = static_cast<size_t>(p_y * r_next.w + p_x);
+		for (int dy = 0; dy < 2; dy++) {
+			for (int dx = 0; dx < 2; dx++) {
+				const size_t i = static_cast<size_t>(std::min(2 * p_y + dy, p_prev.h - 1) * p_prev.w + std::min(2 * p_x + dx, p_prev.w - 1));
+				r_next.cov[o] += p_prev.cov[i] * 0.25f;
+				r_next.rgb[o * 3 + 0] += p_prev.rgb[i * 3 + 0] * 0.25f;
+				r_next.rgb[o * 3 + 1] += p_prev.rgb[i * 3 + 1] * 0.25f;
+				r_next.rgb[o * 3 + 2] += p_prev.rgb[i * 3 + 2] * 0.25f;
+			}
+		}
+	}
+
 	void build_pyramid() {
 		while (mips.back().w > 1 || mips.back().h > 1) {
 			const ToneMip &prev = mips.back();
@@ -101,16 +114,7 @@ struct ToneTex {
 			next.cov.assign(static_cast<size_t>(next.w * next.h), 0.0f);
 			for (int y = 0; y < next.h; y++) {
 				for (int x = 0; x < next.w; x++) {
-					const size_t o = static_cast<size_t>(y * next.w + x);
-					for (int dy = 0; dy < 2; dy++) {
-						for (int dx = 0; dx < 2; dx++) {
-							const size_t i = static_cast<size_t>(std::min(2 * y + dy, prev.h - 1) * prev.w + std::min(2 * x + dx, prev.w - 1));
-							next.cov[o] += prev.cov[i] * 0.25f;
-							next.rgb[o * 3 + 0] += prev.rgb[i * 3 + 0] * 0.25f;
-							next.rgb[o * 3 + 1] += prev.rgb[i * 3 + 1] * 0.25f;
-							next.rgb[o * 3 + 2] += prev.rgb[i * 3 + 2] * 0.25f;
-						}
-					}
+					downsample_texel(prev, next, x, y);
 				}
 			}
 			mips.push_back(std::move(next));

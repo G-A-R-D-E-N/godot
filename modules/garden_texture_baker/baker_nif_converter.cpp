@@ -39,6 +39,7 @@
 
 #include "core/io/file_access.h"
 #include "core/object/worker_thread_pool.h"
+#include "core/templates/hash_set.h"
 
 #include <cmath>
 #include <vector>
@@ -259,6 +260,68 @@ bool extract_nif_parts_and_collision(
 	return true;
 }
 
+#if GARDEN_NIF_HAS_SCENE_EMITTER
+std::vector<uint8_t> detect_kept_sky_cover(const std::vector<PreparedPart> &p_kept) {
+	std::vector<SkyCoverSurfaceInput> sc_in;
+	sc_in.reserve(p_kept.size());
+	for (const PreparedPart &p : p_kept) {
+		sc_in.push_back({ &p.verts, &p.tris, &p.normals,
+				p.spec.alpha_mode == NIF_ALPHA_OPAQUE && !p.spec.is_effect && !p.spec.decal,
+				p.spec.alpha_mode == NIF_ALPHA_TEST, p.spec.two_sided, p.spec.is_glass_texture });
+	}
+	return find_sky_cover_flags(sc_in);
+}
+
+bool build_nif_job_scene(const RadicleAbi &p_abi, NifBatchJob &r_job, SceneSpec &r_scene) {
+	Vector<uint8_t> disk_bytes;
+	const uint8_t *nif_ptr = nullptr;
+	size_t nif_len = 0;
+	if (!load_job_nif_bytes(r_job, disk_bytes, nif_ptr, nif_len, r_job.error)) {
+		return false;
+	}
+
+	radicle_nif *raw_nif = nullptr;
+	const RadicleStatus nif_st = p_abi.fn_nif_read(nif_ptr, nif_len, &raw_nif);
+	if (nif_st != RADICLE_STATUS_OK || raw_nif == nullptr) {
+		r_job.error = vformat("radicle_nif_read failed: %s", p_abi.last_error_string(nif_st));
+		return false;
+	}
+	RadicleNifGuard nif_guard(&p_abi, raw_nif);
+
+	std::vector<PreparedPart> kept;
+	CollisionBuildOutput col;
+	PartBounds bounds;
+	if (!extract_nif_parts_and_collision(p_abi, raw_nif, r_job, kept, col, bounds)) {
+		return false;
+	}
+
+	if (r_job.bake_vertex_occlusion && bounds.finite && !kept.empty()) {
+		r_job.stats.occlusion_vertices = run_vertex_occlusion_inline(kept, bounds.bmin, bounds.bmax);
+	}
+	std::vector<uint8_t> sky_flags;
+	if (r_job.detect_sky_cover && !kept.empty()) {
+		sky_flags = detect_kept_sky_cover(kept);
+	}
+	build_scene_spec_from_parts(r_job, kept, sky_flags, col, r_scene, r_job.stats);
+	return true;
+}
+
+bool store_nif_scene_bytes(NifBatchJob &r_job, PackedByteArray &&p_bytes, GpakWriter *p_writer) {
+	r_job.bytes_written = static_cast<uint64_t>(p_bytes.size());
+	if (p_writer == nullptr) {
+		r_job.out_bytes = std::move(p_bytes);
+		return true;
+	}
+	const Error werr = p_writer->add_bytes(r_job.virtual_path, p_bytes, GpakWriter::COMPRESSION_ZSTD);
+	if (werr != OK) {
+		r_job.error = vformat("gpak add_bytes failed (%d)", static_cast<int>(werr));
+		r_job.bytes_written = 0;
+		return false;
+	}
+	return true;
+}
+#endif
+
 void process_single_nif_job(const RadicleAbi &p_abi, NifBatchJob &r_job, GpakWriter *p_writer) {
 	if (r_job.fallback || !r_job.error.is_empty()) {
 		return;
@@ -274,62 +337,15 @@ void process_single_nif_job(const RadicleAbi &p_abi, NifBatchJob &r_job, GpakWri
 		r_job.error = "empty virtual_path with GpakWriter";
 		return;
 	}
-	Vector<uint8_t> disk_bytes;
-	const uint8_t *nif_ptr = nullptr;
-	size_t nif_len = 0;
-	if (!load_job_nif_bytes(r_job, disk_bytes, nif_ptr, nif_len, r_job.error)) {
-		return;
-	}
-
-	radicle_nif *raw_nif = nullptr;
-	const RadicleStatus nif_st = p_abi.fn_nif_read(nif_ptr, nif_len, &raw_nif);
-	if (nif_st != RADICLE_STATUS_OK || raw_nif == nullptr) {
-		r_job.error = vformat("radicle_nif_read failed: %s", p_abi.last_error_string(nif_st));
-		return;
-	}
-	RadicleNifGuard nif_guard(&p_abi, raw_nif);
-
-	std::vector<PreparedPart> kept;
-	CollisionBuildOutput col;
-	PartBounds bounds;
-	if (!extract_nif_parts_and_collision(p_abi, raw_nif, r_job, kept, col, bounds)) {
-		return;
-	}
-
-	if (r_job.bake_vertex_occlusion && bounds.finite && !kept.empty()) {
-		r_job.stats.occlusion_vertices = run_vertex_occlusion_inline(kept, bounds.bmin, bounds.bmax);
-	}
-	std::vector<uint8_t> sky_flags;
-	if (r_job.detect_sky_cover && !kept.empty()) {
-		std::vector<SkyCoverSurfaceInput> sc_in;
-		sc_in.reserve(kept.size());
-		for (const PreparedPart &p : kept) {
-			sc_in.push_back({ &p.verts, &p.tris, &p.normals,
-					p.spec.alpha_mode == NIF_ALPHA_OPAQUE && !p.spec.is_effect && !p.spec.decal,
-					p.spec.alpha_mode == NIF_ALPHA_TEST, p.spec.two_sided, p.spec.is_glass_texture });
-		}
-		sky_flags = find_sky_cover_flags(sc_in);
-	}
-
 	SceneSpec scene;
-	build_scene_spec_from_parts(r_job, kept, sky_flags, col, scene, r_job.stats);
-
+	if (!build_nif_job_scene(p_abi, r_job, scene)) {
+		return;
+	}
 	PackedByteArray scn_bytes;
 	if (!emit_scene_rsrc_bytes(scene, scn_bytes, r_job.error)) {
 		return;
 	}
-	r_job.bytes_written = static_cast<uint64_t>(scn_bytes.size());
-	if (p_writer != nullptr) {
-		const Error werr = p_writer->add_bytes(r_job.virtual_path, scn_bytes, GpakWriter::COMPRESSION_ZSTD);
-		if (werr != OK) {
-			r_job.error = vformat("gpak add_bytes failed (%d)", static_cast<int>(werr));
-			r_job.bytes_written = 0;
-			return;
-		}
-	} else {
-		r_job.out_bytes = std::move(scn_bytes);
-	}
-	r_job.ok = true;
+	r_job.ok = store_nif_scene_bytes(r_job, std::move(scn_bytes), p_writer);
 #endif
 }
 
@@ -351,6 +367,23 @@ bool can_use_nif_worker_pool(int p_count) {
 	}
 	return wtp->get_caller_task_id() == WorkerThreadPool::INVALID_TASK_ID &&
 			wtp->get_caller_group_id() == WorkerThreadPool::INVALID_TASK_ID;
+}
+
+void reject_duplicate_nif_paths(std::vector<NifBatchJob> &r_jobs) {
+	HashSet<String> seen;
+	for (NifBatchJob &j : r_jobs) {
+		if (j.virtual_path.is_empty()) {
+			continue;
+		}
+		const String key = j.virtual_path.replace("\\", "/").trim_prefix("/");
+		if (seen.has(key)) {
+			j.ok = false;
+			j.fallback = false;
+			j.error = vformat("duplicate virtual_path: %s", j.virtual_path);
+		} else {
+			seen.insert(key);
+		}
+	}
 }
 
 } // namespace
@@ -387,6 +420,9 @@ Array execute_nif_batch_to_gpak(
 	}
 
 	GpakWriter *writer_ptr = p_writer.is_valid() ? p_writer.ptr() : nullptr;
+	if (writer_ptr != nullptr) {
+		reject_duplicate_nif_paths(jobs);
+	}
 	if (abi_ok) {
 		if (can_use_nif_worker_pool(count)) {
 			NifPoolCtx ctx{ abi, jobs.data(), writer_ptr };

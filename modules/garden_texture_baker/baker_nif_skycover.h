@@ -74,6 +74,11 @@ struct DescribedShape {
 	bool flat() const { return planarity < MAX_PLANARITY; }
 };
 
+inline bool tri_in_range(const int32_t *p_tri, int64_t p_vertex_count) {
+	return p_tri[0] >= 0 && p_tri[1] >= 0 && p_tri[2] >= 0 &&
+			p_tri[0] < p_vertex_count && p_tri[1] < p_vertex_count && p_tri[2] < p_vertex_count;
+}
+
 inline double overlap_xz(const AABB &p_p, const AABB &p_g) {
 	const double ox = std::max(0.0, static_cast<double>(std::min(p_p.get_end().x, p_g.get_end().x) - std::max(p_p.position.x, p_g.position.x)));
 	const double oz = std::max(0.0, static_cast<double>(std::min(p_p.get_end().z, p_g.get_end().z) - std::max(p_p.position.z, p_g.position.z)));
@@ -120,6 +125,9 @@ inline DescribedShape describe(const SkyCoverSurfaceInput &p_s) {
 	const int64_t tc = p_s.tris->size();
 	Vector3 sum;
 	for (int64_t i = 0; i + 2 < tc; i += 3) {
+		if (!tri_in_range(tp + i, vc)) {
+			continue;
+		}
 		sum += (vp[tp[i + 1]] - vp[tp[i]]).cross(vp[tp[i + 2]] - vp[tp[i]]);
 	}
 	Vector3 facing;
@@ -157,8 +165,12 @@ inline double covered_fraction(
 			continue;
 		}
 		const Vector3 *vp = p_surfs[i].verts->ptr();
+		const int64_t vc = p_surfs[i].verts->size();
 		const int32_t *tp = p_surfs[i].tris->ptr();
 		for (int64_t t = 0; t + 2 < p_surfs[i].tris->size(); t += 3) {
+			if (!tri_in_range(tp + t, vc)) {
+				continue;
+			}
 			const Vector3 n = (vp[tp[t + 1]] - vp[tp[t]]).cross(vp[tp[t + 2]] - vp[tp[t]]);
 			if (n.length_squared() > 0 && std::fabs(static_cast<double>(n.normalized().y)) > 0.3) {
 				flat.push_back({ vp[tp[t]], vp[tp[t + 1]], vp[tp[t + 2]] });
@@ -167,6 +179,7 @@ inline double covered_fraction(
 	}
 	const DescribedShape &plate = p_shapes[p_plate_idx];
 	const Vector3 *pv = p_surfs[p_plate_idx].verts->ptr();
+	const int64_t pvc = p_surfs[p_plate_idx].verts->size();
 	const int32_t *pt = p_surfs[p_plate_idx].tris->ptr();
 	const int64_t ptc = p_surfs[p_plate_idx].tris->size();
 	int inside = 0, hit = 0;
@@ -176,6 +189,9 @@ inline double covered_fraction(
 			const double z = static_cast<double>(plate.box.position.z) + (iz + 0.5) / SAMPLES * static_cast<double>(plate.box.size.z);
 			double py = std::numeric_limits<double>::quiet_NaN();
 			for (int64_t t = 0; t + 2 < ptc && std::isnan(py); t += 3) {
+				if (!tri_in_range(pt + t, pvc)) {
+					continue;
+				}
 				py = height_at(pv[pt[t]], pv[pt[t + 1]], pv[pt[t + 2]], x, z);
 			}
 			if (std::isnan(py)) {

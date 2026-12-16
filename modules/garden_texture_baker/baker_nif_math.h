@@ -46,7 +46,7 @@
 namespace GardenBaker {
 
 constexpr float NIF_DEFAULT_UNITS_PER_METRE = 69.99125f;
-constexpr uint32_t NIF_DEFAULT_NON_COLLIDABLE_LAYER = 15u;
+constexpr uint32_t NIF_NO_LAYER = UINT32_MAX;
 constexpr uint32_t NIF_DEFAULT_PICK_ONLY_LAYER_BIT = 1u << 9; // PhysicsLayers.Bit(10)
 
 enum NifPickRule : int32_t {
@@ -279,18 +279,7 @@ struct NifXf {
 
 struct HavokLayerFilter {
 	std::unordered_set<uint32_t> collides_with_nothing;
-	uint32_t non_collidable = NIF_DEFAULT_NON_COLLIDABLE_LAYER;
-
-	static HavokLayerFilter vanilla() {
-		HavokLayerFilter f;
-		static constexpr uint32_t LAYERS[] = {
-			12, 16, 18, 19, 21, 22, 23, 24, 25, 34, 36, 37, 42, 44, 45, 47, 48, 49, 51, 52, 54
-		};
-		for (uint32_t l : LAYERS) {
-			f.collides_with_nothing.insert(l);
-		}
-		return f;
-	}
+	uint32_t non_collidable = NIF_NO_LAYER;
 
 	bool is_nothing(uint32_t p_layer) const { return collides_with_nothing.find(p_layer) != collides_with_nothing.end(); }
 	bool is_pick_only(uint32_t p_layer) const { return p_layer == non_collidable; }

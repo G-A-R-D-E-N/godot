@@ -30,8 +30,8 @@
 
 #pragma once
 
+#include "baker_nif_batch_types.h"
 #include "baker_nif_collision.h"
-#include "baker_nif_converter.h"
 
 #if __has_include("baker_scene_emitter.h")
 #include "baker_scene_emitter.h"
@@ -76,7 +76,7 @@ struct NifBatchJob {
 	bool detect_sky_cover = true;
 	bool read_collision = true;
 	NifPickRule pick_rule = NIF_PICK_NONE;
-	HavokLayerFilter layer_filter = HavokLayerFilter::vanilla();
+	HavokLayerFilter layer_filter;
 	uint32_t pick_only_layer = NIF_DEFAULT_PICK_ONLY_LAYER_BIT;
 	std::vector<NifPartSpec> parts;
 #if GARDEN_NIF_HAS_SCENE_EMITTER
@@ -194,7 +194,9 @@ inline void build_empty_mesh_scene(
 		const CollisionBuildOutput &p_col,
 		SceneSpec &r_scene,
 		NifConvertStats &r_stats) {
-	if (!p_col.any()) {
+	if (p_col.solid_shapes.empty()) {
+		r_stats.has_collision = false;
+		r_stats.collision_source = "none";
 		r_stats.is_marker = true;
 		NodeSpec m;
 		m.type = "Marker3D";

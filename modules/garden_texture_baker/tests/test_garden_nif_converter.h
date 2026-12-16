@@ -31,6 +31,9 @@
 #pragma once
 
 #include "tests/test_macros.h"
+#include "tests/test_utils.h"
+
+#include "core/io/gpak_writer.h"
 
 #include "modules/garden_texture_baker/baker_nif_collision.h"
 #include "modules/garden_texture_baker/baker_nif_converter.h"
@@ -39,6 +42,7 @@
 #include "modules/garden_texture_baker/baker_nif_scene_build.h"
 #include "modules/garden_texture_baker/baker_nif_skin.h"
 #include "modules/garden_texture_baker/baker_nif_skycover.h"
+#include "modules/garden_texture_baker/baker_nif_spec_parse.h"
 #include "modules/garden_texture_baker/garden_texture_baker.h"
 
 #include <cmath>
@@ -181,15 +185,49 @@ TEST_CASE("[GardenTextureBaker] NIF SkyCover detects opaque ceiling plate over g
 	CHECK(flags[0] == 0);
 	CHECK(flags[1] == 1);
 	CHECK(flags[2] == 1);
+
+	pt.push_back(0);
+	pt.push_back(1);
+	pt.push_back(99);
+	pt.push_back(-1);
+	pt.push_back(1);
+	pt.push_back(2);
+	lt.push_back(7);
+	lt.push_back(8);
+	lt.push_back(9);
+	const std::vector<uint8_t> bad = GardenBaker::find_sky_cover_flags(surfs);
+	REQUIRE(bad.size() == 3);
+	CHECK(bad[0] == 0);
+	CHECK(bad[1] == 1);
+	CHECK(bad[2] == 1);
 }
 
 TEST_CASE("[GardenTextureBaker] NIF Havok layer filter, collision basis, and GI albedo parity") {
-	const GardenBaker::HavokLayerFilter f = GardenBaker::HavokLayerFilter::vanilla();
+	const GardenBaker::HavokLayerFilter empty;
+	CHECK_FALSE(empty.is_nothing(0));
+	CHECK_FALSE(empty.is_nothing(12));
+	CHECK_FALSE(empty.is_pick_only(0));
+	CHECK_FALSE(empty.is_pick_only(15));
+
+	PackedInt32Array nothing_layers;
+	nothing_layers.push_back(12);
+	nothing_layers.push_back(54);
+	nothing_layers.push_back(-3);
+	Dictionary layer_dict;
+	layer_dict["collides_with_nothing_layers"] = nothing_layers;
+	layer_dict["non_collidable_layer"] = 15;
+	GardenBaker::HavokLayerFilter f;
+	GardenBaker::nif_conv_detail::parse_layer_filter(layer_dict, f);
 	CHECK(f.is_nothing(12));
 	CHECK(f.is_nothing(54));
 	CHECK_FALSE(f.is_nothing(1));
 	CHECK(f.is_pick_only(15));
 	CHECK_FALSE(f.is_pick_only(1));
+
+	GardenBaker::HavokLayerFilter unset;
+	GardenBaker::nif_conv_detail::parse_layer_filter(Dictionary(), unset);
+	CHECK(unset.collides_with_nothing.empty());
+	CHECK_FALSE(unset.is_pick_only(15));
 
 	const Basis cap_x = GardenBaker::collision_capsule_basis(Vector3(2, 0, 0));
 	const Vector3 aligned = cap_x.xform(Vector3(0, 1, 0));
@@ -267,6 +305,35 @@ TEST_CASE("[GardenTextureBaker] NIF batch gracefully falls back when radicle lib
 	const Dictionary r1 = res[1];
 	CHECK_FALSE(bool(r1["ok"]));
 	CHECK_FALSE(bool(r1["fallback"]));
+}
+
+TEST_CASE("[GardenTextureBaker] NIF batch rejects later duplicate virtual_path with a GpakWriter") {
+	Array specs;
+	for (int i = 0; i < 2; i++) {
+		Dictionary s;
+		s["nif_path"] = vformat("meshes/dup_%d.nif", i);
+		s["virtual_path"] = "meshes/dup/same.scn";
+		specs.push_back(s);
+	}
+
+	const String gpak_path = TestUtils::get_temp_path("garden_nif_converter_dup.gpak");
+	Ref<GpakWriter> writer;
+	writer.instantiate();
+	REQUIRE(writer->open(gpak_path, 0, "user://nifdup/", false, 1) == OK);
+
+	GardenTextureBaker baker;
+	const Array res = baker.bake_nif_batch_to_gpak("C:/nonexistent/missing_radicle_lib.dll", specs, writer);
+	CHECK(writer->get_entry_count() == 0);
+	writer->abort();
+	REQUIRE(res.size() == 2);
+
+	const Dictionary first = res[0];
+	CHECK_FALSE(bool(first["ok"]));
+	CHECK(String(first["error"]) != "duplicate virtual_path: meshes/dup/same.scn");
+	const Dictionary second = res[1];
+	CHECK_FALSE(bool(second["ok"]));
+	CHECK_FALSE(bool(second["fallback"]));
+	CHECK(String(second["error"]) == "duplicate virtual_path: meshes/dup/same.scn");
 }
 
 } // namespace TestGardenNifConverter
