@@ -838,19 +838,26 @@ bool upload_fft_wave_inputs(RenderingDevice *p_rd, const GpuArena &p_arena, cons
 	return true;
 }
 
-void record_fft_row_stage(RenderingDevice *p_rd, RenderingDevice::ComputeListID p_cl, RID p_uset,
-		const PreparedBatch &p_batch, const FftWavePlan &p_plan, uint32_t p_flags, bool p_transposed_input, bool p_scale_inv_n) {
-	p_rd->compute_list_bind_uniform_set(p_cl, p_uset, 0);
+struct FftRowStage {
+	RID uniform_set;
+	uint32_t flags = 0u;
+	bool transposed_input = false;
+	bool scale_inv_n = false;
+};
+
+void record_fft_row_stage(RenderingDevice *p_rd, RenderingDevice::ComputeListID p_cl,
+		const PreparedBatch &p_batch, const FftWavePlan &p_plan, const FftRowStage &p_stage) {
+	p_rd->compute_list_bind_uniform_set(p_cl, p_stage.uniform_set, 0);
 	for (int w = 0; w < p_plan.jobs.size(); w++) {
 		const FftWaveJobLayout &lay = p_plan.jobs[w];
 		const PreparedFftJob &job = p_batch.prepared_fft_ptr[lay.prepared_idx];
 		HeightFftPushConstants pc;
-		pc.dst_w = static_cast<uint32_t>(p_transposed_input ? job.dst_h : job.dst_w);
-		pc.dst_h = static_cast<uint32_t>(p_transposed_input ? job.dst_w : job.dst_h);
-		pc.flags = p_flags;
+		pc.dst_w = static_cast<uint32_t>(p_stage.transposed_input ? job.dst_h : job.dst_w);
+		pc.dst_h = static_cast<uint32_t>(p_stage.transposed_input ? job.dst_w : job.dst_h);
+		pc.flags = p_stage.flags;
 		pc.src_offset_u32 = lay.complex_base;
 		pc.dst_offset_u32 = lay.complex_base;
-		pc.out_scale = p_scale_inv_n
+		pc.out_scale = p_stage.scale_inv_n
 				? (1.0f / static_cast<float>(static_cast<uint64_t>(job.dst_w) * static_cast<uint64_t>(job.dst_h)))
 				: 1.0f;
 		p_rd->compute_list_set_push_constant(p_cl, &pc, sizeof(pc));
@@ -885,9 +892,9 @@ void record_fft_wave_dispatches(RenderingDevice *p_rd, RenderingDevice::ComputeL
 
 	// Passes 2 & 3: forward 2D FFT (ping -> pong transposed -> ping transposed).
 	p_rd->compute_list_bind_compute_pipeline(p_cl, p_pipelines.get(SHADER_HEIGHT_FFT_ROW).pipeline);
-	record_fft_row_stage(p_rd, p_cl, p_arena.fft_ping_to_pong_set, p_batch, p_plan, 2u, false, false);
+	record_fft_row_stage(p_rd, p_cl, p_batch, p_plan, { p_arena.fft_ping_to_pong_set, 2u, false, false });
 	p_rd->compute_list_add_barrier(p_cl);
-	record_fft_row_stage(p_rd, p_cl, p_arena.fft_pong_to_ping_set, p_batch, p_plan, 0u, true, false);
+	record_fft_row_stage(p_rd, p_cl, p_batch, p_plan, { p_arena.fft_pong_to_ping_set, 0u, true, false });
 	p_rd->compute_list_add_barrier(p_cl);
 
 	// Pass 4: Poisson spectrum solve + workgroup energy reduction (ping -> pong, nlen).
@@ -915,9 +922,9 @@ void record_fft_wave_dispatches(RenderingDevice *p_rd, RenderingDevice::ComputeL
 
 	// Passes 5 & 6: inverse 2D FFT (pong -> ping transposed -> bc_out real float).
 	p_rd->compute_list_bind_compute_pipeline(p_cl, p_pipelines.get(SHADER_HEIGHT_FFT_ROW).pipeline);
-	record_fft_row_stage(p_rd, p_cl, p_arena.fft_pong_to_ping_set, p_batch, p_plan, 3u, true, false);
+	record_fft_row_stage(p_rd, p_cl, p_batch, p_plan, { p_arena.fft_pong_to_ping_set, 3u, true, false });
 	p_rd->compute_list_add_barrier(p_cl);
-	record_fft_row_stage(p_rd, p_cl, p_arena.fft_ping_to_out_set, p_batch, p_plan, 5u, false, true);
+	record_fft_row_stage(p_rd, p_cl, p_batch, p_plan, { p_arena.fft_ping_to_out_set, 5u, false, true });
 }
 
 bool append_height_bytes(Vector<uint8_t> &r_dst, const Vector<uint8_t> &p_src) {

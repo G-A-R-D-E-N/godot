@@ -70,6 +70,14 @@ struct GfuzParsedHeader {
 	uint32_t payload_crc32 = 0;
 };
 
+struct GfuzContainerInfo {
+	GfuzCodec codec = GFUZ_CODEC_NATIVE_XWM;
+	uint8_t channels = 0;
+	int32_t sample_rate = 0;
+	int32_t frame_count = 0;
+	int32_t block_frames = 0;
+};
+
 struct AudioEncodeResult {
 	AudioEncodeStatus status = AUDIO_ENCODE_ERROR;
 	GfuzCodec output_codec = GFUZ_CODEC_NATIVE_XWM;
@@ -101,11 +109,7 @@ void encode_lossless_delta_brotli(
 		std::vector<uint8_t> &r_out);
 
 bool write_gfuz_container(
-		GfuzCodec p_codec,
-		uint8_t p_channels,
-		int32_t p_sample_rate,
-		int32_t p_frame_count,
-		int32_t p_block_frames,
+		const GfuzContainerInfo &p_info,
 		AudioByteSpan p_encoded_audio,
 		AudioByteSpan p_encoded_lip,
 		std::vector<uint8_t> &r_out);

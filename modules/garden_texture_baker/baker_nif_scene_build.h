@@ -217,6 +217,88 @@ inline void build_empty_mesh_scene(
 	append_collision_children(r_scene, 0, p_col.solid_shapes, true);
 }
 
+struct ChunkAcc {
+	bool casts_shadow = true;
+	bool is_sky_cover = false;
+	bool any_single_sided = false;
+	std::vector<MeshSurfaceSpec> surfaces;
+};
+
+struct ChunkLists {
+	std::vector<ChunkAcc> chunks = std::vector<ChunkAcc>(1);
+	std::vector<ChunkAcc> shadowless;
+	std::vector<ChunkAcc> sky_chunks;
+};
+
+inline ChunkAcc &chunk_for_part(ChunkLists &r_lists, bool p_is_sky, bool p_casts) {
+	std::vector<ChunkAcc> &list = p_is_sky ? r_lists.sky_chunks : (p_casts ? r_lists.chunks : r_lists.shadowless);
+	if (list.empty() || static_cast<int>(list.back().surfaces.size()) >= MAX_SURFACES_PER_MESH) {
+		list.push_back({ p_casts, p_is_sky, false, {} });
+	}
+	return list.back();
+}
+
+inline MeshSurfaceSpec make_part_surface(SceneSpec &r_scene, PreparedPart &r_part) {
+	MeshSurfaceSpec surf;
+	surf.primitive = 3; // PRIMITIVE_TRIANGLES
+	surf.material_index = resolve_part_material_index(r_scene, r_part);
+	surf.vertices = std::move(r_part.verts);
+	surf.normals = std::move(r_part.normals);
+	surf.tangents = std::move(r_part.tangents);
+	surf.uvs = std::move(r_part.uvs);
+	surf.colors = std::move(r_part.colors);
+	surf.indices = std::move(r_part.tris);
+	if (!r_part.occlusion.is_empty()) {
+		surf.custom[1].present = true;
+		surf.custom[1].format = 0; // ARRAY_CUSTOM_RGBA8_UNORM
+		surf.custom[1].bytes = std::move(r_part.occlusion);
+	}
+	surf.name = r_part.name;
+	return surf;
+}
+
+inline std::vector<ChunkAcc> merge_chunk_lists(ChunkLists &r_lists) {
+	std::vector<ChunkAcc> &chunks = r_lists.chunks;
+	if ((!r_lists.shadowless.empty() || !r_lists.sky_chunks.empty()) && chunks[0].surfaces.empty()) {
+		chunks.clear();
+	}
+	for (ChunkAcc &c : r_lists.shadowless) {
+		chunks.push_back(std::move(c));
+	}
+	for (ChunkAcc &c : r_lists.sky_chunks) {
+		chunks.push_back(std::move(c));
+	}
+	return std::move(chunks);
+}
+
+inline void emit_chunk_mesh(
+		SceneSpec &r_scene,
+		ChunkAcc &r_chunk,
+		size_t p_index,
+		const String &p_root_name,
+		const CollisionBuildOutput &p_col) {
+	MeshSpec ms;
+	ms.surfaces = std::move(r_chunk.surfaces);
+	if (!r_chunk.casts_shadow) {
+		ms.meta.push_back({ "fo4_cast_shadows", make_variant_spec(false) });
+	}
+	r_scene.meshes.push_back(std::move(ms));
+
+	NodeSpec ns;
+	ns.type = "MeshInstance3D";
+	ns.name = (p_index == 0) ? p_root_name : (r_chunk.is_sky_cover ? vformat("SkyCover%d", static_cast<int>(p_index)) : vformat("Overflow%d", static_cast<int>(p_index)));
+	ns.parent = (p_index == 0) ? -1 : 0;
+	ns.mesh_index = static_cast<int32_t>(p_index);
+	ns.cast_shadow = !r_chunk.casts_shadow ? 0 : (r_chunk.any_single_sided ? 2 : 1);
+	if (p_index == 0) {
+		ns.meta.push_back({ "oc_collision", make_variant_spec(String(p_col.source_name())) });
+	}
+	if (r_chunk.is_sky_cover) {
+		ns.meta.push_back({ "oc_sky_cover", make_variant_spec(true) });
+	}
+	r_scene.nodes.push_back(std::move(ns));
+}
+
 inline void build_scene_spec_from_parts(
 		const NifBatchJob &p_job,
 		std::vector<PreparedPart> &r_parts,
@@ -234,74 +316,19 @@ inline void build_scene_spec_from_parts(
 		return;
 	}
 
-	struct ChunkAcc {
-		bool casts_shadow = true;
-		bool is_sky_cover = false;
-		bool any_single_sided = false;
-		std::vector<MeshSurfaceSpec> surfaces;
-	};
-	std::vector<ChunkAcc> chunks(1), shadowless, sky_chunks;
-
+	ChunkLists lists;
 	for (size_t i = 0; i < r_parts.size(); i++) {
 		PreparedPart &p = r_parts[i];
 		const bool is_sky = (i < p_sky_flags.size() && p_sky_flags[i] != 0);
 		const bool casts = is_sky || p.spec.casts_shadow;
-		std::vector<ChunkAcc> &list = is_sky ? sky_chunks : (casts ? chunks : shadowless);
-		if (list.empty() || static_cast<int>(list.back().surfaces.size()) >= MAX_SURFACES_PER_MESH) {
-			list.push_back({ casts, is_sky, false, {} });
-		}
-		ChunkAcc &acc = list.back();
+		ChunkAcc &acc = chunk_for_part(lists, is_sky, casts);
 		acc.any_single_sided |= !p.spec.double_sided_material;
-
-		MeshSurfaceSpec surf;
-		surf.primitive = 3; // PRIMITIVE_TRIANGLES
-		surf.vertices = std::move(p.verts);
-		surf.normals = std::move(p.normals);
-		surf.tangents = std::move(p.tangents);
-		surf.uvs = std::move(p.uvs);
-		surf.colors = std::move(p.colors);
-		surf.indices = std::move(p.tris);
-		if (!p.occlusion.is_empty()) {
-			surf.custom[1].present = true;
-			surf.custom[1].format = 0; // ARRAY_CUSTOM_RGBA8_UNORM
-			surf.custom[1].bytes = std::move(p.occlusion);
-		}
-		surf.material_index = resolve_part_material_index(r_scene, p);
-		surf.name = p.name;
-		acc.surfaces.push_back(std::move(surf));
+		acc.surfaces.push_back(make_part_surface(r_scene, p));
 	}
 
-	if ((!shadowless.empty() || !sky_chunks.empty()) && chunks[0].surfaces.empty()) {
-		chunks.clear();
-	}
-	for (ChunkAcc &c : shadowless) {
-		chunks.push_back(std::move(c));
-	}
-	for (ChunkAcc &c : sky_chunks) {
-		chunks.push_back(std::move(c));
-	}
-
+	std::vector<ChunkAcc> chunks = merge_chunk_lists(lists);
 	for (size_t c = 0; c < chunks.size(); c++) {
-		MeshSpec ms;
-		ms.surfaces = std::move(chunks[c].surfaces);
-		if (!chunks[c].casts_shadow) {
-			ms.meta.push_back({ "fo4_cast_shadows", make_variant_spec(false) });
-		}
-		r_scene.meshes.push_back(std::move(ms));
-
-		NodeSpec ns;
-		ns.type = "MeshInstance3D";
-		ns.name = (c == 0) ? p_job.root_name : (chunks[c].is_sky_cover ? vformat("SkyCover%d", static_cast<int>(c)) : vformat("Overflow%d", static_cast<int>(c)));
-		ns.parent = (c == 0) ? -1 : 0;
-		ns.mesh_index = static_cast<int32_t>(c);
-		ns.cast_shadow = !chunks[c].casts_shadow ? 0 : (chunks[c].any_single_sided ? 2 : 1);
-		if (c == 0) {
-			ns.meta.push_back({ "oc_collision", make_variant_spec(String(p_col.source_name())) });
-		}
-		if (chunks[c].is_sky_cover) {
-			ns.meta.push_back({ "oc_sky_cover", make_variant_spec(true) });
-		}
-		r_scene.nodes.push_back(std::move(ns));
+		emit_chunk_mesh(r_scene, chunks[c], c, p_job.root_name, p_col);
 	}
 	attach_collision_nodes(r_scene, p_col, p_job.pick_only_layer);
 }

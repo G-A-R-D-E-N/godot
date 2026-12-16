@@ -138,10 +138,14 @@ Error parse_ba2_entry_table(
 	return OK;
 }
 
+struct Ba2StringTableSource {
+	FileAccess *file = nullptr;
+	uint64_t file_len = 0;
+	uint64_t str_offset = 0;
+};
+
 Error parse_ba2_string_table(
-		FileAccess *p_file,
-		uint64_t p_file_len,
-		uint64_t p_str_offset,
+		const Ba2StringTableSource &p_src,
 		bool p_audio_only,
 		const std::vector<Ba2Chunk> &p_all_chunks,
 		const std::vector<RawEntryMeta> &p_raw_entries,
@@ -150,18 +154,18 @@ Error parse_ba2_string_table(
 	if (p_raw_entries.empty()) {
 		return OK;
 	}
-	if (p_str_offset == 0 || p_str_offset >= p_file_len) {
+	if (p_src.str_offset == 0 || p_src.str_offset >= p_src.file_len) {
 		r_error = "BA2 string table offset missing or past EOF";
 		return ERR_FILE_CORRUPT;
 	}
-	const uint64_t table_len = p_file_len - p_str_offset;
+	const uint64_t table_len = p_src.file_len - p_src.str_offset;
 	if (table_len > BA2_MAX_EXTRACT_BYTES) {
 		r_error = "BA2 string table exceeds size limit";
 		return ERR_FILE_CORRUPT;
 	}
 	std::vector<uint8_t> str_buf(static_cast<size_t>(table_len));
-	p_file->seek(p_str_offset);
-	if (p_file->get_buffer(str_buf.data(), table_len) != table_len) {
+	p_src.file->seek(p_src.str_offset);
+	if (p_src.file->get_buffer(str_buf.data(), table_len) != table_len) {
 		r_error = "BA2 truncated reading string table";
 		return ERR_FILE_CORRUPT;
 	}
@@ -317,7 +321,8 @@ Error index_ba2_gnrl_archive(
 	if (tbl_err != OK) {
 		return tbl_err;
 	}
-	return parse_ba2_string_table(f.ptr(), file_len, str_offset, p_audio_only, all_chunks, raw_entries, r_index, r_error);
+	const Ba2StringTableSource str_src{ f.ptr(), file_len, str_offset };
+	return parse_ba2_string_table(str_src, p_audio_only, all_chunks, raw_entries, r_index, r_error);
 }
 
 Error read_ba2_entry_from_file(

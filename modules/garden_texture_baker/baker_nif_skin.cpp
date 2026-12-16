@@ -91,58 +91,82 @@ void read_nif_node_worlds(
 	}
 }
 
-bool read_skin_rest_shape(
+struct DrawnShapeRef {
+	size_t shape_idx = 0;
+	size_t vcount = 0;
+	std::string name;
+};
+
+struct SkinBoneRead {
+	std::vector<std::string> names;
+	std::vector<NifXf> raw_binds;
+	std::vector<std::optional<NifXf>> b2g;
+	int first = -1;
+};
+
+void read_skin_bones(
 		const RadicleAbi &p_abi,
 		const radicle_nif *p_nif,
 		size_t p_shape_idx,
-		size_t p_vcount,
-		const std::string &p_name,
+		size_t p_bone_count,
+		const std::unordered_map<std::string, std::optional<NifXf>> &p_worlds,
+		SkinBoneRead &r_bones) {
+	r_bones.names.resize(p_bone_count);
+	r_bones.raw_binds.resize(p_bone_count);
+	r_bones.b2g.resize(p_bone_count);
+	for (size_t b = 0; b < p_bone_count; b++) {
+		uint8_t *bn = nullptr;
+		size_t bns = 0;
+		if (p_abi.fn_nif_shape_bone_name(p_nif, p_shape_idx, b, &bn, &bns) == RADICLE_STATUS_OK) {
+			r_bones.names[b] = take_bytes_string(p_abi, bn, bns);
+		}
+		float center[3] = {}, radius = 0.0f, rot[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, trans[3] = {}, scale = 1.0f;
+		p_abi.fn_nif_shape_bone_transform(p_nif, p_shape_idx, b, center, &radius, rot, trans, &scale);
+		r_bones.raw_binds[b] = NifXf::from_floats(rot, trans, scale);
+		auto it = p_worlds.find(r_bones.names[b]);
+		if (it != p_worlds.end() && it->second.has_value()) {
+			r_bones.b2g[b] = it->second;
+			if (r_bones.first < 0) {
+				r_bones.first = static_cast<int>(b);
+			}
+		}
+	}
+}
+
+bool read_skin_rest_shape(
+		const RadicleAbi &p_abi,
+		const radicle_nif *p_nif,
+		const DrawnShapeRef &p_shape,
 		const std::unordered_map<std::string, std::optional<NifXf>> &p_worlds,
 		const std::unordered_set<std::string> &p_duplicates,
 		SkinRestShapeData &r_out) {
+	const size_t shape_idx = p_shape.shape_idx;
+	const size_t vcount = p_shape.vcount;
 	size_t bone_count = 0;
-	if (p_abi.fn_nif_shape_bone_count(p_nif, p_shape_idx, &bone_count) != RADICLE_STATUS_OK || bone_count == 0) {
+	if (p_abi.fn_nif_shape_bone_count(p_nif, shape_idx, &bone_count) != RADICLE_STATUS_OK || bone_count == 0) {
 		return false;
 	}
 	float *w_ptr = nullptr;
 	size_t w_cnt = 0;
-	if (p_abi.fn_nif_shape_weights(p_nif, p_shape_idx, &w_ptr, &w_cnt) != RADICLE_STATUS_OK) {
+	if (p_abi.fn_nif_shape_weights(p_nif, shape_idx, &w_ptr, &w_cnt) != RADICLE_STATUS_OK) {
 		return false;
 	}
 	RadicleFloatsGuard w_guard(&p_abi, w_ptr);
 	uint8_t *bi_ptr = nullptr;
 	size_t bi_cnt = 0;
-	if (w_cnt != p_vcount * 4 || p_abi.fn_nif_shape_bone_indices(p_nif, p_shape_idx, &bi_ptr, &bi_cnt) != RADICLE_STATUS_OK) {
+	if (w_cnt != vcount * 4 || p_abi.fn_nif_shape_bone_indices(p_nif, shape_idx, &bi_ptr, &bi_cnt) != RADICLE_STATUS_OK) {
 		return false;
 	}
 	RadicleBytesGuard bi_guard(&p_abi, bi_ptr);
-	if (bi_cnt != p_vcount * 4) {
+	if (bi_cnt != vcount * 4) {
 		return false;
 	}
 
-	std::vector<std::string> bnames(bone_count);
-	std::vector<NifXf> raw_binds(bone_count);
-	std::vector<std::optional<NifXf>> b2g(bone_count);
-	int first = -1;
-	for (size_t b = 0; b < bone_count; b++) {
-		uint8_t *bn = nullptr;
-		size_t bns = 0;
-		if (p_abi.fn_nif_shape_bone_name(p_nif, p_shape_idx, b, &bn, &bns) == RADICLE_STATUS_OK) {
-			bnames[b] = take_bytes_string(p_abi, bn, bns);
-		}
-		float center[3] = {}, radius = 0.0f, rot[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, trans[3] = {}, scale = 1.0f;
-		p_abi.fn_nif_shape_bone_transform(p_nif, p_shape_idx, b, center, &radius, rot, trans, &scale);
-		raw_binds[b] = NifXf::from_floats(rot, trans, scale);
-		auto it = p_worlds.find(bnames[b]);
-		if (it != p_worlds.end() && it->second.has_value()) {
-			b2g[b] = it->second;
-			if (first < 0) {
-				first = static_cast<int>(b);
-			}
-		}
-	}
+	SkinBoneRead bones;
+	read_skin_bones(p_abi, p_nif, shape_idx, bone_count, p_worlds, bones);
+	const int first = bones.first;
 
-	r_out.name = p_name;
+	r_out.name = p_shape.name;
 	r_out.weights.assign(w_ptr, w_ptr + w_cnt);
 	r_out.indices.resize(bi_cnt);
 	for (size_t k = 0; k < bi_cnt; k++) {
@@ -151,18 +175,18 @@ bool read_skin_rest_shape(
 	const size_t reach = first < 0 ? bone_count : static_cast<size_t>(first) + 1;
 	bool ambig = false;
 	for (size_t b = 0; b < reach; b++) {
-		ambig |= (p_duplicates.find(bnames[b]) != p_duplicates.end());
+		ambig |= (p_duplicates.find(bones.names[b]) != p_duplicates.end());
 	}
-	r_out.bone_to_global = ambig ? std::vector<std::optional<NifXf>>(bone_count, std::nullopt) : std::move(b2g);
+	r_out.bone_to_global = ambig ? std::vector<std::optional<NifXf>>(bone_count, std::nullopt) : std::move(bones.b2g);
 	r_out.skin_to_bone.resize(bone_count);
 	if (ambig || first < 0) {
 		for (size_t b = 0; b < bone_count; b++) {
-			r_out.skin_to_bone[b] = raw_binds[b];
+			r_out.skin_to_bone[b] = bones.raw_binds[b];
 		}
 	} else {
-		const NifXf inv = r_out.bone_to_global[static_cast<size_t>(first)]->compose(raw_binds[static_cast<size_t>(first)]).inverse();
+		const NifXf inv = r_out.bone_to_global[static_cast<size_t>(first)]->compose(bones.raw_binds[static_cast<size_t>(first)]).inverse();
 		for (size_t b = 0; b < bone_count; b++) {
-			r_out.skin_to_bone[b] = raw_binds[b].compose(inv);
+			r_out.skin_to_bone[b] = bones.raw_binds[b].compose(inv);
 		}
 	}
 	return true;
@@ -216,12 +240,6 @@ void repack_posed_tangents(
 		r_tangents[v * 4 + 3] = sign;
 	}
 }
-
-struct DrawnShapeRef {
-	size_t shape_idx = 0;
-	size_t vcount = 0;
-	std::string name;
-};
 
 void collect_drawn_shapes(const RadicleAbi &p_abi, const radicle_nif *p_nif, size_t p_shape_count, std::vector<DrawnShapeRef> &r_drawn) {
 	for (size_t s = 0; s < p_shape_count; s++) {
@@ -286,7 +304,7 @@ void apply_skin_rest_pose_for_nif(
 		const char *pname = part.name != nullptr ? part.name : "";
 		SkinRestShapeData skin_data;
 		if (i >= drawn.size() || drawn[i].name != pname ||
-				!read_skin_rest_shape(p_abi, p_nif, drawn[i].shape_idx, drawn[i].vcount, drawn[i].name, worlds, duplicates, skin_data)) {
+				!read_skin_rest_shape(p_abi, p_nif, drawn[i], worlds, duplicates, skin_data)) {
 			r_summary.complete = false;
 			continue;
 		}

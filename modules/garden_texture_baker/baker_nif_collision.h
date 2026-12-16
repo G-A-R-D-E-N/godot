@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace GardenBaker {
@@ -154,6 +155,75 @@ inline bool read_placed_shape(
 	return false;
 }
 
+struct OwnedBody {
+	radicle_collision_plain_body body{};
+	Transform3D owner_xf;
+};
+
+inline void collect_owned_bodies(
+		const RadicleAbi &p_abi,
+		const radicle_collision_plain *p_plain,
+		size_t p_body_count,
+		std::vector<OwnedBody> &r_owned) {
+	r_owned.reserve(p_body_count);
+	for (size_t i = 0; i < p_body_count; i++) {
+		radicle_collision_plain_body b{};
+		int32_t owner_block = -1, target_node = -1;
+		float trans[3] = {}, rot[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, scale = 1.0f;
+		if (p_abi.fn_collision_plain_read_body(p_plain, i, &b) != RADICLE_STATUS_OK ||
+				p_abi.fn_collision_plain_body_owner(p_plain, i, &owner_block, &target_node, trans, rot, &scale) != RADICLE_STATUS_OK ||
+				owner_block < 0) {
+			continue;
+		}
+		r_owned.push_back({ b, Transform3D(collision_row_major_to_basis(rot), Vector3(trans[0], trans[1], trans[2])) });
+	}
+}
+
+inline bool is_harvest_pick(const std::vector<OwnedBody> &p_owned, const HavokLayerFilter &p_filter, NifPickRule p_pick_rule) {
+	bool any_nothing = false;
+	bool all_trig_or_nothing = true;
+	for (const OwnedBody &ob : p_owned) {
+		const bool trig = ob.body.trigger_type != 0;
+		const bool nothing = p_filter.is_nothing(ob.body.layer);
+		any_nothing |= (!trig && nothing);
+		all_trig_or_nothing &= (trig || nothing);
+	}
+	return (p_pick_rule == NIF_PICK_HARVESTABLE) && any_nothing && all_trig_or_nothing;
+}
+
+inline bool classify_owned_body(
+		const OwnedBody &p_ob,
+		const HavokLayerFilter &p_filter,
+		NifPickRule p_pick_rule,
+		bool p_harvest,
+		bool &r_is_pick) {
+	if (p_ob.body.trigger_type != 0 || (p_filter.is_nothing(p_ob.body.layer) && !p_harvest)) {
+		return false;
+	}
+	r_is_pick = p_harvest || p_filter.is_pick_only(p_ob.body.layer);
+	return !(r_is_pick && p_pick_rule == NIF_PICK_NONE);
+}
+
+inline void place_owned_body(
+		const RadicleAbi &p_abi,
+		const radicle_collision_plain *p_plain,
+		size_t p_shape_count,
+		const OwnedBody &p_ob,
+		bool p_is_pick,
+		CollisionBuildOutput &r_out) {
+	if (!p_is_pick && p_ob.body.dynamic != 0 && p_ob.body.has_mass != 0) {
+		r_out.dynamic = true;
+		r_out.mass = std::max(r_out.mass, p_ob.body.mass);
+	}
+	const size_t end_s = std::min(p_ob.body.first_shape + p_ob.body.shape_count, p_shape_count);
+	for (size_t s = p_ob.body.first_shape; s < end_s; s++) {
+		PlacedCollisionShape placed;
+		if (read_placed_shape(p_abi, p_plain, s, p_ob.owner_xf, placed)) {
+			(p_is_pick ? r_out.pick_shapes : r_out.solid_shapes).push_back(std::move(placed));
+		}
+	}
+}
+
 } // namespace nif_collision_detail
 
 inline bool extract_nif_collision(
@@ -179,52 +249,14 @@ inline bool extract_nif_collision(
 		return false;
 	}
 
-	struct OwnedBody {
-		radicle_collision_plain_body body{};
-		Transform3D owner_xf;
-	};
-	std::vector<OwnedBody> owned;
-	owned.reserve(body_count);
-	for (size_t i = 0; i < body_count; i++) {
-		radicle_collision_plain_body b{};
-		int32_t owner_block = -1, target_node = -1;
-		float trans[3] = {}, rot[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }, scale = 1.0f;
-		if (p_abi.fn_collision_plain_read_body(plain, i, &b) != RADICLE_STATUS_OK ||
-				p_abi.fn_collision_plain_body_owner(plain, i, &owner_block, &target_node, trans, rot, &scale) != RADICLE_STATUS_OK ||
-				owner_block < 0) {
-			continue;
-		}
-		owned.push_back({ b, Transform3D(collision_row_major_to_basis(rot), Vector3(trans[0], trans[1], trans[2])) });
-	}
+	std::vector<nif_collision_detail::OwnedBody> owned;
+	nif_collision_detail::collect_owned_bodies(p_abi, plain, body_count, owned);
+	const bool harvest = nif_collision_detail::is_harvest_pick(owned, p_filter, p_pick_rule);
 
-	bool any_nothing = false;
-	bool all_trig_or_nothing = true;
-	for (const OwnedBody &ob : owned) {
-		const bool trig = ob.body.trigger_type != 0;
-		const bool nothing = p_filter.is_nothing(ob.body.layer);
-		any_nothing |= (!trig && nothing);
-		all_trig_or_nothing &= (trig || nothing);
-	}
-	const bool harvest = (p_pick_rule == NIF_PICK_HARVESTABLE) && any_nothing && all_trig_or_nothing;
-
-	for (const OwnedBody &ob : owned) {
-		if (ob.body.trigger_type != 0 || (p_filter.is_nothing(ob.body.layer) && !harvest)) {
-			continue;
-		}
-		const bool is_pick = harvest || p_filter.is_pick_only(ob.body.layer);
-		if (is_pick && p_pick_rule == NIF_PICK_NONE) {
-			continue;
-		}
-		if (!is_pick && ob.body.dynamic != 0 && ob.body.has_mass != 0) {
-			r_out.dynamic = true;
-			r_out.mass = std::max(r_out.mass, ob.body.mass);
-		}
-		const size_t end_s = std::min(ob.body.first_shape + ob.body.shape_count, shape_count);
-		for (size_t s = ob.body.first_shape; s < end_s; s++) {
-			PlacedCollisionShape placed;
-			if (nif_collision_detail::read_placed_shape(p_abi, plain, s, ob.owner_xf, placed)) {
-				(is_pick ? r_out.pick_shapes : r_out.solid_shapes).push_back(std::move(placed));
-			}
+	for (const nif_collision_detail::OwnedBody &ob : owned) {
+		bool is_pick = false;
+		if (nif_collision_detail::classify_owned_body(ob, p_filter, p_pick_rule, harvest, is_pick)) {
+			nif_collision_detail::place_owned_body(p_abi, plain, shape_count, ob, is_pick, r_out);
 		}
 	}
 	return true;

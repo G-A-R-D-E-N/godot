@@ -191,31 +191,44 @@ inline int32_t count_used_off_bind(
 	return off;
 }
 
-inline bool pose_single_vertex(
+struct SkinDirPtrs {
+	float *normals = nullptr;
+	float *tangents = nullptr;
+	float *bitangents = nullptr;
+};
+
+inline const NifXf *bone_delta(const std::vector<std::optional<NifXf>> &p_deltas, int32_t p_b) {
+	if (p_b < 0 || static_cast<size_t>(p_b) >= p_deltas.size() || !p_deltas[static_cast<size_t>(p_b)].has_value()) {
+		return nullptr;
+	}
+	return &*p_deltas[static_cast<size_t>(p_b)];
+}
+
+inline bool vertex_weight_sum(
 		const SkinRestShapeData &p_skin,
 		const std::vector<std::optional<NifXf>> &p_deltas,
 		size_t p_v,
-		std::vector<float> &r_verts,
-		float *r_normals,
-		float *r_tangents,
-		float *r_bitangents,
-		SkinRestResult &r_res) {
-	double sum = 0.0;
+		double &r_sum) {
+	r_sum = 0.0;
 	bool affected = false;
 	for (size_t k = 0; k < 4; k++) {
 		const float w = p_skin.weights[p_v * 4 + k];
 		if (w <= 0.0f) {
 			continue;
 		}
-		sum += static_cast<double>(w);
-		const int32_t b = p_skin.indices[p_v * 4 + k];
-		if (b >= 0 && static_cast<size_t>(b) < p_deltas.size() && p_deltas[static_cast<size_t>(b)].has_value()) {
-			affected = true;
-		}
+		r_sum += static_cast<double>(w);
+		affected |= (bone_delta(p_deltas, p_skin.indices[p_v * 4 + k]) != nullptr);
 	}
-	if (!affected || sum <= 0.0) {
-		return false;
-	}
+	return affected;
+}
+
+inline bool blend_position(
+		const SkinRestShapeData &p_skin,
+		const std::vector<std::optional<NifXf>> &p_deltas,
+		size_t p_v,
+		double p_sum,
+		std::vector<float> &r_verts,
+		SkinRestResult &r_res) {
 	const double px = r_verts[p_v * 3 + 0], py = r_verts[p_v * 3 + 1], pz = r_verts[p_v * 3 + 2];
 	double nx = 0.0, ny = 0.0, nz = 0.0;
 	for (size_t k = 0; k < 4; k++) {
@@ -223,29 +236,43 @@ inline bool pose_single_vertex(
 		if (wf <= 0.0f) {
 			continue;
 		}
-		const double w = static_cast<double>(wf) / sum;
-		const int32_t b = p_skin.indices[p_v * 4 + k];
+		const double w = static_cast<double>(wf) / p_sum;
 		double tx = px, ty = py, tz = pz;
-		if (b >= 0 && static_cast<size_t>(b) < p_deltas.size() && p_deltas[static_cast<size_t>(b)].has_value()) {
-			p_deltas[static_cast<size_t>(b)]->apply(px, py, pz, tx, ty, tz);
+		const NifXf *delta = bone_delta(p_deltas, p_skin.indices[p_v * 4 + k]);
+		if (delta != nullptr) {
+			delta->apply(px, py, pz, tx, ty, tz);
 		}
 		nx += w * tx;
 		ny += w * ty;
 		nz += w * tz;
 	}
 	const double move = std::sqrt((nx - px) * (nx - px) + (ny - py) * (ny - py) + (nz - pz) * (nz - pz));
-	bool any_change = false;
 	if (move > SKIN_MOVE_TOL) {
 		r_verts[p_v * 3 + 0] = static_cast<float>(nx);
 		r_verts[p_v * 3 + 1] = static_cast<float>(ny);
 		r_verts[p_v * 3 + 2] = static_cast<float>(nz);
 		r_res.vertices_moved++;
 		r_res.largest_move = std::max(r_res.largest_move, move);
-		any_change = true;
+		return true;
 	}
-	any_change |= blend_direction(p_skin, p_deltas, p_v, sum, r_normals);
-	any_change |= blend_direction(p_skin, p_deltas, p_v, sum, r_tangents);
-	any_change |= blend_direction(p_skin, p_deltas, p_v, sum, r_bitangents);
+	return false;
+}
+
+inline bool pose_single_vertex(
+		const SkinRestShapeData &p_skin,
+		const std::vector<std::optional<NifXf>> &p_deltas,
+		size_t p_v,
+		std::vector<float> &r_verts,
+		const SkinDirPtrs &p_dirs,
+		SkinRestResult &r_res) {
+	double sum = 0.0;
+	if (!vertex_weight_sum(p_skin, p_deltas, p_v, sum) || sum <= 0.0) {
+		return false;
+	}
+	bool any_change = blend_position(p_skin, p_deltas, p_v, sum, r_verts, r_res);
+	any_change |= blend_direction(p_skin, p_deltas, p_v, sum, p_dirs.normals);
+	any_change |= blend_direction(p_skin, p_deltas, p_v, sum, p_dirs.tangents);
+	any_change |= blend_direction(p_skin, p_deltas, p_v, sum, p_dirs.bitangents);
 	return any_change;
 }
 
@@ -274,8 +301,9 @@ inline SkinRestResult pose_skin_rest_shape(
 	if (res.bones_off_bind == 0) {
 		return res;
 	}
+	const nif_skin_math::SkinDirPtrs dirs{ r_normals, r_tangents, r_bitangents };
 	for (size_t v = 0; v < vcount; v++) {
-		if (nif_skin_math::pose_single_vertex(p_skin, deltas, v, r_verts, r_normals, r_tangents, r_bitangents, res)) {
+		if (nif_skin_math::pose_single_vertex(p_skin, deltas, v, r_verts, dirs, res)) {
 			res.vertices_changed++;
 		}
 	}

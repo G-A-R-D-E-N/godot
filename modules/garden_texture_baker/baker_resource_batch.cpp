@@ -121,25 +121,32 @@ void resource_wave_worker_cb(void *p_ud, uint32_t p_idx) {
 	process_single_resource_item(*static_cast<const ResourceWaveContext *>(p_ud), p_idx);
 }
 
-Dictionary make_resource_result_dict(
-		bool p_ok,
-		int64_t p_total,
-		int64_t p_done,
-		int64_t p_failed,
-		uint64_t p_bytes,
-		const String &p_first_error,
-		const PackedStringArray &p_errors,
-		uint64_t p_start_ms) {
+struct ResourceBatchTally {
+	int64_t total = 0;
+	int64_t done = 0;
+	int64_t failed = 0;
+	uint64_t bytes = 0;
+	String first_error;
+	PackedStringArray errors;
+};
+
+Dictionary make_resource_result_dict(bool p_ok, const ResourceBatchTally &p_tally, uint64_t p_start_ms) {
 	Dictionary d;
 	d["ok"] = p_ok;
-	d["total"] = p_total;
-	d["done"] = p_done;
-	d["failed"] = p_failed;
-	d["bytes_written"] = static_cast<int64_t>(p_bytes);
-	d["first_error"] = p_first_error;
-	d["errors"] = p_errors;
+	d["total"] = p_tally.total;
+	d["done"] = p_tally.done;
+	d["failed"] = p_tally.failed;
+	d["bytes_written"] = static_cast<int64_t>(p_tally.bytes);
+	d["first_error"] = p_tally.first_error;
+	d["errors"] = p_tally.errors;
 	d["elapsed_ms"] = static_cast<int64_t>(now_ms_res() - p_start_ms);
 	return d;
+}
+
+Dictionary make_resource_error_dict(const String &p_error, uint64_t p_start_ms) {
+	ResourceBatchTally tally;
+	tally.first_error = p_error;
+	return make_resource_result_dict(false, tally, p_start_ms);
 }
 
 } // namespace
@@ -151,24 +158,23 @@ Dictionary execute_resources_batch(
 		int p_compression_mode,
 		int p_saver_flags) {
 	const uint64_t start_ms = now_ms_res();
-	PackedStringArray errors;
 	if (p_writer.is_null() || !p_writer->is_opened()) {
-		return make_resource_result_dict(false, 0, 0, 0, 0, "GpakWriter is null or not open", errors, start_ms);
+		return make_resource_error_dict("GpakWriter is null or not open", start_ms);
 	}
 	if (p_virtual_paths.size() != p_resources.size()) {
-		return make_resource_result_dict(false, 0, 0, 0, 0, "virtual_paths and resources size mismatch", errors, start_ms);
+		return make_resource_error_dict("virtual_paths and resources size mismatch", start_ms);
 	}
 	if (p_compression_mode != GpakWriter::COMPRESSION_RAW && p_compression_mode != GpakWriter::COMPRESSION_ZSTD) {
-		return make_resource_result_dict(false, 0, 0, 0, 0, "invalid compression_mode", errors, start_ms);
+		return make_resource_error_dict("invalid compression_mode", start_ms);
 	}
 	const uint32_t saver_flags = static_cast<uint32_t>(p_saver_flags);
 	if ((saver_flags & UNSUPPORTED_RES_SAVER_FLAGS) != 0U) {
-		return make_resource_result_dict(false, 0, 0, 0, 0, "unsupported ResourceSaver flags for gpak batch", errors, start_ms);
+		return make_resource_error_dict("unsupported ResourceSaver flags for gpak batch", start_ms);
 	}
 
 	const int total = p_virtual_paths.size();
 	if (total == 0) {
-		return make_resource_result_dict(true, 0, 0, 0, 0, String(), errors, start_ms);
+		return make_resource_result_dict(true, ResourceBatchTally(), start_ms);
 	}
 
 	const String mount_prefix = p_writer->get_mount_prefix();
@@ -178,6 +184,7 @@ Dictionary execute_resources_batch(
 	int64_t failed = 0;
 	uint64_t bytes_written = 0;
 	String first_error;
+	PackedStringArray errors;
 
 	for (int base = 0; base < total; base += RESOURCE_WAVE_SIZE) {
 		const int wave_len = std::min(RESOURCE_WAVE_SIZE, total - base);
@@ -226,7 +233,8 @@ Dictionary execute_resources_batch(
 		}
 	}
 
-	return make_resource_result_dict(failed == 0, total, done, failed, bytes_written, first_error, errors, start_ms);
+	const ResourceBatchTally tally{ total, done, failed, bytes_written, first_error, errors };
+	return make_resource_result_dict(failed == 0, tally, start_ms);
 }
 
 } // namespace GardenBaker

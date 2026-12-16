@@ -181,9 +181,18 @@ ThreadFftScratch &get_tls_scratch() {
 	return scratch;
 }
 
-void fft_radix4_stage(float *p_re, float *p_im, int p_n, int p_h1,
-		const float *p_tw1_re, const float *p_tw1_im,
-		const float *p_tw2_re, const float *p_tw2_im, bool p_inverse) {
+struct Radix4Twiddles {
+	const float *w1_re;
+	const float *w1_im;
+	const float *w2_re;
+	const float *w2_im;
+};
+
+inline void fft_radix4_stage(float *p_re, float *p_im, int p_n, int p_h1, const Radix4Twiddles &p_tw, bool p_inverse) {
+	const float *tw1_re = p_tw.w1_re;
+	const float *tw1_im = p_tw.w1_im;
+	const float *tw2_re = p_tw.w2_re;
+	const float *tw2_im = p_tw.w2_im;
 	const int h2 = p_h1 << 1;
 	const int h3 = h2 + p_h1;
 	const int len4 = p_h1 << 2;
@@ -193,10 +202,10 @@ void fft_radix4_stage(float *p_re, float *p_im, int p_n, int p_h1,
 		float *r0 = p_re + i;
 		float *i0 = p_im + i;
 		for (int j = 0; j < p_h1; j += 4) {
-			const __m128 w1r = _mm_loadu_ps(p_tw1_re + j);
-			const __m128 w1i = _mm_loadu_ps(p_tw1_im + j);
-			const __m128 w2r = _mm_loadu_ps(p_tw2_re + j);
-			const __m128 w2i = _mm_loadu_ps(p_tw2_im + j);
+			const __m128 w1r = _mm_loadu_ps(tw1_re + j);
+			const __m128 w1i = _mm_loadu_ps(tw1_im + j);
+			const __m128 w2r = _mm_loadu_ps(tw2_re + j);
+			const __m128 w2i = _mm_loadu_ps(tw2_im + j);
 
 			const __m128 x0r = _mm_loadu_ps(r0 + j);
 			const __m128 x0i = _mm_loadu_ps(i0 + j);
@@ -243,10 +252,10 @@ void fft_radix4_stage(float *p_re, float *p_im, int p_n, int p_h1,
 	const float s = p_inverse ? 1.0f : -1.0f;
 	for (int i = 0; i < p_n; i += len4) {
 		for (int j = 0; j < p_h1; j++) {
-			const float w1r = p_tw1_re[j];
-			const float w1i = p_tw1_im[j];
-			const float w2r = p_tw2_re[j];
-			const float w2i = p_tw2_im[j];
+			const float w1r = tw1_re[j];
+			const float w1i = tw1_im[j];
+			const float w2r = tw2_re[j];
+			const float w2i = tw2_im[j];
 
 			const float x0r = p_re[i + j];
 			const float x0i = p_im[i + j];
@@ -391,7 +400,8 @@ void fft_1d_row_f32(const float *p_in_re, const float *p_in_im, float *r_out_re,
 	const float *tw_im_all = p_inverse ? p_plan.tw_im_inv.data() : p_plan.tw_im_fwd.data();
 	int half = 4;
 	while ((half << 2) <= n) {
-		fft_radix4_stage(lr, li, n, half, tw_re_all + half, tw_im_all + half, tw_re_all + (half << 1), tw_im_all + (half << 1), p_inverse);
+		const Radix4Twiddles tw{ tw_re_all + half, tw_im_all + half, tw_re_all + (half << 1), tw_im_all + (half << 1) };
+		fft_radix4_stage(lr, li, n, half, tw, p_inverse);
 		half <<= 2;
 	}
 	if (half < n) {
@@ -732,12 +742,17 @@ inline int quant_bin_f32(float p_val, float p_min_v, float p_inv_span) {
 	return b < 0 ? 0 : (b >= kQuantHistBins ? (kQuantHistBins - 1) : b);
 }
 
-void find_exact_quantiles_f32(const float *p_vals, int p_n, float p_min_v, float p_max_v, float p_clip_tail,
-		ThreadFftScratch &r_s, double &r_low, double &r_high) {
+struct QuantileRange {
+	double low = 0.0;
+	double high = 0.0;
+};
+
+QuantileRange find_exact_quantiles_f32(const float *p_vals, int p_n, float p_min_v, float p_max_v, float p_clip_tail, ThreadFftScratch &r_s) {
+	QuantileRange range;
 	if (p_n <= 0 || p_max_v <= p_min_v || !(p_clip_tail > 0.0f && p_clip_tail < 0.5f)) {
-		r_low = static_cast<double>(p_min_v);
-		r_high = static_cast<double>(p_max_v);
-		return;
+		range.low = static_cast<double>(p_min_v);
+		range.high = static_cast<double>(p_max_v);
+		return range;
 	}
 
 	const int lo_idx = std::max(0, std::min(p_n - 1, static_cast<int>(std::floor(static_cast<double>(p_clip_tail) * (p_n - 1)))));
@@ -788,17 +803,18 @@ void find_exact_quantiles_f32(const float *p_vals, int p_n, float p_min_v, float
 
 	const int local_lo = lo_idx - before_lo;
 	std::nth_element(r_s.bucket_lo.begin(), r_s.bucket_lo.begin() + local_lo, r_s.bucket_lo.end());
-	r_low = static_cast<double>(r_s.bucket_lo[static_cast<size_t>(local_lo)]);
+	range.low = static_cast<double>(r_s.bucket_lo[static_cast<size_t>(local_lo)]);
 
 	if (b_hi == b_lo) {
 		const int local_hi = hi_idx - before_lo;
 		std::nth_element(r_s.bucket_lo.begin() + local_lo, r_s.bucket_lo.begin() + local_hi, r_s.bucket_lo.end());
-		r_high = static_cast<double>(r_s.bucket_lo[static_cast<size_t>(local_hi)]);
+		range.high = static_cast<double>(r_s.bucket_lo[static_cast<size_t>(local_hi)]);
 	} else {
 		const int local_hi = hi_idx - before_hi;
 		std::nth_element(r_s.bucket_hi.begin(), r_s.bucket_hi.begin() + local_hi, r_s.bucket_hi.end());
-		r_high = static_cast<double>(r_s.bucket_hi[static_cast<size_t>(local_hi)]);
+		range.high = static_cast<double>(r_s.bucket_hi[static_cast<size_t>(local_hi)]);
 	}
+	return range;
 }
 
 } // namespace
@@ -844,9 +860,9 @@ void finalize_raw_heights_cpu(const float *p_raw_heights, int p_w, int p_h, floa
 	}
 
 	ThreadFftScratch &s = get_tls_scratch();
-	double low = 0.0;
-	double high = 0.0;
-	find_exact_quantiles_f32(raw_ptr, n, min_v, max_v, p_clip_tail, s, low, high);
+	const QuantileRange range = find_exact_quantiles_f32(raw_ptr, n, min_v, max_v, p_clip_tail, s);
+	const double low = range.low;
+	const double high = range.high;
 
 	const double scale = high - low;
 	r_out.scale = static_cast<float>(scale);

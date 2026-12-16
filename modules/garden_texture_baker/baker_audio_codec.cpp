@@ -278,11 +278,7 @@ void encode_brotli_uncompressed(AudioByteSpan p_input, std::vector<uint8_t> &r_o
 }
 
 bool write_gfuz_container(
-		GfuzCodec p_codec,
-		uint8_t p_channels,
-		int32_t p_sample_rate,
-		int32_t p_frame_count,
-		int32_t p_block_frames,
+		const GfuzContainerInfo &p_info,
 		AudioByteSpan p_encoded_audio,
 		AudioByteSpan p_encoded_lip,
 		std::vector<uint8_t> &r_out) {
@@ -298,11 +294,11 @@ bool write_gfuz_container(
 	b[2] = 'U';
 	b[3] = 'Z';
 	write_u16_le(b + 4U, GFUZ_FORMAT_VERSION);
-	b[6] = static_cast<uint8_t>(p_codec);
-	b[7] = p_channels;
-	write_u32_le(b + 8U, static_cast<uint32_t>(p_sample_rate));
-	write_u32_le(b + 12U, static_cast<uint32_t>(p_frame_count));
-	write_u32_le(b + 16U, static_cast<uint32_t>(p_block_frames));
+	b[6] = static_cast<uint8_t>(p_info.codec);
+	b[7] = p_info.channels;
+	write_u32_le(b + 8U, static_cast<uint32_t>(p_info.sample_rate));
+	write_u32_le(b + 12U, static_cast<uint32_t>(p_info.frame_count));
+	write_u32_le(b + 16U, static_cast<uint32_t>(p_info.block_frames));
 	write_u32_le(b + 20U, static_cast<uint32_t>(p_encoded_audio.size));
 	write_u32_le(b + 24U, static_cast<uint32_t>(p_encoded_lip.size));
 	write_u32_le(b + 28U, crc);
@@ -369,7 +365,8 @@ AudioEncodeResult encode_audio_entry_to_gfuz(
 				encode_brotli_uncompressed(lip, enc_lip);
 			}
 			const AudioByteSpan lip_span{ enc_lip.empty() ? nullptr : enc_lip.data(), enc_lip.size() };
-			if (!write_gfuz_container(GFUZ_CODEC_NATIVE_XWM, static_cast<uint8_t>(ch), sr, 0, 1, xwm, lip_span, res.gfuz_bytes)) {
+			const GfuzContainerInfo info{ GFUZ_CODEC_NATIVE_XWM, static_cast<uint8_t>(ch), sr, 0, 1 };
+			if (!write_gfuz_container(info, xwm, lip_span, res.gfuz_bytes)) {
 				res.error = "GFUZ native XWM payload exceeds 2 GiB";
 				return res;
 			}

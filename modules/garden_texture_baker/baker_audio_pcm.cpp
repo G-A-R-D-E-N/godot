@@ -138,6 +138,54 @@ void convert_wav_samples_to_pcm16(const uint8_t *p_src, size_t p_sample_count, u
 	}
 }
 
+struct WavFmtInfo {
+	uint16_t format = 0;
+	uint16_t channels = 0;
+	uint16_t bits = 0;
+	uint32_t rate = 0;
+	bool present = false;
+};
+
+void read_wav_fmt_chunk(const uint8_t *p_body, uint32_t p_csz, size_t p_avail, WavFmtInfo &r_fmt) {
+	r_fmt.format = read_u16_le(p_body + 0U);
+	r_fmt.channels = read_u16_le(p_body + 2U);
+	r_fmt.rate = read_u32_le(p_body + 4U);
+	r_fmt.bits = read_u16_le(p_body + 14U);
+	if (r_fmt.format == 0xFFFEU && p_csz >= 26U && 26U <= p_avail) {
+		r_fmt.format = read_u16_le(p_body + 24U);
+	}
+	r_fmt.present = true;
+}
+
+void decode_wav_data_chunk(const WavFmtInfo &p_fmt, const uint8_t *p_body, uint32_t p_csz, size_t p_avail, DecodedWavPcm16 &r_out) {
+	if (!p_fmt.present || p_csz > p_avail) {
+		r_out.error = "malformed WAV data chunk";
+		return;
+	}
+	const uint16_t bits = p_fmt.bits;
+	if (p_fmt.format != 1U || (bits != 8U && bits != 16U && bits != 24U && bits != 32U)) {
+		r_out.status = AUDIO_ENCODE_FALLBACK;
+		r_out.error = "non-PCM WAV format";
+		return;
+	}
+	const uint16_t channels = p_fmt.channels;
+	const uint32_t rate = p_fmt.rate;
+	if (channels < 1U || channels > 2U || rate == 0U || rate > static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
+		r_out.error = "unsupported WAV channel count or sample rate";
+		return;
+	}
+	const size_t frame_bytes = static_cast<size_t>(bits / 8U) * channels;
+	const size_t frames = p_csz / frame_bytes;
+	if (frames == 0U) {
+		r_out.error = "empty WAV PCM data";
+		return;
+	}
+	r_out.sample_rate = static_cast<int32_t>(rate);
+	r_out.channels = static_cast<int32_t>(channels);
+	convert_wav_samples_to_pcm16(p_body, frames * channels, bits, r_out.pcm16);
+	r_out.status = AUDIO_ENCODE_OK;
+}
+
 DecodedWavPcm16 decode_pcm_wav(AudioByteSpan p_raw) {
 	DecodedWavPcm16 out;
 	if (p_raw.size < 12U || p_raw.data == nullptr || !tag_eq(p_raw.data, "RIFF") || !tag_eq(p_raw.data + 8U, "WAVE")) {
@@ -145,53 +193,20 @@ DecodedWavPcm16 decode_pcm_wav(AudioByteSpan p_raw) {
 		out.error = "not a RIFF/WAVE container";
 		return out;
 	}
-	uint16_t format = 0;
-	uint16_t channels = 0;
-	uint16_t bits = 0;
-	uint32_t rate = 0;
-	bool have_fmt = false;
-
+	WavFmtInfo fmt;
 	size_t pos = 12U;
 	while (pos + 8U <= p_raw.size) {
 		const uint32_t csz = read_u32_le(p_raw.data + pos + 4U);
 		const size_t body = pos + 8U;
-		if (tag_eq(p_raw.data + pos, "fmt ") && csz >= 16U && csz <= p_raw.size - body) {
-			format = read_u16_le(p_raw.data + body + 0U);
-			channels = read_u16_le(p_raw.data + body + 2U);
-			rate = read_u32_le(p_raw.data + body + 4U);
-			bits = read_u16_le(p_raw.data + body + 14U);
-			if (format == 0xFFFEU && csz >= 26U && 26U <= p_raw.size - body) {
-				format = read_u16_le(p_raw.data + body + 24U);
-			}
-			have_fmt = true;
+		const size_t avail = p_raw.size - body;
+		if (tag_eq(p_raw.data + pos, "fmt ") && csz >= 16U && csz <= avail) {
+			read_wav_fmt_chunk(p_raw.data + body, csz, avail, fmt);
 		} else if (tag_eq(p_raw.data + pos, "data")) {
-			if (!have_fmt || csz > p_raw.size - body) {
-				out.error = "malformed WAV data chunk";
-				return out;
-			}
-			if (format != 1U || (bits != 8U && bits != 16U && bits != 24U && bits != 32U)) {
-				out.status = AUDIO_ENCODE_FALLBACK;
-				out.error = "non-PCM WAV format";
-				return out;
-			}
-			if (channels < 1U || channels > 2U || rate == 0U || rate > static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
-				out.error = "unsupported WAV channel count or sample rate";
-				return out;
-			}
-			const size_t frame_bytes = static_cast<size_t>(bits / 8U) * channels;
-			const size_t frames = csz / frame_bytes;
-			if (frames == 0U) {
-				out.error = "empty WAV PCM data";
-				return out;
-			}
-			out.sample_rate = static_cast<int32_t>(rate);
-			out.channels = static_cast<int32_t>(channels);
-			convert_wav_samples_to_pcm16(p_raw.data + body, frames * channels, bits, out.pcm16);
-			out.status = AUDIO_ENCODE_OK;
+			decode_wav_data_chunk(fmt, p_raw.data + body, csz, avail, out);
 			return out;
 		}
 		const size_t step = static_cast<size_t>(csz) + static_cast<size_t>(csz & 1U);
-		if (step > p_raw.size - body) {
+		if (step > avail) {
 			break;
 		}
 		pos = body + step;
@@ -288,7 +303,8 @@ AudioEncodeResult encode_pcm_wav_to_gfuz(AudioByteSpan p_raw_bytes, AudioByteSpa
 	}
 	const AudioByteSpan audio_span{ enc_audio.data(), enc_audio.size() };
 	const AudioByteSpan lip_span{ enc_lip.empty() ? nullptr : enc_lip.data(), enc_lip.size() };
-	if (!write_gfuz_container(pcm_codec, static_cast<uint8_t>(wav.channels), wav.sample_rate, frame_count, GFUZ_DEFAULT_ADPCM_BLOCK_FRAMES, audio_span, lip_span, res.gfuz_bytes)) {
+	const GfuzContainerInfo info{ pcm_codec, static_cast<uint8_t>(wav.channels), wav.sample_rate, frame_count, GFUZ_DEFAULT_ADPCM_BLOCK_FRAMES };
+	if (!write_gfuz_container(info, audio_span, lip_span, res.gfuz_bytes)) {
 		res.error = "GFUZ PCM payload exceeds 2 GiB";
 		return res;
 	}

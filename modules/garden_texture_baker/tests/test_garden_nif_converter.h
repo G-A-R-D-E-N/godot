@@ -38,6 +38,7 @@
 #include "modules/garden_texture_baker/baker_nif_math.h"
 #include "modules/garden_texture_baker/baker_nif_skin.h"
 #include "modules/garden_texture_baker/baker_nif_skycover.h"
+#include "modules/garden_texture_baker/garden_texture_baker.h"
 
 #include <cmath>
 #include <vector>
@@ -233,7 +234,8 @@ TEST_CASE("[GardenTextureBaker] NIF batch gracefully falls back when radicle lib
 	specs.push_back(s0);
 	specs.push_back(42);
 
-	const Array res = GardenBaker::execute_nif_batch_to_gpak("C:/nonexistent/missing_radicle_lib.dll", specs);
+	GardenTextureBaker baker;
+	const Array res = baker.bake_nif_batch_to_gpak("C:/nonexistent/missing_radicle_lib.dll", specs);
 	REQUIRE(res.size() == 2);
 	const Dictionary r0 = res[0];
 	CHECK_FALSE(bool(r0["ok"]));

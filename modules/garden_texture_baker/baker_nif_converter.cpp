@@ -61,23 +61,78 @@ const NifPartSpec *find_part_spec(const std::vector<NifPartSpec> &p_specs, int32
 	return nullptr;
 }
 
+struct PartBounds {
+	Vector3 bmin;
+	Vector3 bmax;
+	bool have_bbox = false;
+	bool finite = true;
+};
+
+bool is_part_drawable(const radicle_mesh_part &p_raw, const NifPartSpec &p_spec) {
+	return !p_spec.hidden && !is_editor_marker_name(p_raw.name) && p_raw.vertex_count != 0 && p_raw.index_count != 0 &&
+			p_raw.positions != nullptr && p_raw.indices != nullptr;
+}
+
+const float *posed_or_raw(const PosedPartBuffers &p_posed, const std::vector<float> &p_buf, const float *p_raw) {
+	return (p_posed.posed && !p_buf.empty()) ? p_buf.data() : p_raw;
+}
+
+void copy_part_positions(const float *p_pos, int64_t p_vc, PackedVector3Array &r_verts, PartBounds &r_bounds) {
+	r_verts.resize(p_vc);
+	Vector3 *vp = r_verts.ptrw();
+	for (int64_t i = 0; i < p_vc; i++) {
+		const float x = p_pos[i * 3 + 0], y = p_pos[i * 3 + 1], z = p_pos[i * 3 + 2];
+		r_bounds.finite &= (std::isfinite(x) && std::isfinite(y) && std::isfinite(z));
+		const Vector3 v(x, y, z);
+		vp[i] = v;
+		r_bounds.bmin = r_bounds.have_bbox ? r_bounds.bmin.min(v) : v;
+		r_bounds.bmax = r_bounds.have_bbox ? r_bounds.bmax.max(v) : v;
+		r_bounds.have_bbox = true;
+	}
+}
+
+void fill_part_normals(const float *p_nrm, int64_t p_vc, PreparedPart &r_out) {
+	if (p_nrm == nullptr) {
+		compute_vertex_normals(r_out.verts, r_out.tris, r_out.normals);
+		return;
+	}
+	r_out.normals.resize(p_vc);
+	Vector3 *np = r_out.normals.ptrw();
+	for (int64_t i = 0; i < p_vc; i++) {
+		np[i] = Vector3(p_nrm[i * 3 + 0], p_nrm[i * 3 + 1], p_nrm[i * 3 + 2]).normalized();
+	}
+}
+
+void fill_part_uvs_colors(const radicle_mesh_part &p_raw, int64_t p_vc, PreparedPart &r_out) {
+	if (p_raw.uv0 != nullptr) {
+		r_out.uvs.resize(p_vc);
+		Vector2 *uvp = r_out.uvs.ptrw();
+		for (int64_t i = 0; i < p_vc; i++) {
+			uvp[i] = Vector2(p_raw.uv0[i * 2 + 0], p_raw.uv0[i * 2 + 1]);
+		}
+	}
+	if (p_raw.colors != nullptr) {
+		r_out.colors.resize(p_vc);
+		Color *cp = r_out.colors.ptrw();
+		for (int64_t i = 0; i < p_vc; i++) {
+			cp[i] = Color(p_raw.colors[i * 4 + 0], p_raw.colors[i * 4 + 1], p_raw.colors[i * 4 + 2], p_raw.colors[i * 4 + 3]);
+		}
+	}
+}
+
 bool prepare_single_part(
 		const radicle_mesh_part &p_raw,
 		const PosedPartBuffers &p_posed,
 		const NifPartSpec &p_spec,
 		int32_t p_idx,
 		PreparedPart &r_out,
-		Vector3 &r_bmin,
-		Vector3 &r_bmax,
-		bool &r_have_bbox,
-		bool &r_finite) {
-	if (p_spec.hidden || is_editor_marker_name(p_raw.name) || p_raw.vertex_count == 0 || p_raw.index_count == 0 ||
-			p_raw.positions == nullptr || p_raw.indices == nullptr) {
+		PartBounds &r_bounds) {
+	if (!is_part_drawable(p_raw, p_spec)) {
 		return false;
 	}
-	const float *pos = (p_posed.posed && !p_posed.positions.empty()) ? p_posed.positions.data() : p_raw.positions;
-	const float *nrm = (p_posed.posed && !p_posed.normals.empty()) ? p_posed.normals.data() : p_raw.normals;
-	const float *tng = (p_posed.posed && !p_posed.tangents.empty()) ? p_posed.tangents.data() : p_raw.tangents;
+	const float *pos = posed_or_raw(p_posed, p_posed.positions, p_raw.positions);
+	const float *nrm = posed_or_raw(p_posed, p_posed.normals, p_raw.normals);
+	const float *tng = posed_or_raw(p_posed, p_posed.tangents, p_raw.tangents);
 
 	r_out.part_index = p_idx;
 	r_out.spec = p_spec;
@@ -85,43 +140,10 @@ bool prepare_single_part(
 	flip_winding_nif_to_godot(p_raw.indices, p_raw.index_count, r_out.tris);
 
 	const int64_t vc = static_cast<int64_t>(p_raw.vertex_count);
-	r_out.verts.resize(vc);
-	Vector3 *vp = r_out.verts.ptrw();
-	for (int64_t i = 0; i < vc; i++) {
-		const float x = pos[i * 3 + 0], y = pos[i * 3 + 1], z = pos[i * 3 + 2];
-		r_finite &= (std::isfinite(x) && std::isfinite(y) && std::isfinite(z));
-		const Vector3 v(x, y, z);
-		vp[i] = v;
-		r_bmin = r_have_bbox ? r_bmin.min(v) : v;
-		r_bmax = r_have_bbox ? r_bmax.max(v) : v;
-		r_have_bbox = true;
-	}
-
-	if (nrm != nullptr) {
-		r_out.normals.resize(vc);
-		Vector3 *np = r_out.normals.ptrw();
-		for (int64_t i = 0; i < vc; i++) {
-			np[i] = Vector3(nrm[i * 3 + 0], nrm[i * 3 + 1], nrm[i * 3 + 2]).normalized();
-		}
-	} else {
-		compute_vertex_normals(r_out.verts, r_out.tris, r_out.normals);
-	}
+	copy_part_positions(pos, vc, r_out.verts, r_bounds);
+	fill_part_normals(nrm, vc, r_out);
 	build_plain_tangents(nrm, tng, r_out.normals, r_out.tangents);
-
-	if (p_raw.uv0 != nullptr) {
-		r_out.uvs.resize(vc);
-		Vector2 *uvp = r_out.uvs.ptrw();
-		for (int64_t i = 0; i < vc; i++) {
-			uvp[i] = Vector2(p_raw.uv0[i * 2 + 0], p_raw.uv0[i * 2 + 1]);
-		}
-	}
-	if (p_raw.colors != nullptr) {
-		r_out.colors.resize(vc);
-		Color *cp = r_out.colors.ptrw();
-		for (int64_t i = 0; i < vc; i++) {
-			cp[i] = Color(p_raw.colors[i * 4 + 0], p_raw.colors[i * 4 + 1], p_raw.colors[i * 4 + 2], p_raw.colors[i * 4 + 3]);
-		}
-	}
+	fill_part_uvs_colors(p_raw, vc, r_out);
 	return true;
 }
 
@@ -195,9 +217,7 @@ bool extract_nif_parts_and_collision(
 		NifBatchJob &r_job,
 		std::vector<PreparedPart> &r_kept,
 		CollisionBuildOutput &r_col,
-		Vector3 &r_bmin,
-		Vector3 &r_bmax,
-		bool &r_finite) {
+		PartBounds &r_bounds) {
 	radicle_mesh_options mopts{ r_job.units_per_metre, 0 };
 	radicle_mesh *raw_mesh = nullptr;
 	const RadicleStatus mesh_st = p_abi.fn_nif_mesh_read(p_nif, &mopts, &raw_mesh);
@@ -225,13 +245,12 @@ bool extract_nif_parts_and_collision(
 	r_job.stats.collision_undecodable_systems = r_col.undecodable_systems;
 
 	r_kept.reserve(raw_mesh->part_count);
-	bool have_bbox = false;
 	for (size_t i = 0; i < raw_mesh->part_count; i++) {
 		const NifPartSpec *ps = find_part_spec(r_job.parts, static_cast<int32_t>(i));
 		NifPartSpec def_ps;
 		def_ps.part_index = static_cast<int32_t>(i);
 		PreparedPart pp;
-		if (prepare_single_part(raw_mesh->parts[i], posed[i], ps != nullptr ? *ps : def_ps, static_cast<int32_t>(i), pp, r_bmin, r_bmax, have_bbox, r_finite)) {
+		if (prepare_single_part(raw_mesh->parts[i], posed[i], ps != nullptr ? *ps : def_ps, static_cast<int32_t>(i), pp, r_bounds)) {
 			r_job.stats.vertex_count += static_cast<int32_t>(pp.verts.size());
 			r_kept.push_back(std::move(pp));
 		}
@@ -272,14 +291,13 @@ void process_single_nif_job(const RadicleAbi &p_abi, NifBatchJob &r_job, GpakWri
 
 	std::vector<PreparedPart> kept;
 	CollisionBuildOutput col;
-	Vector3 bmin, bmax;
-	bool finite = true;
-	if (!extract_nif_parts_and_collision(p_abi, raw_nif, r_job, kept, col, bmin, bmax, finite)) {
+	PartBounds bounds;
+	if (!extract_nif_parts_and_collision(p_abi, raw_nif, r_job, kept, col, bounds)) {
 		return;
 	}
 
-	if (r_job.bake_vertex_occlusion && finite && !kept.empty()) {
-		r_job.stats.occlusion_vertices = run_vertex_occlusion_inline(kept, bmin, bmax);
+	if (r_job.bake_vertex_occlusion && bounds.finite && !kept.empty()) {
+		r_job.stats.occlusion_vertices = run_vertex_occlusion_inline(kept, bounds.bmin, bounds.bmax);
 	}
 	std::vector<uint8_t> sky_flags;
 	if (r_job.detect_sky_cover && !kept.empty()) {
