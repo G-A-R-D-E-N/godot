@@ -31,9 +31,12 @@
 #pragma once
 
 #include "core/variant/array.h"
+#include "core/variant/variant.h"
 
 namespace GardenBaker {
 
 Array composite_tint_layers_batch(const Array &p_specs);
+// p_luts is three 256 entry tables (r, g, b); empty result means invalid input.
+PackedByteArray apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts);
 
 } // namespace GardenBaker

@@ -110,4 +110,19 @@ TEST_CASE("[GardenTextureBaker] Skin tint layer samples a smaller mask for every
 	}
 }
 
+TEST_CASE("[GardenTextureBaker] Skin tint LUTs map each colour channel and keep alpha") {
+	PackedByteArray luts;
+	luts.resize(768);
+	for (int i = 0; i < 768; i++) {
+		luts.write[i] = static_cast<uint8_t>(i % 256 + i / 256 + 1);
+	}
+	const PackedByteArray result = GardenBaker::apply_rgb_luts(bytes({ 10, 20, 30, 40 }), luts);
+	REQUIRE(result.size() == 4);
+	CHECK(result[0] == 11);
+	CHECK(result[1] == 22);
+	CHECK(result[2] == 33);
+	CHECK(result[3] == 40);
+	CHECK(GardenBaker::apply_rgb_luts(bytes({ 10, 20, 30, 40 }), bytes({ 0 })).is_empty());
+}
+
 } // namespace TestGardenSkinTint

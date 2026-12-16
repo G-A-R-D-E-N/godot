@@ -154,4 +154,19 @@ Array composite_tint_layers_batch(const Array &p_specs) {
 	return out;
 }
 
+PackedByteArray apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts) {
+	if (p_luts.size() != 768 || p_pixels.size() % 4 != 0) {
+		return PackedByteArray();
+	}
+	PackedByteArray out = p_pixels;
+	const uint8_t *luts = p_luts.ptr();
+	uint8_t *px = out.ptrw();
+	for (int64_t i = 0; i < out.size(); i += 4) {
+		px[i] = luts[px[i]];
+		px[i + 1] = luts[256 + px[i + 1]];
+		px[i + 2] = luts[512 + px[i + 2]];
+	}
+	return out;
+}
+
 } // namespace GardenBaker
