@@ -74,6 +74,8 @@ public:
 	Hit shaded(Vec o, Vec d, const Hit &hit);
 	void layers(Vec o, Vec d, double to, Layers &out) const;
 	Shade shade(const Hit &hit, Vec ray_direction) const;
+	bool passes(int tri, double u, double v) const;
+	void overlay(const Hit &hit, Vec &out_colour, double &out_alpha) const;
 
 private:
 	enum class Pick {
@@ -87,8 +89,6 @@ private:
 	double colour(int tri, double u, double v, int c) const;
 	Vec attribute(const float *base, int stride, int tri, double u, double v) const;
 	bool accepts(int tri, Vec o, Vec d, Pick pick) const;
-	bool passes(int tri, double u, double v) const;
-	void overlay(const Hit &hit, Vec &out_colour, double &out_alpha) const;
 	Vec albedo_at(int tri, double u, double v) const;
 	Vec bent_normal(const Hit &hit, Vec ray_direction) const;
 	void gloss(const Hit &hit, double &smooth, double &spec) const;

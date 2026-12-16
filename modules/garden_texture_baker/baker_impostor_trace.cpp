@@ -46,7 +46,6 @@ namespace {
 using GardenScenery::Hit;
 using GardenScenery::ProxyMaterial;
 using GardenScenery::ProxySource;
-using GardenScenery::ProxyTexture;
 using GardenScenery::Ray;
 using GardenScenery::Vec;
 
@@ -71,7 +70,7 @@ struct Cast {
 	int owner{ -1 };
 };
 
-// The proxy surface has no card owner filter, so the three picks are traced here and only shading is shared.
+// The proxy surface has no card owner filter, so the three picks are traced here; alpha test, overlay and shading come from Surface.
 class Tracer {
 public:
 	Tracer(const ProxySource &p_source, const ImpostorJob &p_job) :
@@ -90,18 +89,6 @@ public:
 
 private:
 	const ProxyMaterial &material(int tri) const { return s.material_table[s.materials[tri]]; }
-
-	void uv(int tri, double u, double v, double &tu, double &tv) const {
-		const float *a = s.uvs + static_cast<std::size_t>(tri) * 6;
-		const double w = 1 - u - v;
-		tu = w * a[0] + u * a[2] + v * a[4];
-		tv = w * a[1] + u * a[3] + v * a[5];
-	}
-
-	double vertex_alpha(int tri, double u, double v) const {
-		const float *a = s.colours + static_cast<std::size_t>(tri) * 12 + 3;
-		return (1 - u - v) * a[0] + u * a[4] + v * a[8];
-	}
 
 	int owner_of(Vec p) const {
 		int best = -1;
@@ -130,13 +117,8 @@ private:
 		if (!GardenScenery::intersect_triangle(s.triangles + static_cast<std::size_t>(tri) * 9, ray.origin, ray.direction, u, v)) {
 			return false;
 		}
-		if (has(m, GardenScenery::MATERIAL_ALPHA_TEST_BIT)) {
-			double tu = 0, tv = 0;
-			uv(tri, u, v, tu, tv);
-			const double a = m.albedo.rgba != nullptr ? sample_wrapped(m.albedo, tu, tv, 3, nullptr) : 1.0;
-			if (!(a * vertex_alpha(tri, u, v) >= m.alpha_threshold)) {
-				return false;
-			}
+		if (!surface.passes(tri, u, v)) {
+			return false;
 		}
 		return ray.owner < 0 || job.plane_count == 0 || owner_of(surface.point(tri, u, v)) == ray.owner;
 	}
@@ -146,8 +128,6 @@ private:
 		return GardenScenery::trace(s.surface, Ray{ ray.origin, ray.direction, from, to, 0 }, accept, hit);
 	}
 
-	Vec diffuse(const ProxyMaterial &m, Vec albedo, double specular) const;
-	void overlay(const Hit &hit, Vec &r_colour, double &r_alpha) const;
 	void layers(const Cast &ray, double to, Vec &r_over, double &r_through) const;
 	Hit shaded(const Cast &ray, const Hit &hit);
 
@@ -157,42 +137,6 @@ private:
 	bool has_decals{ false };
 	bool has_decal_layers{ false };
 };
-
-Vec Tracer::diffuse(const ProxyMaterial &m, Vec albedo, double specular) const {
-	const double w = m.base_weight;
-	const Vec a{ std::clamp(albedo.x * w, 0.0, 1.0), std::clamp(albedo.y * w, 0.0, 1.0), std::clamp(albedo.z * w, 0.0, 1.0) };
-	if (!has(m, GardenScenery::MATERIAL_SPECULAR_FROM_DIFFUSE_BIT)) {
-		return a;
-	}
-	const double k = has(m, GardenScenery::MATERIAL_SPECULAR_COLOR_FROM_WEIGHT_BIT)
-			? specular * std::clamp(specular / std::max(static_cast<double>(m.specular), 1e-6), 0.0, 1.0)
-			: specular;
-	const double *c = m.specular_from_diffuse;
-	return { a.x * (1 - std::clamp(k * c[0], 0.0, 1.0)), a.y * (1 - std::clamp(k * c[1], 0.0, 1.0)),
-		a.z * (1 - std::clamp(k * c[2], 0.0, 1.0)) };
-}
-
-void Tracer::overlay(const Hit &hit, Vec &r_colour, double &r_alpha) const {
-	const ProxyMaterial &m = material(hit.tri);
-	double tu = 0, tv = 0;
-	uv(hit.tri, hit.u, hit.v, tu, tv);
-	const double mask = m.albedo.rgba != nullptr ? sample_wrapped(m.albedo, tu, tv, 3, nullptr) : 1.0;
-	const double vertex = vertex_alpha(hit.tri, hit.u, hit.v);
-	const double alpha = m.overlay_palette.rgba != nullptr ? sample_clamped(m.overlay_palette, mask, m.overlay_row * vertex, 3)
-														   : mask * vertex * m.overlay_row;
-	const Vec base = m.albedo.rgba == nullptr ? Vec{ 1, 1, 1 }
-											  : Vec{ sample_wrapped(m.albedo, tu, tv, 0, s.srgb_to_linear),
-													sample_wrapped(m.albedo, tu, tv, 1, s.srgb_to_linear),
-													sample_wrapped(m.albedo, tu, tv, 2, s.srgb_to_linear) };
-	double mask_specular = 1;
-	if (m.smooth_spec.rgba != nullptr) {
-		const int c = has(m, GardenScenery::MATERIAL_PACKED_SMOOTH_SPEC_BIT) ? 3 : has(m, GardenScenery::MATERIAL_SMOOTHNESS_IN_G_BIT) ? 0
-																																	   : 1;
-		mask_specular = sample_wrapped(m.smooth_spec, tu, tv, c, nullptr);
-	}
-	r_colour = diffuse(m, base, m.specular * mask_specular);
-	r_alpha = std::clamp(alpha, 0.0, 1.0);
-}
 
 void Tracer::layers(const Cast &ray, double to, Vec &r_over, double &r_through) const {
 	const double end = has_decal_layers ? to + DECAL_REACH : to;
@@ -210,7 +154,7 @@ void Tracer::layers(const Cast &ray, double to, Vec &r_over, double &r_through) 
 		overlays++;
 		Vec colour;
 		double alpha = 0;
-		overlay(hit, colour, alpha);
+		surface.overlay(hit, colour, alpha);
 		r_over = r_over + colour * (r_through * alpha);
 		r_through *= 1 - alpha;
 	}
