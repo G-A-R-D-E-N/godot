@@ -13,6 +13,7 @@ def is_enabled():
 def get_doc_classes():
     return [
         "GardenAmbientOcclusion",
+        "GardenImpostorBaker",
         "GardenSceneryBaker",
         "GardenTextureBaker",
     ]
