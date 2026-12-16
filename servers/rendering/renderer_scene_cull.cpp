@@ -3453,7 +3453,10 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	scene_render->set_scene_pass(render_pass);
 
-	if (p_reflection_probe.is_null()) {
+	const RSE::ViewportDebugDraw debug_draw = scene_render->get_debug_draw_mode();
+	const bool unshaded_or_overdraw = debug_draw == RSE::VIEWPORT_DEBUG_DRAW_UNSHADED || debug_draw == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW;
+
+	if (p_reflection_probe.is_null() && !unshaded_or_overdraw) {
 		//no rendering code here, this is only to set up what needs to be done, request regions, etc.
 		scene_render->sdfgi_update(p_render_buffers, p_environment, camera_position); //update conditions for SDFGI (whether its used or not)
 	}
@@ -3498,8 +3501,6 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	cull.frustum = Frustum(planes);
 
 	Vector<RID> directional_lights;
-	const RSE::ViewportDebugDraw debug_draw = scene_render->get_debug_draw_mode();
-	const bool unshaded_or_overdraw = debug_draw == RSE::VIEWPORT_DEBUG_DRAW_UNSHADED || debug_draw == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW;
 	const bool using_shadows = p_using_shadows && !unshaded_or_overdraw;
 	{
 		cull.shadow_count = 0;
