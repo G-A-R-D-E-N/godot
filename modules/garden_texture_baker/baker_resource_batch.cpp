@@ -28,7 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "baker_audio_batch.h"
+#include "baker_resource_batch.h"
 
 #include "core/io/gpak_resource_saver.h"
 #include "core/io/resource_saver.h"

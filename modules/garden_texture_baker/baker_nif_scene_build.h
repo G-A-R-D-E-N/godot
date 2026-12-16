@@ -206,17 +206,36 @@ inline void build_empty_mesh_scene(
 		return;
 	}
 	r_stats.is_collision_only = true;
+	const bool pick_only_root = p_col.solid_shapes.empty();
 	NodeSpec body;
 	body.type = "StaticBody3D";
 	body.name = p_job.root_name;
 	body.parent = -1;
 	body.meta.push_back({ "oc_collision", make_variant_spec(String(p_col.source_name())) });
-	if (p_col.dynamic) {
+	if (pick_only_root) {
+		body.collision_layer = p_job.pick_only_layer;
+		body.collision_mask = 0;
+	} else if (p_col.dynamic) {
 		body.meta.push_back({ "havok_dynamic", make_variant_spec(true) });
 		body.meta.push_back({ "havok_mass", make_variant_spec(p_col.mass) });
 	}
 	r_scene.nodes.push_back(std::move(body));
+	if (pick_only_root) {
+		append_collision_children(r_scene, 0, p_col.pick_shapes, false);
+		return;
+	}
 	append_collision_children(r_scene, 0, p_col.solid_shapes, true);
+	if (!p_col.pick_shapes.empty()) {
+		const int32_t pidx = static_cast<int32_t>(r_scene.nodes.size());
+		NodeSpec pick;
+		pick.type = "StaticBody3D";
+		pick.name = "PickCollision";
+		pick.parent = 0;
+		pick.collision_layer = p_job.pick_only_layer;
+		pick.collision_mask = 0;
+		r_scene.nodes.push_back(std::move(pick));
+		append_collision_children(r_scene, pidx, p_col.pick_shapes, false);
+	}
 }
 
 struct ChunkAcc {

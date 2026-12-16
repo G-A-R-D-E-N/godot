@@ -333,9 +333,10 @@ TEST_CASE("[GardenTextureBaker] NIF batch rejects later duplicate virtual_path w
 }
 
 #if GARDEN_NIF_HAS_SCENE_EMITTER
-TEST_CASE("[GardenTextureBaker] NIF collision-only scene with only pick shapes keeps a collision root like C# BuildCollisionOnlySpec") {
+TEST_CASE("[GardenTextureBaker] NIF collision-only scene preserves pick-only shapes") {
 	GardenBaker::nif_conv_detail::NifBatchJob job;
 	job.root_name = "PickOnly";
+	job.pick_only_layer = 9U;
 	GardenBaker::CollisionBuildOutput col;
 	col.pick_shapes.push_back(GardenBaker::PlacedCollisionShape());
 	std::vector<GardenBaker::nif_conv_detail::PreparedPart> parts;
@@ -344,10 +345,32 @@ TEST_CASE("[GardenTextureBaker] NIF collision-only scene with only pick shapes k
 	GardenBaker::nif_conv_detail::build_scene_spec_from_parts(job, parts, std::vector<uint8_t>(), col, scene, stats);
 	CHECK(stats.is_collision_only);
 	CHECK_FALSE(stats.is_marker);
-	REQUIRE(scene.nodes.size() == 1);
+	REQUIRE(scene.nodes.size() == 2);
 	CHECK(scene.nodes[0].type == "StaticBody3D");
 	CHECK(scene.nodes[0].name == "PickOnly");
 	CHECK(scene.nodes[0].parent == -1);
+	CHECK(scene.nodes[0].collision_layer == 9U);
+	CHECK(scene.nodes[0].collision_mask == 0U);
+	CHECK(scene.nodes[1].type == "CollisionShape3D");
+	CHECK(scene.nodes[1].parent == 0);
+	CHECK(scene.shapes.size() == 1);
+
+	GardenBaker::CollisionBuildOutput mixed;
+	mixed.solid_shapes.push_back(GardenBaker::PlacedCollisionShape());
+	mixed.pick_shapes.push_back(GardenBaker::PlacedCollisionShape());
+	GardenBaker::SceneSpec mixed_scene;
+	GardenBaker::NifConvertStats mixed_stats;
+	GardenBaker::nif_conv_detail::build_scene_spec_from_parts(job, parts, std::vector<uint8_t>(), mixed, mixed_scene, mixed_stats);
+	CHECK(mixed_stats.is_collision_only);
+	REQUIRE(mixed_scene.nodes.size() == 4);
+	CHECK(mixed_scene.nodes[0].name == "PickOnly");
+	CHECK(mixed_scene.nodes[1].parent == 0);
+	CHECK(mixed_scene.nodes[2].name == "PickCollision");
+	CHECK(mixed_scene.nodes[2].parent == 0);
+	CHECK(mixed_scene.nodes[2].collision_layer == 9U);
+	CHECK(mixed_scene.nodes[2].collision_mask == 0U);
+	CHECK(mixed_scene.nodes[3].parent == 2);
+	CHECK(mixed_scene.shapes.size() == 2);
 }
 
 TEST_CASE("[GardenTextureBaker] NIF pick-only collision beside meshes still emits the PickCollision body") {

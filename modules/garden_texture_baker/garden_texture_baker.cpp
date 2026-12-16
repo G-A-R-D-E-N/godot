@@ -36,6 +36,7 @@
 #include "baker_nif_converter.h"
 #include "baker_openpbr_heights.h"
 #include "baker_openpbr_slots.h"
+#include "baker_resource_batch.h"
 #include "baker_scene_emitter.h"
 #include "baker_vertex_occlusion.h"
 

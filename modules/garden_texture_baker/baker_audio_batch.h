@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "baker_resource_batch.h"
+
 #include "core/io/gpak_writer.h"
 #include "core/variant/array.h"
 #include "core/variant/dictionary.h"
@@ -41,12 +43,5 @@ Dictionary execute_ba2_audio_batch(
 		const PackedStringArray &p_ba2_paths,
 		const Dictionary &p_options,
 		const Ref<GpakWriter> &p_writer);
-
-Dictionary execute_resources_batch(
-		const PackedStringArray &p_virtual_paths,
-		const Array &p_resources,
-		const Ref<GpakWriter> &p_writer,
-		int p_compression_mode = GpakWriter::COMPRESSION_ZSTD,
-		int p_saver_flags = 0);
 
 } // namespace GardenBaker
