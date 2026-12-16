@@ -36,9 +36,11 @@
 
 namespace GardenBaker {
 
+// p_tests keys: uvs, alphas, tri_test, test_mask, test_channel, test_threshold, test_dither, masks, mask_size, mask_channels.
 Dictionary far_shadow_raster_region(
 		const PackedFloat32Array &p_positions,
-		const PackedInt32Array &p_triangle_counts,
+		const PackedInt32Array &p_mesh_triangle_counts,
+		const PackedInt32Array &p_placement_meshes,
 		const PackedFloat64Array &p_matrices,
 		int p_min_cell_x,
 		int p_min_cell_y,
@@ -48,6 +50,7 @@ Dictionary far_shadow_raster_region(
 		double p_texel_metres,
 		int p_texels_per_cell,
 		int p_sub_samples,
-		double p_spacing);
+		double p_spacing,
+		const Dictionary &p_tests = Dictionary());
 
 } // namespace GardenBaker

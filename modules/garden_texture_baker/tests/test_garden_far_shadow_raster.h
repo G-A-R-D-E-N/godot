@@ -51,11 +51,19 @@ static PackedFloat64Array identity_matrix() {
 	return m;
 }
 
-static PackedInt32Array one_triangle() {
-	PackedInt32Array counts;
-	counts.resize(1);
-	counts.ptrw()[0] = 1;
-	return counts;
+static PackedInt32Array ints(int p_value, int p_count = 1) {
+	PackedInt32Array out;
+	out.resize(p_count);
+	out.fill(p_value);
+	return out;
+}
+
+static PackedFloat32Array floats(float p_a, float p_b, float p_c) {
+	PackedFloat32Array out;
+	out.push_back(p_a);
+	out.push_back(p_b);
+	out.push_back(p_c);
+	return out;
 }
 
 static PackedFloat32Array triangle_at(float p_east, float p_north, float p_z) {
@@ -70,8 +78,38 @@ static PackedFloat32Array triangle_at(float p_east, float p_north, float p_z) {
 	return positions;
 }
 
-static Dictionary raster(const PackedFloat32Array &p_positions) {
-	return GardenBaker::far_shadow_raster_region(p_positions, one_triangle(), identity_matrix(), 0, 0, 0, 0, 8.0, 0.125, 64, 4, 0.6);
+static Dictionary raster(const PackedFloat32Array &p_positions, const Dictionary &p_tests = Dictionary()) {
+	return GardenBaker::far_shadow_raster_region(p_positions, ints(1), ints(0), identity_matrix(), 0, 0, 0, 0, 8.0, 0.125, 64, 4, 0.6, p_tests);
+}
+
+static Dictionary one_test(int p_mask_byte, const PackedFloat32Array &p_alphas, float p_threshold, bool p_dither) {
+	PackedFloat32Array uvs;
+	uvs.resize(6);
+	uvs.fill(0.5f);
+	PackedByteArray texel;
+	texel.push_back((uint8_t)MAX(p_mask_byte, 0));
+	Array masks;
+	masks.push_back(texel);
+	PackedFloat32Array threshold;
+	threshold.push_back(p_threshold);
+	PackedByteArray dither;
+	dither.push_back(p_dither ? 1 : 0);
+	Dictionary d;
+	d["uvs"] = uvs;
+	d["alphas"] = p_alphas;
+	d["tri_test"] = ints(0);
+	d["test_mask"] = ints(p_mask_byte < 0 ? -1 : 0);
+	d["test_channel"] = ints(0);
+	d["test_threshold"] = threshold;
+	d["test_dither"] = dither;
+	d["masks"] = masks;
+	d["mask_size"] = ints(1);
+	d["mask_channels"] = ints(1);
+	return d;
+}
+
+static int64_t samples_with(const Dictionary &p_tests) {
+	return raster(triangle_at(0.0625f, 0.0625f, 3.0f), p_tests)["samples"];
 }
 
 TEST_CASE("[GardenTextureBaker] Far shadow raster degenerate triangle marks one texel") {
@@ -103,6 +141,33 @@ TEST_CASE("[GardenTextureBaker] Far shadow raster non-finite triangle marks noth
 	const PackedInt32Array mask = out["mask"];
 	CHECK(samples == 0);
 	CHECK(mask[0] == 0);
+}
+
+TEST_CASE("[GardenTextureBaker] Far shadow raster dithers against the mask texel") {
+	const PackedFloat32Array opaque = floats(1.0f, 1.0f, 1.0f);
+	CHECK(samples_with(one_test(255, opaque, 0.0f, true)) == 3);
+	CHECK(samples_with(one_test(0, opaque, 0.0f, true)) == 0);
+	CHECK(samples_with(one_test(-1, opaque, 0.0f, true)) == 3);
+}
+
+TEST_CASE("[GardenTextureBaker] Far shadow raster thresholds mask times vertex alpha") {
+	CHECK(samples_with(one_test(255, floats(1.0f, 1.0f, 1.0f), 1.0f, false)) == 3);
+	CHECK(samples_with(one_test(255, floats(0.5f, 0.5f, 0.5f), 0.6f, false)) == 0);
+	CHECK(samples_with(one_test(255, floats(1.0f, 0.0f, 0.0f), 0.5f, false)) == 1);
+}
+
+TEST_CASE("[GardenTextureBaker] Far shadow raster places one mesh twice") {
+	PackedFloat64Array matrices = identity_matrix();
+	matrices.append_array(identity_matrix());
+	Dictionary out = GardenBaker::far_shadow_raster_region(triangle_at(0.0625f, 0.0625f, 3.0f), ints(1), ints(0, 2), matrices, 0, 0, 0, 0, 8.0, 0.125, 64, 4, 0.6);
+	const int64_t samples = out["samples"];
+	CHECK(samples == 6);
+}
+
+TEST_CASE("[GardenTextureBaker] Far shadow raster rejects a test index out of range") {
+	Dictionary tests = one_test(255, floats(1.0f, 1.0f, 1.0f), 0.0f, true);
+	tests["tri_test"] = ints(1);
+	CHECK(raster(triangle_at(0.0625f, 0.0625f, 3.0f), tests).is_empty());
 }
 
 } // namespace TestGardenFarShadowRaster

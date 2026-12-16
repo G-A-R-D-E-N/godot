@@ -36,6 +36,119 @@ double far_shadow_length(const Vec3 &p_v) {
 	return std::sqrt(p_v.x * p_v.x + p_v.y * p_v.y + p_v.z * p_v.z);
 }
 
+// Matches the saturating double to long cast of .NET.
+int64_t far_shadow_to_int64(double p_v) {
+	if (std::isnan(p_v)) {
+		return 0;
+	}
+	if (p_v >= 9223372036854775807.0) {
+		return INT64_MAX;
+	}
+	if (p_v <= -9223372036854775808.0) {
+		return INT64_MIN;
+	}
+	return (int64_t)p_v;
+}
+
+struct AlphaMask {
+	PackedByteArray data;
+	int size = 0;
+	int channels = 0;
+
+	int wrap(int64_t p_i) const {
+		const int64_t m = p_i % size;
+		return (int)(m < 0 ? m + size : m);
+	}
+
+	double at(int p_x, int p_y, int p_channel) const {
+		return data[((int64_t)p_y * size + p_x) * channels + p_channel] / 255.0;
+	}
+
+	double sample(double p_u, double p_v, int p_channel) const {
+		const double x = p_u * size - 0.5, y = p_v * size - 0.5;
+		const double fx = std::floor(x), fy = std::floor(y);
+		const double tx = x - fx, ty = y - fy;
+		const int x0 = wrap(far_shadow_to_int64(fx)), y0 = wrap(far_shadow_to_int64(fy));
+		const int x1 = x0 + 1 == size ? 0 : x0 + 1, y1 = y0 + 1 == size ? 0 : y0 + 1;
+		const double a = at(x0, y0, p_channel), b = at(x1, y0, p_channel), d = at(x0, y1, p_channel), e = at(x1, y1, p_channel);
+		return (a * (1 - tx) + b * tx) * (1 - ty) + (d * (1 - tx) + e * tx) * ty;
+	}
+};
+
+struct AlphaTests {
+	PackedFloat32Array uvs;
+	PackedFloat32Array alphas;
+	PackedInt32Array tri_test;
+	PackedInt32Array test_mask;
+	PackedInt32Array test_channel;
+	PackedFloat32Array test_threshold;
+	PackedByteArray test_dither;
+	std::vector<AlphaMask> masks;
+
+	bool load(const Dictionary &p_tests, int64_t p_triangles) {
+		if (p_tests.is_empty()) {
+			return true;
+		}
+		uvs = p_tests.get("uvs", PackedFloat32Array());
+		alphas = p_tests.get("alphas", PackedFloat32Array());
+		tri_test = p_tests.get("tri_test", PackedInt32Array());
+		test_mask = p_tests.get("test_mask", PackedInt32Array());
+		test_channel = p_tests.get("test_channel", PackedInt32Array());
+		test_threshold = p_tests.get("test_threshold", PackedFloat32Array());
+		test_dither = p_tests.get("test_dither", PackedByteArray());
+		const Array data = p_tests.get("masks", Array());
+		const PackedInt32Array sizes = p_tests.get("mask_size", PackedInt32Array());
+		const PackedInt32Array channels = p_tests.get("mask_channels", PackedInt32Array());
+		const int64_t tests = test_mask.size();
+		if (uvs.size() != p_triangles * 6 || alphas.size() != p_triangles * 3 || tri_test.size() != p_triangles ||
+				test_channel.size() != tests || test_threshold.size() != tests || test_dither.size() != tests ||
+				sizes.size() != data.size() || channels.size() != data.size()) {
+			return false;
+		}
+		masks.resize(data.size());
+		for (int i = 0; i < data.size(); i++) {
+			AlphaMask &mask = masks[i];
+			mask.data = data[i];
+			mask.size = sizes[i];
+			mask.channels = channels[i];
+			if (mask.size < 1 || mask.channels < 1 || mask.data.size() / mask.channels / mask.size < mask.size) {
+				return false;
+			}
+		}
+		for (int64_t i = 0; i < tests; i++) {
+			const int m = test_mask[i];
+			if (m < -1 || m >= (int)masks.size() || (m >= 0 && (test_channel[i] < 0 || test_channel[i] >= masks[m].channels))) {
+				return false;
+			}
+		}
+		for (int64_t t = 0; t < p_triangles; t++) {
+			if (tri_test[t] < -1 || tri_test[t] >= tests) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	int test_of(int64_t p_triangle) const {
+		return tri_test.is_empty() ? -1 : tri_test[p_triangle];
+	}
+
+	bool passes(int p_test, int64_t p_triangle, double p_u, double p_v, double p_gate) const {
+		const double w = 1 - p_u - p_v;
+		const float *uv = uvs.ptr() + p_triangle * 6;
+		const double tu = w * uv[0] + p_u * uv[2] + p_v * uv[4];
+		const double tv = w * uv[1] + p_u * uv[3] + p_v * uv[5];
+		const int m = test_mask[p_test];
+		const double texel = m < 0 ? 1.0 : masks[m].sample(tu, tv, test_channel[p_test]);
+		if (test_dither[p_test] != 0) {
+			return texel > p_gate;
+		}
+		const float *a = alphas.ptr() + p_triangle * 3;
+		const double alpha = w * a[0] + p_u * a[1] + p_v * a[2];
+		return texel * alpha >= test_threshold[p_test];
+	}
+};
+
 struct RasterCanvas {
 	int min_x = 0;
 	int min_y = 0;
@@ -51,8 +164,21 @@ struct RasterCanvas {
 	std::vector<float> top;
 	std::vector<float> bottom;
 	std::vector<uint16_t> mask;
+	AlphaTests tests;
 
-	bool locate(double p_east, double p_north, size_t &r_cell, int &r_texel, int &r_bit) const {
+	// Dither threshold, identical to FarShadowCanvas.Gate.
+	double gate(int p_triangle, int p_cell_x, int p_cell_y, int p_texel, int p_bit) const {
+		uint64_t h = (uint64_t)(uint32_t)p_triangle * 0x9E3779B97F4A7C15ULL;
+		h ^= (uint64_t)(uint32_t)p_cell_x * 0xC2B2AE3D27D4EB4FULL;
+		h ^= (uint64_t)(uint32_t)p_cell_y * 0x165667B19E3779F9ULL;
+		h ^= (uint64_t)(uint32_t)(p_texel * subs * subs + p_bit) * 0x27D4EB2F165667C5ULL;
+		h ^= h >> 29;
+		h *= 0xBF58476D1CE4E5B9ULL;
+		h ^= h >> 32;
+		return (double)(h >> 11) * (1.0 / (double)(1ULL << 53));
+	}
+
+	bool locate(double p_east, double p_north, int &r_cell_x, int &r_cell_y, int &r_texel, int &r_bit) const {
 		const double fx = std::floor(p_east / cell), fy = std::floor(p_north / cell);
 		if (fx < min_x || fx > max_x || fy < min_y || fy > max_y) {
 			return false;
@@ -61,7 +187,8 @@ struct RasterCanvas {
 		const double tx = (p_east - cx * cell) / texel, ty = (p_north - cy * cell) / texel;
 		const int i = std::clamp((int)tx, 0, texels - 1), j = std::clamp((int)ty, 0, texels - 1);
 		const int sx = std::clamp((int)((tx - i) * subs), 0, subs - 1), sy = std::clamp((int)((ty - j) * subs), 0, subs - 1);
-		r_cell = (size_t)(cy - min_y) * (size_t)(max_x - min_x + 1) + (size_t)(cx - min_x);
+		r_cell_x = cx;
+		r_cell_y = cy;
 		r_texel = j * texels + i;
 		r_bit = sy * subs + sx;
 		return true;
@@ -80,23 +207,29 @@ struct RasterCanvas {
 		samples++;
 	}
 
-	void triangle(const Vec3 &p_a, const Vec3 &p_b, const Vec3 &p_c) {
-		const double edge = std::max(far_shadow_length(far_shadow_sub(p_b, p_a)),
-				std::max(far_shadow_length(far_shadow_sub(p_c, p_b)), far_shadow_length(far_shadow_sub(p_a, p_c))));
-		if (!std::isfinite(edge)) {
+	void triangle(const Vec3 &p_a, const Vec3 &p_b, const Vec3 &p_c, int64_t p_source, int p_local) {
+		const double ab = far_shadow_length(far_shadow_sub(p_b, p_a));
+		const double bc = far_shadow_length(far_shadow_sub(p_c, p_b));
+		const double ca = far_shadow_length(far_shadow_sub(p_a, p_c));
+		if (!std::isfinite(ab) || !std::isfinite(bc) || !std::isfinite(ca)) {
 			return;
 		}
+		const double edge = std::max(ab, std::max(bc, ca));
+		const int test = tests.test_of(p_source);
 		const int steps = (int)std::clamp(std::ceil(edge / spacing), 1.0, (double)FAR_SHADOW_MAX_STEPS);
 		const double inv = 1.0 / steps;
 		for (int i = 0; i <= steps; i++) {
 			for (int j = 0; i + j <= steps; j++) {
 				const double u = i * inv, v = j * inv, w = 1 - u - v;
 				const double east = p_a.x * w + p_b.x * u + p_c.x * v, north = p_a.y * w + p_b.y * u + p_c.y * v;
-				size_t cell_index = 0;
-				int texel = 0, bit = 0;
-				if (!locate(east, north, cell_index, texel, bit)) {
+				int cx = 0, cy = 0, texel = 0, bit = 0;
+				if (!locate(east, north, cx, cy, texel, bit)) {
 					continue;
 				}
+				if (test >= 0 && !tests.passes(test, p_source, u, v, gate(p_local, cx, cy, texel, bit))) {
+					continue;
+				}
+				const size_t cell_index = (size_t)(cy - min_y) * (size_t)(max_x - min_x + 1) + (size_t)(cx - min_x);
 				mark(cell_index, texel, bit, p_a.z * w + p_b.z * u + p_c.z * v);
 			}
 		}
@@ -107,7 +240,8 @@ struct RasterCanvas {
 
 Dictionary far_shadow_raster_region(
 		const PackedFloat32Array &p_positions,
-		const PackedInt32Array &p_triangle_counts,
+		const PackedInt32Array &p_mesh_triangle_counts,
+		const PackedInt32Array &p_placement_meshes,
 		const PackedFloat64Array &p_matrices,
 		int p_min_cell_x,
 		int p_min_cell_y,
@@ -117,25 +251,36 @@ Dictionary far_shadow_raster_region(
 		double p_texel_metres,
 		int p_texels_per_cell,
 		int p_sub_samples,
-		double p_spacing) {
+		double p_spacing,
+		const Dictionary &p_tests) {
 	Dictionary out;
-	const int64_t placements = p_triangle_counts.size();
+	const int64_t placements = p_placement_meshes.size();
 	if (p_max_cell_x < p_min_cell_x || p_max_cell_y < p_min_cell_y || p_texels_per_cell <= 0 || p_sub_samples <= 0 ||
 			p_sub_samples * p_sub_samples > 16 || p_matrices.size() != placements * 12) {
 		return out;
 	}
 	int64_t triangles = 0;
-	for (int64_t k = 0; k < placements; k++) {
-		if (p_triangle_counts[k] < 0) {
+	std::vector<int64_t> mesh_start;
+	for (int64_t i = 0; i < p_mesh_triangle_counts.size(); i++) {
+		if (p_mesh_triangle_counts[i] < 0) {
 			return out;
 		}
-		triangles += p_triangle_counts[k];
+		mesh_start.push_back(triangles);
+		triangles += p_mesh_triangle_counts[i];
 	}
 	if (p_positions.size() != triangles * 9) {
 		return out;
 	}
+	for (int64_t k = 0; k < placements; k++) {
+		if (p_placement_meshes[k] < 0 || p_placement_meshes[k] >= p_mesh_triangle_counts.size()) {
+			return out;
+		}
+	}
 
 	RasterCanvas canvas;
+	if (!canvas.tests.load(p_tests, triangles)) {
+		return out;
+	}
 	canvas.min_x = p_min_cell_x;
 	canvas.min_y = p_min_cell_y;
 	canvas.max_x = p_max_cell_x;
@@ -155,11 +300,12 @@ Dictionary far_shadow_raster_region(
 	const double e1 = (p_max_cell_x + 1) * p_cell_metres, n1 = (p_max_cell_y + 1) * p_cell_metres;
 	const float *positions = p_positions.ptr();
 	const double *matrices = p_matrices.ptr();
-	size_t at = 0;
 	for (int64_t k = 0; k < placements; k++) {
 		const double *m = matrices + k * 12;
-		for (int64_t t = 0; t < p_triangle_counts[k]; t++, at += 9) {
-			const float *v = positions + at;
+		const int mesh = p_placement_meshes[k];
+		for (int t = 0; t < p_mesh_triangle_counts[mesh]; t++) {
+			const int64_t source = mesh_start[mesh] + t;
+			const float *v = positions + source * 9;
 			const Vec3 va = far_shadow_apply(m, v[0], v[1], v[2]);
 			const Vec3 vb = far_shadow_apply(m, v[3], v[4], v[5]);
 			const Vec3 vc = far_shadow_apply(m, v[6], v[7], v[8]);
@@ -167,7 +313,7 @@ Dictionary far_shadow_raster_region(
 					std::max(va.y, std::max(vb.y, vc.y)) < n0 || std::min(va.y, std::min(vb.y, vc.y)) > n1) {
 				continue;
 			}
-			canvas.triangle(va, vb, vc);
+			canvas.triangle(va, vb, vc, source, t);
 		}
 	}
 
