@@ -371,7 +371,7 @@ uint64_t build_surface_format(const MeshSurfaceSpec &p_surf, int p_vcount) {
 		}
 	}
 	if (!p_surf.bones.is_empty()) {
-		fmt |= RSE::ARRAY_FORMAT_BONES | (p_surf.bones.size() == p_vcount * 8 ? RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS : 0ULL);
+		fmt |= RSE::ARRAY_FORMAT_BONES | (p_surf.bones.size() == p_vcount * 8 ? static_cast<uint64_t>(RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS) : 0ULL);
 	}
 	if (!p_surf.weights.is_empty()) {
 		fmt |= RSE::ARRAY_FORMAT_WEIGHTS;
