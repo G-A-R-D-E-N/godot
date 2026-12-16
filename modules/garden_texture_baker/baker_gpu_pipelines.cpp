@@ -35,6 +35,9 @@
 #include "shaders/bc7_mode6_mode1.glsl.gen.h"
 #include "shaders/bc_rdo_tile_match.glsl.gen.h"
 #include "shaders/bc_rgtc_encode.glsl.gen.h"
+#include "shaders/height_fft_row.glsl.gen.h"
+#include "shaders/height_poisson_solve.glsl.gen.h"
+#include "shaders/height_slope_pack.glsl.gen.h"
 #include "shaders/mip_downsample.glsl.gen.h"
 #include "shaders/mip_finalize.glsl.gen.h"
 
@@ -90,6 +93,9 @@ int BakerGpuPipelines::compile_available(RenderingDevice *p_rd) {
 		{ SHADER_BC_RGTC_ENCODE, bc_rgtc_encode_shader_glsl, "garden_baker_bc_rgtc" },
 		{ SHADER_BC7_MODE6_MODE1, bc7_mode6_mode1_shader_glsl, "garden_baker_bc7" },
 		{ SHADER_BC_RDO_TILE_MATCH, bc_rdo_tile_match_shader_glsl, "garden_baker_bc_rdo" },
+		{ SHADER_HEIGHT_SLOPE_PACK, height_slope_pack_shader_glsl, "garden_baker_height_slope_pack" },
+		{ SHADER_HEIGHT_FFT_ROW, height_fft_row_shader_glsl, "garden_baker_height_fft_row" },
+		{ SHADER_HEIGHT_POISSON_SOLVE, height_poisson_solve_shader_glsl, "garden_baker_height_poisson_solve" },
 	};
 	int ready = 0;
 	for (int i = 0; i < SHADER_MAX; i++) {

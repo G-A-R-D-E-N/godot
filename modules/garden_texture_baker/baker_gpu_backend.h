@@ -70,6 +70,8 @@ private:
 	std::atomic<uint32_t> ready_shader_mask{ 0 };
 	std::atomic<uint64_t> gpu_waves_executed{ 0 };
 	std::atomic<uint64_t> gpu_jobs_executed{ 0 };
+	std::atomic<uint64_t> gpu_fft_waves_executed{ 0 };
+	std::atomic<uint64_t> gpu_fft_jobs_executed{ 0 };
 	bool initialized = false;
 	bool init_finished = false;
 	bool shutdown_requested = false;
@@ -78,6 +80,7 @@ private:
 	// Pending GPU wave handoff to gpu_thread (guarded by submit_mutex + queue_mutex).
 	PreparedBatch *pending_prepared = nullptr;
 	const Vector<int> *pending_gpu_indices = nullptr;
+	const Vector<int> *pending_fft_indices = nullptr;
 	Vector<BakeJobResult> *pending_results = nullptr;
 	Vector<int> *pending_fallback_indices = nullptr;
 	Error pending_status = OK;
@@ -97,9 +100,21 @@ private:
 			bool p_is_rdo_wave,
 			Vector<BakeJobResult> &r_results,
 			Vector<int> &r_fallback_indices);
+	void _run_fft_waves_on_gpu_thread(
+			PreparedBatch &p_batch,
+			const Vector<int> &p_indices,
+			Vector<BakeJobResult> &r_results,
+			Vector<int> &r_fallback_indices);
 	Error _execute_prepared_on_gpu_thread(
 			PreparedBatch &p_batch,
 			const Vector<int> &p_gpu_indices,
+			const Vector<int> &p_fft_indices,
+			Vector<BakeJobResult> &r_results,
+			Vector<int> &r_fallback_indices);
+	Error _submit_window_to_gpu_thread(
+			PreparedBatch &r_batch,
+			const Vector<int> &p_gpu_indices,
+			const Vector<int> &p_fft_indices,
 			Vector<BakeJobResult> &r_results,
 			Vector<int> &r_fallback_indices);
 	Error _execute_window(const Vector<BakeJob> &p_jobs, int p_start, int p_count, Vector<BakeJobResult> &r_results);
@@ -116,6 +131,8 @@ public:
 	bool is_gpu_backend() const override;
 	uint64_t get_gpu_waves_executed() const { return gpu_waves_executed.load(std::memory_order_relaxed); }
 	uint64_t get_gpu_jobs_executed() const { return gpu_jobs_executed.load(std::memory_order_relaxed); }
+	uint64_t get_gpu_fft_waves_executed() const { return gpu_fft_waves_executed.load(std::memory_order_relaxed); }
+	uint64_t get_gpu_fft_jobs_executed() const { return gpu_fft_jobs_executed.load(std::memory_order_relaxed); }
 
 	void set_vram_budget_mb(int p_budget_mb) override;
 	int get_vram_budget_mb() const override;

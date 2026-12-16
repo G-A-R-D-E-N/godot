@@ -14,6 +14,9 @@ if env["rendering_device"]:
         "shaders/bc_rgtc_encode.glsl",
         "shaders/bc7_mode6_mode1.glsl",
         "shaders/bc_rdo_tile_match.glsl",
+        "shaders/height_slope_pack.glsl",
+        "shaders/height_fft_row.glsl",
+        "shaders/height_poisson_solve.glsl",
     ]
     for shader in baker_shaders:
         env_baker.GLSL_HEADER(shader)

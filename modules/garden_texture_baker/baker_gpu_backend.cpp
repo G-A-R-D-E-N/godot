@@ -30,6 +30,7 @@
 
 #include "baker_gpu_backend.h"
 
+#include "baker_cpu_fft.h"
 #include "baker_cpu_mip.h"
 
 #include "core/config/project_settings.h"
@@ -262,6 +263,57 @@ void prepare_linear_mips_item(const PreparedBatch &p_batch, int p_idx, BakeJobRe
 	r_prep.valid = true;
 }
 
+bool fft_shaders_ready(uint32_t p_mask) {
+	return shader_mask_has(p_mask, SHADER_HEIGHT_SLOPE_PACK) &&
+			shader_mask_has(p_mask, SHADER_HEIGHT_FFT_ROW) &&
+			shader_mask_has(p_mask, SHADER_HEIGHT_POISSON_SOLVE);
+}
+
+bool fft_job_fits_budget(int p_src_w, int p_src_h, int p_dst_w, int p_dst_h, uint32_t p_wgs, uint64_t p_budget_bytes) {
+	const uint64_t rgba_b = align_up_16_u64(static_cast<uint64_t>(p_src_w) * static_cast<uint64_t>(p_src_h) * 4ull);
+	const uint64_t complex_b = align_up_16_u64(static_cast<uint64_t>(p_dst_w) * static_cast<uint64_t>(p_dst_h) * 8ull);
+	const uint64_t out_b = align_up_16_u64(static_cast<uint64_t>(p_dst_w) * static_cast<uint64_t>(p_dst_h) * 4ull);
+	const uint64_t energy_b = align_up_16_u64(static_cast<uint64_t>(p_wgs) * 8ull);
+	if (rgba_b == 0 || complex_b == 0 || energy_b == 0 ||
+			rgba_b > kMaxSingleBufferBytes || complex_b > kMaxSingleBufferBytes ||
+			out_b > kMaxSingleBufferBytes || energy_b > kMaxSingleBufferBytes) {
+		return false;
+	}
+	return (rgba_b + complex_b * 2ull + out_b + energy_b) <= p_budget_bytes;
+}
+
+void prepare_normal_to_height_item(const PreparedBatch &p_batch, int p_idx, BakeJobResult &r_res, PreparedFftJob &r_prep) {
+	const BakeJob &job = p_batch.jobs_ptr[p_idx];
+	const NormalToHeightJob &nh = job.normal_height;
+	const bool valid_src = nh.bytes_per_pixel == 4 && nh.width > 0 && nh.height > 0 &&
+			nh.width <= 16384 && nh.height <= 16384 &&
+			nh.normal_pixels.size() >= static_cast<int64_t>(nh.width) * static_cast<int64_t>(nh.height) * 4;
+	if (!fft_shaders_ready(p_batch.ready_shader_mask) || !is_valid_height_format(nh.output_format) || !valid_src) {
+		BakerCpuBackend::execute_single_job(job, r_res);
+		return;
+	}
+
+	int dst_w = 0;
+	int dst_h = 0;
+	int factor = 1;
+	compute_normal_height_dims(nh.width, nh.height, nh.max_side, dst_w, dst_h, factor);
+	const uint32_t wgs = ((static_cast<uint32_t>(dst_w) + 15u) / 16u) * ((static_cast<uint32_t>(dst_h) + 15u) / 16u);
+	if (!fft_job_fits_budget(nh.width, nh.height, dst_w, dst_h, wgs, p_batch.budget_bytes)) {
+		BakerCpuBackend::execute_single_job(job, r_res);
+		return;
+	}
+
+	r_prep.original_index = p_idx;
+	r_prep.job_id = job.job_id;
+	r_prep.src_w = nh.width;
+	r_prep.src_h = nh.height;
+	r_prep.dst_w = dst_w;
+	r_prep.dst_h = dst_h;
+	r_prep.factor = factor;
+	r_prep.energy_wgs = wgs;
+	r_prep.valid = true;
+}
+
 struct FallbackWorkContext {
 	const BakeJob *jobs = nullptr;
 	const int *indices = nullptr;
@@ -416,6 +468,7 @@ void BakerGpuBackend::_gpu_thread_loop() {
 	while (true) {
 		PreparedBatch *prepared = nullptr;
 		const Vector<int> *gpu_indices = nullptr;
+		const Vector<int> *fft_indices = nullptr;
 		Vector<BakeJobResult> *results = nullptr;
 		Vector<int> *fallback_indices = nullptr;
 		bool do_trim = false;
@@ -437,6 +490,7 @@ void BakerGpuBackend::_gpu_thread_loop() {
 			if (batch_pending) {
 				prepared = pending_prepared;
 				gpu_indices = pending_gpu_indices;
+				fft_indices = pending_fft_indices;
 				results = pending_results;
 				fallback_indices = pending_fallback_indices;
 				batch_pending = false;
@@ -453,7 +507,7 @@ void BakerGpuBackend::_gpu_thread_loop() {
 			continue;
 		}
 
-		const Error err = _execute_prepared_on_gpu_thread(*prepared, *gpu_indices, *results, *fallback_indices);
+		const Error err = _execute_prepared_on_gpu_thread(*prepared, *gpu_indices, *fft_indices, *results, *fallback_indices);
 
 		{
 			MutexLock<BinaryMutex> lock(queue_mutex);
@@ -547,6 +601,33 @@ bool try_add_job_to_wave(const PreparedGpuJob &p_job, bool p_is_rdo, uint64_t p_
 	return true;
 }
 
+struct FftWaveAccum {
+	uint64_t rgba = 0;
+	uint64_t dst = 0;
+	uint64_t wgs = 0;
+};
+
+bool try_add_fft_job_to_wave(const PreparedFftJob &p_job, uint64_t p_budget_bytes, FftWaveAccum &r_acc) {
+	const uint64_t next_rgba = r_acc.rgba + static_cast<uint64_t>(p_job.src_w) * static_cast<uint64_t>(p_job.src_h);
+	const uint64_t next_dst = r_acc.dst + static_cast<uint64_t>(p_job.dst_w) * static_cast<uint64_t>(p_job.dst_h);
+	const uint64_t next_wgs = r_acc.wgs + static_cast<uint64_t>(p_job.energy_wgs);
+
+	const uint64_t rgba_b = align_up_16_u64(next_rgba * 4ull);
+	const uint64_t complex_b = align_up_16_u64(next_dst * 8ull);
+	const uint64_t out_b = align_up_16_u64(next_dst * 4ull);
+	const uint64_t energy_b = align_up_16_u64(next_wgs * 8ull);
+	const uint64_t total_b = rgba_b + complex_b * 2ull + out_b + energy_b;
+
+	if (rgba_b > kMaxSingleBufferBytes || complex_b > kMaxSingleBufferBytes ||
+			out_b > kMaxSingleBufferBytes || energy_b > kMaxSingleBufferBytes || total_b > p_budget_bytes) {
+		return false;
+	}
+	r_acc.rgba = next_rgba;
+	r_acc.dst = next_dst;
+	r_acc.wgs = next_wgs;
+	return true;
+}
+
 } // namespace
 
 void BakerGpuBackend::_run_homogeneous_waves_on_gpu_thread(
@@ -598,31 +679,73 @@ void BakerGpuBackend::_run_homogeneous_waves_on_gpu_thread(
 	}
 }
 
+void BakerGpuBackend::_run_fft_waves_on_gpu_thread(
+		PreparedBatch &p_batch,
+		const Vector<int> &p_indices,
+		Vector<BakeJobResult> &r_results,
+		Vector<int> &r_fallback_indices) {
+	const int total = static_cast<int>(p_indices.size());
+	if (total == 0) {
+		return;
+	}
+	const uint64_t budget_bytes = static_cast<uint64_t>(vram_budget_mb.load(std::memory_order_relaxed)) * 1024ull * 1024ull;
+	int cursor = 0;
+
+	while (cursor < total) {
+		Vector<int> wave;
+		FftWaveAccum acc;
+		while (cursor < total) {
+			const int prep_idx = p_indices[cursor];
+			const PreparedFftJob &job = p_batch.prepared_fft_ptr[prep_idx];
+			if (!try_add_fft_job_to_wave(job, budget_bytes, acc)) {
+				if (wave.is_empty()) {
+					r_fallback_indices.push_back(job.original_index);
+					cursor++;
+				}
+				break;
+			}
+			wave.push_back(prep_idx);
+			cursor++;
+		}
+
+		if (!wave.is_empty()) {
+			const WaveExecParams params{ &p_batch, &wave, budget_bytes, false, &r_results };
+			if (execute_gpu_fft_wave(rd, pipelines, arena, params)) {
+				gpu_fft_waves_executed.fetch_add(1u, std::memory_order_relaxed);
+				gpu_fft_jobs_executed.fetch_add(static_cast<uint64_t>(wave.size()), std::memory_order_relaxed);
+			} else {
+				for (int w = 0; w < wave.size(); w++) {
+					r_fallback_indices.push_back(p_batch.prepared_fft_ptr[wave[w]].original_index);
+				}
+			}
+		}
+	}
+}
+
 Error BakerGpuBackend::_execute_prepared_on_gpu_thread(
 		PreparedBatch &p_batch,
 		const Vector<int> &p_gpu_indices,
+		const Vector<int> &p_fft_indices,
 		Vector<BakeJobResult> &r_results,
 		Vector<int> &r_fallback_indices) {
 	r_fallback_indices.clear();
-	if (p_gpu_indices.is_empty()) {
-		return OK;
-	}
-
-	// Partition into homogeneous non-RDO and RDO wave groups so every wave does a single direct
-	// buffer readback with zero cross-buffer copies or mixed-offset overlap.
-	Vector<int> non_rdo_indices;
-	Vector<int> rdo_indices;
-	for (int i = 0; i < p_gpu_indices.size(); i++) {
-		const int prep_idx = p_gpu_indices[i];
-		if (p_batch.prepared[prep_idx].use_rdo) {
-			rdo_indices.push_back(prep_idx);
-		} else {
-			non_rdo_indices.push_back(prep_idx);
+	if (!p_gpu_indices.is_empty()) {
+		Vector<int> non_rdo_indices;
+		Vector<int> rdo_indices;
+		for (int i = 0; i < p_gpu_indices.size(); i++) {
+			const int prep_idx = p_gpu_indices[i];
+			if (p_batch.prepared[prep_idx].use_rdo) {
+				rdo_indices.push_back(prep_idx);
+			} else {
+				non_rdo_indices.push_back(prep_idx);
+			}
 		}
+		_run_homogeneous_waves_on_gpu_thread(p_batch, non_rdo_indices, false, r_results, r_fallback_indices);
+		_run_homogeneous_waves_on_gpu_thread(p_batch, rdo_indices, true, r_results, r_fallback_indices);
 	}
-
-	_run_homogeneous_waves_on_gpu_thread(p_batch, non_rdo_indices, false, r_results, r_fallback_indices);
-	_run_homogeneous_waves_on_gpu_thread(p_batch, rdo_indices, true, r_results, r_fallback_indices);
+	if (!p_fft_indices.is_empty()) {
+		_run_fft_waves_on_gpu_thread(p_batch, p_fft_indices, r_results, r_fallback_indices);
+	}
 	return OK;
 }
 
@@ -633,7 +756,9 @@ static void prepare_window_item_cb(void *p_userdata, uint32_t p_local_index) {
 	const BakeJob &job = batch->jobs_ptr[orig_idx];
 	BakeJobResult &res = batch->results_ptr[orig_idx];
 	PreparedGpuJob &prep = batch->prepared_ptr[local_idx];
+	PreparedFftJob &fft_prep = batch->prepared_fft_ptr[local_idx];
 	prep.valid = false;
+	fft_prep.valid = false;
 	res.job_id = job.job_id;
 	res.status = OK;
 
@@ -641,9 +766,52 @@ static void prepare_window_item_cb(void *p_userdata, uint32_t p_local_index) {
 		prepare_pack_texture_item(*batch, orig_idx, res, prep);
 	} else if (job.kind == JOB_LINEAR_MIPS_TAIL) {
 		prepare_linear_mips_item(*batch, orig_idx, res, prep);
+	} else if (job.kind == JOB_NORMAL_TO_HEIGHT) {
+		prepare_normal_to_height_item(*batch, orig_idx, res, fft_prep);
 	} else {
 		BakerCpuBackend::execute_single_job(job, res);
 	}
+}
+
+static void append_fallback_indices(const PreparedBatch &p_batch, const Vector<int> &p_gpu, const Vector<int> &p_fft, Vector<int> &r_fallback) {
+	for (int i = 0; i < p_gpu.size(); i++) {
+		r_fallback.push_back(p_batch.prepared_ptr[p_gpu[i]].original_index);
+	}
+	for (int i = 0; i < p_fft.size(); i++) {
+		r_fallback.push_back(p_batch.prepared_fft_ptr[p_fft[i]].original_index);
+	}
+}
+
+Error BakerGpuBackend::_submit_window_to_gpu_thread(
+		PreparedBatch &r_batch,
+		const Vector<int> &p_gpu_indices,
+		const Vector<int> &p_fft_indices,
+		Vector<BakeJobResult> &r_results,
+		Vector<int> &r_fallback_indices) {
+	MutexLock submit_lock(submit_mutex);
+	MutexLock<BinaryMutex> lock(queue_mutex);
+	if (!initialized || shutdown_requested) {
+		append_fallback_indices(r_batch, p_gpu_indices, p_fft_indices, r_fallback_indices);
+		return OK;
+	}
+	pending_prepared = &r_batch;
+	pending_gpu_indices = &p_gpu_indices;
+	pending_fft_indices = &p_fft_indices;
+	pending_results = &r_results;
+	pending_fallback_indices = &r_fallback_indices;
+	batch_done = false;
+	batch_aborted = false;
+	batch_pending = true;
+	queue_cv.notify_one();
+	while (!batch_done && (gpu_busy || !shutdown_requested)) {
+		done_cv.wait(lock);
+	}
+	if (batch_done && !batch_aborted) {
+		return pending_status;
+	}
+	batch_pending = false;
+	append_fallback_indices(r_batch, p_gpu_indices, p_fft_indices, r_fallback_indices);
+	return OK;
 }
 
 Error BakerGpuBackend::_execute_window(const Vector<BakeJob> &p_jobs, int p_start, int p_count, Vector<BakeJobResult> &r_results) {
@@ -651,9 +819,11 @@ Error BakerGpuBackend::_execute_window(const Vector<BakeJob> &p_jobs, int p_star
 	batch.jobs = &p_jobs;
 	batch.results = &r_results;
 	batch.prepared.resize(p_count);
+	batch.prepared_fft.resize(p_count);
 	batch.jobs_ptr = p_jobs.ptr();
 	batch.results_ptr = r_results.ptrw();
 	batch.prepared_ptr = batch.prepared.ptrw();
+	batch.prepared_fft_ptr = batch.prepared_fft.ptrw();
 	batch.window_start = p_start;
 	batch.ready_shader_mask = ready_shader_mask.load(std::memory_order_acquire);
 	batch.budget_bytes = static_cast<uint64_t>(vram_budget_mb.load(std::memory_order_relaxed)) * 1024ull * 1024ull;
@@ -673,45 +843,24 @@ Error BakerGpuBackend::_execute_window(const Vector<BakeJob> &p_jobs, int p_star
 	}
 
 	Vector<int> gpu_indices;
+	Vector<int> fft_indices;
 	for (int i = 0; i < p_count; i++) {
 		if (batch.prepared_ptr[i].valid) {
 			gpu_indices.push_back(i);
+		}
+		if (batch.prepared_fft_ptr[i].valid) {
+			fft_indices.push_back(i);
 		}
 	}
 
 	Vector<int> fallback_indices;
 	Error gpu_err = OK;
-	if (!gpu_indices.is_empty()) {
-		MutexLock submit_lock(submit_mutex);
-		MutexLock<BinaryMutex> lock(queue_mutex);
-		if (!initialized || shutdown_requested) {
-			for (int i = 0; i < gpu_indices.size(); i++) {
-				fallback_indices.push_back(batch.prepared_ptr[gpu_indices[i]].original_index);
-			}
-		} else {
-			pending_prepared = &batch;
-			pending_gpu_indices = &gpu_indices;
-			pending_results = &r_results;
-			pending_fallback_indices = &fallback_indices;
-			batch_done = false;
-			batch_aborted = false;
-			batch_pending = true;
-			queue_cv.notify_one();
-			while (!batch_done && (gpu_busy || !shutdown_requested)) {
-				done_cv.wait(lock);
-			}
-			if (batch_done && !batch_aborted) {
-				gpu_err = pending_status;
-			} else {
-				batch_pending = false;
-				for (int i = 0; i < gpu_indices.size(); i++) {
-					fallback_indices.push_back(batch.prepared_ptr[gpu_indices[i]].original_index);
-				}
-			}
-		}
+	if (!gpu_indices.is_empty() || !fft_indices.is_empty()) {
+		gpu_err = _submit_window_to_gpu_thread(batch, gpu_indices, fft_indices, r_results, fallback_indices);
 	}
 
 	batch.prepared.clear();
+	batch.prepared_fft.clear();
 	if (!fallback_indices.is_empty()) {
 		run_cpu_fallback_for_indices(p_jobs, fallback_indices, r_results);
 	}
@@ -728,6 +877,11 @@ static uint64_t estimate_job_host_bytes(const BakeJob &p_job) {
 		const uint64_t w = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.linear_mips.width)));
 		const uint64_t h = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.linear_mips.height)));
 		return (w * h * 16ull) / 3ull;
+	}
+	if (p_job.kind == JOB_NORMAL_TO_HEIGHT) {
+		const uint64_t w = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.normal_height.width)));
+		const uint64_t h = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.normal_height.height)));
+		return w * h * 8ull;
 	}
 	return 0ull;
 }
