@@ -405,7 +405,7 @@ TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak multi-BA2, zlib, ov
 	DirAccess::remove_absolute(gpak_path);
 }
 
-TEST_CASE("[GardenTextureBaker] pack_resources_batch_to_gpak parallel Animation round-trip") {
+TEST_CASE("[SceneTree][GardenTextureBaker] pack_resources_batch_to_gpak parallel Animation round-trip") {
 	ScopedAudioPackedData pd;
 	const String gpak_path = TestUtils::get_temp_path("test_anim_batch.gpak");
 	Ref<GpakWriter> writer;
