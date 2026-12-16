@@ -18,6 +18,23 @@
 				Processes a batch of DDS textures in parallel across C++ worker threads, rebuilds sRGB linear mip tails and partial mip chains in a single GPU/CPU wave, extracts 16x16 GI tone thumbnails directly from the matching mip level, packs each texture into GSTF v2 format with Zstd-compressed mips, and optionally commits the resulting [code].stex[/code] entries directly into [param writer].
 			</description>
 		</method>
+		<method name="bake_mesh_scenes_batch_to_gpak">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<param index="1" name="writer" type="GpakWriter" default="null" />
+			<description>
+				Emits Godot binary [code].scn[/code] ([code]RSRC[/code] v6 [PackedScene]) payloads directly from mesh, material, collision shape, and node descriptors in parallel across C++ worker threads without touching [RenderingServer], [PhysicsServer3D], [Node], or [SceneTree]. When [param writer] is provided, each scene is compressed with Zstd and committed directly into [param writer]; when [param writer] is [code]null[/code], raw [code]scn_bytes[/code] are returned per item. Unsupported node, material, shape, or variant features return [code]fallback = true[/code] without failing the rest of the batch.
+			</description>
+		</method>
+		<method name="bake_nif_batch_to_gpak">
+			<return type="Array" />
+			<param index="0" name="radicle_lib_path" type="String" />
+			<param index="1" name="specs" type="Array" />
+			<param index="2" name="writer" type="GpakWriter" default="null" />
+			<description>
+				Converts a batch of NIF meshes to Godot binary [code].scn[/code] payloads in parallel C++ worker threads. Each NIF is read through the Radicle native library at [param radicle_lib_path], then gets skin rest-pose, collision, sky cover, vertex occlusion and scene emission. When [param writer] is provided, each scene is compressed with Zstd and committed directly into [param writer]; when [param writer] is [code]null[/code], raw [code]scn_bytes[/code] are returned per item. Items the native path cannot handle return [code]fallback = true[/code] without failing the rest of the batch.
+			</description>
+		</method>
 		<method name="bake_openpbr_haze_retro_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
@@ -146,6 +163,29 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if the local Vulkan compute backend is active and ready.
+			</description>
+		</method>
+		<method name="pack_ba2_audio_batch_to_gpak">
+			<return type="Dictionary" />
+			<param index="0" name="ba2_paths" type="PackedStringArray" />
+			<param index="1" name="options" type="Dictionary" />
+			<param index="2" name="writer" type="GpakWriter" />
+			<description>
+				Indexes Fallout 4 [code]GNRL[/code] audio [code].ba2[/code] archives (plus optional [code]loose_roots[/code] and [code]loose_overrides[/code]), opens per-worker file handles with no global read lock, decompresses zlib-compressed BA2 chunks in parallel across worker threads, converts [code].fuz[/code], [code].xwm[/code], and PCM [code].wav[/code] entries into [code]GFUZ[/code] payloads with parallel SHA-256/CRC32/Zstd preparation, and commits all entries in deterministic sorted order into [param writer].
+				Optional [param options] keys: [code]codec[/code] ([int], default [code]3[/code] = NativeXwm; [code]1[/code] = LosslessDeltaBrotli, [code]2[/code] = ImaAdpcm), [code]filter[/code] ([String]), [code]limit[/code] ([int]), [code]loose_roots[/code] ([PackedStringArray]), [code]loose_overrides[/code] ([Dictionary]), [code]progress_callback[/code] ([Callable]), [code]wave_size[/code] ([int], default [code]512[/code]), [code]wav_compression_mode[/code] ([int], default [code]1[/code] = Zstd), and [code]skip_non_gnrl[/code] ([bool], default [code]true[/code]).
+				Returns a [Dictionary] with keys [code]ok[/code], [code]total[/code], [code]done[/code], [code]failed[/code], [code]fallback_count[/code], [code]fallback_entries[/code], [code]bytes_written[/code], [code]first_error[/code], and [code]elapsed_ms[/code].
+			</description>
+		</method>
+		<method name="pack_resources_batch_to_gpak">
+			<return type="Dictionary" />
+			<param index="0" name="virtual_paths" type="PackedStringArray" />
+			<param index="1" name="resources" type="Array" />
+			<param index="2" name="writer" type="GpakWriter" />
+			<param index="3" name="compression_mode" type="int" default="1" />
+			<param index="4" name="saver_flags" type="int" default="0" />
+			<description>
+				Serializes a batch of Godot [Resource] objects (such as converted [Animation] resources) to binary [code]RSRC[/code] format and computes SHA-256, optional Zstd compression, and CRC32 in parallel across worker threads, then commits every entry in deterministic input order into [param writer].
+				Returns a [Dictionary] with keys [code]ok[/code], [code]total[/code], [code]done[/code], [code]failed[/code], [code]bytes_written[/code], [code]first_error[/code], [code]errors[/code], and [code]elapsed_ms[/code].
 			</description>
 		</method>
 		<method name="set_vram_budget_mb">
