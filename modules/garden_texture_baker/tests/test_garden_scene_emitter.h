@@ -500,12 +500,13 @@ TEST_CASE("[SceneTree][GardenTextureBaker] bake_mesh_scenes_batch_to_gpak round-
 			"void fragment() { ALBEDO = texture(albedo_tex, UV * uv_scale).rgb * base_color.rgb * tint_vec3; ROUGHNESS = roughness_scale; }\n";
 	REQUIRE(write_text_file(shader_path, shader_code));
 
-	PackedByteArray rgba;
-	rgba.resize(4 * 4 * 4);
-	for (int i = 0; i < rgba.size(); i++) {
-		rgba.write[i] = 200;
+	PackedByteArray dxt1_mips;
+	dxt1_mips.resize(3 * 8);
+	for (int i = 0; i < dxt1_mips.size(); i++) {
+		dxt1_mips.write[i] = 200;
 	}
-	const PackedByteArray stex_bytes = GpakWriter::pack_stex_v2(Image::FORMAT_RGBA8, 4, 4, rgba, Vector2i(), 1);
+	const PackedByteArray stex_bytes = GpakWriter::pack_stex_v2(Image::FORMAT_DXT1, 4, 4, dxt1_mips, Vector2i(), 1);
+	REQUIRE(stex_bytes.size() > 0);
 	REQUIRE(write_bytes_file(stex_path, stex_bytes));
 
 	Dictionary spec = make_full_scene_spec(shader_path, stex_path);
