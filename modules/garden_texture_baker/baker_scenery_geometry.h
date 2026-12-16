@@ -36,7 +36,6 @@
 #include "core/variant/array.h"
 #include "core/variant/dictionary.h"
 
-// One triangle soup with its search tree and roofline: MeshError.cs over plain data.
 class GardenSceneryMesh : public RefCounted {
 	GDCLASS(GardenSceneryMesh, RefCounted);
 

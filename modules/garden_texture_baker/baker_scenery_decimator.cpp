@@ -58,7 +58,6 @@ struct Key3Hash {
 	}
 };
 
-// A map that is walked in insertion order, like a .NET Dictionary nothing was removed from.
 template <class Value>
 struct OrderedMap {
 	std::unordered_map<Key3, size_t, Key3Hash> index;
@@ -118,12 +117,10 @@ struct Collapse {
 	int u, v, version_u, version_v;
 };
 
-// .NET sorts NaN before every number.
 bool cost_less(double a, double b) {
 	return std::isnan(a) ? !std::isnan(b) : a < b;
 }
 
-// .NET PriorityQueue: a four-way heap. Its sift rules decide which of two equal costs leaves first.
 class Queue {
 	std::vector<std::pair<Collapse, double>> nodes;
 
@@ -246,7 +243,6 @@ struct Mesh {
 			point_of[s].resize(count);
 			for (int v = 0; v < count; v++) {
 				const double x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
-				// nearbyint rounds ties to even, as Math.Round does.
 				const Key3 key = { static_cast<int64_t>(std::nearbyint((x - min_x) / cell)),
 					static_cast<int64_t>(std::nearbyint((y - min_y) / cell)),
 					static_cast<int64_t>(std::nearbyint((z - min_z) / cell)) };
@@ -417,7 +413,6 @@ struct Mesh {
 			if (normal_count < (static_cast<int64_t>(c) + 1) * 3) {
 				continue;
 			}
-			// Summed in float, as the C# expression is.
 			const float sum = normals[c * 3] * normals[vertex * 3] + normals[c * 3 + 1] * normals[vertex * 3 + 1] + normals[c * 3 + 2] * normals[vertex * 3 + 2];
 			const double dot = sum;
 			if (dot > best_dot) {
@@ -490,7 +485,6 @@ struct Mesh {
 	}
 };
 
-// MeshDecimatorFoldCheck.cs.
 struct FoldCheck {
 	OrderedMap<double> folded;
 	std::vector<Facet> dying, fan;
@@ -646,7 +640,6 @@ struct Runner {
 	std::unordered_set<Key3, Key3Hash> seen;
 	std::vector<Moved> moved;
 	std::unordered_map<Key3, int, Key3Hash> existing;
-	// Insertion order is push order, which breaks ties between equal costs.
 	OrderedMap<char> around;
 	int collapses = 0;
 	int refills = 0;
@@ -675,7 +668,6 @@ struct Runner {
 		Quadric sum = mesh.q[u];
 		sum.add(mesh.q[v]);
 		const double at = sum.at(mesh.px[v], mesh.py[v], mesh.pz[v]);
-		// Math.Max keeps a NaN.
 		return std::isnan(at) || at > 0 ? at : 0;
 	}
 

@@ -70,7 +70,6 @@ struct Cast {
 	int owner{ -1 };
 };
 
-// The proxy surface has no card owner filter, so the three picks are traced here; alpha test, overlay and shading come from Surface.
 class Tracer {
 public:
 	Tracer(const ProxySource &p_source, const ImpostorJob &p_job) :

@@ -36,7 +36,6 @@
 // Invariant: every expression keeps the C# source's operation order and widths, so both produce the same numbers.
 namespace GardenSceneryKernels {
 
-// The seeded System.Random sequence of .NET.
 class DotNetRandom {
 	int32_t seeds[56] = {};
 	int next_index = 0;
@@ -74,7 +73,6 @@ class ErrorMesh {
 	double one_sided_percentile(const ErrorMesh &to, int samples, double percentile, int seed) const;
 
 public:
-	// False for anything the C# code has to handle itself: a ragged array, non-finite or absurd coordinates.
 	bool build(const double *values, int64_t count, int azimuths, double bin);
 
 	double distance(double x, double y, double z) const;
@@ -83,7 +81,6 @@ public:
 	double roofline_error(const ErrorMesh &other, double percentile) const;
 };
 
-// One byte per grid point (column i at (first_x + i) * step, row j at (first_y - j) * step): 1 inside any triangle.
 void raster_mask(const float *triangles, int64_t count, int first_x, int first_y, int columns, int rows, double step, double epsilon, uint8_t *mask);
 
 } // namespace GardenSceneryKernels

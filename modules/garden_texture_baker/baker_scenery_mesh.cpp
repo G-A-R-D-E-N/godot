@@ -294,7 +294,6 @@ double area_of(const double *t) {
 	return 0.5 * std::sqrt(cx * cx + cy * cy + cz * cz);
 }
 
-// .NET sorts NaN before every number; a degenerate triangle can produce one.
 double percentile_of(std::vector<double> &values, double percentile) {
 	if (values.empty()) {
 		return 0;
@@ -305,7 +304,6 @@ double percentile_of(std::vector<double> &values, double percentile) {
 	return values[static_cast<size_t>(index)];
 }
 
-// Array.BinarySearch's probe order, so that equal cumulative areas pick the same triangle.
 int binary_search(const std::vector<double> &values, double value) {
 	int low = 0, high = static_cast<int>(values.size()) - 1;
 	while (low <= high) {
@@ -506,7 +504,6 @@ double ErrorMesh::distance(double x, double y, double z) const {
 		if (n.count > 0) {
 			for (int i = n.first, end = n.first + n.count; i < end; i++) {
 				const double d = closest_on_triangle(x, y, z, &leaf_triangles[static_cast<size_t>(i) * 9]);
-				// Written as two rejections so that a NaN distance is taken, as in the C# query.
 				if (d >= best) {
 					continue;
 				}
@@ -587,7 +584,6 @@ double ErrorMesh::surface_error(const ErrorMesh &other, int samples, double perc
 	}
 	const double there = one_sided_percentile(other, samples, percentile, seed);
 	const double back = other.one_sided_percentile(*this, samples, percentile, static_cast<int>(static_cast<uint32_t>(seed) + 1));
-	// Math.Max returns NaN when either side is NaN.
 	return std::isnan(there) || there > back ? there : back;
 }
 

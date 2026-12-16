@@ -61,10 +61,8 @@ struct DecimatorSettings {
 	int max_refills = 0;
 };
 
-// One entry per reached target, each holding one index list per surface.
 using DecimatorLevels = std::vector<std::vector<std::vector<int32_t>>>;
 
-// False for coordinates the C# code has to handle itself.
 bool decimate(const std::vector<DecimatorInput> &surfaces, const std::vector<int32_t> &targets, const DecimatorSettings &settings, DecimatorLevels &r_levels);
 
 } // namespace GardenSceneryKernels

@@ -49,7 +49,6 @@ static Dictionary source_with(const StringName &p_key, const Variant &p_value) {
 	return source;
 }
 
-// A head-on card twice as wide as the unit quad, so only the two middle columns of a 4x4 atlas hit it.
 static Array card_view(int p_owner) {
 	PackedFloat64Array jitter;
 	jitter.resize(32);
@@ -87,7 +86,6 @@ static Dictionary material_of(const Dictionary &p_source) {
 	return Array(p_source["material_table"])[0];
 }
 
-// UVs equal the quad's x and y, so a ray's model position names the texel it reads.
 static Dictionary mapped_source(const StringName &p_key, const Variant &p_value) {
 	Dictionary source = source_with(p_key, p_value);
 	source["uvs"] = PackedFloat32Array({ 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1 });
@@ -107,7 +105,6 @@ static float to_srgb(float p_linear) {
 	return p_linear <= 0.0031308f ? p_linear * 12.92f : 1.055f * std::pow(p_linear, 1.0f / 2.4f) - 0.055f;
 }
 
-// A head-on view that exactly covers the unit quad.
 static Dictionary quad_view(int p_x, int p_y, int p_side, int p_rays) {
 	PackedFloat64Array jitter;
 	jitter.resize(p_side * p_side * p_rays * p_rays * 2);
@@ -252,7 +249,6 @@ TEST_CASE("[GardenTextureBaker] Impostor normals decode into the view frame and 
 	back["basis"] = PackedFloat64Array({ 0.5, 0.5, 0.5, -1, 0, 0, 0, 1, 0, 0, 0, -1 });
 	check_normal(Array{ back }, -nx, ny, nz);
 
-	// Without the mirror the two sides' depth would cancel in the shared texel.
 	const double length = std::sqrt(ny * ny + nz * nz);
 	check_normal(Array{ front, back }, 0, ny / length, nz / length);
 }
@@ -301,7 +297,6 @@ TEST_CASE("[GardenTextureBaker] Impostor specular clamps per sample and normal s
 	const Dictionary clamped = GardenImpostorBaker::bake(striped, Array{ quad_view(0, 0, 1, 2) }, settings_of(1, 2));
 	REQUIRE_FALSE(clamped.has("error"));
 	const PackedFloat32Array spec = clamped["smooth_spec"];
-	// Samples are 4 and 0: clamping each to 2 averages to 1, stored halved.
 	CHECK(spec[0] == doctest::Approx(0.5));
 	CHECK(spec[1] == doctest::Approx(0.5));
 
@@ -309,7 +304,6 @@ TEST_CASE("[GardenTextureBaker] Impostor specular clamps per sample and normal s
 	const Dictionary spread = GardenImpostorBaker::bake(tilted, Array{ quad_view(0, 0, 1, 2) }, settings_of(1, 2));
 	REQUIRE_FALSE(spread.has("error"));
 	const PackedFloat32Array widened = spread["smooth_spec"];
-	// Roughness 0.5 widened by the variance cap 0.35.
 	CHECK(widened[1] == doctest::Approx(1 - std::sqrt(0.25 + 0.35)).epsilon(1e-4));
 	const PackedFloat32Array normal = spread["normal"];
 	CHECK(normal[0] == doctest::Approx(0.5).epsilon(1e-4));

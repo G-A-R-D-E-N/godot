@@ -136,7 +136,6 @@ Dictionary GardenImpostorBaker::bake(const Dictionary &p_source, const Array &p_
 	if (const char *problem = read_job(p_views, p_settings, data)) {
 		return impostor_failure(problem);
 	}
-	// The scenery reader validates the shared source layout; the empty mesh and unit settings only satisfy its signature.
 	Dictionary unused_settings;
 	unused_settings["size"] = 1;
 	unused_settings["samples_per_axis"] = 1;

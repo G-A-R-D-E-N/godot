@@ -127,7 +127,6 @@ struct Scene {
 		triangle(p_away ? d : b, p_material);
 	}
 
-	// A quad at height p_z that the floor below it sees from its front.
 	void ceiling(double p_z) {
 		const double a[9] = { -10, -10, p_z, 10, -10, p_z, 10, 10, p_z };
 		const double b[9] = { -10, -10, p_z, 10, 10, p_z, -10, 10, p_z };

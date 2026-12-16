@@ -40,7 +40,6 @@ namespace GardenScenery {
 
 constexpr uint32_t AO_SAMPLE_VALID_BIT = 1;
 constexpr uint32_t AO_SAMPLE_BURIED_BIT = 2;
-// Set when a ground lookup left the lattice: the caller re-samples that point on its own ground.
 constexpr uint32_t AO_SAMPLE_NEEDS_CALLBACK_BIT = 4;
 
 constexpr int AO_MAX_RAYS = 4096;

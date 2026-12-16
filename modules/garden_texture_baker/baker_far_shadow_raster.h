@@ -36,7 +36,6 @@
 
 namespace GardenBaker {
 
-// p_tests keys: uvs, alphas, tri_test, test_mask, test_channel, test_threshold, test_dither, masks, mask_size, mask_channels.
 Dictionary far_shadow_raster_region(
 		const PackedFloat32Array &p_positions,
 		const PackedInt32Array &p_mesh_triangle_counts,
