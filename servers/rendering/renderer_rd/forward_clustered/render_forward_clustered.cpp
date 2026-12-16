@@ -329,7 +329,7 @@ RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_nor
 }
 
 uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_normal_roughness_usage_bits(bool p_resolve, bool p_msaa, bool p_storage) {
-	return RenderSceneBuffersRD::get_color_usage_bits(p_resolve, p_msaa, p_storage);
+	return RenderSceneBuffersRD::get_color_usage_bits(p_resolve, p_msaa, p_storage) | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT; // PtDenoiser copies it into its history guide.
 }
 
 RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_voxelgi_format() {

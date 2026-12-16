@@ -95,6 +95,7 @@ private:
 	NrdAbi::InstanceDesc inst_desc = {};
 	Size2i allocated_size;
 	uint32_t frame_counter = 0;
+	bool restart_history = false;
 
 	PtNrdPackShaderRD *pack_shader = nullptr;
 	RID pack_version;

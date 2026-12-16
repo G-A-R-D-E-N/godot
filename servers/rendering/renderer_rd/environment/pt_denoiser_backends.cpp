@@ -41,7 +41,6 @@ void PtDenoiser::register_project_settings() {
 }
 
 PtDenoiser::Backend PtDenoiser::resolve_configured_backend() {
-	register_project_settings();
 	OS *os = OS::get_singleton();
 	if (os != nullptr) {
 		const String env = os->get_environment("GARDEN_PT_DENOISER_BACKEND").strip_edges().to_lower();

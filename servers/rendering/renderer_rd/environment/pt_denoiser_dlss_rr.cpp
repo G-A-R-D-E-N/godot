@@ -197,6 +197,7 @@ void PtDenoiserDlssRr::shutdown_process() {
 		OS::get_singleton()->close_dynamic_library(s_sl_dll_handle);
 		s_sl_dll_handle = nullptr;
 	}
+	s_sl_init_failed = s_sl_eval_failed = false;
 }
 
 struct SlEvalPayload {
@@ -564,7 +565,6 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 		cb_res[i] = { rids[i], RD::CALLBACK_RESOURCE_TYPE_TEXTURE, usages[i] };
 	}
 	if (rd->driver_callback_add(&_sl_eval_driver_callback, payload, VectorView<RD::CallbackResource>(cb_res, 9)) != OK) {
-		s_sl_eval_failed = true;
 		memdelete(payload);
 		return false;
 	}
@@ -595,4 +595,5 @@ void PtDenoiserDlssRr::release() {
 		_free_sl_rid(rd, sampler_nearest);
 	}
 	sl_initialized = sl_device_bound = load_attempted = banner_printed = false;
+	s_sl_init_failed = s_sl_eval_failed = false;
 }

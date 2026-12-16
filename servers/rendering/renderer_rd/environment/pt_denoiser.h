@@ -202,7 +202,7 @@ private:
 	bool _dispatch_temporal(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, uint32_t p_dst_slot);
 	bool _dispatch_atrous(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, uint32_t p_slot, RID &r_final_diff, RID &r_final_spec);
 	bool _dispatch_remodulate(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, RID p_diff, RID p_spec, bool p_decode_ycocg = false);
-	void _copy_prev_normal_roughness(RD *p_rd, const FrameInputs &p_inputs);
+	bool _copy_prev_normal_roughness(RD *p_rd, const FrameInputs &p_inputs);
 };
 
 } // namespace RendererRD

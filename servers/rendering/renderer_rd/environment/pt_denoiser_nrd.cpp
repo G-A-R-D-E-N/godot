@@ -529,7 +529,8 @@ bool PtDenoiserNrd::dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDe
 	common.rectSizePrev[0] = uint16_t(p_inputs.size.x);
 	common.rectSizePrev[1] = uint16_t(p_inputs.size.y);
 	common.frameIndex = p_inputs.frame_index ? p_inputs.frame_index : frame_counter;
-	common.accumulationMode = p_inputs.history_reset ? NrdAbi::AccumulationMode::RESTART : NrdAbi::AccumulationMode::CONTINUE;
+	common.accumulationMode = (p_inputs.history_reset || restart_history) ? NrdAbi::AccumulationMode::RESTART : NrdAbi::AccumulationMode::CONTINUE;
+	restart_history = true; // Stays set if this frame fails partway, so partial history is discarded.
 	fn_set_common_settings(*nrd_instance, common);
 
 	NrdAbi::ReblurSettings reblur = {};
@@ -550,6 +551,7 @@ bool PtDenoiserNrd::dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDe
 	if (!owner->dispatch_remodulate_external(rd, p_inputs, p_config, out_diff, out_spec, true)) {
 		return false;
 	}
+	restart_history = false;
 	frame_counter++;
 	if (!banner_printed) {
 		banner_printed = true;

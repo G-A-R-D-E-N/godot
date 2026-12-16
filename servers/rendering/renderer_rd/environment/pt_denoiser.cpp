@@ -390,15 +390,16 @@ bool PtDenoiser::_dispatch_remodulate(RD *p_rd, const FrameInputs &p_inputs, con
 	return true;
 }
 
-void PtDenoiser::_copy_prev_normal_roughness(RD *p_rd, const FrameInputs &p_inputs) {
+bool PtDenoiser::_copy_prev_normal_roughness(RD *p_rd, const FrameInputs &p_inputs) {
 	if (!prev_normal_roughness.is_valid() || !p_inputs.normal_roughness.is_valid()) {
-		return;
+		return false;
 	}
 	const RD::TextureFormat src_fmt = p_rd->texture_get_format(p_inputs.normal_roughness);
 	const RD::TextureFormat dst_fmt = p_rd->texture_get_format(prev_normal_roughness);
-	if (src_fmt.format == dst_fmt.format && src_fmt.width == dst_fmt.width && src_fmt.height == dst_fmt.height) {
-		p_rd->texture_copy(p_inputs.normal_roughness, prev_normal_roughness, Vector3(0, 0, 0), Vector3(0, 0, 0), Vector3(float(p_inputs.size.x), float(p_inputs.size.y), 1.0f), 0, 0, 0, 0);
+	if (src_fmt.format != dst_fmt.format || src_fmt.width != dst_fmt.width || src_fmt.height != dst_fmt.height) {
+		return false;
 	}
+	return p_rd->texture_copy(p_inputs.normal_roughness, prev_normal_roughness, Vector3(0, 0, 0), Vector3(0, 0, 0), Vector3(float(p_inputs.size.x), float(p_inputs.size.y), 1.0f), 0, 0, 0, 0) == OK;
 }
 
 bool PtDenoiser::dispatch_remodulate_external(RD *p_rd, const FrameInputs &p_inputs, const Config &p_cfg, RID p_diff, RID p_spec, bool p_decode_ycocg) {
@@ -444,9 +445,8 @@ bool PtDenoiser::denoise(const FrameInputs &p_inputs, const Config &p_config) {
 		return false;
 	}
 
-	_copy_prev_normal_roughness(rd, p_inputs);
+	history_valid = _copy_prev_normal_roughness(rd, p_inputs);
 	history_index = dst_slot;
-	history_valid = true;
 	if (last_logged_backend != BACKEND_NATIVE_REBLUR) {
 		last_logged_backend = BACKEND_NATIVE_REBLUR;
 		print_line(vformat("PT_DENOISER backend=NATIVE_REBLUR atrous=%d size=%dx%d", int(cfg.atrous_iterations), p_inputs.size.x, p_inputs.size.y));
@@ -490,29 +490,31 @@ void PtDenoiser::release() {
 		_free_rid_if_valid(rd, temporal_pipeline);
 		_free_rid_if_valid(rd, atrous_pipeline);
 		_free_rid_if_valid(rd, remod_pipeline);
-	}
-	if (temporal_shader != nullptr) {
-		if (temporal_version.is_valid()) {
-			temporal_shader->version_free(temporal_version);
-			temporal_version = RID();
+
+		// Shader versions free RD RIDs, including from ~ShaderRD, so only tear down while RD exists.
+		if (temporal_shader != nullptr) {
+			if (temporal_version.is_valid()) {
+				temporal_shader->version_free(temporal_version);
+				temporal_version = RID();
+			}
+			memdelete(temporal_shader);
+			temporal_shader = nullptr;
 		}
-		memdelete(temporal_shader);
-		temporal_shader = nullptr;
-	}
-	if (atrous_shader != nullptr) {
-		if (atrous_version.is_valid()) {
-			atrous_shader->version_free(atrous_version);
-			atrous_version = RID();
+		if (atrous_shader != nullptr) {
+			if (atrous_version.is_valid()) {
+				atrous_shader->version_free(atrous_version);
+				atrous_version = RID();
+			}
+			memdelete(atrous_shader);
+			atrous_shader = nullptr;
 		}
-		memdelete(atrous_shader);
-		atrous_shader = nullptr;
-	}
-	if (remod_shader != nullptr) {
-		if (remod_version.is_valid()) {
-			remod_shader->version_free(remod_version);
-			remod_version = RID();
+		if (remod_shader != nullptr) {
+			if (remod_version.is_valid()) {
+				remod_shader->version_free(remod_version);
+				remod_version = RID();
+			}
+			memdelete(remod_shader);
+			remod_shader = nullptr;
 		}
-		memdelete(remod_shader);
-		remod_shader = nullptr;
 	}
 }
