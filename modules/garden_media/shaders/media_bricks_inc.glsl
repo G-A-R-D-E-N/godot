@@ -42,6 +42,7 @@ struct MediaViewInstance {
 	vec4 extent;
 	uvec4 flags;
 	vec4 bound;
+	vec4 screen_rect;
 };
 
 #define MEDIA_VIEW_IN_FRUSTUM 1u
