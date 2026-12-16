@@ -384,13 +384,19 @@ void reject_duplicate_nif_paths(std::vector<NifBatchJob> &r_jobs) {
 		if (j.virtual_path.is_empty()) {
 			continue;
 		}
-		const String key = j.virtual_path.replace("\\", "/").trim_prefix("/");
-		if (seen.has(key)) {
+		const CharString utf8 = j.virtual_path.utf8();
+		if (!gpak_validate_virtual_path_utf8(reinterpret_cast<const uint8_t *>(utf8.get_data()), static_cast<size_t>(utf8.length()))) {
+			j.ok = false;
+			j.fallback = false;
+			j.error = vformat("invalid virtual_path: %s", j.virtual_path);
+			continue;
+		}
+		if (seen.has(j.virtual_path)) {
 			j.ok = false;
 			j.fallback = false;
 			j.error = vformat("duplicate virtual_path: %s", j.virtual_path);
 		} else {
-			seen.insert(key);
+			seen.insert(j.virtual_path);
 		}
 	}
 }
