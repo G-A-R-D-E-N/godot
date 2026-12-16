@@ -113,7 +113,8 @@ Ref<Animation> build_animation_clip(const Dictionary &p_spec, String &r_error) {
 
 	const Array meta_names = meta.keys();
 	for (int i = 0; i < meta_names.size(); i++) {
-		animation->set_meta(StringName(meta_names[i]), meta[meta_names[i]]);
+		const StringName meta_name = meta_names[i];
+		animation->set_meta(meta_name, meta[meta_names[i]]);
 	}
 	return animation;
 }
