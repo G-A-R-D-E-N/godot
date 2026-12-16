@@ -93,13 +93,18 @@ struct ToneTex {
 
 	static void downsample_texel(const ToneMip &p_prev, ToneMip &r_next, int p_x, int p_y) {
 		const size_t o = static_cast<size_t>(p_y * r_next.w + p_x);
-		for (int dy = 0; dy < 2; dy++) {
-			for (int dx = 0; dx < 2; dx++) {
-				const size_t i = static_cast<size_t>(std::min(2 * p_y + dy, p_prev.h - 1) * p_prev.w + std::min(2 * p_x + dx, p_prev.w - 1));
-				r_next.cov[o] += p_prev.cov[i] * 0.25f;
-				r_next.rgb[o * 3 + 0] += p_prev.rgb[i * 3 + 0] * 0.25f;
-				r_next.rgb[o * 3 + 1] += p_prev.rgb[i * 3 + 1] * 0.25f;
-				r_next.rgb[o * 3 + 2] += p_prev.rgb[i * 3 + 2] * 0.25f;
+		const int x0 = std::min(2 * p_x, p_prev.w - 1);
+		const int y0 = std::min(2 * p_y, p_prev.h - 1);
+		const int x1 = p_x == r_next.w - 1 ? p_prev.w - 1 : 2 * p_x + 1;
+		const int y1 = p_y == r_next.h - 1 ? p_prev.h - 1 : 2 * p_y + 1;
+		const float wgt = 1.0f / static_cast<float>((x1 - x0 + 1) * (y1 - y0 + 1));
+		for (int sy = y0; sy <= y1; sy++) {
+			for (int sx = x0; sx <= x1; sx++) {
+				const size_t i = static_cast<size_t>(sy * p_prev.w + sx);
+				r_next.cov[o] += p_prev.cov[i] * wgt;
+				r_next.rgb[o * 3 + 0] += p_prev.rgb[i * 3 + 0] * wgt;
+				r_next.rgb[o * 3 + 1] += p_prev.rgb[i * 3 + 1] * wgt;
+				r_next.rgb[o * 3 + 2] += p_prev.rgb[i * 3 + 2] * wgt;
 			}
 		}
 	}
