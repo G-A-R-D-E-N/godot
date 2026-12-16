@@ -59,6 +59,7 @@ struct Ba2Entry {
 	uint32_t first_chunk = 0;
 	uint8_t chunk_count = 0;
 	uint64_t unpacked_total = 0;
+	bool oversized_packed = false;
 };
 
 struct Ba2ArchiveIndex {

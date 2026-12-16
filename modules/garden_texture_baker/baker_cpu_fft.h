@@ -45,8 +45,8 @@ struct NormalHeightSolveOutput {
 };
 
 void compute_normal_height_dims(int p_src_w, int p_src_h, int p_max_side, int &r_w, int &r_h, int &r_factor);
-void finalize_raw_heights_cpu(const float *p_raw_heights, int p_w, int p_h, float p_slope_residual, float p_clip_tail, NormalHeightSolveOutput &r_out);
-void solve_normal_to_height_cpu(const NormalToHeightJob &p_job, NormalHeightSolveOutput &r_out);
+Error finalize_raw_heights_cpu(const float *p_raw_heights, int p_w, int p_h, float p_slope_residual, float p_clip_tail, NormalHeightSolveOutput &r_out);
+Error solve_normal_to_height_cpu(const NormalToHeightJob &p_job, NormalHeightSolveOutput &r_out);
 void encode_heights_to_r16(const Vector<float> &p_norm_heights, Vector<uint8_t> &r_out);
 void encode_heights_to_r32f(const Vector<float> &p_raw_heights, Vector<uint8_t> &r_out);
 

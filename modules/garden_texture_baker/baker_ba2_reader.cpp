@@ -80,6 +80,7 @@ struct RawEntryMeta {
 	uint32_t first_chunk = 0;
 	uint8_t chunk_count = 0;
 	uint64_t unpacked_total = 0;
+	bool oversized_packed = false;
 };
 
 Error parse_ba2_entry_table(
@@ -133,8 +134,7 @@ Error parse_ba2_entry_table(
 			}
 			// Above zlib's worst-case expansion, so packed_size alone cannot force a huge scratch buffer.
 			if (packed_size != 0U && packed_size > uint64_t(unpacked_size) + (unpacked_size >> 8) + 64U) {
-				r_error = vformat("BA2 entry %d chunk %d packed size larger than its data", static_cast<int64_t>(i), c);
-				return ERR_FILE_CORRUPT;
+				meta.oversized_packed = true;
 			}
 			if (unpacked_size > BA2_MAX_EXTRACT_BYTES - meta.unpacked_total) {
 				r_error = vformat("BA2 entry %d exceeds extraction size limit", static_cast<int64_t>(i));
@@ -209,6 +209,7 @@ Error parse_ba2_string_table(
 		out.first_chunk = static_cast<uint32_t>(r_index.chunks.size());
 		out.chunk_count = rm.chunk_count;
 		out.unpacked_total = rm.unpacked_total;
+		out.oversized_packed = rm.oversized_packed;
 		for (uint8_t c = 0; c < rm.chunk_count; c++) {
 			r_index.chunks.push_back(p_all_chunks[rm.first_chunk + c]);
 		}
@@ -349,6 +350,10 @@ Error read_ba2_entry_from_file(
 	if (p_entry.unpacked_total > BA2_MAX_EXTRACT_BYTES) {
 		r_error = "BA2 entry exceeds extraction limit";
 		return ERR_OUT_OF_MEMORY;
+	}
+	if (p_entry.oversized_packed) {
+		r_error = "BA2 entry has a chunk whose packed size is larger than its data";
+		return ERR_FILE_CORRUPT;
 	}
 	r_out.resize(static_cast<size_t>(p_entry.unpacked_total));
 	size_t write_pos = 0;

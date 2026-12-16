@@ -68,7 +68,9 @@ bool build_fft_wave_plan(const WaveExecParams &p_params, FftWavePlan &r_plan) {
 	const PreparedBatch &batch = *p_params.batch;
 	const Vector<int> &indices = *p_params.wave_indices;
 	const int wave_count = static_cast<int>(indices.size());
-	r_plan.jobs.resize(wave_count);
+	if (r_plan.jobs.resize(wave_count) != OK) {
+		return false;
+	}
 
 	uint64_t rgba_texels = 0;
 	uint64_t dst_texels = 0;
@@ -227,7 +229,7 @@ struct FftFinalizeCtx {
 	BakeJobResult *results_ptr = nullptr;
 };
 
-void fft_finalize_item_cb(void *p_ud, uint32_t p_w) {
+bool fft_finalize_item_cb(void *p_ud, uint32_t p_w) {
 	const FftFinalizeCtx &ctx = *static_cast<const FftFinalizeCtx *>(p_ud);
 	const FftWaveJobLayout &lay = ctx.plan->jobs[static_cast<int>(p_w)];
 	const PreparedFftJob &job = ctx.batch->prepared_fft_ptr[lay.prepared_idx];
@@ -243,11 +245,15 @@ void fft_finalize_item_cb(void *p_ud, uint32_t p_w) {
 	const float residual = total > 1e-18 ? static_cast<float>(std::sqrt(missed / total)) : 0.0f;
 
 	NormalHeightSolveOutput solve;
-	finalize_raw_heights_cpu(ctx.heights_ptr + lay.complex_base, job.dst_w, job.dst_h, residual, nh.clip_tail, solve);
-
 	BakeJobResult &res = ctx.results_ptr[job.original_index];
 	res.job_id = job.job_id;
+	const Error finalize_err = finalize_raw_heights_cpu(ctx.heights_ptr + lay.complex_base, job.dst_w, job.dst_h, residual, nh.clip_tail, solve);
+	if (finalize_err != OK) {
+		res.status = finalize_err;
+		return false;
+	}
 	encode_height_result(solve, nh, res);
+	return res.status == OK;
 }
 
 bool readback_and_finalize_fft_wave(
@@ -272,10 +278,13 @@ bool readback_and_finalize_fft_wave(
 		r_results.ptrw(),
 	};
 	// Runs on the GPU thread: pool tasks could starve when every worker is blocked submitting to this thread.
+	bool all_ok = true;
 	for (int w = 0; w < count; w++) {
-		fft_finalize_item_cb(&fctx, static_cast<uint32_t>(w));
+		if (!fft_finalize_item_cb(&fctx, static_cast<uint32_t>(w))) {
+			all_ok = false;
+		}
 	}
-	return true;
+	return all_ok;
 }
 #endif
 

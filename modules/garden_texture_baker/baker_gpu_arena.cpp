@@ -219,14 +219,17 @@ bool GpuArena::ensure_capacity(RenderingDevice *p_rd, const ArenaRequest &p_req,
 		}
 		free_if_valid(p_rd, *bufs[i]);
 		*cur[i] = 0u;
-		if (target[i] > 0u) {
-			*bufs[i] = p_rd->storage_buffer_create(target[i]);
-			if (bufs[i]->is_null()) {
-				release_all(p_rd);
-				return false;
-			}
-			*cur[i] = target[i];
+	}
+	for (int i = 0; i < 6; i++) {
+		if (target[i] == 0u || *cur[i] == target[i]) {
+			continue;
 		}
+		*bufs[i] = p_rd->storage_buffer_create(target[i]);
+		if (bufs[i]->is_null()) {
+			release_all(p_rd);
+			return false;
+		}
+		*cur[i] = target[i];
 	}
 	return true;
 #else

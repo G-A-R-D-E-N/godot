@@ -134,7 +134,7 @@ void scan_loose_subdir(const String &p_dir_abs, const String &p_rel_prefix, Hash
 			if (!dir->is_link(child_abs)) {
 				scan_loose_subdir(child_abs, child_rel, r_map);
 			}
-		} else {
+		} else if (!dir->is_link(child_abs)) {
 			insert_loose_entry(child_rel, child_abs, r_map);
 		}
 	}
@@ -150,8 +150,9 @@ void scan_loose_root_audio(const String &p_root_abs, HashMap<String, AudioWorkEn
 	for (String name = root_dir->get_next(); !name.is_empty(); name = root_dir->get_next()) {
 		if (root_dir->current_is_dir()) {
 			const String lower = name.to_lower();
-			if (lower == "sound" || lower == "music") {
-				scan_loose_subdir(p_root_abs.path_join(name), lower, r_map);
+			const String top_abs = p_root_abs.path_join(name);
+			if ((lower == "sound" || lower == "music") && !root_dir->is_link(top_abs)) {
+				scan_loose_subdir(top_abs, lower, r_map);
 			}
 		}
 	}

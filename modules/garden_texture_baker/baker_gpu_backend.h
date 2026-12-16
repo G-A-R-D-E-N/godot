@@ -100,7 +100,7 @@ private:
 			bool p_is_rdo_wave,
 			Vector<BakeJobResult> &r_results,
 			Vector<int> &r_fallback_indices);
-	void _run_fft_waves_on_gpu_thread(
+	Error _run_fft_waves_on_gpu_thread(
 			PreparedBatch &p_batch,
 			const Vector<int> &p_indices,
 			Vector<BakeJobResult> &r_results,
