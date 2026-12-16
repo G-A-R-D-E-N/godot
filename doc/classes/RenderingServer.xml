@@ -3997,7 +3997,7 @@
 			<param index="4" name="callback" type="Callable" />
 			<description>
 				Asynchronous version of [method sky_bake_panorama]. Instead of stalling until the GPU has finished, the panorama is downloaded in the background and [param callback] is called with the resulting [Image] once it is ready, a few frames later. The image contains the sky as it was at the time of the request.
-				[b]Note:[/b] The delay corresponds to [member ProjectSettings.rendering/rendering_device/vsync/frame_queue_size]. The callback is called on the rendering thread. Renderers without asynchronous downloads call it immediately.
+				[b]Note:[/b] The delay corresponds to [member ProjectSettings.rendering/rendering_device/vsync/frame_queue_size]. The callback is deferred to the main thread, and receives [code]null[/code] if the download cannot be made. Renderers without asynchronous downloads call it immediately.
 			</description>
 		</method>
 		<method name="sky_create">

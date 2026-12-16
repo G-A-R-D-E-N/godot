@@ -802,7 +802,8 @@ static Ref<Image> _sky_panorama_image(const Vector<uint8_t> &p_data, const Size2
 }
 
 static void _sky_panorama_ready(const Vector<uint8_t> &p_data, const Size2i &p_size, float p_energy, const Callable &p_callback) {
-	p_callback.call(_sky_panorama_image(p_data, p_size, p_energy));
+	// Deferred: a re-bake from the callback must not run inside RD's readback flush.
+	p_callback.call_deferred(_sky_panorama_image(p_data, p_size, p_energy));
 }
 
 RID SkyRD::Sky::bake_panorama_texture(int p_roughness_layers, bool p_use_array, const Size2i &p_size) {
@@ -829,12 +830,15 @@ Ref<Image> SkyRD::Sky::bake_panorama(float p_energy, int p_roughness_layers, boo
 
 void SkyRD::Sky::bake_panorama_async(float p_energy, int p_roughness_layers, bool p_use_array, const Size2i &p_size, const Callable &p_callback) {
 	if (radiance.is_null()) {
-		p_callback.call(Ref<Image>());
+		p_callback.call_deferred(Ref<Image>());
 		return;
 	}
 	RID rad_tex = bake_panorama_texture(p_roughness_layers, p_use_array, p_size);
-	RD::get_singleton()->texture_get_data_async(rad_tex, 0, callable_mp_static(&_sky_panorama_ready).bind(p_size, p_energy, p_callback));
+	Error err = RD::get_singleton()->texture_get_data_async(rad_tex, 0, callable_mp_static(&_sky_panorama_ready).bind(p_size, p_energy, p_callback));
 	RD::get_singleton()->free_rid(rad_tex);
+	if (err != OK) {
+		p_callback.call_deferred(Ref<Image>());
+	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////
