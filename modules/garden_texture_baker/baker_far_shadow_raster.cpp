@@ -1,0 +1,193 @@
+/**************************************************************************/
+/*  baker_far_shadow_raster.cpp                                           */
+/**************************************************************************/
+
+#include "baker_far_shadow_raster.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <vector>
+
+namespace GardenBaker {
+
+namespace {
+
+constexpr int FAR_SHADOW_MAX_STEPS = 1 << 15;
+
+struct Vec3 {
+	double x;
+	double y;
+	double z;
+};
+
+Vec3 far_shadow_apply(const double *p_m, float p_x, float p_y, float p_z) {
+	const double x = p_x, y = p_y, z = p_z;
+	return { p_m[0] * x + p_m[1] * y + p_m[2] * z + p_m[3],
+		p_m[4] * x + p_m[5] * y + p_m[6] * z + p_m[7],
+		p_m[8] * x + p_m[9] * y + p_m[10] * z + p_m[11] };
+}
+
+Vec3 far_shadow_sub(const Vec3 &p_a, const Vec3 &p_b) {
+	return { p_a.x - p_b.x, p_a.y - p_b.y, p_a.z - p_b.z };
+}
+
+double far_shadow_length(const Vec3 &p_v) {
+	return std::sqrt(p_v.x * p_v.x + p_v.y * p_v.y + p_v.z * p_v.z);
+}
+
+struct RasterCanvas {
+	int min_x = 0;
+	int min_y = 0;
+	int max_x = 0;
+	int max_y = 0;
+	int texels = 0;
+	int subs = 0;
+	double cell = 0;
+	double texel = 0;
+	double spacing = 0;
+	size_t per_cell = 0;
+	int64_t samples = 0;
+	std::vector<float> top;
+	std::vector<float> bottom;
+	std::vector<uint16_t> mask;
+
+	bool locate(double p_east, double p_north, size_t &r_cell, int &r_texel, int &r_bit) const {
+		const double fx = std::floor(p_east / cell), fy = std::floor(p_north / cell);
+		if (fx < min_x || fx > max_x || fy < min_y || fy > max_y) {
+			return false;
+		}
+		const int cx = (int)fx, cy = (int)fy;
+		const double tx = (p_east - cx * cell) / texel, ty = (p_north - cy * cell) / texel;
+		const int i = std::clamp((int)tx, 0, texels - 1), j = std::clamp((int)ty, 0, texels - 1);
+		const int sx = std::clamp((int)((tx - i) * subs), 0, subs - 1), sy = std::clamp((int)((ty - j) * subs), 0, subs - 1);
+		r_cell = (size_t)(cy - min_y) * (size_t)(max_x - min_x + 1) + (size_t)(cx - min_x);
+		r_texel = j * texels + i;
+		r_bit = sy * subs + sx;
+		return true;
+	}
+
+	void mark(size_t p_cell, int p_texel, int p_bit, double p_up) {
+		const size_t t = p_cell * per_cell + (size_t)p_texel;
+		const float h = (float)p_up;
+		if (h > top[t]) {
+			top[t] = h;
+		}
+		if (h < bottom[t]) {
+			bottom[t] = h;
+		}
+		mask[t] = (uint16_t)(mask[t] | (1u << p_bit));
+		samples++;
+	}
+
+	void triangle(const Vec3 &p_a, const Vec3 &p_b, const Vec3 &p_c) {
+		const double edge = std::max(far_shadow_length(far_shadow_sub(p_b, p_a)),
+				std::max(far_shadow_length(far_shadow_sub(p_c, p_b)), far_shadow_length(far_shadow_sub(p_a, p_c))));
+		if (!std::isfinite(edge)) {
+			return;
+		}
+		const int steps = (int)std::clamp(std::ceil(edge / spacing), 1.0, (double)FAR_SHADOW_MAX_STEPS);
+		const double inv = 1.0 / steps;
+		for (int i = 0; i <= steps; i++) {
+			for (int j = 0; i + j <= steps; j++) {
+				const double u = i * inv, v = j * inv, w = 1 - u - v;
+				const double east = p_a.x * w + p_b.x * u + p_c.x * v, north = p_a.y * w + p_b.y * u + p_c.y * v;
+				size_t cell_index = 0;
+				int texel = 0, bit = 0;
+				if (!locate(east, north, cell_index, texel, bit)) {
+					continue;
+				}
+				mark(cell_index, texel, bit, p_a.z * w + p_b.z * u + p_c.z * v);
+			}
+		}
+	}
+};
+
+} // namespace
+
+Dictionary far_shadow_raster_region(
+		const PackedFloat32Array &p_positions,
+		const PackedInt32Array &p_triangle_counts,
+		const PackedFloat64Array &p_matrices,
+		int p_min_cell_x,
+		int p_min_cell_y,
+		int p_max_cell_x,
+		int p_max_cell_y,
+		double p_cell_metres,
+		double p_texel_metres,
+		int p_texels_per_cell,
+		int p_sub_samples,
+		double p_spacing) {
+	Dictionary out;
+	const int64_t placements = p_triangle_counts.size();
+	if (p_max_cell_x < p_min_cell_x || p_max_cell_y < p_min_cell_y || p_texels_per_cell <= 0 || p_sub_samples <= 0 ||
+			p_sub_samples * p_sub_samples > 16 || p_matrices.size() != placements * 12) {
+		return out;
+	}
+	int64_t triangles = 0;
+	for (int64_t k = 0; k < placements; k++) {
+		if (p_triangle_counts[k] < 0) {
+			return out;
+		}
+		triangles += p_triangle_counts[k];
+	}
+	if (p_positions.size() != triangles * 9) {
+		return out;
+	}
+
+	RasterCanvas canvas;
+	canvas.min_x = p_min_cell_x;
+	canvas.min_y = p_min_cell_y;
+	canvas.max_x = p_max_cell_x;
+	canvas.max_y = p_max_cell_y;
+	canvas.texels = p_texels_per_cell;
+	canvas.subs = p_sub_samples;
+	canvas.cell = p_cell_metres;
+	canvas.texel = p_texel_metres;
+	canvas.spacing = p_spacing;
+	canvas.per_cell = (size_t)p_texels_per_cell * (size_t)p_texels_per_cell;
+	const size_t cells = (size_t)(p_max_cell_x - p_min_cell_x + 1) * (size_t)(p_max_cell_y - p_min_cell_y + 1);
+	canvas.top.assign(cells * canvas.per_cell, -INFINITY);
+	canvas.bottom.assign(cells * canvas.per_cell, INFINITY);
+	canvas.mask.assign(cells * canvas.per_cell, 0);
+
+	const double e0 = p_min_cell_x * p_cell_metres, n0 = p_min_cell_y * p_cell_metres;
+	const double e1 = (p_max_cell_x + 1) * p_cell_metres, n1 = (p_max_cell_y + 1) * p_cell_metres;
+	const float *positions = p_positions.ptr();
+	const double *matrices = p_matrices.ptr();
+	size_t at = 0;
+	for (int64_t k = 0; k < placements; k++) {
+		const double *m = matrices + k * 12;
+		for (int64_t t = 0; t < p_triangle_counts[k]; t++, at += 9) {
+			const float *v = positions + at;
+			const Vec3 va = far_shadow_apply(m, v[0], v[1], v[2]);
+			const Vec3 vb = far_shadow_apply(m, v[3], v[4], v[5]);
+			const Vec3 vc = far_shadow_apply(m, v[6], v[7], v[8]);
+			if (std::max(va.x, std::max(vb.x, vc.x)) < e0 || std::min(va.x, std::min(vb.x, vc.x)) > e1 ||
+					std::max(va.y, std::max(vb.y, vc.y)) < n0 || std::min(va.y, std::min(vb.y, vc.y)) > n1) {
+				continue;
+			}
+			canvas.triangle(va, vb, vc);
+		}
+	}
+
+	PackedFloat32Array top;
+	PackedFloat32Array bottom;
+	PackedInt32Array mask;
+	top.resize((int64_t)canvas.top.size());
+	bottom.resize((int64_t)canvas.bottom.size());
+	mask.resize((int64_t)canvas.mask.size());
+	std::copy(canvas.top.begin(), canvas.top.end(), top.ptrw());
+	std::copy(canvas.bottom.begin(), canvas.bottom.end(), bottom.ptrw());
+	int32_t *mask_out = mask.ptrw();
+	for (size_t i = 0; i < canvas.mask.size(); i++) {
+		mask_out[i] = canvas.mask[i];
+	}
+	out["samples"] = canvas.samples;
+	out["top"] = top;
+	out["bottom"] = bottom;
+	out["mask"] = mask;
+	return out;
+}
+
+} // namespace GardenBaker
