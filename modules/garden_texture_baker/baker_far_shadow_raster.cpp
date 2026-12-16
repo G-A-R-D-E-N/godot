@@ -222,15 +222,15 @@ struct RasterCanvas {
 			for (int j = 0; i + j <= steps; j++) {
 				const double u = i * inv, v = j * inv, w = 1 - u - v;
 				const double east = p_a.x * w + p_b.x * u + p_c.x * v, north = p_a.y * w + p_b.y * u + p_c.y * v;
-				int cx = 0, cy = 0, texel = 0, bit = 0;
-				if (!locate(east, north, cx, cy, texel, bit)) {
+				int cx = 0, cy = 0, texel_index = 0, bit = 0;
+				if (!locate(east, north, cx, cy, texel_index, bit)) {
 					continue;
 				}
-				if (test >= 0 && !tests.passes(test, p_source, u, v, gate(p_local, cx, cy, texel, bit))) {
+				if (test >= 0 && !tests.passes(test, p_source, u, v, gate(p_local, cx, cy, texel_index, bit))) {
 					continue;
 				}
 				const size_t cell_index = (size_t)(cy - min_y) * (size_t)(max_x - min_x + 1) + (size_t)(cx - min_x);
-				mark(cell_index, texel, bit, p_a.z * w + p_b.z * u + p_c.z * v);
+				mark(cell_index, texel_index, bit, p_a.z * w + p_b.z * u + p_c.z * v);
 			}
 		}
 	}
