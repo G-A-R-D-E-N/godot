@@ -532,7 +532,16 @@ PackedByteArray GardenTextureBaker::bake_cubemap_atlas_layer(
 		const PackedInt32Array &p_source_levels,
 		const PackedFloat32Array &p_source_uvs,
 		bool p_clamp) {
-	return GardenBaker::bake_cubemap_atlas_layer(p_rgba, p_layer, p_layer_width, p_layer_height, p_diffuse_width, p_atlas_width, p_atlas_height, p_source_levels, p_source_uvs, p_clamp);
+	GardenBaker::CubemapAtlasLayerArgs args;
+	args.layer_width = p_layer_width;
+	args.layer_height = p_layer_height;
+	args.diffuse_width = p_diffuse_width;
+	args.atlas_width = p_atlas_width;
+	args.atlas_height = p_atlas_height;
+	args.source_levels = p_source_levels;
+	args.source_uvs = p_source_uvs;
+	args.clamp = p_clamp;
+	return GardenBaker::bake_cubemap_atlas_layer(p_rgba, p_layer, args);
 }
 
 Dictionary GardenTextureBaker::far_shadow_raster_region(
@@ -550,7 +559,22 @@ Dictionary GardenTextureBaker::far_shadow_raster_region(
 		int p_sub_samples,
 		double p_spacing,
 		const Dictionary &p_tests) {
-	return GardenBaker::far_shadow_raster_region(p_positions, p_mesh_triangle_counts, p_placement_meshes, p_matrices, p_min_cell_x, p_min_cell_y, p_max_cell_x, p_max_cell_y, p_cell_metres, p_texel_metres, p_texels_per_cell, p_sub_samples, p_spacing, p_tests);
+	GardenBaker::FarShadowRasterRequest request;
+	request.positions = p_positions;
+	request.mesh_triangle_counts = p_mesh_triangle_counts;
+	request.placement_meshes = p_placement_meshes;
+	request.matrices = p_matrices;
+	request.min_cell_x = p_min_cell_x;
+	request.min_cell_y = p_min_cell_y;
+	request.max_cell_x = p_max_cell_x;
+	request.max_cell_y = p_max_cell_y;
+	request.cell_metres = p_cell_metres;
+	request.texel_metres = p_texel_metres;
+	request.texels_per_cell = p_texels_per_cell;
+	request.sub_samples = p_sub_samples;
+	request.spacing = p_spacing;
+	request.tests = p_tests;
+	return GardenBaker::far_shadow_raster_region(request);
 }
 
 void GardenTextureBaker::_bind_methods() {

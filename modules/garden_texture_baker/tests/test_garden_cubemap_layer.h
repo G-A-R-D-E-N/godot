@@ -96,7 +96,16 @@ TEST_CASE("[GardenTextureBaker] Cubemap atlas layer samples each mip through the
 	levels.resize(2);
 	levels.ptrw()[0] = 0;
 	levels.ptrw()[1] = 1;
-	const PackedByteArray out = GardenBaker::bake_cubemap_atlas_layer(five_texels(), constant_layer(4, 0.2), 2, 2, 2, 2, 2, levels, uvs, true);
+	GardenBaker::CubemapAtlasLayerArgs args;
+	args.layer_width = 2;
+	args.layer_height = 2;
+	args.diffuse_width = 2;
+	args.atlas_width = 2;
+	args.atlas_height = 2;
+	args.source_levels = levels;
+	args.source_uvs = uvs;
+	args.clamp = true;
+	const PackedByteArray out = GardenBaker::bake_cubemap_atlas_layer(five_texels(), constant_layer(4, 0.2), args);
 	check_shifted_texels(out, 5);
 }
 

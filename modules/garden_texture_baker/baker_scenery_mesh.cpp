@@ -97,8 +97,13 @@ struct TreeBuild {
 	explicit TreeBuild(std::vector<BvhNode> &r_nodes) :
 			nodes(r_nodes) {}
 
-	void build(int index, int start, int count, int depth) {
-		float box[6], centre[6];
+	struct SplitChoice {
+		int axis = -1;
+		int bin = 0;
+		double cost = DBL_MAX;
+	};
+
+	void fit_node(int index, int start, int count, float *box, float *centre) {
 		reset_box(box);
 		reset_box(centre);
 		for (int i = start; i < start + count; i++) {
@@ -114,17 +119,9 @@ struct TreeBuild {
 		}
 		nodes[index].first = start;
 		nodes[index].count = count;
-		if (count <= 1 || depth >= MAX_DEPTH) {
-			return;
-		}
+	}
 
-		float lows[3], scales[3];
-		for (int k = 0; k < 3; k++) {
-			lows[k] = centre[k];
-			scales[k] = centre[3 + k] > centre[k] ? BINS / (centre[3 + k] - centre[k]) : 0;
-		}
-		int counts[3 * BINS] = {};
-		float bin_boxes[3 * BINS * 6];
+	void fill_bins(int start, int count, const float *lows, const float *scales, int *counts, float *bin_boxes) {
 		for (int b = 0; b < 3 * BINS; b++) {
 			reset_box(&bin_boxes[b * 6]);
 		}
@@ -139,11 +136,12 @@ struct TreeBuild {
 				grow_box(&bin_boxes[b * 6], &boxes[t * 6]);
 			}
 		}
+	}
 
+	static SplitChoice choose_split(int count, const float *box, const float *scales, const int *counts, const float *bin_boxes) {
+		SplitChoice choice;
 		const double parent = std::max(box_area(box), 1e-30);
 		double left_cost[BINS] = {};
-		int axis = -1, bin = 0;
-		double cost = DBL_MAX;
 		for (int k = 0; k < 3; k++) {
 			if (scales[k] <= 0) {
 				continue;
@@ -171,37 +169,61 @@ struct TreeBuild {
 					continue;
 				}
 				const double candidate = 1.0 + 1.0 * (left_cost[b - 1] + box_area(acc) * n) / parent;
-				if (candidate < cost) {
-					cost = candidate;
-					axis = k;
-					bin = b;
+				if (candidate < choice.cost) {
+					choice.cost = candidate;
+					choice.axis = k;
+					choice.bin = b;
 				}
 			}
 		}
-		if (count <= MAX_LEAF && 1.0 * count <= cost) {
+		return choice;
+	}
+
+	int partition_split(int start, int count, const SplitChoice &choice, const float *lows, const float *scales) {
+		if (choice.axis < 0) {
+			return start + count / 2;
+		}
+		const int axis = choice.axis;
+		int i = start, j = start + count - 1;
+		while (i <= j) {
+			const int t = order[i];
+			if (bin_of(centres[t * 3 + axis], lows[axis], scales[axis]) < choice.bin) {
+				i++;
+				continue;
+			}
+			order[i] = order[j];
+			order[j] = t;
+			j--;
+		}
+		int mid = i;
+		if (mid == start || mid == start + count) {
+			mid = start + count / 2;
+		}
+		return mid;
+	}
+
+	void build(int index, int start, int count, int depth) {
+		float box[6], centre[6];
+		fit_node(index, start, count, box, centre);
+		if (count <= 1 || depth >= MAX_DEPTH) {
 			return;
 		}
 
-		int mid;
-		if (axis < 0) {
-			mid = start + count / 2;
-		} else {
-			int i = start, j = start + count - 1;
-			while (i <= j) {
-				const int t = order[i];
-				if (bin_of(centres[t * 3 + axis], lows[axis], scales[axis]) < bin) {
-					i++;
-					continue;
-				}
-				order[i] = order[j];
-				order[j] = t;
-				j--;
-			}
-			mid = i;
-			if (mid == start || mid == start + count) {
-				mid = start + count / 2;
-			}
+		float lows[3], scales[3];
+		for (int k = 0; k < 3; k++) {
+			lows[k] = centre[k];
+			scales[k] = centre[3 + k] > centre[k] ? BINS / (centre[3 + k] - centre[k]) : 0;
 		}
+		int counts[3 * BINS] = {};
+		float bin_boxes[3 * BINS * 6];
+		fill_bins(start, count, lows, scales, counts, bin_boxes);
+
+		const SplitChoice choice = choose_split(count, box, scales, counts, bin_boxes);
+		if (count <= MAX_LEAF && 1.0 * count <= choice.cost) {
+			return;
+		}
+
+		const int mid = partition_split(start, count, choice, lows, scales);
 
 		const int left = static_cast<int>(nodes.size());
 		nodes.resize(nodes.size() + 2);
@@ -664,7 +686,9 @@ double ErrorMesh::roofline_error(const ErrorMesh &other, double percentile) cons
 	return std::max(percentile_of(to_b, percentile), percentile_of(to_a, percentile));
 }
 
-void raster_mask(const float *triangles, int64_t count, int first_x, int first_y, int columns, int rows, double step, double epsilon, uint8_t *mask) {
+void raster_mask(const float *triangles, int64_t count, const RasterGrid &grid, uint8_t *mask) {
+	const int first_x = grid.first_x, first_y = grid.first_y, columns = grid.columns, rows = grid.rows;
+	const double step = grid.step, epsilon = grid.epsilon;
 	for (int j = 0; j < rows; j++) {
 		const double y = (first_y - j) * step;
 		for (int i = 0; i < columns; i++) {

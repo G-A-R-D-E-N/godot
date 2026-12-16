@@ -110,6 +110,39 @@ struct AlphaTests {
 	PackedByteArray test_dither;
 	std::vector<AlphaMask> masks;
 
+	bool load_masks(const Array &p_data, const PackedInt32Array &p_sizes, const PackedInt32Array &p_channels) {
+		masks.resize(p_data.size());
+		for (int i = 0; i < p_data.size(); i++) {
+			AlphaMask &mask = masks[i];
+			mask.data = p_data[i];
+			mask.size = p_sizes[i];
+			mask.channels = p_channels[i];
+			if (mask.size < 1 || mask.channels < 1 || mask.data.size() / mask.channels / mask.size < mask.size) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool tests_valid(int64_t p_tests) const {
+		for (int64_t i = 0; i < p_tests; i++) {
+			const int m = test_mask[i];
+			if (m < -1 || m >= (int)masks.size() || (m >= 0 && (test_channel[i] < 0 || test_channel[i] >= masks[m].channels))) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool triangles_valid(int64_t p_triangles, int64_t p_tests) const {
+		for (int64_t t = 0; t < p_triangles; t++) {
+			if (tri_test[t] < -1 || tri_test[t] >= p_tests) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	bool load(const Dictionary &p_tests, int64_t p_triangles) {
 		if (p_tests.is_empty()) {
 			return true;
@@ -130,28 +163,7 @@ struct AlphaTests {
 				sizes.size() != data.size() || channels.size() != data.size()) {
 			return false;
 		}
-		masks.resize(data.size());
-		for (int i = 0; i < data.size(); i++) {
-			AlphaMask &mask = masks[i];
-			mask.data = data[i];
-			mask.size = sizes[i];
-			mask.channels = channels[i];
-			if (mask.size < 1 || mask.channels < 1 || mask.data.size() / mask.channels / mask.size < mask.size) {
-				return false;
-			}
-		}
-		for (int64_t i = 0; i < tests; i++) {
-			const int m = test_mask[i];
-			if (m < -1 || m >= (int)masks.size() || (m >= 0 && (test_channel[i] < 0 || test_channel[i] >= masks[m].channels))) {
-				return false;
-			}
-		}
-		for (int64_t t = 0; t < p_triangles; t++) {
-			if (tri_test[t] < -1 || tri_test[t] >= tests) {
-				return false;
-			}
-		}
-		return true;
+		return load_masks(data, sizes, channels) && tests_valid(tests) && triangles_valid(p_triangles, tests);
 	}
 
 	int test_of(int64_t p_triangle) const {
@@ -260,75 +272,63 @@ struct RasterCanvas {
 	}
 };
 
-} // namespace
-
-Dictionary far_shadow_raster_region(
-		const PackedFloat32Array &p_positions,
-		const PackedInt32Array &p_mesh_triangle_counts,
-		const PackedInt32Array &p_placement_meshes,
-		const PackedFloat64Array &p_matrices,
-		int p_min_cell_x,
-		int p_min_cell_y,
-		int p_max_cell_x,
-		int p_max_cell_y,
-		double p_cell_metres,
-		double p_texel_metres,
-		int p_texels_per_cell,
-		int p_sub_samples,
-		double p_spacing,
-		const Dictionary &p_tests) {
-	Dictionary out;
-	const int64_t placements = p_placement_meshes.size();
-	if (p_max_cell_x < p_min_cell_x || p_max_cell_y < p_min_cell_y || p_texels_per_cell <= 0 || p_sub_samples <= 0 ||
-			p_sub_samples * p_sub_samples > 16 || p_matrices.size() != placements * 12) {
-		return out;
-	}
+struct TriangleLayout {
 	int64_t triangles = 0;
 	std::vector<int64_t> mesh_start;
-	for (int64_t i = 0; i < p_mesh_triangle_counts.size(); i++) {
-		if (p_mesh_triangle_counts[i] < 0) {
-			return out;
-		}
-		mesh_start.push_back(triangles);
-		triangles += p_mesh_triangle_counts[i];
+};
+
+bool far_shadow_layout(const FarShadowRasterRequest &p_request, TriangleLayout &r_layout) {
+	const int64_t placements = p_request.placement_meshes.size();
+	if (p_request.max_cell_x < p_request.min_cell_x || p_request.max_cell_y < p_request.min_cell_y || p_request.texels_per_cell <= 0 || p_request.sub_samples <= 0 ||
+			p_request.sub_samples * p_request.sub_samples > 16 || p_request.matrices.size() != placements * 12) {
+		return false;
 	}
-	if (p_positions.size() != triangles * 9) {
-		return out;
+	for (int64_t i = 0; i < p_request.mesh_triangle_counts.size(); i++) {
+		if (p_request.mesh_triangle_counts[i] < 0) {
+			return false;
+		}
+		r_layout.mesh_start.push_back(r_layout.triangles);
+		r_layout.triangles += p_request.mesh_triangle_counts[i];
+	}
+	if (p_request.positions.size() != r_layout.triangles * 9) {
+		return false;
 	}
 	for (int64_t k = 0; k < placements; k++) {
-		if (p_placement_meshes[k] < 0 || p_placement_meshes[k] >= p_mesh_triangle_counts.size()) {
-			return out;
+		if (p_request.placement_meshes[k] < 0 || p_request.placement_meshes[k] >= p_request.mesh_triangle_counts.size()) {
+			return false;
 		}
 	}
+	return true;
+}
 
-	RasterCanvas canvas;
-	if (!canvas.tests.load(p_tests, triangles)) {
-		return out;
-	}
-	canvas.min_x = p_min_cell_x;
-	canvas.min_y = p_min_cell_y;
-	canvas.max_x = p_max_cell_x;
-	canvas.max_y = p_max_cell_y;
-	canvas.texels = p_texels_per_cell;
-	canvas.subs = p_sub_samples;
-	canvas.cell = p_cell_metres;
-	canvas.texel = p_texel_metres;
-	canvas.spacing = p_spacing;
-	canvas.per_cell = (size_t)p_texels_per_cell * (size_t)p_texels_per_cell;
-	const size_t cells = (size_t)(p_max_cell_x - p_min_cell_x + 1) * (size_t)(p_max_cell_y - p_min_cell_y + 1);
-	canvas.top.assign(cells * canvas.per_cell, -INFINITY);
-	canvas.bottom.assign(cells * canvas.per_cell, INFINITY);
-	canvas.mask.assign(cells * canvas.per_cell, 0);
+void far_shadow_init_canvas(const FarShadowRasterRequest &p_request, RasterCanvas &r_canvas) {
+	r_canvas.min_x = p_request.min_cell_x;
+	r_canvas.min_y = p_request.min_cell_y;
+	r_canvas.max_x = p_request.max_cell_x;
+	r_canvas.max_y = p_request.max_cell_y;
+	r_canvas.texels = p_request.texels_per_cell;
+	r_canvas.subs = p_request.sub_samples;
+	r_canvas.cell = p_request.cell_metres;
+	r_canvas.texel = p_request.texel_metres;
+	r_canvas.spacing = p_request.spacing;
+	r_canvas.per_cell = (size_t)p_request.texels_per_cell * (size_t)p_request.texels_per_cell;
+	const size_t cells = (size_t)(p_request.max_cell_x - p_request.min_cell_x + 1) * (size_t)(p_request.max_cell_y - p_request.min_cell_y + 1);
+	r_canvas.top.assign(cells * r_canvas.per_cell, -INFINITY);
+	r_canvas.bottom.assign(cells * r_canvas.per_cell, INFINITY);
+	r_canvas.mask.assign(cells * r_canvas.per_cell, 0);
+}
 
-	const double e0 = p_min_cell_x * p_cell_metres, n0 = p_min_cell_y * p_cell_metres;
-	const double e1 = (p_max_cell_x + 1) * p_cell_metres, n1 = (p_max_cell_y + 1) * p_cell_metres;
-	const float *positions = p_positions.ptr();
-	const double *matrices = p_matrices.ptr();
+void far_shadow_rasterise(const FarShadowRasterRequest &p_request, const TriangleLayout &p_layout, RasterCanvas &r_canvas) {
+	const int64_t placements = p_request.placement_meshes.size();
+	const double e0 = p_request.min_cell_x * p_request.cell_metres, n0 = p_request.min_cell_y * p_request.cell_metres;
+	const double e1 = (p_request.max_cell_x + 1) * p_request.cell_metres, n1 = (p_request.max_cell_y + 1) * p_request.cell_metres;
+	const float *positions = p_request.positions.ptr();
+	const double *matrices = p_request.matrices.ptr();
 	for (int64_t k = 0; k < placements; k++) {
 		const double *m = matrices + k * 12;
-		const int mesh = p_placement_meshes[k];
-		for (int t = 0; t < p_mesh_triangle_counts[mesh]; t++) {
-			const int64_t source = mesh_start[mesh] + t;
+		const int mesh = p_request.placement_meshes[k];
+		for (int t = 0; t < p_request.mesh_triangle_counts[mesh]; t++) {
+			const int64_t source = p_layout.mesh_start[mesh] + t;
 			const float *v = positions + source * 9;
 			const Vec3 va = far_shadow_apply(m, v[0], v[1], v[2]);
 			const Vec3 vb = far_shadow_apply(m, v[3], v[4], v[5]);
@@ -337,27 +337,47 @@ Dictionary far_shadow_raster_region(
 					std::max(va.y, std::max(vb.y, vc.y)) < n0 || std::min(va.y, std::min(vb.y, vc.y)) > n1) {
 				continue;
 			}
-			canvas.triangle(va, vb, vc, source, t);
+			r_canvas.triangle(va, vb, vc, source, t);
 		}
 	}
+}
 
+Dictionary far_shadow_pack(const RasterCanvas &p_canvas) {
+	Dictionary out;
 	PackedFloat32Array top;
 	PackedFloat32Array bottom;
 	PackedInt32Array mask;
-	top.resize((int64_t)canvas.top.size());
-	bottom.resize((int64_t)canvas.bottom.size());
-	mask.resize((int64_t)canvas.mask.size());
-	std::copy(canvas.top.begin(), canvas.top.end(), top.ptrw());
-	std::copy(canvas.bottom.begin(), canvas.bottom.end(), bottom.ptrw());
+	top.resize((int64_t)p_canvas.top.size());
+	bottom.resize((int64_t)p_canvas.bottom.size());
+	mask.resize((int64_t)p_canvas.mask.size());
+	std::copy(p_canvas.top.begin(), p_canvas.top.end(), top.ptrw());
+	std::copy(p_canvas.bottom.begin(), p_canvas.bottom.end(), bottom.ptrw());
 	int32_t *mask_out = mask.ptrw();
-	for (size_t i = 0; i < canvas.mask.size(); i++) {
-		mask_out[i] = canvas.mask[i];
+	for (size_t i = 0; i < p_canvas.mask.size(); i++) {
+		mask_out[i] = p_canvas.mask[i];
 	}
-	out["samples"] = canvas.samples;
+	out["samples"] = p_canvas.samples;
 	out["top"] = top;
 	out["bottom"] = bottom;
 	out["mask"] = mask;
 	return out;
+}
+
+} // namespace
+
+Dictionary far_shadow_raster_region(const FarShadowRasterRequest &p_request) {
+	Dictionary out;
+	TriangleLayout layout;
+	if (!far_shadow_layout(p_request, layout)) {
+		return out;
+	}
+	RasterCanvas canvas;
+	if (!canvas.tests.load(p_request.tests, layout.triangles)) {
+		return out;
+	}
+	far_shadow_init_canvas(p_request, canvas);
+	far_shadow_rasterise(p_request, layout, canvas);
+	return far_shadow_pack(canvas);
 }
 
 } // namespace GardenBaker

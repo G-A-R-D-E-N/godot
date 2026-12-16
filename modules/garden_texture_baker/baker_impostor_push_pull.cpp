@@ -35,6 +35,29 @@
 
 namespace GardenBaker {
 
+namespace {
+
+double push_pull_accumulate_cell(const double *p_values, const double *p_weights, int p_size, int p_channels, int p_x, int p_y, double *r_sum) {
+	double w = 0;
+	for (int dy = 0; dy < 2; dy++) {
+		for (int dx = 0; dx < 2; dx++) {
+			const int fx = std::min(p_size - 1, p_x * 2 + dx);
+			const int fy = std::min(p_size - 1, p_y * 2 + dy);
+			const int f = fy * p_size + fx;
+			if (p_weights[f] <= 0) {
+				continue;
+			}
+			w += p_weights[f];
+			for (int ch = 0; ch < p_channels; ch++) {
+				r_sum[ch] += p_weights[f] * p_values[f * p_channels + ch];
+			}
+		}
+	}
+	return w;
+}
+
+} // namespace
+
 void impostor_push_pull(double *p_values, const double *p_weights, int p_size, int p_channels) {
 	if (p_size <= 1) {
 		return;
@@ -45,21 +68,7 @@ void impostor_push_pull(double *p_values, const double *p_weights, int p_size, i
 	for (int y = 0; y < half; y++) {
 		for (int x = 0; x < half; x++) {
 			const int c = y * half + x;
-			double w = 0;
-			for (int dy = 0; dy < 2; dy++) {
-				for (int dx = 0; dx < 2; dx++) {
-					const int fx = std::min(p_size - 1, x * 2 + dx);
-					const int fy = std::min(p_size - 1, y * 2 + dy);
-					const int f = fy * p_size + fx;
-					if (p_weights[f] <= 0) {
-						continue;
-					}
-					w += p_weights[f];
-					for (int ch = 0; ch < p_channels; ch++) {
-						coarse[c * p_channels + ch] += p_weights[f] * p_values[f * p_channels + ch];
-					}
-				}
-			}
+			const double w = push_pull_accumulate_cell(p_values, p_weights, p_size, p_channels, x, y, coarse.data() + c * p_channels);
 			if (w <= 0) {
 				continue;
 			}

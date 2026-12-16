@@ -274,6 +274,74 @@ PackedByteArray bake_uv(const Dictionary &p_spec) {
 	return out;
 }
 
+struct AtlasBakeParams {
+	const Palette &pal;
+	const uint8_t *src;
+	const float *base;
+	bool palette_colour;
+	bool palette_alpha;
+};
+
+std::vector<double> read_affine(const Array &p_affine_in) {
+	std::vector<double> affine(static_cast<size_t>(p_affine_in.size()));
+	for (int k = 0; k < p_affine_in.size(); k++) {
+		affine[static_cast<size_t>(k)] = double(p_affine_in[k]);
+	}
+	return affine;
+}
+
+bool read_atlas_level(const Dictionary &p_lv, int64_t p_diffuse_size, AtlasLevel &r_level) {
+	AtlasLevel &l = r_level;
+	l.offset = int(p_lv.get("offset", 0));
+	l.mip_w = int(p_lv.get("mip_width", 0));
+	l.mip_h = int(p_lv.get("mip_height", 0));
+	l.w = int(p_lv.get("width", 0));
+	l.h = int(p_lv.get("height", 0));
+	l.source = p_lv.get("source", PackedInt32Array());
+	l.rows = p_lv.get("rows", PackedFloat32Array());
+	l.alpha_rows = p_lv.get("alpha_rows", PackedFloat32Array());
+	const int64_t count = int64_t(l.w) * l.h;
+	if (l.w <= 0 || l.h <= 0 || l.mip_w <= 0 || l.mip_h <= 0 || l.source.size() != count || l.rows.size() != count || (l.alpha_rows.size() != 0 && l.alpha_rows.size() != count) || int64_t(l.offset) + int64_t(l.mip_w) * l.mip_h * 4 > p_diffuse_size) {
+		return false;
+	}
+	return true;
+}
+
+bool sources_in_range(const AtlasLevel &p_level, int64_t p_affine_size) {
+	const int32_t *source = p_level.source.ptr();
+	const int64_t count = p_level.source.size();
+	for (int64_t i = 0; i < count; i++) {
+		const int64_t v = source[i];
+		if (v <= -2 && -2 - v >= count) {
+			return false;
+		}
+		if (v >= 0 && v * 4 + 4 > p_affine_size) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void atlas_texel_plain(const AtlasBakeParams &p_params, const AtlasLevel &p_level, const Tap &p_x, const Tap &p_y, float p_row, uint8_t *r_q) {
+	const Palette &pal = p_params.pal;
+	const uint8_t *src = p_params.src;
+	const Tap column = taps(bilinear(src, p_level.offset, p_level.mip_w, p_x, p_y, 1, 1.0) / 255.0, pal.w);
+	const Tap row = taps(clamp_d(static_cast<double>(p_row), 0.0, 1.0), pal.h);
+	for (int c = 0; c < 3; c++) {
+		r_q[c] = sample(pal, column, row, c);
+	}
+	r_q[3] = to_byte(bilinear(src, p_level.offset, p_level.mip_w, p_x, p_y, 3, 1.0));
+}
+
+void atlas_texel_effect(const AtlasBakeParams &p_params, const AtlasLevel &p_level, const Tap &p_x, const Tap &p_y, float p_row, float p_alpha_row, uint8_t *r_q) {
+	const Palette &pal = p_params.pal;
+	const uint8_t *src = p_params.src;
+	for (int c = 0; c < 3; c++) {
+		r_q[c] = p_params.palette_colour ? palette_grey(pal, bilinear(src, p_level.offset, p_level.mip_w, p_x, p_y, 1, 1.0) / 255.0, p_row, c) : tinted(p_params.base, bilinear(src, p_level.offset, p_level.mip_w, p_x, p_y, c, 1.0) / 255.0, c);
+	}
+	r_q[3] = alpha_byte(pal, p_params.palette_alpha, bilinear(src, p_level.offset, p_level.mip_w, p_x, p_y, 3, 1.0) / 255.0, p_alpha_row, p_params.base[3]);
+}
+
 PackedByteArray bake_atlas(const Dictionary &p_spec, bool p_effect) {
 	const PackedByteArray diffuse = p_spec.get("pixels", PackedByteArray());
 	const Array affine_in = p_spec.get("affine", Array());
@@ -282,39 +350,26 @@ PackedByteArray bake_atlas(const Dictionary &p_spec, bool p_effect) {
 	const bool palette_colour = bool(p_spec.get("palette_colour", false));
 	const bool palette_alpha = bool(p_spec.get("palette_alpha", false));
 	const Array levels = p_spec.get("levels", Array());
-	std::vector<double> affine(static_cast<size_t>(affine_in.size()));
-	for (int k = 0; k < affine_in.size(); k++) {
-		affine[static_cast<size_t>(k)] = double(affine_in[k]);
-	}
+	const std::vector<double> affine = read_affine(affine_in);
 	if (!palette_valid(pal) || affine.size() < 4 || levels.is_empty() || (p_effect && base.size() != 4)) {
 		return PackedByteArray();
 	}
 	std::vector<AtlasLevel> list;
 	int64_t total = 0;
 	for (int k = 0; k < levels.size(); k++) {
-		const Dictionary lv = Dictionary(levels[k]);
 		AtlasLevel l;
-		l.offset = int(lv.get("offset", 0));
-		l.mip_w = int(lv.get("mip_width", 0));
-		l.mip_h = int(lv.get("mip_height", 0));
-		l.w = int(lv.get("width", 0));
-		l.h = int(lv.get("height", 0));
-		l.source = lv.get("source", PackedInt32Array());
-		l.rows = lv.get("rows", PackedFloat32Array());
-		l.alpha_rows = lv.get("alpha_rows", PackedFloat32Array());
-		const int64_t count = int64_t(l.w) * l.h;
-		if (l.w <= 0 || l.h <= 0 || l.mip_w <= 0 || l.mip_h <= 0 || l.source.size() != count || l.rows.size() != count || (l.alpha_rows.size() != 0 && l.alpha_rows.size() != count) || int64_t(l.offset) + int64_t(l.mip_w) * l.mip_h * 4 > diffuse.size()) {
+		if (!read_atlas_level(Dictionary(levels[k]), diffuse.size(), l) || !sources_in_range(l, int64_t(affine.size()))) {
 			return PackedByteArray();
 		}
+		const int64_t count = int64_t(l.w) * l.h;
 		total += count * 4;
 		list.push_back(l);
 	}
 	PackedByteArray out;
 	out.resize(total);
 	uint8_t *dst = out.ptrw();
-	const uint8_t *src = diffuse.ptr();
 	const double *aff = affine.data();
-	const float *bs = base.ptr();
+	const AtlasBakeParams params = { pal, diffuse.ptr(), base.ptr(), palette_colour, palette_alpha };
 	int64_t start = 0;
 	for (const AtlasLevel &l : list) {
 		const int texels = l.w * l.h;
@@ -331,18 +386,10 @@ PackedByteArray bake_atlas(const Dictionary &p_spec, bool p_effect) {
 			const Tap y = texel(v, l.mip_h);
 			uint8_t *q = level + int64_t(p_i) * 4;
 			if (!p_effect) {
-				const Tap column = taps(bilinear(src, l.offset, l.mip_w, x, y, 1, 1.0) / 255.0, pal.w);
-				const Tap row = taps(clamp_d(static_cast<double>(rows[p_i]), 0.0, 1.0), pal.h);
-				for (int c = 0; c < 3; c++) {
-					q[c] = sample(pal, column, row, c);
-				}
-				q[3] = to_byte(bilinear(src, l.offset, l.mip_w, x, y, 3, 1.0));
+				atlas_texel_plain(params, l, x, y, rows[p_i], q);
 				return;
 			}
-			for (int c = 0; c < 3; c++) {
-				q[c] = palette_colour ? palette_grey(pal, bilinear(src, l.offset, l.mip_w, x, y, 1, 1.0) / 255.0, rows[p_i], c) : tinted(bs, bilinear(src, l.offset, l.mip_w, x, y, c, 1.0) / 255.0, c);
-			}
-			q[3] = alpha_byte(pal, palette_alpha, bilinear(src, l.offset, l.mip_w, x, y, 3, 1.0) / 255.0, has_alpha ? alpha[p_i] : 0.0f, bs[3]);
+			atlas_texel_effect(params, l, x, y, rows[p_i], has_alpha ? alpha[p_i] : 0.0f, q);
 		};
 		for_each_texel(texels, body);
 		start += int64_t(texels) * 4;

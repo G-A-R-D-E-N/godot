@@ -81,6 +81,15 @@ public:
 	double roofline_error(const ErrorMesh &other, double percentile) const;
 };
 
-void raster_mask(const float *triangles, int64_t count, int first_x, int first_y, int columns, int rows, double step, double epsilon, uint8_t *mask);
+struct RasterGrid {
+	int first_x = 0;
+	int first_y = 0;
+	int columns = 0;
+	int rows = 0;
+	double step = 0;
+	double epsilon = 0;
+};
+
+void raster_mask(const float *triangles, int64_t count, const RasterGrid &grid, uint8_t *mask);
 
 } // namespace GardenSceneryKernels

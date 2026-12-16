@@ -71,7 +71,7 @@ TEST_CASE("[GardenTextureBaker] Palette bake uv 1x1 copies palette colour and ke
 	CHECK(baked[3] == 77);
 }
 
-TEST_CASE("[GardenTextureBaker] Palette bake atlas alpha rounds exact halves to even") {
+static Dictionary one_texel_atlas_spec(const PackedInt32Array &p_source) {
 	PackedByteArray diffuse;
 	diffuse.push_back(0);
 	diffuse.push_back(0);
@@ -91,8 +91,6 @@ TEST_CASE("[GardenTextureBaker] Palette bake atlas alpha rounds exact halves to 
 	affine.push_back(0.0);
 	affine.push_back(1.0);
 	affine.push_back(0.0);
-	PackedInt32Array source;
-	source.push_back(0);
 	PackedFloat32Array rows;
 	rows.push_back(0.0f);
 	Dictionary level;
@@ -101,7 +99,7 @@ TEST_CASE("[GardenTextureBaker] Palette bake atlas alpha rounds exact halves to 
 	level["mip_height"] = 1;
 	level["width"] = 1;
 	level["height"] = 1;
-	level["source"] = source;
+	level["source"] = p_source;
 	level["rows"] = rows;
 	Array levels;
 	levels.push_back(level);
@@ -113,8 +111,14 @@ TEST_CASE("[GardenTextureBaker] Palette bake atlas alpha rounds exact halves to 
 	spec["palette_width"] = 1;
 	spec["palette_height"] = 1;
 	spec["levels"] = levels;
+	return spec;
+}
+
+TEST_CASE("[GardenTextureBaker] Palette bake atlas alpha rounds exact halves to even") {
+	PackedInt32Array source;
+	source.push_back(0);
 	Array specs;
-	specs.push_back(spec);
+	specs.push_back(one_texel_atlas_spec(source));
 	Array out = GardenBaker::palette_bake_batch(specs);
 	REQUIRE(out.size() == 1);
 	PackedByteArray baked = out[0];
@@ -123,6 +127,20 @@ TEST_CASE("[GardenTextureBaker] Palette bake atlas alpha rounds exact halves to 
 	CHECK(baked[1] == 20);
 	CHECK(baked[2] == 30);
 	CHECK(baked[3] == 2);
+}
+
+TEST_CASE("[GardenTextureBaker] Palette bake atlas rejects source entries that point outside the level or the affine table") {
+	const int32_t bad[] = { -3, 1, -2147483647 - 1 };
+	for (const int32_t value : bad) {
+		PackedInt32Array source;
+		source.push_back(value);
+		Array specs;
+		specs.push_back(one_texel_atlas_spec(source));
+		Array out = GardenBaker::palette_bake_batch(specs);
+		REQUIRE(out.size() == 1);
+		PackedByteArray baked = out[0];
+		CHECK(baked.size() == 0);
+	}
 }
 
 TEST_CASE("[GardenTextureBaker] Palette bake rejects a spec with mismatched sizes") {

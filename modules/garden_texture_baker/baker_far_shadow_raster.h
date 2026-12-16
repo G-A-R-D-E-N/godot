@@ -36,20 +36,23 @@
 
 namespace GardenBaker {
 
-Dictionary far_shadow_raster_region(
-		const PackedFloat32Array &p_positions,
-		const PackedInt32Array &p_mesh_triangle_counts,
-		const PackedInt32Array &p_placement_meshes,
-		const PackedFloat64Array &p_matrices,
-		int p_min_cell_x,
-		int p_min_cell_y,
-		int p_max_cell_x,
-		int p_max_cell_y,
-		double p_cell_metres,
-		double p_texel_metres,
-		int p_texels_per_cell,
-		int p_sub_samples,
-		double p_spacing,
-		const Dictionary &p_tests = Dictionary());
+struct FarShadowRasterRequest {
+	PackedFloat32Array positions;
+	PackedInt32Array mesh_triangle_counts;
+	PackedInt32Array placement_meshes;
+	PackedFloat64Array matrices;
+	int min_cell_x = 0;
+	int min_cell_y = 0;
+	int max_cell_x = 0;
+	int max_cell_y = 0;
+	double cell_metres = 0.0;
+	double texel_metres = 0.0;
+	int texels_per_cell = 0;
+	int sub_samples = 0;
+	double spacing = 0.0;
+	Dictionary tests;
+};
+
+Dictionary far_shadow_raster_region(const FarShadowRasterRequest &p_request);
 
 } // namespace GardenBaker

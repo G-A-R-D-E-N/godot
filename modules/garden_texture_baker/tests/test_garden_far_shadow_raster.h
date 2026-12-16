@@ -78,8 +78,28 @@ static PackedFloat32Array triangle_at(float p_east, float p_north, float p_z) {
 	return positions;
 }
 
+static GardenBaker::FarShadowRasterRequest unit_request(const PackedFloat32Array &p_positions, const PackedInt32Array &p_placement_meshes, const PackedFloat64Array &p_matrices) {
+	GardenBaker::FarShadowRasterRequest request;
+	request.positions = p_positions;
+	request.mesh_triangle_counts = ints(1);
+	request.placement_meshes = p_placement_meshes;
+	request.matrices = p_matrices;
+	request.min_cell_x = 0;
+	request.min_cell_y = 0;
+	request.max_cell_x = 0;
+	request.max_cell_y = 0;
+	request.cell_metres = 8.0;
+	request.texel_metres = 0.125;
+	request.texels_per_cell = 64;
+	request.sub_samples = 4;
+	request.spacing = 0.6;
+	return request;
+}
+
 static Dictionary raster(const PackedFloat32Array &p_positions, const Dictionary &p_tests = Dictionary()) {
-	return GardenBaker::far_shadow_raster_region(p_positions, ints(1), ints(0), identity_matrix(), 0, 0, 0, 0, 8.0, 0.125, 64, 4, 0.6, p_tests);
+	GardenBaker::FarShadowRasterRequest request = unit_request(p_positions, ints(0), identity_matrix());
+	request.tests = p_tests;
+	return GardenBaker::far_shadow_raster_region(request);
 }
 
 static Dictionary one_test(int p_mask_byte, const PackedFloat32Array &p_alphas, float p_threshold, bool p_dither) {
@@ -159,7 +179,7 @@ TEST_CASE("[GardenTextureBaker] Far shadow raster thresholds mask times vertex a
 TEST_CASE("[GardenTextureBaker] Far shadow raster places one mesh twice") {
 	PackedFloat64Array matrices = identity_matrix();
 	matrices.append_array(identity_matrix());
-	Dictionary out = GardenBaker::far_shadow_raster_region(triangle_at(0.0625f, 0.0625f, 3.0f), ints(1), ints(0, 2), matrices, 0, 0, 0, 0, 8.0, 0.125, 64, 4, 0.6);
+	Dictionary out = GardenBaker::far_shadow_raster_region(unit_request(triangle_at(0.0625f, 0.0625f, 3.0f), ints(0, 2), matrices));
 	const int64_t samples = out["samples"];
 	CHECK(samples == 6);
 }

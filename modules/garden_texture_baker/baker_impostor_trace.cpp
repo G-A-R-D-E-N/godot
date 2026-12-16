@@ -205,40 +205,61 @@ struct Sums {
 	std::vector<int> hits;
 };
 
-void trace_view(Tracer &tracer, const ImpostorJob &job, const ImpostorView &view, Sums &sums, ImpostorPixels &out) {
+struct ViewTrace {
+	Tracer &tracer;
+	const ImpostorJob &job;
+	const ImpostorView &view;
+	Sums &sums;
+	ImpostorPixels &out;
+	Vec direction;
+	double du;
+	double dv;
+};
+
+Vec ray_origin(const ImpostorJob &p_job, const ImpostorView &p_view, double p_du, double p_dv, double p_a, double p_b) {
+	if (p_job.framed) {
+		const double s = -1 + p_a * 2.0 / p_view.width, t = 1 - p_b * 2.0 / p_view.height;
+		return p_view.centre + (p_view.right * s + p_view.up * t) * p_view.radius + p_view.toward * p_view.reach;
+	}
+	const double s = -p_view.half_u + p_a * p_du, t = p_view.half_v - p_b * p_dv;
+	return p_view.centre + p_view.right * s + p_view.up * t + p_view.toward * p_view.reach;
+}
+
+void trace_texel_rays(const ViewTrace &p_trace, int p_i, int p_j, const double *&r_jitter) {
+	const ImpostorJob &job = p_trace.job;
+	const ImpostorView &view = p_trace.view;
+	ImpostorPixels &out = p_trace.out;
 	const int n = job.rays_per_axis;
-	const Vec d = view.toward * -1;
+	const std::size_t texel = static_cast<std::size_t>(view.y + p_j) * job.size + view.x + p_i;
+	for (int sy = 0; sy < n; sy++) {
+		for (int sx = 0; sx < n; sx++) {
+			const double a = p_i + (sx + *r_jitter++) / n;
+			const double b = p_j + (sy + *r_jitter++) / n;
+			Cast ray;
+			ray.direction = p_trace.direction;
+			ray.owner = view.owner;
+			ray.origin = ray_origin(job, view, p_trace.du, p_trace.dv, a, b);
+			out.rays++;
+			double sample[CHANNELS];
+			if (!p_trace.tracer.trace_texel(ray, 2 * view.reach, sample, view)) {
+				continue;
+			}
+			out.hits++;
+			p_trace.sums.hits[texel]++;
+			for (int c = 0; c < CHANNELS; c++) {
+				p_trace.sums.values[texel * CHANNELS + c] += sample[c];
+			}
+		}
+	}
+}
+
+void trace_view(Tracer &tracer, const ImpostorJob &job, const ImpostorView &view, Sums &sums, ImpostorPixels &out) {
 	const double du = 2 * view.half_u / view.width, dv = 2 * view.half_v / view.height;
+	const ViewTrace trace{ tracer, job, view, sums, out, view.toward * -1, du, dv };
 	const double *jitter = view.jitter;
 	for (int j = 0; j < view.height; j++) {
 		for (int i = 0; i < view.width; i++) {
-			const std::size_t texel = static_cast<std::size_t>(view.y + j) * job.size + view.x + i;
-			for (int sy = 0; sy < n; sy++) {
-				for (int sx = 0; sx < n; sx++) {
-					const double a = i + (sx + *jitter++) / n;
-					const double b = j + (sy + *jitter++) / n;
-					Cast ray;
-					ray.direction = d;
-					ray.owner = view.owner;
-					if (job.framed) {
-						const double s = -1 + a * 2.0 / view.width, t = 1 - b * 2.0 / view.height;
-						ray.origin = view.centre + (view.right * s + view.up * t) * view.radius + view.toward * view.reach;
-					} else {
-						const double s = -view.half_u + a * du, t = view.half_v - b * dv;
-						ray.origin = view.centre + view.right * s + view.up * t + view.toward * view.reach;
-					}
-					out.rays++;
-					double sample[CHANNELS];
-					if (!tracer.trace_texel(ray, 2 * view.reach, sample, view)) {
-						continue;
-					}
-					out.hits++;
-					sums.hits[texel]++;
-					for (int c = 0; c < CHANNELS; c++) {
-						sums.values[texel * CHANNELS + c] += sample[c];
-					}
-				}
-			}
+			trace_texel_rays(trace, i, j, jitter);
 		}
 	}
 }

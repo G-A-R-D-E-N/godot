@@ -224,26 +224,19 @@ PackedByteArray bake_cubemap_layer(
 PackedByteArray bake_cubemap_atlas_layer(
 		const PackedByteArray &p_rgba,
 		const PackedFloat64Array &p_layer,
-		int p_layer_width,
-		int p_layer_height,
-		int p_diffuse_width,
-		int p_atlas_width,
-		int p_atlas_height,
-		const PackedInt32Array &p_source_levels,
-		const PackedFloat32Array &p_source_uvs,
-		bool p_clamp) {
+		const CubemapAtlasLayerArgs &p_args) {
 	PackedByteArray empty;
-	if (p_layer_width < 1 || p_layer_height < 1 || p_diffuse_width < 1 || p_atlas_width < 1 || p_atlas_height < 1 ||
-			p_layer.size() < static_cast<int64_t>(p_layer_width) * p_layer_height * 3) {
+	if (p_args.layer_width < 1 || p_args.layer_height < 1 || p_args.diffuse_width < 1 || p_args.atlas_width < 1 || p_args.atlas_height < 1 ||
+			p_layer.size() < static_cast<int64_t>(p_args.layer_width) * p_args.layer_height * 3) {
 		return empty;
 	}
-	const int shift = static_cast<int>(std::nearbyint(std::log2(static_cast<double>(p_layer_width) / std::max(1, p_diffuse_width))));
+	const int shift = static_cast<int>(std::nearbyint(std::log2(static_cast<double>(p_args.layer_width) / std::max(1, p_args.diffuse_width))));
 	const size_t rgba_size = static_cast<size_t>(p_rgba.size());
-	const size_t uv_count = static_cast<size_t>(p_source_uvs.size());
-	const size_t level_count = static_cast<size_t>(p_source_levels.size());
+	const size_t uv_count = static_cast<size_t>(p_args.source_uvs.size());
+	const size_t level_count = static_cast<size_t>(p_args.source_levels.size());
 
 	std::vector<Level> pyramid;
-	pyramid.push_back(Level{ std::vector<double>(p_layer.ptr(), p_layer.ptr() + p_layer.size()), p_layer_width, p_layer_height });
+	pyramid.push_back(Level{ std::vector<double>(p_layer.ptr(), p_layer.ptr() + p_layer.size()), p_args.layer_width, p_args.layer_height });
 
 	PackedByteArray out;
 	if (out.resize(p_rgba.size()) != OK) {
@@ -251,24 +244,24 @@ PackedByteArray bake_cubemap_atlas_layer(
 	}
 	uint8_t *dst = out.ptrw();
 	const uint8_t *src_rgba = p_rgba.ptr();
-	const float *uvs = p_source_uvs.ptr();
+	const float *uvs = p_args.source_uvs.ptr();
 	size_t p = 0, uv = 0;
 	for (size_t level = 0; level < level_count; level++) {
-		const int lw = std::max(1, p_atlas_width >> static_cast<int>(level));
-		const int lh = std::max(1, p_atlas_height >> static_cast<int>(level));
+		const int lw = std::max(1, p_args.atlas_width >> static_cast<int>(level));
+		const int lh = std::max(1, p_args.atlas_height >> static_cast<int>(level));
 		const size_t texels = static_cast<size_t>(lw) * lh;
 		if (p + texels * 4 > rgba_size || uv + texels * 2 > uv_count) {
 			return empty;
 		}
-		const int want = std::max(0, p_source_levels[level] + shift);
+		const int want = std::max(0, p_args.source_levels[level] + shift);
 		while (static_cast<int>(pyramid.size()) <= want && (pyramid.back().w > 1 || pyramid.back().h > 1)) {
 			pyramid.push_back(halve(pyramid.back()));
 		}
 		const Level &src = pyramid[std::min(want, static_cast<int>(pyramid.size()) - 1)];
 		for (size_t i = 0; i < texels; i++) {
 			const size_t o = p + i * 4;
-			const Tap tx = tap(static_cast<double>(uvs[uv + i * 2]), src.w, p_clamp);
-			const Tap ty = tap(static_cast<double>(uvs[uv + i * 2 + 1]), src.h, p_clamp);
+			const Tap tx = tap(static_cast<double>(uvs[uv + i * 2]), src.w, p_args.clamp);
+			const Tap ty = tap(static_cast<double>(uvs[uv + i * 2 + 1]), src.h, p_args.clamp);
 			for (int c = 0; c < 3; c++) {
 				const double top = src.px[(ty.i0 * src.w + tx.i0) * 3 + c] * (1 - tx.f) + src.px[(ty.i0 * src.w + tx.i1) * 3 + c] * tx.f;
 				const double bottom = src.px[(ty.i1 * src.w + tx.i0) * 3 + c] * (1 - tx.f) + src.px[(ty.i1 * src.w + tx.i1) * 3 + c] * tx.f;

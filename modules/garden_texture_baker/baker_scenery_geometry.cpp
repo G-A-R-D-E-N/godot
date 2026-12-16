@@ -133,7 +133,8 @@ PackedByteArray GardenSceneryGeometry::raster_mask(const PackedFloat32Array &p_t
 	PackedByteArray mask;
 	ERR_FAIL_COND_V(p_columns < 0 || p_rows < 0 || static_cast<int64_t>(p_columns) * p_rows > INT32_MAX, mask);
 	mask.resize(static_cast<int64_t>(p_columns) * p_rows);
-	GardenSceneryKernels::raster_mask(p_triangles.ptr(), p_triangles.size(), p_first_x, p_first_y, p_columns, p_rows, p_step, p_epsilon, mask.ptrw());
+	const GardenSceneryKernels::RasterGrid grid = { p_first_x, p_first_y, p_columns, p_rows, p_step, p_epsilon };
+	GardenSceneryKernels::raster_mask(p_triangles.ptr(), p_triangles.size(), grid, mask.ptrw());
 	return mask;
 }
 

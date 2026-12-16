@@ -149,7 +149,8 @@ TEST_CASE("[GardenScenery] Decimating a flat grid reaches its targets and keeps 
 TEST_CASE("[GardenScenery] Raster mask marks the grid points inside a triangle") {
 	const float triangle[9] = { 0, 0, 0, 2, 0, 0, 0, 2, 0 };
 	uint8_t mask[9] = {};
-	raster_mask(triangle, 9, 0, 2, 3, 3, 1.0, 1e-3, mask);
+	const RasterGrid grid = { 0, 2, 3, 3, 1.0, 1e-3 };
+	raster_mask(triangle, 9, grid, mask);
 	const uint8_t expected[9] = { 1, 0, 0, 1, 1, 0, 1, 1, 1 };
 	for (int i = 0; i < 9; i++) {
 		CHECK(mask[i] == expected[i]);
