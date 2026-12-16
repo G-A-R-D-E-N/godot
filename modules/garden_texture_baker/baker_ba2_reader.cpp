@@ -330,10 +330,6 @@ Error index_ba2_gnrl_archive(
 	return parse_ba2_string_table(str_src, p_audio_only, all_chunks, raw_entries, r_index, r_error);
 }
 
-static uint64_t ba2_max_packed_size(uint64_t p_unpacked) {
-	return p_unpacked + (p_unpacked >> 12) + (p_unpacked >> 14) + (p_unpacked >> 25) + 13U;
-}
-
 Error read_ba2_entry_from_file(
 		FileAccess *p_file,
 		const Ba2ArchiveIndex &p_archive,
@@ -366,8 +362,9 @@ Error read_ba2_entry_from_file(
 			write_pos += ch.unpacked_size;
 			continue;
 		}
-		if (ch.packed_size > ba2_max_packed_size(ch.unpacked_size)) {
-			r_error = "BA2 compressed chunk larger than its deflate bound";
+		const uint64_t file_len = p_file->get_length();
+		if (ch.offset > file_len || ch.packed_size > file_len - ch.offset) {
+			r_error = "BA2 compressed chunk runs past the end of the archive";
 			return ERR_FILE_CORRUPT;
 		}
 		r_scratch.resize(ch.packed_size);

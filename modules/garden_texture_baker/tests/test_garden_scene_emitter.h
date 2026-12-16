@@ -392,6 +392,38 @@ TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak orders resources 
 	CHECK(String(cyc["error"]).contains("cyclic"));
 }
 
+static Dictionary make_mesh_chain_scene(int p_len) {
+	Array meshes;
+	for (int i = 0; i < p_len; i++) {
+		Dictionary mesh;
+		mesh["surfaces"] = Array({ make_triangle_surface(-1, "S", false) });
+		if (i + 1 < p_len) {
+			mesh["meta"] = make_ref_dict("$mesh", i + 1);
+		}
+		meshes.push_back(mesh);
+	}
+	Dictionary spec;
+	spec["meshes"] = meshes;
+	Dictionary root;
+	root["type"] = "MeshInstance3D";
+	root["name"] = "Root";
+	root["mesh"] = 0;
+	spec["nodes"] = Array({ root });
+	return spec;
+}
+
+TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak rejects over-deep $mesh chains instead of overflowing the stack") {
+	GardenTextureBaker baker;
+	const Array results = baker.bake_mesh_scenes_batch_to_gpak(Array({ make_mesh_chain_scene(200), make_mesh_chain_scene(300) }), Ref<GpakWriter>());
+	REQUIRE(results.size() == 2);
+	const Dictionary ok = results[0];
+	CHECK(String(ok["error"]).is_empty());
+	CHECK(bool(ok["ok"]) == true);
+	const Dictionary deep = results[1];
+	CHECK(bool(deep["ok"]) == false);
+	CHECK(String(deep["error"]).contains("too deep"));
+}
+
 TEST_CASE("[GardenTextureBaker] bake_mesh_scenes_batch_to_gpak rejects later duplicate virtual_path and keeps the first") {
 	GardenTextureBaker baker;
 	Array specs;

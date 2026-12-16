@@ -218,7 +218,8 @@ int32_t GardenTextureBaker::enqueue_normal_to_height(int64_t p_batch_id, const D
 	job.normal_height.bytes_per_pixel = int(p_spec.get("bytes_per_pixel", 4));
 	job.normal_height.green_down = bool(p_spec.get("green_down", true));
 	job.normal_height.max_side = int(p_spec.get("max_side", 1024));
-	job.normal_height.low_cut_fraction = float(p_spec.get("low_cut_fraction", 0.0f));
+	const float low_cut = float(p_spec.get("low_cut_fraction", 0.0f));
+	job.normal_height.low_cut_fraction = Math::is_finite(low_cut) ? low_cut : 0.0f;
 	job.normal_height.clip_tail = float(p_spec.get("clip_tail", 0.01f));
 	job.normal_height.output_format = static_cast<GardenBaker::BakeFormat>(out_fmt);
 	job.normal_height.rdo_lambda = float(p_spec.get("rdo_lambda", 0.0f));

@@ -70,6 +70,17 @@ struct EmitCtx {
 	EmitIndexMap &map;
 	std::vector<uint8_t> mat_visit;
 	std::vector<uint8_t> mesh_visit;
+	int depth = 0;
+};
+
+// Bounds native stack use on long $mesh/$material/next_pass chains.
+constexpr int MAX_EMIT_DEPTH = 256;
+
+struct EmitDepthGuard {
+	int &depth;
+	explicit EmitDepthGuard(int &p_depth) :
+			depth(p_depth) { depth++; }
+	~EmitDepthGuard() { depth--; }
 };
 
 bool emit_material(EmitCtx &p_ctx, size_t p_mat_idx, String &r_error);
@@ -124,6 +135,11 @@ bool emit_material(EmitCtx &p_ctx, size_t p_mat_idx, String &r_error) {
 		return false;
 	}
 	p_ctx.mat_visit[p_mat_idx] = 1;
+	const EmitDepthGuard guard(p_ctx.depth);
+	if (p_ctx.depth > MAX_EMIT_DEPTH) {
+		r_error = "resource reference chain too deep";
+		return false;
+	}
 
 	const MaterialSpec &ms = p_ctx.spec.materials[p_mat_idx];
 	if (ms.next_pass >= 0) {
@@ -182,6 +198,11 @@ bool emit_mesh(EmitCtx &p_ctx, size_t p_mesh_idx, String &r_error) {
 		return false;
 	}
 	p_ctx.mesh_visit[p_mesh_idx] = 1;
+	const EmitDepthGuard guard(p_ctx.depth);
+	if (p_ctx.depth > MAX_EMIT_DEPTH) {
+		r_error = "resource reference chain too deep";
+		return false;
+	}
 
 	const MeshSpec &ms = p_ctx.spec.meshes[p_mesh_idx];
 	for (const MeshSurfaceSpec &surf : ms.surfaces) {
@@ -344,7 +365,7 @@ bool emit_scene_rsrc_bytes(const SceneSpec &p_spec, std::vector<uint8_t> &r_out,
 	map.shape_int_idx.assign(p_spec.shapes.size(), -1);
 
 	emit_shapes(p_spec, doc, map);
-	EmitCtx ctx{ p_spec, doc, map, std::vector<uint8_t>(p_spec.materials.size(), 0), std::vector<uint8_t>(p_spec.meshes.size(), 0) };
+	EmitCtx ctx{ p_spec, doc, map, std::vector<uint8_t>(p_spec.materials.size(), 0), std::vector<uint8_t>(p_spec.meshes.size(), 0), 0 };
 	for (size_t i = 0; i < p_spec.materials.size(); i++) {
 		if (!emit_material(ctx, i, r_error)) {
 			return false;
