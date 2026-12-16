@@ -156,18 +156,19 @@ void compute_normal_height_dims(int p_src_w, int p_src_h, int p_max_side, int &r
 	r_h = next_pow2_clamped(std::max(1, src_h / r_factor), max_side);
 }
 
-void finalize_raw_heights_cpu(const float *p_raw_heights, int p_w, int p_h, float p_slope_residual, float p_clip_tail, NormalHeightSolveOutput &r_out) {
+Error finalize_raw_heights_cpu(const float *p_raw_heights, int p_w, int p_h, float p_slope_residual, float p_clip_tail, NormalHeightSolveOutput &r_out) {
 	const int n = p_w * p_h;
 	r_out.width = p_w;
 	r_out.height = p_h;
 	r_out.slope_residual = p_slope_residual;
-	r_out.raw_heights.resize(n);
-	r_out.normalized_heights.resize(n);
+	if (r_out.raw_heights.resize(n) != OK || r_out.normalized_heights.resize(n) != OK) {
+		return ERR_OUT_OF_MEMORY;
+	}
 
 	if (n <= 0 || p_raw_heights == nullptr) {
 		r_out.scale = 0.0f;
 		r_out.reference_offset = 0.5f;
-		return;
+		return OK;
 	}
 
 	double sum = 0.0;
@@ -207,9 +208,10 @@ void finalize_raw_heights_cpu(const float *p_raw_heights, int p_w, int p_h, floa
 	} else {
 		std::memset(norm_ptr, 0, static_cast<size_t>(n) * sizeof(float));
 	}
+	return OK;
 }
 
-void solve_normal_to_height_cpu(const NormalToHeightJob &p_job, NormalHeightSolveOutput &r_out) {
+Error solve_normal_to_height_cpu(const NormalToHeightJob &p_job, NormalHeightSolveOutput &r_out) {
 	int w = 0;
 	int h = 0;
 	int factor = 1;
@@ -277,8 +279,9 @@ void solve_normal_to_height_cpu(const NormalToHeightJob &p_job, NormalHeightSolv
 		fft_1d_row_f32(pair_re, pair_im, s.a_re.data() + off0, s.a_re.data() + off1, plan_w, true, inv_n);
 	}
 
-	finalize_raw_heights_cpu(s.a_re.data(), w, h, residual, p_job.clip_tail, r_out);
+	const Error err = finalize_raw_heights_cpu(s.a_re.data(), w, h, residual, p_job.clip_tail, r_out);
 	s.trim_if_oversized();
+	return err;
 }
 
 void encode_heights_to_r16(const Vector<float> &p_norm_heights, Vector<uint8_t> &r_out) {

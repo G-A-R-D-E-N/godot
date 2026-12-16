@@ -149,7 +149,11 @@ void run_normal_to_height_job(const NormalToHeightJob &p_job, BakeJobResult &r_r
 		return;
 	}
 	NormalHeightSolveOutput solve;
-	solve_normal_to_height_cpu(p_job, solve);
+	const Error solve_err = solve_normal_to_height_cpu(p_job, solve);
+	if (solve_err != OK) {
+		r_res.status = solve_err;
+		return;
+	}
 
 	encode_height_result(solve, p_job, r_res);
 }

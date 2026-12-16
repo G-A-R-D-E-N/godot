@@ -424,7 +424,7 @@ Error BakerGpuBackend::_execute_prepared_on_gpu_thread(
 		_run_homogeneous_waves_on_gpu_thread(p_batch, rdo_indices, true, r_results, r_fallback_indices);
 	}
 	if (!p_fft_indices.is_empty()) {
-		_run_fft_waves_on_gpu_thread(p_batch, p_fft_indices, r_results, r_fallback_indices);
+		return _run_fft_waves_on_gpu_thread(p_batch, p_fft_indices, r_results, r_fallback_indices);
 	}
 	return OK;
 }

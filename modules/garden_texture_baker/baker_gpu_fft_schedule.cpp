@@ -117,17 +117,27 @@ void prepare_normal_to_height_item(const PreparedBatch &p_batch, int p_idx, Bake
 	r_prep.valid = true;
 }
 
-void BakerGpuBackend::_run_fft_waves_on_gpu_thread(
+Error BakerGpuBackend::_run_fft_waves_on_gpu_thread(
 		PreparedBatch &p_batch,
 		const Vector<int> &p_indices,
 		Vector<BakeJobResult> &r_results,
 		Vector<int> &r_fallback_indices) {
 	const int total = static_cast<int>(p_indices.size());
 	if (total == 0) {
-		return;
+		return OK;
 	}
 	const uint64_t budget_bytes = static_cast<uint64_t>(vram_budget_mb.load(std::memory_order_relaxed)) * 1024ull * 1024ull;
 	int cursor = 0;
+	BakeJobResult *results = r_results.ptrw();
+	const auto fail_unscheduled = [&](const Vector<int> &p_wave, int p_current) {
+		for (int w = 0; w < p_wave.size(); w++) {
+			results[p_batch.prepared_fft_ptr[p_wave[w]].original_index].status = ERR_OUT_OF_MEMORY;
+		}
+		for (int c = p_current; c < total; c++) {
+			results[p_batch.prepared_fft_ptr[p_indices[c]].original_index].status = ERR_OUT_OF_MEMORY;
+		}
+		return ERR_OUT_OF_MEMORY;
+	};
 
 	while (cursor < total) {
 		Vector<int> wave;
@@ -137,12 +147,16 @@ void BakerGpuBackend::_run_fft_waves_on_gpu_thread(
 			const PreparedFftJob &job = p_batch.prepared_fft_ptr[prep_idx];
 			if (!try_add_fft_job_to_wave(job, budget_bytes, acc)) {
 				if (wave.is_empty()) {
-					r_fallback_indices.push_back(job.original_index);
+					if (r_fallback_indices.push_back(job.original_index)) {
+						return fail_unscheduled(wave, cursor);
+					}
 					cursor++;
 				}
 				break;
 			}
-			wave.push_back(prep_idx);
+			if (wave.push_back(prep_idx)) {
+				return fail_unscheduled(wave, cursor);
+			}
 			cursor++;
 		}
 
@@ -153,11 +167,14 @@ void BakerGpuBackend::_run_fft_waves_on_gpu_thread(
 				gpu_fft_jobs_executed.fetch_add(static_cast<uint64_t>(wave.size()), std::memory_order_relaxed);
 			} else {
 				for (int w = 0; w < wave.size(); w++) {
-					r_fallback_indices.push_back(p_batch.prepared_fft_ptr[wave[w]].original_index);
+					if (r_fallback_indices.push_back(p_batch.prepared_fft_ptr[wave[w]].original_index)) {
+						return fail_unscheduled(wave.slice(w), cursor);
+					}
 				}
 			}
 		}
 	}
+	return OK;
 }
 
 } // namespace GardenBaker
