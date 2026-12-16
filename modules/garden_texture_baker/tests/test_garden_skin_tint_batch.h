@@ -177,4 +177,57 @@ TEST_CASE("[GardenTextureBaker] bake_skin_tint_batch_to_gpak matches skin softli
 	CHECK(stex_bytes.size() > 16);
 }
 
+TEST_CASE("[GardenTextureBaker] bake_skin_tint_batch_to_gpak rejects missing face mask and unsupported GSTF formats") {
+	GardenTextureBaker baker;
+	const PackedByteArray base_mid = make_solid_rgba8(4, 4, 128, 128, 128, 255);
+
+	// 1) Missing face mask must fail the item instead of silently skipping
+	Dictionary bad_mask_spec;
+	bad_mask_spec["mode"] = "skin";
+	bad_mask_spec["source_rgba8"] = base_mid;
+	bad_mask_spec["source_width"] = 4;
+	bad_mask_spec["source_height"] = 4;
+	Array bad_layers;
+	Dictionary bad_layer;
+	bad_layer["opacity"] = 0.75f;
+	bad_layers.push_back(bad_layer);
+	bad_mask_spec["layers"] = bad_layers;
+	bad_mask_spec["return_rgba8"] = true;
+
+	// 2) R16 / R32F must be rejected on GSTF path instead of mapping to DXT5
+	Dictionary r16_spec;
+	r16_spec["mode"] = "skin";
+	r16_spec["source_rgba8"] = base_mid;
+	r16_spec["source_width"] = 4;
+	r16_spec["source_height"] = 4;
+	r16_spec["format"] = GardenTextureBaker::FORMAT_R16;
+
+	Dictionary r32f_spec;
+	r32f_spec["mode"] = "skin";
+	r32f_spec["source_rgba8"] = base_mid;
+	r32f_spec["source_width"] = 4;
+	r32f_spec["source_height"] = 4;
+	r32f_spec["format"] = GardenTextureBaker::FORMAT_R32F;
+
+	Array specs;
+	specs.push_back(bad_mask_spec);
+	specs.push_back(r16_spec);
+	specs.push_back(r32f_spec);
+
+	const Array results = baker.bake_skin_tint_batch_to_gpak(specs);
+	REQUIRE(results.size() == 3);
+
+	const Dictionary r0 = results[0];
+	CHECK_FALSE(bool(r0["ok"]));
+	CHECK_FALSE(String(r0["error"]).is_empty());
+
+	const Dictionary r1 = results[1];
+	CHECK_FALSE(bool(r1["ok"]));
+	CHECK_FALSE(String(r1["error"]).is_empty());
+
+	const Dictionary r2 = results[2];
+	CHECK_FALSE(bool(r2["ok"]));
+	CHECK_FALSE(String(r2["error"]).is_empty());
+}
+
 } // namespace TestGardenSkinTintBatch

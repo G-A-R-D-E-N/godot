@@ -31,6 +31,7 @@
 #include "baker_skin_tint_batch.h"
 
 #include "baker_dds_codec.h"
+#include "baker_skin_tint_math.h"
 
 #include "core/io/gpak_stex_packer.h"
 #include "core/io/image.h"
@@ -39,7 +40,6 @@
 #include "core/variant/dictionary.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -51,33 +51,6 @@ enum CharBakeMode {
 	CHAR_MODE_SKIN = 0,
 	CHAR_MODE_HAIR = 1,
 	CHAR_MODE_PALETTE = 2,
-};
-
-struct DecodedRgbaImage {
-	bool ok = false;
-	String error;
-	int width = 0;
-	int height = 0;
-	bool has_alpha = false;
-	bool is_mono_white = false;
-	std::vector<uint8_t> rgba8;
-};
-
-struct FaceLayerSpec {
-	String mask_path;
-	int mask_cache_idx = -1;
-	PackedByteArray mask_dds_bytes;
-	PackedByteArray mask_rgba8;
-	int mask_width = 0;
-	int mask_height = 0;
-	String mask_name;
-	float r = 1.0f;
-	float g = 1.0f;
-	float b = 1.0f;
-	float opacity = 0.0f;
-	uint32_t blend_op = 0;
-	bool use_texture_color = false;
-	bool alpha_mask = false;
 };
 
 struct SkinTintBatchItem {
@@ -124,106 +97,6 @@ struct SkinTintBatchItem {
 	PackedByteArray out_rgba8;
 	PackedByteArray stex_bytes;
 };
-
-struct PaletteTap {
-	int i0 = 0;
-	int i1 = 0;
-	double f = 0.0;
-};
-
-uint8_t to_byte(float p_value) {
-	const float scaled = std::round(p_value * 255.0f);
-	return static_cast<uint8_t>(std::clamp(scaled, 0.0f, 255.0f));
-}
-
-float soft_light_ch(float p_diffuse, float p_tint, float p_alpha) {
-	const double b = static_cast<double>(p_diffuse);
-	const double s = static_cast<double>(p_tint);
-	const double r = (s < 0.5)
-			? (2.0 * b * s + b * b * (1.0 - 2.0 * s))
-			: (2.0 * b * (1.0 - s) + std::sqrt(b) * (2.0 * s - 1.0));
-	return static_cast<float>(b + (r - b) * static_cast<double>(p_alpha));
-}
-
-float overlay_ch(float p_diffuse, float p_tint, float p_alpha) {
-	const double b = static_cast<double>(p_diffuse);
-	const double s = static_cast<double>(p_tint);
-	const double r = (b < 0.5) ? (2.0 * b * s) : (1.0 - 2.0 * (1.0 - b) * (1.0 - s));
-	return static_cast<float>(b + (r - b) * static_cast<double>(p_alpha));
-}
-
-float hard_light_ch(float p_diffuse, float p_tint, float p_alpha) {
-	const double b = static_cast<double>(p_diffuse);
-	const double s = static_cast<double>(p_tint);
-	const double r = (s < 0.5) ? (2.0 * b * s) : (1.0 - 2.0 * (1.0 - b) * (1.0 - s));
-	return static_cast<float>(b + (r - b) * static_cast<double>(p_alpha));
-}
-
-float multiply_ch(float p_diffuse, float p_tint, float p_alpha) {
-	return p_diffuse + (p_diffuse * p_tint - p_diffuse) * p_alpha;
-}
-
-float alpha_blend_ch(float p_diffuse, float p_tint, float p_alpha) {
-	return p_diffuse + (p_tint - p_diffuse) * p_alpha;
-}
-
-float hair_tint_ch(float p_diffuse, float p_tint, float p_alpha) {
-	const float d = std::clamp(p_diffuse, 0.0f, 1.0f);
-	const float t = std::clamp(p_tint, 0.0f, 1.0f);
-	const float tinted = std::clamp(2.0f * d * t, 0.0f, 1.0f);
-	return d + (tinted - d) * p_alpha;
-}
-
-float blend_channel(float p_diffuse, float p_tint, float p_alpha, uint32_t p_op) {
-	switch (p_op) {
-		case 1:
-			return multiply_ch(p_diffuse, p_tint, p_alpha);
-		case 2:
-			return overlay_ch(p_diffuse, p_tint, p_alpha);
-		case 3:
-			return soft_light_ch(p_diffuse, p_tint, p_alpha);
-		case 4:
-			return hard_light_ch(p_diffuse, p_tint, p_alpha);
-		default:
-			return alpha_blend_ch(p_diffuse, p_tint, p_alpha);
-	}
-}
-
-bool scan_has_transparent_pixels(const uint8_t *p_rgba, size_t p_bytes) {
-	for (size_t i = 3; i < p_bytes; i += 4u) {
-		if (p_rgba[i] < 255) {
-			return true;
-		}
-	}
-	return false;
-}
-
-bool scan_is_monochrome_white_mask(const uint8_t *p_rgba, size_t p_bytes) {
-	int visible = 0;
-	for (size_t i = 0; i + 3 < p_bytes; i += 4u) {
-		if (p_rgba[i + 3] < 16) {
-			continue;
-		}
-		visible++;
-		const uint8_t r = p_rgba[i + 0];
-		const uint8_t g = p_rgba[i + 1];
-		const uint8_t b = p_rgba[i + 2];
-		const int mn = std::min(r, std::min(g, b));
-		const int mx = std::max(r, std::max(g, b));
-		if (mn < 235 || (mx - mn) > 12) {
-			return false;
-		}
-	}
-	return visible > 0;
-}
-
-bool is_near_white(float p_r, float p_g, float p_b) {
-	return p_r >= 0.94f && p_g >= 0.94f && p_b >= 0.94f;
-}
-
-bool is_lip_mask_name(const String &p_text) {
-	return !p_text.is_empty() && p_text.findn("lip") >= 0;
-}
 
 bool decode_dds_bytes_to_rgba8(const uint8_t *p_bytes, size_t p_size, DecodedRgbaImage &r_out) {
 	if (p_bytes == nullptr || p_size < 128) {
@@ -293,151 +166,34 @@ void decode_dds_file_to_cache(const String &p_path, DecodedRgbaImage &r_out) {
 	decode_dds_bytes_to_rgba8(raw.data(), raw.size(), r_out);
 }
 
-void build_rgb_luts(const float p_tint[4], bool p_hair, bool p_multiply, uint8_t r_luts[3][256]) {
-	const float alpha = std::clamp(p_tint[3], 0.0f, 1.0f);
-	for (int c = 0; c < 3; c++) {
-		const float tc = p_tint[c];
-		for (int v = 0; v < 256; v++) {
-			const float d = static_cast<float>(v) / 255.0f;
-			float out_v = 0.0f;
-			if (p_hair) {
-				out_v = hair_tint_ch(d, tc, alpha);
-			} else if (p_multiply) {
-				out_v = multiply_ch(d, tc, alpha);
-			} else {
-				out_v = soft_light_ch(d, tc, alpha);
-			}
-			r_luts[c][v] = to_byte(out_v);
-		}
-	}
-}
-
-void apply_rgb_luts_inplace(uint8_t *p_rgba, size_t p_bytes, const uint8_t p_luts[3][256]) {
-	for (size_t i = 0; i + 3 < p_bytes; i += 4u) {
-		p_rgba[i + 0] = p_luts[0][p_rgba[i + 0]];
-		p_rgba[i + 1] = p_luts[1][p_rgba[i + 1]];
-		p_rgba[i + 2] = p_luts[2][p_rgba[i + 2]];
-	}
-}
-
-PaletteTap palette_taps(double p_t, int p_n) {
-	const double s = p_t * static_cast<double>(p_n) - 0.5;
-	const int i = static_cast<int>(std::floor(s));
-	return PaletteTap{
-		std::clamp(i, 0, p_n - 1),
-		std::clamp(i + 1, 0, p_n - 1),
-		s - static_cast<double>(i),
-	};
-}
-
-uint8_t palette_sample(const uint8_t *p_pal, int p_pw, const PaletteTap &p_col, const PaletteTap &p_row, int p_c) {
-	const auto sample_px = [p_pal, p_pw, p_c](int p_x, int p_y) -> double {
-		return static_cast<double>(p_pal[(static_cast<size_t>(p_y) * p_pw + p_x) * 4u + p_c]) / 255.0;
-	};
-	const double r0 = sample_px(p_col.i0, p_row.i0) * (1.0 - p_col.f) + sample_px(p_col.i1, p_row.i0) * p_col.f;
-	const double r1 = sample_px(p_col.i0, p_row.i1) * (1.0 - p_col.f) + sample_px(p_col.i1, p_row.i1) * p_col.f;
-	const double v = (r0 * (1.0 - p_row.f) + r1 * p_row.f) * 255.0;
-	return static_cast<uint8_t>(std::clamp(std::round(v), 0.0, 255.0));
-}
-
-void apply_palette_row_inplace(uint8_t *p_rgba, size_t p_bytes, const DecodedRgbaImage &p_pal, double p_row) {
-	if (!p_pal.ok || p_pal.width <= 0 || p_pal.height <= 0) {
-		return;
-	}
-	const PaletteTap row_tap = palette_taps(std::clamp(p_row, 0.0, 1.0), p_pal.height);
-	uint8_t lut[256 * 3];
-	for (int g = 0; g < 256; g++) {
-		const PaletteTap col_tap = palette_taps(static_cast<double>(g) / 255.0, p_pal.width);
-		for (int c = 0; c < 3; c++) {
-			lut[g * 3 + c] = palette_sample(p_pal.rgba8.data(), p_pal.width, col_tap, row_tap, c);
-		}
-	}
-	for (size_t i = 0; i + 3 < p_bytes; i += 4u) {
-		const size_t idx = static_cast<size_t>(p_rgba[i + 1]) * 3u;
-		p_rgba[i + 0] = lut[idx + 0];
-		p_rgba[i + 1] = lut[idx + 1];
-		p_rgba[i + 2] = lut[idx + 2];
-	}
-}
-
-void composite_face_layer_inplace(
-		uint8_t *p_rgba,
-		int p_w,
-		int p_h,
-		const DecodedRgbaImage &p_mask,
-		const FaceLayerSpec &p_layer) {
-	if (p_w <= 0 || p_h <= 0 || !p_mask.ok || p_mask.width <= 0 || p_mask.height <= 0) {
-		return;
-	}
-	const float opacity = std::isfinite(p_layer.opacity) ? std::clamp(p_layer.opacity, 0.0f, 1.0f) : 0.0f;
-	if (opacity <= 0.0f) {
-		return;
-	}
-	const float r = std::clamp(p_layer.r, 0.0f, 1.0f);
-	const float g = std::clamp(p_layer.g, 0.0f, 1.0f);
-	const float b = std::clamp(p_layer.b, 0.0f, 1.0f);
-	if (p_layer.use_texture_color) {
-		if (!p_mask.has_alpha || p_mask.is_mono_white) {
-			return;
-		}
-	} else {
-		const String &label = p_layer.mask_name.is_empty() ? p_layer.mask_path : p_layer.mask_name;
-		if (is_lip_mask_name(label) && is_near_white(r, g, b)) {
-			return;
-		}
-	}
-
-	const bool same_size = (p_w == p_mask.width && p_h == p_mask.height);
-	const bool alpha_only = p_layer.use_texture_color || (p_layer.alpha_mask && p_mask.has_alpha);
-	const uint8_t *mask_ptr = p_mask.rgba8.data();
-	const int mw = p_mask.width;
-	const int mh = p_mask.height;
-
-	for (int y = 0; y < p_h; y++) {
-		const int my = same_size ? y : std::clamp(static_cast<int>((int64_t(y) * mh) / p_h), 0, mh - 1);
-		const size_t dst_row = static_cast<size_t>(y) * p_w * 4u;
-		const size_t mask_row = static_cast<size_t>(my) * mw * 4u;
-		for (int x = 0; x < p_w; x++) {
-			const int mx = same_size ? x : std::clamp(static_cast<int>((int64_t(x) * mw) / p_w), 0, mw - 1);
-			const size_t mi = mask_row + static_cast<size_t>(mx) * 4u;
-			const float mask_alpha = static_cast<float>(mask_ptr[mi + 3]) / 255.0f;
-			const float mask_weight = alpha_only
-					? mask_alpha
-					: (static_cast<float>(mask_ptr[mi + 0]) / 255.0f) * mask_alpha;
-			const float weight = mask_weight * opacity;
-			if (weight <= 0.0f) {
-				continue;
-			}
-			const float sr = p_layer.use_texture_color ? static_cast<float>(mask_ptr[mi + 0]) / 255.0f : r;
-			const float sg = p_layer.use_texture_color ? static_cast<float>(mask_ptr[mi + 1]) / 255.0f : g;
-			const float sb = p_layer.use_texture_color ? static_cast<float>(mask_ptr[mi + 2]) / 255.0f : b;
-
-			const size_t pi = dst_row + static_cast<size_t>(x) * 4u;
-			p_rgba[pi + 0] = to_byte(blend_channel(static_cast<float>(p_rgba[pi + 0]) / 255.0f, sr, weight, p_layer.blend_op));
-			p_rgba[pi + 1] = to_byte(blend_channel(static_cast<float>(p_rgba[pi + 1]) / 255.0f, sg, weight, p_layer.blend_op));
-			p_rgba[pi + 2] = to_byte(blend_channel(static_cast<float>(p_rgba[pi + 2]) / 255.0f, sb, weight, p_layer.blend_op));
-		}
-	}
-}
-
-int godot_format_for_bake(BakeFormat p_fmt) {
+bool try_godot_format_for_gstf_bake(int p_fmt, BakeFormat &r_bake_fmt, int &r_godot_fmt) {
 	switch (p_fmt) {
 		case FORMAT_BC1:
-			return Image::FORMAT_DXT1;
+			r_bake_fmt = FORMAT_BC1;
+			r_godot_fmt = Image::FORMAT_DXT1;
+			return true;
 		case FORMAT_BC2:
-			return Image::FORMAT_DXT3;
+			r_bake_fmt = FORMAT_BC2;
+			r_godot_fmt = Image::FORMAT_DXT3;
+			return true;
 		case FORMAT_BC3:
-			return Image::FORMAT_DXT5;
+			r_bake_fmt = FORMAT_BC3;
+			r_godot_fmt = Image::FORMAT_DXT5;
+			return true;
 		case FORMAT_BC4:
-			return Image::FORMAT_RGTC_R;
+			r_bake_fmt = FORMAT_BC4;
+			r_godot_fmt = Image::FORMAT_RGTC_R;
+			return true;
 		case FORMAT_BC5:
-			return Image::FORMAT_RGTC_RG;
+			r_bake_fmt = FORMAT_BC5;
+			r_godot_fmt = Image::FORMAT_RGTC_RG;
+			return true;
 		case FORMAT_BC7:
-			return Image::FORMAT_BPTC_RGBA;
-		case FORMAT_RGBA8:
-			return Image::FORMAT_RGBA8;
+			r_bake_fmt = FORMAT_BC7;
+			r_godot_fmt = Image::FORMAT_BPTC_RGBA;
+			return true;
 		default:
-			return Image::FORMAT_DXT5;
+			return false;
 	}
 }
 
@@ -483,6 +239,108 @@ const DecodedRgbaImage *resolve_image_source(
 	return &r_local;
 }
 
+bool apply_base_color_transform(
+		SkinTintBatchItem &r_item,
+		std::vector<uint8_t> &r_pixels,
+		const std::vector<DecodedRgbaImage> &p_cache) {
+	if (r_item.mode == CHAR_MODE_PALETTE) {
+		DecodedRgbaImage local_pal;
+		const DecodedRgbaImage *pal = resolve_image_source(
+				r_item.palette_cache_idx,
+				r_item.palette_dds_bytes,
+				r_item.palette_rgba8,
+				r_item.palette_width,
+				r_item.palette_height,
+				p_cache,
+				local_pal);
+		if (pal == nullptr || !pal->ok) {
+			r_item.error = (pal != nullptr && !pal->error.is_empty()) ? pal->error : "failed to load palette texture";
+			return false;
+		}
+		apply_palette_row_inplace(r_pixels.data(), r_pixels.size(), *pal, r_item.palette_row);
+		return true;
+	}
+	if (r_item.has_tint) {
+		uint8_t luts[3][256];
+		build_rgb_luts(r_item.tint, r_item.mode == CHAR_MODE_HAIR, r_item.multiply_tint, luts);
+		apply_rgb_luts_inplace(r_pixels.data(), r_pixels.size(), luts);
+	}
+	return true;
+}
+
+bool apply_face_layers(
+		SkinTintBatchItem &r_item,
+		std::vector<uint8_t> &r_pixels,
+		const std::vector<DecodedRgbaImage> &p_cache) {
+	for (const FaceLayerSpec &layer : r_item.layers) {
+		if (layer.opacity <= 0.0f) {
+			continue;
+		}
+		DecodedRgbaImage local_mask;
+		const DecodedRgbaImage *mask = resolve_image_source(
+				layer.mask_cache_idx,
+				layer.mask_dds_bytes,
+				layer.mask_rgba8,
+				layer.mask_width,
+				layer.mask_height,
+				p_cache,
+				local_mask);
+		if (mask == nullptr || !mask->ok) {
+			r_item.error = (mask != nullptr && !mask->error.is_empty()) ? mask->error : "failed to load face mask texture";
+			return false;
+		}
+		composite_face_layer_inplace(r_pixels.data(), r_item.width, r_item.height, *mask, layer);
+	}
+	return true;
+}
+
+bool resolve_item_bake_format(
+		SkinTintBatchItem &r_item,
+		const std::vector<uint8_t> &p_pixels,
+		BakeFormat &r_fmt,
+		int &r_godot_fmt) {
+	if ((r_item.width & 3) != 0 || (r_item.height & 3) != 0) {
+		r_item.error = "non-4x4-aligned dimensions require return_rgba8";
+		return false;
+	}
+	if (r_item.requested_format >= 0) {
+		if (!try_godot_format_for_gstf_bake(r_item.requested_format, r_fmt, r_godot_fmt)) {
+			r_item.error = vformat("unsupported GSTF bake format (%d)", r_item.requested_format);
+			return false;
+		}
+		return true;
+	}
+	const bool has_alpha = scan_has_transparent_pixels(p_pixels.data(), p_pixels.size());
+	return try_godot_format_for_gstf_bake(has_alpha ? FORMAT_BC3 : FORMAT_BC1, r_fmt, r_godot_fmt);
+}
+
+bool populate_bake_job(
+		SkinTintBatchItem &r_item,
+		const std::vector<uint8_t> &p_pixels,
+		BakeFormat p_fmt,
+		int p_godot_fmt) {
+	Vector<uint8_t> src_buf;
+	if (src_buf.resize(static_cast<int64_t>(p_pixels.size())) != OK) {
+		r_item.error = "out of memory preparing bake job";
+		return false;
+	}
+	std::memcpy(src_buf.ptrw(), p_pixels.data(), p_pixels.size());
+
+	r_item.bake_format = p_fmt;
+	r_item.godot_format = p_godot_fmt;
+	r_item.baker_job.kind = JOB_PACK_TEXTURE;
+	r_item.baker_job.pack.out_width = r_item.width;
+	r_item.baker_job.pack.out_height = r_item.height;
+	r_item.baker_job.pack.format = p_fmt;
+	r_item.baker_job.pack.mip_flags = r_item.srgb ? MIP_FLAG_SRGB : MIP_FLAG_NONE;
+	r_item.baker_job.pack.rdo_lambda = r_item.rdo_lambda;
+	r_item.baker_job.pack.channel_sources.push_back(src_buf);
+	for (int c = 0; c < 4; c++) {
+		r_item.baker_job.pack.channels[c] = { 0, r_item.width, r_item.height, SRC_FMT_RGBA8, c, 0 };
+	}
+	return true;
+}
+
 void prepare_single_item(SkinTintBatchItem &r_item, const std::vector<DecodedRgbaImage> &p_cache) {
 	DecodedRgbaImage local_src;
 	const DecodedRgbaImage *src = resolve_image_source(
@@ -502,43 +360,11 @@ void prepare_single_item(SkinTintBatchItem &r_item, const std::vector<DecodedRgb
 	r_item.height = src->height;
 	std::vector<uint8_t> pixels = src->rgba8;
 
-	if (r_item.mode == CHAR_MODE_PALETTE) {
-		DecodedRgbaImage local_pal;
-		const DecodedRgbaImage *pal = resolve_image_source(
-				r_item.palette_cache_idx,
-				r_item.palette_dds_bytes,
-				r_item.palette_rgba8,
-				r_item.palette_width,
-				r_item.palette_height,
-				p_cache,
-				local_pal);
-		if (pal == nullptr || !pal->ok) {
-			r_item.error = (pal != nullptr && !pal->error.is_empty()) ? pal->error : "failed to load palette texture";
-			return;
-		}
-		apply_palette_row_inplace(pixels.data(), pixels.size(), *pal, r_item.palette_row);
-	} else if (r_item.has_tint) {
-		uint8_t luts[3][256];
-		build_rgb_luts(r_item.tint, r_item.mode == CHAR_MODE_HAIR, r_item.multiply_tint, luts);
-		apply_rgb_luts_inplace(pixels.data(), pixels.size(), luts);
+	if (!apply_base_color_transform(r_item, pixels, p_cache)) {
+		return;
 	}
-
-	for (const FaceLayerSpec &layer : r_item.layers) {
-		if (layer.opacity <= 0.0f) {
-			continue;
-		}
-		DecodedRgbaImage local_mask;
-		const DecodedRgbaImage *mask = resolve_image_source(
-				layer.mask_cache_idx,
-				layer.mask_dds_bytes,
-				layer.mask_rgba8,
-				layer.mask_width,
-				layer.mask_height,
-				p_cache,
-				local_mask);
-		if (mask != nullptr && mask->ok) {
-			composite_face_layer_inplace(pixels.data(), r_item.width, r_item.height, *mask, layer);
-		}
+	if (!apply_face_layers(r_item, pixels, p_cache)) {
+		return;
 	}
 
 	if (r_item.return_rgba8) {
@@ -554,34 +380,12 @@ void prepare_single_item(SkinTintBatchItem &r_item, const std::vector<DecodedRgb
 	}
 
 	BakeFormat fmt = FORMAT_BC1;
-	if (r_item.requested_format >= 0 && is_valid_bake_format(r_item.requested_format)) {
-		fmt = static_cast<BakeFormat>(r_item.requested_format);
-	} else {
-		const bool has_alpha = scan_has_transparent_pixels(pixels.data(), pixels.size());
-		fmt = has_alpha ? FORMAT_BC3 : FORMAT_BC1;
-	}
-	if ((r_item.width & 3) != 0 || (r_item.height & 3) != 0) {
-		fmt = FORMAT_RGBA8;
-	}
-
-	Vector<uint8_t> src_buf;
-	if (src_buf.resize(static_cast<int64_t>(pixels.size())) != OK) {
-		r_item.error = "out of memory preparing bake job";
+	int godot_fmt = Image::FORMAT_DXT1;
+	if (!resolve_item_bake_format(r_item, pixels, fmt, godot_fmt)) {
 		return;
 	}
-	std::memcpy(src_buf.ptrw(), pixels.data(), pixels.size());
-
-	r_item.bake_format = fmt;
-	r_item.godot_format = godot_format_for_bake(fmt);
-	r_item.baker_job.kind = JOB_PACK_TEXTURE;
-	r_item.baker_job.pack.out_width = r_item.width;
-	r_item.baker_job.pack.out_height = r_item.height;
-	r_item.baker_job.pack.format = fmt;
-	r_item.baker_job.pack.mip_flags = r_item.srgb ? MIP_FLAG_SRGB : MIP_FLAG_NONE;
-	r_item.baker_job.pack.rdo_lambda = r_item.rdo_lambda;
-	r_item.baker_job.pack.channel_sources.push_back(src_buf);
-	for (int c = 0; c < 4; c++) {
-		r_item.baker_job.pack.channels[c] = { 0, r_item.width, r_item.height, SRC_FMT_RGBA8, c, 0 };
+	if (!populate_bake_job(r_item, pixels, fmt, godot_fmt)) {
+		return;
 	}
 	r_item.ok = true;
 }
