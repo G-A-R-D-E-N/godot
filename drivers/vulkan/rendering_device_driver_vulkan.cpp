@@ -1660,7 +1660,8 @@ void RenderingDeviceDriverVulkan::_create_reserve_pool(const VmaAllocationCreate
 	const VkMemoryType &memory_type = memory_properties->memoryTypes[type_index];
 	const VkDeviceSize heap_size = memory_properties->memoryHeaps[memory_type.heapIndex].size;
 	const VkDeviceSize block_size = 256 * 1024 * 1024;
-	if (!(memory_type.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) || heap_size <= 4 * block_size) {
+	const VkDeviceSize auto_min_heap_size = 10ull * 1024 * 1024 * 1024;
+	if (!(memory_type.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) || heap_size <= 4 * block_size || (p_setting_mb < 0 && heap_size < auto_min_heap_size)) {
 		return;
 	}
 	const VkDeviceSize reserve_bytes = p_setting_mb >= 0 ? VkDeviceSize(p_setting_mb) * 1024 * 1024 : heap_size / 16 * p_auto_sixteenths;

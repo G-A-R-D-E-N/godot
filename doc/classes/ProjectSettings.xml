@@ -3999,7 +3999,7 @@
 			[b]Note:[/b] Some platforms may restrict the actual value.
 		</member>
 		<member name="rendering/rendering_device/vulkan/mappable_memory_reserve_mb" type="int" setter="" getter="" default="-1">
-			Amount of host-visible video memory (in MiB) to allocate at startup for buffers that are created outside the rendering thread on devices with Resizable BAR. Allocating new video memory blocks while rendering can stall the GPU for tens of milliseconds on some platforms; reserved blocks are reused instead. [code]-1[/code] reserves one sixteenth of the video memory heap. [code]0[/code] disables the reserve.
+			Amount of host-visible video memory (in MiB) to allocate at startup for buffers that are created outside the rendering thread on devices with Resizable BAR. Allocating new video memory blocks while rendering can stall the GPU for tens of milliseconds on some platforms; reserved blocks are reused instead. [code]-1[/code] reserves one sixteenth of the video memory heap on GPUs with at least 10 GiB of video memory, and nothing on smaller GPUs. [code]0[/code] disables the reserve. The reserve never exceeds half of the heap.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/rendering_device/vulkan/max_descriptors_per_pool" type="int" setter="" getter="" default="64">
@@ -4008,7 +4008,7 @@
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/rendering_device/vulkan/memory_reserve_mb" type="int" setter="" getter="" default="-1">
-			Amount of video memory (in MiB) to allocate at startup for buffers and sampled textures. Allocating new video memory blocks while rendering can stall the GPU for tens of milliseconds on some platforms; reserved blocks are reused instead. [code]-1[/code] reserves one quarter of the video memory heap. [code]0[/code] disables the reserve.
+			Amount of video memory (in MiB) to allocate at startup for buffers and sampled textures. Allocating new video memory blocks while rendering can stall the GPU for tens of milliseconds on some platforms; reserved blocks are reused instead. [code]-1[/code] reserves one quarter of the video memory heap on GPUs with at least 10 GiB of video memory, and nothing on smaller GPUs. [code]0[/code] disables the reserve. The reserve never exceeds half of the heap.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
