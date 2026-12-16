@@ -33,6 +33,7 @@
 #include "baker_audio_batch.h"
 #include "baker_dds_batch.h"
 #include "baker_hex_tiling.h"
+#include "baker_nif_converter.h"
 #include "baker_openpbr_heights.h"
 #include "baker_openpbr_slots.h"
 #include "baker_scene_emitter.h"
@@ -447,6 +448,10 @@ Array GardenTextureBaker::bake_mesh_scenes_batch_to_gpak(const Array &p_specs, c
 	return GardenBaker::execute_mesh_scenes_batch(p_specs, p_writer);
 }
 
+Array GardenTextureBaker::bake_nif_batch_to_gpak(const String &p_radicle_lib_path, const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+	return GardenBaker::execute_nif_batch_to_gpak(p_radicle_lib_path, p_specs, p_writer);
+}
+
 PackedFloat32Array GardenTextureBaker::bake_vertex_occlusion(
 		const PackedVector3Array &p_positions,
 		const PackedVector3Array &p_normals,
@@ -505,6 +510,7 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("bake_openpbr_slots_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_openpbr_slots_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_openpbr_haze_retro_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_openpbr_haze_retro_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_mesh_scenes_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_mesh_scenes_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
+	ClassDB::bind_method(D_METHOD("bake_nif_batch_to_gpak", "radicle_lib_path", "specs", "writer"), &GardenTextureBaker::bake_nif_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion", "positions", "normals", "indices", "options"), &GardenTextureBaker::bake_vertex_occlusion, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion_batch", "specs"), &GardenTextureBaker::bake_vertex_occlusion_batch);
 	ClassDB::bind_method(D_METHOD("detect_hex_lattice_batch", "specs"), &GardenTextureBaker::detect_hex_lattice_batch);

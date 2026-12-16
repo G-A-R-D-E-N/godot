@@ -26,6 +26,15 @@
 				Emits Godot binary [code].scn[/code] ([code]RSRC[/code] v6 [PackedScene]) payloads directly from mesh, material, collision shape, and node descriptors in parallel across C++ worker threads without touching [RenderingServer], [PhysicsServer3D], [Node], or [SceneTree]. When [param writer] is provided, each scene is compressed with Zstd and committed directly into [param writer]; when [param writer] is [code]null[/code], raw [code]scn_bytes[/code] are returned per item. Unsupported node, material, shape, or variant features return [code]fallback = true[/code] without failing the rest of the batch.
 			</description>
 		</method>
+		<method name="bake_nif_batch_to_gpak">
+			<return type="Array" />
+			<param index="0" name="radicle_lib_path" type="String" />
+			<param index="1" name="specs" type="Array" />
+			<param index="2" name="writer" type="GpakWriter" default="null" />
+			<description>
+				Converts a batch of NIF meshes to Godot binary [code].scn[/code] payloads in parallel C++ worker threads. Each NIF is read through the Radicle native library at [param radicle_lib_path], then gets skin rest-pose, collision, sky cover, vertex occlusion and scene emission. When [param writer] is provided, each scene is compressed with Zstd and committed directly into [param writer]; when [param writer] is [code]null[/code], raw [code]scn_bytes[/code] are returned per item. Items the native path cannot handle return [code]fallback = true[/code] without failing the rest of the batch.
+			</description>
+		</method>
 		<method name="bake_openpbr_haze_retro_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
