@@ -189,7 +189,7 @@ void parse_single_height_spec(const Dictionary &p_spec, bool p_route_bc4_via_gpu
 	r_item.max_dim = std::max(2, get_spec_opt<int>(p_spec, "max_dim", "max_side", 1024));
 	r_item.min_dim = std::max(2, get_spec_opt<int>(p_spec, "min_dim", "min_side", 16));
 	r_item.low_cut = get_spec_opt<double>(p_spec, "low_cut", "low_cut_fraction", 1.0 / 64.0);
-	if (!Math::is_finite(r_item.low_cut)) {
+	if (!Math::is_finite(r_item.low_cut) || Math::abs(r_item.low_cut) > double(std::numeric_limits<float>::max())) {
 		r_item.low_cut = 0.0;
 	}
 	r_item.min_relief = get_spec_opt<double>(p_spec, "relief", "min_relief_texels", 0.25);
@@ -202,7 +202,7 @@ void parse_single_height_spec(const Dictionary &p_spec, bool p_route_bc4_via_gpu
 	const int def_fmt = r_item.single_pass_bc4 ? int(FORMAT_BC4) : int(FORMAT_R32F);
 	const int raw_fmt = int(p_spec.get("output_format", def_fmt));
 	r_item.output_format = is_valid_height_format(raw_fmt) ? static_cast<BakeFormat>(raw_fmt) : static_cast<BakeFormat>(def_fmt);
-	if (!r_item.single_pass_bc4 || (p_route_bc4_via_gpu && r_item.output_format == FORMAT_BC4)) {
+	if (!r_item.single_pass_bc4 || (p_route_bc4_via_gpu && r_item.output_format == FORMAT_BC4 && r_item.rdo_lambda <= 0.0f)) {
 		r_item.output_format = FORMAT_R32F;
 	}
 }
