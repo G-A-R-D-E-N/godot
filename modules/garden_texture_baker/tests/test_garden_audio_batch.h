@@ -247,8 +247,10 @@ static bool write_synthetic_ba2_gnrl(const String &p_file_path, uint32_t p_versi
 
 TEST_CASE("[GardenTextureBaker] GFUZ codec parity, FUZ split, WAV PCM, and RFC 7932 Brotli") {
 	String vpath;
-	CHECK(GardenBaker::build_virtual_gfuz_path("Sound\\Voice\\Fallout4.esm\\NPC\\0001.FUZ", vpath) && vpath == "audio/sound/voice/fallout4.esm/npc/0001_fuz.gfuz");
-	CHECK(GardenBaker::build_virtual_gfuz_path("Music/Special/Theme.xwm", vpath) && vpath == "audio/music/special/theme_xwm.gfuz");
+	CHECK(GardenBaker::build_virtual_gfuz_path("Sound\\Voice\\Fallout4.esm\\NPC\\0001.FUZ", vpath));
+	CHECK(vpath == "audio/sound/voice/fallout4.esm/npc/0001_fuz.gfuz");
+	CHECK(GardenBaker::build_virtual_gfuz_path("Music/Special/Theme.xwm", vpath));
+	CHECK(vpath == "audio/music/special/theme_xwm.gfuz");
 	CHECK_FALSE(GardenBaker::build_virtual_gfuz_path("../escape.fuz", vpath));
 	CHECK_FALSE(GardenBaker::build_virtual_gfuz_path("C:/abs/a.wav", vpath));
 
