@@ -31,6 +31,7 @@
 #include "register_types.h"
 
 #include "baker_ao_api.h"
+#include "baker_impostor_api.h"
 #include "baker_proxy_api.h"
 #include "garden_texture_baker.h"
 
@@ -48,6 +49,7 @@ void initialize_garden_texture_baker_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(GardenTextureBaker);
 		GDREGISTER_CLASS(GardenSceneryBaker);
 		GDREGISTER_CLASS(GardenAmbientOcclusion);
+		GDREGISTER_CLASS(GardenImpostorBaker);
 
 		_garden_texture_baker_singleton = memnew(GardenTextureBaker);
 		Engine::get_singleton()->add_singleton(

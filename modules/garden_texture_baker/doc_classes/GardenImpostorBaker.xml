@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GardenImpostorBaker" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../../doc/class.xsd">
+	<brief_description>
+		Native CPU bake of distant-object impostor atlases.
+	</brief_description>
+	<description>
+		[method bake] keeps no shared state, so threads may call it in parallel.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="bake" qualifiers="static">
+			<return type="Dictionary" />
+			<param index="0" name="source" type="Dictionary" />
+			<param index="1" name="views" type="Array" />
+			<param index="2" name="settings" type="Dictionary" />
+			<description>
+				Traces every view into one square atlas, averages each texel, limits smoothness by normal variance and fills empty texels. Returns [code]{"error": String}[/code] when the input is rejected, else [code]albedo[/code], [code]normal[/code] and [code]smooth_spec[/code] ([PackedFloat32Array], four values per texel), [code]rays[/code], [code]hits[/code] and [code]decal_hits[/code].
+				[param source] has the layout of the source of [method GardenSceneryBaker.bake_proxy]; occluders and emission are not used.
+				Each entry of [param views] holds [code]x[/code], [code]y[/code], [code]width[/code], [code]height[/code], [code]basis[/code] (centre, right, up and toward the viewer, twelve values), [code]reach[/code], [code]jitter[/code] (two random values in [0, 1) per ray, in texel row order), [code]owner[/code] (card plane, or -1 for any), and [code]half_u[/code] with [code]half_v[/code], or [code]radius[/code] when framed.
+				[param settings] holds [code]size[/code], [code]rays_per_axis[/code], [code]framed[/code], [code]plane_points[/code] and [code]plane_normals[/code].
+			</description>
+		</method>
+	</methods>
+</class>
