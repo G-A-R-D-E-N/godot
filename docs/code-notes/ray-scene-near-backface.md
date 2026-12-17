@@ -1,6 +1,6 @@
 # Ray-scene shadow rays: the near back-face skip
 
-### `servers/rendering/renderer_rd/shaders/environment/ray_scene_inc.glsl:ray_scene_unshadowed`
+### `GardenCore/rendering/gi_stack/shaders/ray_scene_inc.glsl:ray_scene_unshadowed`
 
 Shadow rays in the ray scene start at `p + n * bias`, where `n` is the receiver normal. In the direct shadow pass, `n`
 comes from the 8-bit normal-roughness buffer. The quantization tilts it by about 0.002 to 0.005 rad, so the origin moves
@@ -21,14 +21,14 @@ faces at or beyond the window block as before.
 - Back face means the same thing as `RaySceneHit::backface`: `det > 0.0` in the software triangle test, and
   `!rayQueryGetIntersectionFrontFaceEXT` on hardware. Both are object-space facing.
 
-### `servers/rendering/renderer_rd/shaders/environment/ray_scene_inc.glsl:ray_scene_trace_masked_near`
+### `GardenCore/rendering/gi_stack/shaders/ray_scene_inc.glsl:ray_scene_trace_masked_near`
 
 - It carries the window as `p_near_backface`. `ray_scene_trace_masked` wraps it with 0.0, so every other ray keeps its
   old result bit for bit.
 - `ray_scene_trace_blas` tests `t < p_near_backface`, `det > 0.0` and the two flags right after the skip mask, before
   the alpha and band tests. `t` is the world ray parameter, because the object-space direction is not renormalized.
 
-### `servers/rendering/renderer_rd/shaders/environment/ray_scene_inc.glsl:RAY_SCENE_SKIP_MASK`
+### `GardenCore/rendering/gi_stack/shaders/ray_scene_inc.glsl:RAY_SCENE_SKIP_MASK`
 
 - `ray_scene_trace_blas`, both `ray_scene_trace_masked_near`, `ray_scene_trace_masked` and `ray_scene_trace` take
   `p_shadow` after `p_any`. `p_any` means first hit only: it ends the leaf loop and the TLAS walk in software and sets
@@ -40,7 +40,7 @@ faces at or beyond the window block as before.
   bounce rays skip, is ReSTIR GI's own change with its own on/off pair.
 - No caller passes `p_any` false with `p_shadow` true.
 
-### `servers/rendering/renderer_rd/shaders/environment/ray_scene_hw_inc.glsl:ray_scene_trace_masked_near`
+### `GardenCore/rendering/gi_stack/shaders/ray_scene_hw_inc.glsl:ray_scene_trace_masked_near`
 
 - Two queries in one loop. The near pass covers `[0, min(near, t_max)]` with `gl_RayFlagsNoOpaqueEXT`, so opaque
   instances also reach the candidate loop and the skip can apply. If it commits a hit, the loop stops. Otherwise the
