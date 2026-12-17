@@ -187,6 +187,14 @@ struct AlphaTests {
 };
 
 struct RasterCanvas {
+	// Truncates a double to an index in [0, p_max]; NaN and negatives map to 0, so the cast is always defined.
+	static int clamp_index(double p_value, int p_max) {
+		if (!(p_value > 0)) {
+			return 0;
+		}
+		return p_value >= p_max ? p_max : (int)p_value;
+	}
+
 	int min_x = 0;
 	int min_y = 0;
 	int max_x = 0;
@@ -207,7 +215,7 @@ struct RasterCanvas {
 		uint64_t h = (uint64_t)(uint32_t)p_triangle * 0x9E3779B97F4A7C15ULL;
 		h ^= (uint64_t)(uint32_t)p_cell_x * 0xC2B2AE3D27D4EB4FULL;
 		h ^= (uint64_t)(uint32_t)p_cell_y * 0x165667B19E3779F9ULL;
-		h ^= (uint64_t)(uint32_t)(p_texel * subs * subs + p_bit) * 0x27D4EB2F165667C5ULL;
+		h ^= (uint64_t)((uint32_t)p_texel * (uint32_t)subs * (uint32_t)subs + (uint32_t)p_bit) * 0x27D4EB2F165667C5ULL;
 		h ^= h >> 29;
 		h *= 0xBF58476D1CE4E5B9ULL;
 		h ^= h >> 32;
@@ -216,13 +224,14 @@ struct RasterCanvas {
 
 	bool locate(double p_east, double p_north, int &r_cell_x, int &r_cell_y, int &r_texel, int &r_bit) const {
 		const double fx = std::floor(p_east / cell), fy = std::floor(p_north / cell);
-		if (fx < min_x || fx > max_x || fy < min_y || fy > max_y) {
+		// Written as a negated conjunction so a NaN coordinate is rejected before any integer conversion.
+		if (!(fx >= min_x && fx <= max_x && fy >= min_y && fy <= max_y)) {
 			return false;
 		}
 		const int cx = (int)fx, cy = (int)fy;
 		const double tx = (p_east - cx * cell) / texel, ty = (p_north - cy * cell) / texel;
-		const int i = std::clamp((int)tx, 0, texels - 1), j = std::clamp((int)ty, 0, texels - 1);
-		const int sx = std::clamp((int)((tx - i) * subs), 0, subs - 1), sy = std::clamp((int)((ty - j) * subs), 0, subs - 1);
+		const int i = clamp_index(tx, texels - 1), j = clamp_index(ty, texels - 1);
+		const int sx = clamp_index((tx - i) * subs, subs - 1), sy = clamp_index((ty - j) * subs, subs - 1);
 		r_cell_x = cx;
 		r_cell_y = cy;
 		r_texel = j * texels + i;
@@ -277,10 +286,36 @@ struct TriangleLayout {
 	std::vector<int64_t> mesh_start;
 };
 
+constexpr int64_t MAX_CANVAS_ELEMENTS = INT32_MAX;
+
+bool positive_finite(double p_value) {
+	return std::isfinite(p_value) && p_value > 0.0;
+}
+
+// True when cells * texels^2 fits the canvas limit; every product is checked before it is formed.
+bool far_shadow_canvas_fits(const FarShadowRasterRequest &p_request) {
+	const int64_t width = static_cast<int64_t>(p_request.max_cell_x) - p_request.min_cell_x + 1;
+	const int64_t height = static_cast<int64_t>(p_request.max_cell_y) - p_request.min_cell_y + 1;
+	if (width > MAX_CANVAS_ELEMENTS || height > MAX_CANVAS_ELEMENTS || width * height > MAX_CANVAS_ELEMENTS) {
+		return false;
+	}
+	const int64_t per_cell = static_cast<int64_t>(p_request.texels_per_cell) * p_request.texels_per_cell;
+	return width * height <= MAX_CANVAS_ELEMENTS / per_cell;
+}
+
+bool far_shadow_params_valid(const FarShadowRasterRequest &p_request) {
+	if (!positive_finite(p_request.cell_metres) || !positive_finite(p_request.texel_metres) || !positive_finite(p_request.spacing)) {
+		return false;
+	}
+	if (p_request.max_cell_x < p_request.min_cell_x || p_request.max_cell_y < p_request.min_cell_y || p_request.texels_per_cell <= 0) {
+		return false;
+	}
+	return p_request.sub_samples > 0 && p_request.sub_samples <= 4 && far_shadow_canvas_fits(p_request);
+}
+
 bool far_shadow_layout(const FarShadowRasterRequest &p_request, TriangleLayout &r_layout) {
 	const int64_t placements = p_request.placement_meshes.size();
-	if (p_request.max_cell_x < p_request.min_cell_x || p_request.max_cell_y < p_request.min_cell_y || p_request.texels_per_cell <= 0 || p_request.sub_samples <= 0 ||
-			p_request.sub_samples * p_request.sub_samples > 16 || p_request.matrices.size() != placements * 12) {
+	if (!far_shadow_params_valid(p_request) || p_request.matrices.size() != placements * 12) {
 		return false;
 	}
 	for (int64_t i = 0; i < p_request.mesh_triangle_counts.size(); i++) {
@@ -312,7 +347,7 @@ void far_shadow_init_canvas(const FarShadowRasterRequest &p_request, RasterCanva
 	r_canvas.texel = p_request.texel_metres;
 	r_canvas.spacing = p_request.spacing;
 	r_canvas.per_cell = (size_t)p_request.texels_per_cell * (size_t)p_request.texels_per_cell;
-	const size_t cells = (size_t)(p_request.max_cell_x - p_request.min_cell_x + 1) * (size_t)(p_request.max_cell_y - p_request.min_cell_y + 1);
+	const size_t cells = (size_t)((int64_t)p_request.max_cell_x - p_request.min_cell_x + 1) * (size_t)((int64_t)p_request.max_cell_y - p_request.min_cell_y + 1);
 	r_canvas.top.assign(cells * r_canvas.per_cell, -INFINITY);
 	r_canvas.bottom.assign(cells * r_canvas.per_cell, INFINITY);
 	r_canvas.mask.assign(cells * r_canvas.per_cell, 0);
@@ -321,7 +356,7 @@ void far_shadow_init_canvas(const FarShadowRasterRequest &p_request, RasterCanva
 void far_shadow_rasterise(const FarShadowRasterRequest &p_request, const TriangleLayout &p_layout, RasterCanvas &r_canvas) {
 	const int64_t placements = p_request.placement_meshes.size();
 	const double e0 = p_request.min_cell_x * p_request.cell_metres, n0 = p_request.min_cell_y * p_request.cell_metres;
-	const double e1 = (p_request.max_cell_x + 1) * p_request.cell_metres, n1 = (p_request.max_cell_y + 1) * p_request.cell_metres;
+	const double e1 = (static_cast<double>(p_request.max_cell_x) + 1) * p_request.cell_metres, n1 = (static_cast<double>(p_request.max_cell_y) + 1) * p_request.cell_metres;
 	const float *positions = p_request.positions.ptr();
 	const double *matrices = p_request.matrices.ptr();
 	for (int64_t k = 0; k < placements; k++) {

@@ -161,8 +161,13 @@ Dictionary execute_animation_batch(
 	if (!errors.is_empty()) {
 		result["ok"] = false;
 		result["failed"] = static_cast<int64_t>(result["failed"]) + errors.size();
+		const String batch_error = result["first_error"];
 		result["first_error"] = errors[0];
 		const PackedStringArray pack_errors = result["errors"];
+		if (pack_errors.is_empty() && !batch_error.is_empty()) {
+			// A batch-level packing error (closed writer, bad compression) has no per-item entry; keep it.
+			errors.push_back(batch_error);
+		}
 		errors.append_array(pack_errors);
 		result["errors"] = errors;
 	}

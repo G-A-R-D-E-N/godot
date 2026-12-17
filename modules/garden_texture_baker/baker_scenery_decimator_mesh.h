@@ -139,10 +139,12 @@ struct Mesh {
 	std::vector<Quadric> q;
 	std::vector<int> version;
 	int alive = 0;
+	bool weld_ok = true;
 
 	Mesh(const std::vector<DecimatorInput> &p_surfaces, const DecimatorSettings &p_settings);
 
 	void weld();
+	void abandon_weld();
 	void add_triangles();
 	void add_quadrics();
 	bool normal(int a, int b, int c, double &nx, double &ny, double &nz, double &area) const;

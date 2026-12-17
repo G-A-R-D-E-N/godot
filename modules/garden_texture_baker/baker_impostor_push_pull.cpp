@@ -62,7 +62,7 @@ void impostor_push_pull(double *p_values, const double *p_weights, int p_size, i
 	if (p_size <= 1) {
 		return;
 	}
-	const int half = std::max(1, p_size / 2);
+	const int half = (p_size + 1) / 2;
 	std::vector<double> coarse(half * half * p_channels, 0.0);
 	std::vector<double> coarse_weights(half * half, 0.0);
 	for (int y = 0; y < half; y++) {

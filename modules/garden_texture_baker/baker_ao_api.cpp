@@ -31,6 +31,7 @@
 #include "baker_ao_api.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 using GardenScenery::present;
@@ -72,6 +73,13 @@ struct AoPoints {
 	}
 };
 
+bool positive_finite(double v) {
+	return std::isfinite(v) && v > 0.0;
+}
+
+constexpr int64_t AO_MAX_LAYER_LIMIT = 1 << 16;
+constexpr int64_t AO_MAX_TERRAIN_STEPS = 1 << 16;
+
 const char *read_ao_params(const Dictionary &p_params, GardenScenery::AoParams &r_params) {
 	static const char *const keys[] = { "radius", "bias", "enclosed_distance", "rays", "ignore_own", "golden", "pi", "ground_lift",
 		"alpha_opacity", "alpha_skip", "back_face_tolerance", "escape_tolerance", "enclosed_fraction", "coplanar_slack",
@@ -86,8 +94,19 @@ const char *read_ao_params(const Dictionary &p_params, GardenScenery::AoParams &
 		return "ao ray count is out of range";
 	}
 	r_params.radius = p_params["radius"];
+	if (!positive_finite(r_params.radius)) {
+		return "ao radius must be a finite positive number";
+	}
 	r_params.bias = p_params["bias"];
 	r_params.enclosed_distance = p_params["enclosed_distance"];
+	const int64_t alpha_layers = p_params["max_alpha_layers"];
+	const int64_t terrain_steps = p_params["terrain_steps"];
+	if (alpha_layers < 0 || alpha_layers > AO_MAX_LAYER_LIMIT) {
+		return "ao alpha layer limit is out of range";
+	}
+	if (terrain_steps < 0 || terrain_steps > AO_MAX_TERRAIN_STEPS) {
+		return "ao terrain step count is out of range";
+	}
 	r_params.rays = static_cast<int32_t>(rays);
 	r_params.ignore_own = p_params["ignore_own"].booleanize() ? 1 : 0;
 	r_params.golden = p_params["golden"];
@@ -99,8 +118,8 @@ const char *read_ao_params(const Dictionary &p_params, GardenScenery::AoParams &
 	r_params.escape_tolerance = p_params["escape_tolerance"];
 	r_params.enclosed_fraction = p_params["enclosed_fraction"];
 	r_params.coplanar_slack = p_params["coplanar_slack"];
-	r_params.max_alpha_layers = p_params["max_alpha_layers"];
-	r_params.terrain_steps = p_params["terrain_steps"];
+	r_params.max_alpha_layers = static_cast<int32_t>(alpha_layers);
+	r_params.terrain_steps = static_cast<int32_t>(terrain_steps);
 	return nullptr;
 }
 
@@ -200,6 +219,9 @@ const char *GardenAmbientOcclusion::read_lattice(const Dictionary &p_scene) {
 	ground.block_samples = static_cast<int32_t>(block_samples);
 	ground.spacing = g.get("spacing", 0.0);
 	ground.scale = g.get("scale", 0.0);
+	if (!positive_finite(ground.spacing) || !positive_finite(ground.scale)) {
+		return "ao ground lattice scale or spacing is not a finite positive number";
+	}
 	scene.ground = &ground;
 	return nullptr;
 }

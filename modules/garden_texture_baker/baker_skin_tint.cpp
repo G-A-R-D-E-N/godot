@@ -86,6 +86,11 @@ float blend_channel(float p_diffuse, float p_tint, float p_alpha, uint32_t p_ble
 	}
 }
 
+// Maps a destination index onto the mask axis, clamped; the product is widened so large sizes cannot overflow.
+int mapped_index(bool p_same_size, int p_i, int p_mask_dim, int p_dim) {
+	return p_same_size ? p_i : std::clamp(static_cast<int>(static_cast<int64_t>(p_i) * p_mask_dim / p_dim), 0, p_mask_dim - 1);
+}
+
 PackedByteArray composite_layer(const Dictionary &p_spec) {
 	PackedByteArray out = p_spec.get("pixels", PackedByteArray());
 	const PackedByteArray mask = p_spec.get("mask", PackedByteArray());
@@ -111,13 +116,13 @@ PackedByteArray composite_layer(const Dictionary &p_spec) {
 	uint8_t *px = out.ptrw();
 
 	for (int y = 0; y < height; y++) {
-		const int my = same_size ? y : std::clamp(static_cast<int>(static_cast<int64_t>(y) * mask_height / height), 0, mask_height - 1);
-		const int row_offset = y * width * 4;
-		const int mask_row_offset = my * mask_width * 4;
+		const int my = mapped_index(same_size, y, mask_height, height);
+		const int64_t row_offset = static_cast<int64_t>(y) * width * 4;
+		const int64_t mask_row_offset = static_cast<int64_t>(my) * mask_width * 4;
 		for (int x = 0; x < width; x++) {
-			const int mx = same_size ? x : std::clamp(static_cast<int>(static_cast<int64_t>(x) * mask_width / width), 0, mask_width - 1);
-			const int mi = mask_row_offset + mx * 4;
-			if (mi + 3 >= mask_len) {
+			const int mx = mapped_index(same_size, x, mask_width, width);
+			const int64_t mi = mask_row_offset + static_cast<int64_t>(mx) * 4;
+			if (mi < 0 || mi + 3 >= mask_len) {
 				continue;
 			}
 			const float mask_alpha = static_cast<float>(mask_px[mi + 3]) / 255.0f;
@@ -131,8 +136,8 @@ PackedByteArray composite_layer(const Dictionary &p_spec) {
 			const float sr = use_texture_color ? static_cast<float>(mask_px[mi]) / 255.0f : r;
 			const float sg = use_texture_color ? static_cast<float>(mask_px[mi + 1]) / 255.0f : g;
 			const float sb = use_texture_color ? static_cast<float>(mask_px[mi + 2]) / 255.0f : b;
-			const int pi = row_offset + x * 4;
-			if (pi + 2 >= pixel_len) {
+			const int64_t pi = row_offset + static_cast<int64_t>(x) * 4;
+			if (pi < 0 || pi + 2 >= pixel_len) {
 				continue;
 			}
 			px[pi] = to_byte(blend_channel(static_cast<float>(px[pi]) / 255.0f, sr, weight, blend_op));

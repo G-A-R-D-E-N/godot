@@ -301,7 +301,7 @@ bool read_atlas_level(const Dictionary &p_lv, int64_t p_diffuse_size, AtlasLevel
 	l.rows = p_lv.get("rows", PackedFloat32Array());
 	l.alpha_rows = p_lv.get("alpha_rows", PackedFloat32Array());
 	const int64_t count = int64_t(l.w) * l.h;
-	if (l.w <= 0 || l.h <= 0 || l.mip_w <= 0 || l.mip_h <= 0 || l.source.size() != count || l.rows.size() != count || (l.alpha_rows.size() != 0 && l.alpha_rows.size() != count) || int64_t(l.offset) + int64_t(l.mip_w) * l.mip_h * 4 > p_diffuse_size) {
+	if (l.offset < 0 || l.w <= 0 || l.h <= 0 || l.mip_w <= 0 || l.mip_h <= 0 || l.source.size() != count || l.rows.size() != count || (l.alpha_rows.size() != 0 && l.alpha_rows.size() != count) || int64_t(l.offset) + int64_t(l.mip_w) * l.mip_h * 4 > p_diffuse_size) {
 		return false;
 	}
 	return true;
@@ -366,7 +366,9 @@ PackedByteArray bake_atlas(const Dictionary &p_spec, bool p_effect) {
 		list.push_back(l);
 	}
 	PackedByteArray out;
-	out.resize(total);
+	if (out.resize(total) != OK) {
+		return PackedByteArray();
+	}
 	uint8_t *dst = out.ptrw();
 	const double *aff = affine.data();
 	const AtlasBakeParams params = { pal, diffuse.ptr(), base.ptr(), palette_colour, palette_alpha };

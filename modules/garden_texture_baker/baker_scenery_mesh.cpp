@@ -74,8 +74,12 @@ double box_area(const float *b) {
 }
 
 int bin_of(float c, float low, float scale) {
-	const int b = static_cast<int>((c - low) * scale);
-	return b < 0 ? 0 : (b >= BINS ? BINS - 1 : b);
+	// Constraint: test the float before converting, so NaN or an out-of-range product never reaches the cast.
+	const float v = (c - low) * scale;
+	if (!(v > 0)) {
+		return 0;
+	}
+	return v >= BINS ? BINS - 1 : static_cast<int>(v);
 }
 
 float round_down(double v) {
@@ -212,7 +216,10 @@ struct TreeBuild {
 		float lows[3], scales[3];
 		for (int k = 0; k < 3; k++) {
 			lows[k] = centre[k];
-			scales[k] = centre[3 + k] > centre[k] ? BINS / (centre[3 + k] - centre[k]) : 0;
+			const float span = centre[3 + k] - centre[k];
+			const float scale = span > 0 ? BINS / span : 0;
+			// Constraint: a span so small that the float scale overflows cannot be binned; leave that axis unsplit.
+			scales[k] = std::isfinite(scale) ? scale : 0;
 		}
 		int counts[3 * BINS] = {};
 		float bin_boxes[3 * BINS * 6];
@@ -319,6 +326,9 @@ double area_of(const double *t) {
 double percentile_of(std::vector<double> &values, double percentile) {
 	if (values.empty()) {
 		return 0;
+	}
+	if (std::isnan(percentile)) {
+		return std::numeric_limits<double>::infinity();
 	}
 	std::sort(values.begin(), values.end(), [](double a, double b) { return std::isnan(a) ? !std::isnan(b) : a < b; });
 	const double n = static_cast<double>(values.size());
@@ -468,7 +478,7 @@ bool ErrorMesh::build(const double *values, int64_t count, int azimuths, double 
 		for (int64_t i = 0; i < count; i++) {
 			extent = std::max(extent, std::abs(values[i]));
 		}
-		if (extent * 4 / bin > MAX_ROOF_BINS) {
+		if (extent * 4 / bin > MAX_ROOF_BINS || !std::isfinite(bin)) {
 			return false;
 		}
 	}
@@ -618,7 +628,7 @@ double ErrorMesh::lost_error(const ErrorMesh &level, int samples, double percent
 
 void ErrorMesh::build_roofline(int azimuths, double bin) {
 	const int count = static_cast<int>(triangles.size() / 9);
-	if (count == 0 || azimuths <= 0 || !(bin > 0)) {
+	if (count == 0 || azimuths <= 0 || !(bin > 0) || !std::isfinite(bin)) {
 		return;
 	}
 	roofline.bin = bin;
@@ -686,20 +696,34 @@ double ErrorMesh::roofline_error(const ErrorMesh &other, double percentile) cons
 	return std::max(percentile_of(to_b, percentile), percentile_of(to_a, percentile));
 }
 
+namespace {
+
+// True when the triangle's XY projection has no area; such a triangle covers no grid point.
+bool projection_degenerate(const float *p) {
+	return edge_side(p[0], p[1], p[3], p[4], p[6], p[7]) == 0;
+}
+
+bool covers_point(const float *p, double x, double y, double epsilon) {
+	const double d0 = edge_side(p[0], p[1], p[3], p[4], x, y);
+	const double d1 = edge_side(p[3], p[4], p[6], p[7], x, y);
+	const double d2 = edge_side(p[6], p[7], p[0], p[1], x, y);
+	return (d0 >= -epsilon && d1 >= -epsilon && d2 >= -epsilon) || (d0 <= epsilon && d1 <= epsilon && d2 <= epsilon);
+}
+
+} // namespace
+
 void raster_mask(const float *triangles, int64_t count, const RasterGrid &grid, uint8_t *mask) {
-	const int first_x = grid.first_x, first_y = grid.first_y, columns = grid.columns, rows = grid.rows;
+	const int columns = grid.columns, rows = grid.rows;
 	const double step = grid.step, epsilon = grid.epsilon;
 	for (int j = 0; j < rows; j++) {
-		const double y = (first_y - j) * step;
+		// Widened before the step is applied, so an origin near INT_MIN/INT_MAX cannot overflow.
+		const double y = (static_cast<double>(grid.first_y) - j) * step;
 		for (int i = 0; i < columns; i++) {
-			const double x = (first_x + i) * step;
+			const double x = (static_cast<double>(grid.first_x) + i) * step;
 			uint8_t inside = 0;
 			for (int64_t t = 0; t + 8 < count; t += 9) {
 				const float *p = triangles + t;
-				const double d0 = edge_side(p[0], p[1], p[3], p[4], x, y);
-				const double d1 = edge_side(p[3], p[4], p[6], p[7], x, y);
-				const double d2 = edge_side(p[6], p[7], p[0], p[1], x, y);
-				if ((d0 >= -epsilon && d1 >= -epsilon && d2 >= -epsilon) || (d0 <= epsilon && d1 <= epsilon && d2 <= epsilon)) {
+				if (!projection_degenerate(p) && covers_point(p, x, y, epsilon)) {
 					inside = 1;
 					break;
 				}

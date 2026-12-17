@@ -79,10 +79,11 @@ inline int64_t to_integer(double v) {
 	if (std::isnan(v)) {
 		return 0;
 	}
-	if (v >= 9.2e18) {
+	// Exact 2^63 thresholds: values below them are representable and must not be replaced by a limit.
+	if (v >= 9223372036854775808.0) {
 		return std::numeric_limits<int64_t>::max();
 	}
-	if (v <= -9.2e18) {
+	if (v <= -9223372036854775808.0) {
 		return std::numeric_limits<int64_t>::min();
 	}
 	return static_cast<int64_t>(v);

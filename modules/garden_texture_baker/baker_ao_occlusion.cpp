@@ -167,19 +167,15 @@ Occlusion::Filter Occlusion::make_filter(int32_t receiver, bool receiver_alpha) 
 double Occlusion::height(double x, double z, bool &outside) const {
 	const AoLattice &g = *scene.ground;
 	const double si = x / g.scale / g.spacing, sj = -z / g.scale / g.spacing;
-	int64_t c = to_integer(si), r = to_integer(sj);
-	if (static_cast<double>(c) > si) {
-		c--;
-	}
-	if (static_cast<double>(r) > sj) {
-		r--;
-	}
-	const int64_t li = c - g.i0, lj = r - g.j0;
-	// Constraint: compare against columns - 1, since li + 1 overflows for a saturated index.
-	if (li < 0 || lj < 0 || li >= g.columns - 1 || lj >= g.rows - 1) {
+	// Constraint: range-check in double before any integer conversion; a saturated or NaN coordinate is outside.
+	const double fc = std::floor(si), fr = std::floor(sj);
+	const double li_d = fc - static_cast<double>(g.i0), lj_d = fr - static_cast<double>(g.j0);
+	if (!(li_d >= 0 && lj_d >= 0 && li_d < g.columns - 1 && lj_d < g.rows - 1)) {
 		outside = true;
 		return 0;
 	}
+	const int64_t c = static_cast<int64_t>(fc), r = static_cast<int64_t>(fr);
+	const int64_t li = c - g.i0, lj = r - g.j0;
 	const double tu = si - static_cast<double>(c), tv = sj - static_cast<double>(r);
 	const int64_t at = lj * g.columns + li;
 	const double h10 = g.lattice[at + 1], h01 = g.lattice[at + g.columns];
@@ -199,11 +195,13 @@ double Occlusion::max_near(double x, double z) const {
 	const double lo_j = (-z - r) / g.scale / g.spacing - static_cast<double>(g.j0),
 				 hi_j = (-z + r) / g.scale / g.spacing - static_cast<double>(g.j0);
 	// Constraint: written as a negated conjunction so a NaN bound takes this branch.
-	if (!(lo_i >= 0 && lo_j >= 0 && hi_i + 1 < g.columns && hi_j + 1 < g.rows)) {
+	// An inverted range (negative scale or radius) also takes this branch.
+	if (!(lo_i >= 0 && lo_j >= 0 && lo_i <= hi_i && lo_j <= hi_j && hi_i + 1 < g.columns && hi_j + 1 < g.rows)) {
 		return std::numeric_limits<double>::infinity();
 	}
-	const int bx0 = static_cast<int>(lo_i / g.block_samples), bx1 = static_cast<int>(hi_i / g.block_samples);
-	const int by0 = static_cast<int>(lo_j / g.block_samples), by1 = static_cast<int>(hi_j / g.block_samples);
+	// The upper index includes the positive-side interpolation vertex (floor(hi) + 1) on both axes.
+	const int bx0 = static_cast<int>(lo_i) / g.block_samples, bx1 = static_cast<int>(hi_i + 1.0) / g.block_samples;
+	const int by0 = static_cast<int>(lo_j) / g.block_samples, by1 = static_cast<int>(hi_j + 1.0) / g.block_samples;
 	float highest = -std::numeric_limits<float>::max();
 	for (int by = by0; by <= by1; by++) {
 		for (int bx = bx0; bx <= bx1; bx++) {

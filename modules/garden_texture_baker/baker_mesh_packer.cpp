@@ -271,6 +271,29 @@ bool validate_skin_inputs(const MeshSurfaceSpec &p_surf, int p_vcount, uint32_t 
 	return true;
 }
 
+// Writes packed bone indices + weights for every vertex; returns the highest bone index.
+int32_t write_skin_vertices(const MeshSurfaceSpec &p_surf, int p_vcount, uint32_t p_bone_count, uint8_t *r_sw) {
+	const uint32_t b_size = 2U * p_bone_count;
+	const uint32_t stride = b_size + b_size;
+	int32_t max_bone = 0;
+	uint16_t tmp[8];
+	for (int i = 0; i < p_vcount; i++) {
+		const int32_t *bsrc = p_surf.bones.ptr() + static_cast<size_t>(i) * p_bone_count;
+		for (uint32_t j = 0; j < p_bone_count; j++) {
+			tmp[j] = static_cast<uint16_t>(bsrc[j]);
+			max_bone = std::max(max_bone, bsrc[j]);
+		}
+		std::memcpy(r_sw + static_cast<size_t>(i) * stride, tmp, b_size);
+
+		const float *wsrc = p_surf.weights.ptr() + static_cast<size_t>(i) * p_bone_count;
+		for (uint32_t j = 0; j < p_bone_count; j++) {
+			tmp[j] = static_cast<uint16_t>(CLAMP(wsrc[j] * 65535.0, 0.0, 65535.0));
+		}
+		std::memcpy(r_sw + static_cast<size_t>(i) * stride + b_size, tmp, b_size);
+	}
+	return max_bone;
+}
+
 bool pack_skin_buffer(const MeshSurfaceSpec &p_surf, int p_vcount, uint64_t p_format, PackedByteArray &r_skin_data, std::vector<AABB> &r_bone_aabbs, String &r_error) {
 	const bool has_bones = (p_format & RSE::ARRAY_FORMAT_BONES) != 0;
 	const bool has_weights = (p_format & RSE::ARRAY_FORMAT_WEIGHTS) != 0;
@@ -292,23 +315,7 @@ bool pack_skin_buffer(const MeshSurfaceSpec &p_surf, int p_vcount, uint64_t p_fo
 		r_error = "out of memory allocating skin buffer";
 		return false;
 	}
-	uint8_t *sw = r_skin_data.ptrw();
-	int32_t max_bone = 0;
-	uint16_t tmp[8];
-	for (int i = 0; i < p_vcount; i++) {
-		const int32_t *bsrc = p_surf.bones.ptr() + static_cast<size_t>(i) * bone_count;
-		for (uint32_t j = 0; j < bone_count; j++) {
-			tmp[j] = static_cast<uint16_t>(bsrc[j]);
-			max_bone = std::max(max_bone, bsrc[j]);
-		}
-		std::memcpy(sw + static_cast<size_t>(i) * stride, tmp, b_size);
-
-		const float *wsrc = p_surf.weights.ptr() + static_cast<size_t>(i) * bone_count;
-		for (uint32_t j = 0; j < bone_count; j++) {
-			tmp[j] = static_cast<uint16_t>(CLAMP(wsrc[j] * 65535.0, 0.0, 65535.0));
-		}
-		std::memcpy(sw + static_cast<size_t>(i) * stride + b_size, tmp, w_size);
-	}
+	const int32_t max_bone = write_skin_vertices(p_surf, p_vcount, bone_count, r_skin_data.ptrw());
 	if (max_bone >= 0) {
 		compute_bone_aabbs(p_surf, p_vcount, bone_count, max_bone, r_bone_aabbs);
 	}

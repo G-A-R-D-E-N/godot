@@ -54,6 +54,24 @@ Mesh::Mesh(const std::vector<DecimatorInput> &p_surfaces, const DecimatorSetting
 	add_quadrics();
 }
 
+namespace {
+
+constexpr double WELD_CELL_LIMIT = 9.0e18;
+
+} // namespace
+
+void Mesh::abandon_weld() {
+	// Leave an empty mesh behind: no points, no vertex lists, so no triangle can be built from stale indices.
+	weld_ok = false;
+	px.clear();
+	py.clear();
+	pz.clear();
+	for (std::vector<int> &p : point_of) {
+		p.clear();
+	}
+	verts_at.clear();
+}
+
 void Mesh::weld() {
 	for (const DecimatorInput &s : surfaces) {
 		for (int64_t i = 0; i < s.position_count / 3 * 3; i++) {
@@ -82,9 +100,15 @@ void Mesh::weld() {
 		point_of[s].resize(count);
 		for (int v = 0; v < count; v++) {
 			const double x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
-			const Key3 key = { static_cast<int64_t>(std::nearbyint((x - min_x) / cell)),
-				static_cast<int64_t>(std::nearbyint((y - min_y) / cell)),
-				static_cast<int64_t>(std::nearbyint((z - min_z) / cell)) };
+			const double fx = (x - min_x) / cell, fy = (y - min_y) / cell, fz = (z - min_z) / cell;
+			// Constraint: the rounded cell index must fit int64_t; NaN and infinity also fail this test.
+			if (!(fx < WELD_CELL_LIMIT && fy < WELD_CELL_LIMIT && fz < WELD_CELL_LIMIT)) {
+				abandon_weld();
+				return;
+			}
+			const Key3 key = { static_cast<int64_t>(std::nearbyint(fx)),
+				static_cast<int64_t>(std::nearbyint(fy)),
+				static_cast<int64_t>(std::nearbyint(fz)) };
 			const auto inserted = points.emplace(key, static_cast<int>(px.size()));
 			const int p = inserted.first->second;
 			if (inserted.second) {

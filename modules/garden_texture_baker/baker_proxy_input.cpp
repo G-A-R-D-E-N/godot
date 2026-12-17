@@ -178,6 +178,9 @@ const char *read_mesh(const Dictionary &p_mesh, ProxyMeshData &r_mesh) {
 			r_mesh.normals.size() != vertices * 3 || r_mesh.tangents.size() != vertices * 4 || r_mesh.uvs.size() != vertices * 2) {
 		return "proxy bake mesh arrays disagree on the vertex count";
 	}
+	if (r_mesh.indices.size() % 3 != 0) {
+		return "proxy bake mesh index count is not a multiple of three";
+	}
 	if (present(p_mesh, "cover_normals")) {
 		r_mesh.cover_normals = p_mesh.get("cover_normals", Variant());
 		if (r_mesh.cover_normals.size() != r_mesh.indices.size() * 3) {

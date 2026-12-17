@@ -158,6 +158,11 @@ std::vector<double> add_layer(const uint8_t *p_rgba, uint8_t *p_out, size_t p_of
 	return next;
 }
 
+// True when the layer holds fewer than w * h * 3 doubles; compares by division so INT_MAX x INT_MAX cannot overflow.
+bool layer_too_small(const PackedFloat64Array &p_layer, int p_w, int p_h) {
+	return static_cast<int64_t>(p_w) > (p_layer.size() / 3) / p_h;
+}
+
 } // namespace
 
 PackedByteArray bake_cubemap_layer(
@@ -170,18 +175,19 @@ PackedByteArray bake_cubemap_layer(
 		bool p_chain) {
 	PackedByteArray empty;
 	if (p_width < 1 || p_height < 1 || p_layer_width < 1 || p_layer_height < 1 ||
-			p_layer.size() < static_cast<int64_t>(p_layer_width) * p_layer_height * 3) {
+			layer_too_small(p_layer, p_layer_width, p_layer_height)) {
+		return empty;
+	}
+	// Check the RGBA size before the axes allocate per-pixel tables; both modes need the whole first level.
+	const uint64_t level0_bytes = static_cast<uint64_t>(p_width) * static_cast<uint64_t>(p_height) * 4U;
+	if (static_cast<uint64_t>(p_rgba.size()) < level0_bytes) {
 		return empty;
 	}
 	const Bilinear bilinear{ p_layer.ptr(), p_layer_width, axis(p_width, p_layer_width), axis(p_height, p_layer_height) };
-	const int64_t level0_bytes = static_cast<int64_t>(p_width) * p_height * 4;
 
 	if (!p_chain) {
-		if (p_rgba.size() < level0_bytes) {
-			return empty;
-		}
 		PackedByteArray out;
-		if (out.resize(level0_bytes) != OK) {
+		if (out.resize(static_cast<int64_t>(level0_bytes)) != OK) {
 			return empty;
 		}
 		add_layer(p_rgba.ptr(), out.ptrw(), 0, p_width, p_height, bilinear, false);
@@ -227,7 +233,7 @@ PackedByteArray bake_cubemap_atlas_layer(
 		const CubemapAtlasLayerArgs &p_args) {
 	PackedByteArray empty;
 	if (p_args.layer_width < 1 || p_args.layer_height < 1 || p_args.diffuse_width < 1 || p_args.atlas_width < 1 || p_args.atlas_height < 1 ||
-			p_layer.size() < static_cast<int64_t>(p_args.layer_width) * p_args.layer_height * 3) {
+			layer_too_small(p_layer, p_args.layer_width, p_args.layer_height)) {
 		return empty;
 	}
 	const int shift = static_cast<int>(std::nearbyint(std::log2(static_cast<double>(p_args.layer_width) / std::max(1, p_args.diffuse_width))));

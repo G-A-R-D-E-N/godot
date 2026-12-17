@@ -333,6 +333,9 @@ bool decimate(const std::vector<DecimatorInput> &surfaces, const std::vector<int
 		return true;
 	}
 	Runner runner(surfaces, settings);
+	if (!runner.mesh.weld_ok) {
+		return false;
+	}
 	if (runner.mesh.alive == 0) {
 		return true;
 	}
@@ -350,8 +353,8 @@ bool decimate(const std::vector<DecimatorInput> &surfaces, const std::vector<int
 		if (runner.mesh.alive > targets[next]) {
 			continue;
 		}
-		r_levels.push_back(runner.mesh.snapshot());
 		while (next < targets.size() && runner.mesh.alive <= targets[next]) {
+			r_levels.push_back(runner.mesh.snapshot());
 			next++;
 		}
 	}

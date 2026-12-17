@@ -32,7 +32,9 @@
 
 #include "baker_proxy_math.h"
 
+#include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace GardenScenery {
 
@@ -81,6 +83,7 @@ struct Slabs {
 	Vec origin;
 	double ix, iy, iz;
 	bool nx, ny, nz;
+	bool parallel_x, parallel_y, parallel_z;
 	double start;
 
 	explicit Slabs(const Ray &ray) :
@@ -91,25 +94,34 @@ struct Slabs {
 			nx(ix < 0),
 			ny(iy < 0),
 			nz(iz < 0),
+			parallel_x(std::abs(ray.direction.x) < 1e-12),
+			parallel_y(std::abs(ray.direction.y) < 1e-12),
+			parallel_z(std::abs(ray.direction.z) < 1e-12),
 			start(ray.t_min - ray.slack < 0 ? ray.t_min - ray.slack : 0) {}
 
+	// Clips [lo, hi] to one axis slab. A ray parallel to the slab never enters or leaves it: it is
+	// kept whole when its origin is on or inside the slab, and rejected when the origin is outside.
+	static bool clip(bool p_negative, bool p_parallel, double p_inverse, double p_origin, double p_min, double p_max, double &r_lo, double &r_hi) {
+		if (p_parallel) {
+			return p_origin >= p_min && p_origin <= p_max;
+		}
+		const double a = ((p_negative ? p_max : p_min) - p_origin) * p_inverse;
+		const double b = ((p_negative ? p_min : p_max) - p_origin) * p_inverse;
+		if (a > r_lo) {
+			r_lo = a;
+		}
+		if (b < r_hi) {
+			r_hi = b;
+		}
+		return true;
+	}
+
 	bool enter(const BvhNode &n, double best, double &lo) const {
-		lo = ((nx ? n.max_x : n.min_x) - origin.x) * ix;
-		double hi = ((nx ? n.min_x : n.max_x) - origin.x) * ix;
-		double a = ((ny ? n.max_y : n.min_y) - origin.y) * iy, b = ((ny ? n.min_y : n.max_y) - origin.y) * iy;
-		if (a > lo) {
-			lo = a;
-		}
-		if (b < hi) {
-			hi = b;
-		}
-		a = ((nz ? n.max_z : n.min_z) - origin.z) * iz;
-		b = ((nz ? n.min_z : n.max_z) - origin.z) * iz;
-		if (a > lo) {
-			lo = a;
-		}
-		if (b < hi) {
-			hi = b;
+		lo = -std::numeric_limits<double>::infinity();
+		double hi = std::numeric_limits<double>::infinity();
+		if (!clip(nx, parallel_x, ix, origin.x, n.min_x, n.max_x, lo, hi) || !clip(ny, parallel_y, iy, origin.y, n.min_y, n.max_y, lo, hi) ||
+				!clip(nz, parallel_z, iz, origin.z, n.min_z, n.max_z, lo, hi)) {
+			return false;
 		}
 		if (lo < start) {
 			lo = start;
@@ -139,15 +151,20 @@ inline bool leaf_triangle(const double *p, const Ray &ray, Hit &out) {
 	const double inv = 1 / det;
 	const double sx = o.x - ax, sy = o.y - ay, sz = o.z - az;
 	const double u = (sx * px + sy * py + sz * pz) * inv;
-	if (u < 0 || u > 1) {
+	// Negated range tests also reject a NaN barycentric coordinate.
+	if (!(u >= 0 && u <= 1)) {
 		return false;
 	}
 	const double qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
 	const double v = (d.x * qx + d.y * qy + d.z * qz) * inv;
-	if (v < 0 || u + v > 1) {
+	if (!(v >= 0 && u + v <= 1)) {
 		return false;
 	}
-	out.t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+	const double t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+	if (!std::isfinite(t)) {
+		return false;
+	}
+	out.t = t;
 	out.u = u;
 	out.v = v;
 	out.back = det > 0;
