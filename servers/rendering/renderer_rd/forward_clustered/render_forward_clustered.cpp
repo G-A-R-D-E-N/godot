@@ -156,8 +156,10 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 		fsr2_context = nullptr;
 	}
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	pt_signals.release();
 	pt_denoiser.release_textures();
+#endif
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	if (mfx_temporal_context) {
@@ -294,10 +296,14 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_depth_fb(Depth
 		case DEPTH_FB_ROUGHNESS_PT_SIGNALS: {
 			ensure_normal_roughness_texture();
 			RID normal_roughness_buffer = render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_NORMAL_ROUGHNESS);
+#ifdef MODULE_GARDENCORE_ENABLED
 			if (use_msaa || render_buffers->get_view_count() > 1 || !pt_signals.get_gbuf_albedo_metallic().is_valid() || !pt_signals.get_gbuf_specular_f0().is_valid()) {
 				return FramebufferCacheRD::get_singleton()->get_cache_multiview(render_buffers->get_view_count(), depth, normal_roughness_buffer);
 			}
 			return FramebufferCacheRD::get_singleton()->get_cache_multiview(1, depth, normal_roughness_buffer, pt_signals.get_gbuf_albedo_metallic(), pt_signals.get_gbuf_specular_f0());
+#else
+			return FramebufferCacheRD::get_singleton()->get_cache_multiview(render_buffers->get_view_count(), depth, normal_roughness_buffer);
+#endif
 		} break;
 		default: {
 			ERR_FAIL_V(RID());
@@ -2483,9 +2489,17 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	RD::get_singleton()->draw_command_end_label();
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	const bool using_pt_signals = !is_reflection_probe && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers");
+#else
+	const bool using_pt_signals = false;
+#endif
 	if (!is_reflection_probe) {
+#ifdef MODULE_GARDENCORE_ENABLED
 		const bool can_use_pt_gbuffer = using_pt_signals && !using_voxelgi && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && rb->get_view_count() == 1 && rb_data->pt_signals.sync_buffers(rb->get_internal_size());
+#else
+		const bool can_use_pt_gbuffer = false;
+#endif
 		if (using_voxelgi) {
 			depth_pass_mode = PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI;
 		} else if (can_use_pt_gbuffer) {
@@ -3205,9 +3219,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT, p_render_data);
 	}
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (!is_reflection_probe && rb_data.is_valid()) {
 		_update_pt_signals(p_render_data, using_ssr, depth_pre_pass && depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS);
 	}
+#endif
 
 	if (rb_data.is_valid() && (using_upscaling || using_taa)) {
 		const bool reset_history = rb->get_history_reset() || rb->get_history_cut();

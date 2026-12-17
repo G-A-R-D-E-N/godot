@@ -30,10 +30,11 @@
 
 #pragma once
 
-#include "core/math/vector2i.h"
-#include "core/templates/local_vector.h"
 #include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
 #include "GardenCore/rendering/pt_denoiser/pt_denoiser_nrd_abi.h"
+
+#include "core/math/vector2i.h"
+#include "core/templates/local_vector.h"
 #include "servers/rendering/rendering_device.h"
 
 class PtNrdPackShaderRD;

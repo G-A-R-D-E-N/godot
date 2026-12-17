@@ -30,9 +30,10 @@
 
 #pragma once
 
-#include "core/io/image.h"
 #include "GardenCore/rendering/gnmp2/gnmp2_ntc_decode.glsl.gen.h"
 #include "GardenCore/rendering/gnmp2/gnmp2_ntc_loader.h"
+
+#include "core/io/image.h"
 #include "servers/rendering/rendering_device.h"
 
 namespace RendererRD::Gnmp2 {

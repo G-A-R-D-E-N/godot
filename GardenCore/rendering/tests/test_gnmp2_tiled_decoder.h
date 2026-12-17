@@ -30,11 +30,11 @@
 
 #pragma once
 
-#include "tests/test_macros.h"
-
 #include "GardenCore/rendering/gnmp2/gnmp2_loader.h"
 #include "GardenCore/rendering/gnmp2/gnmp2_ntc_loader.h"
 #include "GardenCore/rendering/gnmp2/gnmp2_tiled_decoder.h"
+
+#include "tests/test_macros.h"
 
 #include <cmath>
 #include <cstdint>
