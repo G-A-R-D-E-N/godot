@@ -145,6 +145,15 @@ TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalid
 	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, false));
 	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) == 0);
 
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, true, true));
+	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0);
+	scenario.static_shadow_invalidation.seal_frame();
+	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, false));
+	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) == 0);
+	c0.scenario_static_version = scenario.static_shadow_invalidation.version;
+
 	inst.visibility_range_begin = 50.0f;
 
 	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, true));

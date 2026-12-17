@@ -452,8 +452,8 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 		return false;
 	}
 	const bool range_end_only = (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f);
-	if (range_end_only && p_any_hit) {
-		return !p_now_hidden;
+	if (range_end_only && p_any_hit && !p_now_hidden) {
+		return true;
 	}
 	if (p_now_hidden) {
 		r_idata.flags |= InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN;
