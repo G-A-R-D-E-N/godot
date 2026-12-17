@@ -106,7 +106,7 @@ bool ray_scene_excluded(uint p_material) {
 }
 
 #define RAY_SCENE_SET 1
-#include "../../../servers/rendering/renderer_rd/shaders/environment/ray_scene_inc.glsl"
+#include "../../rendering/gi_stack/shaders/ray_scene_inc.glsl"
 
 shared uint ray_verdict[MEDIA_LAMP_SLOTS];
 shared uint ray_stamp[MEDIA_LAMP_SLOTS];

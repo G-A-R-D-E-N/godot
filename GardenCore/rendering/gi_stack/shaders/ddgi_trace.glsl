@@ -110,7 +110,7 @@ vec3 portal_sky_radiance_in(vec3 p_direction) {
 #ifdef MODE_SURFEL_TRACE
 #define SURFEL_SET 3
 #define SURFEL_UBO_BINDING 0
-#include "surfel_inc.glsl"
+#include "../../../../servers/rendering/renderer_rd/shaders/environment/surfel_inc.glsl"
 
 #define SURFEL_RAYS 8u
 #define SURFEL_FOLLOW_RATIO 2.0
@@ -142,7 +142,7 @@ layout(set = 3, binding = 5, std430) restrict readonly buffer Cells {
 }
 surfel_cells;
 
-#include "surfel_gather_inc.glsl"
+#include "../../../../servers/rendering/renderer_rd/shaders/environment/surfel_gather_inc.glsl"
 
 vec3 origin_surfel_position = vec3(0.0);
 vec3 origin_surfel_normal = vec3(0.0, 1.0, 0.0);

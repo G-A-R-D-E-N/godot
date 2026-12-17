@@ -40,7 +40,6 @@
 #include "servers/rendering/renderer_rd/effects/smaa.h"
 #include "servers/rendering/renderer_rd/effects/tone_mapper.h"
 #include "servers/rendering/renderer_rd/effects/vrs.h"
-#include "servers/rendering/renderer_rd/environment/ddgi.h"
 #include "servers/rendering/renderer_rd/environment/gi.h"
 #include "servers/rendering/renderer_rd/environment/sky.h"
 #include "servers/rendering/renderer_rd/environment/surfel_gi.h"
@@ -55,6 +54,7 @@
 #include "modules/modules_enabled.gen.h"
 
 #ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ddgi.h"
 #include "GardenCore/rendering/post_fx/cas.h"
 #include "GardenCore/rendering/post_fx/local_exposure.h"
 #endif
@@ -138,7 +138,9 @@ protected:
 
 	RendererRD::SkyRD sky;
 	RendererRD::GI gi;
+#ifdef MODULE_GARDENCORE_ENABLED
 	RendererRD::DDGI ddgi;
+#endif
 	RendererRD::SurfelGI surfel_gi;
 
 	virtual void _update_shader_quality_settings() {}

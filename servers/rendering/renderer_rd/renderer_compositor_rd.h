@@ -33,7 +33,12 @@
 #include "core/io/image.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+#endif
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/renderer_canvas_render_rd.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
@@ -58,7 +63,9 @@ protected:
 	RendererRD::LightStorage *light_storage = nullptr;
 	RendererRD::MaterialStorage *material_storage = nullptr;
 	RendererRD::MeshStorage *mesh_storage = nullptr;
+#ifdef MODULE_GARDENCORE_ENABLED
 	RendererRD::RayScene *ray_scene = nullptr;
+#endif
 	RendererRD::ParticlesStorage *particles_storage = nullptr;
 	RendererRD::TextureStorage *texture_storage = nullptr;
 	RendererRD::Utilities *utilities = nullptr;

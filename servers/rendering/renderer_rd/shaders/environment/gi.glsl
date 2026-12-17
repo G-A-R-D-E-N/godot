@@ -118,7 +118,7 @@ scene_data;
 layout(set = 1, binding = 1) uniform utexture2DArray ddgi_probe_texture;
 layout(set = 1, binding = 2) uniform texture2DArray ddgi_irradiance_texture;
 layout(set = 1, binding = 3) uniform texture2DArray ddgi_distance_texture;
-#include "ddgi_inc.glsl"
+#include "../../../../../GardenCore/rendering/gi_stack/shaders/ddgi_inc.glsl"
 #endif
 
 #ifdef USE_SURFELS

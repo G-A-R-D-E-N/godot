@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_gi_compositor.cpp                                                */
+/*  test_gi_compositor.h                                                  */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,13 +28,13 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "tests/test_macros.h"
+#pragma once
 
-TEST_FORCE_LINK(test_gi_compositor)
+#include "tests/test_macros.h"
 
 #ifdef RD_ENABLED
 
-#include "servers/rendering/renderer_rd/environment/gi_compositor.h"
+#include "GardenCore/rendering/gi_stack/gi_compositor.h"
 
 namespace TestGICompositor {
 

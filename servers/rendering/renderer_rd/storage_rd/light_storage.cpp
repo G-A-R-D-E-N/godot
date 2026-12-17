@@ -33,11 +33,16 @@
 #include "core/config/project_settings.h"
 #include "core/math/geometry_3d.h"
 #include "core/os/os.h"
-#include "servers/rendering/renderer_rd/environment/ddgi.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_server_globals.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ddgi.h"
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+#endif
 
 using namespace RendererRD;
 
@@ -1248,6 +1253,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 	bool using_forward_ids = forward_id_storage->uses_forward_ids();
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	const bool direct_lights_enabled = !using_forward_ids && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled") && RayScene::is_needed();
 	const bool track_direct_lights = direct_lights_enabled && p_render_data->reflection_probe.is_null();
 	if (!direct_lights_enabled) {
@@ -1255,6 +1261,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 	} else if (track_direct_lights) {
 		direct_lights.begin_frame(RSG::rasterizer->get_frame_number());
 	}
+#endif
 
 	for (uint32_t i = 0; i < (omni_light_count + spot_light_count + area_light_count); i++) {
 		uint32_t index;
@@ -1382,6 +1389,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 		light_data.mask = light->cull_mask;
 
 		light_data.flags = 0;
+#ifdef MODULE_GARDENCORE_ENABLED
 		if (track_direct_lights && DirectLightTable::owns(light->direct.owned, type == RSE::LIGHT_AREA, light->cull_mask, energy, light->projector.is_valid())) {
 			DirectLightTable::Lamp lamp;
 			lamp.position = light_transform.origin;
@@ -1414,6 +1422,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			}
 			light_data.flags = DirectLightTable::pack_flags(direct_lights.observe(light_instance->self, lamp), shadow_opacity_fade);
 		}
+#endif
 
 		light_data.sscs_index = 0xffffffff;
 		for (uint32_t j = 0; j < p_render_data->local_contact_shadows.size(); j++) {

@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_ray_scene_emission.cpp                                           */
+/*  rtgi_restarts.h                                                       */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,30 +28,52 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "tests/test_macros.h"
+#pragma once
 
-TEST_FORCE_LINK(test_ray_scene_emission)
+#include "GardenCore/rendering/gi_stack/ddgi_light_tracker.h"
 
-#ifdef RD_ENABLED
+#include "core/math/transform_3d.h"
+#include "core/math/vector3.h"
+#include "core/templates/local_vector.h"
+#include "core/templates/rid.h"
 
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
+namespace RendererRD {
 
-namespace TestRaySceneEmission {
+class RtgiRestarts {
+public:
+	static constexpr uint32_t MAX_SPHERES = 16;
+	static constexpr float INNER_BOX_FRACTION = 0.875f;
+	static constexpr float ENERGY_SHARE = 0.2f;
 
-using RendererRD::RayScene;
+	struct Selection {
+		float spheres[MAX_SPHERES][4] = {};
+		uint32_t count = 0;
+		uint32_t dropped = 0;
+		uint32_t repeats = 0;
+		uint32_t crossings = 0;
+		uint32_t behind = 0;
+	};
 
-TEST_CASE("[RayScene] a zero gi_emission is not an emission value") {
-	CHECK_FALSE(RayScene::emission_has_value(Color(0.0f, 0.0f, 0.0f)));
-	CHECK_FALSE(RayScene::emission_has_value(Color()));
-}
+	struct DirectionalSample {
+		RID light;
+		Vector3 direction;
+		float energy = 0.0f;
+	};
 
-TEST_CASE("[RayScene] a non-zero gi_emission is an emission value") {
-	CHECK(RayScene::emission_has_value(Color(0.01f, 0.0f, 0.0f)));
-	CHECK(RayScene::emission_has_value(Color(0.0f, 0.02f, 0.0f)));
-	CHECK(RayScene::emission_has_value(Color(0.0f, 0.0f, 0.03f)));
-	CHECK(RayScene::emission_has_value(Color(17.8f, 33.1f, 17.8f)));
-}
+	struct DirectionalRecord {
+		RID light;
+		Vector3 direction;
+		float energy = 0.0f;
+		uint64_t last_jump = UINT64_MAX;
+	};
 
-} // namespace TestRaySceneEmission
+	struct DirectionalRead {
+		uint32_t jumps = 0;
+		uint32_t repeats = 0;
+	};
 
-#endif
+	static void select(const LocalVector<DDGILightTracker::Event> &p_events, const Transform3D &p_world_to_view, const Vector3 &p_camera_origin, const Vector3 &p_region_half, uint32_t p_quiet_frames, Selection &r_selection);
+	static DirectionalRead read_directionals(const LocalVector<DirectionalSample> &p_samples, LocalVector<DirectionalRecord> &r_records, uint64_t p_frame, float p_limit_degrees, float p_floor, uint32_t p_quiet_frames);
+};
+
+} // namespace RendererRD

@@ -35,7 +35,7 @@
 
 const vec3 luminance_weights = vec3(0.2126, 0.7152, 0.0722);
 
-#include "sharc_cache_inc.glsl"
+#include "../../../../servers/rendering/renderer_rd/shaders/environment/sharc_cache_inc.glsl"
 
 struct RaySceneNode {
 	vec3 bmin;

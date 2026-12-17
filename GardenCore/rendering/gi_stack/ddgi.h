@@ -30,12 +30,13 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/shaders/ddgi.glsl.gen.h"
+#include "GardenCore/rendering/gi_stack/shaders/ddgi_trace.glsl.gen.h"
+
 #include "core/templates/local_vector.h"
 #include "servers/rendering/gi_light_query.h"
 #include "servers/rendering/renderer_rd/environment/sky.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
-#include "servers/rendering/renderer_rd/shaders/environment/ddgi.glsl.gen.h"
-#include "servers/rendering/renderer_rd/shaders/environment/ddgi_trace.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
 
 #define RB_SCOPE_DDGI SNAME("ddgi")

@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  ddgi_light_tracker.h                                                  */
+/*  test_ray_scene_emission.h                                             */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -30,47 +30,28 @@
 
 #pragma once
 
-#include "core/math/vector3.h"
-#include "core/templates/local_vector.h"
-#include "core/templates/rid.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
+#include "tests/test_macros.h"
 
-namespace RendererRD {
+#ifdef RD_ENABLED
 
-class DDGILightTracker {
-public:
-	static constexpr uint32_t MAX_BOXES = 32;
-	static constexpr uint32_t MAX_PENDING = 1024;
-	static constexpr uint64_t RATE_FRAMES = 8;
-	static constexpr uint32_t MAX_EVENTS = 64;
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
 
-	struct Box {
-		Vector3 center;
-		float half = 0.0f;
-	};
+namespace TestRaySceneEmission {
 
-	struct Event {
-		Vector3 center;
-		float half = 0.0f;
-		uint32_t since_last = UINT32_MAX;
-	};
+using RendererRD::RayScene;
 
-	struct Stats {
-		uint32_t fired = 0;
-		uint32_t dispatched = 0;
-		uint32_t dispatches = 0;
-		uint64_t touched = 0;
-		double share_sum = 0.0;
-		uint32_t total_probes = 0;
-	};
+TEST_CASE("[RayScene] a zero gi_emission is not an emission value") {
+	CHECK_FALSE(RayScene::emission_has_value(Color(0.0f, 0.0f, 0.0f)));
+	CHECK_FALSE(RayScene::emission_has_value(Color()));
+}
 
-	static void begin(bool p_enabled, uint64_t p_frame, float p_spacing, bool p_list = false);
-	static void observe(RID p_light, const RayScene::Light &p_data, const Vector3 &p_anchor);
-	static void end();
-	static void take(LocalVector<Box> &r_boxes);
-	static uint32_t pending_count();
-	static uint64_t events_since(uint64_t p_serial, LocalVector<Event> &r_events);
-	static Stats &stats();
-};
+TEST_CASE("[RayScene] a non-zero gi_emission is an emission value") {
+	CHECK(RayScene::emission_has_value(Color(0.01f, 0.0f, 0.0f)));
+	CHECK(RayScene::emission_has_value(Color(0.0f, 0.02f, 0.0f)));
+	CHECK(RayScene::emission_has_value(Color(0.0f, 0.0f, 0.03f)));
+	CHECK(RayScene::emission_has_value(Color(17.8f, 33.1f, 17.8f)));
+}
 
-} // namespace RendererRD
+} // namespace TestRaySceneEmission
+
+#endif

@@ -32,17 +32,24 @@
 
 #include "core/config/project_settings.h"
 #include "core/math/math_funcs_binary.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/storage/utilities.h"
 
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+#endif
+
 using namespace RendererRD;
 
 bool SurfelGI::is_enabled() {
+#ifdef MODULE_GARDENCORE_ENABLED
 	return GLOBAL_GET_CACHED(bool, "rendering/global_illumination/surfels/enabled") && DDGI::is_enabled();
+#else
+	return false;
+#endif
 }
 
 SurfelGI::Settings SurfelGI::get_project_settings() {
@@ -168,9 +175,15 @@ void SurfelGI::update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const V
 	}
 
 	const Settings settings = get_project_settings();
+#ifdef MODULE_GARDENCORE_ENABLED
 	RayScene *ray_scene = RayScene::get_singleton();
 	const uint32_t alpha_generation = ray_scene ? ray_scene->get_alpha_generation() : 0;
-	if (volume.is_null() || volume->ubo.is_null() || !volume->settings.same_storage(settings) || (ray_scene && volume->alpha_generation != alpha_generation) || p_reset) {
+	const bool alpha_changed = ray_scene && volume.is_valid() && volume->alpha_generation != alpha_generation;
+#else
+	const uint32_t alpha_generation = 0;
+	const bool alpha_changed = false;
+#endif
+	if (volume.is_null() || volume->ubo.is_null() || !volume->settings.same_storage(settings) || alpha_changed || p_reset) {
 		volume.instantiate();
 		volume->allocate(settings);
 		volume->alpha_generation = alpha_generation;
@@ -263,6 +276,7 @@ void SurfelGI::_dispatch(Mode p_mode, const Ref<SurfelVolume> &p_volume, uint32_
 	RD::get_singleton()->compute_list_end();
 }
 
+#ifdef MODULE_GARDENCORE_ENABLED
 void SurfelGI::process(const Ref<SurfelVolume> &p_volume, DDGI &p_ddgi, const Ref<DDGI::Volume> &p_ddgi_volume) {
 	if (p_ddgi_volume.is_null()) {
 		return;
@@ -292,6 +306,7 @@ void SurfelGI::process(const Ref<SurfelVolume> &p_volume, DDGI &p_ddgi, const Re
 	_dispatch(MODE_SMOOTH_APPLY, p_volume, 0);
 	RD::get_singleton()->draw_command_end_label();
 }
+#endif
 
 void SurfelGI::validate(const Ref<SurfelVolume> &p_volume, RID p_depth) {
 	if (p_volume.is_null() || p_depth.is_null()) {

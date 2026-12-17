@@ -36,11 +36,18 @@
 #include "core/math/vector2i.h"
 #include "core/templates/rid.h"
 #include "core/variant/dictionary.h"
-#include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ddgi_light_tracker.h"
+#endif
+
 namespace RendererRD {
+
+#ifdef MODULE_GARDENCORE_ENABLED
 
 class RayScene;
 
@@ -156,6 +163,8 @@ public:
 
 	RtgiResampleBackend *get_rtgi_backend() const { return rtgi_backend; }
 };
+
+#endif // MODULE_GARDENCORE_ENABLED
 
 // ---- Direct illumination resampler hooks ----
 

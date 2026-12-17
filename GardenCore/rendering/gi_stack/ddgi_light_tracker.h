@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  rtgi_restarts.h                                                       */
+/*  ddgi_light_tracker.h                                                  */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -30,49 +30,48 @@
 
 #pragma once
 
-#include "core/math/transform_3d.h"
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+
 #include "core/math/vector3.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
-#include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
 
 namespace RendererRD {
 
-class RtgiRestarts {
+class DDGILightTracker {
 public:
-	static constexpr uint32_t MAX_SPHERES = 16;
-	static constexpr float INNER_BOX_FRACTION = 0.875f;
-	static constexpr float ENERGY_SHARE = 0.2f;
+	static constexpr uint32_t MAX_BOXES = 32;
+	static constexpr uint32_t MAX_PENDING = 1024;
+	static constexpr uint64_t RATE_FRAMES = 8;
+	static constexpr uint32_t MAX_EVENTS = 64;
 
-	struct Selection {
-		float spheres[MAX_SPHERES][4] = {};
-		uint32_t count = 0;
-		uint32_t dropped = 0;
-		uint32_t repeats = 0;
-		uint32_t crossings = 0;
-		uint32_t behind = 0;
+	struct Box {
+		Vector3 center;
+		float half = 0.0f;
 	};
 
-	struct DirectionalSample {
-		RID light;
-		Vector3 direction;
-		float energy = 0.0f;
+	struct Event {
+		Vector3 center;
+		float half = 0.0f;
+		uint32_t since_last = UINT32_MAX;
 	};
 
-	struct DirectionalRecord {
-		RID light;
-		Vector3 direction;
-		float energy = 0.0f;
-		uint64_t last_jump = UINT64_MAX;
+	struct Stats {
+		uint32_t fired = 0;
+		uint32_t dispatched = 0;
+		uint32_t dispatches = 0;
+		uint64_t touched = 0;
+		double share_sum = 0.0;
+		uint32_t total_probes = 0;
 	};
 
-	struct DirectionalRead {
-		uint32_t jumps = 0;
-		uint32_t repeats = 0;
-	};
-
-	static void select(const LocalVector<DDGILightTracker::Event> &p_events, const Transform3D &p_world_to_view, const Vector3 &p_camera_origin, const Vector3 &p_region_half, uint32_t p_quiet_frames, Selection &r_selection);
-	static DirectionalRead read_directionals(const LocalVector<DirectionalSample> &p_samples, LocalVector<DirectionalRecord> &r_records, uint64_t p_frame, float p_limit_degrees, float p_floor, uint32_t p_quiet_frames);
+	static void begin(bool p_enabled, uint64_t p_frame, float p_spacing, bool p_list = false);
+	static void observe(RID p_light, const RayScene::Light &p_data, const Vector3 &p_anchor);
+	static void end();
+	static void take(LocalVector<Box> &r_boxes);
+	static uint32_t pending_count();
+	static uint64_t events_since(uint64_t p_serial, LocalVector<Event> &r_events);
+	static Stats &stats();
 };
 
 } // namespace RendererRD

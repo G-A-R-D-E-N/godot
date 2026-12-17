@@ -30,11 +30,12 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/shaders/gi_extra_compose.glsl.gen.h"
+#include "GardenCore/rendering/gi_stack/shaders/gi_extra_synthetic.glsl.gen.h"
+
 #include "core/object/ref_counted.h"
 #include "servers/rendering/renderer_rd/environment/gi_provider.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
-#include "servers/rendering/renderer_rd/shaders/environment/gi_extra_compose.glsl.gen.h"
-#include "servers/rendering/renderer_rd/shaders/environment/gi_extra_synthetic.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
 
 #define RB_SCOPE_GI_EXTRA SNAME("rbgi_extra")

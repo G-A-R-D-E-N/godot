@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_ray_omm.cpp                                                      */
+/*  test_ray_omm.h                                                        */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,14 +28,15 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "tests/test_macros.h"
+#pragma once
 
-TEST_FORCE_LINK(test_ray_omm)
+#include "tests/test_macros.h"
 
 #ifdef RD_ENABLED
 
+#include "GardenCore/rendering/gi_stack/ray_omm.h"
+
 #include "core/templates/hash_set.h"
-#include "servers/rendering/renderer_rd/environment/ray_omm.h"
 
 #include <limits>
 

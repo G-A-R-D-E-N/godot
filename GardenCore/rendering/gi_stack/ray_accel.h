@@ -30,14 +30,15 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/ray_omm.h"
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+#include "GardenCore/rendering/gi_stack/shaders/ray_accel_gather.glsl.gen.h"
+
 #include "core/math/transform_3d.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/variant/dictionary.h"
-#include "servers/rendering/renderer_rd/environment/ray_omm.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
-#include "servers/rendering/renderer_rd/shaders/environment/ray_accel_gather.glsl.gen.h"
 #include "servers/rendering/rendering_device.h"
 
 namespace RendererRD {

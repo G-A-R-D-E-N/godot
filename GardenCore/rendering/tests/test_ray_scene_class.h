@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_ray_scene_class.cpp                                              */
+/*  test_ray_scene_class.h                                                */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,13 +28,13 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "tests/test_macros.h"
+#pragma once
 
-TEST_FORCE_LINK(test_ray_scene_class)
+#include "tests/test_macros.h"
 
 #ifdef RD_ENABLED
 
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
 
 namespace TestRaySceneClass {
 

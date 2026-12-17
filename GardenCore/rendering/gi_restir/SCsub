@@ -19,7 +19,7 @@ env_gi_restir = env_modules.Clone()
 if "RD_GLSL" in env["BUILDERS"]:
     shader_dir = os.path.join(module_dir, "shaders")
     build_dir = env.Dir("#").abspath
-    core_dir = os.path.join(build_dir, "servers", "rendering", "renderer_rd", "shaders", "environment")
+    core_dir = os.path.join(build_dir, "GardenCore", "rendering", "gi_stack", "shaders")
     try:
         mode, shim_deps = shim.write_shim(core_dir, shader_dir, build_dir)
     except shim.ShimError as error:

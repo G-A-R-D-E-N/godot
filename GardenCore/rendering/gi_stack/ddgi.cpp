@@ -30,12 +30,13 @@
 
 #include "ddgi.h"
 
+#include "GardenCore/rendering/gi_stack/ddgi_light_tracker.h"
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+
 #include "core/config/project_settings.h"
 #include "core/math/random_pcg.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
-#include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"

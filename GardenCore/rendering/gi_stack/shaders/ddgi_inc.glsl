@@ -12,7 +12,7 @@
 #define DDGI_RADIANCE_SHARPEN 0.25
 #define DDGI_MIN_WEIGHT 1e-5
 
-#include "../oct_inc.glsl"
+#include "../../../../servers/rendering/renderer_rd/shaders/oct_inc.glsl"
 
 struct DDGILevel {
 	vec3 origin;

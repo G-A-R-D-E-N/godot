@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_ray_scene_lights.cpp                                             */
+/*  test_ray_scene_lights.h                                               */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,15 +28,16 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "tests/test_macros.h"
+#pragma once
 
-TEST_FORCE_LINK(test_ray_scene_lights)
+#include "tests/test_macros.h"
 
 #ifdef RD_ENABLED
 
+#include "GardenCore/rendering/gi_stack/ddgi_light_tracker.h"
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+
 #include "core/templates/sort_array.h"
-#include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 
 namespace TestRaySceneLights {

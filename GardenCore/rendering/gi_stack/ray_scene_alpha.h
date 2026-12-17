@@ -30,10 +30,11 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/shaders/ray_scene_alpha_fill.glsl.gen.h"
+
 #include "core/math/vector2.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
-#include "servers/rendering/renderer_rd/shaders/environment/ray_scene_alpha_fill.glsl.gen.h"
 #include "servers/rendering/rendering_device.h"
 
 class RayAlphaStore {

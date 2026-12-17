@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_rtgi_restarts.cpp                                                */
+/*  test_rtgi_restarts.h                                                  */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,14 +28,15 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "tests/test_macros.h"
+#pragma once
 
-TEST_FORCE_LINK(test_rtgi_restarts)
+#include "tests/test_macros.h"
 
 #ifdef RD_ENABLED
 
+#include "GardenCore/rendering/gi_stack/rtgi_restarts.h"
+
 #include "core/math/basis.h"
-#include "servers/rendering/renderer_rd/environment/rtgi_restarts.h"
 
 namespace TestRtgiRestarts {
 

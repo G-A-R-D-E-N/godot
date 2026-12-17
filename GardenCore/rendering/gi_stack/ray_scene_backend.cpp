@@ -28,9 +28,10 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "GardenCore/rendering/gi_stack/ray_accel.h"
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+
 #include "core/config/project_settings.h"
-#include "servers/rendering/renderer_rd/environment/ray_accel.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 
 using namespace RendererRD;

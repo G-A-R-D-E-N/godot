@@ -28,13 +28,14 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "GardenCore/rendering/gi_stack/ddgi_light_tracker.h"
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "core/templates/hashfuncs.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_geometry_instance.h"
-#include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_globals.h"
 

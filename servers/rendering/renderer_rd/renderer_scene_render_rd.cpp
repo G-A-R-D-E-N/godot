@@ -36,7 +36,9 @@
 #include "core/object/callable_mp.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+#endif
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/shaders/decal_data_inc.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/light_data_inc.glsl.gen.h"
@@ -1358,6 +1360,7 @@ void RendererSceneRenderRD::_render_buffers_debug_draw(const RenderDataRD *p_ren
 
 	RID render_target = rb->get_render_target();
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (rb->has_custom_data(RB_SCOPE_DDGI)) {
 		Ref<RendererRD::DDGI::Volume> volume = rb->get_custom_data(RB_SCOPE_DDGI);
 		if (volume->debug_texture.is_valid()) {
@@ -1365,6 +1368,7 @@ void RendererSceneRenderRD::_render_buffers_debug_draw(const RenderDataRD *p_ren
 			copy_effects->copy_to_fb_rect(volume->debug_texture, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2i(Vector2(), rtsize), false, false, false, true);
 		}
 	}
+#endif
 
 	if (debug_draw == RSE::VIEWPORT_DEBUG_DRAW_SHADOW_ATLAS) {
 		if (p_render_data->shadow_atlas.is_valid()) {
@@ -1652,9 +1656,15 @@ void RendererSceneRenderRD::_update_vrs(Ref<RenderSceneBuffersRD> p_render_buffe
 
 bool RendererSceneRenderRD::_needs_post_prepass_render(RenderDataRD *p_render_data, bool p_use_gi) {
 	if (p_render_data->render_buffers.is_valid()) {
+#ifdef MODULE_GARDENCORE_ENABLED
 		if (p_render_data->render_buffers->has_custom_data(RB_SCOPE_SDFGI) || p_render_data->render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
 			return true;
 		}
+#else
+		if (p_render_data->render_buffers->has_custom_data(RB_SCOPE_SDFGI)) {
+			return true;
+		}
+#endif
 	}
 	return false;
 }
@@ -1668,6 +1678,7 @@ void RendererSceneRenderRD::_post_prepass_render(RenderDataRD *p_render_data, bo
 		Ref<RendererRD::GI::SDFGI> sdfgi = p_render_data->render_buffers->get_custom_data(RB_SCOPE_SDFGI);
 		sdfgi->update_probes(p_render_data->environment, render_sky);
 	}
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (p_render_data->render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
 		Ref<RendererRD::DDGI::Volume> volume = p_render_data->render_buffers->get_custom_data(RB_SCOPE_DDGI);
 		ddgi.process(volume, p_render_data->environment, render_sky, p_render_data->camera_attributes, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, p_render_data->render_buffers->get_internal_size());
@@ -1680,9 +1691,11 @@ void RendererSceneRenderRD::_post_prepass_render(RenderDataRD *p_render_data, bo
 			ddgi.trace_light_queries(volume, p_render_data->render_buffers->get_render_target(), p_render_data->environment, render_sky, p_render_data->camera_attributes, surfels_on ? uint32_t(GiLightQuery::FLAG_SURFELS_ON) : 0u);
 		}
 	}
+#endif
 }
 
 AABB RendererSceneRenderRD::ray_scene_get_region(const Vector3 &p_camera_position) const {
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (!RendererRD::RayScene::get_singleton() || !RendererRD::RayScene::is_needed()) {
 		return AABB();
 	}
@@ -1690,18 +1703,27 @@ AABB RendererSceneRenderRD::ray_scene_get_region(const Vector3 &p_camera_positio
 	const real_t spacing = settings.spacing * real_t(1 << (settings.level_count - 1));
 	const Vector3 half = (Vector3(settings.dims) * 0.5 + Vector3(2, 2, 2)) * spacing;
 	return AABB(p_camera_position - half, half * 2.0);
+#else
+	return AABB();
+#endif
 }
 
 AABB RendererSceneRenderRD::ray_scene_get_light_region(const Vector3 &p_camera_position) {
+#ifdef MODULE_GARDENCORE_ENABLED
 	const AABB region = ray_scene_get_region(p_camera_position);
 	if (!region.has_volume() || GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/light_pick_mode") != RendererRD::RayScene::LIGHT_PICK_STABLE) {
 		return region;
 	}
 	return RendererRD::RayScene::get_singleton()->get_light_region(p_camera_position, region.size * 0.5);
+#else
+	return AABB();
+#endif
 }
 
 void RendererSceneRenderRD::ray_scene_update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position) {
+#ifdef MODULE_GARDENCORE_ENABLED
 	RendererRD::RayScene::get_singleton()->update(p_instances, p_lights, p_directional_lights, p_camera_attributes, p_camera_position);
+#endif
 }
 
 void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render_buffers, const CameraData *p_camera_data, const CameraData *p_prev_camera_data, const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const PagedArray<RID> &p_reflection_probes, const PagedArray<RID> &p_voxel_gi_instances, const PagedArray<RID> &p_decals, const PagedArray<RID> &p_lightmaps, const PagedArray<RID> &p_fog_volumes, RID p_environment, RID p_camera_attributes, RID p_compositor, RID p_shadow_atlas, RID p_occluder_debug_tex, RID p_reflection_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, const RenderShadowData *p_render_shadows, int p_render_shadow_count, const RenderSDFGIData *p_render_sdfgi_regions, int p_render_sdfgi_region_count, float p_window_output_max_value, const RenderSDFGIUpdateData *p_sdfgi_update_data, RenderingServerTypes::RenderInfo *r_render_info) {
@@ -1865,11 +1887,13 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 		if (gi_hold_history_cut) {
 			rb->cut_history();
 		}
+#ifdef MODULE_GARDENCORE_ENABLED
 		if (is_dynamic_gi_supported() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && !gi_hold) {
 			const bool gi_volume_reset = gi_hold_history_cut || rb->get_history_exposure_changed();
 			ddgi.update(rb, p_camera_data->main_transform.origin, gi_volume_reset);
 			surfel_gi.update(rb, RendererRD::RayScene::get_singleton()->get_anchor(), p_camera_data->main_projection, p_camera_data->main_transform, rb->get_internal_size(), gi_volume_reset);
 		}
+#endif
 	} else {
 		clear_color = RSG::texture_storage->get_default_clear_color();
 	}
@@ -1933,7 +1957,9 @@ void RendererSceneRenderRD::set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_d
 }
 
 void RendererSceneRenderRD::update() {
+#ifdef MODULE_GARDENCORE_ENABLED
 	RendererRD::RayScene::watch_needed();
+#endif
 	sky.publish_completed_cycles();
 	sky.update_dirty_skys();
 }
@@ -2191,8 +2217,10 @@ void RendererSceneRenderRD::init() {
 
 	if (is_dynamic_gi_supported()) {
 		gi.init(&sky);
+#ifdef MODULE_GARDENCORE_ENABLED
 		ddgi.init(&sky);
 		surfel_gi.init();
+#endif
 	}
 
 	{ //decals
@@ -2310,8 +2338,10 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 
 	if (is_dynamic_gi_supported()) {
 		gi.free();
+#ifdef MODULE_GARDENCORE_ENABLED
 		ddgi.free();
 		surfel_gi.free();
+#endif
 	}
 
 	if (is_volumetric_supported()) {

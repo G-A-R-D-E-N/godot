@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_ray_scene_alpha.cpp                                              */
+/*  test_ray_scene_alpha.h                                                */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,11 +28,14 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#pragma once
+
 #include "tests/test_macros.h"
 
-TEST_FORCE_LINK(test_ray_scene_alpha)
-
 #ifdef RD_ENABLED
+
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+#include "GardenCore/rendering/gi_stack/ray_scene_alpha.h"
 
 #include "core/io/file_access.h"
 #include "core/io/image.h"
@@ -44,8 +47,6 @@ TEST_FORCE_LINK(test_ray_scene_alpha)
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene_alpha.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_device.h"
 
