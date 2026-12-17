@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/math/math_defs.h"
+#include "core/object/callable_mp.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
@@ -787,35 +788,57 @@ bool SkyRD::Sky::set_material(RID p_material) {
 	return true;
 }
 
-Ref<Image> SkyRD::Sky::bake_panorama(float p_energy, int p_roughness_layers, bool p_use_array, const Size2i &p_size) {
-	if (radiance.is_valid()) {
-		RendererRD::CopyEffects *copy_effects = RendererRD::CopyEffects::get_singleton();
-
-		RD::TextureFormat tf;
-		tf.format = RD::DATA_FORMAT_R32G32B32A32_SFLOAT; // Could be RGBA16
-		tf.width = p_size.width;
-		tf.height = p_size.height;
-		tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
-
-		RID rad_tex = RD::get_singleton()->texture_create(tf, RD::TextureView());
-		copy_effects->copy_octmap_to_panorama(radiance, rad_tex, p_size, p_roughness_layers, p_use_array, Size2(uv_border_size, 1.0f - uv_border_size * 2.0));
-		Vector<uint8_t> data = RD::get_singleton()->texture_get_data(rad_tex, 0);
-		RD::get_singleton()->free_rid(rad_tex);
-
-		Ref<Image> img = Image::create_from_data(p_size.width, p_size.height, false, Image::FORMAT_RGBAF, data);
-		for (int i = 0; i < p_size.width; i++) {
-			for (int j = 0; j < p_size.height; j++) {
-				Color c = img->get_pixel(i, j);
-				c.r *= p_energy;
-				c.g *= p_energy;
-				c.b *= p_energy;
-				img->set_pixel(i, j, c);
-			}
-		}
-		return img;
+static Ref<Image> _sky_panorama_image(const Vector<uint8_t> &p_data, const Size2i &p_size, float p_energy) {
+	const int64_t texels = int64_t(p_size.width) * int64_t(p_size.height);
+	ERR_FAIL_COND_V(p_data.size() < texels * 4 * int64_t(sizeof(float)), Ref<Image>());
+	Vector<uint8_t> data = p_data;
+	float *rgba = reinterpret_cast<float *>(data.ptrw());
+	for (int64_t i = 0; i < texels; i++) {
+		rgba[i * 4 + 0] *= p_energy;
+		rgba[i * 4 + 1] *= p_energy;
+		rgba[i * 4 + 2] *= p_energy;
 	}
+	return Image::create_from_data(p_size.width, p_size.height, false, Image::FORMAT_RGBAF, data);
+}
 
-	return Ref<Image>();
+static void _sky_panorama_ready(const Vector<uint8_t> &p_data, const Size2i &p_size, float p_energy, const Callable &p_callback) {
+	// Deferred: a re-bake from the callback must not run inside RD's readback flush.
+	p_callback.call_deferred(_sky_panorama_image(p_data, p_size, p_energy));
+}
+
+RID SkyRD::Sky::bake_panorama_texture(int p_roughness_layers, bool p_use_array, const Size2i &p_size) {
+	RD::TextureFormat tf;
+	tf.format = RD::DATA_FORMAT_R32G32B32A32_SFLOAT; // Could be RGBA16
+	tf.width = p_size.width;
+	tf.height = p_size.height;
+	tf.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+
+	RID rad_tex = RD::get_singleton()->texture_create(tf, RD::TextureView());
+	RendererRD::CopyEffects::get_singleton()->copy_octmap_to_panorama(radiance, rad_tex, p_size, p_roughness_layers, p_use_array, Size2(uv_border_size, 1.0f - uv_border_size * 2.0));
+	return rad_tex;
+}
+
+Ref<Image> SkyRD::Sky::bake_panorama(float p_energy, int p_roughness_layers, bool p_use_array, const Size2i &p_size) {
+	if (radiance.is_null()) {
+		return Ref<Image>();
+	}
+	RID rad_tex = bake_panorama_texture(p_roughness_layers, p_use_array, p_size);
+	Vector<uint8_t> data = RD::get_singleton()->texture_get_data(rad_tex, 0);
+	RD::get_singleton()->free_rid(rad_tex);
+	return _sky_panorama_image(data, p_size, p_energy);
+}
+
+void SkyRD::Sky::bake_panorama_async(float p_energy, int p_roughness_layers, bool p_use_array, const Size2i &p_size, const Callable &p_callback) {
+	if (radiance.is_null()) {
+		p_callback.call_deferred(Ref<Image>());
+		return;
+	}
+	RID rad_tex = bake_panorama_texture(p_roughness_layers, p_use_array, p_size);
+	Error err = RD::get_singleton()->texture_get_data_async(rad_tex, 0, callable_mp_static(&_sky_panorama_ready).bind(p_size, p_energy, p_callback));
+	RD::get_singleton()->free_rid(rad_tex);
+	if (err != OK) {
+		p_callback.call_deferred(Ref<Image>());
+	}
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -2179,6 +2202,18 @@ Ref<Image> SkyRD::sky_bake_panorama(RID p_sky, float p_energy, bool p_bake_irrad
 	update_dirty_skys();
 
 	return sky->bake_panorama(p_energy, p_bake_irradiance ? roughness_layers : 0, sky_use_octmap_array, p_size);
+}
+
+void SkyRD::sky_bake_panorama_async(RID p_sky, float p_energy, bool p_bake_irradiance, const Size2i &p_size, const Callable &p_callback) {
+	Sky *sky = get_sky(p_sky);
+	if (!sky) {
+		p_callback.call_deferred(Ref<Image>());
+	}
+	ERR_FAIL_NULL(sky);
+
+	update_dirty_skys();
+
+	sky->bake_panorama_async(p_energy, p_bake_irradiance ? roughness_layers : 0, sky_use_octmap_array, p_size, p_callback);
 }
 
 RID SkyRD::sky_get_radiance_texture_rd(RID p_sky) const {
