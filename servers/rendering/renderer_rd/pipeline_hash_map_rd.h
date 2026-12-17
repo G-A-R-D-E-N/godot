@@ -51,8 +51,6 @@ private:
 	Mutex *compilations_mutex = nullptr;
 	uint32_t *compilations = nullptr;
 	RBMap<uint32_t, RID> hash_map;
-	uint32_t last_key_hash = 0;
-	RID last_pipeline;
 	LocalVector<Pair<uint32_t, RID>> compiled_queue;
 	Mutex compiled_queue_mutex;
 	RBSet<uint32_t> compilation_set;
@@ -179,9 +177,6 @@ public:
 
 	// Retrieve a pipeline. It'll return an empty pipeline if it's not available yet, but it'll be guaranteed to succeed if 'wait for compilation' is true and stall as necessary. Source is just an optional number to aid debugging.
 	RID get_pipeline(const Key &p_key, uint32_t p_key_hash, bool p_wait_for_compilation, RSE::PipelineSource p_source) {
-		if (last_pipeline.is_valid() && last_key_hash == p_key_hash) {
-			return last_pipeline;
-		}
 		RBMap<uint32_t, RID>::Element *e = hash_map.find(p_key_hash);
 
 		if (e == nullptr) {
@@ -211,12 +206,7 @@ public:
 				return RID();
 			}
 		} else {
-			RID res = e->value();
-			if (res.is_valid()) {
-				last_key_hash = p_key_hash;
-				last_pipeline = res;
-			}
-			return res;
+			return e->value();
 		}
 	}
 
@@ -231,8 +221,6 @@ public:
 
 		hash_map.clear();
 		compilation_set.clear();
-		last_key_hash = 0;
-		last_pipeline = RID();
 	}
 
 	// Set the external pipeline compilations array to increase the counters on every time a pipeline is compiled.

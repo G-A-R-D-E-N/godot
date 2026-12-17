@@ -2965,11 +2965,12 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 #else
 #if defined(INDIRECT_SPECULAR_WEIGHT_USED) && defined(LIGHT_CODE_USED)
+		// Energy compensation also feeds direct lighting below, so it must be computed regardless of decal coverage.
+		float NdotV = clamp(dot(normal, view), 0.0001, 1.0);
+		vec2 envBRDF = prefiltered_dfg(roughness, NdotV);
+		energy_compensation = get_energy_compensation(f0, envBRDF.y);
 		vec3 specular_weight;
 		if (decal_coverage > 0.0) {
-			float NdotV = clamp(dot(normal, view), 0.0001, 1.0);
-			vec2 envBRDF = prefiltered_dfg(roughness, NdotV);
-			energy_compensation = get_energy_compensation(f0, envBRDF.y);
 			float f90 = clamp(50.0 * f0.g, metallic, 1.0);
 			vec3 base_weight = energy_compensation * ((f90 - f0) * envBRDF.x + f0 * envBRDF.y);
 			specular_weight = mix(indirect_specular_weight, base_weight, decal_coverage);

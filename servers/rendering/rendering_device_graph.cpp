@@ -1265,7 +1265,8 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 							driver->command_buffer_execute_secondary(r_command_buffer, sec.command_buffer);
 							driver->command_end_render_pass(r_command_buffer);
 						} else {
-							driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, draw_list_command->command_buffer_type, draw_list_command->region, clear_values);
+							// Secondary recording failed: replay inline, which requires PRIMARY (inline) subpass contents.
+							driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, RDD::COMMAND_BUFFER_TYPE_PRIMARY, draw_list_command->region, clear_values);
 							_run_draw_list_command(r_command_buffer, draw_list_command->instruction_data(), draw_list_command->instruction_data_size);
 							driver->command_end_render_pass(r_command_buffer);
 						}
