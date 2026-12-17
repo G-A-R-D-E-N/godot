@@ -30,6 +30,8 @@
 
 #include "tests/test_macros.h"
 
+TEST_FORCE_LINK(test_vulkan_ser)
+
 #if defined(RD_ENABLED) && defined(VULKAN_ENABLED)
 
 #include "drivers/vulkan/vulkan_ser_types.h"
