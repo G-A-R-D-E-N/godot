@@ -48,6 +48,25 @@ struct ShadowStaticCacheOverride {
 	RID copy_to_tex;
 };
 
+struct DirectionalCascadeStoreArgs {
+	RID viewport;
+	RID light_instance;
+	RSE::LightDirectionalShadowMode shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
+	uint64_t atlas_generation = 0;
+	uint64_t scenario_version = 0;
+	Basis light_basis;
+	real_t x_min = 0;
+	real_t x_max = 0;
+	real_t y_min = 0;
+	real_t y_max = 0;
+	real_t z_min_cam = 0;
+	real_t z_max = 0;
+	Projection projection;
+	Transform3D transform;
+	real_t texel_size = 0;
+	Vector2 uv_scale;
+};
+
 struct DirectionalCascadeCache {
 	bool valid = false;
 	RID viewport;
@@ -109,26 +128,26 @@ struct DirectionalCascadeCache {
 		r_cascade.static_cache_rebuild = false;
 	}
 
-	void store(RID p_viewport, RID p_light_instance, RSE::LightDirectionalShadowMode p_shadow_mode, uint64_t p_atlas_generation, uint64_t p_scenario_version, const Basis &p_light_basis, real_t p_x_min, real_t p_x_max, real_t p_y_min, real_t p_y_max, real_t p_z_min_cam, real_t p_z_max, const Projection &p_projection, const Transform3D &p_transform, real_t p_texel_size, const Vector2 &p_uv_scale) {
+	void store(const DirectionalCascadeStoreArgs &p_args) {
 		valid = true;
-		viewport = p_viewport;
-		light_instance = p_light_instance;
-		shadow_mode = p_shadow_mode;
-		atlas_generation = p_atlas_generation;
-		scenario_static_version = p_scenario_version;
-		light_basis = p_light_basis;
-		x_min = p_x_min;
-		x_max = p_x_max;
-		y_min = p_y_min;
-		y_max = p_y_max;
-		z_min_cam = p_z_min_cam;
-		z_max = p_z_max;
-		projection = p_projection;
-		transform = p_transform;
-		zfar = p_z_max - p_z_min_cam;
-		shadow_texel_size = p_texel_size;
-		bias_scale = p_z_max - p_z_min_cam;
-		uv_scale = p_uv_scale;
+		viewport = p_args.viewport;
+		light_instance = p_args.light_instance;
+		shadow_mode = p_args.shadow_mode;
+		atlas_generation = p_args.atlas_generation;
+		scenario_static_version = p_args.scenario_version;
+		light_basis = p_args.light_basis;
+		x_min = p_args.x_min;
+		x_max = p_args.x_max;
+		y_min = p_args.y_min;
+		y_max = p_args.y_max;
+		z_min_cam = p_args.z_min_cam;
+		z_max = p_args.z_max;
+		projection = p_args.projection;
+		transform = p_args.transform;
+		zfar = p_args.z_max - p_args.z_min_cam;
+		shadow_texel_size = p_args.texel_size;
+		bias_scale = p_args.z_max - p_args.z_min_cam;
+		uv_scale = p_args.uv_scale;
 	}
 };
 

@@ -2519,7 +2519,24 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			cull.shadows[p_shadow_index].cascades[i].static_cache_rebuild = use_static_cache;
 
 			if (use_static_cache) {
-				cc.store(p_viewport, light->instance, shadow_mode, atlas_gen, p_scenario->static_shadow_version, transform.basis, x_min_cam, x_max_cam, y_min_cam, y_max_cam, z_min_cam, z_max, ortho_camera, ortho_transform, radius * 2.0 / texture_size, uv_scale);
+				DirectionalCascadeStoreArgs store_args;
+				store_args.viewport = p_viewport;
+				store_args.light_instance = light->instance;
+				store_args.shadow_mode = shadow_mode;
+				store_args.atlas_generation = atlas_gen;
+				store_args.scenario_version = p_scenario->static_shadow_version;
+				store_args.light_basis = transform.basis;
+				store_args.x_min = x_min_cam;
+				store_args.x_max = x_max_cam;
+				store_args.y_min = y_min_cam;
+				store_args.y_max = y_max_cam;
+				store_args.z_min_cam = z_min_cam;
+				store_args.z_max = z_max;
+				store_args.projection = ortho_camera;
+				store_args.transform = ortho_transform;
+				store_args.texel_size = radius * 2.0 / texture_size;
+				store_args.uv_scale = uv_scale;
+				cc.store(store_args);
 				RSG::light_storage->directional_shadow_set_static_atlas_owner(light->instance);
 			}
 		}

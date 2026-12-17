@@ -3217,6 +3217,11 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 }
 
 void LightStorage::set_directional_shadow_count(int p_count) {
+	if (directional_shadow.light_count != p_count) {
+		// The atlas rect layout depends on the light count, so cached static depth no longer lines up.
+		directional_shadow.static_atlas_generation++;
+		directional_shadow.static_atlas_owner = RID();
+	}
 	directional_shadow.light_count = p_count;
 	directional_shadow.current_light = 0;
 }
