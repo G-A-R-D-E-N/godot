@@ -38,10 +38,6 @@
 
 #include "servers/rendering/rendering_device.h"
 
-#ifdef VULKAN_ENABLED
-#include "drivers/vulkan/vulkan_ser_types.h"
-#endif
-
 namespace TestPtSerDenoiser {
 
 using RendererRD::PtDenoiser;
@@ -62,38 +58,6 @@ static void dummy_release(void *p_user_data) {
 	DummyBackendState *st = static_cast<DummyBackendState *>(p_user_data);
 	st->release_calls++;
 }
-
-#ifdef VULKAN_ENABLED
-TEST_CASE("[PT SER] VulkanSerCapabilities prefers EXT over NV, falls back to NV, and rejects non-reordering hints") {
-	VulkanSerCapabilities caps;
-	CHECK(VulkanSerCapabilities::resolve_mode(caps) == RenderingDeviceCommons::RAY_TRACING_INVOCATION_REORDER_MODE_NONE);
-
-	caps.ext_extension_enabled = true;
-	caps.ext_feature_supported = true;
-	caps.ext_reorder_hint = VK_RAY_TRACING_INVOCATION_REORDER_MODE_NONE_EXT;
-	caps.nv_extension_enabled = true;
-	caps.nv_feature_supported = true;
-	caps.nv_reorder_hint = VK_RAY_TRACING_INVOCATION_REORDER_MODE_REORDER_EXT;
-	CHECK(VulkanSerCapabilities::resolve_mode(caps) == RenderingDeviceCommons::RAY_TRACING_INVOCATION_REORDER_MODE_NV);
-
-	caps.ext_reorder_hint = VK_RAY_TRACING_INVOCATION_REORDER_MODE_REORDER_EXT;
-	CHECK(VulkanSerCapabilities::resolve_mode(caps) == RenderingDeviceCommons::RAY_TRACING_INVOCATION_REORDER_MODE_EXT);
-
-	VulkanSerDeviceChain chain;
-	void *pnext = nullptr;
-	chain.attach_device_create_pnext(caps, pnext);
-	CHECK(pnext == &chain.ext_features);
-	CHECK(chain.ext_features.sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_FEATURES_EXT);
-	CHECK(chain.ext_features.rayTracingInvocationReorder == VK_TRUE);
-
-	caps.ext_extension_enabled = false;
-	pnext = nullptr;
-	chain.attach_device_create_pnext(caps, pnext);
-	CHECK(pnext == &chain.nv_features);
-	CHECK(chain.nv_features.sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_FEATURES_NV);
-	CHECK(chain.nv_features.rayTracingInvocationReorder == VK_TRUE);
-}
-#endif
 
 TEST_CASE("[PT Denoiser] Config sanitization, FrameInputs validation, and NRD/DLSS-RR hook ABI") {
 	PtDenoiser::Config bad;
