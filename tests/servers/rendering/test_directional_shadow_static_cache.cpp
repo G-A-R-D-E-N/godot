@@ -58,9 +58,10 @@ TEST_CASE("[ShadowCache] Distant cell AABB invalidates only far cascades while n
 
 	log.invalidate_aabb(AABB(Vector3(180.0, 0.0, 10.0), Vector3(10.0, 8.0, 10.0)));
 	log.invalidate_aabb(AABB(Vector3(195.0, 0.0, 15.0), Vector3(12.0, 6.0, 12.0)));
+	log.invalidate_aabb(AABB(Vector3(200.0, 1.0, 18.0), Vector3(8.0, 5.0, 8.0)));
 	log.seal_frame();
 
-	CHECK(log.version == 2);
+	CHECK(log.version == 3);
 	CHECK_FALSE(log.affects_cascade(c0.scenario_static_version, c0));
 	CHECK_FALSE(log.affects_cascade(c1.scenario_static_version, c1));
 	CHECK(log.affects_cascade(c3.scenario_static_version, c3));
