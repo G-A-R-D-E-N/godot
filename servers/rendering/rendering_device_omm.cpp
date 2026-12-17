@@ -75,6 +75,11 @@ uint64_t RenderingDevice::opacity_micromap_get_size_bytes(RID p_micromap) {
 	return driver->opacity_micromap_get_size_bytes(omm->driver_id);
 }
 
+RenderingDevice::RayTracingInvocationReorderMode RenderingDevice::get_ray_tracing_invocation_reorder_mode() const {
+	ERR_FAIL_NULL_V(driver, RAY_TRACING_INVOCATION_REORDER_MODE_NONE);
+	return driver->get_ray_tracing_invocation_reorder_mode();
+}
+
 BitField<RDD::BufferUsageBits> RenderingDevice::_creation_to_usage_bits(BitField<RD::BufferCreationBits> p_creation_bits) {
 	BitField<RDD::BufferUsageBits> usage = 0;
 
@@ -132,4 +137,10 @@ RID RenderingDevice::tlas_create(uint32_t p_max_instance_count, BitField<Acceler
 	set_resource_name(id, "RID:" + itos(id.get_id()));
 #endif
 	return id;
+}
+
+void RenderingDevice::flush_and_wait_idle() {
+	if (driver != nullptr && !frames.is_empty()) {
+		_flush_and_stall_for_all_frames(true);
+	}
 }

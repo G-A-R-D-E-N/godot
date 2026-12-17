@@ -37,6 +37,15 @@
 
 using namespace RendererSceneRenderImplementation;
 
+static void _store_proj_col_major(const Projection &p_proj, float r_out[16]) {
+	for (int c = 0; c < 4; c++) {
+		r_out[c * 4 + 0] = float(p_proj.columns[c][0]);
+		r_out[c * 4 + 1] = float(p_proj.columns[c][1]);
+		r_out[c * 4 + 2] = float(p_proj.columns[c][2]);
+		r_out[c * 4 + 3] = float(p_proj.columns[c][3]);
+	}
+}
+
 void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_data, bool p_using_ssr, bool p_has_pt_gbuffer) {
 	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
 	if (rb.is_null()) {
@@ -86,6 +95,66 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 	RENDER_TIMESTAMP("PT Signals");
 	rb_data->pt_signals.dispatch_frame(demod, mv);
 	RD::get_singleton()->draw_command_end_label();
+
+	const StringName pt_scope = SNAME("pt_tracer");
+	const StringName pt_raw_diff = SNAME("raw_diffuse");
+	const StringName pt_raw_spec = SNAME("raw_specular");
+	const StringName pt_emission = SNAME("emission");
+	if (rb->has_texture(pt_scope, pt_raw_diff) && rb->has_texture(pt_scope, pt_raw_spec)) {
+		RendererRD::PtDenoiser::FrameInputs pt_in;
+		pt_in.size = rb->get_internal_size();
+		pt_in.raw_diffuse = rb->get_texture_slice(pt_scope, pt_raw_diff, 0, 0);
+		pt_in.raw_specular = rb->get_texture_slice(pt_scope, pt_raw_spec, 0, 0);
+		pt_in.diffuse_albedo = rb_data->pt_signals.get_diffuse_albedo();
+		pt_in.specular_f0_rough = rb_data->pt_signals.get_specular_f0_rough();
+		pt_in.normal_roughness = normal_roughness;
+		pt_in.depth = depth;
+		pt_in.primary_mv = rb->has_velocity_buffer(false) ? rb->get_velocity_buffer(false, 0) : RID();
+		pt_in.specular_mv = rb_data->pt_signals.get_specular_mv();
+		pt_in.emission = rb->has_texture(pt_scope, pt_emission) ? rb->get_texture_slice(pt_scope, pt_emission, 0, 0) : RID();
+		pt_in.output_hdr = rb->get_internal_texture(0);
+		pt_in.history_reset = rb->get_history_reset() || rb->get_history_cut();
+		pt_in.frame_index = uint32_t(RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
+		pt_in.matrices_valid = true;
+		Projection unjittered_correction;
+		unjittered_correction.set_depth_correction(p_render_data->scene_data->flip_y, true, false);
+		_store_proj_col_major(unjittered_correction * cur_proj, pt_in.view_to_clip);
+		_store_proj_col_major(unjittered_correction * prev_proj, pt_in.view_to_clip_prev);
+		_store_proj_col_major(Projection(p_render_data->scene_data->cam_transform.affine_inverse()), pt_in.world_to_view);
+		_store_proj_col_major(Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse()), pt_in.world_to_view_prev);
+		const Vector2 jitter_px = p_render_data->scene_data->taa_jitter * Vector2(pt_in.size) * 0.5f;
+		const Vector2 prev_jitter_px = p_render_data->scene_data->prev_taa_jitter * Vector2(pt_in.size) * 0.5f;
+		pt_in.camera_jitter[0] = float(jitter_px.x);
+		pt_in.camera_jitter[1] = float(jitter_px.y);
+		pt_in.camera_jitter_prev[0] = float(prev_jitter_px.x);
+		pt_in.camera_jitter_prev[1] = float(prev_jitter_px.y);
+		pt_in.camera_near = float(p_render_data->scene_data->z_near);
+		pt_in.camera_far = float(p_render_data->scene_data->z_far);
+		pt_in.camera_fov = Math::deg_to_rad(float(cur_proj.get_fov()));
+		const Transform3D &cam = p_render_data->scene_data->cam_transform;
+		pt_in.camera_pos[0] = float(cam.origin.x);
+		pt_in.camera_pos[1] = float(cam.origin.y);
+		pt_in.camera_pos[2] = float(cam.origin.z);
+		const Vector3 up = cam.basis.get_column(1).normalized();
+		const Vector3 right = cam.basis.get_column(0).normalized();
+		const Vector3 fwd = -cam.basis.get_column(2).normalized();
+		pt_in.camera_up[0] = float(up.x);
+		pt_in.camera_up[1] = float(up.y);
+		pt_in.camera_up[2] = float(up.z);
+		pt_in.camera_right[0] = float(right.x);
+		pt_in.camera_right[1] = float(right.y);
+		pt_in.camera_right[2] = float(right.z);
+		pt_in.camera_fwd[0] = float(fwd.x);
+		pt_in.camera_fwd[1] = float(fwd.y);
+		pt_in.camera_fwd[2] = float(fwd.z);
+
+		RendererRD::PtDenoiser::Config pt_cfg;
+		pt_cfg.backend = RendererRD::PtDenoiser::resolve_configured_backend();
+		RD::get_singleton()->draw_command_begin_label("PT Denoiser");
+		RENDER_TIMESTAMP("PT Denoiser");
+		rb_data->pt_denoiser.denoise(pt_in, pt_cfg);
+		RD::get_singleton()->draw_command_end_label();
+	}
 }
 
 void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_render_data) {

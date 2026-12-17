@@ -157,6 +157,7 @@ void RenderForwardClustered::RenderBufferDataForwardClustered::free_data() {
 	}
 
 	pt_signals.release();
+	pt_denoiser.release_textures();
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	if (mfx_temporal_context) {
@@ -333,7 +334,7 @@ RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_nor
 }
 
 uint32_t RenderForwardClustered::RenderBufferDataForwardClustered::get_normal_roughness_usage_bits(bool p_resolve, bool p_msaa, bool p_storage) {
-	return RenderSceneBuffersRD::get_color_usage_bits(p_resolve, p_msaa, p_storage);
+	return RenderSceneBuffersRD::get_color_usage_bits(p_resolve, p_msaa, p_storage) | RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT; // PtDenoiser copies it into its history guide.
 }
 
 RD::DataFormat RenderForwardClustered::RenderBufferDataForwardClustered::get_voxelgi_format() {
@@ -2348,19 +2349,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	bool using_upscaling = scale_type != SCALE_NONE;
 
-	// check if we need motion vectors
-	bool motion_vectors_required;
-	if (using_debug_mvs) {
-		motion_vectors_required = true;
-	} else if (ce_needs_motion_vectors) {
-		motion_vectors_required = true;
-	} else if (!is_reflection_probe && using_taa) {
-		motion_vectors_required = true;
-	} else if (!is_reflection_probe && using_upscaling) {
-		motion_vectors_required = true;
-	} else {
-		motion_vectors_required = false;
-	}
+	const bool using_pt_signals_mv = !is_reflection_probe && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers");
+	bool motion_vectors_required = using_debug_mvs || ce_needs_motion_vectors || (!is_reflection_probe && (using_taa || using_upscaling)) || using_pt_signals_mv;
 
 	//p_render_data->scene_data->subsurface_scatter_width = subsurface_scatter_size;
 	p_render_data->scene_data->calculate_motion_vectors = motion_vectors_required;
@@ -3173,7 +3163,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		bool compositor_needs_resolved_depth = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH, RSE::CompositorEffectCallbackType::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT);
 		bool using_dof = RSG::camera_attributes->camera_attributes_uses_dof(p_render_data->camera_attributes);
 		bool resolve_transparent_depth = (using_taa || using_upscaling || using_dof || compositor_needs_resolved_depth);
-		bool resolve_velocity_buffer = (using_taa || using_upscaling || ce_needs_motion_vectors) && rb->has_velocity_buffer(true);
+		bool resolve_velocity_buffer = (using_taa || using_upscaling || ce_needs_motion_vectors || using_pt_signals_mv) && rb->has_velocity_buffer(true);
 
 		RENDER_TIMESTAMP("Resolve Color");
 		for (uint32_t v = 0; v < rb->get_view_count(); v++) {

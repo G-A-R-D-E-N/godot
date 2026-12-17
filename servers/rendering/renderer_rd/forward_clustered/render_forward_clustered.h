@@ -42,6 +42,7 @@
 #include "servers/rendering/renderer_rd/environment/direct_resampler_hooks.h"
 #include "servers/rendering/renderer_rd/environment/direct_shadows.h"
 #include "servers/rendering/renderer_rd/environment/media_renderer_hooks.h"
+#include "servers/rendering/renderer_rd/environment/pt_denoiser.h"
 #include "servers/rendering/renderer_rd/environment/pt_signals.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
@@ -166,6 +167,7 @@ public:
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
 
 		RendererRD::PtSignals pt_signals;
+		RendererRD::PtDenoiser pt_denoiser;
 		RendererRD::PtSignals &get_pt_signals() { return pt_signals; }
 		const RendererRD::PtSignals &get_pt_signals() const { return pt_signals; }
 

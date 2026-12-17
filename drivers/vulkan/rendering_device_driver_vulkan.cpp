@@ -48,13 +48,6 @@
 
 #define ARRAY_SIZE(a) std_size(a)
 
-// Disable raytracing support on macOS and iOS due to MoltenVK limitations.
-#if !(defined(MACOS_ENABLED) || defined(IOS_ENABLED))
-#define VULKAN_RAYTRACING_ENABLED 1
-#else
-#define VULKAN_RAYTRACING_ENABLED 0
-#endif
-
 #define PRINT_NATIVE_COMMANDS 0
 
 // Enable the use of re-spirv for optimizing shaders after applying specialization constants.
@@ -601,7 +594,12 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	if (vulkan_omm_setting_enabled()) {
 		_register_requested_device_extension(VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME, false);
 	}
+	_register_requested_device_extension(VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_NV_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_SPIRV_1_4_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_NVX_BINARY_IMPORT_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME, false);
+	_register_requested_device_extension(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, false);
 
 	// We don't actually use this extension, but some runtime components on some platforms
 	// can and will fill the validation layers with useless info otherwise if not enabled.
@@ -1154,6 +1152,9 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			opacity_micromap_support = opacity_micromap_features.micromap;
 		}
 	}
+	ser_mode = vulkan_ser_probe_capabilities(physical_device, functions.GetPhysicalDeviceFeatures2, functions.GetPhysicalDeviceProperties2,
+			enabled_device_extension_names.has(VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME),
+			enabled_device_extension_names.has(VK_NV_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME), ser_caps);
 
 	if (functions.GetPhysicalDeviceProperties2 != nullptr) {
 		void *next_properties = nullptr;
@@ -1532,6 +1533,8 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 
 	VulkanOmmDeviceFeatures omm_device_features;
 	vulkan_omm_chain_device_features(opacity_micromap_support, omm_device_features, create_info_next);
+	VulkanSerDeviceChain ser_device_chain;
+	ser_device_chain.attach_device_create_pnext(ser_caps, create_info_next);
 
 	VkPhysicalDeviceVulkan11Features vulkan_1_1_features = {};
 	VkPhysicalDevice16BitStorageFeaturesKHR storage_features = {};
@@ -4556,7 +4559,7 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 			} else {
 				shader_info.respv_stage_code.push_back(decoded_spirv);
 			}
-		} else if (use_respv) {
+		} else if (use_respv && !(decoded_spirv.size() >= 8 && *reinterpret_cast<const uint32_t *>(decoded_spirv.ptr() + 4) >= 0x10500u && shader_refl.specialization_constants.is_empty())) {
 			respv::Shader respv_shader(decoded_spirv.ptr(), decoded_spirv.size(), RESPV_ONLY_INLINE_SHADERS_WITH_SPEC_CONSTANTS == 0);
 			if (respv_shader.empty()) {
 #if RESPV_VERBOSE
@@ -7466,6 +7469,10 @@ uint64_t RenderingDeviceDriverVulkan::get_resource_native_handle(DriverResource 
 			const CommandQueue *queue_info = (const CommandQueue *)p_driver_id.id;
 			return (uint64_t)queue_families[queue_info->queue_family][queue_info->queue_index].queue;
 		}
+		case DRIVER_RESOURCE_COMMAND_BUFFER: {
+			const CommandBufferInfo *cmd_info = (const CommandBufferInfo *)p_driver_id.id;
+			return cmd_info ? (uint64_t)cmd_info->vk_command_buffer : 0;
+		}
 		case DRIVER_RESOURCE_QUEUE_FAMILY: {
 			return uint32_t(p_driver_id.id) - 1;
 		}
@@ -7697,6 +7704,8 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 #else
 			return false;
 #endif
+		case SUPPORTS_RAY_TRACING_INVOCATION_REORDER:
+			return get_ray_tracing_invocation_reorder_mode() != RAY_TRACING_INVOCATION_REORDER_MODE_NONE;
 		case SUPPORTS_HDR_OUTPUT:
 #if defined(WINDOWS_ENABLED)
 			// When using a Vulkan swapchain on Windows, some configurations
@@ -7796,4 +7805,8 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 	if (vk_device != VK_NULL_HANDLE) {
 		vkDestroyDevice(vk_device, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE));
 	}
+}
+
+RenderingDeviceDriver *RenderingContextDriverVulkan::driver_create() {
+	return memnew(RenderingDeviceDriverVulkan(this));
 }

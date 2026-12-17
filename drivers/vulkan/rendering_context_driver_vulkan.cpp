@@ -34,9 +34,10 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/templates/hash_map.h"
 #include "core/version.h"
-#include "drivers/vulkan/rendering_device_driver_vulkan.h"
 #include "drivers/vulkan/vulkan_hooks.h"
+#include "servers/rendering/rendering_device_driver.h"
 
 #ifndef DEV_ENABLED
 #include "core/os/os.h"
@@ -439,6 +440,8 @@ Error RenderingContextDriverVulkan::_initialize_instance_extensions() {
 
 	// This extension allows us to use the properties2 features to query additional device capabilities.
 	_register_requested_instance_extension(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, false);
+	_register_requested_instance_extension(VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME, false);
+	_register_requested_instance_extension(VK_KHR_EXTERNAL_SEMAPHORE_CAPABILITIES_EXTENSION_NAME, false);
 
 	// This extension allows us to use colorspaces other than SRGB.
 	_register_requested_instance_extension(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME, false);
@@ -948,10 +951,6 @@ bool RenderingContextDriverVulkan::device_supports_present(uint32_t p_device_ind
 	}
 
 	return false;
-}
-
-RenderingDeviceDriver *RenderingContextDriverVulkan::driver_create() {
-	return memnew(RenderingDeviceDriverVulkan(this));
 }
 
 void RenderingContextDriverVulkan::driver_free(RenderingDeviceDriver *p_driver) {

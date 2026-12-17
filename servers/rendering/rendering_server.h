@@ -1077,6 +1077,7 @@ public:
 #ifdef RD_ENABLED
 	RenderingDevice *get_rendering_device() const;
 	RenderingDevice *create_local_rendering_device() const;
+	int get_ray_tracing_invocation_reorder_mode() const;
 #endif // RD_ENABLED
 
 	bool is_render_loop_enabled() const;
