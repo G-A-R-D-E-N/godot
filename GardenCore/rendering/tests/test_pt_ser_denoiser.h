@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_pt_ser_denoiser.cpp                                              */
+/*  test_pt_ser_denoiser.h                                                */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,13 +28,14 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "tests/test_macros.h"
+#pragma once
 
-TEST_FORCE_LINK(test_pt_ser_denoiser)
+#include "tests/test_macros.h"
 
 #ifdef RD_ENABLED
 
-#include "servers/rendering/renderer_rd/environment/pt_denoiser.h"
+#include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
+
 #include "servers/rendering/rendering_device.h"
 
 #ifdef VULKAN_ENABLED

@@ -30,11 +30,12 @@
 
 #include "pt_denoiser_nrd.h"
 
+#include "GardenCore/rendering/pt_denoiser/shaders/pt_nrd_pack.glsl.gen.h"
+
 #include "core/io/file_access.h"
 #include "core/math/projection.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
-#include "servers/rendering/renderer_rd/shaders/environment/pt_nrd_pack.glsl.gen.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 #include <cstring>

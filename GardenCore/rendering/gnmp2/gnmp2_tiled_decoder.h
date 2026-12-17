@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "servers/rendering/renderer_rd/gnmp2/gnmp2_loader.h"
+#include "GardenCore/rendering/gnmp2/gnmp2_loader.h"
 
 #include <algorithm>
 #include <cmath>

@@ -35,8 +35,11 @@
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_default.h"
 
+#include "modules/modules_enabled.gen.h"
+
 using namespace RendererSceneRenderImplementation;
 
+#ifdef MODULE_GARDENCORE_ENABLED
 static void _store_proj_col_major(const Projection &p_proj, float r_out[16]) {
 	for (int c = 0; c < 4; c++) {
 		r_out[c * 4 + 0] = float(p_proj.columns[c][0]);
@@ -156,6 +159,7 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 		RD::get_singleton()->draw_command_end_label();
 	}
 }
+#endif
 
 void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_render_data) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();

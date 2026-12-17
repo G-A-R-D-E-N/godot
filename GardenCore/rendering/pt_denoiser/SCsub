@@ -1,0 +1,34 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+import os
+
+Import("env")
+Import("env_modules")
+
+env_pt_denoiser = env_modules.Clone()
+
+if "RD_GLSL" in env["BUILDERS"]:
+    glsl_files = [str(f) for f in Glob("shaders/*.glsl")]
+    env_pt_denoiser.Depends([f + ".gen.h" for f in glsl_files], ["#glsl_builders.py"])
+    for glsl_file in glsl_files:
+        env_pt_denoiser.RD_GLSL(glsl_file)
+
+pt_denoiser_sources = []
+env_pt_denoiser.add_source_files(pt_denoiser_sources, "*.cpp")
+lib_pt_denoiser = env_pt_denoiser.add_library("garden_pt_denoiser", pt_denoiser_sources)
+
+# Place right after libservers so libservers -> pt_denoiser resolves cleanly on single-pass linkers (GNU ld),
+# while pt_denoiser -> libcore still resolves downstream.
+libs = list(env["LIBS"])
+inserted = False
+for i, item in enumerate(libs):
+    node = item[0] if isinstance(item, (list, tuple)) and item else item
+    base = os.path.basename(str(node))
+    if base.startswith(("libservers.", "servers.")):
+        libs.insert(i + 1, lib_pt_denoiser)
+        inserted = True
+        break
+if not inserted:
+    libs.insert(0, lib_pt_denoiser)
+env["LIBS"] = libs

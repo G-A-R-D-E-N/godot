@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  pt_denoiser_dlss_rr.h                                                 */
+/*  pt_denoiser_nrd.h                                                     */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -30,92 +30,110 @@
 
 #pragma once
 
+#include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
+#include "GardenCore/rendering/pt_denoiser/pt_denoiser_nrd_abi.h"
+
 #include "core/math/vector2i.h"
-#include "core/string/ustring.h"
-#include "servers/rendering/renderer_rd/environment/pt_denoiser.h"
-#include "servers/rendering/renderer_rd/environment/pt_denoiser_sl_abi.h"
+#include "core/templates/local_vector.h"
 #include "servers/rendering/rendering_device.h"
 
-class PtDlssRrPackShaderRD;
+class PtNrdPackShaderRD;
 
 namespace RendererRD {
 
-class PtDenoiserDlssRr {
+class PtDenoiserNrd {
 public:
-	static PtDenoiser::ExternalBackendHook create_hook();
-	static void shutdown_process();
+	static PtDenoiser::ExternalBackendHook create_hook(PtDenoiser *p_owner);
+	static RD::DataFormat map_nrd_format(NrdAbi::Format p_format);
 
-	PtDenoiserDlssRr();
-	~PtDenoiserDlssRr();
-	PtDenoiserDlssRr(const PtDenoiserDlssRr &) = delete;
-	PtDenoiserDlssRr &operator=(const PtDenoiserDlssRr &) = delete;
+	explicit PtDenoiserNrd(PtDenoiser *p_owner);
+	~PtDenoiserNrd();
+	PtDenoiserNrd(const PtDenoiserNrd &) = delete;
+	PtDenoiserNrd &operator=(const PtDenoiserNrd &) = delete;
 
 	bool dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config);
 	void release();
 
 private:
 	struct PackParamsUbo {
+		float inv_view_to_clip[16];
+		float view_to_world[16];
 		float clip_to_prev_clip[16];
 		float inv_size[2];
 		uint32_t width;
 		uint32_t height;
-		uint32_t has_emission;
-		float max_radiance;
+		float z_near;
+		float z_far;
+		float hit_dist_a;
+		float hit_dist_b;
+		float hit_dist_c;
 		uint32_t use_matrices;
-		uint32_t pad0;
+		float pad0;
+		float pad1;
 	};
 
-	static_assert(sizeof(PackParamsUbo) == 96);
+	static_assert(sizeof(PackParamsUbo) == 240);
 
+	struct CompiledPipeline {
+		RID shader;
+		RID pipeline;
+		bool has_constants = false;
+		bool uses_sampler0 = false;
+		bool uses_sampler1 = false;
+	};
+
+	PtDenoiser *owner = nullptr;
 	void *dll_handle = nullptr;
-	String plugin_dir;
 	bool load_attempted = false;
-	bool sl_initialized = false;
-	bool sl_device_bound = false;
+	bool nrd_ready = false;
 	bool banner_printed = false;
-	bool viewport_failed = false;
-	uint32_t frame_counter = 0;
-	// Streamline keys DLSS-RR history and options by viewport, so each render
-	// buffer's denoiser gets its own handle for its whole lifetime.
-	uint32_t viewport_id = 0;
 
-	SlAbi::SlInitFn fn_sl_init = nullptr;
-	SlAbi::SlShutdownFn fn_sl_shutdown = nullptr;
-	SlAbi::SlSetVulkanInfoFn fn_sl_set_vulkan_info = nullptr;
-	SlAbi::SlIsFeatureSupportedFn fn_sl_is_feature_supported = nullptr;
-	SlAbi::SlGetNewFrameTokenFn fn_sl_get_new_frame_token = nullptr;
-	SlAbi::SlSetConstantsFn fn_sl_set_constants = nullptr;
-	SlAbi::SlSetTagForFrameFn fn_sl_set_tag_for_frame = nullptr;
-	SlAbi::SlEvaluateFeatureFn fn_sl_evaluate_feature = nullptr;
-	SlAbi::SlGetFeatureFunctionFn fn_sl_get_feature_function = nullptr;
-	SlAbi::SlDLSSDSetOptionsFn fn_sl_dlssd_set_options = nullptr;
-	SlAbi::SlHookVkPresentFn fn_sl_hook_vk_present = nullptr;
-	SlAbi::SlHookVkAfterPresentFn fn_sl_hook_vk_after_present = nullptr;
-	SlAbi::SlFreeResourcesFn fn_sl_free_resources = nullptr;
+	NrdAbi::CreateInstanceFn fn_create_instance = nullptr;
+	NrdAbi::DestroyInstanceFn fn_destroy_instance = nullptr;
+	NrdAbi::GetLibraryDescFn fn_get_library_desc = nullptr;
+	NrdAbi::GetInstanceDescFn fn_get_instance_desc = nullptr;
+	NrdAbi::SetCommonSettingsFn fn_set_common_settings = nullptr;
+	NrdAbi::SetDenoiserSettingsFn fn_set_denoiser_settings = nullptr;
+	NrdAbi::GetComputeDispatchesFn fn_get_compute_dispatches = nullptr;
 
+	NrdAbi::Instance *nrd_instance = nullptr;
+	NrdAbi::LibraryDesc lib_desc = {};
+	NrdAbi::InstanceDesc inst_desc = {};
 	Size2i allocated_size;
-	PtDlssRrPackShaderRD *pack_shader = nullptr;
+	uint32_t frame_counter = 0;
+	bool restart_history = false;
+	bool clear_history = false;
+
+	PtNrdPackShaderRD *pack_shader = nullptr;
 	RID pack_version;
 	RID pack_pipeline;
-	RID add_emission_pipeline;
 	RID pack_ubo;
+	RID nrd_ubo;
 	RID sampler_nearest;
-	RID in_color;
-	RID in_normals;
-	RID in_roughness;
-	RID in_spec_hit_dist;
+	RID sampler_linear;
+	RID in_diff;
+	RID in_spec;
+	RID in_nr;
+	RID in_viewz;
 	RID in_mv;
+	RID out_diff;
+	RID out_spec;
+	LocalVector<RID> permanent_pool;
+	LocalVector<RID> transient_pool;
+	LocalVector<CompiledPipeline> pipelines;
 
+	bool _ensure_initialized(RD *p_rd);
 	bool _load_library();
 	bool _resolve_symbols();
-	bool _init_streamline(RD *p_rd);
+	bool _create_nrd_instance(RD *p_rd);
+	void _release_instance(RD *p_rd);
+	bool _compile_nrd_pipelines(RD *p_rd);
 	bool _ensure_pack_pipeline(RD *p_rd);
 	bool _sync_textures(RD *p_rd, const Size2i &p_size);
 	void _release_textures(RD *p_rd);
-	bool _dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config);
-	RID _prepare_add_emission_set(const PtDenoiser::FrameInputs &p_inputs);
-	void _dispatch_add_emission(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, RID p_set);
-	SlAbi::Resource _make_vk_resource(RD *p_rd, RID p_tex, const Size2i &p_size, uint32_t p_vk_layout) const;
+	bool _dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs);
+	RID _resolve_resource(const NrdAbi::ResourceDesc &p_res) const;
+	bool _dispatch_nrd_pass(RD *p_rd, const NrdAbi::DispatchDesc &p_disp);
 	static bool _hook_dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config, void *p_user_data);
 	static void _hook_release(void *p_user_data);
 };

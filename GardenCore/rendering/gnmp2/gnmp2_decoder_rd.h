@@ -30,11 +30,12 @@
 
 #pragma once
 
-#include "servers/rendering/renderer_rd/gnmp2/gnmp2_fuse2.glsl.gen.h"
-#include "servers/rendering/renderer_rd/gnmp2/gnmp2_fuse4.glsl.gen.h"
-#include "servers/rendering/renderer_rd/gnmp2/gnmp2_loader.h"
-#include "servers/rendering/renderer_rd/gnmp2/gnmp2_out_residual.glsl.gen.h"
-#include "servers/rendering/renderer_rd/gnmp2/gnmp2_tiled_decoder.h"
+#include "GardenCore/rendering/gnmp2/gnmp2_fuse2.glsl.gen.h"
+#include "GardenCore/rendering/gnmp2/gnmp2_fuse4.glsl.gen.h"
+#include "GardenCore/rendering/gnmp2/gnmp2_loader.h"
+#include "GardenCore/rendering/gnmp2/gnmp2_out_residual.glsl.gen.h"
+#include "GardenCore/rendering/gnmp2/gnmp2_tiled_decoder.h"
+
 #include "servers/rendering/rendering_device.h"
 
 namespace RendererRD::Gnmp2 {
