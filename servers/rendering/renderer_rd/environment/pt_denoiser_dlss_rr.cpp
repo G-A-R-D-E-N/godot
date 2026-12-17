@@ -113,6 +113,14 @@ static SlAbi::Float4x4 _proj_to_sl(const Projection &p_proj) {
 	return out;
 }
 
+static void _store_col_major(const Projection &p_proj, float r_out[16]) {
+	for (int c = 0; c < 4; c++) {
+		for (int r = 0; r < 4; r++) {
+			r_out[c * 4 + r] = float(p_proj.columns[c][r]);
+		}
+	}
+}
+
 // Process-wide state is kept only for the shared Streamline runtime. Frame-local
 // tag/evaluate failures are recorded per viewport so one bad viewport does not
 // disable DLSS-RR for the others.
@@ -440,6 +448,7 @@ void PtDenoiserDlssRr::_release_textures(RD *p_rd) {
 	_free_sl_rid(p_rd, in_normals);
 	_free_sl_rid(p_rd, in_roughness);
 	_free_sl_rid(p_rd, in_spec_hit_dist);
+	_free_sl_rid(p_rd, in_mv);
 	allocated_size = Size2i();
 }
 
@@ -452,7 +461,8 @@ bool PtDenoiserDlssRr::_sync_textures(RD *p_rd, const Size2i &p_size) {
 	in_normals = _create_sl_tex(p_rd, p_size.x, p_size.y, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	in_roughness = _create_sl_tex(p_rd, p_size.x, p_size.y, RD::DATA_FORMAT_R16_SFLOAT);
 	in_spec_hit_dist = _create_sl_tex(p_rd, p_size.x, p_size.y, RD::DATA_FORMAT_R16_SFLOAT);
-	if (!in_color.is_valid() || !in_normals.is_valid() || !in_roughness.is_valid() || !in_spec_hit_dist.is_valid()) {
+	in_mv = _create_sl_tex(p_rd, p_size.x, p_size.y, RD::DATA_FORMAT_R16G16_SFLOAT);
+	if (!in_color.is_valid() || !in_normals.is_valid() || !in_roughness.is_valid() || !in_spec_hit_dist.is_valid() || !in_mv.is_valid()) {
 		_release_textures(p_rd);
 		return false;
 	}
@@ -462,6 +472,14 @@ bool PtDenoiserDlssRr::_sync_textures(RD *p_rd, const Size2i &p_size) {
 
 bool PtDenoiserDlssRr::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config) {
 	PackParamsUbo ubo = {};
+	if (p_inputs.matrices_valid) {
+		const Projection v2c = _from_col_major(p_inputs.view_to_clip);
+		const Projection w2v = _from_col_major(p_inputs.world_to_view);
+		const Projection prev_v2c = _from_col_major(p_inputs.view_to_clip_prev);
+		const Projection prev_w2v = _from_col_major(p_inputs.world_to_view_prev);
+		_store_col_major(prev_v2c * prev_w2v * w2v.inverse() * v2c.inverse(), ubo.clip_to_prev_clip);
+		ubo.use_matrices = 1u;
+	}
 	ubo.inv_size[0] = 1.0f / float(p_inputs.size.x);
 	ubo.inv_size[1] = 1.0f / float(p_inputs.size.y);
 	ubo.width = uint32_t(p_inputs.size.x);
@@ -482,11 +500,14 @@ bool PtDenoiserDlssRr::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, p_inputs.diffuse_albedo),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, p_inputs.specular_f0_rough),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, p_inputs.normal_roughness),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 7, in_color),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 8, in_normals),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, in_roughness),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, in_spec_hit_dist),
-			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 11, p_inputs.output_hdr));
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 7, p_inputs.depth),
+			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 8, p_inputs.primary_mv),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 9, in_color),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 10, in_normals),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 11, in_roughness),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 12, in_spec_hit_dist),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 13, p_inputs.output_hdr),
+			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 14, in_mv));
 	if (set.is_null()) {
 		return false;
 	}
@@ -595,9 +616,9 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	consts.cameraFar = p_inputs.camera_far;
 	consts.cameraFOV = (p_inputs.camera_fov > 3.15f) ? Math::deg_to_rad(p_inputs.camera_fov) : p_inputs.camera_fov;
 	consts.cameraAspectRatio = float(p_inputs.size.x) / float(MAX(1, p_inputs.size.y));
-	// FSR2 clears static-geometry velocity to (-1, -1); mark that as invalid so
-	// DLSS-RR rebuilds those vectors from depth and clipToPrevClip.
-	consts.motionVectorsInvalidValue = -1.0f;
+	// FSR2's (-1, -1) static-geometry sentinel is rebuilt into in_mv during
+	// _dispatch_pack before tagging, so no invalid sentinel remains for DLSS-RR.
+	consts.motionVectorsInvalidValue = SlAbi::INVALID_FLOAT;
 	consts.depthInverted = SlAbi::Boolean::TRUE_VAL;
 	consts.cameraMotionIncluded = SlAbi::Boolean::TRUE_VAL;
 	consts.motionVectors3D = SlAbi::Boolean::FALSE_VAL;
@@ -631,7 +652,7 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	payload->frame_token = frame_token;
 	payload->viewport = viewport;
 	payload->resources[0] = _make_vk_resource(rd, p_inputs.depth, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY);
-	payload->resources[1] = _make_vk_resource(rd, p_inputs.primary_mv, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY);
+	payload->resources[1] = _make_vk_resource(rd, in_mv, p_inputs.size, VK_LAYOUT_GENERAL);
 	payload->resources[2] = _make_vk_resource(rd, in_color, p_inputs.size, VK_LAYOUT_GENERAL);
 	payload->resources[3] = _make_vk_resource(rd, p_inputs.output_hdr, p_inputs.size, VK_LAYOUT_GENERAL);
 	payload->resources[4] = _make_vk_resource(rd, p_inputs.diffuse_albedo, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY);
@@ -662,12 +683,12 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 
 	RD::CallbackResource cb_res[9];
 	const RID rids[9] = {
-		p_inputs.depth, p_inputs.primary_mv, in_color, p_inputs.output_hdr,
+		p_inputs.depth, in_mv, in_color, p_inputs.output_hdr,
 		p_inputs.diffuse_albedo, p_inputs.specular_f0_rough, in_normals, in_roughness, in_spec_hit_dist
 	};
 	const RD::CallbackResourceUsage kSample = RD::CALLBACK_RESOURCE_USAGE_TEXTURE_SAMPLE;
 	const RD::CallbackResourceUsage kRw = RD::CALLBACK_RESOURCE_USAGE_STORAGE_IMAGE_READ_WRITE;
-	const RD::CallbackResourceUsage usages[9] = { kSample, kSample, kRw, kRw, kSample, kSample, kRw, kRw, kRw };
+	const RD::CallbackResourceUsage usages[9] = { kSample, kRw, kRw, kRw, kSample, kSample, kRw, kRw, kRw };
 	for (int i = 0; i < 9; i++) {
 		cb_res[i] = { rids[i], RD::CALLBACK_RESOURCE_TYPE_TEXTURE, usages[i] };
 	}

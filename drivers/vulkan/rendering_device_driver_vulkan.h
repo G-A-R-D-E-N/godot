@@ -726,8 +726,13 @@ public:
 	using AccelerationStructureInfo = VulkanAccelerationStructureInfo;
 
 	void _load_opacity_micromap_functions();
-	void _probe_ser_capabilities(const RenderingContextDriverVulkan::Functions &p_functions);
-	virtual RayTracingInvocationReorderMode get_ray_tracing_invocation_reorder_mode() const override final;
+	virtual RayTracingInvocationReorderMode get_ray_tracing_invocation_reorder_mode() const override final {
+#if VULKAN_RAYTRACING_ENABLED
+		return (acceleration_structure_capabilities.acceleration_structure_support && raytracing_capabilities.raytracing_pipeline_support) ? ser_mode : RAY_TRACING_INVOCATION_REORDER_MODE_NONE;
+#else
+		return RAY_TRACING_INVOCATION_REORDER_MODE_NONE;
+#endif
+	}
 	void _attach_blas_opacity_micromap(AccelerationStructureInfo *p_accel_info, uint32_t p_geometry_index, const AccelerationStructureGeometry &p_geometry, VkAccelerationStructureGeometryKHR &r_vk_geometry);
 	void _build_pending_micromaps(VkCommandBuffer p_cmd_buffer, AccelerationStructureInfo *p_accel_info);
 	virtual MicromapID opacity_micromap_create(VectorView<OpacityMicromapUsageCount> p_usage_counts, BufferID p_data_buffer, BufferID p_triangle_buffer) override final;

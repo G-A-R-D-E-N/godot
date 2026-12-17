@@ -55,16 +55,17 @@ public:
 
 private:
 	struct PackParamsUbo {
+		float clip_to_prev_clip[16];
 		float inv_size[2];
 		uint32_t width;
 		uint32_t height;
 		uint32_t has_emission;
 		float max_radiance;
+		uint32_t use_matrices;
 		uint32_t pad0;
-		uint32_t pad1;
 	};
 
-	static_assert(sizeof(PackParamsUbo) == 32);
+	static_assert(sizeof(PackParamsUbo) == 96);
 
 	void *dll_handle = nullptr;
 	String plugin_dir;
@@ -103,6 +104,7 @@ private:
 	RID in_normals;
 	RID in_roughness;
 	RID in_spec_hit_dist;
+	RID in_mv;
 
 	bool _load_library();
 	bool _resolve_symbols();

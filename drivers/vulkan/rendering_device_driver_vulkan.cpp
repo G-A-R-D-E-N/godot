@@ -901,75 +901,6 @@ static uint32_t _align_up(uint32_t size, uint32_t alignment) {
 	return (size + (alignment - 1)) & ~(alignment - 1);
 }
 
-void RenderingDeviceDriverVulkan::_probe_ser_capabilities(const RenderingContextDriverVulkan::Functions &p_functions) {
-	ser_caps = {};
-	ser_mode = RAY_TRACING_INVOCATION_REORDER_MODE_NONE;
-#if VULKAN_RAYTRACING_ENABLED
-	ser_caps.ext_extension_enabled = enabled_device_extension_names.has(VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME);
-	ser_caps.nv_extension_enabled = enabled_device_extension_names.has(VK_NV_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME);
-	if (!ser_caps.ext_extension_enabled && !ser_caps.nv_extension_enabled) {
-		return;
-	}
-
-	if (p_functions.GetPhysicalDeviceFeatures2 != nullptr) {
-		void *next_feat = nullptr;
-		VkPhysicalDeviceRayTracingInvocationReorderFeaturesEXT ext_feat = {};
-		VkPhysicalDeviceRayTracingInvocationReorderFeaturesNV nv_feat = {};
-		if (ser_caps.ext_extension_enabled) {
-			ext_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_FEATURES_EXT;
-			ext_feat.pNext = next_feat;
-			next_feat = &ext_feat;
-		}
-		if (ser_caps.nv_extension_enabled) {
-			nv_feat.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_FEATURES_NV;
-			nv_feat.pNext = next_feat;
-			next_feat = &nv_feat;
-		}
-		VkPhysicalDeviceFeatures2 feat2 = {};
-		feat2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
-		feat2.pNext = next_feat;
-		p_functions.GetPhysicalDeviceFeatures2(physical_device, &feat2);
-		ser_caps.ext_feature_supported = ser_caps.ext_extension_enabled && (ext_feat.rayTracingInvocationReorder == VK_TRUE);
-		ser_caps.nv_feature_supported = ser_caps.nv_extension_enabled && (nv_feat.rayTracingInvocationReorder == VK_TRUE);
-	}
-
-	if (p_functions.GetPhysicalDeviceProperties2 != nullptr) {
-		void *next_prop = nullptr;
-		VkPhysicalDeviceRayTracingInvocationReorderPropertiesEXT ext_prop = {};
-		VkPhysicalDeviceRayTracingInvocationReorderPropertiesNV nv_prop = {};
-		if (ser_caps.ext_extension_enabled) {
-			ext_prop.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_PROPERTIES_EXT;
-			ext_prop.pNext = next_prop;
-			next_prop = &ext_prop;
-		}
-		if (ser_caps.nv_extension_enabled) {
-			nv_prop.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_PROPERTIES_NV;
-			nv_prop.pNext = next_prop;
-			next_prop = &nv_prop;
-		}
-		VkPhysicalDeviceProperties2 prop2 = {};
-		prop2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-		prop2.pNext = next_prop;
-		p_functions.GetPhysicalDeviceProperties2(physical_device, &prop2);
-		ser_caps.ext_reorder_hint = ext_prop.rayTracingInvocationReorderReorderingHint;
-		ser_caps.nv_reorder_hint = nv_prop.rayTracingInvocationReorderReorderingHint;
-	}
-
-	ser_mode = VulkanSerCapabilities::resolve_mode(ser_caps);
-#endif
-}
-
-RDD::RayTracingInvocationReorderMode RenderingDeviceDriverVulkan::get_ray_tracing_invocation_reorder_mode() const {
-#if VULKAN_RAYTRACING_ENABLED
-	if (!acceleration_structure_capabilities.acceleration_structure_support || !raytracing_capabilities.raytracing_pipeline_support) {
-		return RAY_TRACING_INVOCATION_REORDER_MODE_NONE;
-	}
-	return ser_mode;
-#else
-	return RAY_TRACING_INVOCATION_REORDER_MODE_NONE;
-#endif
-}
-
 Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 	// Fill device family and version.
 	device_capabilities.device_family = DEVICE_VULKAN;
@@ -1221,7 +1152,9 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 			opacity_micromap_support = opacity_micromap_features.micromap;
 		}
 	}
-	_probe_ser_capabilities(functions);
+	ser_mode = vulkan_ser_probe_capabilities(physical_device, functions.GetPhysicalDeviceFeatures2, functions.GetPhysicalDeviceProperties2,
+			enabled_device_extension_names.has(VK_EXT_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME),
+			enabled_device_extension_names.has(VK_NV_RAY_TRACING_INVOCATION_REORDER_EXTENSION_NAME), ser_caps);
 
 	if (functions.GetPhysicalDeviceProperties2 != nullptr) {
 		void *next_properties = nullptr;
