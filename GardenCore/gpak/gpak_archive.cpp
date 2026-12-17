@@ -31,9 +31,9 @@
 #include "gpak_archive.h"
 
 #include "core/crypto/crypto_core.h"
-#include "core/io/file_access_gpak.h"
-#include "core/io/gpak_parser.h"
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/file_access_gpak.h"
+#include "GardenCore/gpak/gpak_parser.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/object/class_db.h"
 
 #include <zstd.h>

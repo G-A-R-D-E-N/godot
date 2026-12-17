@@ -1,0 +1,12 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+Import("env")
+Import("env_modules")
+
+env_gpak = env_modules.Clone()
+
+if env["builtin_zstd"]:
+    env_gpak.Prepend(CPPPATH=["#thirdparty/zstd"])
+
+env_gpak.add_source_files(env.modules_sources, "*.cpp")

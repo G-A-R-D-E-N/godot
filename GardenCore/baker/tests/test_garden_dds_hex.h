@@ -32,8 +32,8 @@
 
 #include "tests/test_macros.h"
 
-#include "core/io/gpak_archive.h"
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_archive.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/io/image.h"
 #include "core/io/marshalls.h"
 #include "GardenCore/baker/baker_cpu_bc.h"

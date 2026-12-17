@@ -32,7 +32,7 @@
 
 #include "tests/test_macros.h"
 
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/io/image.h"
 #include "GardenCore/baker/garden_texture_baker.h"
 

@@ -33,7 +33,7 @@
 #include "baker_cpu_backend.h"
 
 #include "core/crypto/crypto_core.h"
-#include "core/io/gpak_stex_packer.h"
+#include "GardenCore/gpak/gpak_stex_packer.h"
 #include "core/io/image.h"
 #include "core/io/marshalls.h"
 #include "core/object/worker_thread_pool.h"

@@ -33,7 +33,7 @@
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_writer.h"
 
 #include "GardenCore/baker/baker_nif_collision.h"
 #include "GardenCore/baker/baker_nif_converter.h"

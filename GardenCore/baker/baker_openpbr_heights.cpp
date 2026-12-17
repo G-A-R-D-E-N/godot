@@ -34,7 +34,7 @@
 #include "baker_dds_codec.h"
 
 #include "core/io/file_access.h"
-#include "core/io/gpak_stex_packer.h"
+#include "GardenCore/gpak/gpak_stex_packer.h"
 #include "core/io/image.h"
 #include "core/io/json.h"
 #include "core/io/marshalls.h"

@@ -34,8 +34,8 @@
 #include "tests/test_utils.h"
 
 #include "core/io/file_access.h"
-#include "core/io/gpak_archive.h"
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_archive.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/io/image.h"
 #include "core/io/resource_loader.h"
 #include "GardenCore/baker/baker_scene_emitter.h"

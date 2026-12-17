@@ -31,7 +31,7 @@
 #pragma once
 
 #include "core/io/file_access_pack.h"
-#include "core/io/gpak_format.h"
+#include "GardenCore/gpak/gpak_format.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
 

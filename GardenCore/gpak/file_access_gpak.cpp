@@ -30,7 +30,7 @@
 
 #include "file_access_gpak.h"
 
-#include "core/io/gpak_parser.h"
+#include "GardenCore/gpak/gpak_parser.h"
 
 #include <zstd.h>
 
@@ -49,10 +49,6 @@ static String _join_mount_prefix(const String &p_prefix, const String &p_rel_pat
 }
 
 } // namespace
-
-PackSource *create_gpak_pack_source() {
-	return memnew(GpakPackSource);
-}
 
 String GpakPackSource::_simplify_key(const String &p_path) {
 	String simplified = p_path;

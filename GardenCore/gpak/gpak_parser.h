@@ -31,7 +31,7 @@
 #pragma once
 
 #include "core/io/file_access.h"
-#include "core/io/gpak_format.h"
+#include "GardenCore/gpak/gpak_format.h"
 #include "core/templates/vector.h"
 
 struct ParsedGpakArchive {
