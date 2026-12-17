@@ -80,8 +80,9 @@ public:
 		float extent[4];
 		uint32_t flags[4];
 		float bound[4];
+		float screen_rect[4];
 	};
-	static_assert(sizeof(ViewInstanceGPU) == 144, "ViewInstanceGPU must match MediaViewInstance in media_bricks_inc.glsl");
+	static_assert(sizeof(ViewInstanceGPU) == 160, "ViewInstanceGPU must match MediaViewInstance in media_bricks_inc.glsl");
 
 	struct ParamsGPU {
 		float inv_projection[16];

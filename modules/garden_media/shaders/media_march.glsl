@@ -1471,6 +1471,59 @@ vec3 media_pixel_point(ivec2 p_pixel, out float r_depth) {
 #define MEDIA_REACTIVE_Q ((params.detail_config >> 16u) & 0xffu)
 #endif
 
+shared uint s_tile_mask[8];
+shared uint s_tile_any;
+
+void media_tile_cull(vec2 p_min_uv, vec2 p_max_uv) {
+	uint lid = gl_LocalInvocationIndex;
+	if (lid < 8u) {
+		s_tile_mask[lid] = 0u;
+	}
+	if (lid == 0u) {
+		s_tile_any = 0u;
+	}
+	barrier();
+	uint count = params.atlas_bricks.w;
+	for (uint v = lid; v < count; v += 64u) {
+		MediaViewInstance vi = view_instances.data[v];
+		if ((vi.flags.x & MEDIA_VIEW_IN_FRUSTUM) == 0u) {
+			continue;
+		}
+		vec4 rect = vi.screen_rect;
+		if (rect.z < p_min_uv.x || rect.x > p_max_uv.x || rect.w < p_min_uv.y || rect.y > p_max_uv.y) {
+			continue;
+		}
+		if (v < 256u) {
+			atomicOr(s_tile_mask[v >> 5u], 1u << (v & 31u));
+			atomicOr(s_tile_any, 1u);
+		} else {
+			atomicOr(s_tile_any, 2u);
+		}
+	}
+	barrier();
+}
+
+void media_test_instance(uint p_v, vec3 p_ray_dir, float p_surface_dist, inout float r_enter[MEDIA_PIXEL_INSTANCES], inout float r_leave[MEDIA_PIXEL_INSTANCES], inout uint r_ids[MEDIA_PIXEL_INSTANCES], inout uint r_n) {
+	MediaViewInstance vi = view_instances.data[p_v];
+	if ((vi.flags.x & MEDIA_VIEW_IN_FRUSTUM) == 0u) {
+		return;
+	}
+	vec3 o = vec3(vi.view_to_box_x.w, vi.view_to_box_y.w, vi.view_to_box_z.w);
+	vec3 d = media_box_direction(vi, p_ray_dir);
+	float t0;
+	float t1;
+	if (media_box_interval(o, d, vi.extent.xyz, t0, t1)) {
+		t0 = max(t0, params.z_near);
+		t1 = min(t1, p_surface_dist);
+		if (t1 > t0) {
+			r_enter[r_n] = t0;
+			r_leave[r_n] = t1;
+			r_ids[r_n] = p_v;
+			r_n++;
+		}
+	}
+}
+
 bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, out vec3 r_radiance, out float r_dist, out float r_cover) {
 	r_transmittance = vec3(1.0);
 	r_fog = vec4(0.0);
@@ -1486,29 +1539,28 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 		surface_dist = params.z_far;
 	}
 	r_dist = surface_dist;
+	if (s_tile_any == 0u) {
+		return false;
+	}
 
 	float enter[MEDIA_PIXEL_INSTANCES];
 	float leave[MEDIA_PIXEL_INSTANCES];
 	uint ids[MEDIA_PIXEL_INSTANCES];
 	uint n = 0u;
-	for (uint v = 0u; v < count && n < MEDIA_PIXEL_INSTANCES; v++) {
-		MediaViewInstance vi = view_instances.data[v];
-		if ((vi.flags.x & MEDIA_VIEW_IN_FRUSTUM) == 0u) {
-			continue;
-		}
-		vec3 o = vec3(vi.view_to_box_x.w, vi.view_to_box_y.w, vi.view_to_box_z.w);
-		vec3 d = media_box_direction(vi, ray_dir);
-		float t0;
-		float t1;
-		if (media_box_interval(o, d, vi.extent.xyz, t0, t1)) {
-			t0 = max(t0, params.z_near);
-			t1 = min(t1, surface_dist);
-			if (t1 > t0) {
-				enter[n] = t0;
-				leave[n] = t1;
-				ids[n] = v;
-				n++;
+	if ((s_tile_any & 1u) != 0u) {
+		for (uint w = 0u; w < 8u && n < MEDIA_PIXEL_INSTANCES; w++) {
+			uint bits = s_tile_mask[w];
+			while (bits != 0u && n < MEDIA_PIXEL_INSTANCES) {
+				int b = findLSB(bits);
+				bits &= bits - 1u;
+				uint v = (w << 5u) | uint(b);
+				media_test_instance(v, ray_dir, surface_dist, enter, leave, ids, n);
 			}
+		}
+	}
+	if ((s_tile_any & 2u) != 0u) {
+		for (uint v = 256u; v < count && n < MEDIA_PIXEL_INSTANCES; v++) {
+			media_test_instance(v, ray_dir, surface_dist, enter, leave, ids, n);
 		}
 	}
 	if (n == 0u) {
@@ -1695,6 +1747,13 @@ void media_reactive_write(ivec2 p_pixel, float p_cover) {
 #if defined(MODE_UPSAMPLE)
 
 void main() {
+	vec2 halo = vec2(float(params.march_low.z)) * params.pixel_size;
+	vec2 tile_min_uv = vec2(gl_WorkGroupID.xy * 8u) * params.pixel_size - halo;
+	vec2 tile_max_uv = vec2(gl_WorkGroupID.xy * 8u + 8u) * params.pixel_size + halo;
+	media_tile_cull(tile_min_uv, tile_max_uv);
+	if (s_tile_any == 0u) {
+		return;
+	}
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(uvec2(pixel), params.screen_size))) {
 		return;
@@ -1748,11 +1807,22 @@ void main() {
 #elif defined(MODE_MARCH_LOW)
 
 void main() {
+	vec2 tile_min_uv = vec2(gl_WorkGroupID.xy * 8u * params.march_low.z) * params.pixel_size;
+	vec2 tile_max_uv = vec2((gl_WorkGroupID.xy * 8u + 8u) * params.march_low.z) * params.pixel_size;
+	media_tile_cull(tile_min_uv, tile_max_uv);
 	ivec2 low = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(uvec2(low), params.march_low.xy))) {
 		return;
 	}
 	ivec2 pixel = min(low * int(params.march_low.z) + int(params.march_low.w), ivec2(params.screen_size) - 1);
+	if (s_tile_any == 0u) {
+		float depth;
+		float dist = length(media_pixel_point(pixel, depth));
+		dist = min(depth <= 0.0 ? params.z_far : dist, MEDIA_HALF_MAX);
+		imageStore(march_low_light, low, vec4(0.0, 0.0, 0.0, dist));
+		imageStore(march_low_transmittance, low, vec4(1.0, 1.0, 1.0, 0.0));
+		return;
+	}
 	vec3 transmittance;
 	vec4 fog;
 	vec3 radiance;
@@ -1769,6 +1839,12 @@ void main() {
 #else
 
 void main() {
+	vec2 tile_min_uv = vec2(gl_WorkGroupID.xy * 8u) * params.pixel_size;
+	vec2 tile_max_uv = vec2(gl_WorkGroupID.xy * 8u + 8u) * params.pixel_size;
+	media_tile_cull(tile_min_uv, tile_max_uv);
+	if (s_tile_any == 0u) {
+		return;
+	}
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (any(greaterThanEqual(uvec2(pixel), params.screen_size))) {
 		return;
