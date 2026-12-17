@@ -128,6 +128,7 @@ public:
 
 private:
 	struct TemporalParamsUbo {
+		float clip_to_prev_clip[16];
 		float inv_size[2];
 		uint32_t width;
 		uint32_t height;
@@ -137,7 +138,7 @@ private:
 		float disocclusion_depth_rel;
 		float firefly_clamp_k;
 		float fast_history_weight;
-		float pad0;
+		uint32_t use_matrices;
 		float pad1;
 	};
 
@@ -161,7 +162,7 @@ private:
 		float pad1;
 	};
 
-	static_assert(sizeof(TemporalParamsUbo) == 48);
+	static_assert(sizeof(TemporalParamsUbo) == 112);
 	static_assert(sizeof(AtrousParamsUbo) == 32);
 	static_assert(sizeof(RemodulateParamsUbo) == 32);
 
@@ -171,6 +172,9 @@ private:
 	RD::DataFormat allocated_nr_format = RD::DATA_FORMAT_MAX;
 	uint32_t history_index = 0;
 	bool history_valid = false;
+	// Frame index of the last successful native frame; history is only reused
+	// across consecutive frames.
+	uint32_t last_native_frame_index = 0;
 	RID diffuse_ping[2];
 	RID specular_ping[2];
 	RID moments_ping[2];

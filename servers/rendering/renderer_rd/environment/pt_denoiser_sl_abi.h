@@ -326,6 +326,7 @@ typedef Result (*SlSetTagForFrameFn)(const FrameToken &, const ViewportHandle &,
 typedef Result (*SlEvaluateFeatureFn)(Feature, const FrameToken &, const BaseStructure **, uint32_t, void *);
 typedef Result (*SlGetFeatureFunctionFn)(Feature, const char *, void *&);
 typedef Result (*SlDLSSDSetOptionsFn)(const ViewportHandle &, const DLSSDOptions &);
+typedef Result (*SlFreeResourcesFn)(Feature, const ViewportHandle &);
 typedef int32_t (*SlHookVkPresentFn)(void *, const void *, bool &);
 typedef int32_t (*SlHookVkAfterPresentFn)();
 

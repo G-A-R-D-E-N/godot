@@ -7,6 +7,7 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0, std140) uniform Params {
+	mat4 clip_to_prev_clip;
 	vec2 inv_size;
 	uint width;
 	uint height;
@@ -16,7 +17,7 @@ layout(set = 0, binding = 0, std140) uniform Params {
 	float disocclusion_depth_rel;
 	float firefly_clamp_k;
 	float fast_history_weight;
-	float pad0;
+	uint use_matrices;
 	float pad1;
 }
 params;
@@ -153,6 +154,11 @@ void main() {
 	gather_neighborhood(raw_specular_tex, uv, spec_mean, spec_sigma);
 
 	vec2 mv_diff = textureLod(sampler2D(primary_mv_tex, nearest_sampler), uv, 0.0).xy;
+	if (params.use_matrices != 0u && mv_diff == vec2(-1.0)) {
+		// FSR2 leaves (-1, -1) on static geometry; rebuild camera motion from depth.
+		vec4 prev_clip = params.clip_to_prev_clip * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+		mv_diff = abs(prev_clip.w) > 1e-8 ? ((prev_clip.xy / prev_clip.w) * 0.5 + 0.5 - uv) : vec2(0.0);
+	}
 	vec2 mv_spec = textureLod(sampler2D(specular_mv_tex, nearest_sampler), uv, 0.0).xy;
 	vec2 prev_uv_d = uv + mv_diff;
 	vec2 prev_uv_s = uv + mv_spec;

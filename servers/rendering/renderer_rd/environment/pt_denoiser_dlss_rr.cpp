@@ -30,10 +30,12 @@
 
 #include "pt_denoiser_dlss_rr.h"
 
+#include "core/config/project_settings.h"
 #include "core/io/file_access.h"
 #include "core/math/projection.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
+#include "core/templates/hash_set.h"
 #include "servers/rendering/renderer_rd/shaders/environment/pt_dlss_rr_pack.glsl.gen.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
@@ -111,9 +113,39 @@ static SlAbi::Float4x4 _proj_to_sl(const Projection &p_proj) {
 	return out;
 }
 
-static bool s_sl_initialized = false, s_sl_device_bound = false, s_sl_init_failed = false, s_sl_eval_failed = false;
+// Process-wide state is kept only for the shared Streamline runtime. Frame-local
+// tag/evaluate failures are recorded per viewport so one bad viewport does not
+// disable DLSS-RR for the others.
+static bool s_sl_initialized = false, s_sl_device_bound = false, s_sl_init_failed = false, s_sl_shutting_down = false;
 static void *s_sl_vk_dev = nullptr, *s_sl_dll_handle = nullptr;
 static SlAbi::SlShutdownFn s_fn_sl_shutdown = nullptr;
+static HashSet<uint32_t> s_failed_viewports;
+static uint32_t s_next_viewport_id = 1;
+
+// Streamline SDK sample IDs. Override them with NVIDIA-issued IDs through the
+// project settings or environment before shipping.
+static constexpr uint32_t SL_DEFAULT_APPLICATION_ID = 231313132u;
+static constexpr const char *SL_DEFAULT_PROJECT_ID = "a0f57b54-1daf-4934-90ae-c4035c19df04";
+
+static String _sl_setting(const char *p_env, const char *p_setting, const String &p_default) {
+	if (OS *os = OS::get_singleton(); os != nullptr) {
+		const String env = os->get_environment(p_env).strip_edges();
+		if (!env.is_empty()) {
+			return env;
+		}
+	}
+	if (ProjectSettings *ps = ProjectSettings::get_singleton(); ps != nullptr) {
+		const String value = String(ps->get_setting(p_setting, p_default)).strip_edges();
+		if (!value.is_empty()) {
+			return value;
+		}
+	}
+	return p_default;
+}
+
+PtDenoiserDlssRr::PtDenoiserDlssRr() :
+		viewport_id(s_next_viewport_id++) {
+}
 
 PtDenoiser::ExternalBackendHook PtDenoiserDlssRr::create_hook() {
 	PtDenoiserDlssRr *impl = memnew(PtDenoiserDlssRr);
@@ -169,10 +201,10 @@ bool PtDenoiserDlssRr::_load_library() {
 	if (!exe_dir.is_empty()) {
 		candidates.push_back(exe_dir.path_join("sl.interposer.dll"));
 	}
-	candidates.push_back("sl.interposer.dll");
 
+	// Only trusted absolute locations; a bare name could load from the working directory.
 	for (const String &path : candidates) {
-		if (path.is_absolute_path() && !FileAccess::exists(path)) {
+		if (!path.is_absolute_path() || !FileAccess::exists(path)) {
 			continue;
 		}
 		if (os->open_dynamic_library(path, dll_handle) == OK && dll_handle != nullptr) {
@@ -216,7 +248,7 @@ bool PtDenoiserDlssRr::_resolve_symbols() {
 }
 
 void PtDenoiserDlssRr::shutdown_process() {
-	s_sl_eval_failed = true;
+	s_sl_shutting_down = true;
 	if (s_sl_initialized && s_fn_sl_shutdown != nullptr) {
 		if (RD *rd = RD::get_singleton(); rd != nullptr) {
 			rd->flush_and_wait_idle();
@@ -230,7 +262,8 @@ void PtDenoiserDlssRr::shutdown_process() {
 		OS::get_singleton()->close_dynamic_library(s_sl_dll_handle);
 		s_sl_dll_handle = nullptr;
 	}
-	s_sl_init_failed = s_sl_eval_failed = false;
+	s_failed_viewports.clear();
+	s_sl_init_failed = s_sl_shutting_down = false;
 }
 
 struct SlEvalPayload {
@@ -250,7 +283,7 @@ static void _sl_eval_driver_callback(RDD *p_driver, RDD::CommandBufferID p_cmd_b
 		return;
 	}
 	void *vk_cmd = p_driver ? reinterpret_cast<void *>(p_driver->get_resource_native_handle(RDD::DRIVER_RESOURCE_COMMAND_BUFFER, p_cmd_buf)) : nullptr;
-	if (vk_cmd == nullptr || s_sl_eval_failed) {
+	if (vk_cmd == nullptr || s_sl_shutting_down || s_failed_viewports.has(payload->viewport.value)) {
 		memdelete(payload);
 		return;
 	}
@@ -259,16 +292,16 @@ static void _sl_eval_driver_callback(RDD *p_driver, RDD::CommandBufferID p_cmd_b
 	}
 	const SlAbi::Result tag_res = payload->fn_set_tag(*payload->frame_token, payload->viewport, payload->tags, 9, vk_cmd);
 	if (tag_res != SlAbi::RESULT_OK) {
-		s_sl_eval_failed = true;
-		print_line(vformat("PT_DENOISER_DLSS_RR fail step=slSetTagForFrame res=%d", int(tag_res)));
+		s_failed_viewports.insert(payload->viewport.value);
+		print_line(vformat("PT_DENOISER_DLSS_RR fail step=slSetTagForFrame res=%d viewport=%d", int(tag_res), int(payload->viewport.value)));
 		memdelete(payload);
 		return;
 	}
 	const SlAbi::BaseStructure *eval_inputs[1] = { &payload->viewport };
 	const SlAbi::Result eval_res = payload->fn_evaluate(SlAbi::FEATURE_DLSS_RR, *payload->frame_token, eval_inputs, 1, vk_cmd);
 	if (eval_res != SlAbi::RESULT_OK && eval_res != SlAbi::WARN_OUT_OF_VRAM) {
-		s_sl_eval_failed = true;
-		print_line(vformat("PT_DENOISER_DLSS_RR fail step=slEvaluateFeature res=%d", int(eval_res)));
+		s_failed_viewports.insert(payload->viewport.value);
+		print_line(vformat("PT_DENOISER_DLSS_RR fail step=slEvaluateFeature res=%d viewport=%d", int(eval_res), int(payload->viewport.value)));
 	} else {
 		if (payload->fn_hook_present != nullptr) {
 			bool skip = false;
@@ -309,10 +342,11 @@ bool PtDenoiserDlssRr::_init_streamline(RD *p_rd) {
 		prefs.numPathsToPlugins = plugin_dir.is_empty() ? 0u : 1u;
 		prefs.featuresToLoad = features;
 		prefs.numFeaturesToLoad = 1;
-		prefs.applicationId = 231313132u;
+		prefs.applicationId = uint32_t(_sl_setting("GARDEN_STREAMLINE_APP_ID", "rendering/global_illumination/path_tracing/streamline_application_id", itos(SL_DEFAULT_APPLICATION_ID)).to_int());
 		prefs.engine = SlAbi::EngineType::CUSTOM;
 		prefs.engineVersion = "1.0.0";
-		prefs.projectId = "a0f57b54-1daf-4934-90ae-c4035c19df04";
+		const CharString project_id = _sl_setting("GARDEN_STREAMLINE_PROJECT_ID", "rendering/global_illumination/path_tracing/streamline_project_id", SL_DEFAULT_PROJECT_ID).utf8();
+		prefs.projectId = project_id.get_data();
 		prefs.renderAPI = SlAbi::RenderAPI::VULKAN;
 		if (fn_sl_init(prefs, SlAbi::SDK_VERSION_2_14_16) != SlAbi::RESULT_OK) {
 			s_sl_init_failed = true;
@@ -365,6 +399,10 @@ bool PtDenoiserDlssRr::_init_streamline(RD *p_rd) {
 	void *after_present_ptr = nullptr;
 	if (fn_sl_get_feature_function(SlAbi::FEATURE_COMMON, "slHookVkAfterPresent", after_present_ptr) == SlAbi::RESULT_OK && after_present_ptr != nullptr) {
 		fn_sl_hook_vk_after_present = reinterpret_cast<SlAbi::SlHookVkAfterPresentFn>(after_present_ptr);
+	}
+	void *free_ptr = nullptr;
+	if (OS::get_singleton()->get_dynamic_library_symbol_handle(dll_handle, "slFreeResources", free_ptr, true) == OK && free_ptr != nullptr) {
+		fn_sl_free_resources = reinterpret_cast<SlAbi::SlFreeResourcesFn>(free_ptr);
 	}
 	sl_device_bound = true;
 	return true;
@@ -460,23 +498,26 @@ bool PtDenoiserDlssRr::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p
 	return true;
 }
 
-void PtDenoiserDlssRr::_dispatch_add_emission(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs) {
-	if (!p_inputs.emission.is_valid() || !add_emission_pipeline.is_valid()) {
-		return;
+RID PtDenoiserDlssRr::_prepare_add_emission_set(const PtDenoiser::FrameInputs &p_inputs) {
+	if (!add_emission_pipeline.is_valid()) {
+		return RID();
 	}
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 	const RID sh = pack_shader->version_get_shader(pack_version, 1);
-	RID set = cache->get_cache(sh, 0,
+	return cache->get_cache(sh, 0,
 			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, pack_ubo),
 			RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 1, sampler_nearest),
 			RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, p_inputs.emission),
 			RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 3, p_inputs.output_hdr));
-	if (set.is_null()) {
+}
+
+void PtDenoiserDlssRr::_dispatch_add_emission(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, RID p_set) {
+	if (p_set.is_null()) {
 		return;
 	}
 	RD::ComputeListID list = p_rd->compute_list_begin();
 	p_rd->compute_list_bind_compute_pipeline(list, add_emission_pipeline);
-	p_rd->compute_list_bind_uniform_set(list, set, 0);
+	p_rd->compute_list_bind_uniform_set(list, p_set, 0);
 	p_rd->compute_list_dispatch(list, (uint32_t(p_inputs.size.x) + 7) / 8, (uint32_t(p_inputs.size.y) + 7) / 8, 1);
 	p_rd->compute_list_end();
 }
@@ -499,10 +540,24 @@ SlAbi::Resource PtDenoiserDlssRr::_make_vk_resource(RD *p_rd, RID p_tex, const S
 bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config) {
 	RD *rd = RD::get_singleton();
 	if (p_inputs.history_reset || p_inputs.size != allocated_size) {
-		s_sl_eval_failed = false;
+		viewport_failed = false;
+		s_failed_viewports.erase(viewport_id);
 	}
-	if (s_sl_eval_failed || rd == nullptr || !_init_streamline(rd) || !_ensure_pack_pipeline(rd) || !_sync_textures(rd, p_inputs.size)) {
+	if (s_failed_viewports.has(viewport_id)) {
+		viewport_failed = true;
+	}
+	if (viewport_failed || s_sl_shutting_down || rd == nullptr || !_init_streamline(rd) || !_ensure_pack_pipeline(rd) || !_sync_textures(rd, p_inputs.size)) {
 		return false;
+	}
+	// Prepare the emission pass before anything is queued, so a failure here
+	// falls back instead of accepting an output without the supplied emission.
+	RID emission_set;
+	if (p_inputs.emission.is_valid()) {
+		emission_set = _prepare_add_emission_set(p_inputs);
+		if (emission_set.is_null()) {
+			print_line("PT_DENOISER_DLSS_RR fail step=emission_set");
+			return false;
+		}
 	}
 	if (!_dispatch_pack(rd, p_inputs, p_config)) {
 		print_line("PT_DENOISER_DLSS_RR fail step=dispatch_pack");
@@ -540,13 +595,16 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	consts.cameraFar = p_inputs.camera_far;
 	consts.cameraFOV = (p_inputs.camera_fov > 3.15f) ? Math::deg_to_rad(p_inputs.camera_fov) : p_inputs.camera_fov;
 	consts.cameraAspectRatio = float(p_inputs.size.x) / float(MAX(1, p_inputs.size.y));
-	consts.motionVectorsInvalidValue = 0.0f;
+	// FSR2 clears static-geometry velocity to (-1, -1); mark that as invalid so
+	// DLSS-RR rebuilds those vectors from depth and clipToPrevClip.
+	consts.motionVectorsInvalidValue = -1.0f;
 	consts.depthInverted = SlAbi::Boolean::TRUE_VAL;
 	consts.cameraMotionIncluded = SlAbi::Boolean::TRUE_VAL;
 	consts.motionVectors3D = SlAbi::Boolean::FALSE_VAL;
+	consts.orthographicProjection = v2c.is_orthogonal() ? SlAbi::Boolean::TRUE_VAL : SlAbi::Boolean::FALSE_VAL;
 	consts.reset = p_inputs.history_reset ? SlAbi::Boolean::TRUE_VAL : SlAbi::Boolean::FALSE_VAL;
 
-	SlAbi::ViewportHandle viewport(0);
+	SlAbi::ViewportHandle viewport(viewport_id);
 	if (fn_sl_set_constants(consts, *frame_token, viewport) != SlAbi::RESULT_OK) {
 		return false;
 	}
@@ -590,7 +648,7 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	for (int i = 0; i < 9; i++) {
 		const SlAbi::Resource &r = payload->resources[i];
 		if (r.native == nullptr || r.view == nullptr || r.nativeFormat == 0) {
-			s_sl_eval_failed = true;
+			viewport_failed = true;
 			memdelete(payload);
 			print_line(vformat("PT_DENOISER_DLSS_RR fail step=invalid_resource idx=%d native=%d view=%d fmt=%d",
 					i, int(r.native != nullptr), int(r.view != nullptr), int(r.nativeFormat)));
@@ -617,7 +675,7 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 		memdelete(payload);
 		return false;
 	}
-	_dispatch_add_emission(rd, p_inputs);
+	_dispatch_add_emission(rd, p_inputs, emission_set);
 	frame_counter++;
 	if (!banner_printed) {
 		banner_printed = true;
@@ -628,6 +686,13 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 
 void PtDenoiserDlssRr::release() {
 	RD *rd = RD::get_singleton();
+	if (sl_device_bound && s_sl_initialized && fn_sl_free_resources != nullptr) {
+		if (rd != nullptr) {
+			rd->flush_and_wait_idle();
+		}
+		fn_sl_free_resources(SlAbi::FEATURE_DLSS_RR, SlAbi::ViewportHandle(viewport_id));
+	}
+	s_failed_viewports.erase(viewport_id);
 	if (rd != nullptr) {
 		_release_textures(rd);
 		_free_sl_rid(rd, pack_pipeline);
@@ -643,6 +708,7 @@ void PtDenoiserDlssRr::release() {
 		_free_sl_rid(rd, pack_ubo);
 		_free_sl_rid(rd, sampler_nearest);
 	}
-	sl_initialized = sl_device_bound = load_attempted = banner_printed = false;
-	s_sl_init_failed = s_sl_eval_failed = false;
+	sl_initialized = sl_device_bound = load_attempted = banner_printed = viewport_failed = false;
+	fn_sl_free_resources = nullptr;
+	s_sl_init_failed = false;
 }

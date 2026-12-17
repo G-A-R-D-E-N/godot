@@ -55,6 +55,9 @@ public:
 
 private:
 	struct PackParamsUbo {
+		float inv_view_to_clip[16];
+		float view_to_world[16];
+		float clip_to_prev_clip[16];
 		float inv_size[2];
 		uint32_t width;
 		uint32_t height;
@@ -63,12 +66,12 @@ private:
 		float hit_dist_a;
 		float hit_dist_b;
 		float hit_dist_c;
+		uint32_t use_matrices;
 		float pad0;
 		float pad1;
-		float pad2;
 	};
 
-	static_assert(sizeof(PackParamsUbo) == 48);
+	static_assert(sizeof(PackParamsUbo) == 240);
 
 	struct CompiledPipeline {
 		RID shader;

@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/math/math_funcs.h"
+#include "core/math/projection.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
 #include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_atrous.glsl.gen.h"
@@ -269,6 +270,25 @@ bool PtDenoiser::_dispatch_temporal(RD *p_rd, const FrameInputs &p_inputs, const
 	ubo.disocclusion_depth_rel = p_cfg.disocclusion_depth_rel;
 	ubo.firefly_clamp_k = p_cfg.firefly_clamp_k;
 	ubo.fast_history_weight = p_cfg.fast_history_weight;
+	if (p_inputs.matrices_valid) {
+		// Lets the shader rebuild camera motion where FSR2 left the (-1, -1) velocity sentinel.
+		auto from_col_major = [](const float p_m[16]) {
+			Projection p;
+			for (int c = 0; c < 4; c++) {
+				p.columns[c] = Vector4(p_m[c * 4 + 0], p_m[c * 4 + 1], p_m[c * 4 + 2], p_m[c * 4 + 3]);
+			}
+			return p;
+		};
+		const Projection v2c = from_col_major(p_inputs.view_to_clip);
+		const Projection v2w = from_col_major(p_inputs.world_to_view).inverse();
+		const Projection clip_to_prev = from_col_major(p_inputs.view_to_clip_prev) * from_col_major(p_inputs.world_to_view_prev) * v2w * v2c.inverse();
+		for (int c = 0; c < 4; c++) {
+			for (int r = 0; r < 4; r++) {
+				ubo.clip_to_prev_clip[c * 4 + r] = float(clip_to_prev.columns[c][r]);
+			}
+		}
+		ubo.use_matrices = 1u;
+	}
 	if (p_rd->buffer_update(temporal_ubo, 0, sizeof(ubo), &ubo) != OK) {
 		return false;
 	}
@@ -426,13 +446,14 @@ bool PtDenoiser::dispatch_remodulate_external(RD *p_rd, const FrameInputs &p_inp
 }
 
 bool PtDenoiser::denoise(const FrameInputs &p_inputs, const Config &p_config) {
+	// Apply a requested reset even if this frame cannot be dispatched, so it is not lost.
+	if (p_inputs.history_reset) {
+		history_valid = false;
+	}
 	if (!p_inputs.is_valid_for_dispatch()) {
 		return false;
 	}
 	const Config cfg = Config::sanitized(p_config);
-	if (p_inputs.history_reset) {
-		history_valid = false;
-	}
 	if (!default_backends_registered && (cfg.backend == BACKEND_EXTERNAL_NRD || cfg.backend == BACKEND_EXTERNAL_DLSS_RR) && !external_hooks[cfg.backend].is_valid()) {
 		register_default_external_backends();
 	}
@@ -451,6 +472,11 @@ bool PtDenoiser::denoise(const FrameInputs &p_inputs, const Config &p_config) {
 	if (!sync_buffers(p_inputs.size, nr_format)) {
 		return false;
 	}
+	// Skipped frames (e.g. signal buffers briefly disabled) leave history from an
+	// older frame that the current motion vectors do not address.
+	if (p_inputs.frame_index != 0 && last_native_frame_index != 0 && p_inputs.frame_index != last_native_frame_index + 1u) {
+		history_valid = false;
+	}
 
 	const uint32_t dst_slot = history_index ^ 1u;
 	RID final_diff;
@@ -464,11 +490,14 @@ bool PtDenoiser::denoise(const FrameInputs &p_inputs, const Config &p_config) {
 		return false;
 	}
 	if (!_dispatch_remodulate(rd, p_inputs, cfg, final_diff, final_spec, false)) {
+		// The a-trous pass may already have overwritten the previous history slot.
+		history_valid = false;
 		return false;
 	}
 
 	history_valid = _copy_prev_normal_roughness(rd, p_inputs);
 	history_index = dst_slot;
+	last_native_frame_index = p_inputs.frame_index;
 	if (last_logged_backend != BACKEND_NATIVE_REBLUR) {
 		last_logged_backend = BACKEND_NATIVE_REBLUR;
 		print_line(vformat("PT_DENOISER backend=NATIVE_REBLUR atrous=%d size=%dx%d", int(cfg.atrous_iterations), p_inputs.size.x, p_inputs.size.y));
@@ -492,6 +521,7 @@ void PtDenoiser::release_textures() {
 	allocated_nr_format = RD::DATA_FORMAT_MAX;
 	history_valid = false;
 	history_index = 0;
+	last_native_frame_index = 0;
 }
 
 void PtDenoiser::release() {

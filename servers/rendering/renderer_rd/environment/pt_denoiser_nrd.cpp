@@ -31,6 +31,7 @@
 #include "pt_denoiser_nrd.h"
 
 #include "core/io/file_access.h"
+#include "core/math/projection.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
 #include "servers/rendering/renderer_rd/shaders/environment/pt_nrd_pack.glsl.gen.h"
@@ -41,6 +42,22 @@
 using namespace RendererRD;
 
 static constexpr NrdAbi::Identifier NRD_REBLUR_ID = 0;
+
+static Projection _nrd_from_col_major(const float p_m[16]) {
+	Projection p;
+	for (int c = 0; c < 4; c++) {
+		p.columns[c] = Vector4(p_m[c * 4 + 0], p_m[c * 4 + 1], p_m[c * 4 + 2], p_m[c * 4 + 3]);
+	}
+	return p;
+}
+
+static void _nrd_store_col_major(const Projection &p_proj, float r_out[16]) {
+	for (int c = 0; c < 4; c++) {
+		for (int r = 0; r < 4; r++) {
+			r_out[c * 4 + r] = float(p_proj.columns[c][r]);
+		}
+	}
+}
 
 static void _free_rd_rid(RD *p_rd, RID &r_rid) {
 	if (r_rid.is_valid()) {
@@ -103,22 +120,40 @@ RD::DataFormat PtDenoiserNrd::map_nrd_format(NrdAbi::Format p_format) {
 	switch (p_format) {
 		case NrdAbi::Format::R8_UNORM:
 			return RD::DATA_FORMAT_R8_UNORM;
+		case NrdAbi::Format::R8_UINT:
+			return RD::DATA_FORMAT_R8_UINT;
 		case NrdAbi::Format::RG8_UNORM:
 			return RD::DATA_FORMAT_R8G8_UNORM;
 		case NrdAbi::Format::RGBA8_UNORM:
 			return RD::DATA_FORMAT_R8G8B8A8_UNORM;
+		case NrdAbi::Format::R16_UNORM:
+			return RD::DATA_FORMAT_R16_UNORM;
+		case NrdAbi::Format::R16_UINT:
+			return RD::DATA_FORMAT_R16_UINT;
 		case NrdAbi::Format::R16_SFLOAT:
 			return RD::DATA_FORMAT_R16_SFLOAT;
+		case NrdAbi::Format::RG16_UNORM:
+			return RD::DATA_FORMAT_R16G16_UNORM;
+		case NrdAbi::Format::RG16_UINT:
+			return RD::DATA_FORMAT_R16G16_UINT;
 		case NrdAbi::Format::RG16_SFLOAT:
 			return RD::DATA_FORMAT_R16G16_SFLOAT;
+		case NrdAbi::Format::RGBA16_UNORM:
+			return RD::DATA_FORMAT_R16G16B16A16_UNORM;
+		case NrdAbi::Format::RGBA16_UINT:
+			return RD::DATA_FORMAT_R16G16B16A16_UINT;
 		case NrdAbi::Format::RGBA16_SFLOAT:
 			return RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
 		case NrdAbi::Format::R32_UINT:
 			return RD::DATA_FORMAT_R32_UINT;
 		case NrdAbi::Format::R32_SFLOAT:
 			return RD::DATA_FORMAT_R32_SFLOAT;
+		case NrdAbi::Format::RG32_UINT:
+			return RD::DATA_FORMAT_R32G32_UINT;
 		case NrdAbi::Format::RG32_SFLOAT:
 			return RD::DATA_FORMAT_R32G32_SFLOAT;
+		case NrdAbi::Format::RGBA32_UINT:
+			return RD::DATA_FORMAT_R32G32B32A32_UINT;
 		case NrdAbi::Format::RGBA32_SFLOAT:
 			return RD::DATA_FORMAT_R32G32B32A32_SFLOAT;
 		case NrdAbi::Format::R10_G10_B10_A2_UNORM:
@@ -126,7 +161,8 @@ RD::DataFormat PtDenoiserNrd::map_nrd_format(NrdAbi::Format p_format) {
 		case NrdAbi::Format::R11_G11_B10_UFLOAT:
 			return RD::DATA_FORMAT_B10G11R11_UFLOAT_PACK32;
 		default:
-			return RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+			// Unknown pool format: refuse rather than bind a mismatched texture.
+			return RD::DATA_FORMAT_MAX;
 	}
 }
 
@@ -158,10 +194,11 @@ bool PtDenoiserNrd::_load_library() {
 	if (!exe_dir.is_empty()) {
 		candidates.push_back(exe_dir.path_join("NRD.dll"));
 	}
-	candidates.push_back("NRD.dll");
 
+	// Only trusted absolute locations: never fall back to a bare name, which
+	// would let the loader pick up NRD.dll from the working (project) directory.
 	for (const String &path : candidates) {
-		if (path.is_absolute_path() && !FileAccess::exists(path)) {
+		if (!path.is_absolute_path() || !FileAccess::exists(path)) {
 			continue;
 		}
 		if (os->open_dynamic_library(path, dll_handle) != OK || dll_handle == nullptr) {
@@ -381,6 +418,15 @@ void PtDenoiserNrd::_release_textures(RD *p_rd) {
 	allocated_size = Size2i();
 }
 
+static RID _create_pool_tex(RD *p_rd, int p_w, int p_h, NrdAbi::Format p_fmt) {
+	const RD::DataFormat fmt = PtDenoiserNrd::map_nrd_format(p_fmt);
+	if (fmt == RD::DATA_FORMAT_MAX) {
+		print_line(vformat("PT_DENOISER_NRD fail step=pool_format format=%d", int(p_fmt)));
+		return RID();
+	}
+	return _create_rw_tex(p_rd, p_w, p_h, fmt);
+}
+
 bool PtDenoiserNrd::_sync_textures(RD *p_rd, const Size2i &p_size) {
 	if (allocated_size == p_size && in_diff.is_valid()) {
 		return true;
@@ -397,12 +443,12 @@ bool PtDenoiserNrd::_sync_textures(RD *p_rd, const Size2i &p_size) {
 	permanent_pool.resize(inst_desc.permanentPoolSize);
 	for (uint32_t i = 0; i < inst_desc.permanentPoolSize; i++) {
 		const uint16_t d = MAX<uint16_t>(1, inst_desc.permanentPool[i].downsampleFactor);
-		permanent_pool[i] = _create_rw_tex(p_rd, (p_size.x + d - 1) / d, (p_size.y + d - 1) / d, map_nrd_format(inst_desc.permanentPool[i].format));
+		permanent_pool[i] = _create_pool_tex(p_rd, (p_size.x + d - 1) / d, (p_size.y + d - 1) / d, inst_desc.permanentPool[i].format);
 	}
 	transient_pool.resize(inst_desc.transientPoolSize);
 	for (uint32_t i = 0; i < inst_desc.transientPoolSize; i++) {
 		const uint16_t d = MAX<uint16_t>(1, inst_desc.transientPool[i].downsampleFactor);
-		transient_pool[i] = _create_rw_tex(p_rd, (p_size.x + d - 1) / d, (p_size.y + d - 1) / d, map_nrd_format(inst_desc.transientPool[i].format));
+		transient_pool[i] = _create_pool_tex(p_rd, (p_size.x + d - 1) / d, (p_size.y + d - 1) / d, inst_desc.transientPool[i].format);
 	}
 	bool complete = in_diff.is_valid() && in_spec.is_valid() && in_nr.is_valid() && in_viewz.is_valid() &&
 			in_mv.is_valid() && out_diff.is_valid() && out_spec.is_valid();
@@ -428,7 +474,21 @@ bool PtDenoiserNrd::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_in
 	ubo.width = uint32_t(p_inputs.size.x);
 	ubo.height = uint32_t(p_inputs.size.y);
 	ubo.z_near = MAX(p_inputs.camera_near, 1e-4f);
-	ubo.z_far = MAX(p_inputs.camera_far, ubo.z_near + 1.0f);
+	// Keep valid camera planes as-is; only repair a degenerate interval.
+	ubo.z_far = p_inputs.camera_far > ubo.z_near ? p_inputs.camera_far : ubo.z_near + 1.0f;
+	if (p_inputs.matrices_valid) {
+		// Reconstruct view Z and world normals from the camera the depth buffer
+		// was rendered with, so orthographic cameras are handled correctly.
+		const Projection v2c = _nrd_from_col_major(p_inputs.view_to_clip);
+		const Projection w2v = _nrd_from_col_major(p_inputs.world_to_view);
+		const Projection v2w = w2v.inverse();
+		_nrd_store_col_major(v2c.inverse(), ubo.inv_view_to_clip);
+		_nrd_store_col_major(v2w, ubo.view_to_world);
+		const Projection prev_v2c = _nrd_from_col_major(p_inputs.view_to_clip_prev);
+		const Projection prev_w2v = _nrd_from_col_major(p_inputs.world_to_view_prev);
+		_nrd_store_col_major(prev_v2c * prev_w2v * v2w * v2c.inverse(), ubo.clip_to_prev_clip);
+		ubo.use_matrices = 1u;
+	}
 	const NrdAbi::ReblurHitDistanceParameters hit_dist;
 	ubo.hit_dist_a = hit_dist.A;
 	ubo.hit_dist_b = hit_dist.B;
@@ -545,9 +605,11 @@ bool PtDenoiserNrd::_dispatch_nrd_pass(RD *p_rd, const NrdAbi::DispatchDesc &p_d
 bool PtDenoiserNrd::dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config) {
 	RD *rd = RD::get_singleton();
 	if (rd == nullptr || owner == nullptr || !_ensure_initialized(rd) || !_sync_textures(rd, p_inputs.size)) {
+		restart_history = true;
 		return false;
 	}
 	if (!_dispatch_pack(rd, p_inputs)) {
+		restart_history = true;
 		return false;
 	}
 
@@ -574,11 +636,17 @@ bool PtDenoiserNrd::dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDe
 		common.accumulationMode = NrdAbi::AccumulationMode::CLEAR_AND_RESTART;
 	}
 	restart_history = true; // Stays set if this frame fails partway, so partial history is discarded.
-	fn_set_common_settings(*nrd_instance, common);
+	if (fn_set_common_settings(*nrd_instance, common) != NrdAbi::Result::SUCCESS) {
+		print_line("PT_DENOISER_NRD fail step=set_common_settings");
+		return false;
+	}
 
 	NrdAbi::ReblurSettings reblur = {};
 	reblur.maxAccumulatedFrameNum = CLAMP(uint32_t(p_config.max_accum_frames), 1u, 63u);
-	fn_set_denoiser_settings(*nrd_instance, NRD_REBLUR_ID, &reblur);
+	if (fn_set_denoiser_settings(*nrd_instance, NRD_REBLUR_ID, &reblur) != NrdAbi::Result::SUCCESS) {
+		print_line("PT_DENOISER_NRD fail step=set_denoiser_settings");
+		return false;
+	}
 
 	const NrdAbi::Identifier ids[1] = { NRD_REBLUR_ID };
 	const NrdAbi::DispatchDesc *descs = nullptr;

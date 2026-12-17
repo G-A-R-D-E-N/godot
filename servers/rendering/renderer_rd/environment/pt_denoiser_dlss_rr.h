@@ -45,7 +45,7 @@ public:
 	static PtDenoiser::ExternalBackendHook create_hook();
 	static void shutdown_process();
 
-	PtDenoiserDlssRr() = default;
+	PtDenoiserDlssRr();
 	~PtDenoiserDlssRr();
 	PtDenoiserDlssRr(const PtDenoiserDlssRr &) = delete;
 	PtDenoiserDlssRr &operator=(const PtDenoiserDlssRr &) = delete;
@@ -72,7 +72,11 @@ private:
 	bool sl_initialized = false;
 	bool sl_device_bound = false;
 	bool banner_printed = false;
+	bool viewport_failed = false;
 	uint32_t frame_counter = 0;
+	// Streamline keys DLSS-RR history and options by viewport, so each render
+	// buffer's denoiser gets its own handle for its whole lifetime.
+	uint32_t viewport_id = 0;
 
 	SlAbi::SlInitFn fn_sl_init = nullptr;
 	SlAbi::SlShutdownFn fn_sl_shutdown = nullptr;
@@ -86,6 +90,7 @@ private:
 	SlAbi::SlDLSSDSetOptionsFn fn_sl_dlssd_set_options = nullptr;
 	SlAbi::SlHookVkPresentFn fn_sl_hook_vk_present = nullptr;
 	SlAbi::SlHookVkAfterPresentFn fn_sl_hook_vk_after_present = nullptr;
+	SlAbi::SlFreeResourcesFn fn_sl_free_resources = nullptr;
 
 	Size2i allocated_size;
 	PtDlssRrPackShaderRD *pack_shader = nullptr;
@@ -106,7 +111,8 @@ private:
 	bool _sync_textures(RD *p_rd, const Size2i &p_size);
 	void _release_textures(RD *p_rd);
 	bool _dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config);
-	void _dispatch_add_emission(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs);
+	RID _prepare_add_emission_set(const PtDenoiser::FrameInputs &p_inputs);
+	void _dispatch_add_emission(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, RID p_set);
 	SlAbi::Resource _make_vk_resource(RD *p_rd, RID p_tex, const Size2i &p_size, uint32_t p_vk_layout) const;
 	static bool _hook_dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config, void *p_user_data);
 	static void _hook_release(void *p_user_data);

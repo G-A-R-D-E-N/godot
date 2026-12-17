@@ -7,6 +7,9 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(set = 0, binding = 0, std140) uniform Params {
+	mat4 inv_view_to_clip;
+	mat4 view_to_world;
+	mat4 clip_to_prev_clip;
 	vec2 inv_size;
 	uint width;
 	uint height;
@@ -15,9 +18,9 @@ layout(set = 0, binding = 0, std140) uniform Params {
 	float hit_dist_a;
 	float hit_dist_b;
 	float hit_dist_c;
+	uint use_matrices;
 	float pad0;
 	float pad1;
-	float pad2;
 }
 params;
 
@@ -85,13 +88,26 @@ void main() {
 	vec2 uv = (vec2(gid) + 0.5) * params.inv_size;
 
 	float depth = textureLod(sampler2D(depth_tex, nearest_sampler), uv, 0.0).r;
+	bool depth_ok = !isnan(depth) && !isinf(depth);
 	float view_z = 600000.0;
-	if (!isnan(depth) && !isinf(depth) && depth > 1e-6) {
-		view_z = (params.z_near * params.z_far) / max(params.z_near + depth * (params.z_far - params.z_near), 1e-6);
+	if (depth_ok && depth > 1e-6) {
+		if (params.use_matrices != 0u) {
+			// Works for perspective and orthographic cameras alike.
+			vec4 view_h = params.inv_view_to_clip * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+			if (abs(view_h.w) > 1e-8) {
+				view_z = max(-view_h.z / view_h.w, 1e-4);
+			}
+		} else {
+			view_z = (params.z_near * params.z_far) / max(params.z_near + depth * (params.z_far - params.z_near), 1e-6);
+		}
 	}
 
 	vec4 nr = textureLod(sampler2D(normal_roughness_tex, nearest_sampler), uv, 0.0);
 	vec3 normal = decode_normal(nr.xyz);
+	if (params.use_matrices != 0u) {
+		// Forward+ stores view-space normals; NRD expects world space.
+		normal = normalize(mat3(params.view_to_world) * normal);
+	}
 	float roughness = decode_roughness(nr.a);
 
 	vec4 diff = textureLod(sampler2D(raw_diffuse_tex, nearest_sampler), uv, 0.0);
@@ -100,6 +116,11 @@ void main() {
 	float spec_hit = clamp(spec.a / nrd_hit_dist_norm(view_z, roughness), 0.0, 1.0);
 
 	vec2 mv = textureLod(sampler2D(primary_mv_tex, nearest_sampler), uv, 0.0).xy;
+	if (params.use_matrices != 0u && depth_ok && mv == vec2(-1.0)) {
+		// FSR2 leaves (-1, -1) on static geometry; rebuild camera motion from depth.
+		vec4 prev_clip = params.clip_to_prev_clip * vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+		mv = abs(prev_clip.w) > 1e-8 ? ((prev_clip.xy / prev_clip.w) * 0.5 + 0.5 - uv) : vec2(0.0);
+	}
 	if (any(isnan(mv)) || any(isinf(mv))) {
 		mv = vec2(0.0);
 	}
