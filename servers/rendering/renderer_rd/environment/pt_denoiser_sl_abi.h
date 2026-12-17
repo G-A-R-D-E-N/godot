@@ -214,6 +214,7 @@ struct AdapterInfo : public BaseStructure {
 	void *vkPhysicalDevice = nullptr;
 
 	AdapterInfo() :
+			// Streamline ABI struct GUID for sl::AdapterInfo (sl_struct.h); must match the SDK.
 			BaseStructure({ 0x677315f, 0xa746, 0x4492, { 0x9f, 0x42, 0xcb, 0x61, 0x42, 0xc9, 0xc3, 0xd4 } }, 1) {}
 };
 

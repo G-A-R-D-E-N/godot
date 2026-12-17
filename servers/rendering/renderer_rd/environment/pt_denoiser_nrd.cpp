@@ -82,6 +82,10 @@ PtDenoiser::ExternalBackendHook PtDenoiserNrd::create_hook(PtDenoiser *p_owner) 
 	return hook;
 }
 
+PtDenoiser::ExternalBackendHook RendererRD::pt_denoiser_create_nrd_hook(PtDenoiser *p_owner) {
+	return PtDenoiserNrd::create_hook(p_owner);
+}
+
 bool PtDenoiserNrd::_hook_dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config, void *p_user_data) {
 	PtDenoiserNrd *impl = static_cast<PtDenoiserNrd *>(p_user_data);
 	return impl ? impl->dispatch(p_inputs, p_config) : false;

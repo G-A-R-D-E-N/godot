@@ -207,4 +207,10 @@ private:
 	bool _copy_prev_normal_roughness(RD *p_rd, const FrameInputs &p_inputs);
 };
 
+// Backend factories, defined in pt_denoiser_nrd.cpp and pt_denoiser_dlss_rr.cpp.
+// Declared here so the base denoiser does not include the backend headers
+// (which include this header).
+PtDenoiser::ExternalBackendHook pt_denoiser_create_nrd_hook(PtDenoiser *p_owner);
+PtDenoiser::ExternalBackendHook pt_denoiser_create_dlss_rr_hook();
+
 } // namespace RendererRD

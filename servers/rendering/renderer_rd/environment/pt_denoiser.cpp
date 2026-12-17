@@ -34,8 +34,6 @@
 #include "core/math/math_funcs.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
-#include "servers/rendering/renderer_rd/environment/pt_denoiser_dlss_rr.h"
-#include "servers/rendering/renderer_rd/environment/pt_denoiser_nrd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_atrous.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_remodulate.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_temporal.glsl.gen.h"
@@ -312,12 +310,19 @@ bool PtDenoiser::_dispatch_atrous(RD *p_rd, const FrameInputs &p_inputs, const C
 	if (usc == nullptr || !sh.is_valid()) {
 		return false;
 	}
+	// Ping-pong between the scratch pair and the other history slot. The other
+	// slot held last frame's history, which the temporal pass already consumed
+	// and next frame's temporal pass overwrites, so it is free scratch here.
+	// The slot just written by the temporal pass (p_slot) stays untouched so it
+	// carries un-blurred history into the next frame.
+	const RID scratch_diff[2] = { atrous_diffuse_tmp, diffuse_ping[p_slot ^ 1u] };
+	const RID scratch_spec[2] = { atrous_specular_tmp, specular_ping[p_slot ^ 1u] };
 	RID cur_diff = diffuse_ping[p_slot];
 	RID cur_spec = specular_ping[p_slot];
-	RID dst_diff = atrous_diffuse_tmp;
-	RID dst_spec = atrous_specular_tmp;
 
 	for (uint32_t iter = 0; iter < p_cfg.atrous_iterations; iter++) {
+		const RID dst_diff = scratch_diff[iter & 1u];
+		const RID dst_spec = scratch_spec[iter & 1u];
 		AtrousParamsUbo ubo = {};
 		ubo.inv_size[0] = 1.0f / float(p_inputs.size.x);
 		ubo.inv_size[1] = 1.0f / float(p_inputs.size.y);
@@ -352,8 +357,8 @@ bool PtDenoiser::_dispatch_atrous(RD *p_rd, const FrameInputs &p_inputs, const C
 		p_rd->compute_list_dispatch_threads(cl, uint32_t(p_inputs.size.x), uint32_t(p_inputs.size.y), 1);
 		p_rd->compute_list_end();
 
-		SWAP(cur_diff, dst_diff);
-		SWAP(cur_spec, dst_spec);
+		cur_diff = dst_diff;
+		cur_spec = dst_spec;
 	}
 	r_final_diff = cur_diff;
 	r_final_spec = cur_spec;
@@ -454,6 +459,8 @@ bool PtDenoiser::denoise(const FrameInputs &p_inputs, const Config &p_config) {
 		return false;
 	}
 	if (!_dispatch_atrous(rd, p_inputs, cfg, dst_slot, final_diff, final_spec)) {
+		// The a-trous pass may have overwritten the previous history slot.
+		history_valid = false;
 		return false;
 	}
 	if (!_dispatch_remodulate(rd, p_inputs, cfg, final_diff, final_spec, false)) {
@@ -542,7 +549,8 @@ void PtDenoiser::register_project_settings() {
 PtDenoiser::Backend PtDenoiser::resolve_configured_backend() {
 	OS *os = OS::get_singleton();
 	if (os != nullptr) {
-		const String env = os->get_environment("GARDEN_PT_DENOISER_BACKEND").strip_edges().to_lower();
+		// Read once; the environment does not change while the engine runs.
+		static const String env = os->get_environment("GARDEN_PT_DENOISER_BACKEND").strip_edges().to_lower();
 		if (env == "nrd") {
 			return BACKEND_EXTERNAL_NRD;
 		}
@@ -566,9 +574,9 @@ PtDenoiser::Backend PtDenoiser::resolve_configured_backend() {
 void PtDenoiser::register_default_external_backends() {
 	default_backends_registered = true;
 	if (!external_hooks[BACKEND_EXTERNAL_NRD].is_valid()) {
-		register_external_backend(BACKEND_EXTERNAL_NRD, PtDenoiserNrd::create_hook(this));
+		register_external_backend(BACKEND_EXTERNAL_NRD, pt_denoiser_create_nrd_hook(this));
 	}
 	if (!external_hooks[BACKEND_EXTERNAL_DLSS_RR].is_valid()) {
-		register_external_backend(BACKEND_EXTERNAL_DLSS_RR, PtDenoiserDlssRr::create_hook());
+		register_external_backend(BACKEND_EXTERNAL_DLSS_RR, pt_denoiser_create_dlss_rr_hook());
 	}
 }

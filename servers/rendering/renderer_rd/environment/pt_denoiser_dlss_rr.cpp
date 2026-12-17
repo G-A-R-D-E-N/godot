@@ -124,6 +124,10 @@ PtDenoiser::ExternalBackendHook PtDenoiserDlssRr::create_hook() {
 	return hook;
 }
 
+PtDenoiser::ExternalBackendHook RendererRD::pt_denoiser_create_dlss_rr_hook() {
+	return PtDenoiserDlssRr::create_hook();
+}
+
 bool PtDenoiserDlssRr::_hook_dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config, void *p_user_data) {
 	PtDenoiserDlssRr *impl = static_cast<PtDenoiserDlssRr *>(p_user_data);
 	return impl ? impl->dispatch(p_inputs, p_config) : false;
