@@ -8,7 +8,7 @@ if "RD_GLSL" in env["BUILDERS"]:
     gl_include_files = (
         [str(f) for f in Glob("*_inc.glsl")]
         + [str(f) for f in Glob("../*_inc.glsl")]
-        + ["../environment/di_sampler_inc.glsl"]
+        + ["#GardenCore/rendering/gi_stack/shaders/di_sampler_inc.glsl"]
     )
 
     # find all shader code(all glsl files excluding our include files)

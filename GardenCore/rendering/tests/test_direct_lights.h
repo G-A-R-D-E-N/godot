@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_direct_lights.cpp                                                */
+/*  test_direct_lights.h                                                  */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,14 +28,15 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "tests/test_macros.h"
+#pragma once
 
-TEST_FORCE_LINK(test_direct_lights)
+#include "tests/test_macros.h"
 
 #ifdef RD_ENABLED
 
+#include "GardenCore/rendering/gi_stack/direct_lights.h"
+
 #include "core/math/vector2i.h"
-#include "servers/rendering/renderer_rd/environment/direct_lights.h"
 
 #include <cstddef>
 

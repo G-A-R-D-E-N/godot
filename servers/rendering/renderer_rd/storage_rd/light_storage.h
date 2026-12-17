@@ -34,13 +34,18 @@
 #include "core/templates/rid_owner.h"
 #include "servers/rendering/directional_shadow_static_cache.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
-#include "servers/rendering/renderer_rd/environment/direct_lights.h"
 #include "servers/rendering/renderer_rd/environment/sky.h"
 #include "servers/rendering/renderer_rd/storage_rd/forward_id_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/storage/light_storage.h"
 #include "servers/rendering/storage/utilities.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/direct_lights.h"
+#endif
 
 class RenderDataRD;
 
@@ -99,7 +104,9 @@ private:
 		PackedVector2Array far_shadow_origins;
 		float far_shadow_texel = 0.5;
 		Vector3 far_shadow_direction = Vector3(0, 1, 0);
+#ifdef MODULE_GARDENCORE_ENABLED
 		DirectLightTable::Setting direct;
+#endif
 
 		Dependency dependency;
 	};
@@ -200,7 +207,9 @@ private:
 	uint32_t omni_light_count = 0;
 	uint32_t spot_light_count = 0;
 	uint32_t area_light_count = 0;
+#ifdef MODULE_GARDENCORE_ENABLED
 	DirectLightTable direct_lights;
+#endif
 	HashMap<RID, uint32_t> direct_shells;
 	LightData *omni_lights = nullptr;
 	LightData *spot_lights = nullptr;
@@ -213,7 +222,9 @@ private:
 	RID area_light_buffer;
 
 	ForwardIDType _light_type_to_forward_id_type(RSE::LightType p_type);
+#ifdef MODULE_GARDENCORE_ENABLED
 	void _release_direct_shells(const DirectLightTable::Setting &p_setting);
+#endif
 
 	/* DIRECTIONAL LIGHT DATA */
 
@@ -539,8 +550,10 @@ private:
 public:
 	static LightStorage *get_singleton();
 	static float light_render_energy(float p_energy, float p_intensity, RSE::LightType p_type, bool p_physical_units);
+#ifdef MODULE_GARDENCORE_ENABLED
 	DirectLightTable &get_direct_lights() { return direct_lights; }
 	void write_direct_dump_lamps(LocalVector<float> &r_values, uint32_t p_slots) const;
+#endif
 	const HashMap<RID, uint32_t> &get_direct_shells() const { return direct_shells; }
 
 	LightStorage();
@@ -700,7 +713,11 @@ public:
 		const Light *light = light_owner.get_or_null(p_light);
 		ERR_FAIL_NULL_V(light, 0.0);
 
+#ifdef MODULE_GARDENCORE_ENABLED
 		return light->direct.resolved_size(light->param[RSE::LIGHT_PARAM_SIZE]);
+#else
+		return light->param[RSE::LIGHT_PARAM_SIZE];
+#endif
 	}
 
 	virtual bool light_get_reverse_cull_face_mode(RID p_light) const override {

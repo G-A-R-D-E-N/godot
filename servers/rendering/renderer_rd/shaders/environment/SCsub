@@ -19,6 +19,8 @@ if "RD_GLSL" in env["BUILDERS"]:
             "#GardenCore/rendering/gi_stack/shaders/ray_scene_inc.glsl",
             "#GardenCore/rendering/gi_stack/shaders/ray_scene_hw_inc.glsl",
             "#GardenCore/rendering/gi_stack/shaders/ray_scene_hit_shade_inc.glsl",
+            "#GardenCore/rendering/gi_stack/shaders/surfel_inc.glsl",
+            "#GardenCore/rendering/gi_stack/shaders/surfel_gather_inc.glsl",
             "#glsl_builders.py",
         ],
     )

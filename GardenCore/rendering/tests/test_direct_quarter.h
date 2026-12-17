@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_direct_quarter.cpp                                               */
+/*  test_direct_quarter.h                                                 */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,15 +28,15 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "tests/test_macros.h"
+#pragma once
 
-TEST_FORCE_LINK(test_direct_quarter)
+#include "GardenCore/rendering/gi_stack/direct_quarter.h"
 
 #include "core/io/file_access.h"
 #include "core/io/json.h"
 #include "core/os/os.h"
 #include "core/templates/local_vector.h"
-#include "servers/rendering/renderer_rd/environment/direct_quarter.h"
+#include "tests/test_macros.h"
 
 namespace TestDirectQuarter {
 

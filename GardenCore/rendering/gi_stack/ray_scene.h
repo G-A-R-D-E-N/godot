@@ -31,6 +31,7 @@
 #pragma once
 
 #include "GardenCore/rendering/gi_stack/ray_scene_alpha.h"
+#include "GardenCore/rendering/gi_stack/sharc_cache.h"
 
 #include "core/io/file_access.h"
 #include "core/math/aabb.h"
@@ -46,7 +47,6 @@
 #include "core/templates/paged_array.h"
 #include "core/templates/safe_refcount.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
-#include "servers/rendering/renderer_rd/environment/sharc_cache.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"

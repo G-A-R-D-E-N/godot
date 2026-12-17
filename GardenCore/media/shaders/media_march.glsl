@@ -82,7 +82,7 @@ layout(set = 1, binding = 4) uniform sampler ddgi_linear_sampler;
 #ifdef USE_SURFELS
 #define SURFEL_SET 2
 #define SURFEL_UBO_BINDING 0
-#include "../../../servers/rendering/renderer_rd/shaders/environment/surfel_inc.glsl"
+#include "../../rendering/gi_stack/shaders/surfel_inc.glsl"
 
 layout(set = 2, binding = 1, std430) restrict readonly buffer Surfels {
 	Surfel data[];
@@ -99,7 +99,7 @@ layout(set = 2, binding = 5, std430) restrict readonly buffer Cells {
 }
 surfel_cells;
 
-#include "../../../servers/rendering/renderer_rd/shaders/environment/surfel_gather_inc.glsl"
+#include "../../rendering/gi_stack/shaders/surfel_gather_inc.glsl"
 
 #define MEDIA_SURFEL_STEPS 32u
 

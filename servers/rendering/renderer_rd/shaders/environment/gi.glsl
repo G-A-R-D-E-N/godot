@@ -124,7 +124,7 @@ layout(set = 1, binding = 3) uniform texture2DArray ddgi_distance_texture;
 #ifdef USE_SURFELS
 #define SURFEL_SET 2
 #define SURFEL_UBO_BINDING 0
-#include "surfel_inc.glsl"
+#include "../../../../../GardenCore/rendering/gi_stack/shaders/surfel_inc.glsl"
 
 layout(set = 2, binding = 1, std430) restrict buffer Surfels {
 	Surfel data[];
@@ -155,7 +155,7 @@ layout(rg8, set = 2, binding = 6) uniform restrict writeonly image2D surfel_cove
 
 vec2 surfel_coverage = vec2(0.0);
 
-#include "surfel_gather_inc.glsl"
+#include "../../../../../GardenCore/rendering/gi_stack/shaders/surfel_gather_inc.glsl"
 #endif
 
 #ifdef USE_VRS
