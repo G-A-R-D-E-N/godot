@@ -31,6 +31,8 @@
 #include "register_types.h"
 
 #include "baker/register_types.h"
+#include "gpak/file_access_gpak.h"
+#include "gpak/gpak_archive.h"
 
 #ifdef RD_ENABLED
 #include "fx/register_types.h"
@@ -40,6 +42,12 @@
 #endif
 
 void initialize_GardenCore_module(ModuleInitializationLevel p_level) {
+	if (p_level == MODULE_INITIALIZATION_LEVEL_CORE) {
+		register_gpak_types();
+		if (PackedData::get_singleton() && !GpakPackSource::get_singleton()) {
+			PackedData::get_singleton()->add_pack_source(memnew(GpakPackSource));
+		}
+	}
 	initialize_garden_texture_baker_module(p_level);
 #ifdef RD_ENABLED
 	initialize_garden_fx_module(p_level);

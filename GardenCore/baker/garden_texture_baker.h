@@ -34,7 +34,7 @@
 #include "baker_gpu_backend.h"
 #include "baker_types.h"
 
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/object/object.h"
 #include "core/os/condition_variable.h"
 #include "core/os/mutex.h"

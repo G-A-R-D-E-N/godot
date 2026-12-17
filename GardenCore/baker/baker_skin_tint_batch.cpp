@@ -33,7 +33,7 @@
 #include "baker_dds_codec.h"
 #include "baker_skin_tint_math.h"
 
-#include "core/io/gpak_stex_packer.h"
+#include "GardenCore/gpak/gpak_stex_packer.h"
 #include "core/io/image.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/templates/hash_map.h"

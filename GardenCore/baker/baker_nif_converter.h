@@ -33,7 +33,7 @@
 #include "baker_nif_batch_types.h"
 #include "baker_radicle_abi.h"
 
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/string/ustring.h"
 #include "core/variant/array.h"
 #include "core/variant/dictionary.h"

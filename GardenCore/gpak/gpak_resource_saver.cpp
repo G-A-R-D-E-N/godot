@@ -34,7 +34,7 @@
 #include "core/core_string_names.h"
 #include "core/io/compression.h"
 #include "core/io/file_access.h"
-#include "core/io/gpak_format.h"
+#include "GardenCore/gpak/gpak_format.h"
 #include "core/io/missing_resource.h"
 #include "core/io/resource_format_binary.h"
 #include "core/io/resource_saver.h"

@@ -32,7 +32,7 @@
 
 #include "core/crypto/crypto_core.h"
 #include "core/io/dir_access.h"
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_writer.h"
 
 #include <zstd.h>
 

@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "core/io/gpak_format.h"
+#include "GardenCore/gpak/gpak_format.h"
 #include "core/io/resource.h"
 #include "core/object/ref_counted.h"
 #include "core/os/mutex.h"

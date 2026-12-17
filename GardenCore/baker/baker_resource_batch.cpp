@@ -30,7 +30,7 @@
 
 #include "baker_resource_batch.h"
 
-#include "core/io/gpak_resource_saver.h"
+#include "GardenCore/gpak/gpak_resource_saver.h"
 #include "core/io/resource_saver.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"

@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_gpak.cpp                                                         */
+/*  test_gpak.h                                                           */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,18 +28,18 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#pragma once
+
 #include "tests/test_macros.h"
 
-TEST_FORCE_LINK(test_gpak)
-
+#include "GardenCore/gpak/file_access_gpak.h"
+#include "GardenCore/gpak/gpak_archive.h"
+#include "GardenCore/gpak/gpak_format.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
-#include "core/io/file_access_gpak.h"
 #include "core/io/file_access_pack.h"
-#include "core/io/gpak_archive.h"
-#include "core/io/gpak_format.h"
-#include "core/io/gpak_writer.h"
 #include "core/io/resource.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
@@ -61,6 +61,9 @@ struct ScopedPackedData {
 	ScopedPackedData() {
 		if (PackedData::get_singleton() == nullptr) {
 			owned = memnew(PackedData);
+			if (!GpakPackSource::get_singleton()) {
+				owned->add_pack_source(memnew(GpakPackSource));
+			}
 		} else {
 			PackedData::get_singleton()->clear();
 		}

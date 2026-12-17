@@ -33,8 +33,8 @@
 #include "baker_dds_codec.h"
 #include "baker_types.h"
 
-#include "core/io/gpak_format.h"
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_format.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/templates/hash_map.h"
 #include "core/variant/array.h"
 #include "core/variant/dictionary.h"

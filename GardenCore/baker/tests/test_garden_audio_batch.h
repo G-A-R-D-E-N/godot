@@ -36,8 +36,9 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/file_access_pack.h"
-#include "core/io/gpak_archive.h"
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/file_access_gpak.h"
+#include "GardenCore/gpak/gpak_archive.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/io/marshalls.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
@@ -58,6 +59,9 @@ struct ScopedAudioPackedData {
 	ScopedAudioPackedData() {
 		if (PackedData::get_singleton() == nullptr) {
 			owned = memnew(PackedData);
+			if (!GpakPackSource::get_singleton()) {
+				owned->add_pack_source(memnew(GpakPackSource));
+			}
 		} else {
 			PackedData::get_singleton()->clear();
 		}

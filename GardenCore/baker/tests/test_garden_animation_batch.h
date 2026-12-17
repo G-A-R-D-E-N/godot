@@ -31,8 +31,8 @@
 #pragma once
 
 #include "core/io/dir_access.h"
-#include "core/io/gpak_archive.h"
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_archive.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 

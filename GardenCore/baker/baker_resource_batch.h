@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/variant/array.h"
 #include "core/variant/dictionary.h"
 #include "core/variant/variant.h"

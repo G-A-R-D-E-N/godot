@@ -33,7 +33,7 @@
 #include "baker_dds_codec.h"
 #include "baker_types.h"
 
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/variant/array.h"
 
 namespace GardenBaker {

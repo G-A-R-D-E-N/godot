@@ -32,7 +32,7 @@
 
 #include "baker_scene_spec.h"
 
-#include "core/io/gpak_writer.h"
+#include "GardenCore/gpak/gpak_writer.h"
 #include "core/variant/array.h"
 
 #include <cstdint>
