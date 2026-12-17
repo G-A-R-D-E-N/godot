@@ -30,9 +30,12 @@
 
 #pragma once
 
+#include "baker_cpu_fft.h"
 #include "baker_types.h"
 
 namespace GardenBaker {
+
+void encode_height_result(const NormalHeightSolveOutput &p_solve, const NormalToHeightJob &p_job, BakeJobResult &r_res);
 
 class BakerCpuBackend : public IBakerBackend {
 	int vram_budget_mb = 512;

@@ -1457,7 +1457,11 @@ public:
 	PASS1(gi_set_use_half_resolution, bool)
 
 	/* Misc */
-	PASS1(set_debug_draw_mode, RSE::ViewportDebugDraw)
+	RSE::ViewportDebugDraw debug_draw_mode = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
+	void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) {
+		debug_draw_mode = p_debug_draw;
+		scene_render->set_debug_draw_mode(p_debug_draw);
+	}
 	PASS2(set_gi_hold, bool, bool)
 
 	PASS1(decals_set_filter, RSE::DecalFilter)

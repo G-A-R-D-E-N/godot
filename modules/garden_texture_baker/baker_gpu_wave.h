@@ -71,7 +71,28 @@ enum ArenaUniformMask : uint32_t {
 	USET_BC_RGTC = 1u << 5,
 	USET_BC7 = 1u << 6,
 	USET_BC_RDO = 1u << 7,
+	USET_FFT_SLOPE = 1u << 8,
+	USET_FFT_PING_TO_PONG = 1u << 9,
+	USET_FFT_PONG_TO_PING = 1u << 10,
+	USET_FFT_PING_TO_OUT = 1u << 11,
+	USET_FFT_POISSON = 1u << 12,
 };
+
+struct HeightFftPushConstants {
+	uint32_t src_w = 0;
+	uint32_t src_h = 0;
+	uint32_t dst_w = 0;
+	uint32_t dst_h = 0;
+	uint32_t flags = 0;
+	uint32_t factor = 1;
+	uint32_t src_offset_u32 = 0;
+	uint32_t dst_offset_u32 = 0;
+	uint32_t energy_offset_u32 = 0;
+	float d_inv = 1.0f;
+	float two_pi_sq_sig2 = 0.0f;
+	float out_scale = 1.0f;
+};
+static_assert(sizeof(HeightFftPushConstants) == 48, "HeightFftPushConstants must be 48 bytes");
 
 struct ArenaRequest {
 	uint32_t ping_bytes = 0;
@@ -104,13 +125,27 @@ struct PreparedGpuJob {
 	uint32_t total_bc_bytes = 0;
 };
 
+struct PreparedFftJob {
+	int original_index = -1;
+	int32_t job_id = 0;
+	int src_w = 0;
+	int src_h = 0;
+	int dst_w = 0;
+	int dst_h = 0;
+	int factor = 1;
+	uint32_t energy_wgs = 0;
+	bool valid = false;
+};
+
 struct PreparedBatch {
 	const Vector<BakeJob> *jobs = nullptr;
 	Vector<BakeJobResult> *results = nullptr;
 	Vector<PreparedGpuJob> prepared;
+	Vector<PreparedFftJob> prepared_fft;
 	const BakeJob *jobs_ptr = nullptr;
 	BakeJobResult *results_ptr = nullptr;
 	PreparedGpuJob *prepared_ptr = nullptr;
+	PreparedFftJob *prepared_fft_ptr = nullptr;
 	int window_start = 0;
 	uint32_t ready_shader_mask = 0;
 	uint64_t budget_bytes = 0;
@@ -139,11 +174,17 @@ struct GpuArena {
 	RID bc_rgtc_set;
 	RID bc7_set;
 	RID bc_rdo_set;
+	RID fft_slope_set;
+	RID fft_ping_to_pong_set;
+	RID fft_pong_to_ping_set;
+	RID fft_ping_to_out_set;
+	RID fft_poisson_set;
 
 	void release_uniform_sets(RenderingDevice *p_rd);
 	void release_all(RenderingDevice *p_rd);
 	void trim_to_budget(RenderingDevice *p_rd, uint64_t p_budget_bytes);
 	bool ensure_capacity(RenderingDevice *p_rd, const ArenaRequest &p_req, uint64_t p_budget_bytes);
+	bool ensure_fft_uniform_sets(RenderingDevice *p_rd, const BakerGpuPipelines &p_pipelines, uint32_t p_needed_mask);
 	bool ensure_uniform_sets(RenderingDevice *p_rd, const BakerGpuPipelines &p_pipelines, uint32_t p_needed_mask);
 };
 

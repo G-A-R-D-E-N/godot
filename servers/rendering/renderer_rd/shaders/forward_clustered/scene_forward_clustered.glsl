@@ -3640,8 +3640,9 @@ void fragment_shader(in SceneData scene_data) {
 				}
 
 #ifdef DIRECT_RESAMPLED_ROUTE
+				int direct_passes = -1;
 				if (sc_use_direct_resampled()) {
-					int direct_passes = direct_route(omni_lights.data[light_index].flags, omni_lights.data[light_index].position, omni_lights.data[light_index].inv_radius);
+					direct_passes = direct_route(omni_lights.data[light_index].flags, omni_lights.data[light_index].position, omni_lights.data[light_index].inv_radius);
 					if (direct_passes == 0) {
 						continue;
 					}
@@ -3652,23 +3653,24 @@ void fragment_shader(in SceneData scene_data) {
 							continue;
 						}
 					}
-#else
-					for (int direct_pass = 0; direct_pass < max(direct_passes, 1); direct_pass++) {
-						float direct_scale = direct_passes > 0 ? direct_tail_pass(omni_lights.data[light_index].flags, omni_lights.data[light_index].color, direct_pass) : 1.0;
-						hvec3 lamp_diffuse = direct_passes > 0 ? hvec3(0.0) : diffuse_light;
-						hvec3 lamp_specular = direct_passes > 0 ? hvec3(0.0) : direct_specular_light;
-						light_process_omni(DIRECT_LAMP_ARGS lamp_diffuse, lamp_specular);
-						if (direct_passes > 0) {
-							diffuse_light += hvec3(vec3(lamp_diffuse) * direct_scale);
-							direct_specular_light += hvec3(vec3(lamp_specular) * direct_scale);
-						} else {
-							diffuse_light = lamp_diffuse;
-							direct_specular_light = lamp_specular;
-						}
-					}
-					continue;
 #endif
 				}
+#ifndef DIRECT_TAIL_FOLD
+				for (int direct_pass = 0; direct_pass < max(direct_passes, 1); direct_pass++) {
+					float direct_scale = direct_passes > 0 ? direct_tail_pass(omni_lights.data[light_index].flags, omni_lights.data[light_index].color, direct_pass) : 1.0;
+					hvec3 lamp_diffuse = direct_passes > 0 ? hvec3(0.0) : diffuse_light;
+					hvec3 lamp_specular = direct_passes > 0 ? hvec3(0.0) : direct_specular_light;
+					light_process_omni(DIRECT_LAMP_ARGS lamp_diffuse, lamp_specular);
+					if (direct_passes > 0) {
+						diffuse_light += hvec3(vec3(lamp_diffuse) * direct_scale);
+						direct_specular_light += hvec3(vec3(lamp_specular) * direct_scale);
+					} else {
+						diffuse_light = lamp_diffuse;
+						direct_specular_light = lamp_specular;
+					}
+				}
+				continue;
+#endif
 #endif
 				light_process_omni(DIRECT_LAMP_ARGS diffuse_light, direct_specular_light);
 			}
@@ -3713,8 +3715,9 @@ void fragment_shader(in SceneData scene_data) {
 				}
 
 #ifdef DIRECT_RESAMPLED_ROUTE
+				int direct_passes = -1;
 				if (sc_use_direct_resampled()) {
-					int direct_passes = direct_route(spot_lights.data[light_index].flags, spot_lights.data[light_index].position, spot_lights.data[light_index].inv_radius);
+					direct_passes = direct_route(spot_lights.data[light_index].flags, spot_lights.data[light_index].position, spot_lights.data[light_index].inv_radius);
 					if (direct_passes == 0) {
 						continue;
 					}
@@ -3725,23 +3728,24 @@ void fragment_shader(in SceneData scene_data) {
 							continue;
 						}
 					}
-#else
-					for (int direct_pass = 0; direct_pass < max(direct_passes, 1); direct_pass++) {
-						float direct_scale = direct_passes > 0 ? direct_tail_pass(spot_lights.data[light_index].flags, spot_lights.data[light_index].color, direct_pass) : 1.0;
-						hvec3 lamp_diffuse = direct_passes > 0 ? hvec3(0.0) : diffuse_light;
-						hvec3 lamp_specular = direct_passes > 0 ? hvec3(0.0) : direct_specular_light;
-						light_process_spot(DIRECT_LAMP_ARGS lamp_diffuse, lamp_specular);
-						if (direct_passes > 0) {
-							diffuse_light += hvec3(vec3(lamp_diffuse) * direct_scale);
-							direct_specular_light += hvec3(vec3(lamp_specular) * direct_scale);
-						} else {
-							diffuse_light = lamp_diffuse;
-							direct_specular_light = lamp_specular;
-						}
-					}
-					continue;
 #endif
 				}
+#ifndef DIRECT_TAIL_FOLD
+				for (int direct_pass = 0; direct_pass < max(direct_passes, 1); direct_pass++) {
+					float direct_scale = direct_passes > 0 ? direct_tail_pass(spot_lights.data[light_index].flags, spot_lights.data[light_index].color, direct_pass) : 1.0;
+					hvec3 lamp_diffuse = direct_passes > 0 ? hvec3(0.0) : diffuse_light;
+					hvec3 lamp_specular = direct_passes > 0 ? hvec3(0.0) : direct_specular_light;
+					light_process_spot(DIRECT_LAMP_ARGS lamp_diffuse, lamp_specular);
+					if (direct_passes > 0) {
+						diffuse_light += hvec3(vec3(lamp_diffuse) * direct_scale);
+						direct_specular_light += hvec3(vec3(lamp_specular) * direct_scale);
+					} else {
+						diffuse_light = lamp_diffuse;
+						direct_specular_light = lamp_specular;
+					}
+				}
+				continue;
+#endif
 #endif
 				light_process_spot(DIRECT_LAMP_ARGS diffuse_light, direct_specular_light);
 			}
