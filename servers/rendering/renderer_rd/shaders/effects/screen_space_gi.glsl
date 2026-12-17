@@ -78,7 +78,7 @@ layout(set = 1, binding = 1) uniform utexture2DArray ddgi_probe_texture;
 layout(set = 1, binding = 2) uniform texture2DArray ddgi_irradiance_texture;
 layout(set = 1, binding = 3) uniform texture2DArray ddgi_distance_texture;
 layout(set = 1, binding = 4) uniform sampler ddgi_linear_sampler;
-#include "../environment/ddgi_inc.glsl"
+#include "../../../../../GardenCore/rendering/gi_stack/shaders/ddgi_inc.glsl"
 
 vec3 view_to_world(vec3 p_vector) {
 	return vec3(dot(params.view_to_world[0].xyz, p_vector), dot(params.view_to_world[1].xyz, p_vector), dot(params.view_to_world[2].xyz, p_vector));

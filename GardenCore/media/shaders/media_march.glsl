@@ -76,7 +76,7 @@ layout(set = 1, binding = 1) uniform utexture2DArray ddgi_probe_texture;
 layout(set = 1, binding = 2) uniform texture2DArray ddgi_irradiance_texture;
 layout(set = 1, binding = 3) uniform texture2DArray ddgi_distance_texture;
 layout(set = 1, binding = 4) uniform sampler ddgi_linear_sampler;
-#include "../../../servers/rendering/renderer_rd/shaders/environment/ddgi_inc.glsl"
+#include "../../rendering/gi_stack/shaders/ddgi_inc.glsl"
 #endif
 
 #ifdef USE_SURFELS

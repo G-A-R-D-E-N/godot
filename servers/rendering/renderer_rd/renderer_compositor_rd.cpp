@@ -183,9 +183,11 @@ uint64_t RendererCompositorRD::frame = 1;
 void RendererCompositorRD::finalize() {
 	texture_storage->_tex_blit_shader_free();
 	memdelete(scene);
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (ray_scene) {
 		memdelete(ray_scene);
 	}
+#endif
 	memdelete(canvas);
 	memdelete(fog);
 	memdelete(particles_storage);
@@ -383,8 +385,8 @@ RendererCompositorRD::RendererCompositorRD() {
 	texture_storage = memnew(RendererRD::TextureStorage);
 	material_storage = memnew(RendererRD::MaterialStorage);
 	mesh_storage = memnew(RendererRD::MeshStorage);
-	ray_scene = memnew(RendererRD::RayScene);
 #ifdef MODULE_GARDENCORE_ENABLED
+	ray_scene = memnew(RendererRD::RayScene);
 	RendererRD::PtDenoiser::register_project_settings();
 #endif
 	light_storage = memnew(RendererRD::LightStorage);
@@ -414,10 +416,12 @@ RendererCompositorRD::RendererCompositorRD() {
 	}
 
 	ERR_FAIL_NULL_MSG(scene, "No RendererSceneRenderRDs available.");
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (!scene->is_dynamic_gi_supported()) {
 		memdelete(ray_scene);
 		ray_scene = nullptr;
 	}
+#endif
 	scene->init();
 }
 

@@ -30,17 +30,28 @@
 
 #pragma once
 
+#include "core/math/basis.h"
+#include "core/math/color.h"
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
 #include "core/math/vector2.h"
 #include "core/math/vector2i.h"
 #include "core/templates/rid.h"
 #include "core/variant/dictionary.h"
-#include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
+#include "servers/rendering/rendering_server_enums.h"
+#include "servers/rendering/rendering_server_types.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ddgi_light_tracker.h"
+#endif
 
 namespace RendererRD {
+
+#ifdef MODULE_GARDENCORE_ENABLED
 
 class RayScene;
 
@@ -156,6 +167,8 @@ public:
 
 	RtgiResampleBackend *get_rtgi_backend() const { return rtgi_backend; }
 };
+
+#endif // MODULE_GARDENCORE_ENABLED
 
 // ---- Direct illumination resampler hooks ----
 
@@ -315,5 +328,47 @@ public:
 	static void set_singleton(MediaRenderer *p_singleton) { singleton = p_singleton; }
 	static MediaRenderer *get_singleton() { return singleton; }
 };
+
+#ifdef MODULE_GARDENCORE_ENABLED
+// ---- Decoupled scene-environment & ray-scene hooks (avoid mutual include cycles) ----
+
+struct GardenEnvSnapshot {
+	RSE::EnvironmentBG background = RSE::ENV_BG_CLEAR_COLOR;
+	Color bg_color;
+	RID sky;
+	float bg_intensity = 1.0f;
+	float bg_energy_multiplier = 1.0f;
+	Basis sky_orientation;
+	RSE::EnvironmentAmbientSource ambient_source = RSE::ENV_AMBIENT_SOURCE_BG;
+	Color ambient_light;
+	float ambient_light_energy = 1.0f;
+	float ambient_sky_contribution = 1.0f;
+	float sky_baked_exposure = 1.0f;
+	bool physical_light_units = false;
+};
+
+bool garden_query_env_snapshot(RID p_environment, GardenEnvSnapshot &r_out);
+bool garden_is_using_physical_light_units();
+
+void garden_ray_scene_mesh_surface_added(RID p_mesh, uint32_t p_surface_index, const RenderingServerTypes::SurfaceData &p_surface_data);
+void garden_ray_scene_mesh_cleared(RID p_mesh);
+bool garden_ray_scene_is_needed();
+bool garden_ray_scene_shell_material_range(RID p_instance, uint32_t &r_offset, uint32_t &r_count);
+#else
+inline RID garden_create_default_direct_resampled_texture() {
+	RenderingDevice::TextureFormat record_format;
+	record_format.format = RenderingDevice::DATA_FORMAT_R32G32_UINT;
+	record_format.texture_type = RenderingDevice::TEXTURE_TYPE_2D_ARRAY;
+	record_format.width = 1;
+	record_format.height = 1;
+	record_format.array_layers = 1;
+	record_format.usage_bits = RenderingDevice::TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice::TEXTURE_USAGE_CAN_UPDATE_BIT;
+	Vector<uint8_t> zero;
+	zero.resize_initialized(8);
+	RID tex = RenderingDevice::get_singleton()->texture_create(record_format, RenderingDevice::TextureView(), Vector<Vector<uint8_t>>{ zero });
+	RenderingDevice::get_singleton()->set_resource_name(tex, "Default Direct Resampled Texture");
+	return tex;
+}
+#endif
 
 } // namespace RendererRD

@@ -30,11 +30,11 @@
 
 #include "restir_gi_core.h"
 
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
 #include "restir_fold.h"
 #include "shaders/restir_fold_test.glsl.gen.h"
 
 #include "core/config/project_settings.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"

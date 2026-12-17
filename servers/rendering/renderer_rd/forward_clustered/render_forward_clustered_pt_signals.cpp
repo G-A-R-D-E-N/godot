@@ -174,14 +174,18 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 
 	RID render_target = rb->get_render_target();
 
-	direct_shadows->serve_dump_request(rb);
-	if (GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/debug_view") != 0) {
-		const RID direct_debug = direct_shadows->get_debug_texture(rb);
-		if (direct_debug.is_valid()) {
-			Size2i rtsize = texture_storage->render_target_get_size(render_target);
-			copy_effects->copy_to_fb_rect(direct_debug, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2i(Vector2(), rtsize), false, false, false, true);
+#ifdef MODULE_GARDENCORE_ENABLED
+	if (direct_shadows != nullptr) {
+		direct_shadows->serve_dump_request(rb);
+		if (GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/debug_view") != 0) {
+			const RID direct_debug = direct_shadows->get_debug_texture(rb);
+			if (direct_debug.is_valid()) {
+				Size2i rtsize = texture_storage->render_target_get_size(render_target);
+				copy_effects->copy_to_fb_rect(direct_debug, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2i(Vector2(), rtsize), false, false, false, true);
+			}
 		}
 	}
+#endif
 
 	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_AO && rb->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
 		RID final = rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0);

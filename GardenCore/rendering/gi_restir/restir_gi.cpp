@@ -30,13 +30,13 @@
 
 #include "restir_gi.h"
 
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+#include "GardenCore/rendering/gi_stack/rtgi.h"
 #include "restir_harness.h"
 #include "restir_settings.h"
 
 #include "core/config/project_settings.h"
 #include "core/variant/variant.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
-#include "servers/rendering/renderer_rd/environment/rtgi.h"
 
 using namespace RendererRD;
 

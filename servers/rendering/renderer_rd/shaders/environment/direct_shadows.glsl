@@ -157,7 +157,7 @@ bool ray_scene_excluded(uint p_material) {
 }
 
 #define RAY_SCENE_SET 1
-#include "ray_scene_inc.glsl"
+#include "../../../../../GardenCore/rendering/gi_stack/shaders/ray_scene_inc.glsl"
 
 struct Entry {
 	uint slot;

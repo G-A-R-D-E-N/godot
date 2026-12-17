@@ -33,8 +33,10 @@
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
-#include "servers/rendering/renderer_rd/environment/rtgi.h"
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+#include "GardenCore/rendering/gi_stack/rtgi.h"
+#endif
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -1412,10 +1414,12 @@ void RenderForwardClustered::_update_volumetric_fog(Ref<RenderSceneBuffersRD> p_
 		sdfgi = p_render_buffers->get_custom_data(RB_SCOPE_SDFGI);
 	}
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	Ref<RendererRD::DDGI::Volume> ddgi_volume;
 	if (p_render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
 		ddgi_volume = p_render_buffers->get_custom_data(RB_SCOPE_DDGI);
 	}
+#endif
 
 	Size2i size = p_render_buffers->get_internal_size();
 	float ratio = float(size.x) / float((size.x + size.y) / 2);
@@ -1473,7 +1477,9 @@ void RenderForwardClustered::_update_volumetric_fog(Ref<RenderSceneBuffersRD> p_
 		settings.cluster_builder = rb_data->cluster_builder;
 		settings.rbgi = rbgi;
 		settings.sdfgi = sdfgi;
+#ifdef MODULE_GARDENCORE_ENABLED
 		settings.ddgi = ddgi_volume;
+#endif
 		settings.env = p_environment;
 		settings.sky = &sky;
 		settings.gi = &gi;
@@ -1708,6 +1714,7 @@ static void _advance_view_history(uint32_t p_view_count, const Projection *p_pro
 	}
 }
 
+#ifdef MODULE_GARDENCORE_ENABLED
 class SSRFallbackFill : public RendererRD::SSEffects::SSRFill {
 public:
 	RendererRD::DDGI *ddgi = nullptr;
@@ -1731,6 +1738,7 @@ public:
 		RD::get_singleton()->draw_command_end_label();
 	}
 };
+#endif
 
 void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, float p_exposure, RID p_exposure_texture, bool p_use_gi) {
 	ERR_FAIL_NULL(ss_effects);
@@ -1756,6 +1764,7 @@ void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buf
 	temporal.write_hit_distance = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_SSR_HIT_DISTANCE || GLOBAL_GET_CACHED(bool, "rendering/global_illumination/path_tracing/signal_buffers");
 	rb_data->ss_effects_data.ssr_last_frame_transform = p_transform;
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	SSRFallbackFill fallback_fill;
 	bool rt_fallback = false;
 	if (p_use_gi && GLOBAL_GET_CACHED(bool, "rendering/reflections/rt_fallback/enabled") && rb_data->ss_effects_data.ssr.stochastic && p_render_buffers->get_view_count() == 1 && p_render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
@@ -1773,12 +1782,15 @@ void RenderForwardClustered::_process_ssr(Ref<RenderSceneBuffersRD> p_render_buf
 		fallback_fill.settings.force = GLOBAL_GET_CACHED(bool, "rendering/reflections/rt_fallback/debug_force");
 		ss_effects->ssr_set_fill(&fallback_fill);
 	}
+#endif
 
 	ss_effects->screen_space_reflection(p_render_buffers, rb_data->ss_effects_data.ssr, p_normal_slices, environment_get_ssr_max_steps(p_environment), environment_get_ssr_fade_in(p_environment), environment_get_ssr_fade_out(p_environment), environment_get_ssr_depth_tolerance(p_environment), p_projections, reprojections, p_eye_offsets, *copy_effects, p_exposure, p_exposure_texture, temporal);
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (rt_fallback) {
 		ss_effects->ssr_set_fill(nullptr);
 	}
+#endif
 }
 
 void RenderForwardClustered::_process_ssgi(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_slices, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_transform, float p_exposure, RID p_exposure_texture) {
@@ -2014,10 +2026,12 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	bool render_shadows = p_render_data->directional_shadows.size() || p_render_data->shadows.size();
 	bool render_gi = rb.is_valid() && p_use_gi;
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (render_gi && rb->has_custom_data(RB_SCOPE_SURFELS)) {
 		Ref<RendererRD::SurfelGI::SurfelVolume> surfels = rb->get_custom_data(RB_SCOPE_SURFELS);
 		surfel_gi.validate(surfels, rb->get_depth_texture(0));
 	}
+#endif
 
 	if (render_shadows && render_gi) {
 		RENDER_TIMESTAMP("Render GI + Render Directional/SpotLight Shadows (Parallel)");
@@ -2048,6 +2062,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		_render_shadow_process();
 	}
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (render_gi && p_normal_roughness_slices && p_normal_roughness_slices[0].is_valid() && rb->has_custom_data(RB_SCOPE_DDGI) && RendererRD::RtgiPass::is_enabled()) {
 		RendererRD::RtgiPass::FrameInputs rtgi_inputs;
 		rtgi_inputs.depth = rb->get_depth_texture(0);
@@ -2070,6 +2085,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	} else if (!get_gi_hold()) {
 		RendererRD::RtgiPass::release(rb);
 	}
+#endif
 
 	if (render_gi) {
 		gi.process_gi(rb, p_normal_roughness_slices, p_voxel_gi_buffer_slices, p_render_data->environment, p_render_data->scene_data->view_count, p_render_data->scene_data->view_projection, p_render_data->scene_data->view_eye_offset, p_render_data->scene_data->cam_transform, *p_render_data->voxel_gi_instances);
@@ -2169,6 +2185,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	direct_shadow_factors = RID();
 	direct_resampled = RID();
 	direct_emitter_samples = RID();
+#ifdef MODULE_GARDENCORE_ENABLED
 	RendererRD::DirectResampler *resampler = RendererRD::DirectResampler::get_singleton();
 	if (rb_data.is_valid() && !get_gi_hold() && !(p_use_direct_lights && p_render_data->scene_data->view_count == 1 && p_render_data->cluster_buffer.is_valid())) {
 		direct_shadows->release(rb);
@@ -2227,6 +2244,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		}
 		RD::get_singleton()->draw_command_end_label();
 	}
+#endif
 }
 
 void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written) {
@@ -2379,7 +2397,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool using_sdfgi = false;
 	bool using_voxelgi = false;
 	bool using_ddgi = false;
+#ifdef MODULE_GARDENCORE_ENABLED
 	const bool using_direct_lights = !is_reflection_probe && rb_data.is_valid() && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && !get_gi_hold() && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled") && RendererRD::RayScene::is_needed();
+#else
+	const bool using_direct_lights = false;
+#endif
 	bool reverse_cull = p_render_data->scene_data->cam_transform.basis.determinant() < 0;
 	bool using_ssil = !is_reflection_probe && p_render_data->environment.is_valid() && environment_get_ssil_enabled(p_render_data->environment);
 	bool using_bounce_source = false;
@@ -2423,9 +2445,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			if (environment_get_sdfgi_enabled(p_render_data->environment) && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && !get_gi_hold()) {
 				using_sdfgi = true;
 			}
+#ifdef MODULE_GARDENCORE_ENABLED
 			if (rb->has_custom_data(RB_SCOPE_DDGI) && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && !get_gi_hold()) {
 				using_ddgi = true;
 			}
+#endif
 			if (environment_get_ssr_enabled(p_render_data->environment)) {
 				if (!p_render_data->transparent_bg) {
 					using_ssr = true;
@@ -3081,10 +3105,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		media_view.directional_light_count = uint32_t(p_render_data->directional_light_count);
 		media_view.omni_count = p_render_data->water_omni_light_count;
 		media_view.spot_count = p_render_data->water_spot_light_count;
+#ifdef MODULE_GARDENCORE_ENABLED
 		if (direct_shadows && direct_shadow_slots.is_valid()) {
 			media_view.lamp_buffer = direct_shadows->get_lamp_buffer();
 			media_view.lamp_exclude_buffer = direct_shadows->get_exclude_buffer();
 		}
+#endif
 		media_renderer->render(media_view);
 		RD::get_singleton()->draw_command_end_label();
 	} else if (media_renderer && rb_data.is_valid() && !is_reflection_probe && (use_msaa || p_render_data->scene_data->view_count != 1) && media_renderer->has_work()) {
@@ -4626,11 +4652,17 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		const bool direct_bound = p_render_data && p_render_list != RENDER_LIST_ALPHA && direct_shadow_factors.is_valid();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 52, direct_bound ? direct_shadow_slots : black));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 53, direct_bound ? direct_shadow_factors : black));
+#ifdef MODULE_GARDENCORE_ENABLED
 		const bool resampled_bound = direct_bound && direct_resampled.is_valid();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 54, resampled_bound ? direct_resampled : direct_shadows->get_resampled_dummy()));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 55, resampled_bound ? direct_shadows->get_lamp_buffer() : direct_shadows->get_lamp_dummy()));
 		const bool emitter_bound = resampled_bound && direct_emitter_samples.is_valid();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 57, emitter_bound ? direct_emitter_samples : direct_shadows->get_lamp_dummy()));
+#else
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 54, default_direct_resampled_texture));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 55, default_sky_sh_buffer));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 57, default_sky_sh_buffer));
+#endif
 	}
 	{
 		RID display_luminance_texture;
@@ -6074,6 +6106,9 @@ RenderForwardClustered::RenderForwardClustered() {
 		zeros.resize_initialized(RendererRD::SkyRD::SH_BUFFER_SIZE);
 		default_sky_sh_buffer = RD::get_singleton()->storage_buffer_create(RendererRD::SkyRD::SH_BUFFER_SIZE, zeros);
 	}
+#ifndef MODULE_GARDENCORE_ENABLED
+	default_direct_resampled_texture = RendererRD::garden_create_default_direct_resampled_texture();
+#endif
 
 	/* SCENE SHADER */
 
@@ -6237,7 +6272,9 @@ RenderForwardClustered::RenderForwardClustered() {
 	taa = memnew(RendererRD::TAA);
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
 	ss_effects = memnew(RendererRD::SSEffects);
+#ifdef MODULE_GARDENCORE_ENABLED
 	direct_shadows = memnew(RendererRD::DirectShadows);
+#endif
 #ifdef METAL_MFXTEMPORAL_ENABLED
 	motion_vectors_store = memnew(RendererRD::MotionVectorsStore);
 	mfx_temporal_effect = memnew(RendererRD::MFXTemporalEffect);
@@ -6246,6 +6283,11 @@ RenderForwardClustered::RenderForwardClustered() {
 
 RenderForwardClustered::~RenderForwardClustered() {
 	RD::get_singleton()->free_rid(default_sky_sh_buffer);
+#ifndef MODULE_GARDENCORE_ENABLED
+	if (default_direct_resampled_texture.is_valid()) {
+		RD::get_singleton()->free_rid(default_direct_resampled_texture);
+	}
+#endif
 	if (RendererRD::DirectResampler::get_singleton()) {
 		RendererRD::DirectResampler::get_singleton()->free_device_resources();
 	}
@@ -6258,10 +6300,12 @@ RenderForwardClustered::~RenderForwardClustered() {
 		ss_effects = nullptr;
 	}
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (direct_shadows != nullptr) {
 		memdelete(direct_shadows);
 		direct_shadows = nullptr;
 	}
+#endif
 
 	if (taa != nullptr) {
 		memdelete(taa);

@@ -32,7 +32,12 @@
 
 #include "core/templates/rid_owner.h"
 #include "servers/rendering/environment/renderer_fog.h"
-#include "servers/rendering/renderer_rd/environment/ddgi.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ddgi.h"
+#endif
 #include "servers/rendering/renderer_rd/environment/gi.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/volumetric_fog.glsl.gen.h"
@@ -396,7 +401,9 @@ public:
 		ClusterBuilderRD *cluster_builder;
 		GI *gi;
 		Ref<GI::SDFGI> sdfgi;
+#ifdef MODULE_GARDENCORE_ENABLED
 		Ref<DDGI::Volume> ddgi;
+#endif
 		Ref<GI::RenderBuffersGI> rbgi;
 		RID env;
 		SkyRD *sky;

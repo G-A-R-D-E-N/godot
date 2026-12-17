@@ -1158,7 +1158,11 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 	const float gi_inject = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_gi_inject(p_settings.env);
 	const bool fog_ddgi_setting = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/volumetric_fog");
+#ifdef MODULE_GARDENCORE_ENABLED
 	const bool fog_ddgi_valid = p_settings.ddgi.is_valid() && p_settings.ddgi->ubo.is_valid() && p_settings.ddgi->mean.is_valid() && p_settings.ddgi->moment.is_valid();
+#else
+	const bool fog_ddgi_valid = false;
+#endif
 	const bool sdfgi_enabled = RendererSceneRenderRD::get_singleton()->environment_get_sdfgi_enabled(p_settings.env);
 	const bool sdfgi_valid = p_settings.sdfgi.is_valid();
 	FogGIChoice gi_choice = fog_gi_source(gi_inject, fog_ddgi_setting, fog_ddgi_valid, volumetric_fog.ddgi_shader_state[0] != VolumetricFogShader::DDGI_SHADER_FAILED, sdfgi_enabled, sdfgi_valid, uint32_t(p_voxel_gi_count));
@@ -1335,7 +1339,9 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, params.temporal_clamp ? fog->gi_dependent_sets.process_uniform_set_density2 : fog->gi_dependent_sets.process_uniform_set_density, 0);
 
 	if (gi_choice.use_ddgi) {
+#ifdef MODULE_GARDENCORE_ENABLED
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache_vec(density_shader, 1, p_settings.ddgi->gather_medium_uniforms()), 1);
+#endif
 	} else if (gi_choice.bind_sdfgi) {
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, fog->sdfgi_uniform_set, 1);
 	}

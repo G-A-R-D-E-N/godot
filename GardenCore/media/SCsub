@@ -24,7 +24,7 @@ if "RD_GLSL" in env["BUILDERS"]:
         "shaders/media_march.glsl.gen.h",
         [
             "#servers/rendering/renderer_rd/shaders/light_data_inc.glsl",
-            "#servers/rendering/renderer_rd/shaders/environment/ddgi_inc.glsl",
+            "#GardenCore/rendering/gi_stack/shaders/ddgi_inc.glsl",
             "#servers/rendering/renderer_rd/shaders/environment/surfel_inc.glsl",
             "#servers/rendering/renderer_rd/shaders/environment/surfel_gather_inc.glsl",
             "#servers/rendering/renderer_rd/shaders/oct_inc.glsl",
@@ -35,8 +35,8 @@ if "RD_GLSL" in env["BUILDERS"]:
         "shaders/media_lamp_rays.glsl.gen.h",
         [
             "#servers/rendering/renderer_rd/shaders/light_data_inc.glsl",
-            "#servers/rendering/renderer_rd/shaders/environment/ray_scene_inc.glsl",
-            "#servers/rendering/renderer_rd/shaders/environment/ray_scene_hw_inc.glsl",
+            "#GardenCore/rendering/gi_stack/shaders/ray_scene_inc.glsl",
+            "#GardenCore/rendering/gi_stack/shaders/ray_scene_hw_inc.glsl",
         ],
     )
 
