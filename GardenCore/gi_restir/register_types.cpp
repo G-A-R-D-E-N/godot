@@ -31,15 +31,11 @@
 #include "register_types.h"
 
 #include "restir_gi.h"
-#include "restir_probe.h"
 #include "restir_settings.h"
 
-#include "core/config/engine.h"
-#include "core/object/class_db.h"
 #include "servers/rendering/renderer_rd/environment/gi_module_hooks.h"
 
 static RestirGiBackend *restir_gi_backend = nullptr;
-static RestirProbe *restir_probe = nullptr;
 
 void initialize_gi_restir_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
@@ -50,11 +46,8 @@ void initialize_gi_restir_module(ModuleInitializationLevel p_level) {
 		return;
 	}
 
-	GDREGISTER_CLASS(RestirProbe);
 	restir_gi_backend = memnew(RestirGiBackend);
-	restir_probe = memnew(RestirProbe);
 	RendererRD::GIModuleHooks::get_singleton()->register_rtgi_backend(restir_gi_backend);
-	Engine::get_singleton()->add_singleton(Engine::Singleton("GiRestirProbe", restir_probe));
 }
 
 void uninitialize_gi_restir_module(ModuleInitializationLevel p_level) {
@@ -64,11 +57,6 @@ void uninitialize_gi_restir_module(ModuleInitializationLevel p_level) {
 
 	RendererRD::GIModuleHooks::get_singleton()->release_all();
 	RendererRD::GIModuleHooks::get_singleton()->unregister_all();
-	Engine::get_singleton()->remove_singleton("GiRestirProbe");
-	if (restir_probe) {
-		memdelete(restir_probe);
-		restir_probe = nullptr;
-	}
 	if (restir_gi_backend) {
 		memdelete(restir_gi_backend);
 		restir_gi_backend = nullptr;
