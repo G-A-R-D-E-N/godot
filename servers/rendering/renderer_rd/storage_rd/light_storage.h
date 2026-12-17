@@ -1273,7 +1273,7 @@ public:
 
 	Rect2i get_directional_shadow_rect();
 	void update_directional_shadow_atlas();
-	void ensure_directional_shadow_static_atlas();
+	bool ensure_directional_shadow_static_atlas();
 
 	_FORCE_INLINE_ RID directional_shadow_get_texture() {
 		return directional_shadow.depth;
