@@ -34,9 +34,10 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/templates/hash_map.h"
 #include "core/version.h"
-#include "drivers/vulkan/rendering_device_driver_vulkan.h"
 #include "drivers/vulkan/vulkan_hooks.h"
+#include "servers/rendering/rendering_device_driver.h"
 
 #ifndef DEV_ENABLED
 #include "core/os/os.h"
@@ -950,10 +951,6 @@ bool RenderingContextDriverVulkan::device_supports_present(uint32_t p_device_ind
 	}
 
 	return false;
-}
-
-RenderingDeviceDriver *RenderingContextDriverVulkan::driver_create() {
-	return memnew(RenderingDeviceDriverVulkan(this));
 }
 
 void RenderingContextDriverVulkan::driver_free(RenderingDeviceDriver *p_driver) {

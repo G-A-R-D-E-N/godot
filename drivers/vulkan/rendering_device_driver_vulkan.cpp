@@ -7884,3 +7884,7 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 		vkDestroyDevice(vk_device, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE));
 	}
 }
+
+RenderingDeviceDriver *RenderingContextDriverVulkan::driver_create() {
+	return memnew(RenderingDeviceDriverVulkan(this));
+}
