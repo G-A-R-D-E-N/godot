@@ -30,6 +30,8 @@
 
 #include "media_renderer_rd.h"
 
+#include "media_screen_rect.h"
+
 #include "core/config/project_settings.h"
 #include "core/math/math_funcs_binary.h"
 #include "core/os/os.h"
@@ -588,49 +590,12 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		for (int plane = Projection::PLANE_LEFT; in_frustum && plane <= Projection::PLANE_BOTTOM && plane < frustum.size(); plane++) {
 			in_frustum = !frustum[plane].is_point_over(box_view.get_support(-frustum[plane].normal));
 		}
-		float min_u = 0.0f;
-		float min_v = 0.0f;
-		float max_u = 1.0f;
-		float max_v = 1.0f;
+		v.screen_rect[0] = 0.0f;
+		v.screen_rect[1] = 0.0f;
+		v.screen_rect[2] = 1.0f;
+		v.screen_rect[3] = 1.0f;
 		if (in_frustum) {
-			bool straddles_near = box_view.get_end().z >= -p_view.z_near;
-			if (!straddles_near) {
-				min_u = 1.0e9f;
-				min_v = 1.0e9f;
-				max_u = -1.0e9f;
-				max_v = -1.0e9f;
-				for (int c = 0; c < 8; c++) {
-					Vector3 local_corner(
-							(c & 1) ? s.bounds.size.x : 0.0,
-							(c & 2) ? s.bounds.size.y : 0.0,
-							(c & 4) ? s.bounds.size.z : 0.0);
-					Vector3 view_corner = box_to_view.xform(local_corner);
-					Vector4 clip = p_view.projection.xform(Vector4(view_corner.x, view_corner.y, view_corner.z, 1.0f));
-					if (clip.w <= 1.0e-4f) {
-						straddles_near = true;
-						break;
-					}
-					float u = (clip.x / clip.w) * 0.5f + 0.5f;
-					float vv = (clip.y / clip.w) * 0.5f + 0.5f;
-					min_u = MIN(min_u, u);
-					min_v = MIN(min_v, vv);
-					max_u = MAX(max_u, u);
-					max_v = MAX(max_v, vv);
-				}
-				if (straddles_near) {
-					min_u = 0.0f;
-					min_v = 0.0f;
-					max_u = 1.0f;
-					max_v = 1.0f;
-				} else if (max_u < 0.0f || min_u > 1.0f || max_v < 0.0f || min_v > 1.0f) {
-					in_frustum = false;
-				} else {
-					min_u = CLAMP(min_u, 0.0f, 1.0f);
-					min_v = CLAMP(min_v, 0.0f, 1.0f);
-					max_u = CLAMP(max_u, 0.0f, 1.0f);
-					max_v = CLAMP(max_v, 0.0f, 1.0f);
-				}
-			}
+			in_frustum = project_media_screen_rect(box_to_view, box_view, s.bounds.size, p_view.projection, p_view.z_near, v.screen_rect);
 		}
 		if (in_frustum) {
 			in_frustum_count++;
@@ -641,10 +606,6 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		v.bound[1] = float(bound_centre.y);
 		v.bound[2] = float(bound_centre.z);
 		v.bound[3] = float(box_view.size.length() * 0.5 * 1.001 + 0.001);
-		v.screen_rect[0] = min_u;
-		v.screen_rect[1] = min_v;
-		v.screen_rect[2] = max_u;
-		v.screen_rect[3] = max_v;
 		view_instances.push_back(v);
 	}
 	server->report_drawn(view_instances.size(), p_view.frame);
