@@ -6,11 +6,11 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-#include "../../../servers/rendering/renderer_rd/shaders/environment/di_sampler_inc.glsl"
-#include "../../../servers/rendering/renderer_rd/shaders/light_data_inc.glsl"
+#include "../../../../servers/rendering/renderer_rd/shaders/environment/di_sampler_inc.glsl"
+#include "../../../../servers/rendering/renderer_rd/shaders/light_data_inc.glsl"
 #ifdef DI_EMITTERS
 #define RAY_SCENE_SET 1
-#include "../../../servers/rendering/renderer_rd/shaders/environment/ray_scene_inc.glsl"
+#include "../../../../servers/rendering/renderer_rd/shaders/environment/ray_scene_inc.glsl"
 #endif
 
 #define MAX_ENTRIES 8

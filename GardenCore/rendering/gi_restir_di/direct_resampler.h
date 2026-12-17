@@ -30,20 +30,20 @@
 
 #pragma once
 
+#include "GardenCore/rendering/garden_render_hooks.h"
+#include "GardenCore/rendering/gi_restir_di/di_resampler_config.gen.h"
+#include "GardenCore/rendering/gi_restir_di/shaders/di_resample.glsl.gen.h"
+
 #include "core/io/file_access.h"
 #include "core/string/ustring.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "core/templates/vector.h"
-#include "servers/rendering/renderer_rd/environment/direct_resampler_hooks.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
 
-#include "GardenCore/gi_restir_di/di_resampler_config.gen.h"
-#include "GardenCore/gi_restir_di/shaders/di_resample.glsl.gen.h"
-
 #ifdef DI_RESAMPLER_LAB
-#include "GardenCore/gi_restir_di/direct_sampler_lab.h"
+#include "GardenCore/rendering/gi_restir_di/direct_sampler_lab.h"
 #endif
 
 #define RB_SCOPE_DI_RESAMPLED SNAME("rb_di_resampled")

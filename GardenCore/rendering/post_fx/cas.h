@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  gi_module_hooks.cpp                                                   */
+/*  cas.h                                                                 */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,27 +28,44 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "gi_module_hooks.h"
+#pragma once
+
+#include "GardenCore/rendering/post_fx/shaders/cas.glsl.gen.h"
+
+#include "servers/rendering/renderer_rd/effects/spatial_upscaler.h"
+#include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
 namespace RendererRD {
 
-GIModuleHooks *GIModuleHooks::get_singleton() {
-	static GIModuleHooks instance;
-	return &instance;
-}
+class CAS : public SpatialUpscaler {
+public:
+	CAS();
+	~CAS();
 
-void GIModuleHooks::register_rtgi_backend(RtgiResampleBackend *p_backend) {
-	rtgi_backend = p_backend;
-}
+	static bool supports_sizes(const Size2i &p_source_size, const Size2i &p_dest_size);
 
-void GIModuleHooks::unregister_all() {
-	rtgi_backend = nullptr;
-}
+	virtual const Span<char> get_label() const final { return "CAS Sharpen"; }
+	virtual void ensure_context(Ref<RenderSceneBuffersRD> p_render_buffers) final {}
+	virtual void process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_source_rd_texture, RID p_destination_texture) final;
 
-void GIModuleHooks::release_all() {
-	if (rtgi_backend) {
-		rtgi_backend->release(nullptr);
-	}
-}
+private:
+	enum CASMode {
+		CAS_MODE_SHARPEN,
+		CAS_MODE_SCALE,
+		CAS_MODE_MAX,
+	};
+
+	struct CASPushConstant {
+		float source_size[2];
+		float dest_size[2];
+		float sharpness;
+		float pad[3];
+	};
+
+	CasShaderRD cas_shader;
+	RID shader_version;
+	PipelineDeferredRD pipelines[CAS_MODE_MAX];
+};
 
 } // namespace RendererRD

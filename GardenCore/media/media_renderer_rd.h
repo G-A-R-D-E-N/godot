@@ -30,15 +30,14 @@
 
 #pragma once
 
-#include "media_server.h"
-
-#include "core/templates/hash_map.h"
-#include "servers/rendering/renderer_rd/environment/media_renderer_hooks.h"
-#include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
-
 #include "GardenCore/media/shaders/media_lamp_rays.glsl.gen.h"
 #include "GardenCore/media/shaders/media_march.glsl.gen.h"
 #include "GardenCore/media/shaders/media_resolve.glsl.gen.h"
+#include "GardenCore/rendering/garden_render_hooks.h"
+#include "media_server.h"
+
+#include "core/templates/hash_map.h"
+#include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 
 #define GARDEN_MEDIA_SETTING(m_name) ("rendering/garden_media/" m_name)
 

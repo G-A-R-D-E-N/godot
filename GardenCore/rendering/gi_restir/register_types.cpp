@@ -30,10 +30,9 @@
 
 #include "register_types.h"
 
+#include "GardenCore/rendering/garden_render_hooks.h"
 #include "restir_gi.h"
 #include "restir_settings.h"
-
-#include "servers/rendering/renderer_rd/environment/gi_module_hooks.h"
 
 static RestirGiBackend *restir_gi_backend = nullptr;
 

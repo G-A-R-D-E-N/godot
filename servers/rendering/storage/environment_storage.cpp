@@ -30,7 +30,7 @@
 
 #include "environment_storage.h"
 
-#include "servers/rendering/storage/local_exposure_limits.h"
+#include "GardenCore/rendering/post_fx/local_exposure_limits.h"
 
 #ifdef DEBUG_ENABLED
 #include "core/os/os.h"

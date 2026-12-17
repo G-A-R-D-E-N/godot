@@ -30,7 +30,8 @@
 
 #pragma once
 
-#include "servers/rendering/renderer_rd/shaders/effects/local_exposure.glsl.gen.h"
+#include "GardenCore/rendering/post_fx/shaders/local_exposure.glsl.gen.h"
+
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
 #define RB_LOCAL_EXPOSURE_BUFFERS SNAME("local_exposure_buffers")
