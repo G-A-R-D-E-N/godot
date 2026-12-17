@@ -30,6 +30,8 @@
 
 #include "media_renderer_rd.h"
 
+#include "media_screen_rect.h"
+
 #include "core/config/project_settings.h"
 #include "core/math/math_funcs_binary.h"
 #include "core/os/os.h"
@@ -587,6 +589,13 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		bool in_frustum = true;
 		for (int plane = Projection::PLANE_LEFT; in_frustum && plane <= Projection::PLANE_BOTTOM && plane < frustum.size(); plane++) {
 			in_frustum = !frustum[plane].is_point_over(box_view.get_support(-frustum[plane].normal));
+		}
+		v.screen_rect[0] = 0.0f;
+		v.screen_rect[1] = 0.0f;
+		v.screen_rect[2] = 1.0f;
+		v.screen_rect[3] = 1.0f;
+		if (in_frustum) {
+			in_frustum = project_media_screen_rect(box_to_view, box_view, s.bounds.size, p_view.projection, p_view.z_near, v.screen_rect);
 		}
 		if (in_frustum) {
 			in_frustum_count++;

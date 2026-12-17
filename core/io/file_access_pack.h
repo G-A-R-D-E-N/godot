@@ -125,7 +125,7 @@ private:
 		if (simplified_path.begins_with("uid://")) {
 			simplified_path = ResourceUID::uid_to_path(simplified_path);
 		}
-		simplified_path = simplified_path.simplify_path().trim_prefix("res://");
+		simplified_path = simplified_path.replace_char('\\', '/').simplify_path().trim_prefix("res://");
 		return PathMD5(simplified_path.md5_buffer());
 	}
 

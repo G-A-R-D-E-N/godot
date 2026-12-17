@@ -370,7 +370,9 @@ public:
 		int get_radiance_size() const;
 		bool set_mode(RSE::SkyMode p_mode);
 		bool set_material(RID p_material);
+		RID bake_panorama_texture(int p_roughness_layers, bool p_use_array, const Size2i &p_size);
 		Ref<Image> bake_panorama(float p_energy, int p_roughness_layers, bool p_use_array, const Size2i &p_size);
+		void bake_panorama_async(float p_energy, int p_roughness_layers, bool p_use_array, const Size2i &p_size, const Callable &p_callback);
 	};
 
 	struct SkySHPushConstant {
@@ -454,6 +456,7 @@ public:
 	void sky_set_mode(RID p_sky, RSE::SkyMode p_mode);
 	void sky_set_material(RID p_sky, RID p_material);
 	Ref<Image> sky_bake_panorama(RID p_sky, float p_energy, bool p_bake_irradiance, const Size2i &p_size);
+	void sky_bake_panorama_async(RID p_sky, float p_energy, bool p_bake_irradiance, const Size2i &p_size, const Callable &p_callback);
 	float sky_get_uv_border_size(RID p_sky);
 	Dictionary sky_get_update_stats(RID p_sky) const;
 	int64_t sky_get_radiance_generation(RID p_sky) const;
