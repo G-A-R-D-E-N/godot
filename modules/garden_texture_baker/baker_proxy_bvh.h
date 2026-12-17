@@ -99,30 +99,35 @@ struct Slabs {
 			parallel_z(std::abs(ray.direction.z) < 1e-12),
 			start(ray.t_min - ray.slack < 0 ? ray.t_min - ray.slack : 0) {}
 
+	struct Span {
+		double lo, hi;
+	};
+
 	// Clips [lo, hi] to one axis slab. A ray parallel to the slab never enters or leaves it: it is
 	// kept whole when its origin is on or inside the slab, and rejected when the origin is outside.
-	static bool clip(bool p_negative, bool p_parallel, double p_inverse, double p_origin, double p_min, double p_max, double &r_lo, double &r_hi) {
+	static bool clip(bool p_negative, bool p_parallel, double p_inverse, double p_origin, double p_min, double p_max, Span &r_span) {
 		if (p_parallel) {
 			return p_origin >= p_min && p_origin <= p_max;
 		}
 		const double a = ((p_negative ? p_max : p_min) - p_origin) * p_inverse;
 		const double b = ((p_negative ? p_min : p_max) - p_origin) * p_inverse;
-		if (a > r_lo) {
-			r_lo = a;
+		if (a > r_span.lo) {
+			r_span.lo = a;
 		}
-		if (b < r_hi) {
-			r_hi = b;
+		if (b < r_span.hi) {
+			r_span.hi = b;
 		}
 		return true;
 	}
 
 	bool enter(const BvhNode &n, double best, double &lo) const {
-		lo = -std::numeric_limits<double>::infinity();
-		double hi = std::numeric_limits<double>::infinity();
-		if (!clip(nx, parallel_x, ix, origin.x, n.min_x, n.max_x, lo, hi) || !clip(ny, parallel_y, iy, origin.y, n.min_y, n.max_y, lo, hi) ||
-				!clip(nz, parallel_z, iz, origin.z, n.min_z, n.max_z, lo, hi)) {
+		Span span = { -std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity() };
+		if (!clip(nx, parallel_x, ix, origin.x, n.min_x, n.max_x, span) || !clip(ny, parallel_y, iy, origin.y, n.min_y, n.max_y, span) ||
+				!clip(nz, parallel_z, iz, origin.z, n.min_z, n.max_z, span)) {
 			return false;
 		}
+		lo = span.lo;
+		const double hi = span.hi;
 		if (lo < start) {
 			lo = start;
 		}

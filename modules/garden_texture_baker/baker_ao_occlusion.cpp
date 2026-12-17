@@ -167,15 +167,19 @@ Occlusion::Filter Occlusion::make_filter(int32_t receiver, bool receiver_alpha) 
 double Occlusion::height(double x, double z, bool &outside) const {
 	const AoLattice &g = *scene.ground;
 	const double si = x / g.scale / g.spacing, sj = -z / g.scale / g.spacing;
-	// Constraint: range-check in double before any integer conversion; a saturated or NaN coordinate is outside.
+	// Constraint: a saturated or NaN coordinate is outside; the lattice offsets are range-checked in int64.
 	const double fc = std::floor(si), fr = std::floor(sj);
-	const double li_d = fc - static_cast<double>(g.i0), lj_d = fr - static_cast<double>(g.j0);
-	if (!(li_d >= 0 && lj_d >= 0 && li_d < g.columns - 1 && lj_d < g.rows - 1)) {
+	constexpr double k_limit = 1e15;
+	if (!(std::abs(fc) < k_limit && std::abs(fr) < k_limit)) {
 		outside = true;
 		return 0;
 	}
 	const int64_t c = static_cast<int64_t>(fc), r = static_cast<int64_t>(fr);
 	const int64_t li = c - g.i0, lj = r - g.j0;
+	if (li < 0 || lj < 0 || li >= static_cast<int64_t>(g.columns) - 1 || lj >= static_cast<int64_t>(g.rows) - 1) {
+		outside = true;
+		return 0;
+	}
 	const double tu = si - static_cast<double>(c), tv = sj - static_cast<double>(r);
 	const int64_t at = lj * g.columns + li;
 	const double h10 = g.lattice[at + 1], h01 = g.lattice[at + g.columns];

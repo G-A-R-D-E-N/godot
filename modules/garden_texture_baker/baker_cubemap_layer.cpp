@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -259,7 +260,7 @@ PackedByteArray bake_cubemap_atlas_layer(
 		if (p + texels * 4 > rgba_size || uv + texels * 2 > uv_count) {
 			return empty;
 		}
-		const int want = std::max(0, p_args.source_levels[level] + shift);
+		const int want = static_cast<int>(std::clamp<int64_t>(static_cast<int64_t>(p_args.source_levels[level]) + shift, 0, std::numeric_limits<int>::max()));
 		while (static_cast<int>(pyramid.size()) <= want && (pyramid.back().w > 1 || pyramid.back().h > 1)) {
 			pyramid.push_back(halve(pyramid.back()));
 		}
