@@ -33,7 +33,7 @@
 #include "modules/modules_enabled.gen.h"
 
 #ifdef MODULE_GARDENCORE_ENABLED
-#include "GardenCore/rendering/gi_stack/ray_scene.h"
+#include "GardenCore/rendering/garden_render_hooks.h"
 #endif
 #include "servers/rendering/renderer_rd/storage_rd/mesh_surface_buffers.h"
 #include "servers/rendering/renderer_viewport.h"
@@ -518,8 +518,8 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	mesh->surface_count++;
 
 #ifdef MODULE_GARDENCORE_ENABLED
-	if (RayScene::get_singleton() && !s->buffers_failed) {
-		RayScene::get_singleton()->mesh_surface_added(p_mesh, mesh->surface_count - 1, p_surface);
+	if (!s->buffers_failed) {
+		garden_ray_scene_mesh_surface_added(p_mesh, mesh->surface_count - 1, p_surface);
 	}
 #endif
 
@@ -911,9 +911,7 @@ void MeshStorage::mesh_clear(RID p_mesh) {
 	ERR_FAIL_NULL(mesh);
 
 #ifdef MODULE_GARDENCORE_ENABLED
-	if (RayScene::get_singleton()) {
-		RayScene::get_singleton()->mesh_cleared(p_mesh);
-	}
+	garden_ray_scene_mesh_cleared(p_mesh);
 #endif
 
 	// Clear instance data before mesh data.
@@ -948,9 +946,7 @@ void MeshStorage::mesh_surface_remove(RID p_mesh, int p_surface) {
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
 
 #ifdef MODULE_GARDENCORE_ENABLED
-	if (RayScene::get_singleton()) {
-		RayScene::get_singleton()->mesh_cleared(p_mesh);
-	}
+	garden_ray_scene_mesh_cleared(p_mesh);
 #endif
 
 	// Clear instance data before mesh data.

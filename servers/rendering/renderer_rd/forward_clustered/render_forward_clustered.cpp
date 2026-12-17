@@ -4659,7 +4659,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		const bool emitter_bound = resampled_bound && direct_emitter_samples.is_valid();
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 57, emitter_bound ? direct_emitter_samples : direct_shadows->get_lamp_dummy()));
 #else
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 54, black));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 54, default_direct_resampled_texture));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 55, default_sky_sh_buffer));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 57, default_sky_sh_buffer));
 #endif
@@ -6106,6 +6106,21 @@ RenderForwardClustered::RenderForwardClustered() {
 		zeros.resize_initialized(RendererRD::SkyRD::SH_BUFFER_SIZE);
 		default_sky_sh_buffer = RD::get_singleton()->storage_buffer_create(RendererRD::SkyRD::SH_BUFFER_SIZE, zeros);
 	}
+#ifndef MODULE_GARDENCORE_ENABLED
+	{
+		RD::TextureFormat record_format;
+		record_format.format = RD::DATA_FORMAT_R32G32_UINT;
+		record_format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+		record_format.width = 1;
+		record_format.height = 1;
+		record_format.array_layers = 1;
+		record_format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
+		Vector<uint8_t> zero;
+		zero.resize_initialized(8);
+		default_direct_resampled_texture = RD::get_singleton()->texture_create(record_format, RD::TextureView(), Vector<Vector<uint8_t>>{ zero });
+		RD::get_singleton()->set_resource_name(default_direct_resampled_texture, "Default Direct Resampled Texture");
+	}
+#endif
 
 	/* SCENE SHADER */
 
@@ -6280,6 +6295,12 @@ RenderForwardClustered::RenderForwardClustered() {
 
 RenderForwardClustered::~RenderForwardClustered() {
 	RD::get_singleton()->free_rid(default_sky_sh_buffer);
+#ifndef MODULE_GARDENCORE_ENABLED
+	if (default_direct_resampled_texture.is_valid()) {
+		RD::get_singleton()->free_rid(default_direct_resampled_texture);
+		default_direct_resampled_texture = RID();
+	}
+#endif
 	if (RendererRD::DirectResampler::get_singleton()) {
 		RendererRD::DirectResampler::get_singleton()->free_device_resources();
 	}

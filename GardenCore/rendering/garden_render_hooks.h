@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/math/basis.h"
+#include "core/math/color.h"
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
 #include "core/math/vector2.h"
@@ -38,6 +40,8 @@
 #include "core/variant/dictionary.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
+#include "servers/rendering/rendering_server_enums.h"
+#include "servers/rendering/rendering_server_types.h"
 
 #include "modules/modules_enabled.gen.h"
 
@@ -324,5 +328,32 @@ public:
 	static void set_singleton(MediaRenderer *p_singleton) { singleton = p_singleton; }
 	static MediaRenderer *get_singleton() { return singleton; }
 };
+
+#ifdef MODULE_GARDENCORE_ENABLED
+// ---- Decoupled scene-environment & ray-scene hooks (avoid mutual include cycles) ----
+
+struct GardenEnvSnapshot {
+	RSE::EnvironmentBG background = RSE::ENV_BG_CLEAR_COLOR;
+	Color bg_color;
+	RID sky;
+	float bg_intensity = 1.0f;
+	float bg_energy_multiplier = 1.0f;
+	Basis sky_orientation;
+	RSE::EnvironmentAmbientSource ambient_source = RSE::ENV_AMBIENT_SOURCE_BG;
+	Color ambient_light;
+	float ambient_light_energy = 1.0f;
+	float ambient_sky_contribution = 1.0f;
+	float sky_baked_exposure = 1.0f;
+	bool physical_light_units = false;
+};
+
+bool garden_query_env_snapshot(RID p_environment, GardenEnvSnapshot &r_out);
+bool garden_is_using_physical_light_units();
+
+void garden_ray_scene_mesh_surface_added(RID p_mesh, uint32_t p_surface_index, const RenderingServerTypes::SurfaceData &p_surface_data);
+void garden_ray_scene_mesh_cleared(RID p_mesh);
+bool garden_ray_scene_is_needed();
+bool garden_ray_scene_shell_material_range(RID p_instance, uint32_t &r_offset, uint32_t &r_count);
+#endif
 
 } // namespace RendererRD

@@ -40,8 +40,7 @@
 #include "modules/modules_enabled.gen.h"
 
 #ifdef MODULE_GARDENCORE_ENABLED
-#include "GardenCore/rendering/gi_stack/ddgi.h"
-#include "GardenCore/rendering/gi_stack/ray_scene.h"
+#include "GardenCore/rendering/garden_render_hooks.h"
 #endif
 
 using namespace RendererRD;
@@ -1254,7 +1253,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 	bool using_forward_ids = forward_id_storage->uses_forward_ids();
 
 #ifdef MODULE_GARDENCORE_ENABLED
-	const bool direct_lights_enabled = !using_forward_ids && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled") && RayScene::is_needed();
+	const bool direct_lights_enabled = !using_forward_ids && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled") && garden_ray_scene_is_needed();
 	const bool track_direct_lights = direct_lights_enabled && p_render_data->reflection_probe.is_null();
 	if (!direct_lights_enabled) {
 		direct_lights.clear();
@@ -1410,13 +1409,12 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			lamp.mean_color[1] = linear_col.g * mean_energy;
 			lamp.mean_color[2] = linear_col.b * mean_energy;
 			lamp.shell_count = light->direct.shell_count;
-			const RayScene *ray_scene = RayScene::get_singleton();
 			for (uint32_t k = 0; k < lamp.shell_count; k++) {
 				lamp.shell_instance[k] = light->direct.shell_instance[k];
 				lamp.shell_surface[k] = light->direct.shell_surface[k];
 				uint32_t offset = 0;
 				uint32_t count = 0;
-				if (ray_scene && ray_scene->shell_material_range(lamp.shell_instance[k], offset, count)) {
+				if (garden_ray_scene_shell_material_range(lamp.shell_instance[k], offset, count)) {
 					lamp.resolved |= 1u << k;
 				}
 			}

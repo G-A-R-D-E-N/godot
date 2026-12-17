@@ -37,6 +37,7 @@
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/garden_render_hooks.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 #endif
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
@@ -2356,3 +2357,34 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 	RSG::light_storage->directional_shadow_atlas_set_size(0);
 	cull_argument.reset(); //avoid exit error
 }
+
+#ifdef MODULE_GARDENCORE_ENABLED
+namespace RendererRD {
+
+bool garden_query_env_snapshot(RID p_environment, GardenEnvSnapshot &r_out) {
+	RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
+	if (!scene_render || p_environment.is_null()) {
+		return false;
+	}
+	r_out.background = scene_render->environment_get_background(p_environment);
+	r_out.bg_color = scene_render->environment_get_bg_color(p_environment);
+	r_out.sky = scene_render->environment_get_sky(p_environment);
+	r_out.bg_intensity = scene_render->environment_get_bg_intensity(p_environment);
+	r_out.bg_energy_multiplier = scene_render->environment_get_bg_energy_multiplier(p_environment);
+	r_out.sky_orientation = scene_render->environment_get_sky_orientation(p_environment);
+	r_out.ambient_source = scene_render->environment_get_ambient_source(p_environment);
+	r_out.ambient_light = scene_render->environment_get_ambient_light(p_environment);
+	r_out.ambient_light_energy = scene_render->environment_get_ambient_light_energy(p_environment);
+	r_out.ambient_sky_contribution = scene_render->environment_get_ambient_sky_contribution(p_environment);
+	r_out.physical_light_units = scene_render->is_using_physical_light_units();
+	r_out.sky_baked_exposure = r_out.sky.is_valid() ? scene_render->get_sky()->sky_get_baked_exposure(r_out.sky) : 1.0f;
+	return true;
+}
+
+bool garden_is_using_physical_light_units() {
+	RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
+	return scene_render ? scene_render->is_using_physical_light_units() : false;
+}
+
+} // namespace RendererRD
+#endif

@@ -30,16 +30,18 @@
 
 #include "gi_compositor.h"
 
+#include "GardenCore/rendering/garden_render_hooks.h"
 #include "GardenCore/rendering/gi_stack/rtgi.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/file_access.h"
-#include "servers/rendering/renderer_rd/environment/gi.h"
-#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/storage/utilities.h"
+
+#define RB_SCOPE_GI SNAME("rbgi")
+#define RB_TEX_AMBIENT SNAME("ambient")
 
 namespace RendererRD {
 
@@ -140,7 +142,7 @@ void GICompositor::_process(const Ref<RenderSceneBuffersRD> &p_render_buffers, u
 		_run_synthetic(p_render_buffers, p_view_count, size, state.ptr());
 	}
 
-	const uint32_t lower_units = gi_provider_units(RendererSceneRenderRD::get_singleton()->is_using_physical_light_units());
+	const uint32_t lower_units = gi_provider_units(garden_is_using_physical_light_units());
 	const GICompositorSlotState slot_state = gi_compositor_slot_state(p_setting_enabled, state->written, state->record, lower_units);
 	state->written = false;
 
@@ -185,7 +187,7 @@ void GICompositor::_run_synthetic(const Ref<RenderSceneBuffersRD> &p_render_buff
 	RD::get_singleton()->compute_list_end();
 	RD::get_singleton()->draw_command_end_label();
 
-	const uint32_t units = gi_provider_units(RendererSceneRenderRD::get_singleton()->is_using_physical_light_units());
+	const uint32_t units = gi_provider_units(garden_is_using_physical_light_units());
 	r_state->record = gi_provider_make_record(units, GI_COMPOSITOR_EXTRA_SOURCE, GI_PROVIDER_FLAG_SAMPLE_COUNT, GI_COMPOSITOR_SYNTHETIC_SAMPLES, 1.0f, 1.0f);
 	r_state->written = true;
 }

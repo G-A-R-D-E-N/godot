@@ -30,6 +30,7 @@
 
 #include "ddgi.h"
 
+#include "GardenCore/rendering/garden_render_hooks.h"
 #include "GardenCore/rendering/gi_stack/ddgi_light_tracker.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 
@@ -37,7 +38,6 @@
 #include "core/math/random_pcg.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
-#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -541,32 +541,31 @@ void DDGI::_trace(TraceMode p_mode, const Ref<Volume> &p_volume, RID p_output, c
 }
 
 void DDGI::_fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID p_environment, SkyRD::Sky *p_sky, RID p_camera_attributes, bool p_force_sky) const {
-	RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
 	const float exposure = p_camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) : 1.0f;
 	r_push_constant.emission_exposure = exposure;
 	r_sky_texture = RID();
-	if (p_environment.is_null()) {
+	GardenEnvSnapshot env;
+	if (!garden_query_env_snapshot(p_environment, env)) {
 		return;
 	}
 
-	const RSE::EnvironmentBG background = scene_render->environment_get_background(p_environment);
+	const RSE::EnvironmentBG background = env.background;
 	if (!p_force_sky && (background == RSE::ENV_BG_CLEAR_COLOR || background == RSE::ENV_BG_COLOR)) {
-		const Color color = background == RSE::ENV_BG_CLEAR_COLOR ? RSG::texture_storage->get_default_clear_color().srgb_to_linear() : scene_render->environment_get_bg_color(p_environment).srgb_to_linear();
+		const Color color = background == RSE::ENV_BG_CLEAR_COLOR ? RSG::texture_storage->get_default_clear_color().srgb_to_linear() : env.bg_color.srgb_to_linear();
 		const bool black_bg = color.r <= 0.0f && color.g <= 0.0f && color.b <= 0.0f;
 		if (background == RSE::ENV_BG_COLOR && black_bg && p_sky && p_sky->radiance.is_valid()) {
-			const RID sky_rid = scene_render->environment_get_sky(p_environment);
 			float sky_energy = 1.0f;
-			if (scene_render->is_using_physical_light_units()) {
-				sky_energy = exposure * scene_render->environment_get_bg_intensity(p_environment) / MAX(1e-6f, scene_render->get_sky()->sky_get_baked_exposure(sky_rid));
+			if (env.physical_light_units) {
+				sky_energy = exposure * env.bg_intensity / MAX(1e-6f, env.sky_baked_exposure);
 			} else if (p_camera_attributes.is_valid()) {
-				sky_energy = exposure * scene_render->environment_get_bg_intensity(p_environment) / MAX(0.001f, scene_render->get_sky()->sky_get_baked_exposure(sky_rid));
+				sky_energy = exposure * env.bg_intensity / MAX(0.001f, env.sky_baked_exposure);
 			}
 			r_sky_texture = p_sky->radiance;
 			r_push_constant.sky_flags = SKY_FLAGS_PORTAL_SKY;
-			r_push_constant.sky_energy = sky_energy * scene_render->environment_get_bg_energy_multiplier(p_environment);
+			r_push_constant.sky_energy = sky_energy * env.bg_energy_multiplier;
 			r_push_constant.sky_border_size[0] = p_sky->uv_border_size;
 			r_push_constant.sky_border_size[1] = 1.0f - p_sky->uv_border_size * 2.0f;
-			const Quaternion orientation = scene_render->environment_get_sky_orientation(p_environment).get_quaternion().inverse();
+			const Quaternion orientation = env.sky_orientation.get_quaternion().inverse();
 			r_push_constant.sky_color_or_orientation[0] = orientation.x;
 			r_push_constant.sky_color_or_orientation[1] = orientation.y;
 			r_push_constant.sky_color_or_orientation[2] = orientation.z;
@@ -576,22 +575,21 @@ void DDGI::_fill_sky(TracePushConstant &r_push_constant, RID &r_sky_texture, RID
 			r_push_constant.sky_color_or_orientation[0] = color.r;
 			r_push_constant.sky_color_or_orientation[1] = color.g;
 			r_push_constant.sky_color_or_orientation[2] = color.b;
-			r_push_constant.sky_energy = scene_render->environment_get_bg_energy_multiplier(p_environment) * scene_render->environment_get_bg_intensity(p_environment) * exposure;
+			r_push_constant.sky_energy = env.bg_energy_multiplier * env.bg_intensity * exposure;
 		}
 	} else if ((background == RSE::ENV_BG_SKY || p_force_sky) && p_sky && p_sky->radiance.is_valid()) {
-		const RID sky_rid = scene_render->environment_get_sky(p_environment);
 		float sky_energy = 1.0f;
-		if (scene_render->is_using_physical_light_units()) {
-			sky_energy = exposure * scene_render->environment_get_bg_intensity(p_environment) / MAX(1e-6f, scene_render->get_sky()->sky_get_baked_exposure(sky_rid));
+		if (env.physical_light_units) {
+			sky_energy = exposure * env.bg_intensity / MAX(1e-6f, env.sky_baked_exposure);
 		} else if (p_camera_attributes.is_valid()) {
-			sky_energy = exposure * scene_render->environment_get_bg_intensity(p_environment) / MAX(0.001f, scene_render->get_sky()->sky_get_baked_exposure(sky_rid));
+			sky_energy = exposure * env.bg_intensity / MAX(0.001f, env.sky_baked_exposure);
 		}
 		r_sky_texture = p_sky->radiance;
 		r_push_constant.sky_flags = SKY_FLAGS_MODE_SKY;
-		r_push_constant.sky_energy = sky_energy * scene_render->environment_get_bg_energy_multiplier(p_environment);
+		r_push_constant.sky_energy = sky_energy * env.bg_energy_multiplier;
 		r_push_constant.sky_border_size[0] = p_sky->uv_border_size;
 		r_push_constant.sky_border_size[1] = 1.0f - p_sky->uv_border_size * 2.0f;
-		const Quaternion orientation = scene_render->environment_get_sky_orientation(p_environment).get_quaternion().inverse();
+		const Quaternion orientation = env.sky_orientation.get_quaternion().inverse();
 		r_push_constant.sky_color_or_orientation[0] = orientation.x;
 		r_push_constant.sky_color_or_orientation[1] = orientation.y;
 		r_push_constant.sky_color_or_orientation[2] = orientation.z;
@@ -635,24 +633,24 @@ bool DDGI::trace_rtgi(const Ref<Volume> &p_volume, RID p_output, const LocalVect
 }
 
 void DDGI::_fill_light_query_ambient(GiLightQuery::QueryHeader &r_header, RID p_environment, RID p_camera_attributes) const {
-	if (p_environment.is_null()) {
+	GardenEnvSnapshot env;
+	if (!garden_query_env_snapshot(p_environment, env)) {
 		return;
 	}
-	RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
-	const RSE::EnvironmentBG background = scene_render->environment_get_background(p_environment);
-	const RSE::EnvironmentAmbientSource source = scene_render->environment_get_ambient_source(p_environment);
+	const RSE::EnvironmentBG background = env.background;
+	const RSE::EnvironmentAmbientSource source = env.ambient_source;
 	const float exposure = p_camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_camera_attributes) : 1.0f;
 	Color color;
 	if (source == RSE::ENV_AMBIENT_SOURCE_BG && (background == RSE::ENV_BG_CLEAR_COLOR || background == RSE::ENV_BG_COLOR)) {
-		const Color background_color = background == RSE::ENV_BG_CLEAR_COLOR ? RSG::texture_storage->get_default_clear_color() : scene_render->environment_get_bg_color(p_environment);
-		color = background_color.srgb_to_linear() * (scene_render->environment_get_bg_energy_multiplier(p_environment) * scene_render->environment_get_bg_intensity(p_environment) * exposure);
+		const Color background_color = background == RSE::ENV_BG_CLEAR_COLOR ? RSG::texture_storage->get_default_clear_color() : env.bg_color;
+		color = background_color.srgb_to_linear() * (env.bg_energy_multiplier * env.bg_intensity * exposure);
 	} else {
 		const bool use_sky = (source == RSE::ENV_AMBIENT_SOURCE_BG && background == RSE::ENV_BG_SKY) || source == RSE::ENV_AMBIENT_SOURCE_SKY;
 		if (!use_sky && source != RSE::ENV_AMBIENT_SOURCE_COLOR) {
 			return;
 		}
-		color = scene_render->environment_get_ambient_light(p_environment).srgb_to_linear() * (scene_render->environment_get_ambient_light_energy(p_environment) * exposure);
-		r_header.ambient_sky_mix = use_sky ? scene_render->environment_get_ambient_sky_contribution(p_environment) : 0.0f;
+		color = env.ambient_light.srgb_to_linear() * (env.ambient_light_energy * exposure);
+		r_header.ambient_sky_mix = use_sky ? env.ambient_sky_contribution : 0.0f;
 	}
 	r_header.ambient_color[0] = color.r;
 	r_header.ambient_color[1] = color.g;

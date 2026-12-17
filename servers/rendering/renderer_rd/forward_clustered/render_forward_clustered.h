@@ -205,6 +205,9 @@ private:
 
 	RID render_base_uniform_set;
 	RID default_sky_sh_buffer;
+#ifndef MODULE_GARDENCORE_ENABLED
+	RID default_direct_resampled_texture;
+#endif
 
 	uint64_t lightmap_texture_array_version = 0xFFFFFFFF;
 

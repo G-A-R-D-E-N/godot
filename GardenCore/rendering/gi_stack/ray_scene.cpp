@@ -30,6 +30,8 @@
 
 #include "ray_scene.h"
 
+#include "GardenCore/rendering/garden_render_hooks.h"
+
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "core/templates/hashfuncs.h"
@@ -2751,3 +2753,28 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 		_feed_log_line();
 	}
 }
+
+namespace RendererRD {
+
+void garden_ray_scene_mesh_surface_added(RID p_mesh, uint32_t p_surface_index, const RenderingServerTypes::SurfaceData &p_surface_data) {
+	if (RayScene::get_singleton()) {
+		RayScene::get_singleton()->mesh_surface_added(p_mesh, p_surface_index, p_surface_data);
+	}
+}
+
+void garden_ray_scene_mesh_cleared(RID p_mesh) {
+	if (RayScene::get_singleton()) {
+		RayScene::get_singleton()->mesh_cleared(p_mesh);
+	}
+}
+
+bool garden_ray_scene_is_needed() {
+	return RayScene::is_needed();
+}
+
+bool garden_ray_scene_shell_material_range(RID p_instance, uint32_t &r_offset, uint32_t &r_count) {
+	const RayScene *ray_scene = RayScene::get_singleton();
+	return ray_scene && ray_scene->shell_material_range(p_instance, r_offset, r_count);
+}
+
+} // namespace RendererRD
