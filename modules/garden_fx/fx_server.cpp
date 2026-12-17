@@ -560,6 +560,7 @@ void FxServer::_render_frame() {
 		bool write = false;
 		bool write_previous = false;
 		bool splat = false;
+		RID sim_set;
 		RID accum;
 		SplatPushGPU splat_push = {};
 	};
@@ -567,6 +568,9 @@ void FxServer::_render_frame() {
 	prepared.resize(packet.emitters.size());
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	RendererRD::MediaRenderer *media = RendererRD::MediaRenderer::get_singleton();
+	RID sim = sim_shader->version_get_shader(sim_version, SIM_VARIANT_SIM);
+	uint32_t max_steps = 0;
+	bool any_splat = false;
 	bool splats_ready = false;
 	if (media) {
 		for (const PacketEmitter &pe : packet.emitters) {
@@ -668,61 +672,59 @@ void FxServer::_render_frame() {
 				pr.splat = true;
 			}
 		}
+		any_splat = any_splat || pr.splat;
+		max_steps = MAX(max_steps, pe.frame_count);
+		if (pe.frame_count > 0) {
+			pr.sim_set = UniformSetCacheRD::get_singleton()->get_cache(sim, 0,
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, pr.particles),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pr.params),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, frame_buffer),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, pr.instances),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, pr.emission),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, pr.events));
+		}
 	}
-
-	RID sim = sim_shader->version_get_shader(sim_version, SIM_VARIANT_SIM);
+	if (max_steps == 0 && !any_splat) {
+		return;
+	}
 	RID splat = sim_shader->version_get_shader(sim_version, SIM_VARIANT_SPLAT);
 	rd->draw_command_begin_label("Garden Fx Simulation");
 	RD::ComputeListID list = rd->compute_list_begin();
-	bool any_splat = false;
-	for (uint32_t i = 0; i < packet.emitters.size(); i++) {
-		const PacketEmitter &pe = packet.emitters[i];
-		const Prepared &pr = prepared[i];
-		any_splat = any_splat || pr.splat;
-		LocalVector<RD::Uniform> uniforms;
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, pr.particles));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pr.params));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, frame_buffer));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, pr.instances));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, pr.emission));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, pr.events));
+	if (max_steps > 0) {
 		rd->compute_list_bind_compute_pipeline(list, pipelines[SIM_VARIANT_SIM].get_rid());
-		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(sim, 0, uniforms), 0);
-		uint32_t groups = Math::division_round_up(pe.capacity, GROUP_SIZE);
-		for (uint32_t it = 0; it < pe.frame_count; it++) {
-			bool last = it + 1 == pe.frame_count;
-			SimPushGPU push = {};
-			push.frame_index = pe.frame_first + it;
-			push.capacity = pe.capacity;
-			push.mm_current = pr.current;
-			push.mm_previous = pr.previous;
-			push.mm_stride = pr.write ? pr.stride : 0u;
-			push.flags = (last && pr.write ? DISPATCH_WRITE : 0u) | (last && pr.write_previous ? DISPATCH_WRITE_PREVIOUS : 0u);
-			push.ring = pe.ring;
-			push.event_step = pe.event_step + it;
-			rd->compute_list_set_push_constant(list, &push, sizeof(SimPushGPU));
-			rd->compute_list_dispatch(list, groups, 1, 1);
-			if (!last) {
-				rd->compute_list_add_barrier(list);
+	}
+	for (uint32_t it = 0; it < max_steps; it++) {
+		for (uint32_t i = 0; i < packet.emitters.size(); i++) {
+			const PacketEmitter &pe = packet.emitters[i];
+			if (it >= pe.frame_count) {
+				continue;
 			}
+			const Prepared &pr = prepared[i];
+			bool last = it + 1 == pe.frame_count;
+			SimPushGPU push = { pe.frame_first + it, pe.capacity, pr.current, pr.previous, pr.write ? pr.stride : 0u, (last && pr.write ? DISPATCH_WRITE : 0u) | (last && pr.write_previous ? DISPATCH_WRITE_PREVIOUS : 0u), pe.ring, pe.event_step + it };
+			rd->compute_list_bind_uniform_set(list, pr.sim_set, 0);
+			rd->compute_list_set_push_constant(list, &push, sizeof(SimPushGPU));
+			rd->compute_list_dispatch(list, Math::division_round_up(pe.capacity, GROUP_SIZE), 1, 1);
+		}
+		if (it + 1 < max_steps) {
+			rd->compute_list_add_barrier(list);
 		}
 	}
 	if (any_splat) {
 		rd->compute_list_add_barrier(list);
-	}
-	for (uint32_t i = 0; any_splat && i < packet.emitters.size(); i++) {
-		const PacketEmitter &pe = packet.emitters[i];
-		const Prepared &pr = prepared[i];
-		if (pr.splat) {
-			uint32_t groups = Math::division_round_up(pe.capacity, GROUP_SIZE);
-			LocalVector<RD::Uniform> splat_uniforms;
-			splat_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, pr.particles));
-			splat_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pr.params));
-			splat_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, pr.accum));
-			rd->compute_list_bind_compute_pipeline(list, pipelines[SIM_VARIANT_SPLAT].get_rid());
-			rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(splat, 0, splat_uniforms), 0);
+		rd->compute_list_bind_compute_pipeline(list, pipelines[SIM_VARIANT_SPLAT].get_rid());
+		for (uint32_t i = 0; i < packet.emitters.size(); i++) {
+			const Prepared &pr = prepared[i];
+			if (!pr.splat) {
+				continue;
+			}
+			RID splat_set = UniformSetCacheRD::get_singleton()->get_cache(splat, 0,
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, pr.particles),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, pr.params),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, pr.accum));
+			rd->compute_list_bind_uniform_set(list, splat_set, 0);
 			rd->compute_list_set_push_constant(list, &pr.splat_push, sizeof(SplatPushGPU));
-			rd->compute_list_dispatch(list, groups, 1, 1);
+			rd->compute_list_dispatch(list, Math::division_round_up(packet.emitters[i].capacity, GROUP_SIZE), 1, 1);
 		}
 	}
 	rd->compute_list_end();
