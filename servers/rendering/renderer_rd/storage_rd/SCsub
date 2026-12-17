@@ -3,4 +3,13 @@ from misc.utility.scons_hints import *
 
 Import("env")
 
-env.add_source_files(env.servers_sources, "*.cpp")
+env.add_source_files(env.servers_sources, "light_storage.cpp")
+env.add_source_files(env.servers_sources, "material_storage.cpp")
+env.add_source_files(env.servers_sources, "mesh_storage.cpp")
+env.add_source_files(env.servers_sources, "mesh_storage_surface_versions.cpp")
+env.add_source_files(env.servers_sources, "particles_storage.cpp")
+env.add_source_files(env.servers_sources, "render_data_rd.cpp")
+env.add_source_files(env.servers_sources, "render_scene_buffers_rd.cpp")
+env.add_source_files(env.servers_sources, "render_scene_data_rd.cpp")
+env.add_source_files(env.servers_sources, "texture_storage.cpp")
+env.add_source_files(env.servers_sources, "utilities.cpp")
