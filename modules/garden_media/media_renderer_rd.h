@@ -276,7 +276,7 @@ private:
 	RID lamp_vis[2];
 	RID reactive_dummy;
 	bool reactive_supported = false;
-	uint32_t reactive_logged = UINT32_MAX;
+	LocalVector<uint32_t> reactive_logged;
 	RID ms_grid_buffer;
 	uint32_t ms_grid_capacity = 0;
 	RID lamp_tau_buffer;
