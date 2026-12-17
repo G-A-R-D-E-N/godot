@@ -30,7 +30,9 @@
 
 #include "sky.h"
 
+#ifdef MODULE_GARDENCORE_ENABLED
 #include "GardenCore/rendering/gi_stack/gi_epochs.h"
+#endif
 
 #include "core/config/project_settings.h"
 #include "core/math/math_defs.h"
@@ -911,12 +913,14 @@ void SkyRD::init() {
 		}
 	}
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	{
 		sky_sh.shader.initialize({ "", "\n#define SH_REDUCE\n" });
 		sky_sh.shader_version = sky_sh.shader.version_create();
 		sky_sh.tile_pipeline.create_compute_pipeline(sky_sh.shader.version_get_shader(sky_sh.shader_version, 0));
 		sky_sh.reduce_pipeline.create_compute_pipeline(sky_sh.shader.version_get_shader(sky_sh.shader_version, 1));
 	}
+#endif
 
 	// register our shader funds
 	material_storage->shader_set_data_request_function(RendererRD::MaterialStorage::SHADER_TYPE_SKY, _create_sky_shader_funcs);
@@ -1090,12 +1094,14 @@ SkyRD::~SkyRD() {
 	// cleanup anything created in init...
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	sky_sh.tile_pipeline.free();
 	sky_sh.reduce_pipeline.free();
 	sky_sh.shader.version_free(sky_sh.shader_version);
 	if (sky_sh.partial_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(sky_sh.partial_buffer);
 	}
+#endif
 
 	SkyMaterialData *md = static_cast<SkyMaterialData *>(material_storage->material_get_data(sky_shader.default_material, RendererRD::MaterialStorage::SHADER_TYPE_SKY));
 	sky_shader.shader.version_free(md->shader_data->version);
@@ -1837,6 +1843,9 @@ bool SkyRD::_sh_get_source(Sky *p_sky, bool p_working, SHSource &r_source) const
 }
 
 bool SkyRD::_sh_dispatch(Sky *p_sky, RID p_dest, uint64_t p_generation, bool p_working) {
+#ifndef MODULE_GARDENCORE_ENABLED
+	return false;
+#else
 	ERR_FAIL_COND_V(p_dest.is_null(), false);
 
 	SHSource source;
@@ -1902,6 +1911,7 @@ bool SkyRD::_sh_dispatch(Sky *p_sky, RID p_dest, uint64_t p_generation, bool p_w
 
 	p_sky->stats_sh_dispatches++;
 	return true;
+#endif
 }
 
 void SkyRD::_sh_after_cycle(Sky *p_sky) {
@@ -2192,7 +2202,9 @@ void SkyRD::sky_set_material(RID p_sky, RID p_material) {
 
 	if (sky->set_material(p_material)) {
 		invalidate_sky(sky, MATERIAL);
+#ifdef MODULE_GARDENCORE_ENABLED
 		GIEpochs::get_singleton()->bump(GIEpochs::SOURCE_SKY);
+#endif
 	}
 }
 

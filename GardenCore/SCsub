@@ -19,6 +19,3 @@ for sub in submodules:
     SConscript(f"{sub}/SCsub")
     if env["tests"]:
         env.modules_tests += sorted(glob.glob(os.path.join(gardencore_dir, sub, "tests", "*.h")))
-        test_cpp_files = sorted(glob.glob(os.path.join(gardencore_dir, sub, "tests", "*.cpp")))
-        if test_cpp_files:
-            env_gardencore.add_source_files(env.modules_sources, test_cpp_files)

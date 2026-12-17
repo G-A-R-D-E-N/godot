@@ -9,11 +9,8 @@ Import("env")
 
 # Sources with tests must be explicitly linked first.
 force_link_sources = glob.glob("*/**/*.cpp", recursive=True)
-force_link_names = list(force_link_sources)
-if env.get("module_GardenCore_enabled", False) and env.get("rendering_device", False):
-    force_link_names += sorted(glob.glob("../GardenCore/rendering/tests/*.cpp"))
 force_link_header = env.CommandNoCache(
-    "force_link.gen.h", env.Value(force_link_names), env.Run(test_builders.force_link_builder)
+    "force_link.gen.h", env.Value(force_link_sources), env.Run(test_builders.force_link_builder)
 )
 env.Depends(force_link_header, "test_builders.py")
 

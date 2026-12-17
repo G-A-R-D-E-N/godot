@@ -30,8 +30,6 @@
 
 #pragma once
 
-#include "GardenCore/rendering/gi_stack/shaders/sky_sh.glsl.gen.h"
-
 #include "core/templates/rid_owner.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
@@ -41,6 +39,12 @@
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/shader_compiler.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/shaders/sky_sh.glsl.gen.h"
+#endif
 
 // Forward declare RendererSceneRenderRD so we can pass it into some of our methods, these classes are pretty tightly bound
 class RendererSceneRenderRD;
@@ -387,6 +391,7 @@ public:
 		uint32_t generation_high;
 	};
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	struct SkySH {
 		SkyShShaderRD shader;
 		RID shader_version;
@@ -394,6 +399,7 @@ public:
 		PipelineDeferredRD reduce_pipeline;
 		RID partial_buffer;
 	} sky_sh;
+#endif
 
 	static inline const uint32_t SH_BUFFER_SIZE = 160;
 	static inline const uint32_t SH_SOURCE_MAX_SIZE = 320;
