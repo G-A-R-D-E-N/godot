@@ -288,6 +288,8 @@ public:
 			FLAG_RAY_SCENE_EXCLUDE = (1 << 26),
 			FLAG_NO_RASTER_SHADOW = (1 << 27),
 			FLAG_DYNAMIC_SHADOW_CASTER = (1 << 28),
+			FLAG_STATIC_SHADOW_VIS_HIDDEN = (1 << 29),
+			FLAG_STATIC_SHADOW_DEP_SEEN = (1 << 30),
 		};
 
 		static constexpr bool draws_in_camera(uint32_t p_flags) {
@@ -362,7 +364,7 @@ public:
 		DynamicBVH indexers[INDEXER_MAX];
 
 		RID self;
-		uint64_t static_shadow_version = 1;
+		StaticShadowInvalidationLog static_shadow_invalidation;
 
 		List<Instance *> directional_lights;
 		RID environment;
