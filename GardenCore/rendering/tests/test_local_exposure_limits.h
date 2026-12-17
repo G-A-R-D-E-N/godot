@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_local_exposure_limits.cpp                                        */
+/*  test_local_exposure_limits.h                                          */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,11 +28,11 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#pragma once
+
+#include "GardenCore/rendering/post_fx/local_exposure_limits.h"
+
 #include "tests/test_macros.h"
-
-TEST_FORCE_LINK(test_local_exposure_limits)
-
-#include "servers/rendering/storage/local_exposure_limits.h"
 
 namespace TestLocalExposureLimits {
 

@@ -626,12 +626,14 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 #endif
 		}
 	}
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (can_use_effects && !spatial_upscaler && cas && GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/cas/enabled") && !texture_storage->render_target_is_using_hdr(rb->get_render_target())) {
 		Size2i cas_source_size = use_upscaled_texture ? target_size : rb->get_internal_size();
 		if (RendererRD::CAS::supports_sizes(cas_source_size, target_size) && (cas_source_size == target_size || scale_mode != RSE::VIEWPORT_SCALING_3D_MODE_NEAREST)) {
 			spatial_upscaler = cas;
 		}
 	}
+#endif
 
 	bool use_fxaa = rb->get_screen_space_aa() == RSE::VIEWPORT_SCREEN_SPACE_AA_FXAA;
 	bool use_smaa = smaa && rb->get_screen_space_aa() == RSE::VIEWPORT_SCREEN_SPACE_AA_SMAA;
@@ -884,6 +886,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		}
 	}
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	Ref<RendererRD::LocalExposure::Buffers> local_exposure_buffers;
 	RID local_exposure_grid;
 	RendererEnvironmentStorage::LocalExposure local_exposure_settings;
@@ -909,6 +912,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			RD::get_singleton()->draw_command_end_label();
 		}
 	}
+#endif
 
 	{
 		RENDER_TIMESTAMP("Tonemap");
@@ -1019,6 +1023,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		if (can_use_effects) {
 			_setup_night_vision(tonemap, p_render_data);
 		}
+#ifdef MODULE_GARDENCORE_ENABLED
 		if (local_exposure_buffers.is_valid() && local_exposure_grid.is_valid()) {
 			tonemap.use_local_exposure = true;
 			tonemap.local_exposure = local_exposure_settings;
@@ -1030,6 +1035,7 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			tonemap.local_exposure_wide_blend = CLAMP(GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/wide_blend"), 0.0f, 1.0f);
 			tonemap.local_exposure_edge_range = CLAMP(GLOBAL_GET_CACHED(float, "rendering/environment/local_exposure/edge_range"), 0.1f, 6.0f);
 		}
+#endif
 
 		RID dest_fb;
 		RD::DataFormat dest_fb_format;
@@ -2251,9 +2257,11 @@ void RendererSceneRenderRD::init() {
 	copy_effects = memnew(RendererRD::CopyEffects(raster_effects));
 	debug_effects = memnew(RendererRD::DebugEffects);
 	luminance = memnew(RendererRD::Luminance(!can_use_storage));
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (can_use_storage) {
 		local_exposure = memnew(RendererRD::LocalExposure);
 	}
+#endif
 	smaa = memnew(RendererRD::SMAA);
 	tone_mapper = memnew(RendererRD::ToneMapper(!can_use_storage));
 	if (can_use_vrs) {
@@ -2261,7 +2269,9 @@ void RendererSceneRenderRD::init() {
 	}
 	if (can_use_storage) {
 		fsr = memnew(RendererRD::FSR);
+#ifdef MODULE_GARDENCORE_ENABLED
 		cas = memnew(RendererRD::CAS);
+#endif
 	}
 #ifdef METAL_ENABLED
 	mfx_spatial = memnew(RendererRD::MFXSpatialEffect);
@@ -2276,14 +2286,18 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 	memdelete(copy_effects);
 	memdelete(debug_effects);
 	memdelete(luminance);
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (local_exposure) {
 		memdelete(local_exposure);
 	}
+#endif
 	memdelete(smaa);
 	memdelete(tone_mapper);
 	memdelete(vrs);
 	memdelete(fsr);
+#ifdef MODULE_GARDENCORE_ENABLED
 	memdelete(cas);
+#endif
 #ifdef METAL_ENABLED
 	memdelete(mfx_spatial);
 #endif

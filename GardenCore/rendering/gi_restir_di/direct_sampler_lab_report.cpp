@@ -28,12 +28,11 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "GardenCore/rendering/gi_restir_di/di_sampler_reference.h"
 #include "direct_sampler_lab.h"
 
 #include "core/io/file_access.h"
 #include "core/variant/array.h"
-
-#include "GardenCore/gi_restir_di/di_sampler_reference.h"
 
 namespace {
 

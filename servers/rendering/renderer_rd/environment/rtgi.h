@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "GardenCore/rendering/garden_render_hooks.h"
+
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
 #include "core/templates/paged_array.h"
@@ -37,7 +39,6 @@
 #include "core/variant/dictionary.h"
 #include "servers/rendering/renderer_rd/environment/ddgi.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
-#include "servers/rendering/renderer_rd/environment/gi_module_hooks.h"
 #include "servers/rendering/renderer_rd/environment/rtgi_restarts.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/rtgi.glsl.gen.h"

@@ -36,9 +36,9 @@
 
 #ifdef RD_ENABLED
 #include "fx/register_types.h"
-#include "gi_restir/register_types.h"
-#include "gi_restir_di/register_types.h"
 #include "media/register_types.h"
+#include "rendering/gi_restir/register_types.h"
+#include "rendering/gi_restir_di/register_types.h"
 #endif
 
 void initialize_GardenCore_module(ModuleInitializationLevel p_level) {

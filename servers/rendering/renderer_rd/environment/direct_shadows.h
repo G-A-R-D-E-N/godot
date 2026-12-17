@@ -30,11 +30,12 @@
 
 #pragma once
 
+#include "GardenCore/rendering/garden_render_hooks.h"
+
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/environment/direct_lights.h"
-#include "servers/rendering/renderer_rd/environment/direct_resampler_hooks.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/direct_shadows.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/direct_shadows_filter.glsl.gen.h"

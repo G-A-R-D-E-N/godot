@@ -1,0 +1,42 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+import os
+
+Import("env")
+Import("env_modules")
+
+env_post_fx = env_modules.Clone()
+
+if "RD_GLSL" in env["BUILDERS"]:
+    env_post_fx.Depends(
+        "shaders/cas.glsl.gen.h",
+        [
+            "#thirdparty/amd-fsr/ffx_a.h",
+            "#thirdparty/amd-cas/ffx_cas.h",
+            "#glsl_builders.py",
+        ],
+    )
+    env_post_fx.RD_GLSL("shaders/cas.glsl")
+
+    env_post_fx.Depends("shaders/local_exposure.glsl.gen.h", ["#glsl_builders.py"])
+    env_post_fx.RD_GLSL("shaders/local_exposure.glsl")
+
+post_fx_sources = []
+env_post_fx.add_source_files(post_fx_sources, "*.cpp")
+lib_post_fx = env_post_fx.add_library("garden_post_fx", post_fx_sources)
+
+# Place right after libservers so libservers -> post_fx resolves cleanly on single-pass linkers (GNU ld),
+# while post_fx -> libcore still resolves downstream.
+libs = list(env["LIBS"])
+inserted = False
+for i, item in enumerate(libs):
+    node = item[0] if isinstance(item, (list, tuple)) and item else item
+    base = os.path.basename(str(node))
+    if base.startswith(("libservers.", "servers.")):
+        libs.insert(i + 1, lib_post_fx)
+        inserted = True
+        break
+if not inserted:
+    libs.insert(0, lib_post_fx)
+env["LIBS"] = libs

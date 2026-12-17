@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  gi_module_hooks.h                                                     */
+/*  garden_render_hooks.h                                                 */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -32,17 +32,19 @@
 
 #include "core/math/projection.h"
 #include "core/math/transform_3d.h"
+#include "core/math/vector2.h"
 #include "core/math/vector2i.h"
 #include "core/templates/rid.h"
 #include "core/variant/dictionary.h"
 #include "servers/rendering/renderer_rd/environment/ddgi_light_tracker.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
-
-class RenderSceneBuffersRD;
+#include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
 namespace RendererRD {
 
 class RayScene;
+
+// ---- GI / ReSTIR GI module hooks ----
 
 struct RtgiShadeInputs {
 	RID ddgi_ubo;
@@ -133,13 +135,185 @@ class GIModuleHooks {
 	GIModuleHooks() {}
 
 public:
-	static GIModuleHooks *get_singleton();
+	static GIModuleHooks *get_singleton() {
+		static GIModuleHooks instance;
+		return &instance;
+	}
 
-	void register_rtgi_backend(RtgiResampleBackend *p_backend);
-	void unregister_all();
-	void release_all();
+	void register_rtgi_backend(RtgiResampleBackend *p_backend) {
+		rtgi_backend = p_backend;
+	}
+
+	void unregister_all() {
+		rtgi_backend = nullptr;
+	}
+
+	void release_all() {
+		if (rtgi_backend) {
+			rtgi_backend->release(nullptr);
+		}
+	}
 
 	RtgiResampleBackend *get_rtgi_backend() const { return rtgi_backend; }
+};
+
+// ---- Direct illumination resampler hooks ----
+
+struct DirectFrameView {
+	Ref<RenderSceneBuffersRD> render_buffers;
+	RID depth;
+	RID normal_roughness;
+	RID cluster_buffer;
+	RID omni_buffer;
+	RID spot_buffer;
+	Projection projection;
+	Transform3D camera;
+	Vector2 jitter;
+	Vector3 region_half;
+	uint32_t cluster_size = 32;
+	uint32_t cluster_max_elements = 512;
+	float z_far = 1.0f;
+	uint64_t frame = 0;
+};
+
+struct DirectDebugRest {
+	Vector3 eye;
+	uint32_t still = 0;
+	uint32_t printed = 0;
+
+	bool due(const Transform3D &p_camera, uint32_t p_frames) {
+		if (p_camera.origin.distance_squared_to(eye) > 0.0625f) {
+			eye = p_camera.origin;
+			still = 0;
+			return false;
+		}
+		still++;
+		return still == p_frames && printed++ < 8;
+	}
+
+	bool armed(uint32_t p_frames) const {
+		return still == p_frames && printed < 8;
+	}
+
+	bool counting(uint32_t p_arm, uint32_t p_print) const {
+		return printed < 8 && still + 1 >= p_arm && still + 1 < p_print;
+	}
+};
+
+class DirectResampler {
+	static inline DirectResampler *singleton = nullptr;
+
+public:
+	struct Input : DirectFrameView {
+		RID lamp_buffer;
+		RID history_slots;
+		RID history_factors;
+		RID history_guide;
+		Transform3D history_camera;
+		Projection history_projection;
+		Vector2 history_jitter;
+	};
+
+	struct Output {
+		RID entries;
+		RID record;
+		RID emitter_samples;
+		uint32_t head_entries = 0;
+		uint32_t tail_samples = 0;
+		uint32_t tail_visibility = 0;
+	};
+
+	virtual bool is_enabled() const = 0;
+	virtual bool run(const Input &p_input, Output &r_output) = 0;
+	virtual void release(const Ref<RenderSceneBuffersRD> &p_render_buffers) = 0;
+	virtual void free_device_resources() = 0;
+	virtual ~DirectResampler() {}
+
+	static void set_singleton(DirectResampler *p_singleton) { singleton = p_singleton; }
+	static DirectResampler *get_singleton() { return singleton; }
+};
+
+// ---- Volumetric media renderer hooks ----
+
+static constexpr float MEDIA_MAX_KELVIN = 6000.0f;
+
+struct MediaFrameView {
+	Ref<RenderSceneBuffersRD> render_buffers;
+	RID color;
+	RID reactive;
+	uint32_t reactive_state = 0;
+	RID depth;
+	RID cluster_buffer;
+	RID omni_buffer;
+	RID spot_buffer;
+	RID area_buffer;
+	RID shadow_atlas;
+	RID volumetric_fog;
+	RID aerial_perspective;
+	RID water_fog_mask;
+	RID directional_light_buffer;
+	RID directional_shadow_atlas;
+	RID lamp_buffer;
+	RID lamp_exclude_buffer;
+	Projection projection;
+	Transform3D camera;
+	Size2i size;
+	uint32_t cluster_size = 32;
+	uint32_t cluster_max_elements = 512;
+	float z_near = 0.05f;
+	float z_far = 1.0f;
+	float volumetric_fog_inv_length = 1.0f;
+	float volumetric_fog_detail_spread = 1.0f;
+	float aerial_perspective_inv_distance = 0.0f;
+	float aerial_perspective_exposure = 1.0f;
+	float emissive_exposure_normalization = 1.0f;
+	float display_exposure = 1.0f;
+	RID display_exposure_texture;
+	Vector3 ambient_light;
+	RID sky_radiance;
+	Basis world_to_sky;
+	Vector2 sky_border = Vector2(0.0f, 1.0f);
+	float ambient_sky_mix = 0.0f;
+	float ambient_sky_energy = 0.0f;
+	Vector3 fog_light_color;
+	float fog_density = 0.0f;
+	float fog_height = 0.0f;
+	float fog_height_density = 0.0f;
+	float fog_depth_curve = 1.0f;
+	float fog_depth_begin = 0.0f;
+	float fog_depth_end = 1.0f;
+	uint32_t directional_light_count = 0;
+	uint32_t omni_count = 0;
+	uint32_t spot_count = 0;
+	bool use_fog = false;
+	bool use_depth_fog = false;
+	bool volumetric_fog_enabled = false;
+	bool aerial_perspective_enabled = false;
+	uint64_t frame = 0;
+};
+
+struct MediaSplatTarget {
+	RID accum_buffer;
+	uint32_t accum_offset = 0xFFFFFFFFu;
+	uint32_t heat_offset = 0xFFFFFFFFu;
+	Vector3i lattice;
+	Transform3D world_to_lattice;
+	float splat_scale = 4096.0f;
+};
+
+class MediaRenderer {
+	static inline MediaRenderer *singleton = nullptr;
+
+public:
+	virtual bool has_work() const = 0;
+	virtual void render(const MediaFrameView &p_view) = 0;
+	virtual bool begin_splats() = 0;
+	virtual bool get_splat_target(RID p_instance, MediaSplatTarget &r_target) const = 0;
+	virtual void free_device_resources() = 0;
+	virtual ~MediaRenderer() {}
+
+	static void set_singleton(MediaRenderer *p_singleton) { singleton = p_singleton; }
+	static MediaRenderer *get_singleton() { return singleton; }
 };
 
 } // namespace RendererRD

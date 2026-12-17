@@ -30,12 +30,12 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_restir_di/direct_resampler.h"
+
 #include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "core/string/ustring.h"
 #include "tests/test_macros.h"
-
-#include "GardenCore/gi_restir_di/direct_resampler.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -180,7 +180,7 @@ static int std140_block_size(const String &p_body) {
 }
 
 static String find_shader_source() {
-	const String relative = "GardenCore/gi_restir_di/shaders/di_resample.glsl";
+	const String relative = "GardenCore/rendering/gi_restir_di/shaders/di_resample.glsl";
 	if (FileAccess::exists(relative)) {
 		return FileAccess::get_file_as_string(relative);
 	}

@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "GardenCore/rendering/garden_render_hooks.h"
+
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/directional_shadow_static_cache.h"
 #include "servers/rendering/multi_uma_buffer.h"
@@ -39,9 +41,7 @@
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
-#include "servers/rendering/renderer_rd/environment/direct_resampler_hooks.h"
 #include "servers/rendering/renderer_rd/environment/direct_shadows.h"
-#include "servers/rendering/renderer_rd/environment/media_renderer_hooks.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
