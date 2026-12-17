@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/directional_shadow_static_cache.h"
+
 #include "core/math/dynamic_bvh.h"
 #include "core/math/transform_interpolator.h"
 #include "core/templates/bin_sorted_array.h"
@@ -39,7 +41,6 @@
 #include "core/templates/pass_func.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
-#include "servers/rendering/directional_shadow_static_cache.h"
 #include "servers/rendering/instance_uniforms.h"
 #include "servers/rendering/renderer_scene_occlusion_cull.h"
 #include "servers/rendering/renderer_scene_render.h"

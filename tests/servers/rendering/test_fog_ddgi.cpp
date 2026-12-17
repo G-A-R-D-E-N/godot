@@ -34,9 +34,10 @@ TEST_FORCE_LINK(test_fog_ddgi)
 
 #ifdef RD_ENABLED
 
+#include "GardenCore/rendering/gi_stack/fog_ddgi.h"
+
 #include "core/math/random_pcg.h"
 #include "core/templates/local_vector.h"
-#include "servers/rendering/renderer_rd/environment/fog_ddgi.h"
 
 namespace TestFogDDGI {
 

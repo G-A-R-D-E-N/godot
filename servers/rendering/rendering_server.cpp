@@ -31,12 +31,13 @@
 #include "rendering_server.h"
 #include "rendering_server.compat.inc"
 
+#include "GardenCore/rendering/gi_stack/fog_ddgi.h"
+
 #include "core/config/project_settings.h"
 #include "core/math/geometry_3d.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
 #include "core/variant/typed_array.h"
-#include "servers/rendering/renderer_rd/environment/fog_ddgi.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_types.h"
 #include "servers/rendering/shader_language.h"

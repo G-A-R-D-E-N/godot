@@ -13,7 +13,7 @@
 #define PARTIAL_STRIDE 32
 #define SUBDIV 2
 
-#include "../oct_inc.glsl"
+#include "../../../../servers/rendering/renderer_rd/shaders/oct_inc.glsl"
 
 layout(local_size_x = GROUP_SIZE, local_size_y = 1, local_size_z = 1) in;
 

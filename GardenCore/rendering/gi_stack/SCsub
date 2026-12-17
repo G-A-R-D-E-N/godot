@@ -36,6 +36,7 @@ env_gi_stack.add_source_files(
         "direct_shadows_render.cpp",
         "garden_render_bridge.cpp",
         "gi_compositor.cpp",
+        "gi_epochs.cpp",
         "ray_accel.cpp",
         "ray_omm.cpp",
         "ray_scene.cpp",

@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/gi_epochs.h"
+
 #include "core/math/basis.h"
 #include "core/math/color.h"
 #include "core/math/projection.h"
@@ -39,7 +41,6 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "core/variant/dictionary.h"
-#include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/rendering_server_enums.h"
 #include "servers/rendering/rendering_server_types.h"

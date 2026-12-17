@@ -30,11 +30,12 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/shaders/sky_sh.glsl.gen.h"
+
 #include "core/templates/rid_owner.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/sky.glsl.gen.h"
-#include "servers/rendering/renderer_rd/shaders/environment/sky_sh.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_device.h"

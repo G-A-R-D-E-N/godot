@@ -32,7 +32,7 @@
 
 TEST_FORCE_LINK(test_directional_shadow_static_cache)
 
-#include "servers/rendering/directional_shadow_static_cache.h"
+#include "GardenCore/rendering/gi_stack/directional_shadow_static_cache.h"
 
 namespace TestDirectionalShadowStaticCache {
 

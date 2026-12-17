@@ -31,9 +31,9 @@
 #pragma once
 
 #include "GardenCore/rendering/garden_render_hooks.h"
+#include "GardenCore/rendering/gi_stack/directional_shadow_static_cache.h"
 
 #include "core/templates/paged_allocator.h"
-#include "servers/rendering/directional_shadow_static_cache.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_alpha_sort.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"

@@ -30,10 +30,11 @@
 
 #include "fog.h"
 
+#include "GardenCore/rendering/gi_stack/fog_ddgi.h"
+#include "GardenCore/rendering/gi_stack/fog_precision.h"
+
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
-#include "servers/rendering/renderer_rd/environment/fog_ddgi.h"
-#include "servers/rendering/renderer_rd/environment/fog_precision.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
