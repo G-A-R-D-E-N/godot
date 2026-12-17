@@ -134,8 +134,16 @@ TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalid
 
 	DirectionalCascadeCache c0 = make_cascade(10.0, -10.0, 10.0, scenario.static_shadow_invalidation.version);
 
-	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, true, true));
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, true, false));
+	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0);
 	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	CHECK(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, true));
+	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0);
+	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, false));
+	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) == 0);
 
 	inst.visibility_range_begin = 50.0f;
 
@@ -155,6 +163,23 @@ TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalid
 	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) == 0);
 	scenario.static_shadow_invalidation.seal_frame();
 	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	inst.visibility_range_begin = 0.0f;
+	inst.visibility_range_end = 0.0f;
+	c0.scenario_static_version = scenario.static_shadow_invalidation.version;
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, true, true));
+	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+}
+
+TEST_CASE("[ShadowCache] Disjoint far AABBs in same frame do not invalidate near cascade") {
+	StaticShadowInvalidationLog log;
+	DirectionalCascadeCache c0 = make_cascade(10.0, -10.0, 10.0, log.version);
+
+	log.invalidate_aabb(AABB(Vector3(-120.0, 0.0, -40.0), Vector3(4.0, 4.0, 4.0)));
+	log.invalidate_aabb(AABB(Vector3(120.0, 0.0, 40.0), Vector3(4.0, 4.0, 4.0)));
+	log.seal_frame();
+
+	CHECK_FALSE(log.affects_cascade(c0.scenario_static_version, c0));
 }
 
 } // namespace TestDirectionalShadowStaticCache

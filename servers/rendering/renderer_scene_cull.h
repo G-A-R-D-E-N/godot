@@ -289,6 +289,7 @@ public:
 			FLAG_NO_RASTER_SHADOW = (1 << 27),
 			FLAG_DYNAMIC_SHADOW_CASTER = (1 << 28),
 			FLAG_STATIC_SHADOW_VIS_HIDDEN = (1 << 29),
+			FLAG_STATIC_SHADOW_DEP_SEEN = (1 << 30),
 		};
 
 		static constexpr bool draws_in_camera(uint32_t p_flags) {

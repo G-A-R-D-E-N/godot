@@ -236,7 +236,7 @@ inline bool all_directional_shadows_cached(const RenderDataT *p_render_data) {
 }
 
 struct StaticShadowInvalidationLog {
-	static constexpr uint32_t RING_SIZE = 16;
+	static constexpr uint32_t RING_SIZE = 64;
 
 	struct Entry {
 		uint64_t version = 0;
@@ -268,7 +268,7 @@ struct StaticShadowInvalidationLog {
 		}
 		if (pending_version == version && version > 1) {
 			Entry &cur = ring[version & (RING_SIZE - 1)];
-			if (!cur.full) {
+			if (!cur.full && cur.aabb.intersects_inclusive(p_aabb)) {
 				cur.aabb.merge_with(p_aabb);
 				return;
 			}
@@ -392,8 +392,15 @@ inline void invalidate_static_shadow_on_bvh_insert(const InstanceT *p_instance) 
 
 template <typename InstanceT, typename InstanceDataT>
 inline void handle_static_shadow_dependency_update(InstanceT *p_instance, bool p_is_animated) {
-	if (p_instance->array_index >= 0) {
+	if (!p_instance->scenario || p_instance->array_index < 0 || !((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+		return;
+	}
+	uint32_t &flags = p_instance->scenario->instance_data[p_instance->array_index].flags;
+	if (p_is_animated || (flags & InstanceDataT::FLAG_STATIC_SHADOW_DEP_SEEN)) {
 		mark_dynamic_shadow_caster_on_transform<InstanceT, InstanceDataT>(p_instance);
+	} else {
+		flags |= InstanceDataT::FLAG_STATIC_SHADOW_DEP_SEEN;
+		bump_static_shadow_on_visibility<InstanceT, InstanceDataT>(p_instance);
 	}
 }
 
@@ -433,7 +440,7 @@ inline void query_static_shadow_cache_state(const CullT *p_cull, bool &r_active,
 template <typename InstanceDataT, typename GeomDataT, typename ScenarioT>
 inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, ScenarioT *p_scenario, bool p_now_hidden, bool p_any_hit) {
 	const auto *inst = r_idata.instance;
-	if (!inst || (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f)) {
+	if (!inst || (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f && inst->visibility_range_end <= 0.0f)) {
 		return false;
 	}
 	const bool was_hidden = (r_idata.flags & InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0;
@@ -444,13 +451,17 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 	if (is_dynamic_directional_shadow_caster<InstanceDataT, GeomDataT>(r_idata, shadow_base_type)) {
 		return false;
 	}
+	const bool range_end_only = (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f);
+	if (range_end_only && p_any_hit) {
+		return !p_now_hidden;
+	}
 	if (p_now_hidden) {
 		r_idata.flags |= InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN;
 	} else {
 		r_idata.flags &= ~InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN;
 	}
 	if (p_any_hit && p_scenario) {
-		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(r_idata.instance->transformed_aabb);
+		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb);
 	}
 	return p_any_hit && !p_now_hidden;
 }
