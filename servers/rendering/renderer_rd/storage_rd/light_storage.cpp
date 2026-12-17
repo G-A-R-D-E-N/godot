@@ -92,6 +92,13 @@ void LightStorage::write_direct_dump_lamps(LocalVector<float> &r_values, uint32_
 		row[19] += 1.0f;
 	}
 }
+
+void RendererRD::garden_light_storage_write_direct_dump_lamps(LocalVector<float> &r_values, uint32_t p_slots) {
+	LightStorage *light_storage = LightStorage::get_singleton();
+	if (light_storage) {
+		light_storage->write_direct_dump_lamps(r_values, p_slots);
+	}
+}
 #endif
 
 float LightStorage::light_render_energy(float p_energy, float p_intensity, RSE::LightType p_type, bool p_physical_units) {

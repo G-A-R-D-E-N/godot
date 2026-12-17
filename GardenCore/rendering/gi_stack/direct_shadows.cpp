@@ -34,7 +34,6 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/json.h"
-#include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -495,7 +494,7 @@ bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p
 	p_table.write_slots(lamp_data, exclude_data, &shells);
 	if (!lamps_dump_request.is_empty() && lamps_dump_request != served_request) {
 		p_table.write_lamps(lamp_dump);
-		LightStorage::get_singleton()->write_direct_dump_lamps(dump_lamp_data, lamp_dump.size() / DirectLightTable::LAMP_VALUES);
+		garden_light_storage_write_direct_dump_lamps(dump_lamp_data, lamp_dump.size() / DirectLightTable::LAMP_VALUES);
 		dump_hard_resets = p_table.get_hard_resets();
 		dump_dynamic_lamp_frames = p_table.get_dynamic_lamp_frames();
 	}

@@ -36,6 +36,7 @@
 #include "core/math/transform_3d.h"
 #include "core/math/vector2.h"
 #include "core/math/vector2i.h"
+#include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "core/variant/dictionary.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
@@ -354,6 +355,7 @@ void garden_ray_scene_mesh_surface_added(RID p_mesh, uint32_t p_surface_index, c
 void garden_ray_scene_mesh_cleared(RID p_mesh);
 bool garden_ray_scene_is_needed();
 bool garden_ray_scene_shell_material_range(RID p_instance, uint32_t &r_offset, uint32_t &r_count);
+void garden_light_storage_write_direct_dump_lamps(LocalVector<float> &r_values, uint32_t p_slots);
 #else
 inline RID garden_create_default_direct_resampled_texture() {
 	RenderingDevice::TextureFormat record_format;
