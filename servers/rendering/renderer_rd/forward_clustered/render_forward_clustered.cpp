@@ -3001,7 +3001,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	RendererRD::MediaRenderer *media_renderer = RendererRD::MediaRenderer::get_singleton();
-	if (media_renderer && rb_data.is_valid() && !is_reflection_probe && !use_msaa && p_render_data->scene_data->view_count == 1 && p_render_data->cluster_buffer.is_valid() && media_renderer->has_work()) {
+	if (media_renderer && rb_data.is_valid() && !is_reflection_probe && get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED && !use_msaa && p_render_data->scene_data->view_count == 1 && p_render_data->cluster_buffer.is_valid() && media_renderer->has_work()) {
 		RENDER_TIMESTAMP("Participating Media");
 		RD::get_singleton()->draw_command_begin_label("Participating Media");
 		RendererRD::MediaFrameView media_view;
