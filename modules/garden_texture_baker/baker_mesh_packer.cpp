@@ -255,6 +255,22 @@ void compute_bone_aabbs(const MeshSurfaceSpec &p_surf, int p_vcount, uint32_t p_
 	}
 }
 
+bool validate_skin_inputs(const MeshSurfaceSpec &p_surf, int p_vcount, uint32_t p_bone_count, String &r_error) {
+	const int expected = p_vcount * static_cast<int>(p_bone_count);
+	if (p_surf.bones.size() != expected || p_surf.weights.size() != expected) {
+		r_error = "skin bones/weights array length mismatch";
+		return false;
+	}
+	const int32_t *all_bones = p_surf.bones.ptr();
+	for (int i = 0; i < p_surf.bones.size(); i++) {
+		if (all_bones[i] < 0 || all_bones[i] > MAX_SKIN_BONE_INDEX) {
+			r_error = vformat("skin bone index %d out of range [0, %d]", all_bones[i], MAX_SKIN_BONE_INDEX);
+			return false;
+		}
+	}
+	return true;
+}
+
 bool pack_skin_buffer(const MeshSurfaceSpec &p_surf, int p_vcount, uint64_t p_format, PackedByteArray &r_skin_data, std::vector<AABB> &r_bone_aabbs, String &r_error) {
 	const bool has_bones = (p_format & RSE::ARRAY_FORMAT_BONES) != 0;
 	const bool has_weights = (p_format & RSE::ARRAY_FORMAT_WEIGHTS) != 0;
@@ -266,20 +282,11 @@ bool pack_skin_buffer(const MeshSurfaceSpec &p_surf, int p_vcount, uint64_t p_fo
 		return false;
 	}
 	const uint32_t bone_count = (p_format & RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS) ? 8U : 4U;
-	const uint32_t b_size = has_bones ? (2U * bone_count) : 0U;
-	const uint32_t w_size = has_weights ? (2U * bone_count) : 0U;
+	const uint32_t b_size = 2U * bone_count;
+	const uint32_t w_size = 2U * bone_count;
 	const uint32_t stride = b_size + w_size;
-	if ((has_bones && p_surf.bones.size() != p_vcount * static_cast<int>(bone_count)) ||
-			(has_weights && p_surf.weights.size() != p_vcount * static_cast<int>(bone_count))) {
-		r_error = "skin bones/weights array length mismatch";
+	if (!validate_skin_inputs(p_surf, p_vcount, bone_count, r_error)) {
 		return false;
-	}
-	const int32_t *all_bones = p_surf.bones.ptr();
-	for (int i = 0; i < p_surf.bones.size(); i++) {
-		if (all_bones[i] < 0 || all_bones[i] > MAX_SKIN_BONE_INDEX) {
-			r_error = vformat("skin bone index %d out of range [0, %d]", all_bones[i], MAX_SKIN_BONE_INDEX);
-			return false;
-		}
 	}
 	if (r_skin_data.resize(static_cast<int64_t>(stride) * static_cast<int64_t>(p_vcount)) != OK) {
 		r_error = "out of memory allocating skin buffer";
@@ -289,23 +296,20 @@ bool pack_skin_buffer(const MeshSurfaceSpec &p_surf, int p_vcount, uint64_t p_fo
 	int32_t max_bone = 0;
 	uint16_t tmp[8];
 	for (int i = 0; i < p_vcount; i++) {
-		if (has_bones) {
-			const int32_t *bsrc = p_surf.bones.ptr() + static_cast<size_t>(i) * bone_count;
-			for (uint32_t j = 0; j < bone_count; j++) {
-				tmp[j] = static_cast<uint16_t>(bsrc[j]);
-				max_bone = std::max(max_bone, bsrc[j]);
-			}
-			std::memcpy(sw + static_cast<size_t>(i) * stride, tmp, b_size);
+		const int32_t *bsrc = p_surf.bones.ptr() + static_cast<size_t>(i) * bone_count;
+		for (uint32_t j = 0; j < bone_count; j++) {
+			tmp[j] = static_cast<uint16_t>(bsrc[j]);
+			max_bone = std::max(max_bone, bsrc[j]);
 		}
-		if (has_weights) {
-			const float *wsrc = p_surf.weights.ptr() + static_cast<size_t>(i) * bone_count;
-			for (uint32_t j = 0; j < bone_count; j++) {
-				tmp[j] = static_cast<uint16_t>(CLAMP(wsrc[j] * 65535.0, 0.0, 65535.0));
-			}
-			std::memcpy(sw + static_cast<size_t>(i) * stride + b_size, tmp, w_size);
+		std::memcpy(sw + static_cast<size_t>(i) * stride, tmp, b_size);
+
+		const float *wsrc = p_surf.weights.ptr() + static_cast<size_t>(i) * bone_count;
+		for (uint32_t j = 0; j < bone_count; j++) {
+			tmp[j] = static_cast<uint16_t>(CLAMP(wsrc[j] * 65535.0, 0.0, 65535.0));
 		}
+		std::memcpy(sw + static_cast<size_t>(i) * stride + b_size, tmp, w_size);
 	}
-	if (has_bones && has_weights && max_bone >= 0) {
+	if (max_bone >= 0) {
 		compute_bone_aabbs(p_surf, p_vcount, bone_count, max_bone, r_bone_aabbs);
 	}
 	return true;

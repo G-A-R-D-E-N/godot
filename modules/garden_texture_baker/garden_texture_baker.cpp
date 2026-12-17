@@ -49,9 +49,6 @@
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 #include "core/object/worker_thread_pool.h"
-#include "core/variant/dictionary.h"
-
-#include <algorithm>
 
 GardenTextureBaker *GardenTextureBaker::singleton = nullptr;
 
@@ -66,7 +63,7 @@ GardenTextureBaker::GardenTextureBaker() {
 	}
 	if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("garden/baker/vram_budget_mb")) {
 		const int configured = int(ProjectSettings::get_singleton()->get_setting("garden/baker/vram_budget_mb"));
-		vram_budget_mb = std::max(128, std::min(1920, configured));
+		vram_budget_mb = CLAMP(configured, 128, 1920);
 	}
 }
 
@@ -137,7 +134,7 @@ int GardenTextureBaker::get_vram_budget_mb() const {
 
 void GardenTextureBaker::set_vram_budget_mb(int p_budget_mb) {
 	MutexLock lock(state_mutex);
-	vram_budget_mb = std::max(128, std::min(1920, p_budget_mb));
+	vram_budget_mb = CLAMP(p_budget_mb, 128, 1920);
 	gpu_backend.set_vram_budget_mb(vram_budget_mb);
 	cpu_backend.set_vram_budget_mb(vram_budget_mb);
 }
