@@ -143,6 +143,22 @@ TEST_CASE("[GardenTextureBaker] Palette bake atlas rejects source entries that p
 	}
 }
 
+TEST_CASE("[GardenTextureBaker] Palette bake atlas rejects a mip footprint whose byte size overflows") {
+	PackedInt32Array source;
+	source.push_back(0);
+	Dictionary spec = one_texel_atlas_spec(source);
+	Array levels = spec["levels"];
+	Dictionary level = levels[0];
+	level["mip_width"] = 2147483647;
+	level["mip_height"] = 2147483647;
+	Array specs;
+	specs.push_back(spec);
+	Array out = GardenBaker::palette_bake_batch(specs);
+	REQUIRE(out.size() == 1);
+	PackedByteArray baked = out[0];
+	CHECK(baked.size() == 0);
+}
+
 TEST_CASE("[GardenTextureBaker] Palette bake rejects a spec with mismatched sizes") {
 	Dictionary spec;
 	spec["kind"] = "uv";

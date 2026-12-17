@@ -301,7 +301,7 @@ bool read_atlas_level(const Dictionary &p_lv, int64_t p_diffuse_size, AtlasLevel
 	l.rows = p_lv.get("rows", PackedFloat32Array());
 	l.alpha_rows = p_lv.get("alpha_rows", PackedFloat32Array());
 	const int64_t count = int64_t(l.w) * l.h;
-	if (l.offset < 0 || l.w <= 0 || l.h <= 0 || l.mip_w <= 0 || l.mip_h <= 0 || l.source.size() != count || l.rows.size() != count || (l.alpha_rows.size() != 0 && l.alpha_rows.size() != count) || int64_t(l.offset) + int64_t(l.mip_w) * l.mip_h * 4 > p_diffuse_size) {
+	if (l.offset < 0 || l.w <= 0 || l.h <= 0 || l.mip_w <= 0 || l.mip_h <= 0 || l.source.size() != count || l.rows.size() != count || (l.alpha_rows.size() != 0 && l.alpha_rows.size() != count) || l.mip_w > (p_diffuse_size - l.offset) / 4 / l.mip_h) {
 		return false;
 	}
 	return true;
