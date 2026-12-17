@@ -1251,7 +1251,7 @@ uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {
 #if !defined(LIGHT_CODE_USED) && !defined(LIGHT_RIM_USED) && !defined(LIGHT_TRANSMITTANCE_USED)
 #define DIRECT_TAIL_FOLD
 #endif
-#include "../environment/di_sampler_inc.glsl"
+#include "../../../../../GardenCore/rendering/gi_stack/shaders/di_sampler_inc.glsl"
 
 uint direct_record_meta = 0u;
 vec3 direct_record_vertex = vec3(0.0);

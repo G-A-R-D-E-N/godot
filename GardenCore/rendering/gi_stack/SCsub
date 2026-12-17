@@ -18,9 +18,6 @@ if "RD_GLSL" in env["BUILDERS"]:
         + [
             "#servers/rendering/renderer_rd/shaders/oct_inc.glsl",
             "#servers/rendering/renderer_rd/shaders/light_data_inc.glsl",
-            "#servers/rendering/renderer_rd/shaders/environment/sharc_cache_inc.glsl",
-            "#servers/rendering/renderer_rd/shaders/environment/surfel_inc.glsl",
-            "#servers/rendering/renderer_rd/shaders/environment/surfel_gather_inc.glsl",
             "#glsl_builders.py",
         ],
     )
@@ -34,6 +31,9 @@ env_gi_stack.add_source_files(
     [
         "ddgi.cpp",
         "ddgi_light_tracker.cpp",
+        "direct_lights.cpp",
+        "direct_shadows.cpp",
+        "direct_shadows_render.cpp",
         "garden_render_bridge.cpp",
         "gi_compositor.cpp",
         "ray_accel.cpp",
@@ -50,6 +50,8 @@ env_gi_stack.add_source_files(
         "ray_scene_pbr.cpp",
         "rtgi.cpp",
         "rtgi_restarts.cpp",
+        "sharc_cache.cpp",
+        "surfel_gi.cpp",
     ],
 )
 lib_gi_stack = env_gi_stack.add_library("garden_gi_stack", gi_stack_sources)

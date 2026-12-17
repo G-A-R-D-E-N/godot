@@ -9,7 +9,7 @@ layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
 #include "../../../../servers/rendering/renderer_rd/shaders/light_data_inc.glsl"
 
 #define DI_SAMPLER_HIT_ACCESSOR
-#include "../../../../servers/rendering/renderer_rd/shaders/environment/di_sampler_inc.glsl"
+#include "../../gi_stack/shaders/di_sampler_inc.glsl"
 
 #define KA8_LEG_RECORDS 0u
 #define KA8_LEG_TABLES 1u

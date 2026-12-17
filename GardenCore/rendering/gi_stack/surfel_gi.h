@@ -30,9 +30,10 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/shaders/surfel.glsl.gen.h"
+
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
-#include "servers/rendering/renderer_rd/shaders/environment/surfel.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
 
 #include "modules/modules_enabled.gen.h"

@@ -9,7 +9,7 @@ All self-contained Garden subsystems now live under top-level `GardenCore/` (con
 - `GardenCore/baker/` — GPU/CPU texture baking, native asset converters (BA2/DDS/Hex/OpenPBR/NIF/Audio/Anim/Scene/RSRC/Radicle ABI), scenery/HLOD/proxy/impostor/AO/skin-tint baking + shaders + tests
 - `GardenCore/fx/` — GPU particle/FX simulation server & instances
 - `GardenCore/media/` — Participating volumetric media renderer & server
-- `GardenCore/rendering/` — `gnmp2/`, `pt_denoiser/`, `post_fx/` (CAS + Local Exposure), `gi_stack/` (`ray_scene*`, `ray_accel*`, `ray_omm*`, `ddgi*`, `rtgi*`, `gi_compositor*`; `sharc_cache*`, `surfel_gi*`, and `direct_*` follow in PR 4c), `gi_restir/`, `gi_restir_di/`, `garden_render_hooks.h`, and `tests/`
+- `GardenCore/rendering/` — `gnmp2/`, `pt_denoiser/`, `post_fx/` (CAS + Local Exposure), `gi_stack/` (`ray_scene*`, `ray_accel*`, `ray_omm*`, `ddgi*`, `rtgi*`, `gi_compositor*`, `sharc_cache*`, `surfel_gi*`, `direct_*`), `gi_restir/`, `gi_restir_di/`, `garden_render_hooks.h`, and `tests/`
 - `GardenCore/doc_classes/` — XML class documentation for Garden-owned classes
 
 Everything remaining outside `GardenCore/` is either an **upstreamable bugfix/perf patch** or **thin engine API / shader / editor glue** that directly touches upstream Godot classes.

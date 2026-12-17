@@ -6,7 +6,7 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-#include "../light_data_inc.glsl"
+#include "../../../../servers/rendering/renderer_rd/shaders/light_data_inc.glsl"
 #include "direct_shadows_params_inc.glsl"
 
 #define MAX_ENTRIES 8
@@ -157,7 +157,7 @@ bool ray_scene_excluded(uint p_material) {
 }
 
 #define RAY_SCENE_SET 1
-#include "../../../../../GardenCore/rendering/gi_stack/shaders/ray_scene_inc.glsl"
+#include "ray_scene_inc.glsl"
 
 struct Entry {
 	uint slot;

@@ -51,6 +51,7 @@ LightStorage *LightStorage::get_singleton() {
 	return singleton;
 }
 
+#ifdef MODULE_GARDENCORE_ENABLED
 void LightStorage::write_direct_dump_lamps(LocalVector<float> &r_values, uint32_t p_slots) const {
 	const uint32_t values = DirectLightTable::DUMP_LAMP_VALUES;
 	r_values.resize(p_slots * values);
@@ -91,6 +92,7 @@ void LightStorage::write_direct_dump_lamps(LocalVector<float> &r_values, uint32_
 		row[19] += 1.0f;
 	}
 }
+#endif
 
 float LightStorage::light_render_energy(float p_energy, float p_intensity, RSE::LightType p_type, bool p_physical_units) {
 	float energy = p_energy;
@@ -270,7 +272,9 @@ void LightStorage::light_free(RID p_rid) {
 
 	// delete the texture
 	Light *light = light_owner.get_or_null(p_rid);
+#ifdef MODULE_GARDENCORE_ENABLED
 	_release_direct_shells(light->direct);
+#endif
 	light->dependency.deleted_notify(p_rid);
 	light_owner.free(p_rid);
 }
@@ -399,6 +403,7 @@ void LightStorage::light_set_shadow_caster_mask(RID p_light, uint32_t p_caster_m
 }
 
 void LightStorage::light_set_direct_shadow(RID p_light, bool p_owned, float p_movement, float p_size, float p_clearance, const TypedArray<RID> &p_shells, const PackedInt32Array &p_surfaces) {
+#ifdef MODULE_GARDENCORE_ENABLED
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
 	ERR_FAIL_COND(p_shells.size() != p_surfaces.size());
@@ -426,14 +431,18 @@ void LightStorage::light_set_direct_shadow(RID p_light, bool p_owned, float p_mo
 			direct_shells.insert(shell, 1);
 		}
 	}
+#endif
 }
 
 void LightStorage::light_set_direct_mean_energy(RID p_light, float p_energy) {
+#ifdef MODULE_GARDENCORE_ENABLED
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
 	light->direct.mean_energy = p_energy >= 0.0f ? p_energy : -1.0f;
+#endif
 }
 
+#ifdef MODULE_GARDENCORE_ENABLED
 void LightStorage::_release_direct_shells(const DirectLightTable::Setting &p_setting) {
 	for (uint32_t i = 0; i < p_setting.shell_count; i++) {
 		uint32_t *count = direct_shells.getptr(p_setting.shell_instance[i]);
@@ -446,6 +455,7 @@ void LightStorage::_release_direct_shells(const DirectLightTable::Setting &p_set
 		}
 	}
 }
+#endif
 
 uint32_t LightStorage::light_get_shadow_caster_mask(RID p_light) const {
 	Light *light = light_owner.get_or_null(p_light);

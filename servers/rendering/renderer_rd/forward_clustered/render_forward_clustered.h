@@ -41,7 +41,6 @@
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
-#include "servers/rendering/renderer_rd/environment/direct_shadows.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
@@ -50,6 +49,7 @@
 #include "modules/modules_enabled.gen.h"
 
 #ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/direct_shadows.h"
 #include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
 #include "GardenCore/rendering/pt_denoiser/pt_signals.h"
 #endif
@@ -838,7 +838,9 @@ private:
 	RendererRD::TAA *taa = nullptr;
 	RendererRD::FSR2Effect *fsr2_effect = nullptr;
 	RendererRD::SSEffects *ss_effects = nullptr;
+#ifdef MODULE_GARDENCORE_ENABLED
 	RendererRD::DirectShadows *direct_shadows = nullptr;
+#endif
 	RID direct_shadow_slots;
 	RID direct_shadow_factors;
 	RID direct_resampled;

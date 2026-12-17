@@ -32,13 +32,13 @@
 
 #include "GardenCore/rendering/gi_stack/ddgi.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
+#include "GardenCore/rendering/gi_stack/surfel_gi.h"
 #include "media_screen_rect.h"
 
 #include "core/config/project_settings.h"
 #include "core/math/math_funcs_binary.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_compositor.h"
-#include "servers/rendering/renderer_rd/environment/surfel_gi.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
