@@ -202,4 +202,10 @@ bool execute_gpu_wave(
 		GpuArena &r_arena,
 		const WaveExecParams &p_params);
 
+bool execute_gpu_fft_wave(
+		RenderingDevice *p_rd,
+		const BakerGpuPipelines &p_pipelines,
+		GpuArena &r_arena,
+		const WaveExecParams &p_params);
+
 } // namespace GardenBaker

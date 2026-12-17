@@ -10,6 +10,36 @@
 	<tutorials>
 	</tutorials>
 	<methods>
+		<method name="apply_rgb_luts">
+			<return type="PackedByteArray" />
+			<param index="0" name="pixels" type="PackedByteArray" />
+			<param index="1" name="luts" type="PackedByteArray" />
+			<description>
+				Maps the red, green and blue channels of RGBA8 [param pixels] through three 256 entry tables packed in [param luts]. Alpha is kept. Returns an empty array when the input is rejected.
+			</description>
+		</method>
+		<method name="bake_cubemap_atlas_layer">
+			<return type="PackedByteArray" />
+			<param index="0" name="rgba" type="PackedByteArray" />
+			<param index="1" name="layer" type="PackedFloat64Array" />
+			<param index="2" name="spec" type="Dictionary" />
+			<description>
+				Adds a cubemap layer to an RGBA8 atlas mip chain, sampling each texel through its source UV. [param spec] holds [code]layer_width[/code], [code]layer_height[/code], [code]diffuse_width[/code], [code]atlas_width[/code], [code]atlas_height[/code], [code]source_levels[/code], [code]source_uvs[/code] and [code]clamp[/code]. Returns an empty array when the input is rejected.
+			</description>
+		</method>
+		<method name="bake_cubemap_layer">
+			<return type="PackedByteArray" />
+			<param index="0" name="rgba" type="PackedByteArray" />
+			<param index="1" name="width" type="int" />
+			<param index="2" name="height" type="int" />
+			<param index="3" name="layer" type="PackedFloat64Array" />
+			<param index="4" name="layer_width" type="int" />
+			<param index="5" name="layer_height" type="int" />
+			<param index="6" name="chain" type="bool" />
+			<description>
+				Adds a cubemap layer to an RGBA8 image. When [param chain] is [code]true[/code] every mip gets the layer, else only the base level is written. Returns an empty array when the input is rejected.
+			</description>
+		</method>
 		<method name="bake_dds_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
@@ -91,6 +121,14 @@
 				Creates a new texture-baking batch and returns its unique batch ID.
 			</description>
 		</method>
+		<method name="composite_tint_layers_batch">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<description>
+				Blends one tint layer per entry of [param specs] over its RGBA8 pixels and returns one [PackedByteArray] per entry.
+				An entry holds [code]pixels[/code], [code]width[/code], [code]height[/code], [code]mask[/code], [code]mask_width[/code], [code]mask_height[/code], [code]r[/code], [code]g[/code], [code]b[/code], [code]opacity[/code], [code]blend_op[/code], [code]use_texture_color[/code], [code]alpha_mask[/code] and [code]mask_has_alpha[/code].
+			</description>
+		</method>
 		<method name="detect_hex_lattice_batch">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
@@ -141,6 +179,13 @@
 				[/codeblock]
 			</description>
 		</method>
+		<method name="far_shadow_raster_region">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Rasters placed meshes into far shadow height texels. [param spec] holds [code]positions[/code], [code]mesh_triangle_counts[/code], [code]placement_meshes[/code], [code]matrices[/code], [code]min_cell_x[/code], [code]min_cell_y[/code], [code]max_cell_x[/code], [code]max_cell_y[/code], [code]cell_metres[/code], [code]texel_metres[/code], [code]texels_per_cell[/code], [code]sub_samples[/code], [code]spacing[/code] and optional [code]tests[/code] ([code]uvs[/code], [code]alphas[/code], [code]tri_test[/code], [code]test_mask[/code], [code]test_channel[/code], [code]test_threshold[/code], [code]test_dither[/code], [code]masks[/code], [code]mask_size[/code], [code]mask_channels[/code]). Returns [code]top[/code], [code]bottom[/code], [code]mask[/code] and [code]samples[/code], or an empty [Dictionary] when the input is rejected.
+			</description>
+		</method>
 		<method name="get_backend" qualifiers="const">
 			<return type="int" enum="GardenTextureBaker.Backend" />
 			<description>
@@ -165,6 +210,17 @@
 				Returns [code]true[/code] if the local Vulkan compute backend is active and ready.
 			</description>
 		</method>
+		<method name="pack_animation_batch_to_gpak">
+			<return type="Dictionary" />
+			<param index="0" name="virtual_paths" type="PackedStringArray" />
+			<param index="1" name="items" type="Array" />
+			<param index="2" name="writer" type="GpakWriter" />
+			<param index="3" name="compression_mode" type="int" default="1" />
+			<description>
+				Like [method pack_resources_batch_to_gpak], but an entry of [param items] may also be a clip [Dictionary], which is built into an [Animation] first. A rejected clip counts as failed and the other entries are still written.
+				A clip holds [code]length[/code], [code]key_count[/code], [code]track_paths[/code], [code]translations[/code], [code]rotations[/code], [code]scales[/code] and [code]meta[/code].
+			</description>
+		</method>
 		<method name="pack_ba2_audio_batch_to_gpak">
 			<return type="Dictionary" />
 			<param index="0" name="ba2_paths" type="PackedStringArray" />
@@ -186,6 +242,14 @@
 			<description>
 				Serializes a batch of Godot [Resource] objects (such as converted [Animation] resources) to binary [code]RSRC[/code] format and computes SHA-256, optional Zstd compression, and CRC32 in parallel across worker threads, then commits every entry in deterministic input order into [param writer].
 				Returns a [Dictionary] with keys [code]ok[/code], [code]total[/code], [code]done[/code], [code]failed[/code], [code]bytes_written[/code], [code]first_error[/code], [code]errors[/code], and [code]elapsed_ms[/code].
+			</description>
+		</method>
+		<method name="palette_bake_batch">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<description>
+				Runs one palette pixel bake per entry of [param specs] and returns one [PackedByteArray] per entry, empty when the entry is rejected.
+				[code]kind[/code] is [code]uv[/code], [code]atlas[/code] or [code]effect_atlas[/code].
 			</description>
 		</method>
 		<method name="set_vram_budget_mb">

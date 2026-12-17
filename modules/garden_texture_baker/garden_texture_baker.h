@@ -154,6 +154,27 @@ public:
 			const Dictionary &p_options = Dictionary());
 	Array bake_vertex_occlusion_batch(const Array &p_specs);
 	Array detect_hex_lattice_batch(const Array &p_specs);
+	Dictionary pack_animation_batch_to_gpak(
+			const PackedStringArray &p_virtual_paths,
+			const Array &p_items,
+			const Ref<GpakWriter> &p_writer,
+			int p_compression_mode = GpakWriter::COMPRESSION_ZSTD);
+	Array palette_bake_batch(const Array &p_specs);
+	Array composite_tint_layers_batch(const Array &p_specs);
+	PackedByteArray apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts);
+	PackedByteArray bake_cubemap_layer(
+			const PackedByteArray &p_rgba,
+			int p_width,
+			int p_height,
+			const PackedFloat64Array &p_layer,
+			int p_layer_width,
+			int p_layer_height,
+			bool p_chain);
+	PackedByteArray bake_cubemap_atlas_layer(
+			const PackedByteArray &p_rgba,
+			const PackedFloat64Array &p_layer,
+			const Dictionary &p_spec);
+	Dictionary far_shadow_raster_region(const Dictionary &p_spec);
 	Dictionary pack_ba2_audio_batch_to_gpak(
 			const PackedStringArray &p_ba2_paths,
 			const Dictionary &p_options,

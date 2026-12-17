@@ -159,3 +159,67 @@ modules/garden_texture_baker/tests/test_garden_nif_converter.h, at `skin.bone_to
 modules/garden_texture_baker/tests/test_garden_openpbr_heights.h, `make_rect_bumpy_normal_rgba`, at `Array specs;`: Verify OpenPBR heights automatically routes FORMAT_BC4 through GPU FFT + GPU JOB_PACK_TEXTURE even when single_pass_bc4=true.
 
 modules/garden_texture_baker/tests/test_garden_scene_emitter.h, `check_collision_tree`, at `GardenBaker::SceneSpec cpp_spec;`: Direct pure-C++ emit_scene_rsrc_bytes entry point (used by Lane 5 without Dictionary marshaling).
+
+modules/garden_texture_baker/baker_ao_occlusion.h, at `constexpr uint32_t AO_SAMPLE_NEEDS_CALLBACK_BIT = 4;`: Set when a ground lookup left the lattice: the caller re-samples that point on its own ground.
+
+modules/garden_texture_baker/baker_far_shadow_raster.cpp, `RasterCanvas`, at `double gate(int p_triangle, int p_cell_x, int p_cell_y, int p_texel, int p_bit) const {`: Dither threshold, identical to FarShadowCanvas.Gate.
+
+modules/garden_texture_baker/baker_far_shadow_raster.cpp, `far_shadow_to_int64`, at `int64_t far_shadow_to_int64(double p_v) {`: Matches the saturating double to long cast of .NET.
+
+modules/garden_texture_baker/baker_far_shadow_raster.h, `far_shadow_raster_region`, at `Dictionary far_shadow_raster_region(`: p_tests keys: uvs, alphas, tri_test, test_mask, test_channel, test_threshold, test_dither, masks, mask_size, mask_channels.
+
+modules/garden_texture_baker/baker_impostor_api.cpp, `GardenImpostorBaker::bake`, at `Dictionary unused_settings;`: The scenery reader validates the shared source layout; the empty mesh and unit settings only satisfy its signature.
+
+modules/garden_texture_baker/baker_impostor_trace.cpp, `Tracer`, at `class Tracer {`: The proxy surface has no card owner filter, so the three picks are traced here; alpha test, overlay and shading come from Surface.
+
+modules/garden_texture_baker/baker_scenery_decimator.cpp, `Attempt`, at `OrderedMap<char> around;`: Insertion order is push order, which breaks ties between equal costs.
+
+modules/garden_texture_baker/baker_scenery_decimator.cpp, `Attempt`, at `return std::isnan(at) || at > 0 ? at : 0;`: Math.Max keeps a NaN.
+
+modules/garden_texture_baker/baker_scenery_decimator.cpp, `Edge`, at `const float sum = normals[c * 3] * normals[vertex * 3] + normals[c * 3 + 1] * normals[vertex * 3 + 1`: Summed in float, as the C# expression is.
+
+modules/garden_texture_baker/baker_scenery_decimator.cpp, `FoldCheck`, at `struct FoldCheck {`: MeshDecimatorFoldCheck.cs.
+
+modules/garden_texture_baker/baker_scenery_decimator.cpp, `Key3Hash`, at `template <class Value>`: A map that is walked in insertion order, like a .NET Dictionary nothing was removed from.
+
+modules/garden_texture_baker/baker_scenery_decimator.cpp, `Mesh`, at `const Key3 key = { static_cast<int64_t>(std::nearbyint((x - min_x) / cell)),`: nearbyint rounds ties to even, as Math.Round does.
+
+modules/garden_texture_baker/baker_scenery_decimator.cpp, `Queue`, at `class Queue {`: .NET PriorityQueue: a four-way heap. Its sift rules decide which of two equal costs leaves first.
+
+modules/garden_texture_baker/baker_scenery_decimator.cpp, `cost_less`, at `bool cost_less(double a, double b) {`: .NET sorts NaN before every number.
+
+modules/garden_texture_baker/baker_scenery_decimator.h, `DecimatorSettings`, at `using DecimatorLevels = std::vector<std::vector<std::vector<int32_t>>>;`: One entry per reached target, each holding one index list per surface.
+
+modules/garden_texture_baker/baker_scenery_decimator.h, `decimate`, at `bool decimate(const std::vector<DecimatorInput> &surfaces, const std::vector<int32_t> &targets, cons`: False for coordinates the C# code has to handle itself.
+
+modules/garden_texture_baker/baker_scenery_geometry.h, `GardenSceneryMesh`, at `class GardenSceneryMesh : public RefCounted {`: One triangle soup with its search tree and roofline: MeshError.cs over plain data.
+
+modules/garden_texture_baker/baker_scenery_mesh.cpp, `ErrorMesh::distance`, at `if (d >= best) {`: Written as two rejections so that a NaN distance is taken, as in the C# query.
+
+modules/garden_texture_baker/baker_scenery_mesh.cpp, `ErrorMesh::surface_error`, at `return std::isnan(there) || there > back ? there : back;`: Math.Max returns NaN when either side is NaN.
+
+modules/garden_texture_baker/baker_scenery_mesh.cpp, `binary_search`, at `int binary_search(const std::vector<double> &values, double value) {`: Array.BinarySearch's probe order, so that equal cumulative areas pick the same triangle.
+
+modules/garden_texture_baker/baker_scenery_mesh.cpp, `percentile_of`, at `double percentile_of(std::vector<double> &values, double percentile) {`: .NET sorts NaN before every number; a degenerate triangle can produce one.
+
+modules/garden_texture_baker/baker_scenery_mesh.h, `DotNetRandom`, at `class DotNetRandom {`: The seeded System.Random sequence of .NET.
+
+modules/garden_texture_baker/baker_scenery_mesh.h, `ErrorMesh`, at `bool build(const double *values, int64_t count, int azimuths, double bin);`: False for anything the C# code has to handle itself: a ragged array, non-finite or absurd coordinates.
+
+modules/garden_texture_baker/baker_scenery_mesh.h, `raster_mask`, at `void raster_mask(const float *triangles, int64_t count, int first_x, int first_y, int columns, int r`: One byte per grid point (column i at (first_x + i) * step, row j at (first_y - j) * step): 1 inside any triangle.
+
+modules/garden_texture_baker/baker_skin_tint.h, `apply_rgb_luts`, at `PackedByteArray apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts);`: p_luts is three 256 entry tables (r, g, b); empty result means invalid input.
+
+modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `card_view`, at `static Array card_view(int p_owner) {`: A head-on card twice as wide as the unit quad, so only the two middle columns of a 4x4 atlas hit it.
+
+modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `check_quadrants`, at `const double length = std::sqrt(ny * ny + nz * nz);`: Without the mirror the two sides' depth would cancel in the shared texel.
+
+modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `check_quadrants`, at `CHECK(spec[0] == doctest::Approx(0.5));`: Samples are 4 and 0: clamping each to 2 averages to 1, stored halved.
+
+modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `check_quadrants`, at `CHECK(widened[1] == doctest::Approx(1 - std::sqrt(0.25 + 0.35)).epsilon(1e-4));`: Roughness 0.5 widened by the variance cap 0.35.
+
+modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `mapped_source`, at `static Dictionary mapped_source(const StringName &p_key, const Variant &p_value) {`: UVs equal the quad's x and y, so a ray's model position names the texel it reads.
+
+modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `quad_view`, at `static Dictionary quad_view(int p_x, int p_y, int p_side, int p_rays) {`: A head-on view that exactly covers the unit quad.
+
+modules/garden_texture_baker/tests/test_garden_proxy_core.h, `Scene`, at `void ceiling(double p_z) {`: A quad at height p_z that the floor below it sees from its front.
