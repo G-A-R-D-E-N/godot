@@ -1494,6 +1494,11 @@ void RendererSceneCull::instance_geometry_set_visibility_range(RID p_instance, f
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
 
+	const bool had_range = instance->visibility_range_begin > 0.0 || instance->visibility_range_end > 0.0;
+	if (had_range != (p_min > 0.0 || p_max > 0.0)) {
+		bump_static_shadow_version_if_geometry(instance->scenario, instance->base_type);
+	}
+
 	instance->visibility_range_begin = p_min;
 	instance->visibility_range_end = p_max;
 	instance->visibility_range_begin_margin = p_min_margin;
@@ -1517,6 +1522,9 @@ void RendererSceneCull::instance_set_visibility_parent(RID p_instance, RID p_par
 	ERR_FAIL_NULL(instance);
 
 	Instance *old_parent = instance->visibility_parent;
+	if (old_parent || p_parent_instance.is_valid()) {
+		bump_static_shadow_version_if_geometry(instance->scenario, instance->base_type);
+	}
 	if (old_parent) {
 		old_parent->visibility_dependencies.erase(instance);
 		instance->visibility_parent = nullptr;

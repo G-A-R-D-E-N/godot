@@ -523,6 +523,9 @@ public:
 
 		static void dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *tracker) {
 			Instance *instance = (Instance *)tracker->userdata;
+			if (p_notification == Dependency::DEPENDENCY_CHANGED_AABB) {
+				mark_dynamic_shadow_caster_on_transform<Instance, InstanceData>(instance);
+			}
 			switch (p_notification) {
 				case Dependency::DEPENDENCY_CHANGED_SKELETON_DATA:
 				case Dependency::DEPENDENCY_CHANGED_SKELETON_BONES:
