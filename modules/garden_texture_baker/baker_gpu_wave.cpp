@@ -1,0 +1,480 @@
+/**************************************************************************/
+/*  baker_gpu_wave.cpp                                                    */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "baker_gpu_wave.h"
+
+#include <algorithm>
+#include <cstring>
+
+#ifdef RD_ENABLED
+#include "servers/rendering/rendering_device.h"
+#endif
+
+namespace GardenBaker {
+
+namespace {
+
+#ifdef RD_ENABLED
+struct MipSliceLayout {
+	uint32_t width = 0;
+	uint32_t height = 0;
+	uint32_t float_offset_u32 = 0;
+	uint32_t rgba8_offset_u32 = 0;
+	uint32_t bc_byte_offset = 0;
+};
+
+struct WaveJobLayout {
+	int prepared_idx = -1;
+	uint32_t ping_base = 0;
+	uint32_t rgba8_base = 0;
+	uint32_t bc_byte_base = 0;
+	Vector<MipSliceLayout> mips;
+};
+
+struct WavePlan {
+	Vector<WaveJobLayout> jobs;
+	ArenaRequest req;
+	uint32_t uniform_mask = 0;
+	uint32_t bc_out_bytes = 0;
+	int max_gpu_mips = 0;
+	int max_dilate_mips = 0;
+	bool has_gpu_mip_gen = false;
+	bool has_pong = false;
+	bool is_rdo_wave = false;
+};
+
+struct WaveCursorState {
+	uint64_t ping = 0;
+	uint64_t pong = 0;
+	uint64_t rgba8 = 0;
+	uint64_t bc = 0;
+	bool has_normal_ds = false;
+};
+
+void plan_job_mips(const PreparedGpuJob &p_job, WaveJobLayout &r_lay, WaveCursorState &r_cur) {
+	r_lay.ping_base = static_cast<uint32_t>(r_cur.ping);
+	r_lay.rgba8_base = static_cast<uint32_t>(r_cur.rgba8);
+	r_lay.bc_byte_base = static_cast<uint32_t>(r_cur.bc);
+	r_lay.mips.resize(p_job.mip_count);
+	r_cur.bc += align_up_16_u64(p_job.total_bc_bytes);
+
+	int mw = p_job.width;
+	int mh = p_job.height;
+	uint64_t local_bc = r_lay.bc_byte_base;
+	for (int k = 0; k < p_job.mip_count; k++) {
+		MipSliceLayout &ms = r_lay.mips.write[k];
+		ms.width = static_cast<uint32_t>(mw);
+		ms.height = static_cast<uint32_t>(mh);
+		const uint64_t texels = static_cast<uint64_t>(mw) * static_cast<uint64_t>(mh);
+		if (p_job.gpu_mip_gen) {
+			uint64_t &slot = ((k & 1) == 0) ? r_cur.ping : r_cur.pong;
+			ms.float_offset_u32 = static_cast<uint32_t>(slot);
+			slot += texels;
+		}
+		ms.rgba8_offset_u32 = static_cast<uint32_t>(r_cur.rgba8);
+		r_cur.rgba8 += texels;
+		ms.bc_byte_offset = static_cast<uint32_t>(local_bc);
+		local_bc += static_cast<uint64_t>(format_mip_byte_size(mw, mh, p_job.format));
+		mw = std::max(1, mw >> 1);
+		mh = std::max(1, mh >> 1);
+	}
+}
+
+uint32_t bc_shader_mask_bit(BakeFormat p_format) {
+	const BakerShaderId s = format_to_bc_shader(p_format);
+	if (s == SHADER_BC1_BC3_ENCODE) {
+		return USET_BC1_BC3;
+	}
+	if (s == SHADER_BC_RGTC_ENCODE) {
+		return USET_BC_RGTC;
+	}
+	return (s == SHADER_BC7_MODE6_MODE1) ? USET_BC7 : 0u;
+}
+
+bool finalize_wave_plan_budget(const WaveCursorState &p_cur, bool p_is_rdo, WavePlan &r_plan) {
+	const uint64_t ping_b = p_cur.ping * 16ull;
+	const uint64_t pong_b = p_cur.pong * 16ull;
+	const uint64_t nlen_b = (p_cur.pong > 0) ? (p_cur.has_normal_ds ? std::max(p_cur.ping, p_cur.pong) * 4ull : 16ull) : 0ull;
+	const uint64_t rgba8_b = p_cur.rgba8 * 4ull;
+	if (ping_b > kMaxSingleBufferBytes || pong_b > kMaxSingleBufferBytes || nlen_b > kMaxSingleBufferBytes ||
+			rgba8_b > kMaxSingleBufferBytes || p_cur.bc > kMaxSingleBufferBytes || p_cur.bc == 0) {
+		return false;
+	}
+	r_plan.req.ping_bytes = static_cast<uint32_t>(ping_b);
+	r_plan.req.pong_bytes = static_cast<uint32_t>(pong_b);
+	r_plan.req.nlen_bytes = static_cast<uint32_t>(nlen_b);
+	r_plan.req.rgba8_bytes = static_cast<uint32_t>(rgba8_b);
+	r_plan.req.bc_out_bytes = static_cast<uint32_t>(p_cur.bc);
+	r_plan.req.bc_rdo_bytes = p_is_rdo ? static_cast<uint32_t>(p_cur.bc) : 0u;
+	r_plan.bc_out_bytes = static_cast<uint32_t>(p_cur.bc);
+	r_plan.has_pong = (p_cur.pong > 0);
+	if (r_plan.max_gpu_mips > 1 || r_plan.max_dilate_mips > 2) {
+		r_plan.uniform_mask |= USET_DS_PING_TO_PONG;
+	}
+	if (r_plan.max_gpu_mips > 2 || r_plan.max_dilate_mips > 1) {
+		r_plan.uniform_mask |= USET_DS_PONG_TO_PING;
+	}
+	if (r_plan.has_gpu_mip_gen) {
+		r_plan.uniform_mask |= USET_FIN_PING;
+	}
+	if (r_plan.has_pong) {
+		r_plan.uniform_mask |= USET_FIN_PONG;
+	}
+	if (p_is_rdo) {
+		r_plan.uniform_mask |= USET_BC_RDO;
+	}
+	return true;
+}
+
+bool build_wave_plan(const WaveExecParams &p_params, WavePlan &r_plan) {
+	const PreparedBatch &batch = *p_params.batch;
+	const Vector<int> &indices = *p_params.wave_indices;
+	const int wave_count = indices.size();
+	r_plan.jobs.resize(wave_count);
+	r_plan.is_rdo_wave = p_params.is_rdo_wave;
+
+	WaveCursorState cur;
+	for (int w = 0; w < wave_count; w++) {
+		const int prep_idx = indices[w];
+		const PreparedGpuJob &job = batch.prepared[prep_idx];
+		const uint32_t bc_bit = bc_shader_mask_bit(job.format);
+		if (job.use_rdo != p_params.is_rdo_wave || bc_bit == 0u) {
+			return false;
+		}
+		r_plan.uniform_mask |= bc_bit;
+
+		WaveJobLayout &lay = r_plan.jobs.write[w];
+		lay.prepared_idx = prep_idx;
+		plan_job_mips(job, lay, cur);
+
+		if (job.gpu_mip_gen) {
+			r_plan.has_gpu_mip_gen = true;
+			r_plan.max_gpu_mips = std::max(r_plan.max_gpu_mips, job.mip_count);
+			cur.has_normal_ds |= ((job.mip_flags & MIP_FLAG_NORMAL) != 0u && job.mip_count > 1);
+			if ((job.mip_flags & MIP_FLAG_ALPHA_WEIGHTED) != 0u && (job.mip_flags & MIP_FLAG_NORMAL) == 0u && job.mip_count > 1) {
+				r_plan.max_dilate_mips = std::max(r_plan.max_dilate_mips, job.mip_count);
+			}
+		}
+	}
+	return finalize_wave_plan_budget(cur, p_params.is_rdo_wave, r_plan);
+}
+
+bool upload_wave_inputs(RenderingDevice *p_rd, const GpuArena &p_arena, const PreparedBatch &p_batch, const WavePlan &p_plan) {
+	for (int w = 0; w < p_plan.jobs.size(); w++) {
+		const WaveJobLayout &lay = p_plan.jobs[w];
+		const PreparedGpuJob &job = p_batch.prepared[lay.prepared_idx];
+		if (job.gpu_mip_gen) {
+			const uint32_t mip0_bytes = static_cast<uint32_t>(job.width) * static_cast<uint32_t>(job.height) * 16u;
+			const uint64_t dst_off = static_cast<uint64_t>(lay.ping_base) * 16ull;
+			if (static_cast<uint64_t>(job.mip0_rgba.size()) * sizeof(float) != mip0_bytes ||
+					dst_off + mip0_bytes > p_arena.mip_ping_bytes) {
+				return false;
+			}
+			if (p_rd->buffer_update(p_arena.mip_ping_buf, static_cast<uint32_t>(dst_off), mip0_bytes, job.mip0_rgba.ptr()) != OK) {
+				return false;
+			}
+		} else {
+			const uint32_t chain_bytes = job.total_rgba8_texels * 4u;
+			const uint64_t dst_off = static_cast<uint64_t>(lay.rgba8_base) * 4ull;
+			if (job.rgba8_chain.size() != static_cast<int64_t>(chain_bytes) ||
+					dst_off + chain_bytes > p_arena.rgba8_chain_bytes) {
+				return false;
+			}
+			if (p_rd->buffer_update(p_arena.rgba8_chain_buf, static_cast<uint32_t>(dst_off), chain_bytes, job.rgba8_chain.ptr()) != OK) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+struct DispatchContext {
+	RenderingDevice *rd = nullptr;
+	RenderingDevice::ComputeListID cl = 0;
+	const BakerGpuPipelines *pipelines = nullptr;
+	const GpuArena *arena = nullptr;
+	const PreparedBatch *batch = nullptr;
+	const WavePlan *plan = nullptr;
+};
+
+void record_mip_downsample_pass(const DispatchContext &p_ctx) {
+	if (p_ctx.plan->max_gpu_mips <= 1) {
+		return;
+	}
+	p_ctx.rd->compute_list_bind_compute_pipeline(p_ctx.cl, p_ctx.pipelines->get(SHADER_MIP_DOWNSAMPLE).pipeline);
+	for (int k = 0; k < p_ctx.plan->max_gpu_mips - 1; k++) {
+		const RID uset = ((k & 1) == 0) ? p_ctx.arena->ds_ping_to_pong_set : p_ctx.arena->ds_pong_to_ping_set;
+		p_ctx.rd->compute_list_bind_uniform_set(p_ctx.cl, uset, 0);
+		for (int w = 0; w < p_ctx.plan->jobs.size(); w++) {
+			const WaveJobLayout &lay = p_ctx.plan->jobs[w];
+			const PreparedGpuJob &job = p_ctx.batch->prepared[lay.prepared_idx];
+			if (!job.gpu_mip_gen || k + 1 >= job.mip_count) {
+				continue;
+			}
+			const MipSliceLayout &src_m = lay.mips[k];
+			const MipSliceLayout &dst_m = lay.mips[k + 1];
+			MipPushConstants pc;
+			pc.src_w = src_m.width;
+			pc.src_h = src_m.height;
+			pc.dst_w = dst_m.width;
+			pc.dst_h = dst_m.height;
+			pc.flags = job.mip_flags & ~MIP_INTERNAL_FLAG_DILATE;
+			pc.src_offset_u32 = src_m.float_offset_u32;
+			pc.dst_offset_u32 = dst_m.float_offset_u32;
+			p_ctx.rd->compute_list_set_push_constant(p_ctx.cl, &pc, sizeof(pc));
+			p_ctx.rd->compute_list_dispatch(p_ctx.cl, (pc.dst_w + 7u) / 8u, (pc.dst_h + 7u) / 8u, 1u);
+		}
+		p_ctx.rd->compute_list_add_barrier(p_ctx.cl);
+	}
+}
+
+void record_alpha_dilate_pass(const DispatchContext &p_ctx) {
+	if (p_ctx.plan->max_dilate_mips <= 1) {
+		return;
+	}
+	p_ctx.rd->compute_list_bind_compute_pipeline(p_ctx.cl, p_ctx.pipelines->get(SHADER_MIP_DOWNSAMPLE).pipeline);
+	for (int k = p_ctx.plan->max_dilate_mips - 2; k >= 0; k--) {
+		const RID uset = ((k & 1) == 0) ? p_ctx.arena->ds_pong_to_ping_set : p_ctx.arena->ds_ping_to_pong_set;
+		p_ctx.rd->compute_list_bind_uniform_set(p_ctx.cl, uset, 0);
+		for (int w = 0; w < p_ctx.plan->jobs.size(); w++) {
+			const WaveJobLayout &lay = p_ctx.plan->jobs[w];
+			const PreparedGpuJob &job = p_ctx.batch->prepared[lay.prepared_idx];
+			if (!job.gpu_mip_gen || (job.mip_flags & MIP_FLAG_ALPHA_WEIGHTED) == 0u ||
+					(job.mip_flags & MIP_FLAG_NORMAL) != 0u || k + 1 >= job.mip_count) {
+				continue;
+			}
+			const MipSliceLayout &parent_m = lay.mips[k + 1];
+			const MipSliceLayout &child_m = lay.mips[k];
+			MipPushConstants pc;
+			pc.src_w = parent_m.width;
+			pc.src_h = parent_m.height;
+			pc.dst_w = child_m.width;
+			pc.dst_h = child_m.height;
+			pc.flags = (job.mip_flags & ~MIP_INTERNAL_FLAG_DILATE) | MIP_INTERNAL_FLAG_DILATE;
+			pc.src_offset_u32 = parent_m.float_offset_u32;
+			pc.dst_offset_u32 = child_m.float_offset_u32;
+			p_ctx.rd->compute_list_set_push_constant(p_ctx.cl, &pc, sizeof(pc));
+			p_ctx.rd->compute_list_dispatch(p_ctx.cl, (pc.dst_w + 7u) / 8u, (pc.dst_h + 7u) / 8u, 1u);
+		}
+		p_ctx.rd->compute_list_add_barrier(p_ctx.cl);
+	}
+}
+
+void record_mip_finalize_pass(const DispatchContext &p_ctx) {
+	if (!p_ctx.plan->has_gpu_mip_gen) {
+		return;
+	}
+	p_ctx.rd->compute_list_bind_compute_pipeline(p_ctx.cl, p_ctx.pipelines->get(SHADER_MIP_FINALIZE).pipeline);
+	const int parities = p_ctx.plan->has_pong ? 2 : 1;
+	for (int parity = 0; parity < parities; parity++) {
+		p_ctx.rd->compute_list_bind_uniform_set(p_ctx.cl, (parity == 0) ? p_ctx.arena->fin_ping_set : p_ctx.arena->fin_pong_set, 0);
+		for (int w = 0; w < p_ctx.plan->jobs.size(); w++) {
+			const WaveJobLayout &lay = p_ctx.plan->jobs[w];
+			const PreparedGpuJob &job = p_ctx.batch->prepared[lay.prepared_idx];
+			if (!job.gpu_mip_gen) {
+				continue;
+			}
+			for (int k = parity; k < job.mip_count; k += 2) {
+				const MipSliceLayout &m = lay.mips[k];
+				MipPushConstants pc;
+				pc.src_w = m.width;
+				pc.src_h = m.height;
+				pc.dst_w = m.width;
+				pc.dst_h = m.height;
+				pc.flags = job.mip_flags & ~MIP_INTERNAL_FLAG_DILATE;
+				pc.src_offset_u32 = m.float_offset_u32;
+				pc.dst_offset_u32 = m.rgba8_offset_u32;
+				p_ctx.rd->compute_list_set_push_constant(p_ctx.cl, &pc, sizeof(pc));
+				p_ctx.rd->compute_list_dispatch(p_ctx.cl, (pc.dst_w + 7u) / 8u, (pc.dst_h + 7u) / 8u, 1u);
+			}
+		}
+	}
+	p_ctx.rd->compute_list_add_barrier(p_ctx.cl);
+}
+
+BcEncodePushConstants make_bc_push_constants(const PreparedGpuJob &p_job, const MipSliceLayout &p_mip) {
+	BcEncodePushConstants pc;
+	pc.width = p_mip.width;
+	pc.height = p_mip.height;
+	pc.blocks_x = (pc.width + 3u) / 4u;
+	pc.blocks_y = (pc.height + 3u) / 4u;
+	pc.format = static_cast<uint32_t>(p_job.format);
+	pc.src_offset_u32 = p_mip.rgba8_offset_u32;
+	pc.out_offset_u32 = p_mip.bc_byte_offset / 4u;
+	pc.rdo_lambda = p_job.rdo_lambda;
+	pc.max_block_sse = p_job.rdo_lambda * 640.0f;
+	pc.bonus = p_job.rdo_lambda * 480.0f;
+	return pc;
+}
+
+void record_bc_encode_pass(const DispatchContext &p_ctx) {
+	struct ShaderGroup {
+		BakerShaderId shader;
+		uint32_t mask_bit;
+		RID uset;
+	};
+	const ShaderGroup groups[3] = {
+		{ SHADER_BC1_BC3_ENCODE, USET_BC1_BC3, p_ctx.arena->bc1_bc3_set },
+		{ SHADER_BC_RGTC_ENCODE, USET_BC_RGTC, p_ctx.arena->bc_rgtc_set },
+		{ SHADER_BC7_MODE6_MODE1, USET_BC7, p_ctx.arena->bc7_set },
+	};
+	for (int g = 0; g < 3; g++) {
+		if ((p_ctx.plan->uniform_mask & groups[g].mask_bit) == 0u) {
+			continue;
+		}
+		p_ctx.rd->compute_list_bind_compute_pipeline(p_ctx.cl, p_ctx.pipelines->get(groups[g].shader).pipeline);
+		p_ctx.rd->compute_list_bind_uniform_set(p_ctx.cl, groups[g].uset, 0);
+		for (int w = 0; w < p_ctx.plan->jobs.size(); w++) {
+			const WaveJobLayout &lay = p_ctx.plan->jobs[w];
+			const PreparedGpuJob &job = p_ctx.batch->prepared[lay.prepared_idx];
+			if (format_to_bc_shader(job.format) != groups[g].shader) {
+				continue;
+			}
+			for (int k = 0; k < job.mip_count; k++) {
+				const BcEncodePushConstants pc = make_bc_push_constants(job, lay.mips[k]);
+				p_ctx.rd->compute_list_set_push_constant(p_ctx.cl, &pc, sizeof(pc));
+				p_ctx.rd->compute_list_dispatch(p_ctx.cl, (pc.blocks_x + 7u) / 8u, (pc.blocks_y + 7u) / 8u, 1u);
+			}
+		}
+	}
+}
+
+void record_bc_rdo_pass(const DispatchContext &p_ctx) {
+	if (!p_ctx.plan->is_rdo_wave) {
+		return;
+	}
+	p_ctx.rd->compute_list_add_barrier(p_ctx.cl);
+	p_ctx.rd->compute_list_bind_compute_pipeline(p_ctx.cl, p_ctx.pipelines->get(SHADER_BC_RDO_TILE_MATCH).pipeline);
+	p_ctx.rd->compute_list_bind_uniform_set(p_ctx.cl, p_ctx.arena->bc_rdo_set, 0);
+	for (int w = 0; w < p_ctx.plan->jobs.size(); w++) {
+		const WaveJobLayout &lay = p_ctx.plan->jobs[w];
+		const PreparedGpuJob &job = p_ctx.batch->prepared[lay.prepared_idx];
+		for (int k = 0; k < job.mip_count; k++) {
+			const BcEncodePushConstants pc = make_bc_push_constants(job, lay.mips[k]);
+			p_ctx.rd->compute_list_set_push_constant(p_ctx.cl, &pc, sizeof(pc));
+			p_ctx.rd->compute_list_dispatch(p_ctx.cl, (pc.blocks_x + 15u) / 16u, (pc.blocks_y + 7u) / 8u, 1u);
+		}
+	}
+}
+
+bool readback_and_slice_wave(
+		RenderingDevice *p_rd,
+		const GpuArena &p_arena,
+		const WavePlan &p_plan,
+		const PreparedBatch &p_batch,
+		Vector<BakeJobResult> &r_results) {
+	const RID readback_buf = p_plan.is_rdo_wave ? p_arena.bc_rdo_buf : p_arena.bc_out_buf;
+	const Vector<uint8_t> packed_out = p_rd->buffer_get_data(readback_buf, 0u, p_plan.bc_out_bytes);
+	if (packed_out.size() != static_cast<int64_t>(p_plan.bc_out_bytes)) {
+		return false;
+	}
+	const uint8_t *packed_ptr = packed_out.ptr();
+	BakeJobResult *res_ptr = r_results.ptrw();
+	for (int w = 0; w < p_plan.jobs.size(); w++) {
+		const WaveJobLayout &lay = p_plan.jobs[w];
+		const PreparedGpuJob &job = p_batch.prepared[lay.prepared_idx];
+		BakeJobResult &res = res_ptr[job.original_index];
+		res.job_id = job.job_id;
+		res.width = job.width;
+		res.height = job.height;
+		res.mip_count = job.mip_count;
+		res.status = OK;
+		if (res.data.resize(static_cast<int64_t>(job.total_bc_bytes)) != OK ||
+				res.data.size() < static_cast<int64_t>(job.total_bc_bytes)) {
+			res.data.clear();
+			res.mip_count = 0;
+			res.status = ERR_OUT_OF_MEMORY;
+			return false;
+		}
+		if (job.total_bc_bytes > 0) {
+			std::memcpy(res.data.ptrw(), packed_ptr + lay.bc_byte_base, static_cast<size_t>(job.total_bc_bytes));
+		}
+	}
+	return true;
+}
+#endif
+
+} // namespace
+
+bool execute_gpu_wave(
+		RenderingDevice *p_rd,
+		const BakerGpuPipelines &p_pipelines,
+		GpuArena &r_arena,
+		const WaveExecParams &p_params) {
+#ifdef RD_ENABLED
+	if (p_rd == nullptr || p_params.batch == nullptr || p_params.wave_indices == nullptr ||
+			p_params.results == nullptr || p_params.wave_indices->is_empty()) {
+		return false;
+	}
+
+	WavePlan plan;
+	if (!build_wave_plan(p_params, plan)) {
+		return false;
+	}
+	if (!r_arena.ensure_capacity(p_rd, plan.req, p_params.budget_bytes)) {
+		return false;
+	}
+	if (!r_arena.ensure_uniform_sets(p_rd, p_pipelines, plan.uniform_mask)) {
+		return false;
+	}
+	if (!upload_wave_inputs(p_rd, r_arena, *p_params.batch, plan)) {
+		return false;
+	}
+
+	// Host inputs are now staged in GPU VRAM; release them immediately to keep host RAM bounded.
+	for (int w = 0; w < plan.jobs.size(); w++) {
+		PreparedGpuJob &job = p_params.batch->prepared_ptr[plan.jobs[w].prepared_idx];
+		job.mip0_rgba.clear();
+		job.rgba8_chain.clear();
+	}
+
+	const RenderingDevice::ComputeListID cl = p_rd->compute_list_begin();
+	const DispatchContext dctx{ p_rd, cl, &p_pipelines, &r_arena, p_params.batch, &plan };
+	record_mip_downsample_pass(dctx);
+	record_alpha_dilate_pass(dctx);
+	record_mip_finalize_pass(dctx);
+	record_bc_encode_pass(dctx);
+	record_bc_rdo_pass(dctx);
+	p_rd->compute_list_end();
+
+	p_rd->submit();
+	p_rd->sync();
+
+	return readback_and_slice_wave(p_rd, r_arena, plan, *p_params.batch, *p_params.results);
+#else
+	(void)p_rd;
+	(void)p_pipelines;
+	(void)r_arena;
+	(void)p_params;
+	return false;
+#endif
+}
+
+} // namespace GardenBaker

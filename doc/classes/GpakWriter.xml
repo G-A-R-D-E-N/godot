@@ -33,6 +33,29 @@
 				Reads [param source_file_path] from disk and adds its bytes under canonical [param virtual_path] using [param mode].
 			</description>
 		</method>
+		<method name="add_resource">
+			<return type="int" enum="Error" />
+			<param index="0" name="virtual_path" type="String" />
+			<param index="1" name="resource" type="Resource" />
+			<param index="2" name="mode" type="int" enum="GpakWriter.CompressionMode" default="1" />
+			<param index="3" name="saver_flags" type="int" default="0" />
+			<description>
+				Serializes [param resource] in Godot binary resource format directly in memory without creating temporary files on disk and adds the resulting bytes under canonical [param virtual_path] using [param mode]. Text resource extensions ([code].tres[/code], [code].tscn[/code]) are rejected with [constant ERR_INVALID_PARAMETER]. Optional [param saver_flags] accepts a bitmask of [enum ResourceSaver.SaverFlags] values; [constant ResourceSaver.FLAG_BUNDLE_RESOURCES], [constant ResourceSaver.FLAG_CHANGE_PATH], and [constant ResourceSaver.FLAG_REPLACE_SUBRESOURCE_PATHS] are not supported and return [constant ERR_UNAVAILABLE]. Packing does not mutate the live resource's path, scene IDs, or editor dirty state.
+			</description>
+		</method>
+		<method name="add_stex_v2">
+			<return type="int" enum="Error" />
+			<param index="0" name="virtual_path" type="String" />
+			<param index="1" name="godot_format" type="int" />
+			<param index="2" name="width" type="int" />
+			<param index="3" name="height" type="int" />
+			<param index="4" name="raw_mip_chain" type="PackedByteArray" />
+			<param index="5" name="streaming_bounds" type="Vector2i" default="Vector2i(0, 0)" />
+			<param index="6" name="zstd_level" type="int" default="3" />
+			<description>
+				Packs a block-compressed or R16 mip chain into GSTF v2 format with per-mip Zstd compression in C++ and writes it directly into the archive under [param virtual_path] using raw storage to avoid double compression. [param streaming_bounds] encodes optional [code](streaming_min, streaming_max)[/code] mip bounds.
+			</description>
+		</method>
 		<method name="add_tombstone">
 			<return type="int" enum="Error" />
 			<param index="0" name="virtual_path" type="String" />
@@ -97,6 +120,27 @@
 			<param index="4" name="zstd_level" type="int" default="3" />
 			<description>
 				Opens a new [code].gpak[/code] writer session at [param base_path]. Pass [code]0[/code] for [param max_chunk_bytes] to disable chunk rollover and write a single file; otherwise values must be at least 1 MiB.
+			</description>
+		</method>
+		<method name="pack_stex_v2" qualifiers="static">
+			<return type="PackedByteArray" />
+			<param index="0" name="godot_format" type="int" />
+			<param index="1" name="width" type="int" />
+			<param index="2" name="height" type="int" />
+			<param index="3" name="raw_mip_chain" type="PackedByteArray" />
+			<param index="4" name="streaming_bounds" type="Vector2i" default="Vector2i(0, 0)" />
+			<param index="5" name="zstd_level" type="int" default="3" />
+			<description>
+				Encodes a complete block-compressed or R16 mip chain into GSTF v2 bytes with per-mip Zstd compression. [param streaming_bounds] encodes optional [code](streaming_min, streaming_max)[/code] mip bounds. Returns an empty array if the dimensions, format, or mip chain size are invalid.
+			</description>
+		</method>
+		<method name="serialize_resource_bytes" qualifiers="const">
+			<return type="PackedByteArray" />
+			<param index="0" name="virtual_path" type="String" />
+			<param index="1" name="resource" type="Resource" />
+			<param index="2" name="saver_flags" type="int" default="0" />
+			<description>
+				Serializes [param resource] in Godot binary resource format directly in memory without hashing, compressing, or writing it to the chunk, allowing callers to enqueue the returned bytes into background [method add_bytes] workers.
 			</description>
 		</method>
 	</methods>

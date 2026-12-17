@@ -1529,13 +1529,16 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
 	_flush_and_stall_for_all_frames();
 
 	uint8_t *buffer_mem = driver->buffer_map(tmp_buffer);
-	ERR_FAIL_NULL_V(buffer_mem, Vector<uint8_t>());
+	if (unlikely(buffer_mem == nullptr)) {
+		driver->buffer_free(tmp_buffer);
+		ERR_FAIL_V_MSG(Vector<uint8_t>(), "Could not map the readback buffer.");
+	}
 
 	Vector<uint8_t> buffer_data;
-	{
-		buffer_data.resize(p_size);
-		uint8_t *w = buffer_data.ptrw();
-		memcpy(w, buffer_mem, p_size);
+	if (buffer_data.resize(p_size) == OK) {
+		memcpy(buffer_data.ptrw(), buffer_mem, p_size);
+	} else {
+		ERR_PRINT("Could not allocate the readback copy.");
 	}
 
 	driver->buffer_unmap(tmp_buffer);

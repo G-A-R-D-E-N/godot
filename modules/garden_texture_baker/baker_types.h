@@ -79,6 +79,8 @@ enum JobKind : int {
 };
 
 // Shared 16-byte aligned push-constant blocks matching shaders/*.glsl.
+constexpr uint32_t MIP_INTERNAL_FLAG_DILATE = 1u << 31;
+
 struct MipPushConstants {
 	uint32_t src_w = 0;
 	uint32_t src_h = 0;
@@ -86,8 +88,8 @@ struct MipPushConstants {
 	uint32_t dst_h = 0;
 	uint32_t flags = 0;
 	uint32_t channel_map = 0;
-	uint32_t pad0 = 0;
-	uint32_t pad1 = 0;
+	uint32_t src_offset_u32 = 0;
+	uint32_t dst_offset_u32 = 0;
 	float alpha_thresh = 0.0f;
 	float var_scale = 1.0f;
 	float max_var = 0.15f;
@@ -113,7 +115,7 @@ struct BcEncodePushConstants {
 	uint32_t blocks_x = 0;
 	uint32_t blocks_y = 0;
 	uint32_t format = 0;
-	uint32_t ep_quant_shift = 0;
+	uint32_t src_offset_u32 = 0;
 	uint32_t sel_quant_range = 0;
 	uint32_t out_offset_u32 = 0;
 	float rdo_lambda = 0.0f;
@@ -158,6 +160,9 @@ struct NormalToHeightJob {
 	float clip_tail = 0.01f;
 	BakeFormat output_format = FORMAT_R16;
 	float rdo_lambda = 0.0f;
+	float max_slope_residual = 0.0f;
+	float min_relief_texels = 0.0f;
+	bool generate_mipmaps = false;
 };
 
 struct LinearMipsTailJob {
