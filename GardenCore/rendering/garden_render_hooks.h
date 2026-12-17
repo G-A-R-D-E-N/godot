@@ -354,6 +354,21 @@ void garden_ray_scene_mesh_surface_added(RID p_mesh, uint32_t p_surface_index, c
 void garden_ray_scene_mesh_cleared(RID p_mesh);
 bool garden_ray_scene_is_needed();
 bool garden_ray_scene_shell_material_range(RID p_instance, uint32_t &r_offset, uint32_t &r_count);
+#else
+inline RID garden_create_default_direct_resampled_texture() {
+	RenderingDevice::TextureFormat record_format;
+	record_format.format = RenderingDevice::DATA_FORMAT_R32G32_UINT;
+	record_format.texture_type = RenderingDevice::TEXTURE_TYPE_2D_ARRAY;
+	record_format.width = 1;
+	record_format.height = 1;
+	record_format.array_layers = 1;
+	record_format.usage_bits = RenderingDevice::TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice::TEXTURE_USAGE_CAN_UPDATE_BIT;
+	Vector<uint8_t> zero;
+	zero.resize_initialized(8);
+	RID tex = RenderingDevice::get_singleton()->texture_create(record_format, RenderingDevice::TextureView(), Vector<Vector<uint8_t>>{ zero });
+	RenderingDevice::get_singleton()->set_resource_name(tex, "Default Direct Resampled Texture");
+	return tex;
+}
 #endif
 
 } // namespace RendererRD

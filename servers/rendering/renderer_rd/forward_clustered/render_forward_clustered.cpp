@@ -6107,19 +6107,7 @@ RenderForwardClustered::RenderForwardClustered() {
 		default_sky_sh_buffer = RD::get_singleton()->storage_buffer_create(RendererRD::SkyRD::SH_BUFFER_SIZE, zeros);
 	}
 #ifndef MODULE_GARDENCORE_ENABLED
-	{
-		RD::TextureFormat record_format;
-		record_format.format = RD::DATA_FORMAT_R32G32_UINT;
-		record_format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
-		record_format.width = 1;
-		record_format.height = 1;
-		record_format.array_layers = 1;
-		record_format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
-		Vector<uint8_t> zero;
-		zero.resize_initialized(8);
-		default_direct_resampled_texture = RD::get_singleton()->texture_create(record_format, RD::TextureView(), Vector<Vector<uint8_t>>{ zero });
-		RD::get_singleton()->set_resource_name(default_direct_resampled_texture, "Default Direct Resampled Texture");
-	}
+	default_direct_resampled_texture = RendererRD::garden_create_default_direct_resampled_texture();
 #endif
 
 	/* SCENE SHADER */
@@ -6298,7 +6286,6 @@ RenderForwardClustered::~RenderForwardClustered() {
 #ifndef MODULE_GARDENCORE_ENABLED
 	if (default_direct_resampled_texture.is_valid()) {
 		RD::get_singleton()->free_rid(default_direct_resampled_texture);
-		default_direct_resampled_texture = RID();
 	}
 #endif
 	if (RendererRD::DirectResampler::get_singleton()) {
