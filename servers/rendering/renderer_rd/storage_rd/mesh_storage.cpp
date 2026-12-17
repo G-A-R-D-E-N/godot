@@ -532,42 +532,6 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	mesh->material_cache.clear();
 }
 
-void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
-	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
-
-	if (s.vertex_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.vertex_buffer); // Clears arrays as dependency automatically, including all versions.
-	}
-	if (s.attribute_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.attribute_buffer);
-	}
-	if (s.skin_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.skin_buffer);
-	}
-	if (s.versions) {
-		memfree(s.versions); // reallocs, so free with memfree.
-	}
-
-	if (s.index_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.index_buffer);
-	}
-
-	if (s.lod_count) {
-		for (uint32_t j = 0; j < s.lod_count; j++) {
-			if (s.lods[j].index_buffer.is_valid()) {
-				RD::get_singleton()->free_rid(s.lods[j].index_buffer);
-			}
-		}
-		memdelete_arr(s.lods);
-	}
-
-	if (s.blend_shape_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.blend_shape_buffer);
-	}
-
-	memdelete(p_mesh->surfaces[p_surface]);
-}
-
 int MeshStorage::mesh_get_blend_shape_count(RID p_mesh) const {
 	const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, -1);

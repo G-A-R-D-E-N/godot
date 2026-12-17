@@ -460,8 +460,7 @@ uint32_t TextureStreaming::feedback_buffer_material_index(RID p_material) {
 	ERR_NOT_ON_RENDER_THREAD_V(UINT32_MAX);
 	ERR_FAIL_COND_V(p_material.is_null(), UINT32_MAX);
 
-	// Put the RID for the material into the feedback buffer's rid_map at the index of the material info.
-	MaterialFeedbackBuffer *_buffer = feedback_buffer_owner.get_or_null(current_feedback_buffer);
+	MaterialFeedbackBuffer *_buffer = current_feedback_buffer.is_valid() ? feedback_buffer_owner.get_or_null(current_feedback_buffer) : nullptr;
 	if (_buffer) {
 		// material_info_owner.get_index() is thread-safe (only reads from RID_Owner which is thread-safe)
 		uint32_t index = material_info_owner.get_index(p_material);

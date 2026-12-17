@@ -352,6 +352,10 @@ private:
 		SCREEN_SPACE_EFFECTS_FLAGS_BLEND_FILL_SKIP = (1 << 16),
 		SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_PASS = (1 << 17),
 		SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_SSR = (1 << 18),
+		SCREEN_SPACE_EFFECTS_FLAGS_HAS_OMNI_LIGHTS = (1 << 19),
+		SCREEN_SPACE_EFFECTS_FLAGS_HAS_SPOT_LIGHTS = (1 << 20),
+		SCREEN_SPACE_EFFECTS_FLAGS_HAS_DECALS = (1 << 21),
+		SCREEN_SPACE_EFFECTS_FLAGS_HAS_REFLECTION_PROBES = (1 << 22),
 	};
 
 	struct SceneState {
@@ -361,20 +365,15 @@ private:
 			uint32_t cluster_width;
 			uint32_t cluster_type_size;
 			uint32_t max_cluster_element_count_div_32;
-
 			uint32_t ss_effects_flags;
 			float ssao_light_affect;
 			float ssao_ao_affect;
 			float ss_exposure;
-
 			float sdf_to_bounds[16];
-
 			int32_t sdf_offset[3];
 			uint32_t pad2;
-
 			int32_t sdf_size[3];
 			uint32_t gi_upscale_for_msaa;
-
 			uint32_t volumetric_fog_enabled;
 			float volumetric_fog_inv_length;
 			float volumetric_fog_detail_spread;

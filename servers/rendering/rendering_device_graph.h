@@ -38,12 +38,6 @@
 #include "core/templates/rb_map.h"
 #endif
 
-// Buffer barriers have not shown any significant improvement or shown to be
-// even detrimental to performance. However, there are currently some known
-// cases where using them can solve problems that using singular memory
-// barriers does not, probably due to driver issues (see comment on PR #84976
-// https://github.com/godotengine/godot/pull/84976#issuecomment-1878566830).
-
 #define USE_BUFFER_BARRIERS 1
 
 class RenderingDeviceGraph {
@@ -254,10 +248,7 @@ public:
 	};
 
 	struct CommandBufferPool {
-		// Provided by RenderingDevice.
 		RDD::CommandPoolID pool;
-
-		// Created internally by RenderingDeviceGraph.
 		LocalVector<RDD::CommandBufferID> buffers;
 		LocalVector<RDD::SemaphoreID> semaphores;
 		uint32_t buffers_used = 0;
@@ -269,11 +260,8 @@ public:
 	};
 
 	enum AttachmentOperation {
-		// Loads or ignores if the attachment is discardable.
 		ATTACHMENT_OPERATION_DEFAULT,
-		// Clear the attachment to a value.
 		ATTACHMENT_OPERATION_CLEAR,
-		// Ignore any contents from the attachment.
 		ATTACHMENT_OPERATION_IGNORE,
 	};
 
@@ -299,9 +287,7 @@ private:
 #endif
 	};
 
-	struct RaytracingInstructionList : InstructionList {
-		// No extra contents.
-	};
+	struct RaytracingInstructionList : InstructionList {};
 
 	struct DrawInstructionList : InstructionList {
 		FramebufferCache *framebuffer_cache = nullptr;
@@ -315,6 +301,7 @@ private:
 		uint32_t breadcrumb;
 #endif
 		bool split_cmd_buffer = false;
+		bool has_subpasses = false;
 	};
 
 	struct RecordedCommandSort {
@@ -453,6 +440,8 @@ private:
 		uint32_t breadcrumb = 0;
 #endif
 		bool split_cmd_buffer = false;
+		bool has_subpasses = false;
+		int32_t secondary_index = -1;
 
 		_FORCE_INLINE_ RDD::RenderPassClearValue *clear_values() {
 			return reinterpret_cast<RDD::RenderPassClearValue *>(&this[1]);
@@ -838,12 +827,16 @@ private:
 	};
 
 	struct SecondaryCommandBuffer {
+		RenderingDeviceGraph *graph = nullptr;
+		const uint8_t *raw_instruction_data = nullptr;
+		uint32_t raw_instruction_data_size = 0;
 		LocalVector<uint8_t> instruction_data;
 		RDD::CommandBufferID command_buffer;
 		RDD::CommandPoolID command_pool;
 		RDD::RenderPassID render_pass;
 		RDD::FramebufferID framebuffer;
 		WorkerThreadPool::TaskID task;
+		bool recorded = false;
 	};
 
 	struct Frame {
@@ -916,7 +909,9 @@ private:
 	void _run_raytracing_list_command(RDD::CommandBufferID p_command_buffer, const uint8_t *p_instruction_data, uint32_t p_instruction_data_size);
 	void _run_draw_list_command(RDD::CommandBufferID p_command_buffer, const uint8_t *p_instruction_data, uint32_t p_instruction_data_size);
 	void _add_draw_list_begin(FramebufferCache *p_framebuffer_cache, RDD::RenderPassID p_render_pass, RDD::FramebufferID p_framebuffer, Rect2i p_region, VectorView<AttachmentOperation> p_attachment_operations, VectorView<RDD::RenderPassClearValue> p_attachment_clear_values, BitField<RDD::PipelineStageBits> p_stages, uint32_t p_breadcrumb, bool p_split_cmd_buffer);
-	void _run_secondary_command_buffer_task(const SecondaryCommandBuffer *p_secondary);
+	static void _run_secondary_command_buffer_task_static(void *p_userdata);
+	void _run_secondary_command_buffer_task(SecondaryCommandBuffer *p_secondary);
+	void _dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count);
 	void _wait_for_secondary_command_buffer_tasks();
 	void _run_render_commands(int32_t p_level, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, int32_t &r_current_label_index, int32_t &r_current_label_level);
 	void _run_label_command_change(RDD::CommandBufferID p_command_buffer, int32_t p_new_label_index, int32_t p_new_level, bool p_ignore_previous_value, bool p_use_label_for_empty, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, int32_t &r_current_label_index, int32_t &r_current_label_level);
@@ -932,6 +927,7 @@ public:
 	~RenderingDeviceGraph();
 	void initialize(RDD *p_driver, RenderPassCreationFunction p_render_pass_creation_function, uint32_t p_frame_count, RDD::CommandQueueFamilyID p_secondary_command_queue_family, uint32_t p_secondary_command_buffers_per_frame);
 	void finalize();
+	void begin_frame(uint32_t p_frame);
 	void begin();
 	void add_blas_build(RDD::AccelerationStructureID p_blas, RDD::BufferID p_scratch_buffer, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers, bool p_update = false);
 	void add_tlas_build(RDD::AccelerationStructureID p_tlas, RDD::BufferID p_scratch_buffer, RDD::BufferID p_instance_buffer, uint32_t p_instance_offset, uint32_t p_instance_count, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers);
@@ -967,8 +963,8 @@ public:
 	void add_draw_list_bind_index_buffer(RDD::BufferID p_buffer, RDD::IndexBufferFormat p_format, uint32_t p_offset);
 	void add_draw_list_bind_pipeline(RDD::PipelineID p_pipeline, BitField<RDD::PipelineStageBits> p_pipeline_stage_bits);
 	void add_draw_list_bind_uniform_set(RDD::ShaderID p_shader, RDD::UniformSetID p_uniform_set, uint32_t set_index);
-	void add_draw_list_bind_uniform_sets(RDD::ShaderID p_shader, VectorView<RDD::UniformSetID> p_uniform_set, uint32_t p_first_index, uint32_t p_set_count);
-	void add_draw_list_bind_vertex_buffers(Span<RDD::BufferID> p_vertex_buffers, Span<uint64_t> p_vertex_buffer_offsets);
+	void add_draw_list_bind_uniform_sets(RDD::ShaderID p_shader, VectorView<RDD::UniformSetID> p_uniform_set, uint32_t p_first_index, uint32_t p_set_count, bool p_has_dynamic_buffers = true);
+	void add_draw_list_bind_vertex_buffers(Span<RDD::BufferID> p_vertex_buffers, Span<uint64_t> p_vertex_buffer_offsets, bool p_has_dynamic_buffers = true);
 	void add_draw_list_clear_attachments(VectorView<RDD::AttachmentClear> p_attachments_clear, VectorView<Rect2i> p_attachments_clear_rect);
 	void add_draw_list_draw(uint32_t p_vertex_count, uint32_t p_instance_count);
 	void add_draw_list_draw_indexed(uint32_t p_index_count, uint32_t p_instance_count, uint32_t p_first_index);
