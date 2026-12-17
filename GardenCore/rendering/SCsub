@@ -1,0 +1,15 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+import glob
+import os
+
+Import("env")
+Import("env_modules")
+
+rendering_dir = Dir(".").abspath
+submodules = ["gnmp2", "pt_denoiser", "post_fx", "gi_stack", "gi_restir", "gi_restir_di"]
+for sub in submodules:
+    SConscript(f"{sub}/SCsub")
+    if env["tests"]:
+        env.modules_tests += sorted(glob.glob(os.path.join(rendering_dir, sub, "tests", "*.h")))

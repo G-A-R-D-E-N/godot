@@ -2,7 +2,7 @@
 
 These come from what the team fixed before merge in recent pull requests (ReSTIR direct lighting, the ray scene, direct shadows). Report a problem in these areas whenever the code shows it. They never replace judging the code itself.
 
-## paths: **/*.glsl, **/*.glslinc, modules/gi_restir_di/**, servers/rendering/renderer_rd/**
+## paths: **/*.glsl, **/*.glslinc, GardenCore/gi_restir_di/**, servers/rendering/renderer_rd/**
 - CPU and shader layouts must agree: packed bit offsets, field widths (a 16-bit truncation of an index that is compared as 32-bit), buffer sizes and array lengths. Report any index read from a buffer without a bounds check against the current count.
 - A pass that reads and writes the same buffer needs a barrier or a second buffer. Report history that is only partly written (Quarter or block resolve) but read at full size, and a resolve that reuses one texel for the whole block.
 - Report counters or values that are computed or logged but never updated or read, and dead code left after a removal.

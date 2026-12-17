@@ -32,7 +32,12 @@
 
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
-#include "servers/rendering/renderer_rd/environment/ddgi.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ddgi.h"
+#endif
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
@@ -2612,11 +2617,15 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSIL
 	RENDER_TIMESTAMP("SSGI Trace");
 	RD::get_singleton()->draw_command_begin_label("SSGI Trace");
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	Ref<DDGI::Volume> ddgi_volume;
 	if (p_render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
 		ddgi_volume = p_render_buffers->get_custom_data(RB_SCOPE_DDGI);
 	}
 	const ScreenSpaceGIMode trace_mode = ddgi_volume.is_valid() ? SCREEN_SPACE_GI_TRACE_DDGI : SCREEN_SPACE_GI_TRACE;
+#else
+	const ScreenSpaceGIMode trace_mode = SCREEN_SPACE_GI_TRACE;
+#endif
 	RID trace_shader = ssgi.shader.version_get_shader(ssgi.shader_version, trace_mode);
 	for (uint32_t v = 0; v < view_count; v++) {
 		RID source_texture = p_render_buffers->get_texture_slice(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE, v, 0, 1, source_format.mipmaps);
@@ -2648,11 +2657,13 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSIL
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, ssgi.pipelines[trace_mode].get_rid());
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(trace_shader, 0, u_scene_data, u_source, u_hiz, u_normal_roughness, u_ray_radiance, u_ray_hit), 0);
+#ifdef MODULE_GARDENCORE_ENABLED
 		if (ddgi_volume.is_valid()) {
 			LocalVector<RD::Uniform> ddgi_uniforms = ddgi_volume->gather_uniforms();
 			ddgi_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED)));
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(trace_shader, 1, ddgi_uniforms), 1);
 		}
+#endif
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(push_constant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, trace_size.width, trace_size.height, 1);
 		RD::get_singleton()->compute_list_end();

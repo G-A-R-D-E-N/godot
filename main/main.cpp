@@ -147,6 +147,10 @@
 
 #include "modules/modules_enabled.gen.h" // For mono.
 
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/gpak/file_access_gpak.h"
+#endif
+
 #if defined(MODULE_MONO_ENABLED) && defined(TOOLS_ENABLED)
 #include "modules/mono/editor/bindings_generator.h"
 #endif
@@ -1112,6 +1116,12 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 	}
 
 	packed_data->add_pack_source(zip_packed_data);
+#endif
+
+#ifdef MODULE_GARDENCORE_ENABLED
+	if (!GpakPackSource::get_singleton()) {
+		packed_data->add_pack_source(memnew(GpakPackSource));
+	}
 #endif
 
 	// Exit error code used in the `goto error` conditions.

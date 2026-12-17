@@ -34,12 +34,17 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/json.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 #include "servers/rendering/storage/utilities.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
+#endif
 
 using namespace RendererRD;
 
@@ -102,7 +107,11 @@ Vector<String> DirectShadows::_trace_modes() {
 }
 
 DirectShadows::DirectShadows() {
+#ifdef MODULE_GARDENCORE_ENABLED
 	defines = vformat("\n#define RAY_SCENE_BLAS_STACK_SIZE %d\n#define RAY_SCENE_TLAS_STACK_SIZE %d\n", RayScene::BLAS_MAX_DEPTH, RayScene::TLAS_MAX_DEPTH) + RayScene::alpha_shader_defines();
+#else
+	defines = "\n#define RAY_SCENE_BLAS_STACK_SIZE 64\n#define RAY_SCENE_TLAS_STACK_SIZE 64\n";
+#endif
 	shader.initialize(_trace_modes(), defines);
 	shader_version = shader.version_create();
 	for (int i = 0; i < TRACE_MAX; i++) {
@@ -463,6 +472,7 @@ void DirectShadows::release(const Ref<RenderSceneBuffersRD> &p_render_buffers) {
 }
 
 bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p_table) {
+#ifdef MODULE_GARDENCORE_ENABLED
 	RayScene *ray_scene = RayScene::get_singleton();
 	if (!ray_scene || !ray_scene->is_ready()) {
 		return false;
@@ -515,9 +525,15 @@ bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p
 	}
 	lamps_prepared = true;
 	return true;
+#else
+	return false;
+#endif
 }
 
 bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table) {
+#ifndef MODULE_GARDENCORE_ENABLED
+	return false;
+#else
 	const bool prepared = lamps_prepared;
 	lamps_prepared = false;
 	RayScene *ray_scene = RayScene::get_singleton();
@@ -776,6 +792,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	viewport->last_projection = p_input.projection;
 	viewport->last_jitter = p_input.jitter;
 	return true;
+#endif
 }
 
 void DirectShadows::_resolve(const Ref<RenderSceneBuffersRD> &p_render_buffers, Ref<ViewportData> p_viewport, const FrameInput &p_input) {
@@ -1052,8 +1069,12 @@ void DirectShadows::serve_dump_request(const Ref<RenderSceneBuffersRD> &p_render
 	report["lamp2_values"] = DirectLightTable::DUMP_LAMP_VALUES;
 	report["hard_resets"] = dump_hard_resets;
 	report["dynamic_lamp_frames"] = dump_dynamic_lamp_frames;
+#ifdef MODULE_GARDENCORE_ENABLED
 	RayScene *ray_scene = RayScene::get_singleton();
 	report["hardware"] = ray_scene && ray_scene->uses_hardware();
+#else
+	report["hardware"] = false;
+#endif
 	if (ok) {
 		const uint32_t *values = reinterpret_cast<const uint32_t *>(counters.ptr());
 		report["lit_pixels"] = values[0];

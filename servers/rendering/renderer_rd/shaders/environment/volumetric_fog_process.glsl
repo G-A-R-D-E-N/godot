@@ -164,7 +164,7 @@ layout(set = 1, binding = 4) uniform texture2DArray ddgi_mean_texture;
 #ifdef DDGI_MEDIUM_DIRECTIONAL
 layout(set = 1, binding = 5) uniform texture2DArray ddgi_moment_texture;
 #endif
-#include "ddgi_inc.glsl"
+#include "../../../../../GardenCore/rendering/gi_stack/shaders/ddgi_inc.glsl"
 #endif
 
 layout(set = 0, binding = 15, std140) uniform Params {

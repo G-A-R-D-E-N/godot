@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "GardenCore/rendering/garden_render_hooks.h"
+
 #include "core/templates/paged_allocator.h"
 #include "servers/rendering/directional_shadow_static_cache.h"
 #include "servers/rendering/multi_uma_buffer.h"
@@ -39,15 +41,18 @@
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
-#include "servers/rendering/renderer_rd/environment/direct_resampler_hooks.h"
 #include "servers/rendering/renderer_rd/environment/direct_shadows.h"
-#include "servers/rendering/renderer_rd/environment/media_renderer_hooks.h"
-#include "servers/rendering/renderer_rd/environment/pt_denoiser.h"
-#include "servers/rendering/renderer_rd/environment/pt_signals.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/integrate_dfg.glsl.gen.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
+#include "GardenCore/rendering/pt_denoiser/pt_signals.h"
+#endif
 
 #ifdef METAL_ENABLED
 #include "servers/rendering/renderer_rd/effects/metal_fx.h"
@@ -166,10 +171,12 @@ public:
 		void ensure_fsr2(RendererRD::FSR2Effect *p_effect);
 		RendererRD::FSR2Context *get_fsr2_context() const { return fsr2_context; }
 
+#ifdef MODULE_GARDENCORE_ENABLED
 		RendererRD::PtSignals pt_signals;
 		RendererRD::PtDenoiser pt_denoiser;
 		RendererRD::PtSignals &get_pt_signals() { return pt_signals; }
 		const RendererRD::PtSignals &get_pt_signals() const { return pt_signals; }
+#endif
 
 #ifdef METAL_MFXTEMPORAL_ENABLED
 		bool ensure_mfx_temporal(RendererRD::MFXTemporalEffect *p_effect);
@@ -198,11 +205,16 @@ private:
 
 	RID render_base_uniform_set;
 	RID default_sky_sh_buffer;
+#ifndef MODULE_GARDENCORE_ENABLED
+	RID default_direct_resampled_texture;
+#endif
 
 	uint64_t lightmap_texture_array_version = 0xFFFFFFFF;
 
 	void _update_render_base_uniform_set();
+#ifdef MODULE_GARDENCORE_ENABLED
 	void _update_pt_signals(const RenderDataRD *p_render_data, bool p_using_ssr, bool p_has_pt_gbuffer);
+#endif
 	void _render_back_depth_pass(const RenderDataRD *p_render_data, bool p_reverse_cull, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, const SceneShaderForwardClustered::ShaderSpecialization &p_base_specialization);
 	RID _setup_sdfgi_render_pass_uniform_set(RID p_albedo_texture, RID p_emission_texture, RID p_emission_aniso_texture, RID p_geom_facing_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index);
 	RID _setup_render_pass_uniform_set(RenderListType p_render_list, const RenderDataRD *p_render_data, bool p_is_multiview, RID p_radiance_texture, const RendererRD::MaterialStorage::Samplers &p_samplers, uint32_t p_uniform_buffer_index, bool p_use_directional_shadow_atlas = false, bool p_bind_back_depth = true, const RenderDataRD *p_exposure_data = nullptr);

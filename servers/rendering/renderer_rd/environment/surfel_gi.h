@@ -31,10 +31,15 @@
 #pragma once
 
 #include "core/templates/local_vector.h"
-#include "servers/rendering/renderer_rd/environment/ddgi.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/surfel.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_buffer_custom_data_rd.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ddgi.h"
+#endif
 
 #define RB_SCOPE_SURFELS SNAME("surfels")
 #define RB_TEX_SURFEL_COVERAGE SNAME("surfel_coverage")
@@ -175,7 +180,9 @@ public:
 	void free();
 
 	void update(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Vector3 &p_anchor, const Projection &p_projection, const Transform3D &p_camera_transform, const Size2i &p_screen_size, bool p_reset = false);
+#ifdef MODULE_GARDENCORE_ENABLED
 	void process(const Ref<SurfelVolume> &p_volume, DDGI &p_ddgi, const Ref<DDGI::Volume> &p_ddgi_volume);
+#endif
 	void validate(const Ref<SurfelVolume> &p_volume, RID p_depth);
 };
 

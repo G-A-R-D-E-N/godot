@@ -530,20 +530,9 @@
 *.py                                          @godotengine/buildsystem
 SConstruct                                    @godotengine/buildsystem
 SCsub                                         @godotengine/buildsystem
-/modules/gi_restir/                             @NomadsReach
-/modules/gi_restir/**/*.py                      @NomadsReach @godotengine/buildsystem
-/modules/gi_restir/**/SCsub                     @NomadsReach @godotengine/buildsystem
-/modules/gi_restir/tests/                       @NomadsReach @godotengine/tests
-/modules/gi_restir_di/                          @NomadsReach
-/modules/gi_restir_di/**/*.py                   @NomadsReach @godotengine/buildsystem
-/modules/gi_restir_di/**/SCsub                  @NomadsReach @godotengine/buildsystem
-/modules/gi_restir_di/tests/                    @NomadsReach @godotengine/tests
-/modules/garden_fx/                             @NomadsReach
-/modules/garden_fx/**/*.py                      @NomadsReach @godotengine/buildsystem
-/modules/garden_fx/**/SCsub                     @NomadsReach @godotengine/buildsystem
-/modules/garden_fx/tests/                       @NomadsReach @godotengine/tests
-/modules/garden_media/                          @NomadsReach
-/modules/garden_media/**/*.py                   @NomadsReach @godotengine/buildsystem
-/modules/garden_media/**/SCsub                  @NomadsReach @godotengine/buildsystem
-/modules/garden_media/tests/                    @NomadsReach @godotengine/tests
+/GardenCore/                                    @NomadsReach
+/GardenCore/**/*.py                             @NomadsReach @godotengine/buildsystem
+/GardenCore/**/SCsub                            @NomadsReach @godotengine/buildsystem
+/GardenCore/**/tests/                           @NomadsReach @godotengine/tests
+/GardenCore/doc_classes/                        @NomadsReach @godotengine/documentation
 /docs/code-notes/                               @NomadsReach

@@ -1,0 +1,70 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+import os
+
+Import("env")
+Import("env_modules")
+
+env_gi_stack = env_modules.Clone()
+
+if "RD_GLSL" in env["BUILDERS"]:
+    gl_include_files = [str(f) for f in Glob("shaders/*_inc.glsl")]
+    glsl_files = [str(f) for f in Glob("shaders/*.glsl") if str(f) not in gl_include_files]
+
+    env_gi_stack.Depends(
+        [f + ".gen.h" for f in glsl_files],
+        gl_include_files
+        + [
+            "#servers/rendering/renderer_rd/shaders/oct_inc.glsl",
+            "#servers/rendering/renderer_rd/shaders/light_data_inc.glsl",
+            "#servers/rendering/renderer_rd/shaders/environment/sharc_cache_inc.glsl",
+            "#servers/rendering/renderer_rd/shaders/environment/surfel_inc.glsl",
+            "#servers/rendering/renderer_rd/shaders/environment/surfel_gather_inc.glsl",
+            "#glsl_builders.py",
+        ],
+    )
+
+    for glsl_file in glsl_files:
+        env_gi_stack.RD_GLSL(glsl_file)
+
+gi_stack_sources = []
+env_gi_stack.add_source_files(
+    gi_stack_sources,
+    [
+        "ddgi.cpp",
+        "ddgi_light_tracker.cpp",
+        "garden_render_bridge.cpp",
+        "gi_compositor.cpp",
+        "ray_accel.cpp",
+        "ray_omm.cpp",
+        "ray_scene.cpp",
+        "ray_scene_alpha.cpp",
+        "ray_scene_assembly.cpp",
+        "ray_scene_backend.cpp",
+        "ray_scene_bvh.cpp",
+        "ray_scene_dirty.cpp",
+        "ray_scene_emitters.cpp",
+        "ray_scene_lights.cpp",
+        "ray_scene_materials.cpp",
+        "ray_scene_pbr.cpp",
+        "rtgi.cpp",
+        "rtgi_restarts.cpp",
+    ],
+)
+lib_gi_stack = env_gi_stack.add_library("garden_gi_stack", gi_stack_sources)
+
+# Place right after libservers so libmodules -> gi_stack and libservers -> gi_stack
+# resolve cleanly on single-pass linkers (GNU ld), while gi_stack -> libcore still resolves downstream.
+libs = list(env["LIBS"])
+inserted = False
+for i, item in enumerate(libs):
+    node = item[0] if isinstance(item, (list, tuple)) and item else item
+    base = os.path.basename(str(node))
+    if base.startswith(("libservers.", "servers.")):
+        libs.insert(i + 1, lib_gi_stack)
+        inserted = True
+        break
+if not inserted:
+    libs.insert(0, lib_gi_stack)
+env["LIBS"] = libs

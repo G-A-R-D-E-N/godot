@@ -32,9 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/math/geometry_3d.h"
-#include "servers/rendering/renderer_rd/environment/ddgi.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
-#include "servers/rendering/renderer_rd/environment/gi_compositor.h"
 #include "servers/rendering/renderer_rd/environment/surfel_gi.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -42,6 +40,13 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/gi_stack/ddgi.h"
+#include "GardenCore/rendering/gi_stack/gi_compositor.h"
+#endif
 
 using namespace RendererRD;
 
@@ -3529,7 +3534,9 @@ GI::GI() {
 }
 
 GI::~GI() {
+#ifdef MODULE_GARDENCORE_ENABLED
 	GICompositor::finalize();
+#endif
 
 	for (int v = 0; v < SHADER_SPECIALIZATION_VARIATIONS; v++) {
 		for (int i = 0; i < MODE_MAX; i++) {
@@ -4052,6 +4059,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 		RD::get_singleton()->buffer_update(rbgi->scene_data_ubo, 0, sizeof(SceneData), &scene_data);
 	}
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	if (p_render_buffers->has_custom_data(RB_SCOPE_DDGI) && p_render_buffers->has_custom_data(RB_SCOPE_SURFELS)) {
 		Size2i size = p_render_buffers->get_texture_slice_size(RB_SCOPE_GI, RB_TEX_AMBIENT, 0);
 		if (p_render_buffers->has_texture(RB_SCOPE_SURFELS, RB_TEX_SURFEL_COVERAGE) && p_render_buffers->get_texture_slice_size(RB_SCOPE_SURFELS, RB_TEX_SURFEL_COVERAGE, 0) != size) {
@@ -4061,6 +4069,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 			p_render_buffers->create_texture(RB_SCOPE_SURFELS, RB_TEX_SURFEL_COVERAGE, RD::DATA_FORMAT_R8G8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, size);
 		}
 	}
+#endif
 
 	// Now compute the contents of our buffers.
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
@@ -4106,6 +4115,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 		pipeline_specialization |= SHADER_SPECIALIZATION_USE_VRS;
 	}
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	Ref<DDGI::Volume> ddgi_volume;
 	if (p_render_buffers->has_custom_data(RB_SCOPE_DDGI)) {
 		ddgi_volume = p_render_buffers->get_custom_data(RB_SCOPE_DDGI);
@@ -4128,6 +4138,16 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 	} else {
 		mode = MODE_VOXEL_GI;
 	}
+#else
+	Mode mode;
+	if (use_sdfgi && use_voxel_gi_instances) {
+		mode = MODE_COMBINED;
+	} else if (use_sdfgi) {
+		mode = MODE_SDFGI;
+	} else {
+		mode = MODE_VOXEL_GI;
+	}
+#endif
 
 	for (uint32_t v = 0; v < p_view_count; v++) {
 		push_constant.view_index = v;
@@ -4307,6 +4327,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[pipeline_specialization][mode].get_rid());
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, rbgi->uniform_set[v], 0);
+#ifdef MODULE_GARDENCORE_ENABLED
 		if (mode == MODE_DDGI || mode == MODE_DDGI_SURFELS) {
 			RID ddgi_shader = shader.version_get_shader(shader_version, (RendererSceneRenderRD::get_singleton()->is_vrs_supported() ? MODE_MAX : 0) + mode);
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache_vec(ddgi_shader, 1, ddgi_volume->gather_uniforms()), 1);
@@ -4316,6 +4337,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, UniformSetCacheRD::get_singleton()->get_cache_vec(ddgi_shader, 2, surfel_uniforms), 2);
 			}
 		}
+#endif
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
 
 		if (rbgi->using_half_size_gi) {
@@ -4327,7 +4349,9 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 
 	RD::get_singleton()->compute_list_end();
 
+#ifdef MODULE_GARDENCORE_ENABLED
 	GICompositor::process(p_render_buffers, p_view_count);
+#endif
 
 	RD::get_singleton()->draw_command_end_label();
 }

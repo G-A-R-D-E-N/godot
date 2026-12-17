@@ -1,0 +1,21 @@
+#!/usr/bin/env python
+from misc.utility.scons_hints import *
+
+import glob
+import os
+
+Import("env")
+Import("env_modules")
+
+env_gardencore = env_modules.Clone()
+env_gardencore.add_source_files(env.modules_sources, "register_types.cpp")
+
+submodules = ["gpak", "baker"]
+if env["rendering_device"]:
+    submodules += ["fx", "media", "rendering"]
+
+gardencore_dir = Dir(".").abspath
+for sub in submodules:
+    SConscript(f"{sub}/SCsub")
+    if env["tests"]:
+        env.modules_tests += sorted(glob.glob(os.path.join(gardencore_dir, sub, "tests", "*.h")))

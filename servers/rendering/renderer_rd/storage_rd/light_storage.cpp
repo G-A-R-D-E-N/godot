@@ -33,11 +33,15 @@
 #include "core/config/project_settings.h"
 #include "core/math/geometry_3d.h"
 #include "core/os/os.h"
-#include "servers/rendering/renderer_rd/environment/ddgi.h"
-#include "servers/rendering/renderer_rd/environment/ray_scene.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_server_globals.h"
+
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_GARDENCORE_ENABLED
+#include "GardenCore/rendering/garden_render_hooks.h"
+#endif
 
 using namespace RendererRD;
 
@@ -1248,13 +1252,15 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 	bool using_forward_ids = forward_id_storage->uses_forward_ids();
 
-	const bool direct_lights_enabled = !using_forward_ids && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled") && RayScene::is_needed();
+#ifdef MODULE_GARDENCORE_ENABLED
+	const bool direct_lights_enabled = !using_forward_ids && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled") && garden_ray_scene_is_needed();
 	const bool track_direct_lights = direct_lights_enabled && p_render_data->reflection_probe.is_null();
 	if (!direct_lights_enabled) {
 		direct_lights.clear();
 	} else if (track_direct_lights) {
 		direct_lights.begin_frame(RSG::rasterizer->get_frame_number());
 	}
+#endif
 
 	for (uint32_t i = 0; i < (omni_light_count + spot_light_count + area_light_count); i++) {
 		uint32_t index;
@@ -1382,6 +1388,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 		light_data.mask = light->cull_mask;
 
 		light_data.flags = 0;
+#ifdef MODULE_GARDENCORE_ENABLED
 		if (track_direct_lights && DirectLightTable::owns(light->direct.owned, type == RSE::LIGHT_AREA, light->cull_mask, energy, light->projector.is_valid())) {
 			DirectLightTable::Lamp lamp;
 			lamp.position = light_transform.origin;
@@ -1402,18 +1409,18 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			lamp.mean_color[1] = linear_col.g * mean_energy;
 			lamp.mean_color[2] = linear_col.b * mean_energy;
 			lamp.shell_count = light->direct.shell_count;
-			const RayScene *ray_scene = RayScene::get_singleton();
 			for (uint32_t k = 0; k < lamp.shell_count; k++) {
 				lamp.shell_instance[k] = light->direct.shell_instance[k];
 				lamp.shell_surface[k] = light->direct.shell_surface[k];
 				uint32_t offset = 0;
 				uint32_t count = 0;
-				if (ray_scene && ray_scene->shell_material_range(lamp.shell_instance[k], offset, count)) {
+				if (garden_ray_scene_shell_material_range(lamp.shell_instance[k], offset, count)) {
 					lamp.resolved |= 1u << k;
 				}
 			}
 			light_data.flags = DirectLightTable::pack_flags(direct_lights.observe(light_instance->self, lamp), shadow_opacity_fade);
 		}
+#endif
 
 		light_data.sscs_index = 0xffffffff;
 		for (uint32_t j = 0; j < p_render_data->local_contact_shadows.size(); j++) {

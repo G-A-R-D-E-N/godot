@@ -1,0 +1,192 @@
+/**************************************************************************/
+/*  garden_texture_baker.h                                                */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "baker_cpu_backend.h"
+#include "baker_gpu_backend.h"
+#include "baker_types.h"
+
+#include "GardenCore/gpak/gpak_writer.h"
+#include "core/object/object.h"
+#include "core/os/condition_variable.h"
+#include "core/os/mutex.h"
+#include "core/os/thread.h"
+#include "core/templates/hash_map.h"
+#include "core/variant/binder_common.h"
+#include "core/variant/dictionary.h"
+
+class GardenTextureBaker : public Object {
+	GDCLASS(GardenTextureBaker, Object);
+
+public:
+	enum Backend {
+		BACKEND_VULKAN_COMPUTE = GardenBaker::BACKEND_VULKAN_COMPUTE,
+		BACKEND_CPU_FALLBACK = GardenBaker::BACKEND_CPU_FALLBACK,
+	};
+
+	enum BakeFormat {
+		FORMAT_BC1 = GardenBaker::FORMAT_BC1,
+		FORMAT_BC2 = GardenBaker::FORMAT_BC2,
+		FORMAT_BC3 = GardenBaker::FORMAT_BC3,
+		FORMAT_BC4 = GardenBaker::FORMAT_BC4,
+		FORMAT_BC5 = GardenBaker::FORMAT_BC5,
+		FORMAT_BC7 = GardenBaker::FORMAT_BC7,
+		FORMAT_R16 = GardenBaker::FORMAT_R16,
+		FORMAT_RGBA8 = GardenBaker::FORMAT_RGBA8,
+		FORMAT_R32F = GardenBaker::FORMAT_R32F,
+	};
+
+	enum MipFlag {
+		MIP_FLAG_NONE = GardenBaker::MIP_FLAG_NONE,
+		MIP_FLAG_SRGB = GardenBaker::MIP_FLAG_SRGB,
+		MIP_FLAG_NORMAL = GardenBaker::MIP_FLAG_NORMAL,
+		MIP_FLAG_ALPHA_WEIGHTED = GardenBaker::MIP_FLAG_ALPHA_WEIGHTED,
+		MIP_FLAG_SPECULAR_AA = GardenBaker::MIP_FLAG_SPECULAR_AA,
+		MIP_FLAG_PRESERVE_ALPHA_COV = GardenBaker::MIP_FLAG_PRESERVE_ALPHA_COV,
+		MIP_FLAG_PRESERVE_STORED_ALPHA = GardenBaker::MIP_FLAG_PRESERVE_STORED_ALPHA,
+	};
+
+private:
+	struct BatchState {
+		Vector<GardenBaker::BakeJob> jobs;
+		Vector<GardenBaker::BakeJobResult> results;
+		bool submitted = false;
+		bool waiting = false;
+		bool completed = false;
+		Error status = OK;
+	};
+
+	static GardenTextureBaker *singleton;
+
+	mutable Mutex state_mutex;
+	mutable BinaryMutex batch_queue_mutex;
+	ConditionVariable batch_queue_cv;
+	ConditionVariable batch_done_cv;
+	Vector<BatchState *> submitted_queue;
+	Thread batch_thread;
+	bool batch_thread_started = false;
+	bool batch_thread_shutdown = false;
+
+	GardenBaker::BakerGpuBackend gpu_backend;
+	GardenBaker::BakerCpuBackend cpu_backend;
+	GardenBaker::IBakerBackend *active_backend = nullptr;
+	int vram_budget_mb = 512;
+	int64_t next_batch_id = 1;
+	HashMap<int64_t, BatchState *> batches;
+
+	void ensure_backend_initialized() const;
+	GardenBaker::IBakerBackend *_get_active_backend();
+	static void _batch_thread_entry(void *p_userdata);
+	void _batch_thread_loop();
+	void _run_batch_now(BatchState *p_batch);
+
+protected:
+	static void _bind_methods();
+
+public:
+	static GardenTextureBaker *get_singleton() { return singleton; }
+	static void register_project_settings();
+
+	GardenTextureBaker();
+	~GardenTextureBaker() override;
+
+	Backend get_backend() const;
+	String get_backend_name() const;
+	bool is_gpu_available() const;
+	int get_vram_budget_mb() const;
+	void set_vram_budget_mb(int p_budget_mb);
+
+	int64_t begin_batch();
+
+	int32_t enqueue_pack_texture(int64_t p_batch_id, const Dictionary &p_spec);
+	int32_t enqueue_normal_to_height(int64_t p_batch_id, const Dictionary &p_spec);
+
+	int32_t enqueue_linear_mips_tail(
+			int64_t p_batch_id,
+			const PackedByteArray &p_rgba8_mip_chain,
+			int p_width,
+			int p_height,
+			int p_mip_count,
+			BakeFormat p_format);
+
+	Error submit_batch(int64_t p_batch_id);
+	Array wait_batch(int64_t p_batch_id);
+
+	Array bake_dds_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_openpbr_heights_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_openpbr_slots_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_openpbr_haze_retro_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_mesh_scenes_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_nif_batch_to_gpak(const String &p_radicle_lib_path, const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_skin_tint_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	PackedFloat32Array bake_vertex_occlusion(
+			const PackedVector3Array &p_positions,
+			const PackedVector3Array &p_normals,
+			const PackedInt32Array &p_indices,
+			const Dictionary &p_options = Dictionary());
+	Array bake_vertex_occlusion_batch(const Array &p_specs);
+	Array detect_hex_lattice_batch(const Array &p_specs);
+	Dictionary pack_animation_batch_to_gpak(
+			const PackedStringArray &p_virtual_paths,
+			const Array &p_items,
+			const Ref<GpakWriter> &p_writer,
+			int p_compression_mode = GpakWriter::COMPRESSION_ZSTD);
+	Array palette_bake_batch(const Array &p_specs);
+	Array composite_tint_layers_batch(const Array &p_specs);
+	PackedByteArray apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts);
+	PackedByteArray bake_cubemap_layer(
+			const PackedByteArray &p_rgba,
+			int p_width,
+			int p_height,
+			const PackedFloat64Array &p_layer,
+			int p_layer_width,
+			int p_layer_height,
+			bool p_chain);
+	PackedByteArray bake_cubemap_atlas_layer(
+			const PackedByteArray &p_rgba,
+			const PackedFloat64Array &p_layer,
+			const Dictionary &p_spec);
+	Dictionary far_shadow_raster_region(const Dictionary &p_spec);
+	Dictionary pack_ba2_audio_batch_to_gpak(
+			const PackedStringArray &p_ba2_paths,
+			const Dictionary &p_options,
+			const Ref<GpakWriter> &p_writer);
+	Dictionary pack_resources_batch_to_gpak(
+			const PackedStringArray &p_virtual_paths,
+			const Array &p_resources,
+			const Ref<GpakWriter> &p_writer,
+			int p_compression_mode = GpakWriter::COMPRESSION_ZSTD,
+			int p_saver_flags = 0);
+};
+
+VARIANT_ENUM_CAST(GardenTextureBaker::Backend);
+VARIANT_ENUM_CAST(GardenTextureBaker::BakeFormat);
+VARIANT_ENUM_CAST(GardenTextureBaker::MipFlag);

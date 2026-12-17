@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GardenSceneryBaker" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../doc/class.xsd">
+	<brief_description>
+		Native CPU bake of proxy textures for merged scenery.
+	</brief_description>
+	<description>
+		[method bake_proxy] keeps no shared state, so threads may call it in parallel.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="bake_proxy" qualifiers="static">
+			<return type="Dictionary" />
+			<param index="0" name="source" type="Dictionary" />
+			<param index="1" name="mesh" type="Dictionary" />
+			<param index="2" name="settings" type="Dictionary" />
+			<description>
+				Bakes a proxy mesh from a source scene. Returns [code]{"error": String}[/code] when the input is rejected, else [code]sums[/code], [code]hits[/code], [code]ao_sums[/code], [code]ao_counts[/code], [code]cover[/code], [code]samples[/code], [code]emission[/code], [code]rays[/code], [code]ao_rays[/code], [code]decal_hits[/code], [code]texels[/code], [code]hit_texels[/code] and [code]ao_invalid[/code].
+				[param source] holds [code]triangles[/code], [code]uvs[/code], [code]normals[/code], [code]tangents[/code], [code]colours[/code], [code]materials[/code], [code]material_table[/code], [code]srgb_to_linear[/code], [code]surface[/code] and optionally [code]occluders[/code] with [code]occluder_alpha[/code]. A tree holds [code]nodes[/code] (32 bytes each), [code]triangles[/code] and [code]ids[/code].
+				A material holds optional [code]albedo[/code], [code]normal[/code], [code]smooth_spec[/code], [code]overlay_palette[/code] and [code]emission_mask[/code] textures ([code]width[/code], [code]height[/code], [code]rgba[/code]), plus [code]overlay_row[/code], [code]base_weight[/code], [code]emission[/code], [code]specular_from_diffuse[/code], [code]alpha_threshold[/code], [code]smoothness[/code], [code]specular[/code] and [code]flags[/code].
+				[param mesh] holds [code]positions[/code], [code]normals[/code], [code]tangents[/code], [code]uvs[/code], [code]indices[/code] and optionally [code]cover_normals[/code]. [param settings] holds [code]size[/code], [code]samples_per_axis[/code], [code]reach[/code], [code]span[/code], [code]flags[/code], [code]emits[/code], [code]ao_rays[/code], [code]ao_reach[/code] and [code]ao_bias[/code].
+			</description>
+		</method>
+	</methods>
+	<constants>
+		<constant name="MATERIAL_ALPHA_TEST" value="1" enum="MaterialFlag" is_bitfield="true">
+			Material flag.
+		</constant>
+		<constant name="MATERIAL_DECAL" value="2" enum="MaterialFlag" is_bitfield="true">
+			Material flag.
+		</constant>
+		<constant name="MATERIAL_SMOOTHNESS_IN_G" value="4" enum="MaterialFlag" is_bitfield="true">
+			Material flag.
+		</constant>
+		<constant name="MATERIAL_PACKED_SMOOTH_SPEC" value="8" enum="MaterialFlag" is_bitfield="true">
+			Material flag.
+		</constant>
+		<constant name="MATERIAL_OVERLAY" value="16" enum="MaterialFlag" is_bitfield="true">
+			Material flag.
+		</constant>
+		<constant name="MATERIAL_CULL_BACK" value="32" enum="MaterialFlag" is_bitfield="true">
+			Material flag.
+		</constant>
+		<constant name="MATERIAL_EMISSION_SCALED" value="64" enum="MaterialFlag" is_bitfield="true">
+			Material flag.
+		</constant>
+		<constant name="MATERIAL_SPECULAR_FROM_DIFFUSE" value="128" enum="MaterialFlag" is_bitfield="true">
+			Material flag.
+		</constant>
+		<constant name="MATERIAL_SPECULAR_COLOR_FROM_WEIGHT" value="256" enum="MaterialFlag" is_bitfield="true">
+			Material flag.
+		</constant>
+		<constant name="BAKE_FROM_OUTSIDE" value="1" enum="BakeFlag" is_bitfield="true">
+			Bake flag.
+		</constant>
+		<constant name="BAKE_COVERAGE" value="2" enum="BakeFlag" is_bitfield="true">
+			Bake flag.
+		</constant>
+		<constant name="BAKE_FAR_VIEW" value="4" enum="BakeFlag" is_bitfield="true">
+			Bake flag.
+		</constant>
+	</constants>
+</class>

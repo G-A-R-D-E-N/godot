@@ -35,8 +35,11 @@
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_default.h"
 
+#include "modules/modules_enabled.gen.h"
+
 using namespace RendererSceneRenderImplementation;
 
+#ifdef MODULE_GARDENCORE_ENABLED
 static void _store_proj_col_major(const Projection &p_proj, float r_out[16]) {
 	for (int c = 0; c < 4; c++) {
 		r_out[c * 4 + 0] = float(p_proj.columns[c][0]);
@@ -156,6 +159,7 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 		RD::get_singleton()->draw_command_end_label();
 	}
 }
+#endif
 
 void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_render_data) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
@@ -170,14 +174,18 @@ void RenderForwardClustered::_render_buffers_debug_draw(const RenderDataRD *p_re
 
 	RID render_target = rb->get_render_target();
 
-	direct_shadows->serve_dump_request(rb);
-	if (GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/debug_view") != 0) {
-		const RID direct_debug = direct_shadows->get_debug_texture(rb);
-		if (direct_debug.is_valid()) {
-			Size2i rtsize = texture_storage->render_target_get_size(render_target);
-			copy_effects->copy_to_fb_rect(direct_debug, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2i(Vector2(), rtsize), false, false, false, true);
+#ifdef MODULE_GARDENCORE_ENABLED
+	if (direct_shadows != nullptr) {
+		direct_shadows->serve_dump_request(rb);
+		if (GLOBAL_GET_CACHED(int, "rendering/global_illumination/direct/debug_view") != 0) {
+			const RID direct_debug = direct_shadows->get_debug_texture(rb);
+			if (direct_debug.is_valid()) {
+				Size2i rtsize = texture_storage->render_target_get_size(render_target);
+				copy_effects->copy_to_fb_rect(direct_debug, texture_storage->render_target_get_rd_framebuffer(render_target), Rect2i(Vector2(), rtsize), false, false, false, true);
+			}
 		}
 	}
+#endif
 
 	if (get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_AO && rb->has_texture(RB_SCOPE_SSAO, RB_FINAL)) {
 		RID final = rb->get_texture_slice(RB_SCOPE_SSAO, RB_FINAL, 0, 0);
