@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GardenAmbientOcclusion" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../doc/class.xsd">
+	<brief_description>
+		Native CPU ambient occlusion over a fixed occluder scene.
+	</brief_description>
+	<description>
+		Call [method create_scene] once; [method sample] may then run on several threads at once.
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="create_scene">
+			<return type="String" />
+			<param index="0" name="scene" type="Dictionary" />
+			<description>
+				Builds the occluder scene. Returns an empty string on success, else the reason it was rejected. A created scene cannot be replaced. [param scene] holds [code]occluders[/code] ([code]nodes[/code], [code]triangles[/code], [code]ids[/code]) and optionally [code]alpha[/code], [code]objects[/code], [code]slots[/code], [code]object_count[/code] and [code]lattice[/code].
+			</description>
+		</method>
+		<method name="sample" qualifiers="const">
+			<return type="Dictionary" />
+			<param index="0" name="params" type="Dictionary" />
+			<param index="1" name="points" type="Dictionary" />
+			<description>
+				Samples occlusion at each point. Returns [code]{"error": String}[/code] when the input is rejected, else [code]values[/code], [code]flags[/code] and [code]counts[/code] (back, near and escaped rays per point). [param points] holds [code]positions[/code], [code]normals[/code], [code]receiver_objects[/code], [code]receiver_alpha[/code] and [code]skyward[/code].
+			</description>
+		</method>
+	</methods>
+	<constants>
+		<constant name="SAMPLE_VALID" value="1" enum="SampleFlag" is_bitfield="true">
+			Every ray was cast.
+		</constant>
+		<constant name="SAMPLE_BURIED" value="2" enum="SampleFlag" is_bitfield="true">
+			The point is below the ground.
+		</constant>
+		<constant name="SAMPLE_NEEDS_CALLBACK" value="4" enum="SampleFlag" is_bitfield="true">
+			A ground lookup left the lattice, so the caller samples this point again on its own ground.
+		</constant>
+	</constants>
+</class>

@@ -457,6 +457,8 @@ opts.Update(env, {**ARGUMENTS, **env.Dictionary()})
 # Detect modules.
 modules_detected = OrderedDict()
 module_search_paths = ["modules"]  # Built-in path.
+if os.path.isdir("GardenCore"):
+    module_search_paths.append("GardenCore")
 
 if env["custom_modules"]:
     paths = env["custom_modules"].split(",")
@@ -468,7 +470,7 @@ if env["custom_modules"]:
             Exit(255)
 
 for path in module_search_paths:
-    if path == "modules":
+    if path in ("modules", "GardenCore"):
         # Built-in modules don't have nested modules,
         # so save the time it takes to parse directories.
         modules = methods.detect_modules(path, recursive=False)
