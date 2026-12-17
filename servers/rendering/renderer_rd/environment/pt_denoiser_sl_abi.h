@@ -220,6 +220,9 @@ struct AdapterInfo : public BaseStructure {
 
 struct FrameToken : public BaseStructure {
 	virtual operator uint32_t() const = 0;
+
+protected:
+	~FrameToken() = default;
 };
 
 struct ViewportHandle : public BaseStructure {
