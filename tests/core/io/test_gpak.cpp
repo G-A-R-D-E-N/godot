@@ -193,6 +193,26 @@ TEST_CASE("[Gpak] Round-trip write, mount, read, seek, and verify") {
 	CHECK(read_all_file_bytes("user://relocated/cache/meshes/house01.scn") == zstd_payload);
 }
 
+TEST_CASE("[Gpak] A backslash after the drive still finds the mounted entry") {
+	ScopedPackedData pd;
+
+	const String gpak_path = TestUtils::get_temp_path("gpak_drive_slash.gpak");
+	const PackedByteArray payload = make_compressible_bytes(2048, 5);
+	{
+		Ref<GpakWriter> writer;
+		writer.instantiate();
+		CHECK(writer->open(gpak_path, 0, "user://garden/cache/", false, 3) == OK);
+		CHECK(writer->add_bytes("textures/wood_d.stex", payload, GpakWriter::COMPRESSION_RAW) == OK);
+		CHECK(writer->finish() == OK);
+	}
+
+	CHECK(GpakArchive::mount(gpak_path, true, "Q:/garden/cache/") == OK);
+	CHECK(read_all_file_bytes("Q:/garden/cache/textures/wood_d.stex") == payload);
+	CHECK(read_all_file_bytes("Q:\\garden/cache/textures/wood_d.stex") == payload);
+	CHECK(read_all_file_bytes("Q:\\garden\\cache\\textures\\wood_d.stex") == payload);
+	CHECK(PackedData::get_singleton()->has_path("Q:\\garden/cache/textures/wood_d.stex"));
+}
+
 TEST_CASE("[Gpak] Content-addressed SHA-256 deduplication") {
 	ScopedPackedData pd;
 
