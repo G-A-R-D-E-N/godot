@@ -29,7 +29,29 @@ if "RD_GLSL" in env["BUILDERS"]:
         env_gi_stack.RD_GLSL(glsl_file)
 
 gi_stack_sources = []
-env_gi_stack.add_source_files(gi_stack_sources, "*.cpp")
+env_gi_stack.add_source_files(
+    gi_stack_sources,
+    [
+        "ddgi.cpp",
+        "ddgi_light_tracker.cpp",
+        "garden_render_bridge.cpp",
+        "gi_compositor.cpp",
+        "ray_accel.cpp",
+        "ray_omm.cpp",
+        "ray_scene.cpp",
+        "ray_scene_alpha.cpp",
+        "ray_scene_assembly.cpp",
+        "ray_scene_backend.cpp",
+        "ray_scene_bvh.cpp",
+        "ray_scene_dirty.cpp",
+        "ray_scene_emitters.cpp",
+        "ray_scene_lights.cpp",
+        "ray_scene_materials.cpp",
+        "ray_scene_pbr.cpp",
+        "rtgi.cpp",
+        "rtgi_restarts.cpp",
+    ],
+)
 lib_gi_stack = env_gi_stack.add_library("garden_gi_stack", gi_stack_sources)
 
 # Place right after libservers so libmodules -> gi_stack and libservers -> gi_stack
