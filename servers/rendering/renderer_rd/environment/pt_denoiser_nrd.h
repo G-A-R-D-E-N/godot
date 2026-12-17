@@ -47,6 +47,8 @@ public:
 
 	explicit PtDenoiserNrd(PtDenoiser *p_owner);
 	~PtDenoiserNrd();
+	PtDenoiserNrd(const PtDenoiserNrd &) = delete;
+	PtDenoiserNrd &operator=(const PtDenoiserNrd &) = delete;
 
 	bool dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config);
 	void release();
@@ -96,6 +98,7 @@ private:
 	Size2i allocated_size;
 	uint32_t frame_counter = 0;
 	bool restart_history = false;
+	bool clear_history = false;
 
 	PtNrdPackShaderRD *pack_shader = nullptr;
 	RID pack_version;

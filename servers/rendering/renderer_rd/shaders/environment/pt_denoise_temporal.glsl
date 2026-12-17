@@ -64,8 +64,7 @@ vec3 karis_compress(vec3 p_c) {
 }
 
 vec3 karis_expand(vec3 p_c) {
-	float l = min(luma(p_c), 0.9995);
-	return p_c / max(1.0 - l, 5e-4);
+	return p_c / max(1.0 - luma(p_c), 1.0 / 65001.0);
 }
 
 void gather_neighborhood(texture2D p_tex, vec2 p_uv, out vec3 r_mean, out vec3 r_sigma) {

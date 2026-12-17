@@ -108,6 +108,8 @@ public:
 	};
 
 	PtDenoiser() = default;
+	PtDenoiser(const PtDenoiser &) = delete;
+	PtDenoiser &operator=(const PtDenoiser &) = delete;
 	~PtDenoiser();
 
 	void register_external_backend(Backend p_backend, const ExternalBackendHook &p_hook);

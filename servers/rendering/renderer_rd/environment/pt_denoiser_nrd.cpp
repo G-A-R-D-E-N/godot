@@ -30,6 +30,7 @@
 
 #include "pt_denoiser_nrd.h"
 
+#include "core/io/file_access.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
 #include "servers/rendering/renderer_rd/shaders/environment/pt_nrd_pack.glsl.gen.h"
@@ -56,6 +57,20 @@ static RID _create_rw_tex(RD *p_rd, int p_w, int p_h, RD::DataFormat p_fmt) {
 	tf.height = MAX(1, p_h);
 	tf.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 	return p_rd->texture_create(tf, RD::TextureView());
+}
+
+static bool _is_nrd_abi_compatible(const NrdAbi::LibraryDesc *p_desc) {
+	if (p_desc == nullptr) {
+		return false;
+	}
+	const bool compatible = p_desc->versionMajor == 4 && p_desc->versionMinor == 18 &&
+			p_desc->normalEncoding == NrdAbi::NormalEncoding::R10_G10_B10_A2_UNORM &&
+			p_desc->roughnessEncoding == NrdAbi::RoughnessEncoding::LINEAR;
+	if (!compatible) {
+		print_line(vformat("PT_DENOISER_NRD fail step=abi version=%d.%d normal_encoding=%d roughness_encoding=%d",
+				int(p_desc->versionMajor), int(p_desc->versionMinor), int(p_desc->normalEncoding), int(p_desc->roughnessEncoding)));
+	}
+	return compatible;
 }
 
 PtDenoiser::ExternalBackendHook PtDenoiserNrd::create_hook(PtDenoiser *p_owner) {
@@ -142,20 +157,20 @@ bool PtDenoiserNrd::_load_library() {
 	candidates.push_back("NRD.dll");
 
 	for (const String &path : candidates) {
-		if (os->open_dynamic_library(path, dll_handle) == OK && dll_handle != nullptr) {
-			break;
+		if (path.is_absolute_path() && !FileAccess::exists(path)) {
+			continue;
 		}
-		dll_handle = nullptr;
-	}
-	if (dll_handle == nullptr) {
-		return false;
-	}
-	if (!_resolve_symbols()) {
+		if (os->open_dynamic_library(path, dll_handle) != OK || dll_handle == nullptr) {
+			dll_handle = nullptr;
+			continue;
+		}
+		if (_resolve_symbols() && _is_nrd_abi_compatible(fn_get_library_desc())) {
+			return true;
+		}
 		os->close_dynamic_library(dll_handle);
 		dll_handle = nullptr;
-		return false;
 	}
-	return true;
+	return false;
 }
 
 bool PtDenoiserNrd::_resolve_symbols() {
@@ -317,16 +332,19 @@ bool PtDenoiserNrd::_compile_nrd_pipelines(RD *p_rd) {
 }
 
 bool PtDenoiserNrd::_ensure_pack_pipeline(RD *p_rd) {
-	if (pack_pipeline.is_valid()) {
-		return true;
+	if (pack_shader == nullptr) {
+		Vector<String> modes;
+		modes.push_back("");
+		pack_shader = memnew(PtNrdPackShaderRD);
+		pack_shader->initialize(modes);
+		pack_version = pack_shader->version_create();
 	}
-	Vector<String> modes;
-	modes.push_back("");
-	pack_shader = memnew(PtNrdPackShaderRD);
-	pack_shader->initialize(modes);
-	pack_version = pack_shader->version_create();
-	pack_pipeline = p_rd->compute_pipeline_create(pack_shader->version_get_shader(pack_version, 0));
-	pack_ubo = p_rd->uniform_buffer_create(sizeof(PackParamsUbo));
+	if (!pack_pipeline.is_valid()) {
+		pack_pipeline = p_rd->compute_pipeline_create(pack_shader->version_get_shader(pack_version, 0));
+	}
+	if (!pack_ubo.is_valid()) {
+		pack_ubo = p_rd->uniform_buffer_create(sizeof(PackParamsUbo));
+	}
 	return pack_pipeline.is_valid() && pack_ubo.is_valid();
 }
 
@@ -382,8 +400,21 @@ bool PtDenoiserNrd::_sync_textures(RD *p_rd, const Size2i &p_size) {
 		const uint16_t d = MAX<uint16_t>(1, inst_desc.transientPool[i].downsampleFactor);
 		transient_pool[i] = _create_rw_tex(p_rd, (p_size.x + d - 1) / d, (p_size.y + d - 1) / d, map_nrd_format(inst_desc.transientPool[i].format));
 	}
+	bool complete = in_diff.is_valid() && in_spec.is_valid() && in_nr.is_valid() && in_viewz.is_valid() &&
+			in_mv.is_valid() && out_diff.is_valid() && out_spec.is_valid();
+	for (const RID &r : permanent_pool) {
+		complete = complete && r.is_valid();
+	}
+	for (const RID &r : transient_pool) {
+		complete = complete && r.is_valid();
+	}
+	if (!complete) {
+		_release_textures(p_rd);
+		return false;
+	}
 	allocated_size = p_size;
-	return in_diff.is_valid() && out_diff.is_valid();
+	clear_history = true;
+	return true;
 }
 
 bool PtDenoiserNrd::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs) {
@@ -394,10 +425,13 @@ bool PtDenoiserNrd::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_in
 	ubo.height = uint32_t(p_inputs.size.y);
 	ubo.z_near = MAX(p_inputs.camera_near, 1e-4f);
 	ubo.z_far = MAX(p_inputs.camera_far, ubo.z_near + 1.0f);
-	ubo.hit_dist_a = 3.0f;
-	ubo.hit_dist_b = 0.1f;
-	ubo.hit_dist_c = 20.0f;
-	p_rd->buffer_update(pack_ubo, 0, sizeof(PackParamsUbo), &ubo);
+	const NrdAbi::ReblurHitDistanceParameters hit_dist;
+	ubo.hit_dist_a = hit_dist.A;
+	ubo.hit_dist_b = hit_dist.B;
+	ubo.hit_dist_c = hit_dist.C;
+	if (p_rd->buffer_update(pack_ubo, 0, sizeof(PackParamsUbo), &ubo) != OK) {
+		return false;
+	}
 
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 	const RID sh = pack_shader->version_get_shader(pack_version, 0);
@@ -456,7 +490,9 @@ bool PtDenoiserNrd::_dispatch_nrd_pass(RD *p_rd, const NrdAbi::DispatchDesc &p_d
 	}
 	const CompiledPipeline &cp = pipelines[p_disp.pipelineIndex];
 	if (cp.has_constants && p_disp.constantBufferData != nullptr && p_disp.constantBufferDataSize > 0 && !p_disp.constantBufferDataMatchesPreviousDispatch) {
-		p_rd->buffer_update(nrd_ubo, 0, p_disp.constantBufferDataSize, p_disp.constantBufferData);
+		if (p_rd->buffer_update(nrd_ubo, 0, p_disp.constantBufferDataSize, p_disp.constantBufferData) != OK) {
+			return false;
+		}
 	}
 
 	LocalVector<RD::Uniform> res_uniforms;
@@ -530,6 +566,9 @@ bool PtDenoiserNrd::dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDe
 	common.rectSizePrev[1] = uint16_t(p_inputs.size.y);
 	common.frameIndex = p_inputs.frame_index ? p_inputs.frame_index : frame_counter;
 	common.accumulationMode = (p_inputs.history_reset || restart_history) ? NrdAbi::AccumulationMode::RESTART : NrdAbi::AccumulationMode::CONTINUE;
+	if (clear_history) {
+		common.accumulationMode = NrdAbi::AccumulationMode::CLEAR_AND_RESTART;
+	}
 	restart_history = true; // Stays set if this frame fails partway, so partial history is discarded.
 	fn_set_common_settings(*nrd_instance, common);
 
@@ -552,6 +591,7 @@ bool PtDenoiserNrd::dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDe
 		return false;
 	}
 	restart_history = false;
+	clear_history = false;
 	frame_counter++;
 	if (!banner_printed) {
 		banner_printed = true;

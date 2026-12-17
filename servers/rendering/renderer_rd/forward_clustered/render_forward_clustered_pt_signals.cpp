@@ -109,7 +109,7 @@ void RenderForwardClustered::_update_pt_signals(const RenderDataRD *p_render_dat
 		pt_in.specular_f0_rough = rb_data->pt_signals.get_specular_f0_rough();
 		pt_in.normal_roughness = normal_roughness;
 		pt_in.depth = depth;
-		pt_in.primary_mv = rb->get_velocity_buffer(false);
+		pt_in.primary_mv = rb->has_velocity_buffer(false) ? rb->get_velocity_buffer(false, 0) : RID();
 		pt_in.specular_mv = rb_data->pt_signals.get_specular_mv();
 		pt_in.emission = rb->has_texture(pt_scope, pt_emission) ? rb->get_texture_slice(pt_scope, pt_emission, 0, 0) : RID();
 		pt_in.output_hdr = rb->get_internal_texture(0);

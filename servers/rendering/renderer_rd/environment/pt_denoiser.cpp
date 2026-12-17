@@ -30,7 +30,12 @@
 
 #include "servers/rendering/renderer_rd/environment/pt_denoiser.h"
 
+#include "core/config/project_settings.h"
+#include "core/math/math_funcs.h"
+#include "core/os/os.h"
 #include "core/string/print_string.h"
+#include "servers/rendering/renderer_rd/environment/pt_denoiser_dlss_rr.h"
+#include "servers/rendering/renderer_rd/environment/pt_denoiser_nrd.h"
 #include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_atrous.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_remodulate.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_temporal.glsl.gen.h"
@@ -45,21 +50,43 @@ static void _free_rid_if_valid(RD *p_rd, RID &r_rid) {
 	}
 }
 
+template <typename T>
+static bool _ensure_compute_pipeline(RD *p_rd, T *&r_shader, RID &r_version, RID &r_pipeline) {
+	if (r_shader == nullptr) {
+		Vector<String> modes;
+		modes.push_back("\n");
+		r_shader = memnew(T);
+		r_shader->initialize(modes);
+		r_version = r_shader->version_create();
+	}
+	if (!r_pipeline.is_valid() && r_version.is_valid()) {
+		const RID sh = r_shader->version_get_shader(r_version, 0);
+		if (sh.is_valid()) {
+			r_pipeline = p_rd->compute_pipeline_create(sh);
+		}
+	}
+	return r_pipeline.is_valid();
+}
+
 PtDenoiser::Config PtDenoiser::Config::sanitized(const Config &p_cfg) {
 	Config out = p_cfg;
 	if (int(out.backend) < 0 || int(out.backend) >= BACKEND_MAX) {
 		out.backend = BACKEND_NATIVE_REBLUR;
 	}
 	out.atrous_iterations = CLAMP(out.atrous_iterations, 1u, MAX_ATROUS_ITERS);
-	out.max_accum_frames = CLAMP(out.max_accum_frames, 1.0f, 128.0f);
-	out.disocclusion_normal_cos = CLAMP(out.disocclusion_normal_cos, 0.0f, 0.999f);
-	out.disocclusion_depth_rel = CLAMP(out.disocclusion_depth_rel, 0.001f, 0.5f);
-	out.firefly_clamp_k = CLAMP(out.firefly_clamp_k, 0.5f, 8.0f);
-	out.fast_history_weight = CLAMP(out.fast_history_weight, 0.02f, 1.0f);
-	out.phi_normal = CLAMP(out.phi_normal, 1.0f, 256.0f);
-	out.phi_depth = CLAMP(out.phi_depth, 0.1f, 32.0f);
-	out.phi_luma = CLAMP(out.phi_luma, 0.25f, 32.0f);
-	out.max_radiance = CLAMP(out.max_radiance, 1.0f, 65000.0f);
+	const Config def;
+	const auto clamp_finite = [](float &r_value, float p_default, float p_min, float p_max) {
+		r_value = CLAMP(Math::is_finite(r_value) ? r_value : p_default, p_min, p_max);
+	};
+	clamp_finite(out.max_accum_frames, def.max_accum_frames, 1.0f, 128.0f);
+	clamp_finite(out.disocclusion_normal_cos, def.disocclusion_normal_cos, 0.0f, 0.999f);
+	clamp_finite(out.disocclusion_depth_rel, def.disocclusion_depth_rel, 0.001f, 0.5f);
+	clamp_finite(out.firefly_clamp_k, def.firefly_clamp_k, 0.5f, 8.0f);
+	clamp_finite(out.fast_history_weight, def.fast_history_weight, 0.02f, 1.0f);
+	clamp_finite(out.phi_normal, def.phi_normal, 1.0f, 256.0f);
+	clamp_finite(out.phi_depth, def.phi_depth, 0.1f, 32.0f);
+	clamp_finite(out.phi_luma, def.phi_luma, 0.25f, 32.0f);
+	clamp_finite(out.max_radiance, def.max_radiance, 1.0f, 65000.0f);
 	return out;
 }
 
@@ -82,7 +109,10 @@ void PtDenoiser::register_external_backend(Backend p_backend, const ExternalBack
 	if (p_backend != BACKEND_EXTERNAL_NRD && p_backend != BACKEND_EXTERNAL_DLSS_RR) {
 		return;
 	}
-	unregister_external_backend(p_backend);
+	const ExternalBackendHook &current = external_hooks[p_backend];
+	if (current.user_data != p_hook.user_data || current.release != p_hook.release) {
+		unregister_external_backend(p_backend);
+	}
 	external_hooks[p_backend] = p_hook;
 }
 
@@ -116,37 +146,10 @@ bool PtDenoiser::_ensure_pipelines() {
 	if (rd == nullptr) {
 		return false;
 	}
-	Vector<String> modes;
-	modes.push_back("\n");
-
-	if (temporal_shader == nullptr) {
-		temporal_shader = memnew(PtDenoiseTemporalShaderRD);
-		temporal_shader->initialize(modes);
-		temporal_version = temporal_shader->version_create();
-		RID sh = temporal_version.is_valid() ? temporal_shader->version_get_shader(temporal_version, 0) : RID();
-		if (sh.is_valid()) {
-			temporal_pipeline = rd->compute_pipeline_create(sh);
-		}
-	}
-	if (atrous_shader == nullptr) {
-		atrous_shader = memnew(PtDenoiseAtrousShaderRD);
-		atrous_shader->initialize(modes);
-		atrous_version = atrous_shader->version_create();
-		RID sh = atrous_version.is_valid() ? atrous_shader->version_get_shader(atrous_version, 0) : RID();
-		if (sh.is_valid()) {
-			atrous_pipeline = rd->compute_pipeline_create(sh);
-		}
-	}
-	if (remod_shader == nullptr) {
-		remod_shader = memnew(PtDenoiseRemodulateShaderRD);
-		remod_shader->initialize(modes);
-		remod_version = remod_shader->version_create();
-		RID sh = remod_version.is_valid() ? remod_shader->version_get_shader(remod_version, 0) : RID();
-		if (sh.is_valid()) {
-			remod_pipeline = rd->compute_pipeline_create(sh);
-		}
-	}
-	return temporal_pipeline.is_valid() && atrous_pipeline.is_valid() && remod_pipeline.is_valid();
+	const bool temporal_ok = _ensure_compute_pipeline(rd, temporal_shader, temporal_version, temporal_pipeline);
+	const bool atrous_ok = _ensure_compute_pipeline(rd, atrous_shader, atrous_version, atrous_pipeline);
+	const bool remod_ok = _ensure_compute_pipeline(rd, remod_shader, remod_version, remod_pipeline);
+	return temporal_ok && atrous_ok && remod_ok;
 }
 
 bool PtDenoiser::_ensure_shared_resources(RD *p_rd) {
@@ -181,15 +184,17 @@ bool PtDenoiser::_ensure_shared_resources(RD *p_rd) {
 	if (!temporal_ubo.is_valid()) {
 		temporal_ubo = p_rd->uniform_buffer_create(sizeof(TemporalParamsUbo));
 	}
+	bool atrous_ubos_ok = true;
 	for (uint32_t i = 0; i < MAX_ATROUS_ITERS; i++) {
 		if (!atrous_ubos[i].is_valid()) {
 			atrous_ubos[i] = p_rd->uniform_buffer_create(sizeof(AtrousParamsUbo));
 		}
+		atrous_ubos_ok = atrous_ubos_ok && atrous_ubos[i].is_valid();
 	}
 	if (!remod_ubo.is_valid()) {
 		remod_ubo = p_rd->uniform_buffer_create(sizeof(RemodulateParamsUbo));
 	}
-	return linear_sampler.is_valid() && nearest_sampler.is_valid() && dummy_black.is_valid() && temporal_ubo.is_valid() && remod_ubo.is_valid();
+	return linear_sampler.is_valid() && nearest_sampler.is_valid() && dummy_black.is_valid() && temporal_ubo.is_valid() && atrous_ubos_ok && remod_ubo.is_valid();
 }
 
 bool PtDenoiser::_allocate_textures(const Size2i &p_size, RD::DataFormat p_nr_format) {
@@ -260,13 +265,15 @@ bool PtDenoiser::_dispatch_temporal(RD *p_rd, const FrameInputs &p_inputs, const
 	ubo.inv_size[1] = 1.0f / float(p_inputs.size.y);
 	ubo.width = uint32_t(p_inputs.size.x);
 	ubo.height = uint32_t(p_inputs.size.y);
-	ubo.history_valid = (history_valid && !p_inputs.history_reset) ? 1u : 0u;
+	ubo.history_valid = history_valid ? 1u : 0u;
 	ubo.max_accum_frames = p_cfg.max_accum_frames;
 	ubo.disocclusion_normal_cos = p_cfg.disocclusion_normal_cos;
 	ubo.disocclusion_depth_rel = p_cfg.disocclusion_depth_rel;
 	ubo.firefly_clamp_k = p_cfg.firefly_clamp_k;
 	ubo.fast_history_weight = p_cfg.fast_history_weight;
-	p_rd->buffer_update(temporal_ubo, 0, sizeof(ubo), &ubo);
+	if (p_rd->buffer_update(temporal_ubo, 0, sizeof(ubo), &ubo) != OK) {
+		return false;
+	}
 
 	const RID us = usc->get_cache(sh, 0,
 			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, temporal_ubo),
@@ -320,7 +327,9 @@ bool PtDenoiser::_dispatch_atrous(RD *p_rd, const FrameInputs &p_inputs, const C
 		ubo.phi_normal = p_cfg.phi_normal;
 		ubo.phi_depth = p_cfg.phi_depth;
 		ubo.phi_luma = p_cfg.phi_luma;
-		p_rd->buffer_update(atrous_ubos[iter], 0, sizeof(ubo), &ubo);
+		if (p_rd->buffer_update(atrous_ubos[iter], 0, sizeof(ubo), &ubo) != OK) {
+			return false;
+		}
 
 		const RID us = usc->get_cache(sh, 0,
 				RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, atrous_ubos[iter]),
@@ -365,7 +374,9 @@ bool PtDenoiser::_dispatch_remodulate(RD *p_rd, const FrameInputs &p_inputs, con
 	ubo.has_emission = p_inputs.emission.is_valid() ? 1u : 0u;
 	ubo.max_radiance = p_cfg.max_radiance;
 	ubo.decode_ycocg = p_decode_ycocg ? 1u : 0u;
-	p_rd->buffer_update(remod_ubo, 0, sizeof(ubo), &ubo);
+	if (p_rd->buffer_update(remod_ubo, 0, sizeof(ubo), &ubo) != OK) {
+		return false;
+	}
 
 	const RID us = usc->get_cache(sh, 0,
 			RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, remod_ubo),
@@ -414,12 +425,16 @@ bool PtDenoiser::denoise(const FrameInputs &p_inputs, const Config &p_config) {
 		return false;
 	}
 	const Config cfg = Config::sanitized(p_config);
+	if (p_inputs.history_reset) {
+		history_valid = false;
+	}
 	if (!default_backends_registered && (cfg.backend == BACKEND_EXTERNAL_NRD || cfg.backend == BACKEND_EXTERNAL_DLSS_RR) && !external_hooks[cfg.backend].is_valid()) {
 		register_default_external_backends();
 	}
 	const Backend active = resolve_active_backend(cfg);
 	if (active != BACKEND_NATIVE_REBLUR && external_hooks[active].dispatch(p_inputs, cfg, external_hooks[active].user_data)) {
 		last_logged_backend = active;
+		history_valid = false;
 		return true;
 	}
 
@@ -475,6 +490,7 @@ void PtDenoiser::release_textures() {
 void PtDenoiser::release() {
 	unregister_external_backend(BACKEND_EXTERNAL_NRD);
 	unregister_external_backend(BACKEND_EXTERNAL_DLSS_RR);
+	default_backends_registered = false;
 	release_textures();
 
 	RD *rd = RD::get_singleton();
@@ -516,5 +532,43 @@ void PtDenoiser::release() {
 			memdelete(remod_shader);
 			remod_shader = nullptr;
 		}
+	}
+}
+
+void PtDenoiser::register_project_settings() {
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/path_tracing/denoiser_backend", PROPERTY_HINT_ENUM, "Native,NRD,DLSS-RR"), 0);
+}
+
+PtDenoiser::Backend PtDenoiser::resolve_configured_backend() {
+	OS *os = OS::get_singleton();
+	if (os != nullptr) {
+		const String env = os->get_environment("GARDEN_PT_DENOISER_BACKEND").strip_edges().to_lower();
+		if (env == "nrd") {
+			return BACKEND_EXTERNAL_NRD;
+		}
+		if (env == "dlss_rr" || env == "dlss-rr" || env == "dlssrr") {
+			return BACKEND_EXTERNAL_DLSS_RR;
+		}
+		if (env == "native") {
+			return BACKEND_NATIVE_REBLUR;
+		}
+	}
+	const int setting = int(GLOBAL_GET_CACHED(int, "rendering/global_illumination/path_tracing/denoiser_backend"));
+	if (setting == int(BACKEND_EXTERNAL_NRD)) {
+		return BACKEND_EXTERNAL_NRD;
+	}
+	if (setting == int(BACKEND_EXTERNAL_DLSS_RR)) {
+		return BACKEND_EXTERNAL_DLSS_RR;
+	}
+	return BACKEND_NATIVE_REBLUR;
+}
+
+void PtDenoiser::register_default_external_backends() {
+	default_backends_registered = true;
+	if (!external_hooks[BACKEND_EXTERNAL_NRD].is_valid()) {
+		register_external_backend(BACKEND_EXTERNAL_NRD, PtDenoiserNrd::create_hook(this));
+	}
+	if (!external_hooks[BACKEND_EXTERNAL_DLSS_RR].is_valid()) {
+		register_external_backend(BACKEND_EXTERNAL_DLSS_RR, PtDenoiserDlssRr::create_hook());
 	}
 }

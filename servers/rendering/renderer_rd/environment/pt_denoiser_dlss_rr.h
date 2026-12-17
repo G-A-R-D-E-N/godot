@@ -47,6 +47,8 @@ public:
 
 	PtDenoiserDlssRr() = default;
 	~PtDenoiserDlssRr();
+	PtDenoiserDlssRr(const PtDenoiserDlssRr &) = delete;
+	PtDenoiserDlssRr &operator=(const PtDenoiserDlssRr &) = delete;
 
 	bool dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config);
 	void release();
@@ -105,7 +107,7 @@ private:
 	void _release_textures(RD *p_rd);
 	bool _dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config);
 	void _dispatch_add_emission(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs);
-	SlAbi::Resource _make_vk_resource(RD *p_rd, RID p_tex, const Size2i &p_size, uint32_t p_vk_layout, uint32_t p_vk_usage) const;
+	SlAbi::Resource _make_vk_resource(RD *p_rd, RID p_tex, const Size2i &p_size, uint32_t p_vk_layout) const;
 	static bool _hook_dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config, void *p_user_data);
 	static void _hook_release(void *p_user_data);
 };

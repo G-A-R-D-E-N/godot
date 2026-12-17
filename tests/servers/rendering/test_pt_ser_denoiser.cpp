@@ -106,6 +106,12 @@ TEST_CASE("[PT Denoiser] Config sanitization, FrameInputs validation, and NRD/DL
 	CHECK(clean.max_accum_frames == doctest::Approx(1.0f));
 	CHECK(clean.firefly_clamp_k == doctest::Approx(0.5f));
 
+	bad.max_accum_frames = NAN;
+	bad.max_radiance = INFINITY;
+	const PtDenoiser::Config finite = PtDenoiser::Config::sanitized(bad);
+	CHECK(finite.max_accum_frames == doctest::Approx(32.0f));
+	CHECK(finite.max_radiance == doctest::Approx(65000.0f));
+
 	PtDenoiser::FrameInputs empty_inputs;
 	CHECK_FALSE(empty_inputs.is_valid_for_dispatch());
 
@@ -134,6 +140,15 @@ TEST_CASE("[PT Denoiser] Config sanitization, FrameInputs validation, and NRD/DL
 	CHECK(valid_inputs.is_valid_for_dispatch());
 	CHECK(denoiser.denoise(valid_inputs, nrd_cfg));
 	CHECK(nrd_state.dispatch_calls == 1);
+
+	denoiser.register_external_backend(PtDenoiser::BACKEND_EXTERNAL_NRD, hook);
+	CHECK(nrd_state.release_calls == 0);
+
+	if (RD::get_singleton() == nullptr) {
+		nrd_state.succeed = false;
+		CHECK_FALSE(denoiser.denoise(valid_inputs, nrd_cfg));
+		CHECK(nrd_state.dispatch_calls == 2);
+	}
 
 	denoiser.unregister_external_backend(PtDenoiser::BACKEND_EXTERNAL_NRD);
 	CHECK_FALSE(denoiser.has_external_backend(PtDenoiser::BACKEND_EXTERNAL_NRD));

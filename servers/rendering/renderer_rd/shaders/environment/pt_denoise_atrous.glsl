@@ -31,6 +31,11 @@ float luma(vec3 p_c) {
 	return dot(p_c, vec3(0.2126, 0.7152, 0.0722));
 }
 
+float compressed_luma(vec3 p_c) {
+	float l = luma(p_c);
+	return l / (1.0 + l);
+}
+
 vec3 decode_normal(vec3 p_enc) {
 	vec3 n = p_enc * 2.0 - 1.0;
 	float len = length(n);
@@ -74,8 +79,8 @@ void main() {
 	vec4 c_nr = textureLod(sampler2D(normal_roughness_tex, nearest_sampler), uv, 0.0);
 	vec3 c_normal = decode_normal(c_nr.xyz);
 	float c_rough = decode_roughness(c_nr.a);
-	float c_ld = luma(c_diff.rgb);
-	float c_ls = luma(c_spec.rgb);
+	float c_ld = compressed_luma(c_diff.rgb);
+	float c_ls = compressed_luma(c_spec.rgb);
 	float sigma_d = sqrt(max(c_diff.a, 1e-5)) * params.phi_luma + 1e-4;
 	float sigma_s = sqrt(max(c_spec.a, 1e-5)) * params.phi_luma * mix(0.5, 1.25, c_rough) + 1e-4;
 	float spec_normal_exp = mix(params.phi_normal * 2.0, params.phi_normal, c_rough);
@@ -116,7 +121,7 @@ void main() {
 
 		vec4 q_diff = textureLod(sampler2D(in_diffuse_tex, nearest_sampler), quv, 0.0);
 		if (is_finite4(q_diff)) {
-			float wd = kw * wz * pow(ndot, params.phi_normal) * exp(-abs(c_ld - luma(q_diff.rgb)) / sigma_d);
+			float wd = kw * wz * pow(ndot, params.phi_normal) * exp(-abs(c_ld - compressed_luma(q_diff.rgb)) / sigma_d);
 			sum_d += q_diff.rgb * wd;
 			sum_vd += max(q_diff.a, 0.0) * wd * wd;
 			w_d += wd;
@@ -126,7 +131,7 @@ void main() {
 			vec4 q_spec = textureLod(sampler2D(in_specular_tex, nearest_sampler), quv, 0.0);
 			if (is_finite4(q_spec)) {
 				float wr = exp(-abs(c_rough - q_rough) / rough_denom);
-				float ws = kw * wz * wr * pow(ndot, spec_normal_exp) * exp(-abs(c_ls - luma(q_spec.rgb)) / sigma_s);
+				float ws = kw * wz * wr * pow(ndot, spec_normal_exp) * exp(-abs(c_ls - compressed_luma(q_spec.rgb)) / sigma_s);
 				sum_s += q_spec.rgb * ws;
 				sum_vs += max(q_spec.a, 0.0) * ws * ws;
 				w_s += ws;

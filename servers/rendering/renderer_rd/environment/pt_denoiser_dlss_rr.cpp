@@ -30,6 +30,7 @@
 
 #include "pt_denoiser_dlss_rr.h"
 
+#include "core/io/file_access.h"
 #include "core/math/projection.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
@@ -42,7 +43,32 @@ using namespace RendererRD;
 
 static constexpr uint32_t VK_LAYOUT_GENERAL = 1;
 static constexpr uint32_t VK_LAYOUT_SHADER_READ_ONLY = 5;
-static constexpr uint32_t VK_USAGE_SAMPLED_STORAGE = 0x00000004u | 0x00000008u;
+
+static uint32_t _vk_usage_from_rd(uint32_t p_usage_bits) {
+	uint32_t usage = 0;
+	if (p_usage_bits & RD::TEXTURE_USAGE_CAN_COPY_FROM_BIT) {
+		usage |= 0x00000001u; // VK_IMAGE_USAGE_TRANSFER_SRC_BIT
+	}
+	if (p_usage_bits & (RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT)) {
+		usage |= 0x00000002u; // VK_IMAGE_USAGE_TRANSFER_DST_BIT
+	}
+	if (p_usage_bits & RD::TEXTURE_USAGE_SAMPLING_BIT) {
+		usage |= 0x00000004u; // VK_IMAGE_USAGE_SAMPLED_BIT
+	}
+	if (p_usage_bits & RD::TEXTURE_USAGE_STORAGE_BIT) {
+		usage |= 0x00000008u; // VK_IMAGE_USAGE_STORAGE_BIT
+	}
+	if (p_usage_bits & RD::TEXTURE_USAGE_COLOR_ATTACHMENT_BIT) {
+		usage |= 0x00000010u; // VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
+	}
+	if (p_usage_bits & (RD::TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | RD::TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT)) {
+		usage |= 0x00000020u; // VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+	}
+	if (p_usage_bits & RD::TEXTURE_USAGE_INPUT_ATTACHMENT_BIT) {
+		usage |= 0x00000080u; // VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT
+	}
+	return usage;
+}
 
 static void _free_sl_rid(RD *p_rd, RID &r_rid) {
 	if (r_rid.is_valid()) {
@@ -142,6 +168,9 @@ bool PtDenoiserDlssRr::_load_library() {
 	candidates.push_back("sl.interposer.dll");
 
 	for (const String &path : candidates) {
+		if (path.is_absolute_path() && !FileAccess::exists(path)) {
+			continue;
+		}
 		if (os->open_dynamic_library(path, dll_handle) == OK && dll_handle != nullptr) {
 			plugin_dir = path.get_base_dir();
 			break;
@@ -338,22 +367,29 @@ bool PtDenoiserDlssRr::_init_streamline(RD *p_rd) {
 }
 
 bool PtDenoiserDlssRr::_ensure_pack_pipeline(RD *p_rd) {
-	if (pack_pipeline.is_valid()) {
-		return true;
+	if (pack_shader == nullptr) {
+		Vector<String> modes;
+		modes.push_back("");
+		modes.push_back("\n#define MODE_ADD_EMISSION\n");
+		pack_shader = memnew(PtDlssRrPackShaderRD);
+		pack_shader->initialize(modes);
+		pack_version = pack_shader->version_create();
 	}
-	Vector<String> modes;
-	modes.push_back("");
-	modes.push_back("\n#define MODE_ADD_EMISSION\n");
-	pack_shader = memnew(PtDlssRrPackShaderRD);
-	pack_shader->initialize(modes);
-	pack_version = pack_shader->version_create();
-	pack_pipeline = p_rd->compute_pipeline_create(pack_shader->version_get_shader(pack_version, 0));
-	add_emission_pipeline = p_rd->compute_pipeline_create(pack_shader->version_get_shader(pack_version, 1));
-	pack_ubo = p_rd->uniform_buffer_create(sizeof(PackParamsUbo));
-	RD::SamplerState s_near;
-	s_near.mag_filter = RD::SAMPLER_FILTER_NEAREST;
-	s_near.min_filter = RD::SAMPLER_FILTER_NEAREST;
-	sampler_nearest = p_rd->sampler_create(s_near);
+	if (!pack_pipeline.is_valid()) {
+		pack_pipeline = p_rd->compute_pipeline_create(pack_shader->version_get_shader(pack_version, 0));
+	}
+	if (!add_emission_pipeline.is_valid()) {
+		add_emission_pipeline = p_rd->compute_pipeline_create(pack_shader->version_get_shader(pack_version, 1));
+	}
+	if (!pack_ubo.is_valid()) {
+		pack_ubo = p_rd->uniform_buffer_create(sizeof(PackParamsUbo));
+	}
+	if (!sampler_nearest.is_valid()) {
+		RD::SamplerState s_near;
+		s_near.mag_filter = RD::SAMPLER_FILTER_NEAREST;
+		s_near.min_filter = RD::SAMPLER_FILTER_NEAREST;
+		sampler_nearest = p_rd->sampler_create(s_near);
+	}
 	return pack_pipeline.is_valid() && add_emission_pipeline.is_valid() && pack_ubo.is_valid() && sampler_nearest.is_valid();
 }
 
@@ -374,8 +410,12 @@ bool PtDenoiserDlssRr::_sync_textures(RD *p_rd, const Size2i &p_size) {
 	in_normals = _create_sl_tex(p_rd, p_size.x, p_size.y, RD::DATA_FORMAT_R16G16B16A16_SFLOAT);
 	in_roughness = _create_sl_tex(p_rd, p_size.x, p_size.y, RD::DATA_FORMAT_R16_SFLOAT);
 	in_spec_hit_dist = _create_sl_tex(p_rd, p_size.x, p_size.y, RD::DATA_FORMAT_R16_SFLOAT);
+	if (!in_color.is_valid() || !in_normals.is_valid() || !in_roughness.is_valid() || !in_spec_hit_dist.is_valid()) {
+		_release_textures(p_rd);
+		return false;
+	}
 	allocated_size = p_size;
-	return in_color.is_valid() && in_normals.is_valid() && in_roughness.is_valid() && in_spec_hit_dist.is_valid();
+	return true;
 }
 
 bool PtDenoiserDlssRr::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config) {
@@ -386,7 +426,9 @@ bool PtDenoiserDlssRr::_dispatch_pack(RD *p_rd, const PtDenoiser::FrameInputs &p
 	ubo.height = uint32_t(p_inputs.size.y);
 	ubo.has_emission = p_inputs.emission.is_valid() ? 1u : 0u;
 	ubo.max_radiance = p_config.max_radiance;
-	p_rd->buffer_update(pack_ubo, 0, sizeof(PackParamsUbo), &ubo);
+	if (p_rd->buffer_update(pack_ubo, 0, sizeof(PackParamsUbo), &ubo) != OK) {
+		return false;
+	}
 
 	UniformSetCacheRD *cache = UniformSetCacheRD::get_singleton();
 	const RID sh = pack_shader->version_get_shader(pack_version, 0);
@@ -435,7 +477,7 @@ void PtDenoiserDlssRr::_dispatch_add_emission(RD *p_rd, const PtDenoiser::FrameI
 	p_rd->compute_list_end();
 }
 
-SlAbi::Resource PtDenoiserDlssRr::_make_vk_resource(RD *p_rd, RID p_tex, const Size2i &p_size, uint32_t p_vk_layout, uint32_t p_vk_usage) const {
+SlAbi::Resource PtDenoiserDlssRr::_make_vk_resource(RD *p_rd, RID p_tex, const Size2i &p_size, uint32_t p_vk_layout) const {
 	SlAbi::Resource res;
 	res.type = SlAbi::ResourceType::TEX2D;
 	res.native = reinterpret_cast<void *>(p_rd->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, p_tex, 0));
@@ -446,12 +488,15 @@ SlAbi::Resource PtDenoiserDlssRr::_make_vk_resource(RD *p_rd, RID p_tex, const S
 	res.height = uint32_t(p_size.y);
 	res.mipLevels = 1;
 	res.arrayLayers = 1;
-	res.usage = p_vk_usage;
+	res.usage = _vk_usage_from_rd(p_rd->texture_get_format(p_tex).usage_bits);
 	return res;
 }
 
 bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const PtDenoiser::Config &p_config) {
 	RD *rd = RD::get_singleton();
+	if (p_inputs.history_reset || p_inputs.size != allocated_size) {
+		s_sl_eval_failed = false;
+	}
 	if (s_sl_eval_failed || rd == nullptr || !_init_streamline(rd) || !_ensure_pack_pipeline(rd) || !_sync_textures(rd, p_inputs.size)) {
 		return false;
 	}
@@ -523,15 +568,15 @@ bool PtDenoiserDlssRr::dispatch(const PtDenoiser::FrameInputs &p_inputs, const P
 	payload->fn_hook_after_present = fn_sl_hook_vk_after_present;
 	payload->frame_token = frame_token;
 	payload->viewport = viewport;
-	payload->resources[0] = _make_vk_resource(rd, p_inputs.depth, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY, VK_USAGE_SAMPLED_STORAGE);
-	payload->resources[1] = _make_vk_resource(rd, p_inputs.primary_mv, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY, VK_USAGE_SAMPLED_STORAGE);
-	payload->resources[2] = _make_vk_resource(rd, in_color, p_inputs.size, VK_LAYOUT_GENERAL, VK_USAGE_SAMPLED_STORAGE);
-	payload->resources[3] = _make_vk_resource(rd, p_inputs.output_hdr, p_inputs.size, VK_LAYOUT_GENERAL, VK_USAGE_SAMPLED_STORAGE);
-	payload->resources[4] = _make_vk_resource(rd, p_inputs.diffuse_albedo, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY, VK_USAGE_SAMPLED_STORAGE);
-	payload->resources[5] = _make_vk_resource(rd, p_inputs.specular_f0_rough, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY, VK_USAGE_SAMPLED_STORAGE);
-	payload->resources[6] = _make_vk_resource(rd, in_normals, p_inputs.size, VK_LAYOUT_GENERAL, VK_USAGE_SAMPLED_STORAGE);
-	payload->resources[7] = _make_vk_resource(rd, in_roughness, p_inputs.size, VK_LAYOUT_GENERAL, VK_USAGE_SAMPLED_STORAGE);
-	payload->resources[8] = _make_vk_resource(rd, in_spec_hit_dist, p_inputs.size, VK_LAYOUT_GENERAL, VK_USAGE_SAMPLED_STORAGE);
+	payload->resources[0] = _make_vk_resource(rd, p_inputs.depth, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY);
+	payload->resources[1] = _make_vk_resource(rd, p_inputs.primary_mv, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY);
+	payload->resources[2] = _make_vk_resource(rd, in_color, p_inputs.size, VK_LAYOUT_GENERAL);
+	payload->resources[3] = _make_vk_resource(rd, p_inputs.output_hdr, p_inputs.size, VK_LAYOUT_GENERAL);
+	payload->resources[4] = _make_vk_resource(rd, p_inputs.diffuse_albedo, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY);
+	payload->resources[5] = _make_vk_resource(rd, p_inputs.specular_f0_rough, p_inputs.size, VK_LAYOUT_SHADER_READ_ONLY);
+	payload->resources[6] = _make_vk_resource(rd, in_normals, p_inputs.size, VK_LAYOUT_GENERAL);
+	payload->resources[7] = _make_vk_resource(rd, in_roughness, p_inputs.size, VK_LAYOUT_GENERAL);
+	payload->resources[8] = _make_vk_resource(rd, in_spec_hit_dist, p_inputs.size, VK_LAYOUT_GENERAL);
 
 	const SlAbi::BufferType types[9] = {
 		SlAbi::BUFFER_DEPTH, SlAbi::BUFFER_MOTION_VECTORS, SlAbi::BUFFER_SCALING_INPUT_COLOR,
