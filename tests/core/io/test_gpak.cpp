@@ -40,10 +40,18 @@ TEST_FORCE_LINK(test_gpak)
 #include "core/io/gpak_archive.h"
 #include "core/io/gpak_format.h"
 #include "core/io/gpak_writer.h"
+#include "core/io/resource.h"
+#include "core/io/resource_loader.h"
+#include "core/io/resource_saver.h"
+#include "core/os/os.h"
 #include "core/os/thread.h"
+#include "scene/main/node.h"
+#include "scene/resources/mesh.h"
+#include "scene/resources/packed_scene.h"
 #include "tests/test_utils.h"
 
 #include <atomic>
+#include <vector>
 
 namespace TestGpak {
 
@@ -183,6 +191,26 @@ TEST_CASE("[Gpak] Round-trip write, mount, read, seek, and verify") {
 
 	CHECK(GpakArchive::mount(gpak_path, true, "user://relocated/cache/") == OK);
 	CHECK(read_all_file_bytes("user://relocated/cache/meshes/house01.scn") == zstd_payload);
+}
+
+TEST_CASE("[Gpak] A backslash after the drive still finds the mounted entry") {
+	ScopedPackedData pd;
+
+	const String gpak_path = TestUtils::get_temp_path("gpak_drive_slash.gpak");
+	const PackedByteArray payload = make_compressible_bytes(2048, 5);
+	{
+		Ref<GpakWriter> writer;
+		writer.instantiate();
+		CHECK(writer->open(gpak_path, 0, "user://garden/cache/", false, 3) == OK);
+		CHECK(writer->add_bytes("textures/wood_d.stex", payload, GpakWriter::COMPRESSION_RAW) == OK);
+		CHECK(writer->finish() == OK);
+	}
+
+	CHECK(GpakArchive::mount(gpak_path, true, "Q:/garden/cache/") == OK);
+	CHECK(read_all_file_bytes("Q:/garden/cache/textures/wood_d.stex") == payload);
+	CHECK(read_all_file_bytes("Q:\\garden/cache/textures/wood_d.stex") == payload);
+	CHECK(read_all_file_bytes("Q:\\garden\\cache\\textures\\wood_d.stex") == payload);
+	CHECK(PackedData::get_singleton()->has_path("Q:\\garden/cache/textures/wood_d.stex"));
 }
 
 TEST_CASE("[Gpak] Content-addressed SHA-256 deduplication") {
@@ -546,6 +574,392 @@ TEST_CASE("[Gpak] Concurrent multi-threaded RAW and Zstd reads") {
 
 	CHECK(job.failures.load() == 0);
 }
+
+struct ConcurrentWriteShared {
+	static constexpr int kThreadCount = 8;
+	static constexpr int kUniqueZstdPerThread = 12;
+	static constexpr int kUniqueRawPerThread = 4;
+	static constexpr int kSharedCount = 4;
+
+	GpakWriter *writer = nullptr;
+	PackedByteArray shared_payloads[kSharedCount];
+	std::vector<PackedByteArray> unique_zstd;
+	std::vector<PackedByteArray> unique_raw;
+	std::atomic<int> ready_count{ 0 };
+	std::atomic<int> failures{ 0 };
+};
+
+struct ConcurrentWriteWorkerArg {
+	ConcurrentWriteShared *shared = nullptr;
+	int thread_idx = 0;
+};
+
+static void _concurrent_writer_thread(void *p_userdata) {
+	ConcurrentWriteWorkerArg *arg = static_cast<ConcurrentWriteWorkerArg *>(p_userdata);
+	ConcurrentWriteShared *shared = arg->shared;
+	const int tid = arg->thread_idx;
+
+	shared->ready_count.fetch_add(1, std::memory_order_acq_rel);
+	while (shared->ready_count.load(std::memory_order_acquire) < ConcurrentWriteShared::kThreadCount) {
+		OS::get_singleton()->delay_usec(50);
+	}
+
+	// Race on shared payloads first so multiple threads simultaneously hash/compress/dedup identical blobs.
+	for (int s = 0; s < ConcurrentWriteShared::kSharedCount; s++) {
+		const String vpath = vformat("shared/t%02d_s%02d.bin", tid, s);
+		if (shared->writer->add_bytes(vpath, shared->shared_payloads[s], GpakWriter::COMPRESSION_ZSTD) != OK) {
+			shared->failures.fetch_add(1);
+		}
+	}
+
+	// Interleave unique Zstd and unique RAW payloads across all threads.
+	for (int i = 0; i < ConcurrentWriteShared::kUniqueZstdPerThread; i++) {
+		const int idx = tid * ConcurrentWriteShared::kUniqueZstdPerThread + i;
+		const String vpath = vformat("zstd/t%02d_u%02d.bin", tid, i);
+		if (shared->writer->add_bytes(vpath, shared->unique_zstd[static_cast<size_t>(idx)], GpakWriter::COMPRESSION_ZSTD) != OK) {
+			shared->failures.fetch_add(1);
+		}
+	}
+
+	for (int i = 0; i < ConcurrentWriteShared::kUniqueRawPerThread; i++) {
+		const int idx = tid * ConcurrentWriteShared::kUniqueRawPerThread + i;
+		const String vpath = vformat("raw/t%02d_r%02d.bin", tid, i);
+		if (shared->writer->add_bytes(vpath, shared->unique_raw[static_cast<size_t>(idx)], GpakWriter::COMPRESSION_RAW) != OK) {
+			shared->failures.fetch_add(1);
+		}
+	}
+}
+
+TEST_CASE("[Gpak] Concurrent multi-threaded add_bytes with unique and duplicate blobs") {
+	ScopedPackedData pd;
+
+	const String gpak_path = TestUtils::get_temp_path("gpak_concurrent_write.gpak");
+
+	ConcurrentWriteShared shared;
+	uint64_t shared_bytes_sum = 0;
+	for (int s = 0; s < ConcurrentWriteShared::kSharedCount; s++) {
+		shared.shared_payloads[s] = make_compressible_bytes(4096 + s * 2048, static_cast<uint8_t>(200 + s));
+		shared_bytes_sum += static_cast<uint64_t>(shared.shared_payloads[s].size());
+	}
+
+	const int total_unique_zstd = ConcurrentWriteShared::kThreadCount * ConcurrentWriteShared::kUniqueZstdPerThread;
+	const int total_unique_raw = ConcurrentWriteShared::kThreadCount * ConcurrentWriteShared::kUniqueRawPerThread;
+	shared.unique_zstd.resize(static_cast<size_t>(total_unique_zstd));
+	shared.unique_raw.resize(static_cast<size_t>(total_unique_raw));
+
+	for (int i = 0; i < total_unique_zstd; i++) {
+		// Distinct length + distinct seed guarantees unique SHA-256 per blob.
+		shared.unique_zstd[static_cast<size_t>(i)] = make_compressible_bytes(2048 + i * 137, static_cast<uint8_t>(i & 0xFF));
+	}
+	for (int i = 0; i < total_unique_raw; i++) {
+		shared.unique_raw[static_cast<size_t>(i)] = make_incompressible_bytes(1024 + i * 97, 0x10000ULL + static_cast<uint64_t>(i));
+	}
+
+	Ref<GpakWriter> writer;
+	writer.instantiate();
+	CHECK(writer->open(gpak_path, 0, "user://mtwrite/", false, 1) == OK);
+	shared.writer = writer.ptr();
+
+	Thread threads[ConcurrentWriteShared::kThreadCount];
+	ConcurrentWriteWorkerArg args[ConcurrentWriteShared::kThreadCount];
+	for (int t = 0; t < ConcurrentWriteShared::kThreadCount; t++) {
+		args[t].shared = &shared;
+		args[t].thread_idx = t;
+		threads[t].start(_concurrent_writer_thread, &args[t]);
+	}
+	for (int t = 0; t < ConcurrentWriteShared::kThreadCount; t++) {
+		threads[t].wait_to_finish();
+	}
+
+	CHECK(shared.failures.load() == 0);
+	CHECK(writer->finish() == OK);
+
+	const uint64_t expected_entries = static_cast<uint64_t>(
+			ConcurrentWriteShared::kThreadCount * (ConcurrentWriteShared::kSharedCount + ConcurrentWriteShared::kUniqueZstdPerThread + ConcurrentWriteShared::kUniqueRawPerThread));
+	const uint64_t expected_unique_blobs = static_cast<uint64_t>(
+			ConcurrentWriteShared::kSharedCount + total_unique_zstd + total_unique_raw);
+	const uint64_t expected_dedup_saved = static_cast<uint64_t>(ConcurrentWriteShared::kThreadCount - 1) * shared_bytes_sum;
+
+	CHECK(writer->get_entry_count() == expected_entries);
+	CHECK(writer->get_unique_blob_count() == expected_unique_blobs);
+	CHECK(writer->get_dedup_bytes_saved() == expected_dedup_saved);
+
+	CHECK(GpakArchive::verify(gpak_path, true));
+	CHECK(GpakArchive::mount(gpak_path, true) == OK);
+
+	for (int t = 0; t < ConcurrentWriteShared::kThreadCount; t++) {
+		for (int s = 0; s < ConcurrentWriteShared::kSharedCount; s++) {
+			const String vpath = vformat("user://mtwrite/shared/t%02d_s%02d.bin", t, s);
+			CHECK(read_all_file_bytes(vpath) == shared.shared_payloads[s]);
+		}
+		for (int i = 0; i < ConcurrentWriteShared::kUniqueZstdPerThread; i++) {
+			const int idx = t * ConcurrentWriteShared::kUniqueZstdPerThread + i;
+			const String vpath = vformat("user://mtwrite/zstd/t%02d_u%02d.bin", t, i);
+			CHECK(read_all_file_bytes(vpath) == shared.unique_zstd[static_cast<size_t>(idx)]);
+		}
+		for (int i = 0; i < ConcurrentWriteShared::kUniqueRawPerThread; i++) {
+			const int idx = t * ConcurrentWriteShared::kUniqueRawPerThread + i;
+			const String vpath = vformat("user://mtwrite/raw/t%02d_r%02d.bin", t, i);
+			CHECK(read_all_file_bytes(vpath) == shared.unique_raw[static_cast<size_t>(idx)]);
+		}
+	}
+}
+
+struct ConcurrentRolloverShared {
+	static constexpr int kThreadCount = 4;
+	static constexpr int kBlobsPerThread = 2;
+
+	GpakWriter *writer = nullptr;
+	PackedByteArray payloads[kThreadCount * kBlobsPerThread];
+	std::atomic<int> failures{ 0 };
+};
+
+struct ConcurrentRolloverArg {
+	ConcurrentRolloverShared *shared = nullptr;
+	int thread_idx = 0;
+};
+
+static void _concurrent_rollover_thread(void *p_userdata) {
+	ConcurrentRolloverArg *arg = static_cast<ConcurrentRolloverArg *>(p_userdata);
+	for (int i = 0; i < ConcurrentRolloverShared::kBlobsPerThread; i++) {
+		const int idx = arg->thread_idx * ConcurrentRolloverShared::kBlobsPerThread + i;
+		const String vpath = vformat("roll/t%02d_b%02d.bin", arg->thread_idx, i);
+		if (arg->shared->writer->add_bytes(vpath, arg->shared->payloads[idx], GpakWriter::COMPRESSION_RAW) != OK) {
+			arg->shared->failures.fetch_add(1);
+		}
+	}
+}
+
+TEST_CASE("[Gpak] Concurrent multi-threaded add_bytes across chunk rollover") {
+	ScopedPackedData pd;
+
+	const String base_path = TestUtils::get_temp_path("gpak_mt_rollover.gpak");
+	ConcurrentRolloverShared shared;
+	for (int i = 0; i < ConcurrentRolloverShared::kThreadCount * ConcurrentRolloverShared::kBlobsPerThread; i++) {
+		shared.payloads[i] = make_incompressible_bytes(400 * 1024, 0xABCD0000ULL + static_cast<uint64_t>(i));
+	}
+
+	Ref<GpakWriter> writer;
+	writer.instantiate();
+	CHECK(writer->open(base_path, GPAK_MIN_CHUNK_BYTES, "user://mtroll/", false, 1) == OK);
+	shared.writer = writer.ptr();
+
+	Thread threads[ConcurrentRolloverShared::kThreadCount];
+	ConcurrentRolloverArg args[ConcurrentRolloverShared::kThreadCount];
+	for (int t = 0; t < ConcurrentRolloverShared::kThreadCount; t++) {
+		args[t].shared = &shared;
+		args[t].thread_idx = t;
+		threads[t].start(_concurrent_rollover_thread, &args[t]);
+	}
+	for (int t = 0; t < ConcurrentRolloverShared::kThreadCount; t++) {
+		threads[t].wait_to_finish();
+	}
+
+	CHECK(shared.failures.load() == 0);
+	CHECK(writer->finish() == OK);
+
+	const PackedStringArray chunks = writer->get_written_chunks();
+	CHECK(chunks.size() >= 3);
+	for (int64_t c = 0; c < chunks.size(); c++) {
+		CHECK(GpakArchive::verify(chunks[c], true));
+		CHECK(GpakArchive::mount(chunks[c], true) == OK);
+	}
+
+	for (int t = 0; t < ConcurrentRolloverShared::kThreadCount; t++) {
+		for (int i = 0; i < ConcurrentRolloverShared::kBlobsPerThread; i++) {
+			const int idx = t * ConcurrentRolloverShared::kBlobsPerThread + i;
+			const String vpath = vformat("user://mtroll/roll/t%02d_b%02d.bin", t, i);
+			CHECK(read_all_file_bytes(vpath) == shared.payloads[idx]);
+		}
+	}
+}
 #endif
+
+TEST_CASE("[SceneTree][Gpak] In-memory add_resource round-trip for Resource, PackedScene, and ArrayMesh") {
+	ScopedPackedData pd;
+
+	const String gpak_path = TestUtils::get_temp_path("gpak_add_resource.gpak");
+
+	// 1. Plain Resource with explicit scene_unique_id (for dedup check) and metadata.
+	Ref<Resource> plain_res;
+	plain_res.instantiate();
+	plain_res->set_scene_unique_id("gpak_plain_uid");
+	plain_res->set_name("gpak_test_res");
+	plain_res->set_meta("label", String("in-memory-resource"));
+	plain_res->set_meta("count", int64_t(42));
+	plain_res->set_meta("vec", Vector3(1.5, -2.25, 3.75));
+	plain_res->set_meta("bytes", make_compressible_bytes(512, 19));
+
+	// 2. Resource saved with ResourceSaver::FLAG_COMPRESS (>256 KiB exercises multi-block RSCC table).
+	Ref<Resource> rscc_res;
+	rscc_res.instantiate();
+	rscc_res->set_name("gpak_test_res_rscc");
+	const PackedByteArray rscc_payload = make_compressible_bytes(300 * 1024, 91);
+	rscc_res->set_meta("payload", rscc_payload);
+
+	// 3. PackedScene with parent/child Node hierarchy.
+	Node *scene_root = memnew(Node);
+	scene_root->set_name("TestRoot");
+	Node *scene_child = memnew(Node);
+	scene_child->set_name("ChildLeaf");
+	scene_child->set_meta("tag", String("gpak-child"));
+	scene_root->add_child(scene_child);
+	scene_child->set_owner(scene_root);
+
+	Ref<PackedScene> packed_scene;
+	packed_scene.instantiate();
+	REQUIRE(packed_scene->pack(scene_root) == OK);
+	memdelete(scene_root);
+
+	// 4. ArrayMesh with a triangle surface.
+	Ref<ArrayMesh> tri_mesh;
+	tri_mesh.instantiate();
+	tri_mesh->set_name("gpak_tri_mesh");
+	PackedVector3Array verts;
+	verts.push_back(Vector3(0.0, 0.0, 0.0));
+	verts.push_back(Vector3(1.0, 0.0, 0.0));
+	verts.push_back(Vector3(0.0, 1.0, 0.0));
+	PackedVector3Array norms;
+	norms.push_back(Vector3(0.0, 0.0, 1.0));
+	norms.push_back(Vector3(0.0, 0.0, 1.0));
+	norms.push_back(Vector3(0.0, 0.0, 1.0));
+	Array mesh_arrays;
+	mesh_arrays.resize(Mesh::ARRAY_MAX);
+	mesh_arrays[Mesh::ARRAY_VERTEX] = verts;
+	mesh_arrays[Mesh::ARRAY_NORMAL] = norms;
+	tri_mesh->add_surface_from_arrays(Mesh::PRIMITIVE_TRIANGLES, mesh_arrays);
+	const Array expected_mesh_arrays = tri_mesh->surface_get_arrays(0);
+	const PackedVector3Array expected_verts = expected_mesh_arrays[Mesh::ARRAY_VERTEX];
+	const PackedVector3Array expected_norms = expected_mesh_arrays[Mesh::ARRAY_NORMAL];
+
+	{
+		Ref<GpakWriter> writer;
+		writer.instantiate();
+		CHECK(writer->add_resource("not_open.res", plain_res) == ERR_UNCONFIGURED);
+		CHECK(writer->open(gpak_path, 0, "user://respack/", false, 1) == OK);
+		CHECK(writer->add_resource("null.res", Ref<Resource>()) == ERR_INVALID_PARAMETER);
+		CHECK(writer->add_resource("../escape.res", plain_res) == ERR_INVALID_PARAMETER);
+		CHECK(writer->add_resource("text/bad.tres", plain_res) == ERR_INVALID_PARAMETER);
+		CHECK(writer->add_resource("text/bad.TRES", plain_res) == ERR_INVALID_PARAMETER);
+		CHECK(writer->add_resource("text/bad.tscn", packed_scene) == ERR_INVALID_PARAMETER);
+		CHECK(writer->add_resource("bad_bundle.res", plain_res, GpakWriter::COMPRESSION_ZSTD, ResourceSaver::FLAG_BUNDLE_RESOURCES) == ERR_UNAVAILABLE);
+		CHECK(writer->add_resource("bad_change.res", plain_res, GpakWriter::COMPRESSION_ZSTD, ResourceSaver::FLAG_CHANGE_PATH) == ERR_UNAVAILABLE);
+		CHECK(writer->add_resource("bad_takeover.res", plain_res, GpakWriter::COMPRESSION_ZSTD, ResourceSaver::FLAG_REPLACE_SUBRESOURCE_PATHS) == ERR_UNAVAILABLE);
+
+		// Root marked _skip_save_ must be rejected rather than writing an empty resource table.
+		Ref<Resource> skipped_root;
+		skipped_root.instantiate();
+		skipped_root->set_meta(SNAME("_skip_save_"), true);
+		CHECK(writer->add_resource("skipped.res", skipped_root) == ERR_INVALID_PARAMETER);
+
+		// Self-referencing Resource cycle must be rejected with ERR_CYCLIC_LINK.
+		Ref<Resource> cyclic_res;
+		cyclic_res.instantiate();
+		cyclic_res->set_meta("self", cyclic_res);
+		CHECK(writer->add_resource("cyclic_res.res", cyclic_res) == ERR_CYCLIC_LINK);
+		cyclic_res->remove_meta("self");
+
+		// Cyclic Array and Dictionary properties must be rejected with ERR_CYCLIC_LINK.
+		Ref<Resource> cyclic_arr_res;
+		cyclic_arr_res.instantiate();
+		Array self_arr;
+		self_arr.push_back(self_arr);
+		cyclic_arr_res->set_meta("cycle", self_arr);
+		CHECK(writer->add_resource("cyclic_arr.res", cyclic_arr_res) == ERR_CYCLIC_LINK);
+		self_arr.clear();
+
+		Ref<Resource> cyclic_dict_res;
+		cyclic_dict_res.instantiate();
+		Dictionary self_dict;
+		self_dict["self"] = self_dict;
+		cyclic_dict_res->set_meta("cycle", self_dict);
+		CHECK(writer->add_resource("cyclic_dict.res", cyclic_dict_res) == ERR_CYCLIC_LINK);
+		self_dict.clear();
+
+		CHECK(writer->add_resource("data/plain.res", plain_res, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
+		CHECK(writer->add_resource("data/plain_dup.res", plain_res, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
+		CHECK(writer->add_resource("data/compressed.res", rscc_res, GpakWriter::COMPRESSION_RAW, ResourceSaver::FLAG_COMPRESS) == OK);
+		CHECK(rscc_res->get_scene_unique_id().is_empty());
+		CHECK(writer->add_resource("scenes/test_scene.scn", packed_scene, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
+		CHECK(writer->add_resource("meshes/tri.mesh", tri_mesh, GpakWriter::COMPRESSION_ZSTD, 0) == OK);
+		CHECK(writer->finish() == OK);
+
+		CHECK(writer->get_entry_count() == 5);
+		// plain.res and plain_dup.res produce identical binary bytes and deduplicate to a single blob.
+		CHECK(writer->get_unique_blob_count() == 4);
+		CHECK(writer->get_dedup_bytes_saved() > 0);
+	}
+
+	CHECK(GpakArchive::verify(gpak_path, true));
+	CHECK(GpakArchive::mount(gpak_path, true) == OK);
+
+	// Verify plain Resource loadback.
+	{
+		Error load_err = OK;
+		Ref<Resource> loaded = ResourceLoader::load("user://respack/data/plain.res", "", ResourceFormatLoader::CACHE_MODE_IGNORE, &load_err);
+		CHECK(load_err == OK);
+		REQUIRE(loaded.is_valid());
+		CHECK(loaded->get_name() == "gpak_test_res");
+		CHECK(String(loaded->get_meta("label")) == "in-memory-resource");
+		CHECK(int64_t(loaded->get_meta("count")) == 42);
+		CHECK(Vector3(loaded->get_meta("vec")).is_equal_approx(Vector3(1.5, -2.25, 3.75)));
+		CHECK(PackedByteArray(loaded->get_meta("bytes")) == make_compressible_bytes(512, 19));
+	}
+
+	// Verify RSCC FLAG_COMPRESS stream header and Resource loadback.
+	{
+		const PackedByteArray rscc_raw = read_all_file_bytes("user://respack/data/compressed.res");
+		REQUIRE(rscc_raw.size() >= 16);
+		CHECK(rscc_raw[0] == 'R');
+		CHECK(rscc_raw[1] == 'S');
+		CHECK(rscc_raw[2] == 'C');
+		CHECK(rscc_raw[3] == 'C');
+
+		Error load_err = OK;
+		Ref<Resource> loaded = ResourceLoader::load("user://respack/data/compressed.res", "", ResourceFormatLoader::CACHE_MODE_IGNORE, &load_err);
+		CHECK(load_err == OK);
+		REQUIRE(loaded.is_valid());
+		CHECK(loaded->get_name() == "gpak_test_res_rscc");
+		CHECK(PackedByteArray(loaded->get_meta("payload")) == rscc_payload);
+	}
+
+	// Verify PackedScene loadback and instantiation.
+	{
+		Error load_err = OK;
+		Ref<PackedScene> loaded_scene = ResourceLoader::load("user://respack/scenes/test_scene.scn", "PackedScene", ResourceFormatLoader::CACHE_MODE_IGNORE, &load_err);
+		CHECK(load_err == OK);
+		REQUIRE(loaded_scene.is_valid());
+		CHECK(loaded_scene->can_instantiate());
+		Node *inst = loaded_scene->instantiate();
+		REQUIRE(inst != nullptr);
+		CHECK(inst->get_name() == "TestRoot");
+		CHECK(inst->get_child_count() == 1);
+		Node *child = inst->get_child(0);
+		REQUIRE(child != nullptr);
+		CHECK(child->get_name() == "ChildLeaf");
+		CHECK(String(child->get_meta("tag")) == "gpak-child");
+		memdelete(inst);
+	}
+
+	// Verify ArrayMesh loadback and geometry integrity.
+	{
+		Error load_err = OK;
+		Ref<ArrayMesh> loaded_mesh = ResourceLoader::load("user://respack/meshes/tri.mesh", "ArrayMesh", ResourceFormatLoader::CACHE_MODE_IGNORE, &load_err);
+		CHECK(load_err == OK);
+		REQUIRE(loaded_mesh.is_valid());
+		CHECK(loaded_mesh->get_name() == "gpak_tri_mesh");
+		REQUIRE(loaded_mesh->get_surface_count() == 1);
+		const Array loaded_arrays = loaded_mesh->surface_get_arrays(0);
+		REQUIRE(loaded_arrays.size() == Mesh::ARRAY_MAX);
+		const PackedVector3Array loaded_verts = loaded_arrays[Mesh::ARRAY_VERTEX];
+		const PackedVector3Array loaded_norms = loaded_arrays[Mesh::ARRAY_NORMAL];
+		REQUIRE(loaded_verts.size() == expected_verts.size());
+		REQUIRE(loaded_norms.size() == expected_norms.size());
+		for (int64_t i = 0; i < expected_verts.size(); i++) {
+			CHECK(loaded_verts[i].is_equal_approx(expected_verts[i]));
+			CHECK(loaded_norms[i].is_equal_approx(expected_norms[i]));
+		}
+	}
+}
 
 } // namespace TestGpak

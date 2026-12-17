@@ -92,6 +92,9 @@ private:
 			RID placeholder;
 			RID shader;
 			bool failed = false;
+			bool committed = false;
+			SafeFlag claimed;
+			Semaphore compiled;
 			WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
 		};
 
@@ -101,7 +104,6 @@ private:
 		Vector<bool> variant_failed;
 		LazyPrecompileSlot *lazy_precompile_slots = nullptr;
 		uint32_t lazy_precompile_slot_count = 0;
-		uint32_t lazy_precompile_pending = 0;
 
 		bool valid;
 		bool creation_group_failed = false;
@@ -139,8 +141,14 @@ private:
 	void _lazy_precompile_end(Version *p_version);
 	void _commit_lazy_precompile_slot(Version *p_version, Version::LazyPrecompileSlot &p_slot);
 	void _compile_lazy_precompile_slot(Version::LazyPrecompileSlot *p_slot);
+	void _retire_lazy_precompile_slots(bool p_wait);
 	bool per_variant_lazy = false;
 	Mutex lazy_precompile_mutex;
+	struct RetiredLazyPrecompileSlots {
+		Version::LazyPrecompileSlot *slots = nullptr;
+		uint32_t count = 0;
+	};
+	LocalVector<RetiredLazyPrecompileSlots> lazy_precompile_retired;
 	LocalVector<int> lazy_precompile_variants;
 	LocalVector<uint8_t> lazy_precompile_registered;
 

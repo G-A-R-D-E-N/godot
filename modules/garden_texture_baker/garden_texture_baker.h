@@ -34,9 +34,11 @@
 #include "baker_gpu_backend.h"
 #include "baker_types.h"
 
+#include "core/io/gpak_writer.h"
 #include "core/object/object.h"
-#include "core/object/worker_thread_pool.h"
+#include "core/os/condition_variable.h"
 #include "core/os/mutex.h"
+#include "core/os/thread.h"
 #include "core/templates/hash_map.h"
 #include "core/variant/binder_common.h"
 #include "core/variant/dictionary.h"
@@ -76,7 +78,6 @@ private:
 	struct BatchState {
 		Vector<GardenBaker::BakeJob> jobs;
 		Vector<GardenBaker::BakeJobResult> results;
-		WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
 		bool submitted = false;
 		bool waiting = false;
 		bool completed = false;
@@ -86,6 +87,14 @@ private:
 	static GardenTextureBaker *singleton;
 
 	mutable Mutex state_mutex;
+	mutable BinaryMutex batch_queue_mutex;
+	ConditionVariable batch_queue_cv;
+	ConditionVariable batch_done_cv;
+	Vector<BatchState *> submitted_queue;
+	Thread batch_thread;
+	bool batch_thread_started = false;
+	bool batch_thread_shutdown = false;
+
 	GardenBaker::BakerGpuBackend gpu_backend;
 	GardenBaker::BakerCpuBackend cpu_backend;
 	GardenBaker::IBakerBackend *active_backend = nullptr;
@@ -94,7 +103,9 @@ private:
 	HashMap<int64_t, BatchState *> batches;
 
 	void ensure_backend_initialized() const;
-	static void _execute_batch_task(void *p_userdata);
+	GardenBaker::IBakerBackend *_get_active_backend();
+	static void _batch_thread_entry(void *p_userdata);
+	void _batch_thread_loop();
 	void _run_batch_now(BatchState *p_batch);
 
 protected:
@@ -128,6 +139,31 @@ public:
 
 	Error submit_batch(int64_t p_batch_id);
 	Array wait_batch(int64_t p_batch_id);
+
+	Array bake_dds_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_openpbr_heights_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_openpbr_slots_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_openpbr_haze_retro_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_mesh_scenes_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_nif_batch_to_gpak(const String &p_radicle_lib_path, const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_skin_tint_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	PackedFloat32Array bake_vertex_occlusion(
+			const PackedVector3Array &p_positions,
+			const PackedVector3Array &p_normals,
+			const PackedInt32Array &p_indices,
+			const Dictionary &p_options = Dictionary());
+	Array bake_vertex_occlusion_batch(const Array &p_specs);
+	Array detect_hex_lattice_batch(const Array &p_specs);
+	Dictionary pack_ba2_audio_batch_to_gpak(
+			const PackedStringArray &p_ba2_paths,
+			const Dictionary &p_options,
+			const Ref<GpakWriter> &p_writer);
+	Dictionary pack_resources_batch_to_gpak(
+			const PackedStringArray &p_virtual_paths,
+			const Array &p_resources,
+			const Ref<GpakWriter> &p_writer,
+			int p_compression_mode = GpakWriter::COMPRESSION_ZSTD,
+			int p_saver_flags = 0);
 };
 
 VARIANT_ENUM_CAST(GardenTextureBaker::Backend);

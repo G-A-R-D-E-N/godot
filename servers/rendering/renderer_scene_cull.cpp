@@ -2898,7 +2898,7 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 	// For now just cull on the first camera
 	RendererSceneOcclusionCull::get_singleton()->buffer_update(p_viewport, camera_data.main_transform, camera_data.main_projection, camera_data.is_orthogonal);
 
-	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, true, r_render_info);
+	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, debug_draw_mode != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED, r_render_info);
 #endif
 }
 
@@ -3453,7 +3453,10 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	scene_render->set_scene_pass(render_pass);
 
-	if (p_reflection_probe.is_null()) {
+	const RSE::ViewportDebugDraw debug_draw = scene_render->get_debug_draw_mode();
+	const bool unshaded_or_overdraw = debug_draw == RSE::VIEWPORT_DEBUG_DRAW_UNSHADED || debug_draw == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW;
+
+	if (p_reflection_probe.is_null() && !unshaded_or_overdraw) {
 		//no rendering code here, this is only to set up what needs to be done, request regions, etc.
 		scene_render->sdfgi_update(p_render_buffers, p_environment, camera_position); //update conditions for SDFGI (whether its used or not)
 	}
@@ -3498,36 +3501,26 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	cull.frustum = Frustum(planes);
 
 	Vector<RID> directional_lights;
-	// directional lights
+	const bool using_shadows = p_using_shadows && !unshaded_or_overdraw;
 	{
 		cull.shadow_count = 0;
-
 		Vector<Instance *> lights_with_shadow;
-
 		for (Instance *E : scenario->directional_lights) {
 			if (!E->visible || !(E->layer_mask & p_visible_layers)) {
 				continue;
 			}
-
 			if (directional_lights.size() >= RendererSceneRender::MAX_DIRECTIONAL_LIGHTS) {
 				break;
 			}
-
 			InstanceLightData *light = static_cast<InstanceLightData *>(E->base_data);
-
-			//check shadow..
-
 			if (light) {
-				if (p_using_shadows && p_shadow_atlas.is_valid() && RSG::light_storage->light_has_shadow(E->base) && RSG::light_storage->light_get_param(E->base, RSE::LIGHT_PARAM_SHADOW_OPACITY) > 0.001 && !(RSG::light_storage->light_get_type(E->base) == RSE::LIGHT_DIRECTIONAL && RSG::light_storage->light_directional_get_sky_mode(E->base) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY)) {
+				if (using_shadows && p_shadow_atlas.is_valid() && RSG::light_storage->light_has_shadow(E->base) && RSG::light_storage->light_get_param(E->base, RSE::LIGHT_PARAM_SHADOW_OPACITY) > 0.001 && !(RSG::light_storage->light_get_type(E->base) == RSE::LIGHT_DIRECTIONAL && RSG::light_storage->light_directional_get_sky_mode(E->base) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY)) {
 					lights_with_shadow.push_back(E);
 				}
-				//add to list
 				directional_lights.push_back(light->instance);
 			}
 		}
-
 		RSG::light_storage->set_directional_shadow_count(lights_with_shadow.size());
-
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
 			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect);
 		}
@@ -3535,8 +3528,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	{ //sdfgi
 		cull.sdfgi.region_count = 0;
-
-		if (p_reflection_probe.is_null()) {
+		if (p_reflection_probe.is_null() && !unshaded_or_overdraw) {
 			cull.sdfgi.cascade_light_count = 0;
 
 			uint32_t prev_cascade = 0xFFFFFFFF;
@@ -3558,7 +3550,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 	}
 
-	const bool ray_scene_wanted = p_reflection_probe.is_null() && !scene_render->get_gi_hold();
+	const bool ray_scene_wanted = p_reflection_probe.is_null() && !unshaded_or_overdraw && !scene_render->get_gi_hold();
 	cull.ray_scene_region = ray_scene_wanted ? scene_render->ray_scene_get_region(p_camera_data->main_transform.origin) : AABB();
 	cull.ray_scene_light_region = ray_scene_wanted ? scene_render->ray_scene_get_light_region(p_camera_data->main_transform.origin) : AABB();
 
@@ -3573,7 +3565,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		//prepare for eventual thread usage
 		cull_data.cull = &cull;
 		cull_data.scenario = scenario;
-		cull_data.shadow_atlas = p_shadow_atlas;
+		cull_data.shadow_atlas = using_shadows ? p_shadow_atlas : RID();
 		cull_data.cam_transform = p_camera_data->main_transform;
 		cull_data.visible_layers = p_visible_layers;
 		cull_data.render_reflection_probe = render_reflection_probe;
@@ -3623,7 +3615,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	max_shadows_used = 0;
 
-	if (p_using_shadows) { //setup shadow maps
+	if (using_shadows) {
 
 		// Directional Shadows
 

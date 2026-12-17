@@ -1712,6 +1712,8 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 		ERR_FAIL_COND_V_MSG(err, ERR_CANT_CREATE, vformat("Couldn't create Vulkan memory allocator pool (VkResult error %d)", err));
 	}
 
+	vma_reserve_pools.initialize(allocator, device_local_host_visible_host_coherent_memory_support);
+
 	return OK;
 }
 
@@ -2135,6 +2137,8 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 				uint32_t mem_type_index = 0;
 				vmaFindMemoryTypeIndexForBufferInfo(allocator, &create_info, &alloc_create_info, &mem_type_index);
 				alloc_create_info.pool = small_allocs_pools[mem_type_index];
+			} else if (!p_usage.has_flag(BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT)) {
+				alloc_create_info.pool = vma_reserve_pools.pool_for_device_buffer(allocator, create_info, alloc_create_info);
 			}
 		} break;
 		case MEMORY_ALLOCATION_TYPE_GPU_MAPPABLE: {
@@ -2143,6 +2147,7 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 				alloc_create_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
 				alloc_create_info.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 				alloc_create_info.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+				alloc_create_info.pool = vma_reserve_pools.pool_for_mappable_buffer(allocator, create_info, alloc_create_info, vma_usage);
 			} else {
 				ERR_FAIL_V_MSG(BufferID(), "GPU mappable buffers are unsupported on this device.");
 			}
@@ -2511,6 +2516,8 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 		uint32_t mem_type_index = 0;
 		vmaFindMemoryTypeIndexForImageInfo(allocator, &create_info, &alloc_create_info, &mem_type_index);
 		alloc_create_info.pool = small_allocs_pools[mem_type_index];
+	} else if (!(p_format.usage_bits & (TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | TEXTURE_USAGE_INPUT_ATTACHMENT_BIT | TEXTURE_USAGE_VRS_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT | TEXTURE_USAGE_TRANSIENT_BIT | TEXTURE_USAGE_CPU_READ_BIT))) {
+		alloc_create_info.pool = vma_reserve_pools.pool_for_device_image(allocator, create_info, alloc_create_info);
 	}
 
 	// Create.
@@ -7771,6 +7778,7 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 	for (VmaPool &pool : small_allocs_pools) {
 		vmaDestroyPool(allocator, pool);
 	}
+	vma_reserve_pools.destroy(allocator);
 	vmaDestroyAllocator(allocator);
 
 	// Destroy linearly allocated descriptor pools.

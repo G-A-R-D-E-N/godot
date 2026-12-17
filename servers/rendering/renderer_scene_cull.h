@@ -1239,6 +1239,7 @@ public:
 	PASS2(sky_set_mode, RID, RSE::SkyMode)
 	PASS2(sky_set_material, RID, RID)
 	PASS4R(Ref<Image>, sky_bake_panorama, RID, float, bool, const Size2i &)
+	PASS5(sky_bake_panorama_async, RID, float, bool, const Size2i &, const Callable &)
 	PASS1RC(Dictionary, sky_get_update_stats, RID)
 	PASS1RC(int64_t, sky_get_radiance_generation, RID)
 	PASS1RC(PackedInt64Array, sky_debug_get_layer_generations, RID)
@@ -1456,7 +1457,11 @@ public:
 	PASS1(gi_set_use_half_resolution, bool)
 
 	/* Misc */
-	PASS1(set_debug_draw_mode, RSE::ViewportDebugDraw)
+	RSE::ViewportDebugDraw debug_draw_mode = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
+	void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) {
+		debug_draw_mode = p_debug_draw;
+		scene_render->set_debug_draw_mode(p_debug_draw);
+	}
 	PASS2(set_gi_hold, bool, bool)
 
 	PASS1(decals_set_filter, RSE::DecalFilter)

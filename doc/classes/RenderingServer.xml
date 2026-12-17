@@ -3988,6 +3988,18 @@
 				[b]Note:[/b] [param size] should be a 2:1 aspect ratio for the generated panorama to have square pixels. For radiance maps, there is no point in using a height greater than [member Sky.radiance_size], as it won't increase detail. Irradiance maps only contain low-frequency data, so there is usually no point in going past a size of 128×64 pixels when saving an irradiance map.
 			</description>
 		</method>
+		<method name="sky_bake_panorama_async">
+			<return type="void" />
+			<param index="0" name="sky" type="RID" />
+			<param index="1" name="energy" type="float" />
+			<param index="2" name="bake_irradiance" type="bool" />
+			<param index="3" name="size" type="Vector2i" />
+			<param index="4" name="callback" type="Callable" />
+			<description>
+				Asynchronous version of [method sky_bake_panorama]. Instead of stalling until the GPU has finished, the panorama is downloaded in the background and [param callback] is called with the resulting [Image] once it is ready, a few frames later. The image contains the sky as it was at the time of the request.
+				[b]Note:[/b] The delay corresponds to [member ProjectSettings.rendering/rendering_device/vsync/frame_queue_size]. The callback is deferred to the main thread, and receives [code]null[/code] if the download cannot be made. Renderers without asynchronous downloads call it immediately.
+			</description>
+		</method>
 		<method name="sky_create">
 			<return type="RID" />
 			<description>

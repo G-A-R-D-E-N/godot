@@ -59,7 +59,7 @@ String GpakPackSource::_simplify_key(const String &p_path) {
 	if (simplified.begins_with("uid://")) {
 		simplified = ResourceUID::uid_to_path(simplified);
 	}
-	return simplified.simplify_path().trim_prefix("res://");
+	return simplified.replace_char('\\', '/').simplify_path().trim_prefix("res://");
 }
 
 GpakPackSource::GpakPackSource() {

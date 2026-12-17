@@ -89,6 +89,7 @@ public:
 	virtual void sky_set_mode(RID p_sky, RSE::SkyMode p_samples) = 0;
 	virtual void sky_set_material(RID p_sky, RID p_material) = 0;
 	virtual Ref<Image> sky_bake_panorama(RID p_sky, float p_energy, bool p_bake_irradiance, const Size2i &p_size) = 0;
+	virtual void sky_bake_panorama_async(RID p_sky, float p_energy, bool p_bake_irradiance, const Size2i &p_size, const Callable &p_callback) { p_callback.call(sky_bake_panorama(p_sky, p_energy, p_bake_irradiance, p_size)); }
 	virtual Dictionary sky_get_update_stats(RID p_sky) const { return Dictionary(); }
 	virtual int64_t sky_get_radiance_generation(RID p_sky) const { return 0; }
 	virtual PackedInt64Array sky_debug_get_layer_generations(RID p_sky) const { return PackedInt64Array(); }
@@ -363,6 +364,7 @@ public:
 	virtual void set_scene_pass(uint64_t p_pass) = 0;
 	virtual void set_time(double p_time, double p_step) = 0;
 	virtual void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) = 0;
+	virtual RSE::ViewportDebugDraw get_debug_draw_mode() const { return RSE::VIEWPORT_DEBUG_DRAW_DISABLED; }
 	virtual void set_gi_hold(bool p_hold, bool p_history_cut) {}
 	virtual bool get_gi_hold() const { return false; }
 

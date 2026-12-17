@@ -1529,13 +1529,16 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
 	_flush_and_stall_for_all_frames();
 
 	uint8_t *buffer_mem = driver->buffer_map(tmp_buffer);
-	ERR_FAIL_NULL_V(buffer_mem, Vector<uint8_t>());
+	if (unlikely(buffer_mem == nullptr)) {
+		driver->buffer_free(tmp_buffer);
+		ERR_FAIL_V_MSG(Vector<uint8_t>(), "Could not map the readback buffer.");
+	}
 
 	Vector<uint8_t> buffer_data;
-	{
-		buffer_data.resize(p_size);
-		uint8_t *w = buffer_data.ptrw();
-		memcpy(w, buffer_mem, p_size);
+	if (buffer_data.resize(p_size) == OK) {
+		memcpy(buffer_data.ptrw(), buffer_mem, p_size);
+	} else {
+		ERR_PRINT("Could not allocate the readback copy.");
 	}
 
 	driver->buffer_unmap(tmp_buffer);
@@ -9191,8 +9194,10 @@ Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 
 	if (FileAccess::exists(pipeline_cache_file_path)) {
 		const int64_t max_size_mb = GLOBAL_GET("rendering/rendering_device/pipeline_cache/max_size_mb");
-		if (max_size_mb > 0 && FileAccess::get_size(pipeline_cache_file_path) > max_size_mb * 1024 * 1024) {
-			print_verbose(vformat("Pipeline cache file is larger than %d MiB. Existing shader pipeline cache will be ignored and rebuilt, which may result in stuttering during gameplay.", max_size_mb));
+		const int64_t raw_size = FileAccess::get_size(pipeline_cache_file_path);
+		const uint64_t hard_cap = (uint64_t)UINT32_MAX - (16ULL * 1024ULL * 1024ULL);
+		if (raw_size > 0 && ((uint64_t)raw_size >= hard_cap || (max_size_mb > 0 && (uint64_t)raw_size >= (uint64_t)max_size_mb * 1024ULL * 1024ULL))) {
+			print_verbose(vformat("Pipeline cache file is %d MiB (limit %d MiB). Existing shader pipeline cache will be ignored and rebuilt.", raw_size / (1024LL * 1024LL), max_size_mb));
 			return Vector<uint8_t>();
 		}
 
@@ -9222,36 +9227,32 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 
 	_THREAD_SAFE_METHOD_
 
+	if (pipeline_cache_over_limit) {
+		return;
+	}
 	if (!p_closing && pipeline_cache_save_task != WorkerThreadPool::INVALID_TASK_ID && !WorkerThreadPool::get_singleton()->is_task_completed(pipeline_cache_save_task)) {
-		// We can't save until the currently running save is done. We'll retry next time; worst case, we'll save when exiting.
 		return;
 	}
 
 	{
 		size_t new_pipelines_cache_size = driver->pipeline_cache_query_size();
 		ERR_FAIL_COND(!new_pipelines_cache_size);
-		size_t difference = new_pipelines_cache_size - pipeline_cache_size;
-
-		bool must_save = false;
-
-		if (p_closing) {
-			must_save = difference > 0;
-		} else {
-			float save_interval = GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb");
-			must_save = difference > 0 && difference / (1024.0f * 1024.0f) >= save_interval;
-		}
-
-		if (must_save) {
-			pipeline_cache_size = new_pipelines_cache_size;
-		} else {
+		const int64_t max_size_mb = GLOBAL_GET("rendering/rendering_device/pipeline_cache/max_size_mb");
+		if (new_pipelines_cache_size > UINT32_MAX || (max_size_mb > 0 && new_pipelines_cache_size / (1024 * 1024) >= (uint64_t)max_size_mb)) {
+			pipeline_cache_over_limit = true;
+			Ref<DirAccess> dir = DirAccess::create_for_path(pipeline_cache_file_path);
+			if (dir.is_valid()) {
+				dir->remove(pipeline_cache_file_path);
+			}
+			WARN_PRINT(vformat("The pipeline cache has grown to %d MiB, past rendering/rendering_device/pipeline_cache/max_size_mb (%d MiB). Saving is paused for this session and the cache file was cleared so the next start rebuilds cleanly.", (int64_t)(new_pipelines_cache_size / (1024 * 1024)), max_size_mb));
 			return;
 		}
-
-		const int64_t max_size_mb = GLOBAL_GET("rendering/rendering_device/pipeline_cache/max_size_mb");
-		if (max_size_mb > 0 && !pipeline_cache_over_limit && new_pipelines_cache_size / (1024 * 1024) >= (uint64_t)max_size_mb) {
-			pipeline_cache_over_limit = true;
-			WARN_PRINT(vformat("The pipeline cache has grown to %d MiB, past rendering/rendering_device/pipeline_cache/max_size_mb (%d MiB). It is still saved, and the next start discards it and compiles its pipelines again. If every run prints this, one run alone compiles more than the limit: raise the setting or set it to 0.", (int64_t)(new_pipelines_cache_size / (1024 * 1024)), max_size_mb));
+		size_t difference = new_pipelines_cache_size > pipeline_cache_size ? new_pipelines_cache_size - pipeline_cache_size : 0;
+		bool must_save = p_closing ? (difference > 0) : (difference > 0 && difference / (1024.0f * 1024.0f) >= (float)GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_chunk_size_mb"));
+		if (!must_save) {
+			return;
 		}
+		pipeline_cache_size = new_pipelines_cache_size;
 	}
 
 	if (p_closing) {
