@@ -1,0 +1,136 @@
+/**************************************************************************/
+/*  vulkan_vma_reserve.cpp                                                */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "vulkan_vma_reserve.h"
+
+#include "core/config/project_settings.h"
+#include "core/string/print_string.h"
+#include "core/variant/variant.h"
+
+static void _create_reserve_pool(VmaAllocator p_allocator, const VmaAllocationCreateInfo &p_alloc, VkBufferUsageFlags p_usage, int64_t p_setting_mb, uint32_t p_auto_sixteenths, VmaPool &r_pool, uint32_t &r_type) {
+	VkBufferCreateInfo probe = {};
+	probe.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+	probe.size = 1024 * 1024;
+	probe.usage = p_usage;
+	uint32_t type_index = UINT32_MAX;
+	if (vmaFindMemoryTypeIndexForBufferInfo(p_allocator, &probe, &p_alloc, &type_index) != VK_SUCCESS) {
+		return;
+	}
+	const VkPhysicalDeviceMemoryProperties *memory_properties = nullptr;
+	vmaGetMemoryProperties(p_allocator, &memory_properties);
+	const VkMemoryType &memory_type = memory_properties->memoryTypes[type_index];
+	const VkDeviceSize heap_size = memory_properties->memoryHeaps[memory_type.heapIndex].size;
+	const VkDeviceSize block_size = 256 * 1024 * 1024;
+	const VkDeviceSize auto_min_heap_size = 10ull * 1024 * 1024 * 1024;
+	if (!(memory_type.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) || heap_size <= 4 * block_size || (p_setting_mb < 0 && heap_size < auto_min_heap_size)) {
+		return;
+	}
+	const VkDeviceSize reserve_bytes = p_setting_mb >= 0 ? VkDeviceSize(p_setting_mb) * 1024 * 1024 : heap_size / 16 * p_auto_sixteenths;
+	const size_t block_count = size_t(MIN(reserve_bytes, heap_size / 2) / block_size);
+	if (block_count == 0) {
+		return;
+	}
+	VmaPoolCreateInfo pci = {};
+	pci.memoryTypeIndex = type_index;
+	pci.minBlockCount = block_count;
+	pci.maxBlockCount = SIZE_MAX;
+	pci.priority = 0.5f;
+	const VkResult err = vmaCreatePool(p_allocator, &pci, &r_pool);
+	if (err != VK_SUCCESS) {
+		r_pool = VK_NULL_HANDLE;
+		WARN_PRINT(vformat("Couldn't reserve %d MiB of Vulkan device memory in memory type %d (VkResult error %d).", int64_t(block_count) * 256, type_index, err));
+		return;
+	}
+	r_type = type_index;
+	print_verbose(vformat("Vulkan: Reserved %d MiB of device memory in memory type %d.", int64_t(block_count) * 256, type_index));
+}
+
+static VmaPool _match_buffer_pool(VmaAllocator p_allocator, const VkBufferCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc, VmaPool p_pool, uint32_t p_type) {
+	if (p_pool == VK_NULL_HANDLE) {
+		return VK_NULL_HANDLE;
+	}
+	uint32_t type_index = UINT32_MAX;
+	if (vmaFindMemoryTypeIndexForBufferInfo(p_allocator, &p_create_info, &p_alloc, &type_index) != VK_SUCCESS || type_index != p_type) {
+		return VK_NULL_HANDLE;
+	}
+	return p_pool;
+}
+
+void VulkanVmaReservePools::initialize(VmaAllocator p_allocator, bool p_mappable_supported) {
+	VmaAllocationCreateInfo device_alloc = {};
+	device_alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+	device_alloc.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+	_create_reserve_pool(p_allocator, device_alloc, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, int64_t(GLOBAL_GET("rendering/rendering_device/vulkan/memory_reserve_mb")), 4, device_pool, device_type);
+	if (p_mappable_supported) {
+		VmaAllocationCreateInfo mappable_alloc = {};
+		mappable_alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+		mappable_alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
+		mappable_alloc.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+		mappable_alloc.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+		_create_reserve_pool(p_allocator, mappable_alloc, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, int64_t(GLOBAL_GET("rendering/rendering_device/vulkan/mappable_memory_reserve_mb")), 1, mappable_pool, mappable_type);
+	}
+}
+
+void VulkanVmaReservePools::destroy(VmaAllocator p_allocator) {
+	if (device_pool != VK_NULL_HANDLE) {
+		vmaDestroyPool(p_allocator, device_pool);
+		device_pool = VK_NULL_HANDLE;
+	}
+	if (mappable_pool != VK_NULL_HANDLE) {
+		vmaDestroyPool(p_allocator, mappable_pool);
+		mappable_pool = VK_NULL_HANDLE;
+	}
+}
+
+VmaPool VulkanVmaReservePools::pool_for_device_buffer(VmaAllocator p_allocator, const VkBufferCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc) const {
+	return _match_buffer_pool(p_allocator, p_create_info, p_alloc, device_pool, device_type);
+}
+
+VmaPool VulkanVmaReservePools::pool_for_mappable_buffer(VmaAllocator p_allocator, const VkBufferCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc, VmaMemoryUsage p_vma_usage) const {
+	if (mappable_pool == VK_NULL_HANDLE) {
+		return VK_NULL_HANDLE;
+	}
+	VmaAllocationCreateInfo probe = p_alloc;
+	probe.usage = p_vma_usage;
+	return _match_buffer_pool(p_allocator, p_create_info, probe, mappable_pool, mappable_type);
+}
+
+VmaPool VulkanVmaReservePools::pool_for_device_image(VmaAllocator p_allocator, const VkImageCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc) const {
+	if (device_pool == VK_NULL_HANDLE) {
+		return VK_NULL_HANDLE;
+	}
+	VmaAllocationCreateInfo probe = p_alloc;
+	probe.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+	uint32_t mem_type_index = UINT32_MAX;
+	if (vmaFindMemoryTypeIndexForImageInfo(p_allocator, &p_create_info, &probe, &mem_type_index) == VK_SUCCESS && mem_type_index == device_type) {
+		return device_pool;
+	}
+	return VK_NULL_HANDLE;
+}
