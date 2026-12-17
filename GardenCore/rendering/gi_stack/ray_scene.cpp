@@ -36,6 +36,7 @@
 #include "core/os/os.h"
 #include "core/templates/hashfuncs.h"
 #include "core/templates/sort_array.h"
+#include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
