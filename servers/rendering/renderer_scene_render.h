@@ -72,6 +72,7 @@ public:
 	/* SDFGI UPDATE */
 
 	virtual void sdfgi_update(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, const Vector3 &p_world_position) = 0;
+	virtual bool directional_shadow_static_cache_supported() const { return false; }
 	virtual int sdfgi_get_pending_region_count(const Ref<RenderSceneBuffers> &p_render_buffers) const = 0;
 	virtual AABB sdfgi_get_pending_region_bounds(const Ref<RenderSceneBuffers> &p_render_buffers, int p_region) const = 0;
 	virtual uint32_t sdfgi_get_pending_region_cascade(const Ref<RenderSceneBuffers> &p_render_buffers, int p_region) const = 0;
@@ -316,7 +317,10 @@ public:
 	struct RenderShadowData {
 		RID light;
 		int pass = 0;
+		bool static_cache_hit = false;
+		bool static_cache_rebuild = false;
 		PagedArray<RenderGeometryInstance *> instances;
+		PagedArray<RenderGeometryInstance *> static_instances;
 	};
 
 	struct RenderSDFGIData {

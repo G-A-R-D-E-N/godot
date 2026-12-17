@@ -1,0 +1,512 @@
+/**************************************************************************/
+/*  directional_shadow_static_cache.h                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/math/basis.h"
+#include "core/math/plane.h"
+#include "core/math/projection.h"
+#include "core/math/transform_3d.h"
+#include "core/math/vector2.h"
+#include "core/math/vector3.h"
+#include "core/templates/rid.h"
+#include "core/templates/vector.h"
+#include "servers/rendering/rendering_server_enums.h"
+
+#include <cstdint>
+
+struct ShadowStaticCacheOverride {
+	RID override_fb;
+	RID copy_from_tex;
+	RID copy_to_tex;
+};
+
+struct DirectionalShadowCacheContext {
+	RID viewport;
+	uint64_t scenario_version = 0;
+	uint32_t visible_layers = 0;
+	bool enabled = false;
+};
+
+struct DirectionalCascadeMatchArgs {
+	RID viewport;
+	RID light_instance;
+	RID atlas_owner;
+	RSE::LightDirectionalShadowMode shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
+	uint64_t atlas_generation = 0;
+	uint64_t scenario_version = 0;
+	uint32_t effective_caster_mask = 0;
+	Basis light_basis;
+	real_t x_min = 0;
+	real_t x_max = 0;
+	real_t y_min = 0;
+	real_t y_max = 0;
+	real_t z_min = 0;
+	real_t z_max = 0;
+};
+
+struct DirectionalCascadeStoreArgs {
+	RID viewport;
+	RID light_instance;
+	RSE::LightDirectionalShadowMode shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
+	uint64_t atlas_generation = 0;
+	uint64_t scenario_version = 0;
+	uint32_t effective_caster_mask = 0;
+	Basis light_basis;
+	real_t x_min = 0;
+	real_t x_max = 0;
+	real_t y_min = 0;
+	real_t y_max = 0;
+	real_t z_min_cam = 0;
+	real_t z_max = 0;
+	Projection projection;
+	Transform3D transform;
+	real_t texel_size = 0;
+	Vector2 uv_scale;
+};
+
+struct DirectionalCascadeCache {
+	bool valid = false;
+	RID viewport;
+	RID light_instance;
+	RSE::LightDirectionalShadowMode shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
+	uint64_t atlas_generation = 0;
+	uint32_t effective_caster_mask = 0;
+	Basis light_basis;
+	real_t x_min = 0;
+	real_t x_max = 0;
+	real_t y_min = 0;
+	real_t y_max = 0;
+	real_t z_min_cam = 0;
+	real_t z_max = 0;
+	Projection projection;
+	Transform3D transform;
+	real_t zfar = 0;
+	real_t shadow_texel_size = 0;
+	real_t bias_scale = 0;
+	Vector2 uv_scale;
+	uint64_t scenario_static_version = 0;
+
+	bool matches(const DirectionalCascadeMatchArgs &p_args) const {
+		if (!valid || viewport != p_args.viewport || light_instance != p_args.light_instance || p_args.atlas_owner != p_args.light_instance) {
+			return false;
+		}
+		if (shadow_mode != p_args.shadow_mode || atlas_generation != p_args.atlas_generation || scenario_static_version != p_args.scenario_version || effective_caster_mask != p_args.effective_caster_mask) {
+			return false;
+		}
+		if (light_basis.get_column(0).dot(p_args.light_basis.get_column(0)) <= 0.999999 ||
+				light_basis.get_column(1).dot(p_args.light_basis.get_column(1)) <= 0.999999 ||
+				light_basis.get_column(2).dot(p_args.light_basis.get_column(2)) <= 0.999999) {
+			return false;
+		}
+		return p_args.x_min >= x_min && p_args.x_max <= x_max && p_args.y_min >= y_min && p_args.y_max <= y_max && p_args.z_min >= z_min_cam && p_args.z_max <= z_max;
+	}
+
+	Vector<Plane> build_planes(const Vector3 &p_x_vec, const Vector3 &p_y_vec, const Vector3 &p_z_vec) const {
+		Vector<Plane> planes;
+		planes.resize(6);
+		planes.write[0] = Plane(p_x_vec, x_max);
+		planes.write[1] = Plane(-p_x_vec, -x_min);
+		planes.write[2] = Plane(p_y_vec, y_max);
+		planes.write[3] = Plane(-p_y_vec, -y_min);
+		planes.write[4] = Plane(p_z_vec, z_max + 1e6);
+		planes.write[5] = Plane(-p_z_vec, -z_min_cam);
+		return planes;
+	}
+
+	template <typename CascadeT, typename QueryT>
+	void apply_hit(CascadeT &r_cascade, const QueryT &p_q) const {
+		r_cascade.frustum = decltype(r_cascade.frustum)(build_planes(p_q.x_vec, p_q.y_vec, p_q.z_vec));
+		r_cascade.projection = projection;
+		r_cascade.transform = transform;
+		r_cascade.zfar = zfar;
+		r_cascade.split = p_q.split;
+		r_cascade.shadow_texel_size = shadow_texel_size;
+		r_cascade.bias_scale = bias_scale;
+		r_cascade.range_begin = z_max - p_q.z_vec.dot(p_q.cam_origin);
+		r_cascade.uv_scale = uv_scale;
+		r_cascade.static_cache_hit = true;
+		r_cascade.static_cache_rebuild = false;
+	}
+
+	void store(const DirectionalCascadeStoreArgs &p_args) {
+		valid = true;
+		viewport = p_args.viewport;
+		light_instance = p_args.light_instance;
+		shadow_mode = p_args.shadow_mode;
+		atlas_generation = p_args.atlas_generation;
+		scenario_static_version = p_args.scenario_version;
+		effective_caster_mask = p_args.effective_caster_mask;
+		light_basis = p_args.light_basis;
+		x_min = p_args.x_min;
+		x_max = p_args.x_max;
+		y_min = p_args.y_min;
+		y_max = p_args.y_max;
+		z_min_cam = p_args.z_min_cam;
+		z_max = p_args.z_max;
+		projection = p_args.projection;
+		transform = p_args.transform;
+		zfar = p_args.z_max - p_args.z_min_cam;
+		shadow_texel_size = p_args.texel_size;
+		bias_scale = p_args.z_max - p_args.z_min_cam;
+		uv_scale = p_args.uv_scale;
+	}
+};
+
+inline void invalidate_directional_cascade_cache(DirectionalCascadeCache p_caches[4]) {
+	for (int i = 0; i < 4; i++) {
+		p_caches[i].valid = false;
+	}
+}
+
+template <typename ShadowPassT, typename RDT>
+inline void copy_static_shadow_if_needed(const ShadowPassT &p_pass, RDT *p_rd) {
+	if (p_pass.copy_from_tex.is_valid() && p_pass.copy_to_tex.is_valid()) {
+		p_rd->texture_copy(
+				p_pass.copy_from_tex,
+				p_pass.copy_to_tex,
+				Vector3(p_pass.rect.position.x, p_pass.rect.position.y, 0),
+				Vector3(p_pass.rect.position.x, p_pass.rect.position.y, 0),
+				Vector3(p_pass.rect.size.x, p_pass.rect.size.y, 1),
+				0, 0, 0, 0);
+	}
+}
+
+template <typename RenderDataT>
+inline bool all_directional_shadows_cached(const RenderDataT *p_render_data) {
+	for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
+		const auto &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
+		if (!rs.static_cache_hit && !rs.static_cache_rebuild) {
+			return false;
+		}
+	}
+	return true;
+}
+
+template <typename ScenarioT>
+inline void bump_static_shadow_version_if_geometry(ScenarioT *p_scenario, RSE::InstanceType p_base_type) {
+	if (p_scenario && ((1 << p_base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+		p_scenario->static_shadow_version++;
+	}
+}
+
+template <typename InstanceT, typename InstanceDataT>
+inline void mark_dynamic_shadow_caster_on_transform(InstanceT *p_instance) {
+	if (p_instance->scenario && p_instance->array_index >= 0 && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+		uint32_t &flags = p_instance->scenario->instance_data[p_instance->array_index].flags;
+		if (!(flags & InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER)) {
+			flags |= InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER;
+			if (InstanceDataT::casts_raster_shadow(flags)) {
+				p_instance->scenario->static_shadow_version++;
+			}
+		}
+	}
+}
+
+template <typename InstanceT, typename InstanceDataT>
+inline void bump_static_shadow_on_visibility(InstanceT *p_instance) {
+	if (p_instance->scenario && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+		bool is_dyn = p_instance->array_index >= 0 && (p_instance->scenario->instance_data[p_instance->array_index].flags & InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER);
+		if (!is_dyn) {
+			p_instance->scenario->static_shadow_version++;
+		}
+	}
+}
+
+template <typename InstanceT, typename InstanceDataT>
+inline void handle_static_shadow_dependency_update(InstanceT *p_instance, bool p_is_animated) {
+	if (p_is_animated) {
+		mark_dynamic_shadow_caster_on_transform<InstanceT, InstanceDataT>(p_instance);
+	} else {
+		bump_static_shadow_on_visibility<InstanceT, InstanceDataT>(p_instance);
+	}
+}
+
+template <typename InstanceDataT, typename GeomDataT>
+inline bool is_dynamic_directional_shadow_caster(const InstanceDataT &p_idata, uint32_t p_shadow_base_type) {
+	if ((p_idata.flags & InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER) || p_shadow_base_type == RSE::INSTANCE_PARTICLES) {
+		return true;
+	}
+	const auto *inst = p_idata.instance;
+	if (inst->skeleton.is_valid() || inst->visibility_index >= 0 || inst->visibility_parent != nullptr || inst->visibility_range_begin > 0.0f || inst->visibility_range_end > 0.0f) {
+		return true;
+	}
+	if (inst->base_data && static_cast<const GeomDataT *>(inst->base_data)->material_is_animated) {
+		return true;
+	}
+	return false;
+}
+
+struct DirectionalShadowStaticAtlas {
+	RID depth;
+	RID fb;
+	uint64_t generation = 0;
+	RID owner;
+
+	void invalidate() {
+		generation++;
+		owner = RID();
+	}
+
+	template <typename RDT>
+	void reset(RDT *p_rd) {
+		if (depth.is_valid()) {
+			p_rd->free_rid(depth);
+			depth = RID();
+			fb = RID();
+		}
+		invalidate();
+	}
+
+	template <typename RDT>
+	bool ensure(RDT *p_rd, int p_size, typename RDT::DataFormat p_format, uint32_t p_usage_bits) {
+		if (depth.is_valid() && fb.is_valid()) {
+			return true;
+		}
+		if (p_size <= 0) {
+			return false;
+		}
+		if (depth.is_valid()) {
+			p_rd->free_rid(depth);
+			depth = RID();
+			fb = RID();
+		}
+		typename RDT::TextureFormat tf;
+		tf.format = p_format;
+		tf.width = p_size;
+		tf.height = p_size;
+		tf.usage_bits = p_usage_bits | RDT::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
+		depth = p_rd->texture_create(tf, typename RDT::TextureView());
+		if (depth.is_valid()) {
+			Vector<RID> fb_tex;
+			fb_tex.push_back(depth);
+			fb = p_rd->framebuffer_create(fb_tex);
+		}
+		if (!depth.is_valid() || !fb.is_valid()) {
+			reset(p_rd);
+			return false;
+		}
+		return true;
+	}
+};
+
+inline DirectionalShadowCacheContext make_directional_shadow_cache_context(RID p_viewport, uint64_t p_scenario_version, uint32_t p_visible_layers, bool p_enabled) {
+	DirectionalShadowCacheContext ctx;
+	ctx.viewport = p_viewport;
+	ctx.scenario_version = p_scenario_version;
+	ctx.visible_layers = p_visible_layers;
+	ctx.enabled = p_enabled;
+	return ctx;
+}
+
+struct DirectionalShadowSessionKey {
+	int shadow_index = 0;
+	uint32_t caster_mask = 0;
+	RSE::LightDirectionalShadowMode shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
+};
+
+struct DirectionalCascadeHitQuery {
+	int split_idx = 0;
+	Basis light_basis;
+	real_t x_min = 0;
+	real_t x_max = 0;
+	real_t y_min = 0;
+	real_t y_max = 0;
+	real_t z_min = 0;
+	real_t z_max = 0;
+	Vector3 x_vec;
+	Vector3 y_vec;
+	Vector3 z_vec;
+	Vector3 cam_origin;
+	real_t split = 0;
+};
+
+struct DirectionalCascadeMissRecord {
+	int split_idx = 0;
+	Basis light_basis;
+	real_t x_min_cam = 0;
+	real_t x_max_cam = 0;
+	real_t y_min_cam = 0;
+	real_t y_max_cam = 0;
+	real_t z_min_cam = 0;
+	real_t z_max = 0;
+};
+
+struct DirectionalShadowLightCacheSession {
+	bool active = false;
+	bool any_rebuilt = false;
+	RID viewport;
+	RID light_instance;
+	RID atlas_owner;
+	RSE::LightDirectionalShadowMode shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
+	uint64_t atlas_generation = 0;
+	uint64_t scenario_version = 0;
+	uint32_t effective_caster_mask = 0;
+	DirectionalCascadeCache *caches = nullptr;
+
+	template <typename LightDataT, typename LightStorageT>
+	DirectionalShadowLightCacheSession(const DirectionalShadowCacheContext &p_ctx, const DirectionalShadowSessionKey &p_key, LightDataT *p_light, LightStorageT *p_light_storage) {
+		active = p_ctx.enabled && p_key.shadow_index == 0;
+		if (!active) {
+			return;
+		}
+		viewport = p_ctx.viewport;
+		light_instance = p_light->instance;
+		shadow_mode = p_key.shadow_mode;
+		atlas_generation = p_light_storage->directional_shadow_get_static_atlas_generation();
+		atlas_owner = p_light_storage->directional_shadow_get_static_atlas_owner();
+		scenario_version = p_ctx.scenario_version;
+		effective_caster_mask = p_ctx.visible_layers & p_key.caster_mask;
+		caches = p_light->cascade_cache;
+		if (atlas_owner != light_instance) {
+			invalidate_directional_cascade_cache(caches);
+		}
+	}
+
+	template <typename CascadeT>
+	bool try_hit(const DirectionalCascadeHitQuery &p_q, CascadeT &r_cascade) const {
+		if (!active) {
+			return false;
+		}
+		DirectionalCascadeMatchArgs args;
+		args.viewport = viewport;
+		args.light_instance = light_instance;
+		args.atlas_owner = atlas_owner;
+		args.shadow_mode = shadow_mode;
+		args.atlas_generation = atlas_generation;
+		args.scenario_version = scenario_version;
+		args.effective_caster_mask = effective_caster_mask;
+		args.light_basis = p_q.light_basis;
+		args.x_min = p_q.x_min;
+		args.x_max = p_q.x_max;
+		args.y_min = p_q.y_min;
+		args.y_max = p_q.y_max;
+		args.z_min = p_q.z_min;
+		args.z_max = p_q.z_max;
+		if (!caches[p_q.split_idx].matches(args)) {
+			return false;
+		}
+		caches[p_q.split_idx].apply_hit(r_cascade, p_q);
+		return true;
+	}
+
+	template <typename CascadeT>
+	void record_miss(const DirectionalCascadeMissRecord &p_rec, CascadeT &r_cascade) {
+		r_cascade.static_cache_hit = false;
+		r_cascade.static_cache_rebuild = active;
+		if (!active) {
+			return;
+		}
+		DirectionalCascadeStoreArgs args;
+		args.viewport = viewport;
+		args.light_instance = light_instance;
+		args.shadow_mode = shadow_mode;
+		args.atlas_generation = atlas_generation;
+		args.scenario_version = scenario_version;
+		args.effective_caster_mask = effective_caster_mask;
+		args.light_basis = p_rec.light_basis;
+		args.x_min = p_rec.x_min_cam;
+		args.x_max = p_rec.x_max_cam;
+		args.y_min = p_rec.y_min_cam;
+		args.y_max = p_rec.y_max_cam;
+		args.z_min_cam = p_rec.z_min_cam;
+		args.z_max = p_rec.z_max;
+		args.projection = r_cascade.projection;
+		args.transform = r_cascade.transform;
+		args.texel_size = r_cascade.shadow_texel_size;
+		args.uv_scale = r_cascade.uv_scale;
+		caches[p_rec.split_idx].store(args);
+		any_rebuilt = true;
+	}
+
+	template <typename LightStorageT>
+	void finish(LightStorageT *p_light_storage) const {
+		if (any_rebuilt) {
+			p_light_storage->directional_shadow_set_static_atlas_owner(light_instance);
+		}
+	}
+};
+
+template <typename RenderShadowDataT, typename CascadeT, typename InstanceListT>
+inline void copy_directional_shadow_static_cache(RenderShadowDataT &r_dst, const CascadeT &p_cascade, InstanceListT &p_static_list) {
+	r_dst.static_cache_hit = p_cascade.static_cache_hit;
+	r_dst.static_cache_rebuild = p_cascade.static_cache_rebuild;
+	if (p_cascade.static_cache_rebuild) {
+		r_dst.static_instances.merge_unordered(p_static_list);
+	}
+}
+
+template <typename RenderShadowDataT>
+inline void clear_directional_shadow_static_cache(RenderShadowDataT &r_dst) {
+	r_dst.static_instances.clear();
+	r_dst.static_cache_hit = false;
+	r_dst.static_cache_rebuild = false;
+}
+
+template <typename RenderShadowDataT, typename LightStorageT, typename EmitStaticFn>
+inline ShadowStaticCacheOverride prepare_directional_shadow_static_overlay(const RenderShadowDataT &p_rs, LightStorageT *p_light_storage, EmitStaticFn &&p_emit_static) {
+	if (!p_rs.static_cache_rebuild && !p_rs.static_cache_hit) {
+		return ShadowStaticCacheOverride();
+	}
+	if (p_light_storage->ensure_directional_shadow_static_atlas()) {
+		if (p_rs.static_cache_rebuild) {
+			p_emit_static({ p_light_storage->directional_shadow_get_static_fb(), RID(), RID() });
+		}
+		return { RID(), p_light_storage->directional_shadow_get_static_texture(), p_light_storage->directional_shadow_get_texture() };
+	}
+	if (p_rs.static_cache_rebuild) {
+		p_emit_static(ShadowStaticCacheOverride());
+	}
+	return ShadowStaticCacheOverride();
+}
+
+template <typename ListT, typename GeomT>
+struct DirectionalShadowRouteTarget {
+	ListT *static_list = nullptr;
+	ListT *dyn_list = nullptr;
+	GeomT geom = nullptr;
+	bool *mesh_visible = nullptr;
+};
+
+template <typename CascadeT, typename ListT, typename GeomT, typename InFrustumFn, typename LightCullFn>
+inline void route_directional_shadow_caster(const CascadeT &p_cc, bool p_is_dynamic, DirectionalShadowRouteTarget<ListT, GeomT> p_target, InFrustumFn &&p_in_frustum, LightCullFn &&p_light_cull) {
+	if (p_cc.static_cache_hit && !p_is_dynamic) {
+		return;
+	}
+	if (p_cc.static_cache_rebuild && !p_is_dynamic) {
+		if (p_in_frustum()) {
+			p_target.static_list->push_back(p_target.geom);
+			*p_target.mesh_visible = true;
+		}
+	} else if (p_light_cull() && p_in_frustum()) {
+		p_target.dyn_list->push_back(p_target.geom);
+		*p_target.mesh_visible = true;
+	}
+}

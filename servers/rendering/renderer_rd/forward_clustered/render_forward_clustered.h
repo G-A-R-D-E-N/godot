@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/templates/paged_allocator.h"
+#include "servers/rendering/directional_shadow_static_cache.h"
 #include "servers/rendering/multi_uma_buffer.h"
 #include "servers/rendering/renderer_alpha_sort.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
@@ -505,6 +506,8 @@ private:
 			float screen_mesh_lod_threshold;
 
 			RID framebuffer;
+			RID copy_from_tex;
+			RID copy_to_tex;
 			Rect2i rect;
 			bool clear_depth;
 			bool flip_cull;
@@ -513,6 +516,7 @@ private:
 		};
 
 		LocalVector<ShadowPass> shadow_passes;
+		ShadowStaticCacheOverride shadow_cache_override;
 
 		void grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, bool p_append);
 	} scene_state;
@@ -931,6 +935,7 @@ public:
 
 	virtual void enable_features(BitField<FeatureBits> p_feature_bits) override;
 	virtual String get_name() const override;
+	virtual bool directional_shadow_static_cache_supported() const override { return true; }
 
 	virtual bool free(RID p_rid) override;
 

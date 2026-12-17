@@ -218,6 +218,9 @@ public:
 	virtual void shadow_atlas_update(RID p_atlas) = 0;
 
 	virtual void directional_shadow_atlas_set_size(int p_size, bool p_16_bits = true) = 0;
+	virtual uint64_t directional_shadow_get_static_atlas_generation() const { return 0; }
+	virtual RID directional_shadow_get_static_atlas_owner() const { return RID(); }
+	virtual void directional_shadow_set_static_atlas_owner(RID p_light_instance) {}
 	virtual int get_directional_light_shadow_size(RID p_light_instance) = 0;
 	virtual void set_directional_shadow_count(int p_count) = 0;
 };

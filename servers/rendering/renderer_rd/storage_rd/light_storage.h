@@ -32,6 +32,7 @@
 
 #include "core/templates/paged_array.h"
 #include "core/templates/rid_owner.h"
+#include "servers/rendering/directional_shadow_static_cache.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/environment/direct_lights.h"
 #include "servers/rendering/renderer_rd/environment/sky.h"
@@ -511,7 +512,8 @@ private:
 
 	struct DirectionalShadow {
 		RID depth;
-		RID fb; //when renderign direct
+		RID fb;
+		DirectionalShadowStaticAtlas static_atlas;
 
 		int light_count = 0;
 		int size = 0;
@@ -1269,10 +1271,17 @@ public:
 
 	Rect2i get_directional_shadow_rect();
 	void update_directional_shadow_atlas();
+	bool ensure_directional_shadow_static_atlas();
 
 	_FORCE_INLINE_ RID directional_shadow_get_texture() {
 		return directional_shadow.depth;
 	}
+
+	_FORCE_INLINE_ RID directional_shadow_get_static_texture() { return directional_shadow.static_atlas.depth; }
+	_FORCE_INLINE_ RID directional_shadow_get_static_fb() { return directional_shadow.static_atlas.fb; }
+	virtual uint64_t directional_shadow_get_static_atlas_generation() const override { return directional_shadow.static_atlas.generation; }
+	virtual RID directional_shadow_get_static_atlas_owner() const override { return directional_shadow.static_atlas.owner; }
+	virtual void directional_shadow_set_static_atlas_owner(RID p_light_instance) override { directional_shadow.static_atlas.owner = p_light_instance; }
 
 	_FORCE_INLINE_ int directional_shadow_get_size() {
 		return directional_shadow.size;
