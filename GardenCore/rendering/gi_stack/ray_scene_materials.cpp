@@ -476,7 +476,7 @@ void RayScene::_print_alpha() {
 	alpha_counts.layers_evicted = uint32_t(stats.layers_evicted_total);
 	alpha_counts.far_invalid = stats.far_invalid;
 	alpha_counts.entries_retired = uint32_t(stats.entries_retired_total);
-	if (memcmp(&alpha_counts, &reported_alpha_counts, sizeof(AlphaCounts)) == 0) {
+	if (!OS::get_singleton()->is_stdout_verbose() || memcmp(&alpha_counts, &reported_alpha_counts, sizeof(AlphaCounts)) == 0) {
 		return;
 	}
 	reported_alpha_counts = alpha_counts;
