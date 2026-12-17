@@ -3212,6 +3212,8 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 		directional_shadow.static_depth = RID();
 		directional_shadow.static_fb = RID();
 	}
+	directional_shadow.static_atlas_generation++;
+	directional_shadow.static_atlas_owner = RID();
 }
 
 void LightStorage::set_directional_shadow_count(int p_count) {

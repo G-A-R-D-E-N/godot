@@ -38,6 +38,8 @@
 #include "core/variant/binder_common.h"
 #include "core/variant/variant.h"
 
+#include <vector>
+
 class FileAccess;
 
 class GpakWriter : public RefCounted {
@@ -47,6 +49,17 @@ public:
 	enum CompressionMode {
 		COMPRESSION_RAW = 0,
 		COMPRESSION_ZSTD = 1,
+	};
+
+	struct PreparedBlob {
+		String virtual_path;
+		CharString path_utf8;
+		uint64_t path_hash = 0;
+		uint8_t sha256[32] = {};
+		uint64_t uncompressed_size = 0;
+		std::vector<uint8_t> store_bytes;
+		uint8_t codec = GPAK_CODEC_RAW;
+		uint32_t payload_crc32 = 0;
 	};
 
 private:
@@ -132,6 +145,18 @@ public:
 	Error add_bytes(const String &p_virtual_path,
 			const PackedByteArray &p_data,
 			CompressionMode p_mode = COMPRESSION_ZSTD);
+
+	static Error prepare_blob_bytes(const String &p_virtual_path,
+			std::vector<uint8_t> &&p_data,
+			CompressionMode p_mode,
+			int p_zstd_level,
+			PreparedBlob &r_out);
+
+	Error add_prepared_blob(const PreparedBlob &p_blob, bool p_has_expected_session = false, uint64_t p_expected_session_id = 0);
+	uint64_t get_session_id() const;
+	int get_zstd_level() const;
+	String get_mount_prefix() const;
+	bool is_opened() const;
 
 	Error add_file(const String &p_virtual_path,
 			const String &p_source_file_path,

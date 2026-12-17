@@ -514,6 +514,8 @@ private:
 		RID fb;
 		RID static_depth;
 		RID static_fb;
+		uint64_t static_atlas_generation = 0;
+		RID static_atlas_owner;
 
 		int light_count = 0;
 		int size = 0;
@@ -1283,6 +1285,18 @@ public:
 
 	_FORCE_INLINE_ RID directional_shadow_get_static_fb() {
 		return directional_shadow.static_fb;
+	}
+
+	virtual uint64_t directional_shadow_get_static_atlas_generation() const override {
+		return directional_shadow.static_atlas_generation;
+	}
+
+	virtual RID directional_shadow_get_static_atlas_owner() const override {
+		return directional_shadow.static_atlas_owner;
+	}
+
+	virtual void directional_shadow_set_static_atlas_owner(RID p_light_instance) override {
+		directional_shadow.static_atlas_owner = p_light_instance;
 	}
 
 	_FORCE_INLINE_ int directional_shadow_get_size() {

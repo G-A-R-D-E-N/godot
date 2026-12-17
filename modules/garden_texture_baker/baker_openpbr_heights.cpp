@@ -39,6 +39,7 @@
 #include "core/io/json.h"
 #include "core/io/marshalls.h"
 #include "core/object/worker_thread_pool.h"
+#include "core/templates/hash_set.h"
 #include "core/variant/dictionary.h"
 
 #include <algorithm>
@@ -172,7 +173,7 @@ T get_spec_opt(const Dictionary &p_spec, const char *p_primary, const char *p_al
 	return p_default;
 }
 
-void parse_single_height_spec(const Dictionary &p_spec, HeightBatchItem &r_item) {
+void parse_single_height_spec(const Dictionary &p_spec, bool p_route_bc4_via_gpu, HeightBatchItem &r_item) {
 	r_item.normal_dds_path = String(p_spec.get("normal_dds_path", String()));
 	r_item.dds_bytes = PackedByteArray(p_spec.get("dds_bytes", PackedByteArray()));
 	r_item.normal_rgba8 = PackedByteArray(p_spec.get("normal_rgba8", PackedByteArray()));
@@ -188,6 +189,9 @@ void parse_single_height_spec(const Dictionary &p_spec, HeightBatchItem &r_item)
 	r_item.max_dim = std::max(2, get_spec_opt<int>(p_spec, "max_dim", "max_side", 1024));
 	r_item.min_dim = std::max(2, get_spec_opt<int>(p_spec, "min_dim", "min_side", 16));
 	r_item.low_cut = get_spec_opt<double>(p_spec, "low_cut", "low_cut_fraction", 1.0 / 64.0);
+	if (!Math::is_finite(r_item.low_cut) || Math::abs(r_item.low_cut) > double(std::numeric_limits<float>::max())) {
+		r_item.low_cut = 0.0;
+	}
 	r_item.min_relief = get_spec_opt<double>(p_spec, "relief", "min_relief_texels", 0.25);
 	r_item.clip_tail = get_spec_opt<double>(p_spec, "clip", "clip_tail", 0.01);
 	r_item.max_residual = get_spec_opt<double>(p_spec, "max_residual", "max_slope_residual", 0.6);
@@ -198,7 +202,7 @@ void parse_single_height_spec(const Dictionary &p_spec, HeightBatchItem &r_item)
 	const int def_fmt = r_item.single_pass_bc4 ? int(FORMAT_BC4) : int(FORMAT_R32F);
 	const int raw_fmt = int(p_spec.get("output_format", def_fmt));
 	r_item.output_format = is_valid_height_format(raw_fmt) ? static_cast<BakeFormat>(raw_fmt) : static_cast<BakeFormat>(def_fmt);
-	if (!r_item.single_pass_bc4) {
+	if (!r_item.single_pass_bc4 || (p_route_bc4_via_gpu && r_item.output_format == FORMAT_BC4 && r_item.rdo_lambda <= 0.0f)) {
 		r_item.output_format = FORMAT_R32F;
 	}
 }
@@ -459,22 +463,48 @@ bool normalize_r32f_to_r8(const Vector<uint8_t> &p_r32f, const HeightBatchItem &
 	return true;
 }
 
+struct R32fNormContext {
+	HeightBatchItem *items = nullptr;
+	const Vector<BakeJobResult> *bake_results = nullptr;
+	std::vector<Vector<uint8_t>> *r8_outputs = nullptr;
+};
+
+void height_r32f_norm_cb(void *p_ud, uint32_t p_idx) {
+	R32fNormContext &ctx = *static_cast<R32fNormContext *>(p_ud);
+	HeightBatchItem &it = ctx.items[p_idx];
+	if (!it.needs_bake || it.baker_job_index < 0 || it.output_format != FORMAT_R32F || it.baker_job_index >= ctx.bake_results->size()) {
+		return;
+	}
+	const BakeJobResult &res = (*ctx.bake_results)[it.baker_job_index];
+	if (res.status != OK) {
+		return;
+	}
+	populate_metrics_from_bake(it, res);
+	if (!validate_height_thresholds(it)) {
+		return;
+	}
+	Vector<uint8_t> r8;
+	if (!normalize_r32f_to_r8(res.data, it, r8)) {
+		fail_item(it, STATUS_FAILED, "R32F height normalization failed");
+		return;
+	}
+	(*ctx.r8_outputs)[p_idx] = r8;
+}
+
 void run_r32f_fallback_wave(IBakerBackend *p_backend, std::vector<HeightBatchItem> &r_items,
 		const Vector<BakeJobResult> &p_bake_results, Vector<BakeJobResult> &r_fallback_results) {
+	const int count = static_cast<int>(r_items.size());
+	std::vector<Vector<uint8_t>> r8_outputs(static_cast<size_t>(count));
+	R32fNormContext norm_ctx{ r_items.data(), &p_bake_results, &r8_outputs };
+	run_pool_or_serial(&height_r32f_norm_cb, &norm_ctx, count, "GardenOpenPbrHeightsR32fNorm");
+
 	Vector<BakeJob> pack_jobs;
-	for (HeightBatchItem &it : r_items) {
-		if (!it.needs_bake || it.baker_job_index < 0 || it.output_format != FORMAT_R32F || it.baker_job_index >= p_bake_results.size()) {
+	for (int i = 0; i < count; i++) {
+		Vector<uint8_t> &r8 = r8_outputs[static_cast<size_t>(i)];
+		if (r8.is_empty()) {
 			continue;
 		}
-		const BakeJobResult &res = p_bake_results[it.baker_job_index];
-		if (res.status != OK) {
-			continue;
-		}
-		populate_metrics_from_bake(it, res);
-		Vector<uint8_t> r8;
-		if (!validate_height_thresholds(it) || !normalize_r32f_to_r8(res.data, it, r8)) {
-			continue;
-		}
+		HeightBatchItem &it = r_items[static_cast<size_t>(i)];
 		BakeJob job;
 		job.job_id = static_cast<int32_t>(pack_jobs.size());
 		job.kind = JOB_PACK_TEXTURE;
@@ -484,6 +514,7 @@ void run_r32f_fallback_wave(IBakerBackend *p_backend, std::vector<HeightBatchIte
 		job.pack.mip_flags = MIP_FLAG_NONE;
 		job.pack.rdo_lambda = it.rdo_lambda;
 		job.pack.channel_sources.push_back(r8);
+		r8.clear();
 		job.pack.channels[0] = { 0, it.width, it.height, SRC_FMT_R8, 0, 0 };
 		for (int c = 1; c < 4; c++) {
 			job.pack.channels[c] = { -1, 0, 0, SRC_FMT_R8, 0, 0 };
@@ -606,9 +637,24 @@ String build_sidecar_json(const HeightBatchItem &p_item) {
 	return JSON::stringify(root, "", false, true);
 }
 
-void commit_height_to_writer(HeightBatchItem &r_item, GpakWriter *p_writer) {
-	if (r_item.virtual_path.is_empty() || r_item.virtual_path == r_item.sidecar_virtual_path) {
-		fail_item(r_item, STATUS_FAILED, r_item.virtual_path.is_empty() ? "empty virtual_path with GpakWriter" : "virtual_path collides with sidecar_virtual_path");
+bool validate_batch_commit_paths(HeightBatchItem &r_item, const HashSet<String> &p_seen_paths) {
+	if (r_item.virtual_path.is_empty()) {
+		return fail_item(r_item, STATUS_FAILED, "empty virtual_path with GpakWriter");
+	}
+	if (r_item.virtual_path == r_item.sidecar_virtual_path) {
+		return fail_item(r_item, STATUS_FAILED, "virtual_path collides with sidecar_virtual_path");
+	}
+	if (p_seen_paths.has(r_item.virtual_path)) {
+		return fail_item(r_item, STATUS_FAILED, "duplicate virtual_path in batch");
+	}
+	if (!r_item.sidecar_virtual_path.is_empty() && p_seen_paths.has(r_item.sidecar_virtual_path)) {
+		return fail_item(r_item, STATUS_FAILED, "duplicate sidecar_virtual_path in batch");
+	}
+	return true;
+}
+
+void commit_height_to_writer(HeightBatchItem &r_item, GpakWriter *p_writer, HashSet<String> &r_seen_paths) {
+	if (!validate_batch_commit_paths(r_item, r_seen_paths)) {
 		r_item.stex_bytes.clear();
 		return;
 	}
@@ -621,6 +667,7 @@ void commit_height_to_writer(HeightBatchItem &r_item, GpakWriter *p_writer) {
 		r_item.stex_bytes.clear();
 		return;
 	}
+	r_seen_paths.insert(r_item.virtual_path);
 	if (!r_item.sidecar_virtual_path.is_empty()) {
 		const Error sc_err = p_writer->add_bytes(r_item.sidecar_virtual_path, r_item.sidecar_json.to_utf8_buffer(), GpakWriter::COMPRESSION_ZSTD);
 		if (sc_err != OK) {
@@ -628,15 +675,16 @@ void commit_height_to_writer(HeightBatchItem &r_item, GpakWriter *p_writer) {
 			r_item.stex_bytes.clear();
 			return;
 		}
+		r_seen_paths.insert(r_item.sidecar_virtual_path);
 	}
 	r_item.stex_bytes.clear();
 }
 
-Dictionary build_height_item_result(HeightBatchItem &r_item, GpakWriter *p_writer) {
+Dictionary build_height_item_result(HeightBatchItem &r_item, GpakWriter *p_writer, HashSet<String> &r_seen_paths) {
 	if (r_item.status == STATUS_BAKED) {
 		r_item.sidecar_json = build_sidecar_json(r_item);
 		if (p_writer != nullptr) {
-			commit_height_to_writer(r_item, p_writer);
+			commit_height_to_writer(r_item, p_writer, r_seen_paths);
 		}
 	} else if (p_writer != nullptr) {
 		r_item.stex_bytes.clear();
@@ -671,10 +719,11 @@ Array execute_openpbr_heights_batch(IBakerBackend *p_backend, const Array &p_spe
 		return out;
 	}
 
+	const bool route_bc4_via_gpu = (p_backend != nullptr && p_backend->is_gpu_backend());
 	std::vector<HeightBatchItem> items(static_cast<size_t>(count));
 	for (int i = 0; i < count; i++) {
 		const Dictionary spec = p_specs[i];
-		parse_single_height_spec(spec, items[static_cast<size_t>(i)]);
+		parse_single_height_spec(spec, route_bc4_via_gpu, items[static_cast<size_t>(i)]);
 	}
 	run_pool_or_serial(&height_prep_cb, items.data(), count, "GardenOpenPbrHeightsPrep");
 
@@ -688,9 +737,10 @@ Array execute_openpbr_heights_batch(IBakerBackend *p_backend, const Array &p_spe
 	run_pool_or_serial(&height_pack_cb, &pack_ctx, count, "GardenOpenPbrHeightsPack");
 
 	GpakWriter *writer_ptr = p_writer.is_valid() ? p_writer.ptr() : nullptr;
+	HashSet<String> seen_paths;
 	out.resize(count);
 	for (int i = 0; i < count; i++) {
-		out[i] = build_height_item_result(items[static_cast<size_t>(i)], writer_ptr);
+		out[i] = build_height_item_result(items[static_cast<size_t>(i)], writer_ptr, seen_paths);
 	}
 	return out;
 }

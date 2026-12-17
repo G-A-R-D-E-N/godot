@@ -616,6 +616,7 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 	ERR_FAIL_NULL(instance);
 
 	Scenario *scenario = instance->scenario;
+	const RSE::InstanceType old_base_type = instance->base_type;
 
 	if (instance->base_type != RSE::INSTANCE_NONE) {
 		//free anything related to that base
@@ -853,6 +854,10 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 		RSG::utilities->base_update_dependency(p_base, &instance->dependency_tracker);
 	}
 
+	if (scenario && (((1 << old_base_type) | (1 << instance->base_type)) & RSE::INSTANCE_GEOMETRY_MASK)) {
+		scenario->static_shadow_version++;
+	}
+
 	_instance_queue_update(instance, true, true);
 }
 
@@ -861,9 +866,7 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 	ERR_FAIL_NULL(instance);
 
 	if (instance->scenario) {
-		if ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
-			instance->scenario->static_shadow_version++;
-		}
+		bump_static_shadow_version_if_geometry(instance->scenario, instance->base_type);
 		instance->scenario->instances.remove(&instance->scenario_item);
 
 		if (instance->indexer_id.is_valid()) {
@@ -954,9 +957,7 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 			}
 		}
 
-		if ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
-			scenario->static_shadow_version++;
-		}
+		bump_static_shadow_version_if_geometry(scenario, instance->base_type);
 		_instance_queue_update(instance, true, true);
 	}
 }
@@ -1050,15 +1051,7 @@ void RendererSceneCull::instance_set_transform(RID p_instance, const Transform3D
 
 #endif
 	instance->transform = p_transform;
-	if (instance->scenario && instance->array_index >= 0 && ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
-		uint32_t &flags = instance->scenario->instance_data[instance->array_index].flags;
-		if (!(flags & InstanceData::FLAG_DYNAMIC_SHADOW_CASTER)) {
-			flags |= InstanceData::FLAG_DYNAMIC_SHADOW_CASTER;
-			if (InstanceData::casts_raster_shadow(flags)) {
-				instance->scenario->static_shadow_version++;
-			}
-		}
-	}
+	mark_dynamic_shadow_caster_on_transform<Instance, InstanceData>(instance);
 	_instance_queue_update(instance, true);
 }
 
@@ -1109,13 +1102,7 @@ void RendererSceneCull::instance_set_visible(RID p_instance, bool p_visible) {
 	}
 
 	instance->visible = p_visible;
-
-	if (instance->scenario && ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
-		bool is_dyn = instance->array_index >= 0 && (instance->scenario->instance_data[instance->array_index].flags & InstanceData::FLAG_DYNAMIC_SHADOW_CASTER);
-		if (!is_dyn) {
-			instance->scenario->static_shadow_version++;
-		}
-	}
+	bump_static_shadow_on_visibility<Instance, InstanceData>(instance);
 
 	if (p_visible) {
 		if (instance->scenario != nullptr) {
@@ -1338,9 +1325,7 @@ void RendererSceneCull::instance_geometry_set_flag(RID p_instance, RSE::Instance
 
 			if (instance->indexer_id.is_valid()) {
 				_unpair_instance(instance);
-				if (instance->scenario && ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
-					instance->scenario->static_shadow_version++;
-				}
+				bump_static_shadow_version_if_geometry(instance->scenario, instance->base_type);
 				_instance_queue_update(instance, true, true);
 			}
 
@@ -2312,7 +2297,8 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	real_t range = max_distance - min_distance;
 
 	int splits = 0;
-	switch (RSG::light_storage->light_directional_get_shadow_mode(p_instance->base)) {
+	const RSE::LightDirectionalShadowMode shadow_mode = RSG::light_storage->light_directional_get_shadow_mode(p_instance->base);
+	switch (shadow_mode) {
 		case RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL:
 			splits = 1;
 			break;
@@ -2426,35 +2412,11 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 		}
 
 		const bool use_static_cache = directional_shadow_static_cache_enabled && p_shadow_index == 0 && !p_render_reflection_probe && p_viewport.is_valid() && p_scenario != nullptr;
-		InstanceLightData::DirectionalCascadeCache &cc = light->cascade_cache[i];
-		bool cache_hit = false;
-		if (use_static_cache && cc.valid && cc.viewport == p_viewport && cc.scenario_static_version == p_scenario->static_shadow_version && cc.light_basis.get_column(2).dot(transform.basis.get_column(2)) > 0.999999) {
-			if (x_min >= cc.x_min && x_max <= cc.x_max && y_min >= cc.y_min && y_max <= cc.y_max && z_min >= cc.z_min_cam && z_max <= cc.z_max) {
-				cache_hit = true;
-			}
-		}
-
-		if (cache_hit) {
-			Vector<Plane> cached_planes;
-			cached_planes.resize(6);
-			cached_planes.write[0] = Plane(x_vec, cc.x_max);
-			cached_planes.write[1] = Plane(-x_vec, -cc.x_min);
-			cached_planes.write[2] = Plane(y_vec, cc.y_max);
-			cached_planes.write[3] = Plane(-y_vec, -cc.y_min);
-			cached_planes.write[4] = Plane(z_vec, cc.z_max + 1e6);
-			cached_planes.write[5] = Plane(-z_vec, -cc.z_min_cam);
-
-			cull.shadows[p_shadow_index].cascades[i].frustum = Frustum(cached_planes);
-			cull.shadows[p_shadow_index].cascades[i].projection = cc.projection;
-			cull.shadows[p_shadow_index].cascades[i].transform = cc.transform;
-			cull.shadows[p_shadow_index].cascades[i].zfar = cc.zfar;
-			cull.shadows[p_shadow_index].cascades[i].split = distances[i + 1];
-			cull.shadows[p_shadow_index].cascades[i].shadow_texel_size = cc.shadow_texel_size;
-			cull.shadows[p_shadow_index].cascades[i].bias_scale = cc.bias_scale;
-			cull.shadows[p_shadow_index].cascades[i].range_begin = cc.z_max - z_vec.dot(p_cam_transform.origin);
-			cull.shadows[p_shadow_index].cascades[i].uv_scale = cc.uv_scale;
-			cull.shadows[p_shadow_index].cascades[i].static_cache_hit = true;
-			cull.shadows[p_shadow_index].cascades[i].static_cache_rebuild = false;
+		DirectionalCascadeCache &cc = light->cascade_cache[i];
+		const uint64_t atlas_gen = use_static_cache ? RSG::light_storage->directional_shadow_get_static_atlas_generation() : 0;
+		const RID atlas_owner = use_static_cache ? RSG::light_storage->directional_shadow_get_static_atlas_owner() : RID();
+		if (use_static_cache && cc.matches(p_viewport, light->instance, atlas_owner, shadow_mode, atlas_gen, p_scenario->static_shadow_version, transform.basis, x_min, x_max, y_min, y_max, z_min, z_max)) {
+			cc.apply_hit(cull.shadows[p_shadow_index].cascades[i], x_vec, y_vec, z_vec, p_cam_transform.origin, distances[i + 1]);
 			continue;
 		}
 
@@ -2557,22 +2519,8 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 			cull.shadows[p_shadow_index].cascades[i].static_cache_rebuild = use_static_cache;
 
 			if (use_static_cache) {
-				cc.valid = true;
-				cc.viewport = p_viewport;
-				cc.light_basis = transform.basis;
-				cc.x_min = x_min_cam;
-				cc.x_max = x_max_cam;
-				cc.y_min = y_min_cam;
-				cc.y_max = y_max_cam;
-				cc.z_min_cam = z_min_cam;
-				cc.z_max = z_max;
-				cc.projection = ortho_camera;
-				cc.transform = ortho_transform;
-				cc.zfar = z_max - z_min_cam;
-				cc.shadow_texel_size = radius * 2.0 / texture_size;
-				cc.bias_scale = (z_max - z_min_cam);
-				cc.uv_scale = uv_scale;
-				cc.scenario_static_version = p_scenario->static_shadow_version;
+				cc.store(p_viewport, light->instance, shadow_mode, atlas_gen, p_scenario->static_shadow_version, transform.basis, x_min_cam, x_max_cam, y_min_cam, y_max_cam, z_min_cam, z_max, ortho_camera, ortho_transform, radius * 2.0 / texture_size, uv_scale);
+				RSG::light_storage->directional_shadow_set_static_atlas_owner(light->instance);
 			}
 		}
 	}
@@ -2984,7 +2932,7 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 	// For now just cull on the first camera
 	RendererSceneOcclusionCull::get_singleton()->buffer_update(p_viewport, camera_data.main_transform, camera_data.main_projection, camera_data.is_orthogonal);
 
-	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, true, r_render_info);
+	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, debug_draw_mode != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED, r_render_info);
 #endif
 }
 

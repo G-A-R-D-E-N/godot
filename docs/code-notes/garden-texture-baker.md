@@ -1,0 +1,161 @@
+# Garden texture baker code notes
+
+modules/garden_texture_baker/baker_audio_codec.cpp, `encode_brotli_uncompressed`, at `bw.put(0U, 1);`: WBITS = 16.
+
+modules/garden_texture_baker/baker_audio_codec.cpp, `encode_brotli_uncompressed`, at `bw.put(0U, 1);`: ISLAST = 0.
+
+modules/garden_texture_baker/baker_audio_codec.cpp, `encode_brotli_uncompressed`, at `bw.put(1U, 1);`: ISUNCOMPRESSED = 1.
+
+modules/garden_texture_baker/baker_audio_codec.cpp, `encode_brotli_uncompressed`, at `bw.put(1U, 1);`: ISLAST = 1.
+
+modules/garden_texture_baker/baker_audio_codec.cpp, `encode_brotli_uncompressed`, at `bw.put(1U, 1);`: ISLASTEMPTY = 1.
+
+modules/garden_texture_baker/baker_audio_codec.cpp, `encode_pcm_wav_to_gfuz`, at `AudioEncodeResult encode_pcm_wav_to_gfuz(`: Implemented in baker_audio_pcm.cpp.
+
+modules/garden_texture_baker/baker_audio_codec.h, `encode_audio_entry_to_gfuz`, at `AudioEncodeResult encode_audio_entry_to_gfuz(`: Encodes a single Fallout 4 audio entry (.fuz / .xwm / .wav) matching C# ConvertStageMain.EncodeAudioEntry. Returns AUDIO_ENCODE_FALLBACK for formats requiring Radicle XWMA->PCM decode or non-PCM WAV.
+
+modules/garden_texture_baker/baker_audio_codec.h, `encode_brotli_uncompressed`, at `void encode_brotli_uncompressed(AudioByteSpan p_input, std::vector<uint8_t> &r_out);`: Emits a valid RFC 7932 Brotli stream using uncompressed meta-blocks (ISUNCOMPRESSED=1). Decodable identically by both Godot thirdparty/brotli and .NET BrotliStream.
+
+modules/garden_texture_baker/baker_ba2_reader.cpp, `parse_ba2_entry_table`, at `if (packed_size != 0U && packed_size > uint64_t(unpacked_size) + (unpacked_size >> 8) + 64U) {`: Above zlib's worst-case expansion, so packed_size alone cannot force a huge scratch buffer.
+
+modules/garden_texture_baker/baker_ba2_reader.h, `Ba2Chunk`, at `uint32_t packed_size = 0;`: 0 means stored/uncompressed.
+
+modules/garden_texture_baker/baker_ba2_reader.h, `Ba2WorkerSlot`, at `struct Ba2WorkerSlot {`: deterministic teardown before batch returns - never leaks thread_local Godot Refs).
+
+modules/garden_texture_baker/baker_cpu_fft.cpp, `solve_normal_to_height_cpu`, at `for (int y = 0; y < h; y++) {`: Forward 2D FFT -> transposed (kx, ky) in (b_re, b_im).
+
+modules/garden_texture_baker/baker_cpu_fft.cpp, `solve_normal_to_height_cpu`, at `const float residual = static_cast<float>(solve_poisson_spectrum_transposed(w, h, p_job.low_cut_frac`: Solve Poisson spectrum directly in transposed (kx, ky): reads b, writes a.
+
+modules/garden_texture_baker/baker_cpu_fft.cpp, `solve_normal_to_height_cpu`, at `const int half_w = w >> 1;`: Inverse 2D FFT from Hermitian half-plane transposed (kx, ky) in a -> spatial real heights in a_re. F(w - kx, y) = conj(F(kx, y)), so only kx = 0..w/2 need 1D IFFTs along ky.
+
+modules/garden_texture_baker/baker_cpu_fft.cpp, `solve_normal_to_height_cpu`, at `const float inv_n = 1.0f / static_cast<float>(n);`: Pack pairs of Hermitian rows (y, y+1) into one complex 1D IFFT: C = F_y + i * F_{y+1}.
+
+modules/garden_texture_baker/baker_cpu_fft_internal.h, at `constexpr int kMaxFftLog2 = 11;`: Supports up to 2048.
+
+modules/garden_texture_baker/baker_cpu_fft_kernels.cpp, `fft_1d_row_f32`, at `for (int i = 0; i < n; i += 2) {`: Stage len=2 (half=1): twiddle is (1, 0), zero multiplications.
+
+modules/garden_texture_baker/baker_cpu_fft_kernels.cpp, `fft_1d_row_f32`, at `if (n >= 4) {`: Stage len=4 (half=2): twiddles are (1, 0) and (0, +-1), zero multiplications.
+
+modules/garden_texture_baker/baker_cpu_fft_slope.cpp, `build_staggered_slope_pair`, at `r_s.fx_re.resize(static_cast<size_t>(p_w));`: Reuse as p_next during slope pass.
+
+modules/garden_texture_baker/baker_cpu_fft_slope.cpp, `solve_poisson_spectrum_transposed`, at `double solve_poisson_spectrum_transposed(int p_w, int p_h, float p_low_cut_fraction, ThreadFftScratc`: Solves Poisson spectrum directly in transposed (kx, ky) layout exploiting Hermitian symmetry. Reads from (b_re, b_im) and writes H_freq into (a_re, a_im).
+
+modules/garden_texture_baker/baker_gpu_arena.cpp, `GpuArena::trim_to_budget`, at `p_rd->submit();`: Flush deferred resource frees on the local RenderingDevice before going idle.
+
+modules/garden_texture_baker/baker_gpu_wave_fft.cpp, `readback_and_finalize_fft_wave`, at `bool all_ok = true;`: Runs on the GPU thread: pool tasks could starve when every worker is blocked submitting to this thread.
+
+modules/garden_texture_baker/baker_gpu_wave_fft.cpp, `record_fft_wave_dispatches`, at `p_rd->compute_list_bind_compute_pipeline(p_cl, p_pipelines.get(SHADER_HEIGHT_SLOPE_PACK).pipeline);`: Pass 1: staggered slope pack (rgba8 -> ping).
+
+modules/garden_texture_baker/baker_gpu_wave_fft.cpp, `record_fft_wave_dispatches`, at `p_rd->compute_list_bind_compute_pipeline(p_cl, p_pipelines.get(SHADER_HEIGHT_FFT_ROW).pipeline);`: Passes 2 & 3: forward 2D FFT (ping -> pong transposed -> ping transposed).
+
+modules/garden_texture_baker/baker_gpu_wave_fft.cpp, `record_fft_wave_dispatches`, at `p_rd->compute_list_bind_compute_pipeline(p_cl, p_pipelines.get(SHADER_HEIGHT_POISSON_SOLVE).pipeline`: Pass 4: Poisson spectrum solve + workgroup energy reduction (ping -> pong, nlen).
+
+modules/garden_texture_baker/baker_gpu_wave_fft.cpp, `record_fft_wave_dispatches`, at `p_rd->compute_list_bind_compute_pipeline(p_cl, p_pipelines.get(SHADER_HEIGHT_FFT_ROW).pipeline);`: Passes 5 & 6: inverse 2D FFT (pong -> ping transposed -> bc_out real float).
+
+modules/garden_texture_baker/baker_mesh_packer.h, `MeshCustomChannelSpec`, at `int32_t format = 0;`: RenderingServerEnums::ArrayCustomFormat
+
+modules/garden_texture_baker/baker_mesh_packer.h, `MeshSurfaceSpec`, at `int32_t primitive = 3;`: PRIMITIVE_TRIANGLES
+
+modules/garden_texture_baker/baker_mesh_packer.h, `MeshSurfaceSpec`, at `// Thread-safe and touches zero RenderingServer state.`: Pure CPU ArrayMesh surface packer matching RenderingServer::mesh_create_surface_data_from_arrays.
+
+modules/garden_texture_baker/baker_nif_collision.h, `PlacedCollisionShape`, at `uint32_t kind = 0;`: RadicleCollisionShapeKind
+
+modules/garden_texture_baker/baker_nif_converter.h, `execute_nif_batch_to_gpak`, at `Array execute_nif_batch_to_gpak(`: End-to-end multi-threaded native C++ NIF -> Radicle -> SkinRestPose -> Winding/Tangents -> Wave 2 Vertex Occlusion -> SkyCover -> Collision -> Lane 1 Binary .scn -> Zstd -> GpakWriter. Bound to GardenTextureBaker.bake_nif_batch_to_gpak.
+
+modules/garden_texture_baker/baker_nif_gi.h, `GiAlbedoHint`, at `int32_t opacity_mode = 0;`: 0=Opaque, 1=AlphaClip, 2=AlphaBlend
+
+modules/garden_texture_baker/baker_nif_math.h, at `constexpr uint32_t NIF_DEFAULT_PICK_ONLY_LAYER_BIT = 1u << 9;`: PhysicsLayers.Bit(10)
+
+modules/garden_texture_baker/baker_nif_math.h, `NifXf`, at `struct NifXf {`: Double-precision NIF transform matching OpenCommonwealth.Services.NifXf verbatim.
+
+modules/garden_texture_baker/baker_nif_math.h, `build_plain_tangents`, at `inline bool build_plain_tangents(`: Matches AssetConverterMain.BuildPlainTangents verbatim.
+
+modules/garden_texture_baker/baker_nif_math.h, `fo4_tangent_from_nif`, at `inline void fo4_tangent_from_nif(`: Matches Fo4TangentFrame.FromNif verbatim.
+
+modules/garden_texture_baker/baker_nif_scene_build.h, `build_scene_spec_from_parts`, at `#endif`: GARDEN_NIF_HAS_SCENE_EMITTER
+
+modules/garden_texture_baker/baker_nif_scene_build.h, `make_part_surface`, at `surf.primitive = 3;`: PRIMITIVE_TRIANGLES
+
+modules/garden_texture_baker/baker_nif_scene_build.h, `make_part_surface`, at `surf.custom[1].format = 0;`: ARRAY_CUSTOM_RGBA8_UNORM
+
+modules/garden_texture_baker/baker_nif_skin.h, `apply_skin_rest_pose_for_nif`, at `void apply_skin_rest_pose_for_nif(`: Reads NIF node hierarchy + per-shape bone transforms once via Radicle and poses all skinned parts.
+
+modules/garden_texture_baker/baker_nif_skycover.h, `SkyCoverSurfaceInput`, at `struct SkyCoverSurfaceInput {`: Exact port of OpenCommonwealth.Services.SkyCover.
+
+modules/garden_texture_baker/baker_radicle_abi.h, at `constexpr uint32_t RADICLE_EXPECTED_ABI_MAJOR = 7u;`: Matches Radicle fo4/c_api.h, fo4/c_api_nif.h, fo4/c_api_nif_mesh.h, fo4/c_api_collision_plain.h.
+
+modules/garden_texture_baker/baker_radicle_abi.h, `acquire_radicle_abi`, at `bool acquire_radicle_abi(const String &p_lib_path, const RadicleAbi *&r_abi, String &r_error);`: Returns false with r_error set if library cannot be loaded, ABI major != 7, or any symbol is missing.
+
+modules/garden_texture_baker/baker_radicle_abi.h, `void`, at `template <typename T, void (*RadicleAbi::*DestroyFn)(T *)>`: RAII guards guaranteeing zero leaks on every error/fallback path.
+
+modules/garden_texture_baker/baker_rsrc_writer.cpp, `write_rsrc_header`, at `r_sink.put_u32(0);`: little-endian
+
+modules/garden_texture_baker/baker_rsrc_writer.h, `serialize_rsrc_document`, at `bool serialize_rsrc_document(const RsrcDocument &p_doc, std::vector<uint8_t> &r_out, String &r_error`: Pure off-main-thread Godot binary RSRC v6 serializer. Never touches Object, Resource, RenderingServer, PhysicsServer, or SceneTree.
+
+modules/garden_texture_baker/baker_scene_emitter.cpp, `EmitCtx`, at `constexpr int MAX_EMIT_DEPTH = 256;`: Bounds native stack use on long $mesh/$material/next_pass chains.
+
+modules/garden_texture_baker/baker_scene_emitter.h, at `// Thread-safe; never touches RenderingServer, PhysicsServer, Node, or SceneTree.`: Pure off-main-thread C++ entry point (zero Dictionary/Variant marshaling).
+
+modules/garden_texture_baker/baker_scene_emitter.h, `execute_mesh_scenes_batch`, at `Array execute_mesh_scenes_batch(const Array &p_specs, const Ref<GpakWriter> &p_writer);`: Batch entry point bound to GardenTextureBaker.bake_mesh_scenes_batch_to_gpak.
+
+modules/garden_texture_baker/baker_scene_nodes.cpp, `emit_packed_scene_resource`, at `nodes_blob.push_back(i == 0 ? -1 : 0);`: owner
+
+modules/garden_texture_baker/baker_scene_nodes.cpp, `emit_packed_scene_resource`, at `nodes_blob.push_back(-1);`: instance
+
+modules/garden_texture_baker/shaders/height_fft_row.glsl, `Params`, at `uint src_w;`: unused here
+
+modules/garden_texture_baker/shaders/height_fft_row.glsl, `Params`, at `uint src_h;`: unused here
+
+modules/garden_texture_baker/shaders/height_fft_row.glsl, `Params`, at `uint dst_w;`: cols: 1D FFT length N (power of two in [2, 2048])
+
+modules/garden_texture_baker/shaders/height_fft_row.glsl, `Params`, at `uint dst_h;`: rows: number of 1D rows to transform
+
+modules/garden_texture_baker/shaders/height_fft_row.glsl, `Params`, at `uint flags;`: bit 0: inverse, bit 1: transpose_out, bit 2: real_only_out
+
+modules/garden_texture_baker/shaders/height_fft_row.glsl, `Params`, at `uint factor;`: unused
+
+modules/garden_texture_baker/shaders/height_fft_row.glsl, `Params`, at `shared vec2 s_data[2048];`: 2048 * 8 bytes = 16,384 bytes (fits within Vulkan 1.0 guaranteed minimum maxComputeSharedMemorySize).
+
+modules/garden_texture_baker/shaders/height_fft_row.glsl, `main`, at `for (uint i = tid; i < n; i += 256u) {`: Bit-reversed load into shared memory.
+
+modules/garden_texture_baker/shaders/height_poisson_solve.glsl, `DstEnergy`, at `vec2 wg_energy[];`: x = missed_energy, y = total_energy
+
+modules/garden_texture_baker/shaders/height_poisson_solve.glsl, `Params`, at `uint src_w;`: unused
+
+modules/garden_texture_baker/shaders/height_poisson_solve.glsl, `Params`, at `uint src_h;`: unused
+
+modules/garden_texture_baker/shaders/height_poisson_solve.glsl, `Params`, at `uint dst_w;`: w (kx in 0..w-1)
+
+modules/garden_texture_baker/shaders/height_poisson_solve.glsl, `Params`, at `uint dst_h;`: h (ky in 0..h-1), stored transposed as idx = kx * h + ky
+
+modules/garden_texture_baker/shaders/height_poisson_solve.glsl, `Params`, at `uint flags;`: bit 0: has_low_cut
+
+modules/garden_texture_baker/shaders/height_poisson_solve.glsl, `Params`, at `uint factor;`: unused
+
+modules/garden_texture_baker/shaders/height_slope_pack.glsl, `Params`, at `uint flags;`: bit 0: green_down (1 = DX -ny/nz, 0 = GL +ny/nz)
+
+modules/garden_texture_baker/tests/test_garden_audio_batch.h, `write_synthetic_ba2_gnrl`, at `const std::vector<uint8_t> xwm = make_test_xwma(44100U, 2U, { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x`: Byte-for-byte parity for NativeXwm (.xwm, no lip) against C# AudioArchiveCodec.EncodeNativeXwmGfuz.
+
+modules/garden_texture_baker/tests/test_garden_audio_batch.h, `write_synthetic_ba2_gnrl`, at `const std::vector<uint8_t> lip = { 'L', 'I', 'P', '0', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 };`: FUZ with LIP: verify XWMA verbatim + Brotli lip round-trips via thirdparty/brotli/dec.
+
+modules/garden_texture_baker/tests/test_garden_audio_batch.h, `write_synthetic_ba2_gnrl`, at `std::vector<uint8_t> big_in(70000U), big_br;`: Large >64 KiB RFC 7932 uncompressed Brotli (5-nibble MLEN path) round-trip.
+
+modules/garden_texture_baker/tests/test_garden_audio_batch.h, `write_synthetic_ba2_gnrl`, at `const std::vector<uint8_t> pcm16 = { 0x00, 0x01, 0x10, 0x02, 0x20, 0x03, 0x30, 0x04 };`: 16-bit WAV with JUNK prefix -> LosslessDeltaBrotli, plus non-PCM fallback.
+
+modules/garden_texture_baker/tests/test_garden_audio_batch.h, `write_synthetic_ba2_gnrl`, at `std::vector<uint8_t> dx10;`: Write a minimal DX10 header to verify skip_non_gnrl ignores it cleanly.
+
+modules/garden_texture_baker/tests/test_garden_audio_batch.h, `write_synthetic_ba2_gnrl`, at `CHECK(listed[0] == "audio/music/theme_xwm.gfuz");`: Verify deterministic sorted order.
+
+modules/garden_texture_baker/tests/test_garden_audio_batch.h, `write_synthetic_ba2_gnrl`, at `const PackedByteArray theme_gfuz = read_mounted_bytes("user://audiobatch/audio/music/theme_xwm.gfuz"`: Verify mod_ba2 overrode base_ba2 for music/theme.xwm (48000Hz stereo).
+
+modules/garden_texture_baker/tests/test_garden_audio_batch.h, `write_synthetic_ba2_gnrl`, at `const PackedByteArray ov_gfuz = read_mounted_bytes("user://audiobatch/audio/sound/voice/override_xwm`: Verify loose override content (44100Hz stereo).
+
+modules/garden_texture_baker/tests/test_garden_nif_converter.h, at `CHECK(nif[0] == doctest::Approx(1.0f * GardenBaker::NIF_DEFAULT_UNITS_PER_METRE));`: Engine (x, y, z) -> NIF (x*s, -z*s, y*s)
+
+modules/garden_texture_baker/tests/test_garden_nif_converter.h, at `const float raw_t[8] = { 1, 0, 0, 1.0f, 1, 0, 0, -1.0f };`: Vertex 0: T=(1,0,0), w=+1 -> B = +1*(N x T) = (0,0,-1); N x B = (-1,0,0), dot T = -1 -> sign=-1. Vertex 1: T=(1,0,0), w=-1 -> B = -1*(N x T) = (0,0,+1); N x B = (+1,0,0), dot T = +1 -> sign=+1.
+
+modules/garden_texture_baker/tests/test_garden_nif_converter.h, at `skin.bone_to_global = { NifXf::from_floats(id_rot, z0, 1.0f), NifXf::from_floats(id_rot, shift, 1.0f`: Bone 0 at bind, Bone 1 shifted +5 along X from bind.
+
+modules/garden_texture_baker/tests/test_garden_openpbr_heights.h, `make_rect_bumpy_normal_rgba`, at `Array specs;`: Verify OpenPBR heights automatically routes FORMAT_BC4 through GPU FFT + GPU JOB_PACK_TEXTURE even when single_pass_bc4=true.
+
+modules/garden_texture_baker/tests/test_garden_scene_emitter.h, `check_collision_tree`, at `GardenBaker::SceneSpec cpp_spec;`: Direct pure-C++ emit_scene_rsrc_bytes entry point (used by Lane 5 without Dictionary marshaling).

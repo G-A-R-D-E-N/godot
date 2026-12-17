@@ -39,6 +39,7 @@
 #include "core/templates/pass_func.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
+#include "servers/rendering/directional_shadow_static_cache.h"
 #include "servers/rendering/instance_uniforms.h"
 #include "servers/rendering/renderer_scene_occlusion_cull.h"
 #include "servers/rendering/renderer_scene_render.h"
@@ -477,7 +478,6 @@ public:
 		//
 
 		RID self;
-		uint64_t static_shadow_version = 1;
 		//scenario stuff
 		DynamicBVH::ID indexer_id;
 		int32_t array_index = -1;
@@ -734,24 +734,7 @@ public:
 		uint32_t max_sdfgi_cascade = 2;
 		uint32_t cull_mask = 0xFFFFFFFF;
 
-		struct DirectionalCascadeCache {
-			bool valid = false;
-			RID viewport;
-			Basis light_basis;
-			real_t x_min = 0;
-			real_t x_max = 0;
-			real_t y_min = 0;
-			real_t y_max = 0;
-			real_t z_min_cam = 0;
-			real_t z_max = 0;
-			Projection projection;
-			Transform3D transform;
-			real_t zfar = 0;
-			real_t shadow_texel_size = 0;
-			real_t bias_scale = 0;
-			Vector2 uv_scale;
-			uint64_t scenario_static_version = 0;
-		} cascade_cache[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+		DirectionalCascadeCache cascade_cache[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
 
 	private:
 		// Instead of a single dirty flag, we maintain a count
@@ -1486,7 +1469,11 @@ public:
 	PASS1(gi_set_use_half_resolution, bool)
 
 	/* Misc */
-	PASS1(set_debug_draw_mode, RSE::ViewportDebugDraw)
+	RSE::ViewportDebugDraw debug_draw_mode = RSE::VIEWPORT_DEBUG_DRAW_DISABLED;
+	void set_debug_draw_mode(RSE::ViewportDebugDraw p_debug_draw) {
+		debug_draw_mode = p_debug_draw;
+		scene_render->set_debug_draw_mode(p_debug_draw);
+	}
 	PASS2(set_gi_hold, bool, bool)
 
 	PASS1(decals_set_filter, RSE::DecalFilter)

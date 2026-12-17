@@ -1293,4 +1293,6 @@ ShaderRD::~ShaderRD() {
 			version_free(version_rid);
 		}
 	}
+	MutexLock lock(lazy_precompile_mutex);
+	_retire_lazy_precompile_slots(true);
 }

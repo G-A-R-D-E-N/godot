@@ -30,6 +30,7 @@
 
 #include "render_forward_clustered.h"
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/environment/ray_scene.h"
@@ -2103,15 +2104,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		if (p_render_data->directional_shadows.size()) {
 			light_storage->update_directional_shadow_atlas();
-			bool all_cached = true;
-			for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
-				const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
-				if (!rs.static_cache_hit && !rs.static_cache_rebuild) {
-					all_cached = false;
-					break;
-				}
-			}
-			if (!all_cached) {
+			if (!all_directional_shadows_cached(p_render_data)) {
 				RD::get_singleton()->draw_list_begin(light_storage->direction_shadow_get_fb(), RD::DRAW_CLEAR_DEPTH, Vector<Color>(), 0.0f);
 				RD::get_singleton()->draw_list_end();
 			}
@@ -2142,22 +2135,18 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
 			const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
-			bool is_last = (i == p_render_data->directional_shadows.size() - 1);
-			if (rs.static_cache_rebuild) {
+			const bool is_last = (i == p_render_data->directional_shadows.size() - 1);
+			ShadowStaticCacheOverride overlay;
+			if (rs.static_cache_rebuild || rs.static_cache_hit) {
 				light_storage->ensure_directional_shadow_static_atlas();
-				RID static_fb = light_storage->directional_shadow_get_static_fb();
-				RID static_tex = light_storage->directional_shadow_get_static_texture();
-				RID live_tex = light_storage->directional_shadow_get_texture();
-				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.static_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, true, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale, static_fb);
-				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, is_last, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale, RID(), static_tex, live_tex);
-			} else if (rs.static_cache_hit) {
-				light_storage->ensure_directional_shadow_static_atlas();
-				RID static_tex = light_storage->directional_shadow_get_static_texture();
-				RID live_tex = light_storage->directional_shadow_get_texture();
-				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, is_last, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale, RID(), static_tex, live_tex);
-			} else {
-				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, is_last, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
+				overlay.copy_from_tex = light_storage->directional_shadow_get_static_texture();
+				overlay.copy_to_tex = light_storage->directional_shadow_get_texture();
+				if (rs.static_cache_rebuild) {
+					ShadowStaticCacheOverride static_ov = { light_storage->directional_shadow_get_static_fb(), RID(), RID() };
+					_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.static_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, true, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale, static_ov);
+				}
 			}
+			_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, is_last, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale, overlay);
 		}
 		//render positional shadows
 		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
@@ -3459,7 +3448,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 }
 
-void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, bool p_open_pass, bool p_close_pass, bool p_clear_region, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, float p_range_scale, RID p_override_fb, RID p_copy_from_tex, RID p_copy_to_tex) {
+void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, bool p_open_pass, bool p_close_pass, bool p_clear_region, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, float p_range_scale, const ShadowStaticCacheOverride &p_cache_override) {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 
 	ERR_FAIL_COND(!light_storage->owns_light_instance(p_light));
@@ -3532,7 +3521,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 
 		zfar = RSG::light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
 
-		render_fb = p_override_fb.is_valid() ? p_override_fb : light_storage->direction_shadow_get_fb();
+		render_fb = p_cache_override.override_fb.is_valid() ? p_cache_override.override_fb : light_storage->direction_shadow_get_fb();
 		render_texture = RID();
 		flip_y = true;
 
@@ -3648,7 +3637,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 
 	} else {
 		//render shadow
-		_render_shadow_append(render_fb, p_instances, light_projection, light_transform, zfar, 0, 0, reverse_cull_face, using_dual_paraboloid, using_dual_paraboloid_flip, use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, atlas_rect, flip_y, p_clear_region, p_open_pass, p_close_pass, p_render_info, p_viewport_size, p_main_cam_transform, shadow_fade, p_range_scale, p_copy_from_tex, p_copy_to_tex);
+		_render_shadow_append(render_fb, p_instances, light_projection, light_transform, zfar, 0, 0, reverse_cull_face, using_dual_paraboloid, using_dual_paraboloid_flip, use_pancake, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, atlas_rect, flip_y, p_clear_region, p_open_pass, p_close_pass, p_render_info, p_viewport_size, p_main_cam_transform, shadow_fade, p_range_scale, p_cache_override);
 	}
 }
 
@@ -3662,7 +3651,7 @@ void RenderForwardClustered::_render_shadow_begin() {
 	// because _fill_instance_data will do that if it detects p_offset == 0u.
 }
 
-void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, const Rect2i &p_rect, bool p_flip_y, bool p_clear_region, bool p_begin, bool p_end, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, ShadowFade p_shadow_fade, float p_range_scale, RID p_copy_from_tex, RID p_copy_to_tex) {
+void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, const Rect2i &p_rect, bool p_flip_y, bool p_clear_region, bool p_begin, bool p_end, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, ShadowFade p_shadow_fade, float p_range_scale, const ShadowStaticCacheOverride &p_cache_override) {
 	SceneState::ShadowPass shadow_pass;
 
 	RenderSceneDataRD scene_data;
@@ -3730,8 +3719,8 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 		shadow_pass.lod_distance_multiplier = scene_data.lod_distance_multiplier;
 
 		shadow_pass.framebuffer = p_framebuffer;
-		shadow_pass.copy_from_tex = p_copy_from_tex;
-		shadow_pass.copy_to_tex = p_copy_to_tex;
+		shadow_pass.copy_from_tex = p_cache_override.copy_from_tex;
+		shadow_pass.copy_to_tex = p_cache_override.copy_to_tex;
 		shadow_pass.clear_depth = p_begin || p_clear_region;
 		shadow_pass.rect = p_rect;
 
@@ -3761,15 +3750,7 @@ void RenderForwardClustered::_render_shadow_end() {
 	RD::get_singleton()->draw_command_begin_label("Shadow Render");
 
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
-		if (shadow_pass.copy_from_tex.is_valid() && shadow_pass.copy_to_tex.is_valid()) {
-			RD::get_singleton()->texture_copy(
-					shadow_pass.copy_from_tex,
-					shadow_pass.copy_to_tex,
-					Vector3(shadow_pass.rect.position.x, shadow_pass.rect.position.y, 0),
-					Vector3(shadow_pass.rect.position.x, shadow_pass.rect.position.y, 0),
-					Vector3(shadow_pass.rect.size.x, shadow_pass.rect.size.y, 1),
-					0, 0, 0, 0);
-		}
+		copy_static_shadow_if_needed(shadow_pass, RD::get_singleton());
 		if (shadow_pass.element_count == 0 && !shadow_pass.clear_depth) {
 			continue;
 		}
