@@ -2206,6 +2206,9 @@ Ref<Image> SkyRD::sky_bake_panorama(RID p_sky, float p_energy, bool p_bake_irrad
 
 void SkyRD::sky_bake_panorama_async(RID p_sky, float p_energy, bool p_bake_irradiance, const Size2i &p_size, const Callable &p_callback) {
 	Sky *sky = get_sky(p_sky);
+	if (!sky) {
+		p_callback.call_deferred(Ref<Image>());
+	}
 	ERR_FAIL_NULL(sky);
 
 	update_dirty_skys();
