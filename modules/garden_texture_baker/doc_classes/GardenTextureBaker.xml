@@ -22,16 +22,9 @@
 			<return type="PackedByteArray" />
 			<param index="0" name="rgba" type="PackedByteArray" />
 			<param index="1" name="layer" type="PackedFloat64Array" />
-			<param index="2" name="layer_width" type="int" />
-			<param index="3" name="layer_height" type="int" />
-			<param index="4" name="diffuse_width" type="int" />
-			<param index="5" name="atlas_width" type="int" />
-			<param index="6" name="atlas_height" type="int" />
-			<param index="7" name="source_levels" type="PackedInt32Array" />
-			<param index="8" name="source_uvs" type="PackedFloat32Array" />
-			<param index="9" name="clamp" type="bool" />
+			<param index="2" name="spec" type="Dictionary" />
 			<description>
-				Adds a cubemap layer to an RGBA8 atlas mip chain, sampling each texel through its source UV. Returns an empty array when the input is rejected.
+				Adds a cubemap layer to an RGBA8 atlas mip chain, sampling each texel through its source UV. [param spec] holds [code]layer_width[/code], [code]layer_height[/code], [code]diffuse_width[/code], [code]atlas_width[/code], [code]atlas_height[/code], [code]source_levels[/code], [code]source_uvs[/code] and [code]clamp[/code]. Returns an empty array when the input is rejected.
 			</description>
 		</method>
 		<method name="bake_cubemap_layer">
@@ -94,6 +87,14 @@
 			<param index="1" name="writer" type="GpakWriter" default="null" />
 			<description>
 				Decodes a batch of Fallout 4 [code]_s.dds[/code] specular/gloss maps (and optional RGB8 specular tints) in parallel across C++ worker threads, computes SHA-256 cache/content keys and roughness/weight/specular-color buffers, encodes BC5/BC4/BC7 mip chains in a single GPU/CPU wave, packs GSTF v2 [code].stex[/code], and optionally commits deduplicated entries directly into [param writer].
+			</description>
+		</method>
+		<method name="bake_skin_tint_batch_to_gpak">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<param index="1" name="writer" type="GpakWriter" default="null" />
+			<description>
+				Batches character and NPC skin tinting, face tint layer compositing, hair tinting, and palette LUT row remapping across C++ worker threads. Decodes shared base diffuse, mask, and palette DDS files once per unique path across the batch, composites tint LUTs and face layers in parallel, runs GPU/CPU mipmap generation and BC1/BC3/BC7 encoding in a single wave, packs GSTF v2 [code].stex[/code] payloads (or returns raw RGBA8 when [code]return_rgba8[/code] is [code]true[/code]), and optionally commits entries directly into [param writer].
 			</description>
 		</method>
 		<method name="bake_vertex_occlusion">
@@ -180,23 +181,9 @@
 		</method>
 		<method name="far_shadow_raster_region">
 			<return type="Dictionary" />
-			<param index="0" name="positions" type="PackedFloat32Array" />
-			<param index="1" name="mesh_triangle_counts" type="PackedInt32Array" />
-			<param index="2" name="placement_meshes" type="PackedInt32Array" />
-			<param index="3" name="matrices" type="PackedFloat64Array" />
-			<param index="4" name="min_cell_x" type="int" />
-			<param index="5" name="min_cell_y" type="int" />
-			<param index="6" name="max_cell_x" type="int" />
-			<param index="7" name="max_cell_y" type="int" />
-			<param index="8" name="cell_metres" type="float" />
-			<param index="9" name="texel_metres" type="float" />
-			<param index="10" name="texels_per_cell" type="int" />
-			<param index="11" name="sub_samples" type="int" />
-			<param index="12" name="spacing" type="float" />
-			<param index="13" name="tests" type="Dictionary" default="{}" />
+			<param index="0" name="spec" type="Dictionary" />
 			<description>
-				Rasters placed meshes into far shadow height texels. Returns [code]top[/code], [code]bottom[/code], [code]mask[/code] and [code]samples[/code], or an empty [Dictionary] when the input is rejected.
-				[param tests] is empty, or holds [code]uvs[/code], [code]alphas[/code], [code]tri_test[/code], [code]test_mask[/code], [code]test_channel[/code], [code]test_threshold[/code], [code]test_dither[/code], [code]masks[/code], [code]mask_size[/code] and [code]mask_channels[/code].
+				Rasters placed meshes into far shadow height texels. [param spec] holds [code]positions[/code], [code]mesh_triangle_counts[/code], [code]placement_meshes[/code], [code]matrices[/code], [code]min_cell_x[/code], [code]min_cell_y[/code], [code]max_cell_x[/code], [code]max_cell_y[/code], [code]cell_metres[/code], [code]texel_metres[/code], [code]texels_per_cell[/code], [code]sub_samples[/code], [code]spacing[/code] and optional [code]tests[/code] ([code]uvs[/code], [code]alphas[/code], [code]tri_test[/code], [code]test_mask[/code], [code]test_channel[/code], [code]test_threshold[/code], [code]test_dither[/code], [code]masks[/code], [code]mask_size[/code], [code]mask_channels[/code]). Returns [code]top[/code], [code]bottom[/code], [code]mask[/code] and [code]samples[/code], or an empty [Dictionary] when the input is rejected.
 			</description>
 		</method>
 		<method name="get_backend" qualifiers="const">

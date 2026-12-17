@@ -40,8 +40,10 @@
 #include "baker_openpbr_heights.h"
 #include "baker_openpbr_slots.h"
 #include "baker_palette_bake.h"
+#include "baker_resource_batch.h"
 #include "baker_scene_emitter.h"
 #include "baker_skin_tint.h"
+#include "baker_skin_tint_batch.h"
 #include "baker_vertex_occlusion.h"
 
 #include "core/config/project_settings.h"
@@ -458,6 +460,9 @@ Array GardenTextureBaker::bake_nif_batch_to_gpak(const String &p_radicle_lib_pat
 	return GardenBaker::execute_nif_batch_to_gpak(p_radicle_lib_path, p_specs, p_writer);
 }
 
+Array GardenTextureBaker::bake_skin_tint_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
+	return GardenBaker::execute_skin_tint_batch(_get_active_backend(), p_specs, p_writer);
+}
 PackedFloat32Array GardenTextureBaker::bake_vertex_occlusion(
 		const PackedVector3Array &p_positions,
 		const PackedVector3Array &p_normals,
@@ -524,59 +529,37 @@ PackedByteArray GardenTextureBaker::bake_cubemap_layer(
 PackedByteArray GardenTextureBaker::bake_cubemap_atlas_layer(
 		const PackedByteArray &p_rgba,
 		const PackedFloat64Array &p_layer,
-		int p_layer_width,
-		int p_layer_height,
-		int p_diffuse_width,
-		int p_atlas_width,
-		int p_atlas_height,
-		const PackedInt32Array &p_source_levels,
-		const PackedFloat32Array &p_source_uvs,
-		bool p_clamp) {
+		const Dictionary &p_spec) {
 	GardenBaker::CubemapAtlasLayerArgs args;
-	args.layer_width = p_layer_width;
-	args.layer_height = p_layer_height;
-	args.diffuse_width = p_diffuse_width;
-	args.atlas_width = p_atlas_width;
-	args.atlas_height = p_atlas_height;
-	args.source_levels = p_source_levels;
-	args.source_uvs = p_source_uvs;
-	args.clamp = p_clamp;
+	args.layer_width = int(p_spec.get("layer_width", 0));
+	args.layer_height = int(p_spec.get("layer_height", 0));
+	args.diffuse_width = int(p_spec.get("diffuse_width", 0));
+	args.atlas_width = int(p_spec.get("atlas_width", 0));
+	args.atlas_height = int(p_spec.get("atlas_height", 0));
+	args.source_levels = p_spec.get("source_levels", PackedInt32Array());
+	args.source_uvs = p_spec.get("source_uvs", PackedFloat32Array());
+	args.clamp = bool(p_spec.get("clamp", false));
 	return GardenBaker::bake_cubemap_atlas_layer(p_rgba, p_layer, args);
 }
 
-Dictionary GardenTextureBaker::far_shadow_raster_region(
-		const PackedFloat32Array &p_positions,
-		const PackedInt32Array &p_mesh_triangle_counts,
-		const PackedInt32Array &p_placement_meshes,
-		const PackedFloat64Array &p_matrices,
-		int p_min_cell_x,
-		int p_min_cell_y,
-		int p_max_cell_x,
-		int p_max_cell_y,
-		double p_cell_metres,
-		double p_texel_metres,
-		int p_texels_per_cell,
-		int p_sub_samples,
-		double p_spacing,
-		const Dictionary &p_tests) {
+Dictionary GardenTextureBaker::far_shadow_raster_region(const Dictionary &p_spec) {
 	GardenBaker::FarShadowRasterRequest request;
-	request.positions = p_positions;
-	request.mesh_triangle_counts = p_mesh_triangle_counts;
-	request.placement_meshes = p_placement_meshes;
-	request.matrices = p_matrices;
-	request.min_cell_x = p_min_cell_x;
-	request.min_cell_y = p_min_cell_y;
-	request.max_cell_x = p_max_cell_x;
-	request.max_cell_y = p_max_cell_y;
-	request.cell_metres = p_cell_metres;
-	request.texel_metres = p_texel_metres;
-	request.texels_per_cell = p_texels_per_cell;
-	request.sub_samples = p_sub_samples;
-	request.spacing = p_spacing;
-	request.tests = p_tests;
+	request.positions = p_spec.get("positions", PackedFloat32Array());
+	request.mesh_triangle_counts = p_spec.get("mesh_triangle_counts", PackedInt32Array());
+	request.placement_meshes = p_spec.get("placement_meshes", PackedInt32Array());
+	request.matrices = p_spec.get("matrices", PackedFloat64Array());
+	request.min_cell_x = int(p_spec.get("min_cell_x", 0));
+	request.min_cell_y = int(p_spec.get("min_cell_y", 0));
+	request.max_cell_x = int(p_spec.get("max_cell_x", 0));
+	request.max_cell_y = int(p_spec.get("max_cell_y", 0));
+	request.cell_metres = double(p_spec.get("cell_metres", 0.0));
+	request.texel_metres = double(p_spec.get("texel_metres", 0.0));
+	request.texels_per_cell = int(p_spec.get("texels_per_cell", 0));
+	request.sub_samples = int(p_spec.get("sub_samples", 0));
+	request.spacing = double(p_spec.get("spacing", 0.0));
+	request.tests = p_spec.get("tests", Dictionary());
 	return GardenBaker::far_shadow_raster_region(request);
 }
-
 void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_backend"), &GardenTextureBaker::get_backend);
 	ClassDB::bind_method(D_METHOD("get_backend_name"), &GardenTextureBaker::get_backend_name);
@@ -604,6 +587,7 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("bake_openpbr_haze_retro_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_openpbr_haze_retro_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_mesh_scenes_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_mesh_scenes_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_nif_batch_to_gpak", "radicle_lib_path", "specs", "writer"), &GardenTextureBaker::bake_nif_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
+	ClassDB::bind_method(D_METHOD("bake_skin_tint_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_skin_tint_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion", "positions", "normals", "indices", "options"), &GardenTextureBaker::bake_vertex_occlusion, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion_batch", "specs"), &GardenTextureBaker::bake_vertex_occlusion_batch);
 	ClassDB::bind_method(D_METHOD("detect_hex_lattice_batch", "specs"), &GardenTextureBaker::detect_hex_lattice_batch);
@@ -626,12 +610,11 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_cubemap_layer", "rgba", "width", "height", "layer", "layer_width", "layer_height", "chain"),
 			&GardenTextureBaker::bake_cubemap_layer);
 	ClassDB::bind_method(
-			D_METHOD("bake_cubemap_atlas_layer", "rgba", "layer", "layer_width", "layer_height", "diffuse_width", "atlas_width", "atlas_height", "source_levels", "source_uvs", "clamp"),
+			D_METHOD("bake_cubemap_atlas_layer", "rgba", "layer", "spec"),
 			&GardenTextureBaker::bake_cubemap_atlas_layer);
 	ClassDB::bind_method(
-			D_METHOD("far_shadow_raster_region", "positions", "mesh_triangle_counts", "placement_meshes", "matrices", "min_cell_x", "min_cell_y", "max_cell_x", "max_cell_y", "cell_metres", "texel_metres", "texels_per_cell", "sub_samples", "spacing", "tests"),
-			&GardenTextureBaker::far_shadow_raster_region,
-			DEFVAL(Dictionary()));
+			D_METHOD("far_shadow_raster_region", "spec"),
+			&GardenTextureBaker::far_shadow_raster_region);
 
 	BIND_ENUM_CONSTANT(BACKEND_VULKAN_COMPUTE);
 	BIND_ENUM_CONSTANT(BACKEND_CPU_FALLBACK);

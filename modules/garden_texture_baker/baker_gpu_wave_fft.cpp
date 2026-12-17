@@ -28,7 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "baker_gpu_wave.h"
+#include "baker_gpu_wave_fft.h"
 
 #include "baker_cpu_backend.h"
 #include "baker_cpu_bc.h"

@@ -146,6 +146,7 @@ public:
 	Array bake_openpbr_haze_retro_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	Array bake_mesh_scenes_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	Array bake_nif_batch_to_gpak(const String &p_radicle_lib_path, const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Array bake_skin_tint_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	PackedFloat32Array bake_vertex_occlusion(
 			const PackedVector3Array &p_positions,
 			const PackedVector3Array &p_normals,
@@ -172,29 +173,8 @@ public:
 	PackedByteArray bake_cubemap_atlas_layer(
 			const PackedByteArray &p_rgba,
 			const PackedFloat64Array &p_layer,
-			int p_layer_width,
-			int p_layer_height,
-			int p_diffuse_width,
-			int p_atlas_width,
-			int p_atlas_height,
-			const PackedInt32Array &p_source_levels,
-			const PackedFloat32Array &p_source_uvs,
-			bool p_clamp);
-	Dictionary far_shadow_raster_region(
-			const PackedFloat32Array &p_positions,
-			const PackedInt32Array &p_mesh_triangle_counts,
-			const PackedInt32Array &p_placement_meshes,
-			const PackedFloat64Array &p_matrices,
-			int p_min_cell_x,
-			int p_min_cell_y,
-			int p_max_cell_x,
-			int p_max_cell_y,
-			double p_cell_metres,
-			double p_texel_metres,
-			int p_texels_per_cell,
-			int p_sub_samples,
-			double p_spacing,
-			const Dictionary &p_tests = Dictionary());
+			const Dictionary &p_spec);
+	Dictionary far_shadow_raster_region(const Dictionary &p_spec);
 	Dictionary pack_ba2_audio_batch_to_gpak(
 			const PackedStringArray &p_ba2_paths,
 			const Dictionary &p_options,

@@ -32,6 +32,7 @@
 
 #include "baker_cpu_fft.h"
 #include "baker_gpu_prepare.h"
+#include "baker_gpu_wave_fft.h"
 
 namespace GardenBaker {
 

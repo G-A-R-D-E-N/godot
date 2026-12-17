@@ -30,7 +30,7 @@
 
 #pragma once
 
-#include "baker_scenery_decimator.h"
+#include "baker_scenery_decimator_types.h"
 
 #include <cstddef>
 #include <cstdint>
