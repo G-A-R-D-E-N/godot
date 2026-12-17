@@ -41,6 +41,7 @@
 #include "modules/garden_texture_baker/baker_cpu_backend.h"
 #include "modules/garden_texture_baker/baker_cpu_bc.h"
 #include "modules/garden_texture_baker/baker_cpu_fft.h"
+#include "modules/garden_texture_baker/baker_gpu_backend.h"
 #include "modules/garden_texture_baker/baker_openpbr_heights.h"
 #include "tests/test_utils.h"
 
@@ -346,6 +347,164 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights parity with solve_normal_to_heig
 	CHECK(bool(Dictionary(res[3])["ok"]) == true);
 	CHECK(int(Dictionary(res[3])["godot_format"]) == Image::FORMAT_R16);
 	CHECK(int(Dictionary(res[3])["mip_count"]) == 7);
+}
+
+TEST_CASE("[GardenTextureBaker] OpenPBR heights rejects cross-item virtual_path and sidecar collisions before GpakWriter commit") {
+	GardenBaker::BakerCpuBackend cpu;
+	const PackedByteArray bump_rgba = make_bumpy_normal_rgba(32, 2.0, 2);
+
+	Dictionary s0 = make_rgba_spec(bump_rgba, 32, "textures/dup_h.stex");
+	s0["sidecar_virtual_path"] = "textures/dup_h.json";
+
+	Dictionary s1 = make_rgba_spec(bump_rgba, 32, "textures/dup_h.stex");
+	s1["sidecar_virtual_path"] = "textures/dup_h_alt.json";
+
+	Dictionary s2 = make_rgba_spec(bump_rgba, 32, "textures/orphan_guard_h.stex");
+	s2["sidecar_virtual_path"] = "textures/dup_h.json";
+
+	Dictionary s3 = make_rgba_spec(bump_rgba, 32, "textures/dup_h.json");
+
+	Array specs;
+	specs.push_back(s0);
+	specs.push_back(s1);
+	specs.push_back(s2);
+	specs.push_back(s3);
+
+	const String gpak_path = TestUtils::get_temp_path("garden_openpbr_heights_collision.gpak");
+	Ref<GpakWriter> writer;
+	writer.instantiate();
+	CHECK(writer->open(gpak_path, 0, "user://heights_dup/", false, 3) == OK);
+
+	const Array res = GardenBaker::execute_openpbr_heights_batch(&cpu, specs, writer);
+	CHECK(writer->finish() == OK);
+	REQUIRE(res.size() == 4);
+	CHECK(writer->get_entry_count() == 2);
+	CHECK(GpakArchive::verify(gpak_path, true));
+
+	CHECK(bool(Dictionary(res[0])["ok"]) == true);
+	CHECK(String(Dictionary(res[0])["status"]) == "baked");
+	CHECK(bool(Dictionary(res[1])["ok"]) == false);
+	CHECK(String(Dictionary(res[1])["status"]) == "failed");
+	CHECK(String(Dictionary(res[1])["error"]).contains("duplicate virtual_path"));
+	CHECK(bool(Dictionary(res[2])["ok"]) == false);
+	CHECK(String(Dictionary(res[2])["status"]) == "failed");
+	CHECK(String(Dictionary(res[2])["error"]).contains("duplicate sidecar_virtual_path"));
+	CHECK(bool(Dictionary(res[3])["ok"]) == false);
+	CHECK(String(Dictionary(res[3])["status"]) == "failed");
+	CHECK(String(Dictionary(res[3])["error"]).contains("duplicate virtual_path"));
+}
+
+static PackedByteArray make_rect_bumpy_normal_rgba(int p_w, int p_h, double p_amp, int p_cycles) {
+	constexpr double kTwoPi = 6.28318530717958647692;
+	PackedByteArray px;
+	px.resize(p_w * p_h * 4);
+	uint8_t *w = px.ptrw();
+	for (int y = 0; y < p_h; y++) {
+		const double ty = kTwoPi * static_cast<double>(p_cycles) * static_cast<double>(y) / static_cast<double>(p_h);
+		for (int x = 0; x < p_w; x++) {
+			const double tx = kTwoPi * static_cast<double>(p_cycles) * static_cast<double>(x) / static_cast<double>(p_w);
+			const double p = p_amp * std::cos(tx) * std::sin(ty);
+			const double q = p_amp * std::sin(tx) * std::cos(ty);
+			const double inv_len = 1.0 / std::sqrt(1.0 + p * p + q * q);
+			const int i = (y * p_w + x) * 4;
+			w[i + 0] = quantize_normal_axis(-p * inv_len);
+			w[i + 1] = quantize_normal_axis(-q * inv_len);
+			w[i + 2] = 255;
+			w[i + 3] = 255;
+		}
+	}
+	return px;
+}
+
+TEST_CASE("[GardenTextureBaker] FFT CPU rectangular/downsampled and GPU Vulkan parity + auto-GPU-BC4 routing") {
+	GardenBaker::BakerCpuBackend cpu;
+
+	Vector<GardenBaker::BakeJob> jobs;
+	auto push_nh = [&](int32_t p_id, const PackedByteArray &p_px, int p_w, int p_h, int p_max_side, bool p_dx, float p_low_cut) {
+		GardenBaker::BakeJob j;
+		j.job_id = p_id;
+		j.kind = GardenBaker::JOB_NORMAL_TO_HEIGHT;
+		j.normal_height.normal_pixels = p_px;
+		j.normal_height.width = p_w;
+		j.normal_height.height = p_h;
+		j.normal_height.bytes_per_pixel = 4;
+		j.normal_height.green_down = p_dx;
+		j.normal_height.max_side = p_max_side;
+		j.normal_height.low_cut_fraction = p_low_cut;
+		j.normal_height.clip_tail = 0.01f;
+		j.normal_height.output_format = GardenBaker::FORMAT_R32F;
+		jobs.push_back(j);
+	};
+
+	const PackedByteArray sq64 = make_bumpy_normal_rgba(64, 2.0, 4);
+	const PackedByteArray rect64x32 = make_rect_bumpy_normal_rgba(64, 32, 1.8, 3);
+	const PackedByteArray sq128 = make_bumpy_normal_rgba(128, 1.6, 5);
+	const PackedByteArray curl64 = make_curl_normal_rgba(64);
+	push_nh(0, sq64, 64, 64, 64, true, 1.0f / 64.0f);
+	push_nh(1, rect64x32, 64, 32, 64, false, 0.0f);
+	push_nh(2, sq128, 128, 128, 64, true, 1.0f / 64.0f);
+	push_nh(3, curl64, 64, 64, 64, true, 1.0f / 64.0f);
+
+	Vector<GardenBaker::BakeJobResult> cpu_res;
+	CHECK(cpu.execute_batch(jobs, cpu_res) == OK);
+	REQUIRE(cpu_res.size() == 4);
+	CHECK(cpu_res[0].scale > 0.01f);
+	CHECK(cpu_res[0].slope_residual < 0.2f);
+	CHECK(cpu_res[1].width == 64);
+	CHECK(cpu_res[1].height == 32);
+	CHECK(cpu_res[1].scale > 0.01f);
+	CHECK(cpu_res[2].width == 64);
+	CHECK(cpu_res[2].height == 64);
+	CHECK(cpu_res[3].slope_residual > 0.6f);
+
+	GardenBaker::BakerGpuBackend gpu;
+	if (gpu.initialize()) {
+		const uint64_t fft_before = gpu.get_gpu_fft_jobs_executed();
+		Vector<GardenBaker::BakeJobResult> gpu_res;
+		CHECK(gpu.execute_batch(jobs, gpu_res) == OK);
+		REQUIRE(gpu_res.size() == cpu_res.size());
+		CHECK(gpu.get_gpu_fft_jobs_executed() - fft_before == 4u);
+
+		for (int i = 0; i < jobs.size(); i++) {
+			CHECK(gpu_res[i].width == cpu_res[i].width);
+			CHECK(gpu_res[i].height == cpu_res[i].height);
+			CHECK(gpu_res[i].scale == doctest::Approx(cpu_res[i].scale).epsilon(1e-3));
+			CHECK(gpu_res[i].reference_offset == doctest::Approx(cpu_res[i].reference_offset).epsilon(1e-3));
+			CHECK(gpu_res[i].slope_residual == doctest::Approx(cpu_res[i].slope_residual).epsilon(1e-3));
+			REQUIRE(gpu_res[i].data.size() == cpu_res[i].data.size());
+			const int count = static_cast<int>(gpu_res[i].data.size() / sizeof(float));
+			const float *gp = reinterpret_cast<const float *>(gpu_res[i].data.ptr());
+			const float *cp = reinterpret_cast<const float *>(cpu_res[i].data.ptr());
+			float max_diff = 0.0f;
+			for (int k = 0; k < count; k++) {
+				max_diff = std::max(max_diff, std::abs(gp[k] - cp[k]));
+			}
+			CHECK(max_diff < 1e-3f);
+		}
+
+		Array specs;
+		specs.push_back(make_rgba_spec(sq64, 64, String()));
+		specs.push_back(make_rgba_spec(sq64, 64, String()));
+		const uint64_t fft_h_before = gpu.get_gpu_fft_jobs_executed();
+		const uint64_t bc_h_before = gpu.get_gpu_jobs_executed();
+		const Array gpu_heights = GardenBaker::execute_openpbr_heights_batch(&gpu, specs, Ref<GpakWriter>());
+		const Array cpu_heights = GardenBaker::execute_openpbr_heights_batch(&cpu, specs, Ref<GpakWriter>());
+		CHECK(gpu.get_gpu_fft_jobs_executed() - fft_h_before == 2u);
+		CHECK(gpu.get_gpu_jobs_executed() - bc_h_before == 2u);
+		REQUIRE(gpu_heights.size() == 2);
+		for (int i = 0; i < 2; i++) {
+			const Dictionary gh = gpu_heights[i];
+			const Dictionary ch = cpu_heights[i];
+			CHECK(bool(gh["ok"]) == true);
+			CHECK(String(gh["status"]) == "baked");
+			CHECK(int(gh["godot_format"]) == Image::FORMAT_RGTC_R);
+			CHECK(int(gh["mip_count"]) == int(ch["mip_count"]));
+			CHECK(double(gh["scale"]) == doctest::Approx(double(ch["scale"])).epsilon(1e-3));
+			CHECK(double(gh["reference_offset"]) == doctest::Approx(double(ch["reference_offset"])).epsilon(1e-3));
+			CHECK(double(gh["residual"]) == doctest::Approx(double(ch["residual"])).epsilon(1e-3));
+		}
+		gpu.shutdown();
+	}
 }
 
 } // namespace TestGardenOpenPbrHeights

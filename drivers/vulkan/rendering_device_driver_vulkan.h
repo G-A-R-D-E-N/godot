@@ -36,6 +36,7 @@
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
 #include "drivers/vulkan/vulkan_omm_types.h"
+#include "drivers/vulkan/vulkan_vma_reserve.h"
 #include "servers/rendering/rendering_device_driver.h"
 
 #ifdef DEBUG_ENABLED
@@ -231,13 +232,7 @@ private:
 
 	VmaAllocator allocator = nullptr;
 	VmaPool small_allocs_pools[VK_MAX_MEMORY_TYPES]{};
-	VmaPool device_reserve_pool = VK_NULL_HANDLE;
-	uint32_t device_reserve_type = UINT32_MAX;
-	VmaPool mappable_reserve_pool = VK_NULL_HANDLE;
-	uint32_t mappable_reserve_type = UINT32_MAX;
-
-	void _create_reserve_pool(const VmaAllocationCreateInfo &p_alloc, VkBufferUsageFlags p_usage, int64_t p_setting_mb, uint32_t p_auto_sixteenths, VmaPool &r_pool, uint32_t &r_type);
-	VmaPool _reserve_pool_for_buffer(const VkBufferCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc, VmaPool p_pool, uint32_t p_type);
+	VulkanVmaReservePools vma_reserve_pools;
 
 	VmaPool _find_or_create_small_allocs_pool(uint32_t p_mem_type_index);
 

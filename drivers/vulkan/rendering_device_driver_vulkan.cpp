@@ -1646,55 +1646,6 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	return OK;
 }
 
-void RenderingDeviceDriverVulkan::_create_reserve_pool(const VmaAllocationCreateInfo &p_alloc, VkBufferUsageFlags p_usage, int64_t p_setting_mb, uint32_t p_auto_sixteenths, VmaPool &r_pool, uint32_t &r_type) {
-	VkBufferCreateInfo probe = {};
-	probe.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-	probe.size = 1024 * 1024;
-	probe.usage = p_usage;
-	uint32_t type_index = UINT32_MAX;
-	if (vmaFindMemoryTypeIndexForBufferInfo(allocator, &probe, &p_alloc, &type_index) != VK_SUCCESS) {
-		return;
-	}
-	const VkPhysicalDeviceMemoryProperties *memory_properties = nullptr;
-	vmaGetMemoryProperties(allocator, &memory_properties);
-	const VkMemoryType &memory_type = memory_properties->memoryTypes[type_index];
-	const VkDeviceSize heap_size = memory_properties->memoryHeaps[memory_type.heapIndex].size;
-	const VkDeviceSize block_size = 256 * 1024 * 1024;
-	const VkDeviceSize auto_min_heap_size = 10ull * 1024 * 1024 * 1024;
-	if (!(memory_type.propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) || heap_size <= 4 * block_size || (p_setting_mb < 0 && heap_size < auto_min_heap_size)) {
-		return;
-	}
-	const VkDeviceSize reserve_bytes = p_setting_mb >= 0 ? VkDeviceSize(p_setting_mb) * 1024 * 1024 : heap_size / 16 * p_auto_sixteenths;
-	const size_t block_count = size_t(MIN(reserve_bytes, heap_size / 2) / block_size);
-	if (block_count == 0) {
-		return;
-	}
-	VmaPoolCreateInfo pci = {};
-	pci.memoryTypeIndex = type_index;
-	pci.minBlockCount = block_count;
-	pci.maxBlockCount = SIZE_MAX;
-	pci.priority = 0.5f;
-	const VkResult err = vmaCreatePool(allocator, &pci, &r_pool);
-	if (err != VK_SUCCESS) {
-		r_pool = VK_NULL_HANDLE;
-		WARN_PRINT(vformat("Couldn't reserve %d MiB of Vulkan device memory in memory type %d (VkResult error %d).", int64_t(block_count) * 256, type_index, err));
-		return;
-	}
-	r_type = type_index;
-	print_verbose(vformat("Vulkan: Reserved %d MiB of device memory in memory type %d.", int64_t(block_count) * 256, type_index));
-}
-
-VmaPool RenderingDeviceDriverVulkan::_reserve_pool_for_buffer(const VkBufferCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc, VmaPool p_pool, uint32_t p_type) {
-	if (p_pool == VK_NULL_HANDLE) {
-		return VK_NULL_HANDLE;
-	}
-	uint32_t type_index = UINT32_MAX;
-	if (vmaFindMemoryTypeIndexForBufferInfo(allocator, &p_create_info, &p_alloc, &type_index) != VK_SUCCESS || type_index != p_type) {
-		return VK_NULL_HANDLE;
-	}
-	return p_pool;
-}
-
 Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 	VmaAllocatorCreateInfo allocator_info = {};
 	allocator_info.physicalDevice = physical_device;
@@ -1760,18 +1711,7 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 		ERR_FAIL_COND_V_MSG(err, ERR_CANT_CREATE, vformat("Couldn't create Vulkan memory allocator pool (VkResult error %d)", err));
 	}
 
-	VmaAllocationCreateInfo device_reserve_alloc = {};
-	device_reserve_alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-	device_reserve_alloc.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-	_create_reserve_pool(device_reserve_alloc, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, int64_t(GLOBAL_GET("rendering/rendering_device/vulkan/memory_reserve_mb")), 4, device_reserve_pool, device_reserve_type);
-	if (device_local_host_visible_host_coherent_memory_support) {
-		VmaAllocationCreateInfo mappable_reserve_alloc = {};
-		mappable_reserve_alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-		mappable_reserve_alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
-		mappable_reserve_alloc.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-		mappable_reserve_alloc.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-		_create_reserve_pool(mappable_reserve_alloc, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, int64_t(GLOBAL_GET("rendering/rendering_device/vulkan/mappable_memory_reserve_mb")), 1, mappable_reserve_pool, mappable_reserve_type);
-	}
+	vma_reserve_pools.initialize(allocator, device_local_host_visible_host_coherent_memory_support);
 
 	return OK;
 }
@@ -2197,7 +2137,7 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 				vmaFindMemoryTypeIndexForBufferInfo(allocator, &create_info, &alloc_create_info, &mem_type_index);
 				alloc_create_info.pool = small_allocs_pools[mem_type_index];
 			} else if (!p_usage.has_flag(BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT)) {
-				alloc_create_info.pool = _reserve_pool_for_buffer(create_info, alloc_create_info, device_reserve_pool, device_reserve_type);
+				alloc_create_info.pool = vma_reserve_pools.pool_for_device_buffer(allocator, create_info, alloc_create_info);
 			}
 		} break;
 		case MEMORY_ALLOCATION_TYPE_GPU_MAPPABLE: {
@@ -2206,9 +2146,7 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 				alloc_create_info.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT;
 				alloc_create_info.requiredFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
 				alloc_create_info.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-				VmaAllocationCreateInfo mappable_probe = alloc_create_info;
-				mappable_probe.usage = vma_usage;
-				alloc_create_info.pool = _reserve_pool_for_buffer(create_info, mappable_probe, mappable_reserve_pool, mappable_reserve_type);
+				alloc_create_info.pool = vma_reserve_pools.pool_for_mappable_buffer(allocator, create_info, alloc_create_info, vma_usage);
 			} else {
 				ERR_FAIL_V_MSG(BufferID(), "GPU mappable buffers are unsupported on this device.");
 			}
@@ -2577,13 +2515,8 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 		uint32_t mem_type_index = 0;
 		vmaFindMemoryTypeIndexForImageInfo(allocator, &create_info, &alloc_create_info, &mem_type_index);
 		alloc_create_info.pool = small_allocs_pools[mem_type_index];
-	} else if (device_reserve_pool != VK_NULL_HANDLE && !(p_format.usage_bits & (TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | TEXTURE_USAGE_INPUT_ATTACHMENT_BIT | TEXTURE_USAGE_VRS_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT | TEXTURE_USAGE_TRANSIENT_BIT | TEXTURE_USAGE_CPU_READ_BIT))) {
-		VmaAllocationCreateInfo reserve_probe = alloc_create_info;
-		reserve_probe.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-		uint32_t mem_type_index = UINT32_MAX;
-		if (vmaFindMemoryTypeIndexForImageInfo(allocator, &create_info, &reserve_probe, &mem_type_index) == VK_SUCCESS && mem_type_index == device_reserve_type) {
-			alloc_create_info.pool = device_reserve_pool;
-		}
+	} else if (!(p_format.usage_bits & (TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | TEXTURE_USAGE_INPUT_ATTACHMENT_BIT | TEXTURE_USAGE_VRS_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT | TEXTURE_USAGE_TRANSIENT_BIT | TEXTURE_USAGE_CPU_READ_BIT))) {
+		alloc_create_info.pool = vma_reserve_pools.pool_for_device_image(allocator, create_info, alloc_create_info);
 	}
 
 	// Create.
@@ -7859,12 +7792,7 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 	for (VmaPool &pool : small_allocs_pools) {
 		vmaDestroyPool(allocator, pool);
 	}
-	if (device_reserve_pool != VK_NULL_HANDLE) {
-		vmaDestroyPool(allocator, device_reserve_pool);
-	}
-	if (mappable_reserve_pool != VK_NULL_HANDLE) {
-		vmaDestroyPool(allocator, mappable_reserve_pool);
-	}
+	vma_reserve_pools.destroy(allocator);
 	vmaDestroyAllocator(allocator);
 
 	// Destroy linearly allocated descriptor pools.
