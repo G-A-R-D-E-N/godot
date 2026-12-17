@@ -28,16 +28,16 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#include "servers/rendering/renderer_rd/environment/pt_denoiser.h"
+#include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
 
 #include "core/config/project_settings.h"
 #include "core/math/math_funcs.h"
 #include "core/math/projection.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
-#include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_atrous.glsl.gen.h"
-#include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_remodulate.glsl.gen.h"
-#include "servers/rendering/renderer_rd/shaders/environment/pt_denoise_temporal.glsl.gen.h"
+#include "GardenCore/rendering/pt_denoiser/shaders/pt_denoise_atrous.glsl.gen.h"
+#include "GardenCore/rendering/pt_denoiser/shaders/pt_denoise_remodulate.glsl.gen.h"
+#include "GardenCore/rendering/pt_denoiser/shaders/pt_denoise_temporal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 using namespace RendererRD;

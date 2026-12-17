@@ -12,7 +12,7 @@ env_gardencore.add_source_files(env.modules_sources, "register_types.cpp")
 
 submodules = ["gpak", "baker"]
 if env["rendering_device"]:
-    submodules += ["fx", "media", "gi_restir", "gi_restir_di"]
+    submodules += ["fx", "media", "gi_restir", "gi_restir_di", "rendering"]
 
 gardencore_dir = Dir(".").abspath
 for sub in submodules:

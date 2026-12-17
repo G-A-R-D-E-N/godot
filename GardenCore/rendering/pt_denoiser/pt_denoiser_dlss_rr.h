@@ -32,8 +32,8 @@
 
 #include "core/math/vector2i.h"
 #include "core/string/ustring.h"
-#include "servers/rendering/renderer_rd/environment/pt_denoiser.h"
-#include "servers/rendering/renderer_rd/environment/pt_denoiser_sl_abi.h"
+#include "GardenCore/rendering/pt_denoiser/pt_denoiser.h"
+#include "GardenCore/rendering/pt_denoiser/pt_denoiser_sl_abi.h"
 #include "servers/rendering/rendering_device.h"
 
 class PtDlssRrPackShaderRD;

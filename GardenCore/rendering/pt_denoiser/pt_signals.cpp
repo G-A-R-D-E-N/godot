@@ -31,8 +31,8 @@
 #include "pt_signals.h"
 
 #include "core/config/project_settings.h"
-#include "servers/rendering/renderer_rd/shaders/environment/pt_demod_pack.glsl.gen.h"
-#include "servers/rendering/renderer_rd/shaders/environment/pt_specular_mv.glsl.gen.h"
+#include "GardenCore/rendering/pt_denoiser/shaders/pt_demod_pack.glsl.gen.h"
+#include "GardenCore/rendering/pt_denoiser/shaders/pt_specular_mv.glsl.gen.h"
 
 namespace RendererRD {
 

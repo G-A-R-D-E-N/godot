@@ -36,7 +36,7 @@
 #include "core/os/os.h"
 #include "core/string/print_string.h"
 #include "core/templates/hash_set.h"
-#include "servers/rendering/renderer_rd/shaders/environment/pt_dlss_rr_pack.glsl.gen.h"
+#include "GardenCore/rendering/pt_denoiser/shaders/pt_dlss_rr_pack.glsl.gen.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 #include <cstring>

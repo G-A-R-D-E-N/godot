@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_gnmp2_tiled_decoder.cpp                                          */
+/*  test_gnmp2_tiled_decoder.h                                            */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,13 +28,13 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#pragma once
+
 #include "tests/test_macros.h"
 
-TEST_FORCE_LINK(test_gnmp2_tiled_decoder)
-
-#include "servers/rendering/renderer_rd/gnmp2/gnmp2_loader.h"
-#include "servers/rendering/renderer_rd/gnmp2/gnmp2_ntc_loader.h"
-#include "servers/rendering/renderer_rd/gnmp2/gnmp2_tiled_decoder.h"
+#include "GardenCore/rendering/gnmp2/gnmp2_loader.h"
+#include "GardenCore/rendering/gnmp2/gnmp2_ntc_loader.h"
+#include "GardenCore/rendering/gnmp2/gnmp2_tiled_decoder.h"
 
 #include <cmath>
 #include <cstdint>
