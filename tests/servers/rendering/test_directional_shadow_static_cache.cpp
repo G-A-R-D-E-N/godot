@@ -1,0 +1,160 @@
+/**************************************************************************/
+/*  test_directional_shadow_static_cache.cpp                              */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "tests/test_macros.h"
+
+TEST_FORCE_LINK(test_directional_shadow_static_cache)
+
+#include "servers/rendering/directional_shadow_static_cache.h"
+
+namespace TestDirectionalShadowStaticCache {
+
+static DirectionalCascadeCache make_cascade(real_t p_half_xy, real_t p_z_min, real_t p_z_max, uint64_t p_version) {
+	DirectionalCascadeCache cc;
+	cc.valid = true;
+	cc.light_basis = Basis();
+	cc.x_min = -p_half_xy;
+	cc.x_max = p_half_xy;
+	cc.y_min = -p_half_xy;
+	cc.y_max = p_half_xy;
+	cc.z_min_cam = p_z_min;
+	cc.z_max = p_z_max;
+	cc.scenario_static_version = p_version;
+	return cc;
+}
+
+TEST_CASE("[ShadowCache] Distant cell AABB invalidates only far cascades while near cascades stay cached") {
+	StaticShadowInvalidationLog log;
+	DirectionalCascadeCache c0 = make_cascade(15.0, -20.0, 20.0, log.version);
+	DirectionalCascadeCache c1 = make_cascade(50.0, -60.0, 60.0, log.version);
+	DirectionalCascadeCache c3 = make_cascade(300.0, -300.0, 300.0, log.version);
+
+	log.invalidate_aabb(AABB(Vector3(180.0, 0.0, 10.0), Vector3(10.0, 8.0, 10.0)));
+	log.invalidate_aabb(AABB(Vector3(195.0, 0.0, 15.0), Vector3(12.0, 6.0, 12.0)));
+	log.seal_frame();
+
+	CHECK(log.version == 2);
+	CHECK_FALSE(log.affects_cascade(c0.scenario_static_version, c0));
+	CHECK_FALSE(log.affects_cascade(c1.scenario_static_version, c1));
+	CHECK(log.affects_cascade(c3.scenario_static_version, c3));
+}
+
+TEST_CASE("[ShadowCache] Sunward caster in front of cascade Z invalidates; caster behind z_min_cam does not") {
+	StaticShadowInvalidationLog log;
+	DirectionalCascadeCache c0 = make_cascade(20.0, -20.0, 20.0, log.version);
+
+	log.invalidate_aabb(AABB(Vector3(-2.0, -2.0, -80.0), Vector3(4.0, 4.0, 4.0)));
+	log.seal_frame();
+	CHECK_FALSE(log.affects_cascade(c0.scenario_static_version, c0));
+	c0.scenario_static_version = log.version;
+
+	log.invalidate_aabb(AABB(Vector3(-2.0, -2.0, 150.0), Vector3(4.0, 4.0, 4.0)));
+	log.seal_frame();
+	CHECK(log.affects_cascade(c0.scenario_static_version, c0));
+}
+
+TEST_CASE("[ShadowCache] Ring overflow and invalidate_all fall back conservatively") {
+	StaticShadowInvalidationLog log;
+	DirectionalCascadeCache c0 = make_cascade(10.0, -10.0, 10.0, log.version);
+
+	for (uint32_t i = 0; i < StaticShadowInvalidationLog::RING_SIZE + 2; i++) {
+		log.invalidate_aabb(AABB(Vector3(500.0, 0.0, 0.0), Vector3(2.0, 2.0, 2.0)));
+		log.seal_frame();
+	}
+	CHECK(log.affects_cascade(c0.scenario_static_version, c0));
+
+	c0.scenario_static_version = log.version;
+	log.invalidate_all();
+	log.seal_frame();
+	CHECK(log.affects_cascade(c0.scenario_static_version, c0));
+}
+
+TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalidate only on transition") {
+	struct FakeGeom {
+		bool material_is_animated = false;
+	};
+	struct FakeInstance {
+		RID skeleton;
+		FakeGeom *base_data = nullptr;
+		AABB transformed_aabb;
+		int visibility_index = 42;
+		void *visibility_parent = nullptr;
+		float visibility_range_begin = 0.0f;
+		float visibility_range_end = 150.0f;
+	};
+	struct FakeInstanceData {
+		enum {
+			FLAG_BASE_TYPE_MASK = 0xFF,
+			FLAG_DYNAMIC_SHADOW_CASTER = (1 << 28),
+			FLAG_STATIC_SHADOW_VIS_HIDDEN = (1 << 29),
+		};
+		uint32_t flags = RSE::INSTANCE_MESH;
+		FakeInstance *instance = nullptr;
+	};
+	struct FakeScenario {
+		StaticShadowInvalidationLog static_shadow_invalidation;
+	};
+
+	FakeGeom geom;
+	FakeInstance inst;
+	inst.base_data = &geom;
+	inst.transformed_aabb = AABB(Vector3(2.0, 2.0, 0.0), Vector3(4.0, 4.0, 4.0));
+	FakeInstanceData idata;
+	idata.instance = &inst;
+	FakeScenario scenario;
+
+	CHECK_FALSE(is_dynamic_directional_shadow_caster<FakeInstanceData, FakeGeom>(idata, RSE::INSTANCE_MESH));
+
+	DirectionalCascadeCache c0 = make_cascade(10.0, -10.0, 10.0, scenario.static_shadow_invalidation.version);
+
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, true, true));
+	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	inst.visibility_range_begin = 50.0f;
+
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, true));
+	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, true, true));
+	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0);
+	scenario.static_shadow_invalidation.seal_frame();
+	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	c0.scenario_static_version = scenario.static_shadow_invalidation.version;
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, true, true));
+	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	CHECK(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, true));
+	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) == 0);
+	scenario.static_shadow_invalidation.seal_frame();
+	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+}
+
+} // namespace TestDirectionalShadowStaticCache
