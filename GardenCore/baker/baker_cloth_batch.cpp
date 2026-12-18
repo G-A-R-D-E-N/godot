@@ -93,7 +93,7 @@ Vector3 swing_limited(const Vector3 &p_diff, const Vector3 &p_rest_dir, float p_
 		return p_diff;
 	}
 	const Vector3 desired = p_diff / dist;
-	const float angle = std::acos(std::clamp(desired.dot(p_rest_dir), -1.0f, 1.0f));
+	const float angle = std::acos(std::clamp<real_t>(desired.dot(p_rest_dir), real_t(-1), real_t(1)));
 	if (angle <= p_cap || angle <= 1e-5f) {
 		return p_diff;
 	}
@@ -117,7 +117,7 @@ bool resolve_capsule(const Vector3 &p_pos, const Vector3 &p_prev, const Capsule 
 	}
 	const Vector3 ab = p_cap.b - p_cap.a;
 	const float ab_len_sq = ab.length_squared();
-	const float t = ab_len_sq > 1e-10f ? std::clamp((p_pos - p_cap.a).dot(ab) / ab_len_sq, 0.0f, 1.0f) : 0.0f;
+	const float t = ab_len_sq > 1e-10f ? std::clamp<real_t>((p_pos - p_cap.a).dot(ab) / ab_len_sq, real_t(0), real_t(1)) : 0.0f;
 	const Vector3 closest = p_cap.a + ab * t;
 	Vector3 delta = p_pos - closest;
 	const float dist_sq = delta.length_squared();
@@ -267,7 +267,9 @@ Array step_cloth_chains_batch(const Array &p_chains, int p_max_threads) {
 		}
 	}
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
-	const bool nested = pool && pool->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID;
+	const bool nested = pool &&
+			(pool->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
+					pool->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
 	if (count == 1 || p_max_threads == 1 || !pool || nested) {
 		for (int i = 0; i < count; i++) {
 			run_chain_job(jobs[i]);
