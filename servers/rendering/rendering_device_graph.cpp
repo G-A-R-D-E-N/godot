@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "rendering_device_graph.h"
+#include "rendering_device_graph_mesh.h"
 
 #if defined(_MSC_VER) && (defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
 #include <xmmintrin.h>
@@ -1057,7 +1058,7 @@ void RenderingDeviceGraph::_run_draw_list_command(RDD::CommandBufferID p_command
 			case DrawListInstruction::TYPE_DRAW_MESH_TASKS:
 			case DrawListInstruction::TYPE_DRAW_MESH_TASKS_INDIRECT:
 			case DrawListInstruction::TYPE_DRAW_MESH_TASKS_INDIRECT_COUNT: {
-				instruction_data_cursor += _run_draw_list_mesh_instruction(p_command_buffer, instruction);
+				instruction_data_cursor += rdg_run_draw_list_mesh_instruction(driver, p_command_buffer, static_cast<uint32_t>(instruction->type - DrawListInstruction::TYPE_DRAW_MESH_TASKS), instruction);
 			} break;
 			case DrawListInstruction::TYPE_EXECUTE_COMMANDS: {
 				const DrawListExecuteCommandsInstruction *execute_commands_instruction = reinterpret_cast<const DrawListExecuteCommandsInstruction *>(instruction);
@@ -2360,6 +2361,21 @@ void RenderingDeviceGraph::add_draw_list_draw_indexed_indirect_count(RDD::Buffer
 	instruction->count_buffer_offset = p_count_buffer_offset;
 	instruction->max_draw_count = p_max_draw_count;
 	instruction->stride = p_stride;
+	draw_instruction_list.stages.set_flag(RDD::PIPELINE_STAGE_DRAW_INDIRECT_BIT);
+}
+
+void RenderingDeviceGraph::add_draw_list_draw_mesh_tasks(uint32_t p_group_count_x, uint32_t p_group_count_y, uint32_t p_group_count_z) {
+	rdg_init_draw_mesh_tasks(_allocate_draw_list_instruction(sizeof(RDGDrawMeshTasksInstruction)), DrawListInstruction::TYPE_DRAW_MESH_TASKS, p_group_count_x, p_group_count_y, p_group_count_z);
+}
+
+void RenderingDeviceGraph::add_draw_list_draw_mesh_tasks_indirect(RDD::BufferID p_buffer, uint32_t p_offset, uint32_t p_draw_count, uint32_t p_stride) {
+	rdg_init_draw_mesh_tasks_indirect(_allocate_draw_list_instruction(sizeof(RDGDrawMeshTasksIndirectInstruction)), DrawListInstruction::TYPE_DRAW_MESH_TASKS_INDIRECT, p_buffer, p_offset, p_draw_count, p_stride);
+	draw_instruction_list.stages.set_flag(RDD::PIPELINE_STAGE_DRAW_INDIRECT_BIT);
+}
+
+void RenderingDeviceGraph::add_draw_list_draw_mesh_tasks_indirect_count(RDD::BufferID p_buffer, uint32_t p_offset, RDD::BufferID p_count_buffer, uint32_t p_count_buffer_offset, uint32_t p_max_draw_count, uint32_t p_stride) {
+	RDGDrawMeshTasksIndirectCountParams params{ p_buffer, p_offset, p_count_buffer, p_count_buffer_offset, p_max_draw_count, p_stride };
+	rdg_init_draw_mesh_tasks_indirect_count(_allocate_draw_list_instruction(sizeof(RDGDrawMeshTasksIndirectCountInstruction)), DrawListInstruction::TYPE_DRAW_MESH_TASKS_INDIRECT_COUNT, params);
 	draw_instruction_list.stages.set_flag(RDD::PIPELINE_STAGE_DRAW_INDIRECT_BIT);
 }
 
