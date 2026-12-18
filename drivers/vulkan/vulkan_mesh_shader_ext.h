@@ -154,4 +154,13 @@ bool vulkan_mesh_shader_validate_stages(const VulkanMeshShaderCapabilities &p_ca
 bool vulkan_mesh_shader_limit_get(const VulkanMeshShaderCapabilities &p_caps, uint32_t p_limit, uint64_t &r_value);
 void vulkan_mesh_shader_cmd_draw(const VulkanMeshShaderCapabilities &p_caps, const VulkanMeshShaderFunctions &p_funcs, VkCommandBuffer p_cmd, uint32_t p_x, uint32_t p_y, uint32_t p_z);
 void vulkan_mesh_shader_cmd_draw_indirect(const VulkanMeshShaderCapabilities &p_caps, const VulkanMeshShaderFunctions &p_funcs, VkCommandBuffer p_cmd, VkBuffer p_buf, uint64_t p_off, uint32_t p_cnt, uint32_t p_stride);
-void vulkan_mesh_shader_cmd_draw_indirect_count(const VulkanMeshShaderCapabilities &p_caps, const VulkanMeshShaderFunctions &p_funcs, VkCommandBuffer p_cmd, VkBuffer p_buf, uint64_t p_off, VkBuffer p_cnt_buf, uint64_t p_cnt_off, uint32_t p_max, uint32_t p_stride);
+struct VulkanMeshShaderIndirectCountArgs {
+	VkBuffer buffer = VK_NULL_HANDLE;
+	uint64_t offset = 0;
+	VkBuffer count_buffer = VK_NULL_HANDLE;
+	uint64_t count_offset = 0;
+	uint32_t max_draw_count = 0;
+	uint32_t stride = 0;
+};
+
+void vulkan_mesh_shader_cmd_draw_indirect_count(const VulkanMeshShaderCapabilities &p_caps, const VulkanMeshShaderFunctions &p_funcs, VkCommandBuffer p_cmd, const VulkanMeshShaderIndirectCountArgs &p_args);

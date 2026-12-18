@@ -136,7 +136,7 @@ void vulkan_mesh_shader_cmd_draw_indirect(const VulkanMeshShaderCapabilities &p_
 	p_funcs.CmdDrawMeshTasksIndirectEXT(p_cmd, p_buf, p_off, p_cnt, p_stride);
 }
 
-void vulkan_mesh_shader_cmd_draw_indirect_count(const VulkanMeshShaderCapabilities &p_caps, const VulkanMeshShaderFunctions &p_funcs, VkCommandBuffer p_cmd, VkBuffer p_buf, uint64_t p_off, VkBuffer p_cnt_buf, uint64_t p_cnt_off, uint32_t p_max, uint32_t p_stride) {
+void vulkan_mesh_shader_cmd_draw_indirect_count(const VulkanMeshShaderCapabilities &p_caps, const VulkanMeshShaderFunctions &p_funcs, VkCommandBuffer p_cmd, const VulkanMeshShaderIndirectCountArgs &p_args) {
 	ERR_FAIL_COND_MSG(!p_caps.supported || p_funcs.CmdDrawMeshTasksIndirectCountEXT == nullptr, "VK_EXT_mesh_shader indirect count draw is not supported on this device.");
-	p_funcs.CmdDrawMeshTasksIndirectCountEXT(p_cmd, p_buf, p_off, p_cnt_buf, p_cnt_off, p_max, p_stride);
+	p_funcs.CmdDrawMeshTasksIndirectCountEXT(p_cmd, p_args.buffer, p_args.offset, p_args.count_buffer, p_args.count_offset, p_args.max_draw_count, p_args.stride);
 }
