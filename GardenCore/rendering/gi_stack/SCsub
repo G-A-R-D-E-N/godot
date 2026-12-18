@@ -10,7 +10,11 @@ env_gi_stack = env_modules.Clone()
 
 if "RD_GLSL" in env["BUILDERS"]:
     gl_include_files = [str(f) for f in Glob("shaders/*_inc.glsl")]
-    glsl_files = [str(f) for f in Glob("shaders/*.glsl") if str(f) not in gl_include_files]
+    glsl_files = [
+        str(f)
+        for f in Glob("shaders/*.glsl")
+        if str(f) not in gl_include_files and os.path.basename(str(f)) != "sky_sh.glsl"
+    ]
 
     env_gi_stack.Depends(
         [f + ".gen.h" for f in glsl_files],
@@ -36,7 +40,8 @@ env_gi_stack.add_source_files(
         "direct_shadows_render.cpp",
         "garden_render_bridge.cpp",
         "gi_compositor.cpp",
-        "gi_epochs.cpp",
+        # gi_epochs.cpp and shaders/sky_sh.glsl are built unconditionally in
+        # servers/rendering/renderer_rd/SCsub so builds with module_GardenCore_enabled=no succeed.
         "ray_accel.cpp",
         "ray_omm.cpp",
         "ray_scene.cpp",
