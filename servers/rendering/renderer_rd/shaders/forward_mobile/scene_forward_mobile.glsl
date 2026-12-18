@@ -25,7 +25,7 @@
 #define OUTPUT_IS_MULTIVIEW false
 #endif
 
-#if defined(MODE_RENDER_DEPTH) || defined(SHADOW_PASS)
+#if (defined(MODE_RENDER_DEPTH) || defined(SHADOW_PASS)) && !defined(MODE_RENDER_MATERIAL)
 #define OUTPUT_IS_DEPTH_PREPASS true
 #else
 #define OUTPUT_IS_DEPTH_PREPASS false
@@ -850,7 +850,7 @@ void main() {
 #define OUTPUT_IS_MULTIVIEW false
 #endif
 
-#if defined(MODE_RENDER_DEPTH) || defined(SHADOW_PASS)
+#if (defined(MODE_RENDER_DEPTH) || defined(SHADOW_PASS)) && !defined(MODE_RENDER_MATERIAL)
 #define OUTPUT_IS_DEPTH_PREPASS true
 #else
 #define OUTPUT_IS_DEPTH_PREPASS false
