@@ -30,7 +30,7 @@
 
 #include "GardenCore/rendering/garden_render_hooks.h"
 #include "GardenCore/rendering/gi_stack/gi_epochs.h"
-#include "ray_scene.h"
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
 
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
@@ -348,10 +348,19 @@ void RayScene::_capture_surface(MeshEntry &r_mesh, uint32_t p_surface, const Ren
 	}
 }
 
+bool RayScene::should_compact_assembled_triangles(uint32_t p_dead, uint32_t p_total) {
+	return p_dead > 0 && (p_total == 0 || uint64_t(p_dead) * 4ull >= uint64_t(p_total) || p_dead >= 4000000u);
+}
+
 void RayScene::mesh_cleared(RID p_mesh) {
 	MutexLock lock(mesh_mutex);
-	if (meshes.erase(p_mesh) && assembled_meshes.has(p_mesh)) {
-		assembly_dirty = true;
+	const MeshEntry *mesh = meshes.getptr(p_mesh);
+	const uint32_t freed_tris = mesh ? mesh->bvh_triangles.size() : 0u;
+	if (meshes.erase(p_mesh) && assembled_meshes.erase(p_mesh)) {
+		dead_assembled_triangles += freed_tris;
+		if (should_compact_assembled_triangles(dead_assembled_triangles, triangles.size())) {
+			assembly_dirty = true;
+		}
 	}
 	_hw_mesh_removed(p_mesh);
 }

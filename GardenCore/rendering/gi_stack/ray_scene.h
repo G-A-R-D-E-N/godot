@@ -470,6 +470,7 @@ private:
 	HashSet<RID> assembled_meshes;
 	LocalVector<RenderGeometryInstance *> sorted_instances;
 	bool assembly_dirty = false;
+	uint32_t dead_assembled_triangles = 0;
 	SafeNumeric<uint32_t> feed_consumers;
 	struct FeedRecord {
 		Transform3D world;
@@ -764,10 +765,9 @@ public:
 	static bool is_needed();
 	static void watch_needed();
 	static void reset_needed_for_tests() { needed.clear(); }
-
+	static bool should_compact_assembled_triangles(uint32_t p_dead, uint32_t p_total);
 	void mesh_surface_added(RID p_mesh, uint32_t p_surface, const RenderingServerTypes::SurfaceData &p_surface_data);
 	void mesh_cleared(RID p_mesh);
-
 	void update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position);
 	void acquire_dirty_feed(FeedConsumer p_consumer) { feed_consumers.bit_or(p_consumer); }
 	void release_dirty_feed(FeedConsumer p_consumer) { feed_consumers.bit_and(~uint32_t(p_consumer)); }
