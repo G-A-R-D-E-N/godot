@@ -320,16 +320,11 @@ Box rasterize_cover(const std::vector<Tri2> &p_tris, int p_size, std::vector<uin
 	return box;
 }
 
-bool parse_openings(const Dictionary &p_spec, double p_height, std::vector<Opening> &r_openings, double &r_plane, double &r_spread) {
-	const Array patches = p_spec.get("patches", Array());
-	const Array holes = p_spec.get("holes", Array());
-	if (patches.is_empty()) {
-		return false;
-	}
+bool patch_plane(const Array &p_patches, double &r_plane) {
 	double y_sum = 0.0;
 	int64_t y_count = 0;
-	for (int i = 0; i < patches.size(); i++) {
-		const PackedVector3Array verts = Dictionary(patches[i]).get("vertices", PackedVector3Array());
+	for (int i = 0; i < p_patches.size(); i++) {
+		const PackedVector3Array verts = Dictionary(p_patches[i]).get("vertices", PackedVector3Array());
 		for (int v = 0; v < verts.size(); v++) {
 			y_sum += verts[v].y;
 			y_count++;
@@ -339,33 +334,41 @@ bool parse_openings(const Dictionary &p_spec, double p_height, std::vector<Openi
 		return false;
 	}
 	r_plane = y_sum / double(y_count);
-	r_spread = 0.0;
-	for (int i = 0; i < patches.size(); i++) {
-		const Dictionary pd = patches[i];
-		const float alpha = float(pd.get("alpha", 0.0f));
-		const PackedVector3Array verts = pd.get("vertices", PackedVector3Array());
-		const PackedInt32Array indices = pd.get("indices", PackedInt32Array());
-		for (int v = 0; v < verts.size(); v++) {
-			r_spread = std::max(r_spread, std::abs(r_plane - double(verts[v].y)));
-		}
-		Opening op;
-		op.value = std::isnan(alpha) ? 0.0f : float(std::pow(std::clamp(1.0 - double(alpha), 0.0, 1.0), p_height));
-		op.hole = false;
-		const int tri_count = indices.size() / 3;
-		op.tris.reserve(tri_count);
-		for (int t = 0; t < tri_count; t++) {
-			const int i0 = indices[3 * t];
-			const int i1 = indices[3 * t + 1];
-			const int i2 = indices[3 * t + 2];
-			if (i0 < 0 || i1 < 0 || i2 < 0 || i0 >= verts.size() || i1 >= verts.size() || i2 >= verts.size()) {
-				return false;
-			}
-			op.tris.push_back(Tri3{ { verts[i0], verts[i1], verts[i2] } });
-		}
-		r_openings.push_back(std::move(op));
+	return true;
+}
+
+bool triangle_indices_valid(int p_i0, int p_i1, int p_i2, int p_count) {
+	return p_i0 >= 0 && p_i1 >= 0 && p_i2 >= 0 && p_i0 < p_count && p_i1 < p_count && p_i2 < p_count;
+}
+
+bool append_patch(const Dictionary &p_patch, double p_plane, double p_height, double &r_spread, std::vector<Opening> &r_openings) {
+	const float alpha = float(p_patch.get("alpha", 0.0f));
+	const PackedVector3Array verts = p_patch.get("vertices", PackedVector3Array());
+	const PackedInt32Array indices = p_patch.get("indices", PackedInt32Array());
+	for (int v = 0; v < verts.size(); v++) {
+		r_spread = std::max(r_spread, std::abs(p_plane - double(verts[v].y)));
 	}
-	for (int i = 0; i < holes.size(); i++) {
-		const PackedVector3Array h = holes[i];
+	Opening op;
+	op.value = std::isnan(alpha) ? 0.0f : float(std::pow(std::clamp(1.0 - double(alpha), 0.0, 1.0), p_height));
+	op.hole = false;
+	const int tri_count = indices.size() / 3;
+	op.tris.reserve(tri_count);
+	for (int t = 0; t < tri_count; t++) {
+		const int i0 = indices[3 * t];
+		const int i1 = indices[3 * t + 1];
+		const int i2 = indices[3 * t + 2];
+		if (!triangle_indices_valid(i0, i1, i2, verts.size())) {
+			return false;
+		}
+		op.tris.push_back(Tri3{ { verts[i0], verts[i1], verts[i2] } });
+	}
+	r_openings.push_back(std::move(op));
+	return true;
+}
+
+void append_holes(const Array &p_holes, std::vector<Opening> &r_openings) {
+	for (int i = 0; i < p_holes.size(); i++) {
+		const PackedVector3Array h = p_holes[i];
 		if (h.size() < 3) {
 			continue;
 		}
@@ -377,6 +380,21 @@ bool parse_openings(const Dictionary &p_spec, double p_height, std::vector<Openi
 		}
 		r_openings.push_back(std::move(op));
 	}
+}
+
+bool parse_openings(const Dictionary &p_spec, double p_height, std::vector<Opening> &r_openings, double &r_plane, double &r_spread) {
+	const Array patches = p_spec.get("patches", Array());
+	if (patches.is_empty() || !patch_plane(patches, r_plane)) {
+		return false;
+	}
+	r_spread = 0.0;
+	for (int i = 0; i < patches.size(); i++) {
+		if (!append_patch(Dictionary(patches[i]), r_plane, p_height, r_spread, r_openings)) {
+			return false;
+		}
+	}
+	const Array holes = p_spec.get("holes", Array());
+	append_holes(holes, r_openings);
 	return r_openings.size() < size_t(k_own - 1);
 }
 
@@ -434,6 +452,15 @@ EdgeGrid build_opening_boundary(const Opening &p_op, const CookieTransform &p_xf
 	return build_edge_grid(std::move(edges));
 }
 
+struct MetricAffine {
+	double a0 = 0.0;
+	double c0 = 0.0;
+	double ai = 0.0;
+	double aj = 0.0;
+	double ci = 0.0;
+	double cj = 0.0;
+};
+
 struct GrowRowJob {
 	const Box *box = nullptr;
 	const std::vector<uint8_t> *mask = nullptr;
@@ -443,7 +470,7 @@ struct GrowRowJob {
 	int size = 0;
 	int opening_idx = 0;
 	float value = 1.0f;
-	double a0 = 0.0, c0 = 0.0, ai = 0.0, aj = 0.0, ci = 0.0, cj = 0.0;
+	MetricAffine aff;
 };
 
 void grow_row_worker(void *p_userdata, uint32_t p_row) {
@@ -464,8 +491,8 @@ void grow_row_worker(void *p_userdata, uint32_t p_row) {
 		}
 		if (was != 0) {
 			const int gx = job->box->x + i;
-			const double pa = job->a0 + gx * job->ai + gy * job->aj;
-			const double pc = job->c0 + gx * job->ci + gy * job->cj;
+			const double pa = job->aff.a0 + gx * job->aff.ai + gy * job->aff.aj;
+			const double pc = job->aff.c0 + gx * job->aff.ci + gy * job->aff.cj;
 			if (nearest_edge_dist_sq((*job->grids)[job->opening_idx], pa, pc) >= nearest_edge_dist_sq((*job->grids)[was - 1], pa, pc)) {
 				continue;
 			}
@@ -475,73 +502,229 @@ void grow_row_worker(void *p_userdata, uint32_t p_row) {
 	}
 }
 
+struct BakeParams {
+	Vector3 dir;
+	double top = 0.0;
+	double step_rad = 0.0;
+	double reach = 0.0;
+	int max_threads = 0;
+};
+
+struct PlaneBounds {
+	double min_x = std::numeric_limits<double>::max();
+	double min_z = std::numeric_limits<double>::max();
+	double max_x = std::numeric_limits<double>::lowest();
+	double max_z = std::numeric_limits<double>::lowest();
+};
+
+struct CookieLayout {
+	double along = 0.0;
+	double across = 0.0;
+	double scale = 0.0;
+	int size = 0;
+};
+
+struct CookieBuffers {
+	int size = 0;
+	float *texels = nullptr;
+	std::vector<uint16_t> owner;
+};
+
+bool read_bake_params(const Dictionary &p_spec, BakeParams &r_params) {
+	const Vector3 to_light = p_spec.get("to_light", Vector3());
+	r_params.top = double(p_spec.get("top", 0.0));
+	r_params.step_rad = double(p_spec.get("step_rad", 0.0));
+	r_params.reach = double(p_spec.get("reach", -1.0));
+	r_params.max_threads = int(p_spec.get("max_threads", 0));
+	if (!std::isfinite(to_light.y) || !std::isfinite(r_params.top) || !std::isfinite(r_params.step_rad) || !std::isfinite(r_params.reach) || r_params.reach < 0.0) {
+		return false;
+	}
+	r_params.dir = to_light.normalized();
+	return double(r_params.dir.y) > k_build_height;
+}
+
+PlaneBounds plane_bounds(const std::vector<Opening> &p_openings, const CookieTransform &p_xf) {
+	PlaneBounds b;
+	for (const Opening &op : p_openings) {
+		for (const Tri3 &t : op.tris) {
+			for (int k = 0; k < 3; k++) {
+				const Vec2d q = p_xf.on_plane(t.v[k]);
+				b.min_x = std::min(b.min_x, q.x);
+				b.max_x = std::max(b.max_x, q.x);
+				b.min_z = std::min(b.min_z, q.y);
+				b.max_z = std::max(b.max_z, q.y);
+			}
+		}
+	}
+	return b;
+}
+
+bool plan_layout(const BakeParams &p_params, const PlaneBounds &p_b, double p_spread, CookieTransform &r_xf, CookieLayout &r_layout) {
+	if (!(p_b.min_x <= p_b.max_x) || !(p_b.min_z <= p_b.max_z)) {
+		return false;
+	}
+	const double low = std::sin(std::max(std::asin(r_xf.height) - std::abs(p_params.step_rad), 1e-3));
+	const double band = p_params.reach + p_spread * std::abs(p_params.step_rad) / low;
+	const double along = band / r_xf.height;
+	const double across = band;
+	const double slope = std::sqrt(r_xf.sx * r_xf.sx + r_xf.sz * r_xf.sz);
+	if (slope > 1e-9) {
+		r_xf.ax = r_xf.sx / slope;
+		r_xf.az = r_xf.sz / slope;
+	}
+	const double pad_x = k_pad + std::sqrt(along * along * r_xf.ax * r_xf.ax + across * across * r_xf.az * r_xf.az);
+	const double pad_z = k_pad + std::sqrt(along * along * r_xf.az * r_xf.az + across * across * r_xf.ax * r_xf.ax);
+	if (!std::isfinite(p_b.min_x + p_b.max_x + p_b.min_z + p_b.max_z + pad_x + pad_z + r_xf.plane + p_spread)) {
+		return false;
+	}
+	const double scale = std::max(p_b.max_x - p_b.min_x + 2.0 * pad_x, p_b.max_z - p_b.min_z + 2.0 * pad_z);
+	const int size = round_up_pow2(int(std::min(std::ceil(scale / k_texel_target), double(k_max_size))));
+	r_xf.per_meter = double(size) / scale;
+	r_xf.x0 = (p_b.min_x + p_b.max_x - scale) * 0.5;
+	r_xf.z0 = (p_b.min_z + p_b.max_z - scale) * 0.5;
+	r_layout.along = along;
+	r_layout.across = across;
+	r_layout.scale = scale;
+	r_layout.size = size;
+	return true;
+}
+
+std::array<Vec2d, 4> grow_corners(const CookieTransform &p_xf, const CookieLayout &p_layout) {
+	const double along = p_layout.along;
+	const double across = p_layout.across;
+	return { {
+			{ (along * p_xf.ax - across * p_xf.az) * p_xf.per_meter, (along * p_xf.az + across * p_xf.ax) * p_xf.per_meter },
+			{ (along * p_xf.ax + across * p_xf.az) * p_xf.per_meter, (along * p_xf.az - across * p_xf.ax) * p_xf.per_meter },
+			{ (-along * p_xf.ax - across * p_xf.az) * p_xf.per_meter, (-along * p_xf.az + across * p_xf.ax) * p_xf.per_meter },
+			{ (-along * p_xf.ax + across * p_xf.az) * p_xf.per_meter, (-along * p_xf.az - across * p_xf.ax) * p_xf.per_meter },
+	} };
+}
+
+MetricAffine metric_affine(const CookieTransform &p_xf) {
+	MetricAffine m;
+	m.a0 = ((p_xf.x0 + 0.5 / p_xf.per_meter) * p_xf.ax + (p_xf.z0 + 0.5 / p_xf.per_meter) * p_xf.az) * p_xf.height;
+	m.c0 = (p_xf.z0 + 0.5 / p_xf.per_meter) * p_xf.ax - (p_xf.x0 + 0.5 / p_xf.per_meter) * p_xf.az;
+	m.ai = p_xf.ax * p_xf.height / p_xf.per_meter;
+	m.aj = p_xf.az * p_xf.height / p_xf.per_meter;
+	m.ci = -p_xf.az / p_xf.per_meter;
+	m.cj = p_xf.ax / p_xf.per_meter;
+	return m;
+}
+
+void paint_opening(const Opening &p_op, const CookieTransform &p_xf, CookieBuffers &r_buf, std::vector<uint8_t> &r_mask) {
+	std::vector<Tri2> proj;
+	proj.reserve(p_op.tris.size());
+	for (const Tri3 &t : p_op.tris) {
+		proj.push_back(Tri2{ { p_xf.texel(t.v[0]), p_xf.texel(t.v[1]), p_xf.texel(t.v[2]) } });
+	}
+	const Box box = rasterize_cover(proj, r_buf.size, r_mask);
+	for (int j = 0; j < box.h; j++) {
+		for (int i = 0; i < box.w; i++) {
+			if (r_mask[size_t(j) * box.w + i] == 0) {
+				continue;
+			}
+			const int idx = (box.y + j) * r_buf.size + box.x + i;
+			r_buf.texels[idx] = p_op.hole ? 1.0f : r_buf.texels[idx] * p_op.value;
+			r_buf.owner[idx] = k_own;
+		}
+	}
+}
+
+std::vector<Tri2> grown_triangles(const Opening &p_op, const CookieTransform &p_xf, const std::array<Vec2d, 4> &p_corners) {
+	std::vector<Tri2> grown;
+	std::vector<Vec2d> pts;
+	pts.reserve(12);
+	for (const Tri3 &t : p_op.tris) {
+		pts.clear();
+		for (int v = 0; v < 3; v++) {
+			const Vec2d q = p_xf.texel(t.v[v]);
+			for (const Vec2d &c : p_corners) {
+				pts.push_back({ q.x + c.x, q.y + c.y });
+			}
+		}
+		const std::vector<Vec2d> hull = convex_hull(std::move(pts));
+		for (size_t h = 1; h + 1 < hull.size(); h++) {
+			grown.push_back(Tri2{ { hull[0], hull[h], hull[h + 1] } });
+		}
+	}
+	return grown;
+}
+
+void run_grow_job(GrowRowJob &r_job, int p_rows, int p_max_threads) {
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	const bool nested = pool && pool->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID;
+	if (p_rows < 32 || p_max_threads == 1 || !pool || nested) {
+		for (int r = 0; r < p_rows; r++) {
+			grow_row_worker(&r_job, uint32_t(r));
+		}
+		return;
+	}
+	const int cap = std::max(1, std::min(p_rows, pool->get_thread_count()));
+	const int tasks = p_max_threads > 0 ? std::clamp(p_max_threads, 1, cap) : cap;
+	const WorkerThreadPool::GroupID gid = pool->add_native_group_task(&grow_row_worker, &r_job, p_rows, tasks, true, "GardenBakerSunCookie");
+	pool->wait_for_group_task_completion(gid);
+}
+
+void paint_openings(const std::vector<Opening> &p_openings, const CookieTransform &p_xf, CookieBuffers &r_buf) {
+	std::vector<uint8_t> mask;
+	for (const Opening &op : p_openings) {
+		paint_opening(op, p_xf, r_buf, mask);
+	}
+}
+
+void grow_openings(const std::vector<Opening> &p_openings, const std::vector<EdgeGrid> &p_grids, const CookieTransform &p_xf, const std::array<Vec2d, 4> &p_corners, CookieBuffers &r_buf, int p_max_threads) {
+	const MetricAffine aff = metric_affine(p_xf);
+	std::vector<uint8_t> mask;
+	for (int k = 0; k < int(p_openings.size()); k++) {
+		const std::vector<Tri2> grown = grown_triangles(p_openings[k], p_xf, p_corners);
+		const Box box = rasterize_cover(grown, r_buf.size, mask);
+		if (box.w <= 0 || box.h <= 0) {
+			continue;
+		}
+		GrowRowJob job{ &box, &mask, &p_grids, r_buf.texels, r_buf.owner.data(), r_buf.size, k, p_openings[k].value, aff };
+		run_grow_job(job, box.h, p_max_threads);
+	}
+}
+
+Dictionary make_result(const CookieTransform &p_xf, const CookieLayout &p_layout, double p_top, const PackedFloat32Array &p_texels) {
+	Dictionary result;
+	result["ok"] = true;
+	result["size"] = p_layout.size;
+	result["texels"] = p_texels;
+	result["scale"] = p_layout.scale;
+	result["min_x"] = p_xf.x0;
+	result["min_z"] = p_xf.z0;
+	result["plane_y"] = p_xf.plane;
+	result["height"] = p_xf.height;
+	result["altitude"] = p_top + k_fade_meters + 1.0;
+	result["grow_along"] = p_layout.along;
+	result["grow_across"] = p_layout.across;
+	return result;
+}
+
 } // namespace
 
 Dictionary bake_sun_cookie(const Dictionary &p_spec) {
 	Dictionary fail;
 	fail["ok"] = false;
-	const Vector3 to_light = p_spec.get("to_light", Vector3());
-	const double top = double(p_spec.get("top", 0.0));
-	const double step_rad = double(p_spec.get("step_rad", 0.0));
-	const double reach = double(p_spec.get("reach", -1.0));
-	const int max_threads = int(p_spec.get("max_threads", 0));
-	if (!std::isfinite(to_light.y) || !std::isfinite(top) || !std::isfinite(step_rad) || !std::isfinite(reach) || reach < 0.0) {
-		return fail;
-	}
-	const Vector3 l = to_light.normalized();
-	if (!(double(l.y) > k_build_height)) {
+	BakeParams params;
+	if (!read_bake_params(p_spec, params)) {
 		return fail;
 	}
 	CookieTransform xf;
-	xf.height = l.y;
-	xf.sx = double(l.x) / xf.height;
-	xf.sz = double(l.z) / xf.height;
+	xf.height = params.dir.y;
+	xf.sx = double(params.dir.x) / xf.height;
+	xf.sz = double(params.dir.z) / xf.height;
 	std::vector<Opening> openings;
 	double spread = 0.0;
 	if (!parse_openings(p_spec, xf.height, openings, xf.plane, spread)) {
 		return fail;
 	}
-	double min_x = std::numeric_limits<double>::max();
-	double min_z = std::numeric_limits<double>::max();
-	double max_x = std::numeric_limits<double>::lowest();
-	double max_z = std::numeric_limits<double>::lowest();
-	for (const Opening &op : openings) {
-		for (const Tri3 &t : op.tris) {
-			for (int k = 0; k < 3; k++) {
-				const Vec2d q = xf.on_plane(t.v[k]);
-				min_x = std::min(min_x, q.x);
-				max_x = std::max(max_x, q.x);
-				min_z = std::min(min_z, q.y);
-				max_z = std::max(max_z, q.y);
-			}
-		}
-	}
-	const double low = std::sin(std::max(std::asin(xf.height) - std::abs(step_rad), 1e-3));
-	const double band = reach + spread * std::abs(step_rad) / low;
-	const double along = band / xf.height;
-	const double across = band;
-	const double slope = std::sqrt(xf.sx * xf.sx + xf.sz * xf.sz);
-	if (slope > 1e-9) {
-		xf.ax = xf.sx / slope;
-		xf.az = xf.sz / slope;
-	}
-	const double pad_x = k_pad + std::sqrt(along * along * xf.ax * xf.ax + across * across * xf.az * xf.az);
-	const double pad_z = k_pad + std::sqrt(along * along * xf.az * xf.az + across * across * xf.ax * xf.ax);
-	if (!std::isfinite(min_x + max_x + min_z + max_z + pad_x + pad_z)) {
+	CookieLayout layout;
+	if (!plan_layout(params, plane_bounds(openings, xf), spread, xf, layout)) {
 		return fail;
 	}
-	const double scale = std::max(max_x - min_x + 2.0 * pad_x, max_z - min_z + 2.0 * pad_z);
-	const int size = round_up_pow2(int(std::min(std::ceil(scale / k_texel_target), double(k_max_size))));
-	xf.per_meter = double(size) / scale;
-	xf.x0 = (min_x + max_x - scale) * 0.5;
-	xf.z0 = (min_z + max_z - scale) * 0.5;
-
-	std::array<Vec2d, 4> corners = { {
-			{ (along * xf.ax - across * xf.az) * xf.per_meter, (along * xf.az + across * xf.ax) * xf.per_meter },
-			{ (along * xf.ax + across * xf.az) * xf.per_meter, (along * xf.az - across * xf.ax) * xf.per_meter },
-			{ (-along * xf.ax - across * xf.az) * xf.per_meter, (-along * xf.az + across * xf.ax) * xf.per_meter },
-			{ (-along * xf.ax + across * xf.az) * xf.per_meter, (-along * xf.az - across * xf.ax) * xf.per_meter },
-	} };
+	const std::array<Vec2d, 4> corners = grow_corners(xf, layout);
 
 	std::vector<EdgeGrid> grids;
 	grids.reserve(openings.size());
@@ -550,93 +733,16 @@ Dictionary bake_sun_cookie(const Dictionary &p_spec) {
 	}
 
 	PackedFloat32Array texels;
-	texels.resize(int64_t(size) * size);
-	float *tex_ptr = texels.ptrw();
-	std::fill(tex_ptr, tex_ptr + size_t(size) * size, 1.0f);
-	std::vector<uint16_t> owner(size_t(size) * size, 0);
+	texels.resize(int64_t(layout.size) * layout.size);
+	CookieBuffers buf;
+	buf.size = layout.size;
+	buf.texels = texels.ptrw();
+	std::fill(buf.texels, buf.texels + size_t(layout.size) * layout.size, 1.0f);
+	buf.owner.assign(size_t(layout.size) * layout.size, 0);
 
-	std::vector<uint8_t> mask;
-	for (const Opening &op : openings) {
-		std::vector<Tri2> proj;
-		proj.reserve(op.tris.size());
-		for (const Tri3 &t : op.tris) {
-			proj.push_back(Tri2{ { xf.texel(t.v[0]), xf.texel(t.v[1]), xf.texel(t.v[2]) } });
-		}
-		const Box box = rasterize_cover(proj, size, mask);
-		for (int j = 0; j < box.h; j++) {
-			for (int i = 0; i < box.w; i++) {
-				if (mask[size_t(j) * box.w + i] == 0) {
-					continue;
-				}
-				const int idx = (box.y + j) * size + box.x + i;
-				tex_ptr[idx] = op.hole ? 1.0f : tex_ptr[idx] * op.value;
-				owner[idx] = k_own;
-			}
-		}
-	}
-
-	const double a0 = ((xf.x0 + 0.5 / xf.per_meter) * xf.ax + (xf.z0 + 0.5 / xf.per_meter) * xf.az) * xf.height;
-	const double c0 = (xf.z0 + 0.5 / xf.per_meter) * xf.ax - (xf.x0 + 0.5 / xf.per_meter) * xf.az;
-	const double ai = xf.ax * xf.height / xf.per_meter;
-	const double aj = xf.az * xf.height / xf.per_meter;
-	const double ci = -xf.az / xf.per_meter;
-	const double cj = xf.ax / xf.per_meter;
-
-	for (int k = 0; k < int(openings.size()); k++) {
-		std::vector<Tri2> grown;
-		std::vector<Vec2d> pts;
-		pts.reserve(12);
-		for (const Tri3 &t : openings[k].tris) {
-			pts.clear();
-			for (int v = 0; v < 3; v++) {
-				const Vec2d q = xf.texel(t.v[v]);
-				for (const Vec2d &c : corners) {
-					pts.push_back({ q.x + c.x, q.y + c.y });
-				}
-			}
-			const std::vector<Vec2d> hull = convex_hull(std::move(pts));
-			for (size_t h = 1; h + 1 < hull.size(); h++) {
-				grown.push_back(Tri2{ { hull[0], hull[h], hull[h + 1] } });
-			}
-		}
-		const Box box = rasterize_cover(grown, size, mask);
-		if (box.w <= 0 || box.h <= 0) {
-			continue;
-		}
-		GrowRowJob job{ &box, &mask, &grids, tex_ptr, owner.data(), size, k, openings[k].value, a0, c0, ai, aj, ci, cj };
-		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
-		const bool nested = pool && pool->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID;
-		if (box.h < 32 || max_threads == 1 || !pool || nested) {
-			for (int r = 0; r < box.h; r++) {
-				grow_row_worker(&job, uint32_t(r));
-			}
-		} else {
-			const int cap = std::max(1, std::min(box.h, pool->get_thread_count()));
-			const int tasks = max_threads > 0 ? std::clamp(max_threads, 1, cap) : cap;
-			const WorkerThreadPool::GroupID gid = pool->add_native_group_task(
-					&grow_row_worker,
-					&job,
-					box.h,
-					tasks,
-					true,
-					SNAME("GardenBaker::bake_sun_cookie"));
-			pool->wait_for_group_task_completion(gid);
-		}
-	}
-
-	Dictionary result;
-	result["ok"] = true;
-	result["size"] = size;
-	result["texels"] = texels;
-	result["scale"] = scale;
-	result["min_x"] = xf.x0;
-	result["min_z"] = xf.z0;
-	result["plane_y"] = xf.plane;
-	result["height"] = xf.height;
-	result["altitude"] = top + k_fade_meters + 1.0;
-	result["grow_along"] = along;
-	result["grow_across"] = across;
-	return result;
+	paint_openings(openings, xf, buf);
+	grow_openings(openings, grids, xf, corners, buf, params.max_threads);
+	return make_result(xf, layout, params.top, texels);
 }
 
 } // namespace GardenBaker
