@@ -571,7 +571,7 @@ void VisbufPass::rasterize_sw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 }
 
 void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame) {
-	if (!initialized || p_inputs.visible_cluster_count == 0 || empty_hw_framebuffer.is_null()) {
+	if (!initialized || !use_int64_atomics || p_inputs.visible_cluster_count == 0 || empty_hw_framebuffer.is_null()) {
 		return;
 	}
 	RD *rd = RD::get_singleton();
