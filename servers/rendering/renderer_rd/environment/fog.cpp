@@ -35,11 +35,13 @@
 
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
-#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
+#include "servers/rendering/renderer_rd/environment/sky.h"
+#include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_default.h"
+#include "servers/rendering/storage/environment_storage.h"
 
 using namespace RendererRD;
 
@@ -679,10 +681,10 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 	Ref<VolumetricFog> fog = p_settings.vfog;
 
-	const float fog_end = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
+	const float fog_end = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_length(p_settings.env);
 	if (!(fog_end > 0.0f)) {
 		fog->length = fog_end;
-		fog->spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
+		fog->spread = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
 		fog->reset_history = true;
 		RD::get_singleton()->texture_clear(fog->fog_map, Color(0, 0, 0, 1), 0, 1, 0, 1);
 		RD::get_singleton()->texture_clear(fog->light_density_map, Color(0, 0, 0, 0), 0, 1, 0, 1);
@@ -732,10 +734,10 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		params.fog_volume_size[1] = fog->height;
 		params.fog_volume_size[2] = fog->depth;
 
-		params.use_temporal_reprojection = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env);
+		params.use_temporal_reprojection = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env);
 		params.temporal_frame = RSG::rasterizer->get_frame_number() % VolumetricFog::MAX_TEMPORAL_FRAMES;
-		params.detail_spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
-		params.temporal_blend = reset_history ? 0.0f : RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
+		params.detail_spread = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
+		params.temporal_blend = reset_history ? 0.0f : RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
 
 		Transform3D to_prev_cam_view = p_prev_cam_inv_transform * p_cam_transform;
 		RendererRD::MaterialStorage::store_transform(to_prev_cam_view, params.to_prev_view);
@@ -825,7 +827,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			if (volume_type != RSE::FOG_VOLUME_SHAPE_WORLD) {
 				// Local fog volume.
 				Vector3 fog_size = Vector3(fog->width, fog->height, fog->depth);
-				float volumetric_fog_detail_spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
+				float volumetric_fog_detail_spread = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
 				Vector3 corners[8]{
 					fog_volume_instance->transform.xform(Vector3(extents.x, extents.y, extents.z)),
 					fog_volume_instance->transform.xform(Vector3(-extents.x, extents.y, extents.z)),
@@ -908,7 +910,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, kernel_size.x, kernel_size.y, kernel_size.z);
 		}
-		if (any_uses_time || RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env)) {
+		if (any_uses_time || RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env)) {
 			RenderingServerDefault::redraw_request();
 		}
 
@@ -1109,7 +1111,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 			u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 			u.binding = 20;
 			RID radiance_texture = texture_storage->texture_rd_get_default(p_settings.is_using_radiance_octmap_array ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-			RID sky_texture = RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env).is_valid() ? p_settings.sky->sky_get_radiance_texture_rd(RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env)) : RID();
+			RID sky_texture = RendererEnvironmentStorage::get_singleton()->environment_get_sky(p_settings.env).is_valid() ? p_settings.sky->sky_get_radiance_texture_rd(RendererEnvironmentStorage::get_singleton()->environment_get_sky(p_settings.env)) : RID();
 			u.append_id(sky_texture.is_valid() ? sky_texture : radiance_texture);
 			uniforms.push_back(u);
 		}
@@ -1157,20 +1159,20 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 		}
 	}
 
-	const float gi_inject = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_gi_inject(p_settings.env);
+	const float gi_inject = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_gi_inject(p_settings.env);
 	const bool fog_ddgi_setting = GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/volumetric_fog");
 #ifdef MODULE_GARDENCORE_ENABLED
 	const bool fog_ddgi_valid = p_settings.ddgi.is_valid() && p_settings.ddgi->ubo.is_valid() && p_settings.ddgi->mean.is_valid() && p_settings.ddgi->moment.is_valid();
 #else
 	const bool fog_ddgi_valid = false;
 #endif
-	const bool sdfgi_enabled = RendererSceneRenderRD::get_singleton()->environment_get_sdfgi_enabled(p_settings.env);
+	const bool sdfgi_enabled = RendererEnvironmentStorage::get_singleton()->environment_get_sdfgi_enabled(p_settings.env);
 	const bool sdfgi_valid = p_settings.sdfgi.is_valid();
 	FogGIChoice gi_choice = fog_gi_source(gi_inject, fog_ddgi_setting, fog_ddgi_valid, volumetric_fog.ddgi_shader_state[0] != VolumetricFogShader::DDGI_SHADER_FAILED, sdfgi_enabled, sdfgi_valid, uint32_t(p_voxel_gi_count));
 	uint32_t ddgi_object = 0;
 	uint32_t ddgi_visibility = 0;
 	if (gi_choice.use_ddgi) {
-		const float phase_g = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_anisotropy(p_settings.env);
+		const float phase_g = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_anisotropy(p_settings.env);
 		ddgi_object = fog_ddgi_directional(GLOBAL_GET_CACHED(bool, "rendering/global_illumination/ddgi/volumetric_fog_directional"), phase_g, volumetric_fog.ddgi_shader_state[1] != VolumetricFogShader::DDGI_SHADER_FAILED);
 		if (ddgi_object == 1 && !_ensure_ddgi_shader(1)) {
 			ddgi_object = 0;
@@ -1214,7 +1216,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	}
 
 	fog->length = fog_end;
-	fog->spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
+	fog->spread = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
 
 	VolumetricFogShader::ParamsUBO params;
 
@@ -1237,16 +1239,16 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	params.fog_frustum_size_end[0] = fog_far_size.x;
 	params.fog_frustum_size_end[1] = fog_far_size.y;
 
-	params.ambient_inject = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_ambient_inject(p_settings.env) * RendererSceneRenderRD::get_singleton()->environment_get_ambient_light_energy(p_settings.env);
+	params.ambient_inject = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_ambient_inject(p_settings.env) * RendererEnvironmentStorage::get_singleton()->environment_get_ambient_light_energy(p_settings.env);
 	params.z_far = z_far;
 
 	params.fog_frustum_end = fog_end;
 
-	Color ambient_color = RendererSceneRenderRD::get_singleton()->environment_get_ambient_light(p_settings.env).srgb_to_linear() * p_settings.exposure_normalization;
+	Color ambient_color = RendererEnvironmentStorage::get_singleton()->environment_get_ambient_light(p_settings.env).srgb_to_linear() * p_settings.exposure_normalization;
 	params.ambient_color[0] = ambient_color.r;
 	params.ambient_color[1] = ambient_color.g;
 	params.ambient_color[2] = ambient_color.b;
-	params.sky_contribution = RendererSceneRenderRD::get_singleton()->environment_get_ambient_sky_contribution(p_settings.env);
+	params.sky_contribution = RendererEnvironmentStorage::get_singleton()->environment_get_ambient_sky_contribution(p_settings.env);
 
 	params.fog_volume_size[0] = fog->width;
 	params.fog_volume_size[1] = fog->height;
@@ -1254,21 +1256,21 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 
 	params.directional_light_count = p_directional_light_count;
 
-	Color emission = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_emission(p_settings.env).srgb_to_linear();
-	float emission_energy = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_emission_energy(p_settings.env) * p_settings.exposure_normalization;
+	Color emission = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_emission(p_settings.env).srgb_to_linear();
+	float emission_energy = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_emission_energy(p_settings.env) * p_settings.exposure_normalization;
 	params.base_emission[0] = emission.r * emission_energy;
 	params.base_emission[1] = emission.g * emission_energy;
 	params.base_emission[2] = emission.b * emission_energy;
-	params.base_density = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_density(p_settings.env);
+	params.base_density = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_density(p_settings.env);
 
-	Color base_scattering = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_scattering(p_settings.env).srgb_to_linear();
+	Color base_scattering = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_scattering(p_settings.env).srgb_to_linear();
 	params.base_scattering[0] = base_scattering.r;
 	params.base_scattering[1] = base_scattering.g;
 	params.base_scattering[2] = base_scattering.b;
-	params.phase_g = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_anisotropy(p_settings.env);
+	params.phase_g = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_anisotropy(p_settings.env);
 
-	params.detail_spread = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
-	params.gi_inject = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_gi_inject(p_settings.env);
+	params.detail_spread = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_detail_spread(p_settings.env);
+	params.gi_inject = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_gi_inject(p_settings.env);
 
 	params.cam_rotation[0] = p_cam_transform.basis[0][0];
 	params.cam_rotation[1] = p_cam_transform.basis[1][0];
@@ -1289,12 +1291,12 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	Transform3D to_prev_cam_view = p_prev_cam_inv_transform * p_cam_transform;
 	RendererRD::MaterialStorage::store_transform(to_prev_cam_view, params.to_prev_view);
 
-	params.use_temporal_reprojection = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env);
-	params.temporal_blend = reset_history ? 0.0f : RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
+	params.use_temporal_reprojection = RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env);
+	params.temporal_blend = reset_history ? 0.0f : RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_temporal_reprojection_amount(p_settings.env);
 	params.temporal_clamp = params.use_temporal_reprojection && GLOBAL_GET_CACHED(bool, "rendering/environment/volumetric_fog/use_temporal_clamp");
 	params.debug_history_clamp = p_settings.debug_history_clamp && fog->history_clamp_map.is_valid();
 
-	RID sky_rid = RendererSceneRenderRD::get_singleton()->environment_get_sky(p_settings.env);
+	RID sky_rid = RendererEnvironmentStorage::get_singleton()->environment_get_sky(p_settings.env);
 	if (sky_rid.is_valid()) {
 		float uv_border_size = p_settings.sky->sky_get_uv_border_size(sky_rid);
 		params.sky_border_size[0] = uv_border_size;
@@ -1369,7 +1371,7 @@ void Fog::volumetric_fog_update(const VolumetricFogSettings &p_settings, const P
 	}
 
 	// Copy fog to history buffer
-	if (RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env)) {
+	if (RendererEnvironmentStorage::get_singleton()->environment_get_volumetric_fog_temporal_reprojection(p_settings.env)) {
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, volumetric_fog.process_pipelines[VolumetricFogShader::VOLUMETRIC_FOG_PROCESS_SHADER_COPY].get_rid());
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, fog->copy_uniform_set, 0);
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, fog->width, fog->height, fog->depth);
