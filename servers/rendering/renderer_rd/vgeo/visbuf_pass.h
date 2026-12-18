@@ -59,6 +59,7 @@ public:
 	static constexpr uint32_t TILE_SIZE = 8u;
 	static constexpr uint32_t MAX_MATERIAL_BUCKETS = 64u;
 	static constexpr uint32_t DEFAULT_MAX_CLUSTERS = 262144u;
+	static constexpr uint32_t MAX_LIVE_CLUSTERS = 4096u;
 
 	struct SceneInputs {
 		RID visible_clusters_buffer;
@@ -190,6 +191,11 @@ private:
 	RID material_tile_list_buffer;
 	RID material_dispatch_indirect_buffer;
 	RID resolve_frame_ubo;
+	RID live_clusters_buffer;
+	RID live_meshlets_buffer;
+	RID live_instances_buffer;
+	RID live_vertices_buffer;
+	RID live_triangles_buffer;
 
 	static VisbufPass *singleton;
 
@@ -210,6 +216,8 @@ private:
 	void _ensure_tile_buffers(const Size2i &p_viewport_size);
 	void _ensure_empty_hw_framebuffer(const Size2i &p_viewport_size);
 	RID _ensure_depth_export_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
+	void _ensure_live_proxy_buffers();
+	bool _populate_live_scene_batch(RenderDataRD *p_render_data, const FrameParams &p_frame, SceneInputs &r_inputs, uint32_t &r_hw_count, uint32_t &r_sw_count);
 	void _log_telemetry(const Size2i &p_viewport_size);
 	void _reset_indirect_counters();
 	void _free_work_buffers();

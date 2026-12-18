@@ -95,7 +95,7 @@ bool VisbufPass::_probe_int64_image_atomics() const {
 		return false;
 	}
 	const BitField<RD::TextureUsageBits> required_usage =
-			RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
+			RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT;
 	return rd->texture_is_format_supported_for_usage(RD::DATA_FORMAT_R64_UINT, required_usage);
 }
 
@@ -219,6 +219,11 @@ void VisbufPass::_free_work_buffers() {
 		&material_tile_list_buffer,
 		&material_dispatch_indirect_buffer,
 		&resolve_frame_ubo,
+		&live_clusters_buffer,
+		&live_meshlets_buffer,
+		&live_instances_buffer,
+		&live_vertices_buffer,
+		&live_triangles_buffer,
 		&empty_hw_framebuffer,
 		&depth_export_framebuffer,
 	};
@@ -401,13 +406,15 @@ bool VisbufPass::ensure_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 
 	if (needs_alloc) {
 		p_render_buffers->clear_context(RB_SCOPE_VISBUF);
-		const uint32_t vis_usage = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT |
-				RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
 		if (use_int64_atomics) {
-			p_render_buffers->create_texture(RB_SCOPE_VISBUF, RB_VISBUF_64, RD::DATA_FORMAT_R64_UINT, vis_usage, RD::TEXTURE_SAMPLES_1, p_viewport_size, 1, 1);
+			const uint32_t vis64_usage = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT |
+					RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+			p_render_buffers->create_texture(RB_SCOPE_VISBUF, RB_VISBUF_64, RD::DATA_FORMAT_R64_UINT, vis64_usage, RD::TEXTURE_SAMPLES_1, p_viewport_size, 1, 1);
 		} else {
-			p_render_buffers->create_texture(RB_SCOPE_VISBUF, RB_VISBUF_DEPTH32, RD::DATA_FORMAT_R32_UINT, vis_usage, RD::TEXTURE_SAMPLES_1, p_viewport_size, 1, 1);
-			p_render_buffers->create_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32, RD::DATA_FORMAT_R32_UINT, vis_usage, RD::TEXTURE_SAMPLES_1, p_viewport_size, 1, 1);
+			const uint32_t vis32_usage = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_STORAGE_ATOMIC_BIT |
+					RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+			p_render_buffers->create_texture(RB_SCOPE_VISBUF, RB_VISBUF_DEPTH32, RD::DATA_FORMAT_R32_UINT, vis32_usage, RD::TEXTURE_SAMPLES_1, p_viewport_size, 1, 1);
+			p_render_buffers->create_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32, RD::DATA_FORMAT_R32_UINT, vis32_usage, RD::TEXTURE_SAMPLES_1, p_viewport_size, 1, 1);
 		}
 	}
 
@@ -536,7 +543,6 @@ void VisbufPass::rasterize_sw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
 	rd->compute_list_dispatch_indirect(cl, sw_dispatch_indirect_buffer, 0);
 	rd->compute_list_end();
-	telemetry_sw_clusters += p_inputs.visible_cluster_count;
 }
 
 void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame) {
@@ -583,7 +589,6 @@ void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 		rd->draw_list_draw_indirect(dl, false, hw_indirect_draws_buffer, 0, p_inputs.visible_cluster_count, 4 * sizeof(uint32_t));
 	}
 	rd->draw_list_end();
-	telemetry_hw_clusters += p_inputs.visible_cluster_count;
 }
 
 void VisbufPass::export_depth(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, const FrameParams &p_frame) {

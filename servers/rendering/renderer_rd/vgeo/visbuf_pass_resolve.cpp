@@ -30,9 +30,182 @@
 
 #include "visbuf_pass.h"
 
+#include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 using namespace RendererRD;
+
+namespace {
+
+struct LiveClusterRefGpu {
+	uint32_t meshlet_index;
+	uint32_t instance_index;
+	uint32_t visible_cluster_id;
+	uint32_t pad0;
+};
+
+struct LiveMeshletDescGpu {
+	float bound_sphere[4];
+	float normal_cone[4];
+	float cone_apex_error[4];
+	uint32_t vertex_offset;
+	uint32_t triangle_offset;
+	uint32_t vertex_count;
+	uint32_t triangle_count;
+	float parent_error;
+	uint32_t material_id;
+	uint32_t page_id;
+	uint32_t pad0;
+};
+
+struct LiveInstanceDescGpu {
+	float model_matrix[16];
+	float scale_and_flags[4];
+};
+
+struct LiveResidentVertexGpu {
+	float position_u[4];
+	float normal_v[4];
+};
+
+static void _store_transform_col_major(const Transform3D &p_xform, float r_out[16]) {
+	r_out[0] = p_xform.basis.rows[0][0];
+	r_out[1] = p_xform.basis.rows[1][0];
+	r_out[2] = p_xform.basis.rows[2][0];
+	r_out[3] = 0.0f;
+	r_out[4] = p_xform.basis.rows[0][1];
+	r_out[5] = p_xform.basis.rows[1][1];
+	r_out[6] = p_xform.basis.rows[2][1];
+	r_out[7] = 0.0f;
+	r_out[8] = p_xform.basis.rows[0][2];
+	r_out[9] = p_xform.basis.rows[1][2];
+	r_out[10] = p_xform.basis.rows[2][2];
+	r_out[11] = 0.0f;
+	r_out[12] = p_xform.origin.x;
+	r_out[13] = p_xform.origin.y;
+	r_out[14] = p_xform.origin.z;
+	r_out[15] = 1.0f;
+}
+
+}
+
+void VisbufPass::_ensure_live_proxy_buffers() {
+	if (live_clusters_buffer.is_valid()) {
+		return;
+	}
+	RD *rd = RD::get_singleton();
+	ERR_FAIL_NULL(rd);
+
+	static const LiveResidentVertexGpu cube_verts[8] = {
+		{ { -0.5f, -0.5f, -0.5f, 0.0f }, { -0.577f, -0.577f, -0.577f, 0.0f } },
+		{ { 0.5f, -0.5f, -0.5f, 1.0f }, { 0.577f, -0.577f, -0.577f, 0.0f } },
+		{ { 0.5f, 0.5f, -0.5f, 1.0f }, { 0.577f, 0.577f, -0.577f, 1.0f } },
+		{ { -0.5f, 0.5f, -0.5f, 0.0f }, { -0.577f, 0.577f, -0.577f, 1.0f } },
+		{ { -0.5f, -0.5f, 0.5f, 0.0f }, { -0.577f, -0.577f, 0.577f, 0.0f } },
+		{ { 0.5f, -0.5f, 0.5f, 1.0f }, { 0.577f, -0.577f, 0.577f, 0.0f } },
+		{ { 0.5f, 0.5f, 0.5f, 1.0f }, { 0.577f, 0.577f, 0.577f, 1.0f } },
+		{ { -0.5f, 0.5f, 0.5f, 0.0f }, { -0.577f, 0.577f, 0.577f, 1.0f } },
+	};
+	static const uint8_t cube_tris[36] = {
+		0, 2, 1, 0, 3, 2,
+		4, 5, 6, 4, 6, 7,
+		0, 1, 5, 0, 5, 4,
+		2, 3, 7, 2, 7, 6,
+		0, 4, 7, 0, 7, 3,
+		1, 2, 6, 1, 6, 5
+	};
+
+	live_clusters_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(LiveClusterRefGpu));
+	live_meshlets_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(LiveMeshletDescGpu));
+	live_instances_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(LiveInstanceDescGpu));
+	live_vertices_buffer = rd->storage_buffer_create(sizeof(cube_verts));
+	rd->buffer_update(live_vertices_buffer, 0, sizeof(cube_verts), cube_verts);
+	live_triangles_buffer = rd->storage_buffer_create(sizeof(cube_tris));
+	rd->buffer_update(live_triangles_buffer, 0, sizeof(cube_tris), cube_tris);
+}
+
+bool VisbufPass::_populate_live_scene_batch(RenderDataRD *p_render_data, const FrameParams &p_frame, SceneInputs &r_inputs, uint32_t &r_hw_count, uint32_t &r_sw_count) {
+	r_hw_count = 0;
+	r_sw_count = 0;
+	if (!p_render_data || !p_render_data->instances || p_render_data->instances->is_empty()) {
+		return false;
+	}
+	_ensure_live_proxy_buffers();
+
+	const uint32_t inst_total = MIN(uint32_t(p_render_data->instances->size()), MAX_LIVE_CLUSTERS);
+	LocalVector<LiveClusterRefGpu> clusters;
+	LocalVector<LiveMeshletDescGpu> meshlets;
+	LocalVector<LiveInstanceDescGpu> instances;
+	clusters.reserve(inst_total);
+	meshlets.reserve(inst_total);
+	instances.reserve(inst_total);
+
+	const float sw_thresh = get_sw_threshold_px();
+	const bool sw_enabled = is_visbuf_sw_raster_enabled();
+	const float tri_divisor = MAX(Math::sqrt(12.0f) * 0.5f, 1.0f);
+
+	for (uint32_t i = 0; i < inst_total; i++) {
+		RenderGeometryInstance *gi = (*p_render_data->instances)[i];
+		if (!gi) {
+			continue;
+		}
+		const AABB aabb = gi->get_aabb();
+		const Transform3D xform = gi->get_transform();
+		const Vector3 local_center = aabb.get_center();
+		const float local_radius = MAX(aabb.size.length() * 0.5f, 0.05f);
+		const Vector3 scale = xform.basis.get_scale().abs();
+		const float max_scale = MAX(MAX(scale.x, scale.y), MAX(scale.z, 1e-4f));
+		const Vector3 world_center = xform.xform(local_center);
+		const float world_radius = local_radius * max_scale;
+
+		const Vector4 clip = p_frame.view_proj.xform(Vector4(world_center.x, world_center.y, world_center.z, 1.0f));
+		float est_tri_px = sw_thresh + 1024.0f;
+		if (clip.w > world_radius + 1e-4f) {
+			est_tri_px = ((2.0f * world_radius * p_frame.proj_scale_y) / clip.w) / tri_divisor;
+		}
+		if (sw_enabled && est_tri_px <= sw_thresh) {
+			r_sw_count++;
+		} else {
+			r_hw_count++;
+		}
+
+		const uint32_t idx = clusters.size();
+		LiveClusterRefGpu cref = { idx, idx, idx, 0u };
+		LiveMeshletDescGpu mdesc = {};
+		mdesc.bound_sphere[0] = local_center.x;
+		mdesc.bound_sphere[1] = local_center.y;
+		mdesc.bound_sphere[2] = local_center.z;
+		mdesc.bound_sphere[3] = local_radius;
+		mdesc.vertex_offset = 0u;
+		mdesc.triangle_offset = 0u;
+		mdesc.vertex_count = 8u;
+		mdesc.triangle_count = 12u;
+
+		LiveInstanceDescGpu idesc = {};
+		_store_transform_col_major(xform, idesc.model_matrix);
+		idesc.scale_and_flags[0] = max_scale;
+
+		clusters.push_back(cref);
+		meshlets.push_back(mdesc);
+		instances.push_back(idesc);
+	}
+
+	if (clusters.is_empty()) {
+		return false;
+	}
+	RD *rd = RD::get_singleton();
+	rd->buffer_update(live_clusters_buffer, 0, clusters.size() * sizeof(LiveClusterRefGpu), clusters.ptr());
+	rd->buffer_update(live_meshlets_buffer, 0, meshlets.size() * sizeof(LiveMeshletDescGpu), meshlets.ptr());
+	rd->buffer_update(live_instances_buffer, 0, instances.size() * sizeof(LiveInstanceDescGpu), instances.ptr());
+
+	r_inputs.visible_clusters_buffer = live_clusters_buffer;
+	r_inputs.meshlet_desc_buffer = live_meshlets_buffer;
+	r_inputs.instance_desc_buffer = live_instances_buffer;
+	r_inputs.resident_vertex_buffer = live_vertices_buffer;
+	r_inputs.packed_triangles_buffer = live_triangles_buffer;
+	r_inputs.visible_cluster_count = clusters.size();
+	return true;
+}
 
 void VisbufPass::classify_tiles(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame) {
 	if (!initialized || p_inputs.visible_cluster_count == 0) {
@@ -215,7 +388,18 @@ void VisbufPass::execute_from_render_data(RenderDataRD *p_render_data, Ref<Rende
 		return;
 	}
 
+	SceneInputs live_inputs;
+	uint32_t live_hw = 0;
+	uint32_t live_sw = 0;
 	clear_visbuf(p_render_buffers);
+	if (_populate_live_scene_batch(p_render_data, frame, live_inputs, live_hw, live_sw)) {
+		classify_clusters(live_inputs, frame);
+		rasterize_sw(p_render_buffers, live_inputs, frame);
+		rasterize_hw(p_render_buffers, live_inputs, frame);
+		telemetry_hw_clusters += live_hw;
+		telemetry_sw_clusters += live_sw;
+		clear_visbuf(p_render_buffers);
+	}
 	export_depth(p_render_buffers, RID(), frame);
 	_log_telemetry(internal_size);
 }
