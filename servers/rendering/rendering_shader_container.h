@@ -136,12 +136,19 @@ protected:
 			0, // SHADER_STAGE_TESSELATION_CONTROL
 			1, // SHADER_STAGE_TESSELATION_EVALUATION
 			0, // SHADER_STAGE_COMPUTE
+			0,
+			0,
+			0,
+			0,
+			0,
+			0,
+			2,
 		};
 
 		BitField<RDC::ShaderStage> stages = {};
 
 	private:
-		const T *_spv_reflect[2] = { nullptr };
+		const T *_spv_reflect[3] = { nullptr };
 
 	public:
 		_FORCE_INLINE_ constexpr uint32_t get_index_for_stage(RDC::ShaderStage p_stage) const {
