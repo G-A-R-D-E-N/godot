@@ -137,7 +137,7 @@ class WorldspaceTscnBuilder {
 	std::vector<std::string> ext_lines;
 	int next_ext_id = 1;
 
-	std::unordered_set<std::string> used_names;
+	std::unordered_map<std::string, std::unordered_set<std::string>> used_names_by_parent;
 	std::unordered_map<std::string, std::string> layer_paths;
 	std::string layer_lines;
 
@@ -166,7 +166,7 @@ class WorldspaceTscnBuilder {
 			}
 		}
 		const std::string base = info.editor_id.empty() ? info.key : info.editor_id;
-		const std::string node_name = unique_name("Layer_" + base);
+		const std::string node_name = unique_name(parent_path, "Layer_" + base);
 		layer_paths[p_key_lower] = (parent_path == ".") ? node_name : (parent_path + "/" + node_name);
 		layer_lines.append("[node name=\"");
 		layer_lines.append(escape_tscn_str(node_name));
@@ -277,16 +277,17 @@ public:
 		return id;
 	}
 
-	std::string unique_name(const std::string &p_wanted) {
+	std::string unique_name(const std::string &p_parent_path, const std::string &p_wanted) {
 		const std::string base = sanitize_worldspace_node_name(p_wanted, "Node");
+		std::unordered_set<std::string> &siblings = used_names_by_parent[to_lower_ascii(p_parent_path)];
 		const std::string base_lower = to_lower_ascii(base);
-		if (used_names.insert(base_lower).second) {
+		if (siblings.insert(base_lower).second) {
 			return base;
 		}
 		int suffix = 2;
 		while (true) {
 			const std::string cand = base + "_" + std::to_string(suffix);
-			if (used_names.insert(to_lower_ascii(cand)).second) {
+			if (siblings.insert(to_lower_ascii(cand)).second) {
 				return cand;
 			}
 			suffix++;
@@ -356,7 +357,7 @@ public:
 		}
 
 		const std::string name = p_node.unique_name
-				? unique_name(p_node.name.empty() ? "Ref" : p_node.name)
+				? unique_name(parent_path, p_node.name.empty() ? "Ref" : p_node.name)
 				: sanitize_worldspace_node_name(p_node.name, "Ref");
 
 		std::string inst_id = p_node.instance_ext_id;

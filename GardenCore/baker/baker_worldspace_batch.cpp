@@ -40,6 +40,9 @@
 
 #include <algorithm>
 #include <atomic>
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+#include <exception>
+#endif
 #include <mutex>
 #include <string>
 #include <thread>
@@ -674,7 +677,7 @@ Dictionary make_batch_error_result(int p_failed_count, const std::string &p_erro
 	return build_batch_result(counters, 0, static_cast<int64_t>(now_ticks_msec() - p_start_ms));
 }
 
-void run_worldspace_cell_jobs(
+size_t run_worldspace_cell_jobs(
 		const std::vector<WorldspaceCellSpec> &p_jobs,
 		const std::string &p_out_dir,
 		bool p_overwrite,
@@ -685,27 +688,39 @@ void run_worldspace_cell_jobs(
 		for (const WorldspaceCellSpec &job : p_jobs) {
 			process_single_cell_job(job, p_out_dir, p_overwrite, p_pid, r_counters);
 		}
-		return;
+		return 1u;
 	}
 	std::atomic<size_t> next_index{ 0 };
-	std::vector<std::thread> workers;
-	workers.reserve(p_worker_count);
-	for (size_t t = 0; t < p_worker_count; t++) {
-		workers.emplace_back([&]() {
-			while (true) {
-				const size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
-				if (idx >= p_jobs.size()) {
-					break;
-				}
-				process_single_cell_job(p_jobs[idx], p_out_dir, p_overwrite, p_pid, r_counters);
+	auto drain_jobs = [&]() {
+		while (true) {
+			const size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
+			if (idx >= p_jobs.size()) {
+				break;
 			}
-		});
+			process_single_cell_job(p_jobs[idx], p_out_dir, p_overwrite, p_pid, r_counters);
+		}
+	};
+	std::vector<std::thread> workers;
+	workers.reserve(p_worker_count - 1u);
+	for (size_t t = 1u; t < p_worker_count; t++) {
+#if defined(__cpp_exceptions) || defined(_CPPUNWIND)
+		try {
+			workers.emplace_back(drain_jobs);
+		} catch (const std::exception &) {
+			break;
+		}
+#else
+		workers.emplace_back(drain_jobs);
+#endif
 	}
+	// Calling thread participates as a worker so all jobs still complete if spawning extra threads fails.
+	drain_jobs();
 	for (std::thread &w : workers) {
 		if (w.joinable()) {
 			w.join();
 		}
 	}
+	return workers.size() + 1u;
 }
 
 } // namespace
@@ -752,9 +767,9 @@ Dictionary execute_worldspace_cells_batch(const Dictionary &p_spec) {
 	const size_t worker_count = std::max<size_t>(1u, std::min<size_t>(static_cast<size_t>(clamped), jobs.size()));
 
 	WorldspaceBatchCounters counters;
-	run_worldspace_cell_jobs(jobs, out_dir_utf8, overwrite, pid, worker_count, counters);
+	const size_t threads_used = run_worldspace_cell_jobs(jobs, out_dir_utf8, overwrite, pid, worker_count, counters);
 
-	return build_batch_result(counters, static_cast<int>(worker_count), static_cast<int64_t>(now_ticks_msec() - start_ms));
+	return build_batch_result(counters, static_cast<int>(threads_used), static_cast<int64_t>(now_ticks_msec() - start_ms));
 }
 
 } // namespace GardenBaker

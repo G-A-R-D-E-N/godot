@@ -78,9 +78,15 @@ static Dictionary make_cell_spec(const String &p_stem, int p_idx) {
 	ref2["disabled"] = true;
 	ref2["scale"] = Vector3(2.0f, 2.0f, 2.0f);
 
+	Dictionary ref3;
+	ref3["name"] = vformat("House_%d", p_idx);
+	ref3["layer"] = "000100:Fallout4.esm";
+	ref3["instance_path"] = "res://baked/meshes/house.scn";
+
 	Array refs;
 	refs.push_back(ref1);
 	refs.push_back(ref2);
+	refs.push_back(ref3);
 
 	Dictionary terrain;
 	terrain["name"] = "Terrain";
@@ -166,6 +172,7 @@ TEST_CASE("[GardenTextureBaker] bake_worldspace_cells_batch deterministic tscn f
 	CHECK(text_a.contains("[node name=\"Layer_Props\" type=\"Node3D\" parent=\"Layer_Sanctuary\"]"));
 	CHECK(text_a.contains("[node name=\"House_1\" parent=\"Layer_Sanctuary/Layer_Props\" instance=ExtResource(\"1\") groups=[\"placed_statics\"]]"));
 	CHECK(text_a.contains("[node name=\"House_1_2\" parent=\"Layer_Sanctuary/Layer_Props\" instance=ExtResource(\"1\")]"));
+	CHECK(text_a.contains("[node name=\"House_1\" parent=\"Layer_Sanctuary\" instance=ExtResource(\"1\")]"));
 	CHECK(text_a.contains("metadata/fo4_form_key = \"000001:Fallout4.esm\""));
 	CHECK(text_a.contains("visible = false\nprocess_mode = 4\n"));
 	CHECK(text_a.contains("visibility_range_end = 120"));
