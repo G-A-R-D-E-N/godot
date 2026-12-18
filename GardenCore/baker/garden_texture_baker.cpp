@@ -624,6 +624,9 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("far_shadow_raster_region", "spec"),
 			&GardenTextureBaker::far_shadow_raster_region);
+	ClassDB::bind_method(
+			D_METHOD("bake_sun_cookie", "spec"),
+			&GardenTextureBaker::bake_sun_cookie);
 
 	BIND_ENUM_CONSTANT(BACKEND_VULKAN_COMPUTE);
 	BIND_ENUM_CONSTANT(BACKEND_CPU_FALLBACK);

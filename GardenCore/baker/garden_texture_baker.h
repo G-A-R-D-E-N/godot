@@ -178,6 +178,7 @@ public:
 			const PackedFloat64Array &p_layer,
 			const Dictionary &p_spec);
 	Dictionary far_shadow_raster_region(const Dictionary &p_spec);
+	Dictionary bake_sun_cookie(const Dictionary &p_spec);
 	Dictionary pack_ba2_audio_batch_to_gpak(
 			const PackedStringArray &p_ba2_paths,
 			const Dictionary &p_options,
