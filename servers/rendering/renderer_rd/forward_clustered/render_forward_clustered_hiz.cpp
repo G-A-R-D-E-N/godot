@@ -74,7 +74,7 @@ bool RenderForwardClustered::_has_indirect_opaque_surfaces(PassMode p_depth_pass
 	return false;
 }
 
-bool RenderForwardClustered::_should_build_unified_hiz(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssil, PassMode p_depth_pass_mode) const {
+bool RenderForwardClustered::_should_build_unified_hiz(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssil, PassMode p_depth_pass_mode) {
 	if (!ss_effects || !RendererRD::SSEffects::is_unified_hiz_enabled()) {
 		return false;
 	}
