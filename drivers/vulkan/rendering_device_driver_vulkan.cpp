@@ -582,8 +582,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_VULKAN_MEMORY_MODEL_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME, false);
-	_register_requested_device_extension(VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME, false);
+	VulkanAtomic64Ext::register_extensions(requested_device_extensions);
 	_register_requested_device_extension(VK_EXT_TEXTURE_COMPRESSION_ASTC_HDR_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_DEPTH_STENCIL_RESOLVE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, false);
@@ -930,8 +929,7 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		VkPhysicalDeviceShaderFloat16Int8FeaturesKHR shader_features = {};
 		VkPhysicalDeviceBufferDeviceAddressFeaturesKHR buffer_device_address_features = {};
 		VkPhysicalDeviceVulkanMemoryModelFeaturesKHR vulkan_memory_model_features = {};
-		VkPhysicalDeviceShaderAtomicInt64FeaturesKHR shader_atomic_int64_features = {};
-		VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT shader_image_atomic_int64_features = {};
+		VulkanAtomic64Ext::QueryState atomic64_query;
 		VkPhysicalDeviceFragmentShadingRateFeaturesKHR fsr_features = {};
 		VkPhysicalDeviceFragmentDensityMapFeaturesEXT fdm_features = {};
 		VkPhysicalDeviceFragmentDensityMapOffsetFeaturesQCOM fdmo_features_qcom = {};
@@ -968,18 +966,8 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 				vulkan_memory_model_features.pNext = next_features;
 				next_features = &vulkan_memory_model_features;
 			}
-			if (enabled_device_extension_names.has(VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME)) {
-				shader_atomic_int64_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES_KHR;
-				shader_atomic_int64_features.pNext = next_features;
-				next_features = &shader_atomic_int64_features;
-			}
 		}
-
-		if (enabled_device_extension_names.has(VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME)) {
-			shader_image_atomic_int64_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT;
-			shader_image_atomic_int64_features.pNext = next_features;
-			next_features = &shader_image_atomic_int64_features;
-		}
+		atomic64_query.chain(enabled_device_extension_names, use_1_2_features, next_features);
 
 		if (enabled_device_extension_names.has(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) {
 			fsr_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR;
@@ -1086,10 +1074,6 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 				vulkan_memory_model_support = device_features_vk_1_2.vulkanMemoryModel;
 				vulkan_memory_model_device_scope_support = device_features_vk_1_2.vulkanMemoryModelDeviceScope;
 			}
-			if (enabled_device_extension_names.has(VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME)) {
-				shader_buffer_int64_atomics_support = device_features_vk_1_2.shaderBufferInt64Atomics;
-				shader_shared_int64_atomics_support = device_features_vk_1_2.shaderSharedInt64Atomics;
-			}
 		} else {
 			if (enabled_device_extension_names.has(VK_KHR_SHADER_FLOAT16_INT8_EXTENSION_NAME)) {
 				shader_capabilities.shader_float16_is_supported = shader_features.shaderFloat16;
@@ -1102,15 +1086,8 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 				vulkan_memory_model_support = vulkan_memory_model_features.vulkanMemoryModel;
 				vulkan_memory_model_device_scope_support = vulkan_memory_model_features.vulkanMemoryModelDeviceScope;
 			}
-			if (enabled_device_extension_names.has(VK_KHR_SHADER_ATOMIC_INT64_EXTENSION_NAME)) {
-				shader_buffer_int64_atomics_support = shader_atomic_int64_features.shaderBufferInt64Atomics;
-				shader_shared_int64_atomics_support = shader_atomic_int64_features.shaderSharedInt64Atomics;
-			}
 		}
-
-		if (enabled_device_extension_names.has(VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME)) {
-			shader_image_atomic_int64_support = shader_image_atomic_int64_features.shaderImageInt64Atomics;
-		}
+		atomic64_query.read_into(enabled_device_extension_names, use_1_2_features, device_features_vk_1_2, atomic64_caps);
 
 		if (enabled_device_extension_names.has(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) {
 			fsr_capabilities.pipeline_supported = fsr_features.pipelineFragmentShadingRate;
@@ -1428,8 +1405,6 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	VkPhysicalDeviceShaderFloat16Int8FeaturesKHR shader_features = {};
 	VkPhysicalDeviceBufferDeviceAddressFeaturesKHR buffer_device_address_features = {};
 	VkPhysicalDeviceVulkanMemoryModelFeaturesKHR vulkan_memory_model_features = {};
-	VkPhysicalDeviceShaderAtomicInt64FeaturesKHR shader_atomic_int64_features = {};
-	VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT shader_image_atomic_int64_features = {};
 	VkPhysicalDeviceVulkan12Features vulkan_1_2_features = {};
 	if (enable_1_2_features) {
 		vulkan_1_2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
@@ -1439,8 +1414,6 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		vulkan_1_2_features.bufferDeviceAddress = buffer_device_address_support;
 		vulkan_1_2_features.vulkanMemoryModel = vulkan_memory_model_support && vulkan_memory_model_device_scope_support;
 		vulkan_1_2_features.vulkanMemoryModelDeviceScope = vulkan_memory_model_support && vulkan_memory_model_device_scope_support;
-		vulkan_1_2_features.shaderBufferInt64Atomics = shader_buffer_int64_atomics_support;
-		vulkan_1_2_features.shaderSharedInt64Atomics = shader_shared_int64_atomics_support;
 		vulkan_1_2_features.drawIndirectCount = draw_indirect_count_support;
 		create_info_next = &vulkan_1_2_features;
 	} else {
@@ -1464,22 +1437,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 			vulkan_memory_model_features.vulkanMemoryModelDeviceScope = vulkan_memory_model_device_scope_support;
 			create_info_next = &vulkan_memory_model_features;
 		}
-
-		if (shader_buffer_int64_atomics_support || shader_shared_int64_atomics_support) {
-			shader_atomic_int64_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_ATOMIC_INT64_FEATURES_KHR;
-			shader_atomic_int64_features.pNext = create_info_next;
-			shader_atomic_int64_features.shaderBufferInt64Atomics = shader_buffer_int64_atomics_support;
-			shader_atomic_int64_features.shaderSharedInt64Atomics = shader_shared_int64_atomics_support;
-			create_info_next = &shader_atomic_int64_features;
-		}
 	}
-
-	if (shader_image_atomic_int64_support) {
-		shader_image_atomic_int64_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT;
-		shader_image_atomic_int64_features.pNext = create_info_next;
-		shader_image_atomic_int64_features.shaderImageInt64Atomics = VK_TRUE;
-		create_info_next = &shader_image_atomic_int64_features;
-	}
+	VulkanAtomic64Ext::EnableState atomic64_enable;
+	atomic64_enable.apply(atomic64_caps, enable_1_2_features, vulkan_1_2_features, create_info_next);
 
 	VkPhysicalDeviceFragmentShadingRateFeaturesKHR fsr_features = {};
 	if (fsr_capabilities.pipeline_supported || fsr_capabilities.primitive_supported || fsr_capabilities.attachment_supported) {
@@ -7713,7 +7673,7 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 			return true;
 #endif
 		case SUPPORTS_IMAGE_ATOMIC_64_BIT:
-			return physical_device_features.shaderInt64 && shader_image_atomic_int64_support;
+			return atomic64_caps.supports_image_atomic_64(physical_device_features);
 		case SUPPORTS_VULKAN_MEMORY_MODEL:
 			return vulkan_memory_model_support && vulkan_memory_model_device_scope_support;
 		case SUPPORTS_FRAMEBUFFER_DEPTH_RESOLVE:

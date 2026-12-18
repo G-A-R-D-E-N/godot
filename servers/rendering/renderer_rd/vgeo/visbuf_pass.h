@@ -40,6 +40,7 @@
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_material_resolve.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_sw_raster.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_tile_classify.glsl.gen.h"
+#include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
 #define RB_SCOPE_VISBUF SNAME("rb_visbuf")
@@ -190,16 +191,26 @@ private:
 	RID material_dispatch_indirect_buffer;
 	RID resolve_frame_ubo;
 
+	static VisbufPass *singleton;
+
 	RID empty_hw_framebuffer;
 	Size2i empty_hw_fb_size;
+	RID depth_export_framebuffer;
+	RID depth_export_texture;
 	SceneInputs pending_scene_inputs;
 	bool has_pending_inputs = false;
+	uint64_t telemetry_frames = 0;
+	uint64_t telemetry_hw_clusters = 0;
+	uint64_t telemetry_sw_clusters = 0;
+	uint64_t telemetry_depth_exports = 0;
 
 	static void _store_projection(const Projection &p_proj, float r_out[16]);
 	bool _probe_int64_image_atomics() const;
 	void _ensure_cluster_buffers(uint32_t p_cluster_capacity);
 	void _ensure_tile_buffers(const Size2i &p_viewport_size);
 	void _ensure_empty_hw_framebuffer(const Size2i &p_viewport_size);
+	RID _ensure_depth_export_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
+	void _log_telemetry(const Size2i &p_viewport_size);
 	void _reset_indirect_counters();
 	void _free_work_buffers();
 	void _init_compute_shaders();
@@ -241,7 +252,12 @@ public:
 	void classify_tiles(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame);
 	void resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets);
 
+	static VisbufPass *get_singleton() { return singleton; }
+	static void render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers);
+	static void shutdown_singleton();
+
 	void execute_frame(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets);
+	void execute_from_render_data(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers);
 };
 
 }
