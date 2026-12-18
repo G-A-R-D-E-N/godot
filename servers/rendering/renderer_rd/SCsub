@@ -4,6 +4,18 @@ from misc.utility.scons_hints import *
 Import("env")
 
 env.add_source_files(env.servers_sources, "*.cpp")
+env.add_source_files(env.servers_sources, "#GardenCore/rendering/gi_stack/gi_epochs.cpp")
+
+if "RD_GLSL" in env["BUILDERS"]:
+    sky_sh_glsl = "#GardenCore/rendering/gi_stack/shaders/sky_sh.glsl"
+    env.Depends(
+        sky_sh_glsl + ".gen.h",
+        [
+            "#servers/rendering/renderer_rd/shaders/oct_inc.glsl",
+            "#glsl_builders.py",
+        ],
+    )
+    env.RD_GLSL(sky_sh_glsl)
 
 SConscript("effects/SCsub")
 SConscript("environment/SCsub")

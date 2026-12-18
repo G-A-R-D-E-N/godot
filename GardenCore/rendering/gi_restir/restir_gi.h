@@ -31,6 +31,7 @@
 #pragma once
 
 #include "GardenCore/rendering/garden_render_hooks.h"
+#include "GardenCore/rendering/gi_stack/gi_epochs.h"
 #include "restir_epochs.h"
 #include "restir_fold.h"
 #include "restir_gi_core.h"
@@ -38,7 +39,6 @@
 #include "restir_test.h"
 
 #include "core/templates/hash_map.h"
-#include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 
 struct RestirGiState {
 	RestirGiResources resources;

@@ -34,9 +34,8 @@
 
 #ifdef RD_ENABLED
 
+#include "GardenCore/rendering/gi_stack/gi_epochs.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
-
-#include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 
 namespace TestGIEpochs {
 

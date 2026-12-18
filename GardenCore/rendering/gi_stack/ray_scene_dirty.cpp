@@ -28,12 +28,12 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "GardenCore/rendering/gi_stack/gi_epochs.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/json.h"
 #include "core/os/os.h"
-#include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 
 #include <string.h>
 

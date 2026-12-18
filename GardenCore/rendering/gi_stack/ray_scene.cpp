@@ -31,6 +31,7 @@
 #include "ray_scene.h"
 
 #include "GardenCore/rendering/garden_render_hooks.h"
+#include "GardenCore/rendering/gi_stack/gi_epochs.h"
 
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
@@ -38,7 +39,6 @@
 #include "core/templates/sort_array.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_geometry_instance.h"
-#include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"

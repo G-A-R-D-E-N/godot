@@ -30,11 +30,12 @@
 
 #include "sky.h"
 
+#include "GardenCore/rendering/gi_stack/gi_epochs.h"
+
 #include "core/config/project_settings.h"
 #include "core/math/math_defs.h"
 #include "core/object/callable_mp.h"
 #include "servers/rendering/renderer_rd/effects/copy_effects.h"
-#include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"

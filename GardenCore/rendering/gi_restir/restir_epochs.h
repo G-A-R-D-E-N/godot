@@ -30,9 +30,10 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/gi_epochs.h"
+
 #include "core/math/aabb.h"
 #include "core/math/vector3.h"
-#include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 
 static constexpr uint32_t RESTIR_DIRTY_MAX = 64;
 

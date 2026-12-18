@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_directional_shadow_static_cache.cpp                              */
+/*  test_directional_shadow_static_cache.h                                */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,11 +28,11 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#pragma once
+
+#include "GardenCore/rendering/gi_stack/directional_shadow_static_cache.h"
+
 #include "tests/test_macros.h"
-
-TEST_FORCE_LINK(test_directional_shadow_static_cache)
-
-#include "servers/rendering/directional_shadow_static_cache.h"
 
 namespace TestDirectionalShadowStaticCache {
 

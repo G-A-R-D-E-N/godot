@@ -34,7 +34,7 @@ TEST_FORCE_LINK(test_fog_precision)
 
 #ifdef RD_ENABLED
 
-#include "servers/rendering/renderer_rd/environment/fog_precision.h"
+#include "GardenCore/rendering/gi_stack/fog_precision.h"
 
 #include <cmath>
 

@@ -30,12 +30,13 @@
 
 #include "renderer_scene_render_rd.h"
 
+#include "GardenCore/rendering/gi_stack/gi_epochs.h"
+
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/io/image.h"
 #include "core/object/callable_mp.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
-#include "servers/rendering/renderer_rd/environment/gi_epochs.h"
 #ifdef MODULE_GARDENCORE_ENABLED
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 #endif

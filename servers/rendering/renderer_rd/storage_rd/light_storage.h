@@ -30,9 +30,10 @@
 
 #pragma once
 
+#include "GardenCore/rendering/gi_stack/directional_shadow_static_cache.h"
+
 #include "core/templates/paged_array.h"
 #include "core/templates/rid_owner.h"
-#include "servers/rendering/directional_shadow_static_cache.h"
 #include "servers/rendering/renderer_rd/cluster_builder_rd.h"
 #include "servers/rendering/renderer_rd/environment/sky.h"
 #include "servers/rendering/renderer_rd/storage_rd/forward_id_storage.h"
