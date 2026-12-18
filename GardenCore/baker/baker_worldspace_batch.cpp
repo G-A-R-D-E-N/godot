@@ -663,10 +663,55 @@ Dictionary build_batch_result(const WorldspaceBatchCounters &p_counters, int p_t
 	return out;
 }
 
+uint64_t now_ticks_msec() {
+	return Time::get_singleton() ? Time::get_singleton()->get_ticks_msec() : 0;
+}
+
+Dictionary make_batch_error_result(int p_failed_count, const std::string &p_error, uint64_t p_start_ms) {
+	WorldspaceBatchCounters counters;
+	counters.failed.store(p_failed_count, std::memory_order_relaxed);
+	counters.add_error("", p_error);
+	return build_batch_result(counters, 0, static_cast<int64_t>(now_ticks_msec() - p_start_ms));
+}
+
+void run_worldspace_cell_jobs(
+		const std::vector<WorldspaceCellSpec> &p_jobs,
+		const std::string &p_out_dir,
+		bool p_overwrite,
+		int64_t p_pid,
+		size_t p_worker_count,
+		WorldspaceBatchCounters &r_counters) {
+	if (p_worker_count <= 1u) {
+		for (const WorldspaceCellSpec &job : p_jobs) {
+			process_single_cell_job(job, p_out_dir, p_overwrite, p_pid, r_counters);
+		}
+		return;
+	}
+	std::atomic<size_t> next_index{ 0 };
+	std::vector<std::thread> workers;
+	workers.reserve(p_worker_count);
+	for (size_t t = 0; t < p_worker_count; t++) {
+		workers.emplace_back([&]() {
+			while (true) {
+				const size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
+				if (idx >= p_jobs.size()) {
+					break;
+				}
+				process_single_cell_job(p_jobs[idx], p_out_dir, p_overwrite, p_pid, r_counters);
+			}
+		});
+	}
+	for (std::thread &w : workers) {
+		if (w.joinable()) {
+			w.join();
+		}
+	}
+}
+
 } // namespace
 
 Dictionary execute_worldspace_cells_batch(const Dictionary &p_spec) {
-	const uint64_t start_ms = Time::get_singleton() ? Time::get_singleton()->get_ticks_msec() : 0;
+	const uint64_t start_ms = now_ticks_msec();
 
 	const Array cells_arr = (p_spec.has("cells") && p_spec["cells"].get_type() == Variant::ARRAY)
 			? Array(p_spec["cells"])
@@ -679,22 +724,15 @@ Dictionary execute_worldspace_cells_batch(const Dictionary &p_spec) {
 	const String resolved_out_dir = ProjectSettings::get_singleton()
 			? ProjectSettings::get_singleton()->globalize_path(raw_out_dir)
 			: raw_out_dir;
-
 	if (resolved_out_dir.is_empty()) {
-		WorldspaceBatchCounters counters;
-		counters.failed.store(cells_arr.size(), std::memory_order_relaxed);
-		counters.add_error("", "out_dir is empty");
-		const uint64_t end_ms = Time::get_singleton() ? Time::get_singleton()->get_ticks_msec() : start_ms;
-		return build_batch_result(counters, 0, static_cast<int64_t>(end_ms - start_ms));
+		return make_batch_error_result(cells_arr.size(), "out_dir is empty", start_ms);
 	}
 
 	const Error mk_err = DirAccess::make_dir_recursive_absolute(resolved_out_dir);
 	if (mk_err != OK && mk_err != ERR_ALREADY_EXISTS) {
-		WorldspaceBatchCounters counters;
-		counters.failed.store(cells_arr.size(), std::memory_order_relaxed);
-		counters.add_error("", "failed to create out_dir '" + to_std_utf8(resolved_out_dir) + "' (err=" + std::to_string(static_cast<int>(mk_err)) + ")");
-		const uint64_t end_ms = Time::get_singleton() ? Time::get_singleton()->get_ticks_msec() : start_ms;
-		return build_batch_result(counters, 0, static_cast<int64_t>(end_ms - start_ms));
+		const std::string err_msg = "failed to create out_dir '" + to_std_utf8(resolved_out_dir) +
+				"' (err=" + std::to_string(static_cast<int>(mk_err)) + ")";
+		return make_batch_error_result(cells_arr.size(), err_msg, start_ms);
 	}
 
 	const std::string out_dir_utf8 = to_std_utf8(resolved_out_dir);
@@ -714,34 +752,9 @@ Dictionary execute_worldspace_cells_batch(const Dictionary &p_spec) {
 	const size_t worker_count = std::max<size_t>(1u, std::min<size_t>(static_cast<size_t>(clamped), jobs.size()));
 
 	WorldspaceBatchCounters counters;
-	if (worker_count <= 1u) {
-		for (const WorldspaceCellSpec &job : jobs) {
-			process_single_cell_job(job, out_dir_utf8, overwrite, pid, counters);
-		}
-	} else {
-		std::atomic<size_t> next_index{ 0 };
-		std::vector<std::thread> workers;
-		workers.reserve(worker_count);
-		for (size_t t = 0; t < worker_count; t++) {
-			workers.emplace_back([&]() {
-				while (true) {
-					const size_t idx = next_index.fetch_add(1, std::memory_order_relaxed);
-					if (idx >= jobs.size()) {
-						break;
-					}
-					process_single_cell_job(jobs[idx], out_dir_utf8, overwrite, pid, counters);
-				}
-			});
-		}
-		for (std::thread &w : workers) {
-			if (w.joinable()) {
-				w.join();
-			}
-		}
-	}
+	run_worldspace_cell_jobs(jobs, out_dir_utf8, overwrite, pid, worker_count, counters);
 
-	const uint64_t end_ms = Time::get_singleton() ? Time::get_singleton()->get_ticks_msec() : start_ms;
-	return build_batch_result(counters, static_cast<int>(worker_count), static_cast<int64_t>(end_ms - start_ms));
+	return build_batch_result(counters, static_cast<int>(worker_count), static_cast<int64_t>(now_ticks_msec() - start_ms));
 }
 
 } // namespace GardenBaker
