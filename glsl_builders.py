@@ -57,6 +57,24 @@ RD_STAGE_NAMES = (
 )
 
 
+def _process_rd_include(filename: str, line: str, header_data: RDHeaderStruct, depth: int) -> None:
+    includeline = line.replace("#include ", "").strip()[1:-1]
+    if includeline.startswith("thirdparty/"):
+        included_file = os.path.relpath(includeline)
+    else:
+        included_file = os.path.relpath(os.path.dirname(filename) + "/" + includeline)
+
+    stage = header_data.reading
+    if stage not in RD_STAGE_NAMES:
+        return
+    inc_list = getattr(header_data, f"{stage}_included_files")
+    if included_file in inc_list:
+        return
+    inc_list += [included_file]
+    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
+        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
+
+
 def include_file_in_rd_header(filename: str, header_data: RDHeaderStruct, depth: int) -> RDHeaderStruct:
     with open(filename, "r", encoding="utf-8") as fs:
         line = fs.readline()
@@ -66,11 +84,7 @@ def include_file_in_rd_header(filename: str, header_data: RDHeaderStruct, depth:
             if index != -1:
                 line = line[:index]
 
-            matched_stage = None
-            for stage in RD_STAGE_NAMES:
-                if f"#[{stage}]" in line:
-                    matched_stage = stage
-                    break
+            matched_stage = next((s for s in RD_STAGE_NAMES if f"#[{s}]" in line), None)
             if matched_stage is not None:
                 header_data.reading = matched_stage
                 line = fs.readline()
@@ -79,20 +93,7 @@ def include_file_in_rd_header(filename: str, header_data: RDHeaderStruct, depth:
                 continue
 
             while "#include " in line:
-                includeline = line.replace("#include ", "").strip()[1:-1]
-                if includeline.startswith("thirdparty/"):
-                    included_file = os.path.relpath(includeline)
-                else:
-                    included_file = os.path.relpath(os.path.dirname(filename) + "/" + includeline)
-
-                stage = header_data.reading
-                if stage in RD_STAGE_NAMES:
-                    inc_list = getattr(header_data, f"{stage}_included_files")
-                    if included_file not in inc_list:
-                        inc_list += [included_file]
-                        if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
-                            print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
-
+                _process_rd_include(filename, line, header_data, depth)
                 line = fs.readline()
 
             line = line.replace("\r", "").replace("\n", "")
