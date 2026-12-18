@@ -373,35 +373,22 @@ void VisbufPass::execute_from_render_data(RenderDataRD *p_render_data, Ref<Rende
 	frame.viewport_size = internal_size;
 	frame.clear_background_depth = false;
 
-	if (has_pending_scene_inputs()) {
+	SceneInputs live_inputs;
+	uint32_t live_hw = 0;
+	uint32_t live_sw = 0;
+	if (_populate_live_scene_batch(p_render_data, frame, live_inputs, live_hw, live_sw)) {
+		telemetry_hw_clusters += live_hw;
+		telemetry_sw_clusters += live_sw;
 		ResolveTargets targets;
 		targets.depth_framebuffer = _ensure_depth_export_framebuffer(p_render_buffers);
-		targets.color_texture = p_render_buffers->get_internal_texture();
 		if (p_render_buffers->has_velocity_buffer(false)) {
 			targets.velocity_texture = p_render_buffers->get_velocity_buffer(false);
 		}
 		if (p_render_buffers->has_texture(RB_SCOPE_VISBUF, RB_VISBUF_ALBEDO)) {
 			targets.albedo_texture = p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_ALBEDO);
 		}
-		execute_frame(p_render_buffers, pending_scene_inputs, frame, targets);
-		clear_scene_inputs();
-		return;
+		execute_frame(p_render_buffers, live_inputs, frame, targets);
 	}
-
-	SceneInputs live_inputs;
-	uint32_t live_hw = 0;
-	uint32_t live_sw = 0;
-	clear_visbuf(p_render_buffers);
-	if (_populate_live_scene_batch(p_render_data, frame, live_inputs, live_hw, live_sw)) {
-		classify_clusters(live_inputs, frame);
-		rasterize_sw(p_render_buffers, live_inputs, frame);
-		rasterize_hw(p_render_buffers, live_inputs, frame);
-		telemetry_hw_clusters += live_hw;
-		telemetry_sw_clusters += live_sw;
-		clear_visbuf(p_render_buffers);
-	}
-	export_depth(p_render_buffers, RID(), frame);
-	_log_telemetry(internal_size);
 }
 
 void VisbufPass::render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers) {

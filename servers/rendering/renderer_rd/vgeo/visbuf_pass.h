@@ -203,8 +203,6 @@ private:
 	Size2i empty_hw_fb_size;
 	RID depth_export_framebuffer;
 	RID depth_export_texture;
-	SceneInputs pending_scene_inputs;
-	bool has_pending_inputs = false;
 	uint64_t telemetry_frames = 0;
 	uint64_t telemetry_hw_clusters = 0;
 	uint64_t telemetry_sw_clusters = 0;
@@ -232,17 +230,6 @@ public:
 	static bool is_hybrid_enabled() { return is_visbuf_hybrid_enabled(); }
 	static bool is_visbuf_sw_raster_enabled();
 	static float get_sw_threshold_px();
-
-	void set_scene_inputs(const SceneInputs &p_inputs) {
-		pending_scene_inputs = p_inputs;
-		has_pending_inputs = p_inputs.visible_cluster_count > 0;
-	}
-	void clear_scene_inputs() {
-		pending_scene_inputs = SceneInputs();
-		has_pending_inputs = false;
-	}
-	bool has_pending_scene_inputs() const { return has_pending_inputs && pending_scene_inputs.visible_cluster_count > 0; }
-	const SceneInputs &get_pending_scene_inputs() const { return pending_scene_inputs; }
 
 	void initialize();
 	void cleanup();
