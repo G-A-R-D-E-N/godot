@@ -624,6 +624,16 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("far_shadow_raster_region", "spec"),
 			&GardenTextureBaker::far_shadow_raster_region);
+	ClassDB::bind_method(
+			D_METHOD("step_cloth_chains_batch", "chains", "max_threads"),
+			&GardenTextureBaker::step_cloth_chains_batch,
+			DEFVAL(0));
+	ClassDB::bind_method(
+			D_METHOD("select_quadtree_lod_batch", "spec"),
+			&GardenTextureBaker::select_quadtree_lod_batch);
+	ClassDB::bind_method(
+			D_METHOD("select_hlod_nodes_batch", "spec"),
+			&GardenTextureBaker::select_hlod_nodes_batch);
 
 	BIND_ENUM_CONSTANT(BACKEND_VULKAN_COMPUTE);
 	BIND_ENUM_CONSTANT(BACKEND_CPU_FALLBACK);
