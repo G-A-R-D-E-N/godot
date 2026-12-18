@@ -47,7 +47,8 @@ namespace Godot.NativeInterop
         {
             if (_reference == IntPtr.Zero)
                 return;
-            NativeFuncs.godotsharp_ref_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_ref_destroy(ref native);
             _reference = IntPtr.Zero;
         }
 
@@ -494,7 +495,9 @@ namespace Godot.NativeInterop
                     return;
             }
 
-            NativeFuncs.godotsharp_variant_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+
+            NativeFuncs.godotsharp_variant_destroy(ref native);
             Type = Variant.Type.Nil;
         }
 
@@ -534,7 +537,8 @@ namespace Godot.NativeInterop
         {
             if (_ptr == IntPtr.Zero)
                 return;
-            NativeFuncs.godotsharp_string_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_string_destroy(ref native);
             _ptr = IntPtr.Zero;
         }
 
@@ -565,7 +569,8 @@ namespace Godot.NativeInterop
         {
             if (_data == IntPtr.Zero)
                 return;
-            NativeFuncs.godotsharp_string_name_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_string_name_destroy(ref native);
             _data = IntPtr.Zero;
         }
 
@@ -638,7 +643,8 @@ namespace Godot.NativeInterop
         {
             if (_data == IntPtr.Zero)
                 return;
-            NativeFuncs.godotsharp_node_path_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_node_path_destroy(ref native);
             _data = IntPtr.Zero;
         }
 
@@ -710,7 +716,8 @@ namespace Godot.NativeInterop
         {
             if (!_name.IsAllocated)
                 return;
-            NativeFuncs.godotsharp_signal_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_signal_destroy(ref native);
             _name = default;
         }
     }
@@ -743,7 +750,8 @@ namespace Godot.NativeInterop
             // _custom needs freeing as well
             if (!_method.IsAllocated && _custom == IntPtr.Zero)
                 return;
-            NativeFuncs.godotsharp_callable_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_callable_destroy(ref native);
             _method = default;
             _custom = IntPtr.Zero;
         }
@@ -826,7 +834,8 @@ namespace Godot.NativeInterop
         {
             if (_p == null)
                 return;
-            NativeFuncs.godotsharp_array_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_array_destroy(ref native);
             _p = null;
         }
 
@@ -895,7 +904,8 @@ namespace Godot.NativeInterop
         {
             if (_p == null)
                 return;
-            NativeFuncs.godotsharp_dictionary_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_dictionary_destroy(ref native);
             _p = null;
         }
 
@@ -931,7 +941,8 @@ namespace Godot.NativeInterop
         {
             if (_ptr == null)
                 return;
-            NativeFuncs.godotsharp_packed_byte_array_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_packed_byte_array_destroy(ref native);
             _ptr = null;
         }
 
@@ -962,7 +973,8 @@ namespace Godot.NativeInterop
         {
             if (_ptr == null)
                 return;
-            NativeFuncs.godotsharp_packed_int32_array_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_packed_int32_array_destroy(ref native);
             _ptr = null;
         }
 
@@ -993,7 +1005,8 @@ namespace Godot.NativeInterop
         {
             if (_ptr == null)
                 return;
-            NativeFuncs.godotsharp_packed_int64_array_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_packed_int64_array_destroy(ref native);
             _ptr = null;
         }
 
@@ -1024,7 +1037,8 @@ namespace Godot.NativeInterop
         {
             if (_ptr == null)
                 return;
-            NativeFuncs.godotsharp_packed_float32_array_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_packed_float32_array_destroy(ref native);
             _ptr = null;
         }
 
@@ -1055,7 +1069,8 @@ namespace Godot.NativeInterop
         {
             if (_ptr == null)
                 return;
-            NativeFuncs.godotsharp_packed_float64_array_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_packed_float64_array_destroy(ref native);
             _ptr = null;
         }
 
@@ -1086,7 +1101,8 @@ namespace Godot.NativeInterop
         {
             if (_ptr == null)
                 return;
-            NativeFuncs.godotsharp_packed_string_array_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_packed_string_array_destroy(ref native);
             _ptr = null;
         }
 
@@ -1117,7 +1133,8 @@ namespace Godot.NativeInterop
         {
             if (_ptr == null)
                 return;
-            NativeFuncs.godotsharp_packed_vector2_array_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_packed_vector2_array_destroy(ref native);
             _ptr = null;
         }
 
@@ -1148,7 +1165,8 @@ namespace Godot.NativeInterop
         {
             if (_ptr == null)
                 return;
-            NativeFuncs.godotsharp_packed_vector3_array_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_packed_vector3_array_destroy(ref native);
             _ptr = null;
         }
 
@@ -1180,7 +1198,8 @@ namespace Godot.NativeInterop
         {
             if (_ptr == null)
                 return;
-            NativeFuncs.godotsharp_packed_vector4_array_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_packed_vector4_array_destroy(ref native);
             _ptr = null;
         }
 
@@ -1212,7 +1231,8 @@ namespace Godot.NativeInterop
         {
             if (_ptr == null)
                 return;
-            NativeFuncs.godotsharp_packed_color_array_destroy(ref this);
+            var native = this; // native destroy must not write through a field of a movable managed object
+            NativeFuncs.godotsharp_packed_color_array_destroy(ref native);
             _ptr = null;
         }
 
