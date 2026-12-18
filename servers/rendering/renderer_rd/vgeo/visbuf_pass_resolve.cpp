@@ -334,6 +334,10 @@ void VisbufPass::execute_frame(Ref<RenderSceneBuffersRD> p_render_buffers, const
 	if (!ensure_buffers(p_render_buffers, p_frame.viewport_size)) {
 		return;
 	}
+	static const bool allow_r32_fallback = OS::get_singleton() && OS::get_singleton()->has_environment("OPENCW_VISBUF_ALLOW_R32_FALLBACK") && OS::get_singleton()->get_environment("OPENCW_VISBUF_ALLOW_R32_FALLBACK") == "1";
+	if (!use_int64_atomics && !allow_r32_fallback) {
+		return;
+	}
 
 	RD *rd = RD::get_singleton();
 	rd->draw_command_begin_label("VGeo Hybrid Visibility Buffer");

@@ -110,8 +110,6 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id) {
 		return;
 	}
 
-	max_px = min(max_px, min_px + ivec2(256));
-
 	float inv_area2 = 1.0 / area2;
 	float z0 = s_screen_pos[p_idx.x].z;
 	float z1 = s_screen_pos[p_idx.y].z;
