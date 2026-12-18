@@ -134,20 +134,24 @@ Array bake_hlod_layers_batch(const Array &p_specs, int p_max_threads) {
 		parse_hlod_job(Dictionary(p_specs[i]), jobs[i]);
 	}
 	std::vector<PackedByteArray> outputs(count);
-	if (count == 1 || p_max_threads == 1 || !WorkerThreadPool::get_singleton()) {
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	const bool nested = pool && pool->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID;
+	if (count == 1 || p_max_threads == 1 || !pool || nested) {
 		for (int i = 0; i < count; i++) {
 			outputs[i] = encode_hlod_job(jobs[i]);
 		}
 	} else {
+		const int cap = std::max(1, std::min(count, pool->get_thread_count()));
+		const int tasks = p_max_threads > 0 ? std::clamp(p_max_threads, 1, cap) : cap;
 		HlodBatchState state{ &jobs, &outputs };
-		const WorkerThreadPool::GroupID gid = WorkerThreadPool::get_singleton()->add_native_group_task(
+		const WorkerThreadPool::GroupID gid = pool->add_native_group_task(
 				&hlod_group_worker,
 				&state,
 				count,
-				p_max_threads > 0 ? p_max_threads : -1,
+				tasks,
 				true,
 				SNAME("GardenBaker::bake_hlod_layers_batch"));
-		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(gid);
+		pool->wait_for_group_task_completion(gid);
 	}
 	out.resize(count);
 	for (int i = 0; i < count; i++) {
