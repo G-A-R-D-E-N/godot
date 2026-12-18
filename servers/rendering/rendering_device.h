@@ -1426,6 +1426,8 @@ public:
 
 private:
 	bool _attach_blas_geometry_omm(const AccelerationStructureGeometry &p_rd_geometry, RDD::AccelerationStructureGeometry &r_rdd_geometry);
+	bool _validate_render_pipeline_pre_raster_stages(const Shader *p_shader, VertexFormatID p_vertex_format) const;
+	bool _draw_list_prepare_mesh_draw();
 
 public:
 	RID blas_create(Span<AccelerationStructureGeometry> p_geometries, BitField<AccelerationStructureFlagBits> p_flags);

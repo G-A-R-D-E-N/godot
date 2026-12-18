@@ -224,6 +224,8 @@ private:
 
 	void _build_variant_code(StringBuilder &p_builder, uint32_t p_variant, const Version *p_version, const StageTemplate &p_template);
 	Vector<String> _build_variant_stage_sources(uint32_t p_variant, CompileData p_data);
+	void _build_mesh_variant_stage_sources(uint32_t p_variant, CompileData p_data, Vector<String> &r_stage_sources);
+	void _append_mesh_native_source_stages(int p_variant, Version *p_version, Vector<RenderingServerTypes::ShaderNativeSourceCode::Version::Stage> &r_stages);
 
 	void _add_stage(const char *p_code, StageType p_stage_type);
 

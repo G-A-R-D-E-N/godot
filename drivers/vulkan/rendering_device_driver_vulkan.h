@@ -219,6 +219,9 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	Error _check_device_features();
 	Error _check_device_capabilities();
 	void _choose_vrs_capabilities();
+	void _probe_mesh_shader_capabilities();
+	bool _validate_mesh_shader_pipeline_stages(const void *p_shader_info, bool &r_has_mesh_stage) const;
+	bool _limit_get_mesh_shader(Limit p_limit, uint64_t &r_value) const;
 	Error _add_queue_create_info(LocalVector<VkDeviceQueueCreateInfo> &r_queue_create_info);
 	Error _initialize_device(const LocalVector<VkDeviceQueueCreateInfo> &p_queue_create_info);
 	Error _initialize_allocator();

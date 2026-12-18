@@ -231,38 +231,6 @@ void ShaderRD::setup_raytracing(const char *p_raygen_code, const char *p_any_hit
 	base_sha256 = tohash.as_string().sha256_text();
 }
 
-void ShaderRD::setup_mesh(const char *p_task_code, const char *p_mesh_code, const char *p_fragment_code, const char *p_name) {
-	name = p_name;
-
-	pipeline_type = RD::PIPELINE_TYPE_RASTERIZATION;
-	is_mesh_pipeline = true;
-	if (p_task_code) {
-		_add_stage(p_task_code, STAGE_TYPE_TASK);
-	}
-	if (p_mesh_code) {
-		_add_stage(p_mesh_code, STAGE_TYPE_MESH);
-	}
-	if (p_fragment_code) {
-		_add_stage(p_fragment_code, STAGE_TYPE_FRAGMENT);
-	}
-
-	StringBuilder tohash;
-	tohash.append("[GodotVersionNumber]");
-	tohash.append(GODOT_VERSION_NUMBER);
-	tohash.append("[GodotVersionHash]");
-	tohash.append(GODOT_VERSION_HASH);
-	tohash.append("[Task]");
-	tohash.append(p_task_code ? p_task_code : "");
-	tohash.append("[Mesh]");
-	tohash.append(p_mesh_code ? p_mesh_code : "");
-	tohash.append("[Fragment]");
-	tohash.append(p_fragment_code ? p_fragment_code : "");
-	tohash.append("[DebugInfo]");
-	tohash.append(Engine::get_singleton()->is_generate_spirv_debug_info_enabled() ? "1" : "0");
-
-	base_sha256 = tohash.as_string().sha256_text();
-}
-
 RID ShaderRD::version_create(bool p_embedded) {
 	//initialize() was never called
 	ERR_FAIL_COND_V(group_to_variant_map.is_empty(), RID());
@@ -436,21 +404,7 @@ Vector<String> ShaderRD::_build_variant_stage_sources(uint32_t p_variant, Compil
 			stage_sources.write[RD::SHADER_STAGE_INTERSECTION] = builder.as_string();
 		}
 	} else if (is_mesh_pipeline) {
-		if (!stage_templates[STAGE_TYPE_TASK].chunks.is_empty()) {
-			StringBuilder builder;
-			_build_variant_code(builder, p_variant, p_data.version, stage_templates[STAGE_TYPE_TASK]);
-			stage_sources.write[RD::SHADER_STAGE_TASK] = builder.as_string();
-		}
-		if (!stage_templates[STAGE_TYPE_MESH].chunks.is_empty()) {
-			StringBuilder builder;
-			_build_variant_code(builder, p_variant, p_data.version, stage_templates[STAGE_TYPE_MESH]);
-			stage_sources.write[RD::SHADER_STAGE_MESH] = builder.as_string();
-		}
-		if (!stage_templates[STAGE_TYPE_FRAGMENT].chunks.is_empty()) {
-			StringBuilder builder;
-			_build_variant_code(builder, p_variant, p_data.version, stage_templates[STAGE_TYPE_FRAGMENT]);
-			stage_sources.write[RD::SHADER_STAGE_FRAGMENT] = builder.as_string();
-		}
+		_build_mesh_variant_stage_sources(p_variant, p_data, stage_sources);
 	} else {
 		{
 			// Vertex stage.
@@ -536,22 +490,7 @@ RenderingServerTypes::ShaderNativeSourceCode ShaderRD::version_get_native_source
 		}
 
 		if (pipeline_type == RD::PIPELINE_TYPE_RASTERIZATION && is_mesh_pipeline) {
-			if (!stage_templates[STAGE_TYPE_TASK].chunks.is_empty()) {
-				StringBuilder builder;
-				_build_variant_code(builder, i, version, stage_templates[STAGE_TYPE_TASK]);
-				RenderingServerTypes::ShaderNativeSourceCode::Version::Stage stage;
-				stage.name = "task";
-				stage.code = builder.as_string();
-				source_code.versions.write[i].stages.push_back(stage);
-			}
-			if (!stage_templates[STAGE_TYPE_MESH].chunks.is_empty()) {
-				StringBuilder builder;
-				_build_variant_code(builder, i, version, stage_templates[STAGE_TYPE_MESH]);
-				RenderingServerTypes::ShaderNativeSourceCode::Version::Stage stage;
-				stage.name = "mesh";
-				stage.code = builder.as_string();
-				source_code.versions.write[i].stages.push_back(stage);
-			}
+			_append_mesh_native_source_stages(i, version, source_code.versions.write[i].stages);
 		}
 
 		if (pipeline_type == RD::PIPELINE_TYPE_RASTERIZATION) {

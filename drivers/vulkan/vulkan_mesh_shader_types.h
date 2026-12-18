@@ -50,6 +50,7 @@ struct VulkanMeshShaderCapabilities {
 	uint32_t max_preferred_task_work_group_invocations = 0;
 	uint32_t max_preferred_mesh_work_group_invocations = 0;
 	uint32_t max_task_payload_size = 0;
+	uint64_t mesh_shader_draws = 0;
 };
 
 struct VulkanMeshShaderFunctions {
