@@ -224,14 +224,24 @@ void VisbufPass::_free_work_buffers() {
 		&live_instances_buffer,
 		&live_vertices_buffer,
 		&live_triangles_buffer,
-		&empty_hw_framebuffer,
-		&depth_export_framebuffer,
 	};
 	for (RID *buf : buffers) {
 		if (buf->is_valid()) {
 			rd->free_rid(*buf);
 			*buf = RID();
 		}
+	}
+	if (empty_hw_framebuffer.is_valid()) {
+		if (rd->framebuffer_is_valid(empty_hw_framebuffer)) {
+			rd->free_rid(empty_hw_framebuffer);
+		}
+		empty_hw_framebuffer = RID();
+	}
+	if (depth_export_framebuffer.is_valid()) {
+		if (rd->framebuffer_is_valid(depth_export_framebuffer)) {
+			rd->free_rid(depth_export_framebuffer);
+		}
+		depth_export_framebuffer = RID();
 	}
 	depth_export_texture = RID();
 	max_clusters_capacity = 0;
@@ -342,9 +352,10 @@ void VisbufPass::_ensure_empty_hw_framebuffer(const Size2i &p_viewport_size) {
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_NULL(rd);
 
-	if (empty_hw_framebuffer.is_valid()) {
+	if (empty_hw_framebuffer.is_valid() && rd->framebuffer_is_valid(empty_hw_framebuffer)) {
 		rd->free_rid(empty_hw_framebuffer);
 	}
+	empty_hw_framebuffer = RID();
 	empty_hw_framebuffer = rd->framebuffer_create_empty(p_viewport_size, RD::TEXTURE_SAMPLES_1);
 	empty_hw_fb_size = p_viewport_size;
 }
@@ -357,14 +368,16 @@ RID VisbufPass::_ensure_depth_export_framebuffer(Ref<RenderSceneBuffersRD> p_ren
 	if (depth_tex.is_null()) {
 		return RID();
 	}
-	if (depth_export_framebuffer.is_valid() && depth_export_texture == depth_tex) {
-		return depth_export_framebuffer;
-	}
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_NULL_V(rd, RID());
 
+	if (depth_export_framebuffer.is_valid() && depth_export_texture == depth_tex && rd->framebuffer_is_valid(depth_export_framebuffer)) {
+		return depth_export_framebuffer;
+	}
 	if (depth_export_framebuffer.is_valid()) {
-		rd->free_rid(depth_export_framebuffer);
+		if (rd->framebuffer_is_valid(depth_export_framebuffer)) {
+			rd->free_rid(depth_export_framebuffer);
+		}
 		depth_export_framebuffer = RID();
 	}
 	Vector<RID> attachments;
