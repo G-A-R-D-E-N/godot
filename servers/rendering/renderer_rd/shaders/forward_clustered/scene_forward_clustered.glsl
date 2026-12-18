@@ -17,7 +17,7 @@
 #define OUTPUT_IS_MULTIVIEW false
 #endif
 
-#if defined(MODE_RENDER_DEPTH) && !defined(MODE_RENDER_MATERIAL)
+#if defined(MODE_RENDER_DEPTH) && !defined(MODE_RENDER_MATERIAL) && !defined(MODE_RENDER_PT_SIGNALS)
 #define OUTPUT_IS_DEPTH_PREPASS true
 #else
 #define OUTPUT_IS_DEPTH_PREPASS false
@@ -883,7 +883,7 @@ void main() {
 #define OUTPUT_IS_MULTIVIEW false
 #endif
 
-#if defined(MODE_RENDER_DEPTH) && !defined(MODE_RENDER_MATERIAL)
+#if defined(MODE_RENDER_DEPTH) && !defined(MODE_RENDER_MATERIAL) && !defined(MODE_RENDER_PT_SIGNALS)
 #define OUTPUT_IS_DEPTH_PREPASS true
 #else
 #define OUTPUT_IS_DEPTH_PREPASS false
