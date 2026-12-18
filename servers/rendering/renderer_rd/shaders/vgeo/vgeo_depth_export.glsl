@@ -17,7 +17,7 @@ void main() {
 
 #ifdef USE_INT64_ATOMIC
 #extension GL_ARB_gpu_shader_int64 : require
-#extension GL_EXT_shader_image_atomic_int64 : require
+#extension GL_EXT_shader_image_int64 : require
 #endif
 
 #include "vgeo_visbuf_inc.glsl"
