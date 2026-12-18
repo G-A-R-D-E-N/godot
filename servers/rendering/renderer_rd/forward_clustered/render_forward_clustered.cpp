@@ -2269,6 +2269,61 @@ void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 	}
 }
 
+void RenderForwardClustered::_process_visbuf_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer) {
+	if (!visbuf_pass || !RendererRD::VisbufPass::is_hybrid_enabled()) {
+		return;
+	}
+	if (!p_render_data || !p_render_data->scene_data || p_render_buffers.is_null()) {
+		return;
+	}
+	if (p_render_data->reflection_probe.is_valid() || p_render_buffers->get_view_count() > 1) {
+		return;
+	}
+
+	const Size2i internal_size = p_render_buffers->get_internal_size();
+	if (internal_size.width <= 0 || internal_size.height <= 0) {
+		return;
+	}
+
+	if (!visbuf_pass->ensure_buffers(p_render_buffers, internal_size)) {
+		return;
+	}
+
+	RendererRD::VisbufPass::FrameParams frame;
+	frame.view_proj = p_render_data->scene_data->cam_projection * Projection(p_render_data->scene_data->cam_transform.affine_inverse());
+	frame.prev_view_proj = p_render_data->scene_data->prev_cam_projection * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
+	frame.camera_position = p_render_data->scene_data->cam_transform.origin;
+	frame.proj_scale_y = float(internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
+	frame.viewport_size = internal_size;
+	frame.clear_background_depth = false;
+
+	if (visbuf_pass->has_pending_scene_inputs()) {
+		RendererRD::VisbufPass::ResolveTargets targets;
+		targets.depth_framebuffer = p_depth_framebuffer;
+		targets.color_texture = p_render_buffers->get_internal_texture();
+		if (p_render_buffers->has_custom_data(RB_SCOPE_FORWARD_CLUSTERED)) {
+			Ref<RenderBufferDataForwardClustered> rb_data = p_render_buffers->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+			if (rb_data.is_valid() && rb_data->has_normal_roughness()) {
+				targets.normal_roughness_texture = rb_data->get_normal_roughness(0);
+			}
+		}
+		if (p_render_buffers->has_velocity_buffer(false)) {
+			targets.velocity_texture = p_render_buffers->get_velocity_buffer(false);
+		}
+		if (p_render_buffers->has_texture(RB_SCOPE_VISBUF, RB_VISBUF_ALBEDO)) {
+			targets.albedo_texture = p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_ALBEDO);
+		}
+		visbuf_pass->execute_frame(p_render_buffers, visbuf_pass->get_pending_scene_inputs(), frame, targets);
+		visbuf_pass->clear_scene_inputs();
+		return;
+	}
+
+	visbuf_pass->clear_visbuf(p_render_buffers);
+	if (p_depth_framebuffer.is_valid()) {
+		visbuf_pass->export_depth(p_render_buffers, p_depth_framebuffer, frame);
+	}
+}
+
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
 	scene_state.used_uniform_buffer_count = 0;
 	scene_state.transparent_ssr = false;
@@ -2788,6 +2843,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			RD::get_singleton()->draw_command_end_label();
 		}
 	}
+
+	_process_visbuf_pass(p_render_data, rb, depth_framebuffer);
 
 	{
 		if (ce_pre_opaque_resolved_color) {
@@ -6272,6 +6329,7 @@ RenderForwardClustered::RenderForwardClustered() {
 	taa = memnew(RendererRD::TAA);
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
 	ss_effects = memnew(RendererRD::SSEffects);
+	visbuf_pass = memnew(RendererRD::VisbufPass);
 #ifdef MODULE_GARDENCORE_ENABLED
 	direct_shadows = memnew(RendererRD::DirectShadows);
 #endif
@@ -6298,6 +6356,11 @@ RenderForwardClustered::~RenderForwardClustered() {
 	if (ss_effects != nullptr) {
 		memdelete(ss_effects);
 		ss_effects = nullptr;
+	}
+
+	if (visbuf_pass != nullptr) {
+		memdelete(visbuf_pass);
+		visbuf_pass = nullptr;
 	}
 
 #ifdef MODULE_GARDENCORE_ENABLED

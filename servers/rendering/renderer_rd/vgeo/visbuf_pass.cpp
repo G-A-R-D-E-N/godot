@@ -616,6 +616,9 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	if (!initialized || p_inputs.visible_cluster_count == 0) {
 		return;
 	}
+	if (p_targets.color_texture.is_null() || p_targets.normal_roughness_texture.is_null() || p_targets.velocity_texture.is_null() || p_targets.albedo_texture.is_null()) {
+		return;
+	}
 	RD *rd = RD::get_singleton();
 	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(usc);

@@ -192,6 +192,8 @@ private:
 
 	RID empty_hw_framebuffer;
 	Size2i empty_hw_fb_size;
+	SceneInputs pending_scene_inputs;
+	bool has_pending_inputs = false;
 
 	static void _store_projection(const Projection &p_proj, float r_out[16]);
 	bool _probe_int64_image_atomics() const;
@@ -208,8 +210,20 @@ public:
 	~VisbufPass();
 
 	static bool is_visbuf_hybrid_enabled();
+	static bool is_hybrid_enabled() { return is_visbuf_hybrid_enabled(); }
 	static bool is_visbuf_sw_raster_enabled();
 	static float get_sw_threshold_px();
+
+	void set_scene_inputs(const SceneInputs &p_inputs) {
+		pending_scene_inputs = p_inputs;
+		has_pending_inputs = p_inputs.visible_cluster_count > 0;
+	}
+	void clear_scene_inputs() {
+		pending_scene_inputs = SceneInputs();
+		has_pending_inputs = false;
+	}
+	bool has_pending_scene_inputs() const { return has_pending_inputs && pending_scene_inputs.visible_cluster_count > 0; }
+	const SceneInputs &get_pending_scene_inputs() const { return pending_scene_inputs; }
 
 	void initialize();
 	void cleanup();
