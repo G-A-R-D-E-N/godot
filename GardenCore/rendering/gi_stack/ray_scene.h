@@ -714,6 +714,7 @@ private:
 	MeshEntry *_capture_mesh(RID p_mesh);
 	void _capture_surface(MeshEntry &r_mesh, uint32_t p_surface, const RenderingServerTypes::SurfaceData &p_surface_data);
 	void _build_blas(MeshEntry &p_mesh);
+	void _rebuild_tlas(LocalVector<BuildPrimitive> &r_primitives, uint32_t p_signature);
 	static void _init_budget_settings();
 	static void _append_mesh_to_buffers(MeshEntry *p_mesh, LocalVector<Node> &r_nodes, LocalVector<Triangle> &r_triangles, LocalVector<TriangleUv> &r_uvs);
 	bool _prepare_referenced_meshes(const Vector3 &p_camera_position, uint32_t p_skinned_cap, real_t p_skinned_reach2, LocalVector<RID> &r_referenced, LocalVector<SkinnedCandidate> &r_skinned_candidates);
