@@ -25,6 +25,12 @@
 #define OUTPUT_IS_MULTIVIEW false
 #endif
 
+#if defined(MODE_RENDER_DEPTH) || defined(SHADOW_PASS)
+#define OUTPUT_IS_DEPTH_PREPASS true
+#else
+#define OUTPUT_IS_DEPTH_PREPASS false
+#endif
+
 /* INPUT ATTRIBS */
 
 // Always contains vertex position in XYZ, can contain tangent angle in W.
@@ -842,6 +848,12 @@ void main() {
 #define OUTPUT_IS_MULTIVIEW true
 #else
 #define OUTPUT_IS_MULTIVIEW false
+#endif
+
+#if defined(MODE_RENDER_DEPTH) || defined(SHADOW_PASS)
+#define OUTPUT_IS_DEPTH_PREPASS true
+#else
+#define OUTPUT_IS_DEPTH_PREPASS false
 #endif
 
 /* Include half precision types. */

@@ -58,6 +58,12 @@ USE_LIGHTMAP_SPECULAR = false
 #define OUTPUT_IS_MULTIVIEW false
 #endif
 
+#if defined(MODE_RENDER_DEPTH) || defined(RENDER_SHADOWS) || defined(RENDER_SHADOWS_LINEAR)
+#define OUTPUT_IS_DEPTH_PREPASS true
+#else
+#define OUTPUT_IS_DEPTH_PREPASS false
+#endif
+
 #if defined(RENDER_SHADOWS) || defined(RENDER_SHADOWS_LINEAR)
 #define IN_SHADOW_PASS true
 #else
@@ -1066,6 +1072,12 @@ void main() {
 #define OUTPUT_IS_MULTIVIEW true
 #else
 #define OUTPUT_IS_MULTIVIEW false
+#endif
+
+#if defined(MODE_RENDER_DEPTH) || defined(RENDER_SHADOWS) || defined(RENDER_SHADOWS_LINEAR)
+#define OUTPUT_IS_DEPTH_PREPASS true
+#else
+#define OUTPUT_IS_DEPTH_PREPASS false
 #endif
 
 #if defined(RENDER_SHADOWS) || defined(RENDER_SHADOWS_LINEAR)

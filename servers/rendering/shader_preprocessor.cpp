@@ -1371,6 +1371,7 @@ void ShaderPreprocessor::_prepare_state(ShaderPreprocessor::State &rp_state, con
 		insert_builtin_define("TEMPORAL_FRAME_AVAILABLE", _MKSTR(1), rp_state);
 		insert_builtin_define("TEMPORAL_METADATA_AVAILABLE", _MKSTR(1), rp_state);
 		insert_builtin_define("DISPLAY_EXPOSURE_AVAILABLE", _MKSTR(1), rp_state);
+		insert_builtin_define("IS_DEPTH_PREPASS_AVAILABLE", _MKSTR(1), rp_state);
 	}
 }
 
