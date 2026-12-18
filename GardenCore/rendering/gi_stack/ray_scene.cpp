@@ -238,7 +238,6 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	instance_mesh_names.clear();
 	instance_mesh_positions.clear();
 	materials.clear();
-	material_cache.clear();
 	memset(albedo_sources, 0, sizeof(albedo_sources));
 	additive_skipped = 0;
 	emission_scale = _param_float(MaterialStorage::get_singleton()->global_shader_parameter_get_internal(SNAME("openpbr_emission_scale")), 1.0f);
@@ -271,7 +270,9 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	}
 	alpha_counts = AlphaCounts();
 	alpha_store.configure(uint32_t(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/max_alpha_layers")), uint32_t(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/alpha_layer_size")), uint64_t(GLOBAL_GET_CACHED(int, "rendering/global_illumination/ray_scene/alpha_fill_texels_per_frame")));
-	alpha_store.begin_update(RSG::rasterizer->get_frame_number());
+	const uint64_t current_frame = RSG::rasterizer->get_frame_number();
+	alpha_store.begin_update(current_frame);
+	_sync_material_cache_globals(current_frame);
 	LocalVector<BuildPrimitive> primitives;
 	uint32_t signature = HASH_MURMUR3_SEED;
 	uint64_t scene_signature = 0;
@@ -342,20 +343,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			if (material.is_null()) {
 				material = mesh_storage->mesh_surface_get_material(mesh_rid, s);
 			}
-			CachedMaterial *cached = material_cache.getptr(material);
-			if (!cached) {
-				CachedMaterial entry;
-				float alpha_threshold = -1.0f;
-				uint32_t cull = 0;
-				_material_entry(material, mesh_rid, s, entry.entry, alpha_threshold, cull);
-				if (alpha_threshold >= 0.0f && (entry.entry.flags & MATERIAL_FLAG_SKIP) == 0) {
-					_alpha_entry(material, entry.entry, alpha_threshold, cull);
-				}
-				entry.alpha_flags = entry.entry.flags & MATERIAL_ALPHA_MASK;
-				entry.entry.flags = alpha_slot_flags(entry.entry.flags, alpha_enabled);
-				_instance_slots(material, entry);
-				cached = &material_cache.insert(material, entry)->value;
-			}
+			CachedMaterial *cached = _resolve_cached_material(material, mesh_rid, s, current_frame);
 			materials.push_back(cached->entry);
 			if ((cached->entry.flags & MATERIAL_ALPHA_MASK) != 0) {
 				_alpha_instance(*mesh, s, materials[materials.size() - 1]);

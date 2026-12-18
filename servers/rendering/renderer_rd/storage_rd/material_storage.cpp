@@ -2272,6 +2272,7 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 	ERR_FAIL_NULL(shader);
 
 	MutexLock lock(*shader->mutex);
+	shader_code_serial++;
 
 	shader->code = p_code;
 	String mode_string = ShaderLanguage::get_shader_type(p_code);
@@ -2553,6 +2554,7 @@ void MaterialStorage::material_initialize(RID p_rid) {
 	material_owner.initialize_rid(p_rid);
 	Material *material = material_owner.get_or_null(p_rid);
 	material->self = p_rid;
+	material->change_serial = ++next_material_change_serial;
 }
 
 void MaterialStorage::material_free(RID p_rid) {
@@ -2578,6 +2580,7 @@ void MaterialStorage::material_free(RID p_rid) {
 void MaterialStorage::material_set_shader(RID p_material, RID p_shader) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
+	material->change_serial = ++next_material_change_serial;
 
 	if (material->data) {
 		memdelete(material->data);
@@ -2637,6 +2640,7 @@ MaterialStorage::ShaderData *MaterialStorage::material_get_shader_data(RID p_mat
 void MaterialStorage::material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
+	material->change_serial = ++next_material_change_serial;
 
 	if (p_value.get_type() == Variant::NIL) {
 		material->params.erase(p_param);
@@ -2672,6 +2676,7 @@ void MaterialStorage::material_set_next_pass(RID p_material, RID p_next_material
 	}
 
 	material->next_pass = p_next_material;
+	material->change_serial = ++next_material_change_serial;
 	if (material->data) {
 		material->data->set_next_pass(p_next_material);
 	}
@@ -2683,6 +2688,24 @@ RID MaterialStorage::material_get_next_pass(RID p_material) const {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL_V(material, RID());
 	return material->next_pass;
+}
+
+uint64_t MaterialStorage::material_get_change_serial(RID p_material) const {
+	Material *material = material_owner.get_or_null(p_material);
+	if (!material) {
+		return 0;
+	}
+	uint64_t serial = material->change_serial;
+	RID next = material->next_pass;
+	for (int depth = 0; depth < 16 && next.is_valid(); depth++) {
+		Material *np = material_owner.get_or_null(next);
+		if (!np) {
+			break;
+		}
+		serial = serial * 1099511628211ULL ^ np->change_serial;
+		next = np->next_pass;
+	}
+	return serial == 0 ? 1 : serial;
 }
 
 void MaterialStorage::material_set_render_priority(RID p_material, int priority) {
