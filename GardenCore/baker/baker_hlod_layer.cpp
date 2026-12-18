@@ -52,17 +52,27 @@ struct HlodLayerJob {
 	bool valid = false;
 };
 
-bool parse_hlod_job(const Dictionary &p_spec, HlodLayerJob &r_job) {
+bool parse_hlod_job(const Dictionary &p_spec, int p_index, HlodLayerJob &r_job) {
 	r_job.width = int(p_spec.get("width", 0));
 	r_job.height = int(p_spec.get("height", 0));
 	const int fmt = int(p_spec.get("format", int(FORMAT_BC3)));
-	if (r_job.width <= 0 || r_job.height <= 0 || fmt < int(FORMAT_BC1) || fmt > int(FORMAT_R32F)) {
+	if (r_job.width <= 0 || r_job.height <= 0) {
+		WARN_PRINT(vformat("GardenBaker HLOD spec %d skipped: invalid dimensions %dx%d.", p_index, r_job.width, r_job.height));
+		return false;
+	}
+	if (int64_t(r_job.width) * r_job.height * 4 > INT32_MAX) {
+		WARN_PRINT(vformat("GardenBaker HLOD spec %d skipped: dimensions %dx%d exceed the encoder's 32-bit arithmetic range.", p_index, r_job.width, r_job.height));
+		return false;
+	}
+	if (fmt < int(FORMAT_BC1) || fmt > int(FORMAT_R32F)) {
+		WARN_PRINT(vformat("GardenBaker HLOD spec %d skipped: invalid format %d.", p_index, fmt));
 		return false;
 	}
 	r_job.format = static_cast<BakeFormat>(fmt);
 	r_job.rdo_lambda = float(p_spec.get("rdo_lambda", 0.0f));
 	const Array levels_in = p_spec.get("rgba_levels", Array());
 	if (levels_in.is_empty()) {
+		WARN_PRINT(vformat("GardenBaker HLOD spec %d skipped: rgba_levels is missing or empty.", p_index));
 		return false;
 	}
 	int w = r_job.width;
@@ -71,6 +81,7 @@ bool parse_hlod_job(const Dictionary &p_spec, HlodLayerJob &r_job) {
 	for (int i = 0; i < levels_in.size(); i++) {
 		const PackedByteArray bytes = levels_in[i];
 		if (bytes.size() != int64_t(w) * h * 4) {
+			WARN_PRINT(vformat("GardenBaker HLOD spec %d skipped: level %d has %d bytes, expected %d for %dx%d RGBA8.", p_index, i, int64_t(bytes.size()), int64_t(w) * h * 4, w, h));
 			return false;
 		}
 		r_job.levels.push_back(bytes);
@@ -97,9 +108,7 @@ PackedByteArray encode_hlod_job(const HlodLayerJob &p_job) {
 		h = std::max(1, h >> 1);
 	}
 	PackedByteArray out;
-	if (out.resize(total_bytes) != OK) {
-		return PackedByteArray();
-	}
+	ERR_FAIL_COND_V_MSG(out.resize(total_bytes) != OK, PackedByteArray(), "GardenBaker HLOD output allocation failed.");
 	uint8_t *dst = out.ptrw();
 	int64_t offset = 0;
 	for (const Vector<uint8_t> &lv : encoded_levels) {
@@ -131,7 +140,7 @@ Array bake_hlod_layers_batch(const Array &p_specs, int p_max_threads) {
 	}
 	std::vector<HlodLayerJob> jobs(count);
 	for (int i = 0; i < count; i++) {
-		parse_hlod_job(Dictionary(p_specs[i]), jobs[i]);
+		parse_hlod_job(Dictionary(p_specs[i]), i, jobs[i]);
 	}
 	std::vector<PackedByteArray> outputs(count);
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();

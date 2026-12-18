@@ -40,10 +40,34 @@
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
+#include <cstring>
+
 namespace TestLooseCacheAndHlod {
+
+struct TempDirGuard {
+	String root;
+
+	static void clear(const String &p_root) {
+		Ref<DirAccess> da = DirAccess::open(p_root);
+		if (da.is_valid()) {
+			da->erase_contents_recursive();
+		}
+		DirAccess::remove_absolute(p_root);
+	}
+
+	explicit TempDirGuard(const String &p_root) :
+			root(p_root) {
+		clear(root);
+	}
+
+	~TempDirGuard() {
+		clear(root);
+	}
+};
 
 TEST_CASE("[GardenBaker] Loose cache resolves case-insensitively, strips Data/, and caches missing dirs") {
 	const String root = TestUtils::get_temp_path("garden_loose_cache_test");
+	TempDirGuard guard(root);
 	Ref<DirAccess> da = DirAccess::create_for_path(root);
 	REQUIRE(da.is_valid());
 	da->make_dir_recursive(root.path_join("Textures/SubDir"));
@@ -81,6 +105,7 @@ TEST_CASE("[GardenBaker] Loose cache resolves case-insensitively, strips Data/, 
 
 TEST_CASE("[GardenBaker] Loose cache resolves case collisions independently of request order") {
 	const String root = TestUtils::get_temp_path("garden_loose_cache_collision_test");
+	TempDirGuard guard(root);
 	Ref<DirAccess> da = DirAccess::create_for_path(root);
 	REQUIRE(da.is_valid());
 	REQUIRE(da->make_dir_recursive(root.path_join("textures")) == OK);
@@ -172,6 +197,95 @@ TEST_CASE("[GardenBaker] HLOD layers batch encodes BC3 and BC5 mip chains with c
 		pool->wait_for_group_task_completion(group);
 		CHECK(nested.result == serial);
 	}
+}
+
+TEST_CASE("[GardenBaker] HLOD layers batch emits exact RGBA8 and R16 mip chains") {
+	PackedByteArray rgba0;
+	rgba0.resize(2 * 2 * 4);
+	for (int i = 0; i < rgba0.size(); i++) {
+		rgba0.write[i] = uint8_t(i * 7 + 3);
+	}
+	PackedByteArray rgba1;
+	rgba1.resize(1 * 1 * 4);
+	for (int i = 0; i < rgba1.size(); i++) {
+		rgba1.write[i] = uint8_t(200 + i);
+	}
+	Array rgba_levels;
+	rgba_levels.push_back(rgba0);
+	rgba_levels.push_back(rgba1);
+
+	Dictionary rgba_spec;
+	rgba_spec["width"] = 2;
+	rgba_spec["height"] = 2;
+	rgba_spec["format"] = int(GardenBaker::FORMAT_RGBA8);
+	rgba_spec["rgba_levels"] = rgba_levels;
+
+	Dictionary r16_spec;
+	r16_spec["width"] = 2;
+	r16_spec["height"] = 2;
+	r16_spec["format"] = int(GardenBaker::FORMAT_R16);
+	r16_spec["rgba_levels"] = rgba_levels;
+
+	Array specs;
+	specs.push_back(rgba_spec);
+	specs.push_back(r16_spec);
+
+	const uint8_t expected_rgba[] = { 3, 10, 17, 24, 31, 38, 45, 52, 59, 66, 73, 80, 87, 94, 101, 108, 200, 201, 202, 203 };
+	const uint8_t expected_r16[] = { 3, 3, 31, 31, 59, 59, 87, 87, 200, 200 };
+
+	for (int threads = 1; threads <= 2; threads++) {
+		const Array results = GardenBaker::bake_hlod_layers_batch(specs, threads);
+		REQUIRE(results.size() == 2);
+		const PackedByteArray rgba_out = results[0];
+		const PackedByteArray r16_out = results[1];
+		REQUIRE(rgba_out.size() == int(sizeof(expected_rgba)));
+		REQUIRE(r16_out.size() == int(sizeof(expected_r16)));
+		CHECK(memcmp(rgba_out.ptr(), expected_rgba, sizeof(expected_rgba)) == 0);
+		CHECK(memcmp(r16_out.ptr(), expected_r16, sizeof(expected_r16)) == 0);
+	}
+}
+
+TEST_CASE("[GardenBaker] HLOD layers batch returns empty output for invalid specs") {
+	PackedByteArray px;
+	px.resize(4);
+	Array levels;
+	levels.push_back(px);
+
+	Dictionary zero_width;
+	zero_width["width"] = 0;
+	zero_width["height"] = 1;
+	zero_width["rgba_levels"] = levels;
+
+	Dictionary oversized;
+	oversized["width"] = 65536;
+	oversized["height"] = 65536;
+	oversized["rgba_levels"] = levels;
+
+	Dictionary bad_size;
+	bad_size["width"] = 2;
+	bad_size["height"] = 2;
+	bad_size["rgba_levels"] = levels;
+
+	Dictionary good;
+	good["width"] = 1;
+	good["height"] = 1;
+	good["format"] = int(GardenBaker::FORMAT_RGBA8);
+	good["rgba_levels"] = levels;
+
+	Array specs;
+	specs.push_back(zero_width);
+	specs.push_back(oversized);
+	specs.push_back(bad_size);
+	specs.push_back(good);
+
+	ERR_PRINT_OFF;
+	const Array results = GardenBaker::bake_hlod_layers_batch(specs, 1);
+	ERR_PRINT_ON;
+	REQUIRE(results.size() == 4);
+	CHECK(PackedByteArray(results[0]).is_empty());
+	CHECK(PackedByteArray(results[1]).is_empty());
+	CHECK(PackedByteArray(results[2]).is_empty());
+	CHECK(PackedByteArray(results[3]).size() == 4);
 }
 
 } // namespace TestLooseCacheAndHlod
