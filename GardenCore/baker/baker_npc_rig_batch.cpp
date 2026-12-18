@@ -33,9 +33,7 @@
 #include "baker_nif_math.h"
 #include "baker_nif_skin.h"
 #include "baker_npc_rig_scene.h"
-#include "baker_palette_bake.h"
 #include "baker_radicle_abi.h"
-#include "baker_skin_tint.h"
 
 #include "core/io/file_access.h"
 #include "core/os/time.h"
@@ -46,6 +44,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace GardenBaker {
@@ -74,6 +73,7 @@ struct NpcRigJob {
 	bool overwrite = true;
 	bool valid = true;
 	String parse_error;
+	std::vector<std::pair<String, Variant>> node_metadata;
 	std::vector<NpcBoneSpec> bones;
 	std::vector<NpcPartSpec> parts;
 };
@@ -83,12 +83,18 @@ struct BatchCounters {
 	std::atomic<int> skipped{ 0 };
 	std::atomic<int> unbakeable{ 0 };
 	std::atomic<int> shape_split_warnings{ 0 };
-	std::mutex errors_mutex;
+	std::mutex results_mutex;
 	std::vector<String> errors;
+	std::vector<String> baked_keys;
 
 	void add_error(const String &p_msg) {
-		std::lock_guard<std::mutex> lock(errors_mutex);
+		std::lock_guard<std::mutex> lock(results_mutex);
 		errors.push_back(p_msg);
+	}
+
+	void add_baked_key(const String &p_key) {
+		std::lock_guard<std::mutex> lock(results_mutex);
+		baked_keys.push_back(p_key);
 	}
 };
 
@@ -150,6 +156,48 @@ void parse_skeleton_bones(const Array &p_bones_arr, std::vector<NpcBoneSpec> &r_
 	}
 }
 
+void parse_inline_mesh_arrays(const Dictionary &p_dict, NpcPartMeshData &r_mesh) {
+	r_mesh.positions = PackedVector3Array(p_dict["positions"]);
+	if (p_dict.has("normals")) {
+		r_mesh.normals = PackedVector3Array(p_dict["normals"]);
+	}
+	if (p_dict.has("tangents")) {
+		r_mesh.tangents = PackedFloat32Array(p_dict["tangents"]);
+	}
+	if (p_dict.has("uvs")) {
+		r_mesh.uvs = PackedVector2Array(p_dict["uvs"]);
+	}
+	if (p_dict.has("colors")) {
+		r_mesh.colors = PackedColorArray(p_dict["colors"]);
+	}
+	if (p_dict.has("indices")) {
+		r_mesh.indices = PackedInt32Array(p_dict["indices"]);
+	}
+}
+
+void parse_inline_mesh_skin(const Dictionary &p_dict, NpcPartMeshData &r_mesh) {
+	if (p_dict.has("bone_indices")) {
+		r_mesh.bone_indices = PackedInt32Array(p_dict["bone_indices"]);
+	}
+	if (p_dict.has("bone_weights")) {
+		r_mesh.bone_weights = PackedFloat32Array(p_dict["bone_weights"]);
+	}
+	if (p_dict.has("skin_bone_names") && p_dict["skin_bone_names"].get_type() == Variant::PACKED_STRING_ARRAY) {
+		const PackedStringArray names = p_dict["skin_bone_names"];
+		r_mesh.skin_bone_names.reserve(static_cast<size_t>(names.size()));
+		for (int i = 0; i < names.size(); i++) {
+			r_mesh.skin_bone_names.push_back(names[i]);
+		}
+	}
+	if (p_dict.has("skin_inverse_binds") && p_dict["skin_inverse_binds"].get_type() == Variant::ARRAY) {
+		const Array binds = p_dict["skin_inverse_binds"];
+		r_mesh.skin_inverse_binds.reserve(static_cast<size_t>(binds.size()));
+		for (int i = 0; i < binds.size(); i++) {
+			r_mesh.skin_inverse_binds.push_back(Transform3D(binds[i]));
+		}
+	}
+}
+
 NpcPartSpec parse_part_spec(const Dictionary &p_dict, int p_idx) {
 	NpcPartSpec part;
 	part.name = String(p_dict.get("name", vformat("Part_%d", p_idx)));
@@ -170,57 +218,25 @@ NpcPartSpec parse_part_spec(const Dictionary &p_dict, int p_idx) {
 		m.bgsm_override = part.bgsm_override;
 		m.is_head_part = part.is_head_part;
 		m.body_weight = part.body_weight;
-		m.positions = PackedVector3Array(p_dict["positions"]);
-		if (p_dict.has("normals")) {
-			m.normals = PackedVector3Array(p_dict["normals"]);
-		}
-		if (p_dict.has("tangents")) {
-			m.tangents = PackedFloat32Array(p_dict["tangents"]);
-		}
-		if (p_dict.has("uvs")) {
-			m.uvs = PackedVector2Array(p_dict["uvs"]);
-		}
-		if (p_dict.has("colors")) {
-			m.colors = PackedColorArray(p_dict["colors"]);
-		}
-		if (p_dict.has("indices")) {
-			m.indices = PackedInt32Array(p_dict["indices"]);
-		}
-		if (p_dict.has("bone_indices")) {
-			m.bone_indices = PackedInt32Array(p_dict["bone_indices"]);
-		}
-		if (p_dict.has("bone_weights")) {
-			m.bone_weights = PackedFloat32Array(p_dict["bone_weights"]);
-		}
-		if (p_dict.has("skin_bone_names") && p_dict["skin_bone_names"].get_type() == Variant::PACKED_STRING_ARRAY) {
-			const PackedStringArray names = p_dict["skin_bone_names"];
-			m.skin_bone_names.reserve(static_cast<size_t>(names.size()));
-			for (int i = 0; i < names.size(); i++) {
-				m.skin_bone_names.push_back(names[i]);
-			}
-		}
-		if (p_dict.has("skin_inverse_binds") && p_dict["skin_inverse_binds"].get_type() == Variant::ARRAY) {
-			const Array binds = p_dict["skin_inverse_binds"];
-			m.skin_inverse_binds.reserve(static_cast<size_t>(binds.size()));
-			for (int i = 0; i < binds.size(); i++) {
-				m.skin_inverse_binds.push_back(Transform3D(binds[i]));
-			}
-		}
-	}
-
-	// Run optional tint/palette hooks if provided on the calling thread.
-	if (p_dict.has("tint_layers") && p_dict["tint_layers"].get_type() == Variant::ARRAY) {
-		const Array tint_specs = p_dict["tint_layers"];
-		if (!tint_specs.is_empty()) {
-			(void)composite_tint_layers_batch(tint_specs);
-		}
-	}
-	if (p_dict.has("palette_spec") && p_dict["palette_spec"].get_type() == Variant::DICTIONARY) {
-		Array pal_in;
-		pal_in.push_back(p_dict["palette_spec"]);
-		(void)palette_bake_batch(pal_in);
+		parse_inline_mesh_arrays(p_dict, m);
+		parse_inline_mesh_skin(p_dict, m);
 	}
 	return part;
+}
+
+void parse_node_metadata(const Dictionary &p_spec, std::vector<std::pair<String, Variant>> &r_meta) {
+	if (!p_spec.has("node_metadata") || p_spec["node_metadata"].get_type() != Variant::DICTIONARY) {
+		return;
+	}
+	const Dictionary meta = p_spec["node_metadata"];
+	const Array keys = meta.keys();
+	r_meta.reserve(static_cast<size_t>(keys.size()));
+	for (int i = 0; i < keys.size(); i++) {
+		const String key = String(keys[i]).strip_edges();
+		if (!key.is_empty()) {
+			r_meta.emplace_back(key, meta[keys[i]]);
+		}
+	}
 }
 
 NpcRigJob parse_rig_job(const Dictionary &p_spec, int p_index, bool &r_needs_radicle) {
@@ -232,6 +248,7 @@ NpcRigJob parse_rig_job(const Dictionary &p_spec, int p_index, bool &r_needs_rad
 	job.female = bool(p_spec.get("female", false));
 	job.scale = float(p_spec.get("scale", 1.0f));
 	job.overwrite = bool(p_spec.get("overwrite", true));
+	parse_node_metadata(p_spec, job.node_metadata);
 
 	if (job.output_path.is_empty()) {
 		job.valid = false;
@@ -281,6 +298,99 @@ Transform3D transform_from_radicle(const radicle_mesh_transform &p_xf) {
 	return Transform3D(b, Vector3(p_xf.origin[0], p_xf.origin[1], p_xf.origin[2]));
 }
 
+bool load_nif_bytes(
+		const NpcPartSpec &p_part,
+		Vector<uint8_t> &r_disk_bytes,
+		const uint8_t *&r_ptr,
+		size_t &r_len,
+		String &r_error) {
+	if (!p_part.nif_bytes.is_empty()) {
+		r_ptr = p_part.nif_bytes.ptr();
+		r_len = static_cast<size_t>(p_part.nif_bytes.size());
+		return true;
+	}
+	if (p_part.nif_path.is_empty()) {
+		r_error = vformat("part '%s' has no nif_path or nif_bytes", p_part.name);
+		return false;
+	}
+	Error ferr = OK;
+	r_disk_bytes = FileAccess::get_file_as_bytes(p_part.nif_path, &ferr);
+	if (ferr != OK || r_disk_bytes.is_empty()) {
+		r_error = vformat("failed to read NIF '%s' (err=%d)", p_part.nif_path, static_cast<int>(ferr));
+		return false;
+	}
+	r_ptr = r_disk_bytes.ptr();
+	r_len = static_cast<size_t>(r_disk_bytes.size());
+	return true;
+}
+
+void copy_part_geometry(const radicle_mesh_part &p_rp, const PosedPartBuffers *p_posed, NpcPartMeshData &r_out) {
+	const bool use_posed = (p_posed != nullptr && p_posed->posed && !p_posed->positions.empty());
+	const float *pos = use_posed ? p_posed->positions.data() : p_rp.positions;
+	const float *nrm = (use_posed && !p_posed->normals.empty()) ? p_posed->normals.data() : p_rp.normals;
+
+	const int64_t vc = static_cast<int64_t>(p_rp.vertex_count);
+	r_out.positions.resize(vc);
+	Vector3 *vp = r_out.positions.ptrw();
+	for (int64_t v = 0; v < vc; v++) {
+		vp[v] = Vector3(pos[v * 3 + 0], pos[v * 3 + 1], pos[v * 3 + 2]);
+	}
+
+	flip_winding_nif_to_godot(p_rp.indices, p_rp.index_count, r_out.indices);
+
+	if (nrm != nullptr) {
+		r_out.normals.resize(vc);
+		Vector3 *np = r_out.normals.ptrw();
+		for (int64_t v = 0; v < vc; v++) {
+			np[v] = Vector3(nrm[v * 3 + 0], nrm[v * 3 + 1], nrm[v * 3 + 2]).normalized();
+		}
+	} else {
+		compute_vertex_normals(r_out.positions, r_out.indices, r_out.normals);
+	}
+
+	if (p_rp.uv0 != nullptr) {
+		r_out.uvs.resize(vc);
+		Vector2 *uvp = r_out.uvs.ptrw();
+		for (int64_t v = 0; v < vc; v++) {
+			uvp[v] = Vector2(p_rp.uv0[v * 2 + 0], p_rp.uv0[v * 2 + 1]);
+		}
+	}
+	if (p_rp.colors != nullptr) {
+		r_out.colors.resize(vc);
+		Color *cp = r_out.colors.ptrw();
+		for (int64_t v = 0; v < vc; v++) {
+			cp[v] = Color(p_rp.colors[v * 4 + 0], p_rp.colors[v * 4 + 1], p_rp.colors[v * 4 + 2], p_rp.colors[v * 4 + 3]);
+		}
+	}
+}
+
+void copy_part_skin(const radicle_mesh_part &p_rp, int64_t p_vc, NpcPartMeshData &r_out) {
+	if (p_rp.skin == nullptr || p_rp.skin->bone_count == 0) {
+		return;
+	}
+	r_out.skin_bone_names.reserve(p_rp.skin->bone_count);
+	r_out.skin_inverse_binds.reserve(p_rp.skin->bone_count);
+	for (size_t b = 0; b < p_rp.skin->bone_count; b++) {
+		const char *bn = (p_rp.skin->bone_names != nullptr && p_rp.skin->bone_names[b] != nullptr) ? p_rp.skin->bone_names[b] : "";
+		r_out.skin_bone_names.push_back(String::utf8(bn));
+		if (p_rp.skin->inverse_binds != nullptr) {
+			r_out.skin_inverse_binds.push_back(transform_from_radicle(p_rp.skin->inverse_binds[b]));
+		} else {
+			r_out.skin_inverse_binds.push_back(Transform3D());
+		}
+	}
+	if (p_rp.skin->bone_indices != nullptr && p_rp.skin->bone_weights != nullptr) {
+		r_out.bone_indices.resize(p_vc * 4);
+		r_out.bone_weights.resize(p_vc * 4);
+		int32_t *bip = r_out.bone_indices.ptrw();
+		float *bwp = r_out.bone_weights.ptrw();
+		for (int64_t k = 0; k < p_vc * 4; k++) {
+			bip[k] = static_cast<int32_t>(p_rp.skin->bone_indices[k]);
+			bwp[k] = p_rp.skin->bone_weights[k];
+		}
+	}
+}
+
 bool decode_nif_part(
 		const RadicleAbi *p_abi,
 		const NpcPartSpec &p_part,
@@ -295,20 +405,7 @@ bool decode_nif_part(
 	Vector<uint8_t> disk_bytes;
 	const uint8_t *ptr = nullptr;
 	size_t len = 0;
-	if (!p_part.nif_bytes.is_empty()) {
-		ptr = p_part.nif_bytes.ptr();
-		len = static_cast<size_t>(p_part.nif_bytes.size());
-	} else if (!p_part.nif_path.is_empty()) {
-		Error ferr = OK;
-		disk_bytes = FileAccess::get_file_as_bytes(p_part.nif_path, &ferr);
-		if (ferr != OK || disk_bytes.is_empty()) {
-			r_error = vformat("failed to read NIF '%s' (err=%d)", p_part.nif_path, static_cast<int>(ferr));
-			return false;
-		}
-		ptr = disk_bytes.ptr();
-		len = static_cast<size_t>(disk_bytes.size());
-	} else {
-		r_error = vformat("part '%s' has no nif_path or nif_bytes", p_part.name);
+	if (!load_nif_bytes(p_part, disk_bytes, ptr, len, r_error)) {
 		return false;
 	}
 
@@ -340,13 +437,9 @@ bool decode_nif_part(
 		if (rp.warning != nullptr && rp.warning[0] != '\0') {
 			r_counters.shape_split_warnings.fetch_add(1, std::memory_order_relaxed);
 		}
-		if (rp.vertex_count == 0 || rp.index_count == 0 || rp.positions == nullptr || rp.indices == nullptr) {
+		if (rp.vertex_count == 0 || rp.index_count == 0 || rp.positions == nullptr || rp.indices == nullptr || is_editor_marker_name(rp.name)) {
 			continue;
 		}
-		if (is_editor_marker_name(rp.name)) {
-			continue;
-		}
-
 		NpcPartMeshData out;
 		out.name = (rp.name != nullptr && rp.name[0] != '\0') ? String::utf8(rp.name) : vformat("%s_%d", p_part.name, static_cast<int>(i));
 		out.material_path = p_part.material_path;
@@ -354,68 +447,9 @@ bool decode_nif_part(
 		out.is_head_part = p_part.is_head_part;
 		out.body_weight = p_part.body_weight;
 
-		const bool use_posed = (i < posed.size() && posed[i].posed && !posed[i].positions.empty());
-		const float *pos = use_posed ? posed[i].positions.data() : rp.positions;
-		const float *nrm = (use_posed && !posed[i].normals.empty()) ? posed[i].normals.data() : rp.normals;
-
-		const int64_t vc = static_cast<int64_t>(rp.vertex_count);
-		out.positions.resize(vc);
-		Vector3 *vp = out.positions.ptrw();
-		for (int64_t v = 0; v < vc; v++) {
-			vp[v] = Vector3(pos[v * 3 + 0], pos[v * 3 + 1], pos[v * 3 + 2]);
-		}
-
-		flip_winding_nif_to_godot(rp.indices, rp.index_count, out.indices);
-
-		if (nrm != nullptr) {
-			out.normals.resize(vc);
-			Vector3 *np = out.normals.ptrw();
-			for (int64_t v = 0; v < vc; v++) {
-				np[v] = Vector3(nrm[v * 3 + 0], nrm[v * 3 + 1], nrm[v * 3 + 2]).normalized();
-			}
-		} else {
-			compute_vertex_normals(out.positions, out.indices, out.normals);
-		}
-
-		if (rp.uv0 != nullptr) {
-			out.uvs.resize(vc);
-			Vector2 *uvp = out.uvs.ptrw();
-			for (int64_t v = 0; v < vc; v++) {
-				uvp[v] = Vector2(rp.uv0[v * 2 + 0], rp.uv0[v * 2 + 1]);
-			}
-		}
-		if (rp.colors != nullptr) {
-			out.colors.resize(vc);
-			Color *cp = out.colors.ptrw();
-			for (int64_t v = 0; v < vc; v++) {
-				cp[v] = Color(rp.colors[v * 4 + 0], rp.colors[v * 4 + 1], rp.colors[v * 4 + 2], rp.colors[v * 4 + 3]);
-			}
-		}
-
-		if (rp.skin != nullptr && rp.skin->bone_count > 0) {
-			out.skin_bone_names.reserve(rp.skin->bone_count);
-			out.skin_inverse_binds.reserve(rp.skin->bone_count);
-			for (size_t b = 0; b < rp.skin->bone_count; b++) {
-				const char *bn = (rp.skin->bone_names != nullptr && rp.skin->bone_names[b] != nullptr) ? rp.skin->bone_names[b] : "";
-				out.skin_bone_names.push_back(String::utf8(bn));
-				if (rp.skin->inverse_binds != nullptr) {
-					out.skin_inverse_binds.push_back(transform_from_radicle(rp.skin->inverse_binds[b]));
-				} else {
-					out.skin_inverse_binds.push_back(Transform3D());
-				}
-			}
-			if (rp.skin->bone_indices != nullptr && rp.skin->bone_weights != nullptr) {
-				out.bone_indices.resize(vc * 4);
-				out.bone_weights.resize(vc * 4);
-				int32_t *bip = out.bone_indices.ptrw();
-				float *bwp = out.bone_weights.ptrw();
-				for (int64_t k = 0; k < vc * 4; k++) {
-					bip[k] = static_cast<int32_t>(rp.skin->bone_indices[k]);
-					bwp[k] = rp.skin->bone_weights[k];
-				}
-			}
-		}
-
+		const PosedPartBuffers *posed_ptr = (i < posed.size()) ? &posed[i] : nullptr;
+		copy_part_geometry(rp, posed_ptr, out);
+		copy_part_skin(rp, static_cast<int64_t>(rp.vertex_count), out);
 		r_out_parts.push_back(std::move(out));
 	}
 	return true;
@@ -440,8 +474,10 @@ void process_single_rig_job(const NpcRigJob &p_job, const RadicleAbi *p_abi, Bat
 	scene.race = p_job.race;
 	scene.female = p_job.female;
 	scene.scale = p_job.scale;
+	scene.node_metadata = p_job.node_metadata;
 	scene.bones = p_job.bones;
 
+	bool any_part_failed = false;
 	for (const NpcPartSpec &part : p_job.parts) {
 		if (part.has_inline_mesh) {
 			if (!part.inline_mesh.positions.is_empty() && !part.inline_mesh.indices.is_empty()) {
@@ -451,13 +487,16 @@ void process_single_rig_job(const NpcRigJob &p_job, const RadicleAbi *p_abi, Bat
 		}
 		String part_err;
 		if (!decode_nif_part(p_abi, part, scene.parts, r_counters, part_err)) {
+			any_part_failed = true;
 			r_counters.add_error(vformat("[%s] %s", p_job.npc_key, part_err));
 		}
 	}
 
-	if (scene.parts.empty()) {
+	if (any_part_failed || scene.parts.empty()) {
 		r_counters.unbakeable.fetch_add(1, std::memory_order_relaxed);
-		r_counters.add_error(vformat("[%s] no bakeable mesh parts produced", p_job.npc_key));
+		if (!any_part_failed) {
+			r_counters.add_error(vformat("[%s] no bakeable mesh parts produced", p_job.npc_key));
+		}
 		return;
 	}
 
@@ -477,6 +516,16 @@ void process_single_rig_job(const NpcRigJob &p_job, const RadicleAbi *p_abi, Bat
 	}
 
 	r_counters.baked.fetch_add(1, std::memory_order_relaxed);
+	r_counters.add_baked_key(p_job.npc_key);
+}
+
+PackedStringArray to_packed_string_array(const std::vector<String> &p_items) {
+	PackedStringArray out;
+	out.resize(static_cast<int64_t>(p_items.size()));
+	for (size_t i = 0; i < p_items.size(); i++) {
+		out.write[static_cast<int64_t>(i)] = p_items[i];
+	}
+	return out;
 }
 
 } // namespace
@@ -493,6 +542,7 @@ Dictionary execute_npc_rigs_batch(
 		result["skipped"] = 0;
 		result["unbakeable"] = 0;
 		result["shape_split_warnings"] = 0;
+		result["baked_keys"] = PackedStringArray();
 		result["errors"] = PackedStringArray();
 		result["elapsed_ms"] = int64_t(0);
 		result["threads_used"] = 0;
@@ -547,17 +597,12 @@ Dictionary execute_npc_rigs_batch(
 	}
 
 	const uint64_t end_ms = Time::get_singleton() ? Time::get_singleton()->get_ticks_msec() : start_ms;
-	PackedStringArray errors_out;
-	errors_out.resize(static_cast<int64_t>(counters.errors.size()));
-	for (size_t i = 0; i < counters.errors.size(); i++) {
-		errors_out.write[static_cast<int64_t>(i)] = counters.errors[i];
-	}
-
 	result["baked"] = counters.baked.load(std::memory_order_relaxed);
 	result["skipped"] = counters.skipped.load(std::memory_order_relaxed);
 	result["unbakeable"] = counters.unbakeable.load(std::memory_order_relaxed);
 	result["shape_split_warnings"] = counters.shape_split_warnings.load(std::memory_order_relaxed);
-	result["errors"] = errors_out;
+	result["baked_keys"] = to_packed_string_array(counters.baked_keys);
+	result["errors"] = to_packed_string_array(counters.errors);
 	result["elapsed_ms"] = int64_t(end_ms - start_ms);
 	result["threads_used"] = static_cast<int>(worker_count);
 	return result;

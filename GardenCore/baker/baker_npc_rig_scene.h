@@ -35,6 +35,7 @@
 #include "core/variant/variant.h"
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace GardenBaker {
@@ -73,6 +74,7 @@ struct NpcRigSceneData {
 	String race;
 	bool female = false;
 	float scale = 1.0f;
+	std::vector<std::pair<String, Variant>> node_metadata;
 	std::vector<NpcBoneSpec> bones;
 	std::vector<NpcPartMeshData> parts;
 };

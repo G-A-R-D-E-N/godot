@@ -117,6 +117,9 @@ static Dictionary make_synthetic_rig_spec(const String &p_key, const String &p_o
 	spec["race"] = "HumanRace";
 	spec["female"] = true;
 	spec["scale"] = 1.0f;
+	Dictionary meta;
+	meta["garden_rig_commit"] = "abc123";
+	spec["node_metadata"] = meta;
 	spec["overwrite"] = p_overwrite;
 	return spec;
 }
@@ -128,6 +131,7 @@ TEST_CASE("[GardenTextureBaker] bake_npc_rigs_batch handles empty batch") {
 	CHECK(int(res["skipped"]) == 0);
 	CHECK(int(res["unbakeable"]) == 0);
 	CHECK(int(res["shape_split_warnings"]) == 0);
+	CHECK(PackedStringArray(res["baked_keys"]).is_empty());
 	CHECK(PackedStringArray(res["errors"]).is_empty());
 }
 
@@ -182,12 +186,19 @@ TEST_CASE("[GardenTextureBaker] bake_npc_rigs_batch multi-threaded atomic tscn e
 	CHECK(int(res["skipped"]) == 0);
 	CHECK(int(res["unbakeable"]) == 0);
 	CHECK(int(res["threads_used"]) == 2);
+	CHECK(PackedStringArray(res["baked_keys"]).size() == 4);
 	CHECK(PackedStringArray(res["errors"]).is_empty());
 
 	for (int i = 0; i < paths.size(); i++) {
 		REQUIRE(FileAccess::exists(paths[i]));
 		const String content = FileAccess::get_file_as_string(paths[i]);
 		CHECK(content.contains("[gd_scene format=3]"));
+		CHECK(content.contains("\"format\":"));
+		CHECK(content.contains("\"vertex_data\":"));
+		CHECK(content.contains("\"aabb\":"));
+		CHECK(content.contains("\"skin_data\":"));
+		CHECK(content.contains("\"index_data\":"));
+		CHECK(content.contains("metadata/garden_rig_commit = \"abc123\""));
 		CHECK(content.contains("type=\"Skeleton3D\""));
 		CHECK(content.contains("type=\"Skin\""));
 		CHECK(content.contains("type=\"MeshInstance3D\""));

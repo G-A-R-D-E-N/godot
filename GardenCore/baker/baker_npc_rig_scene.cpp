@@ -30,13 +30,26 @@
 
 #include "baker_npc_rig_scene.h"
 
+#include "baker_mesh_packer.h"
+
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/string/string_builder.h"
+#include "core/variant/variant_parser.h"
 
 #include <atomic>
 #include <cmath>
 #include <unordered_map>
+
+#ifdef WINDOWS_ENABLED
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <cstdio>
+#endif
 
 namespace GardenBaker {
 
@@ -74,74 +87,81 @@ String format_transform3d(const Transform3D &p_xf) {
 			format_float(o.x), format_float(o.y), format_float(o.z));
 }
 
-void append_packed_vec3(StringBuilder &r_sb, const PackedVector3Array &p_arr) {
-	r_sb.append("PackedVector3Array(");
-	for (int i = 0; i < p_arr.size(); i++) {
-		if (i > 0) {
-			r_sb.append(", ");
-		}
-		const Vector3 &v = p_arr[i];
-		r_sb.append(format_float(v.x));
-		r_sb.append(", ");
-		r_sb.append(format_float(v.y));
-		r_sb.append(", ");
-		r_sb.append(format_float(v.z));
+void append_rsrc_value(StringBuilder &r_sb, const RsrcValue &p_val) {
+	if (p_val.kind == RsrcValue::VARIANT) {
+		String encoded;
+		VariantWriter::write_to_string(p_val.variant, encoded, false);
+		r_sb.append(encoded);
+		return;
 	}
-	r_sb.append(")");
+	if (p_val.kind == RsrcValue::REF) {
+		if (p_val.ref.kind == RsrcRef::EXTERNAL) {
+			r_sb.append(vformat("ExtResource(\"mat_%d\")", p_val.ref.index));
+		} else if (p_val.ref.kind == RsrcRef::INTERNAL) {
+			r_sb.append(vformat("SubResource(\"%d\")", p_val.ref.index));
+		} else {
+			r_sb.append("null");
+		}
+		return;
+	}
+	if (p_val.kind == RsrcValue::ARRAY) {
+		r_sb.append("[");
+		for (size_t i = 0; i < p_val.array_items.size(); i++) {
+			if (i > 0) {
+				r_sb.append(", ");
+			}
+			append_rsrc_value(r_sb, p_val.array_items[i]);
+		}
+		r_sb.append("]");
+		return;
+	}
+	r_sb.append("{\n");
+	for (size_t i = 0; i < p_val.dict_items.size(); i++) {
+		if (i > 0) {
+			r_sb.append(",\n");
+		}
+		append_rsrc_value(r_sb, p_val.dict_items[i].first);
+		r_sb.append(": ");
+		append_rsrc_value(r_sb, p_val.dict_items[i].second);
+	}
+	r_sb.append("\n}");
 }
 
-void append_packed_vec2(StringBuilder &r_sb, const PackedVector2Array &p_arr) {
-	r_sb.append("PackedVector2Array(");
-	for (int i = 0; i < p_arr.size(); i++) {
-		if (i > 0) {
-			r_sb.append(", ");
+void collect_ext_materials(
+		const std::vector<NpcPartMeshData> &p_parts,
+		std::vector<String> &r_ext_materials,
+		std::unordered_map<std::string, int> &r_mat_to_ext_id) {
+	for (const NpcPartMeshData &part : p_parts) {
+		const String mat = !part.material_path.is_empty() ? part.material_path : part.bgsm_override;
+		if (mat.is_empty()) {
+			continue;
 		}
-		const Vector2 &v = p_arr[i];
-		r_sb.append(format_float(v.x));
-		r_sb.append(", ");
-		r_sb.append(format_float(v.y));
+		const std::string key = mat.utf8().get_data();
+		if (r_mat_to_ext_id.find(key) == r_mat_to_ext_id.end()) {
+			const int id = static_cast<int>(r_ext_materials.size()) + 1;
+			r_ext_materials.push_back(mat);
+			r_mat_to_ext_id[key] = id;
+		}
 	}
-	r_sb.append(")");
 }
 
-void append_packed_color(StringBuilder &r_sb, const PackedColorArray &p_arr) {
-	r_sb.append("PackedColorArray(");
-	for (int i = 0; i < p_arr.size(); i++) {
-		if (i > 0) {
-			r_sb.append(", ");
-		}
-		const Color &c = p_arr[i];
-		r_sb.append(format_float(c.r));
-		r_sb.append(", ");
-		r_sb.append(format_float(c.g));
-		r_sb.append(", ");
-		r_sb.append(format_float(c.b));
-		r_sb.append(", ");
-		r_sb.append(format_float(c.a));
+void emit_ext_materials(StringBuilder &r_sb, const std::vector<String> &p_ext_materials) {
+	for (size_t i = 0; i < p_ext_materials.size(); i++) {
+		r_sb.append(vformat("[ext_resource type=\"Material\" path=\"%s\" id=\"mat_%d\"]\n",
+				escape_tscn_string(p_ext_materials[i]), static_cast<int>(i + 1)));
 	}
-	r_sb.append(")");
+	if (!p_ext_materials.empty()) {
+		r_sb.append("\n");
+	}
 }
 
-void append_packed_float32(StringBuilder &r_sb, const PackedFloat32Array &p_arr) {
-	r_sb.append("PackedFloat32Array(");
-	for (int i = 0; i < p_arr.size(); i++) {
-		if (i > 0) {
-			r_sb.append(", ");
-		}
-		r_sb.append(format_float(p_arr[i]));
+int find_part_material_id(const NpcPartMeshData &p_part, const std::unordered_map<std::string, int> &p_mat_to_ext_id) {
+	const String mat = !p_part.material_path.is_empty() ? p_part.material_path : p_part.bgsm_override;
+	if (mat.is_empty()) {
+		return -1;
 	}
-	r_sb.append(")");
-}
-
-void append_packed_int32(StringBuilder &r_sb, const PackedInt32Array &p_arr) {
-	r_sb.append("PackedInt32Array(");
-	for (int i = 0; i < p_arr.size(); i++) {
-		if (i > 0) {
-			r_sb.append(", ");
-		}
-		r_sb.append(itos(p_arr[i]));
-	}
-	r_sb.append(")");
+	const auto it = p_mat_to_ext_id.find(mat.utf8().get_data());
+	return (it != p_mat_to_ext_id.end()) ? it->second : -1;
 }
 
 void emit_skin_subresource(StringBuilder &r_sb, const String &p_id, const NpcPartMeshData &p_part) {
@@ -156,61 +176,125 @@ void emit_skin_subresource(StringBuilder &r_sb, const String &p_id, const NpcPar
 	r_sb.append("\n");
 }
 
-void emit_mesh_subresource(StringBuilder &r_sb, const String &p_id, const NpcPartMeshData &p_part) {
+bool emit_mesh_subresource(
+		StringBuilder &r_sb,
+		const String &p_id,
+		const NpcPartMeshData &p_part,
+		int p_mat_ext_id,
+		String &r_error) {
+	MeshSurfaceSpec surf;
+	surf.primitive = 3;
+	surf.vertices = p_part.positions;
+	surf.normals = p_part.normals;
+	surf.tangents = p_part.tangents;
+	surf.colors = p_part.colors;
+	surf.uvs = p_part.uvs;
+	surf.bones = p_part.bone_indices;
+	surf.weights = p_part.bone_weights;
+	surf.indices = p_part.indices;
+	surf.name = p_part.name;
+
+	const RsrcRef mat_ref = (p_mat_ext_id > 0) ? RsrcRef::external(p_mat_ext_id) : RsrcRef::empty();
+	RsrcValue surf_dict;
+	if (!pack_array_mesh_surface(surf, mat_ref, surf_dict, r_error)) {
+		return false;
+	}
+
 	r_sb.append(vformat("[sub_resource type=\"ArrayMesh\" id=\"%s\"]\n", p_id));
 	r_sb.append("resource_name = \"");
 	r_sb.append(escape_tscn_string(p_part.name));
-	r_sb.append("\"\n");
+	r_sb.append("\"\n_surfaces = [");
+	append_rsrc_value(r_sb, surf_dict);
+	r_sb.append("]\n\n");
+	return true;
+}
 
-	// Emit standard ArrayMesh surface array payload.
-	r_sb.append("_surfaces = [{\n");
-	r_sb.append("\"name\": \"");
-	r_sb.append(escape_tscn_string(p_part.name));
-	r_sb.append("\",\n");
-	r_sb.append("\"primitive\": 3,\n");
-	r_sb.append(vformat("\"vertex_count\": %d,\n", p_part.positions.size()));
-	r_sb.append(vformat("\"index_count\": %d,\n", p_part.indices.size()));
-	r_sb.append("\"arrays\": [");
-	append_packed_vec3(r_sb, p_part.positions);
-	r_sb.append(", ");
-	if (!p_part.normals.is_empty()) {
-		append_packed_vec3(r_sb, p_part.normals);
-	} else {
-		r_sb.append("null");
+void emit_root_node(StringBuilder &r_sb, const NpcRigSceneData &p_rig) {
+	const String root_name = sanitize_node_name(p_rig.npc_key, "NpcRig");
+	r_sb.append(vformat("[node name=\"%s\" type=\"Node3D\"]\n", escape_tscn_string(root_name)));
+	if (std::isfinite(p_rig.scale) && std::fabs(p_rig.scale - 1.0f) > 1e-5f && p_rig.scale > 0.0f) {
+		const String sc = format_float(p_rig.scale);
+		r_sb.append(vformat("scale = Vector3(%s, %s, %s)\n", sc, sc, sc));
 	}
-	r_sb.append(", ");
-	if (!p_part.tangents.is_empty()) {
-		append_packed_float32(r_sb, p_part.tangents);
-	} else {
-		r_sb.append("null");
+	if (!p_rig.npc_key.is_empty()) {
+		r_sb.append(vformat("metadata/npc_key = \"%s\"\n", escape_tscn_string(p_rig.npc_key)));
 	}
-	r_sb.append(", ");
-	if (!p_part.colors.is_empty()) {
-		append_packed_color(r_sb, p_part.colors);
-	} else {
-		r_sb.append("null");
+	if (!p_rig.race.is_empty()) {
+		r_sb.append(vformat("metadata/race = \"%s\"\n", escape_tscn_string(p_rig.race)));
 	}
-	r_sb.append(", ");
-	if (!p_part.uvs.is_empty()) {
-		append_packed_vec2(r_sb, p_part.uvs);
-	} else {
-		r_sb.append("null");
+	r_sb.append(vformat("metadata/female = %s\n", p_rig.female ? "true" : "false"));
+	if (!p_rig.skeleton_path.is_empty()) {
+		r_sb.append(vformat("metadata/skeleton_path = \"%s\"\n", escape_tscn_string(p_rig.skeleton_path)));
 	}
-	r_sb.append(", null, null, null, null, null, ");
-	if (!p_part.bone_indices.is_empty()) {
-		append_packed_int32(r_sb, p_part.bone_indices);
-	} else {
-		r_sb.append("null");
+	for (const auto &kv : p_rig.node_metadata) {
+		if (kv.first.is_empty()) {
+			continue;
+		}
+		String encoded;
+		VariantWriter::write_to_string(kv.second, encoded, false);
+		r_sb.append(vformat("metadata/%s = %s\n", kv.first, encoded));
 	}
-	r_sb.append(", ");
-	if (!p_part.bone_weights.is_empty()) {
-		append_packed_float32(r_sb, p_part.bone_weights);
-	} else {
-		r_sb.append("null");
+	r_sb.append("\n");
+}
+
+void emit_skeleton_node(StringBuilder &r_sb, const std::vector<NpcBoneSpec> &p_bones) {
+	r_sb.append("[node name=\"Skeleton3D\" type=\"Skeleton3D\" parent=\".\"]\n");
+	for (size_t b = 0; b < p_bones.size(); b++) {
+		const NpcBoneSpec &bone = p_bones[b];
+		r_sb.append(vformat("bones/%d/name = \"%s\"\n", static_cast<int>(b), escape_tscn_string(bone.name)));
+		r_sb.append(vformat("bones/%d/parent = %d\n", static_cast<int>(b), bone.parent));
+		r_sb.append(vformat("bones/%d/rest = %s\n", static_cast<int>(b), format_transform3d(bone.rest_transform)));
 	}
-	r_sb.append(", ");
-	append_packed_int32(r_sb, p_part.indices);
-	r_sb.append("]\n}]\n\n");
+	r_sb.append("\n");
+}
+
+void emit_part_mesh_instance(
+		StringBuilder &r_sb,
+		size_t p_index,
+		const NpcPartMeshData &p_part,
+		int p_mat_ext_id) {
+	const String node_name = sanitize_node_name(p_part.name, vformat("Part_%d", static_cast<int>(p_index)));
+	r_sb.append(vformat("[node name=\"%s\" type=\"MeshInstance3D\" parent=\"Skeleton3D\"]\n", escape_tscn_string(node_name)));
+	r_sb.append(vformat("mesh = SubResource(\"mesh_%d\")\n", static_cast<int>(p_index)));
+	if (!p_part.skin_bone_names.empty()) {
+		r_sb.append(vformat("skin = SubResource(\"skin_%d\")\n", static_cast<int>(p_index)));
+	}
+	r_sb.append("skeleton = NodePath(\"..\")\n");
+	if (p_mat_ext_id > 0) {
+		r_sb.append(vformat("surface_material_override/0 = ExtResource(\"mat_%d\")\n", p_mat_ext_id));
+	}
+	if (p_part.is_head_part) {
+		r_sb.append("metadata/is_head_part = true\n");
+	}
+	if (std::fabs(p_part.body_weight) > 1e-5f) {
+		r_sb.append(vformat("metadata/body_weight = %s\n", format_float(p_part.body_weight)));
+	}
+	r_sb.append("\n");
+}
+
+bool atomic_replace_file(const String &p_tmp_path, const String &p_output_path, String &r_error) {
+#ifdef WINDOWS_ENABLED
+	const Char16String tmp_u16 = p_tmp_path.utf16();
+	const Char16String dst_u16 = p_output_path.utf16();
+	if (!MoveFileExW(
+				reinterpret_cast<LPCWSTR>(tmp_u16.get_data()),
+				reinterpret_cast<LPCWSTR>(dst_u16.get_data()),
+				MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+		const DWORD err = GetLastError();
+		r_error = vformat("MoveFileExW failed '%s' -> '%s' (winerr=%d)", p_tmp_path, p_output_path, static_cast<int64_t>(err));
+		return false;
+	}
+	return true;
+#else
+	const CharString tmp_u8 = p_tmp_path.utf8();
+	const CharString dst_u8 = p_output_path.utf8();
+	if (::rename(tmp_u8.get_data(), dst_u8.get_data()) != 0) {
+		const int err = errno;
+		r_error = vformat("rename failed '%s' -> '%s' (errno=%d)", p_tmp_path, p_output_path, err);
+		return false;
+	}
+	return true;
+#endif
 }
 
 } // namespace
@@ -221,95 +305,30 @@ bool emit_npc_rig_tscn(const NpcRigSceneData &p_rig, String &r_tscn, String &r_e
 		return false;
 	}
 
-	// Collect unique external material resources.
 	std::vector<String> ext_materials;
 	std::unordered_map<std::string, int> mat_to_ext_id;
-	for (const NpcPartMeshData &part : p_rig.parts) {
-		const String mat = !part.material_path.is_empty() ? part.material_path : part.bgsm_override;
-		if (mat.is_empty()) {
-			continue;
-		}
-		const std::string key = mat.utf8().get_data();
-		if (mat_to_ext_id.find(key) == mat_to_ext_id.end()) {
-			const int id = static_cast<int>(ext_materials.size()) + 1;
-			ext_materials.push_back(mat);
-			mat_to_ext_id[key] = id;
-		}
-	}
+	collect_ext_materials(p_rig.parts, ext_materials, mat_to_ext_id);
 
 	StringBuilder sb;
 	sb.append("[gd_scene format=3]\n\n");
+	emit_ext_materials(sb, ext_materials);
 
-	for (size_t i = 0; i < ext_materials.size(); i++) {
-		sb.append(vformat("[ext_resource type=\"Material\" path=\"%s\" id=\"mat_%d\"]\n",
-				escape_tscn_string(ext_materials[i]), static_cast<int>(i + 1)));
-	}
-	if (!ext_materials.empty()) {
-		sb.append("\n");
-	}
-
-	// Emit sub_resources for each part's Skin (if skinned) and ArrayMesh.
 	for (size_t i = 0; i < p_rig.parts.size(); i++) {
 		const NpcPartMeshData &part = p_rig.parts[i];
 		if (!part.skin_bone_names.empty()) {
 			emit_skin_subresource(sb, vformat("skin_%d", static_cast<int>(i)), part);
 		}
-		emit_mesh_subresource(sb, vformat("mesh_%d", static_cast<int>(i)), part);
+		const int mat_id = find_part_material_id(part, mat_to_ext_id);
+		if (!emit_mesh_subresource(sb, vformat("mesh_%d", static_cast<int>(i)), part, mat_id, r_error)) {
+			return false;
+		}
 	}
 
-	// Root Node3D.
-	const String root_name = sanitize_node_name(p_rig.npc_key, "NpcRig");
-	sb.append(vformat("[node name=\"%s\" type=\"Node3D\"]\n", escape_tscn_string(root_name)));
-	if (std::isfinite(p_rig.scale) && std::fabs(p_rig.scale - 1.0f) > 1e-5f && p_rig.scale > 0.0f) {
-		const String sc = format_float(p_rig.scale);
-		sb.append(vformat("scale = Vector3(%s, %s, %s)\n", sc, sc, sc));
-	}
-	if (!p_rig.npc_key.is_empty()) {
-		sb.append(vformat("metadata/npc_key = \"%s\"\n", escape_tscn_string(p_rig.npc_key)));
-	}
-	if (!p_rig.race.is_empty()) {
-		sb.append(vformat("metadata/race = \"%s\"\n", escape_tscn_string(p_rig.race)));
-	}
-	sb.append(vformat("metadata/female = %s\n", p_rig.female ? "true" : "false"));
-	if (!p_rig.skeleton_path.is_empty()) {
-		sb.append(vformat("metadata/skeleton_path = \"%s\"\n", escape_tscn_string(p_rig.skeleton_path)));
-	}
-	sb.append("\n");
-
-	// Skeleton3D child node.
-	sb.append("[node name=\"Skeleton3D\" type=\"Skeleton3D\" parent=\".\"]\n");
-	for (size_t b = 0; b < p_rig.bones.size(); b++) {
-		const NpcBoneSpec &bone = p_rig.bones[b];
-		sb.append(vformat("bones/%d/name = \"%s\"\n", static_cast<int>(b), escape_tscn_string(bone.name)));
-		sb.append(vformat("bones/%d/parent = %d\n", static_cast<int>(b), bone.parent));
-		sb.append(vformat("bones/%d/rest = %s\n", static_cast<int>(b), format_transform3d(bone.rest_transform)));
-	}
-	sb.append("\n");
-
-	// MeshInstance3D child nodes under Skeleton3D.
+	emit_root_node(sb, p_rig);
+	emit_skeleton_node(sb, p_rig.bones);
 	for (size_t i = 0; i < p_rig.parts.size(); i++) {
-		const NpcPartMeshData &part = p_rig.parts[i];
-		const String node_name = sanitize_node_name(part.name, vformat("Part_%d", static_cast<int>(i)));
-		sb.append(vformat("[node name=\"%s\" type=\"MeshInstance3D\" parent=\"Skeleton3D\"]\n", escape_tscn_string(node_name)));
-		sb.append(vformat("mesh = SubResource(\"mesh_%d\")\n", static_cast<int>(i)));
-		if (!part.skin_bone_names.empty()) {
-			sb.append(vformat("skin = SubResource(\"skin_%d\")\n", static_cast<int>(i)));
-		}
-		sb.append("skeleton = NodePath(\"..\")\n");
-		const String mat = !part.material_path.is_empty() ? part.material_path : part.bgsm_override;
-		if (!mat.is_empty()) {
-			const auto it = mat_to_ext_id.find(mat.utf8().get_data());
-			if (it != mat_to_ext_id.end()) {
-				sb.append(vformat("surface_material_override/0 = ExtResource(\"mat_%d\")\n", it->second));
-			}
-		}
-		if (part.is_head_part) {
-			sb.append("metadata/is_head_part = true\n");
-		}
-		if (std::fabs(part.body_weight) > 1e-5f) {
-			sb.append(vformat("metadata/body_weight = %s\n", format_float(part.body_weight)));
-		}
-		sb.append("\n");
+		const int mat_id = find_part_material_id(p_rig.parts[i], mat_to_ext_id);
+		emit_part_mesh_instance(sb, i, p_rig.parts[i], mat_id);
 	}
 
 	r_tscn = sb.as_string();
@@ -351,14 +370,8 @@ bool write_npc_rig_file_atomic(const String &p_output_path, const String &p_cont
 		}
 	}
 
-	// Replace existing target if present (needed on Windows where rename fails if target exists).
-	if (FileAccess::exists(p_output_path)) {
-		DirAccess::remove_absolute(p_output_path);
-	}
-	const Error ren_err = DirAccess::rename_absolute(tmp_path, p_output_path);
-	if (ren_err != OK) {
+	if (!atomic_replace_file(tmp_path, p_output_path, r_error)) {
 		DirAccess::remove_absolute(tmp_path);
-		r_error = vformat("failed to rename '%s' to '%s' (err=%d)", tmp_path, p_output_path, static_cast<int>(ren_err));
 		return false;
 	}
 	return true;
