@@ -37,6 +37,7 @@
 #include "core/templates/rb_map.h"
 #include "core/templates/rb_set.h"
 #include "core/templates/rid_owner.h"
+#include "core/templates/safe_refcount.h"
 #include "core/variant/type_info.h"
 #include "core/variant/typed_array.h"
 #include "servers/display/display_server_enums.h"
@@ -81,7 +82,7 @@ public:
 
 private:
 	static RenderingDevice *singleton;
-	static SafeFlag background_pipeline_compilations_abandoned;
+	static SafeFlag background_pipeline_compilation_abandoned;
 
 	RenderingContextDriver *context = nullptr;
 	RenderingDeviceDriver *driver = nullptr;
@@ -2044,8 +2045,8 @@ public:
 
 	static RenderingDevice *get_singleton();
 
-	static void set_background_pipeline_compilations_abandoned(bool p_abandoned);
-	static bool are_background_pipeline_compilations_abandoned();
+	static void set_background_pipeline_compilation_abandoned(bool p_abandoned);
+	static bool is_background_pipeline_compilation_abandoned();
 
 	void make_current();
 

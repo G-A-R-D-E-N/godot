@@ -5287,6 +5287,10 @@ void Main::cleanup(bool p_force) {
 		ERR_FAIL_COND(!_start_success);
 	}
 
+#ifdef RD_ENABLED
+	RenderingDevice::set_background_pipeline_compilation_abandoned(true);
+#endif
+
 	// Printing in the usual way can become problematic during/after cleanup.
 	CoreGlobals::print_ready = false;
 

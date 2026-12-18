@@ -592,7 +592,7 @@ void SceneTree::initialize() {
 	GodotProfileZone("SceneTree::initialize");
 	ERR_FAIL_NULL(root);
 #ifdef RD_ENABLED
-	RenderingDevice::set_background_pipeline_compilations_abandoned(false);
+	RenderingDevice::set_background_pipeline_compilation_abandoned(false);
 #endif
 	MainLoop::initialize();
 	root->_set_tree(this);
@@ -862,7 +862,7 @@ void SceneTree::process_tweens(double p_delta, bool p_physics) {
 
 void SceneTree::finalize() {
 #ifdef RD_ENABLED
-	RenderingDevice::set_background_pipeline_compilations_abandoned(true);
+	RenderingDevice::set_background_pipeline_compilation_abandoned(true);
 #endif
 	_flush_delete_queue();
 

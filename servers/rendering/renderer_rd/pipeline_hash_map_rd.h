@@ -57,6 +57,11 @@ private:
 	HashMap<uint32_t, WorkerThreadPool::TaskID> compilation_tasks;
 	Mutex local_mutex;
 
+	struct BackgroundCompilation {
+		Key key;
+		uint32_t key_hash = 0;
+	};
+
 	bool _add_new_pipelines_to_map() {
 		thread_local Vector<uint32_t> hashes_added;
 		hashes_added.clear();
@@ -93,8 +98,10 @@ private:
 			}
 		}
 
-		for (const Pair<uint32_t, WorkerThreadPool::TaskID> &task : tasks_to_wait) {
-			WorkerThreadPool::get_singleton()->wait_for_task_completion(task.second);
+		for (Pair<uint32_t, WorkerThreadPool::TaskID> &task : tasks_to_wait) {
+			if (WorkerThreadPool::get_singleton()->wait_for_task_completion(task.second) == ERR_BUSY) {
+				task.second = WorkerThreadPool::INVALID_TASK_ID;
+			}
 		}
 
 		MutexLock local_lock(local_mutex);
@@ -106,12 +113,14 @@ private:
 		}
 	}
 
-	void _compile_background_pipeline(Key p_key) {
-		if (RD::are_background_pipeline_compilations_abandoned()) {
+	void _compile_background_pipeline(BackgroundCompilation p_compilation) {
+		if (RD::is_background_pipeline_compilation_abandoned()) {
+			MutexLock local_lock(local_mutex);
+			compilation_set.erase(p_compilation.key_hash);
 			return;
 		}
 
-		(creation_object->*creation_function)(p_key);
+		(creation_object->*creation_function)(p_compilation.key);
 	}
 
 public:
@@ -125,7 +134,7 @@ public:
 	void compile_pipeline(const Key &p_key, uint32_t p_key_hash, RSE::PipelineSource p_source, bool p_high_priority) {
 		DEV_ASSERT((creation_object != nullptr) && (creation_function != nullptr) && "Creation object and function was not set before attempting to compile a pipeline.");
 
-		if (!p_high_priority && RD::are_background_pipeline_compilations_abandoned()) {
+		if (!p_high_priority && RD::is_background_pipeline_compilation_abandoned()) {
 			return;
 		}
 
@@ -171,7 +180,7 @@ public:
 		if (p_high_priority) {
 			task_id = WorkerThreadPool::get_singleton()->add_template_task(creation_object, creation_function, p_key, true, "PipelineCompilation");
 		} else {
-			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_background_pipeline, p_key, false, "PipelineCompilation");
+			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_background_pipeline, BackgroundCompilation{ p_key, p_key_hash }, false, "PipelineCompilation");
 		}
 		compilation_tasks.insert(p_key_hash, task_id);
 	}
@@ -223,7 +232,9 @@ public:
 					return e->value();
 				} else {
 					// Pipeline could not be compiled due to an internal error. Store an empty RID so compilation is not attempted again.
-					hash_map[p_key_hash] = RID();
+					if (!RD::is_background_pipeline_compilation_abandoned()) {
+						hash_map[p_key_hash] = RID();
+					}
 					return RID();
 				}
 			} else {
