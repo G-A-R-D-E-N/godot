@@ -348,9 +348,14 @@ inline void bump_static_shadow_on_visibility(InstanceT *p_instance, bool p_force
 	}
 }
 
+template <typename InstanceT>
+inline bool is_range_end_only_visibility(const InstanceT *p_instance) {
+	return p_instance != nullptr && p_instance->visibility_parent == nullptr && p_instance->visibility_range_begin <= 0.0f && p_instance->visibility_range_end > 0.0f;
+}
+
 template <typename InstanceT, typename InstanceDataT, typename GeomDataT>
 inline bool is_instance_dynamic_shadow_caster(const InstanceT *p_instance) {
-	if (p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->skeleton.is_valid()) {
+	if (p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->skeleton.is_valid() || is_range_end_only_visibility(p_instance)) {
 		return true;
 	}
 	if (p_instance->base_data && static_cast<const GeomDataT *>(p_instance->base_data)->material_is_animated) {
@@ -410,7 +415,7 @@ inline bool is_dynamic_directional_shadow_caster(const InstanceDataT &p_idata, u
 		return true;
 	}
 	const auto *inst = p_idata.instance;
-	if (inst->skeleton.is_valid()) {
+	if (inst->skeleton.is_valid() || is_range_end_only_visibility(inst)) {
 		return true;
 	}
 	if (inst->base_data && static_cast<const GeomDataT *>(inst->base_data)->material_is_animated) {

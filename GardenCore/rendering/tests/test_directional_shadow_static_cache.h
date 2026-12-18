@@ -131,31 +131,17 @@ TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalid
 	idata.instance = &inst;
 	FakeScenario scenario;
 
-	CHECK_FALSE(is_dynamic_directional_shadow_caster<FakeInstanceData, FakeGeom>(idata, RSE::INSTANCE_MESH));
+	CHECK(is_dynamic_directional_shadow_caster<FakeInstanceData, FakeGeom>(idata, RSE::INSTANCE_MESH));
 
 	DirectionalCascadeCache c0 = make_cascade(10.0, -10.0, 10.0, scenario.static_shadow_invalidation.version);
 
-	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, true, false));
-	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0);
-	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
-
-	CHECK(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, true));
-	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0);
-	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
-
-	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, false));
-	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) == 0);
-
 	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, true, true));
-	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0);
-	scenario.static_shadow_invalidation.seal_frame();
-	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
-
-	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, false));
-	CHECK((idata.flags & FakeInstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) == 0);
-	c0.scenario_static_version = scenario.static_shadow_invalidation.version;
+	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, true));
+	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
 
 	inst.visibility_range_begin = 50.0f;
+	CHECK_FALSE(is_dynamic_directional_shadow_caster<FakeInstanceData, FakeGeom>(idata, RSE::INSTANCE_MESH));
 
 	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, false, true));
 	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
