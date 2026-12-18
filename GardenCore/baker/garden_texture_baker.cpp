@@ -635,6 +635,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("select_hlod_nodes_batch", "spec"),
 			&GardenTextureBaker::select_hlod_nodes_batch);
 	ClassDB::bind_method(
+			D_METHOD("bake_sun_cookie", "spec"),
+			&GardenTextureBaker::bake_sun_cookie);
+	ClassDB::bind_method(
 			D_METHOD("open_loose_cache_session", "roots"),
 			&GardenTextureBaker::open_loose_cache_session);
 	ClassDB::bind_method(
