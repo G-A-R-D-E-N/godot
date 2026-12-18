@@ -4,6 +4,10 @@
 
 #VERSION_DEFINES
 
+#ifdef USE_INT64_ATOMIC
+#extension GL_ARB_gpu_shader_int64 : require
+#endif
+
 #include "vgeo_visbuf_inc.glsl"
 
 layout(set = 0, binding = 0, std430) readonly buffer VisibleClustersBuffer {
