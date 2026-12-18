@@ -348,6 +348,14 @@ void copy_part_geometry(const radicle_mesh_part &p_rp, const PosedPartBuffers *p
 		compute_vertex_normals(r_out.positions, r_out.indices, r_out.normals);
 	}
 
+	if (use_posed && p_posed->tangents.size() == static_cast<size_t>(vc) * 4u) {
+		r_out.tangents.resize(vc * 4);
+		std::copy(p_posed->tangents.begin(), p_posed->tangents.end(), r_out.tangents.ptrw());
+	} else {
+		const float *tng = (use_posed && !p_posed->tangents.empty()) ? p_posed->tangents.data() : p_rp.tangents;
+		build_plain_tangents(nrm, tng, r_out.normals, r_out.tangents);
+	}
+
 	if (p_rp.uv0 != nullptr) {
 		r_out.uvs.resize(vc);
 		Vector2 *uvp = r_out.uvs.ptrw();
@@ -508,10 +516,15 @@ void process_single_rig_job(const NpcRigJob &p_job, const RadicleAbi *p_abi, Bat
 		return;
 	}
 
+	bool skipped_existing = false;
 	String write_err;
-	if (!write_npc_rig_file_atomic(p_job.output_path, tscn_text, write_err)) {
+	if (!write_npc_rig_file_atomic(p_job.output_path, tscn_text, p_job.overwrite, skipped_existing, write_err)) {
 		r_counters.unbakeable.fetch_add(1, std::memory_order_relaxed);
 		r_counters.add_error(vformat("[%s] %s", p_job.npc_key, write_err));
+		return;
+	}
+	if (skipped_existing) {
+		r_counters.skipped.fetch_add(1, std::memory_order_relaxed);
 		return;
 	}
 

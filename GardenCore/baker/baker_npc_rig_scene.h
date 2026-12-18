@@ -83,6 +83,12 @@ struct NpcRigSceneData {
 bool emit_npc_rig_tscn(const NpcRigSceneData &p_rig, String &r_tscn, String &r_error);
 
 // Thread-safe atomic file write (temp file in target directory + rename).
-bool write_npc_rig_file_atomic(const String &p_output_path, const String &p_content, String &r_error);
+// When p_overwrite is false and the destination already exists, returns true with r_skipped = true.
+bool write_npc_rig_file_atomic(
+		const String &p_output_path,
+		const String &p_content,
+		bool p_overwrite,
+		bool &r_skipped,
+		String &r_error);
 
 } // namespace GardenBaker
