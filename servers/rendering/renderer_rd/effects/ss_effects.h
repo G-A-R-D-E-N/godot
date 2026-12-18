@@ -110,6 +110,7 @@ class RenderSceneBuffersRD;
 namespace RendererRD {
 
 class CopyEffects;
+struct DepthPyramidBinding;
 
 class SSEffects {
 private:
