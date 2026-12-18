@@ -55,27 +55,32 @@ static bool _read_bool_env_or_setting(const char *p_env_name, const char *p_sett
 }
 
 bool VisbufPass::is_visbuf_hybrid_enabled() {
-	return _read_bool_env_or_setting("OPENCW_VISBUF_HYBRID", "rendering/occlusion/visbuf_hybrid", false);
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_HYBRID", "rendering/occlusion/visbuf_hybrid", false);
+	return enabled;
 }
 
 bool VisbufPass::is_visbuf_sw_raster_enabled() {
 	if (!is_visbuf_hybrid_enabled()) {
 		return false;
 	}
-	return _read_bool_env_or_setting("OPENCW_VISBUF_SW_RASTER", "rendering/occlusion/visbuf_sw_raster", true);
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_SW_RASTER", "rendering/occlusion/visbuf_sw_raster", true);
+	return enabled;
 }
 
 float VisbufPass::get_sw_threshold_px() {
-	if (OS::get_singleton() && OS::get_singleton()->has_environment("OPENCW_VISBUF_SW_THRESHOLD_PX")) {
-		String val = OS::get_singleton()->get_environment("OPENCW_VISBUF_SW_THRESHOLD_PX").strip_edges();
-		if (val.is_valid_float()) {
-			return CLAMP(val.to_float(), 1.0f, 64.0f);
+	static const float threshold = []() {
+		if (OS::get_singleton() && OS::get_singleton()->has_environment("OPENCW_VISBUF_SW_THRESHOLD_PX")) {
+			String val = OS::get_singleton()->get_environment("OPENCW_VISBUF_SW_THRESHOLD_PX").strip_edges();
+			if (val.is_valid_float()) {
+				return CLAMP(val.to_float(), 1.0f, 64.0f);
+			}
 		}
-	}
-	if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("rendering/occlusion/visbuf_sw_threshold_px")) {
-		return CLAMP(float(ProjectSettings::get_singleton()->get_setting("rendering/occlusion/visbuf_sw_threshold_px")), 1.0f, 64.0f);
-	}
-	return 8.0f;
+		if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("rendering/occlusion/visbuf_sw_threshold_px")) {
+			return CLAMP(float(ProjectSettings::get_singleton()->get_setting("rendering/occlusion/visbuf_sw_threshold_px")), 1.0f, 64.0f);
+		}
+		return 8.0f;
+	}();
+	return threshold;
 }
 
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {
@@ -389,6 +394,10 @@ RID VisbufPass::_ensure_depth_export_framebuffer(Ref<RenderSceneBuffersRD> p_ren
 
 void VisbufPass::_log_telemetry(const Size2i &p_viewport_size) {
 	telemetry_frames++;
+	static const bool telemetry_enabled = _read_bool_env_or_setting("OPENCW_VISBUF_TELEMETRY", "rendering/occlusion/visbuf_telemetry", false);
+	if (!telemetry_enabled && (!OS::get_singleton() || !OS::get_singleton()->is_stdout_verbose())) {
+		return;
+	}
 	if (telemetry_frames == 1 || (telemetry_frames % 120) == 0) {
 		print_line(vformat("VGEO_VISBUF_TELEMETRY active=1 atomic64=%d sw_raster=%d size=%dx%d frames=%d hw_clusters=%d sw_clusters=%d depth_exports=%d",
 				use_int64_atomics ? 1 : 0,
@@ -464,6 +473,9 @@ void VisbufPass::_reset_indirect_counters() {
 	uint32_t sw_init[4] = { 0u, 1u, 1u, 0u };
 	rd->buffer_update(sw_dispatch_indirect_buffer, 0, sizeof(sw_init), sw_init);
 	rd->buffer_clear(hw_draw_count_buffer, 0, 4 * sizeof(uint32_t));
+	if (!rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT) && hw_indirect_draws_buffer.is_valid() && max_clusters_capacity > 0) {
+		rd->buffer_clear(hw_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
+	}
 
 	uint32_t mat_init[MAX_MATERIAL_BUCKETS * 4];
 	for (uint32_t i = 0; i < MAX_MATERIAL_BUCKETS; i++) {
@@ -605,7 +617,7 @@ void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 }
 
 void VisbufPass::export_depth(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, const FrameParams &p_frame) {
-	if (!initialized) {
+	if (!initialized || p_render_buffers.is_null() || p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
 		return;
 	}
 	RID depth_only_fb = _ensure_depth_export_framebuffer(p_render_buffers);

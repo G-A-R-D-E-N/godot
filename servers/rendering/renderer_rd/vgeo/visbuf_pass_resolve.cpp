@@ -344,8 +344,11 @@ void VisbufPass::execute_frame(Ref<RenderSceneBuffersRD> p_render_buffers, const
 	if (p_targets.depth_framebuffer.is_valid()) {
 		export_depth(p_render_buffers, p_targets.depth_framebuffer, p_frame);
 	}
-	classify_tiles(p_render_buffers, p_inputs, p_frame);
-	resolve_materials(p_render_buffers, p_inputs, p_frame, p_targets);
+	const bool has_resolve_targets = p_targets.color_texture.is_valid() && p_targets.normal_roughness_texture.is_valid() && p_targets.velocity_texture.is_valid() && p_targets.albedo_texture.is_valid();
+	if (has_resolve_targets) {
+		classify_tiles(p_render_buffers, p_inputs, p_frame);
+		resolve_materials(p_render_buffers, p_inputs, p_frame, p_targets);
+	}
 	rd->draw_command_end_label();
 	_log_telemetry(p_frame.viewport_size);
 }
@@ -354,7 +357,7 @@ void VisbufPass::execute_from_render_data(RenderDataRD *p_render_data, Ref<Rende
 	if (!is_visbuf_hybrid_enabled() || !p_render_data || !p_render_data->scene_data || p_render_buffers.is_null()) {
 		return;
 	}
-	if (p_render_data->reflection_probe.is_valid() || p_render_buffers->get_view_count() > 1) {
+	if (p_render_data->reflection_probe.is_valid() || p_render_buffers->get_view_count() > 1 || p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
 		return;
 	}
 	const Size2i internal_size = p_render_buffers->get_internal_size();
@@ -380,13 +383,6 @@ void VisbufPass::execute_from_render_data(RenderDataRD *p_render_data, Ref<Rende
 		telemetry_hw_clusters += live_hw;
 		telemetry_sw_clusters += live_sw;
 		ResolveTargets targets;
-		targets.depth_framebuffer = _ensure_depth_export_framebuffer(p_render_buffers);
-		if (p_render_buffers->has_velocity_buffer(false)) {
-			targets.velocity_texture = p_render_buffers->get_velocity_buffer(false);
-		}
-		if (p_render_buffers->has_texture(RB_SCOPE_VISBUF, RB_VISBUF_ALBEDO)) {
-			targets.albedo_texture = p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_ALBEDO);
-		}
 		execute_frame(p_render_buffers, live_inputs, frame, targets);
 	}
 }

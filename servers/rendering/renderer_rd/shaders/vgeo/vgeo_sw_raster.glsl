@@ -70,8 +70,11 @@ void write_visbuf_pixel(ivec2 p_pixel, float p_depth, uint p_visible_cluster_id,
 	uint depth_bits = floatBitsToUint(clamp(p_depth, 0.0, 1.0));
 	uint prev_depth = imageAtomicMax(visbuf_depth_u32, p_pixel, depth_bits);
 	if (depth_bits > prev_depth) {
-		uint payload = vgeo_pack_payload32(p_visible_cluster_id, p_tri_id);
-		imageStore(visbuf_payload_u32, p_pixel, uvec4(payload, 0u, 0u, 0u));
+		memoryBarrierImage();
+		if (imageLoad(visbuf_depth_u32, p_pixel).r == depth_bits) {
+			uint payload = vgeo_pack_payload32(p_visible_cluster_id, p_tri_id);
+			imageStore(visbuf_payload_u32, p_pixel, uvec4(payload, 0u, 0u, 0u));
+		}
 	}
 #endif
 }
@@ -107,9 +110,7 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id) {
 		return;
 	}
 
-	if ((max_px.x - min_px.x) > 64 || (max_px.y - min_px.y) > 64) {
-		return;
-	}
+	max_px = min(max_px, min_px + ivec2(256));
 
 	float inv_area2 = 1.0 / area2;
 	float z0 = s_screen_pos[p_idx.x].z;

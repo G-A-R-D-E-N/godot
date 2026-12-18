@@ -94,7 +94,10 @@ void main() {
 	uint depth_bits = floatBitsToUint(depth);
 	uint prev_depth = imageAtomicMax(visbuf_depth_u32, pixel, depth_bits);
 	if (depth_bits > prev_depth) {
-		imageStore(visbuf_payload_u32, pixel, uvec4(v_vis_payload, 0u, 0u, 0u));
+		memoryBarrierImage();
+		if (imageLoad(visbuf_depth_u32, pixel).r == depth_bits) {
+			imageStore(visbuf_payload_u32, pixel, uvec4(v_vis_payload, 0u, 0u, 0u));
+		}
 	}
 #endif
 }
