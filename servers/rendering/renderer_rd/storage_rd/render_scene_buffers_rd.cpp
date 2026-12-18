@@ -33,6 +33,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_device_binds.h"
 #include "servers/rendering/rendering_server.h" // IWYU pragma: keep // Needed to bind RSE enums.
@@ -81,6 +82,13 @@ void RenderSceneBuffersRD::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_screen_space_aa"), &RenderSceneBuffersRD::get_screen_space_aa);
 	ClassDB::bind_method(D_METHOD("get_use_taa"), &RenderSceneBuffersRD::get_use_taa);
 	ClassDB::bind_method(D_METHOD("get_use_debanding"), &RenderSceneBuffersRD::get_use_debanding);
+
+	ClassDB::bind_method(D_METHOD("has_hiz_pyramid"), &RenderSceneBuffersRD::has_hiz_pyramid);
+	ClassDB::bind_method(D_METHOD("get_hiz_texture", "view"), &RenderSceneBuffersRD::get_hiz_texture, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("get_hiz_size"), &RenderSceneBuffersRD::get_hiz_size);
+	ClassDB::bind_method(D_METHOD("get_hiz_mipmaps"), &RenderSceneBuffersRD::get_hiz_mipmaps);
+	ClassDB::bind_method(D_METHOD("get_hiz_prev_view_proj", "view"), &RenderSceneBuffersRD::get_hiz_prev_view_proj, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("refresh_unified_hiz"), &RenderSceneBuffersRD::refresh_unified_hiz);
 }
 
 void RenderSceneBuffersRD::update_sizes(NamedTexture &p_named_texture) {
@@ -136,6 +144,11 @@ void RenderSceneBuffersRD::cleanup() {
 		free_named_texture(E.value);
 	}
 	named_textures.clear();
+
+	hiz_valid = false;
+	hiz_size = Size2i(0, 0);
+	hiz_mipmaps = 0;
+	hiz_view_count = 0;
 
 	// Clear weight_buffer / blur textures.
 	for (WeightBuffers &weight_buffer : weight_buffers) {
@@ -509,6 +522,13 @@ void RenderSceneBuffersRD::clear_context(const StringName &p_context) {
 	for (NTKey &key : to_free) {
 		free_named_texture(named_textures[key]);
 		named_textures.erase(key);
+	}
+
+	if (p_context == RB_SCOPE_UNIFIED_HIZ) {
+		hiz_valid = false;
+		hiz_size = Size2i(0, 0);
+		hiz_mipmaps = 0;
+		hiz_view_count = 0;
 	}
 }
 
@@ -912,4 +932,55 @@ float RenderSceneBuffersRD::get_luminance_multiplier() const {
 	// On mobile renderer when not using HDR2D we need to scale HDR values by two
 	// to fit 0-2 range color values into a UNORM buffer.
 	return (force_hdr || can_be_storage) ? 1.0 : 2.0;
+}
+
+bool RenderSceneBuffersRD::has_hiz_pyramid() const {
+	return hiz_valid && hiz_mipmaps > 0 && has_texture(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ);
+}
+
+RID RenderSceneBuffersRD::get_hiz_texture(uint32_t p_view) {
+	if (!has_hiz_pyramid() || p_view >= hiz_view_count) {
+		return RID();
+	}
+	return get_texture_slice(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ, p_view, 0, 1, hiz_mipmaps);
+}
+
+Projection RenderSceneBuffersRD::get_hiz_prev_view_proj(uint32_t p_view) const {
+	if (p_view >= HIZ_MAX_VIEWS) {
+		return Projection();
+	}
+	return hiz_prev_view_proj[p_view];
+}
+
+void RenderSceneBuffersRD::set_hiz_metadata(const Size2i &p_size, uint32_t p_mipmaps, uint32_t p_view_count, bool p_valid) {
+	hiz_size = p_size;
+	hiz_mipmaps = p_mipmaps;
+	hiz_view_count = p_view_count;
+	hiz_valid = p_valid;
+}
+
+void RenderSceneBuffersRD::set_hiz_prev_view_proj(uint32_t p_view, const Projection &p_view_proj) {
+	if (p_view < HIZ_MAX_VIEWS) {
+		hiz_prev_view_proj[p_view] = p_view_proj;
+	}
+}
+
+bool RenderSceneBuffersRD::refresh_unified_hiz() {
+	RendererRD::SSEffects *ss_effects = RendererRD::SSEffects::get_singleton();
+	if (!ss_effects || !RendererRD::SSEffects::is_unified_hiz_enabled()) {
+		return false;
+	}
+	return ss_effects->build_unified_hiz(Ref<RenderSceneBuffersRD>(this), true);
+}
+
+bool RenderSceneBuffersRD::refresh_unified_hiz_with_views(uint32_t p_view_count, const Projection *p_view_projections, const Transform3D &p_cam_transform) {
+	const bool ok = refresh_unified_hiz();
+	if (ok && p_view_projections != nullptr) {
+		const Projection view_mat(p_cam_transform.affine_inverse());
+		const uint32_t clamped_views = MIN(p_view_count, HIZ_MAX_VIEWS);
+		for (uint32_t v = 0; v < clamped_views; v++) {
+			hiz_prev_view_proj[v] = p_view_projections[v] * view_mat;
+		}
+	}
+	return ok;
 }

@@ -383,6 +383,10 @@ SSEffects::SSEffects() {
 			ssr_downsample_modes.push_back("\n#define MODE_ODD_WIDTH\n"); // SCREEN_SPACE_REFLECTION_DOWNSAMPLE_ODD_WIDTH
 			ssr_downsample_modes.push_back("\n#define MODE_ODD_HEIGHT\n"); // SCREEN_SPACE_REFLECTION_DOWNSAMPLE_ODD_HEIGHT
 			ssr_downsample_modes.push_back("\n#define MODE_ODD_WIDTH\n#define MODE_ODD_HEIGHT\n"); // SCREEN_SPACE_REFLECTION_DOWNSAMPLE_ODD_WIDTH_AND_HEIGHT
+			ssr_downsample_modes.push_back("\n#define MODE_NORMAL_ONLY\n");
+			ssr_downsample_modes.push_back("\n#define MODE_NORMAL_ONLY\n#define MODE_ODD_WIDTH\n");
+			ssr_downsample_modes.push_back("\n#define MODE_NORMAL_ONLY\n#define MODE_ODD_HEIGHT\n");
+			ssr_downsample_modes.push_back("\n#define MODE_NORMAL_ONLY\n#define MODE_ODD_WIDTH\n#define MODE_ODD_HEIGHT\n");
 
 			ssr.downsample_shader.initialize(ssr_downsample_modes);
 			ssr.downsample_shader_version = ssr.downsample_shader.version_create();
@@ -399,6 +403,12 @@ SSEffects::SSEffects() {
 			ssr_hiz_modes.push_back("\n#define MODE_ODD_HEIGHT\n"); // SCREEN_SPACE_REFLECTION_HIZ_ODD_HEIGHT
 			ssr_hiz_modes.push_back("\n#define MODE_ODD_WIDTH\n#define MODE_ODD_HEIGHT\n"); // SCREEN_SPACE_REFLECTION_HIZ_ODD_WIDTH_AND_HEIGHT
 			ssr_hiz_modes.push_back("\n#define MODE_DUAL\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_COPY\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_ODD_WIDTH\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_ODD_HEIGHT\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_ODD_WIDTH\n#define MODE_ODD_HEIGHT\n");
+			ssr_hiz_modes.push_back("\n#define MODE_MINMAX\n#define MODE_DUAL\n");
 
 			ssr.hiz_shader.initialize(ssr_hiz_modes);
 			ssr.hiz_shader_version = ssr.hiz_shader.version_create();
@@ -2113,14 +2123,16 @@ RID SSEffects::ssr_get_output(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 void SSEffects::ssr_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, SSRRenderBuffers &p_ssr_buffers, const RD::DataFormat p_color_format) {
 	const bool stochastic = GLOBAL_GET_CACHED(int, "rendering/environment/screen_space_reflection/backend") == 1;
 	const uint32_t rays = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/screen_space_reflection/stochastic/rays_per_pixel"), 1, 4);
-	if (p_ssr_buffers.half_size != ssr_half_size || p_ssr_buffers.stochastic != stochastic || p_ssr_buffers.rays != rays) {
+	const bool unified_hiz = is_unified_hiz_enabled();
+	if (p_ssr_buffers.half_size != ssr_half_size || p_ssr_buffers.stochastic != stochastic || p_ssr_buffers.rays != rays || p_ssr_buffers.unified_hiz != unified_hiz) {
 		p_render_buffers->clear_context(RB_SCOPE_SSR);
 	}
 	p_ssr_buffers.stochastic = stochastic;
 	p_ssr_buffers.rays = rays;
+	p_ssr_buffers.unified_hiz = unified_hiz;
 
 	Vector2i internal_size = p_render_buffers->get_internal_size();
-	p_ssr_buffers.size = ssr_half_size ? (internal_size / 2) : internal_size;
+	p_ssr_buffers.size = ssr_half_size ? Size2i(MAX(1, internal_size.width / 2), MAX(1, internal_size.height / 2)) : internal_size;
 
 	p_ssr_buffers.mipmaps = _depth_pyramid_mipmaps(p_ssr_buffers.size);
 
@@ -2128,11 +2140,12 @@ void SSEffects::ssr_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers,
 
 	uint32_t view_count = p_render_buffers->get_view_count();
 
-	if (ssr_half_size) {
-		p_render_buffers->create_texture(RB_SCOPE_SSR, RB_NORMAL_ROUGHNESS, RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, p_ssr_buffers.size, view_count);
+	if (!unified_hiz) {
+		if (ssr_half_size) {
+			p_render_buffers->create_texture(RB_SCOPE_SSR, RB_NORMAL_ROUGHNESS, RD::DATA_FORMAT_R8G8B8A8_UNORM, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, p_ssr_buffers.size, view_count);
+		}
+		p_render_buffers->create_texture(RB_SCOPE_SSR, RB_HIZ, RD::DATA_FORMAT_R32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, p_ssr_buffers.size, view_count, p_ssr_buffers.mipmaps);
 	}
-
-	p_render_buffers->create_texture(RB_SCOPE_SSR, RB_HIZ, RD::DATA_FORMAT_R32_SFLOAT, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, p_ssr_buffers.size, view_count, p_ssr_buffers.mipmaps);
 
 	if (stochastic) {
 		const Size2i ray_size(p_ssr_buffers.size.width * rays, p_ssr_buffers.size.height);
@@ -2217,8 +2230,10 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	RID nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
-	const StringName hiz_scope = _build_depth_pyramid(p_render_buffers, RB_SCOPE_SSR, p_ssr_buffers.size, p_ssr_buffers.mipmaps, ssr_half_size, p_normal_roughness_slices, p_copy_effects, "SSR");
-	p_ssr_buffers.hiz_scope = hiz_scope;
+	const DepthPyramidBinding hiz_binding = _build_depth_pyramid(p_render_buffers, RB_SCOPE_SSR, p_ssr_buffers.size, p_ssr_buffers.mipmaps, ssr_half_size, p_normal_roughness_slices, p_copy_effects, "SSR");
+	p_ssr_buffers.hiz_scope = hiz_binding.hiz_scope;
+	p_ssr_buffers.normal_scope = hiz_binding.normal_scope;
+	p_ssr_buffers.hiz_base_mip = hiz_binding.hiz_base_mip;
 
 	if (p_ssr_buffers.stochastic) {
 		screen_space_reflection_stochastic(p_render_buffers, p_ssr_buffers, p_normal_roughness_slices, p_max_steps, p_fade_in, p_fade_out, p_tolerance, p_projections, p_exposure, p_exposure_texture, p_temporal);
@@ -2259,8 +2274,8 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 			}
 		}
 
-		RID hiz_texture = p_render_buffers->get_texture_slice(hiz_scope, RB_HIZ, v, 0, 1, p_ssr_buffers.mipmaps);
-		RID normal_roughness_texture = ssr_half_size ? p_render_buffers->get_texture_slice(hiz_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
+		RID hiz_texture = p_render_buffers->get_texture_slice(hiz_binding.hiz_scope, RB_HIZ, v, hiz_binding.hiz_base_mip, 1, p_ssr_buffers.mipmaps);
+		RID normal_roughness_texture = ssr_half_size ? p_render_buffers->get_texture_slice(hiz_binding.normal_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
 		RID ssr_texture = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_SSR, v, 0);
 		RID mip_level_texture = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_MIP_LEVEL, v, 0);
 
@@ -2336,8 +2351,8 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 			push_constant.exposure = p_exposure;
 
 			RID depth_texture = p_render_buffers->get_depth_texture(v);
-			RID depth_half_texture = p_render_buffers->get_texture_slice(hiz_scope, RB_HIZ, v, 0);
-			RID normal_roughness_half_texture = p_render_buffers->get_texture_slice(hiz_scope, RB_NORMAL_ROUGHNESS, v, 0);
+			RID depth_half_texture = p_render_buffers->get_texture_slice(hiz_binding.hiz_scope, RB_HIZ, v, hiz_binding.hiz_base_mip);
+			RID normal_roughness_half_texture = p_render_buffers->get_texture_slice(hiz_binding.normal_scope, RB_NORMAL_ROUGHNESS, v, 0);
 			RID ssr_texture = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_SSR, v, 0, 1, p_ssr_buffers.mipmaps);
 			RID mip_level_texture = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_MIP_LEVEL, v, 0);
 			RID output_texture = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_FINAL, v, 0);
@@ -2378,6 +2393,8 @@ void SSEffects::screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_r
 	const RD::TextureFormat source_format = p_render_buffers->get_texture_format(source_context, source_name);
 	const bool temporal = has_source && GLOBAL_GET_CACHED(bool, "rendering/environment/screen_space_reflection/stochastic/temporal");
 	const StringName hiz_scope = p_ssr_buffers.hiz_scope != StringName() ? p_ssr_buffers.hiz_scope : RB_SCOPE_SSR;
+	const StringName normal_scope = p_ssr_buffers.normal_scope != StringName() ? p_ssr_buffers.normal_scope : hiz_scope;
+	const uint32_t hiz_base_mip = p_ssr_buffers.hiz_base_mip;
 
 	p_ssr_buffers.history_index ^= 1;
 	const StringName output_name = p_ssr_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0;
@@ -2396,8 +2413,8 @@ void SSEffects::screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_r
 	RID trace_shader = ssr.stochastic_shader.version_get_shader(ssr.stochastic_shader_version, SCREEN_SPACE_REFLECTION_STOCHASTIC_TRACE);
 	for (uint32_t v = 0; v < view_count; v++) {
 		RID source_texture = p_render_buffers->get_texture_slice(source_context, source_name, v, 0, 1, source_format.mipmaps);
-		RID hiz_texture = p_render_buffers->get_texture_slice(hiz_scope, RB_HIZ, v, 0, 1, p_ssr_buffers.mipmaps);
-		RID normal_roughness_texture = ssr_half_size ? p_render_buffers->get_texture_slice(hiz_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
+		RID hiz_texture = p_render_buffers->get_texture_slice(hiz_scope, RB_HIZ, v, hiz_base_mip, 1, p_ssr_buffers.mipmaps);
+		RID normal_roughness_texture = ssr_half_size ? p_render_buffers->get_texture_slice(normal_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
 
 		ScreenSpaceReflectionTracePushConstant push_constant;
 		push_constant.screen_size[0] = p_ssr_buffers.size.width;
@@ -2438,8 +2455,8 @@ void SSEffects::screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_r
 		for (uint32_t v = 0; v < view_count; v++) {
 			SSRFillInputs fill_inputs;
 			fill_inputs.scene_ubo = ssr.ubo;
-			fill_inputs.hiz = p_render_buffers->get_texture_slice(hiz_scope, RB_HIZ, v, 0);
-			fill_inputs.normal_roughness = ssr_half_size ? p_render_buffers->get_texture_slice(hiz_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
+			fill_inputs.hiz = p_render_buffers->get_texture_slice(hiz_scope, RB_HIZ, v, hiz_base_mip);
+			fill_inputs.normal_roughness = ssr_half_size ? p_render_buffers->get_texture_slice(normal_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
 			fill_inputs.ray_radiance = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_SSR_RAY_RADIANCE, v, 0);
 			fill_inputs.ray_hit = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_SSR_RAY_HIT, v, 0);
 			fill_inputs.trace_size = p_ssr_buffers.size;
@@ -2457,7 +2474,7 @@ void SSEffects::screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_r
 	RID resolve_shader = ssr.stochastic_shader.version_get_shader(ssr.stochastic_shader_version, resolve_mode);
 	RID temporal_shader = ssr.stochastic_shader.version_get_shader(ssr.stochastic_shader_version, SCREEN_SPACE_REFLECTION_STOCHASTIC_TEMPORAL);
 	for (uint32_t v = 0; v < view_count; v++) {
-		RID normal_roughness_trace = ssr_half_size ? p_render_buffers->get_texture_slice(hiz_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
+		RID normal_roughness_trace = ssr_half_size ? p_render_buffers->get_texture_slice(normal_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
 		RID resolved = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_SSR_RESOLVED, v, 0);
 		RID resolved_info = p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_SSR_RESOLVED_INFO, v, 0);
 
@@ -2480,7 +2497,7 @@ void SSEffects::screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_r
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, ssr.ubo));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>{ nearest_sampler, p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_SSR_RAY_RADIANCE, v, 0) }));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>{ nearest_sampler, p_render_buffers->get_texture_slice(RB_SCOPE_SSR, RB_SSR_RAY_HIT, v, 0) }));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>{ nearest_sampler, p_render_buffers->get_texture_slice(hiz_scope, RB_HIZ, v, 0, 1, p_ssr_buffers.mipmaps) }));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>{ nearest_sampler, p_render_buffers->get_texture_slice(hiz_scope, RB_HIZ, v, hiz_base_mip, 1, p_ssr_buffers.mipmaps) }));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>{ nearest_sampler, normal_roughness_trace }));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>{ nearest_sampler, p_render_buffers->get_depth_texture(v) }));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, Vector<RID>{ nearest_sampler, p_normal_roughness_slices[v] }));
@@ -2541,24 +2558,28 @@ void SSEffects::ssgi_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers
 	const Size2i internal_size = p_render_buffers->get_internal_size();
 	const Size2i trace_size = half_size ? Size2i(MAX(1, internal_size.width / 2), MAX(1, internal_size.height / 2)) : internal_size;
 
+	const bool unified_hiz = is_unified_hiz_enabled();
 	if (p_render_buffers->has_texture(RB_SCOPE_SSIL, RB_FINAL)) {
 		p_render_buffers->clear_context(RB_SCOPE_SSIL);
 	}
-	if (!p_ssil_buffers.traced || p_ssil_buffers.traced_half_size != half_size || p_ssil_buffers.rays != rays || p_ssil_buffers.trace_size != trace_size) {
+	if (!p_ssil_buffers.traced || p_ssil_buffers.traced_half_size != half_size || p_ssil_buffers.rays != rays || p_ssil_buffers.trace_size != trace_size || p_ssil_buffers.unified_hiz != unified_hiz) {
 		p_render_buffers->clear_context(RB_SCOPE_SSGI);
 	}
 	p_ssil_buffers.traced = true;
 	p_ssil_buffers.traced_half_size = half_size;
+	p_ssil_buffers.unified_hiz = unified_hiz;
 	p_ssil_buffers.rays = rays;
 	p_ssil_buffers.trace_size = trace_size;
 	p_ssil_buffers.mipmaps = _depth_pyramid_mipmaps(trace_size);
 
 	const uint32_t view_count = p_render_buffers->get_view_count();
 	const uint32_t usage = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
-	if (half_size) {
-		p_render_buffers->create_texture(RB_SCOPE_SSGI, RB_NORMAL_ROUGHNESS, RD::DATA_FORMAT_R8G8B8A8_UNORM, usage, RD::TEXTURE_SAMPLES_1, trace_size, view_count);
+	if (!unified_hiz) {
+		if (half_size) {
+			p_render_buffers->create_texture(RB_SCOPE_SSGI, RB_NORMAL_ROUGHNESS, RD::DATA_FORMAT_R8G8B8A8_UNORM, usage, RD::TEXTURE_SAMPLES_1, trace_size, view_count);
+		}
+		p_render_buffers->create_texture(RB_SCOPE_SSGI, RB_HIZ, RD::DATA_FORMAT_R32_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, trace_size, view_count, p_ssil_buffers.mipmaps);
 	}
-	p_render_buffers->create_texture(RB_SCOPE_SSGI, RB_HIZ, RD::DATA_FORMAT_R32_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, trace_size, view_count, p_ssil_buffers.mipmaps);
 
 	const Size2i ray_size(trace_size.width * rays, trace_size.height);
 	p_render_buffers->create_texture(RB_SCOPE_SSGI, RB_SSR_RAY_RADIANCE, RD::DATA_FORMAT_R16G16B16A16_SFLOAT, usage, RD::TEXTURE_SAMPLES_1, ray_size, view_count);
@@ -2604,7 +2625,7 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSIL
 	const int32_t history_frames = CLAMP(GLOBAL_GET_CACHED(int, "rendering/environment/ssgi/traced/history_frames"), 1, 255);
 
 	_update_scene_data_ubo(ssgi.ubo, view_count, p_settings.projections, p_settings.reprojections, p_settings.eye_offsets, p_settings.prev_projections, p_settings.cur_to_prev);
-	const StringName hiz_scope = _build_depth_pyramid(p_render_buffers, RB_SCOPE_SSGI, trace_size, p_ssil_buffers.mipmaps, half_size, p_normal_roughness_slices, p_copy_effects, "SSGI");
+	const DepthPyramidBinding hiz_binding = _build_depth_pyramid(p_render_buffers, RB_SCOPE_SSGI, trace_size, p_ssil_buffers.mipmaps, half_size, p_normal_roughness_slices, p_copy_effects, "SSGI");
 
 	p_ssil_buffers.history_index ^= 1;
 	const StringName output_name = p_ssil_buffers.history_index ? RB_SSR_OUTPUT_1 : RB_SSR_OUTPUT_0;
@@ -2629,8 +2650,8 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSIL
 	RID trace_shader = ssgi.shader.version_get_shader(ssgi.shader_version, trace_mode);
 	for (uint32_t v = 0; v < view_count; v++) {
 		RID source_texture = p_render_buffers->get_texture_slice(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE, v, 0, 1, source_format.mipmaps);
-		RID hiz_texture = p_render_buffers->get_texture_slice(hiz_scope, RB_HIZ, v, 0, 1, p_ssil_buffers.mipmaps);
-		RID normal_roughness_texture = half_size ? p_render_buffers->get_texture_slice(hiz_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
+		RID hiz_texture = p_render_buffers->get_texture_slice(hiz_binding.hiz_scope, RB_HIZ, v, hiz_binding.hiz_base_mip, 1, p_ssil_buffers.mipmaps);
+		RID normal_roughness_texture = half_size ? p_render_buffers->get_texture_slice(hiz_binding.normal_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
 
 		ScreenSpaceGITracePushConstant push_constant;
 		push_constant.screen_size[0] = trace_size.width;
@@ -2677,7 +2698,7 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSIL
 	RID resolve_shader = ssgi.shader.version_get_shader(ssgi.shader_version, SCREEN_SPACE_GI_RESOLVE);
 	RID temporal_shader = ssgi.shader.version_get_shader(ssgi.shader_version, SCREEN_SPACE_GI_TEMPORAL);
 	for (uint32_t v = 0; v < view_count; v++) {
-		RID normal_roughness_trace = half_size ? p_render_buffers->get_texture_slice(hiz_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
+		RID normal_roughness_trace = half_size ? p_render_buffers->get_texture_slice(hiz_binding.normal_scope, RB_NORMAL_ROUGHNESS, v, 0) : p_normal_roughness_slices[v];
 		RID resolved = p_render_buffers->get_texture_slice(RB_SCOPE_SSGI, RB_SSR_RESOLVED, v, 0);
 		RID resolved_info = p_render_buffers->get_texture_slice(RB_SCOPE_SSGI, RB_SSR_RESOLVED_INFO, v, 0);
 
@@ -2704,7 +2725,7 @@ void SSEffects::screen_space_gi(Ref<RenderSceneBuffersRD> p_render_buffers, SSIL
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, ssgi.ubo));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>{ nearest_sampler, p_render_buffers->get_texture_slice(RB_SCOPE_SSGI, RB_SSR_RAY_RADIANCE, v, 0) }));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>{ nearest_sampler, p_render_buffers->get_texture_slice(RB_SCOPE_SSGI, RB_SSR_RAY_HIT, v, 0) }));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>{ nearest_sampler, p_render_buffers->get_texture_slice(hiz_scope, RB_HIZ, v, 0, 1, p_ssil_buffers.mipmaps) }));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, Vector<RID>{ nearest_sampler, p_render_buffers->get_texture_slice(hiz_binding.hiz_scope, RB_HIZ, v, hiz_binding.hiz_base_mip, 1, p_ssil_buffers.mipmaps) }));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>{ nearest_sampler, normal_roughness_trace }));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 5, Vector<RID>{ nearest_sampler, p_render_buffers->get_depth_texture(v) }));
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 6, Vector<RID>{ nearest_sampler, p_normal_roughness_slices[v] }));
