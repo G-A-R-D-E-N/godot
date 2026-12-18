@@ -46,7 +46,6 @@
 #include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
 
 #ifdef WINDOWS_ENABLED
 #ifndef WIN32_LEAN_AND_MEAN
