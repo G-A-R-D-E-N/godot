@@ -83,6 +83,8 @@ baker_sources = [
     "baker_skin_tint_batch.cpp",
     "baker_skin_tint_math.cpp",
     "baker_vertex_occlusion.cpp",
+    "baker_worldspace_batch.cpp",
+    "baker_worldspace_tscn.cpp",
     "garden_texture_baker.cpp",
     "register_types.cpp",
 ]

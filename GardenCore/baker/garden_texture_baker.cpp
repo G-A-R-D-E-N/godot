@@ -46,6 +46,7 @@
 #include "baker_skin_tint.h"
 #include "baker_skin_tint_batch.h"
 #include "baker_vertex_occlusion.h"
+#include "baker_worldspace_batch.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
@@ -462,6 +463,10 @@ Dictionary GardenTextureBaker::bake_npc_rigs_batch(const String &p_radicle_lib_p
 	return GardenBaker::execute_npc_rigs_batch(p_radicle_lib_path, p_specs, p_max_threads);
 }
 
+Dictionary GardenTextureBaker::bake_worldspace_cells_batch(const Dictionary &p_spec) {
+	return GardenBaker::execute_worldspace_cells_batch(p_spec);
+}
+
 Array GardenTextureBaker::bake_skin_tint_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
 	return GardenBaker::execute_skin_tint_batch(_get_active_backend(), p_specs, p_writer);
 }
@@ -590,6 +595,7 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("bake_mesh_scenes_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_mesh_scenes_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_nif_batch_to_gpak", "radicle_lib_path", "specs", "writer"), &GardenTextureBaker::bake_nif_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_npc_rigs_batch", "radicle_lib_path", "specs", "max_threads"), &GardenTextureBaker::bake_npc_rigs_batch, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("bake_worldspace_cells_batch", "spec"), &GardenTextureBaker::bake_worldspace_cells_batch);
 	ClassDB::bind_method(D_METHOD("bake_skin_tint_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_skin_tint_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion", "positions", "normals", "indices", "options"), &GardenTextureBaker::bake_vertex_occlusion, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion_batch", "specs"), &GardenTextureBaker::bake_vertex_occlusion_batch);
