@@ -625,6 +625,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("far_shadow_raster_region", "spec"),
 			&GardenTextureBaker::far_shadow_raster_region);
 	ClassDB::bind_method(
+			D_METHOD("bake_sun_cookie", "spec"),
+			&GardenTextureBaker::bake_sun_cookie);
+	ClassDB::bind_method(
 			D_METHOD("open_loose_cache_session", "roots"),
 			&GardenTextureBaker::open_loose_cache_session);
 	ClassDB::bind_method(
