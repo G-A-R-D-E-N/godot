@@ -227,15 +227,11 @@ public:
 	~VisbufPass();
 
 	static bool is_visbuf_hybrid_enabled();
-	static bool is_hybrid_enabled() { return is_visbuf_hybrid_enabled(); }
 	static bool is_visbuf_sw_raster_enabled();
 	static float get_sw_threshold_px();
 
 	void initialize();
 	void cleanup();
-
-	bool is_initialized() const { return initialized; }
-	bool is_using_int64_atomics() const { return use_int64_atomics; }
 
 	bool ensure_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const Size2i &p_viewport_size);
 	void clear_visbuf(Ref<RenderSceneBuffersRD> p_render_buffers);
@@ -247,7 +243,6 @@ public:
 	void classify_tiles(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame);
 	void resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets);
 
-	static VisbufPass *get_singleton() { return singleton; }
 	static void render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers);
 	static void shutdown_singleton();
 
