@@ -127,7 +127,7 @@ void VisbufPass::_ensure_live_proxy_buffers() {
 bool VisbufPass::_populate_live_scene_batch(RenderDataRD *p_render_data, const FrameParams &p_frame, SceneInputs &r_inputs, uint32_t &r_hw_count, uint32_t &r_sw_count) {
 	r_hw_count = 0;
 	r_sw_count = 0;
-	if (!p_render_data || !p_render_data->instances || p_render_data->instances->is_empty()) {
+	if (!p_render_data || !p_render_data->instances || p_render_data->instances->size() == 0) {
 		return false;
 	}
 	_ensure_live_proxy_buffers();
