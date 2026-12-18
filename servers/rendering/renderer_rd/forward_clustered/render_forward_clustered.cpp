@@ -740,39 +740,12 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			} else if (indirect) {
 				rd->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
 			} else if (p_params->indirect_pass2_only && !shadow_pass && mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface)) {
-				RID ind_buf;
-				RID cnt_buf;
-				uint32_t ind_off = 0;
-				uint32_t cnt_off = 0;
-				uint32_t max_cnt = 0;
-				uint32_t stride = 0;
-				mesh_storage->mesh_surface_get_indirect_draw_pass2(mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
-				if (cnt_buf.is_valid()) {
-					rd->draw_list_draw_indirect_count(draw_list, index_array_rd.is_valid(), ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
-				} else {
-					rd->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), ind_buf, ind_off, max_cnt, stride);
-				}
+				_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, true);
 			} else if (!shadow_pass && mesh_storage->mesh_surface_has_indirect_draw(mesh_surface)) {
-				RID ind_buf;
-				RID cnt_buf;
-				uint32_t ind_off = 0;
-				uint32_t cnt_off = 0;
-				uint32_t max_cnt = 0;
-				uint32_t stride = 0;
-				mesh_storage->mesh_surface_get_indirect_draw(mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
-				if (cnt_buf.is_valid()) {
-					rd->draw_list_draw_indirect_count(draw_list, index_array_rd.is_valid(), ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
-				} else {
-					rd->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), ind_buf, ind_off, max_cnt, stride);
-				}
+				_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, false);
 				if constexpr (p_pass_mode == PASS_MODE_COLOR) {
 					if (mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface)) {
-						mesh_storage->mesh_surface_get_indirect_draw_pass2(mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
-						if (cnt_buf.is_valid()) {
-							rd->draw_list_draw_indirect_count(draw_list, index_array_rd.is_valid(), ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
-						} else {
-							rd->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), ind_buf, ind_off, max_cnt, stride);
-						}
+						_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, true);
 					}
 				}
 			} else {
@@ -2774,7 +2747,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	SceneShaderForwardClustered::ShaderSpecialization base_specialization = scene_shader.default_specialization;
 	base_specialization.use_depth_fog = p_render_data->environment.is_valid() && environment_get_fog_mode(p_render_data->environment) == RSE::EnvironmentFogMode::ENV_FOG_MODE_DEPTH;
 
-	const bool using_unified_hiz = !is_reflection_probe && rb_data.is_valid() && ss_effects && RendererRD::SSEffects::is_unified_hiz_enabled();
+	const bool using_unified_hiz = !is_reflection_probe && rb_data.is_valid() && _should_build_unified_hiz(p_render_data, using_ssr, using_ssil, depth_pass_mode);
+	Pass2PrepassContext prepass_ctx = { p_render_data, rb, rb_data, depth_pass_mode, depth_framebuffer, samplers, depth_prepass_uniform_buffer_index, reverse_cull, is_multiview, use_msaa, using_voxelgi, using_unified_hiz, texture_multisamples[msaa], base_specialization };
 
 	if (depth_pre_pass) { //depth pre pass
 		bool needs_pre_resolve = _needs_post_prepass_render(p_render_data, using_sdfgi || using_voxelgi || using_ddgi);
@@ -2802,21 +2776,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		RD::get_singleton()->draw_command_end_label();
 
-		if (use_msaa) {
-			RENDER_TIMESTAMP("Resolve Depth Pre-Pass (MSAA)");
-			RD::get_singleton()->draw_command_begin_label("Resolve Depth Pre-Pass (MSAA)");
-			if (depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI) {
-				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-					resolve_effects->resolve_gi(rb->get_depth_msaa(v), rb_data->get_normal_roughness_msaa(v), using_voxelgi ? rb_data->get_voxelgi_msaa(v) : RID(), rb->get_depth_texture(v), rb_data->get_normal_roughness(v), using_voxelgi ? rb_data->get_voxelgi(v) : RID(), rb->get_internal_size(), texture_multisamples[msaa]);
-				}
-			} else if (finish_depth) {
-				for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-					resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
-				}
-			}
-			RD::get_singleton()->draw_command_end_label();
-		}
-
+		_resolve_depth_prepass_msaa(prepass_ctx, finish_depth);
 		if (using_unified_hiz) {
 			ss_effects->build_unified_hiz(rb, true);
 		}
@@ -2838,42 +2798,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	if (depth_pre_pass && !is_reflection_probe && rb_data.is_valid()) {
-		RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
-		bool has_pass2_indirect = false;
-		if (mesh_storage) {
-			for (uint32_t i = 0; i < render_list[RENDER_LIST_OPAQUE].elements.size(); i++) {
-				GeometryInstanceSurfaceDataCache *el = render_list[RENDER_LIST_OPAQUE].elements[i];
-				void *ms = (depth_pass_mode == PASS_MODE_DEPTH) ? el->surface_shadow : el->surface;
-				if (ms && mesh_storage->mesh_surface_has_indirect_draw_pass2(ms)) {
-					has_pass2_indirect = true;
-					break;
-				}
-			}
-		}
-		if (has_pass2_indirect) {
-			RENDER_TIMESTAMP("Render Depth Pre-Pass (Pass 2)");
-			RD::get_singleton()->draw_command_begin_label("Render Depth Pre-Pass (Pass 2)");
-			RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data);
-			RenderListParameters pass2_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
-			pass2_params.indirect_pass2_only = true;
-			_render_list_with_draw_list(&pass2_params, depth_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
-			RD::get_singleton()->draw_command_end_label();
-
-			if (use_msaa) {
-				if (depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI) {
-					for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-						resolve_effects->resolve_gi(rb->get_depth_msaa(v), rb_data->get_normal_roughness_msaa(v), using_voxelgi ? rb_data->get_voxelgi_msaa(v) : RID(), rb->get_depth_texture(v), rb_data->get_normal_roughness(v), using_voxelgi ? rb_data->get_voxelgi(v) : RID(), rb->get_internal_size(), texture_multisamples[msaa]);
-					}
-				} else {
-					for (uint32_t v = 0; v < rb->get_view_count(); v++) {
-						resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
-					}
-				}
-			}
-			if (using_unified_hiz) {
-				ss_effects->build_unified_hiz(rb, true);
-			}
-		}
+		_run_pass2_depth_prepass(prepass_ctx);
 	}
 
 	RID normal_roughness_views[RendererSceneRender::MAX_RENDER_VIEWS];
@@ -2993,22 +2918,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 		}
 
-		if (ce_post_opaque_resolved_depth || (!depth_pre_pass && using_unified_hiz && use_msaa)) {
+		if (ce_post_opaque_resolved_depth) {
 			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
 				resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), texture_multisamples[msaa]);
 			}
 		}
-
-		if (using_unified_hiz) {
-			if (!depth_pre_pass) {
-				ss_effects->build_unified_hiz(rb, true);
-			}
-			const Projection view_mat(p_render_data->scene_data->cam_transform.affine_inverse());
-			const uint32_t vc = MIN(p_render_data->scene_data->view_count, uint32_t(RendererSceneRender::MAX_RENDER_VIEWS));
-			for (uint32_t v = 0; v < vc; v++) {
-				rb->set_hiz_prev_view_proj(v, p_render_data->scene_data->view_projection[v] * view_mat);
-			}
-		}
+		_finalize_unified_hiz(p_render_data, depth_pre_pass, using_unified_hiz, ce_post_opaque_resolved_depth);
 
 		RENDER_TIMESTAMP("Process Post Opaque Compositor Effects");
 		_process_compositor_effects(RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_OPAQUE, p_render_data);

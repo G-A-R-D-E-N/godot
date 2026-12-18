@@ -116,7 +116,19 @@ static bool _unified_texture_matches(const Ref<RenderSceneBuffersRD> &p_render_b
 			fmt.mipmaps == p_mipmaps;
 }
 
+static bool _ss_effects_refresh_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers) {
+	SSEffects *ss_effects = SSEffects::get_singleton();
+	if (!ss_effects || !SSEffects::is_unified_hiz_enabled()) {
+		return false;
+	}
+	return ss_effects->build_unified_hiz(p_render_buffers, true);
+}
+
 } //namespace
+
+void SSEffects::_register_hiz_callback(bool p_register) {
+	RenderSceneBuffersRD::set_hiz_refresh_callback(p_register ? &_ss_effects_refresh_unified_hiz : nullptr);
+}
 
 bool SSEffects::is_unified_hiz_enabled() {
 	static const bool env_disabled = OS::get_singleton() != nullptr &&

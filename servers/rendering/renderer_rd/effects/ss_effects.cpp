@@ -535,6 +535,7 @@ SSEffects::SSEffects() {
 			sss.pipelines[i].create_compute_pipeline(sss.shader.version_get_shader(sss.shader_version, i));
 		}
 	}
+	_register_hiz_callback(true);
 }
 
 void SSEffects::allocate_last_frame_buffer(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_use_ssil, bool p_use_ssr) {
@@ -639,6 +640,7 @@ void SSEffects::build_lighting_source_mipmaps(Ref<RenderSceneBuffersRD> p_render
 }
 
 SSEffects::~SSEffects() {
+	_register_hiz_callback(false);
 	{
 		// Cleanup SS Reflections
 		for (int i = 0; i < SCREEN_SPACE_REFLECTION_DOWNSAMPLE_MAX; i++) {

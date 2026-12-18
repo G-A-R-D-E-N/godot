@@ -205,6 +205,9 @@ private:
 	bool hiz_valid = false;
 	Projection hiz_prev_view_proj[HIZ_MAX_VIEWS];
 
+	void _reset_hiz_metadata();
+	static void _bind_hiz_methods();
+
 protected:
 	static void _bind_methods();
 
@@ -381,13 +384,15 @@ public:
 	RID get_velocity_depth_buffer();
 	RID get_reactive_buffer(bool p_get_msaa, uint32_t p_layer = 0, uint32_t p_layers = 1);
 
+	typedef bool (*HiZRefreshCallback)(Ref<RenderSceneBuffersRD>);
+	static void set_hiz_refresh_callback(HiZRefreshCallback p_callback);
+
 	bool has_hiz_pyramid() const;
 	RID get_hiz_texture(uint32_t p_view = 0);
 	Size2i get_hiz_size() const { return hiz_valid ? hiz_size : Size2i(0, 0); }
 	uint32_t get_hiz_mipmaps() const { return hiz_valid ? hiz_mipmaps : 0; }
 	Projection get_hiz_prev_view_proj(uint32_t p_view = 0) const;
 	bool refresh_unified_hiz();
-	bool refresh_unified_hiz_with_views(uint32_t p_view_count, const Projection *p_view_projections, const Transform3D &p_cam_transform);
 	void set_hiz_metadata(const Size2i &p_size, uint32_t p_mipmaps, uint32_t p_view_count, bool p_valid);
 	void set_hiz_prev_view_proj(uint32_t p_view, const Projection &p_view_proj);
 

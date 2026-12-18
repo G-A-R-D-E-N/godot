@@ -908,6 +908,28 @@ protected:
 	/* Rendering */
 
 	virtual void _render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) override;
+	struct Pass2PrepassContext {
+		RenderDataRD *render_data = nullptr;
+		Ref<RenderSceneBuffersRD> rb;
+		Ref<RenderBufferDataForwardClustered> rb_data;
+		PassMode depth_pass_mode = PASS_MODE_DEPTH;
+		RID depth_framebuffer;
+		RendererRD::MaterialStorage::Samplers samplers;
+		uint32_t uniform_buffer_index = 0;
+		bool reverse_cull = false;
+		bool is_multiview = false;
+		bool use_msaa = false;
+		bool using_voxelgi = false;
+		bool using_unified_hiz = false;
+		int samples = 1;
+		SceneShaderForwardClustered::ShaderSpecialization base_spec;
+	};
+	void _emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, bool p_pass2) const;
+	bool _has_indirect_opaque_surfaces(PassMode p_depth_pass_mode, bool p_pass2_only) const;
+	bool _should_build_unified_hiz(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssil, PassMode p_depth_pass_mode) const;
+	void _resolve_depth_prepass_msaa(const Pass2PrepassContext &p_ctx, bool p_finish_depth);
+	void _run_pass2_depth_prepass(const Pass2PrepassContext &p_ctx);
+	void _finalize_unified_hiz(RenderDataRD *p_render_data, bool p_depth_pre_pass, bool p_using_unified_hiz, bool p_resolved_depth);
 	virtual void _render_buffers_debug_draw(const RenderDataRD *p_render_data) override;
 
 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;
