@@ -215,6 +215,16 @@ TEST_CASE("[RayScene] The additive skip honors the project setting") {
 	CHECK_FALSE(RayScene::material_skip_additive(false, false));
 }
 
+TEST_CASE("[RayScene] Assembled triangle compaction defers small evictions and compacts at threshold") {
+	CHECK_FALSE(RayScene::should_compact_assembled_triangles(0, 0));
+	CHECK_FALSE(RayScene::should_compact_assembled_triangles(0, 1000000));
+	CHECK(RayScene::should_compact_assembled_triangles(1, 0));
+	CHECK_FALSE(RayScene::should_compact_assembled_triangles(50000, 10000000));
+	CHECK_FALSE(RayScene::should_compact_assembled_triangles(2499999, 10000000));
+	CHECK(RayScene::should_compact_assembled_triangles(2500000, 10000000));
+	CHECK(RayScene::should_compact_assembled_triangles(4000000, 30000000));
+}
+
 } // namespace TestRaySceneCast
 
 #endif
