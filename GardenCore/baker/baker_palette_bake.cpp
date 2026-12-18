@@ -336,8 +336,17 @@ void atlas_texel_plain(const AtlasBakeParams &p_params, const AtlasLevel &p_leve
 void atlas_texel_effect(const AtlasBakeParams &p_params, const AtlasLevel &p_level, const Tap &p_x, const Tap &p_y, float p_row, float p_alpha_row, uint8_t *r_q) {
 	const Palette &pal = p_params.pal;
 	const uint8_t *src = p_params.src;
-	for (int c = 0; c < 3; c++) {
-		r_q[c] = p_params.palette_colour ? palette_grey(pal, bilinear(src, p_level.offset, p_level.mip_w, p_x, p_y, 1, 1.0) / 255.0, p_row, c) : tinted(p_params.base, bilinear(src, p_level.offset, p_level.mip_w, p_x, p_y, c, 1.0) / 255.0, c);
+	if (p_params.palette_colour) {
+		const double grey = bilinear(src, p_level.offset, p_level.mip_w, p_x, p_y, 1, 1.0) / 255.0;
+		const Tap col = taps(grey, pal.w);
+		const Tap row = taps(clamp_d(static_cast<double>(p_row), 0.0, 1.0), pal.h);
+		for (int c = 0; c < 3; c++) {
+			r_q[c] = sample(pal, col, row, c);
+		}
+	} else {
+		for (int c = 0; c < 3; c++) {
+			r_q[c] = tinted(p_params.base, bilinear(src, p_level.offset, p_level.mip_w, p_x, p_y, c, 1.0) / 255.0, c);
+		}
 	}
 	r_q[3] = alpha_byte(pal, p_params.palette_alpha, bilinear(src, p_level.offset, p_level.mip_w, p_x, p_y, 3, 1.0) / 255.0, p_alpha_row, p_params.base[3]);
 }

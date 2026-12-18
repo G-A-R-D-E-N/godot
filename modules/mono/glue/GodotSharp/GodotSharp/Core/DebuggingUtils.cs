@@ -98,7 +98,8 @@ namespace Godot
             {
                 if (_ptr == null)
                     return;
-                NativeFuncs.godotsharp_stack_info_vector_destroy(ref this);
+                var native = this; // native destroy must not write through a field of a movable managed object
+                NativeFuncs.godotsharp_stack_info_vector_destroy(ref native);
                 _ptr = null;
             }
         }
