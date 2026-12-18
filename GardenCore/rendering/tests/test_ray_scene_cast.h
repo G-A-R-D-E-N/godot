@@ -35,6 +35,7 @@
 #ifdef RD_ENABLED
 
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 
 namespace TestRaySceneCast {
 
@@ -213,6 +214,38 @@ TEST_CASE("[RayScene] The additive skip honors the project setting") {
 	CHECK_FALSE(RayScene::material_skip_additive(true, false));
 	CHECK_FALSE(RayScene::material_skip_additive(false, true));
 	CHECK_FALSE(RayScene::material_skip_additive(false, false));
+}
+
+TEST_CASE("[RayScene] Material and shader change serials advance on edits") {
+	RendererRD::MaterialStorage *ms = RendererRD::MaterialStorage::get_singleton();
+	if (!ms) {
+		MESSAGE("SKIP: renderer material storage unavailable.");
+		return;
+	}
+	const RID parent = ms->material_allocate();
+	const RID next = ms->material_allocate();
+	ms->material_initialize(parent);
+	ms->material_initialize(next);
+	const uint64_t s0 = RendererRD::ray_scene_material_change_serial(parent);
+	CHECK(s0 != 0);
+	ms->material_set_param(parent, StringName("roughness"), 0.5f);
+	const uint64_t s1 = RendererRD::ray_scene_material_change_serial(parent);
+	CHECK(s1 != s0);
+	ms->material_set_next_pass(parent, next);
+	const uint64_t s2 = RendererRD::ray_scene_material_change_serial(parent);
+	CHECK(s2 != s1);
+	ms->material_set_param(next, StringName("roughness"), 0.25f);
+	CHECK(RendererRD::ray_scene_material_change_serial(parent) != s2);
+	ms->material_free(parent);
+	ms->material_free(next);
+	CHECK(RendererRD::ray_scene_material_change_serial(parent) == 0);
+
+	const RID shader = ms->shader_allocate();
+	ms->shader_initialize(shader);
+	const uint64_t sh0 = RendererRD::ray_scene_shader_code_serial();
+	ms->shader_set_code(shader, "shader_type spatial;\nvoid fragment() {}\n");
+	CHECK(RendererRD::ray_scene_shader_code_serial() != sh0);
+	ms->shader_free(shader);
 }
 
 } // namespace TestRaySceneCast

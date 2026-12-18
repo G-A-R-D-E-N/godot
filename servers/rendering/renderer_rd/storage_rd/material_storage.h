@@ -31,7 +31,6 @@
 #pragma once
 
 #include "core/templates/rid_owner.h"
-#include "core/templates/safe_refcount.h"
 #include "core/templates/self_list.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -303,7 +302,6 @@ private:
 		HashMap<StringName, Variant> params;
 		int32_t priority = 0;
 		RID next_pass;
-		uint64_t change_serial = 1;
 		SelfList<Material> update_element;
 
 		Dependency dependency;
@@ -318,8 +316,6 @@ private:
 
 	SelfList<Material>::List material_update_list;
 	Mutex material_update_list_mutex;
-	SafeNumeric<uint64_t> next_material_change_serial = SafeNumeric<uint64_t>(1);
-	SafeNumeric<uint64_t> shader_code_serial = SafeNumeric<uint64_t>(1);
 
 	static void _material_uniform_set_erased(void *p_material);
 
@@ -509,8 +505,6 @@ public:
 
 	virtual void material_set_next_pass(RID p_material, RID p_next_material) override;
 	RID material_get_next_pass(RID p_material) const;
-	uint64_t material_get_change_serial(RID p_material) const;
-	uint64_t get_shader_code_serial() const { return shader_code_serial.get(); }
 	virtual void material_set_render_priority(RID p_material, int priority) override;
 
 	virtual bool material_is_animated(RID p_material) override;

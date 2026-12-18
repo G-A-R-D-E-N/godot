@@ -441,7 +441,7 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 }
 
 void RayScene::_sync_material_cache_globals(uint64_t p_frame) {
-	const uint64_t shader_serial = MaterialStorage::get_singleton()->get_shader_code_serial();
+	const uint64_t shader_serial = ray_scene_shader_code_serial();
 	if (emission_scale != cached_emission_scale || skip_additive != cached_skip_additive || alpha_enabled != cached_alpha_enabled || emission_texture_array != cached_emission_texture_array || shader_serial != cached_shader_code_serial) {
 		material_cache.clear();
 		cached_emission_scale = emission_scale;
@@ -451,10 +451,11 @@ void RayScene::_sync_material_cache_globals(uint64_t p_frame) {
 		cached_shader_code_serial = shader_serial;
 		return;
 	}
-	if (material_cache.size() > 4096 && (p_frame & 63u) == 0u) {
+	if ((p_frame & 63u) == 0u && !material_cache.is_empty()) {
+		const bool over_cap = material_cache.size() > 4096;
 		LocalVector<RID> stale;
 		for (const KeyValue<RID, CachedMaterial> &kv : material_cache) {
-			if (p_frame > kv.value.last_used_frame && (p_frame - kv.value.last_used_frame) > 300u) {
+			if (ray_scene_material_change_serial(kv.key) == 0 || (over_cap && p_frame > kv.value.last_used_frame && (p_frame - kv.value.last_used_frame) > 300u)) {
 				stale.push_back(kv.key);
 			}
 		}
@@ -465,8 +466,7 @@ void RayScene::_sync_material_cache_globals(uint64_t p_frame) {
 }
 
 RayScene::CachedMaterial *RayScene::_resolve_cached_material(RID p_material, RID p_mesh, uint32_t p_surface, uint64_t p_frame) {
-	MaterialStorage *material_storage = MaterialStorage::get_singleton();
-	const uint64_t serial = material_storage->material_get_change_serial(p_material);
+	const uint64_t serial = ray_scene_material_change_serial(p_material);
 	CachedMaterial *cached = material_cache.getptr(p_material);
 	if (cached && cached->material_serial == serial) {
 		if (cached->last_used_frame != p_frame) {

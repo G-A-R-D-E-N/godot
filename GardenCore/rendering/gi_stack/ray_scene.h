@@ -55,6 +55,9 @@ class RenderGeometryInstance;
 
 namespace RendererRD {
 
+uint64_t ray_scene_material_change_serial(RID p_material);
+uint64_t ray_scene_shader_code_serial();
+
 class RayAccel;
 
 class RayScene {
