@@ -30,7 +30,6 @@
 
 #pragma once
 
-#include "servers/rendering/renderer_rd/effects/ss_effects_hiz.h"
 #include "servers/rendering/renderer_rd/pipeline_deferred_rd.h"
 #include "servers/rendering/renderer_rd/shaders/effects/cortao_filter.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/cortao_main.glsl.gen.h"
