@@ -58,6 +58,8 @@ baker_sources = [
     "baker_mesh_packer.cpp",
     "baker_nif_converter.cpp",
     "baker_nif_skin.cpp",
+    "baker_npc_rig_batch.cpp",
+    "baker_npc_rig_scene.cpp",
     "baker_openpbr_heights.cpp",
     "baker_openpbr_slots.cpp",
     "baker_palette_bake.cpp",
