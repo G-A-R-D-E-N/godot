@@ -206,4 +206,60 @@ TEST_CASE("[GardenBaker] HLOD selector returns wanted child and ancestor closure
 	CHECK(wanted[1] == 1);
 }
 
+TEST_CASE("[GardenBaker] LOD selectors terminate on a node that lists itself as a child") {
+	PackedInt32Array roots;
+	roots.push_back(0);
+	PackedInt32Array levels;
+	levels.push_back(1);
+	PackedVector3Array bmin;
+	bmin.push_back(Vector3(0, 0, 0));
+	PackedVector3Array bmax;
+	bmax.push_back(Vector3(10, 10, 10));
+	PackedInt32Array ch_off;
+	ch_off.push_back(0);
+	ch_off.push_back(1);
+	PackedInt32Array ch_idx;
+	ch_idx.push_back(0);
+	PackedFloat64Array ranges;
+	ranges.push_back(50.0);
+	ranges.push_back(50.0);
+
+	Dictionary quad;
+	quad["roots"] = roots;
+	quad["levels"] = levels;
+	PackedInt32Array zeros;
+	zeros.push_back(0);
+	quad["xs"] = zeros;
+	quad["ys"] = zeros;
+	quad["bounds_min"] = bmin;
+	quad["bounds_max"] = bmax;
+	quad["children_offsets"] = ch_off;
+	quad["children_indices"] = ch_idx;
+	quad["split_ranges"] = ranges;
+	quad["camera"] = Vector3(1, 1, 1);
+	const Dictionary quad_res = GardenBaker::select_quadtree_lod_batch(quad);
+	CHECK(PackedInt32Array(quad_res.get("node_indices", PackedInt32Array())).size() == 0);
+
+	PackedInt32Array parents;
+	parents.push_back(-1);
+	PackedByteArray has_rec;
+	has_rec.push_back(1);
+	Dictionary hlod;
+	hlod["roots"] = roots;
+	hlod["parents"] = parents;
+	hlod["levels"] = levels;
+	hlod["subtree_min"] = bmin;
+	hlod["subtree_max"] = bmax;
+	hlod["node_min"] = bmin;
+	hlod["node_max"] = bmax;
+	hlod["has_record"] = has_rec;
+	hlod["children_offsets"] = ch_off;
+	hlod["children_indices"] = ch_idx;
+	hlod["level_ranges"] = ranges;
+	hlod["camera"] = Vector3(1, 1, 1);
+	const PackedInt32Array wanted = GardenBaker::select_hlod_nodes_batch(hlod);
+	REQUIRE(wanted.size() == 1);
+	CHECK(wanted[0] == 0);
+}
+
 } // namespace TestClothAndLodSelect
