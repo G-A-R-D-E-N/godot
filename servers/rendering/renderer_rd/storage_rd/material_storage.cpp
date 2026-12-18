@@ -30,12 +30,12 @@
 
 #include "material_storage.h"
 
+#include "GardenCore/rendering/garden_render_hooks.h"
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/io/resource_loader.h"
 #include "core/math/projection.h"
 #include "core/templates/local_vector.h"
-#include "core/templates/safe_refcount.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -48,27 +48,6 @@
 #endif
 
 using namespace RendererRD;
-
-namespace RendererRD {
-uint64_t ray_scene_material_change_serial(RID p_material);
-uint64_t ray_scene_shader_code_serial();
-} // namespace RendererRD
-
-static SafeNumeric<uint64_t> s_next_material_change_serial(1);
-static SafeNumeric<uint64_t> s_shader_code_serial(1);
-static Mutex s_material_serial_mutex;
-static HashMap<RID, uint64_t> s_material_change_serials;
-
-static void bump_material_serial(RID p_rid) {
-	const uint64_t next = s_next_material_change_serial.increment();
-	MutexLock lock(s_material_serial_mutex);
-	s_material_change_serials[p_rid] = next;
-}
-
-static void erase_material_serial(RID p_rid) {
-	MutexLock lock(s_material_serial_mutex);
-	s_material_change_serials.erase(p_rid);
-}
 
 ///////////////////////////////////////////////////////////////////////////
 // UBI helper functions
@@ -2294,7 +2273,7 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 	ERR_FAIL_NULL(shader);
 
 	MutexLock lock(*shader->mutex);
-	s_shader_code_serial.increment();
+	garden_ray_scene_shader_changed();
 
 	shader->code = p_code;
 	String mode_string = ShaderLanguage::get_shader_type(p_code);
@@ -2416,7 +2395,7 @@ void MaterialStorage::shader_set_default_texture_parameter(RID p_shader, const S
 	if (shader->data) {
 		shader->data->set_default_texture_parameter(p_name, p_texture, p_index);
 	}
-	s_shader_code_serial.increment();
+	garden_ray_scene_shader_changed();
 
 	{
 		MutexLock lock(*shader->mutex);
@@ -2577,7 +2556,7 @@ void MaterialStorage::material_initialize(RID p_rid) {
 	material_owner.initialize_rid(p_rid);
 	Material *material = material_owner.get_or_null(p_rid);
 	material->self = p_rid;
-	bump_material_serial(p_rid);
+	garden_ray_scene_material_changed(p_rid);
 }
 
 void MaterialStorage::material_free(RID p_rid) {
@@ -2595,7 +2574,7 @@ void MaterialStorage::material_free(RID p_rid) {
 
 	material_set_shader(p_rid, RID()); //clean up shader
 	material->dependency.deleted_notify(p_rid);
-	erase_material_serial(p_rid);
+	garden_ray_scene_material_freed(p_rid);
 
 	MutexLock lock(material_update_list_mutex);
 	material_owner.free(p_rid);
@@ -2604,7 +2583,7 @@ void MaterialStorage::material_free(RID p_rid) {
 void MaterialStorage::material_set_shader(RID p_material, RID p_shader) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
-	bump_material_serial(p_material);
+	garden_ray_scene_material_changed(p_material);
 
 	if (material->data) {
 		memdelete(material->data);
@@ -2664,7 +2643,7 @@ MaterialStorage::ShaderData *MaterialStorage::material_get_shader_data(RID p_mat
 void MaterialStorage::material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
-	bump_material_serial(p_material);
+	garden_ray_scene_material_changed(p_material);
 
 	if (p_value.get_type() == Variant::NIL) {
 		material->params.erase(p_param);
@@ -2684,27 +2663,20 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 Variant MaterialStorage::material_get_param(RID p_material, const StringName &p_param) const {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL_V(material, Variant());
-	if (material->params.has(p_param)) {
-		return material->params[p_param];
-	} else {
-		return Variant();
-	}
+	return material->params.has(p_param) ? material->params[p_param] : Variant();
 }
 
 void MaterialStorage::material_set_next_pass(RID p_material, RID p_next_material) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
-
 	if (material->next_pass == p_next_material) {
 		return;
 	}
-
 	material->next_pass = p_next_material;
-	bump_material_serial(p_material);
+	garden_ray_scene_material_changed(p_material);
 	if (material->data) {
 		material->data->set_next_pass(p_next_material);
 	}
-
 	material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
 }
 
@@ -2712,33 +2684,6 @@ RID MaterialStorage::material_get_next_pass(RID p_material) const {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL_V(material, RID());
 	return material->next_pass;
-}
-
-uint64_t RendererRD::ray_scene_material_change_serial(RID p_material) {
-	MaterialStorage *storage = MaterialStorage::get_singleton();
-	if (!storage || p_material.is_null()) {
-		return 0;
-	}
-	MutexLock lock(s_material_serial_mutex);
-	const uint64_t *base = s_material_change_serials.getptr(p_material);
-	if (!base) {
-		return 0;
-	}
-	uint64_t serial = *base;
-	RID next = storage->material_get_next_pass(p_material);
-	for (int depth = 0; depth < 16 && next.is_valid(); depth++) {
-		const uint64_t *np = s_material_change_serials.getptr(next);
-		if (!np) {
-			break;
-		}
-		serial = serial * 1099511628211ULL ^ *np;
-		next = storage->material_get_next_pass(next);
-	}
-	return serial == 0 ? 1 : serial;
-}
-
-uint64_t RendererRD::ray_scene_shader_code_serial() {
-	return s_shader_code_serial.get();
 }
 
 void MaterialStorage::material_set_render_priority(RID p_material, int priority) {
@@ -2755,11 +2700,7 @@ bool MaterialStorage::material_is_animated(RID p_material) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL_V(material, false);
 	if (material->shader && material->shader->data) {
-		if (material->shader->data->is_animated()) {
-			return true;
-		} else if (material->next_pass.is_valid()) {
-			return material_is_animated(material->next_pass);
-		}
+		return material->shader->data->is_animated() || (material->next_pass.is_valid() && material_is_animated(material->next_pass));
 	}
 	return false; //by default nothing is animated
 }

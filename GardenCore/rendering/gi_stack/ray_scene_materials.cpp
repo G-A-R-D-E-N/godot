@@ -33,8 +33,10 @@
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 
 #include "core/config/project_settings.h"
+#include "core/os/mutex.h"
 #include "core/os/os.h"
 #include "core/templates/hashfuncs.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/sort_array.h"
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -645,4 +647,51 @@ float RayScene::light_energy(float p_energy, float p_intensity, RSE::LightType p
 		energy /= p_area_size.x * p_area_size.y;
 	}
 	return energy;
+}
+
+static SafeNumeric<uint64_t> s_next_material_change_serial(1);
+static SafeNumeric<uint64_t> s_shader_code_serial(1);
+static Mutex s_material_serial_mutex;
+static HashMap<RID, uint64_t> s_material_change_serials;
+
+void RendererRD::garden_ray_scene_material_changed(RID p_material) {
+	const uint64_t next = s_next_material_change_serial.increment();
+	MutexLock lock(s_material_serial_mutex);
+	s_material_change_serials[p_material] = next;
+}
+
+void RendererRD::garden_ray_scene_material_freed(RID p_material) {
+	MutexLock lock(s_material_serial_mutex);
+	s_material_change_serials.erase(p_material);
+}
+
+void RendererRD::garden_ray_scene_shader_changed() {
+	s_shader_code_serial.increment();
+}
+
+uint64_t RendererRD::ray_scene_material_change_serial(RID p_material) {
+	MaterialStorage *storage = MaterialStorage::get_singleton();
+	if (!storage || p_material.is_null()) {
+		return 0;
+	}
+	MutexLock lock(s_material_serial_mutex);
+	const uint64_t *base = s_material_change_serials.getptr(p_material);
+	if (!base) {
+		return 0;
+	}
+	uint64_t serial = *base;
+	RID next = storage->material_get_next_pass(p_material);
+	for (int depth = 0; depth < 16 && next.is_valid(); depth++) {
+		const uint64_t *np = s_material_change_serials.getptr(next);
+		if (!np) {
+			break;
+		}
+		serial = serial * 1099511628211ULL ^ *np;
+		next = storage->material_get_next_pass(next);
+	}
+	return serial == 0 ? 1 : serial;
+}
+
+uint64_t RendererRD::ray_scene_shader_code_serial() {
+	return s_shader_code_serial.get();
 }
