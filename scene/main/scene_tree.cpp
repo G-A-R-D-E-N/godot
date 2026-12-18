@@ -73,6 +73,10 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "servers/physics_3d/physics_server_3d.h"
 #endif // PHYSICS_3D_DISABLED
 
+#ifdef RD_ENABLED
+#include "servers/rendering/rendering_device.h"
+#endif
+
 void SceneTreeTimer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_time_left", "time"), &SceneTreeTimer::set_time_left);
 	ClassDB::bind_method(D_METHOD("get_time_left"), &SceneTreeTimer::get_time_left);
@@ -587,6 +591,9 @@ void SceneTree::set_group(const StringName &p_group, const String &p_name, const
 void SceneTree::initialize() {
 	GodotProfileZone("SceneTree::initialize");
 	ERR_FAIL_NULL(root);
+#ifdef RD_ENABLED
+	RenderingDevice::set_background_pipeline_compilation_abandoned(false);
+#endif
 	MainLoop::initialize();
 	root->_set_tree(this);
 }
@@ -854,6 +861,9 @@ void SceneTree::process_tweens(double p_delta, bool p_physics) {
 }
 
 void SceneTree::finalize() {
+#ifdef RD_ENABLED
+	RenderingDevice::set_background_pipeline_compilation_abandoned(true);
+#endif
 	_flush_delete_queue();
 
 	_flush_ugc();

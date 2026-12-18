@@ -189,6 +189,16 @@ RenderingDevice *RenderingDevice::get_singleton() {
 	return singleton;
 }
 
+SafeFlag RenderingDevice::background_pipeline_compilation_abandoned;
+
+void RenderingDevice::set_background_pipeline_compilation_abandoned(bool p_abandoned) {
+	background_pipeline_compilation_abandoned.set_to(p_abandoned);
+}
+
+bool RenderingDevice::is_background_pipeline_compilation_abandoned() {
+	return background_pipeline_compilation_abandoned.is_set();
+}
+
 /***************************/
 /**** ID INFRASTRUCTURE ****/
 /***************************/
