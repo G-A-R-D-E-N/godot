@@ -30,11 +30,11 @@
 
 #pragma once
 
+#include "GardenCore/gpak/gpak_writer.h"
 #include "baker_cpu_backend.h"
 #include "baker_gpu_backend.h"
 #include "baker_types.h"
 
-#include "GardenCore/gpak/gpak_writer.h"
 #include "core/object/object.h"
 #include "core/os/condition_variable.h"
 #include "core/os/mutex.h"
@@ -42,6 +42,7 @@
 #include "core/templates/hash_map.h"
 #include "core/variant/binder_common.h"
 #include "core/variant/dictionary.h"
+#include "core/variant/typed_array.h"
 
 class GardenTextureBaker : public Object {
 	GDCLASS(GardenTextureBaker, Object);
@@ -146,6 +147,7 @@ public:
 	Array bake_openpbr_haze_retro_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	Array bake_mesh_scenes_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	Array bake_nif_batch_to_gpak(const String &p_radicle_lib_path, const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	Dictionary bake_npc_rigs_batch(const String &p_radicle_lib_path, const TypedArray<Dictionary> &p_specs, int p_max_threads = 0);
 	Array bake_skin_tint_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	PackedFloat32Array bake_vertex_occlusion(
 			const PackedVector3Array &p_positions,
