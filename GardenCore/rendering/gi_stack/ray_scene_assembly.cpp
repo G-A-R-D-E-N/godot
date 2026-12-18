@@ -204,6 +204,7 @@ void RayScene::_assemble(const LocalVector<RID> &p_meshes) {
 	blas_nodes.clear();
 	triangles.clear();
 	assembled_meshes.clear();
+	dead_assembled_triangles = 0;
 	LocalVector<MeshEntry *> unique;
 	uint32_t node_total = 0;
 	uint32_t triangle_total = 0;

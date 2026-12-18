@@ -1495,15 +1495,14 @@ void RendererSceneCull::instance_geometry_set_material_overlay(RID p_instance, R
 void RendererSceneCull::instance_geometry_set_visibility_range(RID p_instance, float p_min, float p_max, float p_min_margin, float p_max_margin, RSE::VisibilityRangeFadeMode p_fade_mode) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
-
+	const bool was_range_end_only = is_range_end_only_visibility(instance);
 	instance->visibility_range_begin = p_min;
 	instance->visibility_range_end = p_max;
 	instance->visibility_range_begin_margin = p_min_margin;
 	instance->visibility_range_end_margin = p_max_margin;
 	instance->visibility_range_fade_mode = p_fade_mode;
-
+	invalidate_static_shadow_on_visibility_range_flip<InstanceData>(instance, was_range_end_only);
 	_update_instance_visibility_dependencies(instance);
-
 	if (instance->scenario && instance->visibility_index != -1) {
 		InstanceVisibilityData &vd = instance->scenario->instance_visibility[instance->visibility_index];
 		vd.range_begin = instance->visibility_range_begin;
@@ -1517,21 +1516,18 @@ void RendererSceneCull::instance_geometry_set_visibility_range(RID p_instance, f
 void RendererSceneCull::instance_set_visibility_parent(RID p_instance, RID p_parent_instance) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
-
+	const bool was_range_end_only = is_range_end_only_visibility(instance);
 	Instance *old_parent = instance->visibility_parent;
 	if (old_parent) {
 		old_parent->visibility_dependencies.erase(instance);
 		instance->visibility_parent = nullptr;
 		_update_instance_visibility_depth(old_parent);
 	}
-
 	Instance *parent = instance_owner.get_or_null(p_parent_instance);
 	ERR_FAIL_COND(p_parent_instance.is_valid() && !parent);
-
 	if (parent) {
 		parent->visibility_dependencies.insert(instance);
 		instance->visibility_parent = parent;
-
 		bool cycle_detected = _update_instance_visibility_depth(parent);
 		if (cycle_detected) {
 			ERR_PRINT("Cycle detected in the visibility dependencies tree. The latest change to visibility_parent will have no effect.");
@@ -1539,7 +1535,7 @@ void RendererSceneCull::instance_set_visibility_parent(RID p_instance, RID p_par
 			instance->visibility_parent = nullptr;
 		}
 	}
-
+	invalidate_static_shadow_on_visibility_range_flip<InstanceData>(instance, was_range_end_only);
 	_update_instance_visibility_dependencies(instance);
 }
 

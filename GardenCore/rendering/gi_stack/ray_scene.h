@@ -473,6 +473,7 @@ private:
 	HashSet<RID> assembled_meshes;
 	LocalVector<RenderGeometryInstance *> sorted_instances;
 	bool assembly_dirty = false;
+	uint32_t dead_assembled_triangles = 0;
 	SafeNumeric<uint32_t> feed_consumers;
 	struct FeedRecord {
 		Transform3D world;
@@ -733,6 +734,7 @@ private:
 	MeshEntry *_capture_mesh(RID p_mesh);
 	void _capture_surface(MeshEntry &r_mesh, uint32_t p_surface, const RenderingServerTypes::SurfaceData &p_surface_data);
 	void _build_blas(MeshEntry &p_mesh);
+	void _rebuild_tlas(LocalVector<BuildPrimitive> &r_primitives, uint32_t p_signature);
 	static void _init_budget_settings();
 	static void _append_mesh_to_buffers(MeshEntry *p_mesh, LocalVector<Node> &r_nodes, LocalVector<Triangle> &r_triangles, LocalVector<TriangleUv> &r_uvs);
 	bool _prepare_referenced_meshes(const Vector3 &p_camera_position, uint32_t p_skinned_cap, real_t p_skinned_reach2, LocalVector<RID> &r_referenced, LocalVector<SkinnedCandidate> &r_skinned_candidates);
@@ -785,10 +787,9 @@ public:
 	static bool is_needed();
 	static void watch_needed();
 	static void reset_needed_for_tests() { needed.clear(); }
-
+	static bool should_compact_assembled_triangles(uint32_t p_dead, uint32_t p_total);
 	void mesh_surface_added(RID p_mesh, uint32_t p_surface, const RenderingServerTypes::SurfaceData &p_surface_data);
 	void mesh_cleared(RID p_mesh);
-
 	void update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position);
 	void acquire_dirty_feed(FeedConsumer p_consumer) { feed_consumers.bit_or(p_consumer); }
 	void release_dirty_feed(FeedConsumer p_consumer) { feed_consumers.bit_and(~uint32_t(p_consumer)); }
