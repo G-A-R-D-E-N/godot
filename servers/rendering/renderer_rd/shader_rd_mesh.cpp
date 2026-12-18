@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "servers/rendering/renderer_rd/shader_rd.h"
+#include "servers/rendering/renderer_rd/shader_rd_mesh.h"
 
 #include "core/config/engine.h"
 #include "core/string/string_builder.h"

@@ -35,7 +35,7 @@
 #include "core/templates/rb_map.h"
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
-#include "drivers/vulkan/vulkan_mesh_shader_types.h"
+#include "drivers/vulkan/vulkan_mesh_shader_ext.h"
 #include "drivers/vulkan/vulkan_omm_types.h"
 #include "drivers/vulkan/vulkan_ser_types.h"
 #include "drivers/vulkan/vulkan_vma_reserve.h"

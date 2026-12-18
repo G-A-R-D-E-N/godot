@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "shader_rd.h"
+#include "shader_rd_mesh.h"
 
 #include "core/config/engine.h"
 #include "core/io/compression.h"
