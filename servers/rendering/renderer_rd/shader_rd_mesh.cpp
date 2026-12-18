@@ -32,6 +32,7 @@
 
 #include "core/config/engine.h"
 #include "core/string/string_builder.h"
+#include "core/version.h"
 
 void ShaderRD::setup_mesh(const char *p_task_code, const char *p_mesh_code, const char *p_fragment_code, const char *p_name) {
 	name = p_name;
