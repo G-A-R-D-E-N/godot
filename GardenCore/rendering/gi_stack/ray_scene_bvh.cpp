@@ -368,32 +368,36 @@ void RayScene::mesh_cleared(RID p_mesh) {
 void RayScene::_build_blas(MeshEntry &p_mesh) {
 	const uint32_t triangle_count = MIN(uint32_t(p_mesh.triangle_surface.size()), BLAS_LEAF_SIZE << BLAS_MAX_DEPTH);
 	LocalVector<BuildPrimitive> primitives;
-	primitives.resize(triangle_count);
-	for (uint32_t t = 0; t < triangle_count; t++) {
-		BuildPrimitive &p = primitives[t];
-		p.index = t;
-		for (int k = 0; k < 3; k++) {
-			p.bmin[k] = FLT_MAX;
-			p.bmax[k] = -FLT_MAX;
-		}
-		for (uint32_t v = 0; v < 3; v++) {
-			const Vector3 &position = p_mesh.positions[p_mesh.indices[t * 3 + v]];
+	const bool build_sw_bvh = accel == nullptr;
+	if (build_sw_bvh) {
+		primitives.resize(triangle_count);
+		for (uint32_t t = 0; t < triangle_count; t++) {
+			BuildPrimitive &p = primitives[t];
+			p.index = t;
 			for (int k = 0; k < 3; k++) {
-				p.bmin[k] = MIN(p.bmin[k], float(position[k]));
-				p.bmax[k] = MAX(p.bmax[k], float(position[k]));
+				p.bmin[k] = FLT_MAX;
+				p.bmax[k] = -FLT_MAX;
+			}
+			for (uint32_t v = 0; v < 3; v++) {
+				const Vector3 &position = p_mesh.positions[p_mesh.indices[t * 3 + v]];
+				for (int k = 0; k < 3; k++) {
+					p.bmin[k] = MIN(p.bmin[k], float(position[k]));
+					p.bmax[k] = MAX(p.bmax[k], float(position[k]));
+				}
+			}
+			for (int k = 0; k < 3; k++) {
+				p.centroid[k] = (p.bmin[k] + p.bmax[k]) * 0.5f;
 			}
 		}
-		for (int k = 0; k < 3; k++) {
-			p.centroid[k] = (p.bmin[k] + p.bmax[k]) * 0.5f;
-		}
+		build_bvh(primitives, BLAS_LEAF_SIZE, BLAS_MAX_DEPTH, p_mesh.nodes);
+	} else {
+		p_mesh.nodes.clear();
 	}
-
-	build_bvh(primitives, BLAS_LEAF_SIZE, BLAS_MAX_DEPTH, p_mesh.nodes);
 	p_mesh.bvh_source.clear();
 	if (p_mesh.skinned) {
 		p_mesh.bvh_source.resize(triangle_count);
 		for (uint32_t i = 0; i < triangle_count; i++) {
-			p_mesh.bvh_source[i] = primitives[i].index;
+			p_mesh.bvh_source[i] = build_sw_bvh ? primitives[i].index : i;
 		}
 	}
 
@@ -401,7 +405,7 @@ void RayScene::_build_blas(MeshEntry &p_mesh) {
 	p_mesh.bvh_uvs.clear();
 	p_mesh.bvh_uvs.resize(triangle_count);
 	for (uint32_t i = 0; i < triangle_count; i++) {
-		const uint32_t t = primitives[i].index;
+		const uint32_t t = build_sw_bvh ? primitives[i].index : i;
 		const Vector3 p0 = p_mesh.positions[p_mesh.indices[t * 3 + 0]];
 		const Vector3 e1 = p_mesh.positions[p_mesh.indices[t * 3 + 1]] - p0;
 		const Vector3 e2 = p_mesh.positions[p_mesh.indices[t * 3 + 2]] - p0;
@@ -421,6 +425,48 @@ void RayScene::_build_blas(MeshEntry &p_mesh) {
 	}
 	p_mesh.built = true;
 	p_mesh.build_serial = ++next_build_serial;
+}
+
+void RayScene::_rebuild_tlas(LocalVector<BuildPrimitive> &r_primitives, uint32_t p_signature) {
+	instance_signature = p_signature;
+	tlas_rebuilds++;
+	if (memcmp(albedo_sources, reported_albedo_sources, sizeof(albedo_sources)) != 0) {
+		memcpy(reported_albedo_sources, albedo_sources, sizeof(albedo_sources));
+		print_verbose(vformat("Ray scene albedo: gi_albedo %d (%d capped at 0.9), textured fallback %d, untextured %d, standard %d, default %d.", albedo_sources[ALBEDO_GI], albedo_sources[ALBEDO_GI_CAPPED], albedo_sources[ALBEDO_TEXTURED], albedo_sources[ALBEDO_UNTEXTURED], albedo_sources[ALBEDO_STANDARD], albedo_sources[ALBEDO_DEFAULT]));
+	}
+	if (!accel) {
+		build_bvh(r_primitives, TLAS_LEAF_SIZE, TLAS_MAX_DEPTH, tlas_nodes);
+	} else if (tlas_node_buffer.is_null()) {
+		tlas_nodes.resize(1);
+		tlas_nodes[0] = Node();
+	}
+	tlas_instance_order.resize(instances.size());
+	LocalVector<Instance> ordered;
+	ordered.resize(MAX(1u, instances.size()));
+	for (uint32_t i = 0; i < r_primitives.size(); i++) {
+		const uint32_t idx = r_primitives[i].index;
+		tlas_instance_order[idx] = i;
+		ordered[i] = instances[idx];
+	}
+	if (!ray_scene_instance_table_printed && GLOBAL_GET("rendering/global_illumination/ray_scene/print_instances")) {
+		ray_scene_instance_table_printed = true;
+		for (uint32_t order_index = 0; order_index < r_primitives.size(); order_index++) {
+			const uint32_t source_index = r_primitives[order_index].index;
+			if (source_index < instance_mesh_names.size()) {
+				const Vector3 origin = instance_mesh_positions[source_index];
+				print_line(vformat("Ray scene instance table: %d mesh \"%s\" position %.2f %.2f %.2f", int(order_index), instance_mesh_names[source_index], origin.x, origin.y, origin.z));
+			}
+		}
+	}
+	if (instances.is_empty()) {
+		ordered[0] = Instance();
+	}
+	if (!accel || tlas_node_buffer.is_null()) {
+		_ensure_buffer(tlas_node_buffer, tlas_node_capacity, tlas_nodes.size(), sizeof(Node), "Ray Scene TLAS Nodes");
+		RD::get_singleton()->buffer_update(tlas_node_buffer, 0, tlas_nodes.size() * sizeof(Node), tlas_nodes.ptr());
+	}
+	_ensure_buffer(instance_buffer, instance_capacity, ordered.size(), sizeof(Instance), "Ray Scene Instances");
+	RD::get_singleton()->buffer_update(instance_buffer, 0, ordered.size() * sizeof(Instance), ordered.ptr());
 }
 
 void RayScene::_ensure_buffer(RID &r_buffer, uint32_t &r_capacity, uint32_t p_count, uint32_t p_stride, const char *p_name) {

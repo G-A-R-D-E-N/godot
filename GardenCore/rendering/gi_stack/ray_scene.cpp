@@ -492,40 +492,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 
 	const bool rebuilt = signature != instance_signature || anchor_moved || need_assembly || tlas_node_buffer.is_null();
 	if (rebuilt) {
-		instance_signature = signature;
-		tlas_rebuilds++;
-		if (memcmp(albedo_sources, reported_albedo_sources, sizeof(albedo_sources)) != 0) {
-			memcpy(reported_albedo_sources, albedo_sources, sizeof(albedo_sources));
-			print_verbose(vformat("Ray scene albedo: gi_albedo %d (%d capped at 0.9), textured fallback %d, untextured %d, standard %d, default %d.", albedo_sources[ALBEDO_GI], albedo_sources[ALBEDO_GI_CAPPED], albedo_sources[ALBEDO_TEXTURED], albedo_sources[ALBEDO_UNTEXTURED], albedo_sources[ALBEDO_STANDARD], albedo_sources[ALBEDO_DEFAULT]));
-		}
-		build_bvh(primitives, TLAS_LEAF_SIZE, TLAS_MAX_DEPTH, tlas_nodes);
-		tlas_instance_order.resize(instances.size());
-		for (uint32_t i = 0; i < primitives.size(); i++) {
-			tlas_instance_order[primitives[i].index] = i;
-		}
-		LocalVector<Instance> ordered;
-		ordered.resize(MAX(1u, instances.size()));
-		for (uint32_t i = 0; i < primitives.size(); i++) {
-			ordered[i] = instances[primitives[i].index];
-		}
-		if (!ray_scene_instance_table_printed && GLOBAL_GET("rendering/global_illumination/ray_scene/print_instances")) {
-			ray_scene_instance_table_printed = true;
-			for (uint32_t order_index = 0; order_index < primitives.size(); order_index++) {
-				const uint32_t source_index = primitives[order_index].index;
-				if (source_index >= instance_mesh_names.size()) {
-					continue;
-				}
-				const Vector3 origin = instance_mesh_positions[source_index];
-				print_line(vformat("Ray scene instance table: %d mesh \"%s\" position %.2f %.2f %.2f", int(order_index), instance_mesh_names[source_index], origin.x, origin.y, origin.z));
-			}
-		}
-		if (instances.is_empty()) {
-			ordered[0] = Instance();
-		}
-		_ensure_buffer(tlas_node_buffer, tlas_node_capacity, tlas_nodes.size(), sizeof(Node), "Ray Scene TLAS Nodes");
-		_ensure_buffer(instance_buffer, instance_capacity, ordered.size(), sizeof(Instance), "Ray Scene Instances");
-		RD::get_singleton()->buffer_update(tlas_node_buffer, 0, tlas_nodes.size() * sizeof(Node), tlas_nodes.ptr());
-		RD::get_singleton()->buffer_update(instance_buffer, 0, ordered.size() * sizeof(Instance), ordered.ptr());
+		_rebuild_tlas(primitives, signature);
 	}
 
 	_poll_room_grid();
