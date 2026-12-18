@@ -353,6 +353,13 @@ inline bool is_range_end_only_visibility(const InstanceT *p_instance) {
 	return p_instance != nullptr && p_instance->visibility_parent == nullptr && p_instance->visibility_range_begin <= 0.0f && p_instance->visibility_range_end > 0.0f;
 }
 
+template <typename InstanceDataT, typename InstanceT>
+inline void invalidate_static_shadow_on_visibility_range_flip(const InstanceT *p_instance, bool p_was_range_end_only) {
+	if (p_was_range_end_only != is_range_end_only_visibility(p_instance)) {
+		invalidate_static_shadow_for_instance<InstanceDataT>(p_instance->scenario, p_instance);
+	}
+}
+
 template <typename InstanceT, typename InstanceDataT, typename GeomDataT>
 inline bool is_instance_dynamic_shadow_caster(const InstanceT *p_instance) {
 	if (p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->skeleton.is_valid() || is_range_end_only_visibility(p_instance)) {
@@ -455,10 +462,6 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 	const uint32_t shadow_base_type = r_idata.flags & InstanceDataT::FLAG_BASE_TYPE_MASK;
 	if (is_dynamic_directional_shadow_caster<InstanceDataT, GeomDataT>(r_idata, shadow_base_type)) {
 		return false;
-	}
-	const bool range_end_only = (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f);
-	if (range_end_only && p_any_hit && !p_now_hidden) {
-		return true;
 	}
 	if (p_now_hidden) {
 		r_idata.flags |= InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN;

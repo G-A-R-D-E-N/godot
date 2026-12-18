@@ -101,10 +101,15 @@ TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalid
 	struct FakeGeom {
 		bool material_is_animated = false;
 	};
+	struct FakeScenario;
 	struct FakeInstance {
+		RSE::InstanceType base_type = RSE::INSTANCE_MESH;
+		int array_index = -1;
+		FakeScenario *scenario = nullptr;
 		RID skeleton;
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb;
+		AABB prev_transformed_aabb;
 		int visibility_index = 42;
 		void *visibility_parent = nullptr;
 		float visibility_range_begin = 0.0f;
@@ -116,11 +121,13 @@ TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalid
 			FLAG_DYNAMIC_SHADOW_CASTER = (1 << 28),
 			FLAG_STATIC_SHADOW_VIS_HIDDEN = (1 << 29),
 		};
+		static bool casts_raster_shadow(uint32_t) { return true; }
 		uint32_t flags = RSE::INSTANCE_MESH;
 		FakeInstance *instance = nullptr;
 	};
 	struct FakeScenario {
 		StaticShadowInvalidationLog static_shadow_invalidation;
+		Vector<FakeInstanceData> instance_data;
 	};
 
 	FakeGeom geom;
@@ -130,6 +137,7 @@ TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalid
 	FakeInstanceData idata;
 	idata.instance = &inst;
 	FakeScenario scenario;
+	inst.scenario = &scenario;
 
 	CHECK(is_dynamic_directional_shadow_caster<FakeInstanceData, FakeGeom>(idata, RSE::INSTANCE_MESH));
 
@@ -165,6 +173,19 @@ TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalid
 	c0.scenario_static_version = scenario.static_shadow_invalidation.version;
 	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeInstanceData, FakeGeom>(idata, &scenario, true, true));
 	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	bool was_range_end_only = is_range_end_only_visibility(&inst);
+	inst.visibility_range_end = 80.0f;
+	invalidate_static_shadow_on_visibility_range_flip<FakeInstanceData>(&inst, was_range_end_only);
+	scenario.static_shadow_invalidation.seal_frame();
+	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	c0.scenario_static_version = scenario.static_shadow_invalidation.version;
+	was_range_end_only = is_range_end_only_visibility(&inst);
+	inst.visibility_range_end = 0.0f;
+	invalidate_static_shadow_on_visibility_range_flip<FakeInstanceData>(&inst, was_range_end_only);
+	scenario.static_shadow_invalidation.seal_frame();
+	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
 }
 
 TEST_CASE("[ShadowCache] Disjoint far AABBs in same frame do not invalidate near cascade") {
