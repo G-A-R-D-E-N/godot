@@ -85,18 +85,33 @@ private:
 	}
 
 	void _wait_for_all_pipelines() {
-		thread_local LocalVector<WorkerThreadPool::TaskID> tasks_to_wait;
-		tasks_to_wait.clear();
+		LocalVector<Pair<uint32_t, WorkerThreadPool::TaskID>> tasks_to_wait;
 		{
 			MutexLock local_lock(local_mutex);
 			for (KeyValue<uint32_t, WorkerThreadPool::TaskID> key_value : compilation_tasks) {
-				tasks_to_wait.push_back(key_value.value);
+				tasks_to_wait.push_back({ key_value.key, key_value.value });
 			}
 		}
 
-		for (WorkerThreadPool::TaskID task_id : tasks_to_wait) {
-			WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id);
+		for (const Pair<uint32_t, WorkerThreadPool::TaskID> &task : tasks_to_wait) {
+			WorkerThreadPool::get_singleton()->wait_for_task_completion(task.second);
 		}
+
+		MutexLock local_lock(local_mutex);
+		for (const Pair<uint32_t, WorkerThreadPool::TaskID> &task : tasks_to_wait) {
+			HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(task.first);
+			if (task_it != compilation_tasks.end() && task_it->value == task.second) {
+				compilation_tasks.remove(task_it);
+			}
+		}
+	}
+
+	void _compile_background_pipeline(Key p_key) {
+		if (RD::are_background_pipeline_compilations_abandoned()) {
+			return;
+		}
+
+		(creation_object->*creation_function)(p_key);
 	}
 
 public:
@@ -109,6 +124,10 @@ public:
 	// Start compilation of a pipeline ahead of time in the background. Returns true if the compilation was started, false if it wasn't required. Source is only used for collecting statistics.
 	void compile_pipeline(const Key &p_key, uint32_t p_key_hash, RSE::PipelineSource p_source, bool p_high_priority) {
 		DEV_ASSERT((creation_object != nullptr) && (creation_function != nullptr) && "Creation object and function was not set before attempting to compile a pipeline.");
+
+		if (!p_high_priority && RD::are_background_pipeline_compilations_abandoned()) {
+			return;
+		}
 
 		MutexLock local_lock(local_mutex);
 		if (compilation_set.has(p_key_hash)) {
@@ -148,7 +167,12 @@ public:
 #endif
 
 		// Queue a background compilation task.
-		WorkerThreadPool::TaskID task_id = WorkerThreadPool::get_singleton()->add_template_task(creation_object, creation_function, p_key, p_high_priority, "PipelineCompilation");
+		WorkerThreadPool::TaskID task_id;
+		if (p_high_priority) {
+			task_id = WorkerThreadPool::get_singleton()->add_template_task(creation_object, creation_function, p_key, true, "PipelineCompilation");
+		} else {
+			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_background_pipeline, p_key, false, "PipelineCompilation");
+		}
 		compilation_tasks.insert(p_key_hash, task_id);
 	}
 

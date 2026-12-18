@@ -81,6 +81,7 @@ public:
 
 private:
 	static RenderingDevice *singleton;
+	static SafeFlag background_pipeline_compilations_abandoned;
 
 	RenderingContextDriver *context = nullptr;
 	RenderingDeviceDriver *driver = nullptr;
@@ -2042,6 +2043,9 @@ public:
 	uint64_t get_device_allocs_by_object_type(uint32_t p_type) const;
 
 	static RenderingDevice *get_singleton();
+
+	static void set_background_pipeline_compilations_abandoned(bool p_abandoned);
+	static bool are_background_pipeline_compilations_abandoned();
 
 	void make_current();
 
