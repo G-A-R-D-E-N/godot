@@ -42,6 +42,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <string>
 #include <unordered_map>
 
 #ifdef WINDOWS_ENABLED
