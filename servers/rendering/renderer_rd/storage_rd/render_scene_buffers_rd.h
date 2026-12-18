@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/math/projection.h"
 #include "core/templates/hash_map.h"
 #include "servers/rendering/renderer_rd/effects/vrs.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
@@ -43,6 +44,9 @@
 
 #define RB_SCOPE_BUFFERS SNAME("render_buffers")
 #define RB_SCOPE_VRS SNAME("VRS")
+#define RB_SCOPE_UNIFIED_HIZ SNAME("rb_unified_hiz")
+
+#define RB_TEX_HIZ SNAME("hiz")
 
 #define RB_TEXTURE SNAME("texture")
 #define RB_TEX_COLOR SNAME("color")
@@ -193,6 +197,16 @@ private:
 	RendererRD::MaterialStorage::Samplers samplers;
 
 	void update_samplers();
+
+	static constexpr uint32_t HIZ_MAX_VIEWS = 2;
+	Size2i hiz_size = Size2i(0, 0);
+	uint32_t hiz_mipmaps = 0;
+	uint32_t hiz_view_count = 0;
+	bool hiz_valid = false;
+	Projection hiz_prev_view_proj[HIZ_MAX_VIEWS];
+
+	void _reset_hiz_metadata();
+	static void _bind_hiz_methods();
 
 protected:
 	static void _bind_methods();
@@ -369,6 +383,18 @@ public:
 
 	RID get_velocity_depth_buffer();
 	RID get_reactive_buffer(bool p_get_msaa, uint32_t p_layer = 0, uint32_t p_layers = 1);
+
+	typedef bool (*HiZRefreshCallback)(Ref<RenderSceneBuffersRD>);
+	static void set_hiz_refresh_callback(HiZRefreshCallback p_callback);
+
+	bool has_hiz_pyramid() const;
+	RID get_hiz_texture(uint32_t p_view = 0);
+	Size2i get_hiz_size() const { return hiz_valid ? hiz_size : Size2i(0, 0); }
+	uint32_t get_hiz_mipmaps() const { return hiz_valid ? hiz_mipmaps : 0; }
+	Projection get_hiz_prev_view_proj(uint32_t p_view = 0) const;
+	bool refresh_unified_hiz();
+	void set_hiz_metadata(const Size2i &p_size, uint32_t p_mipmaps, uint32_t p_view_count, bool p_valid);
+	void set_hiz_prev_view_proj(uint32_t p_view, const Projection &p_view_proj);
 
 	// Samplers adjusted with the mipmap bias that is best fit for the configuration of these render buffers.
 

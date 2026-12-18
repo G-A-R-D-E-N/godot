@@ -81,6 +81,7 @@ void RenderSceneBuffersRD::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_screen_space_aa"), &RenderSceneBuffersRD::get_screen_space_aa);
 	ClassDB::bind_method(D_METHOD("get_use_taa"), &RenderSceneBuffersRD::get_use_taa);
 	ClassDB::bind_method(D_METHOD("get_use_debanding"), &RenderSceneBuffersRD::get_use_debanding);
+	_bind_hiz_methods();
 }
 
 void RenderSceneBuffersRD::update_sizes(NamedTexture &p_named_texture) {
@@ -136,6 +137,7 @@ void RenderSceneBuffersRD::cleanup() {
 		free_named_texture(E.value);
 	}
 	named_textures.clear();
+	_reset_hiz_metadata();
 
 	// Clear weight_buffer / blur textures.
 	for (WeightBuffers &weight_buffer : weight_buffers) {
@@ -510,6 +512,10 @@ void RenderSceneBuffersRD::clear_context(const StringName &p_context) {
 		free_named_texture(named_textures[key]);
 		named_textures.erase(key);
 	}
+
+	if (p_context == RB_SCOPE_UNIFIED_HIZ) {
+		_reset_hiz_metadata();
+	}
 }
 
 // Allocate shared buffers
@@ -600,48 +606,6 @@ Ref<RenderBufferCustomDataRD> RenderSceneBuffersRD::get_custom_data(const String
 	Ref<RenderBufferCustomDataRD> ret = data_buffers[p_name];
 
 	return ret;
-}
-
-// Depth texture
-
-bool RenderSceneBuffersRD::has_depth_texture() {
-	if (render_target.is_null()) {
-		// not applicable when there is no render target (likely this is for a reflection probe)
-		return false;
-	}
-
-	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
-	RID depth = texture_storage->render_target_get_override_depth(render_target);
-	if (depth.is_valid()) {
-		return true;
-	} else {
-		return has_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH);
-	}
-}
-
-RID RenderSceneBuffersRD::get_depth_texture() {
-	if (render_target.is_null()) {
-		// not applicable when there is no render target (likely this is for a reflection probe)
-		return RID();
-	}
-
-	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
-	RID depth = texture_storage->render_target_get_override_depth(render_target);
-	if (depth.is_valid()) {
-		return depth;
-	} else {
-		return get_texture(RB_SCOPE_BUFFERS, RB_TEX_DEPTH);
-	}
-}
-
-RID RenderSceneBuffersRD::get_depth_texture(const uint32_t p_layer) {
-	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
-	RID depth_slice = texture_storage->render_target_get_override_depth_slice(render_target, p_layer);
-	if (depth_slice.is_valid()) {
-		return depth_slice;
-	} else {
-		return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_DEPTH, p_layer, 0);
-	}
 }
 
 // Subsampled textures.

@@ -178,6 +178,7 @@ public:
 			const PackedFloat64Array &p_layer,
 			const Dictionary &p_spec);
 	Dictionary far_shadow_raster_region(const Dictionary &p_spec);
+	Dictionary bake_sun_cookie(const Dictionary &p_spec);
 	Dictionary pack_ba2_audio_batch_to_gpak(
 			const PackedStringArray &p_ba2_paths,
 			const Dictionary &p_options,
@@ -188,6 +189,10 @@ public:
 			const Ref<GpakWriter> &p_writer,
 			int p_compression_mode = GpakWriter::COMPRESSION_ZSTD,
 			int p_saver_flags = 0);
+	int64_t open_loose_cache_session(const PackedStringArray &p_roots);
+	String locate_loose_cached(int64_t p_session_id, const PackedStringArray &p_rel_paths);
+	void close_loose_cache_session(int64_t p_session_id);
+	Array bake_hlod_layers_batch(const Array &p_specs, int p_max_threads = 0);
 };
 
 VARIANT_ENUM_CAST(GardenTextureBaker::Backend);

@@ -97,6 +97,13 @@
 				Batches character and NPC skin tinting, face tint layer compositing, hair tinting, and palette LUT row remapping across C++ worker threads. Decodes shared base diffuse, mask, and palette DDS files once per unique path across the batch, composites tint LUTs and face layers in parallel, runs GPU/CPU mipmap generation and BC1/BC3/BC7 encoding in a single wave, packs GSTF v2 [code].stex[/code] payloads (or returns raw RGBA8 when [code]return_rgba8[/code] is [code]true[/code]), and optionally commits entries directly into [param writer].
 			</description>
 		</method>
+		<method name="bake_sun_cookie">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Bakes an interior sun cookie: a square tiling texture of light transmission through cap patches, projected along the sun direction. [param spec] holds [code]patches[/code] (an [Array] of [Dictionary] with [code]vertices[/code], [code]indices[/code] and [code]alpha[/code]), optional [code]holes[/code] (an [Array] of [PackedVector3Array] polygons that restore full light), [code]to_light[/code], [code]top[/code], [code]step_rad[/code], [code]reach[/code] and optional [code]max_threads[/code]. Returns [code]ok[/code], [code]size[/code], [code]texels[/code], [code]scale[/code], [code]min_x[/code], [code]min_z[/code], [code]plane_y[/code], [code]height[/code], [code]altitude[/code], [code]grow_along[/code] and [code]grow_across[/code], or a [Dictionary] with [code]ok[/code] set to [code]false[/code] when the input is rejected.
+			</description>
+		</method>
 		<method name="bake_vertex_occlusion">
 			<return type="PackedFloat32Array" />
 			<param index="0" name="positions" type="PackedVector3Array" />

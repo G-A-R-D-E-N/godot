@@ -31,15 +31,23 @@
 #pragma once
 
 #include "core/math/vector2i.h"
+#include "core/string/string_name.h"
 #include "core/templates/rid.h"
 
 namespace RendererRD {
+
+struct DepthPyramidBinding {
+	StringName hiz_scope;
+	StringName normal_scope;
+	uint32_t hiz_base_mip = 0;
+};
 
 struct DepthPyramidCacheEntry {
 	enum Scope : uint8_t {
 		SCOPE_NONE,
 		SCOPE_SSR,
 		SCOPE_SSGI,
+		SCOPE_UNIFIED,
 	};
 
 	uint64_t frame = UINT64_MAX;

@@ -419,6 +419,7 @@ public:
 	FUNC3(mesh_surface_set_material, RID, int, RID)
 	FUNC2RC(RID, mesh_surface_get_material, RID, int)
 	FUNC8(mesh_surface_set_indirect_draw, RID, int, RID, uint32_t, RID, uint32_t, uint32_t, uint32_t)
+	FUNC3(mesh_surface_set_indirect_draw_pass2, RID, int, const Dictionary &)
 
 	FUNC2RC(RenderingServerTypes::SurfaceData, mesh_get_surface, RID, int)
 
