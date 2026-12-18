@@ -151,7 +151,8 @@ void MeshletDagCache::_save_blob_to_disk(const String &p_dir, uint64_t p_hash, c
 	}
 	DirAccess::make_dir_recursive_absolute(p_dir);
 	const String final_path = _blob_path_for_hash(p_dir, p_hash);
-	const String tmp_path = final_path + ".tmp";
+	const uint64_t tid = OS::get_singleton() ? uint64_t(OS::get_singleton()->get_thread_caller_id()) : 0u;
+	const String tmp_path = vformat("%s.%d.tmp", final_path, tid);
 	Error err = OK;
 	Ref<FileAccess> f = FileAccess::open(tmp_path, FileAccess::WRITE, &err);
 	if (err != OK || f.is_null()) {
@@ -174,6 +175,11 @@ bool MeshletDagCache::_lookup_memory(uint64_t p_hash, PackedByteArray &r_blob) {
 	const PackedByteArray *found = memory_cache.getptr(p_hash);
 	if (found == nullptr) {
 		return false;
+	}
+	const int64_t idx = lru_order.find(p_hash);
+	if (idx >= 0) {
+		lru_order.remove_at(uint32_t(idx));
+		lru_order.push_back(p_hash);
 	}
 	r_blob = *found;
 	return true;

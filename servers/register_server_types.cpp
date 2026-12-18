@@ -240,7 +240,6 @@ void register_server_types() {
 	GDREGISTER_CLASS(RenderSceneBuffersExtension);
 
 	GDREGISTER_CLASS(ShaderIncludeDB);
-	GDREGISTER_CLASS(MeshletDagCache);
 
 #ifdef RD_ENABLED
 	GDREGISTER_ABSTRACT_CLASS(RenderingDevice);
@@ -411,6 +410,8 @@ void unregister_server_types() {
 
 void register_server_singletons() {
 	OS::get_singleton()->benchmark_begin_measure("Servers", "Register Singletons");
+
+	GDREGISTER_CLASS(MeshletDagCache);
 
 	Engine::get_singleton()->add_singleton(Engine::Singleton("AccessibilityServer", AccessibilityServer::get_singleton(), "AccessibilityServer"));
 	Engine::get_singleton()->add_singleton(Engine::Singleton("AudioServer", AudioServer::get_singleton(), "AudioServer"));

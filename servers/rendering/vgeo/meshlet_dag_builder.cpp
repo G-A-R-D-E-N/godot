@@ -137,82 +137,80 @@ static void copy_bounds_to_node(const meshopt_Bounds &p_bounds, MeshletNode &r_n
 	r_node.parent_group_radius = p_bounds.radius;
 }
 
-static void append_meshlets_from_triangles(
-		const MeshletBuildInput &p_input,
-		const MeshletDagConfig &p_config,
-		const LocalVector<uint32_t> &p_tris,
-		uint32_t p_lod_level,
-		uint32_t p_group_id,
-		float p_self_error,
-		const float p_group_center[3],
-		float p_group_radius,
-		MeshletDagData &r_dag,
-		LocalVector<uint32_t> &r_new_node_indices) {
+struct DagBuildContext {
+	const MeshletBuildInput &input;
+	const MeshletDagConfig &config;
+	const LocalVector<uint32_t> &pos_remap;
+	uint32_t next_group_id = 0u;
+	MeshletDagData &dag;
+};
+
+struct GroupInfo {
+	uint32_t lod_level = 0u;
+	uint32_t group_id = MESHLET_INVALID_GROUP;
+	float self_error = 0.0f;
+	const float *center = nullptr;
+	float radius = 0.0f;
+};
+
+static MeshletNode build_meshlet_node(const meshopt_Meshlet &p_m, const meshopt_Bounds &p_bounds, const GroupInfo &p_info, const MeshletDagData &p_dag) {
+	MeshletNode node;
+	node.vertex_offset = p_dag.meshlet_vertices.size();
+	node.triangle_offset = p_dag.meshlet_triangles.size();
+	node.vertex_count = p_m.vertex_count;
+	node.triangle_count = p_m.triangle_count;
+	node.lod_level = p_info.lod_level;
+	node.group_id = p_info.group_id;
+	node.parent_group_id = MESHLET_INVALID_GROUP;
+	node.self_error = p_info.self_error;
+	node.parent_error = FLT_MAX;
+	copy_bounds_to_node(p_bounds, node);
+	if (p_info.center != nullptr) {
+		for (int k = 0; k < 3; k++) {
+			node.self_group_center[k] = p_info.center[k];
+			node.parent_group_center[k] = p_info.center[k];
+		}
+		node.self_group_radius = p_info.radius;
+		node.parent_group_radius = p_info.radius;
+	}
+	return node;
+}
+
+static void append_meshlets_from_triangles(DagBuildContext &r_ctx, const LocalVector<uint32_t> &p_tris, const GroupInfo &p_info, LocalVector<uint32_t> &r_new_node_indices) {
 	if (p_tris.is_empty()) {
 		return;
 	}
-	const size_t max_meshlets = meshopt_buildMeshletsBound(p_tris.size(), p_config.max_vertices, p_config.max_triangles);
+	const size_t max_meshlets = meshopt_buildMeshletsBound(p_tris.size(), r_ctx.config.max_vertices, r_ctx.config.max_triangles);
 	LocalVector<meshopt_Meshlet> meshlets;
 	LocalVector<unsigned int> m_verts;
 	LocalVector<unsigned char> m_tris;
 	meshlets.resize(uint32_t(max_meshlets));
-	m_verts.resize(uint32_t(max_meshlets * p_config.max_vertices));
-	m_tris.resize(uint32_t(max_meshlets * p_config.max_triangles * 3));
+	m_verts.resize(uint32_t(max_meshlets * r_ctx.config.max_vertices));
+	m_tris.resize(uint32_t(max_meshlets * r_ctx.config.max_triangles * 3));
 
 	const size_t count = meshopt_buildMeshlets(
-			meshlets.ptr(),
-			m_verts.ptr(),
-			m_tris.ptr(),
-			p_tris.ptr(),
-			p_tris.size(),
-			p_input.positions,
-			p_input.vertex_count,
-			p_input.position_stride,
-			p_config.max_vertices,
-			p_config.max_triangles,
-			p_config.cone_weight);
+			meshlets.ptr(), m_verts.ptr(), m_tris.ptr(), p_tris.ptr(), p_tris.size(),
+			r_ctx.input.positions, r_ctx.input.vertex_count, r_ctx.input.position_stride,
+			r_ctx.config.max_vertices, r_ctx.config.max_triangles, r_ctx.config.cone_weight);
 
 	for (size_t i = 0; i < count; i++) {
 		const meshopt_Meshlet &m = meshlets[uint32_t(i)];
 		unsigned int *mv = m_verts.ptr() + m.vertex_offset;
 		unsigned char *mt = m_tris.ptr() + m.triangle_offset;
 		meshopt_optimizeMeshlet(mv, mt, m.triangle_count, m.vertex_count);
-
 		const meshopt_Bounds bounds = meshopt_computeMeshletBounds(
-				mv, mt, m.triangle_count, p_input.positions, p_input.vertex_count, p_input.position_stride);
+				mv, mt, m.triangle_count, r_ctx.input.positions, r_ctx.input.vertex_count, r_ctx.input.position_stride);
 
-		MeshletNode node;
-		node.vertex_offset = r_dag.meshlet_vertices.size();
-		node.triangle_offset = r_dag.meshlet_triangles.size();
-		node.vertex_count = m.vertex_count;
-		node.triangle_count = m.triangle_count;
-		node.lod_level = p_lod_level;
-		node.group_id = p_group_id;
-		node.parent_group_id = MESHLET_INVALID_GROUP;
-		node.self_error = p_self_error;
-		node.parent_error = FLT_MAX;
-		copy_bounds_to_node(bounds, node);
-
-		if (p_group_center != nullptr) {
-			for (int k = 0; k < 3; k++) {
-				node.self_group_center[k] = p_group_center[k];
-				node.parent_group_center[k] = p_group_center[k];
-			}
-			node.self_group_radius = p_group_radius;
-			node.parent_group_radius = p_group_radius;
-		}
-
+		MeshletNode node = build_meshlet_node(m, bounds, p_info, r_ctx.dag);
 		for (uint32_t v = 0; v < m.vertex_count; v++) {
-			r_dag.meshlet_vertices.push_back(mv[v]);
+			r_ctx.dag.meshlet_vertices.push_back(mv[v]);
 		}
 		const uint32_t tri_bytes = m.triangle_count * 3u;
 		for (uint32_t t = 0; t < tri_bytes; t++) {
-			r_dag.meshlet_triangles.push_back(mt[t]);
+			r_ctx.dag.meshlet_triangles.push_back(mt[t]);
 		}
-
-		const uint32_t node_idx = r_dag.nodes.size();
-		r_dag.nodes.push_back(node);
-		r_new_node_indices.push_back(node_idx);
+		r_new_node_indices.push_back(r_ctx.dag.nodes.size());
+		r_ctx.dag.nodes.push_back(node);
 	}
 }
 
@@ -337,70 +335,57 @@ static void gather_group_triangles_and_bounds(
 			sizeof(float));
 }
 
-static void simplify_group_triangles(
-		const MeshletBuildInput &p_input,
-		const MeshletDagConfig &p_config,
-		const LocalVector<uint32_t> &p_group_tris,
-		const LocalVector<uint8_t> &p_vertex_locks,
-		const LocalVector<uint32_t> &p_pos_remap,
-		bool p_is_root_merge,
-		LocalVector<uint32_t> &r_out_tris,
-		float &r_simp_error) {
+static void simplify_group_triangles(const DagBuildContext &p_ctx, const LocalVector<uint32_t> &p_group_tris, const LocalVector<uint8_t> &p_vertex_locks, LocalVector<uint32_t> &r_out_tris, float &r_simp_error) {
 	r_simp_error = 0.0f;
 	const uint32_t in_tris = p_group_tris.size() / 3u;
-	uint32_t target_tris = uint32_t(double(in_tris) * double(p_config.simplify_ratio));
+	uint32_t target_tris = uint32_t(double(in_tris) * double(p_ctx.config.simplify_ratio));
 	if (target_tris < 1u) {
 		target_tris = 1u;
 	}
-	if (p_is_root_merge && target_tris > p_config.max_triangles) {
-		target_tris = p_config.max_triangles;
-	}
-
 	LocalVector<uint32_t> dst;
 	dst.resize(p_group_tris.size());
-	const unsigned int base_opts = meshopt_SimplifyLockBorder | meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute;
-	const float *attrs = (p_input.attribute_count > 0 && p_input.attributes != nullptr && p_input.attribute_weights != nullptr) ? p_input.attributes : nullptr;
-	const float *weights = attrs != nullptr ? p_input.attribute_weights : nullptr;
-	const size_t attr_count = attrs != nullptr ? p_input.attribute_count : 0;
-	const size_t attr_stride = attrs != nullptr ? p_input.attribute_stride : 0;
-
-	size_t out_count = meshopt_simplifyWithAttributes(
-			dst.ptr(),
-			p_group_tris.ptr(),
-			p_group_tris.size(),
-			p_input.positions,
-			p_input.vertex_count,
-			p_input.position_stride,
-			attrs,
-			attr_stride,
-			weights,
-			attr_count,
-			p_is_root_merge ? nullptr : p_vertex_locks.ptr(),
-			size_t(target_tris) * 3u,
-			FLT_MAX,
-			p_is_root_merge ? (meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute) : base_opts,
-			&r_simp_error);
-
-	if (p_is_root_merge && (out_count / 3u) > p_config.max_triangles) {
-		float sloppy_rel = 0.0f;
-		const uint32_t root_cap = p_config.max_vertices / 3u;
-		const uint32_t sloppy_target = (root_cap < p_config.max_triangles && root_cap >= 1u) ? root_cap : p_config.max_triangles;
-		out_count = meshopt_simplifySloppy(
-				dst.ptr(),
-				p_group_tris.ptr(),
-				p_group_tris.size(),
-				p_input.positions,
-				p_input.vertex_count,
-				p_input.position_stride,
-				nullptr,
-				size_t(sloppy_target) * 3u,
-				1.0f,
-				&sloppy_rel);
-		const float scale = meshopt_simplifyScale(p_input.positions, p_input.vertex_count, p_input.position_stride);
-		r_simp_error = sloppy_rel * scale;
+	const unsigned int opts = meshopt_SimplifyLockBorder | meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute;
+	const float *attrs = (p_ctx.input.attribute_count > 0 && p_ctx.input.attributes != nullptr && p_ctx.input.attribute_weights != nullptr) ? p_ctx.input.attributes : nullptr;
+	const size_t out_count = meshopt_simplifyWithAttributes(
+			dst.ptr(), p_group_tris.ptr(), p_group_tris.size(),
+			p_ctx.input.positions, p_ctx.input.vertex_count, p_ctx.input.position_stride,
+			attrs, attrs ? p_ctx.input.attribute_stride : 0, attrs ? p_ctx.input.attribute_weights : nullptr, attrs ? p_ctx.input.attribute_count : 0,
+			p_vertex_locks.ptr(), size_t(target_tris) * 3u, FLT_MAX, opts, &r_simp_error);
+	sanitize_triangles(p_ctx.input, dst.ptr(), out_count, p_ctx.pos_remap.ptr(), r_out_tris);
+	if (r_out_tris.is_empty()) {
+		r_out_tris = p_group_tris;
 	}
+}
 
-	sanitize_triangles(p_input, dst.ptr(), out_count, p_pos_remap.ptr(), r_out_tris);
+static void simplify_root_merge(const DagBuildContext &p_ctx, const LocalVector<uint32_t> &p_group_tris, LocalVector<uint32_t> &r_out_tris, float &r_simp_error) {
+	r_simp_error = 0.0f;
+	const uint32_t in_tris = p_group_tris.size() / 3u;
+	uint32_t target_tris = uint32_t(double(in_tris) * double(p_ctx.config.simplify_ratio));
+	if (target_tris < 1u) {
+		target_tris = 1u;
+	}
+	if (target_tris > p_ctx.config.max_triangles) {
+		target_tris = p_ctx.config.max_triangles;
+	}
+	LocalVector<uint32_t> dst;
+	dst.resize(p_group_tris.size());
+	const float *attrs = (p_ctx.input.attribute_count > 0 && p_ctx.input.attributes != nullptr && p_ctx.input.attribute_weights != nullptr) ? p_ctx.input.attributes : nullptr;
+	size_t out_count = meshopt_simplifyWithAttributes(
+			dst.ptr(), p_group_tris.ptr(), p_group_tris.size(),
+			p_ctx.input.positions, p_ctx.input.vertex_count, p_ctx.input.position_stride,
+			attrs, attrs ? p_ctx.input.attribute_stride : 0, attrs ? p_ctx.input.attribute_weights : nullptr, attrs ? p_ctx.input.attribute_count : 0,
+			nullptr, size_t(target_tris) * 3u, FLT_MAX, meshopt_SimplifySparse | meshopt_SimplifyErrorAbsolute, &r_simp_error);
+	if ((out_count / 3u) > p_ctx.config.max_triangles) {
+		float sloppy_rel = 0.0f;
+		const uint32_t root_cap = p_ctx.config.max_vertices / 3u;
+		const uint32_t sloppy_target = (root_cap < p_ctx.config.max_triangles && root_cap >= 1u) ? root_cap : p_ctx.config.max_triangles;
+		out_count = meshopt_simplifySloppy(
+				dst.ptr(), p_group_tris.ptr(), p_group_tris.size(),
+				p_ctx.input.positions, p_ctx.input.vertex_count, p_ctx.input.position_stride,
+				nullptr, size_t(sloppy_target) * 3u, 1.0f, &sloppy_rel);
+		r_simp_error = sloppy_rel * meshopt_simplifyScale(p_ctx.input.positions, p_ctx.input.vertex_count, p_ctx.input.position_stride);
+	}
+	sanitize_triangles(p_ctx.input, dst.ptr(), out_count, p_ctx.pos_remap.ptr(), r_out_tris);
 	if (r_out_tris.is_empty()) {
 		r_out_tris = p_group_tris;
 	}
@@ -449,21 +434,12 @@ static void enforce_single_root_meshlet(
 	}
 }
 
-static void build_dag_level(
-		const MeshletBuildInput &p_input,
-		const MeshletDagConfig &p_config,
-		const LocalVector<uint32_t> &p_pos_remap,
-		const LocalVector<uint32_t> &p_current_level,
-		uint32_t p_lod_level,
-		bool p_force_single_group,
-		uint32_t &r_next_group_id,
-		MeshletDagData &r_dag,
-		LocalVector<uint32_t> &r_next_level) {
+static void build_dag_level(DagBuildContext &r_ctx, const LocalVector<uint32_t> &p_current_level, uint32_t p_lod_level, bool p_force_single_group, LocalVector<uint32_t> &r_next_level) {
 	LocalVector<LocalVector<uint32_t>> groups;
-	partition_level_clusters(p_input, r_dag, p_current_level, p_pos_remap, p_config.target_group_size, p_force_single_group, groups);
+	partition_level_clusters(r_ctx.input, r_ctx.dag, p_current_level, r_ctx.pos_remap, r_ctx.config.target_group_size, p_force_single_group, groups);
 
 	LocalVector<uint8_t> vertex_locks;
-	compute_boundary_vertex_locks(r_dag, groups, p_pos_remap, p_input.vertex_count, vertex_locks);
+	compute_boundary_vertex_locks(r_ctx.dag, groups, r_ctx.pos_remap, r_ctx.input.vertex_count, vertex_locks);
 
 	r_next_level.clear();
 	const bool is_root_merge = (groups.size() == 1u);
@@ -476,22 +452,24 @@ static void build_dag_level(
 		LocalVector<uint32_t> grp_tris;
 		float max_child_err = 0.0f;
 		meshopt_Bounds grp_bounds = {};
-		gather_group_triangles_and_bounds(r_dag, grp_nodes, grp_tris, max_child_err, grp_bounds);
+		gather_group_triangles_and_bounds(r_ctx.dag, grp_nodes, grp_tris, max_child_err, grp_bounds);
 
 		LocalVector<uint32_t> simp_tris;
 		float simp_err = 0.0f;
-		simplify_group_triangles(p_input, p_config, grp_tris, vertex_locks, p_pos_remap, is_root_merge, simp_tris, simp_err);
 		if (is_root_merge) {
-			enforce_single_root_meshlet(p_input, p_config, p_pos_remap, simp_tris, simp_err);
+			simplify_root_merge(r_ctx, grp_tris, simp_tris, simp_err);
+			enforce_single_root_meshlet(r_ctx.input, r_ctx.config, r_ctx.pos_remap, simp_tris, simp_err);
+		} else {
+			simplify_group_triangles(r_ctx, grp_tris, vertex_locks, simp_tris, simp_err);
 		}
 
 		const float safe_err = (std::isfinite(simp_err) && simp_err >= 0.0f) ? simp_err : 0.0f;
 		const float min_step = 1e-6f * (grp_bounds.radius > 1.0f ? grp_bounds.radius : 1.0f);
 		const float parent_err = (max_child_err + safe_err > max_child_err + min_step) ? (max_child_err + safe_err) : (max_child_err + min_step);
-		const uint32_t group_id = r_next_group_id++;
+		const uint32_t group_id = r_ctx.next_group_id++;
 
 		for (uint32_t ci = 0; ci < grp_nodes.size(); ci++) {
-			MeshletNode &child = r_dag.nodes[grp_nodes[ci]];
+			MeshletNode &child = r_ctx.dag.nodes[grp_nodes[ci]];
 			child.parent_error = parent_err;
 			child.parent_group_id = group_id;
 			for (int k = 0; k < 3; k++) {
@@ -500,9 +478,8 @@ static void build_dag_level(
 			child.parent_group_radius = grp_bounds.radius;
 		}
 
-		append_meshlets_from_triangles(
-				p_input, p_config, simp_tris, p_lod_level + 1u, group_id,
-				parent_err, grp_bounds.center, grp_bounds.radius, r_dag, r_next_level);
+		const GroupInfo info = { p_lod_level + 1u, group_id, parent_err, grp_bounds.center, grp_bounds.radius };
+		append_meshlets_from_triangles(r_ctx, simp_tris, info, r_next_level);
 	}
 }
 
@@ -768,26 +745,27 @@ bool MeshletDagBuilder::build(const MeshletBuildInput &p_input, const MeshletDag
 	r_out.max_vertices = cfg.max_vertices;
 	r_out.max_triangles = cfg.max_triangles;
 
+	DagBuildContext ctx = { p_input, cfg, pos_remap, 0u, r_out };
 	LocalVector<uint32_t> current_level;
-	append_meshlets_from_triangles(p_input, cfg, clean_tris, 0u, MESHLET_INVALID_GROUP, 0.0f, nullptr, 0.0f, r_out, current_level);
+	const GroupInfo lod0_info = { 0u, MESHLET_INVALID_GROUP, 0.0f, nullptr, 0.0f };
+	append_meshlets_from_triangles(ctx, clean_tris, lod0_info, current_level);
 	if (current_level.is_empty()) {
 		r_out.clear();
 		return false;
 	}
 
 	uint32_t lod_level = 0u;
-	uint32_t next_group_id = 0u;
 	bool force_single_group = false;
 
 	while (current_level.size() > 1u && lod_level < MAX_DAG_ITERATIONS) {
 		LocalVector<uint32_t> next_level;
-		build_dag_level(p_input, cfg, pos_remap, current_level, lod_level, force_single_group, next_group_id, r_out, next_level);
+		build_dag_level(ctx, current_level, lod_level, force_single_group, next_level);
 		lod_level++;
 		force_single_group = (next_level.size() >= current_level.size());
 		current_level = next_level;
 	}
 
-	r_out.group_count = next_group_id;
+	r_out.group_count = ctx.next_group_id;
 	r_out.max_lod = lod_level;
 	r_out.root_node_index = current_level.is_empty() ? 0u : current_level[0];
 	return r_out.is_valid();
