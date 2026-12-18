@@ -2272,7 +2272,7 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 	ERR_FAIL_NULL(shader);
 
 	MutexLock lock(*shader->mutex);
-	shader_code_serial++;
+	shader_code_serial.increment();
 
 	shader->code = p_code;
 	String mode_string = ShaderLanguage::get_shader_type(p_code);
@@ -2394,6 +2394,7 @@ void MaterialStorage::shader_set_default_texture_parameter(RID p_shader, const S
 	if (shader->data) {
 		shader->data->set_default_texture_parameter(p_name, p_texture, p_index);
 	}
+	shader_code_serial.increment();
 
 	{
 		MutexLock lock(*shader->mutex);
@@ -2554,7 +2555,7 @@ void MaterialStorage::material_initialize(RID p_rid) {
 	material_owner.initialize_rid(p_rid);
 	Material *material = material_owner.get_or_null(p_rid);
 	material->self = p_rid;
-	material->change_serial = ++next_material_change_serial;
+	material->change_serial = next_material_change_serial.increment();
 }
 
 void MaterialStorage::material_free(RID p_rid) {
@@ -2580,7 +2581,7 @@ void MaterialStorage::material_free(RID p_rid) {
 void MaterialStorage::material_set_shader(RID p_material, RID p_shader) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
-	material->change_serial = ++next_material_change_serial;
+	material->change_serial = next_material_change_serial.increment();
 
 	if (material->data) {
 		memdelete(material->data);
@@ -2640,7 +2641,7 @@ MaterialStorage::ShaderData *MaterialStorage::material_get_shader_data(RID p_mat
 void MaterialStorage::material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
-	material->change_serial = ++next_material_change_serial;
+	material->change_serial = next_material_change_serial.increment();
 
 	if (p_value.get_type() == Variant::NIL) {
 		material->params.erase(p_param);
@@ -2676,7 +2677,7 @@ void MaterialStorage::material_set_next_pass(RID p_material, RID p_next_material
 	}
 
 	material->next_pass = p_next_material;
-	material->change_serial = ++next_material_change_serial;
+	material->change_serial = next_material_change_serial.increment();
 	if (material->data) {
 		material->data->set_next_pass(p_next_material);
 	}
