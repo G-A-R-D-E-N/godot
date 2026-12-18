@@ -43,3 +43,4 @@ if env["rendering_device"]:
 SConscript("dummy/SCsub")
 SConscript("environment/SCsub")
 SConscript("storage/SCsub")
+SConscript("vgeo/SCsub")
