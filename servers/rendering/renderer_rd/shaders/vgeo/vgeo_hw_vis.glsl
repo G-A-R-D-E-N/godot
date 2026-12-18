@@ -90,14 +90,5 @@ void main() {
 #ifdef USE_INT64_ATOMIC
 	uint64_t packed = (uint64_t(floatBitsToUint(depth)) << 32ul) | uint64_t(v_vis_payload);
 	imageAtomicMax(visbuf_u64, pixel, packed);
-#else
-	uint depth_bits = floatBitsToUint(depth);
-	uint prev_depth = imageAtomicMax(visbuf_depth_u32, pixel, depth_bits);
-	if (depth_bits > prev_depth) {
-		memoryBarrierImage();
-		if (imageLoad(visbuf_depth_u32, pixel).r == depth_bits) {
-			imageStore(visbuf_payload_u32, pixel, uvec4(v_vis_payload, 0u, 0u, 0u));
-		}
-	}
 #endif
 }

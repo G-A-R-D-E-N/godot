@@ -66,16 +66,6 @@ void write_visbuf_pixel(ivec2 p_pixel, float p_depth, uint p_visible_cluster_id,
 #ifdef USE_INT64_ATOMIC
 	uint64_t packed = vgeo_pack_vis64(p_depth, p_visible_cluster_id, p_tri_id);
 	imageAtomicMax(visbuf_u64, p_pixel, packed);
-#else
-	uint depth_bits = floatBitsToUint(clamp(p_depth, 0.0, 1.0));
-	uint prev_depth = imageAtomicMax(visbuf_depth_u32, p_pixel, depth_bits);
-	if (depth_bits > prev_depth) {
-		memoryBarrierImage();
-		if (imageLoad(visbuf_depth_u32, p_pixel).r == depth_bits) {
-			uint payload = vgeo_pack_payload32(p_visible_cluster_id, p_tri_id);
-			imageStore(visbuf_payload_u32, p_pixel, uvec4(payload, 0u, 0u, 0u));
-		}
-	}
 #endif
 }
 

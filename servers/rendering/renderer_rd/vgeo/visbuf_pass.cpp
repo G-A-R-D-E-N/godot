@@ -493,8 +493,10 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	}
 	_ensure_cluster_buffers(p_inputs.visible_cluster_count);
 	_reset_indirect_counters();
-
 	RD *rd = RD::get_singleton();
+	if (!rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT) && hw_indirect_draws_buffer.is_valid() && max_clusters_capacity > 0) {
+		rd->buffer_clear(hw_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
+	}
 	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(usc);
 
