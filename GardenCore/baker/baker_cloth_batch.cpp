@@ -201,7 +201,7 @@ void run_chain_job(ChainJob &r_job) {
 	}
 }
 
-void parse_chain_job(const Dictionary &p_spec, ChainJob &r_job) {
+const char *parse_chain_job(const Dictionary &p_spec, ChainJob &r_job) {
 	const PackedVector3Array pos = p_spec.get("positions", PackedVector3Array());
 	const PackedVector3Array vel = p_spec.get("velocities", PackedVector3Array());
 	const PackedVector3Array anim = p_spec.get("animated_positions", PackedVector3Array());
@@ -210,8 +210,17 @@ void parse_chain_job(const Dictionary &p_spec, ChainJob &r_job) {
 	const PackedFloat32Array swing = p_spec.get("max_swings", PackedFloat32Array());
 	const PackedFloat32Array blend = p_spec.get("blend_weights", PackedFloat32Array());
 	const int n = pos.size();
-	if (n < 2 || vel.size() != n || anim.size() < n || rest.size() < n - 1 || swing.size() < n - 1 || blend.size() < n - 1) {
-		return;
+	if (n < 2) {
+		return "fewer than 2 positions";
+	}
+	if (vel.size() != n) {
+		return "velocities size differs from positions";
+	}
+	if (anim.size() < n) {
+		return "animated_positions has fewer entries than positions";
+	}
+	if (rest.size() < n - 1 || swing.size() < n - 1 || blend.size() < n - 1) {
+		return "rest_lengths, max_swings or blend_weights has fewer than positions - 1 entries";
 	}
 	r_job.pos.assign(pos.ptr(), pos.ptr() + n);
 	r_job.prev = r_job.pos;
@@ -234,6 +243,7 @@ void parse_chain_job(const Dictionary &p_spec, ChainJob &r_job) {
 	r_job.dt = float(p_spec.get("dt", 0.0f));
 	r_job.damping = float(p_spec.get("damping", 0.0f));
 	r_job.valid = true;
+	return nullptr;
 }
 
 void cloth_group_worker(void *p_userdata, uint32_t p_index) {
@@ -251,7 +261,10 @@ Array step_cloth_chains_batch(const Array &p_chains, int p_max_threads) {
 	}
 	std::vector<ChainJob> jobs(count);
 	for (int i = 0; i < count; i++) {
-		parse_chain_job(Dictionary(p_chains[i]), jobs[i]);
+		const char *reason = parse_chain_job(Dictionary(p_chains[i]), jobs[i]);
+		if (reason) {
+			WARN_PRINT(vformat("Garden cloth: chain %d skipped, %s.", i, reason));
+		}
 	}
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 	const bool nested = pool && pool->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID;
