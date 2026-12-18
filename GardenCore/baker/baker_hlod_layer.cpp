@@ -135,8 +135,9 @@ Array bake_hlod_layers_batch(const Array &p_specs, int p_max_threads) {
 	}
 	std::vector<PackedByteArray> outputs(count);
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
-	const bool nested = pool && pool->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID;
-	if (count == 1 || p_max_threads == 1 || !pool || nested) {
+	const bool nested = pool && (pool->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
+			pool->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
+	if (count == 1 || p_max_threads == 1 || !pool || pool->get_thread_count() <= 1 || nested) {
 		for (int i = 0; i < count; i++) {
 			outputs[i] = encode_hlod_job(jobs[i]);
 		}

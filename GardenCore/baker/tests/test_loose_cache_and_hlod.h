@@ -36,6 +36,7 @@
 
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/object/worker_thread_pool.h"
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
@@ -78,6 +79,46 @@ TEST_CASE("[GardenBaker] Loose cache resolves case-insensitively, strips Data/, 
 	CHECK(GardenBaker::locate_loose_cached(sid, found_keys).is_empty());
 }
 
+TEST_CASE("[GardenBaker] Loose cache resolves case collisions independently of request order") {
+	const String root = TestUtils::get_temp_path("garden_loose_cache_collision_test");
+	Ref<DirAccess> da = DirAccess::create_for_path(root);
+	REQUIRE(da.is_valid());
+	REQUIRE(da->make_dir_recursive(root.path_join("textures")) == OK);
+	const String upper = root.path_join("textures/SAMPLE.dds");
+	const String lower = root.path_join("textures/sample.dds");
+	if (FileAccess::exists(upper)) {
+		REQUIRE(da->remove(upper) == OK);
+	}
+	if (FileAccess::exists(lower)) {
+		REQUIRE(da->remove(lower) == OK);
+	}
+	{
+		Ref<FileAccess> file = FileAccess::open(upper, FileAccess::WRITE);
+		REQUIRE(file.is_valid());
+		file->store_string("upper");
+	}
+	if (FileAccess::exists(lower)) {
+		return;
+	}
+	{
+		Ref<FileAccess> file = FileAccess::open(lower, FileAccess::WRITE);
+		REQUIRE(file.is_valid());
+		file->store_string("lower");
+	}
+	PackedStringArray roots;
+	roots.push_back(root);
+	PackedStringArray upper_request;
+	upper_request.push_back("Textures/SAMPLE.dds");
+	PackedStringArray lower_request;
+	lower_request.push_back("textures/sample.dds");
+	for (int order = 0; order < 2; order++) {
+		const int64_t sid = GardenBaker::open_loose_cache_session(roots);
+		CHECK(GardenBaker::locate_loose_cached(sid, order == 0 ? upper_request : lower_request) == lower);
+		CHECK(GardenBaker::locate_loose_cached(sid, order == 0 ? lower_request : upper_request) == lower);
+		GardenBaker::close_loose_cache_session(sid);
+	}
+}
+
 TEST_CASE("[GardenBaker] HLOD layers batch encodes BC3 and BC5 mip chains with clamped threads") {
 	PackedByteArray mip0;
 	mip0.resize(8 * 8 * 4);
@@ -106,12 +147,31 @@ TEST_CASE("[GardenBaker] HLOD layers batch encodes BC3 and BC5 mip chains with c
 	specs.push_back(bc3_spec);
 	specs.push_back(bc5_spec);
 
+	const Array serial = GardenBaker::bake_hlod_layers_batch(specs, 1);
 	const Array results = GardenBaker::bake_hlod_layers_batch(specs, 999999);
 	REQUIRE(results.size() == 2);
 	const PackedByteArray bc3_out = results[0];
 	const PackedByteArray bc5_out = results[1];
 	CHECK(bc3_out.size() == 80);
 	CHECK(bc5_out.size() == 80);
+	REQUIRE(serial.size() == 2);
+	CHECK(bc3_out == PackedByteArray(serial[0]));
+	CHECK(bc5_out == PackedByteArray(serial[1]));
+
+	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+	if (pool && pool->get_thread_count() > 1) {
+		struct NestedBake {
+			Array specs;
+			Array result;
+		} nested{ specs, Array() };
+		auto bake = [](void *p_data, uint32_t) {
+			auto &job = *static_cast<NestedBake *>(p_data);
+			job.result = GardenBaker::bake_hlod_layers_batch(job.specs, 2);
+		};
+		const auto group = pool->add_native_group_task(bake, &nested, 1, 1, true);
+		pool->wait_for_group_task_completion(group);
+		CHECK(nested.result == serial);
+	}
 }
 
 } // namespace TestLooseCacheAndHlod

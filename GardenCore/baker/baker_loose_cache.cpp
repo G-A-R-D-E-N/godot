@@ -168,7 +168,7 @@ String locate_single_key(LooseCacheSession &r_session, const String &p_raw) {
 	if (const String *hit = r_session.path_cache.getptr(cache_key)) {
 		return *hit;
 	}
-	const PackedStringArray parts = norm.split("/", false);
+	const PackedStringArray parts = cache_key.split("/", false);
 	String resolved;
 	for (int r = 0; r < r_session.roots.size(); r++) {
 		resolved = locate_in_dir(r_session, r_session.roots[r], parts, 0);
