@@ -30,6 +30,28 @@
 
 #include "servers/rendering/rendering_device_graph.h"
 
+struct DrawListDrawMeshTasksInstruction : RenderingDeviceGraph::DrawListInstruction {
+	uint32_t group_count_x = 0;
+	uint32_t group_count_y = 0;
+	uint32_t group_count_z = 0;
+};
+
+struct DrawListDrawMeshTasksIndirectInstruction : RenderingDeviceGraph::DrawListInstruction {
+	RDD::BufferID buffer;
+	uint32_t offset = 0;
+	uint32_t draw_count = 0;
+	uint32_t stride = 0;
+};
+
+struct DrawListDrawMeshTasksIndirectCountInstruction : RenderingDeviceGraph::DrawListInstruction {
+	RDD::BufferID buffer;
+	uint32_t offset = 0;
+	RDD::BufferID count_buffer;
+	uint32_t count_buffer_offset = 0;
+	uint32_t max_draw_count = 0;
+	uint32_t stride = 0;
+};
+
 uint32_t RenderingDeviceGraph::_run_draw_list_mesh_instruction(RDD::CommandBufferID p_command_buffer, const DrawListInstruction *p_instruction) {
 	switch (p_instruction->type) {
 		case DrawListInstruction::TYPE_DRAW_MESH_TASKS: {

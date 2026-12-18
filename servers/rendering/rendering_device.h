@@ -93,6 +93,7 @@ private:
 
 protected:
 	static void _bind_methods();
+	static void _bind_mesh_shader_methods();
 
 #ifndef DISABLE_DEPRECATED
 	RID _shader_create_from_bytecode_bind_compat_79606(const Vector<uint8_t> &p_shader_binary);

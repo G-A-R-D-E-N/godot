@@ -219,9 +219,6 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	Error _check_device_features();
 	Error _check_device_capabilities();
 	void _choose_vrs_capabilities();
-	void _probe_mesh_shader_capabilities();
-	bool _validate_mesh_shader_pipeline_stages(const void *p_shader_info, bool &r_has_mesh_stage) const;
-	bool _limit_get_mesh_shader(Limit p_limit, uint64_t &r_value) const;
 	Error _add_queue_create_info(LocalVector<VkDeviceQueueCreateInfo> &r_queue_create_info);
 	Error _initialize_device(const LocalVector<VkDeviceQueueCreateInfo> &p_queue_create_info);
 	Error _initialize_allocator();
@@ -677,9 +674,9 @@ public:
 	virtual void command_render_draw_indexed_indirect_count(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, BufferID p_count_buffer, uint64_t p_count_buffer_offset, uint32_t p_max_draw_count, uint32_t p_stride) override final;
 	virtual void command_render_draw_indirect(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, uint32_t p_draw_count, uint32_t p_stride) override final;
 	virtual void command_render_draw_indirect_count(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, BufferID p_count_buffer, uint64_t p_count_buffer_offset, uint32_t p_max_draw_count, uint32_t p_stride) override final;
-	virtual void command_render_draw_mesh_tasks(CommandBufferID p_cmd_buffer, uint32_t p_group_count_x, uint32_t p_group_count_y, uint32_t p_group_count_z) override final;
-	virtual void command_render_draw_mesh_tasks_indirect(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, uint32_t p_draw_count, uint32_t p_stride) override final;
-	virtual void command_render_draw_mesh_tasks_indirect_count(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, BufferID p_count_buffer, uint64_t p_count_buffer_offset, uint32_t p_max_draw_count, uint32_t p_stride) override final;
+	virtual void command_render_draw_mesh_tasks(CommandBufferID p_cmd_buffer, uint32_t p_group_count_x, uint32_t p_group_count_y, uint32_t p_group_count_z) override final { vulkan_mesh_shader_cmd_draw(mesh_shader_capabilities, device_functions.mesh_shader, ((const CommandBufferInfo *)p_cmd_buffer.id)->vk_command_buffer, p_group_count_x, p_group_count_y, p_group_count_z); }
+	virtual void command_render_draw_mesh_tasks_indirect(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, uint32_t p_draw_count, uint32_t p_stride) override final { vulkan_mesh_shader_cmd_draw_indirect(mesh_shader_capabilities, device_functions.mesh_shader, ((const CommandBufferInfo *)p_cmd_buffer.id)->vk_command_buffer, ((const BufferInfo *)p_indirect_buffer.id)->vk_buffer, p_offset, p_draw_count, p_stride); }
+	virtual void command_render_draw_mesh_tasks_indirect_count(CommandBufferID p_cmd_buffer, BufferID p_indirect_buffer, uint64_t p_offset, BufferID p_count_buffer, uint64_t p_count_buffer_offset, uint32_t p_max_draw_count, uint32_t p_stride) override final { vulkan_mesh_shader_cmd_draw_indirect_count(mesh_shader_capabilities, device_functions.mesh_shader, ((const CommandBufferInfo *)p_cmd_buffer.id)->vk_command_buffer, ((const BufferInfo *)p_indirect_buffer.id)->vk_buffer, p_offset, ((const BufferInfo *)p_count_buffer.id)->vk_buffer, p_count_buffer_offset, p_max_draw_count, p_stride); }
 
 	// Buffer binding.
 	virtual void command_render_bind_vertex_buffers(CommandBufferID p_cmd_buffer, uint32_t p_binding_count, const BufferID *p_buffers, const uint64_t *p_offsets, uint64_t p_dynamic_offsets) override final;

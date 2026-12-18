@@ -665,28 +665,6 @@ private:
 		uint32_t stride = 0;
 	};
 
-	struct DrawListDrawMeshTasksInstruction : DrawListInstruction {
-		uint32_t group_count_x = 0;
-		uint32_t group_count_y = 0;
-		uint32_t group_count_z = 0;
-	};
-
-	struct DrawListDrawMeshTasksIndirectInstruction : DrawListInstruction {
-		RDD::BufferID buffer;
-		uint32_t offset = 0;
-		uint32_t draw_count = 0;
-		uint32_t stride = 0;
-	};
-
-	struct DrawListDrawMeshTasksIndirectCountInstruction : DrawListInstruction {
-		RDD::BufferID buffer;
-		uint32_t offset = 0;
-		RDD::BufferID count_buffer;
-		uint32_t count_buffer_offset = 0;
-		uint32_t max_draw_count = 0;
-		uint32_t stride = 0;
-	};
-
 	struct DrawListEndRenderPassInstruction : DrawListInstruction {
 		// No contents.
 	};

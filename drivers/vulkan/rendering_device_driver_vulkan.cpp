@@ -433,12 +433,7 @@ uint32_t RenderingDeviceDriverVulkan::SubgroupCapabilities::supported_stages_fla
 	if (supported_stages & VK_SHADER_STAGE_INTERSECTION_BIT_KHR) {
 		flags += SHADER_STAGE_INTERSECTION_BIT;
 	}
-	if (supported_stages & VK_SHADER_STAGE_TASK_BIT_EXT) {
-		flags += SHADER_STAGE_TASK_BIT;
-	}
-	if (supported_stages & VK_SHADER_STAGE_MESH_BIT_EXT) {
-		flags += SHADER_STAGE_MESH_BIT;
-	}
+	flags += vulkan_mesh_shader_subgroup_stage_flags(supported_stages);
 
 	return flags;
 }
@@ -1352,7 +1347,8 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 		}
 	}
 
-	_probe_mesh_shader_capabilities();
+	vulkan_mesh_shader_probe_capabilities(physical_device, context_driver->functions_get().GetPhysicalDeviceFeatures2, context_driver->functions_get().GetPhysicalDeviceProperties2, enabled_device_extension_names.has(VK_EXT_MESH_SHADER_EXTENSION_NAME), (physical_device_properties.apiVersion >= VK_API_VERSION_1_2) || enabled_device_extension_names.has(VK_KHR_SPIRV_1_4_EXTENSION_NAME), mesh_shader_capabilities);
+	vulkan_mesh_shader_log_probe(vulkan_mesh_shader_enabled_by_config(), mesh_shader_capabilities);
 
 	return OK;
 }
@@ -6303,9 +6299,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	const ShaderInfo *shader_info = (const ShaderInfo *)p_shader.id;
 
 	bool has_mesh_stage = false;
-	if (!_validate_mesh_shader_pipeline_stages(shader_info, has_mesh_stage)) {
-		return PipelineID();
-	}
+	if (!vulkan_mesh_shader_validate_stages(mesh_shader_capabilities, shader_info->vk_stages_create_info.ptr(), shader_info->vk_stages_create_info.size(), has_mesh_stage)) { return PipelineID(); }
 
 	VkGraphicsPipelineCreateInfo pipeline_create_info = {};
 
@@ -7648,9 +7642,7 @@ uint64_t RenderingDeviceDriverVulkan::limit_get(Limit p_limit) {
 			return MIN(limits.maxVertexOutputComponents / 4, limits.maxFragmentInputComponents / 4);
 		default: {
 			uint64_t mesh_limit = 0;
-			if (_limit_get_mesh_shader(p_limit, mesh_limit)) {
-				return mesh_limit;
-			}
+			if (vulkan_mesh_shader_limit_get(mesh_shader_capabilities, uint32_t(p_limit), mesh_limit)) { return mesh_limit; }
 #ifdef DEV_ENABLED
 			WARN_PRINT("Returning maximum value for unknown limit " + itos(p_limit) + ".");
 #endif

@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  vulkan_mesh_shader_types.h                                            */
+/*  vulkan_mesh_shader_ext.h                                              */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -50,7 +50,6 @@ struct VulkanMeshShaderCapabilities {
 	uint32_t max_preferred_task_work_group_invocations = 0;
 	uint32_t max_preferred_mesh_work_group_invocations = 0;
 	uint32_t max_task_payload_size = 0;
-	uint64_t mesh_shader_draws = 0;
 };
 
 struct VulkanMeshShaderFunctions {
@@ -78,13 +77,7 @@ struct VulkanMeshShaderDeviceChain {
 };
 
 inline bool vulkan_mesh_shader_enabled_by_config() {
-	if (Engine::get_singleton() != nullptr && Engine::get_singleton()->is_mesh_shaders_disabled()) {
-		return false;
-	}
-	if (OS::get_singleton() != nullptr && OS::get_singleton()->get_environment("OPENCW_MESH_SHADER") == "0") {
-		return false;
-	}
-	return true;
+	return !(Engine::get_singleton() != nullptr && Engine::get_singleton()->is_mesh_shaders_disabled());
 }
 
 inline void vulkan_mesh_shader_probe_capabilities(
@@ -154,3 +147,11 @@ inline void vulkan_mesh_shader_load_functions(
 		r_caps.supported = false;
 	}
 }
+
+uint32_t vulkan_mesh_shader_subgroup_stage_flags(VkShaderStageFlags p_supported_stages);
+void vulkan_mesh_shader_log_probe(bool p_config_enabled, const VulkanMeshShaderCapabilities &p_caps);
+bool vulkan_mesh_shader_validate_stages(const VulkanMeshShaderCapabilities &p_caps, const VkPipelineShaderStageCreateInfo *p_stages, uint32_t p_count, bool &r_has_mesh_stage);
+bool vulkan_mesh_shader_limit_get(const VulkanMeshShaderCapabilities &p_caps, uint32_t p_limit, uint64_t &r_value);
+void vulkan_mesh_shader_cmd_draw(const VulkanMeshShaderCapabilities &p_caps, const VulkanMeshShaderFunctions &p_funcs, VkCommandBuffer p_cmd, uint32_t p_x, uint32_t p_y, uint32_t p_z);
+void vulkan_mesh_shader_cmd_draw_indirect(const VulkanMeshShaderCapabilities &p_caps, const VulkanMeshShaderFunctions &p_funcs, VkCommandBuffer p_cmd, VkBuffer p_buf, uint64_t p_off, uint32_t p_cnt, uint32_t p_stride);
+void vulkan_mesh_shader_cmd_draw_indirect_count(const VulkanMeshShaderCapabilities &p_caps, const VulkanMeshShaderFunctions &p_funcs, VkCommandBuffer p_cmd, VkBuffer p_buf, uint64_t p_off, VkBuffer p_cnt_buf, uint64_t p_cnt_off, uint32_t p_max, uint32_t p_stride);

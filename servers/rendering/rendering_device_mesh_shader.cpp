@@ -85,6 +85,7 @@ void RenderingDevice::draw_list_draw_mesh_tasks(DrawListID p_list, uint32_t p_gr
 	if (p_group_count_x == 0 || p_group_count_y == 0 || p_group_count_z == 0) {
 		return;
 	}
+	ERR_FAIL_COND_MSG(p_group_count_x > limit_get(LIMIT_MAX_TASK_WORKGROUP_COUNT_X) || p_group_count_y > limit_get(LIMIT_MAX_TASK_WORKGROUP_COUNT_Y) || p_group_count_z > limit_get(LIMIT_MAX_TASK_WORKGROUP_COUNT_Z), "Mesh task workgroup count exceeds device limits.");
 	if (!_draw_list_prepare_mesh_draw()) {
 		return;
 	}
@@ -166,4 +167,20 @@ void RenderingDevice::draw_list_draw_mesh_tasks_indirect_count(DrawListID p_list
 	}
 	_check_transfer_worker_buffer(buffer);
 	_check_transfer_worker_buffer(count_buffer);
+}
+
+void RenderingDevice::_bind_mesh_shader_methods() {
+	ClassDB::bind_method(D_METHOD("draw_list_draw_mesh_tasks", "draw_list", "group_count_x", "group_count_y", "group_count_z"), &RenderingDevice::draw_list_draw_mesh_tasks, DEFVAL(1), DEFVAL(1));
+	ClassDB::bind_method(D_METHOD("draw_list_draw_mesh_tasks_indirect", "draw_list", "buffer", "offset", "draw_count", "stride"), &RenderingDevice::draw_list_draw_mesh_tasks_indirect, DEFVAL(0), DEFVAL(1), DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("draw_list_draw_mesh_tasks_indirect_count", "draw_list", "buffer", "offset", "count_buffer", "count_offset", "max_draw_count", "stride"), &RenderingDevice::draw_list_draw_mesh_tasks_indirect_count, DEFVAL(0));
+	BIND_ENUM_CONSTANT(LIMIT_MAX_TASK_WORKGROUP_COUNT_X);
+	BIND_ENUM_CONSTANT(LIMIT_MAX_TASK_WORKGROUP_COUNT_Y);
+	BIND_ENUM_CONSTANT(LIMIT_MAX_TASK_WORKGROUP_COUNT_Z);
+	BIND_ENUM_CONSTANT(LIMIT_MAX_MESH_WORKGROUP_COUNT_X);
+	BIND_ENUM_CONSTANT(LIMIT_MAX_MESH_WORKGROUP_COUNT_Y);
+	BIND_ENUM_CONSTANT(LIMIT_MAX_MESH_WORKGROUP_COUNT_Z);
+	BIND_ENUM_CONSTANT(LIMIT_MAX_MESH_OUTPUT_VERTICES);
+	BIND_ENUM_CONSTANT(LIMIT_MAX_MESH_OUTPUT_PRIMITIVES);
+	BIND_ENUM_CONSTANT(LIMIT_MAX_PREFERRED_TASK_WORKGROUP_INVOCATIONS);
+	BIND_ENUM_CONSTANT(LIMIT_MAX_PREFERRED_MESH_WORKGROUP_INVOCATIONS);
 }
