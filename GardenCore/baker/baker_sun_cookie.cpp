@@ -100,7 +100,7 @@ struct Box {
 };
 
 struct V3Key {
-	float x, y, z;
+	real_t x, y, z;
 	bool operator<(const V3Key &o) const {
 		if (x != o.x) {
 			return x < o.x;
@@ -124,8 +124,8 @@ struct EdgeKey {
 };
 
 EdgeKey make_edge_key(const Vector3 &p_a, const Vector3 &p_b) {
-	const V3Key ka{ float(p_a.x), float(p_a.y), float(p_a.z) };
-	const V3Key kb{ float(p_b.x), float(p_b.y), float(p_b.z) };
+	const V3Key ka{ p_a.x, p_a.y, p_a.z };
+	const V3Key kb{ p_b.x, p_b.y, p_b.z };
 	return (kb < ka) ? EdgeKey{ kb, ka } : EdgeKey{ ka, kb };
 }
 
