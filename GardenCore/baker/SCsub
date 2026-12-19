@@ -86,11 +86,13 @@ baker_sources = [
     "baker_skin_tint.cpp",
     "baker_skin_tint_batch.cpp",
     "baker_skin_tint_math.cpp",
+    "baker_spec_tint.cpp",
     "baker_sun_cookie.cpp",
     "baker_vertex_occlusion.cpp",
     "baker_worldspace_batch.cpp",
     "baker_worldspace_tscn.cpp",
     "garden_texture_baker.cpp",
+    "garden_texture_baker_spec_tint.cpp",
     "register_types.cpp",
 ]
 env_baker.add_source_files(env.modules_sources, baker_sources)
