@@ -16,12 +16,6 @@ modules/garden_texture_baker/baker_audio_codec.h, `encode_audio_entry_to_gfuz`, 
 
 modules/garden_texture_baker/baker_audio_codec.h, `encode_brotli_uncompressed`, at `void encode_brotli_uncompressed(AudioByteSpan p_input, std::vector<uint8_t> &r_out);`: Emits a valid RFC 7932 Brotli stream using uncompressed meta-blocks (ISUNCOMPRESSED=1). Decodable identically by both Godot thirdparty/brotli and .NET BrotliStream.
 
-modules/garden_texture_baker/baker_ba2_reader.cpp, `parse_ba2_entry_table`, at `if (packed_size != 0U && packed_size > uint64_t(unpacked_size) + (unpacked_size >> 8) + 64U) {`: Above zlib's worst-case expansion, so packed_size alone cannot force a huge scratch buffer.
-
-modules/garden_texture_baker/baker_ba2_reader.h, `Ba2Chunk`, at `uint32_t packed_size = 0;`: 0 means stored/uncompressed.
-
-modules/garden_texture_baker/baker_ba2_reader.h, `Ba2WorkerSlot`, at `struct Ba2WorkerSlot {`: deterministic teardown before batch returns - never leaks thread_local Godot Refs).
-
 modules/garden_texture_baker/baker_cpu_fft.cpp, `solve_normal_to_height_cpu`, at `for (int y = 0; y < h; y++) {`: Forward 2D FFT -> transposed (kx, ky) in (b_re, b_im).
 
 modules/garden_texture_baker/baker_cpu_fft.cpp, `solve_normal_to_height_cpu`, at `const float residual = static_cast<float>(solve_poisson_spectrum_transposed(w, h, p_job.low_cut_frac`: Solve Poisson spectrum directly in transposed (kx, ky): reads b, writes a.
@@ -223,3 +217,17 @@ modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `mapped_source`
 modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `quad_view`, at `static Dictionary quad_view(int p_x, int p_y, int p_side, int p_rays) {`: A head-on view that exactly covers the unit quad.
 
 modules/garden_texture_baker/tests/test_garden_proxy_core.h, `Scene`, at `void ceiling(double p_z) {`: A quad at height p_z that the floor below it sees from its front.
+
+GardenCore/baker/baker_radicle_abi.h, `RadicleAbi`: BA2 and asset exports (radicle_ba2_open/get_info/close, radicle_assets_open_roots/list/locate_loose/destroy, radicle_asset_list_get/read/destroy) are loaded as one group. Pinned Radicle 4ace0fd7 (ABI 7.781) exports all of them. The minimum ABI minor that added them is UNVERIFIED.
+
+GardenCore/baker/baker_radicle_abi.cpp, `load_asset_syms`: the loader is all-or-nothing. A Radicle library without these exports fails acquire_radicle_abi entirely, so NIF and NPC rig baking fail with it too.
+
+GardenCore/baker/baker_audio_batch.cpp, `build_audio_work_plan`: the audio list comes from radicle_assets_list (winners only, sorted by path, loose roots shadow archives), replacing the BA2 index walk and the DirAccess scan of sound/ and music/. loose_overrides was removed: no GE caller passes it, and Radicle does not take arbitrary absolute paths.
+
+GardenCore/baker/baker_audio_batch.cpp, `process_single_audio_item`: bytes are read with radicle_asset_list_read on the shared radicle_assets handle. Pinned assets.cpp documents read() as const and thread-safe (opens a fresh stream per call).
+
+GardenCore/baker/baker_audio_batch.cpp, `execute_ba2_audio_batch`: each archive is pre-checked with radicle_ba2_open and radicle_ba2_get_info. A TEXTURE (DX10) archive is skipped when skip_non_gnrl is set and is an error otherwise, matching the old reader.
+
+GardenCore/baker/baker_loose_cache.cpp, `locate_single_key`: radicle_assets_locate_loose lowercases the key, so matching is case-insensitive as before. On a case-sensitive filesystem a file stored with uppercase letters only is no longer found. Windows is the target platform.
+
+GardenCore/baker/baker_loose_cache.cpp, `open_loose_cache_session`: takes the Radicle library path first and returns 0 when Radicle cannot be loaded. Session ids start at 1.

@@ -30,28 +30,21 @@
 
 #include "baker_loose_cache.h"
 
+#include "baker_radicle_abi.h"
 #include "garden_texture_baker.h"
 
-#include "core/io/dir_access.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
-#include "core/templates/vector.h"
 
 #include <memory>
 
 namespace GardenBaker {
 namespace {
 
-struct DirListing {
-	bool exists = false;
-	HashMap<String, Vector<String>> dirs;
-	HashMap<String, Vector<String>> files;
-};
-
+// Radicle assets handle over loose roots only (no archives). A session is not shared across threads.
 struct LooseCacheSession {
 	Mutex mutex;
-	Vector<String> roots;
-	HashMap<String, DirListing> dir_cache;
+	RadicleAssetsGuard assets;
 	HashMap<String, String> path_cache;
 };
 
@@ -59,7 +52,9 @@ Mutex g_sessions_mutex;
 int64_t g_next_session_id = 1;
 HashMap<int64_t, std::shared_ptr<LooseCacheSession>> g_sessions;
 
-String normalize_rel(const String &p_raw) {
+} // namespace
+
+String normalize_loose_rel(const String &p_raw) {
 	String norm = p_raw.strip_edges().replace("\\", "/");
 	while (norm.begins_with("/")) {
 		norm = norm.substr(1);
@@ -76,120 +71,69 @@ String normalize_rel(const String &p_raw) {
 	return norm;
 }
 
-void insert_sorted_unique(HashMap<String, Vector<String>> &r_map, const String &p_folded, const String &p_exact) {
-	Vector<String> &list = r_map[p_folded];
-	if (!list.has(p_exact)) {
-		list.push_back(p_exact);
-		list.sort();
-	}
-}
-
-const DirListing &get_dir_listing(LooseCacheSession &r_session, const String &p_dir_path) {
-	if (DirListing *hit = r_session.dir_cache.getptr(p_dir_path)) {
-		return *hit;
-	}
-	DirListing listing;
-	Ref<DirAccess> da = DirAccess::open(p_dir_path);
-	if (da.is_valid()) {
-		listing.exists = true;
-		da->set_include_hidden(true);
-		da->set_include_navigational(false);
-		if (da->list_dir_begin() == OK) {
-			String name = da->get_next();
-			while (!name.is_empty()) {
-				const String folded = name.to_lower();
-				if (da->current_is_dir()) {
-					insert_sorted_unique(listing.dirs, folded, name);
-				} else {
-					insert_sorted_unique(listing.files, folded, name);
-				}
-				name = da->get_next();
-			}
-			da->list_dir_end();
-		}
-	}
-	r_session.dir_cache.insert(p_dir_path, listing);
-	return *r_session.dir_cache.getptr(p_dir_path);
-}
-
-String locate_in_dir(LooseCacheSession &r_session, const String &p_dir, const PackedStringArray &p_parts, int p_index) {
-	if (p_index >= p_parts.size()) {
-		return String();
-	}
-	const String &seg = p_parts[p_index];
-	if (seg.is_empty() || seg == "." || seg == "..") {
-		return String();
-	}
-	const DirListing &listing = get_dir_listing(r_session, p_dir);
-	if (!listing.exists) {
-		return String();
-	}
-	const String folded = seg.to_lower();
-	const bool last = (p_index == p_parts.size() - 1);
-	if (last) {
-		const Vector<String> *file_hits = listing.files.getptr(folded);
-		if (!file_hits || file_hits->is_empty()) {
-			return String();
-		}
-		if (file_hits->has(seg)) {
-			return p_dir.path_join(seg);
-		}
-		return p_dir.path_join((*file_hits)[0]);
-	}
-	const Vector<String> *dir_hits = listing.dirs.getptr(folded);
-	if (!dir_hits || dir_hits->is_empty()) {
-		return String();
-	}
-	if (dir_hits->has(seg)) {
-		const String found = locate_in_dir(r_session, p_dir.path_join(seg), p_parts, p_index + 1);
-		if (!found.is_empty()) {
-			return found;
-		}
-	}
-	for (int i = 0; i < dir_hits->size(); i++) {
-		const String &candidate = (*dir_hits)[i];
-		if (candidate == seg) {
-			continue;
-		}
-		const String found = locate_in_dir(r_session, p_dir.path_join(candidate), p_parts, p_index + 1);
-		if (!found.is_empty()) {
-			return found;
-		}
-	}
-	return String();
-}
-
-String locate_single_key(LooseCacheSession &r_session, const String &p_raw) {
-	const String norm = normalize_rel(p_raw);
+String locate_loose_with_cache(HashMap<String, String> &r_cache, const String &p_raw, const std::function<String(const String &)> &p_locate) {
+	const String norm = normalize_loose_rel(p_raw);
 	if (norm.is_empty() || norm.contains(":")) {
 		return String();
 	}
 	const String cache_key = norm.to_lower();
-	if (const String *hit = r_session.path_cache.getptr(cache_key)) {
+	if (const String *hit = r_cache.getptr(cache_key)) {
 		return *hit;
 	}
-	const PackedStringArray parts = cache_key.split("/", false);
-	String resolved;
-	for (int r = 0; r < r_session.roots.size(); r++) {
-		resolved = locate_in_dir(r_session, r_session.roots[r], parts, 0);
-		if (!resolved.is_empty()) {
-			break;
-		}
-	}
-	r_session.path_cache.insert(cache_key, resolved);
+	const String resolved = p_locate(cache_key);
+	r_cache.insert(cache_key, resolved);
 	return resolved;
+}
+
+namespace {
+
+String locate_single_key(LooseCacheSession &r_session, const String &p_raw) {
+	const RadicleAbi *abi = r_session.assets.abi;
+	radicle_assets *assets = r_session.assets.ptr;
+	return locate_loose_with_cache(r_session.path_cache, p_raw, [abi, assets](const String &p_key) -> String {
+		const CharString utf8 = p_key.utf8();
+		uint8_t *host_path = nullptr;
+		size_t host_path_size = 0;
+		uint64_t file_size = 0;
+		int64_t modified = 0;
+		const RadicleStatus status = abi->fn_assets_locate_loose(assets, utf8.get_data(), &host_path, &host_path_size, &file_size, &modified);
+		if (status != RADICLE_STATUS_OK || host_path == nullptr) {
+			return String();
+		}
+		RadicleBytesGuard free_guard(abi, host_path);
+		return String::utf8(reinterpret_cast<const char *>(host_path), static_cast<int>(host_path_size));
+	});
 }
 
 } // namespace
 
-int64_t open_loose_cache_session(const PackedStringArray &p_roots) {
-	auto session = std::make_shared<LooseCacheSession>();
+int64_t open_loose_cache_session(const String &p_radicle_lib_path, const PackedStringArray &p_roots) {
+	const RadicleAbi *abi = nullptr;
+	String error;
+	if (!acquire_radicle_abi(p_radicle_lib_path, abi, error)) {
+		ERR_PRINT(vformat("loose cache: %s", error));
+		return 0;
+	}
+
+	PackedStringArray roots;
 	for (int i = 0; i < p_roots.size(); i++) {
 		const String root = p_roots[i].strip_edges();
 		if (!root.is_empty()) {
-			session->roots.push_back(root);
+			roots.push_back(root);
 		}
 	}
+	const RadicleUtf8Array root_arr(roots);
+	radicle_assets *assets = nullptr;
+	const RadicleStatus open_status = abi->fn_assets_open_roots(root_arr.data(), root_arr.size(), nullptr, 0, &assets);
+	if (open_status != RADICLE_STATUS_OK) {
+		ERR_PRINT(vformat("loose cache: radicle asset open failed: %s", abi->last_error_string(open_status)));
+		return 0;
+	}
+
+	auto session = std::make_shared<LooseCacheSession>();
+	session->assets.abi = abi;
+	session->assets.reset(assets);
+
 	MutexLock lock(g_sessions_mutex);
 	const int64_t id = g_next_session_id++;
 	g_sessions.insert(id, session);
@@ -223,8 +167,8 @@ void close_loose_cache_session(int64_t p_session_id) {
 
 } // namespace GardenBaker
 
-int64_t GardenTextureBaker::open_loose_cache_session(const PackedStringArray &p_roots) {
-	return GardenBaker::open_loose_cache_session(p_roots);
+int64_t GardenTextureBaker::open_loose_cache_session(const String &p_radicle_lib_path, const PackedStringArray &p_roots) {
+	return GardenBaker::open_loose_cache_session(p_radicle_lib_path, p_roots);
 }
 
 String GardenTextureBaker::locate_loose_cached(int64_t p_session_id, const PackedStringArray &p_rel_paths) {

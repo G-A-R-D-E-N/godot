@@ -127,6 +127,21 @@ bool load_collision_syms(OS *p_os, void *p_handle, RadicleAbi &r_abi, String &r_
 			load_sym(p_os, p_handle, "radicle_collision_plain_counts", r_abi.fn_collision_plain_counts, r_error);
 }
 
+// Minimum Radicle ABI minor for these exports is UNVERIFIED; the pinned 7.781 has them all.
+bool load_asset_syms(OS *p_os, void *p_handle, RadicleAbi &r_abi, String &r_error) {
+	return load_sym(p_os, p_handle, "radicle_ba2_open", r_abi.fn_ba2_open, r_error) &&
+			load_sym(p_os, p_handle, "radicle_ba2_close", r_abi.fn_ba2_close, r_error) &&
+			load_sym(p_os, p_handle, "radicle_ba2_get_info", r_abi.fn_ba2_get_info, r_error) &&
+			load_sym(p_os, p_handle, "radicle_assets_open_roots", r_abi.fn_assets_open_roots, r_error) &&
+			load_sym(p_os, p_handle, "radicle_assets_destroy", r_abi.fn_assets_destroy, r_error) &&
+			load_sym(p_os, p_handle, "radicle_assets_locate_loose", r_abi.fn_assets_locate_loose, r_error) &&
+			load_sym(p_os, p_handle, "radicle_assets_list", r_abi.fn_assets_list, r_error) &&
+			load_sym(p_os, p_handle, "radicle_asset_list_count", r_abi.fn_asset_list_count, r_error) &&
+			load_sym(p_os, p_handle, "radicle_asset_list_get", r_abi.fn_asset_list_get, r_error) &&
+			load_sym(p_os, p_handle, "radicle_asset_list_destroy", r_abi.fn_asset_list_destroy, r_error) &&
+			load_sym(p_os, p_handle, "radicle_asset_list_read", r_abi.fn_asset_list_read, r_error);
+}
+
 bool verify_abi_version(RadicleAbi &r_abi, String &r_error) {
 	r_abi.abi_major = r_abi.fn_abi_major();
 	r_abi.abi_minor = r_abi.fn_abi_minor();
@@ -182,6 +197,7 @@ bool acquire_radicle_abi(const String &p_lib_path, const RadicleAbi *&r_abi, Str
 	const bool ok = load_core_and_mesh_syms(os, handle, entry->abi, r_error) &&
 			load_skin_syms(os, handle, entry->abi, r_error) &&
 			load_collision_syms(os, handle, entry->abi, r_error) &&
+			load_asset_syms(os, handle, entry->abi, r_error) &&
 			verify_abi_version(entry->abi, r_error);
 	if (!ok) {
 		os->close_dynamic_library(handle);

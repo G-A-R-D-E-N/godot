@@ -43,7 +43,6 @@
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
 #include "GardenCore/baker/baker_audio_codec.h"
-#include "GardenCore/baker/baker_ba2_reader.h"
 #include "GardenCore/baker/garden_texture_baker.h"
 #include "scene/resources/animation.h"
 #include "tests/test_utils.h"
@@ -99,11 +98,6 @@ static void append_u32(std::vector<uint8_t> &r_out, uint32_t p_v) {
 	uint8_t b[4];
 	encode_uint32(p_v, b);
 	r_out.insert(r_out.end(), b, b + 4);
-}
-static void append_u64(std::vector<uint8_t> &r_out, uint64_t p_v) {
-	uint8_t b[8];
-	encode_uint64(p_v, b);
-	r_out.insert(r_out.end(), b, b + 8);
 }
 static void append_tag(std::vector<uint8_t> &r_out, const char p_tag[5]) {
 	r_out.insert(r_out.end(), reinterpret_cast<const uint8_t *>(p_tag), reinterpret_cast<const uint8_t *>(p_tag) + 4);
@@ -174,81 +168,6 @@ static std::vector<uint8_t> make_test_pcm_wav(uint32_t p_rate, uint16_t p_ch, ui
 	return riff;
 }
 
-struct SyntheticBa2Spec {
-	std::string path;
-	std::vector<std::vector<uint8_t>> chunks;
-	std::vector<bool> compress_chunk;
-};
-
-static bool write_bytes_file(const String &p_path, const std::vector<uint8_t> &p_bytes) {
-	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::WRITE | FileAccess::SKIP_PACK);
-	return f.is_valid() && f->store_buffer(p_bytes.data(), p_bytes.size());
-}
-
-static bool write_synthetic_ba2_gnrl(const String &p_file_path, uint32_t p_version, const std::vector<SyntheticBa2Spec> &p_specs) {
-	std::vector<std::vector<uint8_t>> disk_chunks;
-	std::vector<uint32_t> packed_sizes, unpacked_sizes;
-	size_t table_bytes = 24U;
-	for (const SyntheticBa2Spec &s : p_specs) {
-		table_bytes += 16U + s.chunks.size() * 20U;
-		for (size_t c = 0; c < s.chunks.size(); c++) {
-			const auto &raw = s.chunks[c];
-			if (c < s.compress_chunk.size() && s.compress_chunk[c] && !raw.empty()) {
-				const int64_t bound = Compression::get_max_compressed_buffer_size(static_cast<int64_t>(raw.size()), Compression::MODE_DEFLATE);
-				std::vector<uint8_t> zbuf(static_cast<size_t>(bound));
-				const int64_t zlen = Compression::compress(zbuf.data(), raw.data(), static_cast<int64_t>(raw.size()), Compression::MODE_DEFLATE);
-				if (zlen <= 0) {
-					return false;
-				}
-				zbuf.resize(static_cast<size_t>(zlen));
-				packed_sizes.push_back(static_cast<uint32_t>(zbuf.size()));
-				unpacked_sizes.push_back(static_cast<uint32_t>(raw.size()));
-				disk_chunks.push_back(std::move(zbuf));
-			} else {
-				packed_sizes.push_back(0U);
-				unpacked_sizes.push_back(static_cast<uint32_t>(raw.size()));
-				disk_chunks.push_back(raw);
-			}
-		}
-	}
-	uint64_t data_cursor = static_cast<uint64_t>(table_bytes);
-	std::vector<uint64_t> offsets;
-	for (const auto &dc : disk_chunks) {
-		offsets.push_back(data_cursor);
-		data_cursor += dc.size();
-	}
-	std::vector<uint8_t> out;
-	append_u32(out, GardenBaker::BA2_MAGIC_BTDX);
-	append_u32(out, p_version);
-	append_u32(out, GardenBaker::BA2_TAG_GNRL);
-	append_u32(out, static_cast<uint32_t>(p_specs.size()));
-	append_u64(out, data_cursor);
-	size_t flat_chunk = 0;
-	for (const SyntheticBa2Spec &s : p_specs) {
-		append_u32(out, 0U);
-		append_u32(out, 0U);
-		append_u32(out, 0U);
-		out.push_back(0U);
-		out.push_back(static_cast<uint8_t>(s.chunks.size()));
-		append_u16(out, GardenBaker::BA2_GNRL_CHUNK_HDR_SIZE);
-		for (size_t c = 0; c < s.chunks.size(); c++) {
-			append_u64(out, offsets[flat_chunk]);
-			append_u32(out, packed_sizes[flat_chunk]);
-			append_u32(out, unpacked_sizes[flat_chunk]);
-			append_u32(out, GardenBaker::BA2_CHUNK_SENTINEL);
-			flat_chunk++;
-		}
-	}
-	for (const auto &dc : disk_chunks) {
-		out.insert(out.end(), dc.begin(), dc.end());
-	}
-	for (const SyntheticBa2Spec &s : p_specs) {
-		append_u16(out, static_cast<uint16_t>(s.path.size()));
-		out.insert(out.end(), s.path.begin(), s.path.end());
-	}
-	return write_bytes_file(p_file_path, out);
-}
-
 TEST_CASE("[GardenTextureBaker] GFUZ codec parity, FUZ split, WAV PCM, and RFC 7932 Brotli") {
 	String vpath;
 	CHECK(GardenBaker::build_virtual_gfuz_path("Sound\\Voice\\Fallout4.esm\\NPC\\0001.FUZ", vpath));
@@ -312,93 +231,35 @@ TEST_CASE("[GardenTextureBaker] GFUZ codec parity, FUZ split, WAV PCM, and RFC 7
 	CHECK(GardenBaker::encode_audio_entry_to_gfuz("sound/fx/msadpcm.wav", { wav_adpcm.data(), wav_adpcm.size() }, GardenBaker::GFUZ_CODEC_NATIVE_XWM).status == GardenBaker::AUDIO_ENCODE_FALLBACK);
 }
 
-TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak multi-BA2, zlib, overrides, and GpakArchive verify") {
+TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak fails cleanly without a Radicle library") {
 	ScopedAudioPackedData pd;
-	const String base_ba2 = TestUtils::get_temp_path("test_audio_base.ba2");
-	const String mod_ba2 = TestUtils::get_temp_path("test_audio_mod.ba2");
-	const String dx10_ba2 = TestUtils::get_temp_path("test_audio_dx10.ba2");
-	const String loose_xwm_path = TestUtils::get_temp_path("test_loose_override.xwm");
-	const String gpak_path = TestUtils::get_temp_path("test_audio_out.gpak");
-
-	const std::vector<uint8_t> xwm_v1 = make_test_xwma(22050U, 1U, { 1, 2, 3, 4 });
-	const std::vector<uint8_t> xwm_v2 = make_test_xwma(48000U, 2U, { 9, 8, 7, 6, 5, 4 });
-	const std::vector<uint8_t> xwm_loose = make_test_xwma(44100U, 2U, { 0xAA, 0xBB, 0xCC, 0xDD });
-	const std::vector<uint8_t> lip_data = { 'L', 'I', 'P', 0x42, 0x43, 0x44 };
-	const std::vector<uint8_t> fuz_comp = make_test_fuz(lip_data, xwm_v1);
-	const std::vector<uint8_t> wav_24 = make_test_pcm_wav(44100U, 1U, 24U, { 0x00, 0x10, 0x20, 0x00, 0x30, 0x40 });
-	const std::vector<uint8_t> wav_part1(wav_24.begin(), wav_24.begin() + 24);
-	const std::vector<uint8_t> wav_part2(wav_24.begin() + 24, wav_24.end());
-
-	REQUIRE(write_synthetic_ba2_gnrl(base_ba2, 1U, {
-													 { "Sound\\Voice\\Fallout4.esm\\A\\line1.fuz", { fuz_comp }, { true } },
-													 { "Music\\Theme.xwm", { xwm_v1 }, { false } },
-													 { "Sound\\FX\\MultiChunk.wav", { wav_part1, wav_part2 }, { true, false } },
-													 { "Meshes\\Ignored.nif", { { 1, 2, 3 } }, { false } },
-											 }));
-	REQUIRE(write_synthetic_ba2_gnrl(mod_ba2, 8U, {
-													{ "music\\theme.xwm", { xwm_v2 }, { true } },
-											}));
-
-	std::vector<uint8_t> dx10;
-	append_u32(dx10, GardenBaker::BA2_MAGIC_BTDX);
-	append_u32(dx10, 1U);
-	append_u32(dx10, GardenBaker::BA2_TAG_DX10);
-	append_u32(dx10, 0U);
-	append_u64(dx10, 0U);
-	REQUIRE(write_bytes_file(dx10_ba2, dx10));
-	REQUIRE(write_bytes_file(loose_xwm_path, xwm_loose));
-
+	const String gpak_path = TestUtils::get_temp_path("test_audio_missing_lib.gpak");
 	Ref<GpakWriter> writer;
 	writer.instantiate();
-	REQUIRE(writer->open(gpak_path, 0, "user://audiobatch/", false) == OK);
+	REQUIRE(writer->open(gpak_path, 0, "user://audiobatch_missing/", false) == OK);
 
 	PackedStringArray ba2s;
-	ba2s.push_back(base_ba2);
-	ba2s.push_back(mod_ba2);
-	ba2s.push_back(dx10_ba2);
-
-	Dictionary loose_map;
-	loose_map["Sound\\Voice\\Override.xwm"] = loose_xwm_path;
-	Dictionary opts;
-	opts["loose_overrides"] = loose_map;
-	opts["wave_size"] = 2;
-
+	ba2s.push_back("C:/nonexistent/missing.ba2");
 	GardenTextureBaker baker;
-	const Dictionary res = baker.pack_ba2_audio_batch_to_gpak(ba2s, opts, writer);
-	CHECK(bool(res["ok"]) == true);
-	CHECK(int64_t(res["total"]) == 4);
-	CHECK(int64_t(res["done"]) == 4);
-	CHECK(int64_t(res["failed"]) == 0);
-	CHECK(int64_t(res["fallback_count"]) == 0);
-	REQUIRE(writer->finish() == OK);
-
-	CHECK(GpakArchive::verify(gpak_path, true));
-	const PackedStringArray listed = GpakArchive::list_entries(gpak_path);
-	REQUIRE(listed.size() == 4);
-	CHECK(listed[0] == "audio/music/theme_xwm.gfuz");
-	CHECK(listed[1] == "audio/sound/fx/multichunk_wav.gfuz");
-	CHECK(listed[2] == "audio/sound/voice/fallout4.esm/a/line1_fuz.gfuz");
-	CHECK(listed[3] == "audio/sound/voice/override_xwm.gfuz");
-
-	REQUIRE(GpakArchive::mount(gpak_path, true) == OK);
-
-	const PackedByteArray theme_gfuz = read_mounted_bytes("user://audiobatch/audio/music/theme_xwm.gfuz");
-	GardenBaker::GfuzParsedHeader th;
-	REQUIRE(GardenBaker::try_read_gfuz_header(GardenBaker::AudioByteSpan{ theme_gfuz.ptr(), static_cast<size_t>(theme_gfuz.size()) }, th));
-	CHECK(th.sample_rate == 48000);
-	CHECK(th.channels == 2);
-
-	const PackedByteArray ov_gfuz = read_mounted_bytes("user://audiobatch/audio/sound/voice/override_xwm.gfuz");
-	GardenBaker::GfuzParsedHeader oh;
-	REQUIRE(GardenBaker::try_read_gfuz_header(GardenBaker::AudioByteSpan{ ov_gfuz.ptr(), static_cast<size_t>(ov_gfuz.size()) }, oh));
-	CHECK(oh.sample_rate == 44100);
-	CHECK(oh.channels == 2);
-
-	DirAccess::remove_absolute(base_ba2);
-	DirAccess::remove_absolute(mod_ba2);
-	DirAccess::remove_absolute(dx10_ba2);
-	DirAccess::remove_absolute(loose_xwm_path);
+	const Dictionary res = baker.pack_ba2_audio_batch_to_gpak("C:/nonexistent/missing_radicle_lib.dll", ba2s, Dictionary(), writer);
+	CHECK(bool(res["ok"]) == false);
+	CHECK(int64_t(res["total"]) == 0);
+	CHECK(String(res["first_error"]) != String());
+	writer->finish();
 	DirAccess::remove_absolute(gpak_path);
+}
+
+TEST_CASE("[GardenTextureBaker] audio plan filter and size cap run without Radicle") {
+	String vpath;
+	CHECK(GardenBaker::audio_candidate_accepted("sound/voice/a.fuz", "", vpath));
+	CHECK(vpath == "audio/sound/voice/a_fuz.gfuz");
+	CHECK(GardenBaker::audio_candidate_accepted("music/x.wav", "", vpath));
+	CHECK_FALSE(GardenBaker::audio_candidate_accepted("textures/x.fuz", "", vpath));
+	CHECK_FALSE(GardenBaker::audio_candidate_accepted("sound/voice/a.dds", "", vpath));
+	CHECK(GardenBaker::audio_candidate_accepted("sound/voice/a.fuz", "voice", vpath));
+	CHECK_FALSE(GardenBaker::audio_candidate_accepted("sound/npc/a.fuz", "voice", vpath));
+	CHECK(GardenBaker::audio_entry_size_within_limit(512ULL * 1024ULL * 1024ULL));
+	CHECK_FALSE(GardenBaker::audio_entry_size_within_limit(512ULL * 1024ULL * 1024ULL + 1ULL));
 }
 
 TEST_CASE("[SceneTree][GardenTextureBaker] pack_resources_batch_to_gpak parallel Animation round-trip") {
