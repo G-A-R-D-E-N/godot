@@ -106,123 +106,235 @@ void RenderingDeviceGraph::_run_secondary_command_buffer_task(SecondaryCommandBu
 	p_secondary->recorded = true;
 }
 
+struct RenderingDeviceGraph::DrawListSplitState {
+	static constexpr uint32_t MAX_SETS = 8;
+
+	struct Slice {
+		uint32_t offset = 0;
+		uint32_t size = 0;
+	};
+
+	Slice pipeline;
+	Slice vb;
+	Slice ib;
+	Slice viewport;
+	Slice scissor;
+	Slice line_width;
+	Slice blend_constants;
+	Slice push_constant;
+	bool set_valid[MAX_SETS] = {};
+	RDD::ShaderID set_shader[MAX_SETS] = {};
+	RDD::UniformSetID set_id[MAX_SETS] = {};
+
+	static _FORCE_INLINE_ uint32_t instruction_size(const RenderingDeviceGraph::DrawListInstruction *p_inst) {
+		using DLI = RenderingDeviceGraph::DrawListInstruction;
+		switch (p_inst->type) {
+			case DLI::TYPE_BIND_INDEX_BUFFER:
+				return sizeof(RenderingDeviceGraph::DrawListBindIndexBufferInstruction);
+			case DLI::TYPE_BIND_PIPELINE:
+				return sizeof(RenderingDeviceGraph::DrawListBindPipelineInstruction);
+			case DLI::TYPE_BIND_UNIFORM_SETS: {
+				const auto *u = reinterpret_cast<const RenderingDeviceGraph::DrawListBindUniformSetsInstruction *>(p_inst);
+				return sizeof(RenderingDeviceGraph::DrawListBindUniformSetsInstruction) + sizeof(RDD::UniformSetID) * u->set_count;
+			}
+			case DLI::TYPE_BIND_VERTEX_BUFFERS: {
+				const auto *v = reinterpret_cast<const RenderingDeviceGraph::DrawListBindVertexBuffersInstruction *>(p_inst);
+				return sizeof(RenderingDeviceGraph::DrawListBindVertexBuffersInstruction) + (sizeof(RDD::BufferID) + sizeof(uint64_t)) * v->vertex_buffers_count;
+			}
+			case DLI::TYPE_CLEAR_ATTACHMENTS: {
+				const auto *c = reinterpret_cast<const RenderingDeviceGraph::DrawListClearAttachmentsInstruction *>(p_inst);
+				return sizeof(RenderingDeviceGraph::DrawListClearAttachmentsInstruction) + sizeof(RDD::AttachmentClear) * c->attachments_clear_count + sizeof(Rect2i) * c->attachments_clear_rect_count;
+			}
+			case DLI::TYPE_DRAW:
+				return sizeof(RenderingDeviceGraph::DrawListDrawInstruction);
+			case DLI::TYPE_DRAW_INDEXED:
+				return sizeof(RenderingDeviceGraph::DrawListDrawIndexedInstruction);
+			case DLI::TYPE_DRAW_INDIRECT:
+				return sizeof(RenderingDeviceGraph::DrawListDrawIndirectInstruction);
+			case DLI::TYPE_DRAW_INDEXED_INDIRECT:
+				return sizeof(RenderingDeviceGraph::DrawListDrawIndexedIndirectInstruction);
+			case DLI::TYPE_DRAW_INDIRECT_COUNT:
+				return sizeof(RenderingDeviceGraph::DrawListDrawIndirectCountInstruction);
+			case DLI::TYPE_DRAW_INDEXED_INDIRECT_COUNT:
+				return sizeof(RenderingDeviceGraph::DrawListDrawIndexedIndirectCountInstruction);
+			case DLI::TYPE_EXECUTE_COMMANDS:
+				return sizeof(RenderingDeviceGraph::DrawListExecuteCommandsInstruction);
+			case DLI::TYPE_NEXT_SUBPASS:
+				return sizeof(RenderingDeviceGraph::DrawListNextSubpassInstruction);
+			case DLI::TYPE_SET_BLEND_CONSTANTS:
+				return sizeof(RenderingDeviceGraph::DrawListSetBlendConstantsInstruction);
+			case DLI::TYPE_SET_LINE_WIDTH:
+				return sizeof(RenderingDeviceGraph::DrawListSetLineWidthInstruction);
+			case DLI::TYPE_SET_PUSH_CONSTANT: {
+				const auto *p = reinterpret_cast<const RenderingDeviceGraph::DrawListSetPushConstantInstruction *>(p_inst);
+				return sizeof(RenderingDeviceGraph::DrawListSetPushConstantInstruction) + p->size;
+			}
+			case DLI::TYPE_SET_SCISSOR:
+				return sizeof(RenderingDeviceGraph::DrawListSetScissorInstruction);
+			case DLI::TYPE_SET_VIEWPORT:
+				return sizeof(RenderingDeviceGraph::DrawListSetViewportInstruction);
+			case DLI::TYPE_UNIFORM_SET_PREPARE_FOR_USE:
+				return sizeof(RenderingDeviceGraph::DrawListUniformSetPrepareForUseInstruction);
+			default:
+				return 0;
+		}
+	}
+
+	static void append_aligned(LocalVector<uint8_t> &r_out, const uint8_t *p_src, uint32_t p_sz) {
+		if (p_sz == 0) {
+			return;
+		}
+		const uint32_t aligned = (p_sz + 7u) & ~7u;
+		const uint32_t base = r_out.size();
+		r_out.resize(base + aligned);
+		memcpy(r_out.ptr() + base, p_src, p_sz);
+		if (aligned > p_sz) {
+			memset(r_out.ptr() + base + p_sz, 0, aligned - p_sz);
+		}
+	}
+
+	void emit_preamble(const uint8_t *p_data, LocalVector<uint8_t> &r_out) const {
+		r_out.clear();
+		append_aligned(r_out, p_data + viewport.offset, viewport.size);
+		append_aligned(r_out, p_data + scissor.offset, scissor.size);
+		append_aligned(r_out, p_data + line_width.offset, line_width.size);
+		append_aligned(r_out, p_data + blend_constants.offset, blend_constants.size);
+		append_aligned(r_out, p_data + pipeline.offset, pipeline.size);
+		append_aligned(r_out, p_data + vb.offset, vb.size);
+		append_aligned(r_out, p_data + ib.offset, ib.size);
+		for (uint32_t s = 0; s < MAX_SETS; s++) {
+			if (!set_valid[s]) {
+				continue;
+			}
+			const uint32_t sz = sizeof(RenderingDeviceGraph::DrawListBindUniformSetsInstruction) + sizeof(RDD::UniformSetID);
+			const uint32_t aligned = (sz + 7u) & ~7u;
+			const uint32_t base = r_out.size();
+			r_out.resize(base + aligned);
+			auto *inst = reinterpret_cast<RenderingDeviceGraph::DrawListBindUniformSetsInstruction *>(r_out.ptr() + base);
+			inst->type = RenderingDeviceGraph::DrawListInstruction::TYPE_BIND_UNIFORM_SETS;
+			inst->shader = set_shader[s];
+			inst->first_set_index = s;
+			inst->set_count = 1;
+			inst->dynamic_offsets_mask = 0u;
+			inst->uniform_set_ids()[0] = set_id[s];
+		}
+		append_aligned(r_out, p_data + push_constant.offset, push_constant.size);
+	}
+	static uint32_t plan_split(const uint8_t *p_base, uint32_t p_total, uint32_t p_want_chunks, uint32_t *r_chunk_starts, DrawListSplitState *r_snaps) {
+		using DLI = RenderingDeviceGraph::DrawListInstruction;
+		r_chunk_starts[0] = 0;
+		DrawListSplitState st;
+		uint32_t chunks_found = 1;
+		uint32_t next_target = p_total / p_want_chunks;
+		uint32_t cur = 0;
+
+		while (cur < p_total) {
+			const auto *inst = reinterpret_cast<const DLI *>(p_base + cur);
+			const uint32_t sz = instruction_size(inst);
+			if (sz == 0) {
+				return 0;
+			}
+			switch (inst->type) {
+				case DLI::TYPE_BIND_PIPELINE:
+					st.pipeline = { cur, sz };
+					break;
+				case DLI::TYPE_BIND_VERTEX_BUFFERS:
+					st.vb = { cur, sz };
+					break;
+				case DLI::TYPE_BIND_INDEX_BUFFER:
+					st.ib = { cur, sz };
+					break;
+				case DLI::TYPE_SET_VIEWPORT:
+					st.viewport = { cur, sz };
+					break;
+				case DLI::TYPE_SET_SCISSOR:
+					st.scissor = { cur, sz };
+					break;
+				case DLI::TYPE_SET_LINE_WIDTH:
+					st.line_width = { cur, sz };
+					break;
+				case DLI::TYPE_SET_BLEND_CONSTANTS:
+					st.blend_constants = { cur, sz };
+					break;
+				case DLI::TYPE_SET_PUSH_CONSTANT:
+					st.push_constant = { cur, sz };
+					break;
+				case DLI::TYPE_BIND_UNIFORM_SETS: {
+					const auto *u = reinterpret_cast<const RenderingDeviceGraph::DrawListBindUniformSetsInstruction *>(inst);
+					if (u->dynamic_offsets_mask != 0 || u->first_set_index + u->set_count > MAX_SETS) {
+						return 0;
+					}
+					for (uint32_t k = 0; k < u->set_count; k++) {
+						uint32_t s = u->first_set_index + k;
+						st.set_valid[s] = true;
+						st.set_shader[s] = u->shader;
+						st.set_id[s] = u->uniform_set_ids()[k];
+					}
+				} break;
+				case DLI::TYPE_CLEAR_ATTACHMENTS:
+				case DLI::TYPE_EXECUTE_COMMANDS:
+				case DLI::TYPE_NEXT_SUBPASS:
+				case DLI::TYPE_UNIFORM_SET_PREPARE_FOR_USE:
+					return 0;
+				default:
+					break;
+			}
+			const uint32_t next_cur = (cur + sz + 7u) & ~7u;
+			const bool is_draw = (inst->type == DLI::TYPE_DRAW || inst->type == DLI::TYPE_DRAW_INDEXED ||
+					inst->type == DLI::TYPE_DRAW_INDIRECT || inst->type == DLI::TYPE_DRAW_INDEXED_INDIRECT);
+			if (is_draw && chunks_found < p_want_chunks && next_cur >= next_target && next_cur < p_total) {
+				r_chunk_starts[chunks_found] = next_cur;
+				r_snaps[chunks_found] = st;
+				chunks_found++;
+				next_target = (p_total * chunks_found) / p_want_chunks;
+			}
+			cur = next_cur;
+		}
+		return chunks_found;
+	}
+
+	static int32_t alloc_slot(Frame &r_frame) {
+		uint32_t idx = r_frame.secondary_command_buffers_used;
+		while (idx < r_frame.secondary_command_buffers.size() && (!r_frame.secondary_command_buffers[idx].command_pool || !r_frame.secondary_command_buffers[idx].command_buffer)) {
+			idx++;
+		}
+		if (idx >= r_frame.secondary_command_buffers.size()) {
+			return -1;
+		}
+		r_frame.secondary_command_buffers_used = idx + 1;
+		return int32_t(idx);
+	}
+
+	static uint32_t alloc_chunks(Frame &r_frame, uint32_t p_chunks, int32_t *r_indices) {
+		const uint32_t saved = r_frame.secondary_command_buffers_used;
+		uint32_t got = 0;
+		while (got < p_chunks) {
+			int32_t idx = alloc_slot(r_frame);
+			if (idx < 0) {
+				break;
+			}
+			r_indices[got++] = idx;
+		}
+		if (got == p_chunks) {
+			return p_chunks;
+		}
+		r_frame.secondary_command_buffers_used = saved;
+		if (p_chunks == 1) {
+			return 0;
+		}
+		int32_t idx = alloc_slot(r_frame);
+		if (idx < 0) {
+			return 0;
+		}
+		r_indices[0] = idx;
+		return 1;
+	}
+};
+
 void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RunDrawListCallback p_run_cb, ResolveDrawListRpFbCallback p_resolve_cb) {
 	if (!driver_honors_barriers || driver_buffers_require_transitions || frames.is_empty()) {
 		return;
 	}
-	constexpr uint32_t MAX_SETS = 8;
-	struct SplitState {
-		static _FORCE_INLINE_ uint32_t instruction_size(const DrawListInstruction *p_inst) {
-			using DLI = DrawListInstruction;
-			switch (p_inst->type) {
-				case DLI::TYPE_BIND_INDEX_BUFFER:
-					return sizeof(DrawListBindIndexBufferInstruction);
-				case DLI::TYPE_BIND_PIPELINE:
-					return sizeof(DrawListBindPipelineInstruction);
-				case DLI::TYPE_BIND_UNIFORM_SETS: {
-					const auto *u = reinterpret_cast<const DrawListBindUniformSetsInstruction *>(p_inst);
-					return sizeof(DrawListBindUniformSetsInstruction) + sizeof(RDD::UniformSetID) * u->set_count;
-				}
-				case DLI::TYPE_BIND_VERTEX_BUFFERS: {
-					const auto *v = reinterpret_cast<const DrawListBindVertexBuffersInstruction *>(p_inst);
-					return sizeof(DrawListBindVertexBuffersInstruction) + (sizeof(RDD::BufferID) + sizeof(uint64_t)) * v->vertex_buffers_count;
-				}
-				case DLI::TYPE_CLEAR_ATTACHMENTS: {
-					const auto *c = reinterpret_cast<const DrawListClearAttachmentsInstruction *>(p_inst);
-					return sizeof(DrawListClearAttachmentsInstruction) + sizeof(RDD::AttachmentClear) * c->attachments_clear_count + sizeof(Rect2i) * c->attachments_clear_rect_count;
-				}
-				case DLI::TYPE_DRAW:
-					return sizeof(DrawListDrawInstruction);
-				case DLI::TYPE_DRAW_INDEXED:
-					return sizeof(DrawListDrawIndexedInstruction);
-				case DLI::TYPE_DRAW_INDIRECT:
-					return sizeof(DrawListDrawIndirectInstruction);
-				case DLI::TYPE_DRAW_INDEXED_INDIRECT:
-					return sizeof(DrawListDrawIndexedIndirectInstruction);
-				case DLI::TYPE_DRAW_INDIRECT_COUNT:
-					return sizeof(DrawListDrawIndirectCountInstruction);
-				case DLI::TYPE_DRAW_INDEXED_INDIRECT_COUNT:
-					return sizeof(DrawListDrawIndexedIndirectCountInstruction);
-				case DLI::TYPE_EXECUTE_COMMANDS:
-					return sizeof(DrawListExecuteCommandsInstruction);
-				case DLI::TYPE_NEXT_SUBPASS:
-					return sizeof(DrawListNextSubpassInstruction);
-				case DLI::TYPE_SET_BLEND_CONSTANTS:
-					return sizeof(DrawListSetBlendConstantsInstruction);
-				case DLI::TYPE_SET_LINE_WIDTH:
-					return sizeof(DrawListSetLineWidthInstruction);
-				case DLI::TYPE_SET_PUSH_CONSTANT: {
-					const auto *p = reinterpret_cast<const DrawListSetPushConstantInstruction *>(p_inst);
-					return sizeof(DrawListSetPushConstantInstruction) + p->size;
-				}
-				case DLI::TYPE_SET_SCISSOR:
-					return sizeof(DrawListSetScissorInstruction);
-				case DLI::TYPE_SET_VIEWPORT:
-					return sizeof(DrawListSetViewportInstruction);
-				case DLI::TYPE_UNIFORM_SET_PREPARE_FOR_USE:
-					return sizeof(DrawListUniformSetPrepareForUseInstruction);
-				default:
-					return 0;
-			}
-		}
-
-		struct Slice {
-			uint32_t offset = 0;
-			uint32_t size = 0;
-		};
-		Slice pipeline;
-		Slice vb;
-		Slice ib;
-		Slice viewport;
-		Slice scissor;
-		Slice line_width;
-		Slice blend_constants;
-		Slice push_constant;
-		bool set_valid[MAX_SETS] = {};
-		RDD::ShaderID set_shader[MAX_SETS] = {};
-		RDD::UniformSetID set_id[MAX_SETS] = {};
-
-		static void append_aligned(LocalVector<uint8_t> &r_out, const uint8_t *p_src, uint32_t p_sz) {
-			if (p_sz == 0) {
-				return;
-			}
-			const uint32_t aligned = (p_sz + 7u) & ~7u;
-			const uint32_t base = r_out.size();
-			r_out.resize(base + aligned);
-			memcpy(r_out.ptr() + base, p_src, p_sz);
-			if (aligned > p_sz) {
-				memset(r_out.ptr() + base + p_sz, 0, aligned - p_sz);
-			}
-		}
-
-		void emit_preamble(const uint8_t *p_data, LocalVector<uint8_t> &r_out) const {
-			r_out.clear();
-			append_aligned(r_out, p_data + viewport.offset, viewport.size);
-			append_aligned(r_out, p_data + scissor.offset, scissor.size);
-			append_aligned(r_out, p_data + line_width.offset, line_width.size);
-			append_aligned(r_out, p_data + blend_constants.offset, blend_constants.size);
-			append_aligned(r_out, p_data + pipeline.offset, pipeline.size);
-			append_aligned(r_out, p_data + vb.offset, vb.size);
-			append_aligned(r_out, p_data + ib.offset, ib.size);
-			for (uint32_t s = 0; s < MAX_SETS; s++) {
-				if (!set_valid[s]) {
-					continue;
-				}
-				const uint32_t sz = sizeof(DrawListBindUniformSetsInstruction) + sizeof(RDD::UniformSetID);
-				const uint32_t aligned = (sz + 7u) & ~7u;
-				const uint32_t base = r_out.size();
-				r_out.resize(base + aligned);
-				auto *inst = reinterpret_cast<DrawListBindUniformSetsInstruction *>(r_out.ptr() + base);
-				inst->type = DrawListInstruction::TYPE_BIND_UNIFORM_SETS;
-				inst->shader = set_shader[s];
-				inst->first_set_index = s;
-				inst->set_count = 1;
-				inst->dynamic_offsets_mask = 0u;
-				inst->uniform_set_ids()[0] = set_id[s];
-			}
-			append_aligned(r_out, p_data + push_constant.offset, push_constant.size);
-		}
-	};
 	Frame &f = frames[frame];
 	uint32_t avail = f.secondary_command_buffers.size() - f.secondary_command_buffers_used;
 	if (avail < 2) {
@@ -249,24 +361,9 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 		candidates[cand_count++] = dl;
 	}
 
-	if (cand_count == 0) {
+	if (cand_count == 0 || (cand_count == 1 && candidates[0]->instruction_data_size < MIN_SPLIT_BYTES)) {
 		return;
 	}
-	if (cand_count == 1 && candidates[0]->instruction_data_size < MIN_SPLIT_BYTES) {
-		return;
-	}
-
-	auto alloc_sec = [&]() -> int32_t {
-		uint32_t idx = f.secondary_command_buffers_used;
-		while (idx < f.secondary_command_buffers.size() && (!f.secondary_command_buffers[idx].command_pool || !f.secondary_command_buffers[idx].command_buffer)) {
-			idx++;
-		}
-		if (idx >= f.secondary_command_buffers.size()) {
-			return -1;
-		}
-		f.secondary_command_buffers_used = idx + 1;
-		return int32_t(idx);
-	};
 
 	SecondaryCommandBuffer *dispatched[MAX_CANDIDATES];
 	uint32_t dispatched_count = 0;
@@ -293,151 +390,43 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 			want_chunks = MIN(max_for_this, MAX(2u, dl->instruction_data_size / MIN_SPLIT_BYTES));
 		}
 
-		bool did_split = false;
-		if (want_chunks > 1) {
-			const uint8_t *base = dl->instruction_data();
-			const uint32_t total = dl->instruction_data_size;
-			uint32_t chunk_starts[RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST] = { 0 };
-			SplitState snap[RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST];
-			SplitState st;
-			uint32_t chunks_found = 1;
-			uint32_t next_target = total / want_chunks;
-			bool can_split = true;
-			uint32_t cur = 0;
-			while (cur < total) {
-				const auto *inst = reinterpret_cast<const DrawListInstruction *>(base + cur);
-				const uint32_t sz = SplitState::instruction_size(inst);
-				if (sz == 0) {
-					can_split = false;
-					break;
-				}
-				switch (inst->type) {
-					case DrawListInstruction::TYPE_BIND_PIPELINE:
-						st.pipeline = { cur, sz };
-						break;
-					case DrawListInstruction::TYPE_BIND_VERTEX_BUFFERS:
-						st.vb = { cur, sz };
-						break;
-					case DrawListInstruction::TYPE_BIND_INDEX_BUFFER:
-						st.ib = { cur, sz };
-						break;
-					case DrawListInstruction::TYPE_SET_VIEWPORT:
-						st.viewport = { cur, sz };
-						break;
-					case DrawListInstruction::TYPE_SET_SCISSOR:
-						st.scissor = { cur, sz };
-						break;
-					case DrawListInstruction::TYPE_SET_LINE_WIDTH:
-						st.line_width = { cur, sz };
-						break;
-					case DrawListInstruction::TYPE_SET_BLEND_CONSTANTS:
-						st.blend_constants = { cur, sz };
-						break;
-					case DrawListInstruction::TYPE_SET_PUSH_CONSTANT:
-						st.push_constant = { cur, sz };
-						break;
-					case DrawListInstruction::TYPE_BIND_UNIFORM_SETS: {
-						const auto *u = reinterpret_cast<const DrawListBindUniformSetsInstruction *>(inst);
-						if (u->dynamic_offsets_mask != 0 || u->first_set_index + u->set_count > MAX_SETS) {
-							can_split = false;
-						} else {
-							for (uint32_t k = 0; k < u->set_count; k++) {
-								uint32_t s = u->first_set_index + k;
-								st.set_valid[s] = true;
-								st.set_shader[s] = u->shader;
-								st.set_id[s] = u->uniform_set_ids()[k];
-							}
-						}
-					} break;
-					case DrawListInstruction::TYPE_CLEAR_ATTACHMENTS:
-					case DrawListInstruction::TYPE_EXECUTE_COMMANDS:
-					case DrawListInstruction::TYPE_NEXT_SUBPASS:
-					case DrawListInstruction::TYPE_UNIFORM_SET_PREPARE_FOR_USE:
-						can_split = false;
-						break;
-					default:
-						break;
-				}
-				if (!can_split) {
-					break;
-				}
-				const uint32_t next_cur = (cur + sz + 7u) & ~7u;
-				const bool is_draw = (inst->type == DrawListInstruction::TYPE_DRAW || inst->type == DrawListInstruction::TYPE_DRAW_INDEXED ||
-						inst->type == DrawListInstruction::TYPE_DRAW_INDIRECT || inst->type == DrawListInstruction::TYPE_DRAW_INDEXED_INDIRECT);
-				if (is_draw && chunks_found < want_chunks && next_cur >= next_target && next_cur < total) {
-					chunk_starts[chunks_found] = next_cur;
-					snap[chunks_found] = st;
-					chunks_found++;
-					next_target = (total * chunks_found) / want_chunks;
-				}
-				cur = next_cur;
-			}
-			if (can_split && chunks_found > 1 && dispatched_count + chunks_found <= MAX_CANDIDATES) {
-				const uint32_t saved_used = f.secondary_command_buffers_used;
-				int32_t sec_indices[RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST];
-				bool all_alloc = true;
-				for (uint32_t c = 0; c < chunks_found; c++) {
-					sec_indices[c] = alloc_sec();
-					if (sec_indices[c] < 0) {
-						all_alloc = false;
-						break;
-					}
-				}
-				if (!all_alloc) {
-					f.secondary_command_buffers_used = saved_used;
-				} else {
-					dl->render_pass = rp;
-					dl->framebuffer = fb;
-					dl->framebuffer_cache = nullptr;
-					dl->command_buffer_type = RDD::COMMAND_BUFFER_TYPE_SECONDARY;
-					dl->secondary_count = chunks_found;
-					for (uint32_t c = 0; c < chunks_found; c++) {
-						SecondaryCommandBuffer &sec = f.secondary_command_buffers[sec_indices[c]];
-						sec.graph = this;
-						sec.run_draw_list_cb = p_run_cb;
-						sec.render_pass = rp;
-						sec.framebuffer = fb;
-						if (c == 0) {
-							sec.instruction_data.clear();
-						} else {
-							snap[c].emit_preamble(base, sec.instruction_data);
-						}
-						const uint32_t c_start = chunk_starts[c];
-						const uint32_t c_end = (c + 1 < chunks_found) ? chunk_starts[c + 1] : total;
-						sec.raw_instruction_data = base + c_start;
-						sec.raw_instruction_data_size = c_end - c_start;
-						sec.task = WorkerThreadPool::INVALID_TASK_ID;
-						dl->secondary_indices[c] = sec_indices[c];
-						if (dispatched_count > 0 && sec.raw_instruction_data_size > dispatched[largest]->raw_instruction_data_size) {
-							largest = dispatched_count;
-						}
-						dispatched[dispatched_count++] = &sec;
-					}
-					did_split = true;
-				}
-			}
+		uint32_t chunk_starts[RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST] = { 0 };
+		DrawListSplitState snap[RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST];
+		uint32_t chunks_found = (want_chunks > 1) ? DrawListSplitState::plan_split(dl->instruction_data(), dl->instruction_data_size, want_chunks, chunk_starts, snap) : 1u;
+		if (chunks_found <= 1 || dispatched_count + chunks_found > MAX_CANDIDATES) {
+			chunks_found = 1;
 		}
 
-		if (!did_split) {
-			int32_t sec_idx = alloc_sec();
-			if (sec_idx < 0) {
-				break;
-			}
-			SecondaryCommandBuffer &sec = f.secondary_command_buffers[sec_idx];
+		int32_t sec_indices[RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST];
+		chunks_found = DrawListSplitState::alloc_chunks(f, chunks_found, sec_indices);
+		if (chunks_found == 0) {
+			break;
+		}
+
+		const uint8_t *base = dl->instruction_data();
+		const uint32_t total = dl->instruction_data_size;
+		dl->render_pass = rp;
+		dl->framebuffer = fb;
+		dl->framebuffer_cache = nullptr;
+		dl->command_buffer_type = RDD::COMMAND_BUFFER_TYPE_SECONDARY;
+		dl->secondary_count = chunks_found;
+		for (uint32_t c = 0; c < chunks_found; c++) {
+			SecondaryCommandBuffer &sec = f.secondary_command_buffers[sec_indices[c]];
 			sec.graph = this;
 			sec.run_draw_list_cb = p_run_cb;
 			sec.render_pass = rp;
 			sec.framebuffer = fb;
-			sec.instruction_data.clear();
-			sec.raw_instruction_data = dl->instruction_data();
-			sec.raw_instruction_data_size = dl->instruction_data_size;
+			if (c == 0) {
+				sec.instruction_data.clear();
+			} else {
+				snap[c].emit_preamble(base, sec.instruction_data);
+			}
+			const uint32_t c_start = chunk_starts[c];
+			const uint32_t c_end = (c + 1 < chunks_found) ? chunk_starts[c + 1] : total;
+			sec.raw_instruction_data = base + c_start;
+			sec.raw_instruction_data_size = c_end - c_start;
 			sec.task = WorkerThreadPool::INVALID_TASK_ID;
-			dl->render_pass = rp;
-			dl->framebuffer = fb;
-			dl->framebuffer_cache = nullptr;
-			dl->command_buffer_type = RDD::COMMAND_BUFFER_TYPE_SECONDARY;
-			dl->secondary_indices[0] = sec_idx;
-			dl->secondary_count = 1;
+			dl->secondary_indices[c] = sec_indices[c];
 			if (dispatched_count > 0 && sec.raw_instruction_data_size > dispatched[largest]->raw_instruction_data_size) {
 				largest = dispatched_count;
 			}

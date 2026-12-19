@@ -224,6 +224,7 @@ struct FastDrawBatch {
 	}
 
 	_FORCE_INLINE_ void push(RenderingDevice::FastDrawItem p_item, const void *p_push) {
+		ERR_FAIL_COND(push_size > sizeof(p_item.push_data));
 		memcpy(p_item.push_data, p_push, push_size);
 		items.push_back(p_item);
 	}
