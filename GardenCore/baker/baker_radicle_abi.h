@@ -35,6 +35,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace GardenBaker {
 
@@ -208,6 +209,40 @@ struct radicle_collision_plain_shape {
 	size_t triangle_count;
 };
 
+enum RadicleBa2Kind : int32_t {
+	RADICLE_BA2_KIND_GENERAL = 0,
+	RADICLE_BA2_KIND_TEXTURE = 1,
+};
+
+enum RadicleAssetOrigin : int32_t {
+	RADICLE_ASSET_ORIGIN_LOOSE = 0,
+	RADICLE_ASSET_ORIGIN_ARCHIVE = 1,
+};
+
+struct radicle_ba2;
+struct radicle_assets;
+struct radicle_asset_list;
+
+struct radicle_ba2_info {
+	int32_t kind;
+	uint32_t version;
+	int32_t has_name_table;
+	size_t entry_count;
+};
+
+struct radicle_asset_location {
+	int32_t origin;
+	size_t archive_index;
+	size_t entry_index;
+};
+
+struct radicle_asset_list_entry {
+	const char *path;
+	radicle_asset_location location;
+	uint64_t size;
+	int32_t shadowed;
+};
+
 struct RadicleAbi {
 	uint32_t abi_major = 0;
 	uint32_t abi_minor = 0;
@@ -253,6 +288,19 @@ struct RadicleAbi {
 	RadicleStatus (*fn_collision_plain_shape_indices)(const radicle_collision_plain *, size_t, uint32_t **, size_t *) = nullptr;
 	RadicleStatus (*fn_collision_plain_counts)(const radicle_collision_plain *, uint32_t *, uint32_t *) = nullptr;
 
+	RadicleStatus (*fn_ba2_open)(const char *, radicle_ba2 **) = nullptr;
+	void (*fn_ba2_close)(radicle_ba2 *) = nullptr;
+	RadicleStatus (*fn_ba2_get_info)(const radicle_ba2 *, radicle_ba2_info *) = nullptr;
+
+	RadicleStatus (*fn_assets_open_roots)(const char *const *, size_t, const char *const *, size_t, radicle_assets **) = nullptr;
+	void (*fn_assets_destroy)(radicle_assets *) = nullptr;
+	RadicleStatus (*fn_assets_locate_loose)(const radicle_assets *, const char *, uint8_t **, size_t *, uint64_t *, int64_t *) = nullptr;
+	RadicleStatus (*fn_assets_list)(const radicle_assets *, const char *, const char *, int32_t, radicle_asset_list **) = nullptr;
+	size_t (*fn_asset_list_count)(const radicle_asset_list *) = nullptr;
+	RadicleStatus (*fn_asset_list_get)(const radicle_asset_list *, size_t, radicle_asset_list_entry *) = nullptr;
+	void (*fn_asset_list_destroy)(radicle_asset_list *) = nullptr;
+	RadicleStatus (*fn_asset_list_read)(const radicle_assets *, const radicle_asset_list *, size_t, uint8_t **, size_t *) = nullptr;
+
 	String last_error_string(RadicleStatus p_status) const {
 		if (fn_last_error != nullptr) {
 			const char *msg = fn_last_error();
@@ -291,6 +339,29 @@ using RadicleBytesGuard = RadiclePtrGuard<uint8_t, &RadicleAbi::fn_free_bytes>;
 using RadicleFloatsGuard = RadiclePtrGuard<float, &RadicleAbi::fn_free_floats>;
 using RadicleU16Guard = RadiclePtrGuard<uint16_t, &RadicleAbi::fn_free_triangles>;
 using RadicleU32Guard = RadiclePtrGuard<uint32_t, &RadicleAbi::fn_free_node_refs>;
+using RadicleBa2Guard = RadiclePtrGuard<radicle_ba2, &RadicleAbi::fn_ba2_close>;
+using RadicleAssetsGuard = RadiclePtrGuard<radicle_assets, &RadicleAbi::fn_assets_destroy>;
+using RadicleAssetListGuard = RadiclePtrGuard<radicle_asset_list, &RadicleAbi::fn_asset_list_destroy>;
+
+// Owns UTF-8 copies of a String array and exposes them as a C `const char *const *`.
+class RadicleUtf8Array {
+	std::vector<CharString> storage;
+	std::vector<const char *> ptrs;
+
+public:
+	explicit RadicleUtf8Array(const PackedStringArray &p_strings) {
+		storage.reserve(static_cast<size_t>(p_strings.size()));
+		ptrs.reserve(static_cast<size_t>(p_strings.size()));
+		for (int i = 0; i < p_strings.size(); i++) {
+			storage.push_back(p_strings[i].utf8());
+		}
+		for (const CharString &s : storage) {
+			ptrs.push_back(s.get_data());
+		}
+	}
+	const char *const *data() const { return ptrs.data(); }
+	size_t size() const { return ptrs.size(); }
+};
 
 // Thread-safe dynamic loader + process-lifetime cache for radicle.dll / libradicle.so.
 bool acquire_radicle_abi(const String &p_lib_path, const RadicleAbi *&r_abi, String &r_error);

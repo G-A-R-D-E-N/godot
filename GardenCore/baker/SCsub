@@ -29,7 +29,6 @@ baker_sources = [
     "baker_audio_batch.cpp",
     "baker_audio_codec.cpp",
     "baker_audio_pcm.cpp",
-    "baker_ba2_reader.cpp",
     "baker_cloth_batch.cpp",
     "baker_cpu_backend.cpp",
     "baker_cpu_bc.cpp",

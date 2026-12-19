@@ -37,7 +37,8 @@
 
 namespace GardenBaker {
 
-int64_t open_loose_cache_session(const PackedStringArray &p_roots);
+// Returns 0 when the Radicle library cannot be loaded or the roots cannot be opened.
+int64_t open_loose_cache_session(const String &p_radicle_lib_path, const PackedStringArray &p_roots);
 String locate_loose_cached(int64_t p_session_id, const PackedStringArray &p_rel_paths);
 void close_loose_cache_session(int64_t p_session_id);
 

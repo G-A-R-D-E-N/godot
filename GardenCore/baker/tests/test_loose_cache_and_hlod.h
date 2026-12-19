@@ -37,12 +37,18 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/worker_thread_pool.h"
+#include "core/os/os.h"
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
 #include <cstring>
 
 namespace TestLooseCacheAndHlod {
+
+// Radicle is loaded from this path. Unset = the Radicle-backed cases are skipped.
+static String radicle_lib_from_env() {
+	return OS::get_singleton()->get_environment("GARDEN_RADICLE_LIB").strip_edges();
+}
 
 struct TempDirGuard {
 	String root;
@@ -65,7 +71,18 @@ struct TempDirGuard {
 	}
 };
 
+TEST_CASE("[GardenBaker] Loose cache rejects a missing Radicle library") {
+	PackedStringArray roots;
+	roots.push_back(TestUtils::get_temp_path("garden_loose_cache_missing_lib"));
+	CHECK(GardenBaker::open_loose_cache_session("C:/nonexistent/missing_radicle_lib.dll", roots) == 0);
+}
+
 TEST_CASE("[GardenBaker] Loose cache resolves case-insensitively, strips Data/, and caches missing dirs") {
+	const String radicle_lib = radicle_lib_from_env();
+	if (radicle_lib.is_empty()) {
+		MESSAGE("Skipped: set GARDEN_RADICLE_LIB to the pinned Radicle library path to run this test.");
+		return;
+	}
 	const String root = TestUtils::get_temp_path("garden_loose_cache_test");
 	TempDirGuard guard(root);
 	Ref<DirAccess> da = DirAccess::create_for_path(root);
@@ -79,7 +96,7 @@ TEST_CASE("[GardenBaker] Loose cache resolves case-insensitively, strips Data/, 
 
 	PackedStringArray roots;
 	roots.push_back(root);
-	const int64_t sid = GardenBaker::open_loose_cache_session(roots);
+	const int64_t sid = GardenBaker::open_loose_cache_session(radicle_lib, roots);
 	CHECK(sid > 0);
 
 	PackedStringArray found_keys;
@@ -104,6 +121,11 @@ TEST_CASE("[GardenBaker] Loose cache resolves case-insensitively, strips Data/, 
 }
 
 TEST_CASE("[GardenBaker] Loose cache resolves case collisions independently of request order") {
+	const String radicle_lib = radicle_lib_from_env();
+	if (radicle_lib.is_empty()) {
+		MESSAGE("Skipped: set GARDEN_RADICLE_LIB to the pinned Radicle library path to run this test.");
+		return;
+	}
 	const String root = TestUtils::get_temp_path("garden_loose_cache_collision_test");
 	TempDirGuard guard(root);
 	Ref<DirAccess> da = DirAccess::create_for_path(root);
@@ -137,7 +159,7 @@ TEST_CASE("[GardenBaker] Loose cache resolves case collisions independently of r
 	PackedStringArray lower_request;
 	lower_request.push_back("textures/sample.dds");
 	for (int order = 0; order < 2; order++) {
-		const int64_t sid = GardenBaker::open_loose_cache_session(roots);
+		const int64_t sid = GardenBaker::open_loose_cache_session(radicle_lib, roots);
 		CHECK(GardenBaker::locate_loose_cached(sid, order == 0 ? upper_request : lower_request) == lower);
 		CHECK(GardenBaker::locate_loose_cached(sid, order == 0 ? lower_request : upper_request) == lower);
 		GardenBaker::close_loose_cache_session(sid);

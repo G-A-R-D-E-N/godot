@@ -39,7 +39,12 @@
 
 namespace GardenBaker {
 
+// Game path -> "audio/<name>_<ext>.gfuz". False for absolute, drive, or ".." paths.
+bool build_virtual_gfuz_path(const String &p_game_path, String &r_virtual_path);
+
+// Lists and reads audio through Radicle only. Fails when the Radicle library cannot be loaded.
 Dictionary execute_ba2_audio_batch(
+		const String &p_radicle_lib_path,
 		const PackedStringArray &p_ba2_paths,
 		const Dictionary &p_options,
 		const Ref<GpakWriter> &p_writer);

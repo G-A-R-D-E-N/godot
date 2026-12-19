@@ -42,8 +42,8 @@
 #include "core/io/marshalls.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/os/os.h"
 #include "GardenCore/baker/baker_audio_codec.h"
-#include "GardenCore/baker/baker_ba2_reader.h"
 #include "GardenCore/baker/garden_texture_baker.h"
 #include "scene/resources/animation.h"
 #include "tests/test_utils.h"
@@ -53,6 +53,18 @@
 #include <vector>
 
 namespace TestGardenAudioBatch {
+
+// Synthetic BA2 layout (values from the retired baker_ba2_reader.h).
+static constexpr uint32_t BA2_MAGIC_BTDX = 0x58445442U;
+static constexpr uint32_t BA2_TAG_GNRL = 0x4C524E47U;
+static constexpr uint32_t BA2_TAG_DX10 = 0x30315844U;
+static constexpr uint32_t BA2_CHUNK_SENTINEL = 0xBAADF00DU;
+static constexpr uint16_t BA2_GNRL_CHUNK_HDR_SIZE = 0x10U;
+
+// Radicle is loaded from this path. Unset = the Radicle-backed cases are skipped.
+static String radicle_lib_from_env() {
+	return OS::get_singleton()->get_environment("GARDEN_RADICLE_LIB").strip_edges();
+}
 
 struct ScopedAudioPackedData {
 	PackedData *owned = nullptr;
@@ -218,9 +230,9 @@ static bool write_synthetic_ba2_gnrl(const String &p_file_path, uint32_t p_versi
 		data_cursor += dc.size();
 	}
 	std::vector<uint8_t> out;
-	append_u32(out, GardenBaker::BA2_MAGIC_BTDX);
+	append_u32(out, BA2_MAGIC_BTDX);
 	append_u32(out, p_version);
-	append_u32(out, GardenBaker::BA2_TAG_GNRL);
+	append_u32(out, BA2_TAG_GNRL);
 	append_u32(out, static_cast<uint32_t>(p_specs.size()));
 	append_u64(out, data_cursor);
 	size_t flat_chunk = 0;
@@ -230,12 +242,12 @@ static bool write_synthetic_ba2_gnrl(const String &p_file_path, uint32_t p_versi
 		append_u32(out, 0U);
 		out.push_back(0U);
 		out.push_back(static_cast<uint8_t>(s.chunks.size()));
-		append_u16(out, GardenBaker::BA2_GNRL_CHUNK_HDR_SIZE);
+		append_u16(out, BA2_GNRL_CHUNK_HDR_SIZE);
 		for (size_t c = 0; c < s.chunks.size(); c++) {
 			append_u64(out, offsets[flat_chunk]);
 			append_u32(out, packed_sizes[flat_chunk]);
 			append_u32(out, unpacked_sizes[flat_chunk]);
-			append_u32(out, GardenBaker::BA2_CHUNK_SENTINEL);
+			append_u32(out, BA2_CHUNK_SENTINEL);
 			flat_chunk++;
 		}
 	}
@@ -312,12 +324,36 @@ TEST_CASE("[GardenTextureBaker] GFUZ codec parity, FUZ split, WAV PCM, and RFC 7
 	CHECK(GardenBaker::encode_audio_entry_to_gfuz("sound/fx/msadpcm.wav", { wav_adpcm.data(), wav_adpcm.size() }, GardenBaker::GFUZ_CODEC_NATIVE_XWM).status == GardenBaker::AUDIO_ENCODE_FALLBACK);
 }
 
-TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak multi-BA2, zlib, overrides, and GpakArchive verify") {
+TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak fails cleanly without a Radicle library") {
+	ScopedAudioPackedData pd;
+	const String gpak_path = TestUtils::get_temp_path("test_audio_missing_lib.gpak");
+	Ref<GpakWriter> writer;
+	writer.instantiate();
+	REQUIRE(writer->open(gpak_path, 0, "user://audiobatch_missing/", false) == OK);
+
+	PackedStringArray ba2s;
+	ba2s.push_back("C:/nonexistent/missing.ba2");
+	GardenTextureBaker baker;
+	const Dictionary res = baker.pack_ba2_audio_batch_to_gpak("C:/nonexistent/missing_radicle_lib.dll", ba2s, Dictionary(), writer);
+	CHECK(bool(res["ok"]) == false);
+	CHECK(int64_t(res["total"]) == 0);
+	CHECK(String(res["first_error"]) != String());
+	writer->finish();
+	DirAccess::remove_absolute(gpak_path);
+}
+
+TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak multi-BA2, zlib, loose roots, and GpakArchive verify") {
+	const String radicle_lib = radicle_lib_from_env();
+	if (radicle_lib.is_empty()) {
+		MESSAGE("Skipped: set GARDEN_RADICLE_LIB to the pinned Radicle library path to run this test.");
+		return;
+	}
 	ScopedAudioPackedData pd;
 	const String base_ba2 = TestUtils::get_temp_path("test_audio_base.ba2");
 	const String mod_ba2 = TestUtils::get_temp_path("test_audio_mod.ba2");
 	const String dx10_ba2 = TestUtils::get_temp_path("test_audio_dx10.ba2");
-	const String loose_xwm_path = TestUtils::get_temp_path("test_loose_override.xwm");
+	const String loose_root = TestUtils::get_temp_path("test_audio_loose_root");
+	const String loose_xwm_path = loose_root.path_join("sound/voice/override.xwm");
 	const String gpak_path = TestUtils::get_temp_path("test_audio_out.gpak");
 
 	const std::vector<uint8_t> xwm_v1 = make_test_xwma(22050U, 1U, { 1, 2, 3, 4 });
@@ -340,12 +376,14 @@ TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak multi-BA2, zlib, ov
 											}));
 
 	std::vector<uint8_t> dx10;
-	append_u32(dx10, GardenBaker::BA2_MAGIC_BTDX);
+	append_u32(dx10, BA2_MAGIC_BTDX);
 	append_u32(dx10, 1U);
-	append_u32(dx10, GardenBaker::BA2_TAG_DX10);
+	append_u32(dx10, BA2_TAG_DX10);
 	append_u32(dx10, 0U);
 	append_u64(dx10, 0U);
 	REQUIRE(write_bytes_file(dx10_ba2, dx10));
+	Ref<DirAccess> loose_da = DirAccess::create_for_path(loose_root);
+	REQUIRE(loose_da->make_dir_recursive(loose_root.path_join("sound/voice")) == OK);
 	REQUIRE(write_bytes_file(loose_xwm_path, xwm_loose));
 
 	Ref<GpakWriter> writer;
@@ -357,14 +395,14 @@ TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak multi-BA2, zlib, ov
 	ba2s.push_back(mod_ba2);
 	ba2s.push_back(dx10_ba2);
 
-	Dictionary loose_map;
-	loose_map["Sound\\Voice\\Override.xwm"] = loose_xwm_path;
+	PackedStringArray loose_roots;
+	loose_roots.push_back(loose_root);
 	Dictionary opts;
-	opts["loose_overrides"] = loose_map;
+	opts["loose_roots"] = loose_roots;
 	opts["wave_size"] = 2;
 
 	GardenTextureBaker baker;
-	const Dictionary res = baker.pack_ba2_audio_batch_to_gpak(ba2s, opts, writer);
+	const Dictionary res = baker.pack_ba2_audio_batch_to_gpak(radicle_lib, ba2s, opts, writer);
 	CHECK(bool(res["ok"]) == true);
 	CHECK(int64_t(res["total"]) == 4);
 	CHECK(int64_t(res["done"]) == 4);
@@ -398,6 +436,9 @@ TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak multi-BA2, zlib, ov
 	DirAccess::remove_absolute(mod_ba2);
 	DirAccess::remove_absolute(dx10_ba2);
 	DirAccess::remove_absolute(loose_xwm_path);
+	DirAccess::remove_absolute(loose_root.path_join("sound/voice"));
+	DirAccess::remove_absolute(loose_root.path_join("sound"));
+	DirAccess::remove_absolute(loose_root);
 	DirAccess::remove_absolute(gpak_path);
 }
 
