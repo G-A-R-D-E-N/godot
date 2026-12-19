@@ -182,6 +182,7 @@ public:
 	Dictionary select_quadtree_lod_batch(const Dictionary &p_spec);
 	PackedInt32Array select_hlod_nodes_batch(const Dictionary &p_spec);
 	Dictionary bake_sun_cookie(const Dictionary &p_spec);
+	PackedFloat64Array emission_whole_moments(const PackedByteArray &p_rgba, int p_width, int p_height);
 	Dictionary pack_ba2_audio_batch_to_gpak(
 			const PackedStringArray &p_ba2_paths,
 			const Dictionary &p_options,

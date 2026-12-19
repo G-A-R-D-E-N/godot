@@ -90,7 +90,9 @@ baker_sources = [
     "baker_vertex_occlusion.cpp",
     "baker_worldspace_batch.cpp",
     "baker_worldspace_tscn.cpp",
+    "baker_gi_emission.cpp",
     "garden_texture_baker.cpp",
+    "garden_texture_baker_emission.cpp",
     "register_types.cpp",
 ]
 env_baker.add_source_files(env.modules_sources, baker_sources)

@@ -622,6 +622,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_cubemap_atlas_layer", "rgba", "layer", "spec"),
 			&GardenTextureBaker::bake_cubemap_atlas_layer);
 	ClassDB::bind_method(
+			D_METHOD("emission_whole_moments", "rgba", "width", "height"),
+			&GardenTextureBaker::emission_whole_moments);
+	ClassDB::bind_method(
 			D_METHOD("far_shadow_raster_region", "spec"),
 			&GardenTextureBaker::far_shadow_raster_region);
 	ClassDB::bind_method(
