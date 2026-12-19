@@ -46,6 +46,7 @@ baker_sources = [
     "baker_detail_mask.cpp",
     "baker_detail_mask_columns.cpp",
     "baker_far_shadow_raster.cpp",
+    "baker_gi_emission.cpp",
     "baker_gpak_writer.cpp",
     "baker_gpak_writer_emit.cpp",
     "baker_ground_occlusion.cpp",
@@ -134,6 +135,7 @@ baker_sources = [
     "baker_worldspace_batch.cpp",
     "baker_worldspace_tscn.cpp",
     "garden_texture_baker.cpp",
+    "garden_texture_baker_emission.cpp",
     "register_types.cpp",
 ]
 env_baker.add_source_files(env.modules_sources, baker_sources)

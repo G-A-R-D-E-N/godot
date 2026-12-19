@@ -182,6 +182,7 @@ public:
 			const PackedByteArray &p_rgba,
 			const PackedFloat64Array &p_layer,
 			const Dictionary &p_spec);
+	PackedFloat64Array emission_whole_moments(const PackedByteArray &p_rgba, int p_width, int p_height);
 	Dictionary far_shadow_raster_region(const Dictionary &p_spec);
 	Array step_cloth_chains_batch(const Array &p_chains, int p_max_threads = 0);
 	Dictionary select_quadtree_lod_batch(const Dictionary &p_spec);
