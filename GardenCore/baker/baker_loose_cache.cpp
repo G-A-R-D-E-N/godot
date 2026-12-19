@@ -114,7 +114,9 @@ int64_t open_loose_cache_session(const String &p_radicle_lib_path, const PackedS
 	}
 	const RadicleUtf8Array root_arr(roots);
 	radicle_assets *assets = nullptr;
-	if (abi->fn_assets_open_roots(root_arr.data(), root_arr.size(), nullptr, 0, &assets) != RADICLE_STATUS_OK) {
+	const RadicleStatus open_status = abi->fn_assets_open_roots(root_arr.data(), root_arr.size(), nullptr, 0, &assets);
+	if (open_status != RADICLE_STATUS_OK) {
+		ERR_PRINT(vformat("loose cache: radicle asset open failed: %s", abi->last_error_string(open_status)));
 		return 0;
 	}
 

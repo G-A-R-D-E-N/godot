@@ -274,6 +274,12 @@ void process_single_audio_item(const AudioWaveContext &p_ctx, uint32_t p_idx) {
 	const AudioWorkEntry &entry = p_ctx.entries[p_idx];
 	AudioWaveResult &out = p_ctx.results[p_idx];
 
+	if (entry.est_bytes > AUDIO_ENTRY_MAX_BYTES) {
+		out.status = AUDIO_ENCODE_ERROR;
+		out.error = "audio entry exceeds size limit";
+		return;
+	}
+
 	uint8_t *raw = nullptr;
 	size_t raw_size = 0;
 	const RadicleStatus read_status = p_ctx.abi->fn_asset_list_read(p_ctx.assets, entry.list, entry.list_index, &raw, &raw_size);
