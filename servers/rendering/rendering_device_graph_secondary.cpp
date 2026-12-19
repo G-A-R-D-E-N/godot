@@ -97,19 +97,20 @@ void RenderingDeviceGraph::_run_secondary_command_buffer_task(SecondaryCommandBu
 		return;
 	}
 	if (!p_secondary->instruction_data.is_empty()) {
-		_run_draw_list_command(p_secondary->command_buffer, p_secondary->instruction_data.ptr(), p_secondary->instruction_data.size());
+		p_secondary->run_draw_list_cb(this, p_secondary->command_buffer, p_secondary->instruction_data.ptr(), p_secondary->instruction_data.size());
 	}
 	if (p_secondary->raw_instruction_data != nullptr && p_secondary->raw_instruction_data_size > 0) {
-		_run_draw_list_command(p_secondary->command_buffer, p_secondary->raw_instruction_data, p_secondary->raw_instruction_data_size);
+		p_secondary->run_draw_list_cb(this, p_secondary->command_buffer, p_secondary->raw_instruction_data, p_secondary->raw_instruction_data_size);
 	}
 	driver->command_buffer_end(p_secondary->command_buffer);
 	p_secondary->recorded = true;
 }
 
-void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count) {
+void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RunDrawListCallback p_run_cb, ResolveDrawListRpFbCallback p_resolve_cb) {
 	if (!driver_honors_barriers || driver_buffers_require_transitions || frames.is_empty()) {
 		return;
 	}
+	constexpr uint32_t MAX_SETS = 8;
 	struct SplitState {
 		static _FORCE_INLINE_ uint32_t instruction_size(const DrawListInstruction *p_inst) {
 			using DLI = DrawListInstruction;
@@ -169,7 +170,6 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 			uint32_t offset = 0;
 			uint32_t size = 0;
 		};
-		static constexpr uint32_t MAX_SETS = 8;
 		Slice pipeline;
 		Slice vb;
 		Slice ib;
@@ -277,7 +277,7 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 		RDD::RenderPassID rp = dl->render_pass;
 		RDD::FramebufferID fb = dl->framebuffer;
 		if (dl->framebuffer_cache != nullptr) {
-			_get_draw_list_render_pass_and_framebuffer(dl, rp, fb);
+			p_resolve_cb(this, dl, rp, fb);
 		}
 		if (!rp || !fb) {
 			continue;
@@ -338,7 +338,7 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 						break;
 					case DrawListInstruction::TYPE_BIND_UNIFORM_SETS: {
 						const auto *u = reinterpret_cast<const DrawListBindUniformSetsInstruction *>(inst);
-						if (u->dynamic_offsets_mask != 0 || u->first_set_index + u->set_count > SplitState::MAX_SETS) {
+						if (u->dynamic_offsets_mask != 0 || u->first_set_index + u->set_count > MAX_SETS) {
 							can_split = false;
 						} else {
 							for (uint32_t k = 0; k < u->set_count; k++) {
@@ -394,6 +394,7 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 					for (uint32_t c = 0; c < chunks_found; c++) {
 						SecondaryCommandBuffer &sec = f.secondary_command_buffers[sec_indices[c]];
 						sec.graph = this;
+						sec.run_draw_list_cb = p_run_cb;
 						sec.render_pass = rp;
 						sec.framebuffer = fb;
 						if (c == 0) {
@@ -424,6 +425,7 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 			}
 			SecondaryCommandBuffer &sec = f.secondary_command_buffers[sec_idx];
 			sec.graph = this;
+			sec.run_draw_list_cb = p_run_cb;
 			sec.render_pass = rp;
 			sec.framebuffer = fb;
 			sec.instruction_data.clear();

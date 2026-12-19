@@ -831,8 +831,12 @@ private:
 		}
 	};
 
+	using RunDrawListCallback = void (*)(RenderingDeviceGraph *, RDD::CommandBufferID, const uint8_t *, uint32_t);
+	using ResolveDrawListRpFbCallback = void (*)(RenderingDeviceGraph *, const RecordedDrawListCommand *, RDD::RenderPassID &, RDD::FramebufferID &);
+
 	struct SecondaryCommandBuffer {
 		RenderingDeviceGraph *graph = nullptr;
+		RunDrawListCallback run_draw_list_cb = nullptr;
 		const uint8_t *raw_instruction_data = nullptr;
 		uint32_t raw_instruction_data_size = 0;
 		LocalVector<uint8_t> instruction_data;
@@ -916,7 +920,7 @@ private:
 	void _add_draw_list_begin(FramebufferCache *p_framebuffer_cache, RDD::RenderPassID p_render_pass, RDD::FramebufferID p_framebuffer, Rect2i p_region, VectorView<AttachmentOperation> p_attachment_operations, VectorView<RDD::RenderPassClearValue> p_attachment_clear_values, BitField<RDD::PipelineStageBits> p_stages, uint32_t p_breadcrumb, bool p_split_cmd_buffer);
 	static void _run_secondary_command_buffer_task_static(void *p_userdata);
 	void _run_secondary_command_buffer_task(SecondaryCommandBuffer *p_secondary);
-	void _dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count);
+	void _dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RunDrawListCallback p_run_cb, ResolveDrawListRpFbCallback p_resolve_cb);
 	void _wait_for_secondary_command_buffer_tasks();
 	void _run_render_commands(int32_t p_level, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, int32_t &r_current_label_index, int32_t &r_current_label_level);
 	void _run_label_command_change(RDD::CommandBufferID p_command_buffer, int32_t p_new_label_index, int32_t p_new_level, bool p_ignore_previous_value, bool p_use_label_for_empty, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, int32_t &r_current_label_index, int32_t &r_current_label_level);
