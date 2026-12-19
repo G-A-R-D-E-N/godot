@@ -52,6 +52,15 @@ inline bool is_pow2_pos(int p_v) {
 	return p_v > 0 && (p_v & (p_v - 1)) == 0;
 }
 
+// Largest power of two <= p_v, for p_v >= 1.
+inline int floor_pow2(int p_v) {
+	int r = 1;
+	while (r <= p_v / 2) {
+		r *= 2;
+	}
+	return r;
+}
+
 struct HexLatticeResult {
 	bool ok = false;
 	int a = 0;
@@ -275,7 +284,7 @@ HexJob parse_hex_job_spec(const Dictionary &p_s) {
 	j.albedo_rgba8 = PackedByteArray(p_s.get("albedo_rgba8", PackedByteArray()));
 	j.albedo_w = int(p_s.get("albedo_width", 0));
 	j.albedo_h = int(p_s.get("albedo_height", 0));
-	j.options.max_side = std::max(16, int(p_s.get("max_side", 256)));
+	j.options.max_side = floor_pow2(std::max(16, int(p_s.get("max_side", 256))));
 	j.options.min_lattice_corr = double(p_s.get("min_lattice_correlation", 0.5));
 	j.options.max_stochastic_corr = double(p_s.get("max_stochastic_correlation", 0.2));
 	j.options.far_radius_tiles = double(p_s.get("far_radius_tiles", 0.125));

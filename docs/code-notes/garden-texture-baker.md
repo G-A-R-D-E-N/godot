@@ -243,3 +243,5 @@ GardenCore/baker/baker_hex_fields.cpp, `wrap_ratio`, at `if (!p_differenced) {`:
 GardenCore/baker/baker_hex_fields.h, `HexChannel::at`: Bilinear wrap sample, moved unchanged from baker_hex_tiling.cpp.
 
 GardenCore/baker/baker_hex_fields.h, `HexChannel::far_max`: Moved unchanged from baker_hex_tiling.cpp.
+
+GardenCore/baker/baker_hex_tiling.cpp, `parse_hex_job_spec` (max_side line): max_side is rounded down to a power of two with `floor_pow2`. A non-power-of-two value gave no lattice (PR 210 review finding A-F1). Production always passes 256, so only direct baker callers were affected.
