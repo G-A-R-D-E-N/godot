@@ -83,7 +83,8 @@ Dictionary GardenTextureBaker::spec_tint_group(
 		double p_peak) {
 	Dictionary out;
 	out["ok"] = false;
-	if (p_width <= 0 || p_height <= 0 || p_ss_rgba.size() != int64_t(p_width) * p_height * 4) {
+	// Compare pixel counts, not byte counts, so width * height * 4 cannot overflow int64.
+	if (p_width <= 0 || p_height <= 0 || p_ss_rgba.size() % 4 != 0 || p_ss_rgba.size() / 4 != int64_t(p_width) * p_height) {
 		return out;
 	}
 	GardenBaker::SpecTintGroup group;
@@ -92,15 +93,21 @@ Dictionary GardenTextureBaker::spec_tint_group(
 		return out;
 	}
 	PackedByteArray spec;
-	spec.resize(int(group.spec.size()));
+	if (spec.resize(int64_t(group.spec.size())) != OK) {
+		return out;
+	}
 	std::copy(group.spec.begin(), group.spec.end(), spec.ptrw());
 	PackedFloat32Array smoothness;
-	smoothness.resize(int(group.smoothness.size()));
+	if (smoothness.resize(int64_t(group.smoothness.size())) != OK) {
+		return out;
+	}
 	std::copy(group.smoothness.begin(), group.smoothness.end(), smoothness.ptrw());
 	Array layers;
 	for (const std::vector<double> &layer_values : group.diffuse_layers) {
 		PackedFloat64Array layer;
-		layer.resize(int(layer_values.size()));
+		if (layer.resize(int64_t(layer_values.size())) != OK) {
+			return out;
+		}
 		std::copy(layer_values.begin(), layer_values.end(), layer.ptrw());
 		layers.push_back(layer);
 	}

@@ -293,11 +293,11 @@ Rect strip(const double *p_tri, const Canvas &p_c, const StripSpec &p_s) {
 
 	auto add = [&](int p_along_idx, double p_a) {
 		const int x = p_s.axis == 0 ? fixed_idx : p_along_idx, y = p_s.axis == 0 ? p_along_idx : fixed_idx;
-		p_c.alpha[y * p_c.w + x] += p_a;
+		p_c.alpha[int64_t(y) * p_c.w + x] += p_a;
 	};
 
 	if (span_v <= 1e-12) {
-		const int corner = centre < 0 ? 0 : along - 1;
+		const int corner = int(std::clamp(std::floor(centre), 0.0, double(along - 1)));
 		add(corner, area_v);
 		return p_s.axis == 0 ? Rect{ fixed_idx, corner, fixed_idx + 1, corner + 1 } : Rect{ corner, fixed_idx, corner + 1, fixed_idx + 1 };
 	}
@@ -315,15 +315,21 @@ Rect strip(const double *p_tri, const Canvas &p_c, const StripSpec &p_s) {
 // Order of the eight edge strips matters: alpha accumulates in this order.
 Rect touch_edges(const double *p_tri, const Canvas &p_c) {
 	const double w = p_c.w, h = p_c.h;
+	// Strips must reach past every finite vertex, or clamp coverage beyond the fixed reach is lost.
+	double reach = std::max(w, h);
+	for (int k = 0; k < 6; k++) {
+		reach = std::max(reach, std::fabs(p_tri[k]));
+	}
+	const double big = 2.0 * reach + 1.0;
 	const StripSpec edges[8] = {
-		{ -BIG, 0, 0, h, 0, false },
-		{ w, 0, BIG, h, 0, true },
-		{ 0, -BIG, w, 0, 1, false },
-		{ 0, h, w, BIG, 1, true },
-		{ -BIG, -BIG, 0, 0, 0, false },
-		{ w, -BIG, BIG, 0, 0, true },
-		{ -BIG, h, 0, BIG, 0, false },
-		{ w, h, BIG, BIG, 0, true },
+		{ -big, 0, 0, h, 0, false },
+		{ w, 0, big, h, 0, true },
+		{ 0, -big, w, 0, 1, false },
+		{ 0, h, w, big, 1, true },
+		{ -big, -big, 0, 0, 0, false },
+		{ w, -big, big, 0, 0, true },
+		{ -big, h, 0, big, 0, false },
+		{ w, h, big, big, 0, true },
 	};
 	Rect touched{};
 	for (const StripSpec &e : edges) {
@@ -363,22 +369,23 @@ Rect rasterise(const double *p_poly, int p_n, int p_w, double *p_alpha, Clipper 
 		min_y = std::min(min_y, p_poly[k * 2 + 1]);
 		max_y = std::max(max_y, p_poly[k * 2 + 1]);
 	}
-	const int x0 = std::max(int(std::floor(min_x)), p_window.x0), x1 = std::min(int(std::ceil(max_x)), p_window.x1);
-	const int y0 = std::max(int(std::floor(min_y)), p_window.y0), y1 = std::min(int(std::ceil(max_y)), p_window.y1);
-	if (x1 <= x0 || y1 <= y0) {
+	const double fx0 = std::max(std::floor(min_x), double(p_window.x0)), fx1 = std::min(std::ceil(max_x), double(p_window.x1));
+	const double fy0 = std::max(std::floor(min_y), double(p_window.y0)), fy1 = std::min(std::ceil(max_y), double(p_window.y1));
+	if (fx1 <= fx0 || fy1 <= fy0) {
 		return Rect{};
 	}
+	const int x0 = int(fx0), x1 = int(fx1), y0 = int(fy0), y1 = int(fy1);
 
 	double *piece = p_clip.scratch;
 	for (int py = y0; py < y1; py++) {
 		for (int px = x0; px < x1; px++) {
 			if (Clipper::contains_square(p_poly, p_n, px, py, orient)) {
-				p_alpha[py * p_w + px] += 1.0;
+				p_alpha[int64_t(py) * p_w + px] += 1.0;
 				continue;
 			}
 			const int m = p_clip.clip_to_rect(p_poly, p_n, px, py, px + 1, py + 1, piece);
 			if (m >= 3) {
-				p_alpha[py * p_w + px] += std::fabs(Clipper::area(piece, m));
+				p_alpha[int64_t(py) * p_w + px] += std::fabs(Clipper::area(piece, m));
 			}
 		}
 	}
@@ -550,7 +557,7 @@ void finish_spec(const std::vector<float> &p_smooth, Accum &p_acc, double p_peak
 bool bake_spec_tint_group(const uint8_t *p_ss_rgba, int p_w, int p_h, const std::vector<SpecTintPart> &p_parts,
 		int p_diffuse_groups, double p_peak, SpecTintGroup &r_out) {
 	r_out = SpecTintGroup();
-	if (p_w < 1 || p_h < 1 || p_diffuse_groups < 0) {
+	if (p_w < 1 || p_h < 1 || p_diffuse_groups < 0 || !std::isfinite(p_peak) || p_peak <= 0.0) {
 		return false;
 	}
 	const size_t texels = size_t(p_w) * size_t(p_h);
