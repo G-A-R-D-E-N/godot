@@ -252,10 +252,25 @@ bool enumerable_images(double p_fx0, double p_fx1, double p_fy0, double p_fy1, i
 			std::max(-p_fy0, p_fy1) * p_h <= double(INT_MAX);
 }
 
-Rect strip(const double *p_tri, Clipper &p_clip, double p_x0, double p_y0, double p_x1, double p_y1, int p_axis, bool p_far,
-		int p_w, int p_h, double *p_alpha) {
-	double *piece = p_clip.scratch;
-	const int n = p_clip.clip_to_rect(p_tri, 3, p_x0, p_y0, p_x1, p_y1, piece);
+struct StripSpec {
+	double x0;
+	double y0;
+	double x1;
+	double y1;
+	int axis;
+	bool far;
+};
+
+struct Canvas {
+	int w;
+	int h;
+	double *alpha;
+	Clipper *clip;
+};
+
+Rect strip(const double *p_tri, const Canvas &p_c, const StripSpec &p_s) {
+	double *piece = p_c.clip->scratch;
+	const int n = p_c.clip->clip_to_rect(p_tri, 3, p_s.x0, p_s.y0, p_s.x1, p_s.y1, piece);
 	if (n < 3) {
 		return Rect{};
 	}
@@ -264,11 +279,11 @@ Rect strip(const double *p_tri, Clipper &p_clip, double p_x0, double p_y0, doubl
 		return Rect{};
 	}
 
-	const int along = p_axis == 0 ? p_h : p_w;
-	const int fixed_idx = p_far ? (p_axis == 0 ? p_w - 1 : p_h - 1) : 0;
+	const int along = p_s.axis == 0 ? p_c.h : p_c.w;
+	const int fixed_idx = p_s.far ? (p_s.axis == 0 ? p_c.w - 1 : p_c.h - 1) : 0;
 	double lo = std::numeric_limits<double>::max(), hi = std::numeric_limits<double>::lowest(), centre = 0;
 	for (int k = 0; k < n; k++) {
-		const double c = piece[k * 2 + (p_axis == 0 ? 1 : 0)];
+		const double c = piece[k * 2 + (p_s.axis == 0 ? 1 : 0)];
 		lo = std::min(lo, c);
 		hi = std::max(hi, c);
 		centre += c;
@@ -277,14 +292,14 @@ Rect strip(const double *p_tri, Clipper &p_clip, double p_x0, double p_y0, doubl
 	const double span_lo = std::max(lo, 0.0), span_hi = std::min(hi, double(along)), span_v = span_hi - span_lo;
 
 	auto add = [&](int p_along_idx, double p_a) {
-		const int x = p_axis == 0 ? fixed_idx : p_along_idx, y = p_axis == 0 ? p_along_idx : fixed_idx;
-		p_alpha[y * p_w + x] += p_a;
+		const int x = p_s.axis == 0 ? fixed_idx : p_along_idx, y = p_s.axis == 0 ? p_along_idx : fixed_idx;
+		p_c.alpha[y * p_c.w + x] += p_a;
 	};
 
 	if (span_v <= 1e-12) {
 		const int corner = centre < 0 ? 0 : along - 1;
 		add(corner, area_v);
-		return p_axis == 0 ? Rect{ fixed_idx, corner, fixed_idx + 1, corner + 1 } : Rect{ corner, fixed_idx, corner + 1, fixed_idx + 1 };
+		return p_s.axis == 0 ? Rect{ fixed_idx, corner, fixed_idx + 1, corner + 1 } : Rect{ corner, fixed_idx, corner + 1, fixed_idx + 1 };
 	}
 
 	const int k0 = std::max(int(std::floor(span_lo)), 0), k1 = std::min(int(std::ceil(span_hi)), along);
@@ -294,7 +309,27 @@ Rect strip(const double *p_tri, Clipper &p_clip, double p_x0, double p_y0, doubl
 			add(k, area_v * (ov / span_v));
 		}
 	}
-	return p_axis == 0 ? Rect{ fixed_idx, k0, fixed_idx + 1, k1 } : Rect{ k0, fixed_idx, k1, fixed_idx + 1 };
+	return p_s.axis == 0 ? Rect{ fixed_idx, k0, fixed_idx + 1, k1 } : Rect{ k0, fixed_idx, k1, fixed_idx + 1 };
+}
+
+// Order of the eight edge strips matters: alpha accumulates in this order.
+Rect touch_edges(const double *p_tri, const Canvas &p_c) {
+	const double w = p_c.w, h = p_c.h;
+	const StripSpec edges[8] = {
+		{ -BIG, 0, 0, h, 0, false },
+		{ w, 0, BIG, h, 0, true },
+		{ 0, -BIG, w, 0, 1, false },
+		{ 0, h, w, BIG, 1, true },
+		{ -BIG, -BIG, 0, 0, 0, false },
+		{ w, -BIG, BIG, 0, 0, true },
+		{ -BIG, h, 0, BIG, 0, false },
+		{ w, h, BIG, BIG, 0, true },
+	};
+	Rect touched{};
+	for (const StripSpec &e : edges) {
+		touched = touched.unite(strip(p_tri, p_c, e));
+	}
+	return touched;
 }
 
 Rect near_texels(const double *p_img, int p_w, int p_h, Clipper &p_clip, double *p_piece) {
@@ -350,6 +385,35 @@ Rect rasterise(const double *p_poly, int p_n, int p_w, double *p_alpha, Clipper 
 	return Rect{ x0, y0, x1, y1 };
 }
 
+struct WrapScratch {
+	double near[CLIP_MAX_POINTS * 2] = {};
+	double img[6] = {};
+};
+
+struct ImageRange {
+	int kx0;
+	int kx1;
+	int ky0;
+	int ky1;
+};
+
+Rect rasterise_wrapped(const double *p_tri, const Canvas &p_c, const ImageRange &p_r, WrapScratch &p_s) {
+	Rect touched{};
+	for (int kx = p_r.kx0; kx <= p_r.kx1; kx++) {
+		for (int ky = p_r.ky0; ky <= p_r.ky1; ky++) {
+			for (int k = 0; k < 3; k++) {
+				p_s.img[k * 2] = p_tri[k * 2] - double(kx * p_c.w);
+				p_s.img[k * 2 + 1] = p_tri[k * 2 + 1] - double(ky * p_c.h);
+			}
+			const Rect window = near_texels(p_s.img, p_c.w, p_c.h, *p_c.clip, p_s.near);
+			if (!window.empty()) {
+				touched = touched.unite(rasterise(p_s.img, 3, p_c.w, p_c.alpha, *p_c.clip, window));
+			}
+		}
+	}
+	return touched;
+}
+
 Rect coverage(const SpecTintPart &p_part, int p_w, int p_h, double *p_alpha, Clipper &p_clip, SpecTintGuard &p_counts) {
 	Rect touched{};
 	double tri[6] = {};
@@ -360,11 +424,11 @@ Rect coverage(const SpecTintPart &p_part, int p_w, int p_h, double *p_alpha, Cli
 		return Rect{ 0, 0, p_w, p_h };
 	}
 
-	double spread = 0;
-	double near[CLIP_MAX_POINTS * 2] = {};
-	double img[6] = {};
-	double inside_poly[CLIP_MAX_POINTS * 2] = {};
+	const Canvas canvas{ p_w, p_h, p_alpha, &p_clip };
 	const Rect full{ 0, 0, p_w, p_h };
+	double spread = 0;
+	WrapScratch wrap;
+	double inside_poly[CLIP_MAX_POINTS * 2] = {};
 
 	for (size_t t = 0; t + 2 < p_part.tris.size(); t += 3) {
 		if (texel_triangle(p_part, t, p_w, p_h, tri) != TriState::OK) {
@@ -381,19 +445,8 @@ Rect coverage(const SpecTintPart &p_part, int p_w, int p_h, double *p_alpha, Cli
 				p_counts.spread_triangles++;
 				continue;
 			}
-			const int kx0 = int(fx0), kx1 = int(fx1), ky0 = int(fy0), ky1 = int(fy1);
-			for (int kx = kx0; kx <= kx1; kx++) {
-				for (int ky = ky0; ky <= ky1; ky++) {
-					for (int k = 0; k < 3; k++) {
-						img[k * 2] = tri[k * 2] - double(kx * p_w);
-						img[k * 2 + 1] = tri[k * 2 + 1] - double(ky * p_h);
-					}
-					const Rect window = near_texels(img, p_w, p_h, p_clip, near);
-					if (!window.empty()) {
-						touched = touched.unite(rasterise(img, 3, p_w, p_alpha, p_clip, window));
-					}
-				}
-			}
+			const ImageRange range{ int(fx0), int(fx1), int(fy0), int(fy1) };
+			touched = touched.unite(rasterise_wrapped(tri, canvas, range, wrap));
 			continue;
 		}
 
@@ -406,15 +459,7 @@ Rect coverage(const SpecTintPart &p_part, int p_w, int p_h, double *p_alpha, Cli
 		if (n >= 3 && std::fabs(Clipper::area(inside_poly, n)) > 1e-18) {
 			touched = touched.unite(rasterise(inside_poly, n, p_w, p_alpha, p_clip, full));
 		}
-
-		touched = touched.unite(strip(tri, p_clip, -BIG, 0, 0, p_h, 0, false, p_w, p_h, p_alpha));
-		touched = touched.unite(strip(tri, p_clip, p_w, 0, BIG, p_h, 0, true, p_w, p_h, p_alpha));
-		touched = touched.unite(strip(tri, p_clip, 0, -BIG, p_w, 0, 1, false, p_w, p_h, p_alpha));
-		touched = touched.unite(strip(tri, p_clip, 0, p_h, p_w, BIG, 1, true, p_w, p_h, p_alpha));
-		touched = touched.unite(strip(tri, p_clip, -BIG, -BIG, 0, 0, 0, false, p_w, p_h, p_alpha));
-		touched = touched.unite(strip(tri, p_clip, p_w, -BIG, BIG, 0, 0, true, p_w, p_h, p_alpha));
-		touched = touched.unite(strip(tri, p_clip, -BIG, p_h, 0, BIG, 0, false, p_w, p_h, p_alpha));
-		touched = touched.unite(strip(tri, p_clip, p_w, p_h, BIG, BIG, 0, true, p_w, p_h, p_alpha));
+		touched = touched.unite(touch_edges(tri, canvas));
 	}
 
 	if (spread > 0) {
@@ -425,6 +470,79 @@ Rect coverage(const SpecTintPart &p_part, int p_w, int p_h, double *p_alpha, Cli
 		touched = full;
 	}
 	return touched;
+}
+
+struct Accum {
+	std::vector<double> rgb;
+	std::vector<double> owned;
+	std::vector<double> alpha;
+	std::vector<std::vector<double>> d_sum;
+	std::vector<std::vector<double>> d_tot;
+};
+
+void accumulate_texel(const SpecTintPart &p_part, size_t p_i, int p_diffuse_groups, Accum &p_acc) {
+	const double a = std::min(p_acc.alpha[p_i], 1.0);
+	p_acc.alpha[p_i] = 0;
+	if (a <= 0) {
+		return;
+	}
+	p_acc.rgb[p_i * 3] += a * p_part.tint[0];
+	p_acc.rgb[p_i * 3 + 1] += a * p_part.tint[1];
+	p_acc.rgb[p_i * 3 + 2] += a * p_part.tint[2];
+	p_acc.owned[p_i] += a;
+	if (p_part.has_diffuse_weight && p_part.diffuse_group >= 0 && p_part.diffuse_group < p_diffuse_groups) {
+		std::vector<double> &ds = p_acc.d_sum[size_t(p_part.diffuse_group)];
+		ds[p_i * 3] += a * p_part.diffuse_weight[0];
+		ds[p_i * 3 + 1] += a * p_part.diffuse_weight[1];
+		ds[p_i * 3 + 2] += a * p_part.diffuse_weight[2];
+		p_acc.d_tot[size_t(p_part.diffuse_group)][p_i] += a;
+	}
+}
+
+void accumulate_touched(const SpecTintPart &p_part, const Rect &p_touched, int p_w, int p_diffuse_groups, Accum &p_acc) {
+	for (int y = p_touched.y0; y < p_touched.y1; y++) {
+		for (int x = p_touched.x0; x < p_touched.x1; x++) {
+			accumulate_texel(p_part, size_t(y) * p_w + x, p_diffuse_groups, p_acc);
+		}
+	}
+}
+
+void finish_diffuse(const std::vector<float> &p_smooth, Accum &p_acc, int p_diffuse_groups, SpecTintGroup &r_out) {
+	const size_t texels = p_smooth.size();
+	r_out.diffuse_layers.resize(size_t(p_diffuse_groups));
+	for (int g = 0; g < p_diffuse_groups; g++) {
+		std::vector<double> &layer = p_acc.d_sum[size_t(g)];
+		const std::vector<double> &tot = p_acc.d_tot[size_t(g)];
+		for (size_t i = 0; i < texels; i++) {
+			const double k = double(p_smooth[i]) * (tot[i] > 1.0 ? 1.0 / tot[i] : 1.0);
+			layer[i * 3] *= k;
+			layer[i * 3 + 1] *= k;
+			layer[i * 3 + 2] *= k;
+		}
+		r_out.diffuse_layers[size_t(g)] = std::move(layer);
+	}
+}
+
+void finish_spec(const std::vector<float> &p_smooth, Accum &p_acc, double p_peak, SpecTintGroup &r_out) {
+	const size_t texels = p_smooth.size();
+	std::vector<double> &rgb = p_acc.rgb;
+	for (size_t i = 0; i < texels; i++) {
+		const double s = double(p_smooth[i]);
+		if (p_acc.owned[i] > 1e-12) {
+			rgb[i * 3] = s * rgb[i * 3] / p_acc.owned[i];
+			rgb[i * 3 + 1] = s * rgb[i * 3 + 1] / p_acc.owned[i];
+			rgb[i * 3 + 2] = s * rgb[i * 3 + 2] / p_acc.owned[i];
+		} else {
+			rgb[i * 3] = rgb[i * 3 + 1] = rgb[i * 3 + 2] = s;
+		}
+	}
+
+	r_out.spec.resize(texels * 3);
+	for (size_t i = 0; i < r_out.spec.size(); i++) {
+		const double l = std::clamp(rgb[i] / p_peak, 0.0, 1.0);
+		const double srgb = l <= 0.0031308 ? l * 12.92 : 1.055 * std::pow(l, 1.0 / 2.4) - 0.055;
+		r_out.spec[i] = uint8_t(std::clamp(std::nearbyint(srgb * 255.0), 0.0, 255.0));
+	}
 }
 
 } // namespace
@@ -442,77 +560,28 @@ bool bake_spec_tint_group(const uint8_t *p_ss_rgba, int p_w, int p_h, const std:
 		smooth[i] = float(p_ss_rgba[i * 4]) / 255.0f;
 	}
 
-	std::vector<double> rgb(texels * 3, 0.0);
-	std::vector<double> owned(texels, 0.0);
-	std::vector<double> alpha(texels, 0.0);
-	std::vector<std::vector<double>> d_sum(static_cast<size_t>(p_diffuse_groups));
-	std::vector<std::vector<double>> d_tot(static_cast<size_t>(p_diffuse_groups));
+	Accum acc;
+	acc.rgb.assign(texels * 3, 0.0);
+	acc.owned.assign(texels, 0.0);
+	acc.alpha.assign(texels, 0.0);
+	acc.d_sum.resize(size_t(p_diffuse_groups));
+	acc.d_tot.resize(size_t(p_diffuse_groups));
 	for (int g = 0; g < p_diffuse_groups; g++) {
-		d_sum[size_t(g)].assign(texels * 3, 0.0);
-		d_tot[size_t(g)].assign(texels, 0.0);
+		acc.d_sum[size_t(g)].assign(texels * 3, 0.0);
+		acc.d_tot[size_t(g)].assign(texels, 0.0);
 	}
 
 	Clipper clip;
 	SpecTintGuard counts;
 	for (const SpecTintPart &part : p_parts) {
-		const Rect touched = coverage(part, p_w, p_h, alpha.data(), clip, counts);
-		if (touched.empty()) {
-			continue;
-		}
-		for (int y = touched.y0; y < touched.y1; y++) {
-			for (int x = touched.x0; x < touched.x1; x++) {
-				const size_t i = size_t(y) * p_w + x;
-				const double a = std::min(alpha[i], 1.0);
-				alpha[i] = 0;
-				if (a <= 0) {
-					continue;
-				}
-				rgb[i * 3] += a * part.tint[0];
-				rgb[i * 3 + 1] += a * part.tint[1];
-				rgb[i * 3 + 2] += a * part.tint[2];
-				owned[i] += a;
-				if (part.has_diffuse_weight && part.diffuse_group >= 0 && part.diffuse_group < p_diffuse_groups) {
-					std::vector<double> &ds = d_sum[size_t(part.diffuse_group)];
-					ds[i * 3] += a * part.diffuse_weight[0];
-					ds[i * 3 + 1] += a * part.diffuse_weight[1];
-					ds[i * 3 + 2] += a * part.diffuse_weight[2];
-					d_tot[size_t(part.diffuse_group)][i] += a;
-				}
-			}
+		const Rect touched = coverage(part, p_w, p_h, acc.alpha.data(), clip, counts);
+		if (!touched.empty()) {
+			accumulate_touched(part, touched, p_w, p_diffuse_groups, acc);
 		}
 	}
 
-	r_out.diffuse_layers.resize(size_t(p_diffuse_groups));
-	for (int g = 0; g < p_diffuse_groups; g++) {
-		std::vector<double> &layer = d_sum[size_t(g)];
-		const std::vector<double> &tot = d_tot[size_t(g)];
-		for (size_t i = 0; i < texels; i++) {
-			const double k = double(smooth[i]) * (tot[i] > 1.0 ? 1.0 / tot[i] : 1.0);
-			layer[i * 3] *= k;
-			layer[i * 3 + 1] *= k;
-			layer[i * 3 + 2] *= k;
-		}
-		r_out.diffuse_layers[size_t(g)] = std::move(layer);
-	}
-
-	for (size_t i = 0; i < texels; i++) {
-		const double s = double(smooth[i]);
-		if (owned[i] > 1e-12) {
-			rgb[i * 3] = s * rgb[i * 3] / owned[i];
-			rgb[i * 3 + 1] = s * rgb[i * 3 + 1] / owned[i];
-			rgb[i * 3 + 2] = s * rgb[i * 3 + 2] / owned[i];
-		} else {
-			rgb[i * 3] = rgb[i * 3 + 1] = rgb[i * 3 + 2] = s;
-		}
-	}
-
-	r_out.spec.resize(texels * 3);
-	for (size_t i = 0; i < r_out.spec.size(); i++) {
-		const double l = std::clamp(rgb[i] / p_peak, 0.0, 1.0);
-		const double srgb = l <= 0.0031308 ? l * 12.92 : 1.055 * std::pow(l, 1.0 / 2.4) - 0.055;
-		r_out.spec[i] = uint8_t(std::clamp(std::nearbyint(srgb * 255.0), 0.0, 255.0));
-	}
-
+	finish_diffuse(smooth, acc, p_diffuse_groups, r_out);
+	finish_spec(smooth, acc, p_peak, r_out);
 	r_out.smoothness = std::move(smooth);
 	r_out.guard = counts;
 	return true;

@@ -45,15 +45,12 @@
 #include "baker_scene_emitter.h"
 #include "baker_skin_tint.h"
 #include "baker_skin_tint_batch.h"
-#include "baker_spec_tint.h"
 #include "baker_vertex_occlusion.h"
 #include "baker_worldspace_batch.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 #include "core/object/worker_thread_pool.h"
-
-#include <algorithm>
 
 GardenTextureBaker *GardenTextureBaker::singleton = nullptr;
 
@@ -550,101 +547,6 @@ PackedByteArray GardenTextureBaker::bake_cubemap_atlas_layer(
 	args.source_uvs = p_spec.get("source_uvs", PackedFloat32Array());
 	args.clamp = bool(p_spec.get("clamp", false));
 	return GardenBaker::bake_cubemap_atlas_layer(p_rgba, p_layer, args);
-}
-
-static std::vector<GardenBaker::SpecTintPart> spec_tint_parts_from(const Array &p_parts) {
-	std::vector<GardenBaker::SpecTintPart> parts;
-	parts.reserve(size_t(p_parts.size()));
-	for (int i = 0; i < p_parts.size(); i++) {
-		const Dictionary d = p_parts[i];
-		GardenBaker::SpecTintPart part;
-		const PackedFloat32Array uvs = d.get("uvs", PackedFloat32Array());
-		part.uvs.assign(uvs.ptr(), uvs.ptr() + uvs.size());
-		const PackedInt32Array tris = d.get("tris", PackedInt32Array());
-		part.tris.assign(tris.ptr(), tris.ptr() + tris.size());
-		const PackedFloat32Array scale = d.get("uv_scale", PackedFloat32Array());
-		if (scale.size() == 2) {
-			part.uv_scale[0] = scale[0];
-			part.uv_scale[1] = scale[1];
-		}
-		const PackedFloat32Array offset = d.get("uv_offset", PackedFloat32Array());
-		if (offset.size() == 2) {
-			part.uv_offset[0] = offset[0];
-			part.uv_offset[1] = offset[1];
-		}
-		part.clamp = bool(d.get("clamp", false));
-		const PackedFloat64Array tint = d.get("tint", PackedFloat64Array());
-		if (tint.size() == 3) {
-			for (int c = 0; c < 3; c++) {
-				part.tint[c] = tint[c];
-			}
-		}
-		part.diffuse_group = int(d.get("diffuse_group", -1));
-		const PackedFloat64Array weight = d.get("diffuse_weight", PackedFloat64Array());
-		if (weight.size() == 3) {
-			part.has_diffuse_weight = true;
-			for (int c = 0; c < 3; c++) {
-				part.diffuse_weight[c] = weight[c];
-			}
-		}
-		parts.push_back(part);
-	}
-	return parts;
-}
-
-Dictionary GardenTextureBaker::spec_tint_group(
-		const PackedByteArray &p_ss_rgba,
-		int p_width,
-		int p_height,
-		const Array &p_parts,
-		int p_diffuse_groups,
-		double p_peak) {
-	Dictionary out;
-	out["ok"] = false;
-	if (p_width <= 0 || p_height <= 0 || p_ss_rgba.size() != p_width * p_height * 4) {
-		return out;
-	}
-	GardenBaker::SpecTintGroup group;
-	const std::vector<GardenBaker::SpecTintPart> parts = spec_tint_parts_from(p_parts);
-	if (!GardenBaker::bake_spec_tint_group(p_ss_rgba.ptr(), p_width, p_height, parts, p_diffuse_groups, p_peak, group)) {
-		return out;
-	}
-	PackedByteArray spec;
-	spec.resize(int(group.spec.size()));
-	std::copy(group.spec.begin(), group.spec.end(), spec.ptrw());
-	PackedFloat32Array smoothness;
-	smoothness.resize(int(group.smoothness.size()));
-	std::copy(group.smoothness.begin(), group.smoothness.end(), smoothness.ptrw());
-	Array layers;
-	for (const std::vector<double> &layer_values : group.diffuse_layers) {
-		PackedFloat64Array layer;
-		layer.resize(int(layer_values.size()));
-		std::copy(layer_values.begin(), layer_values.end(), layer.ptrw());
-		layers.push_back(layer);
-	}
-	Dictionary guard;
-	guard["non_finite_triangles"] = group.guard.non_finite_triangles;
-	guard["whole_tile_parts"] = group.guard.whole_tile_parts;
-	guard["spread_triangles"] = group.guard.spread_triangles;
-	out["ok"] = true;
-	out["spec"] = spec;
-	out["smoothness"] = smoothness;
-	out["diffuse_layers"] = layers;
-	out["guard"] = guard;
-	return out;
-}
-
-PackedFloat64Array GardenTextureBaker::spec_full_layer(const PackedFloat32Array &p_smoothness, const PackedFloat64Array &p_weight) {
-	PackedFloat64Array out;
-	if (p_weight.size() != 3) {
-		return out;
-	}
-	const std::vector<float> smoothness(p_smoothness.ptr(), p_smoothness.ptr() + p_smoothness.size());
-	const double weight[3] = { p_weight[0], p_weight[1], p_weight[2] };
-	const std::vector<double> layer = GardenBaker::spec_full_layer(smoothness, weight);
-	out.resize(int(layer.size()));
-	std::copy(layer.begin(), layer.end(), out.ptrw());
-	return out;
 }
 
 Dictionary GardenTextureBaker::far_shadow_raster_region(const Dictionary &p_spec) {
