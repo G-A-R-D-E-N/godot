@@ -490,7 +490,7 @@ inline void query_static_shadow_cache_state(const CullT *p_cull, bool &r_active,
 }
 
 template <typename InstanceDataT, typename GeomDataT, typename ScenarioT>
-inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, ScenarioT *p_scenario, bool p_now_hidden, bool p_any_hit) {
+inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, ScenarioT *p_scenario, bool p_now_hidden, bool p_any_hit, real_t p_min_cached_split = -1.0) {
 	const auto *inst = r_idata.instance;
 	if (!inst || (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f && inst->visibility_range_end <= 0.0f)) {
 		return false;
@@ -500,7 +500,9 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 		return false;
 	}
 	const uint32_t shadow_base_type = r_idata.flags & InstanceDataT::FLAG_BASE_TYPE_MASK;
-	if (is_dynamic_directional_shadow_caster<InstanceDataT, GeomDataT>(r_idata, shadow_base_type)) {
+	const bool is_dyn = is_always_dynamic_directional_shadow_caster<InstanceDataT, GeomDataT>(r_idata, shadow_base_type) ||
+			(p_min_cached_split < 0.0 ? is_range_end_only_visibility(inst) : is_range_end_dynamic_for_cascade(inst, p_min_cached_split));
+	if (is_dyn) {
 		return false;
 	}
 	if (p_now_hidden) {
