@@ -425,18 +425,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	RID prev_cached_va_rd;
 	bool prev_pipeline_motion_vectors = false;
 	bool prev_emulate_point_size = false;
-	SceneShaderForwardClustered::ShaderData *prev_mask_shader = nullptr;
-	uint32_t prev_mask_color_flags = UINT32_MAX;
-	uint32_t prev_mask_ubershader = UINT32_MAX;
-	uint64_t cached_input_mask = 0;
-	bool prev_key_valid = false;
-	bool prev_key_ubershader = false;
-	RSE::PrimitiveType prev_key_primitive = RSE::PRIMITIVE_MAX;
-	RD::PolygonCullMode prev_key_cull_mode = RD::POLYGON_CULL_MAX;
-	RD::VertexFormatID prev_key_vertex_format = -1;
-	uint32_t prev_key_color_pass_flags = 0;
-	SceneShaderForwardClustered::ShaderSpecialization prev_key_spec = {};
-
+	RendererForwardClusteredFastPath::PipelineLookupCache<SceneShaderForwardClustered::ShaderData, SceneShaderForwardClustered::ShaderSpecialization, RSE::PrimitiveType, RD::PolygonCullMode, RD::VertexFormatID> pipe_cache;
 	pipeline_key.framebuffer_format_id = framebuffer_format;
 	pipeline_key.wireframe = p_params->force_wireframe;
 
@@ -630,16 +619,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		while (pipeline_key.ubershader < ubershader_iterations) {
 			RD::VertexFormatID vertex_format = -1;
 			bool pipeline_motion_vectors = pipeline_key.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS;
-			uint64_t input_mask;
-			if (likely(shader == prev_mask_shader && pipeline_key.color_pass_flags == prev_mask_color_flags && pipeline_key.ubershader == prev_mask_ubershader)) {
-				input_mask = cached_input_mask;
-			} else {
-				input_mask = shader->get_vertex_input_mask(pipeline_key.version, pipeline_key.color_pass_flags, pipeline_key.ubershader);
-				prev_mask_shader = shader;
-				prev_mask_color_flags = pipeline_key.color_pass_flags;
-				prev_mask_ubershader = pipeline_key.ubershader;
-				cached_input_mask = input_mask;
-			}
+			uint64_t input_mask = pipe_cache.get_input_mask(shader, pipeline_key.version, pipeline_key.color_pass_flags, pipeline_key.ubershader);
 			if (surf->owner->mesh_instance.is_valid()) {
 				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
 				prev_mesh_surface = nullptr;
@@ -656,53 +636,29 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				prev_vertex_format = vertex_format;
 			}
 
-			if (likely(prev_key_valid && !prev_key_ubershader && pipeline_key.ubershader == 0 && shader == prev_shader && pipeline_key.primitive_type == prev_key_primitive && cull_mode == prev_key_cull_mode && vertex_format == prev_key_vertex_format && pipeline_key.color_pass_flags == prev_key_color_pass_flags && pipeline_specialization.packed_0 == prev_key_spec.packed_0 && pipeline_specialization.packed_1 == prev_key_spec.packed_1 && pipeline_specialization.packed_2 == prev_key_spec.packed_2)) {
+			if (likely(pipe_cache.matches(shader, prev_shader, pipeline_key.ubershader, pipeline_key.primitive_type, cull_mode, vertex_format, pipeline_key.color_pass_flags, pipeline_specialization))) {
 				pipeline_valid = true;
 				break;
 			}
 
 			pipeline_key.vertex_format_id = vertex_format;
-
-			if (pipeline_key.ubershader) {
-				pipeline_key.shader_specialization = {};
-				pipeline_key.cull_mode = RD::POLYGON_CULL_DISABLED;
-			} else {
-				pipeline_key.shader_specialization = pipeline_specialization;
-				pipeline_key.cull_mode = cull_mode;
-			}
-
+			pipeline_key.shader_specialization = pipeline_key.ubershader ? SceneShaderForwardClustered::ShaderSpecialization{} : pipeline_specialization;
+			pipeline_key.cull_mode = pipeline_key.ubershader ? RD::POLYGON_CULL_DISABLED : cull_mode;
 			pipeline_hash = pipeline_key.hash();
 
 			if (shader != prev_shader || pipeline_hash != prev_pipeline_hash) {
 				RSE::PipelineSource pipeline_source = pipeline_key.ubershader ? RSE::PIPELINE_SOURCE_DRAW : RSE::PIPELINE_SOURCE_SPECIALIZATION;
 				pipeline_rd = shader->pipeline_hash_map.get_pipeline(pipeline_key, pipeline_hash, pipeline_key.ubershader, pipeline_source);
-
-				if (pipeline_rd.is_valid()) {
-					pipeline_valid = true;
-					prev_shader = shader;
-					prev_pipeline_hash = pipeline_hash;
-					prev_key_valid = true;
-					prev_key_ubershader = pipeline_key.ubershader != 0;
-					prev_key_primitive = pipeline_key.primitive_type;
-					prev_key_cull_mode = cull_mode;
-					prev_key_vertex_format = vertex_format;
-					prev_key_color_pass_flags = pipeline_key.color_pass_flags;
-					prev_key_spec = pipeline_specialization;
-					break;
-				} else {
+				if (!pipeline_rd.is_valid()) {
 					pipeline_key.ubershader++;
+					continue;
 				}
-			} else {
-				pipeline_valid = true;
-				prev_key_valid = true;
-				prev_key_ubershader = pipeline_key.ubershader != 0;
-				prev_key_primitive = pipeline_key.primitive_type;
-				prev_key_cull_mode = cull_mode;
-				prev_key_vertex_format = vertex_format;
-				prev_key_color_pass_flags = pipeline_key.color_pass_flags;
-				prev_key_spec = pipeline_specialization;
-				break;
+				prev_shader = shader;
+				prev_pipeline_hash = pipeline_hash;
 			}
+			pipeline_valid = true;
+			pipe_cache.record(pipeline_key.ubershader, pipeline_key.primitive_type, cull_mode, vertex_format, pipeline_key.color_pass_flags, pipeline_specialization);
+			break;
 		}
 
 		if (pipeline_valid) {

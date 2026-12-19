@@ -163,4 +163,49 @@ static _FORCE_INLINE_ bool can_merge_shadow_surface(const TElement *p_prev, cons
 			(prev_inst->base_flags & BASE_FLAGS_MASK) == (curr_inst->base_flags & BASE_FLAGS_MASK);
 }
 
+template <typename TShaderData, typename TSpec, typename TPrimitive, typename TCullMode, typename TVertexFormat>
+struct PipelineLookupCache {
+	TShaderData *mask_shader = nullptr;
+	uint32_t mask_color_flags = UINT32_MAX;
+	uint32_t mask_ubershader = UINT32_MAX;
+	uint64_t mask_value = 0;
+
+	bool valid = false;
+	bool ubershader = false;
+	TPrimitive primitive = TPrimitive(0);
+	TCullMode cull_mode = TCullMode(0);
+	TVertexFormat vertex_format = -1;
+	uint32_t color_pass_flags = 0;
+	TSpec spec = {};
+
+	template <typename TVersion>
+	_FORCE_INLINE_ uint64_t get_input_mask(TShaderData *p_shader, TVersion p_version, uint32_t p_color_flags, uint32_t p_uber) {
+		if (likely(p_shader == mask_shader && p_color_flags == mask_color_flags && p_uber == mask_ubershader)) {
+			return mask_value;
+		}
+		mask_value = p_shader->get_vertex_input_mask(p_version, p_color_flags, p_uber);
+		mask_shader = p_shader;
+		mask_color_flags = p_color_flags;
+		mask_ubershader = p_uber;
+		return mask_value;
+	}
+
+	_FORCE_INLINE_ bool matches(TShaderData *p_shader, TShaderData *p_prev_shader, uint32_t p_uber, TPrimitive p_prim, TCullMode p_cull, TVertexFormat p_vf, uint32_t p_color_flags, const TSpec &p_spec) const {
+		return valid && !ubershader && p_uber == 0 && p_shader == p_prev_shader &&
+				p_prim == primitive && p_cull == cull_mode && p_vf == vertex_format &&
+				p_color_flags == color_pass_flags &&
+				p_spec.packed_0 == spec.packed_0 && p_spec.packed_1 == spec.packed_1 && p_spec.packed_2 == spec.packed_2;
+	}
+
+	_FORCE_INLINE_ void record(uint32_t p_uber, TPrimitive p_prim, TCullMode p_cull, TVertexFormat p_vf, uint32_t p_color_flags, const TSpec &p_spec) {
+		valid = true;
+		ubershader = p_uber != 0;
+		primitive = p_prim;
+		cull_mode = p_cull;
+		vertex_format = p_vf;
+		color_pass_flags = p_color_flags;
+		spec = p_spec;
+	}
+};
+
 } // namespace RendererForwardClusteredFastPath

@@ -6108,7 +6108,7 @@ void RenderingDevice::draw_list_bind_uniform_set(DrawListID p_list, RID p_unifor
 
 	ERR_FAIL_COND(!draw_list.active);
 
-	if (p_index < MAX_UNIFORM_SETS && draw_list.state.sets[p_index].uniform_set == p_uniform_set && draw_list.state.sets[p_index].bound) {
+	if (p_index < MAX_UNIFORM_SETS && draw_list.state.sets[p_index].uniform_set == p_uniform_set && draw_list.state.sets[p_index].bound && draw_list.state.sets[p_index].uniform_set_ptr != nullptr && uniform_set_owner.owns(p_uniform_set)) {
 		return;
 	}
 
