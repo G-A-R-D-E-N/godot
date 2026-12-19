@@ -3049,7 +3049,7 @@ void fragment_shader(in SceneData scene_data) {
 	{ // Directional light.
 
 		// Do shadow and lighting in two passes to reduce register pressure.
-#ifndef SHADOWS_DISABLED
+#if !defined(SHADOWS_DISABLED) && !defined(DIRECTIONAL_SHADOWS_DISABLED)
 		uint shadow0 = 0;
 		uint shadow1 = 0;
 
@@ -3425,7 +3425,7 @@ void fragment_shader(in SceneData scene_data) {
 
 #ifdef LIGHT_TRANSMITTANCE_USED
 			float transmittance_z = transmittance_depth;
-#ifndef SHADOWS_DISABLED
+#if !defined(SHADOWS_DISABLED) && !defined(DIRECTIONAL_SHADOWS_DISABLED)
 			if (directional_lights.data[i].shadow_opacity > 0.001) {
 				float depth_z = -vertex.z;
 
@@ -3475,7 +3475,7 @@ void fragment_shader(in SceneData scene_data) {
 #endif // LIGHT_TRANSMITTANCE_USED
 
 			float shadow = 1.0;
-#ifndef SHADOWS_DISABLED
+#if !defined(SHADOWS_DISABLED) && !defined(DIRECTIONAL_SHADOWS_DISABLED)
 			if (i < 4) {
 				shadow = float(shadow0 >> (i * 8u) & 0xFFu) / 255.0;
 			} else {

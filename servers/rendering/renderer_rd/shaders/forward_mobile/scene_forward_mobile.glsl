@@ -2118,7 +2118,7 @@ void main() {
 
 	uint directional_lights_count = sc_directional_lights(scene_data.directional_light_count);
 	if (directional_lights_count > 0) {
-#ifndef SHADOWS_DISABLED
+#if !defined(SHADOWS_DISABLED) && !defined(DIRECTIONAL_SHADOWS_DISABLED)
 		// Do shadow and lighting in two passes to reduce register pressure
 		half shadows[8];
 
@@ -2302,7 +2302,7 @@ void main() {
 			// We're not doing light transmittence
 
 			half shadow = half(1.0);
-#ifndef SHADOWS_DISABLED
+#if !defined(SHADOWS_DISABLED) && !defined(DIRECTIONAL_SHADOWS_DISABLED)
 			shadow = mix(half(1.0), shadows[i], half(directional_lights.data[i].shadow_opacity));
 #endif
 			blur_shadow(shadow);
