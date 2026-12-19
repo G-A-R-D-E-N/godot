@@ -3159,7 +3159,7 @@ void main() {
 
 #if !defined(ADDITIVE_OMNI) && !defined(ADDITIVE_SPOT)
 
-#ifndef SHADOWS_DISABLED
+#if !defined(SHADOWS_DISABLED) && !defined(DIRECTIONAL_SHADOWS_DISABLED)
 // Baked shadowmasks
 #ifdef USE_LIGHTMAP
 	float shadowmask = 1.0f;
