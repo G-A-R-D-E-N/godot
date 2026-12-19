@@ -273,7 +273,14 @@ private:
 	RD::VertexFormatID _mesh_surface_generate_vertex_format(uint64_t p_surface_format, uint64_t p_input_mask, bool p_instanced_surface, bool p_input_motion_vectors, bool p_point_size_emulated, uint32_t &r_position_stride);
 	void _mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, MeshInstance::Surface *mis = nullptr, uint32_t p_current_buffer = 0, uint32_t p_previous_buffer = 0);
 	void _mesh_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format);
-	void _mesh_instance_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, MeshInstance::Surface *mis, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, uint32_t p_current_buffer, uint32_t p_previous_buffer, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format);
+	struct SurfaceVersionKey {
+		uint64_t input_mask = 0;
+		bool input_motion_vectors = false;
+		bool point_size_emulated = false;
+		uint32_t current_buffer = 0;
+		uint32_t previous_buffer = 0;
+	};
+	void _mesh_instance_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, MeshInstance::Surface *mis, const SurfaceVersionKey &p_key, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format);
 	void _mesh_surface_clear(Mesh *p_mesh, int p_surface);
 
 	void _mesh_instance_clear(MeshInstance *mi);
@@ -659,7 +666,7 @@ public:
 			}
 		}
 
-		_mesh_instance_surface_get_vertex_arrays_and_format_slow(s, mis, p_input_mask, p_input_motion_vectors, p_point_size_emulated, current_buffer, previous_buffer, r_vertex_array_rd, r_vertex_format);
+		_mesh_instance_surface_get_vertex_arrays_and_format_slow(s, mis, { p_input_mask, p_input_motion_vectors, p_point_size_emulated, current_buffer, previous_buffer }, r_vertex_array_rd, r_vertex_format);
 	}
 
 	_FORCE_INLINE_ RID mesh_get_default_rd_buffer(DefaultRDBuffer p_buffer) {
