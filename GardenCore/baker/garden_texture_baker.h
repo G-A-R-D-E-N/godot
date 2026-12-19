@@ -183,6 +183,14 @@ public:
 			const PackedFloat64Array &p_layer,
 			const Dictionary &p_spec);
 	PackedFloat64Array emission_whole_moments(const PackedByteArray &p_rgba, int p_width, int p_height);
+	PackedFloat64Array spec_full_layer(const PackedFloat32Array &p_smoothness, const PackedFloat64Array &p_weight);
+	Dictionary spec_tint_group(
+			const PackedByteArray &p_ss_rgba,
+			int p_width,
+			int p_height,
+			const Array &p_parts,
+			int p_diffuse_groups,
+			double p_peak);
 	Dictionary far_shadow_raster_region(const Dictionary &p_spec);
 	Array step_cloth_chains_batch(const Array &p_chains, int p_max_threads = 0);
 	Dictionary tone_from_rgba8(
