@@ -202,13 +202,13 @@ void step_substep(ChainJob &r_job, float p_sdt, float p_damp) {
 			const float blend = std::isfinite(r_job.blend[i - 1]) ? std::clamp(r_job.blend[i - 1], 0.0f, 1.0f) : 0.0f;
 			const float corr = (dlen - rest) / dlen;
 			Vector3 next = anchor + diff * (1.0f - corr * blend);
-			if (r_job.blend[i - 1] < 1.0f) {
+			if (blend < 1.0f) {
 				next = r_job.anim[i].lerp(next, blend);
 			}
 			r_job.pos[i] = next;
 		}
 		for (size_t i = 1; i < n; i++) {
-			if (r_job.blend[i - 1] <= 0.0f) {
+			if (!std::isfinite(r_job.blend[i - 1]) || r_job.blend[i - 1] <= 0.0f) {
 				continue;
 			}
 			for (const Capsule &cap : r_job.capsules) {
@@ -282,9 +282,12 @@ const char *parse_chain_job(const Dictionary &p_spec, ChainJob &r_job) {
 	r_job.gravity = p_spec.get("gravity", Vector3(0, -9.81f, 0));
 	r_job.wind_vel = p_spec.get("wind_velocity", Vector3());
 	r_job.positional_wind = p_spec.has("wind_time");
-	r_job.wind_gust = float(p_spec.get("wind_gust", 0.0f));
-	r_job.wind_frequency = float(p_spec.get("wind_frequency", 0.8f));
-	r_job.wind_time = float(p_spec.get("wind_time", 0.0f));
+	const float gust = float(p_spec.get("wind_gust", 0.0f));
+	const float frequency = float(p_spec.get("wind_frequency", 0.8f));
+	const float time = float(p_spec.get("wind_time", 0.0f));
+	r_job.wind_gust = std::isfinite(gust) ? gust : 0.0f;
+	r_job.wind_frequency = std::isfinite(frequency) ? frequency : 0.8f;
+	r_job.wind_time = std::isfinite(time) ? time : 0.0f;
 	r_job.dt = float(p_spec.get("dt", 0.0f));
 	r_job.damping = float(p_spec.get("damping", 0.0f));
 	r_job.steps = std::clamp(int(p_spec.get("steps", 1)), 1, k_max_substeps);

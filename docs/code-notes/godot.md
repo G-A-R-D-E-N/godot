@@ -56,6 +56,12 @@ The actor supplies a frame step count and a per-step delta. The batch repeats th
 
 When a job has wind time, the solver uses positional wind from the managed `ClothCollisionMath.EvaluateWindAt` formula. Capsule resolution follows the managed finite-input checks, centerline fallback normal, and tangential friction. The capsule friction array is optional and defaults to zero per capsule.
 
+Non-finite blend weights use the animation fallback and skip capsule correction.
+
+### `GardenCore/baker/baker_cloth_batch.cpp:parse_chain_job`
+
+Non-finite positional wind settings use the same defaults as omitted settings.
+
 ### `GardenCore/baker/garden_texture_baker.cpp:GardenTextureBaker::_bind_methods`
 
 The versioned method gives the actor a capability check for positional wind, capsule friction and repeated steps. Older callers can use the original method name.

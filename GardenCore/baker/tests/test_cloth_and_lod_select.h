@@ -35,6 +35,8 @@
 
 #include "tests/test_macros.h"
 
+#include <limits>
+
 namespace TestClothAndLodSelect {
 
 TEST_CASE("[GardenBaker] Cloth chain batch pins root, integrates gravity, and preserves rest length") {
@@ -71,6 +73,51 @@ TEST_CASE("[GardenBaker] Cloth chain batch pins root, integrates gravity, and pr
 	CHECK(out_pos[0].is_equal_approx(Vector3(0, 2, 0)));
 	CHECK(out_pos[1].y < 2.0f);
 	CHECK((out_pos[1] - out_pos[0]).length() == doctest::Approx(0.5f).epsilon(1e-3f));
+}
+
+TEST_CASE("[GardenBaker] Cloth batch handles non-finite blend and wind settings") {
+	Dictionary chain;
+	chain["positions"] = PackedVector3Array{ Vector3(), Vector3(2, 0, 0) };
+	chain["velocities"] = PackedVector3Array{ Vector3(), Vector3() };
+	chain["animated_positions"] = PackedVector3Array{ Vector3(), Vector3(1, 0, 0) };
+	chain["rest_lengths"] = PackedFloat32Array{ 1.0f };
+	chain["max_swings"] = PackedFloat32Array{ 3.15f };
+	chain["capsules_a"] = PackedVector3Array{ Vector3(1, 0, 0) };
+	chain["capsules_b"] = PackedVector3Array{ Vector3(1, 1, 0) };
+	chain["capsules_radius"] = PackedFloat32Array{ 0.3f };
+	chain["gravity"] = Vector3();
+	chain["wind_velocity"] = Vector3(2, 0, 0);
+	chain["wind_time"] = 0.0f;
+	chain["dt"] = 0.016f;
+	auto step = [](const Dictionary &p_chain) {
+		Array chains;
+		chains.push_back(p_chain);
+		return Dictionary(GardenBaker::step_cloth_chains_batch(chains, 1)[0]);
+	};
+	chain["blend_weights"] = PackedFloat32Array{ 0.0f };
+	const PackedVector3Array expected = step(chain)["positions"];
+	for (float invalid : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+		chain["blend_weights"] = PackedFloat32Array{ invalid };
+		const PackedVector3Array actual = step(chain)["positions"];
+		REQUIRE(actual.size() == expected.size());
+		CHECK(actual[1] == expected[1]);
+	}
+	chain["blend_weights"] = PackedFloat32Array{ 1.0f };
+	chain["wind_gust"] = 0.0f;
+	chain["wind_frequency"] = 0.8f;
+	for (float invalid : { std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() }) {
+		for (const char *field : { "wind_gust", "wind_frequency", "wind_time" }) {
+			chain["wind_time"] = 1.0f;
+			const float fallback = String(field) == "wind_frequency" ? 0.8f : 0.0f;
+			chain[field] = fallback;
+			const PackedVector3Array wind_expected = step(chain)["positions"];
+			chain[field] = invalid;
+			const PackedVector3Array wind_actual = step(chain)["positions"];
+			REQUIRE(wind_actual.size() == wind_expected.size());
+			CHECK(wind_actual[1] == wind_expected[1]);
+			chain[field] = fallback;
+		}
+	}
 }
 
 TEST_CASE("[GardenBaker] Cloth batch matches managed wind, links and capsule friction over repeated steps") {
