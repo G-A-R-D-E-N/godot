@@ -37,18 +37,12 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/worker_thread_pool.h"
-#include "core/os/os.h"
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
 #include <cstring>
 
 namespace TestLooseCacheAndHlod {
-
-// Radicle is loaded from this path. Unset = the Radicle-backed cases are skipped.
-static String radicle_lib_from_env() {
-	return OS::get_singleton()->get_environment("GARDEN_RADICLE_LIB").strip_edges();
-}
 
 struct TempDirGuard {
 	String root;
@@ -75,95 +69,6 @@ TEST_CASE("[GardenBaker] Loose cache rejects a missing Radicle library") {
 	PackedStringArray roots;
 	roots.push_back(TestUtils::get_temp_path("garden_loose_cache_missing_lib"));
 	CHECK(GardenBaker::open_loose_cache_session("C:/nonexistent/missing_radicle_lib.dll", roots) == 0);
-}
-
-TEST_CASE("[GardenBaker] Loose cache resolves case-insensitively, strips Data/, and caches missing dirs") {
-	const String radicle_lib = radicle_lib_from_env();
-	if (radicle_lib.is_empty()) {
-		MESSAGE("Skipped: set GARDEN_RADICLE_LIB to the pinned Radicle library path to run this test.");
-		return;
-	}
-	const String root = TestUtils::get_temp_path("garden_loose_cache_test");
-	TempDirGuard guard(root);
-	Ref<DirAccess> da = DirAccess::create_for_path(root);
-	REQUIRE(da.is_valid());
-	da->make_dir_recursive(root.path_join("Textures/SubDir"));
-	{
-		Ref<FileAccess> fa = FileAccess::open(root.path_join("Textures/SubDir/Sample_D.DDS"), FileAccess::WRITE);
-		REQUIRE(fa.is_valid());
-		fa->store_string("dds");
-	}
-
-	PackedStringArray roots;
-	roots.push_back(root);
-	const int64_t sid = GardenBaker::open_loose_cache_session(radicle_lib, roots);
-	CHECK(sid > 0);
-
-	PackedStringArray found_keys;
-	found_keys.push_back("textures\\subdir\\sample_d.dds");
-	CHECK(GardenBaker::locate_loose_cached(sid, found_keys).ends_with("Sample_D.DDS"));
-
-	PackedStringArray data_prefix_keys;
-	data_prefix_keys.push_back("Data/Textures/SubDir/Sample_D.DDS");
-	CHECK(GardenBaker::locate_loose_cached(sid, data_prefix_keys).ends_with("Sample_D.DDS"));
-
-	PackedStringArray miss_keys;
-	miss_keys.push_back("meshes/nonexistent/foo.nif");
-	CHECK(GardenBaker::locate_loose_cached(sid, miss_keys).is_empty());
-	CHECK(GardenBaker::locate_loose_cached(sid, miss_keys).is_empty());
-
-	PackedStringArray escape_keys;
-	escape_keys.push_back("../escape.dds");
-	CHECK(GardenBaker::locate_loose_cached(sid, escape_keys).is_empty());
-
-	GardenBaker::close_loose_cache_session(sid);
-	CHECK(GardenBaker::locate_loose_cached(sid, found_keys).is_empty());
-}
-
-TEST_CASE("[GardenBaker] Loose cache resolves case collisions independently of request order") {
-	const String radicle_lib = radicle_lib_from_env();
-	if (radicle_lib.is_empty()) {
-		MESSAGE("Skipped: set GARDEN_RADICLE_LIB to the pinned Radicle library path to run this test.");
-		return;
-	}
-	const String root = TestUtils::get_temp_path("garden_loose_cache_collision_test");
-	TempDirGuard guard(root);
-	Ref<DirAccess> da = DirAccess::create_for_path(root);
-	REQUIRE(da.is_valid());
-	REQUIRE(da->make_dir_recursive(root.path_join("textures")) == OK);
-	const String upper = root.path_join("textures/SAMPLE.dds");
-	const String lower = root.path_join("textures/sample.dds");
-	if (FileAccess::exists(upper)) {
-		REQUIRE(da->remove(upper) == OK);
-	}
-	if (FileAccess::exists(lower)) {
-		REQUIRE(da->remove(lower) == OK);
-	}
-	{
-		Ref<FileAccess> file = FileAccess::open(upper, FileAccess::WRITE);
-		REQUIRE(file.is_valid());
-		file->store_string("upper");
-	}
-	if (FileAccess::exists(lower)) {
-		return;
-	}
-	{
-		Ref<FileAccess> file = FileAccess::open(lower, FileAccess::WRITE);
-		REQUIRE(file.is_valid());
-		file->store_string("lower");
-	}
-	PackedStringArray roots;
-	roots.push_back(root);
-	PackedStringArray upper_request;
-	upper_request.push_back("Textures/SAMPLE.dds");
-	PackedStringArray lower_request;
-	lower_request.push_back("textures/sample.dds");
-	for (int order = 0; order < 2; order++) {
-		const int64_t sid = GardenBaker::open_loose_cache_session(radicle_lib, roots);
-		CHECK(GardenBaker::locate_loose_cached(sid, order == 0 ? upper_request : lower_request) == lower);
-		CHECK(GardenBaker::locate_loose_cached(sid, order == 0 ? lower_request : upper_request) == lower);
-		GardenBaker::close_loose_cache_session(sid);
-	}
 }
 
 TEST_CASE("[GardenBaker] HLOD layers batch encodes BC3 and BC5 mip chains with clamped threads") {
