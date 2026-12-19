@@ -30,6 +30,7 @@
 
 #include "servers/rendering/rendering_device.h"
 
+#include "core/object/class_db.h"
 #include "core/os/thread.h"
 
 bool RenderingDevice::_validate_render_pipeline_pre_raster_stages(const Shader *p_shader, VertexFormatID p_vertex_format) const {
