@@ -100,7 +100,7 @@ struct Box {
 };
 
 struct V3Key {
-	float x, y, z;
+	real_t x, y, z;
 	bool operator<(const V3Key &o) const {
 		if (x != o.x) {
 			return x < o.x;
