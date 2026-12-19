@@ -86,6 +86,7 @@ baker_sources = [
     "baker_skin_tint.cpp",
     "baker_skin_tint_batch.cpp",
     "baker_skin_tint_math.cpp",
+    "baker_spec_tint.cpp",
     "baker_sun_cookie.cpp",
     "baker_vertex_occlusion.cpp",
     "baker_worldspace_batch.cpp",

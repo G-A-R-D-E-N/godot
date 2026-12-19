@@ -223,3 +223,17 @@ modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `mapped_source`
 modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `quad_view`, at `static Dictionary quad_view(int p_x, int p_y, int p_side, int p_rays) {`: A head-on view that exactly covers the unit quad.
 
 modules/garden_texture_baker/tests/test_garden_proxy_core.h, `Scene`, at `void ceiling(double p_z) {`: A quad at height p_z that the floor below it sees from its front.
+
+GardenCore/baker/baker_spec_tint.h, `bake_spec_tint_group`: Port of OpenCw.World/Materials/Baking/SpecularTintCompositor.cs Compose and EncodeSpecular, used by Build/MaterialsBuild/CubemapBake.cs ComputeGroup. The C# path stays in place until the GE bridge switch lands.
+
+GardenCore/baker/baker_spec_tint.h, `spec_full_layer`: Port of CubemapBake.cs FullLayer: each smoothness value times one diffuse weight per channel, stored w * h * 3.
+
+GardenCore/baker/baker_spec_tint.cpp, `bake_spec_tint_group`: Compose stays single-threaded per group so the float summation order matches C#. Parallelism comes from the caller running groups concurrently.
+
+GardenCore/baker/baker_spec_tint.cpp, `rasterise`: Rasterises every part into the tile in part order. Each texel's owned/tint sums accumulate in that same order, so the output is byte-identical to SpecularTintCompositor.Compose.
+
+GardenCore/baker/garden_texture_baker.cpp, `spec_tint_parts_from`: Reads the part Dictionaries. A missing or wrong-length uv_scale, uv_offset, tint or diffuse_weight falls back to the struct default (diffuse_weight missing means no diffuse weight, like a null C# array).
+
+GardenCore/baker/garden_texture_baker.cpp, `GardenTextureBaker::spec_tint_group`: Returns {ok, spec, smoothness, diffuse_layers, guard}. ok is false on a bad size or when the core reports a mismatch; the other keys are then absent.
+
+GardenCore/baker/tests/test_garden_spec_tint.h, `TEST_CASE`: Checks the smoothness divide, a uniform-tile output, and the full-layer multiply. Byte-identical proof against the C# path is not in this suite: it was run as a standalone harness over 3000 seeded cases (UNVERIFIED in CI; kept outside the repo).
