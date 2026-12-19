@@ -421,22 +421,7 @@ public:
 				for (int i = 0; i < RD::SHADER_STAGE_MAX; i++) {
 					String error = E.value->get_stage_compile_error(RD::ShaderStage(i));
 					if (!error.is_empty()) {
-						static const char *stage_str[RD::SHADER_STAGE_MAX] = {
-							"vertex",
-							"fragment",
-							"tesselation_control",
-							"tesselation_evaluation",
-							"compute",
-							"raygen",
-							"any_hit",
-							"closest_hit",
-							"miss",
-							"intersection",
-							"task",
-							"mesh",
-						};
-
-						print_error("Error parsing shader '" + p_file + "', version '" + String(E.key) + "', stage '" + stage_str[i] + "':\n\n" + error);
+						print_error("Error parsing shader '" + p_file + "', version '" + String(E.key) + "', stage '" + String(RD::SHADER_STAGE_NAMES[i]).to_snake_case() + "':\n\n" + error);
 					}
 				}
 			}
