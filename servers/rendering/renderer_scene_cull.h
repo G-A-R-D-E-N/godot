@@ -30,6 +30,13 @@
 
 #pragma once
 
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <emmintrin.h>
+#define RSC_USE_SSE2_FRUSTUM 1
+#else
+#define RSC_USE_SSE2_FRUSTUM 0
+#endif
+
 #include "GardenCore/rendering/gi_stack/directional_shadow_static_cache.h"
 
 #include "core/math/dynamic_bvh.h"
@@ -167,9 +174,32 @@ public:
 	struct Frustum {
 		Vector<Plane> planes;
 		Vector<PlaneSign> plane_signs;
-		const Plane *planes_ptr;
-		const PlaneSign *plane_signs_ptr;
-		uint32_t plane_count;
+		const Plane *planes_ptr = nullptr;
+		const PlaneSign *plane_signs_ptr = nullptr;
+		uint32_t plane_count = 0;
+#if RSC_USE_SSE2_FRUSTUM
+		alignas(16) float simd_nx[8] = {};
+		alignas(16) float simd_ny[8] = {};
+		alignas(16) float simd_nz[8] = {};
+		alignas(16) float simd_d[8] = {};
+		alignas(16) float simd_anx[8] = {};
+		alignas(16) float simd_any[8] = {};
+		alignas(16) float simd_anz[8] = {};
+		alignas(16) float simd_eps[8] = {};
+#endif
+
+		_ALWAYS_INLINE_ void _copy_simd_from(const Frustum &p_frustum) {
+#if RSC_USE_SSE2_FRUSTUM
+			memcpy(simd_nx, p_frustum.simd_nx, sizeof(simd_nx));
+			memcpy(simd_ny, p_frustum.simd_ny, sizeof(simd_ny));
+			memcpy(simd_nz, p_frustum.simd_nz, sizeof(simd_nz));
+			memcpy(simd_d, p_frustum.simd_d, sizeof(simd_d));
+			memcpy(simd_anx, p_frustum.simd_anx, sizeof(simd_anx));
+			memcpy(simd_any, p_frustum.simd_any, sizeof(simd_any));
+			memcpy(simd_anz, p_frustum.simd_anz, sizeof(simd_anz));
+			memcpy(simd_eps, p_frustum.simd_eps, sizeof(simd_eps));
+#endif
+		}
 
 		_ALWAYS_INLINE_ Frustum() {}
 		_ALWAYS_INLINE_ Frustum(const Frustum &p_frustum) {
@@ -179,6 +209,7 @@ public:
 			planes_ptr = planes.ptr();
 			plane_signs_ptr = plane_signs.ptr();
 			plane_count = p_frustum.plane_count;
+			_copy_simd_from(p_frustum);
 		}
 		_ALWAYS_INLINE_ void operator=(const Frustum &p_frustum) {
 			planes = p_frustum.planes;
@@ -187,6 +218,7 @@ public:
 			planes_ptr = planes.ptr();
 			plane_signs_ptr = plane_signs.ptr();
 			plane_count = p_frustum.plane_count;
+			_copy_simd_from(p_frustum);
 		}
 		_ALWAYS_INLINE_ Frustum(const Vector<Plane> &p_planes) {
 			planes = p_planes;
@@ -196,8 +228,34 @@ public:
 				PlaneSign ps(p_planes[i]);
 				plane_signs.push_back(ps);
 			}
-
 			plane_signs_ptr = plane_signs.ptr();
+#if RSC_USE_SSE2_FRUSTUM
+			const uint32_t n = plane_count <= 8 ? plane_count : 0;
+			for (uint32_t i = 0; i < n; i++) {
+				float nx = float(planes_ptr[i].normal.x);
+				float ny = float(planes_ptr[i].normal.y);
+				float nz = float(planes_ptr[i].normal.z);
+				float d = float(planes_ptr[i].d);
+				simd_nx[i] = nx;
+				simd_ny[i] = ny;
+				simd_nz[i] = nz;
+				simd_d[i] = d;
+				simd_anx[i] = Math::abs(nx);
+				simd_any[i] = Math::abs(ny);
+				simd_anz[i] = Math::abs(nz);
+				simd_eps[i] = 1.0e-4f + Math::abs(d) * 2.0e-6f;
+			}
+			for (uint32_t i = n; i < 8; i++) {
+				simd_nx[i] = 0.0f;
+				simd_ny[i] = 0.0f;
+				simd_nz[i] = 0.0f;
+				simd_d[i] = 1.0f;
+				simd_anx[i] = 0.0f;
+				simd_any[i] = 0.0f;
+				simd_anz[i] = 0.0f;
+				simd_eps[i] = 0.0f;
+			}
+#endif
 		}
 	};
 
@@ -218,9 +276,42 @@ public:
 			bounds[5] = p_aabb.position.z + p_aabb.size.z;
 		}
 		_ALWAYS_INLINE_ bool in_frustum(const Frustum &p_frustum) const {
-			// This is not a full SAT check and the possibility of false positives exist,
-			// but the tradeoff vs performance is still very good.
+#if RSC_USE_SSE2_FRUSTUM
+			if (likely(p_frustum.plane_count <= 8)) {
+				const float cx = float(0.5 * (bounds[0] + bounds[3]));
+				const float cy = float(0.5 * (bounds[1] + bounds[4]));
+				const float cz = float(0.5 * (bounds[2] + bounds[5]));
+				const float ex0 = float(0.5 * (bounds[3] - bounds[0]));
+				const float ey0 = float(0.5 * (bounds[4] - bounds[1]));
+				const float ez0 = float(0.5 * (bounds[5] - bounds[2]));
+				const float ex = ex0 + (Math::abs(cx) + ex0) * 2.0e-6f + 1.0e-4f;
+				const float ey = ey0 + (Math::abs(cy) + ey0) * 2.0e-6f + 1.0e-4f;
+				const float ez = ez0 + (Math::abs(cz) + ez0) * 2.0e-6f + 1.0e-4f;
+				const __m128 vcx = _mm_set1_ps(cx);
+				const __m128 vcy = _mm_set1_ps(cy);
+				const __m128 vcz = _mm_set1_ps(cz);
+				const __m128 vex = _mm_set1_ps(ex);
+				const __m128 vey = _mm_set1_ps(ey);
+				const __m128 vez = _mm_set1_ps(ez);
+				const __m128 zero = _mm_setzero_ps();
 
+				__m128 dot0 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(p_frustum.simd_nx), vcx), _mm_mul_ps(_mm_load_ps(p_frustum.simd_ny), vcy)), _mm_mul_ps(_mm_load_ps(p_frustum.simd_nz), vcz));
+				__m128 rad0 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(p_frustum.simd_anx), vex), _mm_mul_ps(_mm_load_ps(p_frustum.simd_any), vey)), _mm_mul_ps(_mm_load_ps(p_frustum.simd_anz), vez));
+				__m128 dist0 = _mm_sub_ps(_mm_sub_ps(_mm_sub_ps(dot0, rad0), _mm_load_ps(p_frustum.simd_d)), _mm_load_ps(p_frustum.simd_eps));
+				if (_mm_movemask_ps(_mm_cmpge_ps(dist0, zero)) != 0) {
+					return false;
+				}
+				if (p_frustum.plane_count > 4) {
+					__m128 dot1 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(p_frustum.simd_nx + 4), vcx), _mm_mul_ps(_mm_load_ps(p_frustum.simd_ny + 4), vcy)), _mm_mul_ps(_mm_load_ps(p_frustum.simd_nz + 4), vcz));
+					__m128 rad1 = _mm_add_ps(_mm_add_ps(_mm_mul_ps(_mm_load_ps(p_frustum.simd_anx + 4), vex), _mm_mul_ps(_mm_load_ps(p_frustum.simd_any + 4), vey)), _mm_mul_ps(_mm_load_ps(p_frustum.simd_anz + 4), vez));
+					__m128 dist1 = _mm_sub_ps(_mm_sub_ps(_mm_sub_ps(dot1, rad1), _mm_load_ps(p_frustum.simd_d + 4)), _mm_load_ps(p_frustum.simd_eps + 4));
+					if (_mm_movemask_ps(_mm_cmpge_ps(dist1, zero)) != 0) {
+						return false;
+					}
+				}
+				return true;
+			}
+#endif
 			for (uint32_t i = 0; i < p_frustum.plane_count; i++) {
 				Vector3 min(
 						bounds[p_frustum.plane_signs_ptr[i].signs[0]],
@@ -997,7 +1088,7 @@ public:
 			ray_scene_lights.reset();
 		}
 
-		void append_from(InstanceCullResult &p_cull_result) {
+		void append_from(InstanceCullResult &p_cull_result, uint32_t p_shadow_count = RendererSceneRender::MAX_DIRECTIONAL_LIGHTS, uint32_t p_sdfgi_region_count = SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE) {
 			geometry_instances.merge_unordered(p_cull_result.geometry_instances);
 			lights.merge_unordered(p_cull_result.lights);
 			light_instances.merge_unordered(p_cull_result.light_instances);
@@ -1008,19 +1099,20 @@ public:
 			mesh_instances.merge_unordered(p_cull_result.mesh_instances);
 			fog_volumes.merge_unordered(p_cull_result.fog_volumes);
 
-			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
+			for (uint32_t i = 0; i < p_shadow_count; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].merge_unordered(p_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
 					directional_shadows[i].static_cascade_geometry_instances[j].merge_unordered(p_cull_result.directional_shadows[i].static_cascade_geometry_instances[j]);
 				}
 			}
 
-			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
-				sdfgi_region_geometry_instances[i].merge_unordered(p_cull_result.sdfgi_region_geometry_instances[i]);
-			}
-
-			for (int i = 0; i < SDFGI_MAX_CASCADES; i++) {
-				sdfgi_cascade_lights[i].merge_unordered(p_cull_result.sdfgi_cascade_lights[i]);
+			if (p_sdfgi_region_count > 0) {
+				for (uint32_t i = 0; i < p_sdfgi_region_count; i++) {
+					sdfgi_region_geometry_instances[i].merge_unordered(p_cull_result.sdfgi_region_geometry_instances[i]);
+				}
+				for (int i = 0; i < SDFGI_MAX_CASCADES; i++) {
+					sdfgi_cascade_lights[i].merge_unordered(p_cull_result.sdfgi_cascade_lights[i]);
+				}
 			}
 
 			ray_scene_geometry_instances.merge_unordered(p_cull_result.ray_scene_geometry_instances);
