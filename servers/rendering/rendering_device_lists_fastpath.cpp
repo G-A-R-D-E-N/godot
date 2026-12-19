@@ -31,6 +31,135 @@
 #include "core/os/thread.h"
 #include "servers/rendering/rendering_device.h"
 
+void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastDrawItem *p_items, uint32_t p_count, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size) {
+	if (p_count == 0) {
+		return;
+	}
+	ERR_FAIL_COND_MSG(render_thread_id != Thread::get_caller_id(), String("This function (") + String(__func__) + String(") can only be called from the render thread. "));
+	ERR_FAIL_COND(!draw_list.active);
+
+	draw_graph.reserve_draw_list_bytes(p_count * 160u);
+
+	const bool fast_barriers = driver_honors_pipeline_barriers && descriptor_set_batching;
+	for (uint32_t idx = 0; idx < p_count; idx++) {
+		const FastDrawItem &item = p_items[idx];
+
+		if (item.vertex_array != draw_list.state.vertex_array) {
+			VertexArray *va = vertex_array_owner.get_or_null(item.vertex_array);
+			if (unlikely(va == nullptr)) {
+				continue;
+			}
+			if (unlikely(!va->transfer_worker_indices.is_empty())) {
+				_check_transfer_worker_vertex_array(va);
+			}
+			draw_list.state.vertex_array = item.vertex_array;
+#ifdef DEBUG_ENABLED
+			draw_list.validation.vertex_format = va->description;
+			draw_list.validation.vertex_max_instances_allowed = va->max_instances_allowed;
+#endif
+			draw_list.validation.vertex_array_size = va->vertex_count;
+			draw_graph.add_draw_list_bind_vertex_buffers(va->buffers, va->offsets, va->has_dynamic_buffers);
+			for (int t = 0; t < va->draw_trackers.size(); t++) {
+				draw_graph.add_draw_list_usage(va->draw_trackers[t], RDG::RESOURCE_USAGE_VERTEX_BUFFER_READ);
+			}
+		}
+
+		if (item.use_indices && item.index_array != draw_list.state.index_array) {
+			IndexArray *ia = index_array_owner.get_or_null(item.index_array);
+			if (unlikely(ia == nullptr)) {
+				continue;
+			}
+			if (unlikely(ia->transfer_worker_index != -1)) {
+				_check_transfer_worker_index_array(ia);
+			}
+			draw_list.state.index_array = item.index_array;
+#ifdef DEBUG_ENABLED
+			draw_list.validation.index_array_max_index = ia->max_index;
+#endif
+			draw_list.validation.index_array_count = ia->indices;
+			const uint64_t offset_bytes = ia->offset * (ia->format == INDEX_BUFFER_FORMAT_UINT16 ? sizeof(uint16_t) : sizeof(uint32_t));
+			draw_graph.add_draw_list_bind_index_buffer(ia->driver_id, ia->format, offset_bytes);
+			if (ia->draw_tracker != nullptr) {
+				draw_graph.add_draw_list_usage(ia->draw_tracker, RDG::RESOURCE_USAGE_INDEX_BUFFER_READ);
+			}
+		}
+
+		if (item.pipeline.is_valid() && item.pipeline != draw_list.state.pipeline) {
+			draw_list_bind_render_pipeline(p_list, item.pipeline);
+		}
+
+		if (item.xforms_uniform_set.is_valid() && (draw_list.state.sets[p_xforms_set_index].uniform_set != item.xforms_uniform_set || !draw_list.state.sets[p_xforms_set_index].bound)) {
+			UniformSet *us = uniform_set_owner.get_or_null(item.xforms_uniform_set);
+			if (likely(us != nullptr)) {
+				if (p_xforms_set_index > draw_list.state.set_count) {
+					draw_list.state.set_count = p_xforms_set_index;
+				}
+				draw_list.state.sets[p_xforms_set_index].uniform_set_driver_id = us->driver_id;
+				draw_list.state.sets[p_xforms_set_index].bound = false;
+				draw_list.state.sets[p_xforms_set_index].uniform_set_format = us->format;
+				draw_list.state.sets[p_xforms_set_index].uniform_set = item.xforms_uniform_set;
+				draw_list.state.sets[p_xforms_set_index].uniform_set_ptr = us;
+				draw_list.state.dirty_sets_mask |= (1u << p_xforms_set_index);
+			}
+		}
+
+		if (item.material_uniform_set.is_valid() && (draw_list.state.sets[p_material_set_index].uniform_set != item.material_uniform_set || !draw_list.state.sets[p_material_set_index].bound)) {
+			UniformSet *us = uniform_set_owner.get_or_null(item.material_uniform_set);
+			if (likely(us != nullptr)) {
+				if (p_material_set_index > draw_list.state.set_count) {
+					draw_list.state.set_count = p_material_set_index;
+				}
+				draw_list.state.sets[p_material_set_index].uniform_set_driver_id = us->driver_id;
+				draw_list.state.sets[p_material_set_index].bound = false;
+				draw_list.state.sets[p_material_set_index].uniform_set_format = us->format;
+				draw_list.state.sets[p_material_set_index].uniform_set = item.material_uniform_set;
+				draw_list.state.sets[p_material_set_index].uniform_set_ptr = us;
+				draw_list.state.dirty_sets_mask |= (1u << p_material_set_index);
+			}
+		}
+
+		if (draw_list.state.dirty_sets_mask != 0) {
+			const uint32_t dmask = draw_list.state.dirty_sets_mask;
+			if (likely(fast_barriers && (dmask & (dmask - 1)) == 0)) {
+				const uint32_t s = Math::get_shift_from_power_of_2(dmask);
+				if (s < draw_list.state.set_count && draw_list.state.sets[s].pipeline_expected_format != 0 && !draw_list.state.sets[s].bound) {
+					UniformSet *us = draw_list.state.sets[s].uniform_set_ptr;
+					if (likely(us != nullptr)) {
+						if (unlikely(!us->shared_textures_to_update.is_empty())) {
+							_uniform_set_update_shared(us);
+						}
+						if (unlikely(!us->pending_clear_textures.is_empty())) {
+							_uniform_set_update_clears(us);
+						}
+						if (unlikely(!us->draw_trackers.is_empty())) {
+							draw_graph.add_draw_list_usages(us->draw_trackers, us->draw_trackers_usage);
+						}
+						draw_list.state.sets[s].bound = true;
+						draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(&draw_list.state.sets[s].uniform_set_driver_id, 1), s, 1, us->has_dynamic_buffers);
+					}
+				}
+				draw_list.state.dirty_sets_mask = 0;
+			} else {
+				draw_list_set_push_constant(p_list, item.push_data, p_push_size);
+				draw_list_draw(p_list, item.use_indices != 0, item.instance_count);
+				continue;
+			}
+		}
+
+		if (p_push_size > 0) {
+			draw_graph.add_draw_list_set_push_constant(draw_list.state.pipeline_shader_driver_id, item.push_data, p_push_size);
+#ifdef DEBUG_ENABLED
+			draw_list.validation.pipeline_push_constant_supplied = true;
+#endif
+		}
+		if (item.use_indices) {
+			draw_graph.add_draw_list_draw_indexed(draw_list.validation.index_array_count, item.instance_count, 0);
+		} else {
+			draw_graph.add_draw_list_draw(draw_list.validation.vertex_array_size, item.instance_count);
+		}
+	}
+}
+
 bool RenderingDevice::draw_list_try_bind_uniform_set(DrawListID p_list, RID p_uniform_set, uint32_t p_index) {
 	ERR_FAIL_COND_V_MSG(render_thread_id != Thread::get_caller_id(), false, String("This function (") + String(__func__) + String(") can only be called from the render thread. "));
 	ERR_FAIL_COND_V(!draw_list.active, false);

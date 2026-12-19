@@ -208,4 +208,35 @@ struct PipelineLookupCache {
 	}
 };
 
+struct FastDrawBatch {
+	LocalVector<RenderingDevice::FastDrawItem> items;
+	uint32_t xform_set = 0;
+	uint32_t mat_set = 0;
+	uint32_t push_size = 0;
+
+	template <uint32_t PUSH_SIZE>
+	_FORCE_INLINE_ void begin(uint32_t p_xform_set, uint32_t p_mat_set) {
+		static_assert(PUSH_SIZE <= sizeof(RenderingDevice::FastDrawItem::push_data), "FastDrawItem::push_data too small for PUSH_SIZE");
+		items.clear();
+		xform_set = p_xform_set;
+		mat_set = p_mat_set;
+		push_size = PUSH_SIZE;
+	}
+
+	_FORCE_INLINE_ void push(RenderingDevice::FastDrawItem p_item, const void *p_push) {
+		ERR_FAIL_COND(push_size > sizeof(p_item.push_data));
+		memcpy(p_item.push_data, p_push, push_size);
+		items.push_back(p_item);
+	}
+
+	_FORCE_INLINE_ bool flush(RenderingDevice *p_rd, RenderingDevice::DrawListID p_dl) {
+		if (items.is_empty()) {
+			return false;
+		}
+		p_rd->draw_list_submit_fast_batch(p_dl, items.ptr(), items.size(), xform_set, mat_set, push_size);
+		items.clear();
+		return true;
+	}
+};
+
 } // namespace RendererForwardClusteredFastPath

@@ -1260,18 +1260,25 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 				}
 
 				if (framebuffer && render_pass) {
-					if (draw_list_command->secondary_index >= 0) {
-						SecondaryCommandBuffer &sec = frames[frame].secondary_command_buffers[draw_list_command->secondary_index];
-						if (sec.task != WorkerThreadPool::INVALID_TASK_ID) {
-							WorkerThreadPool::get_singleton()->wait_for_task_completion(sec.task);
-							sec.task = WorkerThreadPool::INVALID_TASK_ID;
+					if (draw_list_command->secondary_count > 0) {
+						bool all_recorded = true;
+						for (uint32_t s = 0; s < draw_list_command->secondary_count; s++) {
+							SecondaryCommandBuffer &sec = frames[frame].secondary_command_buffers[draw_list_command->secondary_indices[s]];
+							if (sec.task != WorkerThreadPool::INVALID_TASK_ID) {
+								WorkerThreadPool::get_singleton()->wait_for_task_completion(sec.task);
+								sec.task = WorkerThreadPool::INVALID_TASK_ID;
+							}
+							if (!sec.recorded) {
+								all_recorded = false;
+							}
 						}
-						if (sec.recorded) {
+						if (all_recorded) {
 							driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, RDD::COMMAND_BUFFER_TYPE_SECONDARY, draw_list_command->region, clear_values);
-							driver->command_buffer_execute_secondary(r_command_buffer, sec.command_buffer);
+							for (uint32_t s = 0; s < draw_list_command->secondary_count; s++) {
+								driver->command_buffer_execute_secondary(r_command_buffer, frames[frame].secondary_command_buffers[draw_list_command->secondary_indices[s]].command_buffer);
+							}
 							driver->command_end_render_pass(r_command_buffer);
 						} else {
-							// Secondary recording failed: replay inline, which requires PRIMARY (inline) subpass contents.
 							driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, RDD::COMMAND_BUFFER_TYPE_PRIMARY, draw_list_command->region, clear_values);
 							_run_draw_list_command(r_command_buffer, draw_list_command->instruction_data(), draw_list_command->instruction_data_size);
 							driver->command_end_render_pass(r_command_buffer);
@@ -2479,7 +2486,10 @@ void RenderingDeviceGraph::add_draw_list_end() {
 #endif
 	command->split_cmd_buffer = draw_instruction_list.split_cmd_buffer;
 	command->has_subpasses = draw_instruction_list.has_subpasses;
-	command->secondary_index = -1;
+	command->secondary_count = 0;
+	for (uint32_t s = 0; s < RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST; s++) {
+		command->secondary_indices[s] = -1;
+	}
 	command->clear_values_count = draw_instruction_list.attachment_clear_values.size();
 	command->trackers_count = trackers_count;
 
@@ -2864,7 +2874,9 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 #endif
 
 			commands_sorted.sort();
-			_dispatch_secondary_draw_lists(commands_sorted.ptr(), command_count);
+			auto run_dl_cb = [](RenderingDeviceGraph *p_g, RDD::CommandBufferID p_cb, const uint8_t *p_data, uint32_t p_sz) { p_g->_run_draw_list_command(p_cb, p_data, p_sz); };
+			auto res_rp_cb = [](RenderingDeviceGraph *p_g, const RecordedDrawListCommand *p_dl, RDD::RenderPassID &r_rp, RDD::FramebufferID &r_fb) { p_g->_get_draw_list_render_pass_and_framebuffer(p_dl, r_rp, r_fb); };
+			_dispatch_secondary_draw_lists(commands_sorted.ptr(), command_count, run_dl_cb, res_rp_cb);
 
 #if PRINT_RENDER_GRAPH
 			print_line("AFTER SORT");
@@ -2900,7 +2912,9 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			print_line("COMMANDS", command_count, "LEVELS", current_level + 1);
 #endif
 		} else {
-			_dispatch_secondary_draw_lists(commands_sorted.ptr(), command_count);
+			auto run_dl_cb = [](RenderingDeviceGraph *p_g, RDD::CommandBufferID p_cb, const uint8_t *p_data, uint32_t p_sz) { p_g->_run_draw_list_command(p_cb, p_data, p_sz); };
+			auto res_rp_cb = [](RenderingDeviceGraph *p_g, const RecordedDrawListCommand *p_dl, RDD::RenderPassID &r_rp, RDD::FramebufferID &r_fb) { p_g->_get_draw_list_render_pass_and_framebuffer(p_dl, r_rp, r_fb); };
+			_dispatch_secondary_draw_lists(commands_sorted.ptr(), command_count, run_dl_cb, res_rp_cb);
 			for (uint32_t i = 0; i < command_count; i++) {
 				_group_barriers_for_render_commands(r_command_buffer, &commands_sorted[i], 1, p_full_barriers);
 				_run_render_commands(i, &commands_sorted[i], 1, r_command_buffer, r_command_buffer_pool, current_label_index, current_label_level);
