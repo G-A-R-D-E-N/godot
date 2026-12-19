@@ -85,7 +85,7 @@ static _FORCE_INLINE_ void _flush_repeat_run(TRenderList *p_rl, uint32_t p_end_i
 	}
 }
 
-void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer) {
+void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer, bool p_shadow_merge) {
 	RenderList *rl = &render_list[p_render_list];
 	uint32_t element_total = p_max_elements >= 0 ? uint32_t(p_max_elements) : rl->elements.size();
 
@@ -163,7 +163,10 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
 		const bool dithered_fade = inst->dithered_fade_cache && p_render_list != RENDER_LIST_ALPHA && (p_render_list == RENDER_LIST_SECONDARY || !(surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA));
 
-		const bool can_merge = prev_surface != nullptr && !cant_repeat && prev_surface->sort.sort_key1 == surface->sort.sort_key1 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && dithered_fade == prev_dithered_fade && repeats < RenderElementInfo::MAX_REPEATS;
+		constexpr uint32_t SHADOW_MERGE_BASE_FLAGS_MASK = INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA | INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT;
+		const bool can_merge = !cant_repeat && (p_shadow_merge
+				? RendererForwardClusteredFastPath::can_merge_shadow_surface<GeometryInstanceSurfaceDataCache, GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS, GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS, SHADOW_MERGE_BASE_FLAGS_MASK>(prev_surface, surface, prev_dithered_fade, dithered_fade, repeats, RenderElementInfo::MAX_REPEATS)
+				: (prev_surface != nullptr && prev_surface->sort.sort_key1 == surface->sort.sort_key1 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && inst->mirror == prev_surface->owner->mirror && dithered_fade == prev_dithered_fade && repeats < RenderElementInfo::MAX_REPEATS));
 		if (can_merge) {
 			repeats++;
 		} else {

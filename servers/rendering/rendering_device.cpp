@@ -6108,6 +6108,10 @@ void RenderingDevice::draw_list_bind_uniform_set(DrawListID p_list, RID p_unifor
 
 	ERR_FAIL_COND(!draw_list.active);
 
+	if (p_index < MAX_UNIFORM_SETS && draw_list.state.sets[p_index].uniform_set == p_uniform_set && draw_list.state.sets[p_index].bound && draw_list.state.sets[p_index].uniform_set_ptr != nullptr && uniform_set_owner.owns(p_uniform_set)) {
+		return;
+	}
+
 	UniformSet *uniform_set = uniform_set_owner.get_or_null(p_uniform_set);
 	ERR_FAIL_NULL(uniform_set);
 
@@ -6373,80 +6377,99 @@ void RenderingDevice::draw_list_draw(DrawListID p_list, bool p_use_indices, uint
 	}
 #endif
 	if (!driver_honors_pipeline_barriers || draw_list.state.dirty_sets_mask != 0) {
-		RDD::UniformSetID valid_descriptor_ids[MAX_UNIFORM_SETS];
-		uint32_t valid_set_count = 0;
-		uint32_t first_set_index = 0;
-		uint32_t last_set_index = 0;
-		bool found_first_set = false;
-
-		if (!driver_honors_pipeline_barriers) {
-			for (uint32_t i = 0; i < draw_list.state.set_count; i++) {
-				if (draw_list.state.sets[i].pipeline_expected_format == 0) {
-					continue;
+		const uint32_t dirty_mask = draw_list.state.dirty_sets_mask;
+		if (likely(driver_honors_pipeline_barriers && descriptor_set_batching && dirty_mask != 0 && (dirty_mask & (dirty_mask - 1)) == 0)) {
+			const uint32_t idx = Math::get_shift_from_power_of_2(dirty_mask);
+			if (idx < draw_list.state.set_count && draw_list.state.sets[idx].pipeline_expected_format != 0 && !draw_list.state.sets[idx].bound) {
+				UniformSet *uniform_set = draw_list.state.sets[idx].uniform_set_ptr;
+				ERR_FAIL_NULL(uniform_set);
+				if (unlikely(!uniform_set->shared_textures_to_update.is_empty())) {
+					_uniform_set_update_shared(uniform_set);
 				}
-				if (!draw_list.state.sets[i].bound && !found_first_set) {
-					first_set_index = i;
-					found_first_set = true;
+				if (unlikely(!uniform_set->pending_clear_textures.is_empty())) {
+					_uniform_set_update_clears(uniform_set);
 				}
-				draw_graph.add_draw_list_uniform_set_prepare_for_use(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
+				draw_graph.add_draw_list_usages(uniform_set->draw_trackers, uniform_set->draw_trackers_usage);
+				draw_list.state.sets[idx].bound = true;
+				draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(&draw_list.state.sets[idx].uniform_set_driver_id, 1), idx, 1, uniform_set->has_dynamic_buffers);
 			}
+			draw_list.state.dirty_sets_mask = 0;
 		} else {
-			for (uint32_t i = 0; i < draw_list.state.set_count; i++) {
-				if (draw_list.state.sets[i].pipeline_expected_format != 0 && !draw_list.state.sets[i].bound) {
-					first_set_index = i;
-					found_first_set = true;
-					break;
+			RDD::UniformSetID valid_descriptor_ids[MAX_UNIFORM_SETS];
+			uint32_t valid_set_count = 0;
+			uint32_t first_set_index = 0;
+			uint32_t last_set_index = 0;
+			bool found_first_set = false;
+
+			if (!driver_honors_pipeline_barriers) {
+				for (uint32_t i = 0; i < draw_list.state.set_count; i++) {
+					if (draw_list.state.sets[i].pipeline_expected_format == 0) {
+						continue;
+					}
+					if (!draw_list.state.sets[i].bound && !found_first_set) {
+						first_set_index = i;
+						found_first_set = true;
+					}
+					draw_graph.add_draw_list_uniform_set_prepare_for_use(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
 				}
-			}
-		}
-
-		if (found_first_set) {
-			bool batch_has_dynamic = false;
-			for (uint32_t i = first_set_index; i < draw_list.state.set_count; i++) {
-				if (draw_list.state.sets[i].pipeline_expected_format == 0) {
-					continue;
-				}
-				if (!draw_list.state.sets[i].bound) {
-					if (descriptor_set_batching) {
-						UniformSet *uniform_set = draw_list.state.sets[i].uniform_set_ptr;
-						ERR_FAIL_NULL(uniform_set);
-						if (valid_set_count > 0 && i - last_set_index > 1) {
-							draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(valid_descriptor_ids, valid_set_count), first_set_index, valid_set_count, batch_has_dynamic);
-							first_set_index = i;
-							valid_set_count = 1;
-							valid_descriptor_ids[0] = draw_list.state.sets[i].uniform_set_driver_id;
-							batch_has_dynamic = uniform_set->has_dynamic_buffers;
-						} else {
-							if (valid_set_count == 0) {
-								first_set_index = i;
-								batch_has_dynamic = false;
-							}
-							valid_descriptor_ids[valid_set_count] = draw_list.state.sets[i].uniform_set_driver_id;
-							valid_set_count++;
-							batch_has_dynamic |= uniform_set->has_dynamic_buffers;
-						}
-
-						if (unlikely(!uniform_set->shared_textures_to_update.is_empty())) {
-							_uniform_set_update_shared(uniform_set);
-						}
-						if (unlikely(!uniform_set->pending_clear_textures.is_empty())) {
-							_uniform_set_update_clears(uniform_set);
-						}
-
-						draw_graph.add_draw_list_usages(uniform_set->draw_trackers, uniform_set->draw_trackers_usage);
-						draw_list.state.sets[i].bound = true;
-						last_set_index = i;
-					} else {
-						draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
+			} else {
+				for (uint32_t i = 0; i < draw_list.state.set_count; i++) {
+					if (draw_list.state.sets[i].pipeline_expected_format != 0 && !draw_list.state.sets[i].bound) {
+						first_set_index = i;
+						found_first_set = true;
+						break;
 					}
 				}
 			}
 
-			if (descriptor_set_batching && valid_set_count > 0) {
-				draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(valid_descriptor_ids, valid_set_count), first_set_index, valid_set_count, batch_has_dynamic);
+			if (found_first_set) {
+				bool batch_has_dynamic = false;
+				for (uint32_t i = first_set_index; i < draw_list.state.set_count; i++) {
+					if (draw_list.state.sets[i].pipeline_expected_format == 0) {
+						continue;
+					}
+					if (!draw_list.state.sets[i].bound) {
+						if (descriptor_set_batching) {
+							UniformSet *uniform_set = draw_list.state.sets[i].uniform_set_ptr;
+							ERR_FAIL_NULL(uniform_set);
+							if (valid_set_count > 0 && i - last_set_index > 1) {
+								draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(valid_descriptor_ids, valid_set_count), first_set_index, valid_set_count, batch_has_dynamic);
+								first_set_index = i;
+								valid_set_count = 1;
+								valid_descriptor_ids[0] = draw_list.state.sets[i].uniform_set_driver_id;
+								batch_has_dynamic = uniform_set->has_dynamic_buffers;
+							} else {
+								if (valid_set_count == 0) {
+									first_set_index = i;
+									batch_has_dynamic = false;
+								}
+								valid_descriptor_ids[valid_set_count] = draw_list.state.sets[i].uniform_set_driver_id;
+								valid_set_count++;
+								batch_has_dynamic |= uniform_set->has_dynamic_buffers;
+							}
+
+							if (unlikely(!uniform_set->shared_textures_to_update.is_empty())) {
+								_uniform_set_update_shared(uniform_set);
+							}
+							if (unlikely(!uniform_set->pending_clear_textures.is_empty())) {
+								_uniform_set_update_clears(uniform_set);
+							}
+
+							draw_graph.add_draw_list_usages(uniform_set->draw_trackers, uniform_set->draw_trackers_usage);
+							draw_list.state.sets[i].bound = true;
+							last_set_index = i;
+						} else {
+							draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
+						}
+					}
+				}
+
+				if (descriptor_set_batching && valid_set_count > 0) {
+					draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(valid_descriptor_ids, valid_set_count), first_set_index, valid_set_count, batch_has_dynamic);
+				}
 			}
+			draw_list.state.dirty_sets_mask = 0;
 		}
-		draw_list.state.dirty_sets_mask = 0;
 	}
 
 	if (p_use_indices) {
