@@ -67,6 +67,7 @@ baker_sources = [
     "baker_openpbr_heights.cpp",
     "baker_openpbr_slots.cpp",
     "baker_palette_bake.cpp",
+    "baker_placement_dedupe.cpp",
     "baker_proxy_api.cpp",
     "baker_proxy_bake.cpp",
     "baker_proxy_bvh.cpp",
