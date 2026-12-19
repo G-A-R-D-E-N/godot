@@ -43,8 +43,17 @@ Dictionary GardenTextureBaker::tone_from_rgba8(
 		bool p_alpha_weighted,
 		bool p_linear) {
 	Dictionary out;
+	GardenBaker::ToneRequest request;
+	request.rgba8 = p_rgba.ptr();
+	request.rgba8_size = p_rgba.size();
+	request.width = p_width;
+	request.height = p_height;
+	request.alpha_threshold = p_alpha_threshold;
+	request.max_size = p_max_size;
+	request.alpha_weighted = p_alpha_weighted;
+	request.linear = p_linear;
 	GardenBaker::ToneDownsample tone;
-	if (!GardenBaker::tone_from_rgba8(p_rgba.ptr(), p_rgba.size(), p_width, p_height, p_alpha_threshold, p_max_size, p_alpha_weighted, p_linear, tone)) {
+	if (!GardenBaker::tone_from_rgba8(request, tone)) {
 		return out;
 	}
 	PackedFloat32Array colour;

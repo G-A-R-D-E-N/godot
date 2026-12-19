@@ -38,10 +38,23 @@
 
 namespace TestGardenGiTone {
 
+GardenBaker::ToneRequest make_request(const std::vector<uint8_t> &p_rgba, int p_width, int p_height) {
+	GardenBaker::ToneRequest request;
+	request.rgba8 = p_rgba.data();
+	request.rgba8_size = int64_t(p_rgba.size());
+	request.width = p_width;
+	request.height = p_height;
+	request.max_size = 4;
+	return request;
+}
+
 TEST_CASE("[GardenTextureBaker] Tone downsample averages a 2x1 image into one texel") {
 	const std::vector<uint8_t> rgba = { 255, 255, 255, 255, 0, 0, 0, 0 };
 	GardenBaker::ToneDownsample out;
-	CHECK(GardenBaker::tone_from_rgba8(rgba.data(), int64_t(rgba.size()), 2, 1, 0.0f, 1, false, true, out));
+	GardenBaker::ToneRequest request = make_request(rgba, 2, 1);
+	request.max_size = 1;
+	request.linear = true;
+	CHECK(GardenBaker::tone_from_rgba8(request, out));
 	REQUIRE(out.width == 1);
 	REQUIRE(out.height == 1);
 	REQUIRE(out.colour.size() == 3);
@@ -52,7 +65,11 @@ TEST_CASE("[GardenTextureBaker] Tone downsample averages a 2x1 image into one te
 TEST_CASE("[GardenTextureBaker] Tone downsample drops texels below the alpha threshold") {
 	const std::vector<uint8_t> rgba = { 255, 0, 0, 255, 0, 0, 0, 0 };
 	GardenBaker::ToneDownsample out;
-	CHECK(GardenBaker::tone_from_rgba8(rgba.data(), int64_t(rgba.size()), 2, 1, 0.5f, 1, false, true, out));
+	GardenBaker::ToneRequest request = make_request(rgba, 2, 1);
+	request.alpha_threshold = 0.5f;
+	request.max_size = 1;
+	request.linear = true;
+	CHECK(GardenBaker::tone_from_rgba8(request, out));
 	// Dropped texels still count in the total, so colour is 1 / 2 here.
 	CHECK(out.colour[0] == doctest::Approx(0.5));
 	CHECK(out.coverage[0] == doctest::Approx(0.5));
@@ -61,9 +78,14 @@ TEST_CASE("[GardenTextureBaker] Tone downsample drops texels below the alpha thr
 TEST_CASE("[GardenTextureBaker] Tone downsample rejects null, zero and short buffers") {
 	const std::vector<uint8_t> rgba = { 255, 0, 0, 255 };
 	GardenBaker::ToneDownsample out;
-	CHECK_FALSE(GardenBaker::tone_from_rgba8(nullptr, 4, 1, 1, 0.0f, 4, false, false, out));
-	CHECK_FALSE(GardenBaker::tone_from_rgba8(rgba.data(), 3, 1, 1, 0.0f, 4, false, false, out));
-	CHECK_FALSE(GardenBaker::tone_from_rgba8(rgba.data(), 4, 0, 1, 0.0f, 4, false, false, out));
+	GardenBaker::ToneRequest null_request = make_request(rgba, 1, 1);
+	null_request.rgba8 = nullptr;
+	CHECK_FALSE(GardenBaker::tone_from_rgba8(null_request, out));
+	GardenBaker::ToneRequest short_request = make_request(rgba, 1, 1);
+	short_request.rgba8_size = 3;
+	CHECK_FALSE(GardenBaker::tone_from_rgba8(short_request, out));
+	GardenBaker::ToneRequest zero_request = make_request(rgba, 0, 1);
+	CHECK_FALSE(GardenBaker::tone_from_rgba8(zero_request, out));
 }
 
 TEST_CASE("[GardenTextureBaker] Opacity remap writes alpha into grey and sets alpha to 255") {

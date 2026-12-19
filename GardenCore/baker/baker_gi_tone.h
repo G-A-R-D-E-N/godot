@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  baker_gi_emission.h                                                   */
+/*  baker_gi_tone.h                                                       */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -43,8 +43,20 @@ struct ToneDownsample {
 	std::vector<float> coverage;
 };
 
+// Inputs for tone_from_rgba8. rgba8 must hold width * height * 4 bytes.
+struct ToneRequest {
+	const uint8_t *rgba8 = nullptr;
+	int64_t rgba8_size = 0;
+	int width = 0;
+	int height = 0;
+	float alpha_threshold = 0.0f;
+	int max_size = 0;
+	bool alpha_weighted = false;
+	bool linear = false;
+};
+
 // Returns false when the size or buffer does not match.
-bool tone_from_rgba8(const uint8_t *p_rgba8, int64_t p_rgba8_size, int p_width, int p_height, float p_alpha_threshold, int p_max_size, bool p_alpha_weighted, bool p_linear, ToneDownsample &r_out);
+bool tone_from_rgba8(const ToneRequest &p_request, ToneDownsample &r_out);
 
 // In-place remap of RGB and alpha, as C# GiAlbedo.Opacity.
 void tone_opacity_remap_rgba8(uint8_t *p_rgba8, int64_t p_rgba8_size, float p_low, float p_high);

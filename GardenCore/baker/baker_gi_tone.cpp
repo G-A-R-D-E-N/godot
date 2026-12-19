@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  baker_gi_emission.cpp                                                 */
+/*  baker_gi_tone.cpp                                                     */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -56,43 +56,48 @@ const std::array<float, 256> &srgb_byte_table() {
 
 } // namespace
 
-bool tone_from_rgba8(const uint8_t *p_rgba8, int64_t p_rgba8_size, int p_width, int p_height, float p_alpha_threshold, int p_max_size, bool p_alpha_weighted, bool p_linear, ToneDownsample &r_out) {
-	if (p_rgba8 == nullptr || p_width <= 0 || p_height <= 0) {
+bool tone_from_rgba8(const ToneRequest &p_request, ToneDownsample &r_out) {
+	const uint8_t *rgba8 = p_request.rgba8;
+	const int width = p_request.width;
+	const int height = p_request.height;
+	if (rgba8 == nullptr || width <= 0 || height <= 0) {
 		return false;
 	}
-	if (p_rgba8_size < int64_t(p_width) * p_height * 4) {
+	if (p_request.rgba8_size < int64_t(width) * height * 4) {
 		return false;
 	}
-	const int w = std::min(p_width, std::max(1, p_max_size));
-	const int h = std::min(p_height, std::max(1, p_max_size));
+	const int w = std::min(width, std::max(1, p_request.max_size));
+	const int h = std::min(height, std::max(1, p_request.max_size));
 	const size_t pixels = size_t(w) * size_t(h);
 	std::vector<double> sum(pixels * 3, 0.0);
 	std::vector<double> covered(pixels, 0.0);
 	std::vector<int> total(pixels, 0);
 	int threshold = 0;
-	if (p_alpha_threshold > 0.0f) {
+	if (p_request.alpha_threshold > 0.0f) {
 		// C# float alphaThreshold * 255, then ceil(x - 1e-4) in double, clamped to [0, 256].
-		const double t = std::ceil(double(p_alpha_threshold * 255.0f) - 1e-4);
+		const double t = std::ceil(double(p_request.alpha_threshold * 255.0f) - 1e-4);
 		threshold = int(std::min(std::max(t, 0.0), 256.0));
 	}
+	const bool linear = p_request.linear;
+	const bool alpha_weighted = p_request.alpha_weighted;
 	const std::array<float, 256> &srgb = srgb_byte_table();
-	auto channel = [&srgb, p_linear](uint8_t p_value) -> double {
-		return p_linear ? p_value / 255.0 : double(srgb[p_value]);
+	auto channel = [&srgb, linear](uint8_t p_value) -> double {
+		return linear ? p_value / 255.0 : double(srgb[p_value]);
 	};
-	for (int y = 0; y < p_height; y++) {
-		const int64_t oy = int64_t(y) * h / p_height;
-		for (int x = 0; x < p_width; x++) {
-			const size_t o = size_t(oy * w + int64_t(x) * w / p_width);
-			const int64_t s = (int64_t(y) * p_width + x) * 4;
+	for (int y = 0; y < height; y++) {
+		const int64_t oy = int64_t(y) * h / height;
+		for (int x = 0; x < width; x++) {
+			const size_t o = size_t(oy * w + int64_t(x) * w / width);
+			const int64_t s = (int64_t(y) * width + x) * 4;
 			total[o]++;
-			if (p_rgba8[s + 3] < threshold) {
+			if (rgba8[s + 3] < threshold) {
 				continue;
 			}
-			const double weight = p_alpha_weighted ? p_rgba8[s + 3] / 255.0 : 1.0;
+			const double weight = alpha_weighted ? rgba8[s + 3] / 255.0 : 1.0;
 			covered[o] += weight;
-			sum[o * 3] += weight * channel(p_rgba8[s]);
-			sum[o * 3 + 1] += weight * channel(p_rgba8[s + 1]);
-			sum[o * 3 + 2] += weight * channel(p_rgba8[s + 2]);
+			sum[o * 3] += weight * channel(rgba8[s]);
+			sum[o * 3 + 1] += weight * channel(rgba8[s + 1]);
+			sum[o * 3 + 2] += weight * channel(rgba8[s + 2]);
 		}
 	}
 	r_out.width = w;
