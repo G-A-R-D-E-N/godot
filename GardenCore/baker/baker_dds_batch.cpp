@@ -44,8 +44,7 @@ namespace GardenBaker {
 namespace {
 
 struct DdsBatchItem {
-	String dds_path;
-	PackedByteArray inline_dds;
+	PackedByteArray dds_bytes;
 	String virtual_path;
 	bool srgb = false;
 	int max_dim = 0;
@@ -88,19 +87,12 @@ int compute_size_cap_skip(const ParsedDdsHeader &p_hdr, int p_max_dim) {
 }
 
 bool load_and_slice_dds_chain(DdsBatchItem &r_item, bool &r_use_mips) {
-	std::vector<uint8_t> file_buf;
-	const uint8_t *raw_ptr = nullptr;
-	size_t raw_len = 0;
-	if (!r_item.inline_dds.is_empty()) {
-		raw_ptr = r_item.inline_dds.ptr();
-		raw_len = static_cast<size_t>(r_item.inline_dds.size());
-	} else {
-		if (!read_dds_file_bytes(r_item.dds_path, file_buf, r_item.error)) {
-			return false;
-		}
-		raw_ptr = file_buf.data();
-		raw_len = file_buf.size();
+	if (r_item.dds_bytes.is_empty()) {
+		r_item.error = "missing dds_bytes";
+		return false;
 	}
+	const uint8_t *raw_ptr = r_item.dds_bytes.ptr();
+	const size_t raw_len = static_cast<size_t>(r_item.dds_bytes.size());
 
 	ParsedDdsHeader hdr;
 	if (!parse_dds_header(raw_ptr, raw_len, hdr)) {
@@ -337,8 +329,7 @@ void parse_dds_batch_specs(const Array &p_specs, std::vector<DdsBatchItem> &r_it
 	for (int i = 0; i < count; i++) {
 		const Dictionary spec = p_specs[i];
 		DdsBatchItem &it = r_items[static_cast<size_t>(i)];
-		it.dds_path = String(spec.get("dds_path", String()));
-		it.inline_dds = PackedByteArray(spec.get("dds_bytes", PackedByteArray()));
+		it.dds_bytes = PackedByteArray(spec.get("dds_bytes", PackedByteArray()));
 		it.virtual_path = String(spec.get("virtual_path", String()));
 		it.srgb = bool(spec.get("srgb", false));
 		it.max_dim = int(spec.get("max_dim", 0));

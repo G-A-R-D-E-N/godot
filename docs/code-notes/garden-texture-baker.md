@@ -223,3 +223,25 @@ modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `mapped_source`
 modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `quad_view`, at `static Dictionary quad_view(int p_x, int p_y, int p_side, int p_rays) {`: A head-on view that exactly covers the unit quad.
 
 modules/garden_texture_baker/tests/test_garden_proxy_core.h, `Scene`, at `void ceiling(double p_z) {`: A quad at height p_z that the floor below it sees from its front.
+
+GardenCore/baker/baker_dds_codec.cpp, `load_dds_mip_rgba8_from_bytes`, at `if (p_dds_bytes == nullptr || p_dds_size < 128 || p_dds_size > DDS_MAX_FILE_BYTES) {`: Replaces the path overload. Keeps the same 128-byte floor and size cap the removed file reader had, so spec bytes get the same bounds check.
+
+GardenCore/baker/baker_dds_batch.cpp, `load_and_slice_dds_chain`, at `r_item.error = "missing dds_bytes";`: Bytes only. An item with no dds_bytes fails; the baker never opens a path.
+
+GardenCore/baker/baker_openpbr_slots.cpp, `decode_dds_top_rgba8`, at `r_out.error = "missing dds_bytes";`: Bytes only. The read_dds_file_bytes fallback was removed.
+
+GardenCore/baker/baker_openpbr_heights.cpp, `prepare_normal_pixels`, at `return fail_item(r_item, STATUS_FAILED, "missing dds_bytes and normal_rgba8");`: Normal map comes from dds_bytes or normal_rgba8 only. read_raw_dds_bytes and HEIGHT_DDS_MAX_FILE_BYTES were removed with it.
+
+GardenCore/baker/baker_nif_converter.cpp, `load_job_nif_bytes`, at `r_error = vformat("nif_bytes missing for NIF job: %s", p_job.nif_path);`: NIF bytes come from the spec only. The job's nif_path stays as a label for the duplicate check and the root name; it is never opened.
+
+GardenCore/baker/baker_npc_rig_batch.cpp, `load_nif_bytes`, at `r_error = vformat("part '%s' has no nif_bytes", p_part.name);`: Part NIF bytes come from the spec only. NpcPartSpec no longer parses nif_path.
+
+GardenCore/baker/baker_hex_tiling.cpp, `parse_hex_job_spec`, at `j.normal_dds_bytes = PackedByteArray(p_s.get("normal_dds_bytes", PackedByteArray()));`: Spec keys renamed from normal_dds_path and albedo_dds_path to normal_dds_bytes and albedo_dds_bytes. The GE hex bridge must switch keys before it runs against this build.
+
+GardenCore/baker/baker_skin_tint_batch.cpp, `execute_skin_tint_batch`, at `run_composite_phase(items);`: The path-keyed decode cache (run_decode_cache_phase, register_cache_path) is removed. Sources and masks come from bytes or rgba8 only.
+
+GardenCore/baker/baker_skin_tint_math.h, `FaceLayerSpec`, at `String mask_path; // label only, never opened`: mask_path stays as the spec label that is_lip_mask_name reads. Nothing opens it.
+
+GardenCore/baker/tests/test_garden_openpbr_heights.h, `OpenPBR heights bakes BC5 DDS`, at `spec["dds_bytes"] = bump_dds;`: The BC5 test passes bytes in the spec instead of writing a temp file and passing its path.
+
+GardenCore/baker/tests/test_npc_rig_batch.h, `bake_npc_rigs_batch handles invalid and unbakeable`, at `missing_nif["parts"] = nif_parts;`: The missing-NIF case now has no nif_path key, so the part is still reported as unbakeable without a file read.

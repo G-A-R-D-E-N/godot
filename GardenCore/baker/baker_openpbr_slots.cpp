@@ -168,16 +168,11 @@ bool decode_dds_via_godot_image(const uint8_t *p_raw, size_t p_len, int p_max_di
 }
 
 bool decode_dds_top_rgba8(const CommonSpec &p_spec, DdsTopResult &r_out) {
-	std::vector<uint8_t> file_buf;
 	const uint8_t *raw = p_spec.inline_dds.is_empty() ? nullptr : p_spec.inline_dds.ptr();
-	size_t raw_len = static_cast<size_t>(p_spec.inline_dds.size());
+	const size_t raw_len = static_cast<size_t>(p_spec.inline_dds.size());
 	if (raw == nullptr) {
-		if (p_spec.dds_path.is_empty() || !read_dds_file_bytes(p_spec.dds_path, file_buf, r_out.error)) {
-			r_out.error = r_out.error.is_empty() ? "missing dds_path and dds_bytes" : r_out.error;
-			return false;
-		}
-		raw = file_buf.data();
-		raw_len = file_buf.size();
+		r_out.error = "missing dds_bytes";
+		return false;
 	}
 	ParsedDdsHeader hdr;
 	if (!parse_dds_header(raw, raw_len, hdr)) {

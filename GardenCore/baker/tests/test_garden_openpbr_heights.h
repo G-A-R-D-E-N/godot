@@ -198,7 +198,6 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights rejects flat, curl non-surface, 
 	std::memset(corrupt_dds.ptrw(), 0xAA, 32);
 
 	Dictionary missing_spec;
-	missing_spec["normal_dds_path"] = TestUtils::get_temp_path("does_not_exist_normal_n.dds");
 	missing_spec["virtual_path"] = "textures/missing_h.stex";
 
 	Array specs;
@@ -234,15 +233,9 @@ TEST_CASE("[GardenTextureBaker] OpenPBR heights rejects flat, curl non-surface, 
 TEST_CASE("[GardenTextureBaker] OpenPBR heights bakes BC5 DDS to GSTF v2 stex, sidecar, and verified GPAK") {
 	GardenBaker::BakerCpuBackend cpu;
 	const PackedByteArray bump_dds = build_bc5_dds_from_rgba(make_bumpy_normal_rgba(64, 2.0, 4), 64, 64);
-	const String dds_path = TestUtils::get_temp_path("garden_openpbr_bump_n.dds");
-	{
-		Ref<FileAccess> f = FileAccess::open(dds_path, FileAccess::WRITE);
-		REQUIRE(f.is_valid());
-		f->store_buffer(bump_dds);
-	}
 
 	Dictionary spec;
-	spec["normal_dds_path"] = dds_path;
+	spec["dds_bytes"] = bump_dds;
 	spec["virtual_path"] = "textures/brick.openpbr_height.abcd1234.stex";
 	spec["sidecar_virtual_path"] = "textures/brick.openpbr_height.abcd1234.json";
 	spec["streaming_min"] = 1;

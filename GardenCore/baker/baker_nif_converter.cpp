@@ -196,24 +196,13 @@ int32_t run_vertex_occlusion_inline(std::vector<PreparedPart> &r_parts, const Ve
 	return total_verts;
 }
 
-bool load_job_nif_bytes(const NifBatchJob &p_job, Vector<uint8_t> &r_disk, const uint8_t *&r_ptr, size_t &r_len, String &r_error) {
-	if (!p_job.nif_bytes.is_empty()) {
-		r_ptr = p_job.nif_bytes.ptr();
-		r_len = static_cast<size_t>(p_job.nif_bytes.size());
-		return true;
-	}
-	if (p_job.nif_path.is_empty()) {
-		r_error = "neither nif_path nor nif_bytes provided";
+bool load_job_nif_bytes(const NifBatchJob &p_job, const uint8_t *&r_ptr, size_t &r_len, String &r_error) {
+	if (p_job.nif_bytes.is_empty()) {
+		r_error = vformat("nif_bytes missing for NIF job: %s", p_job.nif_path);
 		return false;
 	}
-	Error err = OK;
-	r_disk = FileAccess::get_file_as_bytes(p_job.nif_path, &err);
-	if (err != OK || r_disk.is_empty()) {
-		r_error = vformat("NIF not found or unreadable: %s", p_job.nif_path);
-		return false;
-	}
-	r_ptr = r_disk.ptr();
-	r_len = static_cast<size_t>(r_disk.size());
+	r_ptr = p_job.nif_bytes.ptr();
+	r_len = static_cast<size_t>(p_job.nif_bytes.size());
 	return true;
 }
 
@@ -278,10 +267,9 @@ std::vector<uint8_t> detect_kept_sky_cover(const std::vector<PreparedPart> &p_ke
 }
 
 bool build_nif_job_scene(const RadicleAbi &p_abi, NifBatchJob &r_job, SceneSpec &r_scene) {
-	Vector<uint8_t> disk_bytes;
 	const uint8_t *nif_ptr = nullptr;
 	size_t nif_len = 0;
-	if (!load_job_nif_bytes(r_job, disk_bytes, nif_ptr, nif_len, r_job.error)) {
+	if (!load_job_nif_bytes(r_job, nif_ptr, nif_len, r_job.error)) {
 		return false;
 	}
 
