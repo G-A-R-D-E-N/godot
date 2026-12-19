@@ -42,6 +42,7 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "servers/rendering/instance_uniforms.h"
+#include "servers/rendering/renderer_scene_cull_frustum.h"
 #include "servers/rendering/renderer_scene_occlusion_cull.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_method.h"
@@ -167,9 +168,10 @@ public:
 	struct Frustum {
 		Vector<Plane> planes;
 		Vector<PlaneSign> plane_signs;
-		const Plane *planes_ptr;
-		const PlaneSign *plane_signs_ptr;
-		uint32_t plane_count;
+		const Plane *planes_ptr = nullptr;
+		const PlaneSign *plane_signs_ptr = nullptr;
+		uint32_t plane_count = 0;
+		RendererSceneCullSimdFrustum simd;
 
 		_ALWAYS_INLINE_ Frustum() {}
 		_ALWAYS_INLINE_ Frustum(const Frustum &p_frustum) {
@@ -179,6 +181,7 @@ public:
 			planes_ptr = planes.ptr();
 			plane_signs_ptr = plane_signs.ptr();
 			plane_count = p_frustum.plane_count;
+			simd.copy_from(p_frustum.simd);
 		}
 		_ALWAYS_INLINE_ void operator=(const Frustum &p_frustum) {
 			planes = p_frustum.planes;
@@ -187,6 +190,7 @@ public:
 			planes_ptr = planes.ptr();
 			plane_signs_ptr = plane_signs.ptr();
 			plane_count = p_frustum.plane_count;
+			simd.copy_from(p_frustum.simd);
 		}
 		_ALWAYS_INLINE_ Frustum(const Vector<Plane> &p_planes) {
 			planes = p_planes;
@@ -196,8 +200,8 @@ public:
 				PlaneSign ps(p_planes[i]);
 				plane_signs.push_back(ps);
 			}
-
 			plane_signs_ptr = plane_signs.ptr();
+			simd.init_from_planes(planes_ptr, plane_count);
 		}
 	};
 
@@ -218,9 +222,11 @@ public:
 			bounds[5] = p_aabb.position.z + p_aabb.size.z;
 		}
 		_ALWAYS_INLINE_ bool in_frustum(const Frustum &p_frustum) const {
-			// This is not a full SAT check and the possibility of false positives exist,
-			// but the tradeoff vs performance is still very good.
-
+			bool handled = false;
+			bool visible = p_frustum.simd.in_frustum(bounds, p_frustum.plane_count, handled);
+			if (likely(handled)) {
+				return visible;
+			}
 			for (uint32_t i = 0; i < p_frustum.plane_count; i++) {
 				Vector3 min(
 						bounds[p_frustum.plane_signs_ptr[i].signs[0]],
@@ -997,7 +1003,9 @@ public:
 			ray_scene_lights.reset();
 		}
 
-		void append_from(InstanceCullResult &p_cull_result) {
+		void append_from(InstanceCullResult &p_cull_result, uint32_t p_shadow_count = RendererSceneRender::MAX_DIRECTIONAL_LIGHTS, uint32_t p_sdfgi_region_count = SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE) {
+			p_shadow_count = MIN(p_shadow_count, (uint32_t)RendererSceneRender::MAX_DIRECTIONAL_LIGHTS);
+			p_sdfgi_region_count = MIN(p_sdfgi_region_count, (uint32_t)(SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE));
 			geometry_instances.merge_unordered(p_cull_result.geometry_instances);
 			lights.merge_unordered(p_cull_result.lights);
 			light_instances.merge_unordered(p_cull_result.light_instances);
@@ -1008,19 +1016,20 @@ public:
 			mesh_instances.merge_unordered(p_cull_result.mesh_instances);
 			fog_volumes.merge_unordered(p_cull_result.fog_volumes);
 
-			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
+			for (uint32_t i = 0; i < p_shadow_count; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].merge_unordered(p_cull_result.directional_shadows[i].cascade_geometry_instances[j]);
 					directional_shadows[i].static_cascade_geometry_instances[j].merge_unordered(p_cull_result.directional_shadows[i].static_cascade_geometry_instances[j]);
 				}
 			}
 
-			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
-				sdfgi_region_geometry_instances[i].merge_unordered(p_cull_result.sdfgi_region_geometry_instances[i]);
-			}
-
-			for (int i = 0; i < SDFGI_MAX_CASCADES; i++) {
-				sdfgi_cascade_lights[i].merge_unordered(p_cull_result.sdfgi_cascade_lights[i]);
+			if (p_sdfgi_region_count > 0) {
+				for (uint32_t i = 0; i < p_sdfgi_region_count; i++) {
+					sdfgi_region_geometry_instances[i].merge_unordered(p_cull_result.sdfgi_region_geometry_instances[i]);
+				}
+				for (int i = 0; i < SDFGI_MAX_CASCADES; i++) {
+					sdfgi_cascade_lights[i].merge_unordered(p_cull_result.sdfgi_cascade_lights[i]);
+				}
 			}
 
 			ray_scene_geometry_instances.merge_unordered(p_cull_result.ray_scene_geometry_instances);

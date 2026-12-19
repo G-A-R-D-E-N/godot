@@ -3611,7 +3611,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 
 			for (InstanceCullResult &thread : scene_cull_result_threads) {
-				scene_cull_result.append_from(thread);
+				scene_cull_result.append_from(thread, cull.shadow_count, cull.sdfgi.region_count);
 			}
 
 		} else {

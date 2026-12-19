@@ -79,27 +79,33 @@ public:
 			Vector2 rect_min = Vector2(FLT_MAX, FLT_MAX);
 			Vector2 rect_max = Vector2(FLT_MIN, FLT_MIN);
 
-			for (int j = 0; j < 8; j++) {
-				// Bitmask to cycle through the corners of the AABB.
-				Vector3 corner = Vector3(
-						j & 4 ? p_bounds[0] : p_bounds[3],
-						j & 2 ? p_bounds[1] : p_bounds[4],
-						j & 1 ? p_bounds[2] : p_bounds[5]);
-				Vector3 view = p_cam_inv_transform.xform(corner);
+			const Vector3 base_view = p_cam_inv_transform.xform(Vector3(p_bounds[0], p_bounds[1], p_bounds[2]));
+			const Vector3 dx = p_cam_inv_transform.basis.get_column(0) * (p_bounds[3] - p_bounds[0]);
+			const Vector3 dy = p_cam_inv_transform.basis.get_column(1) * (p_bounds[4] - p_bounds[1]);
+			const Vector3 dz = p_cam_inv_transform.basis.get_column(2) * (p_bounds[5] - p_bounds[2]);
+			const Vector3 corners_view[8] = {
+				base_view,
+				base_view + dz,
+				base_view + dy,
+				base_view + dy + dz,
+				base_view + dx,
+				base_view + dx + dz,
+				base_view + dx + dy,
+				base_view + dx + dy + dz,
+			};
 
-				// When using an orthogonal camera, the closest point of an AABB to the camera is guaranteed to be a corner.
+			for (int j = 0; j < 8; j++) {
+				const Vector3 &view = corners_view[j];
 				if (p_is_orthogonal) {
 					min_depth = MIN(min_depth, -view.z);
 				}
-
-				Vector3 projected = p_cam_projection.xform(view);
-
 				if (-view.z < 0.0) {
 					rect_min = Vector2(0.0f, 0.0f);
 					rect_max = Vector2(1.0f, 1.0f);
 					break;
 				}
 
+				Vector3 projected = p_cam_projection.xform(view);
 				Vector2 normalized = Vector2(projected.x * 0.5f + 0.5f, projected.y * 0.5f + 0.5f);
 				rect_min = rect_min.min(normalized);
 				rect_max = rect_max.max(normalized);
