@@ -417,9 +417,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	RD *rd = RD::get_singleton();
 	RID prev_pipeline_rd;
 	RID active_pipeline_rd;
-	thread_local RendererForwardClusteredFastPath::FastDrawBatch fast_batch;
-	fast_batch.items.clear();
 	constexpr uint32_t FAST_PUSH_SIZE = sizeof(SceneState::PushConstant) - sizeof(SceneState::PushConstantUbershader);
+	thread_local RendererForwardClusteredFastPath::FastDrawBatch fast_batch;
+	fast_batch.begin<FAST_PUSH_SIZE>(TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET);
 #ifdef DEBUG_ENABLED
 	const RSE::ViewportDebugDraw debug_draw_mode = get_debug_draw_mode();
 #endif
@@ -691,9 +691,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			const bool has_mesh_indirect = !shadow_pass && (mesh_storage->mesh_surface_has_indirect_draw(mesh_surface) || (p_params->indirect_pass2_only && mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface)));
 
 			if (likely(!emulate_point_size && !indirect && !has_mesh_indirect && !pipeline_key.ubershader)) {
-				fast_batch.push(vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, &push_constant, FAST_PUSH_SIZE, instance_count);
+				fast_batch.push({ vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, {}, instance_count, uint8_t(index_array_rd.is_valid() ? 1 : 0) }, &push_constant);
 			} else {
-				fast_batch.flush(rd, draw_list, TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, FAST_PUSH_SIZE, prev_vertex_array_rd, prev_index_array_rd, prev_pipeline_rd, prev_xforms_uniform_set, prev_material_uniform_set);
+				if (fast_batch.flush(rd, draw_list)) { prev_vertex_array_rd = prev_index_array_rd = prev_pipeline_rd = prev_xforms_uniform_set = prev_material_uniform_set = RID(); }
 
 				if (prev_vertex_array_rd != vertex_array_rd) {
 					rd->draw_list_bind_vertex_array(draw_list, vertex_array_rd);
@@ -754,7 +754,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		i += element_info.repeat - 1;
 	}
 
-	fast_batch.flush(rd, draw_list, TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, FAST_PUSH_SIZE, prev_vertex_array_rd, prev_index_array_rd, prev_pipeline_rd, prev_xforms_uniform_set, prev_material_uniform_set);
+	fast_batch.flush(rd, draw_list);
 
 	// Make the actual redraw request
 	if (should_request_redraw) {

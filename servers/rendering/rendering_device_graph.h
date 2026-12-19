@@ -41,7 +41,6 @@
 #define USE_BUFFER_BARRIERS 1
 
 class RenderingDeviceGraph {
-	friend struct _RdgSplitState;
 public:
 	struct RaytracingListInstruction {
 		enum Type {
