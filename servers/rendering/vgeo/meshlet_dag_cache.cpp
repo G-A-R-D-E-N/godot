@@ -33,7 +33,7 @@
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/object/class_db.h"
-#include "core/os/os.h"
+#include "core/os/thread.h"
 
 #include <utility>
 
@@ -151,7 +151,7 @@ void MeshletDagCache::_save_blob_to_disk(const String &p_dir, uint64_t p_hash, c
 	}
 	DirAccess::make_dir_recursive_absolute(p_dir);
 	const String final_path = _blob_path_for_hash(p_dir, p_hash);
-	const uint64_t tid = OS::get_singleton() ? uint64_t(OS::get_singleton()->get_thread_caller_id()) : 0u;
+	const uint64_t tid = uint64_t(Thread::get_caller_id());
 	const String tmp_path = vformat("%s.%d.tmp", final_path, tid);
 	Error err = OK;
 	Ref<FileAccess> f = FileAccess::open(tmp_path, FileAccess::WRITE, &err);
