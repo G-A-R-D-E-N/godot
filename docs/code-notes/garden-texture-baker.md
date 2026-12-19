@@ -342,8 +342,8 @@ GardenCore/baker/baker_spec_tint.cpp, `bake_spec_tint_group`: Compose stays sing
 
 GardenCore/baker/baker_spec_tint.cpp, `rasterise`: Rasterises every part into the tile in part order. Each texel's owned/tint sums accumulate in that same order, so the output is byte-identical to SpecularTintCompositor.Compose.
 
-GardenCore/baker/garden_texture_baker.cpp, `spec_tint_parts_from`: Reads the part Dictionaries. A missing or wrong-length uv_scale, uv_offset, tint or diffuse_weight falls back to the struct default (diffuse_weight missing means no diffuse weight, like a null C# array).
+GardenCore/baker/garden_texture_baker_spec_tint.cpp, `spec_tint_parts_from`: Reads the part Dictionaries. A missing or wrong-length uv_scale, uv_offset, tint or diffuse_weight falls back to the struct default (diffuse_weight missing means no diffuse weight, like a null C# array).
 
-GardenCore/baker/garden_texture_baker.cpp, `GardenTextureBaker::spec_tint_group`: Returns {ok, spec, smoothness, diffuse_layers, guard}. ok is false on a bad size or when the core reports a mismatch; the other keys are then absent.
+GardenCore/baker/garden_texture_baker_spec_tint.cpp, `GardenTextureBaker::spec_tint_group`: Returns {ok, spec, smoothness, diffuse_layers, guard}. ok is false on a bad size or when the core reports a mismatch; the other keys are then absent.
 
 GardenCore/baker/tests/test_garden_spec_tint.h, `TEST_CASE`: Checks the smoothness divide, a uniform-tile output, and the full-layer multiply. Byte-identical proof against the C# path is not in this suite: it was run as a standalone harness over 3000 seeded cases (UNVERIFIED in CI; kept outside the repo).
