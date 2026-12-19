@@ -9,6 +9,7 @@ Import("env_modules")
 
 env_gardencore = env_modules.Clone()
 env_gardencore.add_source_files(env.modules_sources, "register_types.cpp")
+env_gardencore.add_source_files(env.modules_sources, "terrain/terrain_lod.cpp")
 
 submodules = ["gpak", "baker"]
 if env["rendering_device"]:

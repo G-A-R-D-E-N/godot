@@ -29,6 +29,7 @@ def get_doc_classes():
         "GardenSceneryBaker",
         "GardenSceneryGeometry",
         "GardenSceneryMesh",
+        "GardenTerrainLod",
         "GardenTextureBaker",
         "GpakArchive",
         "GpakWriter",

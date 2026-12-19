@@ -33,6 +33,9 @@
 #include "baker/register_types.h"
 #include "gpak/file_access_gpak.h"
 #include "gpak/gpak_archive.h"
+#include "terrain/terrain_lod.h"
+
+#include "core/object/class_db.h"
 
 #ifdef RD_ENABLED
 #include "fx/register_types.h"
@@ -42,6 +45,9 @@
 #endif
 
 void initialize_GardenCore_module(ModuleInitializationLevel p_level) {
+	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		GDREGISTER_CLASS(GardenTerrainLod);
+	}
 	if (p_level == MODULE_INITIALIZATION_LEVEL_CORE) {
 		register_gpak_types();
 		if (PackedData::get_singleton() && !GpakPackSource::get_singleton()) {
