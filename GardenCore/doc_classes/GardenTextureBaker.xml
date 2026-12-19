@@ -266,6 +266,26 @@
 				Sets the VRAM working-set budget in megabytes, clamped to [code][128, 1920][/code].
 			</description>
 		</method>
+		<method name="spec_full_layer">
+			<return type="PackedFloat64Array" />
+			<param index="0" name="smoothness" type="PackedFloat32Array" />
+			<param index="1" name="weight" type="PackedFloat64Array" />
+			<description>
+				Multiplies each smoothness value by the three diffuse weights. Returns a layer of three values per texel, or an empty array when [param weight] does not hold three values.
+			</description>
+		</method>
+		<method name="spec_tint_group">
+			<return type="Dictionary" />
+			<param index="0" name="ss_rgba" type="PackedByteArray" />
+			<param index="1" name="width" type="int" />
+			<param index="2" name="height" type="int" />
+			<param index="3" name="parts" type="Array" />
+			<param index="4" name="diffuse_groups" type="int" />
+			<param index="5" name="peak" type="float" />
+			<description>
+				Composes the specular tint of one group and encodes it. [param ss_rgba] holds four bytes per texel and its red channel gives smoothness. Each entry of [param parts] is a Dictionary with [code]uvs[/code], [code]tris[/code], [code]uv_scale[/code], [code]uv_offset[/code], [code]clamp[/code], [code]tint[/code], [code]diffuse_group[/code] and [code]diffuse_weight[/code]. Returns [code]{"ok": false}[/code] when the sizes do not match, else [code]ok[/code], [code]spec[/code], [code]smoothness[/code], [code]diffuse_layers[/code] and [code]guard[/code].
+			</description>
+		</method>
 		<method name="submit_batch">
 			<return type="int" enum="Error" />
 			<param index="0" name="batch_id" type="int" />
