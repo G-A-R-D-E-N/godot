@@ -643,11 +643,6 @@ bool MeshletDagBuilder::is_enabled() {
 	String val;
 	if (OS::get_singleton() != nullptr && OS::get_singleton()->has_environment("OPENCW_MESHLET_DAG")) {
 		val = OS::get_singleton()->get_environment("OPENCW_MESHLET_DAG").strip_edges().to_lower();
-	} else {
-		const char *env = std::getenv("OPENCW_MESHLET_DAG");
-		if (env != nullptr) {
-			val = String::utf8(env).strip_edges().to_lower();
-		}
 	}
 	if (val.is_empty()) {
 		return true;

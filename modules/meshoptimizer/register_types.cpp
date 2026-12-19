@@ -34,9 +34,24 @@
 
 #include <thirdparty/meshoptimizer/meshoptimizer.h>
 
+// servers/rendering/vgeo links before this module; referencing these keeps their archive members (clusterizer, meshletutils, partition) in the link.
+static const void *const vgeo_meshopt_keep[] = {
+	reinterpret_cast<const void *>(static_cast<size_t (*)(meshopt_Meshlet *, unsigned int *, unsigned char *, const unsigned int *, size_t, const float *, size_t, size_t, size_t, size_t, float)>(&meshopt_buildMeshlets)),
+	reinterpret_cast<const void *>(&meshopt_buildMeshletsBound),
+	reinterpret_cast<const void *>(&meshopt_optimizeMeshlet),
+	reinterpret_cast<const void *>(&meshopt_computeMeshletBounds),
+	reinterpret_cast<const void *>(&meshopt_computeSphereBounds),
+	reinterpret_cast<const void *>(static_cast<size_t (*)(unsigned int *, const unsigned int *, size_t, const unsigned int *, size_t, const float *, size_t, size_t, size_t)>(&meshopt_partitionClusters)),
+};
+static const void *volatile vgeo_meshopt_sink;
+
 void initialize_meshoptimizer_module(ModuleInitializationLevel p_level) {
 	if (p_level != MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
+	}
+
+	for (const void *p : vgeo_meshopt_keep) {
+		vgeo_meshopt_sink = p;
 	}
 
 	SurfaceTool::optimize_vertex_cache_func = meshopt_optimizeVertexCache;
