@@ -625,6 +625,12 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("emission_whole_moments", "rgba", "width", "height"),
 			&GardenTextureBaker::emission_whole_moments);
 	ClassDB::bind_method(
+			D_METHOD("tone_from_rgba8", "rgba", "width", "height", "alpha_threshold", "max_size", "alpha_weighted", "linear"),
+			&GardenTextureBaker::tone_from_rgba8);
+	ClassDB::bind_method(
+			D_METHOD("tone_opacity_remap_rgba8", "rgba", "low", "high"),
+			&GardenTextureBaker::tone_opacity_remap_rgba8);
+	ClassDB::bind_method(
 			D_METHOD("far_shadow_raster_region", "spec"),
 			&GardenTextureBaker::far_shadow_raster_region);
 	ClassDB::bind_method(

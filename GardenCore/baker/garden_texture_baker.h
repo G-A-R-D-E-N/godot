@@ -183,6 +183,15 @@ public:
 	PackedInt32Array select_hlod_nodes_batch(const Dictionary &p_spec);
 	Dictionary bake_sun_cookie(const Dictionary &p_spec);
 	PackedFloat64Array emission_whole_moments(const PackedByteArray &p_rgba, int p_width, int p_height);
+	Dictionary tone_from_rgba8(
+			const PackedByteArray &p_rgba,
+			int p_width,
+			int p_height,
+			float p_alpha_threshold,
+			int p_max_size,
+			bool p_alpha_weighted,
+			bool p_linear);
+	PackedByteArray tone_opacity_remap_rgba8(const PackedByteArray &p_rgba, float p_low, float p_high);
 	Dictionary pack_ba2_audio_batch_to_gpak(
 			const PackedStringArray &p_ba2_paths,
 			const Dictionary &p_options,
