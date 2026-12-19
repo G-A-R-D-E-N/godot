@@ -478,21 +478,72 @@ void XeGTAO_Denoise(const uvec2 pixCoordBase, const GTAOConstants consts, usampl
 }
 
 uint XeGTAO_HilbertIndex(uint posX, uint posY) {
+	// Explicitly unrolled 6-level (64x64) Hilbert curve with pure bitwise rotation/swap.
+	// Avoids a Vulkan shader-compiler miscompilation of the loop-carried posX/posY swap
+	// on NVIDIA Blackwell GPUs (which collapsed adjacent pixels to identical Hilbert indices
+	// and produced severe 1-pixel horizontal scanline streaks in raw and denoised GTAO).
 	uint index = 0u;
-	for (uint curLevel = XE_HILBERT_WIDTH / 2u; curLevel > 0u; curLevel /= 2u) {
-		uint regionX = (posX & curLevel) > 0u ? 1u : 0u;
-		uint regionY = (posY & curLevel) > 0u ? 1u : 0u;
-		index += curLevel * curLevel * ((3u * regionX) ^ regionY);
-		if (regionY == 0u) {
-			if (regionX == 1u) {
-				posX = uint((XE_HILBERT_WIDTH - 1u)) - posX;
-				posY = uint((XE_HILBERT_WIDTH - 1u)) - posY;
-			}
-
-			uint temp = posX;
-			posX = posY;
-			posY = temp;
-		}
+	uint x = posX;
+	uint y = posY;
+	{
+		uint rx = (x >> 5u) & 1u;
+		uint ry = (y >> 5u) & 1u;
+		index += 1024u * ((3u * rx) ^ ry);
+		uint flipMask = 0u - ((ry ^ 1u) & rx);
+		uint fx = x ^ (flipMask & 63u);
+		uint fy = y ^ (flipMask & 63u);
+		uint swapMask = 0u - (ry ^ 1u);
+		x = (fy & swapMask) | (fx & ~swapMask);
+		y = (fx & swapMask) | (fy & ~swapMask);
+	}
+	{
+		uint rx = (x >> 4u) & 1u;
+		uint ry = (y >> 4u) & 1u;
+		index += 256u * ((3u * rx) ^ ry);
+		uint flipMask = 0u - ((ry ^ 1u) & rx);
+		uint fx = x ^ (flipMask & 63u);
+		uint fy = y ^ (flipMask & 63u);
+		uint swapMask = 0u - (ry ^ 1u);
+		x = (fy & swapMask) | (fx & ~swapMask);
+		y = (fx & swapMask) | (fy & ~swapMask);
+	}
+	{
+		uint rx = (x >> 3u) & 1u;
+		uint ry = (y >> 3u) & 1u;
+		index += 64u * ((3u * rx) ^ ry);
+		uint flipMask = 0u - ((ry ^ 1u) & rx);
+		uint fx = x ^ (flipMask & 63u);
+		uint fy = y ^ (flipMask & 63u);
+		uint swapMask = 0u - (ry ^ 1u);
+		x = (fy & swapMask) | (fx & ~swapMask);
+		y = (fx & swapMask) | (fy & ~swapMask);
+	}
+	{
+		uint rx = (x >> 2u) & 1u;
+		uint ry = (y >> 2u) & 1u;
+		index += 16u * ((3u * rx) ^ ry);
+		uint flipMask = 0u - ((ry ^ 1u) & rx);
+		uint fx = x ^ (flipMask & 63u);
+		uint fy = y ^ (flipMask & 63u);
+		uint swapMask = 0u - (ry ^ 1u);
+		x = (fy & swapMask) | (fx & ~swapMask);
+		y = (fx & swapMask) | (fy & ~swapMask);
+	}
+	{
+		uint rx = (x >> 1u) & 1u;
+		uint ry = (y >> 1u) & 1u;
+		index += 4u * ((3u * rx) ^ ry);
+		uint flipMask = 0u - ((ry ^ 1u) & rx);
+		uint fx = x ^ (flipMask & 63u);
+		uint fy = y ^ (flipMask & 63u);
+		uint swapMask = 0u - (ry ^ 1u);
+		x = (fy & swapMask) | (fx & ~swapMask);
+		y = (fx & swapMask) | (fy & ~swapMask);
+	}
+	{
+		uint rx = x & 1u;
+		uint ry = y & 1u;
+		index += (3u * rx) ^ ry;
 	}
 	return index;
 }
