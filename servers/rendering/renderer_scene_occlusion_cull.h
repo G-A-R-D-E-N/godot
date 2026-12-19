@@ -96,13 +96,13 @@ public:
 
 			for (int j = 0; j < 8; j++) {
 				const Vector3 &view = corners_view[j];
+				if (p_is_orthogonal) {
+					min_depth = MIN(min_depth, -view.z);
+				}
 				if (-view.z < 0.0) {
 					rect_min = Vector2(0.0f, 0.0f);
 					rect_max = Vector2(1.0f, 1.0f);
 					break;
-				}
-				if (p_is_orthogonal) {
-					min_depth = MIN(min_depth, -view.z);
 				}
 
 				Vector3 projected = p_cam_projection.xform(view);

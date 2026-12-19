@@ -178,6 +178,7 @@ public:
 		const PlaneSign *plane_signs_ptr = nullptr;
 		uint32_t plane_count = 0;
 #if RSC_USE_SSE2_FRUSTUM
+		bool simd_valid = false;
 		alignas(16) float simd_nx[8] = {};
 		alignas(16) float simd_ny[8] = {};
 		alignas(16) float simd_nz[8] = {};
@@ -190,6 +191,10 @@ public:
 
 		_ALWAYS_INLINE_ void _copy_simd_from(const Frustum &p_frustum) {
 #if RSC_USE_SSE2_FRUSTUM
+			simd_valid = p_frustum.simd_valid;
+			if (!simd_valid) {
+				return;
+			}
 			memcpy(simd_nx, p_frustum.simd_nx, sizeof(simd_nx));
 			memcpy(simd_ny, p_frustum.simd_ny, sizeof(simd_ny));
 			memcpy(simd_nz, p_frustum.simd_nz, sizeof(simd_nz));
@@ -230,12 +235,18 @@ public:
 			}
 			plane_signs_ptr = plane_signs.ptr();
 #if RSC_USE_SSE2_FRUSTUM
-			const uint32_t n = plane_count <= 8 ? plane_count : 0;
-			for (uint32_t i = 0; i < n; i++) {
-				float nx = float(planes_ptr[i].normal.x);
-				float ny = float(planes_ptr[i].normal.y);
-				float nz = float(planes_ptr[i].normal.z);
-				float d = float(planes_ptr[i].d);
+			bool ok = (plane_count > 0 && plane_count <= 8);
+			for (uint32_t i = 0; ok && i < plane_count; i++) {
+				const Plane &pl = planes_ptr[i];
+				if (!Math::is_finite(pl.normal.x) || !Math::is_finite(pl.normal.y) || !Math::is_finite(pl.normal.z) || !Math::is_finite(pl.d) ||
+						Math::abs(pl.normal.x) >= 1e30 || Math::abs(pl.normal.y) >= 1e30 || Math::abs(pl.normal.z) >= 1e30 || Math::abs(pl.d) >= 1e30) {
+					ok = false;
+					break;
+				}
+				float nx = float(pl.normal.x);
+				float ny = float(pl.normal.y);
+				float nz = float(pl.normal.z);
+				float d = float(pl.d);
 				simd_nx[i] = nx;
 				simd_ny[i] = ny;
 				simd_nz[i] = nz;
@@ -245,15 +256,18 @@ public:
 				simd_anz[i] = Math::abs(nz);
 				simd_eps[i] = 1.0e-4f + Math::abs(d) * 2.0e-6f;
 			}
-			for (uint32_t i = n; i < 8; i++) {
-				simd_nx[i] = 0.0f;
-				simd_ny[i] = 0.0f;
-				simd_nz[i] = 0.0f;
-				simd_d[i] = 1.0f;
-				simd_anx[i] = 0.0f;
-				simd_any[i] = 0.0f;
-				simd_anz[i] = 0.0f;
-				simd_eps[i] = 0.0f;
+			simd_valid = ok;
+			if (ok) {
+				for (uint32_t i = plane_count; i < 8; i++) {
+					simd_nx[i] = 0.0f;
+					simd_ny[i] = 0.0f;
+					simd_nz[i] = 0.0f;
+					simd_d[i] = 1.0f;
+					simd_anx[i] = 0.0f;
+					simd_any[i] = 0.0f;
+					simd_anz[i] = 0.0f;
+					simd_eps[i] = 0.0f;
+				}
 			}
 #endif
 		}
@@ -277,7 +291,9 @@ public:
 		}
 		_ALWAYS_INLINE_ bool in_frustum(const Frustum &p_frustum) const {
 #if RSC_USE_SSE2_FRUSTUM
-			if (likely(p_frustum.plane_count <= 8)) {
+			const double bsum = Math::abs(bounds[0]) + Math::abs(bounds[1]) + Math::abs(bounds[2]) +
+					Math::abs(bounds[3]) + Math::abs(bounds[4]) + Math::abs(bounds[5]);
+			if (likely(p_frustum.simd_valid && bsum < 1e30)) {
 				const float cx = float(0.5 * (bounds[0] + bounds[3]));
 				const float cy = float(0.5 * (bounds[1] + bounds[4]));
 				const float cz = float(0.5 * (bounds[2] + bounds[5]));
@@ -1089,6 +1105,8 @@ public:
 		}
 
 		void append_from(InstanceCullResult &p_cull_result, uint32_t p_shadow_count = RendererSceneRender::MAX_DIRECTIONAL_LIGHTS, uint32_t p_sdfgi_region_count = SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE) {
+			p_shadow_count = MIN(p_shadow_count, (uint32_t)RendererSceneRender::MAX_DIRECTIONAL_LIGHTS);
+			p_sdfgi_region_count = MIN(p_sdfgi_region_count, (uint32_t)(SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE));
 			geometry_instances.merge_unordered(p_cull_result.geometry_instances);
 			lights.merge_unordered(p_cull_result.lights);
 			light_instances.merge_unordered(p_cull_result.light_instances);
