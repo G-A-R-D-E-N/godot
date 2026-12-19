@@ -41,6 +41,7 @@
 #define USE_BUFFER_BARRIERS 1
 
 class RenderingDeviceGraph {
+	friend struct _RdgSplitState;
 public:
 	struct RaytracingListInstruction {
 		enum Type {
@@ -430,6 +431,7 @@ private:
 	};
 
 	struct RecordedDrawListCommand : RecordedCommand {
+		static constexpr uint32_t MAX_SECONDARY_PER_DRAW_LIST = 4;
 		FramebufferCache *framebuffer_cache = nullptr;
 		RDD::FramebufferID framebuffer;
 		RDD::RenderPassID render_pass;
@@ -444,7 +446,8 @@ private:
 #endif
 		bool split_cmd_buffer = false;
 		bool has_subpasses = false;
-		int32_t secondary_index = -1;
+		int32_t secondary_indices[MAX_SECONDARY_PER_DRAW_LIST] = { -1, -1, -1, -1 };
+		uint8_t secondary_count = 0;
 
 		_FORCE_INLINE_ RDD::RenderPassClearValue *clear_values() {
 			return reinterpret_cast<RDD::RenderPassClearValue *>(&this[1]);
@@ -989,6 +992,9 @@ public:
 	void add_draw_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage);
 	void add_draw_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages);
 	void add_draw_list_end();
+	_FORCE_INLINE_ void reserve_draw_list_bytes(uint32_t p_extra_bytes) {
+		draw_instruction_list.data.reserve(draw_instruction_list.data.size() + p_extra_bytes);
+	}
 	void add_texture_clear_color(RDD::TextureID p_dst, ResourceTracker *p_dst_tracker, const Color &p_color, const RDD::TextureSubresourceRange &p_range);
 	void add_texture_clear_depth_stencil(RDD::TextureID p_dst, ResourceTracker *p_dst_tracker, float p_depth, uint8_t p_stencil, const RDD::TextureSubresourceRange &p_range);
 	void add_texture_copy(RDD::TextureID p_src, ResourceTracker *p_src_tracker, RDD::TextureID p_dst, ResourceTracker *p_dst_tracker, VectorView<RDD::TextureCopyRegion> p_texture_copy_regions);

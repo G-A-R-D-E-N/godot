@@ -1260,18 +1260,25 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 				}
 
 				if (framebuffer && render_pass) {
-					if (draw_list_command->secondary_index >= 0) {
-						SecondaryCommandBuffer &sec = frames[frame].secondary_command_buffers[draw_list_command->secondary_index];
-						if (sec.task != WorkerThreadPool::INVALID_TASK_ID) {
-							WorkerThreadPool::get_singleton()->wait_for_task_completion(sec.task);
-							sec.task = WorkerThreadPool::INVALID_TASK_ID;
+					if (draw_list_command->secondary_count > 0) {
+						bool all_recorded = true;
+						for (uint32_t s = 0; s < draw_list_command->secondary_count; s++) {
+							SecondaryCommandBuffer &sec = frames[frame].secondary_command_buffers[draw_list_command->secondary_indices[s]];
+							if (sec.task != WorkerThreadPool::INVALID_TASK_ID) {
+								WorkerThreadPool::get_singleton()->wait_for_task_completion(sec.task);
+								sec.task = WorkerThreadPool::INVALID_TASK_ID;
+							}
+							if (!sec.recorded) {
+								all_recorded = false;
+							}
 						}
-						if (sec.recorded) {
+						if (all_recorded) {
 							driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, RDD::COMMAND_BUFFER_TYPE_SECONDARY, draw_list_command->region, clear_values);
-							driver->command_buffer_execute_secondary(r_command_buffer, sec.command_buffer);
+							for (uint32_t s = 0; s < draw_list_command->secondary_count; s++) {
+								driver->command_buffer_execute_secondary(r_command_buffer, frames[frame].secondary_command_buffers[draw_list_command->secondary_indices[s]].command_buffer);
+							}
 							driver->command_end_render_pass(r_command_buffer);
 						} else {
-							// Secondary recording failed: replay inline, which requires PRIMARY (inline) subpass contents.
 							driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, RDD::COMMAND_BUFFER_TYPE_PRIMARY, draw_list_command->region, clear_values);
 							_run_draw_list_command(r_command_buffer, draw_list_command->instruction_data(), draw_list_command->instruction_data_size);
 							driver->command_end_render_pass(r_command_buffer);
@@ -2479,7 +2486,10 @@ void RenderingDeviceGraph::add_draw_list_end() {
 #endif
 	command->split_cmd_buffer = draw_instruction_list.split_cmd_buffer;
 	command->has_subpasses = draw_instruction_list.has_subpasses;
-	command->secondary_index = -1;
+	command->secondary_count = 0;
+	for (uint32_t s = 0; s < RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST; s++) {
+		command->secondary_indices[s] = -1;
+	}
 	command->clear_values_count = draw_instruction_list.attachment_clear_values.size();
 	command->trackers_count = trackers_count;
 

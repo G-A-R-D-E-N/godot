@@ -208,4 +208,33 @@ struct PipelineLookupCache {
 	}
 };
 
+struct FastDrawBatch {
+	LocalVector<RenderingDevice::FastDrawItem> items;
+
+	_FORCE_INLINE_ void push(RID p_va, RID p_ia, RID p_pipe, RID p_xform, RID p_mat, const void *p_push, uint32_t p_push_size, uint32_t p_instances) {
+		RenderingDevice::FastDrawItem item;
+		item.vertex_array = p_va;
+		item.index_array = p_ia;
+		item.pipeline = p_pipe;
+		item.xforms_uniform_set = p_xform;
+		item.material_uniform_set = p_mat;
+		memcpy(item.push_data, p_push, p_push_size);
+		item.instance_count = p_instances;
+		item.use_indices = p_ia.is_valid() ? 1 : 0;
+		items.push_back(item);
+	}
+
+	_FORCE_INLINE_ void flush(RenderingDevice *p_rd, RenderingDevice::DrawListID p_dl, uint32_t p_xform_set, uint32_t p_mat_set, uint32_t p_push_size, RID &r_va, RID &r_ia, RID &r_pipe, RID &r_xform, RID &r_mat) {
+		if (!items.is_empty()) {
+			p_rd->draw_list_submit_fast_batch(p_dl, items.ptr(), items.size(), p_xform_set, p_mat_set, p_push_size);
+			items.clear();
+			r_va = RID();
+			r_ia = RID();
+			r_pipe = RID();
+			r_xform = RID();
+			r_mat = RID();
+		}
+	}
+};
+
 } // namespace RendererForwardClusteredFastPath
