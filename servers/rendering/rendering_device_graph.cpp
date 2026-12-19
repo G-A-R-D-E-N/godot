@@ -452,10 +452,14 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		bool write_usage = _is_write_usage(new_resource_usage);
 		BitField<RDD::BarrierAccessBits> new_usage_access = _usage_to_access_bits(new_resource_usage);
 		bool is_resource_a_slice = resource_tracker->parent != nullptr;
-		if (likely(!is_resource_a_slice && resource_tracker->dirty_shared_list == nullptr && !write_usage && resource_tracker->usage == new_resource_usage && resource_tracker->write_command_or_list_index < 0 && resource_tracker->previous_frame_stages.is_empty())) {
+		if (likely(!is_resource_a_slice && resource_tracker->dirty_shared_list == nullptr && !write_usage && resource_tracker->usage == new_resource_usage && resource_tracker->write_command_or_list_index < 0)) {
 			resource_tracker->usage_access = new_usage_access;
 			resource_tracker->usage_stages = r_command->self_stages;
 			resource_tracker->current_frame_stages = resource_tracker->current_frame_stages | r_command->self_stages;
+			if (!resource_tracker->previous_frame_stages.is_empty()) {
+				r_command->previous_stages = r_command->previous_stages | resource_tracker->previous_frame_stages;
+				resource_tracker->previous_frame_stages.clear();
+			}
 			resource_tracker->read_full_command_list_index = _add_to_command_list(p_command_index, resource_tracker->read_full_command_list_index);
 			continue;
 		}
