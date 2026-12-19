@@ -149,7 +149,6 @@ TEST_CASE("[GardenTextureBaker] bake_npc_rigs_batch handles invalid and unbakeab
 	missing_nif["output_path"] = TestUtils::get_temp_path("npc_bad_nif.tscn");
 	Dictionary nif_part;
 	nif_part["name"] = "BrokenPart";
-	nif_part["nif_path"] = TestUtils::get_temp_path("does_not_exist.nif");
 	Array nif_parts;
 	nif_parts.push_back(nif_part);
 	missing_nif["parts"] = nif_parts;

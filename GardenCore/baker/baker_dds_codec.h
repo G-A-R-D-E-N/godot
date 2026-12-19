@@ -78,7 +78,6 @@ struct GiThumbnailOut {
 	PackedByteArray rgba8;
 };
 
-bool read_dds_file_bytes(const String &p_path, std::vector<uint8_t> &r_bytes, String &r_err);
 bool bake_format_for_godot(int p_godot_format, BakeFormat &r_bake_format);
 void fix_signed_rgtc_inplace(uint8_t *p_data, size_t p_size, int p_godot_format);
 
@@ -94,8 +93,9 @@ bool decode_bc_level_to_rgba8(
 
 void extract_gi_thumbnail(const GiThumbnailRequest &p_req, GiThumbnailOut &r_out);
 
-bool load_dds_mip_rgba8_from_file(
-		const String &p_dds_path,
+bool load_dds_mip_rgba8_from_bytes(
+		const uint8_t *p_dds_bytes,
+		size_t p_dds_size,
 		int p_max_side,
 		int &r_width,
 		int &r_height,

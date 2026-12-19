@@ -55,8 +55,6 @@ enum CharBakeMode {
 
 struct SkinTintBatchItem {
 	CharBakeMode mode = CHAR_MODE_SKIN;
-	String source_path;
-	int source_cache_idx = -1;
 	PackedByteArray source_dds_bytes;
 	PackedByteArray source_rgba8;
 	int source_width = 0;
@@ -66,8 +64,6 @@ struct SkinTintBatchItem {
 	bool multiply_tint = false;
 	float tint[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 
-	String palette_path;
-	int palette_cache_idx = -1;
 	PackedByteArray palette_dds_bytes;
 	PackedByteArray palette_rgba8;
 	int palette_width = 0;
@@ -158,14 +154,6 @@ bool decode_dds_bytes_to_rgba8(const uint8_t *p_bytes, size_t p_size, DecodedRgb
 	return true;
 }
 
-void decode_dds_file_to_cache(const String &p_path, DecodedRgbaImage &r_out) {
-	std::vector<uint8_t> raw;
-	if (!read_dds_file_bytes(p_path, raw, r_out.error)) {
-		return;
-	}
-	decode_dds_bytes_to_rgba8(raw.data(), raw.size(), r_out);
-}
-
 bool try_godot_format_for_gstf_bake(int p_fmt, BakeFormat &r_bake_fmt, int &r_godot_fmt) {
 	switch (p_fmt) {
 		case FORMAT_BC1:
@@ -217,16 +205,11 @@ bool resolve_inline_rgba(
 }
 
 const DecodedRgbaImage *resolve_image_source(
-		int p_cache_idx,
 		const PackedByteArray &p_dds_bytes,
 		const PackedByteArray &p_rgba8,
 		int p_w,
 		int p_h,
-		const std::vector<DecodedRgbaImage> &p_cache,
 		DecodedRgbaImage &r_local) {
-	if (p_cache_idx >= 0 && static_cast<size_t>(p_cache_idx) < p_cache.size()) {
-		return &p_cache[static_cast<size_t>(p_cache_idx)];
-	}
 	if (!p_rgba8.is_empty()) {
 		resolve_inline_rgba(p_rgba8, p_w, p_h, r_local);
 		return &r_local;
@@ -241,17 +224,14 @@ const DecodedRgbaImage *resolve_image_source(
 
 bool apply_base_color_transform(
 		SkinTintBatchItem &r_item,
-		std::vector<uint8_t> &r_pixels,
-		const std::vector<DecodedRgbaImage> &p_cache) {
+		std::vector<uint8_t> &r_pixels) {
 	if (r_item.mode == CHAR_MODE_PALETTE) {
 		DecodedRgbaImage local_pal;
 		const DecodedRgbaImage *pal = resolve_image_source(
-				r_item.palette_cache_idx,
 				r_item.palette_dds_bytes,
 				r_item.palette_rgba8,
 				r_item.palette_width,
 				r_item.palette_height,
-				p_cache,
 				local_pal);
 		if (pal == nullptr || !pal->ok) {
 			r_item.error = (pal != nullptr && !pal->error.is_empty()) ? pal->error : "failed to load palette texture";
@@ -270,20 +250,17 @@ bool apply_base_color_transform(
 
 bool apply_face_layers(
 		SkinTintBatchItem &r_item,
-		std::vector<uint8_t> &r_pixels,
-		const std::vector<DecodedRgbaImage> &p_cache) {
+		std::vector<uint8_t> &r_pixels) {
 	for (const FaceLayerSpec &layer : r_item.layers) {
 		if (layer.opacity <= 0.0f) {
 			continue;
 		}
 		DecodedRgbaImage local_mask;
 		const DecodedRgbaImage *mask = resolve_image_source(
-				layer.mask_cache_idx,
 				layer.mask_dds_bytes,
 				layer.mask_rgba8,
 				layer.mask_width,
 				layer.mask_height,
-				p_cache,
 				local_mask);
 		if (mask == nullptr || !mask->ok) {
 			r_item.error = (mask != nullptr && !mask->error.is_empty()) ? mask->error : "failed to load face mask texture";
@@ -341,15 +318,13 @@ bool populate_bake_job(
 	return true;
 }
 
-void prepare_single_item(SkinTintBatchItem &r_item, const std::vector<DecodedRgbaImage> &p_cache) {
+void prepare_single_item(SkinTintBatchItem &r_item) {
 	DecodedRgbaImage local_src;
 	const DecodedRgbaImage *src = resolve_image_source(
-			r_item.source_cache_idx,
 			r_item.source_dds_bytes,
 			r_item.source_rgba8,
 			r_item.source_width,
 			r_item.source_height,
-			p_cache,
 			local_src);
 	if (src == nullptr || !src->ok) {
 		r_item.error = (src != nullptr && !src->error.is_empty()) ? src->error : "failed to load source texture";
@@ -360,10 +335,10 @@ void prepare_single_item(SkinTintBatchItem &r_item, const std::vector<DecodedRgb
 	r_item.height = src->height;
 	std::vector<uint8_t> pixels = src->rgba8;
 
-	if (!apply_base_color_transform(r_item, pixels, p_cache)) {
+	if (!apply_base_color_transform(r_item, pixels)) {
 		return;
 	}
-	if (!apply_face_layers(r_item, pixels, p_cache)) {
+	if (!apply_face_layers(r_item, pixels)) {
 		return;
 	}
 
@@ -443,20 +418,6 @@ bool can_use_worker_pool(int p_count) {
 			wtp->get_caller_group_id() == WorkerThreadPool::INVALID_TASK_ID;
 }
 
-int register_cache_path(const String &p_path, HashMap<String, int> &r_map, std::vector<String> &r_paths) {
-	if (p_path.is_empty()) {
-		return -1;
-	}
-	const String key = p_path.to_lower();
-	if (const int *existing = r_map.getptr(key)) {
-		return *existing;
-	}
-	const int idx = static_cast<int>(r_paths.size());
-	r_paths.push_back(p_path);
-	r_map.insert(key, idx);
-	return idx;
-}
-
 CharBakeMode parse_char_mode(const Variant &p_val) {
 	if (p_val.get_type() == Variant::INT) {
 		const int m = int(p_val);
@@ -490,17 +451,12 @@ void parse_tint_array(const Variant &p_val, bool &r_has_tint, float r_tint[4]) {
 	r_tint[3] = (arr.size() >= 4) ? arr[3] : 1.0f;
 }
 
-void parse_face_layers(
-		const Array &p_layers,
-		std::vector<FaceLayerSpec> &r_out,
-		HashMap<String, int> &r_path_map,
-		std::vector<String> &r_paths) {
+void parse_face_layers(const Array &p_layers, std::vector<FaceLayerSpec> &r_out) {
 	r_out.reserve(static_cast<size_t>(p_layers.size()));
 	for (int i = 0; i < p_layers.size(); i++) {
 		const Dictionary ld = p_layers[i];
 		FaceLayerSpec layer;
 		layer.mask_path = String(ld.get("mask_path", String()));
-		layer.mask_cache_idx = register_cache_path(layer.mask_path, r_path_map, r_paths);
 		layer.mask_dds_bytes = PackedByteArray(ld.get("mask_dds_bytes", PackedByteArray()));
 		layer.mask_rgba8 = PackedByteArray(ld.get("mask_rgba8", PackedByteArray()));
 		layer.mask_width = int(ld.get("mask_width", 0));
@@ -517,19 +473,13 @@ void parse_face_layers(
 	}
 }
 
-void parse_batch_specs(
-		const Array &p_specs,
-		std::vector<SkinTintBatchItem> &r_items,
-		std::vector<String> &r_cache_paths) {
-	HashMap<String, int> path_map;
+void parse_batch_specs(const Array &p_specs, std::vector<SkinTintBatchItem> &r_items) {
 	const int count = p_specs.size();
 	r_items.resize(static_cast<size_t>(count));
 	for (int i = 0; i < count; i++) {
 		const Dictionary spec = p_specs[i];
 		SkinTintBatchItem &it = r_items[static_cast<size_t>(i)];
 		it.mode = parse_char_mode(spec.get("mode", "skin"));
-		it.source_path = String(spec.get("source_path", String()));
-		it.source_cache_idx = register_cache_path(it.source_path, path_map, r_cache_paths);
 		it.source_dds_bytes = PackedByteArray(spec.get("source_dds_bytes", PackedByteArray()));
 		it.source_rgba8 = PackedByteArray(spec.get("source_rgba8", PackedByteArray()));
 		it.source_width = int(spec.get("source_width", 0));
@@ -538,15 +488,13 @@ void parse_batch_specs(
 		if (spec.has("tint")) {
 			parse_tint_array(spec["tint"], it.has_tint, it.tint);
 		}
-		it.palette_path = String(spec.get("palette_path", String()));
-		it.palette_cache_idx = register_cache_path(it.palette_path, path_map, r_cache_paths);
 		it.palette_dds_bytes = PackedByteArray(spec.get("palette_dds_bytes", PackedByteArray()));
 		it.palette_rgba8 = PackedByteArray(spec.get("palette_rgba8", PackedByteArray()));
 		it.palette_width = int(spec.get("palette_width", 0));
 		it.palette_height = int(spec.get("palette_height", 0));
 		it.palette_row = double(spec.get("palette_row", 0.0));
 		if (spec.has("layers")) {
-			parse_face_layers(Array(spec["layers"]), it.layers, path_map, r_cache_paths);
+			parse_face_layers(Array(spec["layers"]), it.layers);
 		}
 		it.virtual_path = String(spec.get("virtual_path", String()));
 		it.srgb = bool(spec.get("srgb", true));
@@ -559,55 +507,26 @@ void parse_batch_specs(
 	}
 }
 
-struct DecodeCacheCtx {
-	const String *paths = nullptr;
-	DecodedRgbaImage *cache = nullptr;
-};
-
-void decode_cache_cb(void *p_ud, uint32_t p_idx) {
-	DecodeCacheCtx *ctx = static_cast<DecodeCacheCtx *>(p_ud);
-	decode_dds_file_to_cache(ctx->paths[p_idx], ctx->cache[p_idx]);
-}
-
-void run_decode_cache_phase(const std::vector<String> &p_paths, std::vector<DecodedRgbaImage> &r_cache) {
-	const int count = static_cast<int>(p_paths.size());
-	r_cache.resize(static_cast<size_t>(count));
-	if (count == 0) {
-		return;
-	}
-	if (can_use_worker_pool(count)) {
-		DecodeCacheCtx ctx{ p_paths.data(), r_cache.data() };
-		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&decode_cache_cb, &ctx, count, -1, true, "GardenSkinDdsCache");
-		wtp->wait_for_group_task_completion(gid);
-		return;
-	}
-	for (int i = 0; i < count; i++) {
-		decode_dds_file_to_cache(p_paths[static_cast<size_t>(i)], r_cache[static_cast<size_t>(i)]);
-	}
-}
-
 struct PrepItemCtx {
 	SkinTintBatchItem *items = nullptr;
-	const std::vector<DecodedRgbaImage> *cache = nullptr;
 };
 
 void prep_skin_cb(void *p_ud, uint32_t p_idx) {
 	PrepItemCtx *ctx = static_cast<PrepItemCtx *>(p_ud);
-	prepare_single_item(ctx->items[p_idx], *ctx->cache);
+	prepare_single_item(ctx->items[p_idx]);
 }
 
-void run_composite_phase(std::vector<SkinTintBatchItem> &r_items, const std::vector<DecodedRgbaImage> &p_cache) {
+void run_composite_phase(std::vector<SkinTintBatchItem> &r_items) {
 	const int count = static_cast<int>(r_items.size());
 	if (can_use_worker_pool(count)) {
-		PrepItemCtx ctx{ r_items.data(), &p_cache };
+		PrepItemCtx ctx{ r_items.data() };
 		WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 		WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&prep_skin_cb, &ctx, count, -1, true, "GardenSkinComposite");
 		wtp->wait_for_group_task_completion(gid);
 		return;
 	}
 	for (int i = 0; i < count; i++) {
-		prepare_single_item(r_items[static_cast<size_t>(i)], p_cache);
+		prepare_single_item(r_items[static_cast<size_t>(i)]);
 	}
 }
 
@@ -692,12 +611,9 @@ Array execute_skin_tint_batch(
 	}
 
 	std::vector<SkinTintBatchItem> items;
-	std::vector<String> cache_paths;
-	parse_batch_specs(p_specs, items, cache_paths);
+	parse_batch_specs(p_specs, items);
 
-	std::vector<DecodedRgbaImage> decoded_cache;
-	run_decode_cache_phase(cache_paths, decoded_cache);
-	run_composite_phase(items, decoded_cache);
+	run_composite_phase(items);
 
 	Vector<BakeJobResult> bake_results;
 	run_bake_wave(p_backend, items, bake_results);
