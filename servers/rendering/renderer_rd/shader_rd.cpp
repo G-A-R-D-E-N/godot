@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "shader_rd.h"
+#include "shader_rd_mesh.h"
 
 #include "core/config/engine.h"
 #include "core/io/compression.h"
@@ -403,6 +404,8 @@ Vector<String> ShaderRD::_build_variant_stage_sources(uint32_t p_variant, Compil
 			_build_variant_code(builder, p_variant, p_data.version, stage_templates[STAGE_TYPE_INTERSECTION]);
 			stage_sources.write[RD::SHADER_STAGE_INTERSECTION] = builder.as_string();
 		}
+	} else if (is_mesh_pipeline) {
+		_build_mesh_variant_stage_sources(p_variant, p_data, stage_sources);
 	} else {
 		{
 			// Vertex stage.
@@ -474,7 +477,7 @@ RenderingServerTypes::ShaderNativeSourceCode ShaderRD::version_get_native_source
 	source_code.versions.resize(variant_defines.size());
 
 	for (int i = 0; i < source_code.versions.size(); i++) {
-		if (pipeline_type == RD::PIPELINE_TYPE_RASTERIZATION) {
+		if (pipeline_type == RD::PIPELINE_TYPE_RASTERIZATION && !is_mesh_pipeline) {
 			// Vertex stage.
 
 			StringBuilder builder;
@@ -485,6 +488,10 @@ RenderingServerTypes::ShaderNativeSourceCode ShaderRD::version_get_native_source
 			stage.code = builder.as_string();
 
 			source_code.versions.write[i].stages.push_back(stage);
+		}
+
+		if (pipeline_type == RD::PIPELINE_TYPE_RASTERIZATION && is_mesh_pipeline) {
+			_append_mesh_native_source_stages(i, version, source_code.versions.write[i].stages);
 		}
 
 		if (pipeline_type == RD::PIPELINE_TYPE_RASTERIZATION) {

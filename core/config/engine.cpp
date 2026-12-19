@@ -36,6 +36,7 @@
 #include "core/donors.gen.h"
 #include "core/license.gen.h"
 #include "core/object/object.h"
+#include "core/os/os.h"
 #include "core/variant/typed_array.h"
 #include "core/version.h"
 #ifdef RD_ENABLED
@@ -293,6 +294,16 @@ bool Engine::is_generate_spirv_debug_info_enabled() const {
 
 bool Engine::is_extra_gpu_memory_tracking_enabled() const {
 	return extra_gpu_memory_tracking;
+}
+
+bool Engine::is_mesh_shaders_disabled() const {
+	if (disable_mesh_shaders) {
+		return true;
+	}
+	if (OS::get_singleton() != nullptr && OS::get_singleton()->get_environment("OPENCW_MESH_SHADER") == "0") {
+		return true;
+	}
+	return false;
 }
 
 #if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)

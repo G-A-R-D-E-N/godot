@@ -213,13 +213,19 @@ private:
 		STAGE_TYPE_CLOSEST_HIT,
 		STAGE_TYPE_MISS,
 		STAGE_TYPE_INTERSECTION,
+		STAGE_TYPE_TASK,
+		STAGE_TYPE_MESH,
 		STAGE_TYPE_MAX,
 	};
+
+	bool is_mesh_pipeline = false;
 
 	StageTemplate stage_templates[STAGE_TYPE_MAX];
 
 	void _build_variant_code(StringBuilder &p_builder, uint32_t p_variant, const Version *p_version, const StageTemplate &p_template);
 	Vector<String> _build_variant_stage_sources(uint32_t p_variant, CompileData p_data);
+	void _build_mesh_variant_stage_sources(uint32_t p_variant, CompileData p_data, Vector<String> &r_stage_sources);
+	void _append_mesh_native_source_stages(int p_variant, Version *p_version, Vector<RenderingServerTypes::ShaderNativeSourceCode::Version::Stage> &r_stages);
 
 	void _add_stage(const char *p_code, StageType p_stage_type);
 
@@ -238,6 +244,7 @@ protected:
 	static CharString _decompress_code(const uint8_t *p_compressed, int p_compressed_size, int p_size);
 	void setup(const char *p_vertex_code, const char *p_fragment_code, const char *p_compute_code, const char *p_name);
 	void setup_raytracing(const char *p_raygen_code, const char *p_any_hit_code, const char *p_closest_hit_code, const char *p_miss_code, const char *p_intersection_code, const char *p_name);
+	void setup_mesh(const char *p_task_code, const char *p_mesh_code, const char *p_fragment_code, const char *p_name);
 
 public:
 	RID version_create(bool p_embedded = true);

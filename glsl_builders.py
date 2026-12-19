@@ -15,6 +15,8 @@ class RDHeaderStruct:
         self.closest_hit_lines = []
         self.miss_lines = []
         self.intersection_lines = []
+        self.task_lines = []
+        self.mesh_lines = []
 
         self.vertex_included_files = []
         self.fragment_included_files = []
@@ -24,6 +26,8 @@ class RDHeaderStruct:
         self.closest_hit_included_files = []
         self.miss_included_files = []
         self.intersection_included_files = []
+        self.task_included_files = []
+        self.mesh_included_files = []
 
         self.reading = ""
         self.line_offset = 0
@@ -35,6 +39,40 @@ class RDHeaderStruct:
         self.closest_hit_offset = 0
         self.miss_offset = 0
         self.intersection_offset = 0
+        self.task_offset = 0
+        self.mesh_offset = 0
+
+
+RD_STAGE_NAMES = (
+    "vertex",
+    "fragment",
+    "compute",
+    "raygen",
+    "any_hit",
+    "closest_hit",
+    "miss",
+    "intersection",
+    "task",
+    "mesh",
+)
+
+
+def _process_rd_include(filename: str, line: str, header_data: RDHeaderStruct, depth: int) -> None:
+    includeline = line.replace("#include ", "").strip()[1:-1]
+    if includeline.startswith("thirdparty/"):
+        included_file = os.path.relpath(includeline)
+    else:
+        included_file = os.path.relpath(os.path.dirname(filename) + "/" + includeline)
+
+    stage = header_data.reading
+    if stage not in RD_STAGE_NAMES:
+        return
+    inc_list = getattr(header_data, f"{stage}_included_files")
+    if included_file in inc_list:
+        return
+    inc_list += [included_file]
+    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
+        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
 
 
 def include_file_in_rd_header(filename: str, header_data: RDHeaderStruct, depth: int) -> RDHeaderStruct:
@@ -46,129 +84,21 @@ def include_file_in_rd_header(filename: str, header_data: RDHeaderStruct, depth:
             if index != -1:
                 line = line[:index]
 
-            if line.find("#[vertex]") != -1:
-                header_data.reading = "vertex"
+            matched_stage = next((s for s in RD_STAGE_NAMES if f"#[{s}]" in line), None)
+            if matched_stage is not None:
+                header_data.reading = matched_stage
                 line = fs.readline()
                 header_data.line_offset += 1
-                header_data.vertex_offset = header_data.line_offset
+                setattr(header_data, f"{matched_stage}_offset", header_data.line_offset)
                 continue
 
-            if line.find("#[fragment]") != -1:
-                header_data.reading = "fragment"
-                line = fs.readline()
-                header_data.line_offset += 1
-                header_data.fragment_offset = header_data.line_offset
-                continue
-
-            if line.find("#[compute]") != -1:
-                header_data.reading = "compute"
-                line = fs.readline()
-                header_data.line_offset += 1
-                header_data.compute_offset = header_data.line_offset
-                continue
-
-            if line.find("#[raygen]") != -1:
-                header_data.reading = "raygen"
-                line = fs.readline()
-                header_data.line_offset += 1
-                header_data.raygen_offset = header_data.line_offset
-                continue
-
-            if line.find("#[any_hit]") != -1:
-                header_data.reading = "any_hit"
-                line = fs.readline()
-                header_data.line_offset += 1
-                header_data.any_hit_offset = header_data.line_offset
-                continue
-
-            if line.find("#[closest_hit]") != -1:
-                header_data.reading = "closest_hit"
-                line = fs.readline()
-                header_data.line_offset += 1
-                header_data.closest_hit_offset = header_data.line_offset
-                continue
-
-            if line.find("#[miss]") != -1:
-                header_data.reading = "miss"
-                line = fs.readline()
-                header_data.line_offset += 1
-                header_data.miss_offset = header_data.line_offset
-                continue
-
-            if line.find("#[intersection]") != -1:
-                header_data.reading = "intersection"
-                line = fs.readline()
-                header_data.line_offset += 1
-                header_data.intersection_offset = header_data.line_offset
-                continue
-
-            while line.find("#include ") != -1:
-                includeline = line.replace("#include ", "").strip()[1:-1]
-
-                if includeline.startswith("thirdparty/"):
-                    included_file = os.path.relpath(includeline)
-
-                else:
-                    included_file = os.path.relpath(os.path.dirname(filename) + "/" + includeline)
-
-                if included_file not in header_data.vertex_included_files and header_data.reading == "vertex":
-                    header_data.vertex_included_files += [included_file]
-                    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
-                        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
-                elif included_file not in header_data.fragment_included_files and header_data.reading == "fragment":
-                    header_data.fragment_included_files += [included_file]
-                    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
-                        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
-                elif included_file not in header_data.compute_included_files and header_data.reading == "compute":
-                    header_data.compute_included_files += [included_file]
-                    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
-                        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
-                elif included_file not in header_data.raygen_included_files and header_data.reading == "raygen":
-                    header_data.raygen_included_files += [included_file]
-                    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
-                        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
-                elif included_file not in header_data.any_hit_included_files and header_data.reading == "any_hit":
-                    header_data.any_hit_included_files += [included_file]
-                    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
-                        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
-                elif (
-                    included_file not in header_data.closest_hit_included_files and header_data.reading == "closest_hit"
-                ):
-                    header_data.closest_hit_included_files += [included_file]
-                    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
-                        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
-                elif included_file not in header_data.miss_included_files and header_data.reading == "miss":
-                    header_data.miss_included_files += [included_file]
-                    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
-                        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
-                elif (
-                    included_file not in header_data.intersection_included_files
-                    and header_data.reading == "intersection"
-                ):
-                    header_data.intersection_included_files += [included_file]
-                    if include_file_in_rd_header(included_file, header_data, depth + 1) is None:
-                        print_error(f'In file "{filename}": #include "{includeline}" could not be found!"')
-
+            while "#include " in line:
+                _process_rd_include(filename, line, header_data, depth)
                 line = fs.readline()
 
             line = line.replace("\r", "").replace("\n", "")
-
-            if header_data.reading == "vertex":
-                header_data.vertex_lines += [line]
-            if header_data.reading == "fragment":
-                header_data.fragment_lines += [line]
-            if header_data.reading == "compute":
-                header_data.compute_lines += [line]
-            if header_data.reading == "raygen":
-                header_data.raygen_lines += [line]
-            if header_data.reading == "any_hit":
-                header_data.any_hit_lines += [line]
-            if header_data.reading == "closest_hit":
-                header_data.closest_hit_lines += [line]
-            if header_data.reading == "miss":
-                header_data.miss_lines += [line]
-            if header_data.reading == "intersection":
-                header_data.intersection_lines += [line]
+            if header_data.reading in RD_STAGE_NAMES:
+                getattr(header_data, f"{header_data.reading}_lines").append(line)
 
             line = fs.readline()
             header_data.line_offset += 1
@@ -198,6 +128,13 @@ def build_rd_header(filename: str, shader: str) -> None:
     elif header_data.compute_lines:  # Compute
         setup_function = "setup"
         stages = [None, None, header_data.compute_lines]
+    elif header_data.task_lines or header_data.mesh_lines:
+        setup_function = "setup_mesh"
+        stages = [
+            header_data.task_lines or None,
+            header_data.mesh_lines or None,
+            header_data.fragment_lines or None,
+        ]
     else:  # Vertex/Fragment
         setup_function = "setup"
         stages = [header_data.vertex_lines, header_data.fragment_lines, None]
