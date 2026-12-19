@@ -300,6 +300,52 @@
 				Waits for [param batch_id] to finish and returns an [Array] of [Dictionary] entries with keys [code]job_id[/code], [code]data[/code], [code]width[/code], [code]height[/code], [code]mip_count[/code], [code]scale[/code], [code]reference_offset[/code], and [code]slope_residual[/code].
 			</description>
 		</method>
+		<method name="bake_hlod_layers_batch">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<param index="1" name="max_threads" type="int" default="0" />
+			<description>
+				Bakes HLOD layers for each spec in [param specs] and returns the results as an Array. [param max_threads] limits the threads used.
+			</description>
+		</method>
+		<method name="bake_npc_rigs_batch">
+			<return type="Dictionary" />
+			<param index="0" name="radicle_lib_path" type="String" />
+			<param index="1" name="specs" type="TypedArray[Dictionary]" />
+			<param index="2" name="max_threads" type="int" default="0" />
+			<description>
+				Bakes NPC rig data for each spec in [param specs]. Game data is read through the Radicle library at [param radicle_lib_path]. Returns a Dictionary of results.
+			</description>
+		</method>
+		<method name="bake_worldspace_cells_batch">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Bakes the worldspace cells described by [param spec] and returns a Dictionary of results.
+			</description>
+		</method>
+		<method name="select_hlod_nodes_batch">
+			<return type="PackedInt32Array" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Selects the HLOD nodes described by [param spec] and returns their indices.
+			</description>
+		</method>
+		<method name="select_quadtree_lod_batch">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Selects quadtree LOD for the spec in [param spec] and returns a Dictionary of the selections.
+			</description>
+		</method>
+		<method name="step_cloth_chains_batch">
+			<return type="Array" />
+			<param index="0" name="chains" type="Array" />
+			<param index="1" name="max_threads" type="int" default="0" />
+			<description>
+				Steps each cloth chain in [param chains] and returns the results as an Array. [param max_threads] limits the threads used.
+			</description>
+		</method>
 	</methods>
 	<constants>
 		<constant name="BACKEND_VULKAN_COMPUTE" value="0" enum="Backend">
