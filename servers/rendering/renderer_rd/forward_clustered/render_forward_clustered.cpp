@@ -2781,6 +2781,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			ss_effects->build_unified_hiz(rb, true);
 		}
 	}
+	RendererRD::VisbufPass::render_scene_hook(p_render_data, rb);
 
 	{
 		if (ce_pre_opaque_resolved_color) {
@@ -6297,6 +6298,7 @@ RenderForwardClustered::~RenderForwardClustered() {
 		memdelete(ss_effects);
 		ss_effects = nullptr;
 	}
+	RendererRD::VisbufPass::shutdown_singleton();
 
 #ifdef MODULE_GARDENCORE_ENABLED
 	if (direct_shadows != nullptr) {

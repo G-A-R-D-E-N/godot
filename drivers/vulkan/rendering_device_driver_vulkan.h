@@ -35,6 +35,7 @@
 #include "core/templates/rb_map.h"
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
+#include "drivers/vulkan/vulkan_atomic64_ext.h"
 #include "drivers/vulkan/vulkan_omm_types.h"
 #include "drivers/vulkan/vulkan_ser_types.h"
 #include "drivers/vulkan/vulkan_vma_reserve.h"
@@ -171,6 +172,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool memory_budget_support = false;
 	bool vulkan_memory_model_support = false;
 	bool vulkan_memory_model_device_scope_support = false;
+	VulkanAtomic64Ext::Capabilities atomic64_caps;
 	AccelerationStructureCapabilities acceleration_structure_capabilities;
 	bool ray_query_support = false;
 	bool ray_tracing_position_fetch_support = false;

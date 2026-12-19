@@ -20,6 +20,7 @@ if "RD_GLSL" in env["BUILDERS"]:
 SConscript("effects/SCsub")
 SConscript("environment/SCsub")
 SConscript("storage_rd/SCsub")
+SConscript("vgeo/SCsub")
 if env["forward_plus_renderer"]:
     SConscript("forward_clustered/SCsub")
 if env["forward_mobile_renderer"]:
