@@ -115,11 +115,11 @@ struct FlatShadowEntryComparator {
 		if (p_a.material_uniform_set_shadow != p_b.material_uniform_set_shadow) {
 			return p_a.material_uniform_set_shadow < p_b.material_uniform_set_shadow;
 		}
-		if (p_a.surface_shadow != p_b.surface_shadow) {
-			return p_a.surface_shadow < p_b.surface_shadow;
-		}
 		if (p_a.packed != p_b.packed) {
 			return p_a.packed < p_b.packed;
+		}
+		if (p_a.surface_shadow != p_b.surface_shadow) {
+			return p_a.surface_shadow < p_b.surface_shadow;
 		}
 		return p_a.owner < p_b.owner;
 	}
@@ -140,7 +140,8 @@ static _FORCE_INLINE_ void sort_by_shadow_key_flat(TElement **p_elements, uint32
 				((uint64_t(inst->mirror != 0)) << 5) |
 				((uint64_t(inst->dithered_fade_cache != 0)) << 6) |
 				((uint64_t(inst->base_flags & BASE_FLAGS_MASK)) << 8) |
-				((uint64_t(e->sort.lod_index) & 0xFFu) << 40);
+				((uint64_t(e->sort.lod_index) & 0xFFu) << 40) |
+				((uint64_t(e->surface_format_hash) & 0xFFu) << 48);
 		dst[i].shader_shadow = reinterpret_cast<uintptr_t>(e->shader_shadow);
 		dst[i].material_uniform_set_shadow = e->material_uniform_set_shadow.get_id();
 		dst[i].surface_shadow = reinterpret_cast<uintptr_t>(e->surface_shadow);

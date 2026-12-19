@@ -156,16 +156,23 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 			}
 		}
 
-		if (p_push_size > 0) {
-			draw_graph.add_draw_list_set_push_constant(draw_list.state.pipeline_shader_driver_id, item.push_data, p_push_size);
+		if (likely(p_push_size > 0 && item.use_indices)) {
+			draw_graph.add_draw_list_push_and_draw_indexed(draw_list.state.pipeline_shader_driver_id, item.push_data, p_push_size, draw_list.validation.index_array_count, item.instance_count);
 #ifdef DEBUG_ENABLED
 			draw_list.validation.pipeline_push_constant_supplied = true;
 #endif
-		}
-		if (item.use_indices) {
-			draw_graph.add_draw_list_draw_indexed(draw_list.validation.index_array_count, item.instance_count, 0);
 		} else {
-			draw_graph.add_draw_list_draw(draw_list.validation.vertex_array_size, item.instance_count);
+			if (p_push_size > 0) {
+				draw_graph.add_draw_list_set_push_constant(draw_list.state.pipeline_shader_driver_id, item.push_data, p_push_size);
+#ifdef DEBUG_ENABLED
+				draw_list.validation.pipeline_push_constant_supplied = true;
+#endif
+			}
+			if (item.use_indices) {
+				draw_graph.add_draw_list_draw_indexed(draw_list.validation.index_array_count, item.instance_count, 0);
+			} else {
+				draw_graph.add_draw_list_draw(draw_list.validation.vertex_array_size, item.instance_count);
+			}
 		}
 	}
 }
