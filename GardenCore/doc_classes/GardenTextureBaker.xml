@@ -414,6 +414,28 @@
 				Submits the batch for asynchronous execution on the worker thread pool.
 			</description>
 		</method>
+		<method name="tone_from_rgba8">
+			<return type="Dictionary" />
+			<param index="0" name="rgba" type="PackedByteArray" />
+			<param index="1" name="width" type="int" />
+			<param index="2" name="height" type="int" />
+			<param index="3" name="alpha_threshold" type="float" />
+			<param index="4" name="max_size" type="int" />
+			<param index="5" name="alpha_weighted" type="bool" />
+			<param index="6" name="linear" type="bool" />
+			<description>
+				Downsamples an RGBA8 image to at most [param max_size] texels per side, the same as the HLOD tone texture. Returns a Dictionary with width, height, colour (RGB floats) and coverage (floats). Returns an empty Dictionary when the input is rejected.
+			</description>
+		</method>
+		<method name="tone_opacity_remap_rgba8">
+			<return type="PackedByteArray" />
+			<param index="0" name="rgba" type="PackedByteArray" />
+			<param index="1" name="low" type="float" />
+			<param index="2" name="high" type="float" />
+			<description>
+				Returns a copy of RGBA8 [param rgba] with each texel's alpha remapped into [param low]..[param high] and written to RGB as grey, with alpha set to 255.
+			</description>
+		</method>
 		<method name="wait_batch">
 			<return type="Array" />
 			<param index="0" name="batch_id" type="int" />

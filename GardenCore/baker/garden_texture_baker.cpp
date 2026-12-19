@@ -680,6 +680,12 @@ void GardenTextureBaker::_bind_methods() {
 			&GardenTextureBaker::step_cloth_chains_batch,
 			DEFVAL(0));
 	ClassDB::bind_method(
+			D_METHOD("tone_from_rgba8", "rgba", "width", "height", "alpha_threshold", "max_size", "alpha_weighted", "linear"),
+			&GardenTextureBaker::tone_from_rgba8);
+	ClassDB::bind_method(
+			D_METHOD("tone_opacity_remap_rgba8", "rgba", "low", "high"),
+			&GardenTextureBaker::tone_opacity_remap_rgba8);
+	ClassDB::bind_method(
 			D_METHOD("select_quadtree_lod_batch", "spec"),
 			&GardenTextureBaker::select_quadtree_lod_batch);
 	ClassDB::bind_method(
