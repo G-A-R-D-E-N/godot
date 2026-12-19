@@ -241,14 +241,8 @@ bool build_audio_work_plan(
 				return false;
 			}
 			const String norm = String::utf8(le.path).replace("\\", "/").to_lower();
-			if (!is_audio_archive_path(norm)) {
-				continue;
-			}
-			if (!p_opt.filter_lower.is_empty() && !norm.contains(p_opt.filter_lower)) {
-				continue;
-			}
 			String vpath;
-			if (!build_virtual_gfuz_path(norm, vpath)) {
+			if (!audio_candidate_accepted(norm, p_opt.filter_lower, vpath)) {
 				continue;
 			}
 			AudioWorkEntry we;
@@ -274,7 +268,7 @@ void process_single_audio_item(const AudioWaveContext &p_ctx, uint32_t p_idx) {
 	const AudioWorkEntry &entry = p_ctx.entries[p_idx];
 	AudioWaveResult &out = p_ctx.results[p_idx];
 
-	if (entry.est_bytes > AUDIO_ENTRY_MAX_BYTES) {
+	if (!audio_entry_size_within_limit(entry.est_bytes)) {
 		out.status = AUDIO_ENCODE_ERROR;
 		out.error = "audio entry exceeds size limit";
 		return;
@@ -289,7 +283,7 @@ void process_single_audio_item(const AudioWaveContext &p_ctx, uint32_t p_idx) {
 		out.error = p_ctx.abi->last_error_string(read_status);
 		return;
 	}
-	if (static_cast<uint64_t>(raw_size) > AUDIO_ENTRY_MAX_BYTES) {
+	if (!audio_entry_size_within_limit(static_cast<uint64_t>(raw_size))) {
 		out.status = AUDIO_ENCODE_ERROR;
 		out.error = "audio entry exceeds size limit";
 		return;
@@ -404,6 +398,20 @@ bool build_virtual_gfuz_path(const String &p_game_path, String &r_virtual_path) 
 		r_virtual_path = "audio/" + canonical + ".gfuz";
 	}
 	return true;
+}
+
+bool audio_candidate_accepted(const String &p_norm_path, const String &p_filter_lower, String &r_virtual_path) {
+	if (!is_audio_archive_path(p_norm_path)) {
+		return false;
+	}
+	if (!p_filter_lower.is_empty() && !p_norm_path.contains(p_filter_lower)) {
+		return false;
+	}
+	return build_virtual_gfuz_path(p_norm_path, r_virtual_path);
+}
+
+bool audio_entry_size_within_limit(uint64_t p_bytes) {
+	return p_bytes <= AUDIO_ENTRY_MAX_BYTES;
 }
 
 Dictionary execute_ba2_audio_batch(

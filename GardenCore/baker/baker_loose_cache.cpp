@@ -52,7 +52,9 @@ Mutex g_sessions_mutex;
 int64_t g_next_session_id = 1;
 HashMap<int64_t, std::shared_ptr<LooseCacheSession>> g_sessions;
 
-String normalize_rel(const String &p_raw) {
+} // namespace
+
+String normalize_loose_rel(const String &p_raw) {
 	String norm = p_raw.strip_edges().replace("\\", "/");
 	while (norm.begins_with("/")) {
 		norm = norm.substr(1);
@@ -69,30 +71,38 @@ String normalize_rel(const String &p_raw) {
 	return norm;
 }
 
-String locate_single_key(LooseCacheSession &r_session, const String &p_raw) {
-	const String norm = normalize_rel(p_raw);
+String locate_loose_with_cache(HashMap<String, String> &r_cache, const String &p_raw, const std::function<String(const String &)> &p_locate) {
+	const String norm = normalize_loose_rel(p_raw);
 	if (norm.is_empty() || norm.contains(":")) {
 		return String();
 	}
 	const String cache_key = norm.to_lower();
-	if (const String *hit = r_session.path_cache.getptr(cache_key)) {
+	if (const String *hit = r_cache.getptr(cache_key)) {
 		return *hit;
 	}
-
-	String resolved;
-	const CharString utf8 = cache_key.utf8();
-	uint8_t *host_path = nullptr;
-	size_t host_path_size = 0;
-	uint64_t file_size = 0;
-	int64_t modified = 0;
-	const RadicleAbi *abi = r_session.assets.abi;
-	const RadicleStatus status = abi->fn_assets_locate_loose(r_session.assets.ptr, utf8.get_data(), &host_path, &host_path_size, &file_size, &modified);
-	if (status == RADICLE_STATUS_OK && host_path != nullptr) {
-		RadicleBytesGuard free_guard(abi, host_path);
-		resolved = String::utf8(reinterpret_cast<const char *>(host_path), static_cast<int>(host_path_size));
-	}
-	r_session.path_cache.insert(cache_key, resolved);
+	const String resolved = p_locate(cache_key);
+	r_cache.insert(cache_key, resolved);
 	return resolved;
+}
+
+namespace {
+
+String locate_single_key(LooseCacheSession &r_session, const String &p_raw) {
+	const RadicleAbi *abi = r_session.assets.abi;
+	radicle_assets *assets = r_session.assets.ptr;
+	return locate_loose_with_cache(r_session.path_cache, p_raw, [abi, assets](const String &p_key) -> String {
+		const CharString utf8 = p_key.utf8();
+		uint8_t *host_path = nullptr;
+		size_t host_path_size = 0;
+		uint64_t file_size = 0;
+		int64_t modified = 0;
+		const RadicleStatus status = abi->fn_assets_locate_loose(assets, utf8.get_data(), &host_path, &host_path_size, &file_size, &modified);
+		if (status != RADICLE_STATUS_OK || host_path == nullptr) {
+			return String();
+		}
+		RadicleBytesGuard free_guard(abi, host_path);
+		return String::utf8(reinterpret_cast<const char *>(host_path), static_cast<int>(host_path_size));
+	});
 }
 
 } // namespace

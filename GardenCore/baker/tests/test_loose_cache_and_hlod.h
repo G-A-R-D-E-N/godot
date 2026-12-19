@@ -71,6 +71,42 @@ TEST_CASE("[GardenBaker] Loose cache rejects a missing Radicle library") {
 	CHECK(GardenBaker::open_loose_cache_session("C:/nonexistent/missing_radicle_lib.dll", roots) == 0);
 }
 
+TEST_CASE("[GardenBaker] Loose cache path normalisation strips slashes and a leading Data/") {
+	CHECK(GardenBaker::normalize_loose_rel("Data\\Textures/") == "Textures");
+	CHECK(GardenBaker::normalize_loose_rel("/data/Sound/x.xwm") == "Sound/x.xwm");
+	CHECK(GardenBaker::normalize_loose_rel("Database/a") == "Database/a");
+	CHECK(GardenBaker::normalize_loose_rel("   ").is_empty());
+}
+
+TEST_CASE("[GardenBaker] Loose cache resolves case-insensitively, strips Data/, and caches missing dirs") {
+	int calls = 0;
+	const auto locate = [&calls](const String &p_key) -> String {
+		calls++;
+		return p_key == "textures/foo.dds" ? String("C:/game/Data/Textures/Foo.dds") : String();
+	};
+	HashMap<String, String> cache;
+	CHECK(GardenBaker::locate_loose_with_cache(cache, "Data/Textures/FOO.dds", locate) == "C:/game/Data/Textures/Foo.dds");
+	CHECK(GardenBaker::locate_loose_with_cache(cache, "textures/foo.dds", locate) == "C:/game/Data/Textures/Foo.dds");
+	CHECK(calls == 1);
+	CHECK(GardenBaker::locate_loose_with_cache(cache, "Missing/Dir/x.dds", locate).is_empty());
+	CHECK(GardenBaker::locate_loose_with_cache(cache, "missing/dir/X.dds", locate).is_empty());
+	CHECK(calls == 2);
+	CHECK(GardenBaker::locate_loose_with_cache(cache, "C:/abs.dds", locate).is_empty());
+	CHECK(calls == 2);
+}
+
+TEST_CASE("[GardenBaker] Loose cache resolves case collisions independently of request order") {
+	// Same key asked for first in another case: same answer, one locate call.
+	int calls_b = 0;
+	const auto locate_b = [&calls_b](const String &p_key) -> String {
+		calls_b++;
+		return p_key == "textures/foo.dds" ? String("C:/game/Data/Textures/Foo.dds") : String();
+	};
+	HashMap<String, String> cache_b;
+	CHECK(GardenBaker::locate_loose_with_cache(cache_b, "TEXTURES/FOO.DDS", locate_b) == "C:/game/Data/Textures/Foo.dds");
+	CHECK(calls_b == 1);
+}
+
 TEST_CASE("[GardenBaker] HLOD layers batch encodes BC3 and BC5 mip chains with clamped threads") {
 	PackedByteArray mip0;
 	mip0.resize(8 * 8 * 4);

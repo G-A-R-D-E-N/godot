@@ -249,6 +249,19 @@ TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak fails cleanly witho
 	DirAccess::remove_absolute(gpak_path);
 }
 
+TEST_CASE("[GardenTextureBaker] audio plan filter and size cap run without Radicle") {
+	String vpath;
+	CHECK(GardenBaker::audio_candidate_accepted("sound/voice/a.fuz", "", vpath));
+	CHECK(vpath == "audio/sound/voice/a_fuz.gfuz");
+	CHECK(GardenBaker::audio_candidate_accepted("music/x.wav", "", vpath));
+	CHECK_FALSE(GardenBaker::audio_candidate_accepted("textures/x.fuz", "", vpath));
+	CHECK_FALSE(GardenBaker::audio_candidate_accepted("sound/voice/a.dds", "", vpath));
+	CHECK(GardenBaker::audio_candidate_accepted("sound/voice/a.fuz", "voice", vpath));
+	CHECK_FALSE(GardenBaker::audio_candidate_accepted("sound/npc/a.fuz", "voice", vpath));
+	CHECK(GardenBaker::audio_entry_size_within_limit(512ULL * 1024ULL * 1024ULL));
+	CHECK_FALSE(GardenBaker::audio_entry_size_within_limit(512ULL * 1024ULL * 1024ULL + 1ULL));
+}
+
 TEST_CASE("[SceneTree][GardenTextureBaker] pack_resources_batch_to_gpak parallel Animation round-trip") {
 	ScopedAudioPackedData pd;
 	const String gpak_path = TestUtils::get_temp_path("test_anim_batch.gpak");
