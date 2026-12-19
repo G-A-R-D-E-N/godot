@@ -361,3 +361,9 @@ GardenCore/baker/baker_spec_tint.cpp, `rasterise`: Clamps the bounding box to th
 GardenCore/baker/baker_spec_tint.cpp, `strip` and `rasterise`: Coverage writes use int64_t offsets, so large images cannot overflow the int index (F4).
 
 GardenCore/baker/baker_spec_tint.cpp, `bake_spec_tint_group`: Rejects a peak that is not finite or not positive, because it cannot scale the spec encoding (F5).
+
+## PR 207 review fix F5 (spec encode)
+
+GardenCore/baker/baker_spec_tint.cpp, `finish_spec`: Returns false when a computed RGB value is not finite, so the byte encode never sees NaN or infinity. `bake_spec_tint_group` returns false in that case (CodeRabbit F5).
+
+GardenCore/doc_classes/GardenTextureBaker.xml, `GardenTextureBaker`: Adds class reference entries for bake_hlod_layers_batch, bake_npc_rigs_batch, bake_worldspace_cells_batch, select_hlod_nodes_batch, select_quadtree_lod_batch and step_cloth_chains_batch (sonnet F1). These were bound on main without docs. Descriptions are written from the wrappers and signatures only.

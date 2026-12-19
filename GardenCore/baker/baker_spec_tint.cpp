@@ -530,7 +530,7 @@ void finish_diffuse(const std::vector<float> &p_smooth, Accum &p_acc, int p_diff
 	}
 }
 
-void finish_spec(const std::vector<float> &p_smooth, Accum &p_acc, double p_peak, SpecTintGroup &r_out) {
+bool finish_spec(const std::vector<float> &p_smooth, Accum &p_acc, double p_peak, SpecTintGroup &r_out) {
 	const size_t texels = p_smooth.size();
 	std::vector<double> &rgb = p_acc.rgb;
 	for (size_t i = 0; i < texels; i++) {
@@ -542,6 +542,9 @@ void finish_spec(const std::vector<float> &p_smooth, Accum &p_acc, double p_peak
 		} else {
 			rgb[i * 3] = rgb[i * 3 + 1] = rgb[i * 3 + 2] = s;
 		}
+		if (!std::isfinite(rgb[i * 3]) || !std::isfinite(rgb[i * 3 + 1]) || !std::isfinite(rgb[i * 3 + 2])) {
+			return false;
+		}
 	}
 
 	r_out.spec.resize(texels * 3);
@@ -550,6 +553,7 @@ void finish_spec(const std::vector<float> &p_smooth, Accum &p_acc, double p_peak
 		const double srgb = l <= 0.0031308 ? l * 12.92 : 1.055 * std::pow(l, 1.0 / 2.4) - 0.055;
 		r_out.spec[i] = uint8_t(std::clamp(std::nearbyint(srgb * 255.0), 0.0, 255.0));
 	}
+	return true;
 }
 
 } // namespace
@@ -588,7 +592,9 @@ bool bake_spec_tint_group(const uint8_t *p_ss_rgba, int p_w, int p_h, const std:
 	}
 
 	finish_diffuse(smooth, acc, p_diffuse_groups, r_out);
-	finish_spec(smooth, acc, p_peak, r_out);
+	if (!finish_spec(smooth, acc, p_peak, r_out)) {
+		return false;
+	}
 	r_out.smoothness = std::move(smooth);
 	r_out.guard = counts;
 	return true;
