@@ -30,6 +30,7 @@
 
 #include "material_storage.h"
 
+#include "GardenCore/rendering/garden_render_hooks.h"
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/io/resource_loader.h"
@@ -2272,6 +2273,7 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 	ERR_FAIL_NULL(shader);
 
 	MutexLock lock(*shader->mutex);
+	garden_ray_scene_shader_changed();
 
 	shader->code = p_code;
 	String mode_string = ShaderLanguage::get_shader_type(p_code);
@@ -2393,6 +2395,7 @@ void MaterialStorage::shader_set_default_texture_parameter(RID p_shader, const S
 	if (shader->data) {
 		shader->data->set_default_texture_parameter(p_name, p_texture, p_index);
 	}
+	garden_ray_scene_shader_changed();
 
 	{
 		MutexLock lock(*shader->mutex);
@@ -2553,6 +2556,7 @@ void MaterialStorage::material_initialize(RID p_rid) {
 	material_owner.initialize_rid(p_rid);
 	Material *material = material_owner.get_or_null(p_rid);
 	material->self = p_rid;
+	garden_ray_scene_material_changed(p_rid);
 }
 
 void MaterialStorage::material_free(RID p_rid) {
@@ -2570,6 +2574,7 @@ void MaterialStorage::material_free(RID p_rid) {
 
 	material_set_shader(p_rid, RID()); //clean up shader
 	material->dependency.deleted_notify(p_rid);
+	garden_ray_scene_material_freed(p_rid);
 
 	MutexLock lock(material_update_list_mutex);
 	material_owner.free(p_rid);
@@ -2578,6 +2583,7 @@ void MaterialStorage::material_free(RID p_rid) {
 void MaterialStorage::material_set_shader(RID p_material, RID p_shader) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
+	garden_ray_scene_material_changed(p_material);
 
 	if (material->data) {
 		memdelete(material->data);
@@ -2637,6 +2643,7 @@ MaterialStorage::ShaderData *MaterialStorage::material_get_shader_data(RID p_mat
 void MaterialStorage::material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
+	garden_ray_scene_material_changed(p_material);
 
 	if (p_value.get_type() == Variant::NIL) {
 		material->params.erase(p_param);
@@ -2656,26 +2663,20 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 Variant MaterialStorage::material_get_param(RID p_material, const StringName &p_param) const {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL_V(material, Variant());
-	if (material->params.has(p_param)) {
-		return material->params[p_param];
-	} else {
-		return Variant();
-	}
+	return material->params.has(p_param) ? material->params[p_param] : Variant();
 }
 
 void MaterialStorage::material_set_next_pass(RID p_material, RID p_next_material) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
-
 	if (material->next_pass == p_next_material) {
 		return;
 	}
-
 	material->next_pass = p_next_material;
+	garden_ray_scene_material_changed(p_material);
 	if (material->data) {
 		material->data->set_next_pass(p_next_material);
 	}
-
 	material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
 }
 
@@ -2699,11 +2700,7 @@ bool MaterialStorage::material_is_animated(RID p_material) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL_V(material, false);
 	if (material->shader && material->shader->data) {
-		if (material->shader->data->is_animated()) {
-			return true;
-		} else if (material->next_pass.is_valid()) {
-			return material_is_animated(material->next_pass);
-		}
+		return material->shader->data->is_animated() || (material->next_pass.is_valid() && material_is_animated(material->next_pass));
 	}
 	return false; //by default nothing is animated
 }

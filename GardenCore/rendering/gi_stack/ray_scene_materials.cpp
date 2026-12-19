@@ -30,11 +30,13 @@
 
 #include "GardenCore/rendering/garden_render_hooks.h"
 #include "GardenCore/rendering/gi_stack/gi_epochs.h"
-#include "ray_scene.h"
+#include "GardenCore/rendering/gi_stack/ray_scene.h"
 
 #include "core/config/project_settings.h"
+#include "core/os/mutex.h"
 #include "core/os/os.h"
 #include "core/templates/hashfuncs.h"
+#include "core/templates/safe_refcount.h"
 #include "core/templates/sort_array.h"
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -293,7 +295,7 @@ static bool _param_bool(const Variant &p_value) {
 	return p_value.get_type() == Variant::BOOL && bool(p_value);
 }
 
-void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_threshold, uint32_t p_cull) {
+void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_threshold, uint32_t p_cull, CachedMaterial *r_cached) {
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	RayAlphaStore::EntryKey key;
 	Variant texture_value;
@@ -305,10 +307,16 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 		const float opacity = _param_float(material_storage->material_get_declared_param(p_material, SNAME("geometry_opacity")), 1.0f);
 		if (_param_bool(material_storage->material_get_declared_param(p_material, SNAME("base_color_opacity_custom0")))) {
 			alpha_counts.solid_custom0++;
+			if (r_cached) {
+				r_cached->alpha_solid_kind = 2;
+			}
 			return;
 		}
 		if (_param_bool(material_storage->material_get_declared_param(p_material, SNAME("use_vertex_alpha")))) {
 			alpha_counts.vertex_alpha_ignored++;
+			if (r_cached) {
+				r_cached->alpha_vertex_ignored = true;
+			}
 		}
 		const Variant scale_value = material_storage->material_get_declared_param(p_material, SNAME("uv_scale"));
 		if (scale_value.get_type() == Variant::VECTOR2) {
@@ -327,6 +335,9 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 			const float span = float(range.y - range.x);
 			if (Math::abs(span) < 1e-6f) {
 				alpha_counts.solid_degenerate++;
+				if (r_cached) {
+					r_cached->alpha_solid_kind = 3;
+				}
 				return;
 			}
 			cutoff = (p_alpha_threshold - float(range.x)) / span;
@@ -338,6 +349,9 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 		} else {
 			if (opacity <= 0.0f) {
 				alpha_counts.solid_degenerate++;
+				if (r_cached) {
+					r_cached->alpha_solid_kind = 3;
+				}
 				return;
 			}
 			cutoff = p_alpha_threshold / opacity;
@@ -348,6 +362,9 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 		const float mat_alpha = _param_float(material_storage->material_get_declared_param(p_material, SNAME("mat_alpha")), 1.0f);
 		if (mat_alpha <= 0.0f) {
 			alpha_counts.solid_degenerate++;
+			if (r_cached) {
+				r_cached->alpha_solid_kind = 3;
+			}
 			return;
 		}
 		cutoff = p_alpha_threshold / mat_alpha;
@@ -357,6 +374,9 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 		Color albedo;
 		if (!_param_color(material_storage->material_get_declared_param(p_material, SNAME("albedo")), albedo) || albedo.a <= 0.0f) {
 			alpha_counts.solid_degenerate++;
+			if (r_cached) {
+				r_cached->alpha_solid_kind = 3;
+			}
 			return;
 		}
 		cutoff = p_alpha_threshold / albedo.a;
@@ -364,6 +384,9 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 	}
 	if (texture_value.get_type() != Variant::RID || RID(texture_value).is_null()) {
 		alpha_counts.solid_no_texture++;
+		if (r_cached) {
+			r_cached->alpha_solid_kind = 1;
+		}
 		return;
 	}
 	const bool invert = (key.bits & RayAlphaStore::ENTRY_ALPHA_INVERT_MASK) != 0;
@@ -371,15 +394,24 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 	if (coverage == ALPHA_CUTOFF_SKIP) {
 		r_material.flags |= MATERIAL_FLAG_SKIP;
 		alpha_counts.solid_degenerate++;
+		if (r_cached) {
+			r_cached->alpha_solid_kind = 3;
+		}
 		return;
 	}
 	if (coverage == ALPHA_CUTOFF_SOLID) {
 		alpha_counts.solid_always++;
+		if (r_cached) {
+			r_cached->alpha_solid_kind = 4;
+		}
 		return;
 	}
 	const uint32_t cutoff_k = invert ? uint32_t(Math::floor(cutoff * 255.0f)) : uint32_t(Math::ceil(cutoff * 255.0f));
 	if (cutoff_k == 0 && !invert) {
 		alpha_counts.solid_always++;
+		if (r_cached) {
+			r_cached->alpha_solid_kind = 4;
+		}
 		return;
 	}
 	key.scale[0] = float(scale.x);
@@ -395,6 +427,12 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 		key.far_level = _param_float(material_storage->material_get_declared_param(p_material, SNAME("alpha_far_level")), 0.0f);
 		key.far_veil_alpha = _param_float(material_storage->material_get_declared_param(p_material, SNAME("alpha_far_veil_alpha")), 0.0f);
 	}
+	if (r_cached) {
+		r_cached->has_alpha_acquire = true;
+		r_cached->alpha_texture = RID(texture_value);
+		r_cached->alpha_cutoff_k = cutoff_k;
+		r_cached->alpha_key = key;
+	}
 	const uint32_t index = alpha_store.acquire(RID(texture_value), cutoff_k, key);
 	if (index == 0) {
 		alpha_counts.solid_refused++;
@@ -402,6 +440,95 @@ void RayScene::_alpha_entry(RID p_material, Material &r_material, float p_alpha_
 	}
 	r_material.flags |= index << MATERIAL_ALPHA_SHIFT;
 	alpha_counts.cutout_materials++;
+}
+
+void RayScene::_sync_material_cache_globals(uint64_t p_frame) {
+	const uint64_t shader_serial = ray_scene_shader_code_serial();
+	if (emission_scale != cached_emission_scale || skip_additive != cached_skip_additive || alpha_enabled != cached_alpha_enabled || emission_texture_array != cached_emission_texture_array || shader_serial != cached_shader_code_serial) {
+		material_cache.clear();
+		cached_emission_scale = emission_scale;
+		cached_skip_additive = skip_additive;
+		cached_alpha_enabled = alpha_enabled;
+		cached_emission_texture_array = emission_texture_array;
+		cached_shader_code_serial = shader_serial;
+		return;
+	}
+	if ((p_frame & 63u) == 0u && !material_cache.is_empty()) {
+		const bool over_cap = material_cache.size() > 4096;
+		LocalVector<RID> stale;
+		for (const KeyValue<RID, CachedMaterial> &kv : material_cache) {
+			if (ray_scene_material_change_serial(kv.key) == 0 || (over_cap && p_frame > kv.value.last_used_frame && (p_frame - kv.value.last_used_frame) > 300u)) {
+				stale.push_back(kv.key);
+			}
+		}
+		for (const RID &rid : stale) {
+			material_cache.erase(rid);
+		}
+	}
+}
+
+RayScene::CachedMaterial *RayScene::_resolve_cached_material(RID p_material, RID p_mesh, uint32_t p_surface, uint64_t p_frame) {
+	const uint64_t serial = ray_scene_material_change_serial(p_material);
+	CachedMaterial *cached = material_cache.getptr(p_material);
+	if (cached && cached->material_serial == serial) {
+		if (cached->last_used_frame != p_frame) {
+			cached->last_used_frame = p_frame;
+			for (uint32_t k = 0; k < ALBEDO_SOURCE_MAX; k++) {
+				if ((cached->albedo_source_mask & (1u << k)) != 0u) {
+					albedo_sources[k]++;
+				}
+			}
+			if (cached->additive_skip) {
+				additive_skipped++;
+			}
+			if (cached->alpha_vertex_ignored) {
+				alpha_counts.vertex_alpha_ignored++;
+			}
+			switch (cached->alpha_solid_kind) {
+				case 1: alpha_counts.solid_no_texture++; break;
+				case 2: alpha_counts.solid_custom0++; break;
+				case 3: alpha_counts.solid_degenerate++; break;
+				case 4: alpha_counts.solid_always++; break;
+				default: break;
+			}
+			if (cached->has_alpha_acquire) {
+				const uint32_t index = alpha_store.acquire(cached->alpha_texture, cached->alpha_cutoff_k, cached->alpha_key);
+				uint32_t flags = cached->base_flags;
+				if (index == 0) {
+					alpha_counts.solid_refused++;
+				} else {
+					flags |= index << MATERIAL_ALPHA_SHIFT;
+					alpha_counts.cutout_materials++;
+				}
+				cached->alpha_flags = flags & MATERIAL_ALPHA_MASK;
+				cached->entry.flags = alpha_slot_flags(flags, alpha_enabled);
+			}
+		}
+		return cached;
+	}
+	uint32_t prev_albedo[ALBEDO_SOURCE_MAX];
+	memcpy(prev_albedo, albedo_sources, sizeof(prev_albedo));
+	const uint32_t prev_additive = additive_skipped;
+	CachedMaterial entry;
+	entry.material_serial = serial;
+	entry.last_used_frame = p_frame;
+	float alpha_threshold = -1.0f;
+	uint32_t cull = 0;
+	_material_entry(p_material, p_mesh, p_surface, entry.entry, alpha_threshold, cull);
+	for (uint32_t k = 0; k < ALBEDO_SOURCE_MAX; k++) {
+		if (albedo_sources[k] != prev_albedo[k]) {
+			entry.albedo_source_mask |= (1u << k);
+		}
+	}
+	entry.additive_skip = additive_skipped != prev_additive;
+	entry.base_flags = entry.entry.flags & ~MATERIAL_ALPHA_MASK;
+	if (alpha_threshold >= 0.0f && (entry.entry.flags & MATERIAL_FLAG_SKIP) == 0) {
+		_alpha_entry(p_material, entry.entry, alpha_threshold, cull, &entry);
+	}
+	entry.alpha_flags = entry.entry.flags & MATERIAL_ALPHA_MASK;
+	entry.entry.flags = alpha_slot_flags(entry.entry.flags, alpha_enabled);
+	_instance_slots(p_material, entry);
+	return &material_cache.insert(p_material, entry)->value;
 }
 
 bool RayScene::_surface_uv_unsafe(const MeshEntry &p_mesh, uint32_t p_surface, uint32_t p_entry) const {
@@ -520,4 +647,51 @@ float RayScene::light_energy(float p_energy, float p_intensity, RSE::LightType p
 		energy /= p_area_size.x * p_area_size.y;
 	}
 	return energy;
+}
+
+static SafeNumeric<uint64_t> s_next_material_change_serial(1);
+static SafeNumeric<uint64_t> s_shader_code_serial(1);
+static Mutex s_material_serial_mutex;
+static HashMap<RID, uint64_t> s_material_change_serials;
+
+void RendererRD::garden_ray_scene_material_changed(RID p_material) {
+	const uint64_t next = s_next_material_change_serial.increment();
+	MutexLock lock(s_material_serial_mutex);
+	s_material_change_serials[p_material] = next;
+}
+
+void RendererRD::garden_ray_scene_material_freed(RID p_material) {
+	MutexLock lock(s_material_serial_mutex);
+	s_material_change_serials.erase(p_material);
+}
+
+void RendererRD::garden_ray_scene_shader_changed() {
+	s_shader_code_serial.increment();
+}
+
+uint64_t RendererRD::ray_scene_material_change_serial(RID p_material) {
+	MaterialStorage *storage = MaterialStorage::get_singleton();
+	if (!storage || p_material.is_null()) {
+		return 0;
+	}
+	MutexLock lock(s_material_serial_mutex);
+	const uint64_t *base = s_material_change_serials.getptr(p_material);
+	if (!base) {
+		return 0;
+	}
+	uint64_t serial = *base;
+	RID next = storage->material_get_next_pass(p_material);
+	for (int depth = 0; depth < 16 && next.is_valid(); depth++) {
+		const uint64_t *np = s_material_change_serials.getptr(next);
+		if (!np) {
+			break;
+		}
+		serial = serial * 1099511628211ULL ^ *np;
+		next = storage->material_get_next_pass(next);
+	}
+	return serial == 0 ? 1 : serial;
+}
+
+uint64_t RendererRD::ray_scene_shader_code_serial() {
+	return s_shader_code_serial.get();
 }
