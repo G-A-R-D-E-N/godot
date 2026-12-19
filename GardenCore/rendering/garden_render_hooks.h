@@ -354,10 +354,16 @@ bool garden_is_using_physical_light_units();
 
 void garden_ray_scene_mesh_surface_added(RID p_mesh, uint32_t p_surface_index, const RenderingServerTypes::SurfaceData &p_surface_data);
 void garden_ray_scene_mesh_cleared(RID p_mesh);
+void garden_ray_scene_material_changed(RID p_material);
+void garden_ray_scene_material_freed(RID p_material);
+void garden_ray_scene_shader_changed();
 bool garden_ray_scene_is_needed();
 bool garden_ray_scene_shell_material_range(RID p_instance, uint32_t &r_offset, uint32_t &r_count);
 void garden_light_storage_write_direct_dump_lamps(LocalVector<float> &r_values, uint32_t p_slots);
 #else
+inline void garden_ray_scene_material_changed(RID) {}
+inline void garden_ray_scene_material_freed(RID) {}
+inline void garden_ray_scene_shader_changed() {}
 inline RID garden_create_default_direct_resampled_texture() {
 	RenderingDevice::TextureFormat record_format;
 	record_format.format = RenderingDevice::DATA_FORMAT_R32G32_UINT;

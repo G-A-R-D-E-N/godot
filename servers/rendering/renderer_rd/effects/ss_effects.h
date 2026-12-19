@@ -110,6 +110,7 @@ class RenderSceneBuffersRD;
 namespace RendererRD {
 
 class CopyEffects;
+struct DepthPyramidBinding;
 
 class SSEffects {
 private:
@@ -132,6 +133,9 @@ public:
 	void clear_lighting_sources(Ref<RenderSceneBuffersRD> p_render_buffers);
 	void build_lighting_source_mipmaps(Ref<RenderSceneBuffersRD> p_render_buffers, CopyEffects &p_copy_effects);
 
+	static bool is_unified_hiz_enabled();
+	bool build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_force_rebuild = false);
+
 	/* SS Downsampler */
 
 	void downsample_depth(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view, const Projection &p_projection);
@@ -148,6 +152,7 @@ public:
 
 		bool traced = false;
 		bool traced_half_size = true;
+		bool unified_hiz = false;
 		uint32_t rays = 1;
 		uint32_t mipmaps = 1;
 		Size2i trace_size;
@@ -276,9 +281,12 @@ public:
 		uint32_t mipmaps = 1;
 		bool half_size = false;
 		bool stochastic = false;
+		bool unified_hiz = false;
 		uint32_t rays = 1;
 		uint32_t history_index = 0;
 		StringName hiz_scope;
+		StringName normal_scope;
+		uint32_t hiz_base_mip = 0;
 	};
 
 	struct SSRTemporalData {
@@ -733,6 +741,10 @@ private:
 		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_ODD_WIDTH,
 		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_ODD_HEIGHT,
 		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_ODD_WIDTH_AND_HEIGHT,
+		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_DEFAULT,
+		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_ODD_WIDTH,
+		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_ODD_HEIGHT,
+		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_ODD_WIDTH_AND_HEIGHT,
 		SCREEN_SPACE_REFLECTION_DOWNSAMPLE_MAX
 	};
 
@@ -747,6 +759,12 @@ private:
 		SCREEN_SPACE_REFLECTION_HIZ_ODD_HEIGHT,
 		SCREEN_SPACE_REFLECTION_HIZ_ODD_WIDTH_AND_HEIGHT,
 		SCREEN_SPACE_REFLECTION_HIZ_DUAL,
+		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_COPY,
+		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_DEFAULT,
+		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_ODD_WIDTH,
+		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_ODD_HEIGHT,
+		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_ODD_WIDTH_AND_HEIGHT,
+		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_DUAL,
 		SCREEN_SPACE_REFLECTION_HIZ_MAX
 	};
 
@@ -860,7 +878,12 @@ private:
 	void screen_space_reflection_stochastic(Ref<RenderSceneBuffersRD> p_render_buffers, SSRRenderBuffers &p_ssr_buffers, const RID *p_normal_roughness_slices, int p_max_steps, float p_fade_in, float p_fade_out, float p_tolerance, const Projection *p_projections, float p_exposure, RID p_exposure_texture, const SSRTemporalData &p_temporal);
 
 	static uint32_t _depth_pyramid_mipmaps(const Size2i &p_size);
-	StringName _build_depth_pyramid(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const char *p_label);
+	static uint32_t _unified_hiz_mipmaps(const Size2i &p_size);
+	static void _register_hiz_callback(bool p_register);
+	void _dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, bool p_minmax, RID p_nearest_sampler);
+	void _ensure_unified_half_normal_roughness(Ref<RenderSceneBuffersRD> p_render_buffers, const Size2i &p_size, const RID *p_normal_roughness_slices, RID p_nearest_sampler, const char *p_label);
+	void _build_legacy_depth_pyramid_mip0(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, bool p_half_size, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, RID p_nearest_sampler, const char *p_label);
+	DepthPyramidBinding _build_depth_pyramid(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const char *p_label);
 	void _update_scene_data_ubo(RID &r_ubo, uint32_t p_view_count, const Projection *p_projections, const Projection *p_reprojections, const Vector3 *p_eye_offsets, const Projection *p_prev_projections, const Transform3D &p_cur_to_prev);
 
 	struct ScreenSpaceGITracePushConstant {

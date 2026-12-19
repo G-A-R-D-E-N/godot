@@ -624,6 +624,32 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("far_shadow_raster_region", "spec"),
 			&GardenTextureBaker::far_shadow_raster_region);
+	ClassDB::bind_method(
+			D_METHOD("step_cloth_chains_batch", "chains", "max_threads"),
+			&GardenTextureBaker::step_cloth_chains_batch,
+			DEFVAL(0));
+	ClassDB::bind_method(
+			D_METHOD("select_quadtree_lod_batch", "spec"),
+			&GardenTextureBaker::select_quadtree_lod_batch);
+	ClassDB::bind_method(
+			D_METHOD("select_hlod_nodes_batch", "spec"),
+			&GardenTextureBaker::select_hlod_nodes_batch);
+	ClassDB::bind_method(
+			D_METHOD("bake_sun_cookie", "spec"),
+			&GardenTextureBaker::bake_sun_cookie);
+	ClassDB::bind_method(
+			D_METHOD("open_loose_cache_session", "roots"),
+			&GardenTextureBaker::open_loose_cache_session);
+	ClassDB::bind_method(
+			D_METHOD("locate_loose_cached", "session_id", "rel_paths"),
+			&GardenTextureBaker::locate_loose_cached);
+	ClassDB::bind_method(
+			D_METHOD("close_loose_cache_session", "session_id"),
+			&GardenTextureBaker::close_loose_cache_session);
+	ClassDB::bind_method(
+			D_METHOD("bake_hlod_layers_batch", "specs", "max_threads"),
+			&GardenTextureBaker::bake_hlod_layers_batch,
+			DEFVAL(0));
 
 	BIND_ENUM_CONSTANT(BACKEND_VULKAN_COMPUTE);
 	BIND_ENUM_CONSTANT(BACKEND_CPU_FALLBACK);

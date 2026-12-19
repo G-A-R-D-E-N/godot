@@ -1,0 +1,146 @@
+/**************************************************************************/
+/*  render_forward_clustered_hiz.cpp                                      */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "render_forward_clustered.h"
+
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+
+using namespace RendererSceneRenderImplementation;
+
+void RenderForwardClustered::_emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, bool p_pass2) const {
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	RID ind_buf;
+	RID cnt_buf;
+	uint32_t ind_off = 0;
+	uint32_t cnt_off = 0;
+	uint32_t max_cnt = 0;
+	uint32_t stride = 0;
+	if (p_pass2) {
+		mesh_storage->mesh_surface_get_indirect_draw_pass2(p_mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
+	} else {
+		mesh_storage->mesh_surface_get_indirect_draw(p_mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
+	}
+	RD *rd = RD::get_singleton();
+	if (cnt_buf.is_valid()) {
+		rd->draw_list_draw_indirect_count(p_draw_list, p_indexed, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
+	} else {
+		rd->draw_list_draw_indirect(p_draw_list, p_indexed, ind_buf, ind_off, max_cnt, stride);
+	}
+}
+
+bool RenderForwardClustered::_has_indirect_opaque_surfaces(PassMode p_depth_pass_mode, bool p_pass2_only) const {
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	if (!mesh_storage) {
+		return false;
+	}
+	const uint32_t count = render_list[RENDER_LIST_OPAQUE].elements.size();
+	for (uint32_t i = 0; i < count; i++) {
+		GeometryInstanceSurfaceDataCache *el = render_list[RENDER_LIST_OPAQUE].elements[i];
+		void *ms = (p_depth_pass_mode == PASS_MODE_DEPTH) ? el->surface_shadow : el->surface;
+		if (!ms) {
+			continue;
+		}
+		if (p_pass2_only ? mesh_storage->mesh_surface_has_indirect_draw_pass2(ms) : (mesh_storage->mesh_surface_has_indirect_draw(ms) || mesh_storage->mesh_surface_has_indirect_draw_pass2(ms))) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool RenderForwardClustered::_should_build_unified_hiz(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssil, PassMode p_depth_pass_mode) {
+	if (!ss_effects || !RendererRD::SSEffects::is_unified_hiz_enabled()) {
+		return false;
+	}
+	if (p_using_ssr || p_using_ssil) {
+		return true;
+	}
+	if (_compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH)) {
+		return true;
+	}
+	return _has_indirect_opaque_surfaces(p_depth_pass_mode, false);
+}
+
+void RenderForwardClustered::_resolve_depth_prepass_msaa(const Pass2PrepassContext &p_ctx, bool p_finish_depth) {
+	if (!p_ctx.use_msaa) {
+		return;
+	}
+	RENDER_TIMESTAMP("Resolve Depth Pre-Pass (MSAA)");
+	RD::get_singleton()->draw_command_begin_label("Resolve Depth Pre-Pass (MSAA)");
+	if (p_ctx.depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || p_ctx.depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI) {
+		for (uint32_t v = 0; v < p_ctx.rb->get_view_count(); v++) {
+			resolve_effects->resolve_gi(p_ctx.rb->get_depth_msaa(v), p_ctx.rb_data->get_normal_roughness_msaa(v), p_ctx.using_voxelgi ? p_ctx.rb_data->get_voxelgi_msaa(v) : RID(), p_ctx.rb->get_depth_texture(v), p_ctx.rb_data->get_normal_roughness(v), p_ctx.using_voxelgi ? p_ctx.rb_data->get_voxelgi(v) : RID(), p_ctx.rb->get_internal_size(), p_ctx.samples);
+		}
+	} else if (p_finish_depth) {
+		for (uint32_t v = 0; v < p_ctx.rb->get_view_count(); v++) {
+			resolve_effects->resolve_depth(p_ctx.rb->get_depth_msaa(v), p_ctx.rb->get_depth_texture(v), p_ctx.rb->get_internal_size(), p_ctx.samples);
+		}
+	}
+	RD::get_singleton()->draw_command_end_label();
+}
+
+void RenderForwardClustered::_run_pass2_depth_prepass(const Pass2PrepassContext &p_ctx) {
+	if (!_has_indirect_opaque_surfaces(p_ctx.depth_pass_mode, true)) {
+		return;
+	}
+	RENDER_TIMESTAMP("Render Depth Pre-Pass (Pass 2)");
+	RD::get_singleton()->draw_command_begin_label("Render Depth Pre-Pass (Pass 2)");
+	RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, p_ctx.is_multiview, RID(), p_ctx.samplers, p_ctx.uniform_buffer_index, false, true, p_ctx.render_data);
+	RenderListParameters pass2_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), p_ctx.reverse_cull, p_ctx.depth_pass_mode, 0, p_ctx.rb_data.is_null(), p_ctx.render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_ctx.render_data->scene_data->lod_distance_multiplier, p_ctx.render_data->scene_data->screen_mesh_lod_threshold, p_ctx.render_data->scene_data->view_count, 0, p_ctx.base_spec, true);
+	pass2_params.indirect_pass2_only = true;
+	_render_list_with_draw_list(&pass2_params, p_ctx.depth_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_ctx.render_data->render_region);
+	RD::get_singleton()->draw_command_end_label();
+
+	_resolve_depth_prepass_msaa(p_ctx, true);
+	if (p_ctx.using_unified_hiz) {
+		ss_effects->build_unified_hiz(p_ctx.rb, true);
+	}
+}
+
+void RenderForwardClustered::_finalize_unified_hiz(RenderDataRD *p_render_data, bool p_depth_pre_pass, bool p_using_unified_hiz, bool p_resolved_depth) {
+	if (!p_using_unified_hiz) {
+		return;
+	}
+	Ref<RenderSceneBuffersRD> rb = p_render_data->render_buffers;
+	if (!p_depth_pre_pass) {
+		const RSE::ViewportMSAA msaa = rb->get_msaa_3d();
+		if (msaa != RSE::VIEWPORT_MSAA_DISABLED && !p_resolved_depth) {
+			static const int samples[RSE::VIEWPORT_MSAA_MAX] = { 1, 2, 4, 8 };
+			for (uint32_t v = 0; v < rb->get_view_count(); v++) {
+				resolve_effects->resolve_depth(rb->get_depth_msaa(v), rb->get_depth_texture(v), rb->get_internal_size(), samples[msaa]);
+			}
+		}
+		ss_effects->build_unified_hiz(rb, true);
+	}
+	const Projection view_mat(p_render_data->scene_data->cam_transform.affine_inverse());
+	const uint32_t vc = MIN(p_render_data->scene_data->view_count, uint32_t(RendererSceneRender::MAX_RENDER_VIEWS));
+	for (uint32_t v = 0; v < vc; v++) {
+		rb->set_hiz_prev_view_proj(v, p_render_data->scene_data->view_projection[v] * view_mat);
+	}
+}

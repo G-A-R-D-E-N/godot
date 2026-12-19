@@ -55,6 +55,9 @@ class RenderGeometryInstance;
 
 namespace RendererRD {
 
+uint64_t ray_scene_material_change_serial(RID p_material);
+uint64_t ray_scene_shader_code_serial();
+
 class RayAccel;
 
 class RayScene {
@@ -470,6 +473,7 @@ private:
 	HashSet<RID> assembled_meshes;
 	LocalVector<RenderGeometryInstance *> sorted_instances;
 	bool assembly_dirty = false;
+	uint32_t dead_assembled_triangles = 0;
 	SafeNumeric<uint32_t> feed_consumers;
 	struct FeedRecord {
 		Transform3D world;
@@ -513,11 +517,22 @@ private:
 	HashMap<RID, ShellRange> shell_ranges;
 	struct CachedMaterial {
 		Material entry;
+		uint32_t base_flags = 0;
 		uint32_t alpha_flags = 0;
 		int32_t scale_index = -1;
 		int32_t bounce_index = -1;
 		int32_t color_index = -1;
 		float emission_color_luminance = 0.0f;
+		uint64_t material_serial = 0;
+		uint64_t last_used_frame = 0;
+		uint32_t albedo_source_mask = 0;
+		bool additive_skip = false;
+		bool has_alpha_acquire = false;
+		uint8_t alpha_solid_kind = 0;
+		bool alpha_vertex_ignored = false;
+		RID alpha_texture;
+		uint32_t alpha_cutoff_k = 0;
+		RayAlphaStore::EntryKey alpha_key;
 	};
 
 	struct AlphaCounts {
@@ -542,6 +557,11 @@ private:
 
 	LocalVector<Material> materials;
 	HashMap<RID, CachedMaterial> material_cache;
+	float cached_emission_scale = -1.0f;
+	bool cached_skip_additive = false;
+	bool cached_alpha_enabled = false;
+	RID cached_emission_texture_array;
+	uint64_t cached_shader_code_serial = 0;
 	RayAlphaStore alpha_store;
 	SharcCache sharc_cache;
 	uint32_t sharc_frame_index = 1;
@@ -714,6 +734,7 @@ private:
 	MeshEntry *_capture_mesh(RID p_mesh);
 	void _capture_surface(MeshEntry &r_mesh, uint32_t p_surface, const RenderingServerTypes::SurfaceData &p_surface_data);
 	void _build_blas(MeshEntry &p_mesh);
+	void _rebuild_tlas(LocalVector<BuildPrimitive> &r_primitives, uint32_t p_signature);
 	static void _init_budget_settings();
 	static void _append_mesh_to_buffers(MeshEntry *p_mesh, LocalVector<Node> &r_nodes, LocalVector<Triangle> &r_triangles, LocalVector<TriangleUv> &r_uvs);
 	bool _prepare_referenced_meshes(const Vector3 &p_camera_position, uint32_t p_skinned_cap, real_t p_skinned_reach2, LocalVector<RID> &r_referenced, LocalVector<SkinnedCandidate> &r_skinned_candidates);
@@ -722,7 +743,9 @@ private:
 	void _assemble(const LocalVector<RID> &p_meshes);
 	void _upload_materials_if_changed();
 	void _material_entry(RID p_material, RID p_mesh, uint32_t p_surface, Material &r_material, float &r_alpha_threshold, uint32_t &r_cull);
-	void _alpha_entry(RID p_material, Material &r_material, float p_alpha_threshold, uint32_t p_cull);
+	void _alpha_entry(RID p_material, Material &r_material, float p_alpha_threshold, uint32_t p_cull, CachedMaterial *r_cached = nullptr);
+	void _sync_material_cache_globals(uint64_t p_frame);
+	CachedMaterial *_resolve_cached_material(RID p_material, RID p_mesh, uint32_t p_surface, uint64_t p_frame);
 	bool _surface_uv_unsafe(const MeshEntry &p_mesh, uint32_t p_surface, uint32_t p_entry) const;
 	bool _alpha_live(uint32_t p_flags) const;
 	bool _alpha_ready() const;
@@ -764,10 +787,9 @@ public:
 	static bool is_needed();
 	static void watch_needed();
 	static void reset_needed_for_tests() { needed.clear(); }
-
+	static bool should_compact_assembled_triangles(uint32_t p_dead, uint32_t p_total);
 	void mesh_surface_added(RID p_mesh, uint32_t p_surface, const RenderingServerTypes::SurfaceData &p_surface_data);
 	void mesh_cleared(RID p_mesh);
-
 	void update(const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const Vector<RID> &p_directional_lights, RID p_camera_attributes, const Vector3 &p_camera_position);
 	void acquire_dirty_feed(FeedConsumer p_consumer) { feed_consumers.bit_or(p_consumer); }
 	void release_dirty_feed(FeedConsumer p_consumer) { feed_consumers.bit_and(~uint32_t(p_consumer)); }

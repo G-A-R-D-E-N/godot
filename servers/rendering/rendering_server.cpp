@@ -2384,6 +2384,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("mesh_surface_set_material", "mesh", "surface", "material"), &RenderingServer::mesh_surface_set_material);
 	ClassDB::bind_method(D_METHOD("mesh_surface_get_material", "mesh", "surface"), &RenderingServer::mesh_surface_get_material);
 	ClassDB::bind_method(D_METHOD("mesh_surface_set_indirect_draw", "mesh", "surface", "indirect_buffer", "offset", "count_buffer", "count_offset", "max_draw_count", "stride"), &RenderingServer::mesh_surface_set_indirect_draw);
+	ClassDB::bind_method(D_METHOD("mesh_surface_set_indirect_draw_pass2", "mesh", "surface", "params"), &RenderingServer::mesh_surface_set_indirect_draw_pass2);
 	ClassDB::bind_method(D_METHOD("mesh_get_surface", "mesh", "surface"), &RenderingServer::_mesh_get_surface);
 	ClassDB::bind_method(D_METHOD("mesh_surface_get_arrays", "mesh", "surface"), &RenderingServer::mesh_surface_get_arrays);
 	ClassDB::bind_method(D_METHOD("mesh_surface_get_blend_shape_arrays", "mesh", "surface"), &RenderingServer::mesh_surface_get_blend_shape_arrays);
@@ -3955,6 +3956,10 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/light_projectors/filter", PROPERTY_HINT_ENUM, "Nearest (Fast),Linear (Fast),Nearest Mipmap (Fast),Linear Mipmap (Fast),Nearest Mipmap Anisotropic (Average),Linear Mipmap Anisotropic (Average)"), RSE::LIGHT_PROJECTOR_FILTER_LINEAR_MIPMAPS);
 
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/occlusion_culling/occlusion_rays_per_thread", PROPERTY_HINT_RANGE, "1,2048,1,or_greater"), 512);
+	GLOBAL_DEF("rendering/occlusion/unified_hiz", true);
+	GLOBAL_DEF("rendering/occlusion/visbuf_hybrid", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_sw_raster", true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_sw_threshold_px", PROPERTY_HINT_RANGE, "1.0,64.0,0.5"), 8.0f);
 
 	GLOBAL_DEF_RST("rendering/visibility/dithered_instance_fade", false);
 	GLOBAL_DEF("rendering/visibility/zoom_aware_ranges", false);

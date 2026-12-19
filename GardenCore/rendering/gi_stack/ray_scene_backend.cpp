@@ -136,6 +136,13 @@ void RayScene::_backend_tick() {
 	if (hardware) {
 		accel = memnew(RayAccel);
 		_hw_assembled();
+	} else {
+		for (KeyValue<RID, MeshEntry> &entry : meshes) {
+			if (entry.value.built && entry.value.nodes.is_empty()) {
+				entry.value.built = false;
+				assembly_dirty = true;
+			}
+		}
 	}
 	instance_signature = 0;
 	structure_generation++;
