@@ -1,0 +1,166 @@
+/**************************************************************************/
+/*  render_forward_clustered_fastpath.h                                   */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/templates/local_vector.h"
+#include "core/templates/sort_array.h"
+
+#include <cstdint>
+
+namespace RendererForwardClusteredFastPath {
+
+template <typename TElement>
+struct FlatSortEntry {
+	uint64_t sort_key2;
+	uint64_t sort_key1;
+	uintptr_t owner;
+	TElement *elem;
+};
+
+template <typename TElement>
+struct FlatSortEntryComparator {
+	_FORCE_INLINE_ bool operator()(const FlatSortEntry<TElement> &p_a, const FlatSortEntry<TElement> &p_b) const {
+		if (p_a.sort_key2 != p_b.sort_key2) {
+			return p_a.sort_key2 < p_b.sort_key2;
+		}
+		if (p_a.sort_key1 != p_b.sort_key1) {
+			return p_a.sort_key1 < p_b.sort_key1;
+		}
+		return p_a.owner < p_b.owner;
+	}
+};
+
+template <typename TElement>
+static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_size, LocalVector<FlatSortEntry<TElement>> &p_scratch) {
+	if (p_size <= 1) {
+		return;
+	}
+	p_scratch.resize(p_size);
+	FlatSortEntry<TElement> *dst = p_scratch.ptr();
+	for (uint32_t i = 0; i < p_size; i++) {
+		TElement *e = p_elements[i];
+		dst[i].sort_key2 = e->sort.sort_key2;
+		dst[i].sort_key1 = e->sort.sort_key1;
+		dst[i].owner = reinterpret_cast<uintptr_t>(e->owner);
+		dst[i].elem = e;
+	}
+	SortArray<FlatSortEntry<TElement>, FlatSortEntryComparator<TElement>> sorter;
+	sorter.sort(dst, p_size);
+	for (uint32_t i = 0; i < p_size; i++) {
+		p_elements[i] = dst[i].elem;
+	}
+}
+
+template <typename TElement>
+struct FlatShadowEntry {
+	uintptr_t shader_shadow;
+	uint64_t material_uniform_set_shadow;
+	uintptr_t surface_shadow;
+	uint64_t packed;
+	uintptr_t owner;
+	TElement *elem;
+};
+
+template <typename TElement>
+struct FlatShadowEntryComparator {
+	_FORCE_INLINE_ bool operator()(const FlatShadowEntry<TElement> &p_a, const FlatShadowEntry<TElement> &p_b) const {
+		if (p_a.shader_shadow != p_b.shader_shadow) {
+			return p_a.shader_shadow < p_b.shader_shadow;
+		}
+		if (p_a.material_uniform_set_shadow != p_b.material_uniform_set_shadow) {
+			return p_a.material_uniform_set_shadow < p_b.material_uniform_set_shadow;
+		}
+		if (p_a.surface_shadow != p_b.surface_shadow) {
+			return p_a.surface_shadow < p_b.surface_shadow;
+		}
+		if (p_a.packed != p_b.packed) {
+			return p_a.packed < p_b.packed;
+		}
+		return p_a.owner < p_b.owner;
+	}
+};
+
+template <typename TElement, uint32_t DOUBLE_SIDED_FLAG, uint32_t BASE_FLAGS_MASK>
+static _FORCE_INLINE_ void sort_by_shadow_key_flat(TElement **p_elements, uint32_t p_size, LocalVector<FlatShadowEntry<TElement>> &p_scratch) {
+	if (p_size <= 1) {
+		return;
+	}
+	p_scratch.resize(p_size);
+	FlatShadowEntry<TElement> *dst = p_scratch.ptr();
+	for (uint32_t i = 0; i < p_size; i++) {
+		TElement *e = p_elements[i];
+		const auto *inst = e->owner;
+		uint64_t packed = (uint64_t(e->primitive) & 0xFu) |
+				((uint64_t((e->flags & DOUBLE_SIDED_FLAG) != 0)) << 4) |
+				((uint64_t(inst->mirror != 0)) << 5) |
+				((uint64_t(inst->dithered_fade_cache != 0)) << 6) |
+				((uint64_t(inst->base_flags & BASE_FLAGS_MASK)) << 8) |
+				((uint64_t(e->sort.lod_index) & 0xFFu) << 40);
+		dst[i].shader_shadow = reinterpret_cast<uintptr_t>(e->shader_shadow);
+		dst[i].material_uniform_set_shadow = e->material_uniform_set_shadow.get_id();
+		dst[i].surface_shadow = reinterpret_cast<uintptr_t>(e->surface_shadow);
+		dst[i].packed = packed;
+		dst[i].owner = reinterpret_cast<uintptr_t>(inst);
+		dst[i].elem = e;
+	}
+	SortArray<FlatShadowEntry<TElement>, FlatShadowEntryComparator<TElement>> sorter;
+	sorter.sort(dst, p_size);
+	for (uint32_t i = 0; i < p_size; i++) {
+		p_elements[i] = dst[i].elem;
+	}
+}
+
+template <typename TElement, uint32_t DOUBLE_SIDED_FLAG, uint32_t PARTICLE_TRAILS_FLAG, uint32_t BASE_FLAGS_MASK>
+static _FORCE_INLINE_ bool can_merge_shadow_surface(const TElement *p_prev, const TElement *p_curr, bool p_prev_dithered, bool p_curr_dithered, uint32_t p_repeats, uint32_t p_max_repeats) {
+	if (p_prev == nullptr || p_repeats >= p_max_repeats) {
+		return false;
+	}
+	const auto *prev_inst = p_prev->owner;
+	const auto *curr_inst = p_curr->owner;
+	if (prev_inst->instance_count != 1 || curr_inst->instance_count != 1) {
+		return false;
+	}
+	if (((p_prev->flags | p_curr->flags) & PARTICLE_TRAILS_FLAG) != 0) {
+		return false;
+	}
+	return p_prev->shader_shadow == p_curr->shader_shadow &&
+			p_prev->material_uniform_set_shadow == p_curr->material_uniform_set_shadow &&
+			p_prev->surface_shadow == p_curr->surface_shadow &&
+			p_prev->primitive == p_curr->primitive &&
+			(p_prev->flags & DOUBLE_SIDED_FLAG) == (p_curr->flags & DOUBLE_SIDED_FLAG) &&
+			p_prev->sort.lod_index == p_curr->sort.lod_index &&
+			prev_inst->mirror == curr_inst->mirror &&
+			p_prev_dithered == p_curr_dithered &&
+			prev_inst->transforms_uniform_set == curr_inst->transforms_uniform_set &&
+			(prev_inst->base_flags & BASE_FLAGS_MASK) == (curr_inst->base_flags & BASE_FLAGS_MASK);
+}
+
+} // namespace RendererForwardClusteredFastPath

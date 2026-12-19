@@ -425,6 +425,20 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	RID prev_cached_va_rd;
 	bool prev_pipeline_motion_vectors = false;
 	bool prev_emulate_point_size = false;
+	SceneShaderForwardClustered::ShaderData *prev_mask_shader = nullptr;
+	uint32_t prev_mask_color_flags = UINT32_MAX;
+	uint32_t prev_mask_ubershader = UINT32_MAX;
+	uint64_t cached_input_mask = 0;
+	bool prev_key_valid = false;
+	bool prev_key_ubershader = false;
+	RSE::PrimitiveType prev_key_primitive = RSE::PRIMITIVE_MAX;
+	RD::PolygonCullMode prev_key_cull_mode = RD::POLYGON_CULL_MAX;
+	RD::VertexFormatID prev_key_vertex_format = -1;
+	uint32_t prev_key_color_pass_flags = 0;
+	SceneShaderForwardClustered::ShaderSpecialization prev_key_spec = {};
+
+	pipeline_key.framebuffer_format_id = framebuffer_format;
+	pipeline_key.wireframe = p_params->force_wireframe;
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		const GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
@@ -600,8 +614,6 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			} break;
 		}
 
-		pipeline_key.framebuffer_format_id = framebuffer_format;
-		pipeline_key.wireframe = p_params->force_wireframe;
 		pipeline_key.ubershader = 0;
 
 		bool emulate_point_size = shader->uses_point_size && scene_shader.emulate_point_size;
@@ -616,10 +628,18 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		const uint32_t ubershader_iterations = 2;
 		bool pipeline_valid = false;
 		while (pipeline_key.ubershader < ubershader_iterations) {
-			// Skeleton and blend shape.
 			RD::VertexFormatID vertex_format = -1;
 			bool pipeline_motion_vectors = pipeline_key.color_pass_flags & SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS;
-			uint64_t input_mask = shader->get_vertex_input_mask(pipeline_key.version, pipeline_key.color_pass_flags, pipeline_key.ubershader);
+			uint64_t input_mask;
+			if (likely(shader == prev_mask_shader && pipeline_key.color_pass_flags == prev_mask_color_flags && pipeline_key.ubershader == prev_mask_ubershader)) {
+				input_mask = cached_input_mask;
+			} else {
+				input_mask = shader->get_vertex_input_mask(pipeline_key.version, pipeline_key.color_pass_flags, pipeline_key.ubershader);
+				prev_mask_shader = shader;
+				prev_mask_color_flags = pipeline_key.color_pass_flags;
+				prev_mask_ubershader = pipeline_key.ubershader;
+				cached_input_mask = input_mask;
+			}
 			if (surf->owner->mesh_instance.is_valid()) {
 				mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(surf->owner->mesh_instance, surf->surface_index, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
 				prev_mesh_surface = nullptr;
@@ -634,6 +654,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				prev_emulate_point_size = emulate_point_size;
 				prev_cached_va_rd = vertex_array_rd;
 				prev_vertex_format = vertex_format;
+			}
+
+			if (likely(prev_key_valid && !prev_key_ubershader && pipeline_key.ubershader == 0 && shader == prev_shader && pipeline_key.primitive_type == prev_key_primitive && cull_mode == prev_key_cull_mode && vertex_format == prev_key_vertex_format && pipeline_key.color_pass_flags == prev_key_color_pass_flags && pipeline_specialization.packed_0 == prev_key_spec.packed_0 && pipeline_specialization.packed_1 == prev_key_spec.packed_1 && pipeline_specialization.packed_2 == prev_key_spec.packed_2)) {
+				pipeline_valid = true;
+				break;
 			}
 
 			pipeline_key.vertex_format_id = vertex_format;
@@ -656,13 +681,26 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 					pipeline_valid = true;
 					prev_shader = shader;
 					prev_pipeline_hash = pipeline_hash;
+					prev_key_valid = true;
+					prev_key_ubershader = pipeline_key.ubershader != 0;
+					prev_key_primitive = pipeline_key.primitive_type;
+					prev_key_cull_mode = cull_mode;
+					prev_key_vertex_format = vertex_format;
+					prev_key_color_pass_flags = pipeline_key.color_pass_flags;
+					prev_key_spec = pipeline_specialization;
 					break;
 				} else {
 					pipeline_key.ubershader++;
 				}
 			} else {
-				// The same pipeline is bound already.
 				pipeline_valid = true;
+				prev_key_valid = true;
+				prev_key_ubershader = pipeline_key.ubershader != 0;
+				prev_key_primitive = pipeline_key.primitive_type;
+				prev_key_cull_mode = cull_mode;
+				prev_key_vertex_format = vertex_format;
+				prev_key_color_pass_flags = pipeline_key.color_pass_flags;
+				prev_key_spec = pipeline_specialization;
 				break;
 			}
 		}
@@ -3612,8 +3650,8 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	uint32_t render_list_from = render_list[RENDER_LIST_SECONDARY].elements.size();
 	_fill_render_list(RENDER_LIST_SECONDARY, &render_data, pass_mode, false, false, false, true, p_shadow_fade);
 	uint32_t render_list_size = render_list[RENDER_LIST_SECONDARY].elements.size() - render_list_from;
-	render_list[RENDER_LIST_SECONDARY].sort_by_key_range(render_list_from, render_list_size);
-	_fill_instance_data(RENDER_LIST_SECONDARY, p_render_info ? p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW] : (int *)nullptr, render_list_from, render_list_size, false);
+	render_list[RENDER_LIST_SECONDARY].sort_by_shadow_key_range(render_list_from, render_list_size);
+	_fill_instance_data(RENDER_LIST_SECONDARY, p_render_info ? p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW] : (int *)nullptr, render_list_from, render_list_size, false, true);
 
 	{
 		//regular forward for now

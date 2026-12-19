@@ -41,6 +41,7 @@
 #include "servers/rendering/renderer_rd/effects/motion_vectors_store.h"
 #include "servers/rendering/renderer_rd/effects/ss_effects.h"
 #include "servers/rendering/renderer_rd/effects/taa.h"
+#include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered_fastpath.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
@@ -572,7 +573,7 @@ private:
 	void _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
 	void _render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags = RD::DRAW_DEFAULT_ALL, const Vector<Color> &p_clear_color_values = Vector<Color>(), float p_clear_depth_value = 0.0, uint32_t p_clear_stencil_value = 0, const Rect2 &p_region = Rect2());
 
-	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true);
+	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true, bool p_shadow_merge = false);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false, ShadowFade p_shadow_fade = SHADOW_FADE_NONE);
 
 	HashMap<Size2i, RID> sdfgi_framebuffer_size_cache;
@@ -790,22 +791,25 @@ private:
 	struct RenderList {
 		LocalVector<GeometryInstanceSurfaceDataCache *> elements;
 		LocalVector<RenderElementInfo> element_info;
+		LocalVector<RendererForwardClusteredFastPath::FlatSortEntry<GeometryInstanceSurfaceDataCache>> sort_scratch;
+		LocalVector<RendererForwardClusteredFastPath::FlatShadowEntry<GeometryInstanceSurfaceDataCache>> shadow_sort_scratch;
 
 		void clear() {
 			elements.clear();
 			element_info.clear();
 		}
 
-		//should eventually be replaced by radix
-
 		void sort_by_key() {
-			SortArray<GeometryInstanceSurfaceDataCache *, SortByKeyAndOwner<GeometryInstanceSurfaceDataCache>> sorter;
-			sorter.sort(elements.ptr(), elements.size());
+			RendererForwardClusteredFastPath::sort_by_key_flat(elements.ptr(), elements.size(), sort_scratch);
 		}
 
 		void sort_by_key_range(uint32_t p_from, uint32_t p_size) {
-			SortArray<GeometryInstanceSurfaceDataCache *, SortByKeyAndOwner<GeometryInstanceSurfaceDataCache>> sorter;
-			sorter.sort(elements.ptr() + p_from, p_size);
+			RendererForwardClusteredFastPath::sort_by_key_flat(elements.ptr() + p_from, p_size, sort_scratch);
+		}
+
+		void sort_by_shadow_key_range(uint32_t p_from, uint32_t p_size) {
+			constexpr uint32_t BASE_FLAGS_MASK = INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA | INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT;
+			RendererForwardClusteredFastPath::sort_by_shadow_key_flat<GeometryInstanceSurfaceDataCache, GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS, BASE_FLAGS_MASK>(elements.ptr() + p_from, p_size, shadow_sort_scratch);
 		}
 
 		struct SortByDepth {
