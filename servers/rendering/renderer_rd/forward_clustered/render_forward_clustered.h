@@ -637,7 +637,21 @@ private:
 		uint32_t flags = 0;
 		uint32_t surface_index = 0;
 		bool uses_lightmap_specular = false;
+		uint8_t surface_format_hash = 0;
 		uint32_t color_pass_inclusion_mask = 0;
+
+		struct FastVertexCache {
+			const void *surface = nullptr;
+			uint64_t input_mask = UINT64_MAX;
+			RID vertex_array_rd;
+			RD::VertexFormatID vertex_format = -1;
+			uint8_t flags = 0;
+		};
+		mutable FastVertexCache fast_va[2];
+		RID index_array_lod0;
+		RID index_array_shadow_lod0;
+		mutable uint32_t indirect_gen = 0;
+		mutable uint8_t indirect_flags = 0;
 
 		void *surface = nullptr;
 		RID material_uniform_set;

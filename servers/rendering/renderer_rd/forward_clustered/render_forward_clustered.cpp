@@ -398,6 +398,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 	SceneShaderForwardClustered::ShaderData *shader = nullptr;
 	SceneShaderForwardClustered::ShaderData *prev_shader = nullptr;
+	SceneShaderForwardClustered::MaterialData *prev_material = nullptr;
 	SceneShaderForwardClustered::ShaderData::PipelineKey pipeline_key;
 	uint32_t pipeline_hash = 0;
 	uint32_t prev_pipeline_hash = 0;
@@ -419,7 +420,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	RID active_pipeline_rd;
 	constexpr uint32_t FAST_PUSH_SIZE = sizeof(SceneState::PushConstant) - sizeof(SceneState::PushConstantUbershader);
 	thread_local RendererForwardClusteredFastPath::FastDrawBatch fast_batch;
-	fast_batch.begin<FAST_PUSH_SIZE>(TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET);
+	fast_batch.begin<FAST_PUSH_SIZE>(TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, p_to_element - p_from_element);
+	const bool any_mm_mv = mesh_storage->has_any_multimesh_motion_vectors();
+	const uint32_t indirect_gen = mesh_storage->get_indirect_draw_generation();
+	push_constant.multimesh_motion_vectors_current_offset = 0;
+	push_constant.multimesh_motion_vectors_previous_offset = 0;
 #ifdef DEBUG_ENABLED
 	const RSE::ViewportDebugDraw debug_draw_mode = get_debug_draw_mode();
 #endif
@@ -476,7 +481,10 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 #endif
 				material_uniform_set = surf->material_uniform_set;
 				shader = surf->shader;
-				surf->material->set_as_used();
+				if (surf->material != prev_material) {
+					surf->material->set_as_used();
+					prev_material = surf->material;
+				}
 #ifdef DEBUG_ENABLED
 			}
 #endif
@@ -631,7 +639,20 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				vertex_array_rd = prev_cached_va_rd;
 				vertex_format = prev_vertex_format;
 			} else {
-				mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
+				const uint32_t va_slot = (p_pass_mode == PASS_MODE_COLOR) ? 1u : 0u;
+				const uint8_t va_flags = (pipeline_motion_vectors ? 1u : 0u) | (emulate_point_size ? 2u : 0u);
+				auto &fva = surf->fast_va[va_slot];
+				if (likely(fva.surface == mesh_surface && fva.input_mask == input_mask && fva.flags == va_flags)) {
+					vertex_array_rd = fva.vertex_array_rd;
+					vertex_format = fva.vertex_format;
+				} else {
+					mesh_storage->mesh_surface_get_vertex_arrays_and_format(mesh_surface, input_mask, pipeline_motion_vectors, emulate_point_size, vertex_array_rd, vertex_format);
+					fva.surface = mesh_surface;
+					fva.input_mask = input_mask;
+					fva.flags = va_flags;
+					fva.vertex_array_rd = vertex_array_rd;
+					fva.vertex_format = vertex_format;
+				}
 				prev_mesh_surface = mesh_surface;
 				prev_input_mask = input_mask;
 				prev_pipeline_motion_vectors = pipeline_motion_vectors;
@@ -668,14 +689,18 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 		if (pipeline_valid) {
 			if (!emulate_point_size) {
-				index_array_rd = mesh_storage->mesh_surface_get_index_array(mesh_surface, element_info.lod_index);
+				if (likely(element_info.lod_index == 0)) {
+					index_array_rd = (shadow_pass || p_pass_mode == PASS_MODE_DEPTH) ? surf->index_array_shadow_lod0 : surf->index_array_lod0;
+				} else {
+					index_array_rd = mesh_storage->mesh_surface_get_index_array(mesh_surface, element_info.lod_index);
+				}
 			} else {
 				index_array_rd = RID();
 			}
 
-			if (surf->owner->base_flags & INSTANCE_DATA_FLAG_PARTICLES) {
+			if (unlikely(surf->owner->base_flags & INSTANCE_DATA_FLAG_PARTICLES)) {
 				particles_storage->particles_get_instance_buffer_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset);
-			} else if (surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
+			} else if (unlikely(any_mm_mv && (surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH))) {
 				mesh_storage->_multimesh_get_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset);
 			} else {
 				push_constant.multimesh_motion_vectors_current_offset = 0;
@@ -683,15 +708,23 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			}
 
 			uint32_t instance_count = surf->owner->instance_count > 1 ? surf->owner->instance_count : element_info.repeat;
-			if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS) {
+			if (unlikely(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS)) {
 				instance_count /= surf->owner->trail_steps;
 			}
 
 			bool indirect = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT);
-			const bool has_mesh_indirect = !shadow_pass && (mesh_storage->mesh_surface_has_indirect_draw(mesh_surface) || (p_params->indirect_pass2_only && mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface)));
+			bool has_mesh_indirect = false;
+			if constexpr (!shadow_pass) {
+				if (unlikely(surf->indirect_gen != indirect_gen)) {
+					surf->indirect_flags = (mesh_storage->mesh_surface_has_indirect_draw(surf->surface) ? 1u : 0u) |
+							(mesh_storage->mesh_surface_has_indirect_draw_pass2(surf->surface) ? 2u : 0u);
+					surf->indirect_gen = indirect_gen;
+				}
+				has_mesh_indirect = (surf->indirect_flags & 1u) != 0 || (p_params->indirect_pass2_only && (surf->indirect_flags & 2u) != 0);
+			}
 
 			if (likely(!emulate_point_size && !indirect && !has_mesh_indirect && !pipeline_key.ubershader)) {
-				fast_batch.push({ vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, {}, instance_count, uint8_t(index_array_rd.is_valid() ? 1 : 0) }, &push_constant);
+				fast_batch.push_fast(vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, instance_count, uint8_t(index_array_rd.is_valid() ? 1 : 0), &push_constant);
 			} else {
 				if (fast_batch.flush(rd, draw_list)) { prev_vertex_array_rd = prev_index_array_rd = prev_pipeline_rd = prev_xforms_uniform_set = prev_material_uniform_set = RID(); }
 
@@ -5180,6 +5213,9 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 	sdcache->material_uniform_set = p_material->uniform_set;
 	sdcache->surface = mesh_storage->mesh_get_surface(p_mesh, p_surface);
 	sdcache->primitive = mesh_storage->mesh_surface_get_primitive(sdcache->surface);
+	const uint64_t sfmt = mesh_storage->mesh_surface_get_format(sdcache->surface);
+	const uint64_t sfh = sfmt ^ (sfmt >> 16) ^ (sfmt >> 32) ^ (sfmt >> 48);
+	sdcache->surface_format_hash = uint8_t((sfh ^ (sfh >> 8)) & 0xFFu);
 	sdcache->surface_index = p_surface;
 
 	if (ginstance->data->dirty_dependencies) {
@@ -5191,6 +5227,8 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 	sdcache->material_uniform_set_shadow = material_shadow->uniform_set;
 
 	sdcache->surface_shadow = surface_shadow ? surface_shadow : sdcache->surface;
+	sdcache->index_array_lod0 = mesh_storage->mesh_surface_get_index_array(sdcache->surface, 0);
+	sdcache->index_array_shadow_lod0 = mesh_storage->mesh_surface_get_index_array(sdcache->surface_shadow, 0);
 
 	sdcache->owner = ginstance;
 

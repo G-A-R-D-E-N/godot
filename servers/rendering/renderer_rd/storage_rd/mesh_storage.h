@@ -335,6 +335,8 @@ private:
 	};
 
 	mutable RID_Owner<MultiMesh, true> multimesh_owner;
+	bool any_multimesh_motion_vectors = false;
+	uint32_t indirect_draw_generation = 1;
 
 	MultiMesh *multimesh_dirty_list = nullptr;
 
@@ -537,6 +539,14 @@ public:
 	_FORCE_INLINE_ bool mesh_surface_has_buffers(void *p_surface) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s && !s->buffers_failed;
+	}
+
+	_FORCE_INLINE_ bool has_any_multimesh_motion_vectors() const {
+		return any_multimesh_motion_vectors;
+	}
+
+	_FORCE_INLINE_ uint32_t get_indirect_draw_generation() const {
+		return indirect_draw_generation;
 	}
 
 	_FORCE_INLINE_ bool mesh_surface_has_indirect_draw(void *p_surface) const {

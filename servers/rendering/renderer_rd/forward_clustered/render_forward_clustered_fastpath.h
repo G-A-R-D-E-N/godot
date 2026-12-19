@@ -39,8 +39,9 @@ namespace RendererForwardClusteredFastPath {
 
 template <typename TElement>
 struct FlatSortEntry {
-	uint64_t sort_key2;
-	uint64_t sort_key1;
+	uint64_t high_key;
+	uint64_t mid_key;
+	uint64_t low_key;
 	uintptr_t owner;
 	TElement *elem;
 };
@@ -48,11 +49,14 @@ struct FlatSortEntry {
 template <typename TElement>
 struct FlatSortEntryComparator {
 	_FORCE_INLINE_ bool operator()(const FlatSortEntry<TElement> &p_a, const FlatSortEntry<TElement> &p_b) const {
-		if (p_a.sort_key2 != p_b.sort_key2) {
-			return p_a.sort_key2 < p_b.sort_key2;
+		if (p_a.high_key != p_b.high_key) {
+			return p_a.high_key < p_b.high_key;
 		}
-		if (p_a.sort_key1 != p_b.sort_key1) {
-			return p_a.sort_key1 < p_b.sort_key1;
+		if (p_a.mid_key != p_b.mid_key) {
+			return p_a.mid_key < p_b.mid_key;
+		}
+		if (p_a.low_key != p_b.low_key) {
+			return p_a.low_key < p_b.low_key;
 		}
 		return p_a.owner < p_b.owner;
 	}
@@ -67,9 +71,22 @@ static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_si
 	FlatSortEntry<TElement> *dst = p_scratch.ptr();
 	for (uint32_t i = 0; i < p_size; i++) {
 		TElement *e = p_elements[i];
-		dst[i].sort_key2 = e->sort.sort_key2;
-		dst[i].sort_key1 = e->sort.sort_key1;
-		dst[i].owner = reinterpret_cast<uintptr_t>(e->owner);
+		const auto *inst = e->owner;
+		const uint64_t k2 = e->sort.sort_key2;
+		const uint64_t k1 = e->sort.sort_key1;
+		const uint64_t pipe_state =
+				(uint64_t((inst->base_flags >> 12) & 0xFu)) |
+				(uint64_t(inst->mirror != 0) << 4) |
+				(uint64_t(inst->dithered_fade_cache != 0) << 5) |
+				(uint64_t(inst->mesh_instance.is_valid()) << 6) |
+				(uint64_t(e->primitive & 0xFu) << 7) |
+				(uint64_t((k1 >> 8) & 0xFu) << 11) |
+				(uint64_t(e->uses_lightmap_specular != 0) << 15) |
+				(uint64_t(e->surface_format_hash) << 16);
+		dst[i].high_key = (k2 & 0xFFFFFFFFFF000000ULL) | pipe_state;
+		dst[i].mid_key = ((k2 & 0xFFFFFFULL) << 40) | ((k1 >> 24) & 0xFFFFFFFFFFULL);
+		dst[i].low_key = k1 & 0xFFFFFFULL;
+		dst[i].owner = reinterpret_cast<uintptr_t>(inst);
 		dst[i].elem = e;
 	}
 	SortArray<FlatSortEntry<TElement>, FlatSortEntryComparator<TElement>> sorter;
@@ -215,12 +232,29 @@ struct FastDrawBatch {
 	uint32_t push_size = 0;
 
 	template <uint32_t PUSH_SIZE>
-	_FORCE_INLINE_ void begin(uint32_t p_xform_set, uint32_t p_mat_set) {
+	_FORCE_INLINE_ void begin(uint32_t p_xform_set, uint32_t p_mat_set, uint32_t p_reserve = 0) {
 		static_assert(PUSH_SIZE <= sizeof(RenderingDevice::FastDrawItem::push_data), "FastDrawItem::push_data too small for PUSH_SIZE");
 		items.clear();
+		if (p_reserve > items.get_capacity()) {
+			items.reserve(p_reserve);
+		}
 		xform_set = p_xform_set;
 		mat_set = p_mat_set;
 		push_size = PUSH_SIZE;
+	}
+
+	_FORCE_INLINE_ void push_fast(RID p_va, RID p_ia, RID p_pipe, RID p_xf, RID p_mat, uint32_t p_inst_count, uint8_t p_use_idx, const void *p_push) {
+		const uint32_t n = items.size();
+		items.resize_uninitialized(n + 1);
+		RenderingDevice::FastDrawItem &dst = items[n];
+		dst.vertex_array = p_va;
+		dst.index_array = p_ia;
+		dst.pipeline = p_pipe;
+		dst.xforms_uniform_set = p_xf;
+		dst.material_uniform_set = p_mat;
+		dst.instance_count = p_inst_count;
+		dst.use_indices = p_use_idx;
+		memcpy(dst.push_data, p_push, push_size);
 	}
 
 	_FORCE_INLINE_ void push(RenderingDevice::FastDrawItem p_item, const void *p_push) {
