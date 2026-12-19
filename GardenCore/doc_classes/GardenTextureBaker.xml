@@ -477,7 +477,7 @@
 			<param index="1" name="specs" type="TypedArray[Dictionary]" />
 			<param index="2" name="max_threads" type="int" default="0" />
 			<description>
-				Bakes NPC rig data for each spec in [param specs]. Game data is read through the Radicle library at [param radicle_lib_path]. Returns a Dictionary of results.
+				Bakes NPC rig data for each spec in [param specs]. When a spec needs game data, it is read through the Radicle library at [param radicle_lib_path]. Returns a Dictionary of results.
 			</description>
 		</method>
 		<method name="bake_worldspace_cells_batch">
