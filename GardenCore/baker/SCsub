@@ -51,6 +51,8 @@ baker_sources = [
     "baker_gpu_prepare.cpp",
     "baker_gpu_wave.cpp",
     "baker_gpu_wave_fft.cpp",
+    "baker_hex_fft.cpp",
+    "baker_hex_fields.cpp",
     "baker_hex_joints.cpp",
     "baker_hex_tiling.cpp",
     "baker_hlod_layer.cpp",

@@ -223,3 +223,25 @@ modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `mapped_source`
 modules/garden_texture_baker/tests/test_garden_impostor_baker.h, `quad_view`, at `static Dictionary quad_view(int p_x, int p_y, int p_side, int p_rays) {`: A head-on view that exactly covers the unit quad.
 
 modules/garden_texture_baker/tests/test_garden_proxy_core.h, `Scene`, at `void ceiling(double p_z) {`: A quad at height p_z that the floor below it sees from its front.
+
+GardenCore/baker/baker_hex_fft.cpp, `hex_fft2`, at `const double scale = 1.0 / static_cast<double>(total);`: Ports OpenCw NormalToHeight.Fft2Core (C# reference). The inverse divides by width*height once at the end, as the C# does. The old lattice path (baker_hex_tiling.cpp fft_2d) divided by n per axis, which rounds differently by ulps.
+
+GardenCore/baker/baker_hex_fft.cpp, `fft_1d`, at `const double wr = cos_t[k * step]`: Twiddles come from a cos/sin table built as 2*pi*k/n, not from a running product. The running product drifts by ulps and breaks bit parity with the C# reference.
+
+GardenCore/baker/baker_hex_fields.cpp, `shrink_dims`, at `factor = std::min(factor, std::min(p_w, p_h));`: Ports Fo4HexTiling.Shrink. It differs from the old compute_pow2_downsample_factor only when max_side is not a power of two. A factor that does not divide both sides is rejected with ERR_INVALID_PARAMETER: the C# reference then indexes past its grid (row = (r / factor) * w reaches the grid size), and the C++ port would write out of bounds instead.
+
+GardenCore/baker/baker_hex_fields.cpp, `hex_slope_field`, at `if (nz <= HEX_MIN_NZ) {`: Ports Fo4HexTiling.SlopeField. Pixels with nz at or below NormalToHeight.MinNz (0.05) are skipped, as in C#.
+
+GardenCore/baker/baker_hex_fields.cpp, `hex_albedo_field`, at `(0.2126 * px[o + 0] + 0.7152 * px[o + 1] + 0.0722 * px[o + 2]) / 255.0`: Ports Fo4HexTiling.AlbedoField luminance weights. The sum order matches C#.
+
+GardenCore/baker/baker_hex_fields.cpp, `hex_normal_field`, at `r_out.grid = measure_hex_joints(`: Joints run on the normal map after the slope field, only when the field is not flat and slab_grids is on. measure_hex_joints reads RGBA at a 4-byte stride, so bpp != 4 input is repacked with R and G only; B and A are not read.
+
+GardenCore/baker/baker_hex_fields.cpp, `correlate_fields`, at `re[i] /= r0;`: Ports Fo4HexTiling.Correlate. There is no r0 guard because the C# has none; r0 is above zero whenever a channel passes the variance gate.
+
+GardenCore/baker/baker_hex_fields.cpp, `wrap_ratio`, at `if (!p_differenced) {`: Ports Fo4HexTiling.WrapRatio. Undifferenced fields compare the wrap-around edge with the next sample; differenced fields use the raw values.
+
+GardenCore/baker/baker_hex_fields.h, `HexChannel::at`: Bilinear wrap sample, moved unchanged from baker_hex_tiling.cpp.
+
+GardenCore/baker/baker_hex_fields.h, `HexChannel::far_max`: Moved unchanged from baker_hex_tiling.cpp.
+
+GardenCore/baker/baker_hex_tiling.cpp, `parse_hex_job_spec` (max_side line): max_side is rounded down to a power of two with `floor_pow2`. A non-power-of-two value gave no lattice (PR 210 review finding A-F1). Production always passes 256, so only direct baker callers were affected.
