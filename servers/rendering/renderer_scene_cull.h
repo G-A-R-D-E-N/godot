@@ -475,6 +475,7 @@ public:
 		AABB aabb;
 		AABB transformed_aabb;
 		AABB prev_transformed_aabb;
+		uint64_t static_shadow_last_mutated_frame = 0;
 
 		InstanceUniforms instance_uniforms;
 

@@ -1051,7 +1051,7 @@ void RendererSceneCull::instance_set_transform(RID p_instance, const Transform3D
 
 #endif
 	instance->transform = p_transform;
-	mark_dynamic_shadow_caster_on_transform<Instance, InstanceData>(instance);
+	mark_dynamic_shadow_caster_on_transform<Instance, InstanceData>(instance, RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
 	_instance_queue_update(instance, true);
 }
 
@@ -1073,7 +1073,7 @@ void RendererSceneCull::instance_set_blend_shape_weight(RID p_instance, int p_sh
 	if (instance->mesh_instance.is_valid()) {
 		RSG::mesh_storage->mesh_instance_set_blend_shape_weight(instance->mesh_instance, p_shape, p_weight);
 	}
-	mark_dynamic_shadow_caster_on_transform<Instance, InstanceData>(instance);
+	mark_dynamic_shadow_caster_on_transform<Instance, InstanceData>(instance, RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
 
 	_instance_queue_update(instance, false, false);
 }
@@ -1864,7 +1864,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	AABB bvh_aabb = p_instance->transformed_aabb;
 
 	if (p_instance->indexer_id.is_valid() && bvh_aabb != p_instance->prev_transformed_aabb) {
-		invalidate_static_shadow_on_aabb_change<Instance, InstanceData, InstanceGeometryData>(p_instance);
+		invalidate_static_shadow_on_aabb_change<Instance, InstanceData, InstanceGeometryData>(p_instance, RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
 		//assume motion, see if bounds need to be quantized
 		AABB motion_aabb = bvh_aabb.merge(p_instance->prev_transformed_aabb);
 		float motion_longest_axis = motion_aabb.get_longest_axis_size();
@@ -3402,6 +3402,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 			if (((1 << shadow_base_type) & RSE::INSTANCE_GEOMETRY_MASK) && InstanceData::casts_raster_shadow(idata.flags)) {
 				const bool is_inactive_particle = (shadow_base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(idata.base_rid);
 				const bool vis_ok = !is_inactive_particle && VIS_CHECK;
+				const bool promoted_this_frame = static_shadow_cache_active && !is_inactive_particle && try_promote_settled_dynamic_shadow_caster<InstanceData, InstanceGeometryData>(idata, shadow_base_type, cull_data.scenario, frame_number, static_shadow_cache_any_hit);
 				const bool popped_in = static_shadow_cache_active && !is_inactive_particle && sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, cull_data.scenario, !vis_ok, static_shadow_cache_any_hit);
 				if (vis_ok) {
 					const InstanceBounds &sb = cull_data.scenario->instance_aabbs[i];
@@ -3409,8 +3410,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						if (!(LAYER_CHECK & cull_data.cull->shadows[j].caster_mask)) {
 							continue;
 						}
-						const bool is_dynamic_caster = popped_in || is_dynamic_directional_shadow_caster<InstanceData, InstanceGeometryData>(idata, shadow_base_type);
+						const bool always_dynamic = popped_in || promoted_this_frame || is_always_dynamic_directional_shadow_caster<InstanceData, InstanceGeometryData>(idata, shadow_base_type);
 						for (uint32_t k = 0; k < cull_data.cull->shadows[j].cascade_count; k++) {
+							const bool is_dynamic_caster = always_dynamic || is_range_end_dynamic_for_cascade(idata.instance, cull_data.cull->shadows[j].cascades[k].split);
 							route_directional_shadow_caster(cull_data.cull->shadows[j].cascades[k], is_dynamic_caster, DirectionalShadowRouteTarget<PagedArray<RenderGeometryInstance *>, RenderGeometryInstance *>{ &cull_result.directional_shadows[j].static_cascade_geometry_instances[k], &cull_result.directional_shadows[j].cascade_geometry_instances[k], idata.instance_geometry, &mesh_visible }, [&]() { return IN_FRUSTUM(cull_data.cull->shadows[j].cascades[k].frustum); }, [&]() { return light_culler->cull_directional_light(sb, j, k); });
 						}
 					}
@@ -4496,7 +4498,7 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 			}
 
 			geom->material_is_animated = is_animated;
-			handle_static_shadow_dependency_update<Instance, InstanceData>(p_instance, is_animated);
+			handle_static_shadow_dependency_update<Instance, InstanceData>(p_instance, is_animated, RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
 
 			if (p_instance->instance_uniforms.materials_finish(p_instance->self)) {
 				geom->geometry_instance->set_instance_shader_uniforms_offset(p_instance->instance_uniforms.location());

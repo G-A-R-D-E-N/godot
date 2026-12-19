@@ -325,9 +325,12 @@ inline void invalidate_static_shadow_for_instance(ScenarioT *p_scenario, const I
 	}
 }
 
+static constexpr uint64_t STATIC_SHADOW_SETTLE_FRAMES = 120;
+
 template <typename InstanceT, typename InstanceDataT>
-inline void mark_dynamic_shadow_caster_on_transform(InstanceT *p_instance) {
+inline void mark_dynamic_shadow_caster_on_transform(InstanceT *p_instance, uint64_t p_frame = 0) {
 	if (p_instance->scenario && p_instance->array_index >= 0 && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+		p_instance->static_shadow_last_mutated_frame = p_frame;
 		uint32_t &flags = p_instance->scenario->instance_data[p_instance->array_index].flags;
 		if (!(flags & InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER)) {
 			flags |= InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER;
@@ -375,7 +378,7 @@ inline bool is_instance_dynamic_shadow_caster(const InstanceT *p_instance) {
 }
 
 template <typename InstanceT, typename InstanceDataT, typename GeomDataT>
-inline void invalidate_static_shadow_on_aabb_change(InstanceT *p_instance) {
+inline void invalidate_static_shadow_on_aabb_change(InstanceT *p_instance, uint64_t p_frame = 0) {
 	if (!p_instance->scenario || p_instance->array_index < 0 || !((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
 		return;
 	}
@@ -383,6 +386,7 @@ inline void invalidate_static_shadow_on_aabb_change(InstanceT *p_instance) {
 	if (!InstanceDataT::casts_raster_shadow(flags)) {
 		return;
 	}
+	p_instance->static_shadow_last_mutated_frame = p_frame;
 	if (!is_instance_dynamic_shadow_caster<InstanceT, InstanceDataT, GeomDataT>(p_instance)) {
 		flags |= InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER;
 		invalidate_static_shadow_for_instance<InstanceDataT>(p_instance->scenario, p_instance, true);
@@ -403,32 +407,68 @@ inline void invalidate_static_shadow_on_bvh_insert(const InstanceT *p_instance) 
 }
 
 template <typename InstanceT, typename InstanceDataT>
-inline void handle_static_shadow_dependency_update(InstanceT *p_instance, bool p_is_animated) {
+inline void handle_static_shadow_dependency_update(InstanceT *p_instance, bool p_is_animated, uint64_t p_frame = 0) {
 	if (!p_instance->scenario || p_instance->array_index < 0 || !((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
 		return;
 	}
 	uint32_t &flags = p_instance->scenario->instance_data[p_instance->array_index].flags;
 	if (p_is_animated || (flags & InstanceDataT::FLAG_STATIC_SHADOW_DEP_SEEN)) {
-		mark_dynamic_shadow_caster_on_transform<InstanceT, InstanceDataT>(p_instance);
+		mark_dynamic_shadow_caster_on_transform<InstanceT, InstanceDataT>(p_instance, p_frame);
 	} else {
 		flags |= InstanceDataT::FLAG_STATIC_SHADOW_DEP_SEEN;
 		bump_static_shadow_on_visibility<InstanceT, InstanceDataT>(p_instance);
 	}
 }
 
+template <typename InstanceDataT, typename GeomDataT, typename ScenarioT>
+inline bool try_promote_settled_dynamic_shadow_caster(InstanceDataT &r_idata, uint32_t p_shadow_base_type, ScenarioT *p_scenario, uint64_t p_frame, bool p_any_hit) {
+	if (!(r_idata.flags & InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER) || p_shadow_base_type == RSE::INSTANCE_PARTICLES) {
+		return false;
+	}
+	const auto *inst = r_idata.instance;
+	if (!inst || inst->skeleton.is_valid()) {
+		return false;
+	}
+	if (inst->base_data && static_cast<const GeomDataT *>(inst->base_data)->material_is_animated) {
+		return false;
+	}
+	if (p_frame <= inst->static_shadow_last_mutated_frame || (p_frame - inst->static_shadow_last_mutated_frame) < STATIC_SHADOW_SETTLE_FRAMES) {
+		return false;
+	}
+	r_idata.flags &= ~InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER;
+	if (p_any_hit && p_scenario) {
+		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb);
+	}
+	return p_any_hit;
+}
+
 template <typename InstanceDataT, typename GeomDataT>
-inline bool is_dynamic_directional_shadow_caster(const InstanceDataT &p_idata, uint32_t p_shadow_base_type) {
+inline bool is_always_dynamic_directional_shadow_caster(const InstanceDataT &p_idata, uint32_t p_shadow_base_type) {
 	if ((p_idata.flags & InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER) || p_shadow_base_type == RSE::INSTANCE_PARTICLES) {
 		return true;
 	}
 	const auto *inst = p_idata.instance;
-	if (inst->skeleton.is_valid() || is_range_end_only_visibility(inst)) {
+	if (inst->skeleton.is_valid()) {
 		return true;
 	}
 	if (inst->base_data && static_cast<const GeomDataT *>(inst->base_data)->material_is_animated) {
 		return true;
 	}
 	return false;
+}
+
+template <typename InstanceDataT, typename GeomDataT>
+inline bool is_dynamic_directional_shadow_caster(const InstanceDataT &p_idata, uint32_t p_shadow_base_type) {
+	return is_always_dynamic_directional_shadow_caster<InstanceDataT, GeomDataT>(p_idata, p_shadow_base_type) || is_range_end_only_visibility(p_idata.instance);
+}
+
+template <typename InstanceT>
+inline bool is_range_end_dynamic_for_cascade(const InstanceT *p_instance, real_t p_cascade_split) {
+	if (!is_range_end_only_visibility(p_instance)) {
+		return false;
+	}
+	const real_t half_diag = p_instance->transformed_aabb.size.length() * 0.5;
+	return real_t(p_instance->visibility_range_end) <= (p_cascade_split * 1.5 + 24.0 + half_diag);
 }
 
 template <typename CullT>
