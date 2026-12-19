@@ -68,11 +68,11 @@ bool VisbufPass::is_visbuf_sw_raster_enabled() {
 }
 
 float VisbufPass::get_sw_threshold_px() {
-	static const float threshold = []() {
+	static const float threshold = []() -> float {
 		if (OS::get_singleton() && OS::get_singleton()->has_environment("OPENCW_VISBUF_SW_THRESHOLD_PX")) {
 			String val = OS::get_singleton()->get_environment("OPENCW_VISBUF_SW_THRESHOLD_PX").strip_edges();
 			if (val.is_valid_float()) {
-				return CLAMP(val.to_float(), 1.0f, 64.0f);
+				return CLAMP(float(val.to_float()), 1.0f, 64.0f);
 			}
 		}
 		if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("rendering/occlusion/visbuf_sw_threshold_px")) {
