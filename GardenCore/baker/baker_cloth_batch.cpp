@@ -54,6 +54,7 @@ struct Capsule {
 	Vector3 a;
 	Vector3 b;
 	float radius = 0.0f;
+	float friction = 0.0f;
 };
 
 struct ChainJob {
@@ -68,8 +69,13 @@ struct ChainJob {
 	std::vector<Capsule> capsules;
 	Vector3 gravity;
 	Vector3 wind_vel;
+	float wind_gust = 0.0f;
+	float wind_frequency = 0.8f;
+	float wind_time = 0.0f;
 	float dt = 0.0f;
 	float damping = 0.0f;
+	int steps = 1;
+	bool positional_wind = false;
 	bool valid = false;
 };
 
@@ -82,6 +88,11 @@ Vector3 rotate_vec(const Vector3 &p_v, const Vector3 &p_axis, float p_rad) {
 	const float c = std::cos(p_rad);
 	const float s = std::sin(p_rad);
 	return p_v * c + p_axis.cross(p_v) * s + p_axis * (p_axis.dot(p_v) * (1.0f - c));
+}
+
+Vector3 normalize_cloth(const Vector3 &p_v) {
+	const real_t scale = std::max({ std::abs(p_v.x), std::abs(p_v.y), std::abs(p_v.z) });
+	return p_v.is_finite() && scale > 1e-7f ? (p_v / scale).normalized() : Vector3();
 }
 
 Vector3 swing_limited(const Vector3 &p_diff, const Vector3 &p_rest_dir, float p_cap) {
@@ -99,39 +110,63 @@ Vector3 swing_limited(const Vector3 &p_diff, const Vector3 &p_rest_dir, float p_
 	}
 	Vector3 axis = p_rest_dir.cross(desired);
 	if (axis.length_squared() > 1e-10f) {
-		axis.normalize();
+		axis = normalize_cloth(axis);
 	} else {
 		axis = std::abs(p_rest_dir.y) < 0.9f ? p_rest_dir.cross(Vector3(0, 1, 0)) : p_rest_dir.cross(Vector3(1, 0, 0));
-		if (axis.length_squared() <= 1e-10f) {
-			return p_diff;
-		}
-		axis.normalize();
+		axis = normalize_cloth(axis);
+	}
+	if (axis.length_squared() <= 0.5f) {
+		return p_diff;
 	}
 	return rotate_vec(desired, axis, -(angle - p_cap)) * dist;
 }
 
 bool resolve_capsule(const Vector3 &p_pos, const Vector3 &p_prev, const Capsule &p_cap, Vector3 &r_out) {
 	const float min_dist = p_cap.radius + k_capsule_margin;
-	if (!(min_dist > 1e-6f)) {
+	if (!p_pos.is_finite() || !p_prev.is_finite() || !p_cap.a.is_finite() || !p_cap.b.is_finite() ||
+			!std::isfinite(min_dist) || min_dist <= 0.0f) {
 		return false;
 	}
 	const Vector3 ab = p_cap.b - p_cap.a;
 	const float ab_len_sq = ab.length_squared();
-	const float t = ab_len_sq > 1e-10f ? std::clamp<real_t>((p_pos - p_cap.a).dot(ab) / ab_len_sq, real_t(0), real_t(1)) : 0.0f;
+	const float t = ab_len_sq > 1e-8f && std::isfinite(ab_len_sq) ? std::clamp(float((p_pos - p_cap.a).dot(ab)) / ab_len_sq, 0.0f, 1.0f) : 0.0f;
 	const Vector3 closest = p_cap.a + ab * t;
 	Vector3 delta = p_pos - closest;
 	const float dist_sq = delta.length_squared();
-	if (dist_sq >= min_dist * min_dist) {
+	if (!std::isfinite(dist_sq) || dist_sq >= min_dist * min_dist) {
 		return false;
 	}
 	if (dist_sq > 1e-10f) {
 		delta /= std::sqrt(dist_sq);
 	} else {
-		Vector3 fallback = p_prev - closest;
-		delta = fallback.length_squared() > 1e-10f ? fallback.normalized() : Vector3(0, 1, 0);
+		const Vector3 fallback = std::abs(ab.y) < 0.9f ? Vector3(0, 1, 0) : Vector3(1, 0, 0);
+		delta = normalize_cloth(ab.cross(fallback));
+		if (delta.length_squared() < 0.5f) {
+			delta = Vector3(0, 0, 1);
+		}
 	}
-	r_out = closest + delta * min_dist;
+	const Vector3 displacement = closest + delta * min_dist - p_prev;
+	const Vector3 normal_displacement = delta * float(displacement.dot(delta));
+	const float friction = std::isfinite(p_cap.friction) ? std::clamp(p_cap.friction, 0.0f, 1.0f) : 0.0f;
+	r_out = p_prev + normal_displacement + (displacement - normal_displacement) * (1.0f - friction);
 	return true;
+}
+
+Vector3 evaluate_wind(const ChainJob &p_job, const Vector3 &p_pos, float p_speed, const Vector3 &p_dir, const Vector3 &p_side) {
+	if (!p_job.positional_wind || p_speed <= 1e-4f) {
+		return p_job.wind_vel;
+	}
+	const float along = p_pos.dot(p_dir);
+	const float across = p_pos.dot(p_side);
+	const float freq = std::max(p_job.wind_frequency, 0.1f);
+	const float phase1 = along * 2.4f - p_job.wind_time * (2.6f + 0.45f * p_speed) * freq + across * 0.9f;
+	const float phase2 = along * 4.2f - p_job.wind_time * (3.8f + 0.55f * p_speed) * freq - float(p_pos.y) * 1.4f;
+	const float gust = std::clamp(p_job.wind_gust, 0.0f, 1.5f);
+	const float wave_along = 0.55f * std::sin(phase1) + 0.25f * std::sin(phase2);
+	const float wave_side = 0.40f * std::cos(phase1 * 0.85f + 0.7f) + 0.20f * std::sin(phase2 * 1.15f);
+	const float wave_up = 0.14f * std::sin(phase1 * 1.3f - 0.4f);
+	const Vector3 flutter = (p_dir * (0.22f * wave_along) + p_side * (0.28f * wave_side) + Vector3(0, 1, 0) * (0.10f * wave_up)) * (p_speed * (0.20f + 0.35f * gust));
+	return p_job.wind_vel + flutter;
 }
 
 void step_substep(ChainJob &r_job, float p_sdt, float p_damp) {
@@ -141,10 +176,13 @@ void step_substep(ChainJob &r_job, float p_sdt, float p_damp) {
 	r_job.vel[0] = Vector3();
 	const float wind_spd = r_job.wind_vel.length();
 	const float wind_scale = wind_spd <= 1e-4f ? 0.0f : std::clamp(wind_spd * 0.35f, 0.0f, 4.0f);
+	const Vector3 wind_dir = wind_spd > 1e-4f ? r_job.wind_vel / wind_spd : Vector3();
+	const Vector3 side_cross = Vector3(0, 1, 0).cross(wind_dir);
+	const Vector3 wind_side = side_cross.length_squared() < 1e-4f ? Vector3(1, 0, 0) : normalize_cloth(side_cross);
 	for (size_t i = 1; i < n; i++) {
 		r_job.prev[i] = r_job.pos[i];
 		const Vector3 pvel = (i - 1 < r_job.parent_vel.size()) ? r_job.parent_vel[i - 1] : Vector3();
-		const Vector3 accel = r_job.gravity + (r_job.wind_vel - pvel) * wind_scale;
+		const Vector3 accel = r_job.gravity + (evaluate_wind(r_job, r_job.pos[i], wind_spd, wind_dir, wind_side) - pvel) * wind_scale;
 		r_job.vel[i] = clamp_speed(r_job.vel[i] * p_damp + accel * p_sdt);
 		r_job.pos[i] = r_job.prev[i] + r_job.vel[i] * p_sdt;
 	}
@@ -155,7 +193,7 @@ void step_substep(ChainJob &r_job, float p_sdt, float p_damp) {
 				continue;
 			}
 			const Vector3 anchor = (i == 1) ? r_job.anim[0] : r_job.pos[i - 1];
-			const Vector3 rest_dir = (r_job.anim[i] - r_job.anim[i - 1]).normalized();
+			const Vector3 rest_dir = normalize_cloth(r_job.anim[i] - r_job.anim[i - 1]);
 			const Vector3 diff = swing_limited(r_job.pos[i] - anchor, rest_dir, std::max(r_job.max_swing[i - 1], 0.0f));
 			const float dlen = diff.length();
 			if (dlen <= 1e-7f) {
@@ -164,7 +202,7 @@ void step_substep(ChainJob &r_job, float p_sdt, float p_damp) {
 			const float blend = std::isfinite(r_job.blend[i - 1]) ? std::clamp(r_job.blend[i - 1], 0.0f, 1.0f) : 0.0f;
 			const float corr = (dlen - rest) / dlen;
 			Vector3 next = anchor + diff * (1.0f - corr * blend);
-			if (blend < 1.0f) {
+			if (r_job.blend[i - 1] < 1.0f) {
 				next = r_job.anim[i].lerp(next, blend);
 			}
 			r_job.pos[i] = next;
@@ -196,7 +234,7 @@ void run_chain_job(ChainJob &r_job) {
 	const float sdt = clamped_dt / float(substeps);
 	const float safe_damp = std::isfinite(r_job.damping) && r_job.damping > 0.0f ? r_job.damping : 0.0f;
 	const float damp_factor = std::exp(-safe_damp * sdt);
-	for (int s = 0; s < substeps; s++) {
+	for (int s = 0; s < substeps * r_job.steps; s++) {
 		step_substep(r_job, sdt, damp_factor);
 	}
 }
@@ -226,22 +264,30 @@ const char *parse_chain_job(const Dictionary &p_spec, ChainJob &r_job) {
 	r_job.prev = r_job.pos;
 	r_job.vel.assign(vel.ptr(), vel.ptr() + n);
 	r_job.anim.assign(anim.ptr(), anim.ptr() + n);
-	r_job.parent_vel.assign(pvel.ptr(), pvel.ptr() + pvel.size());
+	if (!pvel.is_empty()) {
+		r_job.parent_vel.assign(pvel.ptr(), pvel.ptr() + pvel.size());
+	}
 	r_job.rest_len.assign(rest.ptr(), rest.ptr() + (n - 1));
 	r_job.max_swing.assign(swing.ptr(), swing.ptr() + (n - 1));
 	r_job.blend.assign(blend.ptr(), blend.ptr() + (n - 1));
 	const PackedVector3Array cap_a = p_spec.get("capsules_a", PackedVector3Array());
 	const PackedVector3Array cap_b = p_spec.get("capsules_b", PackedVector3Array());
 	const PackedFloat32Array cap_r = p_spec.get("capsules_radius", PackedFloat32Array());
+	const PackedFloat32Array cap_friction = p_spec.get("capsules_friction", PackedFloat32Array());
 	const int caps = std::min({ int(cap_a.size()), int(cap_b.size()), int(cap_r.size()) });
 	r_job.capsules.reserve(caps);
 	for (int i = 0; i < caps; i++) {
-		r_job.capsules.push_back(Capsule{ cap_a[i], cap_b[i], cap_r[i] });
+		r_job.capsules.push_back(Capsule{ cap_a[i], cap_b[i], cap_r[i], i < cap_friction.size() ? cap_friction[i] : 0.0f });
 	}
 	r_job.gravity = p_spec.get("gravity", Vector3(0, -9.81f, 0));
 	r_job.wind_vel = p_spec.get("wind_velocity", Vector3());
+	r_job.positional_wind = p_spec.has("wind_time");
+	r_job.wind_gust = float(p_spec.get("wind_gust", 0.0f));
+	r_job.wind_frequency = float(p_spec.get("wind_frequency", 0.8f));
+	r_job.wind_time = float(p_spec.get("wind_time", 0.0f));
 	r_job.dt = float(p_spec.get("dt", 0.0f));
 	r_job.damping = float(p_spec.get("damping", 0.0f));
+	r_job.steps = std::clamp(int(p_spec.get("steps", 1)), 1, k_max_substeps);
 	r_job.valid = true;
 	return nullptr;
 }

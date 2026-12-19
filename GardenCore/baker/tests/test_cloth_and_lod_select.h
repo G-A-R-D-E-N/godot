@@ -73,6 +73,77 @@ TEST_CASE("[GardenBaker] Cloth chain batch pins root, integrates gravity, and pr
 	CHECK((out_pos[1] - out_pos[0]).length() == doctest::Approx(0.5f).epsilon(1e-3f));
 }
 
+TEST_CASE("[GardenBaker] Cloth batch matches managed wind, links and capsule friction over repeated steps") {
+	Dictionary chain;
+	chain["positions"] = PackedVector3Array{ Vector3(0, 0.6f, 0), Vector3(0.35f, 0.65f, 0.22f), Vector3(0.68f, 0.65f, 0.1f) };
+	chain["velocities"] = PackedVector3Array{ Vector3(), Vector3(0.4f, 0.2f, -0.3f), Vector3(0.2f, -0.4f, 0.3f) };
+	chain["animated_positions"] = PackedVector3Array{ Vector3(0.01f, 0.62f, -0.01f), Vector3(0.42f, 0.62f, 0.05f), Vector3(0.81f, 0.63f, 0.1f) };
+	chain["parent_velocities"] = PackedVector3Array{ Vector3(0.1f, 0.2f, -0.1f), Vector3(0.8f, 0.1f, -0.4f) };
+	chain["rest_lengths"] = PackedFloat32Array{ 0.42f, 0.4f };
+	chain["max_swings"] = PackedFloat32Array{ 0.3f, 0.5f };
+	chain["blend_weights"] = PackedFloat32Array{ 0.7f, 1.0f };
+	chain["capsules_a"] = PackedVector3Array{ Vector3(0.65f, 0.2f, 0.1f) };
+	chain["capsules_b"] = PackedVector3Array{ Vector3(0.65f, 0.95f, 0.1f) };
+	chain["capsules_radius"] = PackedFloat32Array{ 0.14f };
+	chain["capsules_friction"] = PackedFloat32Array{ 0.6f };
+	chain["wind_velocity"] = Vector3(3.4f, 0.1f, -0.7f);
+	chain["wind_gust"] = 0.8f;
+	chain["wind_frequency"] = 0.85f;
+	chain["wind_time"] = 3.4f;
+	chain["dt"] = 0.021f;
+	chain["damping"] = 3.0f;
+	chain["steps"] = 2;
+
+	Array chains;
+	chains.push_back(chain);
+	chains.push_back(chain);
+	const Array serial = GardenBaker::step_cloth_chains_batch(chains, 1);
+	const Array parallel = GardenBaker::step_cloth_chains_batch(chains, 2);
+	REQUIRE(serial.size() == 2);
+	REQUIRE(parallel.size() == 2);
+	const Vector3 expected_pos[] = { Vector3(0.01f, 0.62f, -0.01f), Vector3(0.4249863f, 0.61707854f, 0.0375068f), Vector3(0.82371116f, 0.6165037f, 0.0055977516f) };
+	const Vector3 expected_vel[] = { Vector3(), Vector3(-0.10670367f, 0.3022353f, 1.8935076f), Vector3(-0.17170112f, -1.152243f, -2.674546f) };
+	for (int j = 0; j < 2; j++) {
+		const Dictionary actual = serial[j];
+		const Dictionary actual_parallel = parallel[j];
+		const PackedVector3Array pos = actual["positions"];
+		const PackedVector3Array vel = actual["velocities"];
+		REQUIRE(pos.size() == 3);
+		REQUIRE(vel.size() == 3);
+		CHECK(pos == PackedVector3Array(actual_parallel["positions"]));
+		CHECK(vel == PackedVector3Array(actual_parallel["velocities"]));
+		for (int i = 0; i < 3; i++) {
+			CHECK(pos[i].distance_to(expected_pos[i]) < 1e-6f);
+			CHECK(vel[i].distance_to(expected_vel[i]) < 1e-4f);
+		}
+	}
+}
+
+TEST_CASE("[GardenBaker] Cloth centered on a degenerate capsule uses the managed fallback axis") {
+	const PackedVector3Array positions = { Vector3(1, 0, 0), Vector3() };
+	Dictionary chain;
+	chain["positions"] = positions;
+	chain["velocities"] = PackedVector3Array{ Vector3(), Vector3() };
+	chain["animated_positions"] = positions;
+	chain["rest_lengths"] = PackedFloat32Array{ 0.0f };
+	chain["max_swings"] = PackedFloat32Array{ 3.15f };
+	chain["blend_weights"] = PackedFloat32Array{ 1.0f };
+	chain["capsules_a"] = PackedVector3Array{ Vector3() };
+	chain["capsules_b"] = PackedVector3Array{ Vector3() };
+	chain["capsules_radius"] = PackedFloat32Array{ 0.1f };
+	chain["capsules_friction"] = PackedFloat32Array{ 0.5f };
+	chain["gravity"] = Vector3();
+	chain["dt"] = 0.01f;
+
+	Array chains;
+	chains.push_back(chain);
+	const Array result = GardenBaker::step_cloth_chains_batch(chains, 1);
+	REQUIRE(result.size() == 1);
+	const PackedVector3Array pos = Dictionary(result[0])["positions"];
+	REQUIRE(pos.size() == 2);
+	CHECK(pos[1].is_equal_approx(Vector3(0, 0, 0.112f)));
+}
+
 TEST_CASE("[GardenBaker] Quadtree LOD batch splits near root and sets coarser-neighbor edge flags") {
 	// Node 0: level 1 (0,0), children 1..4 at level 0. Node 5: level 1 (1,0) leaf (coarser neighbor to +X).
 	PackedInt32Array roots;
