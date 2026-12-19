@@ -30,6 +30,7 @@
 
 #include "baker_gi_emission.h"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 
@@ -38,18 +39,18 @@ namespace GardenBaker {
 namespace {
 
 // Float table, built in double then narrowed, to match the C# EmissionFootprint table.
+// Function-local static init is thread-safe (the baker runs on worker threads).
 const float *linear_byte_table() {
-	static float table[256];
-	static bool ready = false;
-	if (!ready) {
+	static const std::array<float, 256> table = [] {
+		std::array<float, 256> t{};
 		for (int i = 0; i < 256; i++) {
 			const double s = static_cast<double>(i) / 255.0;
 			const double lin = s <= 0.04045 ? s / 12.92 : std::pow((s + 0.055) / 1.055, 2.4);
-			table[i] = static_cast<float>(lin);
+			t[size_t(i)] = static_cast<float>(lin);
 		}
-		ready = true;
-	}
-	return table;
+		return t;
+	}();
+	return table.data();
 }
 
 } // namespace
