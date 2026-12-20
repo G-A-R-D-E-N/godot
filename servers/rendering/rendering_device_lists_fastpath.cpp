@@ -85,7 +85,17 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 		}
 
 		if (item.pipeline.is_valid() && item.pipeline != draw_list.state.pipeline) {
+#ifndef DEBUG_ENABLED
+			const RenderPipeline *pipeline = render_pipeline_owner.get_or_null(item.pipeline);
+			if (likely(pipeline != nullptr && draw_list.state.pipeline_shader == pipeline->shader)) {
+				draw_list.state.pipeline = item.pipeline;
+				draw_graph.add_draw_list_bind_pipeline(pipeline->driver_id, pipeline->stage_bits);
+			} else {
+				draw_list_bind_render_pipeline(p_list, item.pipeline);
+			}
+#else
 			draw_list_bind_render_pipeline(p_list, item.pipeline);
+#endif
 		}
 
 		if (item.xforms_uniform_set.is_valid() && (draw_list.state.sets[p_xforms_set_index].uniform_set != item.xforms_uniform_set || !draw_list.state.sets[p_xforms_set_index].bound)) {
@@ -119,23 +129,27 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 		}
 
 		if (draw_list.state.dirty_sets_mask != 0) {
-			const uint32_t dmask = draw_list.state.dirty_sets_mask;
-			if (likely(fast_barriers && (dmask & (dmask - 1)) == 0)) {
-				const uint32_t s = Math::get_shift_from_power_of_2(dmask);
-				if (s < draw_list.state.set_count && draw_list.state.sets[s].pipeline_expected_format != 0 && !draw_list.state.sets[s].bound) {
-					UniformSet *us = draw_list.state.sets[s].uniform_set_ptr;
-					if (likely(us != nullptr)) {
-						if (unlikely(!us->shared_textures_to_update.is_empty())) {
-							_uniform_set_update_shared(us);
+			if (likely(fast_barriers)) {
+				uint32_t dmask = draw_list.state.dirty_sets_mask;
+				while (dmask != 0) {
+					const uint32_t lsb = dmask & (~dmask + 1u);
+					const uint32_t s = Math::get_shift_from_power_of_2(lsb);
+					dmask ^= lsb;
+					if (s < draw_list.state.set_count && draw_list.state.sets[s].pipeline_expected_format != 0 && !draw_list.state.sets[s].bound) {
+						UniformSet *us = draw_list.state.sets[s].uniform_set_ptr;
+						if (likely(us != nullptr)) {
+							if (unlikely(!us->shared_textures_to_update.is_empty())) {
+								_uniform_set_update_shared(us);
+							}
+							if (unlikely(!us->pending_clear_textures.is_empty())) {
+								_uniform_set_update_clears(us);
+							}
+							if (unlikely(!us->draw_trackers.is_empty())) {
+								draw_graph.add_draw_list_usages(us->draw_trackers, us->draw_trackers_usage);
+							}
+							draw_list.state.sets[s].bound = true;
+							draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(&draw_list.state.sets[s].uniform_set_driver_id, 1), s, 1, us->has_dynamic_buffers);
 						}
-						if (unlikely(!us->pending_clear_textures.is_empty())) {
-							_uniform_set_update_clears(us);
-						}
-						if (unlikely(!us->draw_trackers.is_empty())) {
-							draw_graph.add_draw_list_usages(us->draw_trackers, us->draw_trackers_usage);
-						}
-						draw_list.state.sets[s].bound = true;
-						draw_graph.add_draw_list_bind_uniform_sets(draw_list.state.pipeline_shader_driver_id, VectorView<RDD::UniformSetID>(&draw_list.state.sets[s].uniform_set_driver_id, 1), s, 1, us->has_dynamic_buffers);
 					}
 				}
 				draw_list.state.dirty_sets_mask = 0;
@@ -146,16 +160,23 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 			}
 		}
 
-		if (p_push_size > 0) {
-			draw_graph.add_draw_list_set_push_constant(draw_list.state.pipeline_shader_driver_id, item.push_data, p_push_size);
+		if (likely(p_push_size > 0 && item.use_indices)) {
+			draw_graph.add_draw_list_push_and_draw_indexed(draw_list.state.pipeline_shader_driver_id, item.push_data, p_push_size, draw_list.validation.index_array_count, item.instance_count);
 #ifdef DEBUG_ENABLED
 			draw_list.validation.pipeline_push_constant_supplied = true;
 #endif
-		}
-		if (item.use_indices) {
-			draw_graph.add_draw_list_draw_indexed(draw_list.validation.index_array_count, item.instance_count, 0);
 		} else {
-			draw_graph.add_draw_list_draw(draw_list.validation.vertex_array_size, item.instance_count);
+			if (p_push_size > 0) {
+				draw_graph.add_draw_list_set_push_constant(draw_list.state.pipeline_shader_driver_id, item.push_data, p_push_size);
+#ifdef DEBUG_ENABLED
+				draw_list.validation.pipeline_push_constant_supplied = true;
+#endif
+			}
+			if (item.use_indices) {
+				draw_graph.add_draw_list_draw_indexed(draw_list.validation.index_array_count, item.instance_count, 0);
+			} else {
+				draw_graph.add_draw_list_draw(draw_list.validation.vertex_array_size, item.instance_count);
+			}
 		}
 	}
 }

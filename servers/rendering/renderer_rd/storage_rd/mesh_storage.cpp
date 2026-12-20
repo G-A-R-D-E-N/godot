@@ -671,6 +671,7 @@ void MeshStorage::mesh_surface_set_indirect_draw(RID p_mesh, int p_surface, RID 
 	s->indirect_count_offset = p_count_offset;
 	s->indirect_max_draw_count = p_max_draw_count;
 	s->indirect_stride = p_stride;
+	indirect_draw_generation++;
 }
 
 void MeshStorage::mesh_surface_set_indirect_draw_pass2(RID p_mesh, int p_surface, const Dictionary &p_params) {
@@ -686,6 +687,7 @@ void MeshStorage::mesh_surface_set_indirect_draw_pass2(RID p_mesh, int p_surface
 		s->indirect_count_offset_pass2 = 0;
 		s->indirect_max_draw_count_pass2 = 0;
 		s->indirect_stride_pass2 = 0;
+		indirect_draw_generation++;
 		return;
 	}
 	s->indirect_buffer_pass2 = indirect_buffer;
@@ -694,6 +696,7 @@ void MeshStorage::mesh_surface_set_indirect_draw_pass2(RID p_mesh, int p_surface
 	s->indirect_count_offset_pass2 = uint32_t(p_params.get("count_offset", 0));
 	s->indirect_max_draw_count_pass2 = uint32_t(p_params.get("max_draw_count", 0));
 	s->indirect_stride_pass2 = uint32_t(p_params.get("stride", 0));
+	indirect_draw_generation++;
 }
 
 RID MeshStorage::mesh_surface_get_material(RID p_mesh, int p_surface) const {
@@ -1711,6 +1714,7 @@ void MeshStorage::_multimesh_enable_motion_vectors(MultiMesh *multimesh) {
 	}
 
 	multimesh->motion_vectors_enabled = true;
+	any_multimesh_motion_vectors = true;
 
 	multimesh->motion_vectors_current_offset = 0;
 	multimesh->motion_vectors_previous_offset = 0;
