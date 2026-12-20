@@ -265,3 +265,105 @@ GardenCore/baker/baker_room_portal.cpp, `parse_surfaces_and_objects`: Uses CSR `
 GardenCore/baker/baker_gpak_writer.cpp, `execute_gpak_batch_v1`: Pure in-memory batch packer emitting byte-exact `.gpak` v1 archives matching `GpakWriter` (FNV-1a 64-bit path hash, SHA-256 + uncompressed-size dedup, CRC-32 checksums, 8-byte blob/TOC alignment, vendored Zstd single-shot compression with raw fallback under 65 bytes or non-shrinking output). Compresses across `WorkerThreadPool` with deterministic input-order layout, rejects duplicate/invalid paths, and either returns `bytes` or writes atomically to caller-supplied `output_path`.
 
 GardenCore/baker/baker_ground_occlusion.cpp, `bake_ground_occlusion_v1`: Pure in-memory ground ambient occlusion baker matching `GroundOcclusion.cs` / `GroundOcclusionBaker.cs` v3 (`Quads=32`, `SamplesPerQuad=4`, `Radius=10`, `Rays=24`, round-half-to-even quantization, border `(quads+2)^2` and clamped `(quads+1)^2` height grids). Uses a 32-byte-node 16-bin SAH BVH (`baker_ground_occlusion_bvh.cpp`, SSE2 slab traversal, alpha/transmission layers) and dispatches rows via `WorkerThreadPool::add_native_group_task` with serial fallback. Zero `FileAccess`/`DirAccess`/`OS::` calls.
+
+GardenCore/baker/baker_hair_scalp_cap.h, `build_scalp_cap_v1`: Pure in-memory hair scalp cap generator exposed as `GardenTextureBaker::build_scalp_cap_v1(const Dictionary &p_spec)` matching C# `ScalpRootCap` / `BuildScalpCap` math with deterministic `WorkerThreadPool` dispatch (serial fallback when single-threaded or nested), capped `k_max_shell_cells = 4096` spatial grids, root fade smoothstep, and skin triangle/barycentric binding.
+
+GardenCore/baker/baker_hair_strands.h, `bake_hair_strands_v1`: Pure in-memory card-UV hair strand conversion, root snapping, and TriGrid binding kernel (split across `baker_hair_grid.cpp`, `baker_hair_cards.cpp`, `baker_hair_parse.cpp`, and `baker_hair_strands.cpp`). Uses deterministic per-strand `SplitMix64` RNG seeded from `(seed, card_index, k)` so single-threaded and `WorkerThreadPool` runs produce bit-for-bit identical output. `roots` is emitted as packed 36-byte little-endian records matching `HairBakeFile.cs` `StrandRecordBytes`. `TriGrid::nearest` and `SkinSurface::nearest` cap visited cells at `k_max_shell_cells = 4096` and fall back to full triangle scan on large reach or overflowed triangles. Zero `FileAccess`/`DirAccess`/`OS::` calls.
+
+GardenCore/baker/baker_hlod_mega_chunks.h, `build_hlod_mega_chunks_v1`: Pure in-memory HLOD mega-chunking, Morton sorting, normal-cone classification, octahedral/axis-angle vertex quantization, and two-level cluster DAG builder matching `HlodMegaChunker`, `HlodMegaQuantizer`, and `HlodClusterDagBuilder` bit-exactly across `WorkerThreadPool` (zero `FileAccess`/`DirAccess`/`OS::` calls). Split across `baker_hlod_mega_chunks.cpp`, `baker_hlod_mega_chunks_dag.cpp`, and `baker_hlod_mega_chunks_math.cpp`.
+
+GardenCore/baker/baker_hlod_atlas_rebake.h, `rebake_hlod_atlas_v1`: Pure in-memory HLOD atlas rebaker matching `AtlasRebake.cs` (`Raster`, `FillGutters`, `OverlayBake.Bake`, `BakeRaw`, `BakePalette`), bound to `GardenTextureBaker::rebake_hlod_atlas_v1`. Uses row-band triangle binning for bit-exact deterministic `WorkerThreadPool` rasterization, double-buffered gutter dilation passes, and per-row partial sums for exact overlay mean reduction, with serial fallback when single-threaded or nested inside a pool task.
+
+GardenCore/baker/baker_hlod_ao_self.h, `bake_hlod_ao_self_v1`: Pure in-memory HLOD AO self-occlusion, transfer lookup, and `match_exponent` baker exposed as `GardenTextureBaker::bake_hlod_ao_self_v1(const Dictionary &p_spec)`. Builds a 16-bin SAH `GardenScenery::Bvh` with outward-rounded float bounds, reuses `GardenScenery::Occlusion` with `objects` set to 0 so `ignore_own_alpha` matches C# `SelfOcclusion`, dispatches chunks of 256 across `WorkerThreadPool` with serial fallback, uses `e2 x e1` normal sign in transfer `NormalPenalty` to match C# `HlodAoBake.TransferSource.Build`, and runs log-space bisection in `match_exponent` matching `HlodAoBake.MatchExponent`.
+
+GardenCore/baker/baker_palette_atlas.h, `pack_palette_atlas_v1`: Pure in-memory palette atlas chart flood-fill, shelf packer, and level rasterizer matching `PaletteAtlas.cs` / `PaletteRaster.cs`. Split across `baker_palette_atlas.cpp` (validation, outside filtering, orchestration), `baker_palette_atlas_pack.cpp` (chart adjacency, overlap-checked flood fill, power-of-two shelf packing, affine tables, vertex deduplication), and `baker_palette_atlas_raster.cpp` (scanline fill, edge outline pass, 8-neighbor BFS spread). Uses `WorkerThreadPool` for UV scaling, output vertex packing, disjoint level-0 chart rasterization (`pad >= 2`), and multi-level rasterization with deterministic serial fallback and zero filesystem calls.
+
+GardenCore/baker/baker_hlod_mips.h, `bake_hlod_mips_v1`: Pure in-memory HLOD float mip pyramid, alpha-coverage preservation, and specular-AA kernel exposed as `GardenTextureBaker::bake_hlod_mips_v1(const Dictionary &p_spec)`. Matches C# `HlodTextureMips.cs`, `HlodAlphaCoverage.cs`, and `PackedMipChain.cs` with deterministic row-parallel `WorkerThreadPool` dispatch and checked `Vector::resize` / `int64_t` bounds (no `FileAccess`/`DirAccess`/`OS::`).
+
+GardenCore/baker/baker_hlod_mips_post.cpp, `preserve_and_snap` / `apply_specular_aa`: Keeps Gauss-Seidel region-scale solving serial per level for exact parity while dispatching bilinear scale application, BC3 4x4 block snapping, 2-pass double-precision SAT prefix sums, and specular-AA row updates across `WorkerThreadPool`.
+
+GardenCore/baker/baker_material_utils.h, `bake_skin_scatter_v1` / `bake_palette_row_v1` / `compute_cube_tint_v1`: Pure in-memory material utility kernels exposed on `GardenTextureBaker` using `WorkerThreadPool::add_native_group_task` with deterministic fixed-order reduction and serial fallback (zero `FileAccess`/`DirAccess`/`OS::` calls). Split across `baker_material_utils.cpp`, `baker_skin_scatter_parse.cpp`, `baker_skin_scatter.cpp`, `baker_skin_weld_geom.cpp`, and `baker_skin_weld.cpp`.
+
+GardenCore/baker/baker_material_utils.cpp, `round_to_byte_even`: Uses `std::nearbyint` to match C# `Math.Round` round-half-to-even semantics for `PaletteDecoder.BakeRow`.
+
+GardenCore/baker/baker_material_utils.cpp, `reduce_cube_rows`: Sums per-row solid-angle accumulators in strict fixed `(face, row)` order so multithreaded and single-threaded `compute_cube_tint_v1` results match bit-for-bit.
+
+GardenCore/baker/baker_skin_scatter_parse.cpp, `parse_scatter_header`: Uses caller-supplied `source_texels_per_mm` (defaulting to neutral `0.55 * width / 1024.0`); `albedo_path` is label-only and never inspected for path-name density heuristics.
+
+GardenCore/baker/baker_hlod_layers_pack.cpp, `bake_hlod_layers_v1`: Pure in-memory HLOD layer mip-chain packer and BC compressor reusing `encode_mip_rgba8` and `baker_cpu_mip` (zero filesystem calls, no duplicated BC codecs). Dispatches mip levels and 4-row-aligned block strips (when `rdo_lambda == 0`) across `WorkerThreadPool` with a race-free per-task `std::vector<uint8_t>` status table and deterministic serial fallback. Validates dimensions, mip counts, overflow-safe byte sizes, finite floats, and `resize` results; returns `ok`, `error`, and per-layer `data`, `mip_dims`, `mip_offsets`, `mip_sizes`, `mip_count`, `block_count`, and `byte_size`.
+
+GardenCore/baker/baker_anim_gpak.cpp, `execute_animation_batch_to_gpak_v1`: Pure in-memory animation batch packer bound as `GardenTextureBaker::pack_animation_batch_to_gpak_v1`. Compiles clip specs directly to Godot binary `RSRC` v6 `Animation` payloads via `baker_rsrc_writer` in parallel across `WorkerThreadPool` (zero `Ref<Animation>` / `ResourceSaver` / wave flush loop, zero game-data `FileAccess`/`DirAccess` reads), passes pre-built `bytes` entries straight through, validates empty/malformed/duplicate inputs strictly before writing, and delegates `.gpak` v1 emission directly to `execute_gpak_batch_v1`.
+
+GardenCore/baker/baker_detail_mask.h, `bake_detail_mask_v1`: Pure in-memory terrain detail footprint column builder and binned mask rasterizer exposed as `GardenTextureBaker::bake_detail_mask_v1(const Dictionary &p_spec)`. Matches `FootprintColumns` Sutherland-Hodgman triangle clipping with `round_down_f32`/`round_up_f32` and `DetailMask.Rasterise` CSR binning, smoothstep falloff, and banker's rounding across `WorkerThreadPool` mesh and row-band tasks (zero `FileAccess`/`DirAccess`/`OS` calls). `compute_reach_bounds` expands local bounds by `(margin + falloff) / scale` before transforming through the inverse basis (plus a `1.0` world pad) so reach bounds stay conservative for any positive `scale` and invertible affine transform (avoiding the fixed world-space pad underestimate when `scale < 1` or under anisotropic/sheared transforms).
+
+GardenCore/baker/baker_terrain_lod_pages.cpp, `bake_terrain_lod_pages_v1`: Pure in-memory, multithreaded terrain LOD page baker matching `TerrainPageBaker.Bake` (dense and horizon-ring sparse height pages with 2-texel apron, bounds, geometric error, and 16-hex SHA-256 content hashes), `TerrainColourBaker.Bake` (sRGB/angle and FarSurface 33x33 RGBA8 pages with separable `(1, 2, 1)` tent mip filtering), and `WorldspaceTerrainLod.BakeLodNoise` (matching square BC1/BC3 DDS validation and parallel per-mip noise mean computation). Zero filesystem calls; dispatches via `WorkerThreadPool::add_native_group_task` with serial fallback when unavailable or nested.
+
+GardenCore/baker/baker_hex_fft.cpp, `hex_fft2`, at `const double scale = 1.0 / static_cast<double>(total);`: Ports OpenCw NormalToHeight.Fft2Core (C# reference). The inverse divides by width*height once at the end, as the C# does. The old lattice path (baker_hex_tiling.cpp fft_2d) divided by n per axis, which rounds differently by ulps.
+
+GardenCore/baker/baker_hex_fft.cpp, `fft_1d`, at `const double wr = cos_t[k * step]`: Twiddles come from a cos/sin table built as 2*pi*k/n, not from a running product. The running product drifts by ulps and breaks bit parity with the C# reference.
+
+GardenCore/baker/baker_hex_fields.cpp, `shrink_dims`, at `factor = std::min(factor, std::min(p_w, p_h));`: Ports Fo4HexTiling.Shrink. It differs from the old compute_pow2_downsample_factor only when max_side is not a power of two. A factor that does not divide both sides is rejected with ERR_INVALID_PARAMETER: the C# reference then indexes past its grid (row = (r / factor) * w reaches the grid size), and the C++ port would write out of bounds instead.
+
+GardenCore/baker/baker_hex_fields.cpp, `hex_slope_field`, at `if (nz <= HEX_MIN_NZ) {`: Ports Fo4HexTiling.SlopeField. Pixels with nz at or below NormalToHeight.MinNz (0.05) are skipped, as in C#.
+
+GardenCore/baker/baker_hex_fields.cpp, `hex_albedo_field`, at `(0.2126 * px[o + 0] + 0.7152 * px[o + 1] + 0.0722 * px[o + 2]) / 255.0`: Ports Fo4HexTiling.AlbedoField luminance weights. The sum order matches C#.
+
+GardenCore/baker/baker_hex_fields.cpp, `hex_normal_field`, at `r_out.grid = measure_hex_joints(`: Joints run on the normal map after the slope field, only when the field is not flat and slab_grids is on. measure_hex_joints reads RGBA at a 4-byte stride, so bpp != 4 input is repacked with R and G only; B and A are not read.
+
+GardenCore/baker/baker_hex_fields.cpp, `correlate_fields`, at `re[i] /= r0;`: Ports Fo4HexTiling.Correlate. There is no r0 guard because the C# has none; r0 is above zero whenever a channel passes the variance gate.
+
+GardenCore/baker/baker_hex_fields.cpp, `wrap_ratio`, at `if (!p_differenced) {`: Ports Fo4HexTiling.WrapRatio. Undifferenced fields compare the wrap-around edge with the next sample; differenced fields use the raw values.
+
+GardenCore/baker/baker_hex_fields.h, `HexChannel::at`: Bilinear wrap sample, moved unchanged from baker_hex_tiling.cpp.
+
+GardenCore/baker/baker_hex_fields.h, `HexChannel::far_max`: Moved unchanged from baker_hex_tiling.cpp.
+
+GardenCore/baker/baker_hex_tiling.cpp, `parse_hex_job_spec` (max_side line): max_side is rounded down to a power of two with `floor_pow2`. A non-power-of-two value gave no lattice (PR 210 review finding A-F1). Production always passes 256, so only direct baker callers were affected.
+
+GardenCore/baker/baker_gi_emission.cpp, `emission_whole_moments`, at `bool emission_whole_moments(const uint8_t *p_rgba8, int64_t p_rgba8_size, int p_width, int p_height, double r_moments[6]) {`: Mirrors the C# EmissionFootprint.Whole loop. Each texel is converted to float first and summed in double, in the same order, so the output is bit-identical to C# (checked on 500 random images).
+
+GardenCore/baker/baker_gi_emission.cpp, `linear_byte_table`, at `const float *linear_byte_table() {`: Table built in double and narrowed to float, the same as C# BuildLinear. Srgb.ToLinear uses std::pow here and Math.Pow in C#; the 256 values matched in the check.
+
+GardenCore/baker/garden_texture_baker_emission.cpp, `GardenTextureBaker::emission_whole_moments`, at `PackedFloat64Array GardenTextureBaker::emission_whole_moments(const PackedByteArray &p_rgba, int p_width, int p_height) {`: Thin binding. Returns an empty array when the core rejects the input, so the C# caller can fall back to its own path.
+
+GardenCore/baker/baker_gi_tone.cpp, `tone_from_rgba8`, at `bool tone_from_rgba8(const ToneRequest &p_request, ToneDownsample &r_out) {`: Mirrors C# HlodToneTexture.FromRgba8. Inputs are grouped in ToneRequest (baker_gi_tone.h) to keep the parameter count under the spaghetti guard limit. Not the same as baker_nif_gi.h accumulate_tone_mean, which samples a mesh triangle by triangle, so it could not be reused. The alpha threshold is computed in float first, as in C#. Bit-identical to C# on 300 random images (checked in a standalone harness).
+
+GardenCore/baker/baker_gi_tone.cpp, `tone_opacity_remap_rgba8`, at `void tone_opacity_remap_rgba8(uint8_t *p_rgba8, int64_t p_rgba8_size, float p_low, float p_high) {`: Mirrors C# GiAlbedo.Opacity. Math.Round ties-to-even is kept with std::nearbyint. Bit-identical to C# on 300 random buffers.
+
+GardenCore/baker/baker_gi_tone.cpp, `srgb_to_linear_float`, at `float srgb_to_linear_float(float p_c) {`: Float sRGB formula used by the HLOD byte table (PackedMipChain.SrgbToLinear), which differs from the double table used by emission.
+
+GardenCore/baker/garden_texture_baker_gi_tone.cpp, `GardenTextureBaker::tone_from_rgba8`, at `Dictionary GardenTextureBaker::tone_from_rgba8(` and `GardenTextureBaker::tone_opacity_remap_rgba8`, at `PackedByteArray GardenTextureBaker::tone_opacity_remap_rgba8(const PackedByteArray &p_rgba, float p_low, float p_high) {`: Thin bindings. Return an empty Dictionary or the input copy only through the core functions above.
+
+GardenCore/baker/baker_spec_tint.h, `bake_spec_tint_group`: Port of OpenCw.World/Materials/Baking/SpecularTintCompositor.cs Compose and EncodeSpecular, used by Build/MaterialsBuild/CubemapBake.cs ComputeGroup. The C# path stays in place until the GE bridge switch lands.
+
+GardenCore/baker/baker_spec_tint.h, `spec_full_layer`: Port of CubemapBake.cs FullLayer: each smoothness value times one diffuse weight per channel, stored w * h * 3.
+
+GardenCore/baker/baker_spec_tint.cpp, `bake_spec_tint_group`: Compose stays single-threaded per group so the float summation order matches C#. Parallelism comes from the caller running groups concurrently.
+
+GardenCore/baker/baker_spec_tint.cpp, `rasterise`: Rasterises every part into the tile in part order. Each texel's owned/tint sums accumulate in that same order, so the output is byte-identical to SpecularTintCompositor.Compose.
+
+GardenCore/baker/garden_texture_baker_spec_tint.cpp, `spec_tint_parts_from`: Reads the part Dictionaries. A missing or wrong-length uv_scale, uv_offset, tint or diffuse_weight falls back to the struct default (diffuse_weight missing means no diffuse weight, like a null C# array).
+
+GardenCore/baker/garden_texture_baker_spec_tint.cpp, `GardenTextureBaker::spec_tint_group`: Returns {ok, spec, smoothness, diffuse_layers, guard}. ok is false on a bad size or when the core reports a mismatch; the other keys are then absent.
+
+GardenCore/baker/tests/test_garden_spec_tint.h, `TEST_CASE`: Checks the smoothness divide, a uniform-tile output, and the full-layer multiply. Byte-identical proof against the C# path is not in this suite: it was run as a standalone harness over 3000 seeded cases (UNVERIFIED in CI; kept outside the repo).
+
+## PR 207 review fixes (spec tint)
+
+GardenCore/baker/garden_texture_baker_spec_tint.cpp, `GardenTextureBaker::spec_tint_group`: Checks every packed-array resize result before copying (CodeRabbit F8, the blocking finding), and sizes buffers as int64_t (F7). The RGBA shape check compares pixel counts so width * height * 4 cannot overflow int64 (F6).
+
+GardenCore/baker/baker_spec_tint.cpp, `strip`: Picks the sliver texel from the strip centre instead of always taking the last row (F1).
+
+GardenCore/baker/baker_spec_tint.cpp, `touch_edges`: Strip reach follows the triangle's own largest coordinate, so finite out-of-range UVs keep their clamp coverage. The fixed BIG = 1e9 reach dropped coverage beyond 1e9 (F2).
+
+GardenCore/baker/baker_spec_tint.cpp, `rasterise`: Clamps the bounding box to the window in double before converting to int, so huge finite bounds cannot overflow the int conversion (F3).
+
+GardenCore/baker/baker_spec_tint.cpp, `strip` and `rasterise`: Coverage writes use int64_t offsets, so large images cannot overflow the int index (F4).
+
+GardenCore/baker/baker_spec_tint.cpp, `bake_spec_tint_group`: Rejects a peak that is not finite or not positive, because it cannot scale the spec encoding (F5).
+
+## PR 207 review fix F5 (spec encode)
+
+GardenCore/baker/baker_spec_tint.cpp, `finish_spec`: Returns false when a computed RGB value is not finite, so the byte encode never sees NaN or infinity. `bake_spec_tint_group` returns false in that case (CodeRabbit F5).
+
+GardenCore/doc_classes/GardenTextureBaker.xml, `GardenTextureBaker`: Adds class reference entries for bake_hlod_layers_batch, bake_npc_rigs_batch, bake_worldspace_cells_batch, select_hlod_nodes_batch, select_quadtree_lod_batch and step_cloth_chains_batch (sonnet F1). These were bound on main without docs. Descriptions are written from the wrappers and signatures only.

@@ -48,6 +48,13 @@
 				Processes a batch of DDS textures in parallel across C++ worker threads, rebuilds sRGB linear mip tails and partial mip chains in a single GPU/CPU wave, extracts 16x16 GI tone thumbnails directly from the matching mip level, packs each texture into GSTF v2 format with Zstd-compressed mips, and optionally commits the resulting [code].stex[/code] entries directly into [param writer].
 			</description>
 		</method>
+		<method name="bake_detail_mask_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds triangle height-column footprints (matching [code]FootprintColumns[/code]) and rasterizes a binned terrain detail mask purely in memory across [WorkerThreadPool] row bands (no [FileAccess], [DirAccess], or [OS] calls). [param spec] requires [code]grid_x[/code], [code]grid_y[/code], [code]heights[/code] ([PackedFloat64Array], length [code]size * size[/code]), [code]world_to_local[/code] ([code]12 * F[/code]), [code]bounds_min[/code] ([code]3 * F[/code]), [code]bounds_max[/code] ([code]3 * F[/code]), [code]scales[/code] ([code]F[/code]), and [code]kinds[/code] ([PackedInt32Array], [code]0[/code]=Object, [code]1[/code]=Road, [code]2[/code]=Door, [code]3[/code]=Decal), with optional [code]mesh_indices[/code], CSR [code]mesh_triangles[/code]/[code]mesh_tri_offsets[/code], [code]size[/code] (default [code]129[/code]), [code]cell_size_fo4[/code] (default [code]4096.0[/code]), [code]bin_samples[/code] (default [code]8[/code]), [code]column_cell_size[/code] (default [code]32.0[/code]), [code]column_max_cells[/code] (default [code]128[/code]), and [code]max_threads[/code]. Returns [code]ok[/code], [code]mask[/code] ([PackedByteArray]), [code]size[/code], [code]all_unmasked[/code], [code]masked_samples[/code], [code]active_footprints[/code], [code]meshes_built[/code], [code]bins_x[/code], and [code]bins_y[/code], or [code]ok = false[/code] with [code]error[/code] on rejection.
+			</description>
+		</method>
 		<method name="bake_ground_occlusion_v1">
 			<return type="Dictionary" />
 			<param index="0" name="spec" type="Dictionary" />
@@ -55,6 +62,37 @@
 				Bakes per-cell ground ambient occlusion into a [PackedByteArray] of size [code]resolution * resolution[/code] using a flat-array 16-bin SAH BVH with SSE2 slab traversal, cosine-weighted Fibonacci hemisphere ray casting, alpha/transmission layer stepping, and parallel row dispatch across [WorkerThreadPool] (with serial fallback). Matches [code]GroundOcclusion.cs[/code] / [code]GroundOcclusionBaker.cs[/code] verbatim using pure in-memory buffers (no file I/O).
 				[param spec] requires [code]heights[/code] ([PackedFloat32Array] of size [code](quads + 2)^2[/code] for border cell mode where the bottom-right corner is unused, or [code](quads + 1)^2[/code] for clamped mode) and either [code]quad_size[/code] or [code]cell_size[/code]. Optional keys: [code]quads[/code] (default [code]32[/code]), [code]samples_per_quad[/code] (default [code]4[/code]), [code]resolution[/code] (default [code]quads * samples_per_quad + 1[/code]), [code]height_size[/code], [code]grid_x[/code]/[code]grid_y[/code], [code]cell_i[/code]/[code]cell_j[/code], [code]radius[/code] (default [code]10.0[/code]), [code]bias[/code] (default [code]radius * 0.002[/code]), [code]rays[/code] (default [code]24[/code]), [code]surface_area_splits[/code] (default [code]true[/code]), [code]max_threads[/code] ([code]0[/code] auto, [code]1[/code] serial), [code]occluder_corners[/code] ([PackedVector3Array]), and [code]occluder_flags[/code]/[code]occluder_opacity[/code] ([PackedByteArray]).
 				Returns [code]ok[/code], [code]version[/code], [code]resolution[/code], [code]texels[/code], [code]triangle_count[/code], [code]node_count[/code], and [code]parallel_used[/code], or [code]ok = false[/code] with [code]error[/code] on invalid input.
+			</description>
+		</method>
+		<method name="bake_hair_strands_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Converts hair card geometry and an RGBA8 atlas purely in memory into hair strands, guides, tangent attributes, and [code]TriGrid[/code] card bindings across [WorkerThreadPool].
+				Required [param spec] keys: [code]positions[/code] ([PackedVector3Array] or [PackedFloat32Array]), [code]texels[/code] ([PackedVector2Array] or [PackedFloat32Array]), [code]rgba[/code] ([PackedByteArray]), [code]width[/code] ([int]), and [code]height[/code] ([int]).
+				Optional keys: [code]normals[/code], [code]tangents[/code] (stride 3 or packed stride 4), [code]tangent_sign[/code], [code]uvs[/code], [code]c0[/code], [code]indices[/code], [code]vertex_alpha[/code], [code]skin_positions[/code], [code]skin_indices[/code], and sampling/binding options ([code]coverage[/code], [code]budget[/code], [code]guide_points[/code], [code]strand_points[/code], [code]guide_spacing[/code], [code]max_guides[/code], [code]alpha_cut[/code], [code]min_length[/code], [code]lift[/code], [code]root_width[/code], [code]tip_width[/code], [code]snap_max[/code], [code]snap_fade[/code], [code]snap_lift[/code], [code]seed[/code], [code]bind_cell[/code], [code]bind_reach[/code], [code]guide_root_radius[/code], [code]guide_tip_radius[/code], [code]stiff_segments[/code], [code]stiff_strength[/code], [code]soft_strength[/code]).
+				Returns a [Dictionary] with [code]ok[/code], [code]error[/code], [code]outcome[/code], [code]strand_rest[/code], [code]guide_rest[/code], [code]guide_frames[/code], [code]stiffness[/code], [code]roots[/code] (packed 36-byte little-endian [code]StrandRoot[/code] records), [code]point_attributes[/code], [code]strand_triangle[/code], [code]strand_bary[/code], [code]guide_triangle[/code], [code]guide_bary[/code], [code]mean_color[/code], [code]natural[/code], [code]guide_roots[/code], [code]cards[/code], [code]kept[/code], [code]too_big[/code], [code]no_hair[/code], [code]short[/code], [code]guides[/code], [code]snapped[/code], and [code]drawn[/code].
+			</description>
+		</method>
+		<method name="bake_hlod_ao_self_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Pure in-memory HLOD ambient occlusion baker replacing C# [code]HlodAoSelfBake.SelfOcclusion[/code], [code]HlodAoBake.TransferSource[/code], and [code]HlodAoBake.MatchExponent[/code]. Dispatches via [param spec][code]["mode"][/code]: [code]"self"[/code] (default) builds a per-model 16-bin SAH BVH and traces hemisphere self-occlusion across [WorkerThreadPool] with twin deduplication and 4-neighbour IDW fill; [code]"transfer"[/code] builds a world-space source BVH and transfers barycentric AO (and optional multi-channel light) under normal-angle penalty with optional [code]match_areas[/code] exponent adjustment; [code]"match_exponent"[/code] runs log-space bisection and optional [code]raise_values[/code]. Returns a [Dictionary] with [code]ok = true[/code] and mode outputs, or [code]ok = false[/code] with [code]error[/code] when inputs are invalid.
+			</description>
+		</method>
+		<method name="bake_hlod_layers_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Pure in-memory HLOD layer mip-chain packer and BC compressor that reuses the built-in [code]baker_cpu_bc[/code] encoders (RGBA albedo [code]FORMAT_BC3[/code]/[code]FORMAT_BC7[/code], RG roughness/AO/normal [code]FORMAT_BC5[/code], plus [code]FORMAT_BC1[/code]/[code]FORMAT_BC2[/code]/[code]FORMAT_BC4[/code]/[code]FORMAT_RGBA8[/code]/[code]FORMAT_R16[/code]/[code]FORMAT_R32F[/code]). [param spec] takes a [code]layers[/code] [Array] of layer dictionaries (each with [code]width[/code], [code]height[/code], [code]format[/code], optional [code]rdo_lambda[/code], [code]generate_mips[/code], [code]mip_flags[/code], [code]alpha_coverage_threshold[/code], and one of [code]rgba_levels[/code], [code]float_levels[/code], [code]rgba8[/code], or [code]rgbaf[/code]) plus optional [code]max_threads[/code]. Encodes mip levels and 4-row-aligned block strips across [WorkerThreadPool] with a deterministic serial fallback and returns [code]ok[/code], [code]error[/code], and [code]layers[/code] containing packed [code]data[/code], [code]mip_dims[/code], [code]mip_offsets[/code], [code]mip_sizes[/code], [code]mip_count[/code], [code]block_count[/code], and [code]byte_size[/code].
+			</description>
+		</method>
+		<method name="bake_hlod_mips_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds a deterministic multi-threaded HLOD floating-point mip pyramid in memory with optional sRGB/normal handling, alpha-weighted RGB dilation, region-grid alpha-coverage preservation with BC3 4x4 block snapping, and Toksvig/Han normal-variance specular anti-aliasing. [param spec] holds [code]pixels[/code] ([PackedFloat32Array]), [code]width[/code], [code]height[/code], and optional [code]in_channels[/code]/[code]out_channels[/code] (2, 3, or 4), [code]target_size[/code] (0 for box pyramid or power of two for [code]HlodTextureMips.Chain[/code] semantics), [code]source_limit_factor[/code], [code]rgb_is_srgb[/code], [code]is_normal[/code], [code]alpha_weighted_rgb[/code], [code]alpha_coverage_threshold[/code], [code]alpha_regions[/code], [code]alpha_sweeps[/code], [code]snap_to_blocks[/code], [code]normals[/code]/[code]normal_width[/code]/[code]normal_height[/code], [code]normals_are_vectors[/code], [code]smoothness_channel[/code], [code]smoothness_scale[/code], [code]specular_aa_roughness[/code], [code]specular_aa_scale[/code], [code]specular_aa_cap[/code], [code]emit_rgba8[/code], and [code]max_threads[/code]. Returns [code]ok[/code], [code]mip_count[/code], [code]out_channels[/code], [code]widths[/code], [code]heights[/code], [code]levels[/code], [code]used_mt[/code], and optional [code]rgba8[/code]; returns [code]ok = false[/code] and [code]error[/code] on invalid input.
 			</description>
 		</method>
 		<method name="bake_mesh_scenes_batch_to_gpak">
@@ -98,6 +136,20 @@
 				Decodes a batch of Fallout 4 [code]_s.dds[/code] specular/gloss maps (and optional RGB8 specular tints) in parallel across C++ worker threads, computes SHA-256 cache/content keys and roughness/weight/specular-color buffers, encodes BC5/BC4/BC7 mip chains in a single GPU/CPU wave, packs GSTF v2 [code].stex[/code], and optionally commits deduplicated entries directly into [param writer].
 			</description>
 		</method>
+		<method name="bake_palette_row_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Remaps the RGB channels of RGBA8 [code]pixels[/code] through a 256-entry green-channel LUT sampled bilinearly from [code]palette[/code] ([code]palette_width[/code] x [code]palette_height[/code] RGBA8) at normalized [code]row[/code] in [code][0.0, 1.0][/code], keeping alpha verbatim. Accepts optional [code]width[/code], [code]height[/code], and [code]max_threads[/code]. Returns a [Dictionary] with [code]ok[/code], [code]pixels[/code], [code]lut[/code], and [code]pixel_count[/code] (or [code]ok = false[/code] and [code]error[/code] on rejection).
+			</description>
+		</method>
+		<method name="bake_skin_scatter_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Computes Fallout 4 skin subsurface scattering color-weight and radius-scale maps from in-memory RGBA8 ([code]rgba8[/code]) or float sRGB ([code]srgb_rgba[/code]) albedo buffers, optional UV mesh arrays ([code]uvs[/code], [code]positions[/code], [code]tris[/code]), optional [code]coverage[/code]/[code]rim_distance[/code] maps, and optional [code]settings[/code]/[code]weld_settings[/code]. Optional scalar parameters: [code]factor[/code] (downsample divisor; must divide [code]width[/code] and [code]height[/code], defaults to [code]2[/code] when both are even and [code]&gt;= 512[/code], else [code]1[/code]), [code]seam_weld[/code] ([bool], default [code]true[/code]; runs UV seam welding when valid mesh arrays are provided), [code]source_texels_per_mm[/code] ([float], must be finite and [code]&gt; 0[/code]; defaults to neutral [code]0.55 * width / 1024.0[/code] when omitted — callers supply asset-specific density explicitly), and [code]albedo_path[/code] ([String], optional label-only metadata; never opened and never used for path-based heuristics). Matches C# [code]SkinScatter.Build[/code] and [code]SkinWeld.Apply[/code] across [WorkerThreadPool] worker threads. Returns a [Dictionary] with [code]ok[/code], [code]width[/code], [code]height[/code], [code]factor[/code], [code]color_weight[/code], [code]radius_scale_radius[/code], [code]radius_range_mm[/code], [code]skin_share[/code], [code]density_per_mm[/code], [code]islands[/code], and weld statistics.
+			</description>
+		</method>
 		<method name="bake_skin_tint_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
@@ -111,6 +163,13 @@
 			<param index="0" name="spec" type="Dictionary" />
 			<description>
 				Bakes an interior sun cookie: a square tiling texture of light transmission through cap patches, projected along the sun direction. [param spec] holds [code]patches[/code] (an [Array] of [Dictionary] with [code]vertices[/code], [code]indices[/code] and [code]alpha[/code]), optional [code]holes[/code] (an [Array] of [PackedVector3Array] polygons that restore full light), [code]to_light[/code], [code]top[/code], [code]step_rad[/code], [code]reach[/code] and optional [code]max_threads[/code]. Returns [code]ok[/code], [code]size[/code], [code]texels[/code], [code]scale[/code], [code]min_x[/code], [code]min_z[/code], [code]plane_y[/code], [code]height[/code], [code]altitude[/code], [code]grow_along[/code] and [code]grow_across[/code], or a [Dictionary] with [code]ok[/code] set to [code]false[/code] when the input is rejected.
+			</description>
+		</method>
+		<method name="bake_terrain_lod_pages_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Pure in-memory, multithreaded terrain LOD page baker matching [code]TerrainPageBaker.Bake[/code], [code]TerrainColourBaker.Bake[/code], and [code]WorldspaceTerrainLod.BakeLodNoise[/code] without filesystem access. Accepts optional heightfield arrays ([code]default_height[/code], [code]height_cell_coords[/code], [code]height_cell_data[/code], optional [code]ring[/code] dictionary), colour/surface arrays ([code]colour_cell_coords[/code], [code]colour_cell_rgb[/code], optional [code]colour_cell_angles[/code], [code]colour_default_rgb[/code], [code]surface_cell_coords[/code], [code]surface_cell_data[/code], and explicit [code]tree_origin_x[/code]/[code]tree_origin_y[/code]/[code]tree_width[/code]/[code]tree_height[/code]/[code]tree_root_level[/code] when baking colours without heights), LOD noise DDS buffers ([code]noise_dds_bytes[/code], [code]detail_normals_dds_bytes[/code]), and optional [code]max_threads[/code] ([code]0[/code] for auto, [code]1[/code] for serial). Returns flat packed arrays for height pages (37x37 floats with apron), node metadata and 16-hex SHA-256 content hashes, colour/surface pages (33x33 RGBA8 with sRGB and tent-filtered mips), and noise mip means/chains, or [code]ok = false[/code] with [code]error[/code] when inputs are rejected.
 			</description>
 		</method>
 		<method name="bake_vertex_occlusion">
@@ -137,6 +196,24 @@
 				Creates a new texture-baking batch and returns its unique batch ID.
 			</description>
 		</method>
+		<method name="build_hlod_mega_chunks_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds cone-culled HLOD mega-chunks, Morton-sorted triangle buckets, quantized and octahedral-encoded vertex normals/attributes (with optional page-relative compressed positions), and optional two-level cluster DAGs purely from in-memory buffers across [WorkerThreadPool] with serial fallback.
+				[param spec] accepts [code]surfaces[/code] (an [Array] of surface [Dictionary] entries holding [code]vertex_count[/code], [code]index_count[/code], [code]vertex_data[/code], [code]attribute_data[/code], [code]index_data[/code], optional [code]materials_cull_back[/code], [code]max_tris_per_chunk[/code], [code]billboard[/code], [code]overlay[/code], [code]compressed[/code], [code]origin[/code], [code]page_origin[/code], [code]pack_positions[/code], [code]build_dag[/code], [code]dag_group_size[/code], and [code]dag_simplified_groups[/code]), shared [code]materials_cull_back[/code], [code]max_tris_per_chunk[/code], [code]allow_special[/code], [code]max_threads[/code], and an optional standalone [code]dag[/code] specification.
+				Returns [code]ok[/code], [code]surface_count[/code], [code]thread_count_used[/code], [code]results[/code], and optional [code]dag[/code].
+			</description>
+		</method>
+		<method name="build_scalp_cap_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Generates a hair scalp root cap mesh directly from in-memory skin geometry and strand roots/rest points across [WorkerThreadPool] worker threads (replacing C# [code]ScalpRootCap[/code] / [code]BuildScalpCap[/code]).
+				[param spec] accepts [code]skin_positions[/code] ([PackedFloat32Array]), optional [code]skin_indices[/code] ([PackedInt32Array]), [code]strand_roots[/code] ([PackedFloat32Array]) or [code]strand_rest[/code] with [code]strand_point_count[/code], and optional numeric keys [code]max_strands[/code], [code]reach[/code], [code]root_reach[/code], [code]up[/code], [code]lift[/code], [code]radius[/code], [code]step[/code], [code]fade_mm[/code], [code]hold_mm[/code], [code]bind_cell[/code], [code]bind_reach[/code], and [code]max_threads[/code].
+				Returns a [Dictionary] with [code]ok[/code], [code]error[/code], [code]positions[/code], [code]normals[/code], [code]uvs[/code], [code]density[/code], [code]skin_triangle[/code], [code]skin_bary[/code], [code]vertex_count[/code], [code]points_projected[/code], [code]beyond_reach[/code], [code]off_scalp[/code], [code]roots_off_skin[/code], and [code]unbound_count[/code].
+			</description>
+		</method>
 		<method name="composite_tint_layers_batch">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
@@ -145,11 +222,27 @@
 				An entry holds [code]pixels[/code], [code]width[/code], [code]height[/code], [code]mask[/code], [code]mask_width[/code], [code]mask_height[/code], [code]r[/code], [code]g[/code], [code]b[/code], [code]opacity[/code], [code]blend_op[/code], [code]use_texture_color[/code], [code]alpha_mask[/code] and [code]mask_has_alpha[/code].
 			</description>
 		</method>
+		<method name="compute_cube_tint_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Computes solid-angle-weighted linear and stored RGB means over 6 square cubemap faces supplied in [code]faces[/code] (each with [code]width[/code], optional [code]height[/code], [code]linear[/code], and [code]rgba8[/code] or [code]rgbaf[/code]). Accepts optional [code]reference_linear[/code] ([Vector3] or 3-float [PackedFloat32Array]) to return [code]parity_ratio[/code], and optional [code]max_threads[/code]. Returns a [Dictionary] with [code]ok[/code], [code]linear_mean[/code], [code]stored_mean[/code], [code]weight_sum[/code], and optional [code]parity_ratio[/code].
+			</description>
+		</method>
 		<method name="detect_hex_lattice_batch">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
 			<description>
 				Runs Fallout 4 hex-tiling lattice and slab-joint analysis in parallel across C++ worker threads for a batch of power-of-two normal and optional albedo DDS textures (or RGBA8 buffers), decoding albedo directly from the downsampled mip level. Non-power-of-two inputs return [code]ok = false[/code] so callers skip hex tiling or apply their own fallback.
+			</description>
+		</method>
+		<method name="emission_whole_moments">
+			<return type="PackedFloat64Array" />
+			<param index="0" name="rgba" type="PackedByteArray" />
+			<param index="1" name="width" type="int" />
+			<param index="2" name="height" type="int" />
+			<description>
+				Returns the six emission moments of an RGBA8 image: mean linear red, green and blue, then the same means weighted by alpha. Returns an empty array when the input is rejected.
 			</description>
 		</method>
 		<method name="enqueue_linear_mips_tail">
@@ -237,6 +330,17 @@
 				A clip holds [code]length[/code], [code]key_count[/code], [code]track_paths[/code], [code]translations[/code], [code]rotations[/code], [code]scales[/code] and [code]meta[/code].
 			</description>
 		</method>
+		<method name="pack_animation_batch_to_gpak_v1">
+			<return type="Dictionary" />
+			<param index="0" name="entries" type="Array" />
+			<param index="1" name="output_path" type="String" default="&quot;&quot;" />
+			<param index="2" name="options" type="Dictionary" default="{}" />
+			<description>
+				Compiles animation clip specifications directly into binary [code]RSRC[/code] v6 [Animation] payloads and/or forwards pre-built raw buffers (such as HKX/BA2 payloads or serialized [code].res[/code] bytes) in parallel across [WorkerThreadPool] into a single deterministic [code].gpak[/code] v1 archive via [method pack_gpak_batch_v1] with zero wave flush loop and zero game-data file reads.
+				Each entry [Dictionary] in [param entries] requires [code]path[/code], accepts optional [code]compress[/code] (default [code]true[/code]), and provides either [code]bytes[/code] ([PackedByteArray]), [code]clip[/code] ([Dictionary]), or inline clip keys ([code]length[/code], [code]key_count[/code], [code]track_paths[/code], [code]translations[/code], [code]rotations[/code], [code]scales[/code], optional [code]meta[/code], optional [code]loop_mode[/code]).
+				Options match [method pack_gpak_batch_v1] ([code]mount_prefix[/code], [code]is_delta[/code], [code]zstd_level[/code], [code]max_threads[/code]). Empty batches, duplicate/invalid paths, and malformed clips are rejected before writing. Returns the [method pack_gpak_batch_v1] result keys plus [code]item_count[/code], [code]clip_count[/code], [code]raw_count[/code], [code]failed_count[/code], and [code]errors[/code].
+			</description>
+		</method>
 		<method name="pack_gpak_batch_v1">
 			<return type="Dictionary" />
 			<param index="0" name="entries" type="Array" />
@@ -259,6 +363,15 @@
 				Returns a [Dictionary] with keys [code]ok[/code], [code]total[/code], [code]done[/code], [code]failed[/code], [code]fallback_count[/code], [code]fallback_entries[/code], [code]bytes_written[/code], [code]first_error[/code], and [code]elapsed_ms[/code].
 			</description>
 		</method>
+		<method name="pack_palette_atlas_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds a packed palette atlas purely in memory from triangle UVs, 3D positions, and per-vertex row weights, matching [code]PaletteAtlas.cs[/code] / [code]PaletteRaster.cs[/code]. Performs outside-triangle filtering, UV chart flood-fill extraction with grid stamp overlap checks, power-of-two shelf packing with affine transforms and vertex deduplication, and optional per-level interior/outline rasterization with 8-neighbor dilation.
+				[param spec] accepts [code]tris[/code] ([PackedInt32Array]), [code]positions[/code] ([PackedVector3Array] or flat [PackedFloat32Array]), [code]tex_uvs[/code] ([PackedFloat64Array]) or [code]uvs[/code] ([PackedFloat32Array] with optional [code]uv_scale[/code]/[code]uv_offset[/code]), [code]rows[/code] ([PackedFloat32Array]), optional [code]alpha_rows[/code] ([PackedFloat32Array]), [code]diffuse_width[/code], [code]diffuse_height[/code], and optional [code]cap[/code] (default [code]4096[/code]), [code]pad[/code] (default [code]4[/code]), [code]pack_attempts[/code] (default [code]64[/code]), [code]shrink[/code] (default [code]0.95[/code]), [code]max_outside_share[/code] (default [code]0.1[/code]), [code]levels[/code] ([PackedInt32Array]), [code]rasterize_all_levels[/code] ([bool]), and [code]max_threads[/code] ([int], default [code]0[/code] for auto, [code]1[/code] for serial).
+				Returns [code]ok[/code], [code]error[/code], [code]width[/code], [code]height[/code], [code]scale[/code], [code]chart_count[/code], [code]has_alpha_rows[/code], [code]vertex[/code], [code]uv[/code], [code]tris[/code], [code]rows[/code], [code]alpha_rows[/code], [code]tri_chart[/code], [code]affine[/code], [code]outside[/code], [code]levels[/code], and [code]thread_count_used[/code].
+			</description>
+		</method>
 		<method name="pack_resources_batch_to_gpak">
 			<return type="Dictionary" />
 			<param index="0" name="virtual_paths" type="PackedStringArray" />
@@ -279,11 +392,39 @@
 				[code]kind[/code] is [code]uv[/code], [code]atlas[/code] or [code]effect_atlas[/code].
 			</description>
 		</method>
+		<method name="rebake_hlod_atlas_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Pure in-memory HLOD atlas rebaker supporting modes [code]"rebake"[/code] (triangle rasterization, trilinear mip sampling, and multi-pass gutter dilation), [code]"overlay"[/code], [code]"overlay_raw"[/code] (supersampled overlay shading with deterministic row-ordered fallback mean), and [code]"palette"[/code] (direct clamped palette atlas baking). Parallelizes row bands and rows across [WorkerThreadPool] with a serial fallback when single-threaded or nested inside a pool task.
+				Accepts [code]mode[/code], [code]size[/code] (default [code]256[/code], max [code]4096[/code]), [code]max_threads[/code] (default [code]0[/code]), and mode-specific keys: [code]gutter_passes[/code], [code]normal_source[/code]/[code]smooth_spec_source[/code] ([code]width[/code], [code]height[/code], [code]data[/code]), [code]atlas_uvs[/code], [code]source_uvs[/code], [code]indices[/code] for [code]"rebake"[/code]; [code]source[/code]/[code]palette[/code] ([code]width[/code], [code]height[/code], [code]rgba[/code]), [code]samples_per_axis[/code], [code]min_coverage[/code], [code]palette_color[/code], [code]palette_alpha[/code], [code]palette_color_row[/code], [code]base_r[/code]/[code]base_g[/code]/[code]base_b[/code]/[code]base_a[/code], [code]scale[/code], [code]use_vertex_color[/code], [code]use_vertex_alpha[/code], and [code]vertex_r[/code]/[code]vertex_g[/code]/[code]vertex_b[/code]/[code]vertex_a[/code] for overlay/palette modes. Returns [code]ok = false[/code] with [code]error[/code] on malformed input, non-finite values, invalid indices, or allocation failure.
+			</description>
+		</method>
 		<method name="set_vram_budget_mb">
 			<return type="void" />
 			<param index="0" name="budget_mb" type="int" />
 			<description>
 				Sets the VRAM working-set budget in megabytes, clamped to [code][128, 1920][/code].
+			</description>
+		</method>
+		<method name="spec_full_layer">
+			<return type="PackedFloat64Array" />
+			<param index="0" name="smoothness" type="PackedFloat32Array" />
+			<param index="1" name="weight" type="PackedFloat64Array" />
+			<description>
+				Multiplies each smoothness value by the three diffuse weights. Returns a layer of three values per texel, or an empty array when [param weight] does not hold three values.
+			</description>
+		</method>
+		<method name="spec_tint_group">
+			<return type="Dictionary" />
+			<param index="0" name="ss_rgba" type="PackedByteArray" />
+			<param index="1" name="width" type="int" />
+			<param index="2" name="height" type="int" />
+			<param index="3" name="parts" type="Array" />
+			<param index="4" name="diffuse_groups" type="int" />
+			<param index="5" name="peak" type="float" />
+			<description>
+				Composes the specular tint of one group and encodes it. [param ss_rgba] holds four bytes per texel and its red channel gives smoothness. Each entry of [param parts] is a Dictionary with [code]uvs[/code], [code]tris[/code], [code]uv_scale[/code], [code]uv_offset[/code], [code]clamp[/code], [code]tint[/code], [code]diffuse_group[/code] and [code]diffuse_weight[/code]. Returns [code]{"ok": false}[/code] when the sizes do not match, else [code]ok[/code], [code]spec[/code], [code]smoothness[/code], [code]diffuse_layers[/code] and [code]guard[/code].
 			</description>
 		</method>
 		<method name="submit_batch">
@@ -293,11 +434,79 @@
 				Submits the batch for asynchronous execution on the worker thread pool.
 			</description>
 		</method>
+		<method name="tone_from_rgba8">
+			<return type="Dictionary" />
+			<param index="0" name="rgba" type="PackedByteArray" />
+			<param index="1" name="width" type="int" />
+			<param index="2" name="height" type="int" />
+			<param index="3" name="alpha_threshold" type="float" />
+			<param index="4" name="max_size" type="int" />
+			<param index="5" name="alpha_weighted" type="bool" />
+			<param index="6" name="linear" type="bool" />
+			<description>
+				Downsamples an RGBA8 image to at most [param max_size] texels per side, the same as the HLOD tone texture. Returns a Dictionary with width, height, colour (RGB floats) and coverage (floats). Returns an empty Dictionary when the input is rejected.
+			</description>
+		</method>
+		<method name="tone_opacity_remap_rgba8">
+			<return type="PackedByteArray" />
+			<param index="0" name="rgba" type="PackedByteArray" />
+			<param index="1" name="low" type="float" />
+			<param index="2" name="high" type="float" />
+			<description>
+				Returns a copy of RGBA8 [param rgba] with each texel's alpha remapped into [param low]..[param high] and written to RGB as grey, with alpha set to 255.
+			</description>
+		</method>
 		<method name="wait_batch">
 			<return type="Array" />
 			<param index="0" name="batch_id" type="int" />
 			<description>
 				Waits for [param batch_id] to finish and returns an [Array] of [Dictionary] entries with keys [code]job_id[/code], [code]data[/code], [code]width[/code], [code]height[/code], [code]mip_count[/code], [code]scale[/code], [code]reference_offset[/code], and [code]slope_residual[/code].
+			</description>
+		</method>
+		<method name="bake_hlod_layers_batch">
+			<return type="Array" />
+			<param index="0" name="specs" type="Array" />
+			<param index="1" name="max_threads" type="int" default="0" />
+			<description>
+				Bakes HLOD layers for each spec in [param specs] and returns the results as an Array. [param max_threads] limits the threads used.
+			</description>
+		</method>
+		<method name="bake_npc_rigs_batch">
+			<return type="Dictionary" />
+			<param index="0" name="radicle_lib_path" type="String" />
+			<param index="1" name="specs" type="TypedArray[Dictionary]" />
+			<param index="2" name="max_threads" type="int" default="0" />
+			<description>
+				Bakes NPC rig data for each spec in [param specs]. When a spec needs game data, it is read through the Radicle library at [param radicle_lib_path]. Returns a Dictionary of results.
+			</description>
+		</method>
+		<method name="bake_worldspace_cells_batch">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Bakes the worldspace cells described by [param spec] and returns a Dictionary of results.
+			</description>
+		</method>
+		<method name="select_hlod_nodes_batch">
+			<return type="PackedInt32Array" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Selects the HLOD nodes described by [param spec] and returns their indices.
+			</description>
+		</method>
+		<method name="select_quadtree_lod_batch">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Selects quadtree LOD for the spec in [param spec] and returns a Dictionary of the selections.
+			</description>
+		</method>
+		<method name="step_cloth_chains_batch">
+			<return type="Array" />
+			<param index="0" name="chains" type="Array" />
+			<param index="1" name="max_threads" type="int" default="0" />
+			<description>
+				Steps each cloth chain in [param chains] and returns the results as an Array. [param max_threads] limits the threads used.
 			</description>
 		</method>
 	</methods>

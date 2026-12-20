@@ -301,10 +301,15 @@ _FORCE_INLINE_ VertexCacheResult<TVertexFormat> resolve_cached_va(TMeshStorage *
 }
 
 template <typename TMeshStorage, typename TSurf>
-_FORCE_INLINE_ bool resolve_surface_indirect(TMeshStorage *p_ms, TSurf *p_surf, uint32_t p_gen, bool p_pass2_only) {
+_FORCE_INLINE_ bool resolve_surface_indirect(TMeshStorage *p_ms, TSurf *p_surf, uint32_t p_gen, bool p_shadow_pass, bool p_pass2_only) {
 	if (unlikely(p_surf->indirect_gen != p_gen)) {
-		p_surf->indirect_flags = (p_ms->mesh_surface_has_indirect_draw(p_surf->surface) ? 1u : 0u) | (p_ms->mesh_surface_has_indirect_draw_pass2(p_surf->surface) ? 2u : 0u);
+		p_surf->indirect_flags = (p_ms->mesh_surface_has_indirect_draw(p_surf->surface) ? 1u : 0u) |
+				(p_ms->mesh_surface_has_indirect_draw_pass2(p_surf->surface) ? 2u : 0u) |
+				((p_surf->surface_shadow && p_ms->mesh_surface_has_indirect_draw_shadow(p_surf->surface_shadow)) ? 4u : 0u);
 		p_surf->indirect_gen = p_gen;
+	}
+	if (p_shadow_pass) {
+		return (p_surf->indirect_flags & 4u) != 0;
 	}
 	return (p_surf->indirect_flags & 1u) != 0 || (p_pass2_only && (p_surf->indirect_flags & 2u) != 0);
 }

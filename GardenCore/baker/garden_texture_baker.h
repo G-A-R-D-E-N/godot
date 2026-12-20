@@ -162,6 +162,11 @@ public:
 			const Array &p_items,
 			const Ref<GpakWriter> &p_writer,
 			int p_compression_mode = GpakWriter::COMPRESSION_ZSTD);
+	Dictionary pack_animation_batch_to_gpak_v1(
+			const Array &p_entries,
+			const String &p_output_path = String(),
+			const Dictionary &p_options = Dictionary());
+	Dictionary pack_palette_atlas_v1(const Dictionary &p_spec);
 	Array palette_bake_batch(const Array &p_specs);
 	Array composite_tint_layers_batch(const Array &p_specs);
 	PackedByteArray apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts);
@@ -177,14 +182,42 @@ public:
 			const PackedByteArray &p_rgba,
 			const PackedFloat64Array &p_layer,
 			const Dictionary &p_spec);
+	PackedFloat64Array emission_whole_moments(const PackedByteArray &p_rgba, int p_width, int p_height);
+	PackedFloat64Array spec_full_layer(const PackedFloat32Array &p_smoothness, const PackedFloat64Array &p_weight);
+	Dictionary spec_tint_group(
+			const PackedByteArray &p_ss_rgba,
+			int p_width,
+			int p_height,
+			const Array &p_parts,
+			int p_diffuse_groups,
+			double p_peak);
 	Dictionary far_shadow_raster_region(const Dictionary &p_spec);
 	Array step_cloth_chains_batch(const Array &p_chains, int p_max_threads = 0);
+	Dictionary tone_from_rgba8(
+			const PackedByteArray &p_rgba,
+			int p_width,
+			int p_height,
+			float p_alpha_threshold,
+			int p_max_size,
+			bool p_alpha_weighted,
+			bool p_linear);
+	PackedByteArray tone_opacity_remap_rgba8(const PackedByteArray &p_rgba, float p_low, float p_high);
 	Dictionary select_quadtree_lod_batch(const Dictionary &p_spec);
 	PackedInt32Array select_hlod_nodes_batch(const Dictionary &p_spec);
 	Dictionary bake_sun_cookie(const Dictionary &p_spec);
+	Dictionary bake_detail_mask_v1(const Dictionary &p_spec);
 	Dictionary bake_ground_occlusion_v1(const Dictionary &p_spec);
+	Dictionary bake_hair_strands_v1(const Dictionary &p_spec);
+	Dictionary bake_hlod_ao_self_v1(const Dictionary &p_spec);
+	Dictionary bake_hlod_mips_v1(const Dictionary &p_spec);
+	Dictionary bake_palette_row_v1(const Dictionary &p_spec);
 	Dictionary bake_room_leaks_v1(const Dictionary &p_spec);
+	Dictionary bake_skin_scatter_v1(const Dictionary &p_spec);
+	Dictionary bake_terrain_lod_pages_v1(const Dictionary &p_spec);
+	Dictionary build_scalp_cap_v1(const Dictionary &p_spec);
+	Dictionary compute_cube_tint_v1(const Dictionary &p_spec);
 	Dictionary project_hair_skin_v1(const Dictionary &p_spec);
+	Dictionary rebake_hlod_atlas_v1(const Dictionary &p_spec);
 	Dictionary pack_ba2_audio_batch_to_gpak(
 			const String &p_radicle_lib_path,
 			const PackedStringArray &p_ba2_paths,
@@ -204,6 +237,8 @@ public:
 	String locate_loose_cached(int64_t p_session_id, const PackedStringArray &p_rel_paths);
 	void close_loose_cache_session(int64_t p_session_id);
 	Array bake_hlod_layers_batch(const Array &p_specs, int p_max_threads = 0);
+	Dictionary bake_hlod_layers_v1(const Dictionary &p_spec);
+	Dictionary build_hlod_mega_chunks_v1(const Dictionary &p_spec);
 };
 
 VARIANT_ENUM_CAST(GardenTextureBaker::Backend);

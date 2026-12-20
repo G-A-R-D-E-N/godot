@@ -31,6 +31,7 @@
 #include "baker_hex_tiling.h"
 
 #include "baker_dds_codec.h"
+#include "baker_hex_fields.h"
 #include "baker_hex_joints.h"
 
 #include "core/object/worker_thread_pool.h"
@@ -46,77 +47,19 @@ namespace GardenBaker {
 
 namespace {
 
-static constexpr double HEX_MIN_SLOPE_VARIANCE = 1e-5;
-static constexpr double HEX_MAX_SEAM_RATIO_CAP = 1e6;
-static constexpr double HEX_MIN_NZ = 0.05;
-static constexpr double HEX_TWO_PI = 6.28318530717958647692;
-
-inline int wrap_index(int p_v, int p_n) {
-	const int m = p_v % p_n;
-	return m < 0 ? m + p_n : m;
-}
 
 inline bool is_pow2_pos(int p_v) {
 	return p_v > 0 && (p_v & (p_v - 1)) == 0;
 }
 
-int compute_pow2_downsample_factor(int p_w, int p_h, int p_max_side) {
-	int factor = 1;
-	const int limit = std::max(1, p_max_side);
-	while (std::max(p_w / factor, p_h / factor) > limit && (p_w / factor) > 1 && (p_h / factor) > 1) {
-		factor <<= 1;
+// Largest power of two <= p_v, for p_v >= 1.
+inline int floor_pow2(int p_v) {
+	int r = 1;
+	while (r <= p_v / 2) {
+		r *= 2;
 	}
-	return factor;
+	return r;
 }
-
-struct HexChannel {
-	std::vector<double> r;
-	int width = 0;
-	int height = 0;
-
-	double at(double p_u, double p_v) const {
-		const double fu = p_u - std::floor(p_u);
-		const double fv = p_v - std::floor(p_v);
-		const double x = fu * width;
-		const double y = fv * height;
-		const int ix = static_cast<int>(std::floor(x));
-		const int iy = static_cast<int>(std::floor(y));
-		const double fx = x - ix;
-		const double fy = y - iy;
-		const int x0 = wrap_index(ix, width);
-		const int y0 = wrap_index(iy, height);
-		const int x1 = (x0 + 1) % width;
-		const int y1 = (y0 + 1) % height;
-		const double r00 = r[static_cast<size_t>(y0) * width + x0];
-		const double r01 = r[static_cast<size_t>(y0) * width + x1];
-		const double r10 = r[static_cast<size_t>(y1) * width + x0];
-		const double r11 = r[static_cast<size_t>(y1) * width + x1];
-		return (r00 * (1.0 - fx) + r01 * fx) * (1.0 - fy) + (r10 * (1.0 - fx) + r11 * fx) * fy;
-	}
-
-	double far_max(double p_radius_tiles) const {
-		double far_val = -std::numeric_limits<double>::max();
-		const double r2 = p_radius_tiles * p_radius_tiles;
-		for (int row = 0; row < height; row++) {
-			const double dy = static_cast<double>(std::min(row, height - row)) / static_cast<double>(height);
-			for (int col = 0; col < width; col++) {
-				const double dx = static_cast<double>(std::min(col, width - col)) / static_cast<double>(width);
-				if (dx * dx + dy * dy >= r2) {
-					far_val = std::max(far_val, r[static_cast<size_t>(row) * width + col]);
-				}
-			}
-		}
-		return far_val;
-	}
-};
-
-struct HexField {
-	std::vector<HexChannel> channels;
-	bool flat = true;
-	double seam = 0.0;
-	double density = 1.0;
-	HexGridResult grid;
-};
 
 struct HexLatticeResult {
 	bool ok = false;
@@ -131,224 +74,6 @@ struct HexLatticeResult {
 	double density = 1.0;
 	HexGridResult grid;
 };
-
-void fft_1d(double *p_re, double *p_im, int p_n, bool p_inverse) {
-	for (int i = 1, j = 0; i < p_n; i++) {
-		int bit = p_n >> 1;
-		for (; j & bit; bit >>= 1) {
-			j ^= bit;
-		}
-		j ^= bit;
-		if (i < j) {
-			std::swap(p_re[i], p_re[j]);
-			std::swap(p_im[i], p_im[j]);
-		}
-	}
-	const double sign = p_inverse ? 1.0 : -1.0;
-	for (int len = 2; len <= p_n; len <<= 1) {
-		const double ang = sign * HEX_TWO_PI / static_cast<double>(len);
-		const double wr_step = std::cos(ang);
-		const double wi_step = std::sin(ang);
-		const int half = len >> 1;
-		for (int i = 0; i < p_n; i += len) {
-			double wr = 1.0;
-			double wi = 0.0;
-			for (int j = 0; j < half; j++) {
-				const double ur = p_re[i + j];
-				const double ui = p_im[i + j];
-				const double vr = p_re[i + j + half] * wr - p_im[i + j + half] * wi;
-				const double vi = p_re[i + j + half] * wi + p_im[i + j + half] * wr;
-				p_re[i + j] = ur + vr;
-				p_im[i + j] = ui + vi;
-				p_re[i + j + half] = ur - vr;
-				p_im[i + j + half] = ui - vi;
-				const double nwr = wr * wr_step - wi * wi_step;
-				wi = wr * wi_step + wi * wr_step;
-				wr = nwr;
-			}
-		}
-	}
-	if (p_inverse) {
-		const double inv_n = 1.0 / static_cast<double>(p_n);
-		for (int i = 0; i < p_n; i++) {
-			p_re[i] *= inv_n;
-			p_im[i] *= inv_n;
-		}
-	}
-}
-
-void fft_2d(std::vector<double> &r_re, std::vector<double> &r_im, int p_w, int p_h, bool p_inverse) {
-	for (int y = 0; y < p_h; y++) {
-		fft_1d(r_re.data() + static_cast<size_t>(y) * p_w, r_im.data() + static_cast<size_t>(y) * p_w, p_w, p_inverse);
-	}
-	std::vector<double> col_re(static_cast<size_t>(p_h));
-	std::vector<double> col_im(static_cast<size_t>(p_h));
-	for (int x = 0; x < p_w; x++) {
-		for (int y = 0; y < p_h; y++) {
-			col_re[static_cast<size_t>(y)] = r_re[static_cast<size_t>(y) * p_w + x];
-			col_im[static_cast<size_t>(y)] = r_im[static_cast<size_t>(y) * p_w + x];
-		}
-		fft_1d(col_re.data(), col_im.data(), p_h, p_inverse);
-		for (int y = 0; y < p_h; y++) {
-			r_re[static_cast<size_t>(y) * p_w + x] = col_re[static_cast<size_t>(y)];
-			r_im[static_cast<size_t>(y) * p_w + x] = col_im[static_cast<size_t>(y)];
-		}
-	}
-}
-
-double wrap_ratio(const std::vector<double> &p_g, int p_w, int p_h, bool p_columns, bool p_differenced) {
-	const int along = p_columns ? p_w : p_h;
-	const int across = p_columns ? p_h : p_w;
-	if (along < 2) {
-		return 0.0;
-	}
-	std::vector<double> pair(static_cast<size_t>(along), 0.0);
-	for (int s = 0; s < across; s++) {
-		for (int t = 0; t < along; t++) {
-			const size_t i = p_columns ? (static_cast<size_t>(s) * p_w + t) : (static_cast<size_t>(t) * p_w + s);
-			double v = p_g[i];
-			if (!p_differenced) {
-				const size_t j = p_columns
-						? (static_cast<size_t>(s) * p_w + ((t + 1) % p_w))
-						: (static_cast<size_t>((t + 1) % p_h) * p_w + s);
-				v -= p_g[j];
-			}
-			pair[static_cast<size_t>(t)] += v * v;
-		}
-	}
-	const double edge = pair[static_cast<size_t>(along - 1)] / static_cast<double>(across);
-	double rest = 0.0;
-	for (int t = 0; t < along - 1; t++) {
-		rest = std::max(rest, pair[static_cast<size_t>(t)] / static_cast<double>(across));
-	}
-	return edge > 0.0 ? std::min(edge / std::max(rest, 1e-18), HEX_MAX_SEAM_RATIO_CAP) : 0.0;
-}
-
-HexField correlate_fields(std::vector<double> &r_p, std::vector<double> &r_q, int p_w, int p_h, bool p_differenced) {
-	HexField out;
-	const size_t count = static_cast<size_t>(p_w) * static_cast<size_t>(p_h);
-	std::vector<double> *grids[2] = { &r_p, &r_q };
-	double vars[2] = { 0.0, 0.0 };
-	double total = 0.0;
-	double density = 0.0;
-
-	for (int k = 0; k < 2; k++) {
-		std::vector<double> &g = *grids[k];
-		double sum = 0.0;
-		for (size_t i = 0; i < count; i++) {
-			sum += g[i];
-		}
-		const double mean = sum / static_cast<double>(count);
-		double v = 0.0;
-		double l1 = 0.0;
-		for (size_t i = 0; i < count; i++) {
-			g[i] -= mean;
-			v += g[i] * g[i];
-			l1 += std::abs(g[i]);
-		}
-		vars[k] = v / static_cast<double>(count);
-		total += vars[k];
-		const double avg_l1 = l1 / static_cast<double>(count);
-		density += avg_l1 * avg_l1;
-	}
-	if (!(total >= HEX_MIN_SLOPE_VARIANCE)) {
-		out.flat = true;
-		return out;
-	}
-
-	out.flat = false;
-	out.density = std::min(density / total, 1.0);
-	double seam = 0.0;
-	for (int k = 0; k < 2; k++) {
-		if (!(vars[k] >= HEX_MIN_SLOPE_VARIANCE * 0.01)) {
-			continue;
-		}
-		std::vector<double> &re = *grids[k];
-		if (p_differenced) {
-			seam = std::max(seam, wrap_ratio(re, p_w, p_h, k == 0, true));
-		} else {
-			seam = std::max(seam, std::max(wrap_ratio(re, p_w, p_h, true, false), wrap_ratio(re, p_w, p_h, false, false)));
-		}
-		std::vector<double> im(count, 0.0);
-		fft_2d(re, im, p_w, p_h, false);
-		for (size_t i = 0; i < count; i++) {
-			re[i] = re[i] * re[i] + im[i] * im[i];
-			im[i] = 0.0;
-		}
-		fft_2d(re, im, p_w, p_h, true);
-		const double r0 = re[0];
-		if (r0 > 0.0) {
-			for (size_t i = 0; i < count; i++) {
-				re[i] /= r0;
-			}
-		}
-		HexChannel ch;
-		ch.r = re;
-		ch.width = p_w;
-		ch.height = p_h;
-		out.channels.push_back(std::move(ch));
-	}
-	out.seam = seam;
-	return out;
-}
-
-HexField build_normal_field(const std::vector<uint8_t> &p_px, int p_w, int p_h, const HexOptions &p_o) {
-	const int factor = compute_pow2_downsample_factor(p_w, p_h, p_o.max_side);
-	const int sw = p_w / factor;
-	const int sh = p_h / factor;
-	std::vector<double> p(static_cast<size_t>(sw) * sh, 0.0);
-	std::vector<double> q(static_cast<size_t>(sw) * sh, 0.0);
-	for (int r = 0; r < p_h; r++) {
-		const int row = (r / factor) * sw;
-		for (int c = 0; c < p_w; c++) {
-			const size_t off = (static_cast<size_t>(r) * p_w + c) * 4u;
-			const double nx = 2.0 * (p_px[off + 0] / 255.0) - 1.0;
-			const double ny = 2.0 * (p_px[off + 1] / 255.0) - 1.0;
-			const double nz = std::sqrt(std::max(0.0, 1.0 - nx * nx - ny * ny));
-			if (nz <= HEX_MIN_NZ) {
-				continue;
-			}
-			const size_t i = static_cast<size_t>(row + (c / factor));
-			p[i] -= nx / nz;
-			q[i] += ny / nz;
-		}
-	}
-	const double inv = 1.0 / (static_cast<double>(factor) * static_cast<double>(factor));
-	for (size_t i = 0; i < p.size(); i++) {
-		p[i] *= inv;
-		q[i] *= inv;
-	}
-	HexField field = correlate_fields(p, q, sw, sh, false);
-	if (!field.flat && p_o.slab_grids) {
-		field.grid = measure_hex_joints(p_px, p_w, p_h, p_o);
-	}
-	return field;
-}
-
-HexField build_albedo_field(const std::vector<uint8_t> &p_px, int p_w, int p_h, int p_max_side) {
-	const int factor = compute_pow2_downsample_factor(p_w, p_h, p_max_side);
-	const int sw = p_w / factor;
-	const int sh = p_h / factor;
-	std::vector<double> lum(static_cast<size_t>(sw) * sh, 0.0);
-	for (int r = 0; r < p_h; r++) {
-		const int row = (r / factor) * sw;
-		for (int c = 0; c < p_w; c++) {
-			const size_t off = (static_cast<size_t>(r) * p_w + c) * 4u;
-			lum[static_cast<size_t>(row + (c / factor))] += (0.2126 * p_px[off + 0] + 0.7152 * p_px[off + 1] + 0.0722 * p_px[off + 2]) / 255.0;
-		}
-	}
-	const double inv = 1.0 / (static_cast<double>(factor) * static_cast<double>(factor));
-	std::vector<double> p(static_cast<size_t>(sw) * sh, 0.0);
-	std::vector<double> q(static_cast<size_t>(sw) * sh, 0.0);
-	for (int r = 0; r < sh; r++) {
-		for (int c = 0; c < sw; c++) {
-			const double l = lum[static_cast<size_t>(r) * sw + c];
-			p[static_cast<size_t>(r) * sw + c] = (lum[static_cast<size_t>(r) * sw + ((c + 1) % sw)] - l) * inv;
-			q[static_cast<size_t>(r) * sw + c] = (lum[static_cast<size_t>((r + 1) % sh) * sw + c] - l) * inv;
-		}
-	}
-	return correlate_fields(p, q, sw, sh, true);
-}
 
 double min_channel_corr(const std::vector<const HexChannel *> &p_channels, double p_u, double p_v) {
 	double corr = std::numeric_limits<double>::max();
@@ -512,7 +237,10 @@ void run_hex_job(HexJob &r_job) {
 		return;
 	}
 
-	const HexField normal_field = build_normal_field(norm_px, nw, nh, r_job.options);
+	HexField normal_field;
+	if (hex_normal_field(norm_px, nw, nh, 4, r_job.options.max_side, r_job.options, normal_field) != OK) {
+		return;
+	}
 	HexField albedo_field;
 	const HexField *albedo_ptr = nullptr;
 	std::vector<uint8_t> alb_px;
@@ -529,7 +257,9 @@ void run_hex_job(HexJob &r_job) {
 		}
 	}
 	if (!alb_px.empty()) {
-		albedo_field = build_albedo_field(alb_px, aw, ah, r_job.options.max_side);
+		if (hex_albedo_field(alb_px, aw, ah, 4, r_job.options.max_side, albedo_field) != OK) {
+			return;
+		}
 		albedo_ptr = &albedo_field;
 	}
 
@@ -554,7 +284,7 @@ HexJob parse_hex_job_spec(const Dictionary &p_s) {
 	j.albedo_rgba8 = PackedByteArray(p_s.get("albedo_rgba8", PackedByteArray()));
 	j.albedo_w = int(p_s.get("albedo_width", 0));
 	j.albedo_h = int(p_s.get("albedo_height", 0));
-	j.options.max_side = std::max(16, int(p_s.get("max_side", 256)));
+	j.options.max_side = floor_pow2(std::max(16, int(p_s.get("max_side", 256))));
 	j.options.min_lattice_corr = double(p_s.get("min_lattice_correlation", 0.5));
 	j.options.max_stochastic_corr = double(p_s.get("max_stochastic_correlation", 0.2));
 	j.options.far_radius_tiles = double(p_s.get("far_radius_tiles", 0.125));

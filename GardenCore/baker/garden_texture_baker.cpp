@@ -30,22 +30,28 @@
 
 #include "garden_texture_baker.h"
 
+#include "baker_anim_gpak.h"
 #include "baker_animation_batch.h"
 #include "baker_audio_batch.h"
 #include "baker_cubemap_layer.h"
 #include "baker_dds_batch.h"
 #include "baker_far_shadow_raster.h"
 #include "baker_gpak_writer.h"
+#include "baker_hair_scalp_cap.h"
+#include "baker_hair_strands.h"
 #include "baker_hex_tiling.h"
+#include "baker_hlod_layers_pack.h"
 #include "baker_nif_converter.h"
 #include "baker_npc_rig_batch.h"
 #include "baker_openpbr_heights.h"
 #include "baker_openpbr_slots.h"
+#include "baker_palette_atlas.h"
 #include "baker_palette_bake.h"
 #include "baker_resource_batch.h"
 #include "baker_scene_emitter.h"
 #include "baker_skin_tint.h"
 #include "baker_skin_tint_batch.h"
+#include "baker_terrain_lod_pages.h"
 #include "baker_vertex_occlusion.h"
 #include "baker_worldspace_batch.h"
 
@@ -519,6 +525,17 @@ Dictionary GardenTextureBaker::pack_animation_batch_to_gpak(
 	return GardenBaker::execute_animation_batch(p_virtual_paths, p_items, p_writer, p_compression_mode);
 }
 
+Dictionary GardenTextureBaker::pack_animation_batch_to_gpak_v1(
+		const Array &p_entries,
+		const String &p_output_path,
+		const Dictionary &p_options) {
+	return GardenBaker::execute_animation_batch_to_gpak_v1(p_entries, p_output_path, p_options);
+}
+
+Dictionary GardenTextureBaker::pack_palette_atlas_v1(const Dictionary &p_spec) {
+	return GardenBaker::pack_palette_atlas_v1(p_spec);
+}
+
 Array GardenTextureBaker::palette_bake_batch(const Array &p_specs) {
 	return GardenBaker::palette_bake_batch(p_specs);
 }
@@ -576,6 +593,13 @@ Dictionary GardenTextureBaker::far_shadow_raster_region(const Dictionary &p_spec
 	request.tests = p_spec.get("tests", Dictionary());
 	return GardenBaker::far_shadow_raster_region(request);
 }
+Dictionary GardenTextureBaker::bake_hair_strands_v1(const Dictionary &p_spec) {
+	return GardenBaker::bake_hair_strands_v1(p_spec);
+}
+
+Dictionary GardenTextureBaker::bake_hlod_layers_v1(const Dictionary &p_spec) {
+	return GardenBaker::bake_hlod_layers_v1(p_spec);
+}
 void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_backend"), &GardenTextureBaker::get_backend);
 	ClassDB::bind_method(D_METHOD("get_backend_name"), &GardenTextureBaker::get_backend_name);
@@ -626,6 +650,12 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("pack_animation_batch_to_gpak", "virtual_paths", "items", "writer", "compression_mode"),
 			&GardenTextureBaker::pack_animation_batch_to_gpak,
 			DEFVAL(GpakWriter::COMPRESSION_ZSTD));
+	ClassDB::bind_method(
+			D_METHOD("pack_animation_batch_to_gpak_v1", "entries", "output_path", "options"),
+			&GardenTextureBaker::pack_animation_batch_to_gpak_v1,
+			DEFVAL(String()),
+			DEFVAL(Dictionary()));
+	ClassDB::bind_method(D_METHOD("pack_palette_atlas_v1", "spec"), &GardenTextureBaker::pack_palette_atlas_v1);
 	ClassDB::bind_method(D_METHOD("palette_bake_batch", "specs"), &GardenTextureBaker::palette_bake_batch);
 	ClassDB::bind_method(D_METHOD("composite_tint_layers_batch", "specs"), &GardenTextureBaker::composite_tint_layers_batch);
 	ClassDB::bind_method(D_METHOD("apply_rgb_luts", "pixels", "luts"), &GardenTextureBaker::apply_rgb_luts);
@@ -635,6 +665,15 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("bake_cubemap_atlas_layer", "rgba", "layer", "spec"),
 			&GardenTextureBaker::bake_cubemap_atlas_layer);
+	ClassDB::bind_method(
+			D_METHOD("emission_whole_moments", "rgba", "width", "height"),
+			&GardenTextureBaker::emission_whole_moments);
+	ClassDB::bind_method(
+			D_METHOD("spec_full_layer", "smoothness", "weight"),
+			&GardenTextureBaker::spec_full_layer);
+	ClassDB::bind_method(
+			D_METHOD("spec_tint_group", "ss_rgba", "width", "height", "parts", "diffuse_groups", "peak"),
+			&GardenTextureBaker::spec_tint_group);
 	ClassDB::bind_method(
 			D_METHOD("far_shadow_raster_region", "spec"),
 			&GardenTextureBaker::far_shadow_raster_region);
@@ -647,6 +686,12 @@ void GardenTextureBaker::_bind_methods() {
 			&GardenTextureBaker::step_cloth_chains_batch,
 			DEFVAL(0));
 	ClassDB::bind_method(
+			D_METHOD("tone_from_rgba8", "rgba", "width", "height", "alpha_threshold", "max_size", "alpha_weighted", "linear"),
+			&GardenTextureBaker::tone_from_rgba8);
+	ClassDB::bind_method(
+			D_METHOD("tone_opacity_remap_rgba8", "rgba", "low", "high"),
+			&GardenTextureBaker::tone_opacity_remap_rgba8);
+	ClassDB::bind_method(
 			D_METHOD("select_quadtree_lod_batch", "spec"),
 			&GardenTextureBaker::select_quadtree_lod_batch);
 	ClassDB::bind_method(
@@ -656,14 +701,44 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_sun_cookie", "spec"),
 			&GardenTextureBaker::bake_sun_cookie);
 	ClassDB::bind_method(
+			D_METHOD("bake_detail_mask_v1", "spec"),
+			&GardenTextureBaker::bake_detail_mask_v1);
+	ClassDB::bind_method(
 			D_METHOD("bake_ground_occlusion_v1", "spec"),
 			&GardenTextureBaker::bake_ground_occlusion_v1);
+	ClassDB::bind_method(
+			D_METHOD("bake_hair_strands_v1", "spec"),
+			&GardenTextureBaker::bake_hair_strands_v1);
+	ClassDB::bind_method(
+			D_METHOD("bake_hlod_ao_self_v1", "spec"),
+			&GardenTextureBaker::bake_hlod_ao_self_v1);
+	ClassDB::bind_method(
+			D_METHOD("bake_hlod_mips_v1", "spec"),
+			&GardenTextureBaker::bake_hlod_mips_v1);
+	ClassDB::bind_method(
+			D_METHOD("bake_palette_row_v1", "spec"),
+			&GardenTextureBaker::bake_palette_row_v1);
 	ClassDB::bind_method(
 			D_METHOD("bake_room_leaks_v1", "spec"),
 			&GardenTextureBaker::bake_room_leaks_v1);
 	ClassDB::bind_method(
+			D_METHOD("bake_skin_scatter_v1", "spec"),
+			&GardenTextureBaker::bake_skin_scatter_v1);
+	ClassDB::bind_method(
+			D_METHOD("bake_terrain_lod_pages_v1", "spec"),
+			&GardenTextureBaker::bake_terrain_lod_pages_v1);
+	ClassDB::bind_method(
+			D_METHOD("build_scalp_cap_v1", "spec"),
+			&GardenTextureBaker::build_scalp_cap_v1);
+	ClassDB::bind_method(
+			D_METHOD("compute_cube_tint_v1", "spec"),
+			&GardenTextureBaker::compute_cube_tint_v1);
+	ClassDB::bind_method(
 			D_METHOD("project_hair_skin_v1", "spec"),
 			&GardenTextureBaker::project_hair_skin_v1);
+	ClassDB::bind_method(
+			D_METHOD("rebake_hlod_atlas_v1", "spec"),
+			&GardenTextureBaker::rebake_hlod_atlas_v1);
 	ClassDB::bind_method(
 			D_METHOD("open_loose_cache_session", "radicle_lib_path", "roots"),
 			&GardenTextureBaker::open_loose_cache_session);
@@ -677,6 +752,12 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_hlod_layers_batch", "specs", "max_threads"),
 			&GardenTextureBaker::bake_hlod_layers_batch,
 			DEFVAL(0));
+	ClassDB::bind_method(
+			D_METHOD("bake_hlod_layers_v1", "spec"),
+			&GardenTextureBaker::bake_hlod_layers_v1);
+	ClassDB::bind_method(
+			D_METHOD("build_hlod_mega_chunks_v1", "spec"),
+			&GardenTextureBaker::build_hlod_mega_chunks_v1);
 
 	BIND_ENUM_CONSTANT(BACKEND_VULKAN_COMPUTE);
 	BIND_ENUM_CONSTANT(BACKEND_CPU_FALLBACK);

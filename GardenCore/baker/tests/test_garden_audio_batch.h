@@ -42,6 +42,7 @@
 #include "core/io/marshalls.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "GardenCore/baker/baker_audio_batch.h"
 #include "GardenCore/baker/baker_audio_codec.h"
 #include "GardenCore/baker/garden_texture_baker.h"
 #include "scene/resources/animation.h"
