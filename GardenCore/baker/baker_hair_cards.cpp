@@ -261,47 +261,57 @@ bool raster_card_alpha(const CardSurface &p_s, Card &r_card, int &r_nw, int &r_n
 	return true;
 }
 
-void scan_single_column(const std::vector<float> &p_alpha, int p_nw, int p_nh, int p_i, double p_cut, int &r_count, int &r_first, int &r_last, double &r_sum) {
-	r_count = 0;
-	r_first = -1;
-	r_last = -1;
-	r_sum = 0.0;
-	for (int j = 0; j < p_nh; j++) {
-		const size_t idx = size_t(j) * size_t(p_nw) + size_t(p_i);
-		const float v = p_alpha[idx];
-		r_sum += v;
-		const float l = p_i > 0 ? p_alpha[idx - 1] : 0.0f;
-		const float r = p_i + 1 < p_nw ? p_alpha[idx + 1] : 0.0f;
-		if (std::max({ v, l, r }) <= p_cut) {
+struct AlphaRaster {
+	const std::vector<float> &alpha;
+	int nw = 0;
+	int nh = 0;
+	double cut = 0.25;
+};
+
+struct ColumnResult {
+	int count = 0;
+	int first = -1;
+	int last = -1;
+	double sum = 0.0;
+};
+
+ColumnResult scan_single_column(const AlphaRaster &p_r, int p_i) {
+	ColumnResult res;
+	for (int j = 0; j < p_r.nh; j++) {
+		const size_t idx = size_t(j) * size_t(p_r.nw) + size_t(p_i);
+		const float v = p_r.alpha[idx];
+		res.sum += v;
+		const float l = p_i > 0 ? p_r.alpha[idx - 1] : 0.0f;
+		const float r = p_i + 1 < p_r.nw ? p_r.alpha[idx + 1] : 0.0f;
+		if (std::max({ v, l, r }) <= p_r.cut) {
 			continue;
 		}
-		r_count++;
-		r_first = r_first < 0 ? j : r_first;
-		r_last = j;
+		res.count++;
+		res.first = res.first < 0 ? j : res.first;
+		res.last = j;
 	}
+	return res;
 }
 
-bool scan_card_columns(Card &r_card, const std::vector<float> &p_alpha, int p_nw, int p_nh, double p_cut, std::vector<double> &r_col_sum, ColumnScanState &r_cs) {
-	r_card.first.assign(size_t(p_nw), 0);
-	r_card.last.assign(size_t(p_nw), 0);
-	r_col_sum.assign(size_t(p_nw), 0.0);
+bool scan_card_columns(Card &r_card, const AlphaRaster &p_r, std::vector<double> &r_col_sum, ColumnScanState &r_cs) {
+	r_card.first.assign(size_t(p_r.nw), 0);
+	r_card.last.assign(size_t(p_r.nw), 0);
+	r_col_sum.assign(size_t(p_r.nw), 0.0);
 	r_cs = ColumnScanState{};
-	for (int i = 0; i < p_nw; i++) {
-		int count = 0, first = -1, last = -1;
-		double sum = 0.0;
-		scan_single_column(p_alpha, p_nw, p_nh, i, p_cut, count, first, last, sum);
-		r_cs.total += sum;
-		if (count < 2) {
+	for (int i = 0; i < p_r.nw; i++) {
+		const ColumnResult col = scan_single_column(p_r, i);
+		r_cs.total += col.sum;
+		if (col.count < 2) {
 			continue;
 		}
-		r_card.first[size_t(i)] = first;
-		r_card.last[size_t(i)] = last;
-		r_col_sum[size_t(i)] = sum;
-		r_cs.valid_sum += sum;
+		r_card.first[size_t(i)] = col.first;
+		r_card.last[size_t(i)] = col.last;
+		r_col_sum[size_t(i)] = col.sum;
+		r_cs.valid_sum += col.sum;
 		r_cs.first_valid = r_cs.first_valid < 0 ? i : r_cs.first_valid;
 		r_cs.last_valid = i;
-		r_cs.min_first = std::min(r_cs.min_first, first);
-		r_cs.max_last = std::max(r_cs.max_last, last);
+		r_cs.min_first = std::min(r_cs.min_first, col.first);
+		r_cs.max_last = std::max(r_cs.max_last, col.last);
 	}
 	if (r_cs.first_valid < 0 || r_cs.valid_sum <= 0.0) {
 		return false;
@@ -461,29 +471,32 @@ std::vector<std::vector<int32_t>> weld_cards(const CardSurface &p_s) {
 	return group_welded_tris(p_s, weld, parent, kept);
 }
 
-bool analyse_card(const CardSurface &p_s, const std::vector<int32_t> &p_tris, int p_index, const SkinSurface *p_skin, const HairOptions &p_opt, AxisStats &r_st, Card &r_out) {
+bool analyse_card(const CardInput &p_in, const std::vector<int32_t> &p_tris, int p_index, AxisStats &r_st, Card &r_out) {
+	const CardSurface &s = *p_in.surface;
+	const HairOptions &opt = *p_in.opt;
 	r_st.cards++;
 	r_out = Card{};
 	r_out.index = p_index;
 	r_out.tris = p_tris;
-	r_out.orient = select_orient(p_s, p_tris, p_skin);
+	r_out.orient = select_orient(s, p_tris, p_in.skin);
 	int nw = 0, nh = 0;
 	std::vector<float> alpha;
-	if (!raster_card_alpha(p_s, r_out, nw, nh, alpha)) {
+	if (!raster_card_alpha(s, r_out, nw, nh, alpha)) {
 		r_st.too_big++;
 		return false;
 	}
 	std::vector<double> col_sum;
 	ColumnScanState cs;
-	if (!scan_card_columns(r_out, alpha, nw, nh, p_opt.alpha_cut, col_sum, cs)) {
+	const AlphaRaster raster{ alpha, nw, nh, opt.alpha_cut };
+	if (!scan_card_columns(r_out, raster, col_sum, cs)) {
 		r_st.no_hair++;
 		return false;
 	}
-	if (!build_card_guides(p_s, r_out, p_opt, cs.first_valid, cs.last_valid)) {
+	if (!build_card_guides(s, r_out, opt, cs.first_valid, cs.last_valid)) {
 		r_st.short_cards++;
 		return false;
 	}
-	finalize_card_weights(p_s, r_out, col_sum, nw, nh, cs.total);
+	finalize_card_weights(s, r_out, col_sum, nw, nh, cs.total);
 	return true;
 }
 

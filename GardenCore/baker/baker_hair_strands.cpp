@@ -329,10 +329,35 @@ bool bind_array(const TriGrid &p_grid, const PackedFloat32Array &p_rest, double 
 	return true;
 }
 
-void collect_cards_and_guides(const CardSurface &p_s, const SkinSurface *p_skin, const HairOptions &p_opt, AxisStats &r_st, std::vector<Card> &r_cards, std::vector<std::vector<Vec3d>> &r_guides) {
-	for (const auto &tris : weld_cards(p_s)) {
+struct HairInputs {
+	HairOptions opt;
+	CardSurface surface;
+	PackedByteArray rgba_keep;
+	SkinSurface skin;
+	bool has_skin = false;
+};
+
+struct SampleOutput {
+	std::vector<SampledStrand> raw;
+	std::vector<const SampledStrand *> kept;
+	int natural = 0;
+	Vec3d mean_color;
+};
+
+struct HairStats {
+	AxisStats axis;
+	int kept = 0;
+	int guides = 0;
+	int snapped = 0;
+	int natural = 0;
+	int drawn = 0;
+	Vec3d mean_color;
+};
+
+void collect_cards_and_guides(const CardInput &p_in, AxisStats &r_st, std::vector<Card> &r_cards, std::vector<std::vector<Vec3d>> &r_guides) {
+	for (const auto &tris : weld_cards(*p_in.surface)) {
 		Card card;
-		if (!analyse_card(p_s, tris, int(r_cards.size()), p_skin, p_opt, r_st, card)) {
+		if (!analyse_card(p_in, tris, int(r_cards.size()), r_st, card)) {
 			continue;
 		}
 		card.g0 = int(r_guides.size());
@@ -379,7 +404,7 @@ PackedVector3Array copy_guide_roots(const std::vector<std::vector<Vec3d>> &p_gui
 	return out;
 }
 
-Dictionary build_result_dict(const PackedHair &p_h, const Vec3d &p_mc, const AxisStats &p_st, int p_kept, int p_guides, int p_snapped, int p_natural, int p_drawn) {
+Dictionary build_result_dict(const PackedHair &p_h, const HairStats &p_st) {
 	Dictionary out;
 	out["ok"] = true;
 	out["error"] = String();
@@ -394,56 +419,56 @@ Dictionary build_result_dict(const PackedHair &p_h, const Vec3d &p_mc, const Axi
 	out["strand_bary"] = p_h.strand_bary;
 	out["guide_triangle"] = p_h.guide_tri;
 	out["guide_bary"] = p_h.guide_bary;
-	out["mean_color"] = Vector3(float(p_mc.x), float(p_mc.y), float(p_mc.z));
-	out["natural"] = p_natural;
+	out["mean_color"] = Vector3(float(p_st.mean_color.x), float(p_st.mean_color.y), float(p_st.mean_color.z));
+	out["natural"] = p_st.natural;
 	out["guide_roots"] = p_h.guide_roots;
-	out["cards"] = p_st.cards;
-	out["kept"] = p_kept;
-	out["too_big"] = p_st.too_big;
-	out["no_hair"] = p_st.no_hair;
-	out["short"] = p_st.short_cards;
-	out["guides"] = p_guides;
-	out["snapped"] = p_snapped;
-	out["drawn"] = p_drawn;
+	out["cards"] = p_st.axis.cards;
+	out["kept"] = p_st.kept;
+	out["too_big"] = p_st.axis.too_big;
+	out["no_hair"] = p_st.axis.no_hair;
+	out["short"] = p_st.axis.short_cards;
+	out["guides"] = p_st.guides;
+	out["snapped"] = p_st.snapped;
+	out["drawn"] = p_st.drawn;
 	return out;
 }
 
-bool parse_all_inputs(const Dictionary &p_spec, HairOptions &r_opt, CardSurface &r_s, PackedByteArray &r_rgba, SkinSurface &r_skin, bool &r_has_skin, Dictionary &r_fail) {
+bool parse_all_inputs(const Dictionary &p_spec, HairInputs &r_in, Dictionary &r_fail) {
 	String err;
-	if (!parse_hair_options(p_spec, r_opt, err)) {
+	if (!parse_hair_options(p_spec, r_in.opt, err)) {
 		r_fail = make_hair_fail(err, "invalid options");
 		return false;
 	}
-	if (!parse_hair_surface(p_spec, r_s, r_rgba, err)) {
+	if (!parse_hair_surface(p_spec, r_in.surface, r_in.rgba_keep, err)) {
 		r_fail = make_hair_fail(err, "invalid surface");
 		return false;
 	}
-	if (!parse_hair_skin(p_spec, r_skin, r_has_skin, err)) {
+	if (!parse_hair_skin(p_spec, r_in.skin, r_in.has_skin, err)) {
 		r_fail = make_hair_fail(err, "invalid skin");
 		return false;
 	}
 	return true;
 }
 
-Vec3d sample_and_collect(const CardSurface &p_s, const std::vector<Card> &p_cards, const std::vector<std::vector<Vec3d>> &p_guides, const HairOptions &p_opt, std::vector<SampledStrand> &r_raw, std::vector<const SampledStrand *> &r_kept, int &r_natural) {
+void sample_and_collect(const CardSurface &p_s, const std::vector<Card> &p_cards, const std::vector<std::vector<Vec3d>> &p_guides, const HairOptions &p_opt, SampleOutput &r_out) {
 	std::vector<int32_t> shares, offsets;
-	const int want = compute_card_shares(p_cards, p_opt, shares, offsets, r_natural);
-	r_raw.resize(size_t(std::max(0, want)));
-	SampleJob sjob{ &p_s, &p_cards, &p_guides, &offsets, &shares, &p_opt, &r_raw };
+	const int want = compute_card_shares(p_cards, p_opt, shares, offsets, r_out.natural);
+	r_out.raw.resize(size_t(std::max(0, want)));
+	SampleJob sjob{ &p_s, &p_cards, &p_guides, &offsets, &shares, &p_opt, &r_out.raw };
 	run_group_task(&sample_strand_worker, &sjob, want, "GardenBakerHairSample");
 	Vec3d col_sum;
 	double col_w = 0.0;
-	for (const auto &s : r_raw) {
+	for (const auto &s : r_out.raw) {
 		if (s.valid) {
 			col_sum += s.colour_sum;
 			col_w += s.colour_weight;
-			r_kept.push_back(&s);
+			r_out.kept.push_back(&s);
 		}
 	}
-	std::sort(r_kept.begin(), r_kept.end(), [](const SampledStrand *a, const SampledStrand *b) {
+	std::sort(r_out.kept.begin(), r_out.kept.end(), [](const SampledStrand *a, const SampledStrand *b) {
 		return a->key != b->key ? a->key < b->key : a->order < b->order;
 	});
-	return col_w > 0.0 ? (col_sum / col_w) : Vec3d{ 1.0, 1.0, 1.0 };
+	r_out.mean_color = col_w > 0.0 ? (col_sum / col_w) : Vec3d{ 1.0, 1.0, 1.0 };
 }
 
 bool pack_and_bind(const CardSurface &p_s, const std::vector<std::vector<Vec3d>> &p_guides, const std::vector<const SampledStrand *> &p_kept, const HairOptions &p_opt, PackedHair &r_p) {
@@ -459,36 +484,32 @@ bool pack_and_bind(const CardSurface &p_s, const std::vector<std::vector<Vec3d>>
 } // namespace
 
 Dictionary bake_hair_strands_v1(const Dictionary &p_spec) {
-	HairOptions opt;
-	CardSurface surface;
-	PackedByteArray rgba_keep;
-	SkinSurface skin;
-	bool has_skin = false;
+	HairInputs in;
 	Dictionary fail;
-	if (!parse_all_inputs(p_spec, opt, surface, rgba_keep, skin, has_skin, fail)) {
+	if (!parse_all_inputs(p_spec, in, fail)) {
 		return fail;
 	}
 	AxisStats st;
 	std::vector<Card> cards;
 	std::vector<std::vector<Vec3d>> guides;
-	const SkinSurface *skin_ptr = has_skin ? &skin : nullptr;
-	collect_cards_and_guides(surface, skin_ptr, opt, st, cards, guides);
+	const SkinSurface *skin_ptr = in.has_skin ? &in.skin : nullptr;
+	const CardInput c_in{ &in.surface, skin_ptr, &in.opt };
+	collect_cards_and_guides(c_in, st, cards, guides);
 	if (cards.empty() || guides.size() > size_t(k_max_guides)) {
 		return make_hair_axis_fail(cards.empty() ? "no card kept" : "over 65535 guides", st, int(cards.size()), int(guides.size()), 0, PackedVector3Array());
 	}
-	const int snapped = snap_roots(guides, skin_ptr, opt);
-	std::vector<SampledStrand> raw;
-	std::vector<const SampledStrand *> kept;
-	int natural = 0;
-	const Vec3d mean_color = sample_and_collect(surface, cards, guides, opt, raw, kept, natural);
-	if (kept.empty()) {
+	const int snapped = snap_roots(guides, skin_ptr, in.opt);
+	SampleOutput sout;
+	sample_and_collect(in.surface, cards, guides, in.opt, sout);
+	if (sout.kept.empty()) {
 		return make_hair_axis_fail("no strand drawn", st, int(cards.size()), int(guides.size()), snapped, copy_guide_roots(guides));
 	}
 	PackedHair packed;
-	if (!pack_and_bind(surface, guides, kept, opt, packed)) {
+	if (!pack_and_bind(in.surface, guides, sout.kept, in.opt, packed)) {
 		return make_hair_fail("out of memory packing hair buffers", "out of memory");
 	}
-	return build_result_dict(packed, mean_color, st, int(cards.size()), int(guides.size()), snapped, natural, int(kept.size()));
+	const HairStats stats{ st, int(cards.size()), int(guides.size()), snapped, sout.natural, int(sout.kept.size()), sout.mean_color };
+	return build_result_dict(packed, stats);
 }
 
 } // namespace GardenBaker

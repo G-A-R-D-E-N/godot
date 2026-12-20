@@ -255,6 +255,12 @@ struct StrandRootData {
 	uint16_t clump_id = 0;
 };
 
+struct CardInput {
+	const CardSurface *surface = nullptr;
+	const SkinSurface *skin = nullptr;
+	const HairOptions *opt = nullptr;
+};
+
 ClosestHit closest_on_triangle(const Vec3d &p, const Vec3d &a, const Vec3d &b, const Vec3d &c);
 CellKey cell_key(const Vec3d &p, double p_cell);
 bool cell_key_range_ok(const Vec3d &p_lo, const Vec3d &p_hi, double p_cell, CellKey &r_lo, CellKey &r_hi);
@@ -265,6 +271,6 @@ Located locate_on_card(const CardSurface &p_s, const Card &p_c, double p_p, doub
 float pack_tangent(const Vec3d &p_n, const Vec3d &p_t, float p_sign);
 Quatd direction_frame(const Vec3d &p_z);
 std::vector<std::vector<int32_t>> weld_cards(const CardSurface &p_s);
-bool analyse_card(const CardSurface &p_s, const std::vector<int32_t> &p_tris, int p_index, const SkinSurface *p_skin, const HairOptions &p_opt, AxisStats &r_st, Card &r_out);
+bool analyse_card(const CardInput &p_in, const std::vector<int32_t> &p_tris, int p_index, AxisStats &r_st, Card &r_out);
 
 } // namespace GardenBaker::HairInternal

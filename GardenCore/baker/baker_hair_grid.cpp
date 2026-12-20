@@ -58,120 +58,144 @@ void tri_bounds(const Vec3d &a, const Vec3d &b, const Vec3d &c, Vec3d &r_lo, Vec
 	r_hi = { std::max({ a.x, b.x, c.x }), std::max({ a.y, b.y, c.y }), std::max({ a.z, b.z, c.z }) };
 }
 
-void insert_tri_cells(
-		std::unordered_map<CellKey, std::vector<int32_t>, CellKeyHash> &r_cells,
-		std::vector<int32_t> &r_overflow,
-		int32_t p_t,
-		const Vec3d &p_a,
-		const Vec3d &p_b,
-		const Vec3d &p_c,
-		double p_cell) {
+struct CellBuckets {
+	std::unordered_map<CellKey, std::vector<int32_t>, CellKeyHash> &cells;
+	std::vector<int32_t> &overflow;
+	double cell = 0.004;
+};
+
+struct GridQuery {
+	const TriGrid &grid;
+	const Vec3d &q;
+	double best = 0.0;
+	int32_t tri = -1;
+	double u = 0.0;
+	double v = 0.0;
+};
+
+struct SkinQuery {
+	const SkinSurface &skin;
+	const Vec3d &q;
+	double best = 0.0;
+	int32_t tri = -1;
+	Vec3d pt;
+};
+
+struct TriDots {
+	const Vec3d &a;
+	const Vec3d &b;
+	const Vec3d &c;
+	double d1 = 0.0, d2 = 0.0, d3 = 0.0, d4 = 0.0, d5 = 0.0, d6 = 0.0;
+	double va = 0.0, vb = 0.0, vc = 0.0;
+};
+
+void insert_tri_cells(CellBuckets &r_b, int32_t p_t, const Tri3 &p_tri) {
 	Vec3d lo, hi;
-	tri_bounds(p_a, p_b, p_c, lo, hi);
+	tri_bounds(p_tri.a, p_tri.b, p_tri.c, lo, hi);
 	CellKey klo, khi;
-	if (!cell_key_range_ok(lo, hi, p_cell, klo, khi)) {
-		r_overflow.push_back(p_t);
+	if (!cell_key_range_ok(lo, hi, r_b.cell, klo, khi)) {
+		r_b.overflow.push_back(p_t);
 		return;
 	}
 	for (int32_t x = klo.x; x <= khi.x; x++) {
 		for (int32_t y = klo.y; y <= khi.y; y++) {
 			for (int32_t z = klo.z; z <= khi.z; z++) {
-				r_cells[{ x, y, z }].push_back(p_t);
+				r_b.cells[{ x, y, z }].push_back(p_t);
 			}
 		}
 	}
 }
 
-void scan_grid_list(const TriGrid &p_g, const Vec3d &p_q, const std::vector<int32_t> &p_list, double &r_best, int32_t &r_tri, double &r_u, double &r_v) {
+void scan_grid_list(GridQuery &r_q, const std::vector<int32_t> &p_list) {
 	for (int32_t t : p_list) {
 		const int32_t o = t * 3;
-		const ClosestHit h = closest_on_triangle(p_q, p_g.pos[p_g.idx[o]], p_g.pos[p_g.idx[o + 1]], p_g.pos[p_g.idx[o + 2]]);
-		const double d2 = (h.p - p_q).len_sq();
-		if (d2 < r_best) {
-			r_best = d2;
-			r_tri = t;
-			r_u = h.u;
-			r_v = h.v;
+		const ClosestHit h = closest_on_triangle(r_q.q, r_q.grid.pos[r_q.grid.idx[o]], r_q.grid.pos[r_q.grid.idx[o + 1]], r_q.grid.pos[r_q.grid.idx[o + 2]]);
+		const double d2 = (h.p - r_q.q).len_sq();
+		if (d2 < r_q.best) {
+			r_q.best = d2;
+			r_q.tri = t;
+			r_q.u = h.u;
+			r_q.v = h.v;
 		}
 	}
 }
 
-void scan_grid_all(const TriGrid &p_g, const Vec3d &p_q, double &r_best, int32_t &r_tri, double &r_u, double &r_v) {
-	for (int32_t t = 0; t < p_g.tri_count; t++) {
-		if (!p_g.valid_tri[size_t(t)]) {
+void scan_grid_all(GridQuery &r_q) {
+	for (int32_t t = 0; t < r_q.grid.tri_count; t++) {
+		if (!r_q.grid.valid_tri[size_t(t)]) {
 			continue;
 		}
 		const int32_t o = t * 3;
-		const ClosestHit h = closest_on_triangle(p_q, p_g.pos[p_g.idx[o]], p_g.pos[p_g.idx[o + 1]], p_g.pos[p_g.idx[o + 2]]);
-		const double d2 = (h.p - p_q).len_sq();
-		if (d2 < r_best) {
-			r_best = d2;
-			r_tri = t;
-			r_u = h.u;
-			r_v = h.v;
+		const ClosestHit h = closest_on_triangle(r_q.q, r_q.grid.pos[r_q.grid.idx[o]], r_q.grid.pos[r_q.grid.idx[o + 1]], r_q.grid.pos[r_q.grid.idx[o + 2]]);
+		const double d2 = (h.p - r_q.q).len_sq();
+		if (d2 < r_q.best) {
+			r_q.best = d2;
+			r_q.tri = t;
+			r_q.u = h.u;
+			r_q.v = h.v;
 		}
 	}
 }
 
-void scan_grid_shell(const TriGrid &p_g, const Vec3d &p_q, const CellKey &p_c, int32_t p_r, double &r_best, int32_t &r_tri, double &r_u, double &r_v) {
+void scan_grid_shell(GridQuery &r_q, const CellKey &p_c, int32_t p_r) {
 	for (int32_t dx = -p_r; dx <= p_r; dx++) {
 		for (int32_t dy = -p_r; dy <= p_r; dy++) {
 			for (int32_t dz = -p_r; dz <= p_r; dz++) {
 				if (std::max({ std::abs(dx), std::abs(dy), std::abs(dz) }) != p_r) {
 					continue;
 				}
-				const auto it = p_g.cells.find({ p_c.x + dx, p_c.y + dy, p_c.z + dz });
-				if (it != p_g.cells.end()) {
-					scan_grid_list(p_g, p_q, it->second, r_best, r_tri, r_u, r_v);
+				const auto it = r_q.grid.cells.find({ p_c.x + dx, p_c.y + dy, p_c.z + dz });
+				if (it != r_q.grid.cells.end()) {
+					scan_grid_list(r_q, it->second);
 				}
 			}
 		}
 	}
 }
 
-void scan_skin_list(const SkinSurface &p_s, const Vec3d &p_q, const std::vector<int32_t> &p_list, double &r_best, int32_t &r_tri, Vec3d &r_pt) {
+void scan_skin_list(SkinQuery &r_q, const std::vector<int32_t> &p_list) {
 	for (int32_t t : p_list) {
-		const Tri3 &tr = p_s.tris[size_t(t)];
-		const ClosestHit h = closest_on_triangle(p_q, tr.a, tr.b, tr.c);
-		const double d2 = (h.p - p_q).len_sq();
-		if (d2 < r_best) {
-			r_best = d2;
-			r_tri = t;
-			r_pt = h.p;
+		const Tri3 &tr = r_q.skin.tris[size_t(t)];
+		const ClosestHit h = closest_on_triangle(r_q.q, tr.a, tr.b, tr.c);
+		const double d2 = (h.p - r_q.q).len_sq();
+		if (d2 < r_q.best) {
+			r_q.best = d2;
+			r_q.tri = t;
+			r_q.pt = h.p;
 		}
 	}
 }
 
-void scan_skin_all(const SkinSurface &p_s, const Vec3d &p_q, double &r_best, int32_t &r_tri, Vec3d &r_pt) {
-	for (int32_t t = 0; t < int32_t(p_s.tris.size()); t++) {
-		const Tri3 &tr = p_s.tris[size_t(t)];
-		const ClosestHit h = closest_on_triangle(p_q, tr.a, tr.b, tr.c);
-		const double d2 = (h.p - p_q).len_sq();
-		if (d2 < r_best) {
-			r_best = d2;
-			r_tri = t;
-			r_pt = h.p;
+void scan_skin_all(SkinQuery &r_q) {
+	for (int32_t t = 0; t < int32_t(r_q.skin.tris.size()); t++) {
+		const Tri3 &tr = r_q.skin.tris[size_t(t)];
+		const ClosestHit h = closest_on_triangle(r_q.q, tr.a, tr.b, tr.c);
+		const double d2 = (h.p - r_q.q).len_sq();
+		if (d2 < r_q.best) {
+			r_q.best = d2;
+			r_q.tri = t;
+			r_q.pt = h.p;
 		}
 	}
 }
 
-void skin_box_scan(const SkinSurface &p_s, const Vec3d &p_q, const CellKey &p_c, int32_t p_r, double &r_best, int32_t &r_tri, Vec3d &r_pt) {
+void skin_box_scan(SkinQuery &r_q, const CellKey &p_c, int32_t p_r) {
 	const int64_t side = int64_t(p_r) * 2 + 1;
 	if (p_r > 7 || side * side * side > k_max_shell_cells) {
-		scan_skin_all(p_s, p_q, r_best, r_tri, r_pt);
+		scan_skin_all(r_q);
 		return;
 	}
 	for (int32_t dx = -p_r; dx <= p_r; dx++) {
 		for (int32_t dy = -p_r; dy <= p_r; dy++) {
 			for (int32_t dz = -p_r; dz <= p_r; dz++) {
-				const auto it = p_s.cells.find({ p_c.x + dx, p_c.y + dy, p_c.z + dz });
-				if (it != p_s.cells.end()) {
-					scan_skin_list(p_s, p_q, it->second, r_best, r_tri, r_pt);
+				const auto it = r_q.skin.cells.find({ p_c.x + dx, p_c.y + dy, p_c.z + dz });
+				if (it != r_q.skin.cells.end()) {
+					scan_skin_list(r_q, it->second);
 				}
 			}
 		}
 	}
-	scan_skin_list(p_s, p_q, p_s.overflow_tris, r_best, r_tri, r_pt);
+	scan_skin_list(r_q, r_q.skin.overflow_tris);
 }
 
 Quatd quat_normalize(const Quatd &q) {
@@ -197,17 +221,17 @@ Quatd basis_to_quat(const Vec3d &p_x, const Vec3d &p_y, const Vec3d &p_z) {
 	return quat_normalize({ (p_x.z + p_z.x) * inv, (p_y.z + p_z.y) * inv, s * 0.5, (p_x.y - p_y.x) * inv });
 }
 
-bool try_closest_vertex(double d1, double d2, double d3, double d4, double d5, double d6, const Vec3d &a, const Vec3d &b, const Vec3d &c, ClosestHit &r_out) {
-	if (d1 <= 0.0 && d2 <= 0.0) {
-		r_out = { a, 1.0, 0.0, 0.0 };
+bool try_closest_vertex(const TriDots &d, ClosestHit &r_out) {
+	if (d.d1 <= 0.0 && d.d2 <= 0.0) {
+		r_out = { d.a, 1.0, 0.0, 0.0 };
 		return true;
 	}
-	if (d3 >= 0.0 && d4 <= d3) {
-		r_out = { b, 0.0, 1.0, 0.0 };
+	if (d.d3 >= 0.0 && d.d4 <= d.d3) {
+		r_out = { d.b, 0.0, 1.0, 0.0 };
 		return true;
 	}
-	if (d6 >= 0.0 && d5 <= d6) {
-		r_out = { c, 0.0, 0.0, 1.0 };
+	if (d.d6 >= 0.0 && d.d5 <= d.d6) {
+		r_out = { d.c, 0.0, 0.0, 1.0 };
 		return true;
 	}
 	return false;
@@ -246,26 +270,25 @@ bool cell_key_range_ok(const Vec3d &p_lo, const Vec3d &p_hi, double p_cell, Cell
 	return true;
 }
 
-bool try_edge_ab_ac(double vc, double vb, double d1, double d2, double d3, double d6, const Vec3d &a, const Vec3d &b, const Vec3d &c, ClosestHit &r_out) {
-	if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) {
-		r_out = closest_on_edge(a, b, d1 - d3 != 0.0 ? d1 / (d1 - d3) : 0.0, 0);
+bool try_edge_ab_ac(const TriDots &d, ClosestHit &r_out) {
+	if (d.vc <= 0.0 && d.d1 >= 0.0 && d.d3 <= 0.0) {
+		r_out = closest_on_edge(d.a, d.b, d.d1 - d.d3 != 0.0 ? d.d1 / (d.d1 - d.d3) : 0.0, 0);
 		return true;
 	}
-	if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) {
-		r_out = closest_on_edge(a, c, d2 - d6 != 0.0 ? d2 / (d2 - d6) : 0.0, 1);
+	if (d.vb <= 0.0 && d.d2 >= 0.0 && d.d6 <= 0.0) {
+		r_out = closest_on_edge(d.a, d.c, d.d2 - d.d6 != 0.0 ? d.d2 / (d.d2 - d.d6) : 0.0, 1);
 		return true;
 	}
 	return false;
 }
 
-bool try_closest_edge(double d1, double d2, double d3, double d4, double d5, double d6, const Vec3d &a, const Vec3d &b, const Vec3d &c, ClosestHit &r_out) {
-	const double vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
-	if (try_edge_ab_ac(vc, vb, d1, d2, d3, d6, a, b, c, r_out)) {
+bool try_closest_edge(const TriDots &d, ClosestHit &r_out) {
+	if (try_edge_ab_ac(d, r_out)) {
 		return true;
 	}
-	if (va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0) {
-		const double den = (d4 - d3) + (d5 - d6);
-		r_out = closest_on_edge(b, c, den != 0.0 ? (d4 - d3) / den : 0.0, 2);
+	if (d.va <= 0.0 && d.d4 - d.d3 >= 0.0 && d.d5 - d.d6 >= 0.0) {
+		const double den = (d.d4 - d.d3) + (d.d5 - d.d6);
+		r_out = closest_on_edge(d.b, d.c, den != 0.0 ? (d.d4 - d.d3) / den : 0.0, 2);
 		return true;
 	}
 	return false;
@@ -276,16 +299,16 @@ ClosestHit closest_on_triangle(const Vec3d &p, const Vec3d &a, const Vec3d &b, c
 	const double d1 = ab.dot(p - a), d2 = ac.dot(p - a);
 	const double d3 = ab.dot(p - b), d4 = ac.dot(p - b);
 	const double d5 = ab.dot(p - c), d6 = ac.dot(p - c);
+	const TriDots d{ a, b, c, d1, d2, d3, d4, d5, d6, d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2 };
 	ClosestHit hit;
-	if (try_closest_vertex(d1, d2, d3, d4, d5, d6, a, b, c, hit) || try_closest_edge(d1, d2, d3, d4, d5, d6, a, b, c, hit)) {
+	if (try_closest_vertex(d, hit) || try_closest_edge(d, hit)) {
 		return hit;
 	}
-	const double vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
-	const double sum = va + vb + vc;
+	const double sum = d.va + d.vb + d.vc;
 	if (sum == 0.0) {
 		return { a, 1.0, 0.0, 0.0 };
 	}
-	const double sv = vb / sum, sw = vc / sum;
+	const double sv = d.vb / sum, sw = d.vc / sum;
 	return { a + ab * sv + ac * sw, 1.0 - sv - sw, sv, sw };
 }
 
@@ -297,13 +320,14 @@ void TriGrid::build(const std::vector<Vec3d> &p_pos, const std::vector<int32_t> 
 	cells.clear();
 	overflow_tris.clear();
 	valid_tri.assign(size_t(tri_count), 0);
+	CellBuckets buckets{ cells, overflow_tris, cell };
 	for (int32_t t = 0; t < tri_count; t++) {
-		const Vec3d &a = pos[idx[t * 3]], &b = pos[idx[t * 3 + 1]], &c = pos[idx[t * 3 + 2]];
-		if ((b - a).cross(c - a).len_sq() <= 1e-18) {
+		const Tri3 tr{ pos[idx[t * 3]], pos[idx[t * 3 + 1]], pos[idx[t * 3 + 2]] };
+		if ((tr.b - tr.a).cross(tr.c - tr.a).len_sq() <= 1e-18) {
 			continue;
 		}
 		valid_tri[size_t(t)] = 1;
-		insert_tri_cells(cells, overflow_tris, t, a, b, c, cell);
+		insert_tri_cells(buckets, t, tr);
 	}
 }
 
@@ -314,26 +338,29 @@ bool TriGrid::nearest(const Vec3d &p_q, double p_max_dist, int32_t &r_tri, doubl
 	if (tri_count == 0 || p_max_dist < 0.0) {
 		return false;
 	}
-	double best = p_max_dist * p_max_dist;
+	GridQuery q{ *this, p_q, p_max_dist * p_max_dist, -1, 0.0, 0.0 };
 	const double ratio = std::ceil(p_max_dist / cell);
 	if (!std::isfinite(ratio) || ratio > 12.0) {
-		scan_grid_all(*this, p_q, best, r_tri, r_u, r_v);
-		return r_tri >= 0;
-	}
-	const CellKey center = cell_key(p_q, cell);
-	int64_t visited = 0;
-	scan_grid_list(*this, p_q, overflow_tris, best, r_tri, r_u, r_v);
-	for (int32_t r = 0; r <= int32_t(ratio); r++) {
-		visited += shell_cell_count(r);
-		if (visited > k_max_shell_cells) {
-			scan_grid_all(*this, p_q, best, r_tri, r_u, r_v);
-			break;
+		scan_grid_all(q);
+	} else {
+		const CellKey center = cell_key(p_q, cell);
+		int64_t visited = 0;
+		scan_grid_list(q, overflow_tris);
+		for (int32_t r = 0; r <= int32_t(ratio); r++) {
+			visited += shell_cell_count(r);
+			if (visited > k_max_shell_cells) {
+				scan_grid_all(q);
+				break;
+			}
+			scan_grid_shell(q, center, r);
+			if (q.tri >= 0 && std::sqrt(q.best) <= double(r) * cell) {
+				break;
+			}
 		}
-		scan_grid_shell(*this, p_q, center, r, best, r_tri, r_u, r_v);
-		if (r_tri >= 0 && std::sqrt(best) <= double(r) * cell) {
-			break;
-		}
 	}
+	r_tri = q.tri;
+	r_u = q.u;
+	r_v = q.v;
 	return r_tri >= 0;
 }
 
@@ -341,17 +368,16 @@ bool SkinSurface::build(const std::vector<Vec3d> &p_pos, const std::vector<int32
 	tris.clear();
 	cells.clear();
 	overflow_tris.clear();
+	CellBuckets buckets{ cells, overflow_tris, k_skin_cell };
 	const int32_t count = int32_t(p_idx.size() / 3);
 	for (int32_t t = 0; t < count; t++) {
-		const Vec3d &a = p_pos[size_t(p_idx[size_t(t) * 3])];
-		const Vec3d &b = p_pos[size_t(p_idx[size_t(t) * 3 + 1])];
-		const Vec3d &c = p_pos[size_t(p_idx[size_t(t) * 3 + 2])];
-		if (!((b - a).cross(c - a).len_sq() > 1e-18)) {
+		const Tri3 tr{ p_pos[size_t(p_idx[size_t(t) * 3])], p_pos[size_t(p_idx[size_t(t) * 3 + 1])], p_pos[size_t(p_idx[size_t(t) * 3 + 2])] };
+		if (!((tr.b - tr.a).cross(tr.c - tr.a).len_sq() > 1e-18)) {
 			continue;
 		}
 		const int32_t ti = int32_t(tris.size());
-		tris.push_back({ a, b, c });
-		insert_tri_cells(cells, overflow_tris, ti, a, b, c, k_skin_cell);
+		tris.push_back(tr);
+		insert_tri_cells(buckets, ti, tr);
 	}
 	return !tris.empty();
 }
@@ -362,18 +388,18 @@ bool SkinSurface::nearest(const Vec3d &p_q, double p_max_dist, Vec3d &r_pt, Vec3
 	if (tris.empty() || p_max_dist < 0.0) {
 		return false;
 	}
-	double best = p_max_dist * p_max_dist;
-	int32_t best_tri = -1;
+	SkinQuery q{ *this, p_q, p_max_dist * p_max_dist, -1, p_q };
 	const double ratio = std::ceil(p_max_dist / k_skin_cell);
 	if (!std::isfinite(ratio) || ratio > 7.0) {
-		scan_skin_all(*this, p_q, best, best_tri, r_pt);
+		scan_skin_all(q);
 	} else {
-		skin_box_scan(*this, p_q, cell_key(p_q, k_skin_cell), std::max(1, int32_t(ratio)), best, best_tri, r_pt);
+		skin_box_scan(q, cell_key(p_q, k_skin_cell), std::max(1, int32_t(ratio)));
 	}
-	if (best_tri < 0) {
+	if (q.tri < 0) {
 		return false;
 	}
-	const Tri3 &tr = tris[size_t(best_tri)];
+	r_pt = q.pt;
+	const Tri3 &tr = tris[size_t(q.tri)];
 	const Vec3d n = (tr.b - tr.a).cross(tr.c - tr.a).normalized();
 	r_nrm = n.dot(r_pt) < 0.0 ? -n : n;
 	return true;
