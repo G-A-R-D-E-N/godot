@@ -1090,7 +1090,6 @@ void AnimationMixer::_blend_init() {
 
 	// Init all value/transform/blend/bezier tracks that track_cache has.
 	for (TrackCache *track : track_cache_list) {
-
 		track->total_weight = 0.0;
 
 		switch (track->type) {

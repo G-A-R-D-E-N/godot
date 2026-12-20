@@ -35,6 +35,9 @@ TEST_FORCE_LINK(test_skeleton_3d)
 #ifndef _3D_DISABLED
 
 #include "scene/3d/skeleton_3d.h"
+#include "scene/main/scene_tree.h"
+#include "scene/main/window.h"
+#include "tests/signal_watcher.h"
 
 namespace TestSkeleton3D {
 
@@ -100,6 +103,33 @@ TEST_CASE("[Skeleton3D] set_bone_pose_components") {
 	CHECK(skeleton->get_bone_pose_rotation(0).is_equal_approx(rot));
 	CHECK(skeleton->get_bone_pose_scale(0).is_equal_approx(scale));
 
+	memdelete(skeleton);
+}
+
+TEST_CASE("[SceneTree][Skeleton3D] set_bone_pose_components dirty and unchanged skip") {
+	Skeleton3D *skeleton = memnew(Skeleton3D);
+	skeleton->add_bone("root");
+	skeleton->set_bone_rest(0, Transform3D());
+	SceneTree::get_singleton()->get_root()->add_child(skeleton);
+	skeleton->force_update_all_dirty_bones();
+
+	SIGNAL_WATCH(skeleton, "pose_updated");
+	const Vector3 pos(1.0, 2.0, 3.0);
+	const Quaternion rot(Vector3(0.0, 1.0, 0.0), Math::PI * 0.5);
+	const Vector3 scale(2.0, 2.0, 2.0);
+
+	skeleton->set_bone_pose_components(0, true, pos, true, rot, true, scale);
+	skeleton->force_update_all_dirty_bones();
+	SIGNAL_CHECK("pose_updated", { {} });
+	CHECK(skeleton->get_bone_global_pose(0).origin.is_equal_approx(pos));
+
+	SIGNAL_DISCARD("pose_updated");
+	skeleton->set_bone_pose_components(0, true, pos, true, rot, true, scale);
+	skeleton->force_update_all_dirty_bones();
+	SIGNAL_CHECK_FALSE("pose_updated");
+
+	SIGNAL_UNWATCH(skeleton, "pose_updated");
+	SceneTree::get_singleton()->get_root()->remove_child(skeleton);
 	memdelete(skeleton);
 }
 

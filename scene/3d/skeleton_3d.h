@@ -181,6 +181,7 @@ private:
 	void _update_bone_names() const;
 
 	void _make_dirty();
+	void _mark_bone_pose_dirty(int p_bone);
 	mutable bool dirty = false;
 	mutable bool rest_dirty = false;
 
