@@ -158,8 +158,12 @@ const char *validate_self_indices_and_twins(const SelfSpec &p_s) {
 	return nullptr;
 }
 
-void build_self_triangles(const SelfSpec &p_s, std::vector<double> &r_tris) {
-	r_tris.resize(static_cast<std::size_t>(p_s.tri_count) * 9);
+bool build_self_triangles(const SelfSpec &p_s, std::vector<double> &r_tris) {
+	int64_t len = 0;
+	if (!safe_mul(p_s.tri_count, 9, len)) {
+		return false;
+	}
+	r_tris.resize(static_cast<std::size_t>(len));
 	const float *pos = p_s.positions.ptr();
 	const int32_t *idx = p_s.indices.ptr();
 	for (int64_t t = 0; t < p_s.tri_count; t++) {
@@ -171,6 +175,7 @@ void build_self_triangles(const SelfSpec &p_s, std::vector<double> &r_tris) {
 			dst[c * 3 + 2] = pos[static_cast<std::size_t>(v) * 3 + 2];
 		}
 	}
+	return true;
 }
 
 void prepare_self_vertices(const SelfSpec &p_s, std::vector<double> &r_pos, std::vector<double> &r_nrm, std::vector<uint8_t> &r_alp, std::vector<int32_t> &r_roots) {
@@ -223,9 +228,8 @@ void resolve_self_outputs(const SelfSpec &p_s, const std::vector<GardenScenery::
 
 bool execute_self_trace(const SelfSpec &p_s, PackedFloat32Array &r_values, int64_t &r_traced, int64_t &r_neutral) {
 	std::vector<double> tris;
-	build_self_triangles(p_s, tris);
 	OwnedBvh bvh;
-	if (!build_bvh(tris.data(), p_s.tri_count, bvh)) {
+	if (!build_self_triangles(p_s, tris) || !build_bvh(tris.data(), p_s.tri_count, bvh)) {
 		return false;
 	}
 	std::vector<int32_t> objects(static_cast<std::size_t>(p_s.tri_count), 0);
@@ -288,7 +292,7 @@ void dispatch_chunks(int64_t p_chunks, int p_max_threads, void (*p_fn)(void *, u
 		return;
 	}
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
-	if (!can_dispatch_parallel(pool, p_chunks, p_max_threads)) {
+	if (p_chunks > std::numeric_limits<int>::max() || !can_dispatch_parallel(pool, p_chunks, p_max_threads)) {
 		for (int64_t c = 0; c < p_chunks; c++) {
 			p_fn(p_ctx, static_cast<uint32_t>(c));
 		}
@@ -304,8 +308,8 @@ void dispatch_chunks(int64_t p_chunks, int p_max_threads, void (*p_fn)(void *, u
 
 Dictionary bake_hlod_ao_self_v1(const Dictionary &p_spec) {
 	int64_t max_threads = 0;
-	if (!hlod_ao_self_detail::parse_int_opt(p_spec, "max_threads", max_threads) || max_threads < 0) {
-		return hlod_ao_self_detail::make_error("max_threads must be a non-negative integer");
+	if (!hlod_ao_self_detail::parse_int_opt(p_spec, "max_threads", max_threads) || max_threads < 0 || max_threads > std::numeric_limits<int>::max()) {
+		return hlod_ao_self_detail::make_error("max_threads must be in [0, INT32_MAX]");
 	}
 	String mode = "self";
 	if (p_spec.has("mode")) {

@@ -263,7 +263,7 @@ bool validate_match_arrays(const PackedFloat64Array &p_areas, const PackedFloat3
 	if (!p_texels.is_empty() && p_texels.size() != p_areas.size()) {
 		return false;
 	}
-	return all_finite(p_areas.ptr(), p_areas.size()) && all_finite(p_texels.ptr(), p_texels.size());
+	return all_nonneg_finite(p_areas.ptr(), p_areas.size()) && all_finite(p_texels.ptr(), p_texels.size());
 }
 
 bool compute_optional_match(const Dictionary &p_spec, double p_default_target, PackedFloat32Array &r_values, double &r_exp) {
@@ -306,11 +306,11 @@ const char *parse_match_spec(const Dictionary &p_spec, MatchSpec &r_ms) {
 	if (!parse_double_opt(p_spec, "target_occlusion", r_ms.target_occlusion) || !parse_exponent_params(p_spec, r_ms.params)) {
 		return "invalid target_occlusion or exponent parameters";
 	}
-	const bool ok = all_finite(r_ms.areas.ptr(), r_ms.areas.size()) &&
+	const bool ok = all_nonneg_finite(r_ms.areas.ptr(), r_ms.areas.size()) &&
 			all_finite(r_ms.corners.ptr(), r_ms.corners.size()) &&
 			all_finite(r_ms.texels.ptr(), r_ms.texels.size()) &&
 			all_finite(r_ms.raise_in.ptr(), r_ms.raise_in.size());
-	return ok ? nullptr : "match_exponent input contains non-finite float";
+	return ok ? nullptr : "match_exponent input contains negative area or non-finite float";
 }
 
 } // namespace

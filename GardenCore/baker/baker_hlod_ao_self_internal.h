@@ -199,6 +199,15 @@ inline bool all_finite(const T *p_ptr, int64_t p_count) {
 	return true;
 }
 
+inline bool all_nonneg_finite(const double *p_ptr, int64_t p_count) {
+	for (int64_t i = 0; i < p_count; i++) {
+		if (!std::isfinite(p_ptr[i]) || p_ptr[i] < 0.0) {
+			return false;
+		}
+	}
+	return true;
+}
+
 void dispatch_chunks(int64_t p_chunks, int p_max_threads, void (*p_fn)(void *, uint32_t), void *p_ctx);
 
 bool build_bvh(const double *p_triangles, int64_t p_tri_count, OwnedBvh &r_bvh);
