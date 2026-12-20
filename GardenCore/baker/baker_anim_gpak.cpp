@@ -522,16 +522,17 @@ Error collect_packed_entries(const std::vector<AnimBatchItem> &p_items, const st
 } // namespace
 
 Dictionary execute_animation_clips_compile_v1(const Array &p_entries, const Dictionary &p_options) {
-	const int max_threads = int(p_options.get("max_threads", 0));
+	const int64_t max_threads_raw = int64_t(p_options.get("max_threads", 0));
 	Dictionary out;
 	Array results;
 	out["ok"] = false;
 	out["results"] = results;
 	out["thread_count_used"] = 0;
-	if (max_threads < 0) {
-		out["error_message"] = "max_threads must be >= 0";
+	if (max_threads_raw < 0 || max_threads_raw > INT32_MAX) {
+		out["error_message"] = "max_threads must be in [0, 2147483647]";
 		return out;
 	}
+	const int max_threads = int(max_threads_raw);
 	const bool compress_resource = bool(p_options.get("compress_resource", false));
 	std::vector<AnimBatchItem> items;
 	std::vector<size_t> slot_of_item;
