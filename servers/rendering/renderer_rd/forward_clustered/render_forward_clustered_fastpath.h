@@ -274,4 +274,51 @@ struct FastDrawBatch {
 	}
 };
 
+template <typename TMeshStorage, typename TSurf, typename TVertexFormat>
+_FORCE_INLINE_ void resolve_cached_va(TMeshStorage *p_ms, TSurf *p_surf, void *p_mesh_surface, uint64_t p_input_mask, bool p_mv, bool p_pt, uint32_t p_slot, RID &r_va, TVertexFormat &r_vf) {
+	const uint8_t flags = (p_mv ? 1u : 0u) | (p_pt ? 2u : 0u);
+	auto &fva = p_surf->fast_va[p_slot];
+	if (likely(fva.surface == p_mesh_surface && fva.input_mask == p_input_mask && fva.flags == flags)) {
+		r_va = fva.vertex_array_rd;
+		r_vf = fva.vertex_format;
+		return;
+	}
+	p_ms->mesh_surface_get_vertex_arrays_and_format(p_mesh_surface, p_input_mask, p_mv, p_pt, r_va, r_vf);
+	fva.surface = p_mesh_surface;
+	fva.input_mask = p_input_mask;
+	fva.flags = flags;
+	fva.vertex_array_rd = r_va;
+	fva.vertex_format = r_vf;
+}
+
+template <typename TMeshStorage, typename TSurf>
+_FORCE_INLINE_ bool resolve_surface_indirect(TMeshStorage *p_ms, TSurf *p_surf, uint32_t p_gen, bool p_pass2_only) {
+	if (unlikely(p_surf->indirect_gen != p_gen)) {
+		p_surf->indirect_flags = (p_ms->mesh_surface_has_indirect_draw(p_surf->surface) ? 1u : 0u) | (p_ms->mesh_surface_has_indirect_draw_pass2(p_surf->surface) ? 2u : 0u);
+		p_surf->indirect_gen = p_gen;
+	}
+	return (p_surf->indirect_flags & 1u) != 0 || (p_pass2_only && (p_surf->indirect_flags & 2u) != 0);
+}
+
+template <typename TMeshStorage, typename TSurf>
+_FORCE_INLINE_ void init_surface_fast_fields(TMeshStorage *p_ms, TSurf *p_sd) {
+	const uint64_t f = p_ms->mesh_surface_get_format(p_sd->surface);
+	const uint64_t h = f ^ (f >> 16) ^ (f >> 32) ^ (f >> 48);
+	p_sd->surface_format_hash = uint8_t((h ^ (h >> 8)) & 0xFFu);
+	p_sd->index_array_lod0 = p_ms->mesh_surface_get_index_array(p_sd->surface, 0);
+	p_sd->index_array_shadow_lod0 = p_ms->mesh_surface_get_index_array(p_sd->surface_shadow, 0);
+}
+
+template <typename TParticlesStorage, typename TMeshStorage, typename TSurf, typename TPush>
+_FORCE_INLINE_ void fill_motion_vector_offsets(TParticlesStorage *p_ps, TMeshStorage *p_ms, TSurf *p_surf, bool p_any_mm_mv, uint32_t p_particles_flag, uint32_t p_mm_flag, TPush &r_pc) {
+	if (unlikely(p_surf->owner->base_flags & p_particles_flag)) {
+		p_ps->particles_get_instance_buffer_motion_vectors_offsets(p_surf->owner->data->base, r_pc.multimesh_motion_vectors_current_offset, r_pc.multimesh_motion_vectors_previous_offset);
+	} else if (unlikely(p_any_mm_mv && (p_surf->owner->base_flags & p_mm_flag))) {
+		p_ms->_multimesh_get_motion_vectors_offsets(p_surf->owner->data->base, r_pc.multimesh_motion_vectors_current_offset, r_pc.multimesh_motion_vectors_previous_offset);
+	} else {
+		r_pc.multimesh_motion_vectors_current_offset = 0;
+		r_pc.multimesh_motion_vectors_previous_offset = 0;
+	}
+}
+
 } // namespace RendererForwardClusteredFastPath
