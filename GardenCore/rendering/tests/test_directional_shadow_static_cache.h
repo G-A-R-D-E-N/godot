@@ -31,6 +31,7 @@
 #pragma once
 
 #include "GardenCore/rendering/gi_stack/directional_shadow_static_cache.h"
+#include "core/templates/local_vector.h"
 
 #include "tests/test_macros.h"
 
@@ -228,7 +229,7 @@ TEST_CASE("[ShadowCache] Settled dynamic caster promotes back to static and re-d
 	};
 	struct FakeScenario {
 		StaticShadowInvalidationLog static_shadow_invalidation;
-		Vector<FakeInstanceData> instance_data;
+		LocalVector<FakeInstanceData> instance_data;
 	};
 
 	FakeGeom geom;
@@ -245,10 +246,10 @@ TEST_CASE("[ShadowCache] Settled dynamic caster promotes back to static and re-d
 	scenario.static_shadow_invalidation.seal_frame();
 	DirectionalCascadeCache c0 = make_cascade(10.0, -10.0, 10.0, scenario.static_shadow_invalidation.version);
 
-	CHECK_FALSE(try_promote_settled_dynamic_shadow_caster<FakeInstanceData, FakeGeom>(scenario.instance_data.write[0], RSE::INSTANCE_MESH, &scenario, 10 + STATIC_SHADOW_SETTLE_FRAMES - 1, true));
+	CHECK_FALSE(try_promote_settled_dynamic_shadow_caster<FakeInstanceData, FakeGeom>(scenario.instance_data[0], RSE::INSTANCE_MESH, &scenario, 10 + STATIC_SHADOW_SETTLE_FRAMES - 1, true));
 	CHECK((scenario.instance_data[0].flags & FakeInstanceData::FLAG_DYNAMIC_SHADOW_CASTER) != 0);
 
-	CHECK(try_promote_settled_dynamic_shadow_caster<FakeInstanceData, FakeGeom>(scenario.instance_data.write[0], RSE::INSTANCE_MESH, &scenario, 10 + STATIC_SHADOW_SETTLE_FRAMES, true));
+	CHECK(try_promote_settled_dynamic_shadow_caster<FakeInstanceData, FakeGeom>(scenario.instance_data[0], RSE::INSTANCE_MESH, &scenario, 10 + STATIC_SHADOW_SETTLE_FRAMES, true));
 	CHECK((scenario.instance_data[0].flags & FakeInstanceData::FLAG_DYNAMIC_SHADOW_CASTER) == 0);
 	scenario.static_shadow_invalidation.seal_frame();
 	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
@@ -260,7 +261,7 @@ TEST_CASE("[ShadowCache] Settled dynamic caster promotes back to static and re-d
 	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
 
 	geom.material_is_animated = true;
-	CHECK_FALSE(try_promote_settled_dynamic_shadow_caster<FakeInstanceData, FakeGeom>(scenario.instance_data.write[0], RSE::INSTANCE_MESH, &scenario, 1000, true));
+	CHECK_FALSE(try_promote_settled_dynamic_shadow_caster<FakeInstanceData, FakeGeom>(scenario.instance_data[0], RSE::INSTANCE_MESH, &scenario, 1000, true));
 	CHECK((scenario.instance_data[0].flags & FakeInstanceData::FLAG_DYNAMIC_SHADOW_CASTER) != 0);
 }
 
