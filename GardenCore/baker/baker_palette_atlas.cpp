@@ -32,6 +32,7 @@
 
 #include "baker_palette_atlas_internal.h"
 
+#include <algorithm>
 #include <atomic>
 #include <limits>
 
