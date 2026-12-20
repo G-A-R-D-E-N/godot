@@ -570,6 +570,10 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("compile_animation_clips_v1", "entries", "options"),
 			&GardenTextureBaker::compile_animation_clips_v1,
 			DEFVAL(Dictionary()));
+
+	ClassDB::bind_method(
+			D_METHOD("land_repair_saturated_tails", "spec"),
+			&GardenTextureBaker::land_repair_saturated_tails);
 	ClassDB::bind_method(
 			D_METHOD("compute_cube_tint_v1", "spec"),
 			&GardenTextureBaker::compute_cube_tint_v1);
