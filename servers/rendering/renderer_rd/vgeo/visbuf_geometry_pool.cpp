@@ -311,6 +311,9 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 
 	r_meshlet_count = meshlets.size() - r_meshlet_offset;
 	active_meshlets += r_meshlet_count;
+	if (r_meshlet_count > 0) {
+		uploads_dirty.store(true, std::memory_order_release);
+	}
 	return r_meshlet_count > 0;
 }
 
@@ -340,7 +343,11 @@ void VisbufGeometryPool::unregister_surface(uint32_t p_meshlet_offset, uint32_t 
 }
 
 void VisbufGeometryPool::flush_uploads() {
+	if (!uploads_dirty.load(std::memory_order_acquire)) {
+		return;
+	}
 	MutexLock lock(pool_mutex);
+	uploads_dirty.store(false, std::memory_order_relaxed);
 	if (meshlets.is_empty()) {
 		return;
 	}

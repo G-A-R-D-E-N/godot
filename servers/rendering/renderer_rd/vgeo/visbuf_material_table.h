@@ -98,6 +98,7 @@ public:
 	RID get_bindless_uniform_set() const { return bindless_uniform_set; }
 	RID get_hw_bindless_uniform_set() const { return hw_bindless_uniform_set.is_valid() ? hw_bindless_uniform_set : bindless_uniform_set; }
 	uint32_t get_material_count() const { return materials.size(); }
+	uint64_t get_current_epoch() const { return last_material_epoch; }
 };
 
 } // namespace RendererRD

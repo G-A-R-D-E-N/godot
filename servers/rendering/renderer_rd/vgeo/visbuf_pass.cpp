@@ -554,13 +554,7 @@ void VisbufPass::_reset_indirect_counters() {
 		rd->buffer_clear(hw_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
 	}
 
-	uint32_t mat_init[MAX_MATERIAL_BUCKETS * 4];
-	for (uint32_t i = 0; i < MAX_MATERIAL_BUCKETS; i++) {
-		mat_init[i * 4 + 0] = 0u;
-		mat_init[i * 4 + 1] = 1u;
-		mat_init[i * 4 + 2] = 1u;
-		mat_init[i * 4 + 3] = 0u;
-	}
+	static constexpr uint32_t mat_init[4] = { 0u, 1u, 1u, 0u };
 	rd->buffer_update(material_dispatch_indirect_buffer, 0, sizeof(mat_init), mat_init);
 }
 

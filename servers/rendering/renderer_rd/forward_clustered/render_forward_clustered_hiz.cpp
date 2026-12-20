@@ -207,6 +207,16 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 	if (!mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, vb_off, vb_cnt)) {
 		return false;
 	}
+	const uint64_t cur_epoch = RendererRD::VisbufPass::get_live_material_epoch();
+	uint32_t mat_id = p_surf->material->visbuf_mat_id;
+	if (p_surf->material->visbuf_mat_epoch != cur_epoch) {
+		mat_id = RendererRD::VisbufPass::resolve_live_material_id(p_surf->material->get_self());
+		p_surf->material->visbuf_mat_id = mat_id;
+		p_surf->material->visbuf_mat_epoch = cur_epoch;
+	}
+	if (mat_id == UINT32_MAX) {
+		return false;
+	}
 	const float eff_fade = p_inst->dithered_fade_cache ? p_fade_alpha : 1.0f;
 	bool submitted = false;
 	if (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
@@ -215,9 +225,9 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 		if (mm_ptr == nullptr || mm_cnt > 2048u) {
 			return false;
 		}
-		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self(), double_sided, eff_fade, false);
+		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self(), double_sided, eff_fade, false, mat_id);
 	} else {
-		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, false);
+		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, false, mat_id);
 	}
 	if (submitted) {
 		visbuf_submitted_surfaces.push_back(p_surf);
