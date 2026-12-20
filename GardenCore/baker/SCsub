@@ -45,6 +45,8 @@ baker_sources = [
     "baker_far_shadow_raster.cpp",
     "baker_gpak_writer.cpp",
     "baker_gpak_writer_emit.cpp",
+    "baker_ground_occlusion.cpp",
+    "baker_ground_occlusion_bvh.cpp",
     "baker_gpu_arena.cpp",
     "baker_gpu_backend.cpp",
     "baker_gpu_fft_schedule.cpp",
