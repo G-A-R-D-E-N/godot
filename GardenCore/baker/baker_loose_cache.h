@@ -31,14 +31,23 @@
 #pragma once
 
 #include "core/string/ustring.h"
+#include "core/templates/hash_map.h"
 #include "core/variant/variant.h"
 
 #include <cstdint>
+#include <functional>
 
 namespace GardenBaker {
 
-int64_t open_loose_cache_session(const PackedStringArray &p_roots);
+// Returns 0 when the Radicle library cannot be loaded or the roots cannot be opened.
+int64_t open_loose_cache_session(const String &p_radicle_lib_path, const PackedStringArray &p_roots);
 String locate_loose_cached(int64_t p_session_id, const PackedStringArray &p_rel_paths);
 void close_loose_cache_session(int64_t p_session_id);
+
+// Keeps case; strips slashes at both ends and a leading "Data/". Empty result means unusable path.
+String normalize_loose_rel(const String &p_raw);
+// Cached lookup. p_locate gets the lower-case key and returns the host path, or "" when not found.
+// Misses are cached too, so a missing directory is asked for once.
+String locate_loose_with_cache(HashMap<String, String> &r_cache, const String &p_raw, const std::function<String(const String &)> &p_locate);
 
 } // namespace GardenBaker

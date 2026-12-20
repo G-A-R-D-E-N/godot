@@ -487,10 +487,11 @@ Array GardenTextureBaker::detect_hex_lattice_batch(const Array &p_specs) {
 }
 
 Dictionary GardenTextureBaker::pack_ba2_audio_batch_to_gpak(
+		const String &p_radicle_lib_path,
 		const PackedStringArray &p_ba2_paths,
 		const Dictionary &p_options,
 		const Ref<GpakWriter> &p_writer) {
-	return GardenBaker::execute_ba2_audio_batch(p_ba2_paths, p_options, p_writer);
+	return GardenBaker::execute_ba2_audio_batch(p_radicle_lib_path, p_ba2_paths, p_options, p_writer);
 }
 
 Dictionary GardenTextureBaker::pack_resources_batch_to_gpak(
@@ -601,7 +602,7 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion_batch", "specs"), &GardenTextureBaker::bake_vertex_occlusion_batch);
 	ClassDB::bind_method(D_METHOD("detect_hex_lattice_batch", "specs"), &GardenTextureBaker::detect_hex_lattice_batch);
 	ClassDB::bind_method(
-			D_METHOD("pack_ba2_audio_batch_to_gpak", "ba2_paths", "options", "writer"),
+			D_METHOD("pack_ba2_audio_batch_to_gpak", "radicle_lib_path", "ba2_paths", "options", "writer"),
 			&GardenTextureBaker::pack_ba2_audio_batch_to_gpak);
 	ClassDB::bind_method(
 			D_METHOD("pack_resources_batch_to_gpak", "virtual_paths", "resources", "writer", "compression_mode", "saver_flags"),
@@ -638,7 +639,7 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_sun_cookie", "spec"),
 			&GardenTextureBaker::bake_sun_cookie);
 	ClassDB::bind_method(
-			D_METHOD("open_loose_cache_session", "roots"),
+			D_METHOD("open_loose_cache_session", "radicle_lib_path", "roots"),
 			&GardenTextureBaker::open_loose_cache_session);
 	ClassDB::bind_method(
 			D_METHOD("locate_loose_cached", "session_id", "rel_paths"),

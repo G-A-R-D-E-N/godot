@@ -31,15 +31,13 @@
 #include "baker_audio_batch.h"
 
 #include "baker_audio_codec.h"
-#include "baker_ba2_reader.h"
+#include "baker_radicle_abi.h"
 
-#include "core/io/dir_access.h"
-#include "core/io/file_access.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
-#include "core/templates/hash_map.h"
 
 #include <algorithm>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -48,6 +46,11 @@ namespace GardenBaker {
 namespace {
 
 static constexpr uint64_t AUDIO_WAVE_MAX_BYTES = 64ULL * 1024ULL * 1024ULL;
+static constexpr uint64_t AUDIO_ENTRY_MAX_BYTES = 512ULL * 1024ULL * 1024ULL;
+
+// Extensions the batch packs. Each is listed separately so Radicle filters by extension.
+static const char *const AUDIO_EXTENSIONS[] = { ".fuz", ".xwm", ".wav" };
+static constexpr int AUDIO_EXTENSION_COUNT = 3;
 
 bool can_use_worker_pool(int p_count) {
 	WorkerThreadPool *wtp = (p_count > 1) ? WorkerThreadPool::get_singleton() : nullptr;
@@ -60,12 +63,45 @@ uint64_t now_ms() {
 	return OS::get_singleton() ? OS::get_singleton()->get_ticks_msec() : 0ULL;
 }
 
+bool normalize_game_path(const String &p_raw, String &r_norm) {
+	const String trimmed = p_raw.strip_edges();
+	if (trimmed.is_empty() || trimmed.contains(":")) {
+		return false;
+	}
+	if (trimmed.begins_with("/") || trimmed.begins_with("\\")) {
+		return false;
+	}
+	String s = trimmed.replace("\\", "/");
+	while (s.begins_with("/")) {
+		s = s.substr(1);
+	}
+	while (s.ends_with("/")) {
+		s = s.substr(0, s.length() - 1);
+	}
+	if (s.is_empty()) {
+		return false;
+	}
+	const PackedStringArray parts = s.split("/");
+	for (int i = 0; i < parts.size(); i++) {
+		const String &seg = parts[i];
+		if (seg.is_empty() || seg == "." || seg == "..") {
+			return false;
+		}
+	}
+	r_norm = s.to_lower();
+	return true;
+}
+
+bool is_audio_archive_path(const String &p_norm_path) {
+	const bool audio_ext = p_norm_path.ends_with(".fuz") || p_norm_path.ends_with(".xwm") || p_norm_path.ends_with(".wav");
+	return audio_ext && (p_norm_path.begins_with("sound/") || p_norm_path.begins_with("music/"));
+}
+
 struct AudioBatchOptions {
 	GfuzCodec codec = GFUZ_CODEC_NATIVE_XWM;
 	String filter_lower;
 	int64_t limit = -1;
 	PackedStringArray loose_roots;
-	Dictionary loose_overrides;
 	Callable progress_callback;
 	int wave_size = 512;
 	GpakWriter::CompressionMode wav_compression = GpakWriter::COMPRESSION_ZSTD;
@@ -81,7 +117,6 @@ AudioBatchOptions parse_audio_options(const Dictionary &p_options) {
 	opt.filter_lower = String(p_options.get("filter", String())).to_lower();
 	opt.limit = int64_t(p_options.get("limit", -1));
 	opt.loose_roots = PackedStringArray(p_options.get("loose_roots", PackedStringArray()));
-	opt.loose_overrides = Dictionary(p_options.get("loose_overrides", Dictionary()));
 	const Variant cb_var = p_options.get("progress_callback", Variant());
 	if (cb_var.get_type() == Variant::CALLABLE) {
 		opt.progress_callback = cb_var;
@@ -93,140 +128,20 @@ AudioBatchOptions parse_audio_options(const Dictionary &p_options) {
 	return opt;
 }
 
+// Owns the Radicle asset handle and one winners-only list per audio extension.
+// Member order matters: lists must be destroyed before the assets they read from.
+struct AudioListing {
+	RadicleAssetsGuard assets;
+	RadicleAssetListGuard lists[AUDIO_EXTENSION_COUNT];
+};
+
 struct AudioWorkEntry {
 	String norm_path;
 	String virtual_path;
-	bool is_loose = false;
-	String loose_abs_path;
-	uint32_t archive_idx = 0;
-	uint32_t entry_idx = 0;
+	const radicle_asset_list *list = nullptr;
+	size_t list_index = 0;
 	uint64_t est_bytes = 0;
 };
-
-void insert_loose_entry(const String &p_norm, const String &p_abs, HashMap<String, AudioWorkEntry> &r_map) {
-	String vpath;
-	if (!is_audio_archive_path(p_norm) || !build_virtual_gfuz_path(p_norm, vpath)) {
-		return;
-	}
-	AudioWorkEntry e;
-	e.norm_path = p_norm;
-	e.virtual_path = vpath;
-	e.is_loose = true;
-	e.loose_abs_path = p_abs;
-	const int64_t sz = FileAccess::get_size(p_abs);
-	e.est_bytes = sz > 0 ? static_cast<uint64_t>(sz) : 0ULL;
-	r_map[p_norm] = std::move(e);
-}
-
-void scan_loose_subdir(const String &p_dir_abs, const String &p_rel_prefix, HashMap<String, AudioWorkEntry> &r_map) {
-	Ref<DirAccess> dir = DirAccess::open(p_dir_abs);
-	if (dir.is_null()) {
-		return;
-	}
-	dir->list_dir_begin();
-	for (String name = dir->get_next(); !name.is_empty(); name = dir->get_next()) {
-		if (name == "." || name == "..") {
-			continue;
-		}
-		const String child_abs = p_dir_abs.path_join(name);
-		const String child_rel = p_rel_prefix + "/" + name.to_lower();
-		if (dir->current_is_dir()) {
-			if (!dir->is_link(child_abs)) {
-				scan_loose_subdir(child_abs, child_rel, r_map);
-			}
-		} else if (!dir->is_link(child_abs)) {
-			insert_loose_entry(child_rel, child_abs, r_map);
-		}
-	}
-	dir->list_dir_end();
-}
-
-void scan_loose_root_audio(const String &p_root_abs, HashMap<String, AudioWorkEntry> &r_map) {
-	Ref<DirAccess> root_dir = DirAccess::open(p_root_abs);
-	if (root_dir.is_null()) {
-		return;
-	}
-	root_dir->list_dir_begin();
-	for (String name = root_dir->get_next(); !name.is_empty(); name = root_dir->get_next()) {
-		if (root_dir->current_is_dir()) {
-			const String lower = name.to_lower();
-			const String top_abs = p_root_abs.path_join(name);
-			if ((lower == "sound" || lower == "music") && !root_dir->is_link(top_abs)) {
-				scan_loose_subdir(top_abs, lower, r_map);
-			}
-		}
-	}
-	root_dir->list_dir_end();
-}
-
-void apply_loose_overrides(const AudioBatchOptions &p_opt, HashMap<String, AudioWorkEntry> &r_map) {
-	for (int i = p_opt.loose_roots.size() - 1; i >= 0; i--) {
-		if (!p_opt.loose_roots[i].is_empty()) {
-			scan_loose_root_audio(p_opt.loose_roots[i], r_map);
-		}
-	}
-	const Array keys = p_opt.loose_overrides.keys();
-	for (int i = 0; i < keys.size(); i++) {
-		String norm;
-		const String abs_path = String(p_opt.loose_overrides[keys[i]]);
-		if (!abs_path.is_empty() && normalize_ba2_game_path(String(keys[i]), norm)) {
-			insert_loose_entry(norm, abs_path, r_map);
-		}
-	}
-}
-
-bool build_audio_work_plan(
-		const PackedStringArray &p_ba2_paths,
-		const AudioBatchOptions &p_opt,
-		std::vector<Ba2ArchiveIndex> &r_archives,
-		std::vector<AudioWorkEntry> &r_plan,
-		String &r_error) {
-	HashMap<String, AudioWorkEntry> merged;
-	r_archives.reserve(static_cast<size_t>(p_ba2_paths.size()));
-
-	for (int i = 0; i < p_ba2_paths.size(); i++) {
-		Ba2ArchiveIndex idx;
-		if (index_ba2_gnrl_archive(p_ba2_paths[i], p_opt.skip_non_gnrl, true, idx, r_error) != OK) {
-			return false;
-		}
-		if (idx.entries.empty()) {
-			continue;
-		}
-		const uint32_t arch_id = static_cast<uint32_t>(r_archives.size());
-		for (uint32_t j = 0; j < static_cast<uint32_t>(idx.entries.size()); j++) {
-			const Ba2Entry &be = idx.entries[j];
-			String vpath;
-			if (!build_virtual_gfuz_path(be.normalized_path, vpath)) {
-				continue;
-			}
-			AudioWorkEntry we;
-			we.norm_path = be.normalized_path;
-			we.virtual_path = vpath;
-			we.archive_idx = arch_id;
-			we.entry_idx = j;
-			we.est_bytes = be.unpacked_total;
-			merged[be.normalized_path] = std::move(we);
-		}
-		r_archives.push_back(std::move(idx));
-	}
-
-	apply_loose_overrides(p_opt, merged);
-
-	r_plan.reserve(static_cast<size_t>(merged.size()));
-	for (const KeyValue<String, AudioWorkEntry> &kv : merged) {
-		if (!p_opt.filter_lower.is_empty() && !kv.key.contains(p_opt.filter_lower)) {
-			continue;
-		}
-		r_plan.push_back(kv.value);
-	}
-	std::sort(r_plan.begin(), r_plan.end(), [](const AudioWorkEntry &p_a, const AudioWorkEntry &p_b) {
-		return p_a.norm_path < p_b.norm_path;
-	});
-	if (p_opt.limit > 0 && static_cast<int64_t>(r_plan.size()) > p_opt.limit) {
-		r_plan.resize(static_cast<size_t>(p_opt.limit));
-	}
-	return true;
-}
 
 struct AudioWaveResult {
 	AudioEncodeStatus status = AUDIO_ENCODE_ERROR;
@@ -236,30 +151,115 @@ struct AudioWaveResult {
 };
 
 struct AudioWaveContext {
+	const RadicleAbi *abi = nullptr;
+	const radicle_assets *assets = nullptr;
 	const AudioWorkEntry *entries = nullptr;
 	AudioWaveResult *results = nullptr;
-	Ba2HandlePool *pool = nullptr;
 	GfuzCodec codec = GFUZ_CODEC_NATIVE_XWM;
 	GpakWriter::CompressionMode wav_compression = GpakWriter::COMPRESSION_ZSTD;
 	int zstd_level = 3;
 };
 
-bool read_loose_file_bytes(const String &p_path, std::vector<uint8_t> &r_out, String &r_error) {
-	Error err = OK;
-	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ | FileAccess::SKIP_PACK, &err);
-	if (err != OK || f.is_null()) {
-		r_error = vformat("could not open loose audio '%s' (%d)", p_path, static_cast<int>(err));
+// Each archive is opened once here so a non-GNRL (DX10) archive is skipped or rejected before Radicle indexes it.
+bool precheck_archives(
+		const RadicleAbi *p_abi,
+		const PackedStringArray &p_ba2_paths,
+		bool p_skip_non_gnrl,
+		PackedStringArray &r_usable,
+		String &r_error) {
+	for (int i = 0; i < p_ba2_paths.size(); i++) {
+		const CharString path_utf8 = p_ba2_paths[i].utf8();
+		radicle_ba2 *ba2 = nullptr;
+		const RadicleStatus open_status = p_abi->fn_ba2_open(path_utf8.get_data(), &ba2);
+		RadicleBa2Guard guard(p_abi, ba2);
+		if (open_status != RADICLE_STATUS_OK || ba2 == nullptr) {
+			r_error = vformat("could not open BA2 '%s': %s", p_ba2_paths[i], p_abi->last_error_string(open_status));
+			return false;
+		}
+		radicle_ba2_info info = {};
+		const RadicleStatus info_status = p_abi->fn_ba2_get_info(ba2, &info);
+		if (info_status != RADICLE_STATUS_OK) {
+			r_error = vformat("could not read BA2 '%s': %s", p_ba2_paths[i], p_abi->last_error_string(info_status));
+			return false;
+		}
+		if (info.kind == RADICLE_BA2_KIND_TEXTURE) {
+			if (p_skip_non_gnrl) {
+				continue;
+			}
+			r_error = vformat("BA2 '%s' is not a GNRL archive", p_ba2_paths[i]);
+			return false;
+		}
+		r_usable.push_back(p_ba2_paths[i]);
+	}
+	return true;
+}
+
+bool open_audio_assets(
+		const RadicleAbi *p_abi,
+		const PackedStringArray &p_archives,
+		const PackedStringArray &p_loose_roots,
+		AudioListing &r_listing,
+		String &r_error) {
+	// Radicle gives earlier roots and later archives priority, so keep caller order.
+	const RadicleUtf8Array roots(p_loose_roots);
+	const RadicleUtf8Array archives(p_archives);
+	radicle_assets *assets = nullptr;
+	const RadicleStatus status = p_abi->fn_assets_open_roots(roots.data(), roots.size(), archives.data(), archives.size(), &assets);
+	if (status != RADICLE_STATUS_OK) {
+		r_error = vformat("radicle asset open failed: %s", p_abi->last_error_string(status));
 		return false;
 	}
-	const uint64_t len = f->get_length();
-	if (len > BA2_MAX_EXTRACT_BYTES) {
-		r_error = vformat("loose audio '%s' exceeds size limit", p_path);
-		return false;
+	r_listing.assets.abi = p_abi;
+	r_listing.assets.reset(assets);
+	return true;
+}
+
+// Winners only: loose files and the highest-priority archive copy of each path.
+bool build_audio_work_plan(
+		const RadicleAbi *p_abi,
+		const AudioBatchOptions &p_opt,
+		AudioListing &r_listing,
+		std::vector<AudioWorkEntry> &r_plan,
+		String &r_error) {
+	const radicle_assets *assets = r_listing.assets.ptr;
+	for (int e = 0; e < AUDIO_EXTENSION_COUNT; e++) {
+		radicle_asset_list *list = nullptr;
+		const RadicleStatus status = p_abi->fn_assets_list(assets, nullptr, AUDIO_EXTENSIONS[e], 0, &list);
+		if (status != RADICLE_STATUS_OK) {
+			r_error = vformat("radicle asset list failed: %s", p_abi->last_error_string(status));
+			return false;
+		}
+		RadicleAssetListGuard &guard = r_listing.lists[e];
+		guard.abi = p_abi;
+		guard.reset(list);
+
+		const size_t count = p_abi->fn_asset_list_count(list);
+		for (size_t i = 0; i < count; i++) {
+			radicle_asset_list_entry le = {};
+			if (p_abi->fn_asset_list_get(list, i, &le) != RADICLE_STATUS_OK || le.path == nullptr) {
+				r_error = "radicle asset list entry unreadable";
+				return false;
+			}
+			const String norm = String::utf8(le.path).replace("\\", "/").to_lower();
+			String vpath;
+			if (!audio_candidate_accepted(norm, p_opt.filter_lower, vpath)) {
+				continue;
+			}
+			AudioWorkEntry we;
+			we.norm_path = norm;
+			we.virtual_path = vpath;
+			we.list = list;
+			we.list_index = i;
+			we.est_bytes = le.size;
+			r_plan.push_back(std::move(we));
+		}
 	}
-	r_out.resize(static_cast<size_t>(len));
-	if (len > 0 && f->get_buffer(r_out.data(), len) != len) {
-		r_error = vformat("short read on loose audio '%s'", p_path);
-		return false;
+
+	std::sort(r_plan.begin(), r_plan.end(), [](const AudioWorkEntry &p_a, const AudioWorkEntry &p_b) {
+		return p_a.norm_path < p_b.norm_path;
+	});
+	if (p_opt.limit > 0 && static_cast<int64_t>(r_plan.size()) > p_opt.limit) {
+		r_plan.resize(static_cast<size_t>(p_opt.limit));
 	}
 	return true;
 }
@@ -268,20 +268,24 @@ void process_single_audio_item(const AudioWaveContext &p_ctx, uint32_t p_idx) {
 	const AudioWorkEntry &entry = p_ctx.entries[p_idx];
 	AudioWaveResult &out = p_ctx.results[p_idx];
 
-	std::unique_ptr<Ba2WorkerSlot> slot = p_ctx.pool->acquire();
-	struct SlotReleaseGuard {
-		Ba2HandlePool *pool;
-		std::unique_ptr<Ba2WorkerSlot> &slot;
-		~SlotReleaseGuard() { pool->release(std::move(slot)); }
-	} guard{ p_ctx.pool, slot };
-
-	if (entry.is_loose) {
-		if (!read_loose_file_bytes(entry.loose_abs_path, slot->raw_buf, out.error)) {
-			out.status = AUDIO_ENCODE_ERROR;
-			return;
-		}
-	} else if (p_ctx.pool->read_entry(*slot, entry.archive_idx, entry.entry_idx, slot->raw_buf, out.error) != OK) {
+	if (!audio_entry_size_within_limit(entry.est_bytes)) {
 		out.status = AUDIO_ENCODE_ERROR;
+		out.error = "audio entry exceeds size limit";
+		return;
+	}
+
+	uint8_t *raw = nullptr;
+	size_t raw_size = 0;
+	const RadicleStatus read_status = p_ctx.abi->fn_asset_list_read(p_ctx.assets, entry.list, entry.list_index, &raw, &raw_size);
+	RadicleBytesGuard raw_guard(p_ctx.abi, raw);
+	if (read_status != RADICLE_STATUS_OK) {
+		out.status = AUDIO_ENCODE_ERROR;
+		out.error = p_ctx.abi->last_error_string(read_status);
+		return;
+	}
+	if (!audio_entry_size_within_limit(static_cast<uint64_t>(raw_size))) {
+		out.status = AUDIO_ENCODE_ERROR;
+		out.error = "audio entry exceeds size limit";
 		return;
 	}
 
@@ -289,7 +293,7 @@ void process_single_audio_item(const AudioWaveContext &p_ctx, uint32_t p_idx) {
 	const std::string norm_std(norm_utf8.get_data(), static_cast<size_t>(norm_utf8.length()));
 	AudioEncodeResult enc = encode_audio_entry_to_gfuz(
 			norm_std,
-			AudioByteSpan{ slot->raw_buf.empty() ? nullptr : slot->raw_buf.data(), slot->raw_buf.size() },
+			AudioByteSpan{ raw, raw_size },
 			p_ctx.codec);
 	if (enc.status != AUDIO_ENCODE_OK) {
 		out.status = enc.status;
@@ -379,7 +383,39 @@ Dictionary make_audio_result_dict(bool p_ok, int64_t p_total, const AudioCommitS
 
 } // namespace
 
+bool build_virtual_gfuz_path(const String &p_game_path, String &r_virtual_path) {
+	String canonical;
+	if (!normalize_game_path(p_game_path, canonical)) {
+		return false;
+	}
+	const int slash = canonical.rfind("/");
+	const int dot = canonical.rfind(".");
+	if (dot > slash && dot + 1 < canonical.length()) {
+		const String no_ext = canonical.substr(0, dot);
+		const String ext = canonical.substr(dot + 1);
+		r_virtual_path = "audio/" + no_ext + "_" + ext + ".gfuz";
+	} else {
+		r_virtual_path = "audio/" + canonical + ".gfuz";
+	}
+	return true;
+}
+
+bool audio_candidate_accepted(const String &p_norm_path, const String &p_filter_lower, String &r_virtual_path) {
+	if (!is_audio_archive_path(p_norm_path)) {
+		return false;
+	}
+	if (!p_filter_lower.is_empty() && !p_norm_path.contains(p_filter_lower)) {
+		return false;
+	}
+	return build_virtual_gfuz_path(p_norm_path, r_virtual_path);
+}
+
+bool audio_entry_size_within_limit(uint64_t p_bytes) {
+	return p_bytes <= AUDIO_ENTRY_MAX_BYTES;
+}
+
 Dictionary execute_ba2_audio_batch(
+		const String &p_radicle_lib_path,
 		const PackedStringArray &p_ba2_paths,
 		const Dictionary &p_options,
 		const Ref<GpakWriter> &p_writer) {
@@ -391,10 +427,23 @@ Dictionary execute_ba2_audio_batch(
 		return make_audio_result_dict(false, 0, stats, start_ms);
 	}
 
+	const RadicleAbi *abi = nullptr;
+	if (!acquire_radicle_abi(p_radicle_lib_path, abi, stats.first_error)) {
+		return make_audio_result_dict(false, 0, stats, start_ms);
+	}
+
 	const AudioBatchOptions opt = parse_audio_options(p_options);
-	std::vector<Ba2ArchiveIndex> archives;
+	PackedStringArray usable_archives;
+	if (!precheck_archives(abi, p_ba2_paths, opt.skip_non_gnrl, usable_archives, stats.first_error)) {
+		return make_audio_result_dict(false, 0, stats, start_ms);
+	}
+
+	AudioListing listing;
+	if (!open_audio_assets(abi, usable_archives, opt.loose_roots, listing, stats.first_error)) {
+		return make_audio_result_dict(false, 0, stats, start_ms);
+	}
 	std::vector<AudioWorkEntry> plan;
-	if (!build_audio_work_plan(p_ba2_paths, opt, archives, plan, stats.first_error)) {
+	if (!build_audio_work_plan(abi, opt, listing, plan, stats.first_error)) {
 		return make_audio_result_dict(false, 0, stats, start_ms);
 	}
 
@@ -403,7 +452,6 @@ Dictionary execute_ba2_audio_batch(
 		return make_audio_result_dict(true, 0, stats, start_ms);
 	}
 
-	Ba2HandlePool handle_pool(archives);
 	const int zstd_level = p_writer->get_zstd_level();
 	size_t cursor = 0;
 	while (cursor < plan.size()) {
@@ -419,11 +467,18 @@ Dictionary execute_ba2_audio_batch(
 
 		const int wave_len = static_cast<int>(wave_end - cursor);
 		std::vector<AudioWaveResult> wave_res(static_cast<size_t>(wave_len));
-		AudioWaveContext ctx{ plan.data() + cursor, wave_res.data(), &handle_pool, opt.codec, opt.wav_compression, zstd_level };
+		AudioWaveContext ctx;
+		ctx.abi = abi;
+		ctx.assets = listing.assets.ptr;
+		ctx.entries = plan.data() + cursor;
+		ctx.results = wave_res.data();
+		ctx.codec = opt.codec;
+		ctx.wav_compression = opt.wav_compression;
+		ctx.zstd_level = zstd_level;
 
 		if (can_use_worker_pool(wave_len)) {
 			WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-			const WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&audio_wave_worker_cb, &ctx, wave_len, -1, true, "GardenAudioBa2Pack");
+			const WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&audio_wave_worker_cb, &ctx, wave_len, -1, true, "GardenAudioRadiclePack");
 			wtp->wait_for_group_task_completion(gid);
 		} else {
 			for (int i = 0; i < wave_len; i++) {
