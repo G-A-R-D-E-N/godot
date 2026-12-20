@@ -1107,6 +1107,9 @@ void MeshStorage::mesh_instance_set_blend_shape_weight(RID p_mesh_instance, int 
 	MeshInstance *mi = mesh_instance_owner.get_or_null(p_mesh_instance);
 	ERR_FAIL_NULL(mi);
 	ERR_FAIL_INDEX(p_shape, (int)mi->blend_weights.size());
+	if (mi->blend_weights[p_shape] == p_weight) {
+		return;
+	}
 	mi->blend_weights[p_shape] = p_weight;
 	mi->weights_dirty = true;
 	//will be eventually updated
@@ -1166,6 +1169,11 @@ void MeshStorage::_mesh_instance_add_surface_buffer(MeshInstance *mi, Mesh *mesh
 void MeshStorage::_mesh_instance_remove_surface(MeshInstance *mi, int p_surface) {
 	MeshInstance::Surface &surface = mi->surfaces[p_surface];
 
+	uint32_t inline_count = surface.inline_version_count.load(std::memory_order_relaxed);
+	for (uint32_t j = 0; j < inline_count; j++) {
+		RD::get_singleton()->free_rid(surface.inline_versions[j].vertex_array);
+	}
+	surface.inline_version_count.store(0, std::memory_order_relaxed);
 	if (surface.versions) {
 		for (uint32_t j = 0; j < surface.version_count; j++) {
 			RD::get_singleton()->free_rid(surface.versions[j].vertex_array);
@@ -1244,6 +1252,8 @@ void MeshStorage::update_mesh_instances() {
 	uint64_t frame = RSG::rasterizer->get_frame_number();
 	bool uses_motion_vectors = (RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RID prev_pipeline;
+	RID prev_sk_set;
 
 	while (dirty_mesh_instance_arrays.first()) {
 		MeshInstance *mi = dirty_mesh_instance_arrays.first()->self();
@@ -1279,15 +1289,18 @@ void MeshStorage::update_mesh_instances() {
 			}
 
 			bool array_is_2d = mi->mesh->surfaces[i]->format & RSE::ARRAY_FLAG_USE_2D_VERTICES;
-
-			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, skeleton_shader.pipeline[array_is_2d ? SkeletonShader::SHADER_MODE_2D : SkeletonShader::SHADER_MODE_3D]);
+			RID pipeline = skeleton_shader.pipeline[array_is_2d ? SkeletonShader::SHADER_MODE_2D : SkeletonShader::SHADER_MODE_3D];
+			if (pipeline != prev_pipeline) {
+				RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipeline);
+				prev_pipeline = pipeline;
+			}
 
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, mi_surface_uniform_set, SkeletonShader::UNIFORM_SET_INSTANCE);
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, mi->mesh->surfaces[i]->uniform_set, SkeletonShader::UNIFORM_SET_SURFACE);
-			if (sk && sk->uniform_set_mi.is_valid()) {
-				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, sk->uniform_set_mi, SkeletonShader::UNIFORM_SET_SKELETON);
-			} else {
-				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, skeleton_shader.default_skeleton_uniform_set, SkeletonShader::UNIFORM_SET_SKELETON);
+			RID sk_set = (sk && sk->uniform_set_mi.is_valid()) ? sk->uniform_set_mi : skeleton_shader.default_skeleton_uniform_set;
+			if (sk_set != prev_sk_set) {
+				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, sk_set, SkeletonShader::UNIFORM_SET_SKELETON);
+				prev_sk_set = sk_set;
 			}
 
 			SkeletonShader::PushConstant push_constant;
@@ -2521,19 +2534,24 @@ void MeshStorage::skeleton_bone_set_transform(RID p_skeleton, int p_bone, const 
 	ERR_FAIL_COND(skeleton->use_2d);
 
 	float *dataptr = skeleton->data.ptr() + p_bone * 12;
-
-	dataptr[0] = p_transform.basis.rows[0][0];
-	dataptr[1] = p_transform.basis.rows[0][1];
-	dataptr[2] = p_transform.basis.rows[0][2];
-	dataptr[3] = p_transform.origin.x;
-	dataptr[4] = p_transform.basis.rows[1][0];
-	dataptr[5] = p_transform.basis.rows[1][1];
-	dataptr[6] = p_transform.basis.rows[1][2];
-	dataptr[7] = p_transform.origin.y;
-	dataptr[8] = p_transform.basis.rows[2][0];
-	dataptr[9] = p_transform.basis.rows[2][1];
-	dataptr[10] = p_transform.basis.rows[2][2];
-	dataptr[11] = p_transform.origin.z;
+	const float next[12] = {
+		(float)p_transform.basis.rows[0][0],
+		(float)p_transform.basis.rows[0][1],
+		(float)p_transform.basis.rows[0][2],
+		(float)p_transform.origin.x,
+		(float)p_transform.basis.rows[1][0],
+		(float)p_transform.basis.rows[1][1],
+		(float)p_transform.basis.rows[1][2],
+		(float)p_transform.origin.y,
+		(float)p_transform.basis.rows[2][0],
+		(float)p_transform.basis.rows[2][1],
+		(float)p_transform.basis.rows[2][2],
+		(float)p_transform.origin.z,
+	};
+	if (memcmp(dataptr, next, sizeof(next)) == 0) {
+		return;
+	}
+	memcpy(dataptr, next, sizeof(next));
 
 	_skeleton_make_dirty(skeleton);
 }
@@ -2572,15 +2590,20 @@ void MeshStorage::skeleton_bone_set_transform_2d(RID p_skeleton, int p_bone, con
 	ERR_FAIL_INDEX(p_bone, skeleton->size);
 	ERR_FAIL_COND(!skeleton->use_2d);
 	float *dataptr = skeleton->data.ptr() + p_bone * 8;
-
-	dataptr[0] = p_transform.columns[0][0];
-	dataptr[1] = p_transform.columns[1][0];
-	dataptr[2] = 0;
-	dataptr[3] = p_transform.columns[2][0];
-	dataptr[4] = p_transform.columns[0][1];
-	dataptr[5] = p_transform.columns[1][1];
-	dataptr[6] = 0;
-	dataptr[7] = p_transform.columns[2][1];
+	const float next[8] = {
+		(float)p_transform.columns[0][0],
+		(float)p_transform.columns[1][0],
+		0.0f,
+		(float)p_transform.columns[2][0],
+		(float)p_transform.columns[0][1],
+		(float)p_transform.columns[1][1],
+		0.0f,
+		(float)p_transform.columns[2][1],
+	};
+	if (memcmp(dataptr, next, sizeof(next)) == 0) {
+		return;
+	}
+	memcpy(dataptr, next, sizeof(next));
 
 	_skeleton_make_dirty(skeleton);
 }

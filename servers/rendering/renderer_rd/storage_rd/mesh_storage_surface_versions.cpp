@@ -109,3 +109,45 @@ void MeshStorage::_mesh_surface_get_vertex_arrays_and_format_slow(Mesh::Surface 
 
 	s->version_lock.unlock();
 }
+
+void MeshStorage::_mesh_instance_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, MeshInstance::Surface *mis, const SurfaceVersionKey &p_key, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
+	s->version_lock.lock();
+
+	uint32_t inline_count = mis->inline_version_count.load(std::memory_order_relaxed);
+	for (uint32_t i = 0; i < inline_count; i++) {
+		const Mesh::Surface::Version &v = mis->inline_versions[i];
+		if (v.input_mask == p_key.input_mask && v.input_motion_vectors == p_key.input_motion_vectors && v.point_size_emulated == p_key.point_size_emulated && v.current_buffer == p_key.current_buffer && v.previous_buffer == p_key.previous_buffer) {
+			r_vertex_format = v.vertex_format;
+			r_vertex_array_rd = v.vertex_array;
+			s->version_lock.unlock();
+			return;
+		}
+	}
+
+	for (uint32_t i = 0; i < mis->version_count; i++) {
+		const Mesh::Surface::Version &v = mis->versions[i];
+		if (v.input_mask != p_key.input_mask || v.input_motion_vectors != p_key.input_motion_vectors || v.point_size_emulated != p_key.point_size_emulated || v.current_buffer != p_key.current_buffer || v.previous_buffer != p_key.previous_buffer) {
+			continue;
+		}
+		r_vertex_format = v.vertex_format;
+		r_vertex_array_rd = v.vertex_array;
+		s->version_lock.unlock();
+		return;
+	}
+
+	if (inline_count < Mesh::Surface::INLINE_VERSION_COUNT) {
+		_mesh_surface_generate_version_for_input_mask(mis->inline_versions[inline_count], s, p_key.input_mask, p_key.input_motion_vectors, p_key.point_size_emulated, mis, p_key.current_buffer, p_key.previous_buffer);
+		r_vertex_format = mis->inline_versions[inline_count].vertex_format;
+		r_vertex_array_rd = mis->inline_versions[inline_count].vertex_array;
+		mis->inline_version_count.store(inline_count + 1, std::memory_order_release);
+	} else {
+		uint32_t version = mis->version_count;
+		mis->version_count++;
+		mis->versions = (Mesh::Surface::Version *)memrealloc(mis->versions, sizeof(Mesh::Surface::Version) * mis->version_count);
+		_mesh_surface_generate_version_for_input_mask(mis->versions[version], s, p_key.input_mask, p_key.input_motion_vectors, p_key.point_size_emulated, mis, p_key.current_buffer, p_key.previous_buffer);
+		r_vertex_format = mis->versions[version].vertex_format;
+		r_vertex_array_rd = mis->versions[version].vertex_array;
+	}
+
+	s->version_lock.unlock();
+}
