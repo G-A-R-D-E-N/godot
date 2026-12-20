@@ -339,6 +339,29 @@ std::vector<FloatImg> build_packed_pyramid(const FloatImg &p_top, JobState &r_st
 	return levels;
 }
 
+bool chain_has_empty(const std::vector<FloatImg> &p_chain) {
+	return p_chain.empty() || std::any_of(p_chain.begin(), p_chain.end(), [](const FloatImg &p_img) {
+		return p_img.w <= 0 || p_img.h <= 0;
+	});
+}
+
+std::vector<FloatImg> slice_or_upscale_chain(const std::vector<FloatImg> &p_levels, int p_top, int p_size, JobState &r_state) {
+	std::vector<FloatImg> chain;
+	if (p_top >= p_size) {
+		int skip = 0;
+		for (int s = p_top; s > p_size; s >>= 1) {
+			skip++;
+		}
+		chain.assign(p_levels.begin() + skip, p_levels.end());
+		return chain;
+	}
+	for (int s = p_size; s > p_top; s >>= 1) {
+		chain.push_back(upscale_image(p_levels[0], s, s, r_state));
+	}
+	chain.insert(chain.end(), p_levels.begin(), p_levels.end());
+	return chain_has_empty(chain) ? std::vector<FloatImg>{} : chain;
+}
+
 std::vector<FloatImg> build_chain(JobState &r_state) {
 	if (r_state.opts.target_size <= 0) {
 		return build_packed_pyramid(r_state.source, r_state);
@@ -347,22 +370,12 @@ std::vector<FloatImg> build_chain(JobState &r_state) {
 	const int limit = int(std::min<int64_t>(kMaxDim, int64_t(r_state.opts.source_limit_factor) * size));
 	const FloatImg reduced = reduce_image(r_state.source, limit, r_state);
 	const int top = ceil_pow2(std::max(reduced.w, reduced.h));
+	if (reduced.w <= 0 || int64_t(top) * int64_t(top) * 4 > kMaxFloats) {
+		return {};
+	}
 	const FloatImg start = (reduced.w == top && reduced.h == top) ? reduced : upscale_image(reduced, top, top, r_state);
-	const std::vector<FloatImg> levels = build_packed_pyramid(start, r_state);
-	std::vector<FloatImg> chain;
-	if (top >= size) {
-		int skip = 0;
-		for (int s = top; s > size; s >>= 1) {
-			skip++;
-		}
-		chain.assign(levels.begin() + skip, levels.end());
-		return chain;
-	}
-	for (int s = size; s > top; s >>= 1) {
-		chain.push_back(upscale_image(levels[0], s, s, r_state));
-	}
-	chain.insert(chain.end(), levels.begin(), levels.end());
-	return chain;
+	const std::vector<FloatImg> levels = start.w > 0 ? build_packed_pyramid(start, r_state) : std::vector<FloatImg>{};
+	return chain_has_empty(levels) ? std::vector<FloatImg>{} : slice_or_upscale_chain(levels, top, size, r_state);
 }
 
 bool pack_level_floats(const FloatImg &p_lv, int p_ch, PackedFloat32Array &r_buf) {
@@ -525,6 +538,9 @@ Dictionary bake_hlod_mips_v1(const Dictionary &p_spec) {
 		targets = compute_coverage_targets(state.source, state.opts.alpha_threshold, state.opts.alpha_regions);
 	}
 	std::vector<FloatImg> chain = build_chain(state);
+	if (chain_has_empty(chain)) {
+		return make_err("mip chain allocation failed");
+	}
 	if (state.opts.has_alpha_cov && !preserve_and_snap(chain, targets, state)) {
 		return make_err("alpha coverage processing failed");
 	}

@@ -370,6 +370,9 @@ bool apply_specular_aa(std::vector<FloatImg> &r_chain, JobState &r_state) {
 		return true;
 	}
 	const FloatImg vec = prepare_normal_vectors(r_state);
+	if (vec.w <= 0 || vec.h <= 0) {
+		return false;
+	}
 	const int64_t stride = int64_t(vec.w + 1) * 3;
 	Vector<double> sat;
 	if (sat.resize(int64_t(vec.h + 1) * stride) != OK) {
@@ -420,8 +423,9 @@ static bool validate_shape_opts(const MipOpts &p_o, const char *&r_err) {
 		r_err = "out_channels must be 2, 3, or 4";
 		return false;
 	}
-	if (p_o.target_size != 0 && (p_o.target_size > kMaxDim || !is_pow2(p_o.target_size))) {
-		r_err = "target_size must be 0 or a power of two in [1, 16384]";
+	if (p_o.target_size != 0 && (p_o.target_size > kMaxDim || !is_pow2(p_o.target_size) ||
+			int64_t(p_o.target_size) * int64_t(p_o.target_size) * 4 > kMaxFloats)) {
+		r_err = "target_size must be 0 or a power of two in [1, 8192]";
 		return false;
 	}
 	return true;
