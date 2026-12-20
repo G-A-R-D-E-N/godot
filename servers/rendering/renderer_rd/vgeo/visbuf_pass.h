@@ -86,6 +86,9 @@ public:
 		Color sun_color = Color(1.0f, 0.98f, 0.92f, 0.25f);
 		Size2i viewport_size;
 		bool clear_background_depth = false;
+		RID hiz_texture;
+		Size2i hiz_size;
+		uint32_t hiz_mipmaps = 0;
 	};
 
 	struct ResolveTargets {
@@ -101,6 +104,11 @@ private:
 		ATOMIC_VARIANT_R32_PAIR = 0,
 		ATOMIC_VARIANT_R64 = 1,
 		ATOMIC_VARIANT_MAX = 2,
+	};
+
+	struct ClassifyHizUBO {
+		float prev_view_proj[16];
+		float hiz_size_mips[4];
 	};
 
 	struct ClassifyPushConstant {
@@ -213,6 +221,8 @@ private:
 	RID material_tile_list_buffer;
 	RID material_dispatch_indirect_buffer;
 	RID resolve_frame_ubo;
+	RID classify_hiz_ubo;
+	RID nearest_hiz_sampler;
 	RID live_clusters_buffer;
 	RID live_meshlets_buffer;
 	RID live_instances_buffer;
