@@ -25,6 +25,8 @@ if env["rendering_device"]:
 baker_sources = [
     "baker_anim_gpak.cpp",
     "baker_animation_batch.cpp",
+    "baker_air_pockets.cpp",
+    "baker_air_pockets_core.cpp",
     "baker_ao_api.cpp",
     "baker_ao_occlusion.cpp",
     "baker_audio_batch.cpp",

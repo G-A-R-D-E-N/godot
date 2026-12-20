@@ -707,6 +707,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_ground_occlusion_v1", "spec"),
 			&GardenTextureBaker::bake_ground_occlusion_v1);
 	ClassDB::bind_method(
+			D_METHOD("find_air_pockets_v1", "spec"),
+			&GardenTextureBaker::find_air_pockets_v1);
+	ClassDB::bind_method(
 			D_METHOD("bake_hair_strands_v1", "spec"),
 			&GardenTextureBaker::bake_hair_strands_v1);
 	ClassDB::bind_method(

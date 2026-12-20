@@ -295,6 +295,15 @@
 				Rasters placed meshes into far shadow height texels. [param spec] holds [code]positions[/code], [code]mesh_triangle_counts[/code], [code]placement_meshes[/code], [code]matrices[/code], [code]min_cell_x[/code], [code]min_cell_y[/code], [code]max_cell_x[/code], [code]max_cell_y[/code], [code]cell_metres[/code], [code]texel_metres[/code], [code]texels_per_cell[/code], [code]sub_samples[/code], [code]spacing[/code] and optional [code]tests[/code] ([code]uvs[/code], [code]alphas[/code], [code]tri_test[/code], [code]test_mask[/code], [code]test_channel[/code], [code]test_threshold[/code], [code]test_dither[/code], [code]masks[/code], [code]mask_size[/code], [code]mask_channels[/code]). Returns [code]top[/code], [code]bottom[/code], [code]mask[/code] and [code]samples[/code], or an empty [Dictionary] when the input is rejected.
 			</description>
 		</method>
+		<method name="find_air_pockets_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Finds enclosed air pockets in a triangle soup purely in memory: voxelizes the triangles, dilates and floods the grid, fits an oriented box to each enclosed region against a flat-array BVH, and scores how closed each box is. Matches [code]AirPocketFinder.Find[/code] in [code]AirPockets.cs[/code]. Region fitting and the voxel passes run across [WorkerThreadPool] (serial when called from inside a pool task or when [code]max_threads[/code] is [code]1[/code]).
+				[param spec] requires [code]corners[/code] ([PackedVector3Array], three per triangle), [code]min[/code] and [code]max[/code] ([Vector3] grid bounds). Optional keys: [code]flags[/code] and [code]opacity[/code] ([PackedByteArray], one per triangle), [code]cell_size[/code], [code]opening_size[/code], [code]vertical_opening_size[/code], [code]min_volume[/code], [code]min_core_volume[/code], [code]min_height[/code], [code]min_width[/code], [code]blend_override[/code], [code]min_closure[/code], [code]min_wall_agreement[/code], [code]ground_heights[/code] ([PackedFloat32Array] of [code](ground_quads + 1)^2[/code], first index major), [code]ground_quads[/code], [code]ground_step[/code], [code]keep_cells[/code], and [code]max_threads[/code].
+				Returns [code]ok[/code], [code]version[/code], [code]pocket_count[/code], [code]pockets[/code] ([PackedFloat64Array], 16 values per pocket: center, axis_x, axis_z, size, blend, air volume, fill, closure), [code]pocket_open[/code], [code]pocket_wall_faces[/code], [code]nx[/code], [code]ny[/code], [code]nz[/code], [code]cell_size[/code], [code]radius[/code], [code]radius_y[/code], [code]region_count[/code] and, with [code]keep_cells[/code], [code]cells[/code]; or [code]ok = false[/code] with [code]error[/code].
+			</description>
+		</method>
 		<method name="get_backend" qualifiers="const">
 			<return type="int" enum="GardenTextureBaker.Backend" />
 			<description>
