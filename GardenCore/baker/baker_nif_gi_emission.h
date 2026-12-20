@@ -72,9 +72,10 @@ inline bool compute_surface_gi_emission(const GiEmissionHint &p_hint, const Pack
 		uvs.push_back(static_cast<float>(p_uvs[i].y));
 	}
 	double m[6];
-	if (!emission_surface_moments(p_hint.rgba8.ptr(), p_hint.rgba8.size(), p_hint.width, p_hint.height,
-				positions.data(), static_cast<int64_t>(positions.size()), uvs.data(), static_cast<int64_t>(uvs.size()),
-				p_tris.ptr(), p_tris.size(), p_hint.uv_scale.x, p_hint.uv_scale.y, p_hint.uv_offset.x, p_hint.uv_offset.y, m)) {
+	const EmissionMask mask{ p_hint.rgba8.ptr(), p_hint.rgba8.size(), p_hint.width, p_hint.height };
+	const SurfaceGeometry geometry{ positions.data(), static_cast<int64_t>(positions.size()), uvs.data(), static_cast<int64_t>(uvs.size()), p_tris.ptr(), p_tris.size() };
+	const UvTransform uv_xf{ p_hint.uv_scale.x, p_hint.uv_scale.y, p_hint.uv_offset.x, p_hint.uv_offset.y };
+	if (!emission_surface_moments(mask, geometry, uv_xf, m)) {
 		return false;
 	}
 	const float low = p_hint.range_low;

@@ -39,12 +39,33 @@ namespace GardenBaker {
 // Returns false when the size is not positive or the buffer holds fewer than width * height * 4 bytes.
 bool emission_whole_moments(const uint8_t *p_rgba8, int64_t p_rgba8_size, int p_width, int p_height, double r_moments[6]);
 
+struct EmissionMask {
+	const uint8_t *rgba8 = nullptr;
+	int64_t size = 0;
+	int width = 0;
+	int height = 0;
+};
+
+// Flat xyz / uv float arrays with their float counts, and triangle indices with their index count.
+struct SurfaceGeometry {
+	const float *positions = nullptr;
+	int64_t position_floats = 0;
+	const float *uvs = nullptr;
+	int64_t uv_floats = 0;
+	const int32_t *indices = nullptr;
+	int64_t index_count = 0;
+};
+
+// UVs are scaled then offset before sampling.
+struct UvTransform {
+	double scale_u = 1.0;
+	double scale_v = 1.0;
+	double offset_u = 0.0;
+	double offset_v = 0.0;
+};
+
 // Area-weighted bilinear sampling of the mask over the UV triangles of one surface, same moment layout as emission_whole_moments.
-// p_positions / p_uvs are flat xyz / uv float arrays with their float counts; UVs are scaled then offset before sampling.
 // Returns false for an unusable mask, or when no triangle has a finite positive area.
-bool emission_surface_moments(const uint8_t *p_rgba8, int64_t p_rgba8_size, int p_width, int p_height,
-		const float *p_positions, int64_t p_position_floats, const float *p_uvs, int64_t p_uv_floats,
-		const int32_t *p_indices, int64_t p_index_count,
-		double p_scale_u, double p_scale_v, double p_offset_u, double p_offset_v, double r_moments[6]);
+bool emission_surface_moments(const EmissionMask &p_mask, const SurfaceGeometry &p_geometry, const UvTransform &p_uv, double r_moments[6]);
 
 } // namespace GardenBaker

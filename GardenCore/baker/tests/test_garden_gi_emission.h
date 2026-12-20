@@ -65,12 +65,13 @@ TEST_CASE("[GardenTextureBaker] Emission surface moments weight a uniform mask b
 	const float positions[9] = { 0, 0, 0, 1, 0, 0, 0, 1, 0 };
 	const float uvs[6] = { 0, 0, 1, 0, 0, 1 };
 	const int32_t indices[3] = { 0, 1, 2 };
+	const GardenBaker::EmissionMask mask{ rgba.data(), int64_t(rgba.size()), 2, 1 };
 	double moments[6] = {};
-	CHECK(GardenBaker::emission_surface_moments(rgba.data(), int64_t(rgba.size()), 2, 1, positions, 9, uvs, 6, indices, 3, 1.0, 1.0, 0.0, 0.0, moments));
+	CHECK(GardenBaker::emission_surface_moments(mask, { positions, 9, uvs, 6, indices, 3 }, {}, moments));
 	CHECK(moments[0] == doctest::Approx(1.0));
 	CHECK(moments[3] == doctest::Approx(128.0 / 255.0));
 	const float flat[9] = { 0, 0, 0, 1, 0, 0, 2, 0, 0 };
-	CHECK_FALSE(GardenBaker::emission_surface_moments(rgba.data(), int64_t(rgba.size()), 2, 1, flat, 9, uvs, 6, indices, 3, 1.0, 1.0, 0.0, 0.0, moments));
+	CHECK_FALSE(GardenBaker::emission_surface_moments(mask, { flat, 9, uvs, 6, indices, 3 }, {}, moments));
 }
 
 TEST_CASE("[GardenTextureBaker] Surface GI emission applies tint and luminance range to the measured moments") {

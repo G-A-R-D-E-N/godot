@@ -104,6 +104,55 @@ void bilinear_moments(const uint8_t *p_rgba8, int p_width, int p_height, double 
 	}
 }
 
+bool mask_usable(const EmissionMask &p_mask) {
+	return p_mask.rgba8 != nullptr && p_mask.width > 0 && p_mask.height > 0 && p_mask.size >= static_cast<int64_t>(p_mask.width) * p_mask.height * 4;
+}
+
+bool triangle_in_range(const int32_t *p_tri, int64_t p_verts) {
+	for (int k = 0; k < 3; k++) {
+		if (static_cast<uint32_t>(p_tri[k]) >= static_cast<uint64_t>(p_verts)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void transformed_uv(const SurfaceGeometry &p_geometry, const UvTransform &p_uv, int64_t p_vertex, double &r_u, double &r_v) {
+	r_u = p_geometry.uvs[p_vertex * 2] * p_uv.scale_u + p_uv.offset_u;
+	r_v = p_geometry.uvs[p_vertex * 2 + 1] * p_uv.scale_v + p_uv.offset_v;
+}
+
+// Adds area * mean sampled moments of one triangle (3 indices) to r_sum and returns its area; returns 0 and adds nothing for an unusable triangle.
+double accumulate_triangle(const EmissionMask &p_mask, const SurfaceGeometry &p_geometry, const UvTransform &p_uv, int64_t p_verts,
+		const int32_t *p_tri, double r_sum[6]) {
+	if (!triangle_in_range(p_tri, p_verts)) {
+		return 0;
+	}
+	const int64_t a = p_tri[0], b = p_tri[1], c = p_tri[2];
+	double ua, va, ub, vb, uc, vc;
+	transformed_uv(p_geometry, p_uv, a, ua, va);
+	transformed_uv(p_geometry, p_uv, b, ub, vb);
+	transformed_uv(p_geometry, p_uv, c, uc, vc);
+	const double area = triangle_area(p_geometry.positions, a, b, c);
+	const double texels = 0.5 * std::abs((ub - ua) * (vc - va) - (uc - ua) * (vb - va)) * p_mask.width * p_mask.height;
+	if (!(area > 0) || !std::isfinite(area) || !std::isfinite(texels)) {
+		return 0;
+	}
+	const int k = samples_per_side(texels);
+	double tri[6] = {};
+	for (int u = 0; u < k; u++) {
+		for (int v = 0; u + v < k; v++) {
+			const double s = (u + 1.0 / 3) / k, t = (v + 1.0 / 3) / k;
+			bilinear_moments(p_mask.rgba8, p_mask.width, p_mask.height, ua * (1 - s - t) + ub * s + uc * t, va * (1 - s - t) + vb * s + vc * t, tri);
+		}
+	}
+	const double n = k * (k + 1) / 2.0;
+	for (int ch = 0; ch < 6; ch++) {
+		r_sum[ch] += area * tri[ch] / n;
+	}
+	return area;
+}
+
 } // namespace
 
 bool emission_whole_moments(const uint8_t *p_rgba8, int64_t p_rgba8_size, int p_width, int p_height, double r_moments[6]) {
@@ -140,44 +189,15 @@ bool emission_whole_moments(const uint8_t *p_rgba8, int64_t p_rgba8_size, int p_
 	return true;
 }
 
-bool emission_surface_moments(const uint8_t *p_rgba8, int64_t p_rgba8_size, int p_width, int p_height,
-		const float *p_positions, int64_t p_position_floats, const float *p_uvs, int64_t p_uv_floats,
-		const int32_t *p_indices, int64_t p_index_count,
-		double p_scale_u, double p_scale_v, double p_offset_u, double p_offset_v, double r_moments[6]) {
-	if (p_rgba8 == nullptr || p_positions == nullptr || p_uvs == nullptr || p_indices == nullptr || r_moments == nullptr ||
-			p_width <= 0 || p_height <= 0 || p_rgba8_size < static_cast<int64_t>(p_width) * p_height * 4) {
+bool emission_surface_moments(const EmissionMask &p_mask, const SurfaceGeometry &p_geometry, const UvTransform &p_uv, double r_moments[6]) {
+	if (r_moments == nullptr || !mask_usable(p_mask) || p_geometry.positions == nullptr || p_geometry.uvs == nullptr || p_geometry.indices == nullptr) {
 		return false;
 	}
-	const int64_t verts = std::min(p_position_floats / 3, p_uv_floats / 2);
+	const int64_t verts = std::min(p_geometry.position_floats / 3, p_geometry.uv_floats / 2);
 	double total = 0;
 	double sum[6] = {};
-	for (int64_t i = 0; i + 2 < p_index_count; i += 3) {
-		const int64_t a = p_indices[i], b = p_indices[i + 1], c = p_indices[i + 2];
-		if (static_cast<uint32_t>(p_indices[i]) >= static_cast<uint64_t>(verts) || static_cast<uint32_t>(p_indices[i + 1]) >= static_cast<uint64_t>(verts) ||
-				static_cast<uint32_t>(p_indices[i + 2]) >= static_cast<uint64_t>(verts)) {
-			continue;
-		}
-		const double ua = p_uvs[a * 2] * p_scale_u + p_offset_u, va = p_uvs[a * 2 + 1] * p_scale_v + p_offset_v;
-		const double ub = p_uvs[b * 2] * p_scale_u + p_offset_u, vb = p_uvs[b * 2 + 1] * p_scale_v + p_offset_v;
-		const double uc = p_uvs[c * 2] * p_scale_u + p_offset_u, vc = p_uvs[c * 2 + 1] * p_scale_v + p_offset_v;
-		const double area = triangle_area(p_positions, a, b, c);
-		const double texels = 0.5 * std::abs((ub - ua) * (vc - va) - (uc - ua) * (vb - va)) * p_width * p_height;
-		if (!(area > 0) || !std::isfinite(area) || !std::isfinite(texels)) {
-			continue;
-		}
-		const int k = samples_per_side(texels);
-		double tri[6] = {};
-		for (int u = 0; u < k; u++) {
-			for (int v = 0; u + v < k; v++) {
-				const double s = (u + 1.0 / 3) / k, t = (v + 1.0 / 3) / k;
-				bilinear_moments(p_rgba8, p_width, p_height, ua * (1 - s - t) + ub * s + uc * t, va * (1 - s - t) + vb * s + vc * t, tri);
-			}
-		}
-		const double n = k * (k + 1) / 2.0;
-		total += area;
-		for (int ch = 0; ch < 6; ch++) {
-			sum[ch] += area * tri[ch] / n;
-		}
+	for (int64_t i = 0; i + 2 < p_geometry.index_count; i += 3) {
+		total += accumulate_triangle(p_mask, p_geometry, p_uv, verts, p_geometry.indices + i, sum);
 	}
 	if (!(total > 0)) {
 		return false;
