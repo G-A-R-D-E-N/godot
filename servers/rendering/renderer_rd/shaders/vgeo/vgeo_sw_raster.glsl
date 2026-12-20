@@ -74,7 +74,7 @@ bool is_top_left_edge(ivec2 p_a, ivec2 p_b) {
 	return (d.y < 0) || (d.y == 0 && d.x > 0);
 }
 
-void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id) {
+void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, bool p_double_sided, float p_fade_alpha) {
 	if ((s_vert_valid[p_idx.x] & s_vert_valid[p_idx.y] & s_vert_valid[p_idx.z]) == 0u) {
 		return;
 	}
@@ -82,10 +82,22 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id) {
 	ivec2 fp0 = s_fixed_xy[p_idx.x];
 	ivec2 fp1 = s_fixed_xy[p_idx.y];
 	ivec2 fp2 = s_fixed_xy[p_idx.z];
+	float z0 = s_screen_pos[p_idx.x].z;
+	float z1 = s_screen_pos[p_idx.y].z;
+	float z2 = s_screen_pos[p_idx.z].z;
 
 	ivec2 e01 = fp1 - fp0;
 	ivec2 e02 = fp2 - fp0;
 	float area2 = float(e01.x) * float(e02.y) - float(e01.y) * float(e02.x);
+	if (area2 < 0.0 && p_double_sided) {
+		ivec2 tfp = fp1;
+		fp1 = fp2;
+		fp2 = tfp;
+		float tz = z1;
+		z1 = z2;
+		z2 = tz;
+		area2 = -area2;
+	}
 	if (area2 <= 0.0) {
 		return;
 	}
@@ -101,9 +113,6 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id) {
 	}
 
 	float inv_area2 = 1.0 / area2;
-	float z0 = s_screen_pos[p_idx.x].z;
-	float z1 = s_screen_pos[p_idx.y].z;
-	float z2 = s_screen_pos[p_idx.z].z;
 
 	int b0 = is_top_left_edge(fp1, fp2) ? 0 : -1;
 	int b1 = is_top_left_edge(fp2, fp0) ? 0 : -1;
@@ -136,7 +145,18 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id) {
 				float w = 1.0 - u - v;
 				float depth = z0 * u + z1 * v + z2 * w;
 				if (depth > 0.0 && depth <= 1.0) {
-					write_visbuf_pixel(ivec2(px, py), depth, p_visible_cluster_id, p_tri_id);
+					if (p_fade_alpha >= 0.999) {
+						write_visbuf_pixel(ivec2(px, py), depth, p_visible_cluster_id, p_tri_id);
+					} else {
+						const float bayer[16] = float[16](
+								0.0 / 16.0, 8.0 / 16.0, 2.0 / 16.0, 10.0 / 16.0,
+								12.0 / 16.0, 4.0 / 16.0, 14.0 / 16.0, 6.0 / 16.0,
+								3.0 / 16.0, 11.0 / 16.0, 1.0 / 16.0, 9.0 / 16.0,
+								15.0 / 16.0, 7.0 / 16.0, 13.0 / 16.0, 5.0 / 16.0);
+						if (bayer[((py & 3) << 2) | (px & 3)] < p_fade_alpha) {
+							write_visbuf_pixel(ivec2(px, py), depth, p_visible_cluster_id, p_tri_id);
+						}
+					}
 				}
 			}
 			w0 += step_x0;
@@ -180,12 +200,14 @@ void main() {
 
 	barrier();
 
+	bool double_sided = inst.scale_and_flags.y > 0.5;
+	float fade_alpha = inst.scale_and_flags.z;
 	for (uint tri = tid; tri < m.triangle_count; tri += 64u) {
 		uint base = m.triangle_offset + tri * 3u;
 		uvec3 idx = uvec3(
 				read_tri_index(base + 0u),
 				read_tri_index(base + 1u),
 				read_tri_index(base + 2u));
-		rasterize_triangle(idx, cref.visible_cluster_id, tri);
+		rasterize_triangle(idx, cref.visible_cluster_id, tri, double_sided, fade_alpha);
 	}
 }
