@@ -333,3 +333,37 @@ GardenCore/baker/baker_gi_tone.cpp, `tone_opacity_remap_rgba8`, at `void tone_op
 GardenCore/baker/baker_gi_tone.cpp, `srgb_to_linear_float`, at `float srgb_to_linear_float(float p_c) {`: Float sRGB formula used by the HLOD byte table (PackedMipChain.SrgbToLinear), which differs from the double table used by emission.
 
 GardenCore/baker/garden_texture_baker_gi_tone.cpp, `GardenTextureBaker::tone_from_rgba8`, at `Dictionary GardenTextureBaker::tone_from_rgba8(` and `GardenTextureBaker::tone_opacity_remap_rgba8`, at `PackedByteArray GardenTextureBaker::tone_opacity_remap_rgba8(const PackedByteArray &p_rgba, float p_low, float p_high) {`: Thin bindings. Return an empty Dictionary or the input copy only through the core functions above.
+
+GardenCore/baker/baker_spec_tint.h, `bake_spec_tint_group`: Port of OpenCw.World/Materials/Baking/SpecularTintCompositor.cs Compose and EncodeSpecular, used by Build/MaterialsBuild/CubemapBake.cs ComputeGroup. The C# path stays in place until the GE bridge switch lands.
+
+GardenCore/baker/baker_spec_tint.h, `spec_full_layer`: Port of CubemapBake.cs FullLayer: each smoothness value times one diffuse weight per channel, stored w * h * 3.
+
+GardenCore/baker/baker_spec_tint.cpp, `bake_spec_tint_group`: Compose stays single-threaded per group so the float summation order matches C#. Parallelism comes from the caller running groups concurrently.
+
+GardenCore/baker/baker_spec_tint.cpp, `rasterise`: Rasterises every part into the tile in part order. Each texel's owned/tint sums accumulate in that same order, so the output is byte-identical to SpecularTintCompositor.Compose.
+
+GardenCore/baker/garden_texture_baker_spec_tint.cpp, `spec_tint_parts_from`: Reads the part Dictionaries. A missing or wrong-length uv_scale, uv_offset, tint or diffuse_weight falls back to the struct default (diffuse_weight missing means no diffuse weight, like a null C# array).
+
+GardenCore/baker/garden_texture_baker_spec_tint.cpp, `GardenTextureBaker::spec_tint_group`: Returns {ok, spec, smoothness, diffuse_layers, guard}. ok is false on a bad size or when the core reports a mismatch; the other keys are then absent.
+
+GardenCore/baker/tests/test_garden_spec_tint.h, `TEST_CASE`: Checks the smoothness divide, a uniform-tile output, and the full-layer multiply. Byte-identical proof against the C# path is not in this suite: it was run as a standalone harness over 3000 seeded cases (UNVERIFIED in CI; kept outside the repo).
+
+## PR 207 review fixes (spec tint)
+
+GardenCore/baker/garden_texture_baker_spec_tint.cpp, `GardenTextureBaker::spec_tint_group`: Checks every packed-array resize result before copying (CodeRabbit F8, the blocking finding), and sizes buffers as int64_t (F7). The RGBA shape check compares pixel counts so width * height * 4 cannot overflow int64 (F6).
+
+GardenCore/baker/baker_spec_tint.cpp, `strip`: Picks the sliver texel from the strip centre instead of always taking the last row (F1).
+
+GardenCore/baker/baker_spec_tint.cpp, `touch_edges`: Strip reach follows the triangle's own largest coordinate, so finite out-of-range UVs keep their clamp coverage. The fixed BIG = 1e9 reach dropped coverage beyond 1e9 (F2).
+
+GardenCore/baker/baker_spec_tint.cpp, `rasterise`: Clamps the bounding box to the window in double before converting to int, so huge finite bounds cannot overflow the int conversion (F3).
+
+GardenCore/baker/baker_spec_tint.cpp, `strip` and `rasterise`: Coverage writes use int64_t offsets, so large images cannot overflow the int index (F4).
+
+GardenCore/baker/baker_spec_tint.cpp, `bake_spec_tint_group`: Rejects a peak that is not finite or not positive, because it cannot scale the spec encoding (F5).
+
+## PR 207 review fix F5 (spec encode)
+
+GardenCore/baker/baker_spec_tint.cpp, `finish_spec`: Returns false when a computed RGB value is not finite, so the byte encode never sees NaN or infinity. `bake_spec_tint_group` returns false in that case (CodeRabbit F5).
+
+GardenCore/doc_classes/GardenTextureBaker.xml, `GardenTextureBaker`: Adds class reference entries for bake_hlod_layers_batch, bake_npc_rigs_batch, bake_worldspace_cells_batch, select_hlod_nodes_batch, select_quadtree_lod_batch and step_cloth_chains_batch (sonnet F1). These were bound on main without docs. Descriptions are written from the wrappers and signatures only.

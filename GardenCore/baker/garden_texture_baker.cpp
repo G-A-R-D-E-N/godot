@@ -669,6 +669,12 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("emission_whole_moments", "rgba", "width", "height"),
 			&GardenTextureBaker::emission_whole_moments);
 	ClassDB::bind_method(
+			D_METHOD("spec_full_layer", "smoothness", "weight"),
+			&GardenTextureBaker::spec_full_layer);
+	ClassDB::bind_method(
+			D_METHOD("spec_tint_group", "ss_rgba", "width", "height", "parts", "diffuse_groups", "peak"),
+			&GardenTextureBaker::spec_tint_group);
+	ClassDB::bind_method(
 			D_METHOD("far_shadow_raster_region", "spec"),
 			&GardenTextureBaker::far_shadow_raster_region);
 	ClassDB::bind_method(
