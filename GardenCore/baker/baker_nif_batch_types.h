@@ -33,11 +33,34 @@
 #include "baker_nif_gi.h"
 #include "baker_nif_math.h"
 
+#include "core/math/color.h"
 #include "core/string/ustring.h"
 
 #include <cstdint>
 
 namespace GardenBaker {
+
+struct NifPartGlowEnvMeta {
+	String glow_texture_path;
+	bool has_emission_color = false;
+	Color emission_color = Color(0.0f, 0.0f, 0.0f, 1.0f);
+	bool has_emission_scale = false;
+	float emission_scale = 0.0f;
+	bool has_env_map_enabled = false;
+	bool env_map_enabled = false;
+	bool has_env_map_scale = false;
+	float env_map_scale = 0.0f;
+	String cube_texture_path;
+
+	bool is_empty() const {
+		return glow_texture_path.is_empty() &&
+				!has_emission_color &&
+				!has_emission_scale &&
+				!has_env_map_enabled &&
+				!has_env_map_scale &&
+				cube_texture_path.is_empty();
+	}
+};
 
 struct NifPartSpec {
 	int32_t part_index = -1;
@@ -52,6 +75,7 @@ struct NifPartSpec {
 	bool is_glass_texture = false;
 	String surface_name;
 	GiAlbedoHint gi_hint;
+	NifPartGlowEnvMeta glow_env;
 };
 
 struct NifConvertStats {

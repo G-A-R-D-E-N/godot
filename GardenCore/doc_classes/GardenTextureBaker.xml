@@ -48,6 +48,15 @@
 				Processes a batch of DDS textures in parallel across C++ worker threads, rebuilds sRGB linear mip tails and partial mip chains in a single GPU/CPU wave, extracts 16x16 GI tone thumbnails directly from the matching mip level, packs each texture into GSTF v2 format with Zstd-compressed mips, and optionally commits the resulting [code].stex[/code] entries directly into [param writer].
 			</description>
 		</method>
+		<method name="bake_ground_occlusion_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Bakes per-cell ground ambient occlusion into a [PackedByteArray] of size [code]resolution * resolution[/code] using a flat-array 16-bin SAH BVH with SSE2 slab traversal, cosine-weighted Fibonacci hemisphere ray casting, alpha/transmission layer stepping, and parallel row dispatch across [WorkerThreadPool] (with serial fallback). Matches [code]GroundOcclusion.cs[/code] / [code]GroundOcclusionBaker.cs[/code] verbatim using pure in-memory buffers (no file I/O).
+				[param spec] requires [code]heights[/code] ([PackedFloat32Array] of size [code](quads + 2)^2[/code] for border cell mode where the bottom-right corner is unused, or [code](quads + 1)^2[/code] for clamped mode) and either [code]quad_size[/code] or [code]cell_size[/code]. Optional keys: [code]quads[/code] (default [code]32[/code]), [code]samples_per_quad[/code] (default [code]4[/code]), [code]resolution[/code] (default [code]quads * samples_per_quad + 1[/code]), [code]height_size[/code], [code]grid_x[/code]/[code]grid_y[/code], [code]cell_i[/code]/[code]cell_j[/code], [code]radius[/code] (default [code]10.0[/code]), [code]bias[/code] (default [code]radius * 0.002[/code]), [code]rays[/code] (default [code]24[/code]), [code]surface_area_splits[/code] (default [code]true[/code]), [code]max_threads[/code] ([code]0[/code] auto, [code]1[/code] serial), [code]occluder_corners[/code] ([PackedVector3Array]), and [code]occluder_flags[/code]/[code]occluder_opacity[/code] ([PackedByteArray]).
+				Returns [code]ok[/code], [code]version[/code], [code]resolution[/code], [code]texels[/code], [code]triangle_count[/code], [code]node_count[/code], and [code]parallel_used[/code], or [code]ok = false[/code] with [code]error[/code] on invalid input.
+			</description>
+		</method>
 		<method name="bake_mesh_scenes_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
@@ -226,6 +235,16 @@
 			<description>
 				Like [method pack_resources_batch_to_gpak], but an entry of [param items] may also be a clip [Dictionary], which is built into an [Animation] first. A rejected clip counts as failed and the other entries are still written.
 				A clip holds [code]length[/code], [code]key_count[/code], [code]track_paths[/code], [code]translations[/code], [code]rotations[/code], [code]scales[/code] and [code]meta[/code].
+			</description>
+		</method>
+		<method name="pack_gpak_batch_v1">
+			<return type="Dictionary" />
+			<param index="0" name="entries" type="Array" />
+			<param index="1" name="output_path" type="String" default="&quot;&quot;" />
+			<param index="2" name="options" type="Dictionary" default="{}" />
+			<description>
+				Packs in-memory entry dictionaries ([code]path[/code], [code]bytes[/code], optional [code]compress[/code] defaulting to [code]true[/code]) into a deterministic [code].gpak[/code] v1 archive compatible with [GpakWriter] and [GpakArchive]. Hashing (FNV-1a 64-bit, SHA-256, CRC-32) and Zstd compression run in parallel across [WorkerThreadPool] with a serial fallback.
+				Options accept [code]mount_prefix[/code], [code]is_delta[/code], [code]zstd_level[/code] (default [code]3[/code]), and [code]max_threads[/code] (default [code]0[/code] for auto, [code]1[/code] for serial). When [param output_path] is empty, the archive is returned in [code]bytes[/code]; otherwise it is written atomically to [param output_path] with zero game-data file reads. Duplicate or invalid virtual paths are rejected.
 			</description>
 		</method>
 		<method name="pack_ba2_audio_batch_to_gpak">

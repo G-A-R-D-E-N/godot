@@ -39,8 +39,9 @@ namespace RendererForwardClusteredFastPath {
 
 template <typename TElement>
 struct FlatSortEntry {
-	uint64_t sort_key2;
-	uint64_t sort_key1;
+	uint64_t high_key;
+	uint64_t mid_key;
+	uint64_t low_key;
 	uintptr_t owner;
 	TElement *elem;
 };
@@ -48,11 +49,14 @@ struct FlatSortEntry {
 template <typename TElement>
 struct FlatSortEntryComparator {
 	_FORCE_INLINE_ bool operator()(const FlatSortEntry<TElement> &p_a, const FlatSortEntry<TElement> &p_b) const {
-		if (p_a.sort_key2 != p_b.sort_key2) {
-			return p_a.sort_key2 < p_b.sort_key2;
+		if (p_a.high_key != p_b.high_key) {
+			return p_a.high_key < p_b.high_key;
 		}
-		if (p_a.sort_key1 != p_b.sort_key1) {
-			return p_a.sort_key1 < p_b.sort_key1;
+		if (p_a.mid_key != p_b.mid_key) {
+			return p_a.mid_key < p_b.mid_key;
+		}
+		if (p_a.low_key != p_b.low_key) {
+			return p_a.low_key < p_b.low_key;
 		}
 		return p_a.owner < p_b.owner;
 	}
@@ -67,9 +71,22 @@ static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_si
 	FlatSortEntry<TElement> *dst = p_scratch.ptr();
 	for (uint32_t i = 0; i < p_size; i++) {
 		TElement *e = p_elements[i];
-		dst[i].sort_key2 = e->sort.sort_key2;
-		dst[i].sort_key1 = e->sort.sort_key1;
-		dst[i].owner = reinterpret_cast<uintptr_t>(e->owner);
+		const auto *inst = e->owner;
+		const uint64_t k2 = e->sort.sort_key2;
+		const uint64_t k1 = e->sort.sort_key1;
+		const uint64_t pipe_state =
+				(uint64_t((inst->base_flags >> 12) & 0xFu)) |
+				(uint64_t(inst->mirror != 0) << 4) |
+				(uint64_t(inst->dithered_fade_cache != 0) << 5) |
+				(uint64_t(inst->mesh_instance.is_valid()) << 6) |
+				(uint64_t(e->primitive & 0xFu) << 7) |
+				(uint64_t((k1 >> 8) & 0xFu) << 11) |
+				(uint64_t(e->uses_lightmap_specular != 0) << 15) |
+				(uint64_t(e->surface_format_hash) << 16);
+		dst[i].high_key = (k2 & 0xFFFFFFFFFF000000ULL) | pipe_state;
+		dst[i].mid_key = ((k2 & 0xFFFFFFULL) << 40) | ((k1 >> 24) & 0xFFFFFFFFFFULL);
+		dst[i].low_key = k1 & 0xFFFFFFULL;
+		dst[i].owner = reinterpret_cast<uintptr_t>(inst);
 		dst[i].elem = e;
 	}
 	SortArray<FlatSortEntry<TElement>, FlatSortEntryComparator<TElement>> sorter;
@@ -98,11 +115,11 @@ struct FlatShadowEntryComparator {
 		if (p_a.material_uniform_set_shadow != p_b.material_uniform_set_shadow) {
 			return p_a.material_uniform_set_shadow < p_b.material_uniform_set_shadow;
 		}
-		if (p_a.surface_shadow != p_b.surface_shadow) {
-			return p_a.surface_shadow < p_b.surface_shadow;
-		}
 		if (p_a.packed != p_b.packed) {
 			return p_a.packed < p_b.packed;
+		}
+		if (p_a.surface_shadow != p_b.surface_shadow) {
+			return p_a.surface_shadow < p_b.surface_shadow;
 		}
 		return p_a.owner < p_b.owner;
 	}
@@ -123,7 +140,8 @@ static _FORCE_INLINE_ void sort_by_shadow_key_flat(TElement **p_elements, uint32
 				((uint64_t(inst->mirror != 0)) << 5) |
 				((uint64_t(inst->dithered_fade_cache != 0)) << 6) |
 				((uint64_t(inst->base_flags & BASE_FLAGS_MASK)) << 8) |
-				((uint64_t(e->sort.lod_index) & 0xFFu) << 40);
+				((uint64_t(e->sort.lod_index) & 0xFFu) << 40) |
+				((uint64_t(e->surface_format_hash) & 0xFFu) << 48);
 		dst[i].shader_shadow = reinterpret_cast<uintptr_t>(e->shader_shadow);
 		dst[i].material_uniform_set_shadow = e->material_uniform_set_shadow.get_id();
 		dst[i].surface_shadow = reinterpret_cast<uintptr_t>(e->surface_shadow);
@@ -215,18 +233,29 @@ struct FastDrawBatch {
 	uint32_t push_size = 0;
 
 	template <uint32_t PUSH_SIZE>
-	_FORCE_INLINE_ void begin(uint32_t p_xform_set, uint32_t p_mat_set) {
+	_FORCE_INLINE_ void begin(uint32_t p_xform_set, uint32_t p_mat_set, uint32_t p_reserve = 0) {
 		static_assert(PUSH_SIZE <= sizeof(RenderingDevice::FastDrawItem::push_data), "FastDrawItem::push_data too small for PUSH_SIZE");
 		items.clear();
+		if (p_reserve > items.get_capacity()) {
+			items.reserve(p_reserve);
+		}
 		xform_set = p_xform_set;
 		mat_set = p_mat_set;
 		push_size = PUSH_SIZE;
 	}
 
-	_FORCE_INLINE_ void push(RenderingDevice::FastDrawItem p_item, const void *p_push) {
-		ERR_FAIL_COND(push_size > sizeof(p_item.push_data));
-		memcpy(p_item.push_data, p_push, push_size);
-		items.push_back(p_item);
+	_FORCE_INLINE_ void push(const RenderingDevice::FastDrawItem &p_item, const void *p_push) {
+		const uint32_t n = items.size();
+		items.resize_uninitialized(n + 1);
+		RenderingDevice::FastDrawItem &dst = items[n];
+		dst.vertex_array = p_item.vertex_array;
+		dst.index_array = p_item.index_array;
+		dst.pipeline = p_item.pipeline;
+		dst.xforms_uniform_set = p_item.xforms_uniform_set;
+		dst.material_uniform_set = p_item.material_uniform_set;
+		dst.instance_count = p_item.instance_count;
+		dst.use_indices = p_item.use_indices;
+		memcpy(dst.push_data, p_push, push_size);
 	}
 
 	_FORCE_INLINE_ bool flush(RenderingDevice *p_rd, RenderingDevice::DrawListID p_dl) {
@@ -238,5 +267,72 @@ struct FastDrawBatch {
 		return true;
 	}
 };
+
+struct VertexCacheKey {
+	void *mesh_surface;
+	uint64_t input_mask;
+	uint32_t slot;
+	bool mv;
+	bool pt;
+};
+
+template <typename TVertexFormat>
+struct VertexCacheResult {
+	RID vertex_array_rd;
+	TVertexFormat vertex_format;
+};
+
+template <typename TVertexFormat, typename TMeshStorage, typename TSurf>
+_FORCE_INLINE_ VertexCacheResult<TVertexFormat> resolve_cached_va(TMeshStorage *p_ms, TSurf *p_surf, const VertexCacheKey &p_key) {
+	const uint8_t flags = (p_key.mv ? 1u : 0u) | (p_key.pt ? 2u : 0u);
+	auto &fva = p_surf->fast_va[p_key.slot];
+	if (likely(fva.surface == p_key.mesh_surface && fva.input_mask == p_key.input_mask && fva.flags == flags)) {
+		return { fva.vertex_array_rd, fva.vertex_format };
+	}
+	RID va;
+	TVertexFormat vf;
+	p_ms->mesh_surface_get_vertex_arrays_and_format(p_key.mesh_surface, p_key.input_mask, p_key.mv, p_key.pt, va, vf);
+	fva.surface = p_key.mesh_surface;
+	fva.input_mask = p_key.input_mask;
+	fva.flags = flags;
+	fva.vertex_array_rd = va;
+	fva.vertex_format = vf;
+	return { va, vf };
+}
+
+template <typename TMeshStorage, typename TSurf>
+_FORCE_INLINE_ bool resolve_surface_indirect(TMeshStorage *p_ms, TSurf *p_surf, uint32_t p_gen, bool p_shadow_pass, bool p_pass2_only) {
+	if (unlikely(p_surf->indirect_gen != p_gen)) {
+		p_surf->indirect_flags = (p_ms->mesh_surface_has_indirect_draw(p_surf->surface) ? 1u : 0u) |
+				(p_ms->mesh_surface_has_indirect_draw_pass2(p_surf->surface) ? 2u : 0u) |
+				((p_surf->surface_shadow && p_ms->mesh_surface_has_indirect_draw_shadow(p_surf->surface_shadow)) ? 4u : 0u);
+		p_surf->indirect_gen = p_gen;
+	}
+	if (p_shadow_pass) {
+		return (p_surf->indirect_flags & 4u) != 0;
+	}
+	return (p_surf->indirect_flags & 1u) != 0 || (p_pass2_only && (p_surf->indirect_flags & 2u) != 0);
+}
+
+template <typename TMeshStorage, typename TSurf>
+_FORCE_INLINE_ void init_surface_fast_fields(TMeshStorage *p_ms, TSurf *p_sd) {
+	const uint64_t f = p_ms->mesh_surface_get_format(p_sd->surface);
+	const uint64_t h = f ^ (f >> 16) ^ (f >> 32) ^ (f >> 48);
+	p_sd->surface_format_hash = uint8_t((h ^ (h >> 8)) & 0xFFu);
+	p_sd->index_array_lod0 = p_ms->mesh_surface_get_index_array(p_sd->surface, 0);
+	p_sd->index_array_shadow_lod0 = p_ms->mesh_surface_get_index_array(p_sd->surface_shadow, 0);
+}
+
+template <typename TParticlesStorage, typename TMeshStorage, typename TSurf, typename TPush>
+_FORCE_INLINE_ void fill_motion_vector_offsets(TParticlesStorage *p_ps, TMeshStorage *p_ms, TSurf *p_surf, bool p_any_mm_mv, uint32_t p_particles_flag, uint32_t p_mm_flag, TPush &r_pc) {
+	if (unlikely(p_surf->owner->base_flags & p_particles_flag)) {
+		p_ps->particles_get_instance_buffer_motion_vectors_offsets(p_surf->owner->data->base, r_pc.multimesh_motion_vectors_current_offset, r_pc.multimesh_motion_vectors_previous_offset);
+	} else if (unlikely(p_any_mm_mv && (p_surf->owner->base_flags & p_mm_flag))) {
+		p_ms->_multimesh_get_motion_vectors_offsets(p_surf->owner->data->base, r_pc.multimesh_motion_vectors_current_offset, r_pc.multimesh_motion_vectors_previous_offset);
+	} else {
+		r_pc.multimesh_motion_vectors_current_offset = 0;
+		r_pc.multimesh_motion_vectors_previous_offset = 0;
+	}
+}
 
 } // namespace RendererForwardClusteredFastPath

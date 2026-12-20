@@ -671,6 +671,7 @@ void MeshStorage::mesh_surface_set_indirect_draw(RID p_mesh, int p_surface, RID 
 	s->indirect_count_offset = p_count_offset;
 	s->indirect_max_draw_count = p_max_draw_count;
 	s->indirect_stride = p_stride;
+	indirect_draw_generation++;
 }
 
 static void _apply_indirect_draw_params(const Dictionary &p_params, RID &r_indirect_buffer, uint32_t &r_offset, RID &r_count_buffer, uint32_t &r_count_offset, uint32_t &r_max_draw_count, uint32_t &r_stride) {
@@ -698,6 +699,7 @@ void MeshStorage::mesh_surface_set_indirect_draw_pass2(RID p_mesh, int p_surface
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
 	Mesh::Surface *s = mesh->surfaces[p_surface];
 	_apply_indirect_draw_params(p_params, s->indirect_buffer_pass2, s->indirect_offset_pass2, s->indirect_count_buffer_pass2, s->indirect_count_offset_pass2, s->indirect_max_draw_count_pass2, s->indirect_stride_pass2);
+	indirect_draw_generation++;
 }
 
 void MeshStorage::mesh_surface_set_indirect_draw_shadow(RID p_mesh, int p_surface, const Dictionary &p_params) {
@@ -706,6 +708,7 @@ void MeshStorage::mesh_surface_set_indirect_draw_shadow(RID p_mesh, int p_surfac
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
 	Mesh::Surface *s = mesh->surfaces[p_surface];
 	_apply_indirect_draw_params(p_params, s->indirect_buffer_shadow, s->indirect_offset_shadow, s->indirect_count_buffer_shadow, s->indirect_count_offset_shadow, s->indirect_max_draw_count_shadow, s->indirect_stride_shadow);
+	indirect_draw_generation++;
 }
 
 RID MeshStorage::mesh_surface_get_material(RID p_mesh, int p_surface) const {
@@ -1723,6 +1726,7 @@ void MeshStorage::_multimesh_enable_motion_vectors(MultiMesh *multimesh) {
 	}
 
 	multimesh->motion_vectors_enabled = true;
+	any_multimesh_motion_vectors = true;
 
 	multimesh->motion_vectors_current_offset = 0;
 	multimesh->motion_vectors_previous_offset = 0;

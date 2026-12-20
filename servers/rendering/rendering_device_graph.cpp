@@ -342,14 +342,14 @@ RenderingDeviceGraph::RecordedCommand *RenderingDeviceGraph::_allocate_command(u
 RenderingDeviceGraph::DrawListInstruction *RenderingDeviceGraph::_allocate_draw_list_instruction(uint32_t p_instruction_size) {
 	uint32_t draw_list_data_offset = draw_instruction_list.data.size();
 	draw_list_data_offset = GRAPH_ALIGN(draw_list_data_offset);
-	draw_instruction_list.data.resize(draw_list_data_offset + p_instruction_size);
+	draw_instruction_list.data.resize_uninitialized(draw_list_data_offset + p_instruction_size);
 	return reinterpret_cast<DrawListInstruction *>(&draw_instruction_list.data[draw_list_data_offset]);
 }
 
 RenderingDeviceGraph::ComputeListInstruction *RenderingDeviceGraph::_allocate_compute_list_instruction(uint32_t p_instruction_size) {
 	uint32_t compute_list_data_offset = compute_instruction_list.data.size();
 	compute_list_data_offset = GRAPH_ALIGN(compute_list_data_offset);
-	compute_instruction_list.data.resize(compute_list_data_offset + p_instruction_size);
+	compute_instruction_list.data.resize_uninitialized(compute_list_data_offset + p_instruction_size);
 	return reinterpret_cast<ComputeListInstruction *>(&compute_instruction_list.data[compute_list_data_offset]);
 }
 
@@ -2422,6 +2422,23 @@ void RenderingDeviceGraph::add_draw_list_set_push_constant(RDD::ShaderID p_shade
 	instruction->size = p_data_size;
 	instruction->shader = p_shader;
 	memcpy(instruction->data(), p_data, p_data_size);
+}
+
+void RenderingDeviceGraph::add_draw_list_push_and_draw_indexed(RDD::ShaderID p_shader, const void *p_data, uint32_t p_data_size, uint32_t p_index_count, uint32_t p_instance_count) {
+	const uint32_t push_offset = GRAPH_ALIGN(draw_instruction_list.data.size());
+	const uint32_t draw_offset = GRAPH_ALIGN(push_offset + sizeof(DrawListSetPushConstantInstruction) + p_data_size);
+	draw_instruction_list.data.resize_uninitialized(draw_offset + sizeof(DrawListDrawIndexedInstruction));
+	uint8_t *base = draw_instruction_list.data.ptr();
+	DrawListSetPushConstantInstruction *push_inst = reinterpret_cast<DrawListSetPushConstantInstruction *>(base + push_offset);
+	push_inst->type = DrawListInstruction::TYPE_SET_PUSH_CONSTANT;
+	push_inst->size = p_data_size;
+	push_inst->shader = p_shader;
+	memcpy(push_inst->data(), p_data, p_data_size);
+	DrawListDrawIndexedInstruction *draw_inst = reinterpret_cast<DrawListDrawIndexedInstruction *>(base + draw_offset);
+	draw_inst->type = DrawListInstruction::TYPE_DRAW_INDEXED;
+	draw_inst->index_count = p_index_count;
+	draw_inst->instance_count = p_instance_count;
+	draw_inst->first_index = 0;
 }
 
 void RenderingDeviceGraph::add_draw_list_set_scissor(Rect2i p_rect) {

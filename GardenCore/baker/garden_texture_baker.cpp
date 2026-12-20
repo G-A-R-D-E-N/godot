@@ -35,6 +35,7 @@
 #include "baker_cubemap_layer.h"
 #include "baker_dds_batch.h"
 #include "baker_far_shadow_raster.h"
+#include "baker_gpak_writer.h"
 #include "baker_hex_tiling.h"
 #include "baker_nif_converter.h"
 #include "baker_npc_rig_batch.h"
@@ -503,6 +504,13 @@ Dictionary GardenTextureBaker::pack_resources_batch_to_gpak(
 	return GardenBaker::execute_resources_batch(p_virtual_paths, p_resources, p_writer, p_compression_mode, p_saver_flags);
 }
 
+Dictionary GardenTextureBaker::pack_gpak_batch_v1(
+		const Array &p_entries,
+		const String &p_output_path,
+		const Dictionary &p_options) {
+	return GardenBaker::execute_gpak_batch_v1(p_entries, p_output_path, p_options);
+}
+
 Dictionary GardenTextureBaker::pack_animation_batch_to_gpak(
 		const PackedStringArray &p_virtual_paths,
 		const Array &p_items,
@@ -610,6 +618,11 @@ void GardenTextureBaker::_bind_methods() {
 			DEFVAL(GpakWriter::COMPRESSION_ZSTD),
 			DEFVAL(0));
 	ClassDB::bind_method(
+			D_METHOD("pack_gpak_batch_v1", "entries", "output_path", "options"),
+			&GardenTextureBaker::pack_gpak_batch_v1,
+			DEFVAL(String()),
+			DEFVAL(Dictionary()));
+	ClassDB::bind_method(
 			D_METHOD("pack_animation_batch_to_gpak", "virtual_paths", "items", "writer", "compression_mode"),
 			&GardenTextureBaker::pack_animation_batch_to_gpak,
 			DEFVAL(GpakWriter::COMPRESSION_ZSTD));
@@ -630,6 +643,10 @@ void GardenTextureBaker::_bind_methods() {
 			&GardenTextureBaker::step_cloth_chains_batch,
 			DEFVAL(0));
 	ClassDB::bind_method(
+			D_METHOD("step_cloth_chains_batch_v2", "chains", "max_threads"),
+			&GardenTextureBaker::step_cloth_chains_batch,
+			DEFVAL(0));
+	ClassDB::bind_method(
 			D_METHOD("select_quadtree_lod_batch", "spec"),
 			&GardenTextureBaker::select_quadtree_lod_batch);
 	ClassDB::bind_method(
@@ -638,6 +655,15 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("bake_sun_cookie", "spec"),
 			&GardenTextureBaker::bake_sun_cookie);
+	ClassDB::bind_method(
+			D_METHOD("bake_ground_occlusion_v1", "spec"),
+			&GardenTextureBaker::bake_ground_occlusion_v1);
+	ClassDB::bind_method(
+			D_METHOD("bake_room_leaks_v1", "spec"),
+			&GardenTextureBaker::bake_room_leaks_v1);
+	ClassDB::bind_method(
+			D_METHOD("project_hair_skin_v1", "spec"),
+			&GardenTextureBaker::project_hair_skin_v1);
 	ClassDB::bind_method(
 			D_METHOD("open_loose_cache_session", "radicle_lib_path", "roots"),
 			&GardenTextureBaker::open_loose_cache_session);

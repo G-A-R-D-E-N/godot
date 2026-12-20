@@ -242,6 +242,8 @@ GardenCore/baker/baker_openpbr_heights.cpp, `prepare_normal_pixels`, at `return 
 
 GardenCore/baker/baker_nif_converter.cpp, `load_job_nif_bytes`, at `r_error = vformat("nif_bytes missing for NIF job: %s", p_job.nif_path);`: NIF bytes come from the spec only. The job's nif_path stays as a label for the duplicate check and the root name; it is never opened.
 
+GardenCore/baker/baker_nif_scene_build.h, `resolve_part_material_index`: clones the part's MaterialSpec (or allocates a MaterialSpec when material_index < 0) to emit optional `glow_texture_path`, `emission_color`, `emission_scale`, `env_map_enabled`, `env_map_scale`, and `cube_texture_path` under `metadata/` while leaving omitted parts unchanged.
+
 GardenCore/baker/baker_npc_rig_batch.cpp, `load_nif_bytes`, at `r_error = vformat("part '%s' has no nif_bytes", p_part.name);`: Part NIF bytes come from the spec only. NpcPartSpec no longer parses nif_path.
 
 GardenCore/baker/baker_hex_tiling.cpp, `parse_hex_job_spec`, at `j.normal_dds_bytes = PackedByteArray(p_s.get("normal_dds_bytes", PackedByteArray()));`: Spec keys renamed from normal_dds_path and albedo_dds_path to normal_dds_bytes and albedo_dds_bytes. The GE hex bridge must switch keys before it runs against this build.
@@ -253,3 +255,13 @@ GardenCore/baker/baker_skin_tint_math.h, `FaceLayerSpec`, at `String mask_path; 
 GardenCore/baker/tests/test_garden_openpbr_heights.h, `OpenPBR heights bakes BC5 DDS`, at `spec["dds_bytes"] = bump_dds;`: The BC5 test passes bytes in the spec instead of writing a temp file and passing its path.
 
 GardenCore/baker/tests/test_npc_rig_batch.h, `bake_npc_rigs_batch handles invalid and unbakeable`, at `missing_nif["parts"] = nif_parts;`: The missing-NIF case now has no nif_path key, so the part is still reported as unbakeable without a file read.
+
+GardenCore/baker/baker_room_portal.h, `bake_room_leaks_v1`: Pure in-memory room-portal seen-from leak baker exposed as `GardenTextureBaker::bake_room_leaks_v1(const Dictionary &p_spec)` using `PackedFloat32Array`/`PackedInt32Array` inputs, a 16-bin SAH `TriangleBvh`, and `WorkerThreadPool` dispatch (no `FileAccess`/`DirAccess` reads).
+
+GardenCore/baker/baker_room_portal_bvh.cpp, `TriangleBvh::hit_tri`, at `return { t, det < 0.0f, true };`: Matches `RoomLeakBake` / Godot CW front-face winding (`det < 0.0f` when `dot(dir, cross(e1, e2)) > 0`).
+
+GardenCore/baker/baker_room_portal.cpp, `parse_surfaces_and_objects`: Uses CSR `object_room_offsets` (`O + 1` offsets) into `object_rooms` to encode jagged per-object room memberships in flat `PackedInt32Array` form.
+
+GardenCore/baker/baker_gpak_writer.cpp, `execute_gpak_batch_v1`: Pure in-memory batch packer emitting byte-exact `.gpak` v1 archives matching `GpakWriter` (FNV-1a 64-bit path hash, SHA-256 + uncompressed-size dedup, CRC-32 checksums, 8-byte blob/TOC alignment, vendored Zstd single-shot compression with raw fallback under 65 bytes or non-shrinking output). Compresses across `WorkerThreadPool` with deterministic input-order layout, rejects duplicate/invalid paths, and either returns `bytes` or writes atomically to caller-supplied `output_path`.
+
+GardenCore/baker/baker_ground_occlusion.cpp, `bake_ground_occlusion_v1`: Pure in-memory ground ambient occlusion baker matching `GroundOcclusion.cs` / `GroundOcclusionBaker.cs` v3 (`Quads=32`, `SamplesPerQuad=4`, `Radius=10`, `Rays=24`, round-half-to-even quantization, border `(quads+2)^2` and clamped `(quads+1)^2` height grids). Uses a 32-byte-node 16-bin SAH BVH (`baker_ground_occlusion_bvh.cpp`, SSE2 slab traversal, alpha/transmission layers) and dispatches rows via `WorkerThreadPool::add_native_group_task` with serial fallback. Zero `FileAccess`/`DirAccess`/`OS::` calls.

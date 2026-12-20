@@ -182,6 +182,9 @@ public:
 	Dictionary select_quadtree_lod_batch(const Dictionary &p_spec);
 	PackedInt32Array select_hlod_nodes_batch(const Dictionary &p_spec);
 	Dictionary bake_sun_cookie(const Dictionary &p_spec);
+	Dictionary bake_ground_occlusion_v1(const Dictionary &p_spec);
+	Dictionary bake_room_leaks_v1(const Dictionary &p_spec);
+	Dictionary project_hair_skin_v1(const Dictionary &p_spec);
 	Dictionary pack_ba2_audio_batch_to_gpak(
 			const String &p_radicle_lib_path,
 			const PackedStringArray &p_ba2_paths,
@@ -193,6 +196,10 @@ public:
 			const Ref<GpakWriter> &p_writer,
 			int p_compression_mode = GpakWriter::COMPRESSION_ZSTD,
 			int p_saver_flags = 0);
+	Dictionary pack_gpak_batch_v1(
+			const Array &p_entries,
+			const String &p_output_path = String(),
+			const Dictionary &p_options = Dictionary());
 	int64_t open_loose_cache_session(const String &p_radicle_lib_path, const PackedStringArray &p_roots);
 	String locate_loose_cached(int64_t p_session_id, const PackedStringArray &p_rel_paths);
 	void close_loose_cache_session(int64_t p_session_id);

@@ -43,3 +43,29 @@ Externally writable alpha sources receive a new observation revision at each ray
 ### `servers/rendering/renderer_rd/environment/direct_shadows.cpp:DirectShadows::get_history`
 
 Quarter resolve produces a full-resolution history guide in addition to its block guides. Each resolved pixel records its own depth and normal, including coherent blocks whose lighting is broadcast, so the direct resampler can safely reuse Quarter output when switching modes. Empty, sky and out-of-region pixels have an invalid guide. This adds eight bytes per pixel and one guide write per resolved pixel; the current change still needs GPU validation for odd sizes, both resolve settings, resize and disocclusion.
+
+## GardenCore/terrain/terrain_lod.cpp — GardenTerrainLod::prepare_v1 and visible_v1
+
+A cover belongs to one instance. Preparation uses the complete ordered cover for edge tests, including tiles outside the current frustum. External cells must be clipped to the tree by the caller. Between selections only plane coefficients cross the input boundary. The methods use double precision in source world units.
+
+## `GardenCore/baker/baker_cloth_batch.cpp:run_chain_job`
+
+The actor supplies a frame step count and a per-step delta. The batch repeats the existing chain-level clamp and substep schedule for each frame step. Chains run independently and return results in input order.
+
+### `GardenCore/baker/baker_cloth_batch.cpp:step_substep`
+
+When a job has wind time, the solver uses positional wind from the managed `ClothCollisionMath.EvaluateWindAt` formula. Capsule resolution follows the managed finite-input checks, centerline fallback normal, and tangential friction. The capsule friction array is optional and defaults to zero per capsule.
+
+Non-finite blend weights use the animation fallback and skip capsule correction.
+
+### `GardenCore/baker/baker_cloth_batch.cpp:parse_chain_job`
+
+Non-finite positional wind settings use the same defaults as omitted settings.
+
+### `GardenCore/baker/garden_texture_baker.cpp:GardenTextureBaker::_bind_methods`
+
+The versioned method gives the actor a capability check for positional wind, capsule friction and repeated steps. Older callers can use the original method name.
+
+### `GardenCore/baker/tests/test_cloth_and_lod_select.h`
+
+The repeated-step fixture uses managed `ClothChainState.Step` as its reference, with two steps of 21 ms at the same wind time. It checks the final positions within one micrometre and velocities within 0.1 mm/s, and checks exact agreement between serial and parallel batch dispatch.
