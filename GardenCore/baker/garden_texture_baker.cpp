@@ -31,6 +31,7 @@
 #include "garden_texture_baker.h"
 
 #include "baker_dds_codec.h"
+#include "baker_anim_gpak.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
