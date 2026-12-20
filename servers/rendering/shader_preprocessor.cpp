@@ -1361,6 +1361,7 @@ void ShaderPreprocessor::_prepare_state(ShaderPreprocessor::State &rp_state, con
 			insert_builtin_define("CURRENT_RENDERER", _MKSTR(0), rp_state);
 		}
 
+		insert_builtin_define("DIRECTIONAL_SHADOWS_DISABLED_AVAILABLE", _MKSTR(1), rp_state);
 		insert_builtin_define("RENDERER_COMPATIBILITY", _MKSTR(0), rp_state);
 		insert_builtin_define("RENDERER_MOBILE", _MKSTR(1), rp_state);
 		insert_builtin_define("RENDERER_FORWARD_PLUS", _MKSTR(2), rp_state);
