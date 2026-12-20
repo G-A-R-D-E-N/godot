@@ -677,6 +677,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_hlod_layers_batch", "specs", "max_threads"),
 			&GardenTextureBaker::bake_hlod_layers_batch,
 			DEFVAL(0));
+	ClassDB::bind_method(
+			D_METHOD("build_hlod_mega_chunks_v1", "spec"),
+			&GardenTextureBaker::build_hlod_mega_chunks_v1);
 
 	BIND_ENUM_CONSTANT(BACKEND_VULKAN_COMPUTE);
 	BIND_ENUM_CONSTANT(BACKEND_CPU_FALLBACK);

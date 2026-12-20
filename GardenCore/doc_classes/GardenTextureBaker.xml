@@ -137,6 +137,15 @@
 				Creates a new texture-baking batch and returns its unique batch ID.
 			</description>
 		</method>
+		<method name="build_hlod_mega_chunks_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds cone-culled HLOD mega-chunks, Morton-sorted triangle buckets, quantized and octahedral-encoded vertex normals/attributes (with optional page-relative compressed positions), and optional two-level cluster DAGs purely from in-memory buffers across [WorkerThreadPool] with serial fallback.
+				[param spec] accepts [code]surfaces[/code] (an [Array] of surface [Dictionary] entries holding [code]vertex_count[/code], [code]index_count[/code], [code]vertex_data[/code], [code]attribute_data[/code], [code]index_data[/code], optional [code]materials_cull_back[/code], [code]max_tris_per_chunk[/code], [code]billboard[/code], [code]overlay[/code], [code]compressed[/code], [code]origin[/code], [code]page_origin[/code], [code]pack_positions[/code], [code]build_dag[/code], [code]dag_group_size[/code], and [code]dag_simplified_groups[/code]), shared [code]materials_cull_back[/code], [code]max_tris_per_chunk[/code], [code]allow_special[/code], [code]max_threads[/code], and an optional standalone [code]dag[/code] specification.
+				Returns [code]ok[/code], [code]surface_count[/code], [code]thread_count_used[/code], [code]results[/code], and optional [code]dag[/code].
+			</description>
+		</method>
 		<method name="composite_tint_layers_batch">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
