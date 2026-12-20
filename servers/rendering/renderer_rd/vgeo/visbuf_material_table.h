@@ -62,13 +62,14 @@ public:
 
 private:
 	LocalVector<VisbufMaterialDescGpu> materials;
+	LocalVector<uint32_t> material_versions;
 	HashMap<RID, uint32_t> material_to_id;
-	mutable HashMap<String, bool> shader_eligible_cache;
 
 	LocalVector<RID> texture_rids;
 	HashMap<RID, uint32_t> texture_to_slot;
 
 	uint32_t uploaded_materials = 0;
+	uint32_t dirty_material_min = UINT32_MAX;
 	bool bindless_dirty = true;
 
 	RID material_buffer;
@@ -77,11 +78,11 @@ private:
 	RID bindless_shader;
 
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
+	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc);
 
 public:
 	~VisbufMaterialTable();
 
-	bool is_openpbr_shader_eligible(const String &p_shader_path) const;
 	uint32_t get_or_register_material(RID p_material_rid);
 	bool flush_and_prepare(RID p_resolve_shader);
 	void cleanup();

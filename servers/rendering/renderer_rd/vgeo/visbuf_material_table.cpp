@@ -84,27 +84,13 @@ void VisbufMaterialTable::cleanup() {
 	linear_sampler = RID();
 	material_buffer = RID();
 	materials.clear();
+	material_versions.clear();
 	material_to_id.clear();
 	texture_rids.clear();
 	texture_to_slot.clear();
 	uploaded_materials = 0;
+	dirty_material_min = UINT32_MAX;
 	bindless_dirty = true;
-}
-
-bool VisbufMaterialTable::is_openpbr_shader_eligible(const String &p_shader_path) const {
-	if (const bool *cached = shader_eligible_cache.getptr(p_shader_path)) {
-		return *cached;
-	}
-	bool eligible = p_shader_path.begins_with("res://shaders/openpbr/openpbr");
-	if (eligible && (p_shader_path.contains("alpha") || p_shader_path.contains("wind") || p_shader_path.contains("foliage") ||
-			p_shader_path.contains("cloth") || p_shader_path.contains("leaf") || p_shader_path.contains("strand") ||
-			p_shader_path.contains("transmission") || p_shader_path.contains("terrain") || p_shader_path.contains("eye") ||
-			p_shader_path.contains("layered") || p_shader_path.contains("double_sided") ||
-			p_shader_path.contains("flakes"))) {
-		eligible = false;
-	}
-	shader_eligible_cache.insert(p_shader_path, eligible);
-	return eligible;
 }
 
 uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
@@ -132,20 +118,22 @@ uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
 	return slot;
 }
 
-uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid) {
-	if (p_material_rid.is_null()) {
-		return UINT32_MAX;
-	}
-	if (const uint32_t *existing = material_to_id.getptr(p_material_rid)) {
-		return *existing;
-	}
-	if (materials.size() >= MAX_MATERIALS) {
-		return UINT32_MAX;
-	}
-
+bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc) {
 	MaterialStorage *ms = MaterialStorage::get_singleton();
 	if (!ms) {
-		return UINT32_MAX;
+		return false;
+	}
+	const Variant has_albedo_v = ms->material_get_declared_param(p_material_rid, SNAME("use_base_color_opacity_texture"));
+	const Variant rough_v = ms->material_get_declared_param(p_material_rid, SNAME("specular_roughness"));
+	if (has_albedo_v.get_type() != Variant::BOOL || (rough_v.get_type() != Variant::FLOAT && rough_v.get_type() != Variant::INT)) {
+		return false;
+	}
+	if (_read_float(ms->material_get_declared_param(p_material_rid, SNAME("emission_luminance")), 0.0f) > 0.001f ||
+			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("transmission_weight")), 0.0f) > 0.001f ||
+			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("subsurface_weight")), 0.0f) > 0.001f ||
+			ms->material_get_declared_param(p_material_rid, SNAME("use_flakes")).booleanize() ||
+			ms->material_get_declared_param(p_material_rid, SNAME("layer_count")).get_type() != Variant::NIL) {
+		return false;
 	}
 
 	VisbufMaterialDescGpu desc = {};
@@ -166,7 +154,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid) {
 	desc.orm_tex_index = INVALID_TEX_INDEX;
 	desc.flags = 0u;
 
-	const bool has_albedo_tex = ms->material_get_declared_param(p_material_rid, SNAME("use_base_color_opacity_texture")).booleanize();
+	const bool has_albedo_tex = has_albedo_v.booleanize();
 	const bool use_tex_ranges = ms->material_get_declared_param(p_material_rid, SNAME("use_texture_ranges")).booleanize();
 	const float base_w = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("base_weight")), 1.0f), 0.0f, 1.0f);
 	if (has_albedo_tex && use_tex_ranges) {
@@ -188,7 +176,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid) {
 	}
 
 	desc.metallic_roughness_emissive[0] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("base_metalness")), 0.0f), 0.0f, 1.0f);
-	desc.metallic_roughness_emissive[1] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular_roughness")), 0.3f), 0.04f, 1.0f);
+	desc.metallic_roughness_emissive[1] = CLAMP(_read_float(rough_v, 0.3f), 0.04f, 1.0f);
 	desc.metallic_roughness_emissive[2] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("ambient_occlusion_strength")), 1.0f), 0.0f, 1.0f);
 	desc.metallic_roughness_emissive[3] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular_weight")), 1.0f), 0.0f, 1.0f);
 
@@ -205,7 +193,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid) {
 		desc.uv_scale_offset[3] = float(o.y);
 	}
 
-	if (ms->material_get_declared_param(p_material_rid, SNAME("use_base_color_opacity_texture")).booleanize()) {
+	if (has_albedo_tex) {
 		const RID tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("base_color_opacity_texture")));
 		const uint32_t slot = _register_texture(tex, true);
 		if (slot != INVALID_TEX_INDEX) {
@@ -236,8 +224,46 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid) {
 		}
 	}
 
+	r_desc = desc;
+	return true;
+}
+
+uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid) {
+	if (p_material_rid.is_null()) {
+		return UINT32_MAX;
+	}
+	MaterialStorage *ms = MaterialStorage::get_singleton();
+	if (!ms) {
+		return UINT32_MAX;
+	}
+	const uint32_t cur_ver = ms->material_get_visbuf_version(p_material_rid);
+	if (cur_ver == 0u) {
+		return UINT32_MAX;
+	}
+	if (const uint32_t *existing = material_to_id.getptr(p_material_rid)) {
+		const uint32_t id = *existing;
+		if (material_versions[id] == cur_ver) {
+			return id;
+		}
+		VisbufMaterialDescGpu desc = {};
+		if (!_extract_material_desc(p_material_rid, desc)) {
+			return UINT32_MAX;
+		}
+		materials[id] = desc;
+		material_versions[id] = cur_ver;
+		dirty_material_min = MIN(dirty_material_min, id);
+		return id;
+	}
+	if (materials.size() >= MAX_MATERIALS) {
+		return UINT32_MAX;
+	}
+	VisbufMaterialDescGpu desc = {};
+	if (!_extract_material_desc(p_material_rid, desc)) {
+		return UINT32_MAX;
+	}
 	const uint32_t id = materials.size();
 	materials.push_back(desc);
+	material_versions.push_back(cur_ver);
 	material_to_id.insert(p_material_rid, id);
 	return id;
 }
@@ -256,10 +282,12 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader) {
 		material_buffer = rd->storage_buffer_create(MAX_MATERIALS * sizeof(VisbufMaterialDescGpu));
 		uploaded_materials = 0;
 	}
-	if (uploaded_materials < materials.size()) {
-		const uint32_t count = materials.size() - uploaded_materials;
-		rd->buffer_update(material_buffer, uint64_t(uploaded_materials) * sizeof(VisbufMaterialDescGpu), uint64_t(count) * sizeof(VisbufMaterialDescGpu), materials.ptr() + uploaded_materials);
+	const uint32_t upload_from = MIN(uploaded_materials, dirty_material_min);
+	if (upload_from < materials.size()) {
+		const uint32_t count = materials.size() - upload_from;
+		rd->buffer_update(material_buffer, uint64_t(upload_from) * sizeof(VisbufMaterialDescGpu), uint64_t(count) * sizeof(VisbufMaterialDescGpu), materials.ptr() + upload_from);
 		uploaded_materials = materials.size();
+		dirty_material_min = UINT32_MAX;
 	}
 
 	if (linear_sampler.is_null()) {

@@ -80,6 +80,7 @@ void VisbufGeometryPool::cleanup() {
 	vertices.clear();
 	triangle_bytes.clear();
 	meshlets.clear();
+	active_meshlets = 0;
 	uploaded_vertices = 0;
 	uploaded_tri_bytes = 0;
 	uploaded_meshlets = 0;
@@ -106,14 +107,14 @@ void VisbufGeometryPool::_ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_
 	r_uploaded = 0;
 }
 
-static VisbufResidentVertexGpu _pack_vertex(const Vector3 *p_pos, const Vector3 *p_nrm, const float *p_tan, const Vector2 *p_uv, uint32_t p_idx, bool p_has_nrm, bool p_has_tan, bool p_has_uv) {
+static VisbufResidentVertexGpu _pack_vertex(const Vector3 *p_pos, const Vector3 *p_nrm, const float *p_tan, const Vector2 *p_uv, uint32_t p_idx) {
 	VisbufResidentVertexGpu rv = {};
 	const Vector3 &pos = p_pos[p_idx];
 	rv.position_u[0] = float(pos.x);
 	rv.position_u[1] = float(pos.y);
 	rv.position_u[2] = float(pos.z);
-	rv.position_u[3] = p_has_uv ? float(p_uv[p_idx].x) : 0.0f;
-	if (p_has_nrm) {
+	rv.position_u[3] = p_uv ? float(p_uv[p_idx].x) : 0.0f;
+	if (p_nrm) {
 		const Vector3 &n = p_nrm[p_idx];
 		rv.normal_v[0] = float(n.x);
 		rv.normal_v[1] = float(n.y);
@@ -121,8 +122,8 @@ static VisbufResidentVertexGpu _pack_vertex(const Vector3 *p_pos, const Vector3 
 	} else {
 		rv.normal_v[1] = 1.0f;
 	}
-	rv.normal_v[3] = p_has_uv ? float(p_uv[p_idx].y) : 0.0f;
-	if (p_has_tan) {
+	rv.normal_v[3] = p_uv ? float(p_uv[p_idx].y) : 0.0f;
+	if (p_tan) {
 		rv.tangent_sign[0] = p_tan[p_idx * 4 + 0];
 		rv.tangent_sign[1] = p_tan[p_idx * 4 + 1];
 		rv.tangent_sign[2] = p_tan[p_idx * 4 + 2];
@@ -176,6 +177,10 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 	const int32_t *idx_ptr = has_idx ? idx_arr.ptr() : nullptr;
 
 	MutexLock lock(pool_mutex);
+	const uint32_t est_meshlets = (tri_total + MAX_MESHLET_TRIS - 1u) / MAX_MESHLET_TRIS;
+	if (meshlets.size() + est_meshlets > MAX_POOL_MESHLETS) {
+		return false;
+	}
 	r_meshlet_offset = meshlets.size();
 
 	uint32_t cur_vtx_map[MAX_MESHLET_VERTS];
@@ -201,7 +206,7 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 			const Vector3 &p = pos_ptr[gidx];
 			bmin = bmin.min(p);
 			bmax = bmax.max(p);
-			vertices.push_back(_pack_vertex(pos_ptr, nrm_ptr, tan_ptr, uv_ptr, gidx, nrm_ptr != nullptr, tan_ptr != nullptr, uv_ptr != nullptr));
+			vertices.push_back(_pack_vertex(pos_ptr, nrm_ptr, tan_ptr, uv_ptr, gidx));
 		}
 		const uint32_t tb_len = cur_tri_count * 3u;
 		const uint32_t tb_start = triangle_bytes.size();
@@ -271,7 +276,33 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 	flush_meshlet();
 
 	r_meshlet_count = meshlets.size() - r_meshlet_offset;
+	active_meshlets += r_meshlet_count;
 	return r_meshlet_count > 0;
+}
+
+void VisbufGeometryPool::unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count) {
+	if (p_meshlet_count == 0) {
+		return;
+	}
+	MutexLock lock(pool_mutex);
+	active_meshlets = (active_meshlets > p_meshlet_count) ? (active_meshlets - p_meshlet_count) : 0u;
+	if (active_meshlets == 0u) {
+		vertices.clear();
+		triangle_bytes.clear();
+		meshlets.clear();
+		uploaded_vertices = 0;
+		uploaded_tri_bytes = 0;
+		uploaded_meshlets = 0;
+	} else if (p_meshlet_offset + p_meshlet_count == meshlets.size()) {
+		const uint32_t trim_v = meshlets[p_meshlet_offset].vertex_offset;
+		const uint32_t trim_t = meshlets[p_meshlet_offset].triangle_offset;
+		meshlets.resize(p_meshlet_offset);
+		vertices.resize(trim_v);
+		triangle_bytes.resize(trim_t);
+		uploaded_meshlets = MIN(uploaded_meshlets, meshlets.size());
+		uploaded_vertices = MIN(uploaded_vertices, vertices.size());
+		uploaded_tri_bytes = MIN(uploaded_tri_bytes, triangle_bytes.size());
+	}
 }
 
 void VisbufGeometryPool::flush_uploads() {

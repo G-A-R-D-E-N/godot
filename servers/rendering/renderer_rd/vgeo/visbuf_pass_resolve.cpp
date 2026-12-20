@@ -464,6 +464,23 @@ void VisbufPass::render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneB
 	singleton->execute_from_render_data(p_render_data, p_render_buffers);
 }
 
+bool VisbufPass::can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers) {
+	if (!is_visbuf_hybrid_enabled() || p_render_buffers.is_null() || p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
+		return false;
+	}
+	const Size2i sz = p_render_buffers->get_internal_size();
+	if (sz.width <= 0 || sz.height <= 0) {
+		return false;
+	}
+	if (!singleton) {
+		singleton = memnew(VisbufPass);
+	}
+	if (!singleton->ensure_buffers(p_render_buffers, sz) || !singleton->use_int64_atomics) {
+		return false;
+	}
+	return singleton->material_resolve_pipelines[ATOMIC_VARIANT_R64].is_valid();
+}
+
 void VisbufPass::begin_live_frame() {
 	if (!is_visbuf_hybrid_enabled()) {
 		return;
@@ -477,11 +494,8 @@ void VisbufPass::begin_live_frame() {
 	singleton->live_depth_ready = false;
 }
 
-bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, const String &p_shader_path) {
+bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid) {
 	if (!singleton || p_meshlet_count == 0) {
-		return false;
-	}
-	if (!singleton->material_table.is_openpbr_shader_eligible(p_shader_path)) {
 		return false;
 	}
 	if (singleton->pending_instances.size() >= MAX_LIVE_INSTANCES || singleton->pending_clusters.size() + p_meshlet_count > MAX_LIVE_CLUSTERS) {
@@ -506,11 +520,8 @@ bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_m
 	return true;
 }
 
-bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid, const String &p_shader_path) {
+bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid) {
 	if (!singleton || p_meshlet_count == 0 || !p_xform_data || p_inst_count == 0 || p_stride < 12) {
-		return false;
-	}
-	if (!singleton->material_table.is_openpbr_shader_eligible(p_shader_path)) {
 		return false;
 	}
 	const uint64_t total_clusters = uint64_t(p_inst_count) * uint64_t(p_meshlet_count);
@@ -558,22 +569,26 @@ bool VisbufPass::has_live_submissions() {
 	return singleton && !singleton->pending_clusters.is_empty();
 }
 
-void VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer) {
+bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer) {
 	if (!singleton || singleton->pending_clusters.is_empty() || !p_render_data || !p_render_data->scene_data || p_render_buffers.is_null() || p_depth_framebuffer.is_null()) {
-		return;
+		return false;
 	}
 	const Size2i internal_size = p_render_buffers->get_internal_size();
 	if (internal_size.width <= 0 || internal_size.height <= 0) {
-		return;
+		return false;
 	}
 	if (!singleton->ensure_buffers(p_render_buffers, internal_size) || !singleton->use_int64_atomics) {
-		return;
+		return false;
+	}
+	RID resolve_shader = singleton->material_resolve_shader.version_get_shader(singleton->material_resolve_version, ATOMIC_VARIANT_R64);
+	if (!singleton->material_table.flush_and_prepare(resolve_shader)) {
+		return false;
 	}
 	singleton->_ensure_live_proxy_buffers();
 	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton();
 	pool->flush_uploads();
 	if (pool->get_meshlet_buffer().is_null()) {
-		return;
+		return false;
 	}
 
 	RD *rd = RD::get_singleton();
@@ -629,6 +644,7 @@ void VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	singleton->live_frame_inputs = inputs;
 	singleton->live_frame_params = frame;
 	singleton->live_depth_ready = true;
+	return true;
 }
 
 void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture) {

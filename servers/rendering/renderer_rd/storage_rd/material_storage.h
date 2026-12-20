@@ -301,6 +301,7 @@ private:
 		bool uniform_dirty = false;
 		bool texture_dirty = false;
 		HashMap<StringName, Variant> params;
+		uint32_t visbuf_version = 1;
 		int32_t priority = 0;
 		RID next_pass;
 		SelfList<Material> update_element;
@@ -503,6 +504,10 @@ public:
 
 	virtual void material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) override;
 	virtual Variant material_get_param(RID p_material, const StringName &p_param) const override;
+	_FORCE_INLINE_ uint32_t material_get_visbuf_version(RID p_material) const {
+		const Material *material = material_owner.get_or_null(p_material);
+		return material ? material->visbuf_version : 0u;
+	}
 
 	virtual void material_set_next_pass(RID p_material, RID p_next_material) override;
 	RID material_get_next_pass(RID p_material) const;

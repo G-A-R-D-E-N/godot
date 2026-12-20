@@ -65,10 +65,12 @@ static_assert(sizeof(VisbufMeshletDescGpu) == 80, "VisbufMeshletDescGpu must be 
 class VisbufGeometryPool {
 	static constexpr uint32_t MAX_MESHLET_VERTS = 64u;
 	static constexpr uint32_t MAX_MESHLET_TRIS = 124u;
+	static constexpr uint32_t MAX_POOL_MESHLETS = 2097152u;
 
 	LocalVector<VisbufResidentVertexGpu> vertices;
 	LocalVector<uint8_t> triangle_bytes;
 	LocalVector<VisbufMeshletDescGpu> meshlets;
+	uint32_t active_meshlets = 0;
 
 	uint32_t uploaded_vertices = 0;
 	uint32_t uploaded_tri_bytes = 0;
@@ -90,11 +92,13 @@ class VisbufGeometryPool {
 
 public:
 	static VisbufGeometryPool *get_singleton();
+	static VisbufGeometryPool *get_singleton_if_exists() { return singleton; }
 	static void shutdown_singleton();
 
 	~VisbufGeometryPool();
 
 	bool register_surface(const RenderingServerTypes::SurfaceData &p_surface, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
+	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count);
 	void flush_uploads();
 	void cleanup();
 

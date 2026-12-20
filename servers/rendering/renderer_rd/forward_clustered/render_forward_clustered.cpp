@@ -997,7 +997,10 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		scene_state.used_lightmap = false;
 		scene_state.used_opaque_stencil = false;
 	}
-	const bool visbuf_live = (p_render_list == RENDER_LIST_OPAQUE && !p_append && p_pass_mode == PASS_MODE_COLOR && RendererRD::VisbufPass::is_visbuf_hybrid_enabled() && p_render_data->reflection_probe.is_null() && p_render_data->scene_data->view_count == 1);
+	if (p_render_list == RENDER_LIST_OPAQUE && !p_append) {
+		visbuf_submitted_surfaces.clear();
+	}
+	const bool visbuf_live = (p_render_list == RENDER_LIST_OPAQUE && !p_append && p_pass_mode == PASS_MODE_COLOR && p_render_data->reflection_probe.is_null() && p_render_data->scene_data->view_count == 1 && scene_shader.depth_prepass_enabled && RendererRD::VisbufPass::can_run_live_frame(p_render_data->render_buffers));
 	if (visbuf_live) {
 		RendererRD::VisbufPass::begin_live_frame();
 	}
@@ -2746,11 +2749,14 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	const bool using_unified_hiz = !is_reflection_probe && rb_data.is_valid() && _should_build_unified_hiz(p_render_data, using_ssr, using_ssil, depth_pass_mode);
 	Pass2PrepassContext prepass_ctx = { p_render_data, rb, rb_data, depth_pass_mode, depth_framebuffer, samplers, depth_prepass_uniform_buffer_index, reverse_cull, is_multiview, use_msaa, using_voxelgi, using_unified_hiz, texture_multisamples[msaa], base_specialization };
 
-	const bool visbuf_active = !is_reflection_probe && !use_msaa && p_render_data->scene_data->view_count == 1 && depth_pre_pass && RendererRD::VisbufPass::has_live_submissions();
+	bool visbuf_active = !is_reflection_probe && !use_msaa && p_render_data->scene_data->view_count == 1 && depth_pre_pass && RendererRD::VisbufPass::has_live_submissions();
+	if (!visbuf_active && !visbuf_submitted_surfaces.is_empty()) {
+		_restore_visbuf_surfaces_to_opaque_list();
+	}
 
 	if (depth_pre_pass) {
 		bool needs_pre_resolve = _needs_post_prepass_render(p_render_data, using_sdfgi || using_voxelgi || using_ddgi);
-		_prepare_depth_prepass_visbuf(p_render_data, rb, depth_framebuffer, depth_pass_clear, needs_pre_resolve, using_sdfgi || using_voxelgi || using_ddgi, visbuf_active);
+		visbuf_active = _prepare_depth_prepass_visbuf(p_render_data, rb, depth_framebuffer, depth_pass_clear, needs_pre_resolve, using_sdfgi || using_voxelgi || using_ddgi, visbuf_active);
 
 		RD::get_singleton()->draw_command_begin_label("Render Depth Pre-Pass");
 
