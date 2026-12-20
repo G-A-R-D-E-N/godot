@@ -44,7 +44,7 @@ Externally writable alpha sources receive a new observation revision at each ray
 
 Quarter resolve produces a full-resolution history guide in addition to its block guides. Each resolved pixel records its own depth and normal, including coherent blocks whose lighting is broadcast, so the direct resampler can safely reuse Quarter output when switching modes. Empty, sky and out-of-region pixels have an invalid guide. This adds eight bytes per pixel and one guide write per resolved pixel; the current change still needs GPU validation for odd sizes, both resolve settings, resize and disocclusion.
 
-## GardenCore/terrain/terrain_lod.cpp â€” GardenTerrainLod::prepare_v1 and visible_v1
+## GardenCore/terrain/terrain_lod.cpp — GardenTerrainLod::prepare_v1 and visible_v1
 
 A cover belongs to one instance. Preparation uses the complete ordered cover for edge tests, including tiles outside the current frustum. External cells must be clipped to the tree by the caller. Between selections only plane coefficients cross the input boundary. The methods use double precision in source world units.
 
