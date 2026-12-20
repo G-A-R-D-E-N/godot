@@ -79,8 +79,8 @@ jobs:
               if [ "${idle:-0}" -gt 0 ]; then
                 runner="colab-linux"
               fi
-            elif (( GITHUB_RUN_ID % 4 == 0 )); then
-              runner="colab-linux"
+            else
+              echo "::warning::Cannot list this repo's runners; falling back to ubuntu-24.04."
             fi
           fi
           echo "Selected Linux runner: $runner"
