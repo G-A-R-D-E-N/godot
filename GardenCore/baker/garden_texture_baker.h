@@ -185,6 +185,7 @@ public:
 	Dictionary bake_ground_occlusion_v1(const Dictionary &p_spec);
 	Dictionary bake_room_leaks_v1(const Dictionary &p_spec);
 	Dictionary project_hair_skin_v1(const Dictionary &p_spec);
+	Dictionary rebake_hlod_atlas_v1(const Dictionary &p_spec);
 	Dictionary pack_ba2_audio_batch_to_gpak(
 			const String &p_radicle_lib_path,
 			const PackedStringArray &p_ba2_paths,

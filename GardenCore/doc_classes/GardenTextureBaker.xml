@@ -288,6 +288,14 @@
 				[code]kind[/code] is [code]uv[/code], [code]atlas[/code] or [code]effect_atlas[/code].
 			</description>
 		</method>
+		<method name="rebake_hlod_atlas_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Pure in-memory HLOD atlas rebaker supporting modes [code]"rebake"[/code] (triangle rasterization, trilinear mip sampling, and multi-pass gutter dilation), [code]"overlay"[/code], [code]"overlay_raw"[/code] (supersampled overlay shading with deterministic row-ordered fallback mean), and [code]"palette"[/code] (direct clamped palette atlas baking). Parallelizes row bands and rows across [WorkerThreadPool] with a serial fallback when single-threaded or nested inside a pool task.
+				Accepts [code]mode[/code], [code]size[/code] (default [code]256[/code], max [code]4096[/code]), [code]max_threads[/code] (default [code]0[/code]), and mode-specific keys: [code]gutter_passes[/code], [code]normal_source[/code]/[code]smooth_spec_source[/code] ([code]width[/code], [code]height[/code], [code]data[/code]), [code]atlas_uvs[/code], [code]source_uvs[/code], [code]indices[/code] for [code]"rebake"[/code]; [code]source[/code]/[code]palette[/code] ([code]width[/code], [code]height[/code], [code]rgba[/code]), [code]samples_per_axis[/code], [code]min_coverage[/code], [code]palette_color[/code], [code]palette_alpha[/code], [code]palette_color_row[/code], [code]base_r[/code]/[code]base_g[/code]/[code]base_b[/code]/[code]base_a[/code], [code]scale[/code], [code]use_vertex_color[/code], [code]use_vertex_alpha[/code], and [code]vertex_r[/code]/[code]vertex_g[/code]/[code]vertex_b[/code]/[code]vertex_a[/code] for overlay/palette modes. Returns [code]ok = false[/code] with [code]error[/code] on malformed input, non-finite values, invalid indices, or allocation failure.
+			</description>
+		</method>
 		<method name="set_vram_budget_mb">
 			<return type="void" />
 			<param index="0" name="budget_mb" type="int" />
