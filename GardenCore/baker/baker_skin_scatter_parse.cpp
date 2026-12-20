@@ -37,14 +37,7 @@ namespace mat_utils {
 namespace {
 
 constexpr int k_min_map_size = 256;
-
-double texels_per_mm_1024(const String &p_path) {
-	const String p = p_path.replace("/", "\\").to_lower();
-	if (p.contains("\\facecustomization\\") || p.ends_with("head_d.dds")) {
-		return 3.0;
-	}
-	return p.contains("hands") ? 1.9 : 0.55;
-}
+constexpr double k_default_texels_per_mm_1024 = 0.55;
 
 bool all_finite_f64(const double *p_ptr, int64_t p_n) {
 	for (int64_t i = 0; i < p_n; i++) {
@@ -243,7 +236,7 @@ bool parse_scatter_header(const Dictionary &p_spec, ScatterArgs &r_a, int64_t &r
 	}
 	r_a.max_threads = int(p_spec.get("max_threads", 0));
 	r_a.seam_weld = bool(p_spec.get("seam_weld", true));
-	const double def_dens = texels_per_mm_1024(String(p_spec.get("albedo_path", String()))) * static_cast<double>(r_a.src_w) / 1024.0;
+	const double def_dens = k_default_texels_per_mm_1024 * static_cast<double>(r_a.src_w) / 1024.0;
 	r_a.density = double(p_spec.get("source_texels_per_mm", def_dens));
 	if (!std::isfinite(r_a.density) || r_a.density <= 0.0) {
 		r_err = "source_texels_per_mm must be finite and > 0";

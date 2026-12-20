@@ -285,3 +285,5 @@ GardenCore/baker/baker_material_utils.h, `bake_skin_scatter_v1` / `bake_palette_
 GardenCore/baker/baker_material_utils.cpp, `round_to_byte_even`: Uses `std::nearbyint` to match C# `Math.Round` round-half-to-even semantics for `PaletteDecoder.BakeRow`.
 
 GardenCore/baker/baker_material_utils.cpp, `reduce_cube_rows`: Sums per-row solid-angle accumulators in strict fixed `(face, row)` order so multithreaded and single-threaded `compute_cube_tint_v1` results match bit-for-bit.
+
+GardenCore/baker/baker_skin_scatter_parse.cpp, `parse_scatter_header`: Uses caller-supplied `source_texels_per_mm` (defaulting to neutral `0.55 * width / 1024.0`); `albedo_path` is label-only and never inspected for path-name density heuristics.
