@@ -41,6 +41,7 @@
 #include "baker_hair_strands.h"
 #include "baker_hex_tiling.h"
 #include "baker_hlod_layers_pack.h"
+#include "baker_land_repair.h"
 #include "baker_nif_converter.h"
 #include "baker_npc_rig_batch.h"
 #include "baker_openpbr_heights.h"
@@ -593,6 +594,43 @@ Dictionary GardenTextureBaker::far_shadow_raster_region(const Dictionary &p_spec
 	request.tests = p_spec.get("tests", Dictionary());
 	return GardenBaker::far_shadow_raster_region(request);
 }
+
+Dictionary GardenTextureBaker::land_repair_saturated_tails(const Dictionary &p_spec) {
+	const PackedInt32Array coords = p_spec.get("coords", PackedInt32Array());
+	const PackedFloat32Array heights = p_spec.get("heights", PackedFloat32Array());
+	GardenBaker::LandRepairInput input;
+	input.coords.assign(coords.ptr(), coords.ptr() + coords.size());
+	input.heights.assign(heights.ptr(), heights.ptr() + heights.size());
+	input.default_height = float(p_spec.get("default_height", 0.0));
+	input.tolerance = double(p_spec.get("tolerance", GardenBaker::LAND_REPAIR_TOLERANCE));
+	input.max_iterations = int(p_spec.get("max_iterations", GardenBaker::LAND_REPAIR_MAX_ITERATIONS));
+	GardenBaker::LandRepairResult result;
+	Dictionary out;
+	if (!GardenBaker::land_repair_saturated_tails(input, result)) {
+		return out;
+	}
+	PackedInt32Array out_coords;
+	out_coords.resize(int64_t(result.coords.size()));
+	if (!result.coords.empty()) {
+		memcpy(out_coords.ptrw(), result.coords.data(), result.coords.size() * sizeof(int32_t));
+	}
+	PackedFloat32Array out_heights;
+	out_heights.resize(int64_t(result.heights.size()));
+	if (!result.heights.empty()) {
+		memcpy(out_heights.ptrw(), result.heights.data(), result.heights.size() * sizeof(float));
+	}
+	out["coords"] = out_coords;
+	out["heights"] = out_heights;
+	out["cells"] = result.cells;
+	out["replaced"] = result.replaced;
+	out["solved"] = result.solved;
+	out["iterations"] = result.iterations;
+	out["converged"] = result.converged;
+	out["max_change"] = double(result.max_change);
+	out["worst_x"] = result.worst_x;
+	out["worst_y"] = result.worst_y;
+	return out;
+}
 Dictionary GardenTextureBaker::bake_hair_strands_v1(const Dictionary &p_spec) {
 	return GardenBaker::bake_hair_strands_v1(p_spec);
 }
@@ -677,6 +715,9 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("far_shadow_raster_region", "spec"),
 			&GardenTextureBaker::far_shadow_raster_region);
+	ClassDB::bind_method(
+			D_METHOD("land_repair_saturated_tails", "spec"),
+			&GardenTextureBaker::land_repair_saturated_tails);
 	ClassDB::bind_method(
 			D_METHOD("step_cloth_chains_batch", "chains", "max_threads"),
 			&GardenTextureBaker::step_cloth_chains_batch,

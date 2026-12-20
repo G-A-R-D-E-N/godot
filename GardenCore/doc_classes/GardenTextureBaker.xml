@@ -319,6 +319,13 @@
 				Returns [code]true[/code] if the local Vulkan compute backend is active and ready.
 			</description>
 		</method>
+		<method name="land_repair_saturated_tails">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Repairs LAND height samples that end in steps cut off at the LAND step limit and then run flat. [param spec] holds [code]coords[/code] (cell x, y pairs), [code]heights[/code] (33 x 33 samples per cell, row major, in [code]coords[/code] order), [code]default_height[/code], [code]tolerance[/code] and [code]max_iterations[/code]. Returns the repaired cells as [code]coords[/code] and [code]heights[/code] plus [code]cells[/code], [code]replaced[/code], [code]solved[/code], [code]iterations[/code], [code]converged[/code], [code]max_change[/code], [code]worst_x[/code] and [code]worst_y[/code]. Returns an empty dictionary when the input sizes do not match.
+			</description>
+		</method>
 		<method name="pack_animation_batch_to_gpak">
 			<return type="Dictionary" />
 			<param index="0" name="virtual_paths" type="PackedStringArray" />

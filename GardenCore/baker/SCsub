@@ -87,6 +87,7 @@ baker_sources = [
     "baker_impostor_api.cpp",
     "baker_impostor_push_pull.cpp",
     "baker_impostor_trace.cpp",
+    "baker_land_repair.cpp",
     "baker_lod_select.cpp",
     "baker_loose_cache.cpp",
     "baker_material_utils.cpp",

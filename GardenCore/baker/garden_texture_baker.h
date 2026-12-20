@@ -192,6 +192,7 @@ public:
 			int p_diffuse_groups,
 			double p_peak);
 	Dictionary far_shadow_raster_region(const Dictionary &p_spec);
+	Dictionary land_repair_saturated_tails(const Dictionary &p_spec);
 	Array step_cloth_chains_batch(const Array &p_chains, int p_max_threads = 0);
 	Dictionary tone_from_rgba8(
 			const PackedByteArray &p_rgba,
