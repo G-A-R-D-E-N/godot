@@ -71,6 +71,66 @@ inline GiAlbedoHint parse_gi_hint(const Dictionary &p_d) {
 	return h;
 }
 
+inline String parse_optional_string(const Dictionary &p_d, const char *p_key) {
+	if (!p_d.has(p_key)) {
+		return String();
+	}
+	const Variant v = p_d[p_key];
+	if (v.get_type() == Variant::STRING || v.get_type() == Variant::STRING_NAME) {
+		return String(v);
+	}
+	return String();
+}
+
+inline void parse_optional_finite_float(const Dictionary &p_d, const char *p_key, bool &r_has, float &r_val) {
+	if (!p_d.has(p_key)) {
+		return;
+	}
+	const Variant v = p_d[p_key];
+	if (v.get_type() != Variant::FLOAT && v.get_type() != Variant::INT) {
+		return;
+	}
+	const double val = double(v);
+	if (std::isfinite(val)) {
+		r_has = true;
+		r_val = static_cast<float>(val);
+	}
+}
+
+inline void parse_optional_color(const Dictionary &p_d, const char *p_key, bool &r_has, Color &r_val) {
+	if (!p_d.has(p_key)) {
+		return;
+	}
+	const Variant v = p_d[p_key];
+	if (v.get_type() == Variant::COLOR) {
+		const Color c(v);
+		if (std::isfinite(c.r) && std::isfinite(c.g) && std::isfinite(c.b) && std::isfinite(c.a)) {
+			r_has = true;
+			r_val = c;
+		}
+	} else if (v.get_type() == Variant::VECTOR3) {
+		const Vector3 vec(v);
+		if (std::isfinite(vec.x) && std::isfinite(vec.y) && std::isfinite(vec.z)) {
+			r_has = true;
+			r_val = Color(static_cast<float>(vec.x), static_cast<float>(vec.y), static_cast<float>(vec.z), 1.0f);
+		}
+	}
+}
+
+inline NifPartGlowEnvMeta parse_glow_env_meta(const Dictionary &p_d) {
+	NifPartGlowEnvMeta m;
+	m.glow_texture_path = parse_optional_string(p_d, "glow_texture_path");
+	parse_optional_color(p_d, "emission_color", m.has_emission_color, m.emission_color);
+	parse_optional_finite_float(p_d, "emission_scale", m.has_emission_scale, m.emission_scale);
+	if (p_d.has("env_map_enabled") && p_d["env_map_enabled"].get_type() == Variant::BOOL) {
+		m.has_env_map_enabled = true;
+		m.env_map_enabled = bool(p_d["env_map_enabled"]);
+	}
+	parse_optional_finite_float(p_d, "env_map_scale", m.has_env_map_scale, m.env_map_scale);
+	m.cube_texture_path = parse_optional_string(p_d, "cube_texture_path");
+	return m;
+}
+
 inline NifPartSpec parse_part_spec(const Dictionary &p_d, int32_t p_default_idx) {
 	NifPartSpec p;
 	p.part_index = int32_t(int(p_d.get("part_index", p_default_idx)));
@@ -87,6 +147,7 @@ inline NifPartSpec parse_part_spec(const Dictionary &p_d, int32_t p_default_idx)
 	if (p_d.has("gi_albedo_hint") && p_d["gi_albedo_hint"].get_type() == Variant::DICTIONARY) {
 		p.gi_hint = parse_gi_hint(Dictionary(p_d["gi_albedo_hint"]));
 	}
+	p.glow_env = parse_glow_env_meta(p_d);
 	return p;
 }
 

@@ -242,6 +242,8 @@ GardenCore/baker/baker_openpbr_heights.cpp, `prepare_normal_pixels`, at `return 
 
 GardenCore/baker/baker_nif_converter.cpp, `load_job_nif_bytes`, at `r_error = vformat("nif_bytes missing for NIF job: %s", p_job.nif_path);`: NIF bytes come from the spec only. The job's nif_path stays as a label for the duplicate check and the root name; it is never opened.
 
+GardenCore/baker/baker_nif_scene_build.h, `resolve_part_material_index`: clones the part's MaterialSpec (or allocates a MaterialSpec when material_index < 0) to emit optional `glow_texture_path`, `emission_color`, `emission_scale`, `env_map_enabled`, `env_map_scale`, and `cube_texture_path` under `metadata/` while leaving omitted parts unchanged.
+
 GardenCore/baker/baker_npc_rig_batch.cpp, `load_nif_bytes`, at `r_error = vformat("part '%s' has no nif_bytes", p_part.name);`: Part NIF bytes come from the spec only. NpcPartSpec no longer parses nif_path.
 
 GardenCore/baker/baker_hex_tiling.cpp, `parse_hex_job_spec`, at `j.normal_dds_bytes = PackedByteArray(p_s.get("normal_dds_bytes", PackedByteArray()));`: Spec keys renamed from normal_dds_path and albedo_dds_path to normal_dds_bytes and albedo_dds_bytes. The GE hex bridge must switch keys before it runs against this build.

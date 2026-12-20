@@ -169,20 +169,72 @@ inline void attach_collision_nodes(SceneSpec &r_scene, const CollisionBuildOutpu
 	}
 }
 
+inline void set_material_meta(MaterialSpec &r_mat, const String &p_key, const Variant &p_val) {
+	for (std::pair<String, SpecValue> &kv : r_mat.meta) {
+		if (kv.first == p_key) {
+			kv.second = make_variant_spec(p_val);
+			return;
+		}
+	}
+	r_mat.meta.push_back({ p_key, make_variant_spec(p_val) });
+}
+
+inline void append_part_glow_env_meta(const NifPartGlowEnvMeta &p_meta, MaterialSpec &r_mat) {
+	if (!p_meta.glow_texture_path.is_empty()) {
+		set_material_meta(r_mat, "glow_texture_path", p_meta.glow_texture_path);
+	}
+	if (p_meta.has_emission_color) {
+		set_material_meta(r_mat, "emission_color", p_meta.emission_color);
+	}
+	if (p_meta.has_emission_scale) {
+		set_material_meta(r_mat, "emission_scale", p_meta.emission_scale);
+	}
+	if (p_meta.has_env_map_enabled) {
+		set_material_meta(r_mat, "env_map_enabled", p_meta.env_map_enabled);
+	}
+	if (p_meta.has_env_map_scale) {
+		set_material_meta(r_mat, "env_map_scale", p_meta.env_map_scale);
+	}
+	if (!p_meta.cube_texture_path.is_empty()) {
+		set_material_meta(r_mat, "cube_texture_path", p_meta.cube_texture_path);
+	}
+}
+
 inline int32_t resolve_part_material_index(SceneSpec &r_scene, const PreparedPart &p_part) {
-	int32_t mat_idx = p_part.spec.material_index;
-	if (mat_idx < 0 || static_cast<size_t>(mat_idx) >= r_scene.materials.size() || !p_part.spec.gi_hint.present) {
+	const int32_t mat_idx = p_part.spec.material_index;
+	const bool has_glow_env = !p_part.spec.glow_env.is_empty();
+	if (mat_idx < 0) {
+		if (!has_glow_env) {
+			return mat_idx;
+		}
+		MaterialSpec mat;
+		append_part_glow_env_meta(p_part.spec.glow_env, mat);
+		const int32_t new_idx = static_cast<int32_t>(r_scene.materials.size());
+		r_scene.materials.push_back(std::move(mat));
+		return new_idx;
+	}
+	if (static_cast<size_t>(mat_idx) >= r_scene.materials.size()) {
 		return mat_idx;
 	}
-	const GiAlbedoResult gi = compute_surface_gi_albedo(p_part.spec.gi_hint, p_part.verts, p_part.tris, p_part.uvs, p_part.colors);
-	if (!gi.valid) {
+
+	GiAlbedoResult gi;
+	if (p_part.spec.gi_hint.present) {
+		gi = compute_surface_gi_albedo(p_part.spec.gi_hint, p_part.verts, p_part.tris, p_part.uvs, p_part.colors);
+	}
+	if (!gi.valid && !has_glow_env) {
 		return mat_idx;
 	}
+
 	MaterialSpec copy = r_scene.materials[static_cast<size_t>(mat_idx)];
-	copy.params.push_back({ "gi_albedo", make_variant_spec(gi.gi_albedo) });
-	copy.params.push_back({ "gi_metalness", make_variant_spec(gi.gi_metalness) });
-	if (gi.has_coverage) {
-		copy.params.push_back({ "gi_coverage", make_variant_spec(gi.gi_coverage) });
+	if (gi.valid) {
+		copy.params.push_back({ "gi_albedo", make_variant_spec(gi.gi_albedo) });
+		copy.params.push_back({ "gi_metalness", make_variant_spec(gi.gi_metalness) });
+		if (gi.has_coverage) {
+			copy.params.push_back({ "gi_coverage", make_variant_spec(gi.gi_coverage) });
+		}
+	}
+	if (has_glow_env) {
+		append_part_glow_env_meta(p_part.spec.glow_env, copy);
 	}
 	const int32_t new_idx = static_cast<int32_t>(r_scene.materials.size());
 	r_scene.materials.push_back(std::move(copy));
