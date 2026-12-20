@@ -37,9 +37,10 @@
 #include "core/variant/variant.h"
 
 namespace GardenBaker {
-namespace {
 
 using namespace room_portal_detail;
+
+namespace {
 
 bool parse_oriented_boxes(const PackedFloat32Array &p_data, std::vector<OrientedBox> &r_boxes) {
 	if (p_data.size() % 10 != 0) {
