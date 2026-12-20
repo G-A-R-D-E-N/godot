@@ -261,3 +261,5 @@ GardenCore/baker/baker_room_portal.h, `bake_room_leaks_v1`: Pure in-memory room-
 GardenCore/baker/baker_room_portal_bvh.cpp, `TriangleBvh::hit_tri`, at `return { t, det < 0.0f, true };`: Matches `RoomLeakBake` / Godot CW front-face winding (`det < 0.0f` when `dot(dir, cross(e1, e2)) > 0`).
 
 GardenCore/baker/baker_room_portal.cpp, `parse_surfaces_and_objects`: Uses CSR `object_room_offsets` (`O + 1` offsets) into `object_rooms` to encode jagged per-object room memberships in flat `PackedInt32Array` form.
+
+GardenCore/baker/baker_gpak_writer.cpp, `execute_gpak_batch_v1`: Pure in-memory batch packer emitting byte-exact `.gpak` v1 archives matching `GpakWriter` (FNV-1a 64-bit path hash, SHA-256 + uncompressed-size dedup, CRC-32 checksums, 8-byte blob/TOC alignment, vendored Zstd single-shot compression with raw fallback under 65 bytes or non-shrinking output). Compresses across `WorkerThreadPool` with deterministic input-order layout, rejects duplicate/invalid paths, and either returns `bytes` or writes atomically to caller-supplied `output_path`.

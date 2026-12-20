@@ -228,6 +228,16 @@
 				A clip holds [code]length[/code], [code]key_count[/code], [code]track_paths[/code], [code]translations[/code], [code]rotations[/code], [code]scales[/code] and [code]meta[/code].
 			</description>
 		</method>
+		<method name="pack_gpak_batch_v1">
+			<return type="Dictionary" />
+			<param index="0" name="entries" type="Array" />
+			<param index="1" name="output_path" type="String" default="&quot;&quot;" />
+			<param index="2" name="options" type="Dictionary" default="{}" />
+			<description>
+				Packs in-memory entry dictionaries ([code]path[/code], [code]bytes[/code], optional [code]compress[/code] defaulting to [code]true[/code]) into a deterministic [code].gpak[/code] v1 archive compatible with [GpakWriter] and [GpakArchive]. Hashing (FNV-1a 64-bit, SHA-256, CRC-32) and Zstd compression run in parallel across [WorkerThreadPool] with a serial fallback.
+				Options accept [code]mount_prefix[/code], [code]is_delta[/code], [code]zstd_level[/code] (default [code]3[/code]), and [code]max_threads[/code] (default [code]0[/code] for auto, [code]1[/code] for serial). When [param output_path] is empty, the archive is returned in [code]bytes[/code]; otherwise it is written atomically to [param output_path] with zero game-data file reads. Duplicate or invalid virtual paths are rejected.
+			</description>
+		</method>
 		<method name="pack_ba2_audio_batch_to_gpak">
 			<return type="Dictionary" />
 			<param index="0" name="radicle_lib_path" type="String" />
