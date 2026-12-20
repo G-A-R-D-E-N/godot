@@ -65,6 +65,8 @@ baker_sources = [
     "baker_hair_skin.cpp",
     "baker_hair_skin_grid.cpp",
     "baker_hair_strands.cpp",
+    "baker_hex_fft.cpp",
+    "baker_hex_fields.cpp",
     "baker_hex_joints.cpp",
     "baker_hex_tiling.cpp",
     "baker_hlod_ao_self.cpp",

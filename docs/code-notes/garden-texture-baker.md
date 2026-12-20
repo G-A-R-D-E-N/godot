@@ -297,3 +297,25 @@ GardenCore/baker/baker_anim_gpak.cpp, `execute_animation_batch_to_gpak_v1`: Pure
 GardenCore/baker/baker_detail_mask.h, `bake_detail_mask_v1`: Pure in-memory terrain detail footprint column builder and binned mask rasterizer exposed as `GardenTextureBaker::bake_detail_mask_v1(const Dictionary &p_spec)`. Matches `FootprintColumns` Sutherland-Hodgman triangle clipping with `round_down_f32`/`round_up_f32` and `DetailMask.Rasterise` CSR binning, smoothstep falloff, and banker's rounding across `WorkerThreadPool` mesh and row-band tasks (zero `FileAccess`/`DirAccess`/`OS` calls). `compute_reach_bounds` expands local bounds by `(margin + falloff) / scale` before transforming through the inverse basis (plus a `1.0` world pad) so reach bounds stay conservative for any positive `scale` and invertible affine transform (avoiding the fixed world-space pad underestimate when `scale < 1` or under anisotropic/sheared transforms).
 
 GardenCore/baker/baker_terrain_lod_pages.cpp, `bake_terrain_lod_pages_v1`: Pure in-memory, multithreaded terrain LOD page baker matching `TerrainPageBaker.Bake` (dense and horizon-ring sparse height pages with 2-texel apron, bounds, geometric error, and 16-hex SHA-256 content hashes), `TerrainColourBaker.Bake` (sRGB/angle and FarSurface 33x33 RGBA8 pages with separable `(1, 2, 1)` tent mip filtering), and `WorldspaceTerrainLod.BakeLodNoise` (matching square BC1/BC3 DDS validation and parallel per-mip noise mean computation). Zero filesystem calls; dispatches via `WorkerThreadPool::add_native_group_task` with serial fallback when unavailable or nested.
+
+GardenCore/baker/baker_hex_fft.cpp, `hex_fft2`, at `const double scale = 1.0 / static_cast<double>(total);`: Ports OpenCw NormalToHeight.Fft2Core (C# reference). The inverse divides by width*height once at the end, as the C# does. The old lattice path (baker_hex_tiling.cpp fft_2d) divided by n per axis, which rounds differently by ulps.
+
+GardenCore/baker/baker_hex_fft.cpp, `fft_1d`, at `const double wr = cos_t[k * step]`: Twiddles come from a cos/sin table built as 2*pi*k/n, not from a running product. The running product drifts by ulps and breaks bit parity with the C# reference.
+
+GardenCore/baker/baker_hex_fields.cpp, `shrink_dims`, at `factor = std::min(factor, std::min(p_w, p_h));`: Ports Fo4HexTiling.Shrink. It differs from the old compute_pow2_downsample_factor only when max_side is not a power of two. A factor that does not divide both sides is rejected with ERR_INVALID_PARAMETER: the C# reference then indexes past its grid (row = (r / factor) * w reaches the grid size), and the C++ port would write out of bounds instead.
+
+GardenCore/baker/baker_hex_fields.cpp, `hex_slope_field`, at `if (nz <= HEX_MIN_NZ) {`: Ports Fo4HexTiling.SlopeField. Pixels with nz at or below NormalToHeight.MinNz (0.05) are skipped, as in C#.
+
+GardenCore/baker/baker_hex_fields.cpp, `hex_albedo_field`, at `(0.2126 * px[o + 0] + 0.7152 * px[o + 1] + 0.0722 * px[o + 2]) / 255.0`: Ports Fo4HexTiling.AlbedoField luminance weights. The sum order matches C#.
+
+GardenCore/baker/baker_hex_fields.cpp, `hex_normal_field`, at `r_out.grid = measure_hex_joints(`: Joints run on the normal map after the slope field, only when the field is not flat and slab_grids is on. measure_hex_joints reads RGBA at a 4-byte stride, so bpp != 4 input is repacked with R and G only; B and A are not read.
+
+GardenCore/baker/baker_hex_fields.cpp, `correlate_fields`, at `re[i] /= r0;`: Ports Fo4HexTiling.Correlate. There is no r0 guard because the C# has none; r0 is above zero whenever a channel passes the variance gate.
+
+GardenCore/baker/baker_hex_fields.cpp, `wrap_ratio`, at `if (!p_differenced) {`: Ports Fo4HexTiling.WrapRatio. Undifferenced fields compare the wrap-around edge with the next sample; differenced fields use the raw values.
+
+GardenCore/baker/baker_hex_fields.h, `HexChannel::at`: Bilinear wrap sample, moved unchanged from baker_hex_tiling.cpp.
+
+GardenCore/baker/baker_hex_fields.h, `HexChannel::far_max`: Moved unchanged from baker_hex_tiling.cpp.
+
+GardenCore/baker/baker_hex_tiling.cpp, `parse_hex_job_spec` (max_side line): max_side is rounded down to a power of two with `floor_pow2`. A non-power-of-two value gave no lattice (PR 210 review finding A-F1). Production always passes 256, so only direct baker callers were affected.
