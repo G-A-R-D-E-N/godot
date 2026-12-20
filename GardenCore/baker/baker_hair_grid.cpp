@@ -247,12 +247,21 @@ ClosestHit closest_on_edge(const Vec3d &p_a, const Vec3d &p_b, double p_t, int p
 
 } // namespace
 
+bool try_cell_key(const Vec3d &p, double p_cell, CellKey &r_out) {
+	const double dmin = double(std::numeric_limits<int32_t>::min() / 2);
+	const double dmax = double(std::numeric_limits<int32_t>::max() / 2);
+	const double cx = std::floor(p.x / p_cell), cy = std::floor(p.y / p_cell), cz = std::floor(p.z / p_cell);
+	if (!valid_cell_coord(cx, dmin, dmax) || !valid_cell_coord(cy, dmin, dmax) || !valid_cell_coord(cz, dmin, dmax)) {
+		return false;
+	}
+	r_out = { int32_t(cx), int32_t(cy), int32_t(cz) };
+	return true;
+}
+
 CellKey cell_key(const Vec3d &p, double p_cell) {
-	return {
-		static_cast<int32_t>(std::floor(p.x / p_cell)),
-		static_cast<int32_t>(std::floor(p.y / p_cell)),
-		static_cast<int32_t>(std::floor(p.z / p_cell)),
-	};
+	CellKey key;
+	try_cell_key(p, p_cell, key);
+	return key;
 }
 
 bool cell_key_range_ok(const Vec3d &p_lo, const Vec3d &p_hi, double p_cell, CellKey &r_lo, CellKey &r_hi) {
@@ -339,11 +348,11 @@ bool TriGrid::nearest(const Vec3d &p_q, double p_max_dist, int32_t &r_tri, doubl
 		return false;
 	}
 	GridQuery q{ *this, p_q, p_max_dist * p_max_dist, -1, 0.0, 0.0 };
+	CellKey center;
 	const double ratio = std::ceil(p_max_dist / cell);
-	if (!std::isfinite(ratio) || ratio > 12.0) {
+	if (!std::isfinite(ratio) || ratio > 12.0 || !try_cell_key(p_q, cell, center)) {
 		scan_grid_all(q);
 	} else {
-		const CellKey center = cell_key(p_q, cell);
 		int64_t visited = 0;
 		scan_grid_list(q, overflow_tris);
 		for (int32_t r = 0; r <= int32_t(ratio); r++) {
@@ -389,11 +398,12 @@ bool SkinSurface::nearest(const Vec3d &p_q, double p_max_dist, Vec3d &r_pt, Vec3
 		return false;
 	}
 	SkinQuery q{ *this, p_q, p_max_dist * p_max_dist, -1, p_q };
+	CellKey center;
 	const double ratio = std::ceil(p_max_dist / k_skin_cell);
-	if (!std::isfinite(ratio) || ratio > 7.0) {
+	if (!std::isfinite(ratio) || ratio > 7.0 || !try_cell_key(p_q, k_skin_cell, center)) {
 		scan_skin_all(q);
 	} else {
-		skin_box_scan(q, cell_key(p_q, k_skin_cell), std::max(1, int32_t(ratio)));
+		skin_box_scan(q, center, std::max(1, int32_t(ratio)));
 	}
 	if (q.tri < 0) {
 		return false;

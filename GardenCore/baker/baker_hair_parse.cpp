@@ -34,6 +34,7 @@
 #include "core/math/vector3.h"
 #include "core/variant/variant.h"
 
+#include <limits>
 #include <numeric>
 
 namespace GardenBaker::HairInternal {
@@ -340,9 +341,14 @@ bool parse_card_normals(const Dictionary &p_spec, size_t p_n, std::vector<Vec3d>
 bool parse_card_atlas(const Dictionary &p_spec, CardSurface &r_s, PackedByteArray &r_rgba_keep, String &r_err) {
 	r_s.width = read_int(p_spec, "width", 0);
 	r_s.height = read_int(p_spec, "height", 0);
+	if (r_s.width <= 0 || r_s.height <= 0 || int64_t(r_s.width) > (std::numeric_limits<int64_t>::max() / 4) / int64_t(r_s.height)) {
+		r_err = "invalid atlas dimensions";
+		return false;
+	}
+	const int64_t needed = int64_t(r_s.width) * int64_t(r_s.height) * 4;
 	r_rgba_keep = p_spec["rgba"];
-	if (r_s.width <= 0 || r_s.height <= 0 || int64_t(r_rgba_keep.size()) < int64_t(r_s.width) * int64_t(r_s.height) * 4) {
-		r_err = "invalid atlas dimensions or rgba buffer size";
+	if (int64_t(r_rgba_keep.size()) < needed) {
+		r_err = "rgba buffer smaller than atlas dimensions";
 		return false;
 	}
 	r_s.rgba = r_rgba_keep.ptr();

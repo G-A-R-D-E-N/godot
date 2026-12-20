@@ -371,18 +371,22 @@ void collect_cards_and_guides(const CardInput &p_in, AxisStats &r_st, std::vecto
 
 int compute_card_shares(const std::vector<Card> &p_cards, const HairOptions &p_opt, std::vector<int32_t> &r_shares, std::vector<int32_t> &r_offsets, int &r_natural) {
 	const double mean_width = 0.5 * (p_opt.root_width + p_opt.tip_width);
-	std::vector<double> real(p_cards.size());
+	std::vector<double> real(p_cards.size(), 0.0);
 	double real_sum = 0.0;
 	for (size_t i = 0; i < p_cards.size(); i++) {
 		const double denom = std::max({ p_cards[i].mean_length, p_opt.min_length, 1e-9 }) * mean_width;
-		real[i] = p_opt.coverage * p_cards[i].weight / denom;
+		const double demand = p_opt.coverage * p_cards[i].weight / denom;
+		real[i] = (std::isfinite(demand) && demand > 0.0) ? demand : 0.0;
 		real_sum += real[i];
 	}
-	const double clamped_sum = std::clamp(real_sum, 0.0, double(std::numeric_limits<int>::max()));
-	r_natural = int(std::llround(clamped_sum));
+	r_shares.assign(p_cards.size(), 0);
+	r_offsets.assign(p_cards.size(), 0);
+	if (!std::isfinite(real_sum) || real_sum <= 0.0) {
+		r_natural = std::isfinite(real_sum) ? 0 : std::numeric_limits<int>::max();
+		return 0;
+	}
+	r_natural = int(std::llround(std::min(real_sum, double(std::numeric_limits<int>::max()))));
 	const double fit = real_sum > double(p_opt.budget) ? double(p_opt.budget) / real_sum : 1.0;
-	r_shares.resize(p_cards.size());
-	r_offsets.resize(p_cards.size());
 	double carry = 0.0;
 	int want = 0;
 	for (size_t i = 0; i < p_cards.size(); i++) {

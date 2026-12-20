@@ -112,7 +112,23 @@ int dsu_find(std::vector<int32_t> &r_parent, int32_t p_a) {
 	return p_a;
 }
 
+bool texel_bound_ok(double p_v) {
+	const double lim = double(std::numeric_limits<int>::max() / 2);
+	return std::isfinite(p_v) && p_v >= -lim && p_v <= lim;
+}
+
+int wrap_texel_coord(double p_v, int p_m) {
+	if (!std::isfinite(p_v) || p_m <= 0) {
+		return 0;
+	}
+	const double r = std::fmod(std::floor(p_v), double(p_m));
+	return wrap_mod(int(r), p_m);
+}
+
 bool texture_axis(const CardSurface &p_s, double p_x0, double p_x1, double p_y0, double p_y1) {
+	if (!texel_bound_ok(p_x0) || !texel_bound_ok(p_x1) || !texel_bound_ok(p_y0) || !texel_bound_ok(p_y1)) {
+		return p_y1 - p_y0 >= p_x1 - p_x0;
+	}
 	const int x0 = int(std::floor(p_x0)), x1 = std::max(x0 + 1, int(std::ceil(p_x1)));
 	const int y0 = int(std::floor(p_y0)), y1 = std::max(y0 + 1, int(std::ceil(p_y1)));
 	const int sx = std::max(1, (x1 - x0) / 256), sy = std::max(1, (y1 - y0) / 256);
@@ -323,11 +339,11 @@ bool scan_card_columns(Card &r_card, const AlphaRaster &p_r, std::vector<double>
 
 bool build_card_guides(const CardSurface &p_s, Card &r_card, const HairOptions &p_opt, int p_fv, int p_lv) {
 	const double uh0 = r_card.p0 + p_fv + 0.5, uh1 = r_card.p0 + p_lv + 0.5, vm = 0.5 * (r_card.vh0 + r_card.vh1);
-	if (uh1 - uh0 < 1.5) {
+	if (uh1 - uh0 < 1.5 || p_opt.max_guides <= 1) {
 		r_card.ug = { 0.5 * (uh0 + uh1) };
 	} else {
 		const double width = (locate_on_card(p_s, r_card, uh1, vm).pos - locate_on_card(p_s, r_card, uh0, vm).pos).len();
-		const int k = std::clamp(int(std::ceil(width / p_opt.guide_spacing)) + 1, 2, std::max(2, p_opt.max_guides));
+		const int k = std::clamp(int(std::ceil(width / p_opt.guide_spacing)) + 1, 2, p_opt.max_guides);
 		r_card.ug.resize(size_t(k));
 		for (int i = 0; i < k; i++) {
 			r_card.ug[size_t(i)] = uh0 + (uh1 - uh0) * double(i) / double(k - 1);
@@ -409,7 +425,7 @@ std::vector<std::vector<int32_t>> group_welded_tris(const CardSurface &p_s, cons
 } // namespace
 
 int CardSurface::texel_index(double p_x, double p_y) const {
-	return wrap_mod(int(std::floor(p_y)), height) * width + wrap_mod(int(std::floor(p_x)), width);
+	return wrap_texel_coord(p_y, height) * width + wrap_texel_coord(p_x, width);
 }
 
 float CardSurface::alpha_at(double p_x, double p_y) const {

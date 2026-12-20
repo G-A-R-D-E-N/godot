@@ -34,6 +34,7 @@
 
 #include "core/string/ustring.h"
 #include "core/variant/dictionary.h"
+#include "core/variant/variant.h"
 
 namespace GardenBaker::HairInternal {
 
