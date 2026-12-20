@@ -168,6 +168,13 @@ private:
 			uint32_t indirect_max_draw_count_pass2 = 0;
 			uint32_t indirect_stride_pass2 = 0;
 
+			RID indirect_buffer_shadow;
+			uint32_t indirect_offset_shadow = 0;
+			RID indirect_count_buffer_shadow;
+			uint32_t indirect_count_offset_shadow = 0;
+			uint32_t indirect_max_draw_count_shadow = 0;
+			uint32_t indirect_stride_shadow = 0;
+
 			bool buffers_failed = false;
 			static constexpr uint32_t INLINE_VERSION_COUNT = 2;
 			std::atomic<uint32_t> inline_version_count{ 0 };
@@ -463,6 +470,7 @@ public:
 	virtual RID mesh_surface_get_material(RID p_mesh, int p_surface) const override;
 	virtual void mesh_surface_set_indirect_draw(RID p_mesh, int p_surface, RID p_indirect_buffer, uint32_t p_offset, RID p_count_buffer, uint32_t p_count_offset, uint32_t p_max_draw_count, uint32_t p_stride) override;
 	virtual void mesh_surface_set_indirect_draw_pass2(RID p_mesh, int p_surface, const Dictionary &p_params) override;
+	virtual void mesh_surface_set_indirect_draw_shadow(RID p_mesh, int p_surface, const Dictionary &p_params) override;
 
 	virtual RenderingServerTypes::SurfaceData mesh_get_surface(RID p_mesh, int p_surface) const override;
 
@@ -577,6 +585,21 @@ public:
 		r_count_offset = s->indirect_count_offset_pass2;
 		r_max_draw_count = s->indirect_max_draw_count_pass2;
 		r_stride = s->indirect_stride_pass2;
+	}
+
+	_FORCE_INLINE_ bool mesh_surface_has_indirect_draw_shadow(void *p_surface) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		return s && s->indirect_buffer_shadow.is_valid() && s->indirect_max_draw_count_shadow > 0;
+	}
+
+	_FORCE_INLINE_ void mesh_surface_get_indirect_draw_shadow(void *p_surface, RID &r_indirect_buffer, uint32_t &r_offset, RID &r_count_buffer, uint32_t &r_count_offset, uint32_t &r_max_draw_count, uint32_t &r_stride) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		r_indirect_buffer = s->indirect_buffer_shadow;
+		r_offset = s->indirect_offset_shadow;
+		r_count_buffer = s->indirect_count_buffer_shadow;
+		r_count_offset = s->indirect_count_offset_shadow;
+		r_max_draw_count = s->indirect_max_draw_count_shadow;
+		r_stride = s->indirect_stride_shadow;
 	}
 
 	_FORCE_INLINE_ uint32_t mesh_surface_get_vertices_drawn_count(void *p_surface) const {

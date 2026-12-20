@@ -674,28 +674,40 @@ void MeshStorage::mesh_surface_set_indirect_draw(RID p_mesh, int p_surface, RID 
 	indirect_draw_generation++;
 }
 
+static void _apply_indirect_draw_params(const Dictionary &p_params, RID &r_indirect_buffer, uint32_t &r_offset, RID &r_count_buffer, uint32_t &r_count_offset, uint32_t &r_max_draw_count, uint32_t &r_stride) {
+	const RID indirect_buffer = p_params.get("indirect_buffer", RID());
+	if (p_params.is_empty() || !indirect_buffer.is_valid()) {
+		r_indirect_buffer = RID();
+		r_offset = 0;
+		r_count_buffer = RID();
+		r_count_offset = 0;
+		r_max_draw_count = 0;
+		r_stride = 0;
+		return;
+	}
+	r_indirect_buffer = indirect_buffer;
+	r_offset = uint32_t(p_params.get("offset", 0));
+	r_count_buffer = p_params.get("count_buffer", RID());
+	r_count_offset = uint32_t(p_params.get("count_offset", 0));
+	r_max_draw_count = uint32_t(p_params.get("max_draw_count", 0));
+	r_stride = uint32_t(p_params.get("stride", 0));
+}
+
 void MeshStorage::mesh_surface_set_indirect_draw_pass2(RID p_mesh, int p_surface, const Dictionary &p_params) {
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL(mesh);
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
 	Mesh::Surface *s = mesh->surfaces[p_surface];
-	const RID indirect_buffer = p_params.get("indirect_buffer", RID());
-	if (p_params.is_empty() || !indirect_buffer.is_valid()) {
-		s->indirect_buffer_pass2 = RID();
-		s->indirect_offset_pass2 = 0;
-		s->indirect_count_buffer_pass2 = RID();
-		s->indirect_count_offset_pass2 = 0;
-		s->indirect_max_draw_count_pass2 = 0;
-		s->indirect_stride_pass2 = 0;
-		indirect_draw_generation++;
-		return;
-	}
-	s->indirect_buffer_pass2 = indirect_buffer;
-	s->indirect_offset_pass2 = uint32_t(p_params.get("offset", 0));
-	s->indirect_count_buffer_pass2 = p_params.get("count_buffer", RID());
-	s->indirect_count_offset_pass2 = uint32_t(p_params.get("count_offset", 0));
-	s->indirect_max_draw_count_pass2 = uint32_t(p_params.get("max_draw_count", 0));
-	s->indirect_stride_pass2 = uint32_t(p_params.get("stride", 0));
+	_apply_indirect_draw_params(p_params, s->indirect_buffer_pass2, s->indirect_offset_pass2, s->indirect_count_buffer_pass2, s->indirect_count_offset_pass2, s->indirect_max_draw_count_pass2, s->indirect_stride_pass2);
+	indirect_draw_generation++;
+}
+
+void MeshStorage::mesh_surface_set_indirect_draw_shadow(RID p_mesh, int p_surface, const Dictionary &p_params) {
+	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+	ERR_FAIL_NULL(mesh);
+	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
+	Mesh::Surface *s = mesh->surfaces[p_surface];
+	_apply_indirect_draw_params(p_params, s->indirect_buffer_shadow, s->indirect_offset_shadow, s->indirect_count_buffer_shadow, s->indirect_count_offset_shadow, s->indirect_max_draw_count_shadow, s->indirect_stride_shadow);
 	indirect_draw_generation++;
 }
 

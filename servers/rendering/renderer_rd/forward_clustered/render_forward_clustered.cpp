@@ -686,7 +686,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			}
 
 			bool indirect = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT);
-			const bool has_mesh_indirect = !shadow_pass && RendererForwardClusteredFastPath::resolve_surface_indirect(mesh_storage, surf, indirect_gen, p_params->indirect_pass2_only);
+			const bool has_mesh_indirect = RendererForwardClusteredFastPath::resolve_surface_indirect(mesh_storage, surf, indirect_gen, shadow_pass, p_params->indirect_pass2_only);
 
 			if (likely(!emulate_point_size && !indirect && !has_mesh_indirect && !pipeline_key.ubershader)) {
 				fast_batch.push({ vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, {}, instance_count, uint8_t(index_array_rd.is_valid() ? 1 : 0) }, &push_constant);
@@ -734,15 +734,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 					rd->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
 				} else if (indirect) {
 					rd->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
-				} else if (p_params->indirect_pass2_only && !shadow_pass && mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface)) {
-					_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, true);
-				} else if (!shadow_pass && mesh_storage->mesh_surface_has_indirect_draw(mesh_surface)) {
-					_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, false);
-					if constexpr (p_pass_mode == PASS_MODE_COLOR) {
-						if (mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface)) {
-							_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, true);
-						}
-					}
+				} else if (_try_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, shadow_pass, p_params->indirect_pass2_only, p_pass_mode == PASS_MODE_COLOR)) {
 				} else {
 					rd->draw_list_draw(draw_list, index_array_rd.is_valid(), instance_count);
 				}
