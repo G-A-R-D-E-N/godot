@@ -70,6 +70,7 @@ struct AnimBatchItem {
 	String path;
 	bool compress = true;
 	bool is_clip = false;
+	bool compress_resource = false;
 	PackedByteArray raw_bytes;
 	AnimClipSpec clip;
 };
@@ -395,7 +396,7 @@ bool append_clip_meta(const Dictionary &p_meta, RsrcIntResource &r_res, String &
 void compile_clip_item(const AnimBatchItem &p_item, AnimCompiledItem &r_out) {
 	RsrcDocument doc;
 	doc.main_type = "Animation";
-	doc.compress_resource = false;
+	doc.compress_resource = p_item.compress_resource;
 	const int32_t res_idx = doc.add_int_resource(String(), "Animation");
 	RsrcIntResource &res = doc.int_resources[static_cast<size_t>(res_idx)];
 	const float out_len = (p_item.clip.length > 0.0f) ? p_item.clip.length : 1.0f;
@@ -531,6 +532,7 @@ Dictionary execute_animation_clips_compile_v1(const Array &p_entries, const Dict
 		out["error_message"] = "max_threads must be >= 0";
 		return out;
 	}
+	const bool compress_resource = bool(p_options.get("compress_resource", false));
 	std::vector<AnimBatchItem> items;
 	std::vector<size_t> slot_of_item;
 	std::vector<String> slot_errors(static_cast<size_t>(p_entries.size()));
@@ -542,6 +544,7 @@ Dictionary execute_animation_clips_compile_v1(const Array &p_entries, const Dict
 		} else if (!item.is_clip) {
 			slot_errors[static_cast<size_t>(i)] = "Entry must carry a clip specification";
 		} else {
+			item.compress_resource = compress_resource;
 			items.push_back(std::move(item));
 			slot_of_item.push_back(static_cast<size_t>(i));
 		}

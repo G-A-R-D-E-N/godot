@@ -190,6 +190,11 @@ TEST_CASE("[GardenTextureBaker] compile_animation_clips_v1 matches the in-memory
 			CHECK(loaded->track_get_key_value(t, k) == expected->track_get_key_value(t, k));
 		}
 	}
+	for (int t = 0; t < loaded->get_track_count(); t++) {
+		for (int k = 0; k < 7; k++) {
+			CHECK(Math::abs(loaded->track_get_key_time(t, k) - static_cast<double>(k) * static_cast<double>(length) / 6.0) < 1e-6);
+		}
+	}
 	CHECK(String(loaded->get_meta("hkx_stamp")) == "stamp");
 	DirAccess::remove_absolute(res_path);
 
@@ -201,6 +206,27 @@ TEST_CASE("[GardenTextureBaker] compile_animation_clips_v1 matches the in-memory
 	REQUIRE(empty_loaded.is_valid());
 	CHECK(empty_loaded->get_track_count() == 0);
 	CHECK(empty_loaded->get_length() == 0.5);
+	DirAccess::remove_absolute(res_path);
+
+	Array one;
+	Dictionary entry;
+	entry["path"] = "compressed";
+	entry["clip"] = good;
+	one.push_back(entry);
+	Dictionary options;
+	options["compress_resource"] = true;
+	const Dictionary packed = GardenBaker::execute_animation_clips_compile_v1(one, options);
+	REQUIRE(bool(packed["ok"]));
+	const PackedByteArray packed_bytes = Dictionary(Array(packed["results"])[0])["bytes"];
+	CHECK(packed_bytes.size() > 4);
+	CHECK(String::utf8(reinterpret_cast<const char *>(packed_bytes.ptr() + packed_bytes.size() - 4), 4) == "RSCC");
+	Ref<FileAccess> f3 = FileAccess::open(res_path, FileAccess::WRITE);
+	REQUIRE(f3.is_valid());
+	f3->store_buffer(packed_bytes);
+	f3.unref();
+	Ref<Animation> packed_loaded = ResourceLoader::load(res_path, "Animation");
+	REQUIRE(packed_loaded.is_valid());
+	CHECK(packed_loaded->get_track_count() == expected->get_track_count());
 	DirAccess::remove_absolute(res_path);
 }
 

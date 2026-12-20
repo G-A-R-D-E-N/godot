@@ -60,7 +60,8 @@ Dictionary execute_animation_batch_to_gpak_v1(
 // without packing, so callers can write loose .res/.anim files. Clips with zero tracks are
 // allowed. Per-entry failures do not stop the batch.
 // Returns { ok: bool (all entries compiled), results: Array of { ok, path, bytes, error },
-//           thread_count_used }. p_options accepts "max_threads" (>= 0).
+//           thread_count_used }. p_options accepts "max_threads" (>= 0) and "compress_resource" (bool,
+//           default false; true writes the zstd-compressed RSRC form ResourceSaver's Compress flag produces).
 Dictionary execute_animation_clips_compile_v1(const Array &p_entries, const Dictionary &p_options = Dictionary());
 
 } // namespace GardenBaker
