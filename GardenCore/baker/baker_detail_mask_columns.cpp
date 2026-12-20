@@ -288,7 +288,9 @@ bool compute_reach_bounds(const DetailMaskSpec &p_spec, int64_t p_f, Rect2d &r_r
 	const double *m = p_spec.world_to_local.ptr() + p_f * 12;
 	const double mat[9] = { m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10] };
 	double l[9];
-	if (!invert3(mat, l)) {
+	const ReachParams reach = reach_for_kind(p_spec.kinds.ptr()[p_f]);
+	const double pad_local = (reach.margin + reach.falloff) / p_spec.scales.ptr()[p_f];
+	if (!invert3(mat, l) || !std::isfinite(pad_local)) {
 		return false;
 	}
 	const double tx = -(l[0] * m[3] + l[1] * m[7] + l[2] * m[11]);
@@ -300,9 +302,9 @@ bool compute_reach_bounds(const DetailMaskSpec &p_spec, int64_t p_f, Rect2d &r_r
 	double max_x = std::numeric_limits<double>::lowest();
 	double max_y = std::numeric_limits<double>::lowest();
 	for (int c = 0; c < 8; c++) {
-		const double px = (c & 1) != 0 ? mx[0] : mn[0];
-		const double py = (c & 2) != 0 ? mx[1] : mn[1];
-		const double pz = (c & 4) != 0 ? mx[2] : mn[2];
+		const double px = (c & 1) != 0 ? mx[0] + pad_local : mn[0] - pad_local;
+		const double py = (c & 2) != 0 ? mx[1] + pad_local : mn[1] - pad_local;
+		const double pz = (c & 4) != 0 ? mx[2] + pad_local : mn[2] - pad_local;
 		const double wx = l[0] * px + l[1] * py + l[2] * pz + tx;
 		const double wy = l[3] * px + l[4] * py + l[5] * pz + ty;
 		min_x = std::min(min_x, wx);
@@ -310,11 +312,9 @@ bool compute_reach_bounds(const DetailMaskSpec &p_spec, int64_t p_f, Rect2d &r_r
 		min_y = std::min(min_y, wy);
 		max_y = std::max(max_y, wy);
 	}
-	const ReachParams reach = reach_for_kind(p_spec.kinds.ptr()[p_f]);
-	const double pad = reach.margin + reach.falloff + 1.0;
-	r_rect = { min_x - pad, min_y - pad, max_x + pad, max_y + pad };
-	return std::isfinite(r_rect.min_x) && std::isfinite(r_rect.min_y) &&
-			std::isfinite(r_rect.max_x) && std::isfinite(r_rect.max_y);
+	const double corners[4] = { min_x - 1.0, min_y - 1.0, max_x + 1.0, max_y + 1.0 };
+	r_rect = { corners[0], corners[1], corners[2], corners[3] };
+	return all_finite(corners, 4);
 }
 
 void dispatch_group(void (*p_fn)(void *, uint32_t), void *p_ctx, int64_t p_count, int p_max_threads, const char *p_label) {

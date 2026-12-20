@@ -423,7 +423,11 @@ bool finalize_bin_items(const Vector<int32_t> &p_counts, int64_t p_total, int64_
 	if (r_bins.items.resize(p_total) != OK) {
 		return false;
 	}
-	Vector<int32_t> cursor = r_bins.offsets;
+	Vector<int32_t> cursor;
+	if (cursor.resize(r_bins.offsets.size()) != OK) {
+		return false;
+	}
+	std::copy_n(r_bins.offsets.ptr(), r_bins.offsets.size(), cursor.ptrw());
 	const SampleRange *ranges = r_bins.ranges.ptr();
 	for (int64_t f = 0; f < p_footprints; f++) {
 		if (ranges[f].i0 <= ranges[f].i1 && ranges[f].j0 <= ranges[f].j1) {
