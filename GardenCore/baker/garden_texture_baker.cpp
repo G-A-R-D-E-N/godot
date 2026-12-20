@@ -665,6 +665,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("project_hair_skin_v1", "spec"),
 			&GardenTextureBaker::project_hair_skin_v1);
 	ClassDB::bind_method(
+			D_METHOD("rebake_hlod_atlas_v1", "spec"),
+			&GardenTextureBaker::rebake_hlod_atlas_v1);
+	ClassDB::bind_method(
 			D_METHOD("open_loose_cache_session", "radicle_lib_path", "roots"),
 			&GardenTextureBaker::open_loose_cache_session);
 	ClassDB::bind_method(
