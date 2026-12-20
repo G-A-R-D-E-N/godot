@@ -64,6 +64,13 @@
 				Pure in-memory HLOD ambient occlusion baker replacing C# [code]HlodAoSelfBake.SelfOcclusion[/code], [code]HlodAoBake.TransferSource[/code], and [code]HlodAoBake.MatchExponent[/code]. Dispatches via [param spec][code]["mode"][/code]: [code]"self"[/code] (default) builds a per-model 16-bin SAH BVH and traces hemisphere self-occlusion across [WorkerThreadPool] with twin deduplication and 4-neighbour IDW fill; [code]"transfer"[/code] builds a world-space source BVH and transfers barycentric AO (and optional multi-channel light) under normal-angle penalty with optional [code]match_areas[/code] exponent adjustment; [code]"match_exponent"[/code] runs log-space bisection and optional [code]raise_values[/code]. Returns a [Dictionary] with [code]ok = true[/code] and mode outputs, or [code]ok = false[/code] with [code]error[/code] when inputs are invalid.
 			</description>
 		</method>
+		<method name="bake_hlod_mips_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds a deterministic multi-threaded HLOD floating-point mip pyramid in memory with optional sRGB/normal handling, alpha-weighted RGB dilation, region-grid alpha-coverage preservation with BC3 4x4 block snapping, and Toksvig/Han normal-variance specular anti-aliasing. [param spec] holds [code]pixels[/code] ([PackedFloat32Array]), [code]width[/code], [code]height[/code], and optional [code]in_channels[/code]/[code]out_channels[/code] (2, 3, or 4), [code]target_size[/code] (0 for box pyramid or power of two for [code]HlodTextureMips.Chain[/code] semantics), [code]source_limit_factor[/code], [code]rgb_is_srgb[/code], [code]is_normal[/code], [code]alpha_weighted_rgb[/code], [code]alpha_coverage_threshold[/code], [code]alpha_regions[/code], [code]alpha_sweeps[/code], [code]snap_to_blocks[/code], [code]normals[/code]/[code]normal_width[/code]/[code]normal_height[/code], [code]normals_are_vectors[/code], [code]smoothness_channel[/code], [code]smoothness_scale[/code], [code]specular_aa_roughness[/code], [code]specular_aa_scale[/code], [code]specular_aa_cap[/code], [code]emit_rgba8[/code], and [code]max_threads[/code]. Returns [code]ok[/code], [code]mip_count[/code], [code]out_channels[/code], [code]widths[/code], [code]heights[/code], [code]levels[/code], [code]used_mt[/code], and optional [code]rgba8[/code]; returns [code]ok = false[/code] and [code]error[/code] on invalid input.
+			</description>
+		</method>
 		<method name="bake_mesh_scenes_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
