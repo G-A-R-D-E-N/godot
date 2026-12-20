@@ -162,6 +162,10 @@ public:
 			const Array &p_items,
 			const Ref<GpakWriter> &p_writer,
 			int p_compression_mode = GpakWriter::COMPRESSION_ZSTD);
+	Dictionary pack_animation_batch_to_gpak_v1(
+			const Array &p_entries,
+			const String &p_output_path = String(),
+			const Dictionary &p_options = Dictionary());
 	Dictionary pack_palette_atlas_v1(const Dictionary &p_spec);
 	Array palette_bake_batch(const Array &p_specs);
 	Array composite_tint_layers_batch(const Array &p_specs);

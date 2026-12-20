@@ -297,6 +297,17 @@
 				A clip holds [code]length[/code], [code]key_count[/code], [code]track_paths[/code], [code]translations[/code], [code]rotations[/code], [code]scales[/code] and [code]meta[/code].
 			</description>
 		</method>
+		<method name="pack_animation_batch_to_gpak_v1">
+			<return type="Dictionary" />
+			<param index="0" name="entries" type="Array" />
+			<param index="1" name="output_path" type="String" default="&quot;&quot;" />
+			<param index="2" name="options" type="Dictionary" default="{}" />
+			<description>
+				Compiles animation clip specifications directly into binary [code]RSRC[/code] v6 [Animation] payloads and/or forwards pre-built raw buffers (such as HKX/BA2 payloads or serialized [code].res[/code] bytes) in parallel across [WorkerThreadPool] into a single deterministic [code].gpak[/code] v1 archive via [method pack_gpak_batch_v1] with zero wave flush loop and zero game-data file reads.
+				Each entry [Dictionary] in [param entries] requires [code]path[/code], accepts optional [code]compress[/code] (default [code]true[/code]), and provides either [code]bytes[/code] ([PackedByteArray]), [code]clip[/code] ([Dictionary]), or inline clip keys ([code]length[/code], [code]key_count[/code], [code]track_paths[/code], [code]translations[/code], [code]rotations[/code], [code]scales[/code], optional [code]meta[/code], optional [code]loop_mode[/code]).
+				Options match [method pack_gpak_batch_v1] ([code]mount_prefix[/code], [code]is_delta[/code], [code]zstd_level[/code], [code]max_threads[/code]). Empty batches, duplicate/invalid paths, and malformed clips are rejected before writing. Returns the [method pack_gpak_batch_v1] result keys plus [code]item_count[/code], [code]clip_count[/code], [code]raw_count[/code], [code]failed_count[/code], and [code]errors[/code].
+			</description>
+		</method>
 		<method name="pack_gpak_batch_v1">
 			<return type="Dictionary" />
 			<param index="0" name="entries" type="Array" />
