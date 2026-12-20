@@ -74,6 +74,8 @@ baker_sources = [
     "baker_proxy_surface.cpp",
     "baker_radicle_abi.cpp",
     "baker_resource_batch.cpp",
+    "baker_room_portal.cpp",
+    "baker_room_portal_bvh.cpp",
     "baker_rsrc_variants.cpp",
     "baker_rsrc_writer.cpp",
     "baker_scene_emitter.cpp",
