@@ -672,4 +672,33 @@ bool decode_dds_relief_rgba8(const uint8_t *p_dds_bytes, size_t p_dds_size, int 
 	return true;
 }
 
+bool decode_dds_relief_pixels(const PackedByteArray &p_dds, int p_size_cap, int p_target, int &r_width, int &r_height, PackedByteArray &r_pixels) {
+	std::vector<uint8_t> rgba;
+	if (!decode_dds_relief_rgba8(p_dds.ptr(), static_cast<size_t>(p_dds.size()), p_size_cap, p_target, r_width, r_height, rgba)) {
+		return false;
+	}
+	r_pixels.resize(static_cast<int64_t>(rgba.size()));
+	std::memcpy(r_pixels.ptrw(), rgba.data(), rgba.size());
+	return true;
+}
+
+bool dds_mean_rgb8(const PackedByteArray &p_dds, int p_size_cap, double r_mean[3]) {
+	int width = 0, height = 0;
+	std::vector<uint8_t> rgba;
+	if (!decode_dds_capped_rgba8(p_dds.ptr(), static_cast<size_t>(p_dds.size()), p_size_cap, width, height, rgba) || rgba.size() < 4) {
+		return false;
+	}
+	const size_t count = rgba.size() / 4;
+	int64_t sum[3] = { 0, 0, 0 };
+	for (size_t i = 0; i < count; i++) {
+		sum[0] += rgba[i * 4];
+		sum[1] += rgba[i * 4 + 1];
+		sum[2] += rgba[i * 4 + 2];
+	}
+	for (int c = 0; c < 3; c++) {
+		r_mean[c] = static_cast<double>(sum[c]) / static_cast<double>(count);
+	}
+	return true;
+}
+
 } // namespace GardenBaker

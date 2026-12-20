@@ -118,4 +118,17 @@ bool decode_dds_relief_rgba8(
 		int &r_height,
 		std::vector<uint8_t> &r_rgba8);
 
+bool decode_dds_relief_pixels(
+		const PackedByteArray &p_dds,
+		int p_size_cap,
+		int p_target,
+		int &r_width,
+		int &r_height,
+		PackedByteArray &r_pixels);
+
+bool dds_mean_rgb8(
+		const PackedByteArray &p_dds,
+		int p_size_cap,
+		double r_mean[3]);
+
 } // namespace GardenBaker

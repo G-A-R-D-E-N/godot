@@ -60,9 +60,6 @@
 #include "core/object/class_db.h"
 #include "core/object/worker_thread_pool.h"
 
-#include <cstring>
-#include <vector>
-
 GardenTextureBaker *GardenTextureBaker::singleton = nullptr;
 
 void GardenTextureBaker::register_project_settings() {
@@ -214,17 +211,11 @@ int32_t GardenTextureBaker::enqueue_pack_texture(int64_t p_batch_id, const Dicti
 }
 
 int32_t GardenTextureBaker::enqueue_normal_to_height(int64_t p_batch_id, const Dictionary &p_spec) {
-	int width = int(p_spec.get("width", 0));
-	int height = int(p_spec.get("height", 0));
+	int width = int(p_spec.get("width", 0)), height = int(p_spec.get("height", 0));
 	PackedByteArray normal_pixels = PackedByteArray(p_spec.get("normal_pixels", PackedByteArray()));
 	const PackedByteArray dds_bytes = PackedByteArray(p_spec.get("dds_bytes", PackedByteArray()));
-	if (!dds_bytes.is_empty()) {
-		std::vector<uint8_t> rgba;
-		if (!GardenBaker::decode_dds_relief_rgba8(dds_bytes.ptr(), static_cast<size_t>(dds_bytes.size()), int(p_spec.get("dds_size_cap", 0)), int(p_spec.get("resize_to", 0)), width, height, rgba)) {
-			return -1;
-		}
-		normal_pixels.resize(static_cast<int64_t>(rgba.size()));
-		std::memcpy(normal_pixels.ptrw(), rgba.data(), rgba.size());
+	if (!dds_bytes.is_empty() && !GardenBaker::decode_dds_relief_pixels(dds_bytes, int(p_spec.get("dds_size_cap", 0)), int(p_spec.get("resize_to", 0)), width, height, normal_pixels)) {
+		return -1;
 	}
 	const int out_fmt = int(p_spec.get("output_format", FORMAT_R16));
 	ERR_FAIL_COND_V(width <= 0 || height <= 0, -1);
@@ -560,26 +551,11 @@ Array GardenTextureBaker::composite_tint_layers_batch(const Array &p_specs) {
 
 PackedFloat64Array GardenTextureBaker::dds_mean_rgb(const PackedByteArray &p_dds, int p_size_cap) {
 	PackedFloat64Array mean;
-	if (p_dds.is_empty()) {
-		return mean;
-	}
-	int width = 0, height = 0;
-	std::vector<uint8_t> rgba;
-	if (!GardenBaker::decode_dds_capped_rgba8(p_dds.ptr(), static_cast<size_t>(p_dds.size()), p_size_cap, width, height, rgba)) {
-		return mean;
-	}
-	const size_t count = rgba.size() / 4;
-	if (count == 0) {
-		return mean;
-	}
-	int64_t sum[3] = { 0, 0, 0 };
-	for (size_t i = 0; i < count; i++) {
-		sum[0] += rgba[i * 4];
-		sum[1] += rgba[i * 4 + 1];
-		sum[2] += rgba[i * 4 + 2];
-	}
-	for (int c = 0; c < 3; c++) {
-		mean.push_back(static_cast<double>(sum[c]) / static_cast<double>(count));
+	double rgb[3];
+	if (!p_dds.is_empty() && GardenBaker::dds_mean_rgb8(p_dds, p_size_cap, rgb)) {
+		mean.push_back(rgb[0]);
+		mean.push_back(rgb[1]);
+		mean.push_back(rgb[2]);
 	}
 	return mean;
 }
