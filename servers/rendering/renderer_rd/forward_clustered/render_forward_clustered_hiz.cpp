@@ -229,6 +229,8 @@ void RenderForwardClustered::_restore_visbuf_surfaces_to_opaque_list() {
 	}
 	rl.sort_by_key();
 	visbuf_submitted_surfaces.clear();
+	_fill_instance_data(RENDER_LIST_OPAQUE, nullptr);
+	_update_render_base_uniform_set();
 }
 
 bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active) {
