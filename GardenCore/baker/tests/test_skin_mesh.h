@@ -76,11 +76,10 @@ TEST_CASE("[GardenTextureBaker] build_skinned_parts_v1 flips winding and builds 
 	REQUIRE(bool(res["ok"]));
 	const Dictionary out = Array(res["parts"])[0];
 	const PackedInt32Array tris = out["tris"];
-	REQUIRE(tris.size() == 4);
+	REQUIRE(tris.size() == 3);
 	CHECK(tris[0] == 0);
 	CHECK(tris[1] == 2);
 	CHECK(tris[2] == 1);
-	CHECK(tris[3] == 0);
 	const PackedVector3Array verts = out["vertices"];
 	REQUIRE(verts.size() == 3);
 	CHECK(verts[1] == Vector3(1.0f, 0.0f, 0.0f));
@@ -109,6 +108,22 @@ TEST_CASE("[GardenTextureBaker] build_skinned_parts_v1 passes raw tangents throu
 	short_uv["uv0"] = uv;
 	CHECK_FALSE(bool(build_one(short_uv)["ok"]));
 	CHECK_FALSE(bool(GardenBaker::build_skinned_parts_v1(Dictionary())["ok"]));
+
+	Dictionary bad_index = one_triangle_part();
+	PackedInt32Array indices;
+	for (int i : { 0, 1, 3 }) {
+		indices.push_back(i);
+	}
+	bad_index["indices"] = indices;
+	CHECK_FALSE(bool(build_one(bad_index)["ok"]));
+
+	Dictionary bad_tangents = one_triangle_part();
+	PackedFloat32Array four;
+	for (float f : { 1.0f, 0.0f, 0.0f, 1.0f }) {
+		four.push_back(f);
+	}
+	bad_tangents["tangents"] = four;
+	CHECK_FALSE(bool(build_one(bad_tangents)["ok"]));
 
 	Array parts;
 	parts.push_back(Dictionary());

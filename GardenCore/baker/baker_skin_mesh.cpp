@@ -73,19 +73,22 @@ bool parse_part(const Dictionary &p_dict, SkinMeshPartInput &r_part) {
 		r_part.indices = v;
 	}
 	const int64_t vc = r_part.positions.size() / 3;
+	for (const int32_t idx : r_part.indices) {
+		if (idx < 0 || idx >= vc) {
+			return false;
+		}
+	}
 	return r_part.positions.size() % 3 == 0 &&
+			(r_part.tangents.is_empty() || r_part.tangents.size() == vc * 4) &&
 			(r_part.normals.is_empty() || r_part.normals.size() >= vc * 3) &&
 			(r_part.uv0.is_empty() || r_part.uv0.size() >= vc * 2) &&
 			(r_part.colors.is_empty() || r_part.colors.size() >= vc * 4);
 }
 
 void swap_winding(const PackedInt32Array &p_nif, PackedInt32Array &r_tris) {
-	r_tris.resize(p_nif.size());
+	r_tris.resize(p_nif.size() / 3 * 3);
 	const int32_t *src = p_nif.ptr();
 	int32_t *dst = r_tris.ptrw();
-	for (int64_t i = 0; i < r_tris.size(); i++) {
-		dst[i] = 0;
-	}
 	for (int64_t i = 0; i + 2 < p_nif.size(); i += 3) {
 		dst[i] = src[i];
 		dst[i + 1] = src[i + 2];
@@ -94,7 +97,7 @@ void swap_winding(const PackedInt32Array &p_nif, PackedInt32Array &r_tris) {
 }
 
 PackedFloat32Array build_tangents(const PackedFloat32Array &p_normals, const PackedFloat32Array &p_raw, int64_t p_vc) {
-	if (p_normals.is_empty() || p_raw.size() != p_vc * 4) {
+	if (p_normals.is_empty()) {
 		return p_raw;
 	}
 	PackedFloat32Array out;
