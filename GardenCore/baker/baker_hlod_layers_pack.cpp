@@ -277,9 +277,22 @@ bool build_mips_from_src(const Vector<uint8_t> &p_raw, int32_t p_src_fmt, HlodLa
 	return finalize_pyramid_levels(pyramid, r_work);
 }
 
+bool decode_mip_entry(const Variant &p_entry, bool p_is_float, int p_w, int p_h, Vector<uint8_t> &r_dst, String &r_err) {
+	if (p_is_float) {
+		Vector<uint8_t> raw;
+		return decode_float_variant(p_entry, p_w, p_h, raw, r_err) &&
+				quantize_float_to_rgba8(reinterpret_cast<const float *>(raw.ptr()), p_w, p_h, r_dst, r_err);
+	}
+	if (p_entry.get_type() != Variant::PACKED_BYTE_ARRAY) {
+		r_err = "rgba_levels entry must be a PackedByteArray.";
+		return false;
+	}
+	return copy_rgba8_checked(PackedByteArray(p_entry), p_w, p_h, r_dst, r_err);
+}
+
 bool parse_mip_levels(const Array &p_levels, bool p_is_float, HlodLayerWork &r_work) {
 	if (p_levels.is_empty() || p_levels.size() > compute_mip_count(r_work.width, r_work.height)) {
-		return fail_layer(r_work, p_is_float ? "float_levels count is invalid for dimensions." : "rgba_levels count is invalid for dimensions.");
+		return fail_layer(r_work, "Mip level count is invalid for dimensions.");
 	}
 	const size_t n = static_cast<size_t>(p_levels.size());
 	r_work.rgba_levels.resize(n);
@@ -288,19 +301,9 @@ bool parse_mip_levels(const Array &p_levels, bool p_is_float, HlodLayerWork &r_w
 	int w = r_work.width;
 	int h = r_work.height;
 	for (size_t i = 0; i < n; i++) {
-		const Variant entry = p_levels[static_cast<int>(i)];
 		String err;
-		bool ok = false;
-		if (p_is_float) {
-			Vector<uint8_t> raw;
-			ok = decode_float_variant(entry, w, h, raw, err) &&
-					quantize_float_to_rgba8(reinterpret_cast<const float *>(raw.ptr()), w, h, r_work.rgba_levels[i], err);
-		} else {
-			ok = entry.get_type() == Variant::PACKED_BYTE_ARRAY &&
-					copy_rgba8_checked(PackedByteArray(entry), w, h, r_work.rgba_levels[i], err);
-		}
-		if (!ok) {
-			return fail_layer(r_work, err.is_empty() ? "Invalid mip level entry." : err);
+		if (!decode_mip_entry(p_levels[static_cast<int>(i)], p_is_float, w, h, r_work.rgba_levels[i], err)) {
+			return fail_layer(r_work, err);
 		}
 		r_work.level_w[i] = w;
 		r_work.level_h[i] = h;
