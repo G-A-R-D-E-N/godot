@@ -39,6 +39,13 @@ layout(set = 0, binding = 6, std430) buffer HwDrawCountBuffer {
 	uint pad2;
 } hw_draw_count;
 
+layout(set = 0, binding = 7) uniform sampler2D hiz_pyramid;
+
+layout(set = 0, binding = 8, std140) uniform ClassifyHizUBO {
+	mat4 prev_view_proj;
+	vec4 hiz_size_mips;
+} hiz_ubo;
+
 layout(push_constant, std430) uniform Params {
 	mat4 view_proj;
 	vec4 viewport_and_thresh;
@@ -98,6 +105,48 @@ void main() {
 	float world_radius = m.bound_sphere.w * max(inst.scale_and_flags.x, 1e-4);
 	if (!vgeo_sphere_in_frustum(world_center, world_radius)) {
 		return;
+	}
+
+	if (hiz_ubo.hiz_size_mips.z > 0.5) {
+		vec2 uv_min = vec2(1e9);
+		vec2 uv_max = vec2(-1e9);
+		float max_z = 0.0;
+		bool all_front = true;
+		for (int cx = -1; cx <= 1; cx += 2) {
+			for (int cy = -1; cy <= 1; cy += 2) {
+				for (int cz = -1; cz <= 1; cz += 2) {
+					vec3 corner = world_center + vec3(float(cx), float(cy), float(cz)) * world_radius;
+					vec4 pc = hiz_ubo.prev_view_proj * vec4(corner, 1.0);
+					if (pc.w <= 1e-4) {
+						all_front = false;
+						break;
+					}
+					vec3 ndc = pc.xyz / pc.w;
+					vec2 uv = ndc.xy * 0.5 + 0.5;
+					uv_min = min(uv_min, uv);
+					uv_max = max(uv_max, uv);
+					max_z = max(max_z, ndc.z);
+				}
+				if (!all_front) {
+					break;
+				}
+			}
+			if (!all_front) {
+				break;
+			}
+		}
+		if (all_front && uv_min.x > 0.01 && uv_min.y > 0.01 && uv_max.x < 0.99 && uv_max.y < 0.99 && max_z < 1.0) {
+			vec2 rect_px = (uv_max - uv_min) * hiz_ubo.hiz_size_mips.xy;
+			float mip = clamp(ceil(log2(max(max(rect_px.x, rect_px.y), 1.0))), 0.0, hiz_ubo.hiz_size_mips.z - 1.0);
+			float z00 = textureLod(hiz_pyramid, vec2(uv_min.x, uv_min.y), mip).g;
+			float z10 = textureLod(hiz_pyramid, vec2(uv_max.x, uv_min.y), mip).g;
+			float z01 = textureLod(hiz_pyramid, vec2(uv_min.x, uv_max.y), mip).g;
+			float z11 = textureLod(hiz_pyramid, vec2(uv_max.x, uv_max.y), mip).g;
+			float occ_z = min(min(z00, z10), min(z01, z11));
+			if (max_z < occ_z - 1e-4) {
+				return;
+			}
+		}
 	}
 
 	bool sw_enabled = (params.flags & 1u) != 0u;

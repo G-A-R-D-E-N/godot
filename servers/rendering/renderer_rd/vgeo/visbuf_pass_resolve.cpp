@@ -442,6 +442,11 @@ void VisbufPass::execute_from_render_data(RenderDataRD *p_render_data, Ref<Rende
 	frame.proj_scale_y = float(internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
 	frame.viewport_size = internal_size;
 	frame.clear_background_depth = false;
+	if (p_render_buffers->has_hiz_pyramid()) {
+		frame.hiz_texture = p_render_buffers->get_hiz_texture(0);
+		frame.hiz_size = p_render_buffers->get_hiz_size();
+		frame.hiz_mipmaps = p_render_buffers->get_hiz_mipmaps();
+	}
 
 	SceneInputs live_inputs;
 	uint32_t live_hw = 0;
@@ -630,6 +635,11 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	frame.exposure = 1.0f;
 	frame.viewport_size = internal_size;
 	frame.clear_background_depth = false;
+	if (p_render_buffers->has_hiz_pyramid()) {
+		frame.hiz_texture = p_render_buffers->get_hiz_texture(0);
+		frame.hiz_size = p_render_buffers->get_hiz_size();
+		frame.hiz_mipmaps = p_render_buffers->get_hiz_mipmaps();
+	}
 
 	Vector3 sun_view_dir;
 	Color sun_col;
