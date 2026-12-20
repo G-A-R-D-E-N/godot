@@ -31,12 +31,14 @@
 #pragma once
 
 #include "baker_nif_gi.h"
+#include "baker_nif_gi_emission.h"
 #include "baker_nif_math.h"
 
 #include "core/math/color.h"
 #include "core/string/ustring.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace GardenBaker {
 
@@ -62,6 +64,19 @@ struct NifPartGlowEnvMeta {
 	}
 };
 
+// A palette piece of a part: its own triangles (and, for an atlas piece, its own vertices and CUSTOM0 uvs) and material.
+struct NifPartPiece {
+	String id;
+	int32_t material_index = -1;
+	PackedInt32Array tris;
+	bool casts_shadow = true;
+	bool double_sided_material = false;
+	bool atlas = false;
+	PackedInt32Array atlas_vertex;
+	PackedFloat32Array atlas_uv;
+	GiAlbedoHint gi_hint;
+};
+
 struct NifPartSpec {
 	int32_t part_index = -1;
 	bool hidden = false;
@@ -75,7 +90,9 @@ struct NifPartSpec {
 	bool is_glass_texture = false;
 	String surface_name;
 	GiAlbedoHint gi_hint;
+	GiEmissionHint gi_emission_hint;
 	NifPartGlowEnvMeta glow_env;
+	std::vector<NifPartPiece> pieces;
 };
 
 struct NifConvertStats {

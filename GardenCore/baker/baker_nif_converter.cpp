@@ -246,6 +246,10 @@ bool extract_nif_parts_and_collision(
 		def_ps.part_index = static_cast<int32_t>(i);
 		PreparedPart pp;
 		if (prepare_single_part(raw_mesh->parts[i], posed[i], ps != nullptr ? *ps : def_ps, static_cast<int32_t>(i), pp, r_bounds)) {
+			if (!pp.spec.pieces.empty() && !validate_part_pieces(pp, r_job.error)) {
+				r_job.fallback = true;
+				return false;
+			}
 			r_job.stats.vertex_count += static_cast<int32_t>(pp.verts.size());
 			r_kept.push_back(std::move(pp));
 		}

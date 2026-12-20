@@ -543,4 +543,168 @@ bool load_dds_mip_rgba8_from_bytes(
 	return decode_bc_level_to_rgba8(dec_req, r_rgba8);
 }
 
+namespace {
+
+bool decode_dds_level_rgba8(const uint8_t *p_bytes, size_t p_size, const ParsedDdsHeader &p_hdr, int p_level, int &r_w, int &r_h, std::vector<uint8_t> &r_rgba8) {
+	r_w = std::max(1, p_hdr.orig_width >> p_level);
+	r_h = std::max(1, p_hdr.orig_height >> p_level);
+	const uint64_t off = static_cast<uint64_t>(p_hdr.data_offset) + dds_block_chain_bytes(p_hdr.orig_width, p_hdr.orig_height, 0, p_level, p_hdr.block_bytes);
+	const uint64_t lvl_bytes = dds_block_level_bytes(r_w, r_h, p_hdr.block_bytes);
+	if (off > p_size || lvl_bytes > p_size - off) {
+		return false;
+	}
+	const BcDecodeRequest req{ p_hdr.godot_format, p_bytes + off, static_cast<size_t>(lvl_bytes), r_w, r_h, p_hdr.signed_rgtc };
+	return decode_bc_level_to_rgba8(req, r_rgba8);
+}
+
+void halve_image_once(const Ref<Image> &p_img) {
+	if (p_img->get_width() >= 2 && p_img->get_height() >= 2) {
+		p_img->shrink_x2();
+	} else {
+		p_img->resize(std::max(1, p_img->get_width() / 2), std::max(1, p_img->get_height() / 2), Image::INTERPOLATE_BILINEAR);
+	}
+}
+
+bool shrink_rgba8_halves(int p_count, int &r_w, int &r_h, std::vector<uint8_t> &r_rgba8) {
+	if (p_count <= 0) {
+		return true;
+	}
+	Vector<uint8_t> buf;
+	buf.resize(static_cast<int64_t>(r_rgba8.size()));
+	std::memcpy(buf.ptrw(), r_rgba8.data(), r_rgba8.size());
+	Ref<Image> img = Image::create_from_data(r_w, r_h, false, Image::FORMAT_RGBA8, buf);
+	if (img.is_null() || img->is_empty()) {
+		return false;
+	}
+	for (int i = 0; i < p_count; i++) {
+		halve_image_once(img);
+	}
+	const Vector<uint8_t> out = img->get_data();
+	r_w = img->get_width();
+	r_h = img->get_height();
+	r_rgba8.assign(out.ptr(), out.ptr() + out.size());
+	return true;
+}
+
+bool is_pow2_dim(int p_v) {
+	return p_v > 0 && (p_v & (p_v - 1)) == 0;
+}
+
+} // namespace
+
+DdsImageStatus decode_dds_halved_rgba8(const uint8_t *p_dds_bytes, size_t p_dds_size, int p_max_dim, bool p_halve_thin_axes, int &r_width, int &r_height, std::vector<uint8_t> &r_rgba8) {
+	if (p_dds_bytes == nullptr || p_dds_size < 128u || std::memcmp(p_dds_bytes, "DDS ", 4) != 0 || (decode_uint32(p_dds_bytes + 112) & (DDS_CAPS2_CUBEMAP | DDS_CAPS2_VOLUME)) != 0u) {
+		return DdsImageStatus::INVALID;
+	}
+	Vector<uint8_t> buf;
+	if (buf.resize(static_cast<int64_t>(p_dds_size)) != OK) {
+		return DdsImageStatus::OUT_OF_MEMORY;
+	}
+	std::memcpy(buf.ptrw(), p_dds_bytes, p_dds_size);
+	Ref<Image> img;
+	img.instantiate();
+	if (img->load_dds_from_buffer(buf) != OK || img->is_empty()) {
+		return DdsImageStatus::INVALID;
+	}
+	if (img->has_mipmaps()) {
+		img->clear_mipmaps();
+	}
+	if (img->is_compressed() && img->decompress() != OK) {
+		return DdsImageStatus::DECOMPRESS_FAILED;
+	}
+	if (img->get_format() != Image::FORMAT_RGBA8) {
+		img->convert(Image::FORMAT_RGBA8);
+	}
+	while (p_max_dim > 0 && std::max(img->get_width(), img->get_height()) > p_max_dim && (p_halve_thin_axes || (img->get_width() >= 2 && img->get_height() >= 2))) {
+		const int prev_w = img->get_width(), prev_h = img->get_height();
+		halve_image_once(img);
+		if (img->get_width() == prev_w && img->get_height() == prev_h) {
+			return DdsImageStatus::SHRINK_STALLED;
+		}
+	}
+	const Vector<uint8_t> out = img->get_data();
+	r_width = img->get_width();
+	r_height = img->get_height();
+	r_rgba8.assign(out.ptr(), out.ptr() + out.size());
+	return DdsImageStatus::OK;
+}
+
+bool decode_dds_capped_rgba8(const uint8_t *p_dds_bytes, size_t p_dds_size, int p_size_cap, int &r_width, int &r_height, std::vector<uint8_t> &r_rgba8) {
+	if (p_dds_bytes == nullptr || p_dds_size < 128 || p_dds_size > DDS_MAX_FILE_BYTES) {
+		return false;
+	}
+	ParsedDdsHeader hdr;
+	if (!parse_dds_header(p_dds_bytes, p_dds_size, hdr)) {
+		return decode_dds_halved_rgba8(p_dds_bytes, p_dds_size, p_size_cap, true, r_width, r_height, r_rgba8) == DdsImageStatus::OK;
+	}
+	int skip = 0;
+	for (int w = hdr.orig_width, h = hdr.orig_height; p_size_cap > 0 && (w > p_size_cap || h > p_size_cap); skip++) {
+		w = std::max(1, w >> 1);
+		h = std::max(1, h >> 1);
+	}
+	int used = skip < hdr.stored_mips ? skip : 0;
+	bool decoded = decode_dds_level_rgba8(p_dds_bytes, p_dds_size, hdr, used, r_width, r_height, r_rgba8);
+	if (!decoded && used > 0) {
+		used = 0;
+		decoded = decode_dds_level_rgba8(p_dds_bytes, p_dds_size, hdr, 0, r_width, r_height, r_rgba8);
+	}
+	if (!decoded) {
+		return false;
+	}
+	return shrink_rgba8_halves(skip - used, r_width, r_height, r_rgba8);
+}
+
+bool decode_dds_relief_rgba8(const uint8_t *p_dds_bytes, size_t p_dds_size, int p_size_cap, int p_target, int &r_width, int &r_height, std::vector<uint8_t> &r_rgba8) {
+	if (!decode_dds_capped_rgba8(p_dds_bytes, p_dds_size, p_size_cap, r_width, r_height, r_rgba8)) {
+		return false;
+	}
+	const bool pow2 = is_pow2_dim(r_width) && is_pow2_dim(r_height);
+	if (pow2 && r_width >= p_target && r_height >= p_target) {
+		return true;
+	}
+	const bool exact = pow2 && r_width <= p_target && r_height <= p_target;
+	Vector<uint8_t> buf;
+	buf.resize(static_cast<int64_t>(r_rgba8.size()));
+	std::memcpy(buf.ptrw(), r_rgba8.data(), r_rgba8.size());
+	Ref<Image> img = Image::create_from_data(r_width, r_height, false, Image::FORMAT_RGBA8, buf);
+	if (img.is_null() || img->is_empty()) {
+		return false;
+	}
+	img->resize(p_target, p_target, exact ? Image::INTERPOLATE_NEAREST : Image::INTERPOLATE_LANCZOS);
+	const Vector<uint8_t> out = img->get_data();
+	r_width = img->get_width();
+	r_height = img->get_height();
+	r_rgba8.assign(out.ptr(), out.ptr() + out.size());
+	return true;
+}
+
+bool decode_dds_relief_pixels(const PackedByteArray &p_dds, int p_size_cap, int p_target, int &r_width, int &r_height, PackedByteArray &r_pixels) {
+	std::vector<uint8_t> rgba;
+	if (!decode_dds_relief_rgba8(p_dds.ptr(), static_cast<size_t>(p_dds.size()), p_size_cap, p_target, r_width, r_height, rgba)) {
+		return false;
+	}
+	r_pixels.resize(static_cast<int64_t>(rgba.size()));
+	std::memcpy(r_pixels.ptrw(), rgba.data(), rgba.size());
+	return true;
+}
+
+bool dds_mean_rgb8(const PackedByteArray &p_dds, int p_size_cap, double r_mean[3]) {
+	int width = 0, height = 0;
+	std::vector<uint8_t> rgba;
+	if (!decode_dds_capped_rgba8(p_dds.ptr(), static_cast<size_t>(p_dds.size()), p_size_cap, width, height, rgba) || rgba.size() < 4) {
+		return false;
+	}
+	const size_t count = rgba.size() / 4;
+	int64_t sum[3] = { 0, 0, 0 };
+	for (size_t i = 0; i < count; i++) {
+		sum[0] += rgba[i * 4];
+		sum[1] += rgba[i * 4 + 1];
+		sum[2] += rgba[i * 4 + 2];
+	}
+	for (int c = 0; c < 3; c++) {
+		r_mean[c] = static_cast<double>(sum[c]) / static_cast<double>(count);
+	}
+	return true;
+}
+
 } // namespace GardenBaker

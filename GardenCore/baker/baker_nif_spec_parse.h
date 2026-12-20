@@ -71,6 +71,20 @@ inline GiAlbedoHint parse_gi_hint(const Dictionary &p_d) {
 	return h;
 }
 
+inline GiEmissionHint parse_gi_emission_hint(const Dictionary &p_d) {
+	GiEmissionHint h;
+	h.width = int(p_d.get("width", 0));
+	h.height = int(p_d.get("height", 0));
+	h.rgba8 = p_d.get("rgba8", PackedByteArray());
+	h.present = h.width > 0 && h.height > 0 && static_cast<int64_t>(h.width) * h.height <= h.rgba8.size() / 4;
+	h.uv_scale = p_d.get("uv_scale", Vector2(1, 1));
+	h.uv_offset = p_d.get("uv_offset", Vector2(0, 0));
+	h.tint_linear = p_d.get("tint_linear", Vector3(1, 1, 1));
+	h.range_low = float(p_d.get("range_low", 0.0f));
+	h.range_high = float(p_d.get("range_high", 1000.0f));
+	return h;
+}
+
 inline String parse_optional_string(const Dictionary &p_d, const char *p_key) {
 	if (!p_d.has(p_key)) {
 		return String();
@@ -131,6 +145,24 @@ inline NifPartGlowEnvMeta parse_glow_env_meta(const Dictionary &p_d) {
 	return m;
 }
 
+inline NifPartPiece parse_part_piece(const Dictionary &p_d) {
+	NifPartPiece piece;
+	piece.id = String(p_d.get("id", String()));
+	piece.material_index = int32_t(int(p_d.get("material_index", -1)));
+	piece.tris = p_d.get("tris", PackedInt32Array());
+	piece.casts_shadow = bool(p_d.get("casts_shadow", true));
+	piece.double_sided_material = bool(p_d.get("double_sided_material", false));
+	if (p_d.has("atlas_vertex")) {
+		piece.atlas = true;
+		piece.atlas_vertex = p_d.get("atlas_vertex", PackedInt32Array());
+		piece.atlas_uv = p_d.get("atlas_uv", PackedFloat32Array());
+	}
+	if (p_d.has("gi_albedo_hint") && p_d["gi_albedo_hint"].get_type() == Variant::DICTIONARY) {
+		piece.gi_hint = parse_gi_hint(Dictionary(p_d["gi_albedo_hint"]));
+	}
+	return piece;
+}
+
 inline NifPartSpec parse_part_spec(const Dictionary &p_d, int32_t p_default_idx) {
 	NifPartSpec p;
 	p.part_index = int32_t(int(p_d.get("part_index", p_default_idx)));
@@ -147,7 +179,18 @@ inline NifPartSpec parse_part_spec(const Dictionary &p_d, int32_t p_default_idx)
 	if (p_d.has("gi_albedo_hint") && p_d["gi_albedo_hint"].get_type() == Variant::DICTIONARY) {
 		p.gi_hint = parse_gi_hint(Dictionary(p_d["gi_albedo_hint"]));
 	}
+	if (p_d.has("gi_emission_hint") && p_d["gi_emission_hint"].get_type() == Variant::DICTIONARY) {
+		p.gi_emission_hint = parse_gi_emission_hint(Dictionary(p_d["gi_emission_hint"]));
+	}
 	p.glow_env = parse_glow_env_meta(p_d);
+	if (p_d.has("pieces") && p_d["pieces"].get_type() == Variant::ARRAY) {
+		const Array pieces = p_d["pieces"];
+		for (int i = 0; i < pieces.size(); i++) {
+			if (pieces[i].get_type() == Variant::DICTIONARY) {
+				p.pieces.push_back(parse_part_piece(Dictionary(pieces[i])));
+			}
+		}
+	}
 	return p;
 }
 

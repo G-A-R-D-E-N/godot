@@ -112,6 +112,7 @@ int32_t encode_ima_nibble(int16_t p_sample, int32_t &r_predictor, int32_t &r_ste
 
 struct DecodedWavPcm16 {
 	AudioEncodeStatus status = AUDIO_ENCODE_ERROR;
+	bool needs_decoder = false;
 	int32_t sample_rate = 0;
 	int32_t channels = 0;
 	std::vector<uint8_t> pcm16;
@@ -164,7 +165,7 @@ void decode_wav_data_chunk(const WavFmtInfo &p_fmt, const uint8_t *p_body, uint3
 	}
 	const uint16_t bits = p_fmt.bits;
 	if (p_fmt.format != 1U || (bits != 8U && bits != 16U && bits != 24U && bits != 32U)) {
-		r_out.status = AUDIO_ENCODE_FALLBACK;
+		r_out.needs_decoder = true;
 		r_out.error = "non-PCM WAV format";
 		return;
 	}
@@ -189,7 +190,7 @@ void decode_wav_data_chunk(const WavFmtInfo &p_fmt, const uint8_t *p_body, uint3
 DecodedWavPcm16 decode_pcm_wav(AudioByteSpan p_raw) {
 	DecodedWavPcm16 out;
 	if (p_raw.size < 12U || p_raw.data == nullptr || !tag_eq(p_raw.data, "RIFF") || !tag_eq(p_raw.data + 8U, "WAVE")) {
-		out.status = AUDIO_ENCODE_FALLBACK;
+		out.needs_decoder = true;
 		out.error = "not a RIFF/WAVE container";
 		return out;
 	}
@@ -212,6 +213,37 @@ DecodedWavPcm16 decode_pcm_wav(AudioByteSpan p_raw) {
 		pos = body + step;
 	}
 	out.error = "WAV missing data chunk";
+	return out;
+}
+
+DecodedWavPcm16 decode_with_decoder(AudioByteSpan p_raw, const AudioPcmDecoder &p_decoder) {
+	DecodedWavPcm16 out;
+	DecodedAudioPcm dec;
+	if (!p_decoder) {
+		out.error = "unsupported audio format and no decoder available";
+		return out;
+	}
+	if (!p_decoder(p_raw, dec)) {
+		out.error = dec.error;
+		return out;
+	}
+	if (dec.channels < 1 || dec.channels > 2 || dec.sample_rate <= 0) {
+		out.error = "unsupported audio format (" + std::to_string(dec.channels) + "ch " + std::to_string(dec.sample_rate) + "Hz " + std::to_string(dec.bits_per_sample) + "bit)";
+		return out;
+	}
+	if ((dec.bits_per_sample != 8 && dec.bits_per_sample != 16) || dec.pcm.empty()) {
+		out.error = "unsupported sample width " + std::to_string(dec.bits_per_sample) + "bit";
+		return out;
+	}
+	const size_t bytes_per_sample = static_cast<size_t>(dec.bits_per_sample / 8);
+	if (dec.pcm.size() % (bytes_per_sample * static_cast<size_t>(dec.channels)) != 0U) {
+		out.error = "PCM16 payload must contain whole frames.";
+		return out;
+	}
+	out.sample_rate = dec.sample_rate;
+	out.channels = dec.channels;
+	convert_wav_samples_to_pcm16(dec.pcm.data(), dec.pcm.size() / bytes_per_sample, static_cast<uint16_t>(dec.bits_per_sample), out.pcm16);
+	out.status = AUDIO_ENCODE_OK;
 	return out;
 }
 
@@ -278,9 +310,12 @@ void encode_lossless_delta_brotli(AudioByteSpan p_pcm16, int32_t p_channels, std
 	encode_brotli_uncompressed(AudioByteSpan{ deltas.data(), deltas.size() }, r_out);
 }
 
-AudioEncodeResult encode_pcm_wav_to_gfuz(AudioByteSpan p_raw_bytes, AudioByteSpan p_lip, GfuzCodec p_requested_codec) {
+AudioEncodeResult encode_pcm_wav_to_gfuz(AudioByteSpan p_raw_bytes, AudioByteSpan p_lip, GfuzCodec p_requested_codec, const AudioPcmDecoder &p_decoder) {
 	AudioEncodeResult res;
-	const DecodedWavPcm16 wav = decode_pcm_wav(p_raw_bytes);
+	DecodedWavPcm16 wav = decode_pcm_wav(p_raw_bytes);
+	if (wav.needs_decoder) {
+		wav = decode_with_decoder(p_raw_bytes, p_decoder);
+	}
 	if (wav.status != AUDIO_ENCODE_OK) {
 		res.status = wav.status;
 		res.error = wav.error;

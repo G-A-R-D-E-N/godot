@@ -115,7 +115,7 @@ struct BvhTri {
 	Vec3f e2;
 	uint8_t flags = 0;
 	uint8_t see_through = 0;
-	uint8_t pad0 = 0;
+	uint8_t transmissive = 0;
 	uint8_t pad1 = 0;
 	float resolved_opacity = 1.0f;
 };
