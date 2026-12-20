@@ -215,6 +215,7 @@ public:
 	Dictionary bake_skin_scatter_v1(const Dictionary &p_spec);
 	Dictionary bake_terrain_lod_pages_v1(const Dictionary &p_spec);
 	Dictionary build_scalp_cap_v1(const Dictionary &p_spec);
+	Dictionary build_skinned_parts_v1(const Dictionary &p_spec);
 	Dictionary compute_cube_tint_v1(const Dictionary &p_spec);
 	Dictionary project_hair_skin_v1(const Dictionary &p_spec);
 	Dictionary rebake_hlod_atlas_v1(const Dictionary &p_spec);

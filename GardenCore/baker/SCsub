@@ -120,6 +120,7 @@ baker_sources = [
     "baker_scenery_decimator_mesh.cpp",
     "baker_scenery_geometry.cpp",
     "baker_scenery_mesh.cpp",
+    "baker_skin_mesh.cpp",
     "baker_skin_scatter.cpp",
     "baker_skin_scatter_parse.cpp",
     "baker_skin_tint.cpp",
