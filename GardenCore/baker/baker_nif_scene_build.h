@@ -340,7 +340,7 @@ struct ChunkLists {
 
 inline ChunkAcc &chunk_for_part(ChunkLists &r_lists, bool p_is_sky, bool p_casts, bool p_atlas = false) {
 	std::vector<ChunkAcc> &list = p_is_sky ? r_lists.sky_chunks : (p_atlas ? r_lists.atlas_chunks : (p_casts ? r_lists.chunks : r_lists.shadowless));
-	if (list.empty() || static_cast<int>(list.back().surfaces.size()) >= MAX_SURFACES_PER_MESH) {
+	if (list.empty() || static_cast<int>(list.back().surfaces.size()) >= MAX_SURFACES_PER_MESH || (p_atlas && list.back().casts_shadow != p_casts)) {
 		list.push_back({ p_casts, p_is_sky, false, {} });
 	}
 	return list.back();

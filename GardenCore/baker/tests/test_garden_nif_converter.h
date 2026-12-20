@@ -647,6 +647,42 @@ TEST_CASE("[GardenTextureBaker] NIF palette pieces split a part into per-piece s
 	CHECK(scene.meshes[1].surfaces[0].custom[0].format == RSE::ARRAY_CUSTOM_RG_FLOAT);
 	CHECK(scene.meshes[1].surfaces[0].custom[0].floats.size() == 6);
 }
+
+TEST_CASE("[GardenTextureBaker] NIF atlas pieces with different shadow flags land in separate meshes") {
+	GardenBaker::NifPartPiece shadowed;
+	shadowed.id = "a";
+	shadowed.atlas = true;
+	shadowed.tris = { 0, 1, 2 };
+	shadowed.atlas_vertex = { 0, 1, 2 };
+	shadowed.atlas_uv = { 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f };
+	GardenBaker::NifPartPiece shadowless = shadowed;
+	shadowless.id = "b";
+	shadowless.casts_shadow = false;
+
+	GardenBaker::nif_conv_detail::PreparedPart part;
+	part.part_index = 0;
+	part.name = "Hair";
+	part.verts = { Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0) };
+	part.tris = { 0, 1, 2 };
+	part.spec.pieces.push_back(shadowed);
+	part.spec.pieces.push_back(shadowless);
+
+	GardenBaker::nif_conv_detail::NifBatchJob job;
+	job.root_name = "Hair";
+	job.materials.push_back(GardenBaker::MaterialSpec());
+	std::vector<GardenBaker::nif_conv_detail::PreparedPart> parts;
+	parts.push_back(part);
+	GardenBaker::SceneSpec scene;
+	GardenBaker::NifConvertStats stats;
+	GardenBaker::CollisionBuildOutput col;
+	GardenBaker::nif_conv_detail::build_scene_spec_from_parts(job, parts, std::vector<uint8_t>(), col, scene, stats);
+
+	REQUIRE(scene.meshes.size() == 2);
+	REQUIRE(scene.nodes.size() >= 2);
+	CHECK(scene.nodes[0].cast_shadow != 0);
+	CHECK(scene.nodes[1].cast_shadow == 0);
+}
+
 #endif
 
 } // namespace TestGardenNifConverter
