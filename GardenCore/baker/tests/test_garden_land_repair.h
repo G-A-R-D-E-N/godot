@@ -106,7 +106,7 @@ static GardenBaker::LandRepairInput to_input(const CellMap &p_cells) {
 	return input;
 }
 
-static void apply(CellMap &r_cells, const GardenBaker::LandRepairResult &p_result) {
+static void apply_repair(CellMap &r_cells, const GardenBaker::LandRepairResult &p_result) {
 	for (int c = 0; c < p_result.cells; c++) {
 		r_cells[{ p_result.coords[c * 2], p_result.coords[c * 2 + 1] }] =
 				std::vector<float>(p_result.heights.begin() + c * V * V, p_result.heights.begin() + (c + 1) * V * V);
@@ -164,7 +164,7 @@ TEST_CASE("[GardenTextureBaker] Land repair refills cut off rows without steps o
 	CHECK(result.cells == width);
 	CHECK(result.converged);
 	CHECK(result.replaced == width * (V * V - BREAK_ROW * V));
-	apply(cells, result);
+	apply_repair(cells, result);
 	CHECK(east_seam_mismatches(cells) == 0);
 
 	for (int gx = 0; gx < width; gx++) {
@@ -195,7 +195,7 @@ TEST_CASE("[GardenTextureBaker] Land repair follows an intact neighbour across t
 	GardenBaker::LandRepairResult result;
 	CHECK(GardenBaker::land_repair_saturated_tails(to_input(cells), result));
 	CHECK(result.cells == 3);
-	apply(cells, result);
+	apply_repair(cells, result);
 	CHECK(at(cells, -1, 2) == intact);
 	for (int y = 0; y < V - 1; y++) {
 		CHECK(at(cells, -1, 2)[y * V + (V - 1)] == at(cells, 0, 2)[y * V]);
