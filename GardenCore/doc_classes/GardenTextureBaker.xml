@@ -155,6 +155,13 @@
 				Bakes an interior sun cookie: a square tiling texture of light transmission through cap patches, projected along the sun direction. [param spec] holds [code]patches[/code] (an [Array] of [Dictionary] with [code]vertices[/code], [code]indices[/code] and [code]alpha[/code]), optional [code]holes[/code] (an [Array] of [PackedVector3Array] polygons that restore full light), [code]to_light[/code], [code]top[/code], [code]step_rad[/code], [code]reach[/code] and optional [code]max_threads[/code]. Returns [code]ok[/code], [code]size[/code], [code]texels[/code], [code]scale[/code], [code]min_x[/code], [code]min_z[/code], [code]plane_y[/code], [code]height[/code], [code]altitude[/code], [code]grow_along[/code] and [code]grow_across[/code], or a [Dictionary] with [code]ok[/code] set to [code]false[/code] when the input is rejected.
 			</description>
 		</method>
+		<method name="bake_terrain_lod_pages_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Pure in-memory, multithreaded terrain LOD page baker matching [code]TerrainPageBaker.Bake[/code], [code]TerrainColourBaker.Bake[/code], and [code]WorldspaceTerrainLod.BakeLodNoise[/code] without filesystem access. Accepts optional heightfield arrays ([code]default_height[/code], [code]height_cell_coords[/code], [code]height_cell_data[/code], optional [code]ring[/code] dictionary), colour/surface arrays ([code]colour_cell_coords[/code], [code]colour_cell_rgb[/code], optional [code]colour_cell_angles[/code], [code]colour_default_rgb[/code], [code]surface_cell_coords[/code], [code]surface_cell_data[/code], and explicit [code]tree_origin_x[/code]/[code]tree_origin_y[/code]/[code]tree_width[/code]/[code]tree_height[/code]/[code]tree_root_level[/code] when baking colours without heights), LOD noise DDS buffers ([code]noise_dds_bytes[/code], [code]detail_normals_dds_bytes[/code]), and optional [code]max_threads[/code] ([code]0[/code] for auto, [code]1[/code] for serial). Returns flat packed arrays for height pages (37x37 floats with apron), node metadata and 16-hex SHA-256 content hashes, colour/surface pages (33x33 RGBA8 with sRGB and tent-filtered mips), and noise mip means/chains, or [code]ok = false[/code] with [code]error[/code] when inputs are rejected.
+			</description>
+		</method>
 		<method name="bake_vertex_occlusion">
 			<return type="PackedFloat32Array" />
 			<param index="0" name="positions" type="PackedVector3Array" />

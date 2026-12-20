@@ -50,6 +50,7 @@
 #include "baker_scene_emitter.h"
 #include "baker_skin_tint.h"
 #include "baker_skin_tint_batch.h"
+#include "baker_terrain_lod_pages.h"
 #include "baker_vertex_occlusion.h"
 #include "baker_worldspace_batch.h"
 
@@ -701,6 +702,9 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("bake_skin_scatter_v1", "spec"),
 			&GardenTextureBaker::bake_skin_scatter_v1);
+	ClassDB::bind_method(
+			D_METHOD("bake_terrain_lod_pages_v1", "spec"),
+			&GardenTextureBaker::bake_terrain_lod_pages_v1);
 	ClassDB::bind_method(
 			D_METHOD("build_scalp_cap_v1", "spec"),
 			&GardenTextureBaker::build_scalp_cap_v1);
