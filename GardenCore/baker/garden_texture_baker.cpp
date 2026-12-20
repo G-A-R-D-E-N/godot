@@ -35,6 +35,7 @@
 #include "baker_audio_batch.h"
 #include "baker_cubemap_layer.h"
 #include "baker_dds_batch.h"
+#include "baker_dds_codec.h"
 #include "baker_far_shadow_raster.h"
 #include "baker_gpak_writer.h"
 #include "baker_hair_scalp_cap.h"
@@ -58,6 +59,9 @@
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
 #include "core/object/worker_thread_pool.h"
+
+#include <cstring>
+#include <vector>
 
 GardenTextureBaker *GardenTextureBaker::singleton = nullptr;
 
@@ -210,8 +214,18 @@ int32_t GardenTextureBaker::enqueue_pack_texture(int64_t p_batch_id, const Dicti
 }
 
 int32_t GardenTextureBaker::enqueue_normal_to_height(int64_t p_batch_id, const Dictionary &p_spec) {
-	const int width = int(p_spec.get("width", 0));
-	const int height = int(p_spec.get("height", 0));
+	int width = int(p_spec.get("width", 0));
+	int height = int(p_spec.get("height", 0));
+	PackedByteArray normal_pixels = PackedByteArray(p_spec.get("normal_pixels", PackedByteArray()));
+	const PackedByteArray dds_bytes = PackedByteArray(p_spec.get("dds_bytes", PackedByteArray()));
+	if (!dds_bytes.is_empty()) {
+		std::vector<uint8_t> rgba;
+		if (!GardenBaker::decode_dds_relief_rgba8(dds_bytes.ptr(), static_cast<size_t>(dds_bytes.size()), int(p_spec.get("dds_size_cap", 0)), int(p_spec.get("resize_to", 0)), width, height, rgba)) {
+			return -1;
+		}
+		normal_pixels.resize(static_cast<int64_t>(rgba.size()));
+		std::memcpy(normal_pixels.ptrw(), rgba.data(), rgba.size());
+	}
 	const int out_fmt = int(p_spec.get("output_format", FORMAT_R16));
 	ERR_FAIL_COND_V(width <= 0 || height <= 0, -1);
 	ERR_FAIL_COND_V_MSG(!GardenBaker::is_valid_height_format(out_fmt), -1, "Invalid GardenTextureBaker height output BakeFormat.");
@@ -225,7 +239,7 @@ int32_t GardenTextureBaker::enqueue_normal_to_height(int64_t p_batch_id, const D
 	GardenBaker::BakeJob job;
 	job.job_id = static_cast<int32_t>(batch->jobs.size());
 	job.kind = GardenBaker::JOB_NORMAL_TO_HEIGHT;
-	job.normal_height.normal_pixels = PackedByteArray(p_spec.get("normal_pixels", PackedByteArray()));
+	job.normal_height.normal_pixels = normal_pixels;
 	job.normal_height.width = width;
 	job.normal_height.height = height;
 	job.normal_height.bytes_per_pixel = int(p_spec.get("bytes_per_pixel", 4));
@@ -544,6 +558,32 @@ Array GardenTextureBaker::composite_tint_layers_batch(const Array &p_specs) {
 	return GardenBaker::composite_tint_layers_batch(p_specs);
 }
 
+PackedFloat64Array GardenTextureBaker::dds_mean_rgb(const PackedByteArray &p_dds, int p_size_cap) {
+	PackedFloat64Array mean;
+	if (p_dds.is_empty()) {
+		return mean;
+	}
+	int width = 0, height = 0;
+	std::vector<uint8_t> rgba;
+	if (!GardenBaker::decode_dds_capped_rgba8(p_dds.ptr(), static_cast<size_t>(p_dds.size()), p_size_cap, width, height, rgba)) {
+		return mean;
+	}
+	const size_t count = rgba.size() / 4;
+	if (count == 0) {
+		return mean;
+	}
+	int64_t sum[3] = { 0, 0, 0 };
+	for (size_t i = 0; i < count; i++) {
+		sum[0] += rgba[i * 4];
+		sum[1] += rgba[i * 4 + 1];
+		sum[2] += rgba[i * 4 + 2];
+	}
+	for (int c = 0; c < 3; c++) {
+		mean.push_back(static_cast<double>(sum[c]) / static_cast<double>(count));
+	}
+	return mean;
+}
+
 PackedByteArray GardenTextureBaker::apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts) {
 	return GardenBaker::apply_rgb_luts(p_pixels, p_luts);
 }
@@ -659,6 +699,7 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("palette_bake_batch", "specs"), &GardenTextureBaker::palette_bake_batch);
 	ClassDB::bind_method(D_METHOD("composite_tint_layers_batch", "specs"), &GardenTextureBaker::composite_tint_layers_batch);
 	ClassDB::bind_method(D_METHOD("apply_rgb_luts", "pixels", "luts"), &GardenTextureBaker::apply_rgb_luts);
+	ClassDB::bind_method(D_METHOD("dds_mean_rgb", "dds", "size_cap"), &GardenTextureBaker::dds_mean_rgb);
 	ClassDB::bind_method(
 			D_METHOD("bake_cubemap_layer", "rgba", "width", "height", "layer", "layer_width", "layer_height", "chain"),
 			&GardenTextureBaker::bake_cubemap_layer);

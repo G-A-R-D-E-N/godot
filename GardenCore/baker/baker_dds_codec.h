@@ -101,4 +101,21 @@ bool load_dds_mip_rgba8_from_bytes(
 		int &r_height,
 		std::vector<uint8_t> &r_rgba8);
 
+bool decode_dds_capped_rgba8(
+		const uint8_t *p_dds_bytes,
+		size_t p_dds_size,
+		int p_size_cap,
+		int &r_width,
+		int &r_height,
+		std::vector<uint8_t> &r_rgba8);
+
+bool decode_dds_relief_rgba8(
+		const uint8_t *p_dds_bytes,
+		size_t p_dds_size,
+		int p_size_cap,
+		int p_target,
+		int &r_width,
+		int &r_height,
+		std::vector<uint8_t> &r_rgba8);
+
 } // namespace GardenBaker

@@ -170,6 +170,7 @@ public:
 	Array palette_bake_batch(const Array &p_specs);
 	Array composite_tint_layers_batch(const Array &p_specs);
 	PackedByteArray apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts);
+	PackedFloat64Array dds_mean_rgb(const PackedByteArray &p_dds, int p_size_cap);
 	PackedByteArray bake_cubemap_layer(
 			const PackedByteArray &p_rgba,
 			int p_width,
