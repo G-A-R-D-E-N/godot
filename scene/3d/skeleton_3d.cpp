@@ -900,6 +900,36 @@ void Skeleton3D::set_bone_pose(int p_bone, const Transform3D &p_pose) {
 	}
 }
 
+void Skeleton3D::set_bone_pose_components(int p_bone, bool p_loc_used, const Vector3 &p_loc, bool p_rot_used, const Quaternion &p_rot, bool p_scale_used, const Vector3 &p_scale) {
+	const int bone_size = bones.size();
+	ERR_FAIL_INDEX(p_bone, bone_size);
+	Bone &bone = bones[p_bone];
+	if (modifier_updating) {
+		bone.make_bone_modified();
+	}
+	bool changed = false;
+	if (p_loc_used && bone.pose_position != p_loc) {
+		bone.pose_position = p_loc;
+		changed = true;
+	}
+	if (p_rot_used && bone.pose_rotation != p_rot) {
+		bone.pose_rotation = p_rot;
+		changed = true;
+	}
+	if (p_scale_used && bone.pose_scale != p_scale) {
+		bone.pose_scale = p_scale;
+		changed = true;
+	}
+	if (!changed) {
+		return;
+	}
+	bone.pose_cache_dirty = true;
+	if (is_inside_tree()) {
+		_make_dirty();
+		_make_bone_global_pose_subtree_dirty(p_bone);
+	}
+}
+
 void Skeleton3D::set_bone_pose_position(int p_bone, const Vector3 &p_position) {
 	const int bone_size = bones.size();
 	ERR_FAIL_INDEX(p_bone, bone_size);
