@@ -1617,6 +1617,19 @@ public:
 	void draw_list_set_blend_constants(DrawListID p_list, const Color &p_color);
 	void draw_list_bind_render_pipeline(DrawListID p_list, RID p_render_pipeline);
 	void draw_list_bind_uniform_set(DrawListID p_list, RID p_uniform_set, uint32_t p_index);
+	struct FastDrawItem {
+		RID vertex_array;
+		RID index_array;
+		RID pipeline;
+		RID xforms_uniform_set;
+		RID material_uniform_set;
+		uint32_t push_data[4];
+		uint32_t instance_count = 1;
+		uint8_t use_indices = 0;
+	};
+
+	void draw_list_submit_fast_batch(DrawListID p_list, const FastDrawItem *p_items, uint32_t p_count, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size);
+
 	bool draw_list_try_bind_uniform_set(DrawListID p_list, RID p_uniform_set, uint32_t p_index);
 	void draw_list_bind_vertex_array(DrawListID p_list, RID p_vertex_array);
 	void draw_list_bind_vertex_buffers_format(DrawListID p_list, VertexFormatID p_vertex_format, uint32_t p_vertex_count, const Span<RID> &p_vertex_buffers, const Span<uint64_t> &p_offsets = Vector<uint64_t>());

@@ -430,6 +430,7 @@ private:
 	};
 
 	struct RecordedDrawListCommand : RecordedCommand {
+		static constexpr uint32_t MAX_SECONDARY_PER_DRAW_LIST = 4;
 		FramebufferCache *framebuffer_cache = nullptr;
 		RDD::FramebufferID framebuffer;
 		RDD::RenderPassID render_pass;
@@ -444,7 +445,8 @@ private:
 #endif
 		bool split_cmd_buffer = false;
 		bool has_subpasses = false;
-		int32_t secondary_index = -1;
+		int32_t secondary_indices[MAX_SECONDARY_PER_DRAW_LIST] = { -1, -1, -1, -1 };
+		uint8_t secondary_count = 0;
 
 		_FORCE_INLINE_ RDD::RenderPassClearValue *clear_values() {
 			return reinterpret_cast<RDD::RenderPassClearValue *>(&this[1]);
@@ -829,8 +831,12 @@ private:
 		}
 	};
 
+	using RunDrawListCallback = void (*)(RenderingDeviceGraph *, RDD::CommandBufferID, const uint8_t *, uint32_t);
+	using ResolveDrawListRpFbCallback = void (*)(RenderingDeviceGraph *, const RecordedDrawListCommand *, RDD::RenderPassID &, RDD::FramebufferID &);
+
 	struct SecondaryCommandBuffer {
 		RenderingDeviceGraph *graph = nullptr;
+		RunDrawListCallback run_draw_list_cb = nullptr;
 		const uint8_t *raw_instruction_data = nullptr;
 		uint32_t raw_instruction_data_size = 0;
 		LocalVector<uint8_t> instruction_data;
@@ -914,7 +920,8 @@ private:
 	void _add_draw_list_begin(FramebufferCache *p_framebuffer_cache, RDD::RenderPassID p_render_pass, RDD::FramebufferID p_framebuffer, Rect2i p_region, VectorView<AttachmentOperation> p_attachment_operations, VectorView<RDD::RenderPassClearValue> p_attachment_clear_values, BitField<RDD::PipelineStageBits> p_stages, uint32_t p_breadcrumb, bool p_split_cmd_buffer);
 	static void _run_secondary_command_buffer_task_static(void *p_userdata);
 	void _run_secondary_command_buffer_task(SecondaryCommandBuffer *p_secondary);
-	void _dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count);
+	struct DrawListSplitState;
+	void _dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RunDrawListCallback p_run_cb, ResolveDrawListRpFbCallback p_resolve_cb);
 	void _wait_for_secondary_command_buffer_tasks();
 	void _run_render_commands(int32_t p_level, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, int32_t &r_current_label_index, int32_t &r_current_label_level);
 	void _run_label_command_change(RDD::CommandBufferID p_command_buffer, int32_t p_new_label_index, int32_t p_new_level, bool p_ignore_previous_value, bool p_use_label_for_empty, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, int32_t &r_current_label_index, int32_t &r_current_label_level);
@@ -989,6 +996,9 @@ public:
 	void add_draw_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage);
 	void add_draw_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages);
 	void add_draw_list_end();
+	_FORCE_INLINE_ void reserve_draw_list_bytes(uint32_t p_extra_bytes) {
+		draw_instruction_list.data.reserve(draw_instruction_list.data.size() + p_extra_bytes);
+	}
 	void add_texture_clear_color(RDD::TextureID p_dst, ResourceTracker *p_dst_tracker, const Color &p_color, const RDD::TextureSubresourceRange &p_range);
 	void add_texture_clear_depth_stencil(RDD::TextureID p_dst, ResourceTracker *p_dst_tracker, float p_depth, uint8_t p_stencil, const RDD::TextureSubresourceRange &p_range);
 	void add_texture_copy(RDD::TextureID p_src, ResourceTracker *p_src_tracker, RDD::TextureID p_dst, ResourceTracker *p_dst_tracker, VectorView<RDD::TextureCopyRegion> p_texture_copy_regions);

@@ -416,6 +416,10 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	bool should_request_redraw = false;
 	RD *rd = RD::get_singleton();
 	RID prev_pipeline_rd;
+	RID active_pipeline_rd;
+	constexpr uint32_t FAST_PUSH_SIZE = sizeof(SceneState::PushConstant) - sizeof(SceneState::PushConstantUbershader);
+	thread_local RendererForwardClusteredFastPath::FastDrawBatch fast_batch;
+	fast_batch.begin<FAST_PUSH_SIZE>(TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET);
 #ifdef DEBUG_ENABLED
 	const RSE::ViewportDebugDraw debug_draw_mode = get_debug_draw_mode();
 #endif
@@ -655,6 +659,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				}
 				prev_shader = shader;
 				prev_pipeline_hash = pipeline_hash;
+				active_pipeline_rd = pipeline_rd;
 			}
 			pipeline_valid = true;
 			pipe_cache.record(pipeline_key.ubershader, pipeline_key.primitive_type, cull_mode, vertex_format, pipeline_key.color_pass_flags, pipeline_specialization);
@@ -668,36 +673,6 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				index_array_rd = RID();
 			}
 
-			if (prev_vertex_array_rd != vertex_array_rd) {
-				rd->draw_list_bind_vertex_array(draw_list, vertex_array_rd);
-				prev_vertex_array_rd = vertex_array_rd;
-			}
-
-			if (prev_index_array_rd != index_array_rd) {
-				if (index_array_rd.is_valid()) {
-					rd->draw_list_bind_index_array(draw_list, index_array_rd);
-				}
-				prev_index_array_rd = index_array_rd;
-			}
-
-			if (!pipeline_rd.is_null() && pipeline_rd != prev_pipeline_rd) {
-				rd->draw_list_bind_render_pipeline(draw_list, pipeline_rd);
-				prev_pipeline_rd = pipeline_rd;
-			}
-
-			if (xforms_uniform_set.is_valid() && prev_xforms_uniform_set != xforms_uniform_set) {
-				rd->draw_list_bind_uniform_set(draw_list, xforms_uniform_set, TRANSFORMS_UNIFORM_SET);
-				prev_xforms_uniform_set = xforms_uniform_set;
-			}
-
-			if (material_uniform_set != prev_material_uniform_set) {
-				if (material_uniform_set.is_valid()) {
-					rd->draw_list_try_bind_uniform_set(draw_list, material_uniform_set, MATERIAL_UNIFORM_SET);
-				}
-
-				prev_material_uniform_set = material_uniform_set;
-			}
-
 			if (surf->owner->base_flags & INSTANCE_DATA_FLAG_PARTICLES) {
 				particles_storage->particles_get_instance_buffer_motion_vectors_offsets(surf->owner->data->base, push_constant.multimesh_motion_vectors_current_offset, push_constant.multimesh_motion_vectors_previous_offset);
 			} else if (surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
@@ -707,48 +682,79 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				push_constant.multimesh_motion_vectors_previous_offset = 0;
 			}
 
-			size_t push_constant_size = 0;
-			if (pipeline_key.ubershader) {
-				push_constant_size = sizeof(SceneState::PushConstant);
-				push_constant.ubershader.specialization = pipeline_specialization;
-				push_constant.ubershader.constants = {};
-				push_constant.ubershader.constants.cull_mode = cull_mode;
-			} else {
-				push_constant_size = sizeof(SceneState::PushConstant) - sizeof(SceneState::PushConstantUbershader);
-			}
-
-			rd->draw_list_set_push_constant(draw_list, &push_constant, push_constant_size);
-
 			uint32_t instance_count = surf->owner->instance_count > 1 ? surf->owner->instance_count : element_info.repeat;
 			if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS) {
 				instance_count /= surf->owner->trail_steps;
 			}
 
 			bool indirect = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT);
+			const bool has_mesh_indirect = !shadow_pass && (mesh_storage->mesh_surface_has_indirect_draw(mesh_surface) || (p_params->indirect_pass2_only && mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface)));
 
-			if (emulate_point_size) {
-				if (indirect) {
-					WARN_PRINT("Indirect draws are not supported when emulating point size.");
-				}
-				rd->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
-			} else if (indirect) {
-				rd->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
-			} else if (p_params->indirect_pass2_only && !shadow_pass && mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface)) {
-				_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, true);
-			} else if (!shadow_pass && mesh_storage->mesh_surface_has_indirect_draw(mesh_surface)) {
-				_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, false);
-				if constexpr (p_pass_mode == PASS_MODE_COLOR) {
-					if (mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface)) {
-						_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, true);
-					}
-				}
+			if (likely(!emulate_point_size && !indirect && !has_mesh_indirect && !pipeline_key.ubershader)) {
+				fast_batch.push({ vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, {}, instance_count, uint8_t(index_array_rd.is_valid() ? 1 : 0) }, &push_constant);
 			} else {
-				rd->draw_list_draw(draw_list, index_array_rd.is_valid(), instance_count);
+				if (fast_batch.flush(rd, draw_list)) { prev_vertex_array_rd = prev_index_array_rd = prev_pipeline_rd = prev_xforms_uniform_set = prev_material_uniform_set = RID(); }
+
+				if (prev_vertex_array_rd != vertex_array_rd) {
+					rd->draw_list_bind_vertex_array(draw_list, vertex_array_rd);
+					prev_vertex_array_rd = vertex_array_rd;
+				}
+				if (prev_index_array_rd != index_array_rd) {
+					if (index_array_rd.is_valid()) {
+						rd->draw_list_bind_index_array(draw_list, index_array_rd);
+					}
+					prev_index_array_rd = index_array_rd;
+				}
+				if (!active_pipeline_rd.is_null() && active_pipeline_rd != prev_pipeline_rd) {
+					rd->draw_list_bind_render_pipeline(draw_list, active_pipeline_rd);
+					prev_pipeline_rd = active_pipeline_rd;
+				}
+				if (xforms_uniform_set.is_valid() && prev_xforms_uniform_set != xforms_uniform_set) {
+					rd->draw_list_bind_uniform_set(draw_list, xforms_uniform_set, TRANSFORMS_UNIFORM_SET);
+					prev_xforms_uniform_set = xforms_uniform_set;
+				}
+				if (material_uniform_set != prev_material_uniform_set) {
+					if (material_uniform_set.is_valid()) {
+						rd->draw_list_try_bind_uniform_set(draw_list, material_uniform_set, MATERIAL_UNIFORM_SET);
+					}
+					prev_material_uniform_set = material_uniform_set;
+				}
+
+				size_t push_constant_size = FAST_PUSH_SIZE;
+				if (pipeline_key.ubershader) {
+					push_constant_size = sizeof(SceneState::PushConstant);
+					push_constant.ubershader.specialization = pipeline_specialization;
+					push_constant.ubershader.constants = {};
+					push_constant.ubershader.constants.cull_mode = cull_mode;
+				}
+				rd->draw_list_set_push_constant(draw_list, &push_constant, push_constant_size);
+
+				if (emulate_point_size) {
+					if (indirect) {
+						WARN_PRINT("Indirect draws are not supported when emulating point size.");
+					}
+					rd->draw_list_draw(draw_list, false, mesh_storage->mesh_surface_get_vertex_count(mesh_surface), instance_count * 6);
+				} else if (indirect) {
+					rd->draw_list_draw_indirect(draw_list, index_array_rd.is_valid(), mesh_storage->_multimesh_get_command_buffer_rd_rid(surf->owner->data->base), surf->surface_index * sizeof(uint32_t) * mesh_storage->INDIRECT_MULTIMESH_COMMAND_STRIDE, 1, 0);
+				} else if (p_params->indirect_pass2_only && !shadow_pass && mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface)) {
+					_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, true);
+				} else if (!shadow_pass && mesh_storage->mesh_surface_has_indirect_draw(mesh_surface)) {
+					_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, false);
+					if constexpr (p_pass_mode == PASS_MODE_COLOR) {
+						if (mesh_storage->mesh_surface_has_indirect_draw_pass2(mesh_surface)) {
+							_emit_indirect_draw(draw_list, index_array_rd.is_valid(), mesh_surface, true);
+						}
+					}
+				} else {
+					rd->draw_list_draw(draw_list, index_array_rd.is_valid(), instance_count);
+				}
 			}
 		}
 
-		i += element_info.repeat - 1; //skip equal elements
+		i += element_info.repeat - 1;
 	}
+
+	fast_batch.flush(rd, draw_list);
 
 	// Make the actual redraw request
 	if (should_request_redraw) {
