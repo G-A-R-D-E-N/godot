@@ -256,6 +256,6 @@ GardenCore/baker/tests/test_npc_rig_batch.h, `bake_npc_rigs_batch handles invali
 
 GardenCore/baker/baker_room_portal.h, `bake_room_leaks_v1`: Pure in-memory room-portal seen-from leak baker exposed as `GardenTextureBaker::bake_room_leaks_v1(const Dictionary &p_spec)` using `PackedFloat32Array`/`PackedInt32Array` inputs, a 16-bin SAH `TriangleBvh`, and `WorkerThreadPool` dispatch (no `FileAccess`/`DirAccess` reads).
 
-GardenCore/baker/baker_room_portal.cpp, `TriangleBvh::hit_tri`, at `return { t, det < 0.0f, true };`: Matches `RoomLeakBake` / Godot CW front-face winding (`det < 0.0f` when `dot(dir, cross(e1, e2)) > 0`).
+GardenCore/baker/baker_room_portal_bvh.cpp, `TriangleBvh::hit_tri`, at `return { t, det < 0.0f, true };`: Matches `RoomLeakBake` / Godot CW front-face winding (`det < 0.0f` when `dot(dir, cross(e1, e2)) > 0`).
 
 GardenCore/baker/baker_room_portal.cpp, `parse_surfaces_and_objects`: Uses CSR `object_room_offsets` (`O + 1` offsets) into `object_rooms` to encode jagged per-object room memberships in flat `PackedInt32Array` form.
