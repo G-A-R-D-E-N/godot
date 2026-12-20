@@ -659,6 +659,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_room_leaks_v1", "spec"),
 			&GardenTextureBaker::bake_room_leaks_v1);
 	ClassDB::bind_method(
+			D_METHOD("project_hair_skin_v1", "spec"),
+			&GardenTextureBaker::project_hair_skin_v1);
+	ClassDB::bind_method(
 			D_METHOD("open_loose_cache_session", "radicle_lib_path", "roots"),
 			&GardenTextureBaker::open_loose_cache_session);
 	ClassDB::bind_method(
