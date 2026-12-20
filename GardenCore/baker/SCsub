@@ -43,6 +43,8 @@ baker_sources = [
     "baker_cubemap_layer.cpp",
     "baker_dds_batch.cpp",
     "baker_dds_codec.cpp",
+    "baker_detail_mask.cpp",
+    "baker_detail_mask_columns.cpp",
     "baker_far_shadow_raster.cpp",
     "baker_gpak_writer.cpp",
     "baker_gpak_writer_emit.cpp",

@@ -48,6 +48,13 @@
 				Processes a batch of DDS textures in parallel across C++ worker threads, rebuilds sRGB linear mip tails and partial mip chains in a single GPU/CPU wave, extracts 16x16 GI tone thumbnails directly from the matching mip level, packs each texture into GSTF v2 format with Zstd-compressed mips, and optionally commits the resulting [code].stex[/code] entries directly into [param writer].
 			</description>
 		</method>
+		<method name="bake_detail_mask_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds triangle height-column footprints (matching [code]FootprintColumns[/code]) and rasterizes a binned terrain detail mask purely in memory across [WorkerThreadPool] row bands (no [FileAccess], [DirAccess], or [OS] calls). [param spec] requires [code]grid_x[/code], [code]grid_y[/code], [code]heights[/code] ([PackedFloat64Array], length [code]size * size[/code]), [code]world_to_local[/code] ([code]12 * F[/code]), [code]bounds_min[/code] ([code]3 * F[/code]), [code]bounds_max[/code] ([code]3 * F[/code]), [code]scales[/code] ([code]F[/code]), and [code]kinds[/code] ([PackedInt32Array], [code]0[/code]=Object, [code]1[/code]=Road, [code]2[/code]=Door, [code]3[/code]=Decal), with optional [code]mesh_indices[/code], CSR [code]mesh_triangles[/code]/[code]mesh_tri_offsets[/code], [code]size[/code] (default [code]129[/code]), [code]cell_size_fo4[/code] (default [code]4096.0[/code]), [code]bin_samples[/code] (default [code]8[/code]), [code]column_cell_size[/code] (default [code]32.0[/code]), [code]column_max_cells[/code] (default [code]128[/code]), and [code]max_threads[/code]. Returns [code]ok[/code], [code]mask[/code] ([PackedByteArray]), [code]size[/code], [code]all_unmasked[/code], [code]masked_samples[/code], [code]active_footprints[/code], [code]meshes_built[/code], [code]bins_x[/code], and [code]bins_y[/code], or [code]ok = false[/code] with [code]error[/code] on rejection.
+			</description>
+		</method>
 		<method name="bake_ground_occlusion_v1">
 			<return type="Dictionary" />
 			<param index="0" name="spec" type="Dictionary" />

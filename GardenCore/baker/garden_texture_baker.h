@@ -187,6 +187,7 @@ public:
 	Dictionary select_quadtree_lod_batch(const Dictionary &p_spec);
 	PackedInt32Array select_hlod_nodes_batch(const Dictionary &p_spec);
 	Dictionary bake_sun_cookie(const Dictionary &p_spec);
+	Dictionary bake_detail_mask_v1(const Dictionary &p_spec);
 	Dictionary bake_ground_occlusion_v1(const Dictionary &p_spec);
 	Dictionary bake_hlod_ao_self_v1(const Dictionary &p_spec);
 	Dictionary bake_hlod_mips_v1(const Dictionary &p_spec);
