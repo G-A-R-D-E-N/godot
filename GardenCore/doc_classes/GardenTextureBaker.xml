@@ -214,6 +214,15 @@
 				Returns a [Dictionary] with [code]ok[/code], [code]error[/code], [code]positions[/code], [code]normals[/code], [code]uvs[/code], [code]density[/code], [code]skin_triangle[/code], [code]skin_bary[/code], [code]vertex_count[/code], [code]points_projected[/code], [code]beyond_reach[/code], [code]off_scalp[/code], [code]roots_off_skin[/code], and [code]unbound_count[/code].
 			</description>
 		</method>
+		<method name="build_skinned_parts_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Converts skinned NIF part geometry to Godot surface arrays (winding flip, FO4 tangent frame).
+				[param spec] accepts [code]parts[/code], an [Array] of [Dictionary] entries with [code]positions[/code], [code]indices[/code], and optional [code]normals[/code], [code]tangents[/code] (4 floats per vertex), [code]uv0[/code], and [code]colors[/code] as flat packed arrays in NIF layout. An empty entry yields an empty result entry. Indices outside the vertex range or tangents of the wrong length fail the call; a trailing incomplete triangle is dropped.
+				Returns a [Dictionary] with [code]ok[/code] and [code]parts[/code], where each entry holds [code]vertices[/code], [code]tris[/code], and optional [code]normals[/code], [code]tangents[/code], [code]uvs[/code], and [code]colors[/code].
+			</description>
+		</method>
 		<method name="composite_tint_layers_batch">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
