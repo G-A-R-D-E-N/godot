@@ -319,3 +319,17 @@ GardenCore/baker/baker_hex_fields.h, `HexChannel::at`: Bilinear wrap sample, mov
 GardenCore/baker/baker_hex_fields.h, `HexChannel::far_max`: Moved unchanged from baker_hex_tiling.cpp.
 
 GardenCore/baker/baker_hex_tiling.cpp, `parse_hex_job_spec` (max_side line): max_side is rounded down to a power of two with `floor_pow2`. A non-power-of-two value gave no lattice (PR 210 review finding A-F1). Production always passes 256, so only direct baker callers were affected.
+
+GardenCore/baker/baker_gi_emission.cpp, `emission_whole_moments`, at `bool emission_whole_moments(const uint8_t *p_rgba8, int64_t p_rgba8_size, int p_width, int p_height, double r_moments[6]) {`: Mirrors the C# EmissionFootprint.Whole loop. Each texel is converted to float first and summed in double, in the same order, so the output is bit-identical to C# (checked on 500 random images).
+
+GardenCore/baker/baker_gi_emission.cpp, `linear_byte_table`, at `const float *linear_byte_table() {`: Table built in double and narrowed to float, the same as C# BuildLinear. Srgb.ToLinear uses std::pow here and Math.Pow in C#; the 256 values matched in the check.
+
+GardenCore/baker/garden_texture_baker_emission.cpp, `GardenTextureBaker::emission_whole_moments`, at `PackedFloat64Array GardenTextureBaker::emission_whole_moments(const PackedByteArray &p_rgba, int p_width, int p_height) {`: Thin binding. Returns an empty array when the core rejects the input, so the C# caller can fall back to its own path.
+
+GardenCore/baker/baker_gi_tone.cpp, `tone_from_rgba8`, at `bool tone_from_rgba8(const ToneRequest &p_request, ToneDownsample &r_out) {`: Mirrors C# HlodToneTexture.FromRgba8. Inputs are grouped in ToneRequest (baker_gi_tone.h) to keep the parameter count under the spaghetti guard limit. Not the same as baker_nif_gi.h accumulate_tone_mean, which samples a mesh triangle by triangle, so it could not be reused. The alpha threshold is computed in float first, as in C#. Bit-identical to C# on 300 random images (checked in a standalone harness).
+
+GardenCore/baker/baker_gi_tone.cpp, `tone_opacity_remap_rgba8`, at `void tone_opacity_remap_rgba8(uint8_t *p_rgba8, int64_t p_rgba8_size, float p_low, float p_high) {`: Mirrors C# GiAlbedo.Opacity. Math.Round ties-to-even is kept with std::nearbyint. Bit-identical to C# on 300 random buffers.
+
+GardenCore/baker/baker_gi_tone.cpp, `srgb_to_linear_float`, at `float srgb_to_linear_float(float p_c) {`: Float sRGB formula used by the HLOD byte table (PackedMipChain.SrgbToLinear), which differs from the double table used by emission.
+
+GardenCore/baker/garden_texture_baker_gi_tone.cpp, `GardenTextureBaker::tone_from_rgba8`, at `Dictionary GardenTextureBaker::tone_from_rgba8(` and `GardenTextureBaker::tone_opacity_remap_rgba8`, at `PackedByteArray GardenTextureBaker::tone_opacity_remap_rgba8(const PackedByteArray &p_rgba, float p_low, float p_high) {`: Thin bindings. Return an empty Dictionary or the input copy only through the core functions above.

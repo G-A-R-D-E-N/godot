@@ -666,6 +666,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_cubemap_atlas_layer", "rgba", "layer", "spec"),
 			&GardenTextureBaker::bake_cubemap_atlas_layer);
 	ClassDB::bind_method(
+			D_METHOD("emission_whole_moments", "rgba", "width", "height"),
+			&GardenTextureBaker::emission_whole_moments);
+	ClassDB::bind_method(
 			D_METHOD("far_shadow_raster_region", "spec"),
 			&GardenTextureBaker::far_shadow_raster_region);
 	ClassDB::bind_method(
@@ -676,6 +679,12 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("step_cloth_chains_batch_v2", "chains", "max_threads"),
 			&GardenTextureBaker::step_cloth_chains_batch,
 			DEFVAL(0));
+	ClassDB::bind_method(
+			D_METHOD("tone_from_rgba8", "rgba", "width", "height", "alpha_threshold", "max_size", "alpha_weighted", "linear"),
+			&GardenTextureBaker::tone_from_rgba8);
+	ClassDB::bind_method(
+			D_METHOD("tone_opacity_remap_rgba8", "rgba", "low", "high"),
+			&GardenTextureBaker::tone_opacity_remap_rgba8);
 	ClassDB::bind_method(
 			D_METHOD("select_quadtree_lod_batch", "spec"),
 			&GardenTextureBaker::select_quadtree_lod_batch);

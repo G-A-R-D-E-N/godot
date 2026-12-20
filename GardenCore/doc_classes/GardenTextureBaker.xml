@@ -236,6 +236,15 @@
 				Runs Fallout 4 hex-tiling lattice and slab-joint analysis in parallel across C++ worker threads for a batch of power-of-two normal and optional albedo DDS textures (or RGBA8 buffers), decoding albedo directly from the downsampled mip level. Non-power-of-two inputs return [code]ok = false[/code] so callers skip hex tiling or apply their own fallback.
 			</description>
 		</method>
+		<method name="emission_whole_moments">
+			<return type="PackedFloat64Array" />
+			<param index="0" name="rgba" type="PackedByteArray" />
+			<param index="1" name="width" type="int" />
+			<param index="2" name="height" type="int" />
+			<description>
+				Returns the six emission moments of an RGBA8 image: mean linear red, green and blue, then the same means weighted by alpha. Returns an empty array when the input is rejected.
+			</description>
+		</method>
 		<method name="enqueue_linear_mips_tail">
 			<return type="int" />
 			<param index="0" name="batch_id" type="int" />
@@ -403,6 +412,28 @@
 			<param index="0" name="batch_id" type="int" />
 			<description>
 				Submits the batch for asynchronous execution on the worker thread pool.
+			</description>
+		</method>
+		<method name="tone_from_rgba8">
+			<return type="Dictionary" />
+			<param index="0" name="rgba" type="PackedByteArray" />
+			<param index="1" name="width" type="int" />
+			<param index="2" name="height" type="int" />
+			<param index="3" name="alpha_threshold" type="float" />
+			<param index="4" name="max_size" type="int" />
+			<param index="5" name="alpha_weighted" type="bool" />
+			<param index="6" name="linear" type="bool" />
+			<description>
+				Downsamples an RGBA8 image to at most [param max_size] texels per side, the same as the HLOD tone texture. Returns a Dictionary with width, height, colour (RGB floats) and coverage (floats). Returns an empty Dictionary when the input is rejected.
+			</description>
+		</method>
+		<method name="tone_opacity_remap_rgba8">
+			<return type="PackedByteArray" />
+			<param index="0" name="rgba" type="PackedByteArray" />
+			<param index="1" name="low" type="float" />
+			<param index="2" name="high" type="float" />
+			<description>
+				Returns a copy of RGBA8 [param rgba] with each texel's alpha remapped into [param low]..[param high] and written to RGB as grey, with alpha set to 255.
 			</description>
 		</method>
 		<method name="wait_batch">
