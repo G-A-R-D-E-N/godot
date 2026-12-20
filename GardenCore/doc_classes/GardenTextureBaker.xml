@@ -287,6 +287,15 @@
 				Returns a [Dictionary] with keys [code]ok[/code], [code]total[/code], [code]done[/code], [code]failed[/code], [code]bytes_written[/code], [code]first_error[/code], [code]errors[/code], and [code]elapsed_ms[/code].
 			</description>
 		</method>
+		<method name="pack_palette_atlas_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds a packed palette atlas purely in memory from triangle UVs, 3D positions, and per-vertex row weights, matching [code]PaletteAtlas.cs[/code] / [code]PaletteRaster.cs[/code]. Performs outside-triangle filtering, UV chart flood-fill extraction with grid stamp overlap checks, power-of-two shelf packing with affine transforms and vertex deduplication, and optional per-level interior/outline rasterization with 8-neighbor dilation.
+				[param spec] accepts [code]tris[/code] ([PackedInt32Array]), [code]positions[/code] ([PackedVector3Array] or flat [PackedFloat32Array]), [code]tex_uvs[/code] ([PackedFloat64Array]) or [code]uvs[/code] ([PackedFloat32Array] with optional [code]uv_scale[/code]/[code]uv_offset[/code]), [code]rows[/code] ([PackedFloat32Array]), optional [code]alpha_rows[/code] ([PackedFloat32Array]), [code]diffuse_width[/code], [code]diffuse_height[/code], and optional [code]cap[/code] (default [code]4096[/code]), [code]pad[/code] (default [code]4[/code]), [code]pack_attempts[/code] (default [code]64[/code]), [code]shrink[/code] (default [code]0.95[/code]), [code]max_outside_share[/code] (default [code]0.1[/code]), [code]levels[/code] ([PackedInt32Array]), [code]rasterize_all_levels[/code] ([bool]), and [code]max_threads[/code] ([int], default [code]0[/code] for auto, [code]1[/code] for serial).
+				Returns [code]ok[/code], [code]error[/code], [code]width[/code], [code]height[/code], [code]scale[/code], [code]chart_count[/code], [code]has_alpha_rows[/code], [code]vertex[/code], [code]uv[/code], [code]tris[/code], [code]rows[/code], [code]alpha_rows[/code], [code]tri_chart[/code], [code]affine[/code], [code]outside[/code], [code]levels[/code], and [code]thread_count_used[/code].
+			</description>
+		</method>
 		<method name="palette_bake_batch">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
