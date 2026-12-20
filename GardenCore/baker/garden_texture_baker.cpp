@@ -566,6 +566,10 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("build_skinned_parts_v1", "spec"),
 			&GardenTextureBaker::build_skinned_parts_v1);
 	ClassDB::bind_method(D_METHOD("nif_batch_geometry_passes_supported"), &GardenTextureBaker::nif_batch_geometry_passes_supported);
+
+	ClassDB::bind_method(
+			D_METHOD("land_repair_saturated_tails", "spec"),
+			&GardenTextureBaker::land_repair_saturated_tails);
 	ClassDB::bind_method(
 			D_METHOD("compute_cube_tint_v1", "spec"),
 			&GardenTextureBaker::compute_cube_tint_v1);
