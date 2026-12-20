@@ -229,7 +229,59 @@ TEST_CASE("[GardenTextureBaker] GFUZ codec parity, FUZ split, WAV PCM, and RFC 7
 	CHECK(wav_hdr.codec == GardenBaker::GFUZ_CODEC_LOSSLESS_DELTA_BROTLI);
 	CHECK(wav_hdr.frame_count == 4);
 	const std::vector<uint8_t> wav_adpcm = make_test_pcm_wav(22050U, 1U, 16U, pcm16, false, 2U);
-	CHECK(GardenBaker::encode_audio_entry_to_gfuz("sound/fx/msadpcm.wav", { wav_adpcm.data(), wav_adpcm.size() }, GardenBaker::GFUZ_CODEC_NATIVE_XWM).status == GardenBaker::AUDIO_ENCODE_FALLBACK);
+	CHECK(GardenBaker::encode_audio_entry_to_gfuz("sound/fx/msadpcm.wav", { wav_adpcm.data(), wav_adpcm.size() }, GardenBaker::GFUZ_CODEC_NATIVE_XWM).status == GardenBaker::AUDIO_ENCODE_ERROR);
+}
+
+TEST_CASE("[GardenTextureBaker] audio entries the PCM WAV reader rejects go through the injected decoder") {
+	const std::vector<uint8_t> xwm = make_test_xwma(22050U, 1U, { 0x11, 0x22, 0x33, 0x44 });
+	const std::vector<uint8_t> lip = { 'L', 'I', 'P', '0', 1, 2, 3, 4 };
+	const std::vector<uint8_t> fuz = make_test_fuz(lip, xwm);
+	int decoder_calls = 0;
+	const GardenBaker::AudioPcmDecoder decoder = [&decoder_calls](GardenBaker::AudioByteSpan, GardenBaker::DecodedAudioPcm &r_pcm) {
+		decoder_calls++;
+		r_pcm.sample_rate = 22050;
+		r_pcm.channels = 1;
+		r_pcm.bits_per_sample = 8;
+		r_pcm.pcm = { 128U, 129U, 127U, 0U };
+		return true;
+	};
+
+	const GardenBaker::AudioEncodeResult res = GardenBaker::encode_audio_entry_to_gfuz("sound/voice/a.fuz", { fuz.data(), fuz.size() }, GardenBaker::GFUZ_CODEC_LOSSLESS_DELTA_BROTLI, decoder);
+	REQUIRE(res.status == GardenBaker::AUDIO_ENCODE_OK);
+	CHECK(decoder_calls == 1);
+	GardenBaker::GfuzParsedHeader hdr;
+	REQUIRE(GardenBaker::try_read_gfuz_header({ res.gfuz_bytes.data(), res.gfuz_bytes.size() }, hdr));
+	CHECK(hdr.codec == GardenBaker::GFUZ_CODEC_LOSSLESS_DELTA_BROTLI);
+	CHECK(hdr.channels == 1U);
+	CHECK(hdr.sample_rate == 22050);
+	CHECK(hdr.frame_count == 4);
+	CHECK(hdr.lip_bytes > 0);
+#ifdef BROTLI_ENABLED
+	std::vector<uint8_t> deltas(8U);
+	REQUIRE(Compression::decompress(deltas.data(), static_cast<int64_t>(deltas.size()), res.gfuz_bytes.data() + 32, hdr.audio_bytes, Compression::MODE_BROTLI) == 8);
+	const std::vector<uint8_t> expected_deltas = { 0x00, 0x00, 0x00, 0x01, 0x00, 0xFE, 0x00, 0x81 };
+	CHECK(deltas == expected_deltas);
+#endif
+
+	const GardenBaker::AudioEncodeResult ima = GardenBaker::encode_audio_entry_to_gfuz("music/a.xwm", { xwm.data(), xwm.size() }, GardenBaker::GFUZ_CODEC_IMA_ADPCM, decoder);
+	REQUIRE(ima.status == GardenBaker::AUDIO_ENCODE_OK);
+	REQUIRE(GardenBaker::try_read_gfuz_header({ ima.gfuz_bytes.data(), ima.gfuz_bytes.size() }, hdr));
+	CHECK(hdr.codec == GardenBaker::GFUZ_CODEC_IMA_ADPCM);
+
+	const GardenBaker::AudioPcmDecoder failing = [](GardenBaker::AudioByteSpan, GardenBaker::DecodedAudioPcm &r_pcm) {
+		r_pcm.error = "WAV is not integer PCM";
+		return false;
+	};
+	const std::vector<uint8_t> wav_adpcm = make_test_pcm_wav(22050U, 1U, 16U, { 0, 1, 2, 3 }, false, 2U);
+	const GardenBaker::AudioEncodeResult bad = GardenBaker::encode_audio_entry_to_gfuz("sound/fx/msadpcm.wav", { wav_adpcm.data(), wav_adpcm.size() }, GardenBaker::GFUZ_CODEC_NATIVE_XWM, failing);
+	CHECK(bad.status == GardenBaker::AUDIO_ENCODE_ERROR);
+	CHECK(bad.error == "WAV is not integer PCM");
+
+	const std::vector<uint8_t> pcm = { 0, 1, 2, 3 };
+	const std::vector<uint8_t> wav = make_test_pcm_wav(22050U, 1U, 16U, pcm);
+	const int calls_before = decoder_calls;
+	CHECK(GardenBaker::encode_audio_entry_to_gfuz("sound/fx/ok.wav", { wav.data(), wav.size() }, GardenBaker::GFUZ_CODEC_LOSSLESS_DELTA_BROTLI, decoder).status == GardenBaker::AUDIO_ENCODE_OK);
+	CHECK(decoder_calls == calls_before);
 }
 
 TEST_CASE("[GardenTextureBaker] pack_ba2_audio_batch_to_gpak fails cleanly without a Radicle library") {

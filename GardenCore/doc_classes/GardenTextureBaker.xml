@@ -169,7 +169,7 @@
 			<return type="Dictionary" />
 			<param index="0" name="spec" type="Dictionary" />
 			<description>
-				Pure in-memory, multithreaded terrain LOD page baker matching [code]TerrainPageBaker.Bake[/code], [code]TerrainColourBaker.Bake[/code], and [code]WorldspaceTerrainLod.BakeLodNoise[/code] without filesystem access. Accepts optional heightfield arrays ([code]default_height[/code], [code]height_cell_coords[/code], [code]height_cell_data[/code], optional [code]ring[/code] dictionary), colour/surface arrays ([code]colour_cell_coords[/code], [code]colour_cell_rgb[/code], optional [code]colour_cell_angles[/code], [code]colour_default_rgb[/code], [code]surface_cell_coords[/code], [code]surface_cell_data[/code], and explicit [code]tree_origin_x[/code]/[code]tree_origin_y[/code]/[code]tree_width[/code]/[code]tree_height[/code]/[code]tree_root_level[/code] when baking colours without heights), LOD noise DDS buffers ([code]noise_dds_bytes[/code], [code]detail_normals_dds_bytes[/code]), and optional [code]max_threads[/code] ([code]0[/code] for auto, [code]1[/code] for serial). Returns flat packed arrays for height pages (37x37 floats with apron), node metadata and 16-hex SHA-256 content hashes, colour/surface pages (33x33 RGBA8 with sRGB and tent-filtered mips), and noise mip means/chains, or [code]ok = false[/code] with [code]error[/code] when inputs are rejected.
+				Pure in-memory, multithreaded terrain LOD page baker matching [code]TerrainPageBaker.Bake[/code], [code]TerrainColourBaker.Bake[/code], and [code]WorldspaceTerrainLod.BakeLodNoise[/code] without filesystem access. Accepts optional heightfield arrays ([code]default_height[/code], [code]height_cell_coords[/code], [code]height_cell_data[/code], optional [code]ring[/code] dictionary), colour/surface arrays ([code]colour_cell_coords[/code], [code]colour_cell_rgb[/code], optional [code]colour_cell_angles[/code], [code]colour_default_rgb[/code], [code]surface_cell_coords[/code], [code]surface_cell_data[/code], and explicit [code]tree_origin_x[/code]/[code]tree_origin_y[/code]/[code]tree_width[/code]/[code]tree_height[/code]/[code]tree_root_level[/code] when baking colours without heights), LOD noise DDS buffers ([code]noise_dds_bytes[/code], [code]detail_normals_dds_bytes[/code]), and optional [code]max_threads[/code] ([code]0[/code] for auto, [code]1[/code] for serial). Returns flat packed arrays for height pages (37x37 floats with apron), node metadata and 16-hex SHA-256 content hashes, colour/surface pages (33x33 RGBA8 with sRGB and tent-filtered mips), and noise mip means/chains, and for FO4 LOD textures: [code]lod_layer_dds_bytes[/code] with [code]lod_layer_size[/code], optional [code]lod_layer_format[/code] (1 BC1, 3 BC3, 0 any) and [code]lod_layer_fit_mip[/code] return the sliced layer mip chain ([code]lod_layer_data[/code], [code]lod_layer_format[/code], [code]lod_layer_width[/code]) and the linear mean of the fit mip ([code]lod_layer_mean[/code]); [code]lod_blocks_data[/code] with [code]lod_blocks_size[/code] and [code]lod_blocks_format[/code] returns the decoded [code]lod_blocks_rgb[/code] and [code]lod_blocks_mean[/code], or [code]ok = false[/code] with [code]error[/code] when inputs are rejected.
 			</description>
 		</method>
 		<method name="bake_vertex_occlusion">
@@ -214,6 +214,15 @@
 				Returns a [Dictionary] with [code]ok[/code], [code]error[/code], [code]positions[/code], [code]normals[/code], [code]uvs[/code], [code]density[/code], [code]skin_triangle[/code], [code]skin_bary[/code], [code]vertex_count[/code], [code]points_projected[/code], [code]beyond_reach[/code], [code]off_scalp[/code], [code]roots_off_skin[/code], and [code]unbound_count[/code].
 			</description>
 		</method>
+		<method name="build_skinned_parts_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Converts skinned NIF part geometry to Godot surface arrays (winding flip, FO4 tangent frame).
+				[param spec] accepts [code]parts[/code], an [Array] of [Dictionary] entries with [code]positions[/code], [code]indices[/code], and optional [code]normals[/code], [code]tangents[/code] (4 floats per vertex), [code]uv0[/code], and [code]colors[/code] as flat packed arrays in NIF layout. An empty entry yields an empty result entry. Indices outside the vertex range or tangents of the wrong length fail the call; a trailing incomplete triangle is dropped.
+				Returns a [Dictionary] with [code]ok[/code] and [code]parts[/code], where each entry holds [code]vertices[/code], [code]tris[/code], and optional [code]normals[/code], [code]tangents[/code], [code]uvs[/code], and [code]colors[/code].
+			</description>
+		</method>
 		<method name="composite_tint_layers_batch">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
@@ -227,6 +236,14 @@
 			<param index="0" name="spec" type="Dictionary" />
 			<description>
 				Computes solid-angle-weighted linear and stored RGB means over 6 square cubemap faces supplied in [code]faces[/code] (each with [code]width[/code], optional [code]height[/code], [code]linear[/code], and [code]rgba8[/code] or [code]rgbaf[/code]). Accepts optional [code]reference_linear[/code] ([Vector3] or 3-float [PackedFloat32Array]) to return [code]parity_ratio[/code], and optional [code]max_threads[/code]. Returns a [Dictionary] with [code]ok[/code], [code]linear_mean[/code], [code]stored_mean[/code], [code]weight_sum[/code], and optional [code]parity_ratio[/code].
+			</description>
+		</method>
+		<method name="dds_mean_rgb">
+			<return type="PackedFloat64Array" />
+			<param index="0" name="dds" type="PackedByteArray" />
+			<param index="1" name="size_cap" type="int" />
+			<description>
+				Decodes the DDS file in [param dds] natively, halving it until neither side exceeds [param size_cap] ([code]0[/code] for no cap), and returns the mean of the red, green and blue channels as three values in [code]0..255[/code]. Returns an empty array when [param dds] is empty or cannot be decoded.
 			</description>
 		</method>
 		<method name="detect_hex_lattice_batch">
@@ -262,7 +279,7 @@
 			<param index="0" name="batch_id" type="int" />
 			<param index="1" name="spec" type="Dictionary" />
 			<description>
-				Enqueues a 2D FFT Poisson normal-to-height integration job using keys in [param spec]: [code]normal_pixels[/code] ([PackedByteArray]), [code]width[/code] ([int]), [code]height[/code] ([int]), [code]bytes_per_pixel[/code] ([int], default [code]4[/code]), [code]green_down[/code] ([bool], default [code]true[/code]), [code]max_side[/code] ([int], default [code]1024[/code]), [code]low_cut_fraction[/code] ([float], default [code]0.0[/code]), [code]clip_tail[/code] ([float], default [code]0.01[/code]), [code]output_format[/code] ([enum BakeFormat], default [constant FORMAT_R16]), [code]rdo_lambda[/code] ([float], default [code]0.0[/code]), [code]max_slope_residual[/code] ([float], default [code]0.0[/code], disabled when [code]&lt;= 0[/code]), [code]min_relief_texels[/code] ([float], default [code]0.0[/code], disabled when [code]&lt;= 0[/code]), and [code]generate_mipmaps[/code] ([bool], default [code]false[/code]; when [code]true[/code] with [constant FORMAT_BC4] or [constant FORMAT_R16], box-downsamples and encodes the full mipmap chain). If [code]max_slope_residual[/code] is exceeded or [code]scale * max(result_width, result_height)[/code] (using the solved output dimensions after [code]max_side[/code] clamping) is below [code]min_relief_texels[/code], encoding is skipped and [code]data[/code] is returned empty with [code]mip_count[/code] set to [code]0[/code] and [code]scale[/code], [code]reference_offset[/code], and [code]slope_residual[/code] populated.
+				Enqueues a 2D FFT Poisson normal-to-height integration job using keys in [param spec]: [code]normal_pixels[/code] ([PackedByteArray]), optional [code]dds_bytes[/code] ([PackedByteArray], a DDS file decoded natively to RGBA8 instead of [code]normal_pixels[/code]; [code]dds_size_cap[/code] ([int], default [code]0[/code]) halves it until neither side exceeds the cap, and [code]resize_to[/code] ([int], default [code]0[/code]) resizes it to a square of that side unless it is already a power of two at least that large; [code]width[/code] and [code]height[/code] are overwritten with the decoded size, and the call returns [code]-1[/code] when the DDS cannot be decoded), [code]width[/code] ([int]), [code]height[/code] ([int]), [code]bytes_per_pixel[/code] ([int], default [code]4[/code]), [code]green_down[/code] ([bool], default [code]true[/code]), [code]max_side[/code] ([int], default [code]1024[/code]), [code]low_cut_fraction[/code] ([float], default [code]0.0[/code]), [code]clip_tail[/code] ([float], default [code]0.01[/code]), [code]output_format[/code] ([enum BakeFormat], default [constant FORMAT_R16]), [code]rdo_lambda[/code] ([float], default [code]0.0[/code]), [code]max_slope_residual[/code] ([float], default [code]0.0[/code], disabled when [code]&lt;= 0[/code]), [code]min_relief_texels[/code] ([float], default [code]0.0[/code], disabled when [code]&lt;= 0[/code]), and [code]generate_mipmaps[/code] ([bool], default [code]false[/code]; when [code]true[/code] with [constant FORMAT_BC4] or [constant FORMAT_R16], box-downsamples and encodes the full mipmap chain). If [code]max_slope_residual[/code] is exceeded or [code]scale * max(result_width, result_height)[/code] (using the solved output dimensions after [code]max_side[/code] clamping) is below [code]min_relief_texels[/code], encoding is skipped and [code]data[/code] is returned empty with [code]mip_count[/code] set to [code]0[/code] and [code]scale[/code], [code]reference_offset[/code], and [code]slope_residual[/code] populated.
 			</description>
 		</method>
 		<method name="enqueue_pack_texture">
@@ -293,6 +310,15 @@
 			<param index="0" name="spec" type="Dictionary" />
 			<description>
 				Rasters placed meshes into far shadow height texels. [param spec] holds [code]positions[/code], [code]mesh_triangle_counts[/code], [code]placement_meshes[/code], [code]matrices[/code], [code]min_cell_x[/code], [code]min_cell_y[/code], [code]max_cell_x[/code], [code]max_cell_y[/code], [code]cell_metres[/code], [code]texel_metres[/code], [code]texels_per_cell[/code], [code]sub_samples[/code], [code]spacing[/code] and optional [code]tests[/code] ([code]uvs[/code], [code]alphas[/code], [code]tri_test[/code], [code]test_mask[/code], [code]test_channel[/code], [code]test_threshold[/code], [code]test_dither[/code], [code]masks[/code], [code]mask_size[/code], [code]mask_channels[/code]). Returns [code]top[/code], [code]bottom[/code], [code]mask[/code] and [code]samples[/code], or an empty [Dictionary] when the input is rejected.
+			</description>
+		</method>
+		<method name="find_air_pockets_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Finds enclosed air pockets in a triangle soup purely in memory: voxelizes the triangles, dilates and floods the grid, fits an oriented box to each enclosed region against a flat-array BVH, and scores how closed each box is. Matches [code]AirPocketFinder.Find[/code] in [code]AirPockets.cs[/code]. Region fitting and the voxel passes run across [WorkerThreadPool] (serial when called from inside a pool task or when [code]max_threads[/code] is [code]1[/code]).
+				[param spec] requires [code]corners[/code] ([PackedVector3Array], three per triangle), [code]min[/code] and [code]max[/code] ([Vector3] grid bounds). Optional keys: [code]flags[/code] and [code]opacity[/code] ([PackedByteArray], one per triangle), [code]cell_size[/code], [code]opening_size[/code], [code]vertical_opening_size[/code], [code]min_volume[/code], [code]min_core_volume[/code], [code]min_height[/code], [code]min_width[/code], [code]blend_override[/code], [code]min_closure[/code], [code]min_wall_agreement[/code], [code]ground_heights[/code] ([PackedFloat32Array] of [code](ground_quads + 1)^2[/code], first index major), [code]ground_quads[/code], [code]ground_step[/code], [code]keep_cells[/code], and [code]max_threads[/code].
+				Returns [code]ok[/code], [code]version[/code], [code]pocket_count[/code], [code]pockets[/code] ([PackedFloat64Array], 16 values per pocket: center, axis_x, axis_z, size, blend, air volume, fill, closure), [code]pocket_open[/code], [code]pocket_wall_faces[/code], [code]nx[/code], [code]ny[/code], [code]nz[/code], [code]cell_size[/code], [code]radius[/code], [code]radius_y[/code], [code]region_count[/code] and, with [code]keep_cells[/code], [code]cells[/code]; or [code]ok = false[/code] with [code]error[/code].
 			</description>
 		</method>
 		<method name="get_backend" qualifiers="const">
@@ -367,7 +393,7 @@
 			<description>
 				Lists and reads audio through the Radicle library at [param radicle_lib_path] (archives and loose roots, no direct BA2 parsing or folder scans). Decompresses zlib-compressed BA2 chunks in parallel across worker threads, converts [code].fuz[/code], [code].xwm[/code], and PCM [code].wav[/code] entries into [code]GFUZ[/code] payloads with parallel SHA-256/CRC32/Zstd preparation, and commits all entries in deterministic sorted order into [param writer].
 				Optional [param options] keys: [code]codec[/code] ([int], default [code]3[/code] = NativeXwm; [code]1[/code] = LosslessDeltaBrotli, [code]2[/code] = ImaAdpcm), [code]filter[/code] ([String]), [code]limit[/code] ([int]), [code]loose_roots[/code] ([PackedStringArray]), [code]progress_callback[/code] ([Callable]), [code]wave_size[/code] ([int], default [code]512[/code]), [code]wav_compression_mode[/code] ([int], default [code]1[/code] = Zstd), and [code]skip_non_gnrl[/code] ([bool], default [code]true[/code]).
-				Returns a [Dictionary] with keys [code]ok[/code], [code]total[/code], [code]done[/code], [code]failed[/code], [code]fallback_count[/code], [code]fallback_entries[/code], [code]bytes_written[/code], [code]first_error[/code], and [code]elapsed_ms[/code].
+				Returns a [Dictionary] with keys [code]ok[/code], [code]total[/code], [code]done[/code], [code]failed[/code], [code]bytes_written[/code], [code]first_error[/code], and [code]elapsed_ms[/code].
 			</description>
 		</method>
 		<method name="pack_palette_atlas_v1">

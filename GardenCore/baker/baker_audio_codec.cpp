@@ -39,7 +39,8 @@ namespace GardenBaker {
 AudioEncodeResult encode_pcm_wav_to_gfuz(
 		AudioByteSpan p_raw_bytes,
 		AudioByteSpan p_lip,
-		GfuzCodec p_requested_codec);
+		GfuzCodec p_requested_codec,
+		const AudioPcmDecoder &p_decoder);
 
 namespace {
 
@@ -344,7 +345,8 @@ bool try_read_gfuz_header(AudioByteSpan p_data, GfuzParsedHeader &r_header) {
 AudioEncodeResult encode_audio_entry_to_gfuz(
 		const std::string &p_norm_game_path,
 		AudioByteSpan p_raw_bytes,
-		GfuzCodec p_requested_codec) {
+		GfuzCodec p_requested_codec,
+		const AudioPcmDecoder &p_decoder) {
 	const bool is_fuz = ends_with_ci(p_norm_game_path, ".fuz");
 	const AudioByteSpan lip = is_fuz ? extract_fuz_lip_block(p_raw_bytes) : AudioByteSpan{};
 
@@ -375,7 +377,7 @@ AudioEncodeResult encode_audio_entry_to_gfuz(
 		}
 	}
 
-	return encode_pcm_wav_to_gfuz(p_raw_bytes, lip, p_requested_codec);
+	return encode_pcm_wav_to_gfuz(p_raw_bytes, lip, p_requested_codec, p_decoder);
 }
 
 } // namespace GardenBaker
