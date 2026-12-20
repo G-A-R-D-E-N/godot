@@ -929,7 +929,8 @@ protected:
 		int samples = 1;
 		SceneShaderForwardClustered::ShaderSpecialization base_spec;
 	};
-	void _emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, bool p_pass2) const;
+	void _emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, int p_slot) const;
+	bool _try_emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, bool p_shadow_pass, bool p_pass2_only, bool p_color_pass) const;
 	bool _has_indirect_opaque_surfaces(PassMode p_depth_pass_mode, bool p_pass2_only) const;
 	bool _should_build_unified_hiz(RenderDataRD *p_render_data, bool p_using_ssr, bool p_using_ssil, PassMode p_depth_pass_mode);
 	void _resolve_depth_prepass_msaa(const Pass2PrepassContext &p_ctx, bool p_finish_depth);
