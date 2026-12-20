@@ -536,10 +536,10 @@ bool load_dds_mip_rgba8_from_bytes(
 	r_height = std::max(1, hdr.orig_height >> pick);
 	const uint64_t off = static_cast<uint64_t>(hdr.data_offset) + dds_block_chain_bytes(hdr.orig_width, hdr.orig_height, 0, pick, hdr.block_bytes);
 	const uint64_t lvl_bytes = dds_block_level_bytes(r_width, r_height, hdr.block_bytes);
-	if (off + lvl_bytes > file_buf.size()) {
+	if (off > p_dds_size || lvl_bytes > p_dds_size - off) {
 		return false;
 	}
-	const BcDecodeRequest dec_req{ hdr.godot_format, file_buf.data() + off, static_cast<size_t>(lvl_bytes), r_width, r_height, hdr.signed_rgtc };
+	const BcDecodeRequest dec_req{ hdr.godot_format, p_dds_bytes + off, static_cast<size_t>(lvl_bytes), r_width, r_height, hdr.signed_rgtc };
 	return decode_bc_level_to_rgba8(dec_req, r_rgba8);
 }
 

@@ -392,14 +392,14 @@ bool decode_nif_part(
 		std::vector<NpcPartMeshData> &r_out_parts,
 		BatchCounters &r_counters,
 		String &r_error) {
-	if (p_abi == nullptr) {
-		r_error = vformat("Radicle ABI not loaded for part '%s'", p_part.name);
-		return false;
-	}
-
 	const uint8_t *ptr = nullptr;
 	size_t len = 0;
 	if (!load_nif_bytes(p_part, ptr, len, r_error)) {
+		return false;
+	}
+
+	if (p_abi == nullptr) {
+		r_error = vformat("Radicle ABI not loaded for part '%s'", p_part.name);
 		return false;
 	}
 
