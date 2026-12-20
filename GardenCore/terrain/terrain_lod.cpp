@@ -33,9 +33,10 @@ PackedByteArray GardenTerrainLod::prepare_v1(const PackedInt32Array &p_tiles, co
 	PackedByteArray flags;
 	flags.resize(count);
 	uint8_t *output = flags.ptrw();
+	const GardenTerrain::EdgeGrid grid{ p_min_level, p_root_level, p_width, p_height };
 	for (int i = 0; i < count; ++i) {
 		const int32_t *tile = tiles + i * 3;
-		output[i] = GardenTerrain::edge_flags(tile[0], tile[1], tile[2], p_min_level, p_root_level, p_width, p_height, contains, pinned);
+		output[i] = GardenTerrain::edge_flags(GardenTerrain::EdgeTile{ tile[0], tile[1], tile[2] }, grid, contains, pinned);
 	}
 	bounds = p_bounds;
 	return flags;
