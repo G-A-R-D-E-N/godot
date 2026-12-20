@@ -64,6 +64,13 @@
 				Pure in-memory HLOD ambient occlusion baker replacing C# [code]HlodAoSelfBake.SelfOcclusion[/code], [code]HlodAoBake.TransferSource[/code], and [code]HlodAoBake.MatchExponent[/code]. Dispatches via [param spec][code]["mode"][/code]: [code]"self"[/code] (default) builds a per-model 16-bin SAH BVH and traces hemisphere self-occlusion across [WorkerThreadPool] with twin deduplication and 4-neighbour IDW fill; [code]"transfer"[/code] builds a world-space source BVH and transfers barycentric AO (and optional multi-channel light) under normal-angle penalty with optional [code]match_areas[/code] exponent adjustment; [code]"match_exponent"[/code] runs log-space bisection and optional [code]raise_values[/code]. Returns a [Dictionary] with [code]ok = true[/code] and mode outputs, or [code]ok = false[/code] with [code]error[/code] when inputs are invalid.
 			</description>
 		</method>
+		<method name="bake_hlod_layers_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Pure in-memory HLOD layer mip-chain packer and BC compressor that reuses the built-in [code]baker_cpu_bc[/code] encoders (RGBA albedo [code]FORMAT_BC3[/code]/[code]FORMAT_BC7[/code], RG roughness/AO/normal [code]FORMAT_BC5[/code], plus [code]FORMAT_BC1[/code]/[code]FORMAT_BC2[/code]/[code]FORMAT_BC4[/code]/[code]FORMAT_RGBA8[/code]/[code]FORMAT_R16[/code]/[code]FORMAT_R32F[/code]). [param spec] takes a [code]layers[/code] [Array] of layer dictionaries (each with [code]width[/code], [code]height[/code], [code]format[/code], optional [code]rdo_lambda[/code], [code]generate_mips[/code], [code]mip_flags[/code], [code]alpha_coverage_threshold[/code], and one of [code]rgba_levels[/code], [code]float_levels[/code], [code]rgba8[/code], or [code]rgbaf[/code]) plus optional [code]max_threads[/code]. Encodes mip levels and 4-row-aligned block strips across [WorkerThreadPool] with a deterministic serial fallback and returns [code]ok[/code], [code]error[/code], and [code]layers[/code] containing packed [code]data[/code], [code]mip_dims[/code], [code]mip_offsets[/code], [code]mip_sizes[/code], [code]mip_count[/code], [code]block_count[/code], and [code]byte_size[/code].
+			</description>
+		</method>
 		<method name="bake_hlod_mips_v1">
 			<return type="Dictionary" />
 			<param index="0" name="spec" type="Dictionary" />

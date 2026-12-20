@@ -67,6 +67,7 @@ baker_sources = [
     "baker_hlod_atlas_rebake_overlay.cpp",
     "baker_hlod_atlas_rebake_raster.cpp",
     "baker_hlod_layer.cpp",
+    "baker_hlod_layers_pack.cpp",
     "baker_hlod_mega_chunks.cpp",
     "baker_hlod_mega_chunks_dag.cpp",
     "baker_hlod_mega_chunks_math.cpp",
