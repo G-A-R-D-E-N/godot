@@ -2643,14 +2643,26 @@ MaterialStorage::ShaderData *MaterialStorage::material_get_shader_data(RID p_mat
 void MaterialStorage::material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
-	garden_ray_scene_material_changed(p_material);
 
 	if (p_value.get_type() == Variant::NIL) {
+		if (!material->params.has(p_param)) {
+			return;
+		}
 		material->params.erase(p_param);
 	} else {
-		ERR_FAIL_COND(p_value.get_type() == Variant::OBJECT); //object not allowed
-		material->params[p_param] = p_value;
+		const Variant::Type val_type = p_value.get_type();
+		ERR_FAIL_COND(val_type == Variant::OBJECT);
+		Variant *existing = material->params.getptr(p_param);
+		if (existing != nullptr && val_type <= Variant::RID && existing->get_type() == val_type && existing->hash_compare(p_value)) {
+			return;
+		}
+		if (existing != nullptr) {
+			*existing = p_value;
+		} else {
+			material->params.insert(p_param, p_value);
+		}
 	}
+	garden_ray_scene_material_changed(p_material);
 
 	if (material->shader && material->shader->data) { //shader is valid
 		bool is_texture = material->shader->data->is_parameter_texture(p_param);
