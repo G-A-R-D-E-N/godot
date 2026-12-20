@@ -41,6 +41,7 @@
 #include "baker_npc_rig_batch.h"
 #include "baker_openpbr_heights.h"
 #include "baker_openpbr_slots.h"
+#include "baker_palette_atlas.h"
 #include "baker_palette_bake.h"
 #include "baker_resource_batch.h"
 #include "baker_scene_emitter.h"
@@ -519,6 +520,10 @@ Dictionary GardenTextureBaker::pack_animation_batch_to_gpak(
 	return GardenBaker::execute_animation_batch(p_virtual_paths, p_items, p_writer, p_compression_mode);
 }
 
+Dictionary GardenTextureBaker::pack_palette_atlas_v1(const Dictionary &p_spec) {
+	return GardenBaker::pack_palette_atlas_v1(p_spec);
+}
+
 Array GardenTextureBaker::palette_bake_batch(const Array &p_specs) {
 	return GardenBaker::palette_bake_batch(p_specs);
 }
@@ -626,6 +631,7 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("pack_animation_batch_to_gpak", "virtual_paths", "items", "writer", "compression_mode"),
 			&GardenTextureBaker::pack_animation_batch_to_gpak,
 			DEFVAL(GpakWriter::COMPRESSION_ZSTD));
+	ClassDB::bind_method(D_METHOD("pack_palette_atlas_v1", "spec"), &GardenTextureBaker::pack_palette_atlas_v1);
 	ClassDB::bind_method(D_METHOD("palette_bake_batch", "specs"), &GardenTextureBaker::palette_bake_batch);
 	ClassDB::bind_method(D_METHOD("composite_tint_layers_batch", "specs"), &GardenTextureBaker::composite_tint_layers_batch);
 	ClassDB::bind_method(D_METHOD("apply_rgb_luts", "pixels", "luts"), &GardenTextureBaker::apply_rgb_luts);
