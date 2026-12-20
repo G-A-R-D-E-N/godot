@@ -266,6 +266,7 @@ void VisbufPass::_free_work_buffers() {
 		&resolve_frame_ubo,
 		&classify_hiz_ubo,
 		&live_clusters_buffer,
+		&live_surfaces_buffer,
 		&live_meshlets_buffer,
 		&live_instances_buffer,
 		&live_vertices_buffer,
@@ -591,6 +592,8 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 
 	RD::Uniform u7(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>{ nearest_hiz_sampler, hiz_ready ? p_frame.hiz_texture : dummy_rg16f_tex });
 	RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, classify_hiz_ubo);
+	const bool gpu_expand = (p_inputs.live_surface_count > 0 && p_inputs.live_surfaces_buffer.is_valid());
+	RD::Uniform u9(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, gpu_expand ? p_inputs.live_surfaces_buffer : p_inputs.visible_clusters_buffer);
 
 	ClassifyPushConstant pc = {};
 	_store_projection(p_frame.view_proj, pc.view_proj);
@@ -602,16 +605,16 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.camera_pos[1] = float(p_frame.camera_position.y);
 	pc.camera_pos[2] = float(p_frame.camera_position.z);
 	pc.camera_pos[3] = 0.0f;
-	pc.visible_cluster_count = p_inputs.visible_cluster_count;
+	pc.visible_cluster_count = gpu_expand ? p_inputs.live_surface_count : p_inputs.visible_cluster_count;
 	pc.max_sw_clusters = max_clusters_capacity;
 	pc.max_hw_draws = max_clusters_capacity;
-	pc.flags = is_visbuf_sw_raster_enabled() ? 1u : 0u;
+	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (gpu_expand ? 2u : 0u);
 
 	RD::ComputeListID cl = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(cl, classify_pipeline);
-	rd->compute_list_bind_uniform_set(cl, usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8), 0);
+	rd->compute_list_bind_uniform_set(cl, usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8, u9), 0);
 	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-	rd->compute_list_dispatch(cl, (p_inputs.visible_cluster_count + 63u) / 64u, 1u, 1u);
+	rd->compute_list_dispatch(cl, gpu_expand ? p_inputs.live_surface_count : ((p_inputs.visible_cluster_count + 63u) / 64u), 1u, 1u);
 	rd->compute_list_end();
 }
 

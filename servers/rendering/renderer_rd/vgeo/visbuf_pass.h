@@ -65,12 +65,14 @@ public:
 
 	struct SceneInputs {
 		RID visible_clusters_buffer;
+		RID live_surfaces_buffer;
 		RID meshlet_desc_buffer;
 		RID instance_desc_buffer;
 		RID resident_vertex_buffer;
 		RID packed_triangles_buffer;
 		RID material_table_buffer;
 		uint32_t visible_cluster_count = 0;
+		uint32_t live_surface_count = 0;
 		uint32_t material_count = 0;
 		uint32_t active_bucket_count = MAX_MATERIAL_BUCKETS;
 	};
@@ -224,6 +226,7 @@ private:
 	RID classify_hiz_ubo;
 	RID nearest_hiz_sampler;
 	RID live_clusters_buffer;
+	RID live_surfaces_buffer;
 	RID live_meshlets_buffer;
 	RID live_instances_buffer;
 	RID live_vertices_buffer;
@@ -252,8 +255,10 @@ private:
 		float scale_and_flags[4];
 	};
 	LocalVector<PendingClusterRefGpu> pending_clusters;
+	LocalVector<PendingClusterRefGpu> pending_surfaces;
 	LocalVector<PendingInstanceDescGpu> pending_instances;
 	uint32_t pending_surface_count = 0;
+	uint32_t pending_cluster_total = 0;
 	VisbufMaterialTable material_table;
 	SceneInputs live_frame_inputs;
 	FrameParams live_frame_params;

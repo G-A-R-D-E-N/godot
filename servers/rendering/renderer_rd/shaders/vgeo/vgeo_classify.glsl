@@ -8,7 +8,7 @@
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
-layout(set = 0, binding = 0, std430) readonly buffer VisibleClustersBuffer {
+layout(set = 0, binding = 0, std430) buffer VisibleClustersBuffer {
 	VisbufClusterRef clusters[];
 } visible_clusters;
 
@@ -45,6 +45,10 @@ layout(set = 0, binding = 8, std140) uniform ClassifyHizUBO {
 	mat4 prev_view_proj;
 	vec4 hiz_size_mips;
 } hiz_ubo;
+
+layout(set = 0, binding = 9, std430) readonly buffer LiveSurfacesBuffer {
+	VisbufClusterRef surfaces[];
+} live_surfaces;
 
 layout(push_constant, std430) uniform Params {
 	mat4 view_proj;
@@ -88,13 +92,7 @@ float vgeo_estimate_max_tri_px(MeshletDesc p_meshlet, MeshletInstanceDesc p_inst
 	return cluster_diameter_px / max(tri_sqrt * 0.5, 1.0);
 }
 
-void main() {
-	uint slot = gl_GlobalInvocationID.x;
-	if (slot >= params.visible_cluster_count) {
-		return;
-	}
-
-	VisbufClusterRef cref = visible_clusters.clusters[slot];
+void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 	MeshletDesc m = meshlet_descs.meshlets[cref.meshlet_index];
 	if (m.triangle_count == 0u || m.vertex_count == 0u) {
 		return;
@@ -163,13 +161,24 @@ void main() {
 			}
 		}
 	}
+
+	uint out_slot = cref.visible_cluster_id;
+	if (p_write_out) {
+		out_slot = atomicAdd(hw_draw_count.pad0, 1u);
+		if (out_slot >= params.max_hw_draws) {
+			return;
+		}
+		cref.visible_cluster_id = out_slot;
+		visible_clusters.clusters[out_slot] = cref;
+	}
+
 	bool fits_sw_limits = (m.vertex_count <= VGEO_VISBUF_MAX_VERTICES) && (m.triangle_count <= VGEO_VISBUF_MAX_TRIANGLES);
 	float est_tri_px = vgeo_estimate_max_tri_px(m, inst, world_center, world_radius);
 
 	if (sw_enabled && !alpha_clip && fits_sw_limits && est_tri_px <= params.viewport_and_thresh.z) {
 		uint dst = atomicAdd(sw_dispatch.cmd.x, 1u);
 		if (dst < params.max_sw_clusters) {
-			sw_queue.cluster_slots[dst] = slot;
+			sw_queue.cluster_slots[dst] = out_slot;
 		}
 		return;
 	}
@@ -180,7 +189,33 @@ void main() {
 		draw_cmd.vertex_count = m.triangle_count * (double_sided ? 6u : 3u);
 		draw_cmd.instance_count = 1u;
 		draw_cmd.first_vertex = 0u;
-		draw_cmd.first_instance = slot;
+		draw_cmd.first_instance = out_slot;
 		hw_draws.draws[hw_idx] = draw_cmd;
 	}
+}
+
+void main() {
+	if ((params.flags & 2u) != 0u) {
+		uint surf_idx = gl_WorkGroupID.x;
+		if (surf_idx >= params.visible_cluster_count) {
+			return;
+		}
+		VisbufClusterRef s = live_surfaces.surfaces[surf_idx];
+		uint m_cnt = s.visible_cluster_id;
+		for (uint m = gl_LocalInvocationID.x; m < m_cnt; m += 64u) {
+			VisbufClusterRef cref;
+			cref.meshlet_index = s.meshlet_index + m;
+			cref.instance_index = s.instance_index;
+			cref.visible_cluster_id = 0u;
+			cref.material_id = s.material_id;
+			process_cluster(cref, true);
+		}
+		return;
+	}
+
+	uint slot = gl_GlobalInvocationID.x;
+	if (slot >= params.visible_cluster_count) {
+		return;
+	}
+	process_cluster(visible_clusters.clusters[slot], false);
 }
