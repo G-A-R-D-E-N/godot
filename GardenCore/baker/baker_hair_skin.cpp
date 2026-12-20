@@ -36,30 +36,10 @@
 #include "core/object/worker_thread_pool.h"
 #include "core/variant/variant.h"
 
-#include <algorithm>
-#include <cmath>
-#include <cstdint>
-
 namespace GardenBaker {
 namespace {
 
-using hair_skin_detail::build_spatial_hash;
-using hair_skin_detail::ClosestHit;
-using hair_skin_detail::expand_bounds;
-using hair_skin_detail::HairSkinGrid;
-using hair_skin_detail::k_chunk_size;
-using hair_skin_detail::k_default_cell_size;
-using hair_skin_detail::k_default_reach;
-using hair_skin_detail::k_degenerate_cross_sq;
-using hair_skin_detail::query_single_point;
-using hair_skin_detail::QueryProbe;
-using hair_skin_detail::read_pos;
-using hair_skin_detail::SkinTri;
-using hair_skin_detail::vec3_cross;
-using hair_skin_detail::vec3_is_finite;
-using hair_skin_detail::vec3_len_sq;
-using hair_skin_detail::vec3_sub;
-using hair_skin_detail::Vec3d;
+using namespace hair_skin_detail;
 
 struct HairSkinSpec {
 	PackedFloat32Array positions;
