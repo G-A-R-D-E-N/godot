@@ -38,6 +38,7 @@
 #include "baker_gpak_writer.h"
 #include "baker_hair_scalp_cap.h"
 #include "baker_hex_tiling.h"
+#include "baker_hlod_layers_pack.h"
 #include "baker_nif_converter.h"
 #include "baker_npc_rig_batch.h"
 #include "baker_openpbr_heights.h"
@@ -582,6 +583,10 @@ Dictionary GardenTextureBaker::far_shadow_raster_region(const Dictionary &p_spec
 	request.tests = p_spec.get("tests", Dictionary());
 	return GardenBaker::far_shadow_raster_region(request);
 }
+Dictionary GardenTextureBaker::bake_hlod_layers_v1(const Dictionary &p_spec) {
+	return GardenBaker::bake_hlod_layers_v1(p_spec);
+}
+
 void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_backend"), &GardenTextureBaker::get_backend);
 	ClassDB::bind_method(D_METHOD("get_backend_name"), &GardenTextureBaker::get_backend_name);
@@ -705,6 +710,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_hlod_layers_batch", "specs", "max_threads"),
 			&GardenTextureBaker::bake_hlod_layers_batch,
 			DEFVAL(0));
+	ClassDB::bind_method(
+			D_METHOD("bake_hlod_layers_v1", "spec"),
+			&GardenTextureBaker::bake_hlod_layers_v1);
 	ClassDB::bind_method(
 			D_METHOD("build_hlod_mega_chunks_v1", "spec"),
 			&GardenTextureBaker::build_hlod_mega_chunks_v1);

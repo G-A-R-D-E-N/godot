@@ -212,6 +212,7 @@ public:
 	String locate_loose_cached(int64_t p_session_id, const PackedStringArray &p_rel_paths);
 	void close_loose_cache_session(int64_t p_session_id);
 	Array bake_hlod_layers_batch(const Array &p_specs, int p_max_threads = 0);
+	Dictionary bake_hlod_layers_v1(const Dictionary &p_spec);
 	Dictionary build_hlod_mega_chunks_v1(const Dictionary &p_spec);
 };
 
