@@ -70,6 +70,8 @@ baker_sources = [
     "baker_hlod_mega_chunks.cpp",
     "baker_hlod_mega_chunks_dag.cpp",
     "baker_hlod_mega_chunks_math.cpp",
+    "baker_hlod_mips.cpp",
+    "baker_hlod_mips_post.cpp",
     "baker_impostor_api.cpp",
     "baker_impostor_push_pull.cpp",
     "baker_impostor_trace.cpp",
