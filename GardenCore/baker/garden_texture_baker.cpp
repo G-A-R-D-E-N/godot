@@ -532,6 +532,10 @@ Dictionary GardenTextureBaker::pack_animation_batch_to_gpak_v1(
 	return GardenBaker::execute_animation_batch_to_gpak_v1(p_entries, p_output_path, p_options);
 }
 
+Dictionary GardenTextureBaker::compile_animation_clips_v1(const Array &p_entries, const Dictionary &p_options) {
+	return GardenBaker::execute_animation_clips_compile_v1(p_entries, p_options);
+}
+
 Dictionary GardenTextureBaker::pack_palette_atlas_v1(const Dictionary &p_spec) {
 	return GardenBaker::pack_palette_atlas_v1(p_spec);
 }
@@ -654,6 +658,10 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("pack_animation_batch_to_gpak_v1", "entries", "output_path", "options"),
 			&GardenTextureBaker::pack_animation_batch_to_gpak_v1,
 			DEFVAL(String()),
+			DEFVAL(Dictionary()));
+	ClassDB::bind_method(
+			D_METHOD("compile_animation_clips_v1", "entries", "options"),
+			&GardenTextureBaker::compile_animation_clips_v1,
 			DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("pack_palette_atlas_v1", "spec"), &GardenTextureBaker::pack_palette_atlas_v1);
 	ClassDB::bind_method(D_METHOD("palette_bake_batch", "specs"), &GardenTextureBaker::palette_bake_batch);

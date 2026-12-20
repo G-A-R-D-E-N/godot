@@ -114,9 +114,12 @@ bool all_clip_keys_finite(const AnimClipSpec &p_clip) {
 	return true;
 }
 
-bool check_clip_tracks(const AnimClipSpec &p_clip, String &r_err) {
+bool check_clip_tracks(const AnimClipSpec &p_clip, bool p_allow_empty, String &r_err) {
 	const int64_t track_count = p_clip.track_paths.size();
 	if (track_count <= 0) {
+		if (p_allow_empty && p_clip.translations.is_empty() && p_clip.rotations.is_empty() && p_clip.scales.is_empty()) {
+			return true;
+		}
 		r_err = "Animation clip has no tracks";
 		return false;
 	}
@@ -138,7 +141,7 @@ bool check_clip_tracks(const AnimClipSpec &p_clip, String &r_err) {
 	return true;
 }
 
-Error parse_clip_spec(const Dictionary &p_dict, AnimClipSpec &r_clip, String &r_err) {
+Error parse_clip_spec(const Dictionary &p_dict, AnimClipSpec &r_clip, bool p_allow_empty, String &r_err) {
 	r_clip.length = float(p_dict.get("length", -1.0));
 	r_clip.key_count = int64_t(p_dict.get("key_count", 0));
 	r_clip.loop_mode = int(p_dict.get("loop_mode", 0));
@@ -159,7 +162,7 @@ Error parse_clip_spec(const Dictionary &p_dict, AnimClipSpec &r_clip, String &r_
 		r_err = "Animation clip loop_mode out of range";
 		return ERR_INVALID_PARAMETER;
 	}
-	if (!check_clip_tracks(r_clip, r_err)) {
+	if (!check_clip_tracks(r_clip, p_allow_empty, r_err)) {
 		return ERR_INVALID_PARAMETER;
 	}
 	if (!all_clip_keys_finite(r_clip)) {
@@ -201,7 +204,7 @@ Error parse_raw_bytes_payload(const Dictionary &p_dict, AnimBatchItem &r_item, S
 	return OK;
 }
 
-Error parse_entry_payload(const Dictionary &p_dict, AnimBatchItem &r_item, String &r_err) {
+Error parse_entry_payload(const Dictionary &p_dict, AnimBatchItem &r_item, bool p_allow_empty, String &r_err) {
 	const bool has_bytes = p_dict.has("bytes");
 	const bool has_clip = p_dict.has("clip");
 	if (has_bytes && has_clip) {
@@ -217,17 +220,17 @@ Error parse_entry_payload(const Dictionary &p_dict, AnimBatchItem &r_item, Strin
 			return ERR_INVALID_PARAMETER;
 		}
 		r_item.is_clip = true;
-		return parse_clip_spec(Dictionary(p_dict["clip"]), r_item.clip, r_err);
+		return parse_clip_spec(Dictionary(p_dict["clip"]), r_item.clip, p_allow_empty, r_err);
 	}
 	if (has_inline_clip_keys(p_dict)) {
 		r_item.is_clip = true;
-		return parse_clip_spec(p_dict, r_item.clip, r_err);
+		return parse_clip_spec(p_dict, r_item.clip, p_allow_empty, r_err);
 	}
 	r_err = "Entry missing 'bytes' or clip specification";
 	return ERR_INVALID_PARAMETER;
 }
 
-Error parse_single_entry(const Variant &p_raw, AnimBatchItem &r_item, String &r_err) {
+Error parse_single_entry(const Variant &p_raw, AnimBatchItem &r_item, bool p_allow_empty, String &r_err) {
 	if (p_raw.get_type() != Variant::DICTIONARY) {
 		r_err = "Entry must be a Dictionary";
 		return ERR_INVALID_PARAMETER;
@@ -246,7 +249,7 @@ Error parse_single_entry(const Variant &p_raw, AnimBatchItem &r_item, String &r_
 	if (flag_err != OK) {
 		return flag_err;
 	}
-	return parse_entry_payload(dict, r_item, r_err);
+	return parse_entry_payload(dict, r_item, p_allow_empty, r_err);
 }
 
 Error parse_all_entries(const Array &p_entries, std::vector<AnimBatchItem> &r_items, AnimBatchCounts &r_counts, String &r_err) {
@@ -260,7 +263,7 @@ Error parse_all_entries(const Array &p_entries, std::vector<AnimBatchItem> &r_it
 	seen.reserve(static_cast<size_t>(count));
 	for (int64_t i = 0; i < count; i++) {
 		AnimBatchItem item;
-		const Error err = parse_single_entry(p_entries[i], item, r_err);
+		const Error err = parse_single_entry(p_entries[i], item, false, r_err);
 		if (err != OK) {
 			r_err = vformat("entry[%d]: %s", i, r_err);
 			return err;
@@ -516,6 +519,60 @@ Error collect_packed_entries(const std::vector<AnimBatchItem> &p_items, const st
 }
 
 } // namespace
+
+Dictionary execute_animation_clips_compile_v1(const Array &p_entries, const Dictionary &p_options) {
+	const int max_threads = int(p_options.get("max_threads", 0));
+	Dictionary out;
+	Array results;
+	out["ok"] = false;
+	out["results"] = results;
+	out["thread_count_used"] = 0;
+	if (max_threads < 0) {
+		out["error_message"] = "max_threads must be >= 0";
+		return out;
+	}
+	std::vector<AnimBatchItem> items;
+	std::vector<size_t> slot_of_item;
+	std::vector<String> slot_errors(static_cast<size_t>(p_entries.size()));
+	for (int64_t i = 0; i < p_entries.size(); i++) {
+		AnimBatchItem item;
+		String err;
+		if (parse_single_entry(p_entries[i], item, true, err) != OK) {
+			slot_errors[static_cast<size_t>(i)] = err;
+		} else if (!item.is_clip) {
+			slot_errors[static_cast<size_t>(i)] = "Entry must carry a clip specification";
+		} else {
+			items.push_back(std::move(item));
+			slot_of_item.push_back(static_cast<size_t>(i));
+		}
+	}
+	std::vector<AnimCompiledItem> compiled;
+	int threads = 1;
+	run_clip_compile_phase(items, max_threads, compiled, threads);
+	std::vector<int64_t> item_of_slot(static_cast<size_t>(p_entries.size()), -1);
+	for (size_t i = 0; i < slot_of_item.size(); i++) {
+		item_of_slot[slot_of_item[i]] = static_cast<int64_t>(i);
+	}
+	bool all_ok = true;
+	for (int64_t i = 0; i < p_entries.size(); i++) {
+		Dictionary res;
+		const int64_t idx = item_of_slot[static_cast<size_t>(i)];
+		const bool ok = idx >= 0 && compiled[static_cast<size_t>(idx)].status == OK;
+		res["ok"] = ok;
+		if (idx >= 0) {
+			res["path"] = items[static_cast<size_t>(idx)].path;
+			res["bytes"] = compiled[static_cast<size_t>(idx)].bytes;
+			res["error"] = compiled[static_cast<size_t>(idx)].error;
+		} else {
+			res["error"] = slot_errors[static_cast<size_t>(i)];
+		}
+		all_ok = all_ok && ok;
+		results.push_back(res);
+	}
+	out["ok"] = all_ok;
+	out["thread_count_used"] = threads;
+	return out;
+}
 
 Dictionary execute_animation_batch_to_gpak_v1(const Array &p_entries, const String &p_output_path, const Dictionary &p_options) {
 	AnimBatchCounts counts;

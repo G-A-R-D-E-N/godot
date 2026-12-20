@@ -214,6 +214,15 @@
 				Returns a [Dictionary] with [code]ok[/code], [code]error[/code], [code]positions[/code], [code]normals[/code], [code]uvs[/code], [code]density[/code], [code]skin_triangle[/code], [code]skin_bary[/code], [code]vertex_count[/code], [code]points_projected[/code], [code]beyond_reach[/code], [code]off_scalp[/code], [code]roots_off_skin[/code], and [code]unbound_count[/code].
 			</description>
 		</method>
+		<method name="compile_animation_clips_v1">
+			<return type="Dictionary" />
+			<param index="0" name="entries" type="Array" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Compiles each clip entry of [param entries] into binary [code]RSRC[/code] v6 [Animation] bytes in parallel, without packing them, so a caller can write loose [code].res[/code] or [code].anim[/code] files. Entries use the same [code]path[/code] and [code]clip[/code] shape as [method pack_animation_batch_to_gpak_v1], except that a clip with no tracks is accepted and an entry holding [code]bytes[/code] is rejected.
+				Returns [code]ok[/code] (every entry compiled), [code]results[/code] (one [Dictionary] per entry, in order, with [code]ok[/code], [code]path[/code], [code]bytes[/code] and [code]error[/code]) and [code]thread_count_used[/code]. A bad entry fails alone. [code]max_threads[/code] in [param options] caps the workers.
+			</description>
+		</method>
 		<method name="composite_tint_layers_batch">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />

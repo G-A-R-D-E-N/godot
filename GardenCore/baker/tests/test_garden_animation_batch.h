@@ -31,11 +31,14 @@
 #pragma once
 
 #include "core/io/dir_access.h"
+#include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
 #include "GardenCore/gpak/gpak_archive.h"
 #include "GardenCore/gpak/gpak_writer.h"
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
+#include "GardenCore/baker/baker_anim_gpak.h"
 #include "GardenCore/baker/baker_animation_batch.h"
 
 namespace TestGardenAnimationBatch {
@@ -130,6 +133,75 @@ TEST_CASE("[GardenTextureBaker] animation batch packs good items and counts bad 
 	REQUIRE(writer->finish() == OK);
 	CHECK(GpakArchive::verify(gpak_path, true));
 	DirAccess::remove_absolute(gpak_path);
+}
+
+TEST_CASE("[GardenTextureBaker] compile_animation_clips_v1 matches the in-memory clip and isolates bad entries") {
+	const float length = 1.0f / 3.0f;
+	const PackedStringArray paths = { "Skeleton3D:a", "Skeleton3D:b" };
+	Dictionary good = make_clip_spec(length, 7, paths);
+	Dictionary meta = good["meta"];
+	meta["hkx_stamp"] = String("stamp");
+	Dictionary empty_clip = make_clip_spec(0.5f, 3, PackedStringArray());
+	Dictionary bad = make_clip_spec(1.0f, 2, { "Skeleton3D:a" });
+	bad["key_count"] = 0;
+
+	Array entries;
+	for (const Dictionary &clip : { good, empty_clip, bad }) {
+		Dictionary entry;
+		entry["path"] = String("clip") + itos(entries.size());
+		entry["clip"] = clip;
+		entries.push_back(entry);
+	}
+	Dictionary raw;
+	raw["path"] = "raw";
+	raw["bytes"] = PackedByteArray({ 1, 2, 3 });
+	entries.push_back(raw);
+
+	const Dictionary out = GardenBaker::execute_animation_clips_compile_v1(entries);
+	CHECK_FALSE(bool(out["ok"]));
+	const Array results = out["results"];
+	REQUIRE(results.size() == 4);
+	CHECK(bool(Dictionary(results[0])["ok"]));
+	CHECK(bool(Dictionary(results[1])["ok"]));
+	CHECK_FALSE(bool(Dictionary(results[2])["ok"]));
+	CHECK_FALSE(String(Dictionary(results[2])["error"]).is_empty());
+	CHECK_FALSE(bool(Dictionary(results[3])["ok"]));
+
+	const String res_path = TestUtils::get_temp_path("test_compile_animation_clip.res");
+	{
+		Ref<FileAccess> f = FileAccess::open(res_path, FileAccess::WRITE);
+		REQUIRE(f.is_valid());
+		f->store_buffer(PackedByteArray(Dictionary(results[0])["bytes"]));
+	}
+	Ref<Animation> loaded = ResourceLoader::load(res_path, "Animation");
+	REQUIRE(loaded.is_valid());
+	String error;
+	const Ref<Animation> expected = GardenBaker::build_animation_clip(good, error);
+	REQUIRE(expected.is_valid());
+	REQUIRE(loaded->get_track_count() == expected->get_track_count());
+	CHECK(loaded->get_length() == expected->get_length());
+	CHECK(loaded->get_step() == expected->get_step());
+	for (int t = 0; t < loaded->get_track_count(); t++) {
+		CHECK(loaded->track_get_type(t) == expected->track_get_type(t));
+		CHECK(loaded->track_get_path(t) == expected->track_get_path(t));
+		REQUIRE(loaded->track_get_key_count(t) == expected->track_get_key_count(t));
+		for (int k = 0; k < loaded->track_get_key_count(t); k++) {
+			CHECK(loaded->track_get_key_time(t, k) == expected->track_get_key_time(t, k));
+			CHECK(loaded->track_get_key_value(t, k) == expected->track_get_key_value(t, k));
+		}
+	}
+	CHECK(String(loaded->get_meta("hkx_stamp")) == "stamp");
+	DirAccess::remove_absolute(res_path);
+
+	Ref<FileAccess> f2 = FileAccess::open(res_path, FileAccess::WRITE);
+	REQUIRE(f2.is_valid());
+	f2->store_buffer(PackedByteArray(Dictionary(results[1])["bytes"]));
+	f2.unref();
+	Ref<Animation> empty_loaded = ResourceLoader::load(res_path, "Animation");
+	REQUIRE(empty_loaded.is_valid());
+	CHECK(empty_loaded->get_track_count() == 0);
+	CHECK(empty_loaded->get_length() == 0.5);
+	DirAccess::remove_absolute(res_path);
 }
 
 } // namespace TestGardenAnimationBatch
