@@ -185,6 +185,8 @@ inline void parse_nif_job(const Dictionary &p_d, NifBatchJob &r_job) {
 	r_job.bake_vertex_occlusion = bool(p_d.get("bake_vertex_occlusion", true));
 	r_job.detect_sky_cover = bool(p_d.get("detect_sky_cover", true));
 	r_job.read_collision = bool(p_d.get("read_collision", true));
+	r_job.unwrap_texel_size = float(p_d.get("unwrap_texel_size", 0.0f));
+	r_job.mesh_lods = bool(p_d.get("mesh_lods", false));
 	r_job.pick_rule = static_cast<NifPickRule>(std::clamp(int(p_d.get("pick_rule", 0)), 0, 2));
 	r_job.pick_only_layer = static_cast<uint32_t>(int64_t(p_d.get("pick_only_collision_layer", int64_t(NIF_DEFAULT_PICK_ONLY_LAYER_BIT))));
 	parse_layer_filter(p_d, r_job.layer_filter);

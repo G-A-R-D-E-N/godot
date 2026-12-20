@@ -109,7 +109,7 @@
 			<param index="1" name="specs" type="Array" />
 			<param index="2" name="writer" type="GpakWriter" default="null" />
 			<description>
-				Converts a batch of NIF meshes to Godot binary [code].scn[/code] payloads in parallel C++ worker threads. Each NIF is read through the Radicle native library at [param radicle_lib_path], then gets skin rest-pose, collision, sky cover, vertex occlusion and scene emission. When [param writer] is provided, each scene is compressed with Zstd and committed directly into [param writer]; when [param writer] is [code]null[/code], raw [code]scn_bytes[/code] are returned per item. Items the native path cannot handle return [code]fallback = true[/code] without failing the rest of the batch.
+				Converts a batch of NIF meshes to Godot binary [code].scn[/code] payloads in parallel C++ worker threads. Each NIF is read through the Radicle native library at [param radicle_lib_path], then gets skin rest-pose, collision, sky cover, vertex occlusion and scene emission. A spec with [code]unwrap_texel_size[/code] greater than zero also gets lightmap UV2 from xatlas per mesh chunk (no vertex occlusion for that NIF), and [code]mesh_lods[/code] adds meshoptimizer LODs to each surface. When [param writer] is provided, each scene is compressed with Zstd and committed directly into [param writer]; when [param writer] is [code]null[/code], raw [code]scn_bytes[/code] are returned per item. Items the native path cannot handle return [code]fallback = true[/code] without failing the rest of the batch.
 			</description>
 		</method>
 		<method name="bake_openpbr_haze_retro_batch_to_gpak">
@@ -317,6 +317,12 @@
 			<return type="bool" />
 			<description>
 				Returns [code]true[/code] if the local Vulkan compute backend is active and ready.
+			</description>
+		</method>
+		<method name="nif_batch_geometry_passes_supported" qualifiers="const">
+			<return type="bool" />
+			<description>
+				Returns [code]true[/code] when this build can run the [code]unwrap_texel_size[/code] (lightmap UV unwrap) and [code]mesh_lods[/code] (mesh LOD generation) passes inside [method bake_nif_batch_to_gpak], which needs the xatlas unwrap and meshoptimizer modules. A caller that needs either pass must not send the batch when this is [code]false[/code].
 			</description>
 		</method>
 		<method name="pack_animation_batch_to_gpak">

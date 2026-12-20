@@ -42,6 +42,7 @@
 #include "baker_hex_tiling.h"
 #include "baker_hlod_layers_pack.h"
 #include "baker_nif_converter.h"
+#include "baker_nif_geom.h"
 #include "baker_npc_rig_batch.h"
 #include "baker_openpbr_heights.h"
 #include "baker_openpbr_slots.h"
@@ -466,6 +467,10 @@ Array GardenTextureBaker::bake_nif_batch_to_gpak(const String &p_radicle_lib_pat
 	return GardenBaker::execute_nif_batch_to_gpak(p_radicle_lib_path, p_specs, p_writer);
 }
 
+bool GardenTextureBaker::nif_batch_geometry_passes_supported() const {
+	return GardenBaker::nif_conv_detail::nif_geometry_passes_supported();
+}
+
 Dictionary GardenTextureBaker::bake_npc_rigs_batch(const String &p_radicle_lib_path, const TypedArray<Dictionary> &p_specs, int p_max_threads) {
 	return GardenBaker::execute_npc_rigs_batch(p_radicle_lib_path, p_specs, p_max_threads);
 }
@@ -627,6 +632,7 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("bake_openpbr_haze_retro_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_openpbr_haze_retro_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_mesh_scenes_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_mesh_scenes_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_nif_batch_to_gpak", "radicle_lib_path", "specs", "writer"), &GardenTextureBaker::bake_nif_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
+	ClassDB::bind_method(D_METHOD("nif_batch_geometry_passes_supported"), &GardenTextureBaker::nif_batch_geometry_passes_supported);
 	ClassDB::bind_method(D_METHOD("bake_npc_rigs_batch", "radicle_lib_path", "specs", "max_threads"), &GardenTextureBaker::bake_npc_rigs_batch, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("bake_worldspace_cells_batch", "spec"), &GardenTextureBaker::bake_worldspace_cells_batch);
 	ClassDB::bind_method(D_METHOD("bake_skin_tint_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_skin_tint_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));

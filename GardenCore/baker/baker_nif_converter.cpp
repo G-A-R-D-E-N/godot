@@ -288,7 +288,9 @@ bool build_nif_job_scene(const RadicleAbi &p_abi, NifBatchJob &r_job, SceneSpec 
 		return false;
 	}
 
-	if (r_job.bake_vertex_occlusion && bounds.finite && !kept.empty()) {
+	r_job.unwrap_active = nif_unwrap_applies(r_job.unwrap_texel_size > 0.0f && nif_geometry_passes_supported(), bounds.finite, bounds.have_bbox,
+			bounds.bmin, bounds.bmax, r_job.stats.vertex_count);
+	if (r_job.bake_vertex_occlusion && bounds.finite && !kept.empty() && !r_job.unwrap_active) {
 		r_job.stats.occlusion_vertices = run_vertex_occlusion_inline(kept, bounds.bmin, bounds.bmax);
 	}
 	std::vector<uint8_t> sky_flags;
