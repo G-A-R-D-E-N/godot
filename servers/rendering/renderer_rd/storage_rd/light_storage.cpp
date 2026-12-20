@@ -331,8 +331,10 @@ void LightStorage::light_set_param(RID p_light, RSE::LightParam p_param, float p
 void LightStorage::light_set_shadow(RID p_light, bool p_enabled) {
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
+	if (light->shadow == p_enabled) {
+		return;
+	}
 	light->shadow = p_enabled;
-
 	light->version++;
 	light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
 }
@@ -372,9 +374,10 @@ void LightStorage::light_set_negative(RID p_light, bool p_enable) {
 void LightStorage::light_set_cull_mask(RID p_light, uint32_t p_mask) {
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
-
+	if (light->cull_mask == p_mask) {
+		return;
+	}
 	light->cull_mask = p_mask;
-
 	light->version++;
 	light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_CULL_MASK);
 }
@@ -392,9 +395,10 @@ void LightStorage::light_set_distance_fade(RID p_light, bool p_enabled, float p_
 void LightStorage::light_set_reverse_cull_face_mode(RID p_light, bool p_enabled) {
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
-
+	if (light->reverse_cull == p_enabled) {
+		return;
+	}
 	light->reverse_cull = p_enabled;
-
 	light->version++;
 	light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
 }
@@ -402,9 +406,10 @@ void LightStorage::light_set_reverse_cull_face_mode(RID p_light, bool p_enabled)
 void LightStorage::light_set_shadow_caster_mask(RID p_light, uint32_t p_caster_mask) {
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
-
+	if (light->shadow_caster_mask == p_caster_mask) {
+		return;
+	}
 	light->shadow_caster_mask = p_caster_mask;
-
 	light->version++;
 	light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
 }
@@ -531,7 +536,9 @@ RSE::LightOmniShadowMode LightStorage::light_omni_get_shadow_mode(RID p_light) {
 void LightStorage::light_directional_set_shadow_mode(RID p_light, RSE::LightDirectionalShadowMode p_mode) {
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
-
+	if (light->directional_shadow_mode == p_mode) {
+		return;
+	}
 	light->directional_shadow_mode = p_mode;
 	light->version++;
 	light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
@@ -540,7 +547,9 @@ void LightStorage::light_directional_set_shadow_mode(RID p_light, RSE::LightDire
 void LightStorage::light_directional_set_blend_splits(RID p_light, bool p_enable) {
 	Light *light = light_owner.get_or_null(p_light);
 	ERR_FAIL_NULL(light);
-
+	if (light->directional_blend_splits == p_enable) {
+		return;
+	}
 	light->directional_blend_splits = p_enable;
 	light->version++;
 	light->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_LIGHT);
