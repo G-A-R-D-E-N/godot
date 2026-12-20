@@ -153,6 +153,15 @@
 				Returns [code]ok[/code], [code]surface_count[/code], [code]thread_count_used[/code], [code]results[/code], and optional [code]dag[/code].
 			</description>
 		</method>
+		<method name="build_scalp_cap_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Generates a hair scalp root cap mesh directly from in-memory skin geometry and strand roots/rest points across [WorkerThreadPool] worker threads (replacing C# [code]ScalpRootCap[/code] / [code]BuildScalpCap[/code]).
+				[param spec] accepts [code]skin_positions[/code] ([PackedFloat32Array]), optional [code]skin_indices[/code] ([PackedInt32Array]), [code]strand_roots[/code] ([PackedFloat32Array]) or [code]strand_rest[/code] with [code]strand_point_count[/code], and optional numeric keys [code]max_strands[/code], [code]reach[/code], [code]root_reach[/code], [code]up[/code], [code]lift[/code], [code]radius[/code], [code]step[/code], [code]fade_mm[/code], [code]hold_mm[/code], [code]bind_cell[/code], [code]bind_reach[/code], and [code]max_threads[/code].
+				Returns a [Dictionary] with [code]ok[/code], [code]error[/code], [code]positions[/code], [code]normals[/code], [code]uvs[/code], [code]density[/code], [code]skin_triangle[/code], [code]skin_bary[/code], [code]vertex_count[/code], [code]points_projected[/code], [code]beyond_reach[/code], [code]off_scalp[/code], [code]roots_off_skin[/code], and [code]unbound_count[/code].
+			</description>
+		</method>
 		<method name="composite_tint_layers_batch">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />

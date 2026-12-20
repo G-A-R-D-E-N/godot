@@ -36,6 +36,7 @@
 #include "baker_dds_batch.h"
 #include "baker_far_shadow_raster.h"
 #include "baker_gpak_writer.h"
+#include "baker_hair_scalp_cap.h"
 #include "baker_hex_tiling.h"
 #include "baker_nif_converter.h"
 #include "baker_npc_rig_batch.h"
@@ -664,6 +665,9 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("bake_room_leaks_v1", "spec"),
 			&GardenTextureBaker::bake_room_leaks_v1);
+	ClassDB::bind_method(
+			D_METHOD("build_scalp_cap_v1", "spec"),
+			&GardenTextureBaker::build_scalp_cap_v1);
 	ClassDB::bind_method(
 			D_METHOD("project_hair_skin_v1", "spec"),
 			&GardenTextureBaker::project_hair_skin_v1);
