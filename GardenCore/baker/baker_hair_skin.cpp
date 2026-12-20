@@ -595,18 +595,91 @@ void scan_all_tris(const HairSkinGrid &p_grid, QueryProbe &r_probe) {
 	}
 }
 
+bool axis_within_reach(double p_q, double p_lo, double p_hi, double p_reach) {
+	return p_q >= p_lo - p_reach && p_q <= p_hi + p_reach;
+}
+
+bool within_mesh_reach(const HairSkinGrid &p_grid, const Vec3d &p_q, double p_reach) {
+	return axis_within_reach(p_q.x, p_grid.mesh_min.x, p_grid.mesh_max.x, p_reach) &&
+			axis_within_reach(p_q.y, p_grid.mesh_min.y, p_grid.mesh_max.y, p_reach) &&
+			axis_within_reach(p_q.z, p_grid.mesh_min.z, p_grid.mesh_max.z, p_reach);
+}
+
+int64_t reach_to_cell_radius(double p_reach, double p_inv_cell) {
+	const double reach_d = std::ceil(p_reach * p_inv_cell);
+	if (reach_d >= double(INT64_MAX / 2)) {
+		return INT64_MAX / 2;
+	}
+	return std::max<int64_t>(1, int64_t(reach_d));
+}
+
+double shell_cell_count(int64_t p_r) {
+	if (p_r <= 0) {
+		return 1.0;
+	}
+	const double dr = double(p_r);
+	return 24.0 * dr * dr + 2.0;
+}
+
+double shell_cell_budget(const HairSkinGrid &p_grid) {
+	return std::min(double(k_max_shell_cells), double(p_grid.tris.size()) * 4.0);
+}
+
+bool shell_hit_confirmed(const QueryProbe &p_probe, int64_t p_r, double p_cell_size) {
+	if (!p_probe.best.found) {
+		return false;
+	}
+	const double safe_lb = std::max(0.0, double(p_r) - 1e-6) * p_cell_size;
+	return p_probe.best.dist_sq <= safe_lb * safe_lb;
+}
+
+void scan_shell_or_center(const HairSkinGrid &p_grid, const CellKey &p_center, int64_t p_r, QueryProbe &r_probe) {
+	if (p_r == 0) {
+		scan_cell(p_grid, p_center, r_probe);
+	} else {
+		scan_shell(p_grid, p_center, p_r, r_probe);
+	}
+}
+
+void scan_overflow_tris(const HairSkinGrid &p_grid, QueryProbe &r_probe) {
+	for (uint32_t idx : p_grid.overflow_tris) {
+		update_best_hit(p_grid.tris[idx], r_probe);
+	}
+}
+
+void search_shells(const HairSkinGrid &p_grid, const CellKey &p_center, int64_t p_r_start, int64_t p_r_limit, QueryProbe &r_probe) {
+	const double cell_budget = shell_cell_budget(p_grid);
+	if (shell_cell_count(p_r_start) > cell_budget) {
+		scan_all_tris(p_grid, r_probe);
+		return;
+	}
+	const int64_t r_shell_end = std::min(p_r_limit, p_r_start + k_max_shell_steps);
+	double visited_cells = 0.0;
+	for (int64_t r = p_r_start; r <= r_shell_end; r++) {
+		const double shell_cells = shell_cell_count(r);
+		if (visited_cells + shell_cells > cell_budget) {
+			scan_all_tris(p_grid, r_probe);
+			return;
+		}
+		visited_cells += shell_cells;
+		scan_shell_or_center(p_grid, p_center, r, r_probe);
+		if (shell_hit_confirmed(r_probe, r, p_grid.cell_size)) {
+			return;
+		}
+	}
+	if (r_shell_end < p_r_limit) {
+		scan_all_tris(p_grid, r_probe);
+	}
+}
+
 void query_single_point(const HairSkinGrid &p_grid, QueryProbe &r_probe) {
 	if (p_grid.tris.empty() || !vec3_is_finite(r_probe.q)) {
 		return;
 	}
-	if (r_probe.q.x < p_grid.mesh_min.x - r_probe.reach || r_probe.q.x > p_grid.mesh_max.x + r_probe.reach ||
-			r_probe.q.y < p_grid.mesh_min.y - r_probe.reach || r_probe.q.y > p_grid.mesh_max.y + r_probe.reach ||
-			r_probe.q.z < p_grid.mesh_min.z - r_probe.reach || r_probe.q.z > p_grid.mesh_max.z + r_probe.reach) {
+	if (!within_mesh_reach(p_grid, r_probe.q, r_probe.reach)) {
 		return;
 	}
-	for (uint32_t idx : p_grid.overflow_tris) {
-		update_best_hit(p_grid.tris[idx], r_probe);
-	}
+	scan_overflow_tris(p_grid, r_probe);
 	if (p_grid.buckets.empty()) {
 		return;
 	}
@@ -615,42 +688,14 @@ void query_single_point(const HairSkinGrid &p_grid, QueryProbe &r_probe) {
 		return;
 	}
 	const CellKey center = cell_of(r_probe.q, p_grid.inv_cell);
-	const double reach_d = std::ceil(r_probe.reach * p_grid.inv_cell);
-	const int64_t reach_cells = (reach_d >= double(INT64_MAX / 2)) ? (INT64_MAX / 2) : std::max<int64_t>(1, int64_t(reach_d));
+	const int64_t reach_cells = reach_to_cell_radius(r_probe.reach, p_grid.inv_cell);
 	const int64_t r_start = chebyshev_dist_to_box(center, p_grid.grid_min, p_grid.grid_max);
 	const int64_t r_bound = chebyshev_max_to_box(center, p_grid.grid_min, p_grid.grid_max);
 	const int64_t r_limit = std::min(reach_cells, r_bound);
 	if (r_start > r_limit) {
 		return;
 	}
-
-	const int64_t r_shell_end = std::min(r_limit, r_start + k_max_shell_steps);
-	bool fell_back = false;
-	for (int64_t r = r_start; r <= r_shell_end; r++) {
-		if (r > 0) {
-			// Estimate cells in shell r: (2r + 1)^3 - (2r - 1)^3 == 24r^2 + 2.
-			const double dr = double(r);
-			const double shell_cells = 24.0 * dr * dr + 2.0;
-			const double cell_budget = std::min(double(k_max_shell_cells), double(p_grid.tris.size()) * 4.0);
-			if (shell_cells > cell_budget) {
-				scan_all_tris(p_grid, r_probe);
-				fell_back = true;
-				break;
-			}
-		}
-		if (r == 0) {
-			scan_cell(p_grid, center, r_probe);
-		} else {
-			scan_shell(p_grid, center, r, r_probe);
-		}
-		const double safe_lb = std::max(0.0, double(r) - 1e-6) * p_grid.cell_size;
-		if (r_probe.best.found && r_probe.best.dist_sq <= safe_lb * safe_lb) {
-			return;
-		}
-	}
-	if (!fell_back && r_shell_end < r_limit) {
-		scan_all_tris(p_grid, r_probe);
-	}
+	search_shells(p_grid, center, r_start, r_limit, r_probe);
 }
 
 void write_query_output(const QueryTaskContext &p_ctx, int64_t p_index, const ClosestHit &p_hit) {
