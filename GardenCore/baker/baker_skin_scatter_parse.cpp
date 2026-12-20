@@ -252,6 +252,15 @@ bool parse_scatter_header(const Dictionary &p_spec, ScatterArgs &r_a, int64_t &r
 	return true;
 }
 
+bool validate_blur_sigma(const ScatterArgs &p_a, String &r_err) {
+	const double blur_sigma = p_a.settings.mark_scale * std::sqrt(p_a.settings.ref_var_mm2[0] / p_a.settings.weight) * (p_a.density / p_a.factor);
+	if (!std::isfinite(blur_sigma) || blur_sigma < 0.0 || 3.0 * blur_sigma > static_cast<double>(k_max_image_dim)) {
+		r_err = "derived Gaussian blur sigma is non-finite, negative, or exceeds limit";
+		return false;
+	}
+	return true;
+}
+
 } // namespace
 
 bool parse_scatter_args(const Dictionary &p_spec, ScatterArgs &r_a, String &r_err) {
@@ -260,7 +269,7 @@ bool parse_scatter_args(const Dictionary &p_spec, ScatterArgs &r_a, String &r_er
 	if (!parse_scatter_header(p_spec, r_a, px, need, r_err) || !parse_image_buffer(p_spec, need, r_a.srgb_rgba, r_err)) {
 		return false;
 	}
-	if (!parse_scatter_settings(p_spec, r_a.settings, r_err) || !validate_scatter_settings(r_a.settings, r_err)) {
+	if (!parse_scatter_settings(p_spec, r_a.settings, r_err) || !validate_scatter_settings(r_a.settings, r_err) || !validate_blur_sigma(r_a, r_err)) {
 		return false;
 	}
 	return parse_weld_settings(p_spec, r_a.weld_settings, r_err) && parse_mesh_input(p_spec, r_a.mesh, r_err) &&
