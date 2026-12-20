@@ -64,6 +64,16 @@
 				Returns [code]ok[/code], [code]version[/code], [code]resolution[/code], [code]texels[/code], [code]triangle_count[/code], [code]node_count[/code], and [code]parallel_used[/code], or [code]ok = false[/code] with [code]error[/code] on invalid input.
 			</description>
 		</method>
+		<method name="bake_hair_strands_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Converts hair card geometry and an RGBA8 atlas purely in memory into hair strands, guides, tangent attributes, and [code]TriGrid[/code] card bindings across [WorkerThreadPool].
+				Required [param spec] keys: [code]positions[/code] ([PackedVector3Array] or [PackedFloat32Array]), [code]texels[/code] ([PackedVector2Array] or [PackedFloat32Array]), [code]rgba[/code] ([PackedByteArray]), [code]width[/code] ([int]), and [code]height[/code] ([int]).
+				Optional keys: [code]normals[/code], [code]tangents[/code] (stride 3 or packed stride 4), [code]tangent_sign[/code], [code]uvs[/code], [code]c0[/code], [code]indices[/code], [code]vertex_alpha[/code], [code]skin_positions[/code], [code]skin_indices[/code], [code]style_id[/code], and sampling/binding options ([code]coverage[/code], [code]budget[/code], [code]guide_points[/code], [code]strand_points[/code], [code]guide_spacing[/code], [code]max_guides[/code], [code]alpha_cut[/code], [code]min_length[/code], [code]lift[/code], [code]root_width[/code], [code]tip_width[/code], [code]snap_max[/code], [code]snap_fade[/code], [code]snap_lift[/code], [code]seed[/code], [code]bind_cell[/code], [code]bind_reach[/code], [code]guide_root_radius[/code], [code]guide_tip_radius[/code], [code]stiff_segments[/code], [code]stiff_strength[/code], [code]soft_strength[/code]).
+				Returns a [Dictionary] with [code]ok[/code], [code]error[/code], [code]outcome[/code], [code]strand_rest[/code], [code]guide_rest[/code], [code]guide_frames[/code], [code]stiffness[/code], [code]roots[/code] (packed 36-byte little-endian [code]StrandRoot[/code] records), [code]point_attributes[/code], [code]strand_triangle[/code], [code]strand_bary[/code], [code]guide_triangle[/code], [code]guide_bary[/code], [code]mean_color[/code], [code]natural[/code], [code]guide_roots[/code], [code]cards[/code], [code]kept[/code], [code]too_big[/code], [code]no_hair[/code], [code]short[/code], [code]guides[/code], [code]snapped[/code], and [code]drawn[/code].
+			</description>
+		</method>
 		<method name="bake_hlod_ao_self_v1">
 			<return type="Dictionary" />
 			<param index="0" name="spec" type="Dictionary" />
