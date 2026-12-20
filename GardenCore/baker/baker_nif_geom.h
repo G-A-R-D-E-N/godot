@@ -115,50 +115,136 @@ struct NifUnwrapBuffers {
 	}
 };
 
+struct NifUnwrapInput {
+	std::vector<float> vertices;
+	std::vector<float> normals;
+	std::vector<int> indices;
+	std::vector<std::pair<int, int>> uv_indices;
+};
+
+inline bool nif_collect_surface_input(const MeshSurfaceSpec &s, int p_surface, NifUnwrapInput &r_in) {
+	constexpr float eps = 1.19209290e-7F;
+	const int vc = s.vertices.size();
+	if (s.primitive != Mesh::PRIMITIVE_TRIANGLES || s.normals.size() != vc || !s.bones.is_empty()) {
+		return false;
+	}
+	const int vertex_ofs = static_cast<int>(r_in.vertices.size() / 3);
+	for (int j = 0; j < vc; j++) {
+		const Vector3 &v = s.vertices[j];
+		const Vector3 n = s.normals[j].normalized();
+		r_in.vertices.insert(r_in.vertices.end(), { float(v.x), float(v.y), float(v.z) });
+		r_in.normals.insert(r_in.normals.end(), { float(n.x), float(n.y), float(n.z) });
+		r_in.uv_indices.push_back({ p_surface, j });
+	}
+	const int ic = s.indices.is_empty() ? vc / 3 * 3 : s.indices.size();
+	for (int j = 0; j < ic / 3; j++) {
+		int t[3];
+		for (int k = 0; k < 3; k++) {
+			t[k] = s.indices.is_empty() ? j * 3 + k : s.indices[j * 3 + k];
+			if (t[k] < 0 || t[k] >= vc) {
+				return false;
+			}
+		}
+		const Vector3 &p0 = s.vertices[t[0]];
+		const Vector3 &p1 = s.vertices[t[1]];
+		const Vector3 &p2 = s.vertices[t[2]];
+		if ((p0 - p1).length_squared() < eps || (p1 - p2).length_squared() < eps || (p2 - p0).length_squared() < eps) {
+			continue;
+		}
+		r_in.indices.push_back(vertex_ofs + t[0]);
+		r_in.indices.push_back(vertex_ofs + t[1]);
+		r_in.indices.push_back(vertex_ofs + t[2]);
+	}
+	return true;
+}
+
+inline bool nif_collect_unwrap_input(const std::vector<MeshSurfaceSpec> &p_surfaces, NifUnwrapInput &r_in) {
+	for (size_t i = 0; i < p_surfaces.size(); i++) {
+		if (!nif_collect_surface_input(p_surfaces[i], int(i), r_in)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+inline int nif_unwrap_triangle_surface(const NifUnwrapInput &p_in, const NifUnwrapBuffers &p_out, int p_vertex_count, int p_tri) {
+	int surface = -1;
+	for (int k = 0; k < 3; k++) {
+		const int gi = p_out.index[p_tri + k];
+		if (gi < 0 || gi >= p_vertex_count || p_out.vertex[gi] < 0 || p_out.vertex[gi] >= static_cast<int>(p_in.uv_indices.size())) {
+			return -1;
+		}
+		const int s = p_in.uv_indices[p_out.vertex[gi]].first;
+		if (surface >= 0 && s != surface) {
+			return -1;
+		}
+		surface = s;
+	}
+	return surface;
+}
+
+inline void nif_emit_unwrapped_vertex(const MeshSurfaceSpec &p_src, SurfaceTool &r_st, int p_vi, float p_u, float p_v) {
+	if (!p_src.colors.is_empty()) {
+		r_st.set_color(p_src.colors[p_vi]);
+	}
+	if (!p_src.uvs.is_empty()) {
+		r_st.set_uv(p_src.uvs[p_vi]);
+	}
+	r_st.set_normal(p_src.normals[p_vi]);
+	if (!p_src.tangents.is_empty()) {
+		r_st.set_tangent(Plane(p_src.tangents[p_vi * 4 + 0], p_src.tangents[p_vi * 4 + 1], p_src.tangents[p_vi * 4 + 2], p_src.tangents[p_vi * 4 + 3]));
+	}
+	r_st.set_uv2(Vector2(p_u, p_v));
+	r_st.add_vertex(p_src.vertices[p_vi]);
+}
+
+inline bool nif_emit_unwrapped_surfaces(const std::vector<MeshSurfaceSpec> &p_surfaces, const NifUnwrapInput &p_in, const NifUnwrapBuffers &p_out, int p_vertex_count, int p_index_count, std::vector<Ref<SurfaceTool>> &r_tools) {
+	for (Ref<SurfaceTool> &st : r_tools) {
+		st.instantiate();
+		st->begin(Mesh::PRIMITIVE_TRIANGLES);
+	}
+	for (int i = 0; i + 2 < p_index_count; i += 3) {
+		const int surface = nif_unwrap_triangle_surface(p_in, p_out, p_vertex_count, i);
+		if (surface < 0) {
+			return false;
+		}
+		for (int k = 0; k < 3; k++) {
+			const int gi = p_out.index[i + k];
+			nif_emit_unwrapped_vertex(p_surfaces[surface], *r_tools[surface], p_in.uv_indices[p_out.vertex[gi]].second, p_out.uv[gi * 2 + 0], p_out.uv[gi * 2 + 1]);
+		}
+	}
+	return true;
+}
+
+inline void nif_rebuild_surface_spec(const MeshSurfaceSpec &p_src, SurfaceTool &r_st, MeshSurfaceSpec &r_dst) {
+	r_st.index();
+	const Array a = r_st.commit_to_arrays();
+	r_dst.primitive = p_src.primitive;
+	r_dst.material_index = p_src.material_index;
+	r_dst.name = p_src.name;
+	r_dst.vertices = a[Mesh::ARRAY_VERTEX];
+	r_dst.normals = a[Mesh::ARRAY_NORMAL];
+	if (!p_src.tangents.is_empty()) {
+		r_dst.tangents = a[Mesh::ARRAY_TANGENT];
+	}
+	if (!p_src.colors.is_empty()) {
+		r_dst.colors = a[Mesh::ARRAY_COLOR];
+	}
+	if (!p_src.uvs.is_empty()) {
+		r_dst.uvs = a[Mesh::ARRAY_TEX_UV];
+	}
+	r_dst.uv2s = a[Mesh::ARRAY_TEX_UV2];
+	r_dst.indices = a[Mesh::ARRAY_INDEX];
+}
+
 // Ports ArrayMesh::lightmap_unwrap_cached (identity base transform, no cache) onto MeshSurfaceSpec.
 inline bool nif_unwrap_surfaces(std::vector<MeshSurfaceSpec> &r_surfaces, float p_texel_size, Vector2i &r_hint) {
 	if (array_mesh_lightmap_unwrap_callback == nullptr || !(p_texel_size > 0.0f)) {
 		return false;
 	}
-	std::vector<float> vertices;
-	std::vector<float> normals;
-	std::vector<int> indices;
-	std::vector<std::pair<int, int>> uv_indices;
-	constexpr float eps = 1.19209290e-7F;
-
-	for (size_t i = 0; i < r_surfaces.size(); i++) {
-		const MeshSurfaceSpec &s = r_surfaces[i];
-		const int vc = s.vertices.size();
-		if (s.primitive != Mesh::PRIMITIVE_TRIANGLES || s.normals.size() != vc || !s.bones.is_empty()) {
-			return false;
-		}
-		const int vertex_ofs = static_cast<int>(vertices.size() / 3);
-		for (int j = 0; j < vc; j++) {
-			const Vector3 &v = s.vertices[j];
-			const Vector3 n = s.normals[j].normalized();
-			vertices.insert(vertices.end(), { float(v.x), float(v.y), float(v.z) });
-			normals.insert(normals.end(), { float(n.x), float(n.y), float(n.z) });
-			uv_indices.push_back({ int(i), j });
-		}
-		const int ic = s.indices.is_empty() ? vc / 3 * 3 : s.indices.size();
-		for (int j = 0; j < ic / 3; j++) {
-			int t[3];
-			for (int k = 0; k < 3; k++) {
-				t[k] = s.indices.is_empty() ? j * 3 + k : s.indices[j * 3 + k];
-				if (t[k] < 0 || t[k] >= vc) {
-					return false;
-				}
-			}
-			const Vector3 &p0 = s.vertices[t[0]];
-			const Vector3 &p1 = s.vertices[t[1]];
-			const Vector3 &p2 = s.vertices[t[2]];
-			if ((p0 - p1).length_squared() < eps || (p1 - p2).length_squared() < eps || (p2 - p0).length_squared() < eps) {
-				continue;
-			}
-			indices.push_back(vertex_ofs + t[0]);
-			indices.push_back(vertex_ofs + t[1]);
-			indices.push_back(vertex_ofs + t[2]);
-		}
+	NifUnwrapInput in;
+	if (!nif_collect_unwrap_input(r_surfaces, in)) {
+		return false;
 	}
 
 	bool use_cache = false;
@@ -169,7 +255,7 @@ inline bool nif_unwrap_surfaces(std::vector<MeshSurfaceSpec> &r_surfaces, float 
 	int gen_index_count = 0;
 	int size_x = 0;
 	int size_y = 0;
-	const bool ok = array_mesh_lightmap_unwrap_callback(p_texel_size, vertices.data(), normals.data(), static_cast<int>(vertices.size() / 3), indices.data(), static_cast<int>(indices.size()), nullptr, &use_cache, &gen_cache, &gen_cache_size, &out.uv, &out.vertex, &gen_vertex_count, &out.index, &gen_index_count, &size_x, &size_y);
+	const bool ok = array_mesh_lightmap_unwrap_callback(p_texel_size, in.vertices.data(), in.normals.data(), static_cast<int>(in.vertices.size() / 3), in.indices.data(), static_cast<int>(in.indices.size()), nullptr, &use_cache, &gen_cache, &gen_cache_size, &out.uv, &out.vertex, &gen_vertex_count, &out.index, &gen_index_count, &size_x, &size_y);
 	if (gen_cache != nullptr) {
 		memfree(gen_cache);
 	}
@@ -178,41 +264,8 @@ inline bool nif_unwrap_surfaces(std::vector<MeshSurfaceSpec> &r_surfaces, float 
 	}
 
 	std::vector<Ref<SurfaceTool>> tools(r_surfaces.size());
-	for (Ref<SurfaceTool> &st : tools) {
-		st.instantiate();
-		st->begin(Mesh::PRIMITIVE_TRIANGLES);
-	}
-	for (int i = 0; i + 2 < gen_index_count; i += 3) {
-		int surface = -1;
-		for (int k = 0; k < 3; k++) {
-			const int gi = out.index[i + k];
-			if (gi < 0 || gi >= gen_vertex_count || out.vertex[gi] < 0 || out.vertex[gi] >= static_cast<int>(uv_indices.size())) {
-				return false;
-			}
-			const int s = uv_indices[out.vertex[gi]].first;
-			if (surface >= 0 && s != surface) {
-				return false;
-			}
-			surface = s;
-		}
-		const MeshSurfaceSpec &src = r_surfaces[surface];
-		SurfaceTool &st = *tools[surface];
-		for (int k = 0; k < 3; k++) {
-			const int gi = out.index[i + k];
-			const int vi = uv_indices[out.vertex[gi]].second;
-			if (!src.colors.is_empty()) {
-				st.set_color(src.colors[vi]);
-			}
-			if (!src.uvs.is_empty()) {
-				st.set_uv(src.uvs[vi]);
-			}
-			st.set_normal(src.normals[vi]);
-			if (!src.tangents.is_empty()) {
-				st.set_tangent(Plane(src.tangents[vi * 4 + 0], src.tangents[vi * 4 + 1], src.tangents[vi * 4 + 2], src.tangents[vi * 4 + 3]));
-			}
-			st.set_uv2(Vector2(out.uv[gi * 2 + 0], out.uv[gi * 2 + 1]));
-			st.add_vertex(src.vertices[vi]);
-		}
+	if (!nif_emit_unwrapped_surfaces(r_surfaces, in, out, gen_vertex_count, gen_index_count, tools)) {
+		return false;
 	}
 
 	std::vector<MeshSurfaceSpec> result;
@@ -220,25 +273,8 @@ inline bool nif_unwrap_surfaces(std::vector<MeshSurfaceSpec> &r_surfaces, float 
 		if (tools[i]->get_vertex_array().is_empty()) {
 			continue;
 		}
-		tools[i]->index();
-		const Array a = tools[i]->commit_to_arrays();
 		MeshSurfaceSpec dst;
-		dst.primitive = r_surfaces[i].primitive;
-		dst.material_index = r_surfaces[i].material_index;
-		dst.name = r_surfaces[i].name;
-		dst.vertices = a[Mesh::ARRAY_VERTEX];
-		dst.normals = a[Mesh::ARRAY_NORMAL];
-		if (!r_surfaces[i].tangents.is_empty()) {
-			dst.tangents = a[Mesh::ARRAY_TANGENT];
-		}
-		if (!r_surfaces[i].colors.is_empty()) {
-			dst.colors = a[Mesh::ARRAY_COLOR];
-		}
-		if (!r_surfaces[i].uvs.is_empty()) {
-			dst.uvs = a[Mesh::ARRAY_TEX_UV];
-		}
-		dst.uv2s = a[Mesh::ARRAY_TEX_UV2];
-		dst.indices = a[Mesh::ARRAY_INDEX];
+		nif_rebuild_surface_spec(r_surfaces[i], *tools[i], dst);
 		result.push_back(std::move(dst));
 	}
 	r_surfaces = std::move(result);
