@@ -492,9 +492,10 @@ void VisbufPass::begin_live_frame() {
 	singleton->pending_instances.clear();
 	singleton->pending_surface_count = 0;
 	singleton->live_depth_ready = false;
+	singleton->material_table.begin_frame();
 }
 
-bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid) {
+bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip) {
 	if (!singleton || p_meshlet_count == 0) {
 		return false;
 	}
@@ -510,17 +511,22 @@ bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_m
 	_store_transform_col_major(p_xform, idesc.model_matrix);
 	const Vector3 scale = p_xform.basis.get_scale().abs();
 	idesc.scale_and_flags[0] = MAX(MAX(float(scale.x), float(scale.y)), MAX(float(scale.z), 1e-4f));
+	idesc.scale_and_flags[1] = p_double_sided ? 1.0f : 0.0f;
+	idesc.scale_and_flags[2] = CLAMP(p_fade_alpha, 0.0f, 1.0f);
+	idesc.scale_and_flags[3] = p_alpha_clip ? 1.0f : 0.0f;
 	singleton->pending_instances.push_back(idesc);
 
+	const uint32_t base_slot = singleton->pending_clusters.size();
+	singleton->pending_clusters.resize_uninitialized(base_slot + p_meshlet_count);
+	PendingClusterRefGpu *dst = singleton->pending_clusters.ptr() + base_slot;
 	for (uint32_t m = 0; m < p_meshlet_count; m++) {
-		const uint32_t slot = singleton->pending_clusters.size();
-		singleton->pending_clusters.push_back({ p_meshlet_offset + m, inst_idx, slot, mat_id });
+		dst[m] = { p_meshlet_offset + m, inst_idx, base_slot + m, mat_id };
 	}
 	singleton->pending_surface_count++;
 	return true;
 }
 
-bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid) {
+bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip) {
 	if (!singleton || p_meshlet_count == 0 || !p_xform_data || p_inst_count == 0 || p_stride < 12) {
 		return false;
 	}
@@ -532,6 +538,8 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 	if (mat_id == UINT32_MAX) {
 		return false;
 	}
+	const float clamped_fade = CLAMP(p_fade_alpha, 0.0f, 1.0f);
+	const float clip_flag = p_alpha_clip ? 1.0f : 0.0f;
 	for (uint32_t i = 0; i < p_inst_count; i++) {
 		const float *d = p_xform_data + i * p_stride;
 		Transform3D local_t;
@@ -554,6 +562,9 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 		_store_transform_col_major(world_t, idesc.model_matrix);
 		const Vector3 scale = world_t.basis.get_scale().abs();
 		idesc.scale_and_flags[0] = MAX(MAX(float(scale.x), float(scale.y)), MAX(float(scale.z), 1e-4f));
+		idesc.scale_and_flags[1] = p_double_sided ? 1.0f : 0.0f;
+		idesc.scale_and_flags[2] = clamped_fade;
+		idesc.scale_and_flags[3] = clip_flag;
 		singleton->pending_instances.push_back(idesc);
 
 		for (uint32_t m = 0; m < p_meshlet_count; m++) {
@@ -581,7 +592,8 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 		return false;
 	}
 	RID resolve_shader = singleton->material_resolve_shader.version_get_shader(singleton->material_resolve_version, ATOMIC_VARIANT_R64);
-	if (!singleton->material_table.flush_and_prepare(resolve_shader)) {
+	RID hw_shader = singleton->hw_vis_shader.version_get_shader(singleton->hw_vis_version, ATOMIC_VARIANT_R64);
+	if (!singleton->material_table.flush_and_prepare(resolve_shader, hw_shader)) {
 		return false;
 	}
 	singleton->_ensure_live_proxy_buffers();
@@ -601,6 +613,7 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	inputs.instance_desc_buffer = singleton->live_instances_buffer;
 	inputs.resident_vertex_buffer = pool->get_vertex_buffer();
 	inputs.packed_triangles_buffer = pool->get_triangle_buffer();
+	inputs.material_table_buffer = singleton->material_table.get_material_buffer();
 	inputs.visible_cluster_count = singleton->pending_clusters.size();
 	inputs.material_count = singleton->material_table.get_material_count();
 	inputs.active_bucket_count = 1u;
@@ -647,7 +660,7 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	return true;
 }
 
-void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture) {
+void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, const float p_fog_color_density[4], const float p_fog_params[4]) {
 	if (!singleton || !singleton->live_depth_ready || p_color_texture.is_null()) {
 		return;
 	}
@@ -715,6 +728,21 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 		singleton->live_resolve_ubo.radiance_params[2] = max_lod;
 		singleton->live_resolve_ubo.radiance_params[3] = p_radiance_texture.is_valid() ? 1.0f : 0.0f;
 		frame.sun_color.a = amb.sky_energy;
+		const float exp_n = p_render_data->scene_data->get_current_exposure_normalization();
+		if (p_fog_color_density && p_fog_params) {
+			singleton->live_resolve_ubo.fog_color_density[0] = p_fog_color_density[0] * exp_n;
+			singleton->live_resolve_ubo.fog_color_density[1] = p_fog_color_density[1] * exp_n;
+			singleton->live_resolve_ubo.fog_color_density[2] = p_fog_color_density[2] * exp_n;
+			singleton->live_resolve_ubo.fog_color_density[3] = p_fog_color_density[3];
+			for (int k = 0; k < 4; k++) {
+				singleton->live_resolve_ubo.fog_params[k] = p_fog_params[k];
+			}
+		} else {
+			for (int k = 0; k < 4; k++) {
+				singleton->live_resolve_ubo.fog_color_density[k] = 0.0f;
+				singleton->live_resolve_ubo.fog_params[k] = 0.0f;
+			}
+		}
 	}
 
 	ResolveTargets targets;
