@@ -557,6 +557,14 @@ bool decode_dds_level_rgba8(const uint8_t *p_bytes, size_t p_size, const ParsedD
 	return decode_bc_level_to_rgba8(req, r_rgba8);
 }
 
+void halve_image_once(const Ref<Image> &p_img) {
+	if (p_img->get_width() >= 2 && p_img->get_height() >= 2) {
+		p_img->shrink_x2();
+	} else {
+		p_img->resize(std::max(1, p_img->get_width() / 2), std::max(1, p_img->get_height() / 2), Image::INTERPOLATE_BILINEAR);
+	}
+}
+
 bool shrink_rgba8_halves(int p_count, int &r_w, int &r_h, std::vector<uint8_t> &r_rgba8) {
 	if (p_count <= 0) {
 		return true;
@@ -569,46 +577,7 @@ bool shrink_rgba8_halves(int p_count, int &r_w, int &r_h, std::vector<uint8_t> &
 		return false;
 	}
 	for (int i = 0; i < p_count; i++) {
-		if (img->get_width() >= 2 && img->get_height() >= 2) {
-			img->shrink_x2();
-		} else {
-			img->resize(std::max(1, img->get_width() / 2), std::max(1, img->get_height() / 2), Image::INTERPOLATE_BILINEAR);
-		}
-	}
-	const Vector<uint8_t> out = img->get_data();
-	r_w = img->get_width();
-	r_h = img->get_height();
-	r_rgba8.assign(out.ptr(), out.ptr() + out.size());
-	return true;
-}
-
-bool decode_dds_via_godot_image(const uint8_t *p_bytes, size_t p_size, int p_size_cap, int &r_w, int &r_h, std::vector<uint8_t> &r_rgba8) {
-	if (std::memcmp(p_bytes, "DDS ", 4) != 0 || (decode_uint32(p_bytes + 112) & (DDS_CAPS2_CUBEMAP | DDS_CAPS2_VOLUME)) != 0u) {
-		return false;
-	}
-	Vector<uint8_t> buf;
-	buf.resize(static_cast<int64_t>(p_size));
-	std::memcpy(buf.ptrw(), p_bytes, p_size);
-	Ref<Image> img;
-	img.instantiate();
-	if (img->load_dds_from_buffer(buf) != OK || img->is_empty()) {
-		return false;
-	}
-	if (img->has_mipmaps()) {
-		img->clear_mipmaps();
-	}
-	if (img->is_compressed() && img->decompress() != OK) {
-		return false;
-	}
-	if (img->get_format() != Image::FORMAT_RGBA8) {
-		img->convert(Image::FORMAT_RGBA8);
-	}
-	while (p_size_cap > 0 && (img->get_width() > p_size_cap || img->get_height() > p_size_cap)) {
-		if (img->get_width() >= 2 && img->get_height() >= 2) {
-			img->shrink_x2();
-		} else {
-			img->resize(std::max(1, img->get_width() / 2), std::max(1, img->get_height() / 2), Image::INTERPOLATE_BILINEAR);
-		}
+		halve_image_once(img);
 	}
 	const Vector<uint8_t> out = img->get_data();
 	r_w = img->get_width();
@@ -623,13 +592,50 @@ bool is_pow2_dim(int p_v) {
 
 } // namespace
 
+DdsImageStatus decode_dds_halved_rgba8(const uint8_t *p_dds_bytes, size_t p_dds_size, int p_max_dim, bool p_halve_thin_axes, int &r_width, int &r_height, std::vector<uint8_t> &r_rgba8) {
+	if (p_dds_bytes == nullptr || p_dds_size < 128u || std::memcmp(p_dds_bytes, "DDS ", 4) != 0 || (decode_uint32(p_dds_bytes + 112) & (DDS_CAPS2_CUBEMAP | DDS_CAPS2_VOLUME)) != 0u) {
+		return DdsImageStatus::INVALID;
+	}
+	Vector<uint8_t> buf;
+	if (buf.resize(static_cast<int64_t>(p_dds_size)) != OK) {
+		return DdsImageStatus::OUT_OF_MEMORY;
+	}
+	std::memcpy(buf.ptrw(), p_dds_bytes, p_dds_size);
+	Ref<Image> img;
+	img.instantiate();
+	if (img->load_dds_from_buffer(buf) != OK || img->is_empty()) {
+		return DdsImageStatus::INVALID;
+	}
+	if (img->has_mipmaps()) {
+		img->clear_mipmaps();
+	}
+	if (img->is_compressed() && img->decompress() != OK) {
+		return DdsImageStatus::DECOMPRESS_FAILED;
+	}
+	if (img->get_format() != Image::FORMAT_RGBA8) {
+		img->convert(Image::FORMAT_RGBA8);
+	}
+	while (p_max_dim > 0 && std::max(img->get_width(), img->get_height()) > p_max_dim && (p_halve_thin_axes || (img->get_width() >= 2 && img->get_height() >= 2))) {
+		const int prev_w = img->get_width(), prev_h = img->get_height();
+		halve_image_once(img);
+		if (img->get_width() == prev_w && img->get_height() == prev_h) {
+			return DdsImageStatus::SHRINK_STALLED;
+		}
+	}
+	const Vector<uint8_t> out = img->get_data();
+	r_width = img->get_width();
+	r_height = img->get_height();
+	r_rgba8.assign(out.ptr(), out.ptr() + out.size());
+	return DdsImageStatus::OK;
+}
+
 bool decode_dds_capped_rgba8(const uint8_t *p_dds_bytes, size_t p_dds_size, int p_size_cap, int &r_width, int &r_height, std::vector<uint8_t> &r_rgba8) {
 	if (p_dds_bytes == nullptr || p_dds_size < 128 || p_dds_size > DDS_MAX_FILE_BYTES) {
 		return false;
 	}
 	ParsedDdsHeader hdr;
 	if (!parse_dds_header(p_dds_bytes, p_dds_size, hdr)) {
-		return decode_dds_via_godot_image(p_dds_bytes, p_dds_size, p_size_cap, r_width, r_height, r_rgba8);
+		return decode_dds_halved_rgba8(p_dds_bytes, p_dds_size, p_size_cap, true, r_width, r_height, r_rgba8) == DdsImageStatus::OK;
 	}
 	int skip = 0;
 	for (int w = hdr.orig_width, h = hdr.orig_height; p_size_cap > 0 && (w > p_size_cap || h > p_size_cap); skip++) {

@@ -101,6 +101,23 @@ bool load_dds_mip_rgba8_from_bytes(
 		int &r_height,
 		std::vector<uint8_t> &r_rgba8);
 
+enum class DdsImageStatus {
+	OK,
+	INVALID,
+	OUT_OF_MEMORY,
+	DECOMPRESS_FAILED,
+	SHRINK_STALLED,
+};
+
+DdsImageStatus decode_dds_halved_rgba8(
+		const uint8_t *p_dds_bytes,
+		size_t p_dds_size,
+		int p_max_dim,
+		bool p_halve_thin_axes,
+		int &r_width,
+		int &r_height,
+		std::vector<uint8_t> &r_rgba8);
+
 bool decode_dds_capped_rgba8(
 		const uint8_t *p_dds_bytes,
 		size_t p_dds_size,

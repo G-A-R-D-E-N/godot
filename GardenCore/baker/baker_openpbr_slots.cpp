@@ -117,54 +117,21 @@ bool compute_packed_key(const uint8_t *p_rgbaf, int p_w, int p_h, int p_ch, Stri
 	return h.finish_hex16(r_hex);
 }
 
-bool extract_resized_rgba8(const Ref<Image> &p_img, int p_max_dim, DdsTopResult &r_out) {
-	while (p_max_dim > 0 && std::max(p_img->get_width(), p_img->get_height()) > p_max_dim) {
-		const int prev_w = p_img->get_width(), prev_h = p_img->get_height();
-		if (prev_w >= 2 && prev_h >= 2) {
-			p_img->shrink_x2();
-		} else {
-			p_img->resize(std::max(1, prev_w / 2), std::max(1, prev_h / 2), Image::INTERPOLATE_BILINEAR);
-		}
-		if (p_img->get_width() == prev_w && p_img->get_height() == prev_h) {
-			return false;
-		}
+bool decode_dds_via_godot_image(const uint8_t *p_raw, size_t p_len, int p_max_dim, DdsTopResult &r_out) {
+	int w = 0, h = 0;
+	std::vector<uint8_t> rgba;
+	if (decode_dds_halved_rgba8(p_raw, p_len, p_max_dim, true, w, h, rgba) != DdsImageStatus::OK) {
+		return false;
 	}
-	const int w = p_img->get_width(), h = p_img->get_height();
-	const Vector<uint8_t> data = p_img->get_data();
 	const size_t expected = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
-	if (w < 1 || h < 1 || w > 16384 || h > 16384 || static_cast<size_t>(data.size()) < expected) {
+	if (w < 1 || h < 1 || w > 16384 || h > 16384 || rgba.size() < expected) {
 		return false;
 	}
 	r_out.width = w;
 	r_out.height = h;
-	r_out.rgba8.assign(data.ptr(), data.ptr() + expected);
+	rgba.resize(expected);
+	r_out.rgba8 = std::move(rgba);
 	return true;
-}
-
-bool decode_dds_via_godot_image(const uint8_t *p_raw, size_t p_len, int p_max_dim, DdsTopResult &r_out) {
-	if (p_raw == nullptr || p_len < 128u || std::memcmp(p_raw, "DDS ", 4) != 0 || (decode_uint32(p_raw + 112) & 0x200200u) != 0u) {
-		return false;
-	}
-	Vector<uint8_t> buf;
-	if (buf.resize(static_cast<int64_t>(p_len)) != OK) {
-		return false;
-	}
-	std::memcpy(buf.ptrw(), p_raw, p_len);
-	Ref<Image> img;
-	img.instantiate();
-	if (img->load_dds_from_buffer(buf) != OK || img->is_empty()) {
-		return false;
-	}
-	if (img->has_mipmaps()) {
-		img->clear_mipmaps();
-	}
-	if (img->is_compressed() && img->decompress() != OK) {
-		return false;
-	}
-	if (img->get_format() != Image::FORMAT_RGBA8) {
-		img->convert(Image::FORMAT_RGBA8);
-	}
-	return extract_resized_rgba8(img, p_max_dim, r_out);
 }
 
 bool decode_dds_top_rgba8(const CommonSpec &p_spec, DdsTopResult &r_out) {

@@ -205,55 +205,32 @@ void parse_single_height_spec(const Dictionary &p_spec, bool p_route_bc4_via_gpu
 	}
 }
 
-bool load_dds_rgba8_image(const uint8_t *p_bytes, size_t p_size, HeightBatchItem &r_item, Ref<Image> &r_img) {
-	if (p_bytes == nullptr || p_size < 128u || std::memcmp(p_bytes, "DDS ", 4) != 0 || (decode_uint32(p_bytes + 112) & 0x200200u) != 0u) {
-		return fail_item(r_item, STATUS_UNUSABLE, "unsupported or invalid DDS normal map");
-	}
-	Vector<uint8_t> buf;
-	if (buf.resize(static_cast<int64_t>(p_size)) != OK) {
-		return fail_item(r_item, STATUS_FAILED, "out of memory decoding DDS normal map");
-	}
-	std::memcpy(buf.ptrw(), p_bytes, p_size);
-	r_img.instantiate();
-	if (r_img->load_dds_from_buffer(buf) != OK || r_img->is_empty()) {
-		return fail_item(r_item, STATUS_UNUSABLE, "unsupported or invalid DDS normal map");
-	}
-	if (r_img->has_mipmaps()) {
-		r_img->clear_mipmaps();
-	}
-	if (r_img->is_compressed() && r_img->decompress() != OK) {
-		return fail_item(r_item, STATUS_UNUSABLE, "failed to decompress DDS normal map");
-	}
-	if (r_img->get_format() != Image::FORMAT_RGBA8) {
-		r_img->convert(Image::FORMAT_RGBA8);
-	}
-	return true;
-}
-
 bool decode_dds_via_godot_image(const uint8_t *p_bytes, size_t p_size, HeightBatchItem &r_item, std::vector<uint8_t> &r_rgba) {
-	Ref<Image> img;
-	if (!load_dds_rgba8_image(p_bytes, p_size, r_item, img)) {
-		return false;
-	}
-	while (r_item.dds_max_dim > 0 && std::max(img->get_width(), img->get_height()) > r_item.dds_max_dim && img->get_width() >= 2 && img->get_height() >= 2) {
-		const int prev_w = img->get_width(), prev_h = img->get_height();
-		img->shrink_x2();
-		if (img->get_width() == prev_w && img->get_height() == prev_h) {
+	int w = 0, h = 0;
+	std::vector<uint8_t> px;
+	switch (decode_dds_halved_rgba8(p_bytes, p_size, r_item.dds_max_dim, false, w, h, px)) {
+		case DdsImageStatus::OK:
+			break;
+		case DdsImageStatus::OUT_OF_MEMORY:
+			return fail_item(r_item, STATUS_FAILED, "out of memory decoding DDS normal map");
+		case DdsImageStatus::DECOMPRESS_FAILED:
+			return fail_item(r_item, STATUS_UNUSABLE, "failed to decompress DDS normal map");
+		case DdsImageStatus::SHRINK_STALLED:
 			return fail_item(r_item, STATUS_UNUSABLE, "failed to shrink DDS normal map");
-		}
+		case DdsImageStatus::INVALID:
+			return fail_item(r_item, STATUS_UNUSABLE, "unsupported or invalid DDS normal map");
 	}
-	const int w = img->get_width(), h = img->get_height();
 	r_item.width = w;
 	r_item.height = h;
 	if (!is_pow2_pos(w) || !is_pow2_pos(h) || w > 16384 || h > 16384 || std::min(w, h) < r_item.min_dim) {
 		return fail_item(r_item, STATUS_UNUSABLE, "normal map dimensions are not power-of-two or below min_dim");
 	}
-	const Vector<uint8_t> data = img->get_data();
 	const size_t expected = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
-	if (static_cast<size_t>(data.size()) < expected) {
+	if (px.size() < expected) {
 		return fail_item(r_item, STATUS_UNUSABLE, "decoded DDS normal buffer truncated");
 	}
-	r_rgba.assign(data.ptr(), data.ptr() + expected);
+	px.resize(expected);
+	r_rgba = std::move(px);
 	return true;
 }
 
