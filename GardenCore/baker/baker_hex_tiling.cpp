@@ -471,8 +471,8 @@ HexLatticeResult detect_lattice(const HexField &p_normal, const HexField *p_albe
 }
 
 struct HexJob {
-	String normal_dds_path;
-	String albedo_dds_path;
+	PackedByteArray normal_dds_bytes;
+	PackedByteArray albedo_dds_bytes;
 	PackedByteArray normal_rgba8;
 	int normal_w = 0;
 	int normal_h = 0;
@@ -504,8 +504,8 @@ void run_hex_job(HexJob &r_job) {
 		if (!load_rgba8_input(r_job.normal_rgba8, nw, nh, norm_px)) {
 			return;
 		}
-	} else if (!r_job.normal_dds_path.is_empty()) {
-		if (!load_dds_mip_rgba8_from_file(r_job.normal_dds_path, 0, nw, nh, norm_px) || !is_pow2_pos(nw) || !is_pow2_pos(nh)) {
+	} else if (!r_job.normal_dds_bytes.is_empty()) {
+		if (!load_dds_mip_rgba8_from_bytes(r_job.normal_dds_bytes.ptr(), static_cast<size_t>(r_job.normal_dds_bytes.size()), 0, nw, nh, norm_px) || !is_pow2_pos(nw) || !is_pow2_pos(nh)) {
 			return;
 		}
 	} else {
@@ -523,8 +523,8 @@ void run_hex_job(HexJob &r_job) {
 		if (!load_rgba8_input(r_job.albedo_rgba8, aw, ah, alb_px)) {
 			return;
 		}
-	} else if (!r_job.albedo_dds_path.is_empty()) {
-		if (!load_dds_mip_rgba8_from_file(r_job.albedo_dds_path, r_job.options.max_side, aw, ah, alb_px) || !is_pow2_pos(aw) || !is_pow2_pos(ah)) {
+	} else if (!r_job.albedo_dds_bytes.is_empty()) {
+		if (!load_dds_mip_rgba8_from_bytes(r_job.albedo_dds_bytes.ptr(), static_cast<size_t>(r_job.albedo_dds_bytes.size()), r_job.options.max_side, aw, ah, alb_px) || !is_pow2_pos(aw) || !is_pow2_pos(ah)) {
 			return;
 		}
 	}
@@ -546,8 +546,8 @@ void hex_job_cb(void *p_ud, uint32_t p_idx) {
 
 HexJob parse_hex_job_spec(const Dictionary &p_s) {
 	HexJob j;
-	j.normal_dds_path = String(p_s.get("normal_dds_path", String()));
-	j.albedo_dds_path = String(p_s.get("albedo_dds_path", String()));
+	j.normal_dds_bytes = PackedByteArray(p_s.get("normal_dds_bytes", PackedByteArray()));
+	j.albedo_dds_bytes = PackedByteArray(p_s.get("albedo_dds_bytes", PackedByteArray()));
 	j.normal_rgba8 = PackedByteArray(p_s.get("normal_rgba8", PackedByteArray()));
 	j.normal_w = int(p_s.get("normal_width", 0));
 	j.normal_h = int(p_s.get("normal_height", 0));
@@ -600,13 +600,13 @@ uint64_t estimate_hex_job_bytes(const HexJob &p_job) {
 	uint64_t bytes = 0;
 	if (!p_job.normal_rgba8.is_empty() && p_job.normal_w > 0 && p_job.normal_h > 0) {
 		bytes += static_cast<uint64_t>(p_job.normal_w) * static_cast<uint64_t>(p_job.normal_h) * 4ULL;
-	} else if (!p_job.normal_dds_path.is_empty()) {
-		// Conservative 4K RGBA8 estimate when reading an unknown-dimension DDS from disk.
+	} else if (!p_job.normal_dds_bytes.is_empty()) {
+		// Conservative 4K RGBA8 estimate for a DDS of unknown dimensions.
 		bytes += 64ULL * 1024ULL * 1024ULL;
 	}
 	if (!p_job.albedo_rgba8.is_empty() && p_job.albedo_w > 0 && p_job.albedo_h > 0) {
 		bytes += static_cast<uint64_t>(p_job.albedo_w) * static_cast<uint64_t>(p_job.albedo_h) * 4ULL;
-	} else if (!p_job.albedo_dds_path.is_empty()) {
+	} else if (!p_job.albedo_dds_bytes.is_empty()) {
 		const uint64_t side = static_cast<uint64_t>(std::max(16, p_job.options.max_side));
 		bytes += side * side * 4ULL;
 	}

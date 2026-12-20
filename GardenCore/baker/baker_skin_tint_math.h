@@ -50,8 +50,7 @@ struct DecodedRgbaImage {
 };
 
 struct FaceLayerSpec {
-	String mask_path;
-	int mask_cache_idx = -1;
+	String mask_path; // label only, never opened
 	PackedByteArray mask_dds_bytes;
 	PackedByteArray mask_rgba8;
 	int mask_width = 0;

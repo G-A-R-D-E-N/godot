@@ -67,7 +67,6 @@ struct TexelBoxI {
 };
 
 struct CommonSpec {
-	String dds_path;
 	String smooth_spec_rel_path;
 	PackedByteArray inline_dds;
 	int max_dim = 0;
@@ -177,7 +176,6 @@ inline bool build_stex_vpath(const String &p_rel, String &r_vpath) {
 }
 
 inline void parse_common_spec(const Dictionary &p_spec, CommonSpec &r_out) {
-	r_out.dds_path = String(p_spec.get("dds_path", String()));
 	r_out.inline_dds = PackedByteArray(p_spec.get("dds_bytes", PackedByteArray()));
 	r_out.smooth_spec_rel_path = String(p_spec.get("smooth_spec_rel_path", String()));
 	r_out.max_dim = int(p_spec.get("max_dim", 0));

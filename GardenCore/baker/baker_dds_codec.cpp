@@ -331,26 +331,6 @@ void downsample_rgba8_to_thumbnail(const uint8_t *p_src, int p_w, int p_h, GiThu
 
 } // namespace
 
-bool read_dds_file_bytes(const String &p_path, std::vector<uint8_t> &r_bytes, String &r_err) {
-	Error open_err = OK;
-	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ | FileAccess::SKIP_PACK, &open_err);
-	if (open_err != OK || f.is_null()) {
-		r_err = "cannot open DDS file";
-		return false;
-	}
-	const uint64_t len = f->get_length();
-	if (len < 128 || len > DDS_MAX_FILE_BYTES) {
-		r_err = "DDS file size out of bounds";
-		return false;
-	}
-	r_bytes.resize(static_cast<size_t>(len));
-	if (f->get_buffer(r_bytes.data(), len) != len) {
-		r_err = "DDS read truncated";
-		return false;
-	}
-	return true;
-}
-
 bool bake_format_for_godot(int p_godot_format, BakeFormat &r_bake_format) {
 	switch (static_cast<Image::Format>(p_godot_format)) {
 		case Image::FORMAT_DXT1:
@@ -521,19 +501,18 @@ void extract_gi_thumbnail(const GiThumbnailRequest &p_req, GiThumbnailOut &r_out
 	downsample_rgba8_to_thumbnail(decoded.data(), mw, mh, r_out);
 }
 
-bool load_dds_mip_rgba8_from_file(
-		const String &p_dds_path,
+bool load_dds_mip_rgba8_from_bytes(
+		const uint8_t *p_dds_bytes,
+		size_t p_dds_size,
 		int p_max_side,
 		int &r_width,
 		int &r_height,
 		std::vector<uint8_t> &r_rgba8) {
-	std::vector<uint8_t> file_buf;
-	String err;
-	if (!read_dds_file_bytes(p_dds_path, file_buf, err)) {
+	if (p_dds_bytes == nullptr || p_dds_size < 128 || p_dds_size > DDS_MAX_FILE_BYTES) {
 		return false;
 	}
 	ParsedDdsHeader hdr;
-	if (!parse_dds_header(file_buf.data(), file_buf.size(), hdr)) {
+	if (!parse_dds_header(p_dds_bytes, p_dds_size, hdr)) {
 		return false;
 	}
 	const bool orig_pow2 = hdr.orig_width > 0 && (hdr.orig_width & (hdr.orig_width - 1)) == 0 &&
@@ -557,10 +536,10 @@ bool load_dds_mip_rgba8_from_file(
 	r_height = std::max(1, hdr.orig_height >> pick);
 	const uint64_t off = static_cast<uint64_t>(hdr.data_offset) + dds_block_chain_bytes(hdr.orig_width, hdr.orig_height, 0, pick, hdr.block_bytes);
 	const uint64_t lvl_bytes = dds_block_level_bytes(r_width, r_height, hdr.block_bytes);
-	if (off + lvl_bytes > file_buf.size()) {
+	if (off > p_dds_size || lvl_bytes > p_dds_size - off) {
 		return false;
 	}
-	const BcDecodeRequest dec_req{ hdr.godot_format, file_buf.data() + off, static_cast<size_t>(lvl_bytes), r_width, r_height, hdr.signed_rgtc };
+	const BcDecodeRequest dec_req{ hdr.godot_format, p_dds_bytes + off, static_cast<size_t>(lvl_bytes), r_width, r_height, hdr.signed_rgtc };
 	return decode_bc_level_to_rgba8(dec_req, r_rgba8);
 }
 

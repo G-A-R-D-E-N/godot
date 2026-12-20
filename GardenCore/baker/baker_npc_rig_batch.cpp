@@ -54,7 +54,6 @@ namespace {
 
 struct NpcPartSpec {
 	String name;
-	String nif_path;
 	PackedByteArray nif_bytes;
 	String material_path;
 	String bgsm_override;
@@ -202,7 +201,6 @@ void parse_inline_mesh_skin(const Dictionary &p_dict, NpcPartMeshData &r_mesh) {
 NpcPartSpec parse_part_spec(const Dictionary &p_dict, int p_idx) {
 	NpcPartSpec part;
 	part.name = String(p_dict.get("name", vformat("Part_%d", p_idx)));
-	part.nif_path = String(p_dict.get("nif_path", ""));
 	if (p_dict.has("nif_bytes") && p_dict["nif_bytes"].get_type() == Variant::PACKED_BYTE_ARRAY) {
 		part.nif_bytes = PackedByteArray(p_dict["nif_bytes"]);
 	}
@@ -279,7 +277,7 @@ NpcRigJob parse_rig_job(const Dictionary &p_spec, int p_index, bool &r_needs_rad
 			continue;
 		}
 		NpcPartSpec part = parse_part_spec(Dictionary(parts_arr[i]), i);
-		if (!part.has_inline_mesh && (!part.nif_path.is_empty() || !part.nif_bytes.is_empty())) {
+		if (!part.has_inline_mesh && !part.nif_bytes.is_empty()) {
 			r_needs_radicle = true;
 		}
 		job.parts.push_back(std::move(part));
@@ -301,27 +299,15 @@ Transform3D transform_from_radicle(const radicle_mesh_transform &p_xf) {
 
 bool load_nif_bytes(
 		const NpcPartSpec &p_part,
-		Vector<uint8_t> &r_disk_bytes,
 		const uint8_t *&r_ptr,
 		size_t &r_len,
 		String &r_error) {
-	if (!p_part.nif_bytes.is_empty()) {
-		r_ptr = p_part.nif_bytes.ptr();
-		r_len = static_cast<size_t>(p_part.nif_bytes.size());
-		return true;
-	}
-	if (p_part.nif_path.is_empty()) {
-		r_error = vformat("part '%s' has no nif_path or nif_bytes", p_part.name);
+	if (p_part.nif_bytes.is_empty()) {
+		r_error = vformat("part '%s' has no nif_bytes", p_part.name);
 		return false;
 	}
-	Error ferr = OK;
-	r_disk_bytes = FileAccess::get_file_as_bytes(p_part.nif_path, &ferr);
-	if (ferr != OK || r_disk_bytes.is_empty()) {
-		r_error = vformat("failed to read NIF '%s' (err=%d)", p_part.nif_path, static_cast<int>(ferr));
-		return false;
-	}
-	r_ptr = r_disk_bytes.ptr();
-	r_len = static_cast<size_t>(r_disk_bytes.size());
+	r_ptr = p_part.nif_bytes.ptr();
+	r_len = static_cast<size_t>(p_part.nif_bytes.size());
 	return true;
 }
 
@@ -406,15 +392,14 @@ bool decode_nif_part(
 		std::vector<NpcPartMeshData> &r_out_parts,
 		BatchCounters &r_counters,
 		String &r_error) {
-	if (p_abi == nullptr) {
-		r_error = vformat("Radicle ABI not loaded for part '%s'", p_part.name);
+	const uint8_t *ptr = nullptr;
+	size_t len = 0;
+	if (!load_nif_bytes(p_part, ptr, len, r_error)) {
 		return false;
 	}
 
-	Vector<uint8_t> disk_bytes;
-	const uint8_t *ptr = nullptr;
-	size_t len = 0;
-	if (!load_nif_bytes(p_part, disk_bytes, ptr, len, r_error)) {
+	if (p_abi == nullptr) {
+		r_error = vformat("Radicle ABI not loaded for part '%s'", p_part.name);
 		return false;
 	}
 

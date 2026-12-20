@@ -52,7 +52,6 @@ namespace GardenBaker {
 
 namespace {
 
-constexpr uint64_t HEIGHT_DDS_MAX_FILE_BYTES = 1ULL << 29;
 constexpr uint32_t HEIGHT_GSTF_FLAG_ZSTD_MIPS = 1u;
 constexpr uint32_t HEIGHT_GSTF_MIP_COMPRESSED_BIT = 0x80000000u;
 constexpr int HEIGHT_FORMAT_VERSION = 2;
@@ -67,7 +66,7 @@ enum HeightStatus : int {
 };
 
 struct HeightBatchItem {
-	String normal_dds_path, virtual_path, sidecar_virtual_path, settings_override;
+	String virtual_path, sidecar_virtual_path, settings_override;
 	PackedByteArray dds_bytes, normal_rgba8;
 	int normal_width = 0, normal_height = 0;
 	uint32_t streaming_min = 0, streaming_max = 0;
@@ -174,7 +173,6 @@ T get_spec_opt(const Dictionary &p_spec, const char *p_primary, const char *p_al
 }
 
 void parse_single_height_spec(const Dictionary &p_spec, bool p_route_bc4_via_gpu, HeightBatchItem &r_item) {
-	r_item.normal_dds_path = String(p_spec.get("normal_dds_path", String()));
 	r_item.dds_bytes = PackedByteArray(p_spec.get("dds_bytes", PackedByteArray()));
 	r_item.normal_rgba8 = PackedByteArray(p_spec.get("normal_rgba8", PackedByteArray()));
 	r_item.normal_width = int(p_spec.get("normal_width", 0));
@@ -205,26 +203,6 @@ void parse_single_height_spec(const Dictionary &p_spec, bool p_route_bc4_via_gpu
 	if (!r_item.single_pass_bc4 || (p_route_bc4_via_gpu && r_item.output_format == FORMAT_BC4 && r_item.rdo_lambda <= 0.0f)) {
 		r_item.output_format = FORMAT_R32F;
 	}
-}
-
-bool read_raw_dds_bytes(const String &p_path, std::vector<uint8_t> &r_bytes, String &r_err) {
-	Error open_err = OK;
-	Ref<FileAccess> f = FileAccess::open(p_path, FileAccess::READ | FileAccess::SKIP_PACK, &open_err);
-	if (open_err != OK || f.is_null()) {
-		r_err = "cannot open normal DDS file";
-		return false;
-	}
-	const uint64_t len = f->get_length();
-	if (len > HEIGHT_DDS_MAX_FILE_BYTES) {
-		r_err = "normal DDS exceeds file size cap";
-		return false;
-	}
-	r_bytes.resize(static_cast<size_t>(len));
-	if (len > 0 && f->get_buffer(r_bytes.data(), len) != len) {
-		r_err = "normal DDS read truncated";
-		return false;
-	}
-	return true;
 }
 
 bool load_dds_rgba8_image(const uint8_t *p_bytes, size_t p_size, HeightBatchItem &r_item, Ref<Image> &r_img) {
@@ -330,15 +308,7 @@ bool prepare_normal_pixels(HeightBatchItem &r_item, std::vector<uint8_t> &r_rgba
 	if (!r_item.dds_bytes.is_empty()) {
 		return decode_dds_normal_bytes(r_item.dds_bytes.ptr(), static_cast<size_t>(r_item.dds_bytes.size()), r_item, r_rgba);
 	}
-	if (r_item.normal_dds_path.is_empty()) {
-		return fail_item(r_item, STATUS_FAILED, "missing normal_dds_path, dds_bytes, and normal_rgba8");
-	}
-	std::vector<uint8_t> file_buf;
-	if (!read_raw_dds_bytes(r_item.normal_dds_path, file_buf, r_item.error)) {
-		r_item.status = STATUS_FAILED;
-		return false;
-	}
-	return decode_dds_normal_bytes(file_buf.data(), file_buf.size(), r_item, r_rgba);
+	return fail_item(r_item, STATUS_FAILED, "missing dds_bytes and normal_rgba8");
 }
 
 void build_height_bake_job(HeightBatchItem &r_item, const std::vector<uint8_t> &p_rgba) {
