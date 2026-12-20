@@ -280,7 +280,7 @@ BvhTri make_bvh_tri(const TriInput &p_in) {
 	const float op = (see_through && p_in.opacity < k_opaque_byte)
 			? (static_cast<float>(p_in.opacity) / 255.0f)
 			: (is_alpha ? k_alpha_opacity : 1.0f);
-	return { p_in.a, p_in.b - p_in.a, p_in.c - p_in.a, p_in.flags, static_cast<uint8_t>(see_through ? 1 : 0), 0, 0, op };
+	return { p_in.a, p_in.b - p_in.a, p_in.c - p_in.a, p_in.flags, static_cast<uint8_t>(see_through ? 1 : 0), static_cast<uint8_t>(is_trans ? 1 : 0), 0, op };
 }
 
 void populate_build_state(const std::vector<TriInput> &p_tris, BvhBuildState &r_st) {

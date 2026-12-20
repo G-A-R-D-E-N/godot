@@ -32,6 +32,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -45,7 +46,6 @@ enum GfuzCodec : uint8_t {
 
 enum AudioEncodeStatus : uint8_t {
 	AUDIO_ENCODE_OK = 0,
-	AUDIO_ENCODE_FALLBACK = 1,
 	AUDIO_ENCODE_ERROR = 2,
 };
 
@@ -85,6 +85,16 @@ struct AudioEncodeResult {
 	std::string error;
 };
 
+struct DecodedAudioPcm {
+	int32_t sample_rate = 0;
+	int32_t channels = 0;
+	int32_t bits_per_sample = 0;
+	std::vector<uint8_t> pcm;
+	std::string error;
+};
+
+using AudioPcmDecoder = std::function<bool(AudioByteSpan, DecodedAudioPcm &)>;
+
 uint32_t gfuz_crc32_update(uint32_t p_crc, const uint8_t *p_data, size_t p_len);
 uint32_t gfuz_payload_crc32(AudioByteSpan p_audio, AudioByteSpan p_lip);
 
@@ -117,6 +127,7 @@ bool try_read_gfuz_header(AudioByteSpan p_data, GfuzParsedHeader &r_header);
 AudioEncodeResult encode_audio_entry_to_gfuz(
 		const std::string &p_norm_game_path,
 		AudioByteSpan p_raw_bytes,
-		GfuzCodec p_requested_codec);
+		GfuzCodec p_requested_codec,
+		const AudioPcmDecoder &p_decoder = AudioPcmDecoder());
 
 } // namespace GardenBaker

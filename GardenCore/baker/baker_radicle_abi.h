@@ -300,6 +300,7 @@ struct RadicleAbi {
 	RadicleStatus (*fn_asset_list_get)(const radicle_asset_list *, size_t, radicle_asset_list_entry *) = nullptr;
 	void (*fn_asset_list_destroy)(radicle_asset_list *) = nullptr;
 	RadicleStatus (*fn_asset_list_read)(const radicle_assets *, const radicle_asset_list *, size_t, uint8_t **, size_t *) = nullptr;
+	RadicleStatus (*fn_audio_decode_sound)(const uint8_t *, size_t, uint8_t **, size_t *, uint32_t *, uint16_t *, uint16_t *, int32_t *, size_t *) = nullptr;
 
 	String last_error_string(RadicleStatus p_status) const {
 		if (fn_last_error != nullptr) {
