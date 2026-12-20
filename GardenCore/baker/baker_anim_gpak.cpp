@@ -567,6 +567,9 @@ Dictionary execute_animation_clips_compile_v1(const Array &p_entries, const Dict
 			res["bytes"] = compiled[static_cast<size_t>(idx)].bytes;
 			res["error"] = compiled[static_cast<size_t>(idx)].error;
 		} else {
+			const Variant entry_path = p_entries[i].get_type() == Variant::DICTIONARY ? Dictionary(p_entries[i]).get("path", Variant()) : Variant();
+			res["path"] = entry_path.get_type() == Variant::STRING ? String(entry_path) : String();
+			res["bytes"] = PackedByteArray();
 			res["error"] = slot_errors[static_cast<size_t>(i)];
 		}
 		all_ok = all_ok && ok;

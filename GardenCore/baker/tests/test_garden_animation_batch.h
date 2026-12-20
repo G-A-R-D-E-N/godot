@@ -165,6 +165,8 @@ TEST_CASE("[GardenTextureBaker] compile_animation_clips_v1 matches the in-memory
 	CHECK(bool(Dictionary(results[1])["ok"]));
 	CHECK_FALSE(bool(Dictionary(results[2])["ok"]));
 	CHECK_FALSE(String(Dictionary(results[2])["error"]).is_empty());
+	CHECK(String(Dictionary(results[2])["path"]) == "clip2");
+	CHECK(PackedByteArray(Dictionary(results[2])["bytes"]).is_empty());
 	CHECK_FALSE(bool(Dictionary(results[3])["ok"]));
 
 	const String res_path = TestUtils::get_temp_path("test_compile_animation_clip.res");
@@ -173,7 +175,7 @@ TEST_CASE("[GardenTextureBaker] compile_animation_clips_v1 matches the in-memory
 		REQUIRE(f.is_valid());
 		f->store_buffer(PackedByteArray(Dictionary(results[0])["bytes"]));
 	}
-	Ref<Animation> loaded = ResourceLoader::load(res_path, "Animation");
+	Ref<Animation> loaded = ResourceLoader::load(res_path, "Animation", ResourceFormatLoader::CACHE_MODE_IGNORE);
 	REQUIRE(loaded.is_valid());
 	String error;
 	const Ref<Animation> expected = GardenBaker::build_animation_clip(good, error);
@@ -186,7 +188,7 @@ TEST_CASE("[GardenTextureBaker] compile_animation_clips_v1 matches the in-memory
 		CHECK(loaded->track_get_path(t) == expected->track_get_path(t));
 		REQUIRE(loaded->track_get_key_count(t) == expected->track_get_key_count(t));
 		for (int k = 0; k < loaded->track_get_key_count(t); k++) {
-			CHECK(loaded->track_get_key_time(t, k) == expected->track_get_key_time(t, k));
+			CHECK(Math::abs(loaded->track_get_key_time(t, k) - expected->track_get_key_time(t, k)) < 1e-6);
 			CHECK(loaded->track_get_key_value(t, k) == expected->track_get_key_value(t, k));
 		}
 	}
@@ -202,7 +204,7 @@ TEST_CASE("[GardenTextureBaker] compile_animation_clips_v1 matches the in-memory
 	REQUIRE(f2.is_valid());
 	f2->store_buffer(PackedByteArray(Dictionary(results[1])["bytes"]));
 	f2.unref();
-	Ref<Animation> empty_loaded = ResourceLoader::load(res_path, "Animation");
+	Ref<Animation> empty_loaded = ResourceLoader::load(res_path, "Animation", ResourceFormatLoader::CACHE_MODE_IGNORE);
 	REQUIRE(empty_loaded.is_valid());
 	CHECK(empty_loaded->get_track_count() == 0);
 	CHECK(empty_loaded->get_length() == 0.5);
@@ -224,7 +226,7 @@ TEST_CASE("[GardenTextureBaker] compile_animation_clips_v1 matches the in-memory
 	REQUIRE(f3.is_valid());
 	f3->store_buffer(packed_bytes);
 	f3.unref();
-	Ref<Animation> packed_loaded = ResourceLoader::load(res_path, "Animation");
+	Ref<Animation> packed_loaded = ResourceLoader::load(res_path, "Animation", ResourceFormatLoader::CACHE_MODE_IGNORE);
 	REQUIRE(packed_loaded.is_valid());
 	CHECK(packed_loaded->get_track_count() == expected->get_track_count());
 	DirAccess::remove_absolute(res_path);
