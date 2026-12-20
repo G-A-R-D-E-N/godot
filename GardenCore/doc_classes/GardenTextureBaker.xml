@@ -112,6 +112,20 @@
 				Decodes a batch of Fallout 4 [code]_s.dds[/code] specular/gloss maps (and optional RGB8 specular tints) in parallel across C++ worker threads, computes SHA-256 cache/content keys and roughness/weight/specular-color buffers, encodes BC5/BC4/BC7 mip chains in a single GPU/CPU wave, packs GSTF v2 [code].stex[/code], and optionally commits deduplicated entries directly into [param writer].
 			</description>
 		</method>
+		<method name="bake_palette_row_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Remaps the RGB channels of RGBA8 [code]pixels[/code] through a 256-entry green-channel LUT sampled bilinearly from [code]palette[/code] ([code]palette_width[/code] x [code]palette_height[/code] RGBA8) at normalized [code]row[/code] in [code][0.0, 1.0][/code], keeping alpha verbatim. Accepts optional [code]width[/code], [code]height[/code], and [code]max_threads[/code]. Returns a [Dictionary] with [code]ok[/code], [code]pixels[/code], [code]lut[/code], and [code]pixel_count[/code] (or [code]ok = false[/code] and [code]error[/code] on rejection).
+			</description>
+		</method>
+		<method name="bake_skin_scatter_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Computes Fallout 4 skin subsurface scattering color-weight and radius-scale maps from in-memory RGBA8 ([code]rgba8[/code]) or float sRGB ([code]srgb_rgba[/code]) albedo buffers, optional UV mesh arrays ([code]uvs[/code], [code]positions[/code], [code]tris[/code]), optional [code]coverage[/code]/[code]rim_distance[/code] maps, and optional [code]settings[/code]/[code]weld_settings[/code]. Optional scalar parameters: [code]factor[/code] (downsample divisor; must divide [code]width[/code] and [code]height[/code], defaults to [code]2[/code] when both are even and [code]&gt;= 512[/code], else [code]1[/code]), [code]seam_weld[/code] ([bool], default [code]true[/code]; runs UV seam welding when valid mesh arrays are provided), [code]source_texels_per_mm[/code] ([float], must be finite and [code]&gt; 0[/code]; defaults to neutral [code]0.55 * width / 1024.0[/code] when omitted — callers supply asset-specific density explicitly), and [code]albedo_path[/code] ([String], optional label-only metadata; never opened and never used for path-based heuristics). Matches C# [code]SkinScatter.Build[/code] and [code]SkinWeld.Apply[/code] across [WorkerThreadPool] worker threads. Returns a [Dictionary] with [code]ok[/code], [code]width[/code], [code]height[/code], [code]factor[/code], [code]color_weight[/code], [code]radius_scale_radius[/code], [code]radius_range_mm[/code], [code]skin_share[/code], [code]density_per_mm[/code], [code]islands[/code], and weld statistics.
+			</description>
+		</method>
 		<method name="bake_skin_tint_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />
@@ -175,6 +189,13 @@
 			<description>
 				Blends one tint layer per entry of [param specs] over its RGBA8 pixels and returns one [PackedByteArray] per entry.
 				An entry holds [code]pixels[/code], [code]width[/code], [code]height[/code], [code]mask[/code], [code]mask_width[/code], [code]mask_height[/code], [code]r[/code], [code]g[/code], [code]b[/code], [code]opacity[/code], [code]blend_op[/code], [code]use_texture_color[/code], [code]alpha_mask[/code] and [code]mask_has_alpha[/code].
+			</description>
+		</method>
+		<method name="compute_cube_tint_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Computes solid-angle-weighted linear and stored RGB means over 6 square cubemap faces supplied in [code]faces[/code] (each with [code]width[/code], optional [code]height[/code], [code]linear[/code], and [code]rgba8[/code] or [code]rgbaf[/code]). Accepts optional [code]reference_linear[/code] ([Vector3] or 3-float [PackedFloat32Array]) to return [code]parity_ratio[/code], and optional [code]max_threads[/code]. Returns a [Dictionary] with [code]ok[/code], [code]linear_mean[/code], [code]stored_mean[/code], [code]weight_sum[/code], and optional [code]parity_ratio[/code].
 			</description>
 		</method>
 		<method name="detect_hex_lattice_batch">

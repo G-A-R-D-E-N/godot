@@ -279,3 +279,11 @@ GardenCore/baker/baker_palette_atlas.h, `pack_palette_atlas_v1`: Pure in-memory 
 GardenCore/baker/baker_hlod_mips.h, `bake_hlod_mips_v1`: Pure in-memory HLOD float mip pyramid, alpha-coverage preservation, and specular-AA kernel exposed as `GardenTextureBaker::bake_hlod_mips_v1(const Dictionary &p_spec)`. Matches C# `HlodTextureMips.cs`, `HlodAlphaCoverage.cs`, and `PackedMipChain.cs` with deterministic row-parallel `WorkerThreadPool` dispatch and checked `Vector::resize` / `int64_t` bounds (no `FileAccess`/`DirAccess`/`OS::`).
 
 GardenCore/baker/baker_hlod_mips_post.cpp, `preserve_and_snap` / `apply_specular_aa`: Keeps Gauss-Seidel region-scale solving serial per level for exact parity while dispatching bilinear scale application, BC3 4x4 block snapping, 2-pass double-precision SAT prefix sums, and specular-AA row updates across `WorkerThreadPool`.
+
+GardenCore/baker/baker_material_utils.h, `bake_skin_scatter_v1` / `bake_palette_row_v1` / `compute_cube_tint_v1`: Pure in-memory material utility kernels exposed on `GardenTextureBaker` using `WorkerThreadPool::add_native_group_task` with deterministic fixed-order reduction and serial fallback (zero `FileAccess`/`DirAccess`/`OS::` calls). Split across `baker_material_utils.cpp`, `baker_skin_scatter_parse.cpp`, `baker_skin_scatter.cpp`, `baker_skin_weld_geom.cpp`, and `baker_skin_weld.cpp`.
+
+GardenCore/baker/baker_material_utils.cpp, `round_to_byte_even`: Uses `std::nearbyint` to match C# `Math.Round` round-half-to-even semantics for `PaletteDecoder.BakeRow`.
+
+GardenCore/baker/baker_material_utils.cpp, `reduce_cube_rows`: Sums per-row solid-angle accumulators in strict fixed `(face, row)` order so multithreaded and single-threaded `compute_cube_tint_v1` results match bit-for-bit.
+
+GardenCore/baker/baker_skin_scatter_parse.cpp, `parse_scatter_header`: Uses caller-supplied `source_texels_per_mm` (defaulting to neutral `0.55 * width / 1024.0`); `albedo_path` is label-only and never inspected for path-name density heuristics.
