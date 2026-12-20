@@ -51,6 +51,7 @@ constexpr double k_max_coord_cells = 1e9;
 constexpr int64_t k_max_tri_axis_cells = 256;
 constexpr int64_t k_max_tri_cells = 4096;
 constexpr int64_t k_max_shell_steps = 32;
+constexpr int64_t k_max_shell_cells = 4096;
 constexpr int64_t k_chunk_size = 64;
 
 struct Vec3d {
@@ -624,7 +625,19 @@ void query_single_point(const HairSkinGrid &p_grid, QueryProbe &r_probe) {
 	}
 
 	const int64_t r_shell_end = std::min(r_limit, r_start + k_max_shell_steps);
+	bool fell_back = false;
 	for (int64_t r = r_start; r <= r_shell_end; r++) {
+		if (r > 0) {
+			// Estimate cells in shell r: (2r + 1)^3 - (2r - 1)^3 == 24r^2 + 2.
+			const double dr = double(r);
+			const double shell_cells = 24.0 * dr * dr + 2.0;
+			const double cell_budget = std::min(double(k_max_shell_cells), double(p_grid.tris.size()) * 4.0);
+			if (shell_cells > cell_budget) {
+				scan_all_tris(p_grid, r_probe);
+				fell_back = true;
+				break;
+			}
+		}
 		if (r == 0) {
 			scan_cell(p_grid, center, r_probe);
 		} else {
@@ -635,7 +648,7 @@ void query_single_point(const HairSkinGrid &p_grid, QueryProbe &r_probe) {
 			return;
 		}
 	}
-	if (r_shell_end < r_limit) {
+	if (!fell_back && r_shell_end < r_limit) {
 		scan_all_tris(p_grid, r_probe);
 	}
 }
@@ -677,15 +690,18 @@ void query_chunk_worker(void *p_userdata, uint32_t p_chunk) {
 	}
 }
 
-void allocate_outputs(int64_t p_query_count, HairSkinOutputs &r_out) {
-	r_out.tri_indices.resize(p_query_count);
-	r_out.nearest_positions.resize(p_query_count * 3);
-	r_out.distances.resize(p_query_count);
-	r_out.barycentrics.resize(p_query_count * 3);
+bool allocate_outputs(int64_t p_query_count, HairSkinOutputs &r_out) {
+	if (r_out.tri_indices.resize(p_query_count) != OK ||
+			r_out.nearest_positions.resize(p_query_count * 3) != OK ||
+			r_out.distances.resize(p_query_count) != OK ||
+			r_out.barycentrics.resize(p_query_count * 3) != OK) {
+		return false;
+	}
 	r_out.tri_ptr = r_out.tri_indices.ptrw();
 	r_out.nearest_ptr = r_out.nearest_positions.ptrw();
 	r_out.dist_ptr = r_out.distances.ptrw();
 	r_out.bary_ptr = r_out.barycentrics.ptrw();
+	return true;
 }
 
 void dispatch_queries(QueryTaskContext &r_ctx, int p_max_threads) {
@@ -697,7 +713,7 @@ void dispatch_queries(QueryTaskContext &r_ctx, int p_max_threads) {
 	const bool nested = pool &&
 			(pool->get_caller_task_id() != WorkerThreadPool::INVALID_TASK_ID ||
 					pool->get_caller_group_id() != WorkerThreadPool::INVALID_TASK_ID);
-	if (chunks <= 1 || p_max_threads == 1 || !pool || nested) {
+	if (chunks <= 1 || p_max_threads == 1 || !pool || nested || pool->get_thread_count() <= 1) {
 		for (int64_t c = 0; c < chunks; c++) {
 			query_chunk_worker(&r_ctx, uint32_t(c));
 		}
@@ -751,7 +767,9 @@ Dictionary project_hair_skin_v1(const Dictionary &p_spec) {
 
 	const int64_t query_count = spec.queries.size() / 3;
 	HairSkinOutputs outputs;
-	allocate_outputs(query_count, outputs);
+	if (!allocate_outputs(query_count, outputs)) {
+		return fail;
+	}
 
 	QueryTaskContext ctx;
 	ctx.grid = &grid;
