@@ -347,5 +347,10 @@ bool bake_noise_stage(
 		Dictionary &r_out,
 		String &r_error);
 
+bool bake_lod_texture_stage(
+		const Dictionary &p_spec,
+		Dictionary &r_out,
+		String &r_error);
+
 } // namespace terrain_lod_detail
 } // namespace GardenBaker

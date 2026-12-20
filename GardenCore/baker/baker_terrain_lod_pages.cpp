@@ -100,6 +100,7 @@ struct StageFlags {
 	bool heights = false;
 	bool colours = false;
 	bool noise = false;
+	bool lod_textures = false;
 };
 
 bool can_use_pool(WorkerThreadPool *p_pool, int64_t p_count, int p_max_threads) {
@@ -464,6 +465,7 @@ StageFlags detect_stage_flags(const Dictionary &p_spec) {
 	f.colours = p_spec.has("colour_cell_coords") || p_spec.has("colour_cell_rgb") ||
 			p_spec.has("surface_cell_coords") || p_spec.has("surface_cell_data");
 	f.noise = p_spec.has("noise_dds_bytes") || p_spec.has("detail_normals_dds_bytes");
+	f.lod_textures = p_spec.has("lod_layer_dds_bytes") || p_spec.has("lod_blocks_data");
 	return f;
 }
 
@@ -482,7 +484,10 @@ bool run_stages(const Dictionary &p_spec, const StageFlags &p_flags, int p_max_t
 	if (p_flags.colours && !bake_colour_stage(p_spec, tree, ring, p_max_threads, r_out, r_error)) {
 		return false;
 	}
-	return !p_flags.noise || bake_noise_stage(p_spec, p_max_threads, r_out, r_error);
+	if (p_flags.noise && !bake_noise_stage(p_spec, p_max_threads, r_out, r_error)) {
+		return false;
+	}
+	return !p_flags.lod_textures || bake_lod_texture_stage(p_spec, r_out, r_error);
 }
 
 } // namespace
@@ -535,7 +540,7 @@ void dispatch_group_task(void (*p_func)(void *, uint32_t), void *p_ctx, int64_t 
 Dictionary bake_terrain_lod_pages_v1(const Dictionary &p_spec) {
 	using namespace terrain_lod_detail;
 	const StageFlags flags = detect_stage_flags(p_spec);
-	if (!flags.heights && !flags.colours && !flags.noise) {
+	if (!flags.heights && !flags.colours && !flags.noise && !flags.lod_textures) {
 		return make_error("no terrain LOD bake inputs provided");
 	}
 	Dictionary out;

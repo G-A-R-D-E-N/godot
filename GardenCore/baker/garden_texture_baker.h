@@ -171,6 +171,7 @@ public:
 	Array palette_bake_batch(const Array &p_specs);
 	Array composite_tint_layers_batch(const Array &p_specs);
 	PackedByteArray apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts);
+	PackedFloat64Array dds_mean_rgb(const PackedByteArray &p_dds, int p_size_cap);
 	PackedByteArray bake_cubemap_layer(
 			const PackedByteArray &p_rgba,
 			int p_width,
@@ -208,6 +209,7 @@ public:
 	Dictionary bake_sun_cookie(const Dictionary &p_spec);
 	Dictionary bake_detail_mask_v1(const Dictionary &p_spec);
 	Dictionary bake_ground_occlusion_v1(const Dictionary &p_spec);
+	Dictionary find_air_pockets_v1(const Dictionary &p_spec);
 	Dictionary bake_hair_strands_v1(const Dictionary &p_spec);
 	Dictionary bake_hlod_ao_self_v1(const Dictionary &p_spec);
 	Dictionary bake_hlod_mips_v1(const Dictionary &p_spec);
@@ -216,6 +218,7 @@ public:
 	Dictionary bake_skin_scatter_v1(const Dictionary &p_spec);
 	Dictionary bake_terrain_lod_pages_v1(const Dictionary &p_spec);
 	Dictionary build_scalp_cap_v1(const Dictionary &p_spec);
+	Dictionary build_skinned_parts_v1(const Dictionary &p_spec);
 	Dictionary compute_cube_tint_v1(const Dictionary &p_spec);
 	Dictionary project_hair_skin_v1(const Dictionary &p_spec);
 	Dictionary rebake_hlod_atlas_v1(const Dictionary &p_spec);
