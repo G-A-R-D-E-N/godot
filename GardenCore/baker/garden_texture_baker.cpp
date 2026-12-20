@@ -30,6 +30,7 @@
 
 #include "garden_texture_baker.h"
 
+#include "baker_anim_gpak.h"
 #include "baker_animation_batch.h"
 #include "baker_audio_batch.h"
 #include "baker_cubemap_layer.h"
@@ -522,6 +523,13 @@ Dictionary GardenTextureBaker::pack_animation_batch_to_gpak(
 	return GardenBaker::execute_animation_batch(p_virtual_paths, p_items, p_writer, p_compression_mode);
 }
 
+Dictionary GardenTextureBaker::pack_animation_batch_to_gpak_v1(
+		const Array &p_entries,
+		const String &p_output_path,
+		const Dictionary &p_options) {
+	return GardenBaker::execute_animation_batch_to_gpak_v1(p_entries, p_output_path, p_options);
+}
+
 Dictionary GardenTextureBaker::pack_palette_atlas_v1(const Dictionary &p_spec) {
 	return GardenBaker::pack_palette_atlas_v1(p_spec);
 }
@@ -637,6 +645,11 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("pack_animation_batch_to_gpak", "virtual_paths", "items", "writer", "compression_mode"),
 			&GardenTextureBaker::pack_animation_batch_to_gpak,
 			DEFVAL(GpakWriter::COMPRESSION_ZSTD));
+	ClassDB::bind_method(
+			D_METHOD("pack_animation_batch_to_gpak_v1", "entries", "output_path", "options"),
+			&GardenTextureBaker::pack_animation_batch_to_gpak_v1,
+			DEFVAL(String()),
+			DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("pack_palette_atlas_v1", "spec"), &GardenTextureBaker::pack_palette_atlas_v1);
 	ClassDB::bind_method(D_METHOD("palette_bake_batch", "specs"), &GardenTextureBaker::palette_bake_batch);
 	ClassDB::bind_method(D_METHOD("composite_tint_layers_batch", "specs"), &GardenTextureBaker::composite_tint_layers_batch);
