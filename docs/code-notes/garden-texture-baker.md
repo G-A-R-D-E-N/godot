@@ -367,3 +367,15 @@ GardenCore/baker/baker_spec_tint.cpp, `bake_spec_tint_group`: Rejects a peak tha
 GardenCore/baker/baker_spec_tint.cpp, `finish_spec`: Returns false when a computed RGB value is not finite, so the byte encode never sees NaN or infinity. `bake_spec_tint_group` returns false in that case (CodeRabbit F5).
 
 GardenCore/doc_classes/GardenTextureBaker.xml, `GardenTextureBaker`: Adds class reference entries for bake_hlod_layers_batch, bake_npc_rigs_batch, bake_worldspace_cells_batch, select_hlod_nodes_batch, select_quadtree_lod_batch and step_cloth_chains_batch (sonnet F1). These were bound on main without docs. Descriptions are written from the wrappers and signatures only.
+
+## Air pocket finder port (#4242)
+
+GardenCore/baker/baker_air_pockets_core.cpp, `find_air_pockets`: Port of AirPocketFinder.Find in opencw/OpenCw.World/Lighting/ProbePlanning/AirPockets.cs, kept free of engine headers so it can be compiled and diffed outside the engine. Float and double math follow the C# order; the voxel hash and the pocket numbers were diffed against the C# output on nine fixed scenes (rooms, yawed room, sloped ground, glass wall, random soup) with the voxel hash identical and pocket values within 1e-7 relative.
+
+GardenCore/baker/baker_air_pockets_core.cpp, `voxelize`: Parallel by z slab, each slab scans every triangle box. Workers never write the same cell, so the result equals the serial pass. The C# parallel loop wrote the same byte from several threads.
+
+GardenCore/baker/baker_air_pockets_core.cpp, `GroundGrid::height_at`: Reproduces GroundOcclusion.Surface(heights, ...).Point.Y for the (quads + 1)^2 grid, first index major, so ExteriorPockets can pass its height grid instead of a delegate.
+
+GardenCore/baker/baker_air_pockets_core.cpp, `fit_wall`: Reuses the ground occlusion flat BVH built without SAH splits, matching the OcclusionBvh default the pocket finder used. `BvhTri::transmissive` was added to that BVH so `blocked` can tell glass from alpha-tested geometry.
+
+GardenCore/baker/baker_air_pockets.cpp, `make_parallel`: Returns an empty ParallelFor (serial) when called from inside a WorkerThreadPool task, the same guard bake_ground_occlusion_v1 uses, so worldspace compile workers do not nest groups.
