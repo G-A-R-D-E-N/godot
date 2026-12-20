@@ -131,6 +131,24 @@ inline NifPartGlowEnvMeta parse_glow_env_meta(const Dictionary &p_d) {
 	return m;
 }
 
+inline NifPartPiece parse_part_piece(const Dictionary &p_d) {
+	NifPartPiece piece;
+	piece.id = String(p_d.get("id", String()));
+	piece.material_index = int32_t(int(p_d.get("material_index", -1)));
+	piece.tris = p_d.get("tris", PackedInt32Array());
+	piece.casts_shadow = bool(p_d.get("casts_shadow", true));
+	piece.double_sided_material = bool(p_d.get("double_sided_material", false));
+	if (p_d.has("atlas_vertex")) {
+		piece.atlas = true;
+		piece.atlas_vertex = p_d.get("atlas_vertex", PackedInt32Array());
+		piece.atlas_uv = p_d.get("atlas_uv", PackedFloat32Array());
+	}
+	if (p_d.has("gi_albedo_hint") && p_d["gi_albedo_hint"].get_type() == Variant::DICTIONARY) {
+		piece.gi_hint = parse_gi_hint(Dictionary(p_d["gi_albedo_hint"]));
+	}
+	return piece;
+}
+
 inline NifPartSpec parse_part_spec(const Dictionary &p_d, int32_t p_default_idx) {
 	NifPartSpec p;
 	p.part_index = int32_t(int(p_d.get("part_index", p_default_idx)));
@@ -148,6 +166,14 @@ inline NifPartSpec parse_part_spec(const Dictionary &p_d, int32_t p_default_idx)
 		p.gi_hint = parse_gi_hint(Dictionary(p_d["gi_albedo_hint"]));
 	}
 	p.glow_env = parse_glow_env_meta(p_d);
+	if (p_d.has("pieces") && p_d["pieces"].get_type() == Variant::ARRAY) {
+		const Array pieces = p_d["pieces"];
+		for (int i = 0; i < pieces.size(); i++) {
+			if (pieces[i].get_type() == Variant::DICTIONARY) {
+				p.pieces.push_back(parse_part_piece(Dictionary(pieces[i])));
+			}
+		}
+	}
 	return p;
 }
 
