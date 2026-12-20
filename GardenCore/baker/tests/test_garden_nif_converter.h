@@ -33,6 +33,8 @@
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
+#include "core/io/file_access.h"
+#include "core/io/resource_loader.h"
 #include "GardenCore/gpak/gpak_writer.h"
 
 #include "GardenCore/baker/baker_nif_collision.h"
@@ -45,7 +47,16 @@
 #include "GardenCore/baker/baker_nif_spec_parse.h"
 #include "GardenCore/baker/garden_texture_baker.h"
 
+#ifndef _3D_DISABLED
+#include "scene/3d/mesh_instance_3d.h"
+#include "scene/resources/material.h"
+#include "scene/resources/mesh.h"
+#include "scene/resources/packed_scene.h"
+#endif
+
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <vector>
 
 namespace TestGardenNifConverter {
@@ -384,6 +395,181 @@ TEST_CASE("[GardenTextureBaker] NIF pick-only collision beside meshes still emit
 	CHECK(scene.nodes[0].name == "PickCollision");
 	CHECK(scene.nodes[0].collision_layer == 7U);
 	CHECK(scene.nodes[1].type == "CollisionShape3D");
+}
+
+static const GardenBaker::SpecValue *find_material_meta(const GardenBaker::MaterialSpec &p_mat, const String &p_key) {
+	for (const std::pair<String, GardenBaker::SpecValue> &kv : p_mat.meta) {
+		if (kv.first == p_key) {
+			return &kv.second;
+		}
+	}
+	return nullptr;
+}
+
+TEST_CASE("[GardenTextureBaker] NIF part glow/emission and envmap metadata parsing and serialization") {
+	// Omitted keys remain strictly empty and backwards-compatible.
+	Dictionary plain_part_dict;
+	plain_part_dict["part_index"] = 0;
+	plain_part_dict["material_index"] = 0;
+	const GardenBaker::NifPartSpec plain_spec = GardenBaker::nif_conv_detail::parse_part_spec(plain_part_dict, 0);
+	CHECK(plain_spec.glow_env.is_empty());
+
+	// Empty strings and non-finite numbers are ignored.
+	Dictionary empty_meta_dict;
+	empty_meta_dict["glow_texture_path"] = "";
+	empty_meta_dict["cube_texture_path"] = Variant();
+	empty_meta_dict["emission_scale"] = std::numeric_limits<float>::quiet_NaN();
+	empty_meta_dict["env_map_scale"] = std::numeric_limits<float>::infinity();
+	const GardenBaker::NifPartSpec ignored_spec = GardenBaker::nif_conv_detail::parse_part_spec(empty_meta_dict, 1);
+	CHECK(ignored_spec.glow_env.is_empty());
+
+	// Full glow/emission and envmap metadata parsed from part dictionary.
+	Dictionary full_part_dict;
+	full_part_dict["part_index"] = 0;
+	full_part_dict["material_index"] = 0;
+	full_part_dict["glow_texture_path"] = "textures/props/neon_g.dds";
+	full_part_dict["emission_color"] = Color(0.25f, 0.75f, 1.0f, 1.0f);
+	full_part_dict["emission_scale"] = 3.5f;
+	full_part_dict["env_map_enabled"] = true;
+	full_part_dict["env_map_scale"] = 0.85f;
+	full_part_dict["cube_texture_path"] = "textures/cubemaps/chrome_e.dds";
+	const GardenBaker::NifPartSpec full_spec = GardenBaker::nif_conv_detail::parse_part_spec(full_part_dict, 0);
+	CHECK_FALSE(full_spec.glow_env.is_empty());
+	CHECK(full_spec.glow_env.glow_texture_path == "textures/props/neon_g.dds");
+	CHECK(full_spec.glow_env.has_emission_color);
+	CHECK(full_spec.glow_env.emission_color.is_equal_approx(Color(0.25f, 0.75f, 1.0f, 1.0f)));
+	CHECK(full_spec.glow_env.has_emission_scale);
+	CHECK(full_spec.glow_env.emission_scale == doctest::Approx(3.5f));
+	CHECK(full_spec.glow_env.has_env_map_enabled);
+	CHECK(full_spec.glow_env.env_map_enabled);
+	CHECK(full_spec.glow_env.has_env_map_scale);
+	CHECK(full_spec.glow_env.env_map_scale == doctest::Approx(0.85f));
+	CHECK(full_spec.glow_env.cube_texture_path == "textures/cubemaps/chrome_e.dds");
+
+	// Vector3 emission_color is also accepted and normalized to opaque Color.
+	Dictionary vec_part_dict;
+	vec_part_dict["emission_color"] = Vector3(0.4f, 0.6f, 0.2f);
+	vec_part_dict["env_map_enabled"] = false;
+	const GardenBaker::NifPartSpec vec_spec = GardenBaker::nif_conv_detail::parse_part_spec(vec_part_dict, 2);
+	CHECK(vec_spec.glow_env.has_emission_color);
+	CHECK(vec_spec.glow_env.emission_color.is_equal_approx(Color(0.4f, 0.6f, 0.2f, 1.0f)));
+	CHECK(vec_spec.glow_env.has_env_map_enabled);
+	CHECK_FALSE(vec_spec.glow_env.env_map_enabled);
+
+	// Scene build: part 0 gets glow/envmap metadata on a cloned material while part 1 sharing mat 0 stays untouched.
+	PackedVector3Array verts = { Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0) };
+	PackedVector3Array norms = { Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1) };
+	PackedInt32Array tris = { 0, 1, 2 };
+
+	GardenBaker::nif_conv_detail::NifBatchJob job;
+	job.virtual_path = "meshes/test_glow_env.scn";
+	job.root_name = "GlowEnvMesh";
+	job.materials.push_back(GardenBaker::MaterialSpec());
+
+	std::vector<GardenBaker::nif_conv_detail::PreparedPart> parts(3);
+	parts[0].part_index = 0;
+	parts[0].spec = full_spec;
+	parts[0].name = "GlowEnvPart";
+	parts[0].verts = verts;
+	parts[0].normals = norms;
+	parts[0].tris = tris;
+
+	parts[1].part_index = 1;
+	parts[1].spec = plain_spec;
+	parts[1].name = "PlainSharedPart";
+	parts[1].verts = verts;
+	parts[1].normals = norms;
+	parts[1].tris = tris;
+
+	// Part 2 omits material_index (-1) but supplies glow_texture_path: allocates a metadata-only MaterialSpec.
+	parts[2].part_index = 2;
+	parts[2].spec.part_index = 2;
+	parts[2].spec.material_index = -1;
+	parts[2].spec.glow_env.glow_texture_path = "textures/props/panel_g.dds";
+	parts[2].name = "MetaOnlyPart";
+	parts[2].verts = verts;
+	parts[2].normals = norms;
+	parts[2].tris = tris;
+
+	GardenBaker::SceneSpec scene;
+	GardenBaker::NifConvertStats stats;
+	GardenBaker::CollisionBuildOutput col;
+	GardenBaker::nif_conv_detail::build_scene_spec_from_parts(job, parts, std::vector<uint8_t>(), col, scene, stats);
+
+	REQUIRE(scene.materials.size() == 3);
+	REQUIRE(scene.meshes.size() == 1);
+	REQUIRE(scene.meshes[0].surfaces.size() == 3);
+	CHECK(scene.meshes[0].surfaces[0].material_index == 1);
+	CHECK(scene.meshes[0].surfaces[1].material_index == 0);
+	CHECK(scene.meshes[0].surfaces[2].material_index == 2);
+	CHECK(scene.materials[0].meta.empty());
+
+	const GardenBaker::MaterialSpec &m1 = scene.materials[1];
+	REQUIRE(find_material_meta(m1, "glow_texture_path") != nullptr);
+	CHECK(String(find_material_meta(m1, "glow_texture_path")->variant) == "textures/props/neon_g.dds");
+	REQUIRE(find_material_meta(m1, "emission_color") != nullptr);
+	CHECK(Color(find_material_meta(m1, "emission_color")->variant).is_equal_approx(Color(0.25f, 0.75f, 1.0f, 1.0f)));
+	REQUIRE(find_material_meta(m1, "emission_scale") != nullptr);
+	CHECK(float(find_material_meta(m1, "emission_scale")->variant) == doctest::Approx(3.5f));
+	REQUIRE(find_material_meta(m1, "env_map_enabled") != nullptr);
+	CHECK(bool(find_material_meta(m1, "env_map_enabled")->variant));
+	REQUIRE(find_material_meta(m1, "env_map_scale") != nullptr);
+	CHECK(float(find_material_meta(m1, "env_map_scale")->variant) == doctest::Approx(0.85f));
+	REQUIRE(find_material_meta(m1, "cube_texture_path") != nullptr);
+	CHECK(String(find_material_meta(m1, "cube_texture_path")->variant) == "textures/cubemaps/chrome_e.dds");
+
+	const GardenBaker::MaterialSpec &m2 = scene.materials[2];
+	REQUIRE(find_material_meta(m2, "glow_texture_path") != nullptr);
+	CHECK(String(find_material_meta(m2, "glow_texture_path")->variant) == "textures/props/panel_g.dds");
+	CHECK(find_material_meta(m2, "env_map_enabled") == nullptr);
+
+	PackedByteArray scn_bytes;
+	String emit_err;
+	REQUIRE(GardenBaker::emit_scene_rsrc_bytes(scene, scn_bytes, emit_err));
+	CHECK(emit_err.is_empty());
+	REQUIRE(scn_bytes.size() > 64);
+	CHECK(std::memcmp(scn_bytes.ptr(), "RSRC", 4) == 0);
+
+#ifndef _3D_DISABLED
+	const String scn_path = TestUtils::get_temp_path("garden_nif_glow_env_meta.scn");
+	Ref<FileAccess> f = FileAccess::open(scn_path, FileAccess::WRITE);
+	REQUIRE(f.is_valid());
+	f->store_buffer(scn_bytes.ptr(), static_cast<uint64_t>(scn_bytes.size()));
+	f->close();
+
+	Error load_err = OK;
+	Ref<PackedScene> packed = ResourceLoader::load(scn_path, "PackedScene", ResourceFormatLoader::CACHE_MODE_IGNORE, &load_err);
+	REQUIRE(load_err == OK);
+	REQUIRE(packed.is_valid());
+
+	Node *root_node = packed->instantiate();
+	MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(root_node);
+	REQUIRE(mi != nullptr);
+	Ref<ArrayMesh> mesh = mi->get_mesh();
+	REQUIRE(mesh.is_valid());
+	REQUIRE(mesh->get_surface_count() == 3);
+
+	Ref<Material> mat0 = mesh->surface_get_material(0);
+	REQUIRE(mat0.is_valid());
+	CHECK(String(mat0->get_meta("glow_texture_path")) == "textures/props/neon_g.dds");
+	CHECK(Color(mat0->get_meta("emission_color")).is_equal_approx(Color(0.25f, 0.75f, 1.0f, 1.0f)));
+	CHECK(float(mat0->get_meta("emission_scale")) == doctest::Approx(3.5f));
+	CHECK(bool(mat0->get_meta("env_map_enabled")));
+	CHECK(float(mat0->get_meta("env_map_scale")) == doctest::Approx(0.85f));
+	CHECK(String(mat0->get_meta("cube_texture_path")) == "textures/cubemaps/chrome_e.dds");
+
+	Ref<Material> mat1 = mesh->surface_get_material(1);
+	REQUIRE(mat1.is_valid());
+	CHECK_FALSE(mat1->has_meta("glow_texture_path"));
+	CHECK_FALSE(mat1->has_meta("env_map_enabled"));
+
+	Ref<Material> mat2 = mesh->surface_get_material(2);
+	REQUIRE(mat2.is_valid());
+	CHECK(String(mat2->get_meta("glow_texture_path")) == "textures/props/panel_g.dds");
+	CHECK_FALSE(mat2->has_meta("env_map_enabled"));
+
+	memdelete(root_node);
+#endif
 }
 #endif
 
