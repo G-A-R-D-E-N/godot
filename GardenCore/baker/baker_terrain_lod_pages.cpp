@@ -351,8 +351,8 @@ bool prepare_height_grids(const HeightField &p_hf, const RingData &p_ring, const
 	const int64_t oj = int64_t(p_tree.origin_cell_y) * k_patch_quads;
 	if (!p_ring.present) {
 		const int32_t pad = k_apron << p_tree.root_level;
-		const int64_t si = int64_t(nodes_across(p_tree.width_cells, p_tree.root_level)) * (1 << p_tree.root_level) * k_patch_quads;
-		const int64_t sj = int64_t(nodes_across(p_tree.height_cells, p_tree.root_level)) * (1 << p_tree.root_level) * k_patch_quads;
+		const int64_t si = int64_t(nodes_across(p_tree.width_cells, p_tree.root_level)) * (int64_t(1) << p_tree.root_level) * k_patch_quads;
+		const int64_t sj = int64_t(nodes_across(p_tree.height_cells, p_tree.root_level)) * (int64_t(1) << p_tree.root_level) * k_patch_quads;
 		r_grids.dense = { oi - pad, oj - pad, si + 1 + 2 * pad, sj + 1 + 2 * pad, 0, {} };
 		return build_dense_grid(p_hf, p_ring, r_grids.dense, p_max_threads, r_error);
 	}
@@ -362,7 +362,7 @@ bool prepare_height_grids(const HeightField &p_hf, const RingData &p_ring, const
 	r_grids.dense = { bi - pad, bj - pad, int64_t(p_tree.layout.box_w) * k_patch_quads + 1 + 2 * pad,
 		int64_t(p_tree.layout.box_h) * k_patch_quads + 1 + 2 * pad, 0, {} };
 	const int32_t lpad = (k_apron << p_tree.root_level) / k_ring_stride;
-	const int64_t lw = (int64_t(1 << p_tree.root_level) * k_patch_quads) / k_ring_stride + 1 + 2 * lpad;
+	const int64_t lw = ((int64_t(1) << p_tree.root_level) * k_patch_quads) / k_ring_stride + 1 + 2 * lpad;
 	r_grids.lattice = { oi - int64_t(lpad) * k_ring_stride, oj - int64_t(lpad) * k_ring_stride, lw, lw, k_ring_level, {} };
 	return build_dense_grid(p_hf, p_ring, r_grids.dense, p_max_threads, r_error) &&
 			build_dense_grid(p_hf, p_ring, r_grids.lattice, p_max_threads, r_error);
