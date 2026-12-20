@@ -656,6 +656,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_sun_cookie", "spec"),
 			&GardenTextureBaker::bake_sun_cookie);
 	ClassDB::bind_method(
+			D_METHOD("bake_ground_occlusion_v1", "spec"),
+			&GardenTextureBaker::bake_ground_occlusion_v1);
+	ClassDB::bind_method(
 			D_METHOD("bake_room_leaks_v1", "spec"),
 			&GardenTextureBaker::bake_room_leaks_v1);
 	ClassDB::bind_method(
