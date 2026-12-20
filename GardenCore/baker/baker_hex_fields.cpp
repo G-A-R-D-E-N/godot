@@ -47,7 +47,7 @@ namespace {
 constexpr double HEX_MIN_NZ = 0.05; // NormalToHeight.MinNz
 constexpr double HEX_MIN_SLOPE_VARIANCE = 1e-5; // Fo4HexTiling.MinSlopeVariance
 constexpr double HEX_MAX_SEAM_RATIO_CAP = 1e6; // Fo4HexTiling.MaxSeamRatioCap
-constexpr int64_t HEX_MAX_CELLS = 1 << 28;
+constexpr int64_t HEX_MAX_CELLS = int64_t(1) << 28;
 
 bool is_pow2_side(int p_n) {
 	return p_n > 0 && (p_n & (p_n - 1)) == 0;
