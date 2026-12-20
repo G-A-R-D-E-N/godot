@@ -213,6 +213,16 @@ inline void set_material_meta(MaterialSpec &r_mat, const String &p_key, const Va
 	r_mat.meta.push_back({ p_key, make_variant_spec(p_val) });
 }
 
+inline void set_material_param(MaterialSpec &r_mat, const String &p_key, SpecValue p_val) {
+	for (std::pair<String, SpecValue> &kv : r_mat.params) {
+		if (kv.first == p_key) {
+			kv.second = std::move(p_val);
+			return;
+		}
+	}
+	r_mat.params.push_back({ p_key, std::move(p_val) });
+}
+
 inline void append_part_glow_env_meta(const NifPartGlowEnvMeta &p_meta, MaterialSpec &r_mat) {
 	if (!p_meta.glow_texture_path.is_empty()) {
 		set_material_meta(r_mat, "glow_texture_path", p_meta.glow_texture_path);
@@ -255,11 +265,16 @@ inline int32_t resolve_part_material_index(SceneSpec &r_scene, const PreparedPar
 	if (p_part.spec.gi_hint.present) {
 		gi = compute_surface_gi_albedo(p_part.spec.gi_hint, p_part.verts, p_part.tris, p_part.uvs, p_part.colors);
 	}
-	if (!gi.valid && !has_glow_env) {
+	Vector3 emission;
+	const bool has_emission = compute_surface_gi_emission(p_part.spec.gi_emission_hint, p_part.verts, p_part.tris, p_part.uvs, emission);
+	if (!gi.valid && !has_glow_env && !has_emission) {
 		return mat_idx;
 	}
 
 	MaterialSpec copy = r_scene.materials[static_cast<size_t>(mat_idx)];
+	if (has_emission) {
+		set_material_param(copy, "gi_emission", make_variant_spec(emission));
+	}
 	if (gi.valid) {
 		copy.params.push_back({ "gi_albedo", make_variant_spec(gi.gi_albedo) });
 		copy.params.push_back({ "gi_metalness", make_variant_spec(gi.gi_metalness) });
