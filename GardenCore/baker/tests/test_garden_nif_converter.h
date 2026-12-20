@@ -571,6 +571,82 @@ TEST_CASE("[GardenTextureBaker] NIF part glow/emission and envmap metadata parsi
 	memdelete(root_node);
 #endif
 }
+
+TEST_CASE("[GardenTextureBaker] NIF palette pieces split a part into per-piece surfaces and an atlas mesh") {
+	Dictionary piece_dict;
+	piece_dict["id"] = "row128";
+	piece_dict["material_index"] = 1;
+	piece_dict["tris"] = PackedInt32Array({ 1, 2, 3 });
+	piece_dict["casts_shadow"] = false;
+	Dictionary atlas_dict;
+	atlas_dict["id"] = "atlas";
+	atlas_dict["tris"] = PackedInt32Array({ 0, 1, 2 });
+	atlas_dict["atlas_vertex"] = PackedInt32Array({ 0, 2, 3 });
+	atlas_dict["atlas_uv"] = PackedFloat32Array({ 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f });
+	Array pieces;
+	pieces.push_back(piece_dict);
+	pieces.push_back(atlas_dict);
+	Dictionary part_dict;
+	part_dict["pieces"] = pieces;
+	const GardenBaker::NifPartSpec parsed = GardenBaker::nif_conv_detail::parse_part_spec(part_dict, 0);
+	REQUIRE(parsed.pieces.size() == 2);
+	CHECK(parsed.pieces[0].id == "row128");
+	CHECK_FALSE(parsed.pieces[0].atlas);
+	CHECK_FALSE(parsed.pieces[0].casts_shadow);
+	CHECK(parsed.pieces[1].atlas);
+	CHECK(parsed.pieces[1].atlas_uv.size() == 6);
+
+	GardenBaker::nif_conv_detail::PreparedPart part;
+	part.part_index = 0;
+	part.spec = parsed;
+	part.name = "Hair";
+	part.verts = { Vector3(0, 0, 0), Vector3(1, 0, 0), Vector3(0, 1, 0), Vector3(1, 1, 0) };
+	part.normals = { Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1), Vector3(0, 0, 1) };
+	part.uvs = { Vector2(0, 0), Vector2(1, 0), Vector2(0, 1), Vector2(1, 1) };
+	part.tris = { 0, 1, 2, 1, 3, 2 };
+
+	String error;
+	CHECK(GardenBaker::nif_conv_detail::validate_part_pieces(part, error));
+	GardenBaker::nif_conv_detail::PreparedPart bad = part;
+	bad.spec.pieces[0].tris.write[2] = 9;
+	CHECK_FALSE(GardenBaker::nif_conv_detail::validate_part_pieces(bad, error));
+
+	GardenBaker::nif_conv_detail::PreparedPart plain = GardenBaker::nif_conv_detail::make_piece_part(part, parsed.pieces[0]);
+	CHECK(plain.name == "Hair#row128");
+	CHECK(plain.verts.size() == 3);
+	CHECK(plain.verts[0] == Vector3(1, 0, 0));
+	REQUIRE(plain.tris.size() == 3);
+	CHECK((plain.tris[0] == 0 && plain.tris[1] == 1 && plain.tris[2] == 2));
+	CHECK(plain.uvs.size() == 3);
+
+	GardenBaker::nif_conv_detail::PreparedPart atlas = GardenBaker::nif_conv_detail::make_piece_part(part, parsed.pieces[1]);
+	CHECK(atlas.verts.size() == 3);
+	CHECK(atlas.verts[1] == Vector3(0, 1, 0));
+	REQUIRE(atlas.tris.size() == 3);
+	CHECK((atlas.tris[0] == 0 && atlas.tris[1] == 1 && atlas.tris[2] == 2));
+
+	GardenBaker::nif_conv_detail::NifBatchJob job;
+	job.root_name = "Hair";
+	job.materials.push_back(GardenBaker::MaterialSpec());
+	job.materials.push_back(GardenBaker::MaterialSpec());
+	std::vector<GardenBaker::nif_conv_detail::PreparedPart> parts;
+	parts.push_back(part);
+	GardenBaker::SceneSpec scene;
+	GardenBaker::NifConvertStats stats;
+	GardenBaker::CollisionBuildOutput col;
+	GardenBaker::nif_conv_detail::build_scene_spec_from_parts(job, parts, std::vector<uint8_t>(), col, scene, stats);
+
+	REQUIRE(scene.meshes.size() == 2);
+	REQUIRE(scene.meshes[0].surfaces.size() == 1);
+	CHECK(scene.meshes[0].surfaces[0].name == "Hair#row128");
+	CHECK(scene.meshes[0].surfaces[0].material_index == 1);
+	CHECK_FALSE(scene.meshes[0].surfaces[0].custom[0].present);
+	REQUIRE(scene.meshes[1].surfaces.size() == 1);
+	CHECK(scene.meshes[1].surfaces[0].name == "Hair#atlas");
+	CHECK(scene.meshes[1].surfaces[0].custom[0].present);
+	CHECK(scene.meshes[1].surfaces[0].custom[0].format == RSE::ARRAY_CUSTOM_RG_FLOAT);
+	CHECK(scene.meshes[1].surfaces[0].custom[0].floats.size() == 6);
+}
 #endif
 
 } // namespace TestGardenNifConverter

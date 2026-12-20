@@ -40,6 +40,9 @@
 #define GARDEN_NIF_HAS_SCENE_EMITTER 0
 #endif
 
+#include "servers/rendering/rendering_server_enums.h"
+
+#include <algorithm>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -89,6 +92,37 @@ struct NifBatchJob {
 	PackedByteArray out_bytes;
 	NifConvertStats stats;
 };
+
+inline bool validate_part_pieces(const PreparedPart &p_part, String &r_error) {
+	const int64_t vc = p_part.verts.size();
+	for (const NifPartPiece &piece : p_part.spec.pieces) {
+		const int64_t source_count = piece.atlas ? static_cast<int64_t>(piece.atlas_vertex.size()) : vc;
+		if (piece.tris.size() % 3 != 0) {
+			r_error = vformat("palette piece '%s' index count is not a multiple of 3", piece.id);
+			return false;
+		}
+		for (int64_t i = 0; i < piece.tris.size(); i++) {
+			if (piece.tris[i] < 0 || piece.tris[i] >= source_count) {
+				r_error = vformat("palette piece '%s' index out of range", piece.id);
+				return false;
+			}
+		}
+		if (!piece.atlas) {
+			continue;
+		}
+		if (piece.atlas_uv.size() != piece.atlas_vertex.size() * 2) {
+			r_error = vformat("palette piece '%s' atlas uv count mismatch", piece.id);
+			return false;
+		}
+		for (int64_t i = 0; i < piece.atlas_vertex.size(); i++) {
+			if (piece.atlas_vertex[i] < 0 || piece.atlas_vertex[i] >= vc) {
+				r_error = vformat("palette piece '%s' atlas vertex out of range", piece.id);
+				return false;
+			}
+		}
+	}
+	return true;
+}
 
 #if GARDEN_NIF_HAS_SCENE_EMITTER
 
@@ -300,11 +334,12 @@ struct ChunkAcc {
 struct ChunkLists {
 	std::vector<ChunkAcc> chunks = std::vector<ChunkAcc>(1);
 	std::vector<ChunkAcc> shadowless;
+	std::vector<ChunkAcc> atlas_chunks;
 	std::vector<ChunkAcc> sky_chunks;
 };
 
-inline ChunkAcc &chunk_for_part(ChunkLists &r_lists, bool p_is_sky, bool p_casts) {
-	std::vector<ChunkAcc> &list = p_is_sky ? r_lists.sky_chunks : (p_casts ? r_lists.chunks : r_lists.shadowless);
+inline ChunkAcc &chunk_for_part(ChunkLists &r_lists, bool p_is_sky, bool p_casts, bool p_atlas = false) {
+	std::vector<ChunkAcc> &list = p_is_sky ? r_lists.sky_chunks : (p_atlas ? r_lists.atlas_chunks : (p_casts ? r_lists.chunks : r_lists.shadowless));
 	if (list.empty() || static_cast<int>(list.back().surfaces.size()) >= MAX_SURFACES_PER_MESH) {
 		list.push_back({ p_casts, p_is_sky, false, {} });
 	}
@@ -330,12 +365,102 @@ inline MeshSurfaceSpec make_part_surface(SceneSpec &r_scene, PreparedPart &r_par
 	return surf;
 }
 
+template <typename TArr>
+inline TArr pick_vertices(const TArr &p_src, const std::vector<int32_t> &p_keep, int64_t p_vertex_count) {
+	TArr out;
+	if (p_src.is_empty() || p_vertex_count <= 0) {
+		return out;
+	}
+	const int64_t stride = p_src.size() / p_vertex_count;
+	if (stride <= 0 || stride * p_vertex_count != p_src.size()) {
+		return out;
+	}
+	out.resize(static_cast<int64_t>(p_keep.size()) * stride);
+	auto *dst = out.ptrw();
+	const auto *src = p_src.ptr();
+	for (size_t i = 0; i < p_keep.size(); i++) {
+		for (int64_t s = 0; s < stride; s++) {
+			dst[static_cast<int64_t>(i) * stride + s] = src[static_cast<int64_t>(p_keep[i]) * stride + s];
+		}
+	}
+	return out;
+}
+
+// Same vertex subset and remap as the C# PaletteBake.AddSurface: a plain piece keeps its distinct vertices in
+// ascending order, an atlas piece takes its own vertex list.
+inline PreparedPart make_piece_part(const PreparedPart &p_src, const NifPartPiece &p_piece) {
+	PreparedPart out;
+	out.part_index = p_src.part_index;
+	out.spec = p_src.spec;
+	out.spec.pieces.clear();
+	out.spec.material_index = p_piece.material_index;
+	out.spec.gi_hint = p_piece.gi_hint;
+	out.spec.casts_shadow = p_piece.casts_shadow;
+	out.spec.double_sided_material = p_piece.double_sided_material;
+	out.name = p_piece.id.is_empty() ? p_src.name : p_src.name + "#" + p_piece.id;
+
+	if (!p_piece.atlas && p_piece.tris.size() == p_src.tris.size()) {
+		out.verts = p_src.verts;
+		out.normals = p_src.normals;
+		out.tangents = p_src.tangents;
+		out.uvs = p_src.uvs;
+		out.colors = p_src.colors;
+		out.occlusion = p_src.occlusion;
+		out.tris = p_piece.tris;
+		return out;
+	}
+
+	std::vector<int32_t> keep;
+	if (p_piece.atlas) {
+		keep.assign(p_piece.atlas_vertex.ptr(), p_piece.atlas_vertex.ptr() + p_piece.atlas_vertex.size());
+		out.tris = p_piece.tris;
+	} else {
+		keep.assign(p_piece.tris.ptr(), p_piece.tris.ptr() + p_piece.tris.size());
+		std::sort(keep.begin(), keep.end());
+		keep.erase(std::unique(keep.begin(), keep.end()), keep.end());
+		out.tris.resize(p_piece.tris.size());
+		int32_t *dst = out.tris.ptrw();
+		for (int64_t i = 0; i < p_piece.tris.size(); i++) {
+			dst[i] = static_cast<int32_t>(std::lower_bound(keep.begin(), keep.end(), p_piece.tris[i]) - keep.begin());
+		}
+	}
+	const int64_t vc = p_src.verts.size();
+	out.verts = pick_vertices(p_src.verts, keep, vc);
+	out.normals = pick_vertices(p_src.normals, keep, vc);
+	out.tangents = pick_vertices(p_src.tangents, keep, vc);
+	out.uvs = pick_vertices(p_src.uvs, keep, vc);
+	out.colors = pick_vertices(p_src.colors, keep, vc);
+	out.occlusion = pick_vertices(p_src.occlusion, keep, vc);
+	return out;
+}
+
+inline void add_part_pieces(SceneSpec &r_scene, ChunkLists &r_lists, const PreparedPart &p_part, bool p_is_sky) {
+	for (const NifPartPiece &piece : p_part.spec.pieces) {
+		if (piece.tris.size() < 3) {
+			continue;
+		}
+		PreparedPart sub = make_piece_part(p_part, piece);
+		ChunkAcc &acc = chunk_for_part(r_lists, p_is_sky, p_is_sky || piece.casts_shadow, piece.atlas);
+		acc.any_single_sided |= !piece.double_sided_material;
+		MeshSurfaceSpec surf = make_part_surface(r_scene, sub);
+		if (piece.atlas) {
+			surf.custom[0].present = true;
+			surf.custom[0].format = RSE::ARRAY_CUSTOM_RG_FLOAT;
+			surf.custom[0].floats = piece.atlas_uv;
+		}
+		acc.surfaces.push_back(std::move(surf));
+	}
+}
+
 inline std::vector<ChunkAcc> merge_chunk_lists(ChunkLists &r_lists) {
 	std::vector<ChunkAcc> &chunks = r_lists.chunks;
-	if ((!r_lists.shadowless.empty() || !r_lists.sky_chunks.empty()) && chunks[0].surfaces.empty()) {
+	if ((!r_lists.shadowless.empty() || !r_lists.atlas_chunks.empty() || !r_lists.sky_chunks.empty()) && chunks[0].surfaces.empty()) {
 		chunks.clear();
 	}
 	for (ChunkAcc &c : r_lists.shadowless) {
+		chunks.push_back(std::move(c));
+	}
+	for (ChunkAcc &c : r_lists.atlas_chunks) {
 		chunks.push_back(std::move(c));
 	}
 	for (ChunkAcc &c : r_lists.sky_chunks) {
@@ -393,6 +518,10 @@ inline void build_scene_spec_from_parts(
 	for (size_t i = 0; i < r_parts.size(); i++) {
 		PreparedPart &p = r_parts[i];
 		const bool is_sky = (i < p_sky_flags.size() && p_sky_flags[i] != 0);
+		if (!p.spec.pieces.empty()) {
+			add_part_pieces(r_scene, lists, p, is_sky);
+			continue;
+		}
 		const bool casts = is_sky || p.spec.casts_shadow;
 		ChunkAcc &acc = chunk_for_part(lists, is_sky, casts);
 		acc.any_single_sided |= !p.spec.double_sided_material;
