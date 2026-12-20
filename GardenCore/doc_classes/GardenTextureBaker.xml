@@ -57,6 +57,13 @@
 				Returns [code]ok[/code], [code]version[/code], [code]resolution[/code], [code]texels[/code], [code]triangle_count[/code], [code]node_count[/code], and [code]parallel_used[/code], or [code]ok = false[/code] with [code]error[/code] on invalid input.
 			</description>
 		</method>
+		<method name="bake_hlod_ao_self_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Pure in-memory HLOD ambient occlusion baker replacing C# [code]HlodAoSelfBake.SelfOcclusion[/code], [code]HlodAoBake.TransferSource[/code], and [code]HlodAoBake.MatchExponent[/code]. Dispatches via [param spec][code]["mode"][/code]: [code]"self"[/code] (default) builds a per-model 16-bin SAH BVH and traces hemisphere self-occlusion across [WorkerThreadPool] with twin deduplication and 4-neighbour IDW fill; [code]"transfer"[/code] builds a world-space source BVH and transfers barycentric AO (and optional multi-channel light) under normal-angle penalty with optional [code]match_areas[/code] exponent adjustment; [code]"match_exponent"[/code] runs log-space bisection and optional [code]raise_values[/code]. Returns a [Dictionary] with [code]ok = true[/code] and mode outputs, or [code]ok = false[/code] with [code]error[/code] when inputs are invalid.
+			</description>
+		</method>
 		<method name="bake_mesh_scenes_batch_to_gpak">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />

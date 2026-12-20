@@ -183,6 +183,7 @@ public:
 	PackedInt32Array select_hlod_nodes_batch(const Dictionary &p_spec);
 	Dictionary bake_sun_cookie(const Dictionary &p_spec);
 	Dictionary bake_ground_occlusion_v1(const Dictionary &p_spec);
+	Dictionary bake_hlod_ao_self_v1(const Dictionary &p_spec);
 	Dictionary bake_room_leaks_v1(const Dictionary &p_spec);
 	Dictionary project_hair_skin_v1(const Dictionary &p_spec);
 	Dictionary rebake_hlod_atlas_v1(const Dictionary &p_spec);
