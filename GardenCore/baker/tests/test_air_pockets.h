@@ -210,6 +210,10 @@ TEST_CASE("[GardenTextureBaker] Air pockets reject malformed specs") {
 	ground["ground_quads"] = 1;
 	ground["ground_step"] = 1.0;
 	CHECK_FALSE(bool(GardenBaker::find_air_pockets_v1(ground)["ok"]));
+	ground["ground_quads"] = 1e30;
+	CHECK_FALSE(bool(GardenBaker::find_air_pockets_v1(ground)["ok"]));
+	Dictionary huge = spec_for(scene, Vector3(-3e38f, -1, -2), Vector3(3e38f, 6, 8));
+	CHECK_FALSE(bool(GardenBaker::find_air_pockets_v1(huge)["ok"]));
 }
 
 } // namespace TestGardenAirPockets

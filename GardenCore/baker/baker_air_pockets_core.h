@@ -76,6 +76,15 @@ struct Params {
 	double min_closure = 0.75;
 	double min_wall_agreement = 0.5;
 	int64_t max_cells = 40000000;
+	bool keep_cells = false;
+};
+
+struct SceneInput {
+	std::vector<Vec3f> corners; // 3 vertices per triangle
+	std::vector<uint8_t> flags; // empty or one byte per triangle
+	std::vector<uint8_t> opacity; // empty or one byte per triangle
+	Vec3f min;
+	Vec3f max;
 };
 
 struct GroundGrid {
@@ -115,10 +124,7 @@ using ParallelFor = std::function<void(int64_t, const std::function<void(int64_t
 
 bool triangle_box_overlap(const Vec3f &p_center, const Vec3f &p_half, const Vec3f &p_a, const Vec3f &p_b, const Vec3f &p_c);
 
-// p_corners holds 3 vertices per triangle; p_flags and p_opacity are empty or one byte per triangle.
-bool find_air_pockets(const std::vector<Vec3f> &p_corners, const std::vector<uint8_t> &p_flags, const std::vector<uint8_t> &p_opacity,
-		const Vec3f &p_min, const Vec3f &p_max, const Params &p_params, const GroundGrid &p_ground, bool p_keep_cells,
-		const ParallelFor &p_parallel, Result &r_result);
+bool find_air_pockets(const SceneInput &p_scene, const Params &p_params, const GroundGrid &p_ground, const ParallelFor &p_parallel, Result &r_result);
 
 } // namespace apocket
 } // namespace GardenBaker

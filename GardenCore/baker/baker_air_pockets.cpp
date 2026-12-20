@@ -47,6 +47,7 @@ using apocket::ParallelFor;
 using apocket::Params;
 using apocket::Pocket;
 using apocket::Result;
+using apocket::SceneInput;
 using gocc_detail::Vec3f;
 
 constexpr int64_t k_max_triangles = 4000000;
@@ -169,8 +170,8 @@ bool read_ground(const Dictionary &p_spec, PackedFloat32Array &r_heights, Ground
 	if (!read_num(p_spec, "ground_quads", quads, r_err) || !read_num(p_spec, "ground_step", step, r_err)) {
 		return false;
 	}
-	const int64_t n = int64_t(quads) + 1;
-	if (quads < 1.0 || quads > 4096.0 || !(step > 0.0) || r_heights.size() != n * n) {
+	const int64_t n = quads >= 1.0 && quads <= 4096.0 ? int64_t(quads) + 1 : 0;
+	if (n == 0 || !(step > 0.0) || r_heights.size() != n * n) {
 		r_err = "ground grid needs quads >= 1, positive step and (quads + 1)^2 heights";
 		return false;
 	}
@@ -258,25 +259,21 @@ Dictionary make_result(const Result &p_r, bool p_keep_cells) {
 Dictionary find_air_pockets_v1(const Dictionary &p_spec) {
 	const char *err = nullptr;
 	Params params;
-	std::vector<Vec3f> corners;
-	std::vector<uint8_t> flags;
-	std::vector<uint8_t> opacity;
-	Vec3f lo;
-	Vec3f hi;
+	SceneInput scene;
 	PackedFloat32Array heights;
 	GroundGrid ground;
-	if (!read_params(p_spec, params, err) || !read_corners(p_spec, corners, err) || !read_vec3(p_spec, "min", lo, err) || !read_vec3(p_spec, "max", hi, err) ||
-			!read_bytes(p_spec, "flags", int64_t(corners.size() / 3), flags, err) || !read_bytes(p_spec, "opacity", int64_t(corners.size() / 3), opacity, err) ||
+	if (!read_params(p_spec, params, err) || !read_corners(p_spec, scene.corners, err) || !read_vec3(p_spec, "min", scene.min, err) || !read_vec3(p_spec, "max", scene.max, err) ||
+			!read_bytes(p_spec, "flags", int64_t(scene.corners.size() / 3), scene.flags, err) || !read_bytes(p_spec, "opacity", int64_t(scene.corners.size() / 3), scene.opacity, err) ||
 			!read_ground(p_spec, heights, ground, err)) {
 		return make_error(err ? err : "invalid air pocket spec");
 	}
-	const bool keep_cells = p_spec.get("keep_cells", false);
+	params.keep_cells = p_spec.get("keep_cells", false);
 	const int max_threads = int(p_spec.get("max_threads", 0));
 	Result result;
-	if (!apocket::find_air_pockets(corners, flags, opacity, lo, hi, params, ground, keep_cells, make_parallel(max_threads), result)) {
+	if (!apocket::find_air_pockets(scene, params, ground, make_parallel(max_threads), result)) {
 		return make_error("air pocket search rejected its parameters");
 	}
-	return make_result(result, keep_cells);
+	return make_result(result, params.keep_cells);
 }
 
 } // namespace GardenBaker

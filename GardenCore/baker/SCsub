@@ -27,6 +27,7 @@ baker_sources = [
     "baker_animation_batch.cpp",
     "baker_air_pockets.cpp",
     "baker_air_pockets_core.cpp",
+    "baker_air_pockets_fit.cpp",
     "baker_ao_api.cpp",
     "baker_ao_occlusion.cpp",
     "baker_audio_batch.cpp",
