@@ -210,7 +210,7 @@ inline bool nif_emit_unwrapped_surfaces(const std::vector<MeshSurfaceSpec> &p_su
 		}
 		for (int k = 0; k < 3; k++) {
 			const int gi = p_out.index[i + k];
-			nif_emit_unwrapped_vertex(p_surfaces[surface], *r_tools[surface], p_in.uv_indices[p_out.vertex[gi]].second, p_out.uv[gi * 2 + 0], p_out.uv[gi * 2 + 1]);
+			nif_emit_unwrapped_vertex(p_surfaces[surface], *r_tools[surface].ptr(), p_in.uv_indices[p_out.vertex[gi]].second, p_out.uv[gi * 2 + 0], p_out.uv[gi * 2 + 1]);
 		}
 	}
 	return true;
@@ -274,7 +274,7 @@ inline bool nif_unwrap_surfaces(std::vector<MeshSurfaceSpec> &r_surfaces, float 
 			continue;
 		}
 		MeshSurfaceSpec dst;
-		nif_rebuild_surface_spec(r_surfaces[i], *tools[i], dst);
+		nif_rebuild_surface_spec(r_surfaces[i], *tools[i].ptr(), dst);
 		result.push_back(std::move(dst));
 	}
 	r_surfaces = std::move(result);
