@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GardenTerrainLod" inherits="RefCounted" api_type="core" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../doc/class.xsd">
+	<brief_description>
+		Computes terrain or water edge flags and caches the current cover for frustum culling.
+	</brief_description>
+	<description>
+		Use one instance per independently selected cover. Call [method prepare_v1] before [method visible_v1].
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="prepare_v1">
+			<return type="PackedByteArray" />
+			<param index="0" name="tiles" type="PackedInt32Array" />
+			<param index="1" name="external" type="PackedInt32Array" />
+			<param index="2" name="bounds" type="PackedFloat64Array" />
+			<param index="3" name="min_level" type="int" />
+			<param index="4" name="root_level" type="int" />
+			<param index="5" name="width" type="int" />
+			<param index="6" name="height" type="int" />
+			<description>
+				Accepts level, X, Y triples, external cell X, Y pairs and min XYZ, max XYZ boxes. Width and height are in cells. Returns one byte per tile with two bits each for west, east, south and north from least significant to most significant. Values 0, 1 and 2 mean natural, unmorphed and collapsed.
+			</description>
+		</method>
+		<method name="visible_v1" qualifiers="const">
+			<return type="PackedInt32Array" />
+			<param index="0" name="planes" type="PackedFloat64Array" />
+			<description>
+				Returns visible indices in cover order. Each plane has normal XYZ and a constant added to the dot product. A box touching the plane remains visible.
+			</description>
+		</method>
+	</methods>
+</class>
