@@ -69,6 +69,9 @@ struct Finder {
 	double core_volume(int64_t p_count) const { return static_cast<double>(p_count) * h * h * h; }
 };
 
+void voxelize(const Finder &p_f, const std::vector<Vec3f> &p_corners, const Vec3f &p_min, std::vector<uint8_t> &r_cells);
+void fill_ground(const Finder &p_f, const Vec3f &p_min, std::vector<uint8_t> &r_cells);
+void dilate(const Finder &p_f, std::vector<uint8_t> &r_cells);
 void fit_regions(const Finder &p_f, const std::vector<Region> &p_regions, const SceneInput &p_scene, std::vector<Pocket> &r_pockets);
 
 } // namespace apocket
