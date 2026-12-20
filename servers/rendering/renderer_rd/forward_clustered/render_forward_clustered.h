@@ -949,6 +949,9 @@ protected:
 	void _resolve_depth_prepass_msaa(const Pass2PrepassContext &p_ctx, bool p_finish_depth);
 	void _run_pass2_depth_prepass(const Pass2PrepassContext &p_ctx);
 	void _finalize_unified_hiz(RenderDataRD *p_render_data, bool p_depth_pre_pass, bool p_using_unified_hiz, bool p_resolved_depth);
+	bool _try_submit_visbuf_surface(const GeometryInstanceForwardClustered *p_inst, const GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha);
+	void _prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active);
+	void _execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture);
 	virtual void _render_buffers_debug_draw(const RenderDataRD *p_render_data) override;
 
 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;

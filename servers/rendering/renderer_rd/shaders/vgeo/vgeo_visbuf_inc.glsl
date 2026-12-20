@@ -27,13 +27,14 @@ struct MeshletInstanceDesc {
 struct ResidentVertex {
 	vec4 position_u;
 	vec4 normal_v;
+	vec4 tangent_sign;
 };
 
 struct VisbufClusterRef {
 	uint meshlet_index;
 	uint instance_index;
 	uint visible_cluster_id;
-	uint pad0;
+	uint material_id;
 };
 
 struct HwIndirectDrawCmd {

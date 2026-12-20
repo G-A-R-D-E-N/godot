@@ -3335,3 +3335,24 @@ bool LightStorage::get_shadow_cubemaps_used() const {
 bool LightStorage::get_shadow_dual_paraboloid_used() const {
 	return shadow_dual_paraboloid_used;
 }
+
+bool LightStorage::get_primary_directional_shadow_data(uint32_t p_count, float r_matrices[4][16], float r_splits[4], float r_bias[4], float r_normal_bias[4], float &r_opacity, float &r_fade_from, float &r_fade_to, float r_cloud_u[4], float r_cloud_v[4], float r_cloud_plane[4], float &r_cloud_strength, float &r_cloud_exp, RID &r_cloud_tex) const {
+	if (p_count == 0 || !directional_lights) {
+		return false;
+	}
+	const DirectionalLightData &d = directional_lights[0];
+	memcpy(r_matrices, d.shadow_matrices, sizeof(d.shadow_matrices));
+	memcpy(r_splits, d.shadow_split_offsets, sizeof(d.shadow_split_offsets));
+	memcpy(r_bias, d.shadow_bias, sizeof(d.shadow_bias));
+	memcpy(r_normal_bias, d.shadow_normal_bias, sizeof(d.shadow_normal_bias));
+	memcpy(r_cloud_u, d.cloud_shadow_u, sizeof(d.cloud_shadow_u));
+	memcpy(r_cloud_v, d.cloud_shadow_v, sizeof(d.cloud_shadow_v));
+	memcpy(r_cloud_plane, d.cloud_shadow_plane, sizeof(d.cloud_shadow_plane));
+	r_opacity = d.shadow_opacity;
+	r_fade_from = d.fade_from;
+	r_fade_to = d.fade_to;
+	r_cloud_strength = d.cloud_shadow_strength;
+	r_cloud_exp = d.cloud_shadow_exponent;
+	r_cloud_tex = directional_cloud_shadow_textures[0];
+	return d.shadow_opacity > 0.001f;
+}

@@ -4,11 +4,13 @@
 
 #VERSION_DEFINES
 
+#extension GL_EXT_nonuniform_qualifier : require
 #ifdef USE_INT64_ATOMIC
 #extension GL_ARB_gpu_shader_int64 : require
 #extension GL_EXT_shader_image_int64 : require
 #endif
 
+#include "../oct_inc.glsl"
 #include "vgeo_visbuf_inc.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -51,6 +53,19 @@ layout(set = 0, binding = 8, std430) readonly buffer MaterialTileListBuffer {
 layout(set = 0, binding = 9, std140) uniform ResolveFrameUniforms {
 	mat4 view_proj;
 	mat4 prev_view_proj;
+	mat4 view_matrix;
+	mat4 shadow_matrices[4];
+	vec4 shadow_split_offsets;
+	vec4 shadow_bias;
+	vec4 shadow_normal_bias;
+	vec4 shadow_params;
+	vec4 sun_view_dir;
+	vec4 ambient_color_mix;
+	vec4 radiance_params;
+	vec4 cloud_shadow_u;
+	vec4 cloud_shadow_v;
+	vec4 cloud_shadow_plane;
+	vec4 cloud_shadow_params;
 	vec4 camera_pos_exposure;
 	vec4 sun_dir_intensity;
 	vec4 sun_color_ambient;
@@ -61,12 +76,51 @@ layout(rgba16f, set = 0, binding = 10) uniform writeonly image2D out_color;
 layout(rgba8, set = 0, binding = 11) uniform writeonly image2D out_normal_roughness;
 layout(rg16f, set = 0, binding = 12) uniform writeonly image2D out_velocity;
 layout(rgba8, set = 0, binding = 13) uniform writeonly image2D out_albedo;
+layout(set = 0, binding = 14) uniform texture2D directional_shadow_atlas;
+layout(set = 0, binding = 15) uniform samplerShadow directional_shadow_sampler;
+layout(set = 0, binding = 16, std430) readonly buffer SkySHBuffer {
+	vec4 coefficients[9];
+	uvec4 meta;
+} sky_sh;
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+layout(set = 0, binding = 17) uniform texture2DArray radiance_octmap;
+#else
+layout(set = 0, binding = 17) uniform texture2D radiance_octmap;
+#endif
+layout(set = 0, binding = 18) uniform sampler clamp_linear_sampler;
+
+struct FarShadowSlot {
+	vec4 levels[8];
+	vec4 direction;
+	float tan_radius;
+	uint level_count;
+	float eye_y;
+	uint near_level_count;
+};
+
+layout(set = 0, binding = 19, std140) uniform FarShadowBlock {
+	ivec4 slot_of_light[2];
+	FarShadowSlot slots[2];
+} far_shadow;
+
+layout(set = 0, binding = 20) uniform texture2DArray far_shadow_heights;
+layout(set = 0, binding = 21) uniform texture2DArray far_shadow_bands;
+layout(set = 0, binding = 22) uniform texture2DArray far_shadow_near;
+layout(set = 0, binding = 23) uniform texture2DArray far_shadow_terrain;
+layout(set = 0, binding = 24) uniform texture2D cloud_shadow_texture;
+
+layout(set = 1, binding = 0) uniform sampler linear_repeat_sampler;
+layout(set = 1, binding = 1) uniform texture2D bindless_textures[8192];
 
 layout(push_constant, std430) uniform Params {
 	uint material_bucket;
 	uint max_tiles_per_bucket;
 	uint visible_cluster_count;
 	uint material_count;
+	uint output_flags;
+	uint pad0;
+	uint pad1;
+	uint pad2;
 } params;
 
 uint read_tri_index(uint p_byte_offset) {
@@ -94,7 +148,128 @@ bool fetch_vis_payload(ivec2 p_pixel, out uint r_payload) {
 #endif
 }
 
-vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, float p_roughness, float p_metallic) {
+vec3 sky_sh_ambient(vec3 n) {
+	n /= max(length(n), 1e-6);
+	vec3 band0 = sky_sh.coefficients[0].rgb * 0.282095;
+	vec3 band1 = (sky_sh.coefficients[1].rgb * n.y + sky_sh.coefficients[2].rgb * n.z + sky_sh.coefficients[3].rgb * n.x) * 0.488603;
+	vec3 band2 = sky_sh.coefficients[4].rgb * (1.092548 * n.x * n.y);
+	band2 += sky_sh.coefficients[5].rgb * (1.092548 * n.y * n.z);
+	band2 += sky_sh.coefficients[6].rgb * (0.315392 * (3.0 * n.z * n.z - 1.0));
+	band2 += sky_sh.coefficients[7].rgb * (1.092548 * n.x * n.z);
+	band2 += sky_sh.coefficients[8].rgb * (0.546274 * (n.x * n.x - n.y * n.y));
+	return max(band0 + band1 * (2.0 / 3.0) + band2 * 0.25, vec3(0.0));
+}
+
+float far_shadow_below(float p_angle, float p_center, float p_radius) {
+	if (p_radius <= 0.0) {
+		return p_angle > p_center ? 1.0 : 0.0;
+	}
+	float x = clamp((p_angle - p_center) / p_radius, -1.0, 1.0);
+	return 0.5 + (x * sqrt(1.0 - x * x) + asin(x)) / 3.14159265;
+}
+
+float far_shadow_horizon(float p_height, float p_distance, float p_tan_elevation, float p_z) {
+	float d = max(p_distance, 0.001);
+	return atan((p_height + d * p_tan_elevation - p_z) / d);
+}
+
+float far_shadow_tap(vec3 p_uvw, float p_world_y, float p_tan_elevation, float p_elevation, float p_radius, bool p_near) {
+	float terrain = textureLod(sampler2DArray(far_shadow_terrain, clamp_linear_sampler), p_uvw, 0.0).r;
+	float z = max(p_world_y - terrain, 0.0);
+	if (p_near) {
+		vec2 near = textureLod(sampler2DArray(far_shadow_near, clamp_linear_sampler), p_uvw, 0.0).rg;
+		return 1.0 - far_shadow_below(far_shadow_horizon(near.r, near.g, p_tan_elevation, z), p_elevation, p_radius);
+	}
+	vec4 heights = textureLod(sampler2DArray(far_shadow_heights, clamp_linear_sampler), p_uvw, 0.0);
+	float solid = far_shadow_horizon(heights.r, heights.g, p_tan_elevation, z);
+	float blocked = far_shadow_below(solid, p_elevation, p_radius);
+	if (heights.a > heights.b) {
+		float band_distance = textureLod(sampler2DArray(far_shadow_bands, clamp_linear_sampler), p_uvw, 0.0).r;
+		float low = far_shadow_horizon(heights.b, band_distance, p_tan_elevation, z);
+		float high = far_shadow_horizon(heights.a, band_distance, p_tan_elevation, z);
+		blocked += max(0.0, far_shadow_below(high, p_elevation, p_radius) - far_shadow_below(max(low, solid), p_elevation, p_radius));
+	}
+	return 1.0 - min(blocked, 1.0);
+}
+
+float far_shadow_visibility(vec3 p_offset, float p_world_y, vec3 p_normal, bool p_near) {
+	FarShadowSlot slot = far_shadow.slots[0];
+	uint levels = p_near ? slot.near_level_count : slot.level_count;
+	float tan_elevation = slot.direction.w;
+	float elevation = atan(tan_elevation);
+	float radius = atan(slot.tan_radius);
+	for (uint k = 0u; k < levels && k < 8u; k++) {
+		vec4 level = slot.levels[k];
+		vec2 lookup = p_offset.xz + p_normal.xz * level.w;
+		vec2 edge = abs((lookup - level.xy) * level.z) * 2.0;
+		float outer = max(edge.x, edge.y);
+		if (outer >= 1.0) {
+			continue;
+		}
+		vec3 uvw = vec3((lookup - level.xy) * level.z + 0.5, float(k));
+		return far_shadow_tap(uvw, p_world_y, tan_elevation, elevation, radius, p_near);
+	}
+	return 1.0;
+}
+
+float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
+	if (resolve_frame.shadow_params.w < 0.5) {
+		return 1.0;
+	}
+	vec3 view_pos = (resolve_frame.view_matrix * vec4(p_world_pos, 1.0)).xyz;
+	float depth_z = -view_pos.z;
+	vec3 view_nrm = normalize(mat3(resolve_frame.view_matrix) * p_world_normal);
+	vec3 light_dir = normalize(resolve_frame.sun_view_dir.xyz);
+	float ndl = max(dot(view_nrm, light_dir), 0.0);
+
+	int c = -1;
+	if (depth_z < resolve_frame.shadow_split_offsets.x) {
+		c = 0;
+	} else if (resolve_frame.shadow_split_offsets.y > resolve_frame.shadow_split_offsets.x && depth_z < resolve_frame.shadow_split_offsets.y) {
+		c = 1;
+	} else if (resolve_frame.shadow_split_offsets.z > resolve_frame.shadow_split_offsets.y && depth_z < resolve_frame.shadow_split_offsets.z) {
+		c = 2;
+	} else if (resolve_frame.shadow_split_offsets.w > resolve_frame.shadow_split_offsets.z && depth_z < resolve_frame.shadow_split_offsets.w) {
+		c = 3;
+	}
+
+	float sh = 1.0;
+	if (c >= 0) {
+		vec4 v = vec4(view_pos, 1.0);
+		v.xyz += light_dir * resolve_frame.shadow_bias[c];
+		vec3 base_nb = view_nrm * (1.0 - max(0.0, dot(light_dir, -view_nrm)));
+		vec3 nb = base_nb * resolve_frame.shadow_normal_bias[c];
+		nb -= light_dir * dot(light_dir, nb);
+		v.xyz += nb;
+		vec4 coord = resolve_frame.shadow_matrices[c] * v;
+		coord /= coord.w;
+		if (all(greaterThanEqual(coord.xy, vec2(0.0))) && all(lessThanEqual(coord.xy, vec2(1.0)))) {
+			sh = texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy, coord.z));
+		}
+	}
+	float fade_from = abs(resolve_frame.shadow_params.y);
+	float fade_to = max(abs(resolve_frame.shadow_params.z), fade_from + 0.001);
+	float fade = smoothstep(fade_from, fade_to, depth_z);
+	if (far_shadow.slot_of_light[0].x == 0 && far_shadow.slots[0].level_count > 0u) {
+		vec3 offset = p_world_pos - resolve_frame.camera_pos_exposure.xyz;
+		float world_y = offset.y + far_shadow.slots[0].eye_y;
+		float all_casters = fade > 0.0 ? far_shadow_visibility(offset, world_y, p_world_normal, false) : 1.0;
+		float far_casters = fade < 1.0 ? far_shadow_visibility(offset, world_y, p_world_normal, true) : 1.0;
+		sh = mix(min(sh, far_casters), all_casters, fade);
+	} else {
+		sh = mix(sh, 1.0, fade);
+	}
+	float final_sh = mix(1.0, sh, resolve_frame.shadow_params.x);
+	if (final_sh > 0.0 && resolve_frame.cloud_shadow_params.x > 0.0) {
+		vec2 cs_uv = vec2(dot(resolve_frame.cloud_shadow_u.xyz, view_pos), dot(resolve_frame.cloud_shadow_v.xyz, view_pos)) + vec2(resolve_frame.cloud_shadow_u.w, resolve_frame.cloud_shadow_v.w);
+		float cs_trans = pow(textureLod(sampler2D(cloud_shadow_texture, linear_repeat_sampler), cs_uv, 0.0).r, resolve_frame.cloud_shadow_params.y);
+		float cs_below = clamp(-dot(resolve_frame.cloud_shadow_plane, vec4(view_pos, 1.0)), 0.0, 1.0);
+		final_sh *= mix(1.0, cs_trans, resolve_frame.cloud_shadow_params.x * cs_below);
+	}
+	return final_sh;
+}
+
+vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, float p_roughness, float p_metallic, float p_ao) {
 	vec3 n = normalize(p_world_normal);
 	vec3 l = normalize(resolve_frame.sun_dir_intensity.xyz);
 	vec3 v = normalize(resolve_frame.camera_pos_exposure.xyz - p_world_pos);
@@ -104,16 +279,47 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, flo
 	float ndh = max(dot(n, h), 0.0);
 	float ndv = max(dot(n, v), 0.001);
 
-	float alpha = max(p_roughness * p_roughness, 0.04);
-	float spec_pow = max(2.0 / (alpha * alpha) - 2.0, 1.0);
-	float spec = pow(ndh, spec_pow) * (spec_pow + 2.0) * 0.125;
+	float a = max(p_roughness * p_roughness, 0.02);
+	float a2 = a * a;
+	float d_denom = ndh * ndh * (a2 - 1.0) + 1.0;
+	float D = a2 / (3.14159265 * d_denom * d_denom + 1e-6);
+	float ggx_v = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
+	float ggx_l = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
+	float V = 0.5 / max(ggx_v + ggx_l, 1e-4);
 
 	vec3 f0 = mix(vec3(0.04), p_albedo, p_metallic);
 	vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
-	vec3 diffuse = (1.0 - p_metallic) * p_albedo * (1.0 / 3.14159265);
+	vec3 diffuse = (1.0 - p_metallic) * (1.0 - fresnel) * p_albedo * (1.0 / 3.14159265);
 
-	vec3 direct = (diffuse + fresnel * spec / max(4.0 * ndv, 0.05)) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w);
-	vec3 ambient = p_albedo * resolve_frame.sun_color_ambient.a * (0.5 + 0.5 * n.y);
+	float shadow = ndl > 0.0 ? sample_directional_shadow(p_world_pos, n) : 0.0;
+	vec3 direct = (diffuse + fresnel * (D * V)) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
+
+	vec3 ambient_light = resolve_frame.ambient_color_mix.rgb;
+	vec3 spec_ibl = vec3(0.0);
+	if (sky_sh.meta.z == 1u) {
+		ambient_light = mix(ambient_light, sky_sh_ambient(n) * resolve_frame.sun_color_ambient.a, resolve_frame.ambient_color_mix.a);
+	} else if (resolve_frame.radiance_params.w > 0.5) {
+		vec2 amb_uv = vec3_to_oct_with_border(n, resolve_frame.radiance_params.xy);
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+		vec3 rad_amb = textureLod(sampler2DArray(radiance_octmap, clamp_linear_sampler), vec3(amb_uv, resolve_frame.radiance_params.z), 0.0).rgb;
+#else
+		vec3 rad_amb = textureLod(sampler2D(radiance_octmap, clamp_linear_sampler), amb_uv, resolve_frame.radiance_params.z).rgb;
+#endif
+		ambient_light = mix(ambient_light, rad_amb * resolve_frame.sun_color_ambient.a, resolve_frame.ambient_color_mix.a);
+	}
+	if (resolve_frame.radiance_params.w > 0.5) {
+		vec3 refl = reflect(-v, n);
+		vec2 ref_uv = vec3_to_oct_with_border(refl, resolve_frame.radiance_params.xy);
+		float ref_lod = clamp(p_roughness, 0.0, 1.0) * resolve_frame.radiance_params.z;
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+		vec3 rad_spec = textureLod(sampler2DArray(radiance_octmap, clamp_linear_sampler), vec3(ref_uv, ref_lod), 0.0).rgb;
+#else
+		vec3 rad_spec = textureLod(sampler2D(radiance_octmap, clamp_linear_sampler), ref_uv, ref_lod).rgb;
+#endif
+		vec3 f_ibl = f0 + (max(vec3(1.0 - p_roughness), f0) - f0) * pow(1.0 - ndv, 5.0);
+		spec_ibl = rad_spec * resolve_frame.sun_color_ambient.a * f_ibl * p_ao;
+	}
+	vec3 ambient = (1.0 - p_metallic) * p_albedo * ambient_light * p_ao + spec_ibl;
 	return (direct + ambient) * resolve_frame.camera_pos_exposure.w;
 }
 
@@ -141,7 +347,9 @@ void main() {
 
 	VisbufClusterRef cref = visible_clusters.clusters[cluster_slot];
 	MeshletDesc m = meshlet_descs.meshlets[cref.meshlet_index];
-	if ((m.material_id & 63u) != params.material_bucket || tri_id >= m.triangle_count) {
+	uint mat_id_raw = (cref.material_id != 0xFFFFFFFFu) ? cref.material_id : m.material_id;
+	uint mat_bucket = (cref.material_id != 0xFFFFFFFFu) ? 0u : (m.material_id & 63u);
+	if (mat_bucket != params.material_bucket || tri_id >= m.triangle_count) {
 		return;
 	}
 
@@ -166,8 +374,6 @@ void main() {
 	}
 
 	vec3 world_pos = wp0 * bc.bary.x + wp1 * bc.bary.y + wp2 * bc.bary.z;
-	vec3 dpos_dx = wp0 * bc.dbary_dx.x + wp1 * bc.dbary_dx.y + wp2 * bc.dbary_dx.z;
-	vec3 dpos_dy = wp0 * bc.dbary_dy.x + wp1 * bc.dbary_dy.y + wp2 * bc.dbary_dy.z;
 
 	mat3 nrm_mat = mat3(inst.model_matrix);
 	vec3 wn0 = normalize(nrm_mat * v0.normal_v.xyz);
@@ -184,31 +390,71 @@ void main() {
 	vec2 duv_dx = uv0 * bc.dbary_dx.x + uv1 * bc.dbary_dx.y + uv2 * bc.dbary_dx.z;
 	vec2 duv_dy = uv0 * bc.dbary_dy.x + uv1 * bc.dbary_dy.y + uv2 * bc.dbary_dy.z;
 
-	uint mat_idx = min(m.material_id, max(params.material_count, 1u) - 1u);
+	uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
 	VisbufMaterialDesc mat = material_table.materials[mat_idx];
 	vec2 scaled_uv = uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
 	vec2 scaled_duv_dx = duv_dx * mat.uv_scale_offset.xy;
 	vec2 scaled_duv_dy = duv_dy * mat.uv_scale_offset.xy;
 
+	vec3 albedo = mat.base_color_factor.rgb;
+	if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < 8192u) {
+		vec3 tex_col = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rgb;
+		albedo *= tex_col;
+	}
+
+	float roughness = mat.metallic_roughness_emissive.y;
+	float metallic = mat.metallic_roughness_emissive.x;
+	float ao = 1.0;
+	if ((mat.flags & 4u) != 0u && mat.orm_tex_index < 8192u) {
+		vec4 orm = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.orm_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy);
+		if ((mat.flags & 16u) != 0u) {
+			roughness = orm.r;
+			metallic = 0.0;
+			ao = 1.0;
+		} else {
+			roughness = orm.r;
+			metallic = orm.g;
+			ao = mix(1.0, orm.b, mat.metallic_roughness_emissive.z);
+		}
+	}
+
+	if ((mat.flags & 2u) != 0u && mat.normal_tex_index < 8192u) {
+		vec3 wt0 = nrm_mat * v0.tangent_sign.xyz;
+		vec3 wt1 = nrm_mat * v1.tangent_sign.xyz;
+		vec3 wt2 = nrm_mat * v2.tangent_sign.xyz;
+		vec3 world_tan = wt0 * bc.bary.x + wt1 * bc.bary.y + wt2 * bc.bary.z;
+		float tan_len = length(world_tan);
+		if (tan_len > 1e-5) {
+			vec3 T = normalize(world_tan - world_normal * dot(world_normal, world_tan));
+			float sign_w = v0.tangent_sign.w >= 0.0 ? 1.0 : -1.0;
+			vec3 B = cross(world_normal, T) * sign_w;
+			vec2 nm_xy = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.normal_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rg * 2.0 - 1.0;
+			if ((mat.flags & 8u) != 0u) {
+				nm_xy.y = -nm_xy.y;
+			}
+			float nm_z = sqrt(max(1.0 - dot(nm_xy, nm_xy), 0.0));
+			world_normal = normalize(T * nm_xy.x + B * nm_xy.y + world_normal * nm_z);
+		}
+	}
+
 	float normal_var = clamp(dot(dnrm_dx, dnrm_dx) + dot(dnrm_dy, dnrm_dy), 0.0, 1.0);
-	float uv_footprint = max(length(scaled_duv_dx), length(scaled_duv_dy));
-	float roughness = clamp(sqrt(mat.metallic_roughness_emissive.y * mat.metallic_roughness_emissive.y + normal_var * 0.25), 0.04, 1.0);
-	float metallic = clamp(mat.metallic_roughness_emissive.x, 0.0, 1.0);
+	roughness = clamp(sqrt(roughness * roughness + normal_var * 0.25), 0.04, 1.0);
+	metallic = clamp(metallic, 0.0, 1.0);
 
-	float detail_fade = clamp(1.0 - uv_footprint * 4.0, 0.0, 1.0);
-	float micro_var = 1.0 + detail_fade * 0.02 * sin(scaled_uv.x * 6.2831853) * sin(scaled_uv.y * 6.2831853);
-	vec3 albedo = clamp(mat.base_color_factor.rgb * micro_var, vec3(0.0), vec3(1.0));
-	vec3 shaded = shade_pbr_surface(albedo, world_normal, world_pos, roughness, metallic);
+	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, world_pos, roughness, metallic, ao);
+	imageStore(out_color, pixel, vec4(shaded, 1.0));
 
-	vec4 prev_clip = resolve_frame.prev_view_proj * vec4(world_pos, 1.0);
-	vec2 prev_ndc = prev_clip.xy / max(prev_clip.w, 1e-6);
-	vec2 velocity = (pixel_ndc - prev_ndc) * 0.5;
-	float geom_area = length(cross(dpos_dx, dpos_dy));
-	vec3 final_color = shaded + vec3(0.0) * geom_area;
-
-	vec2 oct_nrm = vgeo_oct_encode_normal(world_normal);
-	imageStore(out_color, pixel, vec4(final_color, 1.0));
-	imageStore(out_normal_roughness, pixel, vec4(oct_nrm, roughness, 1.0));
-	imageStore(out_velocity, pixel, vec4(velocity, 0.0, 0.0));
-	imageStore(out_albedo, pixel, vec4(albedo, metallic));
+	if ((params.output_flags & 1u) != 0u) {
+		vec2 oct_nrm = vgeo_oct_encode_normal(world_normal);
+		imageStore(out_normal_roughness, pixel, vec4(oct_nrm, roughness, 1.0));
+	}
+	if ((params.output_flags & 2u) != 0u) {
+		vec4 prev_clip = resolve_frame.prev_view_proj * vec4(world_pos, 1.0);
+		vec2 prev_ndc = prev_clip.xy / max(prev_clip.w, 1e-6);
+		vec2 velocity = (pixel_ndc - prev_ndc) * 0.5;
+		imageStore(out_velocity, pixel, vec4(velocity, 0.0, 0.0));
+	}
+	if ((params.output_flags & 4u) != 0u) {
+		imageStore(out_albedo, pixel, vec4(clamp(albedo, vec3(0.0), vec3(1.0)), metallic));
+	}
 }

@@ -29,6 +29,8 @@
 /**************************************************************************/
 
 #include "render_forward_clustered.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_pass.h"
 
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 
@@ -143,4 +145,68 @@ void RenderForwardClustered::_finalize_unified_hiz(RenderDataRD *p_render_data, 
 	for (uint32_t v = 0; v < vc; v++) {
 		rb->set_hiz_prev_view_proj(v, p_render_data->scene_data->view_projection[v] * view_mat);
 	}
+}
+
+bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceForwardClustered *p_inst, const GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha) {
+	if ((p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) || !p_inst->mesh_instance.is_null()) {
+		return false;
+	}
+	if ((p_inst->dithered_fade_cache && p_fade_alpha < 0.999f) || (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES)) {
+		return false;
+	}
+	if (p_surf->material == nullptr || p_surf->shader == nullptr) {
+		return false;
+	}
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	uint32_t vb_off = 0, vb_cnt = 0;
+	if (!mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, vb_off, vb_cnt)) {
+		return false;
+	}
+	if (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
+		uint32_t mm_cnt = 0, mm_stride = 0;
+		const float *mm_ptr = mesh_storage->multimesh_get_visbuf_xforms(p_inst->data->base, mm_cnt, mm_stride);
+		if (mm_ptr == nullptr || mm_cnt > 64u) {
+			return false;
+		}
+		return RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self(), p_surf->shader->path);
+	}
+	return RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), p_surf->shader->path);
+}
+
+void RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active) {
+	if (p_needs_pre_resolve) {
+		RENDER_TIMESTAMP("GI + Render Depth Pre-Pass (Parallel)");
+	} else {
+		RENDER_TIMESTAMP("Render Depth Pre-Pass");
+	}
+	if (p_needs_pre_resolve || p_visbuf_active) {
+		RD::get_singleton()->draw_list_begin(p_depth_fb, RD::DRAW_CLEAR_ALL, p_clear, 0.0f);
+		RD::get_singleton()->draw_list_end();
+		if (p_visbuf_active) {
+			RendererRD::VisbufPass::execute_depth_pass(p_render_data, p_rb, p_depth_fb);
+		}
+		if (p_needs_pre_resolve) {
+			_post_prepass_render(p_render_data, p_using_gi);
+			RENDER_TIMESTAMP("Render Depth Pre-Pass");
+		}
+	}
+}
+
+void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture) {
+	RD::get_singleton()->draw_list_begin(p_opaque_fb, r_draw_flags, p_clear, 0.0f, 0u, p_render_data->render_region);
+	RD::get_singleton()->draw_list_end();
+	r_draw_flags = RD::DRAW_DEFAULT_ALL;
+	RID nr_tex = p_rb_data.is_valid() && p_rb_data->has_normal_roughness() ? p_rb_data->get_normal_roughness(0) : RID();
+	RID vel_tex = p_rb->has_velocity_buffer(false) ? p_rb->get_velocity_buffer(false, 0) : RID();
+	RID sh_buf = default_sky_sh_buffer;
+	if (is_environment(p_render_data->environment) && environment_get_ambient_sky_sh(p_render_data->environment)) {
+		RID sky_rid = environment_get_sky(p_render_data->environment);
+		if (sky_rid.is_valid()) {
+			RID sb = sky.sky_get_sh_buffer(sky_rid);
+			if (sb.is_valid()) {
+				sh_buf = sb;
+			}
+		}
+	}
+	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), nr_tex, vel_tex, sh_buf, p_radiance_texture);
 }

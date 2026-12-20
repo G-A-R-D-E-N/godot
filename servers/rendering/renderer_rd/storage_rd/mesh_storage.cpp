@@ -29,6 +29,8 @@
 /**************************************************************************/
 
 #include "mesh_storage.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_pass.h"
 
 #include "modules/modules_enabled.gen.h"
 
@@ -522,6 +524,9 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		garden_ray_scene_mesh_surface_added(p_mesh, mesh->surface_count - 1, p_surface);
 	}
 #endif
+	if (!s->buffers_failed && mesh->blend_shape_count == 0 && VisbufPass::is_visbuf_hybrid_enabled()) {
+		VisbufGeometryPool::get_singleton()->register_surface(p_surface, s->visbuf_meshlet_offset, s->visbuf_meshlet_count);
+	}
 
 	for (MeshInstance *mi : mesh->instances) {
 		_mesh_instance_add_surface(mi, mesh, mesh->surface_count - 1);
@@ -2249,6 +2254,10 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 			RD::get_singleton()->buffer_update(multimesh->buffer, multimesh->motion_vectors_previous_offset * multimesh->stride_cache * sizeof(float), p_buffer.size() * sizeof(float), r);
 		}
 		multimesh->buffer_set = true;
+		if (VisbufPass::is_visbuf_hybrid_enabled() && multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_3D) {
+			multimesh->visbuf_buffer_copy.resize(p_buffer.size());
+			memcpy(multimesh->visbuf_buffer_copy.ptr(), r, uint64_t(p_buffer.size()) * sizeof(float));
+		}
 	}
 
 	if (multimesh->data_cache.size()) {
@@ -2264,6 +2273,22 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 			multimesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 		}
 	}
+}
+
+const float *MeshStorage::multimesh_get_visbuf_xforms(RID p_multimesh, uint32_t &r_count, uint32_t &r_stride) const {
+	MultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+	if (!mm || mm->xform_format != RSE::MULTIMESH_TRANSFORM_3D || mm->indirect || mm->stride_cache < 12) {
+		return nullptr;
+	}
+	r_count = mm->visible_instances >= 0 ? uint32_t(mm->visible_instances) : uint32_t(mm->instances);
+	r_stride = mm->stride_cache;
+	if (r_count == 0) {
+		return nullptr;
+	}
+	if (mm->visbuf_buffer_copy.size() >= r_count * r_stride) {
+		return mm->visbuf_buffer_copy.ptr();
+	}
+	return (mm->data_cache.size() >= int((mm->motion_vectors_current_offset + r_count) * r_stride)) ? (mm->data_cache.ptr() + mm->motion_vectors_current_offset * r_stride) : nullptr;
 }
 
 RID MeshStorage::_multimesh_get_command_buffer_rd_rid(RID p_multimesh) const {
