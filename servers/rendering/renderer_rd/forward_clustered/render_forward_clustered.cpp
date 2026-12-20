@@ -634,7 +634,9 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				vertex_array_rd = prev_cached_va_rd;
 				vertex_format = prev_vertex_format;
 			} else {
-				RendererForwardClusteredFastPath::resolve_cached_va(mesh_storage, surf, mesh_surface, input_mask, pipeline_motion_vectors, emulate_point_size, (p_pass_mode == PASS_MODE_COLOR) ? 1u : 0u, vertex_array_rd, vertex_format);
+				const auto va_res = RendererForwardClusteredFastPath::resolve_cached_va<RD::VertexFormatID>(mesh_storage, surf, { mesh_surface, input_mask, (p_pass_mode == PASS_MODE_COLOR) ? 1u : 0u, pipeline_motion_vectors, emulate_point_size });
+				vertex_array_rd = va_res.vertex_array_rd;
+				vertex_format = va_res.vertex_format;
 				prev_mesh_surface = mesh_surface;
 				prev_input_mask = input_mask;
 				prev_pipeline_motion_vectors = pipeline_motion_vectors;
@@ -687,7 +689,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			const bool has_mesh_indirect = !shadow_pass && RendererForwardClusteredFastPath::resolve_surface_indirect(mesh_storage, surf, indirect_gen, p_params->indirect_pass2_only);
 
 			if (likely(!emulate_point_size && !indirect && !has_mesh_indirect && !pipeline_key.ubershader)) {
-				fast_batch.push_fast(vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, instance_count, uint8_t(index_array_rd.is_valid() ? 1 : 0), &push_constant);
+				fast_batch.push({ vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, {}, instance_count, uint8_t(index_array_rd.is_valid() ? 1 : 0) }, &push_constant);
 			} else {
 				if (fast_batch.flush(rd, draw_list)) { prev_vertex_array_rd = prev_index_array_rd = prev_pipeline_rd = prev_xforms_uniform_set = prev_material_uniform_set = RID(); }
 

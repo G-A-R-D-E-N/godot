@@ -244,24 +244,18 @@ struct FastDrawBatch {
 		push_size = PUSH_SIZE;
 	}
 
-	_FORCE_INLINE_ void push_fast(RID p_va, RID p_ia, RID p_pipe, RID p_xf, RID p_mat, uint32_t p_inst_count, uint8_t p_use_idx, const void *p_push) {
+	_FORCE_INLINE_ void push(const RenderingDevice::FastDrawItem &p_item, const void *p_push) {
 		const uint32_t n = items.size();
 		items.resize_uninitialized(n + 1);
 		RenderingDevice::FastDrawItem &dst = items[n];
-		dst.vertex_array = p_va;
-		dst.index_array = p_ia;
-		dst.pipeline = p_pipe;
-		dst.xforms_uniform_set = p_xf;
-		dst.material_uniform_set = p_mat;
-		dst.instance_count = p_inst_count;
-		dst.use_indices = p_use_idx;
+		dst.vertex_array = p_item.vertex_array;
+		dst.index_array = p_item.index_array;
+		dst.pipeline = p_item.pipeline;
+		dst.xforms_uniform_set = p_item.xforms_uniform_set;
+		dst.material_uniform_set = p_item.material_uniform_set;
+		dst.instance_count = p_item.instance_count;
+		dst.use_indices = p_item.use_indices;
 		memcpy(dst.push_data, p_push, push_size);
-	}
-
-	_FORCE_INLINE_ void push(RenderingDevice::FastDrawItem p_item, const void *p_push) {
-		ERR_FAIL_COND(push_size > sizeof(p_item.push_data));
-		memcpy(p_item.push_data, p_push, push_size);
-		items.push_back(p_item);
 	}
 
 	_FORCE_INLINE_ bool flush(RenderingDevice *p_rd, RenderingDevice::DrawListID p_dl) {
@@ -274,21 +268,36 @@ struct FastDrawBatch {
 	}
 };
 
-template <typename TMeshStorage, typename TSurf, typename TVertexFormat>
-_FORCE_INLINE_ void resolve_cached_va(TMeshStorage *p_ms, TSurf *p_surf, void *p_mesh_surface, uint64_t p_input_mask, bool p_mv, bool p_pt, uint32_t p_slot, RID &r_va, TVertexFormat &r_vf) {
-	const uint8_t flags = (p_mv ? 1u : 0u) | (p_pt ? 2u : 0u);
-	auto &fva = p_surf->fast_va[p_slot];
-	if (likely(fva.surface == p_mesh_surface && fva.input_mask == p_input_mask && fva.flags == flags)) {
-		r_va = fva.vertex_array_rd;
-		r_vf = fva.vertex_format;
-		return;
+struct VertexCacheKey {
+	void *mesh_surface;
+	uint64_t input_mask;
+	uint32_t slot;
+	bool mv;
+	bool pt;
+};
+
+template <typename TVertexFormat>
+struct VertexCacheResult {
+	RID vertex_array_rd;
+	TVertexFormat vertex_format;
+};
+
+template <typename TVertexFormat, typename TMeshStorage, typename TSurf>
+_FORCE_INLINE_ VertexCacheResult<TVertexFormat> resolve_cached_va(TMeshStorage *p_ms, TSurf *p_surf, const VertexCacheKey &p_key) {
+	const uint8_t flags = (p_key.mv ? 1u : 0u) | (p_key.pt ? 2u : 0u);
+	auto &fva = p_surf->fast_va[p_key.slot];
+	if (likely(fva.surface == p_key.mesh_surface && fva.input_mask == p_key.input_mask && fva.flags == flags)) {
+		return { fva.vertex_array_rd, fva.vertex_format };
 	}
-	p_ms->mesh_surface_get_vertex_arrays_and_format(p_mesh_surface, p_input_mask, p_mv, p_pt, r_va, r_vf);
-	fva.surface = p_mesh_surface;
-	fva.input_mask = p_input_mask;
+	RID va;
+	TVertexFormat vf;
+	p_ms->mesh_surface_get_vertex_arrays_and_format(p_key.mesh_surface, p_key.input_mask, p_key.mv, p_key.pt, va, vf);
+	fva.surface = p_key.mesh_surface;
+	fva.input_mask = p_key.input_mask;
 	fva.flags = flags;
-	fva.vertex_array_rd = r_va;
-	fva.vertex_format = r_vf;
+	fva.vertex_array_rd = va;
+	fva.vertex_format = vf;
+	return { va, vf };
 }
 
 template <typename TMeshStorage, typename TSurf>

@@ -85,6 +85,7 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 		}
 
 		if (item.pipeline.is_valid() && item.pipeline != draw_list.state.pipeline) {
+#ifndef DEBUG_ENABLED
 			const RenderPipeline *pipeline = render_pipeline_owner.get_or_null(item.pipeline);
 			if (likely(pipeline != nullptr && draw_list.state.pipeline_shader == pipeline->shader)) {
 				draw_list.state.pipeline = item.pipeline;
@@ -92,6 +93,9 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 			} else {
 				draw_list_bind_render_pipeline(p_list, item.pipeline);
 			}
+#else
+			draw_list_bind_render_pipeline(p_list, item.pipeline);
+#endif
 		}
 
 		if (item.xforms_uniform_set.is_valid() && (draw_list.state.sets[p_xforms_set_index].uniform_set != item.xforms_uniform_set || !draw_list.state.sets[p_xforms_set_index].bound)) {
