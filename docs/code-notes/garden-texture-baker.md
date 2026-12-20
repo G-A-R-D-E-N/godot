@@ -253,3 +253,9 @@ GardenCore/baker/baker_skin_tint_math.h, `FaceLayerSpec`, at `String mask_path; 
 GardenCore/baker/tests/test_garden_openpbr_heights.h, `OpenPBR heights bakes BC5 DDS`, at `spec["dds_bytes"] = bump_dds;`: The BC5 test passes bytes in the spec instead of writing a temp file and passing its path.
 
 GardenCore/baker/tests/test_npc_rig_batch.h, `bake_npc_rigs_batch handles invalid and unbakeable`, at `missing_nif["parts"] = nif_parts;`: The missing-NIF case now has no nif_path key, so the part is still reported as unbakeable without a file read.
+
+GardenCore/baker/baker_room_portal.h, `bake_room_leaks_v1`: Pure in-memory room-portal seen-from leak baker exposed as `GardenTextureBaker::bake_room_leaks_v1(const Dictionary &p_spec)` using `PackedFloat32Array`/`PackedInt32Array` inputs, a 16-bin SAH `TriangleBvh`, and `WorkerThreadPool` dispatch (no `FileAccess`/`DirAccess` reads).
+
+GardenCore/baker/baker_room_portal.cpp, `TriangleBvh::hit_tri`, at `return { t, det < 0.0f, true };`: Matches `RoomLeakBake` / Godot CW front-face winding (`det < 0.0f` when `dot(dir, cross(e1, e2)) > 0`).
+
+GardenCore/baker/baker_room_portal.cpp, `parse_surfaces_and_objects`: Uses CSR `object_room_offsets` (`O + 1` offsets) into `object_rooms` to encode jagged per-object room memberships in flat `PackedInt32Array` form.
