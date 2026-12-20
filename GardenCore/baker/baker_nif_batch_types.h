@@ -31,6 +31,7 @@
 #pragma once
 
 #include "baker_nif_gi.h"
+#include "baker_nif_gi_emission.h"
 #include "baker_nif_math.h"
 
 #include "core/math/color.h"
@@ -75,6 +76,7 @@ struct NifPartSpec {
 	bool is_glass_texture = false;
 	String surface_name;
 	GiAlbedoHint gi_hint;
+	GiEmissionHint gi_emission_hint;
 	NifPartGlowEnvMeta glow_env;
 };
 

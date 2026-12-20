@@ -33,6 +33,7 @@
 #include "tests/test_macros.h"
 
 #include "GardenCore/baker/baker_gi_emission.h"
+#include "GardenCore/baker/baker_nif_gi_emission.h"
 
 #include <vector>
 
@@ -57,6 +58,49 @@ TEST_CASE("[GardenTextureBaker] Emission whole moments reject null, empty and sh
 	CHECK_FALSE(GardenBaker::emission_whole_moments(rgba.data(), 0, 2, 1, moments));
 	CHECK_FALSE(GardenBaker::emission_whole_moments(rgba.data(), 7, 2, 1, moments));
 	CHECK_FALSE(GardenBaker::emission_whole_moments(rgba.data(), 8, 0, 1, moments));
+}
+
+TEST_CASE("[GardenTextureBaker] Emission surface moments weight a uniform mask by alpha and reject a zero-area surface") {
+	const std::vector<uint8_t> rgba = { 255, 255, 255, 128, 255, 255, 255, 128 };
+	const float positions[9] = { 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+	const float uvs[6] = { 0, 0, 1, 0, 0, 1 };
+	const int32_t indices[3] = { 0, 1, 2 };
+	double moments[6] = {};
+	CHECK(GardenBaker::emission_surface_moments(rgba.data(), int64_t(rgba.size()), 2, 1, positions, 9, uvs, 6, indices, 3, 1.0, 1.0, 0.0, 0.0, moments));
+	CHECK(moments[0] == doctest::Approx(1.0));
+	CHECK(moments[3] == doctest::Approx(128.0 / 255.0));
+	const float flat[9] = { 0, 0, 0, 1, 0, 0, 2, 0, 0 };
+	CHECK_FALSE(GardenBaker::emission_surface_moments(rgba.data(), int64_t(rgba.size()), 2, 1, flat, 9, uvs, 6, indices, 3, 1.0, 1.0, 0.0, 0.0, moments));
+}
+
+TEST_CASE("[GardenTextureBaker] Surface GI emission applies tint and luminance range to the measured moments") {
+	GardenBaker::GiEmissionHint hint;
+	hint.present = true;
+	hint.width = 2;
+	hint.height = 1;
+	hint.rgba8.resize(8);
+	hint.rgba8.fill(255);
+	hint.tint_linear = Vector3(0.5, 1, 2);
+	hint.range_low = 0.0f;
+	hint.range_high = 100.0f;
+	PackedVector3Array verts;
+	verts.push_back(Vector3(0, 0, 0));
+	verts.push_back(Vector3(1, 0, 0));
+	verts.push_back(Vector3(0, 1, 0));
+	PackedVector2Array uvs;
+	uvs.push_back(Vector2(0, 0));
+	uvs.push_back(Vector2(1, 0));
+	uvs.push_back(Vector2(0, 1));
+	PackedInt32Array tris;
+	tris.push_back(0);
+	tris.push_back(1);
+	tris.push_back(2);
+	Vector3 radiance;
+	CHECK(GardenBaker::compute_surface_gi_emission(hint, verts, tris, uvs, radiance));
+	CHECK(radiance.x == doctest::Approx(50.0));
+	CHECK(radiance.y == doctest::Approx(100.0));
+	CHECK(radiance.z == doctest::Approx(200.0));
+	CHECK_FALSE(GardenBaker::compute_surface_gi_emission(hint, verts, PackedInt32Array(), uvs, radiance));
 }
 
 } // namespace TestGardenGiEmission

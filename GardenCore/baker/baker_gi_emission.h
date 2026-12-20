@@ -39,4 +39,12 @@ namespace GardenBaker {
 // Returns false when the size is not positive or the buffer holds fewer than width * height * 4 bytes.
 bool emission_whole_moments(const uint8_t *p_rgba8, int64_t p_rgba8_size, int p_width, int p_height, double r_moments[6]);
 
+// Area-weighted bilinear sampling of the mask over the UV triangles of one surface, same moment layout as emission_whole_moments.
+// p_positions / p_uvs are flat xyz / uv float arrays with their float counts; UVs are scaled then offset before sampling.
+// Returns false for an unusable mask, or when no triangle has a finite positive area.
+bool emission_surface_moments(const uint8_t *p_rgba8, int64_t p_rgba8_size, int p_width, int p_height,
+		const float *p_positions, int64_t p_position_floats, const float *p_uvs, int64_t p_uv_floats,
+		const int32_t *p_indices, int64_t p_index_count,
+		double p_scale_u, double p_scale_v, double p_offset_u, double p_offset_v, double r_moments[6]);
+
 } // namespace GardenBaker
