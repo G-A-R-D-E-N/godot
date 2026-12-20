@@ -34,7 +34,7 @@
 
 using namespace RendererSceneRenderImplementation;
 
-void RenderForwardClustered::_emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, int p_slot) const {
+void RenderForwardClustered::_emit_indirect_draw(RD::DrawListID p_draw_list, bool p_indexed, void *p_mesh_surface, IndirectDrawSlot p_slot) const {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	RID ind_buf;
 	RID cnt_buf;
@@ -42,12 +42,16 @@ void RenderForwardClustered::_emit_indirect_draw(RD::DrawListID p_draw_list, boo
 	uint32_t cnt_off = 0;
 	uint32_t max_cnt = 0;
 	uint32_t stride = 0;
-	if (p_slot == 2) {
-		mesh_storage->mesh_surface_get_indirect_draw_shadow(p_mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
-	} else if (p_slot == 1) {
-		mesh_storage->mesh_surface_get_indirect_draw_pass2(p_mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
-	} else {
-		mesh_storage->mesh_surface_get_indirect_draw(p_mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
+	switch (p_slot) {
+		case IndirectDrawSlot::SHADOW:
+			mesh_storage->mesh_surface_get_indirect_draw_shadow(p_mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
+			break;
+		case IndirectDrawSlot::PASS2:
+			mesh_storage->mesh_surface_get_indirect_draw_pass2(p_mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
+			break;
+		case IndirectDrawSlot::PASS1:
+			mesh_storage->mesh_surface_get_indirect_draw(p_mesh_surface, ind_buf, ind_off, cnt_buf, cnt_off, max_cnt, stride);
+			break;
 	}
 	RD *rd = RD::get_singleton();
 	if (cnt_buf.is_valid()) {
@@ -61,19 +65,19 @@ bool RenderForwardClustered::_try_emit_indirect_draw(RD::DrawListID p_draw_list,
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	if (p_shadow_pass) {
 		if (mesh_storage->mesh_surface_has_indirect_draw_shadow(p_mesh_surface)) {
-			_emit_indirect_draw(p_draw_list, p_indexed, p_mesh_surface, 2);
+			_emit_indirect_draw(p_draw_list, p_indexed, p_mesh_surface, IndirectDrawSlot::SHADOW);
 			return true;
 		}
 		return false;
 	}
 	if (p_pass2_only && mesh_storage->mesh_surface_has_indirect_draw_pass2(p_mesh_surface)) {
-		_emit_indirect_draw(p_draw_list, p_indexed, p_mesh_surface, 1);
+		_emit_indirect_draw(p_draw_list, p_indexed, p_mesh_surface, IndirectDrawSlot::PASS2);
 		return true;
 	}
 	if (mesh_storage->mesh_surface_has_indirect_draw(p_mesh_surface)) {
-		_emit_indirect_draw(p_draw_list, p_indexed, p_mesh_surface, 0);
+		_emit_indirect_draw(p_draw_list, p_indexed, p_mesh_surface, IndirectDrawSlot::PASS1);
 		if (p_color_pass && mesh_storage->mesh_surface_has_indirect_draw_pass2(p_mesh_surface)) {
-			_emit_indirect_draw(p_draw_list, p_indexed, p_mesh_surface, 1);
+			_emit_indirect_draw(p_draw_list, p_indexed, p_mesh_surface, IndirectDrawSlot::PASS2);
 		}
 		return true;
 	}
