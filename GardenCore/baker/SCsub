@@ -138,6 +138,7 @@ baker_sources = [
     "baker_terrain_lod_noise.cpp",
     "baker_terrain_lod_pages.cpp",
     "baker_terrain_lod_ring.cpp",
+    "baker_terrain_lod_textures.cpp",
     "baker_vertex_occlusion.cpp",
     "baker_worldspace_batch.cpp",
     "baker_worldspace_tscn.cpp",
