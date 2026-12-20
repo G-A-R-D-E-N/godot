@@ -12,7 +12,7 @@ modules/garden_texture_baker/baker_audio_codec.cpp, `encode_brotli_uncompressed`
 
 modules/garden_texture_baker/baker_audio_codec.cpp, `encode_pcm_wav_to_gfuz`, at `AudioEncodeResult encode_pcm_wav_to_gfuz(`: Implemented in baker_audio_pcm.cpp.
 
-modules/garden_texture_baker/baker_audio_codec.h, `encode_audio_entry_to_gfuz`, at `AudioEncodeResult encode_audio_entry_to_gfuz(`: Encodes a single Fallout 4 audio entry (.fuz / .xwm / .wav) matching C# ConvertStageMain.EncodeAudioEntry. Returns AUDIO_ENCODE_FALLBACK for formats requiring Radicle XWMA->PCM decode or non-PCM WAV.
+modules/garden_texture_baker/baker_audio_codec.h, `encode_audio_entry_to_gfuz`, at `AudioEncodeResult encode_audio_entry_to_gfuz(`: Encodes a single Fallout 4 audio entry (.fuz / .xwm / .wav) matching C# ConvertStageMain.EncodeAudioEntry. Decodes XWMA and non-PCM WAV through the injected AudioPcmDecoder and returns AUDIO_ENCODE_ERROR when decoding fails.
 
 modules/garden_texture_baker/baker_audio_codec.h, `encode_brotli_uncompressed`, at `void encode_brotli_uncompressed(AudioByteSpan p_input, std::vector<uint8_t> &r_out);`: Emits a valid RFC 7932 Brotli stream using uncompressed meta-blocks (ISUNCOMPRESSED=1). Decodable identically by both Godot thirdparty/brotli and .NET BrotliStream.
 
