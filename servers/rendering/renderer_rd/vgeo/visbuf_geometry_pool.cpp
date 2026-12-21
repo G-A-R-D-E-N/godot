@@ -35,6 +35,8 @@
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server.h"
 
+#include <cfloat>
+
 using namespace RendererRD;
 
 Mutex VisbufGeometryPool::singleton_mutex;
