@@ -60,21 +60,40 @@ layout(push_constant, std430) uniform Params {
 	uint flags;
 } params;
 
+shared vec4 s_frustum_planes[6];
+
+void vgeo_init_frustum_planes() {
+	if (gl_LocalInvocationID.x < 6u) {
+		vec4 r0 = vec4(params.view_proj[0][0], params.view_proj[1][0], params.view_proj[2][0], params.view_proj[3][0]);
+		vec4 r1 = vec4(params.view_proj[0][1], params.view_proj[1][1], params.view_proj[2][1], params.view_proj[3][1]);
+		vec4 r2 = vec4(params.view_proj[0][2], params.view_proj[1][2], params.view_proj[2][2], params.view_proj[3][2]);
+		vec4 r3 = vec4(params.view_proj[0][3], params.view_proj[1][3], params.view_proj[2][3], params.view_proj[3][3]);
+		vec4 p;
+		uint idx = gl_LocalInvocationID.x;
+		if (idx == 0u) {
+			p = r3 + r0;
+		} else if (idx == 1u) {
+			p = r3 - r0;
+		} else if (idx == 2u) {
+			p = r3 + r1;
+		} else if (idx == 3u) {
+			p = r3 - r1;
+		} else if (idx == 4u) {
+			p = r2;
+		} else {
+			p = r3 - r2;
+		}
+		float len = length(p.xyz);
+		s_frustum_planes[idx] = (len > 1e-6) ? (p / len) : vec4(0.0, 0.0, 0.0, 1.0);
+	}
+	memoryBarrierShared();
+	barrier();
+}
+
 bool vgeo_sphere_in_frustum(vec3 p_center, float p_radius) {
-	vec4 r0 = vec4(params.view_proj[0][0], params.view_proj[1][0], params.view_proj[2][0], params.view_proj[3][0]);
-	vec4 r1 = vec4(params.view_proj[0][1], params.view_proj[1][1], params.view_proj[2][1], params.view_proj[3][1]);
-	vec4 r2 = vec4(params.view_proj[0][2], params.view_proj[1][2], params.view_proj[2][2], params.view_proj[3][2]);
-	vec4 r3 = vec4(params.view_proj[0][3], params.view_proj[1][3], params.view_proj[2][3], params.view_proj[3][3]);
-	vec4 planes[6];
-	planes[0] = r3 + r0;
-	planes[1] = r3 - r0;
-	planes[2] = r3 + r1;
-	planes[3] = r3 - r1;
-	planes[4] = r2;
-	planes[5] = r3 - r2;
 	for (int i = 0; i < 6; i++) {
-		float len = length(planes[i].xyz);
-		if (len > 1e-6 && (dot(planes[i].xyz, p_center) + planes[i].w) < -p_radius * len) {
+		vec4 p = s_frustum_planes[i];
+		if ((dot(p.xyz, p_center) + p.w) < -p_radius) {
 			return false;
 		}
 	}
@@ -138,16 +157,35 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 		return;
 	}
 
+	bool double_sided = inst.scale_and_flags.y > 0.5;
+	if (!double_sided && m.normal_cone.w < 0.999) {
+		mat3 m3 = mat3(inst.model_matrix);
+		if (determinant(m3) > 0.0) {
+			mat3 nrm_mat = transpose(inverse(m3));
+			vec3 world_axis = normalize(nrm_mat * m.normal_cone.xyz);
+			vec3 to_center = world_center - params.camera_pos.xyz;
+			float dist = length(to_center);
+			if (dot(to_center, world_axis) >= m.normal_cone.w * dist + world_radius) {
+				return;
+			}
+		}
+	}
+
 	if (hiz_ubo.hiz_size_mips.z > 0.5) {
 		vec2 uv_min = vec2(1e9);
 		vec2 uv_max = vec2(-1e9);
 		float max_z = 0.0;
 		bool all_front = true;
+		vec4 c0 = hiz_ubo.prev_view_proj * vec4(world_center, 1.0);
+		vec4 dx = hiz_ubo.prev_view_proj[0] * world_radius;
+		vec4 dy = hiz_ubo.prev_view_proj[1] * world_radius;
+		vec4 dz = hiz_ubo.prev_view_proj[2] * world_radius;
 		for (int cx = -1; cx <= 1; cx += 2) {
+			vec4 px = c0 + float(cx) * dx;
 			for (int cy = -1; cy <= 1; cy += 2) {
+				vec4 pxy = px + float(cy) * dy;
 				for (int cz = -1; cz <= 1; cz += 2) {
-					vec3 corner = world_center + vec3(float(cx), float(cy), float(cz)) * world_radius;
-					vec4 pc = hiz_ubo.prev_view_proj * vec4(corner, 1.0);
+					vec4 pc = pxy + float(cz) * dz;
 					if (pc.w <= 1e-4) {
 						all_front = false;
 						break;
@@ -181,20 +219,19 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 	}
 
 	bool sw_enabled = (params.flags & 1u) != 0u;
-	bool double_sided = inst.scale_and_flags.y > 0.5;
-	// scale_and_flags.w bitfield: bit 0 = alpha-clip, bit 1 = depth-offset.
-	bool force_hw = (uint(inst.scale_and_flags.w + 0.5) & 3u) != 0u;
-	if (!double_sided && m.normal_cone.w < 0.999) {
-		mat3 m3 = mat3(inst.model_matrix);
-		if (determinant(m3) > 0.0) {
-			mat3 nrm_mat = transpose(inverse(m3));
-			vec3 world_axis = normalize(nrm_mat * m.normal_cone.xyz);
-			vec3 to_center = world_center - params.camera_pos.xyz;
-			float dist = length(to_center);
-			if (dot(to_center, world_axis) >= m.normal_cone.w * dist + world_radius) {
-				return;
-			}
+	if (!sw_enabled && p_write_out) {
+		uint hw_idx = atomicAdd(hw_draw_count.count, 1u);
+		if (hw_idx < params.max_hw_draws) {
+			cref.visible_cluster_id = hw_idx;
+			visible_clusters.clusters[hw_idx] = cref;
+			HwIndirectDrawCmd draw_cmd;
+			draw_cmd.vertex_count = m.triangle_count * (double_sided ? 6u : 3u);
+			draw_cmd.instance_count = 1u;
+			draw_cmd.first_vertex = 0u;
+			draw_cmd.first_instance = hw_idx;
+			hw_draws.draws[hw_idx] = draw_cmd;
 		}
+		return;
 	}
 
 	uint out_slot = cref.visible_cluster_id;
@@ -207,15 +244,17 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 		visible_clusters.clusters[out_slot] = cref;
 	}
 
+	bool force_hw = (uint(inst.scale_and_flags.w + 0.5) & 3u) != 0u;
 	bool fits_sw_limits = (m.vertex_count <= VGEO_VISBUF_MAX_VERTICES) && (m.triangle_count <= VGEO_VISBUF_MAX_TRIANGLES);
-	float est_tri_px = vgeo_estimate_max_tri_px(m, inst, world_center, world_radius);
-
-	if (sw_enabled && !force_hw && fits_sw_limits && est_tri_px <= params.viewport_and_thresh.z) {
-		uint dst = atomicAdd(sw_dispatch.cmd.x, 1u);
-		if (dst < params.max_sw_clusters) {
-			sw_queue.cluster_slots[dst] = out_slot;
+	if (sw_enabled && !force_hw && fits_sw_limits) {
+		float est_tri_px = vgeo_estimate_max_tri_px(m, inst, world_center, world_radius);
+		if (est_tri_px <= params.viewport_and_thresh.z) {
+			uint dst = atomicAdd(sw_dispatch.cmd.x, 1u);
+			if (dst < params.max_sw_clusters) {
+				sw_queue.cluster_slots[dst] = out_slot;
+			}
+			return;
 		}
-		return;
 	}
 
 	uint hw_idx = atomicAdd(hw_draw_count.count, 1u);
@@ -230,6 +269,7 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 }
 
 void main() {
+	vgeo_init_frustum_planes();
 	if ((params.flags & 2u) != 0u) {
 		uint surf_idx = gl_WorkGroupID.x;
 		if (surf_idx >= params.visible_cluster_count) {
