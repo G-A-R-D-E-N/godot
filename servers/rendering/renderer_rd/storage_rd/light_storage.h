@@ -947,6 +947,17 @@ public:
 	RID get_area_light_buffer() { return area_light_buffer; }
 	RID get_directional_light_buffer() { return directional_light_buffer; }
 	uint32_t get_max_directional_lights() { return max_directional_lights; }
+	bool get_primary_directional_light(uint32_t p_count, Vector3 &r_view_dir, Color &r_color, float &r_energy) const {
+		if (p_count == 0 || !directional_lights) {
+			return false;
+		}
+		const DirectionalLightData &d = directional_lights[0];
+		r_view_dir = Vector3(d.direction[0], d.direction[1], d.direction[2]);
+		r_color = Color(d.color[0], d.color[1], d.color[2], 1.0f);
+		r_energy = d.energy;
+		return true;
+	}
+	bool get_primary_directional_shadow_data(uint32_t p_count, float r_matrices[4][16], float r_splits[4], float r_bias[4], float r_normal_bias[4], float &r_opacity, float &r_fade_from, float &r_fade_to, float r_cloud_u[4], float r_cloud_v[4], float r_cloud_plane[4], float &r_cloud_strength, float &r_cloud_exp, RID &r_cloud_tex) const;
 	uint32_t get_directional_light_blend_splits(uint32_t p_directional_light_count) const {
 		uint32_t blend_splits = 0;
 		for (uint32_t i = 0; i < p_directional_light_count; i++) {

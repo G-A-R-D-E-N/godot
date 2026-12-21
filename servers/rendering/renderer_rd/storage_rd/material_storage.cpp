@@ -2586,6 +2586,7 @@ void MaterialStorage::material_set_shader(RID p_material, RID p_shader) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
 	garden_ray_scene_material_changed(p_material);
+	material->visbuf_version++;
 
 	if (material->data) {
 		memdelete(material->data);
@@ -2664,6 +2665,7 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 			material->params.insert(p_param, p_value);
 		}
 	}
+	material->visbuf_version++;
 	garden_ray_scene_material_changed(p_material);
 
 	if (material->shader && material->shader->data) { //shader is valid

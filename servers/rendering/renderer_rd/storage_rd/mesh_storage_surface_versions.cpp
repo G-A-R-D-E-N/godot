@@ -29,11 +29,19 @@
 /**************************************************************************/
 
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 
 using namespace RendererRD;
 
 void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
+
+	if (s.visbuf_meshlet_count > 0) {
+		if (VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists()) {
+			pool->unregister_surface(s.visbuf_meshlet_offset, s.visbuf_meshlet_count);
+		}
+		s.visbuf_meshlet_count = 0;
+	}
 
 	if (s.vertex_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.vertex_buffer);
@@ -150,4 +158,21 @@ void MeshStorage::_mesh_instance_surface_get_vertex_arrays_and_format_slow(Mesh:
 	}
 
 	s->version_lock.unlock();
+}
+
+const float *MeshStorage::multimesh_get_visbuf_xforms(RID p_multimesh, uint32_t &r_count, uint32_t &r_stride) const {
+	MultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+	if (!mm || mm->xform_format != RSE::MULTIMESH_TRANSFORM_3D || mm->indirect || mm->stride_cache < 12) {
+		return nullptr;
+	}
+	r_count = mm->visible_instances >= 0 ? uint32_t(mm->visible_instances) : uint32_t(mm->instances);
+	r_stride = mm->stride_cache;
+	if (r_count == 0) {
+		return nullptr;
+	}
+	if (!mm->data_cache.is_empty()) {
+		const uint32_t need = (mm->motion_vectors_current_offset + r_count) * r_stride;
+		return (uint32_t(mm->data_cache.size()) >= need) ? (mm->data_cache.ptr() + mm->motion_vectors_current_offset * r_stride) : nullptr;
+	}
+	return (mm->visbuf_buffer_copy.size() >= r_count * r_stride) ? mm->visbuf_buffer_copy.ptr() : nullptr;
 }

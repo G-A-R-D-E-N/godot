@@ -29,6 +29,8 @@
 /**************************************************************************/
 
 #include "mesh_storage.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_pass.h"
 
 #include "modules/modules_enabled.gen.h"
 
@@ -522,6 +524,9 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		garden_ray_scene_mesh_surface_added(p_mesh, mesh->surface_count - 1, p_surface);
 	}
 #endif
+	if (!s->buffers_failed && mesh->blend_shape_count == 0 && VisbufPass::is_visbuf_hybrid_enabled()) {
+		VisbufGeometryPool::get_singleton()->register_surface(p_surface, s->visbuf_meshlet_offset, s->visbuf_meshlet_count);
+	}
 
 	for (MeshInstance *mi : mesh->instances) {
 		_mesh_instance_add_surface(mi, mesh, mesh->surface_count - 1);
@@ -572,6 +577,7 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	const uint8_t *r = p_data.ptr();
 
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
+	mesh->surfaces[p_surface]->visbuf_meshlet_count = 0;
 }
 
 void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -588,6 +594,7 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	const uint8_t *r = p_data.ptr();
 
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->attribute_buffer, p_offset, data_size, r);
+	mesh->surfaces[p_surface]->visbuf_meshlet_count = 0;
 }
 
 void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -1708,6 +1715,7 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 
 	//print_line("allocate, elements: " + itos(p_instances) + " 2D: " + itos(p_transform_format == RSE::MULTIMESH_TRANSFORM_2D) + " colors " + itos(multimesh->uses_colors) + " data " + itos(multimesh->uses_custom_data) + " stride " + itos(multimesh->stride_cache) + " total size " + itos(multimesh->stride_cache * multimesh->instances));
 	multimesh->data_cache = Vector<float>();
+	multimesh->visbuf_buffer_copy.clear();
 	multimesh->aabb = AABB();
 	multimesh->aabb_dirty = false;
 	multimesh->visible_instances = MIN(multimesh->visible_instances, multimesh->instances);
@@ -2267,6 +2275,10 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 			RD::get_singleton()->buffer_update(multimesh->buffer, multimesh->motion_vectors_previous_offset * multimesh->stride_cache * sizeof(float), p_buffer.size() * sizeof(float), r);
 		}
 		multimesh->buffer_set = true;
+		if (VisbufPass::is_visbuf_hybrid_enabled() && multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_3D) {
+			multimesh->visbuf_buffer_copy.resize(p_buffer.size());
+			memcpy(multimesh->visbuf_buffer_copy.ptr(), r, uint64_t(p_buffer.size()) * sizeof(float));
+		}
 	}
 
 	if (multimesh->data_cache.size()) {

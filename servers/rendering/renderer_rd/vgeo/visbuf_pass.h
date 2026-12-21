@@ -42,6 +42,7 @@
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_tile_classify.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_material_table.h"
 
 #define RB_SCOPE_VISBUF SNAME("rb_visbuf")
 #define RB_VISBUF_64 SNAME("visbuf_64")
@@ -59,7 +60,8 @@ public:
 	static constexpr uint32_t TILE_SIZE = 8u;
 	static constexpr uint32_t MAX_MATERIAL_BUCKETS = 64u;
 	static constexpr uint32_t DEFAULT_MAX_CLUSTERS = 262144u;
-	static constexpr uint32_t MAX_LIVE_CLUSTERS = 4096u;
+	static constexpr uint32_t MAX_LIVE_CLUSTERS = 262144u;
+	static constexpr uint32_t MAX_LIVE_INSTANCES = 16384u;
 
 	struct SceneInputs {
 		RID visible_clusters_buffer;
@@ -141,6 +143,19 @@ private:
 	struct ResolveFrameUBO {
 		float view_proj[16];
 		float prev_view_proj[16];
+		float view_matrix[16];
+		float shadow_matrices[4][16];
+		float shadow_split_offsets[4];
+		float shadow_bias[4];
+		float shadow_normal_bias[4];
+		float shadow_params[4];
+		float sun_view_dir[4];
+		float ambient_color_mix[4];
+		float radiance_params[4];
+		float cloud_shadow_u[4];
+		float cloud_shadow_v[4];
+		float cloud_shadow_plane[4];
+		float cloud_shadow_params[4];
 		float camera_pos_exposure[4];
 		float sun_dir_intensity[4];
 		float sun_color_ambient[4];
@@ -152,6 +167,10 @@ private:
 		uint32_t max_tiles_per_bucket;
 		uint32_t visible_cluster_count;
 		uint32_t material_count;
+		uint32_t output_flags;
+		uint32_t pad0;
+		uint32_t pad1;
+		uint32_t pad2;
 	};
 
 	bool initialized = false;
@@ -196,6 +215,36 @@ private:
 	RID live_instances_buffer;
 	RID live_vertices_buffer;
 	RID live_triangles_buffer;
+	RID dummy_rgba8_tex;
+	RID dummy_rg16f_tex;
+	RID shadow_sampler;
+	RID clamp_linear_sampler;
+	RID live_sky_sh_buffer;
+	RID live_shadow_atlas;
+	RID live_radiance_texture;
+	RID live_far_shadow_buffer;
+	RID live_far_shadow_textures[4];
+	RID live_cloud_shadow_texture;
+	bool use_radiance_octmap_array = false;
+	ResolveFrameUBO live_resolve_ubo = {};
+
+	struct PendingClusterRefGpu {
+		uint32_t meshlet_index;
+		uint32_t instance_index;
+		uint32_t visible_cluster_id;
+		uint32_t material_id;
+	};
+	struct PendingInstanceDescGpu {
+		float model_matrix[16];
+		float scale_and_flags[4];
+	};
+	LocalVector<PendingClusterRefGpu> pending_clusters;
+	LocalVector<PendingInstanceDescGpu> pending_instances;
+	uint32_t pending_surface_count = 0;
+	VisbufMaterialTable material_table;
+	SceneInputs live_frame_inputs;
+	FrameParams live_frame_params;
+	bool live_depth_ready = false;
 
 	static VisbufPass *singleton;
 
@@ -244,6 +293,13 @@ public:
 	void resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets);
 
 	static void render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers);
+	static bool can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers);
+	static void begin_live_frame();
+	static bool try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid);
+	static bool try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid);
+	static bool has_live_submissions();
+	static bool execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer);
+	static void execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture);
 	static void shutdown_singleton();
 
 	void execute_frame(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets);

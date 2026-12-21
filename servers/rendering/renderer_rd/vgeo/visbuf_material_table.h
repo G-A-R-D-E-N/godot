@@ -1,0 +1,95 @@
+/**************************************************************************/
+/*  visbuf_material_table.h                                               */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#pragma once
+
+#include "core/templates/hash_map.h"
+#include "core/templates/local_vector.h"
+#include "core/templates/rid.h"
+
+#include <cstdint>
+
+namespace RendererRD {
+
+struct VisbufMaterialDescGpu {
+	float base_color_factor[4];
+	float metallic_roughness_emissive[4];
+	float uv_scale_offset[4];
+	uint32_t albedo_tex_index;
+	uint32_t normal_tex_index;
+	uint32_t orm_tex_index;
+	uint32_t flags;
+};
+
+static_assert(sizeof(VisbufMaterialDescGpu) == 64, "VisbufMaterialDescGpu must be 64 bytes for std430.");
+
+class VisbufMaterialTable {
+public:
+	static constexpr uint32_t MAX_BINDLESS_TEXTURES = 8192u;
+	static constexpr uint32_t MAX_MATERIALS = 16384u;
+	static constexpr uint32_t INVALID_TEX_INDEX = 0xFFFFFFFFu;
+
+	static constexpr uint32_t MAT_FLAG_HAS_ALBEDO_TEX = 1u << 0;
+	static constexpr uint32_t MAT_FLAG_HAS_NORMAL_TEX = 1u << 1;
+	static constexpr uint32_t MAT_FLAG_HAS_ORM_TEX = 1u << 2;
+
+private:
+	LocalVector<VisbufMaterialDescGpu> materials;
+	LocalVector<uint32_t> material_versions;
+	HashMap<RID, uint32_t> material_to_id;
+
+	LocalVector<RID> texture_rids;
+	HashMap<RID, uint32_t> texture_to_slot;
+
+	uint32_t uploaded_materials = 0;
+	uint32_t dirty_material_min = UINT32_MAX;
+	bool bindless_dirty = true;
+
+	RID material_buffer;
+	RID linear_sampler;
+	RID bindless_uniform_set;
+	RID bindless_shader;
+
+	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
+	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc);
+
+public:
+	~VisbufMaterialTable();
+
+	uint32_t get_or_register_material(RID p_material_rid);
+	bool flush_and_prepare(RID p_resolve_shader);
+	void cleanup();
+
+	RID get_material_buffer() const { return material_buffer; }
+	RID get_bindless_uniform_set() const { return bindless_uniform_set; }
+	uint32_t get_material_count() const { return materials.size(); }
+};
+
+} // namespace RendererRD

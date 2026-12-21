@@ -98,8 +98,8 @@ void main() {
 		if (fetch_vis_payload(pixel, payload)) {
 			uint cluster_slot = vgeo_unpack_cluster_id(payload);
 			if (cluster_slot < params.visible_cluster_count) {
-				uint meshlet_idx = visible_clusters.clusters[cluster_slot].meshlet_index;
-				uint mat_bucket = meshlet_descs.meshlets[meshlet_idx].material_id & 63u;
+				VisbufClusterRef cref = visible_clusters.clusters[cluster_slot];
+				uint mat_bucket = (cref.material_id != 0xFFFFFFFFu) ? 0u : (meshlet_descs.meshlets[cref.meshlet_index].material_id & 63u);
 				if (mat_bucket < 32u) {
 					atomicOr(s_mask_lo, 1u << mat_bucket);
 				} else {

@@ -167,6 +167,8 @@ private:
 			uint32_t indirect_count_offset_pass2 = 0;
 			uint32_t indirect_max_draw_count_pass2 = 0;
 			uint32_t indirect_stride_pass2 = 0;
+			uint32_t visbuf_meshlet_offset = 0;
+			uint32_t visbuf_meshlet_count = 0;
 
 			RID indirect_buffer_shadow;
 			uint32_t indirect_offset_shadow = 0;
@@ -323,6 +325,7 @@ private:
 		uint32_t custom_data_offset_cache = 0;
 
 		Vector<float> data_cache; //used if individual setting is used
+		LocalVector<float> visbuf_buffer_copy;
 		bool *data_cache_dirty_regions = nullptr;
 		uint32_t data_cache_dirty_region_count = 0;
 		bool *previous_data_cache_dirty_regions = nullptr;
@@ -602,6 +605,16 @@ public:
 		r_stride = s->indirect_stride_shadow;
 	}
 
+	_FORCE_INLINE_ bool mesh_surface_get_visbuf_meshlets(void *p_surface, uint32_t &r_offset, uint32_t &r_count) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		if (!s || s->visbuf_meshlet_count == 0) {
+			return false;
+		}
+		r_offset = s->visbuf_meshlet_offset;
+		r_count = s->visbuf_meshlet_count;
+		return true;
+	}
+
 	_FORCE_INLINE_ uint32_t mesh_surface_get_vertices_drawn_count(void *p_surface) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s->index_count ? s->index_count : s->vertex_count;
@@ -843,6 +856,7 @@ public:
 		}
 		return multimesh->instances;
 	}
+	const float *multimesh_get_visbuf_xforms(RID p_multimesh, uint32_t &r_count, uint32_t &r_stride) const;
 
 	_FORCE_INLINE_ RID multimesh_get_3d_uniform_set(RID p_multimesh, RID p_shader, uint32_t p_set) const {
 		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);

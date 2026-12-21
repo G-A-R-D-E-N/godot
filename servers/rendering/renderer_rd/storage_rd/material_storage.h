@@ -108,6 +108,7 @@ public:
 		bool update_parameters_uniform_set(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, const HashMap<StringName, HashMap<int, RID>> &p_default_texture_params, uint32_t p_ubo_size, RID &r_uniform_set, RID p_shader, uint32_t p_shader_uniform_set, bool p_use_linear_color, bool p_3d_material);
 		void free_parameters_uniform_set(RID p_uniform_set);
 		RID material_feedback_rid;
+		_FORCE_INLINE_ RID get_self() const { return self; }
 
 	private:
 		friend class MaterialStorage;
@@ -300,6 +301,7 @@ private:
 		bool uniform_dirty = false;
 		bool texture_dirty = false;
 		HashMap<StringName, Variant> params;
+		uint32_t visbuf_version = 1;
 		int32_t priority = 0;
 		RID next_pass;
 		SelfList<Material> update_element;
@@ -502,6 +504,10 @@ public:
 
 	virtual void material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) override;
 	virtual Variant material_get_param(RID p_material, const StringName &p_param) const override;
+	_FORCE_INLINE_ uint32_t material_get_visbuf_version(RID p_material) const {
+		const Material *material = material_owner.get_or_null(p_material);
+		return material ? material->visbuf_version : 0u;
+	}
 
 	virtual void material_set_next_pass(RID p_material, RID p_next_material) override;
 	RID material_get_next_pass(RID p_material) const;

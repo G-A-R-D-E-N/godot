@@ -32,6 +32,7 @@
 
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
+#include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 using namespace RendererRD;
@@ -124,9 +125,15 @@ void VisbufPass::_init_compute_shaders() {
 	atomic_modes.push_back("\n");
 	atomic_modes.push_back("\n#define USE_INT64_ATOMIC\n");
 
+	use_radiance_octmap_array = RendererSceneRenderRD::get_singleton() && RendererSceneRenderRD::get_singleton()->is_using_radiance_octmap_array();
+	String oct_define = use_radiance_octmap_array ? "\n#define USE_RADIANCE_OCTMAP_ARRAY\n" : "\n";
+	Vector<String> resolve_modes;
+	resolve_modes.push_back(oct_define);
+	resolve_modes.push_back(oct_define + "#define USE_INT64_ATOMIC\n");
+
 	sw_raster_shader.initialize(atomic_modes);
 	tile_classify_shader.initialize(atomic_modes);
-	material_resolve_shader.initialize(atomic_modes);
+	material_resolve_shader.initialize(resolve_modes);
 
 	if (!use_int64_atomics) {
 		sw_raster_shader.set_variant_enabled(ATOMIC_VARIANT_R64, false);
@@ -164,7 +171,7 @@ void VisbufPass::_init_graphics_shaders() {
 
 	RD::PipelineRasterizationState hw_raster_state;
 	hw_raster_state.cull_mode = RD::POLYGON_CULL_BACK;
-	hw_raster_state.front_face = RD::POLYGON_FRONT_FACE_COUNTER_CLOCKWISE;
+	hw_raster_state.front_face = RD::POLYGON_FRONT_FACE_CLOCKWISE;
 
 	RD::PipelineDepthStencilState hw_depth_state;
 	hw_depth_state.enable_depth_test = false;
@@ -206,6 +213,29 @@ void VisbufPass::initialize() {
 	_init_graphics_shaders();
 
 	resolve_frame_ubo = rd->uniform_buffer_create(sizeof(ResolveFrameUBO));
+	RD::TextureFormat tf_rgba8;
+	tf_rgba8.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
+	tf_rgba8.width = 1;
+	tf_rgba8.height = 1;
+	tf_rgba8.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT;
+	dummy_rgba8_tex = rd->texture_create(tf_rgba8, RD::TextureView());
+	RD::TextureFormat tf_rg16f = tf_rgba8;
+	tf_rg16f.format = RD::DATA_FORMAT_R16G16_SFLOAT;
+	dummy_rg16f_tex = rd->texture_create(tf_rg16f, RD::TextureView());
+	RD::SamplerState sh_ss;
+	sh_ss.mag_filter = RD::SAMPLER_FILTER_LINEAR;
+	sh_ss.min_filter = RD::SAMPLER_FILTER_LINEAR;
+	sh_ss.enable_compare = true;
+	sh_ss.compare_op = RD::COMPARE_OP_GREATER;
+	shadow_sampler = rd->sampler_create(sh_ss);
+	RD::SamplerState cl_ss;
+	cl_ss.mag_filter = RD::SAMPLER_FILTER_LINEAR;
+	cl_ss.min_filter = RD::SAMPLER_FILTER_LINEAR;
+	cl_ss.mip_filter = RD::SAMPLER_FILTER_LINEAR;
+	cl_ss.repeat_u = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+	cl_ss.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+	cl_ss.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+	clamp_linear_sampler = rd->sampler_create(cl_ss);
 	_ensure_cluster_buffers(DEFAULT_MAX_CLUSTERS);
 	initialized = true;
 }
@@ -236,6 +266,22 @@ void VisbufPass::_free_work_buffers() {
 			*buf = RID();
 		}
 	}
+	if (dummy_rgba8_tex.is_valid()) {
+		rd->free_rid(dummy_rgba8_tex);
+		dummy_rgba8_tex = RID();
+	}
+	if (dummy_rg16f_tex.is_valid()) {
+		rd->free_rid(dummy_rg16f_tex);
+		dummy_rg16f_tex = RID();
+	}
+	if (shadow_sampler.is_valid()) {
+		rd->free_rid(shadow_sampler);
+		shadow_sampler = RID();
+	}
+	if (clamp_linear_sampler.is_valid()) {
+		rd->free_rid(clamp_linear_sampler);
+		clamp_linear_sampler = RID();
+	}
 	if (empty_hw_framebuffer.is_valid()) {
 		if (rd->framebuffer_is_valid(empty_hw_framebuffer)) {
 			rd->free_rid(empty_hw_framebuffer);
@@ -259,6 +305,11 @@ void VisbufPass::cleanup() {
 		return;
 	}
 	_free_work_buffers();
+	material_table.cleanup();
+	pending_clusters.clear();
+	pending_instances.clear();
+	pending_surface_count = 0;
+	live_depth_ready = false;
 
 	for (int i = 0; i < ATOMIC_VARIANT_MAX; i++) {
 		hw_vis_pipelines[i].clear();
@@ -399,14 +450,25 @@ void VisbufPass::_log_telemetry(const Size2i &p_viewport_size) {
 		return;
 	}
 	if (telemetry_frames == 1 || (telemetry_frames % 120) == 0) {
-		print_line(vformat("VGEO_VISBUF_TELEMETRY active=1 atomic64=%d sw_raster=%d size=%dx%d frames=%d hw_clusters=%d sw_clusters=%d depth_exports=%d",
+		print_line(vformat("VGEO_VISBUF_TELEMETRY active=1 atomic64=%d sw_raster=%d size=%dx%d frames=%d live_surf=%d live_clusters=%d live_mats=%d bindless=%d sun_e=%.3f amb=%.3f sh_en=%.0f sh_op=%.2f splits=%.0f/%.0f/%.0f/%.0f far=%d depth_exports=%d",
 				use_int64_atomics ? 1 : 0,
 				is_visbuf_sw_raster_enabled() ? 1 : 0,
 				p_viewport_size.width,
 				p_viewport_size.height,
 				int64_t(telemetry_frames),
-				int64_t(telemetry_hw_clusters),
-				int64_t(telemetry_sw_clusters),
+				int64_t(pending_surface_count),
+				int64_t(pending_clusters.size()),
+				int64_t(material_table.get_material_count()),
+				material_table.get_bindless_uniform_set().is_valid() ? 1 : 0,
+				live_frame_params.sun_intensity,
+				live_frame_params.sun_color.a,
+				live_resolve_ubo.shadow_params[3],
+				live_resolve_ubo.shadow_params[0],
+				live_resolve_ubo.shadow_split_offsets[0],
+				live_resolve_ubo.shadow_split_offsets[1],
+				live_resolve_ubo.shadow_split_offsets[2],
+				live_resolve_ubo.shadow_split_offsets[3],
+				live_far_shadow_buffer.is_valid() ? 1 : 0,
 				int64_t(telemetry_depth_exports)));
 	}
 }
