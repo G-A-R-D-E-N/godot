@@ -1152,28 +1152,47 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 		GeometryInstanceSurfaceDataCache *surf = inst->surface_caches;
 
-		float lod_distance = 0.0;
-
-		if (p_render_data->scene_data->cam_orthogonal) {
-			lod_distance = 1.0;
-		} else {
-			lod_distance = inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
-		}
-
+		const bool need_lod = p_render_data->scene_data->screen_mesh_lod_threshold > 0.0;
+		float lod_distance = -1.0f;
 		if (unlikely(inst->prev_transform_change_frame == 0xFFFFFFFF)) {
 			inst->prev_transform_change_frame = frame;
 		} else if (unlikely(inst->transform_status != GeometryInstanceForwardClustered::TransformStatus::NONE && frame > inst->prev_transform_change_frame && inst->prev_transform_change_frame)) {
 			inst->prev_transform = inst->transform;
 			inst->transform_status = GeometryInstanceForwardClustered::TransformStatus::NONE;
 		}
+#ifdef DEBUG_ENABLED
+		const bool debug_overdraw = unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW);
+#else
+		const bool debug_overdraw = false;
+#endif
+		static constexpr uint32_t VB_SKIP = GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA | GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS | GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_BACK_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
+		const bool vb_inst_ok = visbuf_live && !debug_overdraw && !uses_lightmap && !(p_using_motion_pass && uses_motion) && (fade_alpha >= FADE_ALPHA_PASS_THRESHOLD || inst->dithered_fade_cache);
 
 		while (surf) {
 			surf->sort.uses_forward_gi = 0;
 			surf->sort.uses_lightmap = 0;
 			surf->uses_lightmap_specular = false;
 
+			bool visbuf_tried = false;
+			if (vb_inst_ok && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && (surf->flags & (VB_SKIP | (p_using_motion_pass ? GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR : 0u))) == 0) {
+				visbuf_tried = true;
+				if (_try_submit_visbuf_surface(inst, surf, fade_alpha)) {
+					surf->sort.lod_index = 0;
+					surf->sort.depth_layer = depth_layer;
+					surf->color_pass_inclusion_mask = 0;
+					if (p_render_data->render_info) {
+						p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _indices_to_primitives(surf->primitive, mesh_storage->mesh_surface_get_vertices_drawn_count(surf->surface)) * inst->instance_count;
+					}
+					surf = surf->next;
+					continue;
+				}
+			}
+
 			// LOD
-			if (p_render_data->scene_data->screen_mesh_lod_threshold > 0.0 && mesh_storage->mesh_surface_has_lod(surf->surface)) {
+			if (need_lod && mesh_storage->mesh_surface_has_lod(surf->surface)) {
+				if (lod_distance < 0.0f) {
+					lod_distance = p_render_data->scene_data->cam_orthogonal ? 1.0f : inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
+				}
 				uint32_t indices = 0;
 				surf->sort.lod_index = mesh_storage->mesh_surface_get_lod(surf->surface, inst->lod_model_scale * inst->lod_bias, lod_distance * p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, indices);
 				if (p_render_data->render_info) {
@@ -1202,19 +1221,14 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 			// ADD Element
 			if (p_pass_mode == PASS_MODE_COLOR) {
-#ifdef DEBUG_ENABLED
-				bool force_alpha = unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW);
-#else
-				bool force_alpha = false;
-#endif
-
+				bool force_alpha = debug_overdraw;
 				const bool dithered_surface = inst->dithered_fade_cache && !(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA);
 				if (fade_alpha < FADE_ALPHA_PASS_THRESHOLD && !dithered_surface) {
 					force_alpha = true;
 				}
 
 				if (!force_alpha && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
-					if (!visbuf_live || !_try_submit_visbuf_surface(inst, surf, fade_alpha)) {
+					if (!visbuf_live || visbuf_tried || !_try_submit_visbuf_surface(inst, surf, fade_alpha)) {
 						rl->add_element(surf);
 					}
 				}
