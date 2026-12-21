@@ -594,8 +594,15 @@ bool validate_batch_commit_paths(HeightBatchItem &r_item, const HashSet<String> 
 	if (p_seen_paths.has(r_item.virtual_path)) {
 		return fail_item(r_item, HEIGHT_FAILED, "duplicate virtual_path in batch");
 	}
-	if (!r_item.sidecar_virtual_path.is_empty() && p_seen_paths.has(r_item.sidecar_virtual_path)) {
+	if (r_item.sidecar_virtual_path.is_empty()) {
+		return true;
+	}
+	if (p_seen_paths.has(r_item.sidecar_virtual_path)) {
 		return fail_item(r_item, HEIGHT_FAILED, "duplicate sidecar_virtual_path in batch");
+	}
+	const CharString sc_utf8 = r_item.sidecar_virtual_path.utf8();
+	if (!gpak_validate_virtual_path_utf8(reinterpret_cast<const uint8_t *>(sc_utf8.get_data()), static_cast<size_t>(sc_utf8.length()))) {
+		return fail_item(r_item, HEIGHT_FAILED, "invalid sidecar_virtual_path");
 	}
 	return true;
 }
