@@ -884,14 +884,6 @@ void Skeleton3D::clear_bones() {
 
 // Posing api
 
-void Skeleton3D::_mark_bone_pose_dirty(int p_bone) {
-	bones[p_bone].pose_cache_dirty = true;
-	if (is_inside_tree()) {
-		_make_dirty();
-		_make_bone_global_pose_subtree_dirty(p_bone);
-	}
-}
-
 void Skeleton3D::set_bone_pose(int p_bone, const Transform3D &p_pose) {
 	const int bone_size = bones.size();
 	ERR_FAIL_INDEX(p_bone, bone_size);
@@ -901,7 +893,11 @@ void Skeleton3D::set_bone_pose(int p_bone, const Transform3D &p_pose) {
 	bones[p_bone].pose_position = p_pose.origin;
 	bones[p_bone].pose_rotation = p_pose.basis.get_rotation_quaternion();
 	bones[p_bone].pose_scale = p_pose.basis.get_scale();
-	_mark_bone_pose_dirty(p_bone);
+	bones[p_bone].pose_cache_dirty = true;
+	if (is_inside_tree()) {
+		_make_dirty();
+		_make_bone_global_pose_subtree_dirty(p_bone);
+	}
 }
 
 void Skeleton3D::set_bone_pose_position(int p_bone, const Vector3 &p_position) {
@@ -911,7 +907,11 @@ void Skeleton3D::set_bone_pose_position(int p_bone, const Vector3 &p_position) {
 		bones[p_bone].make_bone_modified();
 	}
 	bones[p_bone].pose_position = p_position;
-	_mark_bone_pose_dirty(p_bone);
+	bones[p_bone].pose_cache_dirty = true;
+	if (is_inside_tree()) {
+		_make_dirty();
+		_make_bone_global_pose_subtree_dirty(p_bone);
+	}
 }
 void Skeleton3D::set_bone_pose_rotation(int p_bone, const Quaternion &p_rotation) {
 	const int bone_size = bones.size();
@@ -920,7 +920,11 @@ void Skeleton3D::set_bone_pose_rotation(int p_bone, const Quaternion &p_rotation
 		bones[p_bone].make_bone_modified();
 	}
 	bones[p_bone].pose_rotation = p_rotation;
-	_mark_bone_pose_dirty(p_bone);
+	bones[p_bone].pose_cache_dirty = true;
+	if (is_inside_tree()) {
+		_make_dirty();
+		_make_bone_global_pose_subtree_dirty(p_bone);
+	}
 }
 void Skeleton3D::set_bone_pose_scale(int p_bone, const Vector3 &p_scale) {
 	const int bone_size = bones.size();
@@ -929,7 +933,11 @@ void Skeleton3D::set_bone_pose_scale(int p_bone, const Vector3 &p_scale) {
 		bones[p_bone].make_bone_modified();
 	}
 	bones[p_bone].pose_scale = p_scale;
-	_mark_bone_pose_dirty(p_bone);
+	bones[p_bone].pose_cache_dirty = true;
+	if (is_inside_tree()) {
+		_make_dirty();
+		_make_bone_global_pose_subtree_dirty(p_bone);
+	}
 }
 
 Vector3 Skeleton3D::get_bone_pose_position(int p_bone) const {

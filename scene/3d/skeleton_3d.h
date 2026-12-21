@@ -181,7 +181,6 @@ private:
 	void _update_bone_names() const;
 
 	void _make_dirty();
-	void _mark_bone_pose_dirty(int p_bone);
 	mutable bool dirty = false;
 	mutable bool rest_dirty = false;
 
@@ -304,7 +303,11 @@ public:
 			changed = true;
 		}
 		if (changed) {
-			_mark_bone_pose_dirty(p_bone);
+			bone.pose_cache_dirty = true;
+			if (is_inside_tree()) {
+				_make_dirty();
+				_make_bone_global_pose_subtree_dirty(p_bone);
+			}
 		}
 	}
 	void set_bone_pose_position(int p_bone, const Vector3 &p_position);
