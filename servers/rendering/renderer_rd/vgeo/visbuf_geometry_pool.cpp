@@ -32,6 +32,7 @@
 
 #include "core/math/math_funcs.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag_cache.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -206,7 +207,7 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 	dag_cfg.max_verts = MAX_MESHLET_VERTS;
 	dag_cfg.max_tris = MAX_MESHLET_TRIS;
 	VisbufClusterDag::Result dag;
-	if (!VisbufClusterDag::build(src_verts.ptr(), src_verts.size(), src_indices.ptr(), src_indices.size(), dag, dag_cfg)) {
+	if (!VisbufClusterDagCache::build_or_load(src_verts.ptr(), src_verts.size(), src_indices.ptr(), src_indices.size(), dag, dag_cfg)) {
 		return false;
 	}
 
