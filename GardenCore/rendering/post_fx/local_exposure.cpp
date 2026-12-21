@@ -146,8 +146,7 @@ Ref<LocalExposure::Buffers> LocalExposure::get_buffers(Ref<RenderSceneBuffersRD>
 }
 
 static _FORCE_INLINE_ RD::Uniform _make_sampler_tex(int p_binding, RID p_sampler, RID p_tex) {
-	RD::Uniform u(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, p_binding);
-	u.append_id(p_sampler);
+	RD::Uniform u(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, p_binding, p_sampler);
 	u.append_id(p_tex);
 	return u;
 }
