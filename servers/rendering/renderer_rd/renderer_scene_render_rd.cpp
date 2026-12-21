@@ -318,15 +318,7 @@ bool RendererSceneRenderRD::_compositor_effects_has_flag(const RenderDataRD *p_r
 	}
 
 	ERR_FAIL_COND_V(!comp_storage->is_compositor(p_render_data->compositor), false);
-	Vector<RID> re_rids = comp_storage->compositor_get_compositor_effects(p_render_data->compositor, p_callback_type, true);
-
-	for (RID rid : re_rids) {
-		if (comp_storage->compositor_effect_get_flag(rid, p_flag)) {
-			return true;
-		}
-	}
-
-	return false;
+	return comp_storage->compositor_has_compositor_effect_flag(p_render_data->compositor, p_callback_type, p_flag, true);
 }
 
 bool RendererSceneRenderRD::_has_compositor_effect(RSE::CompositorEffectCallbackType p_callback_type, const RenderDataRD *p_render_data) {
@@ -341,10 +333,7 @@ bool RendererSceneRenderRD::_has_compositor_effect(RSE::CompositorEffectCallback
 	}
 
 	ERR_FAIL_COND_V(!comp_storage->is_compositor(p_render_data->compositor), false);
-
-	Vector<RID> effects = comp_storage->compositor_get_compositor_effects(p_render_data->compositor, p_callback_type, true);
-
-	return effects.size() > 0;
+	return comp_storage->compositor_has_compositor_effect(p_render_data->compositor, p_callback_type, true);
 }
 
 void RendererSceneRenderRD::_process_compositor_effects(RSE::CompositorEffectCallbackType p_callback_type, const RenderDataRD *p_render_data) {
