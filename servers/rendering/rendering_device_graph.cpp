@@ -1269,7 +1269,7 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 						for (uint32_t s = 0; s < draw_list_command->secondary_count; s++) {
 							SecondaryCommandBuffer &sec = frames[frame].secondary_command_buffers[draw_list_command->secondary_indices[s]];
 							if (sec.task != WorkerThreadPool::INVALID_TASK_ID) {
-								WorkerThreadPool::get_singleton()->wait_for_task_completion(sec.task);
+								WorkerThreadPool::get_singleton()->wait_for_task_completion_or_run_inline(sec.task);
 								sec.task = WorkerThreadPool::INVALID_TASK_ID;
 							}
 							if (!sec.recorded) {
