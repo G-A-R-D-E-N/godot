@@ -60,6 +60,10 @@
 #include "servers/rendering/renderer_rd/effects/metal_fx.h"
 #endif
 
+namespace RendererRD {
+class MeshStorage;
+}
+
 #define RB_SCOPE_FORWARD_CLUSTERED SNAME("forward_clustered")
 
 #define RB_TEX_SPECULAR SNAME("specular")
