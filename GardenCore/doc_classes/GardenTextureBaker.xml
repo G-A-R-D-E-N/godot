@@ -458,6 +458,15 @@
 				[code]kind[/code] is [code]uv[/code], [code]atlas[/code] or [code]effect_atlas[/code].
 			</description>
 		</method>
+		<method name="read_exterior_cell_refs_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Reads the placed references of one exterior cell straight from the loaded Radicle environment, without building any nodes. Read only; safe to call from several threads because the Radicle environment is immutable.
+				[param spec] requires [code]radicle_lib_path[/code] (the same Radicle library the managed side loaded), [code]env_handle[/code] (the native environment pointer as an integer), [code]worldspace_plugin[/code] and [code]worldspace_local_id[/code] (the worldspace form), [code]grid_x[/code] and [code]grid_y[/code].
+				Returns [code]ok[/code], [code]version[/code], [code]found[/code] (false when no cell sits at that grid), [code]cell_key[/code] (only present when [code]found[/code] is true), [code]count[/code] and [code]refs[/code], an [Array] of [Dictionary] with [code]key[/code], [code]base_key[/code] (both as [code]LOCALID:plugin[/code]; [code]base_key[/code] is an empty string when the reference has no base), [code]record_type[/code], [code]editor_id[/code], [code]model_path[/code], [code]position[/code], [code]rotation[/code] ([Vector3]), [code]scale[/code], [code]persistent[/code] and [code]initially_disabled[/code]; or [code]ok = false[/code] with [code]error[/code].
+			</description>
+		</method>
 		<method name="rebake_hlod_atlas_v1">
 			<return type="Dictionary" />
 			<param index="0" name="spec" type="Dictionary" />

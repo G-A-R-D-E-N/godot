@@ -220,6 +220,7 @@ public:
 	Dictionary bake_hlod_mips_v1(const Dictionary &p_spec);
 	Dictionary bake_palette_row_v1(const Dictionary &p_spec);
 	Dictionary bake_room_leaks_v1(const Dictionary &p_spec);
+	Dictionary read_exterior_cell_refs_v1(const Dictionary &p_spec);
 	Dictionary build_exterior_occluder_v1(const Dictionary &p_spec);
 	Dictionary bake_skin_scatter_v1(const Dictionary &p_spec);
 	Dictionary bake_terrain_lod_pages_v1(const Dictionary &p_spec);

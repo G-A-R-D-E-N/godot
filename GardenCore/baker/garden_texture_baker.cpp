@@ -566,6 +566,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("bake_room_leaks_v1", "spec"),
 			&GardenTextureBaker::bake_room_leaks_v1);
 	ClassDB::bind_method(
+			D_METHOD("read_exterior_cell_refs_v1", "spec"),
+			&GardenTextureBaker::read_exterior_cell_refs_v1);
+	ClassDB::bind_method(
 			D_METHOD("build_exterior_occluder_v1", "spec"),
 			&GardenTextureBaker::build_exterior_occluder_v1);
 	ClassDB::bind_method(

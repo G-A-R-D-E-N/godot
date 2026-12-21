@@ -50,6 +50,7 @@ baker_sources = [
     "baker_dds_codec.cpp",
     "baker_detail_mask.cpp",
     "baker_detail_mask_columns.cpp",
+    "baker_exterior_cell_refs.cpp",
     "baker_exterior_occluder.cpp",
     "baker_far_shadow_raster.cpp",
     "baker_gi_emission.cpp",
