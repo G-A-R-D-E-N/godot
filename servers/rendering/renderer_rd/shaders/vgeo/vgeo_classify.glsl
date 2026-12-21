@@ -35,7 +35,7 @@ layout(set = 0, binding = 5, std430) writeonly buffer HwIndirectDrawBuffer {
 layout(set = 0, binding = 6, std430) buffer HwDrawCountBuffer {
 	uint count;
 	uint pad0;
-	uint pad1;
+	uint alpha_count;
 	uint pad2;
 } hw_draw_count;
 
@@ -223,11 +223,11 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 	}
 
 	bool sw_enabled = (params.flags & 1u) != 0u;
+	bool split_earlyz = (params.flags & 4u) != 0u;
+	bool needs_discard = (inst.scale_and_flags.z < 0.999) || ((uint(inst.scale_and_flags.w + 0.5) & 1u) != 0u);
 	if (!sw_enabled && p_write_out) {
-		bool split_earlyz = (params.flags & 4u) != 0u;
-		bool needs_discard = (inst.scale_and_flags.z < 0.999) || ((uint(inst.scale_and_flags.w + 0.5) & 1u) != 0u);
 		if (split_earlyz && needs_discard) {
-			uint aidx = atomicAdd(hw_draw_count.pad1, 1u);
+			uint aidx = atomicAdd(hw_draw_count.alpha_count, 1u);
 			if (aidx < params.max_hw_draws) {
 				uint out_slot = params.max_hw_draws - 1u - aidx;
 				cref.visible_cluster_id = out_slot;
@@ -276,6 +276,19 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 			}
 			return;
 		}
+	}
+
+	if (split_earlyz && needs_discard) {
+		uint aidx = atomicAdd(hw_draw_count.alpha_count, 1u);
+		if (aidx < params.max_hw_draws) {
+			HwIndirectDrawCmd draw_cmd;
+			draw_cmd.vertex_count = m.triangle_count * (double_sided ? 6u : 3u);
+			draw_cmd.instance_count = 1u;
+			draw_cmd.first_vertex = 0u;
+			draw_cmd.first_instance = out_slot;
+			hw_alpha_draws.draws[aidx] = draw_cmd;
+		}
+		return;
 	}
 
 	uint hw_idx = atomicAdd(hw_draw_count.count, 1u);

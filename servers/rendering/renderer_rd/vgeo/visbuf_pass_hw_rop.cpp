@@ -156,9 +156,11 @@ void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 			rd->draw_list_draw_indirect(dl, false, p_draw_buf, 0, p_inputs.visible_cluster_count, 4 * sizeof(uint32_t));
 		}
 	};
+	// Byte offset of HwDrawCountBuffer::alpha_count in vgeo_classify.glsl.
+	static constexpr uint32_t HW_ALPHA_DRAW_COUNT_OFFSET = 2u * sizeof(uint32_t);
 	if (hw_rop) {
 		emit_draw(opaque_pipeline, opaque_us, RID(), hw_indirect_draws_buffer, 0);
-		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_alpha_indirect_draws_buffer, 2 * sizeof(uint32_t));
+		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_alpha_indirect_draws_buffer, HW_ALPHA_DRAW_COUNT_OFFSET);
 	} else {
 		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_indirect_draws_buffer, 0);
 	}
