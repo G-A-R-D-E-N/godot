@@ -143,6 +143,16 @@ bool load_asset_syms(OS *p_os, void *p_handle, RadicleAbi &r_abi, String &r_erro
 			load_sym(p_os, p_handle, "radicle_audio_decode_sound", r_abi.fn_audio_decode_sound, r_error);
 }
 
+bool load_cell_view_syms(OS *p_os, void *p_handle, RadicleAbi &r_abi) {
+	String ignored;
+	r_abi.has_cell_view = load_sym(p_os, p_handle, "radicle_env_find_cell_at_grid", r_abi.fn_env_find_cell_at_grid, ignored) &&
+			load_sym(p_os, p_handle, "radicle_env_cell_view", r_abi.fn_env_cell_view, ignored) &&
+			load_sym(p_os, p_handle, "radicle_cell_view_reference_count", r_abi.fn_cell_view_reference_count, ignored) &&
+			load_sym(p_os, p_handle, "radicle_cell_view_reference", r_abi.fn_cell_view_reference, ignored) &&
+			load_sym(p_os, p_handle, "radicle_cell_view_free", r_abi.fn_cell_view_free, ignored);
+	return r_abi.has_cell_view;
+}
+
 bool verify_abi_version(RadicleAbi &r_abi, String &r_error) {
 	r_abi.abi_major = r_abi.fn_abi_major();
 	r_abi.abi_minor = r_abi.fn_abi_minor();
@@ -200,6 +210,9 @@ bool acquire_radicle_abi(const String &p_lib_path, const RadicleAbi *&r_abi, Str
 			load_collision_syms(os, handle, entry->abi, r_error) &&
 			load_asset_syms(os, handle, entry->abi, r_error) &&
 			verify_abi_version(entry->abi, r_error);
+	if (ok) {
+		load_cell_view_syms(os, handle, entry->abi);
+	}
 	if (!ok) {
 		os->close_dynamic_library(handle);
 		return false;

@@ -243,6 +243,59 @@ struct radicle_asset_list_entry {
 	int32_t shadowed;
 };
 
+struct radicle_env;
+struct radicle_cell_view;
+
+struct radicle_form_key {
+	const char *plugin;
+	uint32_t local_id;
+};
+
+struct radicle_static_placement {
+	float position[3];
+	float rotation[3];
+	float scale;
+};
+
+struct radicle_scol_part {
+	const char *model_path;
+	const radicle_static_placement *placements;
+	size_t placement_count;
+};
+
+struct radicle_base_object_info {
+	radicle_form_key key;
+	char signature[5];
+	const char *editor_id;
+	const char *type_name;
+	const char *model_path;
+	int32_t editor_marker;
+	int32_t has_decal;
+	const char *decal_diffuse;
+	int32_t has_decal_width;
+	float decal_width;
+	int32_t has_decal_height;
+	float decal_height;
+	const radicle_scol_part *scol_parts;
+	size_t scol_part_count;
+	void *internal;
+};
+
+struct radicle_cell_reference {
+	radicle_form_key key;
+	const char *record_type;
+	const char *editor_id;
+	int32_t has_base;
+	radicle_form_key base;
+	const radicle_base_object_info *base_info;
+	float position[3];
+	float rotation[3];
+	float scale;
+	int32_t persistent;
+	int32_t initially_disabled;
+	size_t winning_plugin;
+};
+
 struct RadicleAbi {
 	uint32_t abi_major = 0;
 	uint32_t abi_minor = 0;
@@ -302,6 +355,14 @@ struct RadicleAbi {
 	RadicleStatus (*fn_asset_list_read)(const radicle_assets *, const radicle_asset_list *, size_t, uint8_t **, size_t *) = nullptr;
 	RadicleStatus (*fn_audio_decode_sound)(const uint8_t *, size_t, uint8_t **, size_t *, uint32_t *, uint16_t *, uint16_t *, int32_t *, size_t *) = nullptr;
 
+	// Cell view exports are optional: has_cell_view is false when the loaded Radicle lacks any of them.
+	bool has_cell_view = false;
+	RadicleStatus (*fn_env_find_cell_at_grid)(const radicle_env *, radicle_form_key, int32_t, int32_t, radicle_form_key *) = nullptr;
+	RadicleStatus (*fn_env_cell_view)(const radicle_env *, radicle_form_key, radicle_cell_view **) = nullptr;
+	size_t (*fn_cell_view_reference_count)(const radicle_cell_view *) = nullptr;
+	RadicleStatus (*fn_cell_view_reference)(const radicle_cell_view *, size_t, radicle_cell_reference *) = nullptr;
+	void (*fn_cell_view_free)(radicle_cell_view *) = nullptr;
+
 	String last_error_string(RadicleStatus p_status) const {
 		if (fn_last_error != nullptr) {
 			const char *msg = fn_last_error();
@@ -342,6 +403,7 @@ using RadicleU16Guard = RadiclePtrGuard<uint16_t, &RadicleAbi::fn_free_triangles
 using RadicleU32Guard = RadiclePtrGuard<uint32_t, &RadicleAbi::fn_free_node_refs>;
 using RadicleBa2Guard = RadiclePtrGuard<radicle_ba2, &RadicleAbi::fn_ba2_close>;
 using RadicleAssetsGuard = RadiclePtrGuard<radicle_assets, &RadicleAbi::fn_assets_destroy>;
+using RadicleCellViewGuard = RadiclePtrGuard<radicle_cell_view, &RadicleAbi::fn_cell_view_free>;
 using RadicleAssetListGuard = RadiclePtrGuard<radicle_asset_list, &RadicleAbi::fn_asset_list_destroy>;
 
 // Owns UTF-8 copies of a String array and exposes them as a C `const char *const *`.
