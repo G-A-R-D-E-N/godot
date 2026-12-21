@@ -81,6 +81,20 @@ bool vgeo_sphere_in_frustum(vec3 p_center, float p_radius) {
 	return true;
 }
 
+float vgeo_project_lod_error(vec3 p_world_center, float p_world_radius, float p_world_error, vec3 p_cam_pos, float p_proj_scale_y) {
+	if (p_world_error <= 0.0) {
+		return 0.0;
+	}
+	if (p_world_error >= 5e29) {
+		return 1e30;
+	}
+	float dist = length(p_world_center - p_cam_pos) - p_world_radius;
+	if (dist <= 1e-4) {
+		return 1e30;
+	}
+	return (p_world_error * p_proj_scale_y) / dist;
+}
+
 float vgeo_estimate_max_tri_px(MeshletDesc p_meshlet, MeshletInstanceDesc p_inst, vec3 p_world_center, float p_world_radius) {
 	vec4 clip = params.view_proj * vec4(p_world_center, 1.0);
 	if (clip.w <= p_world_radius + 1e-4) {
@@ -99,8 +113,27 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 	}
 
 	MeshletInstanceDesc inst = instance_descs.instances[cref.instance_index];
+	float inst_scale = max(inst.scale_and_flags.x, 1e-4);
+	float lod_error_px = params.camera_pos.w;
+	if (lod_error_px <= 0.0) {
+		if (m.lod_error > 0.0) {
+			return;
+		}
+	} else {
+		vec3 self_wcenter = (inst.model_matrix * vec4(m.lod_bounds.xyz, 1.0)).xyz;
+		float self_px = vgeo_project_lod_error(self_wcenter, m.lod_bounds.w * inst_scale, m.lod_error * inst_scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
+		if (self_px > lod_error_px) {
+			return;
+		}
+		vec3 parent_wcenter = (inst.model_matrix * vec4(m.parent_lod_bounds.xyz, 1.0)).xyz;
+		float parent_px = vgeo_project_lod_error(parent_wcenter, m.parent_lod_bounds.w * inst_scale, m.parent_error * inst_scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
+		if (parent_px <= lod_error_px) {
+			return;
+		}
+	}
+
 	vec3 world_center = (inst.model_matrix * vec4(m.bound_sphere.xyz, 1.0)).xyz;
-	float world_radius = m.bound_sphere.w * max(inst.scale_and_flags.x, 1e-4);
+	float world_radius = m.bound_sphere.w * inst_scale;
 	if (!vgeo_sphere_in_frustum(world_center, world_radius)) {
 		return;
 	}
@@ -149,7 +182,8 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 
 	bool sw_enabled = (params.flags & 1u) != 0u;
 	bool double_sided = inst.scale_and_flags.y > 0.5;
-	bool alpha_clip = inst.scale_and_flags.w > 0.5;
+	// scale_and_flags.w bitfield: bit 0 = alpha-clip, bit 1 = depth-offset.
+	bool force_hw = (uint(inst.scale_and_flags.w + 0.5) & 3u) != 0u;
 	if (!double_sided && m.normal_cone.w < 0.999) {
 		mat3 m3 = mat3(inst.model_matrix);
 		if (determinant(m3) > 0.0) {
@@ -176,7 +210,7 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 	bool fits_sw_limits = (m.vertex_count <= VGEO_VISBUF_MAX_VERTICES) && (m.triangle_count <= VGEO_VISBUF_MAX_TRIANGLES);
 	float est_tri_px = vgeo_estimate_max_tri_px(m, inst, world_center, world_radius);
 
-	if (sw_enabled && !alpha_clip && fits_sw_limits && est_tri_px <= params.viewport_and_thresh.z) {
+	if (sw_enabled && !force_hw && fits_sw_limits && est_tri_px <= params.viewport_and_thresh.z) {
 		uint dst = atomicAdd(sw_dispatch.cmd.x, 1u);
 		if (dst < params.max_sw_clusters) {
 			sw_queue.cluster_slots[dst] = out_slot;

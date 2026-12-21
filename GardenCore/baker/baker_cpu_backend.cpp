@@ -187,6 +187,50 @@ void run_linear_mips_tail_job(const LinearMipsTailJob &p_job, BakeJobResult &r_r
 	}
 }
 
+void run_encode_rgba8_mips_job(const EncodeRgba8MipsJob &p_job, BakeJobResult &r_res) {
+	if (!is_valid_bake_format(p_job.format) || p_job.width <= 0 || p_job.height <= 0) {
+		r_res.status = ERR_INVALID_PARAMETER;
+		return;
+	}
+	const int max_mips = compute_mip_count(p_job.width, p_job.height);
+	if (p_job.mip_count <= 0 || p_job.mip_count > max_mips) {
+		r_res.status = ERR_INVALID_PARAMETER;
+		return;
+	}
+	int mw = p_job.width;
+	int mh = p_job.height;
+	int64_t expected_bytes = 0;
+	for (int k = 0; k < p_job.mip_count; k++) {
+		expected_bytes += int64_t(mw) * int64_t(mh) * 4;
+		mw = std::max(1, mw >> 1);
+		mh = std::max(1, mh >> 1);
+	}
+	if (int64_t(p_job.rgba8_mip_chain.size()) != expected_bytes) {
+		r_res.status = ERR_INVALID_PARAMETER;
+		return;
+	}
+	r_res.width = p_job.width;
+	r_res.height = p_job.height;
+	r_res.mip_count = p_job.mip_count;
+	r_res.data.clear();
+	mw = p_job.width;
+	mh = p_job.height;
+	int64_t offset = 0;
+	for (int k = 0; k < p_job.mip_count; k++) {
+		Vector<uint8_t> encoded;
+		encode_mip_rgba8(p_job.rgba8_mip_chain.ptr() + offset, mw, mh, p_job.format, p_job.rdo_lambda, encoded);
+		if (!append_bytes(r_res.data, encoded)) {
+			r_res.data.clear();
+			r_res.mip_count = 0;
+			r_res.status = ERR_OUT_OF_MEMORY;
+			return;
+		}
+		offset += int64_t(mw) * int64_t(mh) * 4;
+		mw = std::max(1, mw >> 1);
+		mh = std::max(1, mh >> 1);
+	}
+}
+
 struct BatchWorkContext {
 	const BakeJob *jobs = nullptr;
 	BakeJobResult *results = nullptr;
@@ -207,6 +251,9 @@ void execute_batch_item_cb(void *p_userdata, uint32_t p_index) {
 			break;
 		case JOB_LINEAR_MIPS_TAIL:
 			run_linear_mips_tail_job(job.linear_mips, res);
+			break;
+		case JOB_ENCODE_RGBA8_MIPS:
+			run_encode_rgba8_mips_job(job.encode_mips, res);
 			break;
 	}
 }
