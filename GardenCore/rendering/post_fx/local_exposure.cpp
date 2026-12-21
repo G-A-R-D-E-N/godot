@@ -145,6 +145,13 @@ Ref<LocalExposure::Buffers> LocalExposure::get_buffers(Ref<RenderSceneBuffersRD>
 	return buffers;
 }
 
+static _FORCE_INLINE_ RD::Uniform _make_sampler_tex(int p_binding, RID p_sampler, RID p_tex) {
+	RD::Uniform u(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, p_binding);
+	u.append_id(p_sampler);
+	u.append_id(p_tex);
+	return u;
+}
+
 RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref<Buffers> p_buffers, const Settings &p_settings) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL_V(uniform_set_cache, RID());
@@ -152,6 +159,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 	ERR_FAIL_NULL_V(material_storage, RID());
 	ERR_FAIL_COND_V(p_buffers.is_null() || p_buffers->log_luminance.is_null(), RID());
 
+	RD *rd = RD::get_singleton();
 	RID linear_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	RID nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
@@ -167,7 +175,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 	PushConstant push_constant;
 	memset(&push_constant, 0, sizeof(PushConstant));
 
-	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+	RD::ComputeListID compute_list = rd->compute_list_begin();
 
 	{
 		RID mode_shader = shader.version_get_shader(shader_version, MODE_DOWNSAMPLE);
@@ -175,14 +183,14 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		push_constant.source_size[1] = p_source_size.y;
 		push_constant.dest_size[0] = log_size.x;
 		push_constant.dest_size[1] = log_size.y;
-		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ linear_sampler, p_source_texture }));
+		RD::Uniform u_source = _make_sampler_tex(0, linear_sampler, p_source_texture);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->log_luminance);
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_DOWNSAMPLE]);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_source), 0);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, log_size.x, log_size.y, 1);
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_DOWNSAMPLE]);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_source), 0);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
+		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+		rd->compute_list_dispatch_threads(compute_list, log_size.x, log_size.y, 1);
+		rd->compute_list_add_barrier(compute_list);
 	}
 
 	{
@@ -191,34 +199,34 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		push_constant.source_size[1] = log_size.y;
 		push_constant.dest_size[0] = grid_size.x;
 		push_constant.dest_size[1] = grid_size.y;
-		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, p_buffers->log_luminance }));
+		RD::Uniform u_source = _make_sampler_tex(0, nearest_sampler, p_buffers->log_luminance);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->grid[0]);
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BUILD]);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_source), 0);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, 1);
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BUILD]);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_source), 0);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
+		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+		rd->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, 1);
+		rd->compute_list_add_barrier(compute_list);
 	}
 
 	const int blur_axis[3][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
 	const float blur_sigma[3] = { spatial_cells, spatial_cells, range_cells };
 	const int blur_source[3] = { 0, 1, 0 };
 
+	RID blur_shader = shader.version_get_shader(shader_version, MODE_BLUR);
+	rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BLUR]);
 	for (int pass = 0; pass < 3; pass++) {
-		RID mode_shader = shader.version_get_shader(shader_version, MODE_BLUR);
 		push_constant.axis[0] = blur_axis[pass][0];
 		push_constant.axis[1] = blur_axis[pass][1];
 		push_constant.axis[2] = blur_axis[pass][2];
 		push_constant.sigma = blur_sigma[pass];
-		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, p_buffers->grid[blur_source[pass]] }));
+		RD::Uniform u_source = _make_sampler_tex(0, nearest_sampler, p_buffers->grid[blur_source[pass]]);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->grid[1 - blur_source[pass]]);
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_BLUR]);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_source), 0);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, GRID_DEPTH);
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 0, u_source), 0);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(blur_shader, 1, u_dest), 1);
+		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+		rd->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, GRID_DEPTH);
+		rd->compute_list_add_barrier(compute_list);
 	}
 
 	RID result = p_buffers->grid[1];
@@ -226,15 +234,15 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 		const int next = 1 - p_buffers->history_index;
 		RID mode_shader = shader.version_get_shader(shader_version, MODE_TEMPORAL);
 		push_constant.sigma = p_buffers->history_valid && !p_settings.reset_history ? p_settings.temporal_alpha : 1.0;
-		RD::Uniform u_now(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, p_buffers->grid[1] }));
-		RD::Uniform u_before(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ nearest_sampler, p_buffers->history[p_buffers->history_index] }));
+		RD::Uniform u_now = _make_sampler_tex(0, nearest_sampler, p_buffers->grid[1]);
+		RD::Uniform u_before = _make_sampler_tex(1, nearest_sampler, p_buffers->history[p_buffers->history_index]);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->history[next]);
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_TEMPORAL]);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_now, u_before), 0);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, GRID_DEPTH);
-		RD::get_singleton()->compute_list_add_barrier(compute_list);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_TEMPORAL]);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 0, u_now, u_before), 0);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(mode_shader, 1, u_dest), 1);
+		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+		rd->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, GRID_DEPTH);
+		rd->compute_list_add_barrier(compute_list);
 		p_buffers->history_index = next;
 		p_buffers->history_valid = true;
 		result = p_buffers->history[next];
@@ -245,27 +253,27 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 	const RID base_grid = p_settings.temporal_alpha < 1.0 ? result : p_buffers->grid[0];
 	{
 		RID wide_shader = shader.version_get_shader(shader_version, MODE_WIDE);
-		RD::Uniform u_wide_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, base_grid }));
+		RD::Uniform u_wide_source = _make_sampler_tex(0, nearest_sampler, base_grid);
 		RD::Uniform u_wide_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->wide);
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_WIDE]);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(wide_shader, 0, u_wide_source), 0);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(wide_shader, 1, u_wide_dest), 1);
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, 1);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_WIDE]);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(wide_shader, 0, u_wide_source), 0);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(wide_shader, 1, u_wide_dest), 1);
+		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+		rd->compute_list_dispatch_threads(compute_list, grid_size.x, grid_size.y, 1);
 	}
 
 	if (p_settings.frame_median && p_buffers->median.is_valid()) {
 		RID median_shader = shader.version_get_shader(shader_version, MODE_MEDIAN);
-		RD::Uniform u_median_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ nearest_sampler, base_grid }));
+		RD::Uniform u_median_source = _make_sampler_tex(0, nearest_sampler, base_grid);
 		RD::Uniform u_median_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->median);
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_MEDIAN]);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(median_shader, 0, u_median_source), 0);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(median_shader, 1, u_median_dest), 1);
-		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
-		RD::get_singleton()->compute_list_dispatch(compute_list, 1, 1, 1);
+		rd->compute_list_bind_compute_pipeline(compute_list, pipelines[MODE_MEDIAN]);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(median_shader, 0, u_median_source), 0);
+		rd->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(median_shader, 1, u_median_dest), 1);
+		rd->compute_list_set_push_constant(compute_list, &push_constant, sizeof(PushConstant));
+		rd->compute_list_dispatch(compute_list, 1, 1, 1);
 	}
 
-	RD::get_singleton()->compute_list_end();
+	rd->compute_list_end();
 
 	return result;
 }
