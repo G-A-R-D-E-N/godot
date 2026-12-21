@@ -73,7 +73,9 @@ private:
 
 	uint32_t uploaded_materials = 0;
 	uint32_t dirty_material_min = UINT32_MAX;
+	uint32_t hw_uploaded_textures = 0;
 	bool bindless_dirty = true;
+	bool hw_bindless_dirty = true;
 
 	RID material_buffer;
 	RID linear_sampler;
