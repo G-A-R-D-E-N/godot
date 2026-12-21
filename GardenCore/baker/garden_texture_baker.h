@@ -150,6 +150,7 @@ public:
 	bool nif_batch_geometry_passes_supported() const;
 	Dictionary bake_npc_rigs_batch(const String &p_radicle_lib_path, const TypedArray<Dictionary> &p_specs, int p_max_threads = 0);
 	Dictionary bake_worldspace_cells_batch(const Dictionary &p_spec);
+	Dictionary build_navmesh_scene(const Dictionary &p_spec);
 	Array bake_skin_tint_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	PackedFloat32Array bake_vertex_occlusion(
 			const PackedVector3Array &p_positions,

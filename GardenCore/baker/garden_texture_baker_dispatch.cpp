@@ -36,6 +36,7 @@
 #include "baker_dds_batch.h"
 #include "baker_gpak_writer.h"
 #include "baker_hex_tiling.h"
+#include "baker_navmesh_scene.h"
 #include "baker_nif_converter.h"
 #include "baker_npc_rig_batch.h"
 #include "baker_openpbr_heights.h"
@@ -76,6 +77,10 @@ Dictionary GardenTextureBaker::bake_npc_rigs_batch(const String &p_radicle_lib_p
 
 Dictionary GardenTextureBaker::bake_worldspace_cells_batch(const Dictionary &p_spec) {
 	return GardenBaker::execute_worldspace_cells_batch(p_spec);
+}
+
+Dictionary GardenTextureBaker::build_navmesh_scene(const Dictionary &p_spec) {
+	return GardenBaker::build_navmesh_scene(p_spec);
 }
 
 Array GardenTextureBaker::bake_skin_tint_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer) {
