@@ -224,21 +224,6 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 
 	bool sw_enabled = (params.flags & 1u) != 0u;
 	if (!sw_enabled && p_write_out) {
-		uint hw_idx = atomicAdd(hw_draw_count.count, 1u);
-		if (hw_idx < params.max_hw_draws) {
-			cref.visible_cluster_id = hw_idx;
-			visible_clusters.clusters[hw_idx] = cref;
-			HwIndirectDrawCmd draw_cmd;
-			draw_cmd.vertex_count = m.triangle_count * (double_sided ? 6u : 3u);
-			draw_cmd.instance_count = 1u;
-			draw_cmd.first_vertex = 0u;
-			draw_cmd.first_instance = hw_idx;
-			hw_draws.draws[hw_idx] = draw_cmd;
-		}
-		return;
-	}
-
-	if (!sw_enabled && p_write_out) {
 		bool split_earlyz = (params.flags & 4u) != 0u;
 		bool needs_discard = (inst.scale_and_flags.z < 0.999) || ((uint(inst.scale_and_flags.w + 0.5) & 1u) != 0u);
 		if (split_earlyz && needs_discard) {
