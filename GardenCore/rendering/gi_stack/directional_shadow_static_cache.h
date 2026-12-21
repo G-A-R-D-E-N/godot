@@ -318,7 +318,7 @@ inline void bump_static_shadow_version_if_geometry(ScenarioT *p_scenario, RSE::I
 
 template <typename InstanceDataT, typename ScenarioT, typename InstanceT>
 inline void invalidate_static_shadow_for_instance(ScenarioT *p_scenario, const InstanceT *p_instance, bool p_force = false) {
-	if (!p_scenario || !((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+	if (!p_scenario || !((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || ((p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->skeleton.is_valid()) && p_instance->static_shadow_cached_cascades == 0)) {
 		return;
 	}
 	if (!p_force && p_instance->array_index >= 0 && !InstanceDataT::casts_raster_shadow(p_scenario->instance_data[p_instance->array_index].flags)) {

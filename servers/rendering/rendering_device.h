@@ -1086,55 +1086,66 @@ public:
 		bool immutable_sampler = false;
 
 	private:
-		// In most cases only one ID is provided per binding, so avoid allocating memory unnecessarily for performance.
-		RID id; // If only one is provided, this is used.
-		Vector<RID> ids; // If multiple ones are provided, this is used instead.
+		uint8_t inline_count = 0;
+		RID inline_ids[2];
+		Vector<RID> ids;
 
 	public:
 		_FORCE_INLINE_ uint32_t get_id_count() const {
-			return (id.is_valid() ? 1 : ids.size());
+			return inline_count ? uint32_t(inline_count) : ids.size();
 		}
 
 		_FORCE_INLINE_ RID get_id(uint32_t p_idx) const {
-			if (id.is_valid()) {
-				ERR_FAIL_COND_V(p_idx != 0, RID());
-				return id;
-			} else {
-				return ids[p_idx];
+			if (inline_count) {
+				ERR_FAIL_COND_V(p_idx >= inline_count, RID());
+				return inline_ids[p_idx];
 			}
+			return ids[p_idx];
 		}
 		_FORCE_INLINE_ void set_id(uint32_t p_idx, RID p_id) {
-			if (id.is_valid()) {
-				ERR_FAIL_COND(p_idx != 0);
-				id = p_id;
-			} else {
-				ids.write[p_idx] = p_id;
+			if (inline_count) {
+				ERR_FAIL_COND(p_idx >= inline_count);
+				inline_ids[p_idx] = p_id;
+				return;
 			}
+			ids.write[p_idx] = p_id;
 		}
 
 		_FORCE_INLINE_ void append_id(RID p_id) {
 			if (ids.is_empty()) {
-				if (id == RID()) {
-					id = p_id;
-				} else {
-					ids.push_back(id);
-					ids.push_back(p_id);
-					id = RID();
+				if (inline_count == 0 && p_id.is_null()) {
+					return;
 				}
-			} else {
-				ids.push_back(p_id);
+				if (inline_count < 2) {
+					inline_ids[inline_count++] = p_id;
+					return;
+				}
+				ids.push_back(inline_ids[0]);
+				ids.push_back(inline_ids[1]);
+				inline_count = 0;
 			}
+			ids.push_back(p_id);
 		}
 
 		_FORCE_INLINE_ void clear_ids() {
-			id = RID();
+			inline_count = 0;
 			ids.clear();
 		}
 
 		_FORCE_INLINE_ Uniform(UniformType p_type, int p_binding, RID p_id) {
 			uniform_type = p_type;
 			binding = p_binding;
-			id = p_id;
+			if (p_id.is_valid()) {
+				inline_ids[0] = p_id;
+				inline_count = 1;
+			}
+		}
+		_FORCE_INLINE_ Uniform(UniformType p_type, int p_binding, RID p_id0, RID p_id1) {
+			uniform_type = p_type;
+			binding = p_binding;
+			inline_ids[0] = p_id0;
+			inline_ids[1] = p_id1;
+			inline_count = 2;
 		}
 		_FORCE_INLINE_ Uniform(UniformType p_type, int p_binding, const Vector<RID> &p_ids) {
 			uniform_type = p_type;

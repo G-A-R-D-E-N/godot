@@ -183,6 +183,7 @@ private:
 	float z_far = 0;
 	float z_near = 0;
 	bool camera_orthogonal = false;
+	bool cluster_buffer_cleared = false;
 
 	enum Divisor {
 		DIVISOR_1,
@@ -225,6 +226,8 @@ private:
 	};
 
 	RID state_uniform;
+	StateUniform last_state = {};
+	bool state_uniform_initialized = false;
 
 	RID debug_uniform_set;
 

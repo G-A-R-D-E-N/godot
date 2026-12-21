@@ -54,14 +54,14 @@ static void _make_grid(uint32_t p_w, uint32_t p_h, LocalVector<VisbufResidentVer
 	for (uint32_t y = 0; y <= p_h; y++) {
 		for (uint32_t x = 0; x <= p_w; x++) {
 			VisbufResidentVertexGpu rv = {};
-			rv.position_u[0] = float(x) * 0.25f;
-			rv.position_u[1] = std::sin(float(x) * 0.3f) * std::cos(float(y) * 0.3f) * 0.5f;
-			rv.position_u[2] = float(y) * 0.25f;
-			rv.position_u[3] = float(x) / float(p_w);
-			rv.normal_v[1] = 1.0f;
-			rv.normal_v[3] = float(y) / float(p_h);
-			rv.tangent_sign[0] = 1.0f;
-			rv.tangent_sign[3] = 1.0f;
+			rv.px = float(x) * 0.25f;
+			rv.py = std::sin(float(x) * 0.3f) * std::cos(float(y) * 0.3f) * 0.5f;
+			rv.pz = float(y) * 0.25f;
+			rv.normal_oct = uint32_t(uint16_t(32767)) << 16u;
+			rv.u = float(x) / float(p_w);
+			rv.v = float(y) / float(p_h);
+			rv.tangent_oct_sign = 0x80000000u | 32766u | (16383u << 15u);
+			rv.color_rgba8 = 0xFFFFFFFFu;
 			r_v.push_back(rv);
 		}
 	}
@@ -92,10 +92,10 @@ TEST_CASE("[VisbufClusterDagCache] Key determinism, bit-exact roundtrip, and cor
 	const uint64_t k2 = VisbufClusterDagCache::compute_key(verts.ptr(), verts.size(), indices.ptr(), indices.size(), cfg);
 	CHECK(k1 == k2);
 
-	verts[0].position_u[1] += 0.1f;
+	verts[0].py += 0.1f;
 	const uint64_t k3 = VisbufClusterDagCache::compute_key(verts.ptr(), verts.size(), indices.ptr(), indices.size(), cfg);
 	CHECK(k3 != k1);
-	verts[0].position_u[1] -= 0.1f;
+	verts[0].py -= 0.1f;
 
 	VisbufClusterDag::Result built;
 	REQUIRE(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), built, cfg));

@@ -823,7 +823,9 @@ void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p
 	p_params->framebuffer_format = fb_format;
 
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_framebuffer, p_draw_flags, p_clear_color_values, p_clear_depth_value, p_clear_stencil_value, p_region);
-	_render_list(draw_list, fb_format, p_params, 0, p_params->element_count);
+	if (p_params->element_count > 0) {
+		_render_list(draw_list, fb_format, p_params, 0, p_params->element_count);
+	}
 	RD::get_singleton()->draw_list_end();
 }
 
@@ -1152,28 +1154,47 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 		GeometryInstanceSurfaceDataCache *surf = inst->surface_caches;
 
-		float lod_distance = 0.0;
-
-		if (p_render_data->scene_data->cam_orthogonal) {
-			lod_distance = 1.0;
-		} else {
-			lod_distance = inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
-		}
-
+		const bool need_lod = p_render_data->scene_data->screen_mesh_lod_threshold > 0.0;
+		float lod_distance = -1.0f;
 		if (unlikely(inst->prev_transform_change_frame == 0xFFFFFFFF)) {
 			inst->prev_transform_change_frame = frame;
 		} else if (unlikely(inst->transform_status != GeometryInstanceForwardClustered::TransformStatus::NONE && frame > inst->prev_transform_change_frame && inst->prev_transform_change_frame)) {
 			inst->prev_transform = inst->transform;
 			inst->transform_status = GeometryInstanceForwardClustered::TransformStatus::NONE;
 		}
+#ifdef DEBUG_ENABLED
+		const bool debug_overdraw = unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW);
+#else
+		const bool debug_overdraw = false;
+#endif
+		static constexpr uint32_t VB_SKIP = GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA | GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS | GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_BACK_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
+		const bool vb_inst_ok = visbuf_live && !debug_overdraw && !uses_lightmap && !(p_using_motion_pass && uses_motion) && (fade_alpha >= FADE_ALPHA_PASS_THRESHOLD || inst->dithered_fade_cache);
 
 		while (surf) {
 			surf->sort.uses_forward_gi = 0;
 			surf->sort.uses_lightmap = 0;
 			surf->uses_lightmap_specular = false;
 
+			bool visbuf_tried = false;
+			if (vb_inst_ok && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && (surf->flags & (VB_SKIP | (p_using_motion_pass ? GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR : 0u))) == 0) {
+				visbuf_tried = true;
+				if (_try_submit_visbuf_surface(inst, surf, fade_alpha)) {
+					surf->sort.lod_index = 0;
+					surf->sort.depth_layer = depth_layer;
+					surf->color_pass_inclusion_mask = 0;
+					if (p_render_data->render_info) {
+						p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _indices_to_primitives(surf->primitive, mesh_storage->mesh_surface_get_vertices_drawn_count(surf->surface)) * inst->instance_count;
+					}
+					surf = surf->next;
+					continue;
+				}
+			}
+
 			// LOD
-			if (p_render_data->scene_data->screen_mesh_lod_threshold > 0.0 && mesh_storage->mesh_surface_has_lod(surf->surface)) {
+			if (need_lod && mesh_storage->mesh_surface_has_lod(surf->surface)) {
+				if (lod_distance < 0.0f) {
+					lod_distance = p_render_data->scene_data->cam_orthogonal ? 1.0f : inst->transformed_aabb.distance_to(p_render_data->scene_data->main_cam_transform.origin);
+				}
 				uint32_t indices = 0;
 				surf->sort.lod_index = mesh_storage->mesh_surface_get_lod(surf->surface, inst->lod_model_scale * inst->lod_bias, lod_distance * p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, indices);
 				if (p_render_data->render_info) {
@@ -1202,19 +1223,14 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 			// ADD Element
 			if (p_pass_mode == PASS_MODE_COLOR) {
-#ifdef DEBUG_ENABLED
-				bool force_alpha = unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW);
-#else
-				bool force_alpha = false;
-#endif
-
+				bool force_alpha = debug_overdraw;
 				const bool dithered_surface = inst->dithered_fade_cache && !(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA);
 				if (fade_alpha < FADE_ALPHA_PASS_THRESHOLD && !dithered_surface) {
 					force_alpha = true;
 				}
 
 				if (!force_alpha && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
-					if (!visbuf_live || !_try_submit_visbuf_surface(inst, surf, fade_alpha)) {
+					if (!visbuf_live || visbuf_tried || !_try_submit_visbuf_surface(inst, surf, fade_alpha)) {
 						rl->add_element(surf);
 					}
 				}
@@ -3566,7 +3582,19 @@ void RenderForwardClustered::_render_shadow_begin() {
 }
 
 void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, const Rect2i &p_rect, bool p_flip_y, bool p_clear_region, bool p_begin, bool p_end, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, ShadowFade p_shadow_fade, float p_range_scale) {
-	SceneState::ShadowPass shadow_pass;
+	SceneState::ShadowPass shadow_pass{};
+
+	if (p_instances.size() == 0) {
+		shadow_pass.element_from = render_list[RENDER_LIST_SECONDARY].elements.size();
+		shadow_pass.element_count = 0;
+		shadow_pass.framebuffer = p_framebuffer;
+		shadow_pass.copy_from_tex = scene_state.shadow_cache_override.copy_from_tex;
+		shadow_pass.copy_to_tex = scene_state.shadow_cache_override.copy_to_tex;
+		shadow_pass.clear_depth = p_begin || p_clear_region;
+		shadow_pass.rect = p_rect;
+		scene_state.shadow_passes.push_back(shadow_pass);
+		return;
+	}
 
 	RenderSceneDataRD scene_data;
 	scene_data.flip_y = !p_flip_y; // Q: Why is this inverted? Do we assume flip in shadow logic?
@@ -3646,7 +3674,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 
 void RenderForwardClustered::_render_shadow_process() {
 	RenderingDevice *rd = RenderingDevice::get_singleton();
-	if (scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
+	if (!render_list[RENDER_LIST_SECONDARY].elements.is_empty() && scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
 		rd->buffer_flush(scene_state.instance_buffer[RENDER_LIST_SECONDARY]._get(0u));
 	}
 
@@ -3655,6 +3683,9 @@ void RenderForwardClustered::_render_shadow_process() {
 	for (uint32_t i = 0; i < scene_state.shadow_passes.size(); i++) {
 		//render passes need to be configured after instance buffer is done, since they need the latest version
 		SceneState::ShadowPass &shadow_pass = scene_state.shadow_passes[i];
+		if (shadow_pass.element_count == 0) {
+			continue;
+		}
 		shadow_pass.rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_SECONDARY, nullptr, false, RID(), RendererRD::MaterialStorage::get_singleton()->samplers_rd_get_default(), shadow_pass.uniform_buffer_index, false);
 	}
 

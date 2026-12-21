@@ -3959,7 +3959,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/occlusion_culling/occlusion_rays_per_thread", PROPERTY_HINT_RANGE, "1,2048,1,or_greater"), 512);
 	GLOBAL_DEF("rendering/occlusion/unified_hiz", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_hybrid", false);
-	GLOBAL_DEF("rendering/occlusion/visbuf_sw_raster", true);
+	GLOBAL_DEF("rendering/occlusion/visbuf_sw_raster", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_sw_threshold_px", PROPERTY_HINT_RANGE, "1.0,64.0,0.5"), 8.0f);
 
 	GLOBAL_DEF_RST("rendering/visibility/dithered_instance_fade", false);

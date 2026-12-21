@@ -59,18 +59,28 @@ template <typename TInst, typename TData>
 static _FORCE_INLINE_ void _store_instance_transforms(const TInst *p_inst, TData &r_data) {
 	if (likely(p_inst->store_transform_cache)) {
 		RendererRD::MaterialStorage::store_transform_transposed_3x4(p_inst->transform, r_data.transform);
-		RendererRD::MaterialStorage::store_transform_transposed_3x4(p_inst->prev_transform, r_data.prev_transform);
 #ifdef REAL_T_IS_DOUBLE
 		RendererRD::MaterialStorage::split_double(p_inst->transform.origin.x, &r_data.transform[3], &r_data.model_precision[0]);
 		RendererRD::MaterialStorage::split_double(p_inst->transform.origin.y, &r_data.transform[7], &r_data.model_precision[1]);
 		RendererRD::MaterialStorage::split_double(p_inst->transform.origin.z, &r_data.transform[11], &r_data.model_precision[2]);
-		RendererRD::MaterialStorage::split_double(p_inst->prev_transform.origin.x, &r_data.prev_transform[3], &r_data.prev_model_precision[0]);
-		RendererRD::MaterialStorage::split_double(p_inst->prev_transform.origin.y, &r_data.prev_transform[7], &r_data.prev_model_precision[1]);
-		RendererRD::MaterialStorage::split_double(p_inst->prev_transform.origin.z, &r_data.prev_transform[11], &r_data.prev_model_precision[2]);
 #endif
+		if (likely(p_inst->transform_status == TInst::TransformStatus::NONE)) {
+			memcpy(r_data.prev_transform, r_data.transform, sizeof(r_data.transform));
+#ifdef REAL_T_IS_DOUBLE
+			memcpy(r_data.prev_model_precision, r_data.model_precision, sizeof(r_data.model_precision));
+#endif
+		} else {
+			RendererRD::MaterialStorage::store_transform_transposed_3x4(p_inst->prev_transform, r_data.prev_transform);
+#ifdef REAL_T_IS_DOUBLE
+			RendererRD::MaterialStorage::split_double(p_inst->prev_transform.origin.x, &r_data.prev_transform[3], &r_data.prev_model_precision[0]);
+			RendererRD::MaterialStorage::split_double(p_inst->prev_transform.origin.y, &r_data.prev_transform[7], &r_data.prev_model_precision[1]);
+			RendererRD::MaterialStorage::split_double(p_inst->prev_transform.origin.z, &r_data.prev_transform[11], &r_data.prev_model_precision[2]);
+#endif
+		}
 	} else {
-		RendererRD::MaterialStorage::store_transform_transposed_3x4(Transform3D(), r_data.transform);
-		RendererRD::MaterialStorage::store_transform_transposed_3x4(Transform3D(), r_data.prev_transform);
+		static constexpr float IDENTITY_3X4[12] = { 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f };
+		memcpy(r_data.transform, IDENTITY_3X4, sizeof(r_data.transform));
+		memcpy(r_data.prev_transform, IDENTITY_3X4, sizeof(r_data.prev_transform));
 #ifdef REAL_T_IS_DOUBLE
 		memset(r_data.model_precision, 0, sizeof(r_data.model_precision));
 		memset(r_data.prev_model_precision, 0, sizeof(r_data.prev_model_precision));
@@ -90,6 +100,9 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	uint32_t element_total = p_max_elements >= 0 ? uint32_t(p_max_elements) : rl->elements.size();
 
 	rl->element_info.resize(p_offset + element_total);
+	if (element_total == 0u) {
+		return;
+	}
 
 	scene_state.grow_instance_buffer(p_render_list, p_offset + element_total, p_offset != 0u);
 	if (!scene_state.curr_gpu_ptr[p_render_list] && element_total > 0u) {

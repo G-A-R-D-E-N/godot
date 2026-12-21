@@ -351,14 +351,13 @@ public:
 
 	// back buffer (color)
 	RID get_back_buffer_texture() const {
-		// Prefer returning the dedicated backbuffer color texture if it was created. Return the reused blur texture otherwise.
-		if (has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_COLOR)) {
-			return get_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_COLOR);
-		} else if (has_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0)) {
-			return get_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0);
-		} else {
-			return RID();
+		if (const NamedTexture *nt = named_textures.getptr(NTKey(RB_SCOPE_BUFFERS, RB_TEX_BACK_COLOR))) {
+			return nt->texture;
 		}
+		if (const NamedTexture *nt = named_textures.getptr(NTKey(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0))) {
+			return nt->texture;
+		}
+		return RID();
 	}
 
 	// Upscaled.

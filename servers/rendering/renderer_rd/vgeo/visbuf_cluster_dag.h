@@ -38,18 +38,20 @@
 
 namespace RendererRD {
 
+struct VisbufClusterDagConfig {
+	uint32_t max_verts = 64u;
+	uint32_t max_tris = 124u;
+	uint32_t target_group_size = 4u;
+	uint32_t max_levels = 8u;
+	uint32_t max_dag_clusters = 512u;
+	float simplify_ratio = 0.5f;
+};
+
 class VisbufClusterDag {
 public:
 	static constexpr float ROOT_PARENT_ERROR = 1e30f;
 
-	struct Config {
-		uint32_t max_verts = 64u;
-		uint32_t max_tris = 124u;
-		uint32_t target_group_size = 4u;
-		uint32_t max_levels = 8u;
-		uint32_t max_dag_clusters = 512u;
-		float simplify_ratio = 0.5f;
-	};
+	using Config = VisbufClusterDagConfig;
 
 	struct Cluster {
 		LocalVector<uint32_t> vertices;

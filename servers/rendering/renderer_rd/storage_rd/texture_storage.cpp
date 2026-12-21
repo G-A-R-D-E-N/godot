@@ -4282,13 +4282,16 @@ void TextureStorage::set_max_decals(const uint32_t p_max_decals) {
 void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const Transform3D &p_camera_xform) {
 	ForwardIDStorage *forward_id_storage = ForwardIDStorage::get_singleton();
 
-	Transform3D uv_xform;
-	uv_xform.basis.scale(Vector3(2.0, 1.0, 2.0));
-	uv_xform.origin = Vector3(-1.0, 0.0, -1.0);
-
 	uint32_t decals_size = p_decals.size();
 
 	decal_count = 0;
+	if (decals_size == 0) {
+		return;
+	}
+
+	Transform3D uv_xform;
+	uv_xform.basis.scale(Vector3(2.0, 1.0, 2.0));
+	uv_xform.origin = Vector3(-1.0, 0.0, -1.0);
 
 	for (uint32_t i = 0; i < decals_size; i++) {
 		if (decal_count == max_decals) {
@@ -4328,18 +4331,22 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 		decal_count++;
 	}
 
-	if (decal_count > 0) {
-		SortArray<DecalInstanceSort> sort_array;
-		sort_array.sort(decal_sort, decal_count);
+	if (decal_count == 0) {
+		return;
 	}
 
+	SortArray<DecalInstanceSort> sort_array;
+	sort_array.sort(decal_sort, decal_count);
+
+	const Transform3D camera_inverse_xform = p_camera_xform.affine_inverse();
+	const uint64_t frame_number = RSG::rasterizer->get_frame_number();
 	bool using_forward_ids = forward_id_storage->uses_forward_ids();
 	for (uint32_t i = 0; i < decal_count; i++) {
 		DecalInstance *decal_instance = decal_sort[i].decal_instance;
 		Decal *decal = decal_sort[i].decal;
 
 		if (using_forward_ids) {
-			forward_id_storage->map_forward_id(FORWARD_ID_TYPE_DECAL, decal_instance->forward_id, i, RSG::rasterizer->get_frame_number());
+			forward_id_storage->map_forward_id(FORWARD_ID_TYPE_DECAL, decal_instance->forward_id, i, frame_number);
 		}
 
 		decal_instance->cull_mask = decal->cull_mask;
@@ -4365,8 +4372,6 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 		scale_xform.basis.scale(decal_extents);
 
 		Transform3D xform = decal_instance->transform;
-
-		Transform3D camera_inverse_xform = p_camera_xform.affine_inverse();
 
 		Transform3D to_decal_xform = (camera_inverse_xform * xform * scale_xform * uv_xform).affine_inverse();
 		MaterialStorage::store_transform(to_decal_xform, dd.xform);

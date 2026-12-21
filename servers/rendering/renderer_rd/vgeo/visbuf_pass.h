@@ -105,7 +105,8 @@ private:
 	enum AtomicVariant {
 		ATOMIC_VARIANT_R32_PAIR = 0,
 		ATOMIC_VARIANT_R64 = 1,
-		ATOMIC_VARIANT_MAX = 2,
+		ATOMIC_VARIANT_HW_ROP = 2,
+		ATOMIC_VARIANT_MAX = 3,
 	};
 
 	struct ClassifyHizUBO {
@@ -134,6 +135,7 @@ private:
 
 	struct HwVisPushConstant {
 		float view_proj[16];
+		float camera_pos[4];
 	};
 
 	struct DepthExportPushConstant {
@@ -270,6 +272,9 @@ private:
 	Size2i empty_hw_fb_size;
 	RID depth_export_framebuffer;
 	RID depth_export_texture;
+	RID hw_rop_framebuffer;
+	RID hw_rop_payload_texture;
+	RID hw_rop_depth_texture;
 
 	struct CachedPassSet {
 		RID set;
@@ -313,10 +318,13 @@ private:
 
 	static void _store_projection(const Projection &p_proj, float r_out[16]);
 	bool _probe_int64_image_atomics() const;
+	bool _use_hw_rop() const { return !is_visbuf_sw_raster_enabled(); }
+	int _active_variant() const { return _use_hw_rop() ? ATOMIC_VARIANT_HW_ROP : (use_int64_atomics ? ATOMIC_VARIANT_R64 : ATOMIC_VARIANT_R32_PAIR); }
 	void _ensure_cluster_buffers(uint32_t p_cluster_capacity);
 	void _ensure_tile_buffers(const Size2i &p_viewport_size);
 	void _ensure_empty_hw_framebuffer(const Size2i &p_viewport_size);
 	RID _ensure_depth_export_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
+	RID _ensure_hw_rop_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
 	void _ensure_live_proxy_buffers();
 	bool _populate_live_scene_batch(RenderDataRD *p_render_data, const FrameParams &p_frame, SceneInputs &r_inputs, uint32_t &r_hw_count, uint32_t &r_sw_count);
 	void _log_telemetry(const Size2i &p_viewport_size);
@@ -353,7 +361,7 @@ public:
 	static bool try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false, uint32_t p_cached_mat_id = UINT32_MAX);
 	static bool try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false, uint32_t p_cached_mat_id = UINT32_MAX);
 	static uint64_t get_live_material_epoch();
-	static uint32_t resolve_live_material_id(RID p_material_rid, bool p_uses_vertex = false);
+	static uint32_t resolve_live_material_id(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false);
 	static bool has_live_submissions();
 	static bool execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer);
 	static void execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, const float p_fog_color_density[4] = nullptr, const float p_fog_params[4] = nullptr);

@@ -34,10 +34,12 @@
 
 namespace GardenBaker {
 
+class IBakerBackend;
+
 // Pure in-memory HLOD layer mip-chain packer and BC compressor (BC3/BC7 RGBA albedo,
 // BC5 RG roughness/AO/normal, plus BC1/BC2/BC4/RGBA8/R16/R32F).
 // Encodes mip levels and 4-row-aligned block strips across WorkerThreadPool with a
 // deterministic serial fallback and zero filesystem calls.
-Dictionary bake_hlod_layers_v1(const Dictionary &p_spec);
+Dictionary bake_hlod_layers_v1(const Dictionary &p_spec, IBakerBackend *p_backend = nullptr);
 
 } // namespace GardenBaker

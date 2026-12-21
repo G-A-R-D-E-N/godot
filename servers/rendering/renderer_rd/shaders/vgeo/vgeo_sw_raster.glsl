@@ -183,7 +183,7 @@ void main() {
 
 	if (tid < m.vertex_count) {
 		ResidentVertex rv = resident_vertices.vertices[m.vertex_offset + tid];
-		vec4 world_pos = inst.model_matrix * vec4(rv.position_u.xyz, 1.0);
+		vec4 world_pos = inst.model_matrix * vec4(rv.px, rv.py, rv.pz, 1.0);
 		vec4 clip = params.view_proj * world_pos;
 		if (clip.w > 1e-5) {
 			vec3 ndc = clip.xyz / clip.w;

@@ -62,18 +62,25 @@ static void _build_uv_sphere(uint32_t p_rings, uint32_t p_sectors, float p_radiu
 			const float nz = sin_phi * std::sin(theta);
 
 			VisbufResidentVertexGpu rv = {};
-			rv.position_u[0] = nx * p_radius;
-			rv.position_u[1] = ny * p_radius;
-			rv.position_u[2] = nz * p_radius;
-			rv.position_u[3] = u;
-			rv.normal_v[0] = nx;
-			rv.normal_v[1] = ny;
-			rv.normal_v[2] = nz;
-			rv.normal_v[3] = v;
-			rv.tangent_sign[0] = -std::sin(theta);
-			rv.tangent_sign[1] = 0.0f;
-			rv.tangent_sign[2] = std::cos(theta);
-			rv.tangent_sign[3] = 1.0f;
+			rv.px = nx * p_radius;
+			rv.py = ny * p_radius;
+			rv.pz = nz * p_radius;
+			const float l1 = std::abs(nx) + std::abs(ny) + std::abs(nz);
+			float ox = l1 > 1e-6f ? nx / l1 : 0.0f;
+			float oy = l1 > 1e-6f ? ny / l1 : 0.0f;
+			if (nz < 0.0f) {
+				const float tx = (1.0f - std::abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+				const float ty = (1.0f - std::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+				ox = tx;
+				oy = ty;
+			}
+			const int16_t qx = int16_t(Math::round(CLAMP(ox, -1.0f, 1.0f) * 32767.0f));
+			const int16_t qy = int16_t(Math::round(CLAMP(oy, -1.0f, 1.0f) * 32767.0f));
+			rv.normal_oct = uint32_t(uint16_t(qx)) | (uint32_t(uint16_t(qy)) << 16u);
+			rv.u = u;
+			rv.v = v;
+			rv.tangent_oct_sign = 0x80000000u | 32766u | (16383u << 15u);
+			rv.color_rgba8 = 0xFFFFFFFFu;
 			r_verts.push_back(rv);
 		}
 	}
@@ -103,11 +110,11 @@ TEST_CASE("[VisbufClusterDag] Single-cluster fast path") {
 	LocalVector<VisbufResidentVertexGpu> verts;
 	verts.resize(4);
 	memset(verts.ptr(), 0, 4 * sizeof(VisbufResidentVertexGpu));
-	verts[0].position_u[0] = 0.0f;
-	verts[1].position_u[0] = 1.0f;
-	verts[2].position_u[0] = 1.0f;
-	verts[2].position_u[1] = 1.0f;
-	verts[3].position_u[1] = 1.0f;
+	verts[0].px = 0.0f;
+	verts[1].px = 1.0f;
+	verts[2].px = 1.0f;
+	verts[2].py = 1.0f;
+	verts[3].py = 1.0f;
 	const uint32_t idx[6] = { 0, 1, 2, 0, 2, 3 };
 
 	VisbufClusterDag::Result dag;

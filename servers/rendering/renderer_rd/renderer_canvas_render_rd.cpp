@@ -512,6 +512,9 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 
 	r_sdf_used = false;
+	if (p_item_list == nullptr) {
+		return;
+	}
 	int item_count = 0;
 
 	//setup canvas state uniforms if needed
@@ -698,7 +701,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		state_buffer.canvas_modulate[2] = modulate.b;
 		state_buffer.canvas_modulate[3] = modulate.a;
 
-		Size2 render_target_size = texture_storage->render_target_get_size(p_to_render_target);
+		Size2 render_target_size = ssize;
 		state_buffer.screen_pixel_size[0] = 1.0 / render_target_size.x;
 		state_buffer.screen_pixel_size[1] = 1.0 / render_target_size.y;
 

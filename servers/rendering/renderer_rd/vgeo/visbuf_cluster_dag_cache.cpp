@@ -137,8 +137,8 @@ uint64_t VisbufClusterDagCache::compute_key(const VisbufResidentVertexGpu *p_ver
 	h = _fnv_bytes(h, &p_config.max_dag_clusters, sizeof(p_config.max_dag_clusters));
 	h = _fnv_bytes(h, &p_config.simplify_ratio, sizeof(p_config.simplify_ratio));
 	for (uint32_t v = 0; v < p_vertex_count; v++) {
-		h = _fnv_bytes(h, p_vertices[v].position_u, 3u * sizeof(float));
-		h = _fnv_bytes(h, p_vertices[v].normal_v, 3u * sizeof(float));
+		h = _fnv_bytes(h, &p_vertices[v].px, 3u * sizeof(float));
+		h = _fnv_bytes(h, &p_vertices[v].normal_oct, sizeof(uint32_t));
 	}
 	h = _fnv_bytes(h, p_indices, size_t(p_index_count) * sizeof(uint32_t));
 	return h;

@@ -41,9 +41,14 @@
 namespace RendererRD {
 
 struct VisbufResidentVertexGpu {
-	float position_u[4];
-	float normal_v[4];
-	float tangent_sign[4];
+	float px;
+	float py;
+	float pz;
+	uint32_t normal_oct;
+	float u;
+	float v;
+	uint32_t tangent_oct_sign;
+	uint32_t color_rgba8;
 };
 
 struct VisbufMeshletDescGpu {
@@ -61,7 +66,7 @@ struct VisbufMeshletDescGpu {
 	uint32_t page_id;
 };
 
-static_assert(sizeof(VisbufResidentVertexGpu) == 48, "VisbufResidentVertexGpu must be 48 bytes for std430.");
+static_assert(sizeof(VisbufResidentVertexGpu) == 32, "VisbufResidentVertexGpu must be 32 bytes for std430.");
 static_assert(sizeof(VisbufMeshletDescGpu) == 96, "VisbufMeshletDescGpu must be 96 bytes for std430.");
 
 class VisbufGeometryPool {

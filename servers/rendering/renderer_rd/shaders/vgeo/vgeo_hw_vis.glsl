@@ -30,8 +30,13 @@ layout(set = 0, binding = 4, std430) readonly buffer PackedTrianglesBuffer {
 	uint packed_bytes[];
 } packed_triangles;
 
+layout(set = 0, binding = 7, std430) readonly buffer MaterialTableBuffer {
+	VisbufMaterialDesc materials[];
+} material_table;
+
 layout(push_constant, std430) uniform Params {
 	mat4 view_proj;
+	vec4 camera_pos;
 } params;
 
 layout(location = 0) flat out uint v_vis_payload;
@@ -62,13 +67,18 @@ void main() {
 	uint local_vtx = read_tri_index(m.triangle_offset + tri_id * 3u + corner);
 	ResidentVertex rv = resident_vertices.vertices[m.vertex_offset + local_vtx];
 
-	vec4 world_pos = inst.model_matrix * vec4(rv.position_u.xyz, 1.0);
+	vec4 world_pos = inst.model_matrix * vec4(rv.px, rv.py, rv.pz, 1.0);
+	uint hw_flags = uint(inst.scale_and_flags.w + 0.5);
+	if ((hw_flags & 2u) != 0u && cref.material_id != 0xFFFFFFFFu) {
+		float depth_off = float(material_table.materials[cref.material_id].flags >> 24u) * 0.0001;
+		world_pos.xyz = mix(world_pos.xyz, params.camera_pos.xyz, depth_off);
+	}
 	gl_Position = params.view_proj * world_pos;
 	v_vis_payload = vgeo_pack_payload32(cref.visible_cluster_id, tri_id);
 	v_fade_alpha = inst.scale_and_flags.z;
 	v_mat_id = cref.material_id;
-	v_alpha_clip = inst.scale_and_flags.w > 0.5 ? 1u : 0u;
-	v_uv = vec2(rv.position_u.w, rv.normal_v.w);
+	v_alpha_clip = hw_flags & 1u;
+	v_uv = vec2(rv.u, rv.v);
 }
 
 #[fragment]
@@ -91,7 +101,9 @@ layout(location = 2) flat in uint v_mat_id;
 layout(location = 3) flat in uint v_alpha_clip;
 layout(location = 4) in vec2 v_uv;
 
-#ifdef USE_INT64_ATOMIC
+#ifdef USE_HW_ROP
+layout(location = 0) out uint out_payload;
+#elif defined(USE_INT64_ATOMIC)
 layout(r64ui, set = 0, binding = 5) uniform u64image2D visbuf_u64;
 #else
 layout(r32ui, set = 0, binding = 5) uniform uimage2D visbuf_depth_u32;
@@ -129,12 +141,13 @@ void main() {
 			discard;
 		}
 	}
+#ifdef USE_HW_ROP
+	out_payload = v_vis_payload + 1u;
+#elif defined(USE_INT64_ATOMIC)
 	float depth = clamp(gl_FragCoord.z, 0.0, 1.0);
 	if (depth <= 0.0) {
 		return;
 	}
-
-#ifdef USE_INT64_ATOMIC
 	uint64_t packed = (uint64_t(floatBitsToUint(depth)) << 32ul) | uint64_t(v_vis_payload);
 	imageAtomicMax(visbuf_u64, pixel, packed);
 #endif
