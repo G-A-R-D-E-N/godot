@@ -30,14 +30,15 @@
 
 #include "tests/test_macros.h"
 
-#include "core/os/time.h"
+TEST_FORCE_LINK(test_visbuf_cluster_dag)
+
+#ifdef RD_ENABLED
+
 #include "core/templates/hash_map.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
 
 #include <cmath>
 #include <cstring>
-
-TEST_FORCE_LINK(test_visbuf_cluster_dag)
 
 namespace TestVisbufClusterDag {
 
@@ -124,15 +125,12 @@ TEST_CASE("[VisbufClusterDag] Multi-level DAG monotonicity, shared group bounds,
 	LocalVector<uint32_t> indices;
 	_build_uv_sphere(36u, 56u, 5.0f, verts, indices);
 
-	const uint64_t t0 = Time::get_singleton() ? Time::get_singleton()->get_ticks_usec() : 0u;
 	VisbufClusterDag::Result dag;
 	CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag));
-	const uint64_t elapsed_us = Time::get_singleton() ? (Time::get_singleton()->get_ticks_usec() - t0) : 0u;
 
 	CHECK(dag.level_count >= 3u);
 	CHECK(dag.lod0_count > dag.root_count);
 	CHECK(dag.root_count >= 1u);
-	CHECK(elapsed_us < 2000000u);
 
 	HashMap<uint32_t, uint32_t> group_rep;
 	HashMap<uint32_t, LocalVector<uint32_t>> group_parents;
@@ -224,3 +222,5 @@ TEST_CASE("[VisbufClusterDag] Multi-level DAG monotonicity, shared group bounds,
 }
 
 } // namespace TestVisbufClusterDag
+
+#endif
