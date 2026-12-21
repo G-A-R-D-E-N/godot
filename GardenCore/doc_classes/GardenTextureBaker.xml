@@ -196,6 +196,16 @@
 				Creates a new texture-baking batch and returns its unique batch ID.
 			</description>
 		</method>
+		<method name="build_exterior_static_nodes_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds the plain static placed references of one exterior cell from Radicle records into a detached [Node3D] tree, with no cell scene file involved. Each reference becomes an instance of its baked model scene named, placed, grouped and tagged with [code]fo4_*[/code] metadata like the converted cell scene entry, with the clutter fade distances applied when the model root is a [GeometryInstance3D]. Safe to call from a worker thread because the tree is detached and the Radicle environment is immutable.
+				[param spec] takes the keys of [method read_exterior_cell_refs_v1] plus [code]meshes_dir_res[/code] (the converted meshes folder, as the cell compiler used), [code]fo4_to_godot[/code] (the world scale), optional [code]origin_x[/code] and [code]origin_y[/code] (the cell origin in game units), optional [code]fade[/code] ([code]projection_scale[/code], [code]pixels[/code], [code]min_end_metres[/code], [code]max_end_metres[/code], [code]margin_fraction[/code]; omit it to leave fades off), [code]base_facts[/code] (a [Dictionary] from base form key to the fade bounds radius in game units; a radius of zero or less builds the object without a fade), optional [code]skip_refs[/code] (a [PackedStringArray] of reference keys to leave out) and optional [code]root_name[/code].
+				Only references with a static or movable static base that has a model and is not an editor marker, decal, collection, effect, LOD model or initially disabled object are built. Everything else, references whose base is missing from [code]base_facts[/code] and references whose baked scene is missing are counted in [code]skipped[/code] and left to the converted cell scene. [code]missing_bases[/code] lists the base keys that need facts.
+				Returns [code]ok[/code], [code]version[/code], [code]found[/code], [code]cell_key[/code], [code]count[/code] (all references), [code]built[/code], [code]skipped[/code], [code]missing_bases[/code] and [code]root[/code] (a [Node3D] the caller owns and must free or add to a tree); or [code]ok = false[/code] with [code]error[/code].
+			</description>
+		</method>
 		<method name="build_hlod_mega_chunks_v1">
 			<return type="Dictionary" />
 			<param index="0" name="spec" type="Dictionary" />

@@ -562,6 +562,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("read_exterior_cell_refs_v1", "spec"),
 			&GardenTextureBaker::read_exterior_cell_refs_v1);
 	ClassDB::bind_method(
+			D_METHOD("build_exterior_static_nodes_v1", "spec"),
+			&GardenTextureBaker::build_exterior_static_nodes_v1);
+	ClassDB::bind_method(
 			D_METHOD("bake_skin_scatter_v1", "spec"),
 			&GardenTextureBaker::bake_skin_scatter_v1);
 	ClassDB::bind_method(
