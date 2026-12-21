@@ -60,7 +60,7 @@ bool spec_has_int(const Dictionary &p_spec, const char *p_key) {
 } // namespace
 
 String format_form_key(const radicle_form_key &p_key) {
-	return String::num_int64(int64_t(p_key.local_id), 16, true).pad_zeros(6) + ":" + text_or_empty(p_key.plugin);
+	return String::num_int64(int64_t(p_key.local_id), 16, true).lpad(6, "0") + ":" + text_or_empty(p_key.plugin);
 }
 
 Dictionary cell_reference_to_dict(const radicle_cell_reference &p_ref) {
@@ -90,6 +90,12 @@ Dictionary read_exterior_cell_refs_v1(const Dictionary &p_spec) {
 		return make_error("env_handle, worldspace_plugin and a 32-bit worldspace_local_id are required");
 	}
 
+	const int64_t grid_x = p_spec.get("grid_x", 0);
+	const int64_t grid_y = p_spec.get("grid_y", 0);
+	if (grid_x < INT32_MIN || grid_x > INT32_MAX || grid_y < INT32_MIN || grid_y > INT32_MAX) {
+		return make_error("grid_x and grid_y must fit in 32-bit integers");
+	}
+
 	const RadicleAbi *abi = nullptr;
 	String abi_error;
 	if (!acquire_radicle_abi(p_spec.get("radicle_lib_path", String()), abi, abi_error)) {
@@ -103,7 +109,7 @@ Dictionary read_exterior_cell_refs_v1(const Dictionary &p_spec) {
 	const CharString plugin_utf8 = plugin.utf8();
 	const radicle_form_key world{ plugin_utf8.get_data(), uint32_t(local_id) };
 	radicle_form_key cell{ nullptr, 0 };
-	const RadicleStatus find_status = abi->fn_env_find_cell_at_grid(env, world, int32_t(int(p_spec.get("grid_x", 0))), int32_t(int(p_spec.get("grid_y", 0))), &cell);
+	const RadicleStatus find_status = abi->fn_env_find_cell_at_grid(env, world, int32_t(grid_x), int32_t(grid_y), &cell);
 	Dictionary result;
 	result["ok"] = true;
 	result["version"] = 1;

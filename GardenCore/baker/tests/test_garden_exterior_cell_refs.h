@@ -37,15 +37,17 @@
 namespace TestGardenExteriorCellRefs {
 
 TEST_CASE("[GardenTextureBaker] Cell reference form keys print as zero padded hex then plugin") {
-	const radicle_form_key key{ "Fallout4.esm", 0x1A2Bu };
+	const GardenBaker::radicle_form_key key{ "Fallout4.esm", 0x1A2Bu };
 	CHECK(GardenBaker::format_form_key(key) == "001A2B:Fallout4.esm");
-	const radicle_form_key none{ nullptr, 0u };
+	const GardenBaker::radicle_form_key none{ nullptr, 0u };
 	CHECK(GardenBaker::format_form_key(none) == "000000:");
+	const GardenBaker::radicle_form_key letter_leading{ "Fallout4.esm", 0xABu };
+	CHECK(GardenBaker::format_form_key(letter_leading) == "0000AB:Fallout4.esm");
 }
 
 TEST_CASE("[GardenTextureBaker] Cell reference converts to a dictionary") {
-	const radicle_base_object_info base_info{ { "Fallout4.esm", 0x10u }, "STAT", "Base", "Static", "Architecture\\Wall.nif" };
-	radicle_cell_reference ref{};
+	const GardenBaker::radicle_base_object_info base_info{ { "Fallout4.esm", 0x10u }, "STAT", "Base", "Static", "Architecture\\Wall.nif" };
+	GardenBaker::radicle_cell_reference ref{};
 	ref.key = { "Fallout4.esm", 0x20u };
 	ref.record_type = "REFR";
 	ref.editor_id = "WallRef";
@@ -95,6 +97,11 @@ TEST_CASE("[GardenTextureBaker] Exterior cell refs reject bad specs before touch
 	CHECK_FALSE(bool(GardenBaker::read_exterior_cell_refs_v1(spec)["ok"]));
 
 	spec["worldspace_local_id"] = 0x3C;
+	spec["grid_x"] = int64_t(4294967299);
+	const Dictionary wide_grid = GardenBaker::read_exterior_cell_refs_v1(spec);
+	CHECK_FALSE(bool(wide_grid["ok"]));
+	CHECK(String(wide_grid["error"]).contains("32-bit"));
+	spec["grid_x"] = 0;
 	const Dictionary no_library = GardenBaker::read_exterior_cell_refs_v1(spec);
 	CHECK_FALSE(bool(no_library["ok"]));
 	CHECK(String(no_library["error"]).contains("radicle_lib_path"));
