@@ -121,7 +121,7 @@ void main() {
 	}
 
 	vec2 pixel_size = 1.0 / vec2(params.size);
-	vec2 uv = vec2(pos) / vec2(params.size);
+	vec2 uv = vec2(pos) * pixel_size;
 
 #ifdef MODE_GEN_BLUR_SIZE
 	uv += pixel_size * 0.5;
@@ -160,12 +160,12 @@ void main() {
 		uv += pixel_size * 0.25; //half pixel to read centers from full res
 	}
 
-	vec2 dir = (params.second_pass ? normalize(vec2(1.0, 0.577350269189626)) : vec2(0.0, 1.0));
+	vec2 dir = (params.second_pass ? vec2(0.8660254037844386, 0.5) : vec2(0.0, 1.0));
 
 	vec4 color = weighted_filter_dir(dir, uv, pixel_size);
 
 	if (params.second_pass) {
-		dir = normalize(vec2(-1.0, 0.577350269189626));
+		dir = vec2(-0.8660254037844386, 0.5);
 
 		vec4 color2 = weighted_filter_dir(dir, uv, pixel_size);
 
@@ -187,20 +187,25 @@ void main() {
 
 	vec4 color = texture(color_texture, uv);
 	float initial_blur = color.a;
+	float max_initial_blur = abs(initial_blur) * 2.0;
 	float accum = 1.0;
 	float safe_scale = max(params.blur_scale, 1e-4);
 	float radius = safe_scale;
+	const float cos_ga = cos(GOLDEN_ANGLE);
+	const float sin_ga = sin(GOLDEN_ANGLE);
+	const mat2 rot_ga = mat2(cos_ga, sin_ga, -sin_ga, cos_ga);
+	vec2 spiral_dir = vec2(1.0, 0.0);
 
-	for (float ang = 0.0; radius < params.blur_size; ang += GOLDEN_ANGLE) {
-		vec2 suv = uv + vec2(cos(ang), sin(ang)) * pixel_size * radius;
+	for (; radius < params.blur_size; spiral_dir = rot_ga * spiral_dir) {
+		vec2 suv = uv + spiral_dir * pixel_size * radius;
 		vec4 sample_color = texture(color_texture, suv);
 		float sample_size = abs(sample_color.a);
 		if (sample_color.a > initial_blur) {
-			sample_size = clamp(sample_size, 0.0, abs(initial_blur) * 2.0);
+			sample_size = clamp(sample_size, 0.0, max_initial_blur);
 		}
 
 		float m = smoothstep(radius - 0.5, radius + 0.5, sample_size);
-		color += mix(color / accum, sample_color, m);
+		color += mix(color * (1.0 / accum), sample_color, m);
 		accum += 1.0;
 		radius += safe_scale / max(radius, 1e-4);
 	}
