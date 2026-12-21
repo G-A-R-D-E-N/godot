@@ -4789,8 +4789,14 @@ RID RenderingDevice::uniform_set_create(const VectorView<RD::Uniform> &p_uniform
 					}
 				}
 
+				RID last_tex_rid;
+				RDD::TextureID last_driver_id;
 				for (uint32_t j = 0; j < uniform.get_id_count(); j++) {
 					RID texture_id = uniform.get_id(j);
+					if (texture_id == last_tex_rid && last_tex_rid.is_valid()) {
+						driver_uniform.ids.push_back(last_driver_id);
+						continue;
+					}
 					Texture *texture = texture_owner.get_or_null(texture_id);
 					ERR_FAIL_NULL_V_MSG(texture, RID(), "Texture (binding: " + itos(uniform.binding) + ", index " + itos(j) + ") is not a valid texture.");
 
@@ -4830,6 +4836,8 @@ RID RenderingDevice::uniform_set_create(const VectorView<RD::Uniform> &p_uniform
 
 					driver_uniform.ids.push_back(driver_id);
 					_check_transfer_worker_texture(texture);
+					last_tex_rid = texture_id;
+					last_driver_id = driver_id;
 				}
 			} break;
 			case UNIFORM_TYPE_IMAGE: {
@@ -5109,8 +5117,13 @@ RID RenderingDevice::uniform_set_create(const VectorView<RD::Uniform> &p_uniform
 	for (uint32_t i = 0; i < uniform_count; i++) {
 		const Uniform &uniform = uniforms[i];
 		int id_count = uniform.get_id_count();
+		RID last_dep_rid;
 		for (int j = 0; j < id_count; j++) {
-			_add_dependency(id, uniform.get_id(j));
+			RID dep_rid = uniform.get_id(j);
+			if (dep_rid != last_dep_rid) {
+				_add_dependency(id, dep_rid);
+				last_dep_rid = dep_rid;
+			}
 		}
 	}
 

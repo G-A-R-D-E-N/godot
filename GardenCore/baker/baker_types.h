@@ -76,6 +76,7 @@ enum JobKind : int {
 	JOB_PACK_TEXTURE = 0,
 	JOB_NORMAL_TO_HEIGHT = 1,
 	JOB_LINEAR_MIPS_TAIL = 2,
+	JOB_ENCODE_RGBA8_MIPS = 3,
 };
 
 // Shared 16-byte aligned push-constant blocks matching shaders/*.glsl.
@@ -173,12 +174,22 @@ struct LinearMipsTailJob {
 	BakeFormat format = FORMAT_BC1;
 };
 
+struct EncodeRgba8MipsJob {
+	Vector<uint8_t> rgba8_mip_chain;
+	int width = 0;
+	int height = 0;
+	int mip_count = 1;
+	BakeFormat format = FORMAT_BC3;
+	float rdo_lambda = 0.0f;
+};
+
 struct BakeJob {
 	int32_t job_id = 0;
 	JobKind kind = JOB_PACK_TEXTURE;
 	PackTextureJob pack;
 	NormalToHeightJob normal_height;
 	LinearMipsTailJob linear_mips;
+	EncodeRgba8MipsJob encode_mips;
 };
 
 struct BakeJobResult {

@@ -131,10 +131,18 @@ private:
 			AABB aabb;
 
 			Vector<AABB> bone_aabbs;
+			struct ActiveBoneAABB {
+				int32_t bone = 0;
+				Vector3 center;
+				Vector3 half_extents;
+			};
+			LocalVector<ActiveBoneAABB> active_bone_aabbs;
 
 			// Transform used in runtime bone AABBs compute.
 			// As bone AABBs are saved in Mesh space, but bones animation is in Skeleton space.
 			Transform3D mesh_to_skeleton_xform;
+			Transform3D skeleton_to_mesh_xform;
+			bool mesh_to_skeleton_is_identity = true;
 
 			Vector4 uv_scale;
 

@@ -446,6 +446,8 @@ static void prepare_window_item_cb(void *p_userdata, uint32_t p_local_index) {
 		prepare_pack_texture_item(*batch, orig_idx, res, prep);
 	} else if (job.kind == JOB_LINEAR_MIPS_TAIL) {
 		prepare_linear_mips_item(*batch, orig_idx, res, prep);
+	} else if (job.kind == JOB_ENCODE_RGBA8_MIPS) {
+		prepare_encode_rgba8_mips_item(*batch, orig_idx, res, prep);
 	} else if (job.kind == JOB_NORMAL_TO_HEIGHT) {
 		prepare_normal_to_height_item(*batch, orig_idx, res, fft_prep);
 	} else {
@@ -563,6 +565,11 @@ static uint64_t estimate_job_host_bytes(const BakeJob &p_job) {
 		const uint64_t w = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.linear_mips.width)));
 		const uint64_t h = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.linear_mips.height)));
 		return (w * h * 16ull) / 3ull;
+	}
+	if (p_job.kind == JOB_ENCODE_RGBA8_MIPS) {
+		const uint64_t w = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.encode_mips.width)));
+		const uint64_t h = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.encode_mips.height)));
+		return static_cast<uint64_t>(p_job.encode_mips.rgba8_mip_chain.size()) + (w * h * 4ull);
 	}
 	if (p_job.kind == JOB_NORMAL_TO_HEIGHT) {
 		const uint64_t w = static_cast<uint64_t>(std::max(1, std::min(16384, p_job.normal_height.width)));
