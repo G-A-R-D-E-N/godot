@@ -72,7 +72,7 @@ void main() {
 
 #ifdef ACCUMULATE
 	local_bins[t] = 0u;
-	groupMemoryBarrier();
+	memoryBarrierShared();
 	barrier();
 
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy) * params.stride;
@@ -101,7 +101,7 @@ void main() {
 		}
 	}
 
-	groupMemoryBarrier();
+	memoryBarrierShared();
 	barrier();
 
 	if (local_bins[t] > 0u) {
@@ -112,15 +112,15 @@ void main() {
 #ifdef RESOLVE
 	uint count = histogram.bins[t];
 	local_bins[t] = count;
-	groupMemoryBarrier();
+	memoryBarrierShared();
 	barrier();
 
 	for (uint offset = 1u; offset < uint(BINS); offset <<= 1u) {
 		uint add = t >= offset ? local_bins[t - offset] : 0u;
-		groupMemoryBarrier();
+		memoryBarrierShared();
 		barrier();
 		local_bins[t] += add;
-		groupMemoryBarrier();
+		memoryBarrierShared();
 		barrier();
 	}
 
@@ -140,7 +140,7 @@ void main() {
 		}
 	}
 	local_high[t] = high;
-	groupMemoryBarrier();
+	memoryBarrierShared();
 	barrier();
 
 	for (uint size = uint(BINS) >> 1u; size > 0u; size >>= 1u) {
@@ -149,7 +149,7 @@ void main() {
 			local_kept[t] += local_kept[t + size];
 			local_high[t] = max(local_high[t], local_high[t + size]);
 		}
-		groupMemoryBarrier();
+		memoryBarrierShared();
 		barrier();
 	}
 

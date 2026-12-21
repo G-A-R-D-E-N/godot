@@ -72,7 +72,7 @@ void main() {
 		tmp_data[t] = 0.0;
 	}
 
-	groupMemoryBarrier();
+	memoryBarrierShared();
 	barrier();
 
 	uint size = (BLOCK_SIZE * BLOCK_SIZE) >> 1;
@@ -81,7 +81,7 @@ void main() {
 		if (t < size) {
 			tmp_data[t] += tmp_data[t + size];
 		}
-		groupMemoryBarrier();
+		memoryBarrierShared();
 		barrier();
 
 		size >>= 1;
