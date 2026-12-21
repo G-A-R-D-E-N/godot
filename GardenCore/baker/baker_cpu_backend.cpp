@@ -309,6 +309,9 @@ void BakerCpuBackend::execute_single_job(const BakeJob &p_job, BakeJobResult &r_
 		case JOB_LINEAR_MIPS_TAIL:
 			run_linear_mips_tail_job(p_job.linear_mips, r_result);
 			break;
+		case JOB_ENCODE_RGBA8_MIPS:
+			run_encode_rgba8_mips_job(p_job.encode_mips, r_result);
+			break;
 	}
 }
 
