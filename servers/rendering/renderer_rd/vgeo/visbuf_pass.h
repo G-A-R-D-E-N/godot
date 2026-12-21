@@ -134,6 +134,7 @@ private:
 
 	struct HwVisPushConstant {
 		float view_proj[16];
+		float camera_pos[4];
 	};
 
 	struct DepthExportPushConstant {

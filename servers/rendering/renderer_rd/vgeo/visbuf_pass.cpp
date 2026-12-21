@@ -728,6 +728,10 @@ void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 
 	HwVisPushConstant pc = {};
 	_store_projection(p_frame.view_proj, pc.view_proj);
+	pc.camera_pos[0] = float(p_frame.camera_position.x);
+	pc.camera_pos[1] = float(p_frame.camera_position.y);
+	pc.camera_pos[2] = float(p_frame.camera_position.z);
+	pc.camera_pos[3] = 0.0f;
 
 	RD::FramebufferFormatID fb_fmt = rd->framebuffer_get_format(empty_hw_framebuffer);
 	RID pipeline = hw_vis_pipelines[active].get_render_pipeline(RD::INVALID_ID, fb_fmt);

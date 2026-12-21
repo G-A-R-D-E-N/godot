@@ -572,7 +572,8 @@ bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_m
 	idesc.scale_and_flags[0] = MAX(MAX(float(scale.x), float(scale.y)), MAX(float(scale.z), 1e-4f));
 	idesc.scale_and_flags[1] = p_double_sided ? 1.0f : 0.0f;
 	idesc.scale_and_flags[2] = CLAMP(p_fade_alpha, 0.0f, 1.0f);
-	idesc.scale_and_flags[3] = p_alpha_clip ? 1.0f : 0.0f;
+	const uint32_t hw_flags = (p_alpha_clip ? 1u : 0u) | (singleton->material_table.material_has_depth_offset(mat_id) ? 2u : 0u);
+	idesc.scale_and_flags[3] = float(hw_flags);
 	singleton->pending_instances.push_back(idesc);
 	singleton->pending_surfaces.push_back({ p_meshlet_offset, inst_idx, p_meshlet_count, mat_id });
 	singleton->pending_cluster_total += p_meshlet_count;
@@ -593,7 +594,7 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 		return false;
 	}
 	const float clamped_fade = CLAMP(p_fade_alpha, 0.0f, 1.0f);
-	const float clip_flag = p_alpha_clip ? 1.0f : 0.0f;
+	const float clip_flag = float((p_alpha_clip ? 1u : 0u) | (singleton->material_table.material_has_depth_offset(mat_id) ? 2u : 0u));
 	for (uint32_t i = 0; i < p_inst_count; i++) {
 		const float *d = p_xform_data + i * p_stride;
 		Transform3D local_t;
