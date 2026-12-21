@@ -241,6 +241,7 @@ struct StaticShadowInvalidationLog {
 	struct Entry {
 		uint64_t version = 0;
 		AABB aabb;
+		uint8_t cascade_mask = 0xFF;
 		bool full = true;
 	};
 
@@ -249,40 +250,43 @@ struct StaticShadowInvalidationLog {
 	Entry ring[RING_SIZE];
 	SpinLock concurrent_lock;
 
-	void invalidate_aabb_concurrent(const AABB &p_aabb) {
+	void invalidate_aabb_concurrent(const AABB &p_aabb, uint8_t p_cascade_mask = 0xFF) {
 		concurrent_lock.lock();
-		invalidate_aabb(p_aabb);
+		invalidate_aabb(p_aabb, p_cascade_mask);
 		concurrent_lock.unlock();
 	}
 
 	void invalidate_all() {
 		version++;
 		pending_version = 0;
-		ring[version & (RING_SIZE - 1)] = { version, AABB(), true };
+		ring[version & (RING_SIZE - 1)] = { version, AABB(), 0xFF, true };
 	}
 
-	void invalidate_aabb(const AABB &p_aabb) {
+	void invalidate_aabb(const AABB &p_aabb, uint8_t p_cascade_mask = 0xFF) {
+		if (p_cascade_mask == 0) {
+			return;
+		}
 		if (p_aabb.size == Vector3()) {
 			invalidate_all();
 			return;
 		}
 		if (pending_version == version && version > 1) {
 			Entry &cur = ring[version & (RING_SIZE - 1)];
-			if (!cur.full && cur.aabb.intersects_inclusive(p_aabb)) {
+			if (!cur.full && cur.cascade_mask == p_cascade_mask && cur.aabb.intersects_inclusive(p_aabb)) {
 				cur.aabb.merge_with(p_aabb);
 				return;
 			}
 		}
 		version++;
 		pending_version = version;
-		ring[version & (RING_SIZE - 1)] = { version, p_aabb, false };
+		ring[version & (RING_SIZE - 1)] = { version, p_aabb, p_cascade_mask, false };
 	}
 
 	void seal_frame() {
 		pending_version = 0;
 	}
 
-	bool affects_cascade(uint64_t p_cached_version, const DirectionalCascadeCache &p_cc) const {
+	bool affects_cascade(uint64_t p_cached_version, const DirectionalCascadeCache &p_cc, int p_cascade_idx = -1) const {
 		if (p_cached_version == version) {
 			return false;
 		}
@@ -291,7 +295,13 @@ struct StaticShadowInvalidationLog {
 		}
 		for (uint64_t v = p_cached_version + 1; v <= version; v++) {
 			const Entry &e = ring[v & (RING_SIZE - 1)];
-			if (e.version != v || e.full || p_cc.intersects_world_aabb(e.aabb)) {
+			if (e.version != v || e.full) {
+				return true;
+			}
+			if (p_cascade_idx >= 0 && p_cascade_idx < 8 && (e.cascade_mask & (1u << p_cascade_idx)) == 0) {
+				continue;
+			}
+			if (p_cc.intersects_world_aabb(e.aabb)) {
 				return true;
 			}
 		}
@@ -463,12 +473,17 @@ inline bool is_dynamic_directional_shadow_caster(const InstanceDataT &p_idata, u
 }
 
 template <typename InstanceT>
-inline bool is_range_end_dynamic_for_cascade(const InstanceT *p_instance, real_t p_cascade_split) {
+inline bool is_range_end_dynamic_for_cascade(const InstanceT *p_instance, real_t p_cascade_split, real_t p_cam_dist = -1.0, real_t p_range_margin = 0.0) {
 	if (!is_range_end_only_visibility(p_instance)) {
 		return false;
 	}
 	const real_t half_diag = p_instance->transformed_aabb.size.length() * 0.5;
-	return real_t(p_instance->visibility_range_end) <= (p_cascade_split * 1.5 + 24.0 + half_diag);
+	const real_t vis_end = real_t(p_instance->visibility_range_end);
+	if (p_cam_dist >= 0.0) {
+		const real_t band = MAX(real_t(12.0), p_cascade_split * real_t(0.25)) + half_diag + p_range_margin;
+		return p_cam_dist + band >= vis_end;
+	}
+	return vis_end <= (p_cascade_split * 1.5 + 24.0 + half_diag);
 }
 
 template <typename CullT>
@@ -489,10 +504,23 @@ inline void query_static_shadow_cache_state(const CullT *p_cull, bool &r_active,
 	}
 }
 
+template <typename ShadowT, typename InstanceT>
+inline uint8_t static_shadow_cascade_mask_for_instance(const ShadowT &p_shadow, const InstanceT *p_instance) {
+	uint8_t mask = 0;
+	for (uint32_t k = 0; k < p_shadow.cascade_count && k < 8; k++) {
+		if (!is_range_end_dynamic_for_cascade(p_instance, p_shadow.cascades[k].split)) {
+			mask |= uint8_t(1u << k);
+		}
+	}
+	return mask;
+}
+
 template <typename InstanceDataT, typename GeomDataT, typename ScenarioT>
-inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, ScenarioT *p_scenario, bool p_now_hidden, bool p_any_hit, real_t p_min_cached_split = -1.0) {
+inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, ScenarioT *p_scenario, bool p_now_hidden, bool p_any_hit, real_t p_min_cached_split = -1.0, uint8_t p_static_cascade_mask = 0xFF, uint8_t *p_cached_mask = nullptr) {
 	const auto *inst = r_idata.instance;
-	if (!inst || (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f && inst->visibility_range_end <= 0.0f)) {
+	const uint8_t cached_bits = p_cached_mask ? *p_cached_mask : 0u;
+	const uint8_t effective_mask = uint8_t(p_static_cascade_mask | cached_bits);
+	if (!inst || effective_mask == 0 || (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f && inst->visibility_range_end <= 0.0f)) {
 		return false;
 	}
 	const bool was_hidden = (r_idata.flags & InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0;
@@ -500,8 +528,9 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 		return false;
 	}
 	const uint32_t shadow_base_type = r_idata.flags & InstanceDataT::FLAG_BASE_TYPE_MASK;
+	const bool cached_in_static = cached_bits != 0;
 	const bool is_dyn = is_always_dynamic_directional_shadow_caster<InstanceDataT, GeomDataT>(r_idata, shadow_base_type) ||
-			(p_min_cached_split < 0.0 ? is_range_end_only_visibility(inst) : is_range_end_dynamic_for_cascade(inst, p_min_cached_split));
+			(!cached_in_static && (p_min_cached_split < 0.0 ? is_range_end_only_visibility(inst) : is_range_end_dynamic_for_cascade(inst, p_min_cached_split)));
 	if (is_dyn) {
 		return false;
 	}
@@ -510,8 +539,11 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 	} else {
 		r_idata.flags &= ~InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN;
 	}
+	if (p_cached_mask) {
+		*p_cached_mask = 0;
+	}
 	if (p_any_hit && p_scenario) {
-		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb);
+		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb, effective_mask);
 	}
 	return p_any_hit && !p_now_hidden;
 }
@@ -653,7 +685,7 @@ struct DirectionalShadowLightCacheSession {
 			return false;
 		}
 		DirectionalCascadeCache &cc = caches[p_q.split_idx];
-		if (cc.valid && cc.scenario_static_version != scenario_version && !invalidation->affects_cascade(cc.scenario_static_version, cc)) {
+		if (cc.valid && cc.scenario_static_version != scenario_version && !invalidation->affects_cascade(cc.scenario_static_version, cc, p_q.split_idx)) {
 			cc.scenario_static_version = scenario_version;
 		}
 		DirectionalCascadeMatchArgs args;
@@ -757,16 +789,25 @@ struct DirectionalShadowRouteTarget {
 };
 
 template <typename CascadeT, typename ListT, typename GeomT, typename InFrustumFn, typename LightCullFn>
-inline void route_directional_shadow_caster(const CascadeT &p_cc, bool p_is_dynamic, DirectionalShadowRouteTarget<ListT, GeomT> p_target, InFrustumFn &&p_in_frustum, LightCullFn &&p_light_cull) {
-	if (p_cc.static_cache_hit && !p_is_dynamic) {
+inline void route_directional_shadow_caster(const CascadeT &p_cc, bool p_is_dynamic, DirectionalShadowRouteTarget<ListT, GeomT> p_target, InFrustumFn &&p_in_frustum, LightCullFn &&p_light_cull, uint8_t *p_cached_mask = nullptr, uint8_t p_cascade_bit = 0) {
+	if (p_cc.static_cache_hit && ((p_cached_mask && p_cascade_bit != 0) ? ((*p_cached_mask & p_cascade_bit) != 0) : !p_is_dynamic)) {
 		return;
 	}
 	if (p_cc.static_cache_rebuild && !p_is_dynamic) {
-		if (p_in_frustum()) {
+		const bool inside = p_in_frustum();
+		if (p_cached_mask) {
+			*p_cached_mask = inside ? (*p_cached_mask | p_cascade_bit) : (*p_cached_mask & uint8_t(~p_cascade_bit));
+		}
+		if (inside) {
 			p_target.static_list->push_back(p_target.geom);
 			*p_target.mesh_visible = true;
 		}
-	} else if (p_light_cull() && p_in_frustum()) {
+		return;
+	}
+	if (p_cc.static_cache_rebuild && p_cached_mask) {
+		*p_cached_mask &= uint8_t(~p_cascade_bit);
+	}
+	if (p_light_cull() && p_in_frustum()) {
 		p_target.dyn_list->push_back(p_target.geom);
 		*p_target.mesh_visible = true;
 	}

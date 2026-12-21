@@ -61,16 +61,18 @@ public:
 	static constexpr uint32_t MAX_MATERIAL_BUCKETS = 64u;
 	static constexpr uint32_t DEFAULT_MAX_CLUSTERS = 524288u;
 	static constexpr uint32_t MAX_LIVE_CLUSTERS = 524288u;
-	static constexpr uint32_t MAX_LIVE_INSTANCES = 65536u;
+	static constexpr uint32_t MAX_LIVE_INSTANCES = 65535u;
 
 	struct SceneInputs {
 		RID visible_clusters_buffer;
+		RID live_surfaces_buffer;
 		RID meshlet_desc_buffer;
 		RID instance_desc_buffer;
 		RID resident_vertex_buffer;
 		RID packed_triangles_buffer;
 		RID material_table_buffer;
 		uint32_t visible_cluster_count = 0;
+		uint32_t live_surface_count = 0;
 		uint32_t material_count = 0;
 		uint32_t active_bucket_count = MAX_MATERIAL_BUCKETS;
 	};
@@ -224,6 +226,7 @@ private:
 	RID classify_hiz_ubo;
 	RID nearest_hiz_sampler;
 	RID live_clusters_buffer;
+	RID live_surfaces_buffer;
 	RID live_meshlets_buffer;
 	RID live_instances_buffer;
 	RID live_vertices_buffer;
@@ -252,8 +255,10 @@ private:
 		float scale_and_flags[4];
 	};
 	LocalVector<PendingClusterRefGpu> pending_clusters;
+	LocalVector<PendingClusterRefGpu> pending_surfaces;
 	LocalVector<PendingInstanceDescGpu> pending_instances;
 	uint32_t pending_surface_count = 0;
+	uint32_t pending_cluster_total = 0;
 	VisbufMaterialTable material_table;
 	SceneInputs live_frame_inputs;
 	FrameParams live_frame_params;
@@ -265,6 +270,42 @@ private:
 	Size2i empty_hw_fb_size;
 	RID depth_export_framebuffer;
 	RID depth_export_texture;
+
+	struct CachedPassSet {
+		RID set;
+		RID keys[22];
+		uint32_t key_count = 0;
+
+		bool matches(const RID *p_keys, uint32_t p_count, RD *p_rd) const {
+			if (set.is_null() || key_count != p_count) {
+				return false;
+			}
+			for (uint32_t i = 0; i < p_count; i++) {
+				if (keys[i] != p_keys[i]) {
+					return false;
+				}
+			}
+			return p_rd->uniform_set_is_valid(set);
+		}
+		void store(RID p_set, const RID *p_keys, uint32_t p_count) {
+			set = p_set;
+			key_count = p_count;
+			for (uint32_t i = 0; i < p_count; i++) {
+				keys[i] = p_keys[i];
+			}
+		}
+		void reset() {
+			set = RID();
+			key_count = 0;
+		}
+	};
+	CachedPassSet cached_classify_set;
+	CachedPassSet cached_sw_set;
+	CachedPassSet cached_hw_set;
+	CachedPassSet cached_export_set;
+	CachedPassSet cached_tile_set;
+	CachedPassSet cached_resolve_set;
+
 	uint64_t telemetry_frames = 0;
 	uint64_t telemetry_hw_clusters = 0;
 	uint64_t telemetry_sw_clusters = 0;
@@ -309,8 +350,10 @@ public:
 	static void render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers);
 	static bool can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers);
 	static void begin_live_frame();
-	static bool try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false);
-	static bool try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false);
+	static bool try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false, uint32_t p_cached_mat_id = UINT32_MAX);
+	static bool try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false, uint32_t p_cached_mat_id = UINT32_MAX);
+	static uint64_t get_live_material_epoch();
+	static uint32_t resolve_live_material_id(RID p_material_rid, bool p_uses_vertex = false);
 	static bool has_live_submissions();
 	static bool execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer);
 	static void execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, const float p_fog_color_density[4] = nullptr, const float p_fog_params[4] = nullptr);

@@ -271,7 +271,7 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 	return final_sh;
 }
 
-vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, float p_roughness, float p_metallic, float p_ao) {
+vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, float p_roughness, float p_metallic, float p_ao, float p_spec_weight) {
 	vec3 n = normalize(p_world_normal);
 	vec3 l = normalize(resolve_frame.sun_dir_intensity.xyz);
 	vec3 v = normalize(resolve_frame.camera_pos_exposure.xyz - p_world_pos);
@@ -289,8 +289,9 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, flo
 	float ggx_l = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
 	float V = 0.5 / max(ggx_v + ggx_l, 1e-4);
 
-	vec3 f0 = mix(vec3(0.04), p_albedo, p_metallic);
-	vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+	float sw = clamp(p_spec_weight, 0.0, 1.0);
+	vec3 f0 = mix(vec3(0.04 * sw), p_albedo, p_metallic);
+	vec3 fresnel = f0 + (mix(vec3(sw), vec3(1.0), p_metallic) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
 	vec3 diffuse = (1.0 - p_metallic) * (1.0 - fresnel) * p_albedo * (1.0 / 3.14159265);
 
 	float shadow = ndl > 0.0 ? sample_directional_shadow(p_world_pos, n) : 0.0;
@@ -318,7 +319,7 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, flo
 #else
 		vec3 rad_spec = textureLod(sampler2D(radiance_octmap, clamp_linear_sampler), ref_uv, ref_lod).rgb;
 #endif
-		vec3 f_ibl = f0 + (max(vec3(1.0 - p_roughness), f0) - f0) * pow(1.0 - ndv, 5.0);
+		vec3 f_ibl = f0 + (max(vec3(1.0 - p_roughness) * mix(vec3(sw), vec3(1.0), p_metallic), f0) - f0) * pow(1.0 - ndv, 5.0);
 		spec_ibl = rad_spec * resolve_frame.sun_color_ambient.a * f_ibl * p_ao;
 	}
 	vec3 ambient = (1.0 - p_metallic) * p_albedo * ambient_light * p_ao + spec_ibl;
@@ -448,7 +449,7 @@ void main() {
 	roughness = clamp(sqrt(roughness * roughness + normal_var * 0.25), 0.04, 1.0);
 	metallic = clamp(metallic, 0.0, 1.0);
 
-	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, world_pos, roughness, metallic, ao);
+	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, world_pos, roughness, metallic, ao, mat.metallic_roughness_emissive.w);
 	if (resolve_frame.fog_color_density.w > 0.0) {
 		vec3 view_vec = world_pos - resolve_frame.camera_pos_exposure.xyz;
 		float dist = length(view_vec);

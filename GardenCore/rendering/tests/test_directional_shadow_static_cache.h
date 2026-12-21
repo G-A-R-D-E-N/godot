@@ -317,4 +317,92 @@ TEST_CASE("[ShadowCache] Per-cascade range-end routing caches long-range buildin
 	CHECK(sc.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
 }
 
+TEST_CASE("[ShadowCache] In-range visibility_range_end caster bakes statically and skips dynamic draws on hit") {
+	struct FakeInst {
+		void *visibility_parent = nullptr;
+		float visibility_range_begin = 0.0f;
+		float visibility_range_end = 80.0f;
+		float visibility_range_end_margin = 4.0f;
+		AABB transformed_aabb = AABB(Vector3(), Vector3(2.0, 2.0, 2.0));
+	};
+	FakeInst inst;
+	CHECK_FALSE(is_range_end_dynamic_for_cascade(&inst, 45.0, 20.0));
+	CHECK(is_range_end_dynamic_for_cascade(&inst, 45.0, 70.0));
+
+	struct FakeCascade {
+		bool static_cache_hit = false;
+		bool static_cache_rebuild = false;
+	};
+	LocalVector<int> st;
+	LocalVector<int> dy;
+	bool vis = false;
+	uint8_t cached_mask = 0;
+
+	FakeCascade rebuild_cc{ false, true };
+	route_directional_shadow_caster(rebuild_cc, false, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x02);
+	CHECK(st.size() == 1);
+	CHECK(dy.size() == 0);
+	CHECK(cached_mask == 0x02);
+
+	FakeCascade hit_cc{ true, false };
+	route_directional_shadow_caster(hit_cc, true, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x02);
+	CHECK(dy.size() == 0);
+
+	route_directional_shadow_caster(hit_cc, true, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x04);
+	CHECK(dy.size() == 1);
+
+	route_directional_shadow_caster(hit_cc, false, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x04);
+	CHECK(dy.size() == 2);
+}
+
+TEST_CASE("[ShadowCache] Masked visibility-transition invalidation skips far cascades where caster is dynamic") {
+	struct FakeCascade { real_t split = 0.0; };
+	struct FakeShadow {
+		uint32_t cascade_count = 4;
+		FakeCascade cascades[4] = { { 15.0 }, { 45.0 }, { 110.0 }, { 200.0 } };
+	};
+	struct FakeGeom { bool material_is_animated = false; };
+	struct FakeScenario;
+	struct FakeInst {
+		RSE::InstanceType base_type = RSE::INSTANCE_MESH;
+		int array_index = 0;
+		FakeScenario *scenario = nullptr;
+		RID skeleton;
+		FakeGeom *base_data = nullptr;
+		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(4.0, 4.0, 4.0));
+		void *visibility_parent = nullptr;
+		float visibility_range_begin = 0.0f;
+		float visibility_range_end = 80.0f;
+	};
+	struct FakeData {
+		enum { FLAG_BASE_TYPE_MASK = 0xFF, FLAG_DYNAMIC_SHADOW_CASTER = (1 << 28), FLAG_STATIC_SHADOW_VIS_HIDDEN = (1 << 29) };
+		uint32_t flags = RSE::INSTANCE_MESH;
+		FakeInst *instance = nullptr;
+	};
+	struct FakeScenario { StaticShadowInvalidationLog static_shadow_invalidation; };
+
+	FakeShadow sh;
+	FakeGeom g;
+	FakeScenario sc;
+	FakeInst vi;
+	vi.base_data = &g;
+	vi.scenario = &sc;
+	FakeData vd;
+	vd.instance = &vi;
+
+	const uint8_t mask = static_shadow_cascade_mask_for_instance(sh, &vi);
+	CHECK(mask == 0x01);
+
+	DirectionalCascadeCache c0 = make_cascade(20.0, -20.0, 20.0, sc.static_shadow_invalidation.version);
+	DirectionalCascadeCache c2 = make_cascade(120.0, -120.0, 120.0, sc.static_shadow_invalidation.version);
+	DirectionalCascadeCache c3 = make_cascade(250.0, -250.0, 250.0, sc.static_shadow_invalidation.version);
+
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeData, FakeGeom>(vd, &sc, true, true, 15.0, mask));
+	sc.static_shadow_invalidation.seal_frame();
+
+	CHECK(sc.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0, 0));
+	CHECK_FALSE(sc.static_shadow_invalidation.affects_cascade(c2.scenario_static_version, c2, 2));
+	CHECK_FALSE(sc.static_shadow_invalidation.affects_cascade(c3.scenario_static_version, c3, 3));
+}
+
 } // namespace TestDirectionalShadowStaticCache

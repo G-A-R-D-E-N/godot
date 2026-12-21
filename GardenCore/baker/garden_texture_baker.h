@@ -147,6 +147,7 @@ public:
 	Array bake_openpbr_haze_retro_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	Array bake_mesh_scenes_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
 	Array bake_nif_batch_to_gpak(const String &p_radicle_lib_path, const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+	bool nif_batch_geometry_passes_supported() const;
 	Dictionary bake_npc_rigs_batch(const String &p_radicle_lib_path, const TypedArray<Dictionary> &p_specs, int p_max_threads = 0);
 	Dictionary bake_worldspace_cells_batch(const Dictionary &p_spec);
 	Array bake_skin_tint_batch_to_gpak(const Array &p_specs, const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
@@ -166,10 +167,12 @@ public:
 			const Array &p_entries,
 			const String &p_output_path = String(),
 			const Dictionary &p_options = Dictionary());
+	Dictionary compile_animation_clips_v1(const Array &p_entries, const Dictionary &p_options = Dictionary());
 	Dictionary pack_palette_atlas_v1(const Dictionary &p_spec);
 	Array palette_bake_batch(const Array &p_specs);
 	Array composite_tint_layers_batch(const Array &p_specs);
 	PackedByteArray apply_rgb_luts(const PackedByteArray &p_pixels, const PackedByteArray &p_luts);
+	PackedFloat64Array dds_mean_rgb(const PackedByteArray &p_dds, int p_size_cap);
 	PackedByteArray bake_cubemap_layer(
 			const PackedByteArray &p_rgba,
 			int p_width,
@@ -192,6 +195,7 @@ public:
 			int p_diffuse_groups,
 			double p_peak);
 	Dictionary far_shadow_raster_region(const Dictionary &p_spec);
+	Dictionary land_repair_saturated_tails(const Dictionary &p_spec);
 	Array step_cloth_chains_batch(const Array &p_chains, int p_max_threads = 0);
 	Dictionary tone_from_rgba8(
 			const PackedByteArray &p_rgba,
@@ -207,6 +211,7 @@ public:
 	Dictionary bake_sun_cookie(const Dictionary &p_spec);
 	Dictionary bake_detail_mask_v1(const Dictionary &p_spec);
 	Dictionary bake_ground_occlusion_v1(const Dictionary &p_spec);
+	Dictionary find_air_pockets_v1(const Dictionary &p_spec);
 	Dictionary bake_hair_strands_v1(const Dictionary &p_spec);
 	Dictionary bake_hlod_ao_self_v1(const Dictionary &p_spec);
 	Dictionary bake_hlod_mips_v1(const Dictionary &p_spec);
@@ -215,6 +220,7 @@ public:
 	Dictionary bake_skin_scatter_v1(const Dictionary &p_spec);
 	Dictionary bake_terrain_lod_pages_v1(const Dictionary &p_spec);
 	Dictionary build_scalp_cap_v1(const Dictionary &p_spec);
+	Dictionary build_skinned_parts_v1(const Dictionary &p_spec);
 	Dictionary compute_cube_tint_v1(const Dictionary &p_spec);
 	Dictionary project_hair_skin_v1(const Dictionary &p_spec);
 	Dictionary rebake_hlod_atlas_v1(const Dictionary &p_spec);

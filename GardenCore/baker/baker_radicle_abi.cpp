@@ -139,7 +139,8 @@ bool load_asset_syms(OS *p_os, void *p_handle, RadicleAbi &r_abi, String &r_erro
 			load_sym(p_os, p_handle, "radicle_asset_list_count", r_abi.fn_asset_list_count, r_error) &&
 			load_sym(p_os, p_handle, "radicle_asset_list_get", r_abi.fn_asset_list_get, r_error) &&
 			load_sym(p_os, p_handle, "radicle_asset_list_destroy", r_abi.fn_asset_list_destroy, r_error) &&
-			load_sym(p_os, p_handle, "radicle_asset_list_read", r_abi.fn_asset_list_read, r_error);
+			load_sym(p_os, p_handle, "radicle_asset_list_read", r_abi.fn_asset_list_read, r_error) &&
+			load_sym(p_os, p_handle, "radicle_audio_decode_sound", r_abi.fn_audio_decode_sound, r_error);
 }
 
 bool verify_abi_version(RadicleAbi &r_abi, String &r_error) {

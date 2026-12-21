@@ -2707,6 +2707,9 @@ RID MaterialStorage::material_get_next_pass(RID p_material) const {
 void MaterialStorage::material_set_render_priority(RID p_material, int priority) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
+	if (material->priority == priority) {
+		return;
+	}
 	material->priority = priority;
 	if (material->data) {
 		material->data->set_render_priority(priority);

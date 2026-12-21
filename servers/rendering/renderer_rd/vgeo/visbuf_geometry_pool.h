@@ -35,6 +35,7 @@
 #include "core/templates/rid.h"
 #include "servers/rendering/rendering_server_types.h"
 
+#include <atomic>
 #include <cstdint>
 
 namespace RendererRD {
@@ -76,6 +77,7 @@ class VisbufGeometryPool {
 	uint32_t uploaded_vertices = 0;
 	uint32_t uploaded_tri_bytes = 0;
 	uint32_t uploaded_meshlets = 0;
+	std::atomic<bool> uploads_dirty = { false };
 
 	uint32_t gpu_vertex_capacity = 0;
 	uint32_t gpu_tri_byte_capacity = 0;

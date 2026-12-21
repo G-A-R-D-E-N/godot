@@ -246,6 +246,10 @@ bool extract_nif_parts_and_collision(
 		def_ps.part_index = static_cast<int32_t>(i);
 		PreparedPart pp;
 		if (prepare_single_part(raw_mesh->parts[i], posed[i], ps != nullptr ? *ps : def_ps, static_cast<int32_t>(i), pp, r_bounds)) {
+			if (!pp.spec.pieces.empty() && !validate_part_pieces(pp, r_job.error)) {
+				r_job.fallback = true;
+				return false;
+			}
 			r_job.stats.vertex_count += static_cast<int32_t>(pp.verts.size());
 			r_kept.push_back(std::move(pp));
 		}
@@ -288,7 +292,9 @@ bool build_nif_job_scene(const RadicleAbi &p_abi, NifBatchJob &r_job, SceneSpec 
 		return false;
 	}
 
-	if (r_job.bake_vertex_occlusion && bounds.finite && !kept.empty()) {
+	r_job.unwrap_active = nif_unwrap_applies(r_job.unwrap_texel_size > 0.0f && nif_geometry_passes_supported(), bounds.finite, bounds.have_bbox,
+			bounds.bmin, bounds.bmax, r_job.stats.vertex_count);
+	if (r_job.bake_vertex_occlusion && bounds.finite && !kept.empty() && !r_job.unwrap_active) {
 		r_job.stats.occlusion_vertices = run_vertex_occlusion_inline(kept, bounds.bmin, bounds.bmax);
 	}
 	std::vector<uint8_t> sky_flags;

@@ -37,6 +37,8 @@
 #include "core/os/os.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -264,6 +266,32 @@ bool build_audio_work_plan(
 	return true;
 }
 
+bool decode_audio_with_radicle(const RadicleAbi *p_abi, AudioByteSpan p_raw, DecodedAudioPcm &r_out) {
+	uint8_t *pcm = nullptr;
+	size_t pcm_size = 0;
+	uint32_t rate = 0;
+	uint16_t channels = 0;
+	uint16_t bits = 0;
+	int32_t container = 0;
+	size_t bad_packets = 0;
+	const RadicleStatus status = p_abi->fn_audio_decode_sound(p_raw.data, p_raw.size, &pcm, &pcm_size, &rate, &channels, &bits, &container, &bad_packets);
+	RadicleBytesGuard pcm_guard(p_abi, pcm);
+	if (status != RADICLE_STATUS_OK) {
+		const CharString msg = p_abi->last_error_string(status).utf8();
+		r_out.error.assign(msg.get_data(), static_cast<size_t>(msg.length()));
+		return false;
+	}
+	if (rate > static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
+		r_out.error = "decoded sample rate out of range";
+		return false;
+	}
+	r_out.sample_rate = static_cast<int32_t>(rate);
+	r_out.channels = channels;
+	r_out.bits_per_sample = bits;
+	r_out.pcm.assign(pcm, pcm + pcm_size);
+	return true;
+}
+
 void process_single_audio_item(const AudioWaveContext &p_ctx, uint32_t p_idx) {
 	const AudioWorkEntry &entry = p_ctx.entries[p_idx];
 	AudioWaveResult &out = p_ctx.results[p_idx];
@@ -291,10 +319,12 @@ void process_single_audio_item(const AudioWaveContext &p_ctx, uint32_t p_idx) {
 
 	const CharString norm_utf8 = entry.norm_path.utf8();
 	const std::string norm_std(norm_utf8.get_data(), static_cast<size_t>(norm_utf8.length()));
+	const RadicleAbi *abi = p_ctx.abi;
 	AudioEncodeResult enc = encode_audio_entry_to_gfuz(
 			norm_std,
 			AudioByteSpan{ raw, raw_size },
-			p_ctx.codec);
+			p_ctx.codec,
+			[abi](AudioByteSpan p_bytes, DecodedAudioPcm &r_pcm) { return decode_audio_with_radicle(abi, p_bytes, r_pcm); });
 	if (enc.status != AUDIO_ENCODE_OK) {
 		out.status = enc.status;
 		out.error = String::utf8(enc.error.c_str(), static_cast<int>(enc.error.size()));
@@ -328,7 +358,6 @@ struct AudioCommitStats {
 	int64_t failed = 0;
 	uint64_t bytes_written = 0;
 	String first_error;
-	PackedStringArray fallbacks;
 };
 
 void commit_audio_wave(
@@ -341,10 +370,6 @@ void commit_audio_wave(
 	for (int i = 0; i < p_wave_len; i++) {
 		const AudioWorkEntry &we = p_entries[i];
 		AudioWaveResult &wr = p_results[i];
-		if (wr.status == AUDIO_ENCODE_FALLBACK) {
-			r_stats.fallbacks.push_back(we.norm_path);
-			continue;
-		}
 		if (wr.status != AUDIO_ENCODE_OK) {
 			r_stats.failed++;
 			if (r_stats.first_error.is_empty()) {
@@ -373,8 +398,6 @@ Dictionary make_audio_result_dict(bool p_ok, int64_t p_total, const AudioCommitS
 	d["total"] = p_total;
 	d["done"] = p_stats.done;
 	d["failed"] = p_stats.failed;
-	d["fallback_count"] = static_cast<int64_t>(p_stats.fallbacks.size());
-	d["fallback_entries"] = p_stats.fallbacks;
 	d["bytes_written"] = static_cast<int64_t>(p_stats.bytes_written);
 	d["first_error"] = p_stats.first_error;
 	d["elapsed_ms"] = static_cast<int64_t>(now_ms() - p_start_ms);
