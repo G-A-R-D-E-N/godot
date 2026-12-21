@@ -136,12 +136,23 @@ TEST_CASE("[VisbufClusterDagCache] Key determinism, bit-exact roundtrip, and cor
 	const String hex = String::num_uint64(k1, 16).lpad(16, "0");
 	const String entry = tmp_dir.path_join(hex + ".vdag");
 	{
+		Vector<uint8_t> bytes = FileAccess::get_file_as_bytes(entry);
+		REQUIRE(!bytes.is_empty());
+		bytes.write[bytes.size() - 1] = 255u;
+		Ref<FileAccess> tf = FileAccess::open(entry, FileAccess::WRITE);
+		REQUIRE(tf.is_valid());
+		tf->store_buffer(bytes.ptr(), bytes.size());
+	}
+	VisbufClusterDag::Result bad_tri;
+	CHECK_FALSE(VisbufClusterDagCache::try_load(tmp_dir, k1, verts.size(), bad_tri, cfg));
+
+	{
 		Ref<FileAccess> cf = FileAccess::open(entry, FileAccess::WRITE);
 		REQUIRE(cf.is_valid());
 		cf->store_32(0xDEADBEEFu);
 	}
 	VisbufClusterDag::Result bad_magic;
-	CHECK_FALSE(VisbufClusterDagCache::try_load(tmp_dir, k1, verts.size(), bad_magic));
+	CHECK_FALSE(VisbufClusterDagCache::try_load(tmp_dir, k1, verts.size(), bad_magic, cfg));
 
 	Ref<DirAccess> da = DirAccess::open(tmp_dir);
 	if (da.is_valid()) {

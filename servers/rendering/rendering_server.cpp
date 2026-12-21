@@ -3961,7 +3961,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_hybrid", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_sw_raster", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_sw_threshold_px", PROPERTY_HINT_RANGE, "1.0,64.0,0.5"), 8.0f);
-
+	GLOBAL_DEF("rendering/occlusion/visbuf_dag_cache", true);
 	GLOBAL_DEF_RST("rendering/visibility/dithered_instance_fade", false);
 	GLOBAL_DEF("rendering/visibility/zoom_aware_ranges", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/visibility/zoom_reference_fov", PROPERTY_HINT_RANGE, "1,179,0.1,degrees"), 75.0);

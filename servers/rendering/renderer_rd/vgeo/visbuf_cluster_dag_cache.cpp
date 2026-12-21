@@ -36,6 +36,8 @@
 #include "core/os/os.h"
 #include "core/os/thread.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cstring>
 
 using namespace RendererRD;
@@ -84,6 +86,38 @@ struct DagClusterRecord {
 static String _entry_path(const String &p_dir, uint64_t p_key) {
 	const String hex = String::num_uint64(p_key, 16).lpad(16, "0");
 	return p_dir.path_join(hex + ".vdag");
+}
+
+static void _prune_cache_if_needed(const String &p_cache_dir, uint32_t p_max_files) {
+	static std::atomic<uint32_t> store_counter = { 0u };
+	if ((store_counter.fetch_add(1u, std::memory_order_relaxed) & 255u) != 0u) {
+		return;
+	}
+	Ref<DirAccess> da = DirAccess::open(p_cache_dir);
+	if (da.is_null() || da->list_dir_begin() != OK) {
+		return;
+	}
+	struct CacheFile {
+		String name;
+		uint64_t mtime;
+	};
+	LocalVector<CacheFile> files;
+	for (String fname = da->get_next(); !fname.is_empty(); fname = da->get_next()) {
+		if (!da->current_is_dir() && fname.ends_with(".vdag")) {
+			files.push_back({ fname, FileAccess::get_modified_time(p_cache_dir.path_join(fname)) });
+		}
+	}
+	da->list_dir_end();
+	if (files.size() <= p_max_files) {
+		return;
+	}
+	const uint32_t target = (p_max_files * 3u) / 4u;
+	const uint32_t to_remove = files.size() - target;
+	std::nth_element(files.ptr(), files.ptr() + to_remove, files.ptr() + files.size(),
+			[](const CacheFile &p_a, const CacheFile &p_b) { return p_a.mtime < p_b.mtime; });
+	for (uint32_t i = 0; i < to_remove; i++) {
+		da->remove(files[i].name);
+	}
 }
 
 } // namespace
@@ -145,7 +179,7 @@ uint64_t VisbufClusterDagCache::compute_key(const VisbufResidentVertexGpu *p_ver
 }
 
 bool VisbufClusterDagCache::try_load(const String &p_cache_dir, uint64_t p_key, uint32_t p_vertex_count,
-		VisbufClusterDag::Result &r_result) {
+		VisbufClusterDag::Result &r_result, const VisbufClusterDag::Config &p_config) {
 	if (p_cache_dir.is_empty()) {
 		return false;
 	}
@@ -175,8 +209,8 @@ bool VisbufClusterDagCache::try_load(const String &p_cache_dir, uint64_t p_key, 
 			r_result.clusters.clear();
 			return false;
 		}
-		if (rec.vert_count < 3u || rec.vert_count > 64u || rec.tri_byte_count < 3u ||
-				rec.tri_byte_count > 124u * 3u || (rec.tri_byte_count % 3u) != 0u) {
+		if (rec.vert_count < 3u || rec.vert_count > p_config.max_verts || rec.tri_byte_count < 3u ||
+				rec.tri_byte_count > p_config.max_tris * 3u || (rec.tri_byte_count % 3u) != 0u) {
 			r_result.clusters.clear();
 			return false;
 		}
@@ -207,6 +241,12 @@ bool VisbufClusterDagCache::try_load(const String &p_cache_dir, uint64_t p_key, 
 		if (f->get_buffer(c.triangles.ptr(), rec.tri_byte_count) != rec.tri_byte_count) {
 			r_result.clusters.clear();
 			return false;
+		}
+		for (uint32_t t = 0; t < rec.tri_byte_count; t++) {
+			if (c.triangles[t] >= rec.vert_count) {
+				r_result.clusters.clear();
+				return false;
+			}
 		}
 		r_result.clusters.push_back(std::move(c));
 	}
@@ -272,6 +312,7 @@ bool VisbufClusterDagCache::store(const String &p_cache_dir, uint64_t p_key, uin
 		da->remove(tmp_path);
 		return false;
 	}
+	_prune_cache_if_needed(p_cache_dir, MAX_CACHE_FILES);
 	return true;
 }
 
@@ -281,13 +322,13 @@ bool VisbufClusterDagCache::build_or_load(const VisbufResidentVertexGpu *p_verti
 	if (!p_vertices || p_vertex_count < 3u || !p_indices || p_index_count < 3u) {
 		return false;
 	}
-	const bool cache_on = is_enabled() && p_index_count >= 372u;
+	const bool cache_on = is_enabled() && p_index_count >= p_config.max_tris * 3u;
 	if (!cache_on) {
 		return VisbufClusterDag::build(p_vertices, p_vertex_count, p_indices, p_index_count, r_result, p_config);
 	}
 	const String dir = get_cache_dir();
 	const uint64_t key = compute_key(p_vertices, p_vertex_count, p_indices, p_index_count, p_config);
-	if (try_load(dir, key, p_vertex_count, r_result)) {
+	if (try_load(dir, key, p_vertex_count, r_result, p_config)) {
 		return true;
 	}
 	if (!VisbufClusterDag::build(p_vertices, p_vertex_count, p_indices, p_index_count, r_result, p_config)) {

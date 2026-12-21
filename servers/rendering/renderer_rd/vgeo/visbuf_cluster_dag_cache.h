@@ -41,6 +41,7 @@ class VisbufClusterDagCache {
 public:
 	static constexpr uint32_t FORMAT_MAGIC = 0x47414456u;
 	static constexpr uint32_t FORMAT_VERSION = 1u;
+	static constexpr uint32_t MAX_CACHE_FILES = 16384u;
 
 	static bool is_enabled();
 	static String get_cache_dir();
@@ -50,7 +51,7 @@ public:
 			const VisbufClusterDag::Config &p_config);
 
 	static bool try_load(const String &p_cache_dir, uint64_t p_key, uint32_t p_vertex_count,
-			VisbufClusterDag::Result &r_result);
+			VisbufClusterDag::Result &r_result, const VisbufClusterDag::Config &p_config = VisbufClusterDag::Config());
 
 	static bool store(const String &p_cache_dir, uint64_t p_key, uint32_t p_vertex_count,
 			const VisbufClusterDag::Result &p_result);
