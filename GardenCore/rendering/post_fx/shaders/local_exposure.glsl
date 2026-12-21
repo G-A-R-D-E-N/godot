@@ -89,6 +89,8 @@ void main() {
 		return;
 	}
 	vec2 scale = vec2(params.source_size) / vec2(params.dest_size);
+	vec2 inv_scale = 1.0 / scale;
+	const float inv_log_span = float(GRID_DEPTH) / (LOG_MAX - LOG_MIN);
 	vec2 center = (vec2(cell) + 0.5) * scale - 0.5;
 	ivec2 from = max(ivec2(floor(center - scale)), ivec2(0));
 	ivec2 to = min(ivec2(ceil(center + scale)), params.source_size - 1);
@@ -100,21 +102,23 @@ void main() {
 	}
 	for (int y = from.y; y <= to.y; y++) {
 		for (int x = from.x; x <= to.x; x++) {
-			vec2 at = (vec2(x, y) + 0.5) / scale - 0.5;
+			vec2 at = (vec2(x, y) + 0.5) * inv_scale - 0.5;
 			vec2 tent = max(vec2(0.0), 1.0 - abs(at - vec2(cell)));
 			float w = tent.x * tent.y;
 			if (w <= 0.0) {
 				continue;
 			}
 			float l = texelFetch(source_log, ivec2(x, y), 0).r;
-			float p = clamp((l - LOG_MIN) / (LOG_MAX - LOG_MIN) * float(GRID_DEPTH) - 0.5, 0.0, float(GRID_DEPTH - 1));
+			float p = clamp((l - LOG_MIN) * inv_log_span - 0.5, 0.0, float(GRID_DEPTH - 1));
 			int low = int(floor(p));
 			int high = min(low + 1, GRID_DEPTH - 1);
 			float f = p - float(low);
-			sum[low] += w * (1.0 - f) * l;
-			weight[low] += w * (1.0 - f);
-			sum[high] += w * f * l;
-			weight[high] += w * f;
+			float wf = w * f;
+			float w1f = w - wf;
+			sum[low] += w1f * l;
+			weight[low] += w1f;
+			sum[high] += wf * l;
+			weight[high] += wf;
 		}
 	}
 	for (int z = 0; z < GRID_DEPTH; z++) {
@@ -129,16 +133,21 @@ void main() {
 		return;
 	}
 	float sigma = max(params.sigma, 0.05);
-	vec2 total = vec2(0.0);
-	float norm = 0.0;
-	for (int i = -BLUR_RADIUS; i <= BLUR_RADIUS; i++) {
-		float w = exp(-float(i * i) / (2.0 * sigma * sigma));
-		norm += w;
-		ivec3 at = cell + params.axis * i;
-		if (any(lessThan(at, ivec3(0))) || any(greaterThanEqual(at, size))) {
-			continue;
+	float neg_inv_two_sigma_sq = -0.5 / (sigma * sigma);
+	vec2 total = texelFetch(source_grid, cell, 0).rg;
+	float norm = 1.0;
+	for (int i = 1; i <= BLUR_RADIUS; i++) {
+		float w = exp(float(i * i) * neg_inv_two_sigma_sq);
+		norm += 2.0 * w;
+		ivec3 step_v = params.axis * i;
+		ivec3 at_neg = cell - step_v;
+		if (all(greaterThanEqual(at_neg, ivec3(0))) && all(lessThan(at_neg, size))) {
+			total += w * texelFetch(source_grid, at_neg, 0).rg;
 		}
-		total += w * texelFetch(source_grid, at, 0).rg;
+		ivec3 at_pos = cell + step_v;
+		if (all(greaterThanEqual(at_pos, ivec3(0))) && all(lessThan(at_pos, size))) {
+			total += w * texelFetch(source_grid, at_pos, 0).rg;
+		}
 	}
 	imageStore(dest_grid, cell, vec4(total / norm, 0.0, 0.0));
 #endif
