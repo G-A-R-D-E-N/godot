@@ -560,9 +560,6 @@ void VisbufPass::_reset_indirect_counters() {
 	if (!rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT) && hw_indirect_draws_buffer.is_valid() && max_clusters_capacity > 0) {
 		rd->buffer_clear(hw_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
 	}
-
-	static constexpr uint32_t mat_init[4] = { 0u, 1u, 1u, 0u };
-	rd->buffer_update(material_dispatch_indirect_buffer, 0, sizeof(mat_init), mat_init);
 }
 
 void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParams &p_frame) {
