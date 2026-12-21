@@ -165,6 +165,15 @@
 				Bakes an interior sun cookie: a square tiling texture of light transmission through cap patches, projected along the sun direction. [param spec] holds [code]patches[/code] (an [Array] of [Dictionary] with [code]vertices[/code], [code]indices[/code] and [code]alpha[/code]), optional [code]holes[/code] (an [Array] of [PackedVector3Array] polygons that restore full light), [code]to_light[/code], [code]top[/code], [code]step_rad[/code], [code]reach[/code] and optional [code]max_threads[/code]. Returns [code]ok[/code], [code]size[/code], [code]texels[/code], [code]scale[/code], [code]min_x[/code], [code]min_z[/code], [code]plane_y[/code], [code]height[/code], [code]altitude[/code], [code]grow_along[/code] and [code]grow_across[/code], or a [Dictionary] with [code]ok[/code] set to [code]false[/code] when the input is rejected.
 			</description>
 		</method>
+		<method name="bake_terrain_cell_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds the per-cell terrain mesh arrays and splat maps in memory: vertices, normals, UVs, optional vertex colours, the four 17x17 quadrant surfaces, the collision faces and the 64x64 RGBA8 splat images. Matches the managed [code]TerrainService.BuildCell[/code] float for float.
+				[param spec] requires [code]scale[/code] (metres per game unit), [code]splat_weights[/code] ([Array] of four [PackedFloat32Array], each holding up to 8 grids of 17x17 weights, row then column) and one of [code]elevation[/code] ([PackedFloat32Array] of 33x33 heights, row then column) or [code]canonical[/code] ([PackedFloat32Array] of 35x35 heights with a one-vertex border). Optional: [code]colors[/code] ([PackedByteArray] of 33x33 RGB bytes).
+				Returns [code]ok[/code], [code]version[/code], [code]heights[/code] (scaled, indexed [code]x * 33 + y[/code]), [code]vertices[/code], [code]normals[/code], [code]uvs[/code] and [code]colors[/code] (one packed array per quadrant), [code]indices[/code] (shared by all quadrants), [code]faces[/code], [code]splat_a[/code] and [code]splat_b[/code] (one [PackedByteArray] per quadrant), or [code]ok = false[/code] with [code]error[/code] on invalid input.
+			</description>
+		</method>
 		<method name="bake_terrain_lod_pages_v1">
 			<return type="Dictionary" />
 			<param index="0" name="spec" type="Dictionary" />

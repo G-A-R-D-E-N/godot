@@ -142,6 +142,7 @@ baker_sources = [
     "baker_skin_weld_geom.cpp",
     "baker_spec_tint.cpp",
     "baker_sun_cookie.cpp",
+    "baker_terrain_cell.cpp",
     "baker_terrain_lod_colour.cpp",
     "baker_terrain_lod_noise.cpp",
     "baker_terrain_lod_pages.cpp",

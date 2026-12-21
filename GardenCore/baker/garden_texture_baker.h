@@ -212,6 +212,7 @@ public:
 	Dictionary bake_sun_cookie(const Dictionary &p_spec);
 	Dictionary bake_detail_mask_v1(const Dictionary &p_spec);
 	Dictionary bake_ground_occlusion_v1(const Dictionary &p_spec);
+	Dictionary bake_terrain_cell_v1(const Dictionary &p_spec);
 	Dictionary find_air_pockets_v1(const Dictionary &p_spec);
 	Dictionary format_placed_transforms_v1(const Dictionary &p_spec);
 	Dictionary find_air_pockets_placed_v1(const Dictionary &p_spec);
