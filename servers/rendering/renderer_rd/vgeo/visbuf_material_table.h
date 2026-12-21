@@ -83,13 +83,13 @@ private:
 	RID hw_bindless_shader;
 
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
-	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc);
+	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, bool p_uses_vertex = false);
 
 public:
 	~VisbufMaterialTable();
 
 	void begin_frame();
-	uint32_t get_or_register_material(RID p_material_rid);
+	uint32_t get_or_register_material(RID p_material_rid, bool p_uses_vertex = false);
 	bool flush_and_prepare(RID p_resolve_shader, RID p_hw_shader = RID());
 	void cleanup();
 

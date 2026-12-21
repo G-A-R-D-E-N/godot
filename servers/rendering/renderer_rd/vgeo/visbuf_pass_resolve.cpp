@@ -518,8 +518,8 @@ uint64_t VisbufPass::get_live_material_epoch() {
 	return singleton ? singleton->material_table.get_current_epoch() : 0u;
 }
 
-uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid) {
-	return singleton ? singleton->material_table.get_or_register_material(p_material_rid) : UINT32_MAX;
+uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid, bool p_uses_vertex) {
+	return singleton ? singleton->material_table.get_or_register_material(p_material_rid, p_uses_vertex) : UINT32_MAX;
 }
 
 bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip, uint32_t p_cached_mat_id) {

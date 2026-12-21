@@ -119,13 +119,14 @@ void main() {
 	}
 	if (v_alpha_clip != 0u) {
 		VisbufMaterialDesc mat = material_table.materials[v_mat_id];
+		float a = float((mat.flags >> 16u) & 0xFFu) * (1.0 / 255.0);
 		if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < 8192u) {
 			vec2 suv = v_uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
-			float a = texture(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv).a;
-			float thresh = float((mat.flags >> 8u) & 0xFFu) * (1.0 / 255.0);
-			if (a < thresh) {
-				discard;
-			}
+			a *= texture(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv).a;
+		}
+		float thresh = float((mat.flags >> 8u) & 0xFFu) * (1.0 / 255.0);
+		if (a < thresh) {
+			discard;
 		}
 	}
 	float depth = clamp(gl_FragCoord.z, 0.0, 1.0);

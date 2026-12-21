@@ -211,7 +211,7 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 	const uint64_t cur_epoch = RendererRD::VisbufPass::get_live_material_epoch();
 	uint32_t mat_id = p_surf->material->visbuf_mat_id;
 	if (p_surf->material->visbuf_mat_epoch != cur_epoch) {
-		mat_id = RendererRD::VisbufPass::resolve_live_material_id(p_surf->material->get_self());
+		mat_id = RendererRD::VisbufPass::resolve_live_material_id(p_surf->material->get_self(), sd->uses_vertex);
 		p_surf->material->visbuf_mat_id = mat_id;
 		p_surf->material->visbuf_mat_epoch = cur_epoch;
 	}
