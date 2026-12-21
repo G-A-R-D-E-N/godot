@@ -235,4 +235,41 @@ void prepare_linear_mips_item(const PreparedBatch &p_batch, int p_idx, BakeJobRe
 	r_prep.valid = true;
 }
 
+void prepare_encode_rgba8_mips_item(const PreparedBatch &p_batch, int p_idx, BakeJobResult &r_res, PreparedGpuJob &r_prep) {
+	const BakeJob &job = p_batch.jobs_ptr[p_idx];
+	const EncodeRgba8MipsJob &em = job.encode_mips;
+	const BakerShaderId bc_shader = format_to_bc_shader(em.format);
+	if (!is_valid_bake_format(em.format) || bc_shader == SHADER_MAX || !shader_mask_has(p_batch.ready_shader_mask, bc_shader)) {
+		BakerCpuBackend::execute_single_job(job, r_res);
+		return;
+	}
+	if (em.width <= 0 || em.height <= 0 || em.mip_count <= 0 || em.mip_count > compute_mip_count(em.width, em.height)) {
+		BakerCpuBackend::execute_single_job(job, r_res);
+		return;
+	}
+	const bool use_rdo = (em.format == FORMAT_BC7 && em.rdo_lambda > 0.0f &&
+			shader_mask_has(p_batch.ready_shader_mask, SHADER_BC_RDO_TILE_MATCH));
+	const JobBufferMetrics cm = compute_job_metrics(em.width, em.height, em.mip_count, em.format, false);
+	if (!cm.valid || static_cast<uint64_t>(em.rgba8_mip_chain.size()) != cm.rgba8_texels * 4ull) {
+		BakerCpuBackend::execute_single_job(job, r_res);
+		return;
+	}
+	const BudgetCheckSpec cspec{ MIP_FLAG_NONE, em.mip_count, false, use_rdo, p_batch.budget_bytes };
+	if (!metrics_fit_budget(cm, cspec)) {
+		BakerCpuBackend::execute_single_job(job, r_res);
+		return;
+	}
+	fill_prepared_common(r_prep, p_idx, job.job_id, em.width, em.height);
+	r_prep.mip_count = em.mip_count;
+	r_prep.format = em.format;
+	r_prep.mip_flags = MIP_FLAG_NONE;
+	r_prep.rdo_lambda = em.rdo_lambda;
+	r_prep.gpu_mip_gen = false;
+	r_prep.use_rdo = use_rdo;
+	r_prep.total_rgba8_texels = static_cast<uint32_t>(cm.rgba8_texels);
+	r_prep.total_bc_bytes = static_cast<uint32_t>(cm.bc_bytes);
+	r_prep.rgba8_chain = em.rgba8_mip_chain;
+	r_prep.valid = true;
+}
+
 } // namespace GardenBaker
