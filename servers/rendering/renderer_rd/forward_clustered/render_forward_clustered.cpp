@@ -1008,15 +1008,27 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	}
 	uint32_t lightmap_captures_used = 0;
 
-	Plane near_plane = Plane(-p_render_data->scene_data->cam_transform.basis.get_column(Vector3::AXIS_Z), p_render_data->scene_data->cam_transform.origin);
-	near_plane.d += p_render_data->scene_data->cam_projection.get_z_near();
-	float z_max = p_render_data->scene_data->cam_projection.get_z_far() - p_render_data->scene_data->cam_projection.get_z_near();
+	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
+	const bool cam_orthogonal = scene_data->cam_orthogonal;
+	const Vector3 cam_origin = scene_data->cam_transform.origin;
+	Plane near_plane = Plane(-scene_data->cam_transform.basis.get_column(Vector3::AXIS_Z), cam_origin);
+	near_plane.d += scene_data->cam_projection.get_z_near();
+	float z_max = scene_data->cam_projection.get_z_far() - scene_data->cam_projection.get_z_near();
+	const float inv_z_max_16 = z_max > 0.0f ? (16.0f / z_max) : 0.0f;
+	const bool need_lod = scene_data->screen_mesh_lod_threshold > 0.0;
+	const bool track_dynamic = p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS || p_pass_mode == PASS_MODE_COLOR;
+#ifdef DEBUG_ENABLED
+	const bool debug_overdraw = unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW);
+#else
+	const bool debug_overdraw = false;
+#endif
+	const uint64_t visbuf_epoch = visbuf_live ? RendererRD::VisbufPass::get_live_material_epoch() : 0;
 
 	const bool shadow_fill = p_pass_mode == PASS_MODE_SHADOW || p_pass_mode == PASS_MODE_SHADOW_DP;
 	const bool dither_fill = dithered_instance_fade && (p_pass_mode == PASS_MODE_COLOR || (shadow_fill && p_shadow_fade != SHADOW_FADE_NONE));
 	const bool range_fade = !dither_fill || !shadow_fill || p_shadow_fade == SHADOW_FADE_FULL;
-	const Vector3 &fade_origin = dither_fill ? p_render_data->scene_data->main_cam_transform.origin : p_render_data->scene_data->cam_transform.origin;
-	const float fade_scale = shadow_fill && !dither_fill ? 1.0f : p_render_data->scene_data->visibility_range_scale;
+	const Vector3 &fade_origin = dither_fill ? scene_data->main_cam_transform.origin : cam_origin;
+	const float fade_scale = shadow_fill && !dither_fill ? 1.0f : scene_data->visibility_range_scale;
 
 	RenderList *rl = &render_list[p_render_list];
 	_update_dirty_geometry_instances();
@@ -1032,11 +1044,12 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 	//fill list
 
-	for (int i = 0; i < (int)p_render_data->instances->size(); i++) {
+	const int instance_count = (int)p_render_data->instances->size();
+	for (int i = 0; i < instance_count; i++) {
 		GeometryInstanceForwardClustered *inst = static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[i]);
 
 		Vector3 center = inst->transform.origin;
-		if (p_render_data->scene_data->cam_orthogonal) {
+		if (cam_orthogonal) {
 			if (inst->use_aabb_center) {
 				center = inst->transformed_aabb.get_support(-near_plane.normal);
 			}
@@ -1045,9 +1058,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			if (inst->use_aabb_center) {
 				center = inst->transformed_aabb.position + (inst->transformed_aabb.size * 0.5);
 			}
-			inst->depth = p_render_data->scene_data->cam_transform.origin.distance_to(center) - inst->sorting_offset;
+			inst->depth = cam_origin.distance_to(center) - inst->sorting_offset;
 		}
-		uint32_t depth_layer = CLAMP(int(inst->depth * 16 / z_max), 0, 15);
+		uint32_t depth_layer = CLAMP(int(inst->depth * inv_z_max_16), 0, 15);
 
 		uint32_t flags = inst->base_flags; //fill flags if appropriate
 
@@ -1137,7 +1150,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					inst->gi_offset_cache = 0xFFFFFFFF;
 				}
 			}
-			if (p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS || p_pass_mode == PASS_MODE_COLOR) {
+			if (track_dynamic) {
 				bool transform_changed = inst->transform_status == GeometryInstanceForwardClustered::TransformStatus::MOVED;
 				bool has_mesh_instance = inst->mesh_instance.is_valid();
 				bool uses_particles = inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES;
@@ -1154,7 +1167,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 		GeometryInstanceSurfaceDataCache *surf = inst->surface_caches;
 
-		const bool need_lod = p_render_data->scene_data->screen_mesh_lod_threshold > 0.0;
 		float lod_distance = -1.0f;
 		if (unlikely(inst->prev_transform_change_frame == 0xFFFFFFFF)) {
 			inst->prev_transform_change_frame = frame;
@@ -1162,11 +1174,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			inst->prev_transform = inst->transform;
 			inst->transform_status = GeometryInstanceForwardClustered::TransformStatus::NONE;
 		}
-#ifdef DEBUG_ENABLED
-		const bool debug_overdraw = unlikely(get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_OVERDRAW);
-#else
-		const bool debug_overdraw = false;
-#endif
 		static constexpr uint32_t VB_SKIP = GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA | GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS | GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_BACK_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
 		const bool vb_inst_ok = visbuf_live && !debug_overdraw && !uses_lightmap && !(p_using_motion_pass && uses_motion) && (fade_alpha >= FADE_ALPHA_PASS_THRESHOLD || inst->dithered_fade_cache);
 
@@ -1178,7 +1185,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			bool visbuf_tried = false;
 			if (vb_inst_ok && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && (surf->flags & (VB_SKIP | (p_using_motion_pass ? GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR : 0u))) == 0) {
 				visbuf_tried = true;
-				if (_try_submit_visbuf_surface(inst, surf, fade_alpha)) {
+				if (_try_submit_visbuf_surface(inst, surf, fade_alpha, mesh_storage, visbuf_epoch)) {
 					surf->sort.lod_index = 0;
 					surf->sort.depth_layer = depth_layer;
 					surf->color_pass_inclusion_mask = 0;
@@ -1230,7 +1237,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				}
 
 				if (!force_alpha && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
-					if (!visbuf_live || visbuf_tried || !_try_submit_visbuf_surface(inst, surf, fade_alpha)) {
+					if (!visbuf_live || visbuf_tried || !_try_submit_visbuf_surface(inst, surf, fade_alpha, mesh_storage, visbuf_epoch)) {
 						rl->add_element(surf);
 					}
 				}
