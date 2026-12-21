@@ -330,7 +330,8 @@ TEST_CASE("[ShadowCache] In-range visibility_range_end caster bakes statically a
 	};
 	FakeInst inst;
 	CHECK_FALSE(is_range_end_dynamic_for_cascade(&inst, 45.0, 20.0));
-	CHECK(is_range_end_dynamic_for_cascade(&inst, 45.0, 70.0));
+	CHECK_FALSE(is_range_end_dynamic_for_cascade(&inst, 200.0, 30.0, inst.visibility_range_end_margin));
+	CHECK(is_range_end_dynamic_for_cascade(&inst, 45.0, 72.0, inst.visibility_range_end_margin));
 
 	struct FakeCascade {
 		bool static_cache_hit = false;
