@@ -213,6 +213,7 @@ public:
 	Dictionary bake_detail_mask_v1(const Dictionary &p_spec);
 	Dictionary bake_ground_occlusion_v1(const Dictionary &p_spec);
 	Dictionary find_air_pockets_v1(const Dictionary &p_spec);
+	Dictionary find_air_pockets_placed_v1(const Dictionary &p_spec);
 	Dictionary bake_hair_strands_v1(const Dictionary &p_spec);
 	Dictionary bake_hlod_ao_self_v1(const Dictionary &p_spec);
 	Dictionary bake_hlod_mips_v1(const Dictionary &p_spec);
