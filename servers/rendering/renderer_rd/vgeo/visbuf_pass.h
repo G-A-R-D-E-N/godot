@@ -105,7 +105,8 @@ private:
 	enum AtomicVariant {
 		ATOMIC_VARIANT_R32_PAIR = 0,
 		ATOMIC_VARIANT_R64 = 1,
-		ATOMIC_VARIANT_MAX = 2,
+		ATOMIC_VARIANT_HW_ROP = 2,
+		ATOMIC_VARIANT_MAX = 3,
 	};
 
 	struct ClassifyHizUBO {
@@ -271,6 +272,9 @@ private:
 	Size2i empty_hw_fb_size;
 	RID depth_export_framebuffer;
 	RID depth_export_texture;
+	RID hw_rop_framebuffer;
+	RID hw_rop_payload_texture;
+	RID hw_rop_depth_texture;
 
 	struct CachedPassSet {
 		RID set;
@@ -314,10 +318,13 @@ private:
 
 	static void _store_projection(const Projection &p_proj, float r_out[16]);
 	bool _probe_int64_image_atomics() const;
+	bool _use_hw_rop() const { return !is_visbuf_sw_raster_enabled(); }
+	int _active_variant() const { return _use_hw_rop() ? ATOMIC_VARIANT_HW_ROP : (use_int64_atomics ? ATOMIC_VARIANT_R64 : ATOMIC_VARIANT_R32_PAIR); }
 	void _ensure_cluster_buffers(uint32_t p_cluster_capacity);
 	void _ensure_tile_buffers(const Size2i &p_viewport_size);
 	void _ensure_empty_hw_framebuffer(const Size2i &p_viewport_size);
 	RID _ensure_depth_export_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
+	RID _ensure_hw_rop_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
 	void _ensure_live_proxy_buffers();
 	bool _populate_live_scene_batch(RenderDataRD *p_render_data, const FrameParams &p_frame, SceneInputs &r_inputs, uint32_t &r_hw_count, uint32_t &r_sw_count);
 	void _log_telemetry(const Size2i &p_viewport_size);

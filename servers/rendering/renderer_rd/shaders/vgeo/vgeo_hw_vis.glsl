@@ -101,7 +101,9 @@ layout(location = 2) flat in uint v_mat_id;
 layout(location = 3) flat in uint v_alpha_clip;
 layout(location = 4) in vec2 v_uv;
 
-#ifdef USE_INT64_ATOMIC
+#ifdef USE_HW_ROP
+layout(location = 0) out uint out_payload;
+#elif defined(USE_INT64_ATOMIC)
 layout(r64ui, set = 0, binding = 5) uniform u64image2D visbuf_u64;
 #else
 layout(r32ui, set = 0, binding = 5) uniform uimage2D visbuf_depth_u32;
@@ -139,12 +141,13 @@ void main() {
 			discard;
 		}
 	}
+#ifdef USE_HW_ROP
+	out_payload = v_vis_payload + 1u;
+#elif defined(USE_INT64_ATOMIC)
 	float depth = clamp(gl_FragCoord.z, 0.0, 1.0);
 	if (depth <= 0.0) {
 		return;
 	}
-
-#ifdef USE_INT64_ATOMIC
 	uint64_t packed = (uint64_t(floatBitsToUint(depth)) << 32ul) | uint64_t(v_vis_payload);
 	imageAtomicMax(visbuf_u64, pixel, packed);
 #endif

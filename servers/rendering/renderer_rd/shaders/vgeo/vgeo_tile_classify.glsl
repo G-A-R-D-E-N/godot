@@ -13,7 +13,9 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-#ifdef USE_INT64_ATOMIC
+#ifdef USE_HW_ROP
+layout(r32ui, set = 0, binding = 0) uniform readonly uimage2D visbuf_payload_u32;
+#elif defined(USE_INT64_ATOMIC)
 layout(r64ui, set = 0, binding = 0) uniform readonly u64image2D visbuf_u64;
 #else
 layout(r32ui, set = 0, binding = 0) uniform readonly uimage2D visbuf_depth_u32;
@@ -53,7 +55,15 @@ shared uint s_mask_lo;
 shared uint s_mask_hi;
 
 bool fetch_vis_payload(ivec2 p_pixel, out uint r_payload) {
-#ifdef USE_INT64_ATOMIC
+#ifdef USE_HW_ROP
+	uint raw = imageLoad(visbuf_payload_u32, p_pixel).r;
+	if (raw == 0u) {
+		r_payload = 0u;
+		return false;
+	}
+	r_payload = raw - 1u;
+	return true;
+#elif defined(USE_INT64_ATOMIC)
 	uint64_t packed = imageLoad(visbuf_u64, p_pixel).r;
 	if (packed == 0ul) {
 		r_payload = 0u;
