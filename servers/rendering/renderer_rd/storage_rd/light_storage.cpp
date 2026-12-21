@@ -1031,6 +1031,11 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 		}
 	}
 
+	RendererSceneRenderRD *scene_render = RendererSceneRenderRD::get_singleton();
+	const bool physical_units = scene_render->is_using_physical_light_units();
+	const float exposure_norm = p_render_data->camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes) : 1.0f;
+	const uint64_t frame_number = RSG::rasterizer->get_frame_number();
+
 	for (int i = 0; i < (int)p_lights.size(); i++) {
 		LightInstance *light_instance = light_instance_owner.get_or_null(p_lights[i]);
 		if (!light_instance) {
@@ -1050,7 +1055,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 				Transform3D light_transform = light_instance->transform;
 
-				Vector3 direction = inverse_transform.basis.xform(light_transform.basis.xform(Vector3(0, 0, 1))).normalized();
+				Vector3 direction = inverse_transform.basis.xform(light_transform.basis.get_column(Vector3::AXIS_Z)).normalized();
 
 				light_data.direction[0] = direction.x;
 				light_data.direction[1] = direction.y;
@@ -1058,11 +1063,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 
 				float sign = light->negative ? -1 : 1;
 
-				light_data.energy = light_render_energy(sign * light->param[RSE::LIGHT_PARAM_ENERGY], light->param[RSE::LIGHT_PARAM_INTENSITY], RSE::LIGHT_DIRECTIONAL, RendererSceneRenderRD::get_singleton()->is_using_physical_light_units());
-
-				if (p_render_data->camera_attributes.is_valid()) {
-					light_data.energy *= RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
-				}
+				light_data.energy = light_render_energy(sign * light->param[RSE::LIGHT_PARAM_ENERGY], light->param[RSE::LIGHT_PARAM_INTENSITY], RSE::LIGHT_DIRECTIONAL, physical_units) * exposure_norm;
 
 				Color linear_col = light->color.srgb_to_linear();
 				light_data.color[0] = linear_col.r;
@@ -1258,7 +1259,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			}
 		}
 
-		light_instance->last_pass = RSG::rasterizer->get_frame_number();
+		light_instance->last_pass = frame_number;
 	}
 
 	if (omni_light_count) {
@@ -1277,6 +1278,8 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 	}
 
 	bool using_forward_ids = forward_id_storage->uses_forward_ids();
+	const bool has_shadow_atlas = p_using_shadows && owns_shadow_atlas(p_shadow_atlas);
+	const float shadows_quality_radius = scene_render->shadows_quality_radius_get();
 
 #ifdef MODULE_GARDENCORE_ENABLED
 	const bool direct_lights_enabled = !using_forward_ids && GLOBAL_GET_CACHED(bool, "rendering/global_illumination/direct/enabled") && garden_ray_scene_is_needed();
@@ -1354,11 +1357,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			}
 		}
 
-		float energy = light_render_energy(sign * light->param[RSE::LIGHT_PARAM_ENERGY] * fade, light->param[RSE::LIGHT_PARAM_INTENSITY], type, RendererSceneRenderRD::get_singleton()->is_using_physical_light_units());
-
-		if (p_render_data->camera_attributes.is_valid()) {
-			energy *= RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
-		}
+		float energy = light_render_energy(sign * light->param[RSE::LIGHT_PARAM_ENERGY] * fade, light->param[RSE::LIGHT_PARAM_INTENSITY], type, physical_units) * exposure_norm;
 
 		light_data.color[0] = linear_col.r * energy;
 		light_data.color[1] = linear_col.g * energy;
@@ -1375,22 +1374,25 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 		light_data.position[1] = pos.y;
 		light_data.position[2] = pos.z;
 
-		Vector3 direction = inverse_transform.basis.xform(light_transform.basis.xform(Vector3(0, 0, -1))).normalized();
+		if (type != RSE::LIGHT_OMNI) {
+			Vector3 direction = inverse_transform.basis.xform(-light_transform.basis.get_column(Vector3::AXIS_Z)).normalized();
 
-		light_data.direction[0] = direction.x;
-		light_data.direction[1] = direction.y;
-		light_data.direction[2] = direction.z;
+			light_data.direction[0] = direction.x;
+			light_data.direction[1] = direction.y;
+			light_data.direction[2] = direction.z;
+		}
 
 		float size = light->param[RSE::LIGHT_PARAM_SIZE];
 
 		light_data.size = size;
 
-		light_data.inv_spot_attenuation = 1.0f / light->param[RSE::LIGHT_PARAM_SPOT_ATTENUATION];
 		float spot_angle = light->param[RSE::LIGHT_PARAM_SPOT_ANGLE];
-		light_data.cos_spot_angle = Math::cos(Math::deg_to_rad(spot_angle));
-		if (type == RSE::LIGHT_AREA) {
-			Vector3 area_vec_a = inverse_transform.basis.xform(light_transform.basis.xform(Vector3(1, 0, 0))).normalized() * area_size.x;
-			Vector3 area_vec_b = inverse_transform.basis.xform(light_transform.basis.xform(Vector3(0, 1, 0))).normalized() * area_size.y;
+		if (type == RSE::LIGHT_SPOT) {
+			light_data.inv_spot_attenuation = 1.0f / light->param[RSE::LIGHT_PARAM_SPOT_ATTENUATION];
+			light_data.cos_spot_angle = Math::cos(Math::deg_to_rad(spot_angle));
+		} else if (type == RSE::LIGHT_AREA) {
+			Vector3 area_vec_a = inverse_transform.basis.xform(light_transform.basis.get_column(Vector3::AXIS_X)).normalized() * area_size.x;
+			Vector3 area_vec_b = inverse_transform.basis.xform(light_transform.basis.get_column(Vector3::AXIS_Y)).normalized() * area_size.y;
 
 			light_data.area_width[0] = area_vec_a.x;
 			light_data.area_width[1] = area_vec_a.y;
@@ -1496,8 +1498,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 		}
 
 		const bool needs_shadow =
-				p_using_shadows &&
-				owns_shadow_atlas(p_shadow_atlas) &&
+				has_shadow_atlas &&
 				shadow_atlas_owns_light_instance(p_shadow_atlas, light_instance->self) &&
 				light->shadow;
 
@@ -1573,7 +1574,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					light_data.soft_shadow_size = size;
 				} else {
 					light_data.soft_shadow_size = 0.0;
-					light_data.soft_shadow_scale *= RendererSceneRenderRD::get_singleton()->shadows_quality_radius_get(); // Only use quality radius for PCF
+					light_data.soft_shadow_scale *= shadows_quality_radius;
 				}
 
 				light_data.direction[0] = omni_offset.x * float(rect.size.width);
@@ -1585,7 +1586,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					light_data.soft_shadow_size = light_data.size;
 				} else {
 					light_data.soft_shadow_size = 0.0;
-					light_data.soft_shadow_scale *= RendererSceneRenderRD::get_singleton()->shadows_quality_radius_get(); // Only use quality radius for PCF
+					light_data.soft_shadow_scale *= shadows_quality_radius;
 				}
 			} else if (type == RSE::LIGHT_SPOT) {
 				if (size > 0.0 && light_data.soft_shadow_scale > 0.0) {
@@ -1595,7 +1596,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 					light_data.soft_shadow_size = (size * 0.5 / radius) / (half_np / cm.get_z_near()) * rect.size.width;
 				} else {
 					light_data.soft_shadow_size = 0.0;
-					light_data.soft_shadow_scale *= RendererSceneRenderRD::get_singleton()->shadows_quality_radius_get(); // Only use quality radius for PCF
+					light_data.soft_shadow_scale *= shadows_quality_radius;
 				}
 				light_data.shadow_bias *= MAX(light_data.soft_shadow_scale, 1.0f);
 			}
