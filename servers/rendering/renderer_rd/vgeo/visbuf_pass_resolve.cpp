@@ -568,8 +568,8 @@ uint64_t VisbufPass::get_live_material_epoch() {
 	return singleton ? singleton->material_table.get_current_epoch() : 0u;
 }
 
-uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid, bool p_uses_vertex) {
-	return singleton ? singleton->material_table.get_or_register_material(p_material_rid, p_uses_vertex) : UINT32_MAX;
+uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip) {
+	return singleton ? singleton->material_table.get_or_register_material(p_material_rid, p_uses_vertex, p_alpha_clip) : UINT32_MAX;
 }
 
 bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip, uint32_t p_cached_mat_id) {
@@ -579,7 +579,7 @@ bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_m
 	if (singleton->pending_instances.size() >= MAX_LIVE_INSTANCES || singleton->pending_cluster_total + p_meshlet_count > MAX_LIVE_CLUSTERS) {
 		return false;
 	}
-	const uint32_t mat_id = (p_cached_mat_id != UINT32_MAX) ? p_cached_mat_id : singleton->material_table.get_or_register_material(p_material_rid);
+	const uint32_t mat_id = (p_cached_mat_id != UINT32_MAX) ? p_cached_mat_id : singleton->material_table.get_or_register_material(p_material_rid, false, p_alpha_clip);
 	if (mat_id == UINT32_MAX) {
 		return false;
 	}

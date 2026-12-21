@@ -103,7 +103,9 @@ void VisbufMaterialTable::cleanup() {
 	texture_to_slot.clear();
 	uploaded_materials = 0;
 	dirty_material_min = UINT32_MAX;
+	hw_uploaded_textures = 0;
 	bindless_dirty = true;
+	hw_bindless_dirty = true;
 }
 
 uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
@@ -374,12 +376,19 @@ void VisbufMaterialTable::begin_frame() {
 	last_material_epoch = cur_epoch;
 }
 
-uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool p_uses_vertex) {
+void VisbufMaterialTable::_mark_hw_bindless_if_needed(const VisbufMaterialDescGpu &p_desc, bool p_alpha_clip) {
+	if (p_alpha_clip && (p_desc.flags & MAT_FLAG_HAS_ALBEDO_TEX) != 0u && p_desc.albedo_tex_index >= hw_uploaded_textures) {
+		hw_bindless_dirty = true;
+	}
+}
+
+uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip) {
 	if (p_material_rid.is_null()) {
 		return UINT32_MAX;
 	}
 	if (!material_epoch_changed) {
 		if (const uint32_t *existing = material_to_id.getptr(p_material_rid)) {
+			_mark_hw_bindless_if_needed(materials[*existing], p_alpha_clip);
 			return *existing;
 		}
 		if (rejected_materials.has(p_material_rid)) {
@@ -397,6 +406,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 	if (const uint32_t *existing = material_to_id.getptr(p_material_rid)) {
 		const uint32_t id = *existing;
 		if (material_versions[id] == cur_ver) {
+			_mark_hw_bindless_if_needed(materials[id], p_alpha_clip);
 			return id;
 		}
 		VisbufMaterialDescGpu desc = {};
@@ -407,6 +417,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 		materials[id] = desc;
 		material_versions[id] = cur_ver;
 		dirty_material_min = MIN(dirty_material_min, id);
+		_mark_hw_bindless_if_needed(desc, p_alpha_clip);
 		return id;
 	}
 	if (const uint32_t *rej_ver = rejected_materials.getptr(p_material_rid)) {
@@ -427,6 +438,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 	materials.push_back(desc);
 	material_versions.push_back(cur_ver);
 	material_to_id.insert(p_material_rid, id);
+	_mark_hw_bindless_if_needed(desc, p_alpha_clip);
 	return id;
 }
 
@@ -465,37 +477,41 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shade
 		linear_sampler = rd->sampler_create(ss);
 	}
 
-	if (bindless_dirty || bindless_uniform_set.is_null() || bindless_shader != p_resolve_shader || (p_hw_shader.is_valid() && (hw_bindless_uniform_set.is_null() || hw_bindless_shader != p_hw_shader))) {
-		if (bindless_uniform_set.is_valid()) {
-			rd->free_rid(bindless_uniform_set);
-			bindless_uniform_set = RID();
-		}
-		if (hw_bindless_uniform_set.is_valid()) {
-			rd->free_rid(hw_bindless_uniform_set);
-			hw_bindless_uniform_set = RID();
-		}
+	const bool need_resolve = bindless_dirty || bindless_uniform_set.is_null() || bindless_shader != p_resolve_shader;
+	const bool need_hw = p_hw_shader.is_valid() && (hw_bindless_dirty || hw_bindless_uniform_set.is_null() || hw_bindless_shader != p_hw_shader);
+	if (need_resolve || need_hw) {
 		const RID default_white = ts->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 		const uint32_t live_count = MIN(texture_rids.size(), MAX_BINDLESS_TEXTURES);
-		Vector<RD::Uniform> uniforms;
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 0, linear_sampler));
-		RD::Uniform u_tex;
-		u_tex.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u_tex.binding = 1;
+		Vector<RID> tex_ids;
+		tex_ids.resize(MAX_BINDLESS_TEXTURES);
+		RID *dst = tex_ids.ptrw();
 		for (uint32_t i = 0; i < live_count; i++) {
-			u_tex.append_id((texture_rids[i].is_valid() && rd->texture_is_valid(texture_rids[i])) ? texture_rids[i] : default_white);
+			dst[i] = (texture_rids[i].is_valid() && rd->texture_is_valid(texture_rids[i])) ? texture_rids[i] : default_white;
 		}
 		for (uint32_t i = live_count; i < MAX_BINDLESS_TEXTURES; i++) {
-			u_tex.append_id(default_white);
+			dst[i] = default_white;
 		}
-		uniforms.push_back(u_tex);
+		Vector<RD::Uniform> uniforms;
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 0, linear_sampler));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, tex_ids));
 
-		bindless_uniform_set = rd->uniform_set_create(uniforms, p_resolve_shader, 1);
-		bindless_shader = p_resolve_shader;
-		if (p_hw_shader.is_valid()) {
+		if (need_resolve) {
+			if (bindless_uniform_set.is_valid()) {
+				rd->free_rid(bindless_uniform_set);
+			}
+			bindless_uniform_set = rd->uniform_set_create(uniforms, p_resolve_shader, 1);
+			bindless_shader = p_resolve_shader;
+			bindless_dirty = false;
+		}
+		if (need_hw) {
+			if (hw_bindless_uniform_set.is_valid()) {
+				rd->free_rid(hw_bindless_uniform_set);
+			}
 			hw_bindless_uniform_set = rd->uniform_set_create(uniforms, p_hw_shader, 1);
 			hw_bindless_shader = p_hw_shader;
+			hw_uploaded_textures = live_count;
+			hw_bindless_dirty = false;
 		}
-		bindless_dirty = false;
 	}
 
 	return bindless_uniform_set.is_valid() && (p_hw_shader.is_null() || hw_bindless_uniform_set.is_valid());
