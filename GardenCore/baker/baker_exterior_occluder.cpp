@@ -392,10 +392,13 @@ ExteriorOccluderMesh occluder_build(const std::vector<OccluderVec3> &p_corners, 
 	return mesh;
 }
 
-// C# `float.ToString("0.###", InvariantCulture)`: 7 significant digits, then half-up at the third decimal; a result of zero has no sign.
+// C# `float.ToString("0.###", InvariantCulture)`: 7 significant digits, then half-up at the third decimal; a zero result keeps the sign of a negative input ("-0").
 std::string occluder_format_float(float p_value) {
-	if (p_value == 0.0f || !std::isfinite(p_value)) {
+	if (!std::isfinite(p_value)) {
 		return "0";
+	}
+	if (p_value == 0.0f) {
+		return std::signbit(p_value) ? "-0" : "0";
 	}
 	char buf[40];
 	std::snprintf(buf, sizeof(buf), "%.6e", double(p_value));
@@ -427,7 +430,7 @@ std::string occluder_format_float(float p_value) {
 		count--;
 	}
 	if (count == 0) {
-		return "0";
+		return negative ? "-0" : "0";
 	}
 	std::string out;
 	if (negative) {

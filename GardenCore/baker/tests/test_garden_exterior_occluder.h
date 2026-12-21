@@ -59,14 +59,14 @@ inline void add_quad(std::vector<OccluderVec3> &r_corners, float p_x0, float p_y
 
 TEST_CASE("[GardenTextureBaker] Exterior occluder float text matches C# ToString(\"0.###\")") {
 	CHECK(GardenBaker::occluder_format_float(0.0f) == "0");
-	CHECK(GardenBaker::occluder_format_float(-0.0f) == "0");
+	CHECK(GardenBaker::occluder_format_float(-0.0f) == "-0");
 	CHECK(GardenBaker::occluder_format_float(1.5f) == "1.5");
 	CHECK(GardenBaker::occluder_format_float(-1.5f) == "-1.5");
 	CHECK(GardenBaker::occluder_format_float(100.0f) == "100");
 	CHECK(GardenBaker::occluder_format_float(0.1f) == "0.1");
 	CHECK(GardenBaker::occluder_format_float(0.001f) == "0.001");
 	CHECK(GardenBaker::occluder_format_float(0.0004f) == "0");
-	CHECK(GardenBaker::occluder_format_float(-0.0004f) == "0");
+	CHECK(GardenBaker::occluder_format_float(-0.0004f) == "-0");
 	CHECK(GardenBaker::occluder_format_float(0.0006f) == "0.001");
 	CHECK(GardenBaker::occluder_format_float(-0.0006f) == "-0.001");
 	CHECK(GardenBaker::occluder_format_float(0.9996f) == "1");
