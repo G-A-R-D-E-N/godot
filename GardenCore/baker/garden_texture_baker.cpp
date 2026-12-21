@@ -31,6 +31,7 @@
 #include "garden_texture_baker.h"
 
 #include "baker_dds_codec.h"
+#include "baker_anim_gpak.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
@@ -423,6 +424,10 @@ GardenBaker::IBakerBackend *GardenTextureBaker::_get_active_backend() {
 	return active_backend;
 }
 
+Dictionary GardenTextureBaker::compile_animation_clips_v1(const Array &p_entries, const Dictionary &p_options) {
+	return GardenBaker::execute_animation_clips_compile_v1(p_entries, p_options);
+}
+
 void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_backend"), &GardenTextureBaker::get_backend);
 	ClassDB::bind_method(D_METHOD("get_backend_name"), &GardenTextureBaker::get_backend_name);
@@ -560,6 +565,11 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("build_skinned_parts_v1", "spec"),
 			&GardenTextureBaker::build_skinned_parts_v1);
+
+	ClassDB::bind_method(
+			D_METHOD("compile_animation_clips_v1", "entries", "options"),
+			&GardenTextureBaker::compile_animation_clips_v1,
+			DEFVAL(Dictionary()));
 
 	ClassDB::bind_method(
 			D_METHOD("land_repair_saturated_tails", "spec"),
