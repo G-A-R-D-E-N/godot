@@ -220,6 +220,9 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		r_desc = sdesc;
 		return true;
 	}
+	if (p_uses_vertex && ms->material_get_declared_param(p_material_rid, SNAME("depth_offset")).get_type() == Variant::NIL) {
+		return false;
+	}
 	if (_read_float(ms->material_get_declared_param(p_material_rid, SNAME("emission_luminance")), 0.0f) > 0.001f ||
 			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("transmission_weight")), 0.0f) > 0.001f ||
 			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("subsurface_weight")), 0.0f) > 0.001f ||
