@@ -459,20 +459,23 @@ void ClusterBuilderRD::bake_cluster() {
 		// Clear render buffer.
 		RD::get_singleton()->buffer_clear(cluster_render_buffer, 0, cluster_render_buffer_size);
 
-		{ // Fill state uniform.
-
-			StateUniform state;
+		{
+			StateUniform state = {};
 
 			RendererRD::MaterialStorage::store_camera(adjusted_projection, state.projection);
 			state.inv_z_far = 1.0 / z_far;
 			state.screen_to_clusters_shift = Math::get_shift_from_power_of_2(cluster_size);
-			state.screen_to_clusters_shift -= divisor; //screen is smaller, shift one less
+			state.screen_to_clusters_shift -= divisor;
 
 			state.cluster_screen_width = cluster_screen_size.x;
 			state.cluster_depth_offset = (render_element_max / 32);
 			state.cluster_data_size = state.cluster_depth_offset + render_element_max;
 
-			RD::get_singleton()->buffer_update(state_uniform, 0, sizeof(StateUniform), &state);
+			if (!state_uniform_initialized || memcmp(&state, &last_state, sizeof(StateUniform)) != 0) {
+				RD::get_singleton()->buffer_update(state_uniform, 0, sizeof(StateUniform), &state);
+				last_state = state;
+				state_uniform_initialized = true;
+			}
 		}
 
 		// Update instances.

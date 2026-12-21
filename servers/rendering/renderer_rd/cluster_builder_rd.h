@@ -226,6 +226,8 @@ private:
 	};
 
 	RID state_uniform;
+	StateUniform last_state = {};
+	bool state_uniform_initialized = false;
 
 	RID debug_uniform_set;
 
