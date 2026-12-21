@@ -117,5 +117,6 @@ Dictionary GardenTextureBaker::bake_hair_strands_v1(const Dictionary &p_spec) {
 }
 
 Dictionary GardenTextureBaker::bake_hlod_layers_v1(const Dictionary &p_spec) {
-	return GardenBaker::bake_hlod_layers_v1(p_spec);
+	const bool use_gpu = bool(p_spec.get("use_gpu", true));
+	return GardenBaker::bake_hlod_layers_v1(p_spec, use_gpu ? _get_active_backend() : nullptr);
 }

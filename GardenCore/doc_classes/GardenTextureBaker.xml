@@ -331,6 +331,15 @@
 				Rasters placed meshes into far shadow height texels. [param spec] holds [code]positions[/code], [code]mesh_triangle_counts[/code], [code]placement_meshes[/code], [code]matrices[/code], [code]min_cell_x[/code], [code]min_cell_y[/code], [code]max_cell_x[/code], [code]max_cell_y[/code], [code]cell_metres[/code], [code]texel_metres[/code], [code]texels_per_cell[/code], [code]sub_samples[/code], [code]spacing[/code] and optional [code]tests[/code] ([code]uvs[/code], [code]alphas[/code], [code]tri_test[/code], [code]test_mask[/code], [code]test_channel[/code], [code]test_threshold[/code], [code]test_dither[/code], [code]masks[/code], [code]mask_size[/code], [code]mask_channels[/code]). Returns [code]top[/code], [code]bottom[/code], [code]mask[/code] and [code]samples[/code], or an empty [Dictionary] when the input is rejected.
 			</description>
 		</method>
+		<method name="find_air_pockets_placed_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Gathers placed reference meshes and finds air pockets in one call. Meshes are kept in a native registry keyed by the caller's integer id: [param spec] carries [code]new_mesh_ids[/code], [code]new_mesh_tris[/code] ([PackedInt32Array]), [code]new_corners[/code] ([PackedFloat32Array], 9 values per triangle), [code]new_flags[/code] and [code]new_opacity[/code] ([PackedByteArray], one per triangle) for meshes the registry may not hold, then [code]placement_meshes[/code] ([PackedInt32Array]) and [code]placement_matrices[/code] ([PackedFloat64Array], 12 per placement: three basis rows, then the origin). Each corner is transformed in double precision and rounded to float, in placement order.
+				The search box is derived from the gathered triangles: [code]region_size[/code], [code]margin[/code], [code]floor[/code] and [code]headroom[/code] are required, and with [code]ground_heights[/code] the box is clamped to the height range. The remaining keys are those of [method find_air_pockets_v1]. [code]return_scene[/code] adds [code]scene_corners[/code], [code]scene_flags[/code], [code]scene_opacity[/code] and [code]scene_bounds[/code] to the result.
+				Returns the [method find_air_pockets_v1] result plus [code]tri_count[/code]. When a placement names an id the registry does not hold, returns [code]ok = false[/code] with [code]missing[/code]; resend those meshes in [code]new_*[/code]. Unused meshes are dropped when the registry grows past its cap.
+			</description>
+		</method>
 		<method name="find_air_pockets_v1">
 			<return type="Dictionary" />
 			<param index="0" name="spec" type="Dictionary" />
@@ -456,7 +465,7 @@
 			<description>
 				Reads the placed references of one exterior cell straight from the loaded Radicle environment, without building any nodes. Read only; safe to call from several threads because the Radicle environment is immutable.
 				[param spec] requires [code]radicle_lib_path[/code] (the same Radicle library the managed side loaded), [code]env_handle[/code] (the native environment pointer as an integer), [code]worldspace_plugin[/code] and [code]worldspace_local_id[/code] (the worldspace form), [code]grid_x[/code] and [code]grid_y[/code].
-				Returns [code]ok[/code], [code]version[/code], [code]found[/code] (false when no cell sits at that grid), [code]cell_key[/code], [code]count[/code] and [code]refs[/code], an [Array] of [Dictionary] with [code]key[/code], [code]base_key[/code] (both as [code]LOCALID:plugin[/code]), [code]record_type[/code], [code]editor_id[/code], [code]model_path[/code], [code]position[/code], [code]rotation[/code] ([Vector3]), [code]scale[/code], [code]persistent[/code] and [code]initially_disabled[/code]; or [code]ok = false[/code] with [code]error[/code].
+				Returns [code]ok[/code], [code]version[/code], [code]found[/code] (false when no cell sits at that grid), [code]cell_key[/code] (only present when [code]found[/code] is true), [code]count[/code] and [code]refs[/code], an [Array] of [Dictionary] with [code]key[/code], [code]base_key[/code] (both as [code]LOCALID:plugin[/code]; [code]base_key[/code] is an empty string when the reference has no base), [code]record_type[/code], [code]editor_id[/code], [code]model_path[/code], [code]position[/code], [code]rotation[/code] ([Vector3]), [code]scale[/code], [code]persistent[/code] and [code]initially_disabled[/code]; or [code]ok = false[/code] with [code]error[/code].
 			</description>
 		</method>
 		<method name="rebake_hlod_atlas_v1">
@@ -552,6 +561,13 @@
 			<param index="0" name="spec" type="Dictionary" />
 			<description>
 				Bakes the worldspace cells described by [param spec] and returns a Dictionary of results.
+			</description>
+		</method>
+		<method name="build_navmesh_scene">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds the navmesh scene described by [param spec] and returns a Dictionary with [code]ok[/code], the packed [code]scene[/code] and the region, link and skip counts. On failure [code]ok[/code] is [code]false[/code] and [code]error[/code] says why.
 			</description>
 		</method>
 		<method name="select_hlod_nodes_batch">
