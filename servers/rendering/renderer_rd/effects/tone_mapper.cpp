@@ -226,13 +226,13 @@ void ToneMapper::tonemapper(RID p_source_color, RID p_dst_framebuffer, const Ton
 		RD::get_singleton()->buffer_update(tonemap.local_exposure_uniforms, 0, sizeof(LocalExposureUniforms), &local);
 	}
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
-	RD::Uniform u_local_grid(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>({ default_sampler, use_local_exposure ? p_settings.local_exposure_grid : texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE) }));
-	RD::Uniform u_local_wide(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, Vector<RID>({ default_sampler, use_local_exposure ? p_settings.local_exposure_wide : texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE) }));
+	RD::Uniform u_local_grid(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, default_sampler, use_local_exposure ? p_settings.local_exposure_grid : texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
+	RD::Uniform u_local_wide(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, default_sampler, use_local_exposure ? p_settings.local_exposure_wide : texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
 	RD::Uniform u_local_uniforms(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 3, tonemap.local_exposure_uniforms);
 	const bool use_local_median = use_local_exposure && p_settings.local_exposure_median.is_valid();
-	RD::Uniform u_local_median(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, Vector<RID>({ nearest_sampler, use_local_median ? p_settings.local_exposure_median : texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE) }));
+	RD::Uniform u_local_median(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 4, nearest_sampler, use_local_median ? p_settings.local_exposure_median : texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
 
-	RD::Uniform u_source_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ p_settings.bilinear_filtering ? default_sampler : nearest_sampler, p_source_color }));
+	RD::Uniform u_source_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_settings.bilinear_filtering ? default_sampler : nearest_sampler, p_source_color);
 
 	RD::Uniform u_exposure_texture;
 	u_exposure_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
