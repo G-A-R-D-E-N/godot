@@ -449,6 +449,17 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	s->aabb = new_surface.aabb;
 	s->bone_aabbs = new_surface.bone_aabbs; //only really useful for returning them.
 	s->mesh_to_skeleton_xform = p_surface.mesh_to_skeleton_xform;
+	s->mesh_to_skeleton_is_identity = (p_surface.mesh_to_skeleton_xform == Transform3D());
+	s->skeleton_to_mesh_xform = s->mesh_to_skeleton_is_identity ? Transform3D() : p_surface.mesh_to_skeleton_xform.affine_inverse();
+	s->active_bone_aabbs.clear();
+	for (int j = 0; j < s->bone_aabbs.size(); j++) {
+		if (s->bone_aabbs[j].size == Vector3(-1, -1, -1)) {
+			continue;
+		}
+		const AABB ba = s->mesh_to_skeleton_is_identity ? s->bone_aabbs[j] : s->mesh_to_skeleton_xform.xform(s->bone_aabbs[j]);
+		const Vector3 he = ba.size * real_t(0.5);
+		s->active_bone_aabbs.push_back({ j, ba.position + he, he });
+	}
 
 	s->uv_scale = new_surface.uv_scale;
 
@@ -862,44 +873,34 @@ AABB MeshStorage::mesh_get_aabb(RID p_mesh, RID p_skeleton) {
 					}
 				}
 			} else {
-				for (int j = 0; j < bs; j++) {
-					if (skbones[j].size == Vector3(-1, -1, -1)) {
-						continue; //bone is unused
-					}
-
-					const float *dataptr = baseptr + j * 12;
-
-					Transform3D mtx;
-
-					mtx.basis.rows[0][0] = dataptr[0];
-					mtx.basis.rows[0][1] = dataptr[1];
-					mtx.basis.rows[0][2] = dataptr[2];
-					mtx.origin.x = dataptr[3];
-					mtx.basis.rows[1][0] = dataptr[4];
-					mtx.basis.rows[1][1] = dataptr[5];
-					mtx.basis.rows[1][2] = dataptr[6];
-					mtx.origin.y = dataptr[7];
-					mtx.basis.rows[2][0] = dataptr[8];
-					mtx.basis.rows[2][1] = dataptr[9];
-					mtx.basis.rows[2][2] = dataptr[10];
-					mtx.origin.z = dataptr[11];
-
-					// Transform bounds to skeleton's space before applying animation data.
-					AABB baabb = surface.mesh_to_skeleton_xform.xform(skbones[j]);
-					baabb = mtx.xform(baabb);
-
+				Vector3 min_v, max_v;
+				for (const Mesh::Surface::ActiveBoneAABB &ab : surface.active_bone_aabbs) {
+					const float *d = baseptr + ab.bone * 12;
+					const real_t cx = d[0] * ab.center.x + d[1] * ab.center.y + d[2] * ab.center.z + d[3];
+					const real_t cy = d[4] * ab.center.x + d[5] * ab.center.y + d[6] * ab.center.z + d[7];
+					const real_t cz = d[8] * ab.center.x + d[9] * ab.center.y + d[10] * ab.center.z + d[11];
+					const real_t ex = Math::abs(real_t(d[0])) * ab.half_extents.x + Math::abs(real_t(d[1])) * ab.half_extents.y + Math::abs(real_t(d[2])) * ab.half_extents.z;
+					const real_t ey = Math::abs(real_t(d[4])) * ab.half_extents.x + Math::abs(real_t(d[5])) * ab.half_extents.y + Math::abs(real_t(d[6])) * ab.half_extents.z;
+					const real_t ez = Math::abs(real_t(d[8])) * ab.half_extents.x + Math::abs(real_t(d[9])) * ab.half_extents.y + Math::abs(real_t(d[10])) * ab.half_extents.z;
+					const Vector3 bmin(cx - ex, cy - ey, cz - ez);
+					const Vector3 bmax(cx + ex, cy + ey, cz + ez);
 					if (!found_bone_aabb) {
-						laabb = baabb;
+						min_v = bmin;
+						max_v = bmax;
 						found_bone_aabb = true;
 					} else {
-						laabb.merge_with(baabb);
+						min_v = min_v.min(bmin);
+						max_v = max_v.max(bmax);
 					}
+				}
+				if (found_bone_aabb) {
+					laabb = AABB(min_v, max_v - min_v);
 				}
 			}
 
-			if (found_bone_aabb) {
+			if (found_bone_aabb && !surface.mesh_to_skeleton_is_identity) {
 				// Transform skeleton bounds back to mesh's space if any animated AABB applied.
-				laabb = surface.mesh_to_skeleton_xform.affine_inverse().xform(laabb);
+				laabb = surface.skeleton_to_mesh_xform.xform(laabb);
 			}
 
 			if (laabb.size == Vector3()) {
