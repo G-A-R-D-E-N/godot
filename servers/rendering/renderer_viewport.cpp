@@ -347,7 +347,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		timestamp_vp_map[rt_id] = p_viewport->self;
 	}
 
-	if (OS::get_singleton()->get_current_rendering_method() == "gl_compatibility") {
+	if (RSG::rasterizer->is_opengl()) {
 		// This is currently needed for GLES to keep the current window being rendered to up to date
 		DisplayServer::get_singleton()->gl_window_make_current(p_viewport->viewport_to_screen);
 	}
@@ -425,7 +425,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 	}
 
 	if (can_draw_2d) {
-		RBMap<Viewport::CanvasKey, Viewport::CanvasData *> canvas_map;
+		sorted_canvases.clear();
 
 		Rect2 clip_rect(0, 0, p_viewport->size.x, p_viewport->size.y);
 		RendererCanvasRender::Light *lights = nullptr;
@@ -483,11 +483,10 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		for (KeyValue<RID, Viewport::CanvasData> &E : p_viewport->canvas_map) {
 			RendererCanvasCull::Canvas *canvas = static_cast<RendererCanvasCull::Canvas *>(E.value.canvas);
 
-			Transform2D xf = _canvas_get_transform(p_viewport, canvas, &E.value, clip_rect.size);
+			if (!canvas->lights.is_empty() || !canvas->directional_lights.is_empty()) {
+				Transform2D xf = _canvas_get_transform(p_viewport, canvas, &E.value, clip_rect.size);
 
-			// Find lights in canvas.
-
-			for (RendererCanvasRender::Light *F : canvas->lights) {
+				for (RendererCanvasRender::Light *F : canvas->lights) {
 				RendererCanvasRender::Light *cl = F;
 				if (cl->enabled && cl->texture.is_valid()) {
 					//not super efficient..
@@ -553,8 +552,12 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 					}
 				}
 			}
+			}
 
-			canvas_map[Viewport::CanvasKey(E.key, E.value.layer, E.value.sublayer)] = &E.value;
+			sorted_canvases.push_back({ Viewport::CanvasKey(E.key, E.value.layer, E.value.sublayer), &E.value });
+		}
+		if (sorted_canvases.size() > 1) {
+			sorted_canvases.sort();
 		}
 
 		if (lights_with_shadow) {
@@ -687,7 +690,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 			RENDER_TIMESTAMP("< Render DirectionalLight2D Shadows");
 		}
 
-		if (scenario_draw_canvas_bg && canvas_map.begin() && canvas_map.begin()->key.get_layer() > scenario_canvas_max_layer) {
+		if (scenario_draw_canvas_bg && !sorted_canvases.is_empty() && sorted_canvases[0].key.get_layer() > scenario_canvas_max_layer) {
 			// There may be an outstanding clear request if a clear was requested, but no 2D elements were drawn.
 			// Clear now otherwise we copy over garbage from the render target.
 			RSG::texture_storage->render_target_do_clear_request(p_viewport->render_target);
@@ -701,17 +704,17 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		}
 
 		int canvas_idx = 0;
-		for (const KeyValue<Viewport::CanvasKey, Viewport::CanvasData *> &E : canvas_map) {
-			RendererCanvasCull::Canvas *canvas = static_cast<RendererCanvasCull::Canvas *>(E.value->canvas);
+		for (const CanvasEntry &E : sorted_canvases) {
+			RendererCanvasCull::Canvas *canvas = static_cast<RendererCanvasCull::Canvas *>(E.data->canvas);
 
-			Transform2D xform = _canvas_get_transform(p_viewport, canvas, E.value, clip_rect.size);
+			Transform2D xform = _canvas_get_transform(p_viewport, canvas, E.data, clip_rect.size);
 
 			RendererCanvasRender::Light *canvas_lights = nullptr;
 			RendererCanvasRender::Light *canvas_directional_lights = nullptr;
 
 			RendererCanvasRender::Light *ptr = lights;
 			while (ptr) {
-				if (E.value->layer >= ptr->layer_min && E.value->layer <= ptr->layer_max) {
+				if (E.data->layer >= ptr->layer_min && E.data->layer <= ptr->layer_max) {
 					ptr->next_ptr = canvas_lights;
 					canvas_lights = ptr;
 				}
@@ -720,7 +723,7 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 
 			ptr = directional_lights;
 			while (ptr) {
-				if (E.value->layer >= ptr->layer_min && E.value->layer <= ptr->layer_max) {
+				if (E.data->layer >= ptr->layer_min && E.data->layer <= ptr->layer_max) {
 					ptr->next_ptr = canvas_directional_lights;
 					canvas_directional_lights = ptr;
 				}
@@ -823,7 +826,9 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		sorted_active_viewports_dirty = false;
 	}
 
-	HashMap<DisplayServerEnums::WindowID, Vector<RenderingServerTypes::BlitToScreen>> blit_to_screen_list;
+	for (KeyValue<DisplayServerEnums::WindowID, LocalVector<RenderingServerTypes::BlitToScreen>> &E : blit_to_screen_list) {
+		E.value.clear();
+	}
 	//draw viewports
 	RENDER_TIMESTAMP("> Render Viewports");
 
@@ -945,12 +950,9 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 							RSG::rasterizer->gl_end_frame(p_swap_buffers);
 						}
 					} else if (blits.size() > 0) {
-						if (!blit_to_screen_list.has(vp->viewport_to_screen)) {
-							blit_to_screen_list[vp->viewport_to_screen] = Vector<RenderingServerTypes::BlitToScreen>();
-						}
-
+						LocalVector<RenderingServerTypes::BlitToScreen> &win_blits = blit_to_screen_list[vp->viewport_to_screen];
 						for (int b = 0; b < blits.size(); b++) {
-							blit_to_screen_list[vp->viewport_to_screen].push_back(blits[b]);
+							win_blits.push_back(blits[b]);
 						}
 					}
 				}
@@ -979,11 +981,7 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 					RSG::rasterizer->blit_render_targets_to_screen(vp->viewport_to_screen, &blit, 1);
 					RSG::rasterizer->gl_end_frame(p_swap_buffers);
 				} else {
-					Vector<RenderingServerTypes::BlitToScreen> *blits = blit_to_screen_list.getptr(vp->viewport_to_screen);
-					if (blits == nullptr) {
-						blits = &blit_to_screen_list.insert(vp->viewport_to_screen, Vector<RenderingServerTypes::BlitToScreen>())->value;
-					}
-					blits->push_back(blit);
+					blit_to_screen_list[vp->viewport_to_screen].push_back(blit);
 				}
 			}
 		}
@@ -1015,8 +1013,10 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->blit_render_targets_to_screen");
 	if (p_swap_buffers && !blit_to_screen_list.is_empty()) {
-		for (const KeyValue<int, Vector<RenderingServerTypes::BlitToScreen>> &E : blit_to_screen_list) {
-			RSG::rasterizer->blit_render_targets_to_screen(E.key, E.value.ptr(), E.value.size());
+		for (const KeyValue<DisplayServerEnums::WindowID, LocalVector<RenderingServerTypes::BlitToScreen>> &E : blit_to_screen_list) {
+			if (!E.value.is_empty()) {
+				RSG::rasterizer->blit_render_targets_to_screen(E.key, E.value.ptr(), E.value.size());
+			}
 		}
 	}
 }

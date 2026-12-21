@@ -188,6 +188,15 @@ public:
 		}
 	};
 
+	struct CanvasEntry {
+		Viewport::CanvasKey key;
+		Viewport::CanvasData *data = nullptr;
+		bool operator<(const CanvasEntry &p_other) const { return key < p_other.key; }
+	};
+
+	LocalVector<CanvasEntry> sorted_canvases;
+	HashMap<DisplayServerEnums::WindowID, LocalVector<RenderingServerTypes::BlitToScreen>> blit_to_screen_list;
+
 	HashMap<String, RID> timestamp_vp_map;
 
 	uint64_t draw_viewports_pass = 0;
