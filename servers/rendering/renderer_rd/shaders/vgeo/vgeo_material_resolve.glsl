@@ -161,7 +161,6 @@ bool fetch_vis_payload(ivec2 p_pixel, out uint r_payload) {
 }
 
 vec3 sky_sh_ambient(vec3 n) {
-	n /= max(length(n), 1e-6);
 	vec3 band0 = sky_sh.coefficients[0].rgb * 0.282095;
 	vec3 band1 = (sky_sh.coefficients[1].rgb * n.y + sky_sh.coefficients[2].rgb * n.z + sky_sh.coefficients[3].rgb * n.x) * 0.488603;
 	vec3 band2 = sky_sh.coefficients[4].rgb * (1.092548 * n.x * n.y);
@@ -207,9 +206,10 @@ float far_shadow_tap(vec3 p_uvw, float p_world_y, float p_tan_elevation, float p
 float far_shadow_visibility(vec3 p_offset, float p_world_y, vec3 p_normal, bool p_near) {
 	FarShadowSlot slot = far_shadow.slots[0];
 	uint levels = p_near ? slot.near_level_count : slot.level_count;
+	if (levels == 0u) {
+		return 1.0;
+	}
 	float tan_elevation = slot.direction.w;
-	float elevation = atan(tan_elevation);
-	float radius = atan(slot.tan_radius);
 	for (uint k = 0u; k < levels && k < 8u; k++) {
 		vec4 level = slot.levels[k];
 		vec2 lookup = p_offset.xz + p_normal.xz * level.w;
@@ -219,6 +219,8 @@ float far_shadow_visibility(vec3 p_offset, float p_world_y, vec3 p_normal, bool 
 			continue;
 		}
 		vec3 uvw = vec3((lookup - level.xy) * level.z + 0.5, float(k));
+		float elevation = atan(tan_elevation);
+		float radius = atan(slot.tan_radius);
 		return far_shadow_tap(uvw, p_world_y, tan_elevation, elevation, radius, p_near);
 	}
 	return 1.0;
@@ -230,9 +232,6 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 	}
 	vec3 view_pos = (resolve_frame.view_matrix * vec4(p_world_pos, 1.0)).xyz;
 	float depth_z = -view_pos.z;
-	vec3 view_nrm = normalize(mat3(resolve_frame.view_matrix) * p_world_normal);
-	vec3 light_dir = normalize(resolve_frame.sun_view_dir.xyz);
-	float ndl = max(dot(view_nrm, light_dir), 0.0);
 
 	int c = -1;
 	if (depth_z < resolve_frame.shadow_split_offsets.x) {
@@ -247,6 +246,8 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 
 	float sh = 1.0;
 	if (c >= 0) {
+		vec3 view_nrm = normalize(mat3(resolve_frame.view_matrix) * p_world_normal);
+		vec3 light_dir = resolve_frame.sun_view_dir.xyz;
 		vec4 v = vec4(view_pos, 1.0);
 		v.xyz += light_dir * resolve_frame.shadow_bias[c];
 		vec3 base_nb = view_nrm * (1.0 - max(0.0, dot(light_dir, -view_nrm)));
@@ -281,31 +282,39 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 	return final_sh;
 }
 
-vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, float p_roughness, float p_metallic, float p_ao, float p_spec_weight) {
-	vec3 n = normalize(p_world_normal);
-	vec3 l = normalize(resolve_frame.sun_dir_intensity.xyz);
-	vec3 v = normalize(resolve_frame.camera_pos_exposure.xyz - p_world_pos);
-	vec3 h = normalize(l + v);
+vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, vec3 p_view_dir, float p_roughness, float p_metallic, float p_ao, float p_spec_weight) {
+	vec3 n = p_world_normal;
+	vec3 l = resolve_frame.sun_dir_intensity.xyz;
+	vec3 v = p_view_dir;
 
 	float ndl = max(dot(n, l), 0.0);
-	float ndh = max(dot(n, h), 0.0);
 	float ndv = max(dot(n, v), 0.001);
-
-	float a = max(p_roughness * p_roughness, 0.02);
-	float a2 = a * a;
-	float d_denom = ndh * ndh * (a2 - 1.0) + 1.0;
-	float D = a2 / (3.14159265 * d_denom * d_denom + 1e-6);
-	float ggx_v = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
-	float ggx_l = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
-	float V = 0.5 / max(ggx_v + ggx_l, 1e-4);
 
 	float sw = clamp(p_spec_weight, 0.0, 1.0);
 	vec3 f0 = mix(vec3(0.04 * sw), p_albedo, p_metallic);
-	vec3 fresnel = f0 + (mix(vec3(sw), vec3(1.0), p_metallic) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
-	vec3 diffuse = (1.0 - p_metallic) * (1.0 - fresnel) * p_albedo * (1.0 / 3.14159265);
 
-	float shadow = ndl > 0.0 ? sample_directional_shadow(p_world_pos, n) : 0.0;
-	vec3 direct = (diffuse + fresnel * (D * V)) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
+	vec3 direct = vec3(0.0);
+	if (ndl > 0.0) {
+		vec3 h = normalize(l + v);
+		float ndh = max(dot(n, h), 0.0);
+
+		float a = max(p_roughness * p_roughness, 0.02);
+		float a2 = a * a;
+		float d_denom = ndh * ndh * (a2 - 1.0) + 1.0;
+		float D = a2 / (3.14159265 * d_denom * d_denom + 1e-6);
+		float ggx_v = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
+		float ggx_l = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
+		float V = 0.5 / max(ggx_v + ggx_l, 1e-4);
+
+		float f_hv = 1.0 - max(dot(h, v), 0.0);
+		float f_hv2 = f_hv * f_hv;
+		float f_hv5 = f_hv2 * f_hv2 * f_hv;
+		vec3 fresnel = f0 + (mix(vec3(sw), vec3(1.0), p_metallic) - f0) * f_hv5;
+		vec3 diffuse = (1.0 - p_metallic) * (1.0 - fresnel) * p_albedo * (1.0 / 3.14159265);
+
+		float shadow = sample_directional_shadow(p_world_pos, n);
+		direct = (diffuse + fresnel * (D * V)) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
+	}
 
 	vec3 ambient_light = resolve_frame.ambient_color_mix.rgb;
 	vec3 spec_ibl = vec3(0.0);
@@ -329,7 +338,10 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, flo
 #else
 		vec3 rad_spec = textureLod(sampler2D(radiance_octmap, clamp_linear_sampler), ref_uv, ref_lod).rgb;
 #endif
-		vec3 f_ibl = f0 + (max(vec3(1.0 - p_roughness) * mix(vec3(sw), vec3(1.0), p_metallic), f0) - f0) * pow(1.0 - ndv, 5.0);
+		float f_nv = 1.0 - ndv;
+		float f_nv2 = f_nv * f_nv;
+		float f_nv5 = f_nv2 * f_nv2 * f_nv;
+		vec3 f_ibl = f0 + (max(vec3(1.0 - p_roughness) * mix(vec3(sw), vec3(1.0), p_metallic), f0) - f0) * f_nv5;
 		spec_ibl = rad_spec * resolve_frame.sun_color_ambient.a * f_ibl * p_ao;
 	}
 	vec3 ambient = (1.0 - p_metallic) * p_albedo * ambient_light * p_ao + spec_ibl;
@@ -475,21 +487,21 @@ void main() {
 		}
 	}
 
-	if (inst.scale_and_flags.y > 0.5 && dot(world_normal, resolve_frame.camera_pos_exposure.xyz - world_pos) < 0.0) {
+	vec3 to_cam = resolve_frame.camera_pos_exposure.xyz - world_pos;
+	float cam_dist = length(to_cam);
+	vec3 view_dir = to_cam / max(cam_dist, 1e-6);
+	if (inst.scale_and_flags.y > 0.5 && dot(world_normal, to_cam) < 0.0) {
 		world_normal = -world_normal;
 	}
 	float normal_var = clamp(dot(dnrm_dx, dnrm_dx) + dot(dnrm_dy, dnrm_dy), 0.0, 1.0);
 	roughness = clamp(sqrt(roughness * roughness + normal_var * 0.25), 0.04, 1.0);
 	metallic = clamp(metallic, 0.0, 1.0);
 
-	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, world_pos, roughness, metallic, ao, mat.metallic_roughness_emissive.w);
+	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, world_pos, view_dir, roughness, metallic, ao, mat.metallic_roughness_emissive.w);
 	if (resolve_frame.fog_color_density.w > 0.0) {
-		vec3 view_vec = world_pos - resolve_frame.camera_pos_exposure.xyz;
-		float dist = length(view_vec);
 		vec3 fog_col = resolve_frame.fog_color_density.rgb;
 		if (resolve_frame.fog_params.x > 0.0 && resolve_frame.radiance_params.w > 0.5) {
-			vec3 fog_dir = view_vec / max(dist, 1e-4);
-			vec2 fog_uv = vec3_to_oct_with_border(fog_dir, resolve_frame.radiance_params.xy);
+			vec2 fog_uv = vec3_to_oct_with_border(-view_dir, resolve_frame.radiance_params.xy);
 #ifdef USE_RADIANCE_OCTMAP_ARRAY
 			vec3 sky_fog = textureLod(sampler2DArray(radiance_octmap, clamp_linear_sampler), vec3(fog_uv, 1.0), 0.0).rgb;
 #else
@@ -499,10 +511,10 @@ void main() {
 		}
 		float fog_amt = 0.0;
 		if (resolve_frame.fog_params.w > 0.0) {
-			float fz = smoothstep(resolve_frame.fog_params.y, resolve_frame.fog_params.z, dist);
+			float fz = smoothstep(resolve_frame.fog_params.y, resolve_frame.fog_params.z, cam_dist);
 			fog_amt = pow(fz, resolve_frame.fog_params.w) * resolve_frame.fog_color_density.w;
 		} else {
-			fog_amt = 1.0 - exp(min(0.0, -dist * resolve_frame.fog_color_density.w));
+			fog_amt = 1.0 - exp(min(0.0, -cam_dist * resolve_frame.fog_color_density.w));
 		}
 		shaded = mix(shaded, fog_col, clamp(fog_amt, 0.0, 1.0));
 	}

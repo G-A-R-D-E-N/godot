@@ -339,9 +339,10 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	ubo.camera_pos_exposure[1] = p_frame.camera_position.y;
 	ubo.camera_pos_exposure[2] = p_frame.camera_position.z;
 	ubo.camera_pos_exposure[3] = p_frame.exposure;
-	ubo.sun_dir_intensity[0] = p_frame.sun_direction.x;
-	ubo.sun_dir_intensity[1] = p_frame.sun_direction.y;
-	ubo.sun_dir_intensity[2] = p_frame.sun_direction.z;
+	const Vector3 sun_dir = p_frame.sun_direction.is_zero_approx() ? Vector3(0.0f, 1.0f, 0.0f) : p_frame.sun_direction.normalized();
+	ubo.sun_dir_intensity[0] = sun_dir.x;
+	ubo.sun_dir_intensity[1] = sun_dir.y;
+	ubo.sun_dir_intensity[2] = sun_dir.z;
 	ubo.sun_dir_intensity[3] = p_frame.sun_intensity;
 	ubo.sun_color_ambient[0] = p_frame.sun_color.r;
 	ubo.sun_color_ambient[1] = p_frame.sun_color.g;
@@ -718,9 +719,10 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 			frame.sun_direction = p_render_data->scene_data->cam_transform.basis.xform(sun_view_dir).normalized();
 			frame.sun_color = sun_col;
 			frame.sun_intensity = MAX(sun_energy, 0.0f);
-			singleton->live_resolve_ubo.sun_view_dir[0] = float(sun_view_dir.x);
-			singleton->live_resolve_ubo.sun_view_dir[1] = float(sun_view_dir.y);
-			singleton->live_resolve_ubo.sun_view_dir[2] = float(sun_view_dir.z);
+			const Vector3 sun_view_norm = sun_view_dir.is_zero_approx() ? Vector3(0.0f, 1.0f, 0.0f) : sun_view_dir.normalized();
+			singleton->live_resolve_ubo.sun_view_dir[0] = float(sun_view_norm.x);
+			singleton->live_resolve_ubo.sun_view_dir[1] = float(sun_view_norm.y);
+			singleton->live_resolve_ubo.sun_view_dir[2] = float(sun_view_norm.z);
 			float sh_opacity = 0.0f, sh_fade_from = 0.0f, sh_fade_to = 0.0f, cs_str = 0.0f, cs_exp = 1.0f;
 			RID cs_tex;
 			const bool has_sh = ls->get_primary_directional_shadow_data(p_render_data->directional_light_count,
