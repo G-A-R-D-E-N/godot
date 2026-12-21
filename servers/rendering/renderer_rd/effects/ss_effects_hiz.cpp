@@ -179,7 +179,7 @@ void SSEffects::_dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffe
 			if (m + 1 < p_mipmaps && src_size.width >= 4 && src_size.height >= 4 && (src_size.width & 3) == 0 && (src_size.height & 3) == 0) {
 				RID dest2 = p_render_buffers->get_texture_slice(p_context, RB_HIZ, v, m + 1);
 				RID hiz_shader = ssr.hiz_shader.version_get_shader(ssr.hiz_shader_version, dual_mode);
-				RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>{ p_nearest_sampler, source });
+				RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_nearest_sampler, source);
 				RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 1, dest);
 				RD::Uniform u_dest2(RD::UNIFORM_TYPE_IMAGE, 2, dest2);
 				RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
@@ -194,7 +194,7 @@ void SSEffects::_dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffe
 
 			const int32_t hiz_mode = _odd_mode(src_size, def_mode, odd_w_mode, odd_h_mode, odd_wh_mode);
 			RID hiz_shader = ssr.hiz_shader.version_get_shader(ssr.hiz_shader_version, hiz_mode);
-			RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>{ p_nearest_sampler, source });
+			RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_nearest_sampler, source);
 			RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 1, dest);
 
 			RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
@@ -252,8 +252,8 @@ void SSEffects::_ensure_unified_half_normal_roughness(Ref<RenderSceneBuffersRD> 
 				SCREEN_SPACE_REFLECTION_DOWNSAMPLE_NORMAL_ONLY_ODD_WIDTH_AND_HEIGHT);
 		RID downsample_shader = ssr.downsample_shader.version_get_shader(ssr.downsample_shader_version, downsample_mode);
 
-		RD::Uniform u_source_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>{ p_nearest_sampler, source_depth_texture });
-		RD::Uniform u_source_normal_roughness(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>{ p_nearest_sampler, p_normal_roughness_slices[v] });
+		RD::Uniform u_source_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_nearest_sampler, source_depth_texture);
+		RD::Uniform u_source_normal_roughness(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, p_nearest_sampler, p_normal_roughness_slices[v]);
 		RD::Uniform u_dest_normal_roughness(RD::UNIFORM_TYPE_IMAGE, 3, dest_normal_roughness_texture);
 
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
@@ -326,7 +326,7 @@ bool SSEffects::build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bo
 
 		RID src_depth = p_render_buffers->get_depth_texture(v);
 		RID dst_mip0 = p_render_buffers->get_texture_slice(RB_SCOPE_UNIFIED_HIZ, RB_HIZ, v, 0);
-		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>{ nearest_sampler, src_depth });
+		RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, nearest_sampler, src_depth);
 		RD::Uniform u_dest(RD::UNIFORM_TYPE_IMAGE, 1, dst_mip0);
 
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
@@ -374,8 +374,8 @@ void SSEffects::_build_legacy_depth_pyramid_mip0(Ref<RenderSceneBuffersRD> p_ren
 					SCREEN_SPACE_REFLECTION_DOWNSAMPLE_ODD_WIDTH_AND_HEIGHT);
 			RID downsample_shader = ssr.downsample_shader.version_get_shader(ssr.downsample_shader_version, downsample_mode);
 
-			RD::Uniform u_source_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>{ p_nearest_sampler, source_depth_texture });
-			RD::Uniform u_source_normal_roughness(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, Vector<RID>{ p_nearest_sampler, p_normal_roughness_slices[v] });
+			RD::Uniform u_source_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_nearest_sampler, source_depth_texture);
+			RD::Uniform u_source_normal_roughness(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, p_nearest_sampler, p_normal_roughness_slices[v]);
 			RD::Uniform u_dest_depth(RD::UNIFORM_TYPE_IMAGE, 2, dest_depth_texture);
 			RD::Uniform u_dest_normal_roughness(RD::UNIFORM_TYPE_IMAGE, 3, dest_normal_roughness_texture);
 
