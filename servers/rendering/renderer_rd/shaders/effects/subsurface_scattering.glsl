@@ -134,8 +134,8 @@ vec3 sss_sanitize_rgb(vec3 p_v) {
 
 void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 inv_two_sigma2, float growth, int taps, float jitter, vec2 gather_shift) {
 	float log_growth = log(growth);
-	for (int i = 0; i < taps; i++) {
-		float x = RADIUS_START_PX * exp(log_growth * (float(i) + jitter));
+	float x = RADIUS_START_PX * exp(log_growth * jitter);
+	for (int i = 0; i < taps; i++, x *= growth) {
 		vec2 at = uv + x * px_step;
 
 		vec4 footprint = textureGather(source_image, at + gather_shift, 3);
