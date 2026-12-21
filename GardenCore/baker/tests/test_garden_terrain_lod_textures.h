@@ -162,6 +162,12 @@ static const std::vector<uint8_t> k_bc1_green = { 0xE0, 0x07, 0xE0, 0x07, 0x00, 
 static const std::vector<uint8_t> k_bc1_blue = { 0x1F, 0x00, 0x1F, 0x00, 0x00, 0x00, 0x00, 0x00 };
 static const std::vector<uint8_t> k_bc1_white = { 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00 };
 static const std::vector<uint8_t> k_bc3_white = { 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0 };
+static std::vector<uint8_t> bc3_of(const std::vector<uint8_t> &p_bc1) {
+	std::vector<uint8_t> out = { 0xFF, 0xFF, 0, 0, 0, 0, 0, 0 };
+	out.insert(out.end(), p_bc1.begin(), p_bc1.end());
+	return out;
+}
+
 static constexpr float k_noise_full = 3.778f - 2.006f;
 
 static Dictionary run_noise(const PackedByteArray &p_noise, const PackedByteArray &p_normals) {
@@ -202,15 +208,24 @@ TEST_CASE("[GardenTextureBaker] LOD noise BC1 bakes per-mip linear means and sli
 	CHECK(std::memcmp(normals_data.ptr(), data.ptr(), size_t(data.size())) != 0);
 }
 
-TEST_CASE("[GardenTextureBaker] LOD noise BC3 reports format 3 and white linear means") {
-	const Dictionary out = run_noise(make_flat_dds(4, "DXT5", { k_bc3_white }), make_flat_dds(4, "DXT5", { k_bc3_white }));
+TEST_CASE("[GardenTextureBaker] LOD noise BC3 reports format 3, per-mip linear means and sliced chains") {
+	const PackedByteArray noise = make_flat_dds(4, "DXT5", { bc3_of(k_bc1_red), bc3_of(k_bc1_green), bc3_of(k_bc1_blue) });
+	const PackedByteArray normals = make_flat_dds(4, "DXT5", { bc3_of(k_bc1_blue), bc3_of(k_bc1_red), bc3_of(k_bc1_green) });
+	const Dictionary out = run_noise(noise, normals);
 	REQUIRE(bool(out["ok"]));
 	CHECK(bool(out["noise_ok"]));
 	CHECK(int(out["noise_size"]) == 4);
 	CHECK(int(out["noise_mips"]) == 3);
 	CHECK(int(out["noise_format"]) == 3);
 	const float f = k_noise_full;
-	check_noise_means(out, { { f, f, f }, { f, f, f }, { f, f, f } });
+	check_noise_means(out, { { f, 0.0f, 0.0f }, { 0.0f, f, 0.0f }, { 0.0f, 0.0f, f } });
+	const PackedByteArray data = out["noise_data"];
+	REQUIRE(data.size() == 16 * 3);
+	CHECK(std::memcmp(data.ptr(), noise.ptr() + 128, size_t(data.size())) == 0);
+	const PackedByteArray normals_data = out["detail_normals_data"];
+	REQUIRE(normals_data.size() == data.size());
+	CHECK(std::memcmp(normals_data.ptr(), normals.ptr() + 128, size_t(normals_data.size())) == 0);
+	CHECK(std::memcmp(normals_data.ptr(), data.ptr(), size_t(data.size())) != 0);
 }
 
 TEST_CASE("[GardenTextureBaker] LOD noise rejects empty, truncated and mismatched DDS") {
