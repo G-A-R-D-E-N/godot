@@ -172,6 +172,15 @@ TEST_CASE("[GardenTextureBaker] Static fade follows the clutter fade ranges") {
 	CHECK(static_fade(1000.0f, -1.0f, settings, fade));
 	CHECK(fade.range_end == doctest::Approx(96.8));
 
+	StaticFade unit_fade;
+	CHECK(static_fade(10.0f, 1.0f, settings, unit_fade));
+	CHECK(static_fade(10.0f, -3.0f, settings, fade));
+	CHECK(fade.range_end == doctest::Approx(unit_fade.range_end));
+	CHECK(fade.margin == doctest::Approx(unit_fade.margin));
+	CHECK(static_fade(10.0f, 0.0f, settings, fade));
+	CHECK(fade.range_end == doctest::Approx(unit_fade.range_end));
+	CHECK(fade.margin == doctest::Approx(unit_fade.margin));
+
 	CHECK_FALSE(static_fade(0.0f, 1.0f, settings, fade));
 	settings.fade_enabled = false;
 	CHECK_FALSE(static_fade(1000.0f, 1.0f, settings, fade));

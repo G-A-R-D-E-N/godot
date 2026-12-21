@@ -31,35 +31,19 @@
 #include "baker_exterior_static_nodes.h"
 
 #include "GardenCore/baker/baker_exterior_cell_refs.h"
-#include "GardenCore/baker/garden_texture_baker.h"
 
-#include "core/io/resource_loader.h"
-#include "core/templates/hash_map.h"
-#include "core/variant/array.h"
 #include "scene/3d/node_3d.h"
 #include "scene/3d/visual_instance_3d.h"
 
 #include <cmath>
-#include <cstdint>
 #include <cstring>
 
 namespace GardenBaker {
 
 namespace {
 
-Dictionary make_error(const String &p_message) {
-	Dictionary result;
-	result["ok"] = false;
-	result["error"] = p_message;
-	return result;
-}
-
 String text_or_empty(const char *p_text) {
 	return p_text != nullptr ? String::utf8(p_text) : String();
-}
-
-bool spec_has_int(const Dictionary &p_spec, const char *p_key) {
-	return p_spec.has(p_key) && p_spec.get(p_key, Variant()).get_type() == Variant::INT;
 }
 
 String normalized_model(const String &p_path) {
@@ -94,6 +78,10 @@ void multiply3(const double *p_a, const double *p_b, double *r_out) {
 		}
 	}
 	std::memcpy(r_out, product, sizeof(product));
+}
+
+double valid_scale(float p_scale) {
+	return (std::isfinite(p_scale) && p_scale > 0.0f) ? double(p_scale) : 1.0;
 }
 
 double round_to_thousandths(double p_value) {
@@ -232,7 +220,7 @@ Basis placed_basis(float p_rx, float p_ry, float p_rz, float p_scale) {
 	multiply3(mixed, rot_z, fo4);
 	multiply3(axis_swap, fo4, mixed);
 	multiply3(mixed, axis_swap_transposed, godot);
-	const double scale = (std::isfinite(p_scale) && p_scale > 0.0f) ? double(p_scale) : 1.0;
+	const double scale = valid_scale(p_scale);
 	double m[9];
 	for (int i = 0; i < 9; i++) {
 		m[i] = godot[i] * scale;
@@ -248,7 +236,7 @@ bool static_fade(float p_radius_fo4, float p_scale, const StaticBuildSettings &p
 	if (!p_settings.fade_enabled || !(p_radius_fo4 > 0.0f)) {
 		return false;
 	}
-	const double radius_metres = double(p_radius_fo4 * std::fabs(p_scale) * p_settings.fo4_to_godot);
+	const double radius_metres = double(p_radius_fo4) * valid_scale(p_scale) * double(p_settings.fo4_to_godot);
 	const double raw_end = radius_metres * p_settings.fade_projection_scale / MAX(p_settings.fade_pixels, 1e-3);
 	const double end = CLAMP(raw_end, p_settings.fade_min_end, MAX(p_settings.fade_min_end, p_settings.fade_max_end));
 	const double margin = end * p_settings.fade_margin_fraction;
@@ -288,167 +276,4 @@ Node3D *build_static_node(const radicle_cell_reference &p_ref, const Ref<PackedS
 	return node;
 }
 
-Dictionary build_exterior_static_nodes_v1(const Dictionary &p_spec) {
-	if (!spec_has_int(p_spec, "env_handle") || !spec_has_int(p_spec, "worldspace_local_id") ||
-			!spec_has_int(p_spec, "grid_x") || !spec_has_int(p_spec, "grid_y")) {
-		return make_error("env_handle, worldspace_local_id, grid_x and grid_y integers are required");
-	}
-	const int64_t env_handle = p_spec.get("env_handle", 0);
-	const int64_t local_id = p_spec.get("worldspace_local_id", 0);
-	const String plugin = p_spec.get("worldspace_plugin", String());
-	if (env_handle == 0 || plugin.is_empty() || local_id < 0 || local_id > int64_t(UINT32_MAX)) {
-		return make_error("env_handle, worldspace_plugin and a 32-bit worldspace_local_id are required");
-	}
-	const int64_t grid_x = p_spec.get("grid_x", 0);
-	const int64_t grid_y = p_spec.get("grid_y", 0);
-	if (grid_x < INT32_MIN || grid_x > INT32_MAX || grid_y < INT32_MIN || grid_y > INT32_MAX) {
-		return make_error("grid_x and grid_y must fit in 32-bit integers");
-	}
-	StaticBuildSettings settings;
-	settings.meshes_dir = String(p_spec.get("meshes_dir_res", String())).trim_suffix("/");
-	settings.fo4_to_godot = float(double(p_spec.get("fo4_to_godot", 0.0)));
-	settings.origin_x = float(double(p_spec.get("origin_x", 0.0)));
-	settings.origin_y = float(double(p_spec.get("origin_y", 0.0)));
-	if (settings.meshes_dir.is_empty() || !(settings.fo4_to_godot > 0.0f)) {
-		return make_error("meshes_dir_res and a positive fo4_to_godot are required");
-	}
-	if (p_spec.has("fade")) {
-		const Dictionary fade = p_spec["fade"];
-		settings.fade_projection_scale = double(fade.get("projection_scale", 0.0));
-		settings.fade_pixels = double(fade.get("pixels", 1.0));
-		settings.fade_min_end = double(fade.get("min_end_metres", 0.0));
-		settings.fade_max_end = double(fade.get("max_end_metres", 0.0));
-		settings.fade_margin_fraction = double(fade.get("margin_fraction", 0.0));
-		if (!(settings.fade_projection_scale > 0.0) || !(settings.fade_max_end > 0.0)) {
-			return make_error("fade needs a positive projection_scale and max_end_metres");
-		}
-		settings.fade_enabled = true;
-	}
-
-	const RadicleAbi *abi = nullptr;
-	String abi_error;
-	if (!acquire_radicle_abi(p_spec.get("radicle_lib_path", String()), abi, abi_error)) {
-		return make_error(abi_error);
-	}
-	if (!abi->has_cell_view) {
-		return make_error("the loaded Radicle library does not export the cell view functions");
-	}
-
-	const radicle_env *env = reinterpret_cast<const radicle_env *>(static_cast<intptr_t>(env_handle));
-	const CharString plugin_utf8 = plugin.utf8();
-	const radicle_form_key world{ plugin_utf8.get_data(), uint32_t(local_id) };
-	radicle_form_key cell{ nullptr, 0 };
-	const RadicleStatus find_status = abi->fn_env_find_cell_at_grid(env, world, int32_t(grid_x), int32_t(grid_y), &cell);
-	Dictionary result;
-	result["ok"] = true;
-	result["version"] = 1;
-	result["found"] = false;
-	result["count"] = 0;
-	result["built"] = 0;
-	result["skipped"] = Dictionary();
-	result["missing_bases"] = PackedStringArray();
-	result["root"] = Variant();
-	if (find_status == RADICLE_STATUS_NOT_FOUND) {
-		return result;
-	}
-	if (find_status != RADICLE_STATUS_OK) {
-		return make_error(vformat("radicle find cell failed: %s", abi->last_error_string(find_status)));
-	}
-
-	radicle_cell_view *view = nullptr;
-	const RadicleStatus view_status = abi->fn_env_cell_view(env, cell, &view);
-	RadicleCellViewGuard view_guard(abi, view);
-	if (view_status != RADICLE_STATUS_OK || view == nullptr) {
-		return make_error(vformat("radicle cell view failed: %s", abi->last_error_string(view_status)));
-	}
-
-	const Dictionary base_facts = p_spec.get("base_facts", Dictionary());
-	HashSet<String> left_out;
-	const PackedStringArray left_out_keys = p_spec.get("skip_refs", PackedStringArray());
-	for (const String &key : left_out_keys) {
-		left_out.insert(key.to_lower());
-	}
-
-	Node3D *root = memnew(Node3D);
-	root->set_name(String(p_spec.get("root_name", String("LiveStatics"))));
-	HashMap<String, Ref<PackedScene>> scenes;
-	HashSet<String> used_names;
-	HashSet<String> missing_seen;
-	PackedStringArray missing_bases;
-	int skipped[STATIC_SKIP_COUNT] = {};
-	int no_facts = 0, dropped = 0, scene_missing = 0, not_node3d = 0, built = 0;
-
-	const size_t count = abi->fn_cell_view_reference_count(view);
-	for (size_t i = 0; i < count; i++) {
-		radicle_cell_reference ref{};
-		const RadicleStatus ref_status = abi->fn_cell_view_reference(view, i, &ref);
-		if (ref_status != RADICLE_STATUS_OK) {
-			memdelete(root);
-			return make_error(vformat("radicle cell reference %d failed: %s", int(i), abi->last_error_string(ref_status)));
-		}
-		const StaticSkip skip = classify_static_reference(ref);
-		if (skip != STATIC_PLAIN) {
-			skipped[skip]++;
-			continue;
-		}
-		const String ref_key = format_form_key(ref.key);
-		if (left_out.has(ref_key.to_lower())) {
-			dropped++;
-			continue;
-		}
-		const String base_key = format_form_key(ref.base);
-		if (!base_facts.has(base_key)) {
-			no_facts++;
-			if (!missing_seen.has(base_key)) {
-				missing_seen.insert(base_key);
-				missing_bases.push_back(base_key);
-			}
-			continue;
-		}
-		const String scene_path = baked_scene_path(text_or_empty(ref.base_info->model_path), settings.meshes_dir);
-		if (!scenes.has(scene_path)) {
-			Ref<PackedScene> loaded;
-			if (ResourceLoader::exists(scene_path)) {
-				loaded = ResourceLoader::load(scene_path, "PackedScene");
-			}
-			scenes[scene_path] = loaded;
-		}
-		const Ref<PackedScene> scene = scenes[scene_path];
-		if (scene.is_null()) {
-			scene_missing++;
-			continue;
-		}
-		const String wanted = ref_key.is_empty() ? static_base_name(ref) : static_base_name(ref) + "_" + ref_key.replace_char(':', '_');
-		Node3D *node = build_static_node(ref, scene, unique_node_name(used_names, wanted), float(double(base_facts.get(base_key, 0.0))), settings);
-		if (node == nullptr) {
-			not_node3d++;
-			continue;
-		}
-		root->add_child(node);
-		node->set_owner(root);
-		built++;
-	}
-
-	Dictionary skipped_counts;
-	for (int i = STATIC_PLAIN + 1; i < STATIC_SKIP_COUNT; i++) {
-		skipped_counts[static_skip_name(StaticSkip(i))] = skipped[i];
-	}
-	skipped_counts["no_facts"] = no_facts;
-	skipped_counts["left_out"] = dropped;
-	skipped_counts["scene_missing"] = scene_missing;
-	skipped_counts["not_node3d"] = not_node3d;
-	result["found"] = true;
-	result["cell_key"] = format_form_key(cell);
-	result["count"] = int(count);
-	result["built"] = built;
-	result["skipped"] = skipped_counts;
-	result["missing_bases"] = missing_bases;
-	result["root"] = root;
-	return result;
-}
-
 } // namespace GardenBaker
-
-Dictionary GardenTextureBaker::build_exterior_static_nodes_v1(const Dictionary &p_spec) {
-	return GardenBaker::build_exterior_static_nodes_v1(p_spec);
-}

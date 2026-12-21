@@ -52,6 +52,7 @@ baker_sources = [
     "baker_detail_mask_columns.cpp",
     "baker_exterior_cell_refs.cpp",
     "baker_exterior_static_nodes.cpp",
+    "baker_exterior_static_nodes_build.cpp",
     "baker_far_shadow_raster.cpp",
     "baker_gi_emission.cpp",
     "baker_gi_tone.cpp",
