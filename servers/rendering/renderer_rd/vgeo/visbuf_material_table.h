@@ -64,6 +64,9 @@ private:
 	LocalVector<VisbufMaterialDescGpu> materials;
 	LocalVector<uint32_t> material_versions;
 	HashMap<RID, uint32_t> material_to_id;
+	HashMap<RID, uint32_t> rejected_materials;
+	uint64_t last_material_epoch = 0;
+	bool material_epoch_changed = true;
 
 	LocalVector<RID> texture_rids;
 	HashMap<RID, uint32_t> texture_to_slot;
@@ -83,6 +86,7 @@ private:
 public:
 	~VisbufMaterialTable();
 
+	void begin_frame();
 	uint32_t get_or_register_material(RID p_material_rid);
 	bool flush_and_prepare(RID p_resolve_shader);
 	void cleanup();
@@ -90,6 +94,7 @@ public:
 	RID get_material_buffer() const { return material_buffer; }
 	RID get_bindless_uniform_set() const { return bindless_uniform_set; }
 	uint32_t get_material_count() const { return materials.size(); }
+	uint64_t get_current_epoch() const { return last_material_epoch; }
 };
 
 } // namespace RendererRD

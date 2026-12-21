@@ -213,6 +213,7 @@ void VisbufPass::initialize() {
 	_init_graphics_shaders();
 
 	resolve_frame_ubo = rd->uniform_buffer_create(sizeof(ResolveFrameUBO));
+	classify_hiz_ubo = rd->uniform_buffer_create(sizeof(ClassifyHizUBO));
 	RD::TextureFormat tf_rgba8;
 	tf_rgba8.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 	tf_rgba8.width = 1;
@@ -221,7 +222,16 @@ void VisbufPass::initialize() {
 	dummy_rgba8_tex = rd->texture_create(tf_rgba8, RD::TextureView());
 	RD::TextureFormat tf_rg16f = tf_rgba8;
 	tf_rg16f.format = RD::DATA_FORMAT_R16G16_SFLOAT;
+	tf_rg16f.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT | RD::TEXTURE_USAGE_SAMPLING_BIT;
 	dummy_rg16f_tex = rd->texture_create(tf_rg16f, RD::TextureView());
+	RD::SamplerState hiz_ss;
+	hiz_ss.mag_filter = RD::SAMPLER_FILTER_NEAREST;
+	hiz_ss.min_filter = RD::SAMPLER_FILTER_NEAREST;
+	hiz_ss.mip_filter = RD::SAMPLER_FILTER_NEAREST;
+	hiz_ss.repeat_u = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+	hiz_ss.repeat_v = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+	hiz_ss.repeat_w = RD::SAMPLER_REPEAT_MODE_CLAMP_TO_EDGE;
+	nearest_hiz_sampler = rd->sampler_create(hiz_ss);
 	RD::SamplerState sh_ss;
 	sh_ss.mag_filter = RD::SAMPLER_FILTER_LINEAR;
 	sh_ss.min_filter = RD::SAMPLER_FILTER_LINEAR;
@@ -254,7 +264,9 @@ void VisbufPass::_free_work_buffers() {
 		&material_tile_list_buffer,
 		&material_dispatch_indirect_buffer,
 		&resolve_frame_ubo,
+		&classify_hiz_ubo,
 		&live_clusters_buffer,
+		&live_surfaces_buffer,
 		&live_meshlets_buffer,
 		&live_instances_buffer,
 		&live_vertices_buffer,
@@ -281,6 +293,10 @@ void VisbufPass::_free_work_buffers() {
 	if (clamp_linear_sampler.is_valid()) {
 		rd->free_rid(clamp_linear_sampler);
 		clamp_linear_sampler = RID();
+	}
+	if (nearest_hiz_sampler.is_valid()) {
+		rd->free_rid(nearest_hiz_sampler);
+		nearest_hiz_sampler = RID();
 	}
 	if (empty_hw_framebuffer.is_valid()) {
 		if (rd->framebuffer_is_valid(empty_hw_framebuffer)) {
@@ -539,13 +555,7 @@ void VisbufPass::_reset_indirect_counters() {
 		rd->buffer_clear(hw_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
 	}
 
-	uint32_t mat_init[MAX_MATERIAL_BUCKETS * 4];
-	for (uint32_t i = 0; i < MAX_MATERIAL_BUCKETS; i++) {
-		mat_init[i * 4 + 0] = 0u;
-		mat_init[i * 4 + 1] = 1u;
-		mat_init[i * 4 + 2] = 1u;
-		mat_init[i * 4 + 3] = 0u;
-	}
+	static constexpr uint32_t mat_init[4] = { 0u, 1u, 1u, 0u };
 	rd->buffer_update(material_dispatch_indirect_buffer, 0, sizeof(mat_init), mat_init);
 }
 
@@ -571,22 +581,41 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	RD::Uniform u5(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, hw_indirect_draws_buffer);
 	RD::Uniform u6(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, hw_draw_count_buffer);
 
+	ClassifyHizUBO hiz_ubo = {};
+	_store_projection(p_frame.prev_view_proj, hiz_ubo.prev_view_proj);
+	const bool hiz_ready = p_frame.hiz_texture.is_valid() && p_frame.hiz_size.width > 0 && p_frame.hiz_size.height > 0 && p_frame.hiz_mipmaps > 0;
+	hiz_ubo.hiz_size_mips[0] = float(MAX(p_frame.hiz_size.width, 1));
+	hiz_ubo.hiz_size_mips[1] = float(MAX(p_frame.hiz_size.height, 1));
+	hiz_ubo.hiz_size_mips[2] = hiz_ready ? float(p_frame.hiz_mipmaps) : 0.0f;
+	hiz_ubo.hiz_size_mips[3] = 0.0f;
+	rd->buffer_update(classify_hiz_ubo, 0, sizeof(hiz_ubo), &hiz_ubo);
+
+	RD::Uniform u7(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>{ nearest_hiz_sampler, hiz_ready ? p_frame.hiz_texture : dummy_rg16f_tex });
+	RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, classify_hiz_ubo);
+	const bool gpu_expand = (p_inputs.live_surface_count > 0 && p_inputs.live_surfaces_buffer.is_valid());
+	RD::Uniform u9(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, gpu_expand ? p_inputs.live_surfaces_buffer : p_inputs.visible_clusters_buffer);
+
 	ClassifyPushConstant pc = {};
 	_store_projection(p_frame.view_proj, pc.view_proj);
 	pc.viewport_and_thresh[0] = float(p_frame.viewport_size.width);
 	pc.viewport_and_thresh[1] = float(p_frame.viewport_size.height);
 	pc.viewport_and_thresh[2] = get_sw_threshold_px();
 	pc.viewport_and_thresh[3] = p_frame.proj_scale_y;
-	pc.visible_cluster_count = p_inputs.visible_cluster_count;
+	pc.camera_pos[0] = float(p_frame.camera_position.x);
+	pc.camera_pos[1] = float(p_frame.camera_position.y);
+	pc.camera_pos[2] = float(p_frame.camera_position.z);
+	pc.camera_pos[3] = 0.0f;
+	const uint32_t expand_groups = MIN(p_inputs.live_surface_count, 65535u);
+	pc.visible_cluster_count = gpu_expand ? expand_groups : p_inputs.visible_cluster_count;
 	pc.max_sw_clusters = max_clusters_capacity;
 	pc.max_hw_draws = max_clusters_capacity;
-	pc.flags = is_visbuf_sw_raster_enabled() ? 1u : 0u;
+	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (gpu_expand ? 2u : 0u);
 
 	RD::ComputeListID cl = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(cl, classify_pipeline);
-	rd->compute_list_bind_uniform_set(cl, usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6), 0);
+	rd->compute_list_bind_uniform_set(cl, usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8, u9), 0);
 	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-	rd->compute_list_dispatch(cl, (p_inputs.visible_cluster_count + 63u) / 64u, 1u, 1u);
+	rd->compute_list_dispatch(cl, gpu_expand ? expand_groups : ((p_inputs.visible_cluster_count + 63u) / 64u), 1u, 1u);
 	rd->compute_list_end();
 }
 
