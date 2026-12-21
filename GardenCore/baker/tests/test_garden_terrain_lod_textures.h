@@ -36,6 +36,7 @@
 #include "GardenCore/baker/garden_texture_baker.h"
 #include "core/io/marshalls.h"
 
+#include <array>
 #include <cstring>
 #include <vector>
 
@@ -127,6 +128,113 @@ TEST_CASE("[GardenTextureBaker] LOD texture blocks decode to rgb with a linear m
 	CHECK(mean[0] == doctest::Approx(1.0f));
 	spec["lod_blocks_format"] = 2;
 	CHECK_FALSE(bool(baker.bake_terrain_lod_pages_v1(spec)["ok"]));
+}
+
+static PackedByteArray make_flat_dds(int p_side, const char *p_fourcc, const std::vector<std::vector<uint8_t>> &p_mip_blocks) {
+	std::vector<uint8_t> payload;
+	int mips = 0;
+	for (int side = p_side; side > 0; side >>= 1) {
+		const std::vector<uint8_t> &block = p_mip_blocks[std::min(size_t(mips), p_mip_blocks.size() - 1)];
+		mips++;
+		const int blocks = std::max(1, side / 4) * std::max(1, side / 4);
+		for (int b = 0; b < blocks; b++) {
+			payload.insert(payload.end(), block.begin(), block.end());
+		}
+	}
+	PackedByteArray out;
+	out.resize(128 + int64_t(payload.size()));
+	uint8_t *b = out.ptrw();
+	std::memset(b, 0, 128);
+	std::memcpy(b, "DDS ", 4);
+	encode_uint32(124u, b + 4);
+	encode_uint32(uint32_t(p_side), b + 12);
+	encode_uint32(uint32_t(p_side), b + 16);
+	encode_uint32(uint32_t(mips), b + 28);
+	encode_uint32(32u, b + 76);
+	encode_uint32(0x4u, b + 80);
+	std::memcpy(b + 84, p_fourcc, 4);
+	std::memcpy(b + 128, payload.data(), payload.size());
+	return out;
+}
+
+static const std::vector<uint8_t> k_bc1_red = { 0x00, 0xF8, 0x00, 0xF8, 0x00, 0x00, 0x00, 0x00 };
+static const std::vector<uint8_t> k_bc1_green = { 0xE0, 0x07, 0xE0, 0x07, 0x00, 0x00, 0x00, 0x00 };
+static const std::vector<uint8_t> k_bc1_blue = { 0x1F, 0x00, 0x1F, 0x00, 0x00, 0x00, 0x00, 0x00 };
+static const std::vector<uint8_t> k_bc1_white = { 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00 };
+static const std::vector<uint8_t> k_bc3_white = { 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0 };
+static std::vector<uint8_t> bc3_of(const std::vector<uint8_t> &p_bc1) {
+	std::vector<uint8_t> out = { 0xFF, 0xFF, 0, 0, 0, 0, 0, 0 };
+	out.insert(out.end(), p_bc1.begin(), p_bc1.end());
+	return out;
+}
+
+static constexpr float k_noise_full = 3.778f - 2.006f;
+
+static Dictionary run_noise(const PackedByteArray &p_noise, const PackedByteArray &p_normals) {
+	GardenTextureBaker baker;
+	Dictionary spec;
+	spec["noise_dds_bytes"] = p_noise;
+	spec["detail_normals_dds_bytes"] = p_normals;
+	return baker.bake_terrain_lod_pages_v1(spec);
+}
+
+static void check_noise_means(const Dictionary &p_out, const std::vector<std::array<float, 3>> &p_mip_means) {
+	const PackedFloat32Array means = p_out["noise_means"];
+	REQUIRE(means.size() == int64_t(p_mip_means.size()) * 3);
+	for (size_t m = 0; m < p_mip_means.size(); m++) {
+		CHECK(means[int64_t(m) * 3 + 0] == doctest::Approx(p_mip_means[m][0]));
+		CHECK(means[int64_t(m) * 3 + 1] == doctest::Approx(p_mip_means[m][1]));
+		CHECK(means[int64_t(m) * 3 + 2] == doctest::Approx(p_mip_means[m][2]));
+	}
+}
+
+TEST_CASE("[GardenTextureBaker] LOD noise BC1 bakes per-mip linear means and slices the mip chain") {
+	const PackedByteArray noise = make_flat_dds(8, "DXT1", { k_bc1_red, k_bc1_green, k_bc1_blue, k_bc1_white });
+	const PackedByteArray normals = make_flat_dds(8, "DXT1", { k_bc1_blue, k_bc1_white, k_bc1_red, k_bc1_green });
+	const Dictionary out = run_noise(noise, normals);
+	REQUIRE(bool(out["ok"]));
+	CHECK(bool(out["noise_ok"]));
+	CHECK(int(out["noise_size"]) == 8);
+	CHECK(int(out["noise_mips"]) == 4);
+	CHECK(int(out["noise_format"]) == 1);
+	const float f = k_noise_full;
+	check_noise_means(out, { { f, 0.0f, 0.0f }, { 0.0f, f, 0.0f }, { 0.0f, 0.0f, f }, { f, f, f } });
+	const PackedByteArray data = out["noise_data"];
+	REQUIRE(data.size() == 32 + 8 + 8 + 8);
+	CHECK(std::memcmp(data.ptr(), noise.ptr() + 128, size_t(data.size())) == 0);
+	const PackedByteArray normals_data = out["detail_normals_data"];
+	REQUIRE(normals_data.size() == data.size());
+	CHECK(std::memcmp(normals_data.ptr(), normals.ptr() + 128, size_t(normals_data.size())) == 0);
+	CHECK(std::memcmp(normals_data.ptr(), data.ptr(), size_t(data.size())) != 0);
+}
+
+TEST_CASE("[GardenTextureBaker] LOD noise BC3 reports format 3, per-mip linear means and sliced chains") {
+	const PackedByteArray noise = make_flat_dds(4, "DXT5", { bc3_of(k_bc1_red), bc3_of(k_bc1_green), bc3_of(k_bc1_blue) });
+	const PackedByteArray normals = make_flat_dds(4, "DXT5", { bc3_of(k_bc1_blue), bc3_of(k_bc1_red), bc3_of(k_bc1_green) });
+	const Dictionary out = run_noise(noise, normals);
+	REQUIRE(bool(out["ok"]));
+	CHECK(bool(out["noise_ok"]));
+	CHECK(int(out["noise_size"]) == 4);
+	CHECK(int(out["noise_mips"]) == 3);
+	CHECK(int(out["noise_format"]) == 3);
+	const float f = k_noise_full;
+	check_noise_means(out, { { f, 0.0f, 0.0f }, { 0.0f, f, 0.0f }, { 0.0f, 0.0f, f } });
+	const PackedByteArray data = out["noise_data"];
+	REQUIRE(data.size() == 16 * 3);
+	CHECK(std::memcmp(data.ptr(), noise.ptr() + 128, size_t(data.size())) == 0);
+	const PackedByteArray normals_data = out["detail_normals_data"];
+	REQUIRE(normals_data.size() == data.size());
+	CHECK(std::memcmp(normals_data.ptr(), normals.ptr() + 128, size_t(normals_data.size())) == 0);
+	CHECK(std::memcmp(normals_data.ptr(), data.ptr(), size_t(data.size())) != 0);
+}
+
+TEST_CASE("[GardenTextureBaker] LOD noise rejects empty, truncated and mismatched DDS") {
+	const PackedByteArray good = make_flat_dds(8, "DXT1", { k_bc1_red });
+	const Dictionary empty = run_noise(PackedByteArray(), good);
+	CHECK_FALSE(bool(empty["ok"]));
+	CHECK_FALSE(bool(empty.get("noise_ok", false)));
+	CHECK_FALSE(bool(run_noise(good.slice(0, good.size() - 1), good)["ok"]));
+	CHECK_FALSE(bool(run_noise(good, make_flat_dds(8, "DXT5", { k_bc3_white }))["ok"]));
 }
 
 } // namespace TestGardenTerrainLodTextures
