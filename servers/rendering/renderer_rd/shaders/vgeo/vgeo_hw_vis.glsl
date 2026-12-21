@@ -62,13 +62,13 @@ void main() {
 	uint local_vtx = read_tri_index(m.triangle_offset + tri_id * 3u + corner);
 	ResidentVertex rv = resident_vertices.vertices[m.vertex_offset + local_vtx];
 
-	vec4 world_pos = inst.model_matrix * vec4(rv.position_u.xyz, 1.0);
+	vec4 world_pos = inst.model_matrix * vec4(rv.px, rv.py, rv.pz, 1.0);
 	gl_Position = params.view_proj * world_pos;
 	v_vis_payload = vgeo_pack_payload32(cref.visible_cluster_id, tri_id);
 	v_fade_alpha = inst.scale_and_flags.z;
 	v_mat_id = cref.material_id;
 	v_alpha_clip = inst.scale_and_flags.w > 0.5 ? 1u : 0u;
-	v_uv = vec2(rv.position_u.w, rv.normal_v.w);
+	v_uv = vec2(rv.u, rv.v);
 }
 
 #[fragment]
