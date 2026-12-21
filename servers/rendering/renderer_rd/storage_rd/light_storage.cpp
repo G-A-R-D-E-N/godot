@@ -1391,6 +1391,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 			light_data.inv_spot_attenuation = 1.0f / light->param[RSE::LIGHT_PARAM_SPOT_ATTENUATION];
 			light_data.cos_spot_angle = Math::cos(Math::deg_to_rad(spot_angle));
 		} else if (type == RSE::LIGHT_AREA) {
+			light_data.cos_spot_angle = 0.0f;
 			Vector3 area_vec_a = inverse_transform.basis.xform(light_transform.basis.get_column(Vector3::AXIS_X)).normalized() * area_size.x;
 			Vector3 area_vec_b = inverse_transform.basis.xform(light_transform.basis.get_column(Vector3::AXIS_Y)).normalized() * area_size.y;
 
