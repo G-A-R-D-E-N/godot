@@ -32,6 +32,7 @@
 
 #include "baker_dds_codec.h"
 #include "baker_anim_gpak.h"
+#include "baker_nif_geom.h"
 
 #include "core/config/project_settings.h"
 #include "core/object/class_db.h"
@@ -428,6 +429,10 @@ Dictionary GardenTextureBaker::compile_animation_clips_v1(const Array &p_entries
 	return GardenBaker::execute_animation_clips_compile_v1(p_entries, p_options);
 }
 
+bool GardenTextureBaker::nif_batch_geometry_passes_supported() const {
+	return GardenBaker::nif_conv_detail::nif_geometry_passes_supported();
+}
+
 void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_backend"), &GardenTextureBaker::get_backend);
 	ClassDB::bind_method(D_METHOD("get_backend_name"), &GardenTextureBaker::get_backend_name);
@@ -565,6 +570,7 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("build_skinned_parts_v1", "spec"),
 			&GardenTextureBaker::build_skinned_parts_v1);
+	ClassDB::bind_method(D_METHOD("nif_batch_geometry_passes_supported"), &GardenTextureBaker::nif_batch_geometry_passes_supported);
 
 	ClassDB::bind_method(
 			D_METHOD("compile_animation_clips_v1", "entries", "options"),

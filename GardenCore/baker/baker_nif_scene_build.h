@@ -32,6 +32,7 @@
 
 #include "baker_nif_batch_types.h"
 #include "baker_nif_collision.h"
+#include "baker_nif_geom.h"
 
 #if __has_include("baker_scene_emitter.h")
 #include "baker_scene_emitter.h"
@@ -78,6 +79,9 @@ struct NifBatchJob {
 	bool bake_vertex_occlusion = true;
 	bool detect_sky_cover = true;
 	bool read_collision = true;
+	float unwrap_texel_size = 0.0f;
+	bool unwrap_active = false;
+	bool mesh_lods = false;
 	NifPickRule pick_rule = NIF_PICK_NONE;
 	HavokLayerFilter layer_filter;
 	uint32_t pick_only_layer = NIF_DEFAULT_PICK_ONLY_LAYER_BIT;
@@ -343,6 +347,8 @@ struct ChunkAcc {
 	bool casts_shadow = true;
 	bool is_sky_cover = false;
 	bool any_single_sided = false;
+	bool has_lightmap_hint = false;
+	Vector2i lightmap_hint;
 	std::vector<MeshSurfaceSpec> surfaces;
 };
 
@@ -356,7 +362,9 @@ struct ChunkLists {
 inline ChunkAcc &chunk_for_part(ChunkLists &r_lists, bool p_is_sky, bool p_casts, bool p_atlas = false) {
 	std::vector<ChunkAcc> &list = p_is_sky ? r_lists.sky_chunks : (p_atlas ? r_lists.atlas_chunks : (p_casts ? r_lists.chunks : r_lists.shadowless));
 	if (list.empty() || static_cast<int>(list.back().surfaces.size()) >= MAX_SURFACES_PER_MESH || (p_atlas && list.back().casts_shadow != p_casts)) {
-		list.push_back({ p_casts, p_is_sky, false, {} });
+		list.emplace_back();
+		list.back().casts_shadow = p_casts;
+		list.back().is_sky_cover = p_is_sky;
 	}
 	return list.back();
 }
@@ -484,6 +492,19 @@ inline std::vector<ChunkAcc> merge_chunk_lists(ChunkLists &r_lists) {
 	return std::move(chunks);
 }
 
+inline void apply_geometry_passes(const NifBatchJob &p_job, std::vector<ChunkAcc> &r_chunks) {
+	for (ChunkAcc &c : r_chunks) {
+		if (p_job.mesh_lods) {
+			for (MeshSurfaceSpec &s : c.surfaces) {
+				nif_generate_surface_lods(s);
+			}
+		}
+		if (p_job.unwrap_active && !c.surfaces.empty()) {
+			c.has_lightmap_hint = nif_unwrap_surfaces(c.surfaces, p_job.unwrap_texel_size, c.lightmap_hint);
+		}
+	}
+}
+
 inline void emit_chunk_mesh(
 		SceneSpec &r_scene,
 		ChunkAcc &r_chunk,
@@ -492,6 +513,8 @@ inline void emit_chunk_mesh(
 		const CollisionBuildOutput &p_col) {
 	MeshSpec ms;
 	ms.surfaces = std::move(r_chunk.surfaces);
+	ms.has_lightmap_size_hint = r_chunk.has_lightmap_hint;
+	ms.lightmap_size_hint = r_chunk.lightmap_hint;
 	if (!r_chunk.casts_shadow) {
 		ms.meta.push_back({ "fo4_cast_shadows", make_variant_spec(false) });
 	}
@@ -544,6 +567,7 @@ inline void build_scene_spec_from_parts(
 	}
 
 	std::vector<ChunkAcc> chunks = merge_chunk_lists(lists);
+	apply_geometry_passes(p_job, chunks);
 	for (size_t c = 0; c < chunks.size(); c++) {
 		emit_chunk_mesh(r_scene, chunks[c], c, p_job.root_name, p_col);
 	}
