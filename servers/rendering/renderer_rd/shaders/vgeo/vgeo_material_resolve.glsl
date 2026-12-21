@@ -407,8 +407,9 @@ void main() {
 	vec3 ln1 = vgeo_unpack_oct_snorm16(v1.normal_oct);
 	vec3 ln2 = vgeo_unpack_oct_snorm16(v2.normal_oct);
 	vec3 world_normal = normalize(nrm_mat * (ln0 * bc.bary.x + ln1 * bc.bary.y + ln2 * bc.bary.z));
-	vec3 dnrm_dx = (nrm_mat * (ln0 * bc.dbary_dx.x + ln1 * bc.dbary_dx.y + ln2 * bc.dbary_dx.z)) * inv_scale;
-	vec3 dnrm_dy = (nrm_mat * (ln0 * bc.dbary_dy.x + ln1 * bc.dbary_dy.y + ln2 * bc.dbary_dy.z)) * inv_scale;
+	vec3 dnrm_dx = nrm_mat * (ln0 * bc.dbary_dx.x + ln1 * bc.dbary_dx.y + ln2 * bc.dbary_dx.z);
+	vec3 dnrm_dy = nrm_mat * (ln0 * bc.dbary_dy.x + ln1 * bc.dbary_dy.y + ln2 * bc.dbary_dy.z);
+	float normal_var = clamp((dot(dnrm_dx, dnrm_dx) + dot(dnrm_dy, dnrm_dy)) * (inv_scale * inv_scale), 0.0, 1.0);
 
 	vec2 uv0 = vec2(v0.u, v0.v);
 	vec2 uv1 = vec2(v1.u, v1.v);
@@ -462,8 +463,7 @@ void main() {
 		vec3 lt1 = vgeo_unpack_oct_tan15(v1.tangent_oct_sign, tan_s1);
 		vec3 lt2 = vgeo_unpack_oct_tan15(v2.tangent_oct_sign, tan_s2);
 		vec3 world_tan = nrm_mat * (lt0 * bc.bary.x + lt1 * bc.bary.y + lt2 * bc.bary.z);
-		float tan_len = length(world_tan);
-		if (tan_len > 1e-5) {
+		if (dot(world_tan, world_tan) > 1e-10) {
 			vec3 T = normalize(world_tan - world_normal * dot(world_normal, world_tan));
 			vec3 B = cross(world_normal, T) * sign_w;
 			vec2 nm_xy = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.normal_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rg * 2.0 - 1.0;
@@ -478,7 +478,6 @@ void main() {
 	if (inst.scale_and_flags.y > 0.5 && dot(world_normal, resolve_frame.camera_pos_exposure.xyz - world_pos) < 0.0) {
 		world_normal = -world_normal;
 	}
-	float normal_var = clamp(dot(dnrm_dx, dnrm_dx) + dot(dnrm_dy, dnrm_dy), 0.0, 1.0);
 	roughness = clamp(sqrt(roughness * roughness + normal_var * 0.25), 0.04, 1.0);
 	metallic = clamp(metallic, 0.0, 1.0);
 
