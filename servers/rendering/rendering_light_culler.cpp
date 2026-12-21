@@ -143,6 +143,14 @@ bool RenderingLightCuller::_prepare_light(const RendererSceneCull::Instance &p_i
 	return true;
 }
 
+static _FORCE_INLINE_ bool _bounds_outside_plane(const Plane &p_plane, real_t p_min_x, real_t p_min_y, real_t p_min_z, real_t p_max_x, real_t p_max_y, real_t p_max_z) {
+	const Vector3 &n = p_plane.normal;
+	const real_t px = (n.x >= 0.0) ? p_min_x : p_max_x;
+	const real_t py = (n.y >= 0.0) ? p_min_y : p_max_y;
+	const real_t pz = (n.z >= 0.0) ? p_min_z : p_max_z;
+	return (n.x * px + n.y * py + n.z * pz) > p_plane.d;
+}
+
 bool RenderingLightCuller::cull_directional_light(const RendererSceneCull::InstanceBounds &p_bound, int32_t p_directional_light_id, int32_t p_cascade) {
 	if (!data.is_active() || !is_caster_culling_active()) {
 		return true;
@@ -150,18 +158,18 @@ bool RenderingLightCuller::cull_directional_light(const RendererSceneCull::Insta
 
 	ERR_FAIL_INDEX_V(p_directional_light_id, (int32_t)data.directional_cull_planes.size(), true);
 
-	LightCullPlanes &cull_planes = data.directional_cull_planes[p_directional_light_id].planes[p_cascade];
+	const LightCullPlanes &cull_planes = data.directional_cull_planes[p_directional_light_id].planes[p_cascade];
+	const real_t min_x = p_bound.bounds[0];
+	const real_t min_y = p_bound.bounds[1];
+	const real_t min_z = p_bound.bounds[2];
+	const real_t max_x = p_bound.bounds[3];
+	const real_t max_y = p_bound.bounds[4];
+	const real_t max_z = p_bound.bounds[5];
 
-	Vector3 mins = Vector3(p_bound.bounds[0], p_bound.bounds[1], p_bound.bounds[2]);
-	Vector3 maxs = Vector3(p_bound.bounds[3], p_bound.bounds[4], p_bound.bounds[5]);
-	AABB bb(mins, maxs - mins);
-
-	real_t r_min, r_max;
 	for (int p = 0; p < cull_planes.num_cull_planes; p++) {
-		bb.project_range_in_plane(cull_planes.cull_planes[p], r_min, r_max);
-		if (r_min > 0.0f) {
+		if (_bounds_outside_plane(cull_planes.cull_planes[p], min_x, min_y, min_z, max_x, max_y, max_z)) {
 #ifdef LIGHT_CULLER_DEBUG_DIRECTIONAL_LIGHT
-			cull_planes.rejected_count++;
+			data.directional_cull_planes[p_directional_light_id].planes[p_cascade].rejected_count++;
 #endif
 
 			return false;
@@ -189,9 +197,10 @@ void RenderingLightCuller::cull_regular_light(PagedArray<RendererSceneCull::Inst
 	uint32_t count_before = r_instance_shadow_cull_result.size();
 #endif
 
-	// Go through all the casters in the list (the list will hopefully shrink as we go).
+	const int num_planes = data.regular_cull_planes.num_cull_planes;
+	const Plane *planes = data.regular_cull_planes.cull_planes;
+
 	for (int n = 0; n < (int)list.size(); n++) {
-		// World space aabb.
 		const AABB &bb = list[n]->transformed_aabb;
 
 #ifdef LIGHT_CULLER_DEBUG_LOGGING
@@ -200,20 +209,24 @@ void RenderingLightCuller::cull_regular_light(PagedArray<RendererSceneCull::Inst
 		}
 #endif
 
-		real_t r_min, r_max;
+		const real_t min_x = bb.position.x;
+		const real_t min_y = bb.position.y;
+		const real_t min_z = bb.position.z;
+		const real_t max_x = min_x + bb.size.x;
+		const real_t max_y = min_y + bb.size.y;
+		const real_t max_z = min_z + bb.size.z;
 		bool show = true;
 
-		for (int p = 0; p < data.regular_cull_planes.num_cull_planes; p++) {
-			// As we only need r_min, could this be optimized?
-			bb.project_range_in_plane(data.regular_cull_planes.cull_planes[p], r_min, r_max);
-
+		for (int p = 0; p < num_planes; p++) {
 #ifdef LIGHT_CULLER_DEBUG_LOGGING
 			if (is_logging()) {
-				print_line("\tplane " + itos(p) + " : " + String(data.regular_cull_planes.cull_planes[p]) + " r_min " + String(Variant(r_min)) + " r_max " + String(Variant(r_max)));
+				real_t r_min, r_max;
+				bb.project_range_in_plane(planes[p], r_min, r_max);
+				print_line("\tplane " + itos(p) + " : " + String(planes[p]) + " r_min " + String(Variant(r_min)) + " r_max " + String(Variant(r_max)));
 			}
 #endif
 
-			if (r_min > 0.0f) {
+			if (_bounds_outside_plane(planes[p], min_x, min_y, min_z, max_x, max_y, max_z)) {
 				show = false;
 				break;
 			}
