@@ -248,6 +248,7 @@ public:
 
 	bool is_task_completed(TaskID p_task_id) const;
 	Error wait_for_task_completion(TaskID p_task_id);
+	Error wait_for_task_completion_or_run_inline(TaskID p_task_id);
 
 	void yield();
 	void notify_yield_over(TaskID p_task_id);
