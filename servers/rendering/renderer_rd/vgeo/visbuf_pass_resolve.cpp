@@ -502,7 +502,7 @@ void VisbufPass::execute_from_render_data(RenderDataRD *p_render_data, Ref<Rende
 	frame.camera_position = p_render_data->scene_data->cam_transform.origin;
 	frame.proj_scale_y = float(internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
 	frame.viewport_size = internal_size;
-	frame.clear_background_depth = p_clear_depth;
+	frame.clear_background_depth = false;
 	if (p_render_buffers->has_hiz_pyramid()) {
 		frame.hiz_texture = p_render_buffers->get_hiz_texture(0);
 		frame.hiz_size = p_render_buffers->get_hiz_size();
