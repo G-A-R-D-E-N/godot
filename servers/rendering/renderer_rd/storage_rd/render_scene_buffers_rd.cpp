@@ -334,9 +334,8 @@ RID RenderSceneBuffersRD::create_texture_from_format(const StringName &p_context
 
 	NTKey key(p_context, p_texture_name);
 
-	// check if this is a known texture
-	if (named_textures.has(key)) {
-		return named_textures[key].texture;
+	if (const NamedTexture *existing = named_textures.getptr(key)) {
+		return existing->texture;
 	}
 
 	// Add a new entry..
@@ -367,22 +366,23 @@ RID RenderSceneBuffersRD::_create_texture_view(const StringName &p_context, cons
 RID RenderSceneBuffersRD::create_texture_view(const StringName &p_context, const StringName &p_texture_name, const StringName &p_view_name, RD::TextureView p_view) {
 	NTKey view_key(p_context, p_view_name);
 
-	// check if this is a known texture
-	if (named_textures.has(view_key)) {
-		return named_textures[view_key].texture;
+	if (const NamedTexture *existing = named_textures.getptr(view_key)) {
+		return existing->texture;
 	}
 
 	NTKey key(p_context, p_texture_name);
 
-	ERR_FAIL_COND_V(!named_textures.has(key), RID());
+	const NamedTexture *src_texture = named_textures.getptr(key);
+	ERR_FAIL_NULL_V(src_texture, RID());
 
-	NamedTexture &named_texture = named_textures[key];
+	const RD::TextureFormat src_format = src_texture->format;
+	const bool src_unique = src_texture->is_unique;
+	const RID src_rid = src_texture->texture;
+
 	NamedTexture &view_texture = named_textures[view_key];
-
-	view_texture.format = named_texture.format;
-	view_texture.is_unique = named_texture.is_unique;
-
-	view_texture.texture = RD::get_singleton()->texture_create_shared(p_view, named_texture.texture);
+	view_texture.format = src_format;
+	view_texture.is_unique = src_unique;
+	view_texture.texture = RD::get_singleton()->texture_create_shared(p_view, src_rid);
 
 	Array arr = { p_context, p_view_name };
 	RD::get_singleton()->set_resource_name(view_texture.texture, String("RenderBuffer View {0}/{1}").format(arr));
@@ -393,11 +393,10 @@ RID RenderSceneBuffersRD::create_texture_view(const StringName &p_context, const
 }
 
 RID RenderSceneBuffersRD::get_texture(const StringName &p_context, const StringName &p_texture_name) const {
-	NTKey key(p_context, p_texture_name);
+	const NamedTexture *named_texture = named_textures.getptr(NTKey(p_context, p_texture_name));
+	ERR_FAIL_NULL_V(named_texture, RID());
 
-	ERR_FAIL_COND_V(!named_textures.has(key), RID());
-
-	return named_textures[key].texture;
+	return named_texture->texture;
 }
 
 Ref<RDTextureFormat> RenderSceneBuffersRD::_get_texture_format(const StringName &p_context, const StringName &p_texture_name) const {
@@ -419,11 +418,10 @@ RID RenderSceneBuffersRD::_get_texture_slice_view(const StringName &p_context, c
 }
 
 const RD::TextureFormat RenderSceneBuffersRD::get_texture_format(const StringName &p_context, const StringName &p_texture_name) const {
-	NTKey key(p_context, p_texture_name);
+	const NamedTexture *named_texture = named_textures.getptr(NTKey(p_context, p_texture_name));
+	ERR_FAIL_NULL_V(named_texture, RD::TextureFormat());
 
-	ERR_FAIL_COND_V(!named_textures.has(key), RD::TextureFormat());
-
-	return named_textures[key].format;
+	return named_texture->format;
 }
 
 RID RenderSceneBuffersRD::get_texture_slice(const StringName &p_context, const StringName &p_texture_name, const uint32_t p_layer, const uint32_t p_mipmap, const uint32_t p_layers, const uint32_t p_mipmaps) {
@@ -431,11 +429,9 @@ RID RenderSceneBuffersRD::get_texture_slice(const StringName &p_context, const S
 }
 
 RID RenderSceneBuffersRD::get_texture_slice_view(const StringName &p_context, const StringName &p_texture_name, const uint32_t p_layer, const uint32_t p_mipmap, const uint32_t p_layers, const uint32_t p_mipmaps, RD::TextureView p_view) {
-	NTKey key(p_context, p_texture_name);
-
-	// check if this is a known texture
-	ERR_FAIL_COND_V(!named_textures.has(key), RID());
-	NamedTexture &named_texture = named_textures[key];
+	NamedTexture *named_texture_ptr = named_textures.getptr(NTKey(p_context, p_texture_name));
+	ERR_FAIL_NULL_V(named_texture_ptr, RID());
+	NamedTexture &named_texture = *named_texture_ptr;
 	ERR_FAIL_COND_V(named_texture.texture.is_null(), RID());
 
 	// check if we're in bounds
@@ -453,10 +449,9 @@ RID RenderSceneBuffersRD::get_texture_slice_view(const StringName &p_context, co
 		return named_texture.texture;
 	}
 
-	// see if we have this
 	NTSliceKey slice_key(p_layer, p_layers, p_mipmap, p_mipmaps, p_view, slice_type);
-	if (named_texture.slices.has(slice_key)) {
-		return named_texture.slices[slice_key];
+	if (const RID *cached_slice = named_texture.slices.getptr(slice_key)) {
+		return *cached_slice;
 	}
 
 	// create our slice
@@ -483,18 +478,13 @@ RID RenderSceneBuffersRD::get_texture_slice_view(const StringName &p_context, co
 }
 
 Size2i RenderSceneBuffersRD::get_texture_slice_size(const StringName &p_context, const StringName &p_texture_name, const uint32_t p_mipmap) {
-	NTKey key(p_context, p_texture_name);
+	const NamedTexture *named_texture = named_textures.getptr(NTKey(p_context, p_texture_name));
+	ERR_FAIL_NULL_V(named_texture, Size2i());
+	ERR_FAIL_COND_V(named_texture->texture.is_null(), Size2i());
 
-	// check if this is a known texture
-	ERR_FAIL_COND_V(!named_textures.has(key), Size2i());
-	NamedTexture &named_texture = named_textures[key];
-	ERR_FAIL_COND_V(named_texture.texture.is_null(), Size2i());
+	ERR_FAIL_UNSIGNED_INDEX_V(p_mipmap, named_texture->format.mipmaps, Size2i());
 
-	// check if we're in bounds
-	ERR_FAIL_UNSIGNED_INDEX_V(p_mipmap, named_texture.format.mipmaps, Size2i());
-
-	// return our size
-	return named_texture.sizes[p_mipmap];
+	return named_texture->sizes[p_mipmap];
 }
 
 void RenderSceneBuffersRD::clear_context(const StringName &p_context) {
@@ -601,11 +591,10 @@ void RenderSceneBuffersRD::set_custom_data(const StringName &p_name, Ref<RenderB
 }
 
 Ref<RenderBufferCustomDataRD> RenderSceneBuffersRD::get_custom_data(const StringName &p_name) const {
-	ERR_FAIL_COND_V(!data_buffers.has(p_name), Ref<RenderBufferCustomDataRD>());
+	const Ref<RenderBufferCustomDataRD> *ret = data_buffers.getptr(p_name);
+	ERR_FAIL_NULL_V(ret, Ref<RenderBufferCustomDataRD>());
 
-	Ref<RenderBufferCustomDataRD> ret = data_buffers[p_name];
-
-	return ret;
+	return *ret;
 }
 
 // Subsampled textures.
@@ -732,22 +721,16 @@ bool RenderSceneBuffersRD::has_velocity_buffer(bool p_has_msaa) {
 
 RID RenderSceneBuffersRD::get_velocity_buffer(bool p_get_msaa) {
 	if (p_get_msaa) {
-		if (!has_texture(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY_MSAA)) {
-			return RID();
-		} else {
-			return get_texture(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY_MSAA);
-		}
-	} else {
-		RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
-		RID velocity = texture_storage->render_target_get_override_velocity(render_target);
-		if (velocity.is_valid()) {
-			return velocity;
-		} else if (!has_texture(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY)) {
-			return RID();
-		} else {
-			return get_texture(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY);
-		}
+		const NamedTexture *nt = named_textures.getptr(NTKey(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY_MSAA));
+		return nt ? nt->texture : RID();
 	}
+	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
+	RID velocity = texture_storage->render_target_get_override_velocity(render_target);
+	if (velocity.is_valid()) {
+		return velocity;
+	}
+	const NamedTexture *nt = named_textures.getptr(NTKey(RB_SCOPE_BUFFERS, RB_TEX_VELOCITY));
+	return nt ? nt->texture : RID();
 }
 
 RID RenderSceneBuffersRD::get_velocity_buffer(bool p_get_msaa, uint32_t p_layer) {
