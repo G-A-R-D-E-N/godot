@@ -482,11 +482,15 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 		RENDER_TIMESTAMP("Cull 2D Lights");
 		for (KeyValue<RID, Viewport::CanvasData> &E : p_viewport->canvas_map) {
 			RendererCanvasCull::Canvas *canvas = static_cast<RendererCanvasCull::Canvas *>(E.value.canvas);
+			sorted_canvases.push_back({ Viewport::CanvasKey(E.key, E.value.layer, E.value.sublayer), &E.value });
 
-			if (!canvas->lights.is_empty() || !canvas->directional_lights.is_empty()) {
-				Transform2D xf = _canvas_get_transform(p_viewport, canvas, &E.value, clip_rect.size);
+			if (canvas->lights.is_empty() && canvas->directional_lights.is_empty()) {
+				continue;
+			}
 
-				for (RendererCanvasRender::Light *F : canvas->lights) {
+			Transform2D xf = _canvas_get_transform(p_viewport, canvas, &E.value, clip_rect.size);
+
+			for (RendererCanvasRender::Light *F : canvas->lights) {
 				RendererCanvasRender::Light *cl = F;
 				if (cl->enabled && cl->texture.is_valid()) {
 					//not super efficient..
@@ -552,9 +556,6 @@ void RendererViewport::_draw_viewport(Viewport *p_viewport) {
 					}
 				}
 			}
-			}
-
-			sorted_canvases.push_back({ Viewport::CanvasKey(E.key, E.value.layer, E.value.sublayer), &E.value });
 		}
 		if (sorted_canvases.size() > 1) {
 			sorted_canvases.sort();
@@ -1012,11 +1013,17 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 	RENDER_TIMESTAMP("< Render Viewports");
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->blit_render_targets_to_screen");
-	if (p_swap_buffers && !blit_to_screen_list.is_empty()) {
+	if (!blit_to_screen_list.is_empty()) {
+		LocalVector<DisplayServerEnums::WindowID> stale_windows;
 		for (const KeyValue<DisplayServerEnums::WindowID, LocalVector<RenderingServerTypes::BlitToScreen>> &E : blit_to_screen_list) {
-			if (!E.value.is_empty()) {
+			if (E.value.is_empty()) {
+				stale_windows.push_back(E.key);
+			} else if (p_swap_buffers) {
 				RSG::rasterizer->blit_render_targets_to_screen(E.key, E.value.ptr(), E.value.size());
 			}
+		}
+		for (DisplayServerEnums::WindowID win_id : stale_windows) {
+			blit_to_screen_list.erase(win_id);
 		}
 	}
 }
