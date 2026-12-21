@@ -77,6 +77,9 @@ void VisbufMaterialTable::cleanup() {
 		if (bindless_uniform_set.is_valid()) {
 			rd->free_rid(bindless_uniform_set);
 		}
+		if (hw_bindless_uniform_set.is_valid()) {
+			rd->free_rid(hw_bindless_uniform_set);
+		}
 		if (linear_sampler.is_valid()) {
 			rd->free_rid(linear_sampler);
 		}
@@ -86,6 +89,8 @@ void VisbufMaterialTable::cleanup() {
 	}
 	bindless_uniform_set = RID();
 	bindless_shader = RID();
+	hw_bindless_uniform_set = RID();
+	hw_bindless_shader = RID();
 	linear_sampler = RID();
 	material_buffer = RID();
 	materials.clear();
@@ -196,6 +201,8 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 				sdesc.flags |= MAT_FLAG_HAS_ALBEDO_TEX;
 			}
 		}
+		const float alpha_thresh = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("alpha_scissor_threshold")), 0.5f), 0.0f, 1.0f);
+		sdesc.flags |= (uint32_t(Math::round(alpha_thresh * 255.0f)) & 0xFFu) << 8u;
 		const RID nrm_tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("texture_normal")));
 		if (nrm_tex.is_valid()) {
 			const uint32_t slot = _register_texture(nrm_tex, false);
@@ -211,11 +218,15 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("transmission_weight")), 0.0f) > 0.001f ||
 			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("subsurface_weight")), 0.0f) > 0.001f ||
 			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("depth_offset")), 0.0f) > 0.0001f ||
+			ms->material_get_declared_param(p_material_rid, SNAME("use_emission_mask_texture")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_color")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_alpha")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("base_color_opacity_custom0")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_coat_color_roughness_texture")).booleanize() ||
+			ms->material_get_declared_param(p_material_rid, SNAME("use_fuzz_color_weight_texture")).booleanize() ||
+			ms->material_get_declared_param(p_material_rid, SNAME("use_thin_film_weight_thickness_ior_thin_walled_texture")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_flakes")).booleanize() ||
+			ms->material_get_declared_param(p_material_rid, SNAME("hex_lattice")).get_type() != Variant::NIL ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_coat_normal_texture")).get_type() != Variant::NIL ||
 			ms->material_get_declared_param(p_material_rid, SNAME("layer_count")).get_type() != Variant::NIL ||
 			ms->material_get_declared_param(p_material_rid, SNAME("flora_top")).get_type() != Variant::NIL ||
@@ -309,6 +320,8 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 			desc.flags |= MAT_FLAG_HAS_ALBEDO_TEX;
 		}
 	}
+	const float opbr_thresh = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("alpha_scissor_threshold")), 0.5f), 0.0f, 1.0f);
+	desc.flags |= (uint32_t(Math::round(opbr_thresh * 255.0f)) & 0xFFu) << 8u;
 	if (ms->material_get_declared_param(p_material_rid, SNAME("use_normal_texture")).booleanize()) {
 		const RID tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("normal_texture")));
 		const uint32_t slot = _register_texture(tex, false);
@@ -399,7 +412,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid) {
 	return id;
 }
 
-bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader) {
+bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shader) {
 	if (materials.is_empty() || p_resolve_shader.is_null()) {
 		return false;
 	}
@@ -434,10 +447,14 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader) {
 		linear_sampler = rd->sampler_create(ss);
 	}
 
-	if (bindless_dirty || bindless_uniform_set.is_null() || bindless_shader != p_resolve_shader) {
+	if (bindless_dirty || bindless_uniform_set.is_null() || bindless_shader != p_resolve_shader || (p_hw_shader.is_valid() && (hw_bindless_uniform_set.is_null() || hw_bindless_shader != p_hw_shader))) {
 		if (bindless_uniform_set.is_valid()) {
 			rd->free_rid(bindless_uniform_set);
 			bindless_uniform_set = RID();
+		}
+		if (hw_bindless_uniform_set.is_valid()) {
+			rd->free_rid(hw_bindless_uniform_set);
+			hw_bindless_uniform_set = RID();
 		}
 		const RID default_white = ts->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 		const uint32_t live_count = MIN(texture_rids.size(), MAX_BINDLESS_TEXTURES);
@@ -456,8 +473,12 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader) {
 
 		bindless_uniform_set = rd->uniform_set_create(uniforms, p_resolve_shader, 1);
 		bindless_shader = p_resolve_shader;
+		if (p_hw_shader.is_valid()) {
+			hw_bindless_uniform_set = rd->uniform_set_create(uniforms, p_hw_shader, 1);
+			hw_bindless_shader = p_hw_shader;
+		}
 		bindless_dirty = false;
 	}
 
-	return bindless_uniform_set.is_valid();
+	return bindless_uniform_set.is_valid() && (p_hw_shader.is_null() || hw_bindless_uniform_set.is_valid());
 }

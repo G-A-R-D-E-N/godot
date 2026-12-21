@@ -193,10 +193,11 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 	if ((sd->cull_mode != RSE::CULL_MODE_BACK && !double_sided) || sd->depth_draw != SceneShaderForwardClustered::ShaderData::DEPTH_DRAW_OPAQUE || sd->depth_test != SceneShaderForwardClustered::ShaderData::DEPTH_TEST_ENABLED || sd->blend_mode != SceneShaderForwardClustered::ShaderData::BLEND_MODE_MIX) {
 		return false;
 	}
-	if (sd->uses_alpha || sd->uses_blend_alpha || sd->uses_alpha_clip || sd->uses_alpha_antialiasing || sd->uses_depth_prepass_alpha || sd->uses_discard || sd->unshaded || sd->wireframe) {
+	const bool alpha_clip = sd->uses_alpha_clip || sd->uses_discard;
+	if ((sd->uses_alpha && !alpha_clip) || sd->uses_blend_alpha || sd->uses_alpha_antialiasing || sd->uses_depth_prepass_alpha || sd->unshaded || sd->wireframe) {
 		return false;
 	}
-	if (sd->uses_vertex_time || sd->uses_vertex || sd->writes_modelview_or_projection) {
+	if (sd->uses_vertex_time || sd->writes_modelview_or_projection) {
 		return false;
 	}
 	if (sd->writes_depth || sd->uses_world_coordinates || sd->uses_screen_texture || sd->uses_depth_texture || sd->uses_back_depth_texture || sd->uses_normal_texture || sd->uses_transmittance || sd->uses_particle_trails || sd->uses_point_size) {
@@ -225,9 +226,9 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 		if (mm_ptr == nullptr || mm_cnt > 2048u) {
 			return false;
 		}
-		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self(), double_sided, eff_fade, mat_id);
+		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id);
 	} else {
-		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, mat_id);
+		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id);
 	}
 	if (submitted) {
 		visbuf_submitted_surfaces.push_back(p_surf);

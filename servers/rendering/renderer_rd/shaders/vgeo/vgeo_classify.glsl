@@ -149,6 +149,7 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 
 	bool sw_enabled = (params.flags & 1u) != 0u;
 	bool double_sided = inst.scale_and_flags.y > 0.5;
+	bool alpha_clip = inst.scale_and_flags.w > 0.5;
 	if (!double_sided && m.normal_cone.w < 0.999) {
 		mat3 m3 = mat3(inst.model_matrix);
 		if (determinant(m3) > 0.0) {
@@ -175,7 +176,7 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 	bool fits_sw_limits = (m.vertex_count <= VGEO_VISBUF_MAX_VERTICES) && (m.triangle_count <= VGEO_VISBUF_MAX_TRIANGLES);
 	float est_tri_px = vgeo_estimate_max_tri_px(m, inst, world_center, world_radius);
 
-	if (sw_enabled && fits_sw_limits && est_tri_px <= params.viewport_and_thresh.z) {
+	if (sw_enabled && !alpha_clip && fits_sw_limits && est_tri_px <= params.viewport_and_thresh.z) {
 		uint dst = atomicAdd(sw_dispatch.cmd.x, 1u);
 		if (dst < params.max_sw_clusters) {
 			sw_queue.cluster_slots[dst] = out_slot;
