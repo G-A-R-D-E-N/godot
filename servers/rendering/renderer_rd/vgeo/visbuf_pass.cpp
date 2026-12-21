@@ -84,6 +84,22 @@ float VisbufPass::get_sw_threshold_px() {
 	return threshold;
 }
 
+float VisbufPass::get_lod_error_px() {
+	static const float err_px = []() -> float {
+		if (OS::get_singleton() && OS::get_singleton()->has_environment("OPENCW_VISBUF_LOD_ERROR_PX")) {
+			String val = OS::get_singleton()->get_environment("OPENCW_VISBUF_LOD_ERROR_PX").strip_edges();
+			if (val.is_valid_float()) {
+				return CLAMP(float(val.to_float()), 0.0f, 64.0f);
+			}
+		}
+		if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("rendering/occlusion/visbuf_lod_error_px")) {
+			return CLAMP(float(ProjectSettings::get_singleton()->get_setting("rendering/occlusion/visbuf_lod_error_px")), 0.0f, 64.0f);
+		}
+		return 1.0f;
+	}();
+	return err_px;
+}
+
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {
 	for (int col = 0; col < 4; col++) {
 		for (int row = 0; row < 4; row++) {
@@ -617,7 +633,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.camera_pos[0] = float(p_frame.camera_position.x);
 	pc.camera_pos[1] = float(p_frame.camera_position.y);
 	pc.camera_pos[2] = float(p_frame.camera_position.z);
-	pc.camera_pos[3] = 0.0f;
+	pc.camera_pos[3] = get_lod_error_px();
 	const uint32_t expand_groups = MIN(p_inputs.live_surface_count, 65535u);
 	pc.visible_cluster_count = gpu_expand ? expand_groups : p_inputs.visible_cluster_count;
 	pc.max_sw_clusters = max_clusters_capacity;

@@ -51,15 +51,16 @@ struct LiveClusterRefGpu {
 struct LiveMeshletDescGpu {
 	float bound_sphere[4];
 	float normal_cone[4];
-	float cone_apex_error[4];
+	float lod_bounds[4];
+	float parent_lod_bounds[4];
 	uint32_t vertex_offset;
 	uint32_t triangle_offset;
 	uint32_t vertex_count;
 	uint32_t triangle_count;
+	float lod_error;
 	float parent_error;
 	uint32_t material_id;
 	uint32_t page_id;
-	uint32_t pad0;
 };
 
 struct LiveInstanceDescGpu {
@@ -182,10 +183,20 @@ bool VisbufPass::_populate_live_scene_batch(RenderDataRD *p_render_data, const F
 		mdesc.bound_sphere[1] = local_center.y;
 		mdesc.bound_sphere[2] = local_center.z;
 		mdesc.bound_sphere[3] = local_radius;
+		mdesc.lod_bounds[0] = local_center.x;
+		mdesc.lod_bounds[1] = local_center.y;
+		mdesc.lod_bounds[2] = local_center.z;
+		mdesc.lod_bounds[3] = local_radius;
+		mdesc.parent_lod_bounds[0] = local_center.x;
+		mdesc.parent_lod_bounds[1] = local_center.y;
+		mdesc.parent_lod_bounds[2] = local_center.z;
+		mdesc.parent_lod_bounds[3] = local_radius;
 		mdesc.vertex_offset = 0u;
 		mdesc.triangle_offset = 0u;
 		mdesc.vertex_count = 8u;
 		mdesc.triangle_count = 12u;
+		mdesc.lod_error = 0.0f;
+		mdesc.parent_error = 1e30f;
 
 		LiveInstanceDescGpu idesc = {};
 		_store_transform_col_major(xform, idesc.model_matrix);
