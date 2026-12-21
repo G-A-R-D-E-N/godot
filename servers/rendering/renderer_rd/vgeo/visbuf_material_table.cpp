@@ -371,6 +371,23 @@ void VisbufMaterialTable::begin_frame() {
 	last_material_epoch = cur_epoch;
 }
 
+void VisbufMaterialTable::_mark_hw_bindless_if_needed(RID p_material_rid, const VisbufMaterialDescGpu &p_desc) {
+	if ((p_desc.flags & MAT_FLAG_HAS_ALBEDO_TEX) == 0u || p_desc.albedo_tex_index < hw_uploaded_textures) {
+		return;
+	}
+	MaterialStorage *ms = MaterialStorage::get_singleton();
+	if (!ms) {
+		return;
+	}
+	const Variant clip_v = ms->material_get_declared_param(p_material_rid, SNAME("use_alpha_clip"));
+	const bool is_alpha_clip = (clip_v.get_type() != Variant::NIL)
+			? clip_v.booleanize()
+			: (ms->material_get_declared_param(p_material_rid, SNAME("alpha_scissor_threshold")).get_type() != Variant::NIL);
+	if (is_alpha_clip) {
+		hw_bindless_dirty = true;
+	}
+}
+
 uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool p_uses_vertex) {
 	if (p_material_rid.is_null()) {
 		return UINT32_MAX;
@@ -404,9 +421,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 		materials[id] = desc;
 		material_versions[id] = cur_ver;
 		dirty_material_min = MIN(dirty_material_min, id);
-		if ((desc.flags & MAT_FLAG_HAS_ALBEDO_TEX) != 0u && ((desc.flags >> 8u) & 0xFFu) > 0u && desc.albedo_tex_index >= hw_uploaded_textures) {
-			hw_bindless_dirty = true;
-		}
+		_mark_hw_bindless_if_needed(p_material_rid, desc);
 		return id;
 	}
 	if (const uint32_t *rej_ver = rejected_materials.getptr(p_material_rid)) {
@@ -427,9 +442,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 	materials.push_back(desc);
 	material_versions.push_back(cur_ver);
 	material_to_id.insert(p_material_rid, id);
-	if ((desc.flags & MAT_FLAG_HAS_ALBEDO_TEX) != 0u && ((desc.flags >> 8u) & 0xFFu) > 0u && desc.albedo_tex_index >= hw_uploaded_textures) {
-		hw_bindless_dirty = true;
-	}
+	_mark_hw_bindless_if_needed(p_material_rid, desc);
 	return id;
 }
 

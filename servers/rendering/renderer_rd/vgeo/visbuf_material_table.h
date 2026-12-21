@@ -86,6 +86,7 @@ private:
 
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
 	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, bool p_uses_vertex = false);
+	void _mark_hw_bindless_if_needed(RID p_material_rid, const VisbufMaterialDescGpu &p_desc);
 
 public:
 	~VisbufMaterialTable();
