@@ -128,28 +128,17 @@ void main() {
 	if (sc_use_helper_check) {
 		//https://advances.realtimerendering.com/s2017/2017_Sig_Improved_Culling_final.pdf
 		if (!gl_HelperInvocation) {
-			uvec4 mask;
-
 			while (true) {
-				// find the cluster offset of the first active thread
-				// threads that did break; go inactive and no longer count
 				uint first = subgroupBroadcastFirst(cluster_offset);
-				// update the mask for thread that match this cluster
-				mask = subgroupBallot(first == cluster_offset);
-				if (first == cluster_offset) {
-					// This thread belongs to the group of threads that match this offset,
-					// so exit the loop.
+				uint first_el = subgroupBroadcastFirst(element_index);
+				if (first == cluster_offset && first_el == element_index) {
+					uint merged_z = subgroupOr(z_write_bit);
+					if (subgroupElect()) {
+						aux = atomicOr(cluster_render.data[usage_write_offset], usage_write_bit);
+						aux = atomicOr(cluster_render.data[z_write_offset], merged_z);
+					}
 					break;
 				}
-			}
-
-			uint cluster_thread_group_index = subgroupBallotExclusiveBitCount(mask);
-
-			z_write_bit = subgroupOr(z_write_bit); //merge all Zs
-
-			if (cluster_thread_group_index == 0) {
-				aux = atomicOr(cluster_render.data[usage_write_offset], usage_write_bit);
-				aux = atomicOr(cluster_render.data[z_write_offset], z_write_bit);
 			}
 		}
 	} else {
