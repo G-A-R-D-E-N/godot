@@ -952,11 +952,10 @@ void main() {
 		float z = get_depth_at_pos(fog_cell_size.z, i);
 		//get distance from previous pos
 		float d = abs(prev_z - z) * path_scale;
-		//compute transmittance using beer's law
-		float transmittance = exp(-d * fog.a);
-
 		float tau = d * fog.a;
-		vec3 in_scatter = tau > 0.05 ? (fog.rgb - fog.rgb * transmittance) / fog.a : fog.rgb * (d * (1.0 - tau * (0.5 - tau * (1.0 / 6.0 - tau * (1.0 / 24.0)))));
+		float transmittance = exp(-tau);
+
+		vec3 in_scatter = tau > 0.05 ? fog.rgb * ((1.0 - transmittance) / fog.a) : fog.rgb * (d * (1.0 - tau * (0.5 - tau * (1.0 / 6.0 - tau * (1.0 / 24.0)))));
 		fog_accum.rgb += (fog.a > 0.0 ? in_scatter : vec3(0.0)) * fog_accum.a;
 		fog_accum.a *= transmittance;
 
@@ -980,9 +979,10 @@ void main() {
 	const ivec3 filter_dir[3] = ivec3[](ivec3(1, 0, 0), ivec3(0, 1, 0), ivec3(0, 0, 1));
 	ivec3 offset = filter_dir[params.filter_axis];
 
+	ivec3 max_pos = params.fog_volume_size - ivec3(1);
 	vec4 accum = vec4(0.0);
 	for (int i = -3; i <= 3; i++) {
-		accum += imageLoad(source_map, clamp(pos + offset * i, ivec3(0), params.fog_volume_size - ivec3(1))) * gauss[i + 3];
+		accum += imageLoad(source_map, clamp(pos + offset * i, ivec3(0), max_pos)) * gauss[i + 3];
 	}
 
 	imageStore(dest_map, pos, accum);
@@ -996,17 +996,6 @@ void main() {
 	}
 
 	vec4 current = imageLoad(source_map, pos);
-	vec4 neighborhood_min = current;
-	vec4 neighborhood_max = current;
-	for (int z = -1; z <= 1; z++) {
-		for (int y = -1; y <= 1; y++) {
-			for (int x = -1; x <= 1; x++) {
-				vec4 neighbor = imageLoad(source_map, clamp(pos + ivec3(x, y, z), ivec3(0), params.fog_volume_size - ivec3(1)));
-				neighborhood_min = min(neighborhood_min, neighbor);
-				neighborhood_max = max(neighborhood_max, neighbor);
-			}
-		}
-	}
 
 	vec3 fog_unit_pos = vec3(pos) * fog_cell_size + fog_cell_size * 0.5;
 	fog_unit_pos.z = pow(fog_unit_pos.z, params.detail_spread);
@@ -1024,10 +1013,26 @@ void main() {
 	if (all(greaterThan(prev_view, vec3(0.0))) && all(lessThan(prev_view, vec3(1.0)))) {
 		vec4 history = textureLod(sampler3D(prev_density_texture, linear_sampler), prev_view, 0.0);
 		if (!any(isnan(history)) && !any(isinf(history))) {
-			result = mix(current, clamp(history, neighborhood_min, neighborhood_max), params.temporal_blend);
+			ivec3 max_pos = params.fog_volume_size - ivec3(1);
+			vec4 neighborhood_min = current;
+			vec4 neighborhood_max = current;
+			for (int z = -1; z <= 1; z++) {
+				for (int y = -1; y <= 1; y++) {
+					for (int x = -1; x <= 1; x++) {
+						if (x == 0 && y == 0 && z == 0) {
+							continue;
+						}
+						vec4 neighbor = imageLoad(source_map, clamp(pos + ivec3(x, y, z), ivec3(0), max_pos));
+						neighborhood_min = min(neighborhood_min, neighbor);
+						neighborhood_max = max(neighborhood_max, neighbor);
+					}
+				}
+			}
+			vec4 clamped_history = clamp(history, neighborhood_min, neighborhood_max);
+			result = mix(current, clamped_history, params.temporal_blend);
 #ifndef NO_IMAGE_ATOMICS
 			if (params.debug_history_clamp) {
-				vec4 moved = abs(history - clamp(history, neighborhood_min, neighborhood_max));
+				vec4 moved = abs(history - clamped_history);
 				vec4 reference = max(history, current);
 				const vec3 luminance = vec3(0.2126, 0.7152, 0.0722);
 				float amount = max(dot(moved.rgb, luminance) / max(dot(reference.rgb, luminance), 1e-4), moved.a / max(reference.a, 1e-4));
