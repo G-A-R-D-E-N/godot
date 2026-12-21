@@ -64,18 +64,18 @@ RID VisbufPass::_ensure_hw_rop_framebuffer(Ref<RenderSceneBuffersRD> p_render_bu
 	return hw_rop_framebuffer;
 }
 
-void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame) {
+bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame) {
 	const bool hw_rop = _use_hw_rop();
 	if (!initialized || (!hw_rop && !use_int64_atomics) || p_inputs.visible_cluster_count == 0 || p_inputs.material_table_buffer.is_null() || material_table.get_hw_bindless_uniform_set().is_null()) {
-		return;
+		return false;
 	}
 	RID target_fb = hw_rop ? _ensure_hw_rop_framebuffer(p_render_buffers) : empty_hw_framebuffer;
 	if (target_fb.is_null()) {
-		return;
+		return false;
 	}
 	RD *rd = RD::get_singleton();
 	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
-	ERR_FAIL_NULL(usc);
+	ERR_FAIL_NULL_V(usc, false);
 
 	const int active = _active_variant();
 	const RID vis_tex_a = hw_rop ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32);
@@ -112,7 +112,7 @@ void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 
 	RD::FramebufferFormatID fb_fmt = rd->framebuffer_get_format(target_fb);
 	RID pipeline = hw_vis_pipelines[active].get_render_pipeline(RD::INVALID_ID, fb_fmt);
-	ERR_FAIL_COND(pipeline.is_null());
+	ERR_FAIL_COND_V(pipeline.is_null(), false);
 
 	RD::DrawListID dl = RD::INVALID_ID;
 	if (hw_rop) {
@@ -134,6 +134,7 @@ void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 		rd->draw_list_draw_indirect(dl, false, hw_indirect_draws_buffer, 0, p_inputs.visible_cluster_count, 4 * sizeof(uint32_t));
 	}
 	rd->draw_list_end();
+	return true;
 }
 
 void VisbufPass::export_depth(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, const FrameParams &p_frame) {

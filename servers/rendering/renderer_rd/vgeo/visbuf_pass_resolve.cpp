@@ -684,7 +684,11 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	singleton->clear_visbuf(p_render_buffers);
 	singleton->classify_clusters(inputs, frame);
 	singleton->rasterize_sw(p_render_buffers, inputs, frame);
-	singleton->rasterize_hw(p_render_buffers, inputs, frame);
+	const bool hw_ran = singleton->rasterize_hw(p_render_buffers, inputs, frame);
+	if (p_clear_depth && singleton->_use_hw_rop() && !hw_ran) {
+		rd->draw_command_end_label();
+		return false;
+	}
 	singleton->export_depth(p_render_buffers, p_depth_framebuffer, frame);
 	rd->draw_command_end_label();
 
