@@ -482,6 +482,7 @@ public:
 		AABB transformed_aabb;
 		AABB prev_transformed_aabb;
 		uint64_t static_shadow_last_mutated_frame = 0;
+		uint8_t static_shadow_cached_cascades = 0;
 
 		InstanceUniforms instance_uniforms;
 

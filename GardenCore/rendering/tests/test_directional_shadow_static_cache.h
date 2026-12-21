@@ -317,6 +317,44 @@ TEST_CASE("[ShadowCache] Per-cascade range-end routing caches long-range buildin
 	CHECK(sc.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
 }
 
+TEST_CASE("[ShadowCache] In-range visibility_range_end caster bakes statically and skips dynamic draws on hit") {
+	struct FakeInst {
+		void *visibility_parent = nullptr;
+		float visibility_range_begin = 0.0f;
+		float visibility_range_end = 80.0f;
+		float visibility_range_end_margin = 4.0f;
+		AABB transformed_aabb = AABB(Vector3(), Vector3(2.0, 2.0, 2.0));
+	};
+	FakeInst inst;
+	CHECK_FALSE(is_range_end_dynamic_for_cascade(&inst, 45.0, 20.0));
+	CHECK(is_range_end_dynamic_for_cascade(&inst, 45.0, 70.0));
+
+	struct FakeCascade {
+		bool static_cache_hit = false;
+		bool static_cache_rebuild = false;
+	};
+	LocalVector<int> st;
+	LocalVector<int> dy;
+	bool vis = false;
+	uint8_t cached_mask = 0;
+
+	FakeCascade rebuild_cc{ false, true };
+	route_directional_shadow_caster(rebuild_cc, false, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x02);
+	CHECK(st.size() == 1);
+	CHECK(dy.size() == 0);
+	CHECK(cached_mask == 0x02);
+
+	FakeCascade hit_cc{ true, false };
+	route_directional_shadow_caster(hit_cc, true, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x02);
+	CHECK(dy.size() == 0);
+
+	route_directional_shadow_caster(hit_cc, true, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x04);
+	CHECK(dy.size() == 1);
+
+	route_directional_shadow_caster(hit_cc, false, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x04);
+	CHECK(dy.size() == 2);
+}
+
 TEST_CASE("[ShadowCache] Masked visibility-transition invalidation skips far cascades where caster is dynamic") {
 	struct FakeCascade { real_t split = 0.0; };
 	struct FakeShadow {
