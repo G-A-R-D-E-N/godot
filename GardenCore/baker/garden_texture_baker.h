@@ -167,6 +167,7 @@ public:
 			const Array &p_entries,
 			const String &p_output_path = String(),
 			const Dictionary &p_options = Dictionary());
+	Dictionary compile_animation_clips_v1(const Array &p_entries, const Dictionary &p_options = Dictionary());
 	Dictionary pack_palette_atlas_v1(const Dictionary &p_spec);
 	Array palette_bake_batch(const Array &p_specs);
 	Array composite_tint_layers_batch(const Array &p_specs);

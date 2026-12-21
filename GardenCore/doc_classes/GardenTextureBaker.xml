@@ -223,6 +223,15 @@
 				Returns a [Dictionary] with [code]ok[/code] and [code]parts[/code], where each entry holds [code]vertices[/code], [code]tris[/code], and optional [code]normals[/code], [code]tangents[/code], [code]uvs[/code], and [code]colors[/code].
 			</description>
 		</method>
+		<method name="compile_animation_clips_v1">
+			<return type="Dictionary" />
+			<param index="0" name="entries" type="Array" />
+			<param index="1" name="options" type="Dictionary" default="{}" />
+			<description>
+				Compiles each clip entry of [param entries] into binary [code]RSRC[/code] v6 [Animation] bytes in parallel, without packing them, so a caller can write loose [code].res[/code] or [code].anim[/code] files. Entries use the same [code]path[/code] and [code]clip[/code] shape as [method pack_animation_batch_to_gpak_v1], except that a clip with no tracks is accepted and an entry holding [code]bytes[/code] is rejected.
+				Returns [code]ok[/code] (every entry compiled), [code]results[/code] (one [Dictionary] per entry, in order, with [code]ok[/code], [code]path[/code], [code]bytes[/code] and [code]error[/code]) and [code]thread_count_used[/code]. A bad entry fails alone. [code]max_threads[/code] in [param options] caps the workers. [code]compress_resource[/code] (default [code]false[/code]) writes the compressed form that [code]ResourceSaver.FLAG_COMPRESS[/code] produces.
+			</description>
+		</method>
 		<method name="composite_tint_layers_batch">
 			<return type="Array" />
 			<param index="0" name="specs" type="Array" />

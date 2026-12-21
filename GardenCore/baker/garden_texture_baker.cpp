@@ -31,6 +31,7 @@
 #include "garden_texture_baker.h"
 
 #include "baker_dds_codec.h"
+#include "baker_anim_gpak.h"
 #include "baker_nif_geom.h"
 
 #include "core/config/project_settings.h"
@@ -424,6 +425,10 @@ GardenBaker::IBakerBackend *GardenTextureBaker::_get_active_backend() {
 	return active_backend;
 }
 
+Dictionary GardenTextureBaker::compile_animation_clips_v1(const Array &p_entries, const Dictionary &p_options) {
+	return GardenBaker::execute_animation_clips_compile_v1(p_entries, p_options);
+}
+
 bool GardenTextureBaker::nif_batch_geometry_passes_supported() const {
 	return GardenBaker::nif_conv_detail::nif_geometry_passes_supported();
 }
@@ -566,6 +571,11 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("build_skinned_parts_v1", "spec"),
 			&GardenTextureBaker::build_skinned_parts_v1);
 	ClassDB::bind_method(D_METHOD("nif_batch_geometry_passes_supported"), &GardenTextureBaker::nif_batch_geometry_passes_supported);
+
+	ClassDB::bind_method(
+			D_METHOD("compile_animation_clips_v1", "entries", "options"),
+			&GardenTextureBaker::compile_animation_clips_v1,
+			DEFVAL(Dictionary()));
 
 	ClassDB::bind_method(
 			D_METHOD("land_repair_saturated_tails", "spec"),
