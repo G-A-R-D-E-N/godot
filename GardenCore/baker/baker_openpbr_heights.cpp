@@ -57,12 +57,12 @@ constexpr uint32_t HEIGHT_GSTF_MIP_COMPRESSED_BIT = 0x80000000u;
 constexpr int HEIGHT_FORMAT_VERSION = 2;
 
 enum HeightStatus : int {
-	STATUS_PENDING = 0,
-	STATUS_BAKED = 1,
-	STATUS_FLAT = 2,
-	STATUS_NOT_ONE_SURFACE = 3,
-	STATUS_UNUSABLE = 4,
-	STATUS_FAILED = 5,
+	HEIGHT_PENDING = 0,
+	HEIGHT_BAKED = 1,
+	HEIGHT_FLAT = 2,
+	HEIGHT_NOT_ONE_SURFACE = 3,
+	HEIGHT_UNUSABLE = 4,
+	HEIGHT_FAILED = 5,
 };
 
 struct HeightBatchItem {
@@ -76,7 +76,7 @@ struct HeightBatchItem {
 	BakeFormat output_format = FORMAT_BC4;
 	float rdo_lambda = 0.0f;
 
-	HeightStatus status = STATUS_PENDING;
+	HeightStatus status = HEIGHT_PENDING;
 	String error, sidecar_json;
 	int width = 0, height = 0, mip_count = 0, godot_format = -1;
 	double scale = 0.0, reference_offset = 0.5, height_reference = 0.5;
@@ -212,22 +212,22 @@ bool decode_dds_via_godot_image(const uint8_t *p_bytes, size_t p_size, HeightBat
 		case DdsImageStatus::OK:
 			break;
 		case DdsImageStatus::OUT_OF_MEMORY:
-			return fail_item(r_item, STATUS_FAILED, "out of memory decoding DDS normal map");
+			return fail_item(r_item, HEIGHT_FAILED, "out of memory decoding DDS normal map");
 		case DdsImageStatus::DECOMPRESS_FAILED:
-			return fail_item(r_item, STATUS_UNUSABLE, "failed to decompress DDS normal map");
+			return fail_item(r_item, HEIGHT_UNUSABLE, "failed to decompress DDS normal map");
 		case DdsImageStatus::SHRINK_STALLED:
-			return fail_item(r_item, STATUS_UNUSABLE, "failed to shrink DDS normal map");
+			return fail_item(r_item, HEIGHT_UNUSABLE, "failed to shrink DDS normal map");
 		case DdsImageStatus::INVALID:
-			return fail_item(r_item, STATUS_UNUSABLE, "unsupported or invalid DDS normal map");
+			return fail_item(r_item, HEIGHT_UNUSABLE, "unsupported or invalid DDS normal map");
 	}
 	r_item.width = w;
 	r_item.height = h;
 	if (!is_pow2_pos(w) || !is_pow2_pos(h) || w > 16384 || h > 16384 || std::min(w, h) < r_item.min_dim) {
-		return fail_item(r_item, STATUS_UNUSABLE, "normal map dimensions are not power-of-two or below min_dim");
+		return fail_item(r_item, HEIGHT_UNUSABLE, "normal map dimensions are not power-of-two or below min_dim");
 	}
 	const size_t expected = static_cast<size_t>(w) * static_cast<size_t>(h) * 4u;
 	if (px.size() < expected) {
-		return fail_item(r_item, STATUS_UNUSABLE, "decoded DDS normal buffer truncated");
+		return fail_item(r_item, HEIGHT_UNUSABLE, "decoded DDS normal buffer truncated");
 	}
 	px.resize(expected);
 	r_rgba = std::move(px);
@@ -254,16 +254,16 @@ bool decode_dds_normal_bytes(const uint8_t *p_bytes, size_t p_size, HeightBatchI
 	r_item.width = w;
 	r_item.height = h;
 	if (!is_pow2_pos(w) || !is_pow2_pos(h) || std::min(w, h) < r_item.min_dim) {
-		return fail_item(r_item, STATUS_UNUSABLE, "normal map dimensions are not power-of-two or below min_dim");
+		return fail_item(r_item, HEIGHT_UNUSABLE, "normal map dimensions are not power-of-two or below min_dim");
 	}
 	const uint64_t off = static_cast<uint64_t>(hdr.data_offset) + dds_block_chain_bytes(hdr.orig_width, hdr.orig_height, 0, skip, hdr.block_bytes);
 	const uint64_t lvl_bytes = dds_block_level_bytes(w, h, hdr.block_bytes);
 	if (off + lvl_bytes > static_cast<uint64_t>(p_size)) {
-		return fail_item(r_item, STATUS_UNUSABLE, "DDS normal mip payload truncated");
+		return fail_item(r_item, HEIGHT_UNUSABLE, "DDS normal mip payload truncated");
 	}
 	const BcDecodeRequest dec_req{ hdr.godot_format, p_bytes + off, static_cast<size_t>(lvl_bytes), w, h, hdr.signed_rgtc };
 	if (!decode_bc_level_to_rgba8(dec_req, r_rgba)) {
-		return fail_item(r_item, STATUS_UNUSABLE, "failed to decode DDS normal map");
+		return fail_item(r_item, HEIGHT_UNUSABLE, "failed to decode DDS normal map");
 	}
 	return true;
 }
@@ -273,11 +273,11 @@ bool prepare_normal_pixels(HeightBatchItem &r_item, std::vector<uint8_t> &r_rgba
 		r_item.width = r_item.normal_width;
 		r_item.height = r_item.normal_height;
 		if (!is_pow2_pos(r_item.width) || !is_pow2_pos(r_item.height) || r_item.width > 16384 || r_item.height > 16384 || std::min(r_item.width, r_item.height) < r_item.min_dim) {
-			return fail_item(r_item, STATUS_UNUSABLE, "normal_rgba8 dimensions are not power-of-two or below min_dim");
+			return fail_item(r_item, HEIGHT_UNUSABLE, "normal_rgba8 dimensions are not power-of-two or below min_dim");
 		}
 		const size_t expected = static_cast<size_t>(r_item.width) * static_cast<size_t>(r_item.height) * 4u;
 		if (static_cast<size_t>(r_item.normal_rgba8.size()) < expected) {
-			return fail_item(r_item, STATUS_UNUSABLE, "normal_rgba8 buffer shorter than dimensions");
+			return fail_item(r_item, HEIGHT_UNUSABLE, "normal_rgba8 buffer shorter than dimensions");
 		}
 		r_rgba.assign(r_item.normal_rgba8.ptr(), r_item.normal_rgba8.ptr() + expected);
 		return true;
@@ -285,13 +285,13 @@ bool prepare_normal_pixels(HeightBatchItem &r_item, std::vector<uint8_t> &r_rgba
 	if (!r_item.dds_bytes.is_empty()) {
 		return decode_dds_normal_bytes(r_item.dds_bytes.ptr(), static_cast<size_t>(r_item.dds_bytes.size()), r_item, r_rgba);
 	}
-	return fail_item(r_item, STATUS_FAILED, "missing dds_bytes and normal_rgba8");
+	return fail_item(r_item, HEIGHT_FAILED, "missing dds_bytes and normal_rgba8");
 }
 
 void build_height_bake_job(HeightBatchItem &r_item, const std::vector<uint8_t> &p_rgba) {
 	Vector<uint8_t> px_buf;
 	if (px_buf.resize(static_cast<int64_t>(p_rgba.size())) != OK) {
-		fail_item(r_item, STATUS_FAILED, "out of memory allocating normal pixel buffer");
+		fail_item(r_item, HEIGHT_FAILED, "out of memory allocating normal pixel buffer");
 		return;
 	}
 	std::memcpy(px_buf.ptrw(), p_rgba.data(), p_rgba.size());
@@ -334,7 +334,7 @@ void height_prep_cb(void *p_ud, uint32_t p_idx) {
 		compute_solved_dims(item.width, item.height, item.max_dim, solved_w, solved_h);
 		item.width = solved_w;
 		item.height = solved_h;
-		fail_item(item, STATUS_FLAT, "flat normal map");
+		fail_item(item, HEIGHT_FLAT, "flat normal map");
 		return;
 	}
 	build_height_bake_job(item, rgba);
@@ -380,13 +380,13 @@ void populate_metrics_from_bake(HeightBatchItem &r_item, const BakeJobResult &p_
 
 bool validate_height_thresholds(HeightBatchItem &r_item) {
 	if (!std::isfinite(r_item.scale) || r_item.scale <= 0.0 || !std::isfinite(r_item.reference_offset)) {
-		return fail_item(r_item, STATUS_FLAT, "unusable height scale");
+		return fail_item(r_item, HEIGHT_FLAT, "unusable height scale");
 	}
 	if (!std::isfinite(r_item.slope_residual) || (r_item.max_residual > 0.0 && r_item.slope_residual > r_item.max_residual)) {
-		return fail_item(r_item, STATUS_NOT_ONE_SURFACE, "slope residual exceeds max_residual");
+		return fail_item(r_item, HEIGHT_NOT_ONE_SURFACE, "slope residual exceeds max_residual");
 	}
 	if (!std::isfinite(r_item.relief_texels) || (r_item.min_relief > 0.0 && r_item.relief_texels < r_item.min_relief)) {
-		return fail_item(r_item, STATUS_FLAT, "relief below min_relief");
+		return fail_item(r_item, HEIGHT_FLAT, "relief below min_relief");
 	}
 	return true;
 }
@@ -432,7 +432,7 @@ void height_r32f_norm_cb(void *p_ud, uint32_t p_idx) {
 	}
 	Vector<uint8_t> r8;
 	if (!normalize_r32f_to_r8(res.data, it, r8)) {
-		fail_item(it, STATUS_FAILED, "R32F height normalization failed");
+		fail_item(it, HEIGHT_FAILED, "R32F height normalization failed");
 		return;
 	}
 	(*ctx.r8_outputs)[p_idx] = r8;
@@ -474,12 +474,12 @@ void run_r32f_fallback_wave(IBakerBackend *p_backend, std::vector<HeightBatchIte
 
 const Vector<uint8_t> *resolve_height_payload(HeightBatchItem &r_item, const HeightPackContext &p_ctx, int &r_godot_fmt) {
 	if (r_item.baker_job_index < 0 || r_item.baker_job_index >= p_ctx.bake_results->size()) {
-		fail_item(r_item, STATUS_FAILED, "missing height bake result");
+		fail_item(r_item, HEIGHT_FAILED, "missing height bake result");
 		return nullptr;
 	}
 	const BakeJobResult &res = (*p_ctx.bake_results)[r_item.baker_job_index];
 	if (res.status != OK) {
-		fail_item(r_item, STATUS_FAILED, String("height bake failed (") + String::num_int64(static_cast<int>(res.status)) + ")");
+		fail_item(r_item, HEIGHT_FAILED, String("height bake failed (") + String::num_int64(static_cast<int>(res.status)) + ")");
 		return nullptr;
 	}
 	populate_metrics_from_bake(r_item, res);
@@ -491,12 +491,12 @@ const Vector<uint8_t> *resolve_height_payload(HeightBatchItem &r_item, const Hei
 		return &res.data;
 	}
 	if (r_item.fallback_job_index < 0 || r_item.fallback_job_index >= p_ctx.fallback_results->size()) {
-		fail_item(r_item, STATUS_FAILED, "R32F fallback BC4 encode missing");
+		fail_item(r_item, HEIGHT_FAILED, "R32F fallback BC4 encode missing");
 		return nullptr;
 	}
 	const BakeJobResult &fres = (*p_ctx.fallback_results)[r_item.fallback_job_index];
 	if (fres.status != OK) {
-		fail_item(r_item, STATUS_FAILED, "R32F fallback BC4 encode failed");
+		fail_item(r_item, HEIGHT_FAILED, "R32F fallback BC4 encode failed");
 		return nullptr;
 	}
 	r_godot_fmt = Image::FORMAT_RGTC_R;
@@ -506,7 +506,7 @@ const Vector<uint8_t> *resolve_height_payload(HeightBatchItem &r_item, const Hei
 void height_pack_cb(void *p_ud, uint32_t p_idx) {
 	const HeightPackContext &ctx = *static_cast<const HeightPackContext *>(p_ud);
 	HeightBatchItem &item = ctx.items[p_idx];
-	if (!item.needs_bake || item.status != STATUS_PENDING) {
+	if (!item.needs_bake || item.status != HEIGHT_PENDING) {
 		return;
 	}
 	int godot_fmt = Image::FORMAT_RGTC_R;
@@ -516,7 +516,7 @@ void height_pack_cb(void *p_ud, uint32_t p_idx) {
 	}
 	std::vector<uint32_t> level_sizes;
 	if (payload->is_empty() || !gpak_try_stex_level_sizes(godot_fmt, item.width, item.height, static_cast<uint64_t>(payload->size()), level_sizes)) {
-		fail_item(item, STATUS_FAILED, "unexpected height mip chain payload size");
+		fail_item(item, HEIGHT_FAILED, "unexpected height mip chain payload size");
 		return;
 	}
 	const GpakStexPackRequest preq{
@@ -525,17 +525,17 @@ void height_pack_cb(void *p_ud, uint32_t p_idx) {
 	};
 	std::vector<uint8_t> stex_buf;
 	if (gpak_pack_stex_v2(preq, stex_buf) != OK) {
-		fail_item(item, STATUS_FAILED, "GSTF v2 packing failed");
+		fail_item(item, HEIGHT_FAILED, "GSTF v2 packing failed");
 		return;
 	}
 	if (item.stex_bytes.resize(static_cast<int64_t>(stex_buf.size())) != OK) {
-		fail_item(item, STATUS_FAILED, "out of memory allocating STEX buffer");
+		fail_item(item, HEIGHT_FAILED, "out of memory allocating STEX buffer");
 		return;
 	}
 	std::memcpy(item.stex_bytes.ptrw(), stex_buf.data(), stex_buf.size());
 	item.godot_format = godot_fmt;
 	item.mip_count = static_cast<int>(level_sizes.size());
-	item.status = STATUS_BAKED;
+	item.status = HEIGHT_BAKED;
 }
 
 bool stex_v2_has_compressed_mips(const PackedByteArray &p_stex) {
@@ -586,16 +586,16 @@ String build_sidecar_json(const HeightBatchItem &p_item) {
 
 bool validate_batch_commit_paths(HeightBatchItem &r_item, const HashSet<String> &p_seen_paths) {
 	if (r_item.virtual_path.is_empty()) {
-		return fail_item(r_item, STATUS_FAILED, "empty virtual_path with GpakWriter");
+		return fail_item(r_item, HEIGHT_FAILED, "empty virtual_path with GpakWriter");
 	}
 	if (r_item.virtual_path == r_item.sidecar_virtual_path) {
-		return fail_item(r_item, STATUS_FAILED, "virtual_path collides with sidecar_virtual_path");
+		return fail_item(r_item, HEIGHT_FAILED, "virtual_path collides with sidecar_virtual_path");
 	}
 	if (p_seen_paths.has(r_item.virtual_path)) {
-		return fail_item(r_item, STATUS_FAILED, "duplicate virtual_path in batch");
+		return fail_item(r_item, HEIGHT_FAILED, "duplicate virtual_path in batch");
 	}
 	if (!r_item.sidecar_virtual_path.is_empty() && p_seen_paths.has(r_item.sidecar_virtual_path)) {
-		return fail_item(r_item, STATUS_FAILED, "duplicate sidecar_virtual_path in batch");
+		return fail_item(r_item, HEIGHT_FAILED, "duplicate sidecar_virtual_path in batch");
 	}
 	return true;
 }
@@ -610,7 +610,7 @@ void commit_height_to_writer(HeightBatchItem &r_item, GpakWriter *p_writer, Hash
 			: GpakWriter::COMPRESSION_ZSTD;
 	const Error add_err = p_writer->add_bytes(r_item.virtual_path, r_item.stex_bytes, mode);
 	if (add_err != OK) {
-		fail_item(r_item, STATUS_FAILED, vformat("gpak add_bytes failed (%d)", static_cast<int>(add_err)));
+		fail_item(r_item, HEIGHT_FAILED, vformat("gpak add_bytes failed (%d)", static_cast<int>(add_err)));
 		r_item.stex_bytes.clear();
 		return;
 	}
@@ -618,7 +618,7 @@ void commit_height_to_writer(HeightBatchItem &r_item, GpakWriter *p_writer, Hash
 	if (!r_item.sidecar_virtual_path.is_empty()) {
 		const Error sc_err = p_writer->add_bytes(r_item.sidecar_virtual_path, r_item.sidecar_json.to_utf8_buffer(), GpakWriter::COMPRESSION_ZSTD);
 		if (sc_err != OK) {
-			fail_item(r_item, STATUS_FAILED, vformat("gpak add_bytes sidecar failed (%d)", static_cast<int>(sc_err)));
+			fail_item(r_item, HEIGHT_FAILED, vformat("gpak add_bytes sidecar failed (%d)", static_cast<int>(sc_err)));
 			r_item.stex_bytes.clear();
 			return;
 		}
@@ -628,7 +628,7 @@ void commit_height_to_writer(HeightBatchItem &r_item, GpakWriter *p_writer, Hash
 }
 
 Dictionary build_height_item_result(HeightBatchItem &r_item, GpakWriter *p_writer, HashSet<String> &r_seen_paths) {
-	if (r_item.status == STATUS_BAKED) {
+	if (r_item.status == HEIGHT_BAKED) {
 		r_item.sidecar_json = build_sidecar_json(r_item);
 		if (p_writer != nullptr) {
 			commit_height_to_writer(r_item, p_writer, r_seen_paths);
@@ -638,7 +638,7 @@ Dictionary build_height_item_result(HeightBatchItem &r_item, GpakWriter *p_write
 	}
 
 	Dictionary d;
-	d["ok"] = (r_item.status == STATUS_BAKED);
+	d["ok"] = (r_item.status == HEIGHT_BAKED);
 	d["status"] = status_to_string(r_item.status);
 	d["error"] = r_item.error;
 	d["width"] = r_item.width;
