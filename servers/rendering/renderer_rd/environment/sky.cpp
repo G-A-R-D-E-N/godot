@@ -1451,8 +1451,13 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 	sky_scene_state.ubo.fog_sky_affect = RendererSceneRenderRD::get_singleton()->environment_get_fog_sky_affect(p_render_data->environment);
 	sky_scene_state.ubo.volumetric_fog_sky_affect = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_sky_affect(p_render_data->environment);
 	sky_scene_state.ubo.fog_use_legacy_blending = RendererSceneRenderRD::get_singleton()->fog_use_legacy_blending_get();
+	sky_scene_state.ubo.pad1 = 0;
 
-	RD::get_singleton()->buffer_update(sky_scene_state.uniform_buffer, 0, sizeof(SkySceneState::UBO), &sky_scene_state.ubo);
+	if (!sky_scene_state.ubo_initialized || memcmp(&sky_scene_state.ubo, &sky_scene_state.last_ubo, sizeof(SkySceneState::UBO)) != 0) {
+		RD::get_singleton()->buffer_update(sky_scene_state.uniform_buffer, 0, sizeof(SkySceneState::UBO), &sky_scene_state.ubo);
+		sky_scene_state.last_ubo = sky_scene_state.ubo;
+		sky_scene_state.ubo_initialized = true;
+	}
 }
 
 void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_env, const Vector3 &p_global_pos, double p_time, float p_luminance_multiplier, float p_brightness_multiplier) {
@@ -1862,7 +1867,7 @@ bool SkyRD::_sh_dispatch(Sky *p_sky, RID p_dest, uint64_t p_generation, bool p_w
 	}
 
 	RID sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, Vector<RID>({ sampler, source.texture }));
+	RD::Uniform u_source(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, sampler, source.texture);
 	RD::Uniform u_partials(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, sky_sh.partial_buffer);
 	RD::Uniform u_dest(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_dest);
 

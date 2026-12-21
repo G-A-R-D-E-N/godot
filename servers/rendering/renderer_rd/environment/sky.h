@@ -178,7 +178,9 @@ public:
 			uint32_t pad1; // 4 - 352
 		};
 
-		UBO ubo;
+		UBO ubo = {};
+		UBO last_ubo = {};
+		bool ubo_initialized = false;
 
 		uint32_t view_count = 1;
 		Transform3D cam_transform;
