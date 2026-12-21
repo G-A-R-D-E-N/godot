@@ -765,6 +765,8 @@ private:
 		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_ODD_HEIGHT,
 		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_ODD_WIDTH_AND_HEIGHT,
 		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_DUAL,
+		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_TRIPLE,
+		SCREEN_SPACE_REFLECTION_HIZ_MINMAX_TAIL,
 		SCREEN_SPACE_REFLECTION_HIZ_MAX
 	};
 
@@ -880,7 +882,7 @@ private:
 	static uint32_t _depth_pyramid_mipmaps(const Size2i &p_size);
 	static uint32_t _unified_hiz_mipmaps(const Size2i &p_size);
 	static void _register_hiz_callback(bool p_register);
-	void _dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, bool p_minmax, RID p_nearest_sampler);
+	void _dispatch_hiz_mip_chain(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, bool p_minmax, RID p_nearest_sampler, uint32_t p_start_mip = 1);
 	void _ensure_unified_half_normal_roughness(Ref<RenderSceneBuffersRD> p_render_buffers, const Size2i &p_size, const RID *p_normal_roughness_slices, RID p_nearest_sampler, const char *p_label);
 	void _build_legacy_depth_pyramid_mip0(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, bool p_half_size, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, RID p_nearest_sampler, const char *p_label);
 	DepthPyramidBinding _build_depth_pyramid(Ref<RenderSceneBuffersRD> p_render_buffers, const StringName &p_context, const Size2i &p_size, uint32_t p_mipmaps, bool p_half_size, const RID *p_normal_roughness_slices, RendererRD::CopyEffects &p_copy_effects, const char *p_label);
