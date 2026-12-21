@@ -605,7 +605,8 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.camera_pos[1] = float(p_frame.camera_position.y);
 	pc.camera_pos[2] = float(p_frame.camera_position.z);
 	pc.camera_pos[3] = 0.0f;
-	pc.visible_cluster_count = gpu_expand ? p_inputs.live_surface_count : p_inputs.visible_cluster_count;
+	const uint32_t expand_groups = MIN(p_inputs.live_surface_count, 65535u);
+	pc.visible_cluster_count = gpu_expand ? expand_groups : p_inputs.visible_cluster_count;
 	pc.max_sw_clusters = max_clusters_capacity;
 	pc.max_hw_draws = max_clusters_capacity;
 	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (gpu_expand ? 2u : 0u);
@@ -614,7 +615,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	rd->compute_list_bind_compute_pipeline(cl, classify_pipeline);
 	rd->compute_list_bind_uniform_set(cl, usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8, u9), 0);
 	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-	rd->compute_list_dispatch(cl, gpu_expand ? p_inputs.live_surface_count : ((p_inputs.visible_cluster_count + 63u) / 64u), 1u, 1u);
+	rd->compute_list_dispatch(cl, gpu_expand ? expand_groups : ((p_inputs.visible_cluster_count + 63u) / 64u), 1u, 1u);
 	rd->compute_list_end();
 }
 
