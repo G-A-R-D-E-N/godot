@@ -229,7 +229,6 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("subsurface_weight")), 0.0f) > 0.001f ||
 			depth_off > 0.0255f ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_emission_mask_texture")).booleanize() ||
-			ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_color")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_alpha")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("base_color_opacity_custom0")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_coat_color_roughness_texture")).booleanize() ||
@@ -334,6 +333,12 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	const float opbr_alpha = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("geometry_opacity")), 1.0f), 0.0f, 1.0f);
 	desc.flags |= (uint32_t(Math::round(opbr_thresh * 255.0f)) & 0xFFu) << 8u;
 	desc.flags |= (uint32_t(Math::round(opbr_alpha * 255.0f)) & 0xFFu) << 16u;
+	if (ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_color")).booleanize()) {
+		desc.flags |= MAT_FLAG_USE_VERTEX_COLOR;
+		if (ms->material_get_declared_param(p_material_rid, SNAME("vertex_color_is_srgb")).booleanize()) {
+			desc.flags |= MAT_FLAG_VCOL_SRGB;
+		}
+	}
 	desc.flags |= (uint32_t(Math::round(depth_off * 10000.0f)) & 0xFFu) << 24u;
 	if (ms->material_get_declared_param(p_material_rid, SNAME("use_normal_texture")).booleanize()) {
 		const RID tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("normal_texture")));

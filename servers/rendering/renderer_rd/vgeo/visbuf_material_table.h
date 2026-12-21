@@ -59,6 +59,8 @@ public:
 	static constexpr uint32_t MAT_FLAG_HAS_ALBEDO_TEX = 1u << 0;
 	static constexpr uint32_t MAT_FLAG_HAS_NORMAL_TEX = 1u << 1;
 	static constexpr uint32_t MAT_FLAG_HAS_ORM_TEX = 1u << 2;
+	static constexpr uint32_t MAT_FLAG_USE_VERTEX_COLOR = 1u << 5;
+	static constexpr uint32_t MAT_FLAG_VCOL_SRGB = 1u << 7;
 
 private:
 	LocalVector<VisbufMaterialDescGpu> materials;

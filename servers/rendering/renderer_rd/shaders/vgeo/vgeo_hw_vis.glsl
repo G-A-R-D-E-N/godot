@@ -67,7 +67,7 @@ void main() {
 	uint local_vtx = read_tri_index(m.triangle_offset + tri_id * 3u + corner);
 	ResidentVertex rv = resident_vertices.vertices[m.vertex_offset + local_vtx];
 
-	vec4 world_pos = inst.model_matrix * vec4(rv.position_u.xyz, 1.0);
+	vec4 world_pos = inst.model_matrix * vec4(rv.px, rv.py, rv.pz, 1.0);
 	uint hw_flags = uint(inst.scale_and_flags.w + 0.5);
 	if ((hw_flags & 2u) != 0u && cref.material_id != 0xFFFFFFFFu) {
 		float depth_off = float(material_table.materials[cref.material_id].flags >> 24u) * 0.0001;
@@ -78,7 +78,7 @@ void main() {
 	v_fade_alpha = inst.scale_and_flags.z;
 	v_mat_id = cref.material_id;
 	v_alpha_clip = hw_flags & 1u;
-	v_uv = vec2(rv.position_u.w, rv.normal_v.w);
+	v_uv = vec2(rv.u, rv.v);
 }
 
 #[fragment]

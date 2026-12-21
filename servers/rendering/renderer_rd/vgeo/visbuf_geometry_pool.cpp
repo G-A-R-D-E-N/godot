@@ -110,30 +110,63 @@ void VisbufGeometryPool::_ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_
 	r_uploaded = 0;
 }
 
-static VisbufResidentVertexGpu _pack_vertex(const Vector3 *p_pos, const Vector3 *p_nrm, const float *p_tan, const Vector2 *p_uv, uint32_t p_idx) {
+static void _oct_encode(const Vector3 &p_v, const Vector3 &p_fallback, float &r_ox, float &r_oy) {
+	Vector3 n = p_v;
+	const real_t len_sq = n.length_squared();
+	n = (len_sq > 1e-12) ? (n / Math::sqrt(len_sq)) : p_fallback;
+	const float inv_l1 = 1.0f / (float(Math::abs(n.x)) + float(Math::abs(n.y)) + float(Math::abs(n.z)));
+	float ox = float(n.x) * inv_l1;
+	float oy = float(n.y) * inv_l1;
+	if (n.z < 0.0) {
+		const float tx = (1.0f - Math::abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+		const float ty = (1.0f - Math::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+		ox = tx;
+		oy = ty;
+	}
+	r_ox = ox;
+	r_oy = oy;
+}
+
+static uint32_t _encode_oct_snorm16(const Vector3 &p_v) {
+	float ox = 0.0f, oy = 0.0f;
+	_oct_encode(p_v, Vector3(0.0f, 1.0f, 0.0f), ox, oy);
+	const int32_t ix = CLAMP(int32_t(Math::round(ox * 32767.0f)), -32767, 32767);
+	const int32_t iy = CLAMP(int32_t(Math::round(oy * 32767.0f)), -32767, 32767);
+	return uint32_t(uint16_t(int16_t(ix))) | (uint32_t(uint16_t(int16_t(iy))) << 16u);
+}
+
+static uint32_t _encode_oct_tan15(const Vector3 &p_v, float p_sign) {
+	float ox = 0.0f, oy = 0.0f;
+	_oct_encode(p_v, Vector3(1.0f, 0.0f, 0.0f), ox, oy);
+	const uint32_t ux = uint32_t(CLAMP(int32_t(Math::round((ox * 0.5f + 0.5f) * 32766.0f)), 0, 32766));
+	const uint32_t uy = uint32_t(CLAMP(int32_t(Math::round((oy * 0.5f + 0.5f) * 32766.0f)), 0, 32766));
+	const uint32_t sign_bit = (p_sign >= 0.0f) ? 0x80000000u : 0u;
+	return (ux & 0x7FFFu) | ((uy & 0x7FFFu) << 15u) | sign_bit;
+}
+
+static VisbufResidentVertexGpu _pack_vertex(const Vector3 *p_pos, const Vector3 *p_nrm, const float *p_tan, const Vector2 *p_uv, const Color *p_col, uint32_t p_idx) {
 	VisbufResidentVertexGpu rv = {};
 	const Vector3 &pos = p_pos[p_idx];
-	rv.position_u[0] = float(pos.x);
-	rv.position_u[1] = float(pos.y);
-	rv.position_u[2] = float(pos.z);
-	rv.position_u[3] = p_uv ? float(p_uv[p_idx].x) : 0.0f;
-	if (p_nrm) {
-		const Vector3 &n = p_nrm[p_idx];
-		rv.normal_v[0] = float(n.x);
-		rv.normal_v[1] = float(n.y);
-		rv.normal_v[2] = float(n.z);
-	} else {
-		rv.normal_v[1] = 1.0f;
-	}
-	rv.normal_v[3] = p_uv ? float(p_uv[p_idx].y) : 0.0f;
+	rv.px = float(pos.x);
+	rv.py = float(pos.y);
+	rv.pz = float(pos.z);
+	rv.normal_oct = _encode_oct_snorm16(p_nrm ? p_nrm[p_idx] : Vector3(0.0f, 1.0f, 0.0f));
+	rv.u = p_uv ? float(p_uv[p_idx].x) : 0.0f;
+	rv.v = p_uv ? float(p_uv[p_idx].y) : 0.0f;
 	if (p_tan) {
-		rv.tangent_sign[0] = p_tan[p_idx * 4 + 0];
-		rv.tangent_sign[1] = p_tan[p_idx * 4 + 1];
-		rv.tangent_sign[2] = p_tan[p_idx * 4 + 2];
-		rv.tangent_sign[3] = p_tan[p_idx * 4 + 3];
+		rv.tangent_oct_sign = _encode_oct_tan15(Vector3(p_tan[p_idx * 4 + 0], p_tan[p_idx * 4 + 1], p_tan[p_idx * 4 + 2]), p_tan[p_idx * 4 + 3]);
 	} else {
-		rv.tangent_sign[0] = 1.0f;
-		rv.tangent_sign[3] = 1.0f;
+		rv.tangent_oct_sign = _encode_oct_tan15(Vector3(1.0f, 0.0f, 0.0f), 1.0f);
+	}
+	if (p_col) {
+		const Color &c = p_col[p_idx];
+		const uint32_t cr = uint32_t(CLAMP(int32_t(Math::round(c.r * 255.0f)), 0, 255));
+		const uint32_t cg = uint32_t(CLAMP(int32_t(Math::round(c.g * 255.0f)), 0, 255));
+		const uint32_t cb = uint32_t(CLAMP(int32_t(Math::round(c.b * 255.0f)), 0, 255));
+		const uint32_t ca = uint32_t(CLAMP(int32_t(Math::round(c.a * 255.0f)), 0, 255));
+		rv.color_rgba8 = cr | (cg << 8u) | (cb << 16u) | (ca << 24u);
+	} else {
+		rv.color_rgba8 = 0xFFFFFFFFu;
 	}
 	return rv;
 }
@@ -164,6 +197,7 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 	const PackedVector3Array nrm_arr = arrays[RSE::ARRAY_NORMAL];
 	const PackedFloat32Array tan_arr = arrays[RSE::ARRAY_TANGENT];
 	const PackedVector2Array uv_arr = arrays[RSE::ARRAY_TEX_UV];
+	const PackedColorArray col_arr = arrays[RSE::ARRAY_COLOR];
 	const PackedInt32Array idx_arr = arrays[RSE::ARRAY_INDEX];
 
 	const uint32_t vcount = uint32_t(pos_arr.size());
@@ -177,12 +211,13 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 	const Vector3 *nrm_ptr = nrm_arr.size() == pos_arr.size() ? nrm_arr.ptr() : nullptr;
 	const float *tan_ptr = tan_arr.size() == pos_arr.size() * 4 ? tan_arr.ptr() : nullptr;
 	const Vector2 *uv_ptr = uv_arr.size() == pos_arr.size() ? uv_arr.ptr() : nullptr;
+	const Color *col_ptr = col_arr.size() == pos_arr.size() ? col_arr.ptr() : nullptr;
 	const int32_t *idx_ptr = has_idx ? idx_arr.ptr() : nullptr;
 
 	LocalVector<VisbufResidentVertexGpu> src_verts;
 	src_verts.resize(vcount);
 	for (uint32_t v = 0; v < vcount; v++) {
-		src_verts[v] = _pack_vertex(pos_ptr, nrm_ptr, tan_ptr, uv_ptr, v);
+		src_verts[v] = _pack_vertex(pos_ptr, nrm_ptr, tan_ptr, uv_ptr, col_ptr, v);
 	}
 
 	LocalVector<uint32_t> src_indices;

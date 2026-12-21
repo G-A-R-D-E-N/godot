@@ -76,7 +76,7 @@ static void _compute_cluster_bounds(const VisbufResidentVertexGpu *p_vertices, u
 	}
 	const meshopt_Bounds b = meshopt_computeClusterBounds(
 			global_tris.ptr(), global_tris.size(),
-			&p_vertices[0].position_u[0], p_vertex_count, VERTEX_STRIDE);
+			&p_vertices[0].px, p_vertex_count, VERTEX_STRIDE);
 	r_sphere[0] = b.center[0];
 	r_sphere[1] = b.center[1];
 	r_sphere[2] = b.center[2];
@@ -110,7 +110,7 @@ static uint32_t _slice_meshlets(const MeshView &p_mesh, const uint32_t *p_indice
 	const size_t count = meshopt_buildMeshlets(
 			mlets.ptr(), mlet_verts.ptr(), mlet_tris.ptr(),
 			p_indices, p_index_count,
-			&p_mesh.vertices[0].position_u[0], p_mesh.vertex_count, VERTEX_STRIDE,
+			&p_mesh.vertices[0].px, p_mesh.vertex_count, VERTEX_STRIDE,
 			p_params.max_verts, p_params.max_tris, 0.25f);
 
 	uint32_t emitted = 0u;
@@ -232,17 +232,36 @@ static void _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 	const float attr_weights[3] = { 0.5f, 0.5f, 0.5f };
 	float rel_error = 0.0f;
 
+	LocalVector<float> local_normals;
+	local_normals.resize(local_verts.size() * 3u);
+	for (uint32_t i = 0; i < local_verts.size(); i++) {
+		const uint32_t packed = local_verts[i].normal_oct;
+		const float ox = CLAMP(float(int16_t(packed & 0xFFFFu)) / 32767.0f, -1.0f, 1.0f);
+		const float oy = CLAMP(float(int16_t(packed >> 16u)) / 32767.0f, -1.0f, 1.0f);
+		float nx = ox;
+		float ny = oy;
+		const float nz = 1.0f - Math::abs(ox) - Math::abs(oy);
+		if (nz < 0.0f) {
+			nx = (1.0f - Math::abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+			ny = (1.0f - Math::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+		}
+		const float inv_len = 1.0f / MAX(Math::sqrt(nx * nx + ny * ny + nz * nz), 1e-6f);
+		local_normals[i * 3u + 0u] = nx * inv_len;
+		local_normals[i * 3u + 1u] = ny * inv_len;
+		local_normals[i * 3u + 2u] = nz * inv_len;
+	}
+
 	const size_t out_indices = meshopt_simplifyWithAttributes(
 			simplified_local.ptr(), group_local_indices.ptr(), group_local_indices.size(),
-			&local_verts[0].position_u[0], local_verts.size(), VERTEX_STRIDE,
-			&local_verts[0].normal_v[0], VERTEX_STRIDE, attr_weights, 3u,
+			&local_verts[0].px, local_verts.size(), VERTEX_STRIDE,
+			local_normals.ptr(), sizeof(float) * 3u, attr_weights, 3u,
 			local_lock.ptr(), target_indices, 1e6f, meshopt_SimplifyLockBorder, &rel_error);
 
 	if (out_indices < 3u || out_indices >= (group_local_indices.size() * 85u) / 100u) {
 		return;
 	}
 
-	const float local_scale = MAX(meshopt_simplifyScale(&local_verts[0].position_u[0], local_verts.size(), VERTEX_STRIDE), 1e-4f);
+	const float local_scale = MAX(meshopt_simplifyScale(&local_verts[0].px, local_verts.size(), VERTEX_STRIDE), 1e-4f);
 	const float world_err = rel_error * local_scale;
 	const float eps = MAX(1e-5f, max_child_error * 1e-4f);
 	const float group_error = MAX(max_child_error, world_err) + eps;
@@ -340,7 +359,7 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 			const size_t part_count = meshopt_partitionClusters(
 					part_ids.ptr(), flat_indices.ptr(), flat_indices.size(),
 					cluster_counts.ptr(), current_level.size(),
-					&p_vertices[0].position_u[0], p_vertex_count, VERTEX_STRIDE,
+					&p_vertices[0].px, p_vertex_count, VERTEX_STRIDE,
 					MAX(cfg.target_group_size, 2u));
 
 			LocalVector<uint8_t> vertex_lock;

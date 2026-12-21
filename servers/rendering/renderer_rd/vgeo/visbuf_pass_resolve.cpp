@@ -69,9 +69,14 @@ struct LiveInstanceDescGpu {
 };
 
 struct LiveResidentVertexGpu {
-	float position_u[4];
-	float normal_v[4];
-	float tangent_sign[4];
+	float px;
+	float py;
+	float pz;
+	uint32_t normal_oct;
+	float u;
+	float v;
+	uint32_t tangent_oct_sign;
+	uint32_t color_rgba8;
 };
 
 static void _store_transform_col_major(const Transform3D &p_xform, float r_out[16]) {
@@ -102,15 +107,16 @@ void VisbufPass::_ensure_live_proxy_buffers() {
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_NULL(rd);
 
+	static constexpr uint32_t CUBE_TAN_X_POS = 0x80000000u | 32766u | (16383u << 15u);
 	static const LiveResidentVertexGpu cube_verts[8] = {
-		{ { -0.5f, -0.5f, -0.5f, 0.0f }, { -0.577f, -0.577f, -0.577f, 0.0f }, { 1.0f, 0.0f, 0.0f, 1.0f } },
-		{ { 0.5f, -0.5f, -0.5f, 1.0f }, { 0.577f, -0.577f, -0.577f, 0.0f }, { 1.0f, 0.0f, 0.0f, 1.0f } },
-		{ { 0.5f, 0.5f, -0.5f, 1.0f }, { 0.577f, 0.577f, -0.577f, 1.0f }, { 1.0f, 0.0f, 0.0f, 1.0f } },
-		{ { -0.5f, 0.5f, -0.5f, 0.0f }, { -0.577f, 0.577f, -0.577f, 1.0f }, { 1.0f, 0.0f, 0.0f, 1.0f } },
-		{ { -0.5f, -0.5f, 0.5f, 0.0f }, { -0.577f, -0.577f, 0.577f, 0.0f }, { 1.0f, 0.0f, 0.0f, 1.0f } },
-		{ { 0.5f, -0.5f, 0.5f, 1.0f }, { 0.577f, -0.577f, 0.577f, 0.0f }, { 1.0f, 0.0f, 0.0f, 1.0f } },
-		{ { 0.5f, 0.5f, 0.5f, 1.0f }, { 0.577f, 0.577f, 0.577f, 1.0f }, { 1.0f, 0.0f, 0.0f, 1.0f } },
-		{ { -0.5f, 0.5f, 0.5f, 0.0f }, { -0.577f, 0.577f, 0.577f, 1.0f }, { 1.0f, 0.0f, 0.0f, 1.0f } },
+		{ -0.5f, -0.5f, -0.5f, 0xAAB4AAB4u, 0.0f, 0.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
+		{ 0.5f, -0.5f, -0.5f, 0xAAB4554Cu, 1.0f, 0.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
+		{ 0.5f, 0.5f, -0.5f, 0x554C554Cu, 1.0f, 1.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
+		{ -0.5f, 0.5f, -0.5f, 0x554CAAB4u, 0.0f, 1.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
+		{ -0.5f, -0.5f, 0.5f, 0xD556D556u, 0.0f, 0.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
+		{ 0.5f, -0.5f, 0.5f, 0xD5562AAAu, 1.0f, 0.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
+		{ 0.5f, 0.5f, 0.5f, 0x2AAA2AAAu, 1.0f, 1.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
+		{ -0.5f, 0.5f, 0.5f, 0x2AAAD556u, 0.0f, 1.0f, CUBE_TAN_X_POS, 0xFFFFFFFFu },
 	};
 	static const uint8_t cube_tris[36] = {
 		0, 2, 1, 0, 3, 2,

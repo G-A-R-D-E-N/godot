@@ -26,9 +26,14 @@ struct MeshletInstanceDesc {
 };
 
 struct ResidentVertex {
-	vec4 position_u;
-	vec4 normal_v;
-	vec4 tangent_sign;
+	float px;
+	float py;
+	float pz;
+	uint normal_oct;
+	float u;
+	float v;
+	uint tangent_oct_sign;
+	uint color_rgba8;
 };
 
 struct VisbufClusterRef {
@@ -163,4 +168,23 @@ vec2 vgeo_oct_encode_normal(vec3 p_n) {
 		enc = (1.0 - abs(enc.yx)) * s;
 	}
 	return enc * 0.5 + 0.5;
+}
+
+vec3 vgeo_oct_decode_unit(vec2 p_e) {
+	vec3 v = vec3(p_e, 1.0 - abs(p_e.x) - abs(p_e.y));
+	if (v.z < 0.0) {
+		vec2 s = vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);
+		v.xy = (1.0 - abs(v.yx)) * s;
+	}
+	return normalize(v);
+}
+
+vec3 vgeo_unpack_oct_snorm16(uint p_packed) {
+	return vgeo_oct_decode_unit(unpackSnorm2x16(p_packed));
+}
+
+vec3 vgeo_unpack_oct_tan15(uint p_packed, out float r_sign) {
+	vec2 e = vec2(float(p_packed & 0x7FFFu), float((p_packed >> 15u) & 0x7FFFu)) * (2.0 / 32766.0) - 1.0;
+	r_sign = (p_packed & 0x80000000u) != 0u ? 1.0 : -1.0;
+	return vgeo_oct_decode_unit(e);
 }
