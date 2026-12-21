@@ -545,6 +545,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("find_air_pockets_v1", "spec"),
 			&GardenTextureBaker::find_air_pockets_v1);
 	ClassDB::bind_method(
+			D_METHOD("format_placed_transforms_v1", "spec"),
+			&GardenTextureBaker::format_placed_transforms_v1);
+	ClassDB::bind_method(
 			D_METHOD("find_air_pockets_placed_v1", "spec"),
 			&GardenTextureBaker::find_air_pockets_placed_v1);
 	ClassDB::bind_method(
