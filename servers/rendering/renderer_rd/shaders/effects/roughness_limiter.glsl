@@ -27,17 +27,15 @@ void main() {
 
 	ivec2 normal_max = textureSize(source_normal, 0) - ivec2(1);
 	vec3 normal_accum = vec3(0.0);
-	float accum = 0.0;
 	for (int i = 0; i <= 1; i++) {
 		for (int j = 0; j <= 1; j++) {
 			vec3 n = texelFetch(source_normal, clamp(pos + ivec2(i, j), ivec2(0), normal_max), 0).xyz * 2.0 - 1.0;
 			float len2 = dot(n, n);
 			normal_accum += len2 > 1e-12 ? n * inversesqrt(len2) : vec3(0.0, 0.0, 1.0);
-			accum += 1.0;
 		}
 	}
 
-	normal_accum /= accum;
+	normal_accum *= 0.25;
 
 	float r = length(normal_accum);
 
@@ -62,7 +60,7 @@ void main() {
 		limit = min(sqrt(roughness), threshold); //convert to perceptual roughness and apply threshold
 		*/
 
-		limit = min(sqrt(pow(acos(clamp(r, 0.0, 1.0)) / HALF_PI, params.curve)), threshold);
+		limit = min(pow(acos(clamp(r, 0.0, 1.0)) * (1.0 / HALF_PI), params.curve * 0.5), threshold);
 
 		//limit = 0.5;
 	} else {
