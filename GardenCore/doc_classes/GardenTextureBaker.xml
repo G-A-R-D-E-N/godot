@@ -321,6 +321,15 @@
 				Rasters placed meshes into far shadow height texels. [param spec] holds [code]positions[/code], [code]mesh_triangle_counts[/code], [code]placement_meshes[/code], [code]matrices[/code], [code]min_cell_x[/code], [code]min_cell_y[/code], [code]max_cell_x[/code], [code]max_cell_y[/code], [code]cell_metres[/code], [code]texel_metres[/code], [code]texels_per_cell[/code], [code]sub_samples[/code], [code]spacing[/code] and optional [code]tests[/code] ([code]uvs[/code], [code]alphas[/code], [code]tri_test[/code], [code]test_mask[/code], [code]test_channel[/code], [code]test_threshold[/code], [code]test_dither[/code], [code]masks[/code], [code]mask_size[/code], [code]mask_channels[/code]). Returns [code]top[/code], [code]bottom[/code], [code]mask[/code] and [code]samples[/code], or an empty [Dictionary] when the input is rejected.
 			</description>
 		</method>
+		<method name="find_air_pockets_placed_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Gathers placed reference meshes and finds air pockets in one call. Meshes are kept in a native registry keyed by the caller's integer id: [param spec] carries [code]new_mesh_ids[/code], [code]new_mesh_tris[/code] ([PackedInt32Array]), [code]new_corners[/code] ([PackedFloat32Array], 9 values per triangle), [code]new_flags[/code] and [code]new_opacity[/code] ([PackedByteArray], one per triangle) for meshes the registry may not hold, then [code]placement_meshes[/code] ([PackedInt32Array]) and [code]placement_matrices[/code] ([PackedFloat64Array], 12 per placement: three basis rows, then the origin). Each corner is transformed in double precision and rounded to float, in placement order.
+				The search box is derived from the gathered triangles: [code]region_size[/code], [code]margin[/code], [code]floor[/code] and [code]headroom[/code] are required, and with [code]ground_heights[/code] the box is clamped to the height range. The remaining keys are those of [method find_air_pockets_v1]. [code]return_scene[/code] adds [code]scene_corners[/code], [code]scene_flags[/code], [code]scene_opacity[/code] and [code]scene_bounds[/code] to the result.
+				Returns the [method find_air_pockets_v1] result plus [code]tri_count[/code]. When a placement names an id the registry does not hold, returns [code]ok = false[/code] with [code]missing[/code]; resend those meshes in [code]new_*[/code]. Unused meshes are dropped when the registry grows past its cap.
+			</description>
+		</method>
 		<method name="find_air_pockets_v1">
 			<return type="Dictionary" />
 			<param index="0" name="spec" type="Dictionary" />

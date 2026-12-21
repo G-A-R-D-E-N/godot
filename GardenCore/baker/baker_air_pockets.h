@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "baker_air_pockets_core.h"
+
 #include "core/variant/dictionary.h"
 
 namespace GardenBaker {
@@ -38,5 +40,6 @@ constexpr int AIR_POCKETS_VERSION = 1;
 constexpr int AIR_POCKETS_STRIDE = 16;
 
 Dictionary find_air_pockets_v1(const Dictionary &p_spec);
+Dictionary find_air_pockets_scene(const Dictionary &p_spec, const apocket::SceneInput &p_scene);
 
 } // namespace GardenBaker

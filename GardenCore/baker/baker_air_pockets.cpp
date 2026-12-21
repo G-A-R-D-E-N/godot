@@ -256,24 +256,31 @@ Dictionary make_result(const Result &p_r, bool p_keep_cells) {
 
 } // namespace
 
-Dictionary find_air_pockets_v1(const Dictionary &p_spec) {
+Dictionary find_air_pockets_scene(const Dictionary &p_spec, const apocket::SceneInput &p_scene) {
 	const char *err = nullptr;
 	Params params;
-	SceneInput scene;
 	PackedFloat32Array heights;
 	GroundGrid ground;
-	if (!read_params(p_spec, params, err) || !read_corners(p_spec, scene.corners, err) || !read_vec3(p_spec, "min", scene.min, err) || !read_vec3(p_spec, "max", scene.max, err) ||
-			!read_bytes(p_spec, "flags", int64_t(scene.corners.size() / 3), scene.flags, err) || !read_bytes(p_spec, "opacity", int64_t(scene.corners.size() / 3), scene.opacity, err) ||
-			!read_ground(p_spec, heights, ground, err)) {
+	if (!read_params(p_spec, params, err) || !read_ground(p_spec, heights, ground, err)) {
 		return make_error(err ? err : "invalid air pocket spec");
 	}
 	params.keep_cells = p_spec.get("keep_cells", false);
 	const int max_threads = int(p_spec.get("max_threads", 0));
 	Result result;
-	if (!apocket::find_air_pockets(scene, params, ground, make_parallel(max_threads), result)) {
+	if (!apocket::find_air_pockets(p_scene, params, ground, make_parallel(max_threads), result)) {
 		return make_error("air pocket search rejected its parameters");
 	}
 	return make_result(result, params.keep_cells);
+}
+
+Dictionary find_air_pockets_v1(const Dictionary &p_spec) {
+	const char *err = nullptr;
+	SceneInput scene;
+	if (!read_corners(p_spec, scene.corners, err) || !read_vec3(p_spec, "min", scene.min, err) || !read_vec3(p_spec, "max", scene.max, err) ||
+			!read_bytes(p_spec, "flags", int64_t(scene.corners.size() / 3), scene.flags, err) || !read_bytes(p_spec, "opacity", int64_t(scene.corners.size() / 3), scene.opacity, err)) {
+		return make_error(err ? err : "invalid air pocket spec");
+	}
+	return find_air_pockets_scene(p_spec, scene);
 }
 
 } // namespace GardenBaker
