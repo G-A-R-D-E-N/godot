@@ -228,6 +228,7 @@ private:
 
 	void _lock_unlockable_mutexes();
 	void _unlock_unlockable_mutexes();
+	void _complete_single_task_locked(Task *p_task, uint32_t p_exclude_waiting_users);
 
 protected:
 	static void _bind_methods();
