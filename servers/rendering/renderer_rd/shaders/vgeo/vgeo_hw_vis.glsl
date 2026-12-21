@@ -35,6 +35,7 @@ layout(push_constant, std430) uniform Params {
 } params;
 
 layout(location = 0) flat out uint v_vis_payload;
+layout(location = 1) flat out float v_fade_alpha;
 
 uint read_tri_index(uint p_byte_offset) {
 	uint word = packed_triangles.packed_bytes[p_byte_offset >> 2u];
@@ -43,12 +44,17 @@ uint read_tri_index(uint p_byte_offset) {
 
 void main() {
 	uint slot = uint(gl_InstanceIndex);
-	uint tri_id = uint(gl_VertexIndex) / 3u;
+	uint raw_tri = uint(gl_VertexIndex) / 3u;
 	uint corner = uint(gl_VertexIndex) % 3u;
 
 	VisbufClusterRef cref = visible_clusters.clusters[slot];
 	MeshletDesc m = meshlet_descs.meshlets[cref.meshlet_index];
 	MeshletInstanceDesc inst = instance_descs.instances[cref.instance_index];
+	bool back_copy = raw_tri >= m.triangle_count;
+	uint tri_id = back_copy ? (raw_tri - m.triangle_count) : raw_tri;
+	if (back_copy && corner > 0u) {
+		corner = 3u - corner;
+	}
 
 	uint local_vtx = read_tri_index(m.triangle_offset + tri_id * 3u + corner);
 	ResidentVertex rv = resident_vertices.vertices[m.vertex_offset + local_vtx];
@@ -56,6 +62,7 @@ void main() {
 	vec4 world_pos = inst.model_matrix * vec4(rv.position_u.xyz, 1.0);
 	gl_Position = params.view_proj * world_pos;
 	v_vis_payload = vgeo_pack_payload32(cref.visible_cluster_id, tri_id);
+	v_fade_alpha = inst.scale_and_flags.z;
 }
 
 #[fragment]
@@ -72,6 +79,7 @@ void main() {
 #include "vgeo_visbuf_inc.glsl"
 
 layout(location = 0) flat in uint v_vis_payload;
+layout(location = 1) flat in float v_fade_alpha;
 
 #ifdef USE_INT64_ATOMIC
 layout(r64ui, set = 0, binding = 5) uniform u64image2D visbuf_u64;
@@ -82,6 +90,16 @@ layout(r32ui, set = 0, binding = 6) uniform uimage2D visbuf_payload_u32;
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
+	if (v_fade_alpha < 0.999) {
+		const float bayer[16] = float[16](
+				0.0 / 16.0, 8.0 / 16.0, 2.0 / 16.0, 10.0 / 16.0,
+				12.0 / 16.0, 4.0 / 16.0, 14.0 / 16.0, 6.0 / 16.0,
+				3.0 / 16.0, 11.0 / 16.0, 1.0 / 16.0, 9.0 / 16.0,
+				15.0 / 16.0, 7.0 / 16.0, 13.0 / 16.0, 5.0 / 16.0);
+		if (bayer[((pixel.y & 3) << 2) | (pixel.x & 3)] >= v_fade_alpha) {
+			discard;
+		}
+	}
 	float depth = clamp(gl_FragCoord.z, 0.0, 1.0);
 	if (depth <= 0.0) {
 		return;

@@ -59,18 +59,20 @@ class VisbufPass {
 public:
 	static constexpr uint32_t TILE_SIZE = 8u;
 	static constexpr uint32_t MAX_MATERIAL_BUCKETS = 64u;
-	static constexpr uint32_t DEFAULT_MAX_CLUSTERS = 262144u;
-	static constexpr uint32_t MAX_LIVE_CLUSTERS = 262144u;
-	static constexpr uint32_t MAX_LIVE_INSTANCES = 16384u;
+	static constexpr uint32_t DEFAULT_MAX_CLUSTERS = 524288u;
+	static constexpr uint32_t MAX_LIVE_CLUSTERS = 524288u;
+	static constexpr uint32_t MAX_LIVE_INSTANCES = 65535u;
 
 	struct SceneInputs {
 		RID visible_clusters_buffer;
+		RID live_surfaces_buffer;
 		RID meshlet_desc_buffer;
 		RID instance_desc_buffer;
 		RID resident_vertex_buffer;
 		RID packed_triangles_buffer;
 		RID material_table_buffer;
 		uint32_t visible_cluster_count = 0;
+		uint32_t live_surface_count = 0;
 		uint32_t material_count = 0;
 		uint32_t active_bucket_count = MAX_MATERIAL_BUCKETS;
 	};
@@ -86,6 +88,9 @@ public:
 		Color sun_color = Color(1.0f, 0.98f, 0.92f, 0.25f);
 		Size2i viewport_size;
 		bool clear_background_depth = false;
+		RID hiz_texture;
+		Size2i hiz_size;
+		uint32_t hiz_mipmaps = 0;
 	};
 
 	struct ResolveTargets {
@@ -103,9 +108,15 @@ private:
 		ATOMIC_VARIANT_MAX = 2,
 	};
 
+	struct ClassifyHizUBO {
+		float prev_view_proj[16];
+		float hiz_size_mips[4];
+	};
+
 	struct ClassifyPushConstant {
 		float view_proj[16];
 		float viewport_and_thresh[4];
+		float camera_pos[4];
 		uint32_t visible_cluster_count;
 		uint32_t max_sw_clusters;
 		uint32_t max_hw_draws;
@@ -160,6 +171,8 @@ private:
 		float sun_dir_intensity[4];
 		float sun_color_ambient[4];
 		float viewport_params[4];
+		float fog_color_density[4];
+		float fog_params[4];
 	};
 
 	struct MaterialResolvePushConstant {
@@ -210,7 +223,10 @@ private:
 	RID material_tile_list_buffer;
 	RID material_dispatch_indirect_buffer;
 	RID resolve_frame_ubo;
+	RID classify_hiz_ubo;
+	RID nearest_hiz_sampler;
 	RID live_clusters_buffer;
+	RID live_surfaces_buffer;
 	RID live_meshlets_buffer;
 	RID live_instances_buffer;
 	RID live_vertices_buffer;
@@ -239,8 +255,10 @@ private:
 		float scale_and_flags[4];
 	};
 	LocalVector<PendingClusterRefGpu> pending_clusters;
+	LocalVector<PendingClusterRefGpu> pending_surfaces;
 	LocalVector<PendingInstanceDescGpu> pending_instances;
 	uint32_t pending_surface_count = 0;
+	uint32_t pending_cluster_total = 0;
 	VisbufMaterialTable material_table;
 	SceneInputs live_frame_inputs;
 	FrameParams live_frame_params;
@@ -295,11 +313,13 @@ public:
 	static void render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers);
 	static bool can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers);
 	static void begin_live_frame();
-	static bool try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid);
-	static bool try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid);
+	static bool try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, uint32_t p_cached_mat_id = UINT32_MAX);
+	static bool try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, uint32_t p_cached_mat_id = UINT32_MAX);
+	static uint64_t get_live_material_epoch();
+	static uint32_t resolve_live_material_id(RID p_material_rid);
 	static bool has_live_submissions();
 	static bool execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer);
-	static void execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture);
+	static void execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, const float p_fog_color_density[4] = nullptr, const float p_fog_params[4] = nullptr);
 	static void shutdown_singleton();
 
 	void execute_frame(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets);

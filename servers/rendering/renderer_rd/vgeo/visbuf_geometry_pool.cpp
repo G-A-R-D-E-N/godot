@@ -224,12 +224,46 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 			}
 		}
 
+		Vector3 cone_sum(0.0, 0.0, 0.0);
+		LocalVector<Vector3> tri_normals;
+		tri_normals.reserve(cur_tri_count);
+		for (uint32_t ti = 0; ti < cur_tri_count; ti++) {
+			const Vector3 &p0 = pos_ptr[cur_vtx_map[cur_tris[ti * 3 + 0]]];
+			const Vector3 &p1 = pos_ptr[cur_vtx_map[cur_tris[ti * 3 + 1]]];
+			const Vector3 &p2 = pos_ptr[cur_vtx_map[cur_tris[ti * 3 + 2]]];
+			Vector3 fn = (p2 - p0).cross(p1 - p0);
+			const real_t flen = fn.length();
+			if (flen > 1e-7) {
+				fn /= flen;
+				tri_normals.push_back(fn);
+				cone_sum += fn;
+			}
+		}
+		float cone_ax = 0.0f, cone_ay = 0.0f, cone_az = 0.0f, cone_cutoff = 1.0f;
+		const real_t clen = cone_sum.length();
+		if (clen > 1e-5 && !tri_normals.is_empty()) {
+			const Vector3 axis = cone_sum / clen;
+			real_t min_dot = 1.0;
+			for (uint32_t ti = 0; ti < tri_normals.size(); ti++) {
+				min_dot = MIN(min_dot, axis.dot(tri_normals[ti]));
+			}
+			if (min_dot > 0.1) {
+				cone_ax = float(axis.x);
+				cone_ay = float(axis.y);
+				cone_az = float(axis.z);
+				cone_cutoff = float(Math::sqrt(MAX(0.0, 1.0 - min_dot * min_dot)));
+			}
+		}
+
 		VisbufMeshletDescGpu desc = {};
 		desc.bound_sphere[0] = float(center.x);
 		desc.bound_sphere[1] = float(center.y);
 		desc.bound_sphere[2] = float(center.z);
 		desc.bound_sphere[3] = MAX(Math::sqrt(rad2), 0.01f);
-		desc.normal_cone[3] = 1.0f;
+		desc.normal_cone[0] = cone_ax;
+		desc.normal_cone[1] = cone_ay;
+		desc.normal_cone[2] = cone_az;
+		desc.normal_cone[3] = cone_cutoff;
 		desc.vertex_offset = v_off;
 		desc.triangle_offset = t_off;
 		desc.vertex_count = cur_vtx_count;
@@ -279,6 +313,9 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 
 	r_meshlet_count = meshlets.size() - r_meshlet_offset;
 	active_meshlets += r_meshlet_count;
+	if (r_meshlet_count > 0) {
+		uploads_dirty.store(true, std::memory_order_release);
+	}
 	return r_meshlet_count > 0;
 }
 
@@ -308,7 +345,11 @@ void VisbufGeometryPool::unregister_surface(uint32_t p_meshlet_offset, uint32_t 
 }
 
 void VisbufGeometryPool::flush_uploads() {
+	if (!uploads_dirty.load(std::memory_order_acquire)) {
+		return;
+	}
 	MutexLock lock(pool_mutex);
+	uploads_dirty.store(false, std::memory_order_relaxed);
 	if (meshlets.is_empty()) {
 		return;
 	}

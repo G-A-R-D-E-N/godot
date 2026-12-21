@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "render_forward_clustered.h"
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_pass.h"
 
@@ -113,6 +114,9 @@ bool RenderForwardClustered::_should_build_unified_hiz(RenderDataRD *p_render_da
 	if (_compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH)) {
 		return true;
 	}
+	if (RendererRD::VisbufPass::has_live_submissions()) {
+		return true;
+	}
 	return _has_indirect_opaque_surfaces(p_depth_pass_mode, false);
 }
 
@@ -178,23 +182,24 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 	if ((p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) || !p_inst->mesh_instance.is_null()) {
 		return false;
 	}
-	if ((p_inst->dithered_fade_cache && p_fade_alpha < 0.999f) || (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES)) {
+	if (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES) {
 		return false;
 	}
 	if (p_surf->material == nullptr || p_surf->shader == nullptr) {
 		return false;
 	}
 	const SceneShaderForwardClustered::ShaderData *sd = p_surf->shader;
-	if (sd->cull_mode != RSE::CULL_MODE_BACK || sd->depth_draw != SceneShaderForwardClustered::ShaderData::DEPTH_DRAW_OPAQUE || sd->depth_test != SceneShaderForwardClustered::ShaderData::DEPTH_TEST_ENABLED || sd->blend_mode != SceneShaderForwardClustered::ShaderData::BLEND_MODE_MIX) {
+	const bool double_sided = (sd->cull_mode == RSE::CULL_MODE_DISABLED);
+	if ((sd->cull_mode != RSE::CULL_MODE_BACK && !double_sided) || sd->depth_draw != SceneShaderForwardClustered::ShaderData::DEPTH_DRAW_OPAQUE || sd->depth_test != SceneShaderForwardClustered::ShaderData::DEPTH_TEST_ENABLED || sd->blend_mode != SceneShaderForwardClustered::ShaderData::BLEND_MODE_MIX) {
 		return false;
 	}
 	if (sd->uses_alpha || sd->uses_blend_alpha || sd->uses_alpha_clip || sd->uses_alpha_antialiasing || sd->uses_depth_prepass_alpha || sd->uses_discard || sd->unshaded || sd->wireframe) {
 		return false;
 	}
-	if (sd->uses_vertex_time || sd->uses_vertex || sd->writes_modelview_or_projection || sd->writes_depth || sd->uses_world_coordinates) {
+	if (sd->uses_vertex_time || sd->uses_vertex || sd->writes_modelview_or_projection) {
 		return false;
 	}
-	if (sd->uses_screen_texture || sd->uses_depth_texture || sd->uses_back_depth_texture || sd->uses_normal_texture || sd->uses_transmittance || sd->uses_particle_trails || sd->uses_point_size) {
+	if (sd->writes_depth || sd->uses_world_coordinates || sd->uses_screen_texture || sd->uses_depth_texture || sd->uses_back_depth_texture || sd->uses_normal_texture || sd->uses_transmittance || sd->uses_particle_trails || sd->uses_point_size) {
 		return false;
 	}
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
@@ -202,16 +207,27 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 	if (!mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, vb_off, vb_cnt)) {
 		return false;
 	}
+	const uint64_t cur_epoch = RendererRD::VisbufPass::get_live_material_epoch();
+	uint32_t mat_id = p_surf->material->visbuf_mat_id;
+	if (p_surf->material->visbuf_mat_epoch != cur_epoch) {
+		mat_id = RendererRD::VisbufPass::resolve_live_material_id(p_surf->material->get_self());
+		p_surf->material->visbuf_mat_id = mat_id;
+		p_surf->material->visbuf_mat_epoch = cur_epoch;
+	}
+	if (mat_id == UINT32_MAX) {
+		return false;
+	}
+	const float eff_fade = p_inst->dithered_fade_cache ? p_fade_alpha : 1.0f;
 	bool submitted = false;
 	if (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
 		uint32_t mm_cnt = 0, mm_stride = 0;
 		const float *mm_ptr = mesh_storage->multimesh_get_visbuf_xforms(p_inst->data->base, mm_cnt, mm_stride);
-		if (mm_ptr == nullptr || mm_cnt > 64u) {
+		if (mm_ptr == nullptr || mm_cnt > 2048u) {
 			return false;
 		}
-		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self());
+		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self(), double_sided, eff_fade, mat_id);
 	} else {
-		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self());
+		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, mat_id);
 	}
 	if (submitted) {
 		visbuf_submitted_surfaces.push_back(p_surf);
@@ -275,5 +291,19 @@ void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data
 			}
 		}
 	}
-	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), nr_tex, vel_tex, sh_buf, p_radiance_texture);
+	float fog_cd[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+	float fog_pr[4] = { 0.0f, 0.0f, 0.0f, -1.0f };
+	if (is_environment(p_render_data->environment) && environment_get_fog_enabled(p_render_data->environment)) {
+		const RID env = p_render_data->environment;
+		const Color fc = environment_get_fog_light_color(env).srgb_to_linear() * environment_get_fog_light_energy(env);
+		fog_cd[0] = fc.r;
+		fog_cd[1] = fc.g;
+		fog_cd[2] = fc.b;
+		fog_cd[3] = environment_get_fog_density(env);
+		fog_pr[0] = environment_get_fog_aerial_perspective(env);
+		fog_pr[1] = environment_get_fog_depth_begin(env);
+		fog_pr[2] = environment_get_fog_depth_end(env);
+		fog_pr[3] = (environment_get_fog_mode(env) == RSE::ENV_FOG_MODE_DEPTH) ? environment_get_fog_depth_curve(env) : -1.0f;
+	}
+	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), nr_tex, vel_tex, sh_buf, p_radiance_texture, fog_cd, fog_pr);
 }

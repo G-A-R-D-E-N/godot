@@ -70,6 +70,8 @@ layout(set = 0, binding = 9, std140) uniform ResolveFrameUniforms {
 	vec4 sun_dir_intensity;
 	vec4 sun_color_ambient;
 	vec4 viewport_params;
+	vec4 fog_color_density;
+	vec4 fog_params;
 } resolve_frame;
 
 layout(rgba16f, set = 0, binding = 10) uniform writeonly image2D out_color;
@@ -407,15 +409,17 @@ void main() {
 	float ao = 1.0;
 	if ((mat.flags & 4u) != 0u && mat.orm_tex_index < 8192u) {
 		vec4 orm = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.orm_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy);
-		if ((mat.flags & 16u) != 0u) {
-			roughness = orm.r;
-			metallic = 0.0;
-			ao = 1.0;
+		float r_sample = orm.r;
+		float m_sample = (mat.flags & 16u) != 0u ? 0.0 : orm.g;
+		float ao_sample = (mat.flags & 16u) != 0u ? 1.0 : orm.b;
+		if ((mat.flags & 64u) != 0u) {
+			roughness = mix(mat.base_color_factor.a, mat.metallic_roughness_emissive.y, r_sample);
+			metallic = mat.metallic_roughness_emissive.x * m_sample;
 		} else {
-			roughness = orm.r;
-			metallic = orm.g;
-			ao = mix(1.0, orm.b, mat.metallic_roughness_emissive.z);
+			roughness = mat.metallic_roughness_emissive.y * r_sample;
+			metallic = mat.metallic_roughness_emissive.x * m_sample;
 		}
+		ao = mix(1.0, ao_sample, mat.metallic_roughness_emissive.z);
 	}
 
 	if ((mat.flags & 2u) != 0u && mat.normal_tex_index < 8192u) {
@@ -437,11 +441,37 @@ void main() {
 		}
 	}
 
+	if (inst.scale_and_flags.y > 0.5 && dot(world_normal, resolve_frame.camera_pos_exposure.xyz - world_pos) < 0.0) {
+		world_normal = -world_normal;
+	}
 	float normal_var = clamp(dot(dnrm_dx, dnrm_dx) + dot(dnrm_dy, dnrm_dy), 0.0, 1.0);
 	roughness = clamp(sqrt(roughness * roughness + normal_var * 0.25), 0.04, 1.0);
 	metallic = clamp(metallic, 0.0, 1.0);
 
 	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, world_pos, roughness, metallic, ao);
+	if (resolve_frame.fog_color_density.w > 0.0) {
+		vec3 view_vec = world_pos - resolve_frame.camera_pos_exposure.xyz;
+		float dist = length(view_vec);
+		vec3 fog_col = resolve_frame.fog_color_density.rgb;
+		if (resolve_frame.fog_params.x > 0.0 && resolve_frame.radiance_params.w > 0.5) {
+			vec3 fog_dir = view_vec / max(dist, 1e-4);
+			vec2 fog_uv = vec3_to_oct_with_border(fog_dir, resolve_frame.radiance_params.xy);
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+			vec3 sky_fog = textureLod(sampler2DArray(radiance_octmap, clamp_linear_sampler), vec3(fog_uv, 1.0), 0.0).rgb;
+#else
+			vec3 sky_fog = textureLod(sampler2D(radiance_octmap, clamp_linear_sampler), fog_uv, 1.0).rgb;
+#endif
+			fog_col = mix(fog_col, sky_fog, resolve_frame.fog_params.x);
+		}
+		float fog_amt = 0.0;
+		if (resolve_frame.fog_params.w > 0.0) {
+			float fz = smoothstep(resolve_frame.fog_params.y, resolve_frame.fog_params.z, dist);
+			fog_amt = pow(fz, resolve_frame.fog_params.w) * resolve_frame.fog_color_density.w;
+		} else {
+			fog_amt = 1.0 - exp(min(0.0, -dist * resolve_frame.fog_color_density.w));
+		}
+		shaded = mix(shaded, fog_col, clamp(fog_amt, 0.0, 1.0));
+	}
 	imageStore(out_color, pixel, vec4(shaded, 1.0));
 
 	if ((params.output_flags & 1u) != 0u) {

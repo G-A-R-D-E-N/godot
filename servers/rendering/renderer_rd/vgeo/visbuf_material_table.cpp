@@ -43,6 +43,11 @@ static bool _read_color(const Variant &p_val, Color &r_out) {
 		r_out = p_val;
 		return true;
 	}
+	if (p_val.get_type() == Variant::VECTOR3) {
+		const Vector3 v = p_val;
+		r_out = Color(float(v.x), float(v.y), float(v.z), 1.0f);
+		return true;
+	}
 	return false;
 }
 
@@ -86,6 +91,9 @@ void VisbufMaterialTable::cleanup() {
 	materials.clear();
 	material_versions.clear();
 	material_to_id.clear();
+	rejected_materials.clear();
+	last_material_epoch = 0;
+	material_epoch_changed = true;
 	texture_rids.clear();
 	texture_to_slot.clear();
 	uploaded_materials = 0;
@@ -126,13 +134,93 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	const Variant has_albedo_v = ms->material_get_declared_param(p_material_rid, SNAME("use_base_color_opacity_texture"));
 	const Variant rough_v = ms->material_get_declared_param(p_material_rid, SNAME("specular_roughness"));
 	if (has_albedo_v.get_type() != Variant::BOOL || (rough_v.get_type() != Variant::FLOAT && rough_v.get_type() != Variant::INT)) {
-		return false;
+		const Variant std_albedo_v = ms->material_get_declared_param(p_material_rid, SNAME("albedo"));
+		const Variant std_rough_v = ms->material_get_declared_param(p_material_rid, SNAME("roughness"));
+		if (std_albedo_v.get_type() != Variant::COLOR || (std_rough_v.get_type() != Variant::FLOAT && std_rough_v.get_type() != Variant::INT)) {
+			return false;
+		}
+		if (_read_float(ms->material_get_declared_param(p_material_rid, SNAME("emission_energy")), 0.0f) > 0.001f ||
+				ms->material_get_declared_param(p_material_rid, SNAME("texture_roughness")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("texture_metallic")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("texture_orm")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("texture_ambient_occlusion")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("texture_heightmap")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("texture_emission")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("texture_detail_albedo")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("texture_detail_mask")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("texture_detail_normal")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("rim")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("clearcoat")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("anisotropy_ratio")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("backlight")).get_type() != Variant::NIL ||
+				ms->material_get_declared_param(p_material_rid, SNAME("subsurface_scattering_strength")).get_type() != Variant::NIL) {
+			return false;
+		}
+		VisbufMaterialDescGpu sdesc = {};
+		Color col(1.0f, 1.0f, 1.0f, 1.0f);
+		_read_color(std_albedo_v, col);
+		const Color lin = col.srgb_to_linear();
+		sdesc.base_color_factor[0] = lin.r;
+		sdesc.base_color_factor[1] = lin.g;
+		sdesc.base_color_factor[2] = lin.b;
+		sdesc.base_color_factor[3] = 1.0f;
+		sdesc.metallic_roughness_emissive[0] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("metallic")), 0.0f), 0.0f, 1.0f);
+		sdesc.metallic_roughness_emissive[1] = CLAMP(_read_float(std_rough_v, 0.5f), 0.04f, 1.0f);
+		sdesc.metallic_roughness_emissive[2] = 1.0f;
+		sdesc.metallic_roughness_emissive[3] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular")), 0.5f) * 2.0f, 0.0f, 1.0f);
+		sdesc.uv_scale_offset[0] = 1.0f;
+		sdesc.uv_scale_offset[1] = 1.0f;
+		sdesc.uv_scale_offset[2] = 0.0f;
+		sdesc.uv_scale_offset[3] = 0.0f;
+		const Variant uv1_s = ms->material_get_declared_param(p_material_rid, SNAME("uv1_scale"));
+		if (uv1_s.get_type() == Variant::VECTOR3) {
+			const Vector3 s = uv1_s;
+			sdesc.uv_scale_offset[0] = float(s.x);
+			sdesc.uv_scale_offset[1] = float(s.y);
+		}
+		const Variant uv1_o = ms->material_get_declared_param(p_material_rid, SNAME("uv1_offset"));
+		if (uv1_o.get_type() == Variant::VECTOR3) {
+			const Vector3 o = uv1_o;
+			sdesc.uv_scale_offset[2] = float(o.x);
+			sdesc.uv_scale_offset[3] = float(o.y);
+		}
+		sdesc.albedo_tex_index = INVALID_TEX_INDEX;
+		sdesc.normal_tex_index = INVALID_TEX_INDEX;
+		sdesc.orm_tex_index = INVALID_TEX_INDEX;
+		sdesc.flags = 0u;
+		const RID alb_tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("texture_albedo")));
+		if (alb_tex.is_valid()) {
+			const uint32_t slot = _register_texture(alb_tex, true);
+			if (slot != INVALID_TEX_INDEX) {
+				sdesc.albedo_tex_index = slot;
+				sdesc.flags |= MAT_FLAG_HAS_ALBEDO_TEX;
+			}
+		}
+		const RID nrm_tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("texture_normal")));
+		if (nrm_tex.is_valid()) {
+			const uint32_t slot = _register_texture(nrm_tex, false);
+			if (slot != INVALID_TEX_INDEX) {
+				sdesc.normal_tex_index = slot;
+				sdesc.flags |= MAT_FLAG_HAS_NORMAL_TEX;
+			}
+		}
+		r_desc = sdesc;
+		return true;
 	}
 	if (_read_float(ms->material_get_declared_param(p_material_rid, SNAME("emission_luminance")), 0.0f) > 0.001f ||
 			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("transmission_weight")), 0.0f) > 0.001f ||
 			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("subsurface_weight")), 0.0f) > 0.001f ||
+			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("depth_offset")), 0.0f) > 0.0001f ||
+			ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_color")).booleanize() ||
+			ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_alpha")).booleanize() ||
+			ms->material_get_declared_param(p_material_rid, SNAME("base_color_opacity_custom0")).booleanize() ||
+			ms->material_get_declared_param(p_material_rid, SNAME("use_coat_color_roughness_texture")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_flakes")).booleanize() ||
-			ms->material_get_declared_param(p_material_rid, SNAME("layer_count")).get_type() != Variant::NIL) {
+			ms->material_get_declared_param(p_material_rid, SNAME("use_coat_normal_texture")).get_type() != Variant::NIL ||
+			ms->material_get_declared_param(p_material_rid, SNAME("layer_count")).get_type() != Variant::NIL ||
+			ms->material_get_declared_param(p_material_rid, SNAME("flora_top")).get_type() != Variant::NIL ||
+			ms->material_get_declared_param(p_material_rid, SNAME("strand_count")).get_type() != Variant::NIL ||
+			ms->material_get_declared_param(p_material_rid, SNAME("cloth_positions")).get_type() != Variant::NIL) {
 		return false;
 	}
 
@@ -179,6 +267,26 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	desc.metallic_roughness_emissive[1] = CLAMP(_read_float(rough_v, 0.3f), 0.04f, 1.0f);
 	desc.metallic_roughness_emissive[2] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("ambient_occlusion_strength")), 1.0f), 0.0f, 1.0f);
 	desc.metallic_roughness_emissive[3] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular_weight")), 1.0f), 0.0f, 1.0f);
+	desc.base_color_factor[3] = 0.0f;
+	if (use_tex_ranges) {
+		desc.flags |= (1u << 6);
+		const Variant r_range_v = ms->material_get_declared_param(p_material_rid, SNAME("specular_roughness_texture_range"));
+		if (r_range_v.get_type() == Variant::VECTOR2) {
+			const Vector2 rr = r_range_v;
+			desc.base_color_factor[3] = CLAMP(float(rr.x), 0.04f, 1.0f);
+			desc.metallic_roughness_emissive[1] = CLAMP(float(rr.y), 0.04f, 1.0f);
+		} else {
+			desc.base_color_factor[3] = 0.04f;
+			desc.metallic_roughness_emissive[1] = 1.0f;
+		}
+		const Variant m_range_v = ms->material_get_declared_param(p_material_rid, SNAME("base_metalness_texture_range"));
+		if (m_range_v.get_type() == Variant::VECTOR2) {
+			const Vector2 mr = m_range_v;
+			desc.metallic_roughness_emissive[0] = CLAMP(float(mr.y), 0.0f, 1.0f);
+		} else {
+			desc.metallic_roughness_emissive[0] = 1.0f;
+		}
+	}
 
 	const Variant uv_scale_v = ms->material_get_declared_param(p_material_rid, SNAME("uv_scale"));
 	if (uv_scale_v.get_type() == Variant::VECTOR2) {
@@ -228,9 +336,24 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	return true;
 }
 
+void VisbufMaterialTable::begin_frame() {
+	MaterialStorage *ms = MaterialStorage::get_singleton();
+	const uint64_t cur_epoch = ms ? ms->get_visbuf_material_epoch() : 0u;
+	material_epoch_changed = (cur_epoch != last_material_epoch);
+	last_material_epoch = cur_epoch;
+}
+
 uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid) {
 	if (p_material_rid.is_null()) {
 		return UINT32_MAX;
+	}
+	if (!material_epoch_changed) {
+		if (const uint32_t *existing = material_to_id.getptr(p_material_rid)) {
+			return *existing;
+		}
+		if (rejected_materials.has(p_material_rid)) {
+			return UINT32_MAX;
+		}
 	}
 	MaterialStorage *ms = MaterialStorage::get_singleton();
 	if (!ms) {
@@ -247,6 +370,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid) {
 		}
 		VisbufMaterialDescGpu desc = {};
 		if (!_extract_material_desc(p_material_rid, desc)) {
+			rejected_materials.insert(p_material_rid, cur_ver);
 			return UINT32_MAX;
 		}
 		materials[id] = desc;
@@ -254,13 +378,20 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid) {
 		dirty_material_min = MIN(dirty_material_min, id);
 		return id;
 	}
+	if (const uint32_t *rej_ver = rejected_materials.getptr(p_material_rid)) {
+		if (*rej_ver == cur_ver) {
+			return UINT32_MAX;
+		}
+	}
 	if (materials.size() >= MAX_MATERIALS) {
 		return UINT32_MAX;
 	}
 	VisbufMaterialDescGpu desc = {};
 	if (!_extract_material_desc(p_material_rid, desc)) {
+		rejected_materials.insert(p_material_rid, cur_ver);
 		return UINT32_MAX;
 	}
+	rejected_materials.erase(p_material_rid);
 	const uint32_t id = materials.size();
 	materials.push_back(desc);
 	material_versions.push_back(cur_ver);
@@ -309,24 +440,17 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader) {
 			bindless_uniform_set = RID();
 		}
 		const RID default_white = ts->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
-		Vector<RID> tex_array;
-		tex_array.resize(MAX_BINDLESS_TEXTURES);
-		RID *dst = tex_array.ptrw();
 		const uint32_t live_count = MIN(texture_rids.size(), MAX_BINDLESS_TEXTURES);
-		for (uint32_t i = 0; i < live_count; i++) {
-			dst[i] = (texture_rids[i].is_valid() && rd->texture_is_valid(texture_rids[i])) ? texture_rids[i] : default_white;
-		}
-		for (uint32_t i = live_count; i < MAX_BINDLESS_TEXTURES; i++) {
-			dst[i] = default_white;
-		}
-
 		Vector<RD::Uniform> uniforms;
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 0, linear_sampler));
 		RD::Uniform u_tex;
 		u_tex.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		u_tex.binding = 1;
-		for (uint32_t i = 0; i < MAX_BINDLESS_TEXTURES; i++) {
-			u_tex.append_id(dst[i]);
+		for (uint32_t i = 0; i < live_count; i++) {
+			u_tex.append_id((texture_rids[i].is_valid() && rd->texture_is_valid(texture_rids[i])) ? texture_rids[i] : default_white);
+		}
+		for (uint32_t i = live_count; i < MAX_BINDLESS_TEXTURES; i++) {
+			u_tex.append_id(default_white);
 		}
 		uniforms.push_back(u_tex);
 
