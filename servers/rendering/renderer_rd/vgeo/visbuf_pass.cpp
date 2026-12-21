@@ -180,6 +180,7 @@ void VisbufPass::_init_graphics_shaders() {
 
 	Vector<String> hw_modes = atomic_modes;
 	hw_modes.push_back("\n#define USE_HW_ROP\n");
+	hw_modes.push_back("\n#define USE_HW_ROP\n#define USE_HW_ROP_OPAQUE\n");
 
 	hw_vis_shader.initialize(hw_modes);
 	depth_export_shader.initialize(atomic_modes);
@@ -216,6 +217,16 @@ void VisbufPass::_init_graphics_shaders() {
 			hw_depth_state,
 			RD::PipelineColorBlendState::create_disabled(_use_hw_rop() ? 1 : 0),
 			0);
+	if (_use_hw_rop()) {
+		hw_vis_opaque_pipeline.setup(
+				hw_vis_shader.version_get_shader(hw_vis_version, ATOMIC_VARIANT_MAX),
+				RD::RENDER_PRIMITIVE_TRIANGLES,
+				hw_raster_state,
+				RD::PipelineMultisampleState(),
+				hw_depth_state,
+				RD::PipelineColorBlendState::create_disabled(1),
+				0);
+	}
 
 	if (!_use_hw_rop()) {
 		RD::PipelineDepthStencilState export_depth_state;
@@ -292,6 +303,7 @@ void VisbufPass::_free_work_buffers() {
 		&sw_cluster_queue_buffer,
 		&sw_dispatch_indirect_buffer,
 		&hw_indirect_draws_buffer,
+		&hw_alpha_indirect_draws_buffer,
 		&hw_draw_count_buffer,
 		&tile_material_masks_buffer,
 		&material_tile_list_buffer,
@@ -355,6 +367,7 @@ void VisbufPass::_free_work_buffers() {
 	cached_classify_set.reset();
 	cached_sw_set.reset();
 	cached_hw_set.reset();
+	cached_hw_opaque_set.reset();
 	cached_export_set.reset();
 	cached_tile_set.reset();
 	cached_resolve_set.reset();
@@ -381,6 +394,7 @@ void VisbufPass::cleanup() {
 		tile_classify_pipelines[i] = RID();
 		material_resolve_pipelines[i] = RID();
 	}
+	hw_vis_opaque_pipeline.clear();
 	classify_pipeline = RID();
 
 	if (classify_version.is_valid()) {
@@ -427,6 +441,9 @@ void VisbufPass::_ensure_cluster_buffers(uint32_t p_cluster_capacity) {
 	if (hw_indirect_draws_buffer.is_valid()) {
 		rd->free_rid(hw_indirect_draws_buffer);
 	}
+	if (hw_alpha_indirect_draws_buffer.is_valid()) {
+		rd->free_rid(hw_alpha_indirect_draws_buffer);
+	}
 	if (hw_draw_count_buffer.is_valid()) {
 		rd->free_rid(hw_draw_count_buffer);
 	}
@@ -434,6 +451,7 @@ void VisbufPass::_ensure_cluster_buffers(uint32_t p_cluster_capacity) {
 	sw_cluster_queue_buffer = rd->storage_buffer_create(target * sizeof(uint32_t));
 	sw_dispatch_indirect_buffer = rd->storage_buffer_create(4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	hw_indirect_draws_buffer = rd->storage_buffer_create(target * 4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	hw_alpha_indirect_draws_buffer = rd->storage_buffer_create(target * 4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	hw_draw_count_buffer = rd->storage_buffer_create(4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	max_clusters_capacity = target;
 }
@@ -610,6 +628,9 @@ void VisbufPass::_reset_indirect_counters() {
 	rd->buffer_clear(hw_draw_count_buffer, 0, 4 * sizeof(uint32_t));
 	if (!rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT) && hw_indirect_draws_buffer.is_valid() && max_clusters_capacity > 0) {
 		rd->buffer_clear(hw_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
+		if (hw_alpha_indirect_draws_buffer.is_valid()) {
+			rd->buffer_clear(hw_alpha_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
+		}
 	}
 }
 
@@ -635,9 +656,9 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	const RID hiz_tex_rid = hiz_ready ? p_frame.hiz_texture : dummy_rg16f_tex;
 	const bool gpu_expand = (p_inputs.live_surface_count > 0 && p_inputs.live_surfaces_buffer.is_valid());
 	const RID surf_buf_rid = gpu_expand ? p_inputs.live_surfaces_buffer : p_inputs.visible_clusters_buffer;
-	const RID c_keys[7] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.instance_desc_buffer, sw_cluster_queue_buffer, hw_indirect_draws_buffer, hiz_tex_rid, surf_buf_rid };
+	const RID c_keys[8] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.instance_desc_buffer, sw_cluster_queue_buffer, hw_indirect_draws_buffer, hiz_tex_rid, surf_buf_rid, hw_alpha_indirect_draws_buffer };
 	RID classify_us = cached_classify_set.set;
-	if (!cached_classify_set.matches(c_keys, 7, rd)) {
+	if (!cached_classify_set.matches(c_keys, 8, rd)) {
 		RID shader = classify_shader.version_get_shader(classify_version, 0);
 		RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_inputs.visible_clusters_buffer);
 		RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_inputs.meshlet_desc_buffer);
@@ -646,11 +667,12 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 		RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, sw_dispatch_indirect_buffer);
 		RD::Uniform u5(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, hw_indirect_draws_buffer);
 		RD::Uniform u6(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, hw_draw_count_buffer);
-		RD::Uniform u7(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, Vector<RID>{ nearest_hiz_sampler, hiz_tex_rid });
+		RD::Uniform u7(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, nearest_hiz_sampler, hiz_tex_rid);
 		RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, classify_hiz_ubo);
 		RD::Uniform u9(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, surf_buf_rid);
-		classify_us = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8, u9);
-		cached_classify_set.store(classify_us, c_keys, 7);
+		RD::Uniform u10(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, hw_alpha_indirect_draws_buffer);
+		classify_us = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8, u9, u10);
+		cached_classify_set.store(classify_us, c_keys, 8);
 	}
 
 	ClassifyPushConstant pc = {};
@@ -666,8 +688,8 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	const uint32_t expand_groups = MIN(p_inputs.live_surface_count, 65535u);
 	pc.visible_cluster_count = gpu_expand ? expand_groups : p_inputs.visible_cluster_count;
 	pc.max_sw_clusters = max_clusters_capacity;
-	pc.max_hw_draws = max_clusters_capacity;
-	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (gpu_expand ? 2u : 0u);
+	pc.max_hw_draws = MIN(max_clusters_capacity, p_inputs.visible_cluster_count);
+	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (gpu_expand ? 2u : 0u) | (_use_hw_rop() ? 4u : 0u);
 
 	RD::ComputeListID cl = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(cl, classify_pipeline);

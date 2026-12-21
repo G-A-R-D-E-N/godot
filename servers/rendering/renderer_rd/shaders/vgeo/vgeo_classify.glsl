@@ -50,6 +50,10 @@ layout(set = 0, binding = 9, std430) readonly buffer LiveSurfacesBuffer {
 	VisbufClusterRef surfaces[];
 } live_surfaces;
 
+layout(set = 0, binding = 10, std430) writeonly buffer HwAlphaIndirectDrawBuffer {
+	HwIndirectDrawCmd draws[];
+} hw_alpha_draws;
+
 layout(push_constant, std430) uniform Params {
 	mat4 view_proj;
 	vec4 viewport_and_thresh;
@@ -230,6 +234,38 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 			draw_cmd.first_vertex = 0u;
 			draw_cmd.first_instance = hw_idx;
 			hw_draws.draws[hw_idx] = draw_cmd;
+		}
+		return;
+	}
+
+	if (!sw_enabled && p_write_out) {
+		bool split_earlyz = (params.flags & 4u) != 0u;
+		bool needs_discard = (inst.scale_and_flags.z < 0.999) || ((uint(inst.scale_and_flags.w + 0.5) & 1u) != 0u);
+		if (split_earlyz && needs_discard) {
+			uint aidx = atomicAdd(hw_draw_count.pad1, 1u);
+			if (aidx < params.max_hw_draws) {
+				uint out_slot = params.max_hw_draws - 1u - aidx;
+				cref.visible_cluster_id = out_slot;
+				visible_clusters.clusters[out_slot] = cref;
+				HwIndirectDrawCmd draw_cmd;
+				draw_cmd.vertex_count = m.triangle_count * (double_sided ? 6u : 3u);
+				draw_cmd.instance_count = 1u;
+				draw_cmd.first_vertex = 0u;
+				draw_cmd.first_instance = out_slot;
+				hw_alpha_draws.draws[aidx] = draw_cmd;
+			}
+		} else {
+			uint hw_idx = atomicAdd(hw_draw_count.count, 1u);
+			if (hw_idx < params.max_hw_draws) {
+				cref.visible_cluster_id = hw_idx;
+				visible_clusters.clusters[hw_idx] = cref;
+				HwIndirectDrawCmd draw_cmd;
+				draw_cmd.vertex_count = m.triangle_count * (double_sided ? 6u : 3u);
+				draw_cmd.instance_count = 1u;
+				draw_cmd.first_vertex = 0u;
+				draw_cmd.first_instance = hw_idx;
+				hw_draws.draws[hw_idx] = draw_cmd;
+			}
 		}
 		return;
 	}
