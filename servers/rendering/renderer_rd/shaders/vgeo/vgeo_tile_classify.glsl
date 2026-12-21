@@ -8,8 +8,10 @@
 #extension GL_ARB_gpu_shader_int64 : require
 #extension GL_EXT_shader_image_int64 : require
 #endif
+#ifdef USE_SUBGROUP_REDUCE
 #extension GL_KHR_shader_subgroup_basic : enable
 #extension GL_KHR_shader_subgroup_arithmetic : enable
+#endif
 
 #include "vgeo_visbuf_inc.glsl"
 
@@ -123,7 +125,7 @@ void main() {
 			}
 		}
 	}
-#if defined(GL_KHR_shader_subgroup_basic) && defined(GL_KHR_shader_subgroup_arithmetic)
+#ifdef USE_SUBGROUP_REDUCE
 	uint sg_lo = subgroupOr(local_lo);
 	uint sg_hi = subgroupOr(local_hi);
 	if (subgroupElect()) {

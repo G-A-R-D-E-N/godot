@@ -141,8 +141,13 @@ void VisbufPass::_init_compute_shaders() {
 	atomic_modes.push_back("\n");
 	atomic_modes.push_back("\n#define USE_INT64_ATOMIC\n");
 
-	Vector<String> vis_modes = atomic_modes;
-	vis_modes.push_back("\n#define USE_HW_ROP\n");
+	const bool use_tile_subgroup = (rd->limit_get(RD::LIMIT_SUBGROUP_IN_SHADERS) & RD::SHADER_STAGE_COMPUTE_BIT) != 0 &&
+			(rd->limit_get(RD::LIMIT_SUBGROUP_OPERATIONS) & (RD::SUBGROUP_BASIC_BIT | RD::SUBGROUP_ARITHMETIC_BIT)) == (RD::SUBGROUP_BASIC_BIT | RD::SUBGROUP_ARITHMETIC_BIT);
+	const String sg_define = use_tile_subgroup ? "\n#define USE_SUBGROUP_REDUCE\n" : "\n";
+	Vector<String> tile_modes;
+	tile_modes.push_back(sg_define);
+	tile_modes.push_back(sg_define + "#define USE_INT64_ATOMIC\n");
+	tile_modes.push_back(sg_define + "#define USE_HW_ROP\n");
 
 	use_radiance_octmap_array = RendererSceneRenderRD::get_singleton() && RendererSceneRenderRD::get_singleton()->is_using_radiance_octmap_array();
 	String oct_define = use_radiance_octmap_array ? "\n#define USE_RADIANCE_OCTMAP_ARRAY\n" : "\n";
@@ -152,7 +157,7 @@ void VisbufPass::_init_compute_shaders() {
 	resolve_modes.push_back(oct_define + "#define USE_HW_ROP\n");
 
 	sw_raster_shader.initialize(atomic_modes);
-	tile_classify_shader.initialize(vis_modes);
+	tile_classify_shader.initialize(tile_modes);
 	material_resolve_shader.initialize(resolve_modes);
 
 	if (!use_int64_atomics) {
