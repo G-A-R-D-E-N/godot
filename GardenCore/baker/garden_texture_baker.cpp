@@ -545,6 +545,9 @@ void GardenTextureBaker::_bind_methods() {
 			D_METHOD("find_air_pockets_v1", "spec"),
 			&GardenTextureBaker::find_air_pockets_v1);
 	ClassDB::bind_method(
+			D_METHOD("format_placed_transforms_v1", "spec"),
+			&GardenTextureBaker::format_placed_transforms_v1);
+	ClassDB::bind_method(
 			D_METHOD("find_air_pockets_placed_v1", "spec"),
 			&GardenTextureBaker::find_air_pockets_placed_v1);
 	ClassDB::bind_method(
@@ -565,6 +568,9 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("read_exterior_cell_refs_v1", "spec"),
 			&GardenTextureBaker::read_exterior_cell_refs_v1);
+	ClassDB::bind_method(
+			D_METHOD("build_exterior_occluder_v1", "spec"),
+			&GardenTextureBaker::build_exterior_occluder_v1);
 	ClassDB::bind_method(
 			D_METHOD("build_exterior_static_nodes_v1", "spec"),
 			&GardenTextureBaker::build_exterior_static_nodes_v1);

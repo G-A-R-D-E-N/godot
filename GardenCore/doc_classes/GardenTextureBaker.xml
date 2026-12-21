@@ -349,6 +349,15 @@
 				Returns [code]ok[/code], [code]version[/code], [code]pocket_count[/code], [code]pockets[/code] ([PackedFloat64Array], 16 values per pocket: center, axis_x, axis_z, size, blend, air volume, fill, closure), [code]pocket_open[/code], [code]pocket_wall_faces[/code], [code]nx[/code], [code]ny[/code], [code]nz[/code], [code]cell_size[/code], [code]radius[/code], [code]radius_y[/code], [code]region_count[/code] and, with [code]keep_cells[/code], [code]cells[/code]; or [code]ok = false[/code] with [code]error[/code].
 			</description>
 		</method>
+		<method name="format_placed_transforms_v1">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Formats placed reference transforms as scene text in memory. Matches [code]CellTscnWriter.FormatTransform[/code] over [code]PlacedRefBasis.RefTransform[/code] (mode 0) and [code]PlacedRefBasis.MemberTransform[/code] (mode 1), including the .NET [code]double.ToString("R")[/code] number layout.
+				[param spec] requires [code]position[/code] and [code]rotation[/code] ([PackedFloat32Array], three floats per entry), [code]scale[/code] ([PackedFloat32Array], one per entry). Optional keys: [code]mode[/code] ([code]0[/code] reference, the default; [code]1[/code] scale member of a static collection) and, for mode 0, [code]origin_x[/code] and [code]origin_y[/code] (cell origin in Fallout 4 units).
+				Returns [code]ok[/code], [code]version[/code], [code]count[/code] and [code]transforms[/code] ([PackedStringArray], one [code]Transform3D(...)[/code] string per entry); or [code]ok = false[/code] with [code]error[/code].
+			</description>
+		</method>
 		<method name="get_backend" qualifiers="const">
 			<return type="int" enum="GardenTextureBaker.Backend" />
 			<description>
