@@ -102,12 +102,22 @@ void VisbufGeometryPool::_ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_
 	while (new_cap < p_needed) {
 		new_cap = new_cap * 2u;
 	}
+	const uint64_t new_bytes = uint64_t(new_cap) * uint64_t(p_elem_size);
+	RID new_buf = rd->storage_buffer_create(uint32_t(new_bytes));
+	ERR_FAIL_COND(new_buf.is_null());
+	bool copied = false;
 	if (r_buf.is_valid()) {
+		const uint64_t copy_bytes = uint64_t(r_uploaded) * uint64_t(p_elem_size);
+		if (copy_bytes > 0 && copy_bytes <= UINT32_MAX) {
+			copied = (rd->buffer_copy(r_buf, new_buf, 0, 0, uint32_t(copy_bytes)) == OK);
+		}
 		rd->free_rid(r_buf);
 	}
-	r_buf = rd->storage_buffer_create(uint64_t(new_cap) * uint64_t(p_elem_size));
+	r_buf = new_buf;
 	r_cap = new_cap;
-	r_uploaded = 0;
+	if (!copied) {
+		r_uploaded = 0;
+	}
 }
 
 static void _oct_encode(const Vector3 &p_v, const Vector3 &p_fallback, float &r_ox, float &r_oy) {
