@@ -96,13 +96,15 @@ void main() {
 #ifdef MODE_GAUSSIAN_BLUR
 
 	// First pass copy texture into 16x16 local memory for every 8x8 thread block
-	vec2 quad_center_uv = clamp(vec2(params.section.xy + gl_GlobalInvocationID.xy + gl_LocalInvocationID.xy - 3.5) / params.section.zw, vec2(0.5 / params.section.zw), vec2(1.0 - 1.5 / params.section.zw));
+	vec2 inv_section = 1.0 / params.section.zw;
+	vec2 quad_center_uv = clamp(vec2(params.section.xy + gl_GlobalInvocationID.xy + gl_LocalInvocationID.xy - 3.5) * inv_section, 0.5 * inv_section, 1.0 - 1.5 * inv_section);
 	uint dest_index = gl_LocalInvocationID.x * 2 + gl_LocalInvocationID.y * 2 * 16;
 
-	local_cache[dest_index] = textureLod(source_color, quad_center_uv, 0);
-	local_cache[dest_index + 1] = textureLod(source_color, quad_center_uv + vec2(1.0 / params.section.z, 0.0), 0);
-	local_cache[dest_index + 16] = textureLod(source_color, quad_center_uv + vec2(0.0, 1.0 / params.section.w), 0);
-	local_cache[dest_index + 16 + 1] = textureLod(source_color, quad_center_uv + vec2(1.0 / params.section.zw), 0);
+	vec4 taps[4];
+	taps[0] = textureLod(source_color, quad_center_uv, 0);
+	taps[1] = textureLod(source_color, quad_center_uv + vec2(inv_section.x, 0.0), 0);
+	taps[2] = textureLod(source_color, quad_center_uv + vec2(0.0, inv_section.y), 0);
+	taps[3] = textureLod(source_color, quad_center_uv + inv_section, 0);
 
 #ifdef MODE_GLOW
 	if (bool(params.flags & FLAG_GLOW_FIRST_PASS)) {
@@ -114,13 +116,12 @@ void main() {
 		exposure_gain /= (isnan(exposure_denom) || isinf(exposure_denom)) ? 1.0 : max(exposure_denom, 1e-6);
 #endif
 		vec3 tonemap_col = vec3(0.299, 0.587, 0.114) / max(params.glow_luminance_cap, 6.0);
-		uint tap_idx[4] = uint[4](dest_index, dest_index + 1u, dest_index + 16u, dest_index + 17u);
 		for (int t = 0; t < 4; t++) {
-			vec4 sample_val = local_cache[tap_idx[t]];
+			vec4 sample_val = taps[t];
 			bvec3 bad = bvec3(isnan(sample_val.r) || isinf(sample_val.r), isnan(sample_val.g) || isinf(sample_val.g), isnan(sample_val.b) || isinf(sample_val.b));
 			sample_val.rgb = mix(clamp(sample_val.rgb, vec3(0.0), vec3(65504.0)), vec3(0.0), bad);
 			sample_val.rgb = clamp(sample_val.rgb * exposure_gain, vec3(0.0), vec3(65504.0));
-			local_cache[tap_idx[t]] = sample_val / (1.0 + dot(sample_val.rgb, tonemap_col));
+			taps[t] = sample_val / (1.0 + dot(sample_val.rgb, tonemap_col));
 		}
 	}
 	const float kernel[5] = { 0.2026, 0.1790, 0.1240, 0.0672, 0.0285 };
@@ -128,6 +129,10 @@ void main() {
 	// Simpler blur uses SIGMA2 for the gaussian kernel for a stronger effect.
 	const float kernel[4] = { 0.214607, 0.189879, 0.131514, 0.071303 };
 #endif
+	local_cache[dest_index] = taps[0];
+	local_cache[dest_index + 1] = taps[1];
+	local_cache[dest_index + 16] = taps[2];
+	local_cache[dest_index + 16 + 1] = taps[3];
 	memoryBarrierShared();
 	barrier();
 
