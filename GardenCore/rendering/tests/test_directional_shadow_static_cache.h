@@ -108,6 +108,7 @@ TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalid
 		int array_index = -1;
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
+		uint8_t static_shadow_cached_cascades = 0;
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb;
 		AABB prev_transformed_aabb;
@@ -210,6 +211,7 @@ TEST_CASE("[ShadowCache] Settled dynamic caster promotes back to static and re-d
 		int array_index = 0;
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
+		uint8_t static_shadow_cached_cascades = 0;
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(2.0, 2.0, 2.0));
 		AABB prev_transformed_aabb;
@@ -286,6 +288,7 @@ TEST_CASE("[ShadowCache] Per-cascade range-end routing caches long-range buildin
 		int array_index = 0;
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
+		uint8_t static_shadow_cached_cascades = 0;
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(4.0, 4.0, 4.0));
 		void *visibility_parent = nullptr;
@@ -368,6 +371,7 @@ TEST_CASE("[ShadowCache] Masked visibility-transition invalidation skips far cas
 		int array_index = 0;
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
+		uint8_t static_shadow_cached_cascades = 0;
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(4.0, 4.0, 4.0));
 		void *visibility_parent = nullptr;
@@ -403,6 +407,61 @@ TEST_CASE("[ShadowCache] Masked visibility-transition invalidation skips far cas
 	CHECK(sc.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0, 0));
 	CHECK_FALSE(sc.static_shadow_invalidation.affects_cascade(c2.scenario_static_version, c2, 2));
 	CHECK_FALSE(sc.static_shadow_invalidation.affects_cascade(c3.scenario_static_version, c3, 3));
+}
+
+TEST_CASE("[ShadowCache] Skinned and particle instances without cached cascades do not invalidate static shadows") {
+	struct FakeScenario;
+	struct FakeInstance {
+		RSE::InstanceType base_type = RSE::INSTANCE_MESH;
+		int array_index = 0;
+		FakeScenario *scenario = nullptr;
+		RID skeleton;
+		uint8_t static_shadow_cached_cascades = 0;
+		AABB transformed_aabb;
+		AABB prev_transformed_aabb;
+		uint64_t static_shadow_last_mutated_frame = 0;
+	};
+	struct FakeInstanceData {
+		enum {
+			FLAG_DYNAMIC_SHADOW_CASTER = (1 << 28),
+			FLAG_STATIC_SHADOW_DEP_SEEN = (1 << 30),
+		};
+		static bool casts_raster_shadow(uint32_t) { return true; }
+		uint32_t flags = 0;
+		FakeInstance *instance = nullptr;
+	};
+	struct FakeScenario {
+		StaticShadowInvalidationLog static_shadow_invalidation;
+		LocalVector<FakeInstanceData> instance_data;
+	};
+
+	FakeScenario scenario;
+	FakeInstance skinned;
+	skinned.scenario = &scenario;
+	skinned.skeleton = RID::from_uint64(1);
+	FakeInstanceData idata;
+	idata.instance = &skinned;
+	scenario.instance_data.push_back(idata);
+
+	DirectionalCascadeCache c0 = make_cascade(10.0, -10.0, 10.0, scenario.static_shadow_invalidation.version);
+
+	bump_static_shadow_on_visibility<FakeInstance, FakeInstanceData>(&skinned, true);
+	handle_static_shadow_dependency_update<FakeInstance, FakeInstanceData>(&skinned, false, 1);
+	invalidate_static_shadow_for_instance<FakeInstanceData>(&scenario, &skinned, true);
+	scenario.static_shadow_invalidation.seal_frame();
+	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	FakeInstance particles;
+	particles.base_type = RSE::INSTANCE_PARTICLES;
+	particles.scenario = &scenario;
+	bump_static_shadow_on_visibility<FakeInstance, FakeInstanceData>(&particles, true);
+	scenario.static_shadow_invalidation.seal_frame();
+	CHECK_FALSE(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	skinned.static_shadow_cached_cascades = 0x01;
+	invalidate_static_shadow_for_instance<FakeInstanceData>(&scenario, &skinned, true);
+	scenario.static_shadow_invalidation.seal_frame();
+	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
 }
 
 } // namespace TestDirectionalShadowStaticCache
