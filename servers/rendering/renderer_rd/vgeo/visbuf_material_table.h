@@ -79,20 +79,23 @@ private:
 	RID linear_sampler;
 	RID bindless_uniform_set;
 	RID bindless_shader;
+	RID hw_bindless_uniform_set;
+	RID hw_bindless_shader;
 
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
-	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc);
+	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, bool p_uses_vertex = false);
 
 public:
 	~VisbufMaterialTable();
 
 	void begin_frame();
-	uint32_t get_or_register_material(RID p_material_rid);
-	bool flush_and_prepare(RID p_resolve_shader);
+	uint32_t get_or_register_material(RID p_material_rid, bool p_uses_vertex = false);
+	bool flush_and_prepare(RID p_resolve_shader, RID p_hw_shader = RID());
 	void cleanup();
 
 	RID get_material_buffer() const { return material_buffer; }
 	RID get_bindless_uniform_set() const { return bindless_uniform_set; }
+	RID get_hw_bindless_uniform_set() const { return hw_bindless_uniform_set.is_valid() ? hw_bindless_uniform_set : bindless_uniform_set; }
 	uint32_t get_material_count() const { return materials.size(); }
 	uint64_t get_current_epoch() const { return last_material_epoch; }
 };
