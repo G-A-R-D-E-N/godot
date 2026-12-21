@@ -453,6 +453,9 @@ void VisbufPass::execute_frame(Ref<RenderSceneBuffersRD> p_render_buffers, const
 	if (!_use_hw_rop() && !use_int64_atomics) {
 		return;
 	}
+	if (_use_hw_rop() && p_targets.depth_framebuffer.is_null()) {
+		return;
+	}
 
 	RD *rd = RD::get_singleton();
 	rd->draw_command_begin_label("VGeo Hybrid Visibility Buffer");
