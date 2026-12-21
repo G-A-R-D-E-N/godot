@@ -535,6 +535,13 @@
 				Bakes the worldspace cells described by [param spec] and returns a Dictionary of results.
 			</description>
 		</method>
+		<method name="build_navmesh_scene">
+			<return type="Dictionary" />
+			<param index="0" name="spec" type="Dictionary" />
+			<description>
+				Builds the navmesh scene described by [param spec] and returns a Dictionary with [code]ok[/code], the packed [code]scene[/code] and the region, link and skip counts. On failure [code]ok[/code] is [code]false[/code] and [code]error[/code] says why.
+			</description>
+		</method>
 		<method name="select_hlod_nodes_batch">
 			<return type="PackedInt32Array" />
 			<param index="0" name="spec" type="Dictionary" />

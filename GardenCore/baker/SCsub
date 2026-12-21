@@ -96,6 +96,7 @@ baker_sources = [
     "baker_loose_cache.cpp",
     "baker_material_utils.cpp",
     "baker_mesh_packer.cpp",
+    "baker_navmesh_scene.cpp",
     "baker_nif_converter.cpp",
     "baker_nif_skin.cpp",
     "baker_npc_rig_batch.cpp",
