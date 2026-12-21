@@ -122,8 +122,9 @@ TEST_CASE("[GardenTextureBaker] Placed transform numbers use the .NET round-trip
 	CHECK(dotnet_text(0.30000000000000004) == "0.30000000000000004");
 	CHECK(dotnet_text(-1.5707963267948966) == "-1.5707963267948966");
 	CHECK(dotnet_text(100000000000000.0) == "100000000000000");
-	CHECK(dotnet_text(1e15) == "1E+15");
-	CHECK(dotnet_text(1e16) == "1E+16");
+	CHECK(dotnet_text(1e15) == "1000000000000000");
+	CHECK(dotnet_text(1e16) == "10000000000000000");
+	CHECK(dotnet_text(1e17) == "1E+17");
 	CHECK(dotnet_text(0.0001) == "0.0001");
 	CHECK(dotnet_text(0.00001) == "1E-05");
 	CHECK(dotnet_text(2.5e-7) == "2.5E-07");

@@ -30,7 +30,9 @@
 
 #pragma once
 
+#include "GardenCore/baker/baker_cpu_backend.h"
 #include "GardenCore/baker/baker_hlod_layer.h"
+#include "GardenCore/baker/baker_hlod_layers_pack.h"
 #include "GardenCore/baker/baker_loose_cache.h"
 #include "GardenCore/baker/baker_types.h"
 
@@ -249,6 +251,111 @@ TEST_CASE("[GardenBaker] HLOD layers batch returns empty output for invalid spec
 	CHECK(PackedByteArray(results[1]).is_empty());
 	CHECK(PackedByteArray(results[2]).is_empty());
 	CHECK(PackedByteArray(results[3]).size() == 4);
+}
+
+namespace {
+
+class MockGpuHlodBackend : public GardenBaker::IBakerBackend {
+public:
+	GardenBaker::BakerCpuBackend delegate_cpu;
+	int batch_calls = 0;
+	int jobs_seen = 0;
+	bool fail_all = false;
+
+	GardenBaker::BackendType get_backend_type() const override { return GardenBaker::BACKEND_VULKAN_COMPUTE; }
+	String get_backend_name() const override { return "Mock Vulkan Compute"; }
+	bool is_gpu_backend() const override { return true; }
+	void set_vram_budget_mb(int p_budget_mb) override { delegate_cpu.set_vram_budget_mb(p_budget_mb); }
+	int get_vram_budget_mb() const override { return delegate_cpu.get_vram_budget_mb(); }
+
+	Error execute_batch(const Vector<GardenBaker::BakeJob> &p_jobs, Vector<GardenBaker::BakeJobResult> &r_results) override {
+		batch_calls++;
+		jobs_seen += p_jobs.size();
+		if (fail_all) {
+			return ERR_UNAVAILABLE;
+		}
+		return delegate_cpu.execute_batch(p_jobs, r_results);
+	}
+};
+
+} // namespace
+
+TEST_CASE("[GardenBaker] bake_hlod_layers_v1 routes block formats through GPU backend with CPU fallback") {
+	PackedByteArray mip0;
+	mip0.resize(8 * 8 * 4);
+	for (int i = 0; i < mip0.size(); i++) {
+		mip0.write[i] = uint8_t((i * 19 + 7) & 0xff);
+	}
+	PackedByteArray mip1;
+	mip1.resize(4 * 4 * 4);
+	for (int i = 0; i < mip1.size(); i++) {
+		mip1.write[i] = uint8_t((i * 23 + 11) & 0xff);
+	}
+	Array levels;
+	levels.push_back(mip0);
+	levels.push_back(mip1);
+
+	Dictionary bc3_layer;
+	bc3_layer["width"] = 8;
+	bc3_layer["height"] = 8;
+	bc3_layer["format"] = int(GardenBaker::FORMAT_BC3);
+	bc3_layer["rgba_levels"] = levels;
+
+	Dictionary bc5_layer;
+	bc5_layer["width"] = 8;
+	bc5_layer["height"] = 8;
+	bc5_layer["format"] = int(GardenBaker::FORMAT_BC5);
+	bc5_layer["rgba_levels"] = levels;
+
+	Dictionary rgba_layer;
+	rgba_layer["width"] = 8;
+	rgba_layer["height"] = 8;
+	rgba_layer["format"] = int(GardenBaker::FORMAT_RGBA8);
+	rgba_layer["rgba_levels"] = levels;
+
+	Array layers;
+	layers.push_back(bc3_layer);
+	layers.push_back(bc5_layer);
+	layers.push_back(rgba_layer);
+
+	Dictionary spec;
+	spec["layers"] = layers;
+	spec["max_threads"] = 1;
+
+	const Dictionary cpu_res = GardenBaker::bake_hlod_layers_v1(spec, nullptr);
+	REQUIRE(bool(cpu_res["ok"]));
+	CHECK(String(cpu_res["backend"]) == "cpu");
+
+	MockGpuHlodBackend mock_gpu;
+	const Dictionary gpu_res = GardenBaker::bake_hlod_layers_v1(spec, &mock_gpu);
+	REQUIRE(bool(gpu_res["ok"]));
+	CHECK(String(gpu_res["backend"]) == "vulkan_compute");
+	CHECK(mock_gpu.batch_calls == 1);
+	CHECK(mock_gpu.jobs_seen == 2);
+
+	const Array cpu_layers = cpu_res["layers"];
+	const Array gpu_layers = gpu_res["layers"];
+	REQUIRE(cpu_layers.size() == 3);
+	REQUIRE(gpu_layers.size() == 3);
+	for (int i = 0; i < 3; i++) {
+		const Dictionary cl = cpu_layers[i];
+		const Dictionary gl = gpu_layers[i];
+		CHECK(PackedByteArray(gl["data"]) == PackedByteArray(cl["data"]));
+	}
+
+	Dictionary no_gpu_spec = spec.duplicate();
+	no_gpu_spec["use_gpu"] = false;
+	const Dictionary forced_cpu = GardenBaker::bake_hlod_layers_v1(no_gpu_spec, &mock_gpu);
+	REQUIRE(bool(forced_cpu["ok"]));
+	CHECK(String(forced_cpu["backend"]) == "cpu");
+	CHECK(mock_gpu.batch_calls == 1);
+
+	mock_gpu.fail_all = true;
+	const Dictionary fallback_res = GardenBaker::bake_hlod_layers_v1(spec, &mock_gpu);
+	REQUIRE(bool(fallback_res["ok"]));
+	CHECK(String(fallback_res["backend"]) == "cpu");
+	const Array fb_layers = fallback_res["layers"];
+	CHECK(PackedByteArray(Dictionary(fb_layers[0])["data"]) == PackedByteArray(Dictionary(cpu_layers[0])["data"]));
 }
 
 } // namespace TestLooseCacheAndHlod

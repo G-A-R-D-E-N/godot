@@ -76,7 +76,7 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 	RendererSceneRenderRD *render_scene_render = RendererSceneRenderRD::get_singleton();
 
 	UBODATA ubo_data;
-	memset(&ubo_data, 0, sizeof(UBODATA));
+	memset(&ubo_data, 0, calculate_motion_vectors ? sizeof(UBODATA) : sizeof(UBO));
 
 	// just for easy access..
 	UBO &ubo = ubo_data.ubo;
@@ -100,9 +100,14 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 #endif
 
 	for (uint32_t v = 0; v < view_count; v++) {
-		projection = correction * view_projection[v];
-		RendererRD::MaterialStorage::store_camera(projection, ubo.projection_matrix_view[v]);
-		RendererRD::MaterialStorage::store_camera(projection.inverse(), ubo.inv_projection_matrix_view[v]);
+		if (view_count == 1 && view_projection[0] == cam_projection) {
+			memcpy(ubo.projection_matrix_view[0], ubo.projection_matrix, sizeof(ubo.projection_matrix));
+			memcpy(ubo.inv_projection_matrix_view[0], ubo.inv_projection_matrix, sizeof(ubo.inv_projection_matrix));
+		} else {
+			projection = correction * view_projection[v];
+			RendererRD::MaterialStorage::store_camera(projection, ubo.projection_matrix_view[v]);
+			RendererRD::MaterialStorage::store_camera(projection.inverse(), ubo.inv_projection_matrix_view[v]);
+		}
 
 		ubo.eye_offset[v][0] = view_eye_offset[v].x;
 		ubo.eye_offset[v][1] = view_eye_offset[v].y;
@@ -123,10 +128,12 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 
 	ubo.flags |= p_pancake_shadows ? SCENE_DATA_FLAGS_USE_PANCAKE_SHADOWS : 0;
 
-	RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->directional_penumbra_shadow_kernel_get(), ubo.directional_penumbra_shadow_kernel);
-	RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->directional_soft_shadow_kernel_get(), ubo.directional_soft_shadow_kernel);
-	RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->penumbra_shadow_kernel_get(), ubo.penumbra_shadow_kernel);
-	RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->soft_shadow_kernel_get(), ubo.soft_shadow_kernel);
+	if (!shadow_pass) {
+		RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->directional_penumbra_shadow_kernel_get(), ubo.directional_penumbra_shadow_kernel);
+		RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->directional_soft_shadow_kernel_get(), ubo.directional_soft_shadow_kernel);
+		RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->penumbra_shadow_kernel_get(), ubo.penumbra_shadow_kernel);
+		RendererRD::MaterialStorage::store_soft_shadow_kernel(render_scene_render->soft_shadow_kernel_get(), ubo.soft_shadow_kernel);
+	}
 	ubo.camera_visible_layers = camera_visible_layers;
 	ubo.pass_alpha_multiplier = p_opaque_render_buffers && p_apply_alpha_multiplier ? 0.0f : 1.0f;
 
@@ -300,9 +307,14 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 #endif
 
 		for (uint32_t v = 0; v < view_count; v++) {
-			prev_projection = prev_correction * prev_view_projection[v];
-			RendererRD::MaterialStorage::store_camera(prev_projection, prev_ubo.projection_matrix_view[v]);
-			RendererRD::MaterialStorage::store_camera(prev_projection.inverse(), prev_ubo.inv_projection_matrix_view[v]);
+			if (view_count == 1 && prev_view_projection[0] == prev_cam_projection) {
+				memcpy(prev_ubo.projection_matrix_view[0], prev_ubo.projection_matrix, sizeof(prev_ubo.projection_matrix));
+				memcpy(prev_ubo.inv_projection_matrix_view[0], prev_ubo.inv_projection_matrix, sizeof(prev_ubo.inv_projection_matrix));
+			} else {
+				prev_projection = prev_correction * prev_view_projection[v];
+				RendererRD::MaterialStorage::store_camera(prev_projection, prev_ubo.projection_matrix_view[v]);
+				RendererRD::MaterialStorage::store_camera(prev_projection.inverse(), prev_ubo.inv_projection_matrix_view[v]);
+			}
 		}
 		prev_ubo.taa_jitter[0] = prev_taa_jitter.x;
 		prev_ubo.taa_jitter[1] = prev_taa_jitter.y;
@@ -319,7 +331,7 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 			current_ambient.sky_energy = ubo.ambient_light_color_energy[3] * ubo.IBL_exposure_normalization;
 		}
 	}
-	RD::get_singleton()->buffer_update(uniform_buffer, 0, sizeof(UBODATA), &ubo);
+	RD::get_singleton()->buffer_update(uniform_buffer, 0, calculate_motion_vectors ? sizeof(UBODATA) : sizeof(UBO), &ubo);
 }
 
 RID RenderSceneDataRD::get_uniform_buffer() const {

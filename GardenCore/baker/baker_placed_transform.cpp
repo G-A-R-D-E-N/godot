@@ -161,7 +161,7 @@ void placed_member_origin(const float p_position[3], double r_origin[3]) {
 	r_origin[2] = -static_cast<double>(p_position[1]) * k;
 }
 
-// Constraint: matches .NET Core double.ToString("R", InvariantCulture): shortest round-trip digits, E+XX/E-XX past 15 digits left or 4 zeros right.
+// Constraint: matches .NET Core double.ToString("R", InvariantCulture): shortest round-trip digits, E+XX/E-XX past max(17, digits) left or 4 zeros right.
 void append_dotnet_double(std::string &r_out, double p_value) {
 	if (std::isnan(p_value)) {
 		r_out += "NaN";
@@ -187,7 +187,7 @@ void append_dotnet_double(std::string &r_out, double p_value) {
 		r_out += '-';
 	}
 	const int scale = s.exp10 + 1;
-	const int max_digits = s.count > 15 ? s.count : 15;
+	const int max_digits = s.count > 17 ? s.count : 17;
 	if (scale > max_digits || scale < -3) {
 		r_out += s.digits[0];
 		if (s.count > 1) {
