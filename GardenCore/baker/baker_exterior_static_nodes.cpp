@@ -299,6 +299,11 @@ Dictionary build_exterior_static_nodes_v1(const Dictionary &p_spec) {
 	if (env_handle == 0 || plugin.is_empty() || local_id < 0 || local_id > int64_t(UINT32_MAX)) {
 		return make_error("env_handle, worldspace_plugin and a 32-bit worldspace_local_id are required");
 	}
+	const int64_t grid_x = p_spec.get("grid_x", 0);
+	const int64_t grid_y = p_spec.get("grid_y", 0);
+	if (grid_x < INT32_MIN || grid_x > INT32_MAX || grid_y < INT32_MIN || grid_y > INT32_MAX) {
+		return make_error("grid_x and grid_y must fit in 32-bit integers");
+	}
 	StaticBuildSettings settings;
 	settings.meshes_dir = String(p_spec.get("meshes_dir_res", String())).trim_suffix("/");
 	settings.fo4_to_godot = float(double(p_spec.get("fo4_to_godot", 0.0)));
@@ -333,7 +338,7 @@ Dictionary build_exterior_static_nodes_v1(const Dictionary &p_spec) {
 	const CharString plugin_utf8 = plugin.utf8();
 	const radicle_form_key world{ plugin_utf8.get_data(), uint32_t(local_id) };
 	radicle_form_key cell{ nullptr, 0 };
-	const RadicleStatus find_status = abi->fn_env_find_cell_at_grid(env, world, int32_t(int(p_spec.get("grid_x", 0))), int32_t(int(p_spec.get("grid_y", 0))), &cell);
+	const RadicleStatus find_status = abi->fn_env_find_cell_at_grid(env, world, int32_t(grid_x), int32_t(grid_y), &cell);
 	Dictionary result;
 	result["ok"] = true;
 	result["version"] = 1;
