@@ -89,7 +89,7 @@ class UniformSetCacheRD : public Object {
 	}
 
 	template <typename... Args>
-	uint32_t _hash_args(uint32_t h, const RD::Uniform &arg, Args... args) {
+	_FORCE_INLINE_ uint32_t _hash_args(uint32_t h, const RD::Uniform &arg, const Args &...args) {
 		h = _hash_uniform(arg, h);
 		return _hash_args(h, args...);
 	}
@@ -99,7 +99,7 @@ class UniformSetCacheRD : public Object {
 	}
 
 	template <typename... Args>
-	_FORCE_INLINE_ bool _compare_args(uint32_t idx, const LocalVector<RD::Uniform> &uniforms, const RD::Uniform &arg, Args... args) {
+	_FORCE_INLINE_ bool _compare_args(uint32_t idx, const LocalVector<RD::Uniform> &uniforms, const RD::Uniform &arg, const Args &...args) {
 		if (!_compare_uniform(uniforms[idx], arg)) {
 			return false;
 		}
@@ -146,7 +146,7 @@ private:
 
 public:
 	template <typename... Args>
-	RID get_cache(RID p_shader, uint32_t p_set, Args... args) {
+	RID get_cache(RID p_shader, uint32_t p_set, const Args &...args) {
 		uint32_t h = hash_murmur3_one_64(p_shader.get_id());
 		h = hash_murmur3_one_32(p_set, h);
 		h = _hash_args(h, args...);
