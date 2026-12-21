@@ -30,6 +30,10 @@
 
 #include "tests/test_macros.h"
 
+TEST_FORCE_LINK(test_visbuf_cluster_dag_cache)
+
+#ifdef RD_ENABLED
+
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/os/os.h"
@@ -37,8 +41,6 @@
 
 #include <cmath>
 #include <cstring>
-
-TEST_FORCE_LINK(test_visbuf_cluster_dag_cache)
 
 namespace TestVisbufClusterDagCache {
 
@@ -148,3 +150,5 @@ TEST_CASE("[VisbufClusterDagCache] Key determinism, bit-exact roundtrip, and cor
 }
 
 } // namespace TestVisbufClusterDagCache
+
+#endif
