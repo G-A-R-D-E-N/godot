@@ -1432,7 +1432,9 @@ void RendererSceneCull::instance_geometry_set_flag(RID p_instance, RSE::Instance
 void RendererSceneCull::instance_geometry_set_cast_shadows_setting(RID p_instance, RSE::ShadowCastingSetting p_shadow_casting_setting) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
-
+	if (instance->cast_shadows == p_shadow_casting_setting) {
+		return;
+	}
 	instance->cast_shadows = p_shadow_casting_setting;
 
 	if (instance->scenario && instance->array_index >= 0) {
@@ -1467,7 +1469,9 @@ void RendererSceneCull::instance_geometry_set_cast_shadows_setting(RID p_instanc
 void RendererSceneCull::instance_geometry_set_material_override(RID p_instance, RID p_material) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
-
+	if (instance->material_override == p_material) {
+		return;
+	}
 	instance->material_override = p_material;
 	_instance_queue_update(instance, false, true);
 
@@ -1481,7 +1485,9 @@ void RendererSceneCull::instance_geometry_set_material_override(RID p_instance, 
 void RendererSceneCull::instance_geometry_set_material_overlay(RID p_instance, RID p_material) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
-
+	if (instance->material_overlay == p_material) {
+		return;
+	}
 	instance->material_overlay = p_material;
 	_instance_queue_update(instance, false, true);
 
@@ -1495,6 +1501,9 @@ void RendererSceneCull::instance_geometry_set_material_overlay(RID p_instance, R
 void RendererSceneCull::instance_geometry_set_visibility_range(RID p_instance, float p_min, float p_max, float p_min_margin, float p_max_margin, RSE::VisibilityRangeFadeMode p_fade_mode) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
+	if (instance->visibility_range_begin == p_min && instance->visibility_range_end == p_max && instance->visibility_range_begin_margin == p_min_margin && instance->visibility_range_end_margin == p_max_margin && instance->visibility_range_fade_mode == p_fade_mode) {
+		return;
+	}
 	const bool was_range_end_only = is_range_end_only_visibility(instance);
 	instance->visibility_range_begin = p_min;
 	instance->visibility_range_end = p_max;
