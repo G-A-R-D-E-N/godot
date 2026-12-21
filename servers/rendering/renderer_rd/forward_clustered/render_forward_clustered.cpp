@@ -823,7 +823,9 @@ void RenderForwardClustered::_render_list_with_draw_list(RenderListParameters *p
 	p_params->framebuffer_format = fb_format;
 
 	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_framebuffer, p_draw_flags, p_clear_color_values, p_clear_depth_value, p_clear_stencil_value, p_region);
-	_render_list(draw_list, fb_format, p_params, 0, p_params->element_count);
+	if (p_params->element_count > 0) {
+		_render_list(draw_list, fb_format, p_params, 0, p_params->element_count);
+	}
 	RD::get_singleton()->draw_list_end();
 }
 
@@ -3582,6 +3584,18 @@ void RenderForwardClustered::_render_shadow_begin() {
 void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const PagedArray<RenderGeometryInstance *> &p_instances, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, float p_bias, float p_normal_bias, bool p_reverse_cull_face, bool p_use_dp, bool p_use_dp_flip, bool p_use_pancake, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, const Rect2i &p_rect, bool p_flip_y, bool p_clear_region, bool p_begin, bool p_end, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform, ShadowFade p_shadow_fade, float p_range_scale) {
 	SceneState::ShadowPass shadow_pass;
 
+	if (p_instances.size() == 0) {
+		shadow_pass.element_from = render_list[RENDER_LIST_SECONDARY].elements.size();
+		shadow_pass.element_count = 0;
+		shadow_pass.framebuffer = p_framebuffer;
+		shadow_pass.copy_from_tex = scene_state.shadow_cache_override.copy_from_tex;
+		shadow_pass.copy_to_tex = scene_state.shadow_cache_override.copy_to_tex;
+		shadow_pass.clear_depth = p_begin || p_clear_region;
+		shadow_pass.rect = p_rect;
+		scene_state.shadow_passes.push_back(shadow_pass);
+		return;
+	}
+
 	RenderSceneDataRD scene_data;
 	scene_data.flip_y = !p_flip_y; // Q: Why is this inverted? Do we assume flip in shadow logic?
 	scene_data.cam_projection = p_projection;
@@ -3660,7 +3674,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 
 void RenderForwardClustered::_render_shadow_process() {
 	RenderingDevice *rd = RenderingDevice::get_singleton();
-	if (scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
+	if (!render_list[RENDER_LIST_SECONDARY].elements.is_empty() && scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
 		rd->buffer_flush(scene_state.instance_buffer[RENDER_LIST_SECONDARY]._get(0u));
 	}
 
@@ -3669,6 +3683,9 @@ void RenderForwardClustered::_render_shadow_process() {
 	for (uint32_t i = 0; i < scene_state.shadow_passes.size(); i++) {
 		//render passes need to be configured after instance buffer is done, since they need the latest version
 		SceneState::ShadowPass &shadow_pass = scene_state.shadow_passes[i];
+		if (shadow_pass.element_count == 0) {
+			continue;
+		}
 		shadow_pass.rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_SECONDARY, nullptr, false, RID(), RendererRD::MaterialStorage::get_singleton()->samplers_rd_get_default(), shadow_pass.uniform_buffer_index, false);
 	}
 
