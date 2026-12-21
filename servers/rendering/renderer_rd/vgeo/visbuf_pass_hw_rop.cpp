@@ -116,9 +116,11 @@ void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 
 	RD::DrawListID dl = RD::INVALID_ID;
 	if (hw_rop) {
-		Vector<Color> clear_colors;
-		clear_colors.push_back(Color(0.0f, 0.0f, 0.0f, 0.0f));
-		dl = rd->draw_list_begin(target_fb, RD::DRAW_CLEAR_COLOR_0, clear_colors);
+		static const Vector<Color> clear_colors = { Color(0.0f, 0.0f, 0.0f, 0.0f) };
+		const BitField<RD::DrawFlags> draw_flags = p_frame.clear_background_depth
+				? BitField<RD::DrawFlags>(RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_DEPTH)
+				: BitField<RD::DrawFlags>(RD::DRAW_CLEAR_COLOR_0);
+		dl = rd->draw_list_begin(target_fb, draw_flags, clear_colors, 0.0f);
 	} else {
 		dl = rd->draw_list_begin(target_fb, RD::DRAW_IGNORE_ALL);
 	}

@@ -502,7 +502,7 @@ void VisbufPass::execute_from_render_data(RenderDataRD *p_render_data, Ref<Rende
 	frame.camera_position = p_render_data->scene_data->cam_transform.origin;
 	frame.proj_scale_y = float(internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
 	frame.viewport_size = internal_size;
-	frame.clear_background_depth = false;
+	frame.clear_background_depth = p_clear_depth;
 	if (p_render_buffers->has_hiz_pyramid()) {
 		frame.hiz_texture = p_render_buffers->get_hiz_texture(0);
 		frame.hiz_size = p_render_buffers->get_hiz_size();
@@ -602,7 +602,11 @@ bool VisbufPass::has_live_submissions() {
 	return singleton && !singleton->pending_surfaces.is_empty();
 }
 
-bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer) {
+bool VisbufPass::is_hw_rop_active() {
+	return singleton && singleton->initialized && singleton->_use_hw_rop();
+}
+
+bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth) {
 	if (!singleton || singleton->pending_surfaces.is_empty() || !p_render_data || !p_render_data->scene_data || p_render_buffers.is_null() || p_depth_framebuffer.is_null()) {
 		return false;
 	}
@@ -654,7 +658,7 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	frame.proj_scale_y = float(internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
 	frame.exposure = 1.0f;
 	frame.viewport_size = internal_size;
-	frame.clear_background_depth = false;
+	frame.clear_background_depth = p_clear_depth;
 	if (p_render_buffers->has_hiz_pyramid()) {
 		frame.hiz_texture = p_render_buffers->get_hiz_texture(0);
 		frame.hiz_size = p_render_buffers->get_hiz_size();

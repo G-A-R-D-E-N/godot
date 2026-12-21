@@ -258,10 +258,13 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 	}
 	bool visbuf_ran = false;
 	if (p_needs_pre_resolve || p_visbuf_active) {
-		RD::get_singleton()->draw_list_begin(p_depth_fb, RD::DRAW_CLEAR_ALL, p_clear, 0.0f);
-		RD::get_singleton()->draw_list_end();
+		const bool fuse_depth_clear = p_visbuf_active && !p_needs_pre_resolve && p_clear.is_empty() && RendererRD::VisbufPass::is_hw_rop_active();
+		if (!fuse_depth_clear) {
+			RD::get_singleton()->draw_list_begin(p_depth_fb, RD::DRAW_CLEAR_ALL, p_clear, 0.0f);
+			RD::get_singleton()->draw_list_end();
+		}
 		if (p_visbuf_active) {
-			visbuf_ran = RendererRD::VisbufPass::execute_depth_pass(p_render_data, p_rb, p_depth_fb);
+			visbuf_ran = RendererRD::VisbufPass::execute_depth_pass(p_render_data, p_rb, p_depth_fb, fuse_depth_clear);
 			if (!visbuf_ran) {
 				_restore_visbuf_surfaces_to_opaque_list();
 			} else {
