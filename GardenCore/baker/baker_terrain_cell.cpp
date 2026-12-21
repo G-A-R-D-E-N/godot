@@ -188,60 +188,87 @@ const char *parse_spec(const Dictionary &p_spec, CellSpec &r_out) {
 
 namespace {
 
-void compute_vertex(int x, int y, const float *p_elevation, const float *p_canonical, float p_scale, Vector3 &r_vert, Vector3 &r_normal, float &r_height) {
+struct VertexSource {
+	const float *elevation;
+	const float *canonical;
+	const uint8_t *colors;
+	float scale;
+};
+
+struct VertexBuffers {
+	std::vector<Vector3> &verts;
+	std::vector<Vector3> &normals;
+	std::vector<Color> &colors;
+	TerrainCellMesh &out;
+};
+
+struct QuadrantSlice {
+	const std::vector<Vector3> &verts;
+	const std::vector<Vector3> &normals;
+	const std::vector<Color> &colors;
+	TerrainCellMesh &out;
+	int quadrant;
+	int x0;
+	int y0;
+};
+
+void compute_vertex(int x, int y, const VertexSource &p_src, VertexBuffers &r_buf) {
 	constexpr int n = TERRAIN_CELL_VERTS;
 	constexpr int ring = TERRAIN_CELL_RING;
-	const float step = k_quad_size * p_scale;
-	const float h = p_canonical != nullptr ? p_canonical[(y + 1) * ring + x + 1] : p_elevation[y * n + x];
-	r_vert = Vector3(static_cast<float>(x) * k_quad_size * p_scale, h * p_scale, -(static_cast<float>(y) * k_quad_size) * p_scale);
-	r_height = h * p_scale;
+	const int vi = x * n + y;
+	const float step = k_quad_size * p_src.scale;
+	const float h = p_src.canonical != nullptr ? p_src.canonical[(y + 1) * ring + x + 1] : p_src.elevation[y * n + x];
+	r_buf.verts[vi] = Vector3(static_cast<float>(x) * k_quad_size * p_src.scale, h * p_src.scale, -(static_cast<float>(y) * k_quad_size) * p_src.scale);
+	r_buf.out.heights[vi] = h * p_src.scale;
 
 	float hx0, hx1, hy0, hy1, dx, dy;
-	if (p_canonical != nullptr) {
-		hx0 = p_canonical[(y + 1) * ring + x];
-		hx1 = p_canonical[(y + 1) * ring + x + 2];
-		hy0 = p_canonical[y * ring + x + 1];
-		hy1 = p_canonical[(y + 2) * ring + x + 1];
+	if (p_src.canonical != nullptr) {
+		hx0 = p_src.canonical[(y + 1) * ring + x];
+		hx1 = p_src.canonical[(y + 1) * ring + x + 2];
+		hy0 = p_src.canonical[y * ring + x + 1];
+		hy1 = p_src.canonical[(y + 2) * ring + x + 1];
 		dx = dy = 2.0f * step;
 	} else {
-		hx0 = x > 0 ? p_elevation[y * n + x - 1] : h;
-		hx1 = x < n - 1 ? p_elevation[y * n + x + 1] : h;
-		hy0 = y > 0 ? p_elevation[(y - 1) * n + x] : h;
-		hy1 = y < n - 1 ? p_elevation[(y + 1) * n + x] : h;
+		hx0 = x > 0 ? p_src.elevation[y * n + x - 1] : h;
+		hx1 = x < n - 1 ? p_src.elevation[y * n + x + 1] : h;
+		hy0 = y > 0 ? p_src.elevation[(y - 1) * n + x] : h;
+		hy1 = y < n - 1 ? p_src.elevation[(y + 1) * n + x] : h;
 		dx = (x > 0 && x < n - 1) ? 2.0f * step : step;
 		dy = (y > 0 && y < n - 1) ? 2.0f * step : step;
 	}
-	const float dhdx = (hx1 - hx0) * p_scale / dx;
-	const float dhdy = (hy1 - hy0) * p_scale / dy;
-	r_normal = normalize_or_zero(-dhdx, 1.0f, dhdy);
+	const float dhdx = (hx1 - hx0) * p_src.scale / dx;
+	const float dhdy = (hy1 - hy0) * p_src.scale / dy;
+	r_buf.normals[vi] = normalize_or_zero(-dhdx, 1.0f, dhdy);
 }
 
-void compute_vertices(const float *p_elevation, const float *p_canonical, const uint8_t *p_colors, float p_scale, std::vector<Vector3> &r_verts, std::vector<Vector3> &r_normals, std::vector<Color> &r_colors, TerrainCellMesh &r_out) {
+void compute_vertices(const VertexSource &p_src, VertexBuffers &r_buf) {
 	constexpr int n = TERRAIN_CELL_VERTS;
 	for (int x = 0; x < n; x++) {
 		for (int y = 0; y < n; y++) {
 			const int vi = x * n + y;
-			compute_vertex(x, y, p_elevation, p_canonical, p_scale, r_verts[vi], r_normals[vi], r_out.heights[vi]);
-			if (p_colors != nullptr) {
+			compute_vertex(x, y, p_src, r_buf);
+			if (p_src.colors != nullptr) {
 				const int c = (y * n + x) * 3;
-				r_colors[vi] = Color(p_colors[c] / 255.0f, p_colors[c + 1] / 255.0f, p_colors[c + 2] / 255.0f);
+				r_buf.colors[vi] = Color(p_src.colors[c] / 255.0f, p_src.colors[c + 1] / 255.0f, p_src.colors[c + 2] / 255.0f);
 			}
 		}
 	}
 }
 
-void copy_quadrant_vertex(int p_src, int p_dst, int lx, int ly, const std::vector<Vector3> &p_verts, const std::vector<Vector3> &p_normals, const std::vector<Color> &p_colors, int q, TerrainCellMesh &r_out) {
+void copy_quadrant_vertex(int lx, int ly, QuadrantSlice &r_dst) {
+	constexpr int n = TERRAIN_CELL_VERTS;
 	constexpr int qv = TERRAIN_CELL_QUAD_VERTS;
-	r_out.vertices[q][p_dst] = p_verts[p_src];
-	r_out.normals[q][p_dst] = p_normals[p_src];
-	r_out.uvs[q][p_dst] = Vector2(static_cast<float>(lx) / static_cast<float>(qv - 1), static_cast<float>(ly) / static_cast<float>(qv - 1));
-	if (!p_colors.empty()) {
-		r_out.colors[q][p_dst] = p_colors[p_src];
+	const int src = (r_dst.x0 + lx) * n + (r_dst.y0 + ly);
+	const int dst = lx * qv + ly;
+	r_dst.out.vertices[r_dst.quadrant][dst] = r_dst.verts[src];
+	r_dst.out.normals[r_dst.quadrant][dst] = r_dst.normals[src];
+	r_dst.out.uvs[r_dst.quadrant][dst] = Vector2(static_cast<float>(lx) / static_cast<float>(qv - 1), static_cast<float>(ly) / static_cast<float>(qv - 1));
+	if (!r_dst.colors.empty()) {
+		r_dst.out.colors[r_dst.quadrant][dst] = r_dst.colors[src];
 	}
 }
 
 void split_quadrants(const std::vector<Vector3> &p_verts, const std::vector<Vector3> &p_normals, const std::vector<Color> &p_colors, TerrainCellMesh &r_out) {
-	constexpr int n = TERRAIN_CELL_VERTS;
 	constexpr int qv = TERRAIN_CELL_QUAD_VERTS;
 	for (int q = 0; q < 4; q++) {
 		const int x0 = (q & 1) != 0 ? TERRAIN_CELL_QUADS / 2 : 0;
@@ -252,9 +279,10 @@ void split_quadrants(const std::vector<Vector3> &p_verts, const std::vector<Vect
 		if (!p_colors.empty()) {
 			r_out.colors[q].resize(qv * qv);
 		}
+		QuadrantSlice dst{ p_verts, p_normals, p_colors, r_out, q, x0, y0 };
 		for (int lx = 0; lx < qv; lx++) {
 			for (int ly = 0; ly < qv; ly++) {
-				copy_quadrant_vertex((x0 + lx) * n + (y0 + ly), lx * qv + ly, lx, ly, p_verts, p_normals, p_colors, q, r_out);
+				copy_quadrant_vertex(lx, ly, dst);
 			}
 		}
 	}
@@ -318,7 +346,9 @@ void build_terrain_cell_mesh(const float *p_elevation, const float *p_canonical,
 	}
 	r_out.heights.assign(n * n, 0.0f);
 
-	compute_vertices(p_elevation, p_canonical, p_colors, p_scale, verts, normals, colors, r_out);
+	VertexSource src{ p_elevation, p_canonical, p_colors, p_scale };
+	VertexBuffers buf{ verts, normals, colors, r_out };
+	compute_vertices(src, buf);
 	split_quadrants(verts, normals, colors, r_out);
 	build_indices(r_out);
 	build_faces(verts, r_out);
