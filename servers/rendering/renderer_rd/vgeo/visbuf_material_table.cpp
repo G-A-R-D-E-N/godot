@@ -379,11 +379,8 @@ void VisbufMaterialTable::_mark_hw_bindless_if_needed(RID p_material_rid, const 
 	if (!ms) {
 		return;
 	}
-	const Variant clip_v = ms->material_get_declared_param(p_material_rid, SNAME("use_alpha_clip"));
-	const bool is_alpha_clip = (clip_v.get_type() != Variant::NIL)
-			? clip_v.booleanize()
-			: (ms->material_get_declared_param(p_material_rid, SNAME("alpha_scissor_threshold")).get_type() != Variant::NIL);
-	if (is_alpha_clip) {
+	if (ms->material_get_declared_param(p_material_rid, SNAME("alpha_scissor_threshold")).get_type() != Variant::NIL ||
+			ms->material_get_declared_param(p_material_rid, SNAME("alpha_hash_scale")).get_type() != Variant::NIL) {
 		hw_bindless_dirty = true;
 	}
 }
