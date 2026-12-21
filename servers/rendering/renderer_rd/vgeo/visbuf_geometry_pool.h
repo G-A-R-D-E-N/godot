@@ -48,19 +48,20 @@ struct VisbufResidentVertexGpu {
 struct VisbufMeshletDescGpu {
 	float bound_sphere[4];
 	float normal_cone[4];
-	float cone_apex_error[4];
+	float lod_bounds[4];
+	float parent_lod_bounds[4];
 	uint32_t vertex_offset;
 	uint32_t triangle_offset;
 	uint32_t vertex_count;
 	uint32_t triangle_count;
+	float lod_error;
 	float parent_error;
 	uint32_t material_id;
 	uint32_t page_id;
-	uint32_t pad0;
 };
 
 static_assert(sizeof(VisbufResidentVertexGpu) == 48, "VisbufResidentVertexGpu must be 48 bytes for std430.");
-static_assert(sizeof(VisbufMeshletDescGpu) == 80, "VisbufMeshletDescGpu must be 80 bytes for std430.");
+static_assert(sizeof(VisbufMeshletDescGpu) == 96, "VisbufMeshletDescGpu must be 96 bytes for std430.");
 
 class VisbufGeometryPool {
 	static constexpr uint32_t MAX_MESHLET_VERTS = 64u;
@@ -106,6 +107,7 @@ public:
 	RID get_triangle_buffer() const { return triangle_buffer; }
 	RID get_meshlet_buffer() const { return meshlet_buffer; }
 	uint32_t get_meshlet_count() const { return meshlets.size(); }
+	const LocalVector<VisbufMeshletDescGpu> &get_meshlets() const { return meshlets; }
 };
 
 } // namespace RendererRD

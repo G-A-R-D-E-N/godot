@@ -291,6 +291,7 @@ public:
 	static bool is_visbuf_hybrid_enabled();
 	static bool is_visbuf_sw_raster_enabled();
 	static float get_sw_threshold_px();
+	static float get_lod_error_px();
 
 	void initialize();
 	void cleanup();

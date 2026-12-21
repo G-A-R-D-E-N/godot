@@ -34,6 +34,8 @@
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 
 using namespace RendererRD;
 
@@ -82,6 +84,22 @@ float VisbufPass::get_sw_threshold_px() {
 		return 8.0f;
 	}();
 	return threshold;
+}
+
+float VisbufPass::get_lod_error_px() {
+	static const float err_px = []() -> float {
+		if (OS::get_singleton() && OS::get_singleton()->has_environment("OPENCW_VISBUF_LOD_ERROR_PX")) {
+			String val = OS::get_singleton()->get_environment("OPENCW_VISBUF_LOD_ERROR_PX").strip_edges();
+			if (val.is_valid_float()) {
+				return CLAMP(float(val.to_float()), 0.0f, 64.0f);
+			}
+		}
+		if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("rendering/occlusion/visbuf_lod_error_px")) {
+			return CLAMP(float(ProjectSettings::get_singleton()->get_setting("rendering/occlusion/visbuf_lod_error_px")), 0.0f, 64.0f);
+		}
+		return 1.0f;
+	}();
+	return err_px;
 }
 
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {
@@ -465,14 +483,71 @@ void VisbufPass::_log_telemetry(const Size2i &p_viewport_size) {
 		return;
 	}
 	if (telemetry_frames == 1 || (telemetry_frames % 120) == 0) {
-		print_line(vformat("VGEO_VISBUF_TELEMETRY active=1 atomic64=%d sw_raster=%d size=%dx%d frames=%d live_surf=%d live_clusters=%d live_mats=%d bindless=%d sun_e=%.3f amb=%.3f sh_en=%.0f sh_op=%.2f splits=%.0f/%.0f/%.0f/%.0f far=%d depth_exports=%d",
+		uint64_t dag_active_clusters = 0;
+		uint64_t dag_active_tris = 0;
+		uint64_t dag_lod0_clusters = 0;
+		uint64_t dag_lod0_tris = 0;
+		const float lod_err_px = get_lod_error_px();
+		const VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
+		if (pool && !pending_clusters.is_empty() && !pending_instances.is_empty()) {
+			const LocalVector<VisbufMeshletDescGpu> &mdescs = pool->get_meshlets();
+			const float cam[3] = { float(live_frame_params.camera_position.x), float(live_frame_params.camera_position.y), float(live_frame_params.camera_position.z) };
+			const float scale_y = live_frame_params.proj_scale_y;
+			for (uint32_t i = 0; i < pending_clusters.size(); i++) {
+				const uint32_t mid = pending_clusters[i].meshlet_index;
+				const uint32_t iid = pending_clusters[i].instance_index;
+				if (mid >= mdescs.size() || iid >= pending_instances.size()) {
+					continue;
+				}
+				const VisbufMeshletDescGpu &m = mdescs[mid];
+				const PendingInstanceDescGpu &inst = pending_instances[iid];
+				if (m.lod_error <= 0.0f) {
+					dag_lod0_clusters++;
+					dag_lod0_tris += m.triangle_count;
+				}
+				if (lod_err_px <= 0.0f) {
+					if (m.lod_error <= 0.0f) {
+						dag_active_clusters++;
+						dag_active_tris += m.triangle_count;
+					}
+				} else {
+					const float sc = MAX(inst.scale_and_flags[0], 1e-4f);
+					const float *mm = inst.model_matrix;
+					const float sc_c[3] = {
+						mm[0] * m.lod_bounds[0] + mm[4] * m.lod_bounds[1] + mm[8] * m.lod_bounds[2] + mm[12],
+						mm[1] * m.lod_bounds[0] + mm[5] * m.lod_bounds[1] + mm[9] * m.lod_bounds[2] + mm[13],
+						mm[2] * m.lod_bounds[0] + mm[6] * m.lod_bounds[1] + mm[10] * m.lod_bounds[2] + mm[14]
+					};
+					const float self_px = VisbufClusterDag::project_lod_error(sc_c, m.lod_bounds[3] * sc, m.lod_error * sc, cam, scale_y);
+					if (self_px > lod_err_px) {
+						continue;
+					}
+					const float pc_c[3] = {
+						mm[0] * m.parent_lod_bounds[0] + mm[4] * m.parent_lod_bounds[1] + mm[8] * m.parent_lod_bounds[2] + mm[12],
+						mm[1] * m.parent_lod_bounds[0] + mm[5] * m.parent_lod_bounds[1] + mm[9] * m.parent_lod_bounds[2] + mm[13],
+						mm[2] * m.parent_lod_bounds[0] + mm[6] * m.parent_lod_bounds[1] + mm[10] * m.parent_lod_bounds[2] + mm[14]
+					};
+					const float parent_px = VisbufClusterDag::project_lod_error(pc_c, m.parent_lod_bounds[3] * sc, m.parent_error * sc, cam, scale_y);
+					if (parent_px > lod_err_px) {
+						dag_active_clusters++;
+						dag_active_tris += m.triangle_count;
+					}
+				}
+			}
+		}
+		print_line(vformat("VGEO_VISBUF_TELEMETRY active=1 atomic64=%d sw_raster=%d lod_err=%.2f size=%dx%d frames=%d live_surf=%d live_clusters=%d dag_active=%d dag_tris=%d lod0_clusters=%d lod0_tris=%d live_mats=%d bindless=%d sun_e=%.3f amb=%.3f sh_en=%.0f sh_op=%.2f splits=%.0f/%.0f/%.0f/%.0f far=%d depth_exports=%d",
 				use_int64_atomics ? 1 : 0,
 				is_visbuf_sw_raster_enabled() ? 1 : 0,
+				lod_err_px,
 				p_viewport_size.width,
 				p_viewport_size.height,
 				int64_t(telemetry_frames),
 				int64_t(pending_surface_count),
 				int64_t(pending_clusters.size()),
+				int64_t(dag_active_clusters),
+				int64_t(dag_active_tris),
+				int64_t(dag_lod0_clusters),
+				int64_t(dag_lod0_tris),
 				int64_t(material_table.get_material_count()),
 				material_table.get_bindless_uniform_set().is_valid() ? 1 : 0,
 				live_frame_params.sun_intensity,
@@ -607,7 +682,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.camera_pos[0] = float(p_frame.camera_position.x);
 	pc.camera_pos[1] = float(p_frame.camera_position.y);
 	pc.camera_pos[2] = float(p_frame.camera_position.z);
-	pc.camera_pos[3] = 0.0f;
+	pc.camera_pos[3] = get_lod_error_px();
 	pc.visible_cluster_count = p_inputs.visible_cluster_count;
 	pc.max_sw_clusters = max_clusters_capacity;
 	pc.max_hw_draws = max_clusters_capacity;

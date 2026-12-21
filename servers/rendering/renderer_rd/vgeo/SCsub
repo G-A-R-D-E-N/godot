@@ -3,4 +3,4 @@ from misc.utility.scons_hints import *
 
 Import("env")
 
-env.add_source_files(env.servers_sources, ["visbuf_pass.cpp", "visbuf_pass_resolve.cpp", "visbuf_geometry_pool.cpp", "visbuf_material_table.cpp"])
+env.add_source_files(env.servers_sources, ["visbuf_pass.cpp", "visbuf_pass_resolve.cpp", "visbuf_geometry_pool.cpp", "visbuf_cluster_dag.cpp", "visbuf_material_table.cpp"])

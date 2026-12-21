@@ -31,9 +31,11 @@
 #include "visbuf_geometry_pool.h"
 
 #include "core/math/math_funcs.h"
-#include "core/templates/hash_map.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server.h"
+
+#include <cstring>
 
 using namespace RendererRD;
 
@@ -166,7 +168,7 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 	const uint32_t vcount = uint32_t(pos_arr.size());
 	const bool has_idx = idx_arr.size() >= 3;
 	const uint32_t tri_total = has_idx ? (uint32_t(idx_arr.size()) / 3u) : (vcount / 3u);
-	if (tri_total == 0) {
+	if (tri_total == 0 || tri_total > 65536u) {
 		return false;
 	}
 
@@ -176,103 +178,14 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 	const Vector2 *uv_ptr = uv_arr.size() == pos_arr.size() ? uv_arr.ptr() : nullptr;
 	const int32_t *idx_ptr = has_idx ? idx_arr.ptr() : nullptr;
 
-	MutexLock lock(pool_mutex);
-	const uint32_t est_meshlets = (tri_total + MAX_MESHLET_TRIS - 1u) / MAX_MESHLET_TRIS;
-	if (meshlets.size() + est_meshlets > MAX_POOL_MESHLETS) {
-		return false;
+	LocalVector<VisbufResidentVertexGpu> src_verts;
+	src_verts.resize(vcount);
+	for (uint32_t v = 0; v < vcount; v++) {
+		src_verts[v] = _pack_vertex(pos_ptr, nrm_ptr, tan_ptr, uv_ptr, v);
 	}
-	r_meshlet_offset = meshlets.size();
 
-	uint32_t cur_vtx_map[MAX_MESHLET_VERTS];
-	uint32_t cur_vtx_count = 0;
-	uint8_t cur_tris[MAX_MESHLET_TRIS * 3];
-	uint32_t cur_tri_count = 0;
-	HashMap<uint32_t, uint8_t> global_to_local;
-
-	auto flush_meshlet = [&]() {
-		if (cur_tri_count == 0) {
-			return;
-		}
-		while ((triangle_bytes.size() & 3u) != 0u) {
-			triangle_bytes.push_back(0);
-		}
-		const uint32_t v_off = vertices.size();
-		const uint32_t t_off = triangle_bytes.size();
-
-		Vector3 bmin(FLT_MAX, FLT_MAX, FLT_MAX);
-		Vector3 bmax(-FLT_MAX, -FLT_MAX, -FLT_MAX);
-		for (uint32_t v = 0; v < cur_vtx_count; v++) {
-			const uint32_t gidx = cur_vtx_map[v];
-			const Vector3 &p = pos_ptr[gidx];
-			bmin = bmin.min(p);
-			bmax = bmax.max(p);
-			vertices.push_back(_pack_vertex(pos_ptr, nrm_ptr, tan_ptr, uv_ptr, gidx));
-		}
-		const uint32_t tb_len = cur_tri_count * 3u;
-		const uint32_t tb_start = triangle_bytes.size();
-		triangle_bytes.resize(tb_start + tb_len);
-		memcpy(triangle_bytes.ptr() + tb_start, cur_tris, tb_len);
-
-		const Vector3 center = (bmin + bmax) * 0.5;
-		float rad2 = 0.0f;
-		for (uint32_t v = 0; v < cur_vtx_count; v++) {
-			const float d2 = float(pos_ptr[cur_vtx_map[v]].distance_squared_to(center));
-			if (d2 > rad2) {
-				rad2 = d2;
-			}
-		}
-
-		Vector3 cone_sum(0.0, 0.0, 0.0);
-		LocalVector<Vector3> tri_normals;
-		tri_normals.reserve(cur_tri_count);
-		for (uint32_t ti = 0; ti < cur_tri_count; ti++) {
-			const Vector3 &p0 = pos_ptr[cur_vtx_map[cur_tris[ti * 3 + 0]]];
-			const Vector3 &p1 = pos_ptr[cur_vtx_map[cur_tris[ti * 3 + 1]]];
-			const Vector3 &p2 = pos_ptr[cur_vtx_map[cur_tris[ti * 3 + 2]]];
-			Vector3 fn = (p2 - p0).cross(p1 - p0);
-			const real_t flen = fn.length();
-			if (flen > 1e-7) {
-				fn /= flen;
-				tri_normals.push_back(fn);
-				cone_sum += fn;
-			}
-		}
-		float cone_ax = 0.0f, cone_ay = 0.0f, cone_az = 0.0f, cone_cutoff = 1.0f;
-		const real_t clen = cone_sum.length();
-		if (clen > 1e-5 && !tri_normals.is_empty()) {
-			const Vector3 axis = cone_sum / clen;
-			real_t min_dot = 1.0;
-			for (uint32_t ti = 0; ti < tri_normals.size(); ti++) {
-				min_dot = MIN(min_dot, axis.dot(tri_normals[ti]));
-			}
-			if (min_dot > 0.1) {
-				cone_ax = float(axis.x);
-				cone_ay = float(axis.y);
-				cone_az = float(axis.z);
-				cone_cutoff = float(Math::sqrt(MAX(0.0, 1.0 - min_dot * min_dot)));
-			}
-		}
-
-		VisbufMeshletDescGpu desc = {};
-		desc.bound_sphere[0] = float(center.x);
-		desc.bound_sphere[1] = float(center.y);
-		desc.bound_sphere[2] = float(center.z);
-		desc.bound_sphere[3] = MAX(Math::sqrt(rad2), 0.01f);
-		desc.normal_cone[0] = cone_ax;
-		desc.normal_cone[1] = cone_ay;
-		desc.normal_cone[2] = cone_az;
-		desc.normal_cone[3] = cone_cutoff;
-		desc.vertex_offset = v_off;
-		desc.triangle_offset = t_off;
-		desc.vertex_count = cur_vtx_count;
-		desc.triangle_count = cur_tri_count;
-		meshlets.push_back(desc);
-
-		cur_vtx_count = 0;
-		cur_tri_count = 0;
-		global_to_local.clear();
-	};
-
+	LocalVector<uint32_t> src_indices;
+	src_indices.reserve(tri_total * 3u);
 	for (uint32_t t = 0; t < tri_total; t++) {
 		const uint32_t i0 = has_idx ? uint32_t(idx_ptr[t * 3 + 0]) : (t * 3 + 0);
 		const uint32_t i1 = has_idx ? uint32_t(idx_ptr[t * 3 + 1]) : (t * 3 + 1);
@@ -280,34 +193,58 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 		if (i0 >= vcount || i1 >= vcount || i2 >= vcount) {
 			continue;
 		}
-		uint32_t need = 0;
-		if (!global_to_local.has(i0)) {
-			need++;
-		}
-		if (i1 != i0 && !global_to_local.has(i1)) {
-			need++;
-		}
-		if (i2 != i0 && i2 != i1 && !global_to_local.has(i2)) {
-			need++;
-		}
-		if (cur_tri_count >= MAX_MESHLET_TRIS || cur_vtx_count + need > MAX_MESHLET_VERTS) {
-			flush_meshlet();
-		}
-		auto map_vtx = [&](uint32_t p_g) -> uint8_t {
-			if (const uint8_t *existing = global_to_local.getptr(p_g)) {
-				return *existing;
-			}
-			const uint8_t l = uint8_t(cur_vtx_count);
-			cur_vtx_map[cur_vtx_count++] = p_g;
-			global_to_local.insert(p_g, l);
-			return l;
-		};
-		cur_tris[cur_tri_count * 3 + 0] = map_vtx(i0);
-		cur_tris[cur_tri_count * 3 + 1] = map_vtx(i1);
-		cur_tris[cur_tri_count * 3 + 2] = map_vtx(i2);
-		cur_tri_count++;
+		src_indices.push_back(i0);
+		src_indices.push_back(i1);
+		src_indices.push_back(i2);
 	}
-	flush_meshlet();
+	if (src_indices.size() < 3u) {
+		return false;
+	}
+
+	VisbufClusterDag::Config dag_cfg;
+	dag_cfg.max_verts = MAX_MESHLET_VERTS;
+	dag_cfg.max_tris = MAX_MESHLET_TRIS;
+	VisbufClusterDag::Result dag;
+	if (!VisbufClusterDag::build(src_verts.ptr(), src_verts.size(), src_indices.ptr(), src_indices.size(), dag, dag_cfg)) {
+		return false;
+	}
+
+	MutexLock lock(pool_mutex);
+	if (meshlets.size() + dag.clusters.size() > MAX_POOL_MESHLETS) {
+		return false;
+	}
+	r_meshlet_offset = meshlets.size();
+
+	for (uint32_t ci = 0; ci < dag.clusters.size(); ci++) {
+		const VisbufClusterDag::Cluster &c = dag.clusters[ci];
+		while ((triangle_bytes.size() & 3u) != 0u) {
+			triangle_bytes.push_back(0);
+		}
+		const uint32_t v_off = vertices.size();
+		const uint32_t t_off = triangle_bytes.size();
+
+		const uint32_t v_cnt = c.vertices.size();
+		vertices.resize(v_off + v_cnt);
+		for (uint32_t v = 0; v < v_cnt; v++) {
+			vertices[v_off + v] = src_verts[c.vertices[v]];
+		}
+		const uint32_t tb_len = c.triangles.size();
+		triangle_bytes.resize(t_off + tb_len);
+		memcpy(triangle_bytes.ptr() + t_off, c.triangles.ptr(), tb_len);
+
+		VisbufMeshletDescGpu desc = {};
+		memcpy(desc.bound_sphere, c.bound_sphere, 4u * sizeof(float));
+		memcpy(desc.normal_cone, c.normal_cone, 4u * sizeof(float));
+		memcpy(desc.lod_bounds, c.lod_bounds, 4u * sizeof(float));
+		memcpy(desc.parent_lod_bounds, c.parent_lod_bounds, 4u * sizeof(float));
+		desc.vertex_offset = v_off;
+		desc.triangle_offset = t_off;
+		desc.vertex_count = v_cnt;
+		desc.triangle_count = tb_len / 3u;
+		desc.lod_error = c.lod_error;
+		desc.parent_error = c.parent_error;
+		meshlets.push_back(desc);
+	}
 
 	r_meshlet_count = meshlets.size() - r_meshlet_offset;
 	active_meshlets += r_meshlet_count;
