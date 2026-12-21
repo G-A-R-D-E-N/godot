@@ -34,6 +34,8 @@
 
 #include "tests/test_macros.h"
 
+#include <cstring>
+
 namespace TestGardenExteriorCellRefs {
 
 TEST_CASE("[GardenTextureBaker] Cell reference form keys print as zero padded hex then plugin") {
@@ -46,7 +48,12 @@ TEST_CASE("[GardenTextureBaker] Cell reference form keys print as zero padded he
 }
 
 TEST_CASE("[GardenTextureBaker] Cell reference converts to a dictionary") {
-	const GardenBaker::radicle_base_object_info base_info{ { "Fallout4.esm", 0x10u }, "STAT", "Base", "Static", "Architecture\\Wall.nif" };
+	GardenBaker::radicle_base_object_info base_info{};
+	base_info.key = { "Fallout4.esm", 0x10u };
+	std::memcpy(base_info.signature, "STAT", 5);
+	base_info.editor_id = "Base";
+	base_info.type_name = "Static";
+	base_info.model_path = "Architecture\\Wall.nif";
 	GardenBaker::radicle_cell_reference ref{};
 	ref.key = { "Fallout4.esm", 0x20u };
 	ref.record_type = "REFR";

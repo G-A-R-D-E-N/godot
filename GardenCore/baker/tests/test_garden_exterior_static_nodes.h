@@ -44,6 +44,16 @@ using namespace GardenBaker;
 
 namespace {
 
+radicle_base_object_info make_base_info(const char (&p_signature)[5], const char *p_editor_id, const char *p_type_name, const char *p_model_path) {
+	radicle_base_object_info base{};
+	base.key = { "Fallout4.esm", 0x10u };
+	std::memcpy(base.signature, p_signature, 5);
+	base.editor_id = p_editor_id;
+	base.type_name = p_type_name;
+	base.model_path = p_model_path;
+	return base;
+}
+
 radicle_cell_reference plain_ref(const radicle_base_object_info &p_base) {
 	radicle_cell_reference ref{};
 	ref.key = { "Fallout4.esm", 0x20u };
@@ -72,7 +82,7 @@ StaticBuildSettings fade_settings() {
 } // namespace
 
 TEST_CASE("[GardenTextureBaker] Static references classify as plain or skipped with a reason") {
-	radicle_base_object_info base{ { "Fallout4.esm", 0x10u }, "STAT", "WallBase", "Static", "Architecture\\Wall.nif" };
+	radicle_base_object_info base = make_base_info("STAT", "WallBase", "Static", "Architecture\\Wall.nif");
 	radicle_cell_reference ref = plain_ref(base);
 	CHECK(classify_static_reference(ref) == STATIC_PLAIN);
 
@@ -114,7 +124,7 @@ TEST_CASE("[GardenTextureBaker] Static references classify as plain or skipped w
 TEST_CASE("[GardenTextureBaker] Static node names follow the cell compiler rules") {
 	CHECK(sanitize_node_name("a.b/c:d\"e%f@g\\h") == "a_b_c_d_e_f_g_h");
 
-	radicle_base_object_info base{ { "Fallout4.esm", 0x10u }, "STAT", "WallBase", "Static", "Architecture\\Wall.nif" };
+	radicle_base_object_info base = make_base_info("STAT", "WallBase", "Static", "Architecture\\Wall.nif");
 	radicle_cell_reference ref = plain_ref(base);
 	CHECK(static_base_name(ref) == "WallRef");
 	ref.editor_id = "copy12";
@@ -194,7 +204,7 @@ TEST_CASE("[GardenTextureBaker] Static node instances the baked scene with name,
 	REQUIRE(scene->pack(model) == OK);
 	memdelete(model);
 
-	radicle_base_object_info base{ { "Fallout4.esm", 0x10u }, "MSTT", "CrateBase", "MovableStatic", "Props\\Crate.nif" };
+	radicle_base_object_info base = make_base_info("MSTT", "CrateBase", "MovableStatic", "Props\\Crate.nif");
 	radicle_cell_reference ref = plain_ref(base);
 	ref.position[0] = 4196.0f;
 	ref.position[2] = 200.0f;
@@ -234,7 +244,7 @@ TEST_CASE("[GardenTextureBaker] Static node refuses a baked scene whose root is 
 	REQUIRE(scene->pack(model) == OK);
 	memdelete(model);
 
-	radicle_base_object_info base{ { "Fallout4.esm", 0x10u }, "STAT", "WallBase", "Static", "Architecture\\Wall.nif" };
+	radicle_base_object_info base = make_base_info("STAT", "WallBase", "Static", "Architecture\\Wall.nif");
 	const radicle_cell_reference ref = plain_ref(base);
 	CHECK(build_static_node(ref, scene, "Plain", 0.0f, fade_settings()) == nullptr);
 }
