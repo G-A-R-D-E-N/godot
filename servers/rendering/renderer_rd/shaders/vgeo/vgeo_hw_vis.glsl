@@ -36,9 +36,6 @@ layout(push_constant, std430) uniform Params {
 
 layout(location = 0) flat out uint v_vis_payload;
 layout(location = 1) flat out float v_fade_alpha;
-layout(location = 2) flat out uint v_mat_id;
-layout(location = 3) flat out uint v_alpha_clip;
-layout(location = 4) out vec2 v_uv;
 
 uint read_tri_index(uint p_byte_offset) {
 	uint word = packed_triangles.packed_bytes[p_byte_offset >> 2u];
@@ -66,9 +63,6 @@ void main() {
 	gl_Position = params.view_proj * world_pos;
 	v_vis_payload = vgeo_pack_payload32(cref.visible_cluster_id, tri_id);
 	v_fade_alpha = inst.scale_and_flags.z;
-	v_mat_id = cref.material_id;
-	v_alpha_clip = inst.scale_and_flags.w > 0.5 ? 1u : 0u;
-	v_uv = vec2(rv.position_u.w, rv.normal_v.w);
 }
 
 #[fragment]
@@ -81,15 +75,11 @@ void main() {
 #extension GL_ARB_gpu_shader_int64 : require
 #extension GL_EXT_shader_image_int64 : require
 #endif
-#extension GL_EXT_nonuniform_qualifier : require
 
 #include "vgeo_visbuf_inc.glsl"
 
 layout(location = 0) flat in uint v_vis_payload;
 layout(location = 1) flat in float v_fade_alpha;
-layout(location = 2) flat in uint v_mat_id;
-layout(location = 3) flat in uint v_alpha_clip;
-layout(location = 4) in vec2 v_uv;
 
 #ifdef USE_INT64_ATOMIC
 layout(r64ui, set = 0, binding = 5) uniform u64image2D visbuf_u64;
@@ -97,13 +87,6 @@ layout(r64ui, set = 0, binding = 5) uniform u64image2D visbuf_u64;
 layout(r32ui, set = 0, binding = 5) uniform uimage2D visbuf_depth_u32;
 layout(r32ui, set = 0, binding = 6) uniform uimage2D visbuf_payload_u32;
 #endif
-
-layout(set = 0, binding = 7, std430) readonly buffer MaterialTableBuffer {
-	VisbufMaterialDesc materials[];
-} material_table;
-
-layout(set = 1, binding = 0) uniform sampler linear_repeat_sampler;
-layout(set = 1, binding = 1) uniform texture2D bindless_textures[8192];
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -115,17 +98,6 @@ void main() {
 				15.0 / 16.0, 7.0 / 16.0, 13.0 / 16.0, 5.0 / 16.0);
 		if (bayer[((pixel.y & 3) << 2) | (pixel.x & 3)] >= v_fade_alpha) {
 			discard;
-		}
-	}
-	if (v_alpha_clip != 0u) {
-		VisbufMaterialDesc mat = material_table.materials[v_mat_id];
-		if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < 8192u) {
-			vec2 suv = v_uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
-			float a = texture(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv).a;
-			float thresh = float((mat.flags >> 8u) & 0xFFu) * (1.0 / 255.0);
-			if (a < thresh) {
-				discard;
-			}
 		}
 	}
 	float depth = clamp(gl_FragCoord.z, 0.0, 1.0);

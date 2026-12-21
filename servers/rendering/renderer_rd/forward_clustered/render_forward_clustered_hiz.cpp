@@ -225,9 +225,9 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 		if (mm_ptr == nullptr || mm_cnt > 2048u) {
 			return false;
 		}
-		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self(), double_sided, eff_fade, false, mat_id);
+		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self(), double_sided, eff_fade, mat_id);
 	} else {
-		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, false, mat_id);
+		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, mat_id);
 	}
 	if (submitted) {
 		visbuf_submitted_surfaces.push_back(p_surf);

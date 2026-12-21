@@ -663,7 +663,7 @@ void VisbufPass::rasterize_sw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 }
 
 void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame) {
-	if (!initialized || !use_int64_atomics || p_inputs.visible_cluster_count == 0 || empty_hw_framebuffer.is_null() || p_inputs.material_table_buffer.is_null() || material_table.get_hw_bindless_uniform_set().is_null()) {
+	if (!initialized || !use_int64_atomics || p_inputs.visible_cluster_count == 0 || empty_hw_framebuffer.is_null()) {
 		return;
 	}
 	RD *rd = RD::get_singleton();
@@ -682,13 +682,11 @@ void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	RID uniform_set;
 	if (use_int64_atomics) {
 		RD::Uniform u5(RD::UNIFORM_TYPE_IMAGE, 5, p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_64));
-		RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
-		uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u7);
+		uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5);
 	} else {
 		RD::Uniform u5(RD::UNIFORM_TYPE_IMAGE, 5, p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_DEPTH32));
 		RD::Uniform u6(RD::UNIFORM_TYPE_IMAGE, 6, p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32));
-		RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
-		uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7);
+		uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6);
 	}
 
 	HwVisPushConstant pc = {};
@@ -701,9 +699,6 @@ void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	RD::DrawListID dl = rd->draw_list_begin(empty_hw_framebuffer, RD::DRAW_IGNORE_ALL);
 	rd->draw_list_bind_render_pipeline(dl, pipeline);
 	rd->draw_list_bind_uniform_set(dl, uniform_set, 0);
-	if (material_table.get_hw_bindless_uniform_set().is_valid()) {
-		rd->draw_list_bind_uniform_set(dl, material_table.get_hw_bindless_uniform_set(), 1);
-	}
 	rd->draw_list_set_push_constant(dl, &pc, sizeof(pc));
 	if (rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT)) {
 		rd->draw_list_draw_indirect_count(dl, false, hw_indirect_draws_buffer, 0, hw_draw_count_buffer, 0, p_inputs.visible_cluster_count, 4 * sizeof(uint32_t));

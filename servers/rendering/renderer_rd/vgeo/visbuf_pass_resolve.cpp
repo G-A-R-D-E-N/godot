@@ -512,7 +512,7 @@ uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid) {
 	return singleton ? singleton->material_table.get_or_register_material(p_material_rid) : UINT32_MAX;
 }
 
-bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip, uint32_t p_cached_mat_id) {
+bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided, float p_fade_alpha, uint32_t p_cached_mat_id) {
 	if (!singleton || p_meshlet_count == 0) {
 		return false;
 	}
@@ -530,7 +530,7 @@ bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_m
 	idesc.scale_and_flags[0] = MAX(MAX(float(scale.x), float(scale.y)), MAX(float(scale.z), 1e-4f));
 	idesc.scale_and_flags[1] = p_double_sided ? 1.0f : 0.0f;
 	idesc.scale_and_flags[2] = CLAMP(p_fade_alpha, 0.0f, 1.0f);
-	idesc.scale_and_flags[3] = p_alpha_clip ? 1.0f : 0.0f;
+	idesc.scale_and_flags[3] = 0.0f;
 	singleton->pending_instances.push_back(idesc);
 	singleton->pending_surfaces.push_back({ p_meshlet_offset, inst_idx, p_meshlet_count, mat_id });
 	singleton->pending_cluster_total += p_meshlet_count;
@@ -538,7 +538,7 @@ bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_m
 	return true;
 }
 
-bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip, uint32_t p_cached_mat_id) {
+bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid, bool p_double_sided, float p_fade_alpha, uint32_t p_cached_mat_id) {
 	if (!singleton || p_meshlet_count == 0 || !p_xform_data || p_inst_count == 0 || p_stride < 12) {
 		return false;
 	}
@@ -551,7 +551,6 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 		return false;
 	}
 	const float clamped_fade = CLAMP(p_fade_alpha, 0.0f, 1.0f);
-	const float clip_flag = p_alpha_clip ? 1.0f : 0.0f;
 	for (uint32_t i = 0; i < p_inst_count; i++) {
 		const float *d = p_xform_data + i * p_stride;
 		Transform3D local_t;
@@ -576,7 +575,7 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 		idesc.scale_and_flags[0] = MAX(MAX(float(scale.x), float(scale.y)), MAX(float(scale.z), 1e-4f));
 		idesc.scale_and_flags[1] = p_double_sided ? 1.0f : 0.0f;
 		idesc.scale_and_flags[2] = clamped_fade;
-		idesc.scale_and_flags[3] = clip_flag;
+		idesc.scale_and_flags[3] = 0.0f;
 		singleton->pending_instances.push_back(idesc);
 		singleton->pending_surfaces.push_back({ p_meshlet_offset, inst_idx, p_meshlet_count, mat_id });
 	}
@@ -601,8 +600,7 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 		return false;
 	}
 	RID resolve_shader = singleton->material_resolve_shader.version_get_shader(singleton->material_resolve_version, ATOMIC_VARIANT_R64);
-	RID hw_shader = singleton->hw_vis_shader.version_get_shader(singleton->hw_vis_version, ATOMIC_VARIANT_R64);
-	if (!singleton->material_table.flush_and_prepare(resolve_shader, hw_shader)) {
+	if (!singleton->material_table.flush_and_prepare(resolve_shader)) {
 		return false;
 	}
 	singleton->_ensure_live_proxy_buffers();

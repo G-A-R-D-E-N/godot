@@ -61,7 +61,7 @@ public:
 	static constexpr uint32_t MAX_MATERIAL_BUCKETS = 64u;
 	static constexpr uint32_t DEFAULT_MAX_CLUSTERS = 524288u;
 	static constexpr uint32_t MAX_LIVE_CLUSTERS = 524288u;
-	static constexpr uint32_t MAX_LIVE_INSTANCES = 65536u;
+	static constexpr uint32_t MAX_LIVE_INSTANCES = 65535u;
 
 	struct SceneInputs {
 		RID visible_clusters_buffer;
@@ -313,8 +313,8 @@ public:
 	static void render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers);
 	static bool can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers);
 	static void begin_live_frame();
-	static bool try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false, uint32_t p_cached_mat_id = UINT32_MAX);
-	static bool try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false, uint32_t p_cached_mat_id = UINT32_MAX);
+	static bool try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, uint32_t p_cached_mat_id = UINT32_MAX);
+	static bool try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, uint32_t p_cached_mat_id = UINT32_MAX);
 	static uint64_t get_live_material_epoch();
 	static uint32_t resolve_live_material_id(RID p_material_rid);
 	static bool has_live_submissions();
