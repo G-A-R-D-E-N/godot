@@ -362,9 +362,17 @@ void main() {
 	ResidentVertex v1 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 1u)];
 	ResidentVertex v2 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 2u)];
 
+	uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
+	VisbufMaterialDesc mat = material_table.materials[mat_idx];
 	vec3 wp0 = (inst.model_matrix * vec4(v0.position_u.xyz, 1.0)).xyz;
 	vec3 wp1 = (inst.model_matrix * vec4(v1.position_u.xyz, 1.0)).xyz;
 	vec3 wp2 = (inst.model_matrix * vec4(v2.position_u.xyz, 1.0)).xyz;
+	float depth_off = float(mat.flags >> 24u) * 0.0001;
+	if (depth_off > 0.0) {
+		wp0 = mix(wp0, resolve_frame.camera_pos_exposure.xyz, depth_off);
+		wp1 = mix(wp1, resolve_frame.camera_pos_exposure.xyz, depth_off);
+		wp2 = mix(wp2, resolve_frame.camera_pos_exposure.xyz, depth_off);
+	}
 
 	vec4 c0 = resolve_frame.view_proj * vec4(wp0, 1.0);
 	vec4 c1 = resolve_frame.view_proj * vec4(wp1, 1.0);
@@ -393,8 +401,6 @@ void main() {
 	vec2 duv_dx = uv0 * bc.dbary_dx.x + uv1 * bc.dbary_dx.y + uv2 * bc.dbary_dx.z;
 	vec2 duv_dy = uv0 * bc.dbary_dy.x + uv1 * bc.dbary_dy.y + uv2 * bc.dbary_dy.z;
 
-	uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
-	VisbufMaterialDesc mat = material_table.materials[mat_idx];
 	vec2 scaled_uv = uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
 	vec2 scaled_duv_dx = duv_dx * mat.uv_scale_offset.xy;
 	vec2 scaled_duv_dy = duv_dy * mat.uv_scale_offset.xy;
