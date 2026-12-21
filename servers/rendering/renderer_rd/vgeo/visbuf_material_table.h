@@ -86,13 +86,13 @@ private:
 
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
 	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, bool p_uses_vertex = false);
-	void _mark_hw_bindless_if_needed(RID p_material_rid, const VisbufMaterialDescGpu &p_desc);
+	void _mark_hw_bindless_if_needed(const VisbufMaterialDescGpu &p_desc, bool p_alpha_clip);
 
 public:
 	~VisbufMaterialTable();
 
 	void begin_frame();
-	uint32_t get_or_register_material(RID p_material_rid, bool p_uses_vertex = false);
+	uint32_t get_or_register_material(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false);
 	bool flush_and_prepare(RID p_resolve_shader, RID p_hw_shader = RID());
 	void cleanup();
 

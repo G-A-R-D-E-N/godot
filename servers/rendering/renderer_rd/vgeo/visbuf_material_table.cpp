@@ -371,26 +371,19 @@ void VisbufMaterialTable::begin_frame() {
 	last_material_epoch = cur_epoch;
 }
 
-void VisbufMaterialTable::_mark_hw_bindless_if_needed(RID p_material_rid, const VisbufMaterialDescGpu &p_desc) {
-	if ((p_desc.flags & MAT_FLAG_HAS_ALBEDO_TEX) == 0u || p_desc.albedo_tex_index < hw_uploaded_textures) {
-		return;
-	}
-	MaterialStorage *ms = MaterialStorage::get_singleton();
-	if (!ms) {
-		return;
-	}
-	if (ms->material_get_declared_param(p_material_rid, SNAME("alpha_scissor_threshold")).get_type() != Variant::NIL ||
-			ms->material_get_declared_param(p_material_rid, SNAME("alpha_hash_scale")).get_type() != Variant::NIL) {
+void VisbufMaterialTable::_mark_hw_bindless_if_needed(const VisbufMaterialDescGpu &p_desc, bool p_alpha_clip) {
+	if (p_alpha_clip && (p_desc.flags & MAT_FLAG_HAS_ALBEDO_TEX) != 0u && p_desc.albedo_tex_index >= hw_uploaded_textures) {
 		hw_bindless_dirty = true;
 	}
 }
 
-uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool p_uses_vertex) {
+uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip) {
 	if (p_material_rid.is_null()) {
 		return UINT32_MAX;
 	}
 	if (!material_epoch_changed) {
 		if (const uint32_t *existing = material_to_id.getptr(p_material_rid)) {
+			_mark_hw_bindless_if_needed(materials[*existing], p_alpha_clip);
 			return *existing;
 		}
 		if (rejected_materials.has(p_material_rid)) {
@@ -408,6 +401,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 	if (const uint32_t *existing = material_to_id.getptr(p_material_rid)) {
 		const uint32_t id = *existing;
 		if (material_versions[id] == cur_ver) {
+			_mark_hw_bindless_if_needed(materials[id], p_alpha_clip);
 			return id;
 		}
 		VisbufMaterialDescGpu desc = {};
@@ -418,7 +412,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 		materials[id] = desc;
 		material_versions[id] = cur_ver;
 		dirty_material_min = MIN(dirty_material_min, id);
-		_mark_hw_bindless_if_needed(p_material_rid, desc);
+		_mark_hw_bindless_if_needed(desc, p_alpha_clip);
 		return id;
 	}
 	if (const uint32_t *rej_ver = rejected_materials.getptr(p_material_rid)) {
@@ -439,7 +433,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 	materials.push_back(desc);
 	material_versions.push_back(cur_ver);
 	material_to_id.insert(p_material_rid, id);
-	_mark_hw_bindless_if_needed(p_material_rid, desc);
+	_mark_hw_bindless_if_needed(desc, p_alpha_clip);
 	return id;
 }
 
