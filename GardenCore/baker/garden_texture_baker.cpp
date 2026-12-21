@@ -462,6 +462,7 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("bake_nif_batch_to_gpak", "radicle_lib_path", "specs", "writer"), &GardenTextureBaker::bake_nif_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_npc_rigs_batch", "radicle_lib_path", "specs", "max_threads"), &GardenTextureBaker::bake_npc_rigs_batch, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("bake_worldspace_cells_batch", "spec"), &GardenTextureBaker::bake_worldspace_cells_batch);
+	ClassDB::bind_method(D_METHOD("build_navmesh_scene", "spec"), &GardenTextureBaker::build_navmesh_scene);
 	ClassDB::bind_method(D_METHOD("bake_skin_tint_batch_to_gpak", "specs", "writer"), &GardenTextureBaker::bake_skin_tint_batch_to_gpak, DEFVAL(Ref<GpakWriter>()));
 	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion", "positions", "normals", "indices", "options"), &GardenTextureBaker::bake_vertex_occlusion, DEFVAL(Dictionary()));
 	ClassDB::bind_method(D_METHOD("bake_vertex_occlusion_batch", "specs"), &GardenTextureBaker::bake_vertex_occlusion_batch);
@@ -546,6 +547,9 @@ void GardenTextureBaker::_bind_methods() {
 	ClassDB::bind_method(
 			D_METHOD("find_air_pockets_v1", "spec"),
 			&GardenTextureBaker::find_air_pockets_v1);
+	ClassDB::bind_method(
+			D_METHOD("find_air_pockets_placed_v1", "spec"),
+			&GardenTextureBaker::find_air_pockets_placed_v1);
 	ClassDB::bind_method(
 			D_METHOD("bake_hair_strands_v1", "spec"),
 			&GardenTextureBaker::bake_hair_strands_v1);

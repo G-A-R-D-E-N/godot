@@ -588,7 +588,7 @@ void finalize_task_statuses(const std::vector<HlodEncodeTask> &p_tasks, const st
 	}
 }
 
-void prepare_layer_tasks(const Array &p_specs, int p_strip_limit, std::vector<HlodLayerWork> &r_works, std::vector<HlodEncodeTask> &r_tasks) {
+void prepare_layer_works(const Array &p_specs, std::vector<HlodLayerWork> &r_works) {
 	const int count = p_specs.size();
 	r_works.resize(static_cast<size_t>(count));
 	for (int i = 0; i < count; i++) {
@@ -596,13 +596,101 @@ void prepare_layer_tasks(const Array &p_specs, int p_strip_limit, std::vector<Hl
 			continue;
 		}
 		r_works[i].out.ok = true;
+	}
+}
+
+bool build_gpu_encode_job(const HlodLayerWork &p_work, int p_job_id, BakeJob &r_job) {
+	int64_t total_rgba_bytes = 0;
+	for (size_t m = 0; m < p_work.rgba_levels.size(); m++) {
+		total_rgba_bytes += p_work.rgba_levels[m].size();
+	}
+	if (total_rgba_bytes <= 0 || total_rgba_bytes > INT32_MAX) {
+		return false;
+	}
+	Vector<uint8_t> chain;
+	if (chain.resize(static_cast<int>(total_rgba_bytes)) != OK) {
+		return false;
+	}
+	uint8_t *dst = chain.ptrw();
+	int64_t offset = 0;
+	for (size_t m = 0; m < p_work.rgba_levels.size(); m++) {
+		const int64_t sz = p_work.rgba_levels[m].size();
+		if (sz > 0) {
+			std::memcpy(dst + offset, p_work.rgba_levels[m].ptr(), static_cast<size_t>(sz));
+			offset += sz;
+		}
+	}
+	r_job.job_id = p_job_id;
+	r_job.kind = JOB_ENCODE_RGBA8_MIPS;
+	r_job.encode_mips.rgba8_mip_chain = std::move(chain);
+	r_job.encode_mips.width = p_work.width;
+	r_job.encode_mips.height = p_work.height;
+	r_job.encode_mips.mip_count = static_cast<int>(p_work.rgba_levels.size());
+	r_job.encode_mips.format = p_work.format;
+	r_job.encode_mips.rdo_lambda = p_work.rdo_lambda;
+	return true;
+}
+
+int dispatch_gpu_layers(
+		IBakerBackend *p_backend,
+		std::vector<HlodLayerWork> &r_works,
+		std::vector<uint8_t> &r_encoded) {
+	r_encoded.assign(r_works.size(), 0);
+	if (p_backend == nullptr || !p_backend->is_gpu_backend()) {
+		return 0;
+	}
+	Vector<BakeJob> jobs;
+	std::vector<int> job_layers;
+	for (size_t i = 0; i < r_works.size(); i++) {
+		if (!r_works[i].out.ok || !is_block_format(r_works[i].format)) {
+			continue;
+		}
+		BakeJob job;
+		if (!build_gpu_encode_job(r_works[i], static_cast<int>(i), job)) {
+			continue;
+		}
+		jobs.push_back(std::move(job));
+		job_layers.push_back(static_cast<int>(i));
+	}
+	if (jobs.is_empty()) {
+		return 0;
+	}
+	Vector<BakeJobResult> results;
+	if (p_backend->execute_batch(jobs, results) != OK || results.size() != jobs.size()) {
+		return 0;
+	}
+	int encoded_count = 0;
+	for (int j = 0; j < results.size(); j++) {
+		const int idx = job_layers[static_cast<size_t>(j)];
+		const BakeJobResult &res = results[j];
+		if (res.status != OK || res.data.size() != r_works[idx].out.data.size()) {
+			continue;
+		}
+		if (!res.data.is_empty()) {
+			std::memcpy(r_works[idx].out.data.ptrw(), res.data.ptr(), static_cast<size_t>(res.data.size()));
+		}
+		r_encoded[static_cast<size_t>(idx)] = 1;
+		encoded_count++;
+	}
+	return encoded_count;
+}
+
+void append_cpu_fallback_tasks(
+		std::vector<HlodLayerWork> &r_works,
+		const std::vector<uint8_t> &p_encoded,
+		int p_strip_limit,
+		std::vector<HlodEncodeTask> &r_tasks) {
+	for (size_t i = 0; i < r_works.size(); i++) {
+		if (!r_works[i].out.ok || p_encoded[i]) {
+			continue;
+		}
 		for (size_t m = 0; m < r_works[i].rgba_levels.size(); m++) {
-			append_level_tasks(i, r_works[i], static_cast<int>(m), p_strip_limit, r_tasks);
+			append_level_tasks(static_cast<int>(i), r_works[i], static_cast<int>(m), p_strip_limit, r_tasks);
 		}
 	}
 }
 
-Dictionary collect_batch_result(const std::vector<HlodLayerWork> &p_works) {
+Dictionary collect_batch_result(const std::vector<HlodLayerWork> &p_works, bool p_used_gpu) {
 	Array out_layers;
 	out_layers.resize(static_cast<int>(p_works.size()));
 	bool all_ok = true;
@@ -614,13 +702,14 @@ Dictionary collect_batch_result(const std::vector<HlodLayerWork> &p_works) {
 	Dictionary res;
 	res["ok"] = all_ok;
 	res["error"] = all_ok ? String() : String("One or more HLOD layers failed.");
+	res["backend"] = p_used_gpu ? String("vulkan_compute") : String("cpu");
 	res["layers"] = out_layers;
 	return res;
 }
 
 } // namespace
 
-Dictionary bake_hlod_layers_v1(const Dictionary &p_spec) {
+Dictionary bake_hlod_layers_v1(const Dictionary &p_spec, IBakerBackend *p_backend) {
 	if (!p_spec.has("layers") || p_spec["layers"].get_type() != Variant::ARRAY) {
 		return make_top_error("Spec must contain a 'layers' Array.");
 	}
@@ -628,13 +717,20 @@ Dictionary bake_hlod_layers_v1(const Dictionary &p_spec) {
 	if (max_threads < 0) {
 		return make_top_error("max_threads must be >= 0.");
 	}
+	const bool use_gpu = bool(p_spec.get("use_gpu", true));
 	std::vector<HlodLayerWork> works;
+	prepare_layer_works(p_spec["layers"], works);
+	std::vector<uint8_t> encoded;
+	const int gpu_encoded = use_gpu ? dispatch_gpu_layers(p_backend, works, encoded) : 0;
+	if (!use_gpu) {
+		encoded.assign(works.size(), 0);
+	}
 	std::vector<HlodEncodeTask> tasks;
-	prepare_layer_tasks(p_spec["layers"], compute_strip_limit(max_threads), works, tasks);
+	append_cpu_fallback_tasks(works, encoded, compute_strip_limit(max_threads), tasks);
 	std::vector<uint8_t> task_ok;
 	dispatch_encode_tasks(tasks, max_threads, task_ok);
 	finalize_task_statuses(tasks, task_ok, works);
-	return collect_batch_result(works);
+	return collect_batch_result(works, gpu_encoded > 0);
 }
 
 } // namespace GardenBaker
