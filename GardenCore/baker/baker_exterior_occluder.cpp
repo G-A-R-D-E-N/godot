@@ -392,6 +392,49 @@ ExteriorOccluderMesh occluder_build(const std::vector<OccluderVec3> &p_corners, 
 	return mesh;
 }
 
+static int occluder_round_digits(char (&r_digits)[8], int p_pos, int &r_scale) {
+	if (p_pos < 0) {
+		return 0;
+	}
+	if (p_pos >= 7 || r_digits[p_pos] < '5') {
+		return std::min(p_pos, 7);
+	}
+	int i = p_pos;
+	while (i > 0 && r_digits[i - 1] == '9') {
+		i--;
+	}
+	if (i > 0) {
+		r_digits[i - 1]++;
+		return i;
+	}
+	r_scale++;
+	r_digits[0] = '1';
+	return 1;
+}
+
+static void occluder_append_decimal(std::string &r_out, const char (&p_digits)[8], int p_count, int p_scale) {
+	if (p_scale > 0) {
+		for (int k = 0; k < p_scale; k++) {
+			r_out.push_back(k < p_count ? p_digits[k] : '0');
+		}
+	} else {
+		r_out.push_back('0');
+	}
+	char frac[3];
+	int frac_len = 0;
+	for (int k = 0; k < 3; k++) {
+		const int idx = p_scale + k;
+		frac[k] = idx >= 0 && idx < p_count ? p_digits[idx] : '0';
+		if (frac[k] != '0') {
+			frac_len = k + 1;
+		}
+	}
+	if (frac_len > 0) {
+		r_out.push_back('.');
+		r_out.append(frac, size_t(frac_len));
+	}
+}
+
 // C# `float.ToString("0.###", InvariantCulture)`: 7 significant digits, then half-up at the third decimal; a zero result keeps the sign of a negative input ("-0").
 std::string occluder_format_float(float p_value) {
 	if (!std::isfinite(p_value)) {
@@ -405,27 +448,8 @@ std::string occluder_format_float(float p_value) {
 	const bool negative = buf[0] == '-';
 	const char *p = buf + (negative ? 1 : 0);
 	char digits[8] = { p[0], p[2], p[3], p[4], p[5], p[6], p[7], '\0' };
-	const char *e = std::strchr(p, 'e');
-	int scale = std::atoi(e + 1) + 1;
-	const int pos = scale + 3;
-	int count = 0;
-	if (pos >= 0) {
-		count = std::min(pos, 7);
-		if (pos < 7 && digits[pos] >= '5') {
-			int i = pos;
-			while (i > 0 && digits[i - 1] == '9') {
-				i--;
-			}
-			if (i > 0) {
-				digits[i - 1]++;
-			} else {
-				scale++;
-				digits[0] = '1';
-				i = 1;
-			}
-			count = i;
-		}
-	}
+	int scale = std::atoi(std::strchr(p, 'e') + 1) + 1;
+	int count = occluder_round_digits(digits, scale + 3, scale);
 	while (count > 0 && digits[count - 1] == '0') {
 		count--;
 	}
@@ -436,26 +460,7 @@ std::string occluder_format_float(float p_value) {
 	if (negative) {
 		out.push_back('-');
 	}
-	if (scale > 0) {
-		for (int k = 0; k < scale; k++) {
-			out.push_back(k < count ? digits[k] : '0');
-		}
-	} else {
-		out.push_back('0');
-	}
-	char frac[3];
-	int frac_len = 0;
-	for (int k = 0; k < 3; k++) {
-		const int idx = scale + k;
-		frac[k] = idx >= 0 && idx < count ? digits[idx] : '0';
-		if (frac[k] != '0') {
-			frac_len = k + 1;
-		}
-	}
-	if (frac_len > 0) {
-		out.push_back('.');
-		out.append(frac, size_t(frac_len));
-	}
+	occluder_append_decimal(out, digits, count, scale);
 	return out;
 }
 
