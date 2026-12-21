@@ -350,6 +350,9 @@ TEST_CASE("[ShadowCache] In-range visibility_range_end caster bakes statically a
 
 	route_directional_shadow_caster(hit_cc, true, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x04);
 	CHECK(dy.size() == 1);
+
+	route_directional_shadow_caster(hit_cc, false, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x04);
+	CHECK(dy.size() == 2);
 }
 
 TEST_CASE("[ShadowCache] Masked visibility-transition invalidation skips far cascades where caster is dynamic") {

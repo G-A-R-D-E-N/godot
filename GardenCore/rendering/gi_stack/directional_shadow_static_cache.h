@@ -790,7 +790,7 @@ struct DirectionalShadowRouteTarget {
 
 template <typename CascadeT, typename ListT, typename GeomT, typename InFrustumFn, typename LightCullFn>
 inline void route_directional_shadow_caster(const CascadeT &p_cc, bool p_is_dynamic, DirectionalShadowRouteTarget<ListT, GeomT> p_target, InFrustumFn &&p_in_frustum, LightCullFn &&p_light_cull, uint8_t *p_cached_mask = nullptr, uint8_t p_cascade_bit = 0) {
-	if (p_cc.static_cache_hit && (!p_is_dynamic || (p_cached_mask && (*p_cached_mask & p_cascade_bit) != 0))) {
+	if (p_cc.static_cache_hit && ((p_cached_mask && p_cascade_bit != 0) ? ((*p_cached_mask & p_cascade_bit) != 0) : !p_is_dynamic)) {
 		return;
 	}
 	if (p_cc.static_cache_rebuild && !p_is_dynamic) {
