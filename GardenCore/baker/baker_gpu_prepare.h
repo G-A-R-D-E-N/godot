@@ -40,6 +40,7 @@ inline bool shader_mask_has(uint32_t p_mask, BakerShaderId p_id) {
 
 void prepare_pack_texture_item(const PreparedBatch &p_batch, int p_idx, BakeJobResult &r_res, PreparedGpuJob &r_prep);
 void prepare_linear_mips_item(const PreparedBatch &p_batch, int p_idx, BakeJobResult &r_res, PreparedGpuJob &r_prep);
+void prepare_encode_rgba8_mips_item(const PreparedBatch &p_batch, int p_idx, BakeJobResult &r_res, PreparedGpuJob &r_prep);
 void prepare_normal_to_height_item(const PreparedBatch &p_batch, int p_idx, BakeJobResult &r_res, PreparedFftJob &r_prep);
 
 } // namespace GardenBaker

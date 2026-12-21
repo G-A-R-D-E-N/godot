@@ -256,7 +256,7 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 		vec3 offset = p_world_pos - resolve_frame.camera_pos_exposure.xyz;
 		float world_y = offset.y + far_shadow.slots[0].eye_y;
 		float all_casters = fade > 0.0 ? far_shadow_visibility(offset, world_y, p_world_normal, false) : 1.0;
-		float far_casters = fade < 1.0 ? far_shadow_visibility(offset, world_y, p_world_normal, true) : 1.0;
+		float far_casters = (fade < 1.0 && sh > 0.001) ? far_shadow_visibility(offset, world_y, p_world_normal, true) : 1.0;
 		sh = mix(min(sh, far_casters), all_casters, fade);
 	} else {
 		sh = mix(sh, 1.0, fade);
@@ -310,7 +310,7 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, flo
 #endif
 		ambient_light = mix(ambient_light, rad_amb * resolve_frame.sun_color_ambient.a, resolve_frame.ambient_color_mix.a);
 	}
-	if (resolve_frame.radiance_params.w > 0.5) {
+	if (resolve_frame.radiance_params.w > 0.5 && (sw > 0.001 || p_metallic > 0.001)) {
 		vec3 refl = reflect(-v, n);
 		vec2 ref_uv = vec3_to_oct_with_border(refl, resolve_frame.radiance_params.xy);
 		float ref_lod = clamp(p_roughness, 0.0, 1.0) * resolve_frame.radiance_params.z;
@@ -327,9 +327,14 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, flo
 }
 
 void main() {
-	uint tile_slot = params.material_bucket * params.max_tiles_per_bucket + gl_WorkGroupID.x;
-	uint packed_tile = material_tile_list.packed_tiles[tile_slot];
-	uvec2 tile_coord = uvec2(packed_tile & 0xFFFFu, packed_tile >> 16u);
+	uvec2 tile_coord;
+	if ((params.output_flags & 8u) != 0u) {
+		tile_coord = gl_WorkGroupID.xy;
+	} else {
+		uint tile_slot = params.material_bucket * params.max_tiles_per_bucket + gl_WorkGroupID.x;
+		uint packed_tile = material_tile_list.packed_tiles[tile_slot];
+		tile_coord = uvec2(packed_tile & 0xFFFFu, packed_tile >> 16u);
+	}
 	ivec2 pixel = ivec2(tile_coord * VGEO_VISBUF_TILE_SIZE + gl_LocalInvocationID.xy);
 
 	ivec2 vp_size = ivec2(resolve_frame.viewport_params.xy);
@@ -362,9 +367,17 @@ void main() {
 	ResidentVertex v1 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 1u)];
 	ResidentVertex v2 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 2u)];
 
+	uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
+	VisbufMaterialDesc mat = material_table.materials[mat_idx];
 	vec3 wp0 = (inst.model_matrix * vec4(v0.px, v0.py, v0.pz, 1.0)).xyz;
 	vec3 wp1 = (inst.model_matrix * vec4(v1.px, v1.py, v1.pz, 1.0)).xyz;
 	vec3 wp2 = (inst.model_matrix * vec4(v2.px, v2.py, v2.pz, 1.0)).xyz;
+	float depth_off = float(mat.flags >> 24u) * 0.0001;
+	if (depth_off > 0.0) {
+		wp0 = mix(wp0, resolve_frame.camera_pos_exposure.xyz, depth_off);
+		wp1 = mix(wp1, resolve_frame.camera_pos_exposure.xyz, depth_off);
+		wp2 = mix(wp2, resolve_frame.camera_pos_exposure.xyz, depth_off);
+	}
 
 	vec4 c0 = resolve_frame.view_proj * vec4(wp0, 1.0);
 	vec4 c1 = resolve_frame.view_proj * vec4(wp1, 1.0);
@@ -379,12 +392,13 @@ void main() {
 	vec3 world_pos = wp0 * bc.bary.x + wp1 * bc.bary.y + wp2 * bc.bary.z;
 
 	mat3 nrm_mat = mat3(inst.model_matrix);
-	vec3 wn0 = normalize(nrm_mat * vgeo_unpack_oct_snorm16(v0.normal_oct));
-	vec3 wn1 = normalize(nrm_mat * vgeo_unpack_oct_snorm16(v1.normal_oct));
-	vec3 wn2 = normalize(nrm_mat * vgeo_unpack_oct_snorm16(v2.normal_oct));
-	vec3 world_normal = normalize(wn0 * bc.bary.x + wn1 * bc.bary.y + wn2 * bc.bary.z);
-	vec3 dnrm_dx = wn0 * bc.dbary_dx.x + wn1 * bc.dbary_dx.y + wn2 * bc.dbary_dx.z;
-	vec3 dnrm_dy = wn0 * bc.dbary_dy.x + wn1 * bc.dbary_dy.y + wn2 * bc.dbary_dy.z;
+	float inv_scale = 1.0 / max(inst.scale_and_flags.x, 1e-4);
+	vec3 ln0 = vgeo_unpack_oct_snorm16(v0.normal_oct);
+	vec3 ln1 = vgeo_unpack_oct_snorm16(v1.normal_oct);
+	vec3 ln2 = vgeo_unpack_oct_snorm16(v2.normal_oct);
+	vec3 world_normal = normalize(nrm_mat * (ln0 * bc.bary.x + ln1 * bc.bary.y + ln2 * bc.bary.z));
+	vec3 dnrm_dx = (nrm_mat * (ln0 * bc.dbary_dx.x + ln1 * bc.dbary_dx.y + ln2 * bc.dbary_dx.z)) * inv_scale;
+	vec3 dnrm_dy = (nrm_mat * (ln0 * bc.dbary_dy.x + ln1 * bc.dbary_dy.y + ln2 * bc.dbary_dy.z)) * inv_scale;
 
 	vec2 uv0 = vec2(v0.u, v0.v);
 	vec2 uv1 = vec2(v1.u, v1.v);
@@ -393,8 +407,6 @@ void main() {
 	vec2 duv_dx = uv0 * bc.dbary_dx.x + uv1 * bc.dbary_dx.y + uv2 * bc.dbary_dx.z;
 	vec2 duv_dy = uv0 * bc.dbary_dy.x + uv1 * bc.dbary_dy.y + uv2 * bc.dbary_dy.z;
 
-	uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
-	VisbufMaterialDesc mat = material_table.materials[mat_idx];
 	vec2 scaled_uv = uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
 	vec2 scaled_duv_dx = duv_dx * mat.uv_scale_offset.xy;
 	vec2 scaled_duv_dy = duv_dy * mat.uv_scale_offset.xy;
@@ -436,10 +448,10 @@ void main() {
 		float sign_w;
 		float tan_s1;
 		float tan_s2;
-		vec3 wt0 = nrm_mat * vgeo_unpack_oct_tan15(v0.tangent_oct_sign, sign_w);
-		vec3 wt1 = nrm_mat * vgeo_unpack_oct_tan15(v1.tangent_oct_sign, tan_s1);
-		vec3 wt2 = nrm_mat * vgeo_unpack_oct_tan15(v2.tangent_oct_sign, tan_s2);
-		vec3 world_tan = wt0 * bc.bary.x + wt1 * bc.bary.y + wt2 * bc.bary.z;
+		vec3 lt0 = vgeo_unpack_oct_tan15(v0.tangent_oct_sign, sign_w);
+		vec3 lt1 = vgeo_unpack_oct_tan15(v1.tangent_oct_sign, tan_s1);
+		vec3 lt2 = vgeo_unpack_oct_tan15(v2.tangent_oct_sign, tan_s2);
+		vec3 world_tan = nrm_mat * (lt0 * bc.bary.x + lt1 * bc.bary.y + lt2 * bc.bary.z);
 		float tan_len = length(world_tan);
 		if (tan_len > 1e-5) {
 			vec3 T = normalize(world_tan - world_normal * dot(world_normal, world_tan));

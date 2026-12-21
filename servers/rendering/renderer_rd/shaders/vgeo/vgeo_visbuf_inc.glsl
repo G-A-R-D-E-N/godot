@@ -8,15 +8,16 @@
 struct MeshletDesc {
 	vec4 bound_sphere;
 	vec4 normal_cone;
-	vec4 cone_apex_error;
+	vec4 lod_bounds;
+	vec4 parent_lod_bounds;
 	uint vertex_offset;
 	uint triangle_offset;
 	uint vertex_count;
 	uint triangle_count;
+	float lod_error;
 	float parent_error;
 	uint material_id;
 	uint page_id;
-	uint pad0;
 };
 
 struct MeshletInstanceDesc {

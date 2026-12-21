@@ -51,15 +51,16 @@ struct LiveClusterRefGpu {
 struct LiveMeshletDescGpu {
 	float bound_sphere[4];
 	float normal_cone[4];
-	float cone_apex_error[4];
+	float lod_bounds[4];
+	float parent_lod_bounds[4];
 	uint32_t vertex_offset;
 	uint32_t triangle_offset;
 	uint32_t vertex_count;
 	uint32_t triangle_count;
+	float lod_error;
 	float parent_error;
 	uint32_t material_id;
 	uint32_t page_id;
-	uint32_t pad0;
 };
 
 struct LiveInstanceDescGpu {
@@ -188,10 +189,20 @@ bool VisbufPass::_populate_live_scene_batch(RenderDataRD *p_render_data, const F
 		mdesc.bound_sphere[1] = local_center.y;
 		mdesc.bound_sphere[2] = local_center.z;
 		mdesc.bound_sphere[3] = local_radius;
+		mdesc.lod_bounds[0] = local_center.x;
+		mdesc.lod_bounds[1] = local_center.y;
+		mdesc.lod_bounds[2] = local_center.z;
+		mdesc.lod_bounds[3] = local_radius;
+		mdesc.parent_lod_bounds[0] = local_center.x;
+		mdesc.parent_lod_bounds[1] = local_center.y;
+		mdesc.parent_lod_bounds[2] = local_center.z;
+		mdesc.parent_lod_bounds[3] = local_radius;
 		mdesc.vertex_offset = 0u;
 		mdesc.triangle_offset = 0u;
 		mdesc.vertex_count = 8u;
 		mdesc.triangle_count = 12u;
+		mdesc.lod_error = 0.0f;
+		mdesc.parent_error = 1e30f;
 
 		LiveInstanceDescGpu idesc = {};
 		_store_transform_col_major(xform, idesc.model_matrix);
@@ -226,6 +237,15 @@ void VisbufPass::classify_tiles(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 	RD *rd = RD::get_singleton();
 	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(usc);
+
+	uint32_t mat_init[MAX_MATERIAL_BUCKETS * 4];
+	for (uint32_t b = 0; b < MAX_MATERIAL_BUCKETS; b++) {
+		mat_init[b * 4 + 0] = 0u;
+		mat_init[b * 4 + 1] = 1u;
+		mat_init[b * 4 + 2] = 1u;
+		mat_init[b * 4 + 3] = 0u;
+	}
+	rd->buffer_update(material_dispatch_indirect_buffer, 0, sizeof(mat_init), mat_init);
 
 	const int active = use_int64_atomics ? ATOMIC_VARIANT_R64 : ATOMIC_VARIANT_R32_PAIR;
 	const RID vis_tex_a = p_render_buffers->get_texture(RB_SCOPE_VISBUF, use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32);
@@ -390,20 +410,32 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 
 	const uint32_t total_tiles = uint32_t(allocated_tile_grid.width) * uint32_t(allocated_tile_grid.height);
 	const uint32_t buckets = MIN(p_inputs.active_bucket_count, MAX_MATERIAL_BUCKETS);
+	const bool direct_grid = (buckets <= 1u);
 
 	RD::ComputeListID cl = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(cl, material_resolve_pipelines[active]);
 	rd->compute_list_bind_uniform_set(cl, uniform_set, 0);
 	rd->compute_list_bind_uniform_set(cl, material_table.get_bindless_uniform_set(), 1);
-	for (uint32_t bucket = 0; bucket < buckets; bucket++) {
+	if (direct_grid) {
 		MaterialResolvePushConstant pc = {};
-		pc.material_bucket = bucket;
+		pc.material_bucket = 0u;
 		pc.max_tiles_per_bucket = total_tiles;
 		pc.visible_cluster_count = p_inputs.visible_cluster_count;
 		pc.material_count = p_inputs.material_count;
-		pc.output_flags = output_flags;
+		pc.output_flags = output_flags | 8u;
 		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-		rd->compute_list_dispatch_indirect(cl, material_dispatch_indirect_buffer, bucket * 4 * sizeof(uint32_t));
+		rd->compute_list_dispatch(cl, uint32_t(allocated_tile_grid.width), uint32_t(allocated_tile_grid.height), 1u);
+	} else {
+		for (uint32_t bucket = 0; bucket < buckets; bucket++) {
+			MaterialResolvePushConstant pc = {};
+			pc.material_bucket = bucket;
+			pc.max_tiles_per_bucket = total_tiles;
+			pc.visible_cluster_count = p_inputs.visible_cluster_count;
+			pc.material_count = p_inputs.material_count;
+			pc.output_flags = output_flags;
+			rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
+			rd->compute_list_dispatch_indirect(cl, material_dispatch_indirect_buffer, bucket * 4 * sizeof(uint32_t));
+		}
 	}
 	rd->compute_list_end();
 }
@@ -546,7 +578,8 @@ bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_m
 	idesc.scale_and_flags[0] = MAX(MAX(float(scale.x), float(scale.y)), MAX(float(scale.z), 1e-4f));
 	idesc.scale_and_flags[1] = p_double_sided ? 1.0f : 0.0f;
 	idesc.scale_and_flags[2] = CLAMP(p_fade_alpha, 0.0f, 1.0f);
-	idesc.scale_and_flags[3] = p_alpha_clip ? 1.0f : 0.0f;
+	const uint32_t hw_flags = (p_alpha_clip ? 1u : 0u) | (singleton->material_table.material_has_depth_offset(mat_id) ? 2u : 0u);
+	idesc.scale_and_flags[3] = float(hw_flags);
 	singleton->pending_instances.push_back(idesc);
 	singleton->pending_surfaces.push_back({ p_meshlet_offset, inst_idx, p_meshlet_count, mat_id });
 	singleton->pending_cluster_total += p_meshlet_count;
@@ -567,7 +600,7 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 		return false;
 	}
 	const float clamped_fade = CLAMP(p_fade_alpha, 0.0f, 1.0f);
-	const float clip_flag = p_alpha_clip ? 1.0f : 0.0f;
+	const float clip_flag = float((p_alpha_clip ? 1u : 0u) | (singleton->material_table.material_has_depth_offset(mat_id) ? 2u : 0u));
 	for (uint32_t i = 0; i < p_inst_count; i++) {
 		const float *d = p_xform_data + i * p_stride;
 		Transform3D local_t;
@@ -779,7 +812,9 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 
 	RD *rd = RD::get_singleton();
 	rd->draw_command_begin_label("VGeo VisBuf Live Resolve");
-	singleton->classify_tiles(p_render_buffers, singleton->live_frame_inputs, singleton->live_frame_params);
+	if (singleton->live_frame_inputs.active_bucket_count > 1u) {
+		singleton->classify_tiles(p_render_buffers, singleton->live_frame_inputs, singleton->live_frame_params);
+	}
 	singleton->resolve_materials(p_render_buffers, singleton->live_frame_inputs, singleton->live_frame_params, targets);
 	rd->draw_command_end_label();
 	singleton->_log_telemetry(singleton->live_frame_params.viewport_size);
