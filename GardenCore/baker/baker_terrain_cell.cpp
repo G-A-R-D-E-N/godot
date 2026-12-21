@@ -128,6 +128,40 @@ bool read_packed_f32(const Dictionary &p_spec, const char *p_key, PackedFloat32A
 	return true;
 }
 
+bool scale_geometry_finite(float p_scale) {
+	const float step = k_quad_size * p_scale;
+	const float max_pos = (static_cast<float>(TERRAIN_CELL_VERTS - 1) * k_quad_size) * p_scale;
+	return std::isfinite(step) && std::isfinite(2.0f * step) && std::isfinite(max_pos);
+}
+
+bool heights_finite(const PackedFloat32Array &p_heights, float p_scale) {
+	const int64_t count = p_heights.size();
+	const float *data = p_heights.ptr();
+	for (int64_t i = 0; i < count; i++) {
+		const float h = data[i];
+		if (!std::isfinite(h) || !std::isfinite(h * p_scale)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+const char *parse_heights(const Dictionary &p_spec, CellSpec &r_out) {
+	if (!read_packed_f32(p_spec, "elevation", r_out.elevation) || !read_packed_f32(p_spec, "canonical", r_out.canonical)) {
+		return "elevation and canonical must be PackedFloat32Array";
+	}
+	const bool has_canonical = r_out.canonical.size() != 0;
+	if (has_canonical ? r_out.canonical.size() != TERRAIN_CELL_RING * TERRAIN_CELL_RING
+					  : r_out.elevation.size() != TERRAIN_CELL_VERTS * TERRAIN_CELL_VERTS) {
+		return "heights must be 33x33 elevation or 35x35 canonical";
+	}
+	const PackedFloat32Array &heights = has_canonical ? r_out.canonical : r_out.elevation;
+	if (!heights_finite(heights, r_out.scale)) {
+		return "heights must be finite after scaling";
+	}
+	return nullptr;
+}
+
 const char *parse_spec(const Dictionary &p_spec, CellSpec &r_out) {
 	if (!p_spec.has("scale")) {
 		return "scale is required";
@@ -140,13 +174,11 @@ const char *parse_spec(const Dictionary &p_spec, CellSpec &r_out) {
 	if (!std::isfinite(r_out.scale) || r_out.scale <= 0.0f) {
 		return "scale must be positive and finite";
 	}
-	if (!read_packed_f32(p_spec, "elevation", r_out.elevation) || !read_packed_f32(p_spec, "canonical", r_out.canonical)) {
-		return "elevation and canonical must be PackedFloat32Array";
+	if (!scale_geometry_finite(r_out.scale)) {
+		return "scale overflows terrain geometry";
 	}
-	const bool has_canonical = r_out.canonical.size() != 0;
-	if (has_canonical ? r_out.canonical.size() != TERRAIN_CELL_RING * TERRAIN_CELL_RING
-					  : r_out.elevation.size() != TERRAIN_CELL_VERTS * TERRAIN_CELL_VERTS) {
-		return "heights must be 33x33 elevation or 35x35 canonical";
+	if (const char *err = parse_heights(p_spec, r_out)) {
+		return err;
 	}
 	if (p_spec.has("colors")) {
 		const Variant c = p_spec["colors"];
@@ -278,6 +310,8 @@ void split_quadrants(const std::vector<Vector3> &p_verts, const std::vector<Vect
 		r_out.uvs[q].resize(qv * qv);
 		if (!p_colors.empty()) {
 			r_out.colors[q].resize(qv * qv);
+		} else {
+			r_out.colors[q].clear();
 		}
 		QuadrantSlice dst{ p_verts, p_normals, p_colors, r_out, q, x0, y0 };
 		for (int lx = 0; lx < qv; lx++) {
