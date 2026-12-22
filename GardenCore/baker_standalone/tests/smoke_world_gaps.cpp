@@ -139,7 +139,7 @@ bool test_fft_and_media() {
 		return false;
 	}
 	const char *dm_req =
-			"{\"grid_x\":0,\"grid_y\":0,\"size\":2,\"heights\":[0,0,0,0],"
+			"{\"grid_x\":0,\"grid_y\":0,\"size\":2,\"bin_samples\":1,\"heights\":[0,0,0,0],"
 			"\"world_to_local\":[],\"bounds_min\":[],\"bounds_max\":[],\"scales\":[],\"kinds\":[]}";
 	if (!expect_ok(garden_baker_detail_mask_bake_v1(dm_req, &out), &out, "\"all_unmasked\":true", "detail_mask empty")) {
 		return false;
