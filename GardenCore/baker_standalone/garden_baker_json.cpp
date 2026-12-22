@@ -618,6 +618,29 @@ void append_variant_json(std::string &r_out, const Variant &p_val) {
 		case Variant::STRING_NAME:
 			append_json_string(r_out, String(p_val).std_string());
 			break;
+		case Variant::VECTOR3: {
+			const Vector3 v = p_val;
+			r_out.push_back('[');
+			append_variant_json(r_out, static_cast<double>(v.x));
+			r_out.push_back(',');
+			append_variant_json(r_out, static_cast<double>(v.y));
+			r_out.push_back(',');
+			append_variant_json(r_out, static_cast<double>(v.z));
+			r_out.push_back(']');
+			break;
+		}
+		case Variant::PACKED_VECTOR3_ARRAY: {
+			const PackedVector3Array arr = p_val;
+			r_out.push_back('[');
+			for (int64_t i = 0; i < arr.size(); i++) {
+				if (i > 0) {
+					r_out.push_back(',');
+				}
+				append_variant_json(r_out, arr[i]);
+			}
+			r_out.push_back(']');
+			break;
+		}
 		case Variant::PACKED_STRING_ARRAY: {
 			const PackedStringArray arr = p_val;
 			r_out.push_back('[');

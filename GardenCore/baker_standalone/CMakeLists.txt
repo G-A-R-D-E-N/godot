@@ -156,3 +156,4 @@ endif()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/meshes_sources.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/meshes_gaps_sources.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rigs_hair_sources.cmake)
