@@ -137,28 +137,53 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 		just_allocated = true;
 	}
 
+	ObjectID rb_id = p_render_buffers->get_instance_id();
+	if (history_flip.size() > 64) {
+		LocalVector<ObjectID> stale;
+		for (const KeyValue<ObjectID, bool> &E : history_flip) {
+			if (ObjectDB::get_instance(E.key) == nullptr) {
+				stale.push_back(E.key);
+			}
+		}
+		for (ObjectID id : stale) {
+			history_flip.erase(id);
+		}
+	}
+	bool &flip = history_flip[rb_id];
+	if (just_allocated || p_reset) {
+		flip = false;
+	}
+	const StringName &read_name = flip ? SNAME("temp") : SNAME("history");
+	const StringName &write_name = flip ? SNAME("history") : SNAME("temp");
+
 	RD::get_singleton()->draw_command_begin_label("TAA");
 
 	for (uint32_t v = 0; v < view_count; v++) {
 		// Get our (cached) slices
 		RID internal_texture = p_render_buffers->get_internal_texture(v);
 		RID velocity_buffer = p_render_buffers->get_velocity_buffer(false, v);
-		RID taa_history = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("history"), v, 0);
+		RID taa_history = p_render_buffers->get_texture_slice(SNAME("taa"), read_name, v, 0);
 		RID taa_prev_velocity = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("prev_velocity"), v, 0);
 		RID rejected = p_rejected_history ? rejected_history_texture(p_render_buffers, v) : RID();
 
 		if (!just_allocated && !p_reset) {
 			RID depth_texture = p_render_buffers->get_depth_texture(v);
-			RID taa_temp = p_render_buffers->get_texture_slice(SNAME("taa"), SNAME("temp"), v, 0);
+			RID taa_write = p_render_buffers->get_texture_slice(SNAME("taa"), write_name, v, 0);
 			RID reactive = p_render_buffers->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE) ? p_render_buffers->get_reactive_buffer(false, v) : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-			resolve(internal_texture, taa_temp, depth_texture, velocity_buffer, taa_prev_velocity, taa_history, reactive, Size2(internal_size.x, internal_size.y), p_z_near, p_z_far, p_garden, rejected, p_reactivity ? p_reactivity[v] : RID());
-			copy_effects->copy_to_rect(taa_temp, internal_texture, Rect2(0, 0, internal_size.x, internal_size.y));
-		} else if (rejected.is_valid()) {
-			RD::get_singleton()->texture_clear(p_render_buffers->get_texture(RB_SCOPE_REJECTED_HISTORY, RB_REJECTED), Color(1, 1, 1, 1), 0, 1, v, 1);
+			resolve(internal_texture, taa_write, depth_texture, velocity_buffer, taa_prev_velocity, taa_history, reactive, Size2(internal_size.x, internal_size.y), p_z_near, p_z_far, p_garden, rejected, p_reactivity ? p_reactivity[v] : RID());
+			copy_effects->copy_to_rect(taa_write, internal_texture, Rect2(0, 0, internal_size.x, internal_size.y));
+		} else {
+			if (rejected.is_valid()) {
+				RD::get_singleton()->texture_clear(p_render_buffers->get_texture(RB_SCOPE_REJECTED_HISTORY, RB_REJECTED), Color(1, 1, 1, 1), 0, 1, v, 1);
+			}
+			copy_effects->copy_to_rect(internal_texture, taa_history, Rect2(0, 0, internal_size.x, internal_size.y));
 		}
 
-		copy_effects->copy_to_rect(internal_texture, taa_history, Rect2(0, 0, internal_size.x, internal_size.y));
 		copy_effects->copy_to_rect(velocity_buffer, taa_prev_velocity, Rect2(0, 0, internal_size.x, internal_size.y));
+	}
+
+	if (!just_allocated && !p_reset) {
+		flip = !flip;
 	}
 
 	RD::get_singleton()->draw_command_end_label();
