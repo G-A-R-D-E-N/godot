@@ -257,7 +257,17 @@ bool ShaderRD::version_is_variant_precompiling(RID p_version, int p_variant) {
 		return false;
 	}
 	Version *version = version_owner.get_or_null(p_version);
-	return version != nullptr && version->lazy_precompile_pending.is_set(p_variant);
+	if (!version) {
+		return false;
+	}
+	if (version->dirty) {
+		register_lazy_precompile_variant(p_variant);
+		MutexLock lock(*version->mutex);
+		if (version->dirty) {
+			_initialize_lazy_version(version, false);
+		}
+	}
+	return version->lazy_precompile_pending.is_set(p_variant);
 }
 
 RID ShaderRD::_version_get_lazy_shader(Version *p_version, int p_variant) {

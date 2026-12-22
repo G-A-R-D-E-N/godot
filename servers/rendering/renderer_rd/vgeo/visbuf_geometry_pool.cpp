@@ -58,6 +58,9 @@ VisbufGeometryPool *VisbufGeometryPool::get_singleton() {
 	MutexLock lock(singleton_mutex);
 	if (!singleton) {
 		singleton = memnew(VisbufGeometryPool);
+		singleton->vertices.reserve(8388608u);
+		singleton->triangle_bytes.reserve(67108864u);
+		singleton->meshlets.reserve(262144u);
 	}
 	return singleton;
 }
