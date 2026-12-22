@@ -49,10 +49,27 @@ jobs:
             garden_baker_pack_resources_batch \
             garden_baker_pack_animations_v1 \
             garden_baker_compile_animations_v1 \
+            garden_baker_dds_bake_batch_v1 \
+            garden_baker_nif_convert_batch_v1 \
+            garden_baker_openpbr_pack_v1 \
+            garden_baker_detect_hex_lattice_batch_v1 \
+            garden_baker_bake_mesh_scenes_batch_v1 \
+            garden_baker_bake_vertex_occlusion_batch_v1 \
+            garden_baker_nif_batch_capabilities_v1 \
             garden_baker_terrain_lod_bake_v1 \
             garden_baker_cell_compile_batch_v1 \
             garden_baker_worldspace_bake_v1 \
             garden_baker_hlod_bake_v1 \
+            garden_baker_hair_bake_v1 \
+            garden_baker_skin_tint_batch_v1 \
+            garden_baker_npc_rig_batch_v1 \
+            garden_baker_hair_scalp_cap_v1 \
+            garden_baker_hair_skin_project_v1 \
+            garden_baker_skin_scatter_v1 \
+            garden_baker_skin_weld_v1 \
+            garden_baker_cloth_bake_v1 \
+            garden_baker_inject_rig_tints_tscn_v1 \
+            garden_baker_pack_rig_gpak_v1 \
             garden_baker_far_shadow_raster_v1 \
             garden_baker_impostor_bake_v1 \
             garden_baker_proxy_bake_v1 \
@@ -71,7 +88,11 @@ jobs:
       - name: Run smoke test
         run: |
           ./build-baker/garden_baker_smoke
+          ./build-baker/garden_baker_smoke_meshes
+          ./build-baker/garden_baker_smoke_meshes_gaps
           ./build-baker/garden_baker_smoke_world
+          ./build-baker/garden_baker_smoke_rigs_hair
+          ./build-baker/garden_baker_smoke_rigs_hair_gaps
           ./build-baker/garden_baker_smoke_world_gaps
 
   build-windows-mingw:
@@ -119,10 +140,27 @@ jobs:
             garden_baker_pack_resources_batch \
             garden_baker_pack_animations_v1 \
             garden_baker_compile_animations_v1 \
+            garden_baker_dds_bake_batch_v1 \
+            garden_baker_nif_convert_batch_v1 \
+            garden_baker_openpbr_pack_v1 \
+            garden_baker_detect_hex_lattice_batch_v1 \
+            garden_baker_bake_mesh_scenes_batch_v1 \
+            garden_baker_bake_vertex_occlusion_batch_v1 \
+            garden_baker_nif_batch_capabilities_v1 \
             garden_baker_terrain_lod_bake_v1 \
             garden_baker_cell_compile_batch_v1 \
             garden_baker_worldspace_bake_v1 \
             garden_baker_hlod_bake_v1 \
+            garden_baker_hair_bake_v1 \
+            garden_baker_skin_tint_batch_v1 \
+            garden_baker_npc_rig_batch_v1 \
+            garden_baker_hair_scalp_cap_v1 \
+            garden_baker_hair_skin_project_v1 \
+            garden_baker_skin_scatter_v1 \
+            garden_baker_skin_weld_v1 \
+            garden_baker_cloth_bake_v1 \
+            garden_baker_inject_rig_tints_tscn_v1 \
+            garden_baker_pack_rig_gpak_v1 \
             garden_baker_far_shadow_raster_v1 \
             garden_baker_impostor_bake_v1 \
             garden_baker_proxy_bake_v1 \

@@ -46,6 +46,19 @@ class Array;
 class Dictionary;
 class Callable;
 
+#ifndef GARDEN_COMPAT_KEY_VALUE_DEFINED
+#define GARDEN_COMPAT_KEY_VALUE_DEFINED
+template <typename TKey, typename TValue>
+struct KeyValue {
+	TKey key;
+	TValue value;
+
+	KeyValue() = default;
+	KeyValue(const TKey &p_key, const TValue &p_value) :
+			key(p_key), value(p_value) {}
+};
+#endif
+
 class Array {
 	std::shared_ptr<std::vector<Variant>> impl;
 
@@ -64,6 +77,7 @@ public:
 
 	int64_t size() const;
 	bool is_empty() const;
+	Error resize(int64_t p_new_size);
 	void clear();
 	Error resize(int64_t p_new_size);
 	void push_back(const Variant &p_val);
@@ -99,6 +113,9 @@ public:
 
 	Variant &operator[](const Variant &p_key);
 	Variant operator[](const Variant &p_key) const;
+
+	const KeyValue<Variant, Variant> *begin() const;
+	const KeyValue<Variant, Variant> *end() const;
 
 	bool operator==(const Dictionary &p_o) const;
 	bool operator!=(const Dictionary &p_o) const { return !(*this == p_o); }

@@ -40,6 +40,7 @@
 
 namespace GardenBakerWorldApi {
 
+bool read_int_field(const Dictionary &p_dict, const char *p_key, int64_t &r_out, std::string &r_err);
 bool parse_worldspace_cell_spec(const Dictionary &p_dict, GardenBaker::WorldspaceCellSpec &r_cell, std::string &r_err);
 Dictionary run_land_repair_json(const Dictionary &p_spec);
 Dictionary run_placement_dedupe_json(const Dictionary &p_spec);

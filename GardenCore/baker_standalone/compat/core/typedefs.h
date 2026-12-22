@@ -69,18 +69,18 @@ inline void _garden_compat_warn_print(const char *p_msg) {
 #define _MKSTR(m_x) _STR(m_x)
 #endif
 
-template <typename T>
-constexpr T MIN(const T m_a, const T m_b) {
+template <typename T, typename T2 = T>
+constexpr auto MIN(const T m_a, const T2 m_b) {
 	return (m_a < m_b) ? m_a : m_b;
 }
 
-template <typename T>
-constexpr T MAX(const T m_a, const T m_b) {
+template <typename T, typename T2 = T>
+constexpr auto MAX(const T m_a, const T2 m_b) {
 	return (m_a > m_b) ? m_a : m_b;
 }
 
-template <typename T>
-constexpr T CLAMP(const T m_a, const T m_min, const T m_max) {
+template <typename T, typename T2 = T, typename T3 = T>
+constexpr auto CLAMP(const T m_a, const T2 m_min, const T3 m_max) {
 	return (m_a < m_min) ? m_min : ((m_a > m_max) ? m_max : m_a);
 }
 

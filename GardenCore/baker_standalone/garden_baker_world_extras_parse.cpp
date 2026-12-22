@@ -130,8 +130,10 @@ bool convert_source_arrays(const Dictionary &p_in, Dictionary &r_out, std::strin
 
 Dictionary make_extras_error(const std::string &p_msg) {
 	Dictionary out;
+	const String msg = String::utf8(p_msg.c_str());
 	out["ok"] = false;
-	out["error"] = String::utf8(p_msg.c_str());
+	out["error"] = msg;
+	out["error_message"] = msg;
 	return out;
 }
 

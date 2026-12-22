@@ -78,7 +78,7 @@ GardenBakerWorldApi::CoerceMode mode_for_worldspace_op(const std::string &p_op) 
 }
 
 GardenBakerWorldApi::CoerceMode mode_for_hlod_op(const std::string &p_op) {
-	if (p_op == "ao_self" || p_op == "mega_chunks") {
+	if (p_op == "ao_self" || p_op == "mega_chunks" || p_op == "mips") {
 		return GardenBakerWorldApi::CoerceMode::F32_GEOM;
 	}
 	return GardenBakerWorldApi::CoerceMode::DEFAULT;
@@ -177,11 +177,11 @@ int32_t garden_baker_worldspace_bake_v1(const char *p_request_json, char **r_res
 			return emit_error(r_result_json, "Request must specify string 'op'", static_cast<int32_t>(ERR_INVALID_PARAMETER));
 		}
 		const Dictionary raw_spec = extract_spec_dict(root);
-		Dictionary spec = raw_spec;
-		if (op != "emit_tscn" && op != "land_repair" && op != "placement_dedupe") {
-			if (!GardenBakerWorldApi::coerce_world_dict(raw_spec, mode_for_worldspace_op(op), spec, err)) {
-				return emit_error(r_result_json, err, static_cast<int32_t>(ERR_INVALID_PARAMETER));
-			}
+		Dictionary spec;
+		if (op == "emit_tscn" || op == "land_repair" || op == "placement_dedupe") {
+			spec = raw_spec;
+		} else if (!GardenBakerWorldApi::coerce_world_dict(raw_spec, mode_for_worldspace_op(op), spec, err)) {
+			return emit_error(r_result_json, err, static_cast<int32_t>(ERR_INVALID_PARAMETER));
 		}
 		return emit_dict_result(GardenBakerWorldApi::dispatch_worldspace_op(op, spec), r_result_json);
 	} catch (const std::exception &e) {

@@ -127,40 +127,53 @@ void RendererSceneOcclusionCull::HZBuffer::update_mips() {
 	}
 
 	for (uint32_t mip = 1; mip < mips.size(); mip++) {
-		for (int y = 0; y < sizes[mip].y; y++) {
-			for (int x = 0; x < sizes[mip].x; x++) {
-				int prev_x = x * 2;
-				int prev_y = y * 2;
+		const float *prev_mip = mips[mip - 1];
+		float *dst_mip = mips[mip];
+		const int dst_w = sizes[mip].x;
+		const int dst_h = sizes[mip].y;
+		const int prev_w = sizes[mip - 1].x;
+		const int prev_h = sizes[mip - 1].y;
+		const bool odd_w = (prev_w & 1) != 0;
+		const bool odd_h = (prev_h & 1) != 0;
 
-				int prev_w = sizes[mip - 1].width;
-				int prev_h = sizes[mip - 1].height;
+		if (!odd_w && !odd_h) {
+			for (int y = 0; y < dst_h; y++) {
+				const float *row0 = prev_mip + (y * 2) * prev_w;
+				const float *row1 = row0 + prev_w;
+				float *dst_row = dst_mip + y * dst_w;
+				for (int x = 0; x < dst_w; x++) {
+					const int px = x * 2;
+					const float d0 = MAX(row0[px], row0[px + 1]);
+					const float d1 = MAX(row1[px], row1[px + 1]);
+					dst_row[x] = MAX(d0, d1);
+				}
+			}
+			continue;
+		}
 
-				bool odd_w = (prev_w % 2) != 0;
-				bool odd_h = (prev_h % 2) != 0;
-
-#define CHECK_OFFSET(xx, yy) max_depth = MAX(max_depth, mips[mip - 1][MIN(prev_h - 1, prev_y + (yy)) * prev_w + MIN(prev_w - 1, prev_x + (xx))])
-
-				float max_depth = mips[mip - 1][prev_y * sizes[mip - 1].x + prev_x];
-				CHECK_OFFSET(0, 1);
-				CHECK_OFFSET(1, 0);
-				CHECK_OFFSET(1, 1);
-
+		const int prev_w_max = prev_w - 1;
+		const int prev_h_max = prev_h - 1;
+		for (int y = 0; y < dst_h; y++) {
+			const int prev_y = y * 2;
+			const float *row0 = prev_mip + prev_y * prev_w;
+			const float *row1 = prev_mip + MIN(prev_h_max, prev_y + 1) * prev_w;
+			const float *row2 = odd_h ? (prev_mip + MIN(prev_h_max, prev_y + 2) * prev_w) : nullptr;
+			float *dst_row = dst_mip + y * dst_w;
+			for (int x = 0; x < dst_w; x++) {
+				const int prev_x = x * 2;
+				const int px1 = MIN(prev_w_max, prev_x + 1);
+				float max_depth = MAX(MAX(row0[prev_x], row1[prev_x]), MAX(row0[px1], row1[px1]));
 				if (odd_w) {
-					CHECK_OFFSET(2, 0);
-					CHECK_OFFSET(2, 1);
+					const int px2 = MIN(prev_w_max, prev_x + 2);
+					max_depth = MAX(max_depth, MAX(row0[px2], row1[px2]));
+					if (odd_h) {
+						max_depth = MAX(max_depth, row2[px2]);
+					}
 				}
-
 				if (odd_h) {
-					CHECK_OFFSET(0, 2);
-					CHECK_OFFSET(1, 2);
+					max_depth = MAX(max_depth, MAX(row2[prev_x], row2[px1]));
 				}
-
-				if (odd_w && odd_h) {
-					CHECK_OFFSET(2, 2);
-				}
-
-				mips[mip][y * sizes[mip].x + x] = max_depth;
-#undef CHECK_OFFSET
+				dst_row[x] = max_depth;
 			}
 		}
 	}

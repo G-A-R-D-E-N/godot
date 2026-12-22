@@ -53,6 +53,20 @@ public:
 	bool is_empty() const { return data.empty(); }
 };
 
+class Char16String {
+	std::u16string data;
+
+public:
+	Char16String() = default;
+	explicit Char16String(std::u16string p_s) :
+			data(std::move(p_s)) {}
+
+	const char16_t *get_data() const { return data.c_str(); }
+	int length() const { return static_cast<int>(data.size()); }
+	int size() const { return static_cast<int>(data.size() + 1); }
+	bool is_empty() const { return data.empty(); }
+};
+
 class String {
 	std::string data;
 
@@ -82,10 +96,18 @@ public:
 		}
 		return CharString(std::move(out));
 	}
+	Char16String utf16() const;
+	String c_escape() const;
+	static String num(double p_num, int p_decimals = -1);
 	const std::string &std_string() const { return data; }
 
 	bool is_empty() const { return data.empty(); }
 	int length() const { return static_cast<int>(data.size()); }
+	char operator[](int p_idx) const { return data[static_cast<size_t>(p_idx)]; }
+
+	static String num_int64(int64_t p_num, int p_base = 10, bool p_capitalize_hex = false);
+	static String num_scientific(double p_num);
+	Vector<uint8_t> to_utf8_buffer() const;
 
 	bool contains(const char *p_sub) const { return p_sub != nullptr && data.find(p_sub) != std::string::npos; }
 	bool contains(const String &p_sub) const { return data.find(p_sub.data) != std::string::npos; }
@@ -122,6 +144,28 @@ public:
 	int rfind(const String &p_sub) const {
 		const size_t pos = data.rfind(p_sub.data);
 		return (pos == std::string::npos) ? -1 : static_cast<int>(pos);
+	}
+	int64_t findn(const String &p_what, int64_t p_from = 0) const;
+	int rfind_char(char32_t p_char) const {
+		if (p_char > 0x7Fu) {
+			return -1;
+		}
+		const size_t pos = data.rfind(static_cast<char>(p_char));
+		return (pos == std::string::npos) ? -1 : static_cast<int>(pos);
+	}
+	String replace_char(char32_t p_key, char32_t p_with) const {
+		if (p_key > 0x7Fu || p_with > 0x7Fu) {
+			return *this;
+		}
+		std::string out = data;
+		const char k = static_cast<char>(p_key);
+		const char w = static_cast<char>(p_with);
+		for (char &c : out) {
+			if (c == k) {
+				c = w;
+			}
+		}
+		return String(std::move(out));
 	}
 
 	String substr(int p_from, int p_chars = -1) const {
@@ -209,6 +253,29 @@ public:
 		return String(data.substr(0, pos));
 	}
 
+	String get_file() const {
+		const size_t pos = data.find_last_of("/\\");
+		return (pos == std::string::npos) ? *this : String(data.substr(pos + 1));
+	}
+
+	String get_basename() const {
+		const size_t slash = data.find_last_of("/\\");
+		const size_t dot = data.rfind('.');
+		if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) {
+			return *this;
+		}
+		return String(data.substr(0, dot));
+	}
+
+	String get_extension() const {
+		const size_t slash = data.find_last_of("/\\");
+		const size_t dot = data.rfind('.');
+		if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) {
+			return String();
+		}
+		return String(data.substr(dot + 1));
+	}
+
 	String simplify_path() const {
 		std::string s = data;
 		for (char &c : s) {
@@ -275,30 +342,6 @@ public:
 			out.append(p_character.data, 0, take);
 		}
 		out.append(data);
-		return String(std::move(out));
-	}
-
-	static String num_int64(int64_t p_num, int p_base = 10, bool p_capitalize_hex = false) {
-		if (p_base < 2 || p_base > 36) {
-			p_base = 10;
-		}
-		const char *digits = p_capitalize_hex ? "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" : "0123456789abcdefghijklmnopqrstuvwxyz";
-		const bool neg = p_num < 0;
-		uint64_t u = neg ? (static_cast<uint64_t>(-(p_num + 1)) + 1ULL) : static_cast<uint64_t>(p_num);
-		char buf[72];
-		int pos = 0;
-		do {
-			buf[pos++] = digits[u % static_cast<uint64_t>(p_base)];
-			u /= static_cast<uint64_t>(p_base);
-		} while (u != 0 && pos < 70);
-		if (neg) {
-			buf[pos++] = '-';
-		}
-		std::string out;
-		out.reserve(static_cast<size_t>(pos));
-		while (pos > 0) {
-			out.push_back(buf[--pos]);
-		}
 		return String(std::move(out));
 	}
 

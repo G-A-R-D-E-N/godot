@@ -41,13 +41,11 @@ template <typename T>
 class Vector {
 	std::vector<T> data;
 
-	struct WriteProxy {
-		Vector *owner;
-		T &operator[](int64_t p_idx) { return owner->data[static_cast<size_t>(p_idx)]; }
-		const T &operator[](int64_t p_idx) const { return owner->data[static_cast<size_t>(p_idx)]; }
-	};
-
 public:
+	struct WriteProxy {
+		Vector *owner = nullptr;
+		T &operator[](int64_t p_idx) const { return owner->data[static_cast<size_t>(p_idx)]; }
+	};
 	WriteProxy write{ this };
 
 	Vector() = default;
@@ -104,6 +102,11 @@ public:
 
 	const T *ptr() const { return data.empty() ? nullptr : data.data(); }
 	T *ptrw() { return data.empty() ? nullptr : data.data(); }
+
+	const T *begin() const { return data.data(); }
+	const T *end() const { return data.data() + data.size(); }
+	T *begin() { return data.data(); }
+	T *end() { return data.data() + data.size(); }
 
 	const T &operator[](int64_t p_idx) const { return data[static_cast<size_t>(p_idx)]; }
 	T &operator[](int64_t p_idx) { return data[static_cast<size_t>(p_idx)]; }

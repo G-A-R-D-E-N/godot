@@ -162,8 +162,8 @@ bool json_to_vec3_array(const Variant &p_val, PackedVector3Array &r_out, std::st
 		r_out = p_val;
 		return true;
 	}
-	PackedFloat32Array flat;
-	if (!json_to_f32_array(p_val, flat, r_err) || (flat.size() % 3) != 0) {
+	PackedFloat64Array flat;
+	if (!json_to_f64_array(p_val, flat, r_err) || (flat.size() % 3) != 0) {
 		if (r_err.empty()) {
 			r_err = "Vector3 array length must be a multiple of 3";
 		}
@@ -171,7 +171,12 @@ bool json_to_vec3_array(const Variant &p_val, PackedVector3Array &r_out, std::st
 	}
 	r_out.clear();
 	for (int64_t i = 0; i < flat.size(); i += 3) {
-		r_out.push_back(Vector3(static_cast<real_t>(flat[i]), static_cast<real_t>(flat[i + 1]), static_cast<real_t>(flat[i + 2])));
+		const Vector3 v(static_cast<real_t>(flat[i]), static_cast<real_t>(flat[i + 1]), static_cast<real_t>(flat[i + 2]));
+		if (!v.is_finite()) {
+			r_err = "Vector3 array element must be finite";
+			return false;
+		}
+		r_out.push_back(v);
 	}
 	return true;
 }

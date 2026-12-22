@@ -103,42 +103,36 @@ layout(location = 0) out vec4 frag_color;
 #endif
 
 void main() {
-	//convert from screen to cluster
+	if (sc_use_helper_check && gl_HelperInvocation) {
+		return;
+	}
 	uvec2 cluster = uvec2(gl_FragCoord.xy) >> state.screen_to_clusters_shift;
-
-	//get linear cluster offset from screen poss
 	uint cluster_offset = cluster.x + state.cluster_screen_width * cluster.y;
-	//multiply by data size to position at the beginning of the element list for this cluster
 	cluster_offset *= state.cluster_data_size;
 
-	//find the current element in the list and plot the bit to mark it as used
 	uint usage_write_offset = cluster_offset + (element_index >> 5);
-	uint usage_write_bit = 1 << (element_index & 0x1F);
+	uint usage_write_bit = 1u << (element_index & 0x1F);
 
 	uint aux = 0;
 
-	//find the current element in the depth usage list and mark the current depth as used
 	float unit_depth = depth_interp * state.inv_z_far;
 	float safe_depth = isnan(unit_depth) ? 0.0 : clamp(unit_depth, 0.0, 1.0);
 	uint z_bit = uint(clamp(floor(safe_depth * 32.0), 0.0, 31.0));
 
 	uint z_write_offset = cluster_offset + state.cluster_depth_offset + element_index;
-	uint z_write_bit = 1 << z_bit;
+	uint z_write_bit = 1u << z_bit;
 
 	if (sc_use_helper_check) {
-		//https://advances.realtimerendering.com/s2017/2017_Sig_Improved_Culling_final.pdf
-		if (!gl_HelperInvocation) {
-			while (true) {
-				uint first = subgroupBroadcastFirst(cluster_offset);
-				uint first_el = subgroupBroadcastFirst(element_index);
-				if (first == cluster_offset && first_el == element_index) {
-					uint merged_z = subgroupOr(z_write_bit);
-					if (subgroupElect()) {
-						aux = atomicOr(cluster_render.data[usage_write_offset], usage_write_bit);
-						aux = atomicOr(cluster_render.data[z_write_offset], merged_z);
-					}
-					break;
+		while (true) {
+			uint first = subgroupBroadcastFirst(cluster_offset);
+			uint first_el = subgroupBroadcastFirst(element_index);
+			if (first == cluster_offset && first_el == element_index) {
+				uint merged_z = subgroupOr(z_write_bit);
+				if (subgroupElect()) {
+					aux = atomicOr(cluster_render.data[usage_write_offset], usage_write_bit);
+					aux = atomicOr(cluster_render.data[z_write_offset], merged_z);
 				}
+				break;
 			}
 		}
 	} else {

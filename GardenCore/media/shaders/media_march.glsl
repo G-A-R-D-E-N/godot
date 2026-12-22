@@ -1451,9 +1451,10 @@ vec3 media_ms_radiance(uint p_v, vec3 p_box, vec3 p_size, vec3 p_dir_box, float 
 	vec3 to_grid = float(n) / p_size;
 	vec3 u = p_box * to_grid - 0.5;
 	vec4 value = media_ms_sample(p_v, n, u);
-	float half_step = 0.5 / max(to_grid.x, max(to_grid.y, to_grid.z));
+	float max_to_grid = max(to_grid.x, max(to_grid.y, to_grid.z));
+	float half_step = 0.5 / max_to_grid;
 	vec3 du = p_dir_box * to_grid * half_step;
-	vec3 slope = (media_ms_sample(p_v, n, u + du).rgb - media_ms_sample(p_v, n, u - du).rgb) / (2.0 * half_step);
+	vec3 slope = (media_ms_sample(p_v, n, u + du).rgb - media_ms_sample(p_v, n, u - du).rgb) * max_to_grid;
 	vec3 flux = clamp(-3.0 * value.w * slope, -value.rgb, value.rgb);
 	return (value.rgb + p_g * flux) * MEDIUM_INV_4PI;
 }
@@ -1540,15 +1541,13 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 	float depth;
 	vec3 point = media_pixel_point(p_pixel, depth);
 	vec2 uv = (vec2(p_pixel) + 0.5) * params.pixel_size;
-	float surface_dist = length(point);
-	vec3 ray_dir = point / max(surface_dist, 1.0e-6);
-	if (depth <= 0.0) {
-		surface_dist = params.z_far;
-	}
+	float point_len = length(point);
+	float surface_dist = depth <= 0.0 ? params.z_far : point_len;
 	r_dist = surface_dist;
 	if (s_tile_any == 0u) {
 		return false;
 	}
+	vec3 ray_dir = point * (1.0 / max(point_len, 1.0e-6));
 
 	float enter[MEDIA_PIXEL_INSTANCES];
 	float leave[MEDIA_PIXEL_INSTANCES];
@@ -1590,11 +1589,12 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 		bounds[j + 1] = key;
 	}
 
-	float jitter = fract(52.9829189 * fract(dot(vec2(p_pixel) + 5.588238 * float(params.frame % 64u), vec2(0.06711056, 0.00583715))));
+	float jitter = fract(52.9829189 * fract(dot(vec2(p_pixel) + 5.588238 * float(params.frame & 63u), vec2(0.06711056, 0.00583715))));
 	uvec2 cluster_pos = uvec2(p_pixel) >> params.cluster_shift;
 	uint cluster_offset = (params.cluster_width * cluster_pos.y + cluster_pos.x) * (params.max_cluster_element_count_div_32 + 32u);
 	float cutoff = params.atlas_inv_size.w;
 	float display = params.display_exposure / max(texelFetch(display_exposure_texture, ivec2(0), 0).r, 1.0e-6);
+	float inv_emissive_display = 1.0 / max(params.emissive_exposure * display, 1.0e-12);
 	bool want_cover = MEDIA_REACTIVE_Q != 0u;
 	float emit_acc = 0.0;
 
@@ -1639,10 +1639,10 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 			vec3 lamp_box = vec3(0.0);
 			float lamp_weight = 0.0;
 			vec3 eroded_emission = vec3(0.0);
-			for (uint i = 0u; i < n; i++) {
-				if ((mask & (1u << i)) == 0u) {
-					continue;
-				}
+			uint active_mask = mask;
+			while (active_mask != 0u) {
+				uint i = uint(findLSB(active_mask));
+				active_mask &= active_mask - 1u;
 				uint v = ids[i];
 				MediaViewInstance vi = view_instances.data[v];
 				uint index = uint(vi.extent.w);
@@ -1661,9 +1661,8 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 						glow = m.sigma_a.rgb * (density * m.emission.w) * media_blackbody(sampled.y / density);
 					}
 					if ((m.flags.y & MEDIUM_EMISSION_DISPLAY) != 0u) {
-						float unexposed = 1.0 / max(params.emissive_exposure * display, 1.0e-12);
-						m.emission.rgb *= unexposed;
-						glow *= unexposed;
+						m.emission.rgb *= inv_emissive_display;
+						glow *= inv_emissive_display;
 					}
 					if (want_cover && instances.data[index].detail.x > 0.0) {
 						eroded_emission += m.emission.rgb * density + glow;
@@ -1720,8 +1719,9 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 	if (depth_weight <= 0.0 && max3(radiance) <= 0.0) {
 		return false;
 	}
-	float representative = depth_weight > 0.0 ? depth_sum / depth_weight : bounds[0];
-	float aerial_vis = depth_weight > 0.0 ? clamp(aerial_vis_sum / depth_weight, 0.0, 1.0) : 1.0;
+	float inv_depth_weight = depth_weight > 0.0 ? (1.0 / depth_weight) : 0.0;
+	float representative = depth_weight > 0.0 ? depth_sum * inv_depth_weight : bounds[0];
+	float aerial_vis = depth_weight > 0.0 ? clamp(aerial_vis_sum * inv_depth_weight, 0.0, 1.0) : 1.0;
 	r_fog = media_fog(ray_dir * representative, uv, aerial_vis);
 	r_transmittance = transmittance;
 	r_radiance = radiance;
@@ -1766,7 +1766,7 @@ void main() {
 		return;
 	}
 	ivec2 low_max = ivec2(params.march_low.xy) - 1;
-	vec2 f = (vec2(pixel) - float(params.march_low.w)) / float(params.march_low.z);
+	vec2 f = (vec2(pixel) - float(params.march_low.w)) * (1.0 / float(params.march_low.z));
 	ivec2 base = ivec2(floor(f));
 	f -= vec2(base);
 	vec4 bilinear = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);

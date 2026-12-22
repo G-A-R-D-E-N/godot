@@ -132,8 +132,7 @@ vec3 sss_sanitize_rgb(vec3 p_v) {
 	return mix(clamp(p_v, vec3(0.0), vec3(65000.0)), vec3(0.0), bad);
 }
 
-void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 inv_two_sigma2, float growth, int taps, float jitter, vec2 gather_shift) {
-	float log_growth = log(growth);
+void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 inv_two_sigma2, float growth, float log_growth, int taps, float jitter, vec2 gather_shift) {
 	float x = RADIUS_START_PX * exp(log_growth * jitter);
 	for (int i = 0; i < taps; i++, x *= growth) {
 		vec2 at = uv + x * px_step;
@@ -186,7 +185,8 @@ void main() {
 		return;
 	}
 
-	vec2 uv = (vec2(ssC) + 0.5) / vec2(params.screen_size);
+	vec2 inv_screen_size = 1.0 / vec2(params.screen_size);
+	vec2 uv = (vec2(ssC) + 0.5) * inv_screen_size;
 
 	// Fetch color of current pixel:
 	vec4 base_color = texture(source_image, uv);
@@ -200,7 +200,7 @@ void main() {
 		float depth_scale;
 
 		if (params.orthogonal) {
-			depth = -(depth * (params.camera_z_far - params.camera_z_near) - (params.camera_z_far + params.camera_z_near)) / 2.0;
+			depth = -(depth * (params.camera_z_far - params.camera_z_near) - (params.camera_z_far + params.camera_z_near)) * 0.5;
 			depth_scale = params.unit_size;
 		} else {
 			float depth_denom = max(params.camera_z_far + params.camera_z_near + depth * (params.camera_z_far - params.camera_z_near), 1e-6);
@@ -218,19 +218,20 @@ void main() {
 			float px_per_unit = unit_uv * screen_dim;
 			float reach_px = min(RADIUS_REACH * radius_max * px_per_unit, screen_dim);
 			if (reach_px > RADIUS_START_PX) {
-				float span = log(reach_px / RADIUS_START_PX);
-				int taps = clamp(int(ceil(span / log(RADIUS_GROWTH))), RADIUS_TAPS_MIN, RADIUS_TAPS_MAX);
-				float growth = exp(span / float(taps));
-				vec2 px_step = dir / vec2(params.screen_size);
-				vec2 gather_shift = params.vertical ? vec2(0.25 / float(params.screen_size.x), 0.0) : vec2(0.0, 0.25 / float(params.screen_size.y));
+				float span = log(reach_px * (1.0 / RADIUS_START_PX));
+				int taps = clamp(int(ceil(span * (1.0 / log(RADIUS_GROWTH)))), RADIUS_TAPS_MIN, RADIUS_TAPS_MAX);
+				float log_growth = span / float(taps);
+				float growth = exp(log_growth);
+				vec2 px_step = dir * inv_screen_size;
+				vec2 gather_shift = params.vertical ? vec2(0.25 * inv_screen_size.x, 0.0) : vec2(0.0, 0.25 * inv_screen_size.y);
 				vec2 noise_pos = (params.vertical ? vec2(ssC.yx) + 17.0 : vec2(ssC)) + 5.588238 * float(params.frame);
 				float jitter = interleaved_gradient_noise(noise_pos);
 				vec3 sigma_px = max(radius * px_per_unit, vec3(1e-5));
 				vec3 inv_two_sigma2 = 0.5 / (sigma_px * sigma_px);
 				vec3 radius_divisor = vec3(1.0);
 				vec3 radius_color = base_color.rgb;
-				do_filter_radius(radius_color, radius_divisor, uv, px_step, inv_two_sigma2, growth, taps, jitter, gather_shift);
-				do_filter_radius(radius_color, radius_divisor, uv, -px_step, inv_two_sigma2, growth, taps, fract(jitter + 0.5), gather_shift);
+				do_filter_radius(radius_color, radius_divisor, uv, px_step, inv_two_sigma2, growth, log_growth, taps, jitter, gather_shift);
+				do_filter_radius(radius_color, radius_divisor, uv, -px_step, inv_two_sigma2, growth, log_growth, taps, fract(jitter + 0.5), gather_shift);
 				base_color.rgb = sss_sanitize_rgb(mix(base_color.rgb, radius_color / radius_divisor, strength));
 			}
 			imageStore(dest_image, ssC, base_color);
@@ -240,7 +241,7 @@ void main() {
 		// Calculate the final step to fetch the surrounding pixels:
 		vec2 step = scale * dir;
 		step *= strength;
-		step /= 3.0;
+		step *= (1.0 / 3.0);
 		// Accumulate the center sample:
 
 		vec3 divisor;

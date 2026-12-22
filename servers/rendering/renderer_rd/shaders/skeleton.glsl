@@ -96,7 +96,7 @@ uint vec2_to_uint(vec2 base) {
 }
 
 vec2 vec3_to_oct(vec3 e) {
-	e *= 1.0 / (abs(e.x) + abs(e.y) + abs(e.z));
+	e.xy *= 1.0 / (abs(e.x) + abs(e.y) + abs(e.z));
 	vec2 oct = e.z >= 0.0f ? e.xy : (vec2(1.0f) - abs(e.yx)) * signNotZero(e.xy);
 	return oct * 0.5f + 0.5f;
 }
@@ -195,7 +195,8 @@ void main() {
 
 	vertex = uintBitsToFloat(uvec3(src_vertices.data[src_offset + 0], src_vertices.data[src_offset + 1], src_vertices.data[src_offset + 2]));
 
-	uint src_normal = params.vertex_count * params.vertex_stride + index * params.normal_tangent_stride;
+	uint normal_offset = params.vertex_count * params.vertex_stride + index * params.normal_tangent_stride;
+	uint src_normal = normal_offset;
 
 	if (params.has_normal) {
 		normal = decode_uint_oct_to_norm(src_vertices.data[src_normal]);
@@ -241,8 +242,12 @@ void main() {
 		}
 
 		vertex += blend_vertex;
-		normal = normalize(normal + blend_normal);
-		tangent.rgb = normalize(tangent.rgb + blend_tangent);
+		if (params.has_normal) {
+			normal += blend_normal;
+		}
+		if (params.has_tangent) {
+			tangent.rgb += blend_tangent;
+		}
 	}
 
 	if (params.has_skeleton) {
@@ -313,21 +318,19 @@ void main() {
 		vec4 v4 = vec4(vertex, 1.0);
 		vertex = vec3(dot(v4, r0), dot(v4, r1), dot(v4, r2));
 		if (params.has_normal) {
-			normal = normalize(vec3(dot(normal, r0.xyz), dot(normal, r1.xyz), dot(normal, r2.xyz)));
+			normal = vec3(dot(normal, r0.xyz), dot(normal, r1.xyz), dot(normal, r2.xyz));
 		}
 		if (params.has_tangent) {
-			tangent.xyz = normalize(vec3(dot(tangent.xyz, r0.xyz), dot(tangent.xyz, r1.xyz), dot(tangent.xyz, r2.xyz)));
+			tangent.xyz = vec3(dot(tangent.xyz, r0.xyz), dot(tangent.xyz, r1.xyz), dot(tangent.xyz, r2.xyz));
 		}
 	}
 
-	uint dst_offset = index * params.vertex_stride;
-
 	uvec3 uvertex = floatBitsToUint(vertex);
-	dst_vertices.data[dst_offset + 0] = uvertex.x;
-	dst_vertices.data[dst_offset + 1] = uvertex.y;
-	dst_vertices.data[dst_offset + 2] = uvertex.z;
+	dst_vertices.data[src_offset + 0] = uvertex.x;
+	dst_vertices.data[src_offset + 1] = uvertex.y;
+	dst_vertices.data[src_offset + 2] = uvertex.z;
 
-	uint dst_normal = params.vertex_count * params.vertex_stride + index * params.normal_tangent_stride;
+	uint dst_normal = normal_offset;
 
 	if (params.has_normal) {
 		dst_vertices.data[dst_normal] = encode_norm_to_uint_oct(normal);
