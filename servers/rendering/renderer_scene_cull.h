@@ -954,8 +954,10 @@ public:
 
 		PagedArray<RenderGeometryInstance *> ray_scene_geometry_instances;
 		PagedArray<RID> ray_scene_lights;
+		uint32_t dirty_shadow_count = 0;
+		uint32_t dirty_sdfgi_region_count = 0;
 
-		void clear() {
+		void clear(uint32_t p_shadow_count = RendererSceneRender::MAX_DIRECTIONAL_LIGHTS, uint32_t p_sdfgi_region_count = SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE) {
 			geometry_instances.clear();
 			lights.clear();
 			light_instances.clear();
@@ -965,26 +967,33 @@ public:
 			voxel_gi_instances.clear();
 			mesh_instances.clear();
 			fog_volumes.clear();
-			for (int i = 0; i < RendererSceneRender::MAX_DIRECTIONAL_LIGHTS; i++) {
+			const uint32_t clear_shadows = MIN(MAX(dirty_shadow_count, p_shadow_count), (uint32_t)RendererSceneRender::MAX_DIRECTIONAL_LIGHTS);
+			for (uint32_t i = 0; i < clear_shadows; i++) {
 				for (int j = 0; j < RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES; j++) {
 					directional_shadows[i].cascade_geometry_instances[j].clear();
 					directional_shadows[i].static_cascade_geometry_instances[j].clear();
 				}
 			}
 
-			for (int i = 0; i < SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE; i++) {
-				sdfgi_region_geometry_instances[i].clear();
-			}
-
-			for (int i = 0; i < SDFGI_MAX_CASCADES; i++) {
-				sdfgi_cascade_lights[i].clear();
+			const uint32_t clear_sdfgi = MIN(MAX(dirty_sdfgi_region_count, p_sdfgi_region_count), (uint32_t)(SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE));
+			if (clear_sdfgi > 0) {
+				for (uint32_t i = 0; i < clear_sdfgi; i++) {
+					sdfgi_region_geometry_instances[i].clear();
+				}
+				for (int i = 0; i < SDFGI_MAX_CASCADES; i++) {
+					sdfgi_cascade_lights[i].clear();
+				}
 			}
 
 			ray_scene_geometry_instances.clear();
 			ray_scene_lights.clear();
+			dirty_shadow_count = MIN(p_shadow_count, (uint32_t)RendererSceneRender::MAX_DIRECTIONAL_LIGHTS);
+			dirty_sdfgi_region_count = MIN(p_sdfgi_region_count, (uint32_t)(SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE));
 		}
 
 		void reset() {
+			dirty_shadow_count = 0;
+			dirty_sdfgi_region_count = 0;
 			geometry_instances.reset();
 			lights.reset();
 			light_instances.reset();
@@ -1231,6 +1240,7 @@ public:
 		const Projection *camera_matrix;
 		uint64_t visibility_viewport_mask;
 		float visibility_range_scale = 1.0f;
+		uint32_t cull_threads = 1;
 	};
 
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);

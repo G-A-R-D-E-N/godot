@@ -1739,6 +1739,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	// However it does seem that using the interpolated transform (transform) works for keeping AABBs
 	// up to date to avoid culling errors.
 
+	bool light_bake_mode_changed = false;
 	if (p_instance->base_type == RSE::INSTANCE_LIGHT) {
 		InstanceLightData *light = static_cast<InstanceLightData *>(p_instance->base_data);
 
@@ -1754,6 +1755,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 
 		RSE::LightBakeMode bake_mode = RSG::light_storage->light_get_bake_mode(p_instance->base);
 		if (RSG::light_storage->light_get_type(p_instance->base) != RSE::LIGHT_DIRECTIONAL && bake_mode != light->bake_mode) {
+			light_bake_mode_changed = true;
 			if (p_instance->visible && p_instance->scenario && light->bake_mode == RSE::LIGHT_BAKE_DYNAMIC) {
 				p_instance->scenario->dynamic_lights.erase(light->instance);
 			}
@@ -1867,7 +1869,10 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		return;
 	}
 
-	//quantize to improve moving object performance
+	if (p_instance->indexer_id.is_valid() && p_instance->transformed_aabb == p_instance->prev_transformed_aabb && !light_bake_mode_changed) {
+		return;
+	}
+
 	AABB bvh_aabb = p_instance->transformed_aabb;
 
 	if (p_instance->indexer_id.is_valid() && bvh_aabb != p_instance->prev_transformed_aabb) {
@@ -3036,7 +3041,7 @@ bool RendererSceneCull::_visibility_parent_check(const CullData &p_cull_data, co
 
 void RendererSceneCull::_scene_cull_threaded(uint32_t p_thread, CullData *cull_data) {
 	uint32_t cull_total = cull_data->scenario->instance_data.size();
-	uint32_t total_threads = WorkerThreadPool::get_singleton()->get_thread_count();
+	uint32_t total_threads = cull_data->cull_threads;
 	uint32_t cull_from = p_thread * cull_total / total_threads;
 	uint32_t cull_to = (p_thread + 1 == total_threads) ? cull_total : ((p_thread + 1) * cull_total / total_threads);
 
@@ -3654,7 +3659,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	cull.ray_scene_region = ray_scene_wanted ? scene_render->ray_scene_get_region(p_camera_data->main_transform.origin) : AABB();
 	cull.ray_scene_light_region = ray_scene_wanted ? scene_render->ray_scene_get_light_region(p_camera_data->main_transform.origin) : AABB();
 
-	scene_cull_result.clear();
+	scene_cull_result.clear(cull.shadow_count, cull.sdfgi.region_count);
 
 	{
 		uint64_t cull_from = 0;
@@ -3662,7 +3667,6 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 		CullData cull_data;
 
-		//prepare for eventual thread usage
 		cull_data.cull = &cull;
 		cull_data.scenario = scenario;
 		cull_data.shadow_atlas = using_shadows ? p_shadow_atlas : RID();
@@ -3673,25 +3677,25 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.camera_matrix = &p_camera_data->main_projection;
 		cull_data.visibility_viewport_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;
 		cull_data.visibility_range_scale = p_camera_data->visibility_range_scale;
+		const uint32_t active_cull_threads = MIN((uint32_t)scene_cull_result_threads.size(), MAX(1u, (uint32_t)((cull_to + 2047u) / 2048u)));
+		cull_data.cull_threads = active_cull_threads;
 #ifdef DEBUG_CULL_TIME
 		uint64_t time_from = OS::get_singleton()->get_ticks_usec();
 #endif
 
-		if (cull_to > thread_cull_threshold) {
-			//multiple threads
-			for (InstanceCullResult &thread : scene_cull_result_threads) {
-				thread.clear();
+		if (cull_to > thread_cull_threshold && active_cull_threads > 1u) {
+			for (uint32_t t = 0; t < active_cull_threads; t++) {
+				scene_cull_result_threads[t].clear(cull.shadow_count, cull.sdfgi.region_count);
 			}
 
-			WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &RendererSceneCull::_scene_cull_threaded, &cull_data, scene_cull_result_threads.size(), -1, true, SNAME("RenderCullInstances"));
+			WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &RendererSceneCull::_scene_cull_threaded, &cull_data, active_cull_threads, -1, true, SNAME("RenderCullInstances"));
 			WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
 
-			for (InstanceCullResult &thread : scene_cull_result_threads) {
-				scene_cull_result.append_from(thread, cull.shadow_count, cull.sdfgi.region_count);
+			for (uint32_t t = 0; t < active_cull_threads; t++) {
+				scene_cull_result.append_from(scene_cull_result_threads[t], cull.shadow_count, cull.sdfgi.region_count);
 			}
 
 		} else {
-			//single threaded
 			_scene_cull(cull_data, scene_cull_result, cull_from, cull_to);
 		}
 
