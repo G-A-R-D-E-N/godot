@@ -291,7 +291,7 @@ bool decode_bc_block(Image::Format p_fmt, const uint8_t *p_src, uint8_t r_tile[6
 			for (int i = 0; i < 16; i++) {
 				r_tile[i * 4 + 0] = rch[i];
 				r_tile[i * 4 + 1] = gch[i];
-				r_tile[i * 4 + 2] = 255;
+				r_tile[i * 4 + 2] = 0;
 				r_tile[i * 4 + 3] = 255;
 			}
 			return true;

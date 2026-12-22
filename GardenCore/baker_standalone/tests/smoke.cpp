@@ -421,6 +421,38 @@ int main() {
 		return 12;
 	}
 
+	// 5. Verify BC5 (ATI2) DDS load + decompress matches engine (blue=0, alpha=255).
+	Vector<uint8_t> bc5_dds;
+	bc5_dds.resize(128 + 16);
+	uint8_t *bp = bc5_dds.ptrw();
+	std::memset(bp, 0, 128 + 16);
+	std::memcpy(bp + 0, "DDS ", 4);
+	bp[4] = 124; // dwSize
+	bp[12] = 4; // height
+	bp[16] = 4; // width
+	bp[28] = 1; // mipMapCount
+	bp[80] = 4; // DDPF_FOURCC
+	std::memcpy(bp + 84, "ATI2", 4);
+	bp[128 + 0] = 255; // red endpoint 0
+	bp[128 + 1] = 0; // red endpoint 1
+	bp[128 + 8] = 64; // green endpoint 0
+	bp[128 + 9] = 0; // green endpoint 1
+	Ref<Image> bc5_img;
+	bc5_img.instantiate();
+	if (bc5_img->load_dds_from_buffer(bc5_dds) != OK || bc5_img->get_format() != Image::FORMAT_RGTC_RG || bc5_img->decompress() != OK) {
+		std::fprintf(stderr, "Image BC5 DDS load/decompress failed\n");
+		return 13;
+	}
+	const Vector<uint8_t> bc5_rgba = bc5_img->get_data();
+	if (bc5_rgba.size() != 4 * 4 * 4 || bc5_rgba[0] != 255 || bc5_rgba[1] != 64 || bc5_rgba[2] != 0 || bc5_rgba[3] != 255) {
+		std::fprintf(stderr, "Image BC5 pixel mismatch: (%u,%u,%u,%u), expected (255,64,0,255)\n",
+				bc5_rgba.size() > 0 ? bc5_rgba[0] : 0u,
+				bc5_rgba.size() > 1 ? bc5_rgba[1] : 0u,
+				bc5_rgba.size() > 2 ? bc5_rgba[2] : 0u,
+				bc5_rgba.size() > 3 ? bc5_rgba[3] : 0u);
+		return 14;
+	}
+
 	std::printf("garden_baker_smoke PASSED\n");
 	return 0;
 }
