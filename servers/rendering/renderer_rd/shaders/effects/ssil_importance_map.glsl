@@ -38,6 +38,7 @@ layout(set = 2, binding = 0, std430) buffer Counter {
 	uint sum;
 }
 counter;
+shared uint local_sum;
 #endif
 
 layout(push_constant, std430) uniform Params {
@@ -48,8 +49,38 @@ layout(push_constant, std430) uniform Params {
 params;
 
 void main() {
-	// Pixel being shaded
 	ivec2 ssC = ivec2(gl_GlobalInvocationID.xy);
+#ifdef PROCESS_MAPB
+	if (gl_LocalInvocationIndex == 0u) {
+		local_sum = 0u;
+	}
+	memoryBarrierShared();
+	barrier();
+
+	if (all(lessThan(ssC, imageSize(dest_image)))) {
+		vec2 uv = (vec2(ssC) + 0.5f) * params.half_screen_pixel_size * 2.0;
+		vec2 half_pixel = params.half_screen_pixel_size;
+
+		vec4 vals;
+		vals.x = textureLod(source_importance, uv + vec2(-half_pixel.x, -half_pixel.y * 3), 0.0).x;
+		vals.y = textureLod(source_importance, uv + vec2(+half_pixel.x * 3, -half_pixel.y), 0.0).x;
+		vals.z = textureLod(source_importance, uv + vec2(+half_pixel.x, +half_pixel.y * 3), 0.0).x;
+		vals.w = textureLod(source_importance, uv + vec2(-half_pixel.x * 3, +half_pixel.y), 0.0).x;
+
+		float avg = dot(vals, vec4(0.25, 0.25, 0.25, 0.25));
+		imageStore(dest_image, ssC, vec4(avg));
+
+		uint sum = uint(clamp(avg, 0.0, 1.0) * 255.0 + 0.5);
+		if (sum > 0u && ((ssC.x % 3) + (ssC.y % 3)) == 0) {
+			atomicAdd(local_sum, sum);
+		}
+	}
+	memoryBarrierShared();
+	barrier();
+	if (gl_LocalInvocationIndex == 0u && local_sum > 0u) {
+		atomicAdd(counter.sum, local_sum);
+	}
+#else
 	if (any(greaterThanEqual(ssC, imageSize(dest_image)))) {
 		return;
 	}
@@ -92,27 +123,6 @@ void main() {
 	imageStore(dest_image, ssC, vec4(avg));
 #endif
 
-#ifdef PROCESS_MAPB
-	vec2 uv = (vec2(ssC) + 0.5f) * params.half_screen_pixel_size * 2.0;
-
-	vec2 half_pixel = params.half_screen_pixel_size;
-
-	vec4 vals;
-	vals.x = textureLod(source_importance, uv + vec2(-half_pixel.x, -half_pixel.y * 3), 0.0).x;
-	vals.y = textureLod(source_importance, uv + vec2(+half_pixel.x * 3, -half_pixel.y), 0.0).x;
-	vals.z = textureLod(source_importance, uv + vec2(+half_pixel.x, +half_pixel.y * 3), 0.0).x;
-	vals.w = textureLod(source_importance, uv + vec2(-half_pixel.x * 3, +half_pixel.y), 0.0).x;
-
-	float avg = dot(vals, vec4(0.25, 0.25, 0.25, 0.25));
-
-	imageStore(dest_image, ssC, vec4(avg));
-
-	// sum the average; to avoid overflowing we assume max AO resolution is not bigger than 16384x16384; so quarter res (used here) will be 4096x4096, which leaves us with 8 bits per pixel
-	uint sum = uint(clamp(avg, 0.0, 1.0) * 255.0 + 0.5);
-
-	// save every 9th to avoid InterlockedAdd congestion - since we're blurring, this is good enough; compensated by multiplying load_counter_avg_div by 9
-	if (((ssC.x % 3) + (ssC.y % 3)) == 0) {
-		atomicAdd(counter.sum, sum);
-	}
+#endif
 #endif
 }
