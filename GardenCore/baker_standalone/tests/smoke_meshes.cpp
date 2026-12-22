@@ -277,14 +277,14 @@ int test_nif_convert() {
 	garden_baker_free_string(out);
 
 	const char *lod_req = "{\"radicle_lib_path\":\"nonexistent.so\",\"specs\":[{\"mesh_lods\":true}]}";
-	if (garden_baker_nif_convert_batch_v1(lod_req, &out) == 0 || !expect_contains("nif_lod_reject", out, "mesh_lods")) {
+	if (garden_baker_nif_convert_batch_v1(lod_req, &out) == 0 || !expect_contains("nif_lod_needs_bytes", out, "nif_bytes_base64")) {
 		garden_baker_free_string(out);
 		return 1;
 	}
 	garden_baker_free_string(out);
 
 	const char *uv_req = "{\"radicle_lib_path\":\"nonexistent.so\",\"specs\":[{\"unwrap_texel_size\":0.5}]}";
-	if (garden_baker_nif_convert_batch_v1(uv_req, &out) == 0 || !expect_contains("nif_uv_reject", out, "unwrap_texel_size")) {
+	if (garden_baker_nif_convert_batch_v1(uv_req, &out) == 0 || !expect_contains("nif_uv_needs_bytes", out, "nif_bytes_base64")) {
 		garden_baker_free_string(out);
 		return 1;
 	}

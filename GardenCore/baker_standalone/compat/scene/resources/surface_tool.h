@@ -35,26 +35,77 @@
 #include "core/variant/array.h"
 #include "scene/resources/mesh.h"
 
-// Standalone compile shim for baker_nif_geom.h.
-// Both simplify callbacks stay nullptr so nif_geometry_passes_supported() returns false;
-// unwrap_texel_size > 0 requests are explicitly rejected by garden_baker_nif_convert_batch_v1.
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+// Standalone SurfaceTool backed by real vertex indexing and thirdparty/meshoptimizer hooks.
 class SurfaceTool : public RefCounted {
 public:
-	static inline void (*simplify_scale_func)(void) = nullptr;
-	static inline void (*simplify_with_attrib_func)(void) = nullptr;
+	enum SimplifyOptions {
+		SIMPLIFY_LOCK_BORDER = 1 << 0,
+		SIMPLIFY_SPARSE = 1 << 1,
+		SIMPLIFY_ERROR_ABSOLUTE = 1 << 2,
+		SIMPLIFY_PRUNE = 1 << 3,
+		SIMPLIFY_REGULARIZE = 1 << 4,
+	};
 
-	void begin(Mesh::PrimitiveType p_primitive) { (void)p_primitive; }
-	void set_color(const Color &p_color) { (void)p_color; }
-	void set_uv(const Vector2 &p_uv) { (void)p_uv; }
-	void set_uv2(const Vector2 &p_uv2) { (void)p_uv2; }
-	void set_normal(const Vector3 &p_normal) { (void)p_normal; }
-	void set_tangent(const Plane &p_tangent) { (void)p_tangent; }
-	void add_vertex(const Vector3 &p_vertex) { (void)p_vertex; }
-	void index() {}
-	Array get_vertex_array() const { return Array(); }
-	Array commit_to_arrays() {
-		Array out;
-		out.resize(Mesh::ARRAY_MAX);
-		return out;
-	}
+	struct Vertex {
+		Vector3 vertex;
+		Vector3 normal;
+		Plane tangent;
+		Color color;
+		Vector2 uv;
+		Vector2 uv2;
+		bool has_normal = false;
+		bool has_tangent = false;
+		bool has_color = false;
+		bool has_uv = false;
+		bool has_uv2 = false;
+	};
+
+	typedef float (*SimplifyScaleFunc)(
+			const float *p_vertex_positions,
+			size_t p_vertex_count,
+			size_t p_vertex_positions_stride);
+
+	typedef size_t (*SimplifyWithAttribFunc)(
+			unsigned int *p_destination,
+			const unsigned int *p_indices,
+			size_t p_index_count,
+			const float *p_vertex_positions,
+			size_t p_vertex_count,
+			size_t p_vertex_positions_stride,
+			const float *p_vertex_attributes,
+			size_t p_vertex_attributes_stride,
+			const float *p_attribute_weights,
+			size_t p_attribute_count,
+			const unsigned char *p_vertex_lock,
+			size_t p_target_index_count,
+			float p_target_error,
+			unsigned int p_options,
+			float *p_result_error);
+
+	static inline SimplifyScaleFunc simplify_scale_func = nullptr;
+	static inline SimplifyWithAttribFunc simplify_with_attrib_func = nullptr;
+
+private:
+	Mesh::PrimitiveType primitive = Mesh::PRIMITIVE_TRIANGLES;
+	Vertex current;
+	std::vector<Vertex> vertices;
+	std::vector<int32_t> indices;
+
+public:
+	void begin(Mesh::PrimitiveType p_primitive);
+	void set_color(const Color &p_color);
+	void set_uv(const Vector2 &p_uv);
+	void set_uv2(const Vector2 &p_uv2);
+	void set_normal(const Vector3 &p_normal);
+	void set_tangent(const Plane &p_tangent);
+	void add_vertex(const Vector3 &p_vertex);
+	void index();
+	Array get_vertex_array() const;
+	Array commit_to_arrays();
 };
+
+void garden_baker_install_real_nif_geom();
