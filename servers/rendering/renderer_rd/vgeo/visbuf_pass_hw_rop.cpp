@@ -118,7 +118,7 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	RID opaque_us;
 	if (hw_rop) {
 		opaque_pipeline = hw_vis_opaque_pipeline.get_render_pipeline(RD::INVALID_ID, fb_fmt);
-		ERR_FAIL_COND(opaque_pipeline.is_null());
+		ERR_FAIL_COND_V(opaque_pipeline.is_null(), false);
 		const RID op_keys[6] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.instance_desc_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer };
 		opaque_us = cached_hw_opaque_set.set;
 		if (!cached_hw_opaque_set.matches(op_keys, 6, rd)) {
