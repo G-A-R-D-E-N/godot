@@ -246,7 +246,36 @@ void ShaderRD::_compile_lazy_precompile_slot(Version::LazyPrecompileSlot *p_slot
 		return;
 	}
 	p_slot->failed = !_compile_variant_into_rid(p_slot->version, p_slot->variant, p_slot->placeholder, p_slot->shader);
+	p_slot->done.set();
 	p_slot->compiled.post();
+}
+
+bool ShaderRD::version_is_variant_ready(RID p_version, int p_variant) {
+	if (p_variant < 0 || p_variant >= variant_defines.size() || !variants_enabled[p_variant]) {
+		return false;
+	}
+	Version *version = version_owner.get_or_null(p_version);
+	if (!version) {
+		return false;
+	}
+	if (!per_variant_lazy) {
+		return true;
+	}
+	MutexLock lock(*version->mutex);
+	if (version->dirty || !version->valid || version->variant_compiled.size() <= p_variant) {
+		return false;
+	}
+	if (version->variant_compiled[p_variant]) {
+		return true;
+	}
+	if (version->lazy_precompile_slots != nullptr) {
+		for (uint32_t i = 0; i < version->lazy_precompile_slot_count; i++) {
+			if (version->lazy_precompile_slots[i].variant == p_variant) {
+				return version->lazy_precompile_slots[i].done.is_set();
+			}
+		}
+	}
+	return false;
 }
 
 RID ShaderRD::_version_get_lazy_shader(Version *p_version, int p_variant) {
