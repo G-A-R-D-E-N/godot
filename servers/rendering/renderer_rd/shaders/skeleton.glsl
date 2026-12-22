@@ -65,7 +65,7 @@ params;
 
 vec2 uint_to_vec2(uint base) {
 	uvec2 decode = (uvec2(base) >> uvec2(0, 16)) & uvec2(0xFFFF, 0xFFFF);
-	return vec2(decode) / vec2(65535.0, 65535.0) * 2.0 - 1.0;
+	return vec2(decode) * (2.0 / 65535.0) - 1.0;
 }
 
 vec3 oct_to_vec3(vec2 oct) {
@@ -96,7 +96,7 @@ uint vec2_to_uint(vec2 base) {
 }
 
 vec2 vec3_to_oct(vec3 e) {
-	e /= abs(e.x) + abs(e.y) + abs(e.z);
+	e *= 1.0 / (abs(e.x) + abs(e.y) + abs(e.z));
 	vec2 oct = e.z >= 0.0f ? e.xy : (vec2(1.0f) - abs(e.yx)) * signNotZero(e.xy);
 	return oct * 0.5f + 0.5f;
 }
@@ -249,46 +249,75 @@ void main() {
 		uint skin_offset = params.skin_stride * index;
 
 		uvec2 bones = uvec2(src_bone_weights.data[skin_offset + 0], src_bone_weights.data[skin_offset + 1]);
-		uvec2 bones_01 = uvec2(bones.x & 0xFFFF, bones.x >> 16) * 3; //pre-add xform offset
+		uvec2 bones_01 = uvec2(bones.x & 0xFFFF, bones.x >> 16) * 3;
 		uvec2 bones_23 = uvec2(bones.y & 0xFFFF, bones.y >> 16) * 3;
 
-		skin_offset += params.skin_weight_offset;
-
-		uvec2 weights = uvec2(src_bone_weights.data[skin_offset + 0], src_bone_weights.data[skin_offset + 1]);
+		uint weight_offset = skin_offset + params.skin_weight_offset;
+		uvec2 weights = uvec2(src_bone_weights.data[weight_offset + 0], src_bone_weights.data[weight_offset + 1]);
 
 		vec2 weights_01 = unpackUnorm2x16(weights.x);
 		vec2 weights_23 = unpackUnorm2x16(weights.y);
 
-		mat4 m = mat4(bone_transforms.data[bones_01.x], bone_transforms.data[bones_01.x + 1], bone_transforms.data[bones_01.x + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_01.x;
-		m += mat4(bone_transforms.data[bones_01.y], bone_transforms.data[bones_01.y + 1], bone_transforms.data[bones_01.y + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_01.y;
-		m += mat4(bone_transforms.data[bones_23.x], bone_transforms.data[bones_23.x + 1], bone_transforms.data[bones_23.x + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_23.x;
-		m += mat4(bone_transforms.data[bones_23.y], bone_transforms.data[bones_23.y + 1], bone_transforms.data[bones_23.y + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_23.y;
-
-		if (params.skin_weight_offset == 4) {
-			//using 8 bones/weights
-			skin_offset = params.skin_stride * index + 2;
-
-			bones = uvec2(src_bone_weights.data[skin_offset + 0], src_bone_weights.data[skin_offset + 1]);
-			bones_01 = uvec2(bones.x & 0xFFFF, bones.x >> 16) * 3; //pre-add xform offset
-			bones_23 = uvec2(bones.y & 0xFFFF, bones.y >> 16) * 3;
-
-			skin_offset += params.skin_weight_offset;
-
-			weights = uvec2(src_bone_weights.data[skin_offset + 0], src_bone_weights.data[skin_offset + 1]);
-
-			weights_01 = unpackUnorm2x16(weights.x);
-			weights_23 = unpackUnorm2x16(weights.y);
-
-			m += mat4(bone_transforms.data[bones_01.x], bone_transforms.data[bones_01.x + 1], bone_transforms.data[bones_01.x + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_01.x;
-			m += mat4(bone_transforms.data[bones_01.y], bone_transforms.data[bones_01.y + 1], bone_transforms.data[bones_01.y + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_01.y;
-			m += mat4(bone_transforms.data[bones_23.x], bone_transforms.data[bones_23.x + 1], bone_transforms.data[bones_23.x + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_23.x;
-			m += mat4(bone_transforms.data[bones_23.y], bone_transforms.data[bones_23.y + 1], bone_transforms.data[bones_23.y + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_23.y;
+		vec4 r0 = bone_transforms.data[bones_01.x + 0] * weights_01.x;
+		vec4 r1 = bone_transforms.data[bones_01.x + 1] * weights_01.x;
+		vec4 r2 = bone_transforms.data[bones_01.x + 2] * weights_01.x;
+		if (weights_01.y > 0.0) {
+			r0 += bone_transforms.data[bones_01.y + 0] * weights_01.y;
+			r1 += bone_transforms.data[bones_01.y + 1] * weights_01.y;
+			r2 += bone_transforms.data[bones_01.y + 2] * weights_01.y;
+		}
+		if (weights_23.x > 0.0) {
+			r0 += bone_transforms.data[bones_23.x + 0] * weights_23.x;
+			r1 += bone_transforms.data[bones_23.x + 1] * weights_23.x;
+			r2 += bone_transforms.data[bones_23.x + 2] * weights_23.x;
+		}
+		if (weights_23.y > 0.0) {
+			r0 += bone_transforms.data[bones_23.y + 0] * weights_23.y;
+			r1 += bone_transforms.data[bones_23.y + 1] * weights_23.y;
+			r2 += bone_transforms.data[bones_23.y + 2] * weights_23.y;
 		}
 
-		//reverse order because its transposed
-		vertex = (vec4(vertex, 1.0) * m).xyz;
-		normal = normalize((vec4(normal, 0.0) * m).xyz);
-		tangent.xyz = normalize((vec4(tangent.xyz, 0.0) * m).xyz);
+		if (params.skin_weight_offset == 4) {
+			weights = uvec2(src_bone_weights.data[weight_offset + 2], src_bone_weights.data[weight_offset + 3]);
+			if ((weights.x | weights.y) != 0u) {
+				bones = uvec2(src_bone_weights.data[skin_offset + 2], src_bone_weights.data[skin_offset + 3]);
+				bones_01 = uvec2(bones.x & 0xFFFF, bones.x >> 16) * 3;
+				bones_23 = uvec2(bones.y & 0xFFFF, bones.y >> 16) * 3;
+
+				weights_01 = unpackUnorm2x16(weights.x);
+				weights_23 = unpackUnorm2x16(weights.y);
+
+				if (weights_01.x > 0.0) {
+					r0 += bone_transforms.data[bones_01.x + 0] * weights_01.x;
+					r1 += bone_transforms.data[bones_01.x + 1] * weights_01.x;
+					r2 += bone_transforms.data[bones_01.x + 2] * weights_01.x;
+				}
+				if (weights_01.y > 0.0) {
+					r0 += bone_transforms.data[bones_01.y + 0] * weights_01.y;
+					r1 += bone_transforms.data[bones_01.y + 1] * weights_01.y;
+					r2 += bone_transforms.data[bones_01.y + 2] * weights_01.y;
+				}
+				if (weights_23.x > 0.0) {
+					r0 += bone_transforms.data[bones_23.x + 0] * weights_23.x;
+					r1 += bone_transforms.data[bones_23.x + 1] * weights_23.x;
+					r2 += bone_transforms.data[bones_23.x + 2] * weights_23.x;
+				}
+				if (weights_23.y > 0.0) {
+					r0 += bone_transforms.data[bones_23.y + 0] * weights_23.y;
+					r1 += bone_transforms.data[bones_23.y + 1] * weights_23.y;
+					r2 += bone_transforms.data[bones_23.y + 2] * weights_23.y;
+				}
+			}
+		}
+
+		vec4 v4 = vec4(vertex, 1.0);
+		vertex = vec3(dot(v4, r0), dot(v4, r1), dot(v4, r2));
+		if (params.has_normal) {
+			normal = normalize(vec3(dot(normal, r0.xyz), dot(normal, r1.xyz), dot(normal, r2.xyz)));
+		}
+		if (params.has_tangent) {
+			tangent.xyz = normalize(vec3(dot(tangent.xyz, r0.xyz), dot(tangent.xyz, r1.xyz), dot(tangent.xyz, r2.xyz)));
+		}
 	}
 
 	uint dst_offset = index * params.vertex_stride;
