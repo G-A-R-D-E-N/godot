@@ -41,13 +41,18 @@ params;
 
 vec4 unpack_edges(float p_packed_val) {
 	uint packed_val = uint(p_packed_val * 255.5);
-	vec4 edgesLRTB;
-	edgesLRTB.x = float((packed_val >> 6) & 0x03) / 3.0;
-	edgesLRTB.y = float((packed_val >> 4) & 0x03) / 3.0;
-	edgesLRTB.z = float((packed_val >> 2) & 0x03) / 3.0;
-	edgesLRTB.w = float((packed_val >> 0) & 0x03) / 3.0;
+	vec4 edgesLRTB = vec4(
+			float((packed_val >> 6u) & 0x03u),
+			float((packed_val >> 4u) & 0x03u),
+			float((packed_val >> 2u) & 0x03u),
+			float(packed_val & 0x03u)) * (1.0 / 3.0);
 
 	return clamp(edgesLRTB + params.edge_sharpness, 0.0, 1.0);
+}
+
+float unpack_edge_component(float p_packed_val, uint p_shift) {
+	uint packed_val = uint(p_packed_val * 255.5);
+	return clamp(float((packed_val >> p_shift) & 0x03u) * (1.0 / 3.0) + params.edge_sharpness, 0.0, 1.0);
 }
 
 vec4 sanitize_ssil(vec4 p_v) {
@@ -75,10 +80,10 @@ vec4 sample_blurred_wide(ivec2 p_pos, vec2 p_coord) {
 
 	ivec2 edges_max = imageSize(source_edges) - ivec2(1);
 	vec4 edgesLRTB = unpack_edges(imageLoad(source_edges, clamp(p_pos, ivec2(0), edges_max)).r);
-	edgesLRTB.x *= unpack_edges(imageLoad(source_edges, clamp(p_pos + ivec2(-2, 0), ivec2(0), edges_max)).r).y;
-	edgesLRTB.z *= unpack_edges(imageLoad(source_edges, clamp(p_pos + ivec2(0, -2), ivec2(0), edges_max)).r).w;
-	edgesLRTB.y *= unpack_edges(imageLoad(source_edges, clamp(p_pos + ivec2(2, 0), ivec2(0), edges_max)).r).x;
-	edgesLRTB.w *= unpack_edges(imageLoad(source_edges, clamp(p_pos + ivec2(0, 2), ivec2(0), edges_max)).r).z;
+	edgesLRTB.x *= unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(-2, 0), ivec2(0), edges_max)).r, 4u);
+	edgesLRTB.z *= unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(0, -2), ivec2(0), edges_max)).r, 0u);
+	edgesLRTB.y *= unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(2, 0), ivec2(0), edges_max)).r, 6u);
+	edgesLRTB.w *= unpack_edge_component(imageLoad(source_edges, clamp(p_pos + ivec2(0, 2), ivec2(0), edges_max)).r, 2u);
 
 	float sum_weight = 0.8;
 	vec4 sum = ssil_value * sum_weight;
@@ -88,11 +93,7 @@ vec4 sample_blurred_wide(ivec2 p_pos, vec2 p_coord) {
 	add_sample(ssil_valueT, edgesLRTB.z, sum, sum_weight);
 	add_sample(ssil_valueB, edgesLRTB.w, sum, sum_weight);
 
-	vec4 ssil_avg = sum / sum_weight;
-
-	ssil_value = ssil_avg;
-
-	return ssil_value;
+	return sum * (1.0 / sum_weight);
 }
 #endif
 
@@ -115,11 +116,7 @@ vec4 sample_blurred(ivec2 p_pos, vec2 p_coord) {
 	add_sample(vT, edgesLRTB.z, sum, sum_weight);
 	add_sample(vB, edgesLRTB.w, sum, sum_weight);
 
-	vec4 ssil_avg = sum / sum_weight;
-
-	vec4 ssil_value = ssil_avg;
-
-	return ssil_value;
+	return sum * (1.0 / sum_weight);
 }
 #endif
 
@@ -136,14 +133,13 @@ void main() {
 
 	vec2 uv = (vec2(gl_GlobalInvocationID.xy) + vec2(0.5, 0.5)) * params.half_screen_pixel_size;
 
-	vec4 center = sanitize_ssil(textureLod(source_ssil, uv, 0.0));
+	vec4 value = sanitize_ssil(textureLod(source_ssil, uv, 0.0));
+	value += sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(-half_pixel.x * 3, -half_pixel.y)), 0.0));
+	value += sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(+half_pixel.x, -half_pixel.y * 3)), 0.0));
+	value += sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(-half_pixel.x, +half_pixel.y * 3)), 0.0));
+	value += sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(+half_pixel.x * 3, +half_pixel.y)), 0.0));
 
-	vec4 value = sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(-half_pixel.x * 3, -half_pixel.y)), 0.0)) * 0.2;
-	value += sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(+half_pixel.x, -half_pixel.y * 3)), 0.0)) * 0.2;
-	value += sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(-half_pixel.x, +half_pixel.y * 3)), 0.0)) * 0.2;
-	value += sanitize_ssil(textureLod(source_ssil, vec2(uv + vec2(+half_pixel.x * 3, +half_pixel.y)), 0.0)) * 0.2;
-
-	vec4 sampled = sanitize_ssil(value + center * 0.2);
+	vec4 sampled = sanitize_ssil(value * 0.2);
 
 #else
 #ifdef MODE_SMART
