@@ -2215,27 +2215,11 @@ void RenderingDeviceGraph::add_compute_list_usages(VectorView<ResourceTracker *>
 	const uint32_t count = p_trackers.size();
 	ResourceTracker *const *trackers = p_trackers.ptr();
 	const ResourceUsage *usages = p_usages.ptr();
-	const int64_t frame = tracking_frame;
-	const int32_t list_index = compute_instruction_list.index;
 	for (uint32_t i = 0; i < count; i++) {
 		if (i + 4 < count) {
 			RDG_PREFETCH(trackers[i + 4]);
 		}
-		ResourceTracker *tracker = trackers[i];
-		DEV_ASSERT(tracker != nullptr);
-		tracker->reset_if_outdated(frame);
-		const ResourceUsage usage = usages[i];
-		if (tracker->compute_list_index != list_index) {
-			compute_instruction_list.command_trackers.push_back(tracker);
-			compute_instruction_list.command_tracker_usages.push_back(usage);
-			tracker->compute_list_index = list_index;
-			tracker->compute_list_usage = usage;
-		}
-#ifdef DEV_ENABLED
-		else if (tracker->compute_list_usage != usage) {
-			ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same compute list. Compute list usage is %s and the requested usage is %s.", _usage_to_string(tracker->compute_list_usage), _usage_to_string(usage)));
-		}
-#endif
+		add_compute_list_usage(trackers[i], usages[i]);
 	}
 }
 
@@ -2506,26 +2490,11 @@ void RenderingDeviceGraph::add_draw_list_usages(VectorView<ResourceTracker *> p_
 	const uint32_t count = p_trackers.size();
 	ResourceTracker *const *trackers = p_trackers.ptr();
 	const ResourceUsage *usages = p_usages.ptr();
-	const int64_t frame = tracking_frame;
-	const int32_t list_index = draw_instruction_list.index;
 	for (uint32_t i = 0; i < count; i++) {
 		if (i + 4 < count) {
 			RDG_PREFETCH(trackers[i + 4]);
 		}
-		ResourceTracker *tracker = trackers[i];
-		tracker->reset_if_outdated(frame);
-		const ResourceUsage usage = usages[i];
-		if (tracker->draw_list_index != list_index) {
-			draw_instruction_list.command_trackers.push_back(tracker);
-			draw_instruction_list.command_tracker_usages.push_back(usage);
-			tracker->draw_list_index = list_index;
-			tracker->draw_list_usage = usage;
-		}
-#ifdef DEV_ENABLED
-		else if (tracker->draw_list_usage != usage) {
-			ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same draw list. Draw list usage is %s and the requested usage is %s.", _usage_to_string(tracker->draw_list_usage), _usage_to_string(usage)));
-		}
-#endif
+		add_draw_list_usage(trackers[i], usages[i]);
 	}
 }
 
