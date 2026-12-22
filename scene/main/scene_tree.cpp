@@ -722,13 +722,24 @@ bool SceneTree::process(double p_time) {
 
 	MessageQueue::get_singleton()->flush(); //small little hack
 
+	static const uint64_t garden_stall_usec = []() -> uint64_t {
+		String env = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS");
+		if (env.is_empty()) {
+			return 0;
+		}
+		double ms = env.to_float();
+		return ms > 0.0 ? (uint64_t)(ms * 1000.0) : 0;
+	}();
+	const uint64_t t0 = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	flush_transform_notifications();
 
 	_process(false);
+	const uint64_t t1 = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	_flush_ugc();
 	MessageQueue::get_singleton()->flush(); //small little hack
 	flush_transform_notifications(); //transforms after world update, to avoid unnecessary enter/exit notifications
+	const uint64_t t2 = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	if (unlikely(pending_new_scene_id.is_valid())) {
 		_flush_scene_change();
@@ -738,9 +749,23 @@ bool SceneTree::process(double p_time) {
 	process_tweens(p_time, false);
 
 	flush_transform_notifications(); // Additional transforms after timers update.
+	const uint64_t t3 = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	// This should happen last because any processing that deletes something beforehand might expect the object to be removed in the same frame.
+	const int delq_count = unlikely(garden_stall_usec > 0) ? delete_queue.size() : 0;
 	_flush_delete_queue();
+	if (unlikely(garden_stall_usec > 0)) {
+		const uint64_t t4 = OS::get_singleton()->get_ticks_usec();
+		if (t4 - t0 >= garden_stall_usec) {
+			print_line(vformat("[GARDEN_STALL_PROC] total=%.2fms scripts=%.2fms msg_xform=%.2fms timers=%.2fms delq=%.2fms(n=%d)",
+					(double)(t4 - t0) / 1000.0,
+					(double)(t1 - t0) / 1000.0,
+					(double)(t2 - t1) / 1000.0,
+					(double)(t3 - t2) / 1000.0,
+					(double)(t4 - t3) / 1000.0,
+					delq_count));
+		}
+	}
 
 	_flush_accessibility_changes();
 

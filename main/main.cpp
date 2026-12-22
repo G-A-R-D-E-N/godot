@@ -5034,7 +5034,18 @@ bool Main::iteration() {
 	XRServer::get_singleton()->_process();
 #endif // XR_DISABLED
 
+	static const uint64_t garden_stall_usec = []() -> uint64_t {
+		String env = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS");
+		if (env.is_empty()) {
+			return 0;
+		}
+		double ms = env.to_float();
+		return ms > 0.0 ? (uint64_t)(ms * 1000.0) : 0;
+	}();
+	uint64_t garden_phys_total_usec = 0;
+
 	GodotProfileZoneGrouped(_profile_zone, "physics");
+	const uint64_t garden_phys_start = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	for (int iters = 0; iters < advance.physics_steps; ++iters) {
 		GodotProfileZone("Physics Step");
 		GodotProfileZoneGroupedFirst(_physics_zone, "setup");
@@ -5119,6 +5130,9 @@ bool Main::iteration() {
 
 		Engine::get_singleton()->_in_physics = false;
 	}
+	if (unlikely(garden_stall_usec > 0)) {
+		garden_phys_total_usec = OS::get_singleton()->get_ticks_usec() - garden_phys_start;
+	}
 
 	if (Input::get_singleton()->is_agile_input_event_flushing()) {
 		Input::get_singleton()->flush_buffered_events();
@@ -5130,7 +5144,9 @@ bool Main::iteration() {
 	if (OS::get_singleton()->get_main_loop()->process(process_step * time_scale)) {
 		exit = true;
 	}
+	const uint64_t garden_after_proc = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	message_queue->flush();
+	const uint64_t garden_after_msg = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 #ifndef NAVIGATION_2D_DISABLED
 	GodotProfileZoneGrouped(_profile_zone, "process 2D navigation");
@@ -5140,9 +5156,11 @@ bool Main::iteration() {
 	GodotProfileZoneGrouped(_profile_zone, "process 3D navigation");
 	NavigationServer3D::get_singleton()->process(process_step * time_scale);
 #endif // NAVIGATION_3D_DISABLED
+	const uint64_t garden_after_nav = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::sync");
 	RenderingServer::get_singleton()->sync(); //sync if still drawing from previous frames.
+	const uint64_t garden_after_sync = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
 #ifdef RD_ENABLED
@@ -5170,6 +5188,7 @@ bool Main::iteration() {
 
 	process_ticks = OS::get_singleton()->get_ticks_usec() - process_begin;
 	process_max = MAX(process_ticks, process_max);
+	const uint64_t garden_after_draw = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	uint64_t frame_time = OS::get_singleton()->get_ticks_usec() - ticks;
 
 	GodotProfileZoneGrouped(_profile_zone, "GDExtensionManager::frame");
@@ -5182,6 +5201,24 @@ bool Main::iteration() {
 
 	GodotProfileZoneGrouped(_profile_zone, "AudioServer::update");
 	AudioServer::get_singleton()->update();
+
+	if (unlikely(garden_stall_usec > 0)) {
+		const uint64_t garden_end = OS::get_singleton()->get_ticks_usec();
+		const uint64_t total_usec = garden_end - ticks;
+		if (total_usec >= garden_stall_usec) {
+			print_line(vformat("[GARDEN_STALL] frame=%llu total=%.2fms phys=%.2fms(%d) proc=%.2fms msg=%.2fms nav=%.2fms rs_sync=%.2fms draw=%.2fms tail=%.2fms",
+					(uint64_t)Engine::get_singleton()->_process_frames,
+					(double)total_usec / 1000.0,
+					(double)garden_phys_total_usec / 1000.0,
+					advance.physics_steps,
+					(double)(garden_after_proc - process_begin) / 1000.0,
+					(double)(garden_after_msg - garden_after_proc) / 1000.0,
+					(double)(garden_after_nav - garden_after_msg) / 1000.0,
+					(double)(garden_after_sync - garden_after_nav) / 1000.0,
+					(double)(garden_after_draw - garden_after_sync) / 1000.0,
+					(double)(garden_end - garden_after_draw) / 1000.0));
+		}
+	}
 
 	if (EngineDebugger::is_active()) {
 		EngineDebugger::get_singleton()->iteration(frame_time, process_ticks, physics_process_ticks, physics_step);

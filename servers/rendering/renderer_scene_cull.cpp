@@ -4633,11 +4633,13 @@ bool RendererSceneCull::free(RID p_rid) {
 	} else if (RendererSceneOcclusionCull::get_singleton() && RendererSceneOcclusionCull::get_singleton()->is_occluder(p_rid)) {
 		RendererSceneOcclusionCull::get_singleton()->free_occluder(p_rid);
 	} else if (instance_owner.owns(p_rid)) {
-		// delete the instance
-
-		update_dirty_instances();
-
 		Instance *instance = instance_owner.get_or_null(p_rid);
+		if (instance->update_item.in_list()) {
+			_instance_update_list.remove(&instance->update_item);
+		}
+		while (_instance_update_list.first()) {
+			_update_dirty_instance(_instance_update_list.first()->self());
+		}
 
 		instance_geometry_set_lightmap(p_rid, RID(), Rect2(), 0);
 		instance_set_scenario(p_rid, RID());
@@ -4647,7 +4649,10 @@ bool RendererSceneCull::free(RID p_rid) {
 		instance_attach_skeleton(p_rid, RID());
 
 		instance->instance_uniforms.free(instance->self);
-		update_dirty_instances(); //in case something changed this
+		if (instance->update_item.in_list()) {
+			_instance_update_list.remove(&instance->update_item);
+		}
+		instance->dependency_tracker.clear();
 
 		instance_owner.free(p_rid);
 	} else {
