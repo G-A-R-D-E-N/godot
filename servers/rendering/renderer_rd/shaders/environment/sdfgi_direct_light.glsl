@@ -124,6 +124,9 @@ vec2 octahedron_encode(vec3 n) {
 
 float get_omni_attenuation(float distance, float inv_range, float decay) {
 	float nd = distance * inv_range;
+	if (nd >= 1.0) {
+		return 0.0;
+	}
 	nd *= nd;
 	nd *= nd; // nd^4
 	nd = max(1.0 - nd, 0.0);
@@ -137,10 +140,10 @@ void compute_area_light(uint index, vec3 position, out float attenuation, out ve
 	vec3 area_direction = lights.data[index].direction;
 	float a_len = length(area_width);
 	float b_len = length(area_height);
-	vec3 area_width_norm = normalize(area_width);
-	vec3 area_height_norm = normalize(area_height);
-	float a_half_len = a_len / 2.0;
-	float b_half_len = b_len / 2.0;
+	vec3 area_width_norm = area_width * (1.0 / a_len);
+	vec3 area_height_norm = area_height * (1.0 / b_len);
+	float a_half_len = a_len * 0.5;
+	float b_half_len = b_len * 0.5;
 	vec3 light_center = lights.data[index].position;
 	vec3 light_to_vert = position - light_center;
 	vec3 pos_local_to_light = vec3(dot(light_to_vert, area_width_norm), dot(light_to_vert, area_height_norm), dot(light_to_vert, -area_direction)); // position in LIGHT SPACE
@@ -149,20 +152,16 @@ void compute_area_light(uint index, vec3 position, out float attenuation, out ve
 	vec3 closest_point_on_light = light_center + closest_point_local_to_light.x * area_width_norm + closest_point_local_to_light.y * area_height_norm; // VIEW SPACE
 	vec3 light_rel_vec = closest_point_on_light - position;
 	light_distance = length(light_rel_vec);
-	light_vec = light_rel_vec / light_distance;
-	float EPSILON = 1e-4f;
-	if (light_distance < EPSILON) {
-		light_vec = area_direction;
-	}
-	float max_mipmap = lights.data[index].cos_spot_angle;
-
 	if (light_distance * inv_center_range >= 1.0) { // position in range
 		attenuation = 0.0;
 		return;
 	}
+	float EPSILON = 1e-4f;
+	light_vec = (light_distance < EPSILON) ? area_direction : (light_rel_vec * (1.0 / light_distance));
+	float max_mipmap = lights.data[index].cos_spot_angle;
 
-	vec3 h_area_width = area_width / 2.0;
-	vec3 h_area_height = area_height / 2.0;
+	vec3 h_area_width = area_width * 0.5;
+	vec3 h_area_height = area_height * 0.5;
 	vec3 light_points[4];
 	light_points[0] = lights.data[index].position - h_area_width - h_area_height - position;
 	light_points[1] = lights.data[index].position + h_area_width - h_area_height - position;
@@ -194,13 +193,12 @@ void main() {
 	//keep for storing to texture
 	ivec3 positioni = ivec3((uvec3(voxel_position, voxel_position, voxel_position) >> uvec3(0, 7, 14)) & uvec3(0x7F));
 
-	vec3 position = vec3(positioni) + vec3(0.5);
-	position /= cascades.data[params.cascade].to_cell;
-	position += cascades.data[params.cascade].offset;
+	float cell_size = 1.0 / cascades.data[params.cascade].to_cell;
+	vec3 position = (vec3(positioni) + vec3(0.5)) * cell_size + cascades.data[params.cascade].offset;
 
 	uint voxel_albedo = process_voxels.data[voxel_index].albedo;
 
-	vec3 albedo = vec3(uvec3(voxel_albedo >> 10, voxel_albedo >> 5, voxel_albedo) & uvec3(0x1F)) / float(0x1F);
+	vec3 albedo = vec3(uvec3(voxel_albedo >> 10, voxel_albedo >> 5, voxel_albedo) & uvec3(0x1F)) * (1.0 / float(0x1F));
 	vec3 light_accum[6] = vec3[](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
 	uint valid_aniso = (voxel_albedo >> 15) & 0x3F;
 
@@ -212,11 +210,13 @@ void main() {
 			vec3(0, -1, 0),
 			vec3(0, 0, -1));
 
+	vec3 pos_to_uvw = 1.0 / params.grid_size;
+
 	// Add indirect light first, in order to save computation resources
 #ifdef MODE_PROCESS_DYNAMIC
 	if (params.bounce_feedback > 0.001) {
 		vec3 feedback = (params.bounce_feedback < 1.0) ? (albedo * params.bounce_feedback) : mix(albedo, vec3(1.0), params.bounce_feedback - 1.0);
-		vec3 pos = (vec3(positioni) + vec3(0.5)) * float(params.probe_axis_size - 1) / params.grid_size;
+		vec3 pos = (vec3(positioni) + vec3(0.5)) * float(params.probe_axis_size - 1) * pos_to_uvw;
 		ivec3 probe_base_pos = ivec3(pos);
 
 		float weight_accum[6] = float[](0, 0, 0, 0, 0, 0);
@@ -229,11 +229,12 @@ void main() {
 		vec3 base_tex_posf = vec3(tex_pos);
 		vec2 tex_pixel_size = 1.0 / vec2(ivec2((OCT_SIZE + 2) * params.probe_axis_size * params.probe_axis_size, (OCT_SIZE + 2) * params.probe_axis_size));
 		vec3 probe_uv_offset = vec3(ivec3(OCT_SIZE + 2, OCT_SIZE + 2, (OCT_SIZE + 2) * params.probe_axis_size)) * tex_pixel_size.xyx;
+		vec3 occ_scale = vec3(0.5, 1.0, 1.0 / float(params.max_cascades));
+		vec3 base_occ_pos = (vec3(positioni) + vec3(0.5)) * pos_to_uvw;
 
 		for (uint j = 0; j < 8; j++) {
 			ivec3 offset = (ivec3(j) >> ivec3(0, 1, 2)) & ivec3(1, 1, 1);
-			ivec3 probe_posi = probe_base_pos;
-			probe_posi += offset;
+			ivec3 probe_posi = probe_base_pos + offset;
 
 			// Compute weight
 
@@ -244,22 +245,27 @@ void main() {
 			// Compute lightprobe texture position
 
 			vec3 trilinear = vec3(1.0) - abs(probe_to_pos);
+			float tri_w = trilinear.x * trilinear.y * trilinear.z;
+
+			ivec3 occ_indexv = ivec3(0);
+			vec4 occ_mask = vec4(0.0);
+			if (params.use_occlusion) {
+				occ_indexv = abs((cascades.data[params.cascade].probe_world_offset + probe_posi) & ivec3(1, 1, 1)) * ivec3(1, 2, 4);
+				occ_mask = mix(vec4(0.0), vec4(1.0), equal(ivec4(occ_indexv.x | occ_indexv.y), ivec4(0, 1, 2, 3)));
+			}
 
 			for (uint k = 0; k < 6; k++) {
 				if (bool(valid_aniso & (1 << k))) {
 					vec3 n = aniso_dir[k];
-					float weight = trilinear.x * trilinear.y * trilinear.z * max(0, dot(n, probe_dir));
+					float weight = tri_w * max(0.0, dot(n, probe_dir));
 
 					if (weight > 0.0 && params.use_occlusion) {
-						ivec3 occ_indexv = abs((cascades.data[params.cascade].probe_world_offset + probe_posi) & ivec3(1, 1, 1)) * ivec3(1, 2, 4);
-						vec4 occ_mask = mix(vec4(0.0), vec4(1.0), equal(ivec4(occ_indexv.x | occ_indexv.y), ivec4(0, 1, 2, 3)));
-
-						vec3 occ_pos = (vec3(positioni) + aniso_dir[k] + vec3(0.5)) / params.grid_size;
+						vec3 occ_pos = base_occ_pos + aniso_dir[k] * pos_to_uvw;
 						occ_pos.z += float(params.cascade);
 						if (occ_indexv.z != 0) { //z bit is on, means index is >=4, so make it switch to the other half of textures
 							occ_pos.x += 1.0;
 						}
-						occ_pos *= vec3(0.5, 1.0, 1.0 / float(params.max_cascades)); //renormalize
+						occ_pos *= occ_scale;
 						float occlusion = dot(textureLod(sampler3D(occlusion_texture, linear_sampler), occ_pos, 0.0), occ_mask);
 
 						weight *= occlusion;
@@ -283,8 +289,7 @@ void main() {
 
 		for (uint k = 0; k < 6; k++) {
 			if (weight_accum[k] > 0.0) {
-				light_accum[k] /= weight_accum[k];
-				light_accum[k] *= feedback;
+				light_accum[k] *= feedback * (1.0 / weight_accum[k]);
 			}
 		}
 	}
@@ -299,21 +304,18 @@ void main() {
 		float g = float((rgbe >> 8) & 0x1ff);
 		float b = float(((rgbe >> 17) & 0xff) << 1);
 		float e = float((rgbe >> 25) & 0x1F);
-		float m = pow(2.0, e - 15.0 - 9.0);
+		float m = exp2(e - 24.0);
 
-		vec3 l = vec3(r, g, b) * m;
+		vec3 l = vec3(r, g, b) * (m * (1.0 / float(0x1F)));
 
 		uint aniso = process_voxels.data[voxel_index].light_aniso;
 		for (uint i = 0; i < 6; i++) {
-			float strength = ((aniso >> (i * 5)) & 0x1F) / float(0x1F);
+			float strength = float((aniso >> (i * 5)) & 0x1F);
 			light_accum[i] += l * strength;
 		}
 	}
 
 	// Raytrace light
-
-	vec3 pos_to_uvw = 1.0 / params.grid_size;
-	vec3 uvw_ofs = pos_to_uvw * 0.5;
 
 	for (uint i = 0; i < params.light_count; i++) {
 		float attenuation = 1.0;
@@ -327,18 +329,19 @@ void main() {
 			} break;
 			case LIGHT_TYPE_OMNI: {
 				vec3 rel_vec = lights.data[i].position - position;
-				direction = normalize(rel_vec);
-				light_distance = length(rel_vec);
-				rel_vec.y /= params.y_mult;
+				float dist_sq = dot(rel_vec, rel_vec);
+				float inv_dist = inversesqrt(dist_sq);
+				direction = rel_vec * inv_dist;
+				light_distance = dist_sq * inv_dist;
 				attenuation = get_omni_attenuation(light_distance, 1.0 / lights.data[i].radius, lights.data[i].attenuation);
 
 			} break;
 			case LIGHT_TYPE_SPOT: {
 				vec3 rel_vec = lights.data[i].position - position;
-				direction = normalize(rel_vec);
-				light_distance = length(rel_vec);
-				rel_vec.y /= params.y_mult;
-				attenuation = get_omni_attenuation(light_distance, 1.0 / lights.data[i].radius, lights.data[i].attenuation);
+				float dist_sq = dot(rel_vec, rel_vec);
+				float inv_dist = inversesqrt(dist_sq);
+				direction = rel_vec * inv_dist;
+				light_distance = dist_sq * inv_dist;
 
 				float cos_spot_angle = lights.data[i].cos_spot_angle;
 				float cos_angle = dot(-direction, lights.data[i].direction);
@@ -346,6 +349,8 @@ void main() {
 				if (cos_angle < cos_spot_angle) {
 					continue;
 				}
+
+				attenuation = get_omni_attenuation(light_distance, 1.0 / lights.data[i].radius, lights.data[i].attenuation);
 
 				float scos = max(cos_angle, cos_spot_angle);
 				float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cos_spot_angle));
@@ -376,7 +381,6 @@ void main() {
 		vec3 inv_dir = 1.0 / ray_dir;
 
 		//this is how to properly bias outgoing rays
-		float cell_size = 1.0 / cascades.data[params.cascade].to_cell;
 		ray_pos += sign(direction) * cell_size * 0.48; // go almost to the box edge but remain inside
 		ray_pos += ray_dir * 0.4 * cell_size; //apply a small bias from there
 
@@ -464,7 +468,6 @@ void main() {
 		const float pow2to9 = 512.0f;
 		const float B = 15.0f;
 		const float N = 9.0f;
-		const float LN2 = 0.6931471805599453094172321215;
 
 		float cRed = clamp(light_total.r, 0.0, 65408.0);
 		float cGreen = clamp(light_total.g, 0.0, 65408.0);
@@ -472,9 +475,9 @@ void main() {
 
 		float cMax = max(cRed, max(cGreen, cBlue));
 
-		float expp = max(-B - 1.0f, floor(log(cMax) / LN2)) + 1.0f + B;
+		float expp = max(-B - 1.0f, floor(log2(cMax))) + 1.0f + B;
 
-		float sMax = floor((cMax / pow(2.0f, expp - B - N)) + 0.5f);
+		float sMax = floor((cMax * exp2(B + N - expp)) + 0.5f);
 
 		float exps = expp + 1.0f;
 
@@ -482,9 +485,10 @@ void main() {
 			exps = expp;
 		}
 
-		float sRed = floor((cRed / pow(2.0f, exps - B - N)) + 0.5f);
-		float sGreen = floor((cGreen / pow(2.0f, exps - B - N)) + 0.5f);
-		float sBlue = floor((cBlue / pow(2.0f, exps - B - N)) + 0.5f);
+		float inv_exp = exp2(B + N - exps);
+		float sRed = floor(cRed * inv_exp + 0.5f);
+		float sGreen = floor(cGreen * inv_exp + 0.5f);
+		float sBlue = floor(cBlue * inv_exp + 0.5f);
 #ifdef MODE_PROCESS_STATIC
 		//since its self-save, use RGBE8985
 		light_total_rgbe = ((uint(sRed) & 0x1FF) >> 1) | ((uint(sGreen) & 0x1FF) << 8) | (((uint(sBlue) & 0x1FF) >> 1) << 17) | ((uint(exps) & 0x1F) << 25);
@@ -494,17 +498,12 @@ void main() {
 #endif
 	}
 
+	float inv_luma_total = 1.0 / luma_total;
+
 #ifdef MODE_PROCESS_DYNAMIC
 
-	vec4 aniso0;
-	aniso0.r = lumas[0] / luma_total;
-	aniso0.g = lumas[1] / luma_total;
-	aniso0.b = lumas[2] / luma_total;
-	aniso0.a = lumas[3] / luma_total;
-
-	vec2 aniso1;
-	aniso1.r = lumas[4] / luma_total;
-	aniso1.g = lumas[5] / luma_total;
+	vec4 aniso0 = vec4(lumas[0], lumas[1], lumas[2], lumas[3]) * inv_luma_total;
+	vec2 aniso1 = vec2(lumas[4], lumas[5]) * inv_luma_total;
 
 	//save to 3D textures
 	imageStore(dst_aniso0, positioni, aniso0);
@@ -545,13 +544,14 @@ void main() {
 			ivec3(1, 1, 0),
 			ivec3(1, 1, 1));
 
-	for (uint i = 0; i < max_neighbours; i++) {
-		if (bool(neighbors & (1 << i))) {
-			ivec3 neighbour_pos = positioni + neighbour_positions[i];
-			imageStore(dst_light, neighbour_pos, uvec4(light_total_rgbe));
-			imageStore(dst_aniso0, neighbour_pos, aniso0);
-			imageStore(dst_aniso1, neighbour_pos, vec4(aniso1, 0.0, 0.0));
-		}
+	uint mask = neighbors & ((1u << max_neighbours) - 1u);
+	while (mask != 0u) {
+		int bit = findLSB(mask);
+		mask &= mask - 1u;
+		ivec3 neighbour_pos = positioni + neighbour_positions[bit];
+		imageStore(dst_light, neighbour_pos, uvec4(light_total_rgbe));
+		imageStore(dst_aniso0, neighbour_pos, aniso0);
+		imageStore(dst_aniso1, neighbour_pos, vec4(aniso1, 0.0, 0.0));
 	}
 
 #endif
@@ -565,8 +565,9 @@ void main() {
 	process_voxels.data[voxel_index].light = light; //replace
 
 	uint light_aniso = process_voxels.data[voxel_index].light_aniso & (3 << 30);
+	float aniso_scale = 31.0 * inv_luma_total;
 	for (int i = 0; i < 6; i++) {
-		light_aniso |= min(31, uint((lumas[i] / luma_total) * 31.0)) << (i * 5);
+		light_aniso |= min(31, uint(lumas[i] * aniso_scale)) << (i * 5);
 	}
 
 	process_voxels.data[voxel_index].light_aniso = light_aniso;
