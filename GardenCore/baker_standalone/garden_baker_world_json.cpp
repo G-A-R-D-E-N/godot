@@ -171,7 +171,12 @@ bool json_to_vec3_array(const Variant &p_val, PackedVector3Array &r_out, std::st
 	}
 	r_out.clear();
 	for (int64_t i = 0; i < flat.size(); i += 3) {
-		r_out.push_back(Vector3(static_cast<real_t>(flat[i]), static_cast<real_t>(flat[i + 1]), static_cast<real_t>(flat[i + 2])));
+		const Vector3 v(static_cast<real_t>(flat[i]), static_cast<real_t>(flat[i + 1]), static_cast<real_t>(flat[i + 2]));
+		if (!v.is_finite()) {
+			r_err = "Vector3 array element must be finite";
+			return false;
+		}
+		r_out.push_back(v);
 	}
 	return true;
 }

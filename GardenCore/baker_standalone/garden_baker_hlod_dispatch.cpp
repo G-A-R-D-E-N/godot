@@ -101,6 +101,35 @@ Dictionary run_layers_batch(const Dictionary &p_spec) {
 	return out;
 }
 
+Dictionary run_mega_chunks(const Dictionary &p_spec) {
+	Dictionary out = GardenBaker::build_hlod_mega_chunks_v1(p_spec);
+	if (!bool(out.get("ok", false))) {
+		return out;
+	}
+	const Array results = out.get("results", Array());
+	for (int64_t i = 0; i < results.size(); i++) {
+		if (results[i].get_type() != Variant::DICTIONARY) {
+			continue;
+		}
+		const Dictionary res = results[i];
+		if (!bool(res.get("ok", false))) {
+			out["ok"] = false;
+			const String msg = String(res.get("error_message", ""));
+			out["error_message"] = msg.is_empty() ? String("One or more mega_chunks surface jobs failed") : msg;
+			return out;
+		}
+	}
+	if (out.has("dag") && out["dag"].get_type() == Variant::DICTIONARY) {
+		const Dictionary dag = out["dag"];
+		if (!bool(dag.get("ok", false))) {
+			out["ok"] = false;
+			const String msg = String(dag.get("error_message", ""));
+			out["error_message"] = msg.is_empty() ? String("mega_chunks DAG build failed") : msg;
+		}
+	}
+	return out;
+}
+
 } // namespace
 
 Dictionary dispatch_hlod_op(const std::string &p_op, const Dictionary &p_spec) {
@@ -108,7 +137,7 @@ Dictionary dispatch_hlod_op(const std::string &p_op, const Dictionary &p_spec) {
 		return GardenBaker::bake_hlod_layers_v1(p_spec, nullptr);
 	}
 	if (p_op == "mega_chunks") {
-		return GardenBaker::build_hlod_mega_chunks_v1(p_spec);
+		return run_mega_chunks(p_spec);
 	}
 	if (p_op == "mips") {
 		return GardenBaker::bake_hlod_mips_v1(p_spec);

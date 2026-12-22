@@ -184,6 +184,11 @@ bool test_typed_validation_errors() {
 		return false;
 	}
 	out = nullptr;
+	rc = garden_baker_hlod_bake_v1("{\"op\":\"mega_chunks\",\"surfaces\":[],\"dag\":{\"positions\":[0,0],\"leaf_indices\":[],\"leaves\":[]}}", &out);
+	if (!expect_err_msg(rc, out, "divisible by 3", "mega_chunks bad dag")) {
+		return false;
+	}
+	out = nullptr;
 	rc = garden_baker_worldspace_bake_v1("{\"op\":\"land_repair\",\"coords\":[],\"heights\":[],\"max_iterations\":1e100}", &out);
 	if (!expect_err(rc, out, "land_repair huge max_iterations")) {
 		return false;
