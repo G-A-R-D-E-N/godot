@@ -103,13 +103,12 @@ float get_blur_size(float depth) {
 
 #if defined(MODE_BOKEH_BOX) || defined(MODE_BOKEH_HEXAGONAL)
 
-vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size) {
+vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size, vec4 color) {
 	dir *= pixel_size;
-	vec4 color = texture(source_color, uv);
-	color.a = texture(source_weight, uv).r;
 
 	vec4 accum = color;
 	float total = 1.0;
+	float center_abs = abs(color.a);
 
 	float blur_scale = params.blur_size / float(params.blur_steps);
 
@@ -127,15 +126,7 @@ vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size) {
 
 		vec4 sample_color = texture(source_color, suv);
 		sample_color.a = texture(source_weight, suv).r;
-		float limit;
-
-		if (sample_color.a < color.a) {
-			limit = abs(sample_color.a);
-		} else {
-			limit = abs(color.a);
-		}
-
-		limit -= DEPTH_GAP;
+		float limit = (sample_color.a < color.a ? abs(sample_color.a) : center_abs) - DEPTH_GAP;
 
 		float m = smoothstep(radius - 0.5, radius + 0.5, limit);
 
@@ -144,7 +135,7 @@ vec4 weighted_filter_dir(vec2 dir, vec2 uv, vec2 pixel_size) {
 		total += 1.0;
 	}
 
-	return accum / total;
+	return accum * (1.0 / total);
 }
 
 #endif
@@ -167,10 +158,12 @@ void main() {
 		uv += pixel_size * 0.25; //half pixel to read centers from full res
 	}
 
-	float alpha = texture(source_color, uv).a; // retain this
+	vec4 center = texture(source_color, uv);
+	float alpha = center.a;
+	center.a = texture(source_weight, uv).r;
 	vec2 dir = (params.second_pass ? vec2(0.0, 1.0) : vec2(1.0, 0.0));
 
-	vec4 color = weighted_filter_dir(dir, uv, pixel_size);
+	vec4 color = weighted_filter_dir(dir, uv, pixel_size, center);
 
 	frag_color = color;
 	frag_color.a = alpha; // attempt to retain this in case we have a transparent background, ignored if half_size
@@ -189,16 +182,18 @@ void main() {
 		uv += pixel_size * 0.25; //half pixel to read centers from full res
 	}
 
-	float alpha = texture(source_color, uv).a; // retain this
+	vec4 center = texture(source_color, uv);
+	float alpha = center.a;
+	center.a = texture(source_weight, uv).r;
 
-	vec2 dir = (params.second_pass ? normalize(vec2(1.0, 0.577350269189626)) : vec2(0.0, 1.0));
+	vec2 dir = (params.second_pass ? vec2(0.8660254037844386, 0.5) : vec2(0.0, 1.0));
 
-	vec4 color = weighted_filter_dir(dir, uv, pixel_size);
+	vec4 color = weighted_filter_dir(dir, uv, pixel_size, center);
 
 	if (params.second_pass) {
-		dir = normalize(vec2(-1.0, 0.577350269189626));
+		dir = vec2(-0.8660254037844386, 0.5);
 
-		vec4 color2 = weighted_filter_dir(dir, uv, pixel_size);
+		vec4 color2 = weighted_filter_dir(dir, uv, pixel_size, center);
 
 		color.rgb = min(color.rgb, color2.rgb);
 		color.a = (color.a + color2.a) * 0.5;
@@ -225,29 +220,33 @@ void main() {
 
 	vec4 color_accum = color;
 	float accum = 1.0;
+	float max_limit = abs(color.a) * 2.0;
 
+	mat2 golden_rot = mat2(cos(GOLDEN_ANGLE), sin(GOLDEN_ANGLE), -sin(GOLDEN_ANGLE), cos(GOLDEN_ANGLE));
+	vec2 rot = vec2(1.0, 0.0);
 	float radius = params.blur_scale;
-	for (float ang = 0.0; radius < params.blur_size; ang += GOLDEN_ANGLE) {
-		vec2 uv_adj = uv + vec2(cos(ang), sin(ang)) * pixel_size * radius;
+	while (radius < params.blur_size) {
+		vec2 uv_adj = uv + rot * (pixel_size * radius);
 
 		vec4 sample_color = texture(source_color, uv_adj);
 		sample_color.a = texture(source_weight, uv_adj).r;
 
 		float limit = abs(sample_color.a);
 		if (sample_color.a > color.a) {
-			limit = clamp(limit, 0.0, abs(color.a) * 2.0);
+			limit = clamp(limit, 0.0, max_limit);
 		}
 
 		limit -= DEPTH_GAP;
 
 		float m = smoothstep(radius - 0.5, radius + 0.5, limit);
-		color_accum += mix(color_accum / accum, sample_color, m);
+		color_accum += mix(color_accum * (1.0 / accum), sample_color, m);
 		accum += 1.0;
 
 		radius += params.blur_scale / radius;
+		rot = golden_rot * rot;
 	}
 
-	color_accum = color_accum / accum;
+	color_accum *= 1.0 / accum;
 
 	frag_color.rgb = color_accum.rgb;
 	frag_color.a = alpha; // attempt to retain this in case we have a transparent background, ignored if half_size
