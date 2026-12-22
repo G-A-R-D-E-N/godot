@@ -58,6 +58,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	int cull_modei = RSE::CULL_MODE_BACK;
 
 	uses_point_size = false;
+	visbuf_eligible = false;
 	uses_alpha = false;
 	uses_alpha_clip = false;
 	uses_alpha_antialiasing = false;
@@ -252,6 +253,13 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	}
 
 	uses_blend_alpha = blend_mode_uses_blend_alpha(BlendMode(blend_mode));
+	const bool alpha_clip = uses_alpha_clip || uses_discard;
+	visbuf_eligible = (cull_mode == RSE::CULL_MODE_BACK || cull_mode == RSE::CULL_MODE_DISABLED) &&
+			depth_draw == DEPTH_DRAW_OPAQUE && depth_test == DEPTH_TEST_ENABLED && blend_mode == BLEND_MODE_MIX &&
+			(!uses_alpha || alpha_clip) && !uses_blend_alpha && !uses_alpha_antialiasing && !uses_depth_prepass_alpha &&
+			!unshaded && !wireframe && !uses_vertex_time && !writes_modelview_or_projection && !writes_depth &&
+			!uses_world_coordinates && !uses_screen_texture && !uses_depth_texture && !uses_back_depth_texture &&
+			!uses_normal_texture && !uses_transmittance && !uses_particle_trails && !uses_point_size;
 }
 
 bool SceneShaderForwardClustered::ShaderData::is_animated() const {
