@@ -36,6 +36,7 @@
 #include "core/io/resource.h"
 #include "core/object/class_db.h"
 #include "core/object/message_queue.h"
+#include "core/object/object_meta_helpers.h"
 #include "core/object/script_language.h"
 #include "core/os/os.h"
 #include "core/string/print_string.h"
@@ -1094,32 +1095,6 @@ bool Object::has_meta(const StringName &p_name) const {
 	return metadata.has(p_name);
 }
 
-static _FORCE_INLINE_ bool _is_valid_meta_identifier(const StringName &p_name) {
-	const String s = p_name.string();
-	const int len = s.length();
-	if (len == 0) {
-		return false;
-	}
-	const char32_t *p = s.ptr();
-	const char32_t c0 = p[0];
-	if (likely(c0 < 128)) {
-		if (!((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 == '_')) {
-			return false;
-		}
-		for (int i = 1; i < len; i++) {
-			const char32_t c = p[i];
-			if (unlikely(c >= 128)) {
-				return s.is_valid_unicode_identifier();
-			}
-			if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) {
-				return false;
-			}
-		}
-		return true;
-	}
-	return s.is_valid_unicode_identifier();
-}
-
 void Object::set_meta(const StringName &p_name, const Variant &p_value) {
 	if (p_value.get_type() == Variant::NIL) {
 		if (metadata.has(p_name)) {
@@ -1139,7 +1114,7 @@ void Object::set_meta(const StringName &p_name, const Variant &p_value) {
 	if (E) {
 		E->value = p_value;
 	} else {
-		ERR_FAIL_COND_MSG(!_is_valid_meta_identifier(p_name), vformat("Invalid metadata identifier: '%s'.", p_name));
+		ERR_FAIL_COND_MSG(!ObjectMetaHelpers::is_valid_meta_identifier(p_name), vformat("Invalid metadata identifier: '%s'.", p_name));
 		metadata.insert(p_name, p_value);
 
 		if (signal_mutex || !signal_map.is_empty() || script_instance) {
