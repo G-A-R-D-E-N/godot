@@ -1170,11 +1170,12 @@ vec3 media_ms_light(vec3 p, uint p_v, uint p_slot, vec3 p_local, float p_delta, 
 		bool spot = (key & MEDIA_LAMP_SPOT) != 0u;
 		LightData light = spot ? spot_lights.data[li] : omni_lights.data[li];
 		vec3 to_light = light.position - p;
-		float d = length(to_light);
-		if (d * light.inv_radius >= 1.0) {
+		float d2 = dot(to_light, to_light);
+		if (d2 * light.inv_radius * light.inv_radius >= 1.0) {
 			continue;
 		}
-		vec3 l = to_light / max(d, 1.0e-4);
+		float d = sqrt(d2);
+		vec3 l = to_light * (1.0 / max(d, 1.0e-4));
 		float attenuation = media_lamp_falloff(d, light.size, light.inv_radius, light.attenuation);
 		if (spot) {
 			float scos = max(dot(-l, light.direction), light.cone_angle);
@@ -1482,8 +1483,10 @@ void media_tile_cull(vec2 p_min_uv, vec2 p_max_uv) {
 	if (lid == 0u) {
 		s_tile_any = 0u;
 	}
+	memoryBarrierShared();
 	barrier();
 	uint count = params.atlas_bricks.w;
+	uint local_any = 0u;
 	for (uint v = lid; v < count; v += 64u) {
 		MediaViewInstance vi = view_instances.data[v];
 		if ((vi.flags.x & MEDIA_VIEW_IN_FRUSTUM) == 0u) {
@@ -1495,11 +1498,15 @@ void media_tile_cull(vec2 p_min_uv, vec2 p_max_uv) {
 		}
 		if (v < 256u) {
 			atomicOr(s_tile_mask[v >> 5u], 1u << (v & 31u));
-			atomicOr(s_tile_any, 1u);
+			local_any |= 1u;
 		} else {
-			atomicOr(s_tile_any, 2u);
+			local_any |= 2u;
 		}
 	}
+	if (local_any != 0u) {
+		atomicOr(s_tile_any, local_any);
+	}
+	memoryBarrierShared();
 	barrier();
 }
 
@@ -1772,13 +1779,14 @@ void main() {
 	float best = 0.0;
 	float cover = 0.0;
 	bool empty = true;
+	float inv_dist_sharp = params.march_depth_sharpness / max(dist, params.z_near);
 	for (int i = 0; i < 4; i++) {
 		ivec2 q = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), low_max);
 		vec4 light = imageLoad(march_low_light, q);
 		vec4 trans_tap = imageLoad(march_low_transmittance, q);
 		vec3 trans = trans_tap.rgb;
 		empty = empty && max3(light.rgb) <= 0.0 && min(trans.r, min(trans.g, trans.b)) >= 1.0;
-		float similar = 1.0 / (1.0 + params.march_depth_sharpness * abs(light.a - dist) / max(dist, params.z_near));
+		float similar = 1.0 / (1.0 + abs(light.a - dist) * inv_dist_sharp);
 		best = max(best, similar);
 		float w = (bilinear[i] + 1.0e-3) * similar * similar;
 		added += w * light.rgb;
@@ -1799,9 +1807,10 @@ void main() {
 	if (empty) {
 		return;
 	}
+	float inv_total = 1.0 / total;
 	vec4 color = imageLoad(color_image, pixel);
-	imageStore(color_image, pixel, vec4(min(transmittance / total * color.rgb + added / total, vec3(MEDIA_HALF_MAX)), color.a));
-	media_reactive_write(pixel, cover / total);
+	imageStore(color_image, pixel, vec4(min((transmittance * color.rgb + added) * inv_total, vec3(MEDIA_HALF_MAX)), color.a));
+	media_reactive_write(pixel, cover * inv_total);
 }
 
 #elif defined(MODE_MARCH_LOW)
