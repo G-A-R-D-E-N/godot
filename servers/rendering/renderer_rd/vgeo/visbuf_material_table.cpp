@@ -462,6 +462,48 @@ static void _rebuild_bindless_set(RD *p_rd, RID &r_set, RID &r_shader, const Vec
 	r_shader = p_target_shader;
 }
 
+static bool _clear_dead_tex_ref(uint32_t &r_index, uint32_t &r_flags, uint32_t p_flag_bit, const bool *p_dead, uint32_t p_live_count) {
+	if (r_index < p_live_count && p_dead[r_index]) {
+		r_index = VisbufMaterialTable::INVALID_TEX_INDEX;
+		r_flags &= ~p_flag_bit;
+		return true;
+	}
+	return false;
+}
+
+void VisbufMaterialTable::_reclaim_dead_textures() {
+	RD *rd = RD::get_singleton();
+	if (!rd) {
+		return;
+	}
+	const uint32_t live_count = MIN(texture_rids.size(), MAX_BINDLESS_TEXTURES);
+	bool dead[MAX_BINDLESS_TEXTURES] = {};
+	bool any_dead = false;
+	for (uint32_t i = 0; i < live_count; i++) {
+		if (texture_rids[i].is_valid() && !rd->texture_is_valid(texture_rids[i])) {
+			texture_to_slot.erase(texture_rids[i]);
+			texture_rids[i] = RID();
+			free_texture_slots.push_back(i);
+			dead[i] = true;
+			any_dead = true;
+		}
+	}
+	if (!any_dead) {
+		return;
+	}
+	for (uint32_t mi = 0; mi < materials.size(); mi++) {
+		VisbufMaterialDescGpu &m = materials[mi];
+		bool changed = _clear_dead_tex_ref(m.albedo_tex_index, m.flags, MAT_FLAG_HAS_ALBEDO_TEX, dead, live_count);
+		changed |= _clear_dead_tex_ref(m.normal_tex_index, m.flags, MAT_FLAG_HAS_NORMAL_TEX, dead, live_count);
+		changed |= _clear_dead_tex_ref(m.orm_tex_index, m.flags, MAT_FLAG_HAS_ORM_TEX, dead, live_count);
+		if (changed) {
+			material_versions[mi] = 0;
+			dirty_material_min = MIN(dirty_material_min, mi);
+			last_material_epoch = UINT64_MAX;
+		}
+	}
+}
+
 bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shader) {
 	if (materials.is_empty() || p_resolve_shader.is_null()) {
 		return false;
@@ -470,6 +512,20 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shade
 	TextureStorage *ts = TextureStorage::get_singleton();
 	if (!rd || !ts) {
 		return false;
+	}
+
+	const bool resolve_set_valid = bindless_uniform_set.is_valid() && rd->uniform_set_is_valid(bindless_uniform_set);
+	const bool hw_set_valid = hw_bindless_uniform_set.is_valid() && rd->uniform_set_is_valid(hw_bindless_uniform_set);
+	if (!resolve_set_valid) {
+		bindless_uniform_set = RID();
+	}
+	if (!hw_set_valid) {
+		hw_bindless_uniform_set = RID();
+	}
+	const bool need_resolve = bindless_dirty || !resolve_set_valid || bindless_shader != p_resolve_shader;
+	const bool need_hw = p_hw_shader.is_valid() && (hw_bindless_dirty || !hw_set_valid || hw_bindless_shader != p_hw_shader);
+	if (need_resolve || need_hw) {
+		_reclaim_dead_textures();
 	}
 
 	if (material_buffer.is_null()) {
@@ -497,16 +553,6 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shade
 		linear_sampler = rd->sampler_create(ss);
 	}
 
-	const bool resolve_set_valid = bindless_uniform_set.is_valid() && rd->uniform_set_is_valid(bindless_uniform_set);
-	const bool hw_set_valid = hw_bindless_uniform_set.is_valid() && rd->uniform_set_is_valid(hw_bindless_uniform_set);
-	if (!resolve_set_valid) {
-		bindless_uniform_set = RID();
-	}
-	if (!hw_set_valid) {
-		hw_bindless_uniform_set = RID();
-	}
-	const bool need_resolve = bindless_dirty || !resolve_set_valid || bindless_shader != p_resolve_shader;
-	const bool need_hw = p_hw_shader.is_valid() && (hw_bindless_dirty || !hw_set_valid || hw_bindless_shader != p_hw_shader);
 	if (need_resolve || need_hw) {
 		const RID default_white = ts->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 		const uint32_t live_count = MIN(texture_rids.size(), MAX_BINDLESS_TEXTURES);
@@ -514,11 +560,6 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shade
 		tex_ids.resize(MAX_BINDLESS_TEXTURES);
 		RID *dst = tex_ids.ptrw();
 		for (uint32_t i = 0; i < live_count; i++) {
-			if (texture_rids[i].is_valid() && !rd->texture_is_valid(texture_rids[i])) {
-				texture_to_slot.erase(texture_rids[i]);
-				texture_rids[i] = RID();
-				free_texture_slots.push_back(i);
-			}
 			dst[i] = texture_rids[i].is_valid() ? texture_rids[i] : default_white;
 		}
 		for (uint32_t i = live_count; i < MAX_BINDLESS_TEXTURES; i++) {
