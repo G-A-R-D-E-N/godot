@@ -118,6 +118,7 @@ struct DirectionalCascadeCache {
 	real_t bias_scale = 0;
 	Vector2 uv_scale;
 	uint64_t scenario_static_version = 0;
+	uint32_t invalidation_cooldown_frames = 0;
 
 	bool intersects_world_aabb(const AABB &p_aabb) const {
 		const Vector3 c = p_aabb.get_center();
@@ -203,6 +204,7 @@ struct DirectionalCascadeCache {
 		shadow_texel_size = p_args.texel_size;
 		bias_scale = p_args.z_max - p_args.z_min_cam;
 		uv_scale = p_args.uv_scale;
+		invalidation_cooldown_frames = 24;
 	}
 };
 
@@ -693,14 +695,22 @@ struct DirectionalShadowLightCacheSession {
 		args.z_min = p_q.z_min;
 		args.z_max = p_q.z_max;
 		if (!cc.matches(args)) {
-			if (any_rebuilt && cc.valid && cc.scenario_static_version != scenario_version) {
+			if (cc.valid && cc.scenario_static_version != scenario_version) {
 				args.scenario_version = cc.scenario_static_version;
 				if (cc.matches(args)) {
-					cc.apply_hit(r_cascade, p_q);
-					return true;
+					if (any_rebuilt || cc.invalidation_cooldown_frames > 0) {
+						if (cc.invalidation_cooldown_frames > 0) {
+							cc.invalidation_cooldown_frames--;
+						}
+						cc.apply_hit(r_cascade, p_q);
+						return true;
+					}
 				}
 			}
 			return false;
+		}
+		if (cc.invalidation_cooldown_frames > 0) {
+			cc.invalidation_cooldown_frames--;
 		}
 		cc.apply_hit(r_cascade, p_q);
 		return true;
