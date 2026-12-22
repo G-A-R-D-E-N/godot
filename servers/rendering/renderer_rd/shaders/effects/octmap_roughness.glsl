@@ -19,16 +19,17 @@ layout(OCTMAP_FORMAT, set = 1, binding = 0) uniform restrict writeonly image2D d
 
 void main() {
 	uvec2 id = gl_GlobalInvocationID.xy;
-	vec2 inv_source_size = 1.0 / vec2(params.source_size);
 	vec2 inv_dest_size = 1.0 / vec2(params.dest_size);
 	vec2 uv = (vec2(id.xy) + 0.5) * inv_dest_size;
 	if (params.use_direct_write) {
 		if (id.x < params.dest_size && id.y < params.dest_size) {
-			imageStore(dest_octmap, ivec2(id), vec4(texture(source_oct, uv).rgb, 1.0));
+			imageStore(dest_octmap, ivec2(id), vec4(textureLod(source_oct, uv, 0.0).rgb, 1.0));
 		}
 	} else {
 		float roughness2 = params.roughness * params.roughness;
 		float roughness4 = roughness2 * roughness2;
+		float valid_size = float(params.source_size) * params.border_size.y;
+		float sample_scale = (valid_size * valid_size) * 0.25;
 
 		uint scaled_samples = max(uint(float(params.sample_count * 4) * params.roughness), 4);
 
@@ -46,11 +47,11 @@ void main() {
 			float ndotl = L_local.z;
 			if (ndotl > 0.0) {
 				float D = DistributionGGX(NdotH, roughness4);
-				float pdf = D * NdotH / (4.0 * NdotH) + 0.0001;
+				float pdf = D * 0.25 + 0.0001;
 
 				float solid_angle_sample = 1.0 / (float(total_samples) * pdf + 0.0001);
 
-				samples[sample_idx] = vec4(L_local, solid_angle_sample);
+				samples[sample_idx] = vec4(L_local, 0.5 * log2(solid_angle_sample * sample_scale));
 			} else {
 				samples[sample_idx] = vec4(-1.0);
 			}
@@ -74,13 +75,14 @@ void main() {
 				if (ndotl > 0.0) {
 					vec3 L_world = T * s.xyz;
 					vec2 sample_uv = vec3_to_oct_with_border(L_world, params.border_size);
-					float mipLevel = 0.5 * log2(s.w / texel_solid_angle(L_world));
+					float l1 = abs(L_world.x) + abs(L_world.y) + abs(L_world.z);
+					float mipLevel = s.w - 1.5 * log2(l1);
 					sum.rgb += textureLod(source_oct, sample_uv, mipLevel).rgb * ndotl;
 					sum.a += ndotl;
 				}
 			}
 
-			imageStore(dest_octmap, ivec2(id), vec4(sum.rgb / sum.a, 1.0));
+			imageStore(dest_octmap, ivec2(id), vec4(sum.rgb * (1.0 / sum.a), 1.0));
 		}
 	}
 }
