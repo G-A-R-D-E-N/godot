@@ -43,22 +43,24 @@ params;
 
 void main() {
 	vec3 pos = vec3(gl_GlobalInvocationID);
-	float closest_dist = MAX_DISTANCE;
+	float closest_dist_sq = MAX_DISTANCE * MAX_DISTANCE;
 
 	for (uint i = params.offset; i < params.end; i++) {
-		vec3 posu = vec3(uvec3(cell_data.data[i].position & 0x7FF, (cell_data.data[i].position >> 11) & 0x3FF, cell_data.data[i].position >> 21));
-		float dist = length(pos - posu);
-		if (dist < closest_dist) {
-			closest_dist = dist;
+		uint packed_pos = cell_data.data[i].position;
+		vec3 posu = vec3(uvec3(packed_pos & 0x7FFu, (packed_pos >> 11u) & 0x3FFu, packed_pos >> 21u));
+		vec3 diff = pos - posu;
+		float dist_sq = dot(diff, diff);
+		if (dist_sq < closest_dist_sq) {
+			closest_dist_sq = dist_sq;
 		}
 	}
 
 	uint dist_8;
 
-	if (closest_dist < 0.0001) { // same cell
+	if (closest_dist_sq < 1e-8) {
 		dist_8 = 0; //equals to -1
 	} else {
-		dist_8 = clamp(uint(closest_dist), 0, 254) + 1; //conservative, 0 is 1, so <1 is considered solid
+		dist_8 = clamp(uint(sqrt(closest_dist_sq)), 0, 254) + 1;
 	}
 
 	imageStore(sdf_tex, ivec3(gl_GlobalInvocationID), uvec4(dist_8));
