@@ -296,19 +296,10 @@ public:
 
 			real_t len = Math::tan(Math::deg_to_rad(p_spot_aperture)) * radius;
 			// Approximate, probably better to use a cone support function.
-			float max_d = -1e20;
-			float min_d = 1e20;
-#define CONE_MINMAX(m_x, m_y) \
-	{ \
-		float d = -xform.xform(Vector3(len * m_x, len * m_y, -radius)).z; \
-		min_d = MIN(d, min_d); \
-		max_d = MAX(d, max_d); \
-	}
-
-			CONE_MINMAX(1, 1);
-			CONE_MINMAX(-1, 1);
-			CONE_MINMAX(-1, -1);
-			CONE_MINMAX(1, -1);
+			float z_base = xform.basis.rows[2].z * radius - xform.origin.z;
+			float z_ext = (Math::abs(xform.basis.rows[2].x) + Math::abs(xform.basis.rows[2].y)) * len;
+			float min_d = z_base - z_ext;
+			float max_d = z_base + z_ext;
 
 			if (camera_orthogonal) {
 				e.touches_near = min_d < z_near;
@@ -341,12 +332,12 @@ public:
 			for (uint32_t i = 0; i < 3; i++) {
 				float s = xform.basis.rows[i].length();
 				//scale[i] *= s; // lights ignore scale
-				xform.basis.rows[i] /= s;
+				xform.basis.rows[i] *= (1.0f / s);
 			}
 			xform.origin -= xform.basis.get_column(Vector3::AXIS_Z) * scale.z; // translate center to center of box
 
 			float depth = -xform.origin.z;
-			float box_depth = xform.basis.xform_inv(Vector3(0, 0, -1)).abs().dot(scale);
+			float box_depth = Math::abs(xform.basis.rows[2].x) * scale.x + Math::abs(xform.basis.rows[2].y) * scale.y + Math::abs(xform.basis.rows[2].z) * scale.z;
 
 			if (camera_orthogonal) {
 				e.touches_near = (depth - box_depth) < z_near;
@@ -389,10 +380,10 @@ public:
 		for (uint32_t i = 0; i < 3; i++) {
 			float s = xform.basis.rows[i].length();
 			scale[i] *= s;
-			xform.basis.rows[i] /= s;
+			xform.basis.rows[i] *= (1.0f / s);
 		};
 
-		float box_depth = xform.basis.xform_inv(Vector3(0, 0, -1)).abs().dot(scale);
+		float box_depth = Math::abs(xform.basis.rows[2].x) * scale.x + Math::abs(xform.basis.rows[2].y) * scale.y + Math::abs(xform.basis.rows[2].z) * scale.z;
 		float depth = -xform.origin.z;
 
 		if (camera_orthogonal) {
