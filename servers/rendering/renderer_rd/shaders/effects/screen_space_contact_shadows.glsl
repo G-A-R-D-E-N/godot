@@ -54,17 +54,44 @@ vec2 plane_gradient;
 float plane_base;
 float plane_bias;
 
-float occluder_delta(int p_index, int p_offset, float p_start_depth, float p_depth_scale) {
+float occluder_delta_plane(int p_index, int p_offset, float p_start_depth, float p_depth_scale) {
 	float depth_delta = abs(p_start_depth - DepthData[p_index] * p_depth_scale);
-	if (plane_valid) {
-		float raw_depth = RawDepthData[p_index];
-		float depth_on_plane = plane_base + dot(plane_gradient, SampleCenterData[p_index]);
-		float bias = plane_bias * depth_on_plane * clamp(float(p_offset) * (1.0 / PLANE_BIAS_RAMP_SAMPLES), PLANE_BIAS_RAMP_FLOOR, 1.0);
-		if (raw_depth <= DEPTH_FAR || (depth_on_plane > DEPTH_FAR && raw_depth < depth_on_plane + bias)) {
-			depth_delta = 1e10;
-		}
+	float raw_depth = RawDepthData[p_index];
+	float depth_on_plane = plane_base + dot(plane_gradient, SampleCenterData[p_index]);
+	float bias = plane_bias * depth_on_plane * clamp(float(p_offset) * (1.0 / PLANE_BIAS_RAMP_SAMPLES), PLANE_BIAS_RAMP_FLOOR, 1.0);
+	if (raw_depth <= DEPTH_FAR || (depth_on_plane > DEPTH_FAR && raw_depth < depth_on_plane + bias)) {
+		depth_delta = 1e10;
 	}
 	return depth_delta;
+}
+
+void accumulate_shadow_samples(int p_sample_index, float p_start_depth, float p_depth_scale, out float r_hard_shadow, out vec4 r_shadow_value) {
+	r_shadow_value = vec4(1.0);
+	r_hard_shadow = 1.0;
+	const float fade_step = 0.75 / float(FADE_OUT_SAMPLES + 1);
+	if (plane_valid) {
+		for (int i = 0; i < HARD_SHADOW_SAMPLES; i++) {
+			r_hard_shadow = min(r_hard_shadow, occluder_delta_plane(p_sample_index + i, i + 1, p_start_depth, p_depth_scale));
+		}
+		for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
+			r_shadow_value[i & 3] = min(r_shadow_value[i & 3], occluder_delta_plane(p_sample_index + i, i + 1, p_start_depth, p_depth_scale));
+		}
+		for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
+			float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) * fade_step;
+			r_shadow_value[i & 3] = min(r_shadow_value[i & 3], occluder_delta_plane(p_sample_index + i, i + 1, p_start_depth, p_depth_scale) + fade_out);
+		}
+	} else {
+		for (int i = 0; i < HARD_SHADOW_SAMPLES; i++) {
+			r_hard_shadow = min(r_hard_shadow, abs(p_start_depth - DepthData[p_sample_index + i] * p_depth_scale));
+		}
+		for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
+			r_shadow_value[i & 3] = min(r_shadow_value[i & 3], abs(p_start_depth - DepthData[p_sample_index + i] * p_depth_scale));
+		}
+		for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
+			float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) * fade_step;
+			r_shadow_value[i & 3] = min(r_shadow_value[i & 3], abs(p_start_depth - DepthData[p_sample_index + i] * p_depth_scale) + fade_out);
+		}
+	}
 }
 
 float smaller_slope(float p_backward, float p_forward) {
@@ -176,6 +203,8 @@ void main() {
 
 	ivec2 write_xy = ivec2(pixel_pos);
 	vec2 inv_screen_size = 1.0 / vec2(params.screen_size);
+	ivec2 first_neighbor_offset = ivec2(0);
+	float first_neighbor_depth = 0.0;
 	for (int i = 0; i < READ_COUNT; i++) {
 		vec2 read_xy = floor(pixel_pos);
 		float minor_axis = x_major_axis ? pixel_pos.y : pixel_pos.x;
@@ -189,6 +218,10 @@ void main() {
 
 		vec2 uv_neighbor = (vec2(ivec2(read_xy) + neighbor_offset) + 0.5) * inv_screen_size;
 		depths.y = textureLod(depth_buffer, uv_neighbor, 0.0).x;
+		if (i == 0 && ivec2(read_xy) == write_xy) {
+			first_neighbor_offset = neighbor_offset;
+			first_neighbor_depth = depths.y;
+		}
 
 		depth_thickness_scale[i] = abs(DEPTH_FAR - depths.x);
 		bool use_point_filter = abs(depths.x - depths.y) > depth_thickness_scale[i] * BILINEAR_THRESHOLD;
@@ -218,8 +251,10 @@ void main() {
 
 		int idx = (i * WAVE_SIZE) + thread_id;
 		DepthData[idx] = stored_depth;
-		RawDepthData[idx] = depths.x;
-		SampleCenterData[idx] = read_xy + 0.5;
+		if (params.plane_rejection) {
+			RawDepthData[idx] = depths.x;
+			SampleCenterData[idx] = read_xy + 0.5;
+		}
 		if (params.ray_confidence) {
 			if (all(greaterThanEqual(read_xy, vec2(0.0))) && all(lessThan(read_xy, vec2(params.screen_size)))) {
 				atomicMin(ScreenIndexFirst, idx);
@@ -265,10 +300,10 @@ void main() {
 
 	if (params.plane_rejection) {
 		vec2 uv = (vec2(write_xy) + 0.5) * inv_screen_size;
-		float left = textureLod(depth_buffer, uv - vec2(inv_screen_size.x, 0.0), 0.0).x;
-		float right = textureLod(depth_buffer, uv + vec2(inv_screen_size.x, 0.0), 0.0).x;
-		float top = textureLod(depth_buffer, uv - vec2(0.0, inv_screen_size.y), 0.0).x;
-		float bottom = textureLod(depth_buffer, uv + vec2(0.0, inv_screen_size.y), 0.0).x;
+		float left = first_neighbor_offset == ivec2(-1, 0) ? first_neighbor_depth : textureLod(depth_buffer, uv - vec2(inv_screen_size.x, 0.0), 0.0).x;
+		float right = first_neighbor_offset == ivec2(1, 0) ? first_neighbor_depth : textureLod(depth_buffer, uv + vec2(inv_screen_size.x, 0.0), 0.0).x;
+		float top = first_neighbor_offset == ivec2(0, -1) ? first_neighbor_depth : textureLod(depth_buffer, uv - vec2(0.0, inv_screen_size.y), 0.0).x;
+		float bottom = first_neighbor_offset == ivec2(0, 1) ? first_neighbor_depth : textureLod(depth_buffer, uv + vec2(0.0, inv_screen_size.y), 0.0).x;
 		plane_gradient = vec2(smaller_slope(sampling_depth[0] - left, right - sampling_depth[0]), smaller_slope(sampling_depth[0] - top, bottom - sampling_depth[0]));
 		plane_base = sampling_depth[0] - dot(plane_gradient, vec2(write_xy) + 0.5);
 		plane_bias = 0.25 * params.surface_thickness;
@@ -276,26 +311,9 @@ void main() {
 	}
 
 	int sample_index = thread_id + 1;
-	vec4 shadow_value = vec4(1.0);
-	float hard_shadow = 1.0;
-
-	for (int i = 0; i < HARD_SHADOW_SAMPLES; i++) {
-		float depth_delta = occluder_delta(sample_index + i, i + 1, start_depth, depth_scale);
-		hard_shadow = min(hard_shadow, depth_delta);
-	}
-
-	// Main averaged samples — accumulated into 4 buckets to soften aliasing
-	for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
-		float depth_delta = occluder_delta(sample_index + i, i + 1, start_depth, depth_scale);
-		shadow_value[i & 3] = min(shadow_value[i & 3], depth_delta);
-	}
-
-	// Fade out samples — push distant shadow edge toward lit
-	for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
-		float depth_delta = occluder_delta(sample_index + i, i + 1, start_depth, depth_scale);
-		float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) / float(FADE_OUT_SAMPLES + 1) * 0.75;
-		shadow_value[i & 3] = min(shadow_value[i & 3], depth_delta + fade_out);
-	}
+	vec4 shadow_value;
+	float hard_shadow;
+	accumulate_shadow_samples(sample_index, start_depth, depth_scale, hard_shadow, shadow_value);
 
 	// Increase base shadow contrast
 	shadow_value = clamp(shadow_value * 2.0 - 1, 0.0, 1.0);
