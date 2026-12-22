@@ -102,9 +102,31 @@ private:
 		Vector<RID> variants;
 		Vector<bool> variant_compiled;
 		Vector<bool> variant_failed;
+		struct LazyPrecompileMask {
+			static constexpr int WORD_COUNT = 5;
+			static constexpr int MAX_VARIANTS = WORD_COUNT * 64;
+			std::atomic<uint64_t> words[WORD_COUNT] = { { 0 }, { 0 }, { 0 }, { 0 }, { 0 } };
+			LazyPrecompileMask() = default;
+			LazyPrecompileMask(const LazyPrecompileMask &) {}
+			LazyPrecompileMask &operator=(const LazyPrecompileMask &) { return *this; }
+			void set(int p_v) {
+				if (p_v >= 0 && p_v < MAX_VARIANTS) {
+					words[p_v >> 6].fetch_or(uint64_t(1) << (p_v & 63), std::memory_order_release);
+				}
+			}
+			void clear(int p_v) {
+				if (p_v >= 0 && p_v < MAX_VARIANTS) {
+					words[p_v >> 6].fetch_and(~(uint64_t(1) << (p_v & 63)), std::memory_order_release);
+				}
+			}
+			bool is_set(int p_v) const {
+				return p_v >= 0 && p_v < MAX_VARIANTS && (words[p_v >> 6].load(std::memory_order_acquire) & (uint64_t(1) << (p_v & 63))) != 0;
+			}
+		};
+
 		LazyPrecompileSlot *lazy_precompile_slots = nullptr;
 		uint32_t lazy_precompile_slot_count = 0;
-		std::atomic<uint64_t> lazy_precompile_pending_mask[2] = { { 0 }, { 0 } };
+		LazyPrecompileMask lazy_precompile_pending;
 
 		bool valid;
 		bool creation_group_failed = false;
