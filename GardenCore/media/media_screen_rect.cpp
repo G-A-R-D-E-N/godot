@@ -48,28 +48,57 @@ bool project_media_screen_rect(
 		return true;
 	}
 
-	float min_u = 1.0e9f;
-	float min_v = 1.0e9f;
-	float max_u = -1.0e9f;
-	float max_v = -1.0e9f;
+	const Vector3 o = p_box_to_view.origin;
+	const Vector3 ax = p_box_to_view.basis.get_column(0) * p_size.x;
+	const Vector3 ay = p_box_to_view.basis.get_column(1) * p_size.y;
+	const Vector3 az = p_box_to_view.basis.get_column(2) * p_size.z;
+
+	const auto proj_xyw = [&p_proj](const Vector3 &p_v, float p_w) -> Vector3 {
+		return Vector3(
+				p_proj.columns[0][0] * p_v.x + p_proj.columns[1][0] * p_v.y + p_proj.columns[2][0] * p_v.z + p_proj.columns[3][0] * p_w,
+				p_proj.columns[0][1] * p_v.x + p_proj.columns[1][1] * p_v.y + p_proj.columns[2][1] * p_v.z + p_proj.columns[3][1] * p_w,
+				p_proj.columns[0][3] * p_v.x + p_proj.columns[1][3] * p_v.y + p_proj.columns[2][3] * p_v.z + p_proj.columns[3][3] * p_w);
+	};
+
+	const Vector3 c000 = proj_xyw(o, 1.0f);
+	const Vector3 dx = proj_xyw(ax, 0.0f);
+	const Vector3 dy = proj_xyw(ay, 0.0f);
+	const Vector3 dz = proj_xyw(az, 0.0f);
+
+	const Vector3 corners[8] = {
+		c000,
+		c000 + dx,
+		c000 + dy,
+		c000 + dx + dy,
+		c000 + dz,
+		c000 + dx + dz,
+		c000 + dy + dz,
+		c000 + dx + dy + dz,
+	};
+
+	float min_nx = 1.0e9f;
+	float min_ny = 1.0e9f;
+	float max_nx = -1.0e9f;
+	float max_ny = -1.0e9f;
 
 	for (int c = 0; c < 8; c++) {
-		const Vector3 local_corner(
-				(c & 1) ? p_size.x : 0.0,
-				(c & 2) ? p_size.y : 0.0,
-				(c & 4) ? p_size.z : 0.0);
-		const Vector3 view_corner = p_box_to_view.xform(local_corner);
-		const Vector4 clip = p_proj.xform(Vector4(view_corner.x, view_corner.y, view_corner.z, 1.0f));
-		if (clip.w <= 1.0e-4f) {
+		const float w = corners[c].z;
+		if (w <= 1.0e-4f) {
 			return true;
 		}
-		const float u = (clip.x / clip.w) * 0.5f + 0.5f;
-		const float v = (clip.y / clip.w) * 0.5f + 0.5f;
-		min_u = MIN(min_u, u);
-		min_v = MIN(min_v, v);
-		max_u = MAX(max_u, u);
-		max_v = MAX(max_v, v);
+		const float inv_w = 1.0f / w;
+		const float nx = corners[c].x * inv_w;
+		const float ny = corners[c].y * inv_w;
+		min_nx = MIN(min_nx, nx);
+		min_ny = MIN(min_ny, ny);
+		max_nx = MAX(max_nx, nx);
+		max_ny = MAX(max_ny, ny);
 	}
+
+	const float min_u = min_nx * 0.5f + 0.5f;
+	const float min_v = min_ny * 0.5f + 0.5f;
+	const float max_u = max_nx * 0.5f + 0.5f;
+	const float max_v = max_ny * 0.5f + 0.5f;
 
 	if (max_u < 0.0f || min_u > 1.0f || max_v < 0.0f || min_v > 1.0f) {
 		return false;
