@@ -269,7 +269,7 @@ void FxServer::_frame_pre_draw() {
 	double step = MIN(raw_step, 0.1);
 	bool active = false;
 	Packet packet;
-	packet.freed = freed_ids;
+	packet.freed = std::move(freed_ids);
 	freed_ids.clear();
 	float lod_scale = MAX(GLOBAL_GET_CACHED(float, "rendering/garden_fx/lod_distance_scale"), 0.0f);
 	float lod_floor = CLAMP(GLOBAL_GET_CACHED(float, "rendering/garden_fx/lod_min_spawn_scale"), 0.0f, 1.0f);
@@ -295,6 +295,10 @@ void FxServer::_frame_pre_draw() {
 		}
 		if (inst->emitters.is_empty()) {
 			continue;
+		}
+		if (packet.emitters.is_empty()) {
+			packet.emitters.reserve(instances.size());
+			packet.frames.reserve(instances.size());
 		}
 		double scale = double(inst->speed_scale) * (inst->system.is_valid() ? double(inst->system->get_speed_scale()) : 1.0);
 		double dt = inst->paused ? 0.0 : step * scale;
@@ -451,7 +455,7 @@ void FxServer::_frame_pre_draw() {
 	}
 	{
 		MutexLock lock(queue_mutex);
-		queue.push_back(packet);
+		queue.push_back(std::move(packet));
 	}
 	RenderingServer::get_singleton()->call_on_render_thread(callable_mp(this, &FxServer::_render_frame));
 }
@@ -519,7 +523,7 @@ void FxServer::_render_frame() {
 		if (queue.is_empty()) {
 			return;
 		}
-		packet = queue[0];
+		packet = std::move(queue[0]);
 		queue.remove_at(0);
 	}
 	RenderingDevice *rd = RD::get_singleton();
@@ -565,8 +569,9 @@ void FxServer::_render_frame() {
 		RID accum;
 		SplatPushGPU splat_push = {};
 	};
-	LocalVector<Prepared> prepared;
-	prepared.resize(packet.emitters.size());
+	thread_local LocalVector<Prepared> prepared;
+	prepared.clear();
+	prepared.resize_initialized(packet.emitters.size());
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	RendererRD::MediaRenderer *media = RendererRD::MediaRenderer::get_singleton();
 	RID sim = sim_shader->version_get_shader(sim_version, SIM_VARIANT_SIM);
@@ -584,9 +589,6 @@ void FxServer::_render_frame() {
 	for (uint32_t i = 0; i < packet.emitters.size(); i++) {
 		const PacketEmitter &pe = packet.emitters[i];
 		Prepared &pr = prepared[i];
-		if (!render_emitters.has(pe.id)) {
-			render_emitters.insert(pe.id, RenderEmitter());
-		}
 		RenderEmitter &re = render_emitters[pe.id];
 		bool fresh = false;
 		if (re.particles.is_null() || re.capacity != pe.capacity) {
@@ -756,6 +758,9 @@ void FxServer::instance_set_system(RID p_instance, const Ref<FxSystem> &p_system
 void FxServer::instance_set_transform(RID p_instance, const Transform3D &p_transform) {
 	Instance *inst = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(inst);
+	if (inst->anchored && inst->transform == p_transform) {
+		return;
+	}
 	inst->transform = p_transform;
 	if (!inst->anchored) {
 		inst->anchor = p_transform.origin;
@@ -797,6 +802,9 @@ void FxServer::instance_set_emitting(RID p_instance, bool p_emitting) {
 void FxServer::instance_set_visible(RID p_instance, bool p_visible) {
 	Instance *inst = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(inst);
+	if (inst->visible == p_visible) {
+		return;
+	}
 	inst->visible = p_visible;
 	_update_rs(inst);
 }
