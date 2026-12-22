@@ -30,7 +30,9 @@ void get_sample(ivec2 sample_pos, inout float depth, inout float min_depth, inou
 		depth = sample_depth;
 		winner_sample_pos = sample_pos;
 	}
+#if !defined(MODE_NORMAL_ONLY) && defined(MODE_MINMAX)
 	min_depth = min(min_depth, sample_depth);
+#endif
 }
 
 void main() {
@@ -40,26 +42,27 @@ void main() {
 		return;
 	}
 
-	ivec2 sample_pos = pixel_pos * 2 + ivec2(0, 0);
-	float depth = texelFetch(source_depth, sample_pos, 0).x;
+	ivec2 base_pos = pixel_pos << 1;
+	ivec2 sample_pos = base_pos;
+	float depth = texelFetch(source_depth, base_pos, 0).x;
 	float min_depth = depth;
 
-	get_sample(pixel_pos * 2 + ivec2(1, 0), depth, min_depth, sample_pos);
-	get_sample(pixel_pos * 2 + ivec2(0, 1), depth, min_depth, sample_pos);
-	get_sample(pixel_pos * 2 + ivec2(1, 1), depth, min_depth, sample_pos);
+	get_sample(base_pos + ivec2(1, 0), depth, min_depth, sample_pos);
+	get_sample(base_pos + ivec2(0, 1), depth, min_depth, sample_pos);
+	get_sample(base_pos + ivec2(1, 1), depth, min_depth, sample_pos);
 
 #ifdef MODE_ODD_WIDTH
-	get_sample(pixel_pos * 2 + ivec2(2, 0), depth, min_depth, sample_pos);
-	get_sample(pixel_pos * 2 + ivec2(2, 1), depth, min_depth, sample_pos);
+	get_sample(base_pos + ivec2(2, 0), depth, min_depth, sample_pos);
+	get_sample(base_pos + ivec2(2, 1), depth, min_depth, sample_pos);
 #endif
 
 #ifdef MODE_ODD_HEIGHT
-	get_sample(pixel_pos * 2 + ivec2(0, 2), depth, min_depth, sample_pos);
-	get_sample(pixel_pos * 2 + ivec2(1, 2), depth, min_depth, sample_pos);
+	get_sample(base_pos + ivec2(0, 2), depth, min_depth, sample_pos);
+	get_sample(base_pos + ivec2(1, 2), depth, min_depth, sample_pos);
 #endif
 
 #if defined(MODE_ODD_WIDTH) && defined(MODE_ODD_HEIGHT)
-	get_sample(pixel_pos * 2 + ivec2(2, 2), depth, min_depth, sample_pos);
+	get_sample(base_pos + ivec2(2, 2), depth, min_depth, sample_pos);
 #endif
 
 #ifndef MODE_NORMAL_ONLY
