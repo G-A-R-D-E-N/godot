@@ -513,7 +513,10 @@ void main() {
 			vec3 trace_origin = compute_view_pos(vec3((vec2(trace_pixel) + 0.5) / vec2(params.trace_size), trace_depth));
 			vec3 trace_normal = ssgi_safe_normalize(texelFetch(source_normal_roughness_trace, trace_pixel, 0).xyz * 2.0 - 1.0, normal);
 			float plane_distance = abs(dot(normal, trace_origin - pos)) / view_depth;
-			float geometry = (1.0 - smoothstep(0.005, 0.03, plane_distance)) * pow(clamp(dot(normal, trace_normal), 0.0, 1.0), 8.0);
+			float ndt = clamp(dot(normal, trace_normal), 0.0, 1.0);
+			float ndt2 = ndt * ndt;
+			float ndt4 = ndt2 * ndt2;
+			float geometry = (1.0 - smoothstep(0.005, 0.03, plane_distance)) * (ndt4 * ndt4);
 			if (geometry <= 0.0) {
 				continue;
 			}
