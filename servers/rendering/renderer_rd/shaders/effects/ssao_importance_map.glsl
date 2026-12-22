@@ -63,27 +63,18 @@ void main() {
 	float maxV = 0.0;
 	for (int i = 0; i < 4; i++) {
 		vec4 vals = textureGather(source_texture, vec3(base_uv, i));
-
-		// apply the same modifications that would have been applied in the main shader
-		vals = params.intensity * vals;
-
-		vals = 1 - vals;
-
-		vals = pow(clamp(vals, 0.0, 1.0), vec4(params.power));
-
+		vals = clamp(1.0 - params.intensity * vals, 0.0, 1.0);
 		maxV = max(maxV, max(max(vals.x, vals.y), max(vals.z, vals.w)));
 		minV = min(minV, min(min(vals.x, vals.y), min(vals.z, vals.w)));
 	}
 
-	float min_max_diff = maxV - minV;
+	float min_max_diff = abs(pow(maxV, params.power) - pow(minV, params.power));
 
 	imageStore(dest_image, ssC, vec4(pow(clamp(min_max_diff * 2.0, 0.0, 1.0), 0.8)));
 #endif
 
 #ifdef PROCESS_MAPA
 	vec2 uv = (vec2(ssC) + 0.5f) * params.half_screen_pixel_size * 2.0;
-
-	float center = textureLod(source_importance, uv, 0.0).x;
 
 	vec2 half_pixel = params.half_screen_pixel_size;
 
@@ -100,8 +91,6 @@ void main() {
 
 #ifdef PROCESS_MAPB
 	vec2 uv = (vec2(ssC) + 0.5f) * params.half_screen_pixel_size * 2.0;
-
-	float center = textureLod(source_importance, uv, 0.0).x;
 
 	vec2 half_pixel = params.half_screen_pixel_size;
 
