@@ -607,6 +607,17 @@ uint64_t SceneShaderForwardClustered::ShaderData::get_vertex_input_mask(Pipeline
 	return input_mask;
 }
 
+bool SceneShaderForwardClustered::ShaderData::is_variant_ready(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) {
+	uint16_t shader_version = _get_shader_version(p_pipeline_version, p_color_pass_flags, p_ubershader);
+	if (vertex_input_masks[shader_version].load(std::memory_order_relaxed) != 0) {
+		return true;
+	}
+	if (version.is_null() || !SceneShaderForwardClustered::singleton) {
+		return false;
+	}
+	return SceneShaderForwardClustered::singleton->shader.version_is_variant_ready(version, shader_version);
+}
+
 bool SceneShaderForwardClustered::ShaderData::is_valid() const {
 	if (version.is_valid()) {
 		ERR_FAIL_NULL_V(SceneShaderForwardClustered::singleton, false);

@@ -310,6 +310,21 @@ public:
 
 	bool version_is_valid(RID p_version);
 
+	_FORCE_INLINE_ bool version_is_variant_ready(RID p_version, int p_variant) {
+		if (!per_variant_lazy) {
+			return true;
+		}
+		if (p_variant < 0 || p_variant >= variant_defines.size() || !variants_enabled[p_variant]) {
+			return false;
+		}
+		Version *version = version_owner.get_or_null(p_version);
+		if (!version) {
+			return false;
+		}
+		MutexLock lock(*version->mutex);
+		return !version->dirty && version->valid && version->variant_compiled.size() > p_variant && version->variant_compiled[p_variant];
+	}
+
 	bool version_free(RID p_version);
 
 	void set_per_variant_lazy(bool p_enable) { per_variant_lazy = p_enable; }
