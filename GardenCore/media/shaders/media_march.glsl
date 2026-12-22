@@ -1451,6 +1451,9 @@ vec3 media_ms_radiance(uint p_v, vec3 p_box, vec3 p_size, vec3 p_dir_box, float 
 	vec3 to_grid = float(n) / p_size;
 	vec3 u = p_box * to_grid - 0.5;
 	vec4 value = media_ms_sample(p_v, n, u);
+	if (p_g == 0.0 || value.w == 0.0 || value.rgb == vec3(0.0)) {
+		return value.rgb * MEDIUM_INV_4PI;
+	}
 	float half_step = 0.5 / max(to_grid.x, max(to_grid.y, to_grid.z));
 	vec3 du = p_dir_box * to_grid * half_step;
 	vec3 slope = (media_ms_sample(p_v, n, u + du).rgb - media_ms_sample(p_v, n, u - du).rgb) / (2.0 * half_step);
@@ -1580,14 +1583,16 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 		bounds[bound_count++] = enter[i];
 		bounds[bound_count++] = leave[i];
 	}
-	for (uint i = 1u; i < bound_count; i++) {
-		float key = bounds[i];
-		int j = int(i) - 1;
-		while (j >= 0 && bounds[j] > key) {
-			bounds[j + 1] = bounds[j];
-			j--;
+	if (n > 1u) {
+		for (uint i = 1u; i < bound_count; i++) {
+			float key = bounds[i];
+			int j = int(i) - 1;
+			while (j >= 0 && bounds[j] > key) {
+				bounds[j + 1] = bounds[j];
+				j--;
+			}
+			bounds[j + 1] = key;
 		}
-		bounds[j + 1] = key;
 	}
 
 	float jitter = fract(52.9829189 * fract(dot(vec2(p_pixel) + 5.588238 * float(params.frame % 64u), vec2(0.06711056, 0.00583715))));
@@ -1639,10 +1644,10 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 			vec3 lamp_box = vec3(0.0);
 			float lamp_weight = 0.0;
 			vec3 eroded_emission = vec3(0.0);
-			for (uint i = 0u; i < n; i++) {
-				if ((mask & (1u << i)) == 0u) {
-					continue;
-				}
+			uint active_mask = mask;
+			while (active_mask != 0u) {
+				uint i = uint(findLSB(active_mask));
+				active_mask &= active_mask - 1u;
 				uint v = ids[i];
 				MediaViewInstance vi = view_instances.data[v];
 				uint index = uint(vi.extent.w);
@@ -1673,7 +1678,7 @@ bool media_march_pixel(ivec2 p_pixel, out vec3 r_transmittance, out vec4 r_fog, 
 					ambient_in += m.sigma_s.rgb * density * amb.rgb;
 					step_vis_sum += density * amb.w;
 					step_vis_weight += density;
-					if (params.ms_grid != 0u) {
+					if (params.ms_grid != 0u && max3(m.sigma_s.rgb) > 0.0) {
 						ambient_in += m.sigma_s.rgb * density * media_ms_radiance(v, pb, vi.extent.xyz, media_box_direction(vi, -ray_dir), medium_moments(m).x);
 					}
 					float weight = density * medium_luminance(m.sigma_s.rgb);
