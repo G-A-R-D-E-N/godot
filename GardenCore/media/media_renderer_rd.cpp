@@ -925,9 +925,6 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	rd->compute_list_end();
 	RD::get_singleton()->draw_command_end_label();
 
-	if (in_frustum_count == 0) {
-		return;
-	}
 	auto dispatch_screen = [&](Span<char> p_label, MarchVariant p_variant, MediaGroupRect p_rect) {
 		if (p_rect.is_empty()) {
 			return;
