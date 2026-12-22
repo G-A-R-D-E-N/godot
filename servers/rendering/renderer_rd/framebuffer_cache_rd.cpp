@@ -44,7 +44,7 @@ void FramebufferCacheRD::_invalidate(Cache *p_cache) {
 		p_cache->prev->next = p_cache->next;
 	} else {
 		// At beginning of table
-		uint32_t table_idx = p_cache->hash % HASH_TABLE_SIZE;
+		uint32_t table_idx = p_cache->hash & HASH_TABLE_MASK;
 		hash_table[table_idx] = p_cache->next;
 	}
 
