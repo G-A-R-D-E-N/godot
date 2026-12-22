@@ -311,6 +311,7 @@ void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 	if (!p_adaptive_base && (p_quality_level >= SSAO_DEPTH_BASED_EDGES_ENABLE_AT_QUALITY_PRESET)) {
 		edgesLRTB = calculate_edges(pix_z, pix_left_z, pix_right_z, pix_top_z, pix_bottom_z);
 	}
+	vec4 depth_edgesLRTB = edgesLRTB;
 
 	if (!p_adaptive_base && (p_quality_level >= SSAO_NORMAL_BASED_EDGES_ENABLE_AT_QUALITY_PRESET)) {
 		vec3 neighbour_normal_left = load_normal(ivec2(full_res_coord), ivec2(-2, 0));
@@ -361,7 +362,7 @@ void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 			additional_obscurance.z = calculate_pixel_obscurance(pixel_normal, pixel_top_delta, modified_fallof_sq);
 			additional_obscurance.w = calculate_pixel_obscurance(pixel_normal, pixel_bottom_delta, modified_fallof_sq);
 
-			obscurance_sum += params.detail_intensity * dot(additional_obscurance, edgesLRTB);
+			obscurance_sum += params.detail_intensity * dot(additional_obscurance, depth_edgesLRTB);
 		}
 	}
 
