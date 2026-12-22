@@ -36,14 +36,14 @@ class RID {
 	uint64_t id = 0;
 
 public:
-	RID() = default;
-	explicit RID(uint64_t p_id) :
+	constexpr RID() = default;
+	explicit constexpr RID(uint64_t p_id) :
 			id(p_id) {}
 
-	bool is_valid() const { return id != 0; }
-	bool is_null() const { return id == 0; }
-	uint64_t get_id() const { return id; }
+	constexpr bool is_valid() const { return id != 0; }
+	constexpr bool is_null() const { return id == 0; }
+	constexpr uint64_t get_id() const { return id; }
 
-	bool operator==(const RID &p_o) const { return id == p_o.id; }
-	bool operator!=(const RID &p_o) const { return id != p_o.id; }
+	constexpr bool operator==(const RID &p_o) const { return id == p_o.id; }
+	constexpr bool operator!=(const RID &p_o) const { return id != p_o.id; }
 };

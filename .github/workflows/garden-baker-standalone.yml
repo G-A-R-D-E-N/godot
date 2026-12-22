@@ -62,7 +62,14 @@ jobs:
             garden_baker_hlod_bake_v1 \
             garden_baker_hair_bake_v1 \
             garden_baker_skin_tint_batch_v1 \
-            garden_baker_npc_rig_batch_v1; do
+            garden_baker_npc_rig_batch_v1 \
+            garden_baker_hair_scalp_cap_v1 \
+            garden_baker_hair_skin_project_v1 \
+            garden_baker_skin_scatter_v1 \
+            garden_baker_skin_weld_v1 \
+            garden_baker_cloth_bake_v1 \
+            garden_baker_inject_rig_tints_tscn_v1 \
+            garden_baker_pack_rig_gpak_v1; do
             grep -q " T ${sym}$" build-baker/symbols.txt
           done
 
@@ -73,6 +80,7 @@ jobs:
           ./build-baker/garden_baker_smoke_meshes_gaps
           ./build-baker/garden_baker_smoke_world
           ./build-baker/garden_baker_smoke_rigs_hair
+          ./build-baker/garden_baker_smoke_rigs_hair_gaps
 
   build-windows-mingw:
     name: Build & verify garden_baker.dll (MinGW-w64 x86_64)
@@ -132,7 +140,14 @@ jobs:
             garden_baker_hlod_bake_v1 \
             garden_baker_hair_bake_v1 \
             garden_baker_skin_tint_batch_v1 \
-            garden_baker_npc_rig_batch_v1; do
+            garden_baker_npc_rig_batch_v1 \
+            garden_baker_hair_scalp_cap_v1 \
+            garden_baker_hair_skin_project_v1 \
+            garden_baker_skin_scatter_v1 \
+            garden_baker_skin_weld_v1 \
+            garden_baker_cloth_bake_v1 \
+            garden_baker_inject_rig_tints_tscn_v1 \
+            garden_baker_pack_rig_gpak_v1; do
             grep -qE "^[[:space:]]+\[[[:space:]]*[0-9]+\][[:space:]]+(\+base\[[[:space:]]*[0-9]+\][[:space:]]+[0-9a-fA-F]+[[:space:]]+)?${sym}[[:space:]]*$" build-baker-win/objdump.txt || {
               echo "::error::Missing exported symbol: ${sym}"
               exit 1
