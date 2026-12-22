@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/math/math_defs.h"
+#include "core/math/math_funcs.h"
 #include "core/typedefs.h"
 
 #include <cmath>
@@ -267,6 +268,14 @@ struct Color {
 	constexpr Color() = default;
 	constexpr Color(float p_r, float p_g, float p_b, float p_a = 1.0f) :
 			r(p_r), g(p_g), b(p_b), a(p_a) {}
+
+	Color srgb_to_linear() const {
+		return Color(
+				r < 0.04045f ? r * (1.0f / 12.92f) : std::pow((r + 0.055f) * (1.0f / 1.055f), 2.4f),
+				g < 0.04045f ? g * (1.0f / 12.92f) : std::pow((g + 0.055f) * (1.0f / 1.055f), 2.4f),
+				b < 0.04045f ? b * (1.0f / 12.92f) : std::pow((b + 0.055f) * (1.0f / 1.055f), 2.4f),
+				a);
+	}
 
 	bool operator==(const Color &p_o) const { return r == p_o.r && g == p_o.g && b == p_o.b && a == p_o.a; }
 	bool operator!=(const Color &p_o) const { return !(*this == p_o); }

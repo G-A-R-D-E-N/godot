@@ -290,7 +290,14 @@ int test_nif_convert() {
 	}
 	garden_baker_free_string(out);
 
-	const char *miss_req = "{\"radicle_lib_path\":\"/nonexistent/libradicle.so\",\"specs\":[{\"virtual_path\":\"meshes/test.scn\"}]}";
+	const char *no_bytes_req = "{\"radicle_lib_path\":\"/nonexistent/libradicle.so\",\"specs\":[{\"virtual_path\":\"meshes/test.scn\"}]}";
+	if (garden_baker_nif_convert_batch_v1(no_bytes_req, &out) == 0 || !expect_contains("nif_no_bytes", out, "nif_bytes_base64")) {
+		garden_baker_free_string(out);
+		return 1;
+	}
+	garden_baker_free_string(out);
+
+	const char *miss_req = "{\"radicle_lib_path\":\"/nonexistent/libradicle.so\",\"specs\":[{\"virtual_path\":\"meshes/test.scn\",\"nif_bytes_base64\":\"TklG\"}]}";
 	const int32_t rc = garden_baker_nif_convert_batch_v1(miss_req, &out);
 	const bool ok = rc != 0 && expect_contains("nif_fallback", out, "\"fallback\":true");
 	garden_baker_free_string(out);

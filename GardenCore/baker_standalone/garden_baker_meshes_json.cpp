@@ -107,17 +107,60 @@ bool read_f32_array(const Variant &p_val, PackedFloat32Array &r_out, std::string
 	return true;
 }
 
-Dictionary clone_dict_basic(const Dictionary &p_src) {
+Dictionary clone_dict_basic(const Dictionary &p_src, const char *p_skip_key = nullptr) {
 	Dictionary dst;
 	const Array keys = p_src.keys();
 	for (int64_t i = 0; i < keys.size(); i++) {
+		if (p_skip_key != nullptr && String(keys[i]) == p_skip_key) {
+			continue;
+		}
 		dst[keys[i]] = p_src[keys[i]];
 	}
 	return dst;
 }
 
-bool convert_gi_hint(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
-	r_out = clone_dict_basic(p_raw);
+bool coerce_vec2_field(Dictionary &r_dict, const char *p_key, std::string &r_err) {
+	if (!r_dict.has(p_key) || r_dict[p_key].get_type() != Variant::ARRAY) {
+		return true;
+	}
+	const Array a = r_dict[p_key];
+	if (a.size() != 2 || !is_numeric(a[0]) || !is_numeric(a[1])) {
+		r_err = std::string(p_key) + " must be a 2-number array";
+		return false;
+	}
+	r_dict[p_key] = Vector2(static_cast<real_t>(double(a[0])), static_cast<real_t>(double(a[1])));
+	return true;
+}
+
+bool coerce_vec3_field(Dictionary &r_dict, const char *p_key, std::string &r_err) {
+	if (!r_dict.has(p_key) || r_dict[p_key].get_type() != Variant::ARRAY) {
+		return true;
+	}
+	const Array a = r_dict[p_key];
+	if (a.size() != 3 || !is_numeric(a[0]) || !is_numeric(a[1]) || !is_numeric(a[2])) {
+		r_err = std::string(p_key) + " must be a 3-number array";
+		return false;
+	}
+	r_dict[p_key] = Vector3(static_cast<real_t>(double(a[0])), static_cast<real_t>(double(a[1])), static_cast<real_t>(double(a[2])));
+	return true;
+}
+
+bool coerce_color_field(Dictionary &r_dict, const char *p_key, std::string &r_err) {
+	if (!r_dict.has(p_key) || r_dict[p_key].get_type() != Variant::ARRAY) {
+		return true;
+	}
+	const Array a = r_dict[p_key];
+	if ((a.size() != 3 && a.size() != 4) || !is_numeric(a[0]) || !is_numeric(a[1]) || !is_numeric(a[2]) || (a.size() == 4 && !is_numeric(a[3]))) {
+		r_err = std::string(p_key) + " must be a 3- or 4-number color array";
+		return false;
+	}
+	const float alpha = (a.size() == 4) ? static_cast<float>(double(a[3])) : 1.0f;
+	r_dict[p_key] = Color(static_cast<float>(double(a[0])), static_cast<float>(double(a[1])), static_cast<float>(double(a[2])), alpha);
+	return true;
+}
+
+bool convert_gi_hint(const Dictionary &p_raw, bool p_is_emission, Dictionary &r_out, std::string &r_err) {
+	r_out = clone_dict_basic(p_raw, "rgba8_base64");
 	if (p_raw.has("rgba8_base64")) {
 		PackedByteArray bytes;
 		if (!decode_b64_field(p_raw, "rgba8_base64", bytes, r_err)) {
@@ -125,7 +168,13 @@ bool convert_gi_hint(const Dictionary &p_raw, Dictionary &r_out, std::string &r_
 		}
 		r_out["rgba8"] = bytes;
 	}
-	return true;
+	if (!coerce_vec2_field(r_out, "uv_offset", r_err) || !coerce_vec2_field(r_out, "uv_scale", r_err)) {
+		return false;
+	}
+	if (p_is_emission) {
+		return coerce_vec3_field(r_out, "tint_linear", r_err);
+	}
+	return coerce_vec2_field(r_out, "opacity_range", r_err) && coerce_color_field(r_out, "tint_linear", r_err);
 }
 
 bool convert_piece_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
@@ -153,7 +202,7 @@ bool convert_piece_spec(const Dictionary &p_raw, Dictionary &r_out, std::string 
 	}
 	if (p_raw.has("gi_albedo_hint") && p_raw["gi_albedo_hint"].get_type() == Variant::DICTIONARY) {
 		Dictionary hint;
-		if (!convert_gi_hint(Dictionary(p_raw["gi_albedo_hint"]), hint, r_err)) {
+		if (!convert_gi_hint(Dictionary(p_raw["gi_albedo_hint"]), false, hint, r_err)) {
 			return false;
 		}
 		r_out["gi_albedo_hint"] = hint;
@@ -163,16 +212,19 @@ bool convert_piece_spec(const Dictionary &p_raw, Dictionary &r_out, std::string 
 
 bool convert_part_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
 	r_out = clone_dict_basic(p_raw);
+	if (!coerce_color_field(r_out, "emission_color", r_err)) {
+		return false;
+	}
 	if (p_raw.has("gi_albedo_hint") && p_raw["gi_albedo_hint"].get_type() == Variant::DICTIONARY) {
 		Dictionary hint;
-		if (!convert_gi_hint(Dictionary(p_raw["gi_albedo_hint"]), hint, r_err)) {
+		if (!convert_gi_hint(Dictionary(p_raw["gi_albedo_hint"]), false, hint, r_err)) {
 			return false;
 		}
 		r_out["gi_albedo_hint"] = hint;
 	}
 	if (p_raw.has("gi_emission_hint") && p_raw["gi_emission_hint"].get_type() == Variant::DICTIONARY) {
 		Dictionary hint;
-		if (!convert_gi_hint(Dictionary(p_raw["gi_emission_hint"]), hint, r_err)) {
+		if (!convert_gi_hint(Dictionary(p_raw["gi_emission_hint"]), true, hint, r_err)) {
 			return false;
 		}
 		r_out["gi_emission_hint"] = hint;
@@ -284,7 +336,7 @@ bool extract_specs_array(const Dictionary &p_req, Array &r_raw_specs, std::strin
 }
 
 bool convert_dds_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
-	r_out = clone_dict_basic(p_raw);
+	r_out = clone_dict_basic(p_raw, "dds_bytes_base64");
 	if (!p_raw.has("dds_bytes_base64")) {
 		r_err = "DDS spec missing required 'dds_bytes_base64'";
 		return false;
@@ -297,18 +349,24 @@ bool convert_dds_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r
 }
 
 bool convert_openpbr_spec(const Dictionary &p_raw, const std::string &p_mode, Dictionary &r_out, std::string &r_err) {
-	r_out = clone_dict_basic(p_raw);
+	r_out = clone_dict_basic(p_raw, "dds_bytes_base64");
 	if (!copy_b64_to_bytes_key(p_raw, "dds_bytes_base64", "dds_bytes", r_out)) {
 		r_err = String(r_out["__err"]).std_string();
 		return false;
 	}
-	if (p_mode == "slots" && !copy_b64_to_bytes_key(p_raw, "spec_tint_rgb8_base64", "spec_tint_rgb8", r_out)) {
-		r_err = String(r_out["__err"]).std_string();
-		return false;
+	if (p_mode == "slots") {
+		r_out = clone_dict_basic(r_out, "spec_tint_rgb8_base64");
+		if (!copy_b64_to_bytes_key(p_raw, "spec_tint_rgb8_base64", "spec_tint_rgb8", r_out)) {
+			r_err = String(r_out["__err"]).std_string();
+			return false;
+		}
 	}
-	if (p_mode == "heights" && !copy_b64_to_bytes_key(p_raw, "normal_rgba8_base64", "normal_rgba8", r_out)) {
-		r_err = String(r_out["__err"]).std_string();
-		return false;
+	if (p_mode == "heights") {
+		r_out = clone_dict_basic(r_out, "normal_rgba8_base64");
+		if (!copy_b64_to_bytes_key(p_raw, "normal_rgba8_base64", "normal_rgba8", r_out)) {
+			r_err = String(r_out["__err"]).std_string();
+			return false;
+		}
 	}
 	if (!r_out.has("dds_bytes") && (p_mode != "heights" || !r_out.has("normal_rgba8"))) {
 		r_err = (p_mode == "heights")
@@ -329,8 +387,12 @@ int32_t convert_nif_spec(const Dictionary &p_raw, Dictionary &r_out, std::string
 		r_err = "unwrap_texel_size > 0 is unavailable in standalone CPU build (lightmap unwrap callback not linked)";
 		return static_cast<int32_t>(ERR_UNAVAILABLE);
 	}
-	r_out = clone_dict_basic(p_raw);
-	if (p_raw.has("nif_bytes_base64") && !copy_b64_to_bytes_key(p_raw, "nif_bytes_base64", "nif_bytes", r_out)) {
+	if (!p_raw.has("nif_bytes_base64")) {
+		r_err = "NIF spec missing required 'nif_bytes_base64'";
+		return static_cast<int32_t>(ERR_INVALID_PARAMETER);
+	}
+	r_out = clone_dict_basic(p_raw, "nif_bytes_base64");
+	if (!copy_b64_to_bytes_key(p_raw, "nif_bytes_base64", "nif_bytes", r_out)) {
 		r_err = String(r_out["__err"]).std_string();
 		return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 	}
@@ -381,10 +443,14 @@ std::string build_batch_result_json(
 		append_json_string(json, p_mode);
 	}
 	if (p_writer != nullptr) {
+		json.append(",\"written_chunks\":");
+		append_variant_json(json, p_writer->get_written_chunks());
 		json.append(",\"entry_count\":");
 		json.append(std::to_string(static_cast<int64_t>(p_writer->get_entry_count())));
 		json.append(",\"unique_blob_count\":");
 		json.append(std::to_string(static_cast<int64_t>(p_writer->get_unique_blob_count())));
+		json.append(",\"dedup_bytes_saved\":");
+		json.append(std::to_string(static_cast<int64_t>(p_writer->get_dedup_bytes_saved())));
 		json.append(",\"total_uncompressed_bytes\":");
 		json.append(std::to_string(static_cast<int64_t>(p_writer->get_total_uncompressed_bytes())));
 		json.append(",\"total_compressed_bytes\":");
