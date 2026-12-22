@@ -192,3 +192,27 @@ Vector<RID> RendererCompositorStorage::compositor_get_compositor_effects(RID p_c
 		return compositor->compositor_effects;
 	}
 }
+
+bool RendererCompositorStorage::compositor_has_compositor_effect(RID p_compositor, RSE::CompositorEffectCallbackType p_callback_type, bool p_enabled_only) const {
+	Compositor *compositor = compositor_owner.get_or_null(p_compositor);
+	ERR_FAIL_NULL_V(compositor, false);
+
+	for (RID rid : compositor->compositor_effects) {
+		if ((!p_enabled_only || compositor_effect_get_enabled(rid)) && (p_callback_type == RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_ANY || compositor_effect_get_callback_type(rid) == p_callback_type)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool RendererCompositorStorage::compositor_has_compositor_effect_flag(RID p_compositor, RSE::CompositorEffectCallbackType p_callback_type, RSE::CompositorEffectFlags p_flag, bool p_enabled_only) const {
+	Compositor *compositor = compositor_owner.get_or_null(p_compositor);
+	ERR_FAIL_NULL_V(compositor, false);
+
+	for (RID rid : compositor->compositor_effects) {
+		if ((!p_enabled_only || compositor_effect_get_enabled(rid)) && (p_callback_type == RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_ANY || compositor_effect_get_callback_type(rid) == p_callback_type) && compositor_effect_get_flag(rid, p_flag)) {
+			return true;
+		}
+	}
+	return false;
+}

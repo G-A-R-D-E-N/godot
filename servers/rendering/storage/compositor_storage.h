@@ -94,4 +94,6 @@ public:
 
 	void compositor_set_compositor_effects(RID p_compositor, const Vector<RID> &p_effects);
 	Vector<RID> compositor_get_compositor_effects(RID p_compositor, RSE::CompositorEffectCallbackType p_callback_type = RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_ANY, bool p_enabled_only = true) const;
+	bool compositor_has_compositor_effect(RID p_compositor, RSE::CompositorEffectCallbackType p_callback_type = RSE::COMPOSITOR_EFFECT_CALLBACK_TYPE_ANY, bool p_enabled_only = true) const;
+	bool compositor_has_compositor_effect_flag(RID p_compositor, RSE::CompositorEffectCallbackType p_callback_type, RSE::CompositorEffectFlags p_flag, bool p_enabled_only = true) const;
 };
