@@ -31,7 +31,7 @@
 #pragma once
 
 #include "core/math/transform_3d.h"
-#include "core/templates/safe_numeric.h"
+#include "core/templates/safe_refcount.h"
 
 #include <Jolt/Jolt.h>
 
