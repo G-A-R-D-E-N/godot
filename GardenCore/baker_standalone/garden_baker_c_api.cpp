@@ -199,7 +199,9 @@ int32_t finalize_audio_writer(const Ref<GpakWriter> &p_writer, Dictionary &r_res
 
 	std::string json;
 	append_dict_json(json, r_res);
-	set_result_json(r_result_json, json);
+	if (!set_result_json(r_result_json, json)) {
+		return static_cast<int32_t>(ERR_OUT_OF_MEMORY);
+	}
 	return ok ? 0 : 1;
 }
 
@@ -258,7 +260,16 @@ int32_t finalize_gpak_batch_result(const Dictionary &p_res, const String &p_out_
 	}
 	std::string json;
 	append_dict_json(json, p_res, true);
-	set_result_json(r_result_json, json);
+	if (!set_result_json(r_result_json, json)) {
+		if (r_out_bytes != nullptr) {
+			std::free(*r_out_bytes);
+			*r_out_bytes = nullptr;
+		}
+		if (r_out_size != nullptr) {
+			*r_out_size = 0;
+		}
+		return static_cast<int32_t>(ERR_OUT_OF_MEMORY);
+	}
 	if (ok) {
 		return 0;
 	}
