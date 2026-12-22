@@ -56,10 +56,13 @@ params;
 
 AU4 cas_const0;
 AU4 cas_const1;
+ASU2 source_last;
+#ifdef MODE_SCALE
+AF2 inv_dest_size;
+#endif
 
 AF3 CasLoad(ASU2 p) {
-	ASU2 last = ASU2(params.source_size) - ASU2(1);
-	return texelFetch(source_image, clamp(p, ASU2(0), last), 0).rgb;
+	return texelFetch(source_image, clamp(p, ASU2(0), source_last), 0).rgb;
 }
 
 void CasInput(inout AF1 r, inout AF1 g, inout AF1 b) {
@@ -77,7 +80,7 @@ void cas_pass(AU2 ip) {
 	AF3 color = AF3(0.0);
 #ifdef MODE_SCALE
 	CasFilter(color.r, color.g, color.b, ip, cas_const0, cas_const1, false);
-	AF1 alpha = textureLod(source_image, (AF2(ip) + AF2(0.5)) / params.dest_size, 0.0).a;
+	AF1 alpha = textureLod(source_image, (AF2(ip) + AF2(0.5)) * inv_dest_size, 0.0).a;
 #else
 	CasFilter(color.r, color.g, color.b, ip, cas_const0, cas_const1, true);
 	AF1 alpha = texelFetch(source_image, ASU2(ip), 0).a;
@@ -87,6 +90,10 @@ void cas_pass(AU2 ip) {
 
 void main() {
 	CasSetup(cas_const0, cas_const1, params.sharpness, params.source_size.x, params.source_size.y, params.dest_size.x, params.dest_size.y);
+	source_last = ASU2(params.source_size) - ASU2(1);
+#ifdef MODE_SCALE
+	inv_dest_size = AF2(1.0) / params.dest_size;
+#endif
 
 	AU2 gxy = ARmp8x8(gl_LocalInvocationID.x) + AU2(gl_WorkGroupID.x << 4u, gl_WorkGroupID.y << 4u);
 
