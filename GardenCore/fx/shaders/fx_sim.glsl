@@ -259,23 +259,34 @@ void main() {
 	ivec3 lo = max(ivec3(ceil(l - reach)), ivec3(0));
 	ivec3 hi = min(ivec3(floor(l + reach)), dims - 1);
 	float inv_r2 = 1.0 / (radius * radius);
-	float inv_a2 = 1.0 / (along * along);
+	float inv_delta = (1.0 / (along * along)) - inv_r2;
 	float scale = push.splat.x * density;
 	float kk = mix(push.heat.x, push.heat.y, t);
 	bool hot = push.info.y != FX_NO_HEAT && kk > 0.0;
 	uint dither = fx_hash(index ^ floatBitsToUint(part.position_age.w));
 	for (int z = lo.z; z <= hi.z; z++) {
+		float dz = float(z) - l.z;
+		float dz2 = dz * dz;
+		float dp_z = dz * axis.z;
+		uint z_base = uint(dims.y) * uint(z);
+		uint hash_z = dither + 9277u * uint(z);
 		for (int y = lo.y; y <= hi.y; y++) {
+			float dy = float(y) - l.y;
+			float dyz2 = dy * dy + dz2;
+			float dp_yz = dy * axis.y + dp_z;
+			uint yz_base = uint(dims.x) * (uint(y) + z_base);
+			uint hash_yz = hash_z + 1973u * uint(y);
 			for (int x = lo.x; x <= hi.x; x++) {
-				vec3 d = vec3(x, y, z) - l;
-				float dp = dot(d, axis);
-				float d2 = (dot(d, d) - dp * dp) * inv_r2 + dp * dp * inv_a2;
+				float dx = float(x) - l.x;
+				float dp = dx * axis.x + dp_yz;
+				float d2 = (dx * dx + dyz2) * inv_r2 + (dp * dp) * inv_delta;
 				if (d2 < 1.0) {
-					float w = (1.0 - d2) * (1.0 - d2);
-					float jitter = float(fx_hash(dither + uint(x) + 1973u * uint(y) + 9277u * uint(z)) >> 8u) * (1.0 / 16777216.0);
+					float one_minus_d2 = 1.0 - d2;
+					float w = one_minus_d2 * one_minus_d2;
+					float jitter = float(fx_hash(hash_yz + uint(x)) >> 8u) * (1.0 / 16777216.0);
 					float share = min(w * scale, FX_SPLAT_MAX_AMOUNT);
 					uint amount = uint(share + jitter);
-					uint point = uint(x) + uint(dims.x) * (uint(y) + uint(dims.y) * uint(z));
+					uint point = uint(x) + yz_base;
 					if (amount > 0u) {
 						atomicAdd(accum.data[push.target.x + point], amount);
 					}
@@ -309,19 +320,17 @@ float fx_noise(vec3 p_pos) {
 	return mix(mix(a, b, u.y), mix(c, d, u.y), u.z) * 2.0 - 1.0;
 }
 
-vec3 fx_potential(vec3 p_pos) {
-	return vec3(fx_noise(p_pos), fx_noise(p_pos + vec3(31.416, 17.723, 5.309)), fx_noise(p_pos + vec3(-11.113, 47.207, 23.905)));
-}
-
 vec3 fx_curl(vec3 p_pos) {
 	const float e = 0.1;
-	vec3 x0 = fx_potential(p_pos - vec3(e, 0.0, 0.0));
-	vec3 x1 = fx_potential(p_pos + vec3(e, 0.0, 0.0));
-	vec3 y0 = fx_potential(p_pos - vec3(0.0, e, 0.0));
-	vec3 y1 = fx_potential(p_pos + vec3(0.0, e, 0.0));
-	vec3 z0 = fx_potential(p_pos - vec3(0.0, 0.0, e));
-	vec3 z1 = fx_potential(p_pos + vec3(0.0, 0.0, e));
-	return vec3((y1.z - y0.z) - (z1.y - z0.y), (z1.x - z0.x) - (x1.z - x0.z), (x1.y - x0.y) - (y1.x - y0.x)) * (0.5 / e);
+	vec3 p_y = p_pos + vec3(31.416, 17.723, 5.309);
+	vec3 p_z = p_pos + vec3(-11.113, 47.207, 23.905);
+	float dy_z = fx_noise(p_z + vec3(0.0, e, 0.0)) - fx_noise(p_z - vec3(0.0, e, 0.0));
+	float dz_y = fx_noise(p_y + vec3(0.0, 0.0, e)) - fx_noise(p_y - vec3(0.0, 0.0, e));
+	float dz_x = fx_noise(p_pos + vec3(0.0, 0.0, e)) - fx_noise(p_pos - vec3(0.0, 0.0, e));
+	float dx_z = fx_noise(p_z + vec3(e, 0.0, 0.0)) - fx_noise(p_z - vec3(e, 0.0, 0.0));
+	float dx_y = fx_noise(p_y + vec3(e, 0.0, 0.0)) - fx_noise(p_y - vec3(e, 0.0, 0.0));
+	float dy_x = fx_noise(p_pos + vec3(0.0, e, 0.0)) - fx_noise(p_pos - vec3(0.0, e, 0.0));
+	return vec3(dy_z - dz_y, dz_x - dx_z, dx_y - dy_x) * (0.5 / e);
 }
 
 vec3 fx_shape_point(inout uint r_seed) {
