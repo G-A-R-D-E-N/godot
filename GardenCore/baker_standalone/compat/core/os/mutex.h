@@ -53,3 +53,5 @@ public:
 	MutexLock(const MutexLock &) = delete;
 	MutexLock &operator=(const MutexLock &) = delete;
 };
+
+using BinaryMutex = Mutex;

@@ -49,3 +49,7 @@ public:
 	bool operator==(const StringName &p_o) const { return value == p_o.value; }
 	bool operator!=(const StringName &p_o) const { return value != p_o.value; }
 };
+
+#ifndef SNAME
+#define SNAME(m_arg) StringName(m_arg)
+#endif

@@ -67,3 +67,7 @@ typedef double real_t;
 #else
 typedef float real_t;
 #endif
+
+#ifndef WARN_PRINT
+#define WARN_PRINT(m_msg) ((void)(m_msg))
+#endif
