@@ -57,6 +57,7 @@ if(GARDEN_BAKER_BUILD_SMOKE)
 	target_include_directories(garden_baker_smoke_meshes_gaps PRIVATE
 		"${CMAKE_CURRENT_SOURCE_DIR}"
 		"${CMAKE_CURRENT_SOURCE_DIR}/compat"
+		"${REPO_ROOT}"
 	)
 	target_compile_definitions(garden_baker_smoke_meshes_gaps PRIVATE GARDEN_BAKER_STANDALONE=1)
 	if(GARDEN_BAKER_DOUBLE_PRECISION)
