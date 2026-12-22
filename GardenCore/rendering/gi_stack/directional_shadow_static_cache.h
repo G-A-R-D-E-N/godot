@@ -509,7 +509,7 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 	const auto *inst = r_idata.instance;
 	const uint8_t cached_bits = p_cached_mask ? *p_cached_mask : 0u;
 	const uint8_t effective_mask = uint8_t(p_static_cascade_mask | cached_bits);
-	if (!inst || effective_mask == 0 || (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f && inst->visibility_range_end <= 0.0f)) {
+	if (!inst || effective_mask == 0 || (inst->visibility_parent == nullptr && inst->visibility_range_begin <= 0.0f)) {
 		return false;
 	}
 	const bool was_hidden = (r_idata.flags & InstanceDataT::FLAG_STATIC_SHADOW_VIS_HIDDEN) != 0;
@@ -787,7 +787,7 @@ struct DirectionalShadowRouteTarget {
 
 template <typename CascadeT, typename ListT, typename GeomT, typename InFrustumFn, typename LightCullFn>
 inline void route_directional_shadow_caster(const CascadeT &p_cc, bool p_is_dynamic, DirectionalShadowRouteTarget<ListT, GeomT> p_target, InFrustumFn &&p_in_frustum, LightCullFn &&p_light_cull, uint8_t *p_cached_mask = nullptr, uint8_t p_cascade_bit = 0) {
-	if (p_cc.static_cache_hit && ((p_cached_mask && p_cascade_bit != 0) ? ((*p_cached_mask & p_cascade_bit) != 0) : !p_is_dynamic)) {
+	if (p_cc.static_cache_hit && !p_is_dynamic) {
 		return;
 	}
 	if (p_cc.static_cache_rebuild && !p_is_dynamic) {
