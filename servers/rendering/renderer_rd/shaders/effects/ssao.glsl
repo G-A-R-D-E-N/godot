@@ -158,7 +158,7 @@ vec4 calculate_edges(const float p_center_z, const float p_left_z, const float p
 	vec4 edgesLRTB = vec4(p_left_z, p_right_z, p_top_z, p_bottom_z) - p_center_z;
 	vec4 edgesLRTB_slope_adjusted = edgesLRTB + edgesLRTB.yxwz;
 	edgesLRTB = min(abs(edgesLRTB), abs(edgesLRTB_slope_adjusted));
-	return clamp((1.3 - edgesLRTB / (p_center_z * 0.040)), 0.0, 1.0);
+	return clamp((1.3 - edgesLRTB * (25.0 / p_center_z)), 0.0, 1.0);
 }
 
 vec3 load_normal(ivec2 p_pos) {
@@ -270,7 +270,7 @@ void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 	uvec2 full_res_coord = upos * 2 * params.size_multiplier + params.pass_coord_offset.xy;
 	vec3 pixel_normal = load_normal(ivec2(full_res_coord));
 
-	const vec2 pixel_size_at_center = NDC_to_view_space(normalized_screen_pos.xy + params.half_screen_pixel_size, pix_center_pos.z).xy - pix_center_pos.xy;
+	const vec2 pixel_size_at_center = params.NDC_to_view_mul * params.half_screen_pixel_size * (params.is_orthogonal ? 1.0 : pix_center_pos.z);
 
 	float pixel_lookup_radius;
 	float fallof_sq;
@@ -311,32 +311,8 @@ void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 	if (!p_adaptive_base && (p_quality_level >= SSAO_DEPTH_BASED_EDGES_ENABLE_AT_QUALITY_PRESET)) {
 		edgesLRTB = calculate_edges(pix_z, pix_left_z, pix_right_z, pix_top_z, pix_bottom_z);
 	}
+	vec4 depth_edgesLRTB = edgesLRTB;
 
-	// adds a more high definition sharp effect, which gets blurred out (reuses left/right/top/bottom samples that we used for edge detection)
-	if (!p_adaptive_base && (p_quality_level >= SSAO_DETAIL_AO_ENABLE_AT_QUALITY_PRESET)) {
-		// disable in case of quality level 4 (reference)
-		if (p_quality_level != 4) {
-			//approximate neighboring pixels positions (actually just deltas or "positions - pix_center_pos" )
-			vec3 normalized_viewspace_dir = vec3(pix_center_pos.xy / pix_center_pos.zz, 1.0);
-			vec3 pixel_left_delta = vec3(-pixel_size_at_center.x, 0.0, 0.0) + normalized_viewspace_dir * (pix_left_z - pix_center_pos.z);
-			vec3 pixel_right_delta = vec3(+pixel_size_at_center.x, 0.0, 0.0) + normalized_viewspace_dir * (pix_right_z - pix_center_pos.z);
-			vec3 pixel_top_delta = vec3(0.0, -pixel_size_at_center.y, 0.0) + normalized_viewspace_dir * (pix_top_z - pix_center_pos.z);
-			vec3 pixel_bottom_delta = vec3(0.0, +pixel_size_at_center.y, 0.0) + normalized_viewspace_dir * (pix_bottom_z - pix_center_pos.z);
-
-			const float range_reduction = 4.0f; // this is to avoid various artifacts
-			const float modified_fallof_sq = range_reduction * fallof_sq;
-
-			vec4 additional_obscurance;
-			additional_obscurance.x = calculate_pixel_obscurance(pixel_normal, pixel_left_delta, modified_fallof_sq);
-			additional_obscurance.y = calculate_pixel_obscurance(pixel_normal, pixel_right_delta, modified_fallof_sq);
-			additional_obscurance.z = calculate_pixel_obscurance(pixel_normal, pixel_top_delta, modified_fallof_sq);
-			additional_obscurance.w = calculate_pixel_obscurance(pixel_normal, pixel_bottom_delta, modified_fallof_sq);
-
-			obscurance_sum += params.detail_intensity * dot(additional_obscurance, edgesLRTB);
-		}
-	}
-
-	// Sharp normals also create edges - but this adds to the cost as well
 	if (!p_adaptive_base && (p_quality_level >= SSAO_NORMAL_BASED_EDGES_ENABLE_AT_QUALITY_PRESET)) {
 		vec3 neighbour_normal_left = load_normal(ivec2(full_res_coord), ivec2(-2, 0));
 		vec3 neighbour_normal_right = load_normal(ivec2(full_res_coord), ivec2(2, 0));
@@ -354,15 +330,53 @@ void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 		edgesLRTB *= normal_edgesLRTB;
 	}
 
+	float fade_out = 1.0;
+	if (!p_adaptive_base) {
+		fade_out = clamp(pix_center_pos.z * params.fade_out_mul + params.fade_out_add, 0.0, 1.0);
+		if (p_quality_level >= SSAO_DEPTH_BASED_EDGES_ENABLE_AT_QUALITY_PRESET) {
+			float edge_fadeout_factor = clamp((1.0 - edgesLRTB.x - edgesLRTB.y) * 0.35, 0.0, 1.0) + clamp((1.0 - edgesLRTB.z - edgesLRTB.w) * 0.35, 0.0, 1.0);
+			fade_out *= clamp(1.0 - edge_fadeout_factor, 0.0, 1.0);
+		}
+		if (fade_out <= 0.0) {
+			r_shadow_term = 1.0;
+			r_edges = edgesLRTB;
+			r_weight = 0.0;
+			return;
+		}
+	}
+
+	if (!p_adaptive_base && (p_quality_level >= SSAO_DETAIL_AO_ENABLE_AT_QUALITY_PRESET)) {
+		if (p_quality_level != 4) {
+			vec3 normalized_viewspace_dir = vec3(pix_center_pos.xy * (1.0 / pix_center_pos.z), 1.0);
+			vec3 pixel_left_delta = vec3(-pixel_size_at_center.x, 0.0, 0.0) + normalized_viewspace_dir * (pix_left_z - pix_center_pos.z);
+			vec3 pixel_right_delta = vec3(+pixel_size_at_center.x, 0.0, 0.0) + normalized_viewspace_dir * (pix_right_z - pix_center_pos.z);
+			vec3 pixel_top_delta = vec3(0.0, -pixel_size_at_center.y, 0.0) + normalized_viewspace_dir * (pix_top_z - pix_center_pos.z);
+			vec3 pixel_bottom_delta = vec3(0.0, +pixel_size_at_center.y, 0.0) + normalized_viewspace_dir * (pix_bottom_z - pix_center_pos.z);
+
+			const float range_reduction = 4.0f;
+			const float modified_fallof_sq = range_reduction * fallof_sq;
+
+			vec4 additional_obscurance;
+			additional_obscurance.x = calculate_pixel_obscurance(pixel_normal, pixel_left_delta, modified_fallof_sq);
+			additional_obscurance.y = calculate_pixel_obscurance(pixel_normal, pixel_right_delta, modified_fallof_sq);
+			additional_obscurance.z = calculate_pixel_obscurance(pixel_normal, pixel_top_delta, modified_fallof_sq);
+			additional_obscurance.w = calculate_pixel_obscurance(pixel_normal, pixel_bottom_delta, modified_fallof_sq);
+
+			obscurance_sum += params.detail_intensity * dot(additional_obscurance, depth_edgesLRTB);
+		}
+	}
+
 	const float global_mip_offset = SSAO_DEPTH_MIPS_GLOBAL_OFFSET;
 	float mip_offset = (p_quality_level < SSAO_DEPTH_MIPS_ENABLE_AT_QUALITY_PRESET) ? (0) : (log2(pixel_lookup_radius) + global_mip_offset);
 
-	// Used to tilt the second set of samples so that the disk is effectively rotated by the normal
-	// effective at removing one set of artifacts, but too expensive for lower quality settings
-	vec2 norm_xy = vec2(pixel_normal.x, pixel_normal.y);
-	float norm_xy_length = length(norm_xy);
-	norm_xy /= vec2(norm_xy_length, -norm_xy_length);
-	norm_xy_length *= SSAO_TILT_SAMPLES_AMOUNT;
+	vec2 norm_xy = vec2(0.0);
+	float norm_xy_length = 0.0;
+	if (p_quality_level >= SSAO_TILT_SAMPLES_ENABLE_AT_QUALITY_PRESET) {
+		norm_xy = vec2(pixel_normal.x, pixel_normal.y);
+		norm_xy_length = length(norm_xy);
+		norm_xy /= vec2(norm_xy_length, -norm_xy_length);
+		norm_xy_length *= SSAO_TILT_SAMPLES_AMOUNT;
+	}
 
 	// standard, non-adaptive approach
 	if ((p_quality_level != 3) || p_adaptive_base) {
@@ -383,9 +397,6 @@ void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 		vec2 base_values = imageLoad(source_ssao, ivec3(upos, params.pass)).xy;
 		weight_sum += base_values.y * float(SSAO_ADAPTIVE_TAP_BASE_COUNT * 4.0);
 		obscurance_sum += (base_values.x) * weight_sum;
-
-		// increase importance around edges
-		float edge_count = dot(1.0 - edgesLRTB, vec4(1.0, 1.0, 1.0, 1.0));
 
 		float avg_total_importance = float(counter.sum) * params.load_counter_avg_div;
 
@@ -423,17 +434,6 @@ void generate_SSAO_shadows_internal(out float r_shadow_term, out vec4 r_edges, o
 
 	// calculate weighted average
 	float obscurance = obscurance_sum / safe_weight;
-
-	// calculate fadeout (1 close, gradient, 0 far)
-	float fade_out = clamp(pix_center_pos.z * params.fade_out_mul + params.fade_out_add, 0.0, 1.0);
-
-	// Reduce the SSAO shadowing if we're on the edge to remove artifacts on edges (we don't care for the lower quality one)
-	if (!p_adaptive_base && (p_quality_level >= SSAO_DEPTH_BASED_EDGES_ENABLE_AT_QUALITY_PRESET)) {
-		// when there's more than 2 opposite edges, start fading out the occlusion to reduce aliasing artifacts
-		float edge_fadeout_factor = clamp((1.0 - edgesLRTB.x - edgesLRTB.y) * 0.35, 0.0, 1.0) + clamp((1.0 - edgesLRTB.z - edgesLRTB.w) * 0.35, 0.0, 1.0);
-
-		fade_out *= clamp(1.0 - edge_fadeout_factor, 0.0, 1.0);
-	}
 
 	// strength
 	obscurance = params.intensity * obscurance;
