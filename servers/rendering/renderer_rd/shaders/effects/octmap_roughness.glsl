@@ -69,13 +69,17 @@ void main() {
 			T[1] = cross(N, T[0]);
 			T[2] = N;
 
+			float border_scale = 0.5 * params.border_size.y;
+			float border_bias = border_scale + params.border_size.x;
 			for (uint i = 0; i < total_samples; i++) {
 				vec4 s = samples[i];
 				float ndotl = s.z;
 				if (ndotl > 0.0) {
 					vec3 L_world = T * s.xyz;
-					vec2 sample_uv = vec3_to_oct_with_border(L_world, params.border_size);
 					float l1 = abs(L_world.x) + abs(L_world.y) + abs(L_world.z);
+					vec2 oct = L_world.xy * (1.0 / l1);
+					oct = (L_world.z >= 0.0) ? oct : oct_wrap(oct);
+					vec2 sample_uv = oct * border_scale + border_bias;
 					float mipLevel = s.w - 1.5 * log2(l1);
 					sum.rgb += textureLod(source_oct, sample_uv, mipLevel).rgb * ndotl;
 					sum.a += ndotl;
