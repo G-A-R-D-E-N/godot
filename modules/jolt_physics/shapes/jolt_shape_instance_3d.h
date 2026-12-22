@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/math/transform_3d.h"
+#include "core/templates/safe_numeric.h"
 
 #include <Jolt/Jolt.h>
 
@@ -59,13 +60,13 @@ class JoltShapeInstance3D {
 		operator JoltShape3D *() const { return shape; }
 	};
 
-	inline static uint32_t next_id = 1;
+	inline static SafeNumeric<uint32_t> next_id{ 1 };
 
 	Transform3D transform;
 	Vector3 scale;
 	ShapeReference shape;
 	JPH::ShapeRefC jolt_ref;
-	uint32_t id = next_id++;
+	uint32_t id = next_id.postincrement();
 	bool disabled = false;
 
 public:
