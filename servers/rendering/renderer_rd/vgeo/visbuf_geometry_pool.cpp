@@ -31,7 +31,6 @@
 #include "visbuf_geometry_pool.h"
 
 #include "core/math/math_funcs.h"
-#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag_cache.h"
 #include "servers/rendering/rendering_device.h"
@@ -41,6 +40,17 @@
 #include <cstring>
 
 using namespace RendererRD;
+
+struct VisbufGeometryPool::AsyncBuildJob {
+	VisbufGeometryPool *pool = nullptr;
+	RID mesh_rid;
+	uint32_t token = 0;
+	LocalVector<VisbufResidentVertexGpu> src_verts;
+	LocalVector<uint32_t> src_indices;
+	VisbufClusterDag::Result dag;
+	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
+	bool built = false;
+};
 
 Mutex VisbufGeometryPool::singleton_mutex;
 VisbufGeometryPool *VisbufGeometryPool::singleton = nullptr;
@@ -202,6 +212,24 @@ static VisbufResidentVertexGpu _pack_vertex(const Vector3 *p_pos, const Vector3 
 	return rv;
 }
 
+static bool _collect_valid_indices(const PackedInt32Array &p_idx_arr, uint32_t p_vcount, uint32_t p_tri_total, LocalVector<uint32_t> &r_src_indices) {
+	const bool has_idx = p_idx_arr.size() >= 3;
+	const int32_t *idx_ptr = has_idx ? p_idx_arr.ptr() : nullptr;
+	r_src_indices.reserve(p_tri_total * 3u);
+	for (uint32_t t = 0; t < p_tri_total; t++) {
+		const uint32_t i0 = has_idx ? uint32_t(idx_ptr[t * 3 + 0]) : (t * 3 + 0);
+		const uint32_t i1 = has_idx ? uint32_t(idx_ptr[t * 3 + 1]) : (t * 3 + 1);
+		const uint32_t i2 = has_idx ? uint32_t(idx_ptr[t * 3 + 2]) : (t * 3 + 2);
+		if (i0 >= p_vcount || i1 >= p_vcount || i2 >= p_vcount) {
+			continue;
+		}
+		r_src_indices.push_back(i0);
+		r_src_indices.push_back(i1);
+		r_src_indices.push_back(i2);
+	}
+	return r_src_indices.size() >= 3u;
+}
+
 static bool _extract_surface_geometry(const RenderingServerTypes::SurfaceData &p_surface, LocalVector<VisbufResidentVertexGpu> &r_src_verts, LocalVector<uint32_t> &r_src_indices) {
 	if (p_surface.primitive != RSE::PRIMITIVE_TRIANGLES || p_surface.vertex_count < 3) {
 		return false;
@@ -222,47 +250,34 @@ static bool _extract_surface_geometry(const RenderingServerTypes::SurfaceData &p
 	if (pos_arr.size() < 3) {
 		return false;
 	}
+	const PackedInt32Array idx_arr = arrays[RSE::ARRAY_INDEX];
+	const uint32_t vcount = uint32_t(pos_arr.size());
+	const uint32_t tri_total = idx_arr.size() >= 3 ? (uint32_t(idx_arr.size()) / 3u) : (vcount / 3u);
+	if (tri_total == 0 || tri_total > 65536u) {
+		return false;
+	}
+
 	const PackedVector3Array nrm_arr = arrays[RSE::ARRAY_NORMAL];
 	const PackedFloat32Array tan_arr = arrays[RSE::ARRAY_TANGENT];
 	const PackedVector2Array uv_arr = arrays[RSE::ARRAY_TEX_UV];
 	const PackedColorArray col_arr = arrays[RSE::ARRAY_COLOR];
-	const PackedInt32Array idx_arr = arrays[RSE::ARRAY_INDEX];
-
-	const uint32_t vcount = uint32_t(pos_arr.size());
-	const bool has_idx = idx_arr.size() >= 3;
-	const uint32_t tri_total = has_idx ? (uint32_t(idx_arr.size()) / 3u) : (vcount / 3u);
-	if (tri_total == 0 || tri_total > 65536u) {
-		return false;
-	}
 
 	const Vector3 *pos_ptr = pos_arr.ptr();
 	const Vector3 *nrm_ptr = nrm_arr.size() == pos_arr.size() ? nrm_arr.ptr() : nullptr;
 	const float *tan_ptr = tan_arr.size() == pos_arr.size() * 4 ? tan_arr.ptr() : nullptr;
 	const Vector2 *uv_ptr = uv_arr.size() == pos_arr.size() ? uv_arr.ptr() : nullptr;
 	const Color *col_ptr = col_arr.size() == pos_arr.size() ? col_arr.ptr() : nullptr;
-	const int32_t *idx_ptr = has_idx ? idx_arr.ptr() : nullptr;
 
 	r_src_verts.resize(vcount);
 	for (uint32_t v = 0; v < vcount; v++) {
 		r_src_verts[v] = _pack_vertex(pos_ptr, nrm_ptr, tan_ptr, uv_ptr, col_ptr, v);
 	}
-
-	r_src_indices.reserve(tri_total * 3u);
-	for (uint32_t t = 0; t < tri_total; t++) {
-		const uint32_t i0 = has_idx ? uint32_t(idx_ptr[t * 3 + 0]) : (t * 3 + 0);
-		const uint32_t i1 = has_idx ? uint32_t(idx_ptr[t * 3 + 1]) : (t * 3 + 1);
-		const uint32_t i2 = has_idx ? uint32_t(idx_ptr[t * 3 + 2]) : (t * 3 + 2);
-		if (i0 >= vcount || i1 >= vcount || i2 >= vcount) {
-			continue;
-		}
-		r_src_indices.push_back(i0);
-		r_src_indices.push_back(i1);
-		r_src_indices.push_back(i2);
-	}
-	return r_src_indices.size() >= 3u;
+	return _collect_valid_indices(idx_arr, vcount, tri_total, r_src_indices);
 }
 
-bool VisbufGeometryPool::_commit_dag_locked(const LocalVector<VisbufResidentVertexGpu> &p_src_verts, const VisbufClusterDag::Result &p_dag, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count) {
+bool VisbufGeometryPool::_commit_job_locked(const AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count) {
+	const VisbufClusterDag::Result &p_dag = p_job.dag;
+	const LocalVector<VisbufResidentVertexGpu> &p_src_verts = p_job.src_verts;
 	if (p_dag.clusters.is_empty() || meshlets.size() + p_dag.clusters.size() > MAX_POOL_MESHLETS) {
 		return false;
 	}
@@ -307,28 +322,6 @@ bool VisbufGeometryPool::_commit_dag_locked(const LocalVector<VisbufResidentVert
 	return r_meshlet_count > 0;
 }
 
-bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceData &p_surface, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count) {
-	r_meshlet_offset = 0;
-	r_meshlet_count = 0;
-
-	LocalVector<VisbufResidentVertexGpu> src_verts;
-	LocalVector<uint32_t> src_indices;
-	if (!_extract_surface_geometry(p_surface, src_verts, src_indices)) {
-		return false;
-	}
-
-	VisbufClusterDag::Config dag_cfg;
-	dag_cfg.max_verts = MAX_MESHLET_VERTS;
-	dag_cfg.max_tris = MAX_MESHLET_TRIS;
-	VisbufClusterDag::Result dag;
-	if (!VisbufClusterDagCache::build_or_load(src_verts.ptr(), src_verts.size(), src_indices.ptr(), src_indices.size(), dag, dag_cfg)) {
-		return false;
-	}
-
-	MutexLock lock(pool_mutex);
-	return _commit_dag_locked(src_verts, dag, r_meshlet_offset, r_meshlet_count);
-}
-
 void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 	AsyncBuildJob *job = static_cast<AsyncBuildJob *>(p_userdata);
 	VisbufGeometryPool *pool = job->pool;
@@ -348,7 +341,7 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 	}
 }
 
-bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t p_surface_index, uint32_t &r_pending_token) {
+bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t &r_pending_token) {
 	r_pending_token = 0;
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	if (!wtp || shutting_down.load(std::memory_order_acquire)) {
@@ -366,7 +359,6 @@ bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::Surfa
 	AsyncBuildJob *job = memnew(AsyncBuildJob);
 	job->pool = this;
 	job->mesh_rid = p_mesh_rid;
-	job->surface_index = p_surface_index;
 	job->token = token;
 	job->src_verts = std::move(src_verts);
 	job->src_indices = std::move(src_indices);
@@ -379,7 +371,7 @@ bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::Surfa
 	return true;
 }
 
-void VisbufGeometryPool::drain_completed_builds(uint32_t p_max_commits) {
+void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target, uint32_t p_max_commits) {
 	if (!has_completed.load(std::memory_order_acquire)) {
 		return;
 	}
@@ -405,21 +397,20 @@ void VisbufGeometryPool::drain_completed_builds(uint32_t p_max_commits) {
 		}
 	}
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-	MeshStorage *ms = MeshStorage::get_singleton();
 	for (uint32_t i = 0; i < batch.size(); i++) {
 		AsyncBuildJob *job = batch[i];
 		if (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
 			wtp->wait_for_task_completion(job->task_id);
 		}
-		if (job->built && ms && ms->mesh_surface_is_visbuf_token_valid(job->mesh_rid, job->surface_index, job->token)) {
+		if (job->built && p_target.is_token_valid && p_target.commit && p_target.is_token_valid(p_target.userdata, job->mesh_rid, job->token)) {
 			uint32_t offset = 0;
 			uint32_t count = 0;
 			bool committed = false;
 			{
 				MutexLock lock(pool_mutex);
-				committed = _commit_dag_locked(job->src_verts, job->dag, offset, count);
+				committed = _commit_job_locked(*job, offset, count);
 			}
-			if (committed && !ms->mesh_surface_commit_visbuf_meshlets(job->mesh_rid, job->surface_index, job->token, offset, count)) {
+			if (committed && !p_target.commit(p_target.userdata, job->mesh_rid, job->token, offset, count)) {
 				unregister_surface(offset, count);
 			}
 		}
