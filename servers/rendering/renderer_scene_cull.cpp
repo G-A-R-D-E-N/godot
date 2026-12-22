@@ -2536,6 +2536,15 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 			bool static_rebuild = false;
 			query_positional_static_shadow_state(RSG::light_storage, p_shadow_atlas, light->instance, light->static_shadow_version, static_hit, static_rebuild);
 			const bool want_cube = shadow_mode != RSE::LIGHT_OMNI_SHADOW_DUAL_PARABOLOID && RSG::light_storage->light_instances_can_render_shadow_cube();
+			static const bool omni_reb_dbg = getenv("GARDEN_SHADOW_DEBUG") != nullptr;
+			if (unlikely(omni_reb_dbg && static_rebuild)) {
+				static uint32_t reb_cnt = 0;
+				if (reb_cnt++ < 40u || (reb_cnt % 30u) == 0u) {
+					print_line(vformat("[GARDEN_OMNI_REB] #%d rid=%llu ver=%llu want_cube=%d dirty=%d pos=(%.1f,%.1f,%.1f) r=%.1f",
+							reb_cnt, (uint64_t)light->instance.get_id(), (uint64_t)light->static_shadow_version, want_cube ? 1 : 0, light->is_shadow_dirty() ? 1 : 0,
+							(double)light_transform.origin.x, (double)light_transform.origin.y, (double)light_transform.origin.z, (double)radius));
+				}
+			}
 			auto is_particle_inactive = [](RID p_base) { return RSG::particles_storage->particles_is_inactive(p_base); };
 			auto check_mesh_update = [&](const Instance *p_inst) {
 				if (p_inst->mesh_instance.is_valid()) {

@@ -475,16 +475,7 @@ inline bool is_dynamic_directional_shadow_caster(const InstanceDataT &p_idata, u
 
 template <typename InstanceT>
 inline bool is_range_end_dynamic_for_cascade(const InstanceT *p_instance, real_t p_cascade_split, real_t p_cam_dist = -1.0, real_t p_range_margin = 0.0) {
-	if (!is_range_end_only_visibility(p_instance)) {
-		return false;
-	}
-	const real_t half_diag = p_instance->transformed_aabb.size.length() * 0.5;
-	const real_t vis_end = real_t(p_instance->visibility_range_end);
-	if (p_cam_dist >= 0.0) {
-		const real_t band = real_t(4.0) + p_range_margin;
-		return p_cam_dist + band >= vis_end;
-	}
-	return vis_end <= (p_cascade_split * 1.5 + 24.0 + half_diag);
+	return false;
 }
 
 template <typename CullT>
