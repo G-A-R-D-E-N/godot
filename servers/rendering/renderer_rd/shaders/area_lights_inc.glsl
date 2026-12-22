@@ -77,7 +77,7 @@ float integrate_edge(vec3 p_proj0, vec3 p_proj1, vec3 p0, vec3 p1) {
 				theta_sintheta = M_PI * inversesqrt(max(1.0 - x * x, 1e-7)) - theta_sintheta;
 			}
 		}
-		float aa = (theta_sintheta * cross(p_proj0, half_point)).y;
+		float aa = theta_sintheta * (p_proj0.z * half_point.x - p_proj0.x * half_point.z);
 		{
 			float cosTheta = dot(half_point, p_proj1);
 
@@ -90,10 +90,9 @@ float integrate_edge(vec3 p_proj0, vec3 p_proj1, vec3 p0, vec3 p1) {
 				theta_sintheta = M_PI * inversesqrt(max(1.0 - x * x, 1e-7)) - theta_sintheta;
 			}
 		}
-		float bb = (theta_sintheta * cross(half_point, p_proj1)).y;
+		float bb = theta_sintheta * (half_point.z * p_proj1.x - half_point.x * p_proj1.z);
 		return aa + bb;
 	} else {
-		// Note: "integrate_edge_hill(p_proj0, p_proj1).y" code inlined to work around Adreno 650/660 shader compiler bug. Keep in sync with "modules/lightmapper_rd/lm_area_lights_inc.glsl" and "integrate_edge_hill" method.
 		float cosTheta = dot(p_proj0, p_proj1);
 
 		float x = cosTheta;
@@ -105,7 +104,7 @@ float integrate_edge(vec3 p_proj0, vec3 p_proj1, vec3 p0, vec3 p1) {
 		if (x < 0.0) {
 			theta_sintheta = M_PI * inversesqrt(max(1.0 - x * x, 1e-7)) - theta_sintheta;
 		}
-		return (theta_sintheta * cross(p_proj0, p_proj1)).y;
+		return theta_sintheta * (p_proj0.z * p_proj1.x - p_proj0.x * p_proj1.z);
 	}
 }
 
@@ -143,8 +142,9 @@ vec3 fetch_ltc_filtered_texture_with_form_factor(vec4 texture_rect, vec3 L[4], f
 		uv.y = dot(vec3(li), ly_) / dot(ly_, ly_);
 		uv.x = dot(vec3(li), lx) * inv_dot_lxlx - dot_lxy * inv_dot_lxlx * uv.y;
 
-		lod = abs(dist_x_area) / pow(dot(ln, ln), 0.75);
-		lod = log(2048.0 * lod) / log(3.0);
+		float inv_r = inversesqrt(dot(ln, ln));
+		lod = abs(dist_x_area) * inv_r * sqrt(inv_r);
+		lod = log2(2048.0 * lod) * (1.0 / log2(3.0));
 	}
 	return fetch_ltc_lod(vec2(1.0) - uv, texture_rect, lod, max_mipmap, area_light_atlas, texture_sampler);
 }
@@ -318,13 +318,12 @@ void ltc_evaluate(vec3 normal, vec3 eye_vec, mat3 M_inv, vec3 points[4], vec4 te
 		return;
 	}
 
-	// project onto unit sphere
 	vec3 L_proj[5];
 	L_proj[0] = normalize(L[0]);
 	L_proj[1] = normalize(L[1]);
 	L_proj[2] = normalize(L[2]);
-	L_proj[3] = normalize(L[3]);
-	L_proj[4] = normalize(L[4]);
+	L_proj[3] = (n >= 4) ? normalize(L[3]) : L_proj[0];
+	L_proj[4] = (n == 5) ? normalize(L[4]) : L_proj[0];
 
 	if (texture_rect != vec4(0.0)) {
 		tex_color = vec3(fetch_ltc_filtered_texture_with_form_factor(texture_rect, L_unclipped, max_mipmap, area_light_atlas, texture_sampler));
@@ -349,13 +348,13 @@ void ltc_evaluate(vec3 normal, vec3 eye_vec, mat3 M_inv, vec3 points[4], vec4 te
 	}
 
 	float I = ltc_integrate_clipped_quad(L, L_proj, n);
-	integral = I / (2.0 * M_PI);
+	integral = I * (1.0 / M_TAU);
 }
 
 void ltc_evaluate_specular(vec3 normal, vec3 eye_vec, float roughness, vec3 points[4], vec4 texture_rect, float max_mipmap, texture2D area_light_atlas, sampler texture_sampler, sampler lut_sampler, texture2D ltc_lut1, texture2D ltc_lut2, out float ltc_specular, out vec2 fresnel, out vec3 ltc_specular_tex_color) {
 	float theta = acos_approx(clamp(dot(normal, eye_vec), 0.0, 1.0));
 	const float LTC_LUT_SIZE = float(64.0);
-	vec2 lut_pos = vec2(max(roughness, float(0.02)), theta / float(0.5 * M_PI));
+	vec2 lut_pos = vec2(max(roughness, float(0.02)), theta * (2.0 / M_PI));
 	vec2 lut_uv = vec2(lut_pos * (float(63.0) / LTC_LUT_SIZE) + vec2(float(0.5) / LTC_LUT_SIZE)); // offset by 1 pixel
 	vec4 M_brdf_abcd = texture(sampler2D(ltc_lut1, lut_sampler), lut_uv);
 	vec3 M_brdf_e_mag_fres = texture(sampler2D(ltc_lut2, lut_sampler), lut_uv).xyz;
@@ -401,13 +400,12 @@ void ltc_evaluate_diff(vec3 normal, vec3 points[4], vec4 texture_rect, float max
 		return;
 	}
 
-	// project onto unit sphere
 	vec3 L_proj[5];
 	L_proj[0] = normalize(L[0]);
 	L_proj[1] = normalize(L[1]);
 	L_proj[2] = normalize(L[2]);
-	L_proj[3] = normalize(L[3]);
-	L_proj[4] = normalize(L[4]);
+	L_proj[3] = (n >= 4) ? normalize(L[3]) : L_proj[0];
+	L_proj[4] = (n == 5) ? normalize(L[4]) : L_proj[0];
 
 	// Prevent abnormal values when the light goes through (or close to) the fragment
 	vec3 pnorm = normalize(cross(L_proj[0] - L_proj[1], L_proj[2] - L_proj[1]));
