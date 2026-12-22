@@ -459,6 +459,8 @@ struct Basis {
 		c2 = (l2 > static_cast<real_t>(0)) ? (c2 / l2) : Vector3(0, 0, 1);
 		if (determinant() < static_cast<real_t>(0)) {
 			c0 = -c0;
+			c1 = -c1;
+			c2 = -c2;
 		}
 		const real_t m00 = c0.x, m01 = c1.x, m02 = c2.x;
 		const real_t m10 = c0.y, m11 = c1.y, m12 = c2.y;

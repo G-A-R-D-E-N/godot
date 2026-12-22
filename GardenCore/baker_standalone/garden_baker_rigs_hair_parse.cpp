@@ -335,6 +335,9 @@ bool parse_skin_tint_request_json(const char *p_json, SkinTintRequest &r_req, st
 		if (!normalize_skin_tint_item(raw_items[i], item, r_err)) {
 			return false;
 		}
+		if (!item.has("zstd_level")) {
+			item["zstd_level"] = r_req.zstd_level;
+		}
 		r_req.items.push_back(item);
 	}
 	return true;

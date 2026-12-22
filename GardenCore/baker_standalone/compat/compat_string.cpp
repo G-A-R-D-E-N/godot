@@ -211,6 +211,9 @@ String String::num(double p_num, int p_decimals) {
 	if (std::isinf(p_num)) {
 		return p_num < 0.0 ? "-inf" : "inf";
 	}
+	if (p_num == 0.0) {
+		p_num = 0.0;
+	}
 	std::ostringstream oss;
 	oss.imbue(std::locale::classic());
 	if (p_decimals >= 0) {
