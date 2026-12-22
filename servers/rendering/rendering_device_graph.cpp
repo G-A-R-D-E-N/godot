@@ -2083,22 +2083,40 @@ void RenderingDeviceGraph::add_raytracing_list_uniform_set_prepare_for_use(RDD::
 	instruction->set_index = set_index;
 }
 
+static void _add_list_usage(RenderingDeviceGraph::ResourceTracker *p_tracker, RenderingDeviceGraph::ResourceUsage p_usage, int32_t &r_tracker_list_index, RenderingDeviceGraph::ResourceUsage &r_tracker_list_usage, int32_t p_list_index, LocalVector<RenderingDeviceGraph::ResourceTracker *> &r_trackers, LocalVector<RenderingDeviceGraph::ResourceUsage> &r_usages) {
+	if (r_tracker_list_index != p_list_index) {
+		r_trackers.push_back(p_tracker);
+		r_usages.push_back(p_usage);
+		r_tracker_list_index = p_list_index;
+		r_tracker_list_usage = p_usage;
+	} else if (r_tracker_list_usage != p_usage) {
+		if (p_tracker->buffer_driver_id.id != 0) {
+			RenderingDeviceGraph::ResourceUsage merged = ((r_tracker_list_usage == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ && p_usage == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE) ||
+																 (r_tracker_list_usage == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE && p_usage == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ))
+					? RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE
+					: RenderingDeviceGraph::RESOURCE_USAGE_GENERAL;
+			if (r_tracker_list_usage != merged) {
+				r_tracker_list_usage = merged;
+				for (uint32_t i = 0; i < r_trackers.size(); i++) {
+					if (r_trackers[i] == p_tracker) {
+						r_usages[i] = merged;
+						break;
+					}
+				}
+			}
+		}
+#ifdef DEV_ENABLED
+		else {
+			ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same command list. List usage is %d and the requested usage is %d.", r_tracker_list_usage, p_usage));
+		}
+#endif
+	}
+}
+
 void RenderingDeviceGraph::add_raytracing_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage) {
 	DEV_ASSERT(p_tracker != nullptr);
-
 	p_tracker->reset_if_outdated(tracking_frame);
-
-	if (p_tracker->raytracing_list_index != raytracing_instruction_list.index) {
-		raytracing_instruction_list.command_trackers.push_back(p_tracker);
-		raytracing_instruction_list.command_tracker_usages.push_back(p_usage);
-		p_tracker->raytracing_list_index = raytracing_instruction_list.index;
-		p_tracker->raytracing_list_usage = p_usage;
-	}
-#ifdef DEV_ENABLED
-	else if (p_tracker->raytracing_list_usage != p_usage) {
-		ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same raytracing list. Raytracing list usage is %d and the requested usage is %d.", p_tracker->raytracing_list_usage, p_usage));
-	}
-#endif
+	_add_list_usage(p_tracker, p_usage, p_tracker->raytracing_list_index, p_tracker->raytracing_list_usage, raytracing_instruction_list.index, raytracing_instruction_list.command_trackers, raytracing_instruction_list.command_tracker_usages);
 }
 
 void RenderingDeviceGraph::add_raytracing_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages) {
@@ -2192,20 +2210,8 @@ void RenderingDeviceGraph::add_compute_list_uniform_set_prepare_for_use(RDD::Sha
 
 void RenderingDeviceGraph::add_compute_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage) {
 	DEV_ASSERT(p_tracker != nullptr);
-
 	p_tracker->reset_if_outdated(tracking_frame);
-
-	if (p_tracker->compute_list_index != compute_instruction_list.index) {
-		compute_instruction_list.command_trackers.push_back(p_tracker);
-		compute_instruction_list.command_tracker_usages.push_back(p_usage);
-		p_tracker->compute_list_index = compute_instruction_list.index;
-		p_tracker->compute_list_usage = p_usage;
-	}
-#ifdef DEV_ENABLED
-	else if (p_tracker->compute_list_usage != p_usage) {
-		ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same compute list. Compute list usage is %s and the requested usage is %s.", _usage_to_string(p_tracker->compute_list_usage), _usage_to_string(p_usage)));
-	}
-#endif
+	_add_list_usage(p_tracker, p_usage, p_tracker->compute_list_index, p_tracker->compute_list_usage, compute_instruction_list.index, compute_instruction_list.command_trackers, compute_instruction_list.command_tracker_usages);
 }
 
 void RenderingDeviceGraph::add_compute_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages) {
@@ -2462,19 +2468,9 @@ void RenderingDeviceGraph::add_draw_list_uniform_set_prepare_for_use(RDD::Shader
 }
 
 void RenderingDeviceGraph::add_draw_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage) {
+	DEV_ASSERT(p_tracker != nullptr);
 	p_tracker->reset_if_outdated(tracking_frame);
-
-	if (p_tracker->draw_list_index != draw_instruction_list.index) {
-		draw_instruction_list.command_trackers.push_back(p_tracker);
-		draw_instruction_list.command_tracker_usages.push_back(p_usage);
-		p_tracker->draw_list_index = draw_instruction_list.index;
-		p_tracker->draw_list_usage = p_usage;
-	}
-#ifdef DEV_ENABLED
-	else if (p_tracker->draw_list_usage != p_usage) {
-		ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same draw list. Draw list usage is %s and the requested usage is %s.", _usage_to_string(p_tracker->draw_list_usage), _usage_to_string(p_usage)));
-	}
-#endif
+	_add_list_usage(p_tracker, p_usage, p_tracker->draw_list_index, p_tracker->draw_list_usage, draw_instruction_list.index, draw_instruction_list.command_trackers, draw_instruction_list.command_tracker_usages);
 }
 
 void RenderingDeviceGraph::add_draw_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages) {
