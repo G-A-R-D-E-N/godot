@@ -334,6 +334,13 @@ private:
 
 		Vector<float> data_cache; //used if individual setting is used
 		LocalVector<float> visbuf_buffer_copy;
+		mutable LocalVector<float> visbuf_baked_descs;
+		mutable Transform3D visbuf_baked_parent;
+		mutable uint32_t visbuf_baked_count = 0;
+		mutable uint32_t visbuf_baked_key = UINT32_MAX;
+		mutable float visbuf_baked_fade = -1.0f;
+		uint32_t visbuf_xform_version = 1;
+		mutable uint32_t visbuf_baked_version = 0;
 		bool *data_cache_dirty_regions = nullptr;
 		uint32_t data_cache_dirty_region_count = 0;
 		bool *previous_data_cache_dirty_regions = nullptr;
@@ -864,6 +871,7 @@ public:
 		return multimesh->instances;
 	}
 	const float *multimesh_get_visbuf_xforms(RID p_multimesh, uint32_t &r_count, uint32_t &r_stride) const;
+	const float *multimesh_get_visbuf_baked_descs(RID p_multimesh, const Transform3D &p_parent_xform, float p_ds_flag, float p_fade, float p_clip_flag, uint32_t p_key, uint32_t &r_count) const;
 
 	_FORCE_INLINE_ RID multimesh_get_3d_uniform_set(RID p_multimesh, RID p_shader, uint32_t p_set) const {
 		MultiMesh *multimesh = multimesh_owner.get_or_null(p_multimesh);

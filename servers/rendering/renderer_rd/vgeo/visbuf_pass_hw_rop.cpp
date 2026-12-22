@@ -30,6 +30,7 @@
 
 #include "visbuf_pass.h"
 
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
 using namespace RendererRD;
@@ -213,80 +214,51 @@ void VisbufPass::export_depth(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_
 	telemetry_depth_exports++;
 }
 
-bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, const float *p_xform_data, uint32_t p_inst_count, uint32_t p_stride, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip, uint32_t p_cached_mat_id) {
-	if (!singleton || p_meshlet_count == 0 || !p_xform_data || p_inst_count == 0 || p_stride < 12) {
+bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, RID p_multimesh_rid, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip, uint32_t p_cached_mat_id, uint32_t *r_inst_idx, uint32_t *r_inst_key) {
+	if (!singleton || p_meshlet_count == 0 || p_multimesh_rid.is_null()) {
 		return false;
 	}
-	const uint64_t total_clusters = uint64_t(p_inst_count) * uint64_t(p_meshlet_count);
-	if (singleton->pending_instances.size() + p_inst_count > MAX_LIVE_INSTANCES || singleton->pending_cluster_total + total_clusters > MAX_LIVE_CLUSTERS) {
+	MeshStorage *ms = MeshStorage::get_singleton();
+	if (!ms) {
 		return false;
 	}
 	const uint32_t mat_id = (p_cached_mat_id != UINT32_MAX) ? p_cached_mat_id : singleton->material_table.get_or_register_material(p_material_rid, false, p_alpha_clip);
 	if (mat_id == UINT32_MAX || !singleton->material_table.is_material_bindless_ready(mat_id, p_alpha_clip)) {
 		return false;
 	}
+	const uint32_t hw_flags = (p_alpha_clip ? 1u : 0u) | (singleton->material_table.material_has_depth_offset(mat_id) ? 2u : 0u);
+	const uint32_t inst_key = (p_double_sided ? 1u : 0u) | (hw_flags << 1u);
 	const float clamped_fade = CLAMP(p_fade_alpha, 0.0f, 1.0f);
-	const float clip_flag = float((p_alpha_clip ? 1u : 0u) | (singleton->material_table.material_has_depth_offset(mat_id) ? 2u : 0u));
 	const float ds_flag = p_double_sided ? 1.0f : 0.0f;
-	const uint32_t base_inst = singleton->pending_instances.size();
-	const uint32_t base_surf = singleton->pending_surfaces.size();
-	singleton->pending_instances.resize(base_inst + p_inst_count);
-	singleton->pending_surfaces.resize(base_surf + p_inst_count);
-	PendingInstanceDescGpu *dst_inst = singleton->pending_instances.ptr() + base_inst;
-	PendingClusterRefGpu *dst_surf = singleton->pending_surfaces.ptr() + base_surf;
-
-	const Basis &pb = p_parent_xform.basis;
-	const float pb00 = float(pb.rows[0][0]), pb01 = float(pb.rows[0][1]), pb02 = float(pb.rows[0][2]);
-	const float pb10 = float(pb.rows[1][0]), pb11 = float(pb.rows[1][1]), pb12 = float(pb.rows[1][2]);
-	const float pb20 = float(pb.rows[2][0]), pb21 = float(pb.rows[2][1]), pb22 = float(pb.rows[2][2]);
-	const float pox = float(p_parent_xform.origin.x), poy = float(p_parent_xform.origin.y), poz = float(p_parent_xform.origin.z);
-	const bool ident_basis = (pb00 == 1.0f && pb01 == 0.0f && pb02 == 0.0f && pb10 == 0.0f && pb11 == 1.0f && pb12 == 0.0f && pb20 == 0.0f && pb21 == 0.0f && pb22 == 1.0f);
-	for (uint32_t i = 0; i < p_inst_count; i++) {
-		const float *d = p_xform_data + i * p_stride;
-		float *m = dst_inst[i].model_matrix;
-		if (ident_basis) {
-			m[0] = d[0];
-			m[1] = d[4];
-			m[2] = d[8];
-			m[3] = 0.0f;
-			m[4] = d[1];
-			m[5] = d[5];
-			m[6] = d[9];
-			m[7] = 0.0f;
-			m[8] = d[2];
-			m[9] = d[6];
-			m[10] = d[10];
-			m[11] = 0.0f;
-			m[12] = pox + d[3];
-			m[13] = poy + d[7];
-			m[14] = poz + d[11];
-			m[15] = 1.0f;
-		} else {
-			m[0] = pb00 * d[0] + pb01 * d[4] + pb02 * d[8];
-			m[1] = pb10 * d[0] + pb11 * d[4] + pb12 * d[8];
-			m[2] = pb20 * d[0] + pb21 * d[4] + pb22 * d[8];
-			m[3] = 0.0f;
-			m[4] = pb00 * d[1] + pb01 * d[5] + pb02 * d[9];
-			m[5] = pb10 * d[1] + pb11 * d[5] + pb12 * d[9];
-			m[6] = pb20 * d[1] + pb21 * d[5] + pb22 * d[9];
-			m[7] = 0.0f;
-			m[8] = pb00 * d[2] + pb01 * d[6] + pb02 * d[10];
-			m[9] = pb10 * d[2] + pb11 * d[6] + pb12 * d[10];
-			m[10] = pb20 * d[2] + pb21 * d[6] + pb22 * d[10];
-			m[11] = 0.0f;
-			m[12] = pox + pb00 * d[3] + pb01 * d[7] + pb02 * d[11];
-			m[13] = poy + pb10 * d[3] + pb11 * d[7] + pb12 * d[11];
-			m[14] = poz + pb20 * d[3] + pb21 * d[7] + pb22 * d[11];
-			m[15] = 1.0f;
+	const float clip_flag = float(hw_flags);
+	uint32_t inst_count = 0;
+	const float *baked_descs = ms->multimesh_get_visbuf_baked_descs(p_multimesh_rid, p_parent_xform, ds_flag, clamped_fade, clip_flag, inst_key, inst_count);
+	if (!baked_descs || inst_count == 0) {
+		return false;
+	}
+	const uint64_t total_clusters = uint64_t(inst_count) * uint64_t(p_meshlet_count);
+	if (singleton->pending_cluster_total + total_clusters > MAX_LIVE_CLUSTERS) {
+		return false;
+	}
+	uint32_t base_inst = UINT32_MAX;
+	if (r_inst_idx && r_inst_key && *r_inst_idx != UINT32_MAX && *r_inst_key == inst_key) {
+		base_inst = *r_inst_idx;
+	} else {
+		if (singleton->pending_instances.size() + inst_count > MAX_LIVE_INSTANCES) {
+			return false;
 		}
-		const float sx2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
-		const float sy2 = m[4] * m[4] + m[5] * m[5] + m[6] * m[6];
-		const float sz2 = m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
-		const float max_s2 = MAX(MAX(sx2, sy2), sz2);
-		dst_inst[i].scale_and_flags[0] = (Math::abs(max_s2 - 1.0f) < 1e-4f) ? 1.0f : MAX(Math::sqrt(max_s2), 1e-4f);
-		dst_inst[i].scale_and_flags[1] = ds_flag;
-		dst_inst[i].scale_and_flags[2] = clamped_fade;
-		dst_inst[i].scale_and_flags[3] = clip_flag;
+		base_inst = singleton->pending_instances.size();
+		singleton->pending_instances.resize(base_inst + inst_count);
+		memcpy(singleton->pending_instances.ptr() + base_inst, baked_descs, uint64_t(inst_count) * sizeof(PendingInstanceDescGpu));
+		if (r_inst_idx && r_inst_key && *r_inst_idx == UINT32_MAX) {
+			*r_inst_idx = base_inst;
+			*r_inst_key = inst_key;
+		}
+	}
+	const uint32_t base_surf = singleton->pending_surfaces.size();
+	singleton->pending_surfaces.resize(base_surf + inst_count);
+	PendingClusterRefGpu *dst_surf = singleton->pending_surfaces.ptr() + base_surf;
+	for (uint32_t i = 0; i < inst_count; i++) {
 		dst_surf[i] = { p_meshlet_offset, base_inst + i, p_meshlet_count, mat_id };
 	}
 	singleton->pending_cluster_total += uint32_t(total_clusters);

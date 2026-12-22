@@ -204,12 +204,7 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 	const float eff_fade = p_inst->dithered_fade_cache ? p_fade_alpha : 1.0f;
 	bool submitted = false;
 	if (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
-		uint32_t mm_cnt = 0, mm_stride = 0;
-		const float *mm_ptr = p_mesh_storage->multimesh_get_visbuf_xforms(p_inst->data->base, mm_cnt, mm_stride);
-		if (mm_ptr == nullptr || mm_cnt > 2048u) {
-			return false;
-		}
-		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id);
+		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, p_inst->data->base, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id, &r_vb_inst_idx, &r_vb_inst_key);
 	} else {
 		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id, &r_vb_inst_idx, &r_vb_inst_key);
 	}

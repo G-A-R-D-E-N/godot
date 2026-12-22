@@ -1712,6 +1712,8 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 	//print_line("allocate, elements: " + itos(p_instances) + " 2D: " + itos(p_transform_format == RSE::MULTIMESH_TRANSFORM_2D) + " colors " + itos(multimesh->uses_colors) + " data " + itos(multimesh->uses_custom_data) + " stride " + itos(multimesh->stride_cache) + " total size " + itos(multimesh->stride_cache * multimesh->instances));
 	multimesh->data_cache = Vector<float>();
 	multimesh->visbuf_buffer_copy.clear();
+	multimesh->visbuf_baked_descs.clear();
+	multimesh->visbuf_xform_version++;
 	multimesh->aabb = AABB();
 	multimesh->aabb_dirty = false;
 	multimesh->visible_instances = MIN(multimesh->visible_instances, multimesh->instances);
@@ -2048,6 +2050,7 @@ void MeshStorage::_multimesh_instance_set_transform(RID p_multimesh, int p_index
 		dataptr[10] = p_transform.basis.rows[2][2];
 		dataptr[11] = p_transform.origin.z;
 	}
+	multimesh->visbuf_xform_version++;
 
 	_multimesh_mark_dirty(multimesh, p_index, true);
 }
@@ -2275,6 +2278,7 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 			multimesh->visbuf_buffer_copy.resize(p_buffer.size());
 			memcpy(multimesh->visbuf_buffer_copy.ptr(), r, uint64_t(p_buffer.size()) * sizeof(float));
 		}
+		multimesh->visbuf_xform_version++;
 	}
 
 	if (multimesh->data_cache.size()) {
@@ -2370,6 +2374,7 @@ void MeshStorage::_multimesh_set_visible_instances(RID p_multimesh, int p_visibl
 	}
 
 	multimesh->visible_instances = p_visible;
+	multimesh->visbuf_xform_version++;
 
 	if (multimesh->indirect && multimesh->command_buffer.is_valid()) {
 		Mesh *mesh = mesh_owner.get_or_null(multimesh->mesh);

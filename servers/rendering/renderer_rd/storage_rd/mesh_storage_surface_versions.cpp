@@ -178,6 +178,97 @@ const float *MeshStorage::multimesh_get_visbuf_xforms(RID p_multimesh, uint32_t 
 	return (mm->visbuf_buffer_copy.size() >= r_count * r_stride) ? mm->visbuf_buffer_copy.ptr() : nullptr;
 }
 
+const float *MeshStorage::multimesh_get_visbuf_baked_descs(RID p_multimesh, const Transform3D &p_parent_xform, float p_ds_flag, float p_fade, float p_clip_flag, uint32_t p_key, uint32_t &r_count) const {
+	MultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
+	if (!mm || mm->xform_format != RSE::MULTIMESH_TRANSFORM_3D || mm->indirect || mm->stride_cache < 12) {
+		return nullptr;
+	}
+	r_count = mm->visible_instances >= 0 ? uint32_t(mm->visible_instances) : uint32_t(mm->instances);
+	if (r_count == 0 || r_count > 2048u) {
+		return nullptr;
+	}
+	if (mm->visbuf_baked_version == mm->visbuf_xform_version &&
+			mm->visbuf_baked_count == r_count &&
+			mm->visbuf_baked_key == p_key &&
+			mm->visbuf_baked_fade == p_fade &&
+			mm->visbuf_baked_parent == p_parent_xform &&
+			mm->visbuf_baked_descs.size() == r_count * 20u) {
+		return mm->visbuf_baked_descs.ptr();
+	}
+	const uint32_t stride = mm->stride_cache;
+	const float *xform_data = nullptr;
+	if (!mm->data_cache.is_empty()) {
+		const uint32_t need = (mm->motion_vectors_current_offset + r_count) * stride;
+		xform_data = (uint32_t(mm->data_cache.size()) >= need) ? (mm->data_cache.ptr() + mm->motion_vectors_current_offset * stride) : nullptr;
+	} else {
+		xform_data = (mm->visbuf_buffer_copy.size() >= r_count * stride) ? mm->visbuf_buffer_copy.ptr() : nullptr;
+	}
+	if (!xform_data) {
+		return nullptr;
+	}
+	mm->visbuf_baked_descs.resize(r_count * 20u);
+	float *dst = mm->visbuf_baked_descs.ptr();
+	const Basis &pb = p_parent_xform.basis;
+	const float pb00 = float(pb.rows[0][0]), pb01 = float(pb.rows[0][1]), pb02 = float(pb.rows[0][2]);
+	const float pb10 = float(pb.rows[1][0]), pb11 = float(pb.rows[1][1]), pb12 = float(pb.rows[1][2]);
+	const float pb20 = float(pb.rows[2][0]), pb21 = float(pb.rows[2][1]), pb22 = float(pb.rows[2][2]);
+	const float pox = float(p_parent_xform.origin.x), poy = float(p_parent_xform.origin.y), poz = float(p_parent_xform.origin.z);
+	const bool ident_basis = (pb00 == 1.0f && pb01 == 0.0f && pb02 == 0.0f && pb10 == 0.0f && pb11 == 1.0f && pb12 == 0.0f && pb20 == 0.0f && pb21 == 0.0f && pb22 == 1.0f);
+	for (uint32_t i = 0; i < r_count; i++) {
+		const float *d = xform_data + i * stride;
+		float *m = dst + i * 20u;
+		if (ident_basis) {
+			m[0] = d[0];
+			m[1] = d[4];
+			m[2] = d[8];
+			m[3] = 0.0f;
+			m[4] = d[1];
+			m[5] = d[5];
+			m[6] = d[9];
+			m[7] = 0.0f;
+			m[8] = d[2];
+			m[9] = d[6];
+			m[10] = d[10];
+			m[11] = 0.0f;
+			m[12] = pox + d[3];
+			m[13] = poy + d[7];
+			m[14] = poz + d[11];
+			m[15] = 1.0f;
+		} else {
+			m[0] = pb00 * d[0] + pb01 * d[4] + pb02 * d[8];
+			m[1] = pb10 * d[0] + pb11 * d[4] + pb12 * d[8];
+			m[2] = pb20 * d[0] + pb21 * d[4] + pb22 * d[8];
+			m[3] = 0.0f;
+			m[4] = pb00 * d[1] + pb01 * d[5] + pb02 * d[9];
+			m[5] = pb10 * d[1] + pb11 * d[5] + pb12 * d[9];
+			m[6] = pb20 * d[1] + pb21 * d[5] + pb22 * d[9];
+			m[7] = 0.0f;
+			m[8] = pb00 * d[2] + pb01 * d[6] + pb02 * d[10];
+			m[9] = pb10 * d[2] + pb11 * d[6] + pb12 * d[10];
+			m[10] = pb20 * d[2] + pb21 * d[6] + pb22 * d[10];
+			m[11] = 0.0f;
+			m[12] = pox + pb00 * d[3] + pb01 * d[7] + pb02 * d[11];
+			m[13] = poy + pb10 * d[3] + pb11 * d[7] + pb12 * d[11];
+			m[14] = poz + pb20 * d[3] + pb21 * d[7] + pb22 * d[11];
+			m[15] = 1.0f;
+		}
+		const float sx2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+		const float sy2 = m[4] * m[4] + m[5] * m[5] + m[6] * m[6];
+		const float sz2 = m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
+		const float max_s2 = MAX(MAX(sx2, sy2), sz2);
+		m[16] = (Math::abs(max_s2 - 1.0f) < 1e-4f) ? 1.0f : MAX(Math::sqrt(max_s2), 1e-4f);
+		m[17] = p_ds_flag;
+		m[18] = p_fade;
+		m[19] = p_clip_flag;
+	}
+	mm->visbuf_baked_parent = p_parent_xform;
+	mm->visbuf_baked_count = r_count;
+	mm->visbuf_baked_key = p_key;
+	mm->visbuf_baked_fade = p_fade;
+	mm->visbuf_baked_version = mm->visbuf_xform_version;
+	return mm->visbuf_baked_descs.ptr();
+}
+
 void MeshStorage::drain_visbuf_completed_builds() {
 	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
 	MeshStorage *ms = get_singleton();
