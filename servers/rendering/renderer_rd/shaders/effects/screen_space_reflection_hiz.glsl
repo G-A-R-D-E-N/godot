@@ -133,11 +133,13 @@ void run_minmax(ivec2 pixel_pos) {
 				imageStore(dest4, lx_ly, vec4(next_d, 0.0, 0.0));
 			}
 		}
-		memoryBarrierShared();
-		barrier();
-		s_depth[lx_ly.y][lx_ly.x] = next_d;
-		memoryBarrierShared();
-		barrier();
+		if (s + 1 < tail_count && s < 3) {
+			memoryBarrierShared();
+			barrier();
+			s_depth[lx_ly.y][lx_ly.x] = next_d;
+			memoryBarrierShared();
+			barrier();
+		}
 	}
 #elif defined(MODE_DUAL)
 	bool in_bounds = all(lessThan(pixel_pos, params.screen_size));
