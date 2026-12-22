@@ -356,7 +356,7 @@ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVe
 				shader_flags |= SHADER_COLOR_PASS_FLAG_REFLECTION_SOURCE;
 			}
 
-			if ((p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_SSS_RADIUS) && uses_sss) {
+			if (p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_SSS_RADIUS) {
 				shader_flags |= SHADER_COLOR_PASS_FLAG_SSS_RADIUS;
 			}
 
@@ -494,13 +494,6 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 			}
 		} else {
 			blend_state = blend_state_color_opaque;
-			if ((p_pipeline_key.color_pass_flags & PIPELINE_COLOR_PASS_FLAG_SSS_RADIUS) && !uses_sss) {
-				RD::PipelineColorBlendState::Attachment &sss_att = blend_state.attachments.write[6];
-				sss_att.write_r = false;
-				sss_att.write_g = false;
-				sss_att.write_b = false;
-				sss_att.write_a = false;
-			}
 
 			if (depth_pre_pass_enabled) {
 				// We already have a depth from the depth pre-pass, there is no need to write it again.
