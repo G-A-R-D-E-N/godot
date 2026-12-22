@@ -1176,7 +1176,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			surf->uses_lightmap_specular = false;
 
 			bool visbuf_tried = false;
-			if (vb_inst_ok && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && (surf->flags & (VB_SKIP | (p_using_motion_pass ? GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR : 0u))) == 0) {
+			if (vb_inst_ok && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && (surf->flags & (VB_SKIP | (p_using_motion_pass ? uint32_t(GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR) : 0u))) == 0) {
 				visbuf_tried = true;
 				if (_try_submit_visbuf_surface(inst, surf, fade_alpha)) {
 					surf->sort.lod_index = 0;
