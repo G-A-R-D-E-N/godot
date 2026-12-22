@@ -148,7 +148,7 @@ void main() {
 		st.x += M_PI * 2.0;
 	}
 
-	uv = st / vec2(M_PI * 2.0, M_PI);
+	uv = st * vec2(1.0 / (M_PI * 2.0), 1.0 / M_PI);
 
 	if (side < 0.0) {
 		//uv.y = 1.0 - uv.y;
@@ -188,9 +188,10 @@ void main() {
 	}
 	if (bool(params.flags & FLAG_NORMAL)) {
 		vec3 n = color.rgb * 2.0 - 1.0;
-		color.rgb = (dot(n, n) > 1e-8 ? normalize(n) : vec3(0.0, 0.0, 1.0)) * 0.5 + 0.5;
+		float n2 = dot(n, n);
+		color.rgb = (n2 > 1e-8 ? n * inversesqrt(n2) : vec3(0.0, 0.0, 1.0)) * 0.5 + 0.5;
 	}
 
-	frag_color = color / max(params.luminance_multiplier, 1e-6);
+	frag_color = color * (1.0 / max(params.luminance_multiplier, 1e-6));
 #endif // MODE_SET_COLOR
 }
