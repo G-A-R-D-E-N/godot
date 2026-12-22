@@ -51,8 +51,109 @@
 #endif // _2D_DISABLED
 
 #ifndef _3D_DISABLED
+#include "scene/3d/mesh_instance_3d.h"
 #include "scene/3d/node_3d.h"
-#endif // _3D_DISABLED
+#ifndef PHYSICS_3D_DISABLED
+#include "scene/3d/physics/collision_object_3d.h"
+#include "scene/3d/physics/collision_shape_3d.h"
+#endif
+
+static _FORCE_INLINE_ bool _try_set_common_3d_property(Node *p_node, const StringName &p_prop_name, const Variant &p_value) {
+	static const StringName sn_transform = SNAME("transform");
+	static const StringName sn_mesh = SNAME("mesh");
+	static const StringName sn_layers = SNAME("layers");
+	static const StringName sn_cast_shadow = SNAME("cast_shadow");
+	static const StringName sn_vis_end = SNAME("visibility_range_end");
+	static const StringName sn_vis_end_margin = SNAME("visibility_range_end_margin");
+	static const StringName sn_vis_begin = SNAME("visibility_range_begin");
+	static const StringName sn_vis_begin_margin = SNAME("visibility_range_begin_margin");
+	static const StringName sn_vis_fade = SNAME("visibility_range_fade_mode");
+#ifndef PHYSICS_3D_DISABLED
+	static const StringName sn_shape = SNAME("shape");
+	static const StringName sn_col_layer = SNAME("collision_layer");
+	static const StringName sn_col_mask = SNAME("collision_mask");
+#endif
+	const Variant::Type vt = p_value.get_type();
+	if (p_prop_name == sn_transform && vt == Variant::TRANSFORM3D) {
+		if (Node3D *n3d = Object::cast_to<Node3D>(p_node)) {
+			n3d->set_transform(p_value.operator Transform3D());
+			return true;
+		}
+	} else if (p_prop_name == sn_mesh && (vt == Variant::OBJECT || vt == Variant::NIL)) {
+		if (MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(p_node)) {
+			Object *obj = vt == Variant::OBJECT ? p_value.get_validated_object() : nullptr;
+			if (!obj) {
+				mi->set_mesh(Ref<Mesh>());
+				return true;
+			}
+			if (Mesh *mesh = Object::cast_to<Mesh>(obj)) {
+				mi->set_mesh(Ref<Mesh>(mesh));
+				return true;
+			}
+		}
+#ifndef PHYSICS_3D_DISABLED
+	} else if (p_prop_name == sn_shape && (vt == Variant::OBJECT || vt == Variant::NIL)) {
+		if (CollisionShape3D *cs = Object::cast_to<CollisionShape3D>(p_node)) {
+			Object *obj = vt == Variant::OBJECT ? p_value.get_validated_object() : nullptr;
+			if (!obj) {
+				cs->set_shape(Ref<Shape3D>());
+				return true;
+			}
+			if (Shape3D *shape = Object::cast_to<Shape3D>(obj)) {
+				cs->set_shape(Ref<Shape3D>(shape));
+				return true;
+			}
+		}
+	} else if (p_prop_name == sn_col_layer && vt == Variant::INT) {
+		if (CollisionObject3D *co = Object::cast_to<CollisionObject3D>(p_node)) {
+			co->set_collision_layer((uint32_t)p_value.operator int64_t());
+			return true;
+		}
+	} else if (p_prop_name == sn_col_mask && vt == Variant::INT) {
+		if (CollisionObject3D *co = Object::cast_to<CollisionObject3D>(p_node)) {
+			co->set_collision_mask((uint32_t)p_value.operator int64_t());
+			return true;
+		}
+#endif
+	} else if (p_prop_name == sn_vis_end && (vt == Variant::FLOAT || vt == Variant::INT)) {
+		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
+			gi->set_visibility_range_end((float)p_value.operator double());
+			return true;
+		}
+	} else if (p_prop_name == sn_vis_end_margin && (vt == Variant::FLOAT || vt == Variant::INT)) {
+		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
+			gi->set_visibility_range_end_margin((float)p_value.operator double());
+			return true;
+		}
+	} else if (p_prop_name == sn_vis_begin && (vt == Variant::FLOAT || vt == Variant::INT)) {
+		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
+			gi->set_visibility_range_begin((float)p_value.operator double());
+			return true;
+		}
+	} else if (p_prop_name == sn_vis_begin_margin && (vt == Variant::FLOAT || vt == Variant::INT)) {
+		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
+			gi->set_visibility_range_begin_margin((float)p_value.operator double());
+			return true;
+		}
+	} else if (p_prop_name == sn_vis_fade && vt == Variant::INT) {
+		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
+			gi->set_visibility_range_fade_mode((GeometryInstance3D::VisibilityRangeFadeMode)p_value.operator int64_t());
+			return true;
+		}
+	} else if (p_prop_name == sn_cast_shadow && vt == Variant::INT) {
+		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
+			gi->set_cast_shadows_setting((GeometryInstance3D::ShadowCastingSetting)p_value.operator int64_t());
+			return true;
+		}
+	} else if (p_prop_name == sn_layers && vt == Variant::INT) {
+		if (VisualInstance3D *vi = Object::cast_to<VisualInstance3D>(p_node)) {
+			vi->set_layer_mask((uint32_t)p_value.operator int64_t());
+			return true;
+		}
+	}
+	return false;
+}
+#endif
 
 #define PACKED_SCENE_VERSION 3
 
@@ -263,10 +364,23 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 	Node **ret_nodes = (Node **)alloca(sizeof(Node *) * nc);
 	ret_nodes[0] = nullptr; // Sidesteps "maybe uninitialized" false-positives on GCC.
 
+	uint32_t *child_counts = nullptr;
+	if (nc > 16) {
+		child_counts = (uint32_t *)alloca(sizeof(uint32_t) * nc);
+		memset(child_counts, 0, sizeof(uint32_t) * nc);
+		for (int i = 1; i < nc; i++) {
+			const int p = nd[i].parent;
+			if (!(p & FLAG_ID_IS_PATH) && p >= 0 && p < nc) {
+				child_counts[p]++;
+			}
+		}
+	}
+
 	bool gen_node_path_cache = p_edit_state != GEN_EDIT_STATE_DISABLED && node_path_cache.is_empty();
 	const bool is_editor = Engine::get_singleton()->is_editor_hint();
 	const bool create_missing = ResourceLoader::is_creating_missing_resources_if_class_unavailable_enabled();
 	PackedSceneInstantiateHelpers::MetaKeyCache meta_key_cache;
+	LocalVector<Pair<StringName, Variant>> missing_resource_properties;
 
 	HashMap<Node *, HashMap<Ref<Resource>, Ref<Resource>>> resources_local_to_scenes; // Record the mappings in sub-scenes.
 
@@ -432,6 +546,10 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 		}
 
 		if (node) {
+			if (child_counts && child_counts[i] > 8) {
+				node->data.children.reserve(child_counts[i]);
+				node->data.children_cache.reserve(child_counts[i]);
+			}
 			if (i < ids.size()) {
 				node->set_unique_scene_id(ids[i]);
 			}
@@ -442,7 +560,10 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 			int nprop_count = n.properties.size();
 			if (nprop_count) {
 				const NodeData::Property *nprops = &n.properties[0];
-				LocalVector<Pair<StringName, Variant>> missing_resource_properties;
+				if (unlikely(!missing_resource_properties.is_empty())) {
+					missing_resource_properties.clear();
+				}
+				const bool fast_3d_ok = !is_editor && !missing_node && node->get_script_instance() == nullptr && !meta_key_cache._has_loaded_extensions();
 
 				for (int j = 0; j < nprop_count; j++) {
 					bool valid;
@@ -507,14 +628,18 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 							node->set(E.first, E.second);
 						}
 					} else {
-						Variant value = props[nprops[j].value];
-						const Variant::Type val_type = value.get_type();
+						const Variant *val_ptr = &props[nprops[j].value];
+						Variant value_copy;
+						const Variant::Type val_type = val_ptr->get_type();
+						const StringName &prop_name = snames[nprops[j].name];
 
 						if (val_type == Variant::OBJECT) {
-							Resource *local_res = PackedSceneInstantiateHelpers::get_local_to_scene_resource(value);
+							Resource *local_res = PackedSceneInstantiateHelpers::get_local_to_scene_resource(*val_ptr);
 							if (local_res) {
 								if (p_edit_state == GEN_EDIT_STATE_DISABLED) {
-									value = make_local_resource(value, n, resources_local_to_scenes, node, snames[nprops[j].name], i, ret_nodes, p_edit_state);
+									value_copy = *val_ptr;
+									value_copy = make_local_resource(value_copy, n, resources_local_to_scenes, node, prop_name, i, ret_nodes, p_edit_state);
+									val_ptr = &value_copy;
 								} else if (p_edit_state == GEN_EDIT_STATE_MAIN) {
 									Ref<Resource> res(local_res);
 									Node *base = (i == 0 || node->is_instance()) ? node : (node->get_owner() ? node->get_owner() : ret_nodes[0]);
@@ -522,18 +647,15 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 									resources_local_to_scenes[base][res] = res;
 								}
 							}
-						} else {
-							// Making sure that instances of inherited scenes don't share the same
-							// reference between them.
-							if (is_inherited_scene) {
-								value = value.duplicate(true);
-							}
+						} else if (unlikely(is_inherited_scene)) {
+							value_copy = val_ptr->duplicate(true);
+							val_ptr = &value_copy;
 						}
 
-						if (val_type == Variant::ARRAY) {
-							Array set_array = value;
+						if (unlikely(val_type == Variant::ARRAY)) {
+							Array set_array = *val_ptr;
 							bool is_get_valid = false;
-							Variant get_value = node->get(snames[nprops[j].name], &is_get_valid);
+							Variant get_value = node->get(prop_name, &is_get_valid);
 
 							if (is_get_valid && get_value.get_type() == Variant::ARRAY) {
 								Array get_array = get_value;
@@ -544,11 +666,12 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 								}
 							}
 
-							value = setup_resources_in_array(set_array, n, resources_local_to_scenes, node, snames[nprops[j].name], i, ret_nodes, p_edit_state);
-						} else if (val_type == Variant::DICTIONARY) {
-							Dictionary set_dict = value;
+							value_copy = setup_resources_in_array(set_array, n, resources_local_to_scenes, node, prop_name, i, ret_nodes, p_edit_state);
+							val_ptr = &value_copy;
+						} else if (unlikely(val_type == Variant::DICTIONARY)) {
+							Dictionary set_dict = *val_ptr;
 							bool is_get_valid = false;
-							Variant get_value = node->get(snames[nprops[j].name], &is_get_valid);
+							Variant get_value = node->get(prop_name, &is_get_valid);
 
 							if (is_get_valid && get_value.get_type() == Variant::DICTIONARY) {
 								Dictionary get_dict = get_value;
@@ -559,23 +682,29 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 								}
 							}
 
-							value = setup_resources_in_dictionary(set_dict, n, resources_local_to_scenes, node, snames[nprops[j].name], i, ret_nodes, p_edit_state);
+							value_copy = setup_resources_in_dictionary(set_dict, n, resources_local_to_scenes, node, prop_name, i, ret_nodes, p_edit_state);
+							val_ptr = &value_copy;
 						}
 
 						bool set_valid = true;
-						if (create_missing && value.get_type() == Variant::OBJECT) {
-							set_valid = !PackedSceneInstantiateHelpers::try_record_missing_resource(value, snames[nprops[j].name], missing_resource_properties);
+						if (unlikely(create_missing && val_ptr->get_type() == Variant::OBJECT)) {
+							set_valid = !PackedSceneInstantiateHelpers::try_record_missing_resource(*val_ptr, prop_name, missing_resource_properties);
 						}
 
-						if (set_valid && !meta_key_cache.try_apply_metadata(node, nprops[j].name, snames[nprops[j].name], value, is_editor)) {
-							node->set(snames[nprops[j].name], value, &valid);
-						}
-						if (p_edit_state == GEN_EDIT_STATE_INSTANCE && value.get_type() != Variant::OBJECT) {
-							value = value.duplicate(true); // Duplicate arrays and dictionaries for the editor.
+						if (set_valid && !meta_key_cache.try_apply_metadata(node, nprops[j].name, prop_name, *val_ptr, is_editor)) {
+#ifndef _3D_DISABLED
+							if (!fast_3d_ok || !_try_set_common_3d_property(node, prop_name, *val_ptr)) {
+								node->set(prop_name, *val_ptr, &valid);
+							}
+#else
+							node->set(prop_name, *val_ptr, &valid);
+#endif
 						}
 					}
 				}
-				PackedSceneInstantiateHelpers::apply_missing_resource_meta(node, missing_resource_properties, META_MISSING_RESOURCES);
+				if (unlikely(!missing_resource_properties.is_empty())) {
+					PackedSceneInstantiateHelpers::apply_missing_resource_meta(node, missing_resource_properties, META_MISSING_RESOURCES);
+				}
 			}
 
 			//name
