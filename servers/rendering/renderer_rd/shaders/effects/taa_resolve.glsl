@@ -112,20 +112,20 @@ shared float tile_depth[kTileDimension][kTileDimension];
 
 vec3 load_color(uvec2 group_thread_id) {
 	group_thread_id += kBorderSize;
-	return tile_color[group_thread_id.x][group_thread_id.y];
+	return tile_color[group_thread_id.y][group_thread_id.x];
 }
 
 void store_color(uvec2 group_thread_id, vec3 color) {
-	tile_color[group_thread_id.x][group_thread_id.y] = color;
+	tile_color[group_thread_id.y][group_thread_id.x] = color;
 }
 
 float load_depth(uvec2 group_thread_id) {
 	group_thread_id += kBorderSize;
-	return tile_depth[group_thread_id.x][group_thread_id.y];
+	return tile_depth[group_thread_id.y][group_thread_id.x];
 }
 
 void store_depth(uvec2 group_thread_id, float depth) {
-	tile_depth[group_thread_id.x][group_thread_id.y] = depth;
+	tile_depth[group_thread_id.y][group_thread_id.x] = depth;
 }
 
 void store_color_depth(uvec2 group_thread_id, ivec2 thread_id) {
@@ -137,18 +137,10 @@ void store_color_depth(uvec2 group_thread_id, ivec2 thread_id) {
 }
 
 void populate_group_shared_memory(uvec2 group_id, uint group_index) {
-	// Populate group shared memory
 	ivec2 group_top_left = ivec2(group_id) * kGroupSize - kBorderSize;
-	if (group_index < (kTileDimension2 >> 2)) {
-		ivec2 group_thread_id_1 = ivec2(group_index % kTileDimension, group_index / kTileDimension);
-		ivec2 group_thread_id_2 = ivec2((group_index + (kTileDimension2 >> 2)) % kTileDimension, (group_index + (kTileDimension2 >> 2)) / kTileDimension);
-		ivec2 group_thread_id_3 = ivec2((group_index + (kTileDimension2 >> 1)) % kTileDimension, (group_index + (kTileDimension2 >> 1)) / kTileDimension);
-		ivec2 group_thread_id_4 = ivec2((group_index + kTileDimension2 * 3 / 4) % kTileDimension, (group_index + kTileDimension2 * 3 / 4) / kTileDimension);
-
-		store_color_depth(group_thread_id_1, group_top_left + group_thread_id_1);
-		store_color_depth(group_thread_id_2, group_top_left + group_thread_id_2);
-		store_color_depth(group_thread_id_3, group_top_left + group_thread_id_3);
-		store_color_depth(group_thread_id_4, group_top_left + group_thread_id_4);
+	for (uint idx = group_index; idx < uint(kTileDimension2); idx += uint(kGroupSize * kGroupSize)) {
+		ivec2 tile_coord = ivec2(idx % uint(kTileDimension), idx / uint(kTileDimension));
+		store_color_depth(uvec2(tile_coord), group_top_left + tile_coord);
 	}
 
 	// Wait for group threads to load store data.
