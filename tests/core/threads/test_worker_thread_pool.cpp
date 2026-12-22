@@ -242,4 +242,31 @@ TEST_CASE("[WorkerThreadPool] Exiting languages ends once queued low priority ta
 	CHECK_MESSAGE(exited, "Every worker should count itself idle once the low priority queue has drained.");
 }
 
+static void static_set_flag_task(void *p_arg) {
+	static_cast<SafeFlag *>(p_arg)->set();
+}
+
+TEST_CASE("[WorkerThreadPool] wait_for_task_completion_or_run_inline runs queued native task when pool is saturated") {
+	low_priority_started.clear();
+	low_priority_release.clear();
+	SafeFlag ran_inline;
+
+	WorkerThreadPool pool(false);
+	pool.init(1, 0.5);
+
+	WorkerThreadPool::TaskID blocker = pool.add_native_task(static_low_priority_blocker, nullptr, true);
+	const bool started = wait_for_flag(low_priority_started, 5000000);
+	CHECK(started);
+
+	WorkerThreadPool::TaskID queued = pool.add_native_task(static_set_flag_task, &ran_inline, true);
+	Error err = pool.wait_for_task_completion_or_run_inline(queued);
+
+	CHECK(err == OK);
+	CHECK_MESSAGE(ran_inline.is_set(), "Queued high-priority native task should run inline while all workers are busy.");
+
+	low_priority_release.set();
+	pool.wait_for_task_completion(blocker);
+	pool.finish();
+}
+
 } // namespace TestWorkerThreadPool

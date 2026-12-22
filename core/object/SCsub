@@ -7,4 +7,6 @@ import make_virtuals
 
 env.CommandNoCache("gdvirtual.gen.h", "make_virtuals.py", env.Run(make_virtuals.run))
 
-env.add_source_files(env.core_sources, "*.cpp")
+object_sources = [f for f in env.Glob("*.cpp") if f.name != "worker_thread_pool_inline.cpp"]
+env.add_source_files(env.core_sources, object_sources)
+env.add_source_files(env.core_sources, ["worker_thread_pool_inline.cpp"])
