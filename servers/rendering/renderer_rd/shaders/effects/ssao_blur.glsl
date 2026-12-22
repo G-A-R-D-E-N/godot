@@ -38,13 +38,18 @@ params;
 
 vec4 unpack_edges(float p_packed_val) {
 	uint packed_val = uint(p_packed_val * 255.5);
-	vec4 edgesLRTB;
-	edgesLRTB.x = float((packed_val >> 6) & 0x03) / 3.0;
-	edgesLRTB.y = float((packed_val >> 4) & 0x03) / 3.0;
-	edgesLRTB.z = float((packed_val >> 2) & 0x03) / 3.0;
-	edgesLRTB.w = float((packed_val >> 0) & 0x03) / 3.0;
+	vec4 edgesLRTB = vec4(
+			float((packed_val >> 6u) & 0x03u),
+			float((packed_val >> 4u) & 0x03u),
+			float((packed_val >> 2u) & 0x03u),
+			float(packed_val & 0x03u)) * (1.0 / 3.0);
 
 	return clamp(edgesLRTB + params.edge_sharpness, 0.0, 1.0);
+}
+
+float unpack_edge_component(float p_packed_val, uint p_shift) {
+	uint packed_val = uint(p_packed_val * 255.5);
+	return clamp(float((packed_val >> p_shift) & 0x03u) * (1.0 / 3.0) + params.edge_sharpness, 0.0, 1.0);
 }
 
 void add_sample(float p_ssao_value, float p_edge_value, inout float r_sum, inout float r_sum_weight) {
@@ -64,10 +69,10 @@ vec2 sample_blurred_wide(vec2 p_coord) {
 
 	float packed_edges = vC.y;
 	vec4 edgesLRTB = unpack_edges(packed_edges);
-	edgesLRTB.x *= unpack_edges(vL.y).y;
-	edgesLRTB.z *= unpack_edges(vT.y).w;
-	edgesLRTB.y *= unpack_edges(vR.y).x;
-	edgesLRTB.w *= unpack_edges(vB.y).z;
+	edgesLRTB.x *= unpack_edge_component(vL.y, 4u);
+	edgesLRTB.z *= unpack_edge_component(vT.y, 0u);
+	edgesLRTB.y *= unpack_edge_component(vR.y, 6u);
+	edgesLRTB.w *= unpack_edge_component(vB.y, 2u);
 
 	float ssao_value = vC.x;
 	float ssao_valueL = vL.x;
