@@ -236,131 +236,109 @@ public:
 
 	void begin(const Transform3D &p_view_transform, const Projection &p_cam_projection, bool p_flip_y);
 
+	_FORCE_INLINE_ void _fill_omni_or_wide_spot_light(RenderElementData &r_e, LightType p_type, const Transform3D &p_xform, float p_radius) {
+		float radius = p_radius * shared->sphere_overfit;
+		float depth = -p_xform.origin.z;
+		if (camera_orthogonal) {
+			r_e.touches_near = (depth - radius) < z_near;
+		} else {
+			float radius2 = radius * shared->sphere_overfit;
+			r_e.touches_near = p_xform.origin.length_squared() < radius2 * radius2;
+		}
+		r_e.touches_far = (depth + radius) > z_far;
+		r_e.scale[0] = radius;
+		r_e.scale[1] = radius;
+		r_e.scale[2] = radius;
+		if (p_type == LIGHT_TYPE_OMNI) {
+			r_e.type = ELEMENT_TYPE_OMNI_LIGHT;
+			r_e.original_index = cluster_count_by_type[ELEMENT_TYPE_OMNI_LIGHT]++;
+		} else {
+			r_e.type = ELEMENT_TYPE_SPOT_LIGHT;
+			r_e.has_wide_spot_angle = true;
+			r_e.original_index = cluster_count_by_type[ELEMENT_TYPE_SPOT_LIGHT]++;
+		}
+		RendererRD::MaterialStorage::store_transform_transposed_3x4(p_xform, r_e.transform_inv);
+	}
+
+	_FORCE_INLINE_ void _fill_spot_light(RenderElementData &r_e, const Transform3D &p_xform, float p_radius, float p_spot_aperture) {
+		float radius = p_radius * shared->cone_overfit;
+		real_t len = Math::tan(Math::deg_to_rad(p_spot_aperture)) * radius;
+		float z_base = p_xform.basis.rows[2].z * radius - p_xform.origin.z;
+		float z_ext = (Math::abs(p_xform.basis.rows[2].x) + Math::abs(p_xform.basis.rows[2].y)) * len;
+		float min_d = z_base - z_ext;
+		float max_d = z_base + z_ext;
+		if (camera_orthogonal) {
+			r_e.touches_near = min_d < z_near;
+		} else {
+			Plane base_plane(-p_xform.basis.get_column(Vector3::AXIS_Z), p_xform.origin);
+			float dist = base_plane.distance_to(Vector3());
+			if (dist >= 0 && dist < radius) {
+				float angle = Math::rad_to_deg(Math::acos((-p_xform.origin.normalized()).dot(-p_xform.basis.get_column(Vector3::AXIS_Z))));
+				r_e.touches_near = angle < p_spot_aperture * 1.05;
+			} else {
+				r_e.touches_near = false;
+			}
+		}
+		r_e.touches_far = max_d > z_far;
+		r_e.scale[0] = len * shared->cone_overfit;
+		r_e.scale[1] = len * shared->cone_overfit;
+		r_e.scale[2] = radius;
+		r_e.has_wide_spot_angle = false;
+		r_e.type = ELEMENT_TYPE_SPOT_LIGHT;
+		r_e.original_index = cluster_count_by_type[ELEMENT_TYPE_SPOT_LIGHT]++;
+		RendererRD::MaterialStorage::store_transform_transposed_3x4(p_xform, r_e.transform_inv);
+	}
+
+	_FORCE_INLINE_ void _fill_area_light(RenderElementData &r_e, Transform3D p_xform, float p_radius, const Vector2 &p_area_size) {
+		Vector3 scale = Vector3(p_area_size.x / 2.0 + p_radius, p_area_size.y / 2.0 + p_radius, p_radius / 2.0);
+		for (uint32_t i = 0; i < 3; i++) {
+			float s = p_xform.basis.rows[i].length();
+			p_xform.basis.rows[i] *= (1.0f / s);
+		}
+		p_xform.origin -= p_xform.basis.get_column(Vector3::AXIS_Z) * scale.z;
+		float depth = -p_xform.origin.z;
+		float box_depth = Math::abs(p_xform.basis.rows[2].x) * scale.x + Math::abs(p_xform.basis.rows[2].y) * scale.y + Math::abs(p_xform.basis.rows[2].z) * scale.z;
+		if (camera_orthogonal) {
+			r_e.touches_near = (depth - box_depth) < z_near;
+		} else {
+			Vector3 inside = p_xform.xform_inv(Vector3(0, 0, 0)).abs();
+			r_e.touches_near = inside.x < scale.x && inside.y < scale.y && inside.z < scale.z;
+		}
+		r_e.touches_far = depth + box_depth > z_far;
+		r_e.scale[0] = scale.x;
+		r_e.scale[1] = scale.y;
+		r_e.scale[2] = scale.z;
+		r_e.type = ELEMENT_TYPE_AREA_LIGHT;
+		r_e.original_index = cluster_count_by_type[ELEMENT_TYPE_AREA_LIGHT]++;
+		RendererRD::MaterialStorage::store_transform_transposed_3x4(p_xform, r_e.transform_inv);
+	}
+
 	_FORCE_INLINE_ void add_light(LightType p_type, const Transform3D &p_transform, float p_radius, float p_spot_aperture, const Vector2 &p_area_size) {
 		if (p_type == LIGHT_TYPE_OMNI && cluster_count_by_type[ELEMENT_TYPE_OMNI_LIGHT] == max_elements_by_type) {
-			return; // Max number elements reached.
+			return;
 		}
 		if (p_type == LIGHT_TYPE_SPOT && cluster_count_by_type[ELEMENT_TYPE_SPOT_LIGHT] == max_elements_by_type) {
-			return; // Max number elements reached.
+			return;
 		}
 		if (p_type == LIGHT_TYPE_AREA && cluster_count_by_type[ELEMENT_TYPE_AREA_LIGHT] == max_elements_by_type) {
-			return; // Max number elements reached.
+			return;
 		}
 
 		RenderElementData &e = render_elements[render_element_count];
-
 		Transform3D xform = view_xform * p_transform;
-
 		float radius = xform.basis.get_uniform_scale();
 		if (radius < 0.98 || radius > 1.02) {
 			xform.basis.orthonormalize();
 		}
-
 		radius *= p_radius;
 
-		// Spotlights with wide angle are trated as Omni lights.
-		// If the spot angle is above the threshold, we need a sphere instead of a cone for building the clusters
-		// since the cone gets too flat/large (spot angle close to 90 degrees) or
-		// can't even cover the affected area of the light (spot angle above 90 degrees).
 		if (p_type == LIGHT_TYPE_OMNI || (p_type == LIGHT_TYPE_SPOT && p_spot_aperture > WIDE_SPOT_ANGLE_THRESHOLD_DEG)) {
-			radius *= shared->sphere_overfit; // Overfit icosphere.
-
-			float depth = -xform.origin.z;
-			if (camera_orthogonal) {
-				e.touches_near = (depth - radius) < z_near;
-			} else {
-				// Contains camera inside light.
-				float radius2 = radius * shared->sphere_overfit; // Overfit again for outer size (camera may be outside actual sphere but behind an icosphere vertex)
-				e.touches_near = xform.origin.length_squared() < radius2 * radius2;
-			}
-
-			e.touches_far = (depth + radius) > z_far;
-			e.scale[0] = radius;
-			e.scale[1] = radius;
-			e.scale[2] = radius;
-			if (p_type == LIGHT_TYPE_OMNI) {
-				e.type = ELEMENT_TYPE_OMNI_LIGHT;
-				e.original_index = cluster_count_by_type[ELEMENT_TYPE_OMNI_LIGHT];
-				cluster_count_by_type[ELEMENT_TYPE_OMNI_LIGHT]++;
-			} else { // LIGHT_TYPE_SPOT with wide angle.
-				e.type = ELEMENT_TYPE_SPOT_LIGHT;
-				e.has_wide_spot_angle = true;
-				e.original_index = cluster_count_by_type[ELEMENT_TYPE_SPOT_LIGHT];
-				cluster_count_by_type[ELEMENT_TYPE_SPOT_LIGHT]++;
-			}
-
-			RendererRD::MaterialStorage::store_transform_transposed_3x4(xform, e.transform_inv);
-
-		} else if (p_type == LIGHT_TYPE_SPOT) { /*LIGHT_TYPE_SPOT with no wide angle*/
-			radius *= shared->cone_overfit; // Overfit cone.
-
-			real_t len = Math::tan(Math::deg_to_rad(p_spot_aperture)) * radius;
-			// Approximate, probably better to use a cone support function.
-			float z_base = xform.basis.rows[2].z * radius - xform.origin.z;
-			float z_ext = (Math::abs(xform.basis.rows[2].x) + Math::abs(xform.basis.rows[2].y)) * len;
-			float min_d = z_base - z_ext;
-			float max_d = z_base + z_ext;
-
-			if (camera_orthogonal) {
-				e.touches_near = min_d < z_near;
-			} else {
-				Plane base_plane(-xform.basis.get_column(Vector3::AXIS_Z), xform.origin);
-				float dist = base_plane.distance_to(Vector3());
-				if (dist >= 0 && dist < radius) {
-					// Contains camera inside light, check angle.
-					float angle = Math::rad_to_deg(Math::acos((-xform.origin.normalized()).dot(-xform.basis.get_column(Vector3::AXIS_Z))));
-					e.touches_near = angle < p_spot_aperture * 1.05; //overfit aperture a little due to cone overfit
-				} else {
-					e.touches_near = false;
-				}
-			}
-
-			e.touches_far = max_d > z_far;
-			e.scale[0] = len * shared->cone_overfit;
-			e.scale[1] = len * shared->cone_overfit;
-			e.scale[2] = radius;
-			e.has_wide_spot_angle = false;
-			e.type = ELEMENT_TYPE_SPOT_LIGHT;
-			e.original_index = cluster_count_by_type[ELEMENT_TYPE_SPOT_LIGHT];
-
-			RendererRD::MaterialStorage::store_transform_transposed_3x4(xform, e.transform_inv);
-
-			cluster_count_by_type[ELEMENT_TYPE_SPOT_LIGHT]++;
-		} else { /* LIGHT_TYPE_AREA */
-			Vector3 scale = Vector3(p_area_size.x / 2.0 + radius, p_area_size.y / 2.0 + radius, radius / 2.0);
-
-			for (uint32_t i = 0; i < 3; i++) {
-				float s = xform.basis.rows[i].length();
-				//scale[i] *= s; // lights ignore scale
-				xform.basis.rows[i] *= (1.0f / s);
-			}
-			xform.origin -= xform.basis.get_column(Vector3::AXIS_Z) * scale.z; // translate center to center of box
-
-			float depth = -xform.origin.z;
-			float box_depth = Math::abs(xform.basis.rows[2].x) * scale.x + Math::abs(xform.basis.rows[2].y) * scale.y + Math::abs(xform.basis.rows[2].z) * scale.z;
-
-			if (camera_orthogonal) {
-				e.touches_near = (depth - box_depth) < z_near;
-			} else {
-				// Contains camera inside box.
-				Vector3 inside = xform.xform_inv(Vector3(0, 0, 0)).abs();
-				e.touches_near = inside.x < scale.x && inside.y < scale.y && inside.z < scale.z;
-			}
-
-			e.touches_far = depth + box_depth > z_far;
-
-			e.scale[0] = scale.x;
-			e.scale[1] = scale.y;
-			e.scale[2] = scale.z;
-
-			e.type = ELEMENT_TYPE_AREA_LIGHT;
-			e.original_index = cluster_count_by_type[ELEMENT_TYPE_AREA_LIGHT];
-
-			RendererRD::MaterialStorage::store_transform_transposed_3x4(xform, e.transform_inv);
-
-			cluster_count_by_type[ELEMENT_TYPE_AREA_LIGHT]++;
+			_fill_omni_or_wide_spot_light(e, p_type, xform, radius);
+		} else if (p_type == LIGHT_TYPE_SPOT) {
+			_fill_spot_light(e, xform, radius, p_spot_aperture);
+		} else {
+			_fill_area_light(e, xform, radius, p_area_size);
 		}
-
 		render_element_count++;
 	}
 
