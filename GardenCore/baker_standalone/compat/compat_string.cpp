@@ -31,8 +31,11 @@
 #include "core/string/ucaps.h"
 #include "core/string/ustring.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <iomanip>
 #include <locale>
 #include <sstream>
@@ -223,4 +226,52 @@ String String::num(double p_num, int p_decimals) {
 	}
 	oss << std::setprecision(14) << p_num;
 	return String(oss.str());
+}
+
+String String::num_int64(int64_t p_num, int p_base, bool p_capitalize_hex) {
+	const int base = (p_base >= 2 && p_base <= 36) ? p_base : 10;
+	const bool neg = p_num < 0;
+	uint64_t mag = neg ? (static_cast<uint64_t>(-(p_num + 1)) + 1ULL) : static_cast<uint64_t>(p_num);
+	const char *digits = p_capitalize_hex ? "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" : "0123456789abcdefghijklmnopqrstuvwxyz";
+	std::string out;
+	if (mag == 0) {
+		return String("0");
+	}
+	while (mag > 0) {
+		out.push_back(digits[mag % static_cast<uint64_t>(base)]);
+		mag /= static_cast<uint64_t>(base);
+	}
+	if (neg) {
+		out.push_back('-');
+	}
+	std::reverse(out.begin(), out.end());
+	return String(std::move(out));
+}
+
+String String::num_scientific(double p_num) {
+	if (std::isnan(p_num)) {
+		return String("nan");
+	}
+	if (std::isinf(p_num)) {
+		return p_num < 0.0 ? String("-inf") : String("inf");
+	}
+	char buf[64];
+	std::snprintf(buf, sizeof(buf), "%.17g", p_num);
+	for (char &c : buf) {
+		if (c == '\0') {
+			break;
+		}
+		if (c == ',') {
+			c = '.';
+		}
+	}
+	return String(buf);
+}
+
+Vector<uint8_t> String::to_utf8_buffer() const {
+	Vector<uint8_t> out;
+	if (!data.empty() && out.resize(static_cast<int64_t>(data.size())) == OK) {
+		std::memcpy(out.ptrw(), data.data(), data.size());
+	}
+	return out;
 }

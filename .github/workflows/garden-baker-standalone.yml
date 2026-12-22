@@ -49,6 +49,9 @@ jobs:
             garden_baker_pack_resources_batch \
             garden_baker_pack_animations_v1 \
             garden_baker_compile_animations_v1 \
+            garden_baker_dds_bake_batch_v1 \
+            garden_baker_nif_convert_batch_v1 \
+            garden_baker_openpbr_pack_v1 \
             garden_baker_hair_bake_v1 \
             garden_baker_skin_tint_batch_v1 \
             garden_baker_npc_rig_batch_v1; do
@@ -58,6 +61,7 @@ jobs:
       - name: Run smoke test
         run: |
           ./build-baker/garden_baker_smoke
+          ./build-baker/garden_baker_smoke_meshes
           ./build-baker/garden_baker_smoke_rigs_hair
 
   build-windows-mingw:
@@ -105,6 +109,9 @@ jobs:
             garden_baker_pack_resources_batch \
             garden_baker_pack_animations_v1 \
             garden_baker_compile_animations_v1 \
+            garden_baker_dds_bake_batch_v1 \
+            garden_baker_nif_convert_batch_v1 \
+            garden_baker_openpbr_pack_v1 \
             garden_baker_hair_bake_v1 \
             garden_baker_skin_tint_batch_v1 \
             garden_baker_npc_rig_batch_v1; do
