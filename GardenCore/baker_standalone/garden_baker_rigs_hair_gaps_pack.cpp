@@ -213,26 +213,28 @@ bool write_rig_stamp_entry(GpakWriter &r_writer, const Dictionary &p_root, std::
 	if (!p_root.has("rig_stamp")) {
 		return true;
 	}
-	const String stamp_text = String(p_root["rig_stamp"]);
-	const String stamp_vpath = String(p_root.get("rig_stamp_path", ".rig_stamp")).strip_edges();
-	const CharString u8 = stamp_text.utf8();
+	const CharString u8 = String(p_root["rig_stamp"]).utf8();
+	String vpath = String(p_root.get("rig_stamp_path", ".rig_stamp")).strip_edges();
 	PackedByteArray pba;
 	pba.resize(u8.length());
 	if (u8.length() > 0) {
 		std::memcpy(pba.ptrw(), u8.get_data(), static_cast<size_t>(u8.length()));
 	}
-	const Error err = r_writer.add_bytes(stamp_vpath.is_empty() ? String(".rig_stamp") : stamp_vpath, pba, GpakWriter::COMPRESSION_ZSTD);
-	if (err != OK) {
+	if (r_writer.add_bytes(vpath.is_empty() ? String(".rig_stamp") : vpath, pba, GpakWriter::COMPRESSION_ZSTD) != OK) {
 		r_err = "Failed adding .rig_stamp metadata to GPAK";
 		return false;
 	}
-	const String sidecar = String(p_root.get("sidecar_stamp_path", "")).strip_edges();
+	return true;
+}
+
+bool write_sidecar_rig_stamp(const Dictionary &p_root, std::string &r_err) {
+	const String sidecar = p_root.has("rig_stamp") ? String(p_root.get("sidecar_stamp_path", "")).strip_edges() : String();
 	if (sidecar.is_empty()) {
 		return true;
 	}
 	bool skipped = false;
 	String werr;
-	if (!GardenBaker::write_npc_rig_file_atomic(sidecar, stamp_text, true, skipped, werr)) {
+	if (!GardenBaker::write_npc_rig_file_atomic(sidecar, String(p_root["rig_stamp"]), true, skipped, werr)) {
 		r_err = werr.std_string();
 		return false;
 	}
@@ -246,10 +248,10 @@ bool write_json_out(char **r_out, const std::string &p_json) {
 		return true;
 	}
 	char *buf = static_cast<char *>(std::malloc(p_json.size() + 1));
-	if (buf != nullptr && !p_json.empty()) {
-		std::memcpy(buf, p_json.data(), p_json.size());
-	}
 	if (buf != nullptr) {
+		if (!p_json.empty()) {
+			std::memcpy(buf, p_json.data(), p_json.size());
+		}
 		buf[p_json.size()] = '\0';
 	}
 	*r_out = buf;
@@ -262,34 +264,26 @@ void write_gap_error(char **r_out, const char *p_msg) noexcept {
 	}
 	*r_out = nullptr;
 	try {
-		const char *msg = (p_msg != nullptr) ? p_msg : "Unhandled exception";
-		write_json_out(r_out, GardenBakerCApi::make_error_json(msg));
+		write_json_out(r_out, GardenBakerCApi::make_error_json(p_msg != nullptr ? p_msg : "Unhandled exception"));
 	} catch (...) {
 		*r_out = nullptr;
 	}
 }
 
 void append_b64_field(std::string &r_out, const char *p_key, const void *p_ptr, size_t p_bytes) {
-	r_out.push_back(',');
-	GardenBakerCApi::append_json_string(r_out, p_key);
-	r_out.push_back(':');
+	r_out.push_back(','); GardenBakerCApi::append_json_string(r_out, p_key); r_out.push_back(':');
 	GardenBakerCApi::append_json_string(r_out, GardenBakerCApi::base64_encode(static_cast<const uint8_t *>(p_ptr), p_bytes));
 }
 void append_i64_field(std::string &r_out, const char *p_key, int64_t p_val) {
-	r_out.push_back(',');
-	GardenBakerCApi::append_json_string(r_out, p_key);
-	r_out.push_back(':');
+	r_out.push_back(','); GardenBakerCApi::append_json_string(r_out, p_key); r_out.push_back(':');
 	r_out.append(std::to_string(p_val));
 }
 void append_f64_field(std::string &r_out, const char *p_key, double p_val) {
-	r_out.push_back(',');
-	GardenBakerCApi::append_json_string(r_out, p_key);
-	r_out.push_back(':');
+	r_out.push_back(','); GardenBakerCApi::append_json_string(r_out, p_key); r_out.push_back(':');
 	GardenBakerCApi::append_variant_json(r_out, p_val);
 }
 void append_bool_field(std::string &r_out, const char *p_key, bool p_val) {
-	r_out.push_back(',');
-	GardenBakerCApi::append_json_string(r_out, p_key);
+	r_out.push_back(','); GardenBakerCApi::append_json_string(r_out, p_key);
 	r_out.append(p_val ? ":true" : ":false");
 }
 
@@ -473,6 +467,9 @@ int32_t run_pack_rig_gpak(const char *p_request_json, char **r_result_json) {
 	if (!write_rig_stamp_entry(*writer, root, err) || writer->finish() != OK) {
 		writer->abort();
 		return fail_json(r_result_json, 1, err.empty() ? "GpakWriter finish failed" : err);
+	}
+	if (!write_sidecar_rig_stamp(root, err)) {
+		return fail_json(r_result_json, 1, err);
 	}
 	std::string out = "{\"ok\":true,\"written_chunks\":";
 	GardenBakerCApi::append_variant_json(out, writer->get_written_chunks());

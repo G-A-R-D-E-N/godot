@@ -154,9 +154,13 @@ void append_weld_stats(std::string &r_out, const Dictionary &p_res) {
 	append_f64_field(r_out, "weld_error_after", double(p_res.get("weld_error_after", 0.0)));
 }
 
-void parse_weld_settings_obj(const Dictionary &p_src, GardenBaker::mat_utils::WeldSettings &r_ws) {
-	if (!p_src.has("weld_settings") || p_src["weld_settings"].get_type() != Variant::DICTIONARY) {
-		return;
+bool parse_weld_settings_obj(const Dictionary &p_src, GardenBaker::mat_utils::WeldSettings &r_ws, std::string &r_err) {
+	if (!p_src.has("weld_settings")) {
+		return true;
+	}
+	if (p_src["weld_settings"].get_type() != Variant::DICTIONARY) {
+		r_err = "weld_settings must be a JSON object";
+		return false;
 	}
 	const Dictionary wd = p_src["weld_settings"];
 	r_ws.band_mm = double(wd.get("band_mm", r_ws.band_mm));
@@ -165,6 +169,14 @@ void parse_weld_settings_obj(const Dictionary &p_src, GardenBaker::mat_utils::We
 	r_ws.iterations = int(wd.get("iterations", r_ws.iterations));
 	r_ws.cap_k = double(wd.get("cap_k", r_ws.cap_k));
 	r_ws.pad_rings = int(wd.get("pad_rings", r_ws.pad_rings));
+	const bool ok_f = std::isfinite(r_ws.band_mm) && std::isfinite(r_ws.band_floor_texels) &&
+			std::isfinite(r_ws.spacing) && std::isfinite(r_ws.cap_k);
+	if (!ok_f || r_ws.band_mm < 0.0 || r_ws.band_floor_texels < 0.0 ||
+			r_ws.spacing <= 0.0 || r_ws.cap_k < 0.0 || r_ws.iterations < 0 || r_ws.pad_rings < 0) {
+		r_err = "invalid weld_settings (require spacing > 0, finite non-negative band/cap_k/iterations/pad_rings)";
+		return false;
+	}
+	return true;
 }
 
 bool normalize_cloth_chain(const Variant &p_raw, Dictionary &r_dst, std::string &r_err) {
@@ -217,8 +229,10 @@ std::string build_scalp_cap_json(const Dictionary &p_res) {
 }
 
 std::string build_hair_skin_json(const Dictionary &p_res) {
-	const bool ok = bool(p_res.get("ok", false));
-	std::string out = ok ? "{\"ok\":true" : "{\"ok\":false";
+	if (!bool(p_res.get("ok", false))) {
+		return GardenBakerCApi::make_error_json("Hair skin projection failed: invalid or missing positions, indices, or queries");
+	}
+	std::string out = "{\"ok\":true";
 	append_i64_field(out, "hit_count", int64_t(p_res.get("hit_count", 0)));
 	const PackedInt32Array tri = p_res.get("tri_indices", PackedInt32Array());
 	const PackedFloat32Array npos = p_res.get("nearest_positions", PackedFloat32Array());
@@ -332,24 +346,36 @@ std::string build_scatter_json(const Dictionary &p_res) {
 	return out;
 }
 
+int32_t fail_param(char **r_out, const std::string &p_msg) {
+	write_json_out(r_out, GardenBakerCApi::make_error_json(p_msg));
+	return static_cast<int32_t>(ERR_INVALID_PARAMETER);
+}
+
 int32_t run_cloth_bake(const char *p_request_json, char **r_result_json) {
 	Dictionary src;
 	std::string err;
 	if (!parse_json_object(p_request_json, src, err) || !src.has("chains") || src["chains"].get_type() != Variant::ARRAY) {
-		write_json_out(r_result_json, GardenBakerCApi::make_error_json(err.empty() ? "Requires chains array" : err));
-		return static_cast<int32_t>(ERR_INVALID_PARAMETER);
+		return fail_param(r_result_json, err.empty() ? "Requires chains array" : err);
 	}
 	const Array raw_chains = src["chains"];
 	Array chains;
 	for (int64_t i = 0; i < raw_chains.size(); i++) {
 		Dictionary norm;
 		if (!normalize_cloth_chain(raw_chains[i], norm, err)) {
-			write_json_out(r_result_json, GardenBakerCApi::make_error_json(err));
-			return static_cast<int32_t>(ERR_INVALID_PARAMETER);
+			return fail_param(r_result_json, err);
 		}
 		chains.push_back(norm);
 	}
 	const Array res = GardenBaker::step_cloth_chains_batch(chains, int(src.get("max_threads", 0)));
+	if (res.size() != chains.size()) {
+		return fail_param(r_result_json, "Cloth bake returned unexpected chain count");
+	}
+	for (int64_t i = 0; i < res.size(); i++) {
+		const PackedVector3Array out_pos = Dictionary(res[i]).get("positions", PackedVector3Array());
+		if (out_pos.is_empty()) {
+			return fail_param(r_result_json, "Cloth chain " + std::to_string(i) + " was skipped due to invalid inputs");
+		}
+	}
 	return write_json_out(r_result_json, build_cloth_json(res)) ? 0 : static_cast<int32_t>(ERR_OUT_OF_MEMORY);
 }
 
@@ -373,57 +399,40 @@ int32_t run_scalp_cap(const char *p_request_json, char **r_result_json) {
 	Dictionary src, spec;
 	std::string err;
 	if (!parse_json_object(p_request_json, src, err)) {
-		write_json_out(r_result_json, GardenBakerCApi::make_error_json(err));
-		return static_cast<int32_t>(ERR_INVALID_PARAMETER);
+		return fail_param(r_result_json, err);
 	}
 	spec = src;
-	if (!copy_opt_f32_arr(src, spec, "skin_positions", err) ||
-			!copy_opt_i32_arr(src, spec, "skin_indices", err) ||
-			!copy_opt_f32_arr(src, spec, "strand_rest", err) ||
-			!copy_opt_f32_arr(src, spec, "strand_roots", err)) {
-		write_json_out(r_result_json, GardenBakerCApi::make_error_json(err));
-		return static_cast<int32_t>(ERR_INVALID_PARAMETER);
+	if (!copy_opt_f32_arr(src, spec, "skin_positions", err) || !copy_opt_i32_arr(src, spec, "skin_indices", err) ||
+			!copy_opt_f32_arr(src, spec, "strand_rest", err) || !copy_opt_f32_arr(src, spec, "strand_roots", err)) {
+		return fail_param(r_result_json, err);
 	}
 	const Dictionary res = GardenBaker::build_scalp_cap_v1(spec);
-	if (!write_json_out(r_result_json, build_scalp_cap_json(res))) {
-		return static_cast<int32_t>(ERR_OUT_OF_MEMORY);
-	}
-	return bool(res.get("ok", false)) ? 0 : 1;
+	return write_json_out(r_result_json, build_scalp_cap_json(res)) ? (bool(res.get("ok", false)) ? 0 : 1) : static_cast<int32_t>(ERR_OUT_OF_MEMORY);
 }
 
 int32_t run_hair_skin_project(const char *p_request_json, char **r_result_json) {
 	Dictionary src, spec;
 	std::string err;
 	if (!parse_json_object(p_request_json, src, err)) {
-		write_json_out(r_result_json, GardenBakerCApi::make_error_json(err));
-		return static_cast<int32_t>(ERR_INVALID_PARAMETER);
+		return fail_param(r_result_json, err);
 	}
 	spec = src;
-	if (!copy_opt_f32_arr(src, spec, "positions", err) ||
-			!copy_opt_i32_arr(src, spec, "indices", err) ||
+	if (!copy_opt_f32_arr(src, spec, "positions", err) || !copy_opt_i32_arr(src, spec, "indices", err) ||
 			!copy_opt_f32_arr(src, spec, "queries", err)) {
-		write_json_out(r_result_json, GardenBakerCApi::make_error_json(err));
-		return static_cast<int32_t>(ERR_INVALID_PARAMETER);
+		return fail_param(r_result_json, err);
 	}
 	const Dictionary res = GardenBaker::project_hair_skin_v1(spec);
-	if (!write_json_out(r_result_json, build_hair_skin_json(res))) {
-		return static_cast<int32_t>(ERR_OUT_OF_MEMORY);
-	}
-	return bool(res.get("ok", false)) ? 0 : 1;
+	return write_json_out(r_result_json, build_hair_skin_json(res)) ? (bool(res.get("ok", false)) ? 0 : 1) : static_cast<int32_t>(ERR_OUT_OF_MEMORY);
 }
 
 int32_t run_skin_scatter(const char *p_request_json, char **r_result_json) {
 	Dictionary src, spec;
 	std::string err;
 	if (!parse_json_object(p_request_json, src, err) || !parse_scatter_spec(src, spec, err)) {
-		write_json_out(r_result_json, GardenBakerCApi::make_error_json(err));
-		return static_cast<int32_t>(ERR_INVALID_PARAMETER);
+		return fail_param(r_result_json, err);
 	}
 	const Dictionary res = GardenBaker::mat_utils::run_skin_scatter_v1(spec);
-	if (!write_json_out(r_result_json, build_scatter_json(res))) {
-		return static_cast<int32_t>(ERR_OUT_OF_MEMORY);
-	}
-	return bool(res.get("ok", false)) ? 0 : 1;
+	return write_json_out(r_result_json, build_scatter_json(res)) ? (bool(res.get("ok", false)) ? 0 : 1) : static_cast<int32_t>(ERR_OUT_OF_MEMORY);
 }
 
 int32_t run_skin_weld(const char *p_request_json, char **r_result_json) {
@@ -431,17 +440,15 @@ int32_t run_skin_weld(const char *p_request_json, char **r_result_json) {
 	std::string err;
 	GardenBaker::mat_utils::ScatterField field;
 	GardenBaker::mat_utils::WeldMeshInput mesh;
-	if (!parse_json_object(p_request_json, src, err) || !parse_weld_inputs(src, field, mesh, err)) {
-		write_json_out(r_result_json, GardenBakerCApi::make_error_json(err));
-		return static_cast<int32_t>(ERR_INVALID_PARAMETER);
-	}
-	const GardenBaker::mat_utils::ScatterGrid grid{
-		int(src.get("width", 0)), int(src.get("height", 0)),
-		int(src.get("factor", 1)), int(src.get("max_threads", 0)),
-		double(src.get("texels_per_mm", 0.55)),
-	};
 	GardenBaker::mat_utils::WeldSettings ws;
-	parse_weld_settings_obj(src, ws);
+	if (!parse_json_object(p_request_json, src, err) || !parse_weld_inputs(src, field, mesh, err) || !parse_weld_settings_obj(src, ws, err)) {
+		return fail_param(r_result_json, err);
+	}
+	const double tpm = double(src.get("texels_per_mm", 0.55));
+	if (!std::isfinite(tpm) || tpm < 0.0) {
+		return fail_param(r_result_json, "texels_per_mm must be finite and >= 0");
+	}
+	const GardenBaker::mat_utils::ScatterGrid grid{ int(src.get("width", 0)), int(src.get("height", 0)), int(src.get("factor", 1)), int(src.get("max_threads", 0)), tpm };
 	const GardenBaker::mat_utils::WeldStats st = GardenBaker::mat_utils::apply_skin_weld(field, grid, mesh, ws);
 	std::string out = "{\"ok\":true";
 	append_bool_field(out, "weld_applied", st.applied);
