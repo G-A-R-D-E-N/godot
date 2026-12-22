@@ -122,7 +122,5 @@ void main() {
 
 	imageStore(dest_image, ssC, vec4(avg));
 #endif
-
-#endif
 #endif
 }
