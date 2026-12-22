@@ -263,10 +263,10 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 	Node **ret_nodes = (Node **)alloca(sizeof(Node *) * nc);
 	ret_nodes[0] = nullptr; // Sidesteps "maybe uninitialized" false-positives on GCC.
 
-	uint32_t *child_counts = nullptr;
+	LocalVector<uint32_t> child_counts;
 	if (nc > 16) {
-		child_counts = (uint32_t *)alloca(sizeof(uint32_t) * nc);
-		PackedSceneInstantiateHelpers::count_direct_children(nd, nc, FLAG_ID_IS_PATH, child_counts);
+		child_counts.resize(nc);
+		PackedSceneInstantiateHelpers::count_direct_children(nd, nc, FLAG_ID_IS_PATH, child_counts.ptr());
 	}
 
 	bool gen_node_path_cache = p_edit_state != GEN_EDIT_STATE_DISABLED && node_path_cache.is_empty();
@@ -439,7 +439,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 		}
 
 		if (node) {
-			if (child_counts && child_counts[i] > 8) {
+			if (!child_counts.is_empty() && child_counts[i] > 8) {
 				node->data.children.reserve(child_counts[i]);
 				node->data.children_cache.reserve(child_counts[i]);
 			}
@@ -456,7 +456,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 				if (unlikely(!missing_resource_properties.is_empty())) {
 					missing_resource_properties.clear();
 				}
-				const bool fast_3d_ok = !is_editor && !missing_node && node->get_script_instance() == nullptr && !meta_key_cache._has_loaded_extensions();
+				bool fast_3d_ok = !is_editor && !missing_node && node->get_script_instance() == nullptr && !meta_key_cache._has_loaded_extensions();
 
 				for (int j = 0; j < nprop_count; j++) {
 					bool valid;
@@ -519,6 +519,9 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 						//restore old state for new script, if exists
 						for (const Pair<StringName, Variant> &E : old_state) {
 							node->set(E.first, E.second);
+						}
+						if (node->get_script_instance() != nullptr) {
+							fast_3d_ok = false;
 						}
 					} else {
 						const Variant *val_ptr = &props[nprops[j].value];

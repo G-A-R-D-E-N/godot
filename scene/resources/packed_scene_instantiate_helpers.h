@@ -135,28 +135,98 @@ _FORCE_INLINE_ void count_direct_children(const NodeDataT *p_nd, int p_nc, uint3
 }
 
 #ifndef _3D_DISABLED
-_FORCE_INLINE_ bool try_set_common_3d_property(Node *p_node, const StringName &p_prop_name, const Variant &p_value) {
-	static const StringName sn_transform = SNAME("transform");
-	static const StringName sn_mesh = SNAME("mesh");
-	static const StringName sn_layers = SNAME("layers");
-	static const StringName sn_cast_shadow = SNAME("cast_shadow");
+#ifndef PHYSICS_3D_DISABLED
+_FORCE_INLINE_ bool try_set_common_3d_physics_property(Node *p_node, const StringName &p_prop_name, const Variant &p_value, Variant::Type p_vt) {
+	static const StringName sn_shape = SNAME("shape");
+	static const StringName sn_col_layer = SNAME("collision_layer");
+	static const StringName sn_col_mask = SNAME("collision_mask");
+	if (p_prop_name == sn_shape && (p_vt == Variant::OBJECT || p_vt == Variant::NIL)) {
+		if (CollisionShape3D *cs = Object::cast_to<CollisionShape3D>(p_node)) {
+			Object *obj = p_vt == Variant::OBJECT ? p_value.get_validated_object() : nullptr;
+			if (!obj) {
+				cs->set_shape(Ref<Shape3D>());
+				return true;
+			}
+			if (Shape3D *shape = Object::cast_to<Shape3D>(obj)) {
+				cs->set_shape(Ref<Shape3D>(shape));
+				return true;
+			}
+		}
+		return false;
+	}
+	if (p_vt != Variant::INT) {
+		return false;
+	}
+	if (p_prop_name == sn_col_layer) {
+		if (CollisionObject3D *co = Object::cast_to<CollisionObject3D>(p_node)) {
+			co->set_collision_layer((uint32_t)p_value.operator int64_t());
+			return true;
+		}
+	} else if (p_prop_name == sn_col_mask) {
+		if (CollisionObject3D *co = Object::cast_to<CollisionObject3D>(p_node)) {
+			co->set_collision_mask((uint32_t)p_value.operator int64_t());
+			return true;
+		}
+	}
+	return false;
+}
+#endif
+
+_FORCE_INLINE_ bool try_set_common_3d_geometry_property(Node *p_node, const StringName &p_prop_name, const Variant &p_value, Variant::Type p_vt) {
 	static const StringName sn_vis_end = SNAME("visibility_range_end");
 	static const StringName sn_vis_end_margin = SNAME("visibility_range_end_margin");
 	static const StringName sn_vis_begin = SNAME("visibility_range_begin");
 	static const StringName sn_vis_begin_margin = SNAME("visibility_range_begin_margin");
 	static const StringName sn_vis_fade = SNAME("visibility_range_fade_mode");
-#ifndef PHYSICS_3D_DISABLED
-	static const StringName sn_shape = SNAME("shape");
-	static const StringName sn_col_layer = SNAME("collision_layer");
-	static const StringName sn_col_mask = SNAME("collision_mask");
-#endif
+	static const StringName sn_cast_shadow = SNAME("cast_shadow");
+	GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node);
+	if (!gi) {
+		return false;
+	}
+	if (p_vt == Variant::FLOAT || p_vt == Variant::INT) {
+		if (p_prop_name == sn_vis_end) {
+			gi->set_visibility_range_end((float)p_value.operator double());
+			return true;
+		}
+		if (p_prop_name == sn_vis_end_margin) {
+			gi->set_visibility_range_end_margin((float)p_value.operator double());
+			return true;
+		}
+		if (p_prop_name == sn_vis_begin) {
+			gi->set_visibility_range_begin((float)p_value.operator double());
+			return true;
+		}
+		if (p_prop_name == sn_vis_begin_margin) {
+			gi->set_visibility_range_begin_margin((float)p_value.operator double());
+			return true;
+		}
+	}
+	if (p_vt == Variant::INT) {
+		if (p_prop_name == sn_vis_fade) {
+			gi->set_visibility_range_fade_mode((GeometryInstance3D::VisibilityRangeFadeMode)p_value.operator int64_t());
+			return true;
+		}
+		if (p_prop_name == sn_cast_shadow) {
+			gi->set_cast_shadows_setting((GeometryInstance3D::ShadowCastingSetting)p_value.operator int64_t());
+			return true;
+		}
+	}
+	return false;
+}
+
+_FORCE_INLINE_ bool try_set_common_3d_property(Node *p_node, const StringName &p_prop_name, const Variant &p_value) {
+	static const StringName sn_transform = SNAME("transform");
+	static const StringName sn_mesh = SNAME("mesh");
+	static const StringName sn_layers = SNAME("layers");
 	const Variant::Type vt = p_value.get_type();
 	if (p_prop_name == sn_transform && vt == Variant::TRANSFORM3D) {
 		if (Node3D *n3d = Object::cast_to<Node3D>(p_node)) {
 			n3d->set_transform(p_value.operator Transform3D());
 			return true;
 		}
-	} else if (p_prop_name == sn_mesh && (vt == Variant::OBJECT || vt == Variant::NIL)) {
+		return false;
+	}
+	if (p_prop_name == sn_mesh && (vt == Variant::OBJECT || vt == Variant::NIL)) {
 		if (MeshInstance3D *mi = Object::cast_to<MeshInstance3D>(p_node)) {
 			Object *obj = vt == Variant::OBJECT ? p_value.get_validated_object() : nullptr;
 			if (!obj) {
@@ -168,67 +238,23 @@ _FORCE_INLINE_ bool try_set_common_3d_property(Node *p_node, const StringName &p
 				return true;
 			}
 		}
-#ifndef PHYSICS_3D_DISABLED
-	} else if (p_prop_name == sn_shape && (vt == Variant::OBJECT || vt == Variant::NIL)) {
-		if (CollisionShape3D *cs = Object::cast_to<CollisionShape3D>(p_node)) {
-			Object *obj = vt == Variant::OBJECT ? p_value.get_validated_object() : nullptr;
-			if (!obj) {
-				cs->set_shape(Ref<Shape3D>());
-				return true;
-			}
-			if (Shape3D *shape = Object::cast_to<Shape3D>(obj)) {
-				cs->set_shape(Ref<Shape3D>(shape));
-				return true;
-			}
-		}
-	} else if (p_prop_name == sn_col_layer && vt == Variant::INT) {
-		if (CollisionObject3D *co = Object::cast_to<CollisionObject3D>(p_node)) {
-			co->set_collision_layer((uint32_t)p_value.operator int64_t());
-			return true;
-		}
-	} else if (p_prop_name == sn_col_mask && vt == Variant::INT) {
-		if (CollisionObject3D *co = Object::cast_to<CollisionObject3D>(p_node)) {
-			co->set_collision_mask((uint32_t)p_value.operator int64_t());
-			return true;
-		}
-#endif
-	} else if (p_prop_name == sn_vis_end && (vt == Variant::FLOAT || vt == Variant::INT)) {
-		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
-			gi->set_visibility_range_end((float)p_value.operator double());
-			return true;
-		}
-	} else if (p_prop_name == sn_vis_end_margin && (vt == Variant::FLOAT || vt == Variant::INT)) {
-		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
-			gi->set_visibility_range_end_margin((float)p_value.operator double());
-			return true;
-		}
-	} else if (p_prop_name == sn_vis_begin && (vt == Variant::FLOAT || vt == Variant::INT)) {
-		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
-			gi->set_visibility_range_begin((float)p_value.operator double());
-			return true;
-		}
-	} else if (p_prop_name == sn_vis_begin_margin && (vt == Variant::FLOAT || vt == Variant::INT)) {
-		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
-			gi->set_visibility_range_begin_margin((float)p_value.operator double());
-			return true;
-		}
-	} else if (p_prop_name == sn_vis_fade && vt == Variant::INT) {
-		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
-			gi->set_visibility_range_fade_mode((GeometryInstance3D::VisibilityRangeFadeMode)p_value.operator int64_t());
-			return true;
-		}
-	} else if (p_prop_name == sn_cast_shadow && vt == Variant::INT) {
-		if (GeometryInstance3D *gi = Object::cast_to<GeometryInstance3D>(p_node)) {
-			gi->set_cast_shadows_setting((GeometryInstance3D::ShadowCastingSetting)p_value.operator int64_t());
-			return true;
-		}
-	} else if (p_prop_name == sn_layers && vt == Variant::INT) {
+		return false;
+	}
+	if (p_prop_name == sn_layers && vt == Variant::INT) {
 		if (VisualInstance3D *vi = Object::cast_to<VisualInstance3D>(p_node)) {
 			vi->set_layer_mask((uint32_t)p_value.operator int64_t());
 			return true;
 		}
+		return false;
 	}
+	if (try_set_common_3d_geometry_property(p_node, p_prop_name, p_value, vt)) {
+		return true;
+	}
+#ifndef PHYSICS_3D_DISABLED
+	return try_set_common_3d_physics_property(p_node, p_prop_name, p_value, vt);
+#else
 	return false;
+#endif
 }
 #endif
 
