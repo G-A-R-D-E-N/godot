@@ -33,6 +33,7 @@
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
@@ -80,18 +81,12 @@ struct LiveResidentVertexGpu {
 };
 
 static void _store_transform_col_major(const Transform3D &p_xform, float r_out[16]) {
-	r_out[0] = p_xform.basis.rows[0][0];
-	r_out[1] = p_xform.basis.rows[1][0];
-	r_out[2] = p_xform.basis.rows[2][0];
-	r_out[3] = 0.0f;
-	r_out[4] = p_xform.basis.rows[0][1];
-	r_out[5] = p_xform.basis.rows[1][1];
-	r_out[6] = p_xform.basis.rows[2][1];
-	r_out[7] = 0.0f;
-	r_out[8] = p_xform.basis.rows[0][2];
-	r_out[9] = p_xform.basis.rows[1][2];
-	r_out[10] = p_xform.basis.rows[2][2];
-	r_out[11] = 0.0f;
+	for (int c = 0; c < 3; c++) {
+		r_out[c * 4 + 0] = p_xform.basis.rows[0][c];
+		r_out[c * 4 + 1] = p_xform.basis.rows[1][c];
+		r_out[c * 4 + 2] = p_xform.basis.rows[2][c];
+		r_out[c * 4 + 3] = 0.0f;
+	}
 	r_out[12] = p_xform.origin.x;
 	r_out[13] = p_xform.origin.y;
 	r_out[14] = p_xform.origin.z;
@@ -563,6 +558,7 @@ void VisbufPass::begin_live_frame() {
 	singleton->pending_cluster_total = 0;
 	singleton->live_depth_ready = false;
 	singleton->material_table.begin_frame();
+	MeshStorage::drain_visbuf_completed_builds();
 }
 
 uint64_t VisbufPass::get_live_material_epoch() {

@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
@@ -92,20 +93,37 @@ class VisbufGeometryPool {
 	RID triangle_buffer;
 	RID meshlet_buffer;
 
+	struct AsyncBuildJob;
+
 	mutable Mutex pool_mutex;
+	Mutex async_mutex;
+	LocalVector<AsyncBuildJob *> in_flight_jobs;
+	LocalVector<AsyncBuildJob *> completed_jobs;
+	std::atomic<bool> has_completed = { false };
+	std::atomic<bool> shutting_down = { false };
+	std::atomic<uint32_t> next_job_token = { 1u };
 	static Mutex singleton_mutex;
 	static VisbufGeometryPool *singleton;
 
 	void _ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t p_needed, uint32_t p_elem_size, uint32_t &r_uploaded);
+	bool _commit_job_locked(const AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
+	static void _async_build_worker(void *p_userdata);
 
 public:
+	struct CommitTarget {
+		void *userdata = nullptr;
+		bool (*is_token_valid)(void *p_userdata, RID p_mesh, uint32_t p_token) = nullptr;
+		bool (*commit)(void *p_userdata, RID p_mesh, uint32_t p_token, uint32_t p_offset, uint32_t p_count) = nullptr;
+	};
+
 	static VisbufGeometryPool *get_singleton();
 	static VisbufGeometryPool *get_singleton_if_exists() { return singleton; }
 	static void shutdown_singleton();
 
 	~VisbufGeometryPool();
 
-	bool register_surface(const RenderingServerTypes::SurfaceData &p_surface, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
+	bool enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t &r_pending_token);
+	void drain_completed_builds(const CommitTarget &p_target, uint32_t p_max_commits = 64u);
 	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count);
 	void flush_uploads();
 	void cleanup();
