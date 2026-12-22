@@ -127,12 +127,21 @@ private:
 			float *write = nullptr;
 		};
 
+		struct CommitGeometry {
+			const float *vertices = nullptr;
+			uint32_t vertex_count = 0;
+			const uint32_t *indices = nullptr;
+			uint32_t triangle_count = 0;
+		};
+
 		Thread *commit_thread = nullptr;
 		bool commit_done = true;
 		bool dirty = false;
 
 		RTCScene ebr_scene[2] = { nullptr, nullptr };
 		int current_scene_idx = 0;
+		RTCBuildQuality pending_build_quality = RTC_BUILD_QUALITY_MEDIUM;
+		LocalVector<CommitGeometry> pending_geoms;
 
 		HashMap<RID, OccluderInstance> instances;
 		HashSet<RID> dirty_instances; // To avoid duplicates
