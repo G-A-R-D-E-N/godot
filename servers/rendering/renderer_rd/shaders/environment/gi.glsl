@@ -754,12 +754,15 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 					surfel_light *= max_luma / surfel_luma;
 				}
 			}
+			float debug_scale = 0.0;
+			if (surfel_data.debug_view != 0u) {
+				debug_scale = max(dot(max(ambient_light.rgb, surfel_light), vec3(0.2126, 0.7152, 0.0722)), 1e-6) * 2.0;
+			}
 			float blend = lookup.light_weight > 0.0 ? clamp(lookup.coverage / SURFEL_SPAWN_COVERAGE, 0.0, 1.0) * clamp(lookup.light_weight * (1.0 / 0.08), 0.0, 1.0) : 0.0;
 			float alpha = ambient_light.a + blend - ambient_light.a * blend;
 			ambient_light = alpha > 0.0 ? vec4((ambient_light.rgb * ambient_light.a * (1.0 - blend) + surfel_light * blend) / alpha, alpha) : ambient_light;
 			surfel_coverage = vec2(1.0 - surfel_data.ambient_occlusion_strength, 1.0) * blend;
 			if (surfel_data.debug_view != 0u) {
-				float debug_scale = max(dot(max(ambient_light.rgb, surfel_light), vec3(0.2126, 0.7152, 0.0722)), 1e-6) * 2.0;
 				if (surfel_data.debug_view == 1u) {
 					ambient_light = vec4(surfel_light, 1.0);
 				} else if (surfel_data.debug_view == 2u) {
