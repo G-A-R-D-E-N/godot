@@ -125,6 +125,7 @@ struct RenderingDeviceGraph::DrawListSplitState {
 	bool set_valid[MAX_SETS] = {};
 	RDD::ShaderID set_shader[MAX_SETS] = {};
 	RDD::UniformSetID set_id[MAX_SETS] = {};
+	uint32_t set_dynamic_offsets[MAX_SETS] = {};
 
 	static _FORCE_INLINE_ uint32_t instruction_size(const RenderingDeviceGraph::DrawListInstruction *p_inst) {
 		using DLI = RenderingDeviceGraph::DrawListInstruction;
@@ -215,7 +216,7 @@ struct RenderingDeviceGraph::DrawListSplitState {
 			inst->shader = set_shader[s];
 			inst->first_set_index = s;
 			inst->set_count = 1;
-			inst->dynamic_offsets_mask = 0u;
+			inst->dynamic_offsets_mask = set_dynamic_offsets[s];
 			inst->uniform_set_ids()[0] = set_id[s];
 		}
 		append_aligned(r_out, p_data + push_constant.offset, push_constant.size);
@@ -261,7 +262,7 @@ struct RenderingDeviceGraph::DrawListSplitState {
 					break;
 				case DLI::TYPE_BIND_UNIFORM_SETS: {
 					const auto *u = reinterpret_cast<const RenderingDeviceGraph::DrawListBindUniformSetsInstruction *>(inst);
-					if (u->dynamic_offsets_mask != 0 || u->first_set_index + u->set_count > MAX_SETS) {
+					if ((u->dynamic_offsets_mask != 0 && u->set_count > 1) || u->first_set_index + u->set_count > MAX_SETS) {
 						return 0;
 					}
 					for (uint32_t k = 0; k < u->set_count; k++) {
@@ -269,6 +270,7 @@ struct RenderingDeviceGraph::DrawListSplitState {
 						st.set_valid[s] = true;
 						st.set_shader[s] = u->shader;
 						st.set_id[s] = u->uniform_set_ids()[k];
+						st.set_dynamic_offsets[s] = u->dynamic_offsets_mask;
 					}
 				} break;
 				case DLI::TYPE_CLEAR_ATTACHMENTS:
@@ -348,7 +350,7 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 	uint32_t cand_count = 0;
 	uint32_t cap = MIN(avail, MAX_CANDIDATES);
 
-	for (uint32_t i = 0; i < p_sorted_commands_count && cand_count < cap; i++) {
+	for (uint32_t i = 0; i < p_sorted_commands_count; i++) {
 		uint32_t cmd_idx = p_sorted_commands[i].index;
 		RecordedCommand *cmd = reinterpret_cast<RecordedCommand *>(&command_data[command_data_offsets[cmd_idx]]);
 		if (cmd->type != RecordedCommand::TYPE_DRAW_LIST) {
@@ -358,7 +360,21 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 		if (dl->instruction_data_size < MIN_SECONDARY_BYTES || dl->has_subpasses || dl->split_cmd_buffer || dl->secondary_count > 0) {
 			continue;
 		}
-		candidates[cand_count++] = dl;
+		if (cand_count < cap) {
+			uint32_t pos = cand_count++;
+			while (pos > 0 && candidates[pos - 1]->instruction_data_size < dl->instruction_data_size) {
+				candidates[pos] = candidates[pos - 1];
+				pos--;
+			}
+			candidates[pos] = dl;
+		} else if (dl->instruction_data_size > candidates[cap - 1]->instruction_data_size) {
+			uint32_t pos = cap - 1;
+			while (pos > 0 && candidates[pos - 1]->instruction_data_size < dl->instruction_data_size) {
+				candidates[pos] = candidates[pos - 1];
+				pos--;
+			}
+			candidates[pos] = dl;
+		}
 	}
 
 	if (cand_count == 0 || (cand_count == 1 && candidates[0]->instruction_data_size < MIN_SPLIT_BYTES)) {
@@ -380,13 +396,12 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 			continue;
 		}
 
-		const uint32_t remaining_cands = cand_count - i - 1;
 		const uint32_t free_slots = (f.secondary_command_buffers.size() > f.secondary_command_buffers_used)
 				? (f.secondary_command_buffers.size() - f.secondary_command_buffers_used)
 				: 0u;
 		uint32_t want_chunks = 1;
-		if (dl->instruction_data_size >= MIN_SPLIT_BYTES && free_slots > remaining_cands + 1) {
-			const uint32_t max_for_this = MIN(uint32_t(RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST), free_slots - remaining_cands);
+		if (dl->instruction_data_size >= MIN_SPLIT_BYTES && free_slots >= 2) {
+			const uint32_t max_for_this = MIN(uint32_t(RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST), MIN(free_slots, MAX_CANDIDATES - dispatched_count));
 			want_chunks = MIN(max_for_this, MAX(2u, dl->instruction_data_size / MIN_SPLIT_BYTES));
 		}
 
