@@ -86,11 +86,12 @@ params;
 const float PI = 3.14159265f;
 const float GOLDEN_ANGLE = PI * (3.0 - sqrt(5.0));
 
-vec3 vogel_hemisphere(uint p_index, uint p_count, float p_offset) {
-	float r = sqrt(float(p_index) + 0.5f) / sqrt(float(p_count));
+vec3 vogel_hemisphere(uint p_index, float p_inv_sqrt_count, float p_offset) {
+	float r = sqrt(float(p_index) + 0.5f) * p_inv_sqrt_count;
 	float theta = float(p_index) * GOLDEN_ANGLE + p_offset;
-	float y = cos(r * PI * 0.5);
-	float l = sin(r * PI * 0.5);
+	float angle = r * (PI * 0.5);
+	float y = cos(angle);
+	float l = sin(angle);
 	return vec3(l * cos(theta), l * sin(theta), y * (float(p_index & 1) * 2.0 - 1.0));
 }
 
@@ -119,7 +120,6 @@ uint rgbe_encode(vec3 color) {
 	const float pow2to9 = 512.0f;
 	const float B = 15.0f;
 	const float N = 9.0f;
-	const float LN2 = 0.6931471805599453094172321215;
 
 	float cRed = clamp(color.r, 0.0, 65408.0);
 	float cGreen = clamp(color.g, 0.0, 65408.0);
@@ -127,9 +127,9 @@ uint rgbe_encode(vec3 color) {
 
 	float cMax = max(cRed, max(cGreen, cBlue));
 
-	float expp = max(-B - 1.0f, floor(log(cMax) / LN2)) + 1.0f + B;
+	float expp = max(-B - 1.0f, floor(log2(cMax))) + 1.0f + B;
 
-	float sMax = floor((cMax / pow(2.0f, expp - B - N)) + 0.5f);
+	float sMax = floor((cMax * exp2(B + N - expp)) + 0.5f);
 
 	float exps = expp + 1.0f;
 
@@ -137,9 +137,10 @@ uint rgbe_encode(vec3 color) {
 		exps = expp;
 	}
 
-	float sRed = floor((cRed / pow(2.0f, exps - B - N)) + 0.5f);
-	float sGreen = floor((cGreen / pow(2.0f, exps - B - N)) + 0.5f);
-	float sBlue = floor((cBlue / pow(2.0f, exps - B - N)) + 0.5f);
+	float inv_exp = exp2(B + N - exps);
+	float sRed = floor(cRed * inv_exp + 0.5f);
+	float sGreen = floor(cGreen * inv_exp + 0.5f);
+	float sBlue = floor(cBlue * inv_exp + 0.5f);
 	return (uint(sRed) & 0x1FF) | ((uint(sGreen) & 0x1FF) << 9) | ((uint(sBlue) & 0x1FF) << 18) | ((uint(exps) & 0x1F) << 27);
 }
 
@@ -185,9 +186,16 @@ void main() {
 	uint ray_offset = params.history_index;
 	uint ray_mult = params.history_size;
 	uint ray_total = ray_mult * params.ray_count;
+	float inv_sqrt_ray_total = inversesqrt(float(ray_total));
+	float bias_cell = params.ray_bias / cascades.data[params.cascade].to_cell;
+	vec4 sky_quat = vec4(0.0);
+	if (bool(params.sky_flags & SKY_FLAGS_MODE_SKY)) {
+		float sky_sign = bool(params.sky_flags & SKY_FLAGS_ORIENTATION_SIGN) ? 1.0 : -1.0;
+		sky_quat = vec4(params.sky_color_or_orientation, sky_sign * sqrt(max(0.0, 1.0 - dot(params.sky_color_or_orientation, params.sky_color_or_orientation))));
+	}
 
 	for (uint i = 0; i < params.ray_count; i++) {
-		vec3 ray_dir = vogel_hemisphere(ray_offset + i * ray_mult, ray_total, offset);
+		vec3 ray_dir = vogel_hemisphere(ray_offset + i * ray_mult, inv_sqrt_ray_total, offset);
 		ray_dir.y *= params.y_mult;
 		ray_dir = normalize(ray_dir);
 
@@ -198,9 +206,8 @@ void main() {
 		bool hit = false;
 		uint hit_cascade;
 
-		float bias = params.ray_bias;
 		vec3 abs_ray_dir = abs(ray_dir);
-		ray_pos += ray_dir * 1.0 / max(abs_ray_dir.x, max(abs_ray_dir.y, abs_ray_dir.z)) * bias / cascades.data[params.cascade].to_cell;
+		ray_pos += ray_dir * (bias_cell / max(abs_ray_dir.x, max(abs_ray_dir.y, abs_ray_dir.z)));
 		vec3 uvw;
 
 		for (uint j = params.cascade; j < params.max_cascades; j++) {
@@ -269,9 +276,6 @@ void main() {
 			}
 
 		} else if (bool(params.sky_flags & SKY_FLAGS_MODE_SKY)) {
-			// Reconstruct sky orientation as quaternion and rotate ray_dir before sampling.
-			float sky_sign = bool(params.sky_flags & SKY_FLAGS_ORIENTATION_SIGN) ? 1.0 : -1.0;
-			vec4 sky_quat = vec4(params.sky_color_or_orientation, sky_sign * sqrt(1.0 - dot(params.sky_color_or_orientation, params.sky_color_or_orientation)));
 			vec3 sky_dir = cross(sky_quat.xyz, ray_dir);
 			sky_dir = ray_dir + ((sky_dir * sky_quat.w) + cross(sky_quat.xyz, sky_dir)) * 2.0;
 #ifdef USE_RADIANCE_OCTMAP_ARRAY
@@ -320,14 +324,15 @@ void main() {
 #endif
 	}
 
+	float sh_scale = (4.0 * float(1 << HISTORY_BITS)) / float(params.ray_count);
 	for (uint i = 0; i < SH_SIZE; i++) {
 		// store in history texture
 		ivec3 prev_pos = ivec3(pos.x, pos.y * SH_SIZE + i, int(params.history_index));
 		ivec2 average_pos = prev_pos.xy;
 
-		vec4 value = vec4(sh_accum[probe_index].c[i * 3 + 0], sh_accum[probe_index].c[i * 3 + 1], sh_accum[probe_index].c[i * 3 + 2], 1.0) * 4.0 / float(params.ray_count);
+		vec4 value = vec4(sh_accum[probe_index].c[i * 3 + 0], sh_accum[probe_index].c[i * 3 + 1], sh_accum[probe_index].c[i * 3 + 2], 1.0) * sh_scale;
 
-		ivec4 ivalue = clamp(ivec4(value * float(1 << HISTORY_BITS)), -32768, 32767); //clamp to 16 bits, so higher values don't break average
+		ivec4 ivalue = clamp(ivec4(value), -32768, 32767);
 
 		ivec4 prev_value = imageLoad(lightprobe_history_texture, prev_pos);
 		ivec4 average = imageLoad(lightprobe_average_texture, average_pos);
@@ -415,15 +420,14 @@ void main() {
 	for (uint i = 0; i < SH_SIZE; i++) {
 		// store in history texture
 		ivec2 average_pos = sh_pos + ivec2(0, i);
-		ivec4 average = imageLoad(lightprobe_average_texture, average_pos);
-
-		vec4 sh = (vec4(average) / float(params.history_size)) / float(1 << HISTORY_BITS);
-
-		vec3 m = sh.rgb * c[i] * 4.0;
+		vec3 m = vec3(imageLoad(lightprobe_average_texture, average_pos).rgb) * c[i];
 
 		irradiance += m * l_mult[i];
 		radiance += m;
 	}
+	float sh_norm = 4.0 / (float(params.history_size) * float(1 << HISTORY_BITS));
+	irradiance *= sh_norm;
+	radiance *= sh_norm;
 
 	//encode RGBE9995 for the final texture
 
@@ -544,20 +548,17 @@ void main() {
 				// copy from history texture
 				ivec2 src_pos = ivec2(tex_pos.x, tex_pos.y * SH_SIZE + j);
 				ivec4 average = imageLoad(lightprobe_average_parent_texture, src_pos);
-				vec4 value = (vec4(average) / float(params.history_size)) / float(1 << HISTORY_BITS);
-				average_light[j] += value * weight;
+				average_light[j] += vec4(average) * weight;
 			}
 
 			total_weight += weight;
 		}
 
-		if (total_weight > 0.0) {
-			total_weight = 1.0 / total_weight;
-		}
+		float scroll_scale = total_weight > 0.0 ? (1.0 / (total_weight * float(params.history_size))) : 0.0;
 		//store the averaged values everywhere
 
 		for (int i = 0; i < SH_SIZE; i++) {
-			ivec4 ivalue = clamp(ivec4(average_light[i] * total_weight * float(1 << HISTORY_BITS)), ivec4(-32768), ivec4(32767)); //clamp to 16 bits, so higher values don't break average
+			ivec4 ivalue = clamp(ivec4(average_light[i] * scroll_scale), ivec4(-32768), ivec4(32767));
 			// copy from history texture
 			ivec3 dst_pos = ivec3(pos.x, pos.y * SH_SIZE + i, 0);
 			for (uint j = 0; j < params.history_size; j++) {
