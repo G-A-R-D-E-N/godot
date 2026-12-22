@@ -48,6 +48,55 @@ uint64_t next_pow2_u64(uint64_t p_v) {
 	return p_v + 1ULL;
 }
 
+bool validate_toc_buffers(const GpakTocInput &p_input, const GpakTocBuffers &p_out, uint64_t &r_bucket_count) {
+	if (p_input.entry_count >= GPAK_INVALID_INDEX || p_input.entry_count != p_out.entry_record_count) {
+		return false;
+	}
+	if (p_input.mount_prefix_len > 0 && p_input.mount_prefix == nullptr) {
+		return false;
+	}
+	if (p_input.entry_count > 0 && (p_input.entries == nullptr || p_out.entries == nullptr)) {
+		return false;
+	}
+	uint64_t total_str_size = 0;
+	if (!gpak_compute_toc_string_size(p_input.mount_prefix_len, p_input.entries, p_input.entry_count, total_str_size) ||
+			total_str_size != static_cast<uint64_t>(p_out.string_table_size)) {
+		return false;
+	}
+	if (p_out.string_table_size > 0 && p_out.string_table == nullptr) {
+		return false;
+	}
+	r_bucket_count = gpak_compute_hash_bucket_count(static_cast<uint64_t>(p_input.entry_count));
+	if ((p_input.entry_count > 0 && r_bucket_count == 0) || r_bucket_count != static_cast<uint64_t>(p_out.bucket_count)) {
+		return false;
+	}
+	if (p_out.bucket_count > 0 && p_out.buckets == nullptr) {
+		return false;
+	}
+	return true;
+}
+
+void fill_toc_buckets(const GpakTocBuffers &p_out, uint64_t p_hash_bucket_count) {
+	if (p_hash_bucket_count == 0) {
+		return;
+	}
+	for (size_t i = 0; i < p_out.bucket_count; i++) {
+		p_out.buckets[i] = GpakHashBucket{};
+	}
+
+	const uint64_t mask = p_hash_bucket_count - 1ULL;
+	for (size_t i = 0; i < p_out.entry_record_count; i++) {
+		const uint64_t h = p_out.entries[i].path_hash;
+		uint64_t slot = h & mask;
+		while (p_out.buckets[static_cast<size_t>(slot)].entry_index != GPAK_INVALID_INDEX) {
+			slot = (slot + 1ULL) & mask;
+		}
+		p_out.buckets[static_cast<size_t>(slot)].path_hash = h;
+		p_out.buckets[static_cast<size_t>(slot)].entry_index = static_cast<uint32_t>(i);
+		p_out.buckets[static_cast<size_t>(slot)].reserved = 0;
+	}
+}
+
 } // namespace
 
 uint64_t gpak_compute_hash_bucket_count(uint64_t p_entry_count) {
@@ -96,52 +145,22 @@ bool gpak_compute_toc_string_size(
 	return true;
 }
 
-bool gpak_build_toc_tables(
-		const uint8_t *p_mount_prefix,
-		uint32_t p_mount_prefix_len,
-		const GpakTocEntryInput *p_entries,
-		size_t p_entry_count,
-		uint8_t *r_string_table,
-		size_t p_string_table_size,
-		GpakEntryRecord *r_entries,
-		size_t p_entry_record_count,
-		GpakHashBucket *r_buckets,
-		size_t p_bucket_count) {
-	if (p_entry_count >= GPAK_INVALID_INDEX || p_entry_count != p_entry_record_count) {
-		return false;
-	}
-	if (p_mount_prefix_len > 0 && p_mount_prefix == nullptr) {
-		return false;
-	}
-	if (p_entry_count > 0 && (p_entries == nullptr || r_entries == nullptr)) {
-		return false;
-	}
-	uint64_t total_str_size = 0;
-	if (!gpak_compute_toc_string_size(p_mount_prefix_len, p_entries, p_entry_count, total_str_size) ||
-			total_str_size != static_cast<uint64_t>(p_string_table_size)) {
-		return false;
-	}
-	if (p_string_table_size > 0 && r_string_table == nullptr) {
-		return false;
-	}
-	const uint64_t hash_bucket_count = gpak_compute_hash_bucket_count(static_cast<uint64_t>(p_entry_count));
-	if ((p_entry_count > 0 && hash_bucket_count == 0) || hash_bucket_count != static_cast<uint64_t>(p_bucket_count)) {
-		return false;
-	}
-	if (p_bucket_count > 0 && r_buckets == nullptr) {
+bool gpak_build_toc_tables(const GpakTocInput &p_input, const GpakTocBuffers &p_out) {
+	uint64_t hash_bucket_count = 0;
+	if (!validate_toc_buffers(p_input, p_out, hash_bucket_count)) {
 		return false;
 	}
 
 	uint64_t str_cursor = 0;
-	if (p_mount_prefix_len > 0) {
-		std::memcpy(r_string_table, p_mount_prefix, p_mount_prefix_len);
-		str_cursor += p_mount_prefix_len;
+	if (p_input.mount_prefix_len > 0) {
+		std::memcpy(p_out.string_table, p_input.mount_prefix, p_input.mount_prefix_len);
+		str_cursor += p_input.mount_prefix_len;
 	}
 
-	for (size_t i = 0; i < p_entry_count; i++) {
-		const GpakTocEntryInput &pe = p_entries[i];
+	for (size_t i = 0; i < p_input.entry_count; i++) {
+		const GpakTocEntryInput &pe = p_input.entries[i];
 		if (pe.path_len > 0 && pe.path_utf8 != nullptr) {
-			std::memcpy(r_string_table + str_cursor, pe.path_utf8, pe.path_len);
+			std::memcpy(p_out.string_table + str_cursor, pe.path_utf8, pe.path_len);
 		}
 		GpakEntryRecord rec;
 		rec.path_hash = pe.path_hash;
@@ -150,28 +169,11 @@ bool gpak_build_toc_tables(
 		rec.blob_index = pe.blob_index;
 		rec.entry_flags = pe.entry_flags;
 		rec.reserved = 0;
-		r_entries[i] = rec;
+		p_out.entries[i] = rec;
 		str_cursor += pe.path_len;
 	}
 
-	if (hash_bucket_count == 0) {
-		return true;
-	}
-	for (size_t i = 0; i < p_bucket_count; i++) {
-		r_buckets[i] = GpakHashBucket{};
-	}
-
-	const uint64_t mask = hash_bucket_count - 1ULL;
-	for (size_t i = 0; i < p_entry_count; i++) {
-		const uint64_t h = r_entries[i].path_hash;
-		uint64_t slot = h & mask;
-		while (r_buckets[static_cast<size_t>(slot)].entry_index != GPAK_INVALID_INDEX) {
-			slot = (slot + 1ULL) & mask;
-		}
-		r_buckets[static_cast<size_t>(slot)].path_hash = h;
-		r_buckets[static_cast<size_t>(slot)].entry_index = static_cast<uint32_t>(i);
-		r_buckets[static_cast<size_t>(slot)].reserved = 0;
-	}
+	fill_toc_buckets(p_out, hash_bucket_count);
 	return true;
 }
 

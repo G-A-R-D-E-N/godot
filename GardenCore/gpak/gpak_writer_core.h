@@ -45,6 +45,22 @@ struct GpakTocEntryInput {
 	uint32_t entry_flags = 0;
 };
 
+struct GpakTocInput {
+	const uint8_t *mount_prefix = nullptr;
+	uint32_t mount_prefix_len = 0;
+	const GpakTocEntryInput *entries = nullptr;
+	size_t entry_count = 0;
+};
+
+struct GpakTocBuffers {
+	uint8_t *string_table = nullptr;
+	size_t string_table_size = 0;
+	GpakEntryRecord *entries = nullptr;
+	size_t entry_record_count = 0;
+	GpakHashBucket *buckets = nullptr;
+	size_t bucket_count = 0;
+};
+
 struct GpakTocTables {
 	const GpakBlobRecord *blobs = nullptr;
 	size_t blob_count = 0;
@@ -78,17 +94,7 @@ bool gpak_compute_toc_string_size(
 		size_t p_entry_count,
 		uint64_t &r_string_size);
 
-bool gpak_build_toc_tables(
-		const uint8_t *p_mount_prefix,
-		uint32_t p_mount_prefix_len,
-		const GpakTocEntryInput *p_entries,
-		size_t p_entry_count,
-		uint8_t *r_string_table,
-		size_t p_string_table_size,
-		GpakEntryRecord *r_entries,
-		size_t p_entry_record_count,
-		GpakHashBucket *r_buckets,
-		size_t p_bucket_count);
+bool gpak_build_toc_tables(const GpakTocInput &p_input, const GpakTocBuffers &p_out);
 
 bool gpak_write_toc_and_footer(
 		GpakStreamWriteFn p_write,

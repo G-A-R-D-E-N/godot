@@ -103,17 +103,21 @@ Error GpakWriter::_build_toc_locked(Vector<uint8_t> &r_string_table, Vector<Gpak
 		return ERR_OUT_OF_MEMORY;
 	}
 
-	if (!gpak_build_toc_tables(
-				reinterpret_cast<const uint8_t *>(mount_prefix_utf8.get_data()),
-				prefix_len,
-				inputs.ptr(),
-				static_cast<size_t>(entry_count),
-				total_str_size > 0 ? r_string_table.ptrw() : nullptr,
-				static_cast<size_t>(total_str_size),
-				entry_count > 0 ? r_entries.ptrw() : nullptr,
-				static_cast<size_t>(entry_count),
-				bucket_count > 0 ? r_buckets.ptrw() : nullptr,
-				static_cast<size_t>(bucket_count))) {
+	const GpakTocInput toc_input{
+		reinterpret_cast<const uint8_t *>(mount_prefix_utf8.get_data()),
+		prefix_len,
+		inputs.ptr(),
+		static_cast<size_t>(entry_count),
+	};
+	const GpakTocBuffers toc_buffers{
+		total_str_size > 0 ? r_string_table.ptrw() : nullptr,
+		static_cast<size_t>(total_str_size),
+		entry_count > 0 ? r_entries.ptrw() : nullptr,
+		static_cast<size_t>(entry_count),
+		bucket_count > 0 ? r_buckets.ptrw() : nullptr,
+		static_cast<size_t>(bucket_count),
+	};
+	if (!gpak_build_toc_tables(toc_input, toc_buffers)) {
 		return ERR_OUT_OF_MEMORY;
 	}
 	return OK;

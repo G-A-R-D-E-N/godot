@@ -240,17 +240,21 @@ Error GpakWriter::_commit_chunk_locked() {
 	} catch (const std::bad_alloc &) {
 		return _fail_chunk_locked(ERR_OUT_OF_MEMORY);
 	}
-	if (!gpak_build_toc_tables(
-				reinterpret_cast<const uint8_t *>(mount_prefix_utf8.get_data()),
-				prefix_len,
-				inputs.data(),
-				inputs.size(),
-				string_table.empty() ? nullptr : string_table.data(),
-				string_table.size(),
-				entry_records.empty() ? nullptr : entry_records.data(),
-				entry_records.size(),
-				buckets.empty() ? nullptr : buckets.data(),
-				buckets.size())) {
+	const GpakTocInput toc_input{
+		reinterpret_cast<const uint8_t *>(mount_prefix_utf8.get_data()),
+		prefix_len,
+		inputs.data(),
+		inputs.size(),
+	};
+	const GpakTocBuffers toc_buffers{
+		string_table.empty() ? nullptr : string_table.data(),
+		string_table.size(),
+		entry_records.empty() ? nullptr : entry_records.data(),
+		entry_records.size(),
+		buckets.empty() ? nullptr : buckets.data(),
+		buckets.size(),
+	};
+	if (!gpak_build_toc_tables(toc_input, toc_buffers)) {
 		return _fail_chunk_locked(ERR_OUT_OF_MEMORY);
 	}
 
