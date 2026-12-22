@@ -940,6 +940,15 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		rd->draw_command_end_label();
 	};
 	MediaGroupRect screen_groups = MediaGroupRect::from_uv_rect(union_rect, p_view.size, march_low ? int(downscale) + 1 : 1);
+	static const bool media_dbg = getenv("GARDEN_MEDIA_DEBUG") != nullptr;
+	if (unlikely(media_dbg)) {
+		static uint32_t m_frame = 0;
+		if ((m_frame++ % 60u) == 0u) {
+			MediaGroupRect lg = march_low ? screen_groups.to_low_res(downscale, params.march_low[3], low_size) : MediaGroupRect();
+			print_line(vformat("[GARDEN_MEDIA_DEBUG] vis=%d infr=%d rect=(%.3f,%.3f,%.3f,%.3f) up=%dx%d low=%dx%d ms=%d low_mode=%d",
+					visible, in_frustum_count, union_rect[0], union_rect[1], union_rect[2], union_rect[3], screen_groups.gxc, screen_groups.gyc, lg.gxc, lg.gyc, ms_grid ? 1 : 0, march_low ? 1 : 0));
+		}
+	}
 	if (march_low) {
 		dispatch_screen("Garden Media March", MARCH_VARIANT_MARCH_LOW, screen_groups.to_low_res(downscale, params.march_low[3], low_size));
 		dispatch_screen("Garden Media Upsample", MARCH_VARIANT_UPSAMPLE, screen_groups);

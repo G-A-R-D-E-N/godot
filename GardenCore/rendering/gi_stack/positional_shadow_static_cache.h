@@ -53,9 +53,21 @@ inline bool is_positional_dynamic_shadow_caster(const InstanceT *p_instance) {
 	return false;
 }
 
+template <typename InstanceT, typename InstanceDataT, typename GeomDataT>
+inline bool geom_casts_positional_shadow(const InstanceT *p_geom) {
+	if (!p_geom || !p_geom->base_data || !((1u << p_geom->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+		return false;
+	}
+	const auto *geom = static_cast<const GeomDataT *>(p_geom->base_data);
+	return InstanceDataT::casts_raster_shadow(geom->can_cast_shadows, p_geom->no_raster_shadow);
+}
+
 template <typename InstanceT, typename InstanceDataT, typename GeomDataT, typename LightDataT>
-inline void mark_positional_light_shadow_dirty_for_geom(const InstanceT *p_geom, LightDataT *p_light) {
+inline void mark_positional_light_shadow_dirty_for_geom(const InstanceT *p_geom, LightDataT *p_light, bool p_force = false) {
 	if (!p_light) {
+		return;
+	}
+	if (!p_force && p_geom && !geom_casts_positional_shadow<InstanceT, InstanceDataT, GeomDataT>(p_geom)) {
 		return;
 	}
 	if (p_geom && is_positional_dynamic_shadow_caster<InstanceT, InstanceDataT, GeomDataT>(p_geom)) {
@@ -66,7 +78,10 @@ inline void mark_positional_light_shadow_dirty_for_geom(const InstanceT *p_geom,
 }
 
 template <typename InstanceT, typename InstanceDataT, typename GeomDataT, typename ListT, typename LightDataT>
-inline void mark_paired_lights_shadow_dirty_for_geom(const InstanceT *p_geom, const ListT &p_lights) {
+inline void mark_paired_lights_shadow_dirty_for_geom(const InstanceT *p_geom, const ListT &p_lights, bool p_force = false) {
+	if (!p_force && p_geom && !geom_casts_positional_shadow<InstanceT, InstanceDataT, GeomDataT>(p_geom)) {
+		return;
+	}
 	const bool is_dyn = p_geom && is_positional_dynamic_shadow_caster<InstanceT, InstanceDataT, GeomDataT>(p_geom);
 	for (const InstanceT *light_inst : p_lights) {
 		auto *light = static_cast<LightDataT *>(light_inst->base_data);

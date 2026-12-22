@@ -990,7 +990,7 @@ void RendererSceneCull::instance_set_layer_mask(RID p_instance, uint32_t p_mask)
 		geom->geometry_instance->set_layer_mask(p_mask);
 
 		if (InstanceData::casts_raster_shadow(geom->can_cast_shadows, instance->no_raster_shadow)) {
-			mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, geom->lights);
+			mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, geom->lights, true);
 		}
 	}
 }
@@ -1025,7 +1025,7 @@ void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float
 		geom->geometry_instance->set_transparency(p_transparency);
 
 		if (changed && dithered_instance_fade && InstanceData::casts_raster_shadow(geom->can_cast_shadows, instance->no_raster_shadow)) {
-			mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, geom->lights);
+			mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, geom->lights, true);
 		}
 	}
 }
@@ -1741,9 +1741,15 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	if (p_instance->base_type == RSE::INSTANCE_LIGHT) {
 		InstanceLightData *light = static_cast<InstanceLightData *>(p_instance->base_data);
 
+		const AABB light_world_aabb = instance_xform->xform(p_instance->aabb);
 		RSG::light_storage->light_instance_set_transform(light->instance, *instance_xform);
-		RSG::light_storage->light_instance_set_aabb(light->instance, instance_xform->xform(p_instance->aabb));
-		light->make_static_shadow_dirty();
+		RSG::light_storage->light_instance_set_aabb(light->instance, light_world_aabb);
+		if (!light->static_shadow_bounds_valid || light->static_shadow_xform != *instance_xform || light->static_shadow_aabb != light_world_aabb) {
+			light->static_shadow_xform = *instance_xform;
+			light->static_shadow_aabb = light_world_aabb;
+			light->static_shadow_bounds_valid = true;
+			light->make_static_shadow_dirty();
+		}
 
 		RSE::LightBakeMode bake_mode = RSG::light_storage->light_get_bake_mode(p_instance->base);
 		if (RSG::light_storage->light_get_type(p_instance->base) != RSE::LIGHT_DIRECTIONAL && bake_mode != light->bake_mode) {
@@ -3409,6 +3415,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 							continue;
 						}
 						const bool always_dynamic = popped_in || promoted_this_frame || is_always_dynamic_directional_shadow_caster<InstanceData, InstanceGeometryData>(idata, shadow_base_type);
+						static const bool dir_dbg = getenv("GARDEN_SHADOW_DEBUG") != nullptr;
 						uint8_t *cached_mask = (j == 0 && !always_dynamic) ? &idata.instance->static_shadow_cached_cascades : nullptr;
 						if (j == 0 && always_dynamic) {
 							idata.instance->static_shadow_cached_cascades = 0;
@@ -3419,13 +3426,37 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 								continue;
 							}
 							bool is_dynamic_caster = always_dynamic;
+							bool dyn_by_range = false;
 							if (!is_dynamic_caster && range_end_only) {
 								if (cam_dist < 0.0) {
 									cam_dist = idata.instance->transformed_aabb.get_center().distance_to(cull_data.cam_transform.origin);
 								}
 								is_dynamic_caster = is_range_end_dynamic_for_cascade(idata.instance, cull_state->shadows[j].cascades[k].split, cam_dist, real_t(idata.instance->visibility_range_end_margin));
+								dyn_by_range = is_dynamic_caster;
 							}
+							const uint32_t prev_dyn_sz = unlikely(dir_dbg) ? cull_result.directional_shadows[j].cascade_geometry_instances[k].size() : 0u;
 							route_directional_shadow_caster(cull_state->shadows[j].cascades[k], is_dynamic_caster, DirectionalShadowRouteTarget<PagedArray<RenderGeometryInstance *>, RenderGeometryInstance *>{ &cull_result.directional_shadows[j].static_cascade_geometry_instances[k], &cull_result.directional_shadows[j].cascade_geometry_instances[k], idata.instance_geometry, &mesh_visible }, [&]() { return IN_FRUSTUM(cull_state->shadows[j].cascades[k].frustum); }, [&]() { return light_culler->cull_directional_light(sb, j, k); }, cached_mask, cascade_bit);
+							if (unlikely(dir_dbg && j == 0 && cull_result.directional_shadows[j].cascade_geometry_instances[k].size() > prev_dyn_sz)) {
+								static std::atomic<uint32_t> c_flag{ 0 }, c_skel{ 0 }, c_anim{ 0 }, c_range{ 0 }, c_part{ 0 }, c_pop{ 0 }, c_tot{ 0 };
+								if (popped_in || promoted_this_frame) {
+									c_pop.fetch_add(1, std::memory_order_relaxed);
+								} else if (idata.flags & InstanceData::FLAG_DYNAMIC_SHADOW_CASTER) {
+									c_flag.fetch_add(1, std::memory_order_relaxed);
+								} else if (shadow_base_type == RSE::INSTANCE_PARTICLES) {
+									c_part.fetch_add(1, std::memory_order_relaxed);
+								} else if (idata.instance->skeleton.is_valid()) {
+									c_skel.fetch_add(1, std::memory_order_relaxed);
+								} else if (idata.instance->base_data && static_cast<const InstanceGeometryData *>(idata.instance->base_data)->material_is_animated) {
+									c_anim.fetch_add(1, std::memory_order_relaxed);
+								} else if (dyn_by_range) {
+									c_range.fetch_add(1, std::memory_order_relaxed);
+								}
+								uint32_t n = c_tot.fetch_add(1, std::memory_order_relaxed) + 1;
+								if ((n % 60000u) == 0u) {
+									print_line(vformat("[GARDEN_DIR_DYN] tot=%d flag=%d skel=%d anim=%d range=%d part=%d pop=%d",
+											n, c_flag.load(), c_skel.load(), c_anim.load(), c_range.load(), c_part.load(), c_pop.load()));
+								}
+							}
 						}
 					}
 				}

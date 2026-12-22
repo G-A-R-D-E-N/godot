@@ -747,6 +747,9 @@ public:
 
 		DirectionalCascadeCache cascade_cache[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
 		uint64_t static_shadow_version = 1;
+		Transform3D static_shadow_xform;
+		AABB static_shadow_aabb;
+		bool static_shadow_bounds_valid = false;
 
 	private:
 		// Instead of a single dirty flag, we maintain a count
