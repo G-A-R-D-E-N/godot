@@ -53,7 +53,8 @@ void main() {
 			}
 			bool solid = imageLoad(src_pixels, src_pos).r > 0.5;
 			if (solid) {
-				float dist = length(vec2(src_pos - center));
+				vec2 diff = vec2(src_pos - center);
+				float dist = dot(diff, diff);
 				if (dist < d) {
 					d = dist;
 					rel = src_pos;
@@ -100,7 +101,8 @@ void main() {
 				ivec2(0, +1),
 				ivec2(+1, +1));
 
-		float dist = length(vec2(rel - center));
+		vec2 diff = vec2(rel - center);
+		float dist = dot(diff, diff);
 		for (int i = 0; i < ofs_table_size; i++) {
 			ivec2 src_pos = pos + ofs_table[i] * params.stride;
 			if (any(lessThan(src_pos, ivec2(0))) || any(greaterThanEqual(src_pos, params.size))) {
@@ -116,7 +118,8 @@ void main() {
 				src_rel = ivec2(src_pos << params.shift); //point to itself if of different type
 			}
 
-			float src_dist = length(vec2(src_rel - center));
+			vec2 src_diff = vec2(src_rel - center);
+			float src_dist = dot(src_diff, src_diff);
 			if (src_dist < dist) {
 				dist = src_dist;
 				rel = src_rel;
@@ -147,7 +150,7 @@ void main() {
 		d = -d;
 	}
 
-	d /= SDF_MAX_LENGTH;
+	d *= (1.0 / SDF_MAX_LENGTH);
 	d = clamp(d, -1.0, 1.0);
 	imageStore(dst_sdf, pos, vec4(d));
 
@@ -171,7 +174,7 @@ void main() {
 	if (solid) {
 		d = -d;
 	}
-	d /= SDF_MAX_LENGTH;
+	d *= (1.0 / SDF_MAX_LENGTH);
 	d = clamp(d, -1.0, 1.0);
 	imageStore(dst_sdf, pos, vec4(d));
 
