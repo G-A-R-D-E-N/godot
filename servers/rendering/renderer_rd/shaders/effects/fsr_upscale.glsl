@@ -147,29 +147,27 @@ void fsr_rcas_pass(AU2 pos) {
 #endif
 }
 
-void fsr_pass(AU2 pos) {
-	if (params.pass == FSR_UPSCALE_PASS_TYPE_EASU) {
-		fsr_easu_pass(pos);
-	} else if (params.pass == FSR_UPSCALE_PASS_TYPE_RCAS) {
-		fsr_rcas_pass(pos);
-	}
-}
-
 void main() {
+	AU2 gxy = ARmp8x8(gl_LocalInvocationID.x) + AU2(gl_WorkGroupID.x << 4u, gl_WorkGroupID.y << 4u);
+
 	// Clang does not like unused functions. If ffx_a.h is included in the binary, clang will throw a fit and not compile so we must configure FSR in this shader
 	if (params.pass == FSR_UPSCALE_PASS_TYPE_EASU) {
 		FsrEasuCon(Const0, Const1, Const2, Const3, params.resolution_width, params.resolution_height, params.resolution_width, params.resolution_height, params.upscaled_width, params.upscaled_height);
+		fsr_easu_pass(gxy);
+		gxy.x += 8u;
+		fsr_easu_pass(gxy);
+		gxy.y += 8u;
+		fsr_easu_pass(gxy);
+		gxy.x -= 8u;
+		fsr_easu_pass(gxy);
 	} else if (params.pass == FSR_UPSCALE_PASS_TYPE_RCAS) {
 		FsrRcasCon(Const0, params.sharpness);
+		fsr_rcas_pass(gxy);
+		gxy.x += 8u;
+		fsr_rcas_pass(gxy);
+		gxy.y += 8u;
+		fsr_rcas_pass(gxy);
+		gxy.x -= 8u;
+		fsr_rcas_pass(gxy);
 	}
-
-	AU2 gxy = ARmp8x8(gl_LocalInvocationID.x) + AU2(gl_WorkGroupID.x << 4u, gl_WorkGroupID.y << 4u);
-
-	fsr_pass(gxy);
-	gxy.x += 8u;
-	fsr_pass(gxy);
-	gxy.y += 8u;
-	fsr_pass(gxy);
-	gxy.x -= 8u;
-	fsr_pass(gxy);
 }
