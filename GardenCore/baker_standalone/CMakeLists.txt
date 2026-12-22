@@ -155,3 +155,4 @@ if(GARDEN_BAKER_BUILD_SMOKE)
 endif()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rigs_hair_sources.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rigs_hair_gaps_sources.cmake)
