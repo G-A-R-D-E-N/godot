@@ -610,7 +610,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			} break;
 		}
 
-		pipeline_key.ubershader = 0;
+		pipeline_key.ubershader = shader->is_shader_variant_ready(pipeline_key.version, pipeline_key.color_pass_flags, false) ? 0 : 1;
 
 		bool emulate_point_size = shader->uses_point_size && scene_shader.emulate_point_size;
 

@@ -733,16 +733,9 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			}
 
 			// Assign a group based on what features this pass contains.
-			ShaderGroup group = SHADER_GROUP_BASE;
 			bool advanced_group = (i & SHADER_COLOR_PASS_FLAG_SEPARATE_SPECULAR) || (i & SHADER_COLOR_PASS_FLAG_LIGHTMAP) || (i & SHADER_COLOR_PASS_FLAG_MOTION_VECTORS);
 			bool multiview_group = i & SHADER_COLOR_PASS_FLAG_MULTIVIEW;
-			if (advanced_group && multiview_group) {
-				group = SHADER_GROUP_ADVANCED_MULTIVIEW;
-			} else if (advanced_group) {
-				group = SHADER_GROUP_ADVANCED;
-			} else if (multiview_group) {
-				group = SHADER_GROUP_MULTIVIEW;
-			}
+			ShaderGroup group = advanced_group ? (multiview_group ? SHADER_GROUP_ADVANCED_MULTIVIEW : SHADER_GROUP_ADVANCED) : (multiview_group ? SHADER_GROUP_MULTIVIEW : SHADER_GROUP_BASE);
 			const int sources = ((i & SHADER_COLOR_PASS_FLAG_BOUNCE_SOURCE) ? 1 : 0) | ((i & SHADER_COLOR_PASS_FLAG_REFLECTION_SOURCE) ? 2 : 0);
 			if (sources) {
 				group = ShaderGroup(SHADER_GROUP_BOUNCE_SOURCE + sources - 1 + (multiview_group ? 3 : 0));
@@ -764,10 +757,14 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 				shader.set_variant_enabled(ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + i, false);
 			}
 		}
-		shader.register_lazy_precompile_variant(ShaderVersion::SHADER_VERSION_DEPTH_PASS);
-		shader.register_lazy_precompile_variant(ShaderVersion::SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS);
-		shader.register_lazy_precompile_variant(ShaderVersion::SHADER_VERSION_COLOR_PASS * 2);
-		shader.register_lazy_precompile_variant(ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + SHADER_COLOR_PASS_FLAG_MOTION_VECTORS);
+		for (int ub = 0; ub < 2; ub++) {
+			const int d = ub ? ShaderVersion::SHADER_VERSION_COLOR_PASS : 0;
+			const int c = ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + (ub ? SHADER_COLOR_PASS_FLAG_UBERSHADER : 0);
+			shader.register_lazy_precompile_variant(d + ShaderVersion::SHADER_VERSION_DEPTH_PASS);
+			shader.register_lazy_precompile_variant(d + ShaderVersion::SHADER_VERSION_DEPTH_PASS_WITH_NORMAL_AND_ROUGHNESS);
+			shader.register_lazy_precompile_variant(c);
+			shader.register_lazy_precompile_variant(c + SHADER_COLOR_PASS_FLAG_MOTION_VECTORS);
+		}
 
 		if (RendererCompositorRD::get_singleton()->is_xr_enabled()) {
 			shader.enable_group(SHADER_GROUP_MULTIVIEW);

@@ -94,6 +94,7 @@ private:
 			bool failed = false;
 			bool committed = false;
 			SafeFlag claimed;
+			SafeFlag done;
 			Semaphore compiled;
 			WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
 		};
@@ -291,6 +292,7 @@ public:
 
 	void set_per_variant_lazy(bool p_enable) { per_variant_lazy = p_enable; }
 	void register_lazy_precompile_variant(int p_variant);
+	bool version_is_variant_ready(RID p_version, int p_variant);
 
 	// Enable/disable variants for things that you know won't be used at engine initialization time .
 	void set_variant_enabled(int p_variant, bool p_enabled);
