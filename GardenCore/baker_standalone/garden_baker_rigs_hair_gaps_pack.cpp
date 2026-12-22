@@ -107,19 +107,21 @@ void split_lines_preserve(const std::string &p_text, std::vector<std::string> &r
 }
 
 bool find_first_node_bounds(const std::vector<std::string> &p_lines, size_t &r_start, size_t &r_end) {
+	bool found = false;
 	r_start = p_lines.size();
 	r_end = p_lines.size();
 	for (size_t i = 0; i < p_lines.size(); i++) {
-		if (r_start == p_lines.size() && p_lines[i].rfind("[node ", 0) == 0) {
+		if (!found && p_lines[i].rfind("[node ", 0) == 0) {
 			r_start = i + 1;
+			found = true;
 			continue;
 		}
-		if (r_start < p_lines.size() && !p_lines[i].empty() && p_lines[i][0] == '[') {
+		if (found && !p_lines[i].empty() && p_lines[i][0] == '[') {
 			r_end = i;
 			return true;
 		}
 	}
-	return r_start < p_lines.size();
+	return found;
 }
 
 bool is_tint_meta_line(const std::string &p_line, bool p_drop_skin, bool p_drop_hair) {
