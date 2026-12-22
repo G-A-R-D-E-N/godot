@@ -3432,9 +3432,11 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						if (j == 0 && always_dynamic) {
 							idata.instance->static_shadow_cached_cascades = 0;
 						}
-						for (uint32_t k = 0; k < cull_state->shadows[j].cascade_count; k++) {
-							const uint8_t cascade_bit = uint8_t(k < 8 ? (1u << k) : 0u);
-							if (cull_state->shadows[j].cascades[k].static_cache_hit && cached_mask && cascade_bit != 0 && (*cached_mask & cascade_bit) != 0) {
+						static_assert(RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES <= 8, "static_shadow_cached_cascades is 8-bit");
+						const uint32_t cascade_count = MIN(cull_state->shadows[j].cascade_count, uint32_t(RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES));
+						for (uint32_t k = 0; k < cascade_count; k++) {
+							const uint8_t cascade_bit = uint8_t(1u << k);
+							if (cull_state->shadows[j].cascades[k].static_cache_hit && cached_mask && (*cached_mask & cascade_bit) != 0) {
 								continue;
 							}
 							bool is_dynamic_caster = always_dynamic;
