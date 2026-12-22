@@ -74,8 +74,8 @@ shared uint occlusion_facing[((OCCLUSION_SIZE * 2) * (OCCLUSION_SIZE * 2) * (OCC
 
 uint get_facing(ivec3 p_pos) {
 	uint ofs = uint(p_pos.z * OCCLUSION_SIZE * 2 * OCCLUSION_SIZE * 2 + p_pos.y * OCCLUSION_SIZE * 2 + p_pos.x);
-	uint v = occlusion_facing[ofs / 4];
-	return (v >> ((ofs % 4) * 8)) & 0xFF;
+	uint v = occlusion_facing[ofs >> 2u];
+	return (v >> ((ofs & 3u) << 3u)) & 0xFFu;
 }
 
 #endif
@@ -218,7 +218,7 @@ void main() {
 	const uint occlusion_shift[8] = uint[](12, 8, 4, 0, 28, 24, 20, 16);
 
 	for (uint i = 0; i < 8; i++) {
-		float o = float((occlusion >> occlusion_shift[i]) & 0xF) / 15.0;
+		float o = float((occlusion >> occlusion_shift[i]) & 0xF) * (1.0 / 15.0);
 		imageStore(dst_occlusion[i], write_pos, vec4(o));
 	}
 
@@ -293,7 +293,8 @@ void main() {
 	float p_dist;
 
 	if (p.w != 0) {
-		p_dist = distance(posf, vec3(p.xyz));
+		vec3 p_diff = posf - vec3(p.xyz);
+		p_dist = dot(p_diff, p_diff);
 	} else {
 		p_dist = 0.0; //should not matter
 	}
@@ -338,7 +339,8 @@ void main() {
 			continue; //was not initialized yet, ignore
 		}
 
-		float q_dist = distance(posf, vec3(q.xyz));
+		vec3 q_diff = posf - vec3(q.xyz);
+		float q_dist = dot(q_diff, q_diff);
 		if (p.w == 0 || q_dist < p_dist) {
 			p = q; //just replace because current is unused
 			p_dist = q_dist;
@@ -432,7 +434,8 @@ void main() {
 			continue; //was not initialized yet, ignore
 		}
 
-		float dist = distance(posf, vec3(point.xyz));
+		vec3 diff = posf - vec3(point.xyz);
+		float dist = dot(diff, diff);
 		if (closest.w == 0 || dist < closest_dist) {
 			closest = point;
 			closest_dist = dist;
@@ -455,7 +458,8 @@ void main() {
 		v.w = 255; //not zero means used
 	} else {
 		v = imageLoad(src_positions_half, pos >> 1);
-		float d = length(vec3(ivec3(v.xyz) - pos));
+		vec3 d_vec = vec3(ivec3(v.xyz) - pos);
+		float d = dot(d_vec, d_vec);
 
 		ivec3 vbase = ivec3(v.xyz - (v.xyz & uvec3(1)));
 
@@ -464,7 +468,8 @@ void main() {
 			ivec3 bits = ((ivec3(i) >> ivec3(0, 1, 2)) & ivec3(1, 1, 1));
 			ivec3 p = vbase + bits;
 
-			float d2 = length(vec3(p - pos));
+			vec3 d2_vec = vec3(p - pos);
+			float d2 = dot(d2_vec, d2_vec);
 			if (d2 < d) { //check valid distance before test so we avoid a read
 				uint c2 = imageLoad(src_color, p).r;
 				if (bool(c2 & 1)) {
@@ -522,7 +527,7 @@ void main() {
 				}
 			}
 
-			occlusion_facing[(offset.z * (OCCLUSION_SIZE * 2 * OCCLUSION_SIZE * 2) + offset.y * (OCCLUSION_SIZE * 2) + offset.x) / 4] = facing_pack;
+			occlusion_facing[(offset.z * (OCCLUSION_SIZE * 2 * OCCLUSION_SIZE * 2) + offset.y * (OCCLUSION_SIZE * 2) + offset.x) >> 2] = facing_pack;
 		}
 	}
 
@@ -963,7 +968,7 @@ void main() {
 		d = 1.0 + length(vec3(p.xyz) - vec3(pos));
 	}
 
-	d /= 255.0;
+	d *= (1.0 / 255.0);
 
 	imageStore(dst_sdf, pos, vec4(d));
 
@@ -1041,7 +1046,7 @@ void main() {
 
 	if (local == ivec3(0) && store_position_count > 0) {
 		store_from_index = atomicAdd(dispatch_data.total_count, store_position_count);
-		uint group_count = (store_from_index + store_position_count - 1) / 64 + 1;
+		uint group_count = ((store_from_index + store_position_count - 1) >> 6u) + 1u;
 		atomicMax(dispatch_data.x, group_count);
 	}
 
