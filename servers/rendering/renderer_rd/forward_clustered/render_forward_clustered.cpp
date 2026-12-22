@@ -2318,6 +2318,11 @@ void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buf
 }
 
 void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Color &p_default_bg_color) {
+	static const uint64_t garden_rfc_stall_usec = []() -> uint64_t {
+		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+		return env.is_empty() ? 0 : 5000;
+	}();
+	const uint64_t grfc_t0 = unlikely(garden_rfc_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	scene_state.used_uniform_buffer_count = 0;
 	scene_state.transparent_ssr = false;
 
@@ -2549,6 +2554,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// May have changed due to the above (light buffer enlarged, as an example).
 	_update_render_base_uniform_set();
 
+	const uint64_t grfc_t1 = unlikely(garden_rfc_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi || using_ddgi, using_motion_pass);
 	render_list[RENDER_LIST_OPAQUE].sort_by_key();
 	render_list[RENDER_LIST_MOTION].sort_by_key();
@@ -2558,6 +2564,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_fill_instance_data(RENDER_LIST_OPAQUE, render_info);
 	_fill_instance_data(RENDER_LIST_MOTION, render_info);
 	_fill_instance_data(RENDER_LIST_ALPHA, render_info);
+	const uint64_t grfc_t2 = unlikely(garden_rfc_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	RD::get_singleton()->draw_command_end_label();
 
@@ -2860,7 +2867,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 		}
 	}
+	const uint64_t grfc_t3 = unlikely(garden_rfc_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sscs, using_sdfgi || using_voxelgi || using_ddgi, normal_roughness_views, voxel_gi_views, using_direct_lights && depth_pre_pass);
+	const uint64_t grfc_t4 = unlikely(garden_rfc_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	base_specialization.use_far_shadow = light_storage->has_far_shadow();
 	base_specialization.use_direct_shadow = direct_shadow_factors.is_valid();
@@ -3406,6 +3415,18 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 
 			sdfgi->debug_draw(p_render_data->scene_data->view_count, p_render_data->scene_data->view_projection, p_render_data->scene_data->cam_transform, size.x, size.y, rb->get_render_target(), source_texture, view_rids);
+		}
+	}
+	if (unlikely(garden_rfc_stall_usec > 0)) {
+		const uint64_t grfc_t6 = OS::get_singleton()->get_ticks_usec();
+		if ((grfc_t6 - grfc_t0) >= garden_rfc_stall_usec) {
+			print_line(vformat("[GARDEN_RFC_STALL] total=%.2fms setup=%.2fms fill=%.2fms prepass=%.2fms pre_op=%.2fms opaque_post=%.2fms",
+					(double)(grfc_t6 - grfc_t0) * 0.001,
+					(double)(grfc_t1 - grfc_t0) * 0.001,
+					(double)(grfc_t2 - grfc_t1) * 0.001,
+					(double)(grfc_t3 - grfc_t2) * 0.001,
+					(double)(grfc_t4 - grfc_t3) * 0.001,
+					(double)(grfc_t6 - grfc_t4) * 0.001));
 		}
 	}
 }
