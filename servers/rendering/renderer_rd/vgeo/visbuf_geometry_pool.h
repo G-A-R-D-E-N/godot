@@ -31,9 +31,11 @@
 #pragma once
 
 #include "core/os/mutex.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "servers/rendering/rendering_server_types.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
 
 #include <atomic>
 #include <cstdint>
@@ -92,11 +94,31 @@ class VisbufGeometryPool {
 	RID triangle_buffer;
 	RID meshlet_buffer;
 
+	struct AsyncBuildJob {
+		VisbufGeometryPool *pool = nullptr;
+		RID mesh_rid;
+		uint32_t surface_index = 0;
+		uint32_t token = 0;
+		LocalVector<VisbufResidentVertexGpu> src_verts;
+		LocalVector<uint32_t> src_indices;
+		VisbufClusterDag::Result dag;
+		WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
+		bool built = false;
+	};
+
 	mutable Mutex pool_mutex;
+	Mutex async_mutex;
+	LocalVector<AsyncBuildJob *> in_flight_jobs;
+	LocalVector<AsyncBuildJob *> completed_jobs;
+	std::atomic<bool> has_completed = { false };
+	std::atomic<bool> shutting_down = { false };
+	std::atomic<uint32_t> next_job_token = { 1u };
 	static Mutex singleton_mutex;
 	static VisbufGeometryPool *singleton;
 
 	void _ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t p_needed, uint32_t p_elem_size, uint32_t &r_uploaded);
+	bool _commit_dag_locked(const LocalVector<VisbufResidentVertexGpu> &p_src_verts, const VisbufClusterDag::Result &p_dag, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
+	static void _async_build_worker(void *p_userdata);
 
 public:
 	static VisbufGeometryPool *get_singleton();
@@ -106,6 +128,8 @@ public:
 	~VisbufGeometryPool();
 
 	bool register_surface(const RenderingServerTypes::SurfaceData &p_surface, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
+	bool enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t p_surface_index, uint32_t &r_pending_token);
+	void drain_completed_builds(uint32_t p_max_commits = 64u);
 	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count);
 	void flush_uploads();
 	void cleanup();

@@ -563,8 +563,8 @@ void VisbufPass::begin_live_frame() {
 	singleton->pending_cluster_total = 0;
 	singleton->live_depth_ready = false;
 	singleton->material_table.begin_frame();
+	if (VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists()) { pool->drain_completed_builds(); }
 }
-
 uint64_t VisbufPass::get_live_material_epoch() {
 	return singleton ? singleton->material_table.get_current_epoch() : 0u;
 }
