@@ -271,8 +271,6 @@ void FxServer::_frame_pre_draw() {
 	Packet packet;
 	packet.freed = std::move(freed_ids);
 	freed_ids.clear();
-	packet.emitters.reserve(instances.size());
-	packet.frames.reserve(instances.size());
 	float lod_scale = MAX(GLOBAL_GET_CACHED(float, "rendering/garden_fx/lod_distance_scale"), 0.0f);
 	float lod_floor = CLAMP(GLOBAL_GET_CACHED(float, "rendering/garden_fx/lod_min_spawn_scale"), 0.0f, 1.0f);
 	RID lod_scenario;
@@ -297,6 +295,10 @@ void FxServer::_frame_pre_draw() {
 		}
 		if (inst->emitters.is_empty()) {
 			continue;
+		}
+		if (packet.emitters.is_empty()) {
+			packet.emitters.reserve(instances.size());
+			packet.frames.reserve(instances.size());
 		}
 		double scale = double(inst->speed_scale) * (inst->system.is_valid() ? double(inst->system->get_speed_scale()) : 1.0);
 		double dt = inst->paused ? 0.0 : step * scale;
