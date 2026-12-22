@@ -366,14 +366,6 @@ struct Basis {
 			rows{ p_row0, p_row1, p_row2 } {}
 	explicit Basis(const Quaternion &p_q) { set_quaternion(p_q); }
 
-	void set(real_t p_xx, real_t p_xy, real_t p_xz,
-			real_t p_yx, real_t p_yy, real_t p_yz,
-			real_t p_zx, real_t p_zy, real_t p_zz) {
-		rows[0] = Vector3(p_xx, p_xy, p_xz);
-		rows[1] = Vector3(p_yx, p_yy, p_yz);
-		rows[2] = Vector3(p_zx, p_zy, p_zz);
-	}
-
 	void set_quaternion(const Quaternion &p_q) {
 		const real_t d = p_q.length_squared();
 		if (d <= static_cast<real_t>(0)) {
@@ -385,9 +377,9 @@ struct Basis {
 		const real_t wx = p_q.w * xs, wy = p_q.w * ys, wz = p_q.w * zs;
 		const real_t xx = p_q.x * xs, xy = p_q.x * ys, xz = p_q.x * zs;
 		const real_t yy = p_q.y * ys, yz = p_q.y * zs, zz = p_q.z * zs;
-		set(static_cast<real_t>(1.0) - (yy + zz), xy - wz, xz + wy,
-				xy + wz, static_cast<real_t>(1.0) - (xx + zz), yz - wx,
-				xz - wy, yz + wx, static_cast<real_t>(1.0) - (xx + yy));
+		rows[0] = Vector3(static_cast<real_t>(1.0) - (yy + zz), xy - wz, xz + wy);
+		rows[1] = Vector3(xy + wz, static_cast<real_t>(1.0) - (xx + zz), yz - wx);
+		rows[2] = Vector3(xz - wy, yz + wx, static_cast<real_t>(1.0) - (xx + yy));
 	}
 
 	Vector3 xform(const Vector3 &p_v) const {

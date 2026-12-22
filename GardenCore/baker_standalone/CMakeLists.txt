@@ -76,6 +76,8 @@ set(GARDEN_BAKER_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_string.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_gpak_writer.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_image.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_image_dds.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_image_resample.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_json.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_anim_json.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_c_api.cpp"
@@ -132,7 +134,17 @@ if(UNIX)
 endif()
 
 if(GARDEN_BAKER_BUILD_SMOKE)
-	add_executable(garden_baker_smoke "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.cpp")
+	add_executable(garden_baker_smoke
+		"${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_image.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_image_dds.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_image_resample.cpp"
+	)
 	target_compile_features(garden_baker_smoke PRIVATE cxx_std_17)
+	target_include_directories(garden_baker_smoke PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/compat")
+	target_compile_definitions(garden_baker_smoke PRIVATE GARDEN_BAKER_STANDALONE=1)
+	if(GARDEN_BAKER_DOUBLE_PRECISION)
+		target_compile_definitions(garden_baker_smoke PRIVATE REAL_T_IS_DOUBLE=1)
+	endif()
 	target_link_libraries(garden_baker_smoke PRIVATE garden_baker)
 endif()

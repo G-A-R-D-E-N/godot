@@ -30,6 +30,8 @@
 
 #include "garden_baker_c_api.h"
 
+#include "core/io/image.h"
+
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -379,6 +381,45 @@ int main() {
 		return 4;
 	}
 	garden_baker_free_bytes(anim_archive);
+
+	// 4. Exercise software Image: create, pixel R/W, convert (supported + unsupported), resize, mipmaps.
+	Ref<Image> img = Image::create_empty(4, 4, false, Image::FORMAT_RGBA8);
+	if (img.is_null() || img->is_empty() || img->get_width() != 4 || img->get_height() != 4) {
+		std::fprintf(stderr, "Image::create_empty(4x4 RGBA8) failed\n");
+		return 6;
+	}
+	img->set_pixel(1, 2, Color(1.0f, 0.5f, 0.25f, 0.75f));
+	const Color px = img->get_pixel(1, 2);
+	if (std::fabs(px.r - 1.0f) > 0.01f || std::fabs(px.g - 0.5f) > 0.01f ||
+			std::fabs(px.b - 0.25f) > 0.01f || std::fabs(px.a - 0.75f) > 0.01f) {
+		std::fprintf(stderr, "Image pixel round-trip mismatch: (%f,%f,%f,%f)\n", px.r, px.g, px.b, px.a);
+		return 7;
+	}
+	img->convert(Image::FORMAT_RGB8);
+	if (img->get_format() != Image::FORMAT_RGB8 || img->get_data().size() != 4 * 4 * 3) {
+		std::fprintf(stderr, "Image::convert(FORMAT_RGB8) failed\n");
+		return 8;
+	}
+	const Vector<uint8_t> before_unsupported = img->get_data();
+	img->convert(Image::FORMAT_RGBAH);
+	if (img->get_format() != Image::FORMAT_RGB8 || img->get_data() != before_unsupported) {
+		std::fprintf(stderr, "Image::convert(unsupported) mutated image data or format\n");
+		return 9;
+	}
+	img->resize(2, 2, Image::INTERPOLATE_BILINEAR);
+	if (img->get_width() != 2 || img->get_height() != 2 || img->get_data().size() != 2 * 2 * 3) {
+		std::fprintf(stderr, "Image::resize(2x2) failed\n");
+		return 10;
+	}
+	if (img->generate_mipmaps(false) != OK || !img->has_mipmaps() || img->get_mipmap_offset(1) != 2 * 2 * 3) {
+		std::fprintf(stderr, "Image::generate_mipmaps failed\n");
+		return 11;
+	}
+	img->clear_mipmaps();
+	if (img->has_mipmaps() || img->get_data().size() != 2 * 2 * 3) {
+		std::fprintf(stderr, "Image::clear_mipmaps failed\n");
+		return 12;
+	}
 
 	std::printf("garden_baker_smoke PASSED\n");
 	return 0;
