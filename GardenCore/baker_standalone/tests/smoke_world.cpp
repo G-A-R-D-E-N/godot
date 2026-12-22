@@ -49,6 +49,15 @@ bool expect_err(int32_t p_rc, char *p_json, const char *p_label) {
 	return ok;
 }
 
+bool expect_err_msg(int32_t p_rc, char *p_json, const char *p_needle, const char *p_label) {
+	const bool ok = (p_rc != 0) && contains(p_json, "\"ok\":false") && contains(p_json, p_needle);
+	if (!ok) {
+		std::fprintf(stderr, "FAIL %s: expected '%s' (rc=%d, json=%s)\n", p_label, p_needle, int(p_rc), p_json ? p_json : "<null>");
+	}
+	garden_baker_free_string(p_json);
+	return ok;
+}
+
 bool expect_ok(int32_t p_rc, char *p_json, const char *p_needle, const char *p_label) {
 	const bool ok = (p_rc == 0) && contains(p_json, "\"ok\":true") && contains(p_json, p_needle);
 	if (!ok) {
@@ -165,8 +174,13 @@ bool test_typed_validation_errors() {
 		return false;
 	}
 	out = nullptr;
+	rc = garden_baker_cell_compile_batch_v1("{\"cells\":[{\"stem\":\"c\",\"terrain\":\"bad\"}]}", &out);
+	if (!expect_err(rc, out, "cell non-object terrain")) {
+		return false;
+	}
+	out = nullptr;
 	rc = garden_baker_worldspace_bake_v1("{\"op\":\"land_repair\",\"coords\":[0,0],\"heights\":[3e38]}", &out);
-	if (!expect_err(rc, out, "land_repair huge height")) {
+	if (!expect_err_msg(rc, out, "magnitude must be at most", "land_repair huge height")) {
 		return false;
 	}
 	out = nullptr;

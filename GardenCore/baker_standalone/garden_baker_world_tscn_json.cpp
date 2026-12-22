@@ -282,13 +282,21 @@ bool parse_worldspace_cell_spec(const Dictionary &p_dict, GardenBaker::Worldspac
 			!parse_node_list(p_dict, "pocket_probes", r_cell.pocket_probes, r_err)) {
 		return false;
 	}
-	if (p_dict.has("terrain") && p_dict["terrain"].get_type() == Variant::DICTIONARY) {
+	if (p_dict.has("terrain")) {
+		if (p_dict["terrain"].get_type() != Variant::DICTIONARY) {
+			r_err = "'terrain' must be an object";
+			return false;
+		}
 		r_cell.has_terrain = true;
 		if (!parse_node_spec(Dictionary(p_dict["terrain"]), r_cell.terrain, r_err)) {
 			return false;
 		}
 	}
-	if (p_dict.has("occluder") && p_dict["occluder"].get_type() == Variant::DICTIONARY) {
+	if (p_dict.has("occluder")) {
+		if (p_dict["occluder"].get_type() != Variant::DICTIONARY) {
+			r_err = "'occluder' must be an object";
+			return false;
+		}
 		r_cell.has_occluder = true;
 		if (!parse_node_spec(Dictionary(p_dict["occluder"]), r_cell.occluder, r_err)) {
 			return false;

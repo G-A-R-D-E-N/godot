@@ -57,7 +57,7 @@ bool is_byte_key(const std::string &p_key) {
 		"lod_blocks_data", "lod_layer_dds_bytes", "materials_cull_back",
 		"new_flags", "new_opacity", "noise_dds_bytes", "occluder_flags",
 		"occluder_opacity", "opacity", "resident_flags", "rgba", "rgba8",
-		"source_alpha", "surface_cell_data", "tri_alpha", "triangle_flags",
+		"source_alpha", "surface_cell_data", "test_dither", "tri_alpha", "triangle_flags",
 		"triangle_opacity", "vertex_alpha", "vertex_data",
 	};
 	return key_in(p_key, kKeys, sizeof(kKeys) / sizeof(kKeys[0]));
@@ -66,24 +66,24 @@ bool is_byte_key(const std::string &p_key) {
 bool is_i32_key(const std::string &p_key) {
 	static constexpr const char *kKeys[] = {
 		"candidate_rooms", "children_indices", "children_offsets", "colour_cell_coords",
-		"height_cell_coords", "indices", "leaf_indices", "levels", "new_mesh_ids",
-		"new_mesh_tris", "object_room_offsets", "object_rooms", "parents",
+		"height_cell_coords", "indices", "leaf_indices", "levels", "mask_channels", "mask_size",
+		"new_mesh_ids", "new_mesh_tris", "object_room_offsets", "object_rooms", "parents",
 		"pinned_indices", "placement_meshes", "portal_ends", "portal_gate_rooms",
 		"roots", "surface_cell_coords", "surface_flags", "surface_objects",
-		"triangle_surfaces", "twins", "xs", "ys",
+		"test_channel", "test_mask", "tri_test", "triangle_surfaces", "twins", "xs", "ys",
 	};
 	return key_in(p_key, kKeys, sizeof(kKeys) / sizeof(kKeys[0]));
 }
 
 bool is_f32_key(const std::string &p_key) {
 	static constexpr const char *kKeys[] = {
-		"aabb_position", "aabb_size", "atlas_uvs", "candidate_points", "canonical",
+		"aabb_position", "aabb_size", "alphas", "atlas_uvs", "candidate_points", "canonical",
 		"colour_default_rgb", "colours", "data", "elevation", "ground_heights",
 		"height_cell_data", "heights", "match_texels", "new_corners", "origin",
 		"page_origin", "pixels", "portal_boxes", "position", "raise_values",
 		"ray_directions", "rgbaf", "room_boxes", "rotation", "scale",
-		"source_corners", "source_light", "source_texels", "source_uvs", "texels",
-		"triangle_vertices", "vertices",
+		"source_corners", "source_light", "source_texels", "source_uvs", "test_threshold",
+		"texels", "triangle_vertices", "uvs", "vertices",
 	};
 	return key_in(p_key, kKeys, sizeof(kKeys) / sizeof(kKeys[0]));
 }
@@ -106,7 +106,7 @@ bool is_vec3_array_key(const std::string &p_key) {
 
 bool is_single_vec3_key(const std::string &p_key) {
 	static constexpr const char *kKeys[] = {
-		"camera", "max", "min", "view_forward",
+		"bbox_max", "bbox_min", "camera", "max", "min", "view_forward",
 	};
 	return key_in(p_key, kKeys, sizeof(kKeys) / sizeof(kKeys[0]));
 }
@@ -266,7 +266,7 @@ bool try_coerce_envelope(const Dictionary &p_dict, bool &r_matched, Variant &r_o
 }
 
 bool is_nested_list_key(const std::string &p_key) {
-	return p_key == "rgba_levels" || p_key == "float_levels" || p_key == "splat_weights" ||
+	return p_key == "rgba_levels" || p_key == "masks" || p_key == "float_levels" || p_key == "splat_weights" ||
 			p_key == "simplified_groups" || p_key == "dag_simplified_groups";
 }
 
@@ -313,8 +313,8 @@ bool json_to_i32_group(const Variant &p_val, PackedInt32Array &r_out, std::strin
 }
 
 bool coerce_list_by_key(const std::string &p_key, const Variant &p_val, Array &r_out, std::string &r_err) {
-	if (p_key == "rgba_levels") {
-		return coerce_packed_array_list<PackedByteArray>(p_val, "rgba_levels", json_to_byte_array, r_out, r_err);
+	if (p_key == "rgba_levels" || p_key == "masks") {
+		return coerce_packed_array_list<PackedByteArray>(p_val, p_key.c_str(), json_to_byte_array, r_out, r_err);
 	}
 	if (p_key == "float_levels") {
 		return coerce_packed_array_list<Variant>(p_val, "float_levels", json_to_float_level, r_out, r_err);
