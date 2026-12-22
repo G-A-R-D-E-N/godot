@@ -94,12 +94,11 @@ std::string format_color_line(const char *p_key, const Color &p_c) {
 
 void split_lines_preserve(const std::string &p_text, std::vector<std::string> &r_lines) {
 	r_lines.clear();
-	size_t pos = 0;
-	while (pos < p_text.size()) {
+	for (size_t pos = 0; pos < p_text.size();) {
 		const size_t nl = p_text.find('\n', pos);
 		if (nl == std::string::npos) {
 			r_lines.push_back(p_text.substr(pos));
-			break;
+			return;
 		}
 		r_lines.push_back(p_text.substr(pos, nl - pos + 1));
 		pos = nl + 1;
@@ -125,10 +124,8 @@ bool find_first_node_bounds(const std::vector<std::string> &p_lines, size_t &r_s
 }
 
 bool is_tint_meta_line(const std::string &p_line, bool p_drop_skin, bool p_drop_hair) {
-	if (p_drop_skin && p_line.rfind("metadata/skin_tint =", 0) == 0) {
-		return true;
-	}
-	return p_drop_hair && p_line.rfind("metadata/hair_tint =", 0) == 0;
+	return (p_drop_skin && p_line.rfind("metadata/skin_tint =", 0) == 0) ||
+			(p_drop_hair && p_line.rfind("metadata/hair_tint =", 0) == 0);
 }
 
 std::string splice_tints_into_lines(const std::vector<std::string> &p_lines, size_t p_start, size_t p_end, const std::string &p_insert) {
@@ -272,21 +269,26 @@ void write_gap_error(char **r_out, const char *p_msg) noexcept {
 	}
 }
 
+void append_field_key(std::string &r_out, const char *p_key) {
+	r_out.push_back(',');
+	GardenBakerCApi::append_json_string(r_out, p_key);
+	r_out.push_back(':');
+}
 void append_b64_field(std::string &r_out, const char *p_key, const void *p_ptr, size_t p_bytes) {
-	r_out.push_back(','); GardenBakerCApi::append_json_string(r_out, p_key); r_out.push_back(':');
+	append_field_key(r_out, p_key);
 	GardenBakerCApi::append_json_string(r_out, GardenBakerCApi::base64_encode(static_cast<const uint8_t *>(p_ptr), p_bytes));
 }
 void append_i64_field(std::string &r_out, const char *p_key, int64_t p_val) {
-	r_out.push_back(','); GardenBakerCApi::append_json_string(r_out, p_key); r_out.push_back(':');
+	append_field_key(r_out, p_key);
 	r_out.append(std::to_string(p_val));
 }
 void append_f64_field(std::string &r_out, const char *p_key, double p_val) {
-	r_out.push_back(','); GardenBakerCApi::append_json_string(r_out, p_key); r_out.push_back(':');
+	append_field_key(r_out, p_key);
 	GardenBakerCApi::append_variant_json(r_out, p_val);
 }
 void append_bool_field(std::string &r_out, const char *p_key, bool p_val) {
-	r_out.push_back(','); GardenBakerCApi::append_json_string(r_out, p_key);
-	r_out.append(p_val ? ":true" : ":false");
+	append_field_key(r_out, p_key);
+	r_out.append(p_val ? "true" : "false");
 }
 
 bool read_f64_array(const Variant &p_val, int64_t p_stride, PackedFloat64Array &r_out, std::string &r_err) {
