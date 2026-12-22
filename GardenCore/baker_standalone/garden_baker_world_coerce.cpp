@@ -36,6 +36,11 @@ namespace GardenBakerWorldApi {
 
 namespace {
 
+struct FieldCtx {
+	const std::string &key;
+	CoerceMode mode;
+};
+
 bool key_in(const std::string &p_key, const char *const *p_list, size_t p_count) {
 	for (size_t i = 0; i < p_count; i++) {
 		if (p_key == p_list[i]) {
@@ -48,9 +53,10 @@ bool key_in(const std::string &p_key, const char *const *p_list, size_t p_count)
 bool is_byte_key(const std::string &p_key) {
 	static constexpr const char *kKeys[] = {
 		"attribute_data", "colour_cell_angles", "colour_cell_rgb", "colors",
-		"detail_normals_dds_bytes", "has_record", "index_data", "lod_blocks_data",
-		"lod_layer_dds_bytes", "materials_cull_back", "noise_dds_bytes",
-		"occluder_flags", "occluder_opacity", "resident_flags", "rgba8",
+		"detail_normals_dds_bytes", "flags", "has_record", "index_data",
+		"lod_blocks_data", "lod_layer_dds_bytes", "materials_cull_back",
+		"new_flags", "new_opacity", "noise_dds_bytes", "occluder_flags",
+		"occluder_opacity", "opacity", "resident_flags", "rgba", "rgba8",
 		"source_alpha", "surface_cell_data", "tri_alpha", "triangle_flags",
 		"triangle_opacity", "vertex_alpha", "vertex_data",
 	};
@@ -60,8 +66,9 @@ bool is_byte_key(const std::string &p_key) {
 bool is_i32_key(const std::string &p_key) {
 	static constexpr const char *kKeys[] = {
 		"candidate_rooms", "children_indices", "children_offsets", "colour_cell_coords",
-		"height_cell_coords", "indices", "leaf_indices", "levels", "object_room_offsets",
-		"object_rooms", "parents", "pinned_indices", "portal_ends", "portal_gate_rooms",
+		"height_cell_coords", "indices", "leaf_indices", "levels", "new_mesh_ids",
+		"new_mesh_tris", "object_room_offsets", "object_rooms", "parents",
+		"pinned_indices", "placement_meshes", "portal_ends", "portal_gate_rooms",
 		"roots", "surface_cell_coords", "surface_flags", "surface_objects",
 		"triangle_surfaces", "twins", "xs", "ys",
 	};
@@ -70,29 +77,72 @@ bool is_i32_key(const std::string &p_key) {
 
 bool is_f32_key(const std::string &p_key) {
 	static constexpr const char *kKeys[] = {
-		"atlas_uvs", "candidate_points", "canonical", "colour_default_rgb", "colours",
-		"elevation", "ground_heights", "height_cell_data", "heights", "match_texels",
-		"pixels", "portal_boxes", "raise_values", "ray_directions", "rgbaf",
-		"room_boxes", "source_corners", "source_light", "source_texels", "source_uvs",
-		"texels", "triangle_vertices", "vertices",
+		"aabb_position", "aabb_size", "atlas_uvs", "candidate_points", "canonical",
+		"colour_default_rgb", "colours", "data", "elevation", "ground_heights",
+		"height_cell_data", "heights", "match_texels", "new_corners", "origin",
+		"page_origin", "pixels", "portal_boxes", "position", "raise_values",
+		"ray_directions", "rgbaf", "room_boxes", "rotation", "scale",
+		"source_corners", "source_light", "source_texels", "source_uvs", "texels",
+		"triangle_vertices", "vertices",
 	};
 	return key_in(p_key, kKeys, sizeof(kKeys) / sizeof(kKeys[0]));
 }
 
 bool is_f64_key(const std::string &p_key) {
 	static constexpr const char *kKeys[] = {
-		"areas", "level_ranges", "match_areas", "source_triangles",
-		"split_ranges", "target_normals", "target_positions",
+		"areas", "level_ranges", "match_areas", "placement_matrices",
+		"source_triangles", "split_ranges", "target_normals", "target_positions",
 	};
 	return key_in(p_key, kKeys, sizeof(kKeys) / sizeof(kKeys[0]));
 }
 
-bool is_vec3_key(const std::string &p_key) {
+bool is_vec3_array_key(const std::string &p_key) {
 	static constexpr const char *kKeys[] = {
 		"bounds_max", "bounds_min", "node_max", "node_min",
 		"occluder_corners", "subtree_max", "subtree_min",
 	};
 	return key_in(p_key, kKeys, sizeof(kKeys) / sizeof(kKeys[0]));
+}
+
+bool is_single_vec3_key(const std::string &p_key) {
+	static constexpr const char *kKeys[] = {
+		"camera", "max", "min", "view_forward",
+	};
+	return key_in(p_key, kKeys, sizeof(kKeys) / sizeof(kKeys[0]));
+}
+
+bool json_to_single_vec3(const Variant &p_val, Vector3 &r_out, std::string &r_err) {
+	if (p_val.get_type() == Variant::VECTOR3) {
+		r_out = p_val;
+		return true;
+	}
+	PackedFloat64Array arr;
+	if (!json_to_f64_array(p_val, arr, r_err) || arr.size() != 3) {
+		if (r_err.empty()) {
+			r_err = "Vector3 field must contain 3 finite numbers";
+		}
+		return false;
+	}
+	r_out = Vector3(static_cast<real_t>(arr[0]), static_cast<real_t>(arr[1]), static_cast<real_t>(arr[2]));
+	return true;
+}
+
+bool json_to_aabb(const Variant &p_val, AABB &r_out, std::string &r_err) {
+	if (p_val.get_type() == Variant::AABB) {
+		r_out = p_val;
+		return true;
+	}
+	PackedFloat64Array arr;
+	if (!json_to_f64_array(p_val, arr, r_err) || arr.size() != 6) {
+		if (r_err.empty()) {
+			r_err = "AABB field must contain 6 finite numbers [px,py,pz,sx,sy,sz]";
+		}
+		return false;
+	}
+	const Vector3 pos(static_cast<real_t>(arr[0]), static_cast<real_t>(arr[1]), static_cast<real_t>(arr[2]));
+	const Vector3 size(static_cast<real_t>(arr[3]), static_cast<real_t>(arr[4]), static_cast<real_t>(arr[5]));
+	r_out = AABB(pos, size);
+	return true;
 }
 
 bool json_to_i64_array(const Variant &p_val, PackedInt64Array &r_out, std::string &r_err) {
@@ -151,48 +201,41 @@ bool json_to_color_array(const Variant &p_val, PackedColorArray &r_out, std::str
 	return true;
 }
 
+template <typename T, typename Fn>
+bool coerce_as(Fn p_fn, const Variant &p_val, Variant &r_out, std::string &r_err) {
+	T out{};
+	const bool ok = p_fn(p_val, out, r_err);
+	r_out = out;
+	return ok;
+}
+
 bool coerce_typed_values(const std::string &p_tag, const Variant &p_vals, Variant &r_out, std::string &r_err) {
 	if (p_tag == "i32") {
-		PackedInt32Array out;
-		const bool ok = json_to_i32_array(p_vals, out, r_err);
-		r_out = out;
-		return ok;
+		return coerce_as<PackedInt32Array>(json_to_i32_array, p_vals, r_out, r_err);
 	}
 	if (p_tag == "i64") {
-		PackedInt64Array out;
-		const bool ok = json_to_i64_array(p_vals, out, r_err);
-		r_out = out;
-		return ok;
+		return coerce_as<PackedInt64Array>(json_to_i64_array, p_vals, r_out, r_err);
 	}
 	if (p_tag == "f32") {
-		PackedFloat32Array out;
-		const bool ok = json_to_f32_array(p_vals, out, r_err);
-		r_out = out;
-		return ok;
+		return coerce_as<PackedFloat32Array>(json_to_f32_array, p_vals, r_out, r_err);
 	}
 	if (p_tag == "f64") {
-		PackedFloat64Array out;
-		const bool ok = json_to_f64_array(p_vals, out, r_err);
-		r_out = out;
-		return ok;
+		return coerce_as<PackedFloat64Array>(json_to_f64_array, p_vals, r_out, r_err);
 	}
 	if (p_tag == "vec2") {
-		PackedVector2Array out;
-		const bool ok = json_to_vec2_array(p_vals, out, r_err);
-		r_out = out;
-		return ok;
+		return coerce_as<PackedVector2Array>(json_to_vec2_array, p_vals, r_out, r_err);
 	}
 	if (p_tag == "vec3") {
-		PackedVector3Array out;
-		const bool ok = json_to_vec3_array(p_vals, out, r_err);
-		r_out = out;
-		return ok;
+		return coerce_as<PackedVector3Array>(json_to_vec3_array, p_vals, r_out, r_err);
+	}
+	if (p_tag == "point3") {
+		return coerce_as<Vector3>(json_to_single_vec3, p_vals, r_out, r_err);
+	}
+	if (p_tag == "aabb") {
+		return coerce_as<AABB>(json_to_aabb, p_vals, r_out, r_err);
 	}
 	if (p_tag == "color") {
-		PackedColorArray out;
-		const bool ok = json_to_color_array(p_vals, out, r_err);
-		r_out = out;
-		return ok;
+		return coerce_as<PackedColorArray>(json_to_color_array, p_vals, r_out, r_err);
 	}
 	r_err = "Unsupported typed envelope: " + p_tag;
 	return false;
@@ -212,7 +255,10 @@ bool try_coerce_envelope(const Dictionary &p_dict, bool &r_matched, Variant &r_o
 		r_out = bytes;
 		return ok;
 	}
-	if (tag != "i32" && tag != "i64" && tag != "f32" && tag != "f64" && tag != "vec2" && tag != "vec3" && tag != "color") {
+	static constexpr const char *kTags[] = {
+		"i32", "i64", "f32", "f64", "vec2", "vec3", "point3", "aabb", "color",
+	};
+	if (!key_in(tag, kTags, sizeof(kTags) / sizeof(kTags[0]))) {
 		return true;
 	}
 	if (!p_dict.has("values")) {
@@ -240,6 +286,31 @@ bool coerce_rgba_levels(const Variant &p_val, Array &r_out, std::string &r_err) 
 	return true;
 }
 
+bool coerce_float_levels(const Variant &p_val, Array &r_out, std::string &r_err) {
+	if (p_val.get_type() != Variant::ARRAY) {
+		r_err = "float_levels must be a JSON array";
+		return false;
+	}
+	const Array src = p_val;
+	r_out.clear();
+	for (int64_t i = 0; i < src.size(); i++) {
+		if (src[i].get_type() == Variant::STRING) {
+			PackedByteArray bytes;
+			if (!json_to_byte_array(src[i], bytes, r_err)) {
+				return false;
+			}
+			r_out.push_back(bytes);
+			continue;
+		}
+		PackedFloat32Array f32;
+		if (!json_to_f32_array(src[i], f32, r_err)) {
+			return false;
+		}
+		r_out.push_back(f32);
+	}
+	return true;
+}
+
 bool coerce_splat_array(const Variant &p_val, Array &r_out, std::string &r_err) {
 	if (p_val.get_type() != Variant::ARRAY) {
 		r_err = "splat_weights must be a JSON array";
@@ -257,56 +328,35 @@ bool coerce_splat_array(const Variant &p_val, Array &r_out, std::string &r_err) 
 	return true;
 }
 
-struct FieldCtx {
-	const std::string &key;
-	CoerceMode mode;
-};
-
 bool coerce_by_key(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, std::string &r_err) {
-	const std::string &p_key = p_ctx.key;
-	const CoerceMode p_mode = p_ctx.mode;
-	const bool is_geom = (p_key == "corners" || p_key == "positions" || p_key == "normals");
-	if (is_geom && p_mode == CoerceMode::VEC3_GEOM) {
-		PackedVector3Array out;
-		const bool ok = json_to_vec3_array(p_val, out, r_err);
-		r_out = out;
-		return ok;
+	const std::string &k = p_ctx.key;
+	const bool is_geom = (k == "corners" || k == "positions" || k == "normals");
+	if (is_geom && p_ctx.mode == CoerceMode::VEC3_GEOM) {
+		return coerce_as<PackedVector3Array>(json_to_vec3_array, p_val, r_out, r_err);
 	}
-	if (is_geom && p_mode == CoerceMode::F32_GEOM) {
-		PackedFloat32Array out;
-		const bool ok = json_to_f32_array(p_val, out, r_err);
-		r_out = out;
-		return ok;
+	if (is_geom && p_ctx.mode == CoerceMode::F32_GEOM) {
+		return coerce_as<PackedFloat32Array>(json_to_f32_array, p_val, r_out, r_err);
 	}
-	if (is_byte_key(p_key)) {
-		PackedByteArray out;
-		const bool ok = json_to_byte_array(p_val, out, r_err);
-		r_out = out;
-		return ok;
+	if (is_single_vec3_key(k)) {
+		return coerce_as<Vector3>(json_to_single_vec3, p_val, r_out, r_err);
 	}
-	if (is_i32_key(p_key)) {
-		PackedInt32Array out;
-		const bool ok = json_to_i32_array(p_val, out, r_err);
-		r_out = out;
-		return ok;
+	if (k == "aabb") {
+		return coerce_as<AABB>(json_to_aabb, p_val, r_out, r_err);
 	}
-	if (is_f32_key(p_key)) {
-		PackedFloat32Array out;
-		const bool ok = json_to_f32_array(p_val, out, r_err);
-		r_out = out;
-		return ok;
+	if (is_byte_key(k)) {
+		return coerce_as<PackedByteArray>(json_to_byte_array, p_val, r_out, r_err);
 	}
-	if (is_f64_key(p_key)) {
-		PackedFloat64Array out;
-		const bool ok = json_to_f64_array(p_val, out, r_err);
-		r_out = out;
-		return ok;
+	if (is_i32_key(k)) {
+		return coerce_as<PackedInt32Array>(json_to_i32_array, p_val, r_out, r_err);
 	}
-	if (is_vec3_key(p_key)) {
-		PackedVector3Array out;
-		const bool ok = json_to_vec3_array(p_val, out, r_err);
-		r_out = out;
-		return ok;
+	if (is_f32_key(k)) {
+		return coerce_as<PackedFloat32Array>(json_to_f32_array, p_val, r_out, r_err);
+	}
+	if (is_f64_key(k)) {
+		return coerce_as<PackedFloat64Array>(json_to_f64_array, p_val, r_out, r_err);
+	}
+	if (is_vec3_array_key(k)) {
+		return coerce_as<PackedVector3Array>(json_to_vec3_array, p_val, r_out, r_err);
 	}
 	return false;
 }
@@ -316,12 +366,11 @@ bool key_needs_typed_coerce(const std::string &p_key, CoerceMode p_mode) {
 	if (is_geom && (p_mode == CoerceMode::VEC3_GEOM || p_mode == CoerceMode::F32_GEOM)) {
 		return true;
 	}
-	return is_byte_key(p_key) || is_i32_key(p_key) || is_f32_key(p_key) || is_f64_key(p_key) || is_vec3_key(p_key);
+	return is_single_vec3_key(p_key) || p_key == "aabb" || is_byte_key(p_key) || is_i32_key(p_key) ||
+			is_f32_key(p_key) || is_f64_key(p_key) || is_vec3_array_key(p_key);
 }
 
 bool coerce_field(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, std::string &r_err) {
-	const std::string &p_key = p_ctx.key;
-	const CoerceMode p_mode = p_ctx.mode;
 	if (p_val.get_type() == Variant::DICTIONARY) {
 		bool matched = false;
 		if (!try_coerce_envelope(Dictionary(p_val), matched, r_out, r_err)) {
@@ -331,28 +380,34 @@ bool coerce_field(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, s
 			return true;
 		}
 		Dictionary sub;
-		const bool ok = coerce_world_dict(Dictionary(p_val), p_mode, sub, r_err);
+		const bool ok = coerce_world_dict(Dictionary(p_val), p_ctx.mode, sub, r_err);
 		r_out = sub;
 		return ok;
 	}
-	if (p_key == "rgba_levels") {
+	if (p_ctx.key == "rgba_levels") {
 		Array levels;
 		const bool ok = coerce_rgba_levels(p_val, levels, r_err);
 		r_out = levels;
 		return ok;
 	}
-	if (p_key == "splat_weights") {
+	if (p_ctx.key == "float_levels") {
+		Array levels;
+		const bool ok = coerce_float_levels(p_val, levels, r_err);
+		r_out = levels;
+		return ok;
+	}
+	if (p_ctx.key == "splat_weights") {
 		Array splats;
 		const bool ok = coerce_splat_array(p_val, splats, r_err);
 		r_out = splats;
 		return ok;
 	}
-	if (key_needs_typed_coerce(p_key, p_mode)) {
+	if (key_needs_typed_coerce(p_ctx.key, p_ctx.mode)) {
 		return coerce_by_key(p_ctx, p_val, r_out, r_err);
 	}
 	if (p_val.get_type() == Variant::ARRAY) {
 		Array out;
-		const bool ok = coerce_world_array(Array(p_val), p_mode, out, r_err);
+		const bool ok = coerce_world_array(Array(p_val), p_ctx.mode, out, r_err);
 		r_out = out;
 		return ok;
 	}

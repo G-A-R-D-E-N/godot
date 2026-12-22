@@ -55,6 +55,8 @@ set(_GARDEN_WORLD_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_world_coerce.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_world_serialize.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_world_tscn_json.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_world_dispatch.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_hlod_dispatch.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_world_api.cpp"
 )
 

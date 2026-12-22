@@ -33,6 +33,7 @@
 #include "garden_baker_json.h"
 
 #include <cmath>
+#include <iomanip>
 #include <locale>
 #include <sstream>
 
@@ -40,17 +41,15 @@ namespace GardenBakerWorldApi {
 
 namespace {
 
-using GardenBakerCApi::append_json_string;
-using GardenBakerCApi::base64_encode;
-
 void append_double(std::string &r_out, double p_val) {
 	if (!std::isfinite(p_val)) {
 		r_out.append("null");
 		return;
 	}
+	const double norm = (p_val == 0.0) ? 0.0 : p_val;
 	std::ostringstream oss;
 	oss.imbue(std::locale::classic());
-	oss << p_val;
+	oss << std::setprecision(17) << norm;
 	r_out.append(oss.str());
 }
 
@@ -129,8 +128,24 @@ void append_string_vector(std::string &r_out, const PackedStringArray &p_arr) {
 		if (i > 0) {
 			r_out.push_back(',');
 		}
-		append_json_string(r_out, p_arr[i].std_string());
+		GardenBakerCApi::append_json_string(r_out, p_arr[i].std_string());
 	}
+	r_out.push_back(']');
+}
+
+void append_aabb(std::string &r_out, const AABB &p_box) {
+	r_out.push_back('[');
+	append_double(r_out, static_cast<double>(p_box.position.x));
+	r_out.push_back(',');
+	append_double(r_out, static_cast<double>(p_box.position.y));
+	r_out.push_back(',');
+	append_double(r_out, static_cast<double>(p_box.position.z));
+	r_out.push_back(',');
+	append_double(r_out, static_cast<double>(p_box.size.x));
+	r_out.push_back(',');
+	append_double(r_out, static_cast<double>(p_box.size.y));
+	r_out.push_back(',');
+	append_double(r_out, static_cast<double>(p_box.size.z));
 	r_out.push_back(']');
 }
 
@@ -152,11 +167,11 @@ void append_world_variant_json(std::string &r_out, const Variant &p_val) {
 			break;
 		case Variant::STRING:
 		case Variant::STRING_NAME:
-			append_json_string(r_out, String(p_val).std_string());
+			GardenBakerCApi::append_json_string(r_out, String(p_val).std_string());
 			break;
 		case Variant::PACKED_BYTE_ARRAY: {
 			const PackedByteArray b = p_val;
-			append_json_string(r_out, base64_encode(b.ptr(), static_cast<size_t>(b.size())));
+			GardenBakerCApi::append_json_string(r_out, GardenBakerCApi::base64_encode(b.ptr(), static_cast<size_t>(b.size())));
 			break;
 		}
 		case Variant::PACKED_INT32_ARRAY:
@@ -216,6 +231,9 @@ void append_world_variant_json(std::string &r_out, const Variant &p_val) {
 			r_out.push_back(']');
 			break;
 		}
+		case Variant::AABB:
+			append_aabb(r_out, AABB(p_val));
+			break;
 		case Variant::ARRAY: {
 			const Array arr = p_val;
 			r_out.push_back('[');
@@ -244,7 +262,7 @@ void append_world_dict_json(std::string &r_out, const Dictionary &p_dict) {
 		if (i > 0) {
 			r_out.push_back(',');
 		}
-		append_json_string(r_out, String(keys[i]).std_string());
+		GardenBakerCApi::append_json_string(r_out, String(keys[i]).std_string());
 		r_out.push_back(':');
 		append_world_variant_json(r_out, p_dict[keys[i]]);
 	}
