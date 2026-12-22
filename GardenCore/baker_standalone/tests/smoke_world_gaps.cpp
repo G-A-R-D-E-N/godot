@@ -30,7 +30,9 @@
 
 #include "garden_baker_world_extras_api.h"
 
+#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -62,6 +64,26 @@ bool expect_ok(int32_t p_rc, char **p_json, const char *p_needle, const char *p_
 	const bool ok = (p_rc == 0) && has(json, "\"ok\":true") && has(json, p_needle);
 	if (!ok) {
 		std::fprintf(stderr, "FAIL %s: rc=%d missing '%s' in json=%s\n", p_label, int(p_rc), p_needle, json ? json : "<null>");
+	}
+	garden_baker_free_string(json);
+	return ok;
+}
+
+bool expect_near_field(int32_t p_rc, char **p_json, const char *p_key, const char *p_label) {
+	char *json = (p_json != nullptr) ? *p_json : nullptr;
+	if (p_json != nullptr) {
+		*p_json = nullptr;
+	}
+	const char *pos = (json != nullptr) ? std::strstr(json, p_key) : nullptr;
+	double val = -1.0;
+	char *end = nullptr;
+	if (pos != nullptr) {
+		val = std::strtod(pos + std::strlen(p_key), &end);
+	}
+	const bool parsed = (pos != nullptr) && (end != pos + std::strlen(p_key)) && std::isfinite(val);
+	const bool ok = (p_rc == 0) && has(json, "\"ok\":true") && has(json, "\"is_infinite\":false") && parsed && std::fabs(val) < 1e-12;
+	if (!ok) {
+		std::fprintf(stderr, "FAIL %s: rc=%d bad '%s' in json=%s\n", p_label, int(p_rc), p_key, json ? json : "<null>");
 	}
 	garden_baker_free_string(json);
 	return ok;
@@ -168,7 +190,7 @@ bool test_scenery_and_impostor_proxy() {
 	const char *err_req =
 			"{\"op\":\"surface_error\",\"triangles_a\":[0,0,0,1,0,0,0,1,0],"
 			"\"triangles_b\":[0,0,0,1,0,0,0,1,0],\"samples\":16,\"percentile\":0.9,\"seed\":1}";
-	if (!expect_ok(garden_baker_scenery_geometry_v1(err_req, &out), &out, "\"error_value\":0", "scenery surface_error")) {
+	if (!expect_near_field(garden_baker_scenery_geometry_v1(err_req, &out), &out, "\"error_value\":", "scenery surface_error")) {
 		return false;
 	}
 	const char *mask_req =
