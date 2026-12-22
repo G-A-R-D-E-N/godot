@@ -49,6 +49,7 @@ public:
 		mutex.lock();
 	}
 	~MutexLock() { mutex.unlock(); }
+	const Mutex &get_mutex() const { return mutex; }
 	MutexLock(const MutexLock &) = delete;
 	MutexLock &operator=(const MutexLock &) = delete;
 };
