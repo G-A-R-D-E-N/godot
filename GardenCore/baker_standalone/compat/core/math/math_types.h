@@ -279,6 +279,8 @@ struct Plane {
 	constexpr Plane() = default;
 	constexpr Plane(const Vector3 &p_normal, real_t p_d) :
 			normal(p_normal), d(p_d) {}
+	constexpr Plane(real_t p_a, real_t p_b, real_t p_c, real_t p_d) :
+			normal(p_a, p_b, p_c), d(p_d) {}
 
 	bool operator==(const Plane &p_o) const { return normal == p_o.normal && d == p_o.d; }
 	bool operator!=(const Plane &p_o) const { return !(*this == p_o); }
@@ -400,6 +402,15 @@ struct Basis {
 	Vector3 xform(const Vector3 &p_v) const {
 		return Vector3(rows[0].dot(p_v), rows[1].dot(p_v), rows[2].dot(p_v));
 	}
+	Basis operator*(const Basis &p_matrix) const {
+		const Vector3 c0(p_matrix.rows[0].x, p_matrix.rows[1].x, p_matrix.rows[2].x);
+		const Vector3 c1(p_matrix.rows[0].y, p_matrix.rows[1].y, p_matrix.rows[2].y);
+		const Vector3 c2(p_matrix.rows[0].z, p_matrix.rows[1].z, p_matrix.rows[2].z);
+		return Basis(
+				rows[0].dot(c0), rows[0].dot(c1), rows[0].dot(c2),
+				rows[1].dot(c0), rows[1].dot(c1), rows[1].dot(c2),
+				rows[2].dot(c0), rows[2].dot(c1), rows[2].dot(c2));
+	}
 
 	bool operator==(const Basis &p_o) const {
 		return rows[0] == p_o.rows[0] && rows[1] == p_o.rows[1] && rows[2] == p_o.rows[2];
@@ -416,6 +427,9 @@ struct Transform3D {
 			basis(p_basis), origin(p_origin) {}
 
 	Vector3 xform(const Vector3 &p_v) const { return basis.xform(p_v) + origin; }
+	Transform3D operator*(const Transform3D &p_transform) const {
+		return Transform3D(basis * p_transform.basis, xform(p_transform.origin));
+	}
 
 	bool operator==(const Transform3D &p_o) const { return basis == p_o.basis && origin == p_o.origin; }
 	bool operator!=(const Transform3D &p_o) const { return !(*this == p_o); }

@@ -42,11 +42,29 @@ class Vector {
 	std::vector<T> data;
 
 public:
+	struct WriteProxy {
+		Vector *owner = nullptr;
+		T &operator[](int64_t p_idx) const { return (*owner)[p_idx]; }
+	};
+	WriteProxy write{ this };
+
 	Vector() = default;
-	Vector(const Vector &) = default;
-	Vector(Vector &&) noexcept = default;
-	Vector &operator=(const Vector &) = default;
-	Vector &operator=(Vector &&) noexcept = default;
+	Vector(const Vector &p_o) :
+			data(p_o.data), write{ this } {}
+	Vector(Vector &&p_o) noexcept :
+			data(std::move(p_o.data)), write{ this } {}
+	Vector &operator=(const Vector &p_o) {
+		if (this != &p_o) {
+			data = p_o.data;
+		}
+		return *this;
+	}
+	Vector &operator=(Vector &&p_o) noexcept {
+		if (this != &p_o) {
+			data = std::move(p_o.data);
+		}
+		return *this;
+	}
 
 	int64_t size() const { return static_cast<int64_t>(data.size()); }
 	bool is_empty() const { return data.empty(); }
