@@ -78,8 +78,6 @@ void main() {
 
 	vec4 group1;
 	vec4 group2;
-	vec4 group3;
-	vec4 group4;
 	int best_index = 0;
 
 	//2X
@@ -92,27 +90,16 @@ void main() {
 		group1.w = texelFetch(source_depth, pos, 3).r;
 	}
 	//8X
-	if (params.sample_count >= 8) {
+	if (params.sample_count == 8) {
 		group2.x = texelFetch(source_depth, pos, 4).r;
 		group2.y = texelFetch(source_depth, pos, 5).r;
 		group2.z = texelFetch(source_depth, pos, 6).r;
 		group2.w = texelFetch(source_depth, pos, 7).r;
 	}
-	//16X
-	if (params.sample_count >= 16) {
-		group3.x = texelFetch(source_depth, pos, 8).r;
-		group3.y = texelFetch(source_depth, pos, 9).r;
-		group3.z = texelFetch(source_depth, pos, 10).r;
-		group3.w = texelFetch(source_depth, pos, 11).r;
-
-		group4.x = texelFetch(source_depth, pos, 12).r;
-		group4.y = texelFetch(source_depth, pos, 13).r;
-		group4.z = texelFetch(source_depth, pos, 14).r;
-		group4.w = texelFetch(source_depth, pos, 15).r;
-	}
 
 	if (params.sample_count == 2) {
 		best_index = (group1.x < group1.y) ? 1 : 0; // Not much can be done here. Pick the sample closer to the camera.
+		best_depth = (best_index == 1) ? group1.y : group1.x;
 	} else if (params.sample_count == 4) {
 		vec4 freq = vec4(equal(group1, vec4(group1.x)));
 		freq += vec4(equal(group1, vec4(group1.y)));
@@ -132,6 +119,7 @@ void main() {
 		if (freq.w < min_f) {
 			best_index = 3;
 		}
+		best_depth = group1[best_index];
 	} else if (params.sample_count == 8) {
 		vec4 freq0 = vec4(equal(group1, vec4(group1.x)));
 		vec4 freq1 = vec4(equal(group2, vec4(group1.x)));
@@ -181,6 +169,9 @@ void main() {
 		}
 
 		best_index = min_f1 < min_f0 ? best_index1 : best_index0;
+		best_depth = (best_index < 4) ? group1[best_index] : group2[best_index - 4];
+	} else {
+		best_depth = group1.x;
 	}
 
 #else
@@ -217,8 +208,8 @@ void main() {
 			depth_least = depth_amount[j];
 		}
 	}
-#endif
 	best_depth = texelFetch(source_depth, pos, best_index).r;
+#endif
 	best_normal_roughness = texelFetch(source_normal_roughness, pos, best_index);
 #ifdef VOXEL_GI_RESOLVE
 	best_voxel_gi = texelFetch(source_voxel_gi, pos, best_index).rg;
