@@ -50,7 +50,8 @@ class UniformSetCacheRD : public Object {
 	PagedAllocator<Cache> cache_allocator;
 
 	enum {
-		HASH_TABLE_SIZE = 16381 // Prime
+		HASH_TABLE_SIZE = 16384,
+		HASH_TABLE_MASK = HASH_TABLE_SIZE - 1
 	};
 
 	Cache *hash_table[HASH_TABLE_SIZE] = {};
@@ -62,7 +63,7 @@ class UniformSetCacheRD : public Object {
 		for (uint32_t j = 0; j < rsize; j++) {
 			h = hash_murmur3_one_64(u.get_id(j).get_id(), h);
 		}
-		return hash_fmix32(h);
+		return h;
 	}
 
 	static _FORCE_INLINE_ bool _compare_uniform(const RD::Uniform &a, const RD::Uniform &b) {
@@ -150,8 +151,9 @@ public:
 		uint32_t h = hash_murmur3_one_64(p_shader.get_id());
 		h = hash_murmur3_one_32(p_set, h);
 		h = _hash_args(h, args...);
+		h = hash_fmix32(h);
 
-		uint32_t table_idx = h % HASH_TABLE_SIZE;
+		uint32_t table_idx = h & HASH_TABLE_MASK;
 		{
 			const Cache *c = hash_table[table_idx];
 
@@ -178,7 +180,7 @@ public:
 
 		h = hash_fmix32(h);
 
-		uint32_t table_idx = h % HASH_TABLE_SIZE;
+		uint32_t table_idx = h & HASH_TABLE_MASK;
 		{
 			const Cache *c = hash_table[table_idx];
 
