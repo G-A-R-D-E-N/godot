@@ -80,16 +80,26 @@ std::string b64_encode(const uint8_t *p_data, size_t p_len) {
 
 bool expect_contains(const char *p_label, const char *p_json, const char *p_needle) {
 	if (p_json == nullptr || std::strstr(p_json, p_needle) == nullptr) {
-		std::fprintf(stderr, "FAIL [%s]: expected '%s' in '%s'\n", p_label, p_needle, p_json ? p_json : "(null)");
+		std::printf("FAIL [%s]: expected '%s' in '%s'\n", p_label, p_needle, p_json ? p_json : "(null)");
+		std::fflush(stdout);
 		return false;
 	}
 	return true;
 }
 
+bool check_rc(const char *p_label, int32_t p_rc, bool p_expect_zero, const char *p_json) {
+	const bool ok = p_expect_zero ? (p_rc == 0) : (p_rc != 0);
+	if (!ok) {
+		std::printf("FAIL [%s]: rc=%d json='%s'\n", p_label, p_rc, p_json ? p_json : "(null)");
+		std::fflush(stdout);
+	}
+	return ok;
+}
+
 int test_capabilities() {
 	char *out = nullptr;
 	const int32_t rc = garden_baker_nif_batch_capabilities_v1(nullptr, &out);
-	const bool ok = rc == 0 &&
+	const bool ok = check_rc("caps_rc", rc, true, out) &&
 			expect_contains("caps_ok", out, "\"ok\":true") &&
 			expect_contains("caps_geom", out, "\"nif_batch_geometry_passes_supported\":true") &&
 			expect_contains("caps_lods", out, "\"mesh_lods_supported\":true") &&
@@ -101,7 +111,8 @@ int test_capabilities() {
 
 int test_hex_lattice() {
 	char *out = nullptr;
-	if (garden_baker_detect_hex_lattice_batch_v1(nullptr, &out) == 0 || !expect_contains("hex_null", out, "\"ok\":false")) {
+	int32_t rc = garden_baker_detect_hex_lattice_batch_v1(nullptr, &out);
+	if (!check_rc("hex_null_rc", rc, false, out) || !expect_contains("hex_null", out, "\"ok\":false")) {
 		garden_baker_free_string(out);
 		return 1;
 	}
@@ -116,8 +127,8 @@ int test_hex_lattice() {
 	}
 	const std::string req = "{\"specs\":[{\"normal_rgba8_base64\":\"" + b64_encode(flat_nrm.data(), flat_nrm.size()) +
 			"\",\"normal_width\":16,\"normal_height\":16}]}";
-	const int32_t rc = garden_baker_detect_hex_lattice_batch_v1(req.c_str(), &out);
-	const bool ok = rc == 0 &&
+	rc = garden_baker_detect_hex_lattice_batch_v1(req.c_str(), &out);
+	const bool ok = check_rc("hex_ok_rc", rc, true, out) &&
 			expect_contains("hex_ok", out, "\"ok\":true") &&
 			expect_contains("hex_flat", out, "\"flat\":true");
 	garden_baker_free_string(out);
@@ -126,7 +137,8 @@ int test_hex_lattice() {
 
 int test_mesh_scenes() {
 	char *out = nullptr;
-	if (garden_baker_bake_mesh_scenes_batch_v1(nullptr, &out) == 0 || !expect_contains("scene_null", out, "\"ok\":false")) {
+	int32_t rc = garden_baker_bake_mesh_scenes_batch_v1(nullptr, &out);
+	if (!check_rc("scene_null_rc", rc, false, out) || !expect_contains("scene_null", out, "\"ok\":false")) {
 		garden_baker_free_string(out);
 		return 1;
 	}
@@ -136,13 +148,13 @@ int test_mesh_scenes() {
 			"{\"specs\":[{\"virtual_path\":\"meshes/tri.scn\","
 			"\"meshes\":[{\"surfaces\":[{\"primitive\":3,"
 			"\"aabb\":[0,0,0,1,1,0],"
-			"\"custom0\":[1,0,0,1,0,1,0,1,0,0,1,1],"
+			"\"custom0\":[1,0,0,1,0,1,0,1,0,0,1,1],\"custom0_format\":7,"
 			"\"vertices\":[0,0,0,1,0,0,0,1,0],"
 			"\"normals\":[0,0,1,0,0,1,0,0,1],"
 			"\"indices\":[0,1,2]}]}],"
 			"\"nodes\":[{\"type\":\"MeshInstance3D\",\"name\":\"Root\",\"mesh\":0}]}]}";
-	const int32_t rc = garden_baker_bake_mesh_scenes_batch_v1(req, &out);
-	const bool ok = rc == 0 &&
+	rc = garden_baker_bake_mesh_scenes_batch_v1(req, &out);
+	const bool ok = check_rc("scene_ok_rc", rc, true, out) &&
 			expect_contains("scene_ok", out, "\"ok\":true") &&
 			expect_contains("scene_bytes", out, "\"scn_bytes_base64\":\"UlNSQw");
 	garden_baker_free_string(out);
@@ -151,13 +163,15 @@ int test_mesh_scenes() {
 
 int test_vertex_occlusion() {
 	char *out = nullptr;
-	if (garden_baker_bake_vertex_occlusion_batch_v1(nullptr, &out) == 0 || !expect_contains("occ_null", out, "\"ok\":false")) {
+	int32_t rc = garden_baker_bake_vertex_occlusion_batch_v1(nullptr, &out);
+	if (!check_rc("occ_null_rc", rc, false, out) || !expect_contains("occ_null", out, "\"ok\":false")) {
 		garden_baker_free_string(out);
 		return 1;
 	}
 	garden_baker_free_string(out);
 
-	if (garden_baker_bake_vertex_occlusion_batch_v1("{\"specs\":[{}]}", &out) == 0 || !expect_contains("occ_empty", out, "positions")) {
+	rc = garden_baker_bake_vertex_occlusion_batch_v1("{\"specs\":[{}]}", &out);
+	if (!check_rc("occ_empty_rc", rc, false, out) || !expect_contains("occ_empty", out, "positions")) {
 		garden_baker_free_string(out);
 		return 1;
 	}
@@ -167,9 +181,9 @@ int test_vertex_occlusion() {
 			"{\"specs\":[{\"positions\":[0,0,0,1,0,0,0,0,1],"
 			"\"normals\":[0,1,0,0,1,0,0,1,0],"
 			"\"indices\":[0,1,2],\"triangle_flags\":[2],\"triangle_opacity\":[255],"
-			"\"bbox_min\":[0,0,0],\"bbox_max\":[1,0,1],\"samples\":8}]}";
-	const int32_t rc = garden_baker_bake_vertex_occlusion_batch_v1(req, &out);
-	const bool ok = rc == 0 &&
+			"\"bbox_min\":[0,0,0],\"bbox_max\":[1,0,1],\"rays\":8}]}";
+	rc = garden_baker_bake_vertex_occlusion_batch_v1(req, &out);
+	const bool ok = check_rc("occ_ok_rc", rc, true, out) &&
 			expect_contains("occ_ok", out, "\"ok\":true") &&
 			expect_contains("occ_results", out, "\"results\":[[");
 	garden_baker_free_string(out);
@@ -211,12 +225,14 @@ int test_real_lods() {
 	mesh.generate_lods(60.0f, Array());
 	const int lod_count = mesh.get_surface_lod_count(0);
 	if (lod_count <= 0) {
-		std::fprintf(stderr, "FAIL [real_lods]: expected >= 1 LOD, got %d\n", lod_count);
+		std::printf("FAIL [real_lods]: expected >= 1 LOD, got %d\n", lod_count);
+		std::fflush(stdout);
 		return 1;
 	}
 	const PackedInt32Array lod0 = mesh.get_surface_lod_indices(0, 0);
 	if (lod0.is_empty() || lod0.size() >= idx.size()) {
-		std::fprintf(stderr, "FAIL [real_lods]: bad LOD0 size %lld vs %lld\n", static_cast<long long>(lod0.size()), static_cast<long long>(idx.size()));
+		std::printf("FAIL [real_lods]: bad LOD0 size %lld vs %lld\n", static_cast<long long>(lod0.size()), static_cast<long long>(idx.size()));
+		std::fflush(stdout);
 		return 1;
 	}
 	return 0;
@@ -225,7 +241,8 @@ int test_real_lods() {
 int test_real_xatlas_unwrap() {
 	garden_baker_install_real_nif_geom();
 	if (array_mesh_lightmap_unwrap_callback == nullptr) {
-		std::fprintf(stderr, "FAIL [real_xatlas]: callback is null\n");
+		std::printf("FAIL [real_xatlas]: callback is null\n");
+		std::fflush(stdout);
 		return 1;
 	}
 	const float verts[] = { 0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 2, 0 };
@@ -247,7 +264,8 @@ int test_real_xatlas_unwrap() {
 	memfree(out_v);
 	memfree(out_i);
 	if (!ok || sx <= 0 || sy <= 0 || out_vc <= 0 || out_ic != 6) {
-		std::fprintf(stderr, "FAIL [real_xatlas]: ok=%d sx=%d sy=%d vc=%d ic=%d\n", ok ? 1 : 0, sx, sy, out_vc, out_ic);
+		std::printf("FAIL [real_xatlas]: ok=%d sx=%d sy=%d vc=%d ic=%d\n", ok ? 1 : 0, sx, sy, out_vc, out_ic);
+		std::fflush(stdout);
 		return 1;
 	}
 	return 0;
