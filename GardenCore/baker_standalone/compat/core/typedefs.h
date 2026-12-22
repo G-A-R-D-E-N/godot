@@ -34,6 +34,25 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+
+inline void _garden_compat_warn_print(const char *p_msg) {
+	std::fprintf(stderr, "%s\n", (p_msg != nullptr) ? p_msg : "");
+}
+
+#ifndef WARN_PRINT
+#define WARN_PRINT(m_msg) _garden_compat_warn_print(m_msg)
+#endif
+
+#ifndef ERR_FAIL_COND_V_MSG
+#define ERR_FAIL_COND_V_MSG(m_cond, m_retval, m_msg) \
+	do { \
+		if (m_cond) { \
+			_garden_compat_warn_print(m_msg); \
+			return m_retval; \
+		} \
+	} while (0)
+#endif
 
 #ifndef _FORCE_INLINE_
 #if defined(_MSC_VER)

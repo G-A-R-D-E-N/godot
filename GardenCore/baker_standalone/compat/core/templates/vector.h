@@ -41,12 +41,32 @@ template <typename T>
 class Vector {
 	std::vector<T> data;
 
+	struct WriteProxy {
+		Vector *owner;
+		T &operator[](int64_t p_idx) { return owner->data[static_cast<size_t>(p_idx)]; }
+		const T &operator[](int64_t p_idx) const { return owner->data[static_cast<size_t>(p_idx)]; }
+	};
+
 public:
+	WriteProxy write{ this };
+
 	Vector() = default;
-	Vector(const Vector &) = default;
-	Vector(Vector &&) noexcept = default;
-	Vector &operator=(const Vector &) = default;
-	Vector &operator=(Vector &&) noexcept = default;
+	Vector(const Vector &p_o) :
+			data(p_o.data), write{ this } {}
+	Vector(Vector &&p_o) noexcept :
+			data(std::move(p_o.data)), write{ this } {}
+	Vector &operator=(const Vector &p_o) {
+		if (this != &p_o) {
+			data = p_o.data;
+		}
+		return *this;
+	}
+	Vector &operator=(Vector &&p_o) noexcept {
+		if (this != &p_o) {
+			data = std::move(p_o.data);
+		}
+		return *this;
+	}
 
 	int64_t size() const { return static_cast<int64_t>(data.size()); }
 	bool is_empty() const { return data.empty(); }
@@ -62,6 +82,20 @@ public:
 		}
 		return OK;
 	}
+
+	void fill(const T &p_val) {
+		for (T &elem : data) {
+			elem = p_val;
+		}
+	}
+
+	void set(int64_t p_idx, const T &p_val) {
+		if (p_idx >= 0 && p_idx < size()) {
+			data[static_cast<size_t>(p_idx)] = p_val;
+		}
+	}
+
+	Vector duplicate() const { return *this; }
 
 	void clear() { data.clear(); }
 	void shrink_to_fit() { data.shrink_to_fit(); }
