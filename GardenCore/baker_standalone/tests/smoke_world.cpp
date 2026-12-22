@@ -115,8 +115,51 @@ bool test_validation_errors() {
 		return false;
 	}
 	out = nullptr;
-	rc = garden_baker_worldspace_bake_v1("{\"op\":\"lod_select\",\"roots\":{\"_type\":\"i64\",\"values\":[1e20]}}", &out);
+	rc = garden_baker_worldspace_bake_v1(
+			"{\"op\":\"lod_select\",\"roots\":{\"_type\":\"i64\",\"values\":[1e20]},\"levels\":[0],\"xs\":[0],\"ys\":[0],"
+			"\"bounds_min\":[0,0,0],\"bounds_max\":[10,10,10],\"children_offsets\":[0,0],"
+			"\"children_indices\":[],\"split_ranges\":[100.0],\"camera\":[5,5,5]}",
+			&out);
 	if (!expect_err(rc, out, "i64 float overflow")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1(
+			"{\"op\":\"lod_select\",\"roots\":{\"_type\":\"i64\",\"values\":[0]},\"levels\":[0],\"xs\":[0],\"ys\":[0],"
+			"\"bounds_min\":[0,0,0],\"bounds_max\":[10,10,10],\"children_offsets\":[0,0],"
+			"\"children_indices\":[],\"split_ranges\":[100.0],\"camera\":[5,5,5]}",
+			&out);
+	if (!expect_ok(rc, out, "\"node_indices\":", "i64 envelope valid")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1(
+			"{\"op\":\"lod_select\",\"roots\":[0],\"levels\":[0],\"xs\":[0],\"ys\":[0],"
+			"\"bounds_min\":[0,0,0],\"bounds_max\":[10,10,10],\"children_offsets\":[0,0],"
+			"\"children_indices\":[],\"split_ranges\":[100.0],\"camera\":{}}",
+			&out);
+	if (!expect_err(rc, out, "lod_select camera object")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1(
+			"{\"op\":\"lod_select\",\"roots\":[0],\"levels\":[-1000000000],\"xs\":[0],\"ys\":[0],"
+			"\"bounds_min\":[0,0,0],\"bounds_max\":[10,10,10],\"children_offsets\":[0,0],"
+			"\"children_indices\":[],\"split_ranges\":[100.0],\"camera\":[5,5,5]}",
+			&out);
+	if (!expect_err(rc, out, "lod_select negative level")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_hlod_bake_v1("{\"op\":\"ao_self\",\"spec\":{\"positions\":[0,0,0,1,0,0,0,1,0],\"indices\":3}}", &out);
+	if (!expect_err(rc, out, "ao_self scalar indices")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1(
+			"{\"op\":\"placement_dedupe\",\"items\":[{\"form_id\":\"bad\",\"matrix\":[1,0,0,0,1,0,0,0,1,0,0,0]}]}",
+			&out);
+	if (!expect_err(rc, out, "placement_dedupe bad form_id")) {
 		return false;
 	}
 	out = nullptr;

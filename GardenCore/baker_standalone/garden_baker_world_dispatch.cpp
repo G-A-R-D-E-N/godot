@@ -73,6 +73,17 @@ Dictionary run_lod_select(const Dictionary &p_spec) {
 	if (!quadtree_spec_has_valid_lengths(p_spec)) {
 		return make_dispatch_error("lod_select requires matching non-empty levels/xs/ys/bounds_min/bounds_max and children_offsets of length n+1");
 	}
+	constexpr int32_t k_max_lod_level = 32;
+	const int64_t min_level = int64_t(p_spec.get("min_level", 0));
+	if (min_level < 0 || min_level > k_max_lod_level) {
+		return make_dispatch_error("lod_select min_level must be in [0, 32]");
+	}
+	const PackedInt32Array levels = p_spec.get("levels", PackedInt32Array());
+	for (int64_t i = 0; i < levels.size(); i++) {
+		if (levels[i] < 0 || levels[i] > k_max_lod_level) {
+			return make_dispatch_error("lod_select levels entries must be in [0, 32]");
+		}
+	}
 	Dictionary out = GardenBaker::select_quadtree_lod_batch(p_spec);
 	out["ok"] = true;
 	return out;

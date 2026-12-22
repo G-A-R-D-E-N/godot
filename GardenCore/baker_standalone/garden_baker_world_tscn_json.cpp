@@ -331,6 +331,26 @@ Dictionary run_land_repair_json(const Dictionary &p_spec) {
 	return out;
 }
 
+bool read_int_field(const Dictionary &p_dict, const char *p_key, int64_t &r_out, std::string &r_err) {
+	if (!p_dict.has(p_key)) {
+		return true;
+	}
+	const Variant v = p_dict[p_key];
+	if (v.get_type() == Variant::INT) {
+		r_out = int64_t(v);
+		return true;
+	}
+	if (v.get_type() == Variant::FLOAT) {
+		const double dv = double(v);
+		if (std::isfinite(dv) && dv == std::floor(dv) && dv >= -9223372036854775808.0 && dv < 9223372036854775808.0) {
+			r_out = static_cast<int64_t>(dv);
+			return true;
+		}
+	}
+	r_err = std::string("placement_dedupe '") + p_key + "' must be an exact integer";
+	return false;
+}
+
 Dictionary run_placement_dedupe_json(const Dictionary &p_spec) {
 	if (!p_spec.has("items") || p_spec["items"].get_type() != Variant::ARRAY) {
 		return make_op_error("placement_dedupe requires 'items' array");
@@ -343,9 +363,21 @@ Dictionary run_placement_dedupe_json(const Dictionary &p_spec) {
 			return make_op_error("placement_dedupe items must be JSON objects");
 		}
 		const Dictionary d = raw[i];
+		int64_t plugin_order = 0;
+		int64_t form_id = 0;
+		std::string err;
+		if (!read_int_field(d, "plugin_order", plugin_order, err) || !read_int_field(d, "form_id", form_id, err)) {
+			return make_op_error(err);
+		}
+		if (plugin_order < -2147483648LL || plugin_order > 2147483647LL || form_id < 0 || form_id > 4294967295LL) {
+			return make_op_error("placement_dedupe plugin_order or form_id out of range");
+		}
+		if (d.has("code_layer") && d["code_layer"].get_type() != Variant::BOOL) {
+			return make_op_error("placement_dedupe 'code_layer' must be a boolean");
+		}
 		GardenBaker::DedupeItem item;
-		item.plugin_order = int(d.get("plugin_order", 0));
-		item.form_id = static_cast<uint32_t>(int64_t(d.get("form_id", 0)));
+		item.plugin_order = static_cast<int>(plugin_order);
+		item.form_id = static_cast<uint32_t>(form_id);
 		item.has_layer = d.has("layer") && d["layer"].get_type() == Variant::STRING;
 		item.layer = item.has_layer ? String(d["layer"]).std_string() : std::string();
 		item.code_layer = bool(d.get("code_layer", false));
