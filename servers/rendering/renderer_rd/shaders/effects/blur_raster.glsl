@@ -80,13 +80,12 @@ vec4 BloomDownKernel4(sampler2D Tex, vec2 uv0) {
 
 	vec2 o = (0.5 + la) * RcpSrcTexRes;
 
-	vec4 c = vec4(0.0);
-	c += textureLod(Tex, tc + vec2(-1.0, -1.0) * o, 0.0) * 0.25;
-	c += textureLod(Tex, tc + vec2(1.0, -1.0) * o, 0.0) * 0.25;
-	c += textureLod(Tex, tc + vec2(-1.0, 1.0) * o, 0.0) * 0.25;
-	c += textureLod(Tex, tc + vec2(1.0, 1.0) * o, 0.0) * 0.25;
+	vec4 c = textureLod(Tex, tc + vec2(-1.0, -1.0) * o, 0.0);
+	c += textureLod(Tex, tc + vec2(1.0, -1.0) * o, 0.0);
+	c += textureLod(Tex, tc + vec2(-1.0, 1.0) * o, 0.0);
+	c += textureLod(Tex, tc + vec2(1.0, 1.0) * o, 0.0);
 
-	return c;
+	return c * 0.25;
 }
 
 #endif
@@ -144,7 +143,7 @@ void main() {
 	color += texture(source_color, uv_interp + vec2(0.5, -0.5) * pix_size);
 	color += texture(source_color, uv_interp + vec2(0.5, 0.5) * pix_size);
 	color += texture(source_color, uv_interp + vec2(-0.5, 0.5) * pix_size);
-	frag_color = color / 4.0;
+	frag_color = color * 0.25;
 
 #endif
 
@@ -167,14 +166,7 @@ void main() {
 	vec4 L = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(0.0, 1.0));
 	vec4 M = texture(source_color, uv_interp + blur.dest_pixel_size * vec2(1.0, 1.0));
 
-	float base_weight = 0.5 / 4.0;
-	float lesser_weight = 0.125 / 4.0;
-
-	frag_color = (D + E + I + J) * base_weight;
-	frag_color += (A + B + G + F) * lesser_weight;
-	frag_color += (B + C + H + G) * lesser_weight;
-	frag_color += (F + G + L + K) * lesser_weight;
-	frag_color += (G + H + M + L) * lesser_weight;
+	frag_color = (D + E + I + J + G) * 0.125 + (B + F + H + L) * 0.0625 + (A + C + K + M) * 0.03125;
 #endif
 
 #ifdef MODE_GLOW_GATHER
@@ -195,21 +187,13 @@ void main() {
 		sample_val.rgb = mix(clamp(sample_val.rgb, vec3(0.0), vec3(65504.0)), vec3(0.0), bad);
 		color += sample_val;
 	}
-	frag_color = color * 0.25;
-
-	// Apply strength a second time since it usually gets added at each level.
-	frag_color *= blur.glow_strength;
-	frag_color *= blur.glow_strength;
-
-	// In the first pass bring back to correct color range else we're applying the wrong threshold
-	// in subsequent passes we can use it as is as we'd just be undoing it right after.
-	frag_color *= blur.luminance_multiplier;
-	frag_color *= blur.glow_exposure;
+	float gather_scale = 0.25 * blur.glow_strength * blur.glow_strength * blur.luminance_multiplier * blur.glow_exposure;
+	frag_color = color * gather_scale;
 
 	float max_value = max(frag_color.r, max(frag_color.g, frag_color.b));
 	float feedback = max(smoothstep(blur.glow_hdr_threshold, blur.glow_hdr_threshold + max(blur.glow_hdr_scale, 1e-5), max_value), blur.glow_bloom);
 
-	frag_color = min(max(frag_color * feedback, vec4(0.0)), vec4(blur.glow_luminance_cap)) / blur.luminance_multiplier;
+	frag_color = min(max(frag_color * feedback, vec4(0.0)), vec4(blur.glow_luminance_cap)) * (1.0 / blur.luminance_multiplier);
 #endif // MODE_GLOW_GATHER_WIDE
 
 #ifdef MODE_GLOW_DOWNSAMPLE
