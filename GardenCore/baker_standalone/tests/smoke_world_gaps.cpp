@@ -159,7 +159,8 @@ bool test_fft_and_media() {
 bool test_scenery_and_impostor_proxy() {
 	const char *dec_req =
 			"{\"op\":\"decimate\",\"surfaces\":[{\"positions\":[0,0,0,1,0,0,0,1,0,1,1,0],"
-			"\"indices\":[0,1,2,1,3,2]}],\"targets\":[1]}";
+			"\"indices\":[0,1,2,1,3,2]}],\"targets\":[1],"
+			"\"settings\":{\"weld_fraction\":0.00001,\"weld_metres\":0.00001}}";
 	char *out = nullptr;
 	if (!expect_ok(garden_baker_scenery_geometry_v1(dec_req, &out), &out, "\"levels\":", "scenery decimate")) {
 		return false;
