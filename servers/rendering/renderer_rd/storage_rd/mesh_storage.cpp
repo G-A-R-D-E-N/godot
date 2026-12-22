@@ -1288,6 +1288,11 @@ void MeshStorage::update_mesh_instances() {
 		MeshInstance *mi = dirty_mesh_instance_arrays.first()->self();
 
 		Skeleton *sk = skeleton_owner.get_or_null(mi->skeleton);
+		Transform2D sk_xform_2d, sk_inv_xform_2d;
+		if (sk && sk->use_2d) {
+			sk_xform_2d = mi->canvas_item_transform_2d.affine_inverse() * sk->base_transform_2d;
+			sk_inv_xform_2d = sk_xform_2d.affine_inverse();
+		}
 
 		for (uint32_t i = 0; i < mi->surfaces.size(); i++) {
 			if (mi->surfaces[i].uniform_set[0].is_null() || mi->mesh->surfaces[i]->uniform_set.is_null()) {
@@ -1332,42 +1337,32 @@ void MeshStorage::update_mesh_instances() {
 				prev_sk_set = sk_set;
 			}
 
-			SkeletonShader::PushConstant push_constant;
-
+			SkeletonShader::PushConstant push_constant = {};
 			push_constant.has_normal = mi->mesh->surfaces[i]->format & RSE::ARRAY_FORMAT_NORMAL;
 			push_constant.has_tangent = mi->mesh->surfaces[i]->format & RSE::ARRAY_FORMAT_TANGENT;
 			push_constant.has_skeleton = sk != nullptr && sk->use_2d == array_is_2d && (mi->mesh->surfaces[i]->format & RSE::ARRAY_FORMAT_BONES);
 			push_constant.has_blend_shape = mi->mesh->blend_shape_count > 0;
-
 			push_constant.normal_tangent_stride = (push_constant.has_normal ? 1 : 0) + (push_constant.has_tangent ? 1 : 0);
-
 			push_constant.vertex_count = mi->mesh->surfaces[i]->vertex_count;
 			push_constant.vertex_stride = ((mi->mesh->surfaces[i]->vertex_buffer_size / mi->mesh->surfaces[i]->vertex_count) / 4) - push_constant.normal_tangent_stride;
 			push_constant.skin_stride = (mi->mesh->surfaces[i]->skin_buffer_size / mi->mesh->surfaces[i]->vertex_count) / 4;
 			push_constant.skin_weight_offset = (mi->mesh->surfaces[i]->format & RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS) ? 4 : 2;
-
-			Transform2D transform = Transform2D();
-			if (sk && sk->use_2d) {
-				transform = mi->canvas_item_transform_2d.affine_inverse() * sk->base_transform_2d;
+			if (array_is_2d && sk && sk->use_2d) {
+				push_constant.skeleton_transform_x[0] = sk_xform_2d.columns[0][0];
+				push_constant.skeleton_transform_x[1] = sk_xform_2d.columns[0][1];
+				push_constant.skeleton_transform_y[0] = sk_xform_2d.columns[1][0];
+				push_constant.skeleton_transform_y[1] = sk_xform_2d.columns[1][1];
+				push_constant.skeleton_transform_offset[0] = sk_xform_2d.columns[2][0];
+				push_constant.skeleton_transform_offset[1] = sk_xform_2d.columns[2][1];
+				push_constant.inverse_transform_x[0] = sk_inv_xform_2d.columns[0][0];
+				push_constant.inverse_transform_x[1] = sk_inv_xform_2d.columns[0][1];
+				push_constant.inverse_transform_y[0] = sk_inv_xform_2d.columns[1][0];
+				push_constant.inverse_transform_y[1] = sk_inv_xform_2d.columns[1][1];
+				push_constant.inverse_transform_offset[0] = sk_inv_xform_2d.columns[2][0];
+				push_constant.inverse_transform_offset[1] = sk_inv_xform_2d.columns[2][1];
 			}
-			push_constant.skeleton_transform_x[0] = transform.columns[0][0];
-			push_constant.skeleton_transform_x[1] = transform.columns[0][1];
-			push_constant.skeleton_transform_y[0] = transform.columns[1][0];
-			push_constant.skeleton_transform_y[1] = transform.columns[1][1];
-			push_constant.skeleton_transform_offset[0] = transform.columns[2][0];
-			push_constant.skeleton_transform_offset[1] = transform.columns[2][1];
-
-			Transform2D inverse_transform = transform.affine_inverse();
-			push_constant.inverse_transform_x[0] = inverse_transform.columns[0][0];
-			push_constant.inverse_transform_x[1] = inverse_transform.columns[0][1];
-			push_constant.inverse_transform_y[0] = inverse_transform.columns[1][0];
-			push_constant.inverse_transform_y[1] = inverse_transform.columns[1][1];
-			push_constant.inverse_transform_offset[0] = inverse_transform.columns[2][0];
-			push_constant.inverse_transform_offset[1] = inverse_transform.columns[2][1];
-
 			push_constant.blend_shape_count = mi->mesh->blend_shape_count;
 			push_constant.normalized_blend_shapes = mi->mesh->blend_shape_mode == RSE::BLEND_SHAPE_MODE_NORMALIZED;
-			push_constant.pad1 = 0;
 
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(SkeletonShader::PushConstant));
 
