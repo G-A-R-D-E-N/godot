@@ -114,6 +114,26 @@ void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	RID pipeline = hw_vis_pipelines[active].get_render_pipeline(RD::INVALID_ID, fb_fmt);
 	ERR_FAIL_COND(pipeline.is_null());
 
+	RID opaque_pipeline;
+	RID opaque_us;
+	if (hw_rop) {
+		opaque_pipeline = hw_vis_opaque_pipeline.get_render_pipeline(RD::INVALID_ID, fb_fmt);
+		ERR_FAIL_COND(opaque_pipeline.is_null());
+		const RID op_keys[6] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.instance_desc_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer };
+		opaque_us = cached_hw_opaque_set.set;
+		if (!cached_hw_opaque_set.matches(op_keys, 6, rd)) {
+			RID op_shader = hw_vis_shader.version_get_shader(hw_vis_version, ATOMIC_VARIANT_MAX);
+			RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_inputs.visible_clusters_buffer);
+			RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_inputs.meshlet_desc_buffer);
+			RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.instance_desc_buffer);
+			RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.resident_vertex_buffer);
+			RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.packed_triangles_buffer);
+			RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
+			opaque_us = usc->get_cache(op_shader, 0, u0, u1, u2, u3, u4, u7);
+			cached_hw_opaque_set.store(opaque_us, op_keys, 6);
+		}
+	}
+
 	RD::DrawListID dl = RD::INVALID_ID;
 	if (hw_rop) {
 		Vector<Color> clear_colors;
@@ -122,14 +142,27 @@ void VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	} else {
 		dl = rd->draw_list_begin(target_fb, RD::DRAW_IGNORE_ALL);
 	}
-	rd->draw_list_bind_render_pipeline(dl, pipeline);
-	rd->draw_list_bind_uniform_set(dl, uniform_set, 0);
-	rd->draw_list_bind_uniform_set(dl, material_table.get_hw_bindless_uniform_set(), 1);
-	rd->draw_list_set_push_constant(dl, &pc, sizeof(pc));
-	if (rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT)) {
-		rd->draw_list_draw_indirect_count(dl, false, hw_indirect_draws_buffer, 0, hw_draw_count_buffer, 0, p_inputs.visible_cluster_count, 4 * sizeof(uint32_t));
+	const bool indirect_cnt = rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT);
+	auto emit_draw = [&](RID p_pipe, RID p_us0, RID p_us1, RID p_draw_buf, uint32_t p_count_off) {
+		rd->draw_list_bind_render_pipeline(dl, p_pipe);
+		rd->draw_list_bind_uniform_set(dl, p_us0, 0);
+		if (p_us1.is_valid()) {
+			rd->draw_list_bind_uniform_set(dl, p_us1, 1);
+		}
+		rd->draw_list_set_push_constant(dl, &pc, sizeof(pc));
+		if (indirect_cnt) {
+			rd->draw_list_draw_indirect_count(dl, false, p_draw_buf, 0, hw_draw_count_buffer, p_count_off, p_inputs.visible_cluster_count, 4 * sizeof(uint32_t));
+		} else {
+			rd->draw_list_draw_indirect(dl, false, p_draw_buf, 0, p_inputs.visible_cluster_count, 4 * sizeof(uint32_t));
+		}
+	};
+	// Byte offset of HwDrawCountBuffer::alpha_count in vgeo_classify.glsl.
+	static constexpr uint32_t HW_ALPHA_DRAW_COUNT_OFFSET = 2u * sizeof(uint32_t);
+	if (hw_rop) {
+		emit_draw(opaque_pipeline, opaque_us, RID(), hw_indirect_draws_buffer, 0);
+		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_alpha_indirect_draws_buffer, HW_ALPHA_DRAW_COUNT_OFFSET);
 	} else {
-		rd->draw_list_draw_indirect(dl, false, hw_indirect_draws_buffer, 0, p_inputs.visible_cluster_count, 4 * sizeof(uint32_t));
+		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_indirect_draws_buffer, 0);
 	}
 	rd->draw_list_end();
 }

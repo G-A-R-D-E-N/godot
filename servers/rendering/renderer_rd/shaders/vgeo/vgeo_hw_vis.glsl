@@ -40,10 +40,12 @@ layout(push_constant, std430) uniform Params {
 } params;
 
 layout(location = 0) flat out uint v_vis_payload;
+#ifndef USE_HW_ROP_OPAQUE
 layout(location = 1) flat out float v_fade_alpha;
 layout(location = 2) flat out uint v_mat_id;
 layout(location = 3) flat out uint v_alpha_clip;
 layout(location = 4) out vec2 v_uv;
+#endif
 
 uint read_tri_index(uint p_byte_offset) {
 	uint word = packed_triangles.packed_bytes[p_byte_offset >> 2u];
@@ -75,10 +77,12 @@ void main() {
 	}
 	gl_Position = params.view_proj * world_pos;
 	v_vis_payload = vgeo_pack_payload32(cref.visible_cluster_id, tri_id);
+#ifndef USE_HW_ROP_OPAQUE
 	v_fade_alpha = inst.scale_and_flags.z;
 	v_mat_id = cref.material_id;
 	v_alpha_clip = hw_flags & 1u;
 	v_uv = vec2(rv.u, rv.v);
+#endif
 }
 
 #[fragment]
@@ -87,6 +91,16 @@ void main() {
 
 #VERSION_DEFINES
 
+#ifdef USE_HW_ROP_OPAQUE
+layout(early_fragment_tests) in;
+
+layout(location = 0) flat in uint v_vis_payload;
+layout(location = 0) out uint out_payload;
+
+void main() {
+	out_payload = v_vis_payload + 1u;
+}
+#else
 #ifdef USE_INT64_ATOMIC
 #extension GL_ARB_gpu_shader_int64 : require
 #extension GL_EXT_shader_image_int64 : require
@@ -152,3 +166,4 @@ void main() {
 	imageAtomicMax(visbuf_u64, pixel, packed);
 #endif
 }
+#endif

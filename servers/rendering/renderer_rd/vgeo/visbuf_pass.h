@@ -204,6 +204,7 @@ private:
 	VgeoHwVisShaderRD hw_vis_shader;
 	RID hw_vis_version;
 	PipelineCacheRD hw_vis_pipelines[ATOMIC_VARIANT_MAX];
+	PipelineCacheRD hw_vis_opaque_pipeline;
 
 	VgeoDepthExportShaderRD depth_export_shader;
 	RID depth_export_version;
@@ -220,6 +221,7 @@ private:
 	RID sw_cluster_queue_buffer;
 	RID sw_dispatch_indirect_buffer;
 	RID hw_indirect_draws_buffer;
+	RID hw_alpha_indirect_draws_buffer;
 	RID hw_draw_count_buffer;
 	RID tile_material_masks_buffer;
 	RID material_tile_list_buffer;
@@ -307,6 +309,7 @@ private:
 	CachedPassSet cached_classify_set;
 	CachedPassSet cached_sw_set;
 	CachedPassSet cached_hw_set;
+	CachedPassSet cached_hw_opaque_set;
 	CachedPassSet cached_export_set;
 	CachedPassSet cached_tile_set;
 	CachedPassSet cached_resolve_set;
