@@ -177,6 +177,20 @@ bool test_validation_errors() {
 	if (!expect_err(rc, out, "vertex_occlusion empty specs")) {
 		return false;
 	}
+	out = nullptr;
+	rc = garden_baker_hlod_bake_v1(
+			"{\"op\":\"mega_chunks\",\"surfaces\":[],\"dag\":{\"positions\":[0,0,0],\"leaf_indices\":[],\"leaves\":[],\"simplified_groups\":[{\"bad\":1}]}}",
+			&out);
+	if (!expect_err(rc, out, "mega_chunks simplified_groups bad object")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_hlod_bake_v1(
+			"{\"op\":\"mega_chunks\",\"surfaces\":[],\"dag\":{\"positions\":[0,0,0],\"leaf_indices\":[],\"leaves\":[],\"simplified_groups\":{}}}",
+			&out);
+	if (!expect_err(rc, out, "mega_chunks simplified_groups dict")) {
+		return false;
+	}
 	return true;
 }
 
@@ -253,6 +267,26 @@ bool test_hlod_cpu_layer_bake() {
 	return expect_ok(rc, out, "\"backend\":\"cpu\"", "hlod layers cpu bc1");
 }
 
+bool test_hlod_dag_simplified_groups() {
+	std::string leaf_idx;
+	for (int i = 0; i < 64; i++) {
+		leaf_idx.append(i == 0 ? "0,1,2" : ",0,1,2");
+	}
+	const std::string req =
+			"{\"op\":\"mega_chunks\",\"surfaces\":[],\"dag\":{"
+			"\"positions\":[0,0,0,1,0,0,0,1,0],"
+			"\"leaf_indices\":[" + leaf_idx + "],"
+			"\"group_size\":2,"
+			"\"leaves\":["
+			"{\"center_x\":0,\"center_y\":0,\"center_z\":0,\"radius\":1.0,\"first_index\":0,\"triangle_count\":32},"
+			"{\"center_x\":0,\"center_y\":0,\"center_z\":0,\"radius\":1.0,\"first_index\":96,\"triangle_count\":32}"
+			"],"
+			"\"simplified_groups\":[[0,1,2]]}}";
+	char *out = nullptr;
+	const int32_t rc = garden_baker_hlod_bake_v1(req.c_str(), &out);
+	return expect_ok(rc, out, "\"node_count\":3", "hlod mega_chunks dag simplified_groups");
+}
+
 } // namespace
 
 int main() {
@@ -273,6 +307,9 @@ int main() {
 	}
 	if (!test_lod_select_and_precision()) {
 		return 6;
+	}
+	if (!test_hlod_dag_simplified_groups()) {
+		return 7;
 	}
 	std::printf("garden_baker_smoke_world: OK\n");
 	return 0;

@@ -251,63 +251,64 @@ bool try_coerce_envelope(const Dictionary &p_dict, bool &r_matched, Variant &r_o
 	return coerce_typed_values(tag, p_dict["values"], r_out, r_err);
 }
 
-bool coerce_rgba_levels(const Variant &p_val, Array &r_out, std::string &r_err) {
+bool is_nested_list_key(const std::string &p_key) {
+	return p_key == "rgba_levels" || p_key == "float_levels" || p_key == "splat_weights" ||
+			p_key == "simplified_groups" || p_key == "dag_simplified_groups";
+}
+
+template <typename T, typename Fn>
+bool coerce_packed_array_list(const Variant &p_val, const char *p_key, Fn p_fn, Array &r_out, std::string &r_err) {
 	if (p_val.get_type() != Variant::ARRAY) {
-		r_err = "rgba_levels must be a JSON array";
+		r_err = std::string(p_key) + " must be a JSON array";
 		return false;
 	}
 	const Array src = p_val;
 	r_out.clear();
 	for (int64_t i = 0; i < src.size(); i++) {
-		PackedByteArray bytes;
-		if (!json_to_byte_array(src[i], bytes, r_err)) {
+		T item{};
+		if (!p_fn(src[i], item, r_err)) {
 			return false;
 		}
-		r_out.push_back(bytes);
+		r_out.push_back(item);
 	}
 	return true;
 }
 
-bool coerce_float_levels(const Variant &p_val, Array &r_out, std::string &r_err) {
-	if (p_val.get_type() != Variant::ARRAY) {
-		r_err = "float_levels must be a JSON array";
-		return false;
+bool json_to_float_level(const Variant &p_val, Variant &r_out, std::string &r_err) {
+	if (p_val.get_type() == Variant::STRING) {
+		return coerce_as<PackedByteArray>(json_to_byte_array, p_val, r_out, r_err);
 	}
-	const Array src = p_val;
-	r_out.clear();
-	for (int64_t i = 0; i < src.size(); i++) {
-		if (src[i].get_type() == Variant::STRING) {
-			PackedByteArray bytes;
-			if (!json_to_byte_array(src[i], bytes, r_err)) {
-				return false;
-			}
-			r_out.push_back(bytes);
-			continue;
-		}
-		PackedFloat32Array f32;
-		if (!json_to_f32_array(src[i], f32, r_err)) {
-			return false;
-		}
-		r_out.push_back(f32);
-	}
-	return true;
+	return coerce_as<PackedFloat32Array>(json_to_f32_array, p_val, r_out, r_err);
 }
 
-bool coerce_splat_array(const Variant &p_val, Array &r_out, std::string &r_err) {
-	if (p_val.get_type() != Variant::ARRAY) {
-		r_err = "splat_weights must be a JSON array";
-		return false;
-	}
-	const Array src = p_val;
-	r_out.clear();
-	for (int64_t i = 0; i < src.size(); i++) {
-		PackedFloat32Array f32;
-		if (!json_to_f32_array(src[i], f32, r_err)) {
+bool json_to_i32_group(const Variant &p_val, PackedInt32Array &r_out, std::string &r_err) {
+	if (p_val.get_type() == Variant::DICTIONARY) {
+		bool matched = false;
+		Variant coerced;
+		if (!try_coerce_envelope(Dictionary(p_val), matched, coerced, r_err)) {
 			return false;
 		}
-		r_out.push_back(f32);
+		if (!matched || coerced.get_type() != Variant::PACKED_INT32_ARRAY) {
+			r_err = "Expected int32 array or i32 envelope";
+			return false;
+		}
+		r_out = coerced;
+		return true;
 	}
-	return true;
+	return json_to_i32_array(p_val, r_out, r_err);
+}
+
+bool coerce_list_by_key(const std::string &p_key, const Variant &p_val, Array &r_out, std::string &r_err) {
+	if (p_key == "rgba_levels") {
+		return coerce_packed_array_list<PackedByteArray>(p_val, "rgba_levels", json_to_byte_array, r_out, r_err);
+	}
+	if (p_key == "float_levels") {
+		return coerce_packed_array_list<Variant>(p_val, "float_levels", json_to_float_level, r_out, r_err);
+	}
+	if (p_key == "splat_weights") {
+		return coerce_packed_array_list<PackedFloat32Array>(p_val, "splat_weights", json_to_f32_array, r_out, r_err);
+	}
+	return coerce_packed_array_list<PackedInt32Array>(p_val, p_key.c_str(), json_to_i32_group, r_out, r_err);
 }
 
 bool allows_scalar_passthrough(const std::string &p_key) {
@@ -316,6 +317,9 @@ bool allows_scalar_passthrough(const std::string &p_key) {
 
 bool envelope_type_matches(const FieldCtx &p_ctx, const Variant &p_val) {
 	const std::string &k = p_ctx.key;
+	if (is_nested_list_key(k)) {
+		return false;
+	}
 	const Variant::Type t = p_val.get_type();
 	const bool is_geom = (k == "corners" || k == "positions" || k == "normals");
 	if (is_geom && p_ctx.mode == CoerceMode::VEC3_GEOM) {
@@ -338,7 +342,7 @@ bool envelope_type_matches(const FieldCtx &p_ctx, const Variant &p_val) {
 
 bool is_strict_typed_object_key(const std::string &p_key, CoerceMode p_mode) {
 	const bool is_geom = (p_key == "corners" || p_key == "positions" || p_key == "normals");
-	return is_single_vec3_key(p_key) || p_key == "aabb" || is_vec3_array_key(p_key) ||
+	return is_nested_list_key(p_key) || is_single_vec3_key(p_key) || p_key == "aabb" || is_vec3_array_key(p_key) ||
 			(is_geom && (p_mode == CoerceMode::VEC3_GEOM || p_mode == CoerceMode::F32_GEOM));
 }
 
@@ -410,11 +414,9 @@ bool coerce_field(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, s
 		r_out = sub;
 		return ok;
 	}
-	if (p_ctx.key == "rgba_levels" || p_ctx.key == "float_levels" || p_ctx.key == "splat_weights") {
+	if (is_nested_list_key(p_ctx.key)) {
 		Array levels;
-		const bool ok = (p_ctx.key == "rgba_levels") ? coerce_rgba_levels(p_val, levels, r_err)
-				: (p_ctx.key == "float_levels") ? coerce_float_levels(p_val, levels, r_err)
-				: coerce_splat_array(p_val, levels, r_err);
+		const bool ok = coerce_list_by_key(p_ctx.key, p_val, levels, r_err);
 		r_out = levels;
 		return ok;
 	}
