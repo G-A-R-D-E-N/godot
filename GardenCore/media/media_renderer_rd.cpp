@@ -417,14 +417,6 @@ void MediaRendererRD::_resolve() {
 	}
 	rd->buffer_update(job_buffer, 0, job_count * 8u, jobs.ptr());
 
-	LocalVector<RD::Uniform> uniforms;
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, instance_buffer));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, page_buffer));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, accum_buffer));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, job_buffer));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, occupancy_buffer));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, atlas));
-
 	ResolvePush push = {};
 	push.atlas_bricks[0] = uint32_t(atlas_bricks.x);
 	push.atlas_bricks[1] = uint32_t(atlas_bricks.y);
@@ -434,7 +426,17 @@ void MediaRendererRD::_resolve() {
 	RID shader = resolve_shader->version_get_shader(resolve_version, 0);
 	RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, resolve_pipeline.get_rid());
-	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(shader, 0, uniforms), 0);
+	rd->compute_list_bind_uniform_set(
+			list,
+			UniformSetCacheRD::get_singleton()->get_cache(
+					shader, 0,
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, instance_buffer),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, page_buffer),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, accum_buffer),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, job_buffer),
+					RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, occupancy_buffer),
+					RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, atlas)),
+			0);
 	rd->compute_list_set_push_constant(list, &push, sizeof(ResolvePush));
 	const uint32_t groups_x = MIN(job_count, 65535u);
 	const uint32_t groups_y = (job_count + 65534u) / 65535u;
@@ -761,7 +763,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	RID nearest = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 	RID white_3d = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
 
-	LocalVector<RD::Uniform> uniforms;
+	thread_local LocalVector<RD::Uniform> uniforms;
+	uniforms.clear();
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 0, p_view.color));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, p_view.depth));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 2, nearest));
@@ -850,7 +853,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 			lamp_budget_frame = p_view.frame;
 		}
 		int variant = lamp_hardware ? 1 : 0;
-		LocalVector<RD::Uniform> ray_uniforms;
+		thread_local LocalVector<RD::Uniform> ray_uniforms;
+		ray_uniforms.clear();
 		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, instance_buffer));
 		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, view_buffer));
 		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, page_buffer));
@@ -865,7 +869,8 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 32, lamp_vis[1]));
 		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 33, p_view.lamp_buffer));
 		ray_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 34, p_view.lamp_exclude_buffer));
-		LocalVector<RD::Uniform> scene_uniforms;
+		thread_local LocalVector<RD::Uniform> scene_uniforms;
+		scene_uniforms.clear();
 		ray_scene->append_uniforms(scene_uniforms);
 		RID ray_shader = lamp_ray_shaders[variant]->version_get_shader(lamp_ray_versions[variant], 0);
 		RD::get_singleton()->draw_command_begin_label("Garden Media Lamp Rays");
@@ -893,19 +898,22 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	RID ambient_shader = use_surfels ? surfel_ambient_shader->version_get_shader(surfel_ambient_version, 0) : march_shader->version_get_shader(march_version, ambient_variant);
 	RD::ComputeListID list = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(list, use_surfels ? surfel_ambient_pipeline.get_rid() : march_pipelines[ambient_variant].get_rid());
-	rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(ambient_shader, 0, uniforms), 0);
+	rd->compute_list_bind_uniform_set(list, cache->get_cache_vec(ambient_shader, 0, uniforms), 0);
 	if (use_ddgi) {
 		LocalVector<RD::Uniform> ddgi_uniforms = ddgi->gather_uniforms();
 		ddgi_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 4, linear));
-		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(ambient_shader, 1, ddgi_uniforms), 1);
+		rd->compute_list_bind_uniform_set(list, cache->get_cache_vec(ambient_shader, 1, ddgi_uniforms), 1);
 	}
 	if (use_surfels) {
-		LocalVector<RD::Uniform> surfel_uniforms;
-		surfel_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, surfel_volume->ubo));
-		surfel_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, surfel_volume->surfels));
-		surfel_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, surfel_volume->bucket_offsets));
-		surfel_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, surfel_volume->cells));
-		rd->compute_list_bind_uniform_set(list, UniformSetCacheRD::get_singleton()->get_cache_vec(ambient_shader, 2, surfel_uniforms), 2);
+		rd->compute_list_bind_uniform_set(
+				list,
+				cache->get_cache(
+						ambient_shader, 2,
+						RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, surfel_volume->ubo),
+						RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, surfel_volume->surfels),
+						RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, surfel_volume->bucket_offsets),
+						RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, surfel_volume->cells)),
+				2);
 	}
 	rd->compute_list_dispatch(list, visible, 1, 1);
 	rd->compute_list_end();
