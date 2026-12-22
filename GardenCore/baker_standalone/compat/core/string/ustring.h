@@ -53,6 +53,20 @@ public:
 	bool is_empty() const { return data.empty(); }
 };
 
+class Char16String {
+	std::u16string data;
+
+public:
+	Char16String() = default;
+	explicit Char16String(std::u16string p_s) :
+			data(std::move(p_s)) {}
+
+	const char16_t *get_data() const { return data.c_str(); }
+	int length() const { return static_cast<int>(data.size()); }
+	int size() const { return static_cast<int>(data.size() + 1); }
+	bool is_empty() const { return data.empty(); }
+};
+
 class String {
 	std::string data;
 
@@ -74,6 +88,9 @@ public:
 	}
 
 	CharString utf8() const { return CharString(data); }
+	Char16String utf16() const;
+	String c_escape() const;
+	static String num(double p_num, int p_decimals = -1);
 	const std::string &std_string() const { return data; }
 
 	bool is_empty() const { return data.empty(); }

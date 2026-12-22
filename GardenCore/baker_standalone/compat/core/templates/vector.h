@@ -42,11 +42,30 @@ class Vector {
 	std::vector<T> data;
 
 public:
+	struct WriteProxy {
+		std::vector<T> *target = nullptr;
+		T &operator[](int64_t p_idx) { return (*target)[static_cast<size_t>(p_idx)]; }
+	};
+
+	WriteProxy write{ &data };
+
 	Vector() = default;
-	Vector(const Vector &) = default;
-	Vector(Vector &&) noexcept = default;
-	Vector &operator=(const Vector &) = default;
-	Vector &operator=(Vector &&) noexcept = default;
+	Vector(const Vector &p_o) :
+			data(p_o.data), write{ &data } {}
+	Vector(Vector &&p_o) noexcept :
+			data(std::move(p_o.data)), write{ &data } {}
+	Vector &operator=(const Vector &p_o) {
+		if (this != &p_o) {
+			data = p_o.data;
+		}
+		return *this;
+	}
+	Vector &operator=(Vector &&p_o) noexcept {
+		if (this != &p_o) {
+			data = std::move(p_o.data);
+		}
+		return *this;
+	}
 
 	int64_t size() const { return static_cast<int64_t>(data.size()); }
 	bool is_empty() const { return data.empty(); }
@@ -67,6 +86,7 @@ public:
 	void shrink_to_fit() { data.shrink_to_fit(); }
 	void push_back(const T &p_val) { data.push_back(p_val); }
 	void push_back(T &&p_val) { data.push_back(std::move(p_val)); }
+	void set(int64_t p_idx, const T &p_val) { data[static_cast<size_t>(p_idx)] = p_val; }
 
 	const T *ptr() const { return data.empty() ? nullptr : data.data(); }
 	T *ptrw() { return data.empty() ? nullptr : data.data(); }

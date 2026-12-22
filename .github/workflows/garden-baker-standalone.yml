@@ -48,12 +48,17 @@ jobs:
             garden_baker_pack_audio_batch \
             garden_baker_pack_resources_batch \
             garden_baker_pack_animations_v1 \
-            garden_baker_compile_animations_v1; do
+            garden_baker_compile_animations_v1 \
+            garden_baker_hair_bake_v1 \
+            garden_baker_skin_tint_batch_v1 \
+            garden_baker_npc_rig_batch_v1; do
             grep -q " T ${sym}$" build-baker/symbols.txt
           done
 
       - name: Run smoke test
-        run: ./build-baker/garden_baker_smoke
+        run: |
+          ./build-baker/garden_baker_smoke
+          ./build-baker/garden_baker_smoke_rigs_hair
 
   build-windows-mingw:
     name: Build & verify garden_baker.dll (MinGW-w64 x86_64)
@@ -99,7 +104,10 @@ jobs:
             garden_baker_pack_audio_batch \
             garden_baker_pack_resources_batch \
             garden_baker_pack_animations_v1 \
-            garden_baker_compile_animations_v1; do
+            garden_baker_compile_animations_v1 \
+            garden_baker_hair_bake_v1 \
+            garden_baker_skin_tint_batch_v1 \
+            garden_baker_npc_rig_batch_v1; do
             grep -qE "^[[:space:]]+\[[[:space:]]*[0-9]+\][[:space:]]+(\+base\[[[:space:]]*[0-9]+\][[:space:]]+[0-9a-fA-F]+[[:space:]]+)?${sym}[[:space:]]*$" build-baker-win/objdump.txt || {
               echo "::error::Missing exported symbol: ${sym}"
               exit 1
