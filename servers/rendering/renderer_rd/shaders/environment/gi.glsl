@@ -257,9 +257,6 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 
 	specular_accum = vec3(0.0);
 
-	vec4 light_accum = vec4(0.0);
-	float weight_accum = 0.0;
-
 	for (uint j = 0; j < 8; j++) {
 		ivec3 offset = (ivec3(j) >> ivec3(0, 1, 2)) & ivec3(1, 1, 1);
 		ivec3 probe_posi = probe_base_pos;
@@ -300,7 +297,7 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 		pos_uvw.x += float(offset.z) * sdfgi.lightprobe_uv_offset.z;
 		diffuse = textureLod(sampler2DArray(lightprobe_texture, linear_sampler), pos_uvw, 0.0).rgb;
 
-		diffuse_accum += vec4(diffuse * weight * sdfgi.cascades[cascade].exposure_normalization, weight);
+		diffuse_accum += vec4(diffuse * weight, weight);
 
 		{
 			vec3 specular = vec3(0.0);
@@ -314,55 +311,34 @@ void sdfvoxel_gi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_
 				specular = mix(specular, textureLod(sampler2DArray(lightprobe_texture, linear_sampler), pos_uvw, 0.0).rgb, (roughness - 0.2) * 1.25);
 			}
 
-			specular_accum += specular * weight * sdfgi.cascades[cascade].exposure_normalization;
+			specular_accum += specular * weight;
 		}
 	}
 
-	if (diffuse_accum.a > 0.0) {
-		diffuse_accum.rgb /= diffuse_accum.a;
-	}
-
-	diffuse_light = diffuse_accum.rgb;
-
-	if (diffuse_accum.a > 0.0) {
-		specular_accum /= diffuse_accum.a;
-	}
-
-	specular_light = specular_accum;
+	float norm_scale = diffuse_accum.a > 0.0 ? (sdfgi.cascades[cascade].exposure_normalization / diffuse_accum.a) : 0.0;
+	diffuse_light = diffuse_accum.rgb * norm_scale;
+	specular_light = specular_accum * norm_scale;
 }
 
 void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, out vec4 ambient_light, out vec4 reflection_light) {
-	//make vertex orientation the world one, but still align to camera
 	vertex.y *= sdfgi.y_mult;
 	normal.y *= sdfgi.y_mult;
 	reflection.y *= sdfgi.y_mult;
 
-	//renormalize
 	normal = normalize(normal);
 	reflection = normalize(reflection);
 
 	vec3 cam_pos = vertex;
 	vec3 cam_normal = normal;
 
-	vec4 light_accum = vec4(0.0);
-	float weight_accum = 0.0;
-
-	vec4 light_blend_accum = vec4(0.0);
-	float weight_blend_accum = 0.0;
-
-	float blend = -1.0;
-
-	// helper constants, compute once
-
 	uint cascade = 0xFFFFFFFF;
 	vec3 cascade_pos;
-	vec3 cascade_normal;
 
 	for (uint i = 0; i < sdfgi.max_cascades; i++) {
 		cascade_pos = (cam_pos - sdfgi.cascades[i].position) * sdfgi.cascades[i].to_probe;
 
 		if (any(lessThan(cascade_pos, vec3(0.0))) || any(greaterThanEqual(cascade_pos, sdfgi.cascade_probe_size))) {
-			continue; //skip cascade
+			continue;
 		}
 
 		cascade = i;
@@ -378,16 +354,11 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
 		sdfvoxel_gi_process(cascade, cascade_pos, cam_pos, cam_normal, reflection, roughness, diffuse, specular);
 
 		{
-			//process blend
-			float blend_from = (float(sdfgi.probe_axis_size - 1) / 2.0) - 2.5;
+			float blend_from = (float(sdfgi.probe_axis_size - 1) * 0.5) - 2.5;
 			float blend_to = blend_from + 2.0;
 
-			vec3 inner_pos = cam_pos * sdfgi.cascades[cascade].to_probe;
-
-			float len = length(inner_pos);
-
-			inner_pos = abs(normalize(inner_pos));
-			len *= max(inner_pos.x, max(inner_pos.y, inner_pos.z));
+			vec3 abs_inner = abs(cam_pos * sdfgi.cascades[cascade].to_probe);
+			float len = max(abs_inner.x, max(abs_inner.y, abs_inner.z));
 
 			if (len >= blend_from) {
 				blend = smoothstep(blend_from, blend_to, len);
@@ -444,16 +415,18 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
 				//ray_pos += ray_dir * (bias / sdfgi.cascades[cascade].to_cell); //bias to avoid self occlusion
 				ray_pos += (ray_dir * 1.0 / max(abs_ray_dir.x, max(abs_ray_dir.y, abs_ray_dir.z)) + cam_normal * 1.4) * bias / sdfgi.cascades[cascade].to_cell;
 			}
-			float softness = 0.2 + min(1.0, roughness * 5.0) * 4.0; //approximation to roughness so it does not seem like a hard fade
+			float softness = 0.2 + min(1.0, roughness * 5.0) * 4.0;
+			float inv_softness = 1.0 / softness;
 			uint i = 0;
 			bool found = false;
 			while (true) {
-				if (length(ray_pos) >= max_distance || light_accum.a > 0.99) {
+				float ray_dist = length(ray_pos);
+				if (ray_dist >= max_distance || light_accum.a > 0.99) {
 					break;
 				}
-				if (!found && i >= cascade && length(ray_pos) < radius_sizes[i]) {
+				if (!found && i >= cascade && ray_dist < radius_sizes[i]) {
 					uint next_i = min(i + 1, sdfgi.max_cascades - 1);
-					cascade = max(i, cascade); //never go down
+					cascade = max(i, cascade);
 
 					vec3 pos = ray_pos - sdfgi.cascades[i].position;
 					pos *= sdfgi.cascades[i].to_cell * pos_to_uvw;
@@ -462,9 +435,8 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
 
 					vec4 hit_light = vec4(0.0);
 					if (fdistance < softness) {
-						hit_light.rgb = textureLod(sampler3D(light_cascades[i], linear_sampler), pos, 0.0).rgb;
-						hit_light.rgb *= 0.5; //approximation given value read is actually meant for anisotropy
-						hit_light.a = clamp(1.0 - (fdistance / softness), 0.0, 1.0);
+						hit_light.rgb = textureLod(sampler3D(light_cascades[i], linear_sampler), pos, 0.0).rgb * 0.5;
+						hit_light.a = clamp(1.0 - fdistance * inv_softness, 0.0, 1.0);
 						hit_light.rgb *= hit_light.a;
 					}
 
@@ -478,14 +450,13 @@ void sdfgi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, o
 
 						vec4 hit_light2 = vec4(0.0);
 						if (fdistance2 < softness) {
-							hit_light2.rgb = textureLod(sampler3D(light_cascades[next_i], linear_sampler), pos, 0.0).rgb;
-							hit_light2.rgb *= 0.5; //approximation given value read is actually meant for anisotropy
-							hit_light2.a = clamp(1.0 - (fdistance2 / softness), 0.0, 1.0);
+							hit_light2.rgb = textureLod(sampler3D(light_cascades[next_i], linear_sampler), pos, 0.0).rgb * 0.5;
+							hit_light2.a = clamp(1.0 - fdistance2 * inv_softness, 0.0, 1.0);
 							hit_light2.rgb *= hit_light2.a;
 						}
 
 						float prev_radius = i == 0 ? 0.0 : radius_sizes[max(0, i - 1)];
-						float blend = clamp((length(ray_pos) - prev_radius) / (radius_sizes[i] - prev_radius), 0.0, 1.0);
+						float blend = clamp((ray_dist - prev_radius) / (radius_sizes[i] - prev_radius), 0.0, 1.0);
 
 						fdistance2 /= sdfgi.cascades[next_i].to_cell;
 
@@ -626,23 +597,23 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
 				vec3(-0.707107, 0.0, 0.707107),
 				vec3(0.0, -0.707107, 0.707107));
 
-		float cone_weights[cone_dir_count] = float[](0.25, 0.25, 0.25, 0.25);
 		for (int i = 0; i < cone_dir_count; i++) {
 			vec3 dir = normalize(dir_xform * cone_dirs[i]);
-			light += cone_weights[i] * voxel_cone_trace_45_degrees(voxel_gi_textures[index], cell_size, position, dir, max_distance, voxel_gi_instances.data[index].bias);
+			light += voxel_cone_trace_45_degrees(voxel_gi_textures[index], cell_size, position, dir, max_distance, voxel_gi_instances.data[index].bias);
 		}
+		light *= 0.25;
 	}
 
-	light.rgb *= voxel_gi_instances.data[index].dynamic_range * voxel_gi_instances.data[index].exposure_normalization;
+	float gi_scale = voxel_gi_instances.data[index].dynamic_range * voxel_gi_instances.data[index].exposure_normalization;
+	light.rgb *= gi_scale;
 	if (!voxel_gi_instances.data[index].blend_ambient) {
 		light.a = 1.0;
 	}
 
 	out_diff += light * blend;
 
-	//radiance
 	vec4 irr_light = voxel_cone_trace(voxel_gi_textures[index], cell_size, position, ref_vec, tan(roughness * 0.5 * M_PI * 0.99), max_distance, voxel_gi_instances.data[index].bias);
-	irr_light.rgb *= voxel_gi_instances.data[index].dynamic_range * voxel_gi_instances.data[index].exposure_normalization;
+	irr_light.rgb *= gi_scale;
 	if (!voxel_gi_instances.data[index].blend_ambient) {
 		irr_light.a = 1.0;
 	}
@@ -769,7 +740,7 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 #endif
 
 #ifdef USE_SURFELS
-		if (length(vertex) <= surfel_data.max_distance) {
+		if (dot(vertex, vertex) <= surfel_data.max_distance * surfel_data.max_distance) {
 			SurfelLookup lookup = surfel_lookup(vertex + surfel_data.camera_to_anchor, normal, SURFEL_INVALID);
 			vec3 surfel_light = surfel_eval_irradiance(lookup.sh_r, lookup.sh_g, lookup.sh_b, normal) * ddgi.energy;
 			if (surfel_data.debug_view == 0u && ambient_light.a > 0.0) {
@@ -783,22 +754,27 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 					surfel_light *= max_luma / surfel_luma;
 				}
 			}
-			float debug_scale = max(dot(max(ambient_light.rgb, surfel_light), vec3(0.2126, 0.7152, 0.0722)), 1e-6) * 2.0;
-			float blend = lookup.light_weight > 0.0 ? clamp(lookup.coverage / SURFEL_SPAWN_COVERAGE, 0.0, 1.0) * clamp(lookup.light_weight / 0.08, 0.0, 1.0) : 0.0;
+			float debug_scale = 0.0;
+			if (surfel_data.debug_view != 0u) {
+				debug_scale = max(dot(max(ambient_light.rgb, surfel_light), vec3(0.2126, 0.7152, 0.0722)), 1e-6) * 2.0;
+			}
+			float blend = lookup.light_weight > 0.0 ? clamp(lookup.coverage / SURFEL_SPAWN_COVERAGE, 0.0, 1.0) * clamp(lookup.light_weight * (1.0 / 0.08), 0.0, 1.0) : 0.0;
 			float alpha = ambient_light.a + blend - ambient_light.a * blend;
 			ambient_light = alpha > 0.0 ? vec4((ambient_light.rgb * ambient_light.a * (1.0 - blend) + surfel_light * blend) / alpha, alpha) : ambient_light;
 			surfel_coverage = vec2(1.0 - surfel_data.ambient_occlusion_strength, 1.0) * blend;
-			if (surfel_data.debug_view == 1u) {
-				ambient_light = vec4(surfel_light, 1.0);
-			} else if (surfel_data.debug_view == 2u) {
-				ambient_light = vec4((lookup.nearest == SURFEL_INVALID ? vec3(0.0) : surfel_debug_color(lookup.nearest)) * debug_scale, 1.0);
-			} else if (surfel_data.debug_view == 3u) {
-				ambient_light = vec4((lookup.coverage > 0.0 && lookup.light_weight <= 0.0 ? vec3(1.0, 0.0, 1.0) : surfel_coverage_color(lookup.coverage)) * debug_scale, 1.0);
-			} else if (surfel_data.debug_view == 4u) {
-				ambient_light = vec4(surfel_state_color(lookup) * debug_scale, 1.0);
-			} else if (surfel_data.debug_view == 5u) {
-				float churn = clamp(float(surfel_counters.data.previous_saturated_kills) / 64.0, 0.0, 1.0);
-				ambient_light = vec4((lookup.saturated ? mix(vec3(0.0, 0.2, 1.0), vec3(1.0, 0.0, 0.0), churn) : vec3(0.1)) * debug_scale, 1.0);
+			if (surfel_data.debug_view != 0u) {
+				if (surfel_data.debug_view == 1u) {
+					ambient_light = vec4(surfel_light, 1.0);
+				} else if (surfel_data.debug_view == 2u) {
+					ambient_light = vec4((lookup.nearest == SURFEL_INVALID ? vec3(0.0) : surfel_debug_color(lookup.nearest)) * debug_scale, 1.0);
+				} else if (surfel_data.debug_view == 3u) {
+					ambient_light = vec4((lookup.coverage > 0.0 && lookup.light_weight <= 0.0 ? vec3(1.0, 0.0, 1.0) : surfel_coverage_color(lookup.coverage)) * debug_scale, 1.0);
+				} else if (surfel_data.debug_view == 4u) {
+					ambient_light = vec4(surfel_state_color(lookup) * debug_scale, 1.0);
+				} else if (surfel_data.debug_view == 5u) {
+					float churn = clamp(float(surfel_counters.data.previous_saturated_kills) * (1.0 / 64.0), 0.0, 1.0);
+					ambient_light = vec4((lookup.saturated ? mix(vec3(0.0, 0.2, 1.0), vec3(1.0, 0.0, 0.0), churn) : vec3(0.1)) * debug_scale, 1.0);
+				}
 			}
 			if (!dynamic_object && !lookup.saturated && lookup.coverage < SURFEL_SPAWN_COVERAGE) {
 				surfel_spawn(pos, vertex, normal, lookup.coverage);
@@ -838,8 +814,9 @@ void process_gi(ivec2 pos, vec3 vertex, inout vec4 ambient_light, inout vec4 ref
 				}
 			}
 			if (blend_accum > 0.0) {
-				amb_accum /= blend_accum;
-				spec_accum /= blend_accum;
+				float inv_blend = 1.0 / blend_accum;
+				amb_accum *= inv_blend;
+				spec_accum *= inv_blend;
 			}
 
 #ifdef USE_SDFGI
@@ -879,11 +856,7 @@ void main() {
 		vrs_x = 1 << ((vrs_texel >> 2) & 3);
 		vrs_y = 1 << (vrs_texel & 3);
 
-		if (mod(pos.x, vrs_x) != 0) {
-			return;
-		}
-
-		if (mod(pos.y, vrs_y) != 0) {
+		if ((uint(pos.x) & (vrs_x - 1u)) != 0u || (uint(pos.y) & (vrs_y - 1u)) != 0u) {
 			return;
 		}
 	}
