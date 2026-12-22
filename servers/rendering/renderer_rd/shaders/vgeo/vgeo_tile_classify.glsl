@@ -8,6 +8,10 @@
 #extension GL_ARB_gpu_shader_int64 : require
 #extension GL_EXT_shader_image_int64 : require
 #endif
+#ifdef USE_SUBGROUP_REDUCE
+#extension GL_KHR_shader_subgroup_basic : enable
+#extension GL_KHR_shader_subgroup_arithmetic : enable
+#endif
 
 #include "vgeo_visbuf_inc.glsl"
 
@@ -100,8 +104,11 @@ void main() {
 		s_mask_lo = 0u;
 		s_mask_hi = 0u;
 	}
+	memoryBarrierShared();
 	barrier();
 
+	uint local_lo = 0u;
+	uint local_hi = 0u;
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (all(lessThan(pixel, params.viewport_size))) {
 		uint payload = 0u;
@@ -111,13 +118,33 @@ void main() {
 				VisbufClusterRef cref = visible_clusters.clusters[cluster_slot];
 				uint mat_bucket = (cref.material_id != 0xFFFFFFFFu) ? 0u : (meshlet_descs.meshlets[cref.meshlet_index].material_id & 63u);
 				if (mat_bucket < 32u) {
-					atomicOr(s_mask_lo, 1u << mat_bucket);
+					local_lo = 1u << mat_bucket;
 				} else {
-					atomicOr(s_mask_hi, 1u << (mat_bucket - 32u));
+					local_hi = 1u << (mat_bucket - 32u);
 				}
 			}
 		}
 	}
+#ifdef USE_SUBGROUP_REDUCE
+	uint sg_lo = subgroupOr(local_lo);
+	uint sg_hi = subgroupOr(local_hi);
+	if (subgroupElect()) {
+		if (sg_lo != 0u) {
+			atomicOr(s_mask_lo, sg_lo);
+		}
+		if (sg_hi != 0u) {
+			atomicOr(s_mask_hi, sg_hi);
+		}
+	}
+#else
+	if (local_lo != 0u) {
+		atomicOr(s_mask_lo, local_lo);
+	}
+	if (local_hi != 0u) {
+		atomicOr(s_mask_hi, local_hi);
+	}
+#endif
+	memoryBarrierShared();
 	barrier();
 
 	if (gl_LocalInvocationIndex == 0u) {

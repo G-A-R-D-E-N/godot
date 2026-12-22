@@ -113,6 +113,8 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, b
 	}
 
 	float inv_area2 = 1.0 / area2;
+	float dz0 = (z0 - z2) * inv_area2;
+	float dz1 = (z1 - z2) * inv_area2;
 
 	int b0 = is_top_left_edge(fp1, fp2) ? 0 : -1;
 	int b1 = is_top_left_edge(fp2, fp0) ? 0 : -1;
@@ -134,18 +136,20 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, b
 	float step_y1 = float(d1.x) * VGEO_VISBUF_SUBPIXEL_SCALE;
 	float step_y2 = float(d2.x) * VGEO_VISBUF_SUBPIXEL_SCALE;
 
+	float row_z = z2 + (row_w0 - float(b0)) * dz0 + (row_w1 - float(b1)) * dz1;
+	float dz_dx = step_x0 * dz0 + step_x1 * dz1;
+	float dz_dy = step_y0 * dz0 + step_y1 * dz1;
+	bool no_fade = p_fade_alpha >= 0.999;
+
 	for (int py = min_px.y; py <= max_px.y; py++) {
 		float w0 = row_w0;
 		float w1 = row_w1;
 		float w2 = row_w2;
+		float depth = row_z;
 		for (int px = min_px.x; px <= max_px.x; px++) {
 			if (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) {
-				float u = (w0 - float(b0)) * inv_area2;
-				float v = (w1 - float(b1)) * inv_area2;
-				float w = 1.0 - u - v;
-				float depth = z0 * u + z1 * v + z2 * w;
 				if (depth > 0.0 && depth <= 1.0) {
-					if (p_fade_alpha >= 0.999) {
+					if (no_fade) {
 						write_visbuf_pixel(ivec2(px, py), depth, p_visible_cluster_id, p_tri_id);
 					} else {
 						const float bayer[16] = float[16](
@@ -162,10 +166,12 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, b
 			w0 += step_x0;
 			w1 += step_x1;
 			w2 += step_x2;
+			depth += dz_dx;
 		}
 		row_w0 += step_y0;
 		row_w1 += step_y1;
 		row_w2 += step_y2;
+		row_z += dz_dy;
 	}
 }
 
@@ -198,6 +204,7 @@ void main() {
 		}
 	}
 
+	memoryBarrierShared();
 	barrier();
 
 	bool double_sided = inst.scale_and_flags.y > 0.5;
