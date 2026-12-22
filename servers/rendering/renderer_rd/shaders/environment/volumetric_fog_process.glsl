@@ -256,7 +256,7 @@ vec3 hash3f(uvec3 x) {
 	x = ((x >> 16) ^ x) * 0x45d9f3b;
 	x = ((x >> 16) ^ x) * 0x45d9f3b;
 	x = (x >> 16) ^ x;
-	return vec3(x & 0xFFFFF) / vec3(float(0xFFFFF));
+	return vec3(x & 0xFFFFF) * (1.0 / float(0xFFFFF));
 }
 
 float get_omni_attenuation(float dist, float inv_range, float decay, float min_dist) {
@@ -285,7 +285,9 @@ uint cluster_get_range_clip_mask(uint i, uint z_min, uint z_max) {
 
 float henyey_greenstein(float cos_theta, float g) {
 	const float k = 0.0795774715459; // 1 / (4 * PI)
-	return k * (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * cos_theta, 1e-4), 1.5);
+	float g2 = g * g;
+	float inv_sqrt = inversesqrt(max(1.0 + g2 - 2.0 * g * cos_theta, 1e-4));
+	return k * (1.0 - g2) * (inv_sqrt * inv_sqrt * inv_sqrt);
 }
 
 vec3 safe_normalize(vec3 v) {
@@ -390,7 +392,7 @@ void main() {
 	uint pos_density = density_only_map[lpos * 2u];
 	uint neg_density = density_only_map[lpos * 2u + 1u];
 	float net_density = pos_density >= neg_density ? float(pos_density - neg_density) : -float(neg_density - pos_density);
-	total_density += net_density / DENSITY_SCALE;
+	total_density += net_density * (1.0 / DENSITY_SCALE);
 #else
 	bool split_density = imageSize(density_only_map).z > params.fog_volume_size.z;
 	if (split_density) {
@@ -398,10 +400,10 @@ void main() {
 		uint pos_density = imageLoad(density_only_map, d_pos).x;
 		uint neg_density = imageLoad(density_only_map, d_pos + ivec3(0, 0, 1)).x;
 		float net_density = pos_density >= neg_density ? float(pos_density - neg_density) : -float(neg_density - pos_density);
-		total_density += net_density / DENSITY_SCALE;
+		total_density += net_density * (1.0 / DENSITY_SCALE);
 	} else {
 		uint local_density = imageLoad(density_only_map, pos).x;
-		total_density += float(int(local_density)) / DENSITY_SCALE;
+		total_density += float(int(local_density)) * (1.0 / DENSITY_SCALE);
 	}
 #endif
 	total_density = max(0.0, total_density);
@@ -414,9 +416,9 @@ void main() {
 	if (exact_color) {
 		ivec3 light_pos = ivec3(pos.xy, pos.z * 4);
 		ivec3 emission_pos = ivec3(pos.xy, pos.z * 3);
-		vec3 volume_scattering = vec3(imageLoad(light_only_map, light_pos).x, imageLoad(light_only_map, light_pos + ivec3(0, 0, 1)).x, imageLoad(light_only_map, light_pos + ivec3(0, 0, 2)).x) / DENSITY_SCALE;
-		float positive_density = float(imageLoad(light_only_map, light_pos + ivec3(0, 0, 3)).x) / DENSITY_SCALE;
-		vec3 volume_emission = vec3(imageLoad(emissive_only_map, emission_pos).x, imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 1)).x, imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 2)).x) / DENSITY_SCALE;
+		vec3 volume_scattering = vec3(imageLoad(light_only_map, light_pos).x, imageLoad(light_only_map, light_pos + ivec3(0, 0, 1)).x, imageLoad(light_only_map, light_pos + ivec3(0, 0, 2)).x) * (1.0 / DENSITY_SCALE);
+		float positive_density = float(imageLoad(light_only_map, light_pos + ivec3(0, 0, 3)).x) * (1.0 / DENSITY_SCALE);
+		vec3 volume_emission = vec3(imageLoad(emissive_only_map, emission_pos).x, imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 1)).x, imageLoad(emissive_only_map, emission_pos + ivec3(0, 0, 2)).x) * (1.0 / DENSITY_SCALE);
 		float medium = params.base_density + positive_density;
 		float carve = medium > 0.0 ? min(1.0, total_density / medium) : 0.0;
 		scattering = (volume_scattering + params.base_scattering * params.base_density) * carve;
@@ -429,7 +431,7 @@ void main() {
 #else
 		uint scattering_u = imageLoad(light_only_map, pos).x;
 #endif
-		scattering = vec3(scattering_u >> 21, (scattering_u << 11) >> 21, scattering_u % 1024) / vec3(2047.0, 2047.0, 1023.0);
+		scattering = vec3(scattering_u >> 21, (scattering_u << 11) >> 21, scattering_u & 1023u) * vec3(1.0 / 2047.0, 1.0 / 2047.0, 1.0 / 1023.0);
 		scattering += params.base_scattering * params.base_density;
 
 #ifdef NO_IMAGE_ATOMICS
@@ -437,7 +439,7 @@ void main() {
 #else
 		uint emission_u = imageLoad(emissive_only_map, pos).x;
 #endif
-		emission = vec3(emission_u >> 21, (emission_u << 11) >> 21, emission_u % 1024) / vec3(511.0, 511.0, 255.0);
+		emission = vec3(emission_u >> 21, (emission_u << 11) >> 21, emission_u & 1023u) * vec3(1.0 / 511.0, 1.0 / 511.0, 1.0 / 255.0);
 		emission += params.base_emission * params.base_density;
 	}
 
@@ -445,6 +447,7 @@ void main() {
 	//compute directional lights
 
 	if (total_density > 1e-6) {
+		vec3 view_dir = safe_normalize(view_pos);
 		for (uint i = 0; i < params.directional_light_count; i++) {
 			if (directional_lights.data[i].volumetric_fog_energy > 0.001) {
 				vec3 shadow_attenuation = vec3(1.0);
@@ -459,24 +462,21 @@ void main() {
 
 					if (depth_z < directional_lights.data[i].shadow_split_offsets.x) {
 						pssm_coord = (directional_lights.data[i].shadow_matrix1 * v);
-						pssm_coord /= pssm_coord.w;
 						z_range = directional_lights.data[i].shadow_z_range.x;
 
 					} else if (depth_z < directional_lights.data[i].shadow_split_offsets.y) {
 						pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
-						pssm_coord /= pssm_coord.w;
 						z_range = directional_lights.data[i].shadow_z_range.y;
 
 					} else if (depth_z < directional_lights.data[i].shadow_split_offsets.z) {
 						pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
-						pssm_coord /= pssm_coord.w;
 						z_range = directional_lights.data[i].shadow_z_range.z;
 
 					} else {
 						pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
-						pssm_coord /= pssm_coord.w;
 						z_range = directional_lights.data[i].shadow_z_range.w;
 					}
+					pssm_coord *= 1.0 / pssm_coord.w;
 
 					float depth = texture(sampler2D(directional_shadow_atlas, linear_sampler), pssm_coord.xy).r;
 					float shadow = exp(min(0.0, (pssm_coord.z - depth)) * z_range * INV_FOG_FADE);
@@ -491,7 +491,7 @@ void main() {
 					shadow_attenuation *= mix(1.0, pow(max(textureLod(sampler2D(cloud_shadow_textures[i], cloud_shadow_sampler), cloud_uv, 0.0).r, 0.0), directional_lights.data[i].cloud_shadow_exponent), directional_lights.data[i].cloud_shadow_strength * clamp(-dot(directional_lights.data[i].cloud_shadow_plane, vec4(view_pos, 1.0)), 0.0, 1.0));
 				}
 
-				total_light += shadow_attenuation * directional_lights.data[i].color * directional_lights.data[i].energy * henyey_greenstein(dot(safe_normalize(view_pos), safe_normalize(directional_lights.data[i].direction)), params.phase_g) * directional_lights.data[i].volumetric_fog_energy;
+				total_light += shadow_attenuation * directional_lights.data[i].color * directional_lights.data[i].energy * henyey_greenstein(dot(view_dir, safe_normalize(directional_lights.data[i].direction)), params.phase_g) * directional_lights.data[i].volumetric_fog_energy;
 			}
 		}
 
@@ -511,7 +511,7 @@ void main() {
 			vec3 anisotropic = vec3(0.0);
 			if (params.sky_contribution > 0.0) {
 				float mip_bias = 2.0 + total_density * (MAX_SKY_LOD - 2.0); // Not physically based, but looks nice
-				vec3 scatter_direction = (params.radiance_inverse_xform * safe_normalize(view_pos)) * sign(params.phase_g);
+				vec3 scatter_direction = (params.radiance_inverse_xform * view_dir) * sign(params.phase_g);
 #ifdef USE_RADIANCE_OCTMAP_ARRAY
 				isotropic = texture(sampler2DArray(sky_texture, linear_sampler_with_mipmaps), vec3(vec3_to_oct_with_border(vec3(0.0, 1.0, 0.0), params.sky_border_size), mip_bias)).rgb;
 				anisotropic = texture(sampler2DArray(sky_texture, linear_sampler_with_mipmaps), vec3(vec3_to_oct_with_border(scatter_direction, params.sky_border_size), mip_bias)).rgb;
@@ -567,12 +567,15 @@ void main() {
 					//	continue; //not masked
 					//}
 
-					vec3 light_pos = omni_lights.data[light_index].position;
-					float d = distance(omni_lights.data[light_index].position, view_pos);
+					vec3 light_rel_vec = omni_lights.data[light_index].position - view_pos;
+					float d_sq = dot(light_rel_vec, light_rel_vec);
+					float inv_r = omni_lights.data[light_index].inv_radius;
 					float shadow_attenuation = 1.0;
 
-					if (omni_lights.data[light_index].volumetric_fog_energy > 0.001 && d * omni_lights.data[light_index].inv_radius < 1.0) {
-						float attenuation = get_omni_attenuation(d, omni_lights.data[light_index].inv_radius, omni_lights.data[light_index].attenuation, 0.35);
+					if (omni_lights.data[light_index].volumetric_fog_energy > 0.001 && d_sq * (inv_r * inv_r) < 1.0) {
+						float inv_d = d_sq > 1e-12 ? inversesqrt(d_sq) : 0.0;
+						float d = d_sq * inv_d;
+						float attenuation = get_omni_attenuation(d, inv_r, omni_lights.data[light_index].attenuation, 0.35);
 
 						vec3 light = omni_lights.data[light_index].color;
 
@@ -583,16 +586,18 @@ void main() {
 
 							vec3 local_vert = (omni_lights.data[light_index].shadow_matrix * vec4(view_pos, 1.0)).xyz;
 
-							float shadow_len = length(local_vert); //need to remember shadow len from here
-							vec3 shadow_sample = safe_normalize(local_vert);
+							float local_len_sq = dot(local_vert, local_vert);
+							float inv_local_len = local_len_sq > 1e-12 ? inversesqrt(local_len_sq) : 0.0;
+							float shadow_len = local_len_sq * inv_local_len;
+							vec3 shadow_sample = local_vert * inv_local_len;
 
 							if (shadow_sample.z >= 0.0) {
 								uv_rect.xy += flip_offset;
 							}
 
 							shadow_sample.z = 1.0 + abs(shadow_sample.z);
-							vec3 pos = vec3(shadow_sample.xy / shadow_sample.z, shadow_len - omni_lights.data[light_index].shadow_bias);
-							pos.z *= omni_lights.data[light_index].inv_radius;
+							vec3 pos = vec3(shadow_sample.xy * (1.0 / shadow_sample.z), shadow_len - omni_lights.data[light_index].shadow_bias);
+							pos.z *= inv_r;
 							pos.z = 1.0 - pos.z;
 
 							pos.xy = pos.xy * 0.5 + 0.5;
@@ -600,9 +605,9 @@ void main() {
 
 							float depth = texture(sampler2D(shadow_atlas, linear_sampler), pos.xy).r;
 
-							shadow_attenuation = mix(1.0 - omni_lights.data[light_index].shadow_opacity, 1.0, exp(min(0.0, (pos.z - depth)) / omni_lights.data[light_index].inv_radius * LOCAL_INV_FOG_FADE));
+							shadow_attenuation = mix(1.0 - omni_lights.data[light_index].shadow_opacity, 1.0, exp(min(0.0, (pos.z - depth)) / inv_r * LOCAL_INV_FOG_FADE));
 						}
-						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(safe_normalize(light_pos - view_pos), safe_normalize(view_pos)), params.phase_g) * omni_lights.data[light_index].volumetric_fog_energy;
+						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(light_rel_vec * inv_d, view_dir), params.phase_g) * omni_lights.data[light_index].volumetric_fog_energy;
 					}
 				}
 			}
@@ -634,17 +639,20 @@ void main() {
 
 					uint light_index = 32 * i + bit;
 
-					vec3 light_pos = spot_lights.data[light_index].position;
 					vec3 light_rel_vec = spot_lights.data[light_index].position - view_pos;
-					float d = length(light_rel_vec);
+					float d_sq = dot(light_rel_vec, light_rel_vec);
+					float inv_r = spot_lights.data[light_index].inv_radius;
 					float shadow_attenuation = 1.0;
 
-					if (spot_lights.data[light_index].volumetric_fog_energy > 0.001 && d * spot_lights.data[light_index].inv_radius < 1.0) {
-						float attenuation = get_omni_attenuation(d, spot_lights.data[light_index].inv_radius, spot_lights.data[light_index].attenuation, 0.35);
+					if (spot_lights.data[light_index].volumetric_fog_energy > 0.001 && d_sq * (inv_r * inv_r) < 1.0) {
+						float inv_d = d_sq > 1e-12 ? inversesqrt(d_sq) : 0.0;
+						float d = d_sq * inv_d;
+						vec3 light_dir_norm = light_rel_vec * inv_d;
+						float attenuation = get_omni_attenuation(d, inv_r, spot_lights.data[light_index].attenuation, 0.35);
 
 						vec3 spot_dir = spot_lights.data[light_index].direction;
 						float cone_angle = spot_lights.data[light_index].cone_angle;
-						float scos = max(dot(-safe_normalize(light_rel_vec), spot_dir), cone_angle);
+						float scos = max(dot(-light_dir_norm, spot_dir), cone_angle);
 						float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cone_angle));
 						attenuation *= 1.0 - pow(spot_rim, spot_lights.data[light_index].cone_attenuation);
 
@@ -659,13 +667,13 @@ void main() {
 							vec4 splane = (spot_lights.data[light_index].shadow_matrix * v);
 							splane.z += spot_lights.data[light_index].shadow_bias;
 							float safe_w = abs(splane.w) > 1e-6 ? splane.w : (splane.w >= 0.0 ? 1e-6 : -1e-6);
-							splane /= safe_w;
+							splane *= 1.0 / safe_w;
 
-							vec3 pos = vec3(splane.xy * spot_lights.data[light_index].atlas_rect.zw + spot_lights.data[light_index].atlas_rect.xy, splane.z);
+							vec3 pos = vec3(splane.xy * uv_rect.zw + uv_rect.xy, splane.z);
 
 							float depth = texture(sampler2D(shadow_atlas, linear_sampler), pos.xy).r;
 
-							float z_far = 1.0 / max(spot_lights.data[light_index].inv_radius, 1e-6);
+							float z_far = 1.0 / max(inv_r, 1e-6);
 							float z_near = min(0.025, z_far);
 							float z_diff = z_far - z_near;
 							float sample_dist = z_near * z_far / max(z_near + clamp(pos.z, 0.0, 1.0) * z_diff, 1e-6);
@@ -673,7 +681,7 @@ void main() {
 
 							shadow_attenuation = mix(1.0 - spot_lights.data[light_index].shadow_opacity, 1.0, exp(min(0.0, occluder_dist - sample_dist) * LOCAL_INV_FOG_FADE));
 						}
-						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(safe_normalize(light_rel_vec), safe_normalize(view_pos)), params.phase_g) * spot_lights.data[light_index].volumetric_fog_energy;
+						total_light += light * attenuation * shadow_attenuation * henyey_greenstein(dot(light_dir_norm, view_dir), params.phase_g) * spot_lights.data[light_index].volumetric_fog_energy;
 					}
 				}
 			}
@@ -773,7 +781,7 @@ void main() {
 							}
 							float cos_theta = 0.0;
 							if (dot(light_rel_vec, light_rel_vec) > EPSILON) {
-								cos_theta = dot(normalize(light_rel_vec), safe_normalize(view_pos));
+								cos_theta = dot(normalize(light_rel_vec), view_dir);
 							}
 							total_light += light_color * attenuation * shadow_attenuation * henyey_greenstein(cos_theta, params.phase_g) * area_lights.data[light_index].volumetric_fog_energy;
 						}
@@ -938,7 +946,7 @@ void main() {
 	vec4 fog_accum = vec4(0.0, 0.0, 0.0, 1.0);
 	float prev_z = 0.0;
 
-	vec2 column_ndc = (vec2(pos.xy) + 0.5) / vec2(params.fog_volume_size.xy) * 2.0 - 1.0;
+	vec2 column_ndc = (vec2(pos.xy) + 0.5) * fog_cell_size.xy * 2.0 - 1.0;
 	vec2 column_slope = column_ndc * (params.fog_frustum_size_end - params.fog_frustum_size_begin) / params.fog_frustum_end;
 	float path_scale = sqrt(1.0 + dot(column_slope, column_slope));
 

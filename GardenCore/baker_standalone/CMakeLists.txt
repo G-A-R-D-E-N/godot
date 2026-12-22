@@ -83,6 +83,8 @@ set(GARDEN_BAKER_SOURCES
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_c_api.cpp"
 )
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/world_sources.cmake)
+
 add_library(garden_baker SHARED ${GARDEN_BAKER_SOURCES})
 
 target_compile_features(garden_baker PRIVATE cxx_std_17)
@@ -152,7 +154,11 @@ if(GARDEN_BAKER_BUILD_SMOKE)
 		target_compile_definitions(garden_baker_smoke PRIVATE REAL_T_IS_DOUBLE=1)
 	endif()
 	target_link_libraries(garden_baker_smoke PRIVATE garden_baker)
+	garden_baker_add_world_smoke()
 endif()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/meshes_sources.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/meshes_gaps_sources.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rigs_hair_sources.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/rigs_hair_gaps_sources.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/world_gaps_sources.cmake)

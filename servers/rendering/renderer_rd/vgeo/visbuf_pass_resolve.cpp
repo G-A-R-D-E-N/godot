@@ -245,14 +245,18 @@ void VisbufPass::classify_tiles(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(usc);
 
-	uint32_t mat_init[MAX_MATERIAL_BUCKETS * 4];
-	for (uint32_t b = 0; b < MAX_MATERIAL_BUCKETS; b++) {
-		mat_init[b * 4 + 0] = 0u;
-		mat_init[b * 4 + 1] = 1u;
-		mat_init[b * 4 + 2] = 1u;
-		mat_init[b * 4 + 3] = 0u;
-	}
-	rd->buffer_update(material_dispatch_indirect_buffer, 0, sizeof(mat_init), mat_init);
+	struct MatInit {
+		uint32_t data[MAX_MATERIAL_BUCKETS * 4] = {};
+	};
+	static const MatInit mat_init = []() {
+		MatInit init;
+		for (uint32_t b = 0; b < MAX_MATERIAL_BUCKETS; b++) {
+			init.data[b * 4 + 1] = 1u;
+			init.data[b * 4 + 2] = 1u;
+		}
+		return init;
+	}();
+	rd->buffer_update(material_dispatch_indirect_buffer, 0, sizeof(mat_init.data), mat_init.data);
 
 	const int active = _active_variant();
 	const bool single_vis_tex = _use_hw_rop() || use_int64_atomics;
@@ -475,7 +479,9 @@ void VisbufPass::execute_frame(Ref<RenderSceneBuffersRD> p_render_buffers, const
 	}
 	const bool has_resolve_targets = p_targets.color_texture.is_valid() && p_targets.normal_roughness_texture.is_valid() && p_targets.velocity_texture.is_valid() && p_targets.albedo_texture.is_valid();
 	if (has_resolve_targets) {
-		classify_tiles(p_render_buffers, p_inputs, p_frame);
+		if (p_inputs.active_bucket_count > 1u) {
+			classify_tiles(p_render_buffers, p_inputs, p_frame);
+		}
 		resolve_materials(p_render_buffers, p_inputs, p_frame, p_targets);
 	}
 	rd->draw_command_end_label();
@@ -709,9 +715,11 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 	LightStorage *ls_init = LightStorage::get_singleton();
 	singleton->live_shadow_atlas = ls_init ? ls_init->directional_shadow_get_texture() : RID();
 	singleton->live_radiance_texture = p_radiance_texture;
-	singleton->live_far_shadow_buffer = (ls_init && ls_init->has_far_shadow()) ? ls_init->get_far_shadow_buffer() : RID();
+	const bool has_far_shadow = ls_init && ls_init->has_far_shadow();
+	singleton->live_far_shadow_buffer = has_far_shadow ? ls_init->get_far_shadow_buffer() : RID();
+	const RID *far_textures = has_far_shadow ? ls_init->get_directional_far_shadow_textures() : nullptr;
 	for (int i = 0; i < 4; i++) {
-		singleton->live_far_shadow_textures[i] = (ls_init && ls_init->has_far_shadow()) ? ls_init->get_directional_far_shadow_textures()[i] : RID();
+		singleton->live_far_shadow_textures[i] = far_textures ? far_textures[i] : RID();
 	}
 	singleton->live_resolve_ubo = {};
 

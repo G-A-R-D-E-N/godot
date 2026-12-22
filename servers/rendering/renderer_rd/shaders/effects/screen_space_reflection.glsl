@@ -59,12 +59,12 @@ vec3 compute_view_pos(vec3 screen_pos) {
 	pos.z = screen_pos.z;
 	pos.w = 1.0;
 	pos = scene_data.inv_projection[params.view_index] * pos;
-	return pos.xyz / pos.w;
+	return pos.xyz * (1.0 / pos.w);
 }
 
 vec3 compute_screen_pos(vec3 pos) {
 	vec4 screen_pos = scene_data.projection[params.view_index] * vec4(pos, 1.0);
-	screen_pos.xyz /= screen_pos.w;
+	screen_pos.xyz *= 1.0 / screen_pos.w;
 	screen_pos.xy = screen_pos.xy * 0.5 + 0.5;
 	return screen_pos.xyz;
 }
@@ -210,7 +210,7 @@ void main() {
 			float depth_t = (cell_depth - screen_pos.z) * screen_ray_dir.z;
 
 			vec2 new_cell_index = cell_index + cell_step_bias;
-			vec2 new_cell_pos = (new_cell_index / cell_count) + cell_eps;
+			vec2 new_cell_pos = (cur_level == 0 ? new_cell_index * inv_screen_size : new_cell_index / cell_count) + cell_eps;
 			vec2 pos_t = (new_cell_pos - screen_pos.xy) * inv_ray_xy;
 			float edge_t = min(pos_t.x, pos_t.y);
 

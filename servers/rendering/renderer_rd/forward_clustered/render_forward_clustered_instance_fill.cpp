@@ -127,10 +127,15 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	Vector4 cached_uv_scale(0.0, 0.0, 0.0, 0.0);
 
 	uint32_t repeats = 0;
+	int draw_calls = 0;
+	const bool allow_dithered_fade = p_render_list != RENDER_LIST_ALPHA;
+	const bool is_secondary_list = p_render_list == RENDER_LIST_SECONDARY;
+	GeometryInstanceSurfaceDataCache *const *elements = rl->elements.ptr() + p_offset;
+	RenderElementInfo *element_info = rl->element_info.ptr() + p_offset;
 	GeometryInstanceSurfaceDataCache *prev_surface = nullptr;
 	bool prev_dithered_fade = false;
 	for (uint32_t i = 0; i < element_total; i++) {
-		GeometryInstanceSurfaceDataCache *surface = rl->elements[i + p_offset];
+		GeometryInstanceSurfaceDataCache *surface = elements[i];
 		GeometryInstanceForwardClustered *inst = surface->owner;
 
 		SceneState::InstanceData instance_data;
@@ -174,7 +179,7 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		gpu_ptr[i] = instance_data;
 
 		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
-		const bool dithered_fade = inst->dithered_fade_cache && p_render_list != RENDER_LIST_ALPHA && (p_render_list == RENDER_LIST_SECONDARY || !(surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA));
+		const bool dithered_fade = inst->dithered_fade_cache && allow_dithered_fade && (is_secondary_list || !(surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA));
 
 		constexpr uint32_t SHADOW_MERGE_BASE_FLAGS_MASK = INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA | INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT;
 		const bool can_merge = !cant_repeat && (p_shadow_merge
@@ -187,14 +192,16 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 				_flush_repeat_run(rl, p_offset + i, repeats);
 			}
 			repeats = 1;
-			if (p_render_info) {
-				p_render_info[RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			}
+			draw_calls++;
 		}
 
-		rl->element_info[p_offset + i].value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12) | (uint32_t(dithered_fade) << 13);
+		element_info[i].value = uint32_t(surface->sort.sort_key1 & 0xFFF) | (uint32_t(surface->uses_lightmap_specular) << 12) | (uint32_t(dithered_fade) << 13);
 		prev_surface = cant_repeat ? nullptr : surface;
 		prev_dithered_fade = dithered_fade;
+	}
+
+	if (p_render_info) {
+		p_render_info[RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME] += draw_calls;
 	}
 
 	if (repeats > 0) {

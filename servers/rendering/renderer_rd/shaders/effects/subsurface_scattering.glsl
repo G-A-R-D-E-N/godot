@@ -239,7 +239,7 @@ void main() {
 		// Calculate the final step to fetch the surrounding pixels:
 		vec2 step = scale * dir;
 		step *= strength;
-		step /= 3.0;
+		step *= (1.0 / 3.0);
 		// Accumulate the center sample:
 
 		vec3 divisor;

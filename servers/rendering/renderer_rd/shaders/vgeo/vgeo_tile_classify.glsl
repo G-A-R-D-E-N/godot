@@ -115,12 +115,17 @@ void main() {
 		if (fetch_vis_payload(pixel, payload)) {
 			uint cluster_slot = vgeo_unpack_cluster_id(payload);
 			if (cluster_slot < params.visible_cluster_count) {
-				VisbufClusterRef cref = visible_clusters.clusters[cluster_slot];
-				uint mat_bucket = (cref.material_id != 0xFFFFFFFFu) ? 0u : (meshlet_descs.meshlets[cref.meshlet_index].material_id & 63u);
-				if (mat_bucket < 32u) {
-					local_lo = 1u << mat_bucket;
+				uint cluster_mat_id = visible_clusters.clusters[cluster_slot].material_id;
+				if (cluster_mat_id != 0xFFFFFFFFu) {
+					local_lo = 1u;
 				} else {
-					local_hi = 1u << (mat_bucket - 32u);
+					uint meshlet_idx = visible_clusters.clusters[cluster_slot].meshlet_index;
+					uint mat_bucket = meshlet_descs.meshlets[meshlet_idx].material_id & 63u;
+					if (mat_bucket < 32u) {
+						local_lo = 1u << mat_bucket;
+					} else {
+						local_hi = 1u << (mat_bucket - 32u);
+					}
 				}
 			}
 		}
@@ -150,10 +155,18 @@ void main() {
 	if (gl_LocalInvocationIndex == 0u) {
 		uvec2 tile_coord = gl_WorkGroupID.xy;
 		uint tile_idx = tile_coord.y * params.tile_grid_size.x + tile_coord.x;
-		tile_masks.masks[tile_idx] = uvec2(s_mask_lo, s_mask_hi);
+		uint mask_lo = s_mask_lo;
+		uint mask_hi = s_mask_hi;
+		tile_masks.masks[tile_idx] = uvec2(mask_lo, mask_hi);
 
-		uint packed_tile = ((tile_coord.y & 0xFFFFu) << 16u) | (tile_coord.x & 0xFFFFu);
-		emit_bucket_tiles(s_mask_lo, 0u, packed_tile);
-		emit_bucket_tiles(s_mask_hi, 32u, packed_tile);
+		if ((mask_lo | mask_hi) != 0u) {
+			uint packed_tile = ((tile_coord.y & 0xFFFFu) << 16u) | (tile_coord.x & 0xFFFFu);
+			if (mask_lo != 0u) {
+				emit_bucket_tiles(mask_lo, 0u, packed_tile);
+			}
+			if (mask_hi != 0u) {
+				emit_bucket_tiles(mask_hi, 32u, packed_tile);
+			}
+		}
 	}
 }

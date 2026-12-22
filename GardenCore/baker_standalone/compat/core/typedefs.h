@@ -34,6 +34,25 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+
+inline void _garden_compat_warn_print(const char *p_msg) {
+	std::fprintf(stderr, "%s\n", (p_msg != nullptr) ? p_msg : "");
+}
+
+#ifndef WARN_PRINT
+#define WARN_PRINT(m_msg) _garden_compat_warn_print(m_msg)
+#endif
+
+#ifndef ERR_FAIL_COND_V_MSG
+#define ERR_FAIL_COND_V_MSG(m_cond, m_retval, m_msg) \
+	do { \
+		if (m_cond) { \
+			_garden_compat_warn_print(m_msg); \
+			return m_retval; \
+		} \
+	} while (0)
+#endif
 
 #ifndef _FORCE_INLINE_
 #if defined(_MSC_VER)
@@ -50,17 +69,20 @@
 #define _MKSTR(m_x) _STR(m_x)
 #endif
 
-#ifndef MIN
-#define MIN(m_a, m_b) (((m_a) < (m_b)) ? (m_a) : (m_b))
-#endif
+template <typename T, typename T2 = T>
+constexpr auto MIN(const T m_a, const T2 m_b) {
+	return (m_a < m_b) ? m_a : m_b;
+}
 
-#ifndef MAX
-#define MAX(m_a, m_b) (((m_a) > (m_b)) ? (m_a) : (m_b))
-#endif
+template <typename T, typename T2 = T>
+constexpr auto MAX(const T m_a, const T2 m_b) {
+	return (m_a > m_b) ? m_a : m_b;
+}
 
-#ifndef CLAMP
-#define CLAMP(m_a, m_min, m_max) (((m_a) < (m_min)) ? (m_min) : (((m_a) > (m_max)) ? (m_max) : (m_a)))
-#endif
+template <typename T, typename T2 = T, typename T3 = T>
+constexpr auto CLAMP(const T m_a, const T2 m_min, const T3 m_max) {
+	return (m_a < m_min) ? m_min : ((m_a > m_max) ? m_max : m_a);
+}
 
 #ifdef REAL_T_IS_DOUBLE
 typedef double real_t;

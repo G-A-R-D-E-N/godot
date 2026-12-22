@@ -53,6 +53,20 @@ public:
 	bool is_empty() const { return data.empty(); }
 };
 
+class Char16String {
+	std::u16string data;
+
+public:
+	Char16String() = default;
+	explicit Char16String(std::u16string p_s) :
+			data(std::move(p_s)) {}
+
+	const char16_t *get_data() const { return data.c_str(); }
+	int length() const { return static_cast<int>(data.size()); }
+	int size() const { return static_cast<int>(data.size() + 1); }
+	bool is_empty() const { return data.empty(); }
+};
+
 class String {
 	std::string data;
 
@@ -74,6 +88,17 @@ public:
 	}
 
 	CharString utf8() const { return CharString(data); }
+	CharString ascii() const {
+		std::string out;
+		out.reserve(data.size());
+		for (unsigned char c : data) {
+			out.push_back((c < 0x80u) ? static_cast<char>(c) : '?');
+		}
+		return CharString(std::move(out));
+	}
+	Char16String utf16() const;
+	String c_escape() const;
+	static String num(double p_num, int p_decimals = -1);
 	const std::string &std_string() const { return data; }
 
 	bool is_empty() const { return data.empty(); }
@@ -120,6 +145,7 @@ public:
 		const size_t pos = data.rfind(p_sub.data);
 		return (pos == std::string::npos) ? -1 : static_cast<int>(pos);
 	}
+	int64_t findn(const String &p_what, int64_t p_from = 0) const;
 	int rfind_char(char32_t p_char) const {
 		if (p_char > 0x7Fu) {
 			return -1;
@@ -303,6 +329,22 @@ public:
 		return String(std::move(out));
 	}
 
+	String lpad(int p_min_length, const String &p_character = " ") const {
+		if (p_min_length <= length() || p_character.is_empty()) {
+			return *this;
+		}
+		std::string out;
+		const size_t pad_needed = static_cast<size_t>(p_min_length - length());
+		out.reserve(pad_needed + data.size());
+		while (out.size() < pad_needed) {
+			const size_t rem = pad_needed - out.size();
+			const size_t take = (rem < p_character.data.size()) ? rem : p_character.data.size();
+			out.append(p_character.data, 0, take);
+		}
+		out.append(data);
+		return String(std::move(out));
+	}
+
 	String operator+(const String &p_o) const { return String(data + p_o.data); }
 	String operator+(const char *p_o) const { return String(data + (p_o ? p_o : "")); }
 	String &operator+=(const String &p_o) {
@@ -414,6 +456,10 @@ String vformat(const char *p_fmt, const Args &...p_args) {
 template <typename... Args>
 String vformat(const String &p_fmt, const Args &...p_args) {
 	return vformat(p_fmt.std_string().c_str(), p_args...);
+}
+
+inline void _garden_compat_warn_print(const String &p_msg) {
+	std::fprintf(stderr, "%s\n", p_msg.std_string().c_str());
 }
 
 namespace std {

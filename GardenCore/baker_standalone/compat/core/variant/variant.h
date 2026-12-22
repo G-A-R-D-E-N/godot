@@ -77,8 +77,8 @@ public:
 
 	int64_t size() const;
 	bool is_empty() const;
-	void clear();
 	Error resize(int64_t p_new_size);
+	void clear();
 	void push_back(const Variant &p_val);
 	void push_back(Variant &&p_val);
 
@@ -303,6 +303,19 @@ public:
 				return bool_val ? 1 : 0;
 			default:
 				return 0;
+		}
+	}
+
+	operator uint32_t() const {
+		switch (type) {
+			case INT:
+				return static_cast<uint32_t>(int_val);
+			case FLOAT:
+				return static_cast<uint32_t>(float_val);
+			case BOOL:
+				return bool_val ? 1u : 0u;
+			default:
+				return 0u;
 		}
 	}
 

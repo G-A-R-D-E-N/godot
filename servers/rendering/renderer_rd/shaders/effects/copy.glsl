@@ -86,7 +86,7 @@ void main() {
 	color += texelFetch(source_color, base_pos + ivec2(0, 1), 0);
 	color += texelFetch(source_color, base_pos + ivec2(1, 0), 0);
 	color += texelFetch(source_color, base_pos + ivec2(1, 1), 0);
-	color /= 4.0;
+	color *= 0.25;
 	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isinf(color));
 	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isnan(color));
 
@@ -110,19 +110,20 @@ void main() {
 	vec3 tonemap_col = vec3(0.0);
 	bool is_first_pass = bool(params.flags & FLAG_GLOW_FIRST_PASS);
 	if (is_first_pass) {
+		// Tonemap initial samples to reduce weight of fireflies: https://graphicrants.blogspot.com/2013/12/tone-mapping.html
 		float exposure_gain = params.glow_exposure;
 #ifdef GLOW_USE_AUTO_EXPOSURE
 		float auto_exposure = texelFetch(source_auto_exposure, ivec2(0, 0), 0).r;
 		float exposure_denom = auto_exposure / max(params.glow_auto_exposure_scale, 1e-6);
 		exposure_gain /= (isnan(exposure_denom) || isinf(exposure_denom)) ? 1.0 : max(exposure_denom, 1e-6);
 #endif
-		tonemap_col = vec3(0.299, 0.587, 0.114) / max(params.glow_luminance_cap, 6.0);
+		tonemap_col = vec3(0.299, 0.587, 0.114) * (1.0 / max(params.glow_luminance_cap, 6.0));
 		for (int t = 0; t < 4; t++) {
 			vec4 sample_val = taps[t];
 			bvec3 bad = bvec3(isnan(sample_val.r) || isinf(sample_val.r), isnan(sample_val.g) || isinf(sample_val.g), isnan(sample_val.b) || isinf(sample_val.b));
 			sample_val.rgb = mix(clamp(sample_val.rgb, vec3(0.0), vec3(65504.0)), vec3(0.0), bad);
 			sample_val.rgb = clamp(sample_val.rgb * exposure_gain, vec3(0.0), vec3(65504.0));
-			taps[t] = sample_val / (1.0 + dot(sample_val.rgb, tonemap_col));
+			taps[t] = sample_val * (1.0 / (1.0 + dot(sample_val.rgb, tonemap_col)));
 		}
 	}
 	const float kernel[5] = { 0.2026, 0.1790, 0.1240, 0.0672, 0.0285 };
@@ -176,7 +177,7 @@ void main() {
 
 	if (is_first_pass) {
 		color.rgb = max(color.rgb, vec3(0.0));
-		color /= max(1.0 - dot(color.rgb, tonemap_col), 1e-5);
+		color *= 1.0 / max(1.0 - dot(color.rgb, tonemap_col), 1e-5);
 		color *= params.glow_strength;
 		float max_value = max(color.r, max(color.g, color.b));
 		float feedback = max(smoothstep(params.glow_hdr_threshold, params.glow_hdr_threshold + max(params.glow_hdr_scale, 1e-5), max_value), params.glow_bloom);
@@ -240,8 +241,7 @@ void main() {
 
 	float depth = texelFetch(source_color, pos + params.section.xy, 0).r;
 	depth = depth * 2.0 - 1.0;
-	depth = 2.0 * params.camera_z_near * params.camera_z_far / (params.camera_z_far + params.camera_z_near - depth * (params.camera_z_far - params.camera_z_near));
-	vec4 color = vec4(depth / params.camera_z_far);
+	vec4 color = vec4(2.0 * params.camera_z_near / (params.camera_z_far + params.camera_z_near - depth * (params.camera_z_far - params.camera_z_near)));
 
 	if (bool(params.flags & FLAG_FLIP_Y)) {
 		pos.y = params.section.w - pos.y - 1;

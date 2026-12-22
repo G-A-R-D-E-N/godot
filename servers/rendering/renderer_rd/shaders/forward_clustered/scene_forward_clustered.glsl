@@ -3096,12 +3096,10 @@ void fragment_shader(in SceneData scene_data) {
 					float depth_z = -vertex.z;
 					vec3 light_dir = directional_lights.data[i].direction;
 					vec3 base_normal_bias = geo_normal * (1.0 - max(0.0, dot(light_dir, -geo_normal)));
+					base_normal_bias -= light_dir * dot(light_dir, base_normal_bias);
 
 #define BIAS_FUNC(m_var, m_idx) \
-	m_var.xyz += light_dir * directional_lights.data[i].shadow_bias[m_idx]; \
-	vec3 normal_bias = base_normal_bias * directional_lights.data[i].shadow_normal_bias[m_idx]; \
-	normal_bias -= light_dir * dot(light_dir, normal_bias); \
-	m_var.xyz += normal_bias;
+	m_var.xyz += light_dir * directional_lights.data[i].shadow_bias[m_idx] + base_normal_bias * directional_lights.data[i].shadow_normal_bias[m_idx];
 
 					//version with soft shadows, more expensive
 					if (sc_use_directional_soft_shadows() && directional_lights.data[i].softshadow_angle > 0) {
@@ -3293,31 +3291,22 @@ void fragment_shader(in SceneData scene_data) {
 						vec4 uv_bounds = directional_shadow_pcf_bounds(pssm_coord.xy, split_ends, cascade, pcf_atlas_size, scene_data.directional_shadow_pixel_size);
 						shadow = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * blur_factor, pssm_coord, uv_bounds, scene_data.taa_frame_count);
 
-						if (directional_lights.data[i].blend_splits) {
-							float pssm_blend = 0.0;
-							if (depth_z < split_ends.x) {
-								pssm_blend = smoothstep(split_ends.x * 0.9, split_ends.x, depth_z);
-							} else if (depth_z < split_ends.y) {
-								pssm_blend = smoothstep(split_ends.y * 0.9, split_ends.y, depth_z);
-							} else if (depth_z < split_ends.z) {
-								pssm_blend = smoothstep(split_ends.z * 0.9, split_ends.z, depth_z);
-							}
-
+						uint last_cascade = split_ends.w > 0.0 ? 3u : (split_ends.y > 0.0 ? 1u : 0u);
+						if (directional_lights.data[i].blend_splits && cascade < last_cascade) {
+							float split_end = cascade == 0u ? split_ends.x : (cascade == 1u ? split_ends.y : split_ends.z);
+							float pssm_blend = smoothstep(split_end * 0.9, split_end, depth_z);
 							if (pssm_blend > 0.0) {
-								uint cascade2;
+								uint cascade2 = cascade + 1u;
 								vec4 v = vec4(vertex, 1.0);
-								if (depth_z < split_ends.x) {
+								if (cascade2 == 1u) {
 									BIAS_FUNC(v, 1)
 									pssm_coord = (directional_lights.data[i].shadow_matrix2 * v);
-									cascade2 = 1u;
-								} else if (depth_z < split_ends.y) {
+								} else if (cascade2 == 2u) {
 									BIAS_FUNC(v, 2)
 									pssm_coord = (directional_lights.data[i].shadow_matrix3 * v);
-									cascade2 = 2u;
 								} else {
 									BIAS_FUNC(v, 3)
 									pssm_coord = (directional_lights.data[i].shadow_matrix4 * v);
-									cascade2 = 3u;
 								}
 
 								pssm_coord /= pssm_coord.w;

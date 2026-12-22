@@ -127,9 +127,20 @@ layout(push_constant, std430) uniform Params {
 	uint pad2;
 } params;
 
-uint read_tri_index(uint p_byte_offset) {
-	uint word = packed_triangles.packed_bytes[p_byte_offset >> 2u];
-	return (word >> ((p_byte_offset & 3u) * 8u)) & 0xFFu;
+uvec3 read_tri_indices(uint p_base) {
+	uint w0 = packed_triangles.packed_bytes[p_base >> 2u];
+	uint rem = p_base & 3u;
+	if (rem == 0u) {
+		return uvec3(w0 & 0xFFu, (w0 >> 8u) & 0xFFu, (w0 >> 16u) & 0xFFu);
+	}
+	if (rem == 1u) {
+		return uvec3((w0 >> 8u) & 0xFFu, (w0 >> 16u) & 0xFFu, (w0 >> 24u) & 0xFFu);
+	}
+	uint w1 = packed_triangles.packed_bytes[(p_base >> 2u) + 1u];
+	if (rem == 2u) {
+		return uvec3((w0 >> 16u) & 0xFFu, (w0 >> 24u) & 0xFFu, w1 & 0xFFu);
+	}
+	return uvec3((w0 >> 24u) & 0xFFu, w1 & 0xFFu, (w1 >> 8u) & 0xFFu);
 }
 
 bool fetch_vis_payload(ivec2 p_pixel, out uint r_payload) {
@@ -176,7 +187,7 @@ float far_shadow_below(float p_angle, float p_center, float p_radius) {
 		return p_angle > p_center ? 1.0 : 0.0;
 	}
 	float x = clamp((p_angle - p_center) / p_radius, -1.0, 1.0);
-	return 0.5 + (x * sqrt(1.0 - x * x) + asin(x)) / 3.14159265;
+	return 0.5 + (x * sqrt(1.0 - x * x) + asin(x)) * (1.0 / 3.14159265);
 }
 
 float far_shadow_horizon(float p_height, float p_distance, float p_tan_elevation, float p_z) {
@@ -255,7 +266,7 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 		nb -= light_dir * dot(light_dir, nb);
 		v.xyz += nb;
 		vec4 coord = resolve_frame.shadow_matrices[c] * v;
-		coord /= coord.w;
+		coord.xyz *= (1.0 / coord.w);
 		if (all(greaterThanEqual(coord.xy, vec2(0.0))) && all(lessThanEqual(coord.xy, vec2(1.0)))) {
 			sh = texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy, coord.z));
 		}
@@ -304,11 +315,11 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, vec
 
 			float a = max(p_roughness * p_roughness, 0.02);
 			float a2 = a * a;
-			float d_denom = ndh * ndh * (a2 - 1.0) + 1.0;
-			float D = a2 / (3.14159265 * d_denom * d_denom + 1e-6);
+			float ndh2 = ndh * ndh;
+			float d_denom = max(1.0 - ndh2, 0.0) + ndh2 * a2;
 			float ggx_v = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
 			float ggx_l = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
-			float V = 0.5 / max(ggx_v + ggx_l, 1e-4);
+			float dv = (0.5 * a2) / ((3.14159265 * d_denom * d_denom + 1e-6) * max(ggx_v + ggx_l, 1e-4));
 
 			float f_hv = 1.0 - max(dot(h, v), 0.0);
 			float f_hv2 = f_hv * f_hv;
@@ -316,7 +327,7 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, vec
 			vec3 fresnel = f0 + (mix(vec3(sw), vec3(1.0), p_metallic) - f0) * f_hv5;
 			vec3 diffuse = (1.0 - p_metallic) * (1.0 - fresnel) * p_albedo * (1.0 / 3.14159265);
 
-			direct = (diffuse + fresnel * (D * V)) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
+			direct = (diffuse + fresnel * dv) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
 		}
 	}
 
@@ -389,9 +400,10 @@ void main() {
 
 	MeshletInstanceDesc inst = instance_descs.instances[cref.instance_index];
 	uint base = m.triangle_offset + tri_id * 3u;
-	ResidentVertex v0 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 0u)];
-	ResidentVertex v1 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 1u)];
-	ResidentVertex v2 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 2u)];
+	uvec3 tri_idx = read_tri_indices(base);
+	ResidentVertex v0 = resident_vertices.vertices[m.vertex_offset + tri_idx.x];
+	ResidentVertex v1 = resident_vertices.vertices[m.vertex_offset + tri_idx.y];
+	ResidentVertex v2 = resident_vertices.vertices[m.vertex_offset + tri_idx.z];
 
 	uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
 	VisbufMaterialDesc mat = material_table.materials[mat_idx];
@@ -448,7 +460,7 @@ void main() {
 				unpackUnorm4x8(v1.color_rgba8).rgb * bc.bary.y +
 				unpackUnorm4x8(v2.color_rgba8).rgb * bc.bary.z;
 		if ((mat.flags & 128u) != 0u) {
-			vc = mix(vc / 12.92, pow((vc + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), vc));
+			vc = mix(vc * (1.0 / 12.92), pow((vc + 0.055) * (1.0 / 1.055), vec3(2.4)), step(vec3(0.04045), vc));
 		}
 		albedo *= vc;
 	}
@@ -502,7 +514,8 @@ void main() {
 	roughness = clamp(sqrt(roughness * roughness + normal_var * 0.25), 0.04, 1.0);
 	metallic = clamp(metallic, 0.0, 1.0);
 
-	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, world_pos, view_dir, roughness, metallic, ao, mat.metallic_roughness_emissive.w);
+	vec3 clamped_albedo = clamp(albedo, vec3(0.0), vec3(1.0));
+	vec3 shaded = shade_pbr_surface(clamped_albedo, world_normal, world_pos, view_dir, roughness, metallic, ao, mat.metallic_roughness_emissive.w);
 	if (resolve_frame.fog_color_density.w > 0.0) {
 		float fog_amt = 0.0;
 		if (resolve_frame.fog_params.w > 0.0) {
@@ -538,6 +551,6 @@ void main() {
 		imageStore(out_velocity, pixel, vec4(velocity, 0.0, 0.0));
 	}
 	if ((params.output_flags & 4u) != 0u) {
-		imageStore(out_albedo, pixel, vec4(clamp(albedo, vec3(0.0), vec3(1.0)), metallic));
+		imageStore(out_albedo, pixel, vec4(clamped_albedo, metallic));
 	}
 }

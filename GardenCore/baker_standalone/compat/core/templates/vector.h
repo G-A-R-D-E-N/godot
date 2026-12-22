@@ -44,7 +44,7 @@ class Vector {
 public:
 	struct WriteProxy {
 		Vector *owner = nullptr;
-		T &operator[](int64_t p_idx) const { return (*owner)[p_idx]; }
+		T &operator[](int64_t p_idx) const { return owner->data[static_cast<size_t>(p_idx)]; }
 	};
 	WriteProxy write{ this };
 
@@ -81,6 +81,20 @@ public:
 		return OK;
 	}
 
+	void fill(const T &p_val) {
+		for (T &elem : data) {
+			elem = p_val;
+		}
+	}
+
+	void set(int64_t p_idx, const T &p_val) {
+		if (p_idx >= 0 && p_idx < size()) {
+			data[static_cast<size_t>(p_idx)] = p_val;
+		}
+	}
+
+	Vector duplicate() const { return *this; }
+
 	void clear() { data.clear(); }
 	void shrink_to_fit() { data.shrink_to_fit(); }
 	void push_back(const T &p_val) { data.push_back(p_val); }
@@ -88,6 +102,11 @@ public:
 
 	const T *ptr() const { return data.empty() ? nullptr : data.data(); }
 	T *ptrw() { return data.empty() ? nullptr : data.data(); }
+
+	const T *begin() const { return data.data(); }
+	const T *end() const { return data.data() + data.size(); }
+	T *begin() { return data.data(); }
+	T *end() { return data.data() + data.size(); }
 
 	const T &operator[](int64_t p_idx) const { return data[static_cast<size_t>(p_idx)]; }
 	T &operator[](int64_t p_idx) { return data[static_cast<size_t>(p_idx)]; }

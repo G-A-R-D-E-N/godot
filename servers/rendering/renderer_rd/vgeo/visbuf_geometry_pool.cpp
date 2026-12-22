@@ -156,18 +156,20 @@ static uint32_t _encode_oct_tan15(const Vector3 &p_v, float p_sign) {
 }
 
 static VisbufResidentVertexGpu _pack_vertex(const Vector3 *p_pos, const Vector3 *p_nrm, const float *p_tan, const Vector2 *p_uv, const Color *p_col, uint32_t p_idx) {
+	static const uint32_t DEFAULT_NORMAL_OCT = _encode_oct_snorm16(Vector3(0.0f, 1.0f, 0.0f));
+	static const uint32_t DEFAULT_TANGENT_OCT = _encode_oct_tan15(Vector3(1.0f, 0.0f, 0.0f), 1.0f);
 	VisbufResidentVertexGpu rv = {};
 	const Vector3 &pos = p_pos[p_idx];
 	rv.px = float(pos.x);
 	rv.py = float(pos.y);
 	rv.pz = float(pos.z);
-	rv.normal_oct = _encode_oct_snorm16(p_nrm ? p_nrm[p_idx] : Vector3(0.0f, 1.0f, 0.0f));
+	rv.normal_oct = p_nrm ? _encode_oct_snorm16(p_nrm[p_idx]) : DEFAULT_NORMAL_OCT;
 	rv.u = p_uv ? float(p_uv[p_idx].x) : 0.0f;
 	rv.v = p_uv ? float(p_uv[p_idx].y) : 0.0f;
 	if (p_tan) {
 		rv.tangent_oct_sign = _encode_oct_tan15(Vector3(p_tan[p_idx * 4 + 0], p_tan[p_idx * 4 + 1], p_tan[p_idx * 4 + 2]), p_tan[p_idx * 4 + 3]);
 	} else {
-		rv.tangent_oct_sign = _encode_oct_tan15(Vector3(1.0f, 0.0f, 0.0f), 1.0f);
+		rv.tangent_oct_sign = DEFAULT_TANGENT_OCT;
 	}
 	if (p_col) {
 		const Color &c = p_col[p_idx];
@@ -261,6 +263,16 @@ bool VisbufGeometryPool::register_surface(const RenderingServerTypes::SurfaceDat
 		return false;
 	}
 	r_meshlet_offset = meshlets.size();
+
+	uint32_t add_verts = 0;
+	uint32_t add_tri_bytes = 0;
+	for (uint32_t ci = 0; ci < dag.clusters.size(); ci++) {
+		add_verts += dag.clusters[ci].vertices.size();
+		add_tri_bytes += (dag.clusters[ci].triangles.size() + 3u) & ~3u;
+	}
+	vertices.reserve(vertices.size() + add_verts);
+	triangle_bytes.reserve(triangle_bytes.size() + add_tri_bytes);
+	meshlets.reserve(meshlets.size() + dag.clusters.size());
 
 	for (uint32_t ci = 0; ci < dag.clusters.size(); ci++) {
 		const VisbufClusterDag::Cluster &c = dag.clusters[ci];

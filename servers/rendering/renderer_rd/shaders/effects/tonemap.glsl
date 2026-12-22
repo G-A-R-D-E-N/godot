@@ -144,7 +144,7 @@ vec3 tonemap_filmic(vec3 color) {
 
 	vec3 color_tonemapped = ((color * (A * color + C * B) + D * E) / (color * (A * color + B) + D * F)) - E / F;
 
-	return color_tonemapped / params.tonemapper_params.x;
+	return color_tonemapped * (1.0 / params.tonemapper_params.x);
 }
 
 // Adapted from https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl
@@ -173,7 +173,7 @@ vec3 tonemap_aces(vec3 color) {
 	vec3 color_tonemapped = (color * (color + A) - B) / (color * (C * color + D) + E);
 	color_tonemapped *= odt_to_rgb;
 
-	return color_tonemapped / params.tonemapper_params.x;
+	return color_tonemapped * (1.0 / params.tonemapper_params.x);
 }
 
 // allenwp tonemapping curve; developed for use in the Godot game engine.
@@ -946,11 +946,9 @@ vec3 screen_space_dither(vec2 frag_coord, float bit_alignment_diviser) {
 	// Iestyn's RGB dither (7 asm instructions) from Portal 2 X360, slightly modified for VR.
 	// Removed the time component to avoid passing time into this shader.
 	vec3 dither = vec3(dot(vec2(171.0, 231.0), frag_coord));
-	dither.rgb = fract(dither.rgb / vec3(103.0, 71.0, 97.0));
+	dither.rgb = fract(dither.rgb * vec3(1.0 / 103.0, 1.0 / 71.0, 1.0 / 97.0));
 
-	// Subtract 0.5 to avoid slightly brightening the whole viewport.
-	// Use a dither strength of 100% rather than the 37.5% suggested by the original source.
-	return (dither.rgb - 0.5) / bit_alignment_diviser;
+	return (dither.rgb - 0.5) * (1.0 / bit_alignment_diviser);
 }
 
 float local_exposure_gain(vec3 p_unexposed, vec2 p_uv, float p_exposure) {

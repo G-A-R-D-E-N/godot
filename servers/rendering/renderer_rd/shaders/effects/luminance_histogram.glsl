@@ -81,11 +81,13 @@ void main() {
 		float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
 		if (!isnan(y)) {
 			uint weight = uint(WEIGHT_BASE);
-			if (params.center_weight > 0.0) {
+			float cw = clamp(params.center_weight, 0.0, 1.0);
+			if (cw > 0.0) {
+				float w = float(params.source_size.x);
 				float h = float(params.source_size.y);
-				vec2 d = (vec2(pos) + 0.5 - vec2(0.5 * float(params.source_size.x), CENTER_Y * h)) / h;
+				vec2 d = (vec2(pos) + 0.5 - vec2(0.5 * w, CENTER_Y * h)) * (1.0 / h);
 				float g = exp(-dot(d, d) * (1.0 / (2.0 * CENTER_SIGMA * CENTER_SIGMA)));
-				weight = uint(floor(WEIGHT_BASE * (1.0 + 3.0 * min(params.center_weight, 1.0) * g) + 0.5));
+				weight = uint(floor(WEIGHT_BASE * (1.0 + 3.0 * cw * g) + 0.5));
 			}
 			float p = 0.0;
 			if (isinf(y) && y > 0.0) {

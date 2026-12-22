@@ -6,14 +6,18 @@ bool source_depth_matches(vec4 p_previous, float p_expected) {
 }
 
 bool source_sample_valid(sampler2D p_previous_depth, vec4 p_reprojected, float p_view_depth, vec2 p_cell_count) {
-	vec2 uv = p_reprojected.xy / p_reprojected.w * 0.5 + 0.5;
-	if (p_reprojected.w <= 0.0 || any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
+	if (p_reprojected.w <= 0.0) {
+		return false;
+	}
+	vec2 uv = p_reprojected.xy * (0.5 / p_reprojected.w) + 0.5;
+	if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
 		return false;
 	}
 	float expected = p_reprojected.w * p_view_depth;
+	vec2 inv_cell_count = 1.0 / p_cell_count;
 	vec2 base = floor(uv * p_cell_count - 0.5) + 0.5;
 	for (int i = 0; i < 4; i++) {
-		if (source_depth_matches(textureGather(p_previous_depth, (base + vec2(i & 1, i >> 1)) / p_cell_count, 3), expected)) {
+		if (source_depth_matches(textureGather(p_previous_depth, (base + vec2(i & 1, i >> 1)) * inv_cell_count, 3), expected)) {
 			return true;
 		}
 	}
