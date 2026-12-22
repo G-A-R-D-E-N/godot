@@ -484,63 +484,6 @@ struct Basis {
 		return Quaternion((m02 + m20) / s, (m12 + m21) / s, s * static_cast<real_t>(0.25), (m10 - m01) / s).normalized();
 	}
 
-	real_t determinant() const {
-		return rows[0].x * (rows[1].y * rows[2].z - rows[2].y * rows[1].z) -
-				rows[1].x * (rows[0].y * rows[2].z - rows[2].y * rows[0].z) +
-				rows[2].x * (rows[0].y * rows[1].z - rows[1].y * rows[0].z);
-	}
-
-	void scale(const Vector3 &p_scale) {
-		rows[0] *= p_scale.x;
-		rows[1] *= p_scale.y;
-		rows[2] *= p_scale.z;
-	}
-
-	Vector3 get_scale_abs() const {
-		return Vector3(
-				Vector3(rows[0].x, rows[1].x, rows[2].x).length(),
-				Vector3(rows[0].y, rows[1].y, rows[2].y).length(),
-				Vector3(rows[0].z, rows[1].z, rows[2].z).length());
-	}
-
-	Vector3 get_scale() const {
-		const real_t det_sign = determinant() < static_cast<real_t>(0) ? static_cast<real_t>(-1) : static_cast<real_t>(1);
-		return get_scale_abs() * det_sign;
-	}
-
-	Quaternion get_rotation_quaternion() const {
-		Vector3 c0(rows[0].x, rows[1].x, rows[2].x);
-		Vector3 c1(rows[0].y, rows[1].y, rows[2].y);
-		Vector3 c2(rows[0].z, rows[1].z, rows[2].z);
-		const real_t l0 = c0.length();
-		const real_t l1 = c1.length();
-		const real_t l2 = c2.length();
-		c0 = (l0 > static_cast<real_t>(0)) ? (c0 / l0) : Vector3(1, 0, 0);
-		c1 = (l1 > static_cast<real_t>(0)) ? (c1 / l1) : Vector3(0, 1, 0);
-		c2 = (l2 > static_cast<real_t>(0)) ? (c2 / l2) : Vector3(0, 0, 1);
-		if (determinant() < static_cast<real_t>(0)) {
-			c0 = -c0;
-		}
-		const real_t m00 = c0.x, m01 = c1.x, m02 = c2.x;
-		const real_t m10 = c0.y, m11 = c1.y, m12 = c2.y;
-		const real_t m20 = c0.z, m21 = c1.z, m22 = c2.z;
-		const real_t trace = m00 + m11 + m22;
-		if (trace > static_cast<real_t>(0)) {
-			const real_t s = std::sqrt(trace + static_cast<real_t>(1)) * static_cast<real_t>(2);
-			return Quaternion((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, s * static_cast<real_t>(0.25)).normalized();
-		}
-		if (m00 > m11 && m00 > m22) {
-			const real_t s = std::sqrt(static_cast<real_t>(1) + m00 - m11 - m22) * static_cast<real_t>(2);
-			return Quaternion(s * static_cast<real_t>(0.25), (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s).normalized();
-		}
-		if (m11 > m22) {
-			const real_t s = std::sqrt(static_cast<real_t>(1) + m11 - m00 - m22) * static_cast<real_t>(2);
-			return Quaternion((m01 + m10) / s, s * static_cast<real_t>(0.25), (m12 + m21) / s, (m02 - m20) / s).normalized();
-		}
-		const real_t s = std::sqrt(static_cast<real_t>(1) + m22 - m00 - m11) * static_cast<real_t>(2);
-		return Quaternion((m02 + m20) / s, (m12 + m21) / s, s * static_cast<real_t>(0.25), (m10 - m01) / s).normalized();
-	}
-
 	bool operator==(const Basis &p_o) const {
 		return rows[0] == p_o.rows[0] && rows[1] == p_o.rows[1] && rows[2] == p_o.rows[2];
 	}
