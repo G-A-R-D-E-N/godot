@@ -45,24 +45,21 @@ namespace {
 struct CachedRadicleLibrary {
 	void *handle = nullptr;
 	RadicleAbi abi;
+
+	~CachedRadicleLibrary() {
+		if (handle != nullptr) {
+			OS *os = OS::get_singleton();
+			if (os != nullptr) {
+				os->close_dynamic_library(handle);
+			}
+			handle = nullptr;
+		}
+	}
 };
 
 struct RadicleAbiCache {
 	Mutex mutex;
-	std::unordered_map<std::string, std::unique_ptr<CachedRadicleLibrary>> libs;
-
-	~RadicleAbiCache() {
-		OS *os = OS::get_singleton();
-		if (os == nullptr) {
-			return;
-		}
-		for (auto &kv : libs) {
-			if (kv.second != nullptr && kv.second->handle != nullptr) {
-				os->close_dynamic_library(kv.second->handle);
-				kv.second->handle = nullptr;
-			}
-		}
-	}
+	std::unordered_map<std::string, std::shared_ptr<CachedRadicleLibrary>> libs;
 };
 
 RadicleAbiCache &get_abi_cache() {
@@ -170,8 +167,8 @@ bool verify_abi_version(RadicleAbi &r_abi, String &r_error) {
 
 } // namespace
 
-bool acquire_radicle_abi(const String &p_lib_path, const RadicleAbi *&r_abi, String &r_error) {
-	r_abi = nullptr;
+bool acquire_radicle_abi(const String &p_lib_path, std::shared_ptr<const RadicleAbi> &r_abi, String &r_error) {
+	r_abi.reset();
 	if (p_lib_path.is_empty()) {
 		r_error = "radicle_lib_path is empty";
 		return false;
@@ -190,7 +187,7 @@ bool acquire_radicle_abi(const String &p_lib_path, const RadicleAbi *&r_abi, Str
 	MutexLock lock(cache.mutex);
 	auto it = cache.libs.find(key);
 	if (it != cache.libs.end()) {
-		r_abi = &it->second->abi;
+		r_abi = std::shared_ptr<const RadicleAbi>(it->second, &it->second->abi);
 		return true;
 	}
 
@@ -203,7 +200,7 @@ bool acquire_radicle_abi(const String &p_lib_path, const RadicleAbi *&r_abi, Str
 		return false;
 	}
 
-	auto entry = std::make_unique<CachedRadicleLibrary>();
+	auto entry = std::make_shared<CachedRadicleLibrary>();
 	entry->handle = handle;
 	const bool ok = load_core_and_mesh_syms(os, handle, entry->abi, r_error) &&
 			load_skin_syms(os, handle, entry->abi, r_error) &&
@@ -214,12 +211,21 @@ bool acquire_radicle_abi(const String &p_lib_path, const RadicleAbi *&r_abi, Str
 		load_cell_view_syms(os, handle, entry->abi);
 	}
 	if (!ok) {
-		os->close_dynamic_library(handle);
 		return false;
 	}
 
-	r_abi = &entry->abi;
+	r_abi = std::shared_ptr<const RadicleAbi>(entry, &entry->abi);
 	cache.libs.emplace(key, std::move(entry));
+	return true;
+}
+
+bool acquire_radicle_abi(const String &p_lib_path, const RadicleAbi *&r_abi, String &r_error) {
+	std::shared_ptr<const RadicleAbi> shared_abi;
+	if (!acquire_radicle_abi(p_lib_path, shared_abi, r_error)) {
+		r_abi = nullptr;
+		return false;
+	}
+	r_abi = shared_abi.get();
 	return true;
 }
 
