@@ -75,8 +75,17 @@ void RenderingServerDefault::request_frame_drawn_callback(const Callable &p_call
 }
 
 void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
+	static const uint64_t garden_draw_stall_usec = []() -> uint64_t {
+		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+		if (env.is_empty()) {
+			return 0;
+		}
+		return 5000;
+	}();
+	const uint64_t gd_t0 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
 	RSG::rasterizer->begin_frame(frame_step);
+	const uint64_t gd_t1 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	TIMESTAMP_BEGIN()
 
@@ -94,26 +103,30 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 #endif // XR_DISABLED
 
 	GodotProfileZoneGrouped(_profile_zone, "scene->update");
-	RSG::scene->update(); //update scenes stuff before updating instances
+	RSG::scene->update();
+	const uint64_t gd_t2 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	GodotProfileZoneGrouped(_profile_zone, "canvas->update");
 	RSG::canvas->update();
 
 	frame_setup_time = double(OS::get_singleton()->get_ticks_usec() - time_usec) / 1000.0;
 
 	GodotProfileZoneGrouped(_profile_zone, "particles_storage->update_particles");
-	RSG::particles_storage->update_particles(); //need to be done after instances are updated (colliders and particle transforms), and colliders are rendered
+	RSG::particles_storage->update_particles();
 
 	GodotProfileZoneGrouped(_profile_zone, "scene->render_probes");
 	RSG::scene->render_probes();
+	const uint64_t gd_t3 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "viewport->draw_viewports");
 	RSG::viewport->draw_viewports(p_swap_buffers);
+	const uint64_t gd_t4 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "canvas_render->update");
 	RSG::canvas_render->update();
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->end_frame");
 	RSG::rasterizer->end_frame(p_swap_buffers);
+	const uint64_t gd_t5 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 #ifndef XR_DISABLED
 	if (xr_server != nullptr) {
@@ -132,6 +145,19 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 		callable_mp(this, &RenderingServerDefault::_run_post_draw_steps).call_deferred();
 	} else {
 		_run_post_draw_steps();
+	}
+	if (unlikely(garden_draw_stall_usec > 0)) {
+		const uint64_t gd_t6 = OS::get_singleton()->get_ticks_usec();
+		if ((gd_t6 - gd_t0) >= garden_draw_stall_usec) {
+			print_line(vformat("[GARDEN_DRAW_STALL] total=%.2fms begin=%.2fms scene_upd=%.2fms probes=%.2fms vp=%.2fms end=%.2fms post=%.2fms",
+					(double)(gd_t6 - gd_t0) * 0.001,
+					(double)(gd_t1 - gd_t0) * 0.001,
+					(double)(gd_t2 - gd_t1) * 0.001,
+					(double)(gd_t3 - gd_t2) * 0.001,
+					(double)(gd_t4 - gd_t3) * 0.001,
+					(double)(gd_t5 - gd_t4) * 0.001,
+					(double)(gd_t6 - gd_t5) * 0.001));
+		}
 	}
 
 	if (RSG::utilities->get_captured_timestamps_count()) {
