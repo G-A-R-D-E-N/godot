@@ -56,7 +56,7 @@ float plane_bias;
 
 float occluder_delta(int p_index, int p_offset, float p_start_depth, float p_depth_scale) {
 	float depth_delta = abs(p_start_depth - DepthData[p_index] * p_depth_scale);
-	if (plane_valid) {
+	if (plane_valid && depth_delta < 1.0) {
 		float raw_depth = RawDepthData[p_index];
 		float depth_on_plane = plane_base + dot(plane_gradient, SampleCenterData[p_index]);
 		float bias = plane_bias * depth_on_plane * clamp(float(p_offset) * (1.0 / PLANE_BIAS_RAMP_SAMPLES), PLANE_BIAS_RAMP_FLOOR, 1.0);
@@ -106,7 +106,7 @@ void organise_groups(vec4 light, in float converging, int group_id, ivec2 group_
 	// Bake direction into delta so caller can use: pixel_pos += out_delta (same as custom version)
 	float thread_step = float(thread_id ^ (converging > 0.0 ? (WAVE_SIZE - 1) : 0));
 
-	pixel_pos = mix(group_start, group_end, thread_step / float(WAVE_SIZE));
+	pixel_pos = mix(group_start, group_end, thread_step * (1.0 / float(WAVE_SIZE)));
 	pixel_distance = main_axis_start - thread_step;
 	group_delta = converging * (group_start - group_end);
 }
@@ -127,7 +127,7 @@ void organise_groups_orthogonal(vec4 light, int group_id, ivec2 group_offset, in
 	group_end = group_start + WAVE_SIZE * light.xy;
 
 	// Bake direction into delta so caller can use: pixel_pos += out_delta (same as custom version)
-	pixel_pos = mix(group_start, group_end, thread_id / float(WAVE_SIZE));
+	pixel_pos = mix(group_start, group_end, float(thread_id) * (1.0 / float(WAVE_SIZE)));
 	pixel_distance = thread_id;
 	group_delta = group_end - group_start;
 }
@@ -218,8 +218,10 @@ void main() {
 
 		int idx = (i * WAVE_SIZE) + thread_id;
 		DepthData[idx] = stored_depth;
-		RawDepthData[idx] = depths.x;
-		SampleCenterData[idx] = read_xy + 0.5;
+		if (params.plane_rejection) {
+			RawDepthData[idx] = depths.x;
+			SampleCenterData[idx] = read_xy + 0.5;
+		}
 		if (params.ray_confidence) {
 			if (all(greaterThanEqual(read_xy, vec2(0.0))) && all(lessThan(read_xy, vec2(params.screen_size)))) {
 				atomicMin(ScreenIndexFirst, idx);
@@ -250,14 +252,14 @@ void main() {
 	float safe_thickness_scale = max(depth_thickness_scale[0], 1e-6);
 	float depth_scale;
 	float start_depth = sampling_depth[0];
+	float inv_thickness_scale = 1.0 / (safe_thickness * safe_thickness_scale);
 	if (converging != 0) {
-		depth_scale = (1.0 / safe_thickness) * sample_distance[0] / safe_thickness_scale;
-		start_depth = (start_depth - light.z) / sample_distance[0];
-		start_depth = start_depth * depth_scale - Z_SIGN;
+		depth_scale = sample_distance[0] * inv_thickness_scale;
+		start_depth = (start_depth - light.z) * inv_thickness_scale - Z_SIGN;
 	} else {
 		// In orthogonal case it no longer makes sense to use sample distance in depth_scaling
 		// 10x is used because it looked best visually
-		depth_scale = (10.0 / safe_thickness) / safe_thickness_scale;
+		depth_scale = 10.0 * inv_thickness_scale;
 		start_depth = (start_depth - light.z * sample_distance[0]) * depth_scale - Z_SIGN;
 	}
 
@@ -293,7 +295,7 @@ void main() {
 	// Fade out samples — push distant shadow edge toward lit
 	for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
 		float depth_delta = occluder_delta(sample_index + i, i + 1, start_depth, depth_scale);
-		float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) / float(FADE_OUT_SAMPLES + 1) * 0.75;
+		float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) * (0.75 / float(FADE_OUT_SAMPLES + 1));
 		shadow_value[i & 3] = min(shadow_value[i & 3], depth_delta + fade_out);
 	}
 
