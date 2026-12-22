@@ -45,7 +45,8 @@ params;
 // Use an approximation of the Jacobian.
 float calcWeight(float u, float v) {
 	vec3 d = oct_to_vec3_with_border(vec2(u, v) * 0.5 + 0.5, params.border_size);
-	return 1.0 / pow(abs(d.z) + 1.0, 3.0);
+	float s = abs(d.z) + 1.0;
+	return 1.0 / (s * s * s);
 }
 
 void main() {
