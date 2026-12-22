@@ -2191,38 +2191,6 @@ void RenderingDeviceGraph::add_compute_list_uniform_set_prepare_for_use(RDD::Sha
 	instruction->set_index = set_index;
 }
 
-void RenderingDeviceGraph::add_compute_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage) {
-	DEV_ASSERT(p_tracker != nullptr);
-
-	p_tracker->reset_if_outdated(tracking_frame);
-
-	if (p_tracker->compute_list_index != compute_instruction_list.index) {
-		compute_instruction_list.command_trackers.push_back(p_tracker);
-		compute_instruction_list.command_tracker_usages.push_back(p_usage);
-		p_tracker->compute_list_index = compute_instruction_list.index;
-		p_tracker->compute_list_usage = p_usage;
-	}
-#ifdef DEV_ENABLED
-	else if (p_tracker->compute_list_usage != p_usage) {
-		ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same compute list. Compute list usage is %s and the requested usage is %s.", _usage_to_string(p_tracker->compute_list_usage), _usage_to_string(p_usage)));
-	}
-#endif
-}
-
-void RenderingDeviceGraph::add_compute_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages) {
-	DEV_ASSERT(p_trackers.size() == p_usages.size());
-
-	const uint32_t count = p_trackers.size();
-	ResourceTracker *const *trackers = p_trackers.ptr();
-	const ResourceUsage *usages = p_usages.ptr();
-	for (uint32_t i = 0; i < count; i++) {
-		if (i + 4 < count) {
-			RDG_PREFETCH(trackers[i + 4]);
-		}
-		add_compute_list_usage(trackers[i], usages[i]);
-	}
-}
-
 void RenderingDeviceGraph::add_compute_list_end() {
 	int32_t command_index;
 	uint32_t instruction_data_size = compute_instruction_list.data.size();
@@ -2466,36 +2434,6 @@ void RenderingDeviceGraph::add_draw_list_uniform_set_prepare_for_use(RDD::Shader
 	instruction->shader = p_shader;
 	instruction->uniform_set = p_uniform_set;
 	instruction->set_index = set_index;
-}
-
-void RenderingDeviceGraph::add_draw_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage) {
-	p_tracker->reset_if_outdated(tracking_frame);
-
-	if (p_tracker->draw_list_index != draw_instruction_list.index) {
-		draw_instruction_list.command_trackers.push_back(p_tracker);
-		draw_instruction_list.command_tracker_usages.push_back(p_usage);
-		p_tracker->draw_list_index = draw_instruction_list.index;
-		p_tracker->draw_list_usage = p_usage;
-	}
-#ifdef DEV_ENABLED
-	else if (p_tracker->draw_list_usage != p_usage) {
-		ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same draw list. Draw list usage is %s and the requested usage is %s.", _usage_to_string(p_tracker->draw_list_usage), _usage_to_string(p_usage)));
-	}
-#endif
-}
-
-void RenderingDeviceGraph::add_draw_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages) {
-	DEV_ASSERT(p_trackers.size() == p_usages.size());
-
-	const uint32_t count = p_trackers.size();
-	ResourceTracker *const *trackers = p_trackers.ptr();
-	const ResourceUsage *usages = p_usages.ptr();
-	for (uint32_t i = 0; i < count; i++) {
-		if (i + 4 < count) {
-			RDG_PREFETCH(trackers[i + 4]);
-		}
-		add_draw_list_usage(trackers[i], usages[i]);
-	}
 }
 
 void RenderingDeviceGraph::add_draw_list_end() {
