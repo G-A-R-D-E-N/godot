@@ -63,9 +63,25 @@ char *alloc_c_string(const std::string &p_str) {
 	return buf;
 }
 
-void set_result_json(char **r_result_json, const std::string &p_json) {
-	if (r_result_json != nullptr) {
-		*r_result_json = alloc_c_string(p_json);
+bool set_result_json(char **r_result_json, const std::string &p_json) {
+	if (r_result_json == nullptr) {
+		return true;
+	}
+	char *buf = alloc_c_string(p_json);
+	*r_result_json = buf;
+	return buf != nullptr;
+}
+
+void set_error_json_noexcept(char **r_result_json, const char *p_msg) noexcept {
+	if (r_result_json == nullptr) {
+		return;
+	}
+	*r_result_json = nullptr;
+	try {
+		const char *msg = (p_msg != nullptr) ? p_msg : "Unhandled exception";
+		set_result_json(r_result_json, make_error_json(msg));
+	} catch (...) {
+		*r_result_json = nullptr;
 	}
 }
 
@@ -338,10 +354,10 @@ int32_t garden_baker_pack_audio_batch(
 		Dictionary res = GardenBaker::execute_ba2_audio_batch(String::utf8(p_radicle_lib_path), ba2_paths, opts, writer);
 		return finalize_audio_writer(writer, res, r_result_json);
 	} catch (const std::exception &e) {
-		set_result_json(r_result_json, make_error_json(e.what()));
+		set_error_json_noexcept(r_result_json, e.what());
 		return 1;
 	} catch (...) {
-		set_result_json(r_result_json, make_error_json("Unhandled exception in garden_baker_pack_audio_batch"));
+		set_error_json_noexcept(r_result_json, "Unhandled exception in garden_baker_pack_audio_batch");
 		return 1;
 	}
 }
@@ -367,10 +383,10 @@ int32_t garden_baker_pack_resources_batch(
 		const Dictionary res = GardenBaker::execute_gpak_batch_v1(entries, out_path, make_gpak_options_dict(p_options));
 		return finalize_gpak_batch_result(res, out_path, r_out_bytes, r_out_size, r_result_json);
 	} catch (const std::exception &e) {
-		set_result_json(r_result_json, make_error_json(e.what()));
+		set_error_json_noexcept(r_result_json, e.what());
 		return 1;
 	} catch (...) {
-		set_result_json(r_result_json, make_error_json("Unhandled exception in garden_baker_pack_resources_batch"));
+		set_error_json_noexcept(r_result_json, "Unhandled exception in garden_baker_pack_resources_batch");
 		return 1;
 	}
 }
@@ -394,10 +410,10 @@ int32_t garden_baker_pack_animations_v1(
 		const Dictionary res = GardenBaker::execute_animation_batch_to_gpak_v1(entries, out_path, make_gpak_options_dict(p_options));
 		return finalize_gpak_batch_result(res, out_path, r_out_bytes, r_out_size, r_result_json);
 	} catch (const std::exception &e) {
-		set_result_json(r_result_json, make_error_json(e.what()));
+		set_error_json_noexcept(r_result_json, e.what());
 		return 1;
 	} catch (...) {
-		set_result_json(r_result_json, make_error_json("Unhandled exception in garden_baker_pack_animations_v1"));
+		set_error_json_noexcept(r_result_json, "Unhandled exception in garden_baker_pack_animations_v1");
 		return 1;
 	}
 }
@@ -421,13 +437,15 @@ int32_t garden_baker_compile_animations_v1(
 		opts["max_threads"] = p_max_threads;
 		opts["compress_resource"] = (p_compress_resource != 0);
 		const Dictionary res = GardenBaker::execute_animation_clips_compile_v1(entries, opts);
-		set_result_json(r_result_json, build_compile_animations_json(res));
+		if (!set_result_json(r_result_json, build_compile_animations_json(res))) {
+			return static_cast<int32_t>(ERR_OUT_OF_MEMORY);
+		}
 		return bool(res.get("ok", false)) ? 0 : 1;
 	} catch (const std::exception &e) {
-		set_result_json(r_result_json, make_error_json(e.what()));
+		set_error_json_noexcept(r_result_json, e.what());
 		return 1;
 	} catch (...) {
-		set_result_json(r_result_json, make_error_json("Unhandled exception in garden_baker_compile_animations_v1"));
+		set_error_json_noexcept(r_result_json, "Unhandled exception in garden_baker_compile_animations_v1");
 		return 1;
 	}
 }

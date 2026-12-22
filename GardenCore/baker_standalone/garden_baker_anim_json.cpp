@@ -32,9 +32,15 @@
 
 #include "garden_baker_json.h"
 
+#include <cmath>
+#include <limits>
+
 namespace GardenBakerCApi {
 
 namespace {
+
+// Matches ANIM_LOOP_MAX in GardenCore/baker/baker_anim_gpak.cpp.
+constexpr int64_t ANIM_CLIP_LOOP_MAX = 2;
 
 bool is_json_number(const Variant &p_val) {
 	return p_val.get_type() == Variant::INT || p_val.get_type() == Variant::FLOAT;
@@ -109,23 +115,55 @@ bool json_to_vec4_array(const Variant &p_val, const char *p_field, PackedVector4
 	return true;
 }
 
-bool copy_numeric_field(const Dictionary &p_src, Dictionary &r_dst, const char *p_field, std::string &r_err) {
+bool copy_length_field(const Dictionary &p_src, Dictionary &r_dst, std::string &r_err) {
+	if (!p_src.has("length")) {
+		return true;
+	}
+	const Variant val = p_src["length"];
+	if (!is_json_number(val)) {
+		r_err = "length must be a number";
+		return false;
+	}
+	const double len = double(val);
+	if (!std::isfinite(len) || len < 0.0 || len > static_cast<double>(std::numeric_limits<float>::max())) {
+		r_err = "Animation clip length must be finite and within non-negative float range";
+		return false;
+	}
+	r_dst["length"] = val;
+	return true;
+}
+
+bool copy_bounded_int_field(const Dictionary &p_src, Dictionary &r_dst, const char *p_field, int64_t p_min, int64_t p_max, std::string &r_err) {
 	if (!p_src.has(p_field)) {
 		return true;
 	}
 	const Variant val = p_src[p_field];
-	if (!is_json_number(val)) {
-		r_err = std::string(p_field) + " must be a number";
-		return false;
+	if (val.get_type() == Variant::INT) {
+		const int64_t iv = int64_t(val);
+		if (iv < p_min || iv > p_max) {
+			r_err = std::string("Animation clip ") + p_field + " must be an integer in range";
+			return false;
+		}
+		r_dst[p_field] = iv;
+		return true;
 	}
-	r_dst[p_field] = val;
-	return true;
+	if (val.get_type() == Variant::FLOAT) {
+		const double dv = double(val);
+		if (!std::isfinite(dv) || dv != std::floor(dv) || dv < static_cast<double>(p_min) || dv > static_cast<double>(p_max)) {
+			r_err = std::string("Animation clip ") + p_field + " must be an integer in range";
+			return false;
+		}
+		r_dst[p_field] = static_cast<int64_t>(dv);
+		return true;
+	}
+	r_err = std::string(p_field) + " must be a number";
+	return false;
 }
 
 bool normalize_clip_dict(const Dictionary &p_src, Dictionary &r_dst, std::string &r_err) {
-	if (!copy_numeric_field(p_src, r_dst, "length", r_err) ||
-			!copy_numeric_field(p_src, r_dst, "key_count", r_err) ||
-			!copy_numeric_field(p_src, r_dst, "loop_mode", r_err)) {
+	if (!copy_length_field(p_src, r_dst, r_err) ||
+			!copy_bounded_int_field(p_src, r_dst, "key_count", 1, std::numeric_limits<int32_t>::max(), r_err) ||
+			!copy_bounded_int_field(p_src, r_dst, "loop_mode", 0, ANIM_CLIP_LOOP_MAX, r_err)) {
 		return false;
 	}
 	if (p_src.has("meta")) {

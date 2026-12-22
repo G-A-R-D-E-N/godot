@@ -29,10 +29,12 @@
 /**************************************************************************/
 
 #include "compat_win_utf8.h"
+#include "core/io/file_access.h"
 #include "core/os/os.h"
 
 #include <chrono>
 #include <cstring>
+#include <string>
 
 #if !defined(_WIN32)
 #include <dlfcn.h>
@@ -80,7 +82,12 @@ Error OS::open_dynamic_library(const String &p_path, void *&r_library_handle, GD
 	return OK;
 #else
 	(void)p_data;
-	void *handle = dlopen(p_path.std_string().c_str(), RTLD_NOW | RTLD_LOCAL);
+	std::string path = p_path.std_string();
+	if (!path.empty() && path[0] != '/' && path.find('/') == std::string::npos && FileAccess::exists(p_path)) {
+		// dlopen searches library paths when given a bare filename; restore "./" so relative files resolve from cwd.
+		path.insert(0, "./");
+	}
+	void *handle = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
 	if (handle == nullptr) {
 		return ERR_CANT_OPEN;
 	}

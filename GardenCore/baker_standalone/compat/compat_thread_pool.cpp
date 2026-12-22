@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <exception>
 #include <thread>
 #include <vector>
 
@@ -85,26 +86,60 @@ WorkerThreadPool::GroupID WorkerThreadPool::add_native_group_task(
 		return gid;
 	}
 	std::atomic<int> cursor{ 0 };
+	std::atomic<bool> failed{ false };
+	std::vector<std::exception_ptr> errors(static_cast<size_t>(worker_count));
 	std::vector<std::thread> threads;
 	threads.reserve(static_cast<size_t>(worker_count - 1));
-	auto run = [&]() {
-		const GroupID prev = tls_caller_group_id;
-		tls_caller_group_id = gid;
-		while (true) {
-			const int idx = cursor.fetch_add(1, std::memory_order_relaxed);
-			if (idx >= p_elements) {
-				break;
+	struct JoinGuard {
+		std::vector<std::thread> &threads;
+		void join_all() noexcept {
+			for (std::thread &th : threads) {
+				if (th.joinable()) {
+					th.join();
+				}
 			}
-			p_func(p_userdata, static_cast<uint32_t>(idx));
 		}
-		tls_caller_group_id = prev;
+		~JoinGuard() { join_all(); }
+	} join_guard{ threads };
+	auto run = [&](size_t p_worker_idx) noexcept {
+		struct TlsGroupGuard {
+			GroupID prev;
+			~TlsGroupGuard() { tls_caller_group_id = prev; }
+		} tls_guard{ tls_caller_group_id };
+		tls_caller_group_id = gid;
+		try {
+			while (!failed.load(std::memory_order_relaxed)) {
+				const int idx = cursor.fetch_add(1, std::memory_order_relaxed);
+				if (idx >= p_elements) {
+					break;
+				}
+				p_func(p_userdata, static_cast<uint32_t>(idx));
+			}
+		} catch (...) {
+			errors[p_worker_idx] = std::current_exception();
+			failed.store(true, std::memory_order_relaxed);
+		}
 	};
-	for (int t = 1; t < worker_count; t++) {
-		threads.emplace_back(run);
+	std::exception_ptr spawn_error;
+	try {
+		for (int t = 1; t < worker_count; t++) {
+			threads.emplace_back(run, static_cast<size_t>(t));
+		}
+	} catch (...) {
+		failed.store(true, std::memory_order_relaxed);
+		spawn_error = std::current_exception();
 	}
-	run();
-	for (std::thread &th : threads) {
-		th.join();
+	if (!spawn_error) {
+		run(0);
+	}
+	join_guard.join_all();
+	if (spawn_error) {
+		std::rethrow_exception(spawn_error);
+	}
+	for (const std::exception_ptr &err : errors) {
+		if (err) {
+			std::rethrow_exception(err);
+		}
 	}
 	return gid;
 }

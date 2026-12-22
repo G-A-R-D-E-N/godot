@@ -317,6 +317,18 @@ bool GpakWriter::_try_dedup_locked(const BlobKey &p_key, const String &p_virtual
 	if (it == chunk_dedup.end()) {
 		return false;
 	}
+	if (max_chunk_bytes > 0 && !chunk_entries.empty() && chunk_path_to_entry.find(p_virtual_path) == chunk_path_to_entry.end()) {
+		const uint64_t aligned_pos = gpak_align_up_8(current_data_pos);
+		const uint64_t projected_toc = gpak_estimate_toc_bytes(
+				static_cast<uint64_t>(chunk_blobs.size()),
+				static_cast<uint64_t>(chunk_entries.size()) + 1ULL,
+				chunk_string_bytes + static_cast<uint64_t>(p_path_utf8.length()));
+		uint64_t projected_total = 0;
+		if (!gpak_checked_add(aligned_pos, projected_toc, projected_total) || projected_total > max_chunk_bytes) {
+			// Fall through so _write_prepared_blob_locked commits and opens a new chunk before recording this entry.
+			return false;
+		}
+	}
 	total_dedup_bytes_saved += p_key.uncompressed_size;
 	total_uncompressed_bytes += p_key.uncompressed_size;
 	_record_entry_locked(p_virtual_path, p_path_utf8, p_path_hash, it->second);
