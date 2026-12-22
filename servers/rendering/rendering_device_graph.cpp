@@ -443,6 +443,7 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		resource_tracker->usage_index = i;
 	}
 
+	const BitField<RDD::PipelineStageBits> self_stages = r_command->self_stages;
 	for (uint32_t i = 0; i < p_resource_count; i++) {
 		if (i + 4 < p_resource_count) {
 			RDG_PREFETCH(p_resource_trackers[i + 4]);
@@ -454,8 +455,8 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		bool is_resource_a_slice = resource_tracker->parent != nullptr;
 		if (likely(!is_resource_a_slice && resource_tracker->dirty_shared_list == nullptr && !write_usage && resource_tracker->usage == new_resource_usage && resource_tracker->write_command_or_list_index < 0)) {
 			resource_tracker->usage_access = new_usage_access;
-			resource_tracker->usage_stages = r_command->self_stages;
-			resource_tracker->current_frame_stages = resource_tracker->current_frame_stages | r_command->self_stages;
+			resource_tracker->usage_stages = self_stages;
+			resource_tracker->current_frame_stages = resource_tracker->current_frame_stages | self_stages;
 			if (!resource_tracker->previous_frame_stages.is_empty()) {
 				r_command->previous_stages = r_command->previous_stages | resource_tracker->previous_frame_stages;
 				resource_tracker->previous_frame_stages.clear();
@@ -2190,32 +2191,6 @@ void RenderingDeviceGraph::add_compute_list_uniform_set_prepare_for_use(RDD::Sha
 	instruction->set_index = set_index;
 }
 
-void RenderingDeviceGraph::add_compute_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage) {
-	DEV_ASSERT(p_tracker != nullptr);
-
-	p_tracker->reset_if_outdated(tracking_frame);
-
-	if (p_tracker->compute_list_index != compute_instruction_list.index) {
-		compute_instruction_list.command_trackers.push_back(p_tracker);
-		compute_instruction_list.command_tracker_usages.push_back(p_usage);
-		p_tracker->compute_list_index = compute_instruction_list.index;
-		p_tracker->compute_list_usage = p_usage;
-	}
-#ifdef DEV_ENABLED
-	else if (p_tracker->compute_list_usage != p_usage) {
-		ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same compute list. Compute list usage is %s and the requested usage is %s.", _usage_to_string(p_tracker->compute_list_usage), _usage_to_string(p_usage)));
-	}
-#endif
-}
-
-void RenderingDeviceGraph::add_compute_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages) {
-	DEV_ASSERT(p_trackers.size() == p_usages.size());
-
-	for (uint32_t i = 0; i < p_trackers.size(); i++) {
-		add_compute_list_usage(p_trackers[i], p_usages[i]);
-	}
-}
-
 void RenderingDeviceGraph::add_compute_list_end() {
 	int32_t command_index;
 	uint32_t instruction_data_size = compute_instruction_list.data.size();
@@ -2459,30 +2434,6 @@ void RenderingDeviceGraph::add_draw_list_uniform_set_prepare_for_use(RDD::Shader
 	instruction->shader = p_shader;
 	instruction->uniform_set = p_uniform_set;
 	instruction->set_index = set_index;
-}
-
-void RenderingDeviceGraph::add_draw_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage) {
-	p_tracker->reset_if_outdated(tracking_frame);
-
-	if (p_tracker->draw_list_index != draw_instruction_list.index) {
-		draw_instruction_list.command_trackers.push_back(p_tracker);
-		draw_instruction_list.command_tracker_usages.push_back(p_usage);
-		p_tracker->draw_list_index = draw_instruction_list.index;
-		p_tracker->draw_list_usage = p_usage;
-	}
-#ifdef DEV_ENABLED
-	else if (p_tracker->draw_list_usage != p_usage) {
-		ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same draw list. Draw list usage is %s and the requested usage is %s.", _usage_to_string(p_tracker->draw_list_usage), _usage_to_string(p_usage)));
-	}
-#endif
-}
-
-void RenderingDeviceGraph::add_draw_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages) {
-	DEV_ASSERT(p_trackers.size() == p_usages.size());
-
-	for (uint32_t i = 0; i < p_trackers.size(); i++) {
-		add_draw_list_usage(p_trackers[i], p_usages[i]);
-	}
 }
 
 void RenderingDeviceGraph::add_draw_list_end() {
