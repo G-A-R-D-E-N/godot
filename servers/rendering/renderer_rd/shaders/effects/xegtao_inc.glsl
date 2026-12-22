@@ -184,6 +184,11 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 	vec4 edgesLRTB = XeGTAO_CalculateEdges(viewspaceZ, pixLZ, pixRZ, pixTZ, pixBZ);
 	outWorkingEdges = XeGTAO_PackEdges(edgesLRTB);
+	const float raw_sky_z = abs(consts.DepthUnpackConsts.y) > 1e-6 ? XeGTAO_ScreenSpaceToViewSpaceDepth(0.0, consts) : 65504.0;
+	if (viewspaceZ >= clamp(raw_sky_z, 0.0, 65504.0) * 0.999) {
+		outWorkingAOTerm = XeGTAO_OutputWorkingTerm(1.0, viewspaceNormal);
+		return;
+	}
 
 	viewspaceZ *= 0.99999;
 
@@ -224,6 +229,8 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 		visibility += clamp((10.0 - screenspaceRadius) * 0.01, 0.0, 1.0) * 0.5;
 
 		const float minS = pixelTooCloseThreshold / screenspaceRadius;
+		const bool pow2_dist = (sampleDistributionPower == 2.0);
+		const bool no_thin_comp = (consts.ThinOccluderCompensation == 0.0);
 
 		for (float slice = 0.0; slice < sliceCount; slice++) {
 			float sliceK = (slice + noiseSlice) * inv_slices;
@@ -262,7 +269,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 				float s = (stepIndex + stepNoise) * inv_steps;
 
-				s = pow(s, sampleDistributionPower);
+				s = pow2_dist ? (s * s) : pow(s, sampleDistributionPower);
 
 				s += minS;
 
@@ -286,13 +293,22 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 				vec3 sampleDelta1 = (samplePos1 - pixCenterPos);
 				float xy_sq0 = dot(sampleDelta0.xy, sampleDelta0.xy);
 				float xy_sq1 = dot(sampleDelta1.xy, sampleDelta1.xy);
-				float inv_dist0 = inversesqrt(max(xy_sq0 + sampleDelta0.z * sampleDelta0.z, 1e-12));
-				float inv_dist1 = inversesqrt(max(xy_sq1 + sampleDelta1.z * sampleDelta1.z, 1e-12));
+				float dist_sq0 = xy_sq0 + sampleDelta0.z * sampleDelta0.z;
+				float dist_sq1 = xy_sq1 + sampleDelta1.z * sampleDelta1.z;
+				float inv_dist0 = inversesqrt(max(dist_sq0, 1e-12));
+				float inv_dist1 = inversesqrt(max(dist_sq1, 1e-12));
 
-				float z_thin0 = sampleDelta0.z * thin_scale;
-				float z_thin1 = sampleDelta1.z * thin_scale;
-				float falloffBase0 = sqrt(xy_sq0 + z_thin0 * z_thin0);
-				float falloffBase1 = sqrt(xy_sq1 + z_thin1 * z_thin1);
+				float falloffBase0;
+				float falloffBase1;
+				if (no_thin_comp) {
+					falloffBase0 = dist_sq0 * inv_dist0;
+					falloffBase1 = dist_sq1 * inv_dist1;
+				} else {
+					float z_thin0 = sampleDelta0.z * thin_scale;
+					float z_thin1 = sampleDelta1.z * thin_scale;
+					falloffBase0 = sqrt(xy_sq0 + z_thin0 * z_thin0);
+					falloffBase1 = sqrt(xy_sq1 + z_thin1 * z_thin1);
+				}
 				float weight0 = clamp(falloffBase0 * falloffMul + falloffAdd, 0.0, 1.0);
 				float weight1 = clamp(falloffBase1 * falloffMul + falloffAdd, 0.0, 1.0);
 
