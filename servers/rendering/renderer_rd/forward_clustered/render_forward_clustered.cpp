@@ -2081,7 +2081,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		});
 
 		_render_shadow_process();
-		static const bool shadow_dbg = OS::get_singleton()->has_environment("GARDEN_SHADOW_DEBUG");
+		static const bool shadow_dbg = getenv("GARDEN_SHADOW_DEBUG") != nullptr;
 		if (unlikely(shadow_dbg)) {
 			static uint32_t dbg_frame = 0;
 			if ((dbg_frame++ % 60u) == 0u) {
