@@ -178,7 +178,7 @@ void RenderForwardClustered::_finalize_unified_hiz(RenderDataRD *p_render_data, 
 	}
 }
 
-bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch) {
+bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch, uint32_t &r_vb_inst_idx, uint32_t &r_vb_inst_key) {
 	if ((p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) || !p_inst->mesh_instance.is_null() || (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES)) {
 		return false;
 	}
@@ -211,7 +211,7 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 		}
 		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id);
 	} else {
-		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id);
+		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id, &r_vb_inst_idx, &r_vb_inst_key);
 	}
 	if (submitted) {
 		visbuf_submitted_surfaces.push_back(p_surf);

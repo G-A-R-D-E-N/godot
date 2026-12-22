@@ -2587,7 +2587,6 @@ void MaterialStorage::material_set_shader(RID p_material, RID p_shader) {
 	ERR_FAIL_NULL(material);
 	garden_ray_scene_material_changed(p_material);
 	material->visbuf_version++;
-	visbuf_material_epoch.fetch_add(1, std::memory_order_relaxed);
 
 	if (material->data) {
 		memdelete(material->data);
@@ -2667,7 +2666,9 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 		}
 	}
 	material->visbuf_version++;
-	visbuf_material_epoch.fetch_add(1, std::memory_order_relaxed);
+	if (material->data) {
+		material->data->visbuf_mat_epoch = 0;
+	}
 	garden_ray_scene_material_changed(p_material);
 
 	if (material->shader && material->shader->data) { //shader is valid

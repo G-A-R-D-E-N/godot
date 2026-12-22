@@ -1177,6 +1177,8 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		}
 		static constexpr uint32_t VB_SKIP = GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA | GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS | GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_BACK_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
 		const bool vb_inst_ok = visbuf_live && !debug_overdraw && !uses_lightmap && !(p_using_motion_pass && uses_motion) && (fade_alpha >= FADE_ALPHA_PASS_THRESHOLD || inst->dithered_fade_cache);
+		uint32_t vb_inst_idx = UINT32_MAX;
+		uint32_t vb_inst_key = UINT32_MAX;
 
 		while (surf) {
 			surf->sort.uses_forward_gi = 0;
@@ -1186,7 +1188,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			bool visbuf_tried = false;
 			if (vb_inst_ok && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && (surf->flags & (VB_SKIP | (p_using_motion_pass ? GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR : 0u))) == 0) {
 				visbuf_tried = true;
-				if (_try_submit_visbuf_surface(inst, surf, fade_alpha, mesh_storage, visbuf_epoch)) {
+				if (_try_submit_visbuf_surface(inst, surf, fade_alpha, mesh_storage, visbuf_epoch, vb_inst_idx, vb_inst_key)) {
 					surf->sort.lod_index = 0;
 					surf->sort.depth_layer = depth_layer;
 					surf->color_pass_inclusion_mask = 0;
@@ -1238,7 +1240,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				}
 
 				if (!force_alpha && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
-					if (!visbuf_live || visbuf_tried || !_try_submit_visbuf_surface(inst, surf, fade_alpha, mesh_storage, visbuf_epoch)) {
+					if (!visbuf_live || visbuf_tried || !_try_submit_visbuf_surface(inst, surf, fade_alpha, mesh_storage, visbuf_epoch, vb_inst_idx, vb_inst_key)) {
 						rl->add_element(surf);
 					}
 				}

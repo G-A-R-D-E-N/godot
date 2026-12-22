@@ -569,26 +569,39 @@ uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid, bool p_uses_ve
 	return singleton ? singleton->material_table.get_or_register_material(p_material_rid, p_uses_vertex, p_alpha_clip) : UINT32_MAX;
 }
 
-bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip, uint32_t p_cached_mat_id) {
+bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip, uint32_t p_cached_mat_id, uint32_t *r_inst_idx, uint32_t *r_inst_key) {
 	if (!singleton || p_meshlet_count == 0) {
 		return false;
 	}
-	if (singleton->pending_instances.size() >= MAX_LIVE_INSTANCES || singleton->pending_cluster_total + p_meshlet_count > MAX_LIVE_CLUSTERS) {
+	if (singleton->pending_cluster_total + p_meshlet_count > MAX_LIVE_CLUSTERS) {
 		return false;
 	}
 	const uint32_t mat_id = (p_cached_mat_id != UINT32_MAX) ? p_cached_mat_id : singleton->material_table.get_or_register_material(p_material_rid, false, p_alpha_clip);
 	if (mat_id == UINT32_MAX) {
 		return false;
 	}
-	const uint32_t inst_idx = singleton->pending_instances.size();
-	PendingInstanceDescGpu idesc = {};
-	_store_transform_col_major(p_xform, idesc.model_matrix);
-	idesc.scale_and_flags[0] = _basis_max_scale(p_xform.basis);
-	idesc.scale_and_flags[1] = p_double_sided ? 1.0f : 0.0f;
-	idesc.scale_and_flags[2] = CLAMP(p_fade_alpha, 0.0f, 1.0f);
 	const uint32_t hw_flags = (p_alpha_clip ? 1u : 0u) | (singleton->material_table.material_has_depth_offset(mat_id) ? 2u : 0u);
-	idesc.scale_and_flags[3] = float(hw_flags);
-	singleton->pending_instances.push_back(idesc);
+	const uint32_t inst_key = (p_double_sided ? 1u : 0u) | (hw_flags << 1u);
+	uint32_t inst_idx = UINT32_MAX;
+	if (r_inst_idx && r_inst_key && *r_inst_idx != UINT32_MAX && *r_inst_key == inst_key) {
+		inst_idx = *r_inst_idx;
+	} else {
+		if (singleton->pending_instances.size() >= MAX_LIVE_INSTANCES) {
+			return false;
+		}
+		inst_idx = singleton->pending_instances.size();
+		PendingInstanceDescGpu idesc = {};
+		_store_transform_col_major(p_xform, idesc.model_matrix);
+		idesc.scale_and_flags[0] = _basis_max_scale(p_xform.basis);
+		idesc.scale_and_flags[1] = p_double_sided ? 1.0f : 0.0f;
+		idesc.scale_and_flags[2] = CLAMP(p_fade_alpha, 0.0f, 1.0f);
+		idesc.scale_and_flags[3] = float(hw_flags);
+		singleton->pending_instances.push_back(idesc);
+		if (r_inst_idx && r_inst_key && *r_inst_idx == UINT32_MAX) {
+			*r_inst_idx = inst_idx;
+			*r_inst_key = inst_key;
+		}
+	}
 	singleton->pending_surfaces.push_back({ p_meshlet_offset, inst_idx, p_meshlet_count, mat_id });
 	singleton->pending_cluster_total += p_meshlet_count;
 	singleton->pending_surface_count++;
@@ -597,6 +610,14 @@ bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_m
 
 bool VisbufPass::has_live_submissions() {
 	return singleton && !singleton->pending_surfaces.is_empty();
+}
+
+uint32_t VisbufPass::get_live_pending_surfaces_count() {
+	return singleton ? singleton->pending_surfaces.size() : 0u;
+}
+
+uint32_t VisbufPass::get_live_pending_instances_count() {
+	return singleton ? singleton->pending_instances.size() : 0u;
 }
 
 bool VisbufPass::is_hw_rop_active() {

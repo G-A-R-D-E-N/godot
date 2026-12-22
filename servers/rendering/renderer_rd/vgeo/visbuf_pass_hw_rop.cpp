@@ -221,8 +221,8 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 	if (singleton->pending_instances.size() + p_inst_count > MAX_LIVE_INSTANCES || singleton->pending_cluster_total + total_clusters > MAX_LIVE_CLUSTERS) {
 		return false;
 	}
-	const uint32_t mat_id = (p_cached_mat_id != UINT32_MAX) ? p_cached_mat_id : singleton->material_table.get_or_register_material(p_material_rid);
-	if (mat_id == UINT32_MAX) {
+	const uint32_t mat_id = (p_cached_mat_id != UINT32_MAX) ? p_cached_mat_id : singleton->material_table.get_or_register_material(p_material_rid, false, p_alpha_clip);
+	if (mat_id == UINT32_MAX || !singleton->material_table.is_material_bindless_ready(mat_id, p_alpha_clip)) {
 		return false;
 	}
 	const float clamped_fade = CLAMP(p_fade_alpha, 0.0f, 1.0f);
@@ -282,7 +282,8 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 		const float sx2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
 		const float sy2 = m[4] * m[4] + m[5] * m[5] + m[6] * m[6];
 		const float sz2 = m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
-		dst_inst[i].scale_and_flags[0] = MAX(Math::sqrt(MAX(MAX(sx2, sy2), sz2)), 1e-4f);
+		const float max_s2 = MAX(MAX(sx2, sy2), sz2);
+		dst_inst[i].scale_and_flags[0] = (Math::abs(max_s2 - 1.0f) < 1e-4f) ? 1.0f : MAX(Math::sqrt(max_s2), 1e-4f);
 		dst_inst[i].scale_and_flags[1] = ds_flag;
 		dst_inst[i].scale_and_flags[2] = clamped_fade;
 		dst_inst[i].scale_and_flags[3] = clip_flag;

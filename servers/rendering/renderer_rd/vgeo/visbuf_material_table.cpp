@@ -383,8 +383,7 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 }
 
 void VisbufMaterialTable::begin_frame() {
-	MaterialStorage *ms = MaterialStorage::get_singleton();
-	const uint64_t cur_epoch = (ms ? ms->get_visbuf_material_epoch() : 0u) + reclaim_epoch;
+	const uint64_t cur_epoch = 1u + reclaim_epoch;
 	material_epoch_changed = (cur_epoch != last_material_epoch);
 	last_material_epoch = cur_epoch;
 }
@@ -398,15 +397,6 @@ void VisbufMaterialTable::_mark_hw_bindless_if_needed(const VisbufMaterialDescGp
 uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip) {
 	if (p_material_rid.is_null()) {
 		return UINT32_MAX;
-	}
-	if (!material_epoch_changed) {
-		if (const uint32_t *existing = material_to_id.getptr(p_material_rid)) {
-			_mark_hw_bindless_if_needed(materials[*existing], p_alpha_clip);
-			return *existing;
-		}
-		if (rejected_materials.has(p_material_rid)) {
-			return UINT32_MAX;
-		}
 	}
 	MaterialStorage *ms = MaterialStorage::get_singleton();
 	if (!ms) {
