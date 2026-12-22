@@ -453,9 +453,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 			int nprop_count = n.properties.size();
 			if (nprop_count) {
 				const NodeData::Property *nprops = &n.properties[0];
-				if (unlikely(!missing_resource_properties.is_empty())) {
-					missing_resource_properties.clear();
-				}
+				missing_resource_properties.clear();
 				bool fast_3d_ok = !is_editor && !missing_node && node->get_script_instance() == nullptr && !meta_key_cache._has_loaded_extensions();
 
 				for (int j = 0; j < nprop_count; j++) {
@@ -574,9 +572,7 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 						}
 					}
 				}
-				if (unlikely(!missing_resource_properties.is_empty())) {
-					PackedSceneInstantiateHelpers::apply_missing_resource_meta(node, missing_resource_properties, META_MISSING_RESOURCES);
-				}
+				PackedSceneInstantiateHelpers::apply_missing_resource_meta(node, missing_resource_properties, META_MISSING_RESOURCES);
 			}
 
 			//name
