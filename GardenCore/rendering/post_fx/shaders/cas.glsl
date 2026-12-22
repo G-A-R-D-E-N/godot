@@ -59,7 +59,6 @@ AU4 cas_const1;
 ASU2 source_last;
 #ifdef MODE_SCALE
 AF2 inv_dest_size;
-#endif
 
 AF3 CasLoad(ASU2 p) {
 	return texelFetch(source_image, clamp(p, ASU2(0), source_last), 0).rgb;
@@ -70,6 +69,18 @@ void CasInput(inout AF1 r, inout AF1 g, inout AF1 b) {
 	g *= g;
 	b *= b;
 }
+#else
+shared AF4 s_tile[18][18];
+ASU2 tile_origin;
+
+AF3 CasLoad(ASU2 p) {
+	ASU2 lp = p - tile_origin;
+	return s_tile[lp.y][lp.x].rgb;
+}
+
+void CasInput(inout AF1 r, inout AF1 g, inout AF1 b) {
+}
+#endif
 
 #include "thirdparty/amd-cas/ffx_cas.h"
 
@@ -83,7 +94,8 @@ void cas_pass(AU2 ip) {
 	AF1 alpha = textureLod(source_image, (AF2(ip) + AF2(0.5)) * inv_dest_size, 0.0).a;
 #else
 	CasFilter(color.r, color.g, color.b, ip, cas_const0, cas_const1, true);
-	AF1 alpha = texelFetch(source_image, ASU2(ip), 0).a;
+	ASU2 lp = ASU2(ip) - tile_origin;
+	AF1 alpha = s_tile[lp.y][lp.x].a;
 #endif
 	imageStore(dest_image, ASU2(ip), AF4(sqrt(color), alpha));
 }
@@ -93,6 +105,17 @@ void main() {
 	source_last = ASU2(params.source_size) - ASU2(1);
 #ifdef MODE_SCALE
 	inv_dest_size = AF2(1.0) / params.dest_size;
+#else
+	tile_origin = ASU2(gl_WorkGroupID.x << 4u, gl_WorkGroupID.y << 4u) - ASU2(1);
+	for (uint i = gl_LocalInvocationID.x; i < 324u; i += 64u) {
+		uint ty = i / 18u;
+		uint tx = i - ty * 18u;
+		AF4 s = texelFetch(source_image, clamp(tile_origin + ASU2(tx, ty), ASU2(0), source_last), 0);
+		s.rgb *= s.rgb;
+		s_tile[ty][tx] = s;
+	}
+	memoryBarrierShared();
+	barrier();
 #endif
 
 	AU2 gxy = ARmp8x8(gl_LocalInvocationID.x) + AU2(gl_WorkGroupID.x << 4u, gl_WorkGroupID.y << 4u);
