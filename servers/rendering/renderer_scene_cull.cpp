@@ -2605,35 +2605,17 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 				Projection cm;
 				cm.set_perspective(90, 1, z_near, radius);
 
-				static const Vector3 view_normals[6] = {
-					Vector3(+1, 0, 0),
-					Vector3(-1, 0, 0),
-					Vector3(0, -1, 0),
-					Vector3(0, +1, 0),
-					Vector3(0, 0, +1),
-					Vector3(0, 0, -1)
-				};
-				static const Vector3 view_up[6] = {
-					Vector3(0, -1, 0),
-					Vector3(0, -1, 0),
-					Vector3(0, 0, -1),
-					Vector3(0, 0, +1),
-					Vector3(0, -1, 0),
-					Vector3(0, -1, 0)
-				};
-
 				const int base_shadow = max_shadows_used;
 				max_shadows_used += 6;
 				for (int i = 0; i < 6; i++) {
-					Transform3D xform = light_transform * Transform3D().looking_at(view_normals[i], view_up[i]);
-					RSG::light_storage->light_instance_set_shadow_transform(light->instance, cm, xform, radius, 0, i, 0);
+					RSG::light_storage->light_instance_set_shadow_transform(light->instance, cm, OmniShadowFaceClassifier::face_transform(light_transform, i), radius, 0, i, 0);
 					render_shadow_data[base_shadow + i].light = light->instance;
 					render_shadow_data[base_shadow + i].pass = i;
 				}
 
 				RENDER_TIMESTAMP("Cull OmniLight3D Shadow Cube");
 				instance_shadow_cull_result.clear();
-				const AABB light_aabb = light_transform.xform(AABB(Vector3(-radius, -radius, -radius), Vector3(radius * 2, radius * 2, radius * 2)));
+				const AABB light_aabb = OmniShadowFaceClassifier::world_bounds(light_transform, radius);
 				struct CullAABB {
 					PagedArray<Instance *> *result;
 					_FORCE_INLINE_ bool operator()(void *p_data) {
