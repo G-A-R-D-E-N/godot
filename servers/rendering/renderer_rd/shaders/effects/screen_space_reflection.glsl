@@ -50,9 +50,10 @@ vec2 compute_cell_count(int level) {
 }
 
 float linearize_depth(float depth) {
-	vec4 pos = vec4(0.0, 0.0, depth, 1.0);
-	pos = scene_data.inv_projection[params.view_index] * pos;
-	return pos.z / pos.w;
+	mat4 inv_proj = scene_data.inv_projection[params.view_index];
+	float z = inv_proj[2][2] * depth + inv_proj[3][2];
+	float w = inv_proj[2][3] * depth + inv_proj[3][3];
+	return z / w;
 }
 
 vec3 compute_view_pos(vec3 screen_pos) {
@@ -123,7 +124,7 @@ void main() {
 		if (roughness > 0.5) {
 			roughness = 1.0 - roughness;
 		}
-		roughness /= (127.0 / 255.0);
+		roughness *= (255.0 / 127.0);
 
 		// Do not compute SSR for rough materials to improve
 		// performance at the cost of subtle artifacting.
@@ -174,14 +175,17 @@ void main() {
 		screen_ray_dir /= abs(screen_ray_dir.z);
 
 		bool facing_camera = screen_ray_dir.z >= 0.0;
+		vec2 inv_ray_xy = 1.0 / screen_ray_dir.xy;
 
 		// Find the screen edge point where we will stop tracing.
-		vec2 t0 = (vec2(0.0) - screen_pos.xy) / screen_ray_dir.xy;
-		vec2 t1 = (vec2(1.0) - screen_pos.xy) / screen_ray_dir.xy;
+		vec2 t0 = -screen_pos.xy * inv_ray_xy;
+		vec2 t1 = (vec2(1.0) - screen_pos.xy) * inv_ray_xy;
 		vec2 t2 = max(t0, t1);
 		float t_max = min(t2.x, t2.y);
 
 		vec2 cell_step = vec2(screen_ray_dir.x < 0.0 ? -1.0 : 1.0, screen_ray_dir.y < 0.0 ? -1.0 : 1.0);
+		vec2 cell_step_bias = clamp(cell_step, vec2(0.0), vec2(1.0));
+		vec2 cell_eps = cell_step * 0.000001;
 
 		int cur_level = 0;
 		int cur_iteration = params.num_steps;
@@ -190,9 +194,9 @@ void main() {
 		float t;
 		{
 			vec2 cell_index = floor(screen_pos.xy * params.screen_size);
-			vec2 new_cell_index = cell_index + clamp(cell_step, vec2(0.0), vec2(1.0));
-			vec2 new_cell_pos = (new_cell_index / params.screen_size) + cell_step * 0.000001;
-			vec2 pos_t = (new_cell_pos - screen_pos.xy) / screen_ray_dir.xy;
+			vec2 new_cell_index = cell_index + cell_step_bias;
+			vec2 new_cell_pos = (new_cell_index / params.screen_size) + cell_eps;
+			vec2 pos_t = (new_cell_pos - screen_pos.xy) * inv_ray_xy;
 			float edge_t = min(pos_t.x, pos_t.y);
 
 			t = edge_t;
@@ -206,9 +210,9 @@ void main() {
 			float cell_depth = texelFetch(source_hiz, ivec2(cell_index), cur_level).x;
 			float depth_t = (cell_depth - screen_pos.z) * screen_ray_dir.z; // Z is either -1.0 or 1.0 so we don't need to do a divide.
 
-			vec2 new_cell_index = cell_index + clamp(cell_step, vec2(0.0), vec2(1.0));
-			vec2 new_cell_pos = (new_cell_index / cell_count) + cell_step * 0.000001;
-			vec2 pos_t = (new_cell_pos - screen_pos.xy) / screen_ray_dir.xy;
+			vec2 new_cell_index = cell_index + cell_step_bias;
+			vec2 new_cell_pos = (new_cell_index / cell_count) + cell_eps;
+			vec2 pos_t = (new_cell_pos - screen_pos.xy) * inv_ray_xy;
 			float edge_t = min(pos_t.x, pos_t.y);
 
 			bool hit = facing_camera ? (t <= depth_t) : (depth_t <= edge_t);
@@ -249,58 +253,60 @@ void main() {
 
 		// Instead of hard rejecting samples, write sample validity to the alpha channel.
 		// This allows invalid samples to write mip levels to let valid samples have smoother roughness transitions.
-		float validity = reprojected_valid ? 1.0 : 0.0;
+		float ray_len = length(screen_ray_dir.xy * t);
+		float validity = (reprojected_valid && t < t_max) ? 1.0 : 0.0;
 
 		// Hit validation logic is referenced from here:
 		// https://github.com/GPUOpen-Effects/FidelityFX-SSSR/blob/master/ffx-sssr/ffx_sssr.h
 
-		ivec2 cur_pixel_pos = ivec2(cur_screen_pos.xy * params.screen_size);
-
-		float hit_depth = texelFetch(source_hiz, cur_pixel_pos, 0).x;
-		if (t >= t_max || hit_depth == 0.0) {
-			validity = 0.0;
-		}
-
-		if (all(lessThan(abs(screen_ray_dir.xy * t), 2.0 / params.screen_size))) {
-			vec3 hit_normal = texelFetch(source_normal_roughness, cur_pixel_pos, 0).xyz * 2.0 - 1.0;
-			if (dot(ray_dir, hit_normal) >= 0.0) {
+		float hit_depth = 0.0;
+		vec3 hit_pos = vec3(0.0);
+		if (validity > 0.0) {
+			ivec2 cur_pixel_pos = ivec2(cur_screen_pos.xy * params.screen_size);
+			hit_depth = texelFetch(source_hiz, cur_pixel_pos, 0).x;
+			if (hit_depth == 0.0) {
 				validity = 0.0;
+			} else if (all(lessThan(abs(screen_ray_dir.xy * t), 2.0 / params.screen_size))) {
+				vec3 hit_normal = texelFetch(source_normal_roughness, cur_pixel_pos, 0).xyz * 2.0 - 1.0;
+				if (dot(ray_dir, hit_normal) >= 0.0) {
+					validity = 0.0;
+				}
 			}
 		}
 
-		vec3 cur_pos = compute_view_pos(cur_screen_pos);
-		vec3 hit_pos = compute_view_pos(vec3(cur_screen_pos.xy, hit_depth));
+		if (validity > 0.0) {
+			vec3 cur_pos = compute_view_pos(cur_screen_pos);
+			hit_pos = compute_view_pos(vec3(cur_screen_pos.xy, hit_depth));
 
-		float delta = length(cur_pos - hit_pos);
-		float confidence = 1.0 - smoothstep(0.0, params.depth_tolerance, delta);
-		validity *= clamp(confidence * confidence, 0.0, 1.0);
+			float delta = length(cur_pos - hit_pos);
+			float confidence = 1.0 - smoothstep(0.0, params.depth_tolerance, delta);
+			validity *= clamp(confidence * confidence, 0.0, 1.0);
 
-		float margin_blend = 1.0;
-		vec2 reprojected_pixel_pos = reprojected_pos.xy * params.screen_size;
+			float margin_blend = 1.0;
+			vec2 reprojected_pixel_pos = reprojected_pos.xy * params.screen_size;
 
-		vec2 margin = vec2((params.screen_size.x + params.screen_size.y) * 0.05); // Make a uniform margin.
-		{
-			// Blend fading out towards inner margin.
-			// 0.5 = midpoint of reflection
-			vec2 margin_grad = mix(params.screen_size - reprojected_pixel_pos, reprojected_pixel_pos, lessThan(reprojected_pixel_pos, params.screen_size * 0.5));
-			margin_blend = smoothstep(0.0, margin.x * margin.y, margin_grad.x * margin_grad.y);
+			vec2 margin = vec2((params.screen_size.x + params.screen_size.y) * 0.05);
+			{
+				// Blend fading out towards inner margin.
+				// 0.5 = midpoint of reflection
+				vec2 margin_grad = mix(params.screen_size - reprojected_pixel_pos, reprojected_pixel_pos, lessThan(reprojected_pixel_pos, params.screen_size * 0.5));
+				margin_blend = smoothstep(0.0, margin.x * margin.y, margin_grad.x * margin_grad.y);
+			}
+
+			// Fade In / Fade Out
+			float grad = ray_len;
+			float fade_in = params.curve_fade_in == 0.0 ? 1.0 : pow(clamp(grad, 0.0, 1.0), params.curve_fade_in);
+			float fade_out = params.distance_fade == 0.0 ? 1.0 : pow(clamp(1.0 - grad, 0.0, 1.0), params.distance_fade);
+			float fade = fade_in * fade_out;
+
+			// Ensure that precision errors do not introduce any fade. Even if it is just slightly below 1.0,
+			// strong specular light can leak through the reflection.
+			if (fade > 0.999) {
+				fade = 1.0;
+			}
+
+			validity *= fade * margin_blend;
 		}
-
-		float ray_len = length(screen_ray_dir.xy * t);
-
-		// Fade In / Fade Out
-		float grad = ray_len;
-		float fade_in = params.curve_fade_in == 0.0 ? 1.0 : pow(clamp(grad, 0.0, 1.0), params.curve_fade_in);
-		float fade_out = params.distance_fade == 0.0 ? 1.0 : pow(clamp(1.0 - grad, 0.0, 1.0), params.distance_fade);
-		float fade = fade_in * fade_out;
-
-		// Ensure that precision errors do not introduce any fade. Even if it is just slightly below 1.0,
-		// strong specular light can leak through the reflection.
-		if (fade > 0.999) {
-			fade = 1.0;
-		}
-
-		validity *= fade * margin_blend;
 
 #ifdef VALIDATE_SOURCE
 		if (validity > 0.0 && !params.orthogonal) {
@@ -354,5 +360,5 @@ void main() {
 	}
 
 	imageStore(output_color, pixel_pos, color);
-	imageStore(output_mip_level, pixel_pos, vec4(mip_level / 14.0, 0.0, 0.0, 0.0));
+	imageStore(output_mip_level, pixel_pos, vec4(mip_level * (1.0 / 14.0), 0.0, 0.0, 0.0));
 }
