@@ -2905,12 +2905,26 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 	RID environment = _render_get_environment(p_camera, p_scenario);
 	RID compositor = _render_get_compositor(p_camera, p_scenario);
 
+	static const uint64_t garden_vp_stall_usec = []() -> uint64_t {
+		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+		return env.is_empty() ? 0 : 4000;
+	}();
+	const uint64_t gvp_t0 = unlikely(garden_vp_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RENDER_TIMESTAMP("Update Occlusion Buffer")
 
-	// For now just cull on the first camera
 	RendererSceneOcclusionCull::get_singleton()->buffer_update(p_viewport, camera_data.main_transform, camera_data.main_projection, camera_data.is_orthogonal);
+	const uint64_t gvp_t1 = unlikely(garden_vp_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, debug_draw_mode != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED, r_render_info);
+	if (unlikely(garden_vp_stall_usec > 0)) {
+		const uint64_t gvp_t2 = OS::get_singleton()->get_ticks_usec();
+		if ((gvp_t2 - gvp_t0) >= garden_vp_stall_usec) {
+			print_line(vformat("[GARDEN_VP_STALL] total=%.2fms occ=%.2fms render_scene=%.2fms",
+					(double)(gvp_t2 - gvp_t0) * 0.001,
+					(double)(gvp_t1 - gvp_t0) * 0.001,
+					(double)(gvp_t2 - gvp_t1) * 0.001));
+		}
+	}
 #endif
 }
 
@@ -3522,6 +3536,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	// Prepare the light - camera volume culling system.
 	light_culler->prepare_camera(p_camera_data->main_transform, p_camera_data->main_projection);
 
+	static const uint64_t garden_rs_stall_usec = []() -> uint64_t {
+		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+		return env.is_empty() ? 0 : 4000;
+	}();
+	const uint64_t grs_t0 = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
 	ERR_FAIL_NULL(scenario);
 	Vector3 camera_position = p_camera_data->main_transform.origin;
@@ -3929,8 +3948,20 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		scene_render->ray_scene_update(scene_cull_result.ray_scene_geometry_instances, scene_cull_result.ray_scene_lights, directional_lights, camera_attributes, p_camera_data->main_transform.origin);
 	}
 
+	const uint64_t grs_t_pre_rs = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RENDER_TIMESTAMP("Render 3D Scene");
 	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
+	if (unlikely(garden_rs_stall_usec > 0)) {
+		const uint64_t grs_t_end = OS::get_singleton()->get_ticks_usec();
+		if ((grs_t_end - grs_t0) >= garden_rs_stall_usec) {
+			print_line(vformat("[GARDEN_RS_STALL] total=%.2fms pre_rs=%.2fms rs_render=%.2fms shd_passes=%d geom=%d",
+					(double)(grs_t_end - grs_t0) * 0.001,
+					(double)(grs_t_pre_rs - grs_t0) * 0.001,
+					(double)(grs_t_end - grs_t_pre_rs) * 0.001,
+					(int64_t)max_shadows_used,
+					(int64_t)scene_cull_result.geometry_instances.size()));
+		}
+	}
 
 	if (p_viewport.is_valid()) {
 		RSG::viewport->viewport_set_prev_camera_data(p_viewport, p_camera_data);
@@ -4588,7 +4619,11 @@ void RendererSceneCull::update_dirty_instances() const {
 }
 
 void RendererSceneCull::update() {
-	//optimize bvhs
+	static const uint64_t garden_upd_stall_usec = []() -> uint64_t {
+		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+		return env.is_empty() ? 0 : 3000;
+	}();
+	const uint64_t gu_t0 = unlikely(garden_upd_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	uint32_t rid_count = scenario_owner.get_rid_count();
 	RID *rids = (RID *)alloca(sizeof(RID) * rid_count);
@@ -4598,9 +4633,23 @@ void RendererSceneCull::update() {
 		s->indexers[Scenario::INDEXER_GEOMETRY].optimize_incremental(indexer_update_iterations);
 		s->indexers[Scenario::INDEXER_VOLUMES].optimize_incremental(indexer_update_iterations);
 	}
+	const uint64_t gu_t1 = unlikely(garden_upd_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	scene_render->update();
+	const uint64_t gu_t2 = unlikely(garden_upd_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	update_dirty_instances();
+	const uint64_t gu_t3 = unlikely(garden_upd_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	render_particle_colliders();
+	if (unlikely(garden_upd_stall_usec > 0)) {
+		const uint64_t gu_t4 = OS::get_singleton()->get_ticks_usec();
+		if ((gu_t4 - gu_t0) >= garden_upd_stall_usec) {
+			print_line(vformat("[GARDEN_UPD_STALL] total=%.2fms opt=%.2fms sr_upd=%.2fms dirty_inst=%.2fms pcoll=%.2fms",
+					(double)(gu_t4 - gu_t0) * 0.001,
+					(double)(gu_t1 - gu_t0) * 0.001,
+					(double)(gu_t2 - gu_t1) * 0.001,
+					(double)(gu_t3 - gu_t2) * 0.001,
+					(double)(gu_t4 - gu_t3) * 0.001));
+		}
+	}
 }
 
 bool RendererSceneCull::free(RID p_rid) {
