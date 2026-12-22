@@ -202,55 +202,36 @@ vec4 get_front_pixel_velocity_3x3(uvec2 group_pos, uvec2 group_top_left) {
 							  HISTORY SAMPLING
 ------------------------------------------------------------------------------*/
 
-vec3 sample_catmull_rom_9(sampler2D stex, vec2 uv, vec2 resolution) {
-	// Source: https://gist.github.com/TheRealMJP/c83b8c0f46b63f3a88a5986f4fa982b1
-	// License: https://gist.github.com/TheRealMJP/bc503b0b87b643d3505d41eab8b332ae
-
-	// We're going to sample a 4x4 grid of texels surrounding the target UV coordinate. We'll do this by rounding
-	// down the sample location to get the exact center of our "starting" texel. The starting texel will be at
-	// location [1, 1] in the grid, where [0, 0] is the top left corner.
+vec3 sample_catmull_rom_9(sampler2D stex, vec2 uv, vec2 resolution, vec2 inv_resolution) {
 	vec2 sample_pos = uv * resolution;
 	vec2 texPos1 = floor(sample_pos - 0.5f) + 0.5f;
 
-	// Compute the fractional offset from our starting texel to our original sample location, which we'll
-	// feed into the Catmull-Rom spline function to get our filter weights.
 	vec2 f = sample_pos - texPos1;
 
-	// Compute the Catmull-Rom weights using the fractional offset that we calculated earlier.
-	// These equations are pre-expanded based on our knowledge of where the texels will be located,
-	// which lets us avoid having to evaluate a piece-wise function.
 	vec2 w0 = f * (-0.5f + f * (1.0f - 0.5f * f));
 	vec2 w1 = 1.0f + f * f * (-2.5f + 1.5f * f);
 	vec2 w2 = f * (0.5f + f * (2.0f - 1.5f * f));
 	vec2 w3 = f * f * (-0.5f + 0.5f * f);
 
-	// Work out weighting factors and sampling offsets that will let us use bilinear filtering to
-	// simultaneously evaluate the middle 2 samples from the 4x4 grid.
 	vec2 w12 = w1 + w2;
-	vec2 offset12 = w2 / (w1 + w2);
+	vec2 offset12 = w2 / w12;
 
-	// Compute the final UV coordinates we'll use for sampling the texture
-	vec2 texPos0 = texPos1 - 1.0f;
-	vec2 texPos3 = texPos1 + 2.0f;
-	vec2 texPos12 = texPos1 + offset12;
+	vec2 texPos0 = (texPos1 - 1.0f) * inv_resolution;
+	vec2 texPos3 = (texPos1 + 2.0f) * inv_resolution;
+	vec2 texPos12 = (texPos1 + offset12) * inv_resolution;
 
-	texPos0 /= resolution;
-	texPos3 /= resolution;
-	texPos12 /= resolution;
-
-	vec3 result = vec3(0.0f, 0.0f, 0.0f);
-
-	result += textureLod(stex, vec2(texPos0.x, texPos0.y), 0.0).xyz * w0.x * w0.y;
-	result += textureLod(stex, vec2(texPos12.x, texPos0.y), 0.0).xyz * w12.x * w0.y;
-	result += textureLod(stex, vec2(texPos3.x, texPos0.y), 0.0).xyz * w3.x * w0.y;
-
-	result += textureLod(stex, vec2(texPos0.x, texPos12.y), 0.0).xyz * w0.x * w12.y;
-	result += textureLod(stex, vec2(texPos12.x, texPos12.y), 0.0).xyz * w12.x * w12.y;
-	result += textureLod(stex, vec2(texPos3.x, texPos12.y), 0.0).xyz * w3.x * w12.y;
-
-	result += textureLod(stex, vec2(texPos0.x, texPos3.y), 0.0).xyz * w0.x * w3.y;
-	result += textureLod(stex, vec2(texPos12.x, texPos3.y), 0.0).xyz * w12.x * w3.y;
-	result += textureLod(stex, vec2(texPos3.x, texPos3.y), 0.0).xyz * w3.x * w3.y;
+	vec3 result = (textureLod(stex, vec2(texPos0.x, texPos0.y), 0.0).xyz * w0.x +
+						  textureLod(stex, vec2(texPos12.x, texPos0.y), 0.0).xyz * w12.x +
+						  textureLod(stex, vec2(texPos3.x, texPos0.y), 0.0).xyz * w3.x) *
+			w0.y;
+	result += (textureLod(stex, vec2(texPos0.x, texPos12.y), 0.0).xyz * w0.x +
+					  textureLod(stex, vec2(texPos12.x, texPos12.y), 0.0).xyz * w12.x +
+					  textureLod(stex, vec2(texPos3.x, texPos12.y), 0.0).xyz * w3.x) *
+			w12.y;
+	result += (textureLod(stex, vec2(texPos0.x, texPos3.y), 0.0).xyz * w0.x +
+					  textureLod(stex, vec2(texPos12.x, texPos3.y), 0.0).xyz * w12.x +
+					  textureLod(stex, vec2(texPos3.x, texPos3.y), 0.0).xyz * w3.x) *
+			w3.y;
 
 	return max(result, 0.0f);
 }
@@ -355,11 +336,16 @@ float get_factor_garden_disocclusion(vec2 uv_reprojected, vec2 velocity, float m
 	if (any(isnan(uv_reprojected)) || any(isinf(uv_reprojected))) {
 		return 1.0;
 	}
-	float id_previous = imageLoad(last_velocity_buffer, clamp_reprojected_coord(uv_reprojected)).w;
+	vec4 prev_vel = imageLoad(last_velocity_buffer, clamp_reprojected_coord(uv_reprojected));
+	float id_previous = prev_vel.w;
 	if (id > 0.5 && id_previous > 0.5 && abs(id - id_previous) > 0.5) {
 		return 1.0;
 	}
-	return get_factor_disocclusion(uv_reprojected, velocity) * (1.0 - mask);
+	if (any(isnan(velocity)) || any(isinf(velocity)) || any(isnan(prev_vel.xy)) || any(isinf(prev_vel.xy))) {
+		return 1.0 - mask;
+	}
+	float disocclusion = length((prev_vel.xy - velocity) * params.resolution) - params.disocclusion_threshold;
+	return clamp(disocclusion * DISOCCLUSION_SCALE, 0.0, 1.0) * (1.0 - mask);
 }
 #endif
 
@@ -383,7 +369,7 @@ void store_rejected_history(uvec2 pos_screen, vec2 uv_reprojected, float factor_
 }
 #endif
 
-vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_screen, vec2 uv, sampler2D tex_history) {
+vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_screen, vec2 uv, vec2 inv_resolution, sampler2D tex_history) {
 	// Get the velocity of the current pixel
 #ifdef GARDEN_TAA
 	vec4 velocity_mask_id = imageLoad(velocity_buffer, ivec2(pos_screen));
@@ -406,7 +392,7 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	vec3 color_input = load_color(pos_group);
 
 	// Get history color (catmull-rom reduces a lot of the blurring that you get under motion)
-	vec3 color_history = vel_ok ? sanitize_hdr(sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution).rgb) : color_input;
+	vec3 color_history = vel_ok ? sanitize_hdr(sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution, inv_resolution).rgb) : color_input;
 #ifdef MODE_REJECTED_HISTORY
 	vec3 history_unclipped = color_history;
 #endif
@@ -492,8 +478,9 @@ void main() {
 	const uvec2 pos_group = gl_LocalInvocationID.xy;
 	const uvec2 pos_group_top_left = gl_WorkGroupID.xy * kGroupSize - kBorderSize;
 	const uvec2 pos_screen = gl_GlobalInvocationID.xy;
-	const vec2 uv = (gl_GlobalInvocationID.xy + 0.5f) / params.resolution;
+	const vec2 inv_resolution = 1.0 / params.resolution;
+	const vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5f) * inv_resolution;
 
-	vec3 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, history_buffer);
+	vec3 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, inv_resolution, history_buffer);
 	imageStore(output_buffer, ivec2(gl_GlobalInvocationID.xy), vec4(result, 1.0));
 }
