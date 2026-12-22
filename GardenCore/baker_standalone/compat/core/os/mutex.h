@@ -40,6 +40,8 @@ public:
 	void unlock() const { mtx.unlock(); }
 };
 
+using BinaryMutex = Mutex;
+
 class MutexLock {
 	const Mutex &mutex;
 
@@ -53,5 +55,3 @@ public:
 	MutexLock(const MutexLock &) = delete;
 	MutexLock &operator=(const MutexLock &) = delete;
 };
-
-using BinaryMutex = Mutex;

@@ -7,7 +7,7 @@
 # ImporterMesh LOD generation and SurfaceTool/xatlas lightmap unwrap use null standalone shims;
 # garden_baker_nif_convert_batch_v1 explicitly rejects mesh_lods=true and unwrap_texel_size>0.
 
-target_sources(garden_baker PRIVATE
+set(_GARDEN_MESHES_SOURCES
 	"${REPO_ROOT}/GardenCore/baker/baker_cpu_backend.cpp"
 	"${REPO_ROOT}/GardenCore/baker/baker_cpu_bc.cpp"
 	"${REPO_ROOT}/GardenCore/baker/baker_cpu_bc_dxt.cpp"
@@ -36,6 +36,12 @@ target_sources(garden_baker PRIVATE
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_meshes_json.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_meshes_api.cpp"
 )
+
+foreach(_mesh_src IN LISTS _GARDEN_MESHES_SOURCES)
+	if(NOT _mesh_src IN_LIST GARDEN_BAKER_SOURCES)
+		target_sources(garden_baker PRIVATE "${_mesh_src}")
+	endif()
+endforeach()
 
 if(GARDEN_BAKER_BUILD_SMOKE)
 	add_executable(garden_baker_smoke_meshes

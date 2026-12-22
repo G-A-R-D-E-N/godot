@@ -88,6 +88,14 @@ public:
 	}
 
 	CharString utf8() const { return CharString(data); }
+	CharString ascii() const {
+		std::string out;
+		out.reserve(data.size());
+		for (unsigned char c : data) {
+			out.push_back((c < 0x80u) ? static_cast<char>(c) : '?');
+		}
+		return CharString(std::move(out));
+	}
 	Char16String utf16() const;
 	String c_escape() const;
 	static String num(double p_num, int p_decimals = -1);
@@ -432,6 +440,10 @@ String vformat(const char *p_fmt, const Args &...p_args) {
 template <typename... Args>
 String vformat(const String &p_fmt, const Args &...p_args) {
 	return vformat(p_fmt.std_string().c_str(), p_args...);
+}
+
+inline void _garden_compat_warn_print(const String &p_msg) {
+	std::fprintf(stderr, "%s\n", p_msg.std_string().c_str());
 }
 
 namespace std {

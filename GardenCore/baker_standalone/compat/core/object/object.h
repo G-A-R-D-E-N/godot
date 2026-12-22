@@ -36,5 +36,11 @@ public:
 };
 
 #ifndef GDCLASS
-#define GDCLASS(m_class, m_inherits)
+#define GDCLASS(m_class, m_inherits) \
+private: \
+	using _self_type = m_class; \
+	using _parent_type = m_inherits; \
+\
+public: \
+	static const char *get_class_static() { return #m_class; }
 #endif

@@ -31,5 +31,5 @@
 #pragma once
 
 #ifndef VARIANT_ENUM_CAST
-#define VARIANT_ENUM_CAST(m_enum)
+#define VARIANT_ENUM_CAST(m_enum) static_assert(sizeof(m_enum) >= 1, #m_enum)
 #endif
