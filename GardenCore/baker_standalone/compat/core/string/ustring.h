@@ -86,6 +86,11 @@ public:
 
 	bool is_empty() const { return data.empty(); }
 	int length() const { return static_cast<int>(data.size()); }
+	char operator[](int p_idx) const { return data[static_cast<size_t>(p_idx)]; }
+
+	static String num_int64(int64_t p_num, int p_base = 10, bool p_capitalize_hex = false);
+	static String num_scientific(double p_num);
+	Vector<uint8_t> to_utf8_buffer() const;
 
 	bool contains(const char *p_sub) const { return p_sub != nullptr && data.find(p_sub) != std::string::npos; }
 	bool contains(const String &p_sub) const { return data.find(p_sub.data) != std::string::npos; }
@@ -122,6 +127,27 @@ public:
 	int rfind(const String &p_sub) const {
 		const size_t pos = data.rfind(p_sub.data);
 		return (pos == std::string::npos) ? -1 : static_cast<int>(pos);
+	}
+	int rfind_char(char32_t p_char) const {
+		if (p_char > 0x7Fu) {
+			return -1;
+		}
+		const size_t pos = data.rfind(static_cast<char>(p_char));
+		return (pos == std::string::npos) ? -1 : static_cast<int>(pos);
+	}
+	String replace_char(char32_t p_key, char32_t p_with) const {
+		if (p_key > 0x7Fu || p_with > 0x7Fu) {
+			return *this;
+		}
+		std::string out = data;
+		const char k = static_cast<char>(p_key);
+		const char w = static_cast<char>(p_with);
+		for (char &c : out) {
+			if (c == k) {
+				c = w;
+			}
+		}
+		return String(std::move(out));
 	}
 
 	String substr(int p_from, int p_chars = -1) const {
@@ -207,6 +233,29 @@ public:
 			return String(data.substr(0, 3));
 		}
 		return String(data.substr(0, pos));
+	}
+
+	String get_file() const {
+		const size_t pos = data.find_last_of("/\\");
+		return (pos == std::string::npos) ? *this : String(data.substr(pos + 1));
+	}
+
+	String get_basename() const {
+		const size_t slash = data.find_last_of("/\\");
+		const size_t dot = data.rfind('.');
+		if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) {
+			return *this;
+		}
+		return String(data.substr(0, dot));
+	}
+
+	String get_extension() const {
+		const size_t slash = data.find_last_of("/\\");
+		const size_t dot = data.rfind('.');
+		if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) {
+			return String();
+		}
+		return String(data.substr(dot + 1));
 	}
 
 	String simplify_path() const {

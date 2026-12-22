@@ -49,7 +49,7 @@ public:
 	}
 
 	V &operator[](const K &p_key) { return map[p_key]; }
-	void insert(const K &p_key, const V &p_val) { map[p_key] = p_val; }
+	void insert(const K &p_key, const V &p_val) { map.insert_or_assign(p_key, p_val); }
 
 	bool has(const K &p_key) const { return map.find(p_key) != map.end(); }
 	void clear() { map.clear(); }

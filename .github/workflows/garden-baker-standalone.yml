@@ -49,6 +49,9 @@ jobs:
             garden_baker_pack_resources_batch \
             garden_baker_pack_animations_v1 \
             garden_baker_compile_animations_v1 \
+            garden_baker_dds_bake_batch_v1 \
+            garden_baker_nif_convert_batch_v1 \
+            garden_baker_openpbr_pack_v1 \
             garden_baker_terrain_lod_bake_v1 \
             garden_baker_cell_compile_batch_v1 \
             garden_baker_worldspace_bake_v1 \
@@ -59,6 +62,7 @@ jobs:
       - name: Run smoke test
         run: |
           ./build-baker/garden_baker_smoke
+          ./build-baker/garden_baker_smoke_meshes
           ./build-baker/garden_baker_smoke_world
 
   build-windows-mingw:
@@ -106,6 +110,9 @@ jobs:
             garden_baker_pack_resources_batch \
             garden_baker_pack_animations_v1 \
             garden_baker_compile_animations_v1 \
+            garden_baker_dds_bake_batch_v1 \
+            garden_baker_nif_convert_batch_v1 \
+            garden_baker_openpbr_pack_v1 \
             garden_baker_terrain_lod_bake_v1 \
             garden_baker_cell_compile_batch_v1 \
             garden_baker_worldspace_bake_v1 \

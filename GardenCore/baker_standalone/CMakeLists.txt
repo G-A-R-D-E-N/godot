@@ -156,3 +156,5 @@ if(GARDEN_BAKER_BUILD_SMOKE)
 	target_link_libraries(garden_baker_smoke PRIVATE garden_baker)
 	garden_baker_add_world_smoke()
 endif()
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/meshes_sources.cmake)
