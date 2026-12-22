@@ -9,6 +9,9 @@
 layout(local_size_x = BLOCK_SIZE, local_size_y = BLOCK_SIZE, local_size_z = 1) in;
 
 shared float tmp_data[BLOCK_SIZE * BLOCK_SIZE];
+#ifdef READ_TEXTURE
+shared float s_highlight_cap;
+#endif
 
 #ifdef READ_TEXTURE
 
@@ -49,6 +52,17 @@ void main() {
 	uint t = gl_LocalInvocationID.y * BLOCK_SIZE + gl_LocalInvocationID.x;
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
 
+#ifdef READ_TEXTURE
+	if (params.highlight_limit > 0.0) {
+		if (t == 0u) {
+			float prev_avg = texelFetch(prev_luminance, ivec2(0, 0), 0).r;
+			s_highlight_cap = (prev_avg > 0.0 && !isinf(prev_avg)) ? (luminance_unadapt(prev_avg, params.adaptation, params.adaptation_pivot) * params.highlight_limit) : -1.0;
+		}
+		memoryBarrierShared();
+		barrier();
+	}
+#endif
+
 	if (all(lessThan(pos, params.source_size))) {
 #ifdef READ_TEXTURE
 		vec3 v = texelFetch(source_texture, pos, 0).rgb;
@@ -57,11 +71,8 @@ void main() {
 			lum = max(v.r, max(v.g, v.b));
 			lum = isinf(lum) ? (lum > 0.0 ? params.max_luminance : 0.0) : max(lum, 0.0);
 		}
-		if (params.highlight_limit > 0.0) {
-			float prev_avg = texelFetch(prev_luminance, ivec2(0, 0), 0).r;
-			if (prev_avg > 0.0 && !isinf(prev_avg)) {
-				lum = min(lum, luminance_unadapt(prev_avg, params.adaptation, params.adaptation_pivot) * params.highlight_limit);
-			}
+		if (params.highlight_limit > 0.0 && s_highlight_cap >= 0.0) {
+			lum = min(lum, s_highlight_cap);
 		}
 		tmp_data[t] = lum;
 #else
@@ -95,7 +106,6 @@ void main() {
 		} else if (isnan(avg) || isinf(avg)) {
 			avg = 0.0;
 		}
-		pos /= ivec2(BLOCK_SIZE);
 #ifdef WRITE_LUMINANCE
 		float prev_lum = texelFetch(prev_luminance, ivec2(0, 0), 0).r; //1 pixel previous exposure
 		bool prev_valid = prev_lum > 0.0 && !isnan(prev_lum) && !isinf(prev_lum);
@@ -109,6 +119,6 @@ void main() {
 			}
 		}
 #endif
-		imageStore(dest_luminance, pos, vec4(avg));
+		imageStore(dest_luminance, ivec2(gl_WorkGroupID.xy), vec4(avg));
 	}
 }
