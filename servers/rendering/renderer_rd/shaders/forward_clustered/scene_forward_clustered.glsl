@@ -3307,7 +3307,8 @@ void fragment_shader(in SceneData scene_data) {
 						vec4 uv_bounds = directional_shadow_pcf_bounds(pssm_coord.xy, split_ends, cascade, pcf_atlas_size, scene_data.directional_shadow_pixel_size);
 						shadow = sample_directional_pcf_shadow(directional_shadow_atlas, scene_data.directional_shadow_pixel_size * directional_lights.data[i].soft_shadow_scale * (blur_factor + (1.0 - blur_factor) * float(directional_lights.data[i].blend_splits)), pssm_coord, uv_bounds, scene_data.taa_frame_count);
 
-						if (directional_lights.data[i].blend_splits && cascade < 3u) {
+						uint last_cascade = split_ends.w > 0.0 ? 3u : (split_ends.y > 0.0 ? 1u : 0u);
+						if (directional_lights.data[i].blend_splits && cascade < last_cascade) {
 							float split_end = cascade == 0u ? split_ends.x : (cascade == 1u ? split_ends.y : split_ends.z);
 							float pssm_blend = smoothstep(split_end * 0.9, split_end, depth_z);
 							if (pssm_blend > 0.0) {
