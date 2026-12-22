@@ -118,10 +118,7 @@ void main() {
 
 	bool should_trace = screen_pos.z != 0.0;
 	if (should_trace) {
-		vec3 pos = compute_view_pos(screen_pos);
-
 		vec4 normal_roughness = texelFetch(source_normal_roughness, pixel_pos, 0);
-		vec3 normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
 		float roughness = normal_roughness.w;
 		if (roughness > 0.5) {
 			roughness = 1.0 - roughness;
@@ -136,12 +133,18 @@ void main() {
 			return;
 		}
 
+		vec3 pos = compute_view_pos(screen_pos);
+		vec3 normal = normalize(normal_roughness.xyz * 2.0 - 1.0);
+
 		vec3 geom_normal_raw = compute_geometric_normal(pixel_pos, screen_pos.z, pos, 0.5);
 		vec3 geom_normal = dot(geom_normal_raw, geom_normal_raw) > 1e-12 ? normalize(geom_normal_raw) : normal;
 
 		// Add a small bias towards the geometry normal to prevent self intersections.
 		float view_depth = params.orthogonal ? 1.0 : max(-pos.z, 1e-3);
-		float normal_bias = max(view_depth * 0.002, 0.005) * (1.0 + 4.0 * (1.0 - pow(clamp(dot(normal, geom_normal), 0.0, 1.0), 8.0)));
+		float ndg = clamp(dot(normal, geom_normal), 0.0, 1.0);
+		float ndg2 = ndg * ndg;
+		float ndg4 = ndg2 * ndg2;
+		float normal_bias = max(view_depth * 0.002, 0.005) * (1.0 + 4.0 * (1.0 - ndg4 * ndg4));
 		if (!params.orthogonal) {
 			normal_bias = min(normal_bias, view_depth * 0.25);
 		}
