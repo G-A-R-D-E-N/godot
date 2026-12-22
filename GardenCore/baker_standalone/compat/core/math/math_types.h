@@ -30,44 +30,204 @@
 
 #pragma once
 
+#include "core/math/math_defs.h"
 #include "core/typedefs.h"
+
+#include <cmath>
 
 struct Vector2 {
 	real_t x = 0;
 	real_t y = 0;
+
+	constexpr Vector2() = default;
+	constexpr Vector2(real_t p_x, real_t p_y) :
+			x(p_x), y(p_y) {}
+
+	real_t length_squared() const { return x * x + y * y; }
+	real_t length() const { return std::sqrt(length_squared()); }
+	real_t dot(const Vector2 &p_o) const { return x * p_o.x + y * p_o.y; }
+	bool is_finite() const { return std::isfinite(x) && std::isfinite(y); }
+	bool is_zero_approx() const { return std::fabs(x) < static_cast<real_t>(CMP_EPSILON) && std::fabs(y) < static_cast<real_t>(CMP_EPSILON); }
+	Vector2 normalized() const {
+		const real_t l = length();
+		return l > 0 ? Vector2(x / l, y / l) : Vector2();
+	}
+	Vector2 lerp(const Vector2 &p_to, real_t p_w) const {
+		return Vector2(x + (p_to.x - x) * p_w, y + (p_to.y - y) * p_w);
+	}
+	Vector2 min(const Vector2 &p_o) const { return Vector2(MIN(x, p_o.x), MIN(y, p_o.y)); }
+	Vector2 max(const Vector2 &p_o) const { return Vector2(MAX(x, p_o.x), MAX(y, p_o.y)); }
+
+	Vector2 operator+(const Vector2 &p_o) const { return Vector2(x + p_o.x, y + p_o.y); }
+	Vector2 operator-(const Vector2 &p_o) const { return Vector2(x - p_o.x, y - p_o.y); }
+	Vector2 operator-() const { return Vector2(-x, -y); }
+	Vector2 operator*(real_t p_s) const { return Vector2(x * p_s, y * p_s); }
+	Vector2 operator/(real_t p_s) const { return Vector2(x / p_s, y / p_s); }
+	Vector2 &operator+=(const Vector2 &p_o) {
+		x += p_o.x;
+		y += p_o.y;
+		return *this;
+	}
+	Vector2 &operator-=(const Vector2 &p_o) {
+		x -= p_o.x;
+		y -= p_o.y;
+		return *this;
+	}
+	Vector2 &operator*=(real_t p_s) {
+		x *= p_s;
+		y *= p_s;
+		return *this;
+	}
+	Vector2 &operator/=(real_t p_s) {
+		x /= p_s;
+		y /= p_s;
+		return *this;
+	}
 	bool operator==(const Vector2 &p_o) const { return x == p_o.x && y == p_o.y; }
+	bool operator!=(const Vector2 &p_o) const { return !(*this == p_o); }
 };
 
 struct Vector2i {
 	int32_t x = 0;
 	int32_t y = 0;
+
+	constexpr Vector2i() = default;
+	constexpr Vector2i(int32_t p_x, int32_t p_y) :
+			x(p_x), y(p_y) {}
+
 	bool operator==(const Vector2i &p_o) const { return x == p_o.x && y == p_o.y; }
+	bool operator!=(const Vector2i &p_o) const { return !(*this == p_o); }
 };
 
 struct Rect2 {
 	Vector2 position;
 	Vector2 size;
+
+	constexpr Rect2() = default;
+	constexpr Rect2(const Vector2 &p_pos, const Vector2 &p_size) :
+			position(p_pos), size(p_size) {}
+
 	bool operator==(const Rect2 &p_o) const { return position == p_o.position && size == p_o.size; }
+	bool operator!=(const Rect2 &p_o) const { return !(*this == p_o); }
 };
 
 struct Rect2i {
 	Vector2i position;
 	Vector2i size;
+
+	constexpr Rect2i() = default;
+	constexpr Rect2i(const Vector2i &p_pos, const Vector2i &p_size) :
+			position(p_pos), size(p_size) {}
+
 	bool operator==(const Rect2i &p_o) const { return position == p_o.position && size == p_o.size; }
+	bool operator!=(const Rect2i &p_o) const { return !(*this == p_o); }
 };
 
 struct Vector3 {
 	real_t x = 0;
 	real_t y = 0;
 	real_t z = 0;
+
+	constexpr Vector3() = default;
+	constexpr Vector3(real_t p_x, real_t p_y, real_t p_z) :
+			x(p_x), y(p_y), z(p_z) {}
+
+	real_t length_squared() const { return x * x + y * y + z * z; }
+	real_t length() const { return std::sqrt(length_squared()); }
+	real_t dot(const Vector3 &p_o) const { return x * p_o.x + y * p_o.y + z * p_o.z; }
+	Vector3 cross(const Vector3 &p_o) const {
+		return Vector3(
+				y * p_o.z - z * p_o.y,
+				z * p_o.x - x * p_o.z,
+				x * p_o.y - y * p_o.x);
+	}
+	Vector3 normalized() const {
+		const real_t l = length();
+		return l > 0 ? Vector3(x / l, y / l, z / l) : Vector3();
+	}
+	void normalize() { *this = normalized(); }
+	Vector3 lerp(const Vector3 &p_to, real_t p_w) const {
+		return Vector3(x + (p_to.x - x) * p_w, y + (p_to.y - y) * p_w, z + (p_to.z - z) * p_w);
+	}
+	Vector3 min(const Vector3 &p_o) const { return Vector3(MIN(x, p_o.x), MIN(y, p_o.y), MIN(z, p_o.z)); }
+	Vector3 max(const Vector3 &p_o) const { return Vector3(MAX(x, p_o.x), MAX(y, p_o.y), MAX(z, p_o.z)); }
+	bool is_finite() const { return std::isfinite(x) && std::isfinite(y) && std::isfinite(z); }
+	bool is_zero_approx() const {
+		const real_t eps = static_cast<real_t>(CMP_EPSILON);
+		return std::fabs(x) < eps && std::fabs(y) < eps && std::fabs(z) < eps;
+	}
+	Vector2 octahedron_encode() const {
+		Vector3 n = *this;
+		n /= std::fabs(n.x) + std::fabs(n.y) + std::fabs(n.z);
+		Vector2 o;
+		if (n.z >= static_cast<real_t>(0)) {
+			o.x = n.x;
+			o.y = n.y;
+		} else {
+			o.x = (static_cast<real_t>(1) - std::fabs(n.y)) * (n.x >= static_cast<real_t>(0) ? static_cast<real_t>(1) : static_cast<real_t>(-1));
+			o.y = (static_cast<real_t>(1) - std::fabs(n.x)) * (n.y >= static_cast<real_t>(0) ? static_cast<real_t>(1) : static_cast<real_t>(-1));
+		}
+		o.x = o.x * static_cast<real_t>(0.5) + static_cast<real_t>(0.5);
+		o.y = o.y * static_cast<real_t>(0.5) + static_cast<real_t>(0.5);
+		return o;
+	}
+	Vector2 octahedron_tangent_encode(float p_sign) const {
+		const real_t bias = static_cast<real_t>(1.0f / 32767.0f);
+		Vector2 res = octahedron_encode();
+		res.y = MAX(res.y, bias);
+		res.y = res.y * static_cast<real_t>(0.5) + static_cast<real_t>(0.5);
+		res.y = p_sign >= 0.0f ? res.y : (static_cast<real_t>(1) - res.y);
+		return res;
+	}
+
+	Vector3 operator+(const Vector3 &p_o) const { return Vector3(x + p_o.x, y + p_o.y, z + p_o.z); }
+	Vector3 operator-(const Vector3 &p_o) const { return Vector3(x - p_o.x, y - p_o.y, z - p_o.z); }
+	Vector3 operator-() const { return Vector3(-x, -y, -z); }
+	Vector3 operator*(real_t p_s) const { return Vector3(x * p_s, y * p_s, z * p_s); }
+	Vector3 operator/(real_t p_s) const { return Vector3(x / p_s, y / p_s, z / p_s); }
+	Vector3 &operator+=(const Vector3 &p_o) {
+		x += p_o.x;
+		y += p_o.y;
+		z += p_o.z;
+		return *this;
+	}
+	Vector3 &operator-=(const Vector3 &p_o) {
+		x -= p_o.x;
+		y -= p_o.y;
+		z -= p_o.z;
+		return *this;
+	}
+	Vector3 &operator*=(real_t p_s) {
+		x *= p_s;
+		y *= p_s;
+		z *= p_s;
+		return *this;
+	}
+	Vector3 &operator/=(real_t p_s) {
+		x /= p_s;
+		y /= p_s;
+		z /= p_s;
+		return *this;
+	}
 	bool operator==(const Vector3 &p_o) const { return x == p_o.x && y == p_o.y && z == p_o.z; }
+	bool operator!=(const Vector3 &p_o) const { return !(*this == p_o); }
 };
+
+inline Vector3 operator*(real_t p_s, const Vector3 &p_v) {
+	return p_v * p_s;
+}
 
 struct Vector3i {
 	int32_t x = 0;
 	int32_t y = 0;
 	int32_t z = 0;
+
+	constexpr Vector3i() = default;
+	constexpr Vector3i(int32_t p_x, int32_t p_y, int32_t p_z) :
+			x(p_x), y(p_y), z(p_z) {}
+
 	bool operator==(const Vector3i &p_o) const { return x == p_o.x && y == p_o.y && z == p_o.z; }
+	bool operator!=(const Vector3i &p_o) const { return !(*this == p_o); }
 };
 
 struct Vector4 {
@@ -75,7 +235,13 @@ struct Vector4 {
 	real_t y = 0;
 	real_t z = 0;
 	real_t w = 0;
+
+	constexpr Vector4() = default;
+	constexpr Vector4(real_t p_x, real_t p_y, real_t p_z, real_t p_w) :
+			x(p_x), y(p_y), z(p_z), w(p_w) {}
+
 	bool operator==(const Vector4 &p_o) const { return x == p_o.x && y == p_o.y && z == p_o.z && w == p_o.w; }
+	bool operator!=(const Vector4 &p_o) const { return !(*this == p_o); }
 };
 
 struct Vector4i {
@@ -83,7 +249,13 @@ struct Vector4i {
 	int32_t y = 0;
 	int32_t z = 0;
 	int32_t w = 0;
+
+	constexpr Vector4i() = default;
+	constexpr Vector4i(int32_t p_x, int32_t p_y, int32_t p_z, int32_t p_w) :
+			x(p_x), y(p_y), z(p_z), w(p_w) {}
+
 	bool operator==(const Vector4i &p_o) const { return x == p_o.x && y == p_o.y && z == p_o.z && w == p_o.w; }
+	bool operator!=(const Vector4i &p_o) const { return !(*this == p_o); }
 };
 
 struct Color {
@@ -91,13 +263,25 @@ struct Color {
 	float g = 0.0f;
 	float b = 0.0f;
 	float a = 1.0f;
+
+	constexpr Color() = default;
+	constexpr Color(float p_r, float p_g, float p_b, float p_a = 1.0f) :
+			r(p_r), g(p_g), b(p_b), a(p_a) {}
+
 	bool operator==(const Color &p_o) const { return r == p_o.r && g == p_o.g && b == p_o.b && a == p_o.a; }
+	bool operator!=(const Color &p_o) const { return !(*this == p_o); }
 };
 
 struct Plane {
 	Vector3 normal;
 	real_t d = 0;
+
+	constexpr Plane() = default;
+	constexpr Plane(const Vector3 &p_normal, real_t p_d) :
+			normal(p_normal), d(p_d) {}
+
 	bool operator==(const Plane &p_o) const { return normal == p_o.normal && d == p_o.d; }
+	bool operator!=(const Plane &p_o) const { return !(*this == p_o); }
 };
 
 struct Quaternion {
@@ -105,13 +289,61 @@ struct Quaternion {
 	real_t y = 0;
 	real_t z = 0;
 	real_t w = 1;
+
+	constexpr Quaternion() = default;
+	constexpr Quaternion(real_t p_x, real_t p_y, real_t p_z, real_t p_w) :
+			x(p_x), y(p_y), z(p_z), w(p_w) {}
+	Quaternion(const Vector3 &p_arc_from, const Vector3 &p_arc_to) {
+		const Vector3 c = p_arc_from.cross(p_arc_to);
+		const real_t d = p_arc_from.dot(p_arc_to);
+		if (d < static_cast<real_t>(-1.0) + static_cast<real_t>(CMP_EPSILON)) {
+			const Vector3 ortho = std::fabs(p_arc_from.x) < static_cast<real_t>(0.9) ? Vector3(1, 0, 0) : Vector3(0, 1, 0);
+			const Vector3 axis = p_arc_from.cross(ortho).normalized();
+			x = axis.x;
+			y = axis.y;
+			z = axis.z;
+			w = 0;
+		} else {
+			const real_t s = std::sqrt((static_cast<real_t>(1.0) + d) * static_cast<real_t>(2.0));
+			const real_t rs = static_cast<real_t>(1.0) / s;
+			x = c.x * rs;
+			y = c.y * rs;
+			z = c.z * rs;
+			w = s * static_cast<real_t>(0.5);
+		}
+	}
+
+	real_t length_squared() const { return x * x + y * y + z * z + w * w; }
+	real_t length() const { return std::sqrt(length_squared()); }
+	Quaternion normalized() const {
+		const real_t l = length();
+		return l > 0 ? Quaternion(x / l, y / l, z / l, w / l) : Quaternion();
+	}
+
 	bool operator==(const Quaternion &p_o) const { return x == p_o.x && y == p_o.y && z == p_o.z && w == p_o.w; }
+	bool operator!=(const Quaternion &p_o) const { return !(*this == p_o); }
 };
 
 struct AABB {
 	Vector3 position;
 	Vector3 size;
+
+	constexpr AABB() = default;
+	constexpr AABB(const Vector3 &p_pos, const Vector3 &p_size) :
+			position(p_pos), size(p_size) {}
+
+	Vector3 get_end() const { return position + size; }
+	void expand_to(const Vector3 &p_vector) {
+		const Vector3 begin = position;
+		const Vector3 end = position + size;
+		const Vector3 nb = begin.min(p_vector);
+		const Vector3 ne = end.max(p_vector);
+		position = nb;
+		size = ne - nb;
+	}
+
 	bool operator==(const AABB &p_o) const { return position == p_o.position && size == p_o.size; }
+	bool operator!=(const AABB &p_o) const { return !(*this == p_o); }
 };
 
 struct Transform2D {
@@ -119,19 +351,67 @@ struct Transform2D {
 	bool operator==(const Transform2D &p_o) const {
 		return columns[0] == p_o.columns[0] && columns[1] == p_o.columns[1] && columns[2] == p_o.columns[2];
 	}
+	bool operator!=(const Transform2D &p_o) const { return !(*this == p_o); }
 };
 
 struct Basis {
 	Vector3 rows[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+
+	constexpr Basis() = default;
+	constexpr Basis(real_t p_xx, real_t p_xy, real_t p_xz,
+			real_t p_yx, real_t p_yy, real_t p_yz,
+			real_t p_zx, real_t p_zy, real_t p_zz) :
+			rows{ { p_xx, p_xy, p_xz }, { p_yx, p_yy, p_yz }, { p_zx, p_zy, p_zz } } {}
+	constexpr Basis(const Vector3 &p_row0, const Vector3 &p_row1, const Vector3 &p_row2) :
+			rows{ p_row0, p_row1, p_row2 } {}
+	explicit Basis(const Quaternion &p_q) { set_quaternion(p_q); }
+
+	void set(real_t p_xx, real_t p_xy, real_t p_xz,
+			real_t p_yx, real_t p_yy, real_t p_yz,
+			real_t p_zx, real_t p_zy, real_t p_zz) {
+		rows[0] = Vector3(p_xx, p_xy, p_xz);
+		rows[1] = Vector3(p_yx, p_yy, p_yz);
+		rows[2] = Vector3(p_zx, p_zy, p_zz);
+	}
+
+	void set_quaternion(const Quaternion &p_q) {
+		const real_t d = p_q.length_squared();
+		if (d <= static_cast<real_t>(0)) {
+			*this = Basis();
+			return;
+		}
+		const real_t s = static_cast<real_t>(2.0) / d;
+		const real_t xs = p_q.x * s, ys = p_q.y * s, zs = p_q.z * s;
+		const real_t wx = p_q.w * xs, wy = p_q.w * ys, wz = p_q.w * zs;
+		const real_t xx = p_q.x * xs, xy = p_q.x * ys, xz = p_q.x * zs;
+		const real_t yy = p_q.y * ys, yz = p_q.y * zs, zz = p_q.z * zs;
+		set(static_cast<real_t>(1.0) - (yy + zz), xy - wz, xz + wy,
+				xy + wz, static_cast<real_t>(1.0) - (xx + zz), yz - wx,
+				xz - wy, yz + wx, static_cast<real_t>(1.0) - (xx + yy));
+	}
+
+	Vector3 xform(const Vector3 &p_v) const {
+		return Vector3(rows[0].dot(p_v), rows[1].dot(p_v), rows[2].dot(p_v));
+	}
+
 	bool operator==(const Basis &p_o) const {
 		return rows[0] == p_o.rows[0] && rows[1] == p_o.rows[1] && rows[2] == p_o.rows[2];
 	}
+	bool operator!=(const Basis &p_o) const { return !(*this == p_o); }
 };
 
 struct Transform3D {
 	Basis basis;
 	Vector3 origin;
+
+	constexpr Transform3D() = default;
+	constexpr Transform3D(const Basis &p_basis, const Vector3 &p_origin = Vector3()) :
+			basis(p_basis), origin(p_origin) {}
+
+	Vector3 xform(const Vector3 &p_v) const { return basis.xform(p_v) + origin; }
+
 	bool operator==(const Transform3D &p_o) const { return basis == p_o.basis && origin == p_o.origin; }
+	bool operator!=(const Transform3D &p_o) const { return !(*this == p_o); }
 };
 
 struct Projection {
@@ -140,4 +420,5 @@ struct Projection {
 		return columns[0] == p_o.columns[0] && columns[1] == p_o.columns[1] &&
 				columns[2] == p_o.columns[2] && columns[3] == p_o.columns[3];
 	}
+	bool operator!=(const Projection &p_o) const { return !(*this == p_o); }
 };

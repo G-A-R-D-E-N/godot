@@ -160,6 +160,52 @@ bool copy_bounded_int_field(const Dictionary &p_src, Dictionary &r_dst, const ch
 	return false;
 }
 
+bool json_to_float32_array(const Variant &p_val, const char *p_field, PackedFloat32Array &r_out, std::string &r_err) {
+	if (p_val.get_type() == Variant::PACKED_FLOAT32_ARRAY) {
+		r_out = p_val;
+		return true;
+	}
+	Array src;
+	if (!validate_number_array(p_val, p_field, 1, src, r_err)) {
+		return false;
+	}
+	r_out.clear();
+	for (int64_t i = 0; i < src.size(); i++) {
+		const double dv = double(src[i]);
+		const float fv = static_cast<float>(dv);
+		if (!std::isfinite(dv) || !std::isfinite(fv)) {
+			r_err = std::string(p_field) + " elements must be finite floats";
+			return false;
+		}
+		r_out.push_back(fv);
+	}
+	return true;
+}
+
+bool normalize_clip_meta(const Variant &p_raw_meta, Dictionary &r_meta, std::string &r_err) {
+	if (p_raw_meta.get_type() != Variant::DICTIONARY) {
+		r_err = "Animation clip meta must be a JSON object";
+		return false;
+	}
+	const Dictionary src = p_raw_meta;
+	const Array keys = src.keys();
+	r_meta.clear();
+	for (int64_t i = 0; i < keys.size(); i++) {
+		const Variant key = keys[i];
+		const Variant val = src[key];
+		if (key.get_type() == Variant::STRING && String(key) == "root_motion_deltas") {
+			PackedFloat32Array deltas;
+			if (!json_to_float32_array(val, "meta.root_motion_deltas", deltas, r_err)) {
+				return false;
+			}
+			r_meta[key] = deltas;
+		} else {
+			r_meta[key] = val;
+		}
+	}
+	return true;
+}
+
 bool normalize_clip_dict(const Dictionary &p_src, Dictionary &r_dst, std::string &r_err) {
 	if (!copy_length_field(p_src, r_dst, r_err) ||
 			!copy_bounded_int_field(p_src, r_dst, "key_count", 1, std::numeric_limits<int32_t>::max(), r_err) ||
@@ -167,9 +213,8 @@ bool normalize_clip_dict(const Dictionary &p_src, Dictionary &r_dst, std::string
 		return false;
 	}
 	if (p_src.has("meta")) {
-		const Variant meta = p_src["meta"];
-		if (meta.get_type() != Variant::DICTIONARY) {
-			r_err = "Animation clip meta must be a JSON object";
+		Dictionary meta;
+		if (!normalize_clip_meta(p_src["meta"], meta, r_err)) {
 			return false;
 		}
 		r_dst["meta"] = meta;
