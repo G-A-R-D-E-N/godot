@@ -119,6 +119,21 @@ bool test_validation_errors() {
 	if (!expect_err(rc, out, "i64 float overflow")) {
 		return false;
 	}
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1("{\"op\":\"vertex_occlusion\",\"specs\":[{}]}", &out);
+	if (!expect_err(rc, out, "vertex_occlusion empty spec")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1("{\"op\":\"vertex_occlusion\",\"specs\":[{\"shapes\":[{}]}]}", &out);
+	if (!expect_err(rc, out, "vertex_occlusion empty shape")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1("{\"op\":\"vertex_occlusion\",\"specs\":[]}", &out);
+	if (!expect_err(rc, out, "vertex_occlusion empty specs")) {
+		return false;
+	}
 	return true;
 }
 

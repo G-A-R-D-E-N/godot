@@ -78,6 +78,63 @@ Dictionary run_lod_select(const Dictionary &p_spec) {
 	return out;
 }
 
+bool shape_has_positions(const Variant &p_entry) {
+	if (p_entry.get_type() != Variant::DICTIONARY) {
+		return false;
+	}
+	const Dictionary d(p_entry);
+	if (!d.has("positions")) {
+		return false;
+	}
+	const Variant pos = d["positions"];
+	if (pos.get_type() != Variant::PACKED_VECTOR3_ARRAY) {
+		return false;
+	}
+	return !PackedVector3Array(pos).is_empty();
+}
+
+bool vertex_occ_spec_valid(const Variant &p_entry) {
+	if (p_entry.get_type() != Variant::DICTIONARY) {
+		return false;
+	}
+	const Dictionary spec(p_entry);
+	if (!spec.has("shapes")) {
+		return shape_has_positions(p_entry);
+	}
+	if (spec["shapes"].get_type() != Variant::ARRAY) {
+		return false;
+	}
+	const Array shapes(spec["shapes"]);
+	if (shapes.is_empty()) {
+		return false;
+	}
+	for (int64_t i = 0; i < shapes.size(); i++) {
+		if (!shape_has_positions(shapes[i])) {
+			return false;
+		}
+	}
+	return true;
+}
+
+Dictionary run_vertex_occlusion(const Dictionary &p_spec) {
+	if (!p_spec.has("specs") || p_spec["specs"].get_type() != Variant::ARRAY) {
+		return make_dispatch_error("vertex_occlusion requires 'specs' array");
+	}
+	const Array specs(p_spec["specs"]);
+	if (specs.is_empty()) {
+		return make_dispatch_error("vertex_occlusion requires non-empty 'specs' array");
+	}
+	for (int64_t i = 0; i < specs.size(); i++) {
+		if (!vertex_occ_spec_valid(specs[i])) {
+			return make_dispatch_error("vertex_occlusion spec or shape must be an object with non-empty 'positions'");
+		}
+	}
+	Dictionary out;
+	out["ok"] = true;
+	out["results"] = GardenBaker::bake_vertex_occlusion_batch(specs);
+	return out;
+}
+
 } // namespace
 
 Dictionary compile_one_world_cell(const Dictionary &p_raw) {
@@ -157,13 +214,7 @@ Dictionary dispatch_worldspace_op(const std::string &p_op, const Dictionary &p_s
 		return compile_one_world_cell(p_spec);
 	}
 	if (p_op == "vertex_occlusion") {
-		if (!p_spec.has("specs") || p_spec["specs"].get_type() != Variant::ARRAY) {
-			return make_dispatch_error("vertex_occlusion requires 'specs' array");
-		}
-		Dictionary out;
-		out["ok"] = true;
-		out["results"] = GardenBaker::bake_vertex_occlusion_batch(Array(p_spec["specs"]));
-		return out;
+		return run_vertex_occlusion(p_spec);
 	}
 	return make_dispatch_error("Unknown worldspace op: " + p_op);
 }
