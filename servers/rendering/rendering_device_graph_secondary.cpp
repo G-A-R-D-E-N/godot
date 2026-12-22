@@ -343,8 +343,8 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 		return;
 	}
 
-	constexpr uint32_t MIN_SECONDARY_BYTES = 4096;
-	constexpr uint32_t MIN_SPLIT_BYTES = 32768;
+	constexpr uint32_t MIN_SECONDARY_BYTES = 131072;
+	constexpr uint32_t MIN_SPLIT_BYTES = 262144;
 	constexpr uint32_t MAX_CANDIDATES = 16;
 	RecordedDrawListCommand *candidates[MAX_CANDIDATES];
 	uint32_t cand_count = 0;
