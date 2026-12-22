@@ -746,6 +746,7 @@ public:
 		uint32_t cull_mask = 0xFFFFFFFF;
 
 		DirectionalCascadeCache cascade_cache[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+		uint64_t static_shadow_version = 1;
 
 	private:
 		// Instead of a single dirty flag, we maintain a count
@@ -760,6 +761,10 @@ public:
 	public:
 		bool is_shadow_dirty() const { return shadow_dirty_count != 0; }
 		void make_shadow_dirty() { shadow_dirty_count = light_intersects_multiple_cameras ? 1 : 2; }
+		void make_static_shadow_dirty() {
+			static_shadow_version++;
+			make_shadow_dirty();
+		}
 		void detect_light_intersects_multiple_cameras(uint32_t p_frame_id) {
 			// We need to detect the case where shadow updates are occurring
 			// more than once per frame. In this case, we need to turn off

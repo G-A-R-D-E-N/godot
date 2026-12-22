@@ -489,6 +489,7 @@ private:
 			struct Shadow {
 				RID owner;
 				uint64_t version = 0;
+				uint64_t static_version = 0;
 				uint64_t fog_version = 0; // used for fog
 				uint64_t alloc_tick = 0;
 
@@ -508,6 +509,7 @@ private:
 
 		RID depth;
 		RID fb; //for copying
+		DirectionalShadowStaticAtlas static_atlas;
 
 		HashMap<RID, uint32_t> shadow_owners;
 	};
@@ -1245,6 +1247,19 @@ public:
 	virtual void shadow_atlas_set_size(RID p_atlas, int p_size, bool p_16_bits = true) override;
 	virtual void shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quadrant, int p_subdivision) override;
 	virtual bool shadow_atlas_update_light(RID p_atlas, RID p_light_instance, float p_coverage, uint64_t p_light_version) override;
+	virtual bool shadow_atlas_is_light_static_valid(RID p_atlas, RID p_light_instance, uint64_t p_static_version) override;
+	virtual void shadow_atlas_set_light_static_version(RID p_atlas, RID p_light_instance, uint64_t p_static_version) override;
+	bool ensure_shadow_atlas_static_atlas(RID p_atlas);
+	_FORCE_INLINE_ RID shadow_atlas_get_static_texture(RID p_atlas) {
+		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
+		ERR_FAIL_NULL_V(atlas, RID());
+		return atlas->static_atlas.depth;
+	}
+	_FORCE_INLINE_ RID shadow_atlas_get_static_fb(RID p_atlas) {
+		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
+		ERR_FAIL_NULL_V(atlas, RID());
+		return atlas->static_atlas.fb;
+	}
 	_FORCE_INLINE_ bool shadow_atlas_owns_light_instance(RID p_atlas, RID p_light_instance) {
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
 		ERR_FAIL_NULL_V(atlas, false);

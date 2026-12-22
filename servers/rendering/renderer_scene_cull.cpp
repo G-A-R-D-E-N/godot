@@ -31,6 +31,7 @@
 #include "omni_shadow_face_mask.h"
 #include "renderer_scene_cull.h"
 
+#include "GardenCore/rendering/gi_stack/positional_shadow_static_cache.h"
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/math/geometry_3d.h"
@@ -230,7 +231,7 @@ void RendererSceneCull::_instance_pair(Instance *p_A, Instance *p_B) {
 		light->geometries.insert(A);
 
 		if (InstanceData::casts_raster_shadow(geom->can_cast_shadows, A->no_raster_shadow)) {
-			light->make_shadow_dirty();
+			mark_positional_light_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData>(A, light);
 		}
 
 		if (A->scenario && A->array_index >= 0) {
@@ -355,7 +356,7 @@ void RendererSceneCull::_instance_unpair(Instance *p_A, Instance *p_B) {
 		light->geometries.erase(A);
 
 		if (InstanceData::casts_raster_shadow(geom->can_cast_shadows, A->no_raster_shadow)) {
-			light->make_shadow_dirty();
+			mark_positional_light_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData>(A, light);
 		}
 
 		if (A->scenario && A->array_index >= 0) {
@@ -989,10 +990,7 @@ void RendererSceneCull::instance_set_layer_mask(RID p_instance, uint32_t p_mask)
 		geom->geometry_instance->set_layer_mask(p_mask);
 
 		if (InstanceData::casts_raster_shadow(geom->can_cast_shadows, instance->no_raster_shadow)) {
-			for (HashSet<RendererSceneCull::Instance *>::Iterator I = geom->lights.begin(); I != geom->lights.end(); ++I) {
-				InstanceLightData *light = static_cast<InstanceLightData *>((*I)->base_data);
-				light->make_shadow_dirty();
-			}
+			mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, geom->lights);
 		}
 	}
 }
@@ -1027,10 +1025,7 @@ void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float
 		geom->geometry_instance->set_transparency(p_transparency);
 
 		if (changed && dithered_instance_fade && InstanceData::casts_raster_shadow(geom->can_cast_shadows, instance->no_raster_shadow)) {
-			for (const Instance *E : geom->lights) {
-				InstanceLightData *light = static_cast<InstanceLightData *>(E->base_data);
-				light->make_shadow_dirty();
-			}
+			mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, geom->lights);
 		}
 	}
 }
@@ -1408,9 +1403,7 @@ void RendererSceneCull::instance_geometry_set_flag(RID p_instance, RSE::Instance
 			}
 
 			if (((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && instance->base_data && static_cast<InstanceGeometryData *>(instance->base_data)->can_cast_shadows) {
-				for (const Instance *E : static_cast<InstanceGeometryData *>(instance->base_data)->lights) {
-					static_cast<InstanceLightData *>(E->base_data)->make_shadow_dirty();
-				}
+				mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, static_cast<InstanceGeometryData *>(instance->base_data)->lights);
 			}
 
 			instance->no_raster_shadow = p_enabled;
@@ -1750,7 +1743,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 
 		RSG::light_storage->light_instance_set_transform(light->instance, *instance_xform);
 		RSG::light_storage->light_instance_set_aabb(light->instance, instance_xform->xform(p_instance->aabb));
-		light->make_shadow_dirty();
+		light->make_static_shadow_dirty();
 
 		RSE::LightBakeMode bake_mode = RSG::light_storage->light_get_bake_mode(p_instance->base);
 		if (RSG::light_storage->light_get_type(p_instance->base) != RSE::LIGHT_DIRECTIONAL && bake_mode != light->bake_mode) {
@@ -1838,10 +1831,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		//make sure lights are updated if it casts shadow
 
 		if (InstanceData::casts_raster_shadow(geom->can_cast_shadows, p_instance->no_raster_shadow)) {
-			for (const Instance *E : geom->lights) {
-				InstanceLightData *light = static_cast<InstanceLightData *>(E->base_data);
-				light->make_shadow_dirty();
-			}
+			mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(p_instance, geom->lights);
 		}
 
 		if (!p_instance->lightmap && geom->lightmap_captures.size()) {
@@ -2536,83 +2526,41 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 			const real_t radius = RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_RANGE);
 			const uint32_t caster_mask = p_visible_layers & RSG::light_storage->light_get_shadow_caster_mask(p_instance->base);
 			bool any_mesh_checked = false;
+			bool static_hit = false;
+			bool static_rebuild = false;
+			query_positional_static_shadow_state(RSG::light_storage, p_shadow_atlas, light->instance, light->static_shadow_version, static_hit, static_rebuild);
+			const bool want_cube = shadow_mode != RSE::LIGHT_OMNI_SHADOW_DUAL_PARABOLOID && RSG::light_storage->light_instances_can_render_shadow_cube();
+			auto is_particle_inactive = [](RID p_base) { return RSG::particles_storage->particles_is_inactive(p_base); };
+			auto check_mesh_update = [&](const Instance *p_inst) {
+				if (p_inst->mesh_instance.is_valid()) {
+					RSG::mesh_storage->mesh_instance_check_for_update(p_inst->mesh_instance);
+					any_mesh_checked = true;
+				}
+			};
+			struct CullConvex {
+				PagedArray<Instance *> *result;
+				_FORCE_INLINE_ bool operator()(void *p_data) {
+					result->push_back((Instance *)p_data);
+					return false;
+				}
+			};
+			CullConvex cull_convex{ &instance_shadow_cull_result };
 
-			if (shadow_mode == RSE::LIGHT_OMNI_SHADOW_DUAL_PARABOLOID || !RSG::light_storage->light_instances_can_render_shadow_cube()) {
-				if (max_shadows_used + 2 > MAX_UPDATE_SHADOWS) {
+			if (want_cube && !static_hit) {
+				if (max_shadows_used + (static_rebuild ? 8 : 6) > MAX_UPDATE_SHADOWS) {
 					return true;
 				}
-				for (int i = 0; i < 2; i++) {
-					RENDER_TIMESTAMP("Cull OmniLight3D Shadow Paraboloid, Half " + itos(i));
-
-					real_t z = i == 0 ? -1 : 1;
-					Vector<Plane> planes;
-					planes.resize(6);
-					planes.write[0] = light_transform.xform(Plane(Vector3(0, 0, z), radius));
-					planes.write[1] = light_transform.xform(Plane(Vector3(1, 0, z).normalized(), radius));
-					planes.write[2] = light_transform.xform(Plane(Vector3(-1, 0, z).normalized(), radius));
-					planes.write[3] = light_transform.xform(Plane(Vector3(0, 1, z).normalized(), radius));
-					planes.write[4] = light_transform.xform(Plane(Vector3(0, -1, z).normalized(), radius));
-					planes.write[5] = light_transform.xform(Plane(Vector3(0, 0, -z), 0));
-
-					instance_shadow_cull_result.clear();
-
-					Vector<Vector3> points = Geometry3D::compute_convex_mesh_points(&planes[0], planes.size());
-
-					struct CullConvex {
-						PagedArray<Instance *> *result;
-						_FORCE_INLINE_ bool operator()(void *p_data) {
-							Instance *p_instance = (Instance *)p_data;
-							result->push_back(p_instance);
-							return false;
-						}
-					};
-
-					CullConvex cull_convex;
-					cull_convex.result = &instance_shadow_cull_result;
-
-					p_scenario->indexers[Scenario::INDEXER_GEOMETRY].convex_query(planes.ptr(), planes.size(), points.ptr(), points.size(), cull_convex);
-
-					RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
-
-					if (!light->is_shadow_update_full()) {
-						light_culler->cull_regular_light(instance_shadow_cull_result);
-					}
-
-					for (int j = 0; j < (int)instance_shadow_cull_result.size(); j++) {
-						Instance *instance = instance_shadow_cull_result[j];
-						if (!instance->visible || !((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || !InstanceData::casts_raster_shadow(static_cast<InstanceGeometryData *>(instance->base_data)->can_cast_shadows, instance->no_raster_shadow) || !(caster_mask & instance->layer_mask) || ((instance->base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(instance->base))) {
-							continue;
-						}
-						animated_material_found |= static_cast<InstanceGeometryData *>(instance->base_data)->material_is_animated;
-						if (instance->mesh_instance.is_valid()) {
-							RSG::mesh_storage->mesh_instance_check_for_update(instance->mesh_instance);
-							any_mesh_checked = true;
-						}
-						shadow_data.instances.push_back(static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance);
-					}
-
-					RSG::light_storage->light_instance_set_shadow_transform(light->instance, Projection(), light_transform, radius, 0, i, 0);
-					shadow_data.light = light->instance;
-					shadow_data.pass = i;
-				}
-			} else { //shadow cube
-
-				if (max_shadows_used + 6 > MAX_UPDATE_SHADOWS) {
-					return true;
-				}
-
 				real_t z_near = MIN(0.025f, radius);
 				Projection cm;
 				cm.set_perspective(90, 1, z_near, radius);
-
 				const int base_shadow = max_shadows_used;
 				max_shadows_used += 6;
 				for (int i = 0; i < 6; i++) {
 					RSG::light_storage->light_instance_set_shadow_transform(light->instance, cm, OmniShadowFaceClassifier::face_transform(light_transform, i), radius, 0, i, 0);
 					render_shadow_data[base_shadow + i].light = light->instance;
 					render_shadow_data[base_shadow + i].pass = i;
+					render_shadow_data[base_shadow + i].static_cache_rebuild = static_rebuild;
 				}
-
 				RENDER_TIMESTAMP("Cull OmniLight3D Shadow Cube");
 				instance_shadow_cull_result.clear();
 				const AABB light_aabb = OmniShadowFaceClassifier::world_bounds(light_transform, radius);
@@ -2623,35 +2571,83 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 						return false;
 					}
 				};
-				CullAABB cull_aabb;
-				cull_aabb.result = &instance_shadow_cull_result;
+				CullAABB cull_aabb{ &instance_shadow_cull_result };
 				p_scenario->indexers[Scenario::INDEXER_GEOMETRY].aabb_query(light_aabb, cull_aabb);
-
-				if (!light->is_shadow_update_full()) {
+				if (!static_rebuild && !light->is_shadow_update_full()) {
 					light_culler->cull_regular_light(instance_shadow_cull_result);
 				}
-
 				const OmniShadowFaceClassifier face_classifier(light_transform, z_near, radius);
-				for (int j = 0; j < (int)instance_shadow_cull_result.size(); j++) {
-					Instance *instance = instance_shadow_cull_result[j];
-					if (!instance->visible || !((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || !InstanceData::casts_raster_shadow(static_cast<InstanceGeometryData *>(instance->base_data)->can_cast_shadows, instance->no_raster_shadow) || !(caster_mask & instance->layer_mask) || ((instance->base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(instance->base))) {
+				for (uint32_t j = 0; j < instance_shadow_cull_result.size(); j++) {
+					const Instance *instance = instance_shadow_cull_result[j];
+					if (!instance->visible || !((1u << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+						continue;
+					}
+					const InstanceGeometryData *geom = static_cast<const InstanceGeometryData *>(instance->base_data);
+					if (!InstanceData::casts_raster_shadow(geom->can_cast_shadows, instance->no_raster_shadow) || !(caster_mask & instance->layer_mask) || (instance->base_type == RSE::INSTANCE_PARTICLES && is_particle_inactive(instance->base))) {
 						continue;
 					}
 					const uint32_t face_mask = face_classifier.classify(instance->transformed_aabb);
 					if (face_mask == 0) {
 						continue;
 					}
-					InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
+					const bool is_dyn = is_positional_dynamic_shadow_caster<Instance, InstanceData, InstanceGeometryData>(instance);
 					animated_material_found |= geom->material_is_animated;
-					if (instance->mesh_instance.is_valid()) {
-						RSG::mesh_storage->mesh_instance_check_for_update(instance->mesh_instance);
-						any_mesh_checked = true;
+					if (static_rebuild && is_dyn) {
+						continue;
 					}
+					check_mesh_update(instance);
 					for (int face = 0; face < 6; face++) {
 						if (face_mask & (1u << face)) {
-							render_shadow_data[base_shadow + face].instances.push_back(geom->geometry_instance);
+							if (static_rebuild) {
+								render_shadow_data[base_shadow + face].static_instances.push_back(geom->geometry_instance);
+							} else {
+								render_shadow_data[base_shadow + face].instances.push_back(geom->geometry_instance);
+							}
 						}
 					}
+				}
+				if (static_rebuild) {
+					RSG::light_storage->shadow_atlas_set_light_static_version(p_shadow_atlas, light->instance, light->static_shadow_version);
+				}
+			}
+
+			if (!want_cube || static_hit || static_rebuild) {
+				if (max_shadows_used + 2 > MAX_UPDATE_SHADOWS) {
+					return true;
+				}
+				const bool dp_static_rebuild = !want_cube && static_rebuild;
+				const bool dp_static_hit = want_cube || static_hit;
+				for (int i = 0; i < 2; i++) {
+					RENDER_TIMESTAMP("Cull OmniLight3D Shadow Paraboloid, Half " + itos(i));
+					real_t z = i == 0 ? -1 : 1;
+					Vector<Plane> planes;
+					planes.resize(6);
+					planes.write[0] = light_transform.xform(Plane(Vector3(0, 0, z), radius));
+					planes.write[1] = light_transform.xform(Plane(Vector3(1, 0, z).normalized(), radius));
+					planes.write[2] = light_transform.xform(Plane(Vector3(-1, 0, z).normalized(), radius));
+					planes.write[3] = light_transform.xform(Plane(Vector3(0, 1, z).normalized(), radius));
+					planes.write[4] = light_transform.xform(Plane(Vector3(0, -1, z).normalized(), radius));
+					planes.write[5] = light_transform.xform(Plane(Vector3(0, 0, -z), 0));
+					instance_shadow_cull_result.clear();
+					Vector<Vector3> points = Geometry3D::compute_convex_mesh_points(&planes[0], planes.size());
+					p_scenario->indexers[Scenario::INDEXER_GEOMETRY].convex_query(planes.ptr(), planes.size(), points.ptr(), points.size(), cull_convex);
+					RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
+					if (dp_static_rebuild) {
+						animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ false, false, true, false }, shadow_data, is_particle_inactive, check_mesh_update);
+					}
+					if (!light->is_shadow_update_full()) {
+						light_culler->cull_regular_light(instance_shadow_cull_result);
+					}
+					animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ dp_static_hit, false, false, want_cube || dp_static_rebuild }, shadow_data, is_particle_inactive, check_mesh_update);
+					RSG::light_storage->light_instance_set_shadow_transform(light->instance, Projection(), light_transform, radius, 0, i, 0);
+					shadow_data.light = light->instance;
+					shadow_data.pass = i;
+					shadow_data.static_cache_hit = dp_static_hit;
+					shadow_data.static_cache_rebuild = dp_static_rebuild;
+					shadow_data.force_dual_paraboloid = want_cube;
+				}
+				if (dp_static_rebuild) {
+					RSG::light_storage->shadow_atlas_set_light_static_version(p_shadow_atlas, light->instance, light->static_shadow_version);
 				}
 			}
 			if (any_mesh_checked) {
@@ -2682,37 +2678,34 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 			struct CullConvex {
 				PagedArray<Instance *> *result;
 				_FORCE_INLINE_ bool operator()(void *p_data) {
-					Instance *p_instance = (Instance *)p_data;
-					result->push_back(p_instance);
+					result->push_back((Instance *)p_data);
 					return false;
 				}
 			};
-
-			CullConvex cull_convex;
-			cull_convex.result = &instance_shadow_cull_result;
+			CullConvex cull_convex{ &instance_shadow_cull_result };
 
 			p_scenario->indexers[Scenario::INDEXER_GEOMETRY].convex_query(planes.ptr(), planes.size(), points.ptr(), points.size(), cull_convex);
 
 			RendererSceneRender::RenderShadowData &shadow_data = render_shadow_data[max_shadows_used++];
-
+			const uint32_t caster_mask = p_visible_layers & RSG::light_storage->light_get_shadow_caster_mask(p_instance->base);
+			bool any_mesh_checked = false;
+			bool static_hit = false;
+			bool static_rebuild = false;
+			query_positional_static_shadow_state(RSG::light_storage, p_shadow_atlas, light->instance, light->static_shadow_version, static_hit, static_rebuild);
+			auto is_particle_inactive = [](RID p_base) { return RSG::particles_storage->particles_is_inactive(p_base); };
+			auto check_mesh_update = [&](const Instance *p_inst) {
+				if (p_inst->mesh_instance.is_valid()) {
+					RSG::mesh_storage->mesh_instance_check_for_update(p_inst->mesh_instance);
+					any_mesh_checked = true;
+				}
+			};
+			if (static_rebuild) {
+				animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ false, false, true, false }, shadow_data, is_particle_inactive, check_mesh_update);
+			}
 			if (!light->is_shadow_update_full()) {
 				light_culler->cull_regular_light(instance_shadow_cull_result);
 			}
-
-			const uint32_t caster_mask = p_visible_layers & RSG::light_storage->light_get_shadow_caster_mask(p_instance->base);
-			bool any_mesh_checked = false;
-			for (int j = 0; j < (int)instance_shadow_cull_result.size(); j++) {
-				Instance *instance = instance_shadow_cull_result[j];
-				if (!instance->visible || !((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || !InstanceData::casts_raster_shadow(static_cast<InstanceGeometryData *>(instance->base_data)->can_cast_shadows, instance->no_raster_shadow) || !(caster_mask & instance->layer_mask) || ((instance->base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(instance->base))) {
-					continue;
-				}
-				animated_material_found |= static_cast<InstanceGeometryData *>(instance->base_data)->material_is_animated;
-				if (instance->mesh_instance.is_valid()) {
-					RSG::mesh_storage->mesh_instance_check_for_update(instance->mesh_instance);
-					any_mesh_checked = true;
-				}
-				shadow_data.instances.push_back(static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance);
-			}
+			animated_material_found |= collect_positional_shadow_casters<Instance, InstanceData, InstanceGeometryData>(instance_shadow_cull_result, caster_mask, PositionalShadowCollectPolicy{ static_hit, false, false, static_rebuild }, shadow_data, is_particle_inactive, check_mesh_update);
 			if (any_mesh_checked) {
 				RSG::mesh_storage->update_mesh_instances();
 			}
@@ -2720,6 +2713,11 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 			RSG::light_storage->light_instance_set_shadow_transform(light->instance, cm, light_transform, radius, 0, 0, 0);
 			shadow_data.light = light->instance;
 			shadow_data.pass = 0;
+			shadow_data.static_cache_hit = static_hit;
+			shadow_data.static_cache_rebuild = static_rebuild;
+			if (static_rebuild) {
+				RSG::light_storage->shadow_atlas_set_light_static_version(p_shadow_atlas, light->instance, light->static_shadow_version);
+			}
 
 		} break;
 		case RSE::LIGHT_AREA: {
@@ -4504,10 +4502,7 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 			if (can_cast_shadows != geom->can_cast_shadows) {
 				//ability to cast shadows change, let lights now
 				if (!p_instance->no_raster_shadow) {
-					for (const Instance *E : geom->lights) {
-						InstanceLightData *light = static_cast<InstanceLightData *>(E->base_data);
-						light->make_shadow_dirty();
-					}
+					mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(p_instance, geom->lights);
 				}
 
 				geom->can_cast_shadows = can_cast_shadows;

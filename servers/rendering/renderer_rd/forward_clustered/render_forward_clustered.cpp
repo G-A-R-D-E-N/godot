@@ -37,6 +37,7 @@
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 #include "GardenCore/rendering/gi_stack/rtgi.h"
 #endif
+#include "GardenCore/rendering/gi_stack/positional_shadow_static_cache.h"
 #include "servers/rendering/renderer_rd/framebuffer_cache_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
@@ -2014,7 +2015,7 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 					}
 				}
 
-			} else if (light_storage->light_get_type(base) == RSE::LIGHT_OMNI && light_storage->light_omni_get_shadow_mode(base) == RSE::LIGHT_OMNI_SHADOW_CUBE) {
+			} else if (!p_render_data->render_shadows[i].force_dual_paraboloid && light_storage->light_get_type(base) == RSE::LIGHT_OMNI && light_storage->light_omni_get_shadow_mode(base) == RSE::LIGHT_OMNI_SHADOW_CUBE) {
 				p_render_data->cube_shadows.push_back(i);
 			} else {
 				p_render_data->shadows.push_back(i);
@@ -2027,10 +2028,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		if (p_render_data->cube_shadows.size()) {
 			RENDER_TIMESTAMP("Render OmniLight Shadows");
-			// Cube shadows are rendered in their own way.
-			for (const int &index : p_render_data->cube_shadows) {
-				_render_shadow_pass(p_render_data->render_shadows[index].light, p_render_data->shadow_atlas, p_render_data->render_shadows[index].pass, p_render_data->render_shadows[index].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, true, true, true, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
-			}
+			dispatch_cube_shadow_passes(p_render_data, light_storage, scene_state.shadow_cache_override, [&](const RenderShadowData &p_rs, const PagedArray<RenderGeometryInstance *> &p_insts) {
+				_render_shadow_pass(p_rs.light, p_render_data->shadow_atlas, p_rs.pass, p_insts, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, true, true, true, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
+			});
 		}
 
 		if (p_render_data->directional_shadows.size()) {
@@ -2076,10 +2076,9 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, i == p_render_data->directional_shadows.size() - 1, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
 			scene_state.shadow_cache_override = ShadowStaticCacheOverride();
 		}
-		//render positional shadows
-		for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
-			_render_shadow_pass(p_render_data->render_shadows[p_render_data->shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[p_render_data->shadows[i]].pass, p_render_data->render_shadows[p_render_data->shadows[i]].instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, i == 0, i == p_render_data->shadows.size() - 1, true, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
-		}
+		dispatch_positional_shadow_passes(p_render_data, light_storage, scene_state.shadow_cache_override, [&](const RenderShadowData &p_rs, const PagedArray<RenderGeometryInstance *> &p_insts, bool p_open, bool p_close, bool p_clear) {
+			_render_shadow_pass(p_rs.light, p_render_data->shadow_atlas, p_rs.pass, p_insts, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_open, p_close, p_clear, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
+		});
 
 		_render_shadow_process();
 	}
@@ -3496,7 +3495,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 			bool wrap = (shadow + 1) % subdivision == 0;
 			dual_paraboloid_offset = wrap ? Vector2i(1 - subdivision, 1) : Vector2i(1, 0);
 
-			if (light_storage->light_omni_get_shadow_mode(base) == RSE::LIGHT_OMNI_SHADOW_CUBE) {
+			if (!scene_state.shadow_cache_override.force_dual_paraboloid && light_storage->light_omni_get_shadow_mode(base) == RSE::LIGHT_OMNI_SHADOW_CUBE) {
 				render_texture = light_storage->get_cubemap(shadow_size / 2);
 				render_fb = light_storage->get_cubemap_fb(shadow_size / 2, p_pass);
 
@@ -3504,7 +3503,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 				light_transform = light_storage->light_instance_get_shadow_transform(p_light, p_pass);
 				render_cubemap = true;
 				finalize_cubemap = p_pass == 5;
-				atlas_fb = light_storage->shadow_atlas_get_fb(p_shadow_atlas);
+				atlas_fb = scene_state.shadow_cache_override.override_fb.is_valid() ? scene_state.shadow_cache_override.override_fb : light_storage->shadow_atlas_get_fb(p_shadow_atlas);
 
 				atlas_size = shadow_atlas_size;
 
@@ -3525,7 +3524,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 
 				using_dual_paraboloid = true;
 				using_dual_paraboloid_flip = p_pass == 1;
-				render_fb = light_storage->shadow_atlas_get_fb(p_shadow_atlas);
+				render_fb = scene_state.shadow_cache_override.override_fb.is_valid() ? scene_state.shadow_cache_override.override_fb : light_storage->shadow_atlas_get_fb(p_shadow_atlas);
 				flip_y = true;
 			}
 
@@ -3533,7 +3532,7 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 			light_projection = light_storage->light_instance_get_shadow_camera(p_light, 0);
 			light_transform = light_storage->light_instance_get_shadow_transform(p_light, 0);
 
-			render_fb = light_storage->shadow_atlas_get_fb(p_shadow_atlas);
+			render_fb = scene_state.shadow_cache_override.override_fb.is_valid() ? scene_state.shadow_cache_override.override_fb : light_storage->shadow_atlas_get_fb(p_shadow_atlas);
 
 			flip_y = true;
 		} else if (light_storage->light_get_type(base) == RSE::LIGHT_AREA) {

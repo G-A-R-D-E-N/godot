@@ -48,6 +48,7 @@ struct ShadowStaticCacheOverride {
 	RID override_fb;
 	RID copy_from_tex;
 	RID copy_to_tex;
+	bool force_dual_paraboloid = false;
 };
 
 struct StaticShadowInvalidationLog;
@@ -761,6 +762,7 @@ inline void clear_directional_shadow_static_cache(RenderShadowDataT &r_dst) {
 	r_dst.static_instances.clear();
 	r_dst.static_cache_hit = false;
 	r_dst.static_cache_rebuild = false;
+	r_dst.force_dual_paraboloid = false;
 }
 
 template <typename RenderShadowDataT, typename LightStorageT, typename EmitStaticFn>
