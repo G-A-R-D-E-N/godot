@@ -31,9 +31,29 @@
 #include "garden_baker_meshes_json.h"
 
 #include "garden_baker_json.h"
+#include "scene/resources/surface_tool.h"
 
 #include <cmath>
 #include <string>
+
+extern bool (*array_mesh_lightmap_unwrap_callback)(
+		float p_texel_size,
+		const float *p_vertices,
+		const float *p_normals,
+		int p_vertex_count,
+		const int *p_indices,
+		int p_index_count,
+		const uint8_t *p_cache_data,
+		bool *r_use_cache,
+		uint8_t **r_mesh_cache,
+		int *r_mesh_cache_size,
+		float **r_uv,
+		int **r_vertex,
+		int *r_vertex_count,
+		int **r_index,
+		int *r_index_count,
+		int *r_size_hint_x,
+		int *r_size_hint_y);
 
 namespace GardenBakerMeshes {
 
@@ -378,13 +398,15 @@ bool convert_openpbr_spec(const Dictionary &p_raw, const std::string &p_mode, Di
 }
 
 int32_t convert_nif_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
-	if (bool(p_raw.get("mesh_lods", false))) {
-		r_err = "mesh_lods is unavailable in standalone CPU build (ImporterMesh LOD generation not linked)";
+	garden_baker_install_real_nif_geom();
+	const bool lods_ready = SurfaceTool::simplify_scale_func != nullptr && SurfaceTool::simplify_with_attrib_func != nullptr;
+	if (bool(p_raw.get("mesh_lods", false)) && !lods_ready) {
+		r_err = "mesh_lods is unavailable in standalone CPU build (meshoptimizer not linked)";
 		return static_cast<int32_t>(ERR_UNAVAILABLE);
 	}
 	const double unwrap_texel = double(p_raw.get("unwrap_texel_size", 0.0));
-	if (std::isfinite(unwrap_texel) && unwrap_texel > 0.0) {
-		r_err = "unwrap_texel_size > 0 is unavailable in standalone CPU build (lightmap unwrap callback not linked)";
+	if (std::isfinite(unwrap_texel) && unwrap_texel > 0.0 && array_mesh_lightmap_unwrap_callback == nullptr) {
+		r_err = "unwrap_texel_size > 0 is unavailable in standalone CPU build (xatlas unwrap callback not linked)";
 		return static_cast<int32_t>(ERR_UNAVAILABLE);
 	}
 	if (!p_raw.has("nif_bytes_base64")) {
