@@ -558,7 +558,8 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 							Resource *local_res = PackedSceneInstantiateHelpers::get_local_to_scene_resource(*val_ptr);
 							if (local_res) {
 								if (p_edit_state == GEN_EDIT_STATE_DISABLED) {
-									value_copy = make_local_resource(*val_ptr, n, resources_local_to_scenes, node, prop_name, i, ret_nodes, p_edit_state);
+									value_copy = *val_ptr;
+									value_copy = make_local_resource(value_copy, n, resources_local_to_scenes, node, prop_name, i, ret_nodes, p_edit_state);
 									val_ptr = &value_copy;
 								} else if (p_edit_state == GEN_EDIT_STATE_MAIN) {
 									Ref<Resource> res(local_res);
