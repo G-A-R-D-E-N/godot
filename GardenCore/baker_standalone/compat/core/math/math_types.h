@@ -452,10 +452,12 @@ struct Basis {
 		Vector3 c1(rows[0].y, rows[1].y, rows[2].y);
 		Vector3 c2(rows[0].z, rows[1].z, rows[2].z);
 		const real_t l0 = c0.length();
-		const real_t l1 = c1.length();
-		const real_t l2 = c2.length();
 		c0 = (l0 > static_cast<real_t>(0)) ? (c0 / l0) : Vector3(1, 0, 0);
+		c1 = c1 - c0 * c0.dot(c1);
+		const real_t l1 = c1.length();
 		c1 = (l1 > static_cast<real_t>(0)) ? (c1 / l1) : Vector3(0, 1, 0);
+		c2 = c2 - c0 * c0.dot(c2) - c1 * c1.dot(c2);
+		const real_t l2 = c2.length();
 		c2 = (l2 > static_cast<real_t>(0)) ? (c2 / l2) : Vector3(0, 0, 1);
 		if (determinant() < static_cast<real_t>(0)) {
 			c0 = -c0;
