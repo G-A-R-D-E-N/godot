@@ -2923,6 +2923,8 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 		int found_used_idx = -1; //found existing one, must steal it
 		uint64_t min_pass = 0; // pass of the existing one, try to use the least recently used one (LRU fashion)
 
+		const uint64_t scene_pass = RendererSceneRenderRD::get_singleton()->get_scene_pass();
+
 		for (int j = 0; j < sc; j++) {
 			if (!sarr[j].owner.is_valid()) {
 				found_free_idx = j;
@@ -2932,7 +2934,7 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 			LightInstance *sli = light_instance_owner.get_or_null(sarr[j].owner);
 			ERR_CONTINUE(!sli);
 
-			if (sli->last_scene_pass != RendererSceneRenderRD::get_singleton()->get_scene_pass()) {
+			if (sli->last_scene_pass != scene_pass && (p_current_subdiv == -1 || sli->last_scene_pass + 1 < scene_pass)) {
 				//was just allocated, don't kill it so soon, wait a bit..
 				if (p_tick - sarr[j].alloc_tick < shadow_atlas_realloc_tolerance_msec) {
 					continue;
@@ -2977,6 +2979,8 @@ bool LightStorage::_shadow_atlas_find_omni_shadows(ShadowAtlas *shadow_atlas, in
 		int found_idx = -1;
 		uint64_t min_pass = 0; // sum of currently selected spots, try to get the least recently used pair
 
+		const uint64_t scene_pass = RendererSceneRenderRD::get_singleton()->get_scene_pass();
+
 		for (int j = 0; j < sc - 1; j++) {
 			uint64_t pass = 0;
 
@@ -2984,7 +2988,7 @@ bool LightStorage::_shadow_atlas_find_omni_shadows(ShadowAtlas *shadow_atlas, in
 				LightInstance *sli = light_instance_owner.get_or_null(sarr[j].owner);
 				ERR_CONTINUE(!sli);
 
-				if (sli->last_scene_pass == RendererSceneRenderRD::get_singleton()->get_scene_pass()) {
+				if (sli->last_scene_pass == scene_pass || (p_current_subdiv != -1 && sli->last_scene_pass + 1 >= scene_pass)) {
 					continue;
 				}
 
@@ -2999,7 +3003,7 @@ bool LightStorage::_shadow_atlas_find_omni_shadows(ShadowAtlas *shadow_atlas, in
 				LightInstance *sli = light_instance_owner.get_or_null(sarr[j + 1].owner);
 				ERR_CONTINUE(!sli);
 
-				if (sli->last_scene_pass == RendererSceneRenderRD::get_singleton()->get_scene_pass()) {
+				if (sli->last_scene_pass == scene_pass || (p_current_subdiv != -1 && sli->last_scene_pass + 1 >= scene_pass)) {
 					continue;
 				}
 
