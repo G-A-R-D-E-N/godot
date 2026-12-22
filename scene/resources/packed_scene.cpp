@@ -549,35 +549,11 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 						}
 
 						if (unlikely(val_type == Variant::ARRAY)) {
-							Array set_array = *val_ptr;
-							bool is_get_valid = false;
-							Variant get_value = node->get(prop_name, &is_get_valid);
-
-							if (is_get_valid && get_value.get_type() == Variant::ARRAY) {
-								Array get_array = get_value;
-								if (set_array.is_same_typed(get_array)) {
-									set_array = set_array.duplicate();
-								} else {
-									set_array = Array(set_array, get_array.get_element_type());
-								}
-							}
-
+							Array set_array = PackedSceneInstantiateHelpers::prepare_typed_array(node, prop_name, *val_ptr);
 							value_copy = setup_resources_in_array(set_array, n, resources_local_to_scenes, node, prop_name, i, ret_nodes, p_edit_state);
 							val_ptr = &value_copy;
 						} else if (unlikely(val_type == Variant::DICTIONARY)) {
-							Dictionary set_dict = *val_ptr;
-							bool is_get_valid = false;
-							Variant get_value = node->get(prop_name, &is_get_valid);
-
-							if (is_get_valid && get_value.get_type() == Variant::DICTIONARY) {
-								Dictionary get_dict = get_value;
-								if (set_dict.is_same_typed(get_dict)) {
-									set_dict = set_dict.duplicate();
-								} else {
-									set_dict = Dictionary(set_dict, get_dict.get_key_type(), get_dict.get_value_type());
-								}
-							}
-
+							Dictionary set_dict = PackedSceneInstantiateHelpers::prepare_typed_dictionary(node, prop_name, *val_ptr);
 							value_copy = setup_resources_in_dictionary(set_dict, n, resources_local_to_scenes, node, prop_name, i, ret_nodes, p_edit_state);
 							val_ptr = &value_copy;
 						}

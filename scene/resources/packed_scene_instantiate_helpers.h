@@ -123,6 +123,28 @@ _FORCE_INLINE_ void apply_missing_resource_meta(Node *p_node, const LocalVector<
 	p_node->set_meta(p_meta_name, dict);
 }
 
+_FORCE_INLINE_ Array prepare_typed_array(Node *p_node, const StringName &p_prop_name, const Variant &p_value) {
+	Array set_array = p_value;
+	bool is_get_valid = false;
+	Variant get_value = p_node->get(p_prop_name, &is_get_valid);
+	if (is_get_valid && get_value.get_type() == Variant::ARRAY) {
+		Array get_array = get_value;
+		set_array = set_array.is_same_typed(get_array) ? set_array.duplicate() : Array(set_array, get_array.get_element_type());
+	}
+	return set_array;
+}
+
+_FORCE_INLINE_ Dictionary prepare_typed_dictionary(Node *p_node, const StringName &p_prop_name, const Variant &p_value) {
+	Dictionary set_dict = p_value;
+	bool is_get_valid = false;
+	Variant get_value = p_node->get(p_prop_name, &is_get_valid);
+	if (is_get_valid && get_value.get_type() == Variant::DICTIONARY) {
+		Dictionary get_dict = get_value;
+		set_dict = set_dict.is_same_typed(get_dict) ? set_dict.duplicate() : Dictionary(set_dict, get_dict.get_key_type(), get_dict.get_value_type());
+	}
+	return set_dict;
+}
+
 template <typename NodeDataT>
 _FORCE_INLINE_ void count_direct_children(const NodeDataT *p_nd, int p_nc, uint32_t p_flag_is_path, uint32_t *r_counts) {
 	memset(r_counts, 0, sizeof(uint32_t) * p_nc);
