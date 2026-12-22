@@ -50,9 +50,17 @@ float medium_luminance(vec3 c) {
 
 float medium_draine(float cos_theta, float g, float alpha) {
 	float e = clamp(g, -MEDIUM_MAX_ECCENTRICITY, MEDIUM_MAX_ECCENTRICITY);
-	float k = 1.0 + e * e - 2.0 * e * cos_theta;
-	float hg = (1.0 - e * e) * MEDIUM_INV_4PI / (k * sqrt(k));
-	return hg * (1.0 + alpha * cos_theta * cos_theta) / (1.0 + alpha * (1.0 + 2.0 * e * e) / 3.0);
+	if (e == 0.0 && alpha == 0.0) {
+		return MEDIUM_INV_4PI;
+	}
+	float e2 = e * e;
+	float k = 1.0 + e2 - 2.0 * e * cos_theta;
+	float inv_sk = inversesqrt(k);
+	float hg = (1.0 - e2) * MEDIUM_INV_4PI * inv_sk * (inv_sk * inv_sk);
+	if (alpha == 0.0) {
+		return hg;
+	}
+	return hg * (1.0 + alpha * cos_theta * cos_theta) / (1.0 + alpha * (1.0 + 2.0 * e2) * (1.0 / 3.0));
 }
 
 float medium_hg(float cos_theta, float g) {
@@ -148,16 +156,22 @@ float medium_phase_scaled(MediumPoint p, float cos_theta, float g_scale) {
 	return sum / p.lobe_total;
 }
 
-vec3 medium_segment_factor(vec3 sigma_t, float len) {
-	vec3 x = sigma_t * len;
-	vec3 series = len * (1.0 - x * 0.5 + x * x / 6.0 - x * x * x / 24.0);
-	vec3 exact = (1.0 - exp(-x)) / max(sigma_t, vec3(1.0e-12));
+vec3 medium_segment_factor_from_exp(vec3 sigma_t, float len, vec3 x, vec3 step_t) {
+	vec3 series = len * (1.0 - x * (0.5 - x * ((1.0 / 6.0) - x * (1.0 / 24.0))));
+	vec3 exact = (1.0 - step_t) / max(sigma_t, vec3(1.0e-12));
 	return mix(exact, series, lessThan(x, vec3(MEDIUM_SERIES_LIMIT)));
 }
 
+vec3 medium_segment_factor(vec3 sigma_t, float len) {
+	vec3 x = sigma_t * len;
+	return medium_segment_factor_from_exp(sigma_t, len, x, exp(-x));
+}
+
 void medium_integrate(inout vec3 radiance, inout vec3 transmittance, vec3 sigma_t, vec3 source, float len) {
-	radiance += transmittance * source * medium_segment_factor(sigma_t, len);
-	transmittance *= exp(-sigma_t * len);
+	vec3 x = sigma_t * len;
+	vec3 step_t = exp(-x);
+	radiance += transmittance * source * medium_segment_factor_from_exp(sigma_t, len, x, step_t);
+	transmittance *= step_t;
 }
 
 #endif
