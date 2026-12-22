@@ -350,7 +350,7 @@ public:
 		RID _get_shader_variant(uint16_t p_shader_version) const;
 		void _clear_vertex_input_mask_cache();
 		RID get_shader_variant(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const;
-		bool is_shader_variant_ready(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const;
+		bool is_shader_variant_precompiling(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const;
 		uint64_t get_vertex_input_mask(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader);
 		RD::PolygonCullMode get_cull_mode_from_cull_variant(CullVariant p_cull_variant);
 		bool is_valid() const;
@@ -435,12 +435,12 @@ public:
 	RID get_default_shader_rd(bool p_is_multiview = false);
 };
 
-inline bool SceneShaderForwardClustered::ShaderData::is_shader_variant_ready(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const {
+inline bool SceneShaderForwardClustered::ShaderData::is_shader_variant_precompiling(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const {
 	uint16_t shader_version = _get_shader_version(p_pipeline_version, p_color_pass_flags, p_ubershader);
 	if (likely(vertex_input_masks[shader_version].load(std::memory_order_relaxed) != 0)) {
-		return true;
+		return false;
 	}
-	return version.is_valid() && SceneShaderForwardClustered::singleton != nullptr && SceneShaderForwardClustered::singleton->shader.version_is_variant_ready(version, shader_version);
+	return version.is_valid() && SceneShaderForwardClustered::singleton != nullptr && SceneShaderForwardClustered::singleton->shader.version_is_variant_precompiling(version, shader_version);
 }
 
 } // namespace RendererSceneRenderImplementation

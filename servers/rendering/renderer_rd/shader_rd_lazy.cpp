@@ -167,6 +167,9 @@ void ShaderRD::_lazy_precompile_start(Version *p_version) {
 		slot.version = p_version;
 		slot.variant = variant;
 		slot.placeholder = p_version->variants[variant];
+		if (variant >= 0 && variant < 128) {
+			p_version->lazy_precompile_pending_mask[variant >> 6].fetch_or(uint64_t(1) << (variant & 63), std::memory_order_release);
+		}
 		slot.task_id = pool->add_template_task(
 				this,
 				&ShaderRD::_compile_lazy_precompile_slot,
@@ -187,6 +190,9 @@ void ShaderRD::_commit_lazy_precompile_slot(Version *p_version, Version::LazyPre
 		p_slot.failed = !_compile_variant_into_rid(p_version, p_slot.variant, p_slot.placeholder, p_slot.shader);
 	} else {
 		p_slot.compiled.wait();
+	}
+	if (p_slot.variant >= 0 && p_slot.variant < 128) {
+		p_version->lazy_precompile_pending_mask[p_slot.variant >> 6].fetch_and(~(uint64_t(1) << (p_slot.variant & 63)), std::memory_order_release);
 	}
 
 	p_version->variant_compiled.write[p_slot.variant] = true;
@@ -246,36 +252,21 @@ void ShaderRD::_compile_lazy_precompile_slot(Version::LazyPrecompileSlot *p_slot
 		return;
 	}
 	p_slot->failed = !_compile_variant_into_rid(p_slot->version, p_slot->variant, p_slot->placeholder, p_slot->shader);
-	p_slot->done.set();
+	if (p_slot->variant >= 0 && p_slot->variant < 128) {
+		p_slot->version->lazy_precompile_pending_mask[p_slot->variant >> 6].fetch_and(~(uint64_t(1) << (p_slot->variant & 63)), std::memory_order_release);
+	}
 	p_slot->compiled.post();
 }
 
-bool ShaderRD::version_is_variant_ready(RID p_version, int p_variant) {
-	if (p_variant < 0 || p_variant >= variant_defines.size() || !variants_enabled[p_variant]) {
+bool ShaderRD::version_is_variant_precompiling(RID p_version, int p_variant) {
+	if (!per_variant_lazy || p_variant < 0 || p_variant >= 128) {
 		return false;
 	}
 	Version *version = version_owner.get_or_null(p_version);
 	if (!version) {
 		return false;
 	}
-	if (!per_variant_lazy) {
-		return true;
-	}
-	MutexLock lock(*version->mutex);
-	if (version->dirty || !version->valid || version->variant_compiled.size() <= p_variant) {
-		return false;
-	}
-	if (version->variant_compiled[p_variant]) {
-		return true;
-	}
-	if (version->lazy_precompile_slots != nullptr) {
-		for (uint32_t i = 0; i < version->lazy_precompile_slot_count; i++) {
-			if (version->lazy_precompile_slots[i].variant == p_variant) {
-				return version->lazy_precompile_slots[i].done.is_set();
-			}
-		}
-	}
-	return false;
+	return (version->lazy_precompile_pending_mask[p_variant >> 6].load(std::memory_order_acquire) & (uint64_t(1) << (p_variant & 63))) != 0;
 }
 
 RID ShaderRD::_version_get_lazy_shader(Version *p_version, int p_variant) {
