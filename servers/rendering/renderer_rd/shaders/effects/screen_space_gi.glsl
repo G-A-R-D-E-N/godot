@@ -181,9 +181,9 @@ vec2 compute_cell_count(int level) {
 }
 
 float linearize_depth(float depth) {
-	vec4 pos = vec4(0.0, 0.0, depth, 1.0);
-	pos = scene_data.inv_projection[params.view_index] * pos;
-	return pos.z / pos.w;
+	mat4 inv_proj = scene_data.inv_projection[params.view_index];
+	vec2 zw = inv_proj[2].zw * depth + inv_proj[3].zw;
+	return zw.x / zw.y;
 }
 
 vec3 compute_geometric_normal(ivec2 pixel_pos, float depth_c, vec3 view_c, float pixel_offset) {
@@ -253,11 +253,13 @@ int trace_ray(vec3 p_pos, vec3 p_screen_pos, vec3 p_ray_dir, out vec3 r_hit_scre
 	int cur_level = 0;
 	int cur_iteration = params.num_steps;
 
+	vec2 cell_step_bias = clamp(cell_step, vec2(0.0), vec2(1.0));
+	vec2 cell_eps = cell_step * 0.000001;
 	float t;
 	{
 		vec2 cell_index = floor(p_screen_pos.xy * params.screen_size);
-		vec2 new_cell_index = cell_index + clamp(cell_step, vec2(0.0), vec2(1.0));
-		vec2 new_cell_pos = (new_cell_index / params.screen_size) + cell_step * 0.000001;
+		vec2 new_cell_index = cell_index + cell_step_bias;
+		vec2 new_cell_pos = (new_cell_index / params.screen_size) + cell_eps;
 		vec2 pos_t = (new_cell_pos - p_screen_pos.xy) * inv_dir;
 		t = min(pos_t.x, pos_t.y);
 	}
@@ -270,8 +272,8 @@ int trace_ray(vec3 p_pos, vec3 p_screen_pos, vec3 p_ray_dir, out vec3 r_hit_scre
 		float cell_depth = texelFetch(source_hiz, ivec2(cell_index), cur_level).x;
 		float depth_t = (cell_depth - p_screen_pos.z) * screen_ray_dir.z;
 
-		vec2 new_cell_index = cell_index + clamp(cell_step, vec2(0.0), vec2(1.0));
-		vec2 new_cell_pos = (new_cell_index / cell_count) + cell_step * 0.000001;
+		vec2 new_cell_index = cell_index + cell_step_bias;
+		vec2 new_cell_pos = (new_cell_index / cell_count) + cell_eps;
 		vec2 pos_t = (new_cell_pos - p_screen_pos.xy) * inv_dir;
 		float edge_t = min(pos_t.x, pos_t.y);
 
@@ -340,6 +342,7 @@ void main() {
 
 	vec3 tangent = ssgi_safe_normalize(cross(abs(normal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), normal), vec3(1.0, 0.0, 0.0));
 	vec3 bitangent = cross(normal, tangent);
+	vec2 border_size = 0.05 * vec2(float(params.screen_size.y) / float(params.screen_size.x), 1.0);
 
 	for (int r = 0; r < params.rays; r++) {
 		ivec2 slot = ivec2(pixel_pos.x + r * params.screen_size.x, pixel_pos.y);
@@ -375,7 +378,6 @@ void main() {
 				confidence *= smoothstep(0.0, 0.1, dot(hit_normal, -ray_dir));
 				float thickness = 1.0 - smoothstep(0.0, params.thickness, length(cur_pos - hit_pos));
 				confidence *= thickness * thickness;
-				vec2 border_size = 0.05 * vec2(float(params.screen_size.y) / float(params.screen_size.x), 1.0);
 				vec2 border = smoothstep(vec2(0.0), border_size, hit_screen_pos.xy) * (1.0 - smoothstep(vec2(1.0) - border_size, vec2(1.0), hit_screen_pos.xy));
 				confidence *= border.x * border.y;
 				confidence *= 1.0 - smoothstep(0.8 * params.max_distance, params.max_distance, length(hit_pos - origin));
@@ -475,6 +477,8 @@ void main() {
 		vec3 pos = compute_view_pos(vec3(uv, depth));
 		vec3 normal = ssgi_safe_normalize(texelFetch(source_normal_roughness, pixel_pos, 0).xyz * 2.0 - 1.0, vec3(0.0, 0.0, 1.0));
 		float view_depth = params.orthogonal ? 1.0 : max(-pos.z, 1e-3);
+		float inv_view_depth = 1.0 / view_depth;
+		vec2 inv_trace_size = 1.0 / vec2(params.trace_size);
 		float exposure_scale = params.exposure / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
 
 		vec2 bilinear = trace_pos - vec2(base);
@@ -510,9 +514,9 @@ void main() {
 			if (trace_depth == 0.0) {
 				continue;
 			}
-			vec3 trace_origin = compute_view_pos(vec3((vec2(trace_pixel) + 0.5) / vec2(params.trace_size), trace_depth));
+			vec3 trace_origin = compute_view_pos(vec3((vec2(trace_pixel) + 0.5) * inv_trace_size, trace_depth));
 			vec3 trace_normal = ssgi_safe_normalize(texelFetch(source_normal_roughness_trace, trace_pixel, 0).xyz * 2.0 - 1.0, normal);
-			float plane_distance = abs(dot(normal, trace_origin - pos)) / view_depth;
+			float plane_distance = abs(dot(normal, trace_origin - pos)) * inv_view_depth;
 			float ndt = clamp(dot(normal, trace_normal), 0.0, 1.0);
 			float ndt2 = ndt * ndt;
 			float ndt4 = ndt2 * ndt2;
@@ -548,12 +552,17 @@ void main() {
 				weight_sum += weight;
 				confidence_sum += weight * confidence;
 				rejected_sum += radiance.a == STATE_DISOCCLUDED ? weight : 0.0;
+				float sample_luma = 0.0;
 				if (confidence > 0.0) {
-					radiance.rgb *= min(1.0, params.firefly_luminance / max(abs(luminance(radiance.rgb)) * exposure_scale, 1e-6));
-					hit_weight_sum += weight * confidence;
-					radiance_sum += weight * confidence * radiance.rgb;
+					float rad_luma = luminance(radiance.rgb);
+					float firefly_scale = min(1.0, params.firefly_luminance / max(abs(rad_luma) * exposure_scale, 1e-6));
+					radiance.rgb *= firefly_scale;
+					sample_luma = confidence * rad_luma * firefly_scale;
+					float wc = weight * confidence;
+					hit_weight_sum += wc;
+					radiance_sum += wc * radiance.rgb;
 				}
-				vec2 sample_value = vec2(confidence > 0.0 ? confidence * luminance(radiance.rgb) : 0.0, confidence);
+				vec2 sample_value = vec2(sample_luma, confidence);
 				weight_square_sum += weight * weight;
 				sample_sum += weight * sample_value;
 				sample_square_sum += weight * sample_value * sample_value;
@@ -561,12 +570,13 @@ void main() {
 		}
 
 		if (weight_sum > 0.0) {
-			float confidence = confidence_sum / weight_sum;
+			float inv_weight_sum = 1.0 / weight_sum;
+			float confidence = confidence_sum * inv_weight_sum;
 			vec3 radiance = hit_weight_sum > 0.0 ? radiance_sum / hit_weight_sum : vec3(0.0);
 			current = vec4(radiance * confidence, confidence);
-			reactive = rejected_sum / weight_sum;
-			vec2 sample_mean = sample_sum / weight_sum;
-			noise = sqrt(max(sample_square_sum / weight_sum - sample_mean * sample_mean, vec2(0.0)) * weight_square_sum) / weight_sum;
+			reactive = rejected_sum * inv_weight_sum;
+			vec2 sample_mean = sample_sum * inv_weight_sum;
+			noise = sqrt(max(sample_square_sum * inv_weight_sum - sample_mean * sample_mean, vec2(0.0)) * weight_square_sum) * inv_weight_sum;
 		}
 	}
 
@@ -591,18 +601,24 @@ bool find_history(vec2 p_uv, float p_depth, vec3 p_normal, vec3 p_pos, out vec2 
 	bool history_found = surface_reprojected.w > 0.0 && all(greaterThanEqual(r_history_uv, vec2(0.0))) && all(lessThanEqual(r_history_uv, vec2(1.0)));
 	if (history_found && !params.orthogonal) {
 		vec2 previous_size = vec2(textureSize(source_previous, 0));
-		vec2 gather_uv = (floor(r_history_uv * previous_size - 0.5) + 1.0) / previous_size;
+		vec2 inv_previous_size = 1.0 / previous_size;
+		vec2 gather_uv = (floor(r_history_uv * previous_size - 0.5) + 1.0) * inv_previous_size;
 		vec4 previous_depths = textureGather(source_previous, gather_uv, 3);
 		vec3 previous_normal = ssgi_safe_normalize(mat3(scene_data.cur_to_prev) * p_normal, p_normal);
 		vec3 previous_pos = (scene_data.cur_to_prev * vec4(p_pos, 1.0)).xyz;
 		history_found = false;
 		for (int i = 0; i < 4; i++) {
-			vec2 texel_uv = gather_uv + (vec2(i == 0 || i == 3 ? -0.5 : 0.5, i < 2 ? 0.5 : -0.5)) / previous_size;
+			float prev_depth = previous_depths[i];
+			if (prev_depth <= 0.0) {
+				continue;
+			}
+			vec2 texel_uv = gather_uv + vec2(i == 0 || i == 3 ? -0.5 : 0.5, i < 2 ? 0.5 : -0.5) * inv_previous_size;
 			vec4 ray = scene_data.prev_inv_projection[params.view_index] * vec4(texel_uv * 2.0 - 1.0, 0.5, 1.0);
 			vec3 ray_dir = ray.xyz / ray.w;
-			vec3 previous_point = ray_dir * (previous_depths[i] / max(-ray_dir.z, 1e-6));
-			if (previous_depths[i] > 0.0 && abs(dot(previous_normal, previous_point - previous_pos)) <= 0.02 * previous_depths[i] + 0.01) {
+			vec3 previous_point = ray_dir * (prev_depth / max(-ray_dir.z, 1e-6));
+			if (abs(dot(previous_normal, previous_point - previous_pos)) <= 0.02 * prev_depth + 0.01) {
 				history_found = true;
+				break;
 			}
 		}
 	}
@@ -694,36 +710,42 @@ void main() {
 	vec3 normal = centre_normal;
 	vec2 uv = (vec2(pixel_pos) + 0.5) / vec2(params.screen_size);
 	bool reactive = texelFetch(resolved_info, pixel_pos, 0).x < 0.0;
-
-	vec4 moment1 = vec4(0.0);
-	vec4 moment2 = vec4(0.0);
-	vec2 noise = vec2(0.0);
-	float moment_weight = 0.0;
-	for (int y = -NEIGHBORHOOD_RADIUS; y <= NEIGHBORHOOD_RADIUS; y++) {
-		float wy = neighborhood_weight(y);
-		int tile_y = local_pos.y + y + NEIGHBORHOOD_RADIUS;
-		for (int x = -NEIGHBORHOOD_RADIUS; x <= NEIGHBORHOOD_RADIUS; x++) {
-			int tile_x = local_pos.x + x + NEIGHBORHOOD_RADIUS;
-			float same_surface = clamp(dot(centre_normal, neighborhood_normal[tile_y][tile_x]), 0.0, 1.0);
-			same_surface *= same_surface;
-			same_surface *= same_surface;
-			same_surface *= same_surface;
-			float weight = neighborhood_weight(x) * wy * same_surface;
-			vec4 neighbor = neighborhood[tile_y][tile_x];
-			moment1 += neighbor * weight;
-			moment2 += neighbor * neighbor * weight;
-			noise += neighborhood_noise[tile_y][tile_x] * weight;
-			moment_weight += weight;
-		}
+	if (reactive) {
+		imageStore(output_color, pixel_pos, current);
+		imageStore(output_length, pixel_pos, vec4(1.0 / 255.0));
+		return;
 	}
-	moment1 /= moment_weight;
-	moment2 /= moment_weight;
-	noise /= moment_weight;
 
 	vec2 history_uv;
 	vec4 result = current;
 	float length_out = 1.0;
 	if (find_history(uv, depth, normal, compute_view_pos(vec3(uv, depth)), history_uv)) {
+		vec4 moment1 = vec4(0.0);
+		vec4 moment2 = vec4(0.0);
+		vec2 noise = vec2(0.0);
+		float moment_weight = 0.0;
+		for (int y = -NEIGHBORHOOD_RADIUS; y <= NEIGHBORHOOD_RADIUS; y++) {
+			float wy = neighborhood_weight(y);
+			int tile_y = local_pos.y + y + NEIGHBORHOOD_RADIUS;
+			for (int x = -NEIGHBORHOOD_RADIUS; x <= NEIGHBORHOOD_RADIUS; x++) {
+				int tile_x = local_pos.x + x + NEIGHBORHOOD_RADIUS;
+				float same_surface = clamp(dot(centre_normal, neighborhood_normal[tile_y][tile_x]), 0.0, 1.0);
+				same_surface *= same_surface;
+				same_surface *= same_surface;
+				same_surface *= same_surface;
+				float weight = neighborhood_weight(x) * wy * same_surface;
+				vec4 neighbor = neighborhood[tile_y][tile_x];
+				moment1 += neighbor * weight;
+				moment2 += neighbor * neighbor * weight;
+				noise += neighborhood_noise[tile_y][tile_x] * weight;
+				moment_weight += weight;
+			}
+		}
+		float inv_moment_weight = 1.0 / moment_weight;
+		moment1 *= inv_moment_weight;
+		moment2 *= inv_moment_weight;
+		noise *= inv_moment_weight;
+
 		vec4 previous = textureLod(history, history_uv, 0.0);
 		float previous_length = read_history_length(history_uv);
 		vec4 extent = max(2.0 * sqrt(max(moment2 - moment1 * moment1, vec4(0.0))), NOISE_SIGMAS * FAST_NOISE_SCALE * noise.xxxy);
@@ -734,9 +756,8 @@ void main() {
 		float tight_luma = luminance(tight.rgb);
 		previous_length *= max(1.0 - abs(tight_luma - previous_luma) / max(max(abs(tight_luma), abs(previous_luma)), 1e-6), 0.0);
 		float blend = max(1.0 / (previous_length + 1.0), 1.0 / float(max(params.history_frames, 1)));
-		blend = reactive ? 1.0 : blend;
 		result = mix(clipped, current, blend);
-		length_out = reactive ? 1.0 : min(previous_length + 1.0, 255.0);
+		length_out = min(previous_length + 1.0, 255.0);
 	}
 
 	imageStore(output_color, pixel_pos, result);
