@@ -391,9 +391,11 @@ vec2 sdf_to_screen_uv(vec2 p_sdf) {
 // Since the sampler is configured to nearest use one textureGather tap to emulate bilinear.
 float texture_shadow(vec4 p) {
 	// Manually round p to the nearest texel because textureGather uses strange rounding rules.
-	vec2 unit_p = floor(p.xy / canvas_data.shadow_pixel_size) * canvas_data.shadow_pixel_size;
+	float inv_shadow_pixel_size = 1.0 / canvas_data.shadow_pixel_size;
+	vec2 scaled = p.xy * inv_shadow_pixel_size;
+	vec2 unit_p = floor(scaled) * canvas_data.shadow_pixel_size;
 	float depth = p.z;
-	float fx = fract(p.x / canvas_data.shadow_pixel_size);
+	float fx = fract(scaled.x);
 	vec2 tap = textureGather(sampler2D(shadow_atlas_texture, shadow_sampler), unit_p.xy).zw;
 	return mix(step(tap.y, depth), step(tap.x, depth), fx);
 }
@@ -476,19 +478,16 @@ vec3 light_normal_compute(vec3 light_vec, vec3 normal, vec3 base_color, vec3 lig
 
 	if (specular_shininess_used) {
 		//blinn
-		vec3 view = vec3(0.0, 0.0, 1.0); // not great but good enough
-		vec3 half_vec = normalize(view + light_vec);
+		vec3 half_vec = normalize(vec3(light_vec.xy, light_vec.z + 1.0));
 
-		float cNdotV = max(dot(normal, view), 0.0);
+		float cNdotV = max(normal.z, 0.0);
 		float cNdotH = max(dot(normal, half_vec), 0.0);
-		float cVdotH = max(dot(view, half_vec), 0.0);
-		float cLdotH = max(dot(light_vec, half_vec), 0.0);
 		float shininess = exp2(15.0 * specular_shininess.a + 1.0) * 0.25;
 		float blinn = pow(cNdotH, shininess);
 		blinn *= (shininess + 8.0) * (1.0 / (8.0 * M_PI));
-		float s = (blinn) / max(4.0 * cNdotV * cNdotL, 0.75);
+		float s = blinn / max(4.0 * cNdotV * cNdotL, 0.75);
 
-		return specular_shininess.rgb * light_color * s + light_color * base_color * cNdotL;
+		return (specular_shininess.rgb * s + base_color * cNdotL) * light_color;
 	} else {
 		return light_color * base_color * cNdotL;
 	}
@@ -516,7 +515,7 @@ vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 		shadow += texture_shadow(shadow_uv);
 		shadow += texture_shadow(shadow_uv + shadow_pixel_size);
 		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 2.0);
-		shadow /= 5.0;
+		shadow *= 0.2;
 	} else { //PCF13
 		vec4 shadow_pixel_size = vec4(light_array.data[light_base].shadow_pixel_size, 0.0, 0.0, 0.0);
 		shadow = 0.0;
@@ -533,7 +532,7 @@ vec4 light_shadow_compute(uint light_base, vec4 light_color, vec4 shadow_uv
 		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 4.0);
 		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 5.0);
 		shadow += texture_shadow(shadow_uv + shadow_pixel_size * 6.0);
-		shadow /= 13.0;
+		shadow *= (1.0 / 13.0);
 	}
 
 	vec4 shadow_color = unpackUnorm4x8(light_array.data[light_base].shadow_color);
@@ -772,12 +771,12 @@ void main() {
 			uint light_base = bitfieldExtract(read_draw_data_lights[i >> 2], (int(i) & 0x3) * 8, 8);
 
 			vec2 tex_uv = (vec4(vertex, 0.0, 1.0) * mat4(light_array.data[light_base].texture_matrix[0], light_array.data[light_base].texture_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
-			vec2 tex_uv_atlas = tex_uv * light_array.data[light_base].atlas_rect.zw + light_array.data[light_base].atlas_rect.xy;
 
 			if (any(lessThan(tex_uv, vec2(0.0, 0.0))) || any(greaterThanEqual(tex_uv, vec2(1.0, 1.0)))) {
 				//if outside the light texture, light color is zero
 				continue;
 			}
+			vec2 tex_uv_atlas = tex_uv * light_array.data[light_base].atlas_rect.zw + light_array.data[light_base].atlas_rect.xy;
 
 			vec4 light_color = textureLod(sampler2D(atlas_texture, texture_sampler), tex_uv_atlas, 0.0);
 			vec4 light_base_color = light_array.data[light_base].color;
@@ -807,14 +806,14 @@ void main() {
 			if (bool(light_array.data[light_base].flags & LIGHT_FLAGS_HAS_SHADOW) && bool(read_draw_data_flags & (INSTANCE_FLAGS_SHADOW_MASKED << i))) {
 				vec2 shadow_pos = (vec4(shadow_vertex, 0.0, 1.0) * mat4(light_array.data[light_base].shadow_matrix[0], light_array.data[light_base].shadow_matrix[1], vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0))).xy; //multiply inverse given its transposed. Optimizer removes useless operations.
 
-				vec2 pos_norm = normalize(shadow_pos);
-				vec2 pos_abs = abs(pos_norm);
-				vec2 pos_box = pos_norm / max(pos_abs.x, pos_abs.y);
-				vec2 pos_rot = pos_norm * mat2(vec2(0.7071067811865476, -0.7071067811865476), vec2(0.7071067811865476, 0.7071067811865476)); //is there a faster way to 45 degrees rot?
+				vec2 pos_abs = abs(shadow_pos);
+				vec2 pos_box = shadow_pos * (1.0 / max(pos_abs.x, pos_abs.y));
+				float rot_x = shadow_pos.x - shadow_pos.y;
+				float rot_y = shadow_pos.x + shadow_pos.y;
 				float tex_ofs;
 				float distance;
-				if (pos_rot.y > 0) {
-					if (pos_rot.x > 0) {
+				if (rot_y > 0.0) {
+					if (rot_x > 0.0) {
 						tex_ofs = pos_box.y * 0.125 + 0.125;
 						distance = shadow_pos.x;
 					} else {
@@ -822,7 +821,7 @@ void main() {
 						distance = shadow_pos.y;
 					}
 				} else {
-					if (pos_rot.x < 0) {
+					if (rot_x < 0.0) {
 						tex_ofs = pos_box.y * -0.125 + (0.5 + 0.125);
 						distance = -shadow_pos.x;
 					} else {
