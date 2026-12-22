@@ -31,9 +31,29 @@
 #include "garden_baker_meshes_json.h"
 
 #include "garden_baker_json.h"
+#include "scene/resources/surface_tool.h"
 
 #include <cmath>
 #include <string>
+
+extern bool (*array_mesh_lightmap_unwrap_callback)(
+		float p_texel_size,
+		const float *p_vertices,
+		const float *p_normals,
+		int p_vertex_count,
+		const int *p_indices,
+		int p_index_count,
+		const uint8_t *p_cache_data,
+		bool *r_use_cache,
+		uint8_t **r_mesh_cache,
+		int *r_mesh_cache_size,
+		float **r_uv,
+		int **r_vertex,
+		int *r_vertex_count,
+		int **r_index,
+		int *r_index_count,
+		int *r_size_hint_x,
+		int *r_size_hint_y);
 
 namespace GardenBakerMeshes {
 
@@ -71,52 +91,6 @@ bool copy_b64_to_bytes_key(const Dictionary &p_src, const char *p_b64_key, const
 		r_dst[p_dst_key] = decoded;
 	}
 	return true;
-}
-
-bool read_i32_array(const Variant &p_val, PackedInt32Array &r_out, std::string &r_err) {
-	if (p_val.get_type() != Variant::ARRAY) {
-		r_err = "expected integer array";
-		return false;
-	}
-	const Array arr = p_val;
-	r_out.resize(arr.size());
-	for (int64_t i = 0; i < arr.size(); i++) {
-		if (!is_numeric(arr[i])) {
-			r_err = "integer array contains non-numeric element";
-			return false;
-		}
-		r_out.write[i] = static_cast<int32_t>(int64_t(arr[i]));
-	}
-	return true;
-}
-
-bool read_f32_array(const Variant &p_val, PackedFloat32Array &r_out, std::string &r_err) {
-	if (p_val.get_type() != Variant::ARRAY) {
-		r_err = "expected number array";
-		return false;
-	}
-	const Array arr = p_val;
-	r_out.resize(arr.size());
-	for (int64_t i = 0; i < arr.size(); i++) {
-		if (!is_numeric(arr[i])) {
-			r_err = "number array contains non-numeric element";
-			return false;
-		}
-		r_out.write[i] = static_cast<float>(double(arr[i]));
-	}
-	return true;
-}
-
-Dictionary clone_dict_basic(const Dictionary &p_src, const char *p_skip_key = nullptr) {
-	Dictionary dst;
-	const Array keys = p_src.keys();
-	for (int64_t i = 0; i < keys.size(); i++) {
-		if (p_skip_key != nullptr && String(keys[i]) == p_skip_key) {
-			continue;
-		}
-		dst[keys[i]] = p_src[keys[i]];
-	}
-	return dst;
 }
 
 bool coerce_vec2_field(Dictionary &r_dict, const char *p_key, std::string &r_err) {
@@ -284,6 +258,48 @@ void append_result_item_json(std::string &r_out, const Dictionary &p_item) {
 
 } // namespace
 
+bool read_i32_array(const Variant &p_val, PackedInt32Array &r_out, std::string &r_err) {
+	if (p_val.get_type() == Variant::PACKED_INT32_ARRAY) {
+		r_out = p_val;
+		return true;
+	}
+	if (p_val.get_type() != Variant::ARRAY) { r_err = "expected integer array"; return false; }
+	const Array arr = p_val;
+	r_out.resize(arr.size());
+	for (int64_t i = 0; i < arr.size(); i++) {
+		if (!is_numeric(arr[i])) { r_err = "integer array contains non-numeric element"; return false; }
+		r_out.write[i] = static_cast<int32_t>(int64_t(arr[i]));
+	}
+	return true;
+}
+
+bool read_f32_array(const Variant &p_val, PackedFloat32Array &r_out, std::string &r_err) {
+	if (p_val.get_type() == Variant::PACKED_FLOAT32_ARRAY) {
+		r_out = p_val;
+		return true;
+	}
+	if (p_val.get_type() != Variant::ARRAY) { r_err = "expected number array"; return false; }
+	const Array arr = p_val;
+	r_out.resize(arr.size());
+	for (int64_t i = 0; i < arr.size(); i++) {
+		if (!is_numeric(arr[i])) { r_err = "number array contains non-numeric element"; return false; }
+		r_out.write[i] = static_cast<float>(double(arr[i]));
+	}
+	return true;
+}
+
+Dictionary clone_dict_basic(const Dictionary &p_src, const char *p_skip_key) {
+	Dictionary dst;
+	const Array keys = p_src.keys();
+	for (int64_t i = 0; i < keys.size(); i++) {
+		if (p_skip_key != nullptr && String(keys[i]) == p_skip_key) {
+			continue;
+		}
+		dst[keys[i]] = p_src[keys[i]];
+	}
+	return dst;
+}
+
 bool parse_request_object(const char *p_json, Dictionary &r_req, std::string &r_err) {
 	if (p_json == nullptr || p_json[0] == '\0') {
 		r_err = "request JSON is null or empty";
@@ -378,13 +394,15 @@ bool convert_openpbr_spec(const Dictionary &p_raw, const std::string &p_mode, Di
 }
 
 int32_t convert_nif_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
-	if (bool(p_raw.get("mesh_lods", false))) {
-		r_err = "mesh_lods is unavailable in standalone CPU build (ImporterMesh LOD generation not linked)";
+	garden_baker_install_real_nif_geom();
+	const bool lods_ready = SurfaceTool::simplify_scale_func != nullptr && SurfaceTool::simplify_with_attrib_func != nullptr;
+	if (bool(p_raw.get("mesh_lods", false)) && !lods_ready) {
+		r_err = "mesh_lods is unavailable in standalone CPU build (meshoptimizer not linked)";
 		return static_cast<int32_t>(ERR_UNAVAILABLE);
 	}
 	const double unwrap_texel = double(p_raw.get("unwrap_texel_size", 0.0));
-	if (std::isfinite(unwrap_texel) && unwrap_texel > 0.0) {
-		r_err = "unwrap_texel_size > 0 is unavailable in standalone CPU build (lightmap unwrap callback not linked)";
+	if (std::isfinite(unwrap_texel) && unwrap_texel > 0.0 && array_mesh_lightmap_unwrap_callback == nullptr) {
+		r_err = "unwrap_texel_size > 0 is unavailable in standalone CPU build (xatlas unwrap callback not linked)";
 		return static_cast<int32_t>(ERR_UNAVAILABLE);
 	}
 	if (!p_raw.has("nif_bytes_base64")) {

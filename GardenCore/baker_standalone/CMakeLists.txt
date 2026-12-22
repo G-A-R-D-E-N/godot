@@ -158,3 +158,4 @@ if(GARDEN_BAKER_BUILD_SMOKE)
 endif()
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/meshes_sources.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/meshes_gaps_sources.cmake)

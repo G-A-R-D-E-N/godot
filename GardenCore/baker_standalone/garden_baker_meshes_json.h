@@ -49,6 +49,10 @@ bool parse_request_object(const char *p_json, Dictionary &r_req, std::string &r_
 bool extract_writer_options(const Dictionary &p_req, WriterOptions &r_opts, std::string &r_err);
 bool extract_specs_array(const Dictionary &p_req, Array &r_raw_specs, std::string &r_err);
 
+bool read_i32_array(const Variant &p_val, PackedInt32Array &r_out, std::string &r_err);
+bool read_f32_array(const Variant &p_val, PackedFloat32Array &r_out, std::string &r_err);
+Dictionary clone_dict_basic(const Dictionary &p_src, const char *p_skip_key = nullptr);
+
 bool convert_dds_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err);
 bool convert_openpbr_spec(const Dictionary &p_raw, const std::string &p_mode, Dictionary &r_out, std::string &r_err);
 int32_t convert_nif_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err);

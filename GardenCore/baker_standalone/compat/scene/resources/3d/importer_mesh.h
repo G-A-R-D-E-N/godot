@@ -35,31 +35,29 @@
 #include "core/variant/packed_arrays.h"
 #include "scene/resources/mesh.h"
 
-// Standalone compile shim for baker_nif_geom.h.
-// mesh_lods requests are explicitly rejected by garden_baker_nif_convert_batch_v1
-// because meshoptimizer-based ImporterMesh LOD generation is not linked standalone.
+#include <vector>
+
+// Standalone ImporterMesh backed by thirdparty/meshoptimizer for real LOD generation.
 class ImporterMesh : public RefCounted {
 public:
-	void add_surface(Mesh::PrimitiveType p_primitive, const Array &p_arrays) {
-		(void)p_primitive;
-		(void)p_arrays;
-	}
-	void generate_lods(float p_normal_merge_angle, const Array &p_skin_pose_transform_array) {
-		(void)p_normal_merge_angle;
-		(void)p_skin_pose_transform_array;
-	}
-	int get_surface_lod_count(int p_surface) const {
-		(void)p_surface;
-		return 0;
-	}
-	float get_surface_lod_size(int p_surface, int p_lod) const {
-		(void)p_surface;
-		(void)p_lod;
-		return 0.0f;
-	}
-	PackedInt32Array get_surface_lod_indices(int p_surface, int p_lod) const {
-		(void)p_surface;
-		(void)p_lod;
-		return PackedInt32Array();
-	}
+	struct SurfaceLod {
+		float distance = 0.0f;
+		PackedInt32Array indices;
+	};
+
+	struct Surface {
+		Mesh::PrimitiveType primitive = Mesh::PRIMITIVE_TRIANGLES;
+		Array arrays;
+		std::vector<SurfaceLod> lods;
+	};
+
+private:
+	std::vector<Surface> surfaces;
+
+public:
+	void add_surface(Mesh::PrimitiveType p_primitive, const Array &p_arrays);
+	void generate_lods(float p_normal_merge_angle, const Array &p_skin_pose_transform_array);
+	int get_surface_lod_count(int p_surface) const;
+	float get_surface_lod_size(int p_surface, int p_lod) const;
+	PackedInt32Array get_surface_lod_indices(int p_surface, int p_lod) const;
 };

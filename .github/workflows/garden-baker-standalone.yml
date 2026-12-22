@@ -52,6 +52,10 @@ jobs:
             garden_baker_dds_bake_batch_v1 \
             garden_baker_nif_convert_batch_v1 \
             garden_baker_openpbr_pack_v1 \
+            garden_baker_detect_hex_lattice_batch_v1 \
+            garden_baker_bake_mesh_scenes_batch_v1 \
+            garden_baker_bake_vertex_occlusion_batch_v1 \
+            garden_baker_nif_batch_capabilities_v1 \
             garden_baker_terrain_lod_bake_v1 \
             garden_baker_cell_compile_batch_v1 \
             garden_baker_worldspace_bake_v1 \
@@ -63,6 +67,7 @@ jobs:
         run: |
           ./build-baker/garden_baker_smoke
           ./build-baker/garden_baker_smoke_meshes
+          ./build-baker/garden_baker_smoke_meshes_gaps
           ./build-baker/garden_baker_smoke_world
 
   build-windows-mingw:
@@ -113,6 +118,10 @@ jobs:
             garden_baker_dds_bake_batch_v1 \
             garden_baker_nif_convert_batch_v1 \
             garden_baker_openpbr_pack_v1 \
+            garden_baker_detect_hex_lattice_batch_v1 \
+            garden_baker_bake_mesh_scenes_batch_v1 \
+            garden_baker_bake_vertex_occlusion_batch_v1 \
+            garden_baker_nif_batch_capabilities_v1 \
             garden_baker_terrain_lod_bake_v1 \
             garden_baker_cell_compile_batch_v1 \
             garden_baker_worldspace_bake_v1 \
