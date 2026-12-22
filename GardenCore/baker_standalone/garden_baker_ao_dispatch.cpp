@@ -206,47 +206,50 @@ const char *read_ao_params(const Dictionary &p_params, GardenScenery::AoParams &
 	return nullptr;
 }
 
-} // namespace
+struct AoPointsData {
+	PackedFloat64Array pos;
+	PackedFloat64Array norm;
+	PackedInt32Array ro;
+	PackedByteArray ra;
+	PackedByteArray sky;
+	int64_t count = 0;
+};
 
-Dictionary dispatch_ambient_occlusion(const Dictionary &p_root) {
-	if (!p_root.has("scene") || p_root["scene"].get_type() != Variant::DICTIONARY ||
-			!p_root.has("params") || p_root["params"].get_type() != Variant::DICTIONARY ||
-			!p_root.has("points") || p_root["points"].get_type() != Variant::DICTIONARY) {
-		return make_extras_error("ambient_occlusion requires 'scene', 'params', and 'points'");
-	}
-	AoSceneState state;
-	if (const char *problem = state.load(Dictionary(p_root["scene"]))) {
-		return make_extras_error(problem);
-	}
-	GardenScenery::AoParams params;
-	if (const char *problem = read_ao_params(Dictionary(p_root["params"]), params)) {
-		return make_extras_error(problem);
-	}
-	std::string err;
+bool parse_ao_points(const Dictionary &p_raw, AoPointsData &r_pts, std::string &r_err) {
 	Dictionary pts;
-	if (!convert_ao_points(Dictionary(p_root["points"]), pts, err)) {
-		return make_extras_error(err);
+	if (!convert_ao_points(p_raw, pts, r_err)) {
+		return false;
 	}
-	const PackedFloat64Array pos = PackedFloat64Array(pts.get("positions", PackedFloat64Array()));
-	const PackedFloat64Array norm = PackedFloat64Array(pts.get("normals", PackedFloat64Array()));
-	const PackedInt32Array ro = PackedInt32Array(pts.get("receiver_objects", PackedInt32Array()));
-	const PackedByteArray ra = PackedByteArray(pts.get("receiver_alpha", PackedByteArray()));
-	const PackedByteArray sky = PackedByteArray(pts.get("skyward", PackedByteArray()));
-	const int64_t count = pos.size() / 3;
-	if ((pos.size() % 3) != 0 || norm.size() != pos.size() || ro.size() != count || ra.size() != count || sky.size() != count) {
-		return make_extras_error("ao point arrays disagree on point count");
+	r_pts.pos = PackedFloat64Array(pts.get("positions", PackedFloat64Array()));
+	r_pts.norm = PackedFloat64Array(pts.get("normals", PackedFloat64Array()));
+	r_pts.ro = PackedInt32Array(pts.get("receiver_objects", PackedInt32Array()));
+	r_pts.ra = PackedByteArray(pts.get("receiver_alpha", PackedByteArray()));
+	r_pts.sky = PackedByteArray(pts.get("skyward", PackedByteArray()));
+	r_pts.count = r_pts.pos.size() / 3;
+	const bool ok = (r_pts.pos.size() % 3) == 0 && r_pts.norm.size() == r_pts.pos.size() &&
+			r_pts.ro.size() == r_pts.count && r_pts.ra.size() == r_pts.count && r_pts.sky.size() == r_pts.count;
+	if (!ok) {
+		r_err = "ao point arrays disagree on point count";
 	}
+	return ok;
+}
+
+Dictionary sample_ao_batch(const GardenScenery::Occlusion &p_occ, const AoPointsData &p_pts) {
 	PackedFloat64Array values;
 	PackedByteArray flags;
 	PackedInt32Array counts;
-	if (values.resize(count) != OK || flags.resize(count) != OK || counts.resize(count * 3) != OK) {
+	if (values.resize(p_pts.count) != OK || flags.resize(p_pts.count) != OK || counts.resize(p_pts.count * 3) != OK) {
 		return make_extras_error("ao sample output could not be allocated");
 	}
-	const GardenScenery::Occlusion occ(state.scene, params);
-	for (int64_t i = 0; i < count; i++) {
-		GardenScenery::OcclusionPoint q{ { pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2] },
-			{ norm[i * 3], norm[i * 3 + 1], norm[i * 3 + 2] }, ro[i], ra[i] != 0, sky[i] != 0 };
-		const GardenScenery::OcclusionOutcome o = occ.sample(q);
+	for (int64_t i = 0; i < p_pts.count; i++) {
+		const GardenScenery::OcclusionPoint q{
+			{ p_pts.pos[i * 3], p_pts.pos[i * 3 + 1], p_pts.pos[i * 3 + 2] },
+			{ p_pts.norm[i * 3], p_pts.norm[i * 3 + 1], p_pts.norm[i * 3 + 2] },
+			p_pts.ro[i],
+			p_pts.ra[i] != 0,
+			p_pts.sky[i] != 0,
+		};
+		const GardenScenery::OcclusionOutcome o = p_occ.sample(q);
 		values.ptrw()[i] = o.value;
 		flags.ptrw()[i] = static_cast<uint8_t>((o.valid ? GardenScenery::AO_SAMPLE_VALID_BIT : 0) |
 				(o.buried ? GardenScenery::AO_SAMPLE_BURIED_BIT : 0) |
@@ -261,6 +264,35 @@ Dictionary dispatch_ambient_occlusion(const Dictionary &p_root) {
 	res["flags"] = flags;
 	res["counts"] = counts;
 	return res;
+}
+
+bool has_ao_sections(const Dictionary &p_root) {
+	return p_root.has("scene") && p_root["scene"].get_type() == Variant::DICTIONARY &&
+			p_root.has("params") && p_root["params"].get_type() == Variant::DICTIONARY &&
+			p_root.has("points") && p_root["points"].get_type() == Variant::DICTIONARY;
+}
+
+} // namespace
+
+Dictionary dispatch_ambient_occlusion(const Dictionary &p_root) {
+	if (!has_ao_sections(p_root)) {
+		return make_extras_error("ambient_occlusion requires 'scene', 'params', and 'points'");
+	}
+	AoSceneState state;
+	if (const char *problem = state.load(Dictionary(p_root["scene"]))) {
+		return make_extras_error(problem);
+	}
+	GardenScenery::AoParams params;
+	if (const char *problem = read_ao_params(Dictionary(p_root["params"]), params)) {
+		return make_extras_error(problem);
+	}
+	AoPointsData pts;
+	std::string err;
+	if (!parse_ao_points(Dictionary(p_root["points"]), pts, err)) {
+		return make_extras_error(err);
+	}
+	const GardenScenery::Occlusion occ(state.scene, params);
+	return sample_ao_batch(occ, pts);
 }
 
 } // namespace GardenBakerWorldExtras

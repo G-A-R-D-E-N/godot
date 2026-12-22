@@ -41,48 +41,56 @@ bool has(const char *p_haystack, const char *p_needle) {
 	return p_haystack != nullptr && p_needle != nullptr && std::strstr(p_haystack, p_needle) != nullptr;
 }
 
-bool expect_err(int32_t p_rc, char *p_json, const char *p_label) {
-	const bool ok = (p_rc != 0) && has(p_json, "\"ok\":false");
-	if (!ok) {
-		std::fprintf(stderr, "FAIL %s: expected error (rc=%d, json=%s)\n", p_label, int(p_rc), p_json ? p_json : "<null>");
+bool expect_err(int32_t p_rc, char **p_json, const char *p_label) {
+	char *json = (p_json != nullptr) ? *p_json : nullptr;
+	if (p_json != nullptr) {
+		*p_json = nullptr;
 	}
-	garden_baker_free_string(p_json);
+	const bool ok = (p_rc != 0) && has(json, "\"ok\":false");
+	if (!ok) {
+		std::fprintf(stderr, "FAIL %s: expected error (rc=%d, json=%s)\n", p_label, int(p_rc), json ? json : "<null>");
+	}
+	garden_baker_free_string(json);
 	return ok;
 }
 
-bool expect_ok(int32_t p_rc, char *p_json, const char *p_needle, const char *p_label) {
-	const bool ok = (p_rc == 0) && has(p_json, "\"ok\":true") && has(p_json, p_needle);
-	if (!ok) {
-		std::fprintf(stderr, "FAIL %s: rc=%d missing '%s' in json=%s\n", p_label, int(p_rc), p_needle, p_json ? p_json : "<null>");
+bool expect_ok(int32_t p_rc, char **p_json, const char *p_needle, const char *p_label) {
+	char *json = (p_json != nullptr) ? *p_json : nullptr;
+	if (p_json != nullptr) {
+		*p_json = nullptr;
 	}
-	garden_baker_free_string(p_json);
+	const bool ok = (p_rc == 0) && has(json, "\"ok\":true") && has(json, p_needle);
+	if (!ok) {
+		std::fprintf(stderr, "FAIL %s: rc=%d missing '%s' in json=%s\n", p_label, int(p_rc), p_needle, json ? json : "<null>");
+	}
+	garden_baker_free_string(json);
 	return ok;
 }
 
 bool test_validation() {
 	char *out = nullptr;
-	if (!expect_err(garden_baker_far_shadow_raster_v1(nullptr, &out), out, "far_shadow null")) {
+	if (!expect_err(garden_baker_far_shadow_raster_v1(nullptr, &out), &out, "far_shadow null")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_impostor_bake_v1("{}", &out), out, "impostor empty")) {
+	if (!expect_err(garden_baker_impostor_bake_v1("{}", &out), &out, "impostor empty")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_proxy_bake_v1("{}", &out), out, "proxy empty")) {
+	if (!expect_err(garden_baker_proxy_bake_v1("{}", &out), &out, "proxy empty")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_ambient_occlusion_v1("{}", &out), out, "ao empty")) {
+	if (!expect_err(garden_baker_ambient_occlusion_v1("{}", &out), &out, "ao empty")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_water_fft_cpu_v1("{\"op\":\"water_wave\"}", &out), out, "water_wave gpu required")) {
+	if (!expect_err(garden_baker_water_fft_cpu_v1("{\"op\":\"water_wave\"}", &out), &out, "water_wave gpu required")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_exterior_cell_refs_v1("{}", &out), out, "cell_refs empty")) {
+	if (!expect_err(garden_baker_exterior_cell_refs_v1("{}", &out), &out, "cell_refs empty")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_cubemap_sun_bake_v1("{\"op\":\"bad\"}", &out), out, "cubemap bad op")) {
+	if (!expect_err(garden_baker_cubemap_sun_bake_v1("{\"op\":\"bad\"}", &out), &out, "cubemap bad op")) {
 		return false;
 	}
-	return expect_err(garden_baker_scenery_geometry_v1("{\"op\":\"bad\"}", &out), out, "scenery bad op");
+	return expect_err(garden_baker_scenery_geometry_v1("{\"op\":\"bad\"}", &out), &out, "scenery bad op");
 }
 
 bool test_far_shadow_and_ao() {
@@ -93,7 +101,7 @@ bool test_far_shadow_and_ao() {
 			"\"min_cell_x\":0,\"min_cell_y\":0,\"max_cell_x\":0,\"max_cell_y\":0,"
 			"\"cell_metres\":1.0,\"texel_metres\":0.5,\"texels_per_cell\":2,\"sub_samples\":2,\"spacing\":0.1}";
 	char *out = nullptr;
-	if (!expect_ok(garden_baker_far_shadow_raster_v1(fs_req, &out), out, "\"samples\":", "far_shadow raster")) {
+	if (!expect_ok(garden_baker_far_shadow_raster_v1(fs_req, &out), &out, "\"samples\":", "far_shadow raster")) {
 		return false;
 	}
 	const char *ao_req =
@@ -105,7 +113,7 @@ bool test_far_shadow_and_ao() {
 			"\"max_alpha_layers\":4,\"terrain_steps\":0},"
 			"\"points\":{\"positions\":[0,0,0],\"normals\":[0,1,0],"
 			"\"receiver_objects\":[-1],\"receiver_alpha\":[0],\"skyward\":[1]}}";
-	return expect_ok(garden_baker_ambient_occlusion_v1(ao_req, &out), out, "\"values\":[", "ao empty scene sample");
+	return expect_ok(garden_baker_ambient_occlusion_v1(ao_req, &out), &out, "\"values\":[", "ao empty scene sample");
 }
 
 bool test_fft_and_media() {
@@ -113,7 +121,7 @@ bool test_fft_and_media() {
 			"{\"op\":\"hex_fft2\",\"width\":2,\"height\":2,\"inverse\":false,"
 			"\"re\":[1,2,3,4],\"im\":[0,0,0,0]}";
 	char *out = nullptr;
-	if (!expect_ok(garden_baker_water_fft_cpu_v1(hex_req, &out), out, "\"re\":[10,", "hex_fft2 forward")) {
+	if (!expect_ok(garden_baker_water_fft_cpu_v1(hex_req, &out), &out, "\"re\":[10,", "hex_fft2 forward")) {
 		return false;
 	}
 	std::string normals;
@@ -127,25 +135,25 @@ bool test_fft_and_media() {
 			"{\"op\":\"normal_to_height\",\"width\":4,\"height\":4,\"bytes_per_pixel\":4,"
 			"\"normal_pixels\":[" +
 			normals + "]}";
-	if (!expect_ok(garden_baker_water_fft_cpu_v1(n2h_req.c_str(), &out), out, "\"slope_residual\":", "normal_to_height flat")) {
+	if (!expect_ok(garden_baker_water_fft_cpu_v1(n2h_req.c_str(), &out), &out, "\"slope_residual\":", "normal_to_height flat")) {
 		return false;
 	}
 	const char *dm_req =
 			"{\"grid_x\":0,\"grid_y\":0,\"size\":2,\"heights\":[0,0,0,0],"
 			"\"world_to_local\":[],\"bounds_min\":[],\"bounds_max\":[],\"scales\":[],\"kinds\":[]}";
-	if (!expect_ok(garden_baker_detail_mask_bake_v1(dm_req, &out), out, "\"all_unmasked\":true", "detail_mask empty")) {
+	if (!expect_ok(garden_baker_detail_mask_bake_v1(dm_req, &out), &out, "\"all_unmasked\":true", "detail_mask empty")) {
 		return false;
 	}
 	const char *cube_req =
 			"{\"op\":\"cubemap_layer\",\"width\":1,\"height\":1,\"layer_width\":1,\"layer_height\":1,"
 			"\"chain\":false,\"rgba\":[100,100,100,255],\"layer\":[0.0,0.0,0.0]}";
-	if (!expect_ok(garden_baker_cubemap_sun_bake_v1(cube_req, &out), out, "\"rgba\":", "cubemap_layer 1x1")) {
+	if (!expect_ok(garden_baker_cubemap_sun_bake_v1(cube_req, &out), &out, "\"rgba\":", "cubemap_layer 1x1")) {
 		return false;
 	}
 	const char *sun_req =
 			"{\"op\":\"sun_cookie\",\"to_light\":[0,1,0],\"top\":2.0,\"step_rad\":0.01,\"reach\":0.1,"
 			"\"patches\":[{\"alpha\":0.5,\"vertices\":[0,0,0,1,0,0,0,0,1],\"indices\":[0,1,2]}]}";
-	return expect_ok(garden_baker_cubemap_sun_bake_v1(sun_req, &out), out, "\"size\":", "sun_cookie tri");
+	return expect_ok(garden_baker_cubemap_sun_bake_v1(sun_req, &out), &out, "\"size\":", "sun_cookie tri");
 }
 
 bool test_scenery_and_impostor_proxy() {
@@ -153,19 +161,19 @@ bool test_scenery_and_impostor_proxy() {
 			"{\"op\":\"decimate\",\"surfaces\":[{\"positions\":[0,0,0,1,0,0,0,1,0,1,1,0],"
 			"\"indices\":[0,1,2,1,3,2]}],\"targets\":[1]}";
 	char *out = nullptr;
-	if (!expect_ok(garden_baker_scenery_geometry_v1(dec_req, &out), out, "\"levels\":", "scenery decimate")) {
+	if (!expect_ok(garden_baker_scenery_geometry_v1(dec_req, &out), &out, "\"levels\":", "scenery decimate")) {
 		return false;
 	}
 	const char *err_req =
 			"{\"op\":\"surface_error\",\"triangles_a\":[0,0,0,1,0,0,0,1,0],"
 			"\"triangles_b\":[0,0,0,1,0,0,0,1,0],\"samples\":16,\"percentile\":0.9,\"seed\":1}";
-	if (!expect_ok(garden_baker_scenery_geometry_v1(err_req, &out), out, "\"error_value\":0", "scenery surface_error")) {
+	if (!expect_ok(garden_baker_scenery_geometry_v1(err_req, &out), &out, "\"error_value\":0", "scenery surface_error")) {
 		return false;
 	}
 	const char *mask_req =
 			"{\"op\":\"raster_mask\",\"triangles\":[0,0,0,2,0,0,0,2,0],"
 			"\"first_x\":0,\"first_y\":1,\"columns\":2,\"rows\":2,\"step\":1.0,\"epsilon\":0.0}";
-	if (!expect_ok(garden_baker_scenery_geometry_v1(mask_req, &out), out, "\"mask\":", "scenery raster_mask")) {
+	if (!expect_ok(garden_baker_scenery_geometry_v1(mask_req, &out), &out, "\"mask\":", "scenery raster_mask")) {
 		return false;
 	}
 	std::string srgb = "[";
@@ -185,29 +193,29 @@ bool test_scenery_and_impostor_proxy() {
 			",\"views\":[{\"x\":0,\"y\":0,\"width\":1,\"height\":1,\"basis\":[0,0,0,1,0,0,0,1,0,0,0,1],"
 			"\"jitter\":[0,0],\"half_u\":1,\"half_v\":1,\"radius\":1,\"reach\":1,\"owner\":-1}],"
 			"\"settings\":{\"size\":1,\"rays_per_axis\":1,\"framed\":false}}";
-	if (!expect_ok(garden_baker_impostor_bake_v1(imp_req.c_str(), &out), out, "\"rays\":1", "impostor empty source")) {
+	if (!expect_ok(garden_baker_impostor_bake_v1(imp_req.c_str(), &out), &out, "\"rays\":1", "impostor empty source")) {
 		return false;
 	}
 	const std::string prx_req =
 			"{\"source\":" + src +
 			",\"mesh\":{\"positions\":[],\"normals\":[],\"tangents\":[],\"uvs\":[],\"indices\":[]},"
 			"\"settings\":{\"size\":1,\"samples_per_axis\":1,\"ao_rays\":0,\"flags\":0,\"reach\":1,\"span\":0}}";
-	return expect_ok(garden_baker_proxy_bake_v1(prx_req.c_str(), &out), out, "\"texels\":", "proxy empty mesh");
+	return expect_ok(garden_baker_proxy_bake_v1(prx_req.c_str(), &out), &out, "\"texels\":", "proxy empty mesh");
 }
 
 bool test_batch_and_tscn_emitters() {
 	const std::filesystem::path dir = std::filesystem::temp_directory_path() / "garden_baker_world_gaps_smoke";
 	std::error_code ec;
 	std::filesystem::remove_all(dir, ec);
-	std::string dir_str = dir.generic_string();
+	const std::string dir_str = dir.generic_string();
 	const std::string batch_req =
 			"{\"out_dir\":\"" + dir_str + "\",\"overwrite\":false,\"threads\":2,"
 			"\"cells\":[{\"stem\":\"cell_a\",\"root_name\":\"CellA\",\"root_type\":\"Node3D\"}]}";
 	char *out = nullptr;
-	if (!expect_ok(garden_baker_worldspace_batch_v1(batch_req.c_str(), &out), out, "\"compiled\":1", "batch write")) {
+	if (!expect_ok(garden_baker_worldspace_batch_v1(batch_req.c_str(), &out), &out, "\"compiled\":1", "batch write")) {
 		return false;
 	}
-	if (!expect_ok(garden_baker_worldspace_batch_v1(batch_req.c_str(), &out), out, "\"skipped\":1", "batch skip")) {
+	if (!expect_ok(garden_baker_worldspace_batch_v1(batch_req.c_str(), &out), &out, "\"skipped\":1", "batch skip")) {
 		return false;
 	}
 	std::filesystem::remove_all(dir, ec);
@@ -218,8 +226,14 @@ bool test_batch_and_tscn_emitters() {
 			"\"flag_water\":2,\"cost_standard\":1.0,\"cost_preferred\":0.5,\"cost_water\":2.0,"
 			"\"max_climb\":0.5,\"max_drop\":1.5,\"origin_x\":0,\"origin_y\":0,\"scale\":1.0,"
 			"\"large_forbidden_class\":4,\"meshes\":[{\"form_key\":\"000001:FO4\",\"node_key\":\"n1\","
-			"\"vertices\":[0,0,0,1,0,0,0,0,1],\"triangles\":[0,1,2]}]}";
-	if (!expect_ok(garden_baker_navmesh_tscn_v1(nav_req, &out), out, "NavigationRegion3D", "navmesh tscn")) {
+			"\"vertices\":[0,0,0,1,0,0,0,0,1],\"triangles\":[0,1,2],"
+			"\"link_tris\":[0,0],\"link_coords\":[0,0,0,1,0,0,0,0,1,1,0,1],"
+			"\"link_targets\":[\"t1\",\"t2\"],\"link_target_tris\":[0,1],\"link_target_edges\":[0,1],"
+			"\"cover_tris\":[0,0],\"cover_coords\":[0,0,0,1,0,0,0,0,1,1,0,1],\"cover_meta\":[\"c1\",\"c2\"]}]}";
+	if (!expect_ok(garden_baker_navmesh_tscn_v1(nav_req, &out), &out, "Link2", "navmesh unique link names")) {
+		return false;
+	}
+	if (!expect_ok(garden_baker_navmesh_tscn_v1(nav_req, &out), &out, "Cover2", "navmesh unique cover names")) {
 		return false;
 	}
 	const char *stat_req =
@@ -229,7 +243,7 @@ bool test_batch_and_tscn_emitters() {
 			"\"rotation\":[0,0,0],\"scale\":1.0,\"form_key\":\"000002:FO4\"},"
 			"{\"record_type\":\"PlacedObject\",\"has_base\":true,\"signature\":\"STAT\","
 			"\"model_path\":\"Effects/Smoke.nif\",\"initially_disabled\":false}]}";
-	return expect_ok(garden_baker_exterior_static_tscn_v1(stat_req, &out), out, "\"placed_count\":1", "static tscn");
+	return expect_ok(garden_baker_exterior_static_tscn_v1(stat_req, &out), &out, "\"placed_count\":1", "static tscn");
 }
 
 } // namespace
