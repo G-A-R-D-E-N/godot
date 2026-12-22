@@ -149,25 +149,27 @@ uint media_ray_stamp(uint p_dlt, MediaDirectLamp p_lamp, float p_inv_radius, uin
 
 bool media_lamp_ray(vec3 p_rel, vec3 p_lamp, MediaDirectLamp p_data, float p_u, float p_v, uint p_seed) {
 	vec3 rel = p_lamp - p_rel;
-	float distance = length(rel);
-	vec3 axis = rel / max(distance, 1e-5);
+	float dist_sq = dot(rel, rel);
 	float radius = max(p_data.size, 0.0);
 	float clear = max(p_data.clearance, radius);
-	if (clear > 0.0 && distance <= clear) {
+	if (clear > 0.0 && dist_sq <= clear * clear) {
 		return true;
 	}
+	float inv_dist = inversesqrt(max(dist_sq, 1e-10));
+	float distance = dist_sq * inv_dist;
+	vec3 axis = rel * inv_dist;
 	vec3 direction = axis;
 	float reach = distance - clear;
 	if (radius > 0.0) {
-		float sin_max = radius / distance;
+		float sin_max = radius * inv_dist;
 		float cos_max = sqrt(max(1.0 - sin_max * sin_max, 0.0));
 		float cos_theta = mix(cos_max, 1.0, p_u);
 		float sin_theta = sqrt(max(1.0 - cos_theta * cos_theta, 0.0));
 		float phi = 2.0 * MEDIA_RAY_PI * p_v;
 		vec3 side = abs(axis.y) < 0.99 ? normalize(cross(axis, vec3(0.0, 1.0, 0.0))) : normalize(cross(axis, vec3(1.0, 0.0, 0.0)));
 		vec3 up = cross(axis, side);
-		direction = normalize(side * cos(phi) * sin_theta + up * sin(phi) * sin_theta + axis * cos_theta);
-		reach = distance * cos_theta - sqrt(max(clear * clear - distance * distance * sin_theta * sin_theta, 0.0));
+		direction = normalize((side * cos(phi) + up * sin(phi)) * sin_theta + axis * cos_theta);
+		reach = distance * cos_theta - sqrt(max(clear * clear - dist_sq * (sin_theta * sin_theta), 0.0));
 	}
 	exclude_first = p_data.exclude >> 3u;
 	exclude_count = p_data.exclude & 7u;
@@ -223,23 +225,43 @@ void main() {
 					uint used = atomicAdd(lamp_budget.used, cost);
 					verdict = used + cost <= params.lamp_ray_budget ? MEDIA_RAY_TRACE : (matched ? MEDIA_RAY_KEEP : MEDIA_RAY_DROP);
 				}
+			} else if (lamp_stamps.data[slot * MEDIA_LAMP_SLOTS + k] == 0u) {
+				verdict = MEDIA_RAY_KEEP;
 			}
 			ray_verdict[k] = verdict;
 			ray_stamp[k] = stamp;
 		}
 		barrier();
+		bool dirty_a = false;
+		bool dirty_b = false;
+		bool keep_a = false;
+		bool keep_b = false;
+		for (uint c = 0u; c < 4u; c++) {
+			bool ka = ray_verdict[c] == MEDIA_RAY_KEEP;
+			bool kb = ray_verdict[c + 4u] == MEDIA_RAY_KEEP;
+			dirty_a = dirty_a || !ka;
+			dirty_b = dirty_b || !kb;
+			keep_a = keep_a || ka;
+			keep_b = keep_b || kb;
+		}
+		if (!dirty_a && !dirty_b) {
+			barrier();
+			continue;
+		}
 		float vis = 1.0;
 		if (ray_verdict[k] == MEDIA_RAY_TRACE) {
 			MediaDirectLamp lamp = direct_lamps.data[dlt];
 			uvec3 cell = brick * MEDIA_BRICK_CELLS + media_sub_coord(sub) * 4u;
 			ray_rng = ray_scene_hash(ray_scene_hash(slot * 64u + t) ^ ray_scene_hash(params.frame ^ 0x5bd1e995u));
+			float inv_rad_sq = lamp_inv_radius * lamp_inv_radius;
 			float seen = 0.0;
 			for (uint s = 0u; s < samples; s++) {
 				vec3 jitter = vec3(media_ray_random(), media_ray_random(), media_ray_random()) * 4.0;
 				vec3 rel = media_box_relative(vi, (vec3(cell) + jitter) * voxel);
 				float u = media_ray_random();
 				float w = media_ray_random();
-				if (length(lamp_rel - rel) * lamp_inv_radius >= 1.0 || media_lamp_ray(rel, lamp_rel, lamp, u, w, ray_rng)) {
+				vec3 to_lamp = lamp_rel - rel;
+				if (dot(to_lamp, to_lamp) * inv_rad_sq >= 1.0 || media_lamp_ray(rel, lamp_rel, lamp, u, w, ray_rng)) {
 					seen += 1.0;
 				}
 			}
@@ -249,16 +271,22 @@ void main() {
 		barrier();
 		if (t < 8u) {
 			ivec3 texel = ivec3(media_slot_coord(slot, params.atlas_bricks.xyz) * 2u + media_sub_coord(t));
-			vec4 old_a = imageLoad(lamp_vis_a, texel);
-			vec4 old_b = imageLoad(lamp_vis_b, texel);
-			vec4 new_a;
-			vec4 new_b;
-			for (uint c = 0u; c < 4u; c++) {
-				new_a[c] = ray_verdict[c] == MEDIA_RAY_KEEP ? old_a[c] : ray_vis[c * 8u + t];
-				new_b[c] = ray_verdict[c + 4u] == MEDIA_RAY_KEEP ? old_b[c] : ray_vis[(c + 4u) * 8u + t];
+			if (dirty_a) {
+				vec4 old_a = keep_a ? imageLoad(lamp_vis_a, texel) : vec4(0.0);
+				vec4 new_a;
+				for (uint c = 0u; c < 4u; c++) {
+					new_a[c] = ray_verdict[c] == MEDIA_RAY_KEEP ? old_a[c] : ray_vis[c * 8u + t];
+				}
+				imageStore(lamp_vis_a, texel, new_a);
 			}
-			imageStore(lamp_vis_a, texel, new_a);
-			imageStore(lamp_vis_b, texel, new_b);
+			if (dirty_b) {
+				vec4 old_b = keep_b ? imageLoad(lamp_vis_b, texel) : vec4(0.0);
+				vec4 new_b;
+				for (uint c = 0u; c < 4u; c++) {
+					new_b[c] = ray_verdict[c + 4u] == MEDIA_RAY_KEEP ? old_b[c] : ray_vis[(c + 4u) * 8u + t];
+				}
+				imageStore(lamp_vis_b, texel, new_b);
+			}
 		}
 		if (sub == 0u && ray_verdict[k] != MEDIA_RAY_KEEP) {
 			lamp_stamps.data[slot * MEDIA_LAMP_SLOTS + k] = ray_verdict[k] == MEDIA_RAY_TRACE ? ray_stamp[k] : 0u;
