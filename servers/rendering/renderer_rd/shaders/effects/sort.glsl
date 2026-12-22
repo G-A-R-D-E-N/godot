@@ -75,7 +75,7 @@ void main() {
 		}
 	}
 
-	groupMemoryBarrier();
+	memoryBarrierShared();
 	barrier();
 
 	// Bitonic sort
@@ -97,7 +97,7 @@ void main() {
 						g_LDS[nSwapElem] = a;
 					}
 				}
-				groupMemoryBarrier();
+				memoryBarrierShared();
 				barrier();
 			}
 		}
@@ -169,7 +169,7 @@ void main() {
 		}
 	}
 
-	groupMemoryBarrier();
+	memoryBarrierShared();
 	barrier();
 
 	// sort threadgroup shared memory
@@ -190,7 +190,7 @@ void main() {
 				g_LDS[nSwapElem] = a;
 			}
 		}
-		groupMemoryBarrier();
+		memoryBarrierShared();
 		barrier();
 	}
 
