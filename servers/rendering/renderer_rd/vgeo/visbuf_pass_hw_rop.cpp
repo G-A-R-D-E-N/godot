@@ -232,7 +232,7 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 	const float ds_flag = p_double_sided ? 1.0f : 0.0f;
 	const float clip_flag = float(hw_flags);
 	uint32_t inst_count = 0;
-	const float *baked_descs = ms->multimesh_get_visbuf_baked_descs(p_multimesh_rid, p_parent_xform, ds_flag, clamped_fade, clip_flag, inst_key, inst_count);
+	const float *baked_descs = ms->multimesh_get_visbuf_baked_descs(p_multimesh_rid, p_parent_xform, inst_count);
 	if (!baked_descs || inst_count == 0) {
 		return false;
 	}
@@ -249,7 +249,15 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 		}
 		base_inst = singleton->pending_instances.size();
 		singleton->pending_instances.resize(base_inst + inst_count);
-		memcpy(singleton->pending_instances.ptr() + base_inst, baked_descs, uint64_t(inst_count) * sizeof(PendingInstanceDescGpu));
+		PendingInstanceDescGpu *dst_inst = singleton->pending_instances.ptr() + base_inst;
+		memcpy(dst_inst, baked_descs, uint64_t(inst_count) * sizeof(PendingInstanceDescGpu));
+		if (inst_key != 0u || clamped_fade != 1.0f) {
+			for (uint32_t i = 0; i < inst_count; i++) {
+				dst_inst[i].scale_and_flags[1] = ds_flag;
+				dst_inst[i].scale_and_flags[2] = clamped_fade;
+				dst_inst[i].scale_and_flags[3] = clip_flag;
+			}
+		}
 		if (r_inst_idx && r_inst_key && *r_inst_idx == UINT32_MAX) {
 			*r_inst_idx = base_inst;
 			*r_inst_key = inst_key;

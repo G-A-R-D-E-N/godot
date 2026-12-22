@@ -178,7 +178,7 @@ const float *MeshStorage::multimesh_get_visbuf_xforms(RID p_multimesh, uint32_t 
 	return (mm->visbuf_buffer_copy.size() >= r_count * r_stride) ? mm->visbuf_buffer_copy.ptr() : nullptr;
 }
 
-const float *MeshStorage::multimesh_get_visbuf_baked_descs(RID p_multimesh, const Transform3D &p_parent_xform, float p_ds_flag, float p_fade, float p_clip_flag, uint32_t p_key, uint32_t &r_count) const {
+const float *MeshStorage::multimesh_get_visbuf_baked_descs(RID p_multimesh, const Transform3D &p_parent_xform, uint32_t &r_count) const {
 	MultiMesh *mm = multimesh_owner.get_or_null(p_multimesh);
 	if (!mm || mm->xform_format != RSE::MULTIMESH_TRANSFORM_3D || mm->indirect || mm->stride_cache < 12) {
 		return nullptr;
@@ -189,8 +189,6 @@ const float *MeshStorage::multimesh_get_visbuf_baked_descs(RID p_multimesh, cons
 	}
 	if (mm->visbuf_baked_version == mm->visbuf_xform_version &&
 			mm->visbuf_baked_count == r_count &&
-			mm->visbuf_baked_key == p_key &&
-			mm->visbuf_baked_fade == p_fade &&
 			mm->visbuf_baked_parent == p_parent_xform &&
 			mm->visbuf_baked_descs.size() == r_count * 20u) {
 		return mm->visbuf_baked_descs.ptr();
@@ -257,14 +255,12 @@ const float *MeshStorage::multimesh_get_visbuf_baked_descs(RID p_multimesh, cons
 		const float sz2 = m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
 		const float max_s2 = MAX(MAX(sx2, sy2), sz2);
 		m[16] = (Math::abs(max_s2 - 1.0f) < 1e-4f) ? 1.0f : MAX(Math::sqrt(max_s2), 1e-4f);
-		m[17] = p_ds_flag;
-		m[18] = p_fade;
-		m[19] = p_clip_flag;
+		m[17] = 0.0f;
+		m[18] = 1.0f;
+		m[19] = 0.0f;
 	}
 	mm->visbuf_baked_parent = p_parent_xform;
 	mm->visbuf_baked_count = r_count;
-	mm->visbuf_baked_key = p_key;
-	mm->visbuf_baked_fade = p_fade;
 	mm->visbuf_baked_version = mm->visbuf_xform_version;
 	return mm->visbuf_baked_descs.ptr();
 }
