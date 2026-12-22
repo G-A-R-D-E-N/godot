@@ -68,12 +68,17 @@ void main() {
 	float sum = 0.0;
 	float taps = 0.0;
 	for (int j = 0; j < 4; j++) {
+		int corner_y = origin.y + 2 * j + 1;
+		if (corner_y > params.source_size.y) {
+			continue;
+		}
+		float uv_y = float(corner_y) * pixel.y;
 		for (int i = 0; i < 4; i++) {
-			ivec2 corner = origin + ivec2(2 * i + 1, 2 * j + 1);
-			if (any(greaterThan(corner, params.source_size))) {
+			int corner_x = origin.x + 2 * i + 1;
+			if (corner_x > params.source_size.x) {
 				continue;
 			}
-			vec3 rgb = textureLod(source_color, vec2(corner) * pixel, 0.0).rgb;
+			vec3 rgb = textureLod(source_color, vec2(float(corner_x) * pixel.x, uv_y), 0.0).rgb;
 			float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
 			y = y > LUMINANCE_FLOOR ? min(y, LUMINANCE_CEILING) : LUMINANCE_FLOOR;
 			sum += log2(y);
@@ -100,11 +105,15 @@ void main() {
 		sum[z] = 0.0;
 		weight[z] = 0.0;
 	}
+	vec2 cell_f = vec2(cell);
 	for (int y = from.y; y <= to.y; y++) {
+		float tent_y = max(0.0, 1.0 - abs((float(y) + 0.5) * inv_scale.y - 0.5 - cell_f.y));
+		if (tent_y <= 0.0) {
+			continue;
+		}
 		for (int x = from.x; x <= to.x; x++) {
-			vec2 at = (vec2(x, y) + 0.5) * inv_scale - 0.5;
-			vec2 tent = max(vec2(0.0), 1.0 - abs(at - vec2(cell)));
-			float w = tent.x * tent.y;
+			float tent_x = max(0.0, 1.0 - abs((float(x) + 0.5) * inv_scale.x - 0.5 - cell_f.x));
+			float w = tent_x * tent_y;
 			if (w <= 0.0) {
 				continue;
 			}
@@ -149,7 +158,7 @@ void main() {
 			total += w * texelFetch(source_grid, at_pos, 0).rg;
 		}
 	}
-	imageStore(dest_grid, cell, vec4(total / norm, 0.0, 0.0));
+	imageStore(dest_grid, cell, vec4(total * (1.0 / norm), 0.0, 0.0));
 #endif
 
 #ifdef MODE_WIDE
