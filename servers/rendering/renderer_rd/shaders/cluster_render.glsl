@@ -129,23 +129,15 @@ void main() {
 			if (first == cluster_offset && first_el == element_index) {
 				uint merged_z = subgroupOr(z_write_bit);
 				if (subgroupElect()) {
-					if ((cluster_render.data[usage_write_offset] & usage_write_bit) == 0u) {
-						aux = atomicOr(cluster_render.data[usage_write_offset], usage_write_bit);
-					}
-					if ((cluster_render.data[z_write_offset] & merged_z) != merged_z) {
-						aux = atomicOr(cluster_render.data[z_write_offset], merged_z);
-					}
+					aux = atomicOr(cluster_render.data[usage_write_offset], usage_write_bit);
+					aux = atomicOr(cluster_render.data[z_write_offset], merged_z);
 				}
 				break;
 			}
 		}
 	} else {
-		if ((cluster_render.data[usage_write_offset] & usage_write_bit) == 0u) {
-			aux = atomicOr(cluster_render.data[usage_write_offset], usage_write_bit);
-		}
-		if ((cluster_render.data[z_write_offset] & z_write_bit) != z_write_bit) {
-			aux = atomicOr(cluster_render.data[z_write_offset], z_write_bit);
-		}
+		aux = atomicOr(cluster_render.data[usage_write_offset], usage_write_bit);
+		aux = atomicOr(cluster_render.data[z_write_offset], z_write_bit);
 	}
 
 #ifdef USE_ATTACHMENT
