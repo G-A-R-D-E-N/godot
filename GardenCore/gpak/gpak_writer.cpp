@@ -361,9 +361,11 @@ void GpakWriter::_record_entry_locked(const String &p_virtual_path, const CharSt
 Error GpakWriter::_write_prepared_blob_locked(const PreparedBlobWrite &p_write, uint32_t &r_blob_index) {
 	const uint64_t aligned_pos = gpak_align_up_8(current_data_pos);
 	const uint64_t projected_toc = _estimate_toc_bytes(1ULL, 1ULL, p_write.path_len);
+	uint64_t blob_end = 0;
 	uint64_t projected_total = 0;
-	const bool overflowed = !gpak_checked_add(aligned_pos, p_write.store_size, projected_total) ||
-			!gpak_checked_add(projected_total, projected_toc, projected_total);
+	const bool overflowed = !gpak_checked_add(aligned_pos, p_write.store_size, blob_end) ||
+			blob_end > UINT64_MAX - 7ULL ||
+			!gpak_checked_add(gpak_align_up_8(blob_end), projected_toc, projected_total);
 
 	if (max_chunk_bytes > 0 && !chunk_entries.is_empty() && (overflowed || projected_total > max_chunk_bytes)) {
 		const Error commit_err = _commit_chunk_locked();

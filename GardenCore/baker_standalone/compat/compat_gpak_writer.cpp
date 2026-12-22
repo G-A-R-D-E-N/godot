@@ -39,6 +39,7 @@
 #include <atomic>
 #include <cstring>
 #include <iomanip>
+#include <new>
 #include <sstream>
 #include <vector>
 
@@ -207,28 +208,51 @@ Error GpakWriter::_commit_chunk_locked() {
 	}
 
 	std::vector<GpakTocEntryInput> inputs;
-	inputs.reserve(chunk_entries.size());
-	for (const PendingEntry &pe : chunk_entries) {
-		inputs.push_back(GpakTocEntryInput{
-				reinterpret_cast<const uint8_t *>(pe.path_utf8.get_data()),
-				static_cast<uint32_t>(pe.path_utf8.length()),
-				pe.path_hash,
-				pe.blob_index,
-				pe.entry_flags,
-		});
-	}
-
 	std::vector<uint8_t> string_table;
 	std::vector<GpakEntryRecord> entry_records;
 	std::vector<GpakHashBucket> buckets;
-	gpak_build_toc_tables(
-			reinterpret_cast<const uint8_t *>(mount_prefix_utf8.get_data()),
-			static_cast<uint32_t>(mount_prefix_utf8.length()),
-			inputs.data(),
-			inputs.size(),
-			string_table,
-			entry_records,
-			buckets);
+	const uint32_t prefix_len = static_cast<uint32_t>(mount_prefix_utf8.length());
+	uint64_t total_str_size = 0;
+	const uint64_t bucket_count = gpak_compute_hash_bucket_count(entry_count);
+	try {
+		inputs.reserve(chunk_entries.size());
+		for (const PendingEntry &pe : chunk_entries) {
+			inputs.push_back(GpakTocEntryInput{
+					reinterpret_cast<const uint8_t *>(pe.path_utf8.get_data()),
+					static_cast<uint32_t>(pe.path_utf8.length()),
+					pe.path_hash,
+					pe.blob_index,
+					pe.entry_flags,
+			});
+		}
+		if (!gpak_compute_toc_string_size(prefix_len, inputs.data(), inputs.size(), total_str_size)) {
+			return _fail_chunk_locked(ERR_OUT_OF_MEMORY);
+		}
+		if (entry_count > 0 && bucket_count == 0) {
+			return _fail_chunk_locked(ERR_OUT_OF_MEMORY);
+		}
+		if (total_str_size > static_cast<uint64_t>(SIZE_MAX) || bucket_count > static_cast<uint64_t>(SIZE_MAX)) {
+			return _fail_chunk_locked(ERR_OUT_OF_MEMORY);
+		}
+		string_table.resize(static_cast<size_t>(total_str_size));
+		entry_records.resize(chunk_entries.size());
+		buckets.resize(static_cast<size_t>(bucket_count));
+	} catch (const std::bad_alloc &) {
+		return _fail_chunk_locked(ERR_OUT_OF_MEMORY);
+	}
+	if (!gpak_build_toc_tables(
+				reinterpret_cast<const uint8_t *>(mount_prefix_utf8.get_data()),
+				prefix_len,
+				inputs.data(),
+				inputs.size(),
+				string_table.empty() ? nullptr : string_table.data(),
+				string_table.size(),
+				entry_records.empty() ? nullptr : entry_records.data(),
+				entry_records.size(),
+				buckets.empty() ? nullptr : buckets.data(),
+				buckets.size())) {
+		return _fail_chunk_locked(ERR_OUT_OF_MEMORY);
+	}
 
 	const GpakTocTables tables{
 		chunk_blobs.data(),
@@ -354,9 +378,11 @@ Error GpakWriter::_write_prepared_blob_locked(const PreparedBlobWrite &p_write, 
 			static_cast<uint64_t>(chunk_blobs.size()) + 1ULL,
 			static_cast<uint64_t>(chunk_entries.size()) + 1ULL,
 			chunk_string_bytes + p_write.path_len);
+	uint64_t blob_end = 0;
 	uint64_t projected_total = 0;
-	const bool overflowed = !gpak_checked_add(aligned_pos, p_write.store_size, projected_total) ||
-			!gpak_checked_add(projected_total, projected_toc, projected_total);
+	const bool overflowed = !gpak_checked_add(aligned_pos, p_write.store_size, blob_end) ||
+			blob_end > UINT64_MAX - 7ULL ||
+			!gpak_checked_add(gpak_align_up_8(blob_end), projected_toc, projected_total);
 
 	if (max_chunk_bytes > 0 && !chunk_entries.empty() && (overflowed || projected_total > max_chunk_bytes)) {
 		const Error commit_err = _commit_chunk_locked();

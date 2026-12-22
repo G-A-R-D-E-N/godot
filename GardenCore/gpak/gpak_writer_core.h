@@ -34,7 +34,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <vector>
 
 using GpakStreamWriteFn = bool (*)(void *p_ctx, const uint8_t *p_data, uint64_t p_size);
 
@@ -73,14 +72,23 @@ uint64_t gpak_estimate_toc_bytes(uint64_t p_blob_count, uint64_t p_entry_count, 
 
 bool gpak_write_zero_padding_stream(GpakStreamWriteFn p_write, void *p_ctx, uint64_t p_pad_bytes);
 
-void gpak_build_toc_tables(
+bool gpak_compute_toc_string_size(
+		uint32_t p_mount_prefix_len,
+		const GpakTocEntryInput *p_entries,
+		size_t p_entry_count,
+		uint64_t &r_string_size);
+
+bool gpak_build_toc_tables(
 		const uint8_t *p_mount_prefix,
 		uint32_t p_mount_prefix_len,
 		const GpakTocEntryInput *p_entries,
 		size_t p_entry_count,
-		std::vector<uint8_t> &r_string_table,
-		std::vector<GpakEntryRecord> &r_entries,
-		std::vector<GpakHashBucket> &r_buckets);
+		uint8_t *r_string_table,
+		size_t p_string_table_size,
+		GpakEntryRecord *r_entries,
+		size_t p_entry_record_count,
+		GpakHashBucket *r_buckets,
+		size_t p_bucket_count);
 
 bool gpak_write_toc_and_footer(
 		GpakStreamWriteFn p_write,

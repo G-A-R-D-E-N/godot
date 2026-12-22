@@ -68,11 +68,23 @@ Error OS::open_dynamic_library(const String &p_path, void *&r_library_handle, GD
 	r_library_handle = nullptr;
 #if defined(_WIN32)
 	const std::wstring wpath = GardenCompat::utf8_to_wide(p_path);
+	if (wpath.empty()) {
+		return ERR_CANT_OPEN;
+	}
 	HMODULE mod = nullptr;
 	if (p_data != nullptr && p_data->also_set_library_path) {
-		mod = LoadLibraryExW(wpath.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
-	}
-	if (mod == nullptr) {
+		const DWORD needed = GetFullPathNameW(wpath.c_str(), 0, nullptr, nullptr);
+		if (needed == 0) {
+			return ERR_CANT_OPEN;
+		}
+		std::wstring full_path(static_cast<size_t>(needed), L'\0');
+		const DWORD written = GetFullPathNameW(wpath.c_str(), needed, full_path.data(), nullptr);
+		if (written == 0 || written >= needed) {
+			return ERR_CANT_OPEN;
+		}
+		full_path.resize(static_cast<size_t>(written));
+		mod = LoadLibraryExW(full_path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+	} else {
 		mod = LoadLibraryW(wpath.c_str());
 	}
 	if (mod == nullptr) {

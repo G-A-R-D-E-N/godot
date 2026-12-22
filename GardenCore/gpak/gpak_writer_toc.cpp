@@ -61,44 +61,60 @@ uint64_t GpakWriter::_estimate_toc_bytes(uint64_t p_extra_blobs, uint64_t p_extr
 }
 
 Error GpakWriter::_build_toc_locked(Vector<uint8_t> &r_string_table, Vector<GpakEntryRecord> &r_entries, Vector<GpakHashBucket> &r_buckets) const {
-	std::vector<GpakTocEntryInput> inputs;
-	inputs.reserve(static_cast<size_t>(chunk_entries.size()));
-	for (int64_t i = 0; i < chunk_entries.size(); i++) {
-		const PendingEntry &pe = chunk_entries[i];
-		inputs.push_back(GpakTocEntryInput{
-				reinterpret_cast<const uint8_t *>(pe.path_utf8.get_data()),
-				static_cast<uint32_t>(pe.path_utf8.length()),
-				pe.path_hash,
-				pe.blob_index,
-				pe.entry_flags,
-		});
-	}
-
-	std::vector<uint8_t> str_vec;
-	std::vector<GpakEntryRecord> entry_vec;
-	std::vector<GpakHashBucket> bucket_vec;
-	gpak_build_toc_tables(
-			reinterpret_cast<const uint8_t *>(mount_prefix_utf8.get_data()),
-			static_cast<uint32_t>(mount_prefix_utf8.length()),
-			inputs.data(),
-			inputs.size(),
-			str_vec,
-			entry_vec,
-			bucket_vec);
-
-	if (r_string_table.resize(static_cast<int64_t>(str_vec.size())) != OK ||
-			r_entries.resize(static_cast<int64_t>(entry_vec.size())) != OK ||
-			r_buckets.resize(static_cast<int64_t>(bucket_vec.size())) != OK) {
+	const int64_t entry_count_i64 = chunk_entries.size();
+	const uint64_t entry_count = static_cast<uint64_t>(entry_count_i64);
+	if (entry_count_i64 < 0 || entry_count >= GPAK_INVALID_INDEX) {
 		return ERR_OUT_OF_MEMORY;
 	}
-	if (!str_vec.empty()) {
-		memcpy(r_string_table.ptrw(), str_vec.data(), str_vec.size());
+
+	Vector<GpakTocEntryInput> inputs;
+	if (inputs.resize(entry_count_i64) != OK) {
+		return ERR_OUT_OF_MEMORY;
 	}
-	if (!entry_vec.empty()) {
-		memcpy(r_entries.ptrw(), entry_vec.data(), entry_vec.size() * sizeof(GpakEntryRecord));
+	GpakTocEntryInput *inputs_w = entry_count_i64 > 0 ? inputs.ptrw() : nullptr;
+	for (int64_t i = 0; i < entry_count_i64; i++) {
+		const PendingEntry &pe = chunk_entries[i];
+		inputs_w[i] = GpakTocEntryInput{
+			reinterpret_cast<const uint8_t *>(pe.path_utf8.get_data()),
+			static_cast<uint32_t>(pe.path_utf8.length()),
+			pe.path_hash,
+			pe.blob_index,
+			pe.entry_flags,
+		};
 	}
-	if (!bucket_vec.empty()) {
-		memcpy(r_buckets.ptrw(), bucket_vec.data(), bucket_vec.size() * sizeof(GpakHashBucket));
+
+	const uint32_t prefix_len = static_cast<uint32_t>(mount_prefix_utf8.length());
+	uint64_t total_str_size = 0;
+	if (!gpak_compute_toc_string_size(prefix_len, inputs.ptr(), static_cast<size_t>(entry_count), total_str_size)) {
+		return ERR_OUT_OF_MEMORY;
+	}
+	const uint64_t bucket_count = gpak_compute_hash_bucket_count(entry_count);
+	if (entry_count > 0 && bucket_count == 0) {
+		return ERR_OUT_OF_MEMORY;
+	}
+	if (total_str_size > static_cast<uint64_t>(INT64_MAX) || total_str_size > static_cast<uint64_t>(SIZE_MAX) ||
+			bucket_count > static_cast<uint64_t>(INT64_MAX) || bucket_count > static_cast<uint64_t>(SIZE_MAX)) {
+		return ERR_OUT_OF_MEMORY;
+	}
+
+	if (r_string_table.resize(static_cast<int64_t>(total_str_size)) != OK ||
+			r_entries.resize(entry_count_i64) != OK ||
+			r_buckets.resize(static_cast<int64_t>(bucket_count)) != OK) {
+		return ERR_OUT_OF_MEMORY;
+	}
+
+	if (!gpak_build_toc_tables(
+				reinterpret_cast<const uint8_t *>(mount_prefix_utf8.get_data()),
+				prefix_len,
+				inputs.ptr(),
+				static_cast<size_t>(entry_count),
+				total_str_size > 0 ? r_string_table.ptrw() : nullptr,
+				static_cast<size_t>(total_str_size),
+				entry_count > 0 ? r_entries.ptrw() : nullptr,
+				static_cast<size_t>(entry_count),
+				bucket_count > 0 ? r_buckets.ptrw() : nullptr,
+				static_cast<size_t>(bucket_count))) {
+		return ERR_OUT_OF_MEMORY;
 	}
 	return OK;
 }

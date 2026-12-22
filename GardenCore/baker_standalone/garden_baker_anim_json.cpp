@@ -167,7 +167,12 @@ bool normalize_clip_dict(const Dictionary &p_src, Dictionary &r_dst, std::string
 		return false;
 	}
 	if (p_src.has("meta")) {
-		r_dst["meta"] = p_src["meta"];
+		const Variant meta = p_src["meta"];
+		if (meta.get_type() != Variant::DICTIONARY) {
+			r_err = "Animation clip meta must be a JSON object";
+			return false;
+		}
+		r_dst["meta"] = meta;
 	}
 	if (p_src.has("track_paths")) {
 		PackedStringArray tracks;
