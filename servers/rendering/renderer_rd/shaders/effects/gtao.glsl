@@ -181,7 +181,27 @@ void main() {
 layout(set = 0, binding = 0) uniform usampler2D source_ao_term;
 layout(set = 0, binding = 1) uniform sampler2D source_edges;
 
+#ifdef MODE_DENOISE_RESOLVE
+layout(r8, set = 1, binding = 0) uniform restrict writeonly image2D dest_ao;
+#ifdef XE_GTAO_COMPUTE_BENT_NORMALS
+layout(rgba8, set = 1, binding = 1) uniform restrict writeonly image2D dest_bent_normal;
+#endif
+
+void store_resolved_term(ivec2 p_pixel, uint p_packed) {
+#ifdef XE_GTAO_COMPUTE_BENT_NORMALS
+	float visibility;
+	vec3 bent_normal;
+	XeGTAO_DecodeVisibilityBentNormal(p_packed, visibility, bent_normal);
+	imageStore(dest_ao, p_pixel, vec4(clamp(visibility, 0.0, 1.0)));
+	bent_normal = normalize(bent_normal);
+	imageStore(dest_bent_normal, p_pixel, vec4(vec3(bent_normal.xy, -bent_normal.z) * 0.5 + 0.5, 1.0));
+#else
+	imageStore(dest_ao, p_pixel, vec4(clamp(float(p_packed) / 255.0, 0.0, 1.0)));
+#endif
+}
+#else
 layout(r32ui, set = 1, binding = 0) uniform restrict writeonly uimage2D dest_ao_term;
+#endif
 
 void main() {
 	uvec2 pix_coord_base = gl_GlobalInvocationID.xy * uvec2(2, 1);
@@ -192,10 +212,17 @@ void main() {
 	uint values[2];
 	XeGTAO_Denoise(pix_coord_base, params.consts, source_ao_term, source_edges, params.final_apply, values);
 
+#ifdef MODE_DENOISE_RESOLVE
+	store_resolved_term(ivec2(pix_coord_base), values[0]);
+	if (pix_coord_base.x + 1u < uint(params.consts.ViewportSize.x)) {
+		store_resolved_term(ivec2(pix_coord_base) + ivec2(1, 0), values[1]);
+	}
+#else
 	imageStore(dest_ao_term, ivec2(pix_coord_base), uvec4(values[0]));
 	if (pix_coord_base.x + 1u < uint(params.consts.ViewportSize.x)) {
 		imageStore(dest_ao_term, ivec2(pix_coord_base) + ivec2(1, 0), uvec4(values[1]));
 	}
+#endif
 }
 
 #endif
@@ -203,13 +230,11 @@ void main() {
 #ifdef MODE_RESOLVE
 
 layout(set = 0, binding = 0) uniform usampler2D source_ao_term;
-#ifdef HALF_SIZE
 layout(set = 0, binding = 1) uniform sampler2D source_working_depth;
 layout(r32ui, set = 0, binding = 2) uniform restrict readonly uimage2D source_working_normal;
 layout(set = 0, binding = 3) uniform sampler2D source_depth;
 layout(rgba8, set = 0, binding = 4) uniform restrict readonly image2D source_normal;
 const float GTAO_UPSAMPLE_DEPTH_SIGMA = 0.02;
-#endif
 
 layout(r8, set = 1, binding = 0) uniform restrict writeonly image2D dest_ao;
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
@@ -233,7 +258,6 @@ void main() {
 		return;
 	}
 
-#ifdef HALF_SIZE
 	float reference_z = XeGTAO_ScreenSpaceToViewSpaceDepth(texelFetch(source_depth, pixel, 0).x, params.consts);
 	vec3 reference_normal = normalize(imageLoad(source_normal, pixel).xyz * 2.0 - 1.0);
 	reference_normal.z = -reference_normal.z;
@@ -261,9 +285,6 @@ void main() {
 	}
 
 	AOTermType term = weight_sum > 1e-5 ? sum / weight_sum : resolve_term(clamp(ivec2(round(source_position)), ivec2(0), work_max));
-#else
-	AOTermType term = resolve_term(pixel);
-#endif
 
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
 	imageStore(dest_ao, pixel, vec4(clamp(term.w, 0.0, 1.0)));
