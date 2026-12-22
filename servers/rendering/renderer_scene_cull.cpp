@@ -2607,11 +2607,12 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 
 				const int base_shadow = max_shadows_used;
 				max_shadows_used += 6;
+				OmniShadowFaceClassifier::setup_cube_faces(RSG::light_storage, light->instance, cm, light_transform, radius, &render_shadow_data[base_shadow]);
 				RENDER_TIMESTAMP("Cull OmniLight3D Shadow Cube");
-				animated_material_found |= OmniShadowFaceClassifier::cull_cube<Instance, InstanceData, InstanceGeometryData>(
-						light_transform, z_near, radius, cm, light->instance, light->is_shadow_update_full(), caster_mask,
-						p_scenario->indexers[Scenario::INDEXER_GEOMETRY], instance_shadow_cull_result, &render_shadow_data[base_shadow],
-						RSG::light_storage, light_culler,
+				const OmniShadowFaceClassifier face_classifier(light_transform, z_near, radius);
+				animated_material_found |= face_classifier.cull_cube<Instance, InstanceData, InstanceGeometryData>(
+						p_scenario->indexers[Scenario::INDEXER_GEOMETRY], instance_shadow_cull_result,
+						light->is_shadow_update_full() ? nullptr : light_culler, caster_mask, &render_shadow_data[base_shadow],
 						[](RID p_base) { return RSG::particles_storage->particles_is_inactive(p_base); },
 						[&](const Instance *p_inst) {
 							if (p_inst->mesh_instance.is_valid()) {

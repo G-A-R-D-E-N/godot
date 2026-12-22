@@ -41,9 +41,10 @@ struct OmniShadowFaceClassifier {
 	Vector3 axes[3];
 	real_t z_near = 0.0;
 	real_t radius = 0.0;
+	AABB light_bounds;
 
 	_FORCE_INLINE_ OmniShadowFaceClassifier(const Transform3D &p_light_xform, real_t p_z_near, real_t p_radius) :
-			origin(p_light_xform.origin), z_near(p_z_near), radius(p_radius) {
+			origin(p_light_xform.origin), z_near(p_z_near), radius(p_radius), light_bounds(world_bounds(p_light_xform, p_radius)) {
 		axes[0] = p_light_xform.basis.get_column(0);
 		axes[1] = p_light_xform.basis.get_column(1);
 		axes[2] = p_light_xform.basis.get_column(2);
@@ -141,34 +142,30 @@ struct OmniShadowFaceClassifier {
 		return animated_found;
 	}
 
-	template <typename InstanceT, typename InstanceDataT, typename GeomDataT, typename IndexerT, typename PagedArrayT, typename ShadowDataT, typename LightStorageT, typename LightCullerT, typename ParticleInactiveFn, typename MeshCheckFn>
-	static _FORCE_INLINE_ bool cull_cube(
-			const Transform3D &p_light_xform,
-			real_t p_z_near,
-			real_t p_radius,
-			const Projection &p_cm,
-			RID p_light_instance,
-			bool p_full_update,
-			uint32_t p_caster_mask,
-			IndexerT &p_indexer,
-			PagedArrayT &r_cull_result,
-			ShadowDataT *p_face_shadows,
-			LightStorageT *p_light_storage,
-			LightCullerT *p_light_culler,
-			ParticleInactiveFn &&p_is_particle_inactive,
-			MeshCheckFn &&p_check_mesh) {
+	template <typename LightStorageT, typename ShadowDataT>
+	static _FORCE_INLINE_ void setup_cube_faces(LightStorageT *p_light_storage, RID p_light_instance, const Projection &p_cm, const Transform3D &p_light_xform, real_t p_radius, ShadowDataT *p_face_shadows) {
 		for (int i = 0; i < 6; i++) {
 			p_light_storage->light_instance_set_shadow_transform(p_light_instance, p_cm, face_transform(p_light_xform, i), p_radius, 0, i, 0);
 			p_face_shadows[i].light = p_light_instance;
 			p_face_shadows[i].pass = i;
 		}
+	}
+
+	template <typename InstanceT, typename InstanceDataT, typename GeomDataT, typename IndexerT, typename PagedArrayT, typename LightCullerT, typename ShadowDataT, typename ParticleInactiveFn, typename MeshCheckFn>
+	_FORCE_INLINE_ bool cull_cube(
+			IndexerT &p_indexer,
+			PagedArrayT &r_cull_result,
+			LightCullerT *p_light_culler,
+			uint32_t p_caster_mask,
+			ShadowDataT *p_face_shadows,
+			ParticleInactiveFn &&p_is_particle_inactive,
+			MeshCheckFn &&p_check_mesh) const {
 		r_cull_result.clear();
 		AABBCollector<InstanceT, PagedArrayT> cull_aabb{ &r_cull_result };
-		p_indexer.aabb_query(world_bounds(p_light_xform, p_radius), cull_aabb);
-		if (!p_full_update) {
+		p_indexer.aabb_query(light_bounds, cull_aabb);
+		if (p_light_culler != nullptr) {
 			p_light_culler->cull_regular_light(r_cull_result);
 		}
-		const OmniShadowFaceClassifier classifier(p_light_xform, p_z_near, p_radius);
-		return classifier.collect_faces<InstanceT, InstanceDataT, GeomDataT>(r_cull_result, p_caster_mask, p_face_shadows, p_is_particle_inactive, p_check_mesh);
+		return collect_faces<InstanceT, InstanceDataT, GeomDataT>(r_cull_result, p_caster_mask, p_face_shadows, p_is_particle_inactive, p_check_mesh);
 	}
 };
