@@ -193,35 +193,25 @@ void main() {
 
 	if (scene_params.use_temporal_reprojection) {
 		vec3 prev_view = (scene_params.to_prev_view * vec4(view_pos, 1.0)).xyz;
-		//undo transform into prev view
-		prev_view.y = -prev_view.y;
-		//z back to unit size
 		prev_view.z /= -scene_params.fog_frustum_end;
-		//xy back to unit size
-		prev_view.xy /= mix(scene_params.fog_frustum_size_begin, scene_params.fog_frustum_size_end, vec2(prev_view.z));
-		prev_view.xy = prev_view.xy * 0.5 + 0.5;
-		//z back to unspread value
-		prev_view.z = pow(prev_view.z, 1.0 / scene_params.detail_spread);
+		if (prev_view.z > 0.0 && prev_view.z < 1.0) {
+			prev_view.y = -prev_view.y;
+			prev_view.xy /= mix(scene_params.fog_frustum_size_begin, scene_params.fog_frustum_size_end, vec2(prev_view.z));
+			prev_view.xy = prev_view.xy * 0.5 + 0.5;
+			if (all(greaterThan(prev_view.xy, vec2(0.0))) && all(lessThan(prev_view.xy, vec2(1.0)))) {
+				fog_unit_pos = posf * fog_cell_size + fog_cell_size * halton_map[scene_params.temporal_frame];
+				fog_unit_pos.z = pow(fog_unit_pos.z, scene_params.detail_spread);
 
-		if (all(greaterThan(prev_view, vec3(0.0))) && all(lessThan(prev_view, vec3(1.0)))) {
-			//reprojectinon fits
-			// Since we can reproject, now we must jitter the current view pos.
-			// This is done here because cells that can't reproject should not jitter.
-
-			fog_unit_pos = posf * fog_cell_size + fog_cell_size * halton_map[scene_params.temporal_frame]; //center of voxels, offset by halton table
-			fog_unit_pos.z = pow(fog_unit_pos.z, scene_params.detail_spread);
-
-			view_pos.xy = (fog_unit_pos.xy * 2.0 - 1.0) * mix(scene_params.fog_frustum_size_begin, scene_params.fog_frustum_size_end, vec2(fog_unit_pos.z));
-			view_pos.z = -scene_params.fog_frustum_end * fog_unit_pos.z;
-			view_pos.y = -view_pos.y;
+				view_pos.xy = (fog_unit_pos.xy * 2.0 - 1.0) * mix(scene_params.fog_frustum_size_begin, scene_params.fog_frustum_size_end, vec2(fog_unit_pos.z));
+				view_pos.z = -scene_params.fog_frustum_end * fog_unit_pos.z;
+				view_pos.y = -view_pos.y;
+			}
 		}
 	}
 
 	float density = 0.0;
 	vec3 emission = vec3(0.0);
 	vec3 albedo = vec3(0.0);
-
-	float cell_depth_size = abs(view_pos.z - get_depth_at_pos(fog_cell_size.z, pos.z + 1));
 
 	vec4 world = scene_params.transform * vec4(view_pos, 1.0);
 	world.xyz /= world.w;
@@ -231,41 +221,30 @@ void main() {
 	vec4 local_pos = params.transform * world;
 	local_pos.xyz /= local_pos.w;
 
-	vec3 half_size = params.size / 2.0;
+	vec3 half_size = params.size * 0.5;
 	float sdf = -1.0;
 	if (params.shape == 0) {
-		// Ellipsoid
-		// https://www.shadertoy.com/view/tdS3DG
-		float k0 = length(local_pos.xyz / half_size);
-		float k1 = length(local_pos.xyz / (half_size * half_size));
+		vec3 inv_half = 1.0 / half_size;
+		vec3 q0 = local_pos.xyz * inv_half;
+		float k0 = length(q0);
+		float k1 = length(q0 * inv_half);
 		sdf = k0 * (k0 - 1.0) / k1;
 	} else if (params.shape == 1) {
-		// Cone
-		// https://iquilezles.org/www/articles/distfunctions/distfunctions.htm
-
-		// Compute the cone angle automatically to fit within the volume's size.
 		float inv_height = 1.0 / max(0.001, half_size.y);
 		float radius = 1.0 / max(0.001, (min(half_size.x, half_size.z) * 0.5));
-		float hypotenuse = sqrt(radius * radius + inv_height * inv_height);
-		float rsin = radius / hypotenuse;
-		float rcos = inv_height / hypotenuse;
-		vec2 c = vec2(rsin, rcos);
+		vec2 c = normalize(vec2(radius, inv_height));
 
 		float q = length(local_pos.xz);
 		sdf = max(dot(c, vec2(q, local_pos.y - half_size.y)), -half_size.y - local_pos.y);
 	} else if (params.shape == 2) {
-		// Cylinder
-		// https://iquilezles.org/www/articles/distfunctions/distfunctions.htm
 		vec2 d = abs(vec2(length(local_pos.xz), local_pos.y)) - vec2(min(half_size.x, half_size.z), half_size.y);
 		sdf = min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
 	} else if (params.shape == 3) {
-		// Box
-		// https://iquilezles.org/www/articles/distfunctions/distfunctions.htm
 		vec3 q = abs(local_pos.xyz) - half_size;
 		sdf = length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
 	}
 
-	float cull_mask = 1.0; //used to cull cells that do not contribute
+	float cull_mask = 1.0;
 	if (params.shape <= 3) {
 #ifndef SDF_USED
 		cull_mask = 1.0 - smoothstep(-0.1, 0.0, sdf);
@@ -274,6 +253,7 @@ void main() {
 	}
 
 	if (cull_mask > 0.0) {
+		float cell_depth_size = abs(view_pos.z - get_depth_at_pos(fog_cell_size.z, pos.z + 1));
 		{
 #CODE : FOG
 		}
@@ -363,9 +343,9 @@ void main() {
 #endif
 
 				// Adding can lead to colors overflowing, so validate
-				uvec3 prev_emission_u = uvec3(prev_emission >> 21, (prev_emission << 11) >> 21, prev_emission % 1024);
+				uvec3 prev_emission_u = uvec3(prev_emission >> 21u, (prev_emission >> 10u) & 2047u, prev_emission & 1023u);
 				uint add_emission = final_emission + prev_emission;
-				uvec3 add_emission_u = uvec3(add_emission >> 21, (add_emission << 11) >> 21, add_emission % 1024);
+				uvec3 add_emission_u = uvec3(add_emission >> 21u, (add_emission >> 10u) & 2047u, add_emission & 1023u);
 
 				bvec3 overflowing = lessThan(add_emission_u, prev_emission_u + emission_u);
 
@@ -394,9 +374,9 @@ void main() {
 #endif
 
 				// Adding can lead to colors overflowing, so validate
-				uvec3 prev_scattering_u = uvec3(prev_scattering >> 21, (prev_scattering << 11) >> 21, prev_scattering % 1024);
+				uvec3 prev_scattering_u = uvec3(prev_scattering >> 21u, (prev_scattering >> 10u) & 2047u, prev_scattering & 1023u);
 				uint add_scattering = final_scattering + prev_scattering;
-				uvec3 add_scattering_u = uvec3(add_scattering >> 21, (add_scattering << 11) >> 21, add_scattering % 1024);
+				uvec3 add_scattering_u = uvec3(add_scattering >> 21u, (add_scattering >> 10u) & 2047u, add_scattering & 1023u);
 
 				bvec3 overflowing = lessThan(add_scattering_u, prev_scattering_u + scattering_u);
 
