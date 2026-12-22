@@ -115,13 +115,18 @@ if(GARDEN_BAKER_DOUBLE_PRECISION)
 endif()
 
 if(WIN32)
-	target_compile_definitions(garden_baker PRIVATE NOMINMAX)
+	target_compile_definitions(garden_baker PRIVATE NOMINMAX _WIN32_WINNT=0x0A00)
+	set_target_properties(garden_baker PROPERTIES PREFIX "")
 endif()
 
 if(MSVC)
 	target_compile_options(garden_baker PRIVATE /W4 /EHsc)
 else()
 	target_compile_options(garden_baker PRIVATE -Wall -Wextra)
+endif()
+
+if(MINGW)
+	target_link_options(garden_baker PRIVATE -static -static-libgcc -static-libstdc++)
 endif()
 
 target_link_libraries(garden_baker PRIVATE ${GARDEN_ZSTD_TARGET} Threads::Threads)
