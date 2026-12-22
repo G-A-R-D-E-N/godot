@@ -127,12 +127,21 @@ private:
 			float *write = nullptr;
 		};
 
+		struct CommitGeometry {
+			const float *vertices = nullptr;
+			uint32_t vertex_count = 0;
+			const uint32_t *indices = nullptr;
+			uint32_t triangle_count = 0;
+		};
+
 		Thread *commit_thread = nullptr;
 		bool commit_done = true;
 		bool dirty = false;
 
 		RTCScene ebr_scene[2] = { nullptr, nullptr };
 		int current_scene_idx = 0;
+		RTCBuildQuality pending_build_quality = RTC_BUILD_QUALITY_MEDIUM;
+		LocalVector<CommitGeometry> pending_geoms;
 
 		HashMap<RID, OccluderInstance> instances;
 		HashSet<RID> dirty_instances; // To avoid duplicates
@@ -140,7 +149,7 @@ private:
 		LocalVector<RID> removed_instances;
 
 		void _update_dirty_instance_thread(int p_idx, RID *p_instances);
-		void _update_dirty_instance(int p_idx, RID *p_instances);
+		void _update_dirty_instance(int p_idx, RID *p_instances, bool p_in_worker = false);
 		void _transform_vertices_thread(uint32_t p_thread, TransformThreadData *p_data);
 		void _transform_vertices_range(const Vector3 *p_read, float *p_write, const Transform3D &p_xform, int p_from, int p_to);
 		static void _commit_scene(void *p_ud);
