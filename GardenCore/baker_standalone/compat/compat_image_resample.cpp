@@ -278,7 +278,7 @@ Error Image::generate_mipmaps(bool p_renormalize) {
 }
 
 void Image::shrink_x2() {
-	if (is_empty() || is_compressed() || (width <= 1 && height <= 1)) {
+	if (is_empty() || (width <= 1 && height <= 1)) {
 		return;
 	}
 	const int nw = std::max(1, width >> 1);
@@ -294,6 +294,9 @@ void Image::shrink_x2() {
 		width = nw;
 		height = nh;
 		data = std::move(out);
+		return;
+	}
+	if (is_compressed()) {
 		return;
 	}
 	const int ch = GardenImageCompat::get_u8_channel_count(format);

@@ -285,7 +285,7 @@ bool verify_root_motion_deltas_packed_f32(const std::vector<uint8_t> &p_rsrc, co
 			}
 			for (size_t k = 0; k < p_count; k++) {
 				float fv = 0.0f;
-				if (!r.read_f32(fv) || std::fabs(fv - p_expected[k]) > 1e-6f) {
+				if (!r.read_f32(fv) || !std::isfinite(fv) || std::fabs(fv - p_expected[k]) > 1e-6f) {
 					std::fprintf(stderr, "metadata/root_motion_deltas[%zu]=%f, expected %f\n", k, fv, p_expected[k]);
 					return false;
 				}
@@ -390,7 +390,8 @@ int main() {
 	}
 	img->set_pixel(1, 2, Color(1.0f, 0.5f, 0.25f, 0.75f));
 	const Color px = img->get_pixel(1, 2);
-	if (std::fabs(px.r - 1.0f) > 0.01f || std::fabs(px.g - 0.5f) > 0.01f ||
+	if (!std::isfinite(px.r) || !std::isfinite(px.g) || !std::isfinite(px.b) || !std::isfinite(px.a) ||
+			std::fabs(px.r - 1.0f) > 0.01f || std::fabs(px.g - 0.5f) > 0.01f ||
 			std::fabs(px.b - 0.25f) > 0.01f || std::fabs(px.a - 0.75f) > 0.01f) {
 		std::fprintf(stderr, "Image pixel round-trip mismatch: (%f,%f,%f,%f)\n", px.r, px.g, px.b, px.a);
 		return 7;
@@ -411,7 +412,8 @@ int main() {
 		std::fprintf(stderr, "Image::resize(2x2) failed\n");
 		return 10;
 	}
-	if (img->generate_mipmaps(false) != OK || !img->has_mipmaps() || img->get_mipmap_offset(1) != 2 * 2 * 3) {
+	if (img->generate_mipmaps(false) != OK || !img->has_mipmaps() || img->get_mipmap_offset(1) != 2 * 2 * 3 ||
+			img->get_mipmap_offset(-1) != -1 || img->get_mipmap_offset(2) != -1) {
 		std::fprintf(stderr, "Image::generate_mipmaps failed\n");
 		return 11;
 	}

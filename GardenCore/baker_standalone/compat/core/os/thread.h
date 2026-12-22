@@ -64,7 +64,11 @@ public:
 	Thread(const Thread &) = delete;
 	Thread &operator=(const Thread &) = delete;
 
-	ID start(Callback p_callback, void *p_user, const Settings &p_settings = Settings()) {
+	ID start(Callback p_callback, void *p_user) {
+		return start(p_callback, p_user, Settings{});
+	}
+
+	ID start(Callback p_callback, void *p_user, const Settings &p_settings) {
 		(void)p_settings;
 		if (thread.joinable()) {
 			thread.join();

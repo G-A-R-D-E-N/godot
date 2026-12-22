@@ -348,10 +348,23 @@ Error Image::load_dds_from_buffer(const Vector<uint8_t> &p_buffer) {
 	const uint64_t full_bytes = GardenImageCompat::format_total_bytes(static_cast<int>(w), static_cast<int>(h), true, fmt);
 	const uint64_t mip0_bytes = GardenImageCompat::format_level_bytes(static_cast<int>(w), static_cast<int>(h), fmt);
 	const uint64_t avail = static_cast<uint64_t>(size - data_off);
-	const bool use_mips = (stored_mips >= max_mips && avail >= full_bytes);
+	const bool use_mips = (stored_mips >= max_mips);
 	const uint64_t needed = use_mips ? full_bytes : mip0_bytes;
 	if (avail < needed) {
 		return ERR_FILE_CORRUPT;
+	}
+	if (!use_mips && stored_mips > 1) {
+		uint64_t declared_bytes = 0;
+		int mw = static_cast<int>(w);
+		int mh = static_cast<int>(h);
+		for (int i = 0; i < stored_mips; i++) {
+			declared_bytes += GardenImageCompat::format_level_bytes(mw, mh, fmt);
+			mw = std::max(1, mw >> 1);
+			mh = std::max(1, mh >> 1);
+		}
+		if (avail < declared_bytes) {
+			return ERR_FILE_CORRUPT;
+		}
 	}
 
 	Vector<uint8_t> loaded;

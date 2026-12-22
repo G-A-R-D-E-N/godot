@@ -188,12 +188,13 @@ void write_pixel_at(uint8_t *p_base, int p_w, int p_x, int p_y, Image::Format p_
 	using GardenImageCompat::clamp_u16_round;
 	using GardenImageCompat::clamp_u8_round;
 	const size_t idx = static_cast<size_t>(p_y) * static_cast<size_t>(p_w) + static_cast<size_t>(p_x);
+	const float val = std::max(p_c.r, std::max(p_c.g, p_c.b));
 	switch (p_fmt) {
 		case Image::FORMAT_L8:
-			p_base[idx] = clamp_u8_round(0.2126f * p_c.r + 0.7152f * p_c.g + 0.0722f * p_c.b);
+			p_base[idx] = clamp_u8_round(val);
 			break;
 		case Image::FORMAT_LA8:
-			p_base[idx * 2u + 0u] = clamp_u8_round(0.2126f * p_c.r + 0.7152f * p_c.g + 0.0722f * p_c.b);
+			p_base[idx * 2u + 0u] = clamp_u8_round(val);
 			p_base[idx * 2u + 1u] = clamp_u8_round(p_c.a);
 			break;
 		case Image::FORMAT_R8:
@@ -324,7 +325,14 @@ Ref<Image> Image::create_from_data(int p_width, int p_height, bool p_use_mipmaps
 }
 
 int64_t Image::get_mipmap_offset(int p_mipmap) const {
-	if (p_mipmap <= 0 || !mipmaps || is_empty()) {
+	if (is_empty()) {
+		return -1;
+	}
+	const int level_count = mipmaps ? GardenImageCompat::compute_mip_count(width, height) : 1;
+	if (p_mipmap < 0 || p_mipmap >= level_count) {
+		return -1;
+	}
+	if (p_mipmap == 0) {
 		return 0;
 	}
 	int w = width;
@@ -332,9 +340,6 @@ int64_t Image::get_mipmap_offset(int p_mipmap) const {
 	uint64_t offset = 0;
 	for (int i = 0; i < p_mipmap; i++) {
 		offset += GardenImageCompat::format_level_bytes(w, h, format);
-		if (w == 1 && h == 1) {
-			break;
-		}
 		w = std::max(1, w >> 1);
 		h = std::max(1, h >> 1);
 	}
@@ -364,7 +369,11 @@ void Image::convert(Format p_new_format) {
 	while (true) {
 		for (int y = 0; y < h; y++) {
 			for (int x = 0; x < w; x++) {
-				const Color c = read_pixel_at(src + src_off, w, x, y, format);
+				Color c = read_pixel_at(src + src_off, w, x, y, format);
+				if (p_new_format == FORMAT_L8 || p_new_format == FORMAT_LA8) {
+					const float luma = 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+					c = Color(luma, luma, luma, c.a);
+				}
 				write_pixel_at(dst + dst_off, w, x, y, p_new_format, c);
 			}
 		}

@@ -294,11 +294,22 @@ struct Quaternion {
 	constexpr Quaternion(real_t p_x, real_t p_y, real_t p_z, real_t p_w) :
 			x(p_x), y(p_y), z(p_z), w(p_w) {}
 	Quaternion(const Vector3 &p_arc_from, const Vector3 &p_arc_to) {
-		const Vector3 c = p_arc_from.cross(p_arc_to);
-		const real_t d = p_arc_from.dot(p_arc_to);
+		const real_t from_len = p_arc_from.length();
+		const real_t to_len = p_arc_to.length();
+		if (from_len <= static_cast<real_t>(0) || to_len <= static_cast<real_t>(0)) {
+			x = 0;
+			y = 0;
+			z = 0;
+			w = 1;
+			return;
+		}
+		const Vector3 from = p_arc_from / from_len;
+		const Vector3 to = p_arc_to / to_len;
+		const Vector3 c = from.cross(to);
+		const real_t d = from.dot(to);
 		if (d < static_cast<real_t>(-1.0) + static_cast<real_t>(CMP_EPSILON)) {
-			const Vector3 ortho = std::fabs(p_arc_from.x) < static_cast<real_t>(0.9) ? Vector3(1, 0, 0) : Vector3(0, 1, 0);
-			const Vector3 axis = p_arc_from.cross(ortho).normalized();
+			const Vector3 ortho = std::fabs(from.x) < static_cast<real_t>(0.9) ? Vector3(1, 0, 0) : Vector3(0, 1, 0);
+			const Vector3 axis = from.cross(ortho).normalized();
 			x = axis.x;
 			y = axis.y;
 			z = axis.z;
@@ -362,8 +373,12 @@ struct Basis {
 			real_t p_yx, real_t p_yy, real_t p_yz,
 			real_t p_zx, real_t p_zy, real_t p_zz) :
 			rows{ { p_xx, p_xy, p_xz }, { p_yx, p_yy, p_yz }, { p_zx, p_zy, p_zz } } {}
-	constexpr Basis(const Vector3 &p_row0, const Vector3 &p_row1, const Vector3 &p_row2) :
-			rows{ p_row0, p_row1, p_row2 } {}
+	constexpr Basis(const Vector3 &p_x_axis, const Vector3 &p_y_axis, const Vector3 &p_z_axis) :
+			rows{
+				{ p_x_axis.x, p_y_axis.x, p_z_axis.x },
+				{ p_x_axis.y, p_y_axis.y, p_z_axis.y },
+				{ p_x_axis.z, p_y_axis.z, p_z_axis.z },
+			} {}
 	explicit Basis(const Quaternion &p_q) { set_quaternion(p_q); }
 
 	void set_quaternion(const Quaternion &p_q) {
