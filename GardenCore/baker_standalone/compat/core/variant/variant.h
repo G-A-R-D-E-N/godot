@@ -79,7 +79,6 @@ public:
 	bool is_empty() const;
 	Error resize(int64_t p_new_size);
 	void clear();
-	Error resize(int64_t p_new_size);
 	void push_back(const Variant &p_val);
 	void push_back(Variant &&p_val);
 
