@@ -223,7 +223,11 @@ void ToneMapper::tonemapper(RID p_source_color, RID p_dst_framebuffer, const Ton
 		local.method = p_settings.local_exposure_method;
 		local.pivot_source = p_settings.local_exposure_pivot_source == 1 && p_settings.local_exposure_median.is_valid() ? 1 : 0;
 		local.pivot_offset = p_settings.local_exposure.pivot;
-		RD::get_singleton()->buffer_update(tonemap.local_exposure_uniforms, 0, sizeof(LocalExposureUniforms), &local);
+		if (!tonemap.prev_local_exposure_valid || memcmp(&tonemap.prev_local_exposure_uniforms, &local, sizeof(LocalExposureUniforms)) != 0) {
+			RD::get_singleton()->buffer_update(tonemap.local_exposure_uniforms, 0, sizeof(LocalExposureUniforms), &local);
+			tonemap.prev_local_exposure_uniforms = local;
+			tonemap.prev_local_exposure_valid = true;
+		}
 	}
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
 	RD::Uniform u_local_grid(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, default_sampler, use_local_exposure ? p_settings.local_exposure_grid : texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
@@ -234,29 +238,10 @@ void ToneMapper::tonemapper(RID p_source_color, RID p_dst_framebuffer, const Ton
 
 	RD::Uniform u_source_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_settings.bilinear_filtering ? default_sampler : nearest_sampler, p_source_color);
 
-	RD::Uniform u_exposure_texture;
-	u_exposure_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_exposure_texture.binding = 0;
-	u_exposure_texture.append_id(default_sampler);
-	u_exposure_texture.append_id(p_settings.exposure_texture);
-
-	RD::Uniform u_glow_texture;
-	u_glow_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_glow_texture.binding = 0;
-	u_glow_texture.append_id(default_mipmap_sampler);
-	u_glow_texture.append_id(p_settings.glow_texture);
-
-	RD::Uniform u_glow_map;
-	u_glow_map.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_glow_map.binding = 1;
-	u_glow_map.append_id(default_mipmap_sampler);
-	u_glow_map.append_id(p_settings.glow_map);
-
-	RD::Uniform u_color_correction_texture;
-	u_color_correction_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_color_correction_texture.binding = 0;
-	u_color_correction_texture.append_id(default_sampler);
-	u_color_correction_texture.append_id(p_settings.color_correction_texture);
+	RD::Uniform u_exposure_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_settings.exposure_texture);
+	RD::Uniform u_glow_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_mipmap_sampler, p_settings.glow_texture);
+	RD::Uniform u_glow_map(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, default_mipmap_sampler, p_settings.glow_map);
+	RD::Uniform u_color_correction_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_settings.color_correction_texture);
 
 	RID shader = tonemap.shader.version_get_shader(tonemap.shader_version, mode);
 	ERR_FAIL_COND(shader.is_null());
@@ -341,23 +326,9 @@ void ToneMapper::tonemapper_mobile(RID p_source_color, RID p_dst_framebuffer, co
 
 	RD::Uniform u_source_color(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, p_settings.bilinear_filtering ? default_sampler : nearest_sampler, p_source_color);
 
-	RD::Uniform u_glow_texture;
-	u_glow_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_glow_texture.binding = 1;
-	u_glow_texture.append_id(default_mipmap_sampler);
-	u_glow_texture.append_id(p_settings.glow_texture);
-
-	RD::Uniform u_glow_map;
-	u_glow_map.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_glow_map.binding = 2;
-	u_glow_map.append_id(default_mipmap_sampler);
-	u_glow_map.append_id(p_settings.glow_map);
-
-	RD::Uniform u_color_correction_texture;
-	u_color_correction_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_color_correction_texture.binding = 3;
-	u_color_correction_texture.append_id(default_sampler);
-	u_color_correction_texture.append_id(p_settings.color_correction_texture);
+	RD::Uniform u_glow_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, default_mipmap_sampler, p_settings.glow_texture);
+	RD::Uniform u_glow_map(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, default_mipmap_sampler, p_settings.glow_map);
+	RD::Uniform u_color_correction_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, default_sampler, p_settings.color_correction_texture);
 
 	RID shader = tonemap_mobile.shader.version_get_shader(tonemap_mobile.shader_version, mode);
 	ERR_FAIL_COND(shader.is_null());
@@ -437,23 +408,9 @@ void ToneMapper::tonemapper_subpass(RD::DrawListID p_subpass_draw_list, RID p_so
 	u_source_color.binding = 0;
 	u_source_color.append_id(p_source_color);
 
-	RD::Uniform u_glow_texture;
-	u_glow_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_glow_texture.binding = 1;
-	u_glow_texture.append_id(default_mipmap_sampler);
-	u_glow_texture.append_id(p_settings.glow_texture);
-
-	RD::Uniform u_glow_map;
-	u_glow_map.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_glow_map.binding = 2;
-	u_glow_map.append_id(default_mipmap_sampler);
-	u_glow_map.append_id(p_settings.glow_map);
-
-	RD::Uniform u_color_correction_texture;
-	u_color_correction_texture.uniform_type = RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE;
-	u_color_correction_texture.binding = 3;
-	u_color_correction_texture.append_id(default_sampler);
-	u_color_correction_texture.append_id(p_settings.color_correction_texture);
+	RD::Uniform u_glow_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, default_mipmap_sampler, p_settings.glow_texture);
+	RD::Uniform u_glow_map(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 2, default_mipmap_sampler, p_settings.glow_map);
+	RD::Uniform u_color_correction_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, default_sampler, p_settings.color_correction_texture);
 
 	RID shader = tonemap_mobile.shader.version_get_shader(tonemap_mobile.shader_version, mode);
 	ERR_FAIL_COND(shader.is_null());

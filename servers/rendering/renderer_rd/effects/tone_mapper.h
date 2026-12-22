@@ -185,6 +185,8 @@ private:
 		RID shader_version;
 		PipelineCacheRD pipelines[TONEMAP_MODE_MAX];
 		RID local_exposure_uniforms;
+		LocalExposureUniforms prev_local_exposure_uniforms = {};
+		bool prev_local_exposure_valid = false;
 	} tonemap;
 
 	struct TonemapMobile {
