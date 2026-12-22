@@ -65,6 +65,30 @@ struct OmniShadowFaceClassifier {
 		return !_plane_rejects(s1 - fwd, p_rc, p_extents) && !_plane_rejects(-s1 - fwd, p_rc, p_extents);
 	}
 
+	static _FORCE_INLINE_ Transform3D face_transform(const Transform3D &p_light_xform, int p_face) {
+		static const Vector3 view_normals[6] = {
+			Vector3(+1, 0, 0),
+			Vector3(-1, 0, 0),
+			Vector3(0, -1, 0),
+			Vector3(0, +1, 0),
+			Vector3(0, 0, +1),
+			Vector3(0, 0, -1)
+		};
+		static const Vector3 view_up[6] = {
+			Vector3(0, -1, 0),
+			Vector3(0, -1, 0),
+			Vector3(0, 0, -1),
+			Vector3(0, 0, +1),
+			Vector3(0, -1, 0),
+			Vector3(0, -1, 0)
+		};
+		return p_light_xform * Transform3D().looking_at(view_normals[p_face], view_up[p_face]);
+	}
+
+	static _FORCE_INLINE_ AABB world_bounds(const Transform3D &p_light_xform, real_t p_radius) {
+		return p_light_xform.xform(AABB(Vector3(-p_radius, -p_radius, -p_radius), Vector3(p_radius * 2, p_radius * 2, p_radius * 2)));
+	}
+
 	_FORCE_INLINE_ uint32_t classify(const AABB &p_world_aabb) const {
 		static const bool negative[6] = { false, true, true, false, false, true };
 		const Vector3 extents = p_world_aabb.size * 0.5;
