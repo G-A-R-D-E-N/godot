@@ -443,6 +443,7 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		resource_tracker->usage_index = i;
 	}
 
+	const BitField<RDD::PipelineStageBits> self_stages = r_command->self_stages;
 	for (uint32_t i = 0; i < p_resource_count; i++) {
 		if (i + 4 < p_resource_count) {
 			RDG_PREFETCH(p_resource_trackers[i + 4]);
@@ -454,8 +455,8 @@ void RenderingDeviceGraph::_add_command_to_graph(ResourceTracker **p_resource_tr
 		bool is_resource_a_slice = resource_tracker->parent != nullptr;
 		if (likely(!is_resource_a_slice && resource_tracker->dirty_shared_list == nullptr && !write_usage && resource_tracker->usage == new_resource_usage && resource_tracker->write_command_or_list_index < 0)) {
 			resource_tracker->usage_access = new_usage_access;
-			resource_tracker->usage_stages = r_command->self_stages;
-			resource_tracker->current_frame_stages = resource_tracker->current_frame_stages | r_command->self_stages;
+			resource_tracker->usage_stages = self_stages;
+			resource_tracker->current_frame_stages = resource_tracker->current_frame_stages | self_stages;
 			if (!resource_tracker->previous_frame_stages.is_empty()) {
 				r_command->previous_stages = r_command->previous_stages | resource_tracker->previous_frame_stages;
 				resource_tracker->previous_frame_stages.clear();
@@ -2211,8 +2212,30 @@ void RenderingDeviceGraph::add_compute_list_usage(ResourceTracker *p_tracker, Re
 void RenderingDeviceGraph::add_compute_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages) {
 	DEV_ASSERT(p_trackers.size() == p_usages.size());
 
-	for (uint32_t i = 0; i < p_trackers.size(); i++) {
-		add_compute_list_usage(p_trackers[i], p_usages[i]);
+	const uint32_t count = p_trackers.size();
+	ResourceTracker *const *trackers = p_trackers.ptr();
+	const ResourceUsage *usages = p_usages.ptr();
+	const int64_t frame = tracking_frame;
+	const int32_t list_index = compute_instruction_list.index;
+	for (uint32_t i = 0; i < count; i++) {
+		if (i + 4 < count) {
+			RDG_PREFETCH(trackers[i + 4]);
+		}
+		ResourceTracker *tracker = trackers[i];
+		DEV_ASSERT(tracker != nullptr);
+		tracker->reset_if_outdated(frame);
+		const ResourceUsage usage = usages[i];
+		if (tracker->compute_list_index != list_index) {
+			compute_instruction_list.command_trackers.push_back(tracker);
+			compute_instruction_list.command_tracker_usages.push_back(usage);
+			tracker->compute_list_index = list_index;
+			tracker->compute_list_usage = usage;
+		}
+#ifdef DEV_ENABLED
+		else if (tracker->compute_list_usage != usage) {
+			ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same compute list. Compute list usage is %s and the requested usage is %s.", _usage_to_string(tracker->compute_list_usage), _usage_to_string(usage)));
+		}
+#endif
 	}
 }
 
@@ -2480,8 +2503,29 @@ void RenderingDeviceGraph::add_draw_list_usage(ResourceTracker *p_tracker, Resou
 void RenderingDeviceGraph::add_draw_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages) {
 	DEV_ASSERT(p_trackers.size() == p_usages.size());
 
-	for (uint32_t i = 0; i < p_trackers.size(); i++) {
-		add_draw_list_usage(p_trackers[i], p_usages[i]);
+	const uint32_t count = p_trackers.size();
+	ResourceTracker *const *trackers = p_trackers.ptr();
+	const ResourceUsage *usages = p_usages.ptr();
+	const int64_t frame = tracking_frame;
+	const int32_t list_index = draw_instruction_list.index;
+	for (uint32_t i = 0; i < count; i++) {
+		if (i + 4 < count) {
+			RDG_PREFETCH(trackers[i + 4]);
+		}
+		ResourceTracker *tracker = trackers[i];
+		tracker->reset_if_outdated(frame);
+		const ResourceUsage usage = usages[i];
+		if (tracker->draw_list_index != list_index) {
+			draw_instruction_list.command_trackers.push_back(tracker);
+			draw_instruction_list.command_tracker_usages.push_back(usage);
+			tracker->draw_list_index = list_index;
+			tracker->draw_list_usage = usage;
+		}
+#ifdef DEV_ENABLED
+		else if (tracker->draw_list_usage != usage) {
+			ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same draw list. Draw list usage is %s and the requested usage is %s.", _usage_to_string(tracker->draw_list_usage), _usage_to_string(usage)));
+		}
+#endif
 	}
 }
 
