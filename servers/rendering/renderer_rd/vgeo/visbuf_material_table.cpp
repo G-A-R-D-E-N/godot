@@ -98,6 +98,7 @@ void VisbufMaterialTable::cleanup() {
 	material_to_id.clear();
 	rejected_materials.clear();
 	last_material_epoch = 0;
+	reclaim_epoch = 0;
 	material_epoch_changed = true;
 	texture_rids.clear();
 	free_texture_slots.clear();
@@ -383,7 +384,7 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 
 void VisbufMaterialTable::begin_frame() {
 	MaterialStorage *ms = MaterialStorage::get_singleton();
-	const uint64_t cur_epoch = ms ? ms->get_visbuf_material_epoch() : 0u;
+	const uint64_t cur_epoch = (ms ? ms->get_visbuf_material_epoch() : 0u) + reclaim_epoch;
 	material_epoch_changed = (cur_epoch != last_material_epoch);
 	last_material_epoch = cur_epoch;
 }
@@ -491,6 +492,7 @@ void VisbufMaterialTable::_reclaim_dead_textures() {
 	if (!any_dead) {
 		return;
 	}
+	bool any_material_changed = false;
 	for (uint32_t mi = 0; mi < materials.size(); mi++) {
 		VisbufMaterialDescGpu &m = materials[mi];
 		bool changed = _clear_dead_tex_ref(m.albedo_tex_index, m.flags, MAT_FLAG_HAS_ALBEDO_TEX, dead, live_count);
@@ -499,8 +501,11 @@ void VisbufMaterialTable::_reclaim_dead_textures() {
 		if (changed) {
 			material_versions[mi] = 0;
 			dirty_material_min = MIN(dirty_material_min, mi);
-			last_material_epoch = UINT64_MAX;
+			any_material_changed = true;
 		}
+	}
+	if (any_material_changed) {
+		reclaim_epoch++;
 	}
 }
 

@@ -68,6 +68,7 @@ private:
 	HashMap<RID, uint32_t> material_to_id;
 	HashMap<RID, uint32_t> rejected_materials;
 	uint64_t last_material_epoch = 0;
+	uint64_t reclaim_epoch = 0;
 	bool material_epoch_changed = true;
 
 	LocalVector<RID> texture_rids;
