@@ -155,18 +155,6 @@ public:
 			CompressionMode p_mode = COMPRESSION_ZSTD);
 
 	Error add_prepared_blob(const PreparedBlob &p_blob, bool p_has_expected_session = false, uint64_t p_expected_session_id = 0);
-	Error add_bytes(const String &p_virtual_path, const PackedByteArray &p_data, CompressionMode p_mode = COMPRESSION_ZSTD) {
-		std::vector<uint8_t> copy;
-		if (!p_data.is_empty()) {
-			copy.assign(p_data.ptr(), p_data.ptr() + static_cast<size_t>(p_data.size()));
-		}
-		PreparedBlob blob;
-		const Error prep_err = prepare_blob_bytes(p_virtual_path, std::move(copy), p_mode, get_zstd_level(), blob);
-		if (prep_err != OK) {
-			return prep_err;
-		}
-		return add_prepared_blob(blob);
-	}
 	uint64_t get_session_id() const;
 	int get_zstd_level() const;
 	String get_mount_prefix() const;
