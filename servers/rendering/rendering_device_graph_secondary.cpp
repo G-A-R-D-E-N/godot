@@ -399,9 +399,14 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 		const uint32_t free_slots = (f.secondary_command_buffers.size() > f.secondary_command_buffers_used)
 				? (f.secondary_command_buffers.size() - f.secondary_command_buffers_used)
 				: 0u;
+		uint32_t reserved = 0;
+		for (uint32_t j = i + 1; j < cand_count && candidates[j]->instruction_data_size >= MIN_SPLIT_BYTES; j++) {
+			reserved++;
+		}
+		const uint32_t budget = MIN(free_slots, MAX_CANDIDATES - dispatched_count);
 		uint32_t want_chunks = 1;
-		if (dl->instruction_data_size >= MIN_SPLIT_BYTES && free_slots >= 2) {
-			const uint32_t max_for_this = MIN(uint32_t(RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST), MIN(free_slots, MAX_CANDIDATES - dispatched_count));
+		if (dl->instruction_data_size >= MIN_SPLIT_BYTES && budget >= reserved + 2) {
+			const uint32_t max_for_this = MIN(uint32_t(RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST), budget - reserved);
 			want_chunks = MIN(max_for_this, MAX(2u, dl->instruction_data_size / MIN_SPLIT_BYTES));
 		}
 
