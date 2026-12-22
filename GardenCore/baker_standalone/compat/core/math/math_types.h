@@ -31,6 +31,7 @@
 #pragma once
 
 #include "core/math/math_defs.h"
+#include "core/math/math_funcs.h"
 #include "core/typedefs.h"
 
 #include <cmath>
@@ -270,6 +271,14 @@ struct Color {
 	constexpr Color(float p_r, float p_g, float p_b, float p_a = 1.0f) :
 			r(p_r), g(p_g), b(p_b), a(p_a) {}
 
+	Color srgb_to_linear() const {
+		return Color(
+				r < 0.04045f ? r * (1.0f / 12.92f) : std::pow((r + 0.055f) * (1.0f / 1.055f), 2.4f),
+				g < 0.04045f ? g * (1.0f / 12.92f) : std::pow((g + 0.055f) * (1.0f / 1.055f), 2.4f),
+				b < 0.04045f ? b * (1.0f / 12.92f) : std::pow((b + 0.055f) * (1.0f / 1.055f), 2.4f),
+				a);
+	}
+
 	bool operator==(const Color &p_o) const { return r == p_o.r && g == p_o.g && b == p_o.b && a == p_o.a; }
 	bool operator!=(const Color &p_o) const { return !(*this == p_o); }
 };
@@ -281,6 +290,8 @@ struct Plane {
 	constexpr Plane() = default;
 	constexpr Plane(const Vector3 &p_normal, real_t p_d) :
 			normal(p_normal), d(p_d) {}
+	constexpr Plane(real_t p_a, real_t p_b, real_t p_c, real_t p_d) :
+			normal(p_a, p_b, p_c), d(p_d) {}
 
 	bool operator==(const Plane &p_o) const { return normal == p_o.normal && d == p_o.d; }
 	bool operator!=(const Plane &p_o) const { return !(*this == p_o); }
@@ -402,6 +413,76 @@ struct Basis {
 	Vector3 xform(const Vector3 &p_v) const {
 		return Vector3(rows[0].dot(p_v), rows[1].dot(p_v), rows[2].dot(p_v));
 	}
+	Basis operator*(const Basis &p_matrix) const {
+		const Vector3 c0(p_matrix.rows[0].x, p_matrix.rows[1].x, p_matrix.rows[2].x);
+		const Vector3 c1(p_matrix.rows[0].y, p_matrix.rows[1].y, p_matrix.rows[2].y);
+		const Vector3 c2(p_matrix.rows[0].z, p_matrix.rows[1].z, p_matrix.rows[2].z);
+		return Basis(
+				rows[0].dot(c0), rows[0].dot(c1), rows[0].dot(c2),
+				rows[1].dot(c0), rows[1].dot(c1), rows[1].dot(c2),
+				rows[2].dot(c0), rows[2].dot(c1), rows[2].dot(c2));
+	}
+
+	real_t determinant() const {
+		return rows[0].x * (rows[1].y * rows[2].z - rows[2].y * rows[1].z) -
+				rows[1].x * (rows[0].y * rows[2].z - rows[2].y * rows[0].z) +
+				rows[2].x * (rows[0].y * rows[1].z - rows[1].y * rows[0].z);
+	}
+
+	void scale(const Vector3 &p_scale) {
+		rows[0] *= p_scale.x;
+		rows[1] *= p_scale.y;
+		rows[2] *= p_scale.z;
+	}
+
+	Vector3 get_scale_abs() const {
+		return Vector3(
+				Vector3(rows[0].x, rows[1].x, rows[2].x).length(),
+				Vector3(rows[0].y, rows[1].y, rows[2].y).length(),
+				Vector3(rows[0].z, rows[1].z, rows[2].z).length());
+	}
+
+	Vector3 get_scale() const {
+		const real_t det_sign = determinant() < static_cast<real_t>(0) ? static_cast<real_t>(-1) : static_cast<real_t>(1);
+		return get_scale_abs() * det_sign;
+	}
+
+	Quaternion get_rotation_quaternion() const {
+		Vector3 c0(rows[0].x, rows[1].x, rows[2].x);
+		Vector3 c1(rows[0].y, rows[1].y, rows[2].y);
+		Vector3 c2(rows[0].z, rows[1].z, rows[2].z);
+		const real_t l0 = c0.length();
+		c0 = (l0 > static_cast<real_t>(0)) ? (c0 / l0) : Vector3(1, 0, 0);
+		c1 = c1 - c0 * c0.dot(c1);
+		const real_t l1 = c1.length();
+		c1 = (l1 > static_cast<real_t>(0)) ? (c1 / l1) : Vector3(0, 1, 0);
+		c2 = c2 - c0 * c0.dot(c2) - c1 * c1.dot(c2);
+		const real_t l2 = c2.length();
+		c2 = (l2 > static_cast<real_t>(0)) ? (c2 / l2) : Vector3(0, 0, 1);
+		if (determinant() < static_cast<real_t>(0)) {
+			c0 = -c0;
+			c1 = -c1;
+			c2 = -c2;
+		}
+		const real_t m00 = c0.x, m01 = c1.x, m02 = c2.x;
+		const real_t m10 = c0.y, m11 = c1.y, m12 = c2.y;
+		const real_t m20 = c0.z, m21 = c1.z, m22 = c2.z;
+		const real_t trace = m00 + m11 + m22;
+		if (trace > static_cast<real_t>(0)) {
+			const real_t s = std::sqrt(trace + static_cast<real_t>(1)) * static_cast<real_t>(2);
+			return Quaternion((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, s * static_cast<real_t>(0.25)).normalized();
+		}
+		if (m00 > m11 && m00 > m22) {
+			const real_t s = std::sqrt(static_cast<real_t>(1) + m00 - m11 - m22) * static_cast<real_t>(2);
+			return Quaternion(s * static_cast<real_t>(0.25), (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s).normalized();
+		}
+		if (m11 > m22) {
+			const real_t s = std::sqrt(static_cast<real_t>(1) + m11 - m00 - m22) * static_cast<real_t>(2);
+			return Quaternion((m01 + m10) / s, s * static_cast<real_t>(0.25), (m12 + m21) / s, (m02 - m20) / s).normalized();
+		}
+		const real_t s = std::sqrt(static_cast<real_t>(1) + m22 - m00 - m11) * static_cast<real_t>(2);
+		return Quaternion((m02 + m20) / s, (m12 + m21) / s, s * static_cast<real_t>(0.25), (m10 - m01) / s).normalized();
+	}
 
 	real_t determinant() const {
 		return rows[0].x * (rows[1].y * rows[2].z - rows[2].y * rows[1].z) -
@@ -475,6 +556,9 @@ struct Transform3D {
 			basis(p_basis), origin(p_origin) {}
 
 	Vector3 xform(const Vector3 &p_v) const { return basis.xform(p_v) + origin; }
+	Transform3D operator*(const Transform3D &p_transform) const {
+		return Transform3D(basis * p_transform.basis, xform(p_transform.origin));
+	}
 
 	bool operator==(const Transform3D &p_o) const { return basis == p_o.basis && origin == p_o.origin; }
 	bool operator!=(const Transform3D &p_o) const { return !(*this == p_o); }

@@ -33,6 +33,10 @@
 #include <memory>
 #include <utility>
 
+#ifndef GDCLASS
+#define GDCLASS(m_class, m_inherits)
+#endif
+
 class RefCounted {
 public:
 	virtual ~RefCounted() = default;

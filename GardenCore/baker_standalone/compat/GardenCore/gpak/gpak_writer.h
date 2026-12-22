@@ -150,6 +150,10 @@ public:
 			int p_zstd_level,
 			PreparedBlob &r_out);
 
+	Error add_bytes(const String &p_virtual_path,
+			const PackedByteArray &p_data,
+			CompressionMode p_mode = COMPRESSION_ZSTD);
+
 	Error add_prepared_blob(const PreparedBlob &p_blob, bool p_has_expected_session = false, uint64_t p_expected_session_id = 0);
 	Error add_bytes(const String &p_virtual_path, const PackedByteArray &p_data, CompressionMode p_mode = COMPRESSION_ZSTD) {
 		std::vector<uint8_t> copy;

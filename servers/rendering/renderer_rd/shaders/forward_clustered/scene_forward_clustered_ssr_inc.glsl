@@ -27,7 +27,7 @@ vec3 transparent_ssr_clip_to_uv(vec4 p_c) {
 	if (p_c.w <= 1e-6) {
 		return vec3(-1.0, -1.0, 0.0);
 	}
-	return vec3(p_c.xy / p_c.w * 0.5 + 0.5, p_c.w);
+	return vec3(p_c.xy * (0.5 / p_c.w) + 0.5, p_c.w);
 }
 
 bool transparent_ssr_is_hit_uv(vec2 p_uv, float p_z, float p_step, mat4 p_inv_projection) {
@@ -60,11 +60,12 @@ vec4 transparent_ssr_trace(vec3 p_vertex, vec3 p_normal, vec3 p_view, float p_ro
 	vec4 clip_dir = p_projection * vec4(dir, 0.0);
 	float abs_dir_z = abs(dir.z);
 	float jitter = dithered_instance_fade_noise(gl_FragCoord.xy + vec2(5.588238) * p_frame);
+	float t_scale = ray_length * (inv_steps * inv_steps);
 	float prev_t = 0.0;
 	float hit_t = -1.0;
 	for (int i = 0; i < steps; i++) {
-		float f = (float(i) + jitter) * inv_steps;
-		float t = ray_length * f * f;
+		float s = float(i) + jitter;
+		float t = t_scale * (s * s);
 		vec2 uv = transparent_ssr_clip_to_uv(clip_origin + clip_dir * t).xy;
 		if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) {
 			break;
@@ -96,7 +97,7 @@ vec4 transparent_ssr_trace(vec3 p_vertex, vec3 p_normal, vec3 p_view, float p_ro
 	float fade = edge.x * edge.y;
 	fade *= 1.0 - smoothstep(0.75 * max_distance, max_distance, hi);
 	fade *= 1.0 - smoothstep(0.25, 0.75, dir.z);
-	float cone_px = 2.0 * p_roughness * p_roughness * hi * abs(p_projection[1][1]) * 0.5 / (max(hit_clip.z, 1e-3) * p_pixel_size.y);
+	float cone_px = p_roughness * p_roughness * hi * abs(p_projection[1][1]) / (max(hit_clip.z, 1e-3) * p_pixel_size.y);
 	vec3 color = TRANSPARENT_SSR_COLOR(hit_uv, log2(max(cone_px, 1.0)));
 	return vec4(color * fade, fade);
 }

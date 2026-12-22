@@ -234,7 +234,7 @@ bool test_npc_rig_batch() {
 			"\"npc_key\":\"smoke_npc\"," +
 			"\"output_path\":\"" + tmp_path.generic_string() + "\"," +
 			"\"race\":\"HumanRace\",\"female\":false,\"scale\":1.0,\"overwrite\":true," +
-			"\"skeleton_bones\":[{\"name\":\"Root\",\"parent\":-1,\"rest_pos\":[0,0,0]}]," +
+			"\"skeleton_bones\":[{\"name\":\"Root\",\"parent\":-1,\"rest_pos\":[0,0,0]},{\"name\":\"Mirrored\",\"parent\":0,\"rest_scale\":[-1,1,1]},{\"name\":\"Sheared\",\"parent\":0,\"rest_rot\":[0,0,0.38268343,0.92387953],\"rest_scale\":[2,1,1]}]," +
 			"\"parts\":[{\"name\":\"Body\",\"positions\":[0,0,0, 1,0,0, 0,1,0],\"indices\":[0,1,2]," +
 			"\"normals\":[0,0,1, 0,0,1, 0,0,1],\"uvs\":[0,0, 1,0, 0,1]," +
 			"\"bone_indices\":[0,0,0,0, 0,0,0,0, 0,0,0,0]," +
@@ -258,7 +258,10 @@ bool test_npc_rig_batch() {
 	return expect_contains(out, "\"baked\":1", "npc_rig_baked") &&
 			expect_contains(tscn, "[gd_scene format=3]", "npc_rig_header") &&
 			expect_contains(tscn, "ArrayMesh", "npc_rig_mesh") &&
-			expect_contains(tscn, "Skeleton3D", "npc_rig_skel");
+			expect_contains(tscn, "Skeleton3D", "npc_rig_skel") &&
+			expect_contains(tscn, "bones/1/scale = Vector3(-1.0, -1.0, -1.0)", "npc_rig_mirror_scale") &&
+			expect_contains(tscn, "bones/1/rotation = Quaternion(1.0, 0.0, 0.0, 0.0)", "npc_rig_mirror_rot") &&
+			expect_contains(tscn, "bones/2/rotation = Quaternion(0.0, 0.0, 0.229753, 0.973249)", "npc_rig_shear_rot");
 }
 
 } // namespace

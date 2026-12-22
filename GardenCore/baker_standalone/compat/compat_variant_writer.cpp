@@ -321,7 +321,47 @@ void append_container_variant(const Variant &p_v, std::string &r_out) {
 	r_out.push_back('}');
 }
 
+bool append_packed_variant(const Variant &p_v, std::string &r_out) {
+	switch (p_v.get_type()) {
+		case Variant::PACKED_BYTE_ARRAY:
+			append_vec_bytes(PackedByteArray(p_v), r_out);
+			return true;
+		case Variant::PACKED_INT32_ARRAY:
+			append_vec_ints("PackedInt32Array", PackedInt32Array(p_v), r_out);
+			return true;
+		case Variant::PACKED_INT64_ARRAY:
+			append_vec_ints("PackedInt64Array", PackedInt64Array(p_v), r_out);
+			return true;
+		case Variant::PACKED_FLOAT32_ARRAY:
+			append_vec_floats("PackedFloat32Array", PackedFloat32Array(p_v), r_out);
+			return true;
+		case Variant::PACKED_FLOAT64_ARRAY:
+			append_vec_floats("PackedFloat64Array", PackedFloat64Array(p_v), r_out);
+			return true;
+		case Variant::PACKED_STRING_ARRAY:
+			append_packed_strings(PackedStringArray(p_v), r_out);
+			return true;
+		case Variant::PACKED_VECTOR2_ARRAY:
+			append_packed_vec2(PackedVector2Array(p_v), r_out);
+			return true;
+		case Variant::PACKED_VECTOR3_ARRAY:
+			append_packed_vec3(PackedVector3Array(p_v), r_out);
+			return true;
+		case Variant::PACKED_VECTOR4_ARRAY:
+			append_packed_vec4(PackedVector4Array(p_v), r_out);
+			return true;
+		case Variant::PACKED_COLOR_ARRAY:
+			append_packed_colors(PackedColorArray(p_v), r_out);
+			return true;
+		default:
+			return false;
+	}
+}
+
 void write_variant_text(const Variant &p_v, std::string &r_out) {
+	if (append_packed_variant(p_v, r_out)) {
+		return;
+	}
 	switch (p_v.get_type()) {
 		case Variant::NIL:
 			r_out.append("null");
@@ -363,36 +403,6 @@ void write_variant_text(const Variant &p_v, std::string &r_out) {
 		case Variant::ARRAY:
 		case Variant::DICTIONARY:
 			append_container_variant(p_v, r_out);
-			return;
-		case Variant::PACKED_BYTE_ARRAY:
-			append_vec_bytes(PackedByteArray(p_v), r_out);
-			return;
-		case Variant::PACKED_INT32_ARRAY:
-			append_vec_ints("PackedInt32Array", PackedInt32Array(p_v), r_out);
-			return;
-		case Variant::PACKED_INT64_ARRAY:
-			append_vec_ints("PackedInt64Array", PackedInt64Array(p_v), r_out);
-			return;
-		case Variant::PACKED_FLOAT32_ARRAY:
-			append_vec_floats("PackedFloat32Array", PackedFloat32Array(p_v), r_out);
-			return;
-		case Variant::PACKED_FLOAT64_ARRAY:
-			append_vec_floats("PackedFloat64Array", PackedFloat64Array(p_v), r_out);
-			return;
-		case Variant::PACKED_STRING_ARRAY:
-			append_packed_strings(PackedStringArray(p_v), r_out);
-			return;
-		case Variant::PACKED_VECTOR2_ARRAY:
-			append_packed_vec2(PackedVector2Array(p_v), r_out);
-			return;
-		case Variant::PACKED_VECTOR3_ARRAY:
-			append_packed_vec3(PackedVector3Array(p_v), r_out);
-			return;
-		case Variant::PACKED_VECTOR4_ARRAY:
-			append_packed_vec4(PackedVector4Array(p_v), r_out);
-			return;
-		case Variant::PACKED_COLOR_ARRAY:
-			append_packed_colors(PackedColorArray(p_v), r_out);
 			return;
 		default:
 			append_math_variant(p_v, r_out);

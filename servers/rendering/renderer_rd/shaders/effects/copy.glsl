@@ -86,7 +86,7 @@ void main() {
 	color += texelFetch(source_color, base_pos + ivec2(0, 1), 0);
 	color += texelFetch(source_color, base_pos + ivec2(1, 0), 0);
 	color += texelFetch(source_color, base_pos + ivec2(1, 1), 0);
-	color /= 4.0;
+	color *= 0.25;
 	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isinf(color));
 	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isnan(color));
 
@@ -107,6 +107,7 @@ void main() {
 	taps[3] = textureLod(source_color, quad_center_uv + inv_section, 0);
 
 #ifdef MODE_GLOW
+	vec3 tonemap_col = vec3(0.0);
 	if (bool(params.flags & FLAG_GLOW_FIRST_PASS)) {
 		// Tonemap initial samples to reduce weight of fireflies: https://graphicrants.blogspot.com/2013/12/tone-mapping.html
 		float exposure_gain = params.glow_exposure;
@@ -115,13 +116,13 @@ void main() {
 		float exposure_denom = auto_exposure / max(params.glow_auto_exposure_scale, 1e-6);
 		exposure_gain /= (isnan(exposure_denom) || isinf(exposure_denom)) ? 1.0 : max(exposure_denom, 1e-6);
 #endif
-		vec3 tonemap_col = vec3(0.299, 0.587, 0.114) / max(params.glow_luminance_cap, 6.0);
+		tonemap_col = vec3(0.299, 0.587, 0.114) * (1.0 / max(params.glow_luminance_cap, 6.0));
 		for (int t = 0; t < 4; t++) {
 			vec4 sample_val = taps[t];
 			bvec3 bad = bvec3(isnan(sample_val.r) || isinf(sample_val.r), isnan(sample_val.g) || isinf(sample_val.g), isnan(sample_val.b) || isinf(sample_val.b));
 			sample_val.rgb = mix(clamp(sample_val.rgb, vec3(0.0), vec3(65504.0)), vec3(0.0), bad);
 			sample_val.rgb = clamp(sample_val.rgb * exposure_gain, vec3(0.0), vec3(65504.0));
-			taps[t] = sample_val / (1.0 + dot(sample_val.rgb, tonemap_col));
+			taps[t] = sample_val * (1.0 / (1.0 + dot(sample_val.rgb, tonemap_col)));
 		}
 	}
 	const float kernel[5] = { 0.2026, 0.1790, 0.1240, 0.0672, 0.0285 };
@@ -138,30 +139,20 @@ void main() {
 
 	// Horizontal pass. Needs to copy into 8x16 chunk of local memory so vertical pass has full resolution
 	uint read_index = gl_LocalInvocationID.x + gl_LocalInvocationID.y * 32 + 4;
-	vec4 color_top = vec4(0.0);
-	color_top += local_cache[read_index] * kernel[0];
-	color_top += local_cache[read_index + 1] * kernel[1];
-	color_top += local_cache[read_index + 2] * kernel[2];
-	color_top += local_cache[read_index + 3] * kernel[3];
-	color_top += local_cache[read_index - 1] * kernel[1];
-	color_top += local_cache[read_index - 2] * kernel[2];
-	color_top += local_cache[read_index - 3] * kernel[3];
+	vec4 color_top = local_cache[read_index] * kernel[0];
+	color_top += (local_cache[read_index + 1] + local_cache[read_index - 1]) * kernel[1];
+	color_top += (local_cache[read_index + 2] + local_cache[read_index - 2]) * kernel[2];
+	color_top += (local_cache[read_index + 3] + local_cache[read_index - 3]) * kernel[3];
 #ifdef MODE_GLOW
-	color_top += local_cache[read_index + 4] * kernel[4];
-	color_top += local_cache[read_index - 4] * kernel[4];
+	color_top += (local_cache[read_index + 4] + local_cache[read_index - 4]) * kernel[4];
 #endif // MODE_GLOW
 
-	vec4 color_bottom = vec4(0.0);
-	color_bottom += local_cache[read_index + 16] * kernel[0];
-	color_bottom += local_cache[read_index + 1 + 16] * kernel[1];
-	color_bottom += local_cache[read_index + 2 + 16] * kernel[2];
-	color_bottom += local_cache[read_index + 3 + 16] * kernel[3];
-	color_bottom += local_cache[read_index - 1 + 16] * kernel[1];
-	color_bottom += local_cache[read_index - 2 + 16] * kernel[2];
-	color_bottom += local_cache[read_index - 3 + 16] * kernel[3];
+	vec4 color_bottom = local_cache[read_index + 16] * kernel[0];
+	color_bottom += (local_cache[read_index + 17] + local_cache[read_index + 15]) * kernel[1];
+	color_bottom += (local_cache[read_index + 18] + local_cache[read_index + 14]) * kernel[2];
+	color_bottom += (local_cache[read_index + 19] + local_cache[read_index + 13]) * kernel[3];
 #ifdef MODE_GLOW
-	color_bottom += local_cache[read_index + 4 + 16] * kernel[4];
-	color_bottom += local_cache[read_index - 4 + 16] * kernel[4];
+	color_bottom += (local_cache[read_index + 20] + local_cache[read_index + 12]) * kernel[4];
 #endif // MODE_GLOW
 
 	// rotate samples to take advantage of cache coherency
@@ -180,25 +171,19 @@ void main() {
 
 	// Vertical pass
 	uint index = gl_LocalInvocationID.y + gl_LocalInvocationID.x * 16 + 4;
-	vec4 color = vec4(0.0);
-
-	color += temp_cache[index] * kernel[0];
-	color += temp_cache[index + 1] * kernel[1];
-	color += temp_cache[index + 2] * kernel[2];
-	color += temp_cache[index + 3] * kernel[3];
-	color += temp_cache[index - 1] * kernel[1];
-	color += temp_cache[index - 2] * kernel[2];
-	color += temp_cache[index - 3] * kernel[3];
+	vec4 color = temp_cache[index] * kernel[0];
+	color += (temp_cache[index + 1] + temp_cache[index - 1]) * kernel[1];
+	color += (temp_cache[index + 2] + temp_cache[index - 2]) * kernel[2];
+	color += (temp_cache[index + 3] + temp_cache[index - 3]) * kernel[3];
 #ifdef MODE_GLOW
-	color += temp_cache[index + 4] * kernel[4];
-	color += temp_cache[index - 4] * kernel[4];
+	color += (temp_cache[index + 4] + temp_cache[index - 4]) * kernel[4];
 #endif // MODE_GLOW
 
 #ifdef MODE_GLOW
 	if (bool(params.flags & FLAG_GLOW_FIRST_PASS)) {
 		// Undo tonemap to restore range: https://graphicrants.blogspot.com/2013/12/tone-mapping.html
 		color.rgb = max(color.rgb, vec3(0.0));
-		color /= max(1.0 - dot(color.rgb, vec3(0.299, 0.587, 0.114) / max(params.glow_luminance_cap, 6.0)), 1e-5);
+		color *= 1.0 / max(1.0 - dot(color.rgb, tonemap_col), 1e-5);
 	}
 
 	color *= params.glow_strength;
@@ -265,8 +250,7 @@ void main() {
 
 	float depth = texelFetch(source_color, pos + params.section.xy, 0).r;
 	depth = depth * 2.0 - 1.0;
-	depth = 2.0 * params.camera_z_near * params.camera_z_far / (params.camera_z_far + params.camera_z_near - depth * (params.camera_z_far - params.camera_z_near));
-	vec4 color = vec4(depth / params.camera_z_far);
+	vec4 color = vec4(2.0 * params.camera_z_near / (params.camera_z_far + params.camera_z_near - depth * (params.camera_z_far - params.camera_z_near)));
 
 	if (bool(params.flags & FLAG_FLIP_Y)) {
 		pos.y = params.section.w - pos.y - 1;

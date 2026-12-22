@@ -43,17 +43,16 @@ class Vector {
 
 public:
 	struct WriteProxy {
-		std::vector<T> *target = nullptr;
-		T &operator[](int64_t p_idx) { return (*target)[static_cast<size_t>(p_idx)]; }
+		Vector *owner = nullptr;
+		T &operator[](int64_t p_idx) const { return (*owner)[p_idx]; }
 	};
-
-	WriteProxy write{ &data };
+	WriteProxy write{ this };
 
 	Vector() = default;
 	Vector(const Vector &p_o) :
-			data(p_o.data), write{ &data } {}
+			data(p_o.data), write{ this } {}
 	Vector(Vector &&p_o) noexcept :
-			data(std::move(p_o.data)), write{ &data } {}
+			data(std::move(p_o.data)), write{ this } {}
 	Vector &operator=(const Vector &p_o) {
 		if (this != &p_o) {
 			data = p_o.data;
