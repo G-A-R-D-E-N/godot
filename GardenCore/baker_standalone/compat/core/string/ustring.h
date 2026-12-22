@@ -141,15 +141,7 @@ public:
 		return String(data.substr(start, end - start));
 	}
 
-	String to_lower() const {
-		std::string out = data;
-		for (char &c : out) {
-			if (c >= 'A' && c <= 'Z') {
-				c = static_cast<char>(c + ('a' - 'A'));
-			}
-		}
-		return String(std::move(out));
-	}
+	String to_lower() const;
 
 	String replace(const char *p_key, const char *p_with) const {
 		if (p_key == nullptr || p_key[0] == '\0') {
@@ -228,7 +220,7 @@ public:
 				}
 			}
 		} else if (!s.empty() && s[0] == '/') {
-			prefix = "/";
+			prefix = (s.size() >= 2 && s[1] == '/') ? "//" : "/";
 			while (start < s.size() && s[start] == '/') {
 				start++;
 			}

@@ -115,20 +115,27 @@ private:
 	uint64_t total_uncompressed_bytes = 0;
 	uint64_t total_compressed_bytes = 0;
 
+	struct PreparedBlobWrite {
+		BlobKey key;
+		const uint8_t *store_data = nullptr;
+		uint64_t store_size = 0;
+		uint64_t uncompressed_size = 0;
+		uint8_t codec = GPAK_CODEC_RAW;
+		uint32_t payload_crc = 0;
+		size_t path_len = 0;
+	};
+
 	String _make_chunk_path(uint32_t p_index) const;
 	String _make_unique_tmp_path(const String &p_chunk_path) const;
-	uint64_t _estimate_toc_bytes(uint64_t p_extra_blobs, uint64_t p_extra_entries, uint64_t p_extra_string_bytes) const;
 	Error _fail_chunk_locked(Error p_err);
 	Error _open_chunk_locked();
-	Error _build_toc_locked(std::vector<uint8_t> &r_string_table, std::vector<GpakEntryRecord> &r_entries, std::vector<GpakHashBucket> &r_buckets) const;
-	Error _write_toc_and_footer_locked(uint64_t p_blob_table_offset, const std::vector<uint8_t> &p_string_table, const std::vector<GpakEntryRecord> &p_entries, const std::vector<GpakHashBucket> &p_buckets, uint64_t &r_footer_offset);
 	Error _commit_chunk_locked();
 	void _reset_chunk_state_locked();
 	void _abort_locked();
 	void _record_entry_locked(const String &p_virtual_path, const CharString &p_path_utf8, uint64_t p_path_hash, uint32_t p_blob_index);
 	bool _try_dedup_locked(const BlobKey &p_key, const String &p_virtual_path, const CharString &p_path_utf8, uint64_t p_path_hash);
 	Error _ensure_active_chunk_locked(bool p_check_session, uint64_t p_expected_session_id);
-	Error _write_prepared_blob_locked(const BlobKey &p_key, const uint8_t *p_store_data, uint64_t p_store_size, uint64_t p_uncompressed_size, uint8_t p_codec, uint32_t p_payload_crc, size_t p_path_len, uint32_t &r_blob_index);
+	Error _write_prepared_blob_locked(const PreparedBlobWrite &p_write, uint32_t &r_blob_index);
 
 public:
 	Error open(const String &p_base_path,

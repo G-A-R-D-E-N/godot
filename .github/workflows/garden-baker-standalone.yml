@@ -6,6 +6,7 @@ on:
       - "GardenCore/baker/**"
       - "GardenCore/baker_standalone/**"
       - "GardenCore/gpak/gpak_format.h"
+      - "GardenCore/gpak/gpak_writer_core.*"
       - ".github/workflows/garden-baker-standalone.yml"
   push:
     branches: [main]
@@ -13,6 +14,7 @@ on:
       - "GardenCore/baker/**"
       - "GardenCore/baker_standalone/**"
       - "GardenCore/gpak/gpak_format.h"
+      - "GardenCore/gpak/gpak_writer_core.*"
       - ".github/workflows/garden-baker-standalone.yml"
 
 permissions:

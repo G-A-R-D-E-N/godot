@@ -358,11 +358,11 @@ void GpakWriter::_record_entry_locked(const String &p_virtual_path, const CharSt
 	}
 }
 
-Error GpakWriter::_write_prepared_blob_locked(const BlobKey &p_key, const uint8_t *p_store_data, uint64_t p_store_size, uint64_t p_uncompressed_size, uint8_t p_codec, uint32_t p_payload_crc, size_t p_path_len, uint32_t &r_blob_index) {
+Error GpakWriter::_write_prepared_blob_locked(const PreparedBlobWrite &p_write, uint32_t &r_blob_index) {
 	const uint64_t aligned_pos = gpak_align_up_8(current_data_pos);
-	const uint64_t projected_toc = _estimate_toc_bytes(1ULL, 1ULL, p_path_len);
+	const uint64_t projected_toc = _estimate_toc_bytes(1ULL, 1ULL, p_write.path_len);
 	uint64_t projected_total = 0;
-	const bool overflowed = !gpak_checked_add(aligned_pos, p_store_size, projected_total) ||
+	const bool overflowed = !gpak_checked_add(aligned_pos, p_write.store_size, projected_total) ||
 			!gpak_checked_add(projected_total, projected_toc, projected_total);
 
 	if (max_chunk_bytes > 0 && !chunk_entries.is_empty() && (overflowed || projected_total > max_chunk_bytes)) {
@@ -377,7 +377,7 @@ Error GpakWriter::_write_prepared_blob_locked(const BlobKey &p_key, const uint8_
 	}
 
 	uint64_t data_offset = GPAK_HEADER_SIZE;
-	if (p_uncompressed_size > 0) {
+	if (p_write.uncompressed_size > 0) {
 		const uint64_t aligned = gpak_align_up_8(current_data_pos);
 		if (!gpak_write_zero_padding(chunk_file, aligned - current_data_pos)) {
 			return _fail_chunk_locked(ERR_FILE_CANT_WRITE);
@@ -385,29 +385,29 @@ Error GpakWriter::_write_prepared_blob_locked(const BlobKey &p_key, const uint8_
 		current_data_pos = aligned;
 		data_offset = current_data_pos;
 
-		if (!chunk_file->store_buffer(p_store_data, p_store_size)) {
+		if (!chunk_file->store_buffer(p_write.store_data, p_write.store_size)) {
 			return _fail_chunk_locked(ERR_FILE_CANT_WRITE);
 		}
-		current_data_pos += p_store_size;
+		current_data_pos += p_write.store_size;
 	}
 
 	GpakBlobRecord blob;
-	memcpy(blob.content_sha256, p_key.sha256, 32);
+	memcpy(blob.content_sha256, p_write.key.sha256, 32);
 	blob.data_offset = data_offset;
-	blob.compressed_size = p_store_size;
-	blob.uncompressed_size = p_uncompressed_size;
-	blob.codec = p_codec;
+	blob.compressed_size = p_write.store_size;
+	blob.uncompressed_size = p_write.uncompressed_size;
+	blob.codec = p_write.codec;
 	blob.blob_flags = 0;
 	blob.reserved = 0;
-	blob.payload_crc32 = p_uncompressed_size > 0 ? p_payload_crc : 0;
+	blob.payload_crc32 = p_write.uncompressed_size > 0 ? p_write.payload_crc : 0;
 
 	r_blob_index = static_cast<uint32_t>(chunk_blobs.size());
 	chunk_blobs.push_back(blob);
-	chunk_dedup[p_key] = r_blob_index;
+	chunk_dedup[p_write.key] = r_blob_index;
 
 	total_unique_blobs++;
-	total_uncompressed_bytes += p_uncompressed_size;
-	total_compressed_bytes += p_store_size;
+	total_uncompressed_bytes += p_write.uncompressed_size;
+	total_compressed_bytes += p_write.store_size;
 	return OK;
 }
 
@@ -476,7 +476,8 @@ Error GpakWriter::_add_raw_bytes(const String &p_virtual_path, const uint8_t *p_
 		if (p_size < GPAK_ZSTD_MIN_COMPRESS_SIZE) {
 			const uint32_t payload_crc = p_size > 0 ? gpak_crc32(p_data, static_cast<size_t>(p_size)) : 0;
 			uint32_t blob_index = GPAK_INVALID_INDEX;
-			const Error blob_err = _write_prepared_blob_locked(key, p_data, p_size, p_size, GPAK_CODEC_RAW, payload_crc, path_len, blob_index);
+			const PreparedBlobWrite write_req{ key, p_data, p_size, p_size, GPAK_CODEC_RAW, payload_crc, path_len };
+			const Error blob_err = _write_prepared_blob_locked(write_req, blob_index);
 			if (blob_err != OK) {
 				return blob_err;
 			}
@@ -512,7 +513,8 @@ Error GpakWriter::_add_raw_bytes(const String &p_virtual_path, const uint8_t *p_
 	}
 
 	uint32_t blob_index = GPAK_INVALID_INDEX;
-	const Error blob_err = _write_prepared_blob_locked(key, store_ptr, store_size, p_size, codec, payload_crc, path_len, blob_index);
+	const PreparedBlobWrite write_req{ key, store_ptr, store_size, p_size, codec, payload_crc, path_len };
+	const Error blob_err = _write_prepared_blob_locked(write_req, blob_index);
 	if (blob_err != OK) {
 		return blob_err;
 	}

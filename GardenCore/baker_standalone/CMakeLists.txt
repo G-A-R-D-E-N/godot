@@ -66,7 +66,16 @@ set(GARDEN_BAKER_SOURCES
 	"${REPO_ROOT}/GardenCore/baker/baker_gpak_writer.cpp"
 	"${REPO_ROOT}/GardenCore/baker/baker_gpak_writer_emit.cpp"
 	"${REPO_ROOT}/GardenCore/baker/baker_radicle_abi.cpp"
-	"${CMAKE_CURRENT_SOURCE_DIR}/compat/standalone_compat.cpp"
+	"${REPO_ROOT}/GardenCore/gpak/gpak_writer_core.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_sha256.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_compression.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_io.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_os.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_thread_pool.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_string.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_gpak_writer.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_json.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_anim_json.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_c_api.cpp"
 )
 
@@ -103,6 +112,10 @@ target_compile_definitions(garden_baker
 
 if(GARDEN_BAKER_DOUBLE_PRECISION)
 	target_compile_definitions(garden_baker PRIVATE REAL_T_IS_DOUBLE=1)
+endif()
+
+if(WIN32)
+	target_compile_definitions(garden_baker PRIVATE NOMINMAX)
 endif()
 
 if(MSVC)

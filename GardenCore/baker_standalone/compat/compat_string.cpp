@@ -1,0 +1,112 @@
+/**************************************************************************/
+/*  compat_string.cpp                                                     */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "core/string/ucaps.h"
+#include "core/string/ustring.h"
+
+#include <cstdint>
+#include <string>
+
+namespace {
+
+bool decode_utf8_cp(const std::string &p_in, size_t p_pos, uint32_t &r_cp, size_t &r_len) {
+	const auto c0 = static_cast<uint8_t>(p_in[p_pos]);
+	if ((c0 & 0xE0u) == 0xC0u && p_pos + 1 < p_in.size()) {
+		const auto c1 = static_cast<uint8_t>(p_in[p_pos + 1]);
+		if ((c1 & 0xC0u) == 0x80u && c0 >= 0xC2u) {
+			r_cp = ((c0 & 0x1Fu) << 6) | (c1 & 0x3Fu);
+			r_len = 2;
+			return true;
+		}
+	} else if ((c0 & 0xF0u) == 0xE0u && p_pos + 2 < p_in.size()) {
+		const auto c1 = static_cast<uint8_t>(p_in[p_pos + 1]);
+		const auto c2 = static_cast<uint8_t>(p_in[p_pos + 2]);
+		if ((c1 & 0xC0u) == 0x80u && (c2 & 0xC0u) == 0x80u) {
+			r_cp = ((c0 & 0x0Fu) << 12) | ((c1 & 0x3Fu) << 6) | (c2 & 0x3Fu);
+			r_len = 3;
+			return true;
+		}
+	} else if ((c0 & 0xF8u) == 0xF0u && p_pos + 3 < p_in.size()) {
+		const auto c1 = static_cast<uint8_t>(p_in[p_pos + 1]);
+		const auto c2 = static_cast<uint8_t>(p_in[p_pos + 2]);
+		const auto c3 = static_cast<uint8_t>(p_in[p_pos + 3]);
+		if ((c1 & 0xC0u) == 0x80u && (c2 & 0xC0u) == 0x80u && (c3 & 0xC0u) == 0x80u) {
+			r_cp = ((c0 & 0x07u) << 18) | ((c1 & 0x3Fu) << 12) | ((c2 & 0x3Fu) << 6) | (c3 & 0x3Fu);
+			r_len = 4;
+			return true;
+		}
+	}
+	return false;
+}
+
+void append_utf8_cp(std::string &r_out, uint32_t p_cp) {
+	if (p_cp <= 0x7Fu) {
+		r_out.push_back(static_cast<char>(p_cp));
+	} else if (p_cp <= 0x7FFu) {
+		r_out.push_back(static_cast<char>(0xC0u | (p_cp >> 6)));
+		r_out.push_back(static_cast<char>(0x80u | (p_cp & 0x3Fu)));
+	} else if (p_cp <= 0xFFFFu) {
+		r_out.push_back(static_cast<char>(0xE0u | (p_cp >> 12)));
+		r_out.push_back(static_cast<char>(0x80u | ((p_cp >> 6) & 0x3Fu)));
+		r_out.push_back(static_cast<char>(0x80u | (p_cp & 0x3Fu)));
+	} else {
+		r_out.push_back(static_cast<char>(0xF0u | (p_cp >> 18)));
+		r_out.push_back(static_cast<char>(0x80u | ((p_cp >> 12) & 0x3Fu)));
+		r_out.push_back(static_cast<char>(0x80u | ((p_cp >> 6) & 0x3Fu)));
+		r_out.push_back(static_cast<char>(0x80u | (p_cp & 0x3Fu)));
+	}
+}
+
+} // namespace
+
+String String::to_lower() const {
+	std::string out;
+	out.reserve(data.size());
+	size_t i = 0;
+	while (i < data.size()) {
+		const auto b = static_cast<uint8_t>(data[i]);
+		if (b < 0x80u) {
+			out.push_back((b >= 'A' && b <= 'Z') ? static_cast<char>(b + ('a' - 'A')) : static_cast<char>(b));
+			i++;
+			continue;
+		}
+		uint32_t cp = 0;
+		size_t seq_len = 0;
+		if (!decode_utf8_cp(data, i, cp, seq_len)) {
+			out.push_back(static_cast<char>(b));
+			i++;
+			continue;
+		}
+		const uint32_t lower = static_cast<uint32_t>(_find_lower(static_cast<int>(cp)));
+		append_utf8_cp(out, lower);
+		i += seq_len;
+	}
+	return String(std::move(out));
+}
