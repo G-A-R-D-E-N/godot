@@ -52,6 +52,7 @@ public:
 		float temporal_alpha = 1.0;
 		bool reset_history = false;
 		bool frame_median = false;
+		bool compute_wide = true;
 		uint64_t frame = 0;
 	};
 
