@@ -36,11 +36,7 @@ params;
 
 vec4 unpack_edges(float p_packed_val) {
 	uint packed_val = uint(p_packed_val * 255.5);
-	vec4 edgesLRTB;
-	edgesLRTB.x = float((packed_val >> 6) & 0x03) / 3.0;
-	edgesLRTB.y = float((packed_val >> 4) & 0x03) / 3.0;
-	edgesLRTB.z = float((packed_val >> 2) & 0x03) / 3.0;
-	edgesLRTB.w = float((packed_val >> 0) & 0x03) / 3.0;
+	vec4 edgesLRTB = vec4(uvec4(packed_val >> 6u, packed_val >> 4u, packed_val >> 2u, packed_val) & 0x03u) * (1.0 / 3.0);
 
 	return clamp(edgesLRTB + params.inv_sharpness, 0.0, 1.0);
 }
@@ -54,11 +50,11 @@ void main() {
 #ifdef MODE_SMART
 	float ao;
 	uvec2 pix_pos = uvec2(gl_GlobalInvocationID.xy);
-	vec2 uv = (gl_GlobalInvocationID.xy + vec2(0.5)) * params.pixel_size;
+	vec2 base_pos = vec2(pix_pos) + vec2(0.5);
 
 	// calculate index in the four deinterleaved source array texture
-	int mx = int(pix_pos.x % 2);
-	int my = int(pix_pos.y % 2);
+	int mx = int(pix_pos.x & 1u);
+	int my = int(pix_pos.y & 1u);
 	int index_center = mx + my * 2; // center index
 	int index_horizontal = (1 - mx) + my * 2; // neighboring, horizontal
 	int index_vertical = mx + (1 - my) * 2; // neighboring, vertical
@@ -79,11 +75,11 @@ void main() {
 	float fmye = (edgesLRTB.w - edgesLRTB.z);
 
 	// calculate final sampling offsets and sample using bilinear filter
-	vec2 uv_horizontal = (gl_GlobalInvocationID.xy + vec2(0.5) + vec2(fmx + fmxe - 0.5, 0.5 - fmy)) * params.pixel_size;
+	vec2 uv_horizontal = (base_pos + vec2(fmx + fmxe - 0.5, 0.5 - fmy)) * params.pixel_size;
 	float ao_horizontal = textureLod(source_texture, vec3(uv_horizontal, index_horizontal), 0.0).x;
-	vec2 uv_vertical = (gl_GlobalInvocationID.xy + vec2(0.5) + vec2(0.5 - fmx, fmy - 0.5 + fmye)) * params.pixel_size;
+	vec2 uv_vertical = (base_pos + vec2(0.5 - fmx, fmy - 0.5 + fmye)) * params.pixel_size;
 	float ao_vertical = textureLod(source_texture, vec3(uv_vertical, index_vertical), 0.0).x;
-	vec2 uv_diagonal = (gl_GlobalInvocationID.xy + vec2(0.5) + vec2(fmx - 0.5 + fmxe, fmy - 0.5 + fmye)) * params.pixel_size;
+	vec2 uv_diagonal = (base_pos + vec2(fmx - 0.5 + fmxe, fmy - 0.5 + fmye)) * params.pixel_size;
 	float ao_diagonal = textureLod(source_texture, vec3(uv_diagonal, index_diagonal), 0.0).x;
 
 	// reduce weight for samples near edge - if the edge is on both sides, weight goes to 0
@@ -97,7 +93,7 @@ void main() {
 	float blendWeightsSum = dot(blendWeights, vec4(1.0, 1.0, 1.0, 1.0));
 	ao = dot(vec4(ao, ao_horizontal, ao_vertical, ao_diagonal), blendWeights) / blendWeightsSum;
 
-	imageStore(dest_image, ivec2(gl_GlobalInvocationID.xy), vec4(ao));
+	imageStore(dest_image, ssC, vec4(ao));
 #else // !MODE_SMART
 
 	vec2 uv = (gl_GlobalInvocationID.xy + vec2(0.5)) * params.pixel_size;
@@ -114,6 +110,6 @@ void main() {
 	float avg = (a + b + c + d) * 0.25;
 
 #endif
-	imageStore(dest_image, ivec2(gl_GlobalInvocationID.xy), vec4(avg));
+	imageStore(dest_image, ssC, vec4(avg));
 #endif
 }

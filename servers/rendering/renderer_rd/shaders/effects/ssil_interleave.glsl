@@ -39,11 +39,7 @@ params;
 
 vec4 unpack_edges(float p_packed_val) {
 	uint packed_val = uint(p_packed_val * 255.5);
-	vec4 edgesLRTB;
-	edgesLRTB.x = float((packed_val >> 6) & 0x03) / 3.0;
-	edgesLRTB.y = float((packed_val >> 4) & 0x03) / 3.0;
-	edgesLRTB.z = float((packed_val >> 2) & 0x03) / 3.0;
-	edgesLRTB.w = float((packed_val >> 0) & 0x03) / 3.0;
+	vec4 edgesLRTB = vec4(uvec4(packed_val >> 6u, packed_val >> 4u, packed_val >> 2u, packed_val) & 0x03u) * (1.0 / 3.0);
 
 	return clamp(edgesLRTB + params.inv_sharpness, 0.0, 1.0);
 }
@@ -56,19 +52,20 @@ void main() {
 
 #ifdef MODE_SMART
 	uvec2 pix_pos = uvec2(gl_GlobalInvocationID.xy);
-	vec2 uv = (gl_GlobalInvocationID.xy + vec2(0.5)) * params.pixel_size;
+	vec2 base_pos = vec2(pix_pos) + vec2(0.5);
 
 	// calculate index in the four deinterleaved source array texture
-	int mx = int(pix_pos.x % 2);
-	int my = int(pix_pos.y % 2);
+	int mx = int(pix_pos.x & 1u);
+	int my = int(pix_pos.y & 1u);
 	int index_center = mx + my * 2; // center index
 	int index_horizontal = (1 - mx) + my * 2; // neighboring, horizontal
 	int index_vertical = mx + (1 - my) * 2; // neighboring, vertical
 	int index_diagonal = (1 - mx) + (1 - my) * 2; // diagonal
 
-	vec4 color = texelFetch(source_texture, ivec3(pix_pos / uvec2(params.size_modifier), index_center), 0);
+	ivec3 center_coord = ivec3(pix_pos / uvec2(params.size_modifier), index_center);
+	vec4 color = texelFetch(source_texture, center_coord, 0);
 
-	vec4 edgesLRTB = unpack_edges(imageLoad(source_edges, ivec3(pix_pos / uvec2(params.size_modifier), index_center)).r);
+	vec4 edgesLRTB = unpack_edges(imageLoad(source_edges, center_coord).r);
 
 	// convert index shifts to sampling offsets
 	float fmx = float(mx);
@@ -79,11 +76,11 @@ void main() {
 	float fmye = (edgesLRTB.w - edgesLRTB.z);
 
 	// calculate final sampling offsets and sample using bilinear filter
-	vec2 uv_horizontal = (gl_GlobalInvocationID.xy + vec2(0.5) + vec2(fmx + fmxe - 0.5, 0.5 - fmy)) * params.pixel_size;
+	vec2 uv_horizontal = (base_pos + vec2(fmx + fmxe - 0.5, 0.5 - fmy)) * params.pixel_size;
 	vec4 color_horizontal = textureLod(source_texture, vec3(uv_horizontal, index_horizontal), 0.0);
-	vec2 uv_vertical = (gl_GlobalInvocationID.xy + vec2(0.5) + vec2(0.5 - fmx, fmy - 0.5 + fmye)) * params.pixel_size;
+	vec2 uv_vertical = (base_pos + vec2(0.5 - fmx, fmy - 0.5 + fmye)) * params.pixel_size;
 	vec4 color_vertical = textureLod(source_texture, vec3(uv_vertical, index_vertical), 0.0);
-	vec2 uv_diagonal = (gl_GlobalInvocationID.xy + vec2(0.5) + vec2(fmx - 0.5 + fmxe, fmy - 0.5 + fmye)) * params.pixel_size;
+	vec2 uv_diagonal = (base_pos + vec2(fmx - 0.5 + fmxe, fmy - 0.5 + fmye)) * params.pixel_size;
 	vec4 color_diagonal = textureLod(source_texture, vec3(uv_diagonal, index_diagonal), 0.0);
 
 	// reduce weight for samples near edge - if the edge is on both sides, weight goes to 0
@@ -98,9 +95,9 @@ void main() {
 	color += color_horizontal * blendWeights.y;
 	color += color_vertical * blendWeights.z;
 	color += color_diagonal * blendWeights.w;
-	color /= blendWeightsSum;
+	color *= 1.0 / blendWeightsSum;
 
-	imageStore(dest_image, ivec2(gl_GlobalInvocationID.xy), color);
+	imageStore(dest_image, ssC, color);
 #else // !MODE_SMART
 
 	vec2 uv = (gl_GlobalInvocationID.xy + vec2(0.5)) * params.pixel_size;
@@ -117,6 +114,6 @@ void main() {
 	vec4 avg = (a + b + c + d) * 0.25;
 
 #endif
-	imageStore(dest_image, ivec2(gl_GlobalInvocationID.xy), avg);
+	imageStore(dest_image, ssC, avg);
 #endif
 }
