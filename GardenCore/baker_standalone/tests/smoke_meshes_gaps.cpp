@@ -135,6 +135,8 @@ int test_mesh_scenes() {
 	const char *req =
 			"{\"specs\":[{\"virtual_path\":\"meshes/tri.scn\","
 			"\"meshes\":[{\"surfaces\":[{\"primitive\":3,"
+			"\"aabb\":[0,0,0,1,1,0],"
+			"\"custom0\":[1,0,0,1,0,1,0,1,0,0,1,1],"
 			"\"vertices\":[0,0,0,1,0,0,0,1,0],"
 			"\"normals\":[0,0,1,0,0,1,0,0,1],"
 			"\"indices\":[0,1,2]}]}],"
@@ -155,10 +157,17 @@ int test_vertex_occlusion() {
 	}
 	garden_baker_free_string(out);
 
+	if (garden_baker_bake_vertex_occlusion_batch_v1("{\"specs\":[{}]}", &out) == 0 || !expect_contains("occ_empty", out, "positions")) {
+		garden_baker_free_string(out);
+		return 1;
+	}
+	garden_baker_free_string(out);
+
 	const char *req =
 			"{\"specs\":[{\"positions\":[0,0,0,1,0,0,0,0,1],"
 			"\"normals\":[0,1,0,0,1,0,0,1,0],"
-			"\"indices\":[0,1,2],\"samples\":8}]}";
+			"\"indices\":[0,1,2],\"triangle_flags\":[2],\"triangle_opacity\":[255],"
+			"\"bbox_min\":[0,0,0],\"bbox_max\":[1,0,1],\"samples\":8}]}";
 	const int32_t rc = garden_baker_bake_vertex_occlusion_batch_v1(req, &out);
 	const bool ok = rc == 0 &&
 			expect_contains("occ_ok", out, "\"ok\":true") &&

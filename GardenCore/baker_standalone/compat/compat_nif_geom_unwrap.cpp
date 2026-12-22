@@ -129,6 +129,99 @@ VertexKey make_vertex_key(const SurfaceTool::Vertex &p_v) {
 	return k;
 }
 
+struct UnwrapRequest {
+	float texel_size = 0.0f;
+	const float *vertices = nullptr;
+	const float *normals = nullptr;
+	int vertex_count = 0;
+	const int *indices = nullptr;
+	int index_count = 0;
+
+	bool valid() const {
+		return texel_size > 0.0f && vertices != nullptr && normals != nullptr && indices != nullptr && vertex_count > 0 && index_count > 0;
+	}
+};
+
+struct UnwrapResult {
+	float **uv = nullptr;
+	int **vertex = nullptr;
+	int *vertex_count = nullptr;
+	int **index = nullptr;
+	int *index_count = nullptr;
+	int *size_hint_x = nullptr;
+	int *size_hint_y = nullptr;
+};
+
+bool copy_xatlas_output(const xatlas::Atlas &p_atlas, UnwrapResult &r_res) {
+	const xatlas::Mesh &output = p_atlas.meshes[0];
+	int *out_vert = static_cast<int *>(memalloc(sizeof(int) * output.vertexCount));
+	float *out_uv = static_cast<float *>(memalloc(sizeof(float) * output.vertexCount * 2));
+	int *out_idx = static_cast<int *>(memalloc(sizeof(int) * output.indexCount));
+	if (out_vert == nullptr || out_uv == nullptr || out_idx == nullptr) {
+		memfree(out_vert);
+		memfree(out_uv);
+		memfree(out_idx);
+		return false;
+	}
+	const float w = static_cast<float>(p_atlas.width);
+	const float h = static_cast<float>(p_atlas.height);
+	for (uint32_t i = 0; i < output.vertexCount; i++) {
+		out_vert[i] = static_cast<int>(output.vertexArray[i].xref);
+		out_uv[i * 2 + 0] = output.vertexArray[i].uv[0] / w;
+		out_uv[i * 2 + 1] = output.vertexArray[i].uv[1] / h;
+	}
+	for (uint32_t i = 0; i < output.indexCount; i++) {
+		out_idx[i] = static_cast<int>(output.indexArray[i]);
+	}
+	*r_res.size_hint_x = static_cast<int>(p_atlas.width);
+	*r_res.size_hint_y = static_cast<int>(p_atlas.height);
+	*r_res.vertex = out_vert;
+	*r_res.uv = out_uv;
+	*r_res.vertex_count = static_cast<int>(output.vertexCount);
+	*r_res.index = out_idx;
+	*r_res.index_count = static_cast<int>(output.indexCount);
+	return true;
+}
+
+bool run_xatlas_unwrap(const UnwrapRequest &p_req, UnwrapResult &r_res) {
+	if (!p_req.valid()) {
+		return false;
+	}
+	xatlas::MeshDecl input_mesh;
+	input_mesh.indexData = p_req.indices;
+	input_mesh.indexCount = static_cast<uint32_t>(p_req.index_count);
+	input_mesh.indexFormat = xatlas::IndexFormat::UInt32;
+	input_mesh.vertexCount = static_cast<uint32_t>(p_req.vertex_count);
+	input_mesh.vertexPositionData = p_req.vertices;
+	input_mesh.vertexPositionStride = sizeof(float) * 3;
+	input_mesh.vertexNormalData = p_req.normals;
+	input_mesh.vertexNormalStride = sizeof(float) * 3;
+	input_mesh.vertexUvData = nullptr;
+	input_mesh.vertexUvStride = 0;
+
+	xatlas::ChartOptions chart_options;
+	chart_options.fixWinding = true;
+	xatlas::PackOptions pack_options;
+	pack_options.padding = 1;
+	pack_options.maxChartSize = 4094;
+	pack_options.blockAlign = true;
+	pack_options.texelsPerUnit = 1.0f / p_req.texel_size;
+
+	xatlas::Atlas *atlas = xatlas::Create();
+	if (atlas == nullptr) {
+		return false;
+	}
+	if (xatlas::AddMesh(atlas, input_mesh, 1) != xatlas::AddMeshError::Success) {
+		xatlas::Destroy(atlas);
+		return false;
+	}
+	xatlas::Generate(atlas, chart_options, pack_options);
+	const bool ok = atlas->meshCount > 0 && atlas->width > 0 && atlas->height > 0 && copy_xatlas_output(*atlas, r_res);
+	xatlas::Destroy(atlas);
+	return ok;
+}
+
+// Signature is fixed by array_mesh_lightmap_unwrap_callback in GardenCore/baker/baker_nif_geom.h.
 bool xatlas_lightmap_unwrap_impl(
 		float p_texel_size,
 		const float *p_vertices,
@@ -157,78 +250,9 @@ bool xatlas_lightmap_unwrap_impl(
 	if (r_use_cache != nullptr) {
 		*r_use_cache = false;
 	}
-	if (!(p_texel_size > 0.0f) || p_vertices == nullptr || p_normals == nullptr || p_indices == nullptr || p_vertex_count <= 0 || p_index_count <= 0) {
-		return false;
-	}
-
-	xatlas::MeshDecl input_mesh;
-	input_mesh.indexData = p_indices;
-	input_mesh.indexCount = static_cast<uint32_t>(p_index_count);
-	input_mesh.indexFormat = xatlas::IndexFormat::UInt32;
-	input_mesh.vertexCount = static_cast<uint32_t>(p_vertex_count);
-	input_mesh.vertexPositionData = p_vertices;
-	input_mesh.vertexPositionStride = sizeof(float) * 3;
-	input_mesh.vertexNormalData = p_normals;
-	input_mesh.vertexNormalStride = sizeof(float) * 3;
-	input_mesh.vertexUvData = nullptr;
-	input_mesh.vertexUvStride = 0;
-
-	xatlas::ChartOptions chart_options;
-	chart_options.fixWinding = true;
-
-	xatlas::PackOptions pack_options;
-	pack_options.padding = 1;
-	pack_options.maxChartSize = 4094;
-	pack_options.blockAlign = true;
-	pack_options.texelsPerUnit = 1.0f / p_texel_size;
-
-	xatlas::Atlas *atlas = xatlas::Create();
-	if (atlas == nullptr) {
-		return false;
-	}
-	if (xatlas::AddMesh(atlas, input_mesh, 1) != xatlas::AddMeshError::Success) {
-		xatlas::Destroy(atlas);
-		return false;
-	}
-	xatlas::Generate(atlas, chart_options, pack_options);
-
-	const float w = static_cast<float>(atlas->width);
-	const float h = static_cast<float>(atlas->height);
-	if (atlas->meshCount == 0 || atlas->width == 0 || atlas->height == 0) {
-		xatlas::Destroy(atlas);
-		return false;
-	}
-
-	const xatlas::Mesh &output = atlas->meshes[0];
-	int *out_vert = static_cast<int *>(memalloc(sizeof(int) * output.vertexCount));
-	float *out_uv = static_cast<float *>(memalloc(sizeof(float) * output.vertexCount * 2));
-	int *out_idx = static_cast<int *>(memalloc(sizeof(int) * output.indexCount));
-	if (out_vert == nullptr || out_uv == nullptr || out_idx == nullptr) {
-		memfree(out_vert);
-		memfree(out_uv);
-		memfree(out_idx);
-		xatlas::Destroy(atlas);
-		return false;
-	}
-
-	for (uint32_t i = 0; i < output.vertexCount; i++) {
-		out_vert[i] = static_cast<int>(output.vertexArray[i].xref);
-		out_uv[i * 2 + 0] = output.vertexArray[i].uv[0] / w;
-		out_uv[i * 2 + 1] = output.vertexArray[i].uv[1] / h;
-	}
-	for (uint32_t i = 0; i < output.indexCount; i++) {
-		out_idx[i] = static_cast<int>(output.indexArray[i]);
-	}
-
-	*r_size_hint_x = static_cast<int>(atlas->width);
-	*r_size_hint_y = static_cast<int>(atlas->height);
-	*r_vertex = out_vert;
-	*r_uv = out_uv;
-	*r_vertex_count = static_cast<int>(output.vertexCount);
-	*r_index = out_idx;
-	*r_index_count = static_cast<int>(output.indexCount);
-	xatlas::Destroy(atlas);
-	return true;
+	const UnwrapRequest req{ p_texel_size, p_vertices, p_normals, p_vertex_count, p_indices, p_index_count };
+	UnwrapResult res{ r_uv, r_vertex, r_vertex_count, r_index, r_index_count, r_size_hint_x, r_size_hint_y };
+	return run_xatlas_unwrap(req, res);
 }
 
 void fill_surface_arrays(const std::vector<SurfaceTool::Vertex> &p_verts, const std::vector<int32_t> &p_indices, Array &r_out) {

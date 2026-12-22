@@ -93,52 +93,6 @@ bool copy_b64_to_bytes_key(const Dictionary &p_src, const char *p_b64_key, const
 	return true;
 }
 
-bool read_i32_array(const Variant &p_val, PackedInt32Array &r_out, std::string &r_err) {
-	if (p_val.get_type() != Variant::ARRAY) {
-		r_err = "expected integer array";
-		return false;
-	}
-	const Array arr = p_val;
-	r_out.resize(arr.size());
-	for (int64_t i = 0; i < arr.size(); i++) {
-		if (!is_numeric(arr[i])) {
-			r_err = "integer array contains non-numeric element";
-			return false;
-		}
-		r_out.write[i] = static_cast<int32_t>(int64_t(arr[i]));
-	}
-	return true;
-}
-
-bool read_f32_array(const Variant &p_val, PackedFloat32Array &r_out, std::string &r_err) {
-	if (p_val.get_type() != Variant::ARRAY) {
-		r_err = "expected number array";
-		return false;
-	}
-	const Array arr = p_val;
-	r_out.resize(arr.size());
-	for (int64_t i = 0; i < arr.size(); i++) {
-		if (!is_numeric(arr[i])) {
-			r_err = "number array contains non-numeric element";
-			return false;
-		}
-		r_out.write[i] = static_cast<float>(double(arr[i]));
-	}
-	return true;
-}
-
-Dictionary clone_dict_basic(const Dictionary &p_src, const char *p_skip_key = nullptr) {
-	Dictionary dst;
-	const Array keys = p_src.keys();
-	for (int64_t i = 0; i < keys.size(); i++) {
-		if (p_skip_key != nullptr && String(keys[i]) == p_skip_key) {
-			continue;
-		}
-		dst[keys[i]] = p_src[keys[i]];
-	}
-	return dst;
-}
-
 bool coerce_vec2_field(Dictionary &r_dict, const char *p_key, std::string &r_err) {
 	if (!r_dict.has(p_key) || r_dict[p_key].get_type() != Variant::ARRAY) {
 		return true;
@@ -303,6 +257,48 @@ void append_result_item_json(std::string &r_out, const Dictionary &p_item) {
 }
 
 } // namespace
+
+bool read_i32_array(const Variant &p_val, PackedInt32Array &r_out, std::string &r_err) {
+	if (p_val.get_type() == Variant::PACKED_INT32_ARRAY) {
+		r_out = p_val;
+		return true;
+	}
+	if (p_val.get_type() != Variant::ARRAY) { r_err = "expected integer array"; return false; }
+	const Array arr = p_val;
+	r_out.resize(arr.size());
+	for (int64_t i = 0; i < arr.size(); i++) {
+		if (!is_numeric(arr[i])) { r_err = "integer array contains non-numeric element"; return false; }
+		r_out.write[i] = static_cast<int32_t>(int64_t(arr[i]));
+	}
+	return true;
+}
+
+bool read_f32_array(const Variant &p_val, PackedFloat32Array &r_out, std::string &r_err) {
+	if (p_val.get_type() == Variant::PACKED_FLOAT32_ARRAY) {
+		r_out = p_val;
+		return true;
+	}
+	if (p_val.get_type() != Variant::ARRAY) { r_err = "expected number array"; return false; }
+	const Array arr = p_val;
+	r_out.resize(arr.size());
+	for (int64_t i = 0; i < arr.size(); i++) {
+		if (!is_numeric(arr[i])) { r_err = "number array contains non-numeric element"; return false; }
+		r_out.write[i] = static_cast<float>(double(arr[i]));
+	}
+	return true;
+}
+
+Dictionary clone_dict_basic(const Dictionary &p_src, const char *p_skip_key) {
+	Dictionary dst;
+	const Array keys = p_src.keys();
+	for (int64_t i = 0; i < keys.size(); i++) {
+		if (p_skip_key != nullptr && String(keys[i]) == p_skip_key) {
+			continue;
+		}
+		dst[keys[i]] = p_src[keys[i]];
+	}
+	return dst;
+}
 
 bool parse_request_object(const char *p_json, Dictionary &r_req, std::string &r_err) {
 	if (p_json == nullptr || p_json[0] == '\0') {

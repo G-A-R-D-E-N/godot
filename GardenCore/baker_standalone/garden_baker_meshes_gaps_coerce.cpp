@@ -31,6 +31,7 @@
 #include "garden_baker_meshes_gaps_coerce.h"
 
 #include "garden_baker_meshes_gaps_arrays.h"
+#include "garden_baker_meshes_json.h"
 
 #include <string>
 
@@ -126,7 +127,7 @@ bool coerce_field_f32(Dictionary &r_d, const char *p_key, std::string &r_err) {
 		return true;
 	}
 	PackedFloat32Array arr;
-	if (!read_f32_array(r_d[p_key], arr, r_err)) {
+	if (!GardenBakerMeshes::read_f32_array(r_d[p_key], arr, r_err)) {
 		return false;
 	}
 	r_d[p_key] = arr;
@@ -138,7 +139,7 @@ bool coerce_field_i32(Dictionary &r_d, const char *p_key, std::string &r_err) {
 		return true;
 	}
 	PackedInt32Array arr;
-	if (!read_i32_array(r_d[p_key], arr, r_err)) {
+	if (!GardenBakerMeshes::read_i32_array(r_d[p_key], arr, r_err)) {
 		return false;
 	}
 	r_d[p_key] = arr;
@@ -169,14 +170,42 @@ bool coerce_field_bytes(Dictionary &r_d, const char *p_key, std::string &r_err) 
 	return true;
 }
 
+bool coerce_custom_channels(Dictionary &r_out, std::string &r_err) {
+	static const char *k_keys[4] = { "custom0", "custom1", "custom2", "custom3" };
+	for (const char *key : k_keys) {
+		if (!r_out.has(key)) {
+			continue;
+		}
+		const Variant val = r_out[key];
+		const Variant::Type vt = val.get_type();
+		if (vt == Variant::PACKED_BYTE_ARRAY || vt == Variant::STRING) {
+			if (!coerce_field_bytes(r_out, key, r_err)) {
+				return false;
+			}
+			continue;
+		}
+		if (vt == Variant::PACKED_FLOAT32_ARRAY || vt == Variant::ARRAY) {
+			if (!coerce_field_f32(r_out, key, r_err)) {
+				return false;
+			}
+			continue;
+		}
+		r_err = std::string(key) + " must be a float array or base64 byte string";
+		return false;
+	}
+	return true;
+}
+
 bool convert_surface_dict(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
-	r_out = clone_without(p_raw, nullptr);
-	const bool ok = coerce_field_vec3(r_out, "vertices", r_err) &&
+	r_out = GardenBakerMeshes::clone_dict_basic(p_raw);
+	const bool ok = coerce_aabb_key(r_out, "aabb", r_err) &&
+			coerce_field_vec3(r_out, "vertices", r_err) &&
 			coerce_field_vec3(r_out, "normals", r_err) &&
 			coerce_field_f32(r_out, "tangents", r_err) &&
 			coerce_field_color(r_out, "colors", r_err) &&
 			coerce_field_vec2(r_out, "uvs", r_err) &&
 			coerce_field_vec2(r_out, "uv2s", r_err) &&
+			coerce_custom_channels(r_out, r_err) &&
 			coerce_field_i32(r_out, "bones", r_err) &&
 			coerce_field_f32(r_out, "weights", r_err) &&
 			coerce_field_i32(r_out, "indices", r_err);
@@ -186,7 +215,7 @@ bool convert_surface_dict(const Dictionary &p_raw, Dictionary &r_out, std::strin
 	const Array raw_lods = r_out["lods"];
 	Array out_lods;
 	for (int64_t i = 0; i < raw_lods.size(); i++) {
-		Dictionary ld = clone_without(Dictionary(raw_lods[i]), nullptr);
+		Dictionary ld = GardenBakerMeshes::clone_dict_basic(Dictionary(raw_lods[i]));
 		if (!coerce_field_i32(ld, "indices", r_err)) {
 			return false;
 		}
@@ -197,7 +226,7 @@ bool convert_surface_dict(const Dictionary &p_raw, Dictionary &r_out, std::strin
 }
 
 bool convert_mesh_dict(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
-	r_out = clone_without(p_raw, nullptr);
+	r_out = GardenBakerMeshes::clone_dict_basic(p_raw);
 	if (!coerce_aabb_key(r_out, "custom_aabb", r_err) || !coerce_vec2i_key(r_out, "lightmap_size_hint", r_err)) {
 		return false;
 	}
@@ -217,13 +246,26 @@ bool convert_mesh_dict(const Dictionary &p_raw, Dictionary &r_out, std::string &
 	return true;
 }
 
-bool convert_occ_shape(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
-	r_out = clone_without(p_raw, nullptr);
-	return coerce_field_vec3(r_out, "positions", r_err) &&
+bool convert_occ_shape(const Dictionary &p_raw, Dictionary &r_out, bool p_require_positions, std::string &r_err) {
+	r_out = GardenBakerMeshes::clone_dict_basic(p_raw);
+	const bool ok = coerce_field_vec3(r_out, "positions", r_err) &&
 			coerce_field_vec3(r_out, "normals", r_err) &&
 			coerce_field_i32(r_out, "indices", r_err) &&
-			coerce_field_bytes(r_out, "tri_flags", r_err) &&
-			coerce_field_vec3(r_out, "occluder_corners", r_err);
+			coerce_field_bytes(r_out, "triangle_flags", r_err) &&
+			coerce_field_bytes(r_out, "triangle_opacity", r_err) &&
+			coerce_field_vec3(r_out, "occluder_corners", r_err) &&
+			coerce_field_bytes(r_out, "occluder_flags", r_err) &&
+			coerce_field_bytes(r_out, "occluder_opacity", r_err) &&
+			coerce_vec3_key(r_out, "bbox_min", r_err) &&
+			coerce_vec3_key(r_out, "bbox_max", r_err);
+	if (!ok) {
+		return false;
+	}
+	if (p_require_positions && (!r_out.has("positions") || PackedVector3Array(r_out["positions"]).is_empty())) {
+		r_err = "occlusion spec requires non-empty 'positions'";
+		return false;
+	}
+	return true;
 }
 
 bool convert_scene_shapes(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
@@ -233,7 +275,7 @@ bool convert_scene_shapes(const Dictionary &p_raw, Dictionary &r_out, std::strin
 	const Array raw_sh = p_raw["shapes"];
 	Array out_sh;
 	for (int64_t i = 0; i < raw_sh.size(); i++) {
-		Dictionary sh = clone_without(Dictionary(raw_sh[i]), nullptr);
+		Dictionary sh = GardenBakerMeshes::clone_dict_basic(Dictionary(raw_sh[i]));
 		if (!coerce_vec3_key(sh, "size", r_err) || !coerce_field_vec3(sh, "points", r_err) || !coerce_field_vec3(sh, "faces", r_err) || !coerce_field_vec3(sh, "data", r_err)) {
 			return false;
 		}
@@ -250,7 +292,7 @@ bool convert_scene_nodes(const Dictionary &p_raw, Dictionary &r_out, std::string
 	const Array raw_n = p_raw["nodes"];
 	Array out_n;
 	for (int64_t i = 0; i < raw_n.size(); i++) {
-		Dictionary nd = clone_without(Dictionary(raw_n[i]), nullptr);
+		Dictionary nd = GardenBakerMeshes::clone_dict_basic(Dictionary(raw_n[i]));
 		if (!coerce_transform_key(nd, "transform", r_err)) {
 			return false;
 		}
@@ -270,10 +312,10 @@ bool convert_scene_nodes(const Dictionary &p_raw, Dictionary &r_out, std::string
 } // namespace
 
 bool convert_hex_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
-	r_out = clone_without(p_raw, "normal_dds_bytes_base64");
-	r_out = clone_without(r_out, "albedo_dds_bytes_base64");
-	r_out = clone_without(r_out, "normal_rgba8_base64");
-	r_out = clone_without(r_out, "albedo_rgba8_base64");
+	r_out = GardenBakerMeshes::clone_dict_basic(p_raw, "normal_dds_bytes_base64");
+	r_out = GardenBakerMeshes::clone_dict_basic(r_out, "albedo_dds_bytes_base64");
+	r_out = GardenBakerMeshes::clone_dict_basic(r_out, "normal_rgba8_base64");
+	r_out = GardenBakerMeshes::clone_dict_basic(r_out, "albedo_rgba8_base64");
 	const bool ok = decode_b64_key(p_raw, "normal_dds_bytes_base64", "normal_dds_bytes", r_out) &&
 			decode_b64_key(p_raw, "albedo_dds_bytes_base64", "albedo_dds_bytes", r_out) &&
 			decode_b64_key(p_raw, "normal_rgba8_base64", "normal_rgba8", r_out) &&
@@ -290,7 +332,7 @@ bool convert_hex_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r
 }
 
 bool convert_scene_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
-	r_out = clone_without(p_raw, nullptr);
+	r_out = GardenBakerMeshes::clone_dict_basic(p_raw);
 	if (p_raw.has("meshes") && p_raw["meshes"].get_type() == Variant::ARRAY) {
 		const Array raw_m = p_raw["meshes"];
 		Array out_m;
@@ -307,13 +349,22 @@ bool convert_scene_spec(const Dictionary &p_raw, Dictionary &r_out, std::string 
 }
 
 bool convert_occlusion_spec(const Dictionary &p_raw, Dictionary &r_out, std::string &r_err) {
-	if (!convert_occ_shape(p_raw, r_out, r_err)) {
+	const bool has_shapes = p_raw.has("shapes");
+	if (!convert_occ_shape(p_raw, r_out, !has_shapes, r_err)) {
 		return false;
 	}
-	if (!p_raw.has("shapes") || p_raw["shapes"].get_type() != Variant::ARRAY) {
+	if (!has_shapes) {
 		return true;
 	}
+	if (p_raw["shapes"].get_type() != Variant::ARRAY) {
+		r_err = "occlusion 'shapes' must be an array";
+		return false;
+	}
 	const Array raw_s = p_raw["shapes"];
+	if (raw_s.is_empty()) {
+		r_err = "occlusion 'shapes' must not be empty";
+		return false;
+	}
 	Array out_s;
 	for (int64_t i = 0; i < raw_s.size(); i++) {
 		if (raw_s[i].get_type() != Variant::DICTIONARY) {
@@ -321,7 +372,7 @@ bool convert_occlusion_spec(const Dictionary &p_raw, Dictionary &r_out, std::str
 			return false;
 		}
 		Dictionary sd;
-		if (!convert_occ_shape(Dictionary(raw_s[i]), sd, r_err)) {
+		if (!convert_occ_shape(Dictionary(raw_s[i]), sd, true, r_err)) {
 			return false;
 		}
 		out_s.push_back(sd);

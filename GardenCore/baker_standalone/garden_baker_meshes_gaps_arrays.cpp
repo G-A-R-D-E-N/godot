@@ -31,6 +31,7 @@
 #include "garden_baker_meshes_gaps_arrays.h"
 
 #include "garden_baker_json.h"
+#include "garden_baker_meshes_json.h"
 
 #include <string>
 
@@ -96,18 +97,6 @@ bool all_nums(const Array &p_a, int64_t p_count) {
 	return true;
 }
 
-Dictionary clone_without(const Dictionary &p_src, const char *p_skip) {
-	Dictionary dst;
-	const Array keys = p_src.keys();
-	for (int64_t i = 0; i < keys.size(); i++) {
-		if (p_skip != nullptr && String(keys[i]) == p_skip) {
-			continue;
-		}
-		dst[keys[i]] = p_src[keys[i]];
-	}
-	return dst;
-}
-
 bool decode_b64_key(const Dictionary &p_src, const char *p_b64, const char *p_dst, Dictionary &r_dst) {
 	if (!p_src.has(p_b64)) {
 		return true;
@@ -123,48 +112,6 @@ bool decode_b64_key(const Dictionary &p_src, const char *p_b64, const char *p_ds
 		return false;
 	}
 	r_dst[p_dst] = bytes;
-	return true;
-}
-
-bool read_i32_array(const Variant &p_v, PackedInt32Array &r_out, std::string &r_err) {
-	if (p_v.get_type() == Variant::PACKED_INT32_ARRAY) {
-		r_out = p_v;
-		return true;
-	}
-	if (p_v.get_type() != Variant::ARRAY) {
-		r_err = "expected integer array";
-		return false;
-	}
-	const Array a = p_v;
-	r_out.resize(a.size());
-	for (int64_t i = 0; i < a.size(); i++) {
-		if (!is_num(a[i])) {
-			r_err = "integer array contains non-numeric element";
-			return false;
-		}
-		r_out.write[i] = static_cast<int32_t>(int64_t(a[i]));
-	}
-	return true;
-}
-
-bool read_f32_array(const Variant &p_v, PackedFloat32Array &r_out, std::string &r_err) {
-	if (p_v.get_type() == Variant::PACKED_FLOAT32_ARRAY) {
-		r_out = p_v;
-		return true;
-	}
-	if (p_v.get_type() != Variant::ARRAY) {
-		r_err = "expected number array";
-		return false;
-	}
-	const Array a = p_v;
-	r_out.resize(a.size());
-	for (int64_t i = 0; i < a.size(); i++) {
-		if (!is_num(a[i])) {
-			r_err = "number array contains non-numeric element";
-			return false;
-		}
-		r_out.write[i] = static_cast<float>(double(a[i]));
-	}
 	return true;
 }
 
@@ -236,7 +183,7 @@ bool read_vec2_array(const Variant &p_v, PackedVector2Array &r_out, std::string 
 		return read_nested_vec2(a, r_out, r_err);
 	}
 	PackedFloat32Array flat;
-	if (!read_f32_array(p_v, flat, r_err) || (flat.size() % 2) != 0) {
+	if (!GardenBakerMeshes::read_f32_array(p_v, flat, r_err) || (flat.size() % 2) != 0) {
 		if (r_err.empty()) {
 			r_err = "flat Vector2 array length must be a multiple of 2";
 		}
@@ -267,7 +214,7 @@ bool read_vec3_array(const Variant &p_v, PackedVector3Array &r_out, std::string 
 		return read_nested_vec3(a, r_out, r_err);
 	}
 	PackedFloat32Array flat;
-	if (!read_f32_array(p_v, flat, r_err) || (flat.size() % 3) != 0) {
+	if (!GardenBakerMeshes::read_f32_array(p_v, flat, r_err) || (flat.size() % 3) != 0) {
 		if (r_err.empty()) {
 			r_err = "flat Vector3 array length must be a multiple of 3";
 		}
@@ -298,7 +245,7 @@ bool read_color_array(const Variant &p_v, PackedColorArray &r_out, std::string &
 		return read_nested_color(a, r_out, r_err);
 	}
 	PackedFloat32Array flat;
-	if (!read_f32_array(p_v, flat, r_err) || (flat.size() % 4) != 0) {
+	if (!GardenBakerMeshes::read_f32_array(p_v, flat, r_err) || (flat.size() % 4) != 0) {
 		if (r_err.empty()) {
 			r_err = "flat Color array length must be a multiple of 4";
 		}

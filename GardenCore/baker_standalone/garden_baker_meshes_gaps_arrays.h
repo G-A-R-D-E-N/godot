@@ -38,11 +38,8 @@ namespace GardenBakerMeshesGaps {
 
 bool is_num(const Variant &p_v);
 bool all_nums(const Array &p_a, int64_t p_count);
-Dictionary clone_without(const Dictionary &p_src, const char *p_skip);
 bool decode_b64_key(const Dictionary &p_src, const char *p_b64, const char *p_dst, Dictionary &r_dst);
 
-bool read_i32_array(const Variant &p_v, PackedInt32Array &r_out, std::string &r_err);
-bool read_f32_array(const Variant &p_v, PackedFloat32Array &r_out, std::string &r_err);
 bool read_byte_field(const Variant &p_v, PackedByteArray &r_out, std::string &r_err);
 bool read_str_array(const Variant &p_v, PackedStringArray &r_out, std::string &r_err);
 bool read_vec2_array(const Variant &p_v, PackedVector2Array &r_out, std::string &r_err);
