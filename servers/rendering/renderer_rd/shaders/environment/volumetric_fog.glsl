@@ -171,12 +171,11 @@ uint sat_add_u32(uint a, uint b) {
 #endif
 
 void main() {
-	vec3 fog_cell_size = 1.0 / vec3(scene_params.fog_volume_size);
-
 	ivec3 pos = ivec3(gl_GlobalInvocationID.xyz) + params.corner;
 	if (any(greaterThanEqual(pos, scene_params.fog_volume_size))) {
 		return; //do not compute
 	}
+	vec3 fog_cell_size = 1.0 / vec3(scene_params.fog_volume_size);
 #ifdef NO_IMAGE_ATOMICS
 	uint lpos = pos.z * scene_params.fog_volume_size.x * scene_params.fog_volume_size.y + pos.y * scene_params.fog_volume_size.x + pos.x;
 #endif
@@ -214,12 +213,12 @@ void main() {
 	vec3 albedo = vec3(0.0);
 
 	vec4 world = scene_params.transform * vec4(view_pos, 1.0);
-	world.xyz /= world.w;
+	world.xyz *= (1.0 / world.w);
 
 	vec3 uvw = fog_unit_pos;
 
 	vec4 local_pos = params.transform * world;
-	local_pos.xyz /= local_pos.w;
+	local_pos.xyz *= (1.0 / local_pos.w);
 
 	vec3 half_size = params.size * 0.5;
 	float sdf = -1.0;
@@ -249,10 +248,12 @@ void main() {
 #ifndef SDF_USED
 		cull_mask = 1.0 - smoothstep(-0.1, 0.0, sdf);
 #endif
-		uvw = clamp((local_pos.xyz + half_size) / params.size, 0.0, 1.0);
 	}
 
 	if (cull_mask > 0.0) {
+		if (params.shape <= 3) {
+			uvw = clamp((local_pos.xyz + half_size) / params.size, 0.0, 1.0);
+		}
 		float cell_depth_size = abs(view_pos.z - get_depth_at_pos(fog_cell_size.z, pos.z + 1));
 		{
 #CODE : FOG
