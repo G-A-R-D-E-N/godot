@@ -43,6 +43,8 @@ namespace GardenBaker {
 int64_t open_loose_cache_session(const String &p_radicle_lib_path, const PackedStringArray &p_roots);
 String locate_loose_cached(int64_t p_session_id, const PackedStringArray &p_rel_paths);
 void close_loose_cache_session(int64_t p_session_id);
+// Releases all active loose cache sessions and backing map storage during engine shutdown.
+void clear_loose_cache_sessions();
 
 // Keeps case; strips slashes at both ends and a leading "Data/". Empty result means unusable path.
 String normalize_loose_rel(const String &p_raw);

@@ -35,6 +35,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace GardenBaker {
@@ -428,5 +429,8 @@ public:
 
 // Thread-safe dynamic loader + process-lifetime cache for radicle.dll / libradicle.so.
 bool acquire_radicle_abi(const String &p_lib_path, const RadicleAbi *&r_abi, String &r_error);
+// Shared-ownership overload keeping the RadicleAbi table and loaded library handle alive
+// even if static teardown destroys the module cache before a caller's guard releases its handle.
+bool acquire_radicle_abi(const String &p_lib_path, std::shared_ptr<const RadicleAbi> &r_abi, String &r_error);
 
 } // namespace GardenBaker
