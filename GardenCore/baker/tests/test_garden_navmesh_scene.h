@@ -143,7 +143,7 @@ inline Dictionary bake(Dictionary p_settings, const Dictionary &p_mesh) {
 	return GardenBaker::build_navmesh_scene(p_settings);
 }
 
-TEST_CASE("[GardenTextureBaker] Navmesh scene splits ground, restricted and door regions with the C# counts") {
+TEST_CASE("[SceneTree][GardenTextureBaker] Navmesh scene splits ground, restricted and door regions with the C# counts") {
 	Dictionary settings = base_settings();
 	settings["plugins"] = "Test.esm:1";
 	const Dictionary res = bake(settings, five_triangle_mesh());
@@ -197,7 +197,7 @@ TEST_CASE("[GardenTextureBaker] Navmesh scene splits ground, restricted and door
 	memdelete(root);
 }
 
-TEST_CASE("[GardenTextureBaker] Navmesh scene links follow drop direction and the triangle layers") {
+TEST_CASE("[SceneTree][GardenTextureBaker] Navmesh scene links follow drop direction and the triangle layers") {
 	const Dictionary res = bake(base_settings(), five_triangle_mesh());
 	REQUIRE(bool(res["ok"]));
 	Ref<PackedScene> scene = res["scene"];
@@ -239,7 +239,7 @@ TEST_CASE("[GardenTextureBaker] Navmesh scene links follow drop direction and th
 	memdelete(root);
 }
 
-TEST_CASE("[GardenTextureBaker] Navmesh scene shares one cover root across meshes and keeps all ground when nothing is restricted") {
+TEST_CASE("[SceneTree][GardenTextureBaker] Navmesh scene shares one cover root across meshes and keeps all ground when nothing is restricted") {
 	Dictionary second = five_triangle_mesh();
 	second["form_key"] = "000B:Test.esm";
 	second["node_key"] = "000B_Test_esm";
@@ -274,7 +274,7 @@ TEST_CASE("[GardenTextureBaker] Navmesh scene shares one cover root across meshe
 	memdelete(root);
 }
 
-TEST_CASE("[GardenTextureBaker] Navmesh scene rejects a spec with mismatched arrays") {
+TEST_CASE("[SceneTree][GardenTextureBaker] Navmesh scene rejects a spec with mismatched arrays") {
 	Dictionary mesh = five_triangle_mesh();
 	mesh["link_targets"] = PackedStringArray();
 	const Dictionary res = bake(base_settings(), mesh);
