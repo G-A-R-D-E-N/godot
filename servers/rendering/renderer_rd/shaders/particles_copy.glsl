@@ -124,13 +124,14 @@ void main() {
 #else
 	if (bool(params.flags & PARAMS_FLAG_ORDER_BY_LIFETIME)) {
 		if (params.trail_size > 1) {
-			uint limit = (params.total_particles / params.trail_size) - params.lifetime_split;
+			uint trail_groups = params.total_particles / params.trail_size;
+			uint limit = trail_groups - params.lifetime_split;
 
 			uint base_index = particle / params.trail_size;
-			uint base_offset = particle % params.trail_size;
+			uint base_offset = particle - base_index * params.trail_size;
 
 			if (params.lifetime_reverse) {
-				base_index = (params.total_particles / params.trail_size) - base_index - 1;
+				base_index = trail_groups - base_index - 1;
 			}
 
 			if (base_index < limit) {
@@ -161,10 +162,11 @@ void main() {
 
 	if (bool(particles.data[particle].flags & PARTICLE_FLAG_ACTIVE) || bool(particles.data[particle].flags & PARTICLE_FLAG_TRAILED)) {
 		txform = particles.data[particle].xform;
+		uint part_ofs = 0u;
 		if (params.trail_size > 1) {
 			// Since the steps don't fit precisely in the history frames, must do a tiny bit of
 			// interpolation to get them close to their intended location.
-			uint part_ofs = particle % params.trail_size;
+			part_ofs = particle % params.trail_size;
 			float natural_ofs = fract((float(part_ofs) / float(params.trail_size)) * float(params.trail_total)) * params.frame_delta;
 
 			txform[3].xyz -= particles.data[particle].velocity * natural_ofs;
@@ -189,15 +191,18 @@ void main() {
 						angle = particles.data[particle].custom.w;
 					} break;
 				}
-				vec3 axis = normalize(params.sort_direction);
-				float s = sin(angle);
-				float c = cos(angle);
-				float oc = 1.0 - c;
-				mat3 rotated = mat3(
-						oc * axis.x * axis.x + c, oc * axis.x * axis.y - axis.z * s, oc * axis.z * axis.x + axis.y * s,
-						oc * axis.x * axis.y + axis.z * s, oc * axis.y * axis.y + c, oc * axis.y * axis.z - axis.x * s,
-						oc * axis.z * axis.x - axis.y * s, oc * axis.y * axis.z + axis.x * s, oc * axis.z * axis.z + c);
-				vec3 new_up = rotated * params.align_up;
+				vec3 new_up = params.align_up;
+				if (angle != 0.0) {
+					vec3 axis = normalize(params.sort_direction);
+					float s = sin(angle);
+					float c = cos(angle);
+					float oc = 1.0 - c;
+					mat3 rotated = mat3(
+							oc * axis.x * axis.x + c, oc * axis.x * axis.y - axis.z * s, oc * axis.z * axis.x + axis.y * s,
+							oc * axis.x * axis.y + axis.z * s, oc * axis.y * axis.y + c, oc * axis.y * axis.z - axis.x * s,
+							oc * axis.z * axis.x - axis.y * s, oc * axis.y * axis.z + axis.x * s, oc * axis.z * axis.z + c);
+					new_up = rotated * params.align_up;
+				}
 				mat3 local = mat3(normalize(cross(new_up, params.sort_direction)), new_up, params.sort_direction);
 
 				vec3 len = vec3(
@@ -261,11 +266,12 @@ void main() {
 				vec3 v = particles.data[particle].velocity;
 				vec3 sv = v - params.sort_direction * dot(params.sort_direction, v); //screen velocity
 
-				if (length(sv) == 0) {
-					sv = params.align_up;
+				float sv_len2 = dot(sv, sv);
+				if (sv_len2 == 0.0) {
+					sv = normalize(params.align_up);
+				} else {
+					sv *= inversesqrt(sv_len2);
 				}
-
-				sv = normalize(sv);
 
 				txform[0].xyz = normalize(cross(sv, params.sort_direction)) * length(txform[0]);
 				txform[1].xyz = sv * length(txform[1]);
@@ -275,32 +281,28 @@ void main() {
 			case ALIGN_LOCAL_BILLBOARD: {
 				switch (params.align_axis) {
 					case ALIGN_AXIS_X: {
-						vec3 len = vec3(
-								length(txform[0].xyz),
-								length(txform[1].xyz),
-								length(txform[2].xyz));
+						float inv_len_x = inversesqrt(dot(txform[0].xyz, txform[0].xyz));
+						float len_y = length(txform[1].xyz);
+						float len_z = length(txform[2].xyz);
 
-						txform[0].xyz = normalize(txform[0].xyz);
-						txform[1].xyz = normalize(cross(params.sort_direction, txform[0].xyz));
-						txform[2].xyz = cross(txform[0].xyz, txform[1].xyz);
+						vec3 axis_x = txform[0].xyz * inv_len_x;
+						vec3 axis_y = normalize(cross(params.sort_direction, axis_x));
+						vec3 axis_z = cross(axis_x, axis_y);
 
-						txform[0].xyz *= len.x;
-						txform[1].xyz *= len.y;
-						txform[2].xyz *= len.z;
+						txform[1].xyz = axis_y * len_y;
+						txform[2].xyz = axis_z * len_z;
 					} break;
 					case ALIGN_AXIS_Y: {
-						vec3 len = vec3(
-								length(txform[0].xyz),
-								length(txform[1].xyz),
-								length(txform[2].xyz));
+						float len_x = length(txform[0].xyz);
+						float inv_len_y = inversesqrt(dot(txform[1].xyz, txform[1].xyz));
+						float len_z = length(txform[2].xyz);
 
-						txform[1].xyz = normalize(txform[1].xyz);
-						txform[0].xyz = normalize(cross(txform[1].xyz, params.sort_direction));
-						txform[2].xyz = cross(txform[0].xyz, txform[1].xyz);
+						vec3 axis_y = txform[1].xyz * inv_len_y;
+						vec3 axis_x = normalize(cross(axis_y, params.sort_direction));
+						vec3 axis_z = cross(axis_x, axis_y);
 
-						txform[0].xyz *= len.x;
-						txform[1].xyz *= len.y;
-						txform[2].xyz *= len.z;
+						txform[0].xyz = axis_x * len_x;
+						txform[2].xyz = axis_z * len_z;
 					} break;
 				}
 
@@ -310,7 +312,6 @@ void main() {
 		txform[3].xyz += particles.data[particle].velocity * params.frame_remainder;
 
 		if (params.trail_size > 1) {
-			uint part_ofs = particle % params.trail_size;
 			txform = txform * trail_bind_poses.data[part_ofs];
 		}
 
