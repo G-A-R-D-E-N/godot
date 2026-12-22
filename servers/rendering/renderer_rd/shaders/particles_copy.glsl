@@ -219,7 +219,7 @@ void main() {
 								length(txform[2].xyz));
 
 						txform[0].xyz = v;
-						txform[1].xyz = normalize(cross(txform[2].xyz / len.z, txform[0].xyz));
+						txform[1].xyz = normalize(cross(txform[2].xyz, txform[0].xyz));
 						txform[2].xyz = cross(txform[0].xyz, txform[1].xyz);
 
 						txform[0].xyz *= len.x;
@@ -232,7 +232,7 @@ void main() {
 								length(txform[1].xyz),
 								length(txform[2].xyz));
 
-						txform[0].xyz = normalize(cross(v, txform[2].xyz / len.z));
+						txform[0].xyz = normalize(cross(v, txform[2].xyz));
 						txform[1].xyz = v;
 						txform[2].xyz = cross(txform[0].xyz, txform[1].xyz);
 
@@ -246,9 +246,9 @@ void main() {
 								length(txform[1].xyz),
 								length(txform[2].xyz));
 
-						txform[0].xyz = normalize(cross(txform[1].xyz / len.y, v));
+						txform[0].xyz = normalize(cross(txform[1].xyz, v));
 						txform[2].xyz = v;
-						txform[1].xyz = normalize(cross(txform[2].xyz, txform[0].xyz));
+						txform[1].xyz = cross(txform[2].xyz, txform[0].xyz);
 
 						txform[0].xyz *= len.x;
 						txform[1].xyz *= len.y;
@@ -260,11 +260,12 @@ void main() {
 				vec3 v = particles.data[particle].velocity;
 				vec3 sv = v - params.sort_direction * dot(params.sort_direction, v); //screen velocity
 
-				if (length(sv) == 0) {
-					sv = params.align_up;
+				float sv_len2 = dot(sv, sv);
+				if (sv_len2 == 0.0) {
+					sv = normalize(params.align_up);
+				} else {
+					sv *= inversesqrt(sv_len2);
 				}
-
-				sv = normalize(sv);
 
 				txform[0].xyz = normalize(cross(sv, params.sort_direction)) * length(txform[0]);
 				txform[1].xyz = sv * length(txform[1]);
@@ -274,32 +275,22 @@ void main() {
 			case ALIGN_LOCAL_BILLBOARD: {
 				switch (params.align_axis) {
 					case ALIGN_AXIS_X: {
-						vec3 len = vec3(
-								length(txform[0].xyz),
-								length(txform[1].xyz),
-								length(txform[2].xyz));
+						float len_y = length(txform[1].xyz);
+						float len_z = length(txform[2].xyz);
 
-						txform[0].xyz = normalize(txform[0].xyz);
-						txform[1].xyz = normalize(cross(params.sort_direction, txform[0].xyz));
-						txform[2].xyz = cross(txform[0].xyz, txform[1].xyz);
-
-						txform[0].xyz *= len.x;
-						txform[1].xyz *= len.y;
-						txform[2].xyz *= len.z;
+						vec3 x_dir = normalize(txform[0].xyz);
+						txform[1].xyz = normalize(cross(params.sort_direction, x_dir));
+						txform[2].xyz = cross(x_dir, txform[1].xyz) * len_z;
+						txform[1].xyz *= len_y;
 					} break;
 					case ALIGN_AXIS_Y: {
-						vec3 len = vec3(
-								length(txform[0].xyz),
-								length(txform[1].xyz),
-								length(txform[2].xyz));
+						float len_x = length(txform[0].xyz);
+						float len_z = length(txform[2].xyz);
 
-						txform[1].xyz = normalize(txform[1].xyz);
-						txform[0].xyz = normalize(cross(txform[1].xyz, params.sort_direction));
-						txform[2].xyz = cross(txform[0].xyz, txform[1].xyz);
-
-						txform[0].xyz *= len.x;
-						txform[1].xyz *= len.y;
-						txform[2].xyz *= len.z;
+						vec3 y_dir = normalize(txform[1].xyz);
+						txform[0].xyz = normalize(cross(y_dir, params.sort_direction));
+						txform[2].xyz = cross(txform[0].xyz, y_dir) * len_z;
+						txform[0].xyz *= len_x;
 					} break;
 				}
 

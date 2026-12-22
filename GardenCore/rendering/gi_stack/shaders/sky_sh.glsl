@@ -92,7 +92,7 @@ void main() {
 		acc[k] = 0.0;
 	}
 
-	uvec2 local = uvec2(tid % TILE_WIDTH, tid / TILE_WIDTH);
+	uvec2 local = uvec2(tid & (TILE_WIDTH - 1u), tid >> 4u);
 	uvec2 offset = gl_WorkGroupID.xy * uvec2(TILE_WIDTH, GROUP_SIZE / TILE_WIDTH) + local;
 	uvec2 texel = uvec2(params.origin) + offset;
 
@@ -101,7 +101,7 @@ void main() {
 	vec2 center_e = ((vec2(texel) + 0.5) * inv_size - 0.5) * oct_scale;
 
 	if (offset.x < params.extent && offset.y < params.extent && abs(center_e.x) < 1.0 && abs(center_e.y) < 1.0) {
-		float sample_area = (oct_scale * inv_size) * (oct_scale * inv_size) / float(SUBDIV * SUBDIV);
+		float sample_area = (oct_scale * inv_size) * (oct_scale * inv_size) * (1.0 / float(SUBDIV * SUBDIV));
 
 		float basis_weight[SH_COEFFS];
 		for (int l = 0; l < SH_COEFFS; l++) {
@@ -111,7 +111,7 @@ void main() {
 
 		for (int sy = 0; sy < SUBDIV; sy++) {
 			for (int sx = 0; sx < SUBDIV; sx++) {
-				vec2 sub_offset = (vec2(sx, sy) + 0.5) / float(SUBDIV) - 0.5;
+				vec2 sub_offset = (vec2(sx, sy) + 0.5) * (1.0 / float(SUBDIV)) - 0.5;
 				vec2 uv = (vec2(texel) + 0.5 + sub_offset) * inv_size;
 				vec2 e = (uv - 0.5) * oct_scale;
 				vec3 d = oct_to_vec3_with_border(uv, params.border_size);
@@ -119,7 +119,8 @@ void main() {
 				float pz = 1.0 - abs(e.x) - abs(e.y);
 				vec2 q = pz < 0.0 ? sign(e) * (1.0 - abs(e.yx)) : e;
 				float r2 = dot(q, q) + pz * pz;
-				float w = sample_area / (r2 * sqrt(r2));
+				float inv_r = inversesqrt(r2);
+				float w = sample_area * (inv_r * inv_r * inv_r);
 
 				float y[SH_COEFFS];
 				sh_basis(d, y);
@@ -151,7 +152,7 @@ void main() {
 	reduce_group(tid);
 
 	if (tid == 0) {
-		uint groups_x = (params.extent + TILE_WIDTH - 1) / TILE_WIDTH;
+		uint groups_x = (params.extent + TILE_WIDTH - 1u) >> 4u;
 		uint group = gl_WorkGroupID.y * groups_x + gl_WorkGroupID.x;
 		for (int k = 0; k < CHANNELS; k++) {
 			partials.values[group * PARTIAL_STRIDE + uint(k)] = reduce_sums[k][0];

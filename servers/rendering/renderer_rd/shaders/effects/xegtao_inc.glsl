@@ -54,11 +54,7 @@ struct GTAOConstants {
 #endif
 
 vec3 XeGTAO_R11G11B10_UNORM_to_FLOAT3(uint packedInput) {
-	vec3 unpackedOutput;
-	unpackedOutput.x = float((packedInput) & 0x000007ffu) / 2047.0;
-	unpackedOutput.y = float((packedInput >> 11) & 0x000007ffu) / 2047.0;
-	unpackedOutput.z = float((packedInput >> 22) & 0x000003ffu) / 1023.0;
-	return unpackedOutput;
+	return vec3(float(packedInput & 0x000007ffu), float((packedInput >> 11u) & 0x000007ffu), float((packedInput >> 22u) & 0x000003ffu)) * vec3(1.0 / 2047.0, 1.0 / 2047.0, 1.0 / 1023.0);
 }
 
 uint XeGTAO_FLOAT3_to_R11G11B10_UNORM(vec3 unpackedInput) {
@@ -70,12 +66,7 @@ uint XeGTAO_FLOAT3_to_R11G11B10_UNORM(vec3 unpackedInput) {
 }
 
 vec4 XeGTAO_R8G8B8A8_UNORM_to_FLOAT4(uint packedInput) {
-	vec4 unpackedOutput;
-	unpackedOutput.x = float(packedInput & 0x000000ffu) / 255.0;
-	unpackedOutput.y = float(((packedInput >> 8) & 0x000000ffu)) / 255.0;
-	unpackedOutput.z = float(((packedInput >> 16) & 0x000000ffu)) / 255.0;
-	unpackedOutput.w = float(packedInput >> 24) / 255.0;
-	return unpackedOutput;
+	return vec4(uvec4(packedInput, packedInput >> 8u, packedInput >> 16u, packedInput >> 24u) & uvec4(0xFFu)) * (1.0 / 255.0);
 }
 
 uint XeGTAO_FLOAT4_to_R8G8B8A8_UNORM(vec4 unpackedInput) {
@@ -105,7 +96,7 @@ vec4 XeGTAO_CalculateEdges(const float centerZ, const float leftZ, const float r
 	float slopeTB = (edgesLRTB.w - edgesLRTB.z) * 0.5;
 	vec4 edgesLRTBSlopeAdjusted = edgesLRTB + vec4(slopeLR, -slopeLR, slopeTB, -slopeTB);
 	edgesLRTB = min(abs(edgesLRTB), abs(edgesLRTBSlopeAdjusted));
-	return vec4(clamp((1.25 - edgesLRTB / (centerZ * 0.011)), 0.0, 1.0));
+	return clamp(1.25 - edgesLRTB * (1.0 / (centerZ * 0.011)), 0.0, 1.0);
 }
 
 float XeGTAO_PackEdges(vec4 edgesLRTB) {
@@ -137,7 +128,7 @@ void XeGTAO_DecodeVisibilityBentNormal(const uint packedValue, out float visibil
 }
 
 uint XeGTAO_OutputWorkingTerm(float visibility, vec3 bentNormal) {
-	visibility = clamp(visibility / float(XE_GTAO_OCCLUSION_TERM_SCALE), 0.0, 1.0);
+	visibility = clamp(visibility * (1.0 / float(XE_GTAO_OCCLUSION_TERM_SCALE)), 0.0, 1.0);
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
 	return XeGTAO_EncodeVisibilityBentNormal(visibility, bentNormal);
 #else
@@ -207,7 +198,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 	const float falloffFrom = effectRadius * (1.0 - consts.EffectFalloffRange);
 
 	const float falloffMul = -1.0 / (falloffRange);
-	const float falloffAdd = falloffFrom / (falloffRange) + 1.0;
+	const float falloffAdd = -falloffFrom * falloffMul + 1.0;
 
 	float visibility = 0.0;
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
@@ -329,7 +320,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
 			float t0 = (6.0 * sin(h0 - n) - sin(3.0 * h0 - n) + 6.0 * sin(h1 - n) - sin(3.0 * h1 - n) + 16.0 * sin_n - 3.0 * (sin(h0 + n) + sin(h1 + n))) * (1.0 / 12.0);
-			float t1 = (-cos(3.0 * h0 - n) - cos(3.0 * h1 - n) + 8.0 * cos(n) - 3.0 * (cos(h0 + n) + cos(h1 + n))) * (1.0 / 12.0);
+			float t1 = (-cos(3.0 * h0 - n) - cos(3.0 * h1 - n) + 8.0 * cosNorm - 3.0 * (cos(h0 + n) + cos(h1 + n))) * (1.0 / 12.0);
 			vec3 localBentNormal = vec3(directionVec.x * t0, directionVec.y * t0, -t1);
 			localBentNormal = (localBentNormal * rot_from_to) * projectedNormalVecLength;
 			bentNormal += localBentNormal;
@@ -355,7 +346,7 @@ float XeGTAO_DepthMIPFilter(float depth0, float depth1, float depth2, float dept
 	const float falloffRange = consts.EffectFalloffRange * effectRadius;
 	const float falloffFrom = effectRadius * (1.0 - consts.EffectFalloffRange);
 	const float falloffMul = -1.0 / (falloffRange);
-	const float falloffAdd = falloffFrom / (falloffRange) + 1.0;
+	const float falloffAdd = -falloffFrom * falloffMul + 1.0;
 
 	float weight0 = clamp((maxDepth - depth0) * falloffMul + falloffAdd, 0.0, 1.0);
 	float weight1 = clamp((maxDepth - depth1) * falloffMul + falloffAdd, 0.0, 1.0);
@@ -372,13 +363,7 @@ float XeGTAO_ClampDepth(float depth) {
 
 vec4 XeGTAO_UnpackEdges(float _packedVal) {
 	uint packedVal = uint(_packedVal * 255.5);
-	vec4 edgesLRTB;
-	edgesLRTB.x = float((packedVal >> 6) & 0x03u) / 3.0;
-	edgesLRTB.y = float((packedVal >> 4) & 0x03u) / 3.0;
-	edgesLRTB.z = float((packedVal >> 2) & 0x03u) / 3.0;
-	edgesLRTB.w = float((packedVal >> 0) & 0x03u) / 3.0;
-
-	return clamp(edgesLRTB, 0.0, 1.0);
+	return clamp(vec4(uvec4(packedVal >> 6u, packedVal >> 4u, packedVal >> 2u, packedVal) & uvec4(3u)) * (1.0 / 3.0), 0.0, 1.0);
 }
 
 void XeGTAO_AddSample(AOTermType ssaoValue, float edgeValue, inout AOTermType sum, inout float sumWeight) {
@@ -404,13 +389,13 @@ void XeGTAO_DecodeGatherPartial(const uvec4 packedValue, out AOTermType outDecod
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
 		XeGTAO_DecodeVisibilityBentNormal(packedValue[i], outDecoded[i].w, outDecoded[i].xyz);
 #else
-		outDecoded[i] = float(packedValue[i]) / float(255.0);
+		outDecoded[i] = float(packedValue[i]) * (1.0 / 255.0);
 #endif
 	}
 }
 
 void XeGTAO_Denoise(const uvec2 pixCoordBase, const GTAOConstants consts, usampler2D sourceAOTerm, sampler2D sourceEdges, const bool finalApply, out uint outputValue[2]) {
-	const float blurAmount = (finalApply) ? (consts.DenoiseBlurBeta) : (consts.DenoiseBlurBeta / 5.0);
+	const float blurAmount = (finalApply) ? (consts.DenoiseBlurBeta) : (consts.DenoiseBlurBeta * 0.2);
 	const float diagWeight = 0.85 * 0.5;
 
 	AOTermType aoTerm[2];
@@ -446,7 +431,7 @@ void XeGTAO_Denoise(const uvec2 pixCoordBase, const GTAOConstants consts, usampl
 
 		const float leak_threshold = 2.5;
 		const float leak_strength = 0.5;
-		float edginess = (clamp(4.0 - leak_threshold - dot(edgesC_LRTB[side], vec4(1.0)), 0.0, 1.0) / (4.0 - leak_threshold)) * leak_strength;
+		float edginess = clamp(4.0 - leak_threshold - dot(edgesC_LRTB[side], vec4(1.0)), 0.0, 1.0) * (leak_strength / (4.0 - leak_threshold));
 		edgesC_LRTB[side] = clamp(edgesC_LRTB[side] + edginess, 0.0, 1.0);
 
 		weightTL[side] = diagWeight * (edgesC_LRTB[side].x * edgesL_LRTB.z + edgesC_LRTB[side].z * edgesT_LRTB.x);
@@ -477,7 +462,7 @@ void XeGTAO_Denoise(const uvec2 pixCoordBase, const GTAOConstants consts, usampl
 		XeGTAO_AddSample(ssaoValueBL, weightBL[side], sum, sumWeight);
 		XeGTAO_AddSample(ssaoValueBR, weightBR[side], sum, sumWeight);
 
-		aoTerm[side] = sum / sumWeight;
+		aoTerm[side] = sum * (1.0 / sumWeight);
 
 		outputValue[side] = XeGTAO_Output(aoTerm[side], finalApply);
 	}
@@ -555,7 +540,7 @@ uint XeGTAO_HilbertIndex(uint posX, uint posY) {
 }
 
 vec2 XeGTAO_SpatioTemporalNoise(uvec2 pixCoord, uint temporalIndex) {
-	uint index = XeGTAO_HilbertIndex(pixCoord.x % 64u, pixCoord.y % 64u);
-	index += 288u * (temporalIndex % 64u);
+	uint index = XeGTAO_HilbertIndex(pixCoord.x & 63u, pixCoord.y & 63u);
+	index += 288u * (temporalIndex & 63u);
 	return vec2(fract(0.5 + float(index) * vec2(0.75487766624669276005, 0.5698402909980532659114)));
 }

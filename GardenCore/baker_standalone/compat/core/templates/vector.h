@@ -99,6 +99,7 @@ public:
 	void shrink_to_fit() { data.shrink_to_fit(); }
 	void push_back(const T &p_val) { data.push_back(p_val); }
 	void push_back(T &&p_val) { data.push_back(std::move(p_val)); }
+	void set(int64_t p_idx, const T &p_val) { data[static_cast<size_t>(p_idx)] = p_val; }
 
 	const T *ptr() const { return data.empty() ? nullptr : data.data(); }
 	T *ptrw() { return data.empty() ? nullptr : data.data(); }

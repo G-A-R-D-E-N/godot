@@ -3,7 +3,7 @@ vec2 derive_motion_vector(vec2 uv, float depth, mat4 reprojection_matrix) {
 	if (!(previous_pos_ndc.w > 1e-6f) || isinf(previous_pos_ndc.w)) {
 		return vec2(2.0f);
 	}
-	vec2 mv = 0.5f + (previous_pos_ndc.xy / previous_pos_ndc.w) * 0.5f - uv;
+	vec2 mv = previous_pos_ndc.xy * (0.5f / previous_pos_ndc.w) + (0.5f - uv);
 	if (any(isnan(mv)) || any(isinf(mv))) {
 		return vec2(2.0f);
 	}

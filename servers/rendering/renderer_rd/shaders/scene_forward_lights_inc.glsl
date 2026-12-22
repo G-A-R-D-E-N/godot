@@ -450,10 +450,11 @@ half sample_directional_soft_shadow(texture2D shadow, vec3 pssm_coord, vec2 tex_
 		float cr = cos(r);
 		disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
 	}
+	mat2 search_rotation = mat2(disk_rotation[0] * tex_scale, disk_rotation[1] * tex_scale);
 
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0; i < sc_directional_penumbra_shadow_samples(); i++) {
-		vec2 suv = pssm_coord.xy + (disk_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy) * tex_scale;
+		vec2 suv = pssm_coord.xy + search_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy;
 		float d = textureLod(sampler2D(shadow, SAMPLER_LINEAR_CLAMP), suv, 0.0).r;
 		if (d > pssm_coord.z) {
 			blocker_average += d;
@@ -464,17 +465,17 @@ half sample_directional_soft_shadow(texture2D shadow, vec3 pssm_coord, vec2 tex_
 	if (blocker_count > 0.0) {
 		blocker_average /= blocker_count;
 		float penumbra = (-pssm_coord.z + blocker_average) / (1.0 - blocker_average);
-		tex_scale *= penumbra;
+		mat2 pcf_rotation = search_rotation * penumbra;
 
 		float s = 0.0;
 
 		SPEC_CONSTANT_LOOP_ANNOTATION
 		for (uint i = 0; i < sc_directional_penumbra_shadow_samples(); i++) {
-			vec2 suv = pssm_coord.xy + (disk_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy) * tex_scale;
+			vec2 suv = pssm_coord.xy + pcf_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy;
 			s += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(suv, pssm_coord.z, 1.0));
 		}
 
-		return half(s / float(sc_directional_penumbra_shadow_samples()));
+		return half(s * (1.0 / float(sc_directional_penumbra_shadow_samples())));
 
 	} else {
 		return half(1.0);
@@ -491,50 +492,57 @@ vec2 directional_shadow_depth_gradient(mat4 shadow_matrix, vec3 normal, vec3 lig
 	vec3 along_u = cross(normal, row_v);
 	vec3 along_v = cross(normal, row_u);
 	float denom_u = dot(row_u, along_u);
-	float denom_v = dot(row_v, along_v);
-	if (!(abs(denom_u) > 1e-8) || !(abs(denom_v) > 1e-8)) {
+	if (!(abs(denom_u) > 1e-8)) {
 		return vec2(0.0);
 	}
-	vec2 grad = vec2(dot(row_d, along_u) / denom_u, dot(row_d, along_v) / denom_v);
+	float inv_denom = 1.0 / denom_u;
+	vec2 grad = vec2(dot(row_d, along_u), -dot(row_d, along_v)) * inv_denom;
 	return (any(isnan(grad)) || any(isinf(grad))) ? vec2(0.0) : grad;
 }
 
-vec4 directional_shadow_gather_plane(vec2 uv, vec2 texel, vec2 depth_gradient) {
-	vec2 f = fract(uv / texel - 0.5);
-	vec4 dx = vec4(-f.x, 1.0 - f.x, 1.0 - f.x, -f.x) * texel.x;
-	vec4 dy = vec4(1.0 - f.y, 1.0 - f.y, -f.y, -f.y) * texel.y;
-	return depth_gradient.x * dx + depth_gradient.y * dy;
+vec4 directional_shadow_gather_plane(vec2 uv, vec2 inv_texel, vec2 grad_texel) {
+	vec2 f = fract(uv * inv_texel - 0.5);
+	vec4 dx = vec4(-f.x, 1.0 - f.x, 1.0 - f.x, -f.x);
+	vec4 dy = vec4(1.0 - f.y, 1.0 - f.y, -f.y, -f.y);
+	return grad_texel.x * dx + grad_texel.y * dy;
 }
 
 half sample_directional_thin_caster_shadow(texture2D shadow, vec3 pssm_coord, vec2 depth_gradient, vec2 uv_per_meter, float z_range, float penumbra_scale, vec2 texel, float taa_frame_count) {
 	float blocker_count = 0.0;
 	float blocker_sum = 0.0;
 	uv_per_meter = max(uv_per_meter, vec2(1e-6));
+	vec2 inv_texel = 1.0 / texel;
+	vec2 grad_texel = depth_gradient * texel;
 	for (uint i = 0u; i < 4u; i++) {
 		vec2 offset = vec2((i & 1u) != 0u ? 1.0 : -1.0, (i & 2u) != 0u ? 1.0 : -1.0) * texel;
 		vec2 suv = pssm_coord.xy + offset;
 		vec4 d = textureGather(sampler2D(shadow, SAMPLER_NEAREST_CLAMP), suv, 0);
-		vec4 blocker = vec4(greaterThan(d, pssm_coord.z + dot(depth_gradient, offset) + directional_shadow_gather_plane(suv, texel, depth_gradient)));
+		vec4 blocker = vec4(greaterThan(d, pssm_coord.z + dot(depth_gradient, offset) + directional_shadow_gather_plane(suv, inv_texel, grad_texel)));
 		blocker_count += dot(blocker, vec4(1.0));
 		blocker_sum += dot(blocker, d);
 	}
 
 	float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
-	mat2 disk_rotation = mat2(vec2(cos(r), -sin(r)), vec2(sin(r), cos(r)));
+	float sr = sin(r);
+	float cr = cos(r);
+	mat2 disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
 
 	float penumbra_per_depth = max(z_range * penumbra_scale, 1e-6);
 	if (blocker_count == 0.0) {
 		vec2 search = max(uv_per_meter * (penumbra_per_depth * (1.0 - pssm_coord.z)), texel * 3.0);
-		float texel_meters = texel.x / uv_per_meter.x;
+		vec2 inv_uv_per_meter = 1.0 / uv_per_meter;
+		float inv_penumbra_per_depth = 1.0 / penumbra_per_depth;
+		float texel_meters = texel.x * inv_uv_per_meter.x;
+		mat2 search_rotation = mat2(disk_rotation[0] * search, disk_rotation[1] * search);
 
 		SPEC_CONSTANT_LOOP_ANNOTATION
 		for (uint i = 0; i < sc_directional_penumbra_shadow_samples(); i++) {
 			vec2 kernel = scene_data_block.data.directional_penumbra_shadow_kernel[i].xy;
-			vec2 offset = (disk_rotation * kernel) * (search * dot(kernel, kernel));
+			vec2 offset = (search_rotation * kernel) * dot(kernel, kernel);
 			vec2 suv = pssm_coord.xy + offset;
-			float reach = max(length(offset / uv_per_meter) - texel_meters, 0.0) / penumbra_per_depth;
+			float reach = max(length(offset * inv_uv_per_meter) - texel_meters, 0.0) * inv_penumbra_per_depth;
 			vec4 d = textureGather(sampler2D(shadow, SAMPLER_NEAREST_CLAMP), suv, 0);
-			vec4 blocker = vec4(greaterThan(d, pssm_coord.z + dot(depth_gradient, offset) + reach + directional_shadow_gather_plane(suv, texel, depth_gradient)));
+			vec4 blocker = vec4(greaterThan(d, pssm_coord.z + dot(depth_gradient, offset) + reach + directional_shadow_gather_plane(suv, inv_texel, grad_texel)));
 			blocker_count += dot(blocker, vec4(1.0));
 			blocker_sum += dot(blocker, d);
 		}
@@ -545,15 +553,16 @@ half sample_directional_thin_caster_shadow(texture2D shadow, vec3 pssm_coord, ve
 	}
 
 	vec2 penumbra = clamp(uv_per_meter * (penumbra_per_depth * (blocker_sum / blocker_count - pssm_coord.z)), min(texel * 0.75, vec2(0.125)), vec2(0.125));
+	mat2 pcf_rotation = mat2(disk_rotation[0] * penumbra, disk_rotation[1] * penumbra);
 	float s = 0.0;
 
 	SPEC_CONSTANT_LOOP_ANNOTATION
 	for (uint i = 0; i < sc_directional_penumbra_shadow_samples(); i++) {
-		vec2 offset = (disk_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy) * penumbra;
+		vec2 offset = pcf_rotation * scene_data_block.data.directional_penumbra_shadow_kernel[i].xy;
 		s += textureProj(sampler2DShadow(shadow, shadow_sampler), vec4(pssm_coord.xy + offset, clamp(pssm_coord.z + dot(depth_gradient, offset), 0.0, 1.0), 1.0));
 	}
 
-	return half(s / float(sc_directional_penumbra_shadow_samples()));
+	return half(s * (1.0 / float(sc_directional_penumbra_shadow_samples())));
 }
 
 #endif // SHADOWS_DISABLED

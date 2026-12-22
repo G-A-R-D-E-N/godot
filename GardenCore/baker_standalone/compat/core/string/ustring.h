@@ -53,6 +53,20 @@ public:
 	bool is_empty() const { return data.empty(); }
 };
 
+class Char16String {
+	std::u16string data;
+
+public:
+	Char16String() = default;
+	explicit Char16String(std::u16string p_s) :
+			data(std::move(p_s)) {}
+
+	const char16_t *get_data() const { return data.c_str(); }
+	int length() const { return static_cast<int>(data.size()); }
+	int size() const { return static_cast<int>(data.size() + 1); }
+	bool is_empty() const { return data.empty(); }
+};
+
 class String {
 	std::string data;
 
@@ -82,6 +96,9 @@ public:
 		}
 		return CharString(std::move(out));
 	}
+	Char16String utf16() const;
+	String c_escape() const;
+	static String num(double p_num, int p_decimals = -1);
 	const std::string &std_string() const { return data; }
 
 	bool is_empty() const { return data.empty(); }
@@ -128,6 +145,7 @@ public:
 		const size_t pos = data.rfind(p_sub.data);
 		return (pos == std::string::npos) ? -1 : static_cast<int>(pos);
 	}
+	int64_t findn(const String &p_what, int64_t p_from = 0) const;
 	int rfind_char(char32_t p_char) const {
 		if (p_char > 0x7Fu) {
 			return -1;

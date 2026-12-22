@@ -19,18 +19,14 @@ vec3 oct_to_vec3_with_border(vec2 uv, float border_size) {
 }
 
 vec2 oct_wrap(vec2 v) {
-	vec2 signVal;
-	signVal.x = v.x >= 0.0 ? 1.0 : -1.0;
-	signVal.y = v.y >= 0.0 ? 1.0 : -1.0;
-	return (1.0 - abs(v.yx)) * signVal;
+	return (1.0 - abs(v.yx)) * mix(vec2(-1.0), vec2(1.0), greaterThanEqual(v, vec2(0.0)));
 }
 
 vec2 vec3_to_oct(vec3 n) {
 	// Reference: https://twitter.com/Stubbesaurus/status/937994790553227264
-	n /= (abs(n.x) + abs(n.y) + abs(n.z));
-	n.xy = (n.z >= 0.0) ? n.xy : oct_wrap(n.xy);
-	n.xy = n.xy * 0.5 + 0.5;
-	return n.xy;
+	vec2 p = n.xy * (1.0 / (abs(n.x) + abs(n.y) + abs(n.z)));
+	p = (n.z >= 0.0) ? p : oct_wrap(p);
+	return p * 0.5 + 0.5;
 }
 
 // border_size.x: padding_in_uv_space

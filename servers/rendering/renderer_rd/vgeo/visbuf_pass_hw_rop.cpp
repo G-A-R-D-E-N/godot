@@ -241,10 +241,10 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 	const float pb20 = float(pb.rows[2][0]), pb21 = float(pb.rows[2][1]), pb22 = float(pb.rows[2][2]);
 	const float pox = float(p_parent_xform.origin.x), poy = float(p_parent_xform.origin.y), poz = float(p_parent_xform.origin.z);
 	const bool ident_basis = (pb00 == 1.0f && pb01 == 0.0f && pb02 == 0.0f && pb10 == 0.0f && pb11 == 1.0f && pb12 == 0.0f && pb20 == 0.0f && pb21 == 0.0f && pb22 == 1.0f);
-	for (uint32_t i = 0; i < p_inst_count; i++) {
-		const float *d = p_xform_data + i * p_stride;
-		float *m = dst_inst[i].model_matrix;
-		if (ident_basis) {
+	if (ident_basis) {
+		for (uint32_t i = 0; i < p_inst_count; i++) {
+			const float *d = p_xform_data + i * p_stride;
+			float *m = dst_inst[i].model_matrix;
 			m[0] = d[0];
 			m[1] = d[4];
 			m[2] = d[8];
@@ -261,7 +261,19 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 			m[13] = poy + d[7];
 			m[14] = poz + d[11];
 			m[15] = 1.0f;
-		} else {
+			const float sx2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+			const float sy2 = m[4] * m[4] + m[5] * m[5] + m[6] * m[6];
+			const float sz2 = m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
+			dst_inst[i].scale_and_flags[0] = MAX(Math::sqrt(MAX(MAX(sx2, sy2), sz2)), 1e-4f);
+			dst_inst[i].scale_and_flags[1] = ds_flag;
+			dst_inst[i].scale_and_flags[2] = clamped_fade;
+			dst_inst[i].scale_and_flags[3] = clip_flag;
+			dst_surf[i] = { p_meshlet_offset, base_inst + i, p_meshlet_count, mat_id };
+		}
+	} else {
+		for (uint32_t i = 0; i < p_inst_count; i++) {
+			const float *d = p_xform_data + i * p_stride;
+			float *m = dst_inst[i].model_matrix;
 			m[0] = pb00 * d[0] + pb01 * d[4] + pb02 * d[8];
 			m[1] = pb10 * d[0] + pb11 * d[4] + pb12 * d[8];
 			m[2] = pb20 * d[0] + pb21 * d[4] + pb22 * d[8];
@@ -278,15 +290,15 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 			m[13] = poy + pb10 * d[3] + pb11 * d[7] + pb12 * d[11];
 			m[14] = poz + pb20 * d[3] + pb21 * d[7] + pb22 * d[11];
 			m[15] = 1.0f;
+			const float sx2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
+			const float sy2 = m[4] * m[4] + m[5] * m[5] + m[6] * m[6];
+			const float sz2 = m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
+			dst_inst[i].scale_and_flags[0] = MAX(Math::sqrt(MAX(MAX(sx2, sy2), sz2)), 1e-4f);
+			dst_inst[i].scale_and_flags[1] = ds_flag;
+			dst_inst[i].scale_and_flags[2] = clamped_fade;
+			dst_inst[i].scale_and_flags[3] = clip_flag;
+			dst_surf[i] = { p_meshlet_offset, base_inst + i, p_meshlet_count, mat_id };
 		}
-		const float sx2 = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
-		const float sy2 = m[4] * m[4] + m[5] * m[5] + m[6] * m[6];
-		const float sz2 = m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
-		dst_inst[i].scale_and_flags[0] = MAX(Math::sqrt(MAX(MAX(sx2, sy2), sz2)), 1e-4f);
-		dst_inst[i].scale_and_flags[1] = ds_flag;
-		dst_inst[i].scale_and_flags[2] = clamped_fade;
-		dst_inst[i].scale_and_flags[3] = clip_flag;
-		dst_surf[i] = { p_meshlet_offset, base_inst + i, p_meshlet_count, mat_id };
 	}
 	singleton->pending_cluster_total += uint32_t(total_clusters);
 	singleton->pending_surface_count++;

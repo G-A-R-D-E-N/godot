@@ -50,7 +50,8 @@ class FramebufferCacheRD : public Object {
 	PagedAllocator<Cache> cache_allocator;
 
 	enum {
-		HASH_TABLE_SIZE = 16381 // Prime
+		HASH_TABLE_SIZE = 16384,
+		HASH_TABLE_MASK = HASH_TABLE_SIZE - 1
 	};
 
 	Cache *hash_table[HASH_TABLE_SIZE] = {};
@@ -124,7 +125,7 @@ class FramebufferCacheRD : public Object {
 	}
 
 	template <typename... Args>
-	uint32_t _hash_rids(uint32_t h, const RID &arg, Args... args) {
+	_FORCE_INLINE_ uint32_t _hash_rids(uint32_t h, const RID &arg, const Args &...args) {
 		h = hash_murmur3_one_64(arg.get_id(), h);
 		return _hash_rids(h, args...);
 	}
@@ -196,7 +197,7 @@ public:
 		h = hash_murmur3_one_32(0, h); // 0 passes
 		h = hash_fmix32(h);
 
-		uint32_t table_idx = h % HASH_TABLE_SIZE;
+		uint32_t table_idx = h & HASH_TABLE_MASK;
 		{
 			const Cache *c = hash_table[table_idx];
 
@@ -221,7 +222,7 @@ public:
 		h = hash_murmur3_one_32(0, h); // 0 passes
 		h = hash_fmix32(h);
 
-		uint32_t table_idx = h % HASH_TABLE_SIZE;
+		uint32_t table_idx = h & HASH_TABLE_MASK;
 		{
 			const Cache *c = hash_table[table_idx];
 
@@ -251,7 +252,7 @@ public:
 
 		h = hash_fmix32(h);
 
-		uint32_t table_idx = h % HASH_TABLE_SIZE;
+		uint32_t table_idx = h & HASH_TABLE_MASK;
 		{
 			const Cache *c = hash_table[table_idx];
 

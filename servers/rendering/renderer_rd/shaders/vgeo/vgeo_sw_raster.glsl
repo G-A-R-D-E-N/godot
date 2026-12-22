@@ -53,13 +53,30 @@ layout(push_constant, std430) uniform Params {
 	uint pad2;
 } params;
 
-shared vec3 s_screen_pos[VGEO_VISBUF_MAX_VERTICES];
+const float VGEO_BAYER[16] = float[16](
+		0.0 / 16.0, 8.0 / 16.0, 2.0 / 16.0, 10.0 / 16.0,
+		12.0 / 16.0, 4.0 / 16.0, 14.0 / 16.0, 6.0 / 16.0,
+		3.0 / 16.0, 11.0 / 16.0, 1.0 / 16.0, 9.0 / 16.0,
+		15.0 / 16.0, 7.0 / 16.0, 13.0 / 16.0, 5.0 / 16.0);
+
+shared float s_screen_z[VGEO_VISBUF_MAX_VERTICES];
 shared ivec2 s_fixed_xy[VGEO_VISBUF_MAX_VERTICES];
 shared uint s_vert_valid[VGEO_VISBUF_MAX_VERTICES];
 
-uint read_tri_index(uint p_byte_offset) {
-	uint word = packed_triangles.packed_bytes[p_byte_offset >> 2u];
-	return (word >> ((p_byte_offset & 3u) * 8u)) & 0xFFu;
+uvec3 read_tri_indices(uint p_base) {
+	uint w0 = packed_triangles.packed_bytes[p_base >> 2u];
+	uint rem = p_base & 3u;
+	if (rem == 0u) {
+		return uvec3(w0 & 0xFFu, (w0 >> 8u) & 0xFFu, (w0 >> 16u) & 0xFFu);
+	}
+	if (rem == 1u) {
+		return uvec3((w0 >> 8u) & 0xFFu, (w0 >> 16u) & 0xFFu, (w0 >> 24u) & 0xFFu);
+	}
+	uint w1 = packed_triangles.packed_bytes[(p_base >> 2u) + 1u];
+	if (rem == 2u) {
+		return uvec3((w0 >> 16u) & 0xFFu, (w0 >> 24u) & 0xFFu, w1 & 0xFFu);
+	}
+	return uvec3((w0 >> 24u) & 0xFFu, w1 & 0xFFu, (w1 >> 8u) & 0xFFu);
 }
 
 void write_visbuf_pixel(ivec2 p_pixel, float p_depth, uint p_visible_cluster_id, uint p_tri_id) {
@@ -82,9 +99,9 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, b
 	ivec2 fp0 = s_fixed_xy[p_idx.x];
 	ivec2 fp1 = s_fixed_xy[p_idx.y];
 	ivec2 fp2 = s_fixed_xy[p_idx.z];
-	float z0 = s_screen_pos[p_idx.x].z;
-	float z1 = s_screen_pos[p_idx.y].z;
-	float z2 = s_screen_pos[p_idx.z].z;
+	float z0 = s_screen_z[p_idx.x];
+	float z1 = s_screen_z[p_idx.y];
+	float z2 = s_screen_z[p_idx.z];
 
 	ivec2 e01 = fp1 - fp0;
 	ivec2 e02 = fp2 - fp0;
@@ -151,15 +168,8 @@ void rasterize_triangle(uvec3 p_idx, uint p_visible_cluster_id, uint p_tri_id, b
 				if (depth > 0.0 && depth <= 1.0) {
 					if (no_fade) {
 						write_visbuf_pixel(ivec2(px, py), depth, p_visible_cluster_id, p_tri_id);
-					} else {
-						const float bayer[16] = float[16](
-								0.0 / 16.0, 8.0 / 16.0, 2.0 / 16.0, 10.0 / 16.0,
-								12.0 / 16.0, 4.0 / 16.0, 14.0 / 16.0, 6.0 / 16.0,
-								3.0 / 16.0, 11.0 / 16.0, 1.0 / 16.0, 9.0 / 16.0,
-								15.0 / 16.0, 7.0 / 16.0, 13.0 / 16.0, 5.0 / 16.0);
-						if (bayer[((py & 3) << 2) | (px & 3)] < p_fade_alpha) {
-							write_visbuf_pixel(ivec2(px, py), depth, p_visible_cluster_id, p_tri_id);
-						}
+					} else if (VGEO_BAYER[((py & 3) << 2) | (px & 3)] < p_fade_alpha) {
+						write_visbuf_pixel(ivec2(px, py), depth, p_visible_cluster_id, p_tri_id);
 					}
 				}
 			}
@@ -192,13 +202,13 @@ void main() {
 		vec4 world_pos = inst.model_matrix * vec4(rv.px, rv.py, rv.pz, 1.0);
 		vec4 clip = params.view_proj * world_pos;
 		if (clip.w > 1e-5) {
-			vec3 ndc = clip.xyz / clip.w;
+			vec3 ndc = clip.xyz * (1.0 / clip.w);
 			vec2 screen_xy = (ndc.xy * 0.5 + 0.5) * params.viewport_params.xy;
-			s_screen_pos[tid] = vec3(screen_xy, clamp(ndc.z, 0.0, 1.0));
+			s_screen_z[tid] = clamp(ndc.z, 0.0, 1.0);
 			s_fixed_xy[tid] = ivec2(round(screen_xy * VGEO_VISBUF_SUBPIXEL_SCALE));
 			s_vert_valid[tid] = 1u;
 		} else {
-			s_screen_pos[tid] = vec3(0.0);
+			s_screen_z[tid] = 0.0;
 			s_fixed_xy[tid] = ivec2(0);
 			s_vert_valid[tid] = 0u;
 		}
@@ -211,10 +221,7 @@ void main() {
 	float fade_alpha = inst.scale_and_flags.z;
 	for (uint tri = tid; tri < m.triangle_count; tri += 64u) {
 		uint base = m.triangle_offset + tri * 3u;
-		uvec3 idx = uvec3(
-				read_tri_index(base + 0u),
-				read_tri_index(base + 1u),
-				read_tri_index(base + 2u));
+		uvec3 idx = read_tri_indices(base);
 		rasterize_triangle(idx, cref.visible_cluster_id, tri, double_sided, fade_alpha);
 	}
 }
