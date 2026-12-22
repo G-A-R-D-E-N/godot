@@ -194,7 +194,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 	vec4 edgesLRTB = XeGTAO_CalculateEdges(viewspaceZ, pixLZ, pixRZ, pixTZ, pixBZ);
 	outWorkingEdges = XeGTAO_PackEdges(edgesLRTB);
 	const float raw_sky_z = abs(consts.DepthUnpackConsts.y) > 1e-6 ? XeGTAO_ScreenSpaceToViewSpaceDepth(0.0, consts) : 65504.0;
-	if (viewspaceZ >= XeGTAO_ClampDepth(raw_sky_z) * 0.999) {
+	if (viewspaceZ >= clamp(raw_sky_z, 0.0, 65504.0) * 0.999) {
 		outWorkingAOTerm = XeGTAO_OutputWorkingTerm(1.0, viewspaceNormal);
 		return;
 	}
