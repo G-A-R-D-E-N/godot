@@ -178,42 +178,25 @@ void RenderForwardClustered::_finalize_unified_hiz(RenderDataRD *p_render_data, 
 	}
 }
 
-bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha) {
-	if ((p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) || !p_inst->mesh_instance.is_null()) {
+bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch) {
+	if ((p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) || !p_inst->mesh_instance.is_null() || (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES)) {
 		return false;
 	}
-	if (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES) {
-		return false;
-	}
-	if (p_surf->material == nullptr || p_surf->shader == nullptr) {
+	if (p_surf->material == nullptr || p_surf->shader == nullptr || !p_surf->shader->visbuf_eligible) {
 		return false;
 	}
 	const SceneShaderForwardClustered::ShaderData *sd = p_surf->shader;
 	const bool double_sided = (sd->cull_mode == RSE::CULL_MODE_DISABLED);
-	if ((sd->cull_mode != RSE::CULL_MODE_BACK && !double_sided) || sd->depth_draw != SceneShaderForwardClustered::ShaderData::DEPTH_DRAW_OPAQUE || sd->depth_test != SceneShaderForwardClustered::ShaderData::DEPTH_TEST_ENABLED || sd->blend_mode != SceneShaderForwardClustered::ShaderData::BLEND_MODE_MIX) {
-		return false;
-	}
 	const bool alpha_clip = sd->uses_alpha_clip || sd->uses_discard;
-	if ((sd->uses_alpha && !alpha_clip) || sd->uses_blend_alpha || sd->uses_alpha_antialiasing || sd->uses_depth_prepass_alpha || sd->unshaded || sd->wireframe) {
-		return false;
-	}
-	if (sd->uses_vertex_time || sd->writes_modelview_or_projection) {
-		return false;
-	}
-	if (sd->writes_depth || sd->uses_world_coordinates || sd->uses_screen_texture || sd->uses_depth_texture || sd->uses_back_depth_texture || sd->uses_normal_texture || sd->uses_transmittance || sd->uses_particle_trails || sd->uses_point_size) {
-		return false;
-	}
-	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	uint32_t vb_off = 0, vb_cnt = 0;
-	if (!mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, vb_off, vb_cnt)) {
+	if (!p_mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, vb_off, vb_cnt)) {
 		return false;
 	}
-	const uint64_t cur_epoch = RendererRD::VisbufPass::get_live_material_epoch();
 	uint32_t mat_id = p_surf->material->visbuf_mat_id;
-	if (p_surf->material->visbuf_mat_epoch != cur_epoch) {
+	if (p_surf->material->visbuf_mat_epoch != p_visbuf_epoch) {
 		mat_id = RendererRD::VisbufPass::resolve_live_material_id(p_surf->material->get_self(), sd->uses_vertex, alpha_clip);
 		p_surf->material->visbuf_mat_id = mat_id;
-		p_surf->material->visbuf_mat_epoch = cur_epoch;
+		p_surf->material->visbuf_mat_epoch = p_visbuf_epoch;
 	}
 	if (mat_id == UINT32_MAX) {
 		return false;
@@ -222,7 +205,7 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 	bool submitted = false;
 	if (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
 		uint32_t mm_cnt = 0, mm_stride = 0;
-		const float *mm_ptr = mesh_storage->multimesh_get_visbuf_xforms(p_inst->data->base, mm_cnt, mm_stride);
+		const float *mm_ptr = p_mesh_storage->multimesh_get_visbuf_xforms(p_inst->data->base, mm_cnt, mm_stride);
 		if (mm_ptr == nullptr || mm_cnt > 2048u) {
 			return false;
 		}
