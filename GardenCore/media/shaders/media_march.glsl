@@ -934,6 +934,9 @@ vec3 media_lamps(vec3 p, vec3 ray_dir, vec2 p_seg, uint cluster_offset, MediumPo
 	bool traced = params.lamp_rays > 0u && p_lamp_slot != MEDIA_EMPTY_SLOT;
 	bool picked = traced || p_tau.valid;
 	for (uint kind = 0u; kind < kinds; kind++) {
+		if ((kind == 0u && params.omni_count == 0u) || (kind == 1u && params.spot_count == 0u)) {
+			continue;
+		}
 		uint base = cluster_offset + kind * params.cluster_type_size;
 		uint item_min = 0u;
 		uint item_max = 0u;
