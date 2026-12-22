@@ -162,8 +162,8 @@ bool json_to_i64_array(const Variant &p_val, PackedInt64Array &r_out, std::strin
 			continue;
 		}
 		const double dv = double(src[i]);
-		if (!std::isfinite(dv) || dv != std::floor(dv)) {
-			r_err = "Expected exact integer element";
+		if (!std::isfinite(dv) || dv != std::floor(dv) || dv < -9223372036854775808.0 || dv >= 9223372036854775808.0) {
+			r_err = "Expected exact int64 element";
 			return false;
 		}
 		r_out.push_back(static_cast<int64_t>(dv));
@@ -172,8 +172,8 @@ bool json_to_i64_array(const Variant &p_val, PackedInt64Array &r_out, std::strin
 }
 
 bool json_to_vec2_array(const Variant &p_val, PackedVector2Array &r_out, std::string &r_err) {
-	PackedFloat32Array flat;
-	if (!json_to_f32_array(p_val, flat, r_err) || (flat.size() % 2) != 0) {
+	PackedFloat64Array flat;
+	if (!json_to_f64_array(p_val, flat, r_err) || (flat.size() % 2) != 0) {
 		if (r_err.empty()) {
 			r_err = "Vector2 array length must be a multiple of 2";
 		}

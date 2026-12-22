@@ -45,6 +45,10 @@ std::string get_str(const Dictionary &p_dict, const char *p_key, const char *p_d
 	return String(p_dict[p_key]).std_string();
 }
 
+bool is_safe_tscn_double(double p_v) {
+	return std::isfinite(p_v) && std::fabs(p_v) < 1e50;
+}
+
 void read_kv_pairs(const Dictionary &p_dict, const char *p_key, std::vector<std::pair<std::string, std::string>> &r_out) {
 	if (!p_dict.has(p_key) || p_dict[p_key].get_type() != Variant::DICTIONARY) {
 		return;
@@ -55,7 +59,10 @@ void read_kv_pairs(const Dictionary &p_dict, const char *p_key, std::vector<std:
 		const String k = String(keys[i]);
 		const Variant v = src[keys[i]];
 		if (v.get_type() == Variant::STRING) {
-			r_out.emplace_back(k.std_string(), String(v).std_string());
+			std::string quoted = "\"";
+			quoted.append(GardenBaker::escape_tscn_str(String(v).std_string()));
+			quoted.push_back('"');
+			r_out.emplace_back(k.std_string(), std::move(quoted));
 		} else {
 			std::string encoded;
 			append_world_variant_json(encoded, v);
@@ -76,33 +83,61 @@ void read_string_list(const Dictionary &p_dict, const char *p_key, std::vector<s
 	}
 }
 
-void parse_transform(const Dictionary &p_dict, GardenBaker::WorldspaceTransform &r_tf) {
+bool parse_transform(const Dictionary &p_dict, GardenBaker::WorldspaceTransform &r_tf, std::string &r_err) {
 	if (!p_dict.has("transform")) {
-		return;
+		return true;
 	}
 	const Variant tv = p_dict["transform"];
 	if (tv.get_type() == Variant::STRING) {
 		r_tf.has_transform = true;
 		r_tf.raw = String(tv).std_string();
-		return;
+		return true;
 	}
 	if (tv.get_type() != Variant::ARRAY) {
-		return;
+		r_err = "Node 'transform' must be a raw string or 12-number array";
+		return false;
 	}
 	const Array arr = tv;
 	if (arr.size() != 12) {
-		return;
+		r_err = "Node 'transform' array must have 12 elements";
+		return false;
 	}
 	for (int i = 0; i < 12; i++) {
-		if (!is_json_number(arr[i])) {
-			return;
+		if (!is_json_number(arr[i]) || !is_safe_tscn_double(double(arr[i]))) {
+			r_err = "Node 'transform' element must be finite and have magnitude < 1e50";
+			return false;
 		}
 		r_tf.m[i] = double(arr[i]);
 	}
 	r_tf.has_transform = true;
+	return true;
 }
 
-void parse_node_spec(const Dictionary &p_dict, GardenBaker::WorldspaceNodeSpec &r_node) {
+bool parse_node_scale(const Dictionary &p_dict, GardenBaker::WorldspaceNodeSpec &r_node, std::string &r_err) {
+	if (!p_dict.has("scale")) {
+		return true;
+	}
+	if (p_dict["scale"].get_type() != Variant::ARRAY) {
+		r_err = "Node 'scale' must be a 3-number array";
+		return false;
+	}
+	const Array s = p_dict["scale"];
+	if (s.size() != 3) {
+		r_err = "Node 'scale' array must have 3 elements";
+		return false;
+	}
+	for (int i = 0; i < 3; i++) {
+		if (!is_json_number(s[i]) || !is_safe_tscn_double(double(s[i]))) {
+			r_err = "Node 'scale' element must be finite and have magnitude < 1e50";
+			return false;
+		}
+		r_node.scale[i] = double(s[i]);
+	}
+	r_node.has_scale = true;
+	return true;
+}
+
+bool parse_node_spec(const Dictionary &p_dict, GardenBaker::WorldspaceNodeSpec &r_node, std::string &r_err) {
 	r_node.name = get_str(p_dict, "name");
 	r_node.parent = get_str(p_dict, "parent");
 	r_node.layer = get_str(p_dict, "layer");
@@ -125,20 +160,18 @@ void parse_node_spec(const Dictionary &p_dict, GardenBaker::WorldspaceNodeSpec &
 	r_node.unique_name = bool(p_dict.get("unique_name", true));
 	r_node.visibility_range_end = double(p_dict.get("visibility_range_end", 0.0));
 	r_node.visibility_range_end_margin = double(p_dict.get("visibility_range_end_margin", 0.0));
+	if (!is_safe_tscn_double(r_node.visibility_range_end) || !is_safe_tscn_double(r_node.visibility_range_end_margin)) {
+		r_err = "Node visibility_range values must be finite and have magnitude < 1e50";
+		return false;
+	}
 	r_node.visibility_range_fade_mode = int(p_dict.get("visibility_range_fade_mode", 1));
 	read_string_list(p_dict, "groups", r_node.groups);
-	parse_transform(p_dict, r_node.transform);
-	if (p_dict.has("scale") && p_dict["scale"].get_type() == Variant::ARRAY) {
-		const Array s = p_dict["scale"];
-		if (s.size() == 3 && is_json_number(s[0]) && is_json_number(s[1]) && is_json_number(s[2])) {
-			r_node.has_scale = true;
-			r_node.scale[0] = double(s[0]);
-			r_node.scale[1] = double(s[1]);
-			r_node.scale[2] = double(s[2]);
-		}
+	if (!parse_transform(p_dict, r_node.transform, r_err) || !parse_node_scale(p_dict, r_node, r_err)) {
+		return false;
 	}
 	read_kv_pairs(p_dict, "metadata", r_node.metadata);
 	read_kv_pairs(p_dict, "properties", r_node.properties);
+	return true;
 }
 
 void parse_ext_resources(const Dictionary &p_dict, GardenBaker::WorldspaceCellSpec &r_cell) {
@@ -189,9 +222,9 @@ void parse_layers(const Dictionary &p_dict, GardenBaker::WorldspaceCellSpec &r_c
 	}
 }
 
-void parse_node_list(const Dictionary &p_dict, const char *p_key, std::vector<GardenBaker::WorldspaceNodeSpec> &r_out) {
+bool parse_node_list(const Dictionary &p_dict, const char *p_key, std::vector<GardenBaker::WorldspaceNodeSpec> &r_out, std::string &r_err) {
 	if (!p_dict.has(p_key) || p_dict[p_key].get_type() != Variant::ARRAY) {
-		return;
+		return true;
 	}
 	const Array arr = p_dict[p_key];
 	for (int64_t i = 0; i < arr.size(); i++) {
@@ -199,9 +232,12 @@ void parse_node_list(const Dictionary &p_dict, const char *p_key, std::vector<Ga
 			continue;
 		}
 		GardenBaker::WorldspaceNodeSpec node;
-		parse_node_spec(Dictionary(arr[i]), node);
+		if (!parse_node_spec(Dictionary(arr[i]), node, r_err)) {
+			return false;
+		}
 		r_out.push_back(std::move(node));
 	}
+	return true;
 }
 
 Dictionary make_op_error(const std::string &p_msg) {
@@ -228,16 +264,22 @@ bool parse_worldspace_cell_spec(const Dictionary &p_dict, GardenBaker::Worldspac
 	parse_ext_resources(p_dict, r_cell);
 	parse_sub_resources(p_dict, r_cell);
 	parse_layers(p_dict, r_cell);
-	parse_node_list(p_dict, "refs", r_cell.refs);
-	parse_node_list(p_dict, "nodes", r_cell.nodes);
-	parse_node_list(p_dict, "pocket_probes", r_cell.pocket_probes);
+	if (!parse_node_list(p_dict, "refs", r_cell.refs, r_err) ||
+			!parse_node_list(p_dict, "nodes", r_cell.nodes, r_err) ||
+			!parse_node_list(p_dict, "pocket_probes", r_cell.pocket_probes, r_err)) {
+		return false;
+	}
 	if (p_dict.has("terrain") && p_dict["terrain"].get_type() == Variant::DICTIONARY) {
 		r_cell.has_terrain = true;
-		parse_node_spec(Dictionary(p_dict["terrain"]), r_cell.terrain);
+		if (!parse_node_spec(Dictionary(p_dict["terrain"]), r_cell.terrain, r_err)) {
+			return false;
+		}
 	}
 	if (p_dict.has("occluder") && p_dict["occluder"].get_type() == Variant::DICTIONARY) {
 		r_cell.has_occluder = true;
-		parse_node_spec(Dictionary(p_dict["occluder"]), r_cell.occluder);
+		if (!parse_node_spec(Dictionary(p_dict["occluder"]), r_cell.occluder, r_err)) {
+			return false;
+		}
 	}
 	read_string_list(p_dict, "extra_sections", r_cell.extra_sections);
 	r_cell.valid = true;

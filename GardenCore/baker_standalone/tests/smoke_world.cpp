@@ -104,6 +104,21 @@ bool test_validation_errors() {
 	if (!expect_err(rc, out, "lod_select invalid")) {
 		return false;
 	}
+	out = nullptr;
+	rc = garden_baker_cell_compile_batch_v1("{\"cells\":[{\"stem\":\"c\",\"nodes\":[{\"name\":\"N\",\"scale\":[1e60,1,1]}]}]}", &out);
+	if (!expect_err(rc, out, "cell huge scale")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_cell_compile_batch_v1("{\"cells\":[{\"stem\":\"c\",\"nodes\":[{\"name\":\"N\",\"visibility_range_end\":1e60}]}]}", &out);
+	if (!expect_err(rc, out, "cell huge vis range")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1("{\"op\":\"lod_select\",\"roots\":{\"_type\":\"i64\",\"values\":[1e20]}}", &out);
+	if (!expect_err(rc, out, "i64 float overflow")) {
+		return false;
+	}
 	return true;
 }
 
@@ -145,10 +160,11 @@ bool test_cell_compile_batch() {
 	const char *req =
 			"{\"cells\":[{\"stem\":\"cell_0_0\",\"root_name\":\"Cell00\",\"root_type\":\"Node3D\","
 			"\"ext_resources\":[{\"type\":\"PackedScene\",\"path\":\"res://prop.tscn\",\"id\":\"1\"}],"
-			"\"nodes\":[{\"name\":\"Rock01\",\"type\":\"Node3D\",\"instance_ext_id\":\"1\"}]}]}";
+			"\"nodes\":[{\"name\":\"Rock01\",\"type\":\"Node3D\",\"instance_ext_id\":\"1\","
+			"\"metadata\":{\"note\":\"hello\"}}]}]}";
 	char *out = nullptr;
 	const int32_t rc = garden_baker_cell_compile_batch_v1(req, &out);
-	return expect_ok(rc, out, "gd_scene", "cell_compile_batch tscn");
+	return expect_ok(rc, out, "metadata/note = \\\"hello\\\"", "cell_compile_batch tscn quoted meta");
 }
 
 bool test_placement_dedupe() {
