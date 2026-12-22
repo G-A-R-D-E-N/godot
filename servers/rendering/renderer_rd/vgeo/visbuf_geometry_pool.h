@@ -123,7 +123,7 @@ public:
 	~VisbufGeometryPool();
 
 	bool enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t &r_pending_token);
-	void drain_completed_builds(const CommitTarget &p_target, uint32_t p_max_commits = 64u, uint64_t p_budget_usec = 750u);
+	void drain_completed_builds(const CommitTarget &p_target, uint32_t p_max_commits = 64u);
 	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count);
 	void flush_uploads();
 	void cleanup();

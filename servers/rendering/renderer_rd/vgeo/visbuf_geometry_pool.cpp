@@ -31,7 +31,6 @@
 #include "visbuf_geometry_pool.h"
 
 #include "core/math/math_funcs.h"
-#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server.h"
@@ -371,26 +370,19 @@ bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::Surfa
 	return true;
 }
 
-void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target, uint32_t p_max_commits, uint64_t p_budget_usec) {
+void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target, uint32_t p_max_commits) {
 	if (!has_completed.load(std::memory_order_acquire)) {
 		return;
 	}
-	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
-	OS *os = OS::get_singleton();
-	const uint64_t start_usec = (p_budget_usec > 0 && os) ? os->get_ticks_usec() : 0;
-	for (uint32_t i = 0; i < p_max_commits; i++) {
-		if (i > 0 && p_budget_usec > 0 && os && (os->get_ticks_usec() - start_usec) >= p_budget_usec) {
-			break;
-		}
-		AsyncBuildJob *job = nullptr;
-		{
-			MutexLock alock(async_mutex);
-			if (completed_jobs.is_empty()) {
-				has_completed.store(false, std::memory_order_release);
-				break;
-			}
-			job = completed_jobs[completed_jobs.size() - 1];
+	LocalVector<AsyncBuildJob *> batch;
+	{
+		MutexLock alock(async_mutex);
+		const uint32_t take = MIN(completed_jobs.size(), p_max_commits);
+		batch.reserve(take);
+		for (uint32_t i = 0; i < take; i++) {
+			AsyncBuildJob *job = completed_jobs[completed_jobs.size() - 1];
 			completed_jobs.resize(completed_jobs.size() - 1);
+			batch.push_back(job);
 			for (uint32_t j = 0; j < in_flight_jobs.size(); j++) {
 				if (in_flight_jobs[j] == job) {
 					in_flight_jobs[j] = in_flight_jobs[in_flight_jobs.size() - 1];
@@ -398,10 +390,14 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target, ui
 					break;
 				}
 			}
-			if (completed_jobs.is_empty()) {
-				has_completed.store(false, std::memory_order_release);
-			}
 		}
+		if (completed_jobs.is_empty()) {
+			has_completed.store(false, std::memory_order_release);
+		}
+	}
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	for (uint32_t i = 0; i < batch.size(); i++) {
+		AsyncBuildJob *job = batch[i];
 		if (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
 			wtp->wait_for_task_completion(job->task_id);
 		}
