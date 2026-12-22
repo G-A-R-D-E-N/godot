@@ -1,0 +1,56 @@
+name: Standalone garden_baker (CMake)
+
+on:
+  pull_request:
+    paths:
+      - "GardenCore/baker/**"
+      - "GardenCore/baker_standalone/**"
+      - "GardenCore/gpak/gpak_format.h"
+      - "GardenCore/gpak/gpak_writer_core.*"
+      - ".github/workflows/garden-baker-standalone.yml"
+  push:
+    branches: [main]
+    paths:
+      - "GardenCore/baker/**"
+      - "GardenCore/baker_standalone/**"
+      - "GardenCore/gpak/gpak_format.h"
+      - "GardenCore/gpak/gpak_writer_core.*"
+      - ".github/workflows/garden-baker-standalone.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    name: Build & smoke-test libgarden_baker.so (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure
+        run: |
+          cmake -S GardenCore/baker_standalone -B build-baker \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGARDEN_BAKER_BUILD_SMOKE=ON \
+            -DGARDEN_BAKER_DOUBLE_PRECISION=ON
+
+      - name: Build
+        run: cmake --build build-baker --parallel
+
+      - name: Verify exported C API symbols
+        run: |
+          nm -D --defined-only build-baker/libgarden_baker.so | tee build-baker/symbols.txt
+          for sym in \
+            garden_baker_abi_version \
+            garden_baker_free_string \
+            garden_baker_free_bytes \
+            garden_baker_pack_audio_batch \
+            garden_baker_pack_resources_batch \
+            garden_baker_pack_animations_v1 \
+            garden_baker_compile_animations_v1; do
+            grep -q " T ${sym}$" build-baker/symbols.txt
+          done
+
+      - name: Run smoke test
+        run: ./build-baker/garden_baker_smoke

@@ -30,7 +30,9 @@
 
 #pragma once
 
+#ifndef GARDEN_BAKER_STANDALONE
 #include "baker_resource_batch.h"
+#endif
 
 #include "GardenCore/gpak/gpak_writer.h"
 #include "core/variant/array.h"
