@@ -782,6 +782,39 @@ private:
 	GlobalPipelineData global_pipeline_data_compiled = {};
 	GlobalPipelineData global_pipeline_data_required = {};
 
+	struct SurfacePipelineCacheKey {
+		uint64_t global_key = 0;
+		uint64_t shader_gen = 0;
+		uint64_t shadow_shader_gen = 0;
+		uint64_t surface_format = 0;
+		uint64_t shadow_surface_format = 0;
+		uint32_t env_flags = 0;
+		uint32_t surface_flags = 0;
+
+		bool operator==(const SurfacePipelineCacheKey &p_other) const {
+			return global_key == p_other.global_key &&
+					shader_gen == p_other.shader_gen &&
+					shadow_shader_gen == p_other.shadow_shader_gen &&
+					surface_format == p_other.surface_format &&
+					shadow_surface_format == p_other.shadow_surface_format &&
+					env_flags == p_other.env_flags &&
+					surface_flags == p_other.surface_flags;
+		}
+
+		static uint32_t hash(const SurfacePipelineCacheKey &p_key) {
+			uint32_t h = hash_murmur3_one_64(p_key.global_key);
+			h = hash_murmur3_one_64(p_key.shader_gen, h);
+			h = hash_murmur3_one_64(p_key.shadow_shader_gen, h);
+			h = hash_murmur3_one_64(p_key.surface_format, h);
+			h = hash_murmur3_one_64(p_key.shadow_surface_format, h);
+			h = hash_murmur3_one_32(p_key.env_flags, h);
+			h = hash_murmur3_one_32(p_key.surface_flags, h);
+			return hash_fmix32(h);
+		}
+	};
+
+	HashSet<SurfacePipelineCacheKey, SurfacePipelineCacheKey> compiled_surface_pipeline_cache;
+
 	typedef Pair<SceneShaderForwardClustered::ShaderData *, SceneShaderForwardClustered::ShaderData::PipelineKey> ShaderPipelinePair;
 
 	void _update_global_pipeline_data_requirements_from_project();

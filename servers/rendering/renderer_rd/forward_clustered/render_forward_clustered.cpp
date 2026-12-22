@@ -5424,6 +5424,37 @@ void RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 	const RD::DataFormat buffers_color_format = _render_buffers_get_preferred_color_format();
 	const bool buffers_can_be_storage = _render_buffers_can_be_storage();
 
+	if (r_pipeline_pairs == nullptr) {
+		SurfacePipelineCacheKey cache_key;
+		cache_key.global_key = p_global.key;
+		cache_key.shader_gen = p_surface.shader->pipeline_generation;
+		cache_key.shadow_shader_gen = p_surface.uses_depth ? p_surface.shader_shadow->pipeline_generation : 0;
+		cache_key.surface_format = mesh_storage->mesh_surface_get_format(p_surface.mesh_surface);
+		cache_key.shadow_surface_format = p_surface.uses_depth ? mesh_storage->mesh_surface_get_format(p_surface.mesh_surface_shadow) : 0;
+		cache_key.env_flags = (uint32_t(buffers_color_format) << 8) |
+				(buffers_can_be_storage ? 1u : 0u) |
+				(octmap_use_storage ? 2u : 0u) |
+				(multiview_enabled ? 4u : 0u) |
+				(scene_shader.is_sss_radius_shader_group_enabled(false) ? 8u : 0u) |
+				(scene_shader.is_sss_radius_shader_group_enabled(true) ? 16u : 0u) |
+				(scene_shader.emulate_point_size ? 32u : 0u);
+		cache_key.surface_flags = (uint32_t(mesh_storage->mesh_surface_get_primitive(p_surface.mesh_surface)) << 16) |
+				(p_surface.uses_depth ? (uint32_t(mesh_storage->mesh_surface_get_primitive(p_surface.mesh_surface_shadow)) << 8) : 0u) |
+				(p_surface.instanced ? 1u : 0u) |
+				(p_surface.uses_opaque ? 2u : 0u) |
+				(p_surface.uses_transparent ? 4u : 0u) |
+				(p_surface.uses_back_depth ? 8u : 0u) |
+				(p_surface.uses_depth ? 16u : 0u) |
+				(p_surface.can_use_lightmap ? 32u : 0u);
+		if (compiled_surface_pipeline_cache.has(cache_key)) {
+			return;
+		}
+		if (compiled_surface_pipeline_cache.size() >= 8192) {
+			compiled_surface_pipeline_cache.clear();
+		}
+		compiled_surface_pipeline_cache.insert(cache_key);
+	}
+
 	// Set the attributes common to all pipelines.
 	SceneShaderForwardClustered::ShaderData::PipelineKey pipeline_key;
 	pipeline_key.cull_mode = RD::POLYGON_CULL_DISABLED;

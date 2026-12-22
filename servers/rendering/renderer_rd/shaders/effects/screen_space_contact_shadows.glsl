@@ -54,13 +54,16 @@ vec2 plane_gradient;
 float plane_base;
 float plane_bias;
 
-float occluder_delta_plane(int p_index, int p_offset, float p_start_depth, float p_depth_scale) {
-	float depth_delta = abs(p_start_depth - DepthData[p_index] * p_depth_scale);
+float occluder_delta_plane_if_closer(int p_index, int p_offset, float p_start_depth, float p_depth_scale, float p_bias_add, float p_cur_min) {
+	float depth_delta = abs(p_start_depth - DepthData[p_index] * p_depth_scale) + p_bias_add;
+	if (depth_delta >= p_cur_min) {
+		return p_cur_min;
+	}
 	float raw_depth = RawDepthData[p_index];
 	float depth_on_plane = plane_base + dot(plane_gradient, SampleCenterData[p_index]);
 	float bias = plane_bias * depth_on_plane * clamp(float(p_offset) * (1.0 / PLANE_BIAS_RAMP_SAMPLES), PLANE_BIAS_RAMP_FLOOR, 1.0);
 	if (raw_depth <= DEPTH_FAR || (depth_on_plane > DEPTH_FAR && raw_depth < depth_on_plane + bias)) {
-		depth_delta = 1e10;
+		return p_cur_min;
 	}
 	return depth_delta;
 }
@@ -71,14 +74,14 @@ void accumulate_shadow_samples(int p_sample_index, float p_start_depth, float p_
 	const float fade_step = 0.75 / float(FADE_OUT_SAMPLES + 1);
 	if (plane_valid) {
 		for (int i = 0; i < HARD_SHADOW_SAMPLES; i++) {
-			r_hard_shadow = min(r_hard_shadow, occluder_delta_plane(p_sample_index + i, i + 1, p_start_depth, p_depth_scale));
+			r_hard_shadow = occluder_delta_plane_if_closer(p_sample_index + i, i + 1, p_start_depth, p_depth_scale, 0.0, r_hard_shadow);
 		}
 		for (int i = HARD_SHADOW_SAMPLES; i < SAMPLE_COUNT - FADE_OUT_SAMPLES; i++) {
-			r_shadow_value[i & 3] = min(r_shadow_value[i & 3], occluder_delta_plane(p_sample_index + i, i + 1, p_start_depth, p_depth_scale));
+			r_shadow_value[i & 3] = occluder_delta_plane_if_closer(p_sample_index + i, i + 1, p_start_depth, p_depth_scale, 0.0, r_shadow_value[i & 3]);
 		}
 		for (int i = SAMPLE_COUNT - FADE_OUT_SAMPLES; i < SAMPLE_COUNT; i++) {
 			float fade_out = float(i + 1 - (SAMPLE_COUNT - FADE_OUT_SAMPLES)) * fade_step;
-			r_shadow_value[i & 3] = min(r_shadow_value[i & 3], occluder_delta_plane(p_sample_index + i, i + 1, p_start_depth, p_depth_scale) + fade_out);
+			r_shadow_value[i & 3] = occluder_delta_plane_if_closer(p_sample_index + i, i + 1, p_start_depth, p_depth_scale, fade_out, r_shadow_value[i & 3]);
 		}
 	} else {
 		for (int i = 0; i < HARD_SHADOW_SAMPLES; i++) {

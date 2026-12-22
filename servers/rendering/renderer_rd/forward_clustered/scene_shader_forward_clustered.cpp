@@ -246,6 +246,8 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	texture_uniforms = gen_code.texture_uniforms;
 
 	pipeline_hash_map.clear_pipelines();
+	static SafeNumeric<uint64_t> next_pipeline_generation(1);
+	pipeline_generation = next_pipeline_generation.increment();
 
 	// If any form of Alpha Antialiasing is enabled, set the blend mode to alpha to coverage.
 	if (alpha_antialiasing_mode != ALPHA_ANTIALIASING_OFF) {
@@ -616,6 +618,8 @@ bool SceneShaderForwardClustered::ShaderData::is_valid() const {
 
 SceneShaderForwardClustered::ShaderData::ShaderData() :
 		shader_list_element(this) {
+	static SafeNumeric<uint64_t> next_ctor_pipeline_generation(1);
+	pipeline_generation = (1ULL << 63) | next_ctor_pipeline_generation.increment();
 	pipeline_hash_map.set_creation_object_and_function(this, &ShaderData::_create_pipeline);
 	pipeline_hash_map.set_compilations(SceneShaderForwardClustered::singleton->pipeline_compilations, &SceneShaderForwardClustered::singleton_mutex);
 }

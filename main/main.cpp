@@ -5206,8 +5206,8 @@ bool Main::iteration() {
 		const uint64_t garden_end = OS::get_singleton()->get_ticks_usec();
 		const uint64_t total_usec = garden_end - ticks;
 		if (total_usec >= garden_stall_usec) {
-			print_line(vformat("[GARDEN_STALL] frame=%llu total=%.2fms phys=%.2fms(%d) proc=%.2fms msg=%.2fms nav=%.2fms rs_sync=%.2fms draw=%.2fms tail=%.2fms",
-					(uint64_t)Engine::get_singleton()->_process_frames,
+			print_line(vformat("[GARDEN_STALL] frame=%d total=%.2fms phys=%.2fms(%d) proc=%.2fms msg=%.2fms nav=%.2fms rs_sync=%.2fms draw=%.2fms tail=%.2fms",
+					(int64_t)Engine::get_singleton()->_process_frames,
 					(double)total_usec / 1000.0,
 					(double)garden_phys_total_usec / 1000.0,
 					advance.physics_steps,

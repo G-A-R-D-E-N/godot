@@ -237,6 +237,9 @@ void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout flo
 	if (params.normal_rejection_amount > 0.0) {
 		vec3 sample_normal = load_normal(ivec2(p_sampling_uv * vec2(params.screen_size)));
 		normal_weight = mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, hit_delta) * inv_len), params.normal_rejection_amount);
+		if (normal_weight <= 0.0) {
+			return;
+		}
 	}
 	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb * sample_exposure;
 	sample_color /= (1.0 + dot(sample_color, vec3(0.299, 0.587, 0.114)));

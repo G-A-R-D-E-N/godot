@@ -2540,8 +2540,8 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 			if (unlikely(omni_reb_dbg && static_rebuild)) {
 				static uint32_t reb_cnt = 0;
 				if (reb_cnt++ < 40u || (reb_cnt % 30u) == 0u) {
-					print_line(vformat("[GARDEN_OMNI_REB] #%d rid=%llu ver=%llu want_cube=%d dirty=%d pos=(%.1f,%.1f,%.1f) r=%.1f",
-							reb_cnt, (uint64_t)light->instance.get_id(), (uint64_t)light->static_shadow_version, want_cube ? 1 : 0, light->is_shadow_dirty() ? 1 : 0,
+					print_line(vformat("[GARDEN_OMNI_REB] #%d rid=%d ver=%d want_cube=%d dirty=%d pos=(%.1f,%.1f,%.1f) r=%.1f",
+							(int64_t)reb_cnt, (int64_t)light->instance.get_id(), (int64_t)light->static_shadow_version, want_cube ? 1 : 0, light->is_shadow_dirty() ? 1 : 0,
 							(double)light_transform.origin.x, (double)light_transform.origin.y, (double)light_transform.origin.z, (double)radius));
 				}
 			}

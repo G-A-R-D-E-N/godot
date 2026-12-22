@@ -32,6 +32,7 @@
 
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
+#include "core/os/os.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
@@ -205,7 +206,19 @@ public:
 		}
 
 		if (task_id_to_wait != WorkerThreadPool::INVALID_TASK_ID) {
+			static int pipe_stall_ms = -1;
+			if (unlikely(pipe_stall_ms < 0)) {
+				String v = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+				pipe_stall_ms = v.is_empty() ? 0 : MAX(1, v.to_int());
+			}
+			uint64_t wait_t0 = unlikely(pipe_stall_ms > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 			WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id_to_wait);
+			if (unlikely(pipe_stall_ms > 0)) {
+				double wait_ms = (OS::get_singleton()->get_ticks_usec() - wait_t0) * 0.001;
+				if (wait_ms >= 2.0) {
+					print_line(vformat("[GARDEN_PIPE_WAIT] ms=%.2f hash=%d", wait_ms, (int64_t)p_key_hash));
+				}
+			}
 		}
 	}
 
