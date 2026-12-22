@@ -82,39 +82,37 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
 			vec3(-0.707107, 0.0, 0.707107),
 			vec3(0.0, -0.707107, 0.707107));
 
-	float cone_weights[MAX_CONE_DIRS] = float[](0.25, 0.25, 0.25, 0.25);
 	float cone_angle_tan = 0.98269;
+	mat3 xform_nrm = mat3(voxel_gi_instances.data[index].xform) * normal_xform;
+	float gi_scale_blend = voxel_gi_instances.data[index].dynamic_range * voxel_gi_instances.data[index].exposure_normalization * blend;
+	const float inv_alpha_cutoff = 1.0 / 0.95;
 
 	vec3 light = vec3(0.0);
 
 	for (int i = 0; i < MAX_CONE_DIRS; i++) {
-		vec3 dir = normalize((voxel_gi_instances.data[index].xform * vec4(normal_xform * cone_dirs[i], 0.0)).xyz);
+		vec3 dir = normalize(xform_nrm * cone_dirs[i]);
 
 		vec4 cone_light = voxel_cone_trace_45_degrees(voxel_gi_textures[index], cell_size, position, dir, cone_angle_tan, max_distance, voxel_gi_instances.data[index].bias);
 
 		if (voxel_gi_instances.data[index].blend_ambient) {
-			cone_light.rgb = mix(ambient, cone_light.rgb, min(1.0, cone_light.a / 0.95));
+			cone_light.rgb = mix(ambient, cone_light.rgb, min(1.0, cone_light.a * inv_alpha_cutoff));
 		}
 
-		light += cone_weights[i] * cone_light.rgb;
+		light += cone_light.rgb;
 	}
 
-	light *= voxel_gi_instances.data[index].dynamic_range * voxel_gi_instances.data[index].exposure_normalization;
-	out_diff += vec4(light * blend, blend);
+	out_diff += vec4(light * (0.25 * gi_scale_blend), blend);
 
-	//irradiance
 	vec4 irr_light = voxel_cone_trace(voxel_gi_textures[index], cell_size, position, ref_vec, tan(roughness * 0.5 * M_PI * 0.99), max_distance, voxel_gi_instances.data[index].bias);
 	if (voxel_gi_instances.data[index].blend_ambient) {
-		float trace_weight = min(1.0, irr_light.a / 0.95);
+		float trace_weight = min(1.0, irr_light.a * inv_alpha_cutoff);
 		irr_light.rgb = mix(environment, irr_light.rgb, trace_weight);
 #ifdef VOXEL_GI_ENVIRONMENT_WEIGHT
-		out_environment_weight += (1.0 - trace_weight) * voxel_gi_instances.data[index].dynamic_range * voxel_gi_instances.data[index].exposure_normalization * blend;
+		out_environment_weight += (1.0 - trace_weight) * gi_scale_blend;
 #endif
 	}
-	irr_light.rgb *= voxel_gi_instances.data[index].dynamic_range * voxel_gi_instances.data[index].exposure_normalization;
-	//irr_light=vec3(0.0);
 
-	out_spec += vec4(irr_light.rgb * blend, blend);
+	out_spec += vec4(irr_light.rgb * gi_scale_blend, blend);
 }
 
 #if defined(INDIRECT_COAT_NORMAL_USED) && defined(VOXEL_GI_ENVIRONMENT_WEIGHT)
@@ -135,15 +133,15 @@ void voxel_gi_coat_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec,
 	float max_distance = length(voxel_gi_instances.data[index].octree_size);
 	vec3 cell_size = 1.0 / voxel_gi_instances.data[index].octree_size;
 
+	float gi_scale_blend = voxel_gi_instances.data[index].dynamic_range * voxel_gi_instances.data[index].exposure_normalization * blend;
 	vec4 irr_light = voxel_cone_trace(voxel_gi_textures[index], cell_size, position, ref_vec, tan(roughness * 0.5 * M_PI * 0.99), max_distance, voxel_gi_instances.data[index].bias);
 	if (voxel_gi_instances.data[index].blend_ambient) {
-		float trace_weight = min(1.0, irr_light.a / 0.95);
+		float trace_weight = min(1.0, irr_light.a * (1.0 / 0.95));
 		irr_light.rgb = mix(environment, irr_light.rgb, trace_weight);
-		out_environment_weight += (1.0 - trace_weight) * voxel_gi_instances.data[index].dynamic_range * voxel_gi_instances.data[index].exposure_normalization * blend;
+		out_environment_weight += (1.0 - trace_weight) * gi_scale_blend;
 	}
-	irr_light.rgb *= voxel_gi_instances.data[index].dynamic_range * voxel_gi_instances.data[index].exposure_normalization;
 
-	out_spec += vec4(irr_light.rgb * blend, blend);
+	out_spec += vec4(irr_light.rgb * gi_scale_blend, blend);
 }
 #endif
 
@@ -185,9 +183,6 @@ void sdfgi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal
 		specular_posf = (vec3(tex_pos) + vec3(octahedron_encode(cam_specular_normal) * float(SDFGI_OCT_SIZE), 0.0)) * sdfgi.lightprobe_tex_pixel_size;
 	}
 
-	vec4 light_accum = vec4(0.0);
-	float weight_accum = 0.0;
-
 	for (uint j = 0; j < 8; j++) {
 		ivec3 offset = (ivec3(j) >> ivec3(0, 1, 2)) & ivec3(1, 1, 1);
 		ivec3 probe_posi = probe_base_pos;
@@ -228,7 +223,7 @@ void sdfgi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal
 		pos_uvw.x += float(offset.z) * sdfgi.lightprobe_uv_offset.z;
 		diffuse = textureLod(sampler2DArray(sdfgi_lightprobe_texture, SAMPLER_LINEAR_CLAMP), pos_uvw, 0.0).rgb;
 
-		diffuse_accum += vec4(diffuse * weight * sdfgi.cascades[cascade].exposure_normalization, weight);
+		diffuse_accum += vec4(diffuse * weight, weight);
 
 		if (use_specular) {
 			vec3 specular = vec3(0.0);
@@ -242,35 +237,23 @@ void sdfgi_process(uint cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal
 				specular = mix(specular, textureLod(sampler2DArray(sdfgi_lightprobe_texture, SAMPLER_LINEAR_CLAMP), pos_uvw, 0.0).rgb, (roughness - 0.5) * 2.0);
 			}
 
-			specular_accum += specular * weight * sdfgi.cascades[cascade].exposure_normalization;
+			specular_accum += specular * weight;
 		}
 	}
 
-	if (diffuse_accum.a > 0.0) {
-		diffuse_accum.rgb /= diffuse_accum.a;
-	}
-
-	diffuse_light = diffuse_accum.rgb;
+	float norm_scale = diffuse_accum.a > 0.0 ? (sdfgi.cascades[cascade].exposure_normalization / diffuse_accum.a) : 0.0;
+	diffuse_light = diffuse_accum.rgb * norm_scale;
 
 	if (use_specular) {
-		if (diffuse_accum.a > 0.0) {
-			specular_accum /= diffuse_accum.a;
-		}
-
-		specular_light = specular_accum;
+		specular_light = specular_accum * norm_scale;
 	}
 
 	{
-		//process blend
-		float blend_from = (float(sdfgi.probe_axis_size - 1) / 2.0) - 2.5;
+		float blend_from = (float(sdfgi.probe_axis_size - 1) * 0.5) - 2.5;
 		float blend_to = blend_from + 2.0;
 
-		vec3 inner_pos = cam_pos * sdfgi.cascades[cascade].to_probe;
-
-		float len = length(inner_pos);
-
-		inner_pos = abs(normalize(inner_pos));
-		len *= max(inner_pos.x, max(inner_pos.y, inner_pos.z));
+		vec3 abs_inner = abs(cam_pos * sdfgi.cascades[cascade].to_probe);
+		float len = max(abs_inner.x, max(abs_inner.y, abs_inner.z));
 
 		if (len >= blend_from) {
 			blend = smoothstep(blend_from, blend_to, len);
