@@ -45,6 +45,18 @@ inline void Array::clear() {
 	ensure_init();
 	impl->clear();
 }
+inline Error Array::resize(int64_t p_new_size) {
+	if (p_new_size < 0) {
+		return ERR_INVALID_PARAMETER;
+	}
+	ensure_init();
+	try {
+		impl->resize(static_cast<size_t>(p_new_size));
+	} catch (const std::bad_alloc &) {
+		return ERR_OUT_OF_MEMORY;
+	}
+	return OK;
+}
 inline void Array::push_back(const Variant &p_val) {
 	ensure_init();
 	impl->push_back(p_val);
@@ -77,7 +89,7 @@ inline bool Array::operator==(const Array &p_o) const {
 }
 
 struct Dictionary::Impl {
-	std::vector<std::pair<Variant, Variant>> items;
+	std::vector<KeyValue<Variant, Variant>> items;
 };
 
 inline Dictionary::Dictionary() :
@@ -102,7 +114,7 @@ inline bool Dictionary::has(const Variant &p_key) const {
 		return false;
 	}
 	for (const auto &kv : impl->items) {
-		if (kv.first == p_key) {
+		if (kv.key == p_key) {
 			return true;
 		}
 	}
@@ -113,8 +125,8 @@ inline Variant Dictionary::get(const Variant &p_key, const Variant &p_default) c
 		return p_default;
 	}
 	for (const auto &kv : impl->items) {
-		if (kv.first == p_key) {
-			return kv.second;
+		if (kv.key == p_key) {
+			return kv.value;
 		}
 	}
 	return p_default;
@@ -128,22 +140,28 @@ inline Array Dictionary::keys() const {
 		return out;
 	}
 	for (const auto &kv : impl->items) {
-		out.push_back(kv.first);
+		out.push_back(kv.key);
 	}
 	return out;
 }
 inline Variant &Dictionary::operator[](const Variant &p_key) {
 	ensure_init();
 	for (auto &kv : impl->items) {
-		if (kv.first == p_key) {
-			return kv.second;
+		if (kv.key == p_key) {
+			return kv.value;
 		}
 	}
 	impl->items.emplace_back(p_key, Variant());
-	return impl->items.back().second;
+	return impl->items.back().value;
 }
 inline Variant Dictionary::operator[](const Variant &p_key) const {
 	return get(p_key, Variant());
+}
+inline const KeyValue<Variant, Variant> *Dictionary::begin() const {
+	return (impl && !impl->items.empty()) ? impl->items.data() : nullptr;
+}
+inline const KeyValue<Variant, Variant> *Dictionary::end() const {
+	return (impl && !impl->items.empty()) ? (impl->items.data() + impl->items.size()) : nullptr;
 }
 inline bool Dictionary::operator==(const Dictionary &p_o) const {
 	if (impl == p_o.impl) {
@@ -153,7 +171,7 @@ inline bool Dictionary::operator==(const Dictionary &p_o) const {
 		return false;
 	}
 	for (const auto &kv : impl->items) {
-		if (!p_o.has(kv.first) || p_o.get(kv.first) != kv.second) {
+		if (!p_o.has(kv.key) || p_o.get(kv.key) != kv.value) {
 			return false;
 		}
 	}

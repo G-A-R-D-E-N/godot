@@ -495,6 +495,19 @@ Error GpakWriter::prepare_blob_bytes(const String &p_virtual_path, std::vector<u
 	return OK;
 }
 
+Error GpakWriter::add_bytes(const String &p_virtual_path, const PackedByteArray &p_data, CompressionMode p_mode) {
+	std::vector<uint8_t> raw;
+	if (!p_data.is_empty()) {
+		raw.assign(p_data.ptr(), p_data.ptr() + static_cast<size_t>(p_data.size()));
+	}
+	PreparedBlob blob;
+	const Error prep_err = prepare_blob_bytes(p_virtual_path, std::move(raw), p_mode, get_zstd_level(), blob);
+	if (prep_err != OK) {
+		return prep_err;
+	}
+	return add_prepared_blob(blob);
+}
+
 Error GpakWriter::add_prepared_blob(const PreparedBlob &p_blob, bool p_has_expected_session, uint64_t p_expected_session_id) {
 	MutexLock lock(mutex);
 	const Error state_err = _ensure_active_chunk_locked(p_has_expected_session, p_expected_session_id);
