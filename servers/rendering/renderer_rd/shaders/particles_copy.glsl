@@ -189,15 +189,14 @@ void main() {
 						angle = particles.data[particle].custom.w;
 					} break;
 				}
-				vec3 axis = normalize(params.sort_direction);
-				float s = sin(angle);
-				float c = cos(angle);
-				float oc = 1.0 - c;
-				mat3 rotated = mat3(
-						oc * axis.x * axis.x + c, oc * axis.x * axis.y - axis.z * s, oc * axis.z * axis.x + axis.y * s,
-						oc * axis.x * axis.y + axis.z * s, oc * axis.y * axis.y + c, oc * axis.y * axis.z - axis.x * s,
-						oc * axis.z * axis.x - axis.y * s, oc * axis.y * axis.z + axis.x * s, oc * axis.z * axis.z + c);
-				vec3 new_up = rotated * params.align_up;
+				vec3 new_up = params.align_up;
+				if (angle != 0.0) {
+					vec3 axis = normalize(params.sort_direction);
+					float s = sin(angle);
+					float c = cos(angle);
+					float oc = 1.0 - c;
+					new_up = params.align_up * c + axis * (dot(axis, params.align_up) * oc) + cross(params.align_up, axis) * s;
+				}
 				mat3 local = mat3(normalize(cross(new_up, params.sort_direction)), new_up, params.sort_direction);
 
 				vec3 len = vec3(
