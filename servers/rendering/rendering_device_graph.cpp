@@ -30,15 +30,7 @@
 
 #include "rendering_device_graph.h"
 #include "servers/rendering/rendering_device_graph_mesh.h"
-
-#if defined(_MSC_VER) && (defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
-#include <xmmintrin.h>
-#define RDG_PREFETCH(ptr) _mm_prefetch(reinterpret_cast<const char *>(ptr), _MM_HINT_T0)
-#elif defined(__GNUC__) || defined(__clang__)
-#define RDG_PREFETCH(ptr) __builtin_prefetch((ptr), 0, 3)
-#else
-#define RDG_PREFETCH(ptr) ((void)0)
-#endif
+#include "servers/rendering/rendering_device_graph_prefetch.h"
 
 #define PRINT_RENDER_GRAPH 0
 #define FORCE_FULL_ACCESS_BITS 0

@@ -587,6 +587,9 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
+	if (VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists()) {
+		pool->unregister_surface(mesh->surfaces[p_surface]->visbuf_meshlet_offset, mesh->surfaces[p_surface]->visbuf_meshlet_count);
+	}
 	mesh->surfaces[p_surface]->visbuf_meshlet_count = 0;
 	mesh->surfaces[p_surface]->visbuf_meshlet_offset = 0;
 }
@@ -604,6 +607,9 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->attribute_buffer, p_offset, data_size, r);
+	if (VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists()) {
+		pool->unregister_surface(mesh->surfaces[p_surface]->visbuf_meshlet_offset, mesh->surfaces[p_surface]->visbuf_meshlet_count);
+	}
 	mesh->surfaces[p_surface]->visbuf_meshlet_count = 0;
 	mesh->surfaces[p_surface]->visbuf_meshlet_offset = 0;
 }

@@ -29,15 +29,7 @@
 /**************************************************************************/
 
 #include "servers/rendering/rendering_device_graph.h"
-
-#if defined(_MSC_VER) && (defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
-#include <xmmintrin.h>
-#define RDG_PREFETCH(ptr) _mm_prefetch(reinterpret_cast<const char *>(ptr), _MM_HINT_T0)
-#elif defined(__GNUC__) || defined(__clang__)
-#define RDG_PREFETCH(ptr) __builtin_prefetch((ptr), 0, 3)
-#else
-#define RDG_PREFETCH(ptr) ((void)0)
-#endif
+#include "servers/rendering/rendering_device_graph_prefetch.h"
 
 static RenderingDeviceGraph::ResourceUsage _merge_buffer_usage(RenderingDeviceGraph::ResourceUsage p_a, RenderingDeviceGraph::ResourceUsage p_b) {
 	bool rw_pair = (p_a == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ && p_b == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE) || (p_a == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE && p_b == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ);
