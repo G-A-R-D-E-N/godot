@@ -1984,6 +1984,9 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		if (p_instance->no_raster_shadow) {
 			idata.flags |= InstanceData::FLAG_NO_RASTER_SHADOW;
 		}
+		if (p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->skeleton.is_valid() || (((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && p_instance->base_data && static_cast<const InstanceGeometryData *>(p_instance->base_data)->material_is_animated)) {
+			idata.flags |= InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW;
+		}
 
 		p_instance->scenario->instance_data.push_back(idata);
 		p_instance->scenario->instance_aabbs.push_back(InstanceBounds(p_instance->transformed_aabb));
@@ -3084,6 +3087,15 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 	bool static_shadow_cache_active = false;
 	bool static_shadow_cache_any_hit = false;
 	query_static_shadow_cache_state(cull_state, static_shadow_cache_active, static_shadow_cache_any_hit);
+	bool all_dir_cascades_cached = (shadow_count == 1 && static_shadow_cache_active && cull_state->shadows[0].cascade_count > 0);
+	if (all_dir_cascades_cached) {
+		for (uint32_t k = 0; k < cull_state->shadows[0].cascade_count; k++) {
+			if (!cull_state->shadows[0].cascades[k].static_cache_hit) {
+				all_dir_cascades_cached = false;
+				break;
+			}
+		}
+	}
 
 	for (uint64_t i = p_from; i < p_to; i++) {
 		bool mesh_visible = false;
@@ -3426,6 +3438,10 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 			const uint32_t shadow_base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
 			if (shadow_count > 0 && ((1 << shadow_base_type) & RSE::INSTANCE_GEOMETRY_MASK) && InstanceData::casts_raster_shadow(idata.flags)) {
+				const bool fast_skip_cached_static = all_dir_cascades_cached &&
+						!(idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) &&
+						idata.visibility_index == -1 && idata.parent_array_index == -1;
+				if (!fast_skip_cached_static) {
 				const bool is_inactive_particle = (shadow_base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(idata.base_rid);
 				const bool vis_ok = !is_inactive_particle && VIS_CHECK;
 				const bool promoted_this_frame = static_shadow_cache_active && !is_inactive_particle && try_promote_settled_dynamic_shadow_caster<InstanceData, InstanceGeometryData>(idata, shadow_base_type, scenario, frame_number, static_shadow_cache_any_hit);
@@ -3436,6 +3452,10 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 					popped_in = sync_static_shadow_visibility_transition<InstanceData, InstanceGeometryData>(idata, scenario, !vis_ok, static_shadow_cache_any_hit, min_cached_split, static_cascade_mask, &idata.instance->static_shadow_cached_cascades);
 				}
 				if (vis_ok) {
+					const bool skip_static_vis_hit = all_dir_cascades_cached && !popped_in && !promoted_this_frame &&
+							!(idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) &&
+							(idata.visibility_index == -1 || !is_range_end_only_visibility(idata.instance));
+					if (!skip_static_vis_hit) {
 					const InstanceBounds &sb = scenario->instance_aabbs[i];
 					const bool range_end_only = (idata.visibility_index != -1) && is_range_end_only_visibility(idata.instance);
 					real_t cam_dist = -1.0;
@@ -3443,7 +3463,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						if (!(LAYER_CHECK & cull_state->shadows[j].caster_mask)) {
 							continue;
 						}
-						const bool always_dynamic = popped_in || promoted_this_frame || is_always_dynamic_directional_shadow_caster<InstanceData, InstanceGeometryData>(idata, shadow_base_type);
+						const bool always_dynamic = popped_in || promoted_this_frame || ((idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) != 0);
 						static const bool dir_dbg = getenv("GARDEN_SHADOW_DEBUG") != nullptr;
 						uint8_t *cached_mask = (j == 0 && !always_dynamic) ? &idata.instance->static_shadow_cached_cascades : nullptr;
 						if (j == 0 && always_dynamic) {
@@ -3488,6 +3508,8 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 							}
 						}
 					}
+					}
+				}
 				}
 			}
 		} else if (unlikely(static_shadow_cache_active && shadow_count > 0 && (idata.visibility_index != -1 || idata.parent_array_index != -1) && !(idata.flags & InstanceData::FLAG_STATIC_SHADOW_VIS_HIDDEN) && InstanceData::casts_raster_shadow(idata.flags) && ((1 << (idata.flags & InstanceData::FLAG_BASE_TYPE_MASK)) & RSE::INSTANCE_GEOMETRY_MASK))) {
@@ -4585,6 +4607,13 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 			}
 
 			geom->material_is_animated = is_animated;
+			if (p_instance->scenario && p_instance->array_index >= 0) {
+				if (is_animated || p_instance->base_type == RSE::INSTANCE_PARTICLES || p_instance->skeleton.is_valid()) {
+					p_instance->scenario->instance_data[p_instance->array_index].flags |= InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW;
+				} else {
+					p_instance->scenario->instance_data[p_instance->array_index].flags &= ~InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW;
+				}
+			}
 			handle_static_shadow_dependency_update<Instance, InstanceData>(p_instance, is_animated, RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
 
 			if (p_instance->instance_uniforms.materials_finish(p_instance->self)) {
