@@ -63,20 +63,20 @@ double lanczos_kernel(double p_x) {
 	return (std::sin(px) / px) * (std::sin(px / LANCZOS_RADIUS) / (px / LANCZOS_RADIUS));
 }
 
-void accumulate_lanczos_row(
-		const ImageConstView &p_src,
-		double p_cx,
-		double p_wy,
-		int p_sy,
-		int p_x0,
-		int p_x1,
-		double p_fx,
-		double r_acc[4],
-		double &r_wsum) {
-	const size_t row_off = static_cast<size_t>(p_sy) * static_cast<size_t>(p_src.width);
+struct LanczosRowArgs {
+	double cx = 0.0;
+	double wy = 0.0;
+	double fx = 1.0;
+	int sy = 0;
+	int x0 = 0;
+	int x1 = 0;
+};
+
+void accumulate_lanczos_row(const ImageConstView &p_src, const LanczosRowArgs &p_row, double r_acc[4], double &r_wsum) {
+	const size_t row_off = static_cast<size_t>(p_row.sy) * static_cast<size_t>(p_src.width);
 	const size_t ch = static_cast<size_t>(p_src.channels);
-	for (int sx = p_x0; sx <= p_x1; sx++) {
-		const double w = lanczos_kernel((static_cast<double>(sx) - p_cx) / p_fx) * p_wy;
+	for (int sx = p_row.x0; sx <= p_row.x1; sx++) {
+		const double w = lanczos_kernel((static_cast<double>(sx) - p_row.cx) / p_row.fx) * p_row.wy;
 		if (w == 0.0) {
 			continue;
 		}
@@ -88,9 +88,9 @@ void accumulate_lanczos_row(
 	}
 }
 
-void sample_lanczos_pixel(const ImageConstView &p_src, const LanczosFilter &p_flt, int p_dx, int p_dy, uint8_t *r_dp) {
-	const double cx = (static_cast<double>(p_dx) + 0.5) * p_flt.sx_scale - 0.5;
-	const double cy = (static_cast<double>(p_dy) + 0.5) * p_flt.sy_scale - 0.5;
+void sample_lanczos_pixel(const ImageConstView &p_src, const LanczosFilter &p_flt, const ImageMutView &p_dst, int p_idx_xy[2]) {
+	const double cx = (static_cast<double>(p_idx_xy[0]) + 0.5) * p_flt.sx_scale - 0.5;
+	const double cy = (static_cast<double>(p_idx_xy[1]) + 0.5) * p_flt.sy_scale - 0.5;
 	const int x0 = std::max(0, static_cast<int>(std::floor(cx)) - p_flt.rx);
 	const int x1 = std::min(p_src.width - 1, static_cast<int>(std::floor(cx)) + p_flt.rx);
 	const int y0 = std::max(0, static_cast<int>(std::floor(cy)) - p_flt.ry);
@@ -100,12 +100,14 @@ void sample_lanczos_pixel(const ImageConstView &p_src, const LanczosFilter &p_fl
 	for (int sy = y0; sy <= y1; sy++) {
 		const double wy = lanczos_kernel((static_cast<double>(sy) - cy) / p_flt.fy);
 		if (wy != 0.0) {
-			accumulate_lanczos_row(p_src, cx, wy, sy, x0, x1, p_flt.fx, acc, wsum);
+			accumulate_lanczos_row(p_src, { cx, wy, p_flt.fx, sy, x0, x1 }, acc, wsum);
 		}
 	}
+	const size_t ch = static_cast<size_t>(p_src.channels);
+	uint8_t *dp = p_dst.data + (static_cast<size_t>(p_idx_xy[1]) * static_cast<size_t>(p_dst.width) + static_cast<size_t>(p_idx_xy[0])) * ch;
 	const double inv = (wsum != 0.0) ? (1.0 / wsum) : 0.0;
 	for (int c = 0; c < p_src.channels; c++) {
-		r_dp[c] = static_cast<uint8_t>(std::lround(std::max(0.0, std::min(255.0, acc[c] * inv))));
+		dp[c] = static_cast<uint8_t>(std::lround(std::max(0.0, std::min(255.0, acc[c] * inv))));
 	}
 }
 
@@ -130,11 +132,10 @@ void resample_lanczos(const ImageConstView &p_src, const ImageMutView &p_dst) {
 	flt.fy = std::max(1.0, flt.sy_scale);
 	flt.rx = static_cast<int>(std::ceil(LANCZOS_RADIUS * flt.fx));
 	flt.ry = static_cast<int>(std::ceil(LANCZOS_RADIUS * flt.fy));
-	const size_t ch = static_cast<size_t>(p_src.channels);
 	for (int y = 0; y < p_dst.height; y++) {
-		const size_t drow = static_cast<size_t>(y) * static_cast<size_t>(p_dst.width);
 		for (int x = 0; x < p_dst.width; x++) {
-			sample_lanczos_pixel(p_src, flt, x, y, p_dst.data + (drow + static_cast<size_t>(x)) * ch);
+			int xy[2] = { x, y };
+			sample_lanczos_pixel(p_src, flt, p_dst, xy);
 		}
 	}
 }

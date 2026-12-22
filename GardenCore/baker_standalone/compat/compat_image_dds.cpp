@@ -218,20 +218,20 @@ bool map_dds_fourcc(const uint8_t p_cc[4], uint32_t &r_dxgi) {
 	return false;
 }
 
-void blit_tile_4x4(const uint8_t p_tile[64], uint8_t *p_dst, int p_w, int p_h, int p_bx, int p_by) {
-	const int y_end = std::min(4, p_h - p_by * 4);
-	const int x_end = std::min(4, p_w - p_bx * 4);
+void blit_tile_4x4(const uint8_t p_tile[64], const GardenImageCompat::ImageMutView &p_dst, int p_bx, int p_by) {
+	const int y_end = std::min(4, p_dst.height - p_by * 4);
+	const int x_end = std::min(4, p_dst.width - p_bx * 4);
 	for (int py = 0; py < y_end; py++) {
-		const size_t row = static_cast<size_t>(p_by * 4 + py) * static_cast<size_t>(p_w);
+		const size_t row = static_cast<size_t>(p_by * 4 + py) * static_cast<size_t>(p_dst.width);
 		for (int px = 0; px < x_end; px++) {
-			std::memcpy(p_dst + (row + static_cast<size_t>(p_bx * 4 + px)) * 4u, p_tile + (py * 4 + px) * 4u, 4u);
+			std::memcpy(p_dst.data + (row + static_cast<size_t>(p_bx * 4 + px)) * 4u, p_tile + (py * 4 + px) * 4u, 4u);
 		}
 	}
 }
 
-bool decode_bc_level(Image::Format p_fmt, const uint8_t *p_src, uint8_t *p_dst, int p_w, int p_h) {
-	const int bx_count = std::max(1, (p_w + 3) >> 2);
-	const int by_count = std::max(1, (p_h + 3) >> 2);
+bool decode_bc_level(Image::Format p_fmt, const uint8_t *p_src, const GardenImageCompat::ImageMutView &p_dst) {
+	const int bx_count = std::max(1, (p_dst.width + 3) >> 2);
+	const int by_count = std::max(1, (p_dst.height + 3) >> 2);
 	const int block_bytes = (p_fmt == Image::FORMAT_DXT1 || p_fmt == Image::FORMAT_RGTC_R) ? 8 : 16;
 	uint8_t tile[64];
 	for (int by = 0; by < by_count; by++) {
@@ -240,7 +240,7 @@ bool decode_bc_level(Image::Format p_fmt, const uint8_t *p_src, uint8_t *p_dst, 
 			if (!GardenImageCompat::decode_bc_block(p_fmt, blk, tile)) {
 				return false;
 			}
-			blit_tile_4x4(tile, p_dst, p_w, p_h, bx, by);
+			blit_tile_4x4(tile, p_dst, bx, by);
 		}
 	}
 	return true;
@@ -394,7 +394,7 @@ Error Image::decompress() {
 	uint64_t src_off = 0;
 	uint64_t dst_off = 0;
 	while (true) {
-		if (!decode_bc_level(format, src + src_off, dst + dst_off, w, h)) {
+		if (!decode_bc_level(format, src + src_off, { dst + dst_off, w, h, 4 })) {
 			return ERR_UNAVAILABLE;
 		}
 		if (!mipmaps || (w == 1 && h == 1)) {
