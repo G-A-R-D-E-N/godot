@@ -64,11 +64,11 @@ bool expect_err(int32_t p_rc, const std::string &p_out, const char *p_needle, co
 bool test_invalid_inputs() {
 	int32_t rc = 0;
 	const std::string s0 = call_api(garden_baker_hair_scalp_cap_v1, nullptr, rc);
-	if (!expect_err(rc, s0, "\"error\":", "inv_scalp_cap")) {
+	if (!expect_err(rc, s0, "\"error_message\":", "inv_scalp_cap")) {
 		return false;
 	}
 	const std::string s1 = call_api(garden_baker_hair_skin_project_v1, "{}", rc);
-	if (!expect_err(rc, s1, "\"error\":", "inv_hair_skin_has_error")) {
+	if (!expect_err(rc, s1, "\"error_message\":", "inv_hair_skin_has_error")) {
 		return false;
 	}
 	const std::string s2 = call_api(garden_baker_skin_scatter_v1, "{}", rc);
@@ -76,11 +76,11 @@ bool test_invalid_inputs() {
 		return false;
 	}
 	const std::string s3 = call_api(garden_baker_skin_weld_v1, "{}", rc);
-	if (!expect_err(rc, s3, "\"error\":", "inv_skin_weld")) {
+	if (!expect_err(rc, s3, "\"error_message\":", "inv_skin_weld")) {
 		return false;
 	}
 	const std::string s4 = call_api(garden_baker_cloth_bake_v1, "{}", rc);
-	if (!expect_err(rc, s4, "\"error\":", "inv_cloth_empty")) {
+	if (!expect_err(rc, s4, "\"error_message\":", "inv_cloth_empty")) {
 		return false;
 	}
 	const std::string s5 = call_api(garden_baker_cloth_bake_v1, "{\"chains\":[{}]}", rc);
@@ -167,7 +167,7 @@ bool test_cloth_and_pack() {
 			"\",\"rig_stamp\":\"bad\",\"sidecar_stamp_path\":\"" + stamp_path.generic_string() +
 			"\",\"entries\":[{\"virtual_path\":\"rigs/missing.tscn\",\"source_path\":\"/no/such/file.tscn\"}]}";
 	const std::string bpo = call_api(garden_baker_pack_rig_gpak_v1, bad_pack.c_str(), rc);
-	if (!expect_err(rc, bpo, "\"error\":", "bad_pack_fails") || fs::exists(stamp_path)) {
+	if (!expect_err(rc, bpo, "\"error_message\":", "bad_pack_fails") || fs::exists(stamp_path)) {
 		std::fprintf(stderr, "FAIL [sidecar_not_written_on_fail]: exists=%d\n", int(fs::exists(stamp_path)));
 		fs::remove(stamp_path);
 		return false;
