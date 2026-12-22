@@ -71,6 +71,7 @@ private:
 	bool material_epoch_changed = true;
 
 	LocalVector<RID> texture_rids;
+	LocalVector<uint32_t> free_texture_slots;
 	HashMap<RID, uint32_t> texture_to_slot;
 
 	uint32_t uploaded_materials = 0;
