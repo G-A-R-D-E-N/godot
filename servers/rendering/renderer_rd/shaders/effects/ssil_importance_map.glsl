@@ -58,20 +58,14 @@ void main() {
 	// importance map stuff
 	uvec2 base_position = ssC * 2;
 
-	float avg = 0.0;
+	vec3 luma_w = vec3(0.2125, 0.7154, 0.0721) * params.intensity;
 	float minV = 1.0;
 	float maxV = 0.0;
 	for (int i = 0; i < 4; i++) {
-		vec3 value_a = texelFetch(source_texture, ivec3(base_position, i), 0).rgb * params.intensity;
-		vec3 value_b = texelFetch(source_texture, ivec3(base_position, i) + ivec3(0, 1, 0), 0).rgb * params.intensity;
-		vec3 value_c = texelFetch(source_texture, ivec3(base_position, i) + ivec3(1, 0, 0), 0).rgb * params.intensity;
-		vec3 value_d = texelFetch(source_texture, ivec3(base_position, i) + ivec3(1, 1, 0), 0).rgb * params.intensity;
-
-		// Calculate luminance (black and white value)
-		float a = dot(value_a, vec3(0.2125, 0.7154, 0.0721));
-		float b = dot(value_b, vec3(0.2125, 0.7154, 0.0721));
-		float c = dot(value_c, vec3(0.2125, 0.7154, 0.0721));
-		float d = dot(value_d, vec3(0.2125, 0.7154, 0.0721));
+		float a = dot(texelFetch(source_texture, ivec3(base_position, i), 0).rgb, luma_w);
+		float b = dot(texelFetch(source_texture, ivec3(base_position, i) + ivec3(0, 1, 0), 0).rgb, luma_w);
+		float c = dot(texelFetch(source_texture, ivec3(base_position, i) + ivec3(1, 0, 0), 0).rgb, luma_w);
+		float d = dot(texelFetch(source_texture, ivec3(base_position, i) + ivec3(1, 1, 0), 0).rgb, luma_w);
 
 		maxV = max(maxV, max(max(a, b), max(c, d)));
 		minV = min(minV, min(min(a, b), min(c, d)));
@@ -84,8 +78,6 @@ void main() {
 
 #ifdef PROCESS_MAPA
 	vec2 uv = (vec2(ssC) + 0.5) * params.half_screen_pixel_size * 2.0;
-
-	float center = textureLod(source_importance, uv, 0.0).x;
 
 	vec2 half_pixel = params.half_screen_pixel_size;
 
@@ -102,8 +94,6 @@ void main() {
 
 #ifdef PROCESS_MAPB
 	vec2 uv = (vec2(ssC) + 0.5f) * params.half_screen_pixel_size * 2.0;
-
-	float center = textureLod(source_importance, uv, 0.0).x;
 
 	vec2 half_pixel = params.half_screen_pixel_size;
 
