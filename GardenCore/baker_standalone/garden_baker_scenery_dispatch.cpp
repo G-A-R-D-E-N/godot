@@ -126,8 +126,8 @@ Dictionary run_decimate(const Dictionary &p_spec) {
 		double(sd.get("fold_weight", 0.0)),
 		double(sd.get("fold_dot", 0.0)),
 		double(sd.get("min_facing", 0.0)),
-		double(sd.get("weld_fraction", 0.0)),
-		double(sd.get("weld_metres", 0.0)),
+		double(sd.get("weld_fraction", 0.00001)),
+		double(sd.get("weld_metres", 0.00001)),
 		int(sd.get("max_refills", 0)),
 	};
 	GardenSceneryKernels::DecimatorLevels levels;

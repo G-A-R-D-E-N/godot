@@ -28,6 +28,7 @@ _garden_baker_add_world_gaps_sources(
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_world_extras_dispatch.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_ao_dispatch.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_world_media_dispatch.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_world_batch_io.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_world_batch_writer.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_scenery_dispatch.cpp"
 	"${CMAKE_CURRENT_SOURCE_DIR}/garden_baker_navmesh_parse.cpp"
