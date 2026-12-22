@@ -166,15 +166,16 @@ vec4 fog_process(vec3 view, vec3 sky_color) {
 	vec3 fog_color = mix(sky_scene_data.fog_light_color, sky_color, sky_scene_data.fog_aerial_perspective);
 
 	if (sky_scene_data.fog_sun_scatter > 0.001) {
-		vec4 sun_scatter = vec4(0.0);
-		float sun_total = 0.0;
+		float scatter_scale = M_PI * sky_scene_data.fog_sun_scatter;
 		for (uint i = 0; i < sky_scene_data.directional_light_count; i++) {
 			vec3 light_color = directional_lights.data[i].color_size.xyz * directional_lights.data[i].direction_energy.w;
 			if (directional_lights.data[i].cloud_shadow.z > 0.0) {
 				light_color *= mix(1.0, pow(max(textureLod(sampler2D(cloud_shadow_textures[i], SAMPLER_LINEAR_WITH_MIPMAPS_REPEAT), directional_lights.data[i].cloud_shadow.xy, 0.0).r, 0.0), directional_lights.data[i].cloud_shadow.w), directional_lights.data[i].cloud_shadow.z);
 			}
-			float light_amount = pow(max(dot(view, directional_lights.data[i].direction_energy.xyz), 0.0), 8.0) * M_PI;
-			fog_color += light_color * light_amount * sky_scene_data.fog_sun_scatter;
+			float s = max(dot(view, directional_lights.data[i].direction_energy.xyz), 0.0);
+			s *= s;
+			s *= s;
+			fog_color += light_color * (s * s * scatter_scale);
 		}
 	}
 
@@ -237,7 +238,7 @@ void main() {
 		panorama_coords.x += M_PI * 2.0;
 	}
 
-	panorama_coords /= vec2(M_PI * 2.0, M_PI);
+	panorama_coords *= vec2(1.0 / (M_PI * 2.0), 1.0 / M_PI);
 
 	vec3 color = vec3(0.0, 0.0, 0.0);
 	float alpha = 1.0; // Only available to subpasses
@@ -288,11 +289,13 @@ void main() {
 
 	bool water_owns_fog = false;
 #if !defined(USE_CUBEMAP_PASS) && !defined(USE_HALF_RES_PASS) && !defined(USE_QUARTER_RES_PASS)
+	if (sky_scene_data.fog_enabled || sky_scene_data.volumetric_fog_enabled) {
 #ifdef USE_MULTIVIEW
-	water_owns_fog = textureLod(sampler2DArray(water_fog_mask, SAMPLER_NEAREST_CLAMP), vec3(uv, ViewIndex), 0.0).r > 0.5;
+		water_owns_fog = textureLod(sampler2DArray(water_fog_mask, SAMPLER_NEAREST_CLAMP), vec3(uv, ViewIndex), 0.0).r > 0.5;
 #else
-	water_owns_fog = textureLod(sampler2DArray(water_fog_mask, SAMPLER_NEAREST_CLAMP), vec3(uv, 0.0), 0.0).r > 0.5;
+		water_owns_fog = textureLod(sampler2DArray(water_fog_mask, SAMPLER_NEAREST_CLAMP), vec3(uv, 0.0), 0.0).r > 0.5;
 #endif
+	}
 #endif
 	if (sky_scene_data.fog_enabled && !water_owns_fog) {
 		vec4 fog = fog_process(cube_normal, frag_color.rgb);
