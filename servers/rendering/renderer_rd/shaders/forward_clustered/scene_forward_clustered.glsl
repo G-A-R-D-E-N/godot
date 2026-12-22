@@ -2764,127 +2764,123 @@ void fragment_shader(in SceneData scene_data) {
 			ssil.rgb = max(ssil.rgb, vec3(0.0));
 			ambient_occlusion = min(ambient_ao, mix(1.0 - ssil.a, 1.0, ambient_source.y));
 		}
-		vec3 policy_ambient_light = ambient_light;
+		const bool lighting_sources = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES);
+		const bool reflect_spec_occ = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SPECULAR_OCCLUSION);
+		const bool use_bent_normals = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS);
+		const float final_ao = lighting_sources ? ambient_occlusion : ambient_ao;
+#if !defined(BENT_NORMAL_MAP_USED) && !defined(SPECULAR_OCCLUSION_COMBINED) && !defined(SPECULAR_OCCLUSION_DISABLED)
+		vec3 spec_occ_ambient_light = ambient_light;
+#endif
 #ifdef MULTI_BOUNCE_OCCLUSION_ENABLED
-		// Apply multi-bounce ambient-occlusion approximation to ambient light:
-		// https://blog.selfshadow.com/publications/s2016-shading-course/activision/s2016_pbs_activision_occlusion.pdf#page=78
 		{
 			vec3 a = vec3(2.0404) * albedo - vec3(0.3324);
 			vec3 b = vec3(-4.7951) * albedo + vec3(0.6417);
 			vec3 c = vec3(2.7552) * albedo + vec3(0.6903);
-			vec3 x = vec3(ambient_ao);
-			vec3 bounce_occlusion = max(x, ((x * a + b) * x + c) * x);
-			ambient_light *= bounce_occlusion;
-			x = vec3(ambient_occlusion);
-			policy_ambient_light *= max(x, ((x * a + b) * x + c) * x);
-		}
-#else // MULTI_BOUNCE_OCCLUSION_ENABLED
-		ambient_light *= ambient_ao;
-		policy_ambient_light *= ambient_occlusion;
-#endif // MULTI_BOUNCE_OCCLUSION_ENABLED
-		const vec3 pre_occlusion_specular = indirect_specular_light;
-#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-		const vec3 pre_occlusion_cc_specular = cc_specular_light;
-#endif
-#if !defined(SPECULAR_OCCLUSION_DISABLED) || defined(SPECULAR_OCCLUSION_COMBINED)
-#ifdef BENT_NORMAL_MAP_USED
-		// Apply cone to cone intersection with cosine weighted assumption:
-		// https://blog.selfshadow.com/publications/s2016-shading-course/activision/s2016_pbs_activision_occlusion.pdf
-		// Intersection between the spherical caps of the visibility and specular cone.
-		// Based on Christopher Oat and Pedro V. Sander's "Ambient aperture lighting":
-		// https://advances.realtimerendering.com/s2006/Chapter8-Ambient_Aperture_Lighting.pdf
-		float specular_occlusion = specular_occlusion_cone(specular_ao, roughness, bent_normal_vector, reflect(-view, normal));
-		indirect_specular_light -= ibl_specular_light * ibl_probe_share * (1.0 - specular_occlusion);
-		reflection_debug.w = specular_occlusion;
-#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-#ifdef INDIRECT_COAT_NORMAL_ACTIVE
-		cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - (cc_custom ? specular_occlusion_cone(specular_ao, indirect_coat_roughness, bent_normal_vector, reflect(-view, cc_normal)) : specular_occlusion));
-#else
-		cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - specular_occlusion);
-#endif
-#endif
-#else // BENT_NORMAL_MAP_USED
-#ifdef SPECULAR_OCCLUSION_COMBINED
-		float specular_occlusion = specular_occlusion_lagarde(clamp(dot(normal, view), 0.0, 1.0), specular_ao, roughness * roughness);
-#else
-		float specular_occlusion = (ambient_light.r * 0.3 + ambient_light.g * 0.59 + ambient_light.b * 0.11) * 2.0; // Luminance of ambient light.
-		specular_occlusion = min(specular_occlusion * 4.0, 1.0); // This multiplication preserves speculars on bright areas.
-
-		float reflective_f = (1.0 - roughness) * metallic;
-		// 10.0 is a magic number, it gives the intended effect in most scenarios.
-		// Low enough for occlusion, high enough for reaction to lights and shadows.
-		specular_occlusion = max(min(reflective_f * specular_occlusion * 10.0, 1.0), specular_occlusion);
-		specular_occlusion = bool(scene_data.flags & SCENE_DATA_FLAGS_USE_PHYSICAL_LIGHT_UNITS) && bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES) ? 1.0 : specular_occlusion;
-#endif
-#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-		float cc_specular_occlusion = specular_occlusion;
-#ifdef SPECULAR_OCCLUSION_COMBINED
-		if (has_coat) {
-			cc_specular_occlusion = specular_occlusion_lagarde(clamp(dot(CLEARCOAT_NORMAL, view), 0.0, 1.0), specular_ao, indirect_coat_roughness * indirect_coat_roughness);
-		}
-#endif
-#endif
-		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS)) {
-#ifdef USE_MULTIVIEW
-			vec3 occlusion_bent_normal = textureLod(sampler2DArray(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0).xyz * 2.0 - 1.0;
-#else
-			vec3 occlusion_bent_normal = textureLod(sampler2D(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0).xyz * 2.0 - 1.0;
-#endif
-			occlusion_bent_normal = dot(occlusion_bent_normal, occlusion_bent_normal) > 0.0 ? normalize(occlusion_bent_normal) : normal;
-			specular_occlusion = specular_occlusion_cone(specular_ao, roughness, occlusion_bent_normal, reflect(-view, normal));
-#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-			if (has_coat) {
-#ifdef SPECULAR_OCCLUSION_COMBINED
-				cc_specular_occlusion = specular_occlusion_cone(specular_ao, indirect_coat_roughness, occlusion_bent_normal, reflect(-view, CLEARCOAT_NORMAL));
-#else
-				cc_specular_occlusion = specular_occlusion;
-#ifdef INDIRECT_COAT_NORMAL_ACTIVE
-				if (cc_custom) {
-					cc_specular_occlusion = specular_occlusion_cone(specular_ao, indirect_coat_roughness, occlusion_bent_normal, reflect(-view, cc_normal));
-				}
-#endif
-#endif
+			vec3 x = vec3(final_ao);
+			ambient_light *= max(x, ((x * a + b) * x + c) * x);
+#if !defined(BENT_NORMAL_MAP_USED) && !defined(SPECULAR_OCCLUSION_COMBINED) && !defined(SPECULAR_OCCLUSION_DISABLED)
+			if (reflect_spec_occ && !use_bent_normals && !(bool(scene_data.flags & SCENE_DATA_FLAGS_USE_PHYSICAL_LIGHT_UNITS) && lighting_sources)) {
+				vec3 x0 = vec3(ambient_ao);
+				spec_occ_ambient_light *= max(x0, ((x0 * a + b) * x0 + c) * x0);
 			}
 #endif
 		}
-		indirect_specular_light -= ibl_specular_light * ibl_probe_share * (1.0 - specular_occlusion);
-		reflection_debug.w = specular_occlusion;
+#else
+#if !defined(BENT_NORMAL_MAP_USED) && !defined(SPECULAR_OCCLUSION_COMBINED) && !defined(SPECULAR_OCCLUSION_DISABLED)
+		spec_occ_ambient_light *= ambient_ao;
+#endif
+		ambient_light *= final_ao;
+#endif
+#if !defined(SPECULAR_OCCLUSION_DISABLED) || defined(SPECULAR_OCCLUSION_COMBINED)
+		if (reflect_spec_occ) {
+#ifdef BENT_NORMAL_MAP_USED
+			float specular_occlusion = specular_occlusion_cone(specular_ao, roughness, bent_normal_vector, reflect(-view, normal));
+			indirect_specular_light -= ibl_specular_light * ibl_probe_share * (1.0 - specular_occlusion);
+			if (sc_debug_lighting_component() != 0u) {
+				reflection_debug.w = specular_occlusion;
+			}
 #if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-		if (has_coat) {
-#ifdef SPECULAR_OCCLUSION_COMBINED
-			cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - cc_specular_occlusion);
-#elif defined(INDIRECT_COAT_NORMAL_ACTIVE)
-			cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - cc_specular_occlusion);
+#ifdef INDIRECT_COAT_NORMAL_ACTIVE
+			cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - (cc_custom ? specular_occlusion_cone(specular_ao, indirect_coat_roughness, bent_normal_vector, reflect(-view, cc_normal)) : specular_occlusion));
 #else
 			cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - specular_occlusion);
 #endif
-		}
 #endif
-#endif // BENT_NORMAL_MAP_USED
-#endif // SPECULAR_OCCLUSION_DISABLED
-		if (!bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SPECULAR_OCCLUSION)) {
-			indirect_specular_light = pre_occlusion_specular;
+#else // BENT_NORMAL_MAP_USED
+			float specular_occlusion;
 #if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
-			cc_specular_light = pre_occlusion_cc_specular;
+			float cc_specular_occlusion;
 #endif
-			reflection_debug.w = 1.0;
+			if (use_bent_normals) {
+#ifdef USE_MULTIVIEW
+				vec3 occlusion_bent_normal = textureLod(sampler2DArray(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0).xyz * 2.0 - 1.0;
+#else
+				vec3 occlusion_bent_normal = textureLod(sampler2D(gtao_bent_normal_buffer, SAMPLER_LINEAR_CLAMP), screen_uv, 0.0).xyz * 2.0 - 1.0;
+#endif
+				occlusion_bent_normal = dot(occlusion_bent_normal, occlusion_bent_normal) > 0.0 ? normalize(occlusion_bent_normal) : normal;
+				specular_occlusion = specular_occlusion_cone(specular_ao, roughness, occlusion_bent_normal, reflect(-view, normal));
+#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
+				cc_specular_occlusion = specular_occlusion;
+				if (has_coat) {
+#ifdef SPECULAR_OCCLUSION_COMBINED
+					cc_specular_occlusion = specular_occlusion_cone(specular_ao, indirect_coat_roughness, occlusion_bent_normal, reflect(-view, CLEARCOAT_NORMAL));
+#elif defined(INDIRECT_COAT_NORMAL_ACTIVE)
+					if (cc_custom) {
+						cc_specular_occlusion = specular_occlusion_cone(specular_ao, indirect_coat_roughness, occlusion_bent_normal, reflect(-view, cc_normal));
+					}
+#endif
+				}
+#endif
+			} else {
+#ifdef SPECULAR_OCCLUSION_COMBINED
+				specular_occlusion = specular_occlusion_lagarde(clamp(dot(normal, view), 0.0, 1.0), specular_ao, roughness * roughness);
+#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
+				cc_specular_occlusion = has_coat ? specular_occlusion_lagarde(clamp(dot(CLEARCOAT_NORMAL, view), 0.0, 1.0), specular_ao, indirect_coat_roughness * indirect_coat_roughness) : specular_occlusion;
+#endif
+#else
+				if (bool(scene_data.flags & SCENE_DATA_FLAGS_USE_PHYSICAL_LIGHT_UNITS) && lighting_sources) {
+					specular_occlusion = 1.0;
+				} else {
+					specular_occlusion = (spec_occ_ambient_light.r * 0.3 + spec_occ_ambient_light.g * 0.59 + spec_occ_ambient_light.b * 0.11) * 2.0;
+					specular_occlusion = min(specular_occlusion * 4.0, 1.0);
+					float reflective_f = (1.0 - roughness) * metallic;
+					specular_occlusion = max(min(reflective_f * specular_occlusion * 10.0, 1.0), specular_occlusion);
+				}
+#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
+				cc_specular_occlusion = specular_occlusion;
+#endif
+#endif
+			}
+			indirect_specular_light -= ibl_specular_light * ibl_probe_share * (1.0 - specular_occlusion);
+			if (sc_debug_lighting_component() != 0u) {
+				reflection_debug.w = specular_occlusion;
+			}
+#if defined(INDIRECT_COAT_USED) && !defined(AMBIENT_LIGHT_DISABLED)
+			if (has_coat) {
+#if defined(SPECULAR_OCCLUSION_COMBINED) || defined(INDIRECT_COAT_NORMAL_ACTIVE)
+				cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - cc_specular_occlusion);
+#else
+				cc_specular_light -= cc_ibl_specular_light * cc_ibl_probe_share * (1.0 - specular_occlusion);
+#endif
+			}
+#endif
+#endif
 		}
+#endif
 #ifdef INDIRECT_DIFFUSE_WEIGHT_USED
 		vec3 ambient_weight = indirect_diffuse_weight * (1.0 - decal_coverage) + (albedo.rgb - decal_base_albedo * (1.0 - decal_coverage)) * (1.0 - metallic);
 #else
 		vec3 ambient_weight = albedo.rgb;
 #endif
-		const bool lighting_sources = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES);
-		if (lighting_sources) {
-			ambient_light = policy_ambient_light;
-		}
 		ambient_light *= ambient_weight;
 
 		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL)) {
 			ambient_light *= lighting_sources ? 1.0 : mix(1.0 - ssil.a, 1.0, ambient_source.y);
 			ambient_light += ssil.rgb * ambient_weight;
-			float ssil_share = dot(ssil.rgb * ambient_weight, vec3(0.2126, 0.7152, 0.0722)) / max(dot(ambient_light, vec3(0.2126, 0.7152, 0.0722)), 1e-6);
-			ambient_source = ambient_source * (1.0 - ssil_share) + vec4(0.0, 0.0, 0.0, ssil_share);
+			if (sc_debug_lighting_component() != 0u) {
+				float ssil_share = dot(ssil.rgb * ambient_weight, vec3(0.2126, 0.7152, 0.0722)) / max(dot(ambient_light, vec3(0.2126, 0.7152, 0.0722)), 1e-6);
+				ambient_source = ambient_source * (1.0 - ssil_share) + vec4(0.0, 0.0, 0.0, ssil_share);
+			}
 		}
 
 #ifdef MODE_REFLECTION_SOURCE
@@ -2894,7 +2890,9 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 #endif
 
-		reflection_debug.xyz = specular_source.xyz;
+		if (sc_debug_lighting_component() != 0u) {
+			reflection_debug.xyz = specular_source.xyz;
+		}
 
 		//process ssr
 		const bool transparent_ssr = bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_TRANSPARENT_SSR);
@@ -2926,8 +2924,7 @@ void fragment_shader(in SceneData scene_data) {
 
 				if (resolve_ssr) {
 					const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
-					ssr.rgb /= max(1.0 - dot(ssr.rgb, rec709_luminance_weights), 1e-4);
-					ssr.rgb /= implementation_data.ss_exposure / max(texelFetch(sampler2D(ss_exposure_texture, SAMPLER_NEAREST_CLAMP), ivec2(0, 0), 0).r, 1e-6);
+					ssr.rgb *= max(texelFetch(sampler2D(ss_exposure_texture, SAMPLER_NEAREST_CLAMP), ivec2(0, 0), 0).r, 1e-6) / (max(1.0 - dot(ssr.rgb, rec709_luminance_weights), 1e-4) * implementation_data.ss_exposure);
 				}
 			}
 
@@ -3096,12 +3093,10 @@ void fragment_shader(in SceneData scene_data) {
 					float depth_z = -vertex.z;
 					vec3 light_dir = directional_lights.data[i].direction;
 					vec3 base_normal_bias = geo_normal * (1.0 - max(0.0, dot(light_dir, -geo_normal)));
+					base_normal_bias -= light_dir * dot(light_dir, base_normal_bias);
 
 #define BIAS_FUNC(m_var, m_idx) \
-	m_var.xyz += light_dir * directional_lights.data[i].shadow_bias[m_idx]; \
-	vec3 normal_bias = base_normal_bias * directional_lights.data[i].shadow_normal_bias[m_idx]; \
-	normal_bias -= light_dir * dot(light_dir, normal_bias); \
-	m_var.xyz += normal_bias;
+	m_var.xyz += light_dir * directional_lights.data[i].shadow_bias[m_idx] + base_normal_bias * directional_lights.data[i].shadow_normal_bias[m_idx];
 
 					//version with soft shadows, more expensive
 					if (sc_use_directional_soft_shadows() && directional_lights.data[i].softshadow_angle > 0) {
@@ -3452,9 +3447,9 @@ void fragment_shader(in SceneData scene_data) {
 			float shadow = 1.0;
 #if !defined(SHADOWS_DISABLED) && !defined(DIRECTIONAL_SHADOWS_DISABLED)
 			if (i < 4) {
-				shadow = float(shadow0 >> (i * 8u) & 0xFFu) / 255.0;
+				shadow = float(shadow0 >> (i * 8u) & 0xFFu) * (1.0 / 255.0);
 			} else {
-				shadow = float(shadow1 >> ((i - 4u) * 8u) & 0xFFu) / 255.0;
+				shadow = float(shadow1 >> ((i - 4u) * 8u) & 0xFFu) * (1.0 / 255.0);
 			}
 
 			shadow = mix(1.0, shadow, directional_lights.data[i].shadow_opacity);
@@ -3482,7 +3477,7 @@ void fragment_shader(in SceneData scene_data) {
 
 			float size_A = sc_use_directional_soft_shadows() ? directional_lights.data[i].size : 0.0;
 
-			light_compute(normal, directional_lights.data[i].direction, normalize(view), size_A,
+			light_compute(normal, directional_lights.data[i].direction, view, size_A,
 #ifndef DEBUG_DRAW_PSSM_SPLITS
 					directional_lights.data[i].color * directional_lights.data[i].energy,
 #else
