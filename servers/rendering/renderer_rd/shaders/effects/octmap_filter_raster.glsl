@@ -110,7 +110,7 @@ void main() {
 		const int otherAxis0 = 1 - (axis & 1) - (axis >> 1);
 		const int otherAxis1 = 2 - (axis >> 1);
 		const float lowerBound = 0.57735; // 1 / sqrt(3), magnitude for each component on a vector where all the components are equal.
-		float frameweight = (max(adir[otherAxis0], adir[otherAxis1]) - lowerBound) / (1.0 - lowerBound);
+		float frameweight = (max(adir[otherAxis0], adir[otherAxis1]) - lowerBound) * (1.0 / (1.0 - lowerBound));
 		if (frameweight > 0.0) {
 			// determine frame
 			vec3 UpVector;
@@ -135,8 +135,9 @@ void main() {
 			float Nz = adir[axis];
 
 			float NmaxXY = max(abs(Ny), abs(Nx));
-			Nx /= NmaxXY;
-			Ny /= NmaxXY;
+			float inv_nmax = 1.0 / NmaxXY;
+			Nx *= inv_nmax;
+			Ny *= inv_nmax;
 
 			float theta;
 			if (Ny < Nx) {
@@ -166,6 +167,7 @@ void main() {
 			float phi2 = phi * phi;
 
 			// Sample.
+			vec4 axis_color = vec4(0.0);
 			for (int iSuperTap = 0; iSuperTap < NUM_TAPS / 4; iSuperTap++) {
 				const int index = (NUM_TAPS / 4) * axis + iSuperTap;
 
@@ -207,17 +209,16 @@ void main() {
 					float sample_weight = coeffsWeight[iSubTap];
 #endif
 
-					sample_weight *= frameweight;
-
 					// Sample Octmap.
 					vec2 sample_uv = vec3_to_oct_with_border(normalize(sample_dir), params.border_size);
-					color.rgb += textureLod(source_octmap, sample_uv, sample_level).rgb * sample_weight;
-					color.a += sample_weight;
+					axis_color.rgb += textureLod(source_octmap, sample_uv, sample_level).rgb * sample_weight;
+					axis_color.a += sample_weight;
 				}
 			}
+			color += axis_color * frameweight;
 		}
 	}
 
 	// Write out the result.
-	frag_color = vec4(max(vec3(0.0), color.rgb / color.a), 1.0);
+	frag_color = vec4(max(vec3(0.0), color.rgb * (1.0 / color.a)), 1.0);
 }
