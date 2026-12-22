@@ -237,7 +237,7 @@ inline bool all_directional_shadows_cached(const RenderDataT *p_render_data) {
 }
 
 struct StaticShadowInvalidationLog {
-	static constexpr uint32_t RING_SIZE = 2048;
+	static constexpr uint32_t RING_SIZE = 16384;
 
 	struct Entry {
 		uint64_t version = 0;
@@ -369,9 +369,6 @@ inline bool is_range_end_only_visibility(const InstanceT *p_instance) {
 
 template <typename InstanceDataT, typename InstanceT>
 inline void invalidate_static_shadow_on_visibility_range_flip(const InstanceT *p_instance, bool p_was_range_end_only) {
-	if (p_was_range_end_only != is_range_end_only_visibility(p_instance)) {
-		invalidate_static_shadow_for_instance<InstanceDataT>(p_instance->scenario, p_instance);
-	}
 }
 
 template <typename InstanceT, typename InstanceDataT, typename GeomDataT>
@@ -696,6 +693,13 @@ struct DirectionalShadowLightCacheSession {
 		args.z_min = p_q.z_min;
 		args.z_max = p_q.z_max;
 		if (!cc.matches(args)) {
+			if (any_rebuilt && cc.valid && cc.scenario_static_version != scenario_version) {
+				args.scenario_version = cc.scenario_static_version;
+				if (cc.matches(args)) {
+					cc.apply_hit(r_cascade, p_q);
+					return true;
+				}
+			}
 			return false;
 		}
 		cc.apply_hit(r_cascade, p_q);
