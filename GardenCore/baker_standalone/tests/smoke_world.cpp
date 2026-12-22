@@ -60,31 +60,48 @@ bool expect_ok(int32_t p_rc, char *p_json, const char *p_needle, const char *p_l
 
 bool test_validation_errors() {
 	char *out = nullptr;
-	if (!expect_err(garden_baker_terrain_lod_bake_v1(nullptr, &out), out, "terrain null")) {
+	int32_t rc = garden_baker_terrain_lod_bake_v1(nullptr, &out);
+	if (!expect_err(rc, out, "terrain null")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_terrain_lod_bake_v1("{\"op\":\"bogus\"}", &out), out, "terrain bogus op")) {
+	out = nullptr;
+	rc = garden_baker_terrain_lod_bake_v1("{\"op\":\"bogus\"}", &out);
+	if (!expect_err(rc, out, "terrain bogus op")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_cell_compile_batch_v1("{}", &out), out, "cells missing")) {
+	out = nullptr;
+	rc = garden_baker_cell_compile_batch_v1("{}", &out);
+	if (!expect_err(rc, out, "cells missing")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_cell_compile_batch_v1("{\"cells\":[{\"stem\":\"\"}]}", &out), out, "cell empty stem")) {
+	out = nullptr;
+	rc = garden_baker_cell_compile_batch_v1("{\"cells\":[{\"stem\":\"\"}]}", &out);
+	if (!expect_err(rc, out, "cell empty stem")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_worldspace_bake_v1("{\"op\":\"unknown\"}", &out), out, "worldspace unknown op")) {
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1("{\"op\":\"unknown\"}", &out);
+	if (!expect_err(rc, out, "worldspace unknown op")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_hlod_bake_v1("{\"op\":\"unknown\"}", &out), out, "hlod unknown op")) {
+	out = nullptr;
+	rc = garden_baker_hlod_bake_v1("{\"op\":\"unknown\"}", &out);
+	if (!expect_err(rc, out, "hlod unknown op")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_hlod_bake_v1("{\"op\":\"select_nodes\"}", &out), out, "hlod select_nodes invalid")) {
+	out = nullptr;
+	rc = garden_baker_hlod_bake_v1("{\"op\":\"select_nodes\"}", &out);
+	if (!expect_err(rc, out, "hlod select_nodes invalid")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_hlod_bake_v1("{\"op\":\"layers_batch\",\"specs\":[{}]}", &out), out, "hlod layers_batch invalid")) {
+	out = nullptr;
+	rc = garden_baker_hlod_bake_v1("{\"op\":\"layers_batch\",\"specs\":[{}]}", &out);
+	if (!expect_err(rc, out, "hlod layers_batch invalid")) {
 		return false;
 	}
-	if (!expect_err(garden_baker_worldspace_bake_v1("{\"op\":\"lod_select\"}", &out), out, "lod_select invalid")) {
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1("{\"op\":\"lod_select\"}", &out);
+	if (!expect_err(rc, out, "lod_select invalid")) {
 		return false;
 	}
 	return true;
@@ -96,12 +113,15 @@ bool test_lod_select_and_precision() {
 			"\"bounds_min\":[0,0,0],\"bounds_max\":[10,10,10],\"children_offsets\":[0,0],"
 			"\"children_indices\":[],\"split_ranges\":[100.0],\"camera\":[5,5,5]}";
 	char *out = nullptr;
-	if (!expect_ok(garden_baker_worldspace_bake_v1(req, &out), out, "\"node_indices\":[0]", "worldspace lod_select")) {
+	int32_t rc = garden_baker_worldspace_bake_v1(req, &out);
+	if (!expect_ok(rc, out, "\"node_indices\":[0]", "worldspace lod_select")) {
 		return false;
 	}
 	const char *repair_req =
 			"{\"op\":\"land_repair\",\"coords\":[],\"heights\":[],\"default_height\":123.4567890123}";
-	if (!expect_ok(garden_baker_worldspace_bake_v1(repair_req, &out), out, "\"converged\":", "worldspace land_repair empty")) {
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1(repair_req, &out);
+	if (!expect_ok(rc, out, "\"converged\":", "worldspace land_repair empty")) {
 		return false;
 	}
 	return true;
@@ -117,7 +137,8 @@ bool test_terrain_cell_bake() {
 	}
 	req.append("],\"splat_weights\":[[],[],[],[]]}");
 	char *out = nullptr;
-	return expect_ok(garden_baker_terrain_lod_bake_v1(req.c_str(), &out), out, "\"version\":1", "terrain_cell bake");
+	const int32_t rc = garden_baker_terrain_lod_bake_v1(req.c_str(), &out);
+	return expect_ok(rc, out, "\"version\":1", "terrain_cell bake");
 }
 
 bool test_cell_compile_batch() {
@@ -126,7 +147,8 @@ bool test_cell_compile_batch() {
 			"\"ext_resources\":[{\"type\":\"PackedScene\",\"path\":\"res://prop.tscn\",\"id\":\"1\"}],"
 			"\"nodes\":[{\"name\":\"Rock01\",\"type\":\"Node3D\",\"instance_ext_id\":\"1\"}]}]}";
 	char *out = nullptr;
-	return expect_ok(garden_baker_cell_compile_batch_v1(req, &out), out, "gd_scene", "cell_compile_batch tscn");
+	const int32_t rc = garden_baker_cell_compile_batch_v1(req, &out);
+	return expect_ok(rc, out, "gd_scene", "cell_compile_batch tscn");
 }
 
 bool test_placement_dedupe() {
@@ -136,7 +158,8 @@ bool test_placement_dedupe() {
 			"{\"plugin_order\":1,\"form_id\":42,\"matrix\":[1,0,0,0,1,0,0,0,1,10,20,30]}"
 			"]}";
 	char *out = nullptr;
-	return expect_ok(garden_baker_worldspace_bake_v1(req, &out), out, "\"kept\":", "worldspace placement_dedupe");
+	const int32_t rc = garden_baker_worldspace_bake_v1(req, &out);
+	return expect_ok(rc, out, "\"kept\":", "worldspace placement_dedupe");
 }
 
 bool test_hlod_cpu_layer_bake() {
@@ -152,7 +175,8 @@ bool test_hlod_cpu_layer_bake() {
 			"\"width\":4,\"height\":4,\"format\":0,\"rgba_levels\":[\"" +
 			b64 + "\"]}]}";
 	char *out = nullptr;
-	return expect_ok(garden_baker_hlod_bake_v1(req.c_str(), &out), out, "\"backend\":\"cpu\"", "hlod layers cpu bc1");
+	const int32_t rc = garden_baker_hlod_bake_v1(req.c_str(), &out);
+	return expect_ok(rc, out, "\"backend\":\"cpu\"", "hlod layers cpu bc1");
 }
 
 } // namespace
