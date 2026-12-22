@@ -2083,33 +2083,36 @@ void RenderingDeviceGraph::add_raytracing_list_uniform_set_prepare_for_use(RDD::
 	instruction->set_index = set_index;
 }
 
+static RenderingDeviceGraph::ResourceUsage _merge_buffer_usage(RenderingDeviceGraph::ResourceUsage p_a, RenderingDeviceGraph::ResourceUsage p_b) {
+	bool rw_pair = (p_a == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ && p_b == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE) || (p_a == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE && p_b == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ);
+	return rw_pair ? RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE : RenderingDeviceGraph::RESOURCE_USAGE_GENERAL;
+}
+
 static void _add_list_usage(RenderingDeviceGraph::ResourceTracker *p_tracker, RenderingDeviceGraph::ResourceUsage p_usage, int32_t &r_tracker_list_index, RenderingDeviceGraph::ResourceUsage &r_tracker_list_usage, int32_t p_list_index, LocalVector<RenderingDeviceGraph::ResourceTracker *> &r_trackers, LocalVector<RenderingDeviceGraph::ResourceUsage> &r_usages) {
 	if (r_tracker_list_index != p_list_index) {
 		r_trackers.push_back(p_tracker);
 		r_usages.push_back(p_usage);
 		r_tracker_list_index = p_list_index;
 		r_tracker_list_usage = p_usage;
-	} else if (r_tracker_list_usage != p_usage) {
-		if (p_tracker->buffer_driver_id.id != 0) {
-			RenderingDeviceGraph::ResourceUsage merged = ((r_tracker_list_usage == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ && p_usage == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE) ||
-																 (r_tracker_list_usage == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE && p_usage == RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ))
-					? RenderingDeviceGraph::RESOURCE_USAGE_STORAGE_BUFFER_READ_WRITE
-					: RenderingDeviceGraph::RESOURCE_USAGE_GENERAL;
-			if (r_tracker_list_usage != merged) {
-				r_tracker_list_usage = merged;
-				for (uint32_t i = 0; i < r_trackers.size(); i++) {
-					if (r_trackers[i] == p_tracker) {
-						r_usages[i] = merged;
-						break;
-					}
-				}
-			}
-		}
+		return;
+	}
+	if (r_tracker_list_usage == p_usage) {
+		return;
+	}
+	if (p_tracker->buffer_driver_id.id == 0) {
 #ifdef DEV_ENABLED
-		else {
-			ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same command list. List usage is %d and the requested usage is %d.", r_tracker_list_usage, p_usage));
-		}
+		ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same command list. List usage is %d and the requested usage is %d.", r_tracker_list_usage, p_usage));
 #endif
+		return;
+	}
+	RenderingDeviceGraph::ResourceUsage merged = _merge_buffer_usage(r_tracker_list_usage, p_usage);
+	if (r_tracker_list_usage == merged) {
+		return;
+	}
+	r_tracker_list_usage = merged;
+	int64_t idx = r_trackers.find(p_tracker);
+	if (idx >= 0) {
+		r_usages[idx] = merged;
 	}
 }
 
