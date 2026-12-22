@@ -1772,6 +1772,15 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 			light->max_sdfgi_cascade = max_sdfgi_cascade; //should most likely make sdfgi dirty in scenario
 		}
 		light->cull_mask = RSG::light_storage->light_get_cull_mask(p_instance->base);
+		const bool wants_geom_pair = (geometry_instance_pair_mask & (1 << RSE::INSTANCE_LIGHT)) != 0 ||
+				RSG::light_storage->light_has_shadow(p_instance->base) ||
+				RSG::light_storage->light_has_projector(p_instance->base) ||
+				RSG::light_storage->light_get_type(p_instance->base) == RSE::LIGHT_AREA ||
+				RSG::light_storage->light_get_param(p_instance->base, RSE::LIGHT_PARAM_SIZE) > CMP_EPSILON;
+		if (light->pair_needs_geometry != wants_geom_pair) {
+			light->pair_needs_geometry = wants_geom_pair;
+			light_bake_mode_changed = true;
+		}
 	} else if (p_instance->base_type == RSE::INSTANCE_REFLECTION_PROBE) {
 		InstanceReflectionProbeData *reflection_probe = static_cast<InstanceReflectionProbeData *>(p_instance->base_data);
 
@@ -2023,11 +2032,15 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		}
 
 		pair.pair_mask |= geometry_instance_pair_mask;
+		pair.skip_non_shadow_lights = (geometry_instance_pair_mask & (1 << RSE::INSTANCE_LIGHT)) == 0;
 
 		pair.bvh2 = &p_instance->scenario->indexers[Scenario::INDEXER_VOLUMES];
 	} else if (p_instance->base_type == RSE::INSTANCE_LIGHT) {
-		pair.pair_mask |= RSE::INSTANCE_GEOMETRY_MASK;
-		pair.bvh = &p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY];
+		InstanceLightData *light_data = static_cast<InstanceLightData *>(p_instance->base_data);
+		if (light_data->pair_needs_geometry) {
+			pair.pair_mask |= RSE::INSTANCE_GEOMETRY_MASK;
+			pair.bvh = &p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY];
+		}
 
 		RSE::LightBakeMode bake_mode = RSG::light_storage->light_get_bake_mode(p_instance->base);
 		if (bake_mode == RSE::LIGHT_BAKE_STATIC || bake_mode == RSE::LIGHT_BAKE_DYNAMIC) {

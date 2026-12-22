@@ -737,6 +737,7 @@ public:
 
 		bool uses_projector = false;
 		bool uses_softshadow = false;
+		bool pair_needs_geometry = false;
 
 		HashSet<Instance *> geometries;
 
@@ -876,12 +877,15 @@ public:
 		DynamicBVH *bvh2 = nullptr; //some may need to cull in two
 		uint32_t pair_mask;
 		uint64_t pair_pass;
+		bool skip_non_shadow_lights = false;
 
 		_FORCE_INLINE_ bool operator()(void *p_data) {
 			Instance *p_instance = (Instance *)p_data;
 
-			if (instance != p_instance && instance->transformed_aabb.intersects(p_instance->transformed_aabb) && (pair_mask & (1 << p_instance->base_type))) {
-				//test is more coarse in indexer
+			if (instance != p_instance && (pair_mask & (1 << p_instance->base_type)) && instance->transformed_aabb.intersects(p_instance->transformed_aabb)) {
+				if (skip_non_shadow_lights && p_instance->base_type == RSE::INSTANCE_LIGHT && !static_cast<const InstanceLightData *>(p_instance->base_data)->pair_needs_geometry) {
+					return false;
+				}
 				p_instance->pair_check = pair_pass;
 				InstancePair *pair = pair_allocator->alloc();
 				pair->a = instance;
