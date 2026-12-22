@@ -65,7 +65,7 @@ params;
 
 vec2 uint_to_vec2(uint base) {
 	uvec2 decode = (uvec2(base) >> uvec2(0, 16)) & uvec2(0xFFFF, 0xFFFF);
-	return vec2(decode) / vec2(65535.0, 65535.0) * 2.0 - 1.0;
+	return vec2(decode) * (2.0 / 65535.0) - 1.0;
 }
 
 vec3 oct_to_vec3(vec2 oct) {
@@ -96,7 +96,7 @@ uint vec2_to_uint(vec2 base) {
 }
 
 vec2 vec3_to_oct(vec3 e) {
-	e /= abs(e.x) + abs(e.y) + abs(e.z);
+	e *= 1.0 / (abs(e.x) + abs(e.y) + abs(e.z));
 	vec2 oct = e.z >= 0.0f ? e.xy : (vec2(1.0f) - abs(e.yx)) * signNotZero(e.xy);
 	return oct * 0.5f + 0.5f;
 }
@@ -195,7 +195,8 @@ void main() {
 
 	vertex = uintBitsToFloat(uvec3(src_vertices.data[src_offset + 0], src_vertices.data[src_offset + 1], src_vertices.data[src_offset + 2]));
 
-	uint src_normal = params.vertex_count * params.vertex_stride + index * params.normal_tangent_stride;
+	uint normal_base = params.vertex_count * params.vertex_stride + index * params.normal_tangent_stride;
+	uint src_normal = normal_base;
 
 	if (params.has_normal) {
 		normal = decode_uint_oct_to_norm(src_vertices.data[src_normal]);
@@ -235,14 +236,23 @@ void main() {
 		}
 
 		if (params.normalized_blend_shapes) {
-			vertex = (1.0 - blend_total) * vertex;
-			normal = (1.0 - blend_total) * normal;
-			tangent.rgb = (1.0 - blend_total) * tangent.rgb;
+			float inv_blend = 1.0 - blend_total;
+			vertex *= inv_blend;
+			if (params.has_normal) {
+				normal *= inv_blend;
+			}
+			if (params.has_tangent) {
+				tangent.rgb *= inv_blend;
+			}
 		}
 
 		vertex += blend_vertex;
-		normal = normalize(normal + blend_normal);
-		tangent.rgb = normalize(tangent.rgb + blend_tangent);
+		if (params.has_normal) {
+			normal = normalize(normal + blend_normal);
+		}
+		if (params.has_tangent) {
+			tangent.rgb = normalize(tangent.rgb + blend_tangent);
+		}
 	}
 
 	if (params.has_skeleton) {
@@ -259,46 +269,82 @@ void main() {
 		vec2 weights_01 = unpackUnorm2x16(weights.x);
 		vec2 weights_23 = unpackUnorm2x16(weights.y);
 
-		mat4 m = mat4(bone_transforms.data[bones_01.x], bone_transforms.data[bones_01.x + 1], bone_transforms.data[bones_01.x + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_01.x;
-		m += mat4(bone_transforms.data[bones_01.y], bone_transforms.data[bones_01.y + 1], bone_transforms.data[bones_01.y + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_01.y;
-		m += mat4(bone_transforms.data[bones_23.x], bone_transforms.data[bones_23.x + 1], bone_transforms.data[bones_23.x + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_23.x;
-		m += mat4(bone_transforms.data[bones_23.y], bone_transforms.data[bones_23.y + 1], bone_transforms.data[bones_23.y + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_23.y;
+		vec4 m0 = vec4(0.0);
+		vec4 m1 = vec4(0.0);
+		vec4 m2 = vec4(0.0);
+		if (weights_01.x > 0.0) {
+			m0 = bone_transforms.data[bones_01.x] * weights_01.x;
+			m1 = bone_transforms.data[bones_01.x + 1] * weights_01.x;
+			m2 = bone_transforms.data[bones_01.x + 2] * weights_01.x;
+		}
+		if (weights_01.y > 0.0) {
+			m0 += bone_transforms.data[bones_01.y] * weights_01.y;
+			m1 += bone_transforms.data[bones_01.y + 1] * weights_01.y;
+			m2 += bone_transforms.data[bones_01.y + 2] * weights_01.y;
+		}
+		if (weights_23.x > 0.0) {
+			m0 += bone_transforms.data[bones_23.x] * weights_23.x;
+			m1 += bone_transforms.data[bones_23.x + 1] * weights_23.x;
+			m2 += bone_transforms.data[bones_23.x + 2] * weights_23.x;
+		}
+		if (weights_23.y > 0.0) {
+			m0 += bone_transforms.data[bones_23.y] * weights_23.y;
+			m1 += bone_transforms.data[bones_23.y + 1] * weights_23.y;
+			m2 += bone_transforms.data[bones_23.y + 2] * weights_23.y;
+		}
 
 		if (params.skin_weight_offset == 4) {
 			//using 8 bones/weights
 			skin_offset = params.skin_stride * index + 2;
+			weights = uvec2(src_bone_weights.data[skin_offset + params.skin_weight_offset + 0], src_bone_weights.data[skin_offset + params.skin_weight_offset + 1]);
+			if ((weights.x | weights.y) != 0u) {
+				bones = uvec2(src_bone_weights.data[skin_offset + 0], src_bone_weights.data[skin_offset + 1]);
+				bones_01 = uvec2(bones.x & 0xFFFF, bones.x >> 16) * 3;
+				bones_23 = uvec2(bones.y & 0xFFFF, bones.y >> 16) * 3;
 
-			bones = uvec2(src_bone_weights.data[skin_offset + 0], src_bone_weights.data[skin_offset + 1]);
-			bones_01 = uvec2(bones.x & 0xFFFF, bones.x >> 16) * 3; //pre-add xform offset
-			bones_23 = uvec2(bones.y & 0xFFFF, bones.y >> 16) * 3;
+				weights_01 = unpackUnorm2x16(weights.x);
+				weights_23 = unpackUnorm2x16(weights.y);
 
-			skin_offset += params.skin_weight_offset;
-
-			weights = uvec2(src_bone_weights.data[skin_offset + 0], src_bone_weights.data[skin_offset + 1]);
-
-			weights_01 = unpackUnorm2x16(weights.x);
-			weights_23 = unpackUnorm2x16(weights.y);
-
-			m += mat4(bone_transforms.data[bones_01.x], bone_transforms.data[bones_01.x + 1], bone_transforms.data[bones_01.x + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_01.x;
-			m += mat4(bone_transforms.data[bones_01.y], bone_transforms.data[bones_01.y + 1], bone_transforms.data[bones_01.y + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_01.y;
-			m += mat4(bone_transforms.data[bones_23.x], bone_transforms.data[bones_23.x + 1], bone_transforms.data[bones_23.x + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_23.x;
-			m += mat4(bone_transforms.data[bones_23.y], bone_transforms.data[bones_23.y + 1], bone_transforms.data[bones_23.y + 2], vec4(0.0, 0.0, 0.0, 1.0)) * weights_23.y;
+				if (weights_01.x > 0.0) {
+					m0 += bone_transforms.data[bones_01.x] * weights_01.x;
+					m1 += bone_transforms.data[bones_01.x + 1] * weights_01.x;
+					m2 += bone_transforms.data[bones_01.x + 2] * weights_01.x;
+				}
+				if (weights_01.y > 0.0) {
+					m0 += bone_transforms.data[bones_01.y] * weights_01.y;
+					m1 += bone_transforms.data[bones_01.y + 1] * weights_01.y;
+					m2 += bone_transforms.data[bones_01.y + 2] * weights_01.y;
+				}
+				if (weights_23.x > 0.0) {
+					m0 += bone_transforms.data[bones_23.x] * weights_23.x;
+					m1 += bone_transforms.data[bones_23.x + 1] * weights_23.x;
+					m2 += bone_transforms.data[bones_23.x + 2] * weights_23.x;
+				}
+				if (weights_23.y > 0.0) {
+					m0 += bone_transforms.data[bones_23.y] * weights_23.y;
+					m1 += bone_transforms.data[bones_23.y + 1] * weights_23.y;
+					m2 += bone_transforms.data[bones_23.y + 2] * weights_23.y;
+				}
+			}
 		}
 
 		//reverse order because its transposed
-		vertex = (vec4(vertex, 1.0) * m).xyz;
-		normal = normalize((vec4(normal, 0.0) * m).xyz);
-		tangent.xyz = normalize((vec4(tangent.xyz, 0.0) * m).xyz);
+		vec4 v4 = vec4(vertex, 1.0);
+		vertex = vec3(dot(v4, m0), dot(v4, m1), dot(v4, m2));
+		if (params.has_normal) {
+			normal = normalize(vec3(dot(normal, m0.xyz), dot(normal, m1.xyz), dot(normal, m2.xyz)));
+		}
+		if (params.has_tangent) {
+			tangent.xyz = normalize(vec3(dot(tangent.xyz, m0.xyz), dot(tangent.xyz, m1.xyz), dot(tangent.xyz, m2.xyz)));
+		}
 	}
 
-	uint dst_offset = index * params.vertex_stride;
-
 	uvec3 uvertex = floatBitsToUint(vertex);
-	dst_vertices.data[dst_offset + 0] = uvertex.x;
-	dst_vertices.data[dst_offset + 1] = uvertex.y;
-	dst_vertices.data[dst_offset + 2] = uvertex.z;
+	dst_vertices.data[src_offset + 0] = uvertex.x;
+	dst_vertices.data[src_offset + 1] = uvertex.y;
+	dst_vertices.data[src_offset + 2] = uvertex.z;
 
-	uint dst_normal = params.vertex_count * params.vertex_stride + index * params.normal_tangent_stride;
+	uint dst_normal = normal_base;
 
 	if (params.has_normal) {
 		dst_vertices.data[dst_normal] = encode_norm_to_uint_oct(normal);
