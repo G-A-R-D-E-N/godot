@@ -330,7 +330,7 @@ inline void invalidate_static_shadow_for_instance(ScenarioT *p_scenario, const I
 	}
 	if (box.size != Vector3()) {
 		p_scenario->static_shadow_invalidation.invalidate_aabb(box);
-	} else {
+	} else if (p_instance->static_shadow_cached_cascades != 0) {
 		p_scenario->static_shadow_invalidation.invalidate_all();
 	}
 }

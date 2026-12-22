@@ -462,6 +462,24 @@ TEST_CASE("[ShadowCache] Skinned and particle instances without cached cascades 
 	invalidate_static_shadow_for_instance<FakeInstanceData>(&scenario, &skinned, true);
 	scenario.static_shadow_invalidation.seal_frame();
 	CHECK(scenario.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0));
+
+	FakeScenario empty_scenario;
+	FakeInstance uncached_empty;
+	uncached_empty.scenario = &empty_scenario;
+	uncached_empty.transformed_aabb = AABB();
+	FakeInstanceData empty_idata;
+	empty_idata.instance = &uncached_empty;
+	empty_scenario.instance_data.push_back(empty_idata);
+	DirectionalCascadeCache c1 = make_cascade(10.0, -10.0, 10.0, empty_scenario.static_shadow_invalidation.version);
+
+	invalidate_static_shadow_for_instance<FakeInstanceData>(&empty_scenario, &uncached_empty, true);
+	empty_scenario.static_shadow_invalidation.seal_frame();
+	CHECK_FALSE(empty_scenario.static_shadow_invalidation.affects_cascade(c1.scenario_static_version, c1));
+
+	uncached_empty.static_shadow_cached_cascades = 0x01;
+	invalidate_static_shadow_for_instance<FakeInstanceData>(&empty_scenario, &uncached_empty, true);
+	empty_scenario.static_shadow_invalidation.seal_frame();
+	CHECK(empty_scenario.static_shadow_invalidation.affects_cascade(c1.scenario_static_version, c1));
 }
 
 } // namespace TestDirectionalShadowStaticCache
