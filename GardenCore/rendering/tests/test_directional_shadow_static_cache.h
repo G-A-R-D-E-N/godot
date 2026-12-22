@@ -201,6 +201,22 @@ TEST_CASE("[ShadowCache] Disjoint far AABBs in same frame do not invalidate near
 	CHECK_FALSE(log.affects_cascade(c0.scenario_static_version, c0));
 }
 
+TEST_CASE("[ShadowCache] Bulk cell-streaming far AABBs do not overflow ring or invalidate near cascades") {
+	StaticShadowInvalidationLog log;
+	DirectionalCascadeCache c0 = make_cascade(15.0, -20.0, 20.0, log.version);
+	DirectionalCascadeCache c1 = make_cascade(50.0, -60.0, 60.0, log.version);
+	DirectionalCascadeCache c3 = make_cascade(300.0, -300.0, 300.0, log.version);
+
+	for (int i = 0; i < 256; i++) {
+		log.invalidate_aabb(AABB(Vector3(160.0 + real_t(i % 16) * 6.0, 0.0, real_t(i / 16) * 6.0), Vector3(2.0, 2.0, 2.0)));
+	}
+	log.seal_frame();
+
+	CHECK_FALSE(log.affects_cascade(c0.scenario_static_version, c0));
+	CHECK_FALSE(log.affects_cascade(c1.scenario_static_version, c1));
+	CHECK(log.affects_cascade(c3.scenario_static_version, c3));
+}
+
 TEST_CASE("[ShadowCache] Settled dynamic caster promotes back to static and re-demotes on move") {
 	struct FakeGeom {
 		bool material_is_animated = false;
