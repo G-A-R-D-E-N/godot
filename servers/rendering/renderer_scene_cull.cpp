@@ -618,7 +618,7 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 	Scenario *scenario = instance->scenario;
 
 	if (instance->base_type != RSE::INSTANCE_NONE) {
-		bump_static_shadow_version_if_geometry(scenario, instance->base_type);
+		invalidate_static_shadow_for_instance<InstanceData>(scenario, instance);
 		//free anything related to that base
 
 		if (scenario && instance->indexer_id.is_valid()) {
