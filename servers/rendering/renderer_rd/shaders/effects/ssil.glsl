@@ -161,7 +161,7 @@ vec4 calculate_edges(const float p_center_z, const float p_left_z, const float p
 	vec4 edgesLRTB = vec4(p_left_z, p_right_z, p_top_z, p_bottom_z) - p_center_z;
 	vec4 edgesLRTB_slope_adjusted = edgesLRTB + edgesLRTB.yxwz;
 	edgesLRTB = min(abs(edgesLRTB), abs(edgesLRTB_slope_adjusted));
-	return clamp((1.3 - edgesLRTB / (p_center_z * 0.040)), 0.0, 1.0);
+	return clamp((1.3 - edgesLRTB * (25.0 / p_center_z)), 0.0, 1.0);
 }
 
 vec3 load_normal(ivec2 p_pos) {
@@ -231,12 +231,16 @@ void SSIL_tap_inner(const int p_quality_level, inout vec3 r_color_sum, inout flo
 	}
 #endif
 
-	vec3 sample_normal = load_normal(ivec2(p_sampling_uv * vec2(params.screen_size)));
 	r_obscurance_sum += obscurance * weight;
 
+	float normal_weight = 1.0;
+	if (params.normal_rejection_amount > 0.0) {
+		vec3 sample_normal = load_normal(ivec2(p_sampling_uv * vec2(params.screen_size)));
+		normal_weight = mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, hit_delta) * inv_len), params.normal_rejection_amount);
+	}
 	vec3 sample_color = textureLod(last_frame, reprojected_sampling_uv, 5.0).rgb * sample_exposure;
 	sample_color /= (1.0 + dot(sample_color, vec3(0.299, 0.587, 0.114)));
-	r_color_sum += sample_color * obscurance * weight * mix(1.0, smoothstep(0.0, 0.1, -dot(sample_normal, hit_delta) * inv_len), params.normal_rejection_amount);
+	r_color_sum += sample_color * (obscurance * weight * normal_weight);
 }
 
 void SSILTap(const int p_quality_level, inout vec3 r_color_sum, inout float r_obscurance_sum, inout float r_weight_sum, const int p_tap_index, const mat2 p_rot_scale, const vec3 p_pix_center_pos, vec3 p_pixel_normal, const vec2 p_normalized_screen_pos, const float p_mip_offset, const float p_fallof_sq, float p_weight_mod, vec2 p_norm_xy, float p_norm_xy_length) {
@@ -309,7 +313,7 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 	uvec2 full_res_coord = upos * 2 * params.size_multiplier + params.pass_coord_offset.xy;
 	vec3 pixel_normal = load_normal(ivec2(full_res_coord));
 
-	const vec2 pixel_size_at_center = NDC_to_view_space(normalized_screen_pos.xy + params.half_screen_pixel_size, pix_center_pos.z).xy - pix_center_pos.xy;
+	const vec2 pixel_size_at_center = params.NDC_to_view_mul * params.half_screen_pixel_size * (params.is_orthogonal ? 1.0 : pix_center_pos.z);
 
 	float pixel_lookup_radius;
 	float fallof_sq;
@@ -383,9 +387,6 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 		color_sum += (base_values.rgb) * weight_sum;
 		obscurance_sum += (base_values.a) * weight_sum;
 
-		// increase importance around edges
-		float edge_count = dot(1.0 - edgesLRTB, vec4(1.0, 1.0, 1.0, 1.0));
-
 		float avg_total_importance = float(counter.sum) * params.load_counter_avg_div;
 
 		float importance_limiter = clamp(params.adaptive_sample_limit / max(avg_total_importance, 1e-6), 0.0, 1.0);
@@ -408,51 +409,43 @@ void generate_SSIL(out vec3 r_color, out vec4 r_edges, out float r_obscurance, o
 	}
 #endif
 
-	float safe_weight = max(weight_sum, 1e-6);
+	float inv_safe_weight = 1.0 / max(weight_sum, 1e-6);
 
-	// Early out for adaptive base
 	if (p_adaptive_base) {
-		vec3 color = max(color_sum / safe_weight, vec3(0.0));
+		vec3 color = max(color_sum * inv_safe_weight, vec3(0.0));
 		if (any(isnan(color)) || any(isinf(color))) {
 			color = vec3(0.0);
 		}
 
 		r_color = min(color, vec3(65000.0));
 		r_edges = vec4(0.0);
-		r_obscurance = clamp(obscurance_sum / safe_weight, 0.0, 1.0);
+		r_obscurance = clamp(obscurance_sum * inv_safe_weight, 0.0, 1.0);
 		r_weight = weight_sum;
 		return;
 	}
 
-	// Calculate weighted average
-	vec3 color = max(color_sum / safe_weight, vec3(0.0));
+	vec3 color = max(color_sum * inv_safe_weight, vec3(0.0));
 	color /= max(1.0 - dot(color, vec3(0.299, 0.587, 0.114)), 1e-4);
 	color /= max(sample_exposure, 1e-6);
 
-	// Calculate fadeout (1 close, gradient, 0 far)
 	float fade_out = clamp(pix_center_pos.z * params.fade_out_mul + params.fade_out_add, 0.0, 1.0);
 
-	// Reduce the SSIL if we're on the edge to remove artifacts on edges (we don't care for the lower quality one)
 	if (!p_adaptive_base && (p_quality_level >= SSIL_DEPTH_BASED_EDGES_ENABLE_AT_QUALITY_PRESET)) {
-		// when there's more than 2 opposite edges, start fading out the occlusion to reduce aliasing artifacts
 		float edge_fadeout_factor = clamp((1.0 - edgesLRTB.x - edgesLRTB.y) * 0.35, 0.0, 1.0) + clamp((1.0 - edgesLRTB.z - edgesLRTB.w) * 0.35, 0.0, 1.0);
 
 		fade_out *= clamp(1.0 - edge_fadeout_factor, 0.0, 1.0);
 	}
 
-	color = params.intensity * color;
-
-	color *= fade_out;
+	color *= params.intensity * fade_out;
 	if (any(isnan(color)) || any(isinf(color))) {
 		color = vec3(0.0);
 	} else {
 		color = clamp(color, vec3(0.0), vec3(65000.0));
 	}
 
-	// outputs!
 	r_color = color;
-	r_edges = edgesLRTB; // These are used to prevent blurring across edges, 1 means no edge, 0 means edge, 0.5 means half way there, etc.
-	r_obscurance = clamp((obscurance_sum / safe_weight) * params.intensity, 0.0, 1.0);
+	r_edges = edgesLRTB;
+	r_obscurance = clamp((obscurance_sum * inv_safe_weight) * params.intensity, 0.0, 1.0);
 	r_weight = weight_sum;
 }
 
