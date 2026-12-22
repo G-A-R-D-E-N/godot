@@ -562,7 +562,7 @@ void main() {
 						float max_d = radius + EPSILON;
 						float len2 = dot(rel_vec, rel_vec);
 						if (len2 <= max_d * max_d) {
-							float inv_len = inversesqrt(max(len2, 1e-12));
+							float inv_len = inversesqrt(max(len2, 1e-30));
 							float len = len2 * inv_len;
 							col = true;
 							depth = radius - len;
@@ -582,7 +582,7 @@ void main() {
 							float max_d = particle_size + EPSILON;
 							float rel_len2 = dot(rel, rel);
 							if (rel_len2 <= max_d * max_d) {
-								float inv_rel = inversesqrt(max(rel_len2, 1e-12));
+								float inv_rel = inversesqrt(max(rel_len2, 1e-30));
 								col = true;
 								normal = mat3(FRAME.colliders[i].transform) * ((rel * inv_rel) * sgn_pos);
 								depth = particle_size - rel_len2 * inv_rel;
@@ -672,7 +672,7 @@ void main() {
 						vec3 c = collision_normal * collision_depth;
 						c += normal * max(0.0, depth - dot(normal, c));
 						float c_len2 = dot(c, c);
-						float inv_c = inversesqrt(max(c_len2, 1e-12));
+						float inv_c = inversesqrt(max(c_len2, 1e-30));
 						collision_normal = c * inv_c;
 						collision_depth = c_len2 * inv_c;
 					}
