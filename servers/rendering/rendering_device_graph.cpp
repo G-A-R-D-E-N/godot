@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "rendering_device_graph.h"
+#include "core/os/os.h"
 #include "servers/rendering/rendering_device_graph_mesh.h"
 
 #if defined(_MSC_VER) && (defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
@@ -1468,6 +1469,39 @@ void RenderingDeviceGraph::_group_barriers_for_render_commands(RDD::CommandBuffe
 		return;
 	}
 
+	if (p_sorted_commands_count == 1 && !p_full_memory_barrier) {
+		const uint32_t command_index = p_sorted_commands[0].index;
+		const RecordedCommand *command = reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offsets[command_index]]);
+		const bool is_mem_empty = command->memory_barrier.src_access.is_empty() && command->memory_barrier.dst_access.is_empty();
+		const bool is_norm_empty = command->normalization_barrier_count == 0;
+		const bool is_trans_empty = command->transition_barrier_count == 0;
+#if USE_BUFFER_BARRIERS
+		const bool is_buf_empty = command->buffer_barrier_count == 0;
+#else
+		const bool is_buf_empty = true;
+#endif
+		const bool is_as_empty = command->acceleration_structure_barrier_count == 0;
+		if (is_mem_empty && is_norm_empty && is_trans_empty && is_buf_empty && is_as_empty) {
+			return;
+		}
+		const BitField<RDD::PipelineStageBits> src_stages = RDD::PIPELINE_STAGE_TOP_OF_PIPE_BIT | command->previous_stages;
+		const BitField<RDD::PipelineStageBits> dst_stages = RDD::PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT | command->next_stages;
+		const VectorView<RDD::MemoryAccessBarrier> mem_view = !is_mem_empty ? VectorView<RDD::MemoryAccessBarrier>(command->memory_barrier) : VectorView<RDD::MemoryAccessBarrier>();
+		const VectorView<RDD::TextureBarrier> norm_view = !is_norm_empty ? VectorView<RDD::TextureBarrier>(&command_normalization_barriers[command->normalization_barrier_index], command->normalization_barrier_count) : VectorView<RDD::TextureBarrier>();
+		const VectorView<RDD::TextureBarrier> trans_view = !is_trans_empty ? VectorView<RDD::TextureBarrier>(&command_transition_barriers[command->transition_barrier_index], command->transition_barrier_count) : VectorView<RDD::TextureBarrier>();
+#if USE_BUFFER_BARRIERS
+		const VectorView<RDD::BufferBarrier> buf_view = !is_buf_empty ? VectorView<RDD::BufferBarrier>(&command_buffer_barriers[command->buffer_barrier_index], command->buffer_barrier_count) : VectorView<RDD::BufferBarrier>();
+#else
+		const VectorView<RDD::BufferBarrier> buf_view = VectorView<RDD::BufferBarrier>();
+#endif
+		const VectorView<RDD::AccelerationStructureBarrier> as_view = !is_as_empty ? VectorView<RDD::AccelerationStructureBarrier>(&command_acceleration_structure_barriers[command->acceleration_structure_barrier_index], command->acceleration_structure_barrier_count) : VectorView<RDD::AccelerationStructureBarrier>();
+		driver->command_pipeline_barrier(p_command_buffer, src_stages, dst_stages, mem_view, buf_view, !is_norm_empty ? norm_view : trans_view, as_view);
+		if (!is_norm_empty && !is_trans_empty) {
+			driver->command_pipeline_barrier(p_command_buffer, src_stages, dst_stages, VectorView<RDD::MemoryAccessBarrier>(), VectorView<RDD::BufferBarrier>(), trans_view, VectorView<RDD::AccelerationStructureBarrier>());
+		}
+		return;
+	}
+
 	barrier_group.clear();
 	barrier_group.src_stages = RDD::PIPELINE_STAGE_TOP_OF_PIPE_BIT;
 	barrier_group.dst_stages = RDD::PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
@@ -2759,6 +2793,9 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 		return;
 	}
 
+	static const bool garden_rdg_prof = OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_END_PROF").is_empty();
+	const uint64_t grdg_t0 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
+
 	thread_local LocalVector<RecordedCommandSort> commands_sorted;
 	if (p_reorder_commands) {
 		thread_local LocalVector<int64_t> command_stack;
@@ -2846,7 +2883,7 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 		for (uint32_t i = 0; i < command_count; i++) {
 			const int32_t sorted_command_index = sorted_command_indices[i];
 			const uint32_t command_data_offset = command_data_offsets[sorted_command_index];
-			const RecordedCommand recorded_command = *reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offset]);
+			const RecordedCommand &recorded_command = *reinterpret_cast<const RecordedCommand *>(&command_data[command_data_offset]);
 			const uint32_t next_command_level = commands_sorted[sorted_command_index].level + 1;
 			adjacency_list_index = recorded_command.adjacent_command_list_index;
 			while (adjacency_list_index >= 0) {
@@ -2871,7 +2908,13 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 		}
 	}
 
+	const uint64_t grdg_t1 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 	_wait_for_secondary_command_buffer_tasks();
+
+	uint64_t grdg_sort_us = 0;
+	uint64_t grdg_bar_us = 0;
+	uint64_t grdg_run_us = 0;
+	uint32_t grdg_levels = 0;
 
 	if (command_count > 0) {
 		int32_t current_label_index = -1;
@@ -2893,10 +2936,14 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			_print_render_commands(commands_sorted.ptr(), command_count);
 #endif
 
+			const uint64_t gs0 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 			commands_sorted.sort();
 			auto run_dl_cb = [](RenderingDeviceGraph *p_g, RDD::CommandBufferID p_cb, const uint8_t *p_data, uint32_t p_sz) { p_g->_run_draw_list_command(p_cb, p_data, p_sz); };
 			auto res_rp_cb = [](RenderingDeviceGraph *p_g, const RecordedDrawListCommand *p_dl, RDD::RenderPassID &r_rp, RDD::FramebufferID &r_fb) { p_g->_get_draw_list_render_pass_and_framebuffer(p_dl, r_rp, r_fb); };
 			_dispatch_secondary_draw_lists(commands_sorted.ptr(), command_count, run_dl_cb, res_rp_cb);
+			if (unlikely(garden_rdg_prof)) {
+				grdg_sort_us = OS::get_singleton()->get_ticks_usec() - gs0;
+			}
 
 #if PRINT_RENDER_GRAPH
 			print_line("AFTER SORT");
@@ -2915,8 +2962,16 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 					RecordedCommandSort *level_command_ptr = &commands_sorted[current_level_start];
 					uint32_t level_command_count = i - current_level_start;
 					_boost_priority_for_render_commands(level_command_ptr, level_command_count, boosted_priority);
+					const uint64_t gb0 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 					_group_barriers_for_render_commands(r_command_buffer, level_command_ptr, level_command_count, p_full_barriers);
+					const uint64_t gb1 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 					_run_render_commands(current_level, level_command_ptr, level_command_count, r_command_buffer, r_command_buffer_pool, current_label_index, current_label_level);
+					if (unlikely(garden_rdg_prof)) {
+						const uint64_t gb2 = OS::get_singleton()->get_ticks_usec();
+						grdg_bar_us += (gb1 - gb0);
+						grdg_run_us += (gb2 - gb1);
+						grdg_levels++;
+					}
 					current_level = commands_sorted[i].level;
 					current_level_start = i;
 				}
@@ -2925,8 +2980,16 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			RecordedCommandSort *level_command_ptr = &commands_sorted[current_level_start];
 			uint32_t level_command_count = command_count - current_level_start;
 			_boost_priority_for_render_commands(level_command_ptr, level_command_count, boosted_priority);
+			const uint64_t gb0 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 			_group_barriers_for_render_commands(r_command_buffer, level_command_ptr, level_command_count, p_full_barriers);
+			const uint64_t gb1 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 			_run_render_commands(current_level, level_command_ptr, level_command_count, r_command_buffer, r_command_buffer_pool, current_label_index, current_label_level);
+			if (unlikely(garden_rdg_prof)) {
+				const uint64_t gb2 = OS::get_singleton()->get_ticks_usec();
+				grdg_bar_us += (gb1 - gb0);
+				grdg_run_us += (gb2 - gb1);
+				grdg_levels++;
+			}
 
 #if PRINT_RENDER_GRAPH
 			print_line("COMMANDS", command_count, "LEVELS", current_level + 1);
@@ -2943,6 +3006,27 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 
 		_wait_for_secondary_command_buffer_tasks();
 		_run_label_command_change(r_command_buffer, -1, -1, false, false, nullptr, 0, current_label_index, current_label_level);
+
+		if (unlikely(garden_rdg_prof)) {
+			const uint64_t grdg_tot = OS::get_singleton()->get_ticks_usec() - grdg_t0;
+			if (grdg_tot < 5000) {
+				static uint64_t rn = 0, rtot = 0, rtopo = 0, rsort = 0, rbar = 0, rrun = 0, rcmds = 0, rlvls = 0;
+				rn++;
+				rtot += grdg_tot;
+				rtopo += (grdg_t1 - grdg_t0);
+				rsort += grdg_sort_us;
+				rbar += grdg_bar_us;
+				rrun += grdg_run_us;
+				rcmds += command_count;
+				rlvls += grdg_levels;
+				if (rn >= 1000) {
+					print_line(vformat("[GARDEN_STEADY_RDG] n=%d cmds=%d lvls=%d | tot=%.0fus topo=%.0fus sort=%.0fus bar=%.0fus run=%.0fus",
+							(int64_t)rn, (int64_t)(rcmds / rn), (int64_t)(rlvls / rn),
+							(double)rtot / rn, (double)rtopo / rn, (double)rsort / rn, (double)rbar / rn, (double)rrun / rn));
+					rn = rtot = rtopo = rsort = rbar = rrun = rcmds = rlvls = 0;
+				}
+			}
+		}
 
 #if PRINT_DRAW_LIST_STATS
 		print_line(vformat("Draw list %d bytes", draw_list_total_size));
