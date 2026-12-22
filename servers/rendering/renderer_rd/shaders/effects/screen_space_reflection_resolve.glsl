@@ -22,9 +22,8 @@ layout(push_constant, std430) uniform Params {
 }
 params;
 
-void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, out vec4 color, out float weight) {
-	ivec2 half_size = max(textureSize(source_depth_half, 0), ivec2(1));
-	ivec2 clamped_pos = clamp(pixel_pos, ivec2(0), half_size - ivec2(1));
+void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, ivec2 half_max, vec2 inv_half_size, float inv_exposure, out vec4 color, out float weight) {
+	ivec2 clamped_pos = clamp(pixel_pos, ivec2(0), half_max);
 	float sample_depth = texelFetch(source_depth_half, clamped_pos, 0).x;
 	vec4 sample_normal_roughness = texelFetch(source_normal_roughness_half, clamped_pos, 0);
 	vec3 sample_normal_raw = sample_normal_roughness.xyz * 2.0 - 1.0;
@@ -33,9 +32,9 @@ void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, out 
 	if (sample_roughness > 0.5) {
 		sample_roughness = 1.0 - sample_roughness;
 	}
-	sample_roughness /= (127.0 / 255.0);
+	sample_roughness *= (255.0 / 127.0);
 
-	vec2 uv = (vec2(clamped_pos) + 0.5) / vec2(half_size);
+	vec2 uv = (vec2(clamped_pos) + 0.5) * inv_half_size;
 
 	float mip_level = texelFetch(source_mip_level, clamped_pos, 0).x * 14.0;
 	color = textureLod(source_color, uv, mip_level);
@@ -46,8 +45,7 @@ void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, out 
 	}
 
 	const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
-	color.rgb /= max(1.0 - dot(color.rgb, rec709_luminance_weights), 1e-4);
-	color.rgb /= max(params.exposure, 1e-6) / max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6);
+	color.rgb *= inv_exposure / max(1.0 - dot(color.rgb, rec709_luminance_weights), 1e-4);
 	color.rgb = clamp(color.rgb, vec3(0.0), vec3(65000.0));
 	color.a = clamp(color.a, 0.0, 1.0);
 
@@ -56,15 +54,9 @@ void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, out 
 	const float ROUGHNESS_FACTOR = 16.0;
 
 	float depth_diff = abs(depth - sample_depth);
-	float weight_depth = exp(-depth_diff * DEPTH_FACTOR);
-
 	float normal_diff = clamp(1.0 - dot(normal, sample_normal), 0.0, 1.0);
-	float weight_normal = exp(-normal_diff * NORMAL_FACTOR);
-
 	float roughness_diff = abs(roughness - sample_roughness);
-	float weight_roughness = exp(-roughness_diff * ROUGHNESS_FACTOR);
-
-	weight = weight_depth * weight_normal * weight_roughness;
+	weight = exp(-(depth_diff * DEPTH_FACTOR + normal_diff * NORMAL_FACTOR + roughness_diff * ROUGHNESS_FACTOR));
 }
 
 void main() {
@@ -82,18 +74,24 @@ void main() {
 	if (roughness > 0.5) {
 		roughness = 1.0 - roughness;
 	}
-	roughness /= (127.0 / 255.0);
+	roughness *= (255.0 / 127.0);
+
+	ivec2 half_size = max(textureSize(source_depth_half, 0), ivec2(1));
+	ivec2 half_max = half_size - ivec2(1);
+	vec2 inv_half_size = 1.0 / vec2(half_size);
+	float inv_exposure = max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6) / max(params.exposure, 1e-6);
 
 	vec2 half_tex_coord = (pixel_pos + 0.5) * 0.5;
 	vec2 bilinear_weights = fract(half_tex_coord);
 
 	vec4 color0, color1, color2, color3;
 	float weight0, weight1, weight2, weight3;
+	ivec2 half_base = (pixel_pos - 1) / 2;
 
-	get_sample(depth, normal, roughness, ((pixel_pos - 1) / 2) + ivec2(0, 0), color0, weight0);
-	get_sample(depth, normal, roughness, ((pixel_pos - 1) / 2) + ivec2(1, 0), color1, weight1);
-	get_sample(depth, normal, roughness, ((pixel_pos - 1) / 2) + ivec2(0, 1), color2, weight2);
-	get_sample(depth, normal, roughness, ((pixel_pos - 1) / 2) + ivec2(1, 1), color3, weight3);
+	get_sample(depth, normal, roughness, half_base + ivec2(0, 0), half_max, inv_half_size, inv_exposure, color0, weight0);
+	get_sample(depth, normal, roughness, half_base + ivec2(1, 0), half_max, inv_half_size, inv_exposure, color1, weight1);
+	get_sample(depth, normal, roughness, half_base + ivec2(0, 1), half_max, inv_half_size, inv_exposure, color2, weight2);
+	get_sample(depth, normal, roughness, half_base + ivec2(1, 1), half_max, inv_half_size, inv_exposure, color3, weight3);
 
 	weight0 *= bilinear_weights.x * bilinear_weights.y;
 	weight1 *= (1.0 - bilinear_weights.x) * bilinear_weights.y;
