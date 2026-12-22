@@ -164,7 +164,15 @@ bool parse_node_spec(const Dictionary &p_dict, GardenBaker::WorldspaceNodeSpec &
 		r_err = "Node visibility_range values must be finite and have magnitude < 1e50";
 		return false;
 	}
-	r_node.visibility_range_fade_mode = int(p_dict.get("visibility_range_fade_mode", 1));
+	int64_t fade_mode = 1;
+	if (!read_int_field(p_dict, "visibility_range_fade_mode", fade_mode, r_err) ||
+			fade_mode < -2147483648LL || fade_mode > 2147483647LL) {
+		if (r_err.empty()) {
+			r_err = "Node visibility_range_fade_mode out of range";
+		}
+		return false;
+	}
+	r_node.visibility_range_fade_mode = static_cast<int>(fade_mode);
 	read_string_list(p_dict, "groups", r_node.groups);
 	if (!parse_transform(p_dict, r_node.transform, r_err) || !parse_node_scale(p_dict, r_node, r_err)) {
 		return false;
@@ -223,13 +231,18 @@ void parse_layers(const Dictionary &p_dict, GardenBaker::WorldspaceCellSpec &r_c
 }
 
 bool parse_node_list(const Dictionary &p_dict, const char *p_key, std::vector<GardenBaker::WorldspaceNodeSpec> &r_out, std::string &r_err) {
-	if (!p_dict.has(p_key) || p_dict[p_key].get_type() != Variant::ARRAY) {
+	if (!p_dict.has(p_key)) {
 		return true;
+	}
+	if (p_dict[p_key].get_type() != Variant::ARRAY) {
+		r_err = std::string("'") + p_key + "' must be an array";
+		return false;
 	}
 	const Array arr = p_dict[p_key];
 	for (int64_t i = 0; i < arr.size(); i++) {
 		if (arr[i].get_type() != Variant::DICTIONARY) {
-			continue;
+			r_err = std::string("'") + p_key + "' entries must be objects";
+			return false;
 		}
 		GardenBaker::WorldspaceNodeSpec node;
 		if (!parse_node_spec(Dictionary(arr[i]), node, r_err)) {
@@ -296,12 +309,22 @@ Dictionary run_land_repair_json(const Dictionary &p_spec) {
 	if (!json_to_i32_array(p_spec["coords"], coords, err) || !json_to_f32_array(p_spec["heights"], heights, err)) {
 		return make_op_error(err);
 	}
+	for (int64_t i = 0; i < heights.size(); i++) {
+		if (std::fabs(heights[i]) > 1e9f) {
+			return make_op_error("land_repair 'heights' magnitude must be at most 1e9");
+		}
+	}
+	int64_t max_iterations = GardenBaker::LAND_REPAIR_MAX_ITERATIONS;
+	if (!read_int_field(p_spec, "max_iterations", max_iterations, err) ||
+			max_iterations < -2147483648LL || max_iterations > 2147483647LL) {
+		return make_op_error(err.empty() ? "land_repair 'max_iterations' out of range" : err);
+	}
 	GardenBaker::LandRepairInput in;
 	in.coords.assign(coords.ptr(), coords.ptr() + coords.size());
 	in.heights.assign(heights.ptr(), heights.ptr() + heights.size());
 	in.default_height = float(p_spec.get("default_height", 0.0));
 	in.tolerance = double(p_spec.get("tolerance", GardenBaker::LAND_REPAIR_TOLERANCE));
-	in.max_iterations = int(p_spec.get("max_iterations", GardenBaker::LAND_REPAIR_MAX_ITERATIONS));
+	in.max_iterations = static_cast<int>(max_iterations);
 	GardenBaker::LandRepairResult res;
 	if (!GardenBaker::land_repair_saturated_tails(in, res)) {
 		return make_op_error("land_repair_saturated_tails rejected input dimensions");
@@ -347,7 +370,7 @@ bool read_int_field(const Dictionary &p_dict, const char *p_key, int64_t &r_out,
 			return true;
 		}
 	}
-	r_err = std::string("placement_dedupe '") + p_key + "' must be an exact integer";
+	r_err = std::string("'") + p_key + "' must be an exact integer";
 	return false;
 }
 

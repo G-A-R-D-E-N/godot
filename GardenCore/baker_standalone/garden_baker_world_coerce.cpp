@@ -123,7 +123,12 @@ bool json_to_single_vec3(const Variant &p_val, Vector3 &r_out, std::string &r_er
 		}
 		return false;
 	}
-	r_out = Vector3(static_cast<real_t>(arr[0]), static_cast<real_t>(arr[1]), static_cast<real_t>(arr[2]));
+	const Vector3 v(static_cast<real_t>(arr[0]), static_cast<real_t>(arr[1]), static_cast<real_t>(arr[2]));
+	if (!v.is_finite()) {
+		r_err = "Vector3 field must contain 3 finite numbers";
+		return false;
+	}
+	r_out = v;
 	return true;
 }
 
@@ -141,6 +146,10 @@ bool json_to_aabb(const Variant &p_val, AABB &r_out, std::string &r_err) {
 	}
 	const Vector3 pos(static_cast<real_t>(arr[0]), static_cast<real_t>(arr[1]), static_cast<real_t>(arr[2]));
 	const Vector3 size(static_cast<real_t>(arr[3]), static_cast<real_t>(arr[4]), static_cast<real_t>(arr[5]));
+	if (!pos.is_finite() || !size.is_finite()) {
+		r_err = "AABB field must contain 6 finite numbers [px,py,pz,sx,sy,sz]";
+		return false;
+	}
 	r_out = AABB(pos, size);
 	return true;
 }
@@ -181,7 +190,12 @@ bool json_to_vec2_array(const Variant &p_val, PackedVector2Array &r_out, std::st
 	}
 	r_out.clear();
 	for (int64_t i = 0; i < flat.size(); i += 2) {
-		r_out.push_back(Vector2(static_cast<real_t>(flat[i]), static_cast<real_t>(flat[i + 1])));
+		const Vector2 v(static_cast<real_t>(flat[i]), static_cast<real_t>(flat[i + 1]));
+		if (!v.is_finite()) {
+			r_err = "Vector2 array element must be finite";
+			return false;
+		}
+		r_out.push_back(v);
 	}
 	return true;
 }
@@ -315,35 +329,29 @@ bool allows_scalar_passthrough(const std::string &p_key) {
 	return p_key == "scale" || p_key == "flags" || p_key == "opacity";
 }
 
-bool envelope_type_matches(const FieldCtx &p_ctx, const Variant &p_val) {
+Variant::Type expected_field_type(const FieldCtx &p_ctx) {
 	const std::string &k = p_ctx.key;
-	if (is_nested_list_key(k)) {
-		return false;
-	}
-	const Variant::Type t = p_val.get_type();
 	const bool is_geom = (k == "corners" || k == "positions" || k == "normals");
-	if (is_geom && p_ctx.mode == CoerceMode::VEC3_GEOM) {
-		return t == Variant::PACKED_VECTOR3_ARRAY;
-	}
-	if (is_geom && p_ctx.mode == CoerceMode::F32_GEOM) {
-		return t == Variant::PACKED_FLOAT32_ARRAY;
-	}
-	if (is_single_vec3_key(k)) {
-		return t == Variant::VECTOR3;
-	}
-	if (k == "aabb") {
-		return t == Variant::AABB;
-	}
-	if (is_vec3_array_key(k)) {
-		return t == Variant::PACKED_VECTOR3_ARRAY;
-	}
-	return true;
+	if (is_geom && p_ctx.mode == CoerceMode::VEC3_GEOM) return Variant::PACKED_VECTOR3_ARRAY;
+	if (is_geom && p_ctx.mode == CoerceMode::F32_GEOM) return Variant::PACKED_FLOAT32_ARRAY;
+	if (is_single_vec3_key(k)) return Variant::VECTOR3;
+	if (k == "aabb") return Variant::AABB;
+	if (is_vec3_array_key(k)) return Variant::PACKED_VECTOR3_ARRAY;
+	if (is_byte_key(k)) return Variant::PACKED_BYTE_ARRAY;
+	if (is_i32_key(k)) return Variant::PACKED_INT32_ARRAY;
+	if (is_f32_key(k)) return Variant::PACKED_FLOAT32_ARRAY;
+	if (is_f64_key(k)) return Variant::PACKED_FLOAT64_ARRAY;
+	return Variant::NIL;
 }
 
-bool is_strict_typed_object_key(const std::string &p_key, CoerceMode p_mode) {
-	const bool is_geom = (p_key == "corners" || p_key == "positions" || p_key == "normals");
-	return is_nested_list_key(p_key) || is_single_vec3_key(p_key) || p_key == "aabb" || is_vec3_array_key(p_key) ||
-			(is_geom && (p_mode == CoerceMode::VEC3_GEOM || p_mode == CoerceMode::F32_GEOM));
+bool envelope_type_matches(const FieldCtx &p_ctx, const Variant &p_val) {
+	if (is_nested_list_key(p_ctx.key)) return false;
+	const Variant::Type want = expected_field_type(p_ctx);
+	return want == Variant::NIL || p_val.get_type() == want;
+}
+
+bool is_strict_typed_object_key(const FieldCtx &p_ctx) {
+	return is_nested_list_key(p_ctx.key) || expected_field_type(p_ctx) != Variant::NIL;
 }
 
 bool coerce_by_key(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, std::string &r_err) {
@@ -405,7 +413,7 @@ bool coerce_field(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, s
 			}
 			return true;
 		}
-		if (is_strict_typed_object_key(p_ctx.key, p_ctx.mode)) {
+		if (is_strict_typed_object_key(p_ctx)) {
 			r_err = "Expected array or compatible typed envelope, got object";
 			return false;
 		}

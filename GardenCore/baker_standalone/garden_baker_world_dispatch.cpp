@@ -74,7 +74,11 @@ Dictionary run_lod_select(const Dictionary &p_spec) {
 		return make_dispatch_error("lod_select requires matching non-empty levels/xs/ys/bounds_min/bounds_max and children_offsets of length n+1");
 	}
 	constexpr int32_t k_max_lod_level = 32;
-	const int64_t min_level = int64_t(p_spec.get("min_level", 0));
+	int64_t min_level = 0;
+	std::string err;
+	if (!read_int_field(p_spec, "min_level", min_level, err)) {
+		return make_dispatch_error(err);
+	}
 	if (min_level < 0 || min_level > k_max_lod_level) {
 		return make_dispatch_error("lod_select min_level must be in [0, 32]");
 	}

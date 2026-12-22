@@ -125,11 +125,63 @@ bool test_validation_errors() {
 	}
 	out = nullptr;
 	rc = garden_baker_worldspace_bake_v1(
+			"{\"op\":\"lod_select\",\"roots\":{\"_type\":\"i32\",\"values\":[0]},\"levels\":[0],\"xs\":[0],\"ys\":[0],"
+			"\"bounds_min\":[0,0,0],\"bounds_max\":[10,10,10],\"children_offsets\":[0,0],"
+			"\"children_indices\":[],\"split_ranges\":[100.0],\"camera\":[5,5,5]}",
+			&out);
+	if (!expect_ok(rc, out, "\"node_indices\":[0]", "i32 envelope valid")) {
+		return false;
+	}
+	return true;
+}
+
+bool test_typed_validation_errors() {
+	char *out = nullptr;
+	int32_t rc = garden_baker_worldspace_bake_v1(
 			"{\"op\":\"lod_select\",\"roots\":{\"_type\":\"i64\",\"values\":[0]},\"levels\":[0],\"xs\":[0],\"ys\":[0],"
 			"\"bounds_min\":[0,0,0],\"bounds_max\":[10,10,10],\"children_offsets\":[0,0],"
 			"\"children_indices\":[],\"split_ranges\":[100.0],\"camera\":[5,5,5]}",
 			&out);
-	if (!expect_ok(rc, out, "\"node_indices\":", "i64 envelope valid")) {
+	if (!expect_err(rc, out, "lod_select mismatched i64 envelope")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1(
+			"{\"op\":\"lod_select\",\"roots\":[0],\"min_level\":1e100,\"levels\":[0],\"xs\":[0],\"ys\":[0],"
+			"\"bounds_min\":[0,0,0],\"bounds_max\":[10,10,10],\"children_offsets\":[0,0],"
+			"\"children_indices\":[],\"split_ranges\":[100.0],\"camera\":[5,5,5]}",
+			&out);
+	if (!expect_err(rc, out, "lod_select huge min_level")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_cell_compile_batch_v1("{\"cells\":[{\"stem\":\"c\",\"nodes\":[{\"name\":\"N\",\"visibility_range_fade_mode\":1e100}]}]}", &out);
+	if (!expect_err(rc, out, "cell huge fade_mode")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_cell_compile_batch_v1("{\"cells\":[{\"stem\":\"c\",\"nodes\":[\"Rock01\"]}]}", &out);
+	if (!expect_err(rc, out, "cell non-object node")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1("{\"op\":\"land_repair\",\"coords\":[0,0],\"heights\":[3e38]}", &out);
+	if (!expect_err(rc, out, "land_repair huge height")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_worldspace_bake_v1("{\"op\":\"land_repair\",\"coords\":[],\"heights\":[],\"max_iterations\":1e100}", &out);
+	if (!expect_err(rc, out, "land_repair huge max_iterations")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_hlod_bake_v1("{\"op\":\"ao_self\",\"spec\":{\"positions\":[0,0,0,1,0,0,0,1,0],\"indices\":{\"_type\":\"f32\",\"values\":[0,1,2]}}}", &out);
+	if (!expect_err(rc, out, "ao_self mismatched indices envelope")) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_hlod_bake_v1("{\"op\":\"ao_self\",\"spec\":{\"positions\":[0,0,0,1,0,0,0,1,0],\"indices\":{}}}", &out);
+	if (!expect_err(rc, out, "ao_self object indices")) {
 		return false;
 	}
 	out = nullptr;
@@ -292,6 +344,9 @@ bool test_hlod_dag_simplified_groups() {
 int main() {
 	if (!test_validation_errors()) {
 		return 1;
+	}
+	if (!test_typed_validation_errors()) {
+		return 8;
 	}
 	if (!test_terrain_cell_bake()) {
 		return 2;
