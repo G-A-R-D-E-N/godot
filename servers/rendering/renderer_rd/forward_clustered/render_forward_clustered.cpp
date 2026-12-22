@@ -4199,83 +4199,40 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 	thread_local LocalVector<RD::Uniform> uniforms;
 	uniforms.clear();
 
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_state.uniform_buffers[p_uniform_buffer_index]));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, scene_state.implementation_uniform_buffers[p_uniform_buffer_index]));
 	{
-		RD::Uniform u;
-		u.binding = 0;
-		u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
-		u.append_id(scene_state.uniform_buffers[p_uniform_buffer_index]);
-		uniforms.push_back(u);
-	}
-	{
-		RD::Uniform u;
-		u.binding = 1;
-		u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
-		u.append_id(scene_state.implementation_uniform_buffers[p_uniform_buffer_index]);
-		uniforms.push_back(u);
-	}
-	{
-		RD::Uniform u;
-		u.binding = 2;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC;
 		if (scene_state.instance_buffer[p_render_list].get_size(0u) == 0u) {
 			// Any buffer will do since it's not used, so just create one.
 			// We can't use scene_shader.default_vec4_xform_buffer because it's not dynamic.
 			scene_state.instance_buffer[p_render_list].set_storage_size(0u, INSTANCE_DATA_BUFFER_MIN_SIZE * sizeof(SceneState::InstanceData));
 			scene_state.instance_buffer[p_render_list].prepare_for_upload();
 		}
-		RID instance_buffer = scene_state.instance_buffer[p_render_list]._get(0u);
-		u.append_id(instance_buffer);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC, 2, scene_state.instance_buffer[p_render_list]._get(0u)));
 	}
 	{
-		RID radiance_texture;
-		if (p_radiance_texture.is_valid()) {
-			radiance_texture = p_radiance_texture;
-		} else {
-			radiance_texture = texture_storage->texture_rd_get_default(is_using_radiance_octmap_array() ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-		}
-		RD::Uniform u;
-		u.binding = 3;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.append_id(radiance_texture);
-		uniforms.push_back(u);
+		RID radiance_texture = p_radiance_texture.is_valid()
+				? p_radiance_texture
+				: texture_storage->texture_rd_get_default(is_using_radiance_octmap_array() ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, radiance_texture));
 	}
 	{
 		RID ref_texture = (p_render_data && p_render_data->reflection_atlas.is_valid()) ? light_storage->reflection_atlas_get_texture(p_render_data->reflection_atlas) : RID();
-		RD::Uniform u;
-		u.binding = 4;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		if (ref_texture.is_valid()) {
-			u.append_id(ref_texture);
-		} else {
-			u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK));
-		}
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, ref_texture.is_valid() ? ref_texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK)));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 5;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID texture;
 		if (p_render_data && p_render_data->shadow_atlas.is_valid()) {
-			texture = RendererRD::LightStorage::get_singleton()->shadow_atlas_get_texture(p_render_data->shadow_atlas);
+			texture = light_storage->shadow_atlas_get_texture(p_render_data->shadow_atlas);
 		}
 		if (!texture.is_valid()) {
 			texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
 		}
-		u.append_id(texture);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, texture));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 6;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		if (p_use_directional_shadow_atlas && RendererRD::LightStorage::get_singleton()->directional_shadow_get_texture().is_valid()) {
-			u.append_id(RendererRD::LightStorage::get_singleton()->directional_shadow_get_texture());
-		} else {
-			u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH));
-		}
-		uniforms.push_back(u);
+		RID dir_shadow = p_use_directional_shadow_atlas ? light_storage->directional_shadow_get_texture() : RID();
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, dir_shadow.is_valid() ? dir_shadow : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH)));
 	}
 	{
 		Vector<RID> textures;
@@ -4330,18 +4287,11 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 	}
 
 	{
-		RD::Uniform u;
-		u.binding = 9;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
 		RID cb = (p_render_data && p_render_data->cluster_buffer.is_valid()) ? p_render_data->cluster_buffer : scene_shader.default_vec4_xform_buffer;
-		u.append_id(cb);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, cb));
 	}
 
 	{
-		RD::Uniform u;
-		u.binding = 10;
-		u.uniform_type = RD::UNIFORM_TYPE_SAMPLER;
 		RID sampler;
 		switch (decals_get_filter()) {
 			case RSE::DECAL_FILTER_NEAREST: {
@@ -4363,15 +4313,10 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 				sampler = p_samplers.get_sampler(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 			} break;
 		}
-
-		u.append_id(sampler);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, sampler));
 	}
 
 	{
-		RD::Uniform u;
-		u.binding = 11;
-		u.uniform_type = RD::UNIFORM_TYPE_SAMPLER;
 		RID sampler;
 		switch (light_projectors_get_filter()) {
 			case RSE::LIGHT_PROJECTOR_FILTER_NEAREST: {
@@ -4393,220 +4338,109 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 				sampler = p_samplers.get_sampler(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 			} break;
 		}
-
-		u.append_id(sampler);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 11, sampler));
 	}
 
 	p_samplers.append_uniforms(uniforms, 12);
 
+	const RID default_black = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	const RID default_normal = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_NORMAL : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_NORMAL);
 	{
-		RD::Uniform u;
-		u.binding = 24;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		RID texture;
-		if (rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH)) {
-			texture = rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH);
-		} else {
-			texture = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_DEPTH : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
-		}
-		u.append_id(texture);
-		uniforms.push_back(u);
+		RID texture = (rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH))
+				? rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_BACK_DEPTH)
+				: texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_DEPTH : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 24, texture));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 25;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID bbt = rb_data.is_valid() ? rb->get_back_buffer_texture() : RID();
-		RID texture = bbt.is_valid() ? bbt : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-		u.append_id(texture);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 25, bbt.is_valid() ? bbt : default_black));
 	}
-
 	{
-		RD::Uniform u;
-		u.binding = 26;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		RID texture = rb_data.is_valid() && rb_data->has_normal_roughness() ? rb_data->get_normal_roughness() : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_NORMAL : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_NORMAL);
-		u.append_id(texture);
-		uniforms.push_back(u);
+		RID texture = rb_data.is_valid() && rb_data->has_normal_roughness() ? rb_data->get_normal_roughness() : default_normal;
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 26, texture));
 	}
-
 	{
-		RD::Uniform u;
-		u.binding = 27;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID aot = rb.is_valid() && rb->has_texture(RB_SCOPE_SSAO, RB_FINAL) ? rb->get_texture(RB_SCOPE_SSAO, RB_FINAL) : RID();
-		RID texture = aot.is_valid() ? aot : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-		u.append_id(texture);
-		uniforms.push_back(u);
-	}
-
-	{
-		RD::Uniform u;
-		u.binding = 28;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		RID texture = rb_data.is_valid() && rb->has_texture(RB_SCOPE_GI, RB_TEX_AMBIENT) ? rb->get_texture(RB_SCOPE_GI, RB_TEX_AMBIENT) : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-		u.append_id(texture);
-		uniforms.push_back(u);
-	}
-
-	{
-		RD::Uniform u;
-		u.binding = 29;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		RID texture = rb_data.is_valid() && rb->has_texture(RB_SCOPE_GI, RB_TEX_REFLECTION) ? rb->get_texture(RB_SCOPE_GI, RB_TEX_REFLECTION) : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-		u.append_id(texture);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 27, aot.is_valid() ? aot : default_black));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 30;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		RID t;
+		RID texture = rb_data.is_valid() && rb->has_texture(RB_SCOPE_GI, RB_TEX_AMBIENT) ? rb->get_texture(RB_SCOPE_GI, RB_TEX_AMBIENT) : default_black;
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 28, texture));
+	}
+	{
+		RID texture = rb_data.is_valid() && rb->has_texture(RB_SCOPE_GI, RB_TEX_REFLECTION) ? rb->get_texture(RB_SCOPE_GI, RB_TEX_REFLECTION) : default_black;
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 29, texture));
+	}
+	{
+		Ref<RendererRD::GI::SDFGI> sdfgi;
 		if (rb.is_valid() && rb->has_custom_data(RB_SCOPE_SDFGI)) {
-			Ref<RendererRD::GI::SDFGI> sdfgi = rb->get_custom_data(RB_SCOPE_SDFGI);
-			t = sdfgi->lightprobe_texture;
+			sdfgi = rb->get_custom_data(RB_SCOPE_SDFGI);
 		}
-		if (t.is_null()) {
-			t = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
-		}
-		u.append_id(t);
-		uniforms.push_back(u);
+		RID lp_tex = (sdfgi.is_valid() && sdfgi->lightprobe_texture.is_valid()) ? sdfgi->lightprobe_texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE);
+		RID occ_tex = (sdfgi.is_valid() && sdfgi->occlusion_texture.is_valid()) ? sdfgi->occlusion_texture : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 30, lp_tex));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 31, occ_tex));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 31;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		RID t;
-		if (rb.is_valid() && rb->has_custom_data(RB_SCOPE_SDFGI)) {
-			Ref<RendererRD::GI::SDFGI> sdfgi = rb->get_custom_data(RB_SCOPE_SDFGI);
-			t = sdfgi->occlusion_texture;
-		}
-		if (t.is_null()) {
-			t = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
-		}
-		u.append_id(t);
-		uniforms.push_back(u);
-	}
-	{
-		RD::Uniform u;
-		u.binding = 32;
-		u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
 		RID voxel_gi;
 		if (rb.is_valid() && rb->has_custom_data(RB_SCOPE_GI)) {
 			Ref<RendererRD::GI::RenderBuffersGI> rbgi = rb->get_custom_data(RB_SCOPE_GI);
 			voxel_gi = rbgi->get_voxel_gi_buffer();
 		}
-		u.append_id(voxel_gi.is_valid() ? voxel_gi : render_buffers_get_default_voxel_gi_buffer());
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 32, voxel_gi.is_valid() ? voxel_gi : render_buffers_get_default_voxel_gi_buffer()));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 33;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID vfog;
 		if (rb_data.is_valid() && rb->has_custom_data(RB_SCOPE_FOG) && !get_gi_hold()) {
 			Ref<RendererRD::Fog::VolumetricFog> fog = rb->get_custom_data(RB_SCOPE_FOG);
 			vfog = fog->fog_map;
-			if (vfog.is_null()) {
-				vfog = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
-			}
-		} else {
+		}
+		if (vfog.is_null()) {
 			vfog = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE);
 		}
-		u.append_id(vfog);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 33, vfog));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 34;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID ssil = (rb.is_valid() && rb_data.is_valid() && ss_effects) ? ss_effects->ssil_get_output(rb, rb_data->ss_effects_data.ssil) : RID();
-		RID texture = ssil.is_valid() ? ssil : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-		u.append_id(texture);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 34, ssil.is_valid() ? ssil : default_black));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 35;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-
-		RID ssr;
-		if (rb_data.is_valid() && ss_effects) {
-			ssr = ss_effects->ssr_get_output(rb, rb_data->ss_effects_data.ssr);
-		}
-
-		RID texture = ssr.is_valid() ? ssr : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-		u.append_id(texture);
-		uniforms.push_back(u);
+		RID ssr = (rb_data.is_valid() && ss_effects) ? ss_effects->ssr_get_output(rb, rb_data->ss_effects_data.ssr) : RID();
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 35, ssr.is_valid() ? ssr : default_black));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 36;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-
 		RID ssr_mip_level = (rb_data.is_valid() && !rb_data->ss_effects_data.ssr.half_size && !rb_data->ss_effects_data.ssr.stochastic && rb->has_texture(RB_SCOPE_SSR, RB_MIP_LEVEL)) ? rb->get_texture(RB_SCOPE_SSR, RB_MIP_LEVEL) : RID();
-		RID texture = ssr_mip_level.is_valid() ? ssr_mip_level : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-		u.append_id(texture);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 36, ssr_mip_level.is_valid() ? ssr_mip_level : default_black));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 37;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-
-		RID sscs;
-		if (rb_data.is_valid()) {
-			if (rb->has_texture(RB_SCOPE_SSCS, RB_SSCS)) {
-				sscs = rb->get_texture(RB_SCOPE_SSCS, RB_SSCS);
-			}
-		}
-
-		RID texture = sscs.is_valid() ? sscs : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK);
-		u.append_id(texture);
-		uniforms.push_back(u);
+		RID sscs = (rb_data.is_valid() && rb->has_texture(RB_SCOPE_SSCS, RB_SSCS)) ? rb->get_texture(RB_SCOPE_SSCS, RB_SSCS) : RID();
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 37, sscs.is_valid() ? sscs : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK)));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 39;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID bent_normal = rb.is_valid() && rb->has_texture(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL) ? rb->get_texture(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL) : RID();
-		RID texture = bent_normal.is_valid() ? bent_normal : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_NORMAL : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_NORMAL);
-		u.append_id(texture);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 39, bent_normal.is_valid() ? bent_normal : default_normal));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 40;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID exposure_texture;
 		_get_screen_space_exposure(p_render_data, exposure_texture);
-		u.append_id(exposure_texture);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 40, exposure_texture));
 	}
 	{
 		RD::Uniform u;
 		u.binding = 41;
 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		const RID *cloud_shadow_textures = light_storage->get_directional_cloud_shadow_textures();
+		const RID white = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 		for (uint32_t i = 0; i < MAX_DIRECTIONAL_LIGHTS; i++) {
-			u.append_id(p_render_data && cloud_shadow_textures[i].is_valid() ? cloud_shadow_textures[i] : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
+			u.append_id(p_render_data && cloud_shadow_textures[i].is_valid() ? cloud_shadow_textures[i] : white);
 		}
 		uniforms.push_back(u);
 	}
 	{
-		RD::Uniform u;
-		u.binding = 42;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID aerial_perspective = p_render_data && is_environment(p_render_data->environment) ? _get_aerial_perspective_texture(p_render_data->environment) : RID();
-		u.append_id(aerial_perspective.is_valid() ? aerial_perspective : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE));
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 42, aerial_perspective.is_valid() ? aerial_perspective : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_3D_WHITE)));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 43;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
 		RID sky_sh_buffer;
 		if (p_render_data && is_environment(p_render_data->environment) && environment_get_ambient_sky_sh(p_render_data->environment)) {
 			RID sky_rid = environment_get_sky(p_render_data->environment);
@@ -4614,41 +4448,25 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 				sky_sh_buffer = sky.sky_get_sh_buffer(sky_rid);
 			}
 		}
-		u.append_id(sky_sh_buffer.is_valid() ? sky_sh_buffer : default_sky_sh_buffer);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 43, sky_sh_buffer.is_valid() ? sky_sh_buffer : default_sky_sh_buffer));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 44;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		RID texture;
-		if (p_bind_back_depth && rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_SURFACE_BACK_DEPTH)) {
-			texture = rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_SURFACE_BACK_DEPTH);
-		} else {
-			texture = texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
-		}
-		u.append_id(texture);
-		uniforms.push_back(u);
+		RID texture = (p_bind_back_depth && rb.is_valid() && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_SURFACE_BACK_DEPTH))
+				? rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_SURFACE_BACK_DEPTH)
+				: texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 44, texture));
 	}
 	{
-		RD::Uniform u;
-		u.binding = 45;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID coverage = rb.is_valid() && rb->has_texture(RB_SCOPE_SURFELS, RB_TEX_SURFEL_COVERAGE) ? rb->get_texture(RB_SCOPE_SURFELS, RB_TEX_SURFEL_COVERAGE) : RID();
-		u.append_id(coverage.is_valid() ? coverage : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 45, coverage.is_valid() ? coverage : default_black));
 	}
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 	{
-		RD::Uniform u;
-		u.binding = 38;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
 		RID instance_buffer = TextureStreaming::get_singleton()->feedback_buffer_get_uniform_rid();
 		if (instance_buffer.is_null()) {
 			instance_buffer = scene_shader.default_material_feedback_buffer;
 		}
-		u.append_id(instance_buffer);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 38, instance_buffer));
 	}
 #endif // MODULE_TEXTURE_STREAMING_ENABLED
 
@@ -4705,72 +4523,23 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
 	thread_local LocalVector<RD::Uniform> uniforms;
 	uniforms.clear();
 
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 0, scene_state.uniform_buffers[p_uniform_buffer_index]));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 1, scene_state.implementation_uniform_buffers[p_uniform_buffer_index]));
 	{
-		RD::Uniform u;
-		u.binding = 0;
-		u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
-		u.append_id(scene_state.uniform_buffers[p_uniform_buffer_index]);
-		uniforms.push_back(u);
-	}
-	{
-		RD::Uniform u;
-		u.binding = 1;
-		u.uniform_type = RD::UNIFORM_TYPE_UNIFORM_BUFFER;
-		u.append_id(scene_state.implementation_uniform_buffers[p_uniform_buffer_index]);
-		uniforms.push_back(u);
-	}
-	{
-		RD::Uniform u;
-		u.binding = 2;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC;
 		if (scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) == 0u) {
 			// Any buffer will do since it's not used, so just create one.
 			// We can't use scene_shader.default_vec4_xform_buffer because it's not dynamic.
 			scene_state.instance_buffer[RENDER_LIST_SECONDARY].set_storage_size(0u, INSTANCE_DATA_BUFFER_MIN_SIZE * sizeof(SceneState::InstanceData));
 			scene_state.instance_buffer[RENDER_LIST_SECONDARY].prepare_for_upload();
 		}
-		RID instance_buffer = scene_state.instance_buffer[RENDER_LIST_SECONDARY]._get(0u);
-		u.append_id(instance_buffer);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC, 2, scene_state.instance_buffer[RENDER_LIST_SECONDARY]._get(0u)));
 	}
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, texture_storage->texture_rd_get_default(is_using_radiance_octmap_array() ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK)));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK)));
 	{
-		// No radiance texture.
-		RID radiance_texture = texture_storage->texture_rd_get_default(is_using_radiance_octmap_array() ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-		RD::Uniform u;
-		u.binding = 3;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.append_id(radiance_texture);
-		uniforms.push_back(u);
-	}
-
-	{
-		// No reflection atlas.
-		RID ref_texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK);
-		RD::Uniform u;
-		u.binding = 4;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.append_id(ref_texture);
-		uniforms.push_back(u);
-	}
-
-	{
-		// No shadow atlas.
-		RD::Uniform u;
-		u.binding = 5;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		RID texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
-		u.append_id(texture);
-		uniforms.push_back(u);
-	}
-
-	{
-		// No directional shadow atlas.
-		RD::Uniform u;
-		u.binding = 6;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		RID texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
-		u.append_id(texture);
-		uniforms.push_back(u);
+		RID default_depth = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, default_depth));
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, default_depth));
 	}
 
 	{
@@ -4801,19 +4570,9 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
 		uniforms.push_back(u);
 	}
 
-	{
-		RD::Uniform u;
-		u.binding = 9;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		RID cb = scene_shader.default_vec4_xform_buffer;
-		u.append_id(cb);
-		uniforms.push_back(u);
-	}
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, scene_shader.default_vec4_xform_buffer));
 
 	{
-		RD::Uniform u;
-		u.binding = 10;
-		u.uniform_type = RD::UNIFORM_TYPE_SAMPLER;
 		RID sampler;
 		switch (decals_get_filter()) {
 			case RSE::DECAL_FILTER_NEAREST: {
@@ -4835,15 +4594,10 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
 				sampler = p_samplers.get_sampler(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 			} break;
 		}
-
-		u.append_id(sampler);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 10, sampler));
 	}
 
 	{
-		RD::Uniform u;
-		u.binding = 11;
-		u.uniform_type = RD::UNIFORM_TYPE_SAMPLER;
 		RID sampler;
 		switch (light_projectors_get_filter()) {
 			case RSE::LIGHT_PROJECTOR_FILTER_NEAREST: {
@@ -4865,51 +4619,16 @@ RID RenderForwardClustered::_setup_sdfgi_render_pass_uniform_set(RID p_albedo_te
 				sampler = p_samplers.get_sampler(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 			} break;
 		}
-
-		u.append_id(sampler);
-		uniforms.push_back(u);
+		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 11, sampler));
 	}
 
 	p_samplers.append_uniforms(uniforms, 12);
 
-	// actual sdfgi stuff
-
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-		u.binding = 24;
-		u.append_id(p_albedo_texture);
-		uniforms.push_back(u);
-	}
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-		u.binding = 25;
-		u.append_id(p_emission_texture);
-		uniforms.push_back(u);
-	}
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-		u.binding = 26;
-		u.append_id(p_emission_aniso_texture);
-		uniforms.push_back(u);
-	}
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_IMAGE;
-		u.binding = 27;
-		u.append_id(p_geom_facing_texture);
-		uniforms.push_back(u);
-	}
-	{
-		RD::Uniform u;
-		u.binding = 38;
-		u.uniform_type = RD::UNIFORM_TYPE_STORAGE_BUFFER;
-		RID instance_buffer = scene_shader.default_material_feedback_buffer;
-		u.append_id(instance_buffer);
-		uniforms.push_back(u);
-	}
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 24, p_albedo_texture));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 25, p_emission_texture));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 26, p_emission_aniso_texture));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 27, p_geom_facing_texture));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 38, scene_shader.default_material_feedback_buffer));
 
 	if (scene_shader.default_shader_sdfgi_rd.is_null()) {
 		// The variant for SDF from the default material should only be retrieved when SDFGI is required.
