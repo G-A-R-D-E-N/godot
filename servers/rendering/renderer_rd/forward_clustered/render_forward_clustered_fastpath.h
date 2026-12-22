@@ -35,6 +35,15 @@
 
 #include <cstdint>
 
+#if defined(_MSC_VER) && (defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
+#include <xmmintrin.h>
+#define RFC_PREFETCH(ptr) _mm_prefetch(reinterpret_cast<const char *>(ptr), _MM_HINT_T0)
+#elif defined(__GNUC__) || defined(__clang__)
+#define RFC_PREFETCH(ptr) __builtin_prefetch((ptr), 0, 3)
+#else
+#define RFC_PREFETCH(ptr) ((void)0)
+#endif
+
 namespace RendererForwardClusteredFastPath {
 
 template <typename TElement>
@@ -67,9 +76,12 @@ static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_si
 	if (p_size <= 1) {
 		return;
 	}
-	p_scratch.resize(p_size);
+	p_scratch.resize_uninitialized(p_size);
 	FlatSortEntry<TElement> *dst = p_scratch.ptr();
 	for (uint32_t i = 0; i < p_size; i++) {
+		if (i + 4 < p_size) {
+			RFC_PREFETCH(p_elements[i + 4]);
+		}
 		TElement *e = p_elements[i];
 		const auto *inst = e->owner;
 		const uint64_t k2 = e->sort.sort_key2;
@@ -130,9 +142,12 @@ static _FORCE_INLINE_ void sort_by_shadow_key_flat(TElement **p_elements, uint32
 	if (p_size <= 1) {
 		return;
 	}
-	p_scratch.resize(p_size);
+	p_scratch.resize_uninitialized(p_size);
 	FlatShadowEntry<TElement> *dst = p_scratch.ptr();
 	for (uint32_t i = 0; i < p_size; i++) {
+		if (i + 4 < p_size) {
+			RFC_PREFETCH(p_elements[i + 4]);
+		}
 		TElement *e = p_elements[i];
 		const auto *inst = e->owner;
 		uint64_t packed = (uint64_t(e->primitive) & 0xFu) |
