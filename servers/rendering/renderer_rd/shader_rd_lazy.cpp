@@ -167,6 +167,7 @@ void ShaderRD::_lazy_precompile_start(Version *p_version) {
 		slot.version = p_version;
 		slot.variant = variant;
 		slot.placeholder = p_version->variants[variant];
+		p_version->lazy_precompile_pending.set(variant);
 		slot.task_id = pool->add_template_task(
 				this,
 				&ShaderRD::_compile_lazy_precompile_slot,
@@ -188,6 +189,7 @@ void ShaderRD::_commit_lazy_precompile_slot(Version *p_version, Version::LazyPre
 	} else {
 		p_slot.compiled.wait();
 	}
+	p_version->lazy_precompile_pending.clear(p_slot.variant);
 
 	p_version->variant_compiled.write[p_slot.variant] = true;
 	if (p_slot.failed || p_slot.shader.is_null()) {
@@ -246,7 +248,16 @@ void ShaderRD::_compile_lazy_precompile_slot(Version::LazyPrecompileSlot *p_slot
 		return;
 	}
 	p_slot->failed = !_compile_variant_into_rid(p_slot->version, p_slot->variant, p_slot->placeholder, p_slot->shader);
+	p_slot->version->lazy_precompile_pending.clear(p_slot->variant);
 	p_slot->compiled.post();
+}
+
+bool ShaderRD::version_is_variant_precompiling(RID p_version, int p_variant) {
+	if (!per_variant_lazy) {
+		return false;
+	}
+	Version *version = version_owner.get_or_null(p_version);
+	return version != nullptr && version->lazy_precompile_pending.is_set(p_variant);
 }
 
 RID ShaderRD::_version_get_lazy_shader(Version *p_version, int p_variant) {
