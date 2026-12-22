@@ -33,12 +33,12 @@ hvec3 SSS_skin(half NdotL, half transmittance_depth, half transmittance_z, half 
 	half scale = half(8.25) / transmittance_depth;
 	half d = scale * abs(transmittance_z);
 	float dd = float(-d * d);
-	hvec3 profile = hvec3(vec3(0.233, 0.455, 0.649) * exp(dd / 0.0064) +
-			vec3(0.1, 0.336, 0.344) * exp(dd / 0.0484) +
-			vec3(0.118, 0.198, 0.0) * exp(dd / 0.187) +
-			vec3(0.113, 0.007, 0.007) * exp(dd / 0.567) +
-			vec3(0.358, 0.004, 0.0) * exp(dd / 1.99) +
-			vec3(0.078, 0.0, 0.0) * exp(dd / 7.41));
+	hvec3 profile = hvec3(vec3(0.233, 0.455, 0.649) * exp(dd * (1.0 / 0.0064)) +
+			vec3(0.1, 0.336, 0.344) * exp(dd * (1.0 / 0.0484)) +
+			vec3(0.118, 0.198, 0.0) * exp(dd * (1.0 / 0.187)) +
+			vec3(0.113, 0.007, 0.007) * exp(dd * (1.0 / 0.567)) +
+			vec3(0.358, 0.004, 0.0) * exp(dd * (1.0 / 1.99)) +
+			vec3(0.078, 0.0, 0.0) * exp(dd * (1.0 / 7.41)));
 
 	return profile * transmittance_color.a * light_color * clamp(transmittance_boost - NdotL, half(0.0), half(1.0)) * half(1.0 / M_PI);
 }
@@ -640,9 +640,12 @@ bool direct_shadow_factor(uint p_flags, vec3 p_color, bool p_use_rest, inout hal
 
 half get_omni_attenuation(float distance, float inv_range, float decay) {
 	float nd = distance * inv_range;
+	if (nd >= 1.0) {
+		return half(0.0);
+	}
 	nd *= nd;
 	nd *= nd; // nd^4
-	nd = max(1.0 - nd, 0.0);
+	nd = 1.0 - nd;
 	nd *= nd; // nd^2
 	return half(nd * pow(max(distance, 0.0001), -decay));
 }
@@ -671,12 +674,17 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	vec3 light_rel_vec = omni_lights.data[idx].position - vertex;
 	float light_length = length(light_rel_vec);
 	half omni_attenuation = get_omni_attenuation(light_length, omni_lights.data[idx].inv_radius, omni_lights.data[idx].attenuation);
+#ifndef LIGHT_CODE_USED
+	if (omni_attenuation <= HALF_FLT_MIN) {
+		return;
+	}
+#endif
 
 	// Compute size.
 	half size = half(0.0);
 	if (sc_use_light_soft_shadows() && omni_lights.data[idx].size > 0.0) {
 		half t = half(omni_lights.data[idx].size / max(0.001, light_length));
-		size = half(1.0) / sqrt(half(1.0) + t * t);
+		size = inversesqrt(half(1.0) + t * t);
 		size = max(half(1.0) - size, half(0.0));
 	}
 
@@ -960,7 +968,7 @@ vec2 normal_to_panorama(vec3 n) {
 		panorama_coords.x += M_PI * 2.0;
 	}
 
-	panorama_coords /= vec2(M_PI * 2.0, M_PI);
+	panorama_coords *= vec2(1.0 / (M_PI * 2.0), 1.0 / M_PI);
 	return panorama_coords;
 }
 
@@ -990,6 +998,11 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	float light_length = length(light_rel_vec);
 	hvec3 light_rel_vec_norm = hvec3(light_length > 1e-6 ? (light_rel_vec / light_length) : -spot_lights.data[idx].direction);
 	half spot_attenuation = get_omni_attenuation(light_length, spot_lights.data[idx].inv_radius, spot_lights.data[idx].attenuation);
+#ifndef LIGHT_CODE_USED
+	if (spot_attenuation <= HALF_FLT_MIN) {
+		return;
+	}
+#endif
 	vec3 spot_dir = spot_lights.data[idx].direction;
 	float cone_angle = spot_lights.data[idx].cone_angle;
 	float scos = max(dot(-vec3(light_rel_vec_norm), spot_dir), cone_angle);
@@ -997,12 +1010,17 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	// This conversion to a highp float is crucial to prevent light leaking due to precision errors.
 	float spot_rim = max(1e-4, (1.0 - scos) / max(1.0 - cone_angle, 1e-5));
 	spot_attenuation *= half(1.0 - pow(spot_rim, spot_lights.data[idx].cone_attenuation));
+#ifndef LIGHT_CODE_USED
+	if (spot_attenuation <= HALF_FLT_MIN) {
+		return;
+	}
+#endif
 
 	// Compute size.
 	half size = half(0.0);
 	if (sc_use_light_soft_shadows() && spot_lights.data[idx].size > 0.0) {
 		half t = half(spot_lights.data[idx].size / max(0.001, light_length));
-		size = half(1.0) / sqrt(half(1.0) + t * t);
+		size = inversesqrt(half(1.0) + t * t);
 		size = max(half(1.0) - size, half(0.0));
 	}
 
@@ -1614,7 +1632,8 @@ void reflection_process(uint ref_index, vec3 vertex, hvec3 ref_vec, hvec3 normal
 		vec3 blend_axes_highp = abs(local_pos) - box_extents + axis_blend_distance;
 		hvec3 blend_axes = hvec3(blend_axes_highp / axis_blend_distance);
 		blend_axes = clamp(half(1.0) - blend_axes, hvec3(0.0), hvec3(1.0));
-		blend = pow(blend_axes.x * blend_axes.y * blend_axes.z, half(2.0));
+		half b = blend_axes.x * blend_axes.y * blend_axes.z;
+		blend = b * b;
 	}
 
 	vec2 border_size = scene_data_block.data.reflection_atlas_border_size;
