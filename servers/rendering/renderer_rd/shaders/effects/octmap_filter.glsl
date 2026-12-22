@@ -80,7 +80,9 @@ void main() {
 	mip_level = id.x / (BASE_RESOLUTION * BASE_RESOLUTION);
 	id.x -= mip_level * BASE_RESOLUTION * BASE_RESOLUTION;
 #endif
-	// Determine the direction from the texel's position.
+	if (mip_level > 5) {
+		return;
+	}
 	id.y = id.x / res;
 	id.x -= id.y * res;
 
@@ -88,16 +90,17 @@ void main() {
 	vec3 dir = oct_to_vec3_with_border((vec2(id.xy) + vec2(0.5)) * inv_res, params.border_size.y);
 	vec3 adir = abs(dir);
 	vec3 frameZ = dir;
+#ifndef USE_TEXTURE_ARRAY
+	float mip_bias = float(mip_level) * 0.2;
+#endif
 
-	// Gather colors using GGX.
 	vec4 color = vec4(0.0);
 	for (int axis = 0; axis < 3; axis++) {
 		const int otherAxis0 = 1 - (axis & 1) - (axis >> 1);
 		const int otherAxis1 = 2 - (axis >> 1);
-		const float lowerBound = 0.57735; // 1 / sqrt(3), magnitude for each component on a vector where all the components are equal.
-		float frameweight = (max(adir[otherAxis0], adir[otherAxis1]) - lowerBound) / (1.0 - lowerBound);
+		const float lowerBound = 0.57735;
+		float frameweight = (max(adir[otherAxis0], adir[otherAxis1]) - lowerBound) * (1.0 / (1.0 - lowerBound));
 		if (frameweight > 0.0) {
-			// determine frame
 			vec3 UpVector;
 			switch (axis) {
 				case 0:
@@ -114,14 +117,14 @@ void main() {
 			vec3 frameX = normalize(cross(UpVector, frameZ));
 			vec3 frameY = cross(frameZ, frameX);
 
-			// Calculate parametrization for polynomial.
 			float Nx = dir[otherAxis0];
 			float Ny = dir[otherAxis1];
 			float Nz = adir[axis];
 
 			float NmaxXY = max(abs(Ny), abs(Nx));
-			Nx /= NmaxXY;
-			Ny /= NmaxXY;
+			float inv_nmax = 1.0 / NmaxXY;
+			Nx *= inv_nmax;
+			Ny *= inv_nmax;
 
 			float theta;
 			if (Ny < Nx) {
@@ -150,7 +153,7 @@ void main() {
 			float theta2 = theta * theta;
 			float phi2 = phi * phi;
 
-			// Sample. The coefficient table was computed with less mip levels than required, so we clamp the maximum level.
+			vec4 axis_color = vec4(0.0);
 			uint coeff_mip_level = min(mip_level, 5);
 			for (int iSuperTap = 0; iSuperTap < NUM_TAPS / 4; iSuperTap++) {
 				const int index = (NUM_TAPS / 4) * axis + iSuperTap;
@@ -193,34 +196,30 @@ void main() {
 					float sample_weight = coeffsWeight[iSubTap];
 #endif
 
-					sample_weight *= frameweight;
-
 					float max_comp = max(abs(sample_dir[0]), max(abs(sample_dir[1]), abs(sample_dir[2])));
 					if (max_comp <= 1e-6) {
 						continue;
 					}
 #ifdef USE_HIGH_QUALITY
-					// Adjust for Jacobian.
-					sample_dir /= max_comp;
+					sample_dir *= 1.0 / max_comp;
 					sample_level += 0.75 * log2(dot(sample_dir, sample_dir));
 #endif
 
 #ifndef USE_TEXTURE_ARRAY
-					sample_level += float(mip_level) / 5.0; // Hack to increase the perceived roughness and reduce upscaling artifacts
+					sample_level += mip_bias;
 #endif
-					// Sample Octmap.
 					vec2 sample_uv = vec3_to_oct_with_border(normalize(sample_dir), params.border_size);
 					vec3 tap = textureLod(source_octmap, sample_uv, sample_level).rgb;
 					if (!any(isnan(tap)) && !any(isinf(tap))) {
-						color.rgb += tap * sample_weight;
-						color.a += sample_weight;
+						axis_color.rgb += tap * sample_weight;
+						axis_color.a += sample_weight;
 					}
 				}
 			}
+			color += axis_color * frameweight;
 		}
 	}
 
-	// Write out the result.
 	vec3 filtered = color.a > 1e-6 ? color.rgb / color.a : vec3(0.0);
 	filtered = (any(isnan(filtered)) || any(isinf(filtered))) ? vec3(0.0) : clamp(filtered, vec3(0.0), vec3(65000.0));
 	color = vec4(filtered, 1.0);
@@ -228,10 +227,6 @@ void main() {
 #ifdef USE_TEXTURE_ARRAY
 	id.xy *= uvec2(2, 2);
 #endif
-
-	if (mip_level > 5) {
-		return;
-	}
 
 #ifdef USE_TEXTURE_ARRAY
 #define IMAGE_STORE(x) \
