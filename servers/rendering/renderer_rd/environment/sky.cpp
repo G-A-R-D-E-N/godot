@@ -685,57 +685,35 @@ RID SkyRD::Sky::get_textures(SkyTextureSetVersion p_version, RID p_default_shade
 	thread_local LocalVector<RD::Uniform> uniforms;
 	uniforms.clear();
 
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.binding = 0;
-		if (radiance.is_valid() && p_version <= SKY_TEXTURE_SET_QUARTER_RES) {
-			u.append_id(radiance_first_layer_slice.is_valid() ? radiance_first_layer_slice : radiance);
-		} else {
-			u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-		}
-		uniforms.push_back(u);
+	const RID default_black = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	const RID default_white = texture_storage->texture_rd_get_default(p_is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+
+	RID rad_tex = (radiance.is_valid() && p_version <= SKY_TEXTURE_SET_QUARTER_RES)
+			? (radiance_first_layer_slice.is_valid() ? radiance_first_layer_slice : radiance)
+			: default_black;
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 0, rad_tex));
+
+	RID half_tex;
+	if (p_version >= SKY_TEXTURE_SET_OCTMAP) {
+		half_tex = (reflection.layers.size() && reflection.layers[0].mipmaps.size() >= 2 && reflection.layers[0].mipmaps[1].view.is_valid() && p_version != SKY_TEXTURE_SET_OCTMAP_HALF_RES)
+				? reflection.layers[0].mipmaps[1].view
+				: default_black;
+	} else {
+		RID half_texture = p_render_buffers->has_texture(RB_SCOPE_SKY, RB_HALF_TEXTURE) ? p_render_buffers->get_texture(RB_SCOPE_SKY, RB_HALF_TEXTURE) : RID();
+		half_tex = (half_texture.is_valid() && p_version != SKY_TEXTURE_SET_HALF_RES) ? half_texture : default_white;
 	}
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.binding = 1; // half res
-		if (p_version >= SKY_TEXTURE_SET_OCTMAP) {
-			if (reflection.layers.size() && reflection.layers[0].mipmaps.size() >= 2 && reflection.layers[0].mipmaps[1].view.is_valid() && p_version != SKY_TEXTURE_SET_OCTMAP_HALF_RES) {
-				u.append_id(reflection.layers[0].mipmaps[1].view);
-			} else {
-				u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-			}
-		} else {
-			RID half_texture = p_render_buffers->has_texture(RB_SCOPE_SKY, RB_HALF_TEXTURE) ? p_render_buffers->get_texture(RB_SCOPE_SKY, RB_HALF_TEXTURE) : RID();
-			if (half_texture.is_valid() && p_version != SKY_TEXTURE_SET_HALF_RES) {
-				u.append_id(half_texture);
-			} else {
-				u.append_id(texture_storage->texture_rd_get_default(p_is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
-			}
-		}
-		uniforms.push_back(u);
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, half_tex));
+
+	RID quarter_tex;
+	if (p_version >= SKY_TEXTURE_SET_OCTMAP) {
+		quarter_tex = (reflection.layers.size() && reflection.layers[0].mipmaps.size() >= 3 && reflection.layers[0].mipmaps[2].view.is_valid() && p_version != SKY_TEXTURE_SET_OCTMAP_QUARTER_RES)
+				? reflection.layers[0].mipmaps[2].view
+				: default_black;
+	} else {
+		RID quarter_texture = p_render_buffers->has_texture(RB_SCOPE_SKY, RB_QUARTER_TEXTURE) ? p_render_buffers->get_texture(RB_SCOPE_SKY, RB_QUARTER_TEXTURE) : RID();
+		quarter_tex = (quarter_texture.is_valid() && p_version != SKY_TEXTURE_SET_QUARTER_RES) ? quarter_texture : default_white;
 	}
-	{
-		RD::Uniform u;
-		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
-		u.binding = 2; // quarter res
-		if (p_version >= SKY_TEXTURE_SET_OCTMAP) {
-			if (reflection.layers.size() && reflection.layers[0].mipmaps.size() >= 3 && reflection.layers[0].mipmaps[2].view.is_valid() && p_version != SKY_TEXTURE_SET_OCTMAP_QUARTER_RES) {
-				u.append_id(reflection.layers[0].mipmaps[2].view);
-			} else {
-				u.append_id(texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK));
-			}
-		} else {
-			RID quarter_texture = p_render_buffers->has_texture(RB_SCOPE_SKY, RB_QUARTER_TEXTURE) ? p_render_buffers->get_texture(RB_SCOPE_SKY, RB_QUARTER_TEXTURE) : RID();
-			if (quarter_texture.is_valid() && p_version != SKY_TEXTURE_SET_QUARTER_RES) {
-				u.append_id(quarter_texture);
-			} else {
-				u.append_id(texture_storage->texture_rd_get_default(p_is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE));
-			}
-		}
-		uniforms.push_back(u);
-	}
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 2, quarter_tex));
 
 	return UniformSetCacheRD::get_singleton()->get_cache_vec(p_default_shader_rd, SKY_SET_TEXTURES, uniforms);
 }
