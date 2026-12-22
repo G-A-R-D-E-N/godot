@@ -452,7 +452,7 @@ void RenderingDeviceGraph::_wait_for_secondary_command_buffer_tasks() {
 	for (uint32_t i = 0; i < frames[frame].secondary_command_buffers_used; i++) {
 		WorkerThreadPool::TaskID &task = frames[frame].secondary_command_buffers[i].task;
 		if (task != WorkerThreadPool::INVALID_TASK_ID) {
-			WorkerThreadPool::get_singleton()->wait_for_task_completion(task);
+			WorkerThreadPool::get_singleton()->wait_for_task_completion_or_run_inline(task);
 			task = WorkerThreadPool::INVALID_TASK_ID;
 		}
 	}
