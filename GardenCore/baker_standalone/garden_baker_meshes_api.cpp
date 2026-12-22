@@ -45,16 +45,6 @@
 
 namespace {
 
-using GardenBakerCApi::make_error_json;
-using GardenBakerMeshes::WriterOptions;
-using GardenBakerMeshes::build_batch_result_json;
-using GardenBakerMeshes::convert_dds_spec;
-using GardenBakerMeshes::convert_nif_spec;
-using GardenBakerMeshes::convert_openpbr_spec;
-using GardenBakerMeshes::extract_specs_array;
-using GardenBakerMeshes::extract_writer_options;
-using GardenBakerMeshes::parse_request_object;
-
 bool set_result_json(char **r_result_json, const std::string &p_json) {
 	if (r_result_json == nullptr) {
 		return true;
@@ -78,13 +68,13 @@ void set_error_noexcept(char **r_result_json, const char *p_msg) noexcept {
 	}
 	*r_result_json = nullptr;
 	try {
-		set_result_json(r_result_json, make_error_json(p_msg != nullptr ? p_msg : "Unhandled exception"));
+		set_result_json(r_result_json, GardenBakerCApi::make_error_json(p_msg != nullptr ? p_msg : "Unhandled exception"));
 	} catch (...) {
 		*r_result_json = nullptr;
 	}
 }
 
-int32_t open_optional_writer(const WriterOptions &p_opts, Ref<GpakWriter> &r_writer, std::string &r_err) {
+int32_t open_optional_writer(const GardenBakerMeshes::WriterOptions &p_opts, Ref<GpakWriter> &r_writer, std::string &r_err) {
 	if (p_opts.output_gpak_path.is_empty()) {
 		return 0;
 	}
@@ -109,18 +99,18 @@ int32_t finish_and_emit_json(
 		const Ref<GpakWriter> &p_writer,
 		char **r_result_json) {
 	bool all_ok = false;
-	std::string json = build_batch_result_json(p_mode, p_results, p_writer.is_valid() ? p_writer.ptr() : nullptr, all_ok);
+	std::string json = GardenBakerMeshes::build_batch_result_json(p_mode, p_results, p_writer.is_valid() ? p_writer.ptr() : nullptr, all_ok);
 	if (p_writer.is_valid()) {
-		if (all_ok) {
+		if (all_ok || p_writer->get_entry_count() > 0) {
 			const Error fin_err = p_writer->finish();
 			if (fin_err != OK) {
-				set_result_json(r_result_json, make_error_json("GpakWriter finish failed (err " + std::to_string(static_cast<int>(fin_err)) + ")"));
+				set_result_json(r_result_json, GardenBakerCApi::make_error_json("GpakWriter finish failed (err " + std::to_string(static_cast<int>(fin_err)) + ")"));
 				return static_cast<int32_t>(fin_err);
 			}
 		} else {
 			p_writer->abort();
 		}
-		json = build_batch_result_json(p_mode, p_results, p_writer.ptr(), all_ok);
+		json = GardenBakerMeshes::build_batch_result_json(p_mode, p_results, p_writer.ptr(), all_ok);
 	}
 	if (!set_result_json(r_result_json, json)) {
 		return static_cast<int32_t>(ERR_OUT_OF_MEMORY);
@@ -165,20 +155,20 @@ int32_t garden_baker_dds_bake_batch_v1(const char *p_request_json, char **r_resu
 	}
 	try {
 		Dictionary req;
-		WriterOptions wopts;
+		GardenBakerMeshes::WriterOptions wopts;
 		Array raw_specs;
 		std::string err;
-		if (!parse_request_object(p_request_json, req, err) ||
-				!extract_writer_options(req, wopts, err) ||
-				!extract_specs_array(req, raw_specs, err)) {
-			set_result_json(r_result_json, make_error_json(err));
+		if (!GardenBakerMeshes::parse_request_object(p_request_json, req, err) ||
+				!GardenBakerMeshes::extract_writer_options(req, wopts, err) ||
+				!GardenBakerMeshes::extract_specs_array(req, raw_specs, err)) {
+			set_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 			return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 		}
 		Array specs;
 		for (int64_t i = 0; i < raw_specs.size(); i++) {
 			Dictionary conv;
-			if (!convert_dds_spec(Dictionary(raw_specs[i]), conv, err)) {
-				set_result_json(r_result_json, make_error_json(err));
+			if (!GardenBakerMeshes::convert_dds_spec(Dictionary(raw_specs[i]), conv, err)) {
+				set_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 				return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 			}
 			specs.push_back(conv);
@@ -186,7 +176,7 @@ int32_t garden_baker_dds_bake_batch_v1(const char *p_request_json, char **r_resu
 		Ref<GpakWriter> writer;
 		const int32_t open_rc = open_optional_writer(wopts, writer, err);
 		if (open_rc != 0) {
-			set_result_json(r_result_json, make_error_json(err));
+			set_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 			return open_rc;
 		}
 		GardenBaker::BakerCpuBackend backend;
@@ -208,26 +198,26 @@ int32_t garden_baker_nif_convert_batch_v1(const char *p_request_json, char **r_r
 	}
 	try {
 		Dictionary req;
-		WriterOptions wopts;
+		GardenBakerMeshes::WriterOptions wopts;
 		Array raw_specs;
 		std::string err;
-		if (!parse_request_object(p_request_json, req, err) ||
-				!extract_writer_options(req, wopts, err) ||
-				!extract_specs_array(req, raw_specs, err)) {
-			set_result_json(r_result_json, make_error_json(err));
+		if (!GardenBakerMeshes::parse_request_object(p_request_json, req, err) ||
+				!GardenBakerMeshes::extract_writer_options(req, wopts, err) ||
+				!GardenBakerMeshes::extract_specs_array(req, raw_specs, err)) {
+			set_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 			return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 		}
 		if (!req.has("radicle_lib_path") || req["radicle_lib_path"].get_type() != Variant::STRING ||
 				String(req["radicle_lib_path"]).is_empty()) {
-			set_result_json(r_result_json, make_error_json("radicle_lib_path is required and must be a non-empty string"));
+			set_result_json(r_result_json, GardenBakerCApi::make_error_json("radicle_lib_path is required and must be a non-empty string"));
 			return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 		}
 		Array specs;
 		for (int64_t i = 0; i < raw_specs.size(); i++) {
 			Dictionary conv;
-			const int32_t rc = convert_nif_spec(Dictionary(raw_specs[i]), conv, err);
+			const int32_t rc = GardenBakerMeshes::convert_nif_spec(Dictionary(raw_specs[i]), conv, err);
 			if (rc != 0) {
-				set_result_json(r_result_json, make_error_json(err));
+				set_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 				return rc;
 			}
 			specs.push_back(conv);
@@ -235,7 +225,7 @@ int32_t garden_baker_nif_convert_batch_v1(const char *p_request_json, char **r_r
 		Ref<GpakWriter> writer;
 		const int32_t open_rc = open_optional_writer(wopts, writer, err);
 		if (open_rc != 0) {
-			set_result_json(r_result_json, make_error_json(err));
+			set_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 			return open_rc;
 		}
 		const Array results = GardenBaker::execute_nif_batch_to_gpak(String(req["radicle_lib_path"]), specs, writer);
@@ -255,29 +245,29 @@ int32_t garden_baker_openpbr_pack_v1(const char *p_request_json, char **r_result
 	}
 	try {
 		Dictionary req;
-		WriterOptions wopts;
+		GardenBakerMeshes::WriterOptions wopts;
 		Array raw_specs;
 		std::string err;
-		if (!parse_request_object(p_request_json, req, err) ||
-				!extract_writer_options(req, wopts, err) ||
-				!extract_specs_array(req, raw_specs, err)) {
-			set_result_json(r_result_json, make_error_json(err));
+		if (!GardenBakerMeshes::parse_request_object(p_request_json, req, err) ||
+				!GardenBakerMeshes::extract_writer_options(req, wopts, err) ||
+				!GardenBakerMeshes::extract_specs_array(req, raw_specs, err)) {
+			set_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 			return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 		}
 		if (!req.has("mode") || req["mode"].get_type() != Variant::STRING) {
-			set_result_json(r_result_json, make_error_json("mode is required ('slots', 'haze_retro', or 'heights')"));
+			set_result_json(r_result_json, GardenBakerCApi::make_error_json("mode is required ('slots', 'haze_retro', or 'heights')"));
 			return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 		}
 		const std::string mode = String(req["mode"]).std_string();
 		if (mode != "slots" && mode != "haze_retro" && mode != "heights") {
-			set_result_json(r_result_json, make_error_json("unsupported mode '" + mode + "' (expected 'slots', 'haze_retro', or 'heights')"));
+			set_result_json(r_result_json, GardenBakerCApi::make_error_json("unsupported mode '" + mode + "' (expected 'slots', 'haze_retro', or 'heights')"));
 			return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 		}
 		Array specs;
 		for (int64_t i = 0; i < raw_specs.size(); i++) {
 			Dictionary conv;
-			if (!convert_openpbr_spec(Dictionary(raw_specs[i]), mode, conv, err)) {
-				set_result_json(r_result_json, make_error_json(err));
+			if (!GardenBakerMeshes::convert_openpbr_spec(Dictionary(raw_specs[i]), mode, conv, err)) {
+				set_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 				return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 			}
 			specs.push_back(conv);
@@ -285,7 +275,7 @@ int32_t garden_baker_openpbr_pack_v1(const char *p_request_json, char **r_result
 		Ref<GpakWriter> writer;
 		const int32_t open_rc = open_optional_writer(wopts, writer, err);
 		if (open_rc != 0) {
-			set_result_json(r_result_json, make_error_json(err));
+			set_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 			return open_rc;
 		}
 		GardenBaker::BakerCpuBackend backend;
