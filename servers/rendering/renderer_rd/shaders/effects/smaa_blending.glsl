@@ -106,37 +106,34 @@ vec3 screen_space_dither(vec2 frag_coord, float bit_alignment_diviser) {
 	// Iestyn's RGB dither (7 asm instructions) from Portal 2 X360, slightly modified for VR.
 	// Removed the time component to avoid passing time into this shader.
 	vec3 dither = vec3(dot(vec2(171.0, 231.0), frag_coord));
-	dither.rgb = fract(dither.rgb / vec3(103.0, 71.0, 97.0));
+	dither.rgb = fract(dither.rgb * vec3(1.0 / 103.0, 1.0 / 71.0, 1.0 / 97.0));
 
 	// Subtract 0.5 to avoid slightly brightening the whole viewport.
 	// Use a dither strength of 100% rather than the 37.5% suggested by the original source.
-	return (dither.rgb - 0.5) / bit_alignment_diviser;
+	return (dither.rgb - 0.5) * (1.0 / bit_alignment_diviser);
 }
 
 void main() {
 	vec4 a;
-	a.x = texture(blend_tex, offset.xy).a;
-	a.y = texture(blend_tex, offset.zw).g;
-	a.wz = texture(blend_tex, tex_coord).xz;
+	a.x = textureLod(blend_tex, offset.xy, 0.0).a;
+	a.y = textureLod(blend_tex, offset.zw, 0.0).g;
+	a.wz = textureLod(blend_tex, tex_coord, 0.0).xz;
 
 	if (dot(a, vec4(1.0, 1.0, 1.0, 1.0)) < 1e-5) {
 		out_color = textureLod(color_tex, tex_coord, 0.0);
 	} else {
 		bool h = max(a.x, a.z) > max(a.y, a.w);
 
-		vec4 blending_offset = vec4(0.0, a.y, 0.0, a.w);
-		vec2 blending_weight = a.yw;
-
-		SMAAMovc(bvec4(h, h, h, h), blending_offset, vec4(a.x, 0.0, a.z, 0.0));
-		SMAAMovc(bvec2(h, h), blending_weight, a.xz);
-		blending_weight /= dot(blending_weight, vec2(1.0, 1.0));
+		vec4 blending_offset = h ? vec4(a.x, 0.0, a.z, 0.0) : vec4(0.0, a.y, 0.0, a.w);
+		vec2 blending_weight = h ? a.xz : a.yw;
+		blending_weight *= 1.0 / (blending_weight.x + blending_weight.y);
 
 		vec4 blending_coord = fma(blending_offset, vec4(params.inv_size.xy, -params.inv_size.xy), tex_coord.xyxy);
 
 		out_color.rgb = blending_weight.x * textureLinear(color_tex, blending_coord.xy);
 		out_color.rgb += blending_weight.y * textureLinear(color_tex, blending_coord.zw);
 		out_color.rgb = linear_to_srgb(out_color.rgb);
-		out_color.a = texture(color_tex, tex_coord).a;
+		out_color.a = textureLod(color_tex, tex_coord, 0.0).a;
 	}
 	if (bool(params.use_debanding)) {
 		// Divide by 255 to align to 8-bit quantization.
