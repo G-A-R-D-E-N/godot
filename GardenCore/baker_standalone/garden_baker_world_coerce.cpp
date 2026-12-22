@@ -329,10 +329,6 @@ bool coerce_splat_array(const Variant &p_val, Array &r_out, std::string &r_err) 
 }
 
 bool coerce_by_key(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, std::string &r_err) {
-	if (is_json_number(p_val) || p_val.get_type() == Variant::BOOL) {
-		r_out = p_val;
-		return true;
-	}
 	const std::string &k = p_ctx.key;
 	const bool is_geom = (k == "corners" || k == "positions" || k == "normals");
 	if (is_geom && p_ctx.mode == CoerceMode::VEC3_GEOM) {
@@ -347,6 +343,13 @@ bool coerce_by_key(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, 
 	if (k == "aabb") {
 		return coerce_as<AABB>(json_to_aabb, p_val, r_out, r_err);
 	}
+	if (is_vec3_array_key(k)) {
+		return coerce_as<PackedVector3Array>(json_to_vec3_array, p_val, r_out, r_err);
+	}
+	if (is_json_number(p_val) || p_val.get_type() == Variant::BOOL) {
+		r_out = p_val;
+		return true;
+	}
 	if (is_byte_key(k)) {
 		return coerce_as<PackedByteArray>(json_to_byte_array, p_val, r_out, r_err);
 	}
@@ -358,9 +361,6 @@ bool coerce_by_key(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, 
 	}
 	if (is_f64_key(k)) {
 		return coerce_as<PackedFloat64Array>(json_to_f64_array, p_val, r_out, r_err);
-	}
-	if (is_vec3_array_key(k)) {
-		return coerce_as<PackedVector3Array>(json_to_vec3_array, p_val, r_out, r_err);
 	}
 	return false;
 }
