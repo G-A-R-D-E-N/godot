@@ -92,10 +92,10 @@ float mip_smart_average(vec4 p_depths) {
 void prepare_depths_and_mips(vec4 p_samples, uvec2 p_output_coord, uvec2 p_gtid) {
 	p_samples = screen_space_to_view_space_depth(p_samples);
 
-	depth_buffer[0][p_gtid.x][p_gtid.y] = p_samples.w;
-	depth_buffer[1][p_gtid.x][p_gtid.y] = p_samples.z;
-	depth_buffer[2][p_gtid.x][p_gtid.y] = p_samples.x;
-	depth_buffer[3][p_gtid.x][p_gtid.y] = p_samples.y;
+	depth_buffer[0][p_gtid.y][p_gtid.x] = p_samples.w;
+	depth_buffer[1][p_gtid.y][p_gtid.x] = p_samples.z;
+	depth_buffer[2][p_gtid.y][p_gtid.x] = p_samples.x;
+	depth_buffer[3][p_gtid.y][p_gtid.x] = p_samples.y;
 
 	imageStore(dest_image0, ivec3(p_output_coord.x, p_output_coord.y, 0), vec4(p_samples.w));
 	imageStore(dest_image0, ivec3(p_output_coord.x, p_output_coord.y, 1), vec4(p_samples.z));
@@ -107,66 +107,66 @@ void prepare_depths_and_mips(vec4 p_samples, uvec2 p_output_coord, uvec2 p_gtid)
 	ivec2 buffer_coord = ivec2(p_gtid) - ivec2(depth_array_offset);
 
 	p_output_coord /= 2;
-	groupMemoryBarrier();
+	memoryBarrierShared();
 	barrier();
 
 	// if (still_alive) <-- all threads alive here
 	{
-		float sample_00 = depth_buffer[depth_array_index][buffer_coord.x + 0][buffer_coord.y + 0];
-		float sample_01 = depth_buffer[depth_array_index][buffer_coord.x + 0][buffer_coord.y + 1];
-		float sample_10 = depth_buffer[depth_array_index][buffer_coord.x + 1][buffer_coord.y + 0];
-		float sample_11 = depth_buffer[depth_array_index][buffer_coord.x + 1][buffer_coord.y + 1];
+		float sample_00 = depth_buffer[depth_array_index][buffer_coord.y + 0][buffer_coord.x + 0];
+		float sample_01 = depth_buffer[depth_array_index][buffer_coord.y + 1][buffer_coord.x + 0];
+		float sample_10 = depth_buffer[depth_array_index][buffer_coord.y + 0][buffer_coord.x + 1];
+		float sample_11 = depth_buffer[depth_array_index][buffer_coord.y + 1][buffer_coord.x + 1];
 
 		float avg = mip_smart_average(vec4(sample_00, sample_01, sample_10, sample_11));
 		imageStore(dest_image1, ivec3(p_output_coord.x, p_output_coord.y, depth_array_index), vec4(avg));
-		depth_buffer[depth_array_index][buffer_coord.x][buffer_coord.y] = avg;
+		depth_buffer[depth_array_index][buffer_coord.y][buffer_coord.x] = avg;
 	}
 
 	bool still_alive = p_gtid.x % 4 == depth_array_offset.x && p_gtid.y % 4 == depth_array_offset.y;
 
 	p_output_coord /= 2;
-	groupMemoryBarrier();
+	memoryBarrierShared();
 	barrier();
 
 	if (still_alive) {
-		float sample_00 = depth_buffer[depth_array_index][buffer_coord.x + 0][buffer_coord.y + 0];
-		float sample_01 = depth_buffer[depth_array_index][buffer_coord.x + 0][buffer_coord.y + 2];
-		float sample_10 = depth_buffer[depth_array_index][buffer_coord.x + 2][buffer_coord.y + 0];
-		float sample_11 = depth_buffer[depth_array_index][buffer_coord.x + 2][buffer_coord.y + 2];
+		float sample_00 = depth_buffer[depth_array_index][buffer_coord.y + 0][buffer_coord.x + 0];
+		float sample_01 = depth_buffer[depth_array_index][buffer_coord.y + 2][buffer_coord.x + 0];
+		float sample_10 = depth_buffer[depth_array_index][buffer_coord.y + 0][buffer_coord.x + 2];
+		float sample_11 = depth_buffer[depth_array_index][buffer_coord.y + 2][buffer_coord.x + 2];
 
 		float avg = mip_smart_average(vec4(sample_00, sample_01, sample_10, sample_11));
 		imageStore(dest_image2, ivec3(p_output_coord.x, p_output_coord.y, depth_array_index), vec4(avg));
-		depth_buffer[depth_array_index][buffer_coord.x][buffer_coord.y] = avg;
+		depth_buffer[depth_array_index][buffer_coord.y][buffer_coord.x] = avg;
 	}
 
 	still_alive = p_gtid.x % 8 == depth_array_offset.x && p_gtid.y % 8 == depth_array_offset.y;
 
 	p_output_coord /= 2;
-	groupMemoryBarrier();
+	memoryBarrierShared();
 	barrier();
 
 	if (still_alive) {
-		float sample_00 = depth_buffer[depth_array_index][buffer_coord.x + 0][buffer_coord.y + 0];
-		float sample_01 = depth_buffer[depth_array_index][buffer_coord.x + 0][buffer_coord.y + 4];
-		float sample_10 = depth_buffer[depth_array_index][buffer_coord.x + 4][buffer_coord.y + 0];
-		float sample_11 = depth_buffer[depth_array_index][buffer_coord.x + 4][buffer_coord.y + 4];
+		float sample_00 = depth_buffer[depth_array_index][buffer_coord.y + 0][buffer_coord.x + 0];
+		float sample_01 = depth_buffer[depth_array_index][buffer_coord.y + 4][buffer_coord.x + 0];
+		float sample_10 = depth_buffer[depth_array_index][buffer_coord.y + 0][buffer_coord.x + 4];
+		float sample_11 = depth_buffer[depth_array_index][buffer_coord.y + 4][buffer_coord.x + 4];
 
 		float avg = mip_smart_average(vec4(sample_00, sample_01, sample_10, sample_11));
 		imageStore(dest_image3, ivec3(p_output_coord.x, p_output_coord.y, depth_array_index), vec4(avg));
 #ifndef GENERATE_FULL_MIPS
 	}
 #else
-		depth_buffer[depth_array_index][buffer_coord.x][buffer_coord.y] = avg;
+		depth_buffer[depth_array_index][buffer_coord.y][buffer_coord.x] = avg;
 	}
 	still_alive = p_gtid.x % 16 == depth_array_offset.x && p_gtid.y % 16 == depth_array_offset.y;
 
 	p_output_coord /= 2;
-	groupMemoryBarrier();
+	memoryBarrierShared();
 	barrier();
 
 	if (still_alive) {
 		// Use the previous average, not ideal, but still not bad.
-		float sample_00 = depth_buffer[depth_array_index][buffer_coord.x + 0][buffer_coord.y + 0];
+		float sample_00 = depth_buffer[depth_array_index][buffer_coord.y + 0][buffer_coord.x + 0];
 		imageStore(dest_image4, ivec3(p_output_coord.x, p_output_coord.y, depth_array_index), vec4(sample_00));
 	}
 #endif
