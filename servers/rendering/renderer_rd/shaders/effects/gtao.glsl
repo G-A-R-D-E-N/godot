@@ -97,48 +97,48 @@ void main() {
 	if (inside_mip(ivec2(base_coord), 1)) {
 		imageStore(dest_depth1, ivec2(base_coord), vec4(dm1));
 	}
-	scratch_depths[group_thread.x][group_thread.y] = dm1;
+	scratch_depths[group_thread.y][group_thread.x] = dm1;
 
 	memoryBarrierShared();
 	barrier();
 
 	if (all(equal(group_thread % uvec2(2), uvec2(0)))) {
-		float in_tl = scratch_depths[group_thread.x + 0][group_thread.y + 0];
-		float in_tr = scratch_depths[group_thread.x + 1][group_thread.y + 0];
-		float in_bl = scratch_depths[group_thread.x + 0][group_thread.y + 1];
-		float in_br = scratch_depths[group_thread.x + 1][group_thread.y + 1];
+		float in_tl = scratch_depths[group_thread.y + 0][group_thread.x + 0];
+		float in_tr = scratch_depths[group_thread.y + 0][group_thread.x + 1];
+		float in_bl = scratch_depths[group_thread.y + 1][group_thread.x + 0];
+		float in_br = scratch_depths[group_thread.y + 1][group_thread.x + 1];
 
 		float dm2 = XeGTAO_DepthMIPFilter(in_tl, in_tr, in_bl, in_br, params.consts);
 		if (inside_mip(ivec2(base_coord / 2u), 2)) {
 			imageStore(dest_depth2, ivec2(base_coord / 2u), vec4(dm2));
 		}
-		scratch_depths[group_thread.x][group_thread.y] = dm2;
+		scratch_depths[group_thread.y][group_thread.x] = dm2;
 	}
 
 	memoryBarrierShared();
 	barrier();
 
 	if (all(equal(group_thread % uvec2(4), uvec2(0)))) {
-		float in_tl = scratch_depths[group_thread.x + 0][group_thread.y + 0];
-		float in_tr = scratch_depths[group_thread.x + 2][group_thread.y + 0];
-		float in_bl = scratch_depths[group_thread.x + 0][group_thread.y + 2];
-		float in_br = scratch_depths[group_thread.x + 2][group_thread.y + 2];
+		float in_tl = scratch_depths[group_thread.y + 0][group_thread.x + 0];
+		float in_tr = scratch_depths[group_thread.y + 0][group_thread.x + 2];
+		float in_bl = scratch_depths[group_thread.y + 2][group_thread.x + 0];
+		float in_br = scratch_depths[group_thread.y + 2][group_thread.x + 2];
 
 		float dm3 = XeGTAO_DepthMIPFilter(in_tl, in_tr, in_bl, in_br, params.consts);
 		if (inside_mip(ivec2(base_coord / 4u), 3)) {
 			imageStore(dest_depth3, ivec2(base_coord / 4u), vec4(dm3));
 		}
-		scratch_depths[group_thread.x][group_thread.y] = dm3;
+		scratch_depths[group_thread.y][group_thread.x] = dm3;
 	}
 
 	memoryBarrierShared();
 	barrier();
 
 	if (all(equal(group_thread % uvec2(8), uvec2(0)))) {
-		float in_tl = scratch_depths[group_thread.x + 0][group_thread.y + 0];
-		float in_tr = scratch_depths[group_thread.x + 4][group_thread.y + 0];
-		float in_bl = scratch_depths[group_thread.x + 0][group_thread.y + 4];
-		float in_br = scratch_depths[group_thread.x + 4][group_thread.y + 4];
+		float in_tl = scratch_depths[group_thread.y + 0][group_thread.x + 0];
+		float in_tr = scratch_depths[group_thread.y + 0][group_thread.x + 4];
+		float in_bl = scratch_depths[group_thread.y + 4][group_thread.x + 0];
+		float in_br = scratch_depths[group_thread.y + 4][group_thread.x + 4];
 
 		float dm4 = XeGTAO_DepthMIPFilter(in_tl, in_tr, in_bl, in_br, params.consts);
 		if (inside_mip(ivec2(base_coord / 8u), 4)) {
@@ -245,13 +245,14 @@ void main() {
 
 	AOTermType sum = AOTermType(0.0);
 	float weight_sum = 0.0;
+	float neg_inv_depth_sigma = -1.0 / max(reference_z * GTAO_UPSAMPLE_DEPTH_SIGMA, 1e-6);
 	for (int y = 0; y <= 1; y++) {
 		for (int x = 0; x <= 1; x++) {
 			ivec2 tap = clamp(base + ivec2(x, y), ivec2(0), work_max);
 			float bilinear = (x == 0 ? 1.0 - fraction.x : fraction.x) * (y == 0 ? 1.0 - fraction.y : fraction.y);
 			float tap_z = texelFetch(source_working_depth, tap, 0).x;
 			vec3 tap_normal = normalize(XeGTAO_R11G11B10_UNORM_to_FLOAT3(imageLoad(source_working_normal, tap).x) * 2.0 - 1.0);
-			float depth_weight = exp(-abs(tap_z - reference_z) / max(reference_z * GTAO_UPSAMPLE_DEPTH_SIGMA, 1e-6));
+			float depth_weight = exp(abs(tap_z - reference_z) * neg_inv_depth_sigma);
 			float normal_weight = clamp(dot(tap_normal, reference_normal), 0.0, 1.0);
 			float weight = bilinear * depth_weight * normal_weight * normal_weight;
 			sum += resolve_term(tap) * weight;
