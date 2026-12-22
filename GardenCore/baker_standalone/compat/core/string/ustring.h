@@ -329,6 +329,22 @@ public:
 		return String(std::move(out));
 	}
 
+	String lpad(int p_min_length, const String &p_character = " ") const {
+		if (p_min_length <= length() || p_character.is_empty()) {
+			return *this;
+		}
+		std::string out;
+		const size_t pad_needed = static_cast<size_t>(p_min_length - length());
+		out.reserve(pad_needed + data.size());
+		while (out.size() < pad_needed) {
+			const size_t rem = pad_needed - out.size();
+			const size_t take = (rem < p_character.data.size()) ? rem : p_character.data.size();
+			out.append(p_character.data, 0, take);
+		}
+		out.append(data);
+		return String(std::move(out));
+	}
+
 	String operator+(const String &p_o) const { return String(data + p_o.data); }
 	String operator+(const char *p_o) const { return String(data + (p_o ? p_o : "")); }
 	String &operator+=(const String &p_o) {
