@@ -200,6 +200,9 @@ float raymarch(float distance, float distance_adv, vec3 from, vec3 direction) {
 
 float get_omni_attenuation(float distance, float inv_range, float decay) {
 	float nd = distance * inv_range;
+	if (nd >= 1.0) {
+		return 0.0;
+	}
 	nd *= nd;
 	nd *= nd; // nd^4
 	nd = max(1.0 - nd, 0.0);
@@ -214,19 +217,15 @@ bool compute_light_vector(uint light, vec3 pos, out float attenuation, out vec3 
 
 	} else {
 		light_pos = lights.data[light].position;
-		float distance = length(pos - light_pos);
-		if (distance >= lights.data[light].radius) {
+		vec3 rel_raw = pos - light_pos;
+		float rel_len2 = dot(rel_raw, rel_raw);
+		float radius = lights.data[light].radius;
+		if (rel_len2 >= radius * radius) {
 			return false;
 		}
 
-		attenuation = get_omni_attenuation(
-				distance * params.cell_size,
-				1.0 / (lights.data[light].radius * params.cell_size),
-				lights.data[light].attenuation);
-
+		float spot_attenuation = 1.0;
 		if (lights.data[light].type == LIGHT_TYPE_SPOT) {
-			vec3 rel_raw = pos - light_pos;
-			float rel_len2 = dot(rel_raw, rel_raw);
 			vec3 rel = rel_len2 > 1e-12 ? rel_raw * inversesqrt(rel_len2) : lights.data[light].direction;
 			float cos_spot_angle = lights.data[light].cos_spot_angle;
 			float cos_angle = dot(rel, lights.data[light].direction);
@@ -236,33 +235,22 @@ bool compute_light_vector(uint light, vec3 pos, out float attenuation, out vec3 
 
 			float scos = max(cos_angle, cos_spot_angle);
 			float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cos_spot_angle));
-			attenuation *= 1.0 - pow(spot_rim, lights.data[light].inv_spot_attenuation);
+			spot_attenuation = 1.0 - pow(spot_rim, lights.data[light].inv_spot_attenuation);
 		}
+
+		float distance = sqrt(rel_len2);
+		attenuation = get_omni_attenuation(
+				distance * params.cell_size,
+				1.0 / (radius * params.cell_size),
+				lights.data[light].attenuation) * spot_attenuation;
 	}
 
 	return true;
 }
 
 float get_normal_advance(vec3 p_normal) {
-	vec3 normal = p_normal;
-	vec3 unorm = abs(normal);
-
-	if ((unorm.x >= unorm.y) && (unorm.x >= unorm.z)) {
-		// x code
-		unorm = normal.x > 0.0 ? vec3(1.0, 0.0, 0.0) : vec3(-1.0, 0.0, 0.0);
-	} else if ((unorm.y > unorm.x) && (unorm.y >= unorm.z)) {
-		// y code
-		unorm = normal.y > 0.0 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, -1.0, 0.0);
-	} else if ((unorm.z > unorm.x) && (unorm.z > unorm.y)) {
-		// z code
-		unorm = normal.z > 0.0 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
-	} else {
-		// oh-no we messed up code
-		// has to be
-		unorm = vec3(1.0, 0.0, 0.0);
-	}
-
-	return 1.0 / dot(normal, unorm);
+	vec3 unorm = abs(p_normal);
+	return 1.0 / max(unorm.x, max(unorm.y, unorm.z));
 }
 
 void clip_segment(vec4 plane, vec3 begin, inout vec3 end) {
@@ -297,7 +285,8 @@ bool compute_light_at_pos(uint index, vec3 pos, vec3 normal, inout vec3 light, i
 	}
 	light_dir = light_delta * inversesqrt(light_len2);
 
-	if (attenuation < 0.01 || (length(normal) > 0.2 && dot(normal, light_dir) >= 0)) {
+	bool has_normal = dot(normal, normal) > 0.04;
+	if (attenuation < 0.01 || (has_normal && dot(normal, light_dir) >= 0)) {
 		return false; //not facing the light, or attenuation is near zero
 	}
 
@@ -305,7 +294,7 @@ bool compute_light_at_pos(uint index, vec3 pos, vec3 normal, inout vec3 light, i
 		float distance_adv = get_normal_advance(light_dir);
 
 		vec3 to = pos;
-		if (length(normal) > 0.2) {
+		if (has_normal) {
 			to += normal * distance_adv * 0.51;
 		} else {
 			to -= sign(light_dir) * 0.45; //go near the edge towards the light direction to avoid self occlusion
@@ -365,10 +354,10 @@ bool compute_area_light(uint index, vec3 pos, vec3 normal, inout vec3 light) {
 
 	float a_len = length(area_width);
 	float b_len = length(area_height);
-	vec3 area_width_norm = normalize(area_width);
-	vec3 area_height_norm = normalize(area_height);
-	float a_half_len = a_len / 2.0;
-	float b_half_len = b_len / 2.0;
+	vec3 area_width_norm = area_width * (1.0 / a_len);
+	vec3 area_height_norm = area_height * (1.0 / b_len);
+	float a_half_len = a_len * 0.5;
+	float b_half_len = b_len * 0.5;
 	vec3 light_center = lights.data[index].position;
 	vec3 light_to_vert = vertex - light_center;
 	vec3 pos_local_to_light = vec3(dot(light_to_vert, area_width_norm), dot(light_to_vert, area_height_norm), dot(light_to_vert, -area_direction)); // vertex in LIGHT SPACE
@@ -431,8 +420,9 @@ void main() {
 
 	vec3 pos = vec3(posu) + vec3(0.5);
 
-	vec3 emission = vec3(uvec3(cell_data.data[cell_index].emission & 0x1ff, (cell_data.data[cell_index].emission >> 9) & 0x1ff, (cell_data.data[cell_index].emission >> 18) & 0x1ff)) * pow(2.0, float(cell_data.data[cell_index].emission >> 27) - 15.0 - 9.0);
+	vec3 emission = vec3(uvec3(cell_data.data[cell_index].emission & 0x1ff, (cell_data.data[cell_index].emission >> 9) & 0x1ff, (cell_data.data[cell_index].emission >> 18) & 0x1ff)) * exp2(float(cell_data.data[cell_index].emission >> 27) - 24.0);
 	vec3 normal = unpackSnorm4x8(cell_data.data[cell_index].normal).xyz;
+	bool has_normal = dot(normal, normal) > 0.04;
 
 	vec3 accum = vec3(0.0);
 
@@ -444,9 +434,7 @@ void main() {
 				continue;
 			}
 
-			light *= albedo.rgb;
-
-			if (length(normal) > 0.2) {
+			if (has_normal) {
 				accum += max(0.0, dot(normal, -light_dir)) * light;
 			} else {
 				//all directions
@@ -457,13 +445,12 @@ void main() {
 			if (!compute_area_light(i, pos, normal, light)) {
 				continue;
 			}
-			light *= albedo.rgb;
 			accum += light;
 			// TODO: since horizon clipping and integration methods will be reused yet again, add them to their own shader file that can be inc'ed.
 		}
 	}
 
-	outputs.data[cell_index] = vec4(accum + emission, 0.0);
+	outputs.data[cell_index] = vec4(accum * albedo.rgb + emission, 0.0);
 
 #endif //MODE_COMPUTE_LIGHT
 
@@ -476,7 +463,7 @@ void main() {
 
 	vec3 accum = outputs.data[cell_index].rgb;
 
-	if (length(normal.xyz) > 0.2) {
+	if (dot(normal.xyz, normal.xyz) > 0.04) {
 		vec3 v0 = abs(normal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0);
 		vec3 tangent = normalize(cross(v0, normal.xyz));
 		vec3 bitangent = normalize(cross(tangent, normal.xyz));
@@ -494,14 +481,15 @@ void main() {
 
 		float cone_weights[MAX_CONE_DIRS] = float[](0.25, 0.15, 0.15, 0.15, 0.15, 0.15);
 		float tan_half_angle = 0.577;
+		float max_distance = length(vec3(params.limits));
+		vec3 cell_size = 1.0 / vec3(params.limits);
+		vec3 bounce = vec3(0.0);
 
 		for (int i = 0; i < MAX_CONE_DIRS; i++) {
 			vec3 direction = normal_mat * cone_dirs[i];
 			vec4 color = vec4(0.0);
 			{
 				float dist = 1.5;
-				float max_distance = length(vec3(params.limits));
-				vec3 cell_size = 1.0 / vec3(params.limits);
 
 				while (dist < max_distance && color.a < 0.95) {
 					float diameter = max(1.0, 2.0 * tan_half_angle * dist);
@@ -519,9 +507,9 @@ void main() {
 					dist += half_diameter;
 				}
 			}
-			color *= cone_weights[i] * vec4(albedo.rgb, 1.0) * params.dynamic_range; //restore range
-			accum += color.rgb;
+			bounce += color.rgb * cone_weights[i];
 		}
+		accum += bounce * (albedo.rgb * params.dynamic_range);
 	}
 
 	outputs.data[cell_index] = vec4(accum, 0.0);
@@ -591,31 +579,29 @@ void main() {
 
 		//determine the position in space
 
+		vec3 world_pos = vec3(pos) * params.pos_multiplier;
 		vec3 accum = vec3(0.0);
 		for (uint i = 0; i < params.light_count; i++) {
 			if (lights.data[i].type != LIGHT_TYPE_AREA) {
 				vec3 light;
 				vec3 light_dir;
-				if (!compute_light_at_pos(i, vec3(pos) * params.pos_multiplier, normal, light, light_dir)) {
+				if (!compute_light_at_pos(i, world_pos, normal, light, light_dir)) {
 					continue;
 				}
-
-				light *= albedo.rgb;
 
 				accum += max(0.0, dot(normal, -light_dir)) * light;
 			} else {
 				vec3 light;
-				if (!compute_area_light(i, vec3(pos) * params.pos_multiplier, normal, light)) {
+				if (!compute_area_light(i, world_pos, normal, light)) {
 					continue;
 				}
-				light *= albedo.rgb;
 				accum += light;
 
 				// TODO: since horizon clipping and integration methods will be reused yet again, add them to their own shader file that can be inc'ed.
 			}
 		}
 
-		accum += imageLoad(emission, uv_xy).xyz;
+		accum = accum * albedo.rgb + imageLoad(emission, uv_xy).xyz;
 
 		imageStore(emission, uv_xy, vec4(accum, albedo.a));
 		imageStore(depth, uv_xy, vec4(z));
@@ -654,9 +640,9 @@ void main() {
 
 		if (params.on_mipmap) {
 			accum.rgb /= max(mix(8.0, count, params.propagation), 1e-6);
-			accum.a /= 8.0;
+			accum.a *= 0.125;
 		} else {
-			accum /= 4.0;
+			accum *= 0.25;
 		}
 
 		if (count == 0.0) {
