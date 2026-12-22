@@ -13,27 +13,31 @@ half compute_alpha_hash_threshold(vec3 pos, float hash_scale) {
 	vec3 dx = dFdx(pos);
 	vec3 dy = dFdy(pos);
 
-	float delta_max_sqr = max(length(dx), length(dy));
+	float delta_max_sqr = sqrt(max(dot(dx, dx), dot(dy, dy)));
 	float pix_scale = 1.0 / (hash_scale * delta_max_sqr);
+	float log_scale = log2(pix_scale);
 
 	vec2 pix_scales =
-			vec2(exp2(floor(log2(pix_scale))), exp2(ceil(log2(pix_scale))));
+			vec2(exp2(floor(log_scale)), exp2(ceil(log_scale)));
 
 	vec2 a_thresh = vec2(hash_3d(floor(pix_scales.x * pos.xyz)),
 			hash_3d(floor(pix_scales.y * pos.xyz)));
 
-	float lerp_factor = fract(log2(pix_scale));
+	float lerp_factor = fract(log_scale);
 
-	float a_interp = (1.0 - lerp_factor) * a_thresh.x + lerp_factor * a_thresh.y;
+	float a_interp = mix(a_thresh.x, a_thresh.y, lerp_factor);
 
 	float min_lerp = min(lerp_factor, 1.0 - lerp_factor);
 
-	vec3 cases = vec3(a_interp * a_interp / (2.0 * min_lerp * (1.0 - min_lerp)),
-			(a_interp - 0.5 * min_lerp) / (1.0 - min_lerp),
-			1.0 - ((1.0 - a_interp) * (1.0 - a_interp) / (2.0 * min_lerp * (1.0 - min_lerp))));
-
-	float alpha_hash_threshold =
-			(a_interp < (1.0 - min_lerp)) ? ((a_interp < min_lerp) ? cases.x : cases.y) : cases.z;
+	float alpha_hash_threshold;
+	if (a_interp < min_lerp) {
+		alpha_hash_threshold = a_interp * a_interp / (2.0 * min_lerp * (1.0 - min_lerp));
+	} else if (a_interp < (1.0 - min_lerp)) {
+		alpha_hash_threshold = (a_interp - 0.5 * min_lerp) / (1.0 - min_lerp);
+	} else {
+		float inv_a = 1.0 - a_interp;
+		alpha_hash_threshold = 1.0 - (inv_a * inv_a) / (2.0 * min_lerp * (1.0 - min_lerp));
+	}
 
 	return half(clamp(alpha_hash_threshold, 0.00001, 1.0));
 }

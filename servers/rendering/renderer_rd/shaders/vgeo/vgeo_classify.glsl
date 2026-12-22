@@ -87,8 +87,8 @@ void vgeo_init_frustum_planes() {
 		} else {
 			p = r3 - r2;
 		}
-		float len = length(p.xyz);
-		s_frustum_planes[idx] = (len > 1e-6) ? (p / len) : vec4(0.0, 0.0, 0.0, 1.0);
+		float len_sq = dot(p.xyz, p.xyz);
+		s_frustum_planes[idx] = (len_sq > 1e-12) ? (p * inversesqrt(len_sq)) : vec4(0.0, 0.0, 0.0, 1.0);
 	}
 	memoryBarrierShared();
 	barrier();
@@ -141,15 +141,20 @@ void process_cluster(VisbufClusterRef cref, MeshletInstanceDesc inst, bool p_wri
 			return;
 		}
 	} else {
-		vec3 self_wcenter = (inst.model_matrix * vec4(m.lod_bounds.xyz, 1.0)).xyz;
-		float self_px = vgeo_project_lod_error(self_wcenter, m.lod_bounds.w * inst_scale, m.lod_error * inst_scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
-		if (self_px > lod_error_px) {
-			return;
+		if (m.lod_error > 0.0) {
+			vec3 self_wcenter = (inst.model_matrix * vec4(m.lod_bounds.xyz, 1.0)).xyz;
+			float self_px = vgeo_project_lod_error(self_wcenter, m.lod_bounds.w * inst_scale, m.lod_error * inst_scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
+			if (self_px > lod_error_px) {
+				return;
+			}
 		}
-		vec3 parent_wcenter = (inst.model_matrix * vec4(m.parent_lod_bounds.xyz, 1.0)).xyz;
-		float parent_px = vgeo_project_lod_error(parent_wcenter, m.parent_lod_bounds.w * inst_scale, m.parent_error * inst_scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
-		if (parent_px <= lod_error_px) {
-			return;
+		float parent_world_error = m.parent_error * inst_scale;
+		if (parent_world_error < 5e29) {
+			vec3 parent_wcenter = (inst.model_matrix * vec4(m.parent_lod_bounds.xyz, 1.0)).xyz;
+			float parent_px = vgeo_project_lod_error(parent_wcenter, m.parent_lod_bounds.w * inst_scale, parent_world_error, params.camera_pos.xyz, params.viewport_and_thresh.w);
+			if (parent_px <= lod_error_px) {
+				return;
+			}
 		}
 	}
 

@@ -304,20 +304,20 @@ void main() {
 
 #else
 
-float fx_cell_hash(vec3 p_cell) {
-	uvec3 q = uvec3(ivec3(p_cell) + ivec3(32768));
-	return float(fx_hash(q.x ^ fx_hash(q.y ^ fx_hash(q.z)))) * (1.0 / 4294967295.0);
-}
-
 float fx_noise(vec3 p_pos) {
 	vec3 i = floor(p_pos);
 	vec3 f = p_pos - i;
 	vec3 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-	float a = mix(fx_cell_hash(i), fx_cell_hash(i + vec3(1, 0, 0)), u.x);
-	float b = mix(fx_cell_hash(i + vec3(0, 1, 0)), fx_cell_hash(i + vec3(1, 1, 0)), u.x);
-	float c = mix(fx_cell_hash(i + vec3(0, 0, 1)), fx_cell_hash(i + vec3(1, 0, 1)), u.x);
-	float d = mix(fx_cell_hash(i + vec3(0, 1, 1)), fx_cell_hash(i + vec3(1, 1, 1)), u.x);
-	return mix(mix(a, b, u.y), mix(c, d, u.y), u.z) * 2.0 - 1.0;
+	uvec3 q0 = uvec3(ivec3(i) + ivec3(32768));
+	uvec3 q1 = q0 + 1u;
+	uint hz0 = fx_hash(q0.z), hz1 = fx_hash(q1.z);
+	uint h00 = fx_hash(q0.y ^ hz0), h10 = fx_hash(q1.y ^ hz0);
+	uint h01 = fx_hash(q0.y ^ hz1), h11 = fx_hash(q1.y ^ hz1);
+	float a = mix(float(fx_hash(q0.x ^ h00)), float(fx_hash(q1.x ^ h00)), u.x);
+	float b = mix(float(fx_hash(q0.x ^ h10)), float(fx_hash(q1.x ^ h10)), u.x);
+	float c = mix(float(fx_hash(q0.x ^ h01)), float(fx_hash(q1.x ^ h01)), u.x);
+	float d = mix(float(fx_hash(q0.x ^ h11)), float(fx_hash(q1.x ^ h11)), u.x);
+	return mix(mix(a, b, u.y), mix(c, d, u.y), u.z) * (2.0 / 4294967295.0) - 1.0;
 }
 
 vec3 fx_curl(vec3 p_pos) {
@@ -497,9 +497,9 @@ vec3 fx_relax(vec3 p_u, vec3 p_accel, float p_k, float p_dt) {
 	if (p_k < 1.0e-4) {
 		return p_u + p_accel * p_dt;
 	}
-	float x = p_k * p_dt;
-	float m = x < 1.0e-3 ? x - 0.5 * x * x : 1.0 - exp(-x);
-	return p_u * exp(-x) + p_accel * (m / p_k);
+	float x = p_k * p_dt, e = exp(-x);
+	float m = x < 1.0e-3 ? x - 0.5 * x * x : 1.0 - e;
+	return p_u * e + p_accel * (m / p_k);
 }
 
 vec3 fx_noise_offset(uint p_step) {

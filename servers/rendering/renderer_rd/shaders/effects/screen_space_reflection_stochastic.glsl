@@ -125,7 +125,7 @@ float decode_roughness(float p_encoded) {
 	if (roughness > 0.5) {
 		roughness = 1.0 - roughness;
 	}
-	return roughness / (127.0 / 255.0);
+	return roughness * (255.0 / 127.0);
 }
 
 float interleaved_gradient_noise(vec2 p_pos) {
@@ -134,7 +134,8 @@ float interleaved_gradient_noise(vec2 p_pos) {
 
 float ggx_d(float p_n_dot_h, float p_alpha) {
 	float a2 = p_alpha * p_alpha;
-	float d = p_n_dot_h * p_n_dot_h * (a2 - 1.0) + 1.0;
+	float nh2 = p_n_dot_h * p_n_dot_h;
+	float d = max(1.0 - nh2, 0.0) + nh2 * a2;
 	return a2 / (M_PI * d * d);
 }
 
@@ -162,7 +163,7 @@ float linearize_depth(float depth) {
 	return z / w;
 }
 
-vec3 compute_geometric_normal(ivec2 pixel_pos, float depth_c, vec3 view_c, float pixel_offset) {
+vec3 compute_geometric_normal(ivec2 pixel_pos, float depth_c, vec3 view_c, float pixel_offset, vec2 inv_screen_size) {
 	ivec2 last = params.screen_size - 1;
 	vec4 H = vec4(
 			texelFetch(source_hiz, clamp(pixel_pos + ivec2(-1, 0), ivec2(0), last), 0).x,
@@ -182,8 +183,8 @@ vec3 compute_geometric_normal(ivec2 pixel_pos, float depth_c, vec3 view_c, float
 	int h_sign = he.x < he.y ? -1 : 1;
 	int v_sign = ve.x < ve.y ? -1 : 1;
 
-	vec3 view_h = compute_view_pos(vec3((pixel_pos + vec2(h_sign, 0) + pixel_offset) / params.screen_size, H[1 + int(h_sign)]));
-	vec3 view_v = compute_view_pos(vec3((pixel_pos + vec2(0, v_sign) + pixel_offset) / params.screen_size, V[1 + int(v_sign)]));
+	vec3 view_h = compute_view_pos(vec3((vec2(pixel_pos) + vec2(float(h_sign), 0.0) + pixel_offset) * inv_screen_size, H[1 + int(h_sign)]));
+	vec3 view_v = compute_view_pos(vec3((vec2(pixel_pos) + vec2(0.0, float(v_sign)) + pixel_offset) * inv_screen_size, V[1 + int(v_sign)]));
 
 	vec3 h_der = h_sign * (view_h - view_c);
 	vec3 v_der = v_sign * (view_v - view_c);
@@ -218,7 +219,7 @@ vec2 sample_sequence(ivec2 p_pixel, uint p_index) {
 	return fract(offset + float(p_index + 1u) * vec2(0.7548776662466927, 0.5698402909980532));
 }
 
-bool trace_ray(vec3 p_pos, vec3 p_screen_pos, vec3 p_ray_dir, out vec3 r_hit_screen_pos, out float r_screen_length) {
+bool trace_ray(vec3 p_pos, vec3 p_screen_pos, vec3 p_ray_dir, vec2 inv_screen_size, out vec3 r_hit_screen_pos, out float r_screen_length) {
 	vec3 end_pos = p_pos + p_ray_dir;
 	if (end_pos.z > 0.0) {
 		end_pos -= p_ray_dir / p_ray_dir.z * (end_pos.z + 0.00001);
@@ -247,7 +248,7 @@ bool trace_ray(vec3 p_pos, vec3 p_screen_pos, vec3 p_ray_dir, out vec3 r_hit_scr
 	{
 		vec2 cell_index = floor(p_screen_pos.xy * params.screen_size);
 		vec2 new_cell_index = cell_index + cell_step_bias;
-		vec2 new_cell_pos = (new_cell_index / params.screen_size) + cell_eps;
+		vec2 new_cell_pos = (new_cell_index * inv_screen_size) + cell_eps;
 		vec2 pos_t = (new_cell_pos - p_screen_pos.xy) * inv_ray_xy;
 		t = min(pos_t.x, pos_t.y);
 	}
@@ -261,7 +262,7 @@ bool trace_ray(vec3 p_pos, vec3 p_screen_pos, vec3 p_ray_dir, out vec3 r_hit_scr
 		float depth_t = (cell_depth - p_screen_pos.z) * screen_ray_dir.z;
 
 		vec2 new_cell_index = cell_index + cell_step_bias;
-		vec2 new_cell_pos = (new_cell_index / cell_count) + cell_eps;
+		vec2 new_cell_pos = (cur_level == 0 ? (new_cell_index * inv_screen_size) : (new_cell_index / cell_count)) + cell_eps;
 		vec2 pos_t = (new_cell_pos - p_screen_pos.xy) * inv_ray_xy;
 		float edge_t = min(pos_t.x, pos_t.y);
 
@@ -301,8 +302,9 @@ void main() {
 		return;
 	}
 
+	vec2 inv_screen_size = 1.0 / vec2(params.screen_size);
 	vec3 screen_pos;
-	screen_pos.xy = vec2(pixel_pos + 0.5) / params.screen_size;
+	screen_pos.xy = (vec2(pixel_pos) + 0.5) * inv_screen_size;
 	screen_pos.z = texelFetch(source_hiz, pixel_pos, 0).x;
 
 	float roughness = 1.0;
@@ -329,7 +331,7 @@ void main() {
 		return;
 	}
 
-	vec3 geom_normal_raw = compute_geometric_normal(pixel_pos, screen_pos.z, origin, 0.5);
+	vec3 geom_normal_raw = compute_geometric_normal(pixel_pos, screen_pos.z, origin, 0.5, inv_screen_size);
 	vec3 geom_normal = dot(geom_normal_raw, geom_normal_raw) > 1e-12 ? normalize(geom_normal_raw) : normal;
 	float view_depth = params.orthogonal ? 1.0 : max(-origin.z, 1e-3);
 	float ndg = clamp(dot(normal, geom_normal), 0.0, 1.0);
@@ -374,7 +376,7 @@ void main() {
 
 		vec3 cur_screen_pos;
 		float screen_length;
-		bool found = trace_ray(pos, ray_screen_pos, ray_dir, cur_screen_pos, screen_length);
+		bool found = trace_ray(pos, ray_screen_pos, ray_dir, inv_screen_size, cur_screen_pos, screen_length);
 
 		float hit_depth = 0.0;
 		float confidence = 0.0;
@@ -474,7 +476,7 @@ void main() {
 		float angle = 2.0 * M_PI * interleaved_gradient_noise(vec2(pixel_pos) + 5.588238 * float(params.frame & 63u));
 		float cos_a = cos(angle);
 		float sin_a = sin(angle);
-		mat2 rotation = mat2(cos_a, sin_a, -sin_a, cos_a);
+		mat2 rotation = mat2(cos_a, sin_a, -sin_a, cos_a) * radius;
 
 		float weight_sum = 0.0;
 		float confidence_sum = 0.0;
@@ -496,7 +498,7 @@ void main() {
 				kernel = (offset.x == 1 ? bilinear.x : 1.0 - bilinear.x) * (offset.y == 1 ? bilinear.y : 1.0 - bilinear.y);
 				kernel = mirror ? kernel : 0.25 + kernel;
 			} else {
-				trace_pixel = ivec2(floor(trace_pos + 0.5 + rotation * RING[s - 4] * radius));
+				trace_pixel = ivec2(floor(trace_pos + 0.5 + rotation * RING[s - 4]));
 				kernel = 0.5;
 			}
 			if (any(lessThan(trace_pixel, ivec2(0))) || any(greaterThanEqual(trace_pixel, params.trace_size))) {
