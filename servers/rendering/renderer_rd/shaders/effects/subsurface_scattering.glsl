@@ -208,7 +208,7 @@ void main() {
 
 		float scale = mix(params.scale, depth_scale, params.depth_scale);
 
-		vec3 radius = texelFetch(source_radius, ssC, 0).rgb;
+		vec3 radius = textureLod(source_radius, uv, 0.0).rgb;
 		float radius_max = max(radius.r, max(radius.g, radius.b));
 		if (radius_max > 0.0) {
 			float unit_uv = (params.vertical ? params.unit_uv_y : params.unit_uv_x) / (params.orthogonal ? 1.0 : depth);
