@@ -32,6 +32,7 @@
 
 #include "core/math/aabb.h"
 #include "core/math/transform_3d.h"
+#include "servers/rendering/rendering_server_enums.h"
 
 struct OmniShadowFaceClassifier {
 	Vector3 origin;
@@ -100,5 +101,41 @@ struct OmniShadowFaceClassifier {
 			}
 		}
 		return mask;
+	}
+
+	template <typename InstanceT, typename PagedArrayT>
+	struct AABBCollector {
+		PagedArrayT *result = nullptr;
+		_FORCE_INLINE_ bool operator()(void *p_data) {
+			result->push_back(static_cast<InstanceT *>(p_data));
+			return false;
+		}
+	};
+
+	template <typename InstanceT, typename InstanceDataT, typename GeomDataT, typename PagedArrayT, typename ShadowDataT, typename ParticleInactiveFn, typename MeshCheckFn>
+	_FORCE_INLINE_ bool collect_faces(const PagedArrayT &p_cull_result, uint32_t p_caster_mask, ShadowDataT *p_face_shadows, ParticleInactiveFn &&p_is_particle_inactive, MeshCheckFn &&p_check_mesh) const {
+		bool animated_found = false;
+		for (uint32_t j = 0; j < p_cull_result.size(); j++) {
+			const InstanceT *instance = p_cull_result[j];
+			if (!instance->visible || !((1u << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+				continue;
+			}
+			const GeomDataT *geom = static_cast<const GeomDataT *>(instance->base_data);
+			if (!InstanceDataT::casts_raster_shadow(geom->can_cast_shadows, instance->no_raster_shadow) || !(p_caster_mask & instance->layer_mask) || (instance->base_type == RSE::INSTANCE_PARTICLES && p_is_particle_inactive(instance->base))) {
+				continue;
+			}
+			const uint32_t face_mask = classify(instance->transformed_aabb);
+			if (face_mask == 0) {
+				continue;
+			}
+			animated_found |= geom->material_is_animated;
+			p_check_mesh(instance);
+			for (int face = 0; face < 6; face++) {
+				if (face_mask & (1u << face)) {
+					p_face_shadows[face].instances.push_back(geom->geometry_instance);
+				}
+			}
+		}
+		return animated_found;
 	}
 };

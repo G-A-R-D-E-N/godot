@@ -2615,44 +2615,21 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 
 				RENDER_TIMESTAMP("Cull OmniLight3D Shadow Cube");
 				instance_shadow_cull_result.clear();
-				const AABB light_aabb = OmniShadowFaceClassifier::world_bounds(light_transform, radius);
-				struct CullAABB {
-					PagedArray<Instance *> *result;
-					_FORCE_INLINE_ bool operator()(void *p_data) {
-						result->push_back((Instance *)p_data);
-						return false;
-					}
-				};
-				CullAABB cull_aabb;
-				cull_aabb.result = &instance_shadow_cull_result;
-				p_scenario->indexers[Scenario::INDEXER_GEOMETRY].aabb_query(light_aabb, cull_aabb);
-
+				OmniShadowFaceClassifier::AABBCollector<Instance, PagedArray<Instance *>> cull_aabb{ &instance_shadow_cull_result };
+				p_scenario->indexers[Scenario::INDEXER_GEOMETRY].aabb_query(OmniShadowFaceClassifier::world_bounds(light_transform, radius), cull_aabb);
 				if (!light->is_shadow_update_full()) {
 					light_culler->cull_regular_light(instance_shadow_cull_result);
 				}
-
 				const OmniShadowFaceClassifier face_classifier(light_transform, z_near, radius);
-				for (int j = 0; j < (int)instance_shadow_cull_result.size(); j++) {
-					Instance *instance = instance_shadow_cull_result[j];
-					if (!instance->visible || !((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || !InstanceData::casts_raster_shadow(static_cast<InstanceGeometryData *>(instance->base_data)->can_cast_shadows, instance->no_raster_shadow) || !(caster_mask & instance->layer_mask) || ((instance->base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(instance->base))) {
-						continue;
-					}
-					const uint32_t face_mask = face_classifier.classify(instance->transformed_aabb);
-					if (face_mask == 0) {
-						continue;
-					}
-					InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(instance->base_data);
-					animated_material_found |= geom->material_is_animated;
-					if (instance->mesh_instance.is_valid()) {
-						RSG::mesh_storage->mesh_instance_check_for_update(instance->mesh_instance);
-						any_mesh_checked = true;
-					}
-					for (int face = 0; face < 6; face++) {
-						if (face_mask & (1u << face)) {
-							render_shadow_data[base_shadow + face].instances.push_back(geom->geometry_instance);
-						}
-					}
-				}
+				animated_material_found |= face_classifier.collect_faces<Instance, InstanceData, InstanceGeometryData>(
+						instance_shadow_cull_result, caster_mask, &render_shadow_data[base_shadow],
+						[](RID p_base) { return RSG::particles_storage->particles_is_inactive(p_base); },
+						[&](const Instance *p_inst) {
+							if (p_inst->mesh_instance.is_valid()) {
+								RSG::mesh_storage->mesh_instance_check_for_update(p_inst->mesh_instance);
+								any_mesh_checked = true;
+							}
+						});
 			}
 			if (any_mesh_checked) {
 				RSG::mesh_storage->update_mesh_instances();
