@@ -349,6 +349,10 @@ bool coerce_by_key(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, 
 	if (is_i32_key(k)) {
 		return coerce_as<PackedInt32Array>(json_to_i32_array, p_val, r_out, r_err);
 	}
+	if (k == "scale" && is_json_number(p_val)) {
+		r_out = p_val;
+		return true;
+	}
 	if (is_f32_key(k)) {
 		return coerce_as<PackedFloat32Array>(json_to_f32_array, p_val, r_out, r_err);
 	}
