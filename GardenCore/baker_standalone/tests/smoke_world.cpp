@@ -133,12 +133,12 @@ bool test_terrain_cell_bake() {
 		if (i > 0) {
 			req.push_back(',');
 		}
-		req.push_back('0');
+		req.append(i == 0 ? "1.2345678" : "0");
 	}
 	req.append("],\"splat_weights\":[[],[],[],[]]}");
 	char *out = nullptr;
 	const int32_t rc = garden_baker_terrain_lod_bake_v1(req.c_str(), &out);
-	return expect_ok(rc, out, "\"version\":1", "terrain_cell bake");
+	return expect_ok(rc, out, "1.2345677", "terrain_cell bake precision");
 }
 
 bool test_cell_compile_batch() {

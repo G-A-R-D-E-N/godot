@@ -329,6 +329,10 @@ bool coerce_splat_array(const Variant &p_val, Array &r_out, std::string &r_err) 
 }
 
 bool coerce_by_key(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, std::string &r_err) {
+	if (is_json_number(p_val) || p_val.get_type() == Variant::BOOL) {
+		r_out = p_val;
+		return true;
+	}
 	const std::string &k = p_ctx.key;
 	const bool is_geom = (k == "corners" || k == "positions" || k == "normals");
 	if (is_geom && p_ctx.mode == CoerceMode::VEC3_GEOM) {
@@ -348,10 +352,6 @@ bool coerce_by_key(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, 
 	}
 	if (is_i32_key(k)) {
 		return coerce_as<PackedInt32Array>(json_to_i32_array, p_val, r_out, r_err);
-	}
-	if (k == "scale" && is_json_number(p_val)) {
-		r_out = p_val;
-		return true;
 	}
 	if (is_f32_key(k)) {
 		return coerce_as<PackedFloat32Array>(json_to_f32_array, p_val, r_out, r_err);
