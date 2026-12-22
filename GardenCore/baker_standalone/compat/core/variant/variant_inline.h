@@ -41,6 +41,18 @@ inline int64_t Array::size() const {
 inline bool Array::is_empty() const {
 	return !impl || impl->empty();
 }
+inline Error Array::resize(int64_t p_new_size) {
+	if (p_new_size < 0) {
+		return ERR_INVALID_PARAMETER;
+	}
+	ensure_init();
+	try {
+		impl->resize(static_cast<size_t>(p_new_size));
+	} catch (const std::bad_alloc &) {
+		return ERR_OUT_OF_MEMORY;
+	}
+	return OK;
+}
 inline void Array::clear() {
 	ensure_init();
 	impl->clear();

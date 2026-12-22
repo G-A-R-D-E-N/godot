@@ -54,6 +54,7 @@ public:
 
 	bool is_valid() const { return ref != nullptr; }
 	bool is_null() const { return ref == nullptr; }
+	void unref() { ref.reset(); }
 	T *ptr() const { return ref.get(); }
 	T *operator->() const { return ref.get(); }
 	T &operator*() const { return *ref; }

@@ -132,6 +132,7 @@ public:
 		const size_t pos = data.rfind(p_sub.data);
 		return (pos == std::string::npos) ? -1 : static_cast<int>(pos);
 	}
+	int64_t findn(const String &p_what, int64_t p_from = 0) const;
 
 	String substr(int p_from, int p_chars = -1) const {
 		if (p_from < 0) {

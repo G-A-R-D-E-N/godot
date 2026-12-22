@@ -115,6 +115,19 @@ String String::to_lower() const {
 	return String(std::move(out));
 }
 
+int64_t String::findn(const String &p_what, int64_t p_from) const {
+	if (p_what.is_empty() || p_from < 0) {
+		return -1;
+	}
+	if (static_cast<size_t>(p_from) >= data.size()) {
+		return -1;
+	}
+	const std::string hay = substr(static_cast<int>(p_from)).to_lower().std_string();
+	const std::string needle = p_what.to_lower().std_string();
+	const size_t pos = hay.find(needle);
+	return (pos == std::string::npos) ? -1 : (p_from + static_cast<int64_t>(pos));
+}
+
 Char16String String::utf16() const {
 	std::u16string out;
 	out.reserve(data.size());
