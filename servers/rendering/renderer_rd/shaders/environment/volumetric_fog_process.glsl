@@ -943,50 +943,37 @@ void main() {
 	float path_scale = sqrt(1.0 + dot(column_slope, column_slope));
 
 	for (int i = 0; i < params.fog_volume_size.z; i++) {
-		//compute fog position
 		ivec3 fog_pos = pos + ivec3(0, 0, i);
-		//get fog value
 		vec4 fog = imageLoad(density_map, fog_pos);
-
-		//get depth at cell pos
 		float z = get_depth_at_pos(fog_cell_size.z, i);
-		//get distance from previous pos
-		float d = abs(prev_z - z) * path_scale;
-		float tau = d * fog.a;
-		float transmittance = exp(-tau);
-
-		vec3 in_scatter = tau > 0.05 ? fog.rgb * ((1.0 - transmittance) / fog.a) : fog.rgb * (d * (1.0 - tau * (0.5 - tau * (1.0 / 6.0 - tau * (1.0 / 24.0)))));
-		fog_accum.rgb += (fog.a > 0.0 ? in_scatter : vec3(0.0)) * fog_accum.a;
-		fog_accum.a *= transmittance;
-
+		if (fog.a > 0.0) {
+			float d = abs(prev_z - z) * path_scale;
+			float tau = d * fog.a;
+			float transmittance = exp(-tau);
+			vec3 in_scatter = tau > 0.05 ? fog.rgb * ((1.0 - transmittance) / fog.a) : fog.rgb * (d * (1.0 - tau * (0.5 - tau * (1.0 / 6.0 - tau * (1.0 / 24.0)))));
+			fog_accum.rgb += in_scatter * fog_accum.a;
+			fog_accum.a *= transmittance;
+		}
 		prev_z = z;
-
-		vec4 final_fog = vec4(fog_accum.rgb, fog_accum.a);
-		bool is_final_fog_invalid = any(isnan(final_fog)) || any(isinf(final_fog));
-		final_fog = is_final_fog_invalid ? vec4(0.0) : final_fog;
-		final_fog = clamp(final_fog, vec4(0.0), vec4(65504.0));
+		vec4 final_fog = (any(isnan(fog_accum)) || any(isinf(fog_accum))) ? vec4(0.0) : clamp(fog_accum, vec4(0.0), vec4(65504.0));
 		imageStore(fog_map, fog_pos, final_fog);
 	}
 
 #endif
 
 #ifdef MODE_FILTER
-
 	ivec3 pos = ivec3(gl_GlobalInvocationID.xyz);
-
-	const float gauss[7] = float[](0.071303, 0.131514, 0.189879, 0.214607, 0.189879, 0.131514, 0.071303);
-
+	if (any(greaterThanEqual(pos, params.fog_volume_size))) {
+		return;
+	}
 	const ivec3 filter_dir[3] = ivec3[](ivec3(1, 0, 0), ivec3(0, 1, 0), ivec3(0, 0, 1));
 	ivec3 offset = filter_dir[params.filter_axis];
-
 	ivec3 max_pos = params.fog_volume_size - ivec3(1);
-	vec4 accum = vec4(0.0);
-	for (int i = -3; i <= 3; i++) {
-		accum += imageLoad(source_map, clamp(pos + offset * i, ivec3(0), max_pos)) * gauss[i + 3];
-	}
-
+	vec4 accum = imageLoad(source_map, pos) * 0.214607 +
+			(imageLoad(source_map, clamp(pos - offset, ivec3(0), max_pos)) + imageLoad(source_map, clamp(pos + offset, ivec3(0), max_pos))) * 0.189879 +
+			(imageLoad(source_map, clamp(pos - offset * 2, ivec3(0), max_pos)) + imageLoad(source_map, clamp(pos + offset * 2, ivec3(0), max_pos))) * 0.131514 +
+			(imageLoad(source_map, clamp(pos - offset * 3, ivec3(0), max_pos)) + imageLoad(source_map, clamp(pos + offset * 3, ivec3(0), max_pos))) * 0.071303;
 	imageStore(dest_map, pos, accum);
-
 #endif
 
 #ifdef MODE_TEMPORAL
@@ -1007,10 +994,10 @@ void main() {
 	prev_view.z /= -params.fog_frustum_end;
 	prev_view.xy /= mix(params.fog_frustum_size_begin, params.fog_frustum_size_end, vec2(prev_view.z));
 	prev_view.xy = prev_view.xy * 0.5 + 0.5;
-	prev_view.z = pow(prev_view.z, 1.0 / params.detail_spread);
 
 	vec4 result = current;
 	if (all(greaterThan(prev_view, vec3(0.0))) && all(lessThan(prev_view, vec3(1.0)))) {
+		prev_view.z = pow(prev_view.z, 1.0 / params.detail_spread);
 		vec4 history = textureLod(sampler3D(prev_density_texture, linear_sampler), prev_view, 0.0);
 		if (!any(isnan(history)) && !any(isinf(history))) {
 			ivec3 max_pos = params.fog_volume_size - ivec3(1);
