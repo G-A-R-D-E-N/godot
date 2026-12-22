@@ -2933,7 +2933,8 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 			LightInstance *sli = light_instance_owner.get_or_null(sarr[j].owner);
 			ERR_CONTINUE(!sli);
 
-			if (sli->last_scene_pass != RendererSceneRenderRD::get_singleton()->get_scene_pass()) {
+			const uint64_t scene_pass = RendererSceneRenderRD::get_singleton()->get_scene_pass();
+			if (sli->last_scene_pass != scene_pass && (p_current_subdiv == -1 || sli->last_scene_pass + 1 < scene_pass)) {
 				//was just allocated, don't kill it so soon, wait a bit..
 				if (p_tick - sarr[j].alloc_tick < shadow_atlas_realloc_tolerance_msec) {
 					continue;
@@ -2985,7 +2986,8 @@ bool LightStorage::_shadow_atlas_find_omni_shadows(ShadowAtlas *shadow_atlas, in
 				LightInstance *sli = light_instance_owner.get_or_null(sarr[j].owner);
 				ERR_CONTINUE(!sli);
 
-				if (sli->last_scene_pass == RendererSceneRenderRD::get_singleton()->get_scene_pass()) {
+				const uint64_t scene_pass = RendererSceneRenderRD::get_singleton()->get_scene_pass();
+				if (sli->last_scene_pass == scene_pass || (p_current_subdiv != -1 && sli->last_scene_pass + 1 >= scene_pass)) {
 					continue;
 				}
 
@@ -3000,7 +3002,8 @@ bool LightStorage::_shadow_atlas_find_omni_shadows(ShadowAtlas *shadow_atlas, in
 				LightInstance *sli = light_instance_owner.get_or_null(sarr[j + 1].owner);
 				ERR_CONTINUE(!sli);
 
-				if (sli->last_scene_pass == RendererSceneRenderRD::get_singleton()->get_scene_pass()) {
+				const uint64_t scene_pass = RendererSceneRenderRD::get_singleton()->get_scene_pass();
+				if (sli->last_scene_pass == scene_pass || (p_current_subdiv != -1 && sli->last_scene_pass + 1 >= scene_pass)) {
 					continue;
 				}
 
