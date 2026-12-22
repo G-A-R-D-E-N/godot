@@ -168,14 +168,16 @@ vec4 fog_process(vec3 view, vec3 sky_color) {
 	if (sky_scene_data.fog_sun_scatter > 0.001) {
 		float scatter_scale = M_PI * sky_scene_data.fog_sun_scatter;
 		for (uint i = 0; i < sky_scene_data.directional_light_count; i++) {
-			vec3 light_color = directional_lights.data[i].color_size.xyz * directional_lights.data[i].direction_energy.w;
-			if (directional_lights.data[i].cloud_shadow.z > 0.0) {
-				light_color *= mix(1.0, pow(max(textureLod(sampler2D(cloud_shadow_textures[i], SAMPLER_LINEAR_WITH_MIPMAPS_REPEAT), directional_lights.data[i].cloud_shadow.xy, 0.0).r, 0.0), directional_lights.data[i].cloud_shadow.w), directional_lights.data[i].cloud_shadow.z);
+			float s = dot(view, directional_lights.data[i].direction_energy.xyz);
+			if (s > 0.0) {
+				vec3 light_color = directional_lights.data[i].color_size.xyz * directional_lights.data[i].direction_energy.w;
+				if (directional_lights.data[i].cloud_shadow.z > 0.0) {
+					light_color *= mix(1.0, pow(max(textureLod(sampler2D(cloud_shadow_textures[i], SAMPLER_LINEAR_WITH_MIPMAPS_REPEAT), directional_lights.data[i].cloud_shadow.xy, 0.0).r, 0.0), directional_lights.data[i].cloud_shadow.w), directional_lights.data[i].cloud_shadow.z);
+				}
+				s *= s;
+				s *= s;
+				fog_color += light_color * (s * s * scatter_scale);
 			}
-			float s = max(dot(view, directional_lights.data[i].direction_energy.xyz), 0.0);
-			s *= s;
-			s *= s;
-			fog_color += light_color * (s * s * scatter_scale);
 		}
 	}
 
@@ -194,14 +196,16 @@ float acos_approx(float p_x) {
 // Based on https://math.stackexchange.com/questions/1098487/atan2-faster-approximation
 // but using the Eberly coefficients from https://seblagarde.wordpress.com/2014/12/01/inverse-trigonometric-functions-gpu-optimization-for-amd-gcn-architecture/.
 float atan2_approx(float y, float x) {
-	float a = min(abs(x), abs(y)) / max(abs(x), abs(y));
+	float ax = abs(x);
+	float ay = abs(y);
+	float a = min(ax, ay) / max(ax, ay);
 	float s = a * a;
 	float poly = 0.0872929f;
 	poly = -0.301895f + poly * s;
 	poly = 1.0f + poly * s;
 	poly = poly * a;
 
-	float r = abs(y) > abs(x) ? (M_PI / 2.0) - poly : poly;
+	float r = ay > ax ? (M_PI / 2.0) - poly : poly;
 	r = x < 0.0 ? M_PI - r : r;
 	r = y < 0.0 ? -r : r;
 
@@ -246,34 +250,39 @@ void main() {
 	vec4 quarter_res_color = vec4(1.0);
 	vec4 custom_fog = vec4(0.0);
 
+#if defined(USES_HALF_RES_COLOR) || defined(USES_QUARTER_RES_COLOR)
+	float inv_luminance_multiplier = 1.0 / params.luminance_multiplier;
+#endif
 #ifdef USE_CUBEMAP_PASS
-
+#if defined(USES_HALF_RES_COLOR) || defined(USES_QUARTER_RES_COLOR)
+	vec2 oct_uv = vec3_to_oct_with_border(cube_normal, params.border_size);
+#endif
 #ifdef USES_HALF_RES_COLOR
-	half_res_color = texture(sampler2D(half_res, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec3_to_oct_with_border(cube_normal, params.border_size)) / params.luminance_multiplier;
+	half_res_color = texture(sampler2D(half_res, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), oct_uv) * inv_luminance_multiplier;
 #endif
 #ifdef USES_QUARTER_RES_COLOR
-	quarter_res_color = texture(sampler2D(quarter_res, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), vec3_to_oct_with_border(cube_normal, params.border_size)) / params.luminance_multiplier;
+	quarter_res_color = texture(sampler2D(quarter_res, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), oct_uv) * inv_luminance_multiplier;
 #endif
 
 #else
 
 #ifdef USES_HALF_RES_COLOR
 #ifdef USE_MULTIVIEW
-	half_res_color = textureLod(sampler2DArray(half_res, SAMPLER_LINEAR_CLAMP), vec3(uv, ViewIndex), 0.0) / params.luminance_multiplier;
+	half_res_color = textureLod(sampler2DArray(half_res, SAMPLER_LINEAR_CLAMP), vec3(uv, ViewIndex), 0.0) * inv_luminance_multiplier;
 #else
-	half_res_color = textureLod(sampler2D(half_res, SAMPLER_LINEAR_CLAMP), uv, 0.0) / params.luminance_multiplier;
-#endif // USE_MULTIVIEW
-#endif // USES_HALF_RES_COLOR
+	half_res_color = textureLod(sampler2D(half_res, SAMPLER_LINEAR_CLAMP), uv, 0.0) * inv_luminance_multiplier;
+#endif
+#endif
 
 #ifdef USES_QUARTER_RES_COLOR
 #ifdef USE_MULTIVIEW
-	quarter_res_color = textureLod(sampler2DArray(quarter_res, SAMPLER_LINEAR_CLAMP), vec3(uv, ViewIndex), 0.0) / params.luminance_multiplier;
+	quarter_res_color = textureLod(sampler2DArray(quarter_res, SAMPLER_LINEAR_CLAMP), vec3(uv, ViewIndex), 0.0) * inv_luminance_multiplier;
 #else
-	quarter_res_color = textureLod(sampler2D(quarter_res, SAMPLER_LINEAR_CLAMP), uv, 0.0) / params.luminance_multiplier;
-#endif // USE_MULTIVIEW
-#endif // USES_QUARTER_RES_COLOR
+	quarter_res_color = textureLod(sampler2D(quarter_res, SAMPLER_LINEAR_CLAMP), uv, 0.0) * inv_luminance_multiplier;
+#endif
+#endif
 
-#endif //USE_CUBEMAP_PASS
+#endif
 
 	{
 #CODE : SKY
