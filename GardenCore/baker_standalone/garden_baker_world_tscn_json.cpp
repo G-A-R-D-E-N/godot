@@ -351,6 +351,49 @@ bool read_int_field(const Dictionary &p_dict, const char *p_key, int64_t &r_out,
 	return false;
 }
 
+static bool parse_dedupe_matrix(const Dictionary &p_dict, GardenBaker::DedupeItem &r_item, std::string &r_err) {
+	if (!p_dict.has("matrix") || p_dict["matrix"].get_type() != Variant::ARRAY || Array(p_dict["matrix"]).size() != 12) {
+		r_err = "placement_dedupe item requires 12-element 'matrix' array";
+		return false;
+	}
+	const Array mat = p_dict["matrix"];
+	for (int m = 0; m < 12; m++) {
+		if (!is_json_number(mat[m]) || !std::isfinite(double(mat[m]))) {
+			r_err = "placement_dedupe matrix elements must be finite numbers";
+			return false;
+		}
+		r_item.matrix[static_cast<size_t>(m)] = double(mat[m]);
+	}
+	return true;
+}
+
+static bool parse_placement_dedupe_item(const Variant &p_raw, GardenBaker::DedupeItem &r_item, std::string &r_err) {
+	if (p_raw.get_type() != Variant::DICTIONARY) {
+		r_err = "placement_dedupe items must be JSON objects";
+		return false;
+	}
+	const Dictionary d = p_raw;
+	int64_t plugin_order = 0;
+	int64_t form_id = 0;
+	if (!read_int_field(d, "plugin_order", plugin_order, r_err) || !read_int_field(d, "form_id", form_id, r_err)) {
+		return false;
+	}
+	if (plugin_order < -2147483648LL || plugin_order > 2147483647LL || form_id < 0 || form_id > 4294967295LL) {
+		r_err = "placement_dedupe plugin_order or form_id out of range";
+		return false;
+	}
+	if (d.has("code_layer") && d["code_layer"].get_type() != Variant::BOOL) {
+		r_err = "placement_dedupe 'code_layer' must be a boolean";
+		return false;
+	}
+	r_item.plugin_order = static_cast<int>(plugin_order);
+	r_item.form_id = static_cast<uint32_t>(form_id);
+	r_item.has_layer = d.has("layer") && d["layer"].get_type() == Variant::STRING;
+	r_item.layer = r_item.has_layer ? String(d["layer"]).std_string() : std::string();
+	r_item.code_layer = bool(d.get("code_layer", false));
+	return parse_dedupe_matrix(d, r_item, r_err);
+}
+
 Dictionary run_placement_dedupe_json(const Dictionary &p_spec) {
 	if (!p_spec.has("items") || p_spec["items"].get_type() != Variant::ARRAY) {
 		return make_op_error("placement_dedupe requires 'items' array");
@@ -359,37 +402,10 @@ Dictionary run_placement_dedupe_json(const Dictionary &p_spec) {
 	std::vector<GardenBaker::DedupeItem> items;
 	items.reserve(static_cast<size_t>(raw.size()));
 	for (int64_t i = 0; i < raw.size(); i++) {
-		if (raw[i].get_type() != Variant::DICTIONARY) {
-			return make_op_error("placement_dedupe items must be JSON objects");
-		}
-		const Dictionary d = raw[i];
-		int64_t plugin_order = 0;
-		int64_t form_id = 0;
-		std::string err;
-		if (!read_int_field(d, "plugin_order", plugin_order, err) || !read_int_field(d, "form_id", form_id, err)) {
-			return make_op_error(err);
-		}
-		if (plugin_order < -2147483648LL || plugin_order > 2147483647LL || form_id < 0 || form_id > 4294967295LL) {
-			return make_op_error("placement_dedupe plugin_order or form_id out of range");
-		}
-		if (d.has("code_layer") && d["code_layer"].get_type() != Variant::BOOL) {
-			return make_op_error("placement_dedupe 'code_layer' must be a boolean");
-		}
 		GardenBaker::DedupeItem item;
-		item.plugin_order = static_cast<int>(plugin_order);
-		item.form_id = static_cast<uint32_t>(form_id);
-		item.has_layer = d.has("layer") && d["layer"].get_type() == Variant::STRING;
-		item.layer = item.has_layer ? String(d["layer"]).std_string() : std::string();
-		item.code_layer = bool(d.get("code_layer", false));
-		if (!d.has("matrix") || d["matrix"].get_type() != Variant::ARRAY || Array(d["matrix"]).size() != 12) {
-			return make_op_error("placement_dedupe item requires 12-element 'matrix' array");
-		}
-		const Array mat = d["matrix"];
-		for (int m = 0; m < 12; m++) {
-			if (!is_json_number(mat[m]) || !std::isfinite(double(mat[m]))) {
-				return make_op_error("placement_dedupe matrix elements must be finite numbers");
-			}
-			item.matrix[static_cast<size_t>(m)] = double(mat[m]);
+		std::string err;
+		if (!parse_placement_dedupe_item(raw[i], item, err)) {
+			return make_op_error(err);
 		}
 		items.push_back(std::move(item));
 	}
