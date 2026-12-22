@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "omni_shadow_face_mask.h"
 #include "renderer_scene_cull.h"
 
 #include "core/config/engine.h"
@@ -2519,19 +2520,6 @@ void RendererSceneCull::_light_instance_setup_directional_shadow(int p_shadow_in
 	cache_session.finish(RSG::light_storage);
 }
 
-static _FORCE_INLINE_ uint32_t _omni_aabb_face_mask(const AABB &p_local_aabb, real_t p_z_near, real_t p_radius) {
-	const Vector3 mn = p_local_aabb.position;
-	const Vector3 mx = mn + p_local_aabb.size;
-	uint32_t mask = 0;
-	mask |= (mx.x >= p_z_near && mn.x <= p_radius && mn.y <= mx.x && mx.y >= -mx.x && mn.z <= mx.x && mx.z >= -mx.x) ? (1u << 0) : 0u;
-	mask |= (-mn.x >= p_z_near && -mx.x <= p_radius && mn.y <= -mn.x && mx.y >= mn.x && mn.z <= -mn.x && mx.z >= mn.x) ? (1u << 1) : 0u;
-	mask |= (-mn.y >= p_z_near && -mx.y <= p_radius && mn.x <= -mn.y && mx.x >= mn.y && mn.z <= -mn.y && mx.z >= mn.y) ? (1u << 2) : 0u;
-	mask |= (mx.y >= p_z_near && mn.y <= p_radius && mn.x <= mx.y && mx.x >= -mx.y && mn.z <= mx.y && mx.z >= -mx.y) ? (1u << 3) : 0u;
-	mask |= (mx.z >= p_z_near && mn.z <= p_radius && mn.x <= mx.z && mx.x >= -mx.z && mn.y <= mx.z && mx.y >= -mx.z) ? (1u << 4) : 0u;
-	mask |= (-mn.z >= p_z_near && -mx.z <= p_radius && mn.x <= -mn.z && mx.x >= mn.z && mn.y <= -mn.z && mx.y >= mn.z) ? (1u << 5) : 0u;
-	return mask;
-}
-
 bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, const Transform3D p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, bool p_cam_vaspect, RID p_shadow_atlas, Scenario *p_scenario, float p_screen_mesh_lod_threshold, uint32_t p_visible_layers) {
 	InstanceLightData *light = static_cast<InstanceLightData *>(p_instance->base_data);
 
@@ -2661,13 +2649,13 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 					light_culler->cull_regular_light(instance_shadow_cull_result);
 				}
 
-				const Transform3D light_xform_inv = light_transform.affine_inverse();
+				const OmniShadowFaceClassifier face_classifier(light_transform, z_near, radius);
 				for (int j = 0; j < (int)instance_shadow_cull_result.size(); j++) {
 					Instance *instance = instance_shadow_cull_result[j];
 					if (!instance->visible || !((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || !InstanceData::casts_raster_shadow(static_cast<InstanceGeometryData *>(instance->base_data)->can_cast_shadows, instance->no_raster_shadow) || !(caster_mask & instance->layer_mask) || ((instance->base_type == RSE::INSTANCE_PARTICLES) && RSG::particles_storage->particles_is_inactive(instance->base))) {
 						continue;
 					}
-					const uint32_t face_mask = _omni_aabb_face_mask(light_xform_inv.xform(instance->transformed_aabb), z_near, radius);
+					const uint32_t face_mask = face_classifier.classify(instance->transformed_aabb);
 					if (face_mask == 0) {
 						continue;
 					}
@@ -2677,23 +2665,10 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 						RSG::mesh_storage->mesh_instance_check_for_update(instance->mesh_instance);
 						any_mesh_checked = true;
 					}
-					if (face_mask & (1u << 0)) {
-						render_shadow_data[base_shadow + 0].instances.push_back(geom->geometry_instance);
-					}
-					if (face_mask & (1u << 1)) {
-						render_shadow_data[base_shadow + 1].instances.push_back(geom->geometry_instance);
-					}
-					if (face_mask & (1u << 2)) {
-						render_shadow_data[base_shadow + 2].instances.push_back(geom->geometry_instance);
-					}
-					if (face_mask & (1u << 3)) {
-						render_shadow_data[base_shadow + 3].instances.push_back(geom->geometry_instance);
-					}
-					if (face_mask & (1u << 4)) {
-						render_shadow_data[base_shadow + 4].instances.push_back(geom->geometry_instance);
-					}
-					if (face_mask & (1u << 5)) {
-						render_shadow_data[base_shadow + 5].instances.push_back(geom->geometry_instance);
+					for (int face = 0; face < 6; face++) {
+						if (face_mask & (1u << face)) {
+							render_shadow_data[base_shadow + face].instances.push_back(geom->geometry_instance);
+						}
 					}
 				}
 			}
