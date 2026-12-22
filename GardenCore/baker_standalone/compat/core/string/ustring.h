@@ -262,6 +262,46 @@ public:
 		return String(std::move(out));
 	}
 
+	String lpad(int p_min_length, const String &p_character = " ") const {
+		if (p_min_length <= length() || p_character.is_empty()) {
+			return *this;
+		}
+		std::string out;
+		const size_t pad_needed = static_cast<size_t>(p_min_length - length());
+		out.reserve(pad_needed + data.size());
+		while (out.size() < pad_needed) {
+			const size_t rem = pad_needed - out.size();
+			const size_t take = (rem < p_character.data.size()) ? rem : p_character.data.size();
+			out.append(p_character.data, 0, take);
+		}
+		out.append(data);
+		return String(std::move(out));
+	}
+
+	static String num_int64(int64_t p_num, int p_base = 10, bool p_capitalize_hex = false) {
+		if (p_base < 2 || p_base > 36) {
+			p_base = 10;
+		}
+		const char *digits = p_capitalize_hex ? "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ" : "0123456789abcdefghijklmnopqrstuvwxyz";
+		const bool neg = p_num < 0;
+		uint64_t u = neg ? (static_cast<uint64_t>(-(p_num + 1)) + 1ULL) : static_cast<uint64_t>(p_num);
+		char buf[72];
+		int pos = 0;
+		do {
+			buf[pos++] = digits[u % static_cast<uint64_t>(p_base)];
+			u /= static_cast<uint64_t>(p_base);
+		} while (u != 0 && pos < 70);
+		if (neg) {
+			buf[pos++] = '-';
+		}
+		std::string out;
+		out.reserve(static_cast<size_t>(pos));
+		while (pos > 0) {
+			out.push_back(buf[--pos]);
+		}
+		return String(std::move(out));
+	}
+
 	String operator+(const String &p_o) const { return String(data + p_o.data); }
 	String operator+(const char *p_o) const { return String(data + (p_o ? p_o : "")); }
 	String &operator+=(const String &p_o) {

@@ -84,6 +84,7 @@ set(GARDEN_BAKER_SOURCES
 )
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/world_sources.cmake)
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/world_gaps_sources.cmake)
 
 add_library(garden_baker SHARED ${GARDEN_BAKER_SOURCES})
 
@@ -155,4 +156,5 @@ if(GARDEN_BAKER_BUILD_SMOKE)
 	endif()
 	target_link_libraries(garden_baker_smoke PRIVATE garden_baker)
 	garden_baker_add_world_smoke()
+	garden_baker_add_world_gaps_smoke()
 endif()
