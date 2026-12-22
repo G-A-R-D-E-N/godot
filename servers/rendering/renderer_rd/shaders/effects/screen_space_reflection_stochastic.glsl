@@ -332,10 +332,7 @@ void main() {
 	vec3 geom_normal_raw = compute_geometric_normal(pixel_pos, screen_pos.z, origin, 0.5);
 	vec3 geom_normal = dot(geom_normal_raw, geom_normal_raw) > 1e-12 ? normalize(geom_normal_raw) : normal;
 	float view_depth = params.orthogonal ? 1.0 : max(-origin.z, 1e-3);
-	float ndg = clamp(dot(normal, geom_normal), 0.0, 1.0);
-	float ndg2 = ndg * ndg;
-	float ndg4 = ndg2 * ndg2;
-	float normal_bias = max(view_depth * 0.002, 0.005) * (1.0 + 4.0 * (1.0 - ndg4 * ndg4));
+	float normal_bias = max(view_depth * 0.002, 0.005) * (1.0 + 4.0 * (1.0 - pow(clamp(dot(normal, geom_normal), 0.0, 1.0), 8.0)));
 	if (!params.orthogonal) {
 		normal_bias = min(normal_bias, view_depth * 0.25);
 	}
@@ -345,8 +342,6 @@ void main() {
 	vec3 view_dir = params.orthogonal ? vec3(0.0, 0.0, -1.0) : normalize(pos - scene_data.eye_offset[params.view_index].xyz);
 	float alpha = max(roughness * roughness, 1e-4);
 	float n_dot_v = max(dot(normal, -view_dir), 1e-4);
-	float inv_vndf_denom = 1.0 / ((1.0 + smith_lambda(n_dot_v, alpha)) * 4.0 * n_dot_v);
-	vec2 border_size = 0.05 * vec2(float(params.screen_size.y) / float(params.screen_size.x), 1.0);
 
 	vec3 tangent = normalize(cross(abs(normal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0), normal));
 	vec3 bitangent = cross(normal, tangent);
@@ -362,7 +357,7 @@ void main() {
 			vec3 local_half = sample_ggx_vndf(local_view, alpha, sample_sequence(pixel_pos, params.frame * uint(params.rays) + uint(r)));
 			vec3 half_vector = normalize(tangent * local_half.x + bitangent * local_half.y + normal * local_half.z);
 			ray_dir = normalize(reflect(view_dir, half_vector));
-			float pdf = ggx_d(max(local_half.z, 0.0), alpha) * inv_vndf_denom;
+			float pdf = ggx_d(max(local_half.z, 0.0), alpha) / ((1.0 + smith_lambda(n_dot_v, alpha)) * 4.0 * n_dot_v);
 			inv_pdf = 1.0 / max(pdf, 1e-4);
 		}
 
@@ -391,6 +386,7 @@ void main() {
 					float thickness = 1.0 - smoothstep(0.0, params.depth_tolerance, length(cur_pos - hit_pos));
 					confidence *= thickness * thickness;
 
+					vec2 border_size = 0.05 * vec2(float(params.screen_size.y) / float(params.screen_size.x), 1.0);
 					vec2 border = smoothstep(vec2(0.0), border_size, cur_screen_pos.xy) * (1.0 - smoothstep(vec2(1.0) - border_size, vec2(1.0), cur_screen_pos.xy));
 					confidence *= border.x * border.y;
 
