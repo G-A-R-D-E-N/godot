@@ -2081,6 +2081,33 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		});
 
 		_render_shadow_process();
+		static const bool shadow_dbg = OS::get_singleton()->has_environment("GARDEN_SHADOW_DEBUG");
+		if (unlikely(shadow_dbg)) {
+			static uint32_t dbg_frame = 0;
+			if ((dbg_frame++ % 60u) == 0u) {
+				uint32_t ds = 0, dd = 0, oc = 0, ps = 0, pd = 0, d_hits = 0, d_rebuilds = 0, p_hits = 0, p_rebuilds = 0;
+				for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
+					const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
+					ds += rs.static_instances.size();
+					dd += rs.instances.size();
+					d_hits += rs.static_cache_hit ? 1u : 0u;
+					d_rebuilds += rs.static_cache_rebuild ? 1u : 0u;
+				}
+				for (const int &idx : p_render_data->cube_shadows) {
+					const RenderShadowData &rs = p_render_data->render_shadows[idx];
+					oc += rs.static_cache_rebuild ? rs.static_instances.size() : rs.instances.size();
+				}
+				for (uint32_t i = 0; i < p_render_data->shadows.size(); i++) {
+					const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->shadows[i]];
+					ps += rs.static_instances.size();
+					pd += rs.instances.size();
+					p_hits += rs.static_cache_hit ? 1u : 0u;
+					p_rebuilds += rs.static_cache_rebuild ? 1u : 0u;
+				}
+				print_line(vformat("[GARDEN_SHADOW_DEBUG] dir(passes=%d hits=%d reb=%d static=%d dyn=%d) cube(passes=%d inst=%d) pos(passes=%d hits=%d reb=%d static=%d dyn=%d)",
+						p_render_data->directional_shadows.size(), d_hits, d_rebuilds, ds, dd, p_render_data->cube_shadows.size(), oc, p_render_data->shadows.size(), p_hits, p_rebuilds, ps, pd));
+			}
+		}
 	}
 
 #ifdef MODULE_GARDENCORE_ENABLED
