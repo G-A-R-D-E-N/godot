@@ -656,11 +656,9 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	frame.exposure = 1.0f;
 	frame.viewport_size = internal_size;
 	frame.clear_background_depth = p_clear_depth;
-	if (p_render_buffers->has_hiz_pyramid()) {
-		frame.hiz_texture = p_render_buffers->get_hiz_texture(0);
-		frame.hiz_size = p_render_buffers->get_hiz_size();
-		frame.hiz_mipmaps = p_render_buffers->get_hiz_mipmaps();
-	}
+	frame.hiz_texture = RID();
+	frame.hiz_size = Size2i();
+	frame.hiz_mipmaps = 0;
 
 	Vector3 sun_view_dir;
 	Color sun_col;

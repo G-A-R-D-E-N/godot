@@ -62,7 +62,8 @@ void main() {
 	MeshletInstanceDesc inst = instance_descs.instances[cref.instance_index];
 	bool back_copy = raw_tri >= m.triangle_count;
 	uint tri_id = back_copy ? (raw_tri - m.triangle_count) : raw_tri;
-	if (back_copy && corner > 0u) {
+	bool flip_winding = back_copy != (determinant(mat3(inst.model_matrix)) < 0.0);
+	if (flip_winding && corner > 0u) {
 		corner = 3u - corner;
 	}
 
