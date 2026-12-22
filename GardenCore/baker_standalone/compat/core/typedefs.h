@@ -69,17 +69,20 @@ inline void _garden_compat_warn_print(const char *p_msg) {
 #define _MKSTR(m_x) _STR(m_x)
 #endif
 
-#ifndef MIN
-#define MIN(m_a, m_b) (((m_a) < (m_b)) ? (m_a) : (m_b))
-#endif
+template <typename T>
+constexpr T MIN(const T m_a, const T m_b) {
+	return (m_a < m_b) ? m_a : m_b;
+}
 
-#ifndef MAX
-#define MAX(m_a, m_b) (((m_a) > (m_b)) ? (m_a) : (m_b))
-#endif
+template <typename T>
+constexpr T MAX(const T m_a, const T m_b) {
+	return (m_a > m_b) ? m_a : m_b;
+}
 
-#ifndef CLAMP
-#define CLAMP(m_a, m_min, m_max) (((m_a) < (m_min)) ? (m_min) : (((m_a) > (m_max)) ? (m_max) : (m_a)))
-#endif
+template <typename T>
+constexpr T CLAMP(const T m_a, const T m_min, const T m_max) {
+	return (m_a < m_min) ? m_min : ((m_a > m_max) ? m_max : m_a);
+}
 
 #ifdef REAL_T_IS_DOUBLE
 typedef double real_t;

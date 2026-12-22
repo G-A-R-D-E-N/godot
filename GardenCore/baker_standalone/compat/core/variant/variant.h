@@ -290,6 +290,19 @@ public:
 		}
 	}
 
+	operator uint32_t() const {
+		switch (type) {
+			case INT:
+				return static_cast<uint32_t>(int_val);
+			case FLOAT:
+				return static_cast<uint32_t>(float_val);
+			case BOOL:
+				return bool_val ? 1u : 0u;
+			default:
+				return 0u;
+		}
+	}
+
 	operator int64_t() const {
 		switch (type) {
 			case INT:
