@@ -225,6 +225,8 @@ void main() {
 					uint used = atomicAdd(lamp_budget.used, cost);
 					verdict = used + cost <= params.lamp_ray_budget ? MEDIA_RAY_TRACE : (matched ? MEDIA_RAY_KEEP : MEDIA_RAY_DROP);
 				}
+			} else if (lamp_stamps.data[slot * MEDIA_LAMP_SLOTS + k] == 0u) {
+				verdict = MEDIA_RAY_KEEP;
 			}
 			ray_verdict[k] = verdict;
 			ray_stamp[k] = stamp;
