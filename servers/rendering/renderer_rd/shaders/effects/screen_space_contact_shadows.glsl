@@ -50,17 +50,16 @@ shared int RayIndexFirst;
 shared int RayIndexLast;
 
 bool plane_valid = false;
-vec2 plane_center;
 vec2 plane_gradient;
-float plane_depth;
+float plane_base;
 float plane_bias;
 
 float occluder_delta(int p_index, int p_offset, float p_start_depth, float p_depth_scale) {
 	float depth_delta = abs(p_start_depth - DepthData[p_index] * p_depth_scale);
 	if (plane_valid) {
 		float raw_depth = RawDepthData[p_index];
-		float depth_on_plane = plane_depth + dot(plane_gradient, SampleCenterData[p_index] - plane_center);
-		float bias = plane_bias * depth_on_plane * clamp(float(p_offset) / PLANE_BIAS_RAMP_SAMPLES, PLANE_BIAS_RAMP_FLOOR, 1.0);
+		float depth_on_plane = plane_base + dot(plane_gradient, SampleCenterData[p_index]);
+		float bias = plane_bias * depth_on_plane * clamp(float(p_offset) * (1.0 / PLANE_BIAS_RAMP_SAMPLES), PLANE_BIAS_RAMP_FLOOR, 1.0);
 		if (raw_depth <= DEPTH_FAR || (depth_on_plane > DEPTH_FAR && raw_depth < depth_on_plane + bias)) {
 			depth_delta = 1e10;
 		}
@@ -159,23 +158,24 @@ void main() {
 		return;
 	}
 
-	if (thread_id == 0) {
-		ScreenIndexFirst = READ_COUNT * WAVE_SIZE;
-		ScreenIndexLast = -1;
-		RayIndexFirst = READ_COUNT * WAVE_SIZE;
-		RayIndexLast = -1;
+	if (params.ray_confidence) {
+		if (thread_id == 0) {
+			ScreenIndexFirst = READ_COUNT * WAVE_SIZE;
+			ScreenIndexLast = -1;
+			RayIndexFirst = READ_COUNT * WAVE_SIZE;
+			RayIndexLast = -1;
+		}
+		memoryBarrierShared();
+		barrier();
 	}
-	memoryBarrierShared();
-	barrier();
 
 	float sampling_depth[READ_COUNT];
 	float shadowing_depth[READ_COUNT];
 	float sample_distance[READ_COUNT];
 	float depth_thickness_scale[READ_COUNT];
 
-	bool is_edge = false;
 	ivec2 write_xy = ivec2(pixel_pos);
-	const float edge_skip = 1e20;
+	vec2 inv_screen_size = 1.0 / vec2(params.screen_size);
 	for (int i = 0; i < READ_COUNT; i++) {
 		vec2 read_xy = floor(pixel_pos);
 		float minor_axis = x_major_axis ? pixel_pos.y : pixel_pos.x;
@@ -184,17 +184,14 @@ void main() {
 		ivec2 neighbor_offset = x_major_axis ? ivec2(0, neighbor_bias) : ivec2(neighbor_bias, 0);
 
 		vec2 depths;
-		vec2 uv = (read_xy + 0.5) / vec2(params.screen_size);
+		vec2 uv = (read_xy + 0.5) * inv_screen_size;
 		depths.x = textureLod(depth_buffer, uv, 0.0).x;
 
-		vec2 uv_neighbor = (vec2(ivec2(read_xy) + neighbor_offset) + 0.5) / vec2(params.screen_size);
+		vec2 uv_neighbor = (vec2(ivec2(read_xy) + neighbor_offset) + 0.5) * inv_screen_size;
 		depths.y = textureLod(depth_buffer, uv_neighbor, 0.0).x;
 
 		depth_thickness_scale[i] = abs(DEPTH_FAR - depths.x);
 		bool use_point_filter = abs(depths.x - depths.y) > depth_thickness_scale[i] * BILINEAR_THRESHOLD;
-		if (i == 0) {
-			is_edge = use_point_filter;
-		}
 
 		// The pixel starts sampling at this depth
 		sampling_depth[i] = depths.x;
@@ -223,13 +220,15 @@ void main() {
 		DepthData[idx] = stored_depth;
 		RawDepthData[idx] = depths.x;
 		SampleCenterData[idx] = read_xy + 0.5;
-		if (all(greaterThanEqual(read_xy, vec2(0.0))) && all(lessThan(read_xy, vec2(params.screen_size)))) {
-			atomicMin(ScreenIndexFirst, idx);
-			atomicMax(ScreenIndexLast, idx);
-		}
-		if (sample_distance[i] > (converging != 0 ? 1e-5 : 0.0)) {
-			atomicMin(RayIndexFirst, idx);
-			atomicMax(RayIndexLast, idx);
+		if (params.ray_confidence) {
+			if (all(greaterThanEqual(read_xy, vec2(0.0))) && all(lessThan(read_xy, vec2(params.screen_size)))) {
+				atomicMin(ScreenIndexFirst, idx);
+				atomicMax(ScreenIndexLast, idx);
+			}
+			if (sample_distance[i] > (converging != 0 ? 1e-5 : 0.0)) {
+				atomicMin(RayIndexFirst, idx);
+				atomicMax(RayIndexLast, idx);
+			}
 		}
 		pixel_pos += group_delta;
 	}
@@ -265,15 +264,13 @@ void main() {
 	start_depth += params.blur * interleaved_gradient_noise(vec2(write_xy) + vec2(params.taa_frame_count * 5.588238));
 
 	if (params.plane_rejection) {
-		vec2 texel = 1.0 / vec2(params.screen_size);
-		vec2 uv = (vec2(write_xy) + 0.5) * texel;
-		float left = textureLod(depth_buffer, uv - vec2(texel.x, 0.0), 0.0).x;
-		float right = textureLod(depth_buffer, uv + vec2(texel.x, 0.0), 0.0).x;
-		float top = textureLod(depth_buffer, uv - vec2(0.0, texel.y), 0.0).x;
-		float bottom = textureLod(depth_buffer, uv + vec2(0.0, texel.y), 0.0).x;
+		vec2 uv = (vec2(write_xy) + 0.5) * inv_screen_size;
+		float left = textureLod(depth_buffer, uv - vec2(inv_screen_size.x, 0.0), 0.0).x;
+		float right = textureLod(depth_buffer, uv + vec2(inv_screen_size.x, 0.0), 0.0).x;
+		float top = textureLod(depth_buffer, uv - vec2(0.0, inv_screen_size.y), 0.0).x;
+		float bottom = textureLod(depth_buffer, uv + vec2(0.0, inv_screen_size.y), 0.0).x;
 		plane_gradient = vec2(smaller_slope(sampling_depth[0] - left, right - sampling_depth[0]), smaller_slope(sampling_depth[0] - top, bottom - sampling_depth[0]));
-		plane_center = vec2(write_xy) + 0.5;
-		plane_depth = sampling_depth[0];
+		plane_base = sampling_depth[0] - dot(plane_gradient, vec2(write_xy) + 0.5);
 		plane_bias = 0.25 * params.surface_thickness;
 		plane_valid = true;
 	}
