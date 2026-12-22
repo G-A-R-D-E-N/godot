@@ -1200,43 +1200,35 @@ vec4 fog_process(vec3 vertex) {
 		fog_color = mix(fog_color, sky_fog_color, scene_data_block.data.fog_aerial_perspective);
 	}
 
+	float vertex_dist = length(vertex);
 	if (scene_data_block.data.fog_sun_scatter > 0.001) {
-		vec4 sun_scatter = vec4(0.0);
-		float sun_total = 0.0;
-		vec3 view = normalize(vertex);
+		vec3 view = vertex / max(vertex_dist, 1e-6);
 
 		for (uint i = 0; i < scene_data_block.data.directional_light_count; i++) {
 			vec3 light_color = directional_lights.data[i].color * directional_lights.data[i].energy;
 			if (directional_lights.data[i].cloud_shadow_strength > 0.0) {
 				light_color *= directional_cloud_shadow(i, vec3(0.0));
 			}
-			float light_amount = pow(max(dot(view, directional_lights.data[i].direction), 0.0), 8.0);
-			fog_color += light_color * light_amount * scene_data_block.data.fog_sun_scatter;
+			float s = max(dot(view, directional_lights.data[i].direction), 0.0);
+			s *= s;
+			s *= s;
+			fog_color += light_color * (s * s) * scene_data_block.data.fog_sun_scatter;
 		}
 	}
 
 	float fog_amount = 0.0;
 
 	if (sc_use_depth_fog()) {
-		float fog_z = smoothstep(scene_data_block.data.fog_depth_begin, scene_data_block.data.fog_depth_end, length(vertex));
-		float fog_quad_amount = pow(fog_z, scene_data_block.data.fog_depth_curve) * scene_data_block.data.fog_density;
-		fog_amount = fog_quad_amount;
+		float fog_z = smoothstep(scene_data_block.data.fog_depth_begin, scene_data_block.data.fog_depth_end, vertex_dist);
+		fog_amount = pow(fog_z, scene_data_block.data.fog_depth_curve) * scene_data_block.data.fog_density;
 	} else {
-		fog_amount = 1 - exp(min(0.0, -length(vertex) * scene_data_block.data.fog_density));
+		fog_amount = 1.0 - exp(min(0.0, -vertex_dist * scene_data_block.data.fog_density));
 	}
 
 	if (abs(scene_data_block.data.fog_height_density) >= 0.0001) {
-		mat4 inv_view_matrix = transpose(mat4(scene_data_block.data.inv_view_matrix[0],
-				scene_data_block.data.inv_view_matrix[1],
-				scene_data_block.data.inv_view_matrix[2],
-				vec4(0.0, 0.0, 0.0, 1.0)));
-
-		float y = (inv_view_matrix * vec4(vertex, 1.0)).y;
-
+		float y = dot(scene_data_block.data.inv_view_matrix[1], vec4(vertex, 1.0));
 		float y_dist = y - scene_data_block.data.fog_height;
-
 		float vfog_amount = 1.0 - exp(min(0.0, y_dist * scene_data_block.data.fog_height_density));
-
 		fog_amount = max(vfog_amount, fog_amount);
 	}
 
@@ -3918,7 +3910,6 @@ void fragment_shader(in SceneData scene_data) {
 			const float pow2to9 = 512.0f;
 			const float B = 15.0f;
 			const float N = 9.0f;
-			const float LN2 = 0.6931471805599453094172321215;
 
 			float cRed = clamp(light_total.r, 0.0, 65408.0);
 			float cGreen = clamp(light_total.g, 0.0, 65408.0);
@@ -3926,9 +3917,9 @@ void fragment_shader(in SceneData scene_data) {
 
 			float cMax = max(cRed, max(cGreen, cBlue));
 
-			float expp = max(-B - 1.0f, floor(log(cMax) / LN2)) + 1.0f + B;
+			float expp = max(-B - 1.0f, floor(log2(cMax))) + 1.0f + B;
 
-			float sMax = floor((cMax / pow(2.0f, expp - B - N)) + 0.5f);
+			float sMax = floor((cMax * exp2(B + N - expp)) + 0.5f);
 
 			float exps = expp + 1.0f;
 
@@ -3936,9 +3927,10 @@ void fragment_shader(in SceneData scene_data) {
 				exps = expp;
 			}
 
-			float sRed = floor((cRed / pow(2.0f, exps - B - N)) + 0.5f);
-			float sGreen = floor((cGreen / pow(2.0f, exps - B - N)) + 0.5f);
-			float sBlue = floor((cBlue / pow(2.0f, exps - B - N)) + 0.5f);
+			float inv_scale = exp2(B + N - exps);
+			float sRed = floor(cRed * inv_scale + 0.5f);
+			float sGreen = floor(cGreen * inv_scale + 0.5f);
+			float sBlue = floor(cBlue * inv_scale + 0.5f);
 			//store as 8985 to have 2 extra neighbor bits
 			uint light_rgbe = ((uint(sRed) & 0x1FFu) >> 1) | ((uint(sGreen) & 0x1FFu) << 8) | (((uint(sBlue) & 0x1FFu) >> 1) << 17) | ((uint(exps) & 0x1Fu) << 25);
 
