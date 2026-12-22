@@ -375,13 +375,19 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target, ui
 	if (!has_completed.load(std::memory_order_acquire)) {
 		return;
 	}
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	LocalVector<AsyncBuildJob *> batch;
 	{
 		MutexLock alock(async_mutex);
-		const uint32_t take = MIN(completed_jobs.size(), p_max_commits);
-		batch.reserve(take);
-		for (uint32_t i = 0; i < take; i++) {
-			AsyncBuildJob *job = completed_jobs[completed_jobs.size() - 1];
+		batch.reserve(MIN(completed_jobs.size(), p_max_commits));
+		uint32_t idx = completed_jobs.size();
+		while (idx > 0 && batch.size() < p_max_commits) {
+			idx--;
+			AsyncBuildJob *job = completed_jobs[idx];
+			if (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID && !wtp->is_task_completed(job->task_id)) {
+				continue;
+			}
+			completed_jobs[idx] = completed_jobs[completed_jobs.size() - 1];
 			completed_jobs.resize(completed_jobs.size() - 1);
 			batch.push_back(job);
 			for (uint32_t j = 0; j < in_flight_jobs.size(); j++) {
@@ -396,7 +402,6 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target, ui
 			has_completed.store(false, std::memory_order_release);
 		}
 	}
-	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	for (uint32_t i = 0; i < batch.size(); i++) {
 		AsyncBuildJob *job = batch[i];
 		if (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
