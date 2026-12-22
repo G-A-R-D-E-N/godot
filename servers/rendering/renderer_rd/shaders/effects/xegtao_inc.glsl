@@ -201,7 +201,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 	const float effectRadius = consts.EffectRadius * consts.RadiusMultiplier;
 	const float sampleDistributionPower = consts.SampleDistributionPower;
-	const float thinOccluderCompensation = consts.ThinOccluderCompensation;
+	const float thin_scale = 1.0 + consts.ThinOccluderCompensation;
 	const float falloffRange = consts.EffectFalloffRange * effectRadius;
 
 	const float falloffFrom = effectRadius * (1.0 - consts.EffectFalloffRange);
@@ -212,6 +212,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 	float visibility = 0.0;
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
 	vec3 bentNormal = vec3(0.0);
+	const mat3 rot_from_to = XeGTAO_RotFromToMatrix(vec3(0.0, 0.0, -1.0), viewVec);
 #else
 	vec3 bentNormal = viewspaceNormal;
 #endif
@@ -225,13 +226,16 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 		const vec2 pixelDirRBViewspaceSizeAtCenterZ = viewspaceZ * consts.NDCToViewMul_x_PixelSize;
 
 		float screenspaceRadius = effectRadius / pixelDirRBViewspaceSizeAtCenterZ.x;
+		const float abs_screenspace_radius = abs(screenspaceRadius);
+		const float inv_slices = 1.0 / sliceCount;
+		const float inv_steps = 1.0 / stepsPerSlice;
 
-		visibility += clamp((10.0 - screenspaceRadius) / 100.0, 0.0, 1.0) * 0.5;
+		visibility += clamp((10.0 - screenspaceRadius) * 0.01, 0.0, 1.0) * 0.5;
 
 		const float minS = pixelTooCloseThreshold / screenspaceRadius;
 
 		for (float slice = 0.0; slice < sliceCount; slice++) {
-			float sliceK = (slice + noiseSlice) / sliceCount;
+			float sliceK = (slice + noiseSlice) * inv_slices;
 			float phi = sliceK * XE_GTAO_PI;
 			float cosPhi = cos(phi);
 			float sinPhi = sin(phi);
@@ -253,9 +257,10 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 			float cosNorm = clamp(dot(projectedNormalVec, viewVec) / max(projectedNormalVecLength, 1e-6), 0.0, 1.0);
 
 			float n = signNorm * XeGTAO_FastACos(cosNorm);
+			float sin_n = sin(n);
 
-			const float lowHorizonCos0 = cos(n + XE_GTAO_PI_HALF);
-			const float lowHorizonCos1 = cos(n - XE_GTAO_PI_HALF);
+			const float lowHorizonCos0 = -sin_n;
+			const float lowHorizonCos1 = sin_n;
 
 			float horizonCos0 = lowHorizonCos0;
 			float horizonCos1 = lowHorizonCos1;
@@ -264,7 +269,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 				const float stepBaseNoise = float(slice + stepIndex * stepsPerSlice) * 0.6180339887498948482;
 				float stepNoise = fract(noiseSample + stepBaseNoise);
 
-				float s = (stepIndex + stepNoise) / (stepsPerSlice);
+				float s = (stepIndex + stepNoise) * inv_steps;
 
 				s = pow(s, sampleDistributionPower);
 
@@ -272,7 +277,7 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 				vec2 sampleOffset = s * omega;
 
-				float sampleOffsetLength = length(sampleOffset);
+				float sampleOffsetLength = abs(s) * abs_screenspace_radius;
 
 				const float mipLevel = clamp(log2(sampleOffsetLength) - consts.DepthMIPSamplingOffset, 0.0, float(XE_GTAO_DEPTH_MIP_LEVELS));
 
@@ -288,19 +293,20 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 
 				vec3 sampleDelta0 = (samplePos0 - pixCenterPos);
 				vec3 sampleDelta1 = (samplePos1 - pixCenterPos);
-				float sampleDist0 = length(sampleDelta0);
-				float sampleDist1 = length(sampleDelta1);
+				float xy_sq0 = dot(sampleDelta0.xy, sampleDelta0.xy);
+				float xy_sq1 = dot(sampleDelta1.xy, sampleDelta1.xy);
+				float inv_dist0 = inversesqrt(max(xy_sq0 + sampleDelta0.z * sampleDelta0.z, 1e-12));
+				float inv_dist1 = inversesqrt(max(xy_sq1 + sampleDelta1.z * sampleDelta1.z, 1e-12));
 
-				vec3 sampleHorizonVec0 = sampleDelta0 / max(sampleDist0, 1e-6);
-				vec3 sampleHorizonVec1 = sampleDelta1 / max(sampleDist1, 1e-6);
-
-				float falloffBase0 = length(vec3(sampleDelta0.x, sampleDelta0.y, sampleDelta0.z * (1.0 + thinOccluderCompensation)));
-				float falloffBase1 = length(vec3(sampleDelta1.x, sampleDelta1.y, sampleDelta1.z * (1.0 + thinOccluderCompensation)));
+				float z_thin0 = sampleDelta0.z * thin_scale;
+				float z_thin1 = sampleDelta1.z * thin_scale;
+				float falloffBase0 = sqrt(xy_sq0 + z_thin0 * z_thin0);
+				float falloffBase1 = sqrt(xy_sq1 + z_thin1 * z_thin1);
 				float weight0 = clamp(falloffBase0 * falloffMul + falloffAdd, 0.0, 1.0);
 				float weight1 = clamp(falloffBase1 * falloffMul + falloffAdd, 0.0, 1.0);
 
-				float shc0 = clamp(dot(sampleHorizonVec0, viewVec), -1.0, 1.0);
-				float shc1 = clamp(dot(sampleHorizonVec1, viewVec), -1.0, 1.0);
+				float shc0 = clamp(dot(sampleDelta0, viewVec) * inv_dist0, -1.0, 1.0);
+				float shc1 = clamp(dot(sampleDelta1, viewVec) * inv_dist1, -1.0, 1.0);
 
 				shc0 = mix(lowHorizonCos0, shc0, weight0);
 				shc1 = mix(lowHorizonCos1, shc1, weight1);
@@ -316,20 +322,20 @@ void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice
 			float h0 = -XeGTAO_FastACos(horizonCos1);
 			float h1 = XeGTAO_FastACos(horizonCos0);
 
-			float iarc0 = (cosNorm + 2.0 * h0 * sin(n) - cos(2.0 * h0 - n)) / 4.0;
-			float iarc1 = (cosNorm + 2.0 * h1 * sin(n) - cos(2.0 * h1 - n)) / 4.0;
+			float iarc0 = (cosNorm + 2.0 * h0 * sin_n - cos(2.0 * h0 - n)) * 0.25;
+			float iarc1 = (cosNorm + 2.0 * h1 * sin_n - cos(2.0 * h1 - n)) * 0.25;
 			float localVisibility = projectedNormalVecLength * (iarc0 + iarc1);
 			visibility += localVisibility;
 
 #ifdef XE_GTAO_COMPUTE_BENT_NORMALS
-			float t0 = (6.0 * sin(h0 - n) - sin(3.0 * h0 - n) + 6.0 * sin(h1 - n) - sin(3.0 * h1 - n) + 16.0 * sin(n) - 3.0 * (sin(h0 + n) + sin(h1 + n))) / 12.0;
-			float t1 = (-cos(3.0 * h0 - n) - cos(3.0 * h1 - n) + 8.0 * cos(n) - 3.0 * (cos(h0 + n) + cos(h1 + n))) / 12.0;
+			float t0 = (6.0 * sin(h0 - n) - sin(3.0 * h0 - n) + 6.0 * sin(h1 - n) - sin(3.0 * h1 - n) + 16.0 * sin_n - 3.0 * (sin(h0 + n) + sin(h1 + n))) * (1.0 / 12.0);
+			float t1 = (-cos(3.0 * h0 - n) - cos(3.0 * h1 - n) + 8.0 * cos(n) - 3.0 * (cos(h0 + n) + cos(h1 + n))) * (1.0 / 12.0);
 			vec3 localBentNormal = vec3(directionVec.x * t0, directionVec.y * t0, -t1);
-			localBentNormal = (localBentNormal * XeGTAO_RotFromToMatrix(vec3(0.0, 0.0, -1.0), viewVec)) * projectedNormalVecLength;
+			localBentNormal = (localBentNormal * rot_from_to) * projectedNormalVecLength;
 			bentNormal += localBentNormal;
 #endif
 		}
-		visibility /= sliceCount;
+		visibility *= inv_slices;
 		visibility = pow(max(0.0, visibility), consts.FinalValuePower);
 		visibility = max(0.03, visibility);
 
