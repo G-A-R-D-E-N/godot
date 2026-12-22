@@ -422,7 +422,7 @@ bool coerce_field(const FieldCtx &p_ctx, const Variant &p_val, Variant &r_out, s
 } // namespace
 
 bool coerce_world_array(const Array &p_in, CoerceMode p_mode, Array &r_out, std::string &r_err) {
-	r_out.clear();
+	Array tmp;
 	for (int64_t i = 0; i < p_in.size(); i++) {
 		const Variant item = p_in[i];
 		if (item.get_type() == Variant::DICTIONARY) {
@@ -438,7 +438,7 @@ bool coerce_world_array(const Array &p_in, CoerceMode p_mode, Array &r_out, std:
 				}
 				coerced = sub;
 			}
-			r_out.push_back(coerced);
+			tmp.push_back(coerced);
 			continue;
 		}
 		if (item.get_type() == Variant::ARRAY) {
@@ -446,16 +446,17 @@ bool coerce_world_array(const Array &p_in, CoerceMode p_mode, Array &r_out, std:
 			if (!coerce_world_array(Array(item), p_mode, sub, r_err)) {
 				return false;
 			}
-			r_out.push_back(sub);
+			tmp.push_back(sub);
 			continue;
 		}
-		r_out.push_back(item);
+		tmp.push_back(item);
 	}
+	r_out = tmp;
 	return true;
 }
 
 bool coerce_world_dict(const Dictionary &p_in, CoerceMode p_mode, Dictionary &r_out, std::string &r_err) {
-	r_out.clear();
+	Dictionary tmp;
 	const Array keys = p_in.keys();
 	for (int64_t i = 0; i < keys.size(); i++) {
 		const String key = String(keys[i]);
@@ -466,8 +467,9 @@ bool coerce_world_dict(const Dictionary &p_in, CoerceMode p_mode, Dictionary &r_
 			r_err = key_str + ": " + r_err;
 			return false;
 		}
-		r_out[key] = coerced;
+		tmp[key] = coerced;
 	}
+	r_out = tmp;
 	return true;
 }
 
