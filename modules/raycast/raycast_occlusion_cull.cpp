@@ -402,7 +402,22 @@ void RaycastOcclusionCull::Scenario::free() {
 void RaycastOcclusionCull::Scenario::_commit_scene(void *p_ud) {
 	Scenario *scenario = (Scenario *)p_ud;
 	int commit_idx = 1 - (scenario->current_scene_idx);
-	rtcCommitScene(scenario->ebr_scene[commit_idx]);
+	RTCScene &next_scene = scenario->ebr_scene[commit_idx];
+	if (next_scene) {
+		rtcReleaseScene(next_scene);
+	}
+	next_scene = rtcNewScene(raycast_singleton->ebr_device);
+	rtcSetSceneBuildQuality(next_scene, scenario->pending_build_quality);
+
+	for (const CommitGeometry &cg : scenario->pending_geoms) {
+		RTCGeometry geom = rtcNewGeometry(raycast_singleton->ebr_device, RTC_GEOMETRY_TYPE_TRIANGLE);
+		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, cg.vertices, 0, sizeof(float) * 3, cg.vertex_count);
+		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, cg.indices, 0, sizeof(uint32_t) * 3, cg.triangle_count);
+		rtcCommitGeometry(geom);
+		rtcAttachGeometry(next_scene, geom);
+		rtcReleaseGeometry(geom);
+	}
+	rtcCommitScene(next_scene);
 	scenario->commit_done = true;
 }
 
@@ -430,7 +445,7 @@ void RaycastOcclusionCull::Scenario::update() {
 		instances.erase(scenario);
 	}
 
-	if (dirty_instances_array.size() / WorkerThreadPool::get_singleton()->get_thread_count() > 128) {
+	if (dirty_instances_array.size() >= 64) {
 		// Lots of instances, use per-instance threading
 		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &Scenario::_update_dirty_instance_thread, dirty_instances_array.ptr(), dirty_instances_array.size(), -1, true, SNAME("RaycastOcclusionCullUpdate"));
 		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
@@ -450,31 +465,19 @@ void RaycastOcclusionCull::Scenario::update() {
 		raycast_singleton->_init_embree();
 	}
 
-	int next_scene_idx = 1 - current_scene_idx;
-	RTCScene &next_scene = ebr_scene[next_scene_idx];
-
-	if (next_scene) {
-		rtcReleaseScene(next_scene);
-	}
-
-	next_scene = rtcNewScene(raycast_singleton->ebr_device);
-	rtcSetSceneBuildQuality(next_scene, RTCBuildQuality(raycast_singleton->build_quality));
+	pending_build_quality = RTCBuildQuality(raycast_singleton->build_quality);
+	pending_geoms.clear();
+	pending_geoms.reserve(instances.size());
 
 	for (const KeyValue<RID, OccluderInstance> &E : instances) {
 		const OccluderInstance *occ_inst = &E.value;
 		const Occluder *occ = raycast_singleton->occluder_owner.get_or_null(occ_inst->occluder);
 
-		if (!occ || !occ_inst->enabled) {
+		if (!occ || !occ_inst->enabled || occ_inst->xformed_vertices.size() < 6 || occ_inst->indices.size() < 3) {
 			continue;
 		}
 
-		RTCGeometry geom = rtcNewGeometry(raycast_singleton->ebr_device, RTC_GEOMETRY_TYPE_TRIANGLE);
-		// We already added the padding for embree, now we subtract from the buffer size before handing it over.
-		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, occ_inst->xformed_vertices.ptr(), 0, sizeof(float) * 3, occ_inst->xformed_vertices.size() / 3 - 1);
-		rtcSetSharedGeometryBuffer(geom, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, occ_inst->indices.ptr(), 0, sizeof(uint32_t) * 3, occ_inst->indices.size() / 3);
-		rtcCommitGeometry(geom);
-		rtcAttachGeometry(next_scene, geom);
-		rtcReleaseGeometry(geom);
+		pending_geoms.push_back({ occ_inst->xformed_vertices.ptr(), occ_inst->xformed_vertices.size() / 3 - 1, occ_inst->indices.ptr(), occ_inst->indices.size() / 3 });
 	}
 
 	dirty = false;
