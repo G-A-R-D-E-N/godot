@@ -51,12 +51,13 @@ float shape_falloff(uint p_index, uvec3 p_lattice) {
 	float falloff;
 	if (instances.data[p_index].info.x == MEDIA_SOURCE_ELLIPSOID) {
 		vec3 half_size = size * 0.5;
-		float r = length((p - half_size) / max(half_size, vec3(1.0e-4)));
-		float e = clamp(edge / max(min(half_size.x, min(half_size.y, half_size.z)), 1.0e-4), 0.0, 1.0);
-		falloff = e > 0.0 ? (1.0 - smoothstep(1.0 - e, 1.0, r)) : (r < 1.0 ? 1.0 : 0.0);
-		if (r >= 1.0) {
-			falloff = 0.0;
+		vec3 d = (p - half_size) / max(half_size, vec3(1.0e-4));
+		float r2 = dot(d, d);
+		if (r2 >= 1.0) {
+			return 0.0;
 		}
+		float e = clamp(edge / max(min(half_size.x, min(half_size.y, half_size.z)), 1.0e-4), 0.0, 1.0);
+		falloff = e > 0.0 ? (1.0 - smoothstep(1.0 - e, 1.0, sqrt(r2))) : 1.0;
 	} else {
 		vec3 inside = min(p, size - p);
 		float dist = min(inside.x, min(inside.y, inside.z));
@@ -124,16 +125,9 @@ void main() {
 
 	if (density > 0.0) {
 		atomicMax(group_max, floatBitsToUint(density));
-		uvec3 lo = uvec3(lessThanEqual(l, uvec3(4u)));
-		uvec3 hi = uvec3(greaterThanEqual(l, uvec3(4u)));
-		uint bits = 0u;
-		for (uint q = 0u; q < 8u; q++) {
-			uvec3 side = uvec3(q & 1u, (q >> 1u) & 1u, (q >> 2u) & 1u);
-			uvec3 ok = mix(lo, hi, bvec3(side));
-			if (ok.x * ok.y * ok.z != 0u) {
-				bits |= 1u << q;
-			}
-		}
+		uint xm = (l.x <= 4u ? 1u : 0u) | (l.x >= 4u ? 2u : 0u);
+		uint xym = (l.y <= 4u ? xm : 0u) | (l.y >= 4u ? (xm << 2u) : 0u);
+		uint bits = (l.z <= 4u ? xym : 0u) | (l.z >= 4u ? (xym << 4u) : 0u);
 		atomicOr(group_quarters, bits);
 	}
 	barrier();
