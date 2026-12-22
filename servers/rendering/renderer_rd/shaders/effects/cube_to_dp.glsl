@@ -51,31 +51,11 @@ void main() {
 		normal.z = -normal.z;
 	}
 
-	float depth = texture(source_cube, normal).r;
+	float depth = textureLod(source_cube, normal, 0.0).r;
 
-	// absolute values for direction cosines, bigger value equals closer to basis axis
 	vec3 unorm = abs(normal);
-
-	if ((unorm.x >= unorm.y) && (unorm.x >= unorm.z)) {
-		// x code
-		unorm = normal.x > 0.0 ? vec3(1.0, 0.0, 0.0) : vec3(-1.0, 0.0, 0.0);
-	} else if ((unorm.y > unorm.x) && (unorm.y >= unorm.z)) {
-		// y code
-		unorm = normal.y > 0.0 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, -1.0, 0.0);
-	} else if ((unorm.z > unorm.x) && (unorm.z > unorm.y)) {
-		// z code
-		unorm = normal.z > 0.0 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 0.0, -1.0);
-	} else {
-		// oh-no we messed up code
-		// has to be
-		unorm = vec3(1.0, 0.0, 0.0);
-	}
-
-	float depth_fix = 1.0 / dot(normal, unorm);
+	float max_axis = max(unorm.x, max(unorm.y, unorm.z));
 
 	depth = 2.0 * depth - 1.0;
-	float linear_depth = 2.0 * params.z_near * params.z_far / (params.z_far + params.z_near + depth * (params.z_far - params.z_near));
-	// linear_depth equal to view space depth
-	depth = (params.z_far - linear_depth * depth_fix) / params.z_far;
-	gl_FragDepth = depth;
+	gl_FragDepth = 1.0 - (2.0 * params.z_near) / ((params.z_far + params.z_near + depth * (params.z_far - params.z_near)) * max_axis);
 }
