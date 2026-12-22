@@ -45,18 +45,6 @@
 
 namespace {
 
-using GardenBakerCApi::append_dict_json;
-using GardenBakerCApi::append_json_string;
-using GardenBakerCApi::append_variant_json;
-using GardenBakerCApi::base64_encode;
-using GardenBakerCApi::build_hair_result_json;
-using GardenBakerCApi::make_error_json;
-using GardenBakerCApi::NpcRigRequest;
-using GardenBakerCApi::parse_hair_request_json;
-using GardenBakerCApi::parse_npc_rig_request_json;
-using GardenBakerCApi::parse_skin_tint_request_json;
-using GardenBakerCApi::SkinTintRequest;
-
 char *alloc_json_cstr(const std::string &p_str) {
 	char *buf = static_cast<char *>(std::malloc(p_str.size() + 1));
 	if (buf == nullptr) {
@@ -85,7 +73,7 @@ void write_error_noexcept(char **r_result_json, const char *p_msg) noexcept {
 	*r_result_json = nullptr;
 	try {
 		const char *msg = (p_msg != nullptr) ? p_msg : "Unhandled exception";
-		write_result_json(r_result_json, make_error_json(msg));
+		write_result_json(r_result_json, GardenBakerCApi::make_error_json(msg));
 	} catch (...) {
 		*r_result_json = nullptr;
 	}
@@ -95,7 +83,7 @@ void append_skin_item_json(std::string &r_out, const Dictionary &p_item) {
 	r_out.append("{\"ok\":");
 	r_out.append(bool(p_item.get("ok", false)) ? "true" : "false");
 	r_out.append(",\"error\":");
-	append_json_string(r_out, String(p_item.get("error", String())).std_string());
+	GardenBakerCApi::append_json_string(r_out, String(p_item.get("error", String())).std_string());
 	r_out.append(",\"width\":");
 	r_out.append(std::to_string(int(p_item.get("width", 0))));
 	r_out.append(",\"height\":");
@@ -107,12 +95,12 @@ void append_skin_item_json(std::string &r_out, const Dictionary &p_item) {
 	if (p_item.has("rgba8")) {
 		const PackedByteArray px = p_item["rgba8"];
 		r_out.append(",\"rgba8_base64\":");
-		append_json_string(r_out, base64_encode(px.ptr(), static_cast<size_t>(px.size())));
+		GardenBakerCApi::append_json_string(r_out, GardenBakerCApi::base64_encode(px.ptr(), static_cast<size_t>(px.size())));
 	}
 	if (p_item.has("stex_bytes")) {
 		const PackedByteArray stex = p_item["stex_bytes"];
 		r_out.append(",\"stex_base64\":");
-		append_json_string(r_out, base64_encode(stex.ptr(), static_cast<size_t>(stex.size())));
+		GardenBakerCApi::append_json_string(r_out, GardenBakerCApi::base64_encode(stex.ptr(), static_cast<size_t>(stex.size())));
 	}
 	r_out.push_back('}');
 }
@@ -122,11 +110,11 @@ std::string build_skin_tint_json(const Array &p_results, const Ref<GpakWriter> &
 	out.append(p_all_ok ? "true" : "false");
 	if (!p_err.empty()) {
 		out.append(",\"error\":");
-		append_json_string(out, p_err);
+		GardenBakerCApi::append_json_string(out, p_err);
 	}
 	if (p_writer.is_valid()) {
 		out.append(",\"written_chunks\":");
-		append_variant_json(out, p_writer->get_written_chunks());
+		GardenBakerCApi::append_variant_json(out, p_writer->get_written_chunks());
 		out.append(",\"entry_count\":");
 		out.append(std::to_string(static_cast<int64_t>(p_writer->get_entry_count())));
 	}
@@ -141,7 +129,7 @@ std::string build_skin_tint_json(const Array &p_results, const Ref<GpakWriter> &
 	return out;
 }
 
-bool open_optional_gpak(const SkinTintRequest &p_req, Ref<GpakWriter> &r_writer, std::string &r_err) {
+bool open_optional_gpak(const GardenBakerCApi::SkinTintRequest &p_req, Ref<GpakWriter> &r_writer, std::string &r_err) {
 	if (p_req.output_gpak_path.is_empty()) {
 		return true;
 	}
@@ -154,18 +142,34 @@ bool open_optional_gpak(const SkinTintRequest &p_req, Ref<GpakWriter> &r_writer,
 	return true;
 }
 
-std::string finalize_optional_gpak(const Ref<GpakWriter> &p_writer, bool &r_all_ok) {
+void mark_gpak_items_failed(Array &r_results, const std::string &p_reason) {
+	const String err_msg = String::utf8(p_reason.c_str());
+	for (int64_t i = 0; i < r_results.size(); i++) {
+		Dictionary item = r_results[i];
+		if (bool(item.get("ok", false)) && !item.has("rgba8")) {
+			item["ok"] = false;
+			item["error"] = err_msg;
+			r_results[i] = item;
+		}
+	}
+}
+
+std::string finalize_optional_gpak(const Ref<GpakWriter> &p_writer, Array &r_results, bool &r_all_ok) {
 	if (!p_writer.is_valid()) {
 		return std::string();
 	}
 	if (!r_all_ok) {
 		p_writer->abort();
-		return std::string();
+		const std::string reason = "GPAK output discarded because one or more batch items failed";
+		mark_gpak_items_failed(r_results, reason);
+		return reason;
 	}
 	const Error ferr = p_writer->finish();
 	if (ferr != OK) {
 		r_all_ok = false;
-		return "GpakWriter finish failed (err " + std::to_string(static_cast<int>(ferr)) + ")";
+		const std::string reason = "GpakWriter finish failed (err " + std::to_string(static_cast<int>(ferr)) + ")";
+		mark_gpak_items_failed(r_results, reason);
+		return reason;
 	}
 	return std::string();
 }
@@ -183,12 +187,12 @@ int32_t garden_baker_hair_bake_v1(
 	try {
 		Dictionary spec;
 		std::string err;
-		if (!parse_hair_request_json(p_request_json, spec, err)) {
-			write_result_json(r_result_json, make_error_json(err));
+		if (!GardenBakerCApi::parse_hair_request_json(p_request_json, spec, err)) {
+			write_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 			return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 		}
 		const Dictionary res = GardenBaker::bake_hair_strands_v1(spec);
-		if (!write_result_json(r_result_json, build_hair_result_json(res))) {
+		if (!write_result_json(r_result_json, GardenBakerCApi::build_hair_result_json(res))) {
 			return static_cast<int32_t>(ERR_OUT_OF_MEMORY);
 		}
 		return bool(res.get("ok", false)) ? 0 : 1;
@@ -208,24 +212,24 @@ int32_t garden_baker_skin_tint_batch_v1(
 		*r_result_json = nullptr;
 	}
 	try {
-		SkinTintRequest req;
+		GardenBakerCApi::SkinTintRequest req;
 		std::string err;
-		if (!parse_skin_tint_request_json(p_request_json, req, err)) {
-			write_result_json(r_result_json, make_error_json(err));
+		if (!GardenBakerCApi::parse_skin_tint_request_json(p_request_json, req, err)) {
+			write_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 			return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 		}
 		Ref<GpakWriter> writer;
 		if (!open_optional_gpak(req, writer, err)) {
-			write_result_json(r_result_json, make_error_json(err));
+			write_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 			return 1;
 		}
 		GardenBaker::BakerCpuBackend backend;
-		const Array results = GardenBaker::execute_skin_tint_batch(&backend, req.items, writer);
+		Array results = GardenBaker::execute_skin_tint_batch(&backend, req.items, writer);
 		bool all_ok = true;
 		for (int64_t i = 0; i < results.size(); i++) {
 			all_ok = all_ok && bool(Dictionary(results[i]).get("ok", false));
 		}
-		const std::string fin_err = finalize_optional_gpak(writer, all_ok);
+		const std::string fin_err = finalize_optional_gpak(writer, results, all_ok);
 		if (!write_result_json(r_result_json, build_skin_tint_json(results, writer, all_ok, fin_err))) {
 			return static_cast<int32_t>(ERR_OUT_OF_MEMORY);
 		}
@@ -246,10 +250,10 @@ int32_t garden_baker_npc_rig_batch_v1(
 		*r_result_json = nullptr;
 	}
 	try {
-		NpcRigRequest req;
+		GardenBakerCApi::NpcRigRequest req;
 		std::string err;
-		if (!parse_npc_rig_request_json(p_request_json, req, err)) {
-			write_result_json(r_result_json, make_error_json(err));
+		if (!GardenBakerCApi::parse_npc_rig_request_json(p_request_json, req, err)) {
+			write_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 			return static_cast<int32_t>(ERR_INVALID_PARAMETER);
 		}
 		Dictionary res = GardenBaker::execute_npc_rigs_batch(req.radicle_lib_path, req.specs, req.max_threads);
@@ -258,7 +262,7 @@ int32_t garden_baker_npc_rig_batch_v1(
 		const bool ok = (unbakeable == 0 && errors.is_empty());
 		res["ok"] = ok;
 		std::string json;
-		append_dict_json(json, res);
+		GardenBakerCApi::append_dict_json(json, res);
 		if (!write_result_json(r_result_json, json)) {
 			return static_cast<int32_t>(ERR_OUT_OF_MEMORY);
 		}
