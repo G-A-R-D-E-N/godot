@@ -1725,6 +1725,10 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 		logged_functions.vkGetPhysicalDeviceMemoryProperties2KHR = vulkan_query_memory_budget;
 		allocator_info.pVulkanFunctions = &logged_functions;
 	}
+	const bool shows_window = frame_count > 1;
+	if (!shows_window) {
+		allocator_info.preferredLargeHeapBlockSize = 32 * 1024 * 1024;
+	}
 	VkResult err = vmaCreateAllocator(&allocator_info, &allocator);
 	ERR_FAIL_COND_V_MSG(err, ERR_CANT_CREATE, vformat("Couldn't create Vulkan memory allocator (VkResult error %d).", err));
 
@@ -1770,7 +1774,9 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 		ERR_FAIL_COND_V_MSG(err, ERR_CANT_CREATE, vformat("Couldn't create Vulkan memory allocator pool (VkResult error %d)", err));
 	}
 
-	vma_reserve_pools.initialize(allocator, device_local_host_visible_host_coherent_memory_support);
+	if (shows_window) {
+		vma_reserve_pools.initialize(allocator, device_local_host_visible_host_coherent_memory_support);
+	}
 
 	return OK;
 }
@@ -4820,7 +4826,12 @@ void RenderingDeviceDriverVulkan::shader_destroy_modules(ShaderID p_shader) {
 /*********************/
 /**** UNIFORM SET ****/
 /*********************/
+uint32_t RenderingDeviceDriverVulkan::_descriptor_set_pool_capacity(const DescriptorSetPoolKey &p_key) const {
+	return p_key.uniform_type[UNIFORM_TYPE_TEXTURE] >= LARGE_TEXTURE_ARRAY ? MIN(max_descriptor_sets_per_pool, LARGE_TEXTURE_ARRAY_SETS_PER_POOL) : max_descriptor_sets_per_pool;
+}
+
 VkDescriptorPool RenderingDeviceDriverVulkan::_descriptor_set_pool_create(const DescriptorSetPoolKey &p_key, bool p_linear_pool) {
+	const uint32_t sets_per_pool = _descriptor_set_pool_capacity(p_key);
 	// Here comes more vulkan API strangeness.
 	VkDescriptorPoolSize *vk_sizes = ALLOCA_ARRAY(VkDescriptorPoolSize, UNIFORM_TYPE_MAX);
 	uint32_t vk_sizes_count = 0;
@@ -4829,84 +4840,84 @@ VkDescriptorPool RenderingDeviceDriverVulkan::_descriptor_set_pool_create(const 
 		if (p_key.uniform_type[UNIFORM_TYPE_SAMPLER]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_SAMPLER;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_SAMPLER] * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_SAMPLER] * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE] * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE] * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_TEXTURE]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_TEXTURE] * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_TEXTURE] * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_IMAGE]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_IMAGE] * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_IMAGE] * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_TEXTURE_BUFFER] || p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE_BUFFER]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
-			curr_vk_size->descriptorCount = (p_key.uniform_type[UNIFORM_TYPE_TEXTURE_BUFFER] + p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE_BUFFER]) * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = (p_key.uniform_type[UNIFORM_TYPE_TEXTURE_BUFFER] + p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE_BUFFER]) * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_IMAGE_BUFFER]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_IMAGE_BUFFER] * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_IMAGE_BUFFER] * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER] * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER] * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC] * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC] * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER] * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER] * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC] * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC] * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_INPUT_ATTACHMENT]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_INPUT_ATTACHMENT] * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_INPUT_ATTACHMENT] * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_ACCELERATION_STRUCTURE]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_ACCELERATION_STRUCTURE] * max_descriptor_sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_ACCELERATION_STRUCTURE] * sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
@@ -4920,7 +4931,7 @@ VkDescriptorPool RenderingDeviceDriverVulkan::_descriptor_set_pool_create(const 
 	} else {
 		descriptor_set_pool_create_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT; // Can't think how somebody may NOT need this flag.
 	}
-	descriptor_set_pool_create_info.maxSets = max_descriptor_sets_per_pool;
+	descriptor_set_pool_create_info.maxSets = sets_per_pool;
 	descriptor_set_pool_create_info.poolSizeCount = vk_sizes_count;
 	descriptor_set_pool_create_info.pPoolSizes = vk_sizes;
 
@@ -5205,8 +5216,9 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 	descriptor_set_allocate_info.pSetLayouts = &shader_info->vk_descriptor_set_layouts[p_set_index];
 
 	VkDescriptorSet vk_descriptor_set = VK_NULL_HANDLE;
+	const uint32_t pool_capacity = _descriptor_set_pool_capacity(pool_key);
 	for (KeyValue<VkDescriptorPool, uint32_t> &E : pool_sets_it->value) {
-		if (E.value < max_descriptor_sets_per_pool) {
+		if (E.value < pool_capacity) {
 			descriptor_set_allocate_info.descriptorPool = E.key;
 			VkResult res = vkAllocateDescriptorSets(vk_device, &descriptor_set_allocate_info, &vk_descriptor_set);
 
@@ -5258,6 +5270,34 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 	}
 
 	return UniformSetID(usi);
+}
+
+void RenderingDeviceDriverVulkan::uniform_set_update_textures(UniformSetID p_uniform_set, uint32_t p_binding, VectorView<uint32_t> p_indices, VectorView<TextureID> p_textures) {
+	const UniformSetInfo *usi = (const UniformSetInfo *)p_uniform_set.id;
+	const uint32_t count = p_indices.size();
+	thread_local LocalVector<VkDescriptorImageInfo> image_infos;
+	thread_local LocalVector<VkWriteDescriptorSet> writes;
+	image_infos.resize(count);
+	writes.clear();
+	for (uint32_t i = 0; i < count; i++) {
+		image_infos[i] = {};
+		image_infos[i].imageView = ((const TextureInfo *)p_textures[i].id)->vk_view;
+		image_infos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		if (i > 0 && p_indices[i] == p_indices[i - 1] + 1u) {
+			writes[writes.size() - 1].descriptorCount++;
+			continue;
+		}
+		VkWriteDescriptorSet write = {};
+		write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+		write.dstSet = usi->vk_descriptor_set;
+		write.dstBinding = p_binding;
+		write.dstArrayElement = p_indices[i];
+		write.descriptorCount = 1;
+		write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+		write.pImageInfo = &image_infos[i];
+		writes.push_back(write);
+	}
+	vkUpdateDescriptorSets(vk_device, writes.size(), writes.ptr(), 0, nullptr);
 }
 
 void RenderingDeviceDriverVulkan::uniform_set_free(UniformSetID p_uniform_set) {
@@ -7698,6 +7738,10 @@ uint64_t RenderingDeviceDriverVulkan::get_total_memory_used() {
 				print_line(vformat("[GARDEN_VMA_HEAP] h=%d dev=%d blk_mb=%.1f alloc_mb=%.1f unused_mb=%.1f usage_mb=%.1f budget_mb=%.1f allocs=%d blks=%d",
 						(int)i, dev_local ? 1 : 0, blk_mb, alloc_mb, unused_mb, usage_mb, budget_mb,
 						(int)budgets[i].statistics.allocationCount, (int)budgets[i].statistics.blockCount));
+			}
+			static uint32_t s_table_count = 0;
+			if (s_table_count++ % 10 == 0) {
+				vma_print_memory_table(allocator, vma_reserve_pools.device_pool, vma_reserve_pools.mappable_pool);
 			}
 		}
 	}

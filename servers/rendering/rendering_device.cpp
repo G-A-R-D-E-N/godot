@@ -245,7 +245,10 @@ void RenderingDevice::_free_dependencies(RID p_id) {
 	HashMap<RID, HashSet<RID>>::Iterator E = dependency_map.find(p_id);
 	if (E) {
 		while (E->value.size()) {
-			free_rid(*E->value.begin());
+			const RID dependent = *E->value.begin();
+			if (!_uniform_set_lose_texture(dependent, p_id)) {
+				free_rid(dependent);
+			}
 		}
 		dependency_map.remove(E);
 	}
@@ -5336,6 +5339,105 @@ RID RenderingDevice::uniform_set_create(const VectorView<RD::Uniform> &p_uniform
 	return id;
 }
 
+bool RenderingDevice::uniform_set_keep_without_textures(RID p_uniform_set) {
+	_THREAD_SAFE_METHOD_
+
+	UniformSet *us = uniform_set_owner.get_or_null(p_uniform_set);
+	ERR_FAIL_NULL_V(us, false);
+	if (!driver->uniform_sets_can_update_textures() || us->is_linear_pool) {
+		return false;
+	}
+	us->keeps_without_textures = true;
+	us->bound_uniforms.reset();
+	return true;
+}
+
+bool RenderingDevice::_uniform_set_lose_texture(RID p_uniform_set, RID p_texture) {
+	if (!uniform_set_owner.owns(p_uniform_set) || !texture_owner.owns(p_texture)) {
+		return false;
+	}
+	UniformSet *us = uniform_set_owner.get_or_null(p_uniform_set);
+	if (!us->keeps_without_textures) {
+		return false;
+	}
+	const Texture *texture = texture_owner.get_or_null(p_texture);
+	DrawResourceChange change(this);
+	us->untracked_usage.erase(p_texture);
+	const int64_t tracker_index = texture->draw_tracker != nullptr ? us->draw_trackers.find(texture->draw_tracker) : -1;
+	if (tracker_index >= 0) {
+		us->draw_trackers.remove_at(tracker_index);
+		us->draw_trackers_usage.remove_at(tracker_index);
+	}
+	us->lost_textures.push_back(p_texture);
+	_remove_dependency(p_uniform_set, p_texture);
+	return true;
+}
+
+bool RenderingDevice::uniform_set_has_lost_textures(RID p_uniform_set) {
+	_THREAD_SAFE_METHOD_
+
+	const UniformSet *us = uniform_set_owner.get_or_null(p_uniform_set);
+	return us != nullptr && !us->lost_textures.is_empty();
+}
+
+void RenderingDevice::uniform_set_take_lost_textures(RID p_uniform_set, LocalVector<RID> &r_textures) {
+	_THREAD_SAFE_METHOD_
+
+	UniformSet *us = uniform_set_owner.get_or_null(p_uniform_set);
+	ERR_FAIL_NULL(us);
+	for (const RID &texture : us->lost_textures) {
+		r_textures.push_back(texture);
+	}
+	us->lost_textures.clear();
+}
+
+bool RenderingDevice::uniform_set_update_textures(RID p_uniform_set, uint32_t p_binding, const LocalVector<uint32_t> &p_indices, const LocalVector<RID> &p_textures) {
+	_THREAD_SAFE_METHOD_
+
+	ERR_FAIL_COND_V(p_indices.size() != p_textures.size(), false);
+	UniformSet *us = uniform_set_owner.get_or_null(p_uniform_set);
+	ERR_FAIL_NULL_V(us, false);
+	ERR_FAIL_COND_V(!us->keeps_without_textures, false);
+	const Shader *shader = shader_owner.get_or_null(us->shader_id);
+	ERR_FAIL_NULL_V(shader, false);
+	const ShaderUniform *target = nullptr;
+	for (const ShaderUniform &uniform : shader->uniform_sets[us->shader_set]) {
+		if (uniform.binding == p_binding && uniform.type == UNIFORM_TYPE_TEXTURE) {
+			target = &uniform;
+			break;
+		}
+	}
+	ERR_FAIL_NULL_V(target, false);
+
+	DrawResourceChange change(this);
+	LocalVector<RDD::TextureID> driver_textures;
+	driver_textures.resize(p_textures.size());
+	for (uint32_t i = 0; i < p_textures.size(); i++) {
+		ERR_FAIL_COND_V(p_indices[i] >= uint32_t(target->length), false);
+		Texture *texture = texture_owner.get_or_null(p_textures[i]);
+		ERR_FAIL_NULL_V(texture, false);
+		ERR_FAIL_COND_V(texture->type != target->texture_type || !(texture->usage_flags & TEXTURE_USAGE_SAMPLING_BIT), false);
+		ERR_FAIL_COND_V(texture->shared_fallback != nullptr, false);
+		const HashSet<RID> *users = dependency_map.getptr(p_textures[i]);
+		if (users == nullptr || !users->has(p_uniform_set)) {
+			if (texture->pending_clear) {
+				us->pending_clear_textures.push_back(p_textures[i]);
+			}
+			if (texture->draw_tracker != nullptr) {
+				us->draw_trackers.push_back(texture->draw_tracker);
+				us->draw_trackers_usage.push_back(RDG::RESOURCE_USAGE_TEXTURE_SAMPLE);
+			} else {
+				us->untracked_usage[p_textures[i]] = RDG::RESOURCE_USAGE_TEXTURE_SAMPLE;
+			}
+			_add_dependency(p_uniform_set, p_textures[i]);
+		}
+		_check_transfer_worker_texture(texture);
+		driver_textures[i] = texture->driver_id;
+	}
+	driver->uniform_set_update_textures(us->driver_id, p_binding, p_indices, driver_textures);
+	return true;
+}
+
 bool RenderingDevice::uniform_set_is_valid(RID p_uniform_set) {
 	_THREAD_SAFE_METHOD_
 
@@ -8414,6 +8516,10 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 	for (const RID &us_rid : dependent_uniform_sets) {
 		UniformSet *us = uniform_set_owner.get_or_null(us_rid);
 		ERR_CONTINUE(!us);
+
+		if (_uniform_set_lose_texture(us_rid, p_old_texture)) {
+			continue;
+		}
 
 		if (us->bound_uniforms.is_empty()) {
 			// This uniform set wasn't created with stored bindings so it can't be patched.

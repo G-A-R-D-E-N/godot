@@ -561,6 +561,9 @@ private:
 
 	HashMap<int, DescriptorSetPools> linear_descriptor_set_pools;
 	bool linear_descriptor_pools_enabled = true;
+	static constexpr uint32_t LARGE_TEXTURE_ARRAY = 1024u;
+	static constexpr uint32_t LARGE_TEXTURE_ARRAY_SETS_PER_POOL = 4u;
+	uint32_t _descriptor_set_pool_capacity(const DescriptorSetPoolKey &p_key) const;
 	VkDescriptorPool _descriptor_set_pool_create(const DescriptorSetPoolKey &p_key, bool p_linear_pool);
 	void _descriptor_set_pool_unreference(DescriptorSetPools::Iterator p_pool_sets_it, VkDescriptorPool p_vk_descriptor_pool, int p_linear_pool_index);
 
@@ -583,6 +586,8 @@ public:
 	virtual void linear_uniform_set_pools_reset(int p_linear_pool_index) override final;
 	virtual void uniform_set_free(UniformSetID p_uniform_set) override final;
 	virtual bool uniform_sets_have_linear_pools() const override final;
+	virtual bool uniform_sets_can_update_textures() const override final { return true; }
+	virtual void uniform_set_update_textures(UniformSetID p_uniform_set, uint32_t p_binding, VectorView<uint32_t> p_indices, VectorView<TextureID> p_textures) override final;
 	virtual uint32_t uniform_sets_get_dynamic_offsets(VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_set_count) const override final;
 
 	// ----- COMMANDS -----

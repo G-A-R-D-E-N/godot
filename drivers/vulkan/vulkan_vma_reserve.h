@@ -44,6 +44,7 @@
 #include <cstdint>
 
 uint64_t vma_get_allocated_bytes(VmaAllocator p_allocator);
+void vma_print_memory_table(VmaAllocator p_allocator, VmaPool p_device_pool, VmaPool p_mappable_pool);
 VKAPI_ATTR void VKAPI_CALL vulkan_query_memory_budget(VkPhysicalDevice p_device, VkPhysicalDeviceMemoryProperties2 *r_properties);
 
 struct VulkanVmaReservePools {

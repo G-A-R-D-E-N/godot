@@ -37,6 +37,33 @@
 #include "core/string/print_string.h"
 #include "core/variant/variant.h"
 
+static String _vma_statistics_text(const VmaDetailedStatistics &p_statistics) {
+	const VmaStatistics &sum = p_statistics.statistics;
+	const double mb = 1.0 / 1048576.0;
+	return vformat("taken_mb=%.1f used_mb=%.1f empty_mb=%.1f blocks=%d pieces=%d holes=%d biggest_hole_mb=%.1f biggest_piece_mb=%.1f", double(sum.blockBytes) * mb, double(sum.allocationBytes) * mb, double(sum.blockBytes - sum.allocationBytes) * mb, sum.blockCount, sum.allocationCount, p_statistics.unusedRangeCount, double(p_statistics.unusedRangeSizeMax) * mb, double(p_statistics.allocationSizeMax) * mb);
+}
+
+void vma_print_memory_table(VmaAllocator p_allocator, VmaPool p_device_pool, VmaPool p_mappable_pool) {
+	const VkPhysicalDeviceMemoryProperties *memory_properties = nullptr;
+	vmaGetMemoryProperties(p_allocator, &memory_properties);
+	VmaTotalStatistics table = {};
+	vmaCalculateStatistics(p_allocator, &table);
+	for (uint32_t i = 0; i < memory_properties->memoryTypeCount; i++) {
+		if (table.memoryType[i].statistics.blockBytes > 0) {
+			print_line(vformat("[GARDEN_VMA_TYPE] type=%d heap=%d flags=%d %s", i, memory_properties->memoryTypes[i].heapIndex, int64_t(memory_properties->memoryTypes[i].propertyFlags), _vma_statistics_text(table.memoryType[i])));
+		}
+	}
+	const VmaPool pools[2] = { p_device_pool, p_mappable_pool };
+	const char *names[2] = { "device", "mappable" };
+	for (uint32_t i = 0; i < 2; i++) {
+		if (pools[i] != VK_NULL_HANDLE) {
+			VmaDetailedStatistics statistics = {};
+			vmaCalculatePoolStatistics(p_allocator, pools[i], &statistics);
+			print_line(vformat("[GARDEN_VMA_RESERVE] %s %s", names[i], _vma_statistics_text(statistics)));
+		}
+	}
+}
+
 VKAPI_ATTR void VKAPI_CALL vulkan_query_memory_budget(VkPhysicalDevice p_device, VkPhysicalDeviceMemoryProperties2 *r_properties) {
 	struct Query {
 		Mutex mutex;

@@ -1239,13 +1239,16 @@ private:
 
 		// Stored for uniform set re-creation during texture replacement.
 		LocalVector<Uniform> bound_uniforms;
+		LocalVector<RID> lost_textures;
 		bool is_linear_pool = false;
+		bool keeps_without_textures = false;
 		bool has_dynamic_buffers = false;
 	};
 
 	RID_Owner<UniformSet, true> uniform_set_owner;
 
 	void _uniform_set_update_shared(UniformSet *p_uniform_set);
+	bool _uniform_set_lose_texture(RID p_uniform_set, RID p_texture);
 	void _uniform_set_update_clears(UniformSet *p_uniform_set);
 
 public:
@@ -1260,6 +1263,11 @@ public:
 	 * @return				Baked descriptor set.
 	 */
 	RID uniform_set_create(const VectorView<Uniform> &p_uniforms, RID p_shader, uint32_t p_shader_set, bool p_linear_pool = false);
+	bool uniform_sets_can_update_textures() const { return driver->uniform_sets_can_update_textures(); }
+	bool uniform_set_keep_without_textures(RID p_uniform_set);
+	bool uniform_set_has_lost_textures(RID p_uniform_set);
+	void uniform_set_take_lost_textures(RID p_uniform_set, LocalVector<RID> &r_textures);
+	bool uniform_set_update_textures(RID p_uniform_set, uint32_t p_binding, const LocalVector<uint32_t> &p_indices, const LocalVector<RID> &p_textures);
 	bool uniform_set_is_valid(RID p_uniform_set);
 	void uniform_set_set_invalidation_callback(RID p_uniform_set, InvalidationCallback p_callback, void *p_userdata);
 
