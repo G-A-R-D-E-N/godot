@@ -1873,6 +1873,7 @@ ProjectSettings::ProjectSettings() {
 #ifdef RD_ENABLED
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/frame_queue_size", PROPERTY_HINT_RANGE, "2,3,1"), 3);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/swapchain_image_count", PROPERTY_HINT_RANGE, "2,4,1"), 3);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/test_present_every", PROPERTY_HINT_RANGE, "1,16,1"), 1);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/wait_for_window_image_at_copy", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/block_size_kb", PROPERTY_HINT_RANGE, "4,2048,1,or_greater"), 256);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/clear_zeros_from_kb", PROPERTY_HINT_RANGE, "0,1048576,1,or_greater,suffix:KiB"), 0);

@@ -4098,6 +4098,9 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.clipped = true;
 	err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
+	if (!OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty()) {
+		print_line(vformat("[GARDEN_WINDOW] images=%d format=%d color_space=%d present_mode=%d size=%dx%d", (int64_t)desired_swapchain_images, (int64_t)swap_chain->format, (int64_t)swap_chain->color_space, (int64_t)present_mode, (int64_t)extent.width, (int64_t)extent.height));
+	}
 
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
 	if (swappy_frame_pacer_enable) {

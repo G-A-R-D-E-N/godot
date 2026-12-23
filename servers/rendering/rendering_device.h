@@ -218,6 +218,10 @@ private:
 	// swapchain semaphore to be signaled (which causes bubbles).
 	bool split_swapchain_into_its_own_cmd_buffer = true;
 	bool window_waits_at_copy = false;
+	uint32_t test_present_every = 1;
+	uint32_t test_kept_frames = 0;
+	RDD::SwapChainID test_kept_swap_chain;
+	RDD::FramebufferID test_kept_framebuffer;
 	uint32_t gpu_copy_count = 0;
 	uint32_t direct_copy_count = 0;
 	uint32_t copy_bytes_count = 0;

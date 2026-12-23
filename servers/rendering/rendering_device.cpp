@@ -5936,6 +5936,16 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 		}
 	}
 
+	if (unlikely(test_present_every > 1) && test_kept_framebuffer && test_kept_swap_chain == it->value) {
+		screen_framebuffers[p_screen] = test_kept_framebuffer;
+		test_kept_frames++;
+		if (test_kept_frames >= test_present_every) {
+			frames[frame].swap_chains_to_present.push_back(it->value);
+			test_kept_framebuffer = RDD::FramebufferID();
+		}
+		return OK;
+	}
+
 	bool resize_required = false;
 	RDD::FramebufferID framebuffer = driver->swap_chain_acquire_framebuffer(main_queue, it->value, resize_required);
 	if (resize_required) {
@@ -5960,6 +5970,12 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 
 	// Store the framebuffer that will be used next to draw to this screen.
 	screen_framebuffers[p_screen] = framebuffer;
+	if (unlikely(test_present_every > 1)) {
+		test_kept_frames = 1;
+		test_kept_swap_chain = it->value;
+		test_kept_framebuffer = framebuffer;
+		return OK;
+	}
 	frames[frame].swap_chains_to_present.push_back(it->value);
 
 	return OK;
@@ -9531,6 +9547,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		frame_end_thread.live_switch = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
 		frame_end_thread.enabled = GLOBAL_GET("rendering/rendering_device/graph/end_frame_on_own_thread");
 		window_waits_at_copy = split_swapchain_into_its_own_cmd_buffer && bool(GLOBAL_GET("rendering/rendering_device/vsync/wait_for_window_image_at_copy"));
+		test_present_every = MAX(1, int(GLOBAL_GET("rendering/rendering_device/vsync/test_present_every")));
 #ifndef XR_DISABLED
 		if ((frame_end_thread.enabled || frame_end_thread.live_switch) && (XRServer::get_xr_mode() == XRServer::XRMODE_ON || (XRServer::get_xr_mode() == XRServer::XRMODE_DEFAULT && ProjectSettings::get_singleton()->has_setting("xr/openxr/enabled") && bool(GLOBAL_GET("xr/openxr/enabled"))))) {
 			frame_end_thread.live_switch = false;
