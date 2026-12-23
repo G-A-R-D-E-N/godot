@@ -32,6 +32,9 @@
 
 #include "core/io/marshalls.h"
 
+#define BCDEC_IMPLEMENTATION
+#include <thirdparty/misc/bcdec.h>
+
 #include <algorithm>
 #include <cstring>
 
@@ -296,6 +299,9 @@ bool decode_bc_block(Image::Format p_fmt, const uint8_t *p_src, uint8_t r_tile[6
 			}
 			return true;
 		}
+		case Image::FORMAT_BPTC_RGBA:
+			bcdec_bc7(p_src, r_tile, 16);
+			return true;
 		default:
 			return false;
 	}
@@ -391,7 +397,7 @@ Error Image::decompress() {
 		return ERR_INVALID_DATA;
 	}
 	const bool supported = (format == FORMAT_DXT1 || format == FORMAT_DXT3 || format == FORMAT_DXT5 ||
-			format == FORMAT_RGTC_R || format == FORMAT_RGTC_RG);
+			format == FORMAT_RGTC_R || format == FORMAT_RGTC_RG || format == FORMAT_BPTC_RGBA);
 	if (!supported) {
 		return ERR_UNAVAILABLE;
 	}

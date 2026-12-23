@@ -53,7 +53,7 @@ bool key_in(const std::string &p_key, const char *const *p_list, size_t p_count)
 bool is_byte_key(const std::string &p_key) {
 	static constexpr const char *kKeys[] = {
 		"attribute_data", "colour_cell_angles", "colour_cell_rgb", "colors",
-		"detail_normals_dds_bytes", "flags", "has_record", "index_data",
+		"dds_bytes", "detail_normals_dds_bytes", "flags", "has_record", "index_data",
 		"lod_blocks_data", "lod_layer_dds_bytes", "materials_cull_back",
 		"new_flags", "new_opacity", "noise_dds_bytes", "occluder_flags",
 		"occluder_opacity", "opacity", "resident_flags", "rgba", "rgba8",

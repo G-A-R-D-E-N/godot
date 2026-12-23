@@ -61,7 +61,7 @@ GARDEN_BAKER_EXPORT int32_t garden_baker_worldspace_bake_v1(
 
 // Dispatches a pure-C++ CPU HLOD bake operation selected by "op":
 //   layers (default when "layers" is present), layers_batch, mega_chunks, mips,
-//   ao_self, atlas_rebake, select_nodes.
+//   ao_self, atlas_rebake, select_nodes, decode_dds.
 // Free *r_result_json using garden_baker_free_string. Returns 0 on success, non-zero on error.
 GARDEN_BAKER_EXPORT int32_t garden_baker_hlod_bake_v1(
 		const char *p_request_json,
