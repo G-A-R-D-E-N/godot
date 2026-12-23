@@ -330,10 +330,22 @@ Ref<Resource> ResourceLoader::_load(const String &p_path, const String &p_origin
 }
 
 // This implementation must allow re-entrancy for a task that started awaiting in a deeper stack frame.
+int ResourceLoader::_get_loading_thread_key() {
+	const int pool_index = WorkerThreadPool::get_singleton()->get_thread_index();
+	return pool_index >= 0 ? pool_index : -1 - (int)(Thread::get_caller_id() & 0x3fffffff);
+}
+
+int ResourceLoader::_pick_cycle_breaker(int p_a, int p_b) {
+	if ((p_a >= 0) != (p_b >= 0)) {
+		return MAX(p_a, p_b);
+	}
+	return MIN(p_a, p_b);
+}
+
 void ResourceLoader::_run_load_task(void *p_userdata) {
 	ThreadLoadTask &load_task = *(ThreadLoadTask *)p_userdata;
 	Ref<LoadToken> load_token(load_task.load_token);
-	int thread_index = WorkerThreadPool::get_singleton()->get_thread_index();
+	const int thread_index = _get_loading_thread_key();
 	String thread_waiting_on_backup;
 
 	bool wait = false;
@@ -383,10 +395,11 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 
 			ThreadLoadTask *waiting_on_task = nullptr;
 			bool cycle_detected = false;
+			int cycle_breaker = thread_index;
 
 			// Try to figure out if we're in a dependency cycle, and what asset
 			// we are ultimately waiting for.
-			if (progress_blocked && thread_index != -1) {
+			if (progress_blocked) {
 				while (true) {
 					String *waiting_on_path = thread_waiting_on.getptr(current_thread);
 					if (!waiting_on_path) {
@@ -411,6 +424,11 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 					// We made it back to us, we're in a cycle.
 					if (next_thread == thread_index || chain.has(next_thread)) {
 						cycle_detected = true;
+						cycle_breaker = next_thread;
+						const int64_t cycle_start = chain.find(next_thread);
+						for (uint32_t i = cycle_start < 0 ? 0 : (uint32_t)cycle_start; i < chain.size(); i++) {
+							cycle_breaker = _pick_cycle_breaker(cycle_breaker, chain[i]);
+						}
 						break;
 					}
 
@@ -432,14 +450,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 					// Only do something if we're the lowest thread ID waiting,
 					// if we didn't we'd run the risk of concurrently running
 					// the resource load again.
-					int lowest_waiting = thread_index;
-					for (const int &link : chain) {
-						if (link != -1 && link < lowest_waiting) {
-							lowest_waiting = link;
-						}
-					}
-
-					if (lowest_waiting == thread_index) {
+					if (cycle_breaker == thread_index) {
 						print_verbose(
 								vformat("CYCLE: Stealing on thread %d for resource '%s' originally on thread %d",
 										thread_index, load_task.local_path, waiting_on_task->thread_index));
@@ -448,8 +459,8 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 						load_task.thread_index = thread_index;
 						thread_waiting_on.erase(thread_index);
 						wait = false;
-					} else {
-						WorkerThreadPool::get_singleton()->notify_thread_yield_over(lowest_waiting);
+					} else if (cycle_breaker >= 0) {
+						WorkerThreadPool::get_singleton()->notify_thread_yield_over(cycle_breaker);
 					}
 				}
 			} else {
@@ -457,7 +468,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			}
 
 			// Only yield if we ultimately found a task that we are waiting on.
-			bool should_yield = progress_blocked && wait && waiting_on_task && thread_index != -1;
+			bool should_yield = progress_blocked && wait && waiting_on_task && thread_index >= 0;
 
 			if (should_yield) {
 				// We need to make sure we yield on our actual current task. If we are
@@ -1142,6 +1153,8 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 					load_task.cond_var = memnew(ConditionVariable);
 				}
 				load_task.awaiters_count++;
+				const uint64_t wait_start = OS::get_singleton()->get_ticks_usec();
+				bool wait_reported = false;
 				do {
 					if (Thread::is_main_thread()) {
 						p_thread_load_lock.temp_unlock();
@@ -1149,7 +1162,11 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 						OS::get_singleton()->delay_usec(1000);
 						p_thread_load_lock.temp_relock();
 					} else {
-						load_task.cond_var->wait(p_thread_load_lock);
+						load_task.cond_var->wait_for_usec(p_thread_load_lock, 500000);
+					}
+					if (unlikely(!wait_reported && load_task.need_wait && OS::get_singleton()->get_ticks_usec() - wait_start > 2000000)) {
+						wait_reported = true;
+						WARN_PRINT(vformat("Waiting for more than 2 seconds for '%s', which thread %d loads. Loaded by the waiting thread %d: '%s'.", load_task.local_path, (int64_t)load_task.thread_id, (int64_t)Thread::get_caller_id(), curr_load_task ? curr_load_task->local_path : String()));
 					}
 					DEV_ASSERT(thread_load_tasks.has(p_load_token.local_path) && p_load_token.get_reference_count());
 				} while (load_task.need_wait);

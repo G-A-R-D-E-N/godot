@@ -251,6 +251,8 @@ private:
 	static HashMap<String, ThreadLoadTask> thread_load_tasks;
 	static HashMap<WorkerThreadPool::TaskID, Ref<LoadToken>> native_load_tasks;
 	static HashMap<int, String> thread_waiting_on;
+	static int _get_loading_thread_key();
+	static int _pick_cycle_breaker(int p_a, int p_b);
 	static LocalVector<int> yielders;
 	static bool cleaning_tasks;
 
