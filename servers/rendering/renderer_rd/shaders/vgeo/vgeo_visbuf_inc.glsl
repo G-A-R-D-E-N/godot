@@ -65,6 +65,10 @@ struct VisbufMaterialDesc {
 	uint normal_tex_index;
 	uint orm_tex_index;
 	uint flags;
+	vec4 specular_color_ior;
+	vec2 specular_weight_range;
+	uint spec_tex_index;
+	uint extra_flags;
 };
 
 struct VisbufBarycentrics {

@@ -46,9 +46,13 @@ struct VisbufMaterialDescGpu {
 	uint32_t normal_tex_index;
 	uint32_t orm_tex_index;
 	uint32_t flags;
+	float specular_color_ior[4];
+	float specular_weight_range[2];
+	uint32_t spec_tex_index;
+	uint32_t extra_flags;
 };
 
-static_assert(sizeof(VisbufMaterialDescGpu) == 64, "VisbufMaterialDescGpu must be 64 bytes for std430.");
+static_assert(sizeof(VisbufMaterialDescGpu) == 96, "VisbufMaterialDescGpu must be 96 bytes for std430.");
 
 class VisbufMaterialTable {
 public:
@@ -61,6 +65,10 @@ public:
 	static constexpr uint32_t MAT_FLAG_HAS_ORM_TEX = 1u << 2;
 	static constexpr uint32_t MAT_FLAG_USE_VERTEX_COLOR = 1u << 5;
 	static constexpr uint32_t MAT_FLAG_VCOL_SRGB = 1u << 7;
+	static constexpr uint32_t MAT_EXTRA_HAS_SPEC_TEX = 1u << 0;
+	static constexpr uint32_t MAT_EXTRA_SPEC_PACKING_2 = 1u << 1;
+	static constexpr uint32_t MAT_EXTRA_USE_SPEC_WEIGHT_RANGE = 1u << 2;
+	static constexpr uint32_t MAT_EXTRA_COMPAT_F0 = 1u << 3;
 
 private:
 	LocalVector<VisbufMaterialDescGpu> materials;

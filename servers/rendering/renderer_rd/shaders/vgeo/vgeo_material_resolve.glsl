@@ -295,7 +295,7 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 	return final_sh;
 }
 
-vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_geo_normal, vec3 p_world_pos, vec3 p_view_dir, float p_roughness, float p_metallic, float p_ao, float p_spec_weight) {
+vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_geo_normal, vec3 p_world_pos, vec3 p_view_dir, float p_roughness, float p_metallic, float p_ao, float p_spec_weight, vec3 p_spec_color, float p_spec_ior, bool p_compat_f0) {
 	vec3 n = p_world_normal;
 	vec3 l = resolve_frame.sun_dir_intensity.xyz;
 	vec3 v = p_view_dir;
@@ -303,8 +303,25 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_geo_normal, ve
 	float ndl = max(dot(n, l), 0.0);
 	float ndv = max(dot(n, v), 0.001);
 
-	float sw = clamp(p_spec_weight, 0.0, 1.0);
-	vec3 f0 = mix(vec3(0.04 * sw), p_albedo, p_metallic);
+	vec3 albedo_eff = p_albedo;
+	vec3 f0;
+	vec3 f90;
+	float spec_max;
+	if (p_compat_f0) {
+		vec3 f_c = clamp(p_spec_color * p_spec_weight, vec3(0.0), vec3(1.0));
+		float f_c_max = max(f_c.r, max(f_c.g, f_c.b));
+		albedo_eff *= (1.0 - f_c_max);
+		f0 = mix(f_c, albedo_eff, p_metallic);
+		f90 = mix(vec3(max(f_c_max, 0.04)), vec3(1.0), p_metallic);
+		spec_max = f_c_max;
+	} else {
+		float sw = clamp(p_spec_weight, 0.0, 2.0);
+		float r0 = (p_spec_ior - 1.0) / max(p_spec_ior + 1.0, 1e-4);
+		float diel_f0 = r0 * r0;
+		f0 = mix(vec3(diel_f0) * sw * p_spec_color, albedo_eff, p_metallic);
+		f90 = mix(vec3(clamp(sw, 0.0, 1.0)), vec3(1.0), p_metallic);
+		spec_max = sw;
+	}
 
 	vec3 direct = vec3(0.0);
 	if (ndl > 0.0) {
@@ -324,8 +341,8 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_geo_normal, ve
 			float f_hv = 1.0 - max(dot(h, v), 0.0);
 			float f_hv2 = f_hv * f_hv;
 			float f_hv5 = f_hv2 * f_hv2 * f_hv;
-			vec3 fresnel = f0 + (mix(vec3(sw), vec3(1.0), p_metallic) - f0) * f_hv5;
-			vec3 diffuse = (1.0 - p_metallic) * (1.0 - fresnel) * p_albedo * (1.0 / 3.14159265);
+			vec3 fresnel = f0 + (f90 - f0) * f_hv5;
+			vec3 diffuse = (1.0 - p_metallic) * (1.0 - fresnel) * albedo_eff * (1.0 / 3.14159265);
 
 			direct = (diffuse + fresnel * min(D * V, 64.0)) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
 		}
@@ -344,7 +361,7 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_geo_normal, ve
 #endif
 		ambient_light = mix(ambient_light, rad_amb * resolve_frame.sun_color_ambient.a, resolve_frame.ambient_color_mix.a);
 	}
-	if (resolve_frame.radiance_params.w > 0.5 && (sw > 0.001 || p_metallic > 0.001)) {
+	if (resolve_frame.radiance_params.w > 0.5 && (spec_max > 0.001 || p_metallic > 0.001)) {
 		vec3 refl = reflect(-v, n);
 		refl = mix(refl, n, p_roughness * p_roughness);
 		float horizon = min(1.0 + dot(refl, p_geo_normal), 1.0);
@@ -366,10 +383,10 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_geo_normal, ve
 		float f_nv = 1.0 - ndv;
 		float f_nv2 = f_nv * f_nv;
 		float f_nv5 = f_nv2 * f_nv2 * f_nv;
-		vec3 f_ibl = f0 + (max(vec3(1.0 - p_roughness) * mix(vec3(sw), vec3(1.0), p_metallic), f0) - f0) * f_nv5;
+		vec3 f_ibl = f0 + (max(vec3(1.0 - p_roughness) * f90, f0) - f0) * f_nv5;
 		spec_ibl = rad_spec * resolve_frame.sun_color_ambient.a * f_ibl * p_ao;
 	}
-	vec3 ambient = (1.0 - p_metallic) * p_albedo * ambient_light * p_ao + spec_ibl;
+	vec3 ambient = (1.0 - p_metallic) * albedo_eff * ambient_light * p_ao + spec_ibl;
 	return (direct + ambient) * resolve_frame.camera_pos_exposure.w;
 }
 
@@ -432,6 +449,9 @@ void main() {
 	float cam_dist = 0.0;
 	vec3 view_dir = vec3(0.0, 0.0, 1.0);
 	float spec_weight = 1.0;
+	vec3 spec_color = vec3(1.0);
+	float spec_ior = 1.5;
+	bool compat_f0 = false;
 
 	if (valid_px) {
 		MeshletInstanceDesc inst = instance_descs.instances[cref.instance_index];
@@ -443,6 +463,9 @@ void main() {
 		uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
 		VisbufMaterialDesc mat = material_table.materials[mat_idx];
 		spec_weight = mat.metallic_roughness_emissive.w;
+		spec_color = mat.specular_color_ior.rgb;
+		spec_ior = mat.specular_color_ior.w;
+		compat_f0 = (mat.extra_flags & 8u) != 0u;
 		vec3 wp0 = (inst.model_matrix * vec4(v0.px, v0.py, v0.pz, 1.0)).xyz;
 		vec3 wp1 = (inst.model_matrix * vec4(v1.px, v1.py, v1.pz, 1.0)).xyz;
 		vec3 wp2 = (inst.model_matrix * vec4(v2.px, v2.py, v2.pz, 1.0)).xyz;
@@ -509,17 +532,28 @@ void main() {
 			roughness = mat.metallic_roughness_emissive.y;
 			metallic = mat.metallic_roughness_emissive.x;
 			ao = 1.0;
+			vec4 spec_col_tex = vec4(1.0);
+			if ((mat.extra_flags & 1u) != 0u && mat.spec_tex_index < 8192u) {
+				spec_col_tex = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.spec_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy);
+				spec_color *= spec_col_tex.rgb;
+			}
 			if ((mat.flags & 4u) != 0u && mat.orm_tex_index < 8192u) {
 				vec4 orm = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.orm_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy);
 				float r_sample = orm.r;
 				float m_sample = (mat.flags & 16u) != 0u ? 0.0 : orm.g;
 				float ao_sample = (mat.flags & 16u) != 0u ? 1.0 : orm.b;
+				float w_sample = ((mat.flags & 16u) != 0u) ? (((mat.extra_flags & 2u) != 0u) ? dot(spec_col_tex.rgb, vec3(0.2126, 0.7152, 0.0722)) : orm.g) : orm.a;
 				if ((mat.flags & 64u) != 0u) {
 					roughness = mix(mat.base_color_factor.a, mat.metallic_roughness_emissive.y, r_sample);
 					metallic = mat.metallic_roughness_emissive.x * m_sample;
 				} else {
 					roughness = mat.metallic_roughness_emissive.y * r_sample;
 					metallic = mat.metallic_roughness_emissive.x * m_sample;
+				}
+				if ((mat.extra_flags & 4u) != 0u) {
+					spec_weight = mix(mat.specular_weight_range.x, mat.specular_weight_range.y, w_sample);
+				} else {
+					spec_weight *= w_sample;
 				}
 				ao = mix(1.0, ao_sample, mat.metallic_roughness_emissive.z);
 			}
@@ -581,7 +615,7 @@ void main() {
 	roughness = clamp(sqrt(roughness * roughness + min(max(normal_var * 0.5, nm_var * 0.5), 0.36)), 0.08, 1.0);
 	metallic = clamp(metallic, 0.0, 1.0);
 
-	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, geo_normal, world_pos, view_dir, roughness, metallic, ao, spec_weight);
+	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, geo_normal, world_pos, view_dir, roughness, metallic, ao, spec_weight, spec_color, spec_ior, compat_f0);
 	if (resolve_frame.fog_color_density.w > 0.0) {
 		float fog_amt = 0.0;
 		if (resolve_frame.fog_params.w > 0.0) {

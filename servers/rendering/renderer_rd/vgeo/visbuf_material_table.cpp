@@ -222,6 +222,14 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		sdesc.normal_tex_index = INVALID_TEX_INDEX;
 		sdesc.orm_tex_index = INVALID_TEX_INDEX;
 		sdesc.flags = 0u;
+		sdesc.specular_color_ior[0] = 1.0f;
+		sdesc.specular_color_ior[1] = 1.0f;
+		sdesc.specular_color_ior[2] = 1.0f;
+		sdesc.specular_color_ior[3] = 1.5f;
+		sdesc.specular_weight_range[0] = 0.0f;
+		sdesc.specular_weight_range[1] = 1.0f;
+		sdesc.spec_tex_index = INVALID_TEX_INDEX;
+		sdesc.extra_flags = 0u;
 		const RID alb_tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("texture_albedo")));
 		if (alb_tex.is_valid()) {
 			const uint32_t slot = _register_texture(alb_tex, true);
@@ -286,6 +294,14 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	desc.normal_tex_index = INVALID_TEX_INDEX;
 	desc.orm_tex_index = INVALID_TEX_INDEX;
 	desc.flags = 0u;
+	desc.specular_color_ior[0] = 1.0f;
+	desc.specular_color_ior[1] = 1.0f;
+	desc.specular_color_ior[2] = 1.0f;
+	desc.specular_color_ior[3] = 1.5f;
+	desc.specular_weight_range[0] = 0.0f;
+	desc.specular_weight_range[1] = 1.0f;
+	desc.spec_tex_index = INVALID_TEX_INDEX;
+	desc.extra_flags = 0u;
 
 	const bool has_albedo_tex = has_albedo_v.booleanize();
 	const bool use_tex_ranges = ms->material_get_declared_param(p_material_rid, SNAME("use_texture_ranges")).booleanize();
@@ -311,7 +327,48 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	desc.metallic_roughness_emissive[0] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("base_metalness")), 0.0f), 0.0f, 1.0f);
 	desc.metallic_roughness_emissive[1] = CLAMP(_read_float(rough_v, 0.3f), 0.04f, 1.0f);
 	desc.metallic_roughness_emissive[2] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("ambient_occlusion_strength")), 1.0f), 0.0f, 1.0f);
-	desc.metallic_roughness_emissive[3] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular_weight")), 1.0f), 0.0f, 1.0f);
+	desc.metallic_roughness_emissive[3] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular_weight")), 1.0f), 0.0f, 2.0f);
+	const float spec_ior = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular_ior")), 1.5f), 0.0f, 3.0f);
+	desc.specular_color_ior[3] = spec_ior;
+	if (spec_ior <= 0.001f) {
+		desc.extra_flags |= MAT_EXTRA_COMPAT_F0;
+	}
+	const bool has_spec_tex = ms->material_get_declared_param(p_material_rid, SNAME("use_specular_color_ior_texture")).booleanize();
+	if (has_spec_tex) {
+		const RID tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("specular_color_ior_texture")));
+		const uint32_t slot = _register_texture(tex, true);
+		if (slot != INVALID_TEX_INDEX) {
+			desc.spec_tex_index = slot;
+			desc.extra_flags |= MAT_EXTRA_HAS_SPEC_TEX;
+		}
+		const Variant ior_range_v = ms->material_get_declared_param(p_material_rid, SNAME("specular_ior_texture_range"));
+		if (ior_range_v.get_type() == Variant::VECTOR2) {
+			const Vector2 ir = ior_range_v;
+			if (ir.x <= 0.001f && ir.y <= 0.001f) {
+				desc.specular_color_ior[3] = 0.0f;
+				desc.extra_flags |= MAT_EXTRA_COMPAT_F0;
+			}
+		}
+	}
+	Color spec_col(1.0f, 1.0f, 1.0f, 1.0f);
+	if (has_spec_tex && use_tex_ranges) {
+		_read_color(ms->material_get_declared_param(p_material_rid, SNAME("specular_color_texture_tint")), spec_col);
+	} else {
+		_read_color(ms->material_get_declared_param(p_material_rid, SNAME("specular_color")), spec_col);
+	}
+	const Color spec_lin = spec_col.srgb_to_linear();
+	desc.specular_color_ior[0] = spec_lin.r;
+	desc.specular_color_ior[1] = spec_lin.g;
+	desc.specular_color_ior[2] = spec_lin.b;
+	if (use_tex_ranges) {
+		const Variant sw_range_v = ms->material_get_declared_param(p_material_rid, SNAME("specular_weight_texture_range"));
+		if (sw_range_v.get_type() == Variant::VECTOR2) {
+			const Vector2 swr = sw_range_v;
+			desc.specular_weight_range[0] = CLAMP(float(swr.x), 0.0f, 2.0f);
+			desc.specular_weight_range[1] = CLAMP(float(swr.y), 0.0f, 2.0f);
+			desc.extra_flags |= MAT_EXTRA_USE_SPEC_WEIGHT_RANGE;
+		}
+	}
 	desc.base_color_factor[3] = 0.0f;
 	if (use_tex_ranges) {
 		desc.flags |= (1u << 6);
@@ -382,8 +439,12 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		if (slot != INVALID_TEX_INDEX) {
 			desc.orm_tex_index = slot;
 			desc.flags |= MAT_FLAG_HAS_ORM_TEX;
-			if (int(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular_packing")), 0.0f)) != 0) {
+			const int sp = int(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular_packing")), 0.0f));
+			if (sp != 0) {
 				desc.flags |= (1u << 4);
+				if (sp == 2) {
+					desc.extra_flags |= MAT_EXTRA_SPEC_PACKING_2;
+				}
 			}
 		}
 	}
@@ -427,6 +488,9 @@ bool VisbufMaterialTable::is_material_bindless_ready(uint32_t p_mat_id, bool p_a
 		return false;
 	}
 	if ((m.flags & MAT_FLAG_HAS_ORM_TEX) != 0u && (m.orm_tex_index >= texture_resolve_uploaded.size() || texture_resolve_uploaded[m.orm_tex_index] != 1)) {
+		return false;
+	}
+	if ((m.extra_flags & MAT_EXTRA_HAS_SPEC_TEX) != 0u && (m.spec_tex_index >= texture_resolve_uploaded.size() || texture_resolve_uploaded[m.spec_tex_index] != 1)) {
 		return false;
 	}
 	if (p_alpha_clip && (m.flags & MAT_FLAG_HAS_ALBEDO_TEX) != 0u && (m.albedo_tex_index >= texture_hw_alpha.size() || texture_hw_alpha[m.albedo_tex_index] != 2)) {
@@ -542,6 +606,7 @@ bool VisbufMaterialTable::_reclaim_dead_textures() {
 		bool changed = _clear_dead_tex_ref(m.albedo_tex_index, m.flags, MAT_FLAG_HAS_ALBEDO_TEX, dead, live_count);
 		changed |= _clear_dead_tex_ref(m.normal_tex_index, m.flags, MAT_FLAG_HAS_NORMAL_TEX, dead, live_count);
 		changed |= _clear_dead_tex_ref(m.orm_tex_index, m.flags, MAT_FLAG_HAS_ORM_TEX, dead, live_count);
+		changed |= _clear_dead_tex_ref(m.spec_tex_index, m.extra_flags, MAT_EXTRA_HAS_SPEC_TEX, dead, live_count);
 		if (changed) {
 			material_versions[mi] = 0;
 			dirty_material_min = MIN(dirty_material_min, mi);
