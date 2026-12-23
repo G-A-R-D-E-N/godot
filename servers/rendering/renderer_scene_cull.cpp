@@ -1906,6 +1906,14 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	}
 
 	if (!p_instance->indexer_id.is_valid()) {
+		if (!_adding_ready_instances && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
+			if (!p_instance->pipeline_wait_item.in_list()) {
+				p_instance->pipeline_wait_start_msec = OS::get_singleton()->get_ticks_msec();
+				_instance_pipeline_wait_list.add_last(&p_instance->pipeline_wait_item);
+			}
+			p_instance->prev_transformed_aabb = p_instance->transformed_aabb;
+			return;
+		}
 		if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
 			p_instance->indexer_id = p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY].insert(bvh_aabb, p_instance);
 			invalidate_static_shadow_on_bvh_insert<Instance, InstanceData, InstanceGeometryData>(p_instance);
@@ -4760,6 +4768,44 @@ void RendererSceneCull::update_dirty_instances() const {
 
 	// Update dirty resources after dirty instances as instance updates may affect resources.
 	RSG::utilities->update_dirty_resources();
+
+	if (_instance_pipeline_wait_list.first() != nullptr && _add_ready_instances(inst_t0)) {
+		RSG::utilities->update_dirty_resources();
+	}
+}
+
+bool RendererSceneCull::_add_ready_instances(uint64_t p_start_usec) const {
+	uint32_t added = 0;
+	uint32_t waiting = 0;
+	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+	_adding_ready_instances = true;
+	SelfList<Instance> *next = nullptr;
+	for (SelfList<Instance> *E = _instance_pipeline_wait_list.first(); E != nullptr; E = next) {
+		next = E->next();
+		if (added >= 64u && (OS::get_singleton()->get_ticks_usec() - p_start_usec) >= 1500u) {
+			break;
+		}
+		Instance *inst = E->self();
+		if (inst->scenario == nullptr || !inst->visible || inst->indexer_id.is_valid() || !((1 << inst->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+			_instance_pipeline_wait_list.remove(E);
+			continue;
+		}
+		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(inst->base_data);
+		if (inst->update_item.in_list() || (!geom->geometry_instance->are_pipelines_ready() && now_msec - inst->pipeline_wait_start_msec < 30000u)) {
+			waiting++;
+			continue;
+		}
+		_instance_pipeline_wait_list.remove(E);
+		_update_instance(inst);
+		added++;
+	}
+	_adding_ready_instances = false;
+	static const bool log_waiting = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+	if (unlikely(log_waiting) && waiting != _instances_waiting_logged) {
+		print_line(vformat("[GARDEN_WAITING_OBJECTS] n=%d added=%d", (int)waiting, (int)added));
+	}
+	_instances_waiting_logged = waiting;
+	return added > 0;
 }
 
 void RendererSceneCull::update() {

@@ -706,11 +706,13 @@ private:
 		RID voxel_gi_instances[MAX_VOXEL_GI_INSTANCESS_PER_INSTANCE];
 		GeometryInstanceSurfaceDataCache *surface_caches = nullptr;
 		SelfList<GeometryInstanceForwardClustered> dirty_list_element;
+		bool pipelines_ready = false;
 
 		GeometryInstanceForwardClustered() :
 				dirty_list_element(this) {}
 
 		virtual void _mark_dirty() override;
+		virtual bool are_pipelines_ready() override;
 
 		virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) override;
 		virtual void reset_motion_vectors() override;
@@ -777,6 +779,7 @@ private:
 				uint32_t used_source_combos : 6;
 				uint32_t use_sss_radius : 1;
 				uint32_t use_pt_signals : 1;
+				uint32_t use_color_without_motion : 1;
 			};
 		};
 	};

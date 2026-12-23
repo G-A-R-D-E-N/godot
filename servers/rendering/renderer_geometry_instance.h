@@ -65,6 +65,7 @@ public:
 	virtual void set_ray_scene_occluder(bool p_enable) = 0;
 
 	virtual void reset_motion_vectors() = 0;
+	virtual bool are_pipelines_ready() { return true; }
 
 	virtual Transform3D get_transform() = 0;
 	virtual AABB get_aabb() = 0;

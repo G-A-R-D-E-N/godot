@@ -200,6 +200,17 @@ public:
 		compilation_tasks.insert(p_key_hash, task_id);
 	}
 
+	bool was_requested(uint32_t p_key_hash) {
+		MutexLock local_lock(local_mutex);
+		return compilation_set.has(p_key_hash);
+	}
+
+	bool is_finished(uint32_t p_key_hash) {
+		MutexLock local_lock(local_mutex);
+		HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(p_key_hash);
+		return task_it == compilation_tasks.end() || WorkerThreadPool::get_singleton()->is_task_completed(task_it->value);
+	}
+
 	bool wait_for_pipeline(uint32_t p_key_hash, RSE::PipelineSource p_source = RSE::PIPELINE_SOURCE_MAX) {
 		WorkerThreadPool::TaskID task_id_to_wait = WorkerThreadPool::INVALID_TASK_ID;
 

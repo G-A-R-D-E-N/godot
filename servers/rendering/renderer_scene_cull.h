@@ -512,6 +512,8 @@ public:
 		bool update_dependencies;
 
 		SelfList<Instance> update_item;
+		SelfList<Instance> pipeline_wait_item;
+		uint64_t pipeline_wait_start_msec = 0;
 
 		AABB *custom_aabb = nullptr; // <Zylann> would using aabb directly with a bool be better?
 		float extra_margin;
@@ -607,7 +609,8 @@ public:
 
 		Instance() :
 				scenario_item(this),
-				update_item(this) {
+				update_item(this),
+				pipeline_wait_item(this) {
 			base_type = RSE::INSTANCE_NONE;
 			cast_shadows = RSE::SHADOW_CASTING_SETTING_ON;
 			receive_shadows = true;
@@ -659,6 +662,9 @@ public:
 	};
 
 	mutable SelfList<Instance>::List _instance_update_list;
+	mutable SelfList<Instance>::List _instance_pipeline_wait_list;
+	mutable uint32_t _instances_waiting_logged = 0;
+	mutable bool _adding_ready_instances = false;
 	void _instance_queue_update(Instance *p_instance, bool p_update_aabb, bool p_update_dependencies = false) const;
 
 	struct InstanceGeometryData : public InstanceBaseData {
@@ -1270,6 +1276,7 @@ public:
 	static float zoom_visibility_range_scale(const Projection &p_projection, bool p_orthogonal, float p_reference_fov, float p_max_scale);
 	void render_camera(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, uint32_t p_jitter_phase_count, float p_screen_mesh_lod_threshold, RID p_shadow_atlas, float p_window_output_max_value, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void update_dirty_instances() const;
+	bool _add_ready_instances(uint64_t p_start_usec) const;
 
 	void render_particle_colliders();
 	virtual void render_probes();
