@@ -133,6 +133,14 @@ static bool _try_format_block_info(int p_godot_format, uint32_t &r_block_side, u
 			r_block_side = 1u;
 			r_block_bytes = 2u;
 			return true;
+		case Image::FORMAT_RGBA8:
+			r_block_side = 1u;
+			r_block_bytes = 4u;
+			return true;
+		case Image::FORMAT_R8:
+			r_block_side = 1u;
+			r_block_bytes = 1u;
+			return true;
 		default:
 			return false;
 	}
