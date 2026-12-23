@@ -1149,6 +1149,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		const float fade_alpha = inst->get_fade_alpha(fade_origin, fade_scale, range_fade, change_fade);
 
 		const uint32_t fade_byte = uint32_t(fade_alpha * 255.0);
+		if (dither_fill && fade_byte == 0) {
+			continue;
+		}
 		flags = (flags & ~INSTANCE_DATA_FLAGS_FADE_MASK) | (fade_byte << INSTANCE_DATA_FLAGS_FADE_SHIFT);
 		inst->dithered_fade_cache = dither_fill && fade_byte < 255;
 
