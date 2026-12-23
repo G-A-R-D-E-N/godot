@@ -3963,6 +3963,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/limits/forward_renderer/merge_draws_across_depth", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/instance_data_on_worker", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/sort_from_last_order", false);
+	GLOBAL_DEF("rendering/limits/forward_renderer/read_ahead", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/portable_compressed/max_size", PROPERTY_HINT_RANGE, "0,16384,1,suffix:px"), 0);
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/precompile_color_without_motion_vectors", true);

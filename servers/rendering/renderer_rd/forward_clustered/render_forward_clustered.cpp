@@ -436,8 +436,23 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	RendererForwardClusteredFastPath::PipelineLookupCache<SceneShaderForwardClustered::ShaderData, SceneShaderForwardClustered::ShaderSpecialization, RSE::PrimitiveType, RD::PolygonCullMode, RD::VertexFormatID> pipe_cache;
 	pipeline_key.framebuffer_format_id = framebuffer_format;
 	pipeline_key.wireframe = p_params->force_wireframe;
+	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
+		if (read_ahead) {
+			if (i + 10 < p_to_element) {
+				prefetch_read(p_params->elements[i + 10], offsetof(GeometryInstanceSurfaceDataCache, compilation_dirty_element));
+			}
+			if (i + 5 < p_to_element) {
+				const GeometryInstanceSurfaceDataCache *next = p_params->elements[i + 5];
+				prefetch_read(&next->owner->base_flags, 24);
+				prefetch_read(&next->owner->mirror);
+				prefetch_read(&next->owner->transforms_uniform_set, 24);
+				if (next->material) {
+					prefetch_read(&next->material->material_feedback_rid);
+				}
+			}
+		}
 		const GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
 		const RenderElementInfo &element_info = p_params->element_info[i];
 
@@ -1051,7 +1066,28 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	//fill list
 
 	const int instance_count = (int)p_render_data->instances->size();
+	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
 	for (int i = 0; i < instance_count; i++) {
+		if (read_ahead) {
+			if (i + 8 < instance_count) {
+				prefetch_read(static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[i + 8]), offsetof(GeometryInstanceForwardClustered, dirty_list_element));
+			}
+			if (i + 5 < instance_count) {
+				const GeometryInstanceSurfaceDataCache *first = static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[i + 5])->surface_caches;
+				if (first) {
+					prefetch_read(first, offsetof(GeometryInstanceSurfaceDataCache, compilation_dirty_element));
+				}
+			}
+			if (i + 2 < instance_count) {
+				const GeometryInstanceSurfaceDataCache *first = static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[i + 2])->surface_caches;
+				if (first) {
+					mesh_storage->mesh_surface_read_ahead(first->surface);
+					if (first->next) {
+						prefetch_read(first->next, offsetof(GeometryInstanceSurfaceDataCache, compilation_dirty_element));
+					}
+				}
+			}
+		}
 		GeometryInstanceForwardClustered *inst = static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[i]);
 
 		Vector3 center = inst->transform.origin;

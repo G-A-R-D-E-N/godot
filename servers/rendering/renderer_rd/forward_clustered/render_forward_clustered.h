@@ -587,12 +587,14 @@ private:
 		GeometryInstanceSurfaceDataCache *const *surfaces = nullptr;
 		SceneState::InstanceData *destination = nullptr;
 		uint32_t count = 0;
+		bool read_ahead = false;
 		LocalVector<uint32_t> feedback_indices;
 		LocalVector<SceneState::InstanceData> expected;
 	};
 	InstanceWriteJob instance_write_job;
 	static void _store_instance_data(const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_feedback_index, InstanceSurfaceBounds &r_bounds, SceneState::InstanceData &r_data);
 	static void _run_instance_write_job(void *p_job);
+	static void _read_ahead_instance(GeometryInstanceSurfaceDataCache *const *p_surfaces, uint32_t p_index, uint32_t p_count, bool p_whole);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false, ShadowFade p_shadow_fade = SHADOW_FADE_NONE);
 
 	HashMap<Size2i, RID> sdfgi_framebuffer_size_cache;

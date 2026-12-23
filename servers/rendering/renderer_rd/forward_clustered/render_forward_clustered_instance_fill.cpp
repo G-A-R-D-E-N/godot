@@ -147,12 +147,34 @@ void RenderForwardClustered::_store_instance_data(const GeometryInstanceSurfaceD
 	r_data.set_uv_scale(r_bounds.uv_scale);
 }
 
+_FORCE_INLINE_ void RenderForwardClustered::_read_ahead_instance(GeometryInstanceSurfaceDataCache *const *p_surfaces, uint32_t p_index, uint32_t p_count, bool p_whole) {
+	if (p_index + 10 < p_count) {
+		const GeometryInstanceSurfaceDataCache *next = p_surfaces[p_index + 10];
+		prefetch_read(next, 48);
+		prefetch_read(&next->owner);
+		prefetch_read(&next->surface);
+	}
+	if (p_index + 5 < p_count) {
+		const GeometryInstanceForwardClustered *next = p_surfaces[p_index + 5]->owner;
+		if (p_whole) {
+			prefetch_read(next, offsetof(GeometryInstanceForwardClustered, voxel_gi_instances));
+		} else {
+			prefetch_read(&next->flags_cache);
+			prefetch_read(&next->mirror);
+			prefetch_read(&next->dithered_fade_cache);
+		}
+	}
+}
+
 void RenderForwardClustered::_run_instance_write_job(void *p_job) {
 	const InstanceWriteJob *job = static_cast<const InstanceWriteJob *>(p_job);
 	const bool check = !job->expected.is_empty();
 	uint32_t wrong = 0;
 	InstanceSurfaceBounds bounds;
 	for (uint32_t i = 0; i < job->count; i++) {
+		if (job->read_ahead) {
+			_read_ahead_instance(job->surfaces, i, job->count, true);
+		}
 		SceneState::InstanceData data;
 		if (unlikely(check)) {
 			memset(&data, 0, sizeof(data));
@@ -209,10 +231,12 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	static constexpr uint32_t MIN_WORKER_ELEMENTS = 256;
 	const bool on_worker = p_render_list == RENDER_LIST_OPAQUE && p_update_buffer && element_total >= MIN_WORKER_ELEMENTS && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/instance_data_on_worker");
 	static const bool check_worker = !OS::get_singleton()->get_environment("GARDEN_FILL_CHECK").is_empty();
+	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
 	if (on_worker) {
 		instance_write_job.surfaces = rl->elements.ptr() + p_offset;
 		instance_write_job.destination = gpu_ptr;
 		instance_write_job.count = element_total;
+		instance_write_job.read_ahead = read_ahead;
 		instance_write_job.feedback_indices.resize(element_total);
 		instance_write_job.expected.resize(check_worker ? element_total : 0);
 	}
@@ -223,6 +247,9 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	const bool merge_across_depth = (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_MOTION) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
 	const uint64_t merge_key_mask = merge_across_depth ? ~uint64_t(0xF000) : ~uint64_t(0);
 	for (uint32_t i = 0; i < element_total; i++) {
+		if (read_ahead) {
+			_read_ahead_instance(rl->elements.ptr() + p_offset, i, element_total, !on_worker);
+		}
 		GeometryInstanceSurfaceDataCache *surface = rl->elements[i + p_offset];
 		GeometryInstanceForwardClustered *inst = surface->owner;
 
