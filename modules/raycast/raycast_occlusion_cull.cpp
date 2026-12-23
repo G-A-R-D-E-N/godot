@@ -665,9 +665,13 @@ void RaycastOcclusionCull::buffer_update(RID p_buffer, const Transform3D &p_cam_
 		return;
 	}
 
+	const uint64_t wait_start = _stall_ticks();
 	const bool ready = _finish_prepared(p_buffer, p_cam_transform, p_cam_projection, p_cam_orthogonal);
 	Scenario &scenario = scenarios[buffer.scenario_rid];
 	if (ready) {
+		if (unlikely(wait_start != 0)) {
+			_note_search_time(_stall_ticks() - wait_start, false);
+		}
 		static const bool check = !OS::get_singleton()->get_environment("GARDEN_OCC_CHECK").is_empty();
 		if (unlikely(check)) {
 			_check_prepared(buffer, scenario);
@@ -694,10 +698,25 @@ void RaycastOcclusionCull::buffer_update(RID p_buffer, const Transform3D &p_cam_
 	buffer.update_mips();
 	if (unlikely(t0 != 0)) {
 		const uint64_t t4 = _stall_ticks();
+		_note_search_time(t4 - t0, true);
 		if (t4 - t0 >= 1500) {
 			print_line(vformat("[GARDEN_OCC_STALL] total=%.2fms update=%.2fms dirty=%d rays=%.2fms cast=%.2fms sort_mips=%.2fms committing=%d", (double)(t4 - t0) * 0.001, (double)(t1 - t0) * 0.001, dirty_count, (double)(t2 - t1) * 0.001, (double)(t3 - t2) * 0.001, (double)(t4 - t3) * 0.001, scenario.commit_done ? 0 : 1));
 		}
 	}
+}
+
+void RaycastOcclusionCull::_note_search_time(uint64_t p_usec, bool p_here) {
+	static LocalVector<uint32_t> times;
+	static uint32_t here = 0;
+	times.push_back(uint32_t(MIN(p_usec, uint64_t(UINT32_MAX))));
+	here += p_here;
+	if (times.size() < 1000) {
+		return;
+	}
+	times.sort();
+	print_line(vformat("[GARDEN_OCC_TIME] pictures=%d searched_on_this_thread=%d median_us=%d worst_tenth_us=%d worst_hundredth_us=%d longest_us=%d", (int64_t)times.size(), (int64_t)here, (int64_t)times[500], (int64_t)times[900], (int64_t)times[990], (int64_t)times[999]));
+	times.clear();
+	here = 0;
 }
 
 void RaycastOcclusionCull::_check_prepared(RaycastHZBuffer &p_buffer, const Scenario &p_scenario) {

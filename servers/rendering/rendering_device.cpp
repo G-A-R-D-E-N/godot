@@ -8939,6 +8939,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGrouped(_profile_zone, "draw_graph.begin");
 	if (!p_mid_frame) {
 		frames[frame].parts_sent = 0;
+		draw_graph.set_keep_discardable_attachments(frame_parts_mode > 0 && frame_end_thread.enabled && frame_end_thread.thread.is_started());
 		draw_graph.begin_frame(frame * (frame_parts_max + 1));
 	}
 	draw_graph.begin();
@@ -9723,7 +9724,8 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	const bool early_secondary_recording = is_main_instance && bool(GLOBAL_GET("rendering/rendering_device/graph/early_secondary_recording"));
 	if (is_main_instance && frames.size() > 1 && main_queue == present_queue && driver_honors_pipeline_barriers && driver->get_api_name() == "Vulkan" && !driver->get_driver_workarounds().avoid_compute_after_draw) {
 		frame_parts_mode = MAX(0, int(GLOBAL_GET("rendering/rendering_device/graph/send_frame_in_parts")));
-		if (frame_parts_mode > 0 || !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty()) {
+		const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
+		if (live_switches || (frame_parts_mode > 0 && bool(GLOBAL_GET("rendering/rendering_device/graph/end_frame_on_own_thread")))) {
 			frame_parts_max = MAX_FRAME_PARTS;
 			for (Frame &f : frames) {
 				if (!_frame_part_buffers_create(f)) {
@@ -9732,13 +9734,15 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 				}
 			}
 			if (frame_parts_max == 0) {
-				frame_parts_mode = 0;
 				for (Frame &f : frames) {
 					_frame_part_buffers_free(f);
 				}
 			}
 		}
-		draw_graph.set_keep_discardable_attachments(frame_parts_max > 0);
+		if (frame_parts_max == 0) {
+			frame_parts_mode = 0;
+		}
+		draw_graph.set_keep_discardable_attachments(frame_parts_mode > 0);
 	}
 	draw_graph.initialize(driver, &_render_pass_create_from_graph, frames.size() * (frame_parts_max + 1), main_queue_family, early_secondary_recording ? secondary_count * 2 : secondary_count, early_secondary_recording);
 	draw_graph.begin();
