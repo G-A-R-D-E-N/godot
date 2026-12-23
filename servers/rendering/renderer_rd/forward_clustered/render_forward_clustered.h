@@ -161,6 +161,20 @@ public:
 			bool over = false;
 		} sss_radius_wait;
 
+		struct ClusterContext {
+			RD::FramebufferFormatID depth_format = RD::INVALID_ID;
+			RD::FramebufferFormatID color_format = RD::INVALID_ID;
+			SceneShaderForwardClustered::ShaderSpecialization specialization = {};
+			uint64_t specialization_changes = 0;
+			uint32_t color_pass_flags = 0;
+			bool depth_fits = false;
+			uint64_t version = 0;
+
+			bool operator==(const ClusterContext &p_other) const {
+				return depth_format == p_other.depth_format && color_format == p_other.color_format && specialization.packed_0 == p_other.specialization.packed_0 && specialization.packed_1 == p_other.specialization.packed_1 && specialization.packed_2 == p_other.specialization.packed_2 && specialization_changes == p_other.specialization_changes && color_pass_flags == p_other.color_pass_flags && depth_fits == p_other.depth_fits;
+			}
+		} cluster_context;
+
 		void ensure_specular();
 		void ensure_sss_radius();
 		bool has_specular() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SPECULAR); }
@@ -741,6 +755,16 @@ private:
 	struct GeometryInstanceData;
 	class GeometryInstanceForwardClustered;
 
+	struct ClusterRow {
+		uint32_t row = UINT32_MAX;
+		uint32_t transform_version = 0;
+		uint32_t flags = 0;
+		uint32_t gi_offset = 0;
+		uint32_t layer_mask = 0;
+		uint32_t uniforms_offset = 0;
+		uint32_t feedback_index = 0;
+	};
+
 	struct GeometryInstanceLightmapSH {
 		Color sh[9];
 	};
@@ -828,6 +852,7 @@ private:
 
 		GeometryInstanceSurfaceDataCache *next = nullptr;
 		GeometryInstanceForwardClustered *owner = nullptr;
+		ClusterRow cluster_row;
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_dirty_element;
 		SelfList<GeometryInstanceSurfaceDataCache> compilation_all_element;
 
@@ -867,6 +892,7 @@ private:
 		GeometryInstanceSurfaceDataCache *surface_caches = nullptr;
 		SelfList<GeometryInstanceForwardClustered> dirty_list_element;
 		RendererRD::VisbufPass::Placements visbuf_placements;
+		uint32_t transform_version = 0;
 		bool pipelines_ready = false;
 
 		GeometryInstanceForwardClustered() :
@@ -1178,6 +1204,51 @@ protected:
 	void _run_pass2_depth_prepass(const Pass2PrepassContext &p_ctx);
 	void _finalize_unified_hiz(RenderDataRD *p_render_data, bool p_depth_pre_pass, bool p_using_unified_hiz, bool p_resolved_depth);
 	LocalVector<GeometryInstanceSurfaceDataCache *> visbuf_submitted_surfaces;
+
+	using ClusterContext = RenderBufferDataForwardClustered::ClusterContext;
+
+	enum ClusterDrawMode {
+		CLUSTERS_OFF,
+		CLUSTERS_RESOLVE,
+		CLUSTERS_NORMAL_SHADER,
+	};
+
+	struct ClusterDraw {
+		struct Bin {
+			SceneShaderForwardClustered::ShaderData *shader = nullptr;
+			RID uniform_set;
+			uint32_t feedback_index = UINT32_MAX;
+			bool has_feedback = false;
+		};
+		struct Upload {
+			uint32_t from;
+			uint32_t count;
+		};
+		ClusterDrawMode mode = CLUSTERS_RESOLVE;
+		uint64_t list = 0;
+		ClusterContext *context = nullptr;
+		LocalVector<Bin> bins;
+		LocalVector<uint64_t> order;
+		RendererRD::VisbufRangeList rows;
+		LocalVector<Upload> uploads;
+		LocalVector<SceneState::InstanceData> upload_data;
+		RID rows_buffer;
+		uint32_t rows_capacity = 0;
+	} cluster_draw;
+
+	static uint32_t _get_cluster_pipeline_flags(uint32_t p_color_pass_flags);
+	static void _set_cluster_context(ClusterContext &r_context, ClusterContext p_new);
+	static bool _mesh_fits_cluster_draw(const SceneShaderForwardClustered::ShaderData *p_shader, uint64_t p_format, RID p_multimesh);
+	static uint32_t _get_cluster_material_id(const SceneShaderForwardClustered::ShaderData *p_shader, const SceneShaderForwardClustered::MaterialData *p_material);
+	void _begin_cluster_draw(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_rb_data, uint32_t p_color_pass_flags);
+	bool _prepare_cluster_pipelines(SceneShaderForwardClustered::ShaderData *p_shader, bool p_material_feedback, bool p_wait);
+	uint32_t _get_cluster_bin(const GeometryInstanceSurfaceDataCache *p_surf);
+	uint32_t _update_cluster_row(GeometryInstanceSurfaceDataCache *p_surf, uint32_t p_feedback_index);
+	void _release_cluster_row(GeometryInstanceSurfaceDataCache *p_surf);
+	bool _flush_cluster_rows();
+	bool _can_draw_clusters(RenderBufferDataForwardClustered *p_rb_data, RID p_depth_framebuffer, PassMode p_depth_pass_mode, uint32_t p_color_pass_flags);
+	void _draw_clusters(RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear, RID p_render_pass_uniform_set, const Rect2 &p_region, bool p_color);
+	void _draw_clusters_in_color(RID p_framebuffer, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_render_pass_uniform_set, const Rect2 &p_region, SceneShaderForwardClustered::ShaderSpecialization p_specialization);
 
 	struct NormalDrawNotes {
 		uint64_t printed_usec = 0;

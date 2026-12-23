@@ -166,6 +166,9 @@ void VisbufPass::_init_compute_shaders() {
 		classify_pipelines[step] = rd->compute_pipeline_create(classify_shader.version_get_shader(classify_version, step));
 	}
 
+	bin_shader.initialize({ "\n#define STEP_PREPARE\n", "\n#define STEP_COUNT\n", "\n#define STEP_OFFSETS\n", "\n#define STEP_SORT\n" });
+	bin_version = bin_shader.version_create();
+
 	Vector<String> atomic_modes;
 	atomic_modes.push_back("\n");
 	atomic_modes.push_back("\n#define USE_INT64_ATOMIC\n");
@@ -358,6 +361,9 @@ void VisbufPass::_free_work_buffers() {
 		&hidden_clusters_dispatch_buffer,
 		&live_clusters_buffer,
 		&batches_buffer,
+		&sorted_clusters_buffer,
+		&bin_draws_buffer,
+		&bin_dispatch_buffer,
 		&placements_buffer,
 	};
 	for (RID *buf : buffers) {
@@ -415,6 +421,10 @@ void VisbufPass::_free_work_buffers() {
 		cached_classify_set[step][0].reset();
 		cached_classify_set[step][1].reset();
 	}
+	for (CachedPassSet &cached_set : cached_bin_sets) {
+		cached_set.reset();
+	}
+	cached_draw_set.reset();
 	batches_capacity = 0;
 	placements_capacity = 0;
 	cached_sw_set.reset();
@@ -435,6 +445,7 @@ void VisbufPass::cleanup() {
 	_free_work_buffers();
 	material_table.cleanup();
 	pending_batches.clear();
+	pending_bin_draws.clear();
 	pending_surface_count = 0;
 	pending_least_drawn = 0;
 	live_depth_ready = false;
@@ -450,10 +461,17 @@ void VisbufPass::cleanup() {
 	for (RID &pipeline : classify_pipelines) {
 		pipeline = RID();
 	}
+	for (RID &pipeline : bin_pipelines) {
+		pipeline = RID();
+	}
 
 	if (classify_version.is_valid()) {
 		classify_shader.version_free(classify_version);
 		classify_version = RID();
+	}
+	if (bin_version.is_valid()) {
+		bin_shader.version_free(bin_version);
+		bin_version = RID();
 	}
 	if (sw_raster_version.is_valid()) {
 		sw_raster_shader.version_free(sw_raster_version);
@@ -842,6 +860,55 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	_run_classify_step(p_inputs, p_frame, STEP_PIECES, p_second_look, pc);
 	if (p_second_look) {
 		_run_classify_step(p_inputs, p_frame, STEP_CLUSTERS, p_second_look, pc);
+	}
+}
+
+void VisbufPass::_sort_into_bins(const SceneInputs &p_inputs) {
+	RD *rd = RD::get_singleton();
+	if (sorted_clusters_buffer.is_null()) {
+		sorted_clusters_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(SortedClusterGpu));
+		bin_draws_buffer = rd->storage_buffer_create(MAX_BINS * BIN_SIZE_CLASSES * sizeof(BinDrawGpu), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+		bin_dispatch_buffer = rd->storage_buffer_create(4u * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+		for (int step = 0; step < BIN_STEP_MAX; step++) {
+			bin_pipelines[step] = rd->compute_pipeline_create(bin_shader.version_get_shader(bin_version, step));
+		}
+	}
+	rd->buffer_update(bin_draws_buffer, 0, pending_bin_draws.size() * sizeof(BinDrawGpu), pending_bin_draws.ptr());
+
+	BinPushConstant push_constant = {};
+	push_constant.max_clusters = max_clusters_capacity;
+	push_constant.draw_count = pending_bin_draws.size();
+	const RID keys[3] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.batches_buffer };
+	for (int step = 0; step < BIN_STEP_MAX; step++) {
+		CachedPassSet &cached_set = cached_bin_sets[step];
+		if (!cached_set.matches(keys, 3, rd)) {
+			LocalVector<RD::Uniform> uniforms;
+			auto add_buffer = [&](int p_binding, RID p_buffer) { uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_buffer)); };
+			add_buffer(0, hw_draw_count_buffer);
+			if (step == BIN_PREPARE || step == BIN_OFFSETS) {
+				add_buffer(1, bin_dispatch_buffer);
+			}
+			add_buffer(2, bin_draws_buffer);
+			if (step == BIN_COUNT || step == BIN_SORT) {
+				add_buffer(3, p_inputs.visible_clusters_buffer);
+				add_buffer(4, p_inputs.meshlet_desc_buffer);
+				add_buffer(5, p_inputs.batches_buffer);
+			}
+			if (step == BIN_SORT) {
+				add_buffer(6, sorted_clusters_buffer);
+			}
+			cached_set.store(UniformSetCacheRD::get_singleton()->get_cache_vec(bin_shader.version_get_shader(bin_version, step), 0, uniforms), keys, 3);
+		}
+		const RD::ComputeListID list = rd->compute_list_begin();
+		rd->compute_list_bind_compute_pipeline(list, bin_pipelines[step]);
+		rd->compute_list_bind_uniform_set(list, cached_set.set, 0);
+		rd->compute_list_set_push_constant(list, &push_constant, sizeof(push_constant));
+		if (step == BIN_COUNT || step == BIN_SORT) {
+			rd->compute_list_dispatch_indirect(list, bin_dispatch_buffer, 0);
+		} else {
+			rd->compute_list_dispatch(list, step == BIN_OFFSETS ? (push_constant.draw_count + 63u) / 64u : 1u, 1u, 1u);
+		}
+		rd->compute_list_end();
 	}
 }
 

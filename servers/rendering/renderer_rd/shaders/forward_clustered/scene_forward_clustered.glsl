@@ -25,6 +25,52 @@
 
 /* INPUT ATTRIBS */
 
+#ifdef CLUSTER_DRAW
+#include "../vgeo/vgeo_visbuf_inc.glsl"
+
+layout(set = 2, binding = 0, std430) restrict readonly buffer SortedClusters {
+	VisbufSortedCluster items[];
+}
+sorted_clusters;
+
+layout(set = 2, binding = 1, std430) restrict readonly buffer ClusterMeshlets {
+	MeshletDesc items[];
+}
+cluster_meshlets;
+
+layout(set = 2, binding = 2, std430) restrict readonly buffer ClusterPlacements {
+	VisbufPlacement items[];
+}
+cluster_placements;
+
+layout(set = 2, binding = 3, std430) restrict readonly buffer ClusterVertices {
+	ResidentVertex items[];
+}
+cluster_vertices;
+
+layout(set = 2, binding = 4, std430) restrict readonly buffer ClusterTriangles {
+	uint packed_bytes[];
+}
+cluster_triangles;
+
+layout(set = 2, binding = 5, std140) uniform ClusterView {
+	VisbufView data;
+}
+cluster_view;
+
+vec4 color_attrib = vec4(1.0);
+vec2 uv_attrib = vec2(0.0);
+vec2 uv2_attrib = vec2(0.0);
+vec4 custom0_attrib = vec4(0.0);
+vec4 custom1_attrib = vec4(0.0);
+vec4 custom2_attrib = vec4(0.0);
+vec4 custom3_attrib = vec4(0.0);
+uvec4 bone_attrib = uvec4(0u);
+vec4 weight_attrib = vec4(0.0);
+
+layout(location = 14) out flat uint cluster_front_interp;
+#else
+
 // Always contains vertex position in XYZ, can contain tangent angle in W.
 layout(location = 0) in vec4 vertex_angle_attrib;
 
@@ -81,6 +127,8 @@ layout(location = 13) in vec4 previous_normal_attrib;
 #endif
 
 #endif // MOTION_VECTORS
+
+#endif
 
 void axis_angle_to_tbn(vec3 axis, float angle, out vec3 tangent, out vec3 binormal, out vec3 normal) {
 	float c = cos(angle);
@@ -268,6 +316,7 @@ void vertex_shader(vec3 vertex_input,
 	mat4 matrix;
 	mat4 read_model_matrix = model_matrix;
 
+#ifndef CLUSTER_DRAW
 	if (sc_multimesh()) {
 		//multimesh, instances are for it
 
@@ -351,6 +400,7 @@ void vertex_shader(vec3 vertex_input,
 #endif // !defined(USE_DOUBLE_PRECISION) || defined(SKIP_TRANSFORM_USED) || defined(VERTEX_WORLD_COORDS_USED) || defined(MODEL_MATRIX_USED)
 		model_normal_matrix = model_normal_matrix * mat3(matrix);
 	}
+#endif
 
 	vec3 vertex = vertex_input;
 #ifdef NORMAL_USED
@@ -370,7 +420,11 @@ void vertex_shader(vec3 vertex_input,
 	uv2_interp = uv2_attrib;
 #endif
 
+#ifdef CLUSTER_DRAW
+	vec4 uv_scale = vec4(0.0);
+#else
 	vec4 uv_scale = instances.data[instance_index].uv_scale;
+#endif
 
 	if (uv_scale != vec4(0.0)) { // Compression enabled
 #ifdef UV_USED
@@ -431,12 +485,14 @@ void vertex_shader(vec3 vertex_input,
 	// Then we combine the translations from the model matrix and the view matrix using emulated doubles.
 	// We add the result to the vertex and ignore the final lost precision.
 	vec3 model_origin = model_matrix[3].xyz;
+#ifndef CLUSTER_DRAW
 	if (sc_multimesh()) {
 		modelview = modelview * matrix;
 
 		vec3 instance_origin = mat3(model_matrix) * matrix[3].xyz;
 		model_origin = double_add_vec3(model_origin, model_precision, instance_origin, vec3(0.0), model_precision);
 	}
+#endif
 
 	// Overwrite the translation part of modelview with improved precision.
 	vec3 temp_precision; // Will be ignored.
@@ -772,6 +828,65 @@ void _unpack_vertex_attributes(vec4 p_vertex_in, vec3 p_compressed_aabb_position
 #endif
 }
 
+#ifdef CLUSTER_DRAW
+void main() {
+	VisbufSortedCluster cluster = sorted_clusters.items[gl_InstanceIndex];
+	MeshletDesc meshlet = cluster_meshlets.items[cluster.meshlet_index];
+	uint triangle_index = uint(gl_VertexIndex) / 3u;
+	uint corner = uint(gl_VertexIndex) % 3u;
+	bool back_copy = triangle_index >= meshlet.triangle_count;
+	if (back_copy) {
+		triangle_index -= meshlet.triangle_count;
+		if (triangle_index >= meshlet.triangle_count || (cluster.draw_flags & VGEO_DRAW_DOUBLE_SIDED) == 0u) {
+			gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
+			return;
+		}
+	}
+	VisbufPlacement placement = cluster_placements.items[cluster.placement_index];
+	bool flip_winding = back_copy != vgeo_is_mirrored(placement);
+	if (flip_winding && corner > 0u) {
+		corner = 3u - corner;
+	}
+	uint byte_offset = meshlet.triangle_offset + triangle_index * 3u + corner;
+	uint local_vertex = (cluster_triangles.packed_bytes[byte_offset >> 2u] >> ((byte_offset & 3u) * 8u)) & 0xFFu;
+	ResidentVertex resident = cluster_vertices.items[meshlet.vertex_offset + local_vertex];
+
+	uint instance_index = cluster.instance_row;
+	instance_index_interp = instance_index;
+	cluster_front_interp = flip_winding ? 0u : 1u;
+
+	color_attrib = unpackUnorm4x8(resident.color_rgba8);
+	uv_attrib = vec2(resident.u, resident.v);
+	vec3 vertex = vec3(resident.px, resident.py, resident.pz);
+#if defined(NORMAL_USED) || defined(TANGENT_USED)
+	vec3 normal = vgeo_unpack_oct_snorm16(resident.normal_oct);
+#endif
+#ifdef TANGENT_USED
+	float binormal_sign;
+	vec3 tangent = vgeo_unpack_oct_tan15(resident.tangent_oct_sign, binormal_sign);
+	vec3 binormal = normalize(cross(normal, tangent) * binormal_sign);
+#endif
+
+	vec4 screen_position;
+	global_time = scene_data_block.data.time;
+	in_previous_frame = false;
+	vertex_shader(vertex,
+#ifdef NORMAL_USED
+			normal,
+#endif
+#ifdef TANGENT_USED
+			tangent,
+			binormal,
+#endif
+			instance_index, 0u, scene_data_block.data, mat3x4(placement.rows[0], placement.rows[1], placement.rows[2]),
+#ifdef USE_DOUBLE_PRECISION
+			placement.low_origin_scale.xyz,
+#endif
+			screen_position);
+	precise vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vertex, 1.0);
+	gl_Position = clip;
+}
+#else
 void main() {
 	uint instance_index = draw_call.instance_index;
 	if (!sc_multimesh()) {
@@ -867,6 +982,7 @@ void main() {
 
 			screen_position);
 }
+#endif
 
 #[fragment]
 
@@ -895,7 +1011,16 @@ void main() {
 
 /* Varyings */
 
-#if defined(TEXTURE_STREAMING) && !defined(MODE_RENDER_DEPTH) && (defined(UV_USED) || defined(STREAMING_LOD_USED))
+#ifdef CLUSTER_DRAW
+#define discard
+#define SURFACE_FACES_CAMERA (cluster_front_interp != 0u)
+layout(early_fragment_tests) in;
+layout(location = 14) in flat uint cluster_front_interp;
+#else
+#define SURFACE_FACES_CAMERA gl_FrontFacing
+#endif
+
+#if !defined(CLUSTER_DRAW) && defined(TEXTURE_STREAMING) && !defined(MODE_RENDER_DEPTH) && (defined(UV_USED) || defined(STREAMING_LOD_USED))
 // Since material feedback writes to a ssbo buffer, early fragment tests likely get disabled by the
 // driver so unless we want really bad performance, we need to force enable it again.
 //
@@ -1548,7 +1673,7 @@ void fragment_shader(in SceneData scene_data) {
 #ifdef NORMAL_USED
 	vec3 normal_highp = normal_interp;
 #if defined(DO_SIDE_CHECK)
-	if (!gl_FrontFacing) {
+	if (!SURFACE_FACES_CAMERA) {
 		normal_highp = -normal_highp;
 	}
 #endif // DO_SIDE_CHECK

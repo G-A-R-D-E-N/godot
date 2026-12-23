@@ -105,6 +105,7 @@ private:
 	LocalVector<RID> material_rids;
 	LocalVector<RID> material_feedback;
 	LocalVector<uint32_t> free_material_ids;
+	uint32_t blank_material = UINT32_MAX;
 	uint32_t streamed_materials = 0;
 	uint64_t material_sweep_usec = 0;
 	uint32_t material_sweep_at = 0;
@@ -173,6 +174,7 @@ public:
 	uint32_t get_texture_count() const { return texture_rids.size() - free_texture_slots.size(); }
 	uint32_t get_or_register_material(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false);
 	uint32_t get_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip);
+	uint32_t get_blank_material();
 	bool flush_and_prepare(RID p_resolve_shader, RID p_hw_shader = RID());
 	void cleanup();
 

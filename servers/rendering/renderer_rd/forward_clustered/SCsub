@@ -4,6 +4,7 @@ from misc.utility.scons_hints import *
 Import("env")
 
 env.add_source_files(env.servers_sources, "render_forward_clustered.cpp")
+env.add_source_files(env.servers_sources, "render_forward_clustered_clusters.cpp")
 env.add_source_files(env.servers_sources, "render_forward_clustered_hiz.cpp")
 env.add_source_files(env.servers_sources, "render_forward_clustered_instance_fill.cpp")
 env.add_source_files(env.servers_sources, "render_forward_clustered_prepared_lists.cpp")

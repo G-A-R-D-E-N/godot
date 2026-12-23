@@ -34,6 +34,7 @@
 #include "core/math/vector3.h"
 #include "core/templates/rid.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
+#include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_bin.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_classify.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_depth_export.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_hw_vis.glsl.gen.h"
@@ -65,6 +66,9 @@ public:
 	static constexpr uint32_t BATCH_PLACEMENTS = 64u;
 	static constexpr uint32_t COUNTER_COUNT = 20u;
 	static constexpr uint32_t HW_DRAW_STRIDE = 4u * sizeof(uint32_t);
+	static constexpr uint32_t MAX_BINS = 4096u;
+	static constexpr uint32_t BIN_SIZE_CLASSES = 4u;
+	static constexpr uint32_t BIN_TRIANGLE_STEP = 32u;
 
 	struct Placements {
 		uint32_t from = 0;
@@ -145,6 +149,21 @@ private:
 		STEP_PIECES,
 		STEP_CLUSTERS,
 		STEP_MAX,
+	};
+
+	enum BinStep {
+		BIN_PREPARE,
+		BIN_COUNT,
+		BIN_OFFSETS,
+		BIN_SORT,
+		BIN_STEP_MAX,
+	};
+
+	struct BinPushConstant {
+		uint32_t max_clusters;
+		uint32_t draw_count;
+		uint32_t pad0;
+		uint32_t pad1;
 	};
 
 	struct ClassifyHizUBO {
@@ -239,6 +258,10 @@ private:
 	RID classify_version;
 	RID classify_pipelines[STEP_MAX];
 
+	VgeoBinShaderRD bin_shader;
+	RID bin_version;
+	RID bin_pipelines[BIN_STEP_MAX];
+
 	VgeoSwRasterShaderRD sw_raster_shader;
 	RID sw_raster_version;
 	RID sw_raster_pipelines[ATOMIC_VARIANT_MAX];
@@ -283,6 +306,9 @@ private:
 	RID live_clusters_buffer;
 	RID batches_buffer;
 	uint32_t batches_capacity = 0;
+	RID sorted_clusters_buffer;
+	RID bin_draws_buffer;
+	RID bin_dispatch_buffer;
 	RID placements_buffer;
 	uint32_t placements_capacity = 0;
 	RID dummy_rgba8_tex;
@@ -320,11 +346,24 @@ private:
 		uint32_t instance_row;
 		uint32_t bin;
 	};
+	struct SortedClusterGpu {
+		uint32_t meshlet_index;
+		uint32_t placement_index;
+		uint32_t instance_row;
+		uint32_t draw_flags;
+	};
+	struct BinDrawGpu {
+		uint32_t vertex_count;
+		uint32_t instance_count;
+		uint32_t first_vertex;
+		uint32_t first_instance;
+	};
 	struct PlacementUpload {
 		uint32_t from;
 		uint32_t count;
 	};
 	LocalVector<SurfaceBatchGpu> pending_batches;
+	LocalVector<BinDrawGpu> pending_bin_draws;
 	VisbufRangeList placement_ranges;
 	LocalVector<PlacementUpload> placement_uploads;
 	LocalVector<PlacementGpu> placement_upload_data;
@@ -378,6 +417,8 @@ private:
 		}
 	};
 	CachedPassSet cached_classify_set[STEP_MAX][2];
+	CachedPassSet cached_bin_sets[BIN_STEP_MAX];
+	CachedPassSet cached_draw_set;
 	CachedPassSet cached_sw_set;
 	CachedPassSet cached_hw_set;
 	CachedPassSet cached_hw_opaque_set;
@@ -402,6 +443,7 @@ private:
 	void _coarsen_when_crowded();
 	static void _use_drawn_count(const Vector<uint8_t> &p_data);
 	void _run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
+	void _sort_into_bins(const SceneInputs &p_inputs);
 	void _log_telemetry(const Size2i &p_viewport_size);
 	void _reset_indirect_counters();
 	void _print_last_stats();
@@ -438,9 +480,14 @@ public:
 	static void begin_live_frame();
 	static void drop_live_submissions();
 	static void release_placements(Placements &r_placements);
-	static bool try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha);
+	static bool try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha, uint32_t p_instance_row = 0, uint32_t p_bin = 0);
+	static uint32_t add_bin(bool p_double_sided);
+	static RID get_bin_draw_set(RID p_shader, uint32_t p_set, RID p_instance_rows);
+	static void draw_bin(RD::DrawListID p_draw_list, uint32_t p_bin);
 	static uint64_t get_live_material_epoch();
 	static uint32_t resolve_live_material_id(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false);
+	static uint32_t get_blank_material_id();
+	static bool has_depth_offset(uint32_t p_material_id);
 	static uint32_t get_live_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip);
 	static bool has_live_submissions();
 	static bool is_hw_rop_active();

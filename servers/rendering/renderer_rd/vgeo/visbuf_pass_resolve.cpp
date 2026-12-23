@@ -329,6 +329,7 @@ void VisbufPass::begin_live_frame() {
 		singleton->pending_batches.reserve(4096);
 	}
 	singleton->pending_batches.clear();
+	singleton->pending_bin_draws.clear();
 	singleton->pending_surface_count = 0;
 	singleton->pending_cluster_total = 0;
 	singleton->pending_least_drawn = 0;
@@ -341,6 +342,7 @@ void VisbufPass::begin_live_frame() {
 void VisbufPass::drop_live_submissions() {
 	if (singleton) {
 		singleton->pending_batches.clear();
+		singleton->pending_bin_draws.clear();
 		singleton->pending_surface_count = 0;
 		singleton->pending_cluster_total = 0;
 		singleton->pending_least_drawn = 0;
@@ -353,6 +355,14 @@ uint64_t VisbufPass::get_live_material_epoch() {
 
 uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip) {
 	return singleton ? singleton->material_table.get_or_register_material(p_material_rid, p_uses_vertex, p_alpha_clip) : UINT32_MAX;
+}
+
+uint32_t VisbufPass::get_blank_material_id() {
+	return singleton ? singleton->material_table.get_blank_material() : UINT32_MAX;
+}
+
+bool VisbufPass::has_depth_offset(uint32_t p_material_id) {
+	return singleton && singleton->material_table.material_has_depth_offset(p_material_id);
 }
 
 uint32_t VisbufPass::get_live_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip) {
@@ -477,6 +487,10 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 		}
 		singleton->classify_clusters(inputs, frame, true);
 		singleton->rasterize_hw(p_render_buffers, inputs, frame, true);
+	}
+	if (!singleton->pending_bin_draws.is_empty()) {
+		RENDER_TIMESTAMP("VisBuf Sort By Material");
+		singleton->_sort_into_bins(inputs);
 	}
 	RENDER_TIMESTAMP("VisBuf Depth Export");
 	singleton->export_depth(p_render_buffers, p_depth_framebuffer, frame);

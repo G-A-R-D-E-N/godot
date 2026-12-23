@@ -64,6 +64,7 @@ public:
 		SHADER_GROUP_BOUNCE_AND_REFLECTION_SOURCES_MULTIVIEW,
 		SHADER_GROUP_SSS_RADIUS,
 		SHADER_GROUP_SSS_RADIUS_MULTIVIEW,
+		SHADER_GROUP_CLUSTER,
 	};
 
 	// Not an enum because these values are constants that are processed as numbers
@@ -94,6 +95,15 @@ public:
 		SHADER_COLOR_PASS_FLAG_COUNT = 1 << 8
 	};
 
+	enum ClusterShaderVersion {
+		SHADER_VERSION_CLUSTER_FIRST = ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + SHADER_COLOR_PASS_FLAG_COUNT,
+		SHADER_VERSION_CLUSTER_DEPTH_NORMAL_ROUGHNESS = SHADER_VERSION_CLUSTER_FIRST,
+		SHADER_VERSION_CLUSTER_COLOR,
+		SHADER_VERSION_CLUSTER_COLOR_SEPARATE_SPECULAR,
+		SHADER_VERSION_CLUSTER_COLOR_SSS_RADIUS,
+		SHADER_VERSION_MAX,
+	};
+
 	enum PipelineVersion {
 		PIPELINE_VERSION_DEPTH_PASS,
 		PIPELINE_VERSION_DEPTH_PASS_DP,
@@ -108,6 +118,8 @@ public:
 		PIPELINE_VERSION_BACK_DEPTH,
 		PIPELINE_VERSION_BACK_DEPTH_MULTIVIEW,
 		PIPELINE_VERSION_COLOR_PASS,
+		PIPELINE_VERSION_CLUSTER_DEPTH_NORMAL_ROUGHNESS,
+		PIPELINE_VERSION_CLUSTER_COLOR,
 		PIPELINE_VERSION_MAX
 	};
 
@@ -254,7 +266,8 @@ public:
 
 		RID version;
 
-		static const uint32_t VERTEX_INPUT_MASKS_SIZE = ShaderVersion::SHADER_VERSION_COLOR_PASS * 2 + SHADER_COLOR_PASS_FLAG_COUNT;
+		static const uint32_t VERTEX_INPUT_MASKS_SIZE = SHADER_VERSION_MAX;
+		static constexpr uint64_t NO_VERTEX_INPUTS = 1ull << 63;
 		std::atomic<uint64_t> vertex_input_masks[VERTEX_INPUT_MASKS_SIZE] = {};
 
 		Vector<ShaderCompiler::GeneratedCode::Texture> texture_uniforms;
@@ -274,6 +287,13 @@ public:
 
 		bool uses_point_size = false;
 		bool visbuf_eligible = false;
+		bool cluster_eligible = false;
+		bool reads_draw_index = false;
+		bool reads_instance_custom = false;
+		bool reads_bones = false;
+		bool reads_color = false;
+		bool reads_uv2 = false;
+		bool reads_custom[RSE::ARRAY_CUSTOM_COUNT] = {};
 		bool uses_alpha = false;
 		bool uses_blend_alpha = false;
 		bool preserve_temporal_alpha = false;
@@ -320,6 +340,13 @@ public:
 		uint64_t last_pass = 0;
 		uint32_t index = 0;
 		uint64_t pipeline_generation = 0;
+
+		struct ClusterPipelines {
+			uint64_t context = 0;
+			uint64_t generation = 0;
+			RID depth_normal_roughness;
+			RID color;
+		} cluster_pipelines[2];
 
 		_FORCE_INLINE_ bool uses_alpha_pass() const {
 			bool has_read_screen_alpha = uses_screen_texture || uses_depth_texture || uses_back_depth_texture || uses_normal_texture;
@@ -383,6 +410,8 @@ public:
 		RID uniform_set;
 		uint64_t last_pass = 0;
 		uint32_t index = 0;
+		uint64_t cluster_list = 0;
+		uint32_t cluster_bin = UINT32_MAX;
 		RID next_pass;
 		uint8_t priority;
 		virtual void set_render_priority(int p_priority);
@@ -440,6 +469,7 @@ public:
 	void enable_advanced_shader_group(bool p_needs_multiview = false);
 	void enable_lighting_sources_shader_group(bool p_bounce, bool p_reflection, bool p_needs_multiview);
 	void enable_sss_radius_shader_group(bool p_needs_multiview);
+	void enable_cluster_shader_group();
 	bool is_multiview_shader_group_enabled() const;
 	bool is_advanced_shader_group_enabled(bool p_multiview) const;
 	bool is_sss_radius_shader_group_enabled(bool p_multiview) const;

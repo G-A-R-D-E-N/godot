@@ -678,9 +678,18 @@ material_feedback;
 
 /* Set 2 Skeleton & Instancing (can change per item) */
 
+#ifdef CLUSTER_DRAW
+layout(set = 2, binding = 6, std430) restrict readonly buffer ClusterInstances {
+	InstanceData data[];
+}
+cluster_instances;
+
+#define instances cluster_instances
+#else
 layout(set = 2, binding = 0, std430) restrict readonly buffer Transforms {
 	vec4 data[];
 }
 transforms;
+#endif
 
 /* Set 3 User Material */

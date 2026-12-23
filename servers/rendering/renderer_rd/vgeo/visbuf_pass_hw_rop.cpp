@@ -330,7 +330,7 @@ bool VisbufPass::_flush_placements() {
 	return true;
 }
 
-bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha) {
+bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha, uint32_t p_instance_row, uint32_t p_bin) {
 	if (!singleton || p_meshlet_count == 0) {
 		return false;
 	}
@@ -346,6 +346,8 @@ bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D 
 	batch.material_id = p_material_id;
 	batch.draw_flags = (p_double_sided ? 1u : 0u) | (p_alpha_clip ? 2u : 0u) | (singleton->material_table.material_has_depth_offset(p_material_id) ? 4u : 0u) |
 			(uint32_t(Math::round(CLAMP(p_fade_alpha, 0.0f, 1.0f) * 65535.0f)) << 8u);
+	batch.instance_row = p_instance_row;
+	batch.bin = p_bin;
 	for (uint32_t first = 0; first < r_placements.count; first += BATCH_PLACEMENTS) {
 		batch.placement_offset = r_placements.from + first;
 		batch.placement_count = MIN(r_placements.count - first, BATCH_PLACEMENTS);
@@ -355,4 +357,33 @@ bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D 
 	singleton->pending_least_drawn += least_drawn;
 	singleton->pending_surface_count++;
 	return true;
+}
+
+uint32_t VisbufPass::add_bin(bool p_double_sided) {
+	if (!singleton || singleton->pending_bin_draws.size() >= MAX_BINS * BIN_SIZE_CLASSES) {
+		return UINT32_MAX;
+	}
+	const uint32_t bin = singleton->pending_bin_draws.size() / BIN_SIZE_CLASSES;
+	for (uint32_t size_class = 0; size_class < BIN_SIZE_CLASSES; size_class++) {
+		singleton->pending_bin_draws.push_back({ (size_class + 1u) * BIN_TRIANGLE_STEP * (p_double_sided ? 6u : 3u), 0u, 0u, 0u });
+	}
+	return bin;
+}
+
+RID VisbufPass::get_bin_draw_set(RID p_shader, uint32_t p_set, RID p_instance_rows) {
+	const SceneInputs &inputs = singleton->live_frame_inputs;
+	const RID keys[7] = { singleton->sorted_clusters_buffer, inputs.meshlet_desc_buffer, inputs.placements_buffer, inputs.resident_vertex_buffer, inputs.packed_triangles_buffer, singleton->view_ubo, p_instance_rows };
+	CachedPassSet &cached_set = singleton->cached_draw_set;
+	if (!cached_set.matches(keys, 7, RD::get_singleton())) {
+		LocalVector<RD::Uniform> uniforms;
+		for (int binding = 0; binding < 7; binding++) {
+			uniforms.push_back(RD::Uniform(binding == 5 ? RD::UNIFORM_TYPE_UNIFORM_BUFFER : RD::UNIFORM_TYPE_STORAGE_BUFFER, binding, keys[binding]));
+		}
+		cached_set.store(UniformSetCacheRD::get_singleton()->get_cache_vec(p_shader, p_set, uniforms), keys, 7);
+	}
+	return cached_set.set;
+}
+
+void VisbufPass::draw_bin(RD::DrawListID p_draw_list, uint32_t p_bin) {
+	RD::get_singleton()->draw_list_draw_indirect(p_draw_list, false, singleton->bin_draws_buffer, p_bin * BIN_SIZE_CLASSES * sizeof(BinDrawGpu), BIN_SIZE_CLASSES, sizeof(BinDrawGpu));
 }

@@ -99,6 +99,7 @@ void VisbufMaterialTable::cleanup() {
 	material_rids.clear();
 	material_feedback.clear();
 	free_material_ids.clear();
+	blank_material = UINT32_MAX;
 	streamed_materials = 0;
 	feedback_buffer = RID();
 	material_to_id.clear();
@@ -689,6 +690,23 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 	_mark_material_dirty(id);
 	material_to_id.insert(p_material_rid, id);
 	return id;
+}
+
+uint32_t VisbufMaterialTable::get_blank_material() {
+	if (blank_material == UINT32_MAX && materials.size() < MAX_MATERIALS) {
+		blank_material = materials.size();
+		VisbufMaterialDescGpu desc = {};
+		desc.albedo_tex_index = INVALID_TEX_INDEX;
+		desc.normal_tex_index = INVALID_TEX_INDEX;
+		desc.orm_tex_index = INVALID_TEX_INDEX;
+		desc.spec_tex_index = INVALID_TEX_INDEX;
+		desc.feedback_index = UINT32_MAX;
+		materials.push_back(desc);
+		material_versions.push_back(0);
+		material_rids.push_back(RID());
+		material_feedback.push_back(RID());
+	}
+	return blank_material;
 }
 
 uint32_t VisbufMaterialTable::get_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip) {
