@@ -681,7 +681,7 @@ bool SceneShaderForwardClustered::MaterialData::update_parameters(const HashMap<
 	if (shader_data->version.is_valid()) {
 		static const bool diag_mat = []() -> bool {
 			String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-			return !env.is_empty();
+			return env.to_float() > 0.0 && env.to_float() <= 20.0;
 		}();
 		const uint64_t t0 = unlikely(diag_mat) ? OS::get_singleton()->get_ticks_usec() : 0;
 		RID shader_rid = SceneShaderForwardClustered::singleton->shader.version_get_shader(shader_data->version, 0);

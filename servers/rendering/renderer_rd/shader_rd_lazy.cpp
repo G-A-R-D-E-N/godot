@@ -178,18 +178,19 @@ void ShaderRD::_lazy_precompile_start(Version *p_version) {
 #endif
 }
 
-void ShaderRD::_commit_lazy_precompile_slot(Version *p_version, Version::LazyPrecompileSlot &p_slot) {
+void ShaderRD::_commit_lazy_precompile_slot(Version *p_version, Version::LazyPrecompileSlot &p_slot, bool p_discard) {
 	if (p_slot.committed) {
 		return;
 	}
 	p_slot.committed = true;
 
 	if (p_slot.claimed.set_if_clear()) {
-		p_slot.failed = !_compile_variant_into_rid(p_version, p_slot.variant, p_slot.placeholder, p_slot.shader);
+		p_slot.failed = p_discard || !_compile_variant_into_rid(p_version, p_slot.variant, p_slot.placeholder, p_slot.shader);
 	} else {
 		p_slot.compiled.wait();
 	}
 	p_version->lazy_precompile_pending.clear(p_slot.variant);
+	lazy_variants_finished.fetch_add(1, std::memory_order_acq_rel);
 
 	p_version->variant_compiled.write[p_slot.variant] = true;
 	if (p_slot.failed || p_slot.shader.is_null()) {
@@ -199,11 +200,11 @@ void ShaderRD::_commit_lazy_precompile_slot(Version *p_version, Version::LazyPre
 	}
 }
 
-void ShaderRD::_lazy_precompile_end(Version *p_version) {
+void ShaderRD::_lazy_precompile_end(Version *p_version, bool p_discard) {
 	if (p_version->lazy_precompile_slots != nullptr) {
 		uint32_t count = p_version->lazy_precompile_slot_count;
 		for (uint32_t i = 0; i < count; i++) {
-			_commit_lazy_precompile_slot(p_version, p_version->lazy_precompile_slots[i]);
+			_commit_lazy_precompile_slot(p_version, p_version->lazy_precompile_slots[i], p_discard);
 		}
 
 		MutexLock lock(lazy_precompile_mutex);
@@ -215,7 +216,7 @@ void ShaderRD::_lazy_precompile_end(Version *p_version) {
 
 	if (!p_version->extra_lazy_slots.is_empty()) {
 		for (uint32_t i = 0; i < p_version->extra_lazy_slots.size(); i++) {
-			_commit_lazy_precompile_slot(p_version, *p_version->extra_lazy_slots[i]);
+			_commit_lazy_precompile_slot(p_version, *p_version->extra_lazy_slots[i], p_discard);
 		}
 
 		MutexLock lock(lazy_precompile_mutex);
@@ -260,6 +261,7 @@ void ShaderRD::_compile_lazy_precompile_slot(Version::LazyPrecompileSlot *p_slot
 	}
 	p_slot->failed = !_compile_variant_into_rid(p_slot->version, p_slot->variant, p_slot->placeholder, p_slot->shader);
 	p_slot->version->lazy_precompile_pending.clear(p_slot->variant);
+	lazy_variants_finished.fetch_add(1, std::memory_order_acq_rel);
 	p_slot->compiled.post();
 }
 

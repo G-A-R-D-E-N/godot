@@ -73,12 +73,11 @@ private:
 		{
 			MutexLock lock(compiled_queue_mutex);
 			for (const Pair<uint32_t, RID> &pair : compiled_queue) {
-				if (hash_map.has(pair.first)) {
-					if (pair.second.is_valid() && hash_map[pair.first] != pair.second && RD::get_singleton()) {
-						RD::get_singleton()->free_rid(pair.second);
-					}
-				} else {
+				RID *existing = hash_map.getptr(pair.first);
+				if (existing == nullptr || existing->is_null()) {
 					hash_map[pair.first] = pair.second;
+				} else if (pair.second.is_valid() && *existing != pair.second) {
+					RD::get_singleton()->free_rid(pair.second);
 				}
 				hashes_added.push_back(pair.first);
 			}

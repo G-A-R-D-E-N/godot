@@ -277,7 +277,7 @@ void ShaderRD::_initialize_version(Version *p_version) {
 }
 
 void ShaderRD::_clear_version(Version *p_version) {
-	_compile_ensure_finished(p_version);
+	_compile_ensure_finished(p_version, true);
 
 	// Clear versions if they exist.
 	if (!p_version->variants.is_empty()) {
@@ -827,8 +827,8 @@ void ShaderRD::_compile_version_end(Version *p_version, int p_group) {
 	p_version->valid = plan.version_valid;
 }
 
-void ShaderRD::_compile_ensure_finished(Version *p_version) {
-	_lazy_precompile_end(p_version);
+void ShaderRD::_compile_ensure_finished(Version *p_version, bool p_discard) {
+	_lazy_precompile_end(p_version, p_discard);
 	// Wait for compilation of existing groups if necessary.
 	for (int i = 0; i < group_enabled.size(); i++) {
 		_compile_version_end(p_version, i);

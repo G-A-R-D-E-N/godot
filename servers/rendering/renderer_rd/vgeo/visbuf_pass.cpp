@@ -669,9 +669,9 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 				if (VisbufGeometryPool *gp = VisbufGeometryPool::get_singleton_if_exists()) {
 					gp->get_dag_overflow_stats(tot_s, ov_s, tot_t, ov_t);
 				}
-				print_line(vformat("[GARDEN_VGEO_STATS] sub=%d drop_lod=%d drop_frust=%d drop_hiz=%d drawn=%d hw_op=%d hw_al=%d tris=%d refused=%d cand_lt8px=%d cand_tri_lt1px=%d cand_c_lt1px=%d dag_ov_surf=%d/%d dag_ov_tris=%lld/%lld",
+				print_line(vformat("[GARDEN_VGEO_STATS] sub=%d drop_lod=%d drop_frust=%d drop_hiz=%d drawn=%d hw_op=%d hw_al=%d tris=%d refused=%d cand_lt8px=%d cand_tri_lt1px=%d cand_c_lt1px=%d dag_ov_surf=%d/%d dag_ov_tris=%d/%d",
 						(int)st[4], (int)st[5], (int)st[6], (int)st[7], (int)st[8], (int)st[0], (int)st[2], (int)st[9], (int)st[10],
-						(int)st[11], (int)st[12], (int)st[13], (int)ov_s, (int)tot_s, (long long)ov_t, (long long)tot_t));
+						(int)st[11], (int)st[12], (int)st[13], (int)ov_s, (int)tot_s, (int64_t)ov_t, (int64_t)tot_t));
 			}
 		}
 		const uint64_t now_us = OS::get_singleton()->get_ticks_usec();
