@@ -1038,7 +1038,7 @@ int RendererSceneCull::_fade_shadow_step(float p_transparency) {
 	if (p_transparency <= 0.0f) {
 		return 0;
 	}
-	return p_transparency >= 1.0f ? 9 : 1 + int(p_transparency * 8.0f);
+	return p_transparency > 1.0f - 1.0f / 255.0f ? 9 : 1 + int(p_transparency * 8.0f);
 }
 
 void RendererSceneCull::_mark_fade_shadow_dirty(Instance *p_instance) {
