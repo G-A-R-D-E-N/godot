@@ -182,6 +182,12 @@ const float *MeshStorage::multimesh_get_visbuf_xforms(RID p_multimesh, uint32_t 
 	return (mm->visbuf_buffer_copy.size() >= r_count * r_stride) ? mm->visbuf_buffer_copy.ptr() : nullptr;
 }
 
+bool MeshStorage::mesh_surface_waits_for_cluster_room(void *p_surface) {
+	const Mesh::Surface *s = reinterpret_cast<const Mesh::Surface *>(p_surface);
+	const VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
+	return pool && s && s->visbuf_meshlet_count == 0 && s->visbuf_meshlet_offset != 0 && pool->waits_for_room(s->visbuf_meshlet_offset);
+}
+
 void MeshStorage::drain_visbuf_completed_builds() {
 	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
 	MeshStorage *ms = get_singleton();

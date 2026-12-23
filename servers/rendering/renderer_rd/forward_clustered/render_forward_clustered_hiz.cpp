@@ -234,7 +234,11 @@ void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClus
 	} else if (p_surf->drawn_in_passes) {
 		reason = "own_passes";
 	} else if (!mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, offset, count)) {
-		reason = mesh_storage->mesh_surface_waits_for_visbuf_meshlets(p_surf->surface) ? "tree_waiting" : "no_tree";
+		if (mesh_storage->mesh_surface_waits_for_cluster_room(p_surf->surface)) {
+			reason = "no_memory";
+		} else {
+			reason = mesh_storage->mesh_surface_waits_for_visbuf_meshlets(p_surf->surface) ? "tree_waiting" : "no_tree";
+		}
 	} else if (p_surf->material->visbuf_mat_id == UINT32_MAX) {
 		const uint32_t state = RendererRD::VisbufPass::get_live_material_state(p_surf->material->get_self(), shader->uses_vertex, shader->uses_alpha_clip || shader->uses_discard);
 		reason = "material_" + itos(int64_t(state) - int64_t(Table::STATE_MATERIAL_REFUSED));
@@ -297,7 +301,7 @@ PackedInt32Array RenderForwardClustered::mesh_surfaces_get_cluster_states(const 
 		uint32_t offset = 0;
 		uint32_t count = 0;
 		const bool ready = mesh_storage->mesh_surface_get_visbuf_meshlets(surface, offset, count);
-		if (!ready && !mesh_storage->mesh_surface_waits_for_visbuf_meshlets(surface)) {
+		if (!ready && (!mesh_storage->mesh_surface_waits_for_visbuf_meshlets(surface) || mesh_storage->mesh_surface_waits_for_cluster_room(surface))) {
 			states_ptr[i] = Table::STATE_MESH_REFUSED;
 			continue;
 		}

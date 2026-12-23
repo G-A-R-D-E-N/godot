@@ -211,6 +211,12 @@ void VisbufGeometryPool::cleanup() {
 		completed_jobs.clear();
 		has_completed.store(false, std::memory_order_release);
 	}
+	for (AsyncBuildJob *job : waiting_jobs) {
+		memdelete(job);
+	}
+	waiting_jobs.clear();
+	waiting_tokens.clear();
+	waiting_bytes = 0;
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	for (uint32_t i = 0; i < jobs_to_wait.size(); i++) {
 		AsyncBuildJob *job = jobs_to_wait[i];
@@ -529,18 +535,17 @@ bool VisbufGeometryPool::_take_saved_tree(AsyncBuildJob &p_job) {
 	return true;
 }
 
+uint64_t VisbufGeometryPool::_get_limit_bytes() {
+	return uint64_t(MAX(GLOBAL_GET_CACHED(int32_t, "rendering/occlusion/visbuf_pool_limit_mb"), 0)) << 20u;
+}
+
 bool VisbufGeometryPool::_commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count) {
 	PackedSurface &data = p_job.packed;
 	SurfaceRange range;
 	range.vertex_count = data.vertices.size();
 	range.triangle_bytes = data.triangle_bytes.size();
 	range.meshlet_count = data.meshlets.size();
-	if (range.meshlet_count == 0u) {
-		return false;
-	}
-	static const uint64_t max_bytes = uint64_t(int(GLOBAL_GET("rendering/occlusion/visbuf_pool_limit_mb"))) << 20u;
-	if (get_used_bytes() + data.get_bytes() > max_bytes) {
-		refused_surfaces++;
+	if (get_used_bytes() + data.get_bytes() > _get_limit_bytes()) {
 		return false;
 	}
 	range.vertex_offset = vertex_ranges.take(range.vertex_count, UINT32_MAX / sizeof(VisbufResidentVertexGpu));
@@ -697,7 +702,67 @@ bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::Surfa
 	return true;
 }
 
+void VisbufGeometryPool::_finish_job(AsyncBuildJob *p_job, const CommitTarget &p_target) {
+	static constexpr uint64_t MAX_WAITING_BYTES = 536870912u;
+	if (!p_target.is_token_valid(p_target.userdata, p_job->mesh_rid, p_job->token)) {
+		memdelete(p_job);
+		return;
+	}
+	uint32_t offset = 0;
+	uint32_t count = 0;
+	if (p_job->built && !p_job->packed.meshlets.is_empty()) {
+		bool has_room = false;
+		{
+			MutexLock lock(pool_mutex);
+			has_room = _commit_job_locked(*p_job, offset, count);
+		}
+		const uint64_t bytes = p_job->packed.get_bytes();
+		if (!has_room && waiting_bytes + bytes <= MAX_WAITING_BYTES) {
+			waiting_bytes += bytes;
+			waiting_tokens.insert(p_job->token);
+			waiting_jobs.push_back(p_job);
+			return;
+		}
+		dropped_surfaces += uint32_t(!has_room);
+	}
+	if (!p_target.commit(p_target.userdata, p_job->mesh_rid, p_job->token, offset, count) && count > 0u) {
+		unregister_surface(offset, count);
+	}
+	memdelete(p_job);
+}
+
+uint64_t VisbufGeometryPool::_retry_waiting_jobs(const CommitTarget &p_target, uint64_t p_byte_budget) {
+	static constexpr uint32_t LOOKS_PER_PICTURE = 64u;
+	if (waiting_jobs.is_empty()) {
+		return 0;
+	}
+	uint64_t room = 0;
+	{
+		MutexLock lock(pool_mutex);
+		const uint64_t used = get_used_bytes();
+		room = _get_limit_bytes() > used ? _get_limit_bytes() - used : 0u;
+	}
+	uint64_t taken_bytes = 0;
+	const uint32_t looks = MIN(waiting_jobs.size(), LOOKS_PER_PICTURE);
+	for (uint32_t i = 0; i < looks && taken_bytes < p_byte_budget; i++) {
+		waiting_at = waiting_at < waiting_jobs.size() ? waiting_at : 0u;
+		AsyncBuildJob *job = waiting_jobs[waiting_at];
+		const uint64_t bytes = job->packed.get_bytes();
+		if (taken_bytes + bytes > room && p_target.is_token_valid(p_target.userdata, job->mesh_rid, job->token)) {
+			waiting_at++;
+			continue;
+		}
+		waiting_jobs.remove_at_unordered(waiting_at);
+		waiting_tokens.erase(job->token);
+		waiting_bytes -= bytes;
+		taken_bytes += bytes;
+		_finish_job(job, p_target);
+	}
+	return taken_bytes;
+}
+
 void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
+	ERR_FAIL_COND(p_target.is_token_valid == nullptr || p_target.commit == nullptr);
 	if (has_nameless.load(std::memory_order_acquire)) {
 		static constexpr uint64_t LONGEST_WAIT_USEC = 100000u;
 		const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
@@ -711,7 +776,8 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 		}
 		has_nameless.store(!nameless_jobs.is_empty(), std::memory_order_release);
 	}
-	if (!has_completed.load(std::memory_order_acquire)) {
+	const bool any_completed = has_completed.load(std::memory_order_acquire);
+	if (!any_completed && waiting_jobs.is_empty()) {
 		return;
 	}
 	static constexpr uint64_t UPLOAD_BYTES_PER_USEC = 512u;
@@ -720,7 +786,10 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 	const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
 	const uint64_t byte_budget = CLAMP((now_usec - last_drain_usec) * UPLOAD_BYTES_PER_USEC, MIN_UPLOAD_BYTES, MAX_UPLOAD_BYTES);
 	last_drain_usec = now_usec;
-	uint64_t batch_bytes = 0;
+	uint64_t batch_bytes = _retry_waiting_jobs(p_target, byte_budget);
+	if (!any_completed) {
+		return;
+	}
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	LocalVector<AsyncBuildJob *> batch;
 	{
@@ -752,24 +821,9 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 		AsyncBuildJob *job = batch[i];
 		if (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
 			wtp->wait_for_task_completion(job->task_id);
+			job->task_id = WorkerThreadPool::INVALID_TASK_ID;
 		}
-		if (job->built && p_target.is_token_valid && p_target.commit && p_target.is_token_valid(p_target.userdata, job->mesh_rid, job->token)) {
-			uint32_t offset = 0;
-			uint32_t count = 0;
-			bool committed = false;
-			{
-				MutexLock lock(pool_mutex);
-				committed = _commit_job_locked(*job, offset, count);
-			}
-			if (committed && !p_target.commit(p_target.userdata, job->mesh_rid, job->token, offset, count)) {
-				unregister_surface(offset, count);
-			} else if (!committed) {
-				p_target.commit(p_target.userdata, job->mesh_rid, job->token, 0, 0);
-			}
-		} else if (!job->built && p_target.commit) {
-			p_target.commit(p_target.userdata, job->mesh_rid, job->token, 0, 0);
-		}
-		memdelete(job);
+		_finish_job(job, p_target);
 	}
 }
 

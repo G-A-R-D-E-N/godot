@@ -646,6 +646,7 @@ public:
 		const Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		return s && s->visbuf_meshlet_count == 0 && s->visbuf_meshlet_offset != 0;
 	}
+	static bool mesh_surface_waits_for_cluster_room(void *p_surface);
 	static void drain_visbuf_completed_builds();
 	_FORCE_INLINE_ uint32_t mesh_surface_get_vertices_drawn_count(void *p_surface) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);

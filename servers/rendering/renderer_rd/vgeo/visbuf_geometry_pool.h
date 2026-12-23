@@ -33,6 +33,7 @@
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
 #include "core/templates/hash_map.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -125,7 +126,7 @@ class VisbufGeometryPool {
 	HashMap<uint32_t, SurfaceRange> surface_ranges;
 	LocalVector<PendingUpload> pending_uploads;
 	uint64_t last_drain_usec = 0;
-	uint32_t refused_surfaces = 0;
+	uint32_t dropped_surfaces = 0;
 
 	uint32_t gpu_vertex_capacity = 0;
 	uint32_t gpu_tri_byte_capacity = 0;
@@ -142,6 +143,10 @@ class VisbufGeometryPool {
 	LocalVector<AsyncBuildJob *> in_flight_jobs;
 	LocalVector<AsyncBuildJob *> completed_jobs;
 	LocalVector<AsyncBuildJob *> nameless_jobs;
+	LocalVector<AsyncBuildJob *> waiting_jobs;
+	HashSet<uint32_t> waiting_tokens;
+	uint64_t waiting_bytes = 0;
+	uint32_t waiting_at = 0;
 	std::atomic<bool> has_nameless = { false };
 	VisbufTreePack *tree_pack = nullptr;
 	std::atomic<bool> uploads_dirty = { false };
@@ -159,6 +164,7 @@ class VisbufGeometryPool {
 	static Mutex singleton_mutex;
 	static VisbufGeometryPool *singleton;
 
+	static uint64_t _get_limit_bytes();
 	bool _commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
 	static void _pack_surface(AsyncBuildJob &p_job);
 	static void _async_build_worker(void *p_userdata);
@@ -171,6 +177,12 @@ public:
 		bool (*is_token_valid)(void *p_userdata, RID p_mesh, uint32_t p_token) = nullptr;
 		bool (*commit)(void *p_userdata, RID p_mesh, uint32_t p_token, uint32_t p_offset, uint32_t p_count) = nullptr;
 	};
+
+private:
+	void _finish_job(AsyncBuildJob *p_job, const CommitTarget &p_target);
+	uint64_t _retry_waiting_jobs(const CommitTarget &p_target, uint64_t p_byte_budget);
+
+public:
 
 	static bool ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t p_needed, uint32_t p_elem_size, uint32_t p_start_cap);
 	static VisbufGeometryPool *get_singleton();
@@ -193,7 +205,8 @@ public:
 	RID get_meshlet_buffer() const { return meshlet_buffer; }
 	uint32_t get_meshlet_count() const { return meshlet_ranges.get_used(); }
 	uint32_t get_surface_count() const { return surface_ranges.size(); }
-	uint32_t get_refused_surface_count() const { return refused_surfaces; }
+	uint32_t get_refused_surface_count() const { return waiting_jobs.size() + dropped_surfaces; }
+	bool waits_for_room(uint32_t p_token) const { return waiting_tokens.has(p_token); }
 	uint32_t get_hole_count() const { return vertex_ranges.get_hole_count(); }
 	uint64_t get_dag_build_usec() const { return dag_build_usec.load(std::memory_order_relaxed); }
 	uint64_t get_dag_full_detail_clusters() const { return dag_full_detail_clusters.load(std::memory_order_relaxed); }
