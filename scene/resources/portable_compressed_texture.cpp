@@ -123,7 +123,7 @@ void PortableCompressedTexture2D::_set_data(const Vector<uint8_t> &p_data) {
 			const int max_size = GLOBAL_GET_CACHED(int, "rendering/textures/portable_compressed/max_size");
 			uint32_t skipped_mipmaps = 0;
 			if (max_size > 0) {
-				while (skipped_mipmaps + 1 < mipmap_count && (MAX(int(size.width), int(size.height)) >> skipped_mipmaps) > max_size && ((int(size.width) >> (skipped_mipmaps + 1)) & 3) == 0 && ((int(size.height) >> (skipped_mipmaps + 1)) & 3) == 0) {
+				while (skipped_mipmaps + 1 < mipmap_count && (MAX(int(size.width), int(size.height)) >> skipped_mipmaps) > max_size && (MIN(int(size.width), int(size.height)) >> (skipped_mipmaps + 1)) >= 4 && ((int(size.width) >> (skipped_mipmaps + 1)) & 3) == 0 && ((int(size.height) >> (skipped_mipmaps + 1)) & 3) == 0) {
 					skipped_mipmaps++;
 				}
 			}
