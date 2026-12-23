@@ -604,7 +604,7 @@ void main() {
 			shaded = mix(shaded, fog_col, min(fog_amt, 1.0));
 		}
 	}
-	imageStore(out_color, pixel, vec4(shaded, 1.0));
+	imageStore(out_color, pixel, vec4(shaded, (params.output_flags & 16u) != 0u ? 0.0 : 1.0));
 
 	if ((params.output_flags & 1u) != 0u) {
 		vec3 view_nrm = normalize(mat3(resolve_frame.view_matrix) * world_normal);

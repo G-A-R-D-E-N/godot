@@ -257,7 +257,7 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 	return visbuf_ran;
 }
 
-void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture) {
+void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular) {
 	RD::get_singleton()->draw_list_begin(p_opaque_fb, r_draw_flags, p_clear, 0.0f, 0u, p_render_data->render_region);
 	RD::get_singleton()->draw_list_end();
 	r_draw_flags = RD::DRAW_DEFAULT_ALL;
@@ -287,5 +287,5 @@ void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data
 		fog_pr[2] = environment_get_fog_depth_end(env);
 		fog_pr[3] = (environment_get_fog_mode(env) == RSE::ENV_FOG_MODE_DEPTH) ? environment_get_fog_depth_curve(env) : -1.0f;
 	}
-	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), nr_tex, vel_tex, sh_buf, p_radiance_texture, fog_cd, fog_pr);
+	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), nr_tex, vel_tex, sh_buf, p_radiance_texture, fog_cd, fog_pr, p_separate_specular);
 }

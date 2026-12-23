@@ -323,6 +323,9 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	} else {
 		alb_tex = dummy_rgba8_tex;
 	}
+	if (p_targets.separate_specular) {
+		output_flags |= 16u;
+	}
 	if (nr_tex.is_null() || vel_tex.is_null() || alb_tex.is_null()) {
 		return;
 	}
@@ -714,7 +717,7 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	return true;
 }
 
-void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, const float p_fog_color_density[4], const float p_fog_params[4]) {
+void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, const float p_fog_color_density[4], const float p_fog_params[4], bool p_separate_specular) {
 	if (!singleton || !singleton->live_depth_ready || p_color_texture.is_null()) {
 		return;
 	}
@@ -801,6 +804,7 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 	targets.color_texture = p_color_texture;
 	targets.normal_roughness_texture = p_normal_roughness_texture;
 	targets.velocity_texture = p_velocity_texture;
+	targets.separate_specular = p_separate_specular;
 
 	RD *rd = RD::get_singleton();
 	rd->draw_command_begin_label("VGeo VisBuf Live Resolve");
