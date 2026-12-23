@@ -63,12 +63,7 @@ struct FlatSortEntryComparator {
 };
 
 template <typename TElement>
-static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_size, LocalVector<FlatSortEntry<TElement>> &p_scratch, bool p_depth_last = false) {
-	if (p_size <= 1) {
-		return;
-	}
-	p_scratch.resize(p_size);
-	FlatSortEntry<TElement> *dst = p_scratch.ptr();
+static _FORCE_INLINE_ void fill_flat_sort_entries(TElement *const *p_elements, uint32_t p_size, FlatSortEntry<TElement> *dst, bool p_depth_last) {
 	for (uint32_t i = 0; i < p_size; i++) {
 		TElement *e = p_elements[i];
 		const auto *inst = e->owner;
@@ -89,11 +84,122 @@ static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_si
 		dst[i].owner = reinterpret_cast<uintptr_t>(inst);
 		dst[i].elem = e;
 	}
+}
+
+template <typename TElement>
+static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_size, LocalVector<FlatSortEntry<TElement>> &p_scratch, bool p_depth_last = false) {
+	if (p_size <= 1) {
+		return;
+	}
+	p_scratch.resize(p_size);
+	FlatSortEntry<TElement> *dst = p_scratch.ptr();
+	fill_flat_sort_entries(p_elements, p_size, dst, p_depth_last);
 	SortArray<FlatSortEntry<TElement>, FlatSortEntryComparator<TElement>> sorter;
 	sorter.sort(dst, p_size);
 	for (uint32_t i = 0; i < p_size; i++) {
 		p_elements[i] = dst[i].elem;
 	}
+}
+
+struct LastOrder {
+	LocalVector<uint32_t> slots;
+	LocalVector<uint32_t> kept;
+	LocalVector<uint32_t> moved;
+	uint32_t count = 0;
+	uint64_t total = 0;
+	uint64_t total_moved = 0;
+	uint64_t full_sorts = 0;
+};
+
+template <typename TElement>
+struct FlatSortIndexComparator {
+	const FlatSortEntry<TElement> *entries = nullptr;
+	_FORCE_INLINE_ bool operator()(uint32_t p_a, uint32_t p_b) const {
+		return FlatSortEntryComparator<TElement>()(entries[p_a], entries[p_b]);
+	}
+};
+
+template <typename TElement>
+static void sort_by_key_from_last_order(TElement **p_elements, uint32_t p_size, LocalVector<FlatSortEntry<TElement>> &p_scratch, LastOrder &r_order, bool p_depth_last) {
+	static constexpr uint32_t NONE = UINT32_MAX;
+	p_scratch.resize(p_size);
+	FlatSortEntry<TElement> *entries = p_scratch.ptr();
+	fill_flat_sort_entries(p_elements, p_size, entries, p_depth_last);
+
+	const uint32_t slot_count = r_order.count;
+	r_order.slots.resize(slot_count);
+	r_order.kept.resize(p_size);
+	r_order.moved.resize(p_size);
+	uint32_t *slots = r_order.slots.ptr();
+	uint32_t *kept = r_order.kept.ptr();
+	uint32_t *moved = r_order.moved.ptr();
+	uint32_t kept_count = 0;
+	uint32_t moved_count = 0;
+	if (slot_count > 0) {
+		memset(slots, 0xFF, sizeof(uint32_t) * slot_count);
+	}
+	for (uint32_t i = 0; i < p_size; i++) {
+		const uint32_t position = entries[i].elem->sorted_position;
+		if (position < slot_count && slots[position] == NONE) {
+			slots[position] = i;
+		} else {
+			moved[moved_count++] = i;
+		}
+	}
+
+	FlatSortIndexComparator<TElement> before;
+	before.entries = entries;
+	for (uint32_t s = 0; s < slot_count; s++) {
+		const uint32_t i = slots[s];
+		if (i == NONE) {
+			continue;
+		}
+		if (kept_count == 0 || before(kept[kept_count - 1], i)) {
+			kept[kept_count++] = i;
+		} else if (kept_count == 1 || before(kept[kept_count - 2], i)) {
+			moved[moved_count++] = kept[kept_count - 1];
+			kept[kept_count - 1] = i;
+		} else {
+			moved[moved_count++] = i;
+		}
+	}
+
+	r_order.count = p_size;
+	r_order.total += p_size;
+	r_order.total_moved += moved_count;
+	if (moved_count > p_size / 4) {
+		r_order.full_sorts++;
+		SortArray<FlatSortEntry<TElement>, FlatSortEntryComparator<TElement>> sorter;
+		sorter.sort(entries, p_size);
+		for (uint32_t i = 0; i < p_size; i++) {
+			p_elements[i] = entries[i].elem;
+			p_elements[i]->sorted_position = i;
+		}
+		return;
+	}
+
+	SortArray<uint32_t, FlatSortIndexComparator<TElement>> sorter;
+	sorter.compare = before;
+	sorter.sort(moved, moved_count);
+	uint32_t k = 0;
+	uint32_t m = 0;
+	for (uint32_t i = 0; i < p_size; i++) {
+		const bool take_moved = k == kept_count || (m < moved_count && before(moved[m], kept[k]));
+		TElement *e = entries[take_moved ? moved[m++] : kept[k++]].elem;
+		p_elements[i] = e;
+		e->sorted_position = i;
+	}
+}
+
+template <typename TElement>
+static uint32_t count_out_of_order(TElement *const *p_elements, uint32_t p_size, LocalVector<FlatSortEntry<TElement>> &p_scratch, bool p_depth_last) {
+	p_scratch.resize(p_size);
+	fill_flat_sort_entries(p_elements, p_size, p_scratch.ptr(), p_depth_last);
+	uint32_t wrong = 0;
+	for (uint32_t i = 1; i < p_size; i++) {
+		wrong += FlatSortEntryComparator<TElement>()(p_scratch[i], p_scratch[i - 1]);
+	}
+	return wrong;
 }
 
 template <typename TElement>

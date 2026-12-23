@@ -2685,7 +2685,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi || using_ddgi, using_motion_pass);
 	grfc_t_list = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 	const bool merge_across_depth = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
-	render_list[RENDER_LIST_OPAQUE].sort_by_key(merge_across_depth);
+	if (GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/sort_from_last_order")) {
+		render_list[RENDER_LIST_OPAQUE].sort_by_key_from_last_order(merge_across_depth);
+	} else {
+		render_list[RENDER_LIST_OPAQUE].sort_by_key(merge_across_depth);
+	}
 	render_list[RENDER_LIST_MOTION].sort_by_key(merge_across_depth);
 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
 	grfc_t_sort = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;

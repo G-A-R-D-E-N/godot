@@ -677,6 +677,7 @@ private:
 		bool uses_lightmap_specular = false;
 		uint8_t surface_format_hash = 0;
 		uint32_t color_pass_inclusion_mask = 0;
+		uint32_t sorted_position = UINT32_MAX;
 
 		struct FastVertexCache {
 			const void *surface = nullptr;
@@ -902,6 +903,10 @@ private:
 		void sort_by_key(bool p_depth_last = false) {
 			RendererForwardClusteredFastPath::sort_by_key_flat(elements.ptr(), elements.size(), sort_scratch, p_depth_last);
 		}
+
+		RendererForwardClusteredFastPath::LastOrder last_order;
+
+		void sort_by_key_from_last_order(bool p_depth_last);
 
 		void sort_by_key_range(uint32_t p_from, uint32_t p_size) {
 			RendererForwardClusteredFastPath::sort_by_key_flat(elements.ptr() + p_from, p_size, sort_scratch);

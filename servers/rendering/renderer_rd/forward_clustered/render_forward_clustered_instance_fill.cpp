@@ -57,6 +57,29 @@ void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_r
 	}
 }
 
+void RenderForwardClustered::RenderList::sort_by_key_from_last_order(bool p_depth_last) {
+	static const bool check = !OS::get_singleton()->get_environment("GARDEN_SORT_CHECK").is_empty();
+	if (unlikely(check)) {
+		static uint64_t lists = 0;
+		static uint64_t wrong = 0;
+		uint64_t before = 0;
+		uint64_t after = 0;
+		for (const GeometryInstanceSurfaceDataCache *surface : elements) {
+			before += uint64_t(hash_murmur3_one_64(uint64_t(surface)));
+		}
+		RendererForwardClusteredFastPath::sort_by_key_from_last_order(elements.ptr(), elements.size(), sort_scratch, last_order, p_depth_last);
+		for (const GeometryInstanceSurfaceDataCache *surface : elements) {
+			after += uint64_t(hash_murmur3_one_64(uint64_t(surface)));
+		}
+		wrong += RendererForwardClusteredFastPath::count_out_of_order(elements.ptr(), elements.size(), sort_scratch, p_depth_last) + (before != after);
+		if (++lists % 1000 == 0) {
+			print_line(vformat("[GARDEN_SORT_CHECK] lists=%d wrong=%d surfaces=%d moved=%d full_sorts=%d", (int64_t)lists, (int64_t)wrong, (int64_t)last_order.total, (int64_t)last_order.total_moved, (int64_t)last_order.full_sorts));
+		}
+		return;
+	}
+	RendererForwardClusteredFastPath::sort_by_key_from_last_order(elements.ptr(), elements.size(), sort_scratch, last_order, p_depth_last);
+}
+
 template <typename TInst, typename TData>
 static _FORCE_INLINE_ void _store_instance_transforms(const TInst *p_inst, TData &r_data) {
 	if (likely(p_inst->store_transform_cache)) {
