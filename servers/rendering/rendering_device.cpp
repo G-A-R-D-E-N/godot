@@ -8298,7 +8298,7 @@ void RenderingDevice::_free_internal(RID p_id) {
 		storage_buffer_owner.free(p_id);
 	} else if (uniform_set_owner.owns(p_id)) {
 		UniformSet *uniform_set = uniform_set_owner.get_or_null(p_id);
-		frames[frame].uniform_sets_to_dispose_of.push_back(*uniform_set);
+		frames[frame].uniform_sets_to_dispose_of.push_back(uniform_set->driver_id);
 		_invalidate_cached_uniform_set(p_id);
 		uniform_set_owner.free(p_id);
 
@@ -8423,10 +8423,7 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 		UniformSet *new_us = uniform_set_owner.get_or_null(new_us_rid);
 		ERR_CONTINUE(!new_us);
 
-		// Create a temporary UniformSet with only the driver_id so it gets freed.
-		UniformSet old_us_for_disposal;
-		old_us_for_disposal.driver_id = us->driver_id;
-		frames[frame].uniform_sets_to_dispose_of.push_back(old_us_for_disposal);
+		frames[frame].uniform_sets_to_dispose_of.push_back(us->driver_id);
 
 		// Copy new data in.
 		us->driver_id = new_us->driver_id;
@@ -8768,9 +8765,7 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 
 	// Uniform sets.
 	while (frames[p_frame].uniform_sets_to_dispose_of.front()) {
-		UniformSet *uniform_set = &frames[p_frame].uniform_sets_to_dispose_of.front()->get();
-
-		driver->uniform_set_free(uniform_set->driver_id);
+		driver->uniform_set_free(frames[p_frame].uniform_sets_to_dispose_of.front()->get());
 
 		frames[p_frame].uniform_sets_to_dispose_of.pop_front();
 	}

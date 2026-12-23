@@ -35,6 +35,7 @@
 #include "core/config/project_settings.h"
 #include "core/io/resource_loader.h"
 #include "core/math/projection.h"
+#include "core/os/os.h"
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/forward_clustered/scene_shader_forward_clustered.h"
 #include "servers/rendering/renderer_rd/forward_mobile/scene_shader_forward_mobile.h"
@@ -852,8 +853,45 @@ void MaterialStorage::MaterialData::update_uniform_buffer(const HashMap<StringNa
 	}
 }
 
+MaterialStorage::SetLog MaterialStorage::set_log;
+
+void MaterialStorage::SetLog::add(uint64_t p_content) {
+	MutexLock lock(mutex);
+	uint32_t &count = live[p_content];
+	made++;
+	live_sets++;
+	same += count > 0;
+	count++;
+}
+
+void MaterialStorage::SetLog::remove(uint64_t p_content) {
+	MutexLock lock(mutex);
+	HashMap<uint64_t, uint32_t>::Iterator E = live.find(p_content);
+	if (E && --E->value == 0) {
+		live.remove(E);
+	}
+	live_sets--;
+}
+
+void MaterialStorage::SetLog::print() {
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	if (now - last_print < 1000000) {
+		return;
+	}
+	last_print = now;
+	MutexLock lock(mutex);
+	if (updates > 0) {
+		print_line(vformat("[GARDEN_MATERIAL_SETS] updates=%d ms=%.2f sets_made=%d same_as_a_living_one=%d | living=%d different=%d", updates, (double)usec * 0.001, made, same, live_sets, live.size()));
+	}
+	updates = made = same = 0;
+	usec = 0;
+}
+
 MaterialStorage::MaterialData::~MaterialData() {
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	if (content != 0) {
+		set_log.remove(content);
+	}
 
 	if (global_buffer_E) {
 		//unregister global buffers
@@ -1282,6 +1320,21 @@ bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<
 	}
 
 	uniform_set = RD::get_singleton()->uniform_set_create(uniforms, p_shader, p_shader_uniform_set);
+
+	if (unlikely(set_log.enabled)) {
+		if (content != 0) {
+			set_log.remove(content);
+		}
+		const Vector<uint8_t> &ubo = ubo_data[p_use_linear_color];
+		uint32_t parts[2] = { 1, 2 };
+		for (uint32_t &part : parts) {
+			part = hash_murmur3_one_64(p_shader.get_id(), part);
+			part = hash_murmur3_buffer(ubo.ptr(), ubo.size(), part);
+			part = hash_murmur3_buffer(texture_cache.ptr(), texture_cache.size() * sizeof(RID), part);
+		}
+		content = (uint64_t(parts[0]) << 32) | parts[1] | 1;
+		set_log.add(content);
+	}
 
 	RD::get_singleton()->uniform_set_set_invalidation_callback(uniform_set, MaterialStorage::_material_uniform_set_erased, &self);
 
@@ -2533,9 +2586,13 @@ void MaterialStorage::_update_queued_materials() {
 		copy.add(E);
 	}
 
+	static const bool log_sets = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+	set_log.enabled = log_sets;
+	const uint64_t begin_usec = log_sets ? OS::get_singleton()->get_ticks_usec() : 0;
 	while (SelfList<Material> *E = copy.first()) {
 		Material *material = E->self();
 		copy.remove(E);
+		set_log.updates++;
 		bool uniforms_changed = false;
 
 		if (material->data) {
@@ -2548,6 +2605,10 @@ void MaterialStorage::_update_queued_materials() {
 			//some implementations such as 3D renderer cache the material uniform set, so update is required
 			material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
 		}
+	}
+	if (log_sets) {
+		set_log.usec += OS::get_singleton()->get_ticks_usec() - begin_usec;
+		set_log.print();
 	}
 }
 

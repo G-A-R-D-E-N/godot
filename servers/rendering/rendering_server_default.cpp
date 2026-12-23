@@ -274,7 +274,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 			times.last_draw_end = gd_t6;
 			times.frames++;
 			if (gd_t6 - times.last_print >= 1000000) {
-				static const char *names[RenderFrameTimes::PART_MAX] = { "between", "begin", "scene_update", "canvas_probes", "visibility", "cull_setup", "cull", "meshes", "shadow_lists", "render_scene", "viewports", "canvas_end", "end_frame", "post" };
+				static const char *names[RenderFrameTimes::PART_MAX] = { "between", "begin", "scene_update", "canvas_probes", "visibility", "cull_setup", "cull", "meshes", "shadow_lists", "render_scene", "canvas", "to_screen", "viewports", "canvas_end", "end_frame", "post" };
 				String line = vformat("[GARDEN_FRAME_TIMES] frames=%d", (int64_t)times.frames);
 				for (int i = 0; i < RenderFrameTimes::PART_MAX; i++) {
 					line += vformat(" %s=%.3f", names[i], (double)times.usec[i] * 0.001 / (double)times.frames);

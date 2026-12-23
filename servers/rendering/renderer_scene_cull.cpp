@@ -2095,6 +2095,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 
 	pair.pair();
 	if (unlikely(update_times)) {
+		update_times->pair_end = OS::get_singleton()->get_ticks_usec();
 		for (const SelfList<InstancePair> *E = p_instance->pairs.first(); E; E = E->next()) {
 			update_times->pairs++;
 		}
@@ -4823,12 +4824,17 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 			kind = KIND_PARTICLES;
 		}
 		KindTimes &k = s_kinds[kind];
+		static HashMap<RID, uint32_t> s_meshes;
+		if (kind == KIND_MESH || kind == KIND_SKINNED || kind == KIND_MULTIMESH) {
+			const RID mesh = kind == KIND_MULTIMESH ? RSG::mesh_storage->multimesh_get_mesh(p_instance->base) : p_instance->base;
+			s_meshes[mesh]++;
+		}
 		k.n++;
 		if (parts.pair_begin != 0) {
 			k.moved++;
 			k.head += parts.tree_begin - t2;
 			k.tree += parts.pair_begin - parts.tree_begin;
-			k.pair += t3 - parts.pair_begin;
+			k.pair += parts.pair_end - parts.pair_begin;
 			k.pairs += parts.pairs;
 			k.wrong += parts.pairs != parts.found;
 		} else {
@@ -4843,6 +4849,19 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 				s_kinds[i] = KindTimes();
 			}
 			print_line(vformat("[GARDEN_DIRTY_KIND] ms per second%s", kinds));
+			String names;
+			for (int i = 0; i < 6 && !s_meshes.is_empty(); i++) {
+				HashMap<RID, uint32_t>::Iterator most = s_meshes.begin();
+				for (HashMap<RID, uint32_t>::Iterator E = s_meshes.begin(); E; ++E) {
+					if (E->value > most->value) {
+						most = E;
+					}
+				}
+				names += vformat(" | %d %s", most->value, RSG::mesh_storage->mesh_get_path(most->key));
+				s_meshes.remove(most);
+			}
+			s_meshes.clear();
+			print_line("[GARDEN_DIRTY_MESH]" + names);
 			print_line(vformat("[GARDEN_DIRTY_SPLIT] win_ms=%.0f n=%d aabb=%.2fms deps=%.2fms upd=%.2fms",
 					(double)(t3 - s_win) * 0.001, (int)s_n, (double)s_aabb * 0.001, (double)s_deps * 0.001, (double)s_upd * 0.001));
 			s_win = t3;
@@ -5023,7 +5042,11 @@ bool RendererSceneCull::free(RID p_rid) {
 		}();
 		const uint64_t fd0 = unlikely(diag_free) ? OS::get_singleton()->get_ticks_usec() : 0;
 		uint32_t fd_cnt = 0;
-		while (_instance_update_list.first()) {
+		const bool update_all = GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/update_all_on_free");
+		while (!update_all && !instance->visibility_dependencies.is_empty()) {
+			instance_set_visibility_parent((*instance->visibility_dependencies.begin())->self, RID());
+		}
+		while (update_all && _instance_update_list.first()) {
 			_update_dirty_instance(_instance_update_list.first()->self());
 			fd_cnt++;
 		}

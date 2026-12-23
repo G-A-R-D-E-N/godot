@@ -438,6 +438,7 @@ public:
 	struct UpdateTimes {
 		uint64_t tree_begin = 0;
 		uint64_t pair_begin = 0;
+		uint64_t pair_end = 0;
 		uint32_t pairs = 0;
 		uint32_t found = 0;
 	};
@@ -942,7 +943,8 @@ public:
 					}
 					E = next;
 				}
-				for (Instance *other_instance : *candidates) {
+				for (uint32_t i = candidates->size(); i > 0; i--) {
+					Instance *other_instance = (*candidates)[i - 1];
 					if (other_instance->pair_check == pair_pass) {
 						_instance_pair(instance, other_instance);
 						InstancePair *pair = pair_allocator->alloc();

@@ -3804,10 +3804,13 @@
 			If [code]true[/code], the thread that renders the scene takes part in threaded culling instead of only waiting for the worker threads. Culling then also finishes while all worker threads are busy with other tasks, such as loading.
 		</member>
 		<member name="rendering/limits/spatial_indexer/keep_unchanged_pairs" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], an object that moves keeps its links to the lights and volumes it still touches, and only links that begin or end are changed. The result is the same as rebuilding all links on every move, which is the default.
+			If [code]true[/code], an object that moves keeps its links to the lights and volumes it still touches, and only links that begin or end are changed. The links are the same as after rebuilding all of them on every move, which is the default. Only their order can differ, which matters when an object touches more probes, decals or voxel GI volumes than the renderer can use.
 		</member>
 		<member name="rendering/limits/spatial_indexer/threaded_cull_minimum_instances" type="int" setter="" getter="" default="1000">
 			The minimum number of instances that must be present in a scene to enable culling computations on multiple threads. If a scene has fewer instances than this number, culling is done on a single thread.
+		</member>
+		<member name="rendering/limits/spatial_indexer/update_all_on_free" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], freeing one object first updates every object that waits for an update, all at once. If [code]false[/code], the others wait for the next frame, where new objects are spread over several frames. This avoids long frames when many objects are added and removed at the same time.
 		</member>
 		<member name="rendering/limits/spatial_indexer/update_iterations_per_frame" type="int" setter="" getter="" default="10">
 		</member>
