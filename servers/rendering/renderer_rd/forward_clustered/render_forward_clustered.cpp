@@ -1094,6 +1094,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	RenderList *rl = &render_list[p_render_list];
 	_update_dirty_geometry_instances();
 	const uint64_t visbuf_epoch = visbuf_live ? RendererRD::VisbufPass::get_live_material_epoch() : 0;
+	const bool notes_normal_draws = visbuf_live && unlikely(RendererRD::VisbufPass::is_stats_enabled()) && OS::get_singleton()->get_ticks_usec() - normal_draw_notes.printed_usec >= 1000000u;
 
 	if (!p_append) {
 		rl->clear();
@@ -1285,6 +1286,10 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				}
 			}
 
+			if (unlikely(notes_normal_draws)) {
+				_note_normal_draw(inst, surf, vb_inst_ok, (surf->flags & (VB_SKIP | (p_using_motion_pass ? GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR : 0u))) == 0);
+			}
+
 			// LOD
 			if (need_lod && mesh_storage->mesh_surface_has_lod(surf->surface)) {
 				if (lod_distance < 0.0f) {
@@ -1388,6 +1393,13 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 			surf = surf->next;
 		}
+	}
+
+	if (visbuf_live) {
+		normal_draw_notes.frames++;
+	}
+	if (unlikely(notes_normal_draws)) {
+		_print_normal_draw_notes();
 	}
 
 	if (p_render_list == RENDER_LIST_OPAQUE && lightmap_captures_used) {
@@ -4071,6 +4083,8 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	uint32_t render_list_from = render_list[RENDER_LIST_SECONDARY].elements.size();
 	_fill_render_list(RENDER_LIST_SECONDARY, &render_data, pass_mode, false, false, false, true, p_shadow_fade);
 	uint32_t render_list_size = render_list[RENDER_LIST_SECONDARY].elements.size() - render_list_from;
+	normal_draw_notes.shadow_lists++;
+	normal_draw_notes.shadow_surfaces += render_list_size;
 	render_list[RENDER_LIST_SECONDARY].sort_by_shadow_key_range(render_list_from, render_list_size);
 	_fill_instance_data(RENDER_LIST_SECONDARY, p_render_info ? p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW] : (int *)nullptr, render_list_from, render_list_size, false, true);
 

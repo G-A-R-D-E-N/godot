@@ -212,6 +212,63 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(GeometryInstanceForwardC
 	return submitted;
 }
 
+void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClustered *p_inst, const GeometryInstanceSurfaceDataCache *p_surf, bool p_instance_fits, bool p_flags_fit) {
+	using Table = RendererRD::VisbufMaterialTable;
+	const RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	const SceneShaderForwardClustered::ShaderData *shader = p_surf->shader;
+	String reason;
+	uint32_t offset = 0;
+	uint32_t count = 0;
+	if (p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) {
+		reason = "see_through";
+	} else if (!p_inst->mesh_instance.is_null()) {
+		reason = "skinned";
+	} else if (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES) {
+		reason = "particles";
+	} else if (!p_instance_fits) {
+		reason = "fading_or_moving";
+	} else if (!p_flags_fit) {
+		reason = "screen_effect";
+	} else if (p_surf->material == nullptr || shader == nullptr || !shader->visbuf_eligible) {
+		reason = "shader";
+	} else if (p_surf->drawn_in_passes) {
+		reason = "own_passes";
+	} else if (!mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, offset, count)) {
+		reason = mesh_storage->mesh_surface_waits_for_visbuf_meshlets(p_surf->surface) ? "tree_waiting" : "no_tree";
+	} else if (p_surf->material->visbuf_mat_id == UINT32_MAX) {
+		const uint32_t state = RendererRD::VisbufPass::get_live_material_state(p_surf->material->get_self(), shader->uses_vertex, shader->uses_alpha_clip || shader->uses_discard);
+		reason = "material_" + itos(int64_t(state) - int64_t(Table::STATE_MATERIAL_REFUSED));
+	} else {
+		reason = "no_room";
+	}
+	normal_draw_notes.surfaces++;
+	normal_draw_notes.reasons[reason]++;
+	normal_draw_notes.shaders[reason + ":" + (shader ? shader->path.get_file() : String())]++;
+}
+
+void RenderForwardClustered::_print_normal_draw_notes() {
+	String text = vformat("[GARDEN_VGEO_NORMAL_WAY] clusters=%d normal=%d opaque_list=%d see_through_list=%d", visbuf_submitted_surfaces.size(), normal_draw_notes.surfaces, render_list[RENDER_LIST_OPAQUE].elements.size(), render_list[RENDER_LIST_ALPHA].elements.size());
+	for (const KeyValue<String, uint32_t> &entry : normal_draw_notes.reasons) {
+		text += vformat(" %s=%d", entry.key, entry.value);
+	}
+	text += vformat(" | since the last line: pictures=%d shadow_lists=%d shadow_surfaces=%d | most", normal_draw_notes.frames, normal_draw_notes.shadow_lists, normal_draw_notes.shadow_surfaces);
+	for (int i = 0; i < 6 && !normal_draw_notes.shaders.is_empty(); i++) {
+		String most;
+		uint32_t most_count = 0;
+		for (const KeyValue<String, uint32_t> &entry : normal_draw_notes.shaders) {
+			if (entry.value > most_count) {
+				most = entry.key;
+				most_count = entry.value;
+			}
+		}
+		text += vformat(" %s=%d", most, most_count);
+		normal_draw_notes.shaders.erase(most);
+	}
+	print_line(text);
+	normal_draw_notes = NormalDrawNotes();
+	normal_draw_notes.printed_usec = OS::get_singleton()->get_ticks_usec();
+}
+
 PackedInt32Array RenderForwardClustered::mesh_surfaces_get_cluster_states(const TypedArray<RID> &p_meshes, const PackedInt32Array &p_surfaces, const TypedArray<RID> &p_materials) {
 	using Table = RendererRD::VisbufMaterialTable;
 	PackedInt32Array states;

@@ -158,6 +158,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	if (GLOBAL_GET_CACHED(bool, "rendering/reflections/horizon_geometric")) {
 		output_flags |= 64u;
 	}
+	output_flags |= CLAMP(GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_debug_view"), 0u, 3u) << 8u;
 	RID water_mask = live_water_mask;
 	if (water_mask.is_valid()) {
 		output_flags |= 128u;

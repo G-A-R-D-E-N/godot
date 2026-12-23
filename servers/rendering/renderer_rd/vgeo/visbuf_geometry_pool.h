@@ -186,6 +186,7 @@ public:
 	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count);
 	bool flush_uploads();
 	void cleanup();
+	String describe_open_jobs();
 
 	RID get_vertex_buffer() const { return vertex_buffer; }
 	RID get_triangle_buffer() const { return triangle_buffer; }

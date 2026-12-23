@@ -542,6 +542,23 @@ vec4 scene_haze(vec2 p_screen_uv, vec3 p_world_pos, vec3 p_ray, float p_distance
 	return haze;
 }
 
+vec3 debug_view_color(uint p_view, VisbufClusterRef p_cluster, MeshletDesc p_meshlet, uint p_triangle) {
+	if (p_view == 3u) {
+		if (p_meshlet.lod_error <= 0.0) {
+			return vec3(0.05, 0.8, 0.1);
+		}
+		float coarseness = p_meshlet.parent_error > 1e20 ? 1.0 : clamp((log2(p_meshlet.lod_error / max(p_meshlet.surface_sphere.w, 1e-4)) + 13.0) * 0.1, 0.2, 0.8);
+		return coarseness < 0.5 ? mix(vec3(0.05, 0.8, 0.1), vec3(0.9, 0.8, 0.05), coarseness * 2.0) : mix(vec3(0.9, 0.8, 0.05), vec3(0.9, 0.05, 0.05), coarseness * 2.0 - 1.0);
+	}
+	uint number = p_cluster.meshlet_index * 747796405u + p_cluster.placement_index * 2891336453u + (p_view == 2u ? p_triangle * 1597334677u : 0u);
+	number = ((number >> 16u) ^ number) * 73244475u;
+	number = ((number >> 16u) ^ number) * 73244475u;
+	number = (number >> 16u) ^ number;
+	float hue = float(number & 1023u) * (6.0 / 1024.0);
+	vec3 color = clamp(abs(mod(vec3(hue, hue + 4.0, hue + 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+	return mix(vec3(1.0), color, 0.55 + 0.4 * float((number >> 10u) & 255u) / 255.0) * (0.35 + 0.55 * float((number >> 18u) & 255u) / 255.0);
+}
+
 void main() {
 	uint lx = gl_LocalInvocationID.x;
 	uint ly = gl_LocalInvocationID.y;
@@ -794,10 +811,23 @@ void main() {
 	surface.compat_f0 = compat_f0;
 	surface.specular_adds = specular_adds;
 	surface.no_sky_mirror = no_sky_mirror;
+	uint debug_view = (params.output_flags >> 8u) & 3u;
+	if (debug_view != 0u) {
+		surface.albedo = debug_view_color(debug_view, cref, m, tri_id);
+		surface.normal = geo_normal;
+		surface.roughness = 1.0;
+		surface.filtered_roughness = 1.0;
+		surface.metallic = 0.0;
+		surface.occlusion = 1.0;
+		surface.specular_weight = 0.0;
+	}
 	roughness = surface.filtered_roughness;
 	metallic = surface.metallic;
 	vec3 shaded = shade_pbr_surface(surface, vec2(pixel) + 0.5);
-	vec4 haze = scene_haze((vec2(pixel) + 0.5) * resolve_frame.viewport_params.zw, world_pos, -view_dir, cam_dist);
+	vec4 haze = vec4(0.0, 0.0, 0.0, 1.0);
+	if (debug_view == 0u) {
+		haze = scene_haze((vec2(pixel) + 0.5) * resolve_frame.viewport_params.zw, world_pos, -view_dir, cam_dist);
+	}
 	shaded = shaded * haze.a + haze.rgb;
 	imageStore(out_color, pixel, vec4(shaded, (params.output_flags & 16u) != 0u ? 0.0 : 1.0));
 

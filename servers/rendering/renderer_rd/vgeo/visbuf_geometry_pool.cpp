@@ -51,6 +51,9 @@ struct VisbufGeometryPool::AsyncBuildJob {
 	RID mesh_rid;
 	uint32_t token = 0;
 	uint32_t surface_index = 0;
+	String mesh_path;
+	uint32_t vertex_count = 0;
+	std::atomic<uint64_t> started_usec = { 0u };
 	uint64_t since_usec = 0;
 	const VisbufTreePackEntry *saved_tree = nullptr;
 	RenderingServerTypes::SurfaceData surface;
@@ -167,7 +170,33 @@ VisbufGeometryPool::~VisbufGeometryPool() {
 	}
 }
 
+String VisbufGeometryPool::describe_open_jobs() {
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
+	uint32_t open_jobs = 0;
+	uint64_t longest_usec = 0;
+	const AsyncBuildJob *longest_job = nullptr;
+	MutexLock alock(async_mutex);
+	for (const AsyncBuildJob *job : in_flight_jobs) {
+		if (!wtp || job->task_id == WorkerThreadPool::INVALID_TASK_ID || wtp->is_task_completed(job->task_id)) {
+			continue;
+		}
+		open_jobs++;
+		const uint64_t started_usec = job->started_usec.load(std::memory_order_relaxed);
+		if (started_usec > 0u && now_usec - started_usec >= longest_usec) {
+			longest_usec = now_usec - started_usec;
+			longest_job = job;
+		}
+	}
+	String text = vformat("jobs_open=%d longest_job_ms=%d", open_jobs, longest_usec / 1000u);
+	if (longest_job) {
+		text += vformat(" longest_job='%s' surface=%d vertices=%d", longest_job->mesh_path, longest_job->surface_index, longest_job->vertex_count);
+	}
+	return text;
+}
+
 void VisbufGeometryPool::cleanup() {
+	print_line("[GARDEN_VGEO_JOBS] At the end: " + describe_open_jobs());
 	shutting_down.store(true, std::memory_order_release);
 	LocalVector<AsyncBuildJob *> jobs_to_wait;
 	{
@@ -327,6 +356,30 @@ static bool _collect_valid_indices(const PackedInt32Array &p_idx_arr, uint32_t p
 		r_src_indices.push_back(i2);
 	}
 	return r_src_indices.size() >= 3u;
+}
+
+static bool _keep_visible_triangles(const LocalVector<VisbufResidentVertexGpu> &p_src_verts, LocalVector<uint32_t> &r_src_indices) {
+	auto is_same_point = [](const VisbufResidentVertexGpu &p_a, const VisbufResidentVertexGpu &p_b) {
+		return p_a.px == p_b.px && p_a.py == p_b.py && p_a.pz == p_b.pz;
+	};
+	uint32_t kept = 0;
+	for (uint32_t i = 0; i + 2u < r_src_indices.size(); i += 3u) {
+		const uint32_t corners[3] = { r_src_indices[i], r_src_indices[i + 1u], r_src_indices[i + 2u] };
+		const VisbufResidentVertexGpu &a = p_src_verts[corners[0]];
+		const VisbufResidentVertexGpu &b = p_src_verts[corners[1]];
+		const VisbufResidentVertexGpu &c = p_src_verts[corners[2]];
+		if (!Math::is_finite(a.px + a.py + a.pz + b.px + b.py + b.pz + c.px + c.py + c.pz)) {
+			return false;
+		}
+		if (is_same_point(a, b) || is_same_point(b, c) || is_same_point(a, c)) {
+			continue;
+		}
+		for (uint32_t corner : corners) {
+			r_src_indices[kept++] = corner;
+		}
+	}
+	r_src_indices.resize(kept);
+	return kept >= 3u;
 }
 
 static bool _extract_surface_geometry(const RenderingServerTypes::SurfaceData &p_surface, LocalVector<VisbufResidentVertexGpu> &r_src_verts, LocalVector<uint32_t> &r_src_indices) {
@@ -551,10 +604,15 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 		static const bool lock_open_edges = GLOBAL_GET("rendering/occlusion/visbuf_lock_open_edges");
 		dag_cfg.lock_open_edges = lock_open_edges;
 		const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
+		job->started_usec.store(start_usec, std::memory_order_relaxed);
 		const bool has_geometry = _extract_surface_geometry(job->surface, job->src_verts, job->src_indices);
 		const bool is_saved = has_geometry && job->saved_tree != nullptr && pool->_take_saved_tree(*job);
+		const bool is_buildable = has_geometry && !is_saved && _keep_visible_triangles(job->src_verts, job->src_indices);
+		if (has_geometry && !is_saved && !is_buildable) {
+			print_line(vformat("[GARDEN_VGEO_REFUSED] No cluster tree for surface %d of '%s' (%d vertices): empty or broken positions.", job->surface_index, job->mesh_path, job->src_verts.size()));
+		}
 		job->built = is_saved ||
-				(has_geometry &&
+				(is_buildable &&
 						VisbufClusterDag::build(
 								job->src_verts.ptr(), job->src_verts.size(),
 								job->src_indices.ptr(), job->src_indices.size(),
@@ -635,7 +693,7 @@ bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::Surfa
 	if (p_surface.primitive != RSE::PRIMITIVE_TRIANGLES || p_surface.vertex_count < 3 || p_surface.vertex_data.is_empty()) {
 		return false;
 	}
-	if (p_surface.format & (RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS)) {
+	if (p_surface.format & (RSE::ARRAY_FLAG_USE_2D_VERTICES | RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE | RSE::ARRAY_FORMAT_BONES | RSE::ARRAY_FORMAT_WEIGHTS)) {
 		return false;
 	}
 	uint32_t token = next_job_token.fetch_add(1u, std::memory_order_relaxed);
@@ -648,6 +706,8 @@ bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::Surfa
 	job->token = token;
 	job->surface = p_surface;
 	job->surface_index = p_surface_index;
+	job->mesh_path = p_mesh_path;
+	job->vertex_count = p_surface.vertex_count;
 	job->saved_tree = tree_pack ? tree_pack->find(p_mesh_path) : nullptr;
 	r_pending_token = token;
 	MutexLock alock(async_mutex);

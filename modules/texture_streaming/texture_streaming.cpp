@@ -123,6 +123,8 @@ void TextureStreaming::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("get_memory_budget_bytes_used"), &TextureStreaming::get_memory_budget_bytes_used);
 
+	ClassDB::bind_method(D_METHOD("get_waiting_count"), &TextureStreaming::get_waiting_count);
+
 	ClassDB::bind_method(D_METHOD("flush_texture_streaming"), &TextureStreaming::flush_texture_streaming);
 
 	ADD_SIGNAL(MethodInfo("flush_completed"));
@@ -795,7 +797,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		}
 
 		memory += state->get_bytes_at_mip(cur);
-		waiting_count += cur > candidate.target_mip;
+		waiting_count += cur > candidate.target_mip && state->failed_reloads.load(std::memory_order_relaxed) < MAX_FAILED_RELOADS;
 		sharp_count += cur == candidate.min_lod;
 
 		// Queue a reload if the current mip still differs from fit_mip.
@@ -809,6 +811,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 	}
 
 	texture_streaming_total_memory.store(memory, std::memory_order_relaxed);
+	textures_waiting.store(waiting_count, std::memory_order_relaxed);
 
 	static const bool report = OS::get_singleton()->has_environment("GARDEN_FRAME_STALL_MS");
 	if (report && p_ticks_msec - last_report_msec >= 1000) {

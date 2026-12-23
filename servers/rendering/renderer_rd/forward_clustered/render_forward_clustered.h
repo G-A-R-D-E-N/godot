@@ -1178,6 +1178,19 @@ protected:
 	void _run_pass2_depth_prepass(const Pass2PrepassContext &p_ctx);
 	void _finalize_unified_hiz(RenderDataRD *p_render_data, bool p_depth_pre_pass, bool p_using_unified_hiz, bool p_resolved_depth);
 	LocalVector<GeometryInstanceSurfaceDataCache *> visbuf_submitted_surfaces;
+
+	struct NormalDrawNotes {
+		uint64_t printed_usec = 0;
+		uint32_t shadow_lists = 0;
+		uint32_t shadow_surfaces = 0;
+		uint32_t frames = 0;
+		uint32_t surfaces = 0;
+		HashMap<String, uint32_t> reasons;
+		HashMap<String, uint32_t> shaders;
+	} normal_draw_notes;
+
+	void _note_normal_draw(const GeometryInstanceForwardClustered *p_inst, const GeometryInstanceSurfaceDataCache *p_surf, bool p_instance_fits, bool p_flags_fit);
+	void _print_normal_draw_notes();
 	bool _try_submit_visbuf_surface(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch);
 	void _restore_visbuf_surfaces_to_opaque_list();
 	bool _prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active, bool p_nodes_are_drawn = false);

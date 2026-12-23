@@ -530,6 +530,7 @@ private:
 
 	uint64_t next_io_op_ticks = 0;
 	std::atomic<uint64_t> texture_streaming_total_memory = 0;
+	std::atomic<uint32_t> textures_waiting = 0;
 
 	void _feedback_handle_data(const PackedByteArray &p_array, RID p_buffer);
 
@@ -587,6 +588,7 @@ public:
 
 	// Status API
 	uint64_t get_memory_budget_bytes_used();
+	uint32_t get_waiting_count() const { return textures_waiting.load(std::memory_order_relaxed); }
 
 	// Properties
 	void set_min_lod_override(int32_t p_mip) {
