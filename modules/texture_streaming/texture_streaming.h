@@ -304,7 +304,6 @@ private:
 	//   fit_mip        — written by feedback thread, read by I/O thread.
 	//   current_mip    — written by I/O thread (and bootstrap on feedback), read by feedback thread.
 	//   pending_reload_mip — exchanged/CAS'd by both threads to coordinate reload ownership.
-	//   removing        — write-once (feedback → I/O), acts as a cancellation flag.
 	//
 	// All inter-thread visibility for the above is guaranteed by the command-queue
 	// mutexes (push → wait_and_flush). The atomics therefore only need atomicity
@@ -327,7 +326,7 @@ private:
 		std::atomic<uint8_t> fit_mip = INVALID_MIP; // The mip level that fits in the budget
 		std::atomic<uint8_t> current_mip = INVALID_MIP; // The current mip level that has been set
 		std::atomic<uint8_t> pending_reload_mip = INVALID_MIP; // Mip level queued for reload (INVALID_MIP = none pending)
-		std::atomic<bool> removing{ false }; // True once removal starts; blocks new reload work and final free waits on the I/O queue.
+		std::atomic<bool> removing{ false };
 
 		// NOTE: All atomic operations on these fields use memory_order_relaxed.
 		// Ordering is provided by the command-queue mutexes, not by the atomics themselves.
@@ -508,12 +507,14 @@ private:
 	SimpleCommandQueue io_command_queue;
 	Thread texture_reload_thread;
 
-	struct CompletionVoid;
+	BinaryMutex reload_mutex;
+	ConditionVariable reload_done;
+	RID reloading_state;
+	std::atomic<bool> stopping{ false };
 
 	static void _texture_reload_thread_func(void *p_udata);
 	void _texture_reload_thread_main();
 	void _do_texture_reload(RID p_state_rid);
-	void _texture_remove_finalize(CompletionVoid *p_completion, RID p_state_rid);
 
 	uint64_t next_io_op_ticks = 0;
 	std::atomic<uint64_t> texture_streaming_total_memory = 0;
@@ -528,40 +529,12 @@ private:
 	std::atomic<bool> initialized{ false };
 	std::atomic<uint32_t> flushing_count{ 0 };
 
-	struct CompletionVoid {
-		BinaryMutex mutex;
-		ConditionVariable condvar;
-		bool done = false;
-
-		void wait() {
-			MutexLock<BinaryMutex> lock(mutex);
-			while (!done) {
-				condvar.wait(lock);
-			}
-		}
-
-		void complete() {
-			MutexLock<BinaryMutex> lock(mutex);
-			done = true;
-			condvar.notify_all();
-		}
-	};
-
 	mutable SimpleCommandQueue command_queue;
 
-	template <typename T, typename M, typename... Args>
-	_FORCE_INLINE_ void push_and_sync(const char *p_method_name, T *p_instance, M p_method, Args &&...p_args) {
-		CompletionVoid completion;
-		if (!feedback_buffer_thread.is_started()) {
-			(p_instance->*p_method)(&completion, std::forward<Args>(p_args)...);
-		} else {
-			command_queue.push_internal(p_method_name, p_instance, p_method, &completion, std::forward<Args>(p_args)...);
-			completion.wait();
-		}
-	}
-
 	void _texture_update_impl(RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod);
-	void _texture_remove_impl(CompletionVoid *p_completion, RID p_rid);
+	void _texture_remove_drain_feedback(RID p_rid);
+	void _texture_remove_drain_io(RID p_rid);
+	void _texture_remove_free(RID p_rid);
 
 	void _process_material_feedback_buffer(MaterialFeedbackBuffer *p_mb, uint64_t p_ticks_msec);
 

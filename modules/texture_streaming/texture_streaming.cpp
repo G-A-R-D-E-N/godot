@@ -156,29 +156,38 @@ RID TextureStreaming::texture_configure_streaming(RID p_texture, Image::Format p
 }
 
 void TextureStreaming::texture_remove(RID p_rid) {
-	push_and_sync("_texture_remove_impl", this, &TextureStreaming::_texture_remove_impl, p_rid);
-}
-
-void TextureStreaming::_texture_remove_impl(CompletionVoid *p_completion, RID p_rid) {
-	bool should_complete = true;
-
 	StreamingState *state = streaming_info_owner.get_or_null(p_rid);
-	if (state) {
-		state->removing.store(true, std::memory_order_relaxed);
-		state->pending_reload_mip.exchange(INVALID_MIP, std::memory_order_relaxed);
-		RS::get_singleton()->texture_2d_attach_streaming_state(state->texture, RID());
-
-		if (texture_reload_thread.is_started()) {
-			// Finalize removal on the I/O thread after any earlier reload jobs have drained.
-			io_command_queue.push_internal("_texture_remove_finalize", this, &TextureStreaming::_texture_remove_finalize, p_completion, p_rid);
-			should_complete = false;
-		} else {
-			streaming_info_owner.free(p_rid);
-		}
+	if (state == nullptr) {
+		return;
 	}
 
-	if (should_complete) {
-		p_completion->complete();
+	{
+		MutexLock<BinaryMutex> lock(reload_mutex);
+		state->removing.store(true, std::memory_order_relaxed);
+		while (reloading_state == p_rid) {
+			reload_done.wait(lock);
+		}
+	}
+	RS::get_singleton()->texture_2d_attach_streaming_state(state->texture, RID());
+
+	if (feedback_buffer_thread.is_started()) {
+		command_queue.push_internal("_texture_remove_drain_feedback", this, &TextureStreaming::_texture_remove_drain_feedback, p_rid);
+	} else {
+		streaming_info_owner.free(p_rid);
+	}
+}
+
+void TextureStreaming::_texture_remove_drain_feedback(RID p_rid) {
+	io_command_queue.push_internal("_texture_remove_drain_io", this, &TextureStreaming::_texture_remove_drain_io, p_rid);
+}
+
+void TextureStreaming::_texture_remove_drain_io(RID p_rid) {
+	command_queue.push_internal("_texture_remove_free", this, &TextureStreaming::_texture_remove_free, p_rid);
+}
+
+void TextureStreaming::_texture_remove_free(RID p_rid) {
+	if (streaming_info_owner.owns(p_rid)) {
+		streaming_info_owner.free(p_rid);
 	}
 }
 
@@ -320,11 +329,12 @@ void TextureStreaming::_stop_streaming() {
 	}
 
 	// Stop the feedback processing thread first — no more budget fitting or mip decisions.
+	stopping.store(true, std::memory_order_relaxed);
 	command_queue.request_exit();
-	io_command_queue.request_exit();
-
 	feedback_buffer_thread.wait_to_finish();
+	io_command_queue.request_exit();
 	texture_reload_thread.wait_to_finish();
+	command_queue.flush();
 
 	// Clean up feedback buffer pool. The MaterialFeedbackBuffer destructor
 	// schedules RD resource cleanup on the render thread via call_on_render_thread.
@@ -787,7 +797,7 @@ void TextureStreaming::_texture_reload_thread_main() {
 
 void TextureStreaming::_do_texture_reload(RID p_state_rid) {
 	StreamingState *state = streaming_info_owner.get_or_null(p_state_rid);
-	if (state == nullptr || state->removing.load(std::memory_order_relaxed)) {
+	if (state == nullptr || state->removing.load(std::memory_order_relaxed) || stopping.load(std::memory_order_relaxed)) {
 		return;
 	}
 
@@ -828,7 +838,18 @@ void TextureStreaming::_do_texture_reload(RID p_state_rid) {
 	}
 
 	const uint8_t next_mip = target_mip;
+	{
+		MutexLock<BinaryMutex> lock(reload_mutex);
+		if (state->removing.load(std::memory_order_relaxed)) {
+			return;
+		}
+		reloading_state = p_state_rid;
+	}
 	state->reload_callable.call(next_mip);
+
+	MutexLock<BinaryMutex> lock(reload_mutex);
+	reloading_state = RID();
+	reload_done.notify_all();
 	state->current_mip.store(next_mip, std::memory_order_relaxed);
 
 	// If we haven't reached the target yet, requeue to keep stepping.
@@ -840,14 +861,6 @@ void TextureStreaming::_do_texture_reload(RID p_state_rid) {
 			io_command_queue.push_internal("_do_texture_reload", this, &TextureStreaming::_do_texture_reload, p_state_rid);
 		}
 	}
-}
-
-void TextureStreaming::_texture_remove_finalize(CompletionVoid *p_completion, RID p_state_rid) {
-	StreamingState *state = streaming_info_owner.get_or_null(p_state_rid);
-	if (state) {
-		streaming_info_owner.free(p_state_rid);
-	}
-	p_completion->complete();
 }
 
 void TextureStreaming::flush_texture_streaming() {
