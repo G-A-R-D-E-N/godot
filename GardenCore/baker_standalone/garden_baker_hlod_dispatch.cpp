@@ -38,6 +38,8 @@
 #include "baker_hlod_mips.h"
 #include "baker_lod_select.h"
 
+#include "core/io/image.h"
+
 namespace GardenBakerWorldApi {
 
 namespace {
@@ -130,6 +132,24 @@ Dictionary run_mega_chunks(const Dictionary &p_spec) {
 	return out;
 }
 
+Dictionary run_decode_dds(const Dictionary &p_spec) {
+	Ref<Image> img;
+	img.instantiate();
+	if (img->load_dds_from_buffer(p_spec.get("dds_bytes", PackedByteArray())) != OK || img->decompress() != OK) {
+		return make_hlod_error("decode_dds requires 'dds_bytes' holding a 2D BC1/BC2/BC3/BC4/BC5/BC7 DDS");
+	}
+	PackedByteArray rgba8 = img->get_data();
+	if (rgba8.resize(int64_t(img->get_width()) * img->get_height() * 4) != OK) {
+		return make_hlod_error("decode_dds ran out of memory");
+	}
+	Dictionary out;
+	out["ok"] = true;
+	out["width"] = img->get_width();
+	out["height"] = img->get_height();
+	out["rgba8"] = rgba8;
+	return out;
+}
+
 } // namespace
 
 Dictionary dispatch_hlod_op(const std::string &p_op, const Dictionary &p_spec) {
@@ -153,6 +173,9 @@ Dictionary dispatch_hlod_op(const std::string &p_op, const Dictionary &p_spec) {
 	}
 	if (p_op == "layers_batch") {
 		return run_layers_batch(p_spec);
+	}
+	if (p_op == "decode_dds") {
+		return run_decode_dds(p_spec);
 	}
 	return make_hlod_error("Unknown HLOD op: " + p_op);
 }
