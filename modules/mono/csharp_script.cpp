@@ -30,6 +30,7 @@
 
 #include "csharp_script.h"
 
+#include "glue/runtime_interop.h"
 #include "godotsharp_defs.h"
 #include "godotsharp_dirs.h"
 #include "mono_gd/gd_mono_cache.h"
@@ -232,6 +233,7 @@ void CSharpLanguage::finalize() {
 	if (gdmono && gdmono->is_runtime_initialized() && GDMonoCache::godot_api_cache_updated) {
 		GDMonoCache::managed_callbacks.DisposablesTracker_OnGodotShuttingDown();
 	}
+	godotsharp::close_for_foreign_threads();
 
 	finalizing = true;
 
@@ -274,8 +276,9 @@ void CSharpLanguage::finalize() {
 	}
 #endif // DEBUG_ENABLED
 
-	memdelete(managed_callable_middleman);
+	ManagedCallableMiddleman *middleman = managed_callable_middleman;
 	managed_callable_middleman = nullptr;
+	memdelete(middleman);
 
 	finalizing = false;
 	finalized = true;

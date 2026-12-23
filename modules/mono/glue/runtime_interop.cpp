@@ -47,12 +47,17 @@
 #include "core/object/class_db.h"
 #include "core/object/method_bind.h"
 #include "core/os/os.h"
+#include "core/os/thread.h"
 #include "core/string/string_name.h"
 #include "core/variant/variant_parser.h"
 
 #ifdef TOOLS_ENABLED
 #include "editor/file_system/editor_file_system.h"
 #endif
+
+#include <atomic>
+#include <chrono>
+#include <thread>
 
 #ifdef __cplusplus
 extern "C" {
@@ -62,6 +67,20 @@ extern "C" {
 static_assert(sizeof(SafeRefCount) == sizeof(uint32_t));
 
 typedef Object *(*godotsharp_class_creation_func)(bool);
+
+static std::atomic<bool> garden_interop_closed = false;
+
+static _NO_INLINE_ void _stop_thread_forever() {
+	while (true) {
+		std::this_thread::sleep_for(std::chrono::hours(1));
+	}
+}
+
+static _FORCE_INLINE_ void _stop_foreign_thread_after_close() {
+	if (unlikely(garden_interop_closed.load(std::memory_order_acquire)) && !Thread::is_started_by_engine()) {
+		_stop_thread_forever();
+	}
+}
 
 bool godotsharp_dotnet_module_is_initialized() {
 	return GDMono::get_singleton()->is_initialized();
@@ -76,6 +95,7 @@ const MethodBind *godotsharp_method_bind_get_method_with_compatibility(const Str
 }
 
 godotsharp_class_creation_func godotsharp_get_class_constructor(const StringName *p_classname) {
+	_stop_foreign_thread_after_close();
 	ClassDB::ClassInfo *class_info = ClassDB::classes.getptr(*p_classname);
 	if (class_info) {
 		return class_info->creation_func;
@@ -84,6 +104,7 @@ godotsharp_class_creation_func godotsharp_get_class_constructor(const StringName
 }
 
 Object *godotsharp_engine_get_singleton(const String *p_name) {
+	_stop_foreign_thread_after_close();
 	return Engine::get_singleton()->get_singleton_object(*p_name);
 }
 
@@ -138,6 +159,7 @@ GCHandleIntPtr godotsharp_internal_object_get_associated_gchandle(Object *p_ptr)
 }
 
 void godotsharp_internal_object_disposed(Object *p_ptr, GCHandleIntPtr p_gchandle_to_free) {
+	_stop_foreign_thread_after_close();
 #ifdef DEBUG_ENABLED
 	CRASH_COND(p_ptr == nullptr);
 #endif
@@ -166,6 +188,7 @@ void godotsharp_internal_object_disposed(Object *p_ptr, GCHandleIntPtr p_gchandl
 }
 
 void godotsharp_internal_refcounted_disposed(Object *p_ptr, GCHandleIntPtr p_gchandle_to_free, bool p_is_finalizer) {
+	_stop_foreign_thread_after_close();
 #ifdef DEBUG_ENABLED
 	CRASH_COND(p_ptr == nullptr);
 	// This is only called with RefCounted derived classes
@@ -267,6 +290,7 @@ GCHandleIntPtr godotsharp_internal_unmanaged_get_instance_binding_managed(Object
 }
 
 GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Object *p_unmanaged, GCHandleIntPtr p_old_gchandle) {
+	_stop_foreign_thread_after_close();
 #ifdef DEBUG_ENABLED
 	CRASH_COND(!p_unmanaged);
 #endif
@@ -328,10 +352,12 @@ GCHandleIntPtr godotsharp_internal_unmanaged_instance_binding_create_managed(Obj
 }
 
 void godotsharp_internal_tie_native_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, const StringName *p_native_name, bool p_ref_counted) {
+	_stop_foreign_thread_after_close();
 	CSharpLanguage::tie_native_managed_to_unmanaged(p_gchandle_intptr, p_unmanaged, p_native_name, p_ref_counted);
 }
 
 void godotsharp_internal_tie_user_managed_to_unmanaged(GCHandleIntPtr p_gchandle_intptr, Object *p_unmanaged, Ref<CSharpScript> *p_script, bool p_ref_counted) {
+	_stop_foreign_thread_after_close();
 	CSharpLanguage::tie_user_managed_to_unmanaged(p_gchandle_intptr, p_unmanaged, p_script, p_ref_counted);
 }
 
@@ -358,6 +384,7 @@ void godotsharp_internal_editor_file_system_update_files(const PackedStringArray
 }
 
 bool godotsharp_internal_script_load(const String *p_path, Ref<CSharpScript> *r_dest) {
+	_stop_foreign_thread_after_close();
 	Ref<Resource> res = ResourceLoader::load(*p_path);
 	if (res.is_valid()) {
 		memnew_placement(r_dest, Ref<CSharpScript>(res));
@@ -404,10 +431,12 @@ void godotsharp_ref_destroy(Ref<RefCounted> *p_instance) {
 }
 
 void godotsharp_string_name_new_from_string(StringName *r_dest, const String *p_name) {
+	_stop_foreign_thread_after_close();
 	memnew_placement(r_dest, StringName(*p_name));
 }
 
 void godotsharp_node_path_new_from_string(NodePath *r_dest, const String *p_name) {
+	_stop_foreign_thread_after_close();
 	memnew_placement(r_dest, NodePath(*p_name));
 }
 
@@ -515,6 +544,7 @@ void godotsharp_packed_string_array_add(PackedStringArray *r_dest, const String 
 
 void godotsharp_callable_new_with_delegate(GCHandleIntPtr p_delegate_handle, void *p_trampoline,
 		const Object *p_object, Callable *r_callable) {
+	_stop_foreign_thread_after_close();
 	// TODO: Use pooling for ManagedCallable instances.
 	ObjectID objid = p_object ? p_object->get_instance_id() : ObjectID();
 	CallableCustom *managed_callable = memnew(ManagedCallable(p_delegate_handle, p_trampoline, objid));
@@ -566,6 +596,7 @@ bool godotsharp_callable_get_data_for_marshalling(const Callable *p_callable,
 }
 
 godot_variant godotsharp_callable_call(Callable *p_callable, const Variant **p_args, const int32_t p_arg_count, Callable::CallError *p_call_error) {
+	_stop_foreign_thread_after_close();
 	godot_variant ret;
 	memnew_placement(&ret, Variant);
 
@@ -577,6 +608,7 @@ godot_variant godotsharp_callable_call(Callable *p_callable, const Variant **p_a
 }
 
 void godotsharp_callable_call_deferred(Callable *p_callable, const Variant **p_args, const int32_t p_arg_count) {
+	_stop_foreign_thread_after_close();
 	p_callable->call_deferredp(p_args, p_arg_count);
 }
 
@@ -604,10 +636,12 @@ float godotsharp_color_get_ok_hsl_l(const Color *p_self) {
 // gdnative.h
 
 void godotsharp_method_bind_ptrcall(MethodBind *p_method_bind, Object *p_instance, const void **p_args, void *p_ret) {
+	_stop_foreign_thread_after_close();
 	p_method_bind->ptrcall(p_instance, p_args, p_ret);
 }
 
 godot_variant godotsharp_method_bind_call(MethodBind *p_method_bind, Object *p_instance, const godot_variant **p_args, const int32_t p_arg_count, Callable::CallError *p_call_error) {
+	_stop_foreign_thread_after_close();
 	godot_variant ret;
 	memnew_placement(&ret, Variant());
 
@@ -1451,6 +1485,7 @@ uint32_t godotsharp_rand_from_seed(uint64_t p_seed, uint64_t *r_new_seed) {
 }
 
 void godotsharp_weakref(Object *p_ptr, Ref<RefCounted> *r_weak_ref) {
+	_stop_foreign_thread_after_close();
 	if (!p_ptr) {
 		return;
 	}
@@ -1475,30 +1510,37 @@ void godotsharp_weakref(Object *p_ptr, Ref<RefCounted> *r_weak_ref) {
 }
 
 void godotsharp_print(const godot_string *p_what) {
+	_stop_foreign_thread_after_close();
 	print_line(*reinterpret_cast<const String *>(p_what));
 }
 
 void godotsharp_print_rich(const godot_string *p_what) {
+	_stop_foreign_thread_after_close();
 	print_line_rich(*reinterpret_cast<const String *>(p_what));
 }
 
 void godotsharp_printerr(const godot_string *p_what) {
+	_stop_foreign_thread_after_close();
 	print_error(*reinterpret_cast<const String *>(p_what));
 }
 
 void godotsharp_printt(const godot_string *p_what) {
+	_stop_foreign_thread_after_close();
 	print_line(*reinterpret_cast<const String *>(p_what));
 }
 
 void godotsharp_prints(const godot_string *p_what) {
+	_stop_foreign_thread_after_close();
 	print_line(*reinterpret_cast<const String *>(p_what));
 }
 
 void godotsharp_printraw(const godot_string *p_what) {
+	_stop_foreign_thread_after_close();
 	OS::get_singleton()->print("%s", reinterpret_cast<const String *>(p_what)->utf8().get_data());
 }
 
 void godotsharp_err_print_error(const godot_string *p_function, const godot_string *p_file, int32_t p_line, const godot_string *p_error, const godot_string *p_message, bool p_editor_notify, ErrorHandlerType p_type) {
+	_stop_foreign_thread_after_close();
 	_err_print_error(
 			reinterpret_cast<const String *>(p_function)->utf8().get_data(),
 			reinterpret_cast<const String *>(p_file)->utf8().get_data(),
@@ -1572,10 +1614,12 @@ void godotsharp_convert(const godot_variant *p_what, int32_t p_type, godot_varia
 }
 
 Object *godotsharp_instance_from_id(uint64_t p_instance_id) {
+	_stop_foreign_thread_after_close();
 	return ObjectDB::get_instance(ObjectID(p_instance_id));
 }
 
 void godotsharp_object_to_string(Object *p_ptr, godot_string *r_str) {
+	_stop_foreign_thread_after_close();
 #ifdef DEBUG_ENABLED
 	// Cannot happen in C#; would get an ObjectDisposedException instead.
 	CRASH_COND(p_ptr == nullptr);
@@ -1840,4 +1884,8 @@ static const void *unmanaged_callbacks[]{
 const void **godotsharp::get_runtime_interop_funcs(int32_t &r_size) {
 	r_size = sizeof(unmanaged_callbacks);
 	return unmanaged_callbacks;
+}
+
+void godotsharp::close_for_foreign_threads() {
+	garden_interop_closed.store(true, std::memory_order_release);
 }

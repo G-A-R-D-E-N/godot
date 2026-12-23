@@ -5487,7 +5487,7 @@ void Main::cleanup(bool p_force) {
 
 	// Now should be safe to delete MessageQueue (famous last words).
 	message_queue->flush();
-	memdelete(message_queue);
+	message_queue->close();
 	message_queue = nullptr;
 
 #if defined(STEAMAPI_ENABLED)

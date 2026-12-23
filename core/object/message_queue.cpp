@@ -87,6 +87,10 @@ Error CallQueue::push_callablep(const Callable &p_callable, const Variant **p_ar
 	ERR_FAIL_COND_V_MSG(room_needed > uint32_t(PAGE_SIZE_BYTES), ERR_INVALID_PARAMETER, "Message is too large to fit on a page (" + itos(PAGE_SIZE_BYTES) + " bytes), consider passing less arguments.");
 
 	LOCK_MUTEX;
+	if (unlikely(closed)) {
+		UNLOCK_MUTEX;
+		return ERR_UNAVAILABLE;
+	}
 
 	_ensure_first_page();
 
@@ -133,6 +137,10 @@ Error CallQueue::push_callablep(const Callable &p_callable, const Variant **p_ar
 
 Error CallQueue::push_set(ObjectID p_id, const StringName &p_prop, const Variant &p_value) {
 	LOCK_MUTEX;
+	if (unlikely(closed)) {
+		UNLOCK_MUTEX;
+		return ERR_UNAVAILABLE;
+	}
 	uint32_t room_needed = sizeof(Message) + sizeof(Variant);
 
 	_ensure_first_page();
@@ -174,6 +182,10 @@ Error CallQueue::push_set(ObjectID p_id, const StringName &p_prop, const Variant
 Error CallQueue::push_notification(ObjectID p_id, int p_notification) {
 	ERR_FAIL_COND_V(p_notification < 0, ERR_INVALID_PARAMETER);
 	LOCK_MUTEX;
+	if (unlikely(closed)) {
+		UNLOCK_MUTEX;
+		return ERR_UNAVAILABLE;
+	}
 	uint32_t room_needed = sizeof(Message);
 
 	_ensure_first_page();
@@ -342,6 +354,13 @@ void CallQueue::clear() {
 	page_bytes[0] = 0;
 
 	UNLOCK_MUTEX;
+}
+
+void CallQueue::close() {
+	LOCK_MUTEX;
+	closed = true;
+	UNLOCK_MUTEX;
+	clear();
 }
 
 void CallQueue::statistics() {
