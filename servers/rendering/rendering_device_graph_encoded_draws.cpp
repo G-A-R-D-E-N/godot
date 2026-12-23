@@ -127,13 +127,14 @@ RenderingDeviceGraph::EncodedCheck RenderingDeviceGraph::begin_encoded_check(uin
 	draw_instruction_list.data.reserve(size + p_bytes);
 	memset(draw_instruction_list.data.ptr() + size, 0, p_bytes);
 	EncodedCheck check;
+	check.size = size;
 	check.data_from = _align_encoded(size);
 	check.trackers_from = draw_instruction_list.command_trackers.size();
 	check.stages = draw_instruction_list.stages;
 	return check;
 }
 
-uint32_t RenderingDeviceGraph::end_encoded_check(const EncodedDraws &p_draws, uint32_t p_from, uint32_t p_to, const EncodedCheck &p_check) const {
+uint32_t RenderingDeviceGraph::end_encoded_check(const EncodedDraws &p_draws, uint32_t p_from, uint32_t p_to, const EncodedCheck &p_check) {
 	const uint32_t bytes = draw_instruction_list.data.size() - p_check.data_from;
 	uint32_t wrong = bytes != p_to - p_from || memcmp(draw_instruction_list.data.ptr() + p_check.data_from, p_draws.data.ptr() + p_from, bytes) != 0;
 	BitField<RDD::PipelineStageBits> missing = draw_instruction_list.stages;
@@ -141,7 +142,16 @@ uint32_t RenderingDeviceGraph::end_encoded_check(const EncodedDraws &p_draws, ui
 	missing.clear_flag(p_draws.stages);
 	wrong += !missing.is_empty();
 	for (uint32_t i = p_check.trackers_from; i < draw_instruction_list.command_trackers.size(); i++) {
-		wrong += p_draws.trackers.find(draw_instruction_list.command_trackers[i]) < 0;
+		int64_t found = p_draws.trackers.find(draw_instruction_list.command_trackers[i]);
+		while (found >= 0 && p_draws.usages[found] != draw_instruction_list.command_tracker_usages[i]) {
+			found = p_draws.trackers.find(draw_instruction_list.command_trackers[i], found + 1);
+		}
+		wrong += found < 0;
+	}
+	if (wrong == 0) {
+		draw_instruction_list.data.resize_uninitialized(p_check.size);
+		add_draw_list_encoded(p_draws, p_from, p_to);
+		wrong += draw_instruction_list.data.size() != p_check.data_from + bytes || memcmp(draw_instruction_list.data.ptr() + p_check.data_from, p_draws.data.ptr() + p_from, bytes) != 0;
 	}
 	return wrong;
 }

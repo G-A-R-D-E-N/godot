@@ -143,6 +143,10 @@ void RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_
 				bool usable = true;
 				for (uint32_t k = 0; k < 2 && usable; k++) {
 					BoundSet &next = next_sets[k];
+					if (wanted[k].is_valid() && next.rid.is_null()) {
+						usable = false;
+						break;
+					}
 					if (wanted[k].is_valid() && (wanted[k] != next.rid || !next.bound)) {
 						if (wanted[k] != next.rid) {
 							next.set = uniform_set_owner.get_or_null(wanted[k]);

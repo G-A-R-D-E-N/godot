@@ -285,6 +285,7 @@ public:
 		}
 	};
 	struct EncodedCheck {
+		uint32_t size = 0;
 		uint32_t data_from = 0;
 		uint32_t trackers_from = 0;
 		BitField<RDD::PipelineStageBits> stages = {};
@@ -1075,7 +1076,7 @@ public:
 	void add_draw_list_encoded_usages(const EncodedDraws &p_draws);
 	void add_draw_list_encoded(const EncodedDraws &p_draws, uint32_t p_from, uint32_t p_to);
 	EncodedCheck begin_encoded_check(uint32_t p_bytes);
-	uint32_t end_encoded_check(const EncodedDraws &p_draws, uint32_t p_from, uint32_t p_to, const EncodedCheck &p_check) const;
+	uint32_t end_encoded_check(const EncodedDraws &p_draws, uint32_t p_from, uint32_t p_to, const EncodedCheck &p_check);
 	uint32_t check_encoded_usages(const EncodedDraws &p_draws) const;
 	void add_draw_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage);
 	void add_draw_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages);

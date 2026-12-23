@@ -2062,6 +2062,9 @@ public:
 		uint64_t age_sum = 0;
 		uint64_t age_worst = 0;
 		uint64_t age_frames = 0;
+		uint64_t last_report = 0;
+		uint64_t not_held_frames = 0;
+		uint64_t not_held_usec = 0;
 	} frame_end_times;
 	static bool _frame_end_timing_enabled();
 	void _frame_end_step(FrameEndTimes::Step p_step);

@@ -8637,6 +8637,11 @@ void RenderingDevice::_frame_end_report() {
 	}
 	t.frames++;
 	t.lock_worst = MAX(t.lock_worst, t.lock_usec);
+	if (t.last_report > 0 && t.frame[FrameEndTimes::STEP_FENCE] < 50) {
+		t.not_held_frames++;
+		t.not_held_usec += now - t.last_report;
+	}
+	t.last_report = now;
 	if (total >= 3000) {
 		print_line(vformat("[GARDEN_END_STALL] total=%.2fms of_transfer_lock=%.2fms", (double)total * 0.001, (double)t.lock_usec * 0.001) + _frame_end_list(t.frame, 0.001));
 	}
@@ -8644,7 +8649,8 @@ void RenderingDevice::_frame_end_report() {
 		t.window_start = now;
 	}
 	if (now - t.window_start >= 1000000) {
-		print_line(vformat("[GARDEN_END_SPLIT] f=%d avg_ms", (int64_t)t.frames) + _frame_end_list(t.sum, 0.001 / (double)t.frames));
+		print_line(vformat("[GARDEN_END_SPLIT] f=%d avg_ms", (int64_t)t.frames) + _frame_end_list(t.sum, 0.001 / (double)t.frames) + vformat(" | fence under 0.05 ms: frames=%d ms=%d of %d", (int64_t)t.not_held_frames, (int64_t)(t.not_held_usec / 1000), (int64_t)((now - t.window_start) / 1000)));
+		t.not_held_frames = t.not_held_usec = 0;
 		if (t.age_frames > 0) {
 			print_line(vformat("[GARDEN_PICTURE_AGE] f=%d waited=%d avg_ms=%.3f worst_ms=%.3f", (int64_t)t.frames, (int64_t)t.age_frames, (double)t.age_sum * 0.001 / (double)t.age_frames, (double)t.age_worst * 0.001));
 			t.age_sum = t.age_worst = t.age_frames = 0;
