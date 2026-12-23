@@ -889,6 +889,10 @@ void SceneTree::finalize() {
 #ifdef RD_ENABLED
 	RenderingDevice::set_background_pipeline_compilation_abandoned(true);
 #endif
+	if (RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->sync();
+	}
+	MessageQueue::get_singleton()->flush();
 	_flush_delete_queue();
 
 	_flush_ugc();
