@@ -501,6 +501,10 @@ void VisbufMaterialTable::_reject_material(RID p_material_rid, uint32_t p_versio
 	}
 }
 
+bool VisbufMaterialTable::needs_flush() const {
+	return bindless_dirty || hw_bindless_dirty || bindless_slot_reused || (bindless_uniform_set.is_valid() && !RD::get_singleton()->uniform_set_is_valid(bindless_uniform_set));
+}
+
 void VisbufMaterialTable::begin_frame() {
 	if (!texture_retry_materials.is_empty()) {
 		const uint64_t now = OS::get_singleton()->get_ticks_usec();

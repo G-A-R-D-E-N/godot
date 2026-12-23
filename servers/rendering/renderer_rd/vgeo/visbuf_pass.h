@@ -364,6 +364,7 @@ public:
 	static void render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers);
 	static bool can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers);
 	static void begin_live_frame();
+	static void drop_live_submissions();
 	static bool try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false, uint32_t p_cached_mat_id = UINT32_MAX, uint32_t *r_inst_idx = nullptr, uint32_t *r_inst_key = nullptr);
 	static bool try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, RID p_multimesh_rid, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false, uint32_t p_cached_mat_id = UINT32_MAX, uint32_t *r_inst_idx = nullptr, uint32_t *r_inst_key = nullptr);
 	static uint64_t get_live_material_epoch();

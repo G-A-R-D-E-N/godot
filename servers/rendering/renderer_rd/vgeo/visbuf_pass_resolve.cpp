@@ -523,7 +523,8 @@ void VisbufPass::execute_from_render_data(RenderDataRD *p_render_data, Ref<Rende
 }
 
 void VisbufPass::render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers) {
-	if (!is_visbuf_hybrid_enabled()) {
+	static const bool draw_proxies = OS::get_singleton()->get_environment("OPENCW_VISBUF_PROXIES") == "1";
+	if (!draw_proxies || !is_visbuf_hybrid_enabled()) {
 		return;
 	}
 	if (!singleton) {
@@ -563,8 +564,21 @@ void VisbufPass::begin_live_frame() {
 	singleton->pending_surface_count = 0;
 	singleton->pending_cluster_total = 0;
 	singleton->live_depth_ready = false;
+	if (singleton->initialized && singleton->material_table.needs_flush()) {
+		const int active = singleton->_active_variant();
+		singleton->material_table.flush_and_prepare(singleton->material_resolve_shader.version_get_shader(singleton->material_resolve_version, active), singleton->hw_vis_shader.version_get_shader(singleton->hw_vis_version, active));
+	}
 	singleton->material_table.begin_frame();
 	MeshStorage::drain_visbuf_completed_builds();
+}
+
+void VisbufPass::drop_live_submissions() {
+	if (singleton) {
+		singleton->pending_surfaces.clear();
+		singleton->pending_instances.clear();
+		singleton->pending_surface_count = 0;
+		singleton->pending_cluster_total = 0;
+	}
 }
 
 uint64_t VisbufPass::get_live_material_epoch() {

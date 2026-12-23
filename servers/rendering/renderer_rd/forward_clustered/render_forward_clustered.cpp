@@ -1055,6 +1055,8 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	const bool visbuf_live = (p_render_list == RENDER_LIST_OPAQUE && !p_append && p_pass_mode == PASS_MODE_COLOR && p_render_data->reflection_probe.is_null() && p_render_data->scene_data->view_count == 1 && scene_shader.depth_prepass_enabled && RendererRD::VisbufPass::can_run_live_frame(p_render_data->render_buffers));
 	if (visbuf_live) {
 		RendererRD::VisbufPass::begin_live_frame();
+	} else if (p_render_list == RENDER_LIST_OPAQUE && !p_append) {
+		RendererRD::VisbufPass::drop_live_submissions();
 	}
 	uint32_t lightmap_captures_used = 0;
 

@@ -125,6 +125,7 @@ public:
 	~VisbufMaterialTable();
 
 	void begin_frame();
+	bool needs_flush() const;
 	uint32_t get_or_register_material(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false);
 	bool flush_and_prepare(RID p_resolve_shader, RID p_hw_shader = RID());
 	void cleanup();

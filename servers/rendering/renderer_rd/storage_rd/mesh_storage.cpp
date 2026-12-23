@@ -233,7 +233,7 @@ RID MeshStorage::mesh_allocate() {
 }
 
 void MeshStorage::mesh_initialize(RID p_rid) {
-	mesh_owner.initialize_rid(p_rid, Mesh());
+	mesh_owner.initialize_rid(p_rid);
 }
 
 void MeshStorage::mesh_free(RID p_rid) {
@@ -737,6 +737,7 @@ void MeshStorage::mesh_surface_set_indirect_draw(RID p_mesh, int p_surface, RID 
 	s->indirect_count_offset = p_count_offset;
 	s->indirect_max_draw_count = p_max_draw_count;
 	s->indirect_stride = p_stride;
+	mesh->draws_from_caller_buffers.set();
 	indirect_draw_generation++;
 }
 
@@ -765,6 +766,7 @@ void MeshStorage::mesh_surface_set_indirect_draw_pass2(RID p_mesh, int p_surface
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
 	Mesh::Surface *s = mesh->surfaces[p_surface];
 	_apply_indirect_draw_params(p_params, s->indirect_buffer_pass2, s->indirect_offset_pass2, s->indirect_count_buffer_pass2, s->indirect_count_offset_pass2, s->indirect_max_draw_count_pass2, s->indirect_stride_pass2);
+	mesh->draws_from_caller_buffers.set();
 	indirect_draw_generation++;
 }
 
@@ -774,6 +776,7 @@ void MeshStorage::mesh_surface_set_indirect_draw_shadow(RID p_mesh, int p_surfac
 	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
 	Mesh::Surface *s = mesh->surfaces[p_surface];
 	_apply_indirect_draw_params(p_params, s->indirect_buffer_shadow, s->indirect_offset_shadow, s->indirect_count_buffer_shadow, s->indirect_count_offset_shadow, s->indirect_max_draw_count_shadow, s->indirect_stride_shadow);
+	mesh->draws_from_caller_buffers.set();
 	indirect_draw_generation++;
 }
 
