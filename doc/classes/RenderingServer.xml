@@ -1201,7 +1201,7 @@
 			<return type="int" />
 			<param index="0" name="box" type="AABB" />
 			<description>
-				Returns how many instances whose bounds touch [param box] (in world space) are held back until their pipelines are compiled. The count is from the last update of the rendering thread and this does not wait for it. See [member ProjectSettings.rendering/limits/forward_renderer/add_objects_when_pipelines_ready].
+				Returns how many instances whose bounds touch [param box] (in world space) are held back until their pipelines are compiled or until the time budget of a frame allows to add them. The count is from the last update of the rendering thread and this does not wait for it. See [member ProjectSettings.rendering/limits/forward_renderer/add_objects_when_pipelines_ready].
 			</description>
 		</method>
 		<method name="create_local_rendering_device" qualifiers="const">
@@ -2208,7 +2208,7 @@
 			<return type="bool" />
 			<param index="0" name="instance" type="RID" />
 			<description>
-				Returns [code]true[/code] if the instance has not been added to its scenario yet since its scenario was set, for example because its pipelines are still being compiled (see [member ProjectSettings.rendering/limits/forward_renderer/add_objects_when_pipelines_ready]) or because it has not been visible yet. This does not wait for the rendering thread.
+				Returns [code]true[/code] if the instance has not been added to its scenario yet since its scenario was set, for example because its pipelines are still being compiled (see [member ProjectSettings.rendering/limits/forward_renderer/add_objects_when_pipelines_ready]) or because it has not been visible yet. This does not wait for the rendering thread: the answer includes only calls the rendering thread has already carried out, so ask at the earliest one frame after the scenario was set.
 			</description>
 		</method>
 		<method name="instance_teleport">

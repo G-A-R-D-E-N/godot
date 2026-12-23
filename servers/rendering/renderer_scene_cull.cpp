@@ -4943,7 +4943,9 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 void RendererSceneCull::update_dirty_instances() const {
 	const uint64_t inst_t0 = OS::get_singleton() ? OS::get_singleton()->get_ticks_usec() : 0;
 	uint32_t inst_processed = 0;
-	_new_instances_budget_usec = GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/add_at_once_above_size") > 0.0f ? CLAMP((inst_t0 - _last_instance_update_usec) / 20, 1500u, 20000u) : 1500u;
+	const bool waits_for_pipelines = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
+	_deferred_bounds.clear();
+	_new_instances_budget_usec = waits_for_pipelines && GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/add_at_once_above_size") > 0.0f ? CLAMP((inst_t0 - _last_instance_update_usec) / 20, 1500u, 20000u) : 1500u;
 	_new_instances_budget_usec = MAX(_new_instances_budget_usec, _least_new_instances_budget_usec);
 	_last_instance_update_usec = inst_t0;
 	SelfList<Instance>::List deferred_new_instances;
@@ -4952,6 +4954,12 @@ void RendererSceneCull::update_dirty_instances() const {
 		if (inst_processed >= 64u && !inst->indexer_id.is_valid() && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH) && OS::get_singleton() && (OS::get_singleton()->get_ticks_usec() - inst_t0) >= _new_instances_budget_usec) {
 			_instance_update_list.remove(&inst->update_item);
 			deferred_new_instances.add(&inst->update_item);
+			if (waits_for_pipelines && inst->scenario != nullptr && inst->visible) {
+				if (inst->update_aabb) {
+					_update_instance_aabb(inst);
+				}
+				_deferred_bounds.push_back(inst->transform.xform(inst->aabb));
+			}
 			continue;
 		}
 		_update_dirty_instance(inst);
@@ -4981,11 +4989,11 @@ bool RendererSceneCull::_add_at_once(const Instance *p_instance) const {
 }
 
 void RendererSceneCull::_publish_waiting_bounds() const {
-	if (_instance_pipeline_wait_list.first() == nullptr && _waiting_bounds.is_empty()) {
+	if (_instance_pipeline_wait_list.first() == nullptr && _deferred_bounds.is_empty() && _waiting_bounds.is_empty()) {
 		return;
 	}
 	MutexLock lock(_waiting_bounds_mutex);
-	_waiting_bounds.clear();
+	_waiting_bounds = _deferred_bounds;
 	for (const SelfList<Instance> *E = _instance_pipeline_wait_list.first(); E != nullptr; E = E->next()) {
 		_waiting_bounds.push_back(E->self()->transformed_aabb);
 	}

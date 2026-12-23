@@ -1295,7 +1295,7 @@ public:
 		if (Thread::get_caller_id() == server_thread) {
 			command_queue.flush_if_pending();
 			_free(p_rid);
-		} else if ((Thread::is_main_thread() ? background_free_from_main : background_free_enabled).load(std::memory_order_relaxed) && RSG::utilities->can_free_later(p_rid, !Thread::is_main_thread())) {
+		} else if ((Thread::is_main_thread() ? background_free_from_main : background_free_enabled).load(std::memory_order_relaxed) && RSG::utilities->can_free_later(p_rid)) {
 			_queue_background_free(p_rid);
 		} else {
 			command_queue.push(this, &RenderingServerDefault::_free, p_rid);

@@ -682,6 +682,7 @@ public:
 	mutable bool _adding_ready_instances = false;
 	mutable BinaryMutex _waiting_bounds_mutex;
 	mutable LocalVector<AABB> _waiting_bounds;
+	mutable LocalVector<AABB> _deferred_bounds;
 	mutable uint64_t _last_instance_update_usec = 0;
 	mutable uint64_t _new_instances_budget_usec = 1500;
 	uint64_t _least_new_instances_budget_usec = 0;
