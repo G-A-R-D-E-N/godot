@@ -3607,6 +3607,44 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 						(int64_t)render_list[RENDER_LIST_OPAQUE].elements.size(), skinned, multimesh, particles, draws,
 						(int64_t)render_list[RENDER_LIST_MOTION].elements.size(), (int64_t)render_list[RENDER_LIST_ALPHA].elements.size(),
 						int(depth_pre_pass), int(depth_pass_mode), int(using_unified_hiz), int(visbuf_active)));
+				const RendererRD::MeshStorage *meshes = RendererRD::MeshStorage::get_singleton();
+				HashMap<RID, uint64_t> by_mesh;
+				uint64_t drawn = 0;
+				uint64_t full_detail = 0;
+				uint64_t without_lods = 0;
+				uint64_t skinned_drawn = 0;
+				uint32_t indirect = 0;
+				for (uint32_t i = 0; i < infos.size(); i++) {
+					const GeometryInstanceSurfaceDataCache *surf = render_list[RENDER_LIST_OPAQUE].elements[i];
+					if (surf->indirect_flags & 5u) {
+						indirect++;
+						continue;
+					}
+					const uint64_t copies = MAX(1u, surf->owner->instance_count);
+					const uint64_t triangles = meshes->mesh_surface_get_lod_index_count(surf->surface, infos[i].lod_index) / 3 * copies;
+					drawn += triangles;
+					full_detail += meshes->mesh_surface_get_lod_index_count(surf->surface, 0) / 3 * copies;
+					without_lods += meshes->mesh_surface_get_lod_count(surf->surface) == 0 ? triangles : 0;
+					skinned_drawn += surf->owner->mesh_instance.is_valid() ? triangles : 0;
+					const RSE::InstanceType kind = surf->owner->data->base_type;
+					if (kind != RSE::INSTANCE_MESH && kind != RSE::INSTANCE_MULTIMESH) {
+						continue;
+					}
+					const RID base = surf->owner->data->base;
+					by_mesh[kind == RSE::INSTANCE_MULTIMESH ? meshes->multimesh_get_mesh(base) : base] += triangles;
+				}
+				String heaviest;
+				for (int i = 0; i < 12 && !by_mesh.is_empty(); i++) {
+					HashMap<RID, uint64_t>::Iterator most = by_mesh.begin();
+					for (HashMap<RID, uint64_t>::Iterator E = by_mesh.begin(); E; ++E) {
+						if (E->value > most->value) {
+							most = E;
+						}
+					}
+					heaviest += vformat(" | %d %s", (int64_t)most->value, RSG::mesh_storage->mesh_get_path(most->key));
+					by_mesh.remove(most);
+				}
+				print_line(vformat("[GARDEN_TRIANGLES] drawn=%d full_detail=%d without_lods=%d skinned=%d indirect_draws=%d", (int64_t)drawn, (int64_t)full_detail, (int64_t)without_lods, (int64_t)skinned_drawn, indirect) + heaviest);
 				s_win = grfc_t6;
 				s_n = s_tot = s_set = s_fill = s_vbd = s_pre = s_preop = s_vbr = s_op = s_post = s_list = s_sort = s_inst = s_wait = 0;
 			}
