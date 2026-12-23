@@ -2333,6 +2333,8 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 		if (VisbufPass::is_visbuf_hybrid_enabled() && multimesh->xform_format == RSE::MULTIMESH_TRANSFORM_3D) {
 			multimesh->visbuf_buffer_copy.resize(p_buffer.size());
 			memcpy(multimesh->visbuf_buffer_copy.ptr(), r, uint64_t(p_buffer.size()) * sizeof(float));
+		} else {
+			multimesh->visbuf_buffer_copy.clear();
 		}
 		multimesh->visbuf_xform_version++;
 	}

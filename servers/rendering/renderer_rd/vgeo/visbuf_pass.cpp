@@ -58,8 +58,9 @@ static bool _read_bool_env_or_setting(const char *p_env_name, const char *p_sett
 }
 
 bool VisbufPass::is_visbuf_hybrid_enabled() {
-	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_HYBRID", "rendering/occlusion/visbuf_hybrid", false);
-	return enabled;
+	static const bool forced = OS::get_singleton()->has_environment("OPENCW_VISBUF_HYBRID");
+	static const bool forced_on = forced && _read_bool_env_or_setting("OPENCW_VISBUF_HYBRID", "rendering/occlusion/visbuf_hybrid", false);
+	return forced ? forced_on : GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_hybrid");
 }
 
 bool VisbufPass::is_visbuf_sw_raster_enabled() {
