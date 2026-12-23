@@ -126,6 +126,7 @@ private:
 		bool pre_exited_languages : 1;
 		bool exited_languages : 1;
 		bool has_pump_task : 1; // Threads can only have one pump task.
+		bool off_frame_cores = false;
 		Task *current_task = nullptr;
 		Task *awaited_task = nullptr; // Null if not awaiting the condition variable, or special value (YIELDING).
 		uint64_t task_started_usec = 0;
@@ -186,6 +187,7 @@ private:
 
 	static constexpr uint64_t LONG_WAIT_USEC = 10000;
 	static bool waiting_threads_help_groups;
+	static bool low_priority_off_frame_cores;
 
 	void _process_group_elements(Group *p_group);
 	void _wait_and_report(const Semaphore &p_semaphore, const char *p_kind, const String &p_description, bool p_progress_main_thread);
@@ -295,6 +297,7 @@ public:
 	void help_and_wait_for_group_task_completion(GroupID p_group);
 	void wait_for_group_task_completion_without_help(GroupID p_group, bool p_progress_main_thread = false);
 	static void set_waiting_threads_help_groups(bool p_enabled) { waiting_threads_help_groups = p_enabled; }
+	static void set_low_priority_off_frame_cores(bool p_enabled) { low_priority_off_frame_cores = p_enabled; }
 	void report_long_wait(const char *p_kind, uint64_t p_waited_usec) const;
 
 	_FORCE_INLINE_ int get_thread_count() const {

@@ -2354,6 +2354,77 @@ String OS_Windows::get_model_name() const {
 	return OS::get_model_name();
 }
 
+static DWORD_PTR frame_cores_all = 0;
+static DWORD_PTR frame_cores_kept = 0;
+static LocalVector<ULONG> frame_cores_all_sets;
+
+bool OS_Windows::keep_frame_cores_free(int p_cores, bool p_all_threads) {
+	static constexpr int CORES_LEFT_AT_LEAST = 4;
+	DWORD_PTR process_mask = 0;
+	DWORD_PTR system_mask = 0;
+	DWORD length = 0;
+	GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &length);
+	LocalVector<uint8_t> data;
+	data.resize(length);
+	if (length == 0 || !GetProcessAffinityMask(GetCurrentProcess(), &process_mask, &system_mask) || !GetLogicalProcessorInformationEx(RelationProcessorCore, (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)data.ptr(), &length)) {
+		return false;
+	}
+	LocalVector<DWORD_PTR> cores;
+	for (DWORD at = 0; at < length;) {
+		const PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX core = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX)(data.ptr() + at);
+		const DWORD_PTR mask = core->Processor.GroupMask[0].Group == 0 ? core->Processor.GroupMask[0].Mask & process_mask : 0;
+		if (mask != 0) {
+			cores.push_back(mask);
+		}
+		at += core->Size;
+	}
+	if ((int)cores.size() < p_cores + CORES_LEFT_AT_LEAST) {
+		return false;
+	}
+	DWORD_PTR kept = 0;
+	for (int i = 0; i < p_cores; i++) {
+		kept |= cores[i + 1];
+	}
+	int sets_left = 0;
+	if (p_all_threads) {
+		ULONG sets_length = 0;
+		GetSystemCpuSetInformation(nullptr, 0, &sets_length, GetCurrentProcess(), 0);
+		data.resize(sets_length);
+		LocalVector<ULONG> left;
+		if (sets_length != 0 && GetSystemCpuSetInformation((PSYSTEM_CPU_SET_INFORMATION)data.ptr(), sets_length, &sets_length, GetCurrentProcess(), 0)) {
+			for (ULONG at = 0; at < sets_length;) {
+				const PSYSTEM_CPU_SET_INFORMATION set = (PSYSTEM_CPU_SET_INFORMATION)(data.ptr() + at);
+				const DWORD_PTR bit = set->CpuSet.Group == 0 ? DWORD_PTR(1) << set->CpuSet.LogicalProcessorIndex : 0;
+				if (bit & process_mask) {
+					frame_cores_all_sets.push_back(set->CpuSet.Id);
+					if (!(bit & kept)) {
+						left.push_back(set->CpuSet.Id);
+					}
+				}
+				at += set->Size;
+			}
+			if (!left.is_empty() && SetProcessDefaultCpuSets(GetCurrentProcess(), left.ptr(), left.size())) {
+				sets_left = left.size();
+			}
+		}
+	}
+	frame_cores_all = process_mask;
+	frame_cores_kept = kept;
+	set_thread_off_frame_cores(false);
+	print_line(vformat("[GARDEN_FRAME_CORES] cores=%d kept=0x%x of 0x%x, other threads on %d", (int64_t)cores.size(), (int64_t)kept, (int64_t)process_mask, sets_left));
+	return true;
+}
+
+void OS_Windows::set_thread_off_frame_cores(bool p_off) {
+	if (frame_cores_kept == 0) {
+		return;
+	}
+	SetThreadAffinityMask(GetCurrentThread(), p_off ? frame_cores_all & ~frame_cores_kept : frame_cores_all);
+	if (!p_off && !frame_cores_all_sets.is_empty()) {
+		SetThreadSelectedCpuSets(GetCurrentThread(), frame_cores_all_sets.ptr(), frame_cores_all_sets.size());
+	}
+}
+
 String OS_Windows::get_processor_name() const {
 	const String id = "Hardware\\Description\\System\\CentralProcessor\\0";
 

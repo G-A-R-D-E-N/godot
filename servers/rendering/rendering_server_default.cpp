@@ -609,6 +609,7 @@ void RenderingServerDefault::_thread_exit() {
 
 void RenderingServerDefault::_thread_loop() {
 	DisplayServer::get_singleton()->gl_window_make_current(DisplayServerEnums::MAIN_WINDOW_ID); // Move GL to this thread.
+	OS::get_singleton()->set_thread_off_frame_cores(false);
 
 	while (!exit) {
 		const uint64_t sync_log_t0 = unlikely(CommandQueueSyncLog::is_enabled()) ? CommandQueueSyncLog::now_ns() : 0;

@@ -50,6 +50,7 @@ void WorkerThreadPool::Task::free_template_userdata() {
 
 WorkerThreadPool *WorkerThreadPool::singleton = nullptr;
 bool WorkerThreadPool::waiting_threads_help_groups = false;
+bool WorkerThreadPool::low_priority_off_frame_cores = false;
 
 #ifdef THREADS_ENABLED
 thread_local WorkerThreadPool::UnlockableLocks WorkerThreadPool::unlockable_locks[MAX_UNLOCKABLE_LOCKS];
@@ -130,6 +131,10 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 
 #ifdef THREADS_ENABLED
 	bool low_priority = p_task->low_priority;
+	if (low_priority_off_frame_cores && prev_task == nullptr && low_priority != curr_thread.off_frame_cores) {
+		curr_thread.off_frame_cores = low_priority;
+		OS::get_singleton()->set_thread_off_frame_cores(low_priority);
+	}
 #endif
 
 	if (p_task->group) {

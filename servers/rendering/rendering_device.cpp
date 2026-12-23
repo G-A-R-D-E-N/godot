@@ -8937,6 +8937,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 
 void RenderingDevice::_frame_end_thread_main(void *p_device) {
 	Thread::set_name("Frame End");
+	OS::get_singleton()->set_thread_off_frame_cores(false);
 	RenderingDevice *device = static_cast<RenderingDevice *>(p_device);
 	FrameEndThread &t = device->frame_end_thread;
 	t.graph.set_draw_list_times_owner(Thread::get_caller_id());
