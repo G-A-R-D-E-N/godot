@@ -966,6 +966,7 @@ void RenderingDeviceGraph::_get_draw_list_render_pass_and_framebuffer(const Reco
 
 	// Check the storage map if the render pass and the framebuffer needs to be created.
 	FramebufferCache *framebuffer_cache = p_draw_list_command->framebuffer_cache;
+	MutexLock lock(framebuffer_storage_mutex);
 	HashMap<uint64_t, FramebufferStorage>::Iterator it = framebuffer_cache->storage_map.find(key);
 	if (it == framebuffer_cache->storage_map.end()) {
 		FramebufferStorage storage;
@@ -1897,6 +1898,7 @@ void RenderingDeviceGraph::begin() {
 	command_timestamp_index = -1;
 	command_synchronization_index = -1;
 	command_synchronization_pending = false;
+	driver_callback_recorded = false;
 	command_label_index = -1;
 	draw_instruction_list.index = 0;
 	compute_instruction_list.index = 0;
@@ -2076,6 +2078,7 @@ void RenderingDeviceGraph::add_driver_callback(RDD::DriverCallback p_callback, v
 	int32_t command_index;
 	RecordedDriverCallbackCommand *command = static_cast<RecordedDriverCallbackCommand *>(_allocate_command(sizeof(RecordedDriverCallbackCommand), command_index));
 	command->type = RecordedCommand::TYPE_DRIVER_CALLBACK;
+	driver_callback_recorded = true;
 	command->callback = p_callback;
 	command->userdata = p_userdata;
 	_add_command_to_graph((ResourceTracker **)p_trackers.ptr(), (ResourceUsage *)p_usages.ptr(), p_trackers.size(), command_index, command);

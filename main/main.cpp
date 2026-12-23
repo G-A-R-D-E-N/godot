@@ -48,6 +48,7 @@
 #include "core/io/image_loader.h"
 #include "core/io/resource_loader.h"
 #include "core/io/resource_saver.h"
+#include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/object/message_queue.h"
 #include "core/object/script_language.h"
@@ -2416,6 +2417,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_d3d12", true);
 		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_opengl3", true);
 		GLOBAL_DEF_RST("rendering/rendering_device/graph/early_secondary_recording", false);
+		GLOBAL_DEF_RST("rendering/rendering_device/graph/end_frame_on_own_thread", false);
 		GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/graph/early_secondary_min_kb", PROPERTY_HINT_RANGE, "1,4096,1,suffix:KB"), 64);
 		GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/graph/early_secondary_chunk_kb", PROPERTY_HINT_RANGE, "1,4096,1,suffix:KB"), 128);
 	}
@@ -5391,6 +5393,13 @@ void Main::cleanup(bool p_force) {
 	OS::get_singleton()->_local_clipboard = "";
 
 	ResourceLoader::clear_translation_remaps();
+
+#ifdef RD_ENABLED
+	if (rendering_server && RenderingDevice::get_singleton()) {
+		rendering_server->call_on_render_thread(callable_mp(RenderingDevice::get_singleton(), &RenderingDevice::finish_frame_end_thread));
+		rendering_server->sync();
+	}
+#endif
 
 	WorkerThreadPool::get_singleton()->exit_languages_threads();
 

@@ -204,6 +204,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	};
 
 	PendingFlushes pending_flushes;
+	BinaryMutex pending_flushes_mutex;
 
 	struct PipelineStatistics {
 		Ref<FileAccess> file_access;
@@ -400,6 +401,7 @@ private:
 		LocalVector<uint32_t> pending_semaphores_for_fence;
 		LocalVector<uint32_t> free_image_semaphores;
 		LocalVector<Pair<Fence *, uint32_t>> image_semaphores_for_fences;
+		BinaryMutex semaphores_mutex;
 		uint32_t queue_family = 0;
 		uint32_t queue_index = 0;
 	};

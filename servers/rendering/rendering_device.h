@@ -1999,7 +1999,7 @@ private:
 	SafeNumeric<uint64_t> buffer_memory;
 
 protected:
-	void execute_chained_cmds(bool p_present_swap_chain,
+	void execute_chained_cmds(uint32_t p_frame, bool p_present_swap_chain,
 			RenderingDeviceDriver::FenceID p_draw_fence,
 			RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal);
 
@@ -2032,9 +2032,39 @@ public:
 	void _frame_end_report();
 	static String _frame_end_list(const uint64_t *p_usec, double p_scale);
 	void _begin_frame(bool p_presented = false, bool p_mid_frame = false);
+	RDD::CommandBufferID _finish_recording();
+	void _replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer);
 	void _end_frame();
-	void _execute_frame(bool p_present);
-	void _stall_for_frame(uint32_t p_frame);
+	void _execute_frame(uint32_t p_frame, bool p_present);
+
+	struct FrameEndThread {
+		Thread thread;
+		Semaphore start;
+		Semaphore done;
+		RDG graph;
+		RDD::CommandBufferID command_buffer;
+		uint32_t frame = 0;
+		bool present = false;
+		bool exit = false;
+		bool enabled = false;
+		bool live_switch = false;
+		bool pending = false;
+		uint64_t handed_over = 0;
+		uint64_t begin = 0;
+		uint64_t end = 0;
+		uint64_t wake_usec = 0;
+		uint64_t work_usec = 0;
+		uint64_t work_worst = 0;
+		uint64_t join_usec = 0;
+		uint64_t join_worst = 0;
+		uint32_t frames = 0;
+	} frame_end_thread;
+	static void _frame_end_thread_main(void *p_device);
+	bool _frame_end_hand_over(bool p_present);
+	void _frame_end_join();
+	void _frame_end_thread_stop();
+	void _stall_for_frame(uint32_t p_frame, bool p_finish_downloads = true);
+	void _finish_downloads(uint32_t p_frame);
 	void _stall_for_previous_frames();
 	void _flush_and_stall_for_all_frames(bool p_begin_frame = true);
 
@@ -2138,6 +2168,7 @@ public:
 	static bool is_background_pipeline_compilation_abandoned();
 
 	void make_current();
+	void finish_frame_end_thread();
 
 	RenderingDevice();
 	~RenderingDevice();

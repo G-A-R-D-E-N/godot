@@ -69,6 +69,57 @@ void RenderingDeviceGraph::initialize(RDD *p_driver, RenderPassCreationFunction 
 	draw_list_times.enabled = !OS::get_singleton()->get_environment("GARDEN_END_PROF").is_empty();
 }
 
+BinaryMutex RenderingDeviceGraph::framebuffer_storage_mutex;
+
+void RenderingDeviceGraph::initialize_replay(const RenderingDeviceGraph &p_recording) {
+	driver = p_recording.driver;
+	driver_workarounds = p_recording.driver_workarounds;
+	render_pass_creation_function = p_recording.render_pass_creation_function;
+	driver_honors_barriers = p_recording.driver_honors_barriers;
+	driver_buffer_clears_with_copy_engine = p_recording.driver_buffer_clears_with_copy_engine;
+	driver_texture_clears_with_copy_engine = p_recording.driver_texture_clears_with_copy_engine;
+	driver_buffers_require_transitions = p_recording.driver_buffers_require_transitions;
+	driver_textures_require_layout_transitions = p_recording.driver_textures_require_layout_transitions;
+	draw_list_times.enabled = p_recording.draw_list_times.enabled;
+	frames.resize(p_recording.frames.size());
+}
+
+void RenderingDeviceGraph::hand_over(RenderingDeviceGraph &r_replay) {
+	SWAP(command_data, r_replay.command_data);
+	SWAP(command_data_offsets, r_replay.command_data_offsets);
+	SWAP(command_normalization_barriers, r_replay.command_normalization_barriers);
+	SWAP(command_transition_barriers, r_replay.command_transition_barriers);
+	SWAP(command_buffer_barriers, r_replay.command_buffer_barriers);
+	SWAP(command_acceleration_structure_barriers, r_replay.command_acceleration_structure_barriers);
+	SWAP(command_label_chars, r_replay.command_label_chars);
+	SWAP(command_label_colors, r_replay.command_label_colors);
+	SWAP(command_label_offsets, r_replay.command_label_offsets);
+	SWAP(command_list_nodes, r_replay.command_list_nodes);
+	SWAP(frames[frame], r_replay.frames[frame]);
+	r_replay.command_count = command_count;
+	r_replay.command_label_count = command_label_count;
+	r_replay.frame = frame;
+}
+
+void RenderingDeviceGraph::take_back(RenderingDeviceGraph &r_replay) {
+	SWAP(frames[r_replay.frame], r_replay.frames[r_replay.frame]);
+	if (unlikely(draw_list_times.enabled)) {
+		DrawListTimes &replayed = r_replay.draw_list_times;
+		draw_list_times.replay_on_own_thread = true;
+		draw_list_times.chunks += replayed.chunks;
+		draw_list_times.dispatch_usec += replayed.dispatch_usec;
+		draw_list_times.wait_usec += replayed.wait_usec;
+		draw_list_times.replay_usec += replayed.replay_usec;
+		draw_list_times.own_chunk_usec += replayed.own_chunk_usec;
+		draw_list_times.chunk_usec.add(replayed.chunk_usec.get());
+		draw_list_times.empty_chunks.add(replayed.empty_chunks.get());
+		replayed.chunks = 0;
+		replayed.dispatch_usec = replayed.wait_usec = replayed.replay_usec = replayed.own_chunk_usec = 0;
+		replayed.chunk_usec.set(0);
+		replayed.empty_chunks.set(0);
+	}
+}
+
 void RenderingDeviceGraph::finalize() {
 	if (!frames.is_empty()) {
 		_wait_for_secondary_command_buffer_tasks();
@@ -112,7 +163,8 @@ void RenderingDeviceGraph::_print_draw_list_times() {
 		}
 		print_line(vformat("[GARDEN_DRAW_LISTS] frames=%d lists=%.1f kb=%.0f early=%.2f chunks=%.2f empty=%.2f | render thread: copy=%.1fus post=%.1fus dispatch=%.1fus wait=%.1fus replay=%.1fus, of dispatch and wait own chunks=%.1fus | workers: chunks=%.1fus | last frame, lists from 16 KB: %s",
 				times.frames, times.lists * per_frame, times.bytes * per_frame / 1024.0, times.early_lists * per_frame, times.chunks * per_frame, times.empty_chunks.get() * per_frame,
-				times.copy_usec * per_frame, times.post_usec * per_frame, times.dispatch_usec * per_frame, times.wait_usec * per_frame, times.replay_usec * per_frame, times.own_chunk_usec * per_frame, times.chunk_usec.get() * per_frame, sizes));
+				times.copy_usec * per_frame, times.post_usec * per_frame, times.dispatch_usec * per_frame, times.wait_usec * per_frame, times.replay_usec * per_frame, times.own_chunk_usec * per_frame, times.chunk_usec.get() * per_frame, sizes) + (times.replay_on_own_thread ? " | dispatch, wait and replay on the frame end thread" : ""));
+		times.replay_on_own_thread = false;
 		times.last_print = now;
 		times.frames = times.lists = times.early_lists = times.chunks = 0;
 		times.bytes = times.copy_usec = times.post_usec = times.dispatch_usec = times.wait_usec = times.replay_usec = times.own_chunk_usec = 0;
@@ -419,12 +471,16 @@ void RenderingDeviceGraph::_record_draw_list_early(RecordedDrawListCommand *p_dr
 	p_draw_list_command->early_instruction_data = data.ptr();
 
 	RDD::RenderPassID render_pass;
-	const HashMap<uint64_t, FramebufferStorage> &storage_map = p_draw_list_command->framebuffer_cache->storage_map;
-	if (storage_map.is_empty()) {
+	{
+		MutexLock lock(framebuffer_storage_mutex);
+		const HashMap<uint64_t, FramebufferStorage> &storage_map = p_draw_list_command->framebuffer_cache->storage_map;
+		if (!storage_map.is_empty()) {
+			render_pass = storage_map.begin()->value.render_pass;
+		}
+	}
+	if (!render_pass) {
 		RDD::FramebufferID framebuffer;
 		_get_draw_list_render_pass_and_framebuffer(p_draw_list_command, render_pass, framebuffer);
-	} else {
-		render_pass = storage_map.begin()->value.render_pass;
 	}
 	if (!render_pass) {
 		return;

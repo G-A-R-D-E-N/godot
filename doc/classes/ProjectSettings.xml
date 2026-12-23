@@ -3997,6 +3997,9 @@
 			If [code]true[/code], the Forward+ renderer will fall back to Vulkan if Direct3D 12 (on Windows) or Metal (on macOS x86_64) are not supported. The fallback is always attempted regardless of this setting if Direct3D 12 (Windows) or Metal (macOS) driver support was disabled at compile time.
 			[b]Note:[/b] This setting is implemented on Windows and macOS.
 		</member>
+		<member name="rendering/rendering_device/graph/end_frame_on_own_thread" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the end of each frame (writing the recorded commands into the command buffer, submitting and presenting it) runs on a dedicated thread while the render thread starts the next frame. One frame is handed over at a time. Has an effect only with Vulkan, at least two frames in the queue ([member rendering/rendering_device/vsync/frame_queue_size]) and without XR. Requires a restart.
+		</member>
 		<member name="rendering/rendering_device/pipeline_cache/enable" type="bool" setter="" getter="" default="true">
 			Enable the pipeline cache that is saved to disk if the graphics API supports it.
 			[b]Note:[/b] This property is unable to control the pipeline caching the GPU driver itself does. Only turn this off along with deleting the contents of the driver's cache if you wish to simulate the experience a user will get when starting the game for the first time.

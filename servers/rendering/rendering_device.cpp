@@ -45,6 +45,10 @@
 #include "servers/rendering/rendering_shader_container.h"
 #include "servers/rendering/shader_include_db.h"
 
+#ifndef XR_DISABLED
+#include "servers/xr/xr_server.h"
+#endif
+
 #include "modules/modules_enabled.gen.h"
 
 #ifdef MODULE_GLSLANG_ENABLED
@@ -5911,6 +5915,8 @@ Error RenderingDevice::screen_create(DisplayServerEnums::WindowID p_screen) {
 Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p_screen) {
 	_THREAD_SAFE_METHOD_
 
+	_frame_end_join();
+
 	// After submitting work, acquire the swapchain image(s).
 	HashMap<DisplayServerEnums::WindowID, RDD::SwapChainID>::ConstIterator it = screen_swap_chains.find(p_screen);
 	ERR_FAIL_COND_V_MSG(it == screen_swap_chains.end(), ERR_CANT_CREATE, "A swap chain was not created for the screen.");
@@ -8633,6 +8639,13 @@ void RenderingDevice::_frame_end_report() {
 	if (now - t.window_start >= 1000000) {
 		print_line(vformat("[GARDEN_END_SPLIT] f=%d avg_ms", (int64_t)t.frames) + _frame_end_list(t.sum, 0.001 / (double)t.frames));
 		print_line(vformat("[GARDEN_END_WORST] ms transfer_lock=%.3f", (double)t.lock_worst * 0.001) + _frame_end_list(t.worst, 0.001));
+		if (frame_end_thread.frames > 0) {
+			FrameEndThread &own = frame_end_thread;
+			const double scale = 0.001 / own.frames;
+			print_line(vformat("[GARDEN_END_THREAD] f=%d avg_ms work=%.3f wake=%.3f joined_for=%.3f worst_ms work=%.3f joined_for=%.3f", (int64_t)own.frames, (double)own.work_usec * scale, (double)own.wake_usec * scale, (double)own.join_usec * scale, (double)own.work_worst * 0.001, (double)own.join_worst * 0.001));
+			own.work_usec = own.wake_usec = own.join_usec = own.work_worst = own.join_worst = 0;
+			own.frames = 0;
+		}
 		t.lock_worst = 0;
 		t.window_start = now;
 		t.frames = 0;
@@ -8655,10 +8668,12 @@ void RenderingDevice::swap_buffers(bool p_present) {
 	}
 
 	GodotProfileZoneGroupedFirst(_profile_zone, "_end_frame");
-	_end_frame();
+	if (!_frame_end_hand_over(p_present)) {
+		_end_frame();
 
-	GodotProfileZoneGrouped(_profile_zone, "_execute_frame");
-	_execute_frame(p_present);
+		GodotProfileZoneGrouped(_profile_zone, "_execute_frame");
+		_execute_frame(frame, p_present);
+	}
 	_frame_end_step(FrameEndTimes::STEP_SUBMIT);
 
 	// Advance to the next frame and begin recording again.
@@ -8678,7 +8693,7 @@ void RenderingDevice::submit() {
 	ERR_FAIL_COND_MSG(local_device_processing, "device already submitted, call sync to wait until done.");
 
 	_end_frame();
-	_execute_frame(false);
+	_execute_frame(frame, false);
 	local_device_processing = true;
 }
 
@@ -8845,7 +8860,8 @@ uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
 	// Before writing to this frame, wait for it to be finished.
-	_stall_for_frame(frame);
+	const bool finish_downloads_last = frame_end_thread.pending;
+	_stall_for_frame(frame, !finish_downloads_last);
 	_frame_end_step(FrameEndTimes::STEP_CALLBACKS);
 
 	if (command_pool_reset_enabled) {
@@ -8878,6 +8894,10 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGrouped(_profile_zone, "_free_pending_resources");
 	_free_pending_resources(frame);
 	_frame_end_step(FrameEndTimes::STEP_FREE);
+	if (finish_downloads_last) {
+		_finish_downloads(frame);
+		_frame_end_step(FrameEndTimes::STEP_CALLBACKS);
+	}
 
 	// Advance staging buffers if used.
 	if (upload_staging_buffers.used) {
@@ -8920,7 +8940,84 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	f.index = Engine::get_singleton()->get_frames_drawn();
 }
 
+void RenderingDevice::_frame_end_thread_main(void *p_device) {
+	Thread::set_name("Frame End");
+	RenderingDevice *device = static_cast<RenderingDevice *>(p_device);
+	FrameEndThread &t = device->frame_end_thread;
+	t.graph.set_draw_list_times_owner(Thread::get_caller_id());
+	while (true) {
+		t.start.wait();
+		if (t.exit) {
+			return;
+		}
+		const bool timed = unlikely(t.handed_over != 0);
+		t.begin = timed ? OS::get_singleton()->get_ticks_usec() : 0;
+		device->_replay_frame(t.graph, t.frame, t.command_buffer);
+		device->_execute_frame(t.frame, t.present);
+		t.end = timed ? OS::get_singleton()->get_ticks_usec() : 0;
+		t.done.post();
+	}
+}
+
+bool RenderingDevice::_frame_end_hand_over(bool p_present) {
+	FrameEndThread &t = frame_end_thread;
+	_frame_end_join();
+	if (unlikely(t.live_switch)) {
+		t.enabled = GLOBAL_GET("rendering/rendering_device/graph/end_frame_on_own_thread");
+	}
+	if (!t.enabled || !t.thread.is_started() || draw_graph.has_driver_callback()) {
+		return false;
+	}
+
+	t.command_buffer = _finish_recording();
+	t.frame = frame;
+	t.present = p_present;
+	t.handed_over = unlikely(frame_end_times.mark != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	draw_graph.hand_over(t.graph);
+	t.pending = true;
+	t.start.post();
+	return true;
+}
+
+void RenderingDevice::_frame_end_join() {
+	FrameEndThread &t = frame_end_thread;
+	if (!t.pending) {
+		return;
+	}
+	const uint64_t begin = unlikely(t.handed_over != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	t.done.wait();
+	t.pending = false;
+	draw_graph.take_back(t.graph);
+	if (unlikely(begin != 0)) {
+		const uint64_t joined = OS::get_singleton()->get_ticks_usec() - begin;
+		const uint64_t work = t.end - t.begin;
+		t.join_usec += joined;
+		t.join_worst = MAX(t.join_worst, joined);
+		t.wake_usec += t.begin - t.handed_over;
+		t.work_usec += work;
+		t.work_worst = MAX(t.work_worst, work);
+		t.frames++;
+	}
+}
+
+void RenderingDevice::_frame_end_thread_stop() {
+	FrameEndThread &t = frame_end_thread;
+	_frame_end_join();
+	t.enabled = false;
+	t.live_switch = false;
+	if (t.thread.is_started()) {
+		t.exit = true;
+		t.start.post();
+		t.thread.wait_to_finish();
+		t.exit = false;
+	}
+}
+
 void RenderingDevice::_end_frame() {
+	_replay_frame(draw_graph, frame, _finish_recording());
+}
+
+RDD::CommandBufferID RenderingDevice::_finish_recording() {
 	buffer_write_tasks_wait();
 	if (draw_list.active) {
 		ERR_PRINT("Found open draw list at the end of the frame, this should never happen (further drawing will likely not work).");
@@ -8941,6 +9038,12 @@ void RenderingDevice::_end_frame() {
 	GodotProfileZoneGrouped(_profile_zone, "_submit_transfer_barriers");
 	_submit_transfer_barriers(command_buffer);
 	_frame_end_step(FrameEndTimes::STEP_TRANSFER);
+	return command_buffer;
+}
+
+void RenderingDevice::_replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer) {
+	RDD::CommandBufferID command_buffer = p_command_buffer;
+	const bool on_render_thread = &p_graph == &draw_graph;
 
 #ifdef DEBUG_ENABLED
 	bool reorder_commands = draw_graph_reorder_commands;
@@ -8950,23 +9053,27 @@ void RenderingDevice::_end_frame() {
 	constexpr bool full_barriers = (RENDER_GRAPH_FULL_BARRIERS == 1);
 #endif
 
-	GodotProfileZoneGrouped(_profile_zone, "draw_graph.end");
-	draw_graph.end(reorder_commands, full_barriers, command_buffer, frames[frame].command_buffer_pool);
-	_frame_end_step(FrameEndTimes::STEP_GRAPH);
+	GodotProfileZoneGroupedFirst(_profile_zone, "draw_graph.end");
+	p_graph.end(reorder_commands, full_barriers, command_buffer, frames[p_frame].command_buffer_pool);
+	if (on_render_thread) {
+		_frame_end_step(FrameEndTimes::STEP_GRAPH);
+	}
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_end");
 	driver->command_buffer_end(command_buffer);
 	GodotProfileZoneGrouped(_profile_zone, "driver->end_segment");
 	driver->end_segment();
-	_frame_end_step(FrameEndTimes::STEP_END);
+	if (on_render_thread) {
+		_frame_end_step(FrameEndTimes::STEP_END);
+	}
 }
 
-void RenderingDevice::execute_chained_cmds(bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence,
+void RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence,
 		RenderingDeviceDriver::SemaphoreID p_dst_draw_semaphore_to_signal) {
 	// Execute command buffers and use semaphores to wait on the execution of the previous one.
 	// Normally there's only one command buffer, but driver workarounds can force situations where
 	// there'll be more.
 	uint32_t command_buffer_count = 1;
-	RDG::CommandBufferPool &buffer_pool = frames[frame].command_buffer_pool;
+	RDG::CommandBufferPool &buffer_pool = frames[p_frame].command_buffer_pool;
 	if (buffer_pool.buffers_used > 0) {
 		command_buffer_count += buffer_pool.buffers_used;
 		buffer_pool.buffers_used = 0;
@@ -8979,7 +9086,7 @@ void RenderingDevice::execute_chained_cmds(bool p_present_swap_chain, RenderingD
 	// Adreno workaround on mobile, only if the workaround is active). Thus we must execute all of them
 	// and chain them together via semaphores as dependent executions.
 	thread_local LocalVector<RDD::SemaphoreID> wait_semaphores;
-	wait_semaphores = frames[frame].semaphores_to_wait_on;
+	wait_semaphores = frames[p_frame].semaphores_to_wait_on;
 
 	for (uint32_t i = 0; i < command_buffer_count; i++) {
 		RDD::CommandBufferID command_buffer;
@@ -8988,7 +9095,7 @@ void RenderingDevice::execute_chained_cmds(bool p_present_swap_chain, RenderingD
 		if (i > 0) {
 			command_buffer = buffer_pool.buffers[i - 1];
 		} else {
-			command_buffer = frames[frame].command_buffer;
+			command_buffer = frames[p_frame].command_buffer;
 		}
 
 		if (i == (command_buffer_count - 1)) {
@@ -8998,7 +9105,7 @@ void RenderingDevice::execute_chained_cmds(bool p_present_swap_chain, RenderingD
 
 			if (p_present_swap_chain) {
 				// Just present the swap chains as part of the last command execution.
-				swap_chains = frames[frame].swap_chains_to_present;
+				swap_chains = frames[p_frame].swap_chains_to_present;
 			}
 		} else {
 			signal_semaphore = buffer_pool.semaphores[i];
@@ -9014,122 +9121,132 @@ void RenderingDevice::execute_chained_cmds(bool p_present_swap_chain, RenderingD
 		wait_semaphores[0] = signal_semaphore;
 	}
 
-	frames[frame].semaphores_to_wait_on.clear();
+	frames[p_frame].semaphores_to_wait_on.clear();
 }
 
-void RenderingDevice::_execute_frame(bool p_present) {
+void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	// Check whether this frame should present the swap chains and in which queue.
-	const bool frame_can_present = p_present && !frames[frame].swap_chains_to_present.is_empty();
+	const bool frame_can_present = p_present && !frames[p_frame].swap_chains_to_present.is_empty();
 	const bool separate_present_queue = main_queue != present_queue;
 
 	// The semaphore is required if the frame can be presented and a separate present queue is used;
 	// since the separate queue will wait for that semaphore before presenting.
 	const RDD::SemaphoreID semaphore = (frame_can_present && separate_present_queue)
-			? frames[frame].semaphore
+			? frames[p_frame].semaphore
 			: RDD::SemaphoreID(nullptr);
 	const bool present_swap_chain = frame_can_present && !separate_present_queue;
 
-	execute_chained_cmds(present_swap_chain, frames[frame].fence, semaphore);
+	execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
 	// Indicate the fence has been signaled so the next time the frame's contents need to be
 	// used, the CPU needs to wait on the work to be completed.
-	frames[frame].fence_signaled = true;
+	frames[p_frame].fence_signaled = true;
 
 	if (frame_can_present) {
 		if (separate_present_queue) {
 			// Issue the presentation separately if the presentation queue is different from the main queue.
-			driver->command_queue_execute_and_present(present_queue, frames[frame].semaphore, {}, {}, {}, frames[frame].swap_chains_to_present);
+			driver->command_queue_execute_and_present(present_queue, frames[p_frame].semaphore, {}, {}, {}, frames[p_frame].swap_chains_to_present);
 		}
 
-		frames[frame].swap_chains_to_present.clear();
+		frames[p_frame].swap_chains_to_present.clear();
 	}
 }
 
-void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
-	thread_local PackedByteArray packed_byte_array;
+void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads) {
+	if (frame_end_thread.pending && frame_end_thread.frame == p_frame) {
+		_frame_end_join();
+	}
 
 	if (frames[p_frame].fence_signaled) {
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
 		driver->fence_wait(frames[p_frame].fence);
 		frames[p_frame].fence_signaled = false;
 		_frame_end_step(FrameEndTimes::STEP_FENCE);
+		if (p_finish_downloads) {
+			_finish_downloads(p_frame);
+		}
+	}
+}
 
-		// Flush any pending requests for asynchronous buffer downloads.
-		if (!frames[p_frame].download_buffer_get_data_requests.is_empty()) {
-			GodotProfileZoneGrouped(_profile_zone, "flush asynchronous buffer downloads");
-			for (uint32_t i = 0; i < frames[p_frame].download_buffer_get_data_requests.size(); i++) {
-				const BufferGetDataRequest &request = frames[p_frame].download_buffer_get_data_requests[i];
-				packed_byte_array.resize(request.size);
+void RenderingDevice::_finish_downloads(uint32_t p_frame) {
+	thread_local PackedByteArray packed_byte_array;
+	GodotProfileZoneGroupedFirst(_profile_zone, "_finish_downloads");
 
-				uint32_t array_offset = 0;
-				for (uint32_t j = 0; j < request.frame_local_count; j++) {
-					uint32_t local_index = request.frame_local_index + j;
-					const RDD::BufferCopyRegion &region = frames[p_frame].download_buffer_copy_regions[local_index];
-					uint8_t *buffer_data = driver->buffer_map(frames[p_frame].download_buffer_staging_buffers[local_index]);
-					memcpy(&packed_byte_array.write[array_offset], &buffer_data[region.dst_offset], region.size);
-					driver->buffer_unmap(frames[p_frame].download_buffer_staging_buffers[local_index]);
-					array_offset += region.size;
-				}
+	// Flush any pending requests for asynchronous buffer downloads.
+	if (!frames[p_frame].download_buffer_get_data_requests.is_empty()) {
+		GodotProfileZoneGrouped(_profile_zone, "flush asynchronous buffer downloads");
+		for (uint32_t i = 0; i < frames[p_frame].download_buffer_get_data_requests.size(); i++) {
+			const BufferGetDataRequest &request = frames[p_frame].download_buffer_get_data_requests[i];
+			packed_byte_array.resize(request.size);
 
-				request.callback.call(packed_byte_array);
+			uint32_t array_offset = 0;
+			for (uint32_t j = 0; j < request.frame_local_count; j++) {
+				uint32_t local_index = request.frame_local_index + j;
+				const RDD::BufferCopyRegion &region = frames[p_frame].download_buffer_copy_regions[local_index];
+				uint8_t *buffer_data = driver->buffer_map(frames[p_frame].download_buffer_staging_buffers[local_index]);
+				memcpy(&packed_byte_array.write[array_offset], &buffer_data[region.dst_offset], region.size);
+				driver->buffer_unmap(frames[p_frame].download_buffer_staging_buffers[local_index]);
+				array_offset += region.size;
 			}
 
-			frames[p_frame].download_buffer_staging_buffers.clear();
-			frames[p_frame].download_buffer_copy_regions.clear();
-			frames[p_frame].download_buffer_get_data_requests.clear();
+			request.callback.call(packed_byte_array);
 		}
 
-		// Flush any pending requests for asynchronous texture downloads.
-		if (!frames[p_frame].download_texture_get_data_requests.is_empty()) {
-			GodotProfileZoneGrouped(_profile_zone, "flush asynchronous texture downloads");
-			for (uint32_t i = 0; i < frames[p_frame].download_texture_get_data_requests.size(); i++) {
-				const TextureGetDataRequest &request = frames[p_frame].download_texture_get_data_requests[i];
-				uint32_t texture_size = get_image_format_required_size(request.format, request.width, request.height, request.depth, request.mipmaps);
-				packed_byte_array.resize(texture_size);
+		frames[p_frame].download_buffer_staging_buffers.clear();
+		frames[p_frame].download_buffer_copy_regions.clear();
+		frames[p_frame].download_buffer_get_data_requests.clear();
+	}
 
-				// Find the block size of the texture's format.
-				uint32_t block_w = 0;
-				uint32_t block_h = 0;
-				get_compressed_image_format_block_dimensions(request.format, block_w, block_h);
+	// Flush any pending requests for asynchronous texture downloads.
+	if (!frames[p_frame].download_texture_get_data_requests.is_empty()) {
+		GodotProfileZoneGrouped(_profile_zone, "flush asynchronous texture downloads");
+		for (uint32_t i = 0; i < frames[p_frame].download_texture_get_data_requests.size(); i++) {
+			const TextureGetDataRequest &request = frames[p_frame].download_texture_get_data_requests[i];
+			uint32_t texture_size = get_image_format_required_size(request.format, request.width, request.height, request.depth, request.mipmaps);
+			packed_byte_array.resize(texture_size);
 
-				uint32_t block_size = get_compressed_image_format_block_byte_size(request.format);
-				uint32_t pixel_size = get_image_format_pixel_size(request.format);
-				uint32_t region_size = texture_download_region_size_px;
+			// Find the block size of the texture's format.
+			uint32_t block_w = 0;
+			uint32_t block_h = 0;
+			get_compressed_image_format_block_dimensions(request.format, block_w, block_h);
 
-				for (uint32_t j = 0; j < request.frame_local_count; j++) {
-					uint32_t local_index = request.frame_local_index + j;
-					const RDD::BufferTextureCopyRegion &region = frames[p_frame].download_buffer_texture_copy_regions[local_index];
-					uint32_t w = STEPIFY(request.width >> region.texture_subresource.mipmap, block_w);
-					uint32_t h = STEPIFY(request.height >> region.texture_subresource.mipmap, block_h);
-					uint32_t region_w = MIN(region_size, w - region.texture_offset.x);
-					uint32_t region_h = MIN(region_size, h - region.texture_offset.y);
+			uint32_t block_size = get_compressed_image_format_block_byte_size(request.format);
+			uint32_t pixel_size = get_image_format_pixel_size(request.format);
+			uint32_t region_size = texture_download_region_size_px;
 
-					uint8_t *buffer_data = driver->buffer_map(frames[p_frame].download_texture_staging_buffers[local_index]);
-					const uint8_t *read_ptr = buffer_data + region.buffer_offset;
-					uint8_t *write_ptr = packed_byte_array.ptrw() + frames[p_frame].download_texture_mipmap_offsets[local_index];
-					uint32_t unit_size = pixel_size;
-					if (block_w != 1 || block_h != 1) {
-						unit_size = block_size;
-					}
+			for (uint32_t j = 0; j < request.frame_local_count; j++) {
+				uint32_t local_index = request.frame_local_index + j;
+				const RDD::BufferTextureCopyRegion &region = frames[p_frame].download_buffer_texture_copy_regions[local_index];
+				uint32_t w = STEPIFY(request.width >> region.texture_subresource.mipmap, block_w);
+				uint32_t h = STEPIFY(request.height >> region.texture_subresource.mipmap, block_h);
+				uint32_t region_w = MIN(region_size, w - region.texture_offset.x);
+				uint32_t region_h = MIN(region_size, h - region.texture_offset.y);
 
-					write_ptr += ((region.texture_offset.y / block_h) * (w / block_w) + (region.texture_offset.x / block_w)) * unit_size;
-					for (uint32_t y = region_h / block_h; y > 0; y--) {
-						memcpy(write_ptr, read_ptr, (region_w / block_w) * unit_size);
-						write_ptr += (w / block_w) * unit_size;
-						read_ptr += region.row_pitch;
-					}
-
-					driver->buffer_unmap(frames[p_frame].download_texture_staging_buffers[local_index]);
+				uint8_t *buffer_data = driver->buffer_map(frames[p_frame].download_texture_staging_buffers[local_index]);
+				const uint8_t *read_ptr = buffer_data + region.buffer_offset;
+				uint8_t *write_ptr = packed_byte_array.ptrw() + frames[p_frame].download_texture_mipmap_offsets[local_index];
+				uint32_t unit_size = pixel_size;
+				if (block_w != 1 || block_h != 1) {
+					unit_size = block_size;
 				}
 
-				request.callback.call(packed_byte_array);
+				write_ptr += ((region.texture_offset.y / block_h) * (w / block_w) + (region.texture_offset.x / block_w)) * unit_size;
+				for (uint32_t y = region_h / block_h; y > 0; y--) {
+					memcpy(write_ptr, read_ptr, (region_w / block_w) * unit_size);
+					write_ptr += (w / block_w) * unit_size;
+					read_ptr += region.row_pitch;
+				}
+
+				driver->buffer_unmap(frames[p_frame].download_texture_staging_buffers[local_index]);
 			}
 
-			GodotProfileZoneGrouped(_profile_zone, "clear buffers");
-			frames[p_frame].download_texture_staging_buffers.clear();
-			frames[p_frame].download_buffer_texture_copy_regions.clear();
-			frames[p_frame].download_texture_mipmap_offsets.clear();
-			frames[p_frame].download_texture_get_data_requests.clear();
+			request.callback.call(packed_byte_array);
 		}
+
+		GodotProfileZoneGrouped(_profile_zone, "clear buffers");
+		frames[p_frame].download_texture_staging_buffers.clear();
+		frames[p_frame].download_buffer_texture_copy_regions.clear();
+		frames[p_frame].download_texture_mipmap_offsets.clear();
+		frames[p_frame].download_texture_get_data_requests.clear();
 	}
 }
 
@@ -9140,9 +9257,10 @@ void RenderingDevice::_stall_for_previous_frames() {
 }
 
 void RenderingDevice::_flush_and_stall_for_all_frames(bool p_begin_frame) {
+	_frame_end_join();
 	_stall_for_previous_frames();
 	_end_frame();
-	_execute_frame(false);
+	_execute_frame(frame, false);
 
 	if (p_begin_frame) {
 		_begin_frame(false, true);
@@ -9376,6 +9494,23 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	const bool early_secondary_recording = is_main_instance && bool(GLOBAL_GET("rendering/rendering_device/graph/early_secondary_recording"));
 	draw_graph.initialize(driver, &_render_pass_create_from_graph, frames.size(), main_queue_family, early_secondary_recording ? secondary_count * 2 : secondary_count, early_secondary_recording);
 	draw_graph.begin();
+
+	if (is_main_instance && frames.size() > 1 && main_queue == present_queue && driver->get_api_name() == "Vulkan") {
+		frame_end_thread.live_switch = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
+		frame_end_thread.enabled = GLOBAL_GET("rendering/rendering_device/graph/end_frame_on_own_thread");
+#ifndef XR_DISABLED
+		if ((frame_end_thread.enabled || frame_end_thread.live_switch) && (XRServer::get_xr_mode() == XRServer::XRMODE_ON || (XRServer::get_xr_mode() == XRServer::XRMODE_DEFAULT && ProjectSettings::get_singleton()->has_setting("xr/openxr/enabled") && bool(GLOBAL_GET("xr/openxr/enabled"))))) {
+			frame_end_thread.live_switch = false;
+			frame_end_thread.enabled = false;
+		}
+#endif
+		if (frame_end_thread.enabled || frame_end_thread.live_switch) {
+			frame_end_thread.graph.initialize_replay(draw_graph);
+			Thread::Settings settings;
+			settings.priority = Thread::PRIORITY_HIGH;
+			frame_end_thread.thread.start(&_frame_end_thread_main, this, settings);
+		}
+	}
 
 	for (uint32_t i = 0; i < frames.size(); i++) {
 		// Reset all queries in a query pool before doing any operations with them..
@@ -9692,6 +9827,7 @@ uint64_t RenderingDevice::get_driver_resource(DriverResource p_resource, RID p_r
 		case DRIVER_RESOURCE_TOPMOST_OBJECT:
 			break;
 		case DRIVER_RESOURCE_COMMAND_QUEUE:
+			_frame_end_thread_stop();
 			driver_id = main_queue.id;
 			break;
 		case DRIVER_RESOURCE_QUEUE_FAMILY:
@@ -9836,6 +9972,7 @@ void RenderingDevice::finalize() {
 		// Wait for all frames to have finished rendering.
 		_flush_and_stall_for_all_frames(false);
 	}
+	_frame_end_thread_stop();
 
 	// Wait for transfer workers to finish.
 	_submit_transfer_workers();
@@ -10851,6 +10988,11 @@ void RenderingDevice::_bind_methods() {
 	BIND_BITFIELD_FLAG(DRAW_IGNORE_STENCIL);
 	BIND_BITFIELD_FLAG(DRAW_CLEAR_ALL);
 	BIND_BITFIELD_FLAG(DRAW_IGNORE_ALL);
+}
+
+void RenderingDevice::finish_frame_end_thread() {
+	ERR_RENDER_THREAD_GUARD();
+	_frame_end_thread_stop();
 }
 
 void RenderingDevice::make_current() {

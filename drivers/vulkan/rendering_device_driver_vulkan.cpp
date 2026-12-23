@@ -2356,6 +2356,7 @@ void RenderingDeviceDriverVulkan::buffer_flush(BufferID p_buffer) {
 	const bool needs_flushing = !(mem_props_flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
 
 	if (needs_flushing) {
+		MutexLock lock(pending_flushes_mutex);
 		if (buf_info->is_dynamic()) {
 			pending_flushes.allocations.push_back(buf_info->allocation.handle);
 			pending_flushes.offsets.push_back(buf_info->frame_idx * buf_info->size);
@@ -3287,6 +3288,7 @@ Error RenderingDeviceDriverVulkan::fence_wait(FenceID p_fence) {
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, vformat("Couldn't reset Vulkan fence (VkResult error %d).", err));
 
 	if (fence->queue_signaled_from != nullptr) {
+		MutexLock lock(fence->queue_signaled_from->semaphores_mutex);
 		// Release all semaphores that the command queue associated to the fence waited on the last time it was submitted.
 		LocalVector<Pair<Fence *, uint32_t>> &pairs = fence->queue_signaled_from->image_semaphores_for_fences;
 		uint32_t i = 0;
@@ -3424,7 +3426,8 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 	wait_semaphores.clear();
 	wait_semaphores_stages.clear();
 
-	if (!command_queue->pending_semaphores_for_execute.is_empty()) {
+	{
+		MutexLock lock(command_queue->semaphores_mutex);
 		for (uint32_t i = 0; i < command_queue->pending_semaphores_for_execute.size(); i++) {
 			VkSemaphore wait_semaphore = command_queue->image_semaphores[command_queue->pending_semaphores_for_execute[i]];
 			wait_semaphores.push_back(wait_semaphore);
@@ -3440,6 +3443,7 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		wait_semaphores_stages.push_back(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
 	}
 
+	pending_flushes_mutex.lock();
 	if (!pending_flushes.allocations.is_empty()) {
 		// We must do this now, even if p_cmd_buffers is empty; because afterwards pending_flushes.allocations
 		// could become dangling. We cannot delay this call for the next frame(s).
@@ -3449,7 +3453,10 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		pending_flushes.allocations.clear();
 		pending_flushes.offsets.clear();
 		pending_flushes.sizes.clear();
+		pending_flushes_mutex.unlock();
 		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, vformat("Couldn't flush Vulkan memory allocations (VkResult error %d).", err));
+	} else {
+		pending_flushes_mutex.unlock();
 	}
 
 	if (p_cmd_buffers.size() > 0) {
@@ -3497,6 +3504,7 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, FAILED, vformat("Couldn't submit to Vulkan queue (VkResult error %d).", err));
 
 		if (fence != nullptr && !command_queue->pending_semaphores_for_fence.is_empty()) {
+			MutexLock lock(command_queue->semaphores_mutex);
 			fence->queue_signaled_from = command_queue;
 
 			// Indicate to the fence that it should release the semaphores that were waited on this submission the next time the fence is waited on.

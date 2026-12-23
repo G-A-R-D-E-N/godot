@@ -881,6 +881,7 @@ private:
 		uint32_t sizes[MAX_SIZES] = {};
 		bool sizes_early[MAX_SIZES] = {};
 		uint32_t sizes_used = 0;
+		bool replay_on_own_thread = false;
 	};
 
 	RDD *driver = nullptr;
@@ -913,6 +914,7 @@ private:
 	int32_t command_timestamp_index = -1;
 	int32_t command_synchronization_index = -1;
 	bool command_synchronization_pending = false;
+	bool driver_callback_recorded = false;
 	BarrierGroup barrier_group;
 	bool driver_honors_barriers : 1;
 	bool driver_buffer_clears_with_copy_engine : 1;
@@ -922,6 +924,7 @@ private:
 	WorkaroundsState workarounds_state;
 	TightLocalVector<Frame> frames;
 	uint32_t frame = 0;
+	static BinaryMutex framebuffer_storage_mutex;
 
 #ifdef DEV_ENABLED
 	RBMap<ResourceTracker *, uint32_t> write_dependency_counters;
@@ -975,6 +978,11 @@ public:
 	RenderingDeviceGraph();
 	~RenderingDeviceGraph();
 	void initialize(RDD *p_driver, RenderPassCreationFunction p_render_pass_creation_function, uint32_t p_frame_count, RDD::CommandQueueFamilyID p_secondary_command_queue_family, uint32_t p_secondary_command_buffers_per_frame, bool p_early_secondary_recording);
+	void initialize_replay(const RenderingDeviceGraph &p_recording);
+	void hand_over(RenderingDeviceGraph &r_replay);
+	void take_back(RenderingDeviceGraph &r_replay);
+	_FORCE_INLINE_ bool has_driver_callback() const { return driver_callback_recorded; }
+	void set_draw_list_times_owner(Thread::ID p_owner) { draw_list_times.owner = p_owner; }
 	void finalize();
 	void begin_frame(uint32_t p_frame);
 	void begin();
