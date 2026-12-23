@@ -4010,6 +4010,10 @@
 			Enable the pipeline cache that is saved to disk if the graphics API supports it.
 			[b]Note:[/b] This property is unable to control the pipeline caching the GPU driver itself does. Only turn this off along with deleting the contents of the driver's cache if you wish to simulate the experience a user will get when starting the game for the first time.
 		</member>
+		<member name="rendering/rendering_device/pipeline_cache/file_key" type="String" setter="" getter="" default="&quot;&quot;">
+			If not empty, this text becomes part of the name of the pipeline cache file. Give every build of a project with its own shaders another text, and each build only loads and saves the pipelines it uses itself.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
 		<member name="rendering/rendering_device/pipeline_cache/join_new_at_mb" type="int" setter="" getter="" default="256">
 			The size in MiB at which the separate file with new pipelines is joined into the main pipeline cache file when the application quits. Only used if [member rendering/rendering_device/pipeline_cache/keep_new_apart] is [code]true[/code].
 		</member>

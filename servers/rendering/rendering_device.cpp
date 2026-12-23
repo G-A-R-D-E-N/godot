@@ -9569,15 +9569,17 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		if (Engine::get_singleton()->is_editor_hint()) {
 			pipeline_cache_file_path += ".editor";
 		}
+		const String file_key = GLOBAL_GET("rendering/rendering_device/pipeline_cache/file_key");
+		if (!file_key.is_empty()) {
+			pipeline_cache_file_path += "." + file_key.validate_filename().replace_char(' ', '_');
+		}
 		pipeline_cache_file_path += ".cache";
 
 		const uint64_t cache_start = OS::get_singleton()->get_ticks_usec();
 		Vector<uint8_t> cache_data = _load_pipeline_cache();
 		const uint64_t cache_read = OS::get_singleton()->get_ticks_usec();
 		pipeline_cache_enabled = driver->pipeline_cache_create(cache_data);
-		if (!OS::get_singleton()->get_environment("GARDEN_PIPE_FEEDBACK").is_empty()) {
-			print_line(vformat("[GARDEN_PIPE_FILE] loaded bytes=%d read_ms=%.1f create_ms=%.1f", (int64_t)cache_data.size(), (cache_read - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_read) / 1000.0));
-		}
+		print_line(vformat("[GARDEN_PIPE_FILE] loaded bytes=%d read_ms=%.1f create_ms=%.1f", (int64_t)cache_data.size(), (cache_read - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_read) / 1000.0));
 		if (pipeline_cache_enabled) {
 			pipeline_cache_size = driver->pipeline_cache_query_size();
 			print_verbose(vformat("Startup PSO cache (%.1f MiB)", pipeline_cache_size / (1024.0f * 1024.0f)));
@@ -9776,9 +9778,7 @@ bool RenderingDevice::_save_pipeline_cache_file() {
 		return false;
 	}
 	print_verbose(vformat("Updated PSO cache (%.1f MiB)", cache_blob.size() / (1024.0f * 1024.0f)));
-	if (!OS::get_singleton()->get_environment("GARDEN_PIPE_FEEDBACK").is_empty()) {
-		print_line(vformat("[GARDEN_PIPE_FILE] saved bytes=%d collect_ms=%.1f write_ms=%.1f apart=%d", (int64_t)cache_blob.size(), (cache_serialized - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_serialized) / 1000.0, int64_t(pipeline_cache_new_apart)));
-	}
+	print_line(vformat("[GARDEN_PIPE_FILE] saved bytes=%d collect_ms=%.1f write_ms=%.1f apart=%d", (int64_t)cache_blob.size(), (cache_serialized - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_serialized) / 1000.0, int64_t(pipeline_cache_new_apart)));
 	return true;
 }
 
