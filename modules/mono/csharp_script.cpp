@@ -2983,6 +2983,11 @@ Error CSharpScript::reload(bool p_keep_state) {
 	if (!reload_invalidated) {
 		return OK;
 	}
+	if (!GDMonoCache::godot_api_cache_updated) {
+		valid = false;
+		ERR_PRINT_ONCE("C# scripts can't be loaded because .NET was not started. An exported project needs the feature 'dotnet', for example _custom_features=\"dotnet\" in override.cfg.");
+		return ERR_UNAVAILABLE;
+	}
 
 	// In the case of C#, reload doesn't really do any script reloading.
 	// That's done separately via domain reloading.
