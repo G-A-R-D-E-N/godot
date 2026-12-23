@@ -52,7 +52,7 @@
 
 #ifndef _3D_DISABLED
 #include "scene/3d/node_3d.h"
-#endif // _3D_DISABLED
+#endif
 
 #define PACKED_SCENE_VERSION 3
 
@@ -263,10 +263,17 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 	Node **ret_nodes = (Node **)alloca(sizeof(Node *) * nc);
 	ret_nodes[0] = nullptr; // Sidesteps "maybe uninitialized" false-positives on GCC.
 
+	LocalVector<uint32_t> child_counts;
+	if (nc > 16) {
+		child_counts.resize(nc);
+		PackedSceneInstantiateHelpers::count_direct_children(nd, nc, FLAG_ID_IS_PATH, child_counts.ptr());
+	}
+
 	bool gen_node_path_cache = p_edit_state != GEN_EDIT_STATE_DISABLED && node_path_cache.is_empty();
 	const bool is_editor = Engine::get_singleton()->is_editor_hint();
 	const bool create_missing = ResourceLoader::is_creating_missing_resources_if_class_unavailable_enabled();
 	PackedSceneInstantiateHelpers::MetaKeyCache meta_key_cache;
+	LocalVector<Pair<StringName, Variant>> missing_resource_properties;
 
 	HashMap<Node *, HashMap<Ref<Resource>, Ref<Resource>>> resources_local_to_scenes; // Record the mappings in sub-scenes.
 
@@ -432,6 +439,10 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 		}
 
 		if (node) {
+			if (!child_counts.is_empty() && child_counts[i] > 8) {
+				node->data.children.reserve(child_counts[i]);
+				node->data.children_cache.reserve(child_counts[i]);
+			}
 			if (i < ids.size()) {
 				node->set_unique_scene_id(ids[i]);
 			}
@@ -442,7 +453,8 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 			int nprop_count = n.properties.size();
 			if (nprop_count) {
 				const NodeData::Property *nprops = &n.properties[0];
-				LocalVector<Pair<StringName, Variant>> missing_resource_properties;
+				missing_resource_properties.clear();
+				bool fast_3d_ok = !is_editor && !missing_node && node->get_script_instance() == nullptr && !meta_key_cache._has_loaded_extensions();
 
 				for (int j = 0; j < nprop_count; j++) {
 					bool valid;
@@ -506,15 +518,22 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 						for (const Pair<StringName, Variant> &E : old_state) {
 							node->set(E.first, E.second);
 						}
+						if (node->get_script_instance() != nullptr) {
+							fast_3d_ok = false;
+						}
 					} else {
-						Variant value = props[nprops[j].value];
-						const Variant::Type val_type = value.get_type();
+						const Variant *val_ptr = &props[nprops[j].value];
+						Variant value_copy;
+						const Variant::Type val_type = val_ptr->get_type();
+						const StringName &prop_name = snames[nprops[j].name];
 
 						if (val_type == Variant::OBJECT) {
-							Resource *local_res = PackedSceneInstantiateHelpers::get_local_to_scene_resource(value);
+							Resource *local_res = PackedSceneInstantiateHelpers::get_local_to_scene_resource(*val_ptr);
 							if (local_res) {
 								if (p_edit_state == GEN_EDIT_STATE_DISABLED) {
-									value = make_local_resource(value, n, resources_local_to_scenes, node, snames[nprops[j].name], i, ret_nodes, p_edit_state);
+									value_copy = *val_ptr;
+									value_copy = make_local_resource(value_copy, n, resources_local_to_scenes, node, prop_name, i, ret_nodes, p_edit_state);
+									val_ptr = &value_copy;
 								} else if (p_edit_state == GEN_EDIT_STATE_MAIN) {
 									Ref<Resource> res(local_res);
 									Node *base = (i == 0 || node->is_instance()) ? node : (node->get_owner() ? node->get_owner() : ret_nodes[0]);
@@ -522,56 +541,34 @@ Node *SceneState::_instantiate(GenEditState p_edit_state, LocalVector<DeferredNo
 									resources_local_to_scenes[base][res] = res;
 								}
 							}
-						} else {
-							// Making sure that instances of inherited scenes don't share the same
-							// reference between them.
-							if (is_inherited_scene) {
-								value = value.duplicate(true);
-							}
+						} else if (unlikely(is_inherited_scene)) {
+							value_copy = val_ptr->duplicate(true);
+							val_ptr = &value_copy;
 						}
 
-						if (val_type == Variant::ARRAY) {
-							Array set_array = value;
-							bool is_get_valid = false;
-							Variant get_value = node->get(snames[nprops[j].name], &is_get_valid);
-
-							if (is_get_valid && get_value.get_type() == Variant::ARRAY) {
-								Array get_array = get_value;
-								if (set_array.is_same_typed(get_array)) {
-									set_array = set_array.duplicate();
-								} else {
-									set_array = Array(set_array, get_array.get_element_type());
-								}
-							}
-
-							value = setup_resources_in_array(set_array, n, resources_local_to_scenes, node, snames[nprops[j].name], i, ret_nodes, p_edit_state);
-						} else if (val_type == Variant::DICTIONARY) {
-							Dictionary set_dict = value;
-							bool is_get_valid = false;
-							Variant get_value = node->get(snames[nprops[j].name], &is_get_valid);
-
-							if (is_get_valid && get_value.get_type() == Variant::DICTIONARY) {
-								Dictionary get_dict = get_value;
-								if (set_dict.is_same_typed(get_dict)) {
-									set_dict = set_dict.duplicate();
-								} else {
-									set_dict = Dictionary(set_dict, get_dict.get_key_type(), get_dict.get_value_type());
-								}
-							}
-
-							value = setup_resources_in_dictionary(set_dict, n, resources_local_to_scenes, node, snames[nprops[j].name], i, ret_nodes, p_edit_state);
+						if (unlikely(val_type == Variant::ARRAY)) {
+							Array set_array = PackedSceneInstantiateHelpers::prepare_typed_array(node, prop_name, *val_ptr);
+							value_copy = setup_resources_in_array(set_array, n, resources_local_to_scenes, node, prop_name, i, ret_nodes, p_edit_state);
+							val_ptr = &value_copy;
+						} else if (unlikely(val_type == Variant::DICTIONARY)) {
+							Dictionary set_dict = PackedSceneInstantiateHelpers::prepare_typed_dictionary(node, prop_name, *val_ptr);
+							value_copy = setup_resources_in_dictionary(set_dict, n, resources_local_to_scenes, node, prop_name, i, ret_nodes, p_edit_state);
+							val_ptr = &value_copy;
 						}
 
 						bool set_valid = true;
-						if (create_missing && value.get_type() == Variant::OBJECT) {
-							set_valid = !PackedSceneInstantiateHelpers::try_record_missing_resource(value, snames[nprops[j].name], missing_resource_properties);
+						if (unlikely(create_missing && val_ptr->get_type() == Variant::OBJECT)) {
+							set_valid = !PackedSceneInstantiateHelpers::try_record_missing_resource(*val_ptr, prop_name, missing_resource_properties);
 						}
 
-						if (set_valid && !meta_key_cache.try_apply_metadata(node, nprops[j].name, snames[nprops[j].name], value, is_editor)) {
-							node->set(snames[nprops[j].name], value, &valid);
-						}
-						if (p_edit_state == GEN_EDIT_STATE_INSTANCE && value.get_type() != Variant::OBJECT) {
-							value = value.duplicate(true); // Duplicate arrays and dictionaries for the editor.
+						if (set_valid && !meta_key_cache.try_apply_metadata(node, nprops[j].name, prop_name, *val_ptr, is_editor)) {
+#ifndef _3D_DISABLED
+							if (!fast_3d_ok || !PackedSceneInstantiateHelpers::try_set_common_3d_property(node, prop_name, *val_ptr)) {
+								node->set(prop_name, *val_ptr, &valid);
+							}
+#else
+							node->set(prop_name, *val_ptr, &valid);
+#endif
 						}
 					}
 				}
