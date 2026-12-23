@@ -37,6 +37,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace GardenBaker {
@@ -50,6 +51,8 @@ struct ParsedDdsHeader {
 	int block_bytes = 0;
 	bool signed_rgtc = false;
 	bool full_chain = false;
+	bool swap_rb = false;
+	bool grey = false;
 };
 
 struct BcDecodeRequest {
@@ -59,6 +62,8 @@ struct BcDecodeRequest {
 	int width = 0;
 	int height = 0;
 	bool signed_rgtc = false;
+	bool swap_rb = false;
+	bool grey = false;
 };
 
 struct GiThumbnailRequest {
@@ -80,6 +85,11 @@ struct GiThumbnailOut {
 
 bool bake_format_for_godot(int p_godot_format, BakeFormat &r_bake_format);
 void fix_signed_rgtc_inplace(uint8_t *p_data, size_t p_size, int p_godot_format);
+inline void swap_rb_inplace(uint8_t *p_data, size_t p_size) {
+	for (size_t off = 0; off + 4 <= p_size; off += 4) {
+		std::swap(p_data[off], p_data[off + 2]);
+	}
+}
 
 uint64_t dds_block_level_bytes(int p_width, int p_height, int p_block_bytes);
 uint64_t dds_block_chain_bytes(int p_orig_w, int p_orig_h, int p_skip, int p_levels, int p_block_bytes);
