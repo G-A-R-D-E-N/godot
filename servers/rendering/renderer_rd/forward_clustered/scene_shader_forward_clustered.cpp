@@ -82,6 +82,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_position = false;
 	uses_sss = false;
 	uses_sss_radius = false;
+	uses_temporal_reactive = false;
 	uses_transmittance = false;
 	uses_time = false;
 	writes_modelview_or_projection = false;
@@ -138,6 +139,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 
 	actions.usage_flag_pointers["SSS_STRENGTH"] = &uses_sss;
 	actions.usage_flag_pointers["SSS_RADIUS"] = &uses_sss_radius;
+	actions.usage_flag_pointers["TEMPORAL_REACTIVE"] = &uses_temporal_reactive;
 	actions.usage_flag_pointers["SSS_TRANSMITTANCE_DEPTH"] = &uses_transmittance;
 
 	actions.usage_flag_pointers["DISCARD"] = &uses_discard;

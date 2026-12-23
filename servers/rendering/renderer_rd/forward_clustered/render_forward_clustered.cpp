@@ -2405,9 +2405,16 @@ void RenderForwardClustered::_move_skin_to_end() {
 	thread_local LocalVector<GeometryInstanceSurfaceDataCache *> skin;
 	skin.clear();
 	LocalVector<GeometryInstanceSurfaceDataCache *> &elements = render_list[RENDER_LIST_OPAQUE].elements;
+	constexpr uint32_t skin_flags = GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS;
+	uint32_t lowest_skin_priority = UINT32_MAX;
+	for (const GeometryInstanceSurfaceDataCache *surf : elements) {
+		if (surf->flags & skin_flags) {
+			lowest_skin_priority = MIN(lowest_skin_priority, uint32_t(surf->sort.priority));
+		}
+	}
 	uint32_t others = 0;
 	for (GeometryInstanceSurfaceDataCache *surf : elements) {
-		if (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS)) {
+		if ((surf->flags & (skin_flags | GeometryInstanceSurfaceDataCache::FLAG_USES_TEMPORAL_REACTIVE)) || uint32_t(surf->sort.priority) > lowest_skin_priority) {
 			skin.push_back(surf);
 		} else {
 			elements[others++] = surf;
@@ -2698,7 +2705,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		render_list[RENDER_LIST_OPAQUE].sort_by_key(merge_across_depth);
 	}
 	scene_state.skin_from = UINT32_MAX;
-	if (scene_state.used_sss && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !scene_state.used_opaque_stencil && !using_motion_pass && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart")) {
+	const RSE::EnvironmentBG background = is_environment(p_render_data->environment) ? environment_get_background(p_render_data->environment) : RSE::ENV_BG_CLEAR_COLOR;
+	if (scene_state.used_sss && visbuf_submitted_surfaces.is_empty() && background != RSE::ENV_BG_KEEP && background != RSE::ENV_BG_CANVAS && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !scene_state.used_opaque_stencil && !using_motion_pass && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart")) {
 		_move_skin_to_end();
 	}
 	render_list[RENDER_LIST_MOTION].sort_by_key(merge_across_depth);
@@ -5386,6 +5394,10 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 
 	if (p_material->shader_data->uses_sss_radius) {
 		flags |= GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS;
+	}
+
+	if (p_material->shader_data->uses_temporal_reactive) {
+		flags |= GeometryInstanceSurfaceDataCache::FLAG_USES_TEMPORAL_REACTIVE;
 	}
 
 	if (p_material->shader_data->uses_screen_texture) {

@@ -1819,6 +1819,7 @@ void TextureStorage::texture_drawable_blit_rect(const TypedArray<RID> &p_texture
 			if (!src_textures[i]) {
 				u.append_id(default_tex_rid);
 			} else {
+				_keep_streamed_texture_full(p_source_textures[i]);
 				u.append_id(src_textures[i]->rd_texture);
 			}
 		} else {

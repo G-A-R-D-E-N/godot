@@ -93,7 +93,13 @@ private:
 	uint64_t reclaim_epoch = 0;
 	bool material_epoch_changed = true;
 
+	struct TextureSource {
+		RID texture;
+		bool srgb = false;
+	};
+
 	LocalVector<RID> texture_rids;
+	LocalVector<TextureSource> texture_sources;
 	LocalVector<uint8_t> texture_resolve_uploaded;
 	LocalVector<uint8_t> texture_hw_alpha;
 	LocalVector<uint32_t> free_texture_slots;

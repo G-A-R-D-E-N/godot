@@ -103,6 +103,7 @@ void VisbufMaterialTable::cleanup() {
 	reclaim_epoch = 0;
 	material_epoch_changed = true;
 	texture_rids.clear();
+	texture_sources.clear();
 	texture_resolve_uploaded.clear();
 	texture_hw_alpha.clear();
 	free_texture_slots.clear();
@@ -137,12 +138,14 @@ uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
 	if (texture_rids.size() < MAX_BINDLESS_TEXTURES) {
 		slot = texture_rids.size();
 		texture_rids.push_back(rd_tex);
+		texture_sources.push_back({ p_tex_rid, p_srgb });
 		texture_resolve_uploaded.push_back(0);
 		texture_hw_alpha.push_back(0);
 	} else if (!free_texture_slots.is_empty()) {
 		slot = free_texture_slots[free_texture_slots.size() - 1];
 		free_texture_slots.resize(free_texture_slots.size() - 1);
 		texture_rids[slot] = rd_tex;
+		texture_sources[slot] = { p_tex_rid, p_srgb };
 		texture_resolve_uploaded[slot] = 0;
 		texture_hw_alpha[slot] = 0;
 		bindless_slot_reused = true;
@@ -651,7 +654,8 @@ static bool _clear_dead_tex_ref(uint32_t &r_index, uint32_t &r_flags, uint32_t p
 
 bool VisbufMaterialTable::_reclaim_dead_textures() {
 	RD *rd = RD::get_singleton();
-	if (!rd) {
+	TextureStorage *ts = TextureStorage::get_singleton();
+	if (!rd || !ts) {
 		return false;
 	}
 	const uint32_t live_count = MIN(texture_rids.size(), MAX_BINDLESS_TEXTURES);
@@ -660,6 +664,14 @@ bool VisbufMaterialTable::_reclaim_dead_textures() {
 	for (uint32_t i = 0; i < live_count; i++) {
 		if (texture_rids[i].is_valid() && !rd->texture_is_valid(texture_rids[i])) {
 			texture_to_slot.erase(texture_rids[i]);
+			const RID replacement = ts->owns_texture(texture_sources[i].texture) ? ts->texture_get_rd_texture(texture_sources[i].texture, texture_sources[i].srgb) : RID();
+			if (replacement.is_valid() && rd->texture_is_valid(replacement)) {
+				texture_rids[i] = replacement;
+				if (!texture_to_slot.has(replacement)) {
+					texture_to_slot.insert(replacement, i);
+				}
+				continue;
+			}
 			texture_rids[i] = RID();
 			texture_resolve_uploaded[i] = 0;
 			texture_hw_alpha[i] = 0;

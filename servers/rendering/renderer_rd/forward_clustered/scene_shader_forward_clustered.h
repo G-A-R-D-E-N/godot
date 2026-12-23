@@ -296,6 +296,7 @@ public:
 		bool uses_position = false;
 		bool uses_sss = false;
 		bool uses_sss_radius = false;
+		bool uses_temporal_reactive = false;
 		bool uses_transmittance = false;
 		bool uses_screen_texture = false;
 		bool uses_depth_texture = false;
