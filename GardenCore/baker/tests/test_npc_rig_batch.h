@@ -219,4 +219,45 @@ TEST_CASE("[GardenTextureBaker] bake_npc_rigs_batch multi-threaded atomic tscn e
 	}
 }
 
+TEST_CASE("[GardenTextureBaker] bake_npc_rigs_batch writes shape materials inline, drops hidden shapes and hides dismember caps") {
+	const String path = TestUtils::get_temp_path("npc_rig_batch_shapes.tscn");
+	Dictionary spec = make_synthetic_rig_spec("Npc_Shapes", path, true);
+	Array parts = spec["parts"];
+	const Dictionary body = parts[0];
+
+	Dictionary textures;
+	textures["base_color_texture"] = "res://textures/skin.stex";
+	Dictionary material;
+	material["shader_path"] = "res://shaders/skin.gdshader";
+	material["textures"] = textures;
+
+	Dictionary cap = body.duplicate();
+	cap["name"] = "CapMesh";
+	cap["material"] = material;
+	cap["dismember_cap"] = true;
+	parts.push_back(cap);
+
+	Dictionary hidden = body.duplicate();
+	hidden["name"] = "HiddenMesh";
+	hidden["hidden"] = true;
+	parts.push_back(hidden);
+
+	TypedArray<Dictionary> specs;
+	specs.push_back(spec);
+	const Dictionary res = GardenBaker::execute_npc_rigs_batch("", specs, 1);
+	REQUIRE(int(res["baked"]) == 1);
+
+	const String content = FileAccess::get_file_as_string(path);
+	CHECK(content.contains("[ext_resource type=\"Shader\" path=\"res://shaders/skin.gdshader\""));
+	CHECK(content.contains("[ext_resource type=\"StreamedTexture2D\" path=\"res://textures/skin.stex\""));
+	CHECK(content.contains("[sub_resource type=\"ShaderMaterial\" id=\"ShaderMaterial_0\"]"));
+	CHECK(content.contains("surface_material_override/0 = SubResource(\"ShaderMaterial_0\")"));
+	CHECK(content.contains("[ext_resource type=\"Material\" path=\"res://materials/skin.tres\""));
+	CHECK(content.contains("metadata/dismember_cap = true"));
+	CHECK(content.count("visible = false") == 1);
+	CHECK_FALSE(content.contains("HiddenMesh"));
+
+	DirAccess::remove_absolute(path);
+}
+
 } // namespace TestNpcRigBatch

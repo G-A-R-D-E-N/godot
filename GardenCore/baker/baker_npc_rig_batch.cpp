@@ -61,6 +61,7 @@ struct NpcPartSpec {
 	float body_weight = 0.0f;
 	bool has_inline_mesh = false;
 	NpcPartMeshData inline_mesh;
+	std::vector<NpcShapeSpec> shapes;
 };
 
 struct NpcRigJob {
@@ -76,6 +77,7 @@ struct NpcRigJob {
 	std::vector<std::pair<String, Variant>> node_metadata;
 	std::vector<NpcBoneSpec> bones;
 	std::vector<NpcPartSpec> parts;
+	std::vector<MaterialSpec> materials;
 };
 
 struct BatchCounters {
@@ -198,31 +200,6 @@ void parse_inline_mesh_skin(const Dictionary &p_dict, NpcPartMeshData &r_mesh) {
 	}
 }
 
-NpcPartSpec parse_part_spec(const Dictionary &p_dict, int p_idx) {
-	NpcPartSpec part;
-	part.name = String(p_dict.get("name", vformat("Part_%d", p_idx)));
-	if (p_dict.has("nif_bytes") && p_dict["nif_bytes"].get_type() == Variant::PACKED_BYTE_ARRAY) {
-		part.nif_bytes = PackedByteArray(p_dict["nif_bytes"]);
-	}
-	part.material_path = String(p_dict.get("material_path", ""));
-	part.bgsm_override = String(p_dict.get("bgsm_override", ""));
-	part.is_head_part = bool(p_dict.get("is_head_part", false));
-	part.body_weight = float(p_dict.get("body_weight", 0.0f));
-
-	if (p_dict.has("positions") && p_dict["positions"].get_type() == Variant::PACKED_VECTOR3_ARRAY) {
-		part.has_inline_mesh = true;
-		NpcPartMeshData &m = part.inline_mesh;
-		m.name = part.name;
-		m.material_path = part.material_path;
-		m.bgsm_override = part.bgsm_override;
-		m.is_head_part = part.is_head_part;
-		m.body_weight = part.body_weight;
-		parse_inline_mesh_arrays(p_dict, m);
-		parse_inline_mesh_skin(p_dict, m);
-	}
-	return part;
-}
-
 void parse_node_metadata(const Dictionary &p_spec, std::vector<std::pair<String, Variant>> &r_meta) {
 	if (!p_spec.has("node_metadata") || p_spec["node_metadata"].get_type() != Variant::DICTIONARY) {
 		return;
@@ -236,6 +213,91 @@ void parse_node_metadata(const Dictionary &p_spec, std::vector<std::pair<String,
 			r_meta.emplace_back(key, meta[keys[i]]);
 		}
 	}
+}
+
+bool parse_shape_spec(const Variant &p_value, Array &r_materials, NpcShapeSpec &r_shape) {
+	if (p_value.get_type() == Variant::NIL) {
+		return true;
+	}
+	if (p_value.get_type() != Variant::DICTIONARY) {
+		return false;
+	}
+	const Dictionary dict = p_value;
+	r_shape.hidden = bool(dict.get("hidden", false));
+	r_shape.dismember_cap = bool(dict.get("dismember_cap", false));
+	parse_node_metadata(dict, r_shape.node_metadata);
+	const Variant material = dict.get("material", Variant());
+	if (r_shape.hidden || material.get_type() == Variant::NIL) {
+		return true;
+	}
+	if (material.get_type() != Variant::DICTIONARY) {
+		return false;
+	}
+	r_shape.material_index = static_cast<int32_t>(r_materials.size());
+	r_materials.push_back(material);
+	return true;
+}
+
+bool parse_shape_materials(const Array &p_materials, std::vector<MaterialSpec> &r_materials, String &r_error) {
+	Dictionary root;
+	root["type"] = "Node3D";
+	root["name"] = "R";
+	Array nodes;
+	nodes.push_back(root);
+	Dictionary wrap;
+	wrap["materials"] = p_materials;
+	wrap["nodes"] = nodes;
+	SceneEmitJob parsed;
+	if (!parse_scene_spec(wrap, parsed)) {
+		r_error = parsed.error;
+		return false;
+	}
+	for (const MaterialSpec &material : parsed.materials) {
+		if (material.next_pass >= 0) {
+			r_error = "next_pass is not supported on a rig shape material";
+			return false;
+		}
+	}
+	r_materials = std::move(parsed.materials);
+	return true;
+}
+
+bool parse_part_spec(const Dictionary &p_dict, int p_idx, Array &r_materials, NpcPartSpec &r_part) {
+	r_part.name = String(p_dict.get("name", vformat("Part_%d", p_idx)));
+	if (p_dict.has("nif_bytes") && p_dict["nif_bytes"].get_type() == Variant::PACKED_BYTE_ARRAY) {
+		r_part.nif_bytes = PackedByteArray(p_dict["nif_bytes"]);
+	}
+	r_part.material_path = String(p_dict.get("material_path", ""));
+	r_part.bgsm_override = String(p_dict.get("bgsm_override", ""));
+	r_part.is_head_part = bool(p_dict.get("is_head_part", false));
+	r_part.body_weight = float(p_dict.get("body_weight", 0.0f));
+
+	if (p_dict.has("positions") && p_dict["positions"].get_type() == Variant::PACKED_VECTOR3_ARRAY) {
+		r_part.has_inline_mesh = true;
+		NpcPartMeshData &m = r_part.inline_mesh;
+		m.name = r_part.name;
+		m.material_path = r_part.material_path;
+		m.bgsm_override = r_part.bgsm_override;
+		m.is_head_part = r_part.is_head_part;
+		m.body_weight = r_part.body_weight;
+		parse_inline_mesh_arrays(p_dict, m);
+		parse_inline_mesh_skin(p_dict, m);
+		return parse_shape_spec(p_dict, r_materials, m.shape);
+	}
+	if (!p_dict.has("shapes")) {
+		return true;
+	}
+	if (p_dict["shapes"].get_type() != Variant::ARRAY) {
+		return false;
+	}
+	const Array shapes = p_dict["shapes"];
+	r_part.shapes.resize(static_cast<size_t>(shapes.size()));
+	for (int i = 0; i < shapes.size(); i++) {
+		if (!parse_shape_spec(shapes[i], r_materials, r_part.shapes[static_cast<size_t>(i)])) {
+			return false;
+		}
+	}
+	return true;
 }
 
 NpcRigJob parse_rig_job(const Dictionary &p_spec, int p_index, bool &r_needs_radicle) {
@@ -272,11 +334,17 @@ NpcRigJob parse_rig_job(const Dictionary &p_spec, int p_index, bool &r_needs_rad
 	}
 
 	job.parts.reserve(static_cast<size_t>(parts_arr.size()));
+	Array materials;
 	for (int i = 0; i < parts_arr.size(); i++) {
 		if (parts_arr[i].get_type() != Variant::DICTIONARY) {
 			continue;
 		}
-		NpcPartSpec part = parse_part_spec(Dictionary(parts_arr[i]), i);
+		NpcPartSpec part;
+		if (!parse_part_spec(Dictionary(parts_arr[i]), i, materials, part)) {
+			job.valid = false;
+			job.parse_error = vformat("[%s] part '%s' has an invalid shape spec", job.npc_key, part.name);
+			return job;
+		}
 		if (!part.has_inline_mesh && !part.nif_bytes.is_empty()) {
 			r_needs_radicle = true;
 		}
@@ -285,6 +353,12 @@ NpcRigJob parse_rig_job(const Dictionary &p_spec, int p_index, bool &r_needs_rad
 	if (job.parts.empty()) {
 		job.valid = false;
 		job.parse_error = vformat("[%s] no valid part dictionaries", job.npc_key);
+		return job;
+	}
+	String material_error;
+	if (!materials.is_empty() && !parse_shape_materials(materials, job.materials, material_error)) {
+		job.valid = false;
+		job.parse_error = vformat("[%s] %s", job.npc_key, material_error);
 	}
 	return job;
 }
@@ -422,6 +496,11 @@ bool decode_nif_part(
 	}
 	RadicleMeshGuard mesh_guard(p_abi, raw_mesh);
 
+	if (!p_part.shapes.empty() && p_part.shapes.size() != raw_mesh->part_count) {
+		r_error = vformat("part '%s' has %d shape specs for %d shapes", p_part.name, static_cast<int>(p_part.shapes.size()), static_cast<int>(raw_mesh->part_count));
+		return false;
+	}
+
 	std::vector<PosedPartBuffers> posed;
 	SkinRestSummary skin_summary;
 	apply_skin_rest_pose_for_nif(*p_abi, raw_nif, raw_mesh, NIF_DEFAULT_UNITS_PER_METRE, posed, skin_summary);
@@ -435,6 +514,12 @@ bool decode_nif_part(
 			continue;
 		}
 		NpcPartMeshData out;
+		if (!p_part.shapes.empty()) {
+			if (p_part.shapes[i].hidden) {
+				continue;
+			}
+			out.shape = p_part.shapes[i];
+		}
 		out.name = (rp.name != nullptr && rp.name[0] != '\0') ? String::utf8(rp.name) : vformat("%s_%d", p_part.name, static_cast<int>(i));
 		out.material_path = p_part.material_path;
 		out.bgsm_override = p_part.bgsm_override;
@@ -470,11 +555,12 @@ void process_single_rig_job(const NpcRigJob &p_job, const RadicleAbi *p_abi, Bat
 	scene.scale = p_job.scale;
 	scene.node_metadata = p_job.node_metadata;
 	scene.bones = p_job.bones;
+	scene.materials = p_job.materials;
 
 	bool any_part_failed = false;
 	for (const NpcPartSpec &part : p_job.parts) {
 		if (part.has_inline_mesh) {
-			if (!part.inline_mesh.positions.is_empty() && !part.inline_mesh.indices.is_empty()) {
+			if (!part.inline_mesh.shape.hidden && !part.inline_mesh.positions.is_empty() && !part.inline_mesh.indices.is_empty()) {
 				scene.parts.push_back(part.inline_mesh);
 			}
 			continue;
