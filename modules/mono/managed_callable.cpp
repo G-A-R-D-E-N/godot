@@ -82,6 +82,9 @@ ObjectID ManagedCallable::get_object() const {
 	if (object_id != ObjectID()) {
 		return object_id;
 	}
+	if (unlikely(!CSharpLanguage::get_singleton())) {
+		return ObjectID();
+	}
 	return CSharpLanguage::get_singleton()->get_managed_callable_middleman()->get_instance_id();
 }
 

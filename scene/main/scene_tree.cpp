@@ -894,6 +894,7 @@ void SceneTree::finalize() {
 	_flush_ugc();
 
 	if (root) {
+		paused = false;
 		root->_set_tree(nullptr);
 		root->_propagate_after_exit_tree();
 		memdelete(root); //delete root

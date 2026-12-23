@@ -4955,6 +4955,10 @@ bool RenderForwardClustered::GeometryInstanceForwardClustered::are_pipelines_rea
 }
 
 void RenderForwardClustered::GeometryInstanceForwardClustered::_mark_dirty() {
+	if (unlikely(!RenderForwardClustered::get_singleton())) {
+		surface_caches = nullptr;
+		return;
+	}
 	if (dirty_list_element.in_list()) {
 		return;
 	}
@@ -5854,6 +5858,9 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 }
 
 void RenderForwardClustered::_geometry_instance_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker) {
+	if (unlikely(!singleton)) {
+		return;
+	}
 	switch (p_notification) {
 		case Dependency::DEPENDENCY_CHANGED_MATERIAL:
 		case Dependency::DEPENDENCY_CHANGED_MESH:
@@ -5876,6 +5883,9 @@ void RenderForwardClustered::_geometry_instance_dependency_changed(Dependency::D
 	}
 }
 void RenderForwardClustered::_geometry_instance_dependency_deleted(const RID &p_dependency, DependencyTracker *p_tracker) {
+	if (unlikely(!singleton)) {
+		return;
+	}
 	static_cast<RenderGeometryInstance *>(p_tracker->userdata)->_mark_dirty();
 	static_cast<GeometryInstanceForwardClustered *>(p_tracker->userdata)->data->dirty_dependencies = true;
 }
