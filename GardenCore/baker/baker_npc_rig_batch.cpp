@@ -206,17 +206,25 @@ bool holds_object(const Variant &p_value, int p_depth = 0) {
 	if (type == Variant::OBJECT || type == Variant::CALLABLE || type == Variant::SIGNAL || p_depth > 32) {
 		return true;
 	}
-	if (type != Variant::ARRAY && type != Variant::DICTIONARY) {
+	if (type == Variant::DICTIONARY) {
+		const Dictionary dict = p_value;
+		const Array keys = dict.keys();
+		for (int i = 0; i < keys.size(); i++) {
+			if (holds_object(keys[i], p_depth + 1) || holds_object(dict[keys[i]], p_depth + 1)) {
+				return true;
+			}
+		}
 		return false;
 	}
-	const bool is_dict = type == Variant::DICTIONARY;
-	const Array values = is_dict ? Dictionary(p_value).values() : Array(p_value);
-	for (int i = 0; i < values.size(); i++) {
-		if (holds_object(values[i], p_depth + 1)) {
-			return true;
+	if (type == Variant::ARRAY) {
+		const Array values = p_value;
+		for (int i = 0; i < values.size(); i++) {
+			if (holds_object(values[i], p_depth + 1)) {
+				return true;
+			}
 		}
 	}
-	return is_dict && holds_object(Dictionary(p_value).keys(), p_depth + 1);
+	return false;
 }
 
 bool parse_node_metadata(const Dictionary &p_spec, std::vector<std::pair<String, Variant>> &r_meta) {
