@@ -248,6 +248,9 @@ bool decode_dds_normal_bytes(const uint8_t *p_bytes, size_t p_size, HeightBatchI
 			sh = std::max(1, sh >> 1);
 			skip++;
 		}
+		if (hdr.block_bytes <= 4 && std::max(sw, sh) > r_item.dds_max_dim) {
+			return decode_dds_via_godot_image(p_bytes, p_size, r_item, r_rgba);
+		}
 	}
 	const int w = std::max(1, hdr.orig_width >> skip);
 	const int h = std::max(1, hdr.orig_height >> skip);

@@ -332,17 +332,20 @@ TEST_CASE("[GardenTextureBaker] bake_dds_batch_to_gpak bakes uncompressed BGRA8 
 	CHECK(int(PackedByteArray(Dictionary(res[0])["thumb_rgba8"])[3]) == 41);
 
 	const Dictionary r8_partial = res[3];
-	CHECK(int(r8_partial["godot_format"]) == Image::FORMAT_RGTC_R);
+	CHECK(int(r8_partial["godot_format"]) == Image::FORMAT_RGBA8);
 	const PackedByteArray partial_thumb = r8_partial["thumb_rgba8"];
 	REQUIRE(partial_thumb.size() == 16 * 16 * 4);
 	CHECK(int(partial_thumb[0]) == 200);
+	CHECK(int(partial_thumb[1]) == 200);
+	CHECK(int(partial_thumb[2]) == 200);
 
 	const Dictionary r8_full = res[4];
-	CHECK(int(r8_full["godot_format"]) == Image::FORMAT_R8);
-	CHECK(bool(r8_full["rebuilt_linear_mips"]) == false);
+	CHECK(int(r8_full["godot_format"]) == Image::FORMAT_RGBA8);
+	CHECK(bool(r8_full["rebuilt_linear_mips"]) == true);
 	const PackedByteArray full_thumb = r8_full["thumb_rgba8"];
 	REQUIRE(full_thumb.size() == 16 * 16 * 4);
-	CHECK(int(full_thumb[0]) == 201);
+	CHECK(Math::abs(int(full_thumb[0]) - 200) <= 1);
+	CHECK(full_thumb[1] == full_thumb[0]);
 }
 
 TEST_CASE("[GardenTextureBaker] detect_hex_lattice_batch classifies flat, periodic, stochastic, and slab-joint normals") {

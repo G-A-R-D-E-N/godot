@@ -61,7 +61,6 @@ struct DdsBatchItem {
 	int block_bytes = 0;
 	int mip_count = 0;
 	bool rebuilt_linear_mips = false;
-	bool grey = false;
 	GiThumbnailOut thumb;
 
 	std::vector<uint8_t> block_chain;
@@ -85,6 +84,17 @@ int compute_size_cap_skip(const ParsedDdsHeader &p_hdr, int p_max_dim) {
 		skip++;
 	}
 	return skip;
+}
+
+void expand_luminance_to_rgba8(DdsBatchItem &r_item) {
+	std::vector<uint8_t> rgba(r_item.block_chain.size() * 4, 255);
+	for (size_t i = 0; i < r_item.block_chain.size(); i++) {
+		std::memset(rgba.data() + i * 4, r_item.block_chain[i], 3);
+	}
+	r_item.block_chain.swap(rgba);
+	r_item.godot_format = Image::FORMAT_RGBA8;
+	r_item.block_bytes = 4;
+	r_item.mip0_bytes *= 4;
 }
 
 bool load_and_slice_dds_chain(DdsBatchItem &r_item, bool &r_use_mips) {
@@ -128,7 +138,6 @@ bool load_and_slice_dds_chain(DdsBatchItem &r_item, bool &r_use_mips) {
 	r_item.width = top_w;
 	r_item.height = top_h;
 	r_item.godot_format = hdr.godot_format;
-	r_item.grey = hdr.grey;
 	r_item.block_bytes = hdr.block_bytes;
 	r_item.mip_count = r_use_mips ? levels : 1;
 	r_item.mip0_bytes = mip0_bytes;
@@ -138,6 +147,9 @@ bool load_and_slice_dds_chain(DdsBatchItem &r_item, bool &r_use_mips) {
 	}
 	if (hdr.swap_rb) {
 		swap_rb_inplace(r_item.block_chain.data(), r_item.block_chain.size());
+	}
+	if (hdr.grey) {
+		expand_luminance_to_rgba8(r_item);
 	}
 	return true;
 }
@@ -274,7 +286,6 @@ void pack_single_dds_item(DdsBatchItem &r_item, const Vector<BakeJobResult> &p_b
 			r_item.mip_count,
 			r_item.block_bytes,
 			false,
-			r_item.grey,
 		};
 		extract_gi_thumbnail(treq, r_item.thumb);
 	}

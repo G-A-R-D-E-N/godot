@@ -578,12 +578,9 @@ void extract_gi_thumbnail(const GiThumbnailRequest &p_req, GiThumbnailOut &r_out
 	}
 
 	std::vector<uint8_t> decoded;
-	const BcDecodeRequest dec_req{ p_req.godot_format, p_req.chain + off, static_cast<size_t>(lvl_bytes), mw, mh, p_req.signed_rgtc, false, p_req.grey };
+	const BcDecodeRequest dec_req{ p_req.godot_format, p_req.chain + off, static_cast<size_t>(lvl_bytes), mw, mh, p_req.signed_rgtc };
 	if (!decode_bc_level_to_rgba8(dec_req, decoded)) {
 		return;
-	}
-	for (size_t i = 0; p_req.grey && p_req.godot_format == Image::FORMAT_RGTC_R && i + 4 <= decoded.size(); i += 4) {
-		decoded[i + 1] = decoded[i + 2] = decoded[i];
 	}
 
 	r_out.width = std::min(mw, GI_THUMBNAIL_SIZE);
