@@ -295,7 +295,9 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 	return final_sh;
 }
 
-vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_geo_normal, vec3 p_world_pos, vec3 p_view_dir, float p_roughness, float p_metallic, float p_ao, float p_spec_weight, vec3 p_spec_color, float p_spec_ior, bool p_compat_f0) {
+const int COMPAT_F0_BRICK_MODE = 2;
+
+vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_geo_normal, vec3 p_world_pos, vec3 p_view_dir, float p_roughness, float p_metallic, float p_ao, float p_spec_weight, vec3 p_spec_color, float p_spec_ior, bool p_compat_f0, bool p_spec_pack1) {
 	vec3 n = p_world_normal;
 	vec3 l = resolve_frame.sun_dir_intensity.xyz;
 	vec3 v = p_view_dir;
@@ -309,6 +311,12 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_geo_normal, ve
 	float spec_max;
 	if (p_compat_f0) {
 		vec3 f_c = clamp(p_spec_color * p_spec_weight, vec3(0.0), vec3(1.0));
+		if (COMPAT_F0_BRICK_MODE == 1 && p_spec_pack1) {
+			f_c = f_c * f_c;
+		} else if (COMPAT_F0_BRICK_MODE == 2) {
+			float sm = max(f_c.r, max(f_c.g, f_c.b));
+			f_c = f_c * mix(0.04, 1.0, smoothstep(0.35, 0.75, sm));
+		}
 		float f_c_max = max(f_c.r, max(f_c.g, f_c.b));
 		albedo_eff *= (1.0 - f_c_max);
 		f0 = mix(f_c, albedo_eff, p_metallic);
@@ -452,6 +460,7 @@ void main() {
 	vec3 spec_color = vec3(1.0);
 	float spec_ior = 1.5;
 	bool compat_f0 = false;
+	bool spec_pack1 = false;
 
 	if (valid_px) {
 		MeshletInstanceDesc inst = instance_descs.instances[cref.instance_index];
@@ -466,6 +475,7 @@ void main() {
 		spec_color = mat.specular_color_ior.rgb;
 		spec_ior = mat.specular_color_ior.w;
 		compat_f0 = (mat.extra_flags & 8u) != 0u;
+		spec_pack1 = (mat.flags & 16u) != 0u && (mat.extra_flags & 2u) == 0u;
 		vec3 wp0 = (inst.model_matrix * vec4(v0.px, v0.py, v0.pz, 1.0)).xyz;
 		vec3 wp1 = (inst.model_matrix * vec4(v1.px, v1.py, v1.pz, 1.0)).xyz;
 		vec3 wp2 = (inst.model_matrix * vec4(v2.px, v2.py, v2.pz, 1.0)).xyz;
@@ -615,7 +625,7 @@ void main() {
 	roughness = clamp(sqrt(roughness * roughness + min(max(normal_var * 0.5, nm_var * 0.5), 0.36)), 0.08, 1.0);
 	metallic = clamp(metallic, 0.0, 1.0);
 
-	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, geo_normal, world_pos, view_dir, roughness, metallic, ao, spec_weight, spec_color, spec_ior, compat_f0);
+	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, geo_normal, world_pos, view_dir, roughness, metallic, ao, spec_weight, spec_color, spec_ior, compat_f0, spec_pack1);
 	if (resolve_frame.fog_color_density.w > 0.0) {
 		float fog_amt = 0.0;
 		if (resolve_frame.fog_params.w > 0.0) {
