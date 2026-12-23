@@ -260,4 +260,22 @@ TEST_CASE("[GardenTextureBaker] bake_npc_rigs_batch writes shape materials inlin
 	DirAccess::remove_absolute(path);
 }
 
+TEST_CASE("[GardenTextureBaker] bake_npc_rigs_batch rejects an object in shape metadata") {
+	const String path = TestUtils::get_temp_path("npc_rig_batch_object_meta.tscn");
+	Dictionary spec = make_synthetic_rig_spec("Npc_ObjectMeta", path, true);
+	Array parts = spec["parts"];
+	Dictionary body = parts[0];
+	Ref<RefCounted> live;
+	live.instantiate();
+	Dictionary meta;
+	meta["live"] = live;
+	body["node_metadata"] = meta;
+
+	TypedArray<Dictionary> specs;
+	specs.push_back(spec);
+	const Dictionary res = GardenBaker::execute_npc_rigs_batch("", specs, 1);
+	CHECK(int(res["baked"]) == 0);
+	CHECK(int(res["unbakeable"]) == 1);
+}
+
 } // namespace TestNpcRigBatch

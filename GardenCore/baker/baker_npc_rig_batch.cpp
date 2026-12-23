@@ -62,6 +62,7 @@ struct NpcPartSpec {
 	bool has_inline_mesh = false;
 	NpcPartMeshData inline_mesh;
 	std::vector<NpcShapeSpec> shapes;
+	bool has_shapes = false;
 };
 
 struct NpcRigJob {
@@ -200,11 +201,32 @@ void parse_inline_mesh_skin(const Dictionary &p_dict, NpcPartMeshData &r_mesh) {
 	}
 }
 
-void parse_node_metadata(const Dictionary &p_spec, std::vector<std::pair<String, Variant>> &r_meta) {
+bool holds_object(const Variant &p_value, int p_depth = 0) {
+	const Variant::Type type = p_value.get_type();
+	if (type == Variant::OBJECT || type == Variant::CALLABLE || type == Variant::SIGNAL || p_depth > 32) {
+		return true;
+	}
+	if (type != Variant::ARRAY && type != Variant::DICTIONARY) {
+		return false;
+	}
+	const bool is_dict = type == Variant::DICTIONARY;
+	const Array values = is_dict ? Dictionary(p_value).values() : Array(p_value);
+	for (int i = 0; i < values.size(); i++) {
+		if (holds_object(values[i], p_depth + 1)) {
+			return true;
+		}
+	}
+	return is_dict && holds_object(Dictionary(p_value).keys(), p_depth + 1);
+}
+
+bool parse_node_metadata(const Dictionary &p_spec, std::vector<std::pair<String, Variant>> &r_meta) {
 	if (!p_spec.has("node_metadata") || p_spec["node_metadata"].get_type() != Variant::DICTIONARY) {
-		return;
+		return true;
 	}
 	const Dictionary meta = p_spec["node_metadata"];
+	if (holds_object(meta)) {
+		return false;
+	}
 	const Array keys = meta.keys();
 	r_meta.reserve(static_cast<size_t>(keys.size()));
 	for (int i = 0; i < keys.size(); i++) {
@@ -213,6 +235,7 @@ void parse_node_metadata(const Dictionary &p_spec, std::vector<std::pair<String,
 			r_meta.emplace_back(key, meta[keys[i]]);
 		}
 	}
+	return true;
 }
 
 bool parse_shape_spec(const Variant &p_value, Array &r_materials, NpcShapeSpec &r_shape) {
@@ -225,7 +248,9 @@ bool parse_shape_spec(const Variant &p_value, Array &r_materials, NpcShapeSpec &
 	const Dictionary dict = p_value;
 	r_shape.hidden = bool(dict.get("hidden", false));
 	r_shape.dismember_cap = bool(dict.get("dismember_cap", false));
-	parse_node_metadata(dict, r_shape.node_metadata);
+	if (!parse_node_metadata(dict, r_shape.node_metadata)) {
+		return false;
+	}
 	const Variant material = dict.get("material", Variant());
 	if (r_shape.hidden || material.get_type() == Variant::NIL) {
 		return true;
@@ -253,7 +278,11 @@ bool parse_shape_materials(const Array &p_materials, std::vector<MaterialSpec> &
 		return false;
 	}
 	for (const MaterialSpec &material : parsed.materials) {
-		if (material.next_pass >= 0) {
+		bool next_pass_property = false;
+		for (const auto &property : material.properties) {
+			next_pass_property = next_pass_property || property.first == "next_pass";
+		}
+		if (material.next_pass >= 0 || next_pass_property) {
 			r_error = "next_pass is not supported on a rig shape material";
 			return false;
 		}
@@ -291,6 +320,7 @@ bool parse_part_spec(const Dictionary &p_dict, int p_idx, Array &r_materials, Np
 		return false;
 	}
 	const Array shapes = p_dict["shapes"];
+	r_part.has_shapes = true;
 	r_part.shapes.resize(static_cast<size_t>(shapes.size()));
 	for (int i = 0; i < shapes.size(); i++) {
 		if (!parse_shape_spec(shapes[i], r_materials, r_part.shapes[static_cast<size_t>(i)])) {
@@ -309,7 +339,11 @@ NpcRigJob parse_rig_job(const Dictionary &p_spec, int p_index, bool &r_needs_rad
 	job.female = bool(p_spec.get("female", false));
 	job.scale = float(p_spec.get("scale", 1.0f));
 	job.overwrite = bool(p_spec.get("overwrite", true));
-	parse_node_metadata(p_spec, job.node_metadata);
+	if (!parse_node_metadata(p_spec, job.node_metadata)) {
+		job.valid = false;
+		job.parse_error = vformat("[%s] node_metadata holds an object", job.npc_key);
+		return job;
+	}
 
 	if (job.output_path.is_empty()) {
 		job.valid = false;
@@ -460,6 +494,33 @@ void copy_part_skin(const radicle_mesh_part &p_rp, int64_t p_vc, NpcPartMeshData
 	}
 }
 
+void append_nif_shape(
+		const NpcPartSpec &p_part,
+		const radicle_mesh_part &p_rp,
+		size_t p_index,
+		const PosedPartBuffers *p_posed,
+		std::vector<NpcPartMeshData> &r_out_parts) {
+	if (p_rp.vertex_count == 0 || p_rp.index_count == 0 || p_rp.positions == nullptr || p_rp.indices == nullptr || is_editor_marker_name(p_rp.name)) {
+		return;
+	}
+	NpcPartMeshData out;
+	if (p_part.has_shapes) {
+		if (p_part.shapes[p_index].hidden) {
+			return;
+		}
+		out.shape = p_part.shapes[p_index];
+	}
+	out.name = (p_rp.name != nullptr && p_rp.name[0] != '\0') ? String::utf8(p_rp.name) : vformat("%s_%d", p_part.name, static_cast<int>(p_index));
+	out.material_path = p_part.material_path;
+	out.bgsm_override = p_part.bgsm_override;
+	out.is_head_part = p_part.is_head_part;
+	out.body_weight = p_part.body_weight;
+
+	copy_part_geometry(p_rp, p_posed, out);
+	copy_part_skin(p_rp, static_cast<int64_t>(p_rp.vertex_count), out);
+	r_out_parts.push_back(std::move(out));
+}
+
 bool decode_nif_part(
 		const RadicleAbi *p_abi,
 		const NpcPartSpec &p_part,
@@ -496,7 +557,7 @@ bool decode_nif_part(
 	}
 	RadicleMeshGuard mesh_guard(p_abi, raw_mesh);
 
-	if (!p_part.shapes.empty() && p_part.shapes.size() != raw_mesh->part_count) {
+	if (p_part.has_shapes && p_part.shapes.size() != raw_mesh->part_count) {
 		r_error = vformat("part '%s' has %d shape specs for %d shapes", p_part.name, static_cast<int>(p_part.shapes.size()), static_cast<int>(raw_mesh->part_count));
 		return false;
 	}
@@ -510,26 +571,7 @@ bool decode_nif_part(
 		if (rp.warning != nullptr && rp.warning[0] != '\0') {
 			r_counters.shape_split_warnings.fetch_add(1, std::memory_order_relaxed);
 		}
-		if (rp.vertex_count == 0 || rp.index_count == 0 || rp.positions == nullptr || rp.indices == nullptr || is_editor_marker_name(rp.name)) {
-			continue;
-		}
-		NpcPartMeshData out;
-		if (!p_part.shapes.empty()) {
-			if (p_part.shapes[i].hidden) {
-				continue;
-			}
-			out.shape = p_part.shapes[i];
-		}
-		out.name = (rp.name != nullptr && rp.name[0] != '\0') ? String::utf8(rp.name) : vformat("%s_%d", p_part.name, static_cast<int>(i));
-		out.material_path = p_part.material_path;
-		out.bgsm_override = p_part.bgsm_override;
-		out.is_head_part = p_part.is_head_part;
-		out.body_weight = p_part.body_weight;
-
-		const PosedPartBuffers *posed_ptr = (i < posed.size()) ? &posed[i] : nullptr;
-		copy_part_geometry(rp, posed_ptr, out);
-		copy_part_skin(rp, static_cast<int64_t>(rp.vertex_count), out);
-		r_out_parts.push_back(std::move(out));
+		append_nif_shape(p_part, rp, i, (i < posed.size()) ? &posed[i] : nullptr, r_out_parts);
 	}
 	return true;
 }

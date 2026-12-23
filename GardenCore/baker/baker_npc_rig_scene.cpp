@@ -305,9 +305,6 @@ void emit_part_mesh_instance(
 		append_rsrc_value(r_sb, RsrcValue::from_ref(p_mat_ref), p_doc);
 		r_sb.append("\n");
 	}
-	if (p_part.shape.dismember_cap) {
-		r_sb.append("visible = false\nmetadata/dismember_cap = true\n");
-	}
 	if (p_part.is_head_part) {
 		r_sb.append("metadata/is_head_part = true\n");
 	}
@@ -315,6 +312,9 @@ void emit_part_mesh_instance(
 		r_sb.append(vformat("metadata/body_weight = %s\n", format_float(p_part.body_weight)));
 	}
 	append_metadata(r_sb, p_part.shape.node_metadata);
+	if (p_part.shape.dismember_cap) {
+		r_sb.append("visible = false\nmetadata/dismember_cap = true\n");
+	}
 	r_sb.append("\n");
 }
 
