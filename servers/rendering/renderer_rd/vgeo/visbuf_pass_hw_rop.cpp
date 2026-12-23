@@ -264,6 +264,9 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 		}
 	}
 	const uint32_t base_surf = singleton->pending_surfaces.size();
+	if (base_surf + inst_count > MAX_LIVE_INSTANCES) {
+		return false;
+	}
 	singleton->pending_surfaces.resize(base_surf + inst_count);
 	PendingClusterRefGpu *dst_surf = singleton->pending_surfaces.ptr() + base_surf;
 	for (uint32_t i = 0; i < inst_count; i++) {

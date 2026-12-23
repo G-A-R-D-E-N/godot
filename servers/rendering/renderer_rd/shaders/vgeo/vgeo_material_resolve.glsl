@@ -258,11 +258,17 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 		coord /= coord.w;
 		if (all(greaterThanEqual(coord.xy, vec2(0.0))) && all(lessThanEqual(coord.xy, vec2(1.0)))) {
 			vec2 texel = 1.0 / max(vec2(textureSize(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), 0)), vec2(1.0));
-			float s0 = texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(-0.5, -0.5) * texel, coord.z));
-			float s1 = texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(0.5, -0.5) * texel, coord.z));
-			float s2 = texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(-0.5, 0.5) * texel, coord.z));
-			float s3 = texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(0.5, 0.5) * texel, coord.z));
-			sh = (s0 + s1 + s2 + s3) * 0.25;
+			float s = 0.0;
+			s += texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(-1.0, -1.0) * texel, coord.z));
+			s += texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(0.0, -1.0) * texel, coord.z)) * 2.0;
+			s += texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(1.0, -1.0) * texel, coord.z));
+			s += texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(-1.0, 0.0) * texel, coord.z)) * 2.0;
+			s += texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy, coord.z)) * 4.0;
+			s += texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(1.0, 0.0) * texel, coord.z)) * 2.0;
+			s += texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(-1.0, 1.0) * texel, coord.z));
+			s += texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(0.0, 1.0) * texel, coord.z)) * 2.0;
+			s += texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(1.0, 1.0) * texel, coord.z));
+			sh = s * (1.0 / 16.0);
 		}
 	}
 	float fade_from = abs(resolve_frame.shadow_params.y);
@@ -534,7 +540,7 @@ void main() {
 			if (inst.scale_and_flags.y > 0.5 && dot(world_normal, to_cam) < 0.0) {
 				world_normal = -world_normal;
 			}
-			s_nrm[ly][lx] = vec4(world_normal, 1.0);
+			s_nrm[ly][lx] = vec4(world_normal, float(cref.instance_index + 1u));
 		}
 	}
 
@@ -545,14 +551,15 @@ void main() {
 		return;
 	}
 
+	float self_id = float(cref.instance_index + 1u);
 	vec4 nx = s_nrm[ly][lx ^ 1u];
 	vec4 ny = s_nrm[ly ^ 1u][lx];
 	float nm_var = 0.0;
-	if (nx.w > 0.5) {
+	if (nx.w == self_id) {
 		vec3 dnx = nx.xyz - world_normal;
 		nm_var = max(nm_var, dot(dnx, dnx));
 	}
-	if (ny.w > 0.5) {
+	if (ny.w == self_id) {
 		vec3 dny = ny.xyz - world_normal;
 		nm_var = max(nm_var, dot(dny, dny));
 	}

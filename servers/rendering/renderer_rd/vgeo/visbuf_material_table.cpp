@@ -393,6 +393,14 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 }
 
 void VisbufMaterialTable::begin_frame() {
+	RD *rd = RD::get_singleton();
+	if (rd && bindless_uniform_set.is_valid() && !rd->uniform_set_is_valid(bindless_uniform_set)) {
+		bindless_uniform_set = RID();
+		if (_reclaim_dead_textures()) {
+			bindless_dirty = true;
+			hw_bindless_dirty = true;
+		}
+	}
 	const uint64_t cur_epoch = 1u + reclaim_epoch;
 	material_epoch_changed = (cur_epoch != last_material_epoch);
 	last_material_epoch = cur_epoch;
