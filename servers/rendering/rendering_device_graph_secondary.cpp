@@ -30,6 +30,9 @@
 
 #include "servers/rendering/rendering_device_graph.h"
 
+#include "core/config/project_settings.h"
+#include "core/os/os.h"
+
 void RenderingDeviceGraph::initialize(RDD *p_driver, RenderPassCreationFunction p_render_pass_creation_function, uint32_t p_frame_count, RDD::CommandQueueFamilyID p_secondary_command_queue_family, uint32_t p_secondary_command_buffers_per_frame) {
 	DEV_ASSERT(p_driver != nullptr);
 	DEV_ASSERT(p_render_pass_creation_function != nullptr);
@@ -58,6 +61,11 @@ void RenderingDeviceGraph::initialize(RDD *p_driver, RenderPassCreationFunction 
 	driver_texture_clears_with_copy_engine = driver->api_trait_get(RDD::API_TRAIT_TEXTURE_CLEARS_WITH_COPY_ENGINE);
 	driver_buffers_require_transitions = driver->api_trait_get(RDD::API_TRAIT_BUFFERS_REQUIRE_TRANSITIONS);
 	driver_textures_require_layout_transitions = driver->api_trait_get(RDD::API_TRAIT_TEXTURES_REQUIRE_LAYOUT_TRANSITIONS);
+
+	early_secondary_recording = p_secondary_command_buffers_per_frame > 0 && bool(GLOBAL_DEF_RST("rendering/rendering_device/graph/early_secondary_recording", false));
+	early_secondary_min_bytes = uint32_t(MAX(1, int(GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/graph/early_secondary_min_kb", PROPERTY_HINT_RANGE, "1,4096,1"), 64)))) * 1024;
+	early_secondary_chunk_bytes = uint32_t(MAX(1, int(GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/graph/early_secondary_chunk_kb", PROPERTY_HINT_RANGE, "1,4096,1"), 128)))) * 1024;
+	draw_list_times.enabled = !OS::get_singleton()->get_environment("GARDEN_END_PROF").is_empty();
 }
 
 void RenderingDeviceGraph::finalize() {
@@ -80,30 +88,37 @@ void RenderingDeviceGraph::begin_frame(uint32_t p_frame) {
 	if (!frames.is_empty()) {
 		frame = p_frame % frames.size();
 		frames[frame].secondary_command_buffers_used = 0;
+		frames[frame].early_draw_lists_used = 0;
 	}
+	if (unlikely(draw_list_times.enabled)) {
+		_print_draw_list_times();
+	}
+}
+
+void RenderingDeviceGraph::_print_draw_list_times() {
+	DrawListTimes &times = draw_list_times;
+	times.frames++;
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	if (now - times.last_print >= 1000000) {
+		const double per_frame = 1.0 / times.frames;
+		String sizes;
+		for (uint32_t i = 0; i < times.sizes_used; i++) {
+			sizes += (i == 0 ? "" : ",") + itos(times.sizes[i] / 1024);
+		}
+		print_line(vformat("[GARDEN_DRAW_LISTS] frames=%d lists=%.1f kb=%.0f early=%.2f chunks=%.2f | render thread: copy=%.1fus post=%.1fus wait=%.1fus inline=%.1fus | workers: chunks=%.1fus | last frame, lists from 16 KB: %s",
+				times.frames, times.lists * per_frame, times.bytes * per_frame / 1024.0, times.early_lists * per_frame, times.chunks * per_frame,
+				times.copy_usec * per_frame, times.post_usec * per_frame, times.wait_usec * per_frame, times.inline_usec * per_frame, times.chunk_usec.get() * per_frame, sizes));
+		times.last_print = now;
+		times.frames = times.lists = times.early_lists = times.chunks = 0;
+		times.bytes = times.copy_usec = times.post_usec = times.wait_usec = times.inline_usec = 0;
+		times.chunk_usec.set(0);
+	}
+	times.sizes_used = 0;
 }
 
 void RenderingDeviceGraph::_run_secondary_command_buffer_task_static(void *p_userdata) {
 	SecondaryCommandBuffer *sec = static_cast<SecondaryCommandBuffer *>(p_userdata);
 	sec->graph->_run_secondary_command_buffer_task(sec);
-}
-
-void RenderingDeviceGraph::_run_secondary_command_buffer_task(SecondaryCommandBuffer *p_secondary) {
-	p_secondary->recorded = false;
-	if (!driver->command_pool_reset(p_secondary->command_pool)) {
-		return;
-	}
-	if (!driver->command_buffer_begin_secondary(p_secondary->command_buffer, p_secondary->render_pass, 0, p_secondary->framebuffer)) {
-		return;
-	}
-	if (!p_secondary->instruction_data.is_empty()) {
-		p_secondary->run_draw_list_cb(this, p_secondary->command_buffer, p_secondary->instruction_data.ptr(), p_secondary->instruction_data.size());
-	}
-	if (p_secondary->raw_instruction_data != nullptr && p_secondary->raw_instruction_data_size > 0) {
-		p_secondary->run_draw_list_cb(this, p_secondary->command_buffer, p_secondary->raw_instruction_data, p_secondary->raw_instruction_data_size);
-	}
-	driver->command_buffer_end(p_secondary->command_buffer);
-	p_secondary->recorded = true;
 }
 
 struct RenderingDeviceGraph::DrawListSplitState {
@@ -295,6 +310,24 @@ struct RenderingDeviceGraph::DrawListSplitState {
 		return chunks_found;
 	}
 
+	static bool take_chunk(SecondaryCommandBuffer *r_secondary) {
+		uint32_t starts[RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST] = {};
+		DrawListSplitState snaps[RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST];
+		const uint8_t *base = r_secondary->raw_instruction_data;
+		const uint32_t total = r_secondary->raw_instruction_data_size;
+		const uint32_t index = r_secondary->chunk_index;
+		const uint32_t chunks_found = MAX(1u, plan_split(base, total, r_secondary->chunk_count, starts, snaps));
+		if (index >= chunks_found) {
+			return false;
+		}
+		if (index > 0) {
+			snaps[index].emit_preamble(base, r_secondary->instruction_data);
+		}
+		r_secondary->raw_instruction_data = base + starts[index];
+		r_secondary->raw_instruction_data_size = (index + 1 < chunks_found ? starts[index + 1] : total) - starts[index];
+		return true;
+	}
+
 	static int32_t alloc_slot(Frame &r_frame) {
 		uint32_t idx = r_frame.secondary_command_buffers_used;
 		while (idx < r_frame.secondary_command_buffers.size() && (!r_frame.secondary_command_buffers[idx].command_pool || !r_frame.secondary_command_buffers[idx].command_buffer)) {
@@ -332,6 +365,83 @@ struct RenderingDeviceGraph::DrawListSplitState {
 		return 1;
 	}
 };
+
+void RenderingDeviceGraph::_run_secondary_command_buffer_task(SecondaryCommandBuffer *p_secondary) {
+	const uint64_t start = unlikely(draw_list_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
+	p_secondary->recorded = false;
+	p_secondary->empty = p_secondary->chunk_count > 1 && !DrawListSplitState::take_chunk(p_secondary);
+	if (p_secondary->empty) {
+		p_secondary->recorded = true;
+		return;
+	}
+	if (!driver->command_pool_reset(p_secondary->command_pool)) {
+		return;
+	}
+	if (!driver->command_buffer_begin_secondary(p_secondary->command_buffer, p_secondary->render_pass, 0, p_secondary->framebuffer)) {
+		return;
+	}
+	if (!p_secondary->instruction_data.is_empty()) {
+		p_secondary->run_draw_list_cb(this, p_secondary->command_buffer, p_secondary->instruction_data.ptr(), p_secondary->instruction_data.size());
+	}
+	if (p_secondary->raw_instruction_data != nullptr && p_secondary->raw_instruction_data_size > 0) {
+		p_secondary->run_draw_list_cb(this, p_secondary->command_buffer, p_secondary->raw_instruction_data, p_secondary->raw_instruction_data_size);
+	}
+	driver->command_buffer_end(p_secondary->command_buffer);
+	p_secondary->recorded = true;
+	if (unlikely(draw_list_times.enabled)) {
+		draw_list_times.chunk_usec.add(OS::get_singleton()->get_ticks_usec() - start);
+	}
+}
+
+bool RenderingDeviceGraph::_can_record_draw_list_early(uint32_t p_instruction_data_size) const {
+	if (!early_secondary_recording || p_instruction_data_size < early_secondary_min_bytes || frames.is_empty()) {
+		return false;
+	}
+	const Frame &f = frames[frame];
+	return f.early_draw_lists_used < Frame::MAX_EARLY_DRAW_LISTS && f.secondary_command_buffers_used < f.secondary_command_buffers.size();
+}
+
+void RenderingDeviceGraph::_record_draw_list_early(RecordedDrawListCommand *p_draw_list_command) {
+	Frame &f = frames[frame];
+	LocalVector<uint8_t> &data = f.early_draw_lists[f.early_draw_lists_used++];
+	SWAP(data, draw_instruction_list.data);
+	p_draw_list_command->early_instruction_data = data.ptr();
+
+	RDD::RenderPassID render_pass;
+	const HashMap<uint64_t, FramebufferStorage> &storage_map = p_draw_list_command->framebuffer_cache->storage_map;
+	if (storage_map.is_empty()) {
+		RDD::FramebufferID framebuffer;
+		_get_draw_list_render_pass_and_framebuffer(p_draw_list_command, render_pass, framebuffer);
+	} else {
+		render_pass = storage_map.begin()->value.render_pass;
+	}
+	if (!render_pass) {
+		return;
+	}
+
+	const uint32_t free_slots = f.secondary_command_buffers.size() - f.secondary_command_buffers_used;
+	const uint32_t max_chunks = MIN(free_slots, uint32_t(RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST));
+	const uint32_t want_chunks = CLAMP(data.size() / early_secondary_chunk_bytes, 1u, max_chunks);
+	int32_t indices[RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST];
+	const uint32_t chunks = DrawListSplitState::alloc_chunks(f, want_chunks, indices);
+	for (uint32_t i = 0; i < chunks; i++) {
+		SecondaryCommandBuffer &sec = f.secondary_command_buffers[indices[i]];
+		sec.graph = this;
+		sec.run_draw_list_cb = [](RenderingDeviceGraph *p_graph, RDD::CommandBufferID p_command_buffer, const uint8_t *p_data, uint32_t p_size) { p_graph->_run_draw_list_command(p_command_buffer, p_data, p_size); };
+		sec.render_pass = render_pass;
+		sec.framebuffer = RDD::FramebufferID();
+		sec.instruction_data.clear();
+		sec.raw_instruction_data = data.ptr();
+		sec.raw_instruction_data_size = data.size();
+		sec.chunk_index = i;
+		sec.chunk_count = chunks;
+		sec.task = WorkerThreadPool::get_singleton()->add_native_task(&_run_secondary_command_buffer_task_static, &sec, true);
+		p_draw_list_command->secondary_indices[i] = indices[i];
+	}
+	p_draw_list_command->secondary_count = chunks;
+	draw_list_times.early_lists++;
+	draw_list_times.chunks += chunks;
+}
 
 void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RunDrawListCallback p_run_cb, ResolveDrawListRpFbCallback p_resolve_cb) {
 	if (!driver_honors_barriers || driver_buffers_require_transitions || frames.is_empty()) {
@@ -445,6 +555,7 @@ void RenderingDeviceGraph::_dispatch_secondary_draw_lists(const RecordedCommandS
 			const uint32_t c_end = (c + 1 < chunks_found) ? chunk_starts[c + 1] : total;
 			sec.raw_instruction_data = base + c_start;
 			sec.raw_instruction_data_size = c_end - c_start;
+			sec.chunk_count = 1;
 			sec.task = WorkerThreadPool::INVALID_TASK_ID;
 			dl->secondary_indices[c] = sec_indices[c];
 			if (dispatched_count > 0 && sec.raw_instruction_data_size > dispatched[largest]->raw_instruction_data_size) {
