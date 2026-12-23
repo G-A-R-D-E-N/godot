@@ -374,4 +374,55 @@ TEST_CASE("[WorkerThreadPool] wait_for_task_completion_or_run_inline runs queued
 	pool.finish();
 }
 
+static WorkerThreadPool *nested_yield_pool = nullptr;
+static SafeFlag outer_yielding;
+static SafeFlag outer_finished;
+static SafeFlag inner_yielding;
+static SafeFlag inner_released;
+
+static void static_outer_yielding_task(void *) {
+	outer_yielding.set();
+	nested_yield_pool->yield();
+	outer_finished.set();
+}
+
+static void static_inner_yielding_task(void *) {
+	inner_yielding.set();
+	while (!inner_released.is_set()) {
+		nested_yield_pool->yield();
+	}
+}
+
+TEST_CASE("[WorkerThreadPool] A yield notified while another task yields on top of it ends") {
+	outer_yielding.clear();
+	outer_finished.clear();
+	inner_yielding.clear();
+	inner_released.clear();
+
+	WorkerThreadPool pool(false);
+	nested_yield_pool = &pool;
+	pool.init(1, 0.5);
+
+	WorkerThreadPool::TaskID outer = pool.add_native_task(static_outer_yielding_task, nullptr, true);
+	CHECK(wait_for_flag(outer_yielding, 5000000));
+	WorkerThreadPool::TaskID inner = pool.add_native_task(static_inner_yielding_task, nullptr, true);
+	CHECK(wait_for_flag(inner_yielding, 5000000));
+
+	OS::get_singleton()->delay_usec(20000);
+	pool.notify_yield_over(outer);
+	OS::get_singleton()->delay_usec(20000);
+	inner_released.set();
+	pool.notify_yield_over(inner);
+	pool.wait_for_task_completion(inner);
+
+	const bool finished = wait_for_flag(outer_finished, 2000000);
+	CHECK_MESSAGE(finished, "The outer yield must end although the inner one took the notification.");
+	if (!finished) {
+		pool.notify_yield_over(outer);
+	}
+	pool.wait_for_task_completion(outer);
+	pool.finish();
+	nested_yield_pool = nullptr;
+}
+
 } // namespace TestWorkerThreadPool

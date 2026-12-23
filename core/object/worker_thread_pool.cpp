@@ -533,6 +533,12 @@ void WorkerThreadPool::_unlock_unlockable_mutexes() {
 void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, Task *p_task) {
 	// Keep processing tasks until the condition to stop waiting is met.
 
+	uint32_t yields_over_at_start = 0;
+	if (p_task == ThreadData::YIELDING) {
+		MutexLock lock(task_mutex);
+		yields_over_at_start = p_caller_pool_thread->yields_over;
+	}
+
 	while (true) {
 		Task *task_to_process = nullptr;
 		bool relock_unlockables = false;
@@ -549,7 +555,7 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 
 			bool wait_is_over = false;
 			if (unlikely(p_task == ThreadData::YIELDING)) {
-				if (p_caller_pool_thread->yield_is_over) {
+				if (p_caller_pool_thread->yield_is_over || p_caller_pool_thread->yields_over != yields_over_at_start) {
 					p_caller_pool_thread->yield_is_over = false;
 					wait_is_over = true;
 				}
@@ -711,10 +717,20 @@ void WorkerThreadPool::notify_yield_over(TaskID p_task_id) {
 		return;
 	}
 
-	ThreadData &td = threads[task->pool_thread_index];
-	td.yield_is_over = true;
-	td.signaled = true;
-	td.cond_var.notify_one();
+	_notify_thread_yield_over_locked(threads[task->pool_thread_index]);
+}
+
+void WorkerThreadPool::notify_thread_yield_over(int p_thread_index) {
+	MutexLock task_lock(task_mutex);
+	ERR_FAIL_INDEX(p_thread_index, (int)threads.size());
+	_notify_thread_yield_over_locked(threads[p_thread_index]);
+}
+
+void WorkerThreadPool::_notify_thread_yield_over_locked(ThreadData &p_thread_data) {
+	p_thread_data.yield_is_over = true;
+	p_thread_data.yields_over++;
+	p_thread_data.signaled = true;
+	p_thread_data.cond_var.notify_one();
 }
 
 WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_callable, void (*p_func)(void *, uint32_t), void *p_userdata, BaseTemplateUserdata *p_template_userdata, int p_elements, int p_tasks, bool p_high_priority, const String &p_description) {

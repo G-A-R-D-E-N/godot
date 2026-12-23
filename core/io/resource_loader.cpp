@@ -434,7 +434,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 					// the resource load again.
 					int lowest_waiting = thread_index;
 					for (const int &link : chain) {
-						if (link < lowest_waiting) {
+						if (link != -1 && link < lowest_waiting) {
 							lowest_waiting = link;
 						}
 					}
@@ -448,6 +448,8 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 						load_task.thread_index = thread_index;
 						thread_waiting_on.erase(thread_index);
 						wait = false;
+					} else {
+						WorkerThreadPool::get_singleton()->notify_thread_yield_over(lowest_waiting);
 					}
 				}
 			} else {

@@ -119,6 +119,7 @@ private:
 		Thread thread;
 		bool signaled : 1;
 		bool yield_is_over : 1;
+		uint32_t yields_over = 0;
 		bool pre_exited_languages : 1;
 		bool exited_languages : 1;
 		bool has_pump_task : 1; // Threads can only have one pump task.
@@ -231,6 +232,7 @@ private:
 	static uint32_t _thread_enter_unlock_allowance_zone(THREADING_NAMESPACE::unique_lock<THREADING_NAMESPACE::mutex> &p_ulock);
 #endif
 
+	void _notify_thread_yield_over_locked(ThreadData &p_thread_data);
 	void _lock_unlockable_mutexes();
 	void _unlock_unlockable_mutexes();
 
@@ -263,6 +265,7 @@ public:
 
 	void yield();
 	void notify_yield_over(TaskID p_task_id);
+	void notify_thread_yield_over(int p_thread_index);
 
 	template <typename C, typename M, typename U>
 	GroupID add_template_group_task(C *p_instance, M p_method, U p_userdata, int p_elements, int p_tasks = -1, bool p_high_priority = false, const String &p_description = String()) {
