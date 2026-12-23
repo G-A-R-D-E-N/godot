@@ -32,7 +32,6 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
-#include "core/core_bind.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/resource_importer.h"
@@ -678,7 +677,9 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		Ref<Resource> existing = ResourceCache::get_ref(load_task.local_path);
 		if (existing.is_valid()) {
 			final_res = existing;
-			load_err = OK;
+			if (!replacing) {
+				load_err = OK;
+			}
 
 			thread_load_mutex.unlock();
 			thread_load_mutex_held = false;
@@ -1245,9 +1246,14 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 				bool cyclic = false;
 				do {
 					bool only_passive = false;
-					if (_wait_would_lead_back(load_task, thread_index, only_passive) && only_passive) {
-						cyclic = true;
-						break;
+					if (_wait_would_lead_back(load_task, thread_index, only_passive)) {
+						if (only_passive) {
+							cyclic = true;
+							break;
+						}
+						for (int yielding_thread : yielders) {
+							WorkerThreadPool::get_singleton()->notify_thread_yield_over(yielding_thread);
+						}
 					}
 					if (Thread::is_main_thread()) {
 						p_thread_load_lock.temp_unlock();
