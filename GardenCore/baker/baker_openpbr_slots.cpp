@@ -170,7 +170,7 @@ bool decode_dds_top_rgba8(const CommonSpec &p_spec, DdsTopResult &r_out) {
 		r_out.error = "DDS payload truncated";
 		return false;
 	}
-	if (!decode_bc_level_to_rgba8({ hdr.godot_format, raw + off, static_cast<size_t>(lvl), top_w, top_h, hdr.signed_rgtc }, r_out.rgba8)) {
+	if (!decode_bc_level_to_rgba8({ hdr.godot_format, raw + off, static_cast<size_t>(lvl), top_w, top_h, hdr.signed_rgtc, hdr.swap_rb }, r_out.rgba8)) {
 		r_out.error = "failed to decode DDS top mip";
 		return false;
 	}

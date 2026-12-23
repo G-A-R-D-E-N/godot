@@ -134,6 +134,9 @@ bool load_and_slice_dds_chain(DdsBatchItem &r_item, bool &r_use_mips) {
 	if (hdr.signed_rgtc) {
 		fix_signed_rgtc_inplace(r_item.block_chain.data(), r_item.block_chain.size(), hdr.godot_format);
 	}
+	if (hdr.swap_rb) {
+		swap_rb_inplace(r_item.block_chain.data(), r_item.block_chain.size());
+	}
 	return true;
 }
 
@@ -189,6 +192,10 @@ bool setup_partial_mip_rebuild(DdsBatchItem &r_item, BakeFormat p_bake_fmt) {
 		r_item.block_bytes = 16;
 		p_bake_fmt = FORMAT_BC3;
 	}
+	if (r_item.godot_format == Image::FORMAT_R8) {
+		r_item.godot_format = Image::FORMAT_RGTC_R;
+		r_item.block_bytes = 8;
+	}
 	Vector<uint8_t> src_buf;
 	if (src_buf.resize(static_cast<int64_t>(mip0_rgba.size())) != OK) {
 		r_item.error = "out of memory decoding partial DDS mip 0";
@@ -223,7 +230,7 @@ void prepare_single_dds_item(DdsBatchItem &r_item) {
 		r_item.ok = setup_partial_mip_rebuild(r_item, bake_fmt);
 		return;
 	}
-	if (r_item.srgb && can_bake && (r_item.width >= 2 || r_item.height >= 2)) {
+	if (r_item.srgb && can_bake && r_item.godot_format != Image::FORMAT_R8 && (r_item.width >= 2 || r_item.height >= 2)) {
 		prepare_srgb_linear_mip_job(r_item, bake_fmt);
 	}
 	r_item.ok = true;

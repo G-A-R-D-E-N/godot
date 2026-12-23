@@ -104,7 +104,7 @@ bool decode_dds_bytes_to_rgba8(const uint8_t *p_bytes, size_t p_size, DecodedRgb
 		const uint64_t off = static_cast<uint64_t>(hdr.data_offset);
 		const uint64_t lvl_bytes = dds_block_level_bytes(hdr.orig_width, hdr.orig_height, hdr.block_bytes);
 		if (off + lvl_bytes <= p_size) {
-			const BcDecodeRequest req{ hdr.godot_format, p_bytes + off, static_cast<size_t>(lvl_bytes), hdr.orig_width, hdr.orig_height, hdr.signed_rgtc };
+			const BcDecodeRequest req{ hdr.godot_format, p_bytes + off, static_cast<size_t>(lvl_bytes), hdr.orig_width, hdr.orig_height, hdr.signed_rgtc, hdr.swap_rb };
 			bool has_alpha = false;
 			if (decode_bc_level_to_rgba8(req, r_out.rgba8, &has_alpha)) {
 				r_out.width = hdr.orig_width;

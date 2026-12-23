@@ -261,7 +261,7 @@ bool decode_dds_normal_bytes(const uint8_t *p_bytes, size_t p_size, HeightBatchI
 	if (off + lvl_bytes > static_cast<uint64_t>(p_size)) {
 		return fail_item(r_item, HEIGHT_UNUSABLE, "DDS normal mip payload truncated");
 	}
-	const BcDecodeRequest dec_req{ hdr.godot_format, p_bytes + off, static_cast<size_t>(lvl_bytes), w, h, hdr.signed_rgtc };
+	const BcDecodeRequest dec_req{ hdr.godot_format, p_bytes + off, static_cast<size_t>(lvl_bytes), w, h, hdr.signed_rgtc, hdr.swap_rb };
 	if (!decode_bc_level_to_rgba8(dec_req, r_rgba)) {
 		return fail_item(r_item, HEIGHT_UNUSABLE, "failed to decode DDS normal map");
 	}
