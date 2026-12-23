@@ -276,6 +276,9 @@ TextureStreaming::TextureStreaming() {
 TextureStreaming::~TextureStreaming() {
 	_stop_streaming();
 	singleton = nullptr;
+	if (RenderingServer::get_singleton()) {
+		RenderingServer::get_singleton()->sync();
+	}
 }
 
 void TextureStreaming::_on_settings_changed() {
