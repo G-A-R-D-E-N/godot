@@ -1001,6 +1001,16 @@ void RendererViewport::draw_viewports(bool p_swap_buffers) {
 		objects_drawn += vp->render_info.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME];
 		vertices_drawn += vp->render_info.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME];
 		draw_calls_used += vp->render_info.info[RSE::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RSE::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME];
+
+		{
+			MutexLock lock(cached_stats_mutex);
+			CachedViewportStats &cs = cached_viewport_stats[vp->self];
+			for (int t = 0; t < RSE::VIEWPORT_RENDER_INFO_TYPE_MAX; t++) {
+				for (int k = 0; k < RSE::VIEWPORT_RENDER_INFO_MAX; k++) {
+					cs.info[t][k] = vp->render_info.info[t][k];
+				}
+			}
+		}
 	}
 
 	RSG::scene->set_debug_draw_mode(RSE::VIEWPORT_DEBUG_DRAW_DISABLED);
@@ -1600,6 +1610,14 @@ int RendererViewport::viewport_get_render_info(RID p_viewport, RSE::ViewportRend
 	return viewport->render_info.info[p_type][p_info];
 }
 
+int RendererViewport::viewport_get_cached_render_info(RID p_viewport, RSE::ViewportRenderInfoType p_type, RSE::ViewportRenderInfo p_info) const {
+	ERR_FAIL_INDEX_V(p_type, RSE::VIEWPORT_RENDER_INFO_TYPE_MAX, -1);
+	ERR_FAIL_INDEX_V(p_info, RSE::VIEWPORT_RENDER_INFO_MAX, -1);
+	MutexLock lock(cached_stats_mutex);
+	const CachedViewportStats *cs = cached_viewport_stats.getptr(p_viewport);
+	return cs ? cs->info[p_type][p_info] : 0;
+}
+
 void RendererViewport::viewport_set_gi_hold(RID p_viewport, bool p_hold) {
 	Viewport *viewport = viewport_owner.get_or_null(p_viewport);
 	ERR_FAIL_NULL(viewport);
@@ -1638,6 +1656,18 @@ float RendererViewport::viewport_get_measured_render_time_gpu(RID p_viewport) co
 	ERR_FAIL_NULL_V(viewport, 0);
 
 	return double((viewport->time_gpu_end - viewport->time_gpu_begin) / 1000) / 1000.0;
+}
+
+double RendererViewport::viewport_get_cached_measured_render_time_cpu(RID p_viewport) const {
+	MutexLock lock(cached_stats_mutex);
+	const CachedViewportStats *cs = cached_viewport_stats.getptr(p_viewport);
+	return cs ? cs->cpu_ms : 0.0;
+}
+
+double RendererViewport::viewport_get_cached_measured_render_time_gpu(RID p_viewport) const {
+	MutexLock lock(cached_stats_mutex);
+	const CachedViewportStats *cs = cached_viewport_stats.getptr(p_viewport);
+	return cs ? cs->gpu_ms : 0.0;
 }
 
 void RendererViewport::viewport_set_snap_2d_transforms_to_pixel(RID p_viewport, bool p_enabled) {
@@ -1750,6 +1780,10 @@ bool RendererViewport::free(RID p_rid) {
 			num_viewports_with_motion_vectors--;
 		}
 
+		{
+			MutexLock lock(cached_stats_mutex);
+			cached_viewport_stats.erase(p_rid);
+		}
 		viewport_owner.free(p_rid);
 
 		return true;
@@ -1777,6 +1811,10 @@ void RendererViewport::handle_timestamp(String p_timestamp, uint64_t p_cpu_time,
 	if (p_timestamp.begins_with("vp_end")) {
 		viewport->time_cpu_end = p_cpu_time;
 		viewport->time_gpu_end = p_gpu_time;
+		MutexLock lock(cached_stats_mutex);
+		CachedViewportStats &cs = cached_viewport_stats[viewport->self];
+		cs.cpu_ms = double(viewport->time_cpu_end - viewport->time_cpu_begin) / 1000.0;
+		cs.gpu_ms = double((viewport->time_gpu_end - viewport->time_gpu_begin) / 1000) / 1000.0;
 	}
 }
 

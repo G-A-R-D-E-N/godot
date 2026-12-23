@@ -69,7 +69,7 @@ class RenderingServerDefault : public RenderingServer {
 	uint64_t frame_profile_frame = 0;
 	Vector<RenderingServerTypes::FrameProfileArea> frame_profile;
 
-	double frame_setup_time = 0;
+	std::atomic<double> frame_setup_time{ 0.0 };
 
 	//for printing
 	bool print_gpu_profile = false;
@@ -826,13 +826,19 @@ public:
 	FUNC1(viewport_set_occlusion_culling_build_quality, RSE::ViewportOcclusionCullingBuildQuality)
 	FUNC2(viewport_set_mesh_lod_threshold, RID, float)
 
-	FUNC3R(int, viewport_get_render_info, RID, RSE::ViewportRenderInfoType, RSE::ViewportRenderInfo)
+	virtual int viewport_get_render_info(RID p_viewport, RSE::ViewportRenderInfoType p_type, RSE::ViewportRenderInfo p_info) override {
+		return RSG::viewport->viewport_get_cached_render_info(p_viewport, p_type, p_info);
+	}
 	FUNC2(viewport_set_debug_draw, RID, RSE::ViewportDebugDraw)
 	FUNC2(viewport_set_gi_hold, RID, bool)
 
 	FUNC2(viewport_set_measure_render_time, RID, bool)
-	FUNC1RC(double, viewport_get_measured_render_time_cpu, RID)
-	FUNC1RC(double, viewport_get_measured_render_time_gpu, RID)
+	virtual double viewport_get_measured_render_time_cpu(RID p_viewport) const override {
+		return RSG::viewport->viewport_get_cached_measured_render_time_cpu(p_viewport);
+	}
+	virtual double viewport_get_measured_render_time_gpu(RID p_viewport) const override {
+		return RSG::viewport->viewport_get_cached_measured_render_time_gpu(p_viewport);
+	}
 	FUNC1RC(RID, viewport_find_from_screen_attachment, DisplayServerEnums::WindowID)
 
 	FUNC2(call_set_vsync_mode, DisplayServerEnums::VSyncMode, DisplayServerEnums::WindowID)

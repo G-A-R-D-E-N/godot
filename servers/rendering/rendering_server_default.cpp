@@ -108,7 +108,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	GodotProfileZoneGrouped(_profile_zone, "canvas->update");
 	RSG::canvas->update();
 
-	frame_setup_time = double(OS::get_singleton()->get_ticks_usec() - time_usec) / 1000.0;
+	frame_setup_time.store(double(OS::get_singleton()->get_ticks_usec() - time_usec) / 1000.0, std::memory_order_relaxed);
 
 	GodotProfileZoneGrouped(_profile_zone, "particles_storage->update_particles");
 	RSG::particles_storage->update_particles();
@@ -257,7 +257,7 @@ void RenderingServerDefault::_run_post_draw_steps() {
 }
 
 double RenderingServerDefault::get_frame_setup_time_cpu() const {
-	return frame_setup_time;
+	return frame_setup_time.load(std::memory_order_relaxed);
 }
 
 bool RenderingServerDefault::has_changed() const {
