@@ -57,6 +57,8 @@ struct SliceParams {
 	uint32_t group_id = 0u;
 	float lod_error = 0.0f;
 	const float *shared_lod_bounds = nullptr;
+	uint32_t surface = 0u;
+	float source_area_scale = 1.0f;
 };
 
 struct SimplifyGroupContext {
@@ -83,6 +85,12 @@ static void _compute_cluster_bounds(const VisbufResidentVertexGpu *p_vertices, u
 }
 
 static constexpr uint32_t ATTRIBUTE_COUNT = 9u;
+
+static double _triangle_area(const VisbufResidentVertexGpu &p_a, const VisbufResidentVertexGpu &p_b, const VisbufResidentVertexGpu &p_c) {
+	const Vector3 ab(p_b.px - p_a.px, p_b.py - p_a.py, p_b.pz - p_a.pz);
+	const Vector3 ac(p_c.px - p_a.px, p_c.py - p_a.py, p_c.pz - p_a.pz);
+	return 0.5 * ab.cross(ac).length();
+}
 
 static uint32_t _slice_meshlets(const MeshView &p_mesh, const uint32_t *p_indices, uint32_t p_index_count,
 		const SliceParams &p_params, LocalVector<VisbufClusterDag::Cluster> &r_out_clusters) {
@@ -127,15 +135,66 @@ static uint32_t _slice_meshlets(const MeshView &p_mesh, const uint32_t *p_indice
 		c.lod_level = p_params.lod_level;
 		c.group_id = p_params.group_id;
 		c.parent_group_id = UINT32_MAX;
+		c.surface = p_params.surface;
+		double area = 0.0;
+		for (uint32_t t = 0; t < c.triangles.size(); t += 3u) {
+			area += _triangle_area(p_mesh.vertices[c.vertices[c.triangles[t]]], p_mesh.vertices[c.vertices[c.triangles[t + 1u]]], p_mesh.vertices[c.vertices[c.triangles[t + 2u]]]);
+		}
+		c.source_area = float(area) * p_params.source_area_scale;
 		r_out_clusters.push_back(std::move(c));
 		emitted++;
 	}
 	return emitted;
 }
 
+static uint32_t _slice_surfaces(const MeshView &p_mesh, const uint32_t *p_indices, uint32_t p_index_count, const uint32_t *p_vertex_surface,
+		const SliceParams &p_params, LocalVector<VisbufClusterDag::Cluster> &r_out_clusters) {
+	if (!p_vertex_surface) {
+		return _slice_meshlets(p_mesh, p_indices, p_index_count, p_params, r_out_clusters);
+	}
+	uint32_t surface_count = 0u;
+	for (uint32_t i = 0; i < p_index_count; i++) {
+		surface_count = MAX(surface_count, p_vertex_surface[p_indices[i]] + 1u);
+	}
+	LocalVector<LocalVector<uint32_t>> split;
+	split.resize(surface_count);
+	for (uint32_t i = 0; i + 2u < p_index_count; i += 3u) {
+		LocalVector<uint32_t> &part = split[p_vertex_surface[p_indices[i]]];
+		part.push_back(p_indices[i]);
+		part.push_back(p_indices[i + 1u]);
+		part.push_back(p_indices[i + 2u]);
+	}
+	uint32_t emitted = 0u;
+	SliceParams params = p_params;
+	for (uint32_t s = 0; s < surface_count; s++) {
+		params.surface = s;
+		emitted += _slice_meshlets(p_mesh, split[s].ptr(), split[s].size(), params, r_out_clusters);
+	}
+	return emitted;
+}
+
+static void _protect_surface_seams(const LocalVector<unsigned int> &p_same_position, const uint32_t *p_vertex_surface, LocalVector<uint8_t> &r_seam) {
+	const uint32_t vertex_count = p_same_position.size();
+	r_seam.resize(vertex_count);
+	for (uint32_t v = 0; v < vertex_count; v++) {
+		r_seam[v] = 0u;
+	}
+	if (!p_vertex_surface) {
+		return;
+	}
+	for (uint32_t v = 0; v < vertex_count; v++) {
+		if (p_vertex_surface[v] != p_vertex_surface[p_same_position[v]]) {
+			r_seam[p_same_position[v]] = uint8_t(meshopt_SimplifyVertex_Protect);
+		}
+	}
+	for (uint32_t v = 0; v < vertex_count; v++) {
+		r_seam[v] = r_seam[p_same_position[v]];
+	}
+}
+
 static void _build_level_boundary_locks(const LocalVector<VisbufClusterDag::Cluster> &p_all_clusters,
 		const LocalVector<uint32_t> &p_level_indices, const LocalVector<unsigned int> &p_part_ids,
-		const LocalVector<unsigned int> &p_same_position, LocalVector<uint8_t> &r_vertex_lock) {
+		const LocalVector<unsigned int> &p_same_position, const LocalVector<uint8_t> &p_seam, LocalVector<uint8_t> &r_vertex_lock) {
 	const uint32_t vertex_count = p_same_position.size();
 	LocalVector<uint32_t> owner;
 	owner.resize(vertex_count);
@@ -156,7 +215,7 @@ static void _build_level_boundary_locks(const LocalVector<VisbufClusterDag::Clus
 	}
 	r_vertex_lock.resize(vertex_count);
 	for (uint32_t v = 0; v < vertex_count; v++) {
-		r_vertex_lock[v] = (owner[p_same_position[v]] == BOUNDARY_SENTINEL) ? uint8_t(meshopt_SimplifyVertex_Lock) : 0u;
+		r_vertex_lock[v] = (owner[p_same_position[v]] == BOUNDARY_SENTINEL) ? uint8_t(meshopt_SimplifyVertex_Lock) : p_seam[v];
 	}
 }
 
@@ -197,6 +256,14 @@ static float _world_size_per_uv(const LocalVector<VisbufResidentVertexGpu> &p_ve
 	return (uv_area > 1e-12 && world_area > 1e-12) ? float(Math::sqrt(world_area / uv_area)) : 0.0f;
 }
 
+static double _area_of(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const uint32_t *p_indices, size_t p_index_count) {
+	double area = 0.0;
+	for (size_t i = 0; i + 2u < p_index_count; i += 3u) {
+		area += _triangle_area(p_vertices[p_indices[i]], p_vertices[p_indices[i + 1u]], p_vertices[p_indices[i + 2u]]);
+	}
+	return area;
+}
+
 static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &p_ctx,
 		const LocalVector<uint32_t> &p_members,
 		LocalVector<VisbufClusterDag::Cluster> &r_all_clusters,
@@ -207,10 +274,13 @@ static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 	LocalVector<uint32_t> group_local_indices;
 	HashMap<uint32_t, uint32_t> global_to_local;
 	float max_child_error = 0.0f;
+	double source_area = 0.0;
+	LocalVector<uint32_t> local_surface;
 
 	for (uint32_t i = 0; i < p_members.size(); i++) {
 		const VisbufClusterDag::Cluster &c = r_all_clusters[p_members[i]];
 		max_child_error = MAX(max_child_error, c.lod_error);
+		source_area += c.source_area;
 		const uint32_t base = group_local_indices.size();
 		group_local_indices.resize(base + c.triangles.size());
 		for (uint32_t ti = 0; ti < c.triangles.size(); ti++) {
@@ -223,6 +293,9 @@ static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 				local_verts.push_back(p_mesh.vertices[gv]);
 				local_to_global.push_back(gv);
 				local_lock.push_back((*p_ctx.vertex_lock)[gv]);
+				if (p_ctx.config->vertex_surface) {
+					local_surface.push_back(p_ctx.config->vertex_surface[gv]);
+				}
 				group_local_indices[base + ti] = lv;
 			}
 		}
@@ -285,7 +358,9 @@ static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 		return false;
 	}
 
-	const float world_err = rel_error * local_scale;
+	const double kept_area = _area_of(local_verts, simplified_local.ptr(), out_indices);
+	const float lost_area_error = p_ctx.config->lost_area_weight * float(Math::sqrt(MAX(source_area - kept_area, 0.0)));
+	const float world_err = MAX(rel_error * local_scale, lost_area_error);
 	const float eps = MAX(1e-5f, max_child_error * 1e-4f);
 	const float group_error = MAX(max_child_error, world_err) + eps;
 	float group_sphere[4] = {};
@@ -299,10 +374,12 @@ static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 		p_ctx.group_id,
 		group_error,
 		group_sphere,
+		0u,
+		kept_area > 0.0 ? float(source_area / kept_area) : 1.0f,
 	};
 	const uint32_t parent_start = r_all_clusters.size();
-	const uint32_t parent_count = _slice_meshlets(
-			local_mesh, simplified_local.ptr(), uint32_t(out_indices), slice_params, r_all_clusters);
+	const uint32_t parent_count = _slice_surfaces(
+			local_mesh, simplified_local.ptr(), uint32_t(out_indices), local_surface.is_empty() ? nullptr : local_surface.ptr(), slice_params, r_all_clusters);
 	if (parent_count == 0u) {
 		return false;
 	}
@@ -347,8 +424,8 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 
 	const MeshView full_mesh = { p_vertices, p_vertex_count };
 	const SliceParams lod0_params = { max_verts, max_tris, 0u, 0u, 0.0f, nullptr };
-	const uint32_t lod0_count = _slice_meshlets(
-			full_mesh, p_indices, p_index_count, lod0_params, r_result.clusters);
+	const uint32_t lod0_count = _slice_surfaces(
+			full_mesh, p_indices, p_index_count, cfg.vertex_surface, lod0_params, r_result.clusters);
 	if (lod0_count == 0u) {
 		return false;
 	}
@@ -365,6 +442,8 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 	LocalVector<unsigned int> same_position;
 	same_position.resize(p_vertex_count);
 	meshopt_generatePositionRemap(same_position.ptr(), &p_vertices[0].px, p_vertex_count, VERTEX_STRIDE);
+	LocalVector<uint8_t> seam;
+	_protect_surface_seams(same_position, cfg.vertex_surface, seam);
 
 	uint32_t next_group_id = 1u;
 	for (uint32_t level = 0; level + 1u < cfg.max_levels; level++) {
@@ -377,7 +456,8 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 			const uint32_t base = flat_indices.size();
 			flat_indices.resize(base + c.triangles.size());
 			for (uint32_t ti = 0; ti < c.triangles.size(); ti++) {
-				flat_indices[base + ti] = c.vertices[c.triangles[ti]];
+				const uint32_t vertex = c.vertices[c.triangles[ti]];
+				flat_indices[base + ti] = cfg.vertex_surface ? uint32_t(same_position[vertex]) : vertex;
 			}
 		}
 
@@ -390,7 +470,7 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 				MAX(cfg.target_group_size, 2u));
 
 		LocalVector<uint8_t> vertex_lock;
-		_build_level_boundary_locks(r_result.clusters, current_level, part_ids, same_position, vertex_lock);
+		_build_level_boundary_locks(r_result.clusters, current_level, part_ids, same_position, seam, vertex_lock);
 
 		LocalVector<LocalVector<uint32_t>> groups;
 		groups.resize(part_count);

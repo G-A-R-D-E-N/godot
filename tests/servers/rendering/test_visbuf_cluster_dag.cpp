@@ -247,6 +247,160 @@ TEST_CASE("[VisbufClusterDag] A large surface still gets coarse levels") {
 	CHECK(root_triangles * 50u < indices.size() / 3u);
 }
 
+static uint32_t _count_open_edges(const VisbufResidentVertexGpu *p_verts, const VisbufClusterDag::Result &p_dag, float p_error, HashMap<uint64_t, uint32_t> &r_uses, HashMap<uint64_t, uint32_t> &r_positions) {
+	for (const VisbufClusterDag::Cluster &c : p_dag.clusters) {
+		if (c.lod_error > p_error || c.parent_error <= p_error) {
+			continue;
+		}
+		for (uint32_t t = 0; t < c.triangles.size(); t += 3u) {
+			uint32_t corner[3];
+			for (uint32_t k = 0; k < 3u; k++) {
+				const VisbufResidentVertexGpu &v = p_verts[c.vertices[c.triangles[t + k]]];
+				const uint64_t key = uint64_t(uint32_t(Math::round(v.px * 10000.0f) + 100000)) |
+						(uint64_t(uint32_t(Math::round(v.py * 10000.0f) + 100000)) << 20u) |
+						(uint64_t(uint32_t(Math::round(v.pz * 10000.0f) + 100000)) << 40u);
+				const uint32_t *known = r_positions.getptr(key);
+				corner[k] = known ? *known : r_positions.size();
+				if (!known) {
+					r_positions.insert(key, corner[k]);
+				}
+			}
+			for (uint32_t k = 0; k < 3u; k++) {
+				const uint32_t a = corner[k];
+				const uint32_t b = corner[(k + 1u) % 3u];
+				if (a != b) {
+					const uint64_t edge = (uint64_t(MIN(a, b)) << 32u) | MAX(a, b);
+					const uint32_t *uses = r_uses.getptr(edge);
+					r_uses.insert(edge, uses ? *uses + 1u : 1u);
+				}
+			}
+		}
+	}
+	uint32_t open = 0u;
+	for (const KeyValue<uint64_t, uint32_t> &kv : r_uses) {
+		open += kv.value == 1u ? 1u : 0u;
+	}
+	return open;
+}
+
+TEST_CASE("[VisbufClusterDag] Two materials in one tree keep their seam closed") {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	_build_uv_sphere(36u, 56u, 5.0f, verts, indices);
+	for (uint32_t r = 0; r <= 36u; r++) {
+		VisbufResidentVertexGpu *ring = &verts[r * 57u];
+		for (uint32_t s = 0; s <= 56u; s++) {
+			ring[s].px = (r % 36u == 0u) ? 0.0f : ring[s % 56u].px;
+			ring[s].pz = (r % 36u == 0u) ? 0.0f : ring[s % 56u].pz;
+		}
+	}
+	const uint32_t single_count = verts.size();
+	LocalVector<uint32_t> surface;
+	surface.resize(single_count * 2u);
+	for (uint32_t v = 0; v < single_count; v++) {
+		const VisbufResidentVertexGpu copy = verts[v];
+		verts.push_back(copy);
+		surface[v] = 0u;
+		surface[single_count + v] = 1u;
+	}
+	LocalVector<uint32_t> halves[2];
+	for (uint32_t i = 0; i < indices.size(); i += 3u) {
+		const float height = verts[indices[i]].py + verts[indices[i + 1u]].py + verts[indices[i + 2u]].py;
+		const uint32_t half = height > 0.0f ? 0u : 1u;
+		for (uint32_t k = 0; k < 3u; k++) {
+			indices[i + k] += half * single_count;
+			halves[half].push_back(indices[i + k]);
+		}
+	}
+
+	VisbufClusterDag::Config config;
+	config.lock_open_edges = false;
+	VisbufClusterDag::Result apart[2];
+	for (uint32_t half = 0; half < 2u; half++) {
+		CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), halves[half].ptr(), halves[half].size(), apart[half], config));
+	}
+	config.lost_area_weight = 1.0f;
+	config.vertex_surface = surface.ptr();
+	VisbufClusterDag::Result dag;
+	CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag, config));
+	CHECK(dag.level_count >= 3u);
+
+	uint32_t mixed = 0u;
+	for (const VisbufClusterDag::Cluster &c : dag.clusters) {
+		for (uint32_t v = 0; v < c.vertices.size(); v++) {
+			mixed += surface[c.vertices[v]] != c.surface ? 1u : 0u;
+		}
+	}
+	CHECK(mixed == 0u);
+
+	uint32_t open_apart = 0u;
+	for (const float error : { 0.0f, 0.02f, 0.05f, 0.2f, 0.5f, 1.0f, 3.0f }) {
+		HashMap<uint64_t, uint32_t> uses;
+		HashMap<uint64_t, uint32_t> positions;
+		CHECK(_count_open_edges(verts.ptr(), dag, error, uses, positions) == 0u);
+		HashMap<uint64_t, uint32_t> uses_apart;
+		HashMap<uint64_t, uint32_t> positions_apart;
+		_count_open_edges(verts.ptr(), apart[0], error, uses_apart, positions_apart);
+		open_apart += _count_open_edges(verts.ptr(), apart[1], error, uses_apart, positions_apart);
+	}
+	CHECK(open_apart > 0u);
+}
+
+TEST_CASE("[VisbufClusterDag] Lost surface counts as error") {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	for (uint32_t strip = 0; strip < 40u; strip++) {
+		for (uint32_t i = 0; i <= 12u; i++) {
+			for (uint32_t side = 0; side < 2u; side++) {
+				VisbufResidentVertexGpu v = {};
+				v.px = float(i);
+				v.py = float(strip) + 0.1f * float(side);
+				v.color_rgba8 = 0xFFFFFFFFu;
+				verts.push_back(v);
+			}
+			if (i < 12u) {
+				const uint32_t base = strip * 26u + i * 2u;
+				for (const uint32_t offset : { 0u, 2u, 1u, 1u, 2u, 3u }) {
+					indices.push_back(base + offset);
+				}
+			}
+		}
+	}
+
+	uint32_t too_small[2] = {};
+	for (uint32_t weighted = 0; weighted < 2u; weighted++) {
+		VisbufClusterDag::Config config;
+		config.lock_open_edges = false;
+		config.lost_area_weight = weighted ? 1.0f : 0.0f;
+		VisbufClusterDag::Result dag;
+		CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag, config));
+		CHECK(dag.level_count >= 2u);
+		HashMap<uint32_t, double> lost;
+		HashMap<uint32_t, float> errors;
+		for (const VisbufClusterDag::Cluster &c : dag.clusters) {
+			if (c.lod_level == 0u) {
+				continue;
+			}
+			double area = 0.0;
+			for (uint32_t t = 0; t < c.triangles.size(); t += 3u) {
+				const VisbufResidentVertexGpu &a = verts[c.vertices[c.triangles[t]]];
+				const VisbufResidentVertexGpu &b = verts[c.vertices[c.triangles[t + 1u]]];
+				const VisbufResidentVertexGpu &d = verts[c.vertices[c.triangles[t + 2u]]];
+				area += 0.5 * Math::abs(double(b.px - a.px) * double(d.py - a.py) - double(d.px - a.px) * double(b.py - a.py));
+			}
+			const double *known = lost.getptr(c.group_id);
+			lost.insert(c.group_id, (known ? *known : 0.0) + c.source_area - area);
+			errors.insert(c.group_id, c.lod_error);
+		}
+		for (const KeyValue<uint32_t, double> &kv : lost) {
+			const double error = *errors.getptr(kv.key);
+			too_small[weighted] += kv.value > error * error + 1e-3 ? 1u : 0u;
+		}
+	}
+	CHECK(too_small[0] > 0u);
+	CHECK(too_small[1] == 0u);
+}
+
 TEST_CASE("[VisbufClusterDag] Free ranges are joined and used again") {
 	VisbufRangeList ranges;
 	const uint32_t a = ranges.take(100u, 1000u);

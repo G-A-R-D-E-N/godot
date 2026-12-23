@@ -46,6 +46,8 @@ struct VisbufClusterDagConfig {
 	uint32_t min_group_triangles = 8u;
 	float simplify_ratio = 0.5f;
 	bool lock_open_edges = true;
+	float lost_area_weight = 0.0f;
+	const uint32_t *vertex_surface = nullptr;
 };
 
 class VisbufClusterDag {
@@ -65,6 +67,8 @@ public:
 		uint32_t lod_level = 0u;
 		uint32_t group_id = 0u;
 		uint32_t parent_group_id = UINT32_MAX;
+		uint32_t surface = 0u;
+		float source_area = 0.0f;
 	};
 
 	struct Result {
