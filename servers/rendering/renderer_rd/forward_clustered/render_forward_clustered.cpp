@@ -3645,6 +3645,27 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					by_mesh.remove(most);
 				}
 				print_line(vformat("[GARDEN_TRIANGLES] drawn=%d full_detail=%d without_lods=%d skinned=%d indirect_draws=%d", (int64_t)drawn, (int64_t)full_detail, (int64_t)without_lods, (int64_t)skinned_drawn, indirect) + heaviest);
+				using Surface = GeometryInstanceSurfaceDataCache;
+				static const uint32_t reader_flags[4] = { Surface::FLAG_USES_SUBSURFACE_SCATTERING, Surface::FLAG_USES_SCREEN_TEXTURE, Surface::FLAG_USES_DEPTH_TEXTURE, Surface::FLAG_USES_BACK_DEPTH_TEXTURE };
+				static const char *reader_names[4] = { "skin_light", "screen_copy", "depth_copy", "back_faces" };
+				String readers;
+				for (int k = 0; k < 4; k++) {
+					HashMap<String, Pair<uint32_t, float>> by_shader;
+					for (RenderListType list : { RENDER_LIST_OPAQUE, RENDER_LIST_MOTION, RENDER_LIST_ALPHA }) {
+						for (const Surface *surf : render_list[list].elements) {
+							if (surf->flags & reader_flags[k]) {
+								Pair<uint32_t, float> &entry = by_shader[surf->shader->path];
+								entry.second = entry.first == 0 ? surf->owner->depth : MIN(entry.second, surf->owner->depth);
+								entry.first++;
+							}
+						}
+					}
+					readers += vformat(" | %s", reader_names[k]);
+					for (const KeyValue<String, Pair<uint32_t, float>> &E : by_shader) {
+						readers += vformat(" [%s n=%d nearest=%.1fm]", E.key, (int64_t)E.value.first, (double)E.value.second);
+					}
+				}
+				print_line("[GARDEN_PASS_READERS]" + readers);
 				s_win = grfc_t6;
 				s_n = s_tot = s_set = s_fill = s_vbd = s_pre = s_preop = s_vbr = s_op = s_post = s_list = s_sort = s_inst = s_wait = 0;
 			}

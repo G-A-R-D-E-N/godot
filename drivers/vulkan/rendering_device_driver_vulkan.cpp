@@ -3554,18 +3554,20 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		present_info.pImageIndices = image_indices.ptr();
 		present_info.pResults = results.ptr();
 
-		device_queue.submit_mutex.lock();
+		const uint32_t own_family = ((const SwapChain *)(p_swap_chains[0].id))->own_present_family;
+		Queue &present_queue = own_family != UINT32_MAX ? queue_families[own_family][0] : device_queue;
+		present_queue.submit_mutex.lock();
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
 		if (swappy_frame_pacer_enable) {
-			err = SwappyVk_queuePresent(device_queue.queue, &present_info);
+			err = SwappyVk_queuePresent(present_queue.queue, &present_info);
 		} else {
-			err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
+			err = device_functions.QueuePresentKHR(present_queue.queue, &present_info);
 		}
 #else
-		err = device_functions.QueuePresentKHR(device_queue.queue, &present_info);
+		err = device_functions.QueuePresentKHR(present_queue.queue, &present_info);
 #endif
 
-		device_queue.submit_mutex.unlock();
+		present_queue.submit_mutex.unlock();
 
 		// Set the index to an invalid value. If any of the swap chains returned out of date, indicate it should be resized the next time it's acquired.
 		bool any_result_is_out_of_date = false;
@@ -3881,6 +3883,14 @@ void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
 	swap_chain->image_views.clear();
 	swap_chain->framebuffers.clear();
 
+	if (swap_chain->own_present_family != UINT32_MAX) {
+		Queue &own_queue = queue_families[swap_chain->own_present_family][0];
+		own_queue.submit_mutex.lock();
+		vkQueueWaitIdle(own_queue.queue);
+		own_queue.submit_mutex.unlock();
+		swap_chain->own_present_family = UINT32_MAX;
+	}
+
 	if (swap_chain->vk_swapchain != VK_NULL_HANDLE) {
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
 		if (swappy_frame_pacer_enable) {
@@ -4074,6 +4084,18 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.imageArrayLayers = 1;
 	swap_create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 	swap_create_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	uint32_t sharing_families[2] = { command_queue->queue_family, 0 };
+	if (GLOBAL_GET("rendering/rendering_device/vsync/present_on_own_queue")) {
+		for (uint32_t i = 0; i < queue_families.size() && swap_chain->own_present_family == UINT32_MAX; i++) {
+			const VkQueueFlags flags = queue_family_properties[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
+			if (i != command_queue->queue_family && flags == VK_QUEUE_COMPUTE_BIT && !queue_families[i].is_empty() && context_driver->queue_family_supports_present(physical_device, i, swap_chain->surface)) {
+				swap_chain->own_present_family = sharing_families[1] = i;
+				swap_create_info.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
+				swap_create_info.queueFamilyIndexCount = 2;
+				swap_create_info.pQueueFamilyIndices = sharing_families;
+			}
+		}
+	}
 	swap_create_info.preTransform = surface_transform_bits;
 	switch (swap_create_info.preTransform) {
 		case VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR:
@@ -4099,7 +4121,7 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
 	if (!OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty()) {
-		print_line(vformat("[GARDEN_WINDOW] images=%d format=%d color_space=%d present_mode=%d size=%dx%d", (int64_t)desired_swapchain_images, (int64_t)swap_chain->format, (int64_t)swap_chain->color_space, (int64_t)present_mode, (int64_t)extent.width, (int64_t)extent.height));
+		print_line(vformat("[GARDEN_WINDOW] images=%d format=%d color_space=%d present_mode=%d size=%dx%d own_queue_family=%d", (int64_t)desired_swapchain_images, (int64_t)swap_chain->format, (int64_t)swap_chain->color_space, (int64_t)present_mode, (int64_t)extent.width, (int64_t)extent.height, (int64_t)(int32_t)swap_chain->own_present_family));
 	}
 
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
