@@ -222,6 +222,7 @@ void RenderForwardClustered::_restore_visbuf_surfaces_to_opaque_list() {
 	if (visbuf_submitted_surfaces.is_empty()) {
 		return;
 	}
+	RD::get_singleton()->buffer_write_tasks_wait();
 	RenderList &rl = render_list[RENDER_LIST_OPAQUE];
 	for (uint32_t i = 0; i < visbuf_submitted_surfaces.size(); i++) {
 		rl.add_element(visbuf_submitted_surfaces[i]);

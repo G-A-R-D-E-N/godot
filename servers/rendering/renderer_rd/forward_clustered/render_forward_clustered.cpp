@@ -547,7 +547,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 				constexpr uint32_t owner_bits = INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA;
 				packet_key = packet_list_key | (uint64_t(surf->owner->base_flags & owner_bits) << 4) | (element_info.value & element_bits) | (uint64_t(p_params->use_material_feedback && surf->material->material_feedback_rid.is_valid()) << 1) | uint64_t(surf->owner->mirror);
 				const GeometryInstanceSurfaceDataCache::DrawPacket &packet = surf->draw_packets[packet_slot];
-				packet_hit = packet.key == packet_key && packet.pipeline_generation == shader->pipeline_generation && surf->indirect_gen == indirect_gen;
+				packet_hit = packet.key == packet_key && packet.pipeline_generation == shader->pipeline_generation && packet.indirect_gen == indirect_gen;
 				packets_used += packet_hit;
 				packets_missed += !packet_hit;
 				if (likely(packet_hit && !packet_check)) {
@@ -775,6 +775,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 					packet.pipeline_generation = shader->pipeline_generation;
 					packet.pipeline = active_pipeline_rd;
 					packet.vertex_array = vertex_array_rd;
+					packet.indirect_gen = indirect_gen;
 				}
 			}
 

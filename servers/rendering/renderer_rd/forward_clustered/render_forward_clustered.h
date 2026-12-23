@@ -693,6 +693,7 @@ private:
 			uint64_t pipeline_generation = 0;
 			RID pipeline;
 			RID vertex_array;
+			uint32_t indirect_gen = 0;
 		};
 		mutable DrawPacket draw_packets[2];
 		RID index_array_lod0;

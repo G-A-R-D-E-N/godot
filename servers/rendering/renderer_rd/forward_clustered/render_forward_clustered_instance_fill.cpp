@@ -184,6 +184,9 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		return;
 	}
 
+	if (p_render_list == RENDER_LIST_OPAQUE) {
+		RenderingDevice::get_singleton()->buffer_write_tasks_wait();
+	}
 	scene_state.grow_instance_buffer(p_render_list, p_offset + element_total, p_offset != 0u);
 	if (!scene_state.curr_gpu_ptr[p_render_list] && element_total > 0u) {
 		element_total += p_offset;
@@ -207,7 +210,6 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	const bool on_worker = p_render_list == RENDER_LIST_OPAQUE && p_update_buffer && element_total >= MIN_WORKER_ELEMENTS && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/instance_data_on_worker");
 	static const bool check_worker = !OS::get_singleton()->get_environment("GARDEN_FILL_CHECK").is_empty();
 	if (on_worker) {
-		RenderingDevice::get_singleton()->buffer_write_tasks_wait();
 		instance_write_job.surfaces = rl->elements.ptr() + p_offset;
 		instance_write_job.destination = gpu_ptr;
 		instance_write_job.count = element_total;
