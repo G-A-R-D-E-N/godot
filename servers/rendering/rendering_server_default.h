@@ -84,6 +84,33 @@ class RenderingServerDefault : public RenderingServer {
 	bool exit = false;
 	bool create_thread = false;
 
+	struct BackgroundFree {
+		RID rid;
+		uint64_t queued_usec = 0;
+	};
+	struct BackgroundFreeStats {
+		uint64_t last_print_usec = 0;
+		uint64_t used_usec = 0;
+		uint64_t worst_usec = 0;
+		uint64_t oldest_usec = 0;
+		uint32_t longest = 0;
+		uint32_t freed = 0;
+		uint32_t steps = 0;
+	};
+	static constexpr uint32_t BACKGROUND_FREE_MAX_COUNT = 20000;
+	static constexpr uint64_t BACKGROUND_FREE_MAX_AGE_USEC = 2000000;
+	BinaryMutex background_free_mutex;
+	LocalVector<BackgroundFree> background_free_queue;
+	uint32_t background_free_head = 0;
+	uint64_t background_free_popped = 0;
+	uint32_t background_free_steps = 0;
+	std::atomic<bool> background_free_enabled{ false };
+	BackgroundFreeStats background_free_stats;
+
+	void _queue_background_free(RID p_rid);
+	uint64_t _mark_background_frees();
+	void _run_background_frees(uint64_t p_until, uint64_t p_budget_usec);
+
 	void _assign_mt_ids(WorkerThreadPool::TaskID p_pump_task_id);
 	void _thread_exit();
 	void _thread_loop();
@@ -1253,6 +1280,8 @@ public:
 		if (Thread::get_caller_id() == server_thread) {
 			command_queue.flush_if_pending();
 			_free(p_rid);
+		} else if (background_free_enabled.load(std::memory_order_relaxed)) {
+			_queue_background_free(p_rid);
 		} else {
 			command_queue.push(this, &RenderingServerDefault::_free, p_rid);
 		}

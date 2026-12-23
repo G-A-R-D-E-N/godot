@@ -69,6 +69,89 @@ void RenderingServerDefault::_free(RID p_rid) {
 	}
 }
 
+void RenderingServerDefault::_queue_background_free(RID p_rid) {
+	if (p_rid.is_null()) {
+		return;
+	}
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	MutexLock lock(background_free_mutex);
+	background_free_queue.push_back({ p_rid, now });
+}
+
+uint64_t RenderingServerDefault::_mark_background_frees() {
+	MutexLock lock(background_free_mutex);
+	const uint32_t waiting = background_free_queue.size() - background_free_head;
+	return waiting > 0 ? background_free_popped + waiting : 0;
+}
+
+void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_budget_usec) {
+	static const bool print_stats = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	uint64_t budget = p_budget_usec;
+	uint32_t waiting = 0;
+	uint64_t oldest = 0;
+	{
+		MutexLock lock(background_free_mutex);
+		waiting = background_free_queue.size() - background_free_head;
+		if (waiting > 0) {
+			oldest = start - MIN(start, background_free_queue[background_free_head].queued_usec);
+		}
+	}
+	if (waiting > BACKGROUND_FREE_MAX_COUNT || oldest > BACKGROUND_FREE_MAX_AGE_USEC) {
+		background_free_steps++;
+	} else if (background_free_steps > 0) {
+		background_free_steps--;
+	}
+	budget += budget * background_free_steps;
+
+	uint32_t freed = 0;
+	uint64_t now = start;
+	while (p_budget_usec == 0 || now - start < budget) {
+		RID rid;
+		{
+			MutexLock lock(background_free_mutex);
+			if (background_free_head >= background_free_queue.size() || background_free_popped >= p_until) {
+				break;
+			}
+			rid = background_free_queue[background_free_head++].rid;
+			background_free_popped++;
+			if (background_free_head == background_free_queue.size()) {
+				background_free_queue.clear();
+				background_free_head = 0;
+			} else if (background_free_head >= 4096 && background_free_head * 2 >= background_free_queue.size()) {
+				const uint32_t left = background_free_queue.size() - background_free_head;
+				for (uint32_t i = 0; i < left; i++) {
+					background_free_queue[i] = background_free_queue[background_free_head + i];
+				}
+				background_free_queue.resize(left);
+				background_free_head = 0;
+			}
+		}
+		_free(rid);
+		freed++;
+		now = OS::get_singleton()->get_ticks_usec();
+	}
+
+	if (likely(!print_stats)) {
+		return;
+	}
+	BackgroundFreeStats &st = background_free_stats;
+	st.used_usec += now - start;
+	st.worst_usec = MAX(st.worst_usec, now - start);
+	st.oldest_usec = MAX(st.oldest_usec, oldest);
+	st.longest = MAX(st.longest, waiting);
+	st.freed += freed;
+	st.steps = MAX(st.steps, background_free_steps);
+	if (now - st.last_print_usec >= 1000000) {
+		if (st.freed > 0) {
+			print_line(vformat("[GARDEN_FREE_QUEUE] freed=%d longest=%d oldest=%.1fms used=%.2fms worst_frame=%.2fms steps=%d",
+					(int)st.freed, (int)st.longest, (double)st.oldest_usec * 0.001, (double)st.used_usec * 0.001, (double)st.worst_usec * 0.001, (int)st.steps));
+		}
+		st = BackgroundFreeStats();
+		st.last_print_usec = now;
+	}
+}
+
 /* EVENT QUEUING */
 
 void RenderingServerDefault::request_frame_drawn_callback(const Callable &p_callable) {
@@ -319,7 +402,10 @@ void RenderingServerDefault::init() {
 }
 
 void RenderingServerDefault::finish() {
+	background_free_enabled.store(false);
+	const uint64_t background_frees = _mark_background_frees();
 	if (create_thread) {
+		command_queue.push(this, &RenderingServerDefault::_run_background_frees, background_frees, (uint64_t)0);
 		command_queue.push(this, &RenderingServerDefault::_finish);
 		command_queue.push(this, &RenderingServerDefault::_thread_exit);
 		command_queue.wake_pump();
@@ -338,6 +424,10 @@ void RenderingServerDefault::finish() {
 		}
 #endif // RD_ENABLED
 	} else {
+		if (background_frees > 0) {
+			command_queue.flush_if_pending();
+			_run_background_frees(background_frees, 0);
+		}
 		_finish();
 	}
 }
@@ -500,10 +590,20 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
 	changes = 0;
+	const uint64_t free_budget = MAX(0, GLOBAL_GET_CACHED(int, "rendering/limits/time/background_free_budget_usec"));
+	background_free_enabled.store(free_budget > 0, std::memory_order_relaxed);
+	const uint64_t background_frees = _mark_background_frees();
 	if (create_thread) {
+		if (background_frees > 0) {
+			command_queue.push(this, &RenderingServerDefault::_run_background_frees, background_frees, free_budget);
+		}
 		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);
 		command_queue.wake_pump();
 	} else {
+		if (background_frees > 0) {
+			command_queue.flush_if_pending();
+			_run_background_frees(background_frees, free_budget);
+		}
 		_draw(p_present, frame_step);
 	}
 }
