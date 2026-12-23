@@ -592,6 +592,13 @@ public:
 	/* Texture API */
 
 	bool owns_texture(RID p_rid) const { return texture_owner.owns(p_rid); }
+	bool texture_can_free_later(RID p_rid) const {
+		if (!texture_owner.owns(p_rid)) {
+			return false;
+		}
+		const Texture *texture = texture_owner.get_or_null(p_rid);
+		return texture != nullptr && !texture->external_writes;
+	}
 
 	virtual RID texture_allocate() override;
 	virtual void texture_free(RID p_rid) override;
