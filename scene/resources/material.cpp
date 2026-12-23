@@ -461,6 +461,37 @@ Variant ShaderMaterial::get_shader_parameter(const StringName &p_param) const {
 	}
 }
 
+Ref<ShaderMaterial> ShaderMaterial::duplicate_with_shader(const Ref<Shader> &p_shader, const TypedArray<StringName> &p_uniforms) const {
+	Ref<ShaderMaterial> dst;
+	dst.instantiate();
+	dst->set_name(get_name());
+	dst->set_render_priority(get_render_priority());
+	dst->set_next_pass(get_next_pass());
+	dst->set_shader(p_shader);
+	const int n = p_uniforms.size();
+	for (int i = 0; i < n; i++) {
+		const StringName name = p_uniforms[i];
+		const Variant *val = param_cache.getptr(name);
+		if (!val || val->get_type() == Variant::NIL) {
+			continue;
+		}
+		if (val->get_type() == Variant::OBJECT) {
+			const RID obj_rid = *val;
+			if (obj_rid == RID()) {
+				continue;
+			}
+		}
+		dst->remap_cache["shader_parameter/" + name.string()] = name;
+		dst->param_cache.insert(name, *val);
+	}
+	List<StringName> metas;
+	get_meta_list(&metas);
+	for (const StringName &m : metas) {
+		dst->set_meta(m, get_meta(m));
+	}
+	return dst;
+}
+
 void ShaderMaterial::_shader_changed() {
 	notify_property_list_changed(); //update all properties
 }
@@ -496,6 +527,7 @@ void ShaderMaterial::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_shader"), &ShaderMaterial::get_shader);
 	ClassDB::bind_method(D_METHOD("set_shader_parameter", "param", "value"), &ShaderMaterial::set_shader_parameter);
 	ClassDB::bind_method(D_METHOD("get_shader_parameter", "param"), &ShaderMaterial::get_shader_parameter);
+	ClassDB::bind_method(D_METHOD("duplicate_with_shader", "shader", "uniforms"), &ShaderMaterial::duplicate_with_shader);
 
 	ADD_PROPERTY(PropertyInfo(Variant::OBJECT, "shader", PROPERTY_HINT_RESOURCE_TYPE, Shader::get_class_static()), "set_shader", "get_shader");
 }
