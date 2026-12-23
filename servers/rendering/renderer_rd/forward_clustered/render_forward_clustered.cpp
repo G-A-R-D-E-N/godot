@@ -440,7 +440,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
 	const bool start_variants_in_background = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
 	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
-	const bool draw_with_ubershader = unlikely(live_switches) && bool(ProjectSettings::get_singleton()->get_setting("garden_test/draw_with_ubershader", false));
+	const int ubershader_test = unlikely(live_switches) ? int(ProjectSettings::get_singleton()->get_setting("garden_test/draw_with_ubershader", 0)) : 0;
+	const bool draw_with_ubershader = ubershader_test == 1 || (ubershader_test == 2 && p_pass_mode == PASS_MODE_COLOR) || (ubershader_test == 3 && p_pass_mode != PASS_MODE_COLOR);
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		if (read_ahead) {
