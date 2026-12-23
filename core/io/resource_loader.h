@@ -253,7 +253,11 @@ private:
 	struct ThreadWait {
 		String path;
 		bool passive = false;
+		ThreadLoadTask *unregistered_task = nullptr;
 	};
+	static ThreadWait _make_thread_wait(ThreadLoadTask &p_task, bool p_passive);
+	static ThreadLoadTask *_get_awaited_task(const ThreadWait &p_wait);
+	static bool _wait_would_lead_back(const ThreadLoadTask &p_task, int p_thread_index, bool &r_only_passive);
 	static constexpr int NO_CYCLE_BREAKER = INT32_MIN;
 	static HashMap<int, ThreadWait> thread_waiting_on;
 	static void _restore_thread_wait(int p_thread_index, const ThreadWait &p_wait);

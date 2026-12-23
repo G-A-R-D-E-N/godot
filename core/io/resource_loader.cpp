@@ -342,6 +342,39 @@ int ResourceLoader::_pick_cycle_breaker(int p_a, int p_b) {
 	return MIN(p_a, p_b);
 }
 
+ResourceLoader::ThreadWait ResourceLoader::_make_thread_wait(ThreadLoadTask &p_task, bool p_passive) {
+	const bool unregistered = p_task.load_token && p_task.load_token->task_if_unregistered == &p_task;
+	return { p_task.local_path, p_passive, unregistered ? &p_task : nullptr };
+}
+
+ResourceLoader::ThreadLoadTask *ResourceLoader::_get_awaited_task(const ThreadWait &p_wait) {
+	if (p_wait.unregistered_task) {
+		return p_wait.unregistered_task;
+	}
+	ThreadLoadTask *task = thread_load_tasks.getptr(p_wait.path);
+	return task ? task : thread_load_tasks.getptr(_path_remap(p_wait.path));
+}
+
+bool ResourceLoader::_wait_would_lead_back(const ThreadLoadTask &p_task, int p_thread_index, bool &r_only_passive) {
+	r_only_passive = true;
+	const ThreadLoadTask *task = &p_task;
+	for (uint32_t i = 0; i <= thread_waiting_on.size(); i++) {
+		if (!task || task->status != THREAD_LOAD_IN_PROGRESS || !task->started_load) {
+			return false;
+		}
+		if (task->thread_index == p_thread_index) {
+			return true;
+		}
+		const ThreadWait *thread_wait = thread_waiting_on.getptr(task->thread_index);
+		if (!thread_wait) {
+			return false;
+		}
+		r_only_passive = r_only_passive && thread_wait->passive;
+		task = _get_awaited_task(*thread_wait);
+	}
+	return false;
+}
+
 void ResourceLoader::_restore_thread_wait(int p_thread_index, const ThreadWait &p_wait) {
 	if (p_wait.path.is_empty()) {
 		thread_waiting_on.erase(p_thread_index);
@@ -371,7 +404,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				thread_waiting_on_backup = thread_waiting_on[thread_index];
 			}
 
-			thread_waiting_on[thread_index] = { load_task.local_path, false };
+			thread_waiting_on[thread_index] = _make_thread_wait(load_task, false);
 			wait = true;
 		} else {
 			load_task.started_load = true;
@@ -419,14 +452,11 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 						break;
 					}
 
-					waiting_on_task = thread_load_tasks.getptr(thread_wait->path);
+					// Path might be remapped, and someone might be waiting on the
+					// remapped path.
+					waiting_on_task = _get_awaited_task(*thread_wait);
 					if (!waiting_on_task) {
-						// Path might be remapped, and someone might be waiting on the
-						// remapped path.
-						waiting_on_task = thread_load_tasks.getptr(_path_remap(thread_wait->path));
-						if (!waiting_on_task) {
-							break;
-						}
+						break;
 					}
 					if (waiting_on_task->status != THREAD_LOAD_IN_PROGRESS) {
 						break;
@@ -1073,8 +1103,10 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 			}
 
 			const uint64_t wait_start = OS::get_singleton()->get_ticks_usec();
+			const int thread_index = _get_loading_thread_key();
 			bool wait_reported = false;
-			while (load_task_ptr->status == THREAD_LOAD_IN_PROGRESS) {
+			bool only_passive = false;
+			while (load_task_ptr->status == THREAD_LOAD_IN_PROGRESS && !_wait_would_lead_back(*load_task_ptr, thread_index, only_passive)) {
 				String report;
 				if (unlikely(!wait_reported && OS::get_singleton()->get_ticks_usec() - wait_start > 10000000)) {
 					wait_reported = true;
@@ -1152,14 +1184,17 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 	if (p_load_token.task_if_unregistered) {
 		load_task_ptr = p_load_token.task_if_unregistered;
 	} else {
-		if (!thread_load_tasks.has(p_load_token.local_path)) {
+		load_task_ptr = thread_load_tasks.getptr(p_load_token.local_path);
+		if (!load_task_ptr) {
 			if (r_error) {
 				*r_error = ERR_BUG;
 			}
 			ERR_FAIL_V_MSG(Ref<Resource>(), "Bug in ResourceLoader logic, please report.");
 		}
+	}
 
-		ThreadLoadTask &load_task = thread_load_tasks[p_load_token.local_path];
+	{
+		ThreadLoadTask &load_task = *load_task_ptr;
 
 		if (load_task.status == THREAD_LOAD_IN_PROGRESS) {
 			DEV_ASSERT((load_task.task_id == 0) != (load_task.thread_id == 0));
@@ -1195,10 +1230,16 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 				const int thread_index = _get_loading_thread_key();
 				const ThreadWait *outer_wait = thread_waiting_on.getptr(thread_index);
 				const ThreadWait outer_wait_backup = outer_wait ? *outer_wait : ThreadWait();
-				thread_waiting_on[thread_index] = { load_task.local_path, true };
+				thread_waiting_on[thread_index] = _make_thread_wait(load_task, true);
 				const uint64_t wait_start = OS::get_singleton()->get_ticks_usec();
 				bool wait_reported = false;
+				bool cyclic = false;
 				do {
+					bool only_passive = false;
+					if (_wait_would_lead_back(load_task, thread_index, only_passive) && only_passive) {
+						cyclic = true;
+						break;
+					}
 					if (Thread::is_main_thread()) {
 						p_thread_load_lock.temp_unlock();
 						_progress_main_thread_wait();
@@ -1214,13 +1255,19 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 						WARN_PRINT(report);
 						p_thread_load_lock.temp_relock();
 					}
-					DEV_ASSERT(thread_load_tasks.has(p_load_token.local_path) && p_load_token.get_reference_count());
+					DEV_ASSERT((p_load_token.task_if_unregistered || thread_load_tasks.has(p_load_token.local_path)) && p_load_token.get_reference_count());
 				} while (load_task.need_wait);
 				_restore_thread_wait(thread_index, outer_wait_backup);
 				load_task.awaiters_count--;
 				if (load_task.awaiters_count == 0) {
 					memdelete(load_task.cond_var);
 					load_task.cond_var = nullptr;
+				}
+				if (cyclic) {
+					if (r_error) {
+						*r_error = ERR_BUSY;
+					}
+					return Ref<Resource>();
 				}
 
 				DEV_ASSERT(load_task.status == THREAD_LOAD_FAILED || load_task.status == THREAD_LOAD_LOADED);
@@ -1231,8 +1278,6 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 			load_task.resource = Ref<Resource>();
 			load_task.error = FAILED;
 		}
-
-		load_task_ptr = &load_task;
 	}
 
 	Ref<Resource> resource = load_task_ptr->resource;
