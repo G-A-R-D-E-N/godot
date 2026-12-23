@@ -277,6 +277,7 @@ public:
 	Error buffer_update(RID p_buffer, uint32_t p_offset, uint32_t p_size, const void *p_data, bool p_skip_check = false);
 	Error buffer_clear(RID p_buffer, uint32_t p_offset, uint32_t p_size);
 	Vector<uint8_t> buffer_get_data(RID p_buffer, uint32_t p_offset = 0, uint32_t p_size = 0); // This causes stall, only use to retrieve large buffers for saving.
+	Error buffer_get_data_multiple(const LocalVector<RID> &p_buffers, LocalVector<Vector<uint8_t>> &r_data);
 	Error buffer_get_data_async(RID p_buffer, const Callable &p_callback, uint32_t p_offset = 0, uint32_t p_size = 0);
 	uint64_t buffer_get_device_address(RID p_buffer);
 	uint8_t *buffer_persistent_map_advance(RID p_buffer);
@@ -1790,6 +1791,18 @@ private:
 		uint64_t operations_counter = 0;
 		BinaryMutex operations_mutex;
 	};
+
+	struct StaticReadback {
+		RDD::CommandPoolID command_pool;
+		RDD::CommandBufferID command_buffer;
+		RDD::FenceID fence;
+		RDD::BufferID staging_buffer;
+		uint64_t staging_size = 0;
+	} static_readback;
+
+	Error _read_static_buffers(const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, uint64_t p_total_size, LocalVector<Vector<uint8_t>> &r_data);
+	Error _copy_from_readback(RDD::BufferID p_source, const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, LocalVector<Vector<uint8_t>> &r_data);
+	void _wait_for_buffer_upload(const Buffer *p_buffer);
 
 	TightLocalVector<TransferWorker *> transfer_worker_pool;
 	uint32_t transfer_worker_pool_size = 0;

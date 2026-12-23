@@ -1557,6 +1557,139 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
 	return buffer_data;
 }
 
+void RenderingDevice::_wait_for_buffer_upload(const Buffer *p_buffer) {
+	if (p_buffer->transfer_worker_index < 0) {
+		return;
+	}
+	TransferWorker *worker = transfer_worker_pool[p_buffer->transfer_worker_index];
+	MutexLock lock(worker->thread_mutex);
+	{
+		MutexLock operations_lock(worker->operations_mutex);
+		if (worker->operations_processed >= p_buffer->transfer_worker_operation) {
+			return;
+		}
+	}
+	if (worker->recording) {
+		if (worker->submitted) {
+			_wait_for_transfer_worker(worker);
+		}
+		_end_transfer_worker(worker);
+		_submit_transfer_worker(worker);
+	}
+	if (worker->submitted) {
+		_wait_for_transfer_worker(worker);
+	}
+}
+
+Error RenderingDevice::_copy_from_readback(RDD::BufferID p_source, const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, LocalVector<Vector<uint8_t>> &r_data) {
+	const uint8_t *mapped = driver->buffer_map(p_source);
+	ERR_FAIL_NULL_V_MSG(mapped, ERR_CANT_CREATE, "Could not map the readback buffer.");
+	Error err = OK;
+	for (uint32_t i = 0; i < p_buffers.size(); i++) {
+		if (r_data[i].resize(p_buffers[i]->size) != OK) {
+			ERR_PRINT("Could not allocate the readback copy.");
+			err = ERR_OUT_OF_MEMORY;
+			break;
+		}
+		memcpy(r_data[i].ptrw(), mapped + p_offsets[i], p_buffers[i]->size);
+	}
+	driver->buffer_unmap(p_source);
+	return err;
+}
+
+Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, uint64_t p_total_size, LocalVector<Vector<uint8_t>> &r_data) {
+	StaticReadback &readback = static_readback;
+	if (!readback.command_pool) {
+		readback.command_pool = driver->command_pool_create(transfer_queue_family, RDD::COMMAND_BUFFER_TYPE_PRIMARY);
+		ERR_FAIL_COND_V(!readback.command_pool, ERR_CANT_CREATE);
+		readback.command_buffer = driver->command_buffer_create(readback.command_pool);
+		readback.fence = driver->fence_create();
+	}
+	if (readback.staging_size < p_total_size) {
+		if (readback.staging_buffer) {
+			driver->buffer_free(readback.staging_buffer);
+		}
+		readback.staging_size = MAX(uint64_t(65536), uint64_t(Math::next_power_of_2(uint32_t(p_total_size))));
+		readback.staging_buffer = driver->buffer_create(readback.staging_size, RDD::BUFFER_USAGE_TRANSFER_TO_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
+		if (!readback.staging_buffer) {
+			readback.staging_size = 0;
+			return ERR_CANT_CREATE;
+		}
+	}
+
+	for (const Buffer *buffer : p_buffers) {
+		_wait_for_buffer_upload(buffer);
+	}
+
+	driver->command_buffer_begin(readback.command_buffer);
+	RDD::MemoryAccessBarrier barrier;
+	barrier.src_access = RDD::BARRIER_ACCESS_COPY_WRITE_BIT;
+	barrier.dst_access = RDD::BARRIER_ACCESS_COPY_READ_BIT;
+	driver->command_pipeline_barrier(readback.command_buffer, RDD::PIPELINE_STAGE_COPY_BIT, RDD::PIPELINE_STAGE_COPY_BIT, barrier, {}, {}, {});
+	for (uint32_t i = 0; i < p_buffers.size(); i++) {
+		RDD::BufferCopyRegion region;
+		region.dst_offset = p_offsets[i];
+		region.size = p_buffers[i]->size;
+		driver->command_copy_buffer(readback.command_buffer, p_buffers[i]->driver_id, readback.staging_buffer, region);
+	}
+	driver->command_buffer_end(readback.command_buffer);
+	driver->command_queue_execute_and_present(transfer_queue, {}, readback.command_buffer, {}, readback.fence, {});
+	driver->fence_wait(readback.fence);
+	driver->command_pool_reset(readback.command_pool);
+
+	const Error err = _copy_from_readback(readback.staging_buffer, p_buffers, p_offsets, r_data);
+	if (readback.staging_size > 4 * 1024 * 1024) {
+		driver->buffer_free(readback.staging_buffer);
+		readback.staging_buffer = RDD::BufferID();
+		readback.staging_size = 0;
+	}
+	return err;
+}
+
+Error RenderingDevice::buffer_get_data_multiple(const LocalVector<RID> &p_buffers, LocalVector<Vector<uint8_t>> &r_data) {
+	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
+
+	r_data.clear();
+	r_data.resize(p_buffers.size());
+
+	LocalVector<Buffer *> buffers;
+	LocalVector<uint64_t> offsets;
+	uint64_t total_size = 0;
+	bool never_written_by_gpu = true;
+	for (const RID &rid : p_buffers) {
+		Buffer *buffer = _get_buffer_from_owner(rid);
+		ERR_FAIL_NULL_V_MSG(buffer, ERR_INVALID_PARAMETER, "Buffer is either invalid or this type of buffer can't be retrieved.");
+		buffers.push_back(buffer);
+		offsets.push_back(total_size);
+		total_size += (uint64_t(buffer->size) + 15) & ~uint64_t(15);
+		never_written_by_gpu = never_written_by_gpu && buffer->draw_tracker == nullptr;
+	}
+	if (total_size == 0) {
+		return OK;
+	}
+	if (never_written_by_gpu && total_size <= 256 * 1024 * 1024) {
+		return _read_static_buffers(buffers, offsets, total_size, r_data);
+	}
+
+	RDD::BufferID tmp_buffer = driver->buffer_create(total_size, RDD::BUFFER_USAGE_TRANSFER_TO_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
+	ERR_FAIL_COND_V(!tmp_buffer, ERR_CANT_CREATE);
+
+	for (uint32_t i = 0; i < buffers.size(); i++) {
+		_check_transfer_worker_buffer(buffers[i]);
+
+		RDD::BufferCopyRegion region;
+		region.dst_offset = offsets[i];
+		region.size = buffers[i]->size;
+		draw_graph.add_buffer_get_data(buffers[i]->driver_id, buffers[i]->draw_tracker, tmp_buffer, region);
+	}
+
+	_flush_and_stall_for_all_frames();
+
+	const Error err = _copy_from_readback(tmp_buffer, buffers, offsets, r_data);
+	driver->buffer_free(tmp_buffer);
+	return err;
+}
+
 Error RenderingDevice::buffer_get_data_async(RID p_buffer, const Callable &p_callback, uint32_t p_offset, uint32_t p_size) {
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
 
@@ -7795,6 +7928,15 @@ void RenderingDevice::_free_transfer_workers() {
 	}
 
 	transfer_worker_pool_size = 0;
+
+	if (static_readback.command_pool) {
+		driver->fence_free(static_readback.fence);
+		driver->command_pool_free(static_readback.command_pool);
+		if (static_readback.staging_buffer) {
+			driver->buffer_free(static_readback.staging_buffer);
+		}
+		static_readback = StaticReadback();
+	}
 }
 
 /***********************/

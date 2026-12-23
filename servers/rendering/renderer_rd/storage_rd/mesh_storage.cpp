@@ -749,42 +749,46 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 
 	RenderingServerTypes::SurfaceData sd;
 	sd.format = s.format;
-	if (s.vertex_buffer.is_valid()) {
-		sd.vertex_data = RD::get_singleton()->buffer_get_data(s.vertex_buffer);
-		// When using an uncompressed buffer with normals, but without tangents, we have to trim the padding.
-		if (!(s.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && (s.format & RSE::ARRAY_FORMAT_NORMAL) && !(s.format & RSE::ARRAY_FORMAT_TANGENT)) {
-			sd.vertex_data.resize(sd.vertex_data.size() - sizeof(uint16_t) * 2);
-		}
-	}
-	if (s.attribute_buffer.is_valid()) {
-		sd.attribute_data = RD::get_singleton()->buffer_get_data(s.attribute_buffer);
-	}
-	if (s.skin_buffer.is_valid()) {
-		sd.skin_data = RD::get_singleton()->buffer_get_data(s.skin_buffer);
-	}
 	sd.vertex_count = s.vertex_count;
 	sd.index_count = s.index_count;
 	sd.primitive = s.primitive;
-
-	if (sd.index_count && s.index_buffer.is_valid()) {
-		sd.index_data = RD::get_singleton()->buffer_get_data(s.index_buffer);
-	}
 	sd.aabb = s.aabb;
 	sd.uv_scale = s.uv_scale;
-	for (uint32_t i = 0; i < s.lod_count; i++) {
-		RenderingServerTypes::SurfaceData::LOD lod;
-		lod.edge_length = s.lods[i].edge_length;
-		if (s.lods[i].index_buffer.is_valid()) {
-			lod.index_data = RD::get_singleton()->buffer_get_data(s.lods[i].index_buffer);
-		}
-		sd.lods.push_back(lod);
-	}
-
 	sd.bone_aabbs = s.bone_aabbs;
 	sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
+	sd.lods.resize(s.lod_count);
 
-	if (s.blend_shape_buffer.is_valid()) {
-		sd.blend_shape_data = RD::get_singleton()->buffer_get_data(s.blend_shape_buffer);
+	LocalVector<RID> buffers;
+	LocalVector<Vector<uint8_t> *> targets;
+	auto read_buffer = [&](RID p_buffer, Vector<uint8_t> &r_target) {
+		if (p_buffer.is_valid()) {
+			buffers.push_back(p_buffer);
+			targets.push_back(&r_target);
+		}
+	};
+	read_buffer(s.vertex_buffer, sd.vertex_data);
+	read_buffer(s.attribute_buffer, sd.attribute_data);
+	read_buffer(s.skin_buffer, sd.skin_data);
+	if (sd.index_count) {
+		read_buffer(s.index_buffer, sd.index_data);
+	}
+	RenderingServerTypes::SurfaceData::LOD *lods = sd.lods.ptrw();
+	for (uint32_t i = 0; i < s.lod_count; i++) {
+		lods[i].edge_length = s.lods[i].edge_length;
+		read_buffer(s.lods[i].index_buffer, lods[i].index_data);
+	}
+	read_buffer(s.blend_shape_buffer, sd.blend_shape_data);
+
+	LocalVector<Vector<uint8_t>> contents;
+	RD::get_singleton()->buffer_get_data_multiple(buffers, contents);
+	for (uint32_t i = 0; i < contents.size(); i++) {
+		*targets[i] = contents[i];
+	}
+
+	if (!sd.vertex_data.is_empty()) {
+		if (!(s.format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) && (s.format & RSE::ARRAY_FORMAT_NORMAL) && !(s.format & RSE::ARRAY_FORMAT_TANGENT)) {
+			sd.vertex_data.resize(sd.vertex_data.size() - sizeof(uint16_t) * 2);
+		}
 	}
 
 	return sd;
