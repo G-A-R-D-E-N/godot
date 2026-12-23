@@ -32,6 +32,7 @@
 
 #include "baker_ao_api.h"
 #include "baker_impostor_api.h"
+#include "baker_loose_cache.h"
 #include "baker_proxy_api.h"
 #include "baker_scenery_geometry.h"
 #include "garden_texture_baker.h"
@@ -67,5 +68,6 @@ void uninitialize_garden_texture_baker_module(ModuleInitializationLevel p_level)
 			memdelete(_garden_texture_baker_singleton);
 			_garden_texture_baker_singleton = nullptr;
 		}
+		GardenBaker::close_all_loose_cache_sessions();
 	}
 }

@@ -165,6 +165,14 @@ void close_loose_cache_session(int64_t p_session_id) {
 	g_sessions.erase(p_session_id);
 }
 
+void close_all_loose_cache_sessions() {
+	MutexLock lock(g_sessions_mutex);
+	if (!g_sessions.is_empty()) {
+		print_verbose(vformat("loose cache: closing %d sessions left open at quit", (int64_t)g_sessions.size()));
+		g_sessions.clear();
+	}
+}
+
 } // namespace GardenBaker
 
 int64_t GardenTextureBaker::open_loose_cache_session(const String &p_radicle_lib_path, const PackedStringArray &p_roots) {
