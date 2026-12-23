@@ -33,6 +33,7 @@
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 
+#include <atomic>
 #include <cfloat>
 #include <cstdint>
 
@@ -48,12 +49,16 @@ struct VisbufClusterDagConfig {
 	bool lock_open_edges = true;
 	float lost_area_weight = 0.0f;
 	const uint32_t *vertex_surface = nullptr;
+	const std::atomic<bool> *stop = nullptr;
 };
 
 class VisbufClusterDag {
 public:
 	static constexpr float ROOT_PARENT_ERROR = 1e30f;
 	static constexpr uint32_t REDUCER_VERSION = 1u;
+	static constexpr uint32_t MAX_SLICE_TRIANGLES = 65536u;
+	static constexpr uint32_t SLICE_PART_TRIANGLES = 16384u;
+	static constexpr float MAX_POSITION = 1e6f;
 
 	using Config = VisbufClusterDagConfig;
 
@@ -77,6 +82,8 @@ public:
 		uint32_t level_count = 0u;
 		uint32_t lod0_count = 0u;
 		uint32_t root_count = 0u;
+		uint32_t dropped_triangles = 0u;
+		const char *fault = nullptr;
 	};
 
 	static bool build(const VisbufResidentVertexGpu *p_vertices, uint32_t p_vertex_count,

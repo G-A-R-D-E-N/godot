@@ -253,6 +253,124 @@ TEST_CASE("[VisbufClusterDag] A large surface still gets coarse levels") {
 	CHECK(root_triangles * 50u < indices.size() / 3u);
 }
 
+static void _build_loose_triangles(uint32_t p_count, float p_spread, float p_size, LocalVector<VisbufResidentVertexGpu> &r_verts, LocalVector<uint32_t> &r_indices) {
+	r_verts.resize_initialized(p_count * 3u);
+	r_indices.resize(p_count * 3u);
+	uint32_t seed = 1u;
+	const auto next = [&seed]() {
+		seed = seed * 1664525u + 1013904223u;
+		return float(seed >> 8u) / 16777216.0f;
+	};
+	for (uint32_t t = 0; t < p_count; t++) {
+		const float centre[3] = { next() * p_spread, next() * p_spread, next() * p_spread };
+		for (uint32_t k = 0; k < 3u; k++) {
+			VisbufResidentVertexGpu &v = r_verts[t * 3u + k];
+			v.px = centre[0] + (k == 1u ? p_size : 0.0f);
+			v.py = centre[1] + (k == 2u ? p_size : 0.0f);
+			v.pz = centre[2];
+			r_indices[t * 3u + k] = t * 3u + k;
+		}
+	}
+}
+
+static uint32_t _count_full_detail_triangles(const VisbufClusterDag::Result &p_dag) {
+	uint32_t count = 0u;
+	for (const VisbufClusterDag::Cluster &c : p_dag.clusters) {
+		count += c.lod_error == 0.0f ? c.triangles.size() / 3u : 0u;
+	}
+	return count;
+}
+
+TEST_CASE("[VisbufClusterDag] Triangles that are a single point end the build at once") {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	_build_loose_triangles(700000u, 0.0f, 0.0f, verts, indices);
+
+	VisbufClusterDag::Result dag;
+	CHECK_FALSE(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag));
+	CHECK(dag.fault != nullptr);
+	CHECK(dag.dropped_triangles == 700000u);
+	CHECK(dag.clusters.is_empty());
+}
+
+TEST_CASE("[VisbufClusterDag] A corner that is far away or no number") {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	_build_loose_triangles(1000u, 10.0f, 0.1f, verts, indices);
+
+	VisbufClusterDag::Result dag;
+	for (const float bad : { float(NAN), float(INFINITY), float(-INFINITY) }) {
+		verts[300].py = bad;
+		CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag));
+		CHECK(dag.fault == nullptr);
+		CHECK(dag.dropped_triangles == 1u);
+		CHECK(_count_full_detail_triangles(dag) == 999u);
+	}
+
+	verts[300].py = verts[301].py;
+	verts[302] = verts[301];
+	CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag));
+	CHECK(dag.dropped_triangles == 0u);
+	CHECK(_count_full_detail_triangles(dag) == 1000u);
+	verts[300] = verts[301];
+	CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag));
+	CHECK(dag.dropped_triangles == 1u);
+
+	verts[300].py = 1e18f;
+	CHECK_FALSE(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag));
+	CHECK(dag.fault != nullptr);
+	CHECK(dag.clusters.is_empty());
+
+	verts[300].py = 0.0f;
+	indices[5] = verts.size();
+	CHECK_FALSE(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag));
+	CHECK(dag.fault != nullptr);
+}
+
+TEST_CASE("[VisbufClusterDag] A surface over the part size keeps every triangle") {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	const uint32_t count = VisbufClusterDag::MAX_SLICE_TRIANGLES * 2u + 100u;
+	_build_loose_triangles(count, 50.0f, 0.1f, verts, indices);
+
+	VisbufClusterDag::Result dag;
+	CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag));
+	CHECK(dag.fault == nullptr);
+	CHECK(dag.dropped_triangles == 0u);
+	CHECK(_count_full_detail_triangles(dag) == count);
+
+	LocalVector<uint8_t> uses;
+	uses.resize_initialized(verts.size());
+	for (const VisbufClusterDag::Cluster &c : dag.clusters) {
+		for (uint32_t t = 0; t < c.triangles.size() && c.lod_error == 0.0f; t++) {
+			uses[c.vertices[c.triangles[t]]]++;
+		}
+	}
+	uint32_t wrong = 0u;
+	for (const uint8_t use : uses) {
+		wrong += use != 1u ? 1u : 0u;
+	}
+	CHECK(wrong == 0u);
+}
+
+TEST_CASE("[VisbufClusterDag] A build stops when it is told to") {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	_build_uv_sphere(60u, 60u, 5.0f, verts, indices);
+
+	std::atomic<bool> stop = true;
+	VisbufClusterDag::Config config;
+	config.stop = &stop;
+	VisbufClusterDag::Result dag;
+	CHECK_FALSE(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag, config));
+	CHECK(dag.fault != nullptr);
+	CHECK(dag.clusters.is_empty());
+
+	stop = false;
+	CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag, config));
+	CHECK(dag.fault == nullptr);
+}
+
 static uint32_t _count_open_edges(const VisbufResidentVertexGpu *p_verts, const VisbufClusterDag::Result &p_dag, float p_error, HashMap<uint64_t, uint32_t> &r_uses, HashMap<uint64_t, uint32_t> &r_positions) {
 	for (const VisbufClusterDag::Cluster &c : p_dag.clusters) {
 		if (c.lod_error > p_error || c.parent_error <= p_error) {

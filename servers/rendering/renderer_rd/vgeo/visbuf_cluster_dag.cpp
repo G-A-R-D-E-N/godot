@@ -59,6 +59,7 @@ struct SliceParams {
 	const float *shared_lod_bounds = nullptr;
 	uint32_t surface = 0u;
 	float source_area_scale = 1.0f;
+	const std::atomic<bool> *stop = nullptr;
 };
 
 struct SimplifyGroupContext {
@@ -92,11 +93,63 @@ static double _triangle_area(const VisbufResidentVertexGpu &p_a, const VisbufRes
 	return 0.5 * ab.cross(ac).length();
 }
 
-static uint32_t _slice_meshlets(const MeshView &p_mesh, const uint32_t *p_indices, uint32_t p_index_count,
-		const SliceParams &p_params, LocalVector<VisbufClusterDag::Cluster> &r_out_clusters) {
-	if (p_index_count < 3u) {
-		return 0u;
+static bool _is_stopped(const std::atomic<bool> *p_stop) {
+	return p_stop && p_stop->load(std::memory_order_acquire);
+}
+
+static uint64_t _count_triangles(const LocalVector<VisbufClusterDag::Cluster> &p_clusters, uint32_t p_from) {
+	uint64_t count = 0u;
+	for (uint32_t i = p_from; i < p_clusters.size(); i++) {
+		count += p_clusters[i].triangles.size() / 3u;
 	}
+	return count;
+}
+
+static bool _is_same_point(const VisbufResidentVertexGpu &p_a, const VisbufResidentVertexGpu &p_b) {
+	return p_a.px == p_b.px && p_a.py == p_b.py && p_a.pz == p_b.pz;
+}
+
+static const char *_keep_visible_triangles(const VisbufResidentVertexGpu *p_vertices, uint32_t p_vertex_count,
+		const uint32_t *p_indices, uint32_t p_index_count, LocalVector<uint32_t> &r_kept, uint32_t &r_dropped) {
+	r_dropped = 0u;
+	for (uint32_t t = 0; t + 2u < p_index_count; t += 3u) {
+		bool is_visible = true;
+		for (uint32_t k = 0; k < 3u && is_visible; k++) {
+			const uint32_t v = p_indices[t + k];
+			if (v >= p_vertex_count) {
+				return "a corner number is too large";
+			}
+			for (const float x : { p_vertices[v].px, p_vertices[v].py, p_vertices[v].pz }) {
+				if (!Math::is_finite(x)) {
+					is_visible = false;
+				} else if (Math::abs(x) > VisbufClusterDag::MAX_POSITION) {
+					return "a corner lies too far away";
+				}
+			}
+		}
+		is_visible = is_visible && !(_is_same_point(p_vertices[p_indices[t]], p_vertices[p_indices[t + 1u]]) && _is_same_point(p_vertices[p_indices[t]], p_vertices[p_indices[t + 2u]]));
+		if (is_visible) {
+			if (r_dropped > 0u) {
+				r_kept.push_back(p_indices[t]);
+				r_kept.push_back(p_indices[t + 1u]);
+				r_kept.push_back(p_indices[t + 2u]);
+			}
+			continue;
+		}
+		if (r_dropped == 0u) {
+			r_kept.reserve(p_index_count);
+			r_kept.resize(t);
+			if (t > 0u) {
+				memcpy(r_kept.ptr(), p_indices, t * sizeof(uint32_t));
+			}
+		}
+		r_dropped++;
+	}
+	return nullptr;
+}
+
+static uint32_t _slice_part(const MeshView &p_mesh, const uint32_t *p_indices, uint32_t p_index_count,
+		const SliceParams &p_params, LocalVector<VisbufClusterDag::Cluster> &r_out_clusters) {
 	const size_t max_meshlets = meshopt_buildMeshletsBound(p_index_count, p_params.max_verts, p_params.max_tris);
 	LocalVector<meshopt_Meshlet> mlets;
 	LocalVector<unsigned int> mlet_verts;
@@ -143,6 +196,25 @@ static uint32_t _slice_meshlets(const MeshView &p_mesh, const uint32_t *p_indice
 		c.source_area = float(area) * p_params.source_area_scale;
 		r_out_clusters.push_back(std::move(c));
 		emitted++;
+	}
+	return emitted;
+}
+
+static uint32_t _slice_meshlets(const MeshView &p_mesh, const uint32_t *p_indices, uint32_t p_index_count,
+		const SliceParams &p_params, LocalVector<VisbufClusterDag::Cluster> &r_out_clusters) {
+	if (p_index_count < 3u) {
+		return 0u;
+	}
+	if (p_index_count <= VisbufClusterDag::MAX_SLICE_TRIANGLES * 3u) {
+		return _slice_part(p_mesh, p_indices, p_index_count, p_params, r_out_clusters);
+	}
+	LocalVector<uint32_t> sorted;
+	sorted.resize(p_index_count);
+	meshopt_spatialSortTriangles(sorted.ptr(), p_indices, p_index_count, &p_mesh.vertices[0].px, p_mesh.vertex_count, VERTEX_STRIDE);
+	constexpr uint32_t part_indices = VisbufClusterDag::SLICE_PART_TRIANGLES * 3u;
+	uint32_t emitted = 0u;
+	for (uint32_t start = 0; start < p_index_count && !_is_stopped(p_params.stop); start += part_indices) {
+		emitted += _slice_part(p_mesh, sorted.ptr() + start, MIN(part_indices, p_index_count - start), p_params, r_out_clusters);
 	}
 	return emitted;
 }
@@ -376,11 +448,13 @@ static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 		group_sphere,
 		0u,
 		kept_area > 0.0 ? float(source_area / kept_area) : 1.0f,
+		p_ctx.config->stop,
 	};
 	const uint32_t parent_start = r_all_clusters.size();
 	const uint32_t parent_count = _slice_surfaces(
 			local_mesh, simplified_local.ptr(), uint32_t(out_indices), local_surface.is_empty() ? nullptr : local_surface.ptr(), slice_params, r_all_clusters);
-	if (parent_count == 0u) {
+	if (_count_triangles(r_all_clusters, parent_start) != out_indices / 3u) {
+		r_all_clusters.resize(parent_start);
 		return false;
 	}
 	for (uint32_t pi = 0; pi < parent_count; pi++) {
@@ -411,9 +485,24 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 	r_result.level_count = 0u;
 	r_result.lod0_count = 0u;
 	r_result.root_count = 0u;
+	r_result.dropped_triangles = 0u;
+	r_result.fault = nullptr;
 
 	if (!p_vertices || p_vertex_count < 3u || !p_indices || p_index_count < 3u) {
 		return false;
+	}
+	LocalVector<uint32_t> kept_indices;
+	r_result.fault = _keep_visible_triangles(p_vertices, p_vertex_count, p_indices, p_index_count, kept_indices, r_result.dropped_triangles);
+	if (r_result.fault) {
+		return false;
+	}
+	if (r_result.dropped_triangles > 0u) {
+		p_indices = kept_indices.ptr();
+		p_index_count = kept_indices.size();
+		if (p_index_count == 0u) {
+			r_result.fault = "every triangle is a single point or no number";
+			return false;
+		}
 	}
 
 	const uint32_t max_verts = CLAMP(p_config.max_verts, 3u, 64u);
@@ -423,10 +512,12 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 	cfg.max_tris = max_tris;
 
 	const MeshView full_mesh = { p_vertices, p_vertex_count };
-	const SliceParams lod0_params = { max_verts, max_tris, 0u, 0u, 0.0f, nullptr };
+	const SliceParams lod0_params = { max_verts, max_tris, 0u, 0u, 0.0f, nullptr, 0u, 1.0f, cfg.stop };
 	const uint32_t lod0_count = _slice_surfaces(
 			full_mesh, p_indices, p_index_count, cfg.vertex_surface, lod0_params, r_result.clusters);
-	if (lod0_count == 0u) {
+	if (_count_triangles(r_result.clusters, 0u) != p_index_count / 3u) {
+		r_result.fault = _is_stopped(cfg.stop) ? "stopped" : "triangles were lost";
+		r_result.clusters.clear();
 		return false;
 	}
 
@@ -481,6 +572,11 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 		LocalVector<uint32_t> next_level;
 		bool any_simplified = false;
 		for (size_t g = 0; g < part_count; g++) {
+			if (_is_stopped(cfg.stop)) {
+				r_result.fault = "stopped";
+				r_result.clusters.clear();
+				return false;
+			}
 			if (groups[g].is_empty()) {
 				continue;
 			}
