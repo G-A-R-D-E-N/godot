@@ -199,6 +199,7 @@ class CommandQueueMT {
 		uint64_t fl_cmds = 0;
 		uint64_t fl_bytes = 0;
 		uint64_t fl_max_us = 0;
+		const uint64_t fl_bytes_at_start = command_mem.size();
 		struct FlushKind {
 			const std::type_info *type = nullptr;
 			uint32_t count = 0;
@@ -265,8 +266,8 @@ class CommandQueueMT {
 		flushing = false;
 		if (unlikely(fl_dt >= 5000u)) {
 			lock.temp_unlock();
-			print_line(vformat("[GARDEN_CMDQ_FLUSH] q=%s ms=%.2f cmds=%d bytes=%d max_cmd=%.2fms",
-					debug_name, (double)fl_dt * 0.001, (int)fl_cmds, (int)fl_bytes, (double)fl_max_us * 0.001));
+			print_line(vformat("[GARDEN_CMDQ_FLUSH] q=%s ms=%.2f cmds=%d bytes=%d max_cmd=%.2fms bytes_at_start=%d",
+					debug_name, (double)fl_dt * 0.001, (int)fl_cmds, (int)fl_bytes, (double)fl_max_us * 0.001, (int64_t)fl_bytes_at_start));
 			for (int shown = 0; shown < 6; shown++) {
 				FlushKind *best = nullptr;
 				for (FlushKind &kind : fl_kinds) {
