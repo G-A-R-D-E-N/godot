@@ -3345,6 +3345,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("instance_teleport", "instance"), &RenderingServer::instance_teleport);
 	ClassDB::bind_method(D_METHOD("instance_waits_for_pipelines", "instance"), &RenderingServer::instance_waits_for_pipelines);
 	ClassDB::bind_method(D_METHOD("count_instances_waiting_for_pipelines", "box"), &RenderingServer::count_instances_waiting_for_pipelines);
+	ClassDB::bind_method(D_METHOD("set_new_instances_budget", "usec"), &RenderingServer::set_new_instances_budget);
 
 	ClassDB::bind_method(D_METHOD("instance_set_custom_aabb", "instance", "aabb"), &RenderingServer::instance_set_custom_aabb);
 

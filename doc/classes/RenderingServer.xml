@@ -3874,6 +3874,13 @@
 				Sets the default clear color which is used when a specific clear color has not been selected. See also [method get_default_clear_color].
 			</description>
 		</method>
+		<method name="set_new_instances_budget">
+			<return type="void" />
+			<param index="0" name="usec" type="int" />
+			<description>
+				Sets how many microseconds of every frame the rendering thread may at least spend on adding new instances to their scenarios. While a loading screen covers the view, a large value such as [code]100000[/code] lets a loaded area appear in a few frames. Set it back to [code]0[/code] afterwards, which leaves only the automatic budget that keeps frames short.
+			</description>
+		</method>
 		<method name="shader_create">
 			<return type="RID" />
 			<description>

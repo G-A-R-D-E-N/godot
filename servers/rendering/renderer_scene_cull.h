@@ -684,6 +684,7 @@ public:
 	mutable LocalVector<AABB> _waiting_bounds;
 	mutable uint64_t _last_instance_update_usec = 0;
 	mutable uint64_t _new_instances_budget_usec = 1500;
+	uint64_t _least_new_instances_budget_usec = 0;
 	bool _add_at_once(const Instance *p_instance) const;
 	void _publish_waiting_bounds() const;
 	void _instance_queue_update(Instance *p_instance, bool p_update_aabb, bool p_update_dependencies = false) const;
@@ -1199,6 +1200,7 @@ public:
 	virtual void instance_teleport(RID p_instance);
 	virtual bool instance_waits_for_pipelines(RID p_instance) const;
 	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const;
+	virtual void set_new_instances_budget(int p_usec);
 
 	virtual void instance_set_custom_aabb(RID p_instance, AABB p_aabb);
 

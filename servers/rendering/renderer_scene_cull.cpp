@@ -4944,6 +4944,7 @@ void RendererSceneCull::update_dirty_instances() const {
 	const uint64_t inst_t0 = OS::get_singleton() ? OS::get_singleton()->get_ticks_usec() : 0;
 	uint32_t inst_processed = 0;
 	_new_instances_budget_usec = GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/add_at_once_above_size") > 0.0f ? CLAMP((inst_t0 - _last_instance_update_usec) / 20, 1500u, 20000u) : 1500u;
+	_new_instances_budget_usec = MAX(_new_instances_budget_usec, _least_new_instances_budget_usec);
 	_last_instance_update_usec = inst_t0;
 	SelfList<Instance>::List deferred_new_instances;
 	while (_instance_update_list.first()) {
@@ -4968,6 +4969,10 @@ void RendererSceneCull::update_dirty_instances() const {
 		RSG::utilities->update_dirty_resources();
 	}
 	_publish_waiting_bounds();
+}
+
+void RendererSceneCull::set_new_instances_budget(int p_usec) {
+	_least_new_instances_budget_usec = MAX(0, p_usec);
 }
 
 bool RendererSceneCull::_add_at_once(const Instance *p_instance) const {
