@@ -391,6 +391,12 @@ private:
 
 	struct SceneState {
 		// This struct is loaded into Set 1 - Binding 1, populated at start of rendering a frame, must match with shader code
+		enum ShadingFlags {
+			SHADING_FLAGS_SKIP_UNLIT_SURFACES = 1 << 0,
+			SHADING_FLAGS_NO_WATER_FOG_MASK = 1 << 1,
+			SHADING_FLAGS_BLEND_ONLY_EXISTING_SPLITS = 1 << 2,
+		};
+
 		struct UBO {
 			uint32_t cluster_shift;
 			uint32_t cluster_width;
@@ -402,7 +408,7 @@ private:
 			float ss_exposure;
 			float sdf_to_bounds[16];
 			int32_t sdf_offset[3];
-			uint32_t pad2;
+			uint32_t shading_flags;
 			int32_t sdf_size[3];
 			uint32_t gi_upscale_for_msaa;
 			uint32_t volumetric_fog_enabled;
@@ -413,7 +419,7 @@ private:
 			float aerial_perspective_inv_distance;
 			float aerial_perspective_exposure;
 			float display_exposure;
-			uint32_t aerial_perspective_pad;
+			float aerial_perspective_slices;
 		};
 
 		struct PushConstantUbershader {

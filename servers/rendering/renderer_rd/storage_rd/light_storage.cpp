@@ -1035,6 +1035,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 	const bool physical_units = scene_render->is_using_physical_light_units();
 	const float exposure_norm = p_render_data->camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes) : 1.0f;
 	const uint64_t frame_number = RSG::rasterizer->get_frame_number();
+	const bool skip_dark_directional_lights = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/skip_dark_directional_lights");
 
 	for (int i = 0; i < (int)p_lights.size(); i++) {
 		LightInstance *light_instance = light_instance_owner.get_or_null(p_lights[i]);
@@ -1069,6 +1070,10 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 				light_data.color[0] = linear_col.r;
 				light_data.color[1] = linear_col.g;
 				light_data.color[2] = linear_col.b;
+
+				if (skip_dark_directional_lights && !(p_using_shadows && light->shadow) && (light_data.energy == 0.0f || (light_data.color[0] == 0.0f && light_data.color[1] == 0.0f && light_data.color[2] == 0.0f))) {
+					continue;
+				}
 
 				light_data.specular = light->param[RSE::LIGHT_PARAM_SPECULAR];
 				light_data.volumetric_fog_energy = light->param[RSE::LIGHT_PARAM_VOLUMETRIC_FOG_ENERGY];

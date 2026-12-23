@@ -15,6 +15,14 @@
 #define SPEC_CONSTANT_LOOP_ANNOTATION
 #endif
 
+#if !defined(USING_MOBILE_RENDERER) && !defined(LIGHT_CODE_USED) && !defined(LIGHT_TRANSMITTANCE_USED) && !defined(LIGHT_BACKLIGHT_USED) && !defined(LIGHT_RIM_USED) && !defined(LIGHT_CLEARCOAT_USED) && !defined(LIGHT_ANISOTROPY_USED) && !defined(DIFFUSE_LAMBERT_WRAP) && !defined(DIFFUSE_TOON) && !defined(SPECULAR_TOON) && !defined(USE_SHADOW_TO_OPACITY) && !defined(USE_VERTEX_LIGHTING) && !defined(DEBUG_DRAW_PSSM_SPLITS)
+#define LIGHT_ENDS_AT_HORIZON
+
+bool light_skips_surface(hvec3 N, hvec3 L, half A) {
+	return bool(implementation_data.shading_flags & SHADING_FLAGS_SKIP_UNLIT_SURFACES) && A + dot(N, L) <= half(0.0);
+}
+#endif
+
 half D_GGX(half NoH, half roughness, hvec3 n, hvec3 h) {
 	half a = NoH * roughness;
 #ifdef EXPLICIT_FP16
@@ -687,6 +695,12 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		size = max(half(1.0) - size, half(0.0));
 	}
 
+#ifdef LIGHT_ENDS_AT_HORIZON
+	if (light_length > 1e-6 && light_skips_surface(normal, hvec3(light_rel_vec / light_length), size)) {
+		return;
+	}
+#endif
+
 	half shadow = half(1.0);
 	bool direct_shadowed = false;
 #ifndef SHADOWS_DISABLED
@@ -1022,6 +1036,12 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		size = inversesqrt(half(1.0) + t * t);
 		size = max(half(1.0) - size, half(0.0));
 	}
+
+#ifdef LIGHT_ENDS_AT_HORIZON
+	if (light_skips_surface(normal, light_rel_vec_norm, size)) {
+		return;
+	}
+#endif
 
 	half shadow = half(1.0);
 	bool direct_shadowed = false;

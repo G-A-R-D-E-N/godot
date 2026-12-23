@@ -368,6 +368,10 @@ layout(set = 1, binding = 0, std140) uniform SceneDataBlock {
 }
 scene_data_block;
 
+#define SHADING_FLAGS_SKIP_UNLIT_SURFACES (1 << 0)
+#define SHADING_FLAGS_NO_WATER_FOG_MASK (1 << 1)
+#define SHADING_FLAGS_BLEND_ONLY_EXISTING_SPLITS (1 << 2)
+
 struct ImplementationData {
 	uint cluster_shift;
 	uint cluster_width;
@@ -382,7 +386,7 @@ struct ImplementationData {
 	mat4 sdf_to_bounds;
 
 	ivec3 sdf_offset;
-	uint pad2;
+	uint shading_flags;
 
 	ivec3 sdf_size;
 	bool gi_upscale_for_msaa;
@@ -395,7 +399,7 @@ struct ImplementationData {
 	float aerial_perspective_inv_distance;
 	float aerial_perspective_exposure;
 	float display_exposure;
-	uint aerial_perspective_pad1;
+	float aerial_perspective_slices;
 };
 
 layout(set = 1, binding = 1, std140) uniform ImplementationDataBlock {

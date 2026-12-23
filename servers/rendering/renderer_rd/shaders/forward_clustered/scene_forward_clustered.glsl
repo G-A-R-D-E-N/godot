@@ -1839,7 +1839,7 @@ void fragment_shader(in SceneData scene_data) {
 		vec3 aerial_perspective_uvw = vec3(screen_uv, length(vertex) * implementation_data.aerial_perspective_inv_distance);
 #endif
 		vec4 aerial_perspective = textureLod(sampler3D(aerial_perspective_texture, SAMPLER_LINEAR_CLAMP), aerial_perspective_uvw, 0.0);
-		float aerial_perspective_slices = float(textureSize(sampler3D(aerial_perspective_texture, SAMPLER_LINEAR_CLAMP), 0).z);
+		float aerial_perspective_slices = implementation_data.aerial_perspective_slices > 0.0 ? implementation_data.aerial_perspective_slices : float(textureSize(sampler3D(aerial_perspective_texture, SAMPLER_LINEAR_CLAMP), 0).z);
 		aerial_perspective = mix(vec4(0.0, 0.0, 0.0, 1.0), aerial_perspective, clamp(aerial_perspective_uvw.z * aerial_perspective_slices * 2.0, 0.0, 1.0));
 		fog = vec4(aerial_perspective.rgb * implementation_data.aerial_perspective_exposure * fog.a + fog.rgb, aerial_perspective.a * fog.a);
 	}
@@ -1868,7 +1868,7 @@ void fragment_shader(in SceneData scene_data) {
 		}
 		fog = res;
 	}
-	if (fog.a < 1.0 || any(greaterThan(fog.rgb, vec3(0.0)))) {
+	if (!bool(implementation_data.shading_flags & SHADING_FLAGS_NO_WATER_FOG_MASK) && (fog.a < 1.0 || any(greaterThan(fog.rgb, vec3(0.0))))) {
 #ifdef USE_MULTIVIEW
 		float water_owns_fog = textureLod(sampler2DArray(water_fog_mask, SAMPLER_NEAREST_CLAMP), vec3(screen_uv, ViewIndex), 0.0).r;
 #else
@@ -3085,6 +3085,12 @@ void fragment_shader(in SceneData scene_data) {
 					continue; // Statically baked light and object uses lightmap, skip
 				}
 
+#ifdef LIGHT_ENDS_AT_HORIZON
+				if (light_skips_surface(normal, hvec3(directional_lights.data[i].direction), sc_use_directional_soft_shadows() ? half(directional_lights.data[i].size) : half(0.0))) {
+					continue;
+				}
+#endif
+
 				float shadow = 1.0;
 
 				if (directional_lights.data[i].shadow_opacity > 0.001) {
@@ -3293,7 +3299,9 @@ void fragment_shader(in SceneData scene_data) {
 							if (depth_z < split_ends.x) {
 								pssm_blend = smoothstep(split_ends.x * 0.9, split_ends.x, depth_z);
 							} else if (depth_z < split_ends.y) {
-								pssm_blend = smoothstep(split_ends.y * 0.9, split_ends.y, depth_z);
+								if (split_ends.z > 0.0 || !bool(implementation_data.shading_flags & SHADING_FLAGS_BLEND_ONLY_EXISTING_SPLITS)) {
+									pssm_blend = smoothstep(split_ends.y * 0.9, split_ends.y, depth_z);
+								}
 							} else if (depth_z < split_ends.z) {
 								pssm_blend = smoothstep(split_ends.z * 0.9, split_ends.z, depth_z);
 							}
@@ -3393,6 +3401,12 @@ void fragment_shader(in SceneData scene_data) {
 				continue; // Statically baked light and object uses lightmap, skip
 			}
 
+#ifdef LIGHT_ENDS_AT_HORIZON
+			if (light_skips_surface(normal, hvec3(directional_lights.data[i].direction), sc_use_directional_soft_shadows() ? half(directional_lights.data[i].size) : half(0.0))) {
+				continue;
+			}
+#endif
+
 #ifdef LIGHT_TRANSMITTANCE_USED
 			float transmittance_z = transmittance_depth;
 #if !defined(SHADOWS_DISABLED) && !defined(DIRECTIONAL_SHADOWS_DISABLED)
@@ -3459,6 +3473,12 @@ void fragment_shader(in SceneData scene_data) {
 			}
 
 			blur_shadow(shadow);
+
+#ifdef LIGHT_ENDS_AT_HORIZON
+			if (shadow <= 0.0 && bool(implementation_data.shading_flags & SHADING_FLAGS_SKIP_UNLIT_SURFACES)) {
+				continue;
+			}
+#endif
 
 #ifdef DEBUG_DRAW_PSSM_SPLITS
 			vec3 tint = vec3(1.0);

@@ -3024,6 +3024,9 @@
 		<member name="rendering/environment/defaults/default_environment" type="String" setter="" getter="" default="&quot;&quot;">
 			[Environment] that will be used as a fallback environment in case a scene does not specify its own environment. The default environment is loaded in at scene load time regardless of whether you have set an environment or not. If you do not rely on the fallback environment, you do not need to set this property.
 		</member>
+		<member name="rendering/environment/fog/avoid_unneeded_lookups" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the water fog mask is only read when one was set, and the number of slices of the aerial perspective texture is looked up once per pass instead of once per pixel. The picture does not change. Only used by the Forward+ renderer.
+		</member>
 		<member name="rendering/environment/fog/use_legacy_blending" type="bool" setter="" getter="" default="false">
 			Enables legacy fog blending behaviour from version 4.5 and earlier. This is intended for users who are developing on pre-4.6 versions and want to upgrade to 4.6 with the smallest possible change to their visuals.
 		</member>
@@ -3704,6 +3707,9 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/16_bits" type="bool" setter="" getter="" default="true">
 			Use 16 bits for the directional shadow depth map. Enabling this results in shadows having less precision and may result in shadow acne, but can lead to performance improvements on some devices.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the last split of a directional light with two shadow splits is not blended into a third split that does not exist. If [code]false[/code], the last tenth of its distance is mixed with an unrelated part of the shadow map.
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/redraw_spread_frames" type="int" setter="" getter="" default="0">
 			If greater than [code]0[/code], a redraw of a cached directional shadow split is spread over this many frames. The new map is drawn next to the current one and takes its place once it is complete. If [code]0[/code], the whole split is redrawn in one frame.
 		</member>
@@ -3757,6 +3763,12 @@
 		</member>
 		<member name="rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality.mobile" type="int" setter="" getter="" default="0">
 			Lower-end override for [member rendering/lights_and_shadows/positional_shadow/soft_shadow_filter_quality] on mobile devices, due to performance concerns or driver support.
+		</member>
+		<member name="rendering/lights_and_shadows/skip_dark_directional_lights" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], directional lights with an energy of [code]0[/code] or a black color that cast no shadow are left out of the list of lights that every pixel goes through.
+		</member>
+		<member name="rendering/lights_and_shadows/skip_unlit_surfaces" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], surfaces that face away from a light skip its shadow and its light, and surfaces in full directional shadow skip the light. Only used for materials whose light is exactly zero there, not for materials with their own light function, transmittance, backlight, rim, clearcoat, anisotropy, or wrapped or toon shading. Only used by the Forward+ renderer.
 		</member>
 		<member name="rendering/lights_and_shadows/tighter_shadow_caster_culling" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], items that cannot cast shadows into the view frustum will not be rendered into shadow maps.

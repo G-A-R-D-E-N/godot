@@ -924,6 +924,23 @@ uint32_t RenderForwardClustered::_setup_environment(const RenderDataRD *p_render
 	scene_state.ubo.aerial_perspective_inv_distance = scene_state.ubo.aerial_perspective_enabled ? 1.0f / environment_get_aerial_perspective_max_distance(env) : 0.0f;
 	scene_state.ubo.aerial_perspective_exposure = is_using_physical_light_units() && p_render_data->camera_attributes.is_valid() ? RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes) : 1.0f;
 
+	scene_state.ubo.shading_flags = 0;
+	scene_state.ubo.aerial_perspective_slices = 0.0f;
+	if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/skip_unlit_surfaces")) {
+		scene_state.ubo.shading_flags |= SceneState::SHADING_FLAGS_SKIP_UNLIT_SURFACES;
+	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits")) {
+		scene_state.ubo.shading_flags |= SceneState::SHADING_FLAGS_BLEND_ONLY_EXISTING_SPLITS;
+	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/environment/fog/avoid_unneeded_lookups")) {
+		if (p_render_data->water_fog_mask.is_null() || !RD::get_singleton()->texture_is_valid(p_render_data->water_fog_mask)) {
+			scene_state.ubo.shading_flags |= SceneState::SHADING_FLAGS_NO_WATER_FOG_MASK;
+		}
+		if (scene_state.ubo.aerial_perspective_enabled) {
+			scene_state.ubo.aerial_perspective_slices = RD::get_singleton()->texture_get_format(_get_aerial_perspective_texture(env)).depth;
+		}
+	}
+
 	if (rd.is_valid()) {
 		if (rd->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
 			scene_state.ubo.gi_upscale_for_msaa = true;
