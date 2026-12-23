@@ -560,6 +560,11 @@ String RenderingDeviceDriverVulkan::SubgroupCapabilities::supported_operations_d
 /**** GENERIC ****/
 /*****************/
 
+static bool _is_pipeline_feedback_enabled() {
+	static const bool enabled = !OS::get_singleton()->get_environment("GARDEN_PIPE_FEEDBACK").is_empty();
+	return enabled;
+}
+
 void RenderingDeviceDriverVulkan::_register_requested_device_extension(const CharString &p_extension_name, bool p_required) {
 	ERR_FAIL_COND(requested_device_extensions.has(p_extension_name));
 	requested_device_extensions[p_extension_name] = p_required;
@@ -581,6 +586,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	_register_requested_device_extension(VK_KHR_IMAGE_FORMAT_LIST_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_MAINTENANCE_2_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_EXT_PIPELINE_CREATION_CACHE_CONTROL_EXTENSION_NAME, false);
+	if (_is_pipeline_feedback_enabled()) {
+		_register_requested_device_extension(VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME, false);
+	}
 	_register_requested_device_extension(VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME, false);
@@ -6365,6 +6373,11 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	respv_shader_modules.clear();
 	specialization_entries.clear();
 
+	const bool feedback_enabled = _is_pipeline_feedback_enabled();
+	const uint64_t rewrite_start = unlikely(feedback_enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
+	uint32_t rewrite_hash = HASH_MURMUR3_SEED;
+	uint64_t rewrite_bytes = 0;
+
 	for (uint32_t i = 0; i < shader_info->vk_stages_create_info.size(); i++) {
 		vk_pipeline_stages[i] = shader_info->vk_stages_create_info[i];
 
@@ -6423,6 +6436,10 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 						vk_pipeline_stages[i].module = shader_module;
 						respv_shader_modules.push_back(shader_module);
 						use_pipeline_spec_constants = false;
+						if (unlikely(feedback_enabled)) {
+							rewrite_hash = hash_murmur3_buffer(respv_optimized_data.data(), respv_optimized_data.size(), rewrite_hash);
+							rewrite_bytes += respv_optimized_data.size();
+						}
 					}
 
 #if RECORD_PIPELINE_STATISTICS
@@ -6481,9 +6498,35 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
+	VkPipelineCreationFeedback creation_feedback = {};
+	VkPipelineCreationFeedbackCreateInfo creation_feedback_info = {};
+	const uint64_t driver_start = unlikely(feedback_enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
+	if (unlikely(feedback_enabled)) {
+		creation_feedback_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO;
+		creation_feedback_info.pNext = pipeline_create_info.pNext;
+		creation_feedback_info.pPipelineCreationFeedback = &creation_feedback;
+		creation_feedback_info.pipelineStageCreationFeedbackCount = pipeline_create_info.stageCount;
+		VkPipelineCreationFeedback *stage_feedback = ALLOCA_ARRAY(VkPipelineCreationFeedback, pipeline_create_info.stageCount);
+		memset(stage_feedback, 0, sizeof(VkPipelineCreationFeedback) * pipeline_create_info.stageCount);
+		creation_feedback_info.pPipelineStageCreationFeedbacks = stage_feedback;
+		pipeline_create_info.pNext = &creation_feedback_info;
+	}
+
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
 	VkResult err = vkCreateGraphicsPipelines(vk_device, pipelines_cache.vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline);
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
+
+	if (unlikely(feedback_enabled)) {
+		const uint64_t driver_end = OS::get_singleton()->get_ticks_usec();
+		uint32_t constants_hash = HASH_MURMUR3_SEED;
+		for (uint32_t i = 0; i < p_specialization_constants.size(); i++) {
+			constants_hash = hash_murmur3_one_32(p_specialization_constants[i].int_value, hash_murmur3_one_32(p_specialization_constants[i].constant_id, constants_hash));
+		}
+		print_line(vformat("[GARDEN_PIPE_CREATE] rewrite_ms=%.2f driver_ms=%.2f hit=%d valid=%d code=%d code_kb=%d constants=%d formats=%d at_ms=%d shader=%s",
+				(driver_start - rewrite_start) / 1000.0, (driver_end - driver_start) / 1000.0,
+				(creation_feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) != 0, (creation_feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) != 0,
+				(int64_t)hash_fmix32(rewrite_hash), (int64_t)(rewrite_bytes / 1024), (int64_t)hash_fmix32(constants_hash), (int64_t)p_color_attachments.size(), (int64_t)(driver_end / 1000), shader_info->name));
+	}
 
 	// Don't print error for VK_ERROR_UNKNOWN on Adreno 660.
 	if (unlikely(err == VK_ERROR_UNKNOWN && driver_workarounds.dont_print_on_render_pipeline_creation_failure)) {
