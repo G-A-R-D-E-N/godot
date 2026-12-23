@@ -54,11 +54,46 @@ WorkerThreadPool *WorkerThreadPool::singleton = nullptr;
 thread_local WorkerThreadPool::UnlockableLocks WorkerThreadPool::unlockable_locks[MAX_UNLOCKABLE_LOCKS];
 #endif
 
+void WorkerThreadPool::_process_group_elements(Group *p_group) {
+	bool do_post = false;
+
+	while (true) {
+		uint32_t work_index = p_group->index.postincrement();
+
+		if (work_index >= p_group->max) {
+			break;
+		}
+		if (p_group->native_group_func) {
+			p_group->native_group_func(p_group->native_func_userdata, work_index);
+		} else if (p_group->template_userdata) {
+			p_group->template_userdata->callback_indexed(work_index);
+		} else {
+			p_group->callable.call(work_index);
+		}
+
+		uint32_t completed_amount = p_group->completed_index.increment();
+
+		if (completed_amount == p_group->max) {
+			do_post = true;
+		}
+	}
+
+	if (do_post && p_group->template_userdata) {
+		memdelete(p_group->template_userdata);
+	}
+
+	if (do_post) {
+		p_group->done_semaphore.post();
+		p_group->completed.set_to(true);
+	}
+}
+
 void WorkerThreadPool::_process_task(Task *p_task) {
 #ifdef THREADS_ENABLED
 	int pool_thread_index = thread_ids[Thread::get_caller_id()];
 	ThreadData &curr_thread = threads[pool_thread_index];
 	Task *prev_task = nullptr; // In case this is recursively called.
+	bool prev_has_pump_task = false;
 
 	bool safe_for_nodes_backup = is_current_thread_safe_for_nodes();
 	CallQueue *call_queue_backup = MessageQueue::get_singleton() != MessageQueue::get_main_singleton() ? MessageQueue::get_singleton() : nullptr;
@@ -78,7 +113,8 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 		p_task->pool_thread_index = pool_thread_index;
 		prev_task = curr_thread.current_task;
 		curr_thread.current_task = p_task;
-		curr_thread.has_pump_task = p_task->is_pump_task;
+		prev_has_pump_task = curr_thread.has_pump_task;
+		curr_thread.has_pump_task = prev_has_pump_task || p_task->is_pump_task;
 		if (p_task->pending_notify_yield_over) {
 			curr_thread.yield_is_over = true;
 		}
@@ -92,38 +128,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 
 	if (p_task->group) {
 		// Handling a group
-		bool do_post = false;
-
-		while (true) {
-			uint32_t work_index = p_task->group->index.postincrement();
-
-			if (work_index >= p_task->group->max) {
-				break;
-			}
-			if (p_task->native_group_func) {
-				p_task->native_group_func(p_task->native_func_userdata, work_index);
-			} else if (p_task->template_userdata) {
-				p_task->template_userdata->callback_indexed(work_index);
-			} else {
-				p_task->callable.call(work_index);
-			}
-
-			// This is the only way to ensure posting is done when all tasks are really complete.
-			uint32_t completed_amount = p_task->group->completed_index.increment();
-
-			if (completed_amount == p_task->group->max) {
-				do_post = true;
-			}
-		}
-
-		if (do_post && p_task->template_userdata) {
-			memdelete(p_task->template_userdata); // This is no longer needed at this point, so get rid of it.
-		}
-
-		if (do_post) {
-			p_task->group->done_semaphore.post();
-			p_task->group->completed.set_to(true);
-		}
+		_process_group_elements(p_task->group);
 		uint32_t max_users = p_task->group->tasks_used + 1; // Add 1 because the thread waiting for it is also user. Read before to avoid another thread freeing task after increment.
 		uint32_t finished_users = p_task->group->finished.increment();
 
@@ -154,6 +159,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 #ifdef THREADS_ENABLED
 	{
 		curr_thread.current_task = prev_task;
+		curr_thread.has_pump_task = prev_has_pump_task;
 		if (low_priority) {
 			low_priority_threads_used--;
 
@@ -307,12 +313,24 @@ void WorkerThreadPool::_notify_threads(const ThreadData *p_current_thread_data, 
 		if (th.signaled) {
 			continue;
 		}
-		if (th.awaited_task) {
+		if (th.awaited_task && !th.has_pump_task) {
 			if (likely(&th != p_current_thread_data)) {
 				th.cond_var.notify_one();
 			}
 			th.signaled = true;
 			to_process--;
+		}
+	}
+}
+
+void WorkerThreadPool::_wake_unregistered_threads_if_drained() {
+	if (likely(runlevel != RUNLEVEL_PRE_EXIT_LANGUAGES) || task_queue.first() || low_priority_task_queue.first()) {
+		return;
+	}
+	for (ThreadData &th : threads) {
+		if (!th.pre_exited_languages) {
+			th.cond_var.notify_one();
+			th.signaled = true;
 		}
 	}
 }
@@ -494,7 +512,7 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 			bool was_signaled = p_caller_pool_thread->signaled;
 			p_caller_pool_thread->signaled = false;
 
-			bool exit = _handle_runlevel(p_caller_pool_thread, lock);
+			bool exit = _handle_runlevel(p_caller_pool_thread, lock, p_caller_pool_thread->has_pump_task && p_task == ThreadData::YIELDING);
 			if (unlikely(exit)) {
 				break;
 			}
@@ -546,11 +564,12 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 					}
 					if (from_low) {
 						low_priority_task_queue.remove(&p_task->task_elem);
-						low_priority_threads_used++;
+						p_task->low_priority = false;
 					} else {
 						task_queue.remove(&p_task->task_elem);
 					}
 					task_to_process = p_task;
+					_wake_unregistered_threads_if_drained();
 				}
 			} else if (p_caller_pool_thread->pool->task_queue.first()) {
 				task_to_process = task_queue.first()->self();
@@ -598,14 +617,14 @@ void WorkerThreadPool::_switch_runlevel(Runlevel p_runlevel) {
 }
 
 // Returns whether threads have to exit. This may perform the check about handling needed.
-bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<BinaryMutex> &p_lock) {
+bool WorkerThreadPool::_handle_runlevel(ThreadData *p_thread_data, MutexLock<BinaryMutex> &p_lock, bool p_yielding_pump) {
 	bool exit = false;
 	switch (runlevel) {
 		case RUNLEVEL_NORMAL: {
 		} break;
 		case RUNLEVEL_PRE_EXIT_LANGUAGES: {
 			if (!p_thread_data->pre_exited_languages) {
-				if (!task_queue.first() && !low_priority_task_queue.first()) {
+				if (p_yielding_pump || (!task_queue.first() && !low_priority_task_queue.first())) {
 					p_thread_data->pre_exited_languages = true;
 					runlevel_data.pre_exit_languages.num_idle_threads++;
 					control_cond_var.notify_all();
@@ -680,6 +699,10 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
 	GroupID id = last_task++;
 	group->max = p_elements;
 	group->self = id;
+	group->callable = p_callable;
+	group->native_group_func = p_func;
+	group->native_func_userdata = p_userdata;
+	group->template_userdata = p_elements > 0 ? p_template_userdata : nullptr;
 
 	Task **tasks_posted = nullptr;
 	if (p_elements == 0) {
@@ -695,12 +718,8 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
 		tasks_posted = (Task **)alloca(sizeof(Task *) * p_tasks);
 		for (int i = 0; i < p_tasks; i++) {
 			Task *task = task_allocator.alloc();
-			task->native_group_func = p_func;
-			task->native_func_userdata = p_userdata;
 			task->description = p_description;
 			task->group = group;
-			task->callable = p_callable;
-			task->template_userdata = p_template_userdata;
 			tasks_posted[i] = task;
 			// No task ID is used.
 		}
@@ -736,6 +755,20 @@ bool WorkerThreadPool::is_group_task_completed(GroupID p_group) const {
 		ERR_FAIL_V_MSG(false, "Invalid Group ID");
 	}
 	return (*groupp)->completed.is_set();
+}
+
+void WorkerThreadPool::help_and_wait_for_group_task_completion(GroupID p_group) {
+#ifdef THREADS_ENABLED
+	Group *group = nullptr;
+	{
+		MutexLock task_lock(task_mutex);
+		Group **groupp = groups.getptr(p_group);
+		ERR_FAIL_NULL_MSG(groupp, "Invalid Group ID.");
+		group = *groupp;
+	}
+	_process_group_elements(group);
+#endif
+	wait_for_group_task_completion(p_group);
 }
 
 void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {

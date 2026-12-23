@@ -242,6 +242,111 @@ TEST_CASE("[WorkerThreadPool] Exiting languages ends once queued low priority ta
 	CHECK_MESSAGE(exited, "Every worker should count itself idle once the low priority queue has drained.");
 }
 
+struct PumpTestData {
+	WorkerThreadPool *pool = nullptr;
+	SafeFlag stop;
+	SafeFlag steal;
+	SafeFlag steal_done;
+	SafeNumeric<uint32_t> stolen;
+	SafeNumeric<uint32_t> other_low;
+};
+
+static void static_count_stolen(void *p_arg) {
+	((PumpTestData *)p_arg)->stolen.increment();
+}
+
+static void static_count_other_low(void *p_arg) {
+	((PumpTestData *)p_arg)->other_low.increment();
+}
+
+static PumpTestData *pump_data = nullptr;
+
+static void static_pump() {
+	PumpTestData *p_data = pump_data;
+	while (!p_data->stop.is_set()) {
+		p_data->pool->yield();
+		if (p_data->steal.is_set() && !p_data->steal_done.is_set()) {
+			for (int i = 0; i < 6; i++) {
+				p_data->pool->wait_for_task_completion(p_data->pool->add_native_task(static_count_stolen, p_data, false));
+			}
+			p_data->steal_done.set();
+		}
+	}
+}
+
+TEST_CASE("[WorkerThreadPool] A pump task runs an awaited queued task itself without raising the low priority limit") {
+	low_priority_started.clear();
+	low_priority_release.clear();
+	PumpTestData data;
+	WorkerThreadPool pool(false);
+	pool.init(4, 0.25);
+	data.pool = &pool;
+	pump_data = &data;
+
+	WorkerThreadPool::TaskID pump = pool.add_task(callable_mp_static(static_pump), true, String(), true);
+	WorkerThreadPool::TaskID blocker = pool.add_native_task(static_low_priority_blocker, nullptr, false);
+	const bool started = wait_for_flag(low_priority_started, 5000000);
+	WorkerThreadPool::TaskID others[4];
+	for (int i = 0; i < 4; i++) {
+		others[i] = pool.add_native_task(static_count_other_low, &data, false);
+	}
+	data.steal.set();
+	pool.notify_yield_over(pump);
+	const bool stolen = wait_for_flag(data.steal_done, 5000000);
+	OS::get_singleton()->delay_usec(50000);
+	const uint32_t others_while_blocked = data.other_low.get();
+
+	low_priority_release.set();
+	pool.wait_for_task_completion(blocker);
+	for (int i = 0; i < 4; i++) {
+		pool.wait_for_task_completion(others[i]);
+	}
+	data.stop.set();
+	pool.notify_yield_over(pump);
+	pool.wait_for_task_completion(pump);
+	pool.finish();
+
+	CHECK(started);
+	CHECK_MESSAGE(stolen, "The pump should run the tasks it waits for while the low priority slot is taken.");
+	CHECK(data.stolen.get() == 6);
+	CHECK_MESSAGE(others_while_blocked == 0, "Other low priority tasks should stay queued while the only slot is taken.");
+	CHECK(data.other_low.get() == 4);
+}
+
+TEST_CASE("[WorkerThreadPool] Exiting languages ends with a yielding pump task and queued work") {
+	low_priority_started.clear();
+	low_priority_release.clear();
+	exit_languages_started.clear();
+	exit_languages_done.clear();
+	PumpTestData data;
+	WorkerThreadPool pool(false);
+	pool.init(4, 0.25);
+	data.pool = &pool;
+	pump_data = &data;
+
+	WorkerThreadPool::TaskID pump = pool.add_task(callable_mp_static(static_pump), true, String(), true);
+	pool.add_native_task(static_low_priority_blocker, nullptr, false);
+	for (int i = 0; i < 3; i++) {
+		pool.add_native_task(static_noop_task, nullptr, false);
+	}
+	const bool started = wait_for_flag(low_priority_started, 5000000);
+
+	Thread exiter;
+	exiter.start(static_exit_languages, &pool);
+	wait_for_flag(exit_languages_started, 5000000);
+	OS::get_singleton()->delay_usec(500000);
+	low_priority_release.set();
+
+	const bool exited = wait_for_flag(exit_languages_done, 10000000);
+	data.stop.set();
+	pool.notify_yield_over(pump);
+	exiter.wait_to_finish();
+	pool.finish();
+
+	CHECK(started);
+	CHECK_MESSAGE(exited, "A yielding pump should count as idle although work was queued when it woke up.");
+}
+
 static void static_set_flag_task(void *p_arg) {
 	static_cast<SafeFlag *>(p_arg)->set();
 }
