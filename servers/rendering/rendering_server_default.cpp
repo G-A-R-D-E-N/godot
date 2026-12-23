@@ -189,10 +189,14 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 		}
 		return 5000;
 	}();
-	const uint64_t gd_t0 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	RenderFrameTimes &times = RSG::frame_times;
+	static const bool split_enabled = OS::get_singleton()->get_environment("OPENCW_RCPU_SPLIT") == "1";
+	times.enabled = split_enabled;
+	const bool timing = garden_draw_stall_usec > 0 || split_enabled;
+	const uint64_t gd_t0 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
 	RSG::rasterizer->begin_frame(frame_step);
-	const uint64_t gd_t1 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint64_t gd_t1 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	TIMESTAMP_BEGIN()
 
@@ -211,7 +215,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 
 	GodotProfileZoneGrouped(_profile_zone, "scene->update");
 	RSG::scene->update();
-	const uint64_t gd_t2 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint64_t gd_t2 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	GodotProfileZoneGrouped(_profile_zone, "canvas->update");
 	RSG::canvas->update();
 
@@ -222,19 +226,19 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 
 	GodotProfileZoneGrouped(_profile_zone, "scene->render_probes");
 	RSG::scene->render_probes();
-	const uint64_t gd_t3 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint64_t gd_t3 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "viewport->draw_viewports");
 	RSG::viewport->draw_viewports(p_swap_buffers);
-	const uint64_t gd_t4 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint64_t gd_t4 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "canvas_render->update");
 	RSG::canvas_render->update();
-	const uint64_t gd_t4b = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint64_t gd_t4b = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->end_frame");
 	RSG::rasterizer->end_frame(p_swap_buffers);
-	const uint64_t gd_t5 = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint64_t gd_t5 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 #ifndef XR_DISABLED
 	if (xr_server != nullptr) {
@@ -254,9 +258,34 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	} else {
 		_run_post_draw_steps();
 	}
-	if (unlikely(garden_draw_stall_usec > 0)) {
+	if (unlikely(timing)) {
 		const uint64_t gd_t6 = OS::get_singleton()->get_ticks_usec();
-		if ((gd_t6 - gd_t0) >= garden_draw_stall_usec) {
+		if (split_enabled) {
+			if (times.last_draw_end != 0) {
+				times.usec[RenderFrameTimes::PART_BETWEEN_DRAWS] += gd_t0 - times.last_draw_end;
+			}
+			times.usec[RenderFrameTimes::PART_BEGIN] += gd_t1 - gd_t0;
+			times.usec[RenderFrameTimes::PART_SCENE_UPDATE] += gd_t2 - gd_t1;
+			times.usec[RenderFrameTimes::PART_CANVAS_AND_PROBES] += gd_t3 - gd_t2;
+			times.usec[RenderFrameTimes::PART_VIEWPORTS] += gd_t4 - gd_t3;
+			times.usec[RenderFrameTimes::PART_CANVAS_END] += gd_t4b - gd_t4;
+			times.usec[RenderFrameTimes::PART_END_FRAME] += gd_t5 - gd_t4b;
+			times.usec[RenderFrameTimes::PART_POST] += gd_t6 - gd_t5;
+			times.last_draw_end = gd_t6;
+			times.frames++;
+			if (gd_t6 - times.last_print >= 1000000) {
+				static const char *names[RenderFrameTimes::PART_MAX] = { "between", "begin", "scene_update", "canvas_probes", "visibility", "cull_setup", "cull", "meshes", "shadow_lists", "render_scene", "viewports", "canvas_end", "end_frame", "post" };
+				String line = vformat("[GARDEN_FRAME_TIMES] frames=%d", (int64_t)times.frames);
+				for (int i = 0; i < RenderFrameTimes::PART_MAX; i++) {
+					line += vformat(" %s=%.3f", names[i], (double)times.usec[i] * 0.001 / (double)times.frames);
+					times.usec[i] = 0;
+				}
+				print_line(line);
+				times.frames = 0;
+				times.last_print = gd_t6;
+			}
+		}
+		if (garden_draw_stall_usec > 0 && (gd_t6 - gd_t0) >= garden_draw_stall_usec) {
 			print_line(vformat("[GARDEN_DRAW_STALL] total=%.2fms begin=%.2fms scene_upd=%.2fms probes=%.2fms vp=%.2fms end=%.2fms post=%.2fms of_end_canvas=%.2fms",
 					(double)(gd_t6 - gd_t0) * 0.001,
 					(double)(gd_t1 - gd_t0) * 0.001,

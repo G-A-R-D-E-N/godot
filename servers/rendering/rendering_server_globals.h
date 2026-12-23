@@ -46,8 +46,34 @@ class RendererCanvasRender;
 class RendererViewport;
 class RenderingMethod;
 
+struct RenderFrameTimes {
+	enum Part {
+		PART_BETWEEN_DRAWS,
+		PART_BEGIN,
+		PART_SCENE_UPDATE,
+		PART_CANVAS_AND_PROBES,
+		PART_VISIBILITY,
+		PART_CULL_SETUP,
+		PART_CULL,
+		PART_MESHES,
+		PART_SHADOW_LISTS,
+		PART_RENDER_SCENE,
+		PART_VIEWPORTS,
+		PART_CANVAS_END,
+		PART_END_FRAME,
+		PART_POST,
+		PART_MAX
+	};
+	bool enabled = false;
+	uint32_t frames = 0;
+	uint64_t usec[PART_MAX] = {};
+	uint64_t last_draw_end = 0;
+	uint64_t last_print = 0;
+};
+
 class RenderingServerGlobals {
 public:
+	static inline RenderFrameTimes frame_times;
 	static inline bool threaded = false;
 
 	static inline RendererUtilities *utilities = nullptr;

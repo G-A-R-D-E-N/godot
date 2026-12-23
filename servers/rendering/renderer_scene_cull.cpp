@@ -3639,7 +3639,8 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
 		return env.is_empty() ? 0 : 4000;
 	}();
-	const uint64_t grs_t0 = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const bool grs_timing = garden_rs_stall_usec > 0 || RSG::frame_times.enabled;
+	const uint64_t grs_t0 = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	Scenario *scenario = scenario_owner.get_or_null(p_scenario);
 	ERR_FAIL_NULL(scenario);
 	Vector3 camera_position = p_camera_data->main_transform.origin;
@@ -3688,7 +3689,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 	}
 
-	const uint64_t grs_t_visibility = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint64_t grs_t_visibility = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RENDER_TIMESTAMP("Cull 3D Scene");
 
 	//rasterizer->set_camera(p_camera_data->main_transform, p_camera_data.main_projection, p_camera_data.is_orthogonal);
@@ -3756,7 +3757,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	scene_cull_result.clear(cull.shadow_count, cull.sdfgi.region_count);
 
-	const uint64_t grs_t_setup = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint64_t grs_t_setup = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	uint64_t grs_t_cull = 0;
 	{
 		uint64_t cull_from = 0;
@@ -3809,7 +3810,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		print_line("time taken: " + rtos(time_avg / time_count));
 #endif
 
-		grs_t_cull = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+		grs_t_cull = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 		if (scene_cull_result.mesh_instances.size()) {
 			for (uint64_t i = 0; i < scene_cull_result.mesh_instances.size(); i++) {
 				RSG::mesh_storage->mesh_instance_check_for_update(scene_cull_result.mesh_instances[i]);
@@ -3818,7 +3819,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 	}
 
-	const uint64_t grs_t_meshes = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint64_t grs_t_meshes = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	//render shadows
 
 	max_shadows_used = 0;
@@ -4067,12 +4068,19 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		scene_render->ray_scene_update(scene_cull_result.ray_scene_geometry_instances, scene_cull_result.ray_scene_lights, directional_lights, camera_attributes, p_camera_data->main_transform.origin);
 	}
 
-	const uint64_t grs_t_pre_rs = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint64_t grs_t_pre_rs = unlikely(grs_timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RENDER_TIMESTAMP("Render 3D Scene");
 	scene_render->render_scene(p_render_buffers, p_camera_data, prev_camera_data, scene_cull_result.geometry_instances, scene_cull_result.light_instances, scene_cull_result.reflections, scene_cull_result.voxel_gi_instances, scene_cull_result.decals, scene_cull_result.lightmaps, scene_cull_result.fog_volumes, p_environment, camera_attributes, p_compositor, p_shadow_atlas, occluders_tex, p_reflection_probe.is_valid() ? RID() : scenario->reflection_atlas, p_reflection_probe, p_reflection_probe_pass, p_screen_mesh_lod_threshold, render_shadow_data, max_shadows_used, render_sdfgi_data, cull.sdfgi.region_count, p_window_output_max_value, &sdfgi_update_data, r_render_info);
-	if (unlikely(garden_rs_stall_usec > 0)) {
+	if (unlikely(grs_timing)) {
 		const uint64_t grs_t_end = OS::get_singleton()->get_ticks_usec();
-		if ((grs_t_end - grs_t0) >= garden_rs_stall_usec) {
+		uint64_t *times = RSG::frame_times.usec;
+		times[RenderFrameTimes::PART_VISIBILITY] += grs_t_visibility - grs_t0;
+		times[RenderFrameTimes::PART_CULL_SETUP] += grs_t_setup - grs_t_visibility;
+		times[RenderFrameTimes::PART_CULL] += grs_t_cull - grs_t_setup;
+		times[RenderFrameTimes::PART_MESHES] += grs_t_meshes - grs_t_cull;
+		times[RenderFrameTimes::PART_SHADOW_LISTS] += grs_t_pre_rs - grs_t_meshes;
+		times[RenderFrameTimes::PART_RENDER_SCENE] += grs_t_end - grs_t_pre_rs;
+		if (garden_rs_stall_usec > 0 && (grs_t_end - grs_t0) >= garden_rs_stall_usec) {
 			print_line(vformat("[GARDEN_RS_STALL] total=%.2fms pre_rs=%.2fms (visibility=%.2f setup=%.2f cull=%.2f meshes=%.2f lights=%.2f) rs_render=%.2fms shd_passes=%d geom=%d",
 					(double)(grs_t_end - grs_t0) * 0.001,
 					(double)(grs_t_pre_rs - grs_t0) * 0.001,
