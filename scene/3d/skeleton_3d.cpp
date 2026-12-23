@@ -1230,6 +1230,12 @@ void Skeleton3D::_find_modifiers() {
 	for (int i = 0; i < get_child_count(); i++) {
 		SkeletonModifier3D *c = Object::cast_to<SkeletonModifier3D>(get_child(i));
 		if (c) {
+#ifndef _DISABLE_DEPRECATED
+			PhysicalBoneSimulator3D *sim = Object::cast_to<PhysicalBoneSimulator3D>(c);
+			if (sim && sim->is_idle_compat_simulator()) {
+				continue;
+			}
+#endif
 			modifiers.push_back(c->get_instance_id());
 		}
 	}

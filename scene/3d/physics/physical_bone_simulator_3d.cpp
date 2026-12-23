@@ -76,11 +76,9 @@ void PhysicalBoneSimulator3D::_pose_updated() {
 	if (!skeleton || simulating) {
 		return;
 	}
-	// If this triggers that means that we likely haven't rebuilt the bone list yet.
 	if (skeleton->get_bone_count() != (int)bones.size()) {
-		// NOTE: this is re-entrant and will call _pose_updated again.
 		_bone_list_changed();
-	} else {
+	} else if (!is_idle_compat_simulator()) {
 		for (int i = 0; i < skeleton->get_bone_count(); i++) {
 			_bone_pose_updated(skeleton, i);
 		}
@@ -143,17 +141,34 @@ void PhysicalBoneSimulator3D::bind_physical_bone_to_bone(int p_bone, PhysicalBon
 	ERR_FAIL_INDEX(p_bone, bone_size);
 	ERR_FAIL_COND(bones[p_bone].physical_bone);
 	ERR_FAIL_NULL(p_physical_bone);
+	const bool was_idle = is_idle_compat_simulator();
 	bones[p_bone].physical_bone = p_physical_bone;
+	bound_physical_bone_count++;
 
 	_rebuild_physical_bones_cache();
+	if (was_idle && !is_idle_compat_simulator()) {
+		if (Skeleton3D *sk = get_skeleton()) {
+			sk->mark_modifiers_dirty();
+		}
+		_pose_updated();
+	}
 }
 
 void PhysicalBoneSimulator3D::unbind_physical_bone_from_bone(int p_bone) {
 	const int bone_size = bones.size();
 	ERR_FAIL_INDEX(p_bone, bone_size);
+	const bool had_bone = bones[p_bone].physical_bone != nullptr;
 	bones[p_bone].physical_bone = nullptr;
+	if (had_bone && bound_physical_bone_count > 0u) {
+		bound_physical_bone_count--;
+	}
 
 	_rebuild_physical_bones_cache();
+	if (is_idle_compat_simulator()) {
+		if (Skeleton3D *sk = get_skeleton()) {
+			sk->mark_modifiers_dirty();
+		}
+	}
 }
 
 PhysicalBone3D *PhysicalBoneSimulator3D::get_physical_bone(int p_bone) {
@@ -235,7 +250,13 @@ void _pb_stop_simulation(Node *p_node) {
 }
 
 void PhysicalBoneSimulator3D::physical_bones_stop_simulation() {
+	const bool was_idle = is_idle_compat_simulator();
 	simulating = false;
+	if (!was_idle && is_idle_compat_simulator()) {
+		if (Skeleton3D *sk = get_skeleton()) {
+			sk->mark_modifiers_dirty();
+		}
+	}
 	_reset_physical_bones_state();
 #ifndef DISABLE_DEPRECATED
 	if (is_compat) {
@@ -302,7 +323,13 @@ void _pb_start_simulation(const PhysicalBoneSimulator3D *p_simulator, Node *p_no
 void PhysicalBoneSimulator3D::physical_bones_start_simulation_on(const TypedArray<StringName> &p_bones) {
 	_pose_updated();
 
+	const bool was_idle = is_idle_compat_simulator();
 	simulating = true;
+	if (was_idle && !is_idle_compat_simulator()) {
+		if (Skeleton3D *sk = get_skeleton()) {
+			sk->mark_modifiers_dirty();
+		}
+	}
 	_reset_physical_bones_state();
 
 	Vector<int> sim_bones;
