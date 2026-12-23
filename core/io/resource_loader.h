@@ -245,6 +245,36 @@ private:
 	static thread_local HashMap<int, HashMap<String, Ref<Resource>>> res_ref_overrides; // Outermost key is nesting level.
 	static thread_local ThreadLoadTask *curr_load_task;
 
+	struct RunningLoad {
+		const ThreadLoadTask *task = nullptr;
+		const RunningLoad *outer = nullptr;
+		WorkerThreadPool::TaskID pool_task = WorkerThreadPool::INVALID_TASK_ID;
+	};
+	static thread_local const RunningLoad *running_loads;
+	static thread_local int loads_on_stack;
+	static bool _is_running_on_this_stack(const ThreadLoadTask &p_task);
+
+	class UnrelatedWorkScope {
+		ThreadLoadTask *curr_load_task_backup = curr_load_task;
+		const RunningLoad *running_loads_backup = running_loads;
+		int load_nesting_backup = load_nesting;
+		HashMap<int, HashMap<String, Ref<Resource>>> res_ref_overrides_backup = std::move(res_ref_overrides);
+
+	public:
+		UnrelatedWorkScope() {
+			curr_load_task = nullptr;
+			running_loads = nullptr;
+			load_nesting = 0;
+		}
+		~UnrelatedWorkScope() {
+			DEV_ASSERT(load_nesting == 0);
+			curr_load_task = curr_load_task_backup;
+			running_loads = running_loads_backup;
+			load_nesting = load_nesting_backup;
+			res_ref_overrides = std::move(res_ref_overrides_backup);
+		}
+	};
+
 	static SafeBinaryMutex<BINARY_MUTEX_TAG> thread_load_mutex;
 	friend SafeBinaryMutex<BINARY_MUTEX_TAG> &_get_res_loader_mutex();
 

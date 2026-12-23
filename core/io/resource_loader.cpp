@@ -342,6 +342,16 @@ int ResourceLoader::_pick_cycle_breaker(int p_a, int p_b) {
 	return MIN(p_a, p_b);
 }
 
+bool ResourceLoader::_is_running_on_this_stack(const ThreadLoadTask &p_task) {
+	const WorkerThreadPool::TaskID pool_task = WorkerThreadPool::get_singleton()->get_caller_task_id();
+	for (const RunningLoad *running = running_loads; running && running->pool_task == pool_task; running = running->outer) {
+		if (running->task == &p_task) {
+			return true;
+		}
+	}
+	return false;
+}
+
 ResourceLoader::ThreadWait ResourceLoader::_make_thread_wait(ThreadLoadTask &p_task, bool p_passive) {
 	const bool unregistered = p_task.load_token && p_task.load_token->task_if_unregistered == &p_task;
 	return { p_task.local_path, p_passive, unregistered ? &p_task : nullptr };
@@ -524,9 +534,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			bool should_yield = progress_blocked && wait && waiting_on_task && thread_index >= 0;
 
 			if (should_yield) {
-				// We need to make sure we yield on our actual current task. If we are
-				// waiting we are certainly not the the task being ran.
-				yielders.push_back(WorkerThreadPool::get_singleton()->get_caller_task_id());
+				yielders.push_back(thread_index);
 			}
 
 			thread_load_mutex.unlock();
@@ -535,14 +543,13 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				// We are blocked on some upstream task in our dependency chain. We
 				// don't know how long it will take or what is needed to unblock it.
 				// If we yield we give the WTP a free thread to solve the problem.
-				int load_nesting_backup = load_nesting;
-				load_nesting = 0;
-				WorkerThreadPool::get_singleton()->yield();
-				DEV_ASSERT(load_nesting == 0);
-				load_nesting = load_nesting_backup;
+				{
+					UnrelatedWorkScope unrelated_work;
+					WorkerThreadPool::get_singleton()->yield();
+				}
 
 				thread_load_mutex.lock();
-				yielders.erase(WorkerThreadPool::get_singleton()->get_caller_task_id());
+				yielders.erase(thread_index);
 				status = load_task.status;
 				thread_load_mutex.unlock();
 			} else if (wait) {
@@ -569,6 +576,10 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 
 		// do it ourselves anyway
 	}
+
+	const RunningLoad running_load = { &load_task, running_loads, WorkerThreadPool::get_singleton()->get_caller_task_id() };
+	running_loads = &running_load;
+	loads_on_stack++;
 
 	// Thread-safe either if it's the current thread or a brand new one.
 	CallQueue *own_mq_override = nullptr;
@@ -704,8 +715,8 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	}
 
 	if (!cleaning_tasks) {
-		for (int tid : yielders) {
-			WorkerThreadPool::get_singleton()->notify_yield_over(tid);
+		for (int yielding_thread : yielders) {
+			WorkerThreadPool::get_singleton()->notify_thread_yield_over(yielding_thread);
 		}
 	}
 
@@ -719,6 +730,8 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	}
 
 	curr_load_task = curr_load_task_backup;
+	running_loads = running_load.outer;
+	loads_on_stack--;
 
 	print_verbose(vformat("Completed load for: '%s' remapped '%s' at thread %d", load_task.local_path, remapped_path, thread_index));
 }
@@ -754,14 +767,8 @@ bool ResourceLoader::_progress_main_thread_wait() {
 	if (!RenderingServer::get_singleton()) {
 		return true;
 	}
-	ThreadLoadTask *curr_load_task_backup = curr_load_task;
-	int load_nesting_backup = load_nesting;
-	curr_load_task = nullptr;
-	load_nesting = 0;
-	const bool needed = _ensure_load_progress();
-	load_nesting = load_nesting_backup;
-	curr_load_task = curr_load_task_backup;
-	return needed;
+	UnrelatedWorkScope unrelated_work;
+	return _ensure_load_progress();
 }
 
 void ResourceLoader::_progress_main_thread_pool_wait() {
@@ -1083,6 +1090,7 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 
 		LoadToken *load_token = user_load_tokens[p_path];
 		DEV_ASSERT(load_token->user_rc >= 1);
+		const Ref<LoadToken> keep_token(load_token);
 
 		// Support userland requesting on the main thread before the load is reported to be complete.
 		if (Thread::is_main_thread() && !load_token->local_path.is_empty()) {
@@ -1107,7 +1115,7 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 			bool wait_reported = false;
 			bool only_passive = false;
 			while (load_task_ptr->status == THREAD_LOAD_IN_PROGRESS && !_wait_would_lead_back(*load_task_ptr, thread_index, only_passive)) {
-				if (load_nesting > 0 && !load_task_ptr->started_load) {
+				if (loads_on_stack > 0 && !load_task_ptr->started_load) {
 					break;
 				}
 				String report;
@@ -1125,6 +1133,7 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 				bool exit = !_progress_main_thread_wait();
 				OS::get_singleton()->delay_usec(1000);
 				if (MessageQueue::get_singleton()) {
+					UnrelatedWorkScope unrelated_work;
 					MessageQueue::get_singleton()->flush();
 				}
 
@@ -1137,14 +1146,10 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 
 		res = _load_complete_inner(*load_token, r_error, thread_load_lock);
 
-		load_token->user_rc--;
-		if (load_token->user_rc == 0) {
+		if (load_token->user_rc > 0 && --load_token->user_rc == 0) {
 			load_token->user_path.clear();
 			user_load_tokens.erase(p_path);
-			if (load_token->unreference()) {
-				memdelete(load_token);
-				load_token = nullptr;
-			}
+			load_token->unreference();
 		}
 	}
 
@@ -1204,7 +1209,7 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 
 			if ((load_task.task_id != 0 && load_task.task_id == WorkerThreadPool::get_singleton()->get_caller_task_id()) ||
 					(load_task.thread_id != 0 && load_task.thread_id == Thread::get_caller_id()) ||
-					(load_task.started_load && Thread::is_main_thread() && load_task.thread_index == _get_loading_thread_key())) {
+					_is_running_on_this_stack(load_task)) {
 				// Load is in progress, but it's precisely this thread the one in charge.
 				// That means this is a cyclic load.
 				if (r_error) {
@@ -1777,8 +1782,8 @@ void ResourceLoader::clear_thread_load_tasks() {
 
 	while (true) {
 		bool none_running = true;
-		for (int tid : yielders) {
-			WorkerThreadPool::get_singleton()->notify_yield_over(tid);
+		for (int yielding_thread : yielders) {
+			WorkerThreadPool::get_singleton()->notify_thread_yield_over(yielding_thread);
 		}
 		if (thread_load_tasks.size()) {
 			for (KeyValue<String, ResourceLoader::ThreadLoadTask> &E : thread_load_tasks) {
@@ -1979,6 +1984,8 @@ thread_local bool ResourceLoader::import_thread = false;
 thread_local int ResourceLoader::load_nesting = 0;
 thread_local HashMap<int, HashMap<String, Ref<Resource>>> ResourceLoader::res_ref_overrides;
 thread_local ResourceLoader::ThreadLoadTask *ResourceLoader::curr_load_task = nullptr;
+thread_local const ResourceLoader::RunningLoad *ResourceLoader::running_loads = nullptr;
+thread_local int ResourceLoader::loads_on_stack = 0;
 
 SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG> &_get_res_loader_mutex() {
 	return ResourceLoader::thread_load_mutex;
