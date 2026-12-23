@@ -31,6 +31,7 @@
 #include "visbuf_geometry_pool.h"
 
 #include "core/math/math_funcs.h"
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server.h"
@@ -136,6 +137,7 @@ void VisbufGeometryPool::_ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_
 	while (new_cap < p_needed) {
 		new_cap = new_cap * 2u;
 	}
+	const uint64_t g0 = (OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty()) ? OS::get_singleton()->get_ticks_usec() : 0;
 	const uint64_t new_bytes = uint64_t(new_cap) * uint64_t(p_elem_size);
 	RID new_buf = rd->storage_buffer_create(uint32_t(new_bytes));
 	ERR_FAIL_COND(new_buf.is_null());
@@ -146,6 +148,11 @@ void VisbufGeometryPool::_ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_
 			copied = (rd->buffer_copy(r_buf, new_buf, 0, 0, uint32_t(copy_bytes)) == OK);
 		}
 		rd->free_rid(r_buf);
+	}
+	if (g0 != 0) {
+		const uint64_t gdt = OS::get_singleton()->get_ticks_usec() - g0;
+		print_line(vformat("[GARDEN_POOL_GROW] elem=%u old_cap=%u new_cap=%u new_mb=%.1f copied=%d ms=%.2f",
+				p_elem_size, r_cap, new_cap, (double)new_bytes / (1024.0 * 1024.0), copied ? 1 : 0, (double)gdt * 0.001));
 	}
 	r_buf = new_buf;
 	r_cap = new_cap;
