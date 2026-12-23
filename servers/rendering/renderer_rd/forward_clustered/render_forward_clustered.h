@@ -154,6 +154,7 @@ public:
 
 		struct SSSRadiusWait {
 			uint64_t start_msec = 0;
+			uint64_t last_msec = 0;
 			uint64_t next_check_msec = 0;
 			bool over = false;
 		} sss_radius_wait;
@@ -814,8 +815,9 @@ private:
 	GlobalPipelineData global_pipeline_data_remembered = {};
 
 	static constexpr uint64_t SSS_RADIUS_LONGEST_WAIT_MSEC = 30000;
+	static constexpr uint64_t SSS_RADIUS_OUT_OF_VIEW_MSEC = 1000;
 	static constexpr uint64_t SSS_RADIUS_CHECK_INTERVAL_MSEC = 33;
-	bool _are_sss_radius_pipelines_ready(RenderBufferDataForwardClustered *p_rb_data, uint32_t p_color_pass_flags);
+	bool _are_sss_radius_pipelines_ready(RenderBufferDataForwardClustered *p_rb_data);
 
 	bool remember_pipeline_features = false;
 	String pipeline_features_stored;

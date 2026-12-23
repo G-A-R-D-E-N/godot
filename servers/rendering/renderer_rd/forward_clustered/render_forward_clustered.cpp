@@ -438,6 +438,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	pipeline_key.framebuffer_format_id = framebuffer_format;
 	pipeline_key.wireframe = p_params->force_wireframe;
 	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
+	const bool start_variants_in_background = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		if (read_ahead) {
@@ -627,7 +628,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			} break;
 		}
 
-		pipeline_key.ubershader = shader->is_shader_variant_precompiling(pipeline_key.version, pipeline_key.color_pass_flags, false) ? 1 : 0;
+		const bool specialized_variant_missing = start_variants_in_background ? !shader->poll_or_start_variant(pipeline_key.version, pipeline_key.color_pass_flags, false) : shader->is_shader_variant_precompiling(pipeline_key.version, pipeline_key.color_pass_flags, false);
+		pipeline_key.ubershader = specialized_variant_missing ? 1 : 0;
 
 		bool emulate_point_size = shader->uses_point_size && scene_shader.emulate_point_size;
 
@@ -2719,7 +2721,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (using_sss && scene_state.used_sss_radius) {
 			scene_shader.enable_sss_radius_shader_group(p_render_data->scene_data->view_count > 1);
 			global_pipeline_data_required.use_sss_radius = true;
-			if (_are_sss_radius_pipelines_ready(rb_data.ptr(), color_pass_flags)) {
+			if (_are_sss_radius_pipelines_ready(rb_data.ptr())) {
 				color_pass_flags |= COLOR_PASS_FLAG_SSS_RADIUS;
 			}
 		}
@@ -5075,15 +5077,16 @@ void RenderForwardClustered::_update_global_pipeline_data_requirements_from_proj
 	global_pipeline_data_required.texture_samples = RenderSceneBuffersRD::msaa_to_samples(RenderSceneBuffersRD::get_nearest_supported_msaa_3d(RSE::ViewportMSAA(msaa_3d_mode), _render_buffers_can_be_storage()));
 }
 
-bool RenderForwardClustered::_are_sss_radius_pipelines_ready(RenderBufferDataForwardClustered *p_rb_data, uint32_t p_color_pass_flags) {
+bool RenderForwardClustered::_are_sss_radius_pipelines_ready(RenderBufferDataForwardClustered *p_rb_data) {
 	RenderBufferDataForwardClustered::SSSRadiusWait &wait = p_rb_data->sss_radius_wait;
 	if (wait.over || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
 		return true;
 	}
 	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
-	if (wait.start_msec == 0) {
+	if (now_msec - wait.last_msec > SSS_RADIUS_OUT_OF_VIEW_MSEC) {
 		wait.start_msec = now_msec;
 	}
+	wait.last_msec = now_msec;
 	if (now_msec - wait.start_msec < SSS_RADIUS_LONGEST_WAIT_MSEC) {
 		if (!global_pipeline_data_compiled.use_sss_radius || now_msec < wait.next_check_msec) {
 			return false;
@@ -5091,29 +5094,9 @@ bool RenderForwardClustered::_are_sss_radius_pipelines_ready(RenderBufferDataFor
 		wait.next_check_msec = now_msec + SSS_RADIUS_CHECK_INTERVAL_MSEC;
 		begin_pipelines_ready_checks();
 
-		uint32_t variant_flags = SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SEPARATE_SPECULAR | SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SSS_RADIUS;
-		variant_flags |= (p_color_pass_flags & COLOR_PASS_FLAG_MULTIVIEW) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MULTIVIEW : 0;
-		variant_flags |= (p_color_pass_flags & COLOR_PASS_FLAG_BOUNCE_SOURCE) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_BOUNCE_SOURCE : 0;
-		variant_flags |= (p_color_pass_flags & COLOR_PASS_FLAG_REFLECTION_SOURCE) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_REFLECTION_SOURCE : 0;
-
-		const LocalVector<GeometryInstanceSurfaceDataCache *> &opaque = render_list[RENDER_LIST_OPAQUE].elements;
-		const SceneShaderForwardClustered::ShaderData *checked_shader = nullptr;
-		bool checked_lightmap = false;
 		bool all_ready = true;
-		for (GeometryInstanceSurfaceDataCache *surface_cache : opaque) {
+		for (GeometryInstanceSurfaceDataCache *surface_cache : render_list[RENDER_LIST_OPAQUE].elements) {
 			all_ready = _mesh_generate_all_pipelines_for_surface_cache(surface_cache, global_pipeline_data_compiled) && all_ready;
-
-			const bool lightmap = surface_cache->sort.uses_lightmap;
-			if (surface_cache->shader == checked_shader && lightmap == checked_lightmap) {
-				continue;
-			}
-			checked_shader = surface_cache->shader;
-			checked_lightmap = lightmap;
-			const uint32_t flags = variant_flags | (lightmap ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_LIGHTMAP : 0);
-			all_ready = surface_cache->shader->poll_or_start_variant(SceneShaderForwardClustered::PIPELINE_VERSION_COLOR_PASS, flags, false) && all_ready;
-			if (p_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) {
-				all_ready = surface_cache->shader->poll_or_start_variant(SceneShaderForwardClustered::PIPELINE_VERSION_COLOR_PASS, flags | SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_MOTION_VECTORS, false) && all_ready;
-			}
 		}
 		if (!all_ready) {
 			return false;
@@ -6239,7 +6222,7 @@ void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_backgrou
 		surface.uses_transparent = material->shader_data->uses_alpha_pass();
 		surface.uses_depth = surface.uses_opaque || (surface.uses_transparent && material->shader_data->uses_depth_in_alpha_pass());
 		surface.can_use_lightmap = mesh_storage->mesh_surface_get_format(mesh_surface) & RSE::ARRAY_FORMAT_TEX_UV2;
-		_mesh_compile_pipelines_for_surface(surface, _get_wanted_pipeline_data(), RSE::PIPELINE_SOURCE_MESH, nullptr);
+		_mesh_compile_pipelines_for_surface(surface, global_pipeline_data_required, RSE::PIPELINE_SOURCE_MESH, nullptr);
 	}
 }
 

@@ -620,17 +620,6 @@ bool SceneShaderForwardClustered::ShaderData::is_variant_ready(PipelineVersion p
 	return SceneShaderForwardClustered::singleton->shader.version_is_variant_ready(version, shader_version);
 }
 
-bool SceneShaderForwardClustered::ShaderData::poll_or_start_variant(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) {
-	uint16_t shader_version = _get_shader_version(p_pipeline_version, p_color_pass_flags, p_ubershader);
-	if (vertex_input_masks[shader_version].load(std::memory_order_relaxed) != 0) {
-		return true;
-	}
-	if (version.is_null() || !SceneShaderForwardClustered::singleton || SceneShaderForwardClustered::singleton->shutting_down.load(std::memory_order_acquire)) {
-		return true;
-	}
-	return SceneShaderForwardClustered::singleton->shader.version_poll_or_start_variant(version, shader_version);
-}
-
 void SceneShaderForwardClustered::ShaderData::set_path_hint(const String &p_hint) {
 	RendererRD::MaterialStorage::ShaderData::set_path_hint(p_hint);
 	pipeline_hash_map.set_debug_name(p_hint);

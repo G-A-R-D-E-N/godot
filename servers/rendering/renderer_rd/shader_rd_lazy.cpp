@@ -307,6 +307,7 @@ bool ShaderRD::version_poll_or_start_variant(RID p_version, int p_variant) {
 	if (p_variant < 0 || p_variant >= variant_defines.size() || !variants_enabled[p_variant]) {
 		return true;
 	}
+	register_lazy_precompile_variant(p_variant);
 	Version *version = version_owner.get_or_null(p_version);
 	if (!version) {
 		return true;
@@ -341,7 +342,6 @@ bool ShaderRD::version_poll_or_start_variant(RID p_version, int p_variant) {
 			return true;
 		}
 	}
-	register_lazy_precompile_variant(p_variant);
 #ifdef THREADS_ENABLED
 	WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
 	if (pool != nullptr && pool->get_thread_count() > 0) {
