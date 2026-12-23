@@ -30,7 +30,9 @@
 
 #include "multimesh.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "servers/rendering/rendering_server.h"
 
 #ifndef DISABLE_DEPRECATED
@@ -205,7 +207,36 @@ void MultiMesh::set_buffer(const Vector<float> &p_buffer) {
 	stride += use_custom_data ? 4 : 0;
 	ERR_FAIL_COND_MSG(stride * instance_count != p_buffer.size(), "Cannot set a buffer on a Multimesh that is a different size from the Multimesh's existing buffer.");
 
+	_update_known_aabb(p_buffer, stride);
 	RS::get_singleton()->multimesh_set_buffer(multimesh, p_buffer);
+}
+
+void MultiMesh::_update_known_aabb(const Vector<float> &p_buffer, uint32_t p_stride) {
+	static constexpr int MAX_INSTANCES = 16384;
+	aabb_known = false;
+	if (interpolated_on_server || transform_format != TRANSFORM_3D || instance_count > MAX_INSTANCES || visible_instance_count != -1 || custom_aabb != AABB() || rid_handed_out.is_set()) {
+		return;
+	}
+	if (!OS::get_singleton()->is_separate_thread_rendering_enabled() || !GLOBAL_GET_CACHED(bool, "rendering/driver/threads/multimesh_aabb_without_waiting")) {
+		return;
+	}
+	const ArrayMesh *array_mesh = Object::cast_to<ArrayMesh>(mesh.ptr());
+	if (!array_mesh) {
+		return;
+	}
+	const AABB mesh_aabb = array_mesh->get_custom_aabb() != AABB() ? array_mesh->get_custom_aabb() : array_mesh->get_aabb();
+	AABB aabb;
+	for (int i = 0; i < instance_count; i++) {
+		const float *data = p_buffer.ptr() + p_stride * i;
+		const Transform3D t(Basis(data[0], data[1], data[2], data[4], data[5], data[6], data[8], data[9], data[10]), Vector3(data[3], data[7], data[11]));
+		if (i == 0) {
+			aabb = t.xform(mesh_aabb);
+		} else {
+			aabb.merge_with(t.xform(mesh_aabb));
+		}
+	}
+	known_aabb = aabb;
+	aabb_known = true;
 }
 
 Vector<float> MultiMesh::get_buffer() const {
@@ -213,10 +244,12 @@ Vector<float> MultiMesh::get_buffer() const {
 }
 
 void MultiMesh::set_buffer_interpolated(const Vector<float> &p_buffer_curr, const Vector<float> &p_buffer_prev) {
+	aabb_known = false;
 	RS::get_singleton()->multimesh_set_buffer_interpolated(multimesh, p_buffer_curr, p_buffer_prev);
 }
 
 void MultiMesh::set_mesh(const Ref<Mesh> &p_mesh) {
+	aabb_known = aabb_known && mesh == p_mesh;
 	mesh = p_mesh;
 	if (mesh.is_valid()) {
 		RenderingServer::get_singleton()->multimesh_set_mesh(multimesh, mesh->get_rid());
@@ -231,6 +264,7 @@ Ref<Mesh> MultiMesh::get_mesh() const {
 
 void MultiMesh::set_instance_count(int p_count) {
 	ERR_FAIL_COND(p_count < 0);
+	aabb_known = aabb_known && instance_count == p_count;
 	RenderingServer::get_singleton()->multimesh_allocate_data(multimesh, p_count, RSE::MultimeshTransformFormat(transform_format), use_colors, use_custom_data);
 	instance_count = p_count;
 }
@@ -242,6 +276,7 @@ int MultiMesh::get_instance_count() const {
 void MultiMesh::set_visible_instance_count(int p_count) {
 	ERR_FAIL_COND(p_count < -1);
 	ERR_FAIL_COND(p_count > instance_count);
+	aabb_known = aabb_known && visible_instance_count == p_count;
 	RenderingServer::get_singleton()->multimesh_set_visible_instances(multimesh, p_count);
 	visible_instance_count = p_count;
 }
@@ -258,12 +293,14 @@ void MultiMesh::set_physics_interpolation_quality(PhysicsInterpolationQuality p_
 void MultiMesh::set_instance_transform(int p_instance, const Transform3D &p_transform) {
 	ERR_FAIL_INDEX_MSG(p_instance, instance_count, "Instance index out of bounds. Instance index must be less than `instance_count` and greater than or equal to zero.");
 	ERR_FAIL_COND_MSG(transform_format == TRANSFORM_2D, "Can't set Transform3D on a Multimesh configured to use Transform2D. Ensure that you have set the `transform_format` to `TRANSFORM_3D`.");
+	aabb_known = false;
 	RenderingServer::get_singleton()->multimesh_instance_set_transform(multimesh, p_instance, p_transform);
 }
 
 void MultiMesh::set_instance_transform_2d(int p_instance, const Transform2D &p_transform) {
 	ERR_FAIL_INDEX_MSG(p_instance, instance_count, "Instance index out of bounds. Instance index must be less than `instance_count` and greater than or equal to zero.");
 	ERR_FAIL_COND_MSG(transform_format == TRANSFORM_3D, "Can't set Transform2D on a Multimesh configured to use Transform3D. Ensure that you have set the `transform_format` to `TRANSFORM_2D`.");
+	aabb_known = false;
 	RenderingServer::get_singleton()->multimesh_instance_set_transform_2d(multimesh, p_instance, p_transform);
 	emit_changed();
 }
@@ -314,10 +351,13 @@ void MultiMesh::reset_instances_physics_interpolation() {
 }
 
 void MultiMesh::set_physics_interpolated(bool p_interpolated) {
+	interpolated_on_server = interpolated_on_server || p_interpolated;
+	aabb_known = aabb_known && !p_interpolated;
 	RenderingServer::get_singleton()->multimesh_set_physics_interpolated(multimesh, p_interpolated);
 }
 
 void MultiMesh::set_custom_aabb(const AABB &p_custom) {
+	aabb_known = aabb_known && custom_aabb == p_custom;
 	custom_aabb = p_custom;
 	RS::get_singleton()->multimesh_set_custom_aabb(multimesh, custom_aabb);
 	emit_changed();
@@ -328,10 +368,28 @@ AABB MultiMesh::get_custom_aabb() const {
 }
 
 AABB MultiMesh::get_aabb() const {
-	return RenderingServer::get_singleton()->multimesh_get_aabb(multimesh);
+	if (!aabb_known || rid_handed_out.is_set()) {
+		return RenderingServer::get_singleton()->multimesh_get_aabb(multimesh);
+	}
+	static const bool check = !OS::get_singleton()->get_environment("GARDEN_AABB_CHECK").is_empty();
+	if (unlikely(check)) {
+		static SafeNumeric<uint32_t> compared;
+		static SafeNumeric<uint32_t> wrong;
+		const AABB server_aabb = RenderingServer::get_singleton()->multimesh_get_aabb(multimesh);
+		const uint32_t n = compared.increment();
+		if (server_aabb != known_aabb) {
+			wrong.increment();
+			print_line(vformat("[GARDEN_AABB_CHECK] WRONG instances=%d here=%s server=%s", instance_count, String(known_aabb), String(server_aabb)));
+		}
+		if (n % 100 == 0) {
+			print_line(vformat("[GARDEN_AABB_CHECK] compared=%d wrong=%d", (int64_t)n, (int64_t)wrong.get()));
+		}
+	}
+	return known_aabb;
 }
 
 RID MultiMesh::get_rid() const {
+	rid_handed_out.set();
 	return multimesh;
 }
 
