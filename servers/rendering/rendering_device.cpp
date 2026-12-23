@@ -1073,7 +1073,51 @@ RenderingDevice::Buffer *RenderingDevice::_get_buffer_from_owner(RID p_buffer) {
 	return buffer;
 }
 
-Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data, uint32_t p_required_align) {
+bool RenderingDevice::_is_cleared_on_gpu(Span<uint8_t> p_data) const {
+	const uint64_t size = p_data.size();
+	if (clear_zeros_from_bytes == 0 || size < clear_zeros_from_bytes || size % sizeof(uint32_t) != 0) {
+		return false;
+	}
+	const uint32_t *words = reinterpret_cast<const uint32_t *>(p_data.ptr());
+	const uint64_t count = size / sizeof(uint32_t);
+	for (uint64_t start = 0; start < count; start += 1024) {
+		const uint64_t end = MIN(start + 1024, count);
+		uint32_t any = 0;
+		for (uint64_t i = start; i < end; i++) {
+			any |= words[i];
+		}
+		if (any != 0) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool RenderingDevice::_buffer_create_and_fill(Buffer *p_buffer, Span<uint8_t> p_data, const char *p_kind) {
+	static const bool log_large = !OS::get_singleton()->get_environment("GARDEN_LARGE_BUFFERS").is_empty();
+	const bool log = unlikely(log_large) && p_buffer->size >= 1024 * 1024;
+	const uint64_t start = log ? OS::get_singleton()->get_ticks_usec() : 0;
+
+	const bool clear = p_buffer->usage.has_flag(RDD::BUFFER_USAGE_TRANSFER_TO_BIT) && _is_cleared_on_gpu(p_data);
+	const uint64_t checked = log ? OS::get_singleton()->get_ticks_usec() : 0;
+	p_buffer->alloc_type = _get_buffer_alloc_type(!p_data.is_empty() && !clear, Thread::get_caller_id());
+	p_buffer->driver_id = driver->buffer_create(p_buffer->size, p_buffer->usage, p_buffer->alloc_type, frames_drawn);
+	if (!p_buffer->driver_id) {
+		return false;
+	}
+	const uint64_t created = log ? OS::get_singleton()->get_ticks_usec() : 0;
+	if (p_data.size()) {
+		_buffer_initialize(p_buffer, p_data, 32, clear);
+	}
+	if (log) {
+		const uint64_t filled = OS::get_singleton()->get_ticks_usec();
+		const Thread::ID thread = Thread::get_caller_id();
+		print_line(vformat("[GARDEN_LARGE_BUFFER] %s kb=%d cleared=%d mappable=%d check_us=%d create_us=%d fill_us=%d thread=%s", p_kind, int64_t(p_buffer->size / 1024), int64_t(clear ? 1 : 0), int64_t(p_buffer->alloc_type == RDD::MEMORY_ALLOCATION_TYPE_GPU_MAPPABLE ? 1 : 0), int64_t(checked - start), int64_t(created - checked), int64_t(filled - created), thread == render_thread_id ? "render" : (thread == Thread::get_main_id() ? "main" : "other")));
+	}
+	return true;
+}
+
+Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data, uint32_t p_required_align, bool p_clear) {
 	if (p_buffer->alloc_type == RDD::MEMORY_ALLOCATION_TYPE_GPU_MAPPABLE) {
 		// Copy directly to the buffer if available.
 		uint8_t *data_ptr = driver->buffer_map(p_buffer->driver_id);
@@ -1085,7 +1129,7 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 	} else {
 		// Otherwise, use a transfer worker.
 		uint32_t transfer_worker_offset;
-		TransferWorker *transfer_worker = _acquire_transfer_worker(p_data.size(), p_required_align, transfer_worker_offset);
+		TransferWorker *transfer_worker = _acquire_transfer_worker(p_clear ? sizeof(uint32_t) : p_data.size(), p_required_align, transfer_worker_offset);
 		p_buffer->transfer_worker_index = transfer_worker->index;
 
 		{
@@ -1094,6 +1138,12 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 		}
 		p_buffer->upload_worker_index = p_buffer->transfer_worker_index;
 		p_buffer->upload_worker_operation = p_buffer->transfer_worker_operation;
+
+		if (p_clear) {
+			driver->command_clear_buffer(transfer_worker->command_buffer, p_buffer->driver_id, 0, p_data.size());
+			_release_transfer_worker(transfer_worker);
+			return OK;
+		}
 
 		// Copy to the worker's staging buffer.
 		uint8_t *data_ptr = driver->buffer_map(transfer_worker->staging_buffer);
@@ -1873,18 +1923,11 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t> 
 		buffer.usage.set_flag(RDD::BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT);
 	}
 
-	buffer.alloc_type = _get_buffer_alloc_type(!p_data.is_empty(), Thread::get_caller_id());
-
-	buffer.driver_id = driver->buffer_create(buffer.size, buffer.usage, buffer.alloc_type, frames_drawn);
-	ERR_FAIL_COND_V(!buffer.driver_id, RID());
+	ERR_FAIL_COND_V(!_buffer_create_and_fill(&buffer, p_data, "storage"), RID());
 
 	// Storage buffers are assumed to be mutable.
 	buffer.draw_tracker = RDG::resource_tracker_create();
 	buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
-
-	if (p_data.size()) {
-		_buffer_initialize(&buffer, p_data);
-	}
 
 	buffer_memory.add(buffer.size);
 
@@ -4274,19 +4317,12 @@ RID RenderingDevice::vertex_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p
 		buffer.usage.set_flag(RDD::BUFFER_USAGE_MICROMAP_BUILD_INPUT_READ_ONLY_BIT);
 	}
 
-	buffer.alloc_type = _get_buffer_alloc_type(!p_data.is_empty(), Thread::get_caller_id());
-
-	buffer.driver_id = driver->buffer_create(buffer.size, buffer.usage, buffer.alloc_type, frames_drawn);
-	ERR_FAIL_COND_V(!buffer.driver_id, RID());
+	ERR_FAIL_COND_V(!_buffer_create_and_fill(&buffer, p_data, "vertex"), RID());
 
 	// Vertex buffers are assumed to be immutable unless they don't have initial data or they've been marked for storage explicitly.
 	if (p_data.is_empty() || p_creation_bits.has_flag(BUFFER_CREATION_AS_STORAGE_BIT) || p_creation_bits.has_flag(BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT)) {
 		buffer.draw_tracker = RDG::resource_tracker_create();
 		buffer.draw_tracker->buffer_driver_id = buffer.driver_id;
-	}
-
-	if (p_data.size()) {
-		_buffer_initialize(&buffer, p_data);
 	}
 
 	buffer_memory.add(buffer.size);
@@ -4495,19 +4531,12 @@ RID RenderingDevice::index_buffer_create(uint32_t p_index_count, IndexBufferForm
 		index_buffer.usage.set_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT);
 	}
 
-	index_buffer.alloc_type = _get_buffer_alloc_type(!p_data.is_empty(), Thread::get_caller_id());
-
-	index_buffer.driver_id = driver->buffer_create(index_buffer.size, index_buffer.usage, index_buffer.alloc_type, frames_drawn);
-	ERR_FAIL_COND_V(!index_buffer.driver_id, RID());
+	ERR_FAIL_COND_V(!_buffer_create_and_fill(&index_buffer, p_data, "index"), RID());
 
 	// Index buffers are assumed to be immutable unless they don't have initial data.
 	if (p_data.is_empty()) {
 		index_buffer.draw_tracker = RDG::resource_tracker_create();
 		index_buffer.draw_tracker->buffer_driver_id = index_buffer.driver_id;
-	}
-
-	if (p_data.size()) {
-		_buffer_initialize(&index_buffer, p_data);
 	}
 
 	buffer_memory.add(index_buffer.size);
@@ -9360,6 +9389,11 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	upload_staging_buffers.max_size = MAX(1u, upload_staging_buffers.max_size);
 	upload_staging_buffers.max_size *= 1024 * 1024;
 	upload_staging_buffers.max_size = MAX(upload_staging_buffers.max_size, upload_staging_buffers.block_size * 4);
+
+	clear_zeros_from_bytes = uint64_t(MAX(0, int(GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/clear_zeros_from_kb", PROPERTY_HINT_RANGE, "0,1048576,1,or_greater,suffix:KiB"), 0)))) * 1024;
+	if (!driver->api_trait_get(RDD::API_TRAIT_BUFFER_CLEARS_WITH_COPY_ENGINE)) {
+		clear_zeros_from_bytes = 0;
+	}
 
 	// Copy the sizes to the download staging buffers.
 	download_staging_buffers.block_size = upload_staging_buffers.block_size;

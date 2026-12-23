@@ -201,7 +201,10 @@ private:
 	RDD::MemoryAllocationType _get_buffer_alloc_type(bool p_has_initial_data, Thread::ID p_thread_id) const;
 
 	Buffer *_get_buffer_from_owner(RID p_buffer);
-	Error _buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data, uint32_t p_required_align = 32);
+	Error _buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data, uint32_t p_required_align = 32, bool p_clear = false);
+	bool _buffer_create_and_fill(Buffer *p_buffer, Span<uint8_t> p_data, const char *p_kind);
+	bool _is_cleared_on_gpu(Span<uint8_t> p_data) const;
+	uint64_t clear_zeros_from_bytes = 0;
 
 	void update_perf_report();
 	// Flag for batching descriptor sets.
