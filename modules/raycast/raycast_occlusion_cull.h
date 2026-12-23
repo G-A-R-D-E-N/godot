@@ -178,6 +178,7 @@ private:
 	bool _jitter_enabled = false;
 	int _embree_threads = 2;
 	bool _caller_helps = true;
+	bool _front_faces_only = false;
 
 	struct Prepared {
 		WorkerThreadPool::GroupID group = WorkerThreadPool::INVALID_TASK_ID;
@@ -226,6 +227,7 @@ public:
 	virtual RID buffer_get_debug_texture(RID p_buffer) override;
 
 	virtual void set_build_quality(RSE::ViewportOcclusionCullingBuildQuality p_quality) override;
+	virtual void set_front_faces_only(bool p_enable) override { _front_faces_only = p_enable; }
 
 	RaycastOcclusionCull();
 	~RaycastOcclusionCull();

@@ -244,6 +244,7 @@ public:
 	}
 
 	virtual void set_build_quality(RSE::ViewportOcclusionCullingBuildQuality p_quality) {}
+	virtual void set_front_faces_only(bool p_enable) {}
 
 	RendererSceneOcclusionCull() {
 		singleton = this;
