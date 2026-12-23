@@ -90,6 +90,8 @@ public:
 	struct FrameParams {
 		Projection view_proj;
 		Projection prev_view_proj;
+		Projection projection;
+		Transform3D cam_transform;
 		Vector3 camera_position;
 		float proj_scale_y = 1.0f;
 		float exposure = 1.0f;
@@ -113,6 +115,22 @@ public:
 		bool separate_specular = false;
 		bool clear_alpha = false;
 	};
+
+	struct PlacementGpu {
+		float rows[3][4];
+		float low_origin[3];
+		float signed_scale;
+	};
+
+	struct ViewGpu {
+		float projection[16];
+		float rotation[16];
+		float camera_high[4];
+		float camera_low[4];
+	};
+
+	static PlacementGpu make_placement(const Transform3D &p_xform);
+	static ViewGpu make_view(const Projection &p_projection, const Transform3D &p_cam_transform);
 
 private:
 	enum AtomicVariant {
@@ -152,11 +170,6 @@ private:
 		uint32_t pad0;
 		uint32_t pad1;
 		uint32_t pad2;
-	};
-
-	struct HwVisPushConstant {
-		float view_proj[16];
-		float camera_pos[4];
 	};
 
 	struct DepthExportPushConstant {
@@ -257,6 +270,7 @@ private:
 	RID material_dispatch_indirect_buffer;
 	RID resolve_frame_ubo;
 	RID classify_hiz_ubo[2];
+	RID view_ubo;
 	RID pieces_buffer;
 	RID pieces_dispatch_buffer[2];
 	RID hidden_objects_buffer;
@@ -294,6 +308,7 @@ private:
 		uint32_t placement_index;
 		uint32_t draw_flags;
 		uint32_t material_id;
+		uint32_t batch_index;
 	};
 	struct SurfaceBatchGpu {
 		uint32_t meshlet_offset;
@@ -302,13 +317,8 @@ private:
 		uint32_t placement_count;
 		uint32_t material_id;
 		uint32_t draw_flags;
-		uint32_t pad[2];
-	};
-	struct PlacementGpu {
-		float rows[3][4];
-		float scale;
-		uint32_t mirrored;
-		uint32_t pad[2];
+		uint32_t instance_row;
+		uint32_t bin;
 	};
 	struct PlacementUpload {
 		uint32_t from;
@@ -391,7 +401,6 @@ private:
 	bool _flush_placements();
 	void _coarsen_when_crowded();
 	static void _use_drawn_count(const Vector<uint8_t> &p_data);
-	static PlacementGpu _make_placement(const Transform3D &p_xform);
 	void _run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
 	void _log_telemetry(const Size2i &p_viewport_size);
 	void _reset_indirect_counters();

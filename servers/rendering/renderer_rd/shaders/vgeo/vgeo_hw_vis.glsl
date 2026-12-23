@@ -34,10 +34,9 @@ layout(set = 0, binding = 7, std430) readonly buffer MaterialTableBuffer {
 	VisbufMaterialDesc materials[];
 } material_table;
 
-layout(push_constant, std430) uniform Params {
-	mat4 view_proj;
-	vec4 camera_pos;
-} params;
+layout(set = 0, binding = 8, std140) uniform ClusterViewUBO {
+	VisbufView data;
+} cluster_view;
 
 layout(location = 0) flat out uint v_vis_payload;
 #ifndef USE_HW_ROP_OPAQUE
@@ -62,7 +61,7 @@ void main() {
 	VisbufPlacement placement = placements.items[cref.placement_index];
 	bool back_copy = raw_tri >= m.triangle_count;
 	uint tri_id = back_copy ? (raw_tri - m.triangle_count) : raw_tri;
-	bool flip_winding = back_copy != (placement.mirrored != 0u);
+	bool flip_winding = back_copy != vgeo_is_mirrored(placement);
 	if (flip_winding && corner > 0u) {
 		corner = 3u - corner;
 	}
@@ -70,12 +69,11 @@ void main() {
 	uint local_vtx = read_tri_index(m.triangle_offset + tri_id * 3u + corner);
 	ResidentVertex rv = resident_vertices.vertices[m.vertex_offset + local_vtx];
 
-	vec4 world_pos = vec4(vgeo_place(placement, vec3(rv.px, rv.py, rv.pz)), 1.0);
+	float pull = 1.0;
 	if ((cref.draw_flags & VGEO_DRAW_DEPTH_OFFSET) != 0u && cref.material_id != 0xFFFFFFFFu) {
-		float depth_off = float(material_table.materials[cref.material_id].flags >> 24u) * 0.0001;
-		world_pos.xyz = mix(world_pos.xyz, params.camera_pos.xyz, depth_off);
+		pull -= float(material_table.materials[cref.material_id].flags >> 24u) * 0.0001;
 	}
-	gl_Position = params.view_proj * world_pos;
+	gl_Position = vgeo_project_vertex(placement, cluster_view.data, vec3(rv.px, rv.py, rv.pz), pull);
 	v_vis_payload = vgeo_pack_payload32(slot, tri_id);
 #ifndef USE_HW_ROP_OPAQUE
 	v_fade_alpha = vgeo_get_fade(cref.draw_flags);

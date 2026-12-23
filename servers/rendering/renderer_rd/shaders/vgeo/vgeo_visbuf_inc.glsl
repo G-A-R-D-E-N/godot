@@ -3,6 +3,8 @@
 #define VGEO_VISBUF_TILE_SIZE 8u
 #define VGEO_VISBUF_MAX_MAT_BUCKETS 64u
 #define VGEO_VISBUF_SUBPIXEL_BITS 8
+#define VGEO_BIN_SIZE_CLASSES 4u
+#define VGEO_BIN_TRIANGLE_STEP 32u
 #define VGEO_VISBUF_SUBPIXEL_SCALE 256.0
 
 struct MeshletDesc {
@@ -22,10 +24,14 @@ struct MeshletDesc {
 
 struct VisbufPlacement {
 	vec4 rows[3];
-	float scale;
-	uint mirrored;
-	uint pad0;
-	uint pad1;
+	vec4 low_origin_scale;
+};
+
+struct VisbufView {
+	mat4 projection;
+	mat4 rotation;
+	vec4 camera_high;
+	vec4 camera_low;
 };
 
 struct VisbufSurfaceBatch {
@@ -35,8 +41,8 @@ struct VisbufSurfaceBatch {
 	uint placement_count;
 	uint material_id;
 	uint draw_flags;
-	uint pad0;
-	uint pad1;
+	uint instance_row;
+	uint bin;
 };
 
 #define VGEO_DRAW_DOUBLE_SIDED 1u
@@ -50,6 +56,39 @@ float vgeo_get_fade(uint p_draw_flags) {
 vec3 vgeo_place(VisbufPlacement p_placement, vec3 p_local) {
 	vec4 v = vec4(p_local, 1.0);
 	return vec3(dot(p_placement.rows[0], v), dot(p_placement.rows[1], v), dot(p_placement.rows[2], v));
+}
+
+float vgeo_get_scale(VisbufPlacement p_placement) {
+	return abs(p_placement.low_origin_scale.w);
+}
+
+bool vgeo_is_mirrored(VisbufPlacement p_placement) {
+	return p_placement.low_origin_scale.w < 0.0;
+}
+
+vec4 vgeo_project_vertex(VisbufPlacement p_placement, VisbufView p_view, vec3 p_local, float p_pull) {
+	precise vec3 high = vec3(p_placement.rows[0].w, p_placement.rows[1].w, p_placement.rows[2].w);
+	precise vec3 sum = high + p_view.camera_high.xyz;
+	precise vec3 part = sum - high;
+	precise vec3 rest = sum - part;
+	precise vec3 lost_high = high - rest;
+	precise vec3 lost_camera = p_view.camera_high.xyz - part;
+	precise vec3 lost = lost_high + lost_camera;
+	precise vec3 low = p_placement.low_origin_scale.xyz + p_view.camera_low.xyz;
+	precise vec3 small = lost + low;
+	precise vec3 origin = sum + small;
+
+	vec3 rx = p_view.rotation[0].xyz;
+	vec3 ry = p_view.rotation[1].xyz;
+	vec3 rz = p_view.rotation[2].xyz;
+	precise vec3 cx = rx * p_placement.rows[0].x + ry * p_placement.rows[1].x + rz * p_placement.rows[2].x;
+	precise vec3 cy = rx * p_placement.rows[0].y + ry * p_placement.rows[1].y + rz * p_placement.rows[2].y;
+	precise vec3 cz = rx * p_placement.rows[0].z + ry * p_placement.rows[1].z + rz * p_placement.rows[2].z;
+	precise vec3 co = rx * origin.x + ry * origin.y + rz * origin.z;
+	precise vec3 seen = cx * p_local.x + cy * p_local.y + cz * p_local.z + co;
+	precise vec3 pulled = seen * p_pull;
+	precise vec4 clip = p_view.projection[0] * pulled.x + p_view.projection[1] * pulled.y + p_view.projection[2] * pulled.z + p_view.projection[3];
+	return clip;
 }
 
 struct ResidentVertex {
@@ -68,6 +107,14 @@ struct VisbufClusterRef {
 	uint placement_index;
 	uint draw_flags;
 	uint material_id;
+	uint batch_index;
+};
+
+struct VisbufSortedCluster {
+	uint meshlet_index;
+	uint placement_index;
+	uint instance_row;
+	uint draw_flags;
 };
 
 struct HwIndirectDrawCmd {

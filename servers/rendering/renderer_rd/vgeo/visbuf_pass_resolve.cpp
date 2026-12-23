@@ -416,7 +416,9 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	const Projection prev_proj = prev_corr * p_render_data->scene_data->prev_cam_projection;
 	frame.view_proj = cam_proj * Projection(p_render_data->scene_data->cam_transform.affine_inverse());
 	frame.prev_view_proj = prev_proj * Projection(p_render_data->scene_data->prev_cam_transform.affine_inverse());
-	frame.camera_position = p_render_data->scene_data->cam_transform.origin;
+	frame.projection = cam_proj;
+	frame.cam_transform = p_render_data->scene_data->cam_transform;
+	frame.camera_position = frame.cam_transform.origin;
 	frame.proj_scale_y = float(internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
 	frame.exposure = 1.0f;
 	frame.viewport_size = internal_size;
@@ -447,6 +449,9 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	const RenderSceneDataRD::AmbientState &amb = p_render_data->scene_data->get_current_ambient();
 	const float exp_norm = p_render_data->scene_data->get_current_exposure_normalization();
 	frame.sun_color.a = CLAMP(float(amb.color.x + amb.color.y + amb.color.z) * (1.0f / 3.0f) * MAX(amb.sky_energy, 0.25f) * exp_norm, 0.02f, 2.0f);
+
+	const ViewGpu view = make_view(frame.projection, frame.cam_transform);
+	rd->buffer_update(singleton->view_ubo, 0, sizeof(view), &view);
 
 	rd->draw_command_begin_label("VGeo VisBuf Live Depth");
 	RENDER_TIMESTAMP("VisBuf Classify");

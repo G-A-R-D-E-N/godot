@@ -215,7 +215,7 @@ void main() {
 				read_tri_index(base + 0u),
 				read_tri_index(base + 1u),
 				read_tri_index(base + 2u));
-		if (placement.mirrored != 0u) {
+		if (vgeo_is_mirrored(placement)) {
 			idx = idx.xzy;
 		}
 		rasterize_triangle(idx, slot, tri, double_sided, fade_alpha);

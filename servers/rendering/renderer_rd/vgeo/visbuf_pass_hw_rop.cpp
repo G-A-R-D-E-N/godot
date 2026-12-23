@@ -30,6 +30,7 @@
 
 #include "visbuf_pass.h"
 
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 
@@ -81,9 +82,9 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	const int active = _active_variant();
 	const RID vis_tex_a = hw_rop ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32);
 	const RID vis_tex_b = (hw_rop || use_int64_atomics) ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32);
-	const RID hw_keys[8] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, vis_tex_a, vis_tex_b, p_inputs.material_table_buffer };
+	const RID hw_keys[9] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, vis_tex_a, vis_tex_b, p_inputs.material_table_buffer, view_ubo };
 	RID uniform_set = cached_hw_set.set;
-	if (!cached_hw_set.matches(hw_keys, 8, rd)) {
+	if (!cached_hw_set.matches(hw_keys, 9, rd)) {
 		RID shader = hw_vis_shader.version_get_shader(hw_vis_version, active);
 		RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_inputs.visible_clusters_buffer);
 		RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_inputs.meshlet_desc_buffer);
@@ -91,25 +92,19 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 		RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.resident_vertex_buffer);
 		RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.packed_triangles_buffer);
 		RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
+		RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, view_ubo);
 		if (hw_rop) {
-			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u7);
+			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u7, u8);
 		} else if (use_int64_atomics) {
 			RD::Uniform u5(RD::UNIFORM_TYPE_IMAGE, 5, vis_tex_a);
-			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u7);
+			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u7, u8);
 		} else {
 			RD::Uniform u5(RD::UNIFORM_TYPE_IMAGE, 5, vis_tex_a);
 			RD::Uniform u6(RD::UNIFORM_TYPE_IMAGE, 6, vis_tex_b);
-			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7);
+			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8);
 		}
-		cached_hw_set.store(uniform_set, hw_keys, 8);
+		cached_hw_set.store(uniform_set, hw_keys, 9);
 	}
-
-	HwVisPushConstant pc = {};
-	_store_projection(p_frame.view_proj, pc.view_proj);
-	pc.camera_pos[0] = float(p_frame.camera_position.x);
-	pc.camera_pos[1] = float(p_frame.camera_position.y);
-	pc.camera_pos[2] = float(p_frame.camera_position.z);
-	pc.camera_pos[3] = 0.0f;
 
 	RD::FramebufferFormatID fb_fmt = rd->framebuffer_get_format(target_fb);
 	RID pipeline = hw_vis_pipelines[active].get_render_pipeline(RD::INVALID_ID, fb_fmt);
@@ -120,9 +115,9 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	if (hw_rop) {
 		opaque_pipeline = hw_vis_opaque_pipeline.get_render_pipeline(RD::INVALID_ID, fb_fmt);
 		ERR_FAIL_COND_V(opaque_pipeline.is_null(), false);
-		const RID op_keys[6] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer };
+		const RID op_keys[7] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer, view_ubo };
 		opaque_us = cached_hw_opaque_set.set;
-		if (!cached_hw_opaque_set.matches(op_keys, 6, rd)) {
+		if (!cached_hw_opaque_set.matches(op_keys, 7, rd)) {
 			RID op_shader = hw_vis_shader.version_get_shader(hw_vis_version, ATOMIC_VARIANT_MAX);
 			RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_inputs.visible_clusters_buffer);
 			RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_inputs.meshlet_desc_buffer);
@@ -130,8 +125,9 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 			RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.resident_vertex_buffer);
 			RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.packed_triangles_buffer);
 			RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
-			opaque_us = usc->get_cache(op_shader, 0, u0, u1, u2, u3, u4, u7);
-			cached_hw_opaque_set.store(opaque_us, op_keys, 6);
+			RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, view_ubo);
+			opaque_us = usc->get_cache(op_shader, 0, u0, u1, u2, u3, u4, u7, u8);
+			cached_hw_opaque_set.store(opaque_us, op_keys, 7);
 		}
 	}
 
@@ -156,7 +152,6 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 		if (p_us1.is_valid()) {
 			rd->draw_list_bind_uniform_set(dl, p_us1, 1);
 		}
-		rd->draw_list_set_push_constant(dl, &pc, sizeof(pc));
 		if (indirect_cnt) {
 			rd->draw_list_draw_indirect_count(dl, false, p_draw_buf, first_draw, hw_draw_count_buffer, p_count_off, p_inputs.visible_cluster_count, HW_DRAW_STRIDE);
 		} else {
@@ -218,22 +213,41 @@ void VisbufPass::export_depth(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_
 	telemetry_depth_exports++;
 }
 
-VisbufPass::PlacementGpu VisbufPass::_make_placement(const Transform3D &p_xform) {
+static void _split_vector(const Vector3 &p_vector, float *r_high, float *r_low, uint32_t p_high_stride) {
+	for (int axis = 0; axis < 3; axis++) {
+#ifdef REAL_T_IS_DOUBLE
+		MaterialStorage::split_double(p_vector[axis], &r_high[axis * p_high_stride], &r_low[axis]);
+#else
+		r_high[axis * p_high_stride] = p_vector[axis];
+		r_low[axis] = 0.0f;
+#endif
+	}
+}
+
+VisbufPass::PlacementGpu VisbufPass::make_placement(const Transform3D &p_xform) {
 	PlacementGpu placement = {};
 	for (int row = 0; row < 3; row++) {
 		for (int column = 0; column < 3; column++) {
 			placement.rows[row][column] = p_xform.basis.rows[row][column];
 		}
-		placement.rows[row][3] = p_xform.origin[row];
 	}
+	_split_vector(p_xform.origin, &placement.rows[0][3], placement.low_origin, 4);
 	const Basis squared = p_xform.basis.transposed() * p_xform.basis;
 	real_t largest = 0.0;
 	for (int row = 0; row < 3; row++) {
 		largest = MAX(largest, squared.rows[row].abs().dot(Vector3(1, 1, 1)));
 	}
-	placement.scale = MAX(float(Math::sqrt(largest)), 1e-4f);
-	placement.mirrored = p_xform.basis.determinant() < 0.0 ? 1u : 0u;
+	const float scale = MAX(float(Math::sqrt(largest)), 1e-4f);
+	placement.signed_scale = p_xform.basis.determinant() < 0.0 ? -scale : scale;
 	return placement;
+}
+
+VisbufPass::ViewGpu VisbufPass::make_view(const Projection &p_projection, const Transform3D &p_cam_transform) {
+	ViewGpu view = {};
+	_store_projection(p_projection, view.projection);
+	_store_projection(Projection(Transform3D(p_cam_transform.affine_inverse().basis, Vector3())), view.rotation);
+	_split_vector(-p_cam_transform.origin, view.camera_high, view.camera_low, 1);
+	return view;
 }
 
 void VisbufPass::release_placements(Placements &r_placements) {
@@ -283,13 +297,13 @@ bool VisbufPass::_update_placements(Placements &r_placements, const Transform3D 
 	const uint32_t first = data.size();
 	data.resize(first + count);
 	if (!xforms) {
-		data[first] = _make_placement(p_xform);
+		data[first] = make_placement(p_xform);
 		return true;
 	}
 	for (uint32_t i = 0; i < count; i++) {
 		const float *d = xforms + i * stride;
 		const Transform3D local(Basis(d[0], d[1], d[2], d[4], d[5], d[6], d[8], d[9], d[10]), Vector3(d[3], d[7], d[11]));
-		data[first + i] = _make_placement(p_xform * local);
+		data[first + i] = make_placement(p_xform * local);
 	}
 	return true;
 }

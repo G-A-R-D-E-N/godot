@@ -238,7 +238,7 @@ void main() {
 	MeshletDesc meshlet = meshlet_descs.meshlets[cref.meshlet_index];
 	VisbufPlacement placement = placements.items[cref.placement_index];
 	vec3 center = vgeo_place(placement, meshlet.bound_sphere.xyz);
-	float radius = meshlet.bound_sphere.w * placement.scale;
+	float radius = meshlet.bound_sphere.w * vgeo_get_scale(placement);
 	if (vgeo_is_hidden(center, radius)) {
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_hidden, 1u);
@@ -260,15 +260,16 @@ void vgeo_test_cluster(VisbufClusterRef p_cref) {
 			return;
 		}
 	} else {
-		float error_px = vgeo_project_lod_error(vgeo_place(placement, meshlet.lod_bounds.xyz), meshlet.lod_bounds.w * placement.scale, meshlet.lod_error * placement.scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
-		float parent_error_px = vgeo_project_lod_error(vgeo_place(placement, meshlet.parent_lod_bounds.xyz), meshlet.parent_lod_bounds.w * placement.scale, meshlet.parent_error * placement.scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
+		float scale = vgeo_get_scale(placement);
+		float error_px = vgeo_project_lod_error(vgeo_place(placement, meshlet.lod_bounds.xyz), meshlet.lod_bounds.w * scale, meshlet.lod_error * scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
+		float parent_error_px = vgeo_project_lod_error(vgeo_place(placement, meshlet.parent_lod_bounds.xyz), meshlet.parent_lod_bounds.w * scale, meshlet.parent_error * scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
 		if (error_px > max_error_px || parent_error_px <= max_error_px) {
 			return;
 		}
 	}
 
 	vec3 center = vgeo_place(placement, meshlet.bound_sphere.xyz);
-	float radius = meshlet.bound_sphere.w * placement.scale;
+	float radius = meshlet.bound_sphere.w * vgeo_get_scale(placement);
 	if (!vgeo_sphere_in_frustum(center, radius * 1.25 + 1.0)) {
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_out_of_view, 1u);
@@ -334,7 +335,7 @@ void vgeo_test_object(uint p_batch, uint p_placement) {
 	uint look = vgeo_get_look();
 	vec4 sphere = meshlet_descs.meshlets[batch.meshlet_offset].surface_sphere;
 	vec3 center = vgeo_place(placement, sphere.xyz);
-	float radius = sphere.w * placement.scale;
+	float radius = sphere.w * vgeo_get_scale(placement);
 	if (look == 0u) {
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_objects, 1u);
@@ -364,16 +365,16 @@ void vgeo_test_object(uint p_batch, uint p_placement) {
 	}
 
 	float nearest = length(center - params.camera_pos.xyz) - radius;
-	float min_parent_error = max(params.camera_pos.w * nearest * 0.999 / (params.viewport_and_thresh.w * max(placement.scale, 1e-6)), 0.0);
+	float min_parent_error = max(params.camera_pos.w * nearest * 0.999 / (params.viewport_and_thresh.w * max(vgeo_get_scale(placement), 1e-6)), 0.0);
 	uint cluster_count = min_parent_error > 0.0 ? vgeo_count_near_enough(batch, min_parent_error) : batch.meshlet_count;
-	VisbufClusterRef cref = VisbufClusterRef(batch.meshlet_offset, p_placement, batch.draw_flags, batch.material_id);
+	VisbufClusterRef cref = VisbufClusterRef(batch.meshlet_offset, p_placement, batch.draw_flags, batch.material_id, p_batch);
 	if (cluster_count > INLINE_CLUSTERS) {
 		uint piece_count = (cluster_count + 63u) / 64u;
 		uint first = atomicAdd(counters.pieces[look], piece_count);
 		bool fits = first + piece_count <= params.max_pieces;
 		for (uint i = 0u; i < piece_count && first + i < params.max_pieces; i++) {
 			uint count = fits ? min(cluster_count - i * 64u, 64u) : 0u;
-			pieces.items[look * params.max_pieces + first + i] = VisbufClusterRef(batch.meshlet_offset + i * 64u, p_placement, batch.draw_flags | (count << 24u), batch.material_id);
+			pieces.items[look * params.max_pieces + first + i] = VisbufClusterRef(batch.meshlet_offset + i * 64u, p_placement, batch.draw_flags | (count << 24u), batch.material_id, p_batch);
 		}
 		if (fits) {
 			uint rows = (first + piece_count + 63u) / 64u - (first + 63u) / 64u;

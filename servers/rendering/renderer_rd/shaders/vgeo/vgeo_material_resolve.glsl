@@ -663,7 +663,7 @@ void main() {
 			float m3_det = determinant(m3);
 			bool non_uniform = (abs(c0_sq - c1_sq) + abs(c0_sq - c2_sq)) > (c0_sq * 1e-3);
 			mat3 nrm_mat = (non_uniform && abs(m3_det) > 1e-12) ? transpose(inverse(m3)) : m3;
-			float inv_scale = 1.0 / max(placement.scale, 1e-4);
+			float inv_scale = 1.0 / max(vgeo_get_scale(placement), 1e-4);
 			vec3 ln0 = vgeo_unpack_oct_snorm16(v0.normal_oct);
 			vec3 ln1 = vgeo_unpack_oct_snorm16(v1.normal_oct);
 			vec3 ln2 = vgeo_unpack_oct_snorm16(v2.normal_oct);
