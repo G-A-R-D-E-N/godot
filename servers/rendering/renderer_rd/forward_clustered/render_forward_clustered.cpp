@@ -2751,15 +2751,18 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		using_sss = false;
 	}
 
+	bool sss_radius_ready = false;
+	if (scene_state.used_sss_radius && !using_separate_specular && rb_data.is_valid() && !is_reflection_probe && !p_render_data->transparent_bg && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED) {
+		scene_shader.enable_sss_radius_shader_group(p_render_data->scene_data->view_count > 1);
+		global_pipeline_data_required.use_sss_radius = true;
+		sss_radius_ready = _are_sss_radius_pipelines_ready(rb_data.ptr());
+	}
+
 	if ((using_sss || ce_needs_separate_specular) && !using_separate_specular) {
 		using_separate_specular = true;
 		color_pass_flags |= COLOR_PASS_FLAG_SEPARATE_SPECULAR;
-		if (using_sss && scene_state.used_sss_radius) {
-			scene_shader.enable_sss_radius_shader_group(p_render_data->scene_data->view_count > 1);
-			global_pipeline_data_required.use_sss_radius = true;
-			if (_are_sss_radius_pipelines_ready(rb_data.ptr())) {
-				color_pass_flags |= COLOR_PASS_FLAG_SSS_RADIUS;
-			}
+		if (using_sss && sss_radius_ready) {
+			color_pass_flags |= COLOR_PASS_FLAG_SSS_RADIUS;
 		}
 		color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
 	}
