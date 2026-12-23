@@ -35,7 +35,8 @@ namespace Godot
             var name = new StringName(text);
             if (SharedNames.IsSecondUse(hash))
             {
-                name._sharedText = text;
+                string native = name.ToString();
+                name._sharedText = native == text ? text : native;
                 SharedNames.Keep(text, hash, name);
             }
             return name;

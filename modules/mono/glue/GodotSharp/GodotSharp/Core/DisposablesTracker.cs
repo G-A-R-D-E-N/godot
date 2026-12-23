@@ -72,24 +72,32 @@ namespace Godot
             DisposeGodotObjects(godotObjects);
             DrainShutdownRegistrations();
 
-            foreach (IDisposable self in LivingDisposables())
+            ReleasingShared = true;
+            try
             {
-                try
+                foreach (IDisposable self in LivingDisposables())
                 {
-                    ShutdownDisposalDepth++;
                     try
                     {
-                        self.Dispose();
+                        ShutdownDisposalDepth++;
+                        try
+                        {
+                            self.Dispose();
+                        }
+                        finally
+                        {
+                            ShutdownDisposalDepth--;
+                        }
                     }
-                    finally
+                    catch (Exception e)
                     {
-                        ShutdownDisposalDepth--;
+                        ExceptionUtils.LogException(e);
                     }
                 }
-                catch (Exception e)
-                {
-                    ExceptionUtils.LogException(e);
-                }
+            }
+            finally
+            {
+                ReleasingShared = false;
             }
 
             DrainShutdownRegistrations();
@@ -110,7 +118,9 @@ namespace Godot
         [ThreadStatic] private static List<WeakReference<GodotObject>>? PendingFinalizerKeys;
         [ThreadStatic] private static int ShutdownDisposalDepth;
 
-        internal static bool DisposingForShutdown => ShutdownDisposalDepth > 0;
+        [ThreadStatic] private static bool ReleasingShared;
+
+        internal static bool DisposingForShutdown => ReleasingShared;
 
         private static List<GodotObject> BeginFinalizerShutdown(out HashSet<WeakReference<GodotObject>> seen)
         {

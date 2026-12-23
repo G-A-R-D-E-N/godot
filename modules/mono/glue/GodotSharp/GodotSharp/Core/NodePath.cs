@@ -65,6 +65,7 @@ namespace Godot
             var path = new NodePath(text);
             if (paths.IsSecondUse(hash))
             {
+                _ = path.GetHashCode();
                 path._sharedText = text;
                 paths.Keep(text, hash, path);
             }
