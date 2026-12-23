@@ -268,6 +268,28 @@ public:
 		ATTACHMENT_OPERATION_IGNORE,
 	};
 
+	struct EncodedDraws {
+		static constexpr uint32_t RECENT = 64;
+		LocalVector<uint8_t> data;
+		LocalVector<ResourceTracker *> trackers;
+		LocalVector<ResourceUsage> usages;
+		BitField<RDD::PipelineStageBits> stages = {};
+		uint32_t recent[RECENT] = {};
+
+		void clear() {
+			data.clear();
+			trackers.clear();
+			usages.clear();
+			stages.clear();
+			memset(recent, 0, sizeof(recent));
+		}
+	};
+	struct EncodedCheck {
+		uint32_t data_from = 0;
+		uint32_t trackers_from = 0;
+		BitField<RDD::PipelineStageBits> stages = {};
+	};
+
 private:
 	struct InstructionList {
 		LocalVector<uint8_t> data;
@@ -942,6 +964,8 @@ private:
 	int32_t _add_to_write_list(int32_t p_command_index, Rect2i p_subresources, int32_t p_list_index, bool p_partial_coverage);
 	RecordedCommand *_allocate_command(uint32_t p_command_size, int32_t &r_command_index);
 	DrawListInstruction *_allocate_draw_list_instruction(uint32_t p_instruction_size);
+	template <typename T>
+	static T *_encode_instruction(EncodedDraws &r_draws, DrawListInstruction::Type p_type, uint32_t p_extra_bytes = 0);
 	ComputeListInstruction *_allocate_compute_list_instruction(uint32_t p_instruction_size);
 	void _check_discardable_attachment_dependency(ResourceTracker *p_resource_tracker, int32_t p_previous_command_index, int32_t p_command_index);
 	RaytracingListInstruction *_allocate_raytracing_list_instruction(uint32_t p_instruction_size);
@@ -1041,6 +1065,18 @@ public:
 	void add_draw_list_set_scissor(Rect2i p_rect);
 	void add_draw_list_set_viewport(Rect2i p_rect);
 	void add_draw_list_uniform_set_prepare_for_use(RDD::ShaderID p_shader, RDD::UniformSetID p_uniform_set, uint32_t set_index);
+	static uint32_t encoded_size(const EncodedDraws &p_draws);
+	static void encode_bind_vertex_buffers(EncodedDraws &r_draws, Span<RDD::BufferID> p_buffers, Span<uint64_t> p_offsets);
+	static void encode_bind_index_buffer(EncodedDraws &r_draws, RDD::BufferID p_buffer, RDD::IndexBufferFormat p_format, uint32_t p_offset);
+	static void encode_bind_pipeline(EncodedDraws &r_draws, RDD::PipelineID p_pipeline, BitField<RDD::PipelineStageBits> p_stages);
+	static void encode_bind_uniform_set(EncodedDraws &r_draws, RDD::ShaderID p_shader, RDD::UniformSetID p_uniform_set, uint32_t p_set_index);
+	static void encode_push_and_draw_indexed(EncodedDraws &r_draws, RDD::ShaderID p_shader, const void *p_data, uint32_t p_data_size, uint32_t p_index_count, uint32_t p_instance_count);
+	static void encode_usage(EncodedDraws &r_draws, ResourceTracker *p_tracker, ResourceUsage p_usage);
+	void add_draw_list_encoded_usages(const EncodedDraws &p_draws);
+	void add_draw_list_encoded(const EncodedDraws &p_draws, uint32_t p_from, uint32_t p_to);
+	EncodedCheck begin_encoded_check(uint32_t p_bytes);
+	uint32_t end_encoded_check(const EncodedDraws &p_draws, uint32_t p_from, uint32_t p_to, const EncodedCheck &p_check) const;
+	uint32_t check_encoded_usages(const EncodedDraws &p_draws) const;
 	void add_draw_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage);
 	void add_draw_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages);
 	void add_draw_list_end();

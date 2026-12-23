@@ -212,6 +212,7 @@ private:
 	bool driver_honors_pipeline_barriers = true;
 	uint32_t driver_max_bound_uniform_sets = MAX_UNIFORM_SETS;
 	uint64_t driver_shader_change_invalidation = 0;
+	std::atomic<uint64_t> draw_resource_changes = { 1 };
 	// When true, the final draw call that copies our offscreen result into the Swapchain is put into its
 	// own cmd buffer, so that the whole rendering can start early instead of having to wait for the
 	// swapchain semaphore to be signaled (which causes bubbles).
@@ -849,6 +850,7 @@ private:
 		Vector<uint64_t> transfer_worker_operations;
 		HashSet<RID> untracked_buffers;
 		bool has_dynamic_buffers = false;
+		bool transfer_pending = false;
 	};
 
 	RID_Owner<VertexArray, true> vertex_array_owner;
@@ -1661,6 +1663,34 @@ public:
 	};
 
 	void draw_list_submit_fast_batch(DrawListID p_list, const FastDrawItem *p_items, uint32_t p_count, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size);
+
+	struct FastDrawRun {
+		uint32_t first = 0;
+		uint32_t count = 0;
+		uint32_t data_from = 0;
+		uint32_t data_to = 0;
+		uint32_t index_count = 0;
+		uint32_t vertex_count = 0;
+		RID xforms_uniform_set;
+		RID material_uniform_set;
+	};
+	struct FastDrawEncoding {
+		uint64_t resource_changes = 0;
+		LocalVector<FastDrawRun> runs;
+		RDG::EncodedDraws draws;
+	};
+	bool can_encode_fast_draws() const;
+	void encode_fast_draws_begin(FastDrawEncoding &r_encoding) const;
+	void encode_fast_draws(const FastDrawItem *p_items, uint32_t p_from, uint32_t p_to, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size, FastDrawEncoding &r_encoding);
+	bool draw_list_use_encoding(const FastDrawEncoding &p_encoding, bool p_check_only = false);
+	uint32_t draw_list_submit_fast_run(DrawListID p_list, const FastDrawItem *p_items, const FastDrawEncoding &p_encoding, uint32_t p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size);
+	uint32_t draw_list_check_fast_run(DrawListID p_list, const FastDrawItem *p_items, const FastDrawEncoding &p_encoding, uint32_t p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size);
+	uint32_t draw_list_check_encoding(const FastDrawEncoding &p_encoding) const;
+
+private:
+	void _set_fast_run_state(const FastDrawItem &p_last, const FastDrawRun &p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index);
+
+public:
 
 	bool draw_list_try_bind_uniform_set(DrawListID p_list, RID p_uniform_set, uint32_t p_index);
 	void draw_list_bind_vertex_array(DrawListID p_list, RID p_vertex_array);

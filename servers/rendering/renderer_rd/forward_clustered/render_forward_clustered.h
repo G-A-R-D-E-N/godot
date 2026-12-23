@@ -605,6 +605,7 @@ private:
 	struct PreparedList {
 		static constexpr uint32_t CHUNK_ELEMENTS = 128;
 		static constexpr uint32_t MAX_CHUNKS = 128;
+		static constexpr uint32_t PUSH_SIZE = sizeof(RD::FastDrawItem::push_data);
 		enum ChunkState : uint32_t {
 			CHUNK_FREE,
 			CHUNK_WORKER,
@@ -619,6 +620,7 @@ private:
 			uint32_t slow_count = 0;
 			bool uses_time = false;
 			uint8_t slow[CHUNK_ELEMENTS] = {};
+			RD::FastDrawEncoding encoding;
 		};
 		struct Params {
 			PassMode pass_mode = PASS_MODE_MAX;
@@ -663,7 +665,8 @@ private:
 		uint32_t indirect_generation = 0;
 		bool multimesh_motion_vectors = false;
 		bool emulate_point_size = false;
-		bool checking = false;
+		bool encode = false;
+		int checking = 0;
 		bool comparing = false;
 		uint32_t compare_expected = 0;
 		uint32_t compare_matched = 0;
@@ -687,6 +690,9 @@ private:
 		uint64_t stat_wrong = 0;
 		uint64_t stat_submit_usec = 0;
 		uint64_t stat_slow_usec = 0;
+		uint64_t stat_copied = 0;
+		uint64_t stat_runs = 0;
+		uint64_t stat_outdated = 0;
 
 		void learn(uint64_t p_shader_generation, uint32_t p_hash, RID p_pipeline) {
 			learned.push_back({ { p_shader_generation, p_hash }, p_pipeline });
@@ -699,7 +705,9 @@ private:
 		PREPARED_PASS_MAX,
 	};
 	PreparedList prepared_lists[PREPARED_PASS_MAX];
-	WorkerThreadPool::TaskID prepared_task = WorkerThreadPool::INVALID_TASK_ID;
+	static constexpr uint32_t MAX_PREPARED_TASKS = 4;
+	WorkerThreadPool::TaskID prepared_tasks[MAX_PREPARED_TASKS] = {};
+	uint32_t prepared_task_count = 0;
 	uint64_t prepared_log_usec = 0;
 	uint64_t prepared_frames = 0;
 	uint64_t instance_count_changes = 0;

@@ -218,6 +218,16 @@ void RenderForwardClustered::_prepare_chunk(PreparedList &p_list, uint32_t p_chu
 	chunk.count = count;
 	chunk.slow_count = slow_count;
 	chunk.uses_time = uses_time;
+	if (p_list.encode) {
+		RD *rd = RD::get_singleton();
+		rd->encode_fast_draws_begin(chunk.encoding);
+		uint32_t next = 0;
+		for (uint32_t s = 0; s < slow_count; s++) {
+			rd->encode_fast_draws(items, next, chunk.slow[s], TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, PreparedList::PUSH_SIZE, chunk.encoding);
+			next = chunk.slow[s] + 1u;
+		}
+		rd->encode_fast_draws(items, next, count, TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, PreparedList::PUSH_SIZE, chunk.encoding);
+	}
 }
 
 void RenderForwardClustered::_run_prepared_lists(void *p_self) {
@@ -236,14 +246,15 @@ void RenderForwardClustered::_run_prepared_lists(void *p_self) {
 void RenderForwardClustered::_start_prepared_lists() {
 	static constexpr uint32_t MIN_ELEMENTS = 256;
 	static constexpr uint32_t MAX_PIPELINES = 16384;
-	static const bool checking = !OS::get_singleton()->get_environment("GARDEN_PREPARE_CHECK").is_empty();
+	static const int checking = OS::get_singleton()->get_environment("GARDEN_PREPARE_CHECK").to_int();
 	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
 	const bool draw_with_ubershader = unlikely(live_switches) && int(ProjectSettings::get_singleton()->get_setting("garden_test/draw_with_ubershader", 0)) != 0;
 	const RenderList &opaque = render_list[RENDER_LIST_OPAQUE];
 	const RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	const bool encode = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/encode_lists_on_worker") && RD::get_singleton()->can_encode_fast_draws();
 	bool any = false;
 
-	ERR_FAIL_COND(prepared_task != WorkerThreadPool::INVALID_TASK_ID);
+	ERR_FAIL_COND(prepared_task_count != 0);
 	for (PreparedList &list : prepared_lists) {
 		if (list.specialization_changes != scene_shader.default_specialization_changes || list.pipelines.size() > MAX_PIPELINES) {
 			list.pipelines.clear();
@@ -263,6 +274,7 @@ void RenderForwardClustered::_start_prepared_lists() {
 		list.indirect_generation = mesh_storage->get_indirect_draw_generation();
 		list.emulate_point_size = scene_shader.emulate_point_size;
 		list.instance_count_changes = instance_count_changes;
+		list.encode = encode;
 		list.checking = checking;
 		list.comparing = false;
 		list.cancelled.store(false, std::memory_order_relaxed);
@@ -285,19 +297,24 @@ void RenderForwardClustered::_start_prepared_lists() {
 		any = true;
 	}
 	if (any) {
-		prepared_task = WorkerThreadPool::get_singleton()->add_native_task(&_run_prepared_lists, this, true);
+		prepared_task_count = CLAMP(GLOBAL_GET_CACHED(int, "rendering/limits/forward_renderer/prepare_lists_tasks"), 1, int(MAX_PREPARED_TASKS));
+		for (uint32_t i = 0; i < prepared_task_count; i++) {
+			prepared_tasks[i] = WorkerThreadPool::get_singleton()->add_native_task(&_run_prepared_lists, this, true);
+		}
 	}
 }
 
 void RenderForwardClustered::_finish_prepared_lists(bool p_cancel) {
-	if (prepared_task != WorkerThreadPool::INVALID_TASK_ID) {
+	if (prepared_task_count > 0) {
 		if (p_cancel) {
 			for (PreparedList &list : prepared_lists) {
 				list.cancelled.store(true, std::memory_order_relaxed);
 			}
 		}
-		WorkerThreadPool::get_singleton()->wait_for_task_completion_or_run_inline(prepared_task);
-		prepared_task = WorkerThreadPool::INVALID_TASK_ID;
+		for (uint32_t i = 0; i < prepared_task_count; i++) {
+			WorkerThreadPool::get_singleton()->wait_for_task_completion_or_run_inline(prepared_tasks[i]);
+		}
+		prepared_task_count = 0;
 	}
 	if (!p_cancel) {
 		return;
@@ -315,10 +332,10 @@ void RenderForwardClustered::_finish_prepared_lists(bool p_cancel) {
 		if (now - prepared_log_usec > 1000000u) {
 			const double per_frame = 1.0 / double(prepared_frames);
 			for (PreparedList &list : prepared_lists) {
-				print_line(vformat("[GARDEN_PREPARED] pass=%d frames=%d ready=%.1f taken=%.1f late=%.2f items=%.0f slow=%.0f other_pass=%d submit_us=%.0f slow_us=%.0f pipelines=%d checked=%d wrong=%d",
+				print_line(vformat("[GARDEN_PREPARED] pass=%d frames=%d ready=%.1f taken=%.1f late=%.2f items=%.0f slow=%.0f other_pass=%d submit_us=%.0f slow_us=%.0f copied=%.0f runs=%.1f outdated=%d pipelines=%d checked=%d wrong=%d",
 						int(list.last_params.pass_mode), (int64_t)prepared_frames, list.stat_ready * per_frame, list.stat_taken * per_frame, list.stat_late * per_frame, list.stat_items * per_frame, list.stat_slow * per_frame, (int64_t)list.stat_wrong_params,
-						list.stat_submit_usec * per_frame, list.stat_slow_usec * per_frame, (int64_t)list.pipelines.size(), (int64_t)list.stat_checked, (int64_t)list.stat_wrong));
-				list.stat_ready = list.stat_taken = list.stat_late = list.stat_items = list.stat_slow = list.stat_wrong_params = list.stat_submit_usec = list.stat_slow_usec = 0;
+						list.stat_submit_usec * per_frame, list.stat_slow_usec * per_frame, list.stat_copied * per_frame, list.stat_runs * per_frame, (int64_t)list.stat_outdated, (int64_t)list.pipelines.size(), (int64_t)list.stat_checked, (int64_t)list.stat_wrong));
+				list.stat_ready = list.stat_taken = list.stat_late = list.stat_items = list.stat_slow = list.stat_wrong_params = list.stat_submit_usec = list.stat_slow_usec = list.stat_copied = list.stat_runs = list.stat_outdated = 0;
 			}
 			prepared_log_usec = now;
 			prepared_frames = 0;
@@ -351,7 +368,7 @@ bool RenderForwardClustered::_render_prepared_list(RD::DrawListID p_draw_list, R
 		list.cancelled.store(true, std::memory_order_relaxed);
 		return false;
 	}
-	if (unlikely(list.checking)) {
+	if (unlikely(list.checking == 1)) {
 		_finish_prepared_lists(false);
 		list.comparing = true;
 		list.compare_expected = 0;
@@ -369,8 +386,8 @@ bool RenderForwardClustered::_render_prepared_list(RD::DrawListID p_draw_list, R
 	rd->draw_list_bind_uniform_set(p_draw_list, scene_shader.default_vec4_xform_uniform_set, TRANSFORMS_UNIFORM_SET);
 
 	static const bool log = !OS::get_singleton()->get_environment("OPENCW_RCPU_SPLIT").is_empty();
-	static constexpr uint32_t PUSH_SIZE = sizeof(SceneState::PushConstant) - sizeof(SceneState::PushConstantUbershader);
-	static_assert(PUSH_SIZE == sizeof(RD::FastDrawItem::push_data));
+	static constexpr uint32_t PUSH_SIZE = PreparedList::PUSH_SIZE;
+	static_assert(PUSH_SIZE == sizeof(SceneState::PushConstant) - sizeof(SceneState::PushConstantUbershader));
 	uint32_t slow_from = 0;
 	uint32_t slow_to = 0;
 	bool uses_time = false;
@@ -394,17 +411,29 @@ bool RenderForwardClustered::_render_prepared_list(RD::DrawListID p_draw_list, R
 		}
 		slow_to = p_to;
 	};
-	const auto submit = [&](const RD::FastDrawItem *p_items, uint32_t p_count) {
-		if (p_count == 0) {
+	const auto submit = [&](const RD::FastDrawItem *p_items, uint32_t p_from, uint32_t p_to, const RD::FastDrawEncoding *p_encoding, uint32_t &r_run) {
+		if (p_from == p_to) {
 			return;
 		}
 		draw_slow();
 		const uint64_t start = unlikely(log) ? OS::get_singleton()->get_ticks_usec() : 0;
-		rd->draw_list_submit_fast_batch(p_draw_list, p_items, p_count, TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, PUSH_SIZE);
+		if (!p_encoding) {
+			rd->draw_list_submit_fast_batch(p_draw_list, p_items + p_from, p_to - p_from, TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, PUSH_SIZE);
+		} else {
+			for (; r_run < p_encoding->runs.size() && p_encoding->runs[r_run].first < p_to; r_run++) {
+				if (unlikely(list.checking)) {
+					list.stat_wrong += rd->draw_list_check_fast_run(p_draw_list, p_items, *p_encoding, r_run, TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, PUSH_SIZE);
+					list.stat_checked += p_encoding->runs[r_run].count;
+				} else {
+					list.stat_copied += rd->draw_list_submit_fast_run(p_draw_list, p_items, *p_encoding, r_run, TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, PUSH_SIZE);
+				}
+				list.stat_runs++;
+			}
+		}
 		if (unlikely(log)) {
 			list.stat_submit_usec += OS::get_singleton()->get_ticks_usec() - start;
 		}
-		list.stat_items += p_count;
+		list.stat_items += p_to - p_from;
 	};
 
 	for (uint32_t c = 0; c < list.chunk_count; c++) {
@@ -428,15 +457,22 @@ bool RenderForwardClustered::_render_prepared_list(RD::DrawListID p_draw_list, R
 		list.stat_ready++;
 		uses_time = uses_time || chunk.uses_time;
 		const RD::FastDrawItem *items = list.items.ptr() + c * PreparedList::CHUNK_ELEMENTS;
+		const bool encoded = list.encode && rd->draw_list_use_encoding(chunk.encoding, list.checking != 0);
+		const RD::FastDrawEncoding *encoding = encoded ? &chunk.encoding : nullptr;
+		list.stat_outdated += list.encode && !encoded;
+		uint32_t run = 0;
 		uint32_t next = 0;
 		for (uint32_t s = 0; s < chunk.slow_count; s++) {
 			const uint32_t position = chunk.slow[s];
-			submit(items + next, position - next);
+			submit(items, next, position, encoding, run);
 			add_slow(items[position].push_data[0], items[position].push_data[0] + items[position].instance_count);
 			next = position + 1;
 		}
 		list.stat_slow += chunk.slow_count;
-		submit(items + next, chunk.count - next);
+		submit(items, next, chunk.count, encoding, run);
+		if (unlikely(list.checking) && encoded) {
+			list.stat_wrong += rd->draw_list_check_encoding(chunk.encoding);
+		}
 	}
 	const uint32_t covered = list.chunks[list.chunk_count - 1].to;
 	if (covered < list.element_count) {

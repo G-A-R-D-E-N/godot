@@ -3967,6 +3967,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/limits/forward_renderer/sort_from_last_order", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/read_ahead", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/prepare_lists_on_worker", false);
+	GLOBAL_DEF("rendering/limits/forward_renderer/encode_lists_on_worker", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/forward_renderer/prepare_lists_tasks", PROPERTY_HINT_RANGE, "1,4,1"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/portable_compressed/max_size", PROPERTY_HINT_RANGE, "0,16384,1,suffix:px"), 0);
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/remember_pipeline_features", false);
