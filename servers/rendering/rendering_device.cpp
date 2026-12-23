@@ -7750,7 +7750,11 @@ void RenderingDevice::_submit_transfer_workers(RDD::CommandBufferID p_draw_comma
 		}
 
 		{
+			const uint64_t lock_start = unlikely(p_draw_command_buffer && frame_end_times.mark != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 			MutexLock lock(worker->thread_mutex);
+			if (unlikely(lock_start != 0)) {
+				frame_end_times.lock_usec += OS::get_singleton()->get_ticks_usec() - lock_start;
+			}
 			if (worker->recording) {
 				VectorView<RDD::SemaphoreID> semaphores = p_draw_command_buffer ? frames[frame].transfer_worker_semaphores[i] : VectorView<RDD::SemaphoreID>();
 				_end_transfer_worker(worker);
@@ -8380,20 +8384,89 @@ RenderingDevice::DriverWorkarounds RenderingDevice::get_driver_workarounds() con
 	return driver->get_driver_workarounds();
 }
 
+bool RenderingDevice::_frame_end_timing_enabled() {
+	static const bool enabled = []() -> bool {
+		return OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+	}();
+	return enabled;
+}
+
+void RenderingDevice::_frame_end_step(FrameEndTimes::Step p_step) {
+	if (likely(frame_end_times.mark == 0)) {
+		return;
+	}
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	frame_end_times.frame[p_step] += now - frame_end_times.mark;
+	frame_end_times.mark = now;
+}
+
+String RenderingDevice::_frame_end_list(const uint64_t *p_usec, double p_scale) {
+	static const char *names[FrameEndTimes::STEP_MAX] = { "transfer", "graph", "end", "submit", "fence", "callbacks", "begin", "free", "rest" };
+	String list;
+	for (int i = 0; i < FrameEndTimes::STEP_MAX; i++) {
+		list += vformat(" %s=%.3f", names[i], (double)p_usec[i] * p_scale);
+	}
+	return list;
+}
+
+void RenderingDevice::_frame_end_report() {
+	FrameEndTimes &t = frame_end_times;
+	const uint64_t now = t.mark;
+	t.mark = 0;
+	uint64_t total = 0;
+	for (int i = 0; i < FrameEndTimes::STEP_MAX; i++) {
+		total += t.frame[i];
+		t.sum[i] += t.frame[i];
+		t.worst[i] = MAX(t.worst[i], t.frame[i]);
+	}
+	t.frames++;
+	t.lock_worst = MAX(t.lock_worst, t.lock_usec);
+	if (total >= 3000) {
+		print_line(vformat("[GARDEN_END_STALL] total=%.2fms of_transfer_lock=%.2fms", (double)total * 0.001, (double)t.lock_usec * 0.001) + _frame_end_list(t.frame, 0.001));
+	}
+	if (t.window_start == 0) {
+		t.window_start = now;
+	}
+	if (now - t.window_start >= 1000000) {
+		print_line(vformat("[GARDEN_END_SPLIT] f=%d avg_ms", (int64_t)t.frames) + _frame_end_list(t.sum, 0.001 / (double)t.frames));
+		print_line(vformat("[GARDEN_END_WORST] ms transfer_lock=%.3f", (double)t.lock_worst * 0.001) + _frame_end_list(t.worst, 0.001));
+		t.lock_worst = 0;
+		t.window_start = now;
+		t.frames = 0;
+		for (int i = 0; i < FrameEndTimes::STEP_MAX; i++) {
+			t.sum[i] = 0;
+			t.worst[i] = 0;
+		}
+	}
+	for (int i = 0; i < FrameEndTimes::STEP_MAX; i++) {
+		t.frame[i] = 0;
+	}
+	t.lock_usec = 0;
+}
+
 void RenderingDevice::swap_buffers(bool p_present) {
 	ERR_RENDER_THREAD_GUARD();
+
+	if (unlikely(_frame_end_timing_enabled()) && is_main_instance) {
+		frame_end_times.mark = OS::get_singleton()->get_ticks_usec();
+	}
 
 	GodotProfileZoneGroupedFirst(_profile_zone, "_end_frame");
 	_end_frame();
 
 	GodotProfileZoneGrouped(_profile_zone, "_execute_frame");
 	_execute_frame(p_present);
+	_frame_end_step(FrameEndTimes::STEP_SUBMIT);
 
 	// Advance to the next frame and begin recording again.
 	frame = (frame + 1) % frames.size();
 
 	GodotProfileZoneGrouped(_profile_zone, "_begin_frame");
 	_begin_frame(true);
+	_frame_end_step(FrameEndTimes::STEP_REST);
+	if (unlikely(frame_end_times.mark != 0)) {
+		_frame_end_report();
+	}
 }
 
 void RenderingDevice::submit() {
@@ -8570,6 +8643,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
 	// Before writing to this frame, wait for it to be finished.
 	_stall_for_frame(frame);
+	_frame_end_step(FrameEndTimes::STEP_CALLBACKS);
 
 	if (command_pool_reset_enabled) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
@@ -8595,10 +8669,12 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 		draw_graph.begin_frame(frame);
 	}
 	draw_graph.begin();
+	_frame_end_step(FrameEndTimes::STEP_BEGIN);
 
 	// Erase pending resources.
 	GodotProfileZoneGrouped(_profile_zone, "_free_pending_resources");
 	_free_pending_resources(frame);
+	_frame_end_step(FrameEndTimes::STEP_FREE);
 
 	// Advance staging buffers if used.
 	if (upload_staging_buffers.used) {
@@ -8660,6 +8736,7 @@ void RenderingDevice::_end_frame() {
 	_submit_transfer_workers(command_buffer);
 	GodotProfileZoneGrouped(_profile_zone, "_submit_transfer_barriers");
 	_submit_transfer_barriers(command_buffer);
+	_frame_end_step(FrameEndTimes::STEP_TRANSFER);
 
 #ifdef DEBUG_ENABLED
 	bool reorder_commands = draw_graph_reorder_commands;
@@ -8671,10 +8748,12 @@ void RenderingDevice::_end_frame() {
 
 	GodotProfileZoneGrouped(_profile_zone, "draw_graph.end");
 	draw_graph.end(reorder_commands, full_barriers, command_buffer, frames[frame].command_buffer_pool);
+	_frame_end_step(FrameEndTimes::STEP_GRAPH);
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_end");
 	driver->command_buffer_end(command_buffer);
 	GodotProfileZoneGrouped(_profile_zone, "driver->end_segment");
 	driver->end_segment();
+	_frame_end_step(FrameEndTimes::STEP_END);
 }
 
 void RenderingDevice::execute_chained_cmds(bool p_present_swap_chain, RenderingDeviceDriver::FenceID p_draw_fence,
@@ -8768,6 +8847,7 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame) {
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
 		driver->fence_wait(frames[p_frame].fence);
 		frames[p_frame].fence_signaled = false;
+		_frame_end_step(FrameEndTimes::STEP_FENCE);
 
 		// Flush any pending requests for asynchronous buffer downloads.
 		if (!frames[p_frame].download_buffer_get_data_requests.is_empty()) {

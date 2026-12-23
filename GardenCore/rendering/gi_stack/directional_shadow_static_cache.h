@@ -37,7 +37,9 @@
 #include "core/math/transform_3d.h"
 #include "core/math/vector2.h"
 #include "core/math/vector3.h"
+#include "core/os/os.h"
 #include "core/os/spin_lock.h"
+#include "core/string/print_string.h"
 #include "core/templates/rid.h"
 #include "core/templates/vector.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -154,6 +156,24 @@ struct DirectionalCascadeCache {
 			return false;
 		}
 		return p_args.x_min >= x_min && p_args.x_max <= x_max && p_args.y_min >= y_min && p_args.y_max <= y_max && p_args.z_min >= z_min_cam && p_args.z_max <= z_max;
+	}
+
+	const char *mismatch_reason(const DirectionalCascadeMatchArgs &p_args) const {
+		if (!valid || viewport != p_args.viewport || light_instance != p_args.light_instance || p_args.atlas_owner != p_args.light_instance) {
+			return "new";
+		}
+		if (shadow_mode != p_args.shadow_mode || atlas_generation != p_args.atlas_generation || effective_caster_mask != p_args.effective_caster_mask) {
+			return "setup";
+		}
+		for (int i = 0; i < 3; i++) {
+			if (light_basis.get_column(i).dot(p_args.light_basis.get_column(i)) <= 0.999985) {
+				return "sun_turned";
+			}
+		}
+		if (p_args.x_min < x_min || p_args.x_max > x_max || p_args.y_min < y_min || p_args.y_max > y_max || p_args.z_min < z_min_cam || p_args.z_max > z_max) {
+			return "camera_moved";
+		}
+		return "objects_changed";
 	}
 
 	Vector<Plane> build_planes(const Vector3 &p_x_vec, const Vector3 &p_y_vec, const Vector3 &p_z_vec) const {
@@ -640,6 +660,7 @@ struct DirectionalCascadeMissRecord {
 struct DirectionalShadowLightCacheSession {
 	bool active = false;
 	bool any_rebuilt = false;
+	mutable const char *miss_reason = "";
 	RID viewport;
 	RID light_instance;
 	RID atlas_owner;
@@ -695,6 +716,7 @@ struct DirectionalShadowLightCacheSession {
 		args.z_min = p_q.z_min;
 		args.z_max = p_q.z_max;
 		if (!cc.matches(args)) {
+			miss_reason = cc.mismatch_reason(args);
 			if (cc.valid && cc.scenario_static_version != scenario_version) {
 				args.scenario_version = cc.scenario_static_version;
 				if (cc.matches(args)) {
@@ -742,6 +764,10 @@ struct DirectionalShadowLightCacheSession {
 		args.texel_size = r_cascade.shadow_texel_size;
 		args.uv_scale = r_cascade.uv_scale;
 		caches[p_rec.split_idx].store(args);
+		static const bool log_redraws = OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+		if (unlikely(log_redraws)) {
+			print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=%s second_in_frame=%s", p_rec.split_idx, miss_reason, any_rebuilt));
+		}
 		any_rebuilt = true;
 	}
 

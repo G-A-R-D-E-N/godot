@@ -1079,6 +1079,7 @@ void RendererSceneCull::instance_set_surface_override_material(RID p_instance, i
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
 
+	const int64_t old_material_count = instance->materials.size();
 	if (instance->base_type == RSE::INSTANCE_MESH) {
 		instance->materials.resize(MAX(p_surface + 1, RSG::mesh_storage->mesh_get_surface_count(instance->base)));
 	} else if (instance->base_type == RSE::INSTANCE_MULTIMESH) {
@@ -1089,6 +1090,9 @@ void RendererSceneCull::instance_set_surface_override_material(RID p_instance, i
 
 	ERR_FAIL_INDEX(p_surface, instance->materials.size());
 
+	if (instance->materials.size() == old_material_count && instance->materials[p_surface] == p_material) {
+		return;
+	}
 	instance->materials.write[p_surface] = p_material;
 
 	_instance_queue_update(instance, false, true);
@@ -4451,7 +4455,7 @@ void RendererSceneCull::render_particle_colliders() {
 void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 	static const bool diag_split = []() -> bool {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return !env.is_empty();
+		return env.to_float() > 0.0 && env.to_float() <= 20.0;
 	}();
 	const uint64_t t0 = unlikely(diag_split) ? OS::get_singleton()->get_ticks_usec() : 0;
 	if (p_instance->update_aabb) {
@@ -4791,7 +4795,7 @@ bool RendererSceneCull::free(RID p_rid) {
 		}
 		static const bool diag_free = []() -> bool {
 			String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-			return !env.is_empty();
+			return env.to_float() > 0.0 && env.to_float() <= 20.0;
 		}();
 		const uint64_t fd0 = unlikely(diag_free) ? OS::get_singleton()->get_ticks_usec() : 0;
 		uint32_t fd_cnt = 0;

@@ -63,7 +63,7 @@ struct FlatSortEntryComparator {
 };
 
 template <typename TElement>
-static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_size, LocalVector<FlatSortEntry<TElement>> &p_scratch) {
+static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_size, LocalVector<FlatSortEntry<TElement>> &p_scratch, bool p_depth_last = false) {
 	if (p_size <= 1) {
 		return;
 	}
@@ -85,7 +85,7 @@ static _FORCE_INLINE_ void sort_by_key_flat(TElement **p_elements, uint32_t p_si
 				(uint64_t(e->surface_format_hash) << 16);
 		dst[i].high_key = (k2 & 0xFFFFFFFFFF000000ULL) | pipe_state;
 		dst[i].mid_key = ((k2 & 0xFFFFFFULL) << 40) | ((k1 >> 24) & 0xFFFFFFFFFFULL);
-		dst[i].low_key = k1 & 0xFFFFFFULL;
+		dst[i].low_key = p_depth_last ? (((k1 & 0xFF0FFFULL) << 4) | ((k1 >> 12) & 0xFULL)) : (k1 & 0xFFFFFFULL);
 		dst[i].owner = reinterpret_cast<uintptr_t>(inst);
 		dst[i].elem = e;
 	}

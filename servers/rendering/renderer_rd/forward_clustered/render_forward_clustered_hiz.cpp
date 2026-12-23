@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "render_forward_clustered.h"
+#include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_pass.h"
@@ -117,7 +118,7 @@ bool RenderForwardClustered::_should_build_unified_hiz(RenderDataRD *p_render_da
 	if (RendererRD::VisbufPass::is_live_hiz_enabled() && RendererRD::VisbufPass::has_live_submissions()) {
 		return true;
 	}
-	return _has_indirect_opaque_surfaces(p_depth_pass_mode, false);
+	return GLOBAL_GET_CACHED(bool, "rendering/occlusion_culling/unified_hiz_for_indirect_draws") && _has_indirect_opaque_surfaces(p_depth_pass_mode, false);
 }
 
 void RenderForwardClustered::_resolve_depth_prepass_msaa(const Pass2PrepassContext &p_ctx, bool p_finish_depth) {
@@ -139,6 +140,9 @@ void RenderForwardClustered::_resolve_depth_prepass_msaa(const Pass2PrepassConte
 }
 
 void RenderForwardClustered::_run_pass2_depth_prepass(const Pass2PrepassContext &p_ctx) {
+	if (!p_ctx.using_unified_hiz && RendererRD::SSEffects::is_unified_hiz_enabled()) {
+		return;
+	}
 	if (!_has_indirect_opaque_surfaces(p_ctx.depth_pass_mode, true)) {
 		return;
 	}

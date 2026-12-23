@@ -2161,7 +2161,7 @@ void AnimationMixer::clear_animation_instances() {
 void AnimationMixer::advance(double p_time) {
 	static const bool diag_adv = []() -> bool {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return !env.is_empty();
+		return env.to_float() > 0.0 && env.to_float() <= 20.0;
 	}();
 	if (unlikely(diag_adv)) {
 		const uint64_t a0 = OS::get_singleton()->get_ticks_usec();

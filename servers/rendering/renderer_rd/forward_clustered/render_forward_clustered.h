@@ -736,6 +736,8 @@ private:
 	SelfList<GeometryInstanceForwardClustered>::List geometry_instance_dirty_list;
 	SelfList<GeometryInstanceSurfaceDataCache>::List geometry_surface_compilation_dirty_list;
 	SelfList<GeometryInstanceSurfaceDataCache>::List geometry_surface_compilation_all_list;
+	SelfList<GeometryInstanceSurfaceDataCache>::List geometry_surface_compilation_retry_list;
+	uint64_t geometry_surface_retry_generation = 0;
 
 	PagedAllocator<GeometryInstanceForwardClustered> geometry_instance_alloc;
 	PagedAllocator<GeometryInstanceSurfaceDataCache> geometry_instance_surface_alloc;
@@ -813,7 +815,9 @@ private:
 		}
 	};
 
+	BinaryMutex surface_pipeline_cache_mutex;
 	HashSet<SurfacePipelineCacheKey, SurfacePipelineCacheKey> compiled_surface_pipeline_cache;
+	HashSet<SurfacePipelineCacheKey, SurfacePipelineCacheKey> pending_surface_pipeline_cache;
 
 	typedef Pair<SceneShaderForwardClustered::ShaderData *, SceneShaderForwardClustered::ShaderData::PipelineKey> ShaderPipelinePair;
 
@@ -850,8 +854,8 @@ private:
 			element_info.clear();
 		}
 
-		void sort_by_key() {
-			RendererForwardClusteredFastPath::sort_by_key_flat(elements.ptr(), elements.size(), sort_scratch);
+		void sort_by_key(bool p_depth_last = false) {
+			RendererForwardClusteredFastPath::sort_by_key_flat(elements.ptr(), elements.size(), sort_scratch, p_depth_last);
 		}
 
 		void sort_by_key_range(uint32_t p_from, uint32_t p_size) {

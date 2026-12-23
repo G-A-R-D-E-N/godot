@@ -1973,6 +1973,32 @@ protected:
 
 public:
 	void _free_internal(RID p_id);
+	struct FrameEndTimes {
+		enum Step {
+			STEP_TRANSFER,
+			STEP_GRAPH,
+			STEP_END,
+			STEP_SUBMIT,
+			STEP_FENCE,
+			STEP_CALLBACKS,
+			STEP_BEGIN,
+			STEP_FREE,
+			STEP_REST,
+			STEP_MAX,
+		};
+		uint64_t mark = 0;
+		uint64_t lock_usec = 0;
+		uint64_t lock_worst = 0;
+		uint64_t frame[STEP_MAX] = {};
+		uint64_t sum[STEP_MAX] = {};
+		uint64_t worst[STEP_MAX] = {};
+		uint64_t window_start = 0;
+		uint64_t frames = 0;
+	} frame_end_times;
+	static bool _frame_end_timing_enabled();
+	void _frame_end_step(FrameEndTimes::Step p_step);
+	void _frame_end_report();
+	static String _frame_end_list(const uint64_t *p_usec, double p_scale);
 	void _begin_frame(bool p_presented = false, bool p_mid_frame = false);
 	void _end_frame();
 	void _execute_frame(bool p_present);
