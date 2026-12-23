@@ -2255,7 +2255,7 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 
 	bool used_motion_vectors = multimesh->motion_vectors_enabled;
 	bool uses_motion_vectors = (RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
-	if (uses_motion_vectors) {
+	if (uses_motion_vectors && multimesh->buffer_set) {
 		_multimesh_enable_motion_vectors(multimesh);
 	}
 
