@@ -4276,6 +4276,10 @@
 		<member name="rendering/viewport/transparent_background" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables [member Viewport.transparent_bg] on the root viewport. This allows per-pixel transparency to be effective after also enabling [member display/window/size/transparent] and [member display/window/per_pixel_transparency/allowed].
 		</member>
+		<member name="rendering/visibility/blended_instance_fade" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], opaque surfaces of an instance that is fading with [member rendering/visibility/dithered_instance_fade] are drawn to a separate color layer after the sky and blended over the finished opaque picture with their fade alpha, so the fade shows no dots. While they fade, these surfaces are left out of the depth prepass. A second representation that should show through has to be drawn completely until the instance is opaque. Shadows keep the dithered fade.
+			[b]Note:[/b] Only used by the Forward+ rendering method in viewports without temporal antialiasing, temporal upscaling, MSAA, variable rate shading, multiview or a transparent background. Everywhere else the dithered fade stays. Uses one more texture in the size of the viewport while enabled. Can be changed at run-time.
+		</member>
 		<member name="rendering/visibility/dithered_fade_without_taa" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the noise of [member rendering/visibility/dithered_instance_fade] and the spatial shader built-in [code]TEMPORAL_FRAME[/code] change every frame also without temporal antialiasing or upscaling, so a dithered fade averages into a blend at high frame rates instead of showing a fixed dot pattern. Shadow passes and reflection probes keep the fixed pattern. Can be changed at run-time.
 		</member>

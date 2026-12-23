@@ -1527,6 +1527,7 @@ void fragment_shader(in SceneData scene_data) {
 
 	float alpha_highp = float(instances.data[instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0);
 	float dithered_fade_alpha = alpha_highp;
+	bool fade_blended = sc_dithered_instance_fade() && bool(instances.data[instance_index].flags & INSTANCE_FLAGS_FADE_BLENDED);
 
 	if (sc_dithered_instance_fade()) {
 		alpha_highp = 1.0;
@@ -1634,7 +1635,7 @@ void fragment_shader(in SceneData scene_data) {
 #CODE : FRAGMENT
 	}
 
-	if (sc_dithered_instance_fade() && dithered_instance_fade_noise(gl_FragCoord.xy + vec2(scene_data_block.data.transition_frame * 5.588238)) >= dithered_fade_alpha) {
+	if (sc_dithered_instance_fade() && !fade_blended && dithered_instance_fade_noise(gl_FragCoord.xy + vec2(scene_data_block.data.transition_frame * 5.588238)) >= dithered_fade_alpha) {
 		discard;
 	}
 
@@ -4111,6 +4112,10 @@ void fragment_shader(in SceneData scene_data) {
 #if defined(PREMUL_ALPHA_USED) && !defined(MODE_RENDER_DEPTH)
 	frag_color.rgb *= premul_alpha;
 #endif //PREMUL_ALPHA_USED
+
+	if (fade_blended) {
+		frag_color.a = dithered_fade_alpha;
+	}
 
 #endif //MODE_SEPARATE_SPECULAR
 

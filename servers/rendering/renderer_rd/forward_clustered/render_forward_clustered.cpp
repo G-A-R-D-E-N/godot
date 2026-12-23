@@ -212,6 +212,14 @@ RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_only_fb(
 	}
 }
 
+RID RenderForwardClustered::RenderBufferDataForwardClustered::get_fade_layer_fb() {
+	ERR_FAIL_NULL_V(render_buffers, RID());
+	if (!render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_FADE_LAYER)) {
+		render_buffers->create_texture_from_format(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_FADE_LAYER, render_buffers->get_texture_format(RB_SCOPE_BUFFERS, RB_TEX_COLOR));
+	}
+	return FramebufferCacheRD::get_singleton()->get_cache_multiview(1, render_buffers->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_FADE_LAYER), RID(), RID(), render_buffers->get_depth_texture());
+}
+
 RID RenderForwardClustered::RenderBufferDataForwardClustered::get_color_pass_fb(uint32_t p_color_pass_flags, uint32_t *r_color_attachments) {
 	ERR_FAIL_NULL_V(render_buffers, RID());
 	bool use_msaa = render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED;
@@ -1092,6 +1100,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		if (p_render_list == RENDER_LIST_OPAQUE) {
 			// Opaque fills motion and alpha lists.
 			render_list[RENDER_LIST_MOTION].clear();
+			render_list[RENDER_LIST_FADE].clear();
 			render_list[RENDER_LIST_ALPHA].clear();
 		}
 	}
@@ -1154,6 +1163,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		}
 		flags = (flags & ~INSTANCE_DATA_FLAGS_FADE_MASK) | (fade_byte << INSTANCE_DATA_FLAGS_FADE_SHIFT);
 		inst->dithered_fade_cache = dither_fill && fade_byte < 255;
+		if (inst->dithered_fade_cache && blends_fades && p_render_list == RENDER_LIST_OPAQUE) {
+			flags |= INSTANCE_DATA_FLAG_FADE_BLENDED;
+		}
 
 		if (p_render_list == RENDER_LIST_OPAQUE) {
 			// Setup GI
@@ -1314,7 +1326,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					force_alpha = true;
 				}
 
-				if (!force_alpha && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
+				if (dithered_surface && blends_fades && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
+					render_list[RENDER_LIST_FADE].add_element(surf);
+				} else if (!force_alpha && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
 					rl->add_element(surf);
 				}
 
@@ -2696,6 +2710,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_update_render_base_uniform_set();
 
 	const uint64_t grfc_t1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
+	blends_fades = dithered_instance_fade && rb_data.is_valid() && !is_reflection_probe && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_MULTIVIEW)) && !p_render_data->transparent_bg && rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && !rb->has_texture(RB_SCOPE_VRS, RB_TEXTURE) && rb->get_base_data_format() == RD::DATA_FORMAT_R16G16B16A16_SFLOAT && GLOBAL_GET_CACHED(bool, "rendering/visibility/blended_instance_fade");
+	const RID fade_layer_framebuffer = blends_fades ? rb_data->get_fade_layer_fb() : RID();
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi || using_ddgi, using_motion_pass);
 	grfc_t_list = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 	const bool merge_across_depth = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
@@ -2710,6 +2726,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		_move_skin_to_end();
 	}
 	render_list[RENDER_LIST_MOTION].sort_by_key(merge_across_depth);
+	render_list[RENDER_LIST_FADE].sort_by_key(merge_across_depth);
 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
 	grfc_t_sort = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
@@ -2732,6 +2749,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		_start_prepared_lists();
 	}
 	_fill_instance_data(RENDER_LIST_MOTION, render_info);
+	_fill_instance_data(RENDER_LIST_FADE, render_info);
 	_fill_instance_data(RENDER_LIST_ALPHA, render_info);
 	const uint64_t grfc_t2 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
@@ -3309,6 +3327,22 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		blank_clear_color.push_back(Color(0.0, 0.0, 0.0));
 		RD::get_singleton()->draw_list_begin(rb_data->get_specular_only_fb(), RD::DRAW_CLEAR_ALL, blank_clear_color);
 		RD::get_singleton()->draw_list_end();
+	}
+
+	if (!render_list[RENDER_LIST_FADE].elements.is_empty()) {
+		RENDER_TIMESTAMP("Blend Fading Objects");
+		RD::get_singleton()->draw_command_begin_label("Blend Fading Objects");
+		const bool wireframe = get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME;
+		RenderListParameters fade_params(render_list[RENDER_LIST_FADE].elements.ptr(), render_list[RENDER_LIST_FADE].element_info.ptr(), render_list[RENDER_LIST_FADE].elements.size(), reverse_cull, depth_pass_mode, 0, false, p_render_data->directional_light_soft_shadows, RID(), wireframe, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, true);
+		if (scene_shader.depth_prepass_enabled) {
+			fade_params.render_pass_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_FADE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data);
+			_render_list_with_draw_list(&fade_params, depth_framebuffer);
+		}
+		fade_params.pass_mode = PASS_MODE_COLOR;
+		fade_params.render_pass_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_FADE, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
+		_render_list_with_draw_list(&fade_params, fade_layer_framebuffer, RD::DRAW_CLEAR_COLOR_0, Vector<Color>({ Color(0, 0, 0, 0) }), 0.0f, 0u, p_render_data->render_region);
+		copy_effects->blend_to_fb(rb->get_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_FADE_LAYER), color_only_framebuffer, Rect2i(Point2i(), rb->get_internal_size()));
+		RD::get_singleton()->draw_command_end_label();
 	}
 
 	RendererRD::MediaRenderer *media_renderer = RendererRD::MediaRenderer::get_singleton();
