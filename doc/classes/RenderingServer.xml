@@ -2882,6 +2882,15 @@
 				Removes the surface at the given index from the Mesh, shifting surfaces with higher index down by one.
 			</description>
 		</method>
+		<method name="mesh_surface_set_lods">
+			<return type="void" />
+			<param index="0" name="mesh" type="RID" />
+			<param index="1" name="surface" type="int" />
+			<param index="2" name="lods" type="Dictionary" />
+			<description>
+				Adds levels of detail to a surface that already exists and has none. The vertices stay as they are. [param lods] has the same form as in [method mesh_add_surface_from_arrays]: each key is the edge length of a level and each value is a [PackedInt32Array] with its indices. If the mesh has a shadow mesh, set the same number of levels on the shadow mesh first, with indices into its own vertices.
+			</description>
+		</method>
 		<method name="mesh_surface_set_material">
 			<return type="void" />
 			<param index="0" name="mesh" type="RID" />

@@ -640,6 +640,51 @@ void RendererRD::MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->index_buffer, p_offset, data_size, r);
 }
 
+void RendererRD::MeshStorage::mesh_surface_add_lods(RID p_mesh, int p_surface, const Vector<RenderingServerTypes::SurfaceData::LOD> &p_lods, int p_max_index) {
+	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
+	ERR_FAIL_NULL(mesh);
+	ERR_FAIL_UNSIGNED_INDEX((uint32_t)p_surface, mesh->surface_count);
+	Mesh::Surface *s = mesh->surfaces[p_surface];
+	if (s->buffers_failed) {
+		return;
+	}
+	ERR_FAIL_COND_MSG(s->index_count == 0 || s->primitive != RSE::PRIMITIVE_TRIANGLES, "LODs need an indexed triangle surface.");
+	ERR_FAIL_COND_MSG(s->lod_count > 0, "The surface already has LODs.");
+	ERR_FAIL_COND((uint32_t)p_max_index >= s->vertex_count);
+	const Mesh *shadow = mesh_owner.get_or_null(mesh->shadow_mesh);
+	ERR_FAIL_COND_MSG(shadow && shadow != mesh && (uint32_t)p_surface < shadow->surface_count && !shadow->surfaces[p_surface]->buffers_failed && shadow->surfaces[p_surface]->lod_count != (uint32_t)p_lods.size(), "Set the same number of LODs on the shadow mesh first.");
+
+	const bool given_16 = p_max_index <= 65535;
+	const bool surface_16 = s->vertex_count <= 65536;
+	Mesh::Surface::LOD *lods = memnew_arr(Mesh::Surface::LOD, p_lods.size());
+	for (int i = 0; i < p_lods.size(); i++) {
+		Vector<uint8_t> data = p_lods[i].index_data;
+		const uint32_t indices = data.size() / (given_16 ? 2 : 4);
+		if (given_16 && !surface_16) {
+			data.resize(indices * 4);
+			const uint16_t *from = reinterpret_cast<const uint16_t *>(p_lods[i].index_data.ptr());
+			uint32_t *to = reinterpret_cast<uint32_t *>(data.ptrw());
+			for (uint32_t j = 0; j < indices; j++) {
+				to[j] = from[j];
+			}
+		}
+		lods[i].index_buffer = RD::get_singleton()->index_buffer_create(indices, surface_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, data);
+		if (lods[i].index_buffer.is_null()) {
+			for (int j = 0; j < i; j++) {
+				RD::get_singleton()->free_rid(lods[j].index_buffer);
+			}
+			memdelete_arr(lods);
+			ERR_FAIL_MSG("Could not create the index buffer of a LOD.");
+		}
+		lods[i].index_buffer_size = data.size();
+		lods[i].index_array = RD::get_singleton()->index_array_create(lods[i].index_buffer, 0, indices);
+		lods[i].edge_length = p_lods[i].edge_length;
+		lods[i].index_count = indices;
+	}
+	s->lods = lods;
+	s->lod_count = p_lods.size();
+}
+
 RID MeshStorage::mesh_surface_get_vertex_buffer_rd_rid(RID p_mesh, int p_surface) const {
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, RID());

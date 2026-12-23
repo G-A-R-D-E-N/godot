@@ -1724,6 +1724,40 @@ Array RenderingServer::mesh_surface_get_arrays(RID p_mesh, int p_surface) const 
 	return mesh_create_arrays_from_surface_data(sd);
 }
 
+void RenderingServer::mesh_surface_set_lods(RID p_mesh, int p_surface, const Dictionary &p_lods) {
+	LocalVector<Variant> keys = p_lods.get_key_list();
+	ERR_FAIL_COND(keys.is_empty());
+	keys.sort();
+	LocalVector<Vector<int>> lists;
+	int max_index = 0;
+	for (const Variant &E : keys) {
+		const Vector<int> indices = p_lods[E];
+		ERR_FAIL_COND_MSG(float(E) <= 0.0f, "The edge length of a LOD must be greater than 0.");
+		ERR_FAIL_COND_MSG(indices.is_empty() || indices.size() % 3 != 0, "A LOD needs three indices per triangle.");
+		for (const int index : indices) {
+			ERR_FAIL_COND(index < 0);
+			max_index = MAX(max_index, index);
+		}
+		lists.push_back(indices);
+	}
+	Vector<RenderingServerTypes::SurfaceData::LOD> lods;
+	for (uint32_t i = 0; i < lists.size(); i++) {
+		RenderingServerTypes::SurfaceData::LOD lod;
+		lod.edge_length = keys[i];
+		if (max_index > 65535) {
+			lod.index_data = lists[i].to_byte_array();
+		} else {
+			lod.index_data.resize(lists[i].size() * sizeof(uint16_t));
+			uint16_t *to = reinterpret_cast<uint16_t *>(lod.index_data.ptrw());
+			for (int j = 0; j < lists[i].size(); j++) {
+				to[j] = uint16_t(lists[i][j]);
+			}
+		}
+		lods.push_back(lod);
+	}
+	mesh_surface_add_lods(p_mesh, p_surface, lods, max_index);
+}
+
 Dictionary RenderingServer::mesh_surface_get_lods(RID p_mesh, int p_surface) const {
 	RenderingServerTypes::SurfaceData sd = mesh_get_surface(p_mesh, p_surface);
 	ERR_FAIL_COND_V(sd.vertex_count == 0, Dictionary());
@@ -2381,6 +2415,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("mesh_set_blend_shape_mode", "mesh", "mode"), &RenderingServer::mesh_set_blend_shape_mode);
 	ClassDB::bind_method(D_METHOD("mesh_get_blend_shape_mode", "mesh"), &RenderingServer::mesh_get_blend_shape_mode);
 
+	ClassDB::bind_method(D_METHOD("mesh_surface_set_lods", "mesh", "surface", "lods"), &RenderingServer::mesh_surface_set_lods);
 	ClassDB::bind_method(D_METHOD("mesh_surface_set_material", "mesh", "surface", "material"), &RenderingServer::mesh_surface_set_material);
 	ClassDB::bind_method(D_METHOD("mesh_surface_get_material", "mesh", "surface"), &RenderingServer::mesh_surface_get_material);
 	ClassDB::bind_method(D_METHOD("mesh_surface_set_indirect_draw", "mesh", "surface", "indirect_buffer", "offset", "count_buffer", "count_offset", "max_draw_count", "stride"), &RenderingServer::mesh_surface_set_indirect_draw);
