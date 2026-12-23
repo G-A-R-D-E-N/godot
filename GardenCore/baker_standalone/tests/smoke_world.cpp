@@ -358,6 +358,19 @@ bool test_hlod_dag_simplified_groups() {
 	return expect_ok(rc, out, "\"node_count\":3", "hlod mega_chunks dag simplified_groups");
 }
 
+bool test_hlod_decode_dds_bc7() {
+	const char *req =
+			"{\"op\":\"decode_dds\",\"dds_bytes\":\""
+			"RERTIHwAAAAAAAAABAAAAAQAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+			"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAARFgxMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+			"AAAAAAAAAAAAAAAAAABjAAAAAwAAAAAAAAABAAAAAAAAACB/AAAAAPz/AwAAAAAAAAA=\"}";
+	char *out = nullptr;
+	const int32_t rc = garden_baker_hlod_bake_v1(req, &out);
+	return expect_ok(rc, out,
+			"\"rgba8\":\"/wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP//AAD//wAA//8AAP//AAD//wAA/w==\"",
+			"hlod decode_dds bc7");
+}
+
 } // namespace
 
 int main() {
@@ -384,6 +397,9 @@ int main() {
 	}
 	if (!test_hlod_dag_simplified_groups()) {
 		return 7;
+	}
+	if (!test_hlod_decode_dds_bc7()) {
+		return 9;
 	}
 	std::printf("garden_baker_smoke_world: OK\n");
 	return 0;

@@ -148,7 +148,7 @@ if(GARDEN_BAKER_BUILD_SMOKE)
 		"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_image_resample.cpp"
 	)
 	target_compile_features(garden_baker_smoke PRIVATE cxx_std_17)
-	target_include_directories(garden_baker_smoke PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/compat")
+	target_include_directories(garden_baker_smoke PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/compat" "${REPO_ROOT}")
 	target_compile_definitions(garden_baker_smoke PRIVATE GARDEN_BAKER_STANDALONE=1)
 	if(GARDEN_BAKER_DOUBLE_PRECISION)
 		target_compile_definitions(garden_baker_smoke PRIVATE REAL_T_IS_DOUBLE=1)

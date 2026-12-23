@@ -282,7 +282,7 @@ bool Image::is_format_compressed(Format p_format) {
 }
 
 bool Image::can_decompress(const String &p_format_tag) {
-	return p_format_tag == "s3tc";
+	return p_format_tag == "s3tc" || p_format_tag == "bptc";
 }
 
 Ref<Image> Image::create_empty(int p_width, int p_height, bool p_use_mipmaps, Format p_format) {
