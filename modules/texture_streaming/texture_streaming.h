@@ -405,6 +405,7 @@ private:
 		~MaterialFeedbackBuffer();
 	};
 	RID_Owner<MaterialFeedbackBuffer, true> feedback_buffer_owner;
+	uint32_t material_index_end = 0;
 
 	BinaryMutex material_mutex;
 

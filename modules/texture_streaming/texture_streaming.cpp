@@ -70,7 +70,7 @@ void TextureStreaming::MaterialFeedbackBuffer::clear() {
 }
 
 void TextureStreaming::MaterialFeedbackBuffer::resize() {
-	uint32_t material_info_count = TextureStreaming::get_singleton()->material_info_owner.get_count();
+	uint32_t material_info_count = MAX(TextureStreaming::get_singleton()->material_info_owner.get_count(), TextureStreaming::get_singleton()->material_index_end);
 	uint32_t material_info_count_bytes = material_info_count * 4;
 	if (buffer_size >= material_info_count_bytes && material_info_count_bytes > 0) {
 		return;
@@ -501,6 +501,7 @@ uint32_t TextureStreaming::feedback_buffer_material_index(RID p_material) {
 		}
 
 		_buffer->rid_map[index] = p_material;
+		material_index_end = MAX(material_index_end, index + 1);
 
 		return index;
 	}
@@ -532,7 +533,8 @@ void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer 
 	const uint32_t *p_data = (uint32_t *)data_ptr;
 	{
 		MutexLock lock(material_mutex);
-		for (uint32_t i = 0; i < p_mb->rid_map.size(); i++) {
+		const uint32_t measured = MIN(p_mb->rid_map.size(), uint32_t(p_mb->data.size() / 4));
+		for (uint32_t i = 0; i < measured; i++) {
 			RID material_rid = p_mb->rid_map[i];
 			uint32_t material_feedback = p_data[i];
 
