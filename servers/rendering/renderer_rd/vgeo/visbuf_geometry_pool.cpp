@@ -358,30 +358,6 @@ static bool _collect_valid_indices(const PackedInt32Array &p_idx_arr, uint32_t p
 	return r_src_indices.size() >= 3u;
 }
 
-static bool _keep_visible_triangles(const LocalVector<VisbufResidentVertexGpu> &p_src_verts, LocalVector<uint32_t> &r_src_indices) {
-	auto is_same_point = [](const VisbufResidentVertexGpu &p_a, const VisbufResidentVertexGpu &p_b) {
-		return p_a.px == p_b.px && p_a.py == p_b.py && p_a.pz == p_b.pz;
-	};
-	uint32_t kept = 0;
-	for (uint32_t i = 0; i + 2u < r_src_indices.size(); i += 3u) {
-		const uint32_t corners[3] = { r_src_indices[i], r_src_indices[i + 1u], r_src_indices[i + 2u] };
-		const VisbufResidentVertexGpu &a = p_src_verts[corners[0]];
-		const VisbufResidentVertexGpu &b = p_src_verts[corners[1]];
-		const VisbufResidentVertexGpu &c = p_src_verts[corners[2]];
-		if (!Math::is_finite(a.px + a.py + a.pz + b.px + b.py + b.pz + c.px + c.py + c.pz)) {
-			return false;
-		}
-		if (is_same_point(a, b) || is_same_point(b, c) || is_same_point(a, c)) {
-			continue;
-		}
-		for (uint32_t corner : corners) {
-			r_src_indices[kept++] = corner;
-		}
-	}
-	r_src_indices.resize(kept);
-	return kept >= 3u;
-}
-
 static bool _extract_surface_geometry(const RenderingServerTypes::SurfaceData &p_surface, LocalVector<VisbufResidentVertexGpu> &r_src_verts, LocalVector<uint32_t> &r_src_indices) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	if (!rs) {
@@ -603,20 +579,20 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 		dag_cfg.max_tris = MAX_MESHLET_TRIS;
 		static const bool lock_open_edges = GLOBAL_GET("rendering/occlusion/visbuf_lock_open_edges");
 		dag_cfg.lock_open_edges = lock_open_edges;
+		dag_cfg.stop = &pool->shutting_down;
 		const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
 		job->started_usec.store(start_usec, std::memory_order_relaxed);
 		const bool has_geometry = _extract_surface_geometry(job->surface, job->src_verts, job->src_indices);
 		const bool is_saved = has_geometry && job->saved_tree != nullptr && pool->_take_saved_tree(*job);
-		const bool is_buildable = has_geometry && !is_saved && _keep_visible_triangles(job->src_verts, job->src_indices);
-		if (has_geometry && !is_saved && !is_buildable) {
-			print_line(vformat("[GARDEN_VGEO_REFUSED] No cluster tree for surface %d of '%s' (%d vertices): empty or broken positions.", job->surface_index, job->mesh_path, job->src_verts.size()));
-		}
 		job->built = is_saved ||
-				(is_buildable &&
+				(has_geometry &&
 						VisbufClusterDag::build(
 								job->src_verts.ptr(), job->src_verts.size(),
 								job->src_indices.ptr(), job->src_indices.size(),
 								job->dag, dag_cfg));
+		if (!is_saved && (job->dag.fault || job->dag.dropped_triangles > 0u)) {
+			print_line(vformat("[GARDEN_VGEO_REFUSED] Surface %d of '%s' (%d vertices): %s, %d triangles left out.", job->surface_index, job->mesh_path, job->src_verts.size(), job->dag.fault ? String("no cluster tree, ") + job->dag.fault : String("cluster tree built"), job->dag.dropped_triangles));
+		}
 		if (job->built && !is_saved) {
 			_pack_surface(*job);
 			const uint64_t tris = uint64_t(job->src_indices.size()) / 3u;
