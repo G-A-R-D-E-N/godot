@@ -528,6 +528,7 @@ private:
 		RID depth;
 		RID fb;
 		DirectionalShadowStaticAtlas static_atlas;
+		DirectionalShadowStaticAtlas spread_atlas;
 
 		int light_count = 0;
 		int size = 0;
@@ -1316,6 +1317,9 @@ public:
 	Rect2i get_directional_shadow_rect();
 	void update_directional_shadow_atlas();
 	bool ensure_directional_shadow_static_atlas();
+	bool ensure_directional_shadow_spread_atlas();
+	_FORCE_INLINE_ RID directional_shadow_get_spread_texture() { return directional_shadow.spread_atlas.depth; }
+	_FORCE_INLINE_ RID directional_shadow_get_spread_fb() { return directional_shadow.spread_atlas.fb; }
 
 	_FORCE_INLINE_ RID directional_shadow_get_texture() {
 		return directional_shadow.depth;

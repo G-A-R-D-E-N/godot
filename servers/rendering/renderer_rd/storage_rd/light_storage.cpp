@@ -3254,6 +3254,10 @@ bool LightStorage::ensure_directional_shadow_static_atlas() {
 	return directional_shadow.static_atlas.ensure(RD::get_singleton(), directional_shadow.size, get_shadow_atlas_depth_format(directional_shadow.use_16_bits), get_shadow_atlas_depth_usage_bits());
 }
 
+bool LightStorage::ensure_directional_shadow_spread_atlas() {
+	return directional_shadow.spread_atlas.ensure(RD::get_singleton(), directional_shadow.size, get_shadow_atlas_depth_format(directional_shadow.use_16_bits), get_shadow_atlas_depth_usage_bits());
+}
+
 void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits) {
 	p_size = Math::nearest_power_of_2_templated(p_size);
 
@@ -3271,6 +3275,7 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 		RendererSceneRenderRD::get_singleton()->base_uniforms_changed();
 	}
 	directional_shadow.static_atlas.reset(RD::get_singleton());
+	directional_shadow.spread_atlas.reset(RD::get_singleton());
 }
 
 void LightStorage::set_directional_shadow_count(int p_count) {

@@ -2001,8 +2001,13 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 	p_render_data->local_contact_shadows.clear();
 
 	float lod_distance_multiplier = p_render_data->scene_data->lod_distance_multiplier;
+	int spread_shadow = -1;
 	{
 		for (int i = 0; i < p_render_data->render_shadow_count; i++) {
+			if (p_render_data->render_shadows[i].spread_slice >= 0) {
+				spread_shadow = i;
+				continue;
+			}
 			RID li = p_render_data->render_shadows[i].light;
 			RID base = light_storage->light_instance_get_base_light(li);
 
@@ -2071,11 +2076,23 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
 			const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
+			if (rs.static_cache_adopt && !rs.static_cache_rebuild && light_storage->ensure_directional_shadow_static_atlas() && light_storage->ensure_directional_shadow_spread_atlas()) {
+				static const PagedArray<RenderGeometryInstance *> no_instances;
+				scene_state.shadow_cache_override = { RID(), light_storage->directional_shadow_get_spread_texture(), light_storage->directional_shadow_get_static_texture() };
+				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, no_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
+			}
 			scene_state.shadow_cache_override = prepare_directional_shadow_static_overlay(rs, light_storage, [&](const ShadowStaticCacheOverride &p_ov) {
 				scene_state.shadow_cache_override = p_ov;
-				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.static_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, true, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
+				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.static_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, !rs.static_cache_append, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
 			});
 			_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, i == p_render_data->directional_shadows.size() - 1, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
+			scene_state.shadow_cache_override = ShadowStaticCacheOverride();
+		}
+		if (spread_shadow >= 0 && light_storage->ensure_directional_shadow_spread_atlas()) {
+			const RenderShadowData &rs = p_render_data->render_shadows[spread_shadow];
+			scene_state.shadow_cache_override.override_fb = light_storage->directional_shadow_get_spread_fb();
+			scene_state.shadow_cache_override.transform_pass = RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES;
+			_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.static_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, rs.spread_slice == 0, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
 			scene_state.shadow_cache_override = ShadowStaticCacheOverride();
 		}
 		dispatch_positional_shadow_passes(p_render_data, light_storage, scene_state.shadow_cache_override, [&](const RenderShadowData &p_rs, const PagedArray<RenderGeometryInstance *> &p_insts, bool p_open, bool p_close, bool p_clear) {
@@ -3514,8 +3531,9 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 		}
 
 		use_pancake = light_storage->light_get_param(base, RSE::LIGHT_PARAM_SHADOW_PANCAKE_SIZE) > 0;
-		light_projection = light_storage->light_instance_get_shadow_camera(p_light, p_pass);
-		light_transform = light_storage->light_instance_get_shadow_transform(p_light, p_pass);
+		const int transform_pass = scene_state.shadow_cache_override.transform_pass >= 0 ? scene_state.shadow_cache_override.transform_pass : p_pass;
+		light_projection = light_storage->light_instance_get_shadow_camera(p_light, transform_pass);
+		light_transform = light_storage->light_instance_get_shadow_transform(p_light, transform_pass);
 
 		atlas_rect = light_storage->light_instance_get_directional_rect(p_light);
 

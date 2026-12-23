@@ -484,6 +484,7 @@ public:
 		AABB prev_transformed_aabb;
 		uint64_t static_shadow_last_mutated_frame = 0;
 		uint8_t static_shadow_cached_cascades = 0;
+		uint32_t static_shadow_spread_id = 0;
 
 		InstanceUniforms instance_uniforms;
 
@@ -748,6 +749,7 @@ public:
 		uint32_t cull_mask = 0xFFFFFFFF;
 
 		DirectionalCascadeCache cascade_cache[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
+		DirectionalShadowSpreadRedraw spread_redraw;
 		uint64_t static_shadow_version = 1;
 		Transform3D static_shadow_xform;
 		AABB static_shadow_aabb;
@@ -953,6 +955,7 @@ public:
 			PagedArray<RenderGeometryInstance *> cascade_geometry_instances[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
 			PagedArray<RenderGeometryInstance *> static_cascade_geometry_instances[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES];
 		} directional_shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
+		PagedArray<RenderGeometryInstance *> spread_shadow_instances;
 
 		PagedArray<RenderGeometryInstance *> sdfgi_region_geometry_instances[SDFGI_MAX_CASCADES * SDFGI_MAX_REGIONS_PER_CASCADE];
 		PagedArray<RID> sdfgi_cascade_lights[SDFGI_MAX_CASCADES];
@@ -990,6 +993,7 @@ public:
 				}
 			}
 
+			spread_shadow_instances.clear();
 			ray_scene_geometry_instances.clear();
 			ray_scene_lights.clear();
 			dirty_shadow_count = MIN(p_shadow_count, (uint32_t)RendererSceneRender::MAX_DIRECTIONAL_LIGHTS);
@@ -1023,6 +1027,7 @@ public:
 				sdfgi_cascade_lights[i].reset();
 			}
 
+			spread_shadow_instances.reset();
 			ray_scene_geometry_instances.reset();
 			ray_scene_lights.reset();
 		}
@@ -1056,6 +1061,7 @@ public:
 				}
 			}
 
+			spread_shadow_instances.merge_unordered(p_cull_result.spread_shadow_instances);
 			ray_scene_geometry_instances.merge_unordered(p_cull_result.ray_scene_geometry_instances);
 			ray_scene_lights.merge_unordered(p_cull_result.ray_scene_lights);
 		}
@@ -1085,6 +1091,7 @@ public:
 				sdfgi_cascade_lights[i].set_page_pool(p_rid_pool);
 			}
 
+			spread_shadow_instances.set_page_pool(p_geometry_instance_pool);
 			ray_scene_geometry_instances.set_page_pool(p_geometry_instance_pool);
 			ray_scene_lights.set_page_pool(p_rid_pool);
 		}
@@ -1193,6 +1200,7 @@ public:
 				Vector2 uv_scale;
 				bool static_cache_hit = false;
 				bool static_cache_rebuild = false;
+				bool static_cache_append = false;
 
 			} cascades[RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES]; //max 4 cascades
 			uint32_t cascade_count;
@@ -1200,6 +1208,7 @@ public:
 		} shadows[RendererSceneRender::MAX_DIRECTIONAL_LIGHTS];
 
 		uint32_t shadow_count;
+		DirectionalShadowSpreadFrame<Shadow::Cascade> spread;
 
 		struct SDFGI {
 			//have arrays here because SDFGI functions expects this, plus regions can have areas

@@ -319,6 +319,9 @@ public:
 		int pass = 0;
 		bool static_cache_hit = false;
 		bool static_cache_rebuild = false;
+		bool static_cache_append = false;
+		bool static_cache_adopt = false;
+		int spread_slice = -1;
 		bool force_dual_paraboloid = false;
 		PagedArray<RenderGeometryInstance *> instances;
 		PagedArray<RenderGeometryInstance *> static_instances;

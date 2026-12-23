@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/config/project_settings.h"
 #include "core/math/aabb.h"
 #include "core/math/basis.h"
 #include "core/math/plane.h"
@@ -51,6 +52,7 @@ struct ShadowStaticCacheOverride {
 	RID copy_from_tex;
 	RID copy_to_tex;
 	bool force_dual_paraboloid = false;
+	int transform_pass = -1;
 };
 
 struct StaticShadowInvalidationLog;
@@ -121,6 +123,7 @@ struct DirectionalCascadeCache {
 	Vector2 uv_scale;
 	uint64_t scenario_static_version = 0;
 	uint32_t invalidation_cooldown_frames = 0;
+	uint32_t append_cooldown_frames = 0;
 
 	bool intersects_world_aabb(const AABB &p_aabb) const {
 		const Vector3 c = p_aabb.get_center();
@@ -188,6 +191,34 @@ struct DirectionalCascadeCache {
 		return planes;
 	}
 
+	bool same_setup(const DirectionalCascadeCache &p_other) const {
+		return viewport == p_other.viewport && light_instance == p_other.light_instance && shadow_mode == p_other.shadow_mode && atlas_generation == p_other.atlas_generation && effective_caster_mask == p_other.effective_caster_mask;
+	}
+
+	template <typename QueryT>
+	const char *early_redraw_reason(const QueryT &p_q) const {
+		for (int i = 0; i < 3; i++) {
+			if (light_basis.get_column(i).dot(p_q.light_basis.get_column(i)) <= 0.99999) {
+				return "sun_turning";
+			}
+		}
+		const real_t least_slack = MIN(MIN(MIN(p_q.x_min - x_min, x_max - p_q.x_max), MIN(p_q.y_min - y_min, y_max - p_q.y_max)), MIN(p_q.z_min - z_min_cam, z_max - p_q.z_max));
+		return least_slack < (x_max - x_min) * 0.02 ? "camera_moving" : nullptr;
+	}
+
+	template <typename CascadeT>
+	void fill_cascade(CascadeT &r_cascade) const {
+		r_cascade.frustum = decltype(r_cascade.frustum)(build_planes(light_basis.get_column(Vector3::AXIS_X), light_basis.get_column(Vector3::AXIS_Y), light_basis.get_column(Vector3::AXIS_Z)));
+		r_cascade.projection = projection;
+		r_cascade.transform = transform;
+		r_cascade.zfar = zfar;
+		r_cascade.split = 0;
+		r_cascade.shadow_texel_size = shadow_texel_size;
+		r_cascade.bias_scale = bias_scale;
+		r_cascade.range_begin = 0;
+		r_cascade.uv_scale = uv_scale;
+	}
+
 	template <typename CascadeT, typename QueryT>
 	void apply_hit(CascadeT &r_cascade, const QueryT &p_q) const {
 		r_cascade.frustum = decltype(r_cascade.frustum)(build_planes(p_q.x_vec, p_q.y_vec, p_q.z_vec));
@@ -201,6 +232,7 @@ struct DirectionalCascadeCache {
 		r_cascade.uv_scale = uv_scale;
 		r_cascade.static_cache_hit = true;
 		r_cascade.static_cache_rebuild = false;
+		r_cascade.static_cache_append = false;
 	}
 
 	void store(const DirectionalCascadeStoreArgs &p_args) {
@@ -225,6 +257,7 @@ struct DirectionalCascadeCache {
 		bias_scale = p_args.z_max - p_args.z_min_cam;
 		uv_scale = p_args.uv_scale;
 		invalidation_cooldown_frames = 64;
+		append_cooldown_frames = 0;
 	}
 };
 
@@ -266,26 +299,34 @@ struct StaticShadowInvalidationLog {
 		AABB aabb;
 		uint8_t cascade_mask = 0xFF;
 		bool full = true;
+		bool insert_only = false;
+	};
+
+	enum Change {
+		CHANGE_NONE,
+		CHANGE_INSERTS,
+		CHANGE_OTHER,
 	};
 
 	uint64_t version = 1;
 	uint64_t pending_version = 0;
+	mutable uint32_t active_spread_id = 0;
 	Entry ring[RING_SIZE];
 	SpinLock concurrent_lock;
 
-	void invalidate_aabb_concurrent(const AABB &p_aabb, uint8_t p_cascade_mask = 0xFF) {
+	void invalidate_aabb_concurrent(const AABB &p_aabb, uint8_t p_cascade_mask = 0xFF, bool p_insert_only = false) {
 		concurrent_lock.lock();
-		invalidate_aabb(p_aabb, p_cascade_mask);
+		invalidate_aabb(p_aabb, p_cascade_mask, p_insert_only);
 		concurrent_lock.unlock();
 	}
 
 	void invalidate_all() {
 		version++;
 		pending_version = 0;
-		ring[version & (RING_SIZE - 1)] = { version, AABB(), 0xFF, true };
+		ring[version & (RING_SIZE - 1)] = { version, AABB(), 0xFF, true, false };
 	}
 
-	void invalidate_aabb(const AABB &p_aabb, uint8_t p_cascade_mask = 0xFF) {
+	void invalidate_aabb(const AABB &p_aabb, uint8_t p_cascade_mask = 0xFF, bool p_insert_only = false) {
 		if (p_cascade_mask == 0) {
 			return;
 		}
@@ -295,42 +336,86 @@ struct StaticShadowInvalidationLog {
 		}
 		if (pending_version == version && version > 1) {
 			Entry &cur = ring[version & (RING_SIZE - 1)];
-			if (!cur.full && cur.cascade_mask == p_cascade_mask && cur.aabb.intersects_inclusive(p_aabb)) {
+			if (!cur.full && cur.insert_only == p_insert_only && cur.cascade_mask == p_cascade_mask && cur.aabb.intersects_inclusive(p_aabb)) {
 				cur.aabb.merge_with(p_aabb);
 				return;
 			}
 		}
 		version++;
 		pending_version = version;
-		ring[version & (RING_SIZE - 1)] = { version, p_aabb, p_cascade_mask, false };
+		ring[version & (RING_SIZE - 1)] = { version, p_aabb, p_cascade_mask, false, p_insert_only };
 	}
 
 	void seal_frame() {
 		pending_version = 0;
 	}
 
-	bool affects_cascade(uint64_t p_cached_version, const DirectionalCascadeCache &p_cc, int p_cascade_idx = -1) const {
+	Change change_since(uint64_t p_cached_version, const DirectionalCascadeCache &p_cc, int p_cascade_idx = -1) const {
 		if (p_cached_version == version) {
-			return false;
+			return CHANGE_NONE;
 		}
 		if (version < p_cached_version || (version - p_cached_version) > RING_SIZE) {
-			return true;
+			return CHANGE_OTHER;
 		}
+		Change change = CHANGE_NONE;
 		for (uint64_t v = p_cached_version + 1; v <= version; v++) {
 			const Entry &e = ring[v & (RING_SIZE - 1)];
 			if (e.version != v || e.full) {
-				return true;
+				return CHANGE_OTHER;
 			}
 			if (p_cascade_idx >= 0 && p_cascade_idx < 8 && (e.cascade_mask & (1u << p_cascade_idx)) == 0) {
 				continue;
 			}
-			if (p_cc.intersects_world_aabb(e.aabb)) {
-				return true;
+			if ((!e.insert_only || change == CHANGE_NONE) && p_cc.intersects_world_aabb(e.aabb)) {
+				if (!e.insert_only) {
+					return CHANGE_OTHER;
+				}
+				change = CHANGE_INSERTS;
 			}
 		}
-		return false;
+		return change;
+	}
+
+	bool affects_cascade(uint64_t p_cached_version, const DirectionalCascadeCache &p_cc, int p_cascade_idx = -1) const {
+		return change_since(p_cached_version, p_cc, p_cascade_idx) != CHANGE_NONE;
 	}
 };
+
+struct DirectionalShadowSpreadRedraw {
+	DirectionalCascadeCache cache;
+	int cascade = -1;
+	int slice = 0;
+	int slice_count = 0;
+	uint32_t id = 0;
+	uint64_t last_redraw_msec = 0;
+
+	void cancel(const StaticShadowInvalidationLog *p_log) {
+		cascade = -1;
+		p_log->active_spread_id = 0;
+	}
+};
+
+template <typename CascadeT>
+struct DirectionalShadowSpreadFrame {
+	CascadeT cascade;
+	int draw_cascade = -1;
+	uint32_t draw_id = 0;
+	uint32_t slice = 0;
+	uint32_t slice_count = 1;
+	int adopt_cascade = -1;
+	uint32_t adopt_id = 0;
+
+	void reset() {
+		draw_cascade = -1;
+		adopt_cascade = -1;
+	}
+};
+
+template <typename ScenarioT, typename InstanceT>
+inline bool is_absent_from_static_shadow(const ScenarioT *p_scenario, const InstanceT *p_instance) {
+	const uint32_t spread_id = p_scenario->static_shadow_invalidation.active_spread_id;
+	return p_instance->static_shadow_cached_cascades == 0 && (spread_id == 0 || p_instance->static_shadow_spread_id != spread_id);
+}
 
 template <typename ScenarioT>
 inline void bump_static_shadow_version_if_geometry(ScenarioT *p_scenario, RSE::InstanceType p_base_type) {
@@ -352,7 +437,7 @@ inline void invalidate_static_shadow_for_instance(ScenarioT *p_scenario, const I
 		box = box.size != Vector3() ? box.merge(p_instance->prev_transformed_aabb) : p_instance->prev_transformed_aabb;
 	}
 	if (box.size != Vector3()) {
-		p_scenario->static_shadow_invalidation.invalidate_aabb(box);
+		p_scenario->static_shadow_invalidation.invalidate_aabb(box, 0xFF, is_absent_from_static_shadow(p_scenario, p_instance));
 	} else if (p_instance->static_shadow_cached_cascades != 0) {
 		p_scenario->static_shadow_invalidation.invalidate_all();
 	}
@@ -432,7 +517,7 @@ inline void invalidate_static_shadow_on_bvh_insert(const InstanceT *p_instance) 
 		return;
 	}
 	if (!is_instance_dynamic_shadow_caster<InstanceT, InstanceDataT, GeomDataT>(p_instance)) {
-		p_instance->scenario->static_shadow_invalidation.invalidate_aabb(p_instance->transformed_aabb);
+		p_instance->scenario->static_shadow_invalidation.invalidate_aabb(p_instance->transformed_aabb, 0xFF, is_absent_from_static_shadow(p_instance->scenario, p_instance));
 	}
 }
 
@@ -467,7 +552,7 @@ inline bool try_promote_settled_dynamic_shadow_caster(InstanceDataT &r_idata, ui
 	}
 	r_idata.flags &= ~InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER;
 	if (p_any_hit && p_scenario) {
-		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb);
+		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb, 0xFF, is_absent_from_static_shadow(p_scenario, inst));
 	}
 	return p_any_hit;
 }
@@ -540,6 +625,7 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 	}
 	const uint32_t shadow_base_type = r_idata.flags & InstanceDataT::FLAG_BASE_TYPE_MASK;
 	const bool cached_in_static = cached_bits != 0;
+	const bool absent = p_scenario && !cached_in_static && is_absent_from_static_shadow(p_scenario, inst);
 	const bool is_dyn = is_always_dynamic_directional_shadow_caster<InstanceDataT, GeomDataT>(r_idata, shadow_base_type) ||
 			(!cached_in_static && (p_min_cached_split < 0.0 ? is_range_end_only_visibility(inst) : is_range_end_dynamic_for_cascade(inst, p_min_cached_split)));
 	if (is_dyn) {
@@ -554,7 +640,7 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 		*p_cached_mask = 0;
 	}
 	if (p_any_hit && p_scenario) {
-		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb, effective_mask);
+		p_scenario->static_shadow_invalidation.invalidate_aabb_concurrent(inst->transformed_aabb, effective_mask, absent);
 	}
 	return p_any_hit && !p_now_hidden;
 }
@@ -660,6 +746,11 @@ struct DirectionalCascadeMissRecord {
 struct DirectionalShadowLightCacheSession {
 	bool active = false;
 	bool any_rebuilt = false;
+	bool append_inserts = false;
+	mutable bool wants_spread = false;
+	int spread_frames = 0;
+	uint32_t added_interval_ms = 0;
+	uint32_t rebuilt_mask = 0;
 	mutable const char *miss_reason = "";
 	RID viewport;
 	RID light_instance;
@@ -670,6 +761,7 @@ struct DirectionalShadowLightCacheSession {
 	uint64_t scenario_version = 0;
 	uint32_t effective_caster_mask = 0;
 	DirectionalCascadeCache *caches = nullptr;
+	DirectionalShadowSpreadRedraw *spread = nullptr;
 
 	template <typename LightDataT, typename LightStorageT>
 	DirectionalShadowLightCacheSession(const DirectionalShadowCacheContext &p_ctx, const DirectionalShadowSessionKey &p_key, LightDataT *p_light, LightStorageT *p_light_storage) {
@@ -686,19 +778,87 @@ struct DirectionalShadowLightCacheSession {
 		scenario_version = p_ctx.invalidation->version;
 		effective_caster_mask = p_ctx.visible_layers & p_key.caster_mask;
 		caches = p_light->cascade_cache;
+		spread = &p_light->spread_redraw;
+		spread_frames = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames");
+		append_inserts = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/append_new_casters");
+		added_interval_ms = GLOBAL_GET_CACHED(uint32_t, "rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms");
 		if (atlas_owner != light_instance) {
 			invalidate_directional_cascade_cache(caches);
 		}
 	}
 
+	static bool log_redraws() {
+		static const bool enabled = OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+		return enabled;
+	}
+
+	template <typename SpreadT>
+	void begin_frame(SpreadT &r_spread) {
+		r_spread.reset();
+		if (!active || spread->cascade < 0 || spread->cache.viewport != viewport) {
+			return;
+		}
+		if (spread_frames <= 0 || !caches[spread->cascade].valid || !spread->cache.same_setup(caches[spread->cascade]) || spread->cache.atlas_generation != atlas_generation || spread->cache.effective_caster_mask != effective_caster_mask || spread->cache.shadow_mode != shadow_mode) {
+			spread->cancel(invalidation);
+			return;
+		}
+		if (spread->slice >= spread->slice_count) {
+			caches[spread->cascade] = spread->cache;
+			r_spread.adopt_cascade = spread->cascade;
+			r_spread.adopt_id = spread->id;
+			spread->cancel(invalidation);
+		}
+	}
+
+	template <typename SpreadT>
+	void end_frame(SpreadT &r_spread) {
+		if (!active || spread->cascade < 0 || spread->cache.viewport != viewport) {
+			return;
+		}
+		if (rebuilt_mask & (1u << spread->cascade)) {
+			spread->cancel(invalidation);
+			return;
+		}
+		if (any_rebuilt) {
+			return;
+		}
+		spread->cache.fill_cascade(r_spread.cascade);
+		r_spread.draw_cascade = spread->cascade;
+		r_spread.draw_id = spread->id;
+		r_spread.slice = spread->slice++;
+		r_spread.slice_count = spread->slice_count;
+	}
+
+	template <typename CascadeT>
+	bool take_hit(DirectionalCascadeCache &r_cc, const DirectionalCascadeHitQuery &p_q, CascadeT &r_cascade, const char *p_redraw_reason = nullptr) const {
+		if (r_cc.invalidation_cooldown_frames > 0) {
+			r_cc.invalidation_cooldown_frames--;
+		}
+		if (r_cc.append_cooldown_frames > 0) {
+			r_cc.append_cooldown_frames--;
+		}
+		r_cc.apply_hit(r_cascade, p_q);
+		if (spread_frames > 0 && spread->cascade < 0 && !any_rebuilt) {
+			const char *early_reason = r_cc.early_redraw_reason(p_q);
+			miss_reason = early_reason ? early_reason : p_redraw_reason;
+			wants_spread = miss_reason != nullptr;
+		}
+		return true;
+	}
+
 	template <typename CascadeT>
 	bool try_hit(const DirectionalCascadeHitQuery &p_q, CascadeT &r_cascade) const {
+		wants_spread = false;
 		if (!active) {
 			return false;
 		}
 		DirectionalCascadeCache &cc = caches[p_q.split_idx];
-		if (cc.valid && cc.scenario_static_version != scenario_version && !invalidation->affects_cascade(cc.scenario_static_version, cc, p_q.split_idx)) {
-			cc.scenario_static_version = scenario_version;
+		StaticShadowInvalidationLog::Change change = StaticShadowInvalidationLog::CHANGE_NONE;
+		if (cc.valid && cc.scenario_static_version != scenario_version) {
+			change = invalidation->change_since(cc.scenario_static_version, cc, p_q.split_idx);
+			if (change == StaticShadowInvalidationLog::CHANGE_NONE) {
+				cc.scenario_static_version = scenario_version;
+			}
 		}
 		DirectionalCascadeMatchArgs args;
 		args.viewport = viewport;
@@ -715,36 +875,41 @@ struct DirectionalShadowLightCacheSession {
 		args.y_max = p_q.y_max;
 		args.z_min = p_q.z_min;
 		args.z_max = p_q.z_max;
-		if (!cc.matches(args)) {
-			miss_reason = cc.mismatch_reason(args);
-			if (cc.valid && cc.scenario_static_version != scenario_version) {
-				args.scenario_version = cc.scenario_static_version;
-				if (cc.matches(args)) {
-					if (any_rebuilt || cc.invalidation_cooldown_frames > 0) {
-						if (cc.invalidation_cooldown_frames > 0) {
-							cc.invalidation_cooldown_frames--;
-						}
-						cc.apply_hit(r_cascade, p_q);
-						return true;
-					}
-				}
-			}
+		if (cc.matches(args)) {
+			return take_hit(cc, p_q, r_cascade);
+		}
+		miss_reason = cc.mismatch_reason(args);
+		if (!cc.valid || cc.scenario_static_version == scenario_version) {
 			return false;
 		}
-		if (cc.invalidation_cooldown_frames > 0) {
-			cc.invalidation_cooldown_frames--;
+		args.scenario_version = cc.scenario_static_version;
+		if (!cc.matches(args)) {
+			return false;
 		}
-		cc.apply_hit(r_cascade, p_q);
-		return true;
+		if (append_inserts && change == StaticShadowInvalidationLog::CHANGE_INSERTS && cc.append_cooldown_frames == 0) {
+			cc.scenario_static_version = scenario_version;
+			take_hit(cc, p_q, r_cascade);
+			cc.append_cooldown_frames = 8;
+			r_cascade.static_cache_append = true;
+			if (unlikely(log_redraws())) {
+				print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=only_added_drawn", p_q.split_idx));
+			}
+			return true;
+		}
+		const bool only_added = change == StaticShadowInvalidationLog::CHANGE_INSERTS;
+		const bool added_too_soon = only_added && added_interval_ms > 0 && OS::get_singleton()->get_ticks_msec() - spread->last_redraw_msec < added_interval_ms;
+		if (any_rebuilt || cc.invalidation_cooldown_frames > 0 || added_too_soon || (append_inserts && only_added)) {
+			return take_hit(cc, p_q, r_cascade);
+		}
+		miss_reason = only_added ? "objects_added" : "objects_changed";
+		if (spread_frames > 0) {
+			return take_hit(cc, p_q, r_cascade, miss_reason);
+		}
+		return false;
 	}
 
 	template <typename CascadeT>
-	void record_miss(const DirectionalCascadeMissRecord &p_rec, CascadeT &r_cascade) {
-		r_cascade.static_cache_hit = false;
-		r_cascade.static_cache_rebuild = active;
-		if (!active) {
-			return;
-		}
+	void store_cascade(DirectionalCascadeCache &r_cache, const DirectionalCascadeMissRecord &p_rec, const CascadeT &p_cascade) const {
 		DirectionalCascadeStoreArgs args;
 		args.viewport = viewport;
 		args.light_instance = light_instance;
@@ -759,16 +924,45 @@ struct DirectionalShadowLightCacheSession {
 		args.y_max = p_rec.y_max_cam;
 		args.z_min_cam = p_rec.z_min_cam;
 		args.z_max = p_rec.z_max;
-		args.projection = r_cascade.projection;
-		args.transform = r_cascade.transform;
-		args.texel_size = r_cascade.shadow_texel_size;
-		args.uv_scale = r_cascade.uv_scale;
-		caches[p_rec.split_idx].store(args);
-		static const bool log_redraws = OS::get_singleton() && OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
-		if (unlikely(log_redraws)) {
+		args.projection = p_cascade.projection;
+		args.transform = p_cascade.transform;
+		args.texel_size = p_cascade.shadow_texel_size;
+		args.uv_scale = p_cascade.uv_scale;
+		r_cache.store(args);
+	}
+
+	template <typename CascadeT>
+	void begin_spread(const DirectionalCascadeMissRecord &p_rec, const CascadeT &p_cascade) {
+		static uint32_t last_spread_id = 0;
+		store_cascade(spread->cache, p_rec, p_cascade);
+		spread->cascade = p_rec.split_idx;
+		spread->slice = 0;
+		spread->slice_count = spread_frames;
+		spread->last_redraw_msec = OS::get_singleton()->get_ticks_msec();
+		last_spread_id = last_spread_id == UINT32_MAX ? 1 : last_spread_id + 1;
+		spread->id = last_spread_id;
+		invalidation->active_spread_id = spread->id;
+		wants_spread = false;
+		if (unlikely(log_redraws())) {
+			print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=%s over_frames=%d", p_rec.split_idx, miss_reason, spread_frames));
+		}
+	}
+
+	template <typename CascadeT>
+	void record_miss(const DirectionalCascadeMissRecord &p_rec, CascadeT &r_cascade) {
+		r_cascade.static_cache_hit = false;
+		r_cascade.static_cache_rebuild = active;
+		r_cascade.static_cache_append = false;
+		if (!active) {
+			return;
+		}
+		store_cascade(caches[p_rec.split_idx], p_rec, r_cascade);
+		if (unlikely(log_redraws())) {
 			print_line(vformat("[GARDEN_SUN_REDRAW] cascade=%d reason=%s second_in_frame=%s", p_rec.split_idx, miss_reason, any_rebuilt));
 		}
 		any_rebuilt = true;
+		rebuilt_mask |= 1u << p_rec.split_idx;
+		spread->last_redraw_msec = OS::get_singleton()->get_ticks_msec();
 	}
 
 	template <typename LightStorageT>
@@ -783,7 +977,8 @@ template <typename RenderShadowDataT, typename CascadeT, typename InstanceListT>
 inline void copy_directional_shadow_static_cache(RenderShadowDataT &r_dst, const CascadeT &p_cascade, InstanceListT &p_static_list) {
 	r_dst.static_cache_hit = p_cascade.static_cache_hit;
 	r_dst.static_cache_rebuild = p_cascade.static_cache_rebuild;
-	if (p_cascade.static_cache_rebuild) {
+	r_dst.static_cache_append = p_cascade.static_cache_append;
+	if (p_cascade.static_cache_rebuild || p_cascade.static_cache_append) {
 		r_dst.static_instances.merge_unordered(p_static_list);
 	}
 }
@@ -793,6 +988,9 @@ inline void clear_directional_shadow_static_cache(RenderShadowDataT &r_dst) {
 	r_dst.static_instances.clear();
 	r_dst.static_cache_hit = false;
 	r_dst.static_cache_rebuild = false;
+	r_dst.static_cache_append = false;
+	r_dst.static_cache_adopt = false;
+	r_dst.spread_slice = -1;
 	r_dst.force_dual_paraboloid = false;
 }
 
@@ -802,7 +1000,7 @@ inline ShadowStaticCacheOverride prepare_directional_shadow_static_overlay(const
 		return ShadowStaticCacheOverride();
 	}
 	if (p_light_storage->ensure_directional_shadow_static_atlas()) {
-		if (p_rs.static_cache_rebuild) {
+		if (p_rs.static_cache_rebuild || (p_rs.static_cache_append && p_rs.static_instances.size() > 0)) {
 			p_emit_static({ p_light_storage->directional_shadow_get_static_fb(), RID(), RID() });
 		}
 		return { RID(), p_light_storage->directional_shadow_get_static_texture(), p_light_storage->directional_shadow_get_texture() };
@@ -823,10 +1021,10 @@ struct DirectionalShadowRouteTarget {
 
 template <typename CascadeT, typename ListT, typename GeomT, typename InFrustumFn, typename LightCullFn>
 inline void route_directional_shadow_caster(const CascadeT &p_cc, bool p_is_dynamic, DirectionalShadowRouteTarget<ListT, GeomT> p_target, InFrustumFn &&p_in_frustum, LightCullFn &&p_light_cull, uint8_t *p_cached_mask = nullptr, uint8_t p_cascade_bit = 0) {
-	if (p_cc.static_cache_hit && !p_is_dynamic) {
+	if (p_cc.static_cache_hit && !p_cc.static_cache_append && !p_is_dynamic) {
 		return;
 	}
-	if (p_cc.static_cache_rebuild && !p_is_dynamic) {
+	if ((p_cc.static_cache_rebuild || p_cc.static_cache_append) && !p_is_dynamic) {
 		const bool inside = p_in_frustum();
 		if (p_cached_mask) {
 			*p_cached_mask = inside ? (*p_cached_mask | p_cascade_bit) : (*p_cached_mask & uint8_t(~p_cascade_bit));
