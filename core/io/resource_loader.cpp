@@ -368,6 +368,11 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		} else {
 			load_task.started_load = true;
 			load_task.thread_index = thread_index;
+			const String *outer_wait = thread_waiting_on.getptr(thread_index);
+			if (outer_wait) {
+				thread_waiting_on_backup = *outer_wait;
+				thread_waiting_on.erase(thread_index);
+			}
 		}
 	}
 
@@ -725,7 +730,14 @@ void ResourceLoader::_connect_changed(Ref<Resource> p_source, const Callable &p_
 
 void ResourceLoader::_run_load_task_native(void *p_userdata) {
 	Ref<LoadToken> load_token(((ThreadLoadTask *)p_userdata)->load_token);
-	_run_load_task(p_userdata);
+	bool started_by_other = false;
+	{
+		MutexLock thread_load_lock(thread_load_mutex);
+		started_by_other = ((ThreadLoadTask *)p_userdata)->started_load;
+	}
+	if (!started_by_other) {
+		_run_load_task(p_userdata);
+	}
 	{
 		MutexLock thread_load_lock(thread_load_mutex);
 		load_token->native_task_finished = true;
