@@ -3217,10 +3217,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 							if (!reflection_probe->update_list.in_list()) {
 								reflection_probe->render_step = 0;
 								reflection_probe_render_list.add_last(&reflection_probe->update_list);
+								idata.flags &= ~InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
 							}
 							cull_data.cull->lock.unlock();
-
-							idata.flags &= ~InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
 						}
 
 						if (RSG::light_storage->reflection_probe_instance_has_reflection(RID::from_uint64(idata.instance_data_rid))) {
@@ -3269,9 +3268,8 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 						} else {
 							cull_data.cull->lock.lock();
 							RSG::particles_storage->particles_request_process(idata.base_rid);
+							visible_particles.push_back(idata.base_rid);
 							cull_data.cull->lock.unlock();
-
-							RS::get_singleton()->call_on_render_thread(callable_mp_static(&RendererSceneCull::_scene_particles_set_view_axis).bind(idata.base_rid, -cull_data.cam_transform.basis.get_column(2).normalized(), cull_data.cam_transform.basis.get_column(1).normalized()));
 							//particles visible? request redraw
 							RenderingServerDefault::redraw_request();
 						}
@@ -3631,10 +3629,6 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 	}
 }
 
-void RendererSceneCull::_scene_particles_set_view_axis(RID p_particles, const Vector3 &p_axis, const Vector3 &p_up_axis) {
-	RSG::particles_storage->particles_set_view_axis(p_particles, p_axis, p_up_axis);
-}
-
 void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_camera_data, const Ref<RenderSceneBuffers> &p_render_buffers, RID p_environment, RID p_force_camera_attributes, RID p_compositor, uint32_t p_visible_layers, RID p_scenario, RID p_viewport, RID p_shadow_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, float p_window_output_max_value, bool p_using_shadows, RenderingServerTypes::RenderInfo *r_render_info) {
 	Instance *render_reflection_probe = instance_owner.get_or_null(p_reflection_probe); //if null, not rendering to it
 
@@ -3801,6 +3795,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		} else {
 			_scene_cull(cull_data, scene_cull_result, cull_from, cull_to);
 		}
+
+		for (const RID &particles : visible_particles) {
+			RSG::particles_storage->particles_set_view_axis(particles, -cull_data.cam_transform.basis.get_column(2).normalized(), cull_data.cam_transform.basis.get_column(1).normalized());
+		}
+		visible_particles.clear();
 
 #ifdef DEBUG_CULL_TIME
 		static float time_avg = 0;
@@ -4828,6 +4827,7 @@ bool RendererSceneCull::_add_ready_instances() const {
 	uint32_t added = 0;
 	uint32_t waiting = 0;
 	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+	static const bool log_waiting = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	_adding_ready_instances = true;
 	SelfList<Instance> *next = nullptr;
 	for (SelfList<Instance> *E = _instance_pipeline_wait_list.first(); E != nullptr; E = next) {
@@ -4842,7 +4842,7 @@ bool RendererSceneCull::_add_ready_instances() const {
 		}
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(inst->base_data);
 		if (inst->update_item.in_list() || (!geom->geometry_instance->are_pipelines_ready() && now_msec - inst->pipeline_wait_start_msec < 30000u)) {
-			if (unlikely(!inst->pipeline_wait_reported && now_msec - inst->pipeline_wait_start_msec > 1000u)) {
+			if (unlikely(log_waiting && !inst->pipeline_wait_reported && now_msec - inst->pipeline_wait_start_msec > 1000u)) {
 				inst->pipeline_wait_reported = true;
 				const Vector3 center = inst->transformed_aabb.get_center();
 				print_line(vformat("[GARDEN_OBJECT_WAITS] over 1 s for its shaders: %s at (%.1f, %.1f, %.1f) object=%d", inst->base_type == RSE::INSTANCE_MESH ? RSG::mesh_storage->mesh_get_path(inst->base) : String("no mesh"), center.x, center.y, center.z, (int64_t)(uint64_t)inst->object_id));
@@ -4861,7 +4861,6 @@ bool RendererSceneCull::_add_ready_instances() const {
 		added++;
 	}
 	_adding_ready_instances = false;
-	static const bool log_waiting = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	if (unlikely(log_waiting) && waiting != _instances_waiting_logged) {
 		print_line(vformat("[GARDEN_WAITING_OBJECTS] n=%d added=%d", (int)waiting, (int)added));
 	}
