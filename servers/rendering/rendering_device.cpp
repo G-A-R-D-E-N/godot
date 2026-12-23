@@ -1092,6 +1092,8 @@ Error RenderingDevice::_buffer_initialize(Buffer *p_buffer, Span<uint8_t> p_data
 			MutexLock lock(transfer_worker->operations_mutex);
 			p_buffer->transfer_worker_operation = ++transfer_worker->operations_counter;
 		}
+		p_buffer->upload_worker_index = p_buffer->transfer_worker_index;
+		p_buffer->upload_worker_operation = p_buffer->transfer_worker_operation;
 
 		// Copy to the worker's staging buffer.
 		uint8_t *data_ptr = driver->buffer_map(transfer_worker->staging_buffer);
@@ -1558,14 +1560,14 @@ Vector<uint8_t> RenderingDevice::buffer_get_data(RID p_buffer, uint32_t p_offset
 }
 
 void RenderingDevice::_wait_for_buffer_upload(const Buffer *p_buffer) {
-	if (p_buffer->transfer_worker_index < 0) {
+	if (p_buffer->upload_worker_index < 0) {
 		return;
 	}
-	TransferWorker *worker = transfer_worker_pool[p_buffer->transfer_worker_index];
+	TransferWorker *worker = transfer_worker_pool[p_buffer->upload_worker_index];
 	MutexLock lock(worker->thread_mutex);
 	{
 		MutexLock operations_lock(worker->operations_mutex);
-		if (worker->operations_processed >= p_buffer->transfer_worker_operation) {
+		if (worker->operations_processed >= p_buffer->upload_worker_operation) {
 			return;
 		}
 	}
@@ -1604,6 +1606,16 @@ Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffe
 		ERR_FAIL_COND_V(!readback.command_pool, ERR_CANT_CREATE);
 		readback.command_buffer = driver->command_buffer_create(readback.command_pool);
 		readback.fence = driver->fence_create();
+		if (!readback.command_buffer || !readback.fence) {
+			if (readback.fence) {
+				driver->fence_free(readback.fence);
+			}
+			driver->command_pool_free(readback.command_pool);
+			readback.command_pool = RDD::CommandPoolID();
+			readback.command_buffer = RDD::CommandBufferID();
+			readback.fence = RDD::FenceID();
+			ERR_FAIL_V_MSG(ERR_CANT_CREATE, "Could not create the command buffer or the fence for reading mesh data back.");
+		}
 	}
 	if (readback.staging_size < p_total_size) {
 		if (readback.staging_buffer) {
@@ -1633,9 +1645,12 @@ Error RenderingDevice::_read_static_buffers(const LocalVector<Buffer *> &p_buffe
 		driver->command_copy_buffer(readback.command_buffer, p_buffers[i]->driver_id, readback.staging_buffer, region);
 	}
 	driver->command_buffer_end(readback.command_buffer);
-	driver->command_queue_execute_and_present(transfer_queue, {}, readback.command_buffer, {}, readback.fence, {});
-	driver->fence_wait(readback.fence);
+	const Error submit_err = driver->command_queue_execute_and_present(transfer_queue, {}, readback.command_buffer, {}, readback.fence, {});
+	if (submit_err == OK) {
+		driver->fence_wait(readback.fence);
+	}
 	driver->command_pool_reset(readback.command_pool);
+	ERR_FAIL_COND_V_MSG(submit_err != OK, submit_err, "Could not submit the copy for reading mesh data back.");
 
 	const Error err = _copy_from_readback(readback.staging_buffer, p_buffers, p_offsets, r_data);
 	if (readback.staging_size > 4 * 1024 * 1024) {

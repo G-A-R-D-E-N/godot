@@ -1548,7 +1548,7 @@ ArrayMesh::SurfaceCopy::~SurfaceCopy() {
 
 Ref<ArrayMesh::SurfaceCopy> ArrayMesh::_copy_surface(const RenderingServerTypes::SurfaceData &p_data) {
 	const uint64_t max_bytes = uint64_t(MAX(0, GLOBAL_GET_CACHED(int, "rendering/limits/mesh/kept_surface_max_kb"))) * 1024;
-	if (max_bytes == 0 || (p_data.format & (uint64_t(RSE::ARRAY_FLAG_FORMAT_VERSION_MASK) << RSE::ARRAY_FLAG_FORMAT_VERSION_SHIFT)) != uint64_t(RSE::ARRAY_FLAG_FORMAT_CURRENT_VERSION)) {
+	if (max_bytes == 0 || (p_data.format & (uint64_t(RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE) | uint64_t(RSE::ARRAY_FLAG_USE_STORAGE_BUFFER))) || (p_data.format & (uint64_t(RSE::ARRAY_FLAG_FORMAT_VERSION_MASK) << RSE::ARRAY_FLAG_FORMAT_VERSION_SHIFT)) != uint64_t(RSE::ARRAY_FLAG_FORMAT_CURRENT_VERSION)) {
 		return Ref<SurfaceCopy>();
 	}
 	uint64_t bytes = uint64_t(p_data.vertex_data.size()) + p_data.attribute_data.size() + p_data.skin_data.size() + p_data.index_data.size() + p_data.blend_shape_data.size();
