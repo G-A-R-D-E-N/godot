@@ -350,7 +350,7 @@ struct StaticShadowInvalidationLog {
 		pending_version = 0;
 	}
 
-	Change change_since(uint64_t p_cached_version, const DirectionalCascadeCache &p_cc, int p_cascade_idx = -1) const {
+	Change change_since(uint64_t p_cached_version, const DirectionalCascadeCache &p_cc, int p_cascade_idx = -1, bool p_first_is_enough = false) const {
 		if (p_cached_version == version) {
 			return CHANGE_NONE;
 		}
@@ -370,6 +370,9 @@ struct StaticShadowInvalidationLog {
 				if (!e.insert_only) {
 					return CHANGE_OTHER;
 				}
+				if (p_first_is_enough) {
+					return CHANGE_INSERTS;
+				}
 				change = CHANGE_INSERTS;
 			}
 		}
@@ -377,7 +380,7 @@ struct StaticShadowInvalidationLog {
 	}
 
 	bool affects_cascade(uint64_t p_cached_version, const DirectionalCascadeCache &p_cc, int p_cascade_idx = -1) const {
-		return change_since(p_cached_version, p_cc, p_cascade_idx) != CHANGE_NONE;
+		return change_since(p_cached_version, p_cc, p_cascade_idx, true) != CHANGE_NONE;
 	}
 };
 
@@ -387,7 +390,7 @@ struct DirectionalShadowSpreadRedraw {
 	int slice = 0;
 	int slice_count = 0;
 	uint32_t id = 0;
-	uint64_t last_redraw_msec = 0;
+	uint64_t last_redraw_msec[8] = {};
 
 	void cancel(const StaticShadowInvalidationLog *p_log) {
 		cascade = -1;
@@ -795,7 +798,13 @@ struct DirectionalShadowLightCacheSession {
 	template <typename SpreadT>
 	void begin_frame(SpreadT &r_spread) {
 		r_spread.reset();
-		if (!active || spread->cascade < 0 || spread->cache.viewport != viewport) {
+		if (!active || spread->cascade < 0) {
+			return;
+		}
+		if (spread->cache.viewport != viewport) {
+			if (caches[spread->cascade].viewport != spread->cache.viewport) {
+				spread->cancel(invalidation);
+			}
 			return;
 		}
 		if (spread_frames <= 0 || !caches[spread->cascade].valid || !spread->cache.same_setup(caches[spread->cascade]) || spread->cache.atlas_generation != atlas_generation || spread->cache.effective_caster_mask != effective_caster_mask || spread->cache.shadow_mode != shadow_mode) {
@@ -855,7 +864,7 @@ struct DirectionalShadowLightCacheSession {
 		DirectionalCascadeCache &cc = caches[p_q.split_idx];
 		StaticShadowInvalidationLog::Change change = StaticShadowInvalidationLog::CHANGE_NONE;
 		if (cc.valid && cc.scenario_static_version != scenario_version) {
-			change = invalidation->change_since(cc.scenario_static_version, cc, p_q.split_idx);
+			change = invalidation->change_since(cc.scenario_static_version, cc, p_q.split_idx, !append_inserts && added_interval_ms == 0 && !log_redraws());
 			if (change == StaticShadowInvalidationLog::CHANGE_NONE) {
 				cc.scenario_static_version = scenario_version;
 			}
@@ -897,7 +906,7 @@ struct DirectionalShadowLightCacheSession {
 			return true;
 		}
 		const bool only_added = change == StaticShadowInvalidationLog::CHANGE_INSERTS;
-		const bool added_too_soon = only_added && added_interval_ms > 0 && OS::get_singleton()->get_ticks_msec() - spread->last_redraw_msec < added_interval_ms;
+		const bool added_too_soon = only_added && added_interval_ms > 0 && OS::get_singleton()->get_ticks_msec() - spread->last_redraw_msec[p_q.split_idx & 7] < added_interval_ms;
 		if (any_rebuilt || cc.invalidation_cooldown_frames > 0 || added_too_soon || (append_inserts && only_added)) {
 			return take_hit(cc, p_q, r_cascade);
 		}
@@ -938,7 +947,7 @@ struct DirectionalShadowLightCacheSession {
 		spread->cascade = p_rec.split_idx;
 		spread->slice = 0;
 		spread->slice_count = spread_frames;
-		spread->last_redraw_msec = OS::get_singleton()->get_ticks_msec();
+		spread->last_redraw_msec[p_rec.split_idx & 7] = OS::get_singleton()->get_ticks_msec();
 		last_spread_id = last_spread_id == UINT32_MAX ? 1 : last_spread_id + 1;
 		spread->id = last_spread_id;
 		invalidation->active_spread_id = spread->id;
@@ -962,7 +971,7 @@ struct DirectionalShadowLightCacheSession {
 		}
 		any_rebuilt = true;
 		rebuilt_mask |= 1u << p_rec.split_idx;
-		spread->last_redraw_msec = OS::get_singleton()->get_ticks_msec();
+		spread->last_redraw_msec[p_rec.split_idx & 7] = OS::get_singleton()->get_ticks_msec();
 	}
 
 	template <typename LightStorageT>
