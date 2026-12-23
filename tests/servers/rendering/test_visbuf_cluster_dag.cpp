@@ -463,7 +463,7 @@ TEST_CASE("[VisbufTreeFile] A set is written, read back and passes its check") {
 
 	CHECK_FALSE(VisbufTreeFile::open_set(bytes.ptr(), bytes.size() - 16u, blocks));
 	CHECK_FALSE(VisbufTreeFile::open_set(bytes.ptr(), reinterpret_cast<const VisbufTreeHead *>(bytes.ptr())->total_size, blocks));
-	const LocalVector<uint8_t> good = bytes;
+	const LocalVector<uint8_t> good(bytes);
 	reinterpret_cast<VisbufTreeHead *>(bytes.ptr())->version++;
 	CHECK_FALSE(VisbufTreeFile::open_set(bytes.ptr(), bytes.size(), blocks));
 	surfaces[1].first_vertex = 0u;
