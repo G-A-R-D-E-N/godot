@@ -895,6 +895,7 @@ void SceneTree::finalize() {
 
 	if (root) {
 		paused = false;
+		finalizing = true;
 		root->_set_tree(nullptr);
 		root->_propagate_after_exit_tree();
 		memdelete(root); //delete root
@@ -1184,6 +1185,9 @@ void SceneTree::set_pause(bool p_enabled) {
 	}
 
 	paused = p_enabled;
+	if (finalizing) {
+		return;
+	}
 
 #ifndef PHYSICS_3D_DISABLED
 	PhysicsServer3D::get_singleton()->set_active(!p_enabled);
