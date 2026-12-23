@@ -371,6 +371,26 @@ bool test_hlod_decode_dds_bc7() {
 			"hlod decode_dds bc7");
 }
 
+bool test_hlod_unwrap() {
+	const char *quad =
+			"{\"op\":\"unwrap\",\"texel_size\":0.25,"
+			"\"positions\":[0,0,0,4,0,0,4,0,4,0,0,4],"
+			"\"normals\":[0,2,0,0,2,0,0,2,0,0,2,0],"
+			"\"indices\":[0,1,2,0,0,1,0,2,3]}";
+	char *out = nullptr;
+	int32_t rc = garden_baker_hlod_bake_v1(quad, &out);
+	const bool merged = rc == 0 && contains(out, "\"indices\":[0,1,2,0,2,3]") && contains(out, "\"normals\":[0,1,0,0,1,0,0,1,0,0,1,0]") && contains(out, "\"uv2\":[") && contains(out, "\"width\":");
+	if (!merged) {
+		std::fprintf(stderr, "FAIL hlod unwrap quad layout: %s\n", out ? out : "<null>");
+	}
+	if (!expect_ok(rc, out, "\"positions\":[0,0,0,4,0,0,4,0,4,0,0,4]", "hlod unwrap quad") || !merged) {
+		return false;
+	}
+	out = nullptr;
+	rc = garden_baker_hlod_bake_v1("{\"op\":\"unwrap\",\"texel_size\":0.25,\"positions\":[0,0,0,1,0,0,0,0,1],\"normals\":[0,1,0],\"indices\":[0,1,2]}", &out);
+	return expect_err_msg(rc, out, "unwrap requires", "hlod unwrap mismatched normals");
+}
+
 } // namespace
 
 int main() {
@@ -400,6 +420,9 @@ int main() {
 	}
 	if (!test_hlod_decode_dds_bc7()) {
 		return 9;
+	}
+	if (!test_hlod_unwrap()) {
+		return 10;
 	}
 	std::printf("garden_baker_smoke_world: OK\n");
 	return 0;

@@ -37,6 +37,7 @@
 #include "baker_hlod_mega_chunks.h"
 #include "baker_hlod_mips.h"
 #include "baker_lod_select.h"
+#include "baker_nif_geom.h"
 
 #include "core/io/image.h"
 
@@ -150,6 +151,29 @@ Dictionary run_decode_dds(const Dictionary &p_spec) {
 	return out;
 }
 
+Dictionary run_unwrap(const Dictionary &p_spec) {
+	std::vector<GardenBaker::MeshSurfaceSpec> surfaces(1);
+	surfaces[0].vertices = p_spec.get("positions", PackedVector3Array());
+	surfaces[0].normals = p_spec.get("normals", PackedVector3Array());
+	surfaces[0].indices = p_spec.get("indices", PackedInt32Array());
+	for (int64_t i = 0; i < surfaces[0].normals.size(); i++) {
+		surfaces[0].normals.write[i] = surfaces[0].normals[i].normalized();
+	}
+	Vector2i hint;
+	if (!GardenBaker::nif_conv_detail::nif_unwrap_surfaces(surfaces, float(double(p_spec.get("texel_size", 0.0))), hint) || surfaces.empty()) {
+		return make_hlod_error("unwrap requires matching 'positions' and 'normals', in-range triangle 'indices' with area and 'texel_size' > 0");
+	}
+	Dictionary out;
+	out["ok"] = true;
+	out["positions"] = surfaces[0].vertices;
+	out["normals"] = surfaces[0].normals;
+	out["uv2"] = surfaces[0].uv2s;
+	out["indices"] = surfaces[0].indices;
+	out["width"] = hint.x;
+	out["height"] = hint.y;
+	return out;
+}
+
 } // namespace
 
 Dictionary dispatch_hlod_op(const std::string &p_op, const Dictionary &p_spec) {
@@ -176,6 +200,9 @@ Dictionary dispatch_hlod_op(const std::string &p_op, const Dictionary &p_spec) {
 	}
 	if (p_op == "decode_dds") {
 		return run_decode_dds(p_spec);
+	}
+	if (p_op == "unwrap") {
+		return run_unwrap(p_spec);
 	}
 	return make_hlod_error("Unknown HLOD op: " + p_op);
 }

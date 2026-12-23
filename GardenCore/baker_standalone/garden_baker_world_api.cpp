@@ -81,6 +81,9 @@ GardenBakerWorldApi::CoerceMode mode_for_hlod_op(const std::string &p_op) {
 	if (p_op == "ao_self" || p_op == "mega_chunks" || p_op == "mips") {
 		return GardenBakerWorldApi::CoerceMode::F32_GEOM;
 	}
+	if (p_op == "unwrap") {
+		return GardenBakerWorldApi::CoerceMode::VEC3_GEOM;
+	}
 	return GardenBakerWorldApi::CoerceMode::DEFAULT;
 }
 
