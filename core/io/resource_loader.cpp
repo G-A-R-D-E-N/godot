@@ -534,21 +534,15 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	bool thread_load_mutex_held = true;
 
 	bool was_finished = load_task.finished_load;
-	if (load_task.resource.is_valid()) {
+	if (res.is_valid()) {
 		load_task.finished_load = true;
 	}
 
-	load_task.resource = res;
-
-	load_task.progress = 1.0; // It was fully loaded at this point, so force progress to 1.0.
-	load_task.error = load_err;
+	Ref<Resource> final_res = res;
 
 	bool ignoring = load_task.cache_mode == CACHE_MODE_IGNORE || load_task.cache_mode == CACHE_MODE_IGNORE_DEEP;
 	bool replacing = load_task.cache_mode == CACHE_MODE_REPLACE || load_task.cache_mode == CACHE_MODE_REPLACE_DEEP;
-	if (load_task.resource.is_valid()) {
-		// From now on, no critical section needed as no one will write to the task anymore.
-		// Moreover, the mutex being unlocked is a requirement if some of the calls below
-		// that set the resource up invoke code that in turn requests resource loading.
+	if (final_res.is_valid()) {
 		thread_load_mutex.unlock();
 		thread_load_mutex_held = false;
 
@@ -568,7 +562,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				}
 			}
 			if (old_res.is_valid()) {
-				if (old_res != load_task.resource) {
+				if (old_res != final_res) {
 					// Resource can already exists at this point for two reasons:
 					// a) The load uses replace mode.
 					// b) There were more than one load in flight for the same path because of deadlock prevention.
@@ -576,48 +570,47 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 					ResourceCache::lock.unlock();
 					pending_unlock = false;
 					if (replacing) {
-						old_res->copy_from(load_task.resource);
+						old_res->copy_from(final_res);
 					}
-					load_task.resource = old_res;
+					final_res = old_res;
 				}
 			} else {
-				load_task.resource->set_path(load_task.local_path);
+				final_res->set_path(load_task.local_path);
 			}
 			if (pending_unlock) {
 				ResourceCache::lock.unlock();
 			}
 		} else {
-			load_task.resource->set_path_cache(load_task.local_path);
+			final_res->set_path_cache(load_task.local_path);
 		}
 
 		if (xl_remapped) {
-			load_task.resource->set_as_translation_remapped(true);
+			final_res->set_as_translation_remapped(true);
 		}
 
 #ifdef TOOLS_ENABLED
-		load_task.resource->set_edited(false);
+		final_res->set_edited(false);
 		if (timestamp_on_load) {
 			uint64_t mt = FileAccess::get_modified_time(remapped_path);
 			//printf("mt %s: %lli\n",remapped_path.utf8().get_data(),mt);
-			load_task.resource->set_last_modified_time(mt);
+			final_res->set_last_modified_time(mt);
 		}
 #endif
 
 		if (_loaded_callback) {
-			_loaded_callback(load_task.resource, load_task.local_path);
+			_loaded_callback(final_res, load_task.local_path);
 		}
 	} else if (!ignoring) {
 		Ref<Resource> existing = ResourceCache::get_ref(load_task.local_path);
 		if (existing.is_valid()) {
-			load_task.resource = existing;
-			load_task.status = THREAD_LOAD_LOADED;
-			load_task.progress = 1.0;
+			final_res = existing;
+			load_err = OK;
 
 			thread_load_mutex.unlock();
 			thread_load_mutex_held = false;
 
 			if (_loaded_callback) {
-				_loaded_callback(load_task.resource, load_task.local_path);
+				_loaded_callback(final_res, load_task.local_path);
 			}
 		}
 	}
@@ -625,6 +618,12 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	if (!thread_load_mutex_held) {
 		thread_load_mutex.lock();
 	}
+
+	if (load_task.resource.is_null() && final_res.is_valid()) {
+		load_task.resource = final_res;
+	}
+	load_task.progress = 1.0;
+	load_task.error = load_task.resource.is_valid() ? OK : load_err;
 
 	if (cleaning_tasks || load_task.error != OK) {
 		load_task.status = THREAD_LOAD_FAILED;
