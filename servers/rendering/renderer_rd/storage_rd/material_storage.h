@@ -136,10 +136,15 @@ public:
 		uint32_t made = 0;
 		uint32_t same = 0;
 		uint32_t live_sets = 0;
+		uint32_t data_written = 0;
+		uint32_t data_equal = 0;
+		HashMap<StringName, uint32_t> changed;
+		HashMap<StringName, uint32_t> unchanged;
 		uint64_t usec = 0;
 		uint64_t last_print = 0;
 		void add(uint64_t p_content);
 		void remove(uint64_t p_content);
+		static String take_most(HashMap<StringName, uint32_t> &r_counts);
 		void print();
 	};
 	static SetLog set_log;

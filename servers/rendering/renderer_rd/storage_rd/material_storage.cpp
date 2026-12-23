@@ -873,6 +873,28 @@ void MaterialStorage::SetLog::remove(uint64_t p_content) {
 	live_sets--;
 }
 
+String MaterialStorage::SetLog::take_most(HashMap<StringName, uint32_t> &r_counts) {
+	uint64_t total = 0;
+	for (const KeyValue<StringName, uint32_t> &E : r_counts) {
+		total += E.value;
+	}
+	String line = vformat(" %d", total);
+	for (int i = 0; i < 10 && !r_counts.is_empty(); i++) {
+		StringName name;
+		uint32_t most = 0;
+		for (const KeyValue<StringName, uint32_t> &E : r_counts) {
+			if (E.value > most) {
+				most = E.value;
+				name = E.key;
+			}
+		}
+		line += vformat(" %s=%d", String(name), most);
+		r_counts.erase(name);
+	}
+	r_counts.clear();
+	return line;
+}
+
 void MaterialStorage::SetLog::print() {
 	const uint64_t now = OS::get_singleton()->get_ticks_usec();
 	if (now - last_print < 1000000) {
@@ -883,7 +905,8 @@ void MaterialStorage::SetLog::print() {
 	if (updates > 0) {
 		print_line(vformat("[GARDEN_MATERIAL_SETS] updates=%d ms=%.2f sets_made=%d same_as_a_living_one=%d | living=%d different=%d", updates, (double)usec * 0.001, made, same, live_sets, live.size()));
 	}
-	updates = made = same = 0;
+	print_line(vformat("[GARDEN_MATERIAL_CHANGES] data_written=%d data_equal=%d changed:", data_written, data_equal) + take_most(changed) + " | set again to the same value:" + take_most(unchanged));
+	updates = made = same = data_written = data_equal = 0;
 	usec = 0;
 }
 
@@ -1254,7 +1277,12 @@ bool MaterialStorage::MaterialData::update_parameters_uniform_set(const HashMap<
 
 	//check whether buffer changed
 	if (p_uniform_dirty && ubo_data[p_use_linear_color].size()) {
+		const uint32_t before = set_log.enabled ? hash_murmur3_buffer(ubo_data[p_use_linear_color].ptr(), ubo_data[p_use_linear_color].size()) : 0;
 		update_uniform_buffer(p_uniforms, p_uniform_offsets, p_parameters, ubo_data[p_use_linear_color].ptrw(), ubo_data[p_use_linear_color].size(), p_use_linear_color);
+		if (unlikely(set_log.enabled)) {
+			set_log.data_written++;
+			set_log.data_equal += before == hash_murmur3_buffer(ubo_data[p_use_linear_color].ptr(), ubo_data[p_use_linear_color].size());
+		}
 		RD::get_singleton()->buffer_update(uniform_buffer[p_use_linear_color], 0, ubo_data[p_use_linear_color].size(), ubo_data[p_use_linear_color].ptrw());
 	}
 
@@ -2719,6 +2747,9 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 		ERR_FAIL_COND(val_type == Variant::OBJECT);
 		Variant *existing = material->params.getptr(p_param);
 		if (existing != nullptr && val_type <= Variant::RID && existing->get_type() == val_type && existing->hash_compare(p_value)) {
+			if (unlikely(set_log.enabled)) {
+				set_log.unchanged[p_param]++;
+			}
 			return;
 		}
 		if (existing != nullptr) {
@@ -2726,6 +2757,9 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 		} else {
 			material->params.insert(p_param, p_value);
 		}
+	}
+	if (unlikely(set_log.enabled)) {
+		set_log.changed[p_param]++;
 	}
 	material->visbuf_version++;
 	if (material->data) {
@@ -2762,6 +2796,9 @@ void MaterialStorage::material_set_params(RID p_material, const RenderingServerT
 			*existing = param.second;
 		}
 		changed = true;
+		if (unlikely(set_log.enabled)) {
+			set_log.changed[param.first]++;
+		}
 	}
 	if (!changed) {
 		return;
