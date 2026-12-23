@@ -1,0 +1,121 @@
+#[vertex]
+
+#version 450
+
+#VERSION_DEFINES
+
+#include "vgeo_visbuf_inc.glsl"
+
+#include "vgeo_shadow_inc.glsl"
+
+layout(set = 0, binding = 0, std430) readonly buffer ClustersBuffer {
+	VisbufClusterRef items[];
+} clusters;
+
+layout(set = 0, binding = 1, std430) readonly buffer MeshletDescBuffer {
+	MeshletDesc items[];
+} meshlets;
+
+layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
+	VisbufPlacement items[];
+} placements;
+
+layout(set = 0, binding = 3, std430) readonly buffer ResidentVertexBuffer {
+	ResidentVertex items[];
+} vertices;
+
+layout(set = 0, binding = 4, std430) readonly buffer PackedTrianglesBuffer {
+	uint words[];
+} triangles;
+
+layout(set = 0, binding = 5, std430) readonly buffer RoundsBuffer {
+	ShadowRound items[];
+} rounds;
+
+layout(push_constant, std430) uniform Params {
+	uint round_index;
+	uint pad0;
+	uint pad1;
+	uint pad2;
+} params;
+
+#ifdef USE_CUT_OUT
+layout(location = 0) flat out uint v_material_id;
+layout(location = 1) out vec2 v_uv;
+#endif
+
+void main() {
+	uint raw_triangle = uint(gl_VertexIndex) / 3u;
+	uint corner = uint(gl_VertexIndex) % 3u;
+	VisbufClusterRef cref = clusters.items[gl_InstanceIndex];
+	MeshletDesc meshlet = meshlets.items[cref.meshlet_index];
+	VisbufPlacement placement = placements.items[cref.placement_index];
+	uint flags = rounds.items[params.round_index].flags;
+
+	bool back_copy = raw_triangle >= meshlet.triangle_count;
+	uint triangle_index = back_copy ? (raw_triangle - meshlet.triangle_count) : raw_triangle;
+	bool flip_winding = (back_copy != vgeo_is_mirrored(placement)) != ((flags & VGEO_SHADOW_FLIP_WINDING) != 0u);
+	if (flip_winding && corner > 0u) {
+		corner = 3u - corner;
+	}
+
+	uint byte_offset = meshlet.triangle_offset + triangle_index * 3u + corner;
+	uint local_vertex = (triangles.words[byte_offset >> 2u] >> ((byte_offset & 3u) * 8u)) & 0xFFu;
+	ResidentVertex vertex = vertices.items[meshlet.vertex_offset + local_vertex];
+	gl_Position = vgeo_project_vertex(placement, rounds.items[params.round_index].view, vec3(vertex.px, vertex.py, vertex.pz), 1.0);
+	if ((flags & VGEO_SHADOW_PANCAKE) != 0u) {
+		gl_Position.z = min(gl_Position.z, 0.9999);
+	}
+#ifdef USE_CUT_OUT
+	v_material_id = cref.material_id;
+	v_uv = vec2(vertex.u, vertex.v);
+#endif
+}
+
+#[fragment]
+
+#version 450
+
+#VERSION_DEFINES
+
+#ifndef USE_CUT_OUT
+layout(early_fragment_tests) in;
+
+void main() {
+}
+#else
+#extension GL_EXT_nonuniform_qualifier : require
+
+#include "vgeo_visbuf_inc.glsl"
+
+layout(location = 0) flat in uint v_material_id;
+layout(location = 1) in vec2 v_uv;
+
+layout(set = 0, binding = 6, std430) readonly buffer MaterialTableBuffer {
+	VisbufMaterialDesc items[];
+} materials;
+
+layout(set = 1, binding = 0) uniform sampler linear_repeat_sampler;
+layout(set = 1, binding = 1) uniform texture2D bindless_textures[VGEO_MAX_TEXTURES];
+
+void main() {
+	VisbufMaterialDesc material = materials.items[v_material_id];
+	float alpha = float((material.flags >> 16u) & 0xFFu) * (1.0 / 255.0);
+	if ((material.flags & 1u) != 0u && material.albedo_tex_index < uint(VGEO_MAX_TEXTURES)) {
+		uint texture_index = material.albedo_tex_index;
+		vec2 uv = v_uv * material.uv_scale_offset.xy + material.uv_scale_offset.zw;
+		if ((material.extra_flags & 16u) != 0u) {
+			vec2 texture_size = vec2(textureSize(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), 0));
+			vec2 step_x = dFdx(uv) * texture_size;
+			vec2 step_y = dFdy(uv) * texture_size;
+			float lod = 0.5 * log2(max(max(dot(step_x, step_x), dot(step_y, step_y)), 1e-8));
+			alpha *= textureLod(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), uv, lod).a;
+		} else {
+			alpha *= texture(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), uv).a;
+		}
+	}
+	if (alpha < float((material.flags >> 8u) & 0xFFu) * (1.0 / 255.0)) {
+		discard;
+	}
+}
+#endif

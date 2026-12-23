@@ -183,6 +183,7 @@ public:
 	uint32_t get_material_count() const { return materials.size(); }
 	uint32_t get_free_material_count() const { return free_material_ids.size(); }
 	uint32_t get_reject_count(RejectReason p_reason) const { return reject_counts[p_reason]; }
+	bool is_material_on_card(uint32_t p_mat_id) const { return p_mat_id < uploaded_materials && (p_mat_id < dirty_material_min || p_mat_id >= dirty_material_max); }
 	bool material_has_depth_offset(uint32_t p_mat_id) const { return p_mat_id < materials.size() && (materials[p_mat_id].flags >> 24u) != 0u; }
 	uint64_t get_current_epoch() const { return last_material_epoch; }
 };

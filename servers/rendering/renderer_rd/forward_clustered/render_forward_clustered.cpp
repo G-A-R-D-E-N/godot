@@ -45,6 +45,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/particles_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_shadow_view.h"
 #include "servers/rendering/rendering_device.h"
 #include "servers/rendering/rendering_server_default.h"
 #include "servers/rendering/storage/ltc_lut.gen.h"
@@ -1376,7 +1377,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					scene_state.used_opaque_stencil = true;
 				}
 			} else if (p_pass_mode == PASS_MODE_SHADOW || p_pass_mode == PASS_MODE_SHADOW_DP) {
-				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW) {
+				if ((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW) && !(visbuf_shadow_open && _try_submit_visbuf_shadow(inst, surf, mesh_storage))) {
 					rl->add_element(surf);
 				}
 			} else if (p_pass_mode == PASS_MODE_DEPTH_MATERIAL) {
@@ -4023,6 +4024,7 @@ void RenderForwardClustered::_render_shadow_begin() {
 	_update_render_base_uniform_set();
 
 	render_list[RENDER_LIST_SECONDARY].clear();
+	RendererRD::VisbufShadowView::begin_shadows();
 	// No need to reset scene_state.curr_gpu_ptr or scene_state.instance_buffer[RENDER_LIST_SECONDARY]
 	// because _fill_instance_data will do that if it detects p_offset == 0u.
 }
@@ -4081,7 +4083,12 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	PassMode pass_mode = p_use_dp ? PASS_MODE_SHADOW_DP : PASS_MODE_SHADOW;
 
 	uint32_t render_list_from = render_list[RENDER_LIST_SECONDARY].elements.size();
+	visbuf_shadow_open = p_shadow_fade == SHADOW_FADE_FULL && !p_use_dp && RendererRD::VisbufShadowView::begin_round();
 	_fill_render_list(RENDER_LIST_SECONDARY, &render_data, pass_mode, false, false, false, true, p_shadow_fade);
+	if (visbuf_shadow_open) {
+		visbuf_shadow_open = false;
+		shadow_pass.visbuf_round = _end_visbuf_shadow_round(scene_data, viewport_size, p_flip_y != p_reverse_cull_face, p_use_pancake);
+	}
 	uint32_t render_list_size = render_list[RENDER_LIST_SECONDARY].elements.size() - render_list_from;
 	normal_draw_notes.shadow_lists++;
 	normal_draw_notes.shadow_surfaces += render_list_size;
@@ -4126,6 +4133,8 @@ void RenderForwardClustered::_render_shadow_process() {
 		rd->buffer_flush(scene_state.instance_buffer[RENDER_LIST_SECONDARY]._get(0u));
 	}
 
+	RendererRD::VisbufShadowView::classify_rounds();
+
 	//render shadows one after the other, so this can be done un-barriered and the driver can optimize (as well as allow us to run compute at the same time)
 
 	for (uint32_t i = 0; i < scene_state.shadow_passes.size(); i++) {
@@ -4152,11 +4161,13 @@ void RenderForwardClustered::_render_shadow_end() {
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
 		copy_static_shadow_if_needed(shadow_pass, RD::get_singleton());
 		if (shadow_pass.element_count == 0 && !shadow_pass.clear_depth) {
+			RendererRD::VisbufShadowView::draw_round(shadow_pass.visbuf_round, shadow_pass.framebuffer, shadow_pass.rect);
 			continue;
 		}
 		sh_elems += shadow_pass.element_count;
 		RenderListParameters render_list_parameters(render_list[RENDER_LIST_SECONDARY].elements.ptr() + shadow_pass.element_from, render_list[RENDER_LIST_SECONDARY].element_info.ptr() + shadow_pass.element_from, shadow_pass.element_count, shadow_pass.flip_cull, shadow_pass.pass_mode, 0, true, false, shadow_pass.rp_uniform_set, false, Vector2(), shadow_pass.lod_distance_multiplier, shadow_pass.screen_mesh_lod_threshold, 1, shadow_pass.element_from);
 		_render_list_with_draw_list(&render_list_parameters, shadow_pass.framebuffer, shadow_pass.clear_depth ? RD::DRAW_CLEAR_DEPTH : RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0, shadow_pass.rect);
+		RendererRD::VisbufShadowView::draw_round(shadow_pass.visbuf_round, shadow_pass.framebuffer, shadow_pass.rect);
 	}
 
 	RD::get_singleton()->draw_command_end_label();
@@ -6772,6 +6783,7 @@ RenderForwardClustered::~RenderForwardClustered() {
 		memdelete(ss_effects);
 		ss_effects = nullptr;
 	}
+	RendererRD::VisbufShadowView::shutdown_singleton();
 	RendererRD::VisbufPass::shutdown_singleton();
 
 #ifdef MODULE_GARDENCORE_ENABLED
