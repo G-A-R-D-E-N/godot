@@ -153,7 +153,7 @@ public:
 		RID render_sdfgi_uniform_set;
 
 		struct SSSRadiusWait {
-			uint64_t start_msec = 0;
+			uint64_t waited_msec = 0;
 			uint64_t last_msec = 0;
 			uint64_t next_check_msec = 0;
 			bool over = false;
@@ -815,7 +815,7 @@ private:
 	GlobalPipelineData global_pipeline_data_remembered = {};
 
 	static constexpr uint64_t SSS_RADIUS_LONGEST_WAIT_MSEC = 30000;
-	static constexpr uint64_t SSS_RADIUS_OUT_OF_VIEW_MSEC = 1000;
+	static constexpr uint64_t SSS_RADIUS_LONGEST_STEP_MSEC = 1000;
 	static constexpr uint64_t SSS_RADIUS_CHECK_INTERVAL_MSEC = 33;
 	bool _are_sss_radius_pipelines_ready(RenderBufferDataForwardClustered *p_rb_data);
 

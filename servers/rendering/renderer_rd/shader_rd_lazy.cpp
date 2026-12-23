@@ -312,6 +312,9 @@ bool ShaderRD::version_poll_or_start_variant(RID p_version, int p_variant) {
 	if (!version) {
 		return true;
 	}
+	if (version->lazy_precompile_pending.is_set(p_variant)) {
+		return false;
+	}
 	MutexLock lock(*version->mutex);
 	if (version->dirty) {
 		_initialize_lazy_version(version, true);

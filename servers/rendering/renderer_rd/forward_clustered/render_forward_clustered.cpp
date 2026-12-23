@@ -5083,11 +5083,9 @@ bool RenderForwardClustered::_are_sss_radius_pipelines_ready(RenderBufferDataFor
 		return true;
 	}
 	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
-	if (now_msec - wait.last_msec > SSS_RADIUS_OUT_OF_VIEW_MSEC) {
-		wait.start_msec = now_msec;
-	}
+	wait.waited_msec += MIN(now_msec - wait.last_msec, SSS_RADIUS_LONGEST_STEP_MSEC);
 	wait.last_msec = now_msec;
-	if (now_msec - wait.start_msec < SSS_RADIUS_LONGEST_WAIT_MSEC) {
+	if (wait.waited_msec < SSS_RADIUS_LONGEST_WAIT_MSEC) {
 		if (!global_pipeline_data_compiled.use_sss_radius || now_msec < wait.next_check_msec) {
 			return false;
 		}
@@ -5104,7 +5102,7 @@ bool RenderForwardClustered::_are_sss_radius_pipelines_ready(RenderBufferDataFor
 	}
 	wait.over = true;
 	if (unlikely(OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0)) {
-		print_line(vformat("[GARDEN_SSS_RADIUS] on after %d ms, %d opaque elements in view", (int64_t)(now_msec - wait.start_msec), (int64_t)render_list[RENDER_LIST_OPAQUE].elements.size()));
+		print_line(vformat("[GARDEN_SSS_RADIUS] on after %d ms, %d opaque elements in view", (int64_t)wait.waited_msec, (int64_t)render_list[RENDER_LIST_OPAQUE].elements.size()));
 	}
 	return true;
 }
