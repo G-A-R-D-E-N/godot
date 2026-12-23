@@ -30,6 +30,7 @@
 
 #include "rendering_server_default.h"
 
+#include "core/config/engine.h"
 #include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
@@ -84,6 +85,26 @@ uint64_t RenderingServerDefault::_mark_background_frees() {
 	return waiting > 0 ? background_free_popped + waiting : 0;
 }
 
+void RenderingServerDefault::_spend_background_free_budget() {
+	const uint64_t budget = (background_free_stopped || Engine::get_singleton()->is_editor_hint()) ? 0 : MAX(0, GLOBAL_GET_CACHED(int, "rendering/limits/time/background_free_budget_usec"));
+	background_free_enabled.store(budget > 0, std::memory_order_relaxed);
+	const uint64_t frees = _mark_background_frees();
+	if (frees == 0) {
+		return;
+	}
+	if (create_thread) {
+		command_queue.push(this, &RenderingServerDefault::_run_background_frees, frees, budget);
+	} else {
+		command_queue.flush_if_pending();
+		_run_background_frees(frees, budget);
+	}
+}
+
+void RenderingServerDefault::finish_background_frees() {
+	background_free_stopped = true;
+	_spend_background_free_budget();
+}
+
 void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_budget_usec) {
 	static const bool print_stats = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	const uint64_t start = OS::get_singleton()->get_ticks_usec();
@@ -102,7 +123,8 @@ void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_
 	} else if (background_free_steps > 0) {
 		background_free_steps--;
 	}
-	budget += budget * background_free_steps;
+	const uint32_t steps = background_free_steps;
+	budget += budget * steps;
 
 	uint32_t freed = 0;
 	uint64_t now = start;
@@ -118,6 +140,7 @@ void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_
 			if (background_free_head == background_free_queue.size()) {
 				background_free_queue.clear();
 				background_free_head = 0;
+				background_free_steps = 0;
 			} else if (background_free_head >= 4096 && background_free_head * 2 >= background_free_queue.size()) {
 				const uint32_t left = background_free_queue.size() - background_free_head;
 				for (uint32_t i = 0; i < left; i++) {
@@ -141,7 +164,7 @@ void RenderingServerDefault::_run_background_frees(uint64_t p_until, uint64_t p_
 	st.oldest_usec = MAX(st.oldest_usec, oldest);
 	st.longest = MAX(st.longest, waiting);
 	st.freed += freed;
-	st.steps = MAX(st.steps, background_free_steps);
+	st.steps = MAX(st.steps, steps);
 	if (now - st.last_print_usec >= 1000000) {
 		if (st.freed > 0) {
 			print_line(vformat("[GARDEN_FREE_QUEUE] freed=%d longest=%d oldest=%.1fms used=%.2fms worst_frame=%.2fms steps=%d",
@@ -574,6 +597,12 @@ void RenderingServerDefault::set_physics_interpolation_enabled(bool p_enabled) {
 /* EVENT QUEUING */
 
 void RenderingServerDefault::sync() {
+	if (Thread::is_main_thread()) {
+		if (!drawn_since_sync) {
+			_spend_background_free_budget();
+		}
+		drawn_since_sync = false;
+	}
 	if (create_thread) {
 		CommandQueueSyncLog::call_name = "frame_end_sync";
 		command_queue.sync();
@@ -590,20 +619,12 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
 	changes = 0;
-	const uint64_t free_budget = MAX(0, GLOBAL_GET_CACHED(int, "rendering/limits/time/background_free_budget_usec"));
-	background_free_enabled.store(free_budget > 0, std::memory_order_relaxed);
-	const uint64_t background_frees = _mark_background_frees();
+	drawn_since_sync = true;
+	_spend_background_free_budget();
 	if (create_thread) {
-		if (background_frees > 0) {
-			command_queue.push(this, &RenderingServerDefault::_run_background_frees, background_frees, free_budget);
-		}
 		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);
 		command_queue.wake_pump();
 	} else {
-		if (background_frees > 0) {
-			command_queue.flush_if_pending();
-			_run_background_frees(background_frees, free_budget);
-		}
 		_draw(p_present, frame_step);
 	}
 }

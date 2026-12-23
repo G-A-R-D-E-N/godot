@@ -105,10 +105,13 @@ class RenderingServerDefault : public RenderingServer {
 	uint64_t background_free_popped = 0;
 	uint32_t background_free_steps = 0;
 	std::atomic<bool> background_free_enabled{ false };
+	bool background_free_stopped = false;
+	bool drawn_since_sync = false;
 	BackgroundFreeStats background_free_stats;
 
 	void _queue_background_free(RID p_rid);
 	uint64_t _mark_background_frees();
+	void _spend_background_free_budget();
 	void _run_background_frees(uint64_t p_until, uint64_t p_budget_usec);
 
 	void _assign_mt_ids(WorkerThreadPool::TaskID p_pump_task_id);
@@ -1280,7 +1283,7 @@ public:
 		if (Thread::get_caller_id() == server_thread) {
 			command_queue.flush_if_pending();
 			_free(p_rid);
-		} else if (background_free_enabled.load(std::memory_order_relaxed)) {
+		} else if (background_free_enabled.load(std::memory_order_relaxed) && !Thread::is_main_thread() && RSG::utilities->can_free_later(p_rid)) {
 			_queue_background_free(p_rid);
 		} else {
 			command_queue.push(this, &RenderingServerDefault::_free, p_rid);
@@ -1297,6 +1300,7 @@ public:
 
 	virtual void draw(bool p_present, double frame_step) override;
 	virtual void sync() override;
+	virtual void finish_background_frees() override;
 	virtual bool has_changed() const override;
 	virtual void init() override;
 	virtual void finish() override;

@@ -137,6 +137,7 @@ public:
 
 	virtual RSE::InstanceType get_base_type(RID p_rid) const = 0;
 	virtual bool free(RID p_rid) = 0;
+	virtual bool can_free_later(RID p_rid) const { return false; }
 
 	/* DEPENDENCIES */
 

@@ -5393,6 +5393,7 @@ void Main::cleanup(bool p_force) {
 
 	if (rendering_server) {
 		// Sync pending commands that may have been queued from a different thread during ScriptServer finalization
+		RenderingServer::get_singleton()->finish_background_frees();
 		RenderingServer::get_singleton()->sync();
 
 		//clear global shader variables before scene and other graphics stuff are deinitialized.
