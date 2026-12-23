@@ -283,6 +283,7 @@ private:
 
 	struct GeometryInstanceSurfaceDataCache;
 	struct RenderElementInfo;
+	struct PreparedList;
 
 	struct RenderListParameters {
 		GeometryInstanceSurfaceDataCache **elements = nullptr;
@@ -304,6 +305,7 @@ private:
 		SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
 		bool use_material_feedback = false;
 		bool indirect_pass2_only = false;
+		PreparedList *prepared = nullptr;
 
 		RenderListParameters(GeometryInstanceSurfaceDataCache **p_elements, RenderElementInfo *p_element_info, int p_element_count, bool p_reverse_cull, PassMode p_pass_mode, uint32_t p_color_pass_flags, bool p_no_gi, bool p_use_directional_soft_shadows, RID p_render_pass_uniform_set, bool p_force_wireframe = false, const Vector2 &p_uv_offset = Vector2(), float p_lod_distance_multiplier = 0.0, float p_screen_mesh_lod_threshold = 0.0, uint32_t p_view_count = 1, uint32_t p_element_offset = 0, SceneShaderForwardClustered::ShaderSpecialization p_base_specialization = {}, bool p_use_material_feedback = false) {
 			elements = p_elements;
@@ -599,6 +601,114 @@ private:
 		LocalVector<SceneState::InstanceData> expected;
 	};
 	InstanceWriteJob instance_write_job;
+
+	struct PreparedList {
+		static constexpr uint32_t CHUNK_ELEMENTS = 128;
+		static constexpr uint32_t MAX_CHUNKS = 128;
+		enum ChunkState : uint32_t {
+			CHUNK_FREE,
+			CHUNK_WORKER,
+			CHUNK_READY,
+			CHUNK_TAKEN,
+		};
+		struct Chunk {
+			std::atomic<uint32_t> state = { CHUNK_FREE };
+			uint32_t from = 0;
+			uint32_t to = 0;
+			uint32_t count = 0;
+			uint32_t slow_count = 0;
+			bool uses_time = false;
+			uint8_t slow[CHUNK_ELEMENTS] = {};
+		};
+		struct Params {
+			PassMode pass_mode = PASS_MODE_MAX;
+			uint32_t color_pass_flags = 0;
+			uint32_t view_count = 0;
+			RD::FramebufferFormatID framebuffer_format = 0;
+			uint32_t element_offset = 0;
+			SceneShaderForwardClustered::ShaderSpecialization base_specialization = {};
+			bool reverse_cull = false;
+			bool force_wireframe = false;
+			bool use_directional_soft_shadow = false;
+			bool use_material_feedback = false;
+
+			bool operator==(const Params &p_other) const {
+				return pass_mode == p_other.pass_mode && color_pass_flags == p_other.color_pass_flags && view_count == p_other.view_count && framebuffer_format == p_other.framebuffer_format && element_offset == p_other.element_offset &&
+						base_specialization.packed_0 == p_other.base_specialization.packed_0 && base_specialization.packed_1 == p_other.base_specialization.packed_1 && base_specialization.packed_2 == p_other.base_specialization.packed_2 &&
+						reverse_cull == p_other.reverse_cull && force_wireframe == p_other.force_wireframe && use_directional_soft_shadow == p_other.use_directional_soft_shadow && use_material_feedback == p_other.use_material_feedback;
+			}
+		};
+		struct PipelineRef {
+			uint64_t shader_generation = 0;
+			uint32_t hash = 0;
+
+			bool operator==(const PipelineRef &p_other) const {
+				return shader_generation == p_other.shader_generation && hash == p_other.hash;
+			}
+		};
+		struct PipelineRefHasher {
+			static uint32_t hash(const PipelineRef &p_ref) {
+				return hash_fmix32(hash_murmur3_one_64(p_ref.shader_generation, p_ref.hash));
+			}
+		};
+		struct Learned {
+			PipelineRef ref;
+			RID pipeline;
+		};
+
+		GeometryInstanceSurfaceDataCache *const *elements = nullptr;
+		const RenderElementInfo *element_info = nullptr;
+		uint32_t element_count = 0;
+		uint32_t chunk_count = 0;
+		uint32_t indirect_generation = 0;
+		bool multimesh_motion_vectors = false;
+		bool emulate_point_size = false;
+		bool checking = false;
+		bool comparing = false;
+		uint32_t compare_expected = 0;
+		uint32_t compare_matched = 0;
+		std::atomic<bool> cancelled = { false };
+		Params params;
+		Params last_params;
+		Chunk chunks[MAX_CHUNKS];
+		LocalVector<RD::FastDrawItem> items;
+		HashMap<PipelineRef, RID, PipelineRefHasher> pipelines;
+		LocalVector<Learned> learned;
+		uint64_t specialization_changes = 0;
+		uint64_t instance_count_changes = 0;
+
+		uint64_t stat_ready = 0;
+		uint64_t stat_taken = 0;
+		uint64_t stat_late = 0;
+		uint64_t stat_items = 0;
+		uint64_t stat_slow = 0;
+		uint64_t stat_wrong_params = 0;
+		uint64_t stat_checked = 0;
+		uint64_t stat_wrong = 0;
+		uint64_t stat_submit_usec = 0;
+		uint64_t stat_slow_usec = 0;
+
+		void learn(uint64_t p_shader_generation, uint32_t p_hash, RID p_pipeline) {
+			learned.push_back({ { p_shader_generation, p_hash }, p_pipeline });
+		}
+		void check(uint32_t p_element, const RD::FastDrawItem &p_item, const void *p_push);
+	};
+	enum PreparedPass {
+		PREPARED_PASS_DEPTH,
+		PREPARED_PASS_COLOR,
+		PREPARED_PASS_MAX,
+	};
+	PreparedList prepared_lists[PREPARED_PASS_MAX];
+	WorkerThreadPool::TaskID prepared_task = WorkerThreadPool::INVALID_TASK_ID;
+	uint64_t prepared_log_usec = 0;
+	uint64_t prepared_frames = 0;
+	uint64_t instance_count_changes = 0;
+	void _start_prepared_lists();
+	void _finish_prepared_lists(bool p_cancel);
+	static void _run_prepared_lists(void *p_self);
+	static void _prepare_chunk(PreparedList &p_list, uint32_t p_chunk);
+	static bool _prepare_element(const PreparedList &p_list, uint32_t p_element, RendererForwardClusteredFastPath::PipelineLookupCache<SceneShaderForwardClustered::ShaderData, SceneShaderForwardClustered::ShaderSpecialization, RSE::PrimitiveType, RD::PolygonCullMode, RD::VertexFormatID> &r_last, SceneShaderForwardClustered::ShaderData *&r_last_shader, RID &r_last_pipeline, bool &r_uses_time, RD::FastDrawItem &r_item);
+	bool _render_prepared_list(RD::DrawListID p_draw_list, RD::FramebufferFormatID p_framebuffer_format, RenderListParameters *p_params);
 	static void _store_instance_data(const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_feedback_index, InstanceSurfaceBounds &r_bounds, SceneState::InstanceData &r_data);
 	static void _run_instance_write_job(void *p_job);
 	static void _read_ahead_instance(GeometryInstanceSurfaceDataCache *const *p_surfaces, uint32_t p_index, uint32_t p_count, bool p_whole);
@@ -680,7 +790,7 @@ private:
 
 		RID index_array_lod0;
 		RID index_array_shadow_lod0;
-		mutable uint32_t indirect_gen = 0;
+		mutable std::atomic<uint32_t> indirect_gen = { 0 };
 		mutable uint8_t indirect_flags = 0;
 
 		void *surface = nullptr;

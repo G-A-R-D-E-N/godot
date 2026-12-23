@@ -354,6 +354,9 @@ public:
 		RID get_shader_variant(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const;
 		bool is_shader_variant_precompiling(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const;
 		uint64_t get_vertex_input_mask(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader);
+		uint64_t get_known_vertex_input_mask(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags) const {
+			return vertex_input_masks[_get_shader_version(p_pipeline_version, p_color_pass_flags, false)].load(std::memory_order_relaxed);
+		}
 		bool is_variant_ready(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader);
 		bool poll_or_start_variant(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader);
 		virtual void set_path_hint(const String &p_hint) override;
@@ -422,6 +425,7 @@ public:
 	ShaderData *debug_shadow_splits_material_shader_ptr = nullptr;
 
 	ShaderSpecialization default_specialization = {};
+	uint64_t default_specialization_changes = 1;
 
 	uint32_t pipeline_compilations[RSE::PIPELINE_SOURCE_MAX] = {};
 
