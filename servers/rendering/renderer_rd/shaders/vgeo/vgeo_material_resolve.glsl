@@ -321,7 +321,7 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, vec
 			vec3 fresnel = f0 + (mix(vec3(sw), vec3(1.0), p_metallic) - f0) * f_hv5;
 			vec3 diffuse = (1.0 - p_metallic) * (1.0 - fresnel) * p_albedo * (1.0 / 3.14159265);
 
-			direct = (diffuse + fresnel * (D * V)) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
+			direct = (diffuse + fresnel * min(D * V, 64.0)) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
 		}
 	}
 
@@ -470,8 +470,8 @@ void main() {
 			vec2 duv_dy = uv0 * bc.dbary_dy.x + uv1 * bc.dbary_dy.y + uv2 * bc.dbary_dy.z;
 
 			vec2 scaled_uv = uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
-			vec2 scaled_duv_dx = duv_dx * mat.uv_scale_offset.xy;
-			vec2 scaled_duv_dy = duv_dy * mat.uv_scale_offset.xy;
+			vec2 scaled_duv_dx = duv_dx * mat.uv_scale_offset.xy * 1.25;
+			vec2 scaled_duv_dy = duv_dy * mat.uv_scale_offset.xy * 1.25;
 
 			albedo = mat.base_color_factor.rgb;
 			if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < 8192u) {

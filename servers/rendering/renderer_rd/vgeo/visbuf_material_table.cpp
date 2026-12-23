@@ -603,6 +603,7 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shade
 		ss.repeat_w = RD::SAMPLER_REPEAT_MODE_REPEAT;
 		ss.use_anisotropy = true;
 		ss.anisotropy_max = 16.0f;
+		ss.lod_bias = 0.5f;
 		linear_sampler = rd->sampler_create(ss);
 	}
 

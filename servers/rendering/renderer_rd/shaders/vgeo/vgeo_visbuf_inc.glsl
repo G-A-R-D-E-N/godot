@@ -137,7 +137,9 @@ VisbufBarycentrics vgeo_compute_barycentrics(vec4 p_clip0, vec4 p_clip1, vec4 p_
 	float dsum_dx = de_dx.x + de_dx.y + de_dx.z;
 	float dsum_dy = de_dy.x + de_dy.y + de_dy.z;
 
-	res.bary = bary;
+	vec3 clamped_bary = clamp(bary, vec3(0.0), vec3(1.0));
+	float cb_sum = clamped_bary.x + clamped_bary.y + clamped_bary.z;
+	res.bary = (cb_sum > 1e-6) ? (clamped_bary / cb_sum) : bary;
 	res.dbary_dx = (de_dx - bary * dsum_dx) * inv_sum_e;
 	res.dbary_dy = (de_dy - bary * dsum_dy) * inv_sum_e;
 	res.valid = true;
