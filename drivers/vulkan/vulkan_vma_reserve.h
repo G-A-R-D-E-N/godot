@@ -43,6 +43,8 @@
 
 #include <cstdint>
 
+uint64_t vma_get_allocated_bytes(VmaAllocator p_allocator);
+
 struct VulkanVmaReservePools {
 	VmaPool device_pool = VK_NULL_HANDLE;
 	uint32_t device_type = UINT32_MAX;
