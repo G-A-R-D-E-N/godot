@@ -106,6 +106,8 @@ class VisbufGeometryPool {
 	std::atomic<uint32_t> dag_overflow_surfaces = { 0u };
 	std::atomic<uint64_t> dag_total_tris = { 0u };
 	std::atomic<uint64_t> dag_overflow_tris = { 0u };
+	std::atomic<uint64_t> dag_build_usec = { 0u };
+	std::atomic<uint64_t> dag_full_detail_clusters = { 0u };
 	static Mutex singleton_mutex;
 	static VisbufGeometryPool *singleton;
 
@@ -136,6 +138,11 @@ public:
 	RID get_triangle_buffer() const { return triangle_buffer; }
 	RID get_meshlet_buffer() const { return meshlet_buffer; }
 	uint32_t get_meshlet_count() const { return meshlets.size(); }
+	uint64_t get_dag_build_usec() const { return dag_build_usec.load(std::memory_order_relaxed); }
+	uint64_t get_dag_full_detail_clusters() const { return dag_full_detail_clusters.load(std::memory_order_relaxed); }
+	uint64_t get_gpu_bytes() const {
+		return uint64_t(gpu_vertex_capacity) * sizeof(VisbufResidentVertexGpu) + gpu_tri_byte_capacity + uint64_t(gpu_meshlet_capacity) * sizeof(VisbufMeshletDescGpu);
+	}
 	const LocalVector<VisbufMeshletDescGpu> &get_meshlets() const { return meshlets; }
 	void get_dag_overflow_stats(uint32_t &r_total_surf, uint32_t &r_over_surf, uint64_t &r_total_tris, uint64_t &r_over_tris) const {
 		r_total_surf = dag_total_surfaces.load(std::memory_order_relaxed);

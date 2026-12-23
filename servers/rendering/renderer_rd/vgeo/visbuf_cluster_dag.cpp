@@ -94,6 +94,8 @@ static void _compute_cluster_bounds(const VisbufResidentVertexGpu *p_vertices, u
 	}
 }
 
+static constexpr uint32_t ATTRIBUTE_COUNT = 9u;
+
 static uint32_t _slice_meshlets(const MeshView &p_mesh, const uint32_t *p_indices, uint32_t p_index_count,
 		const SliceParams &p_params, LocalVector<VisbufClusterDag::Cluster> &r_out_clusters) {
 	if (p_index_count < 3u) {
@@ -191,6 +193,21 @@ static void _compute_group_sphere(const LocalVector<VisbufClusterDag::Cluster> &
 	r_sphere[3] = MAX(sb.radius, 0.01f);
 }
 
+static float _world_size_per_uv(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const LocalVector<uint32_t> &p_indices) {
+	double world_area = 0.0;
+	double uv_area = 0.0;
+	for (uint32_t i = 0; i + 2u < p_indices.size(); i += 3u) {
+		const VisbufResidentVertexGpu &a = p_vertices[p_indices[i]];
+		const VisbufResidentVertexGpu &b = p_vertices[p_indices[i + 1u]];
+		const VisbufResidentVertexGpu &c = p_vertices[p_indices[i + 2u]];
+		const Vector3 ab(b.px - a.px, b.py - a.py, b.pz - a.pz);
+		const Vector3 ac(c.px - a.px, c.py - a.py, c.pz - a.pz);
+		world_area += ab.cross(ac).length();
+		uv_area += Math::abs(double(b.u - a.u) * double(c.v - a.v) - double(c.u - a.u) * double(b.v - a.v));
+	}
+	return (uv_area > 1e-12 && world_area > 1e-12) ? float(Math::sqrt(world_area / uv_area)) : 0.0f;
+}
+
 static void _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &p_ctx,
 		const LocalVector<uint32_t> &p_members,
 		LocalVector<VisbufClusterDag::Cluster> &r_all_clusters,
@@ -229,12 +246,15 @@ static void _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 	const size_t target_indices = size_t(target_tris) * 3u;
 	LocalVector<uint32_t> simplified_local;
 	simplified_local.resize(group_local_indices.size());
-	const float attr_weights[3] = { 0.5f, 0.5f, 0.5f };
+	const float local_scale = MAX(meshopt_simplifyScale(&local_verts[0].px, local_verts.size(), VERTEX_STRIDE), 1e-4f);
+	float attr_weights[ATTRIBUTE_COUNT] = { 0.5f, 0.5f, 0.5f };
+	attr_weights[3] = attr_weights[4] = _world_size_per_uv(local_verts, group_local_indices) / local_scale;
 	float rel_error = 0.0f;
 
-	LocalVector<float> local_normals;
-	local_normals.resize(local_verts.size() * 3u);
+	LocalVector<float> local_attributes;
+	local_attributes.resize(local_verts.size() * ATTRIBUTE_COUNT);
 	for (uint32_t i = 0; i < local_verts.size(); i++) {
+		float *attributes = &local_attributes[i * ATTRIBUTE_COUNT];
 		const uint32_t packed = local_verts[i].normal_oct;
 		const float ox = CLAMP(float(int16_t(packed & 0xFFFFu)) / 32767.0f, -1.0f, 1.0f);
 		const float oy = CLAMP(float(int16_t(packed >> 16u)) / 32767.0f, -1.0f, 1.0f);
@@ -246,22 +266,29 @@ static void _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 			ny = (1.0f - Math::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
 		}
 		const float inv_len = 1.0f / MAX(Math::sqrt(nx * nx + ny * ny + nz * nz), 1e-6f);
-		local_normals[i * 3u + 0u] = nx * inv_len;
-		local_normals[i * 3u + 1u] = ny * inv_len;
-		local_normals[i * 3u + 2u] = nz * inv_len;
+		attributes[0] = nx * inv_len;
+		attributes[1] = ny * inv_len;
+		attributes[2] = nz * inv_len;
+		attributes[3] = local_verts[i].u;
+		attributes[4] = local_verts[i].v;
+		for (uint32_t c = 0; c < 4u; c++) {
+			attributes[5u + c] = float((local_verts[i].color_rgba8 >> (c * 8u)) & 0xFFu) / 255.0f;
+		}
+		if (local_verts[i].color_rgba8 != local_verts[0].color_rgba8) {
+			attr_weights[5] = attr_weights[6] = attr_weights[7] = attr_weights[8] = 0.5f;
+		}
 	}
 
 	const size_t out_indices = meshopt_simplifyWithAttributes(
 			simplified_local.ptr(), group_local_indices.ptr(), group_local_indices.size(),
 			&local_verts[0].px, local_verts.size(), VERTEX_STRIDE,
-			local_normals.ptr(), sizeof(float) * 3u, attr_weights, 3u,
+			local_attributes.ptr(), sizeof(float) * ATTRIBUTE_COUNT, attr_weights, ATTRIBUTE_COUNT,
 			local_lock.ptr(), target_indices, 1e6f, meshopt_SimplifyLockBorder, &rel_error);
 
 	if (out_indices < 3u || out_indices >= (group_local_indices.size() * 85u) / 100u) {
 		return;
 	}
 
-	const float local_scale = MAX(meshopt_simplifyScale(&local_verts[0].px, local_verts.size(), VERTEX_STRIDE), 1e-4f);
 	const float world_err = rel_error * local_scale;
 	const float eps = MAX(1e-5f, max_child_error * 1e-4f);
 	const float group_error = MAX(max_child_error, world_err) + eps;

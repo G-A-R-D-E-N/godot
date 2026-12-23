@@ -339,6 +339,7 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 		VisbufClusterDag::Config dag_cfg;
 		dag_cfg.max_verts = MAX_MESHLET_VERTS;
 		dag_cfg.max_tris = MAX_MESHLET_TRIS;
+		const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
 		job->built = VisbufClusterDag::build(
 				job->src_verts.ptr(), job->src_verts.size(),
 				job->src_indices.ptr(), job->src_indices.size(),
@@ -347,6 +348,8 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 			const uint64_t tris = uint64_t(job->src_indices.size()) / 3u;
 			pool->dag_total_surfaces.fetch_add(1u, std::memory_order_relaxed);
 			pool->dag_total_tris.fetch_add(tris, std::memory_order_relaxed);
+			pool->dag_build_usec.fetch_add(OS::get_singleton()->get_ticks_usec() - start_usec, std::memory_order_relaxed);
+			pool->dag_full_detail_clusters.fetch_add(job->dag.lod0_count, std::memory_order_relaxed);
 			if (job->dag.lod0_count > dag_cfg.max_dag_clusters) {
 				pool->dag_overflow_surfaces.fetch_add(1u, std::memory_order_relaxed);
 				pool->dag_overflow_tris.fetch_add(tris, std::memory_order_relaxed);

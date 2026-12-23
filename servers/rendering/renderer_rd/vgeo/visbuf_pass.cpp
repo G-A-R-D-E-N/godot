@@ -86,6 +86,10 @@ float VisbufPass::get_sw_threshold_px() {
 }
 
 float VisbufPass::get_lod_error_px() {
+	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
+	if (live_switches) {
+		return CLAMP(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_lod_error_px"), 0.0f, 64.0f);
+	}
 	static const float err_px = []() -> float {
 		if (OS::get_singleton() && OS::get_singleton()->has_environment("OPENCW_VISBUF_LOD_ERROR_PX")) {
 			String val = OS::get_singleton()->get_environment("OPENCW_VISBUF_LOD_ERROR_PX").strip_edges();
@@ -672,6 +676,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 				uint64_t tot_t = 0, ov_t = 0;
 				if (VisbufGeometryPool *gp = VisbufGeometryPool::get_singleton_if_exists()) {
 					gp->get_dag_overflow_stats(tot_s, ov_s, tot_t, ov_t);
+					print_line(vformat("[GARDEN_VGEO_TREES] build_ms=%.1f clusters=%d full_detail_clusters=%d gpu_mb=%.1f lod_error_px=%.2f", gp->get_dag_build_usec() / 1000.0, gp->get_meshlet_count(), gp->get_dag_full_detail_clusters(), gp->get_gpu_bytes() / 1048576.0, get_lod_error_px()));
 				}
 				print_line(vformat("[GARDEN_VGEO_STATS] sub=%d drop_lod=%d drop_frust=%d drop_hiz=%d drawn=%d hw_op=%d hw_al=%d tris=%d refused=%d cand_lt8px=%d cand_tri_lt1px=%d cand_c_lt1px=%d dag_ov_surf=%d/%d dag_ov_tris=%d/%d",
 						(int)st[4], (int)st[5], (int)st[6], (int)st[7], (int)st[8], (int)st[0], (int)st[2], (int)st[9], (int)st[10],
