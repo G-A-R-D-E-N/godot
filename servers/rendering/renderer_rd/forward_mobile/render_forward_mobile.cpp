@@ -2373,7 +2373,7 @@ void RenderForwardMobile::_fill_render_list(RenderListType p_render_list, const 
 
 		inst->dithered_fade_cache = false;
 		if (dither_fill) {
-			const uint32_t fade_byte = uint32_t(inst->get_fade_alpha(p_render_data->scene_data->main_cam_transform.origin, p_render_data->scene_data->visibility_range_scale, range_fade) * 255.0);
+			const uint32_t fade_byte = uint32_t(inst->get_fade_alpha(p_render_data->scene_data->main_cam_transform.origin, p_render_data->scene_data->visibility_range_scale, range_fade, !shadow_fill && !p_render_data->reflection_probe.is_valid()) * 255.0);
 			if (fade_byte < 255) {
 				flags = (flags & ~INSTANCE_DATA_FLAGS_FADE_MASK) | (fade_byte << INSTANCE_DATA_FLAGS_FADE_SHIFT);
 				inst->dithered_fade_cache = true;

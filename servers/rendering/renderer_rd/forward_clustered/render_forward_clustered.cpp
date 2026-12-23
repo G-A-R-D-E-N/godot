@@ -1078,6 +1078,8 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	const bool shadow_fill = p_pass_mode == PASS_MODE_SHADOW || p_pass_mode == PASS_MODE_SHADOW_DP;
 	const bool dither_fill = dithered_instance_fade && (p_pass_mode == PASS_MODE_COLOR || (shadow_fill && p_shadow_fade != SHADOW_FADE_NONE));
 	const bool range_fade = !dither_fill || !shadow_fill || p_shadow_fade == SHADOW_FADE_FULL;
+	const bool change_fade = dither_fill && !shadow_fill && !p_render_data->reflection_probe.is_valid();
+	const bool dots_move = GLOBAL_GET_CACHED(bool, "rendering/visibility/dithered_fade_without_taa");
 	const Vector3 &fade_origin = dither_fill ? scene_data->main_cam_transform.origin : cam_origin;
 	const float fade_scale = shadow_fill && !dither_fill ? 1.0f : scene_data->visibility_range_scale;
 
@@ -1144,7 +1146,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		bool uses_lightmap_specular = false;
 		bool uses_gi = false;
 		bool uses_motion = false;
-		const float fade_alpha = inst->get_fade_alpha(fade_origin, fade_scale, range_fade);
+		const float fade_alpha = inst->get_fade_alpha(fade_origin, fade_scale, range_fade, change_fade);
 
 		const uint32_t fade_byte = uint32_t(fade_alpha * 255.0);
 		flags = (flags & ~INSTANCE_DATA_FLAGS_FADE_MASK) | (fade_byte << INSTANCE_DATA_FLAGS_FADE_SHIFT);
@@ -1248,7 +1250,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			inst->transform_status = GeometryInstanceForwardClustered::TransformStatus::NONE;
 		}
 		static constexpr uint32_t VB_SKIP = GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA | GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS | GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_BACK_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
-		const bool vb_inst_ok = visbuf_live && !debug_overdraw && !uses_lightmap && !(p_using_motion_pass && uses_motion) && (fade_alpha >= FADE_ALPHA_PASS_THRESHOLD || inst->dithered_fade_cache);
+		const bool vb_inst_ok = visbuf_live && !debug_overdraw && !uses_lightmap && !(p_using_motion_pass && uses_motion) && (fade_alpha >= FADE_ALPHA_PASS_THRESHOLD || (inst->dithered_fade_cache && !dots_move));
 		uint32_t vb_inst_idx = UINT32_MAX;
 		uint32_t vb_inst_key = UINT32_MAX;
 

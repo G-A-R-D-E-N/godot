@@ -387,6 +387,8 @@ public:
 		RID reflection_atlas;
 		uint64_t used_viewport_visibility_bits;
 		HashMap<RID, uint64_t> viewport_visibility_masks;
+		RID change_fade_viewport;
+		uint64_t change_fade_viewport_frame = 0;
 
 		SelfList<Instance>::List instances;
 
@@ -1179,6 +1181,10 @@ public:
 	void _finish_cull_group(WorkerThreadPool::GroupID p_group) const;
 	bool dithered_instance_fade = false;
 	bool change_fade_used = false;
+	uint64_t change_fade_time_frame = 0;
+	uint64_t change_fade_time_usec = 0;
+	float change_fade_time_step = 0.0f;
+	float _change_fade_seconds_passed(uint64_t p_frame);
 	bool directional_shadow_static_cache_enabled = false;
 
 	mutable RID_Owner<Instance, true> instance_owner{ 65536, 4194304 };
@@ -1335,7 +1341,7 @@ public:
 
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);
 	void _scene_cull(CullData &cull_data, InstanceCullResult &cull_result, uint64_t p_from, uint64_t p_to);
-	_FORCE_INLINE_ bool _visibility_change_fade(InstanceVisibilityData &r_vis_data, bool p_in_range, const CullData &p_cull_data, uint64_t p_frame);
+	_FORCE_INLINE_ bool _visibility_change_fade(InstanceVisibilityData &r_vis_data, bool p_has_parent, bool p_in_range, const CullData &p_cull_data, uint64_t p_frame);
 	_FORCE_INLINE_ bool _visibility_parent_check(const CullData &p_cull_data, const InstanceData &p_instance_data);
 
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);

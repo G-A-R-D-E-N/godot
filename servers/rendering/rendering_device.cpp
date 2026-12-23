@@ -9075,7 +9075,7 @@ void RenderingDevice::_frame_span_begin(uint32_t p_frame) {
 		if (valid) {
 			const int64_t submit = int64_t(f.span_submit_usec) * 1000;
 			t.clock_offset_now = MIN(t.clock_offset_now, begin - submit);
-			if (t.last_end != 0 && t.clock_offset != INT64_MAX) {
+			if (t.last_end != 0 && begin >= int64_t(t.last_end) && t.clock_offset != INT64_MAX) {
 				const int64_t last_end = t.last_end;
 				const int64_t submitted = MIN(submit + t.clock_offset, begin);
 				t.busy += end - begin;
@@ -9092,7 +9092,7 @@ void RenderingDevice::_frame_span_begin(uint32_t p_frame) {
 				}
 			}
 		}
-		t.last_end = valid ? end : 0;
+		t.last_end = valid ? MAX(uint64_t(end), t.last_end) : 0;
 	}
 	f.span_begun = true;
 	f.span_submit_usec = 0;
@@ -9109,7 +9109,7 @@ void RenderingDevice::_frame_span_report() {
 				(int64_t)t.frames, (double)t.busy * scale, (double)t.idle_thread * scale, (double)t.idle_other * scale, (double)t.queued * scale, (int64_t)t.late,
 				t.seen > 0 ? (double)t.seen_after * 0.000001 / t.seen : 0.0, t.seen > 0 ? (double)t.seen_after_least * 0.000001 : 0.0, (int64_t)t.seen));
 	}
-	const int64_t clock_offset = t.clock_offset_now;
+	const int64_t clock_offset = t.clock_offset == INT64_MAX ? t.clock_offset_now : MIN(t.clock_offset + 20000, t.clock_offset_now);
 	const int64_t last_end = t.last_end;
 	t = FrameSpanTimes();
 	t.clock_offset = clock_offset;
