@@ -3961,6 +3961,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/occlusion_culling/caller_helps_workers", true);
 	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_for_indirect_draws", true);
 	GLOBAL_DEF("rendering/limits/forward_renderer/merge_draws_across_depth", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/portable_compressed/max_size", PROPERTY_HINT_RANGE, "0,16384,1,suffix:px"), 0);
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/precompile_color_without_motion_vectors", true);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/append_new_casters", false);

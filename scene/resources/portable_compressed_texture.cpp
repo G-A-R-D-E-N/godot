@@ -120,7 +120,15 @@ void PortableCompressedTexture2D::_set_data(const Vector<uint8_t> &p_data) {
 		case COMPRESSION_MODE_ETC2:
 		case COMPRESSION_MODE_BPTC:
 		case COMPRESSION_MODE_ASTC: {
-			image.instantiate(size.width, size.height, mipmaps, format, p_data.slice(20));
+			const int max_size = GLOBAL_GET_CACHED(int, "rendering/textures/portable_compressed/max_size");
+			uint32_t skipped_mipmaps = 0;
+			if (max_size > 0) {
+				while (skipped_mipmaps + 1 < mipmap_count && (MAX(int(size.width), int(size.height)) >> skipped_mipmaps) > max_size && ((int(size.width) >> (skipped_mipmaps + 1)) & 3) == 0 && ((int(size.height) >> (skipped_mipmaps + 1)) & 3) == 0) {
+					skipped_mipmaps++;
+				}
+			}
+			const int64_t skipped_bytes = skipped_mipmaps > 0 ? Image::get_image_mipmap_offset(size.width, size.height, format, skipped_mipmaps) : 0;
+			image.instantiate(int(size.width) >> skipped_mipmaps, int(size.height) >> skipped_mipmaps, mipmaps, format, p_data.slice(20 + skipped_bytes));
 		} break;
 	}
 	ERR_FAIL_COND(image.is_null());
