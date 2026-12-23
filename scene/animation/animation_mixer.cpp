@@ -2157,6 +2157,37 @@ void AnimationMixer::clear_animation_instances() {
 }
 
 void AnimationMixer::advance(double p_time) {
+	static const bool diag_adv = []() -> bool {
+		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+		return !env.is_empty();
+	}();
+	if (unlikely(diag_adv)) {
+		const uint64_t a0 = OS::get_singleton()->get_ticks_usec();
+		_process_animation(p_time);
+		const uint64_t a1 = OS::get_singleton()->get_ticks_usec();
+		const uint64_t dt = a1 - a0;
+		static uint64_t s_win_start = 0;
+		static uint64_t s_sum_us = 0;
+		static uint64_t s_max_us = 0;
+		static uint32_t s_calls = 0;
+		if (s_win_start == 0) {
+			s_win_start = a1;
+		}
+		s_sum_us += dt;
+		if (dt > s_max_us) {
+			s_max_us = dt;
+		}
+		s_calls++;
+		if (a1 - s_win_start >= 1000000u) {
+			print_line(vformat("[GARDEN_ANIM_ADV] calls=%d total=%.2fms avg=%.1fus max=%.1fus",
+					(int)s_calls, (double)s_sum_us * 0.001, (double)s_sum_us / (double)MAX(s_calls, 1u), (double)s_max_us));
+			s_win_start = a1;
+			s_sum_us = 0;
+			s_max_us = 0;
+			s_calls = 0;
+		}
+		return;
+	}
 	_process_animation(p_time);
 }
 
@@ -2407,6 +2438,7 @@ void AnimationMixer::capture(const StringName &p_name, double p_duration, Tween:
 	capture_cache.ease_type = p_ease_type;
 	if (capture_cache.animation.is_valid()) {
 		animation_track_num_to_track_cache.erase(capture_cache.animation);
+		animation_zero_weight_skippable_cache.erase(capture_cache.animation);
 	}
 	capture_cache.animation.instantiate();
 

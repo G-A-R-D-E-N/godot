@@ -33,6 +33,7 @@
 #include "core/object/worker_thread_pool.h"
 #include "core/os/condition_variable.h"
 #include "core/os/mutex.h"
+#include "core/os/os.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/tuple.h"
 #include "core/typedefs.h"
@@ -181,31 +182,53 @@ class CommandQueueMT {
 
 		alignas(uint64_t) char cmd_local_mem[MAX_COMMAND_SIZE];
 
+		static const bool diag_flush = []() -> bool {
+			String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+			return !env.is_empty();
+		}();
+		const uint64_t fl_t0 = unlikely(diag_flush) ? OS::get_singleton()->get_ticks_usec() : 0;
+		uint64_t fl_cmds = 0;
+		uint64_t fl_bytes = 0;
+		uint64_t fl_max_us = 0;
+
 		while (flush_read_ptr < command_mem.size()) {
 			uint64_t size = *(uint64_t *)&command_mem[flush_read_ptr];
 			flush_read_ptr += sizeof(uint64_t);
 
-			// Protect against race condition between this thread
-			// during the call to the command and other threads potentially
-			// invalidating the pointer due to reallocs by relocating the object (see GH-100509).
 			CommandBase *cmd_original = reinterpret_cast<CommandBase *>(&command_mem[flush_read_ptr]);
 			CommandBase *cmd_local = reinterpret_cast<CommandBase *>(cmd_local_mem);
 			memcpy(cmd_local_mem, (char *)cmd_original, size);
 
 			lock.temp_unlock();
+			const uint64_t c0 = unlikely(diag_flush) ? OS::get_singleton()->get_ticks_usec() : 0;
 			cmd_local->call();
 			const bool needs_sync = cmd_local->sync;
 			cmd_local->~CommandBase();
+			if (unlikely(diag_flush)) {
+				const uint64_t cdt = OS::get_singleton()->get_ticks_usec() - c0;
+				if (cdt > fl_max_us) {
+					fl_max_us = cdt;
+				}
+				fl_cmds++;
+				fl_bytes += size;
+			}
 			lock.temp_relock();
 
 			if (unlikely(needs_sync)) {
 				sync_head++;
-				lock.temp_unlock(); // Give an opportunity to awaiters right away.
+				lock.temp_unlock();
 				sync_cond_var.notify_all();
 				lock.temp_relock();
 			}
 
 			flush_read_ptr += size;
+		}
+		if (unlikely(diag_flush) && fl_cmds > 0u) {
+			const uint64_t fl_dt = OS::get_singleton()->get_ticks_usec() - fl_t0;
+			if (fl_dt >= 5000u) {
+				print_line(vformat("[GARDEN_RS_FLUSH] ms=%.2f cmds=%d bytes=%d max_cmd=%.2fms",
+						(double)fl_dt * 0.001, (int)fl_cmds, (int)fl_bytes, (double)fl_max_us * 0.001));
+			}
 		}
 
 		command_mem.clear();

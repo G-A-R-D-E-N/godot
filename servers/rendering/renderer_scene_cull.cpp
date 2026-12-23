@@ -4449,9 +4449,15 @@ void RendererSceneCull::render_particle_colliders() {
 }
 
 void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
+	static const bool diag_split = []() -> bool {
+		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+		return !env.is_empty();
+	}();
+	const uint64_t t0 = unlikely(diag_split) ? OS::get_singleton()->get_ticks_usec() : 0;
 	if (p_instance->update_aabb) {
 		_update_instance_aabb(p_instance);
 	}
+	const uint64_t t1 = unlikely(diag_split) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	if (p_instance->update_dependencies) {
 		p_instance->dependency_tracker.update_begin();
@@ -4655,6 +4661,7 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 		}
 	}
 
+	const uint64_t t2 = unlikely(diag_split) ? OS::get_singleton()->get_ticks_usec() : 0;
 	_instance_update_list.remove(&p_instance->update_item);
 
 	_update_instance(p_instance);
@@ -4662,6 +4669,30 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 	p_instance->teleported = false;
 	p_instance->update_aabb = false;
 	p_instance->update_dependencies = false;
+	if (unlikely(diag_split)) {
+		const uint64_t t3 = OS::get_singleton()->get_ticks_usec();
+		static uint64_t s_win = 0;
+		static uint64_t s_aabb = 0;
+		static uint64_t s_deps = 0;
+		static uint64_t s_upd = 0;
+		static uint32_t s_n = 0;
+		if (s_win == 0) {
+			s_win = t3;
+		}
+		s_aabb += (t1 - t0);
+		s_deps += (t2 - t1);
+		s_upd += (t3 - t2);
+		s_n++;
+		if (t3 - s_win >= 1000000u) {
+			print_line(vformat("[GARDEN_DIRTY_SPLIT] n=%d aabb=%.2fms deps=%.2fms upd=%.2fms",
+					(int)s_n, (double)s_aabb * 0.001, (double)s_deps * 0.001, (double)s_upd * 0.001));
+			s_win = t3;
+			s_aabb = 0;
+			s_deps = 0;
+			s_upd = 0;
+			s_n = 0;
+		}
+	}
 }
 
 void RendererSceneCull::update_dirty_instances() const {

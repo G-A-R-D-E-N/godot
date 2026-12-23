@@ -151,8 +151,8 @@ void VisbufGeometryPool::_ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_
 	}
 	if (g0 != 0) {
 		const uint64_t gdt = OS::get_singleton()->get_ticks_usec() - g0;
-		print_line(vformat("[GARDEN_POOL_GROW] elem=%u old_cap=%u new_cap=%u new_mb=%.1f copied=%d ms=%.2f",
-				p_elem_size, r_cap, new_cap, (double)new_bytes / (1024.0 * 1024.0), copied ? 1 : 0, (double)gdt * 0.001));
+		print_line(vformat("[GARDEN_POOL_GROW] elem=%d old_cap=%d new_cap=%d new_mb=%.1f copied=%d ms=%.2f",
+				(int)p_elem_size, (int)r_cap, (int)new_cap, (double)new_bytes / (1024.0 * 1024.0), copied ? 1 : 0, (double)gdt * 0.001));
 	}
 	r_buf = new_buf;
 	r_cap = new_cap;
