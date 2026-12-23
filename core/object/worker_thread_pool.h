@@ -233,6 +233,10 @@ private:
 
 	void _lock_unlockable_mutexes();
 	void _unlock_unlockable_mutexes();
+
+	static inline void (*main_thread_wait_callback)() = nullptr;
+	static void _progress_main_thread_wait();
+	static void _wait_for_semaphore(const Semaphore &p_semaphore, bool p_progress_main_thread);
 	void _complete_single_task_locked(Task *p_task, uint32_t p_exclude_waiting_users);
 
 protected:
@@ -253,7 +257,8 @@ public:
 	TaskID add_task_bind(const Callable &p_action, bool p_high_priority = false, const String &p_description = String());
 
 	bool is_task_completed(TaskID p_task_id) const;
-	Error wait_for_task_completion(TaskID p_task_id);
+	Error wait_for_task_completion(TaskID p_task_id, bool p_progress_main_thread = false);
+	Error wait_for_task_completion_bind(TaskID p_task_id);
 	Error wait_for_task_completion_or_run_inline(TaskID p_task_id);
 
 	void yield();
@@ -272,7 +277,9 @@ public:
 	GroupID add_group_task(const Callable &p_action, int p_elements, int p_tasks = -1, bool p_high_priority = false, const String &p_description = String());
 	uint32_t get_group_processed_element_count(GroupID p_group) const;
 	bool is_group_task_completed(GroupID p_group) const;
-	void wait_for_group_task_completion(GroupID p_group);
+	void wait_for_group_task_completion(GroupID p_group, bool p_progress_main_thread = false);
+	void wait_for_group_task_completion_bind(GroupID p_group);
+	static void set_main_thread_wait_callback(void (*p_callback)()) { main_thread_wait_callback = p_callback; }
 	void help_and_wait_for_group_task_completion(GroupID p_group);
 
 	_FORCE_INLINE_ int get_thread_count() const {

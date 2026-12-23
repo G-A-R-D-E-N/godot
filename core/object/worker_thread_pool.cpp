@@ -415,7 +415,37 @@ bool WorkerThreadPool::is_task_completed(TaskID p_task_id) const {
 	return (*taskp)->completed;
 }
 
-Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id) {
+void WorkerThreadPool::_progress_main_thread_wait() {
+#ifdef THREADS_ENABLED
+	UnlockableLocks locks_backup[MAX_UNLOCKABLE_LOCKS];
+	for (uint32_t i = 0; i < MAX_UNLOCKABLE_LOCKS; i++) {
+		locks_backup[i] = unlockable_locks[i];
+		unlockable_locks[i] = UnlockableLocks();
+	}
+	main_thread_wait_callback();
+	for (uint32_t i = 0; i < MAX_UNLOCKABLE_LOCKS; i++) {
+		unlockable_locks[i] = locks_backup[i];
+	}
+#endif
+}
+
+void WorkerThreadPool::_wait_for_semaphore(const Semaphore &p_semaphore, bool p_progress_main_thread) {
+#ifdef THREADS_ENABLED
+	if (p_progress_main_thread && main_thread_wait_callback && Thread::is_main_thread()) {
+		while (!p_semaphore.wait_for_usec(1000)) {
+			_progress_main_thread_wait();
+		}
+		return;
+	}
+#endif
+	p_semaphore.wait();
+}
+
+Error WorkerThreadPool::wait_for_task_completion_bind(TaskID p_task_id) {
+	return wait_for_task_completion(p_task_id, true);
+}
+
+Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id, bool p_progress_main_thread) {
 	task_mutex.lock();
 	Task **taskp = tasks.getptr(p_task_id);
 	if (!taskp) {
@@ -467,7 +497,7 @@ Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id) {
 		}
 	} else {
 		task_mutex.unlock();
-		task->done_semaphore.wait();
+		_wait_for_semaphore(task->done_semaphore, p_progress_main_thread);
 		task_mutex.lock();
 		task->waiting_user--;
 		if (task->waiting_pool == 0 && task->waiting_user == 0) {
@@ -771,7 +801,11 @@ void WorkerThreadPool::help_and_wait_for_group_task_completion(GroupID p_group) 
 	wait_for_group_task_completion(p_group);
 }
 
-void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
+void WorkerThreadPool::wait_for_group_task_completion_bind(GroupID p_group) {
+	wait_for_group_task_completion(p_group, true);
+}
+
+void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group, bool p_progress_main_thread) {
 #ifdef THREADS_ENABLED
 	task_mutex.lock();
 	Group **groupp = groups.getptr(p_group);
@@ -786,7 +820,7 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group) {
 		if (this == singleton) {
 			_unlock_unlockable_mutexes();
 		}
-		group->done_semaphore.wait();
+		_wait_for_semaphore(group->done_semaphore, p_progress_main_thread);
 		if (this == singleton) {
 			_lock_unlockable_mutexes();
 		}
@@ -949,13 +983,13 @@ void WorkerThreadPool::finish() {
 void WorkerThreadPool::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_task", "action", "high_priority", "description"), &WorkerThreadPool::add_task_bind, DEFVAL(false), DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("is_task_completed", "task_id"), &WorkerThreadPool::is_task_completed);
-	ClassDB::bind_method(D_METHOD("wait_for_task_completion", "task_id"), &WorkerThreadPool::wait_for_task_completion);
+	ClassDB::bind_method(D_METHOD("wait_for_task_completion", "task_id"), &WorkerThreadPool::wait_for_task_completion_bind);
 	ClassDB::bind_method(D_METHOD("get_caller_task_id"), &WorkerThreadPool::get_caller_task_id);
 
 	ClassDB::bind_method(D_METHOD("add_group_task", "action", "elements", "tasks_needed", "high_priority", "description"), &WorkerThreadPool::add_group_task, DEFVAL(-1), DEFVAL(false), DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("is_group_task_completed", "group_id"), &WorkerThreadPool::is_group_task_completed);
 	ClassDB::bind_method(D_METHOD("get_group_processed_element_count", "group_id"), &WorkerThreadPool::get_group_processed_element_count);
-	ClassDB::bind_method(D_METHOD("wait_for_group_task_completion", "group_id"), &WorkerThreadPool::wait_for_group_task_completion);
+	ClassDB::bind_method(D_METHOD("wait_for_group_task_completion", "group_id"), &WorkerThreadPool::wait_for_group_task_completion_bind);
 	ClassDB::bind_method(D_METHOD("get_caller_group_id"), &WorkerThreadPool::get_caller_group_id);
 }
 

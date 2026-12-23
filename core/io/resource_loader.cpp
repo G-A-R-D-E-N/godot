@@ -684,21 +684,26 @@ void ResourceLoader::_flush_main_thread_connections() {
 	}
 }
 
-void ResourceLoader::_progress_main_thread_wait() {
+bool ResourceLoader::_progress_main_thread_wait() {
 	if (!Thread::is_main_thread()) {
-		return;
+		return false;
 	}
 	_flush_main_thread_connections();
 	if (!RenderingServer::get_singleton()) {
-		return;
+		return true;
 	}
 	ThreadLoadTask *curr_load_task_backup = curr_load_task;
 	int load_nesting_backup = load_nesting;
 	curr_load_task = nullptr;
 	load_nesting = 0;
-	_ensure_load_progress();
+	const bool needed = _ensure_load_progress();
 	load_nesting = load_nesting_backup;
 	curr_load_task = curr_load_task_backup;
+	return needed;
+}
+
+void ResourceLoader::_progress_main_thread_pool_wait() {
+	_progress_main_thread_wait();
 }
 
 void ResourceLoader::_connect_changed(Ref<Resource> p_source, const Callable &p_callable, uint32_t p_flags) {
@@ -984,7 +989,7 @@ ResourceLoader::ThreadLoadStatus ResourceLoader::load_threaded_get_status(const 
 	}
 
 	if (ensure_progress) {
-		_ensure_load_progress();
+		_progress_main_thread_wait();
 	}
 
 	return status;
@@ -1030,7 +1035,7 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 
 			while (load_task_ptr->status == THREAD_LOAD_IN_PROGRESS) {
 				thread_load_lock.temp_unlock();
-				bool exit = !_ensure_load_progress();
+				bool exit = !_progress_main_thread_wait();
 				OS::get_singleton()->delay_usec(1000);
 				if (MessageQueue::get_singleton()) {
 					MessageQueue::get_singleton()->flush();
@@ -1677,6 +1682,7 @@ void ResourceLoader::clear_thread_load_tasks() {
 
 		thread_load_lock.temp_unlock();
 
+		_progress_main_thread_wait();
 		if (MessageQueue::get_singleton()) {
 			MessageQueue::get_singleton()->flush();
 		}
@@ -1839,9 +1845,13 @@ Vector<String> ResourceLoader::list_directory(const String &p_directory) {
 	return ret;
 }
 
-void ResourceLoader::initialize() {}
+void ResourceLoader::initialize() {
+	WorkerThreadPool::set_main_thread_wait_callback(&ResourceLoader::_progress_main_thread_pool_wait);
+}
 
-void ResourceLoader::finalize() {}
+void ResourceLoader::finalize() {
+	WorkerThreadPool::set_main_thread_wait_callback(nullptr);
+}
 
 ResourceLoadErrorNotify ResourceLoader::err_notify = nullptr;
 DependencyErrorNotify ResourceLoader::dep_err_notify = nullptr;

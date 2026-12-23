@@ -49,6 +49,8 @@
 #define THREADING_NAMESPACE std
 #endif
 
+#include <chrono>
+
 class Semaphore {
 private:
 	mutable THREADING_NAMESPACE::mutex mutex;
@@ -79,6 +81,27 @@ public:
 #ifdef DEBUG_ENABLED
 		--awaiters;
 #endif
+	}
+
+	_ALWAYS_INLINE_ bool wait_for_usec(uint64_t p_usec) const {
+		THREADING_NAMESPACE::unique_lock lock(mutex);
+		const std::chrono::steady_clock::time_point until = std::chrono::steady_clock::now() + std::chrono::microseconds(p_usec);
+#ifdef DEBUG_ENABLED
+		++awaiters;
+#endif
+		while (!count) {
+			if (condition.wait_until(lock, until) == std::cv_status::timeout) {
+				break;
+			}
+		}
+		const bool signaled = count > 0;
+		if (signaled) {
+			--count;
+		}
+#ifdef DEBUG_ENABLED
+		--awaiters;
+#endif
+		return signaled;
 	}
 
 	_ALWAYS_INLINE_ bool try_wait() const {

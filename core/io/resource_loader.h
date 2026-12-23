@@ -236,7 +236,8 @@ private:
 	static LocalVector<MainThreadConnections> main_thread_connections;
 	static void _connect_on_main_thread(const LocalVector<ThreadLoadTask::ResourceChangedConnection> &p_connections);
 	static void _flush_main_thread_connections();
-	static void _progress_main_thread_wait();
+	static bool _progress_main_thread_wait();
+	static void _progress_main_thread_pool_wait();
 	static bool _clear_finished_load_tasks();
 
 	static thread_local bool import_thread;
