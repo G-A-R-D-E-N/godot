@@ -522,6 +522,7 @@ public:
 		HashSet<Instance *> visibility_dependencies;
 		uint32_t visibility_dependencies_depth = 0;
 		float transparency = 0.0f;
+		uint8_t fade_group = 0;
 		Scenario *scenario = nullptr;
 		SelfList<Instance> scenario_item;
 
@@ -1189,6 +1190,18 @@ public:
 
 	mutable RID_Owner<Instance, true> instance_owner{ 65536, 4194304 };
 
+	struct FadeGroup {
+		LocalVector<RID> members;
+		float transparency = 0.0f;
+		int shadow_step = 0;
+	};
+
+	FadeGroup fade_groups[RenderGeometryInstanceBase::FADE_GROUP_MAX];
+
+	static int _fade_shadow_step(float p_transparency);
+	void _mark_fade_shadow_dirty(Instance *p_instance);
+	void _leave_fade_group(Instance *p_instance);
+
 	uint32_t geometry_instance_pair_mask = 0; // used in traditional forward, unnecessary on clustered
 
 	LocalVector<Vector2> camera_jitter_array;
@@ -1207,6 +1220,9 @@ public:
 	virtual void instance_set_surface_override_material(RID p_instance, int p_surface, RID p_material);
 	virtual void instance_set_visible(RID p_instance, bool p_visible);
 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency);
+	virtual void instances_set_fade_group(const PackedInt64Array &p_instances, int p_group);
+	virtual void fade_group_set_transparency(int p_group, float p_transparency);
+	virtual void fade_group_release(int p_group);
 
 	virtual void instance_teleport(RID p_instance);
 	virtual bool instance_waits_for_pipelines(RID p_instance) const;

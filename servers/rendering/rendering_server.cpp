@@ -3341,6 +3341,9 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("instance_set_surface_override_material", "instance", "surface", "material"), &RenderingServer::instance_set_surface_override_material);
 	ClassDB::bind_method(D_METHOD("instance_set_visible", "instance", "visible"), &RenderingServer::instance_set_visible);
 	ClassDB::bind_method(D_METHOD("instance_geometry_set_transparency", "instance", "transparency"), &RenderingServer::instance_geometry_set_transparency);
+	ClassDB::bind_method(D_METHOD("instances_set_fade_group", "instances", "group"), &RenderingServer::instances_set_fade_group);
+	ClassDB::bind_method(D_METHOD("fade_group_set_transparency", "group", "transparency"), &RenderingServer::fade_group_set_transparency);
+	ClassDB::bind_method(D_METHOD("fade_group_release", "group"), &RenderingServer::fade_group_release);
 
 	ClassDB::bind_method(D_METHOD("instance_teleport", "instance"), &RenderingServer::instance_teleport);
 	ClassDB::bind_method(D_METHOD("instance_waits_for_pipelines", "instance"), &RenderingServer::instance_waits_for_pipelines);

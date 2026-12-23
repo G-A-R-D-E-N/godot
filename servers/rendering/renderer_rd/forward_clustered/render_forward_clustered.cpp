@@ -6181,7 +6181,7 @@ bool RenderForwardClustered::_mesh_compile_pipelines_for_surface(const SurfacePi
 
 bool RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(GeometryInstanceSurfaceDataCache *p_surface_cache, const GlobalPipelineData &p_global) {
 	bool uses_alpha_pass = (p_surface_cache->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) != 0;
-	float multiplied_fade_alpha = p_surface_cache->owner->force_alpha * p_surface_cache->owner->parent_fade_alpha;
+	float multiplied_fade_alpha = p_surface_cache->owner->get_own_alpha() * p_surface_cache->owner->parent_fade_alpha;
 	bool uses_fade = !dithered_instance_fade && ((multiplied_fade_alpha < FADE_ALPHA_PASS_THRESHOLD) || p_surface_cache->owner->fade_near || p_surface_cache->owner->fade_far);
 	SurfacePipelineData surface;
 	surface.mesh_surface = p_surface_cache->surface;

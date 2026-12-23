@@ -771,6 +771,7 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 				geom->geometry_instance->set_pivot_data(instance->sorting_offset, instance->use_aabb_center);
 				geom->geometry_instance->set_lod_bias(instance->lod_bias);
 				geom->geometry_instance->set_transparency(instance->transparency);
+				geom->geometry_instance->set_fade_group(instance->fade_group);
 				geom->geometry_instance->set_use_baked_light(instance->baked_light);
 				geom->geometry_instance->set_use_dynamic_gi(instance->dynamic_gi);
 				geom->geometry_instance->set_use_lightmap(RID(), instance->lightmap_uv_scale, instance->lightmap_slice_index);
@@ -1018,6 +1019,7 @@ void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
 
+	_leave_fade_group(instance);
 	const bool changed = uint32_t(CLAMP(1.0f - instance->transparency, 0.0f, 1.0f) * 255.0) != uint32_t(CLAMP(1.0f - p_transparency, 0.0f, 1.0f) * 255.0);
 	instance->transparency = p_transparency;
 
@@ -1030,6 +1032,107 @@ void RendererSceneCull::instance_geometry_set_transparency(RID p_instance, float
 			mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, geom->lights, true);
 		}
 	}
+}
+
+int RendererSceneCull::_fade_shadow_step(float p_transparency) {
+	if (p_transparency <= 0.0f) {
+		return 0;
+	}
+	return p_transparency >= 1.0f ? 9 : 1 + int(p_transparency * 8.0f);
+}
+
+void RendererSceneCull::_mark_fade_shadow_dirty(Instance *p_instance) {
+	if (!dithered_instance_fade || !((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) || !p_instance->base_data) {
+		return;
+	}
+	InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(p_instance->base_data);
+	if (!geom->lights.is_empty() && InstanceData::casts_raster_shadow(geom->can_cast_shadows, p_instance->no_raster_shadow)) {
+		mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(p_instance, geom->lights, true);
+	}
+}
+
+void RendererSceneCull::_leave_fade_group(Instance *p_instance) {
+	if (p_instance->fade_group == 0) {
+		return;
+	}
+	const FadeGroup &group = fade_groups[p_instance->fade_group];
+	p_instance->transparency = group.transparency;
+	p_instance->fade_group = 0;
+	if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK && p_instance->base_data) {
+		RenderGeometryInstance *geometry_instance = static_cast<InstanceGeometryData *>(p_instance->base_data)->geometry_instance;
+		ERR_FAIL_NULL(geometry_instance);
+		geometry_instance->set_transparency(p_instance->transparency);
+		geometry_instance->set_fade_group(0);
+	}
+	if (group.transparency > 0.0f && group.transparency < 1.0f) {
+		_mark_fade_shadow_dirty(p_instance);
+	}
+}
+
+void RendererSceneCull::instances_set_fade_group(const PackedInt64Array &p_instances, int p_group) {
+	ERR_FAIL_INDEX(p_group, RenderGeometryInstanceBase::FADE_GROUP_MAX);
+	FadeGroup &group = fade_groups[p_group];
+	if (p_group != 0) {
+		group.members.reserve(group.members.size() + p_instances.size());
+	}
+	for (const int64_t id : p_instances) {
+		Instance *instance = instance_owner.get_or_null(RID::from_uint64(id));
+		if (!instance || instance->fade_group == p_group) {
+			continue;
+		}
+		_leave_fade_group(instance);
+		if (p_group == 0) {
+			continue;
+		}
+		const bool changed = _fade_shadow_step(instance->transparency) != _fade_shadow_step(group.transparency);
+		instance->fade_group = p_group;
+		group.members.push_back(instance->self);
+		if ((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK && instance->base_data) {
+			RenderGeometryInstance *geometry_instance = static_cast<InstanceGeometryData *>(instance->base_data)->geometry_instance;
+			ERR_CONTINUE(!geometry_instance);
+			geometry_instance->set_fade_group(p_group);
+		}
+		if (changed) {
+			_mark_fade_shadow_dirty(instance);
+		}
+	}
+}
+
+void RendererSceneCull::fade_group_set_transparency(int p_group, float p_transparency) {
+	ERR_FAIL_COND_MSG(p_group < 1 || p_group >= RenderGeometryInstanceBase::FADE_GROUP_MAX, "Fade groups go from 1 to 255.");
+	FadeGroup &group = fade_groups[p_group];
+	group.transparency = CLAMP(p_transparency, 0.0f, 1.0f);
+	RenderGeometryInstanceBase::fade_group_alpha[p_group] = 1.0f - group.transparency;
+
+	const int shadow_step = _fade_shadow_step(group.transparency);
+	if (group.shadow_step == shadow_step) {
+		return;
+	}
+	group.shadow_step = shadow_step;
+	if (!dithered_instance_fade) {
+		return;
+	}
+	for (const RID &member : group.members) {
+		Instance *instance = instance_owner.get_or_null(member);
+		if (instance && instance->fade_group == p_group) {
+			_mark_fade_shadow_dirty(instance);
+		}
+	}
+}
+
+void RendererSceneCull::fade_group_release(int p_group) {
+	ERR_FAIL_COND_MSG(p_group < 1 || p_group >= RenderGeometryInstanceBase::FADE_GROUP_MAX, "Fade groups go from 1 to 255.");
+	FadeGroup &group = fade_groups[p_group];
+	for (const RID &member : group.members) {
+		Instance *instance = instance_owner.get_or_null(member);
+		if (instance && instance->fade_group == p_group) {
+			_leave_fade_group(instance);
+		}
+	}
+	group.members.clear();
+	group.transparency = 0.0f;
+	group.shadow_step = 0;
+	RenderGeometryInstanceBase::fade_group_alpha[p_group] = 1.0f;
 }
 
 void RendererSceneCull::instance_set_transform(RID p_instance, const Transform3D &p_transform) {
@@ -5314,6 +5417,10 @@ void RendererSceneCull::set_physics_interpolation_enabled(bool p_enabled) {
 RendererSceneCull::RendererSceneCull() {
 	render_pass = 1;
 	singleton = this;
+
+	for (float &alpha : RenderGeometryInstanceBase::fade_group_alpha) {
+		alpha = 1.0f;
+	}
 
 	instance_cull_result.set_page_pool(&instance_cull_page_pool);
 	instance_shadow_cull_result.set_page_pool(&instance_cull_page_pool);

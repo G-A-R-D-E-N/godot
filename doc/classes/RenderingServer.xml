@@ -1711,6 +1711,21 @@
 				Sets the resolution of the volumetric fog's froxel buffer. [param size] is modified by the screen's aspect ratio and then used to set the width and height of the buffer. While [param depth] is directly used to set the depth of the buffer.
 			</description>
 		</method>
+		<method name="fade_group_release">
+			<return type="void" />
+			<param index="0" name="group" type="int" />
+			<description>
+				Takes all instances out of the fade group. Each one keeps the transparency that the group had last as its own transparency. The group can be used again afterwards and starts fully opaque. See [method instances_set_fade_group].
+			</description>
+		</method>
+		<method name="fade_group_set_transparency">
+			<return type="void" />
+			<param index="0" name="group" type="int" />
+			<param index="1" name="transparency" type="float" />
+			<description>
+				Sets the transparency that all instances of the fade group share, from [code]0.0[/code] (opaque) to [code]1.0[/code] (invisible). The cost does not depend on the number of instances. With [member ProjectSettings.rendering/visibility/dithered_instance_fade], the shadow maps of the positional lights around the instances are drawn again in eight steps over a fade, not on every call. See [method instances_set_fade_group].
+			</description>
+		</method>
 		<method name="fog_volume_create">
 			<return type="RID" />
 			<description>
@@ -2244,6 +2259,14 @@
 			<description>
 				Returns an array of object IDs intersecting with the provided 3D ray. Only 3D nodes that inherit from [VisualInstance3D] are considered, such as [MeshInstance3D] or [DirectionalLight3D]. Use [method @GlobalScope.instance_from_id] to obtain the actual nodes. A scenario RID must be provided, which is available in the [World3D] you want to query. This forces an update for all resources queued to update.
 				[b]Warning:[/b] This function is primarily intended for editor usage. For in-game use cases, prefer physics collision.
+			</description>
+		</method>
+		<method name="instances_set_fade_group">
+			<return type="void" />
+			<param index="0" name="instances" type="PackedInt64Array" />
+			<param index="1" name="group" type="int" />
+			<description>
+				Puts the 3D geometry instances with the given [RID] ids (see [method RID.get_id]) into a fade group from [code]1[/code] to [code]255[/code]. While an instance is in a group, the transparency of the group replaces its own, so that many instances can fade with one call of [method fade_group_set_transparency] per frame. A call of [method instance_geometry_set_transparency] takes the instance out of its group. Group [code]0[/code] means no group: the instances leave their groups and keep the last transparency of the group as their own. Ids of freed instances are ignored.
 			</description>
 		</method>
 		<method name="is_on_render_thread">

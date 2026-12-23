@@ -30,6 +30,8 @@
 
 #include "servers/rendering/renderer_geometry_instance.h"
 
+float RenderGeometryInstanceBase::fade_group_alpha[RenderGeometryInstanceBase::FADE_GROUP_MAX];
+
 void RenderGeometryInstanceBase::set_skeleton(RID p_skeleton) {
 	data->skeleton = p_skeleton;
 
@@ -114,6 +116,10 @@ void RenderGeometryInstanceBase::set_transparency(float p_transparency) {
 	force_alpha = CLAMP(1.0 - p_transparency, 0, 1);
 }
 
+void RenderGeometryInstanceBase::set_fade_group(uint8_t p_group) {
+	fade_group = p_group;
+}
+
 float RenderGeometryInstanceBase::get_fade_alpha(const Vector3 &p_origin, float p_distance_scale, bool p_range_fade, bool p_change_fade) const {
 	float fade_alpha = 1.0f;
 	if (p_range_fade && (fade_near || fade_far)) {
@@ -124,7 +130,7 @@ float RenderGeometryInstanceBase::get_fade_alpha(const Vector3 &p_origin, float 
 			fade_alpha = Math::smoothstep(0.0f, 1.0f, (fade_dist - fade_near_begin) / (fade_near_end - fade_near_begin));
 		}
 	}
-	return fade_alpha * (force_alpha * (p_range_fade ? parent_fade_alpha : 1.0f) * (p_change_fade ? change_fade_alpha : 1.0f));
+	return fade_alpha * (get_own_alpha() * (p_range_fade ? parent_fade_alpha : 1.0f) * (p_change_fade ? change_fade_alpha : 1.0f));
 }
 
 void RenderGeometryInstanceBase::set_use_baked_light(bool p_enable) {
