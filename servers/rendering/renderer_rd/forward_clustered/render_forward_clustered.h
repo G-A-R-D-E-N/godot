@@ -597,6 +597,21 @@ private:
 	void _render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags = RD::DRAW_DEFAULT_ALL, const Vector<Color> &p_clear_color_values = Vector<Color>(), float p_clear_depth_value = 0.0, uint32_t p_clear_stencil_value = 0, const Rect2 &p_region = Rect2());
 
 	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true, bool p_shadow_merge = false);
+	struct InstanceSurfaceBounds {
+		const void *surface = nullptr;
+		AABB aabb = AABB(Vector3(0.0, 0.0, 0.0), Vector3(1.0, 1.0, 1.0));
+		Vector4 uv_scale;
+	};
+	struct InstanceWriteJob {
+		GeometryInstanceSurfaceDataCache *const *surfaces = nullptr;
+		SceneState::InstanceData *destination = nullptr;
+		uint32_t count = 0;
+		LocalVector<uint32_t> feedback_indices;
+		LocalVector<SceneState::InstanceData> expected;
+	};
+	InstanceWriteJob instance_write_job;
+	static void _store_instance_data(const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_feedback_index, InstanceSurfaceBounds &r_bounds, SceneState::InstanceData &r_data);
+	static void _run_instance_write_job(void *p_job);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false, ShadowFade p_shadow_fade = SHADOW_FADE_NONE);
 
 	HashMap<Size2i, RID> sdfgi_framebuffer_size_cache;

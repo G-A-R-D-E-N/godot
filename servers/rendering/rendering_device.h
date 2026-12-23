@@ -284,6 +284,8 @@ public:
 	uint64_t buffer_get_device_address(RID p_buffer);
 	uint8_t *buffer_persistent_map_advance(RID p_buffer);
 	void buffer_flush(RID p_buffer);
+	void buffer_write_task_add(RID p_buffer, WorkerThreadPool::TaskID p_task);
+	void buffer_write_tasks_wait();
 
 private:
 	/******************/
@@ -1271,6 +1273,12 @@ private:
 	bool pipeline_cache_over_limit = false;
 	String pipeline_cache_file_path;
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
+
+	struct BufferWriteTask {
+		RID buffer;
+		WorkerThreadPool::TaskID task = WorkerThreadPool::INVALID_TASK_ID;
+	};
+	LocalVector<BufferWriteTask> buffer_write_tasks;
 
 	Vector<uint8_t> _load_pipeline_cache();
 	static void _save_pipeline_cache(void *p_data);

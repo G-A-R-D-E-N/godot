@@ -1815,6 +1815,23 @@ void RenderingDevice::buffer_flush(RID p_buffer) {
 	driver->buffer_flush(buffer->driver_id);
 }
 
+void RenderingDevice::buffer_write_task_add(RID p_buffer, WorkerThreadPool::TaskID p_task) {
+	ERR_RENDER_THREAD_GUARD();
+	buffer_write_tasks.push_back({ p_buffer, p_task });
+}
+
+void RenderingDevice::buffer_write_tasks_wait() {
+	if (likely(buffer_write_tasks.is_empty())) {
+		return;
+	}
+	ERR_RENDER_THREAD_GUARD();
+	for (const BufferWriteTask &write : buffer_write_tasks) {
+		WorkerThreadPool::get_singleton()->wait_for_task_completion_or_run_inline(write.task);
+		buffer_flush(write.buffer);
+	}
+	buffer_write_tasks.clear();
+}
+
 RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p_data, BitField<StorageBufferUsage> p_usage, BitField<BufferCreationBits> p_creation_bits) {
 	ERR_FAIL_COND_V(p_data.size() && (uint32_t)p_data.size() != p_size_bytes, RID());
 
@@ -8872,6 +8889,7 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 }
 
 void RenderingDevice::_end_frame() {
+	buffer_write_tasks_wait();
 	if (draw_list.active) {
 		ERR_PRINT("Found open draw list at the end of the frame, this should never happen (further drawing will likely not work).");
 	}

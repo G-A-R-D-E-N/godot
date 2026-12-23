@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "core/config/project_settings.h"
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/forward_clustered/render_forward_clustered.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 
@@ -96,6 +97,61 @@ static _FORCE_INLINE_ void _flush_repeat_run(TRenderList *p_rl, uint32_t p_end_i
 	}
 }
 
+void RenderForwardClustered::_store_instance_data(const GeometryInstanceSurfaceDataCache *p_surface, uint32_t p_feedback_index, InstanceSurfaceBounds &r_bounds, SceneState::InstanceData &r_data) {
+	const GeometryInstanceForwardClustered *inst = p_surface->owner;
+	_store_instance_transforms(inst, r_data);
+
+	r_data.flags = inst->flags_cache;
+	r_data.gi_offset = inst->gi_offset_cache;
+	r_data.layer_mask = inst->layer_mask;
+	r_data.instance_uniforms_ofs = uint32_t(inst->shader_uniforms_offset);
+	r_data.set_lightmap_uv_scale(inst->lightmap_uv_scale);
+
+	if (p_surface->surface != r_bounds.surface) {
+		RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+		r_bounds.surface = p_surface->surface;
+		if (mesh_storage->mesh_surface_get_format(p_surface->surface) & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
+			r_bounds.aabb = mesh_storage->mesh_surface_get_aabb(p_surface->surface);
+			r_bounds.uv_scale = mesh_storage->mesh_surface_get_uv_scale(p_surface->surface);
+		} else {
+			r_bounds.aabb = AABB(Vector3(0.0, 0.0, 0.0), Vector3(1.0, 1.0, 1.0));
+			r_bounds.uv_scale = Vector4(0.0, 0.0, 0.0, 0.0);
+		}
+	}
+
+	r_data.set_compressed_aabb(r_bounds.aabb);
+	r_data.material_feedback_index = p_feedback_index;
+	r_data.set_uv_scale(r_bounds.uv_scale);
+}
+
+void RenderForwardClustered::_run_instance_write_job(void *p_job) {
+	const InstanceWriteJob *job = static_cast<const InstanceWriteJob *>(p_job);
+	const bool check = !job->expected.is_empty();
+	uint32_t wrong = 0;
+	InstanceSurfaceBounds bounds;
+	for (uint32_t i = 0; i < job->count; i++) {
+		SceneState::InstanceData data;
+		if (unlikely(check)) {
+			memset(&data, 0, sizeof(data));
+		}
+		_store_instance_data(job->surfaces[i], job->feedback_indices[i], bounds, data);
+		if (unlikely(check)) {
+			wrong += memcmp(&data, &job->expected[i], sizeof(data)) != 0;
+		}
+		job->destination[i] = data;
+	}
+	if (unlikely(check)) {
+		static SafeNumeric<uint64_t> jobs;
+		static SafeNumeric<uint64_t> total;
+		static SafeNumeric<uint64_t> total_wrong;
+		total.add(job->count);
+		total_wrong.add(wrong);
+		if (jobs.increment() % 500 == 0 || wrong > 0) {
+			print_line(vformat("[GARDEN_FILL_CHECK] objects=%d wrong=%d", (int64_t)total.get(), (int64_t)total_wrong.get()));
+		}
+	}
+}
+
 void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer, bool p_shadow_merge) {
 	RenderList *rl = &render_list[p_render_list];
 	uint32_t element_total = p_max_elements >= 0 ? uint32_t(p_max_elements) : rl->elements.size();
@@ -116,16 +172,25 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		p_render_info[RSE::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += element_total;
 	}
 
-	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 	TextureStreaming *texture_streaming = TextureStreaming::get_singleton();
 	const void *prev_feedback_material = nullptr;
 	uint32_t prev_feedback_index = UINT32_MAX;
 #endif
 	SceneState::InstanceData *gpu_ptr = scene_state.curr_gpu_ptr[p_render_list] + p_offset;
-	void *prev_mesh_surface = nullptr;
-	AABB cached_surface_aabb(Vector3(0.0, 0.0, 0.0), Vector3(1.0, 1.0, 1.0));
-	Vector4 cached_uv_scale(0.0, 0.0, 0.0, 0.0);
+	InstanceSurfaceBounds bounds;
+
+	static constexpr uint32_t MIN_WORKER_ELEMENTS = 256;
+	const bool on_worker = p_render_list == RENDER_LIST_OPAQUE && p_update_buffer && element_total >= MIN_WORKER_ELEMENTS && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/instance_data_on_worker");
+	static const bool check_worker = !OS::get_singleton()->get_environment("GARDEN_FILL_CHECK").is_empty();
+	if (on_worker) {
+		RenderingDevice::get_singleton()->buffer_write_tasks_wait();
+		instance_write_job.surfaces = rl->elements.ptr() + p_offset;
+		instance_write_job.destination = gpu_ptr;
+		instance_write_job.count = element_total;
+		instance_write_job.feedback_indices.resize(element_total);
+		instance_write_job.expected.resize(check_worker ? element_total : 0);
+	}
 
 	uint32_t repeats = 0;
 	GeometryInstanceSurfaceDataCache *prev_surface = nullptr;
@@ -135,27 +200,6 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	for (uint32_t i = 0; i < element_total; i++) {
 		GeometryInstanceSurfaceDataCache *surface = rl->elements[i + p_offset];
 		GeometryInstanceForwardClustered *inst = surface->owner;
-
-		SceneState::InstanceData instance_data;
-		_store_instance_transforms(inst, instance_data);
-
-		instance_data.flags = inst->flags_cache;
-		instance_data.gi_offset = inst->gi_offset_cache;
-		instance_data.layer_mask = inst->layer_mask;
-		instance_data.instance_uniforms_ofs = uint32_t(inst->shader_uniforms_offset);
-		instance_data.set_lightmap_uv_scale(inst->lightmap_uv_scale);
-
-		if (surface->surface != prev_mesh_surface) {
-			prev_mesh_surface = surface->surface;
-			uint64_t format = mesh_storage->mesh_surface_get_format(surface->surface);
-			if (format & RSE::ARRAY_FLAG_COMPRESS_ATTRIBUTES) {
-				cached_surface_aabb = mesh_storage->mesh_surface_get_aabb(surface->surface);
-				cached_uv_scale = mesh_storage->mesh_surface_get_uv_scale(surface->surface);
-			} else {
-				cached_surface_aabb = AABB(Vector3(0.0, 0.0, 0.0), Vector3(1.0, 1.0, 1.0));
-				cached_uv_scale = Vector4(0.0, 0.0, 0.0, 0.0);
-			}
-		}
 
 		uint32_t material_feedback_index = UINT32_MAX;
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
@@ -170,13 +214,19 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		}
 #endif
 
-		instance_data.set_compressed_aabb(cached_surface_aabb);
-		instance_data.material_feedback_index = material_feedback_index;
-		instance_data.set_uv_scale(cached_uv_scale);
+		if (on_worker) {
+			instance_write_job.feedback_indices[i] = material_feedback_index;
+			if (unlikely(check_worker)) {
+				memset(&instance_write_job.expected[i], 0, sizeof(SceneState::InstanceData));
+				_store_instance_data(surface, material_feedback_index, bounds, instance_write_job.expected[i]);
+			}
+		} else {
+			SceneState::InstanceData instance_data;
+			_store_instance_data(surface, material_feedback_index, bounds, instance_data);
+			gpu_ptr[i] = instance_data;
+		}
 
-		gpu_ptr[i] = instance_data;
-
-		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
+		const bool cant_repeat = inst->flags_cache & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
 		const bool dithered_fade = inst->dithered_fade_cache && p_render_list != RENDER_LIST_ALPHA && (p_render_list == RENDER_LIST_SECONDARY || !(surface->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA));
 
 		constexpr uint32_t SHADOW_MERGE_BASE_FLAGS_MASK = INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA | INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT;
@@ -204,7 +254,9 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 		_flush_repeat_run(rl, p_offset + element_total, repeats);
 	}
 
-	if (p_update_buffer && element_total > 0u) {
+	if (on_worker) {
+		RenderingDevice::get_singleton()->buffer_write_task_add(scene_state.instance_buffer[p_render_list]._get(0u), WorkerThreadPool::get_singleton()->add_native_task(&_run_instance_write_job, &instance_write_job, true));
+	} else if (p_update_buffer && element_total > 0u) {
 		RenderingDevice::get_singleton()->buffer_flush(scene_state.instance_buffer[p_render_list]._get(0u));
 	}
 }

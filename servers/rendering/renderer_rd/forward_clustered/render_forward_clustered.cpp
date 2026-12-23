@@ -1082,6 +1082,7 @@ _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primi
 void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi, bool p_using_opaque_gi, bool p_using_motion_pass, bool p_append, ShadowFade p_shadow_fade) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	uint64_t frame = RSG::rasterizer->get_frame_number();
+	RD::get_singleton()->buffer_write_tasks_wait();
 
 	if (p_render_list == RENDER_LIST_OPAQUE) {
 		scene_state.used_sss = false;
@@ -2690,6 +2691,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	grfc_t_sort = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	int *render_info = p_render_data->render_info ? p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : (int *)nullptr;
+	struct InstanceWriteGuard {
+		~InstanceWriteGuard() { RD::get_singleton()->buffer_write_tasks_wait(); }
+	} instance_write_guard;
 	_fill_instance_data(RENDER_LIST_OPAQUE, render_info);
 	_fill_instance_data(RENDER_LIST_MOTION, render_info);
 	_fill_instance_data(RENDER_LIST_ALPHA, render_info);
@@ -2963,6 +2967,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	if (!visbuf_active) {
 		RendererRD::VisbufPass::render_scene_hook(p_render_data, rb);
 	}
+
+	const uint64_t grfc_t_wait0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
+	RD::get_singleton()->buffer_write_tasks_wait();
+	const uint64_t grfc_t_wait1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	{
 		if (ce_pre_opaque_resolved_color) {
@@ -3563,7 +3571,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					(double)(grfc_t6 - grfc_t4) * 0.001));
 		}
 		if (garden_rcpu_split && !is_reflection_probe) {
-			static uint64_t s_win = 0, s_n = 0, s_tot = 0, s_set = 0, s_fill = 0, s_vbd = 0, s_pre = 0, s_preop = 0, s_vbr = 0, s_op = 0, s_post = 0, s_list = 0, s_sort = 0, s_inst = 0;
+			static uint64_t s_win = 0, s_n = 0, s_tot = 0, s_set = 0, s_fill = 0, s_vbd = 0, s_pre = 0, s_preop = 0, s_vbr = 0, s_op = 0, s_post = 0, s_list = 0, s_sort = 0, s_inst = 0, s_wait = 0;
 			if (s_win == 0) {
 				s_win = grfc_t6;
 			}
@@ -3577,6 +3585,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			s_list += (grfc_t_list - grfc_t1);
 			s_sort += (grfc_t_sort - grfc_t_list);
 			s_inst += p_render_data->instances->size();
+			s_wait += grfc_t_wait1 - grfc_t_wait0;
 			s_vbd += vbd_us;
 			s_pre += (pre_tot >= vbd_us) ? (pre_tot - vbd_us) : 0;
 			s_preop += (grfc_t4 - grfc_t3);
@@ -3586,11 +3595,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			s_n++;
 			if (grfc_t6 - s_win >= 1000000u) {
 				const double inv = 0.001 / (double)MAX(s_n, 1u);
-				print_line(vformat("[GARDEN_RCPU_SPLIT] win_ms=%.0f f=%d tot=%.3f setup=%.3f fill=%.3f vbd=%.3f pre=%.3f preop=%.3f vbr=%.3f op=%.3f post=%.3f op_el=%d fill_list=%.3f fill_sort=%.3f fill_data=%.3f instances=%d",
+				print_line(vformat("[GARDEN_RCPU_SPLIT] win_ms=%.0f f=%d tot=%.3f setup=%.3f fill=%.3f vbd=%.3f pre=%.3f preop=%.3f vbr=%.3f op=%.3f post=%.3f op_el=%d fill_list=%.3f fill_sort=%.3f fill_data=%.3f instances=%d fill_wait=%.3f",
 						(double)(grfc_t6 - s_win) * 0.001, (int)s_n,
 						s_tot * inv, s_set * inv, s_fill * inv, s_vbd * inv, s_pre * inv, s_preop * inv, s_vbr * inv, s_op * inv, s_post * inv,
 						(int)render_list[RENDER_LIST_OPAQUE].elements.size(),
-						s_list * inv, s_sort * inv, (s_fill - s_list - s_sort) * inv, (int64_t)(s_inst / MAX(s_n, 1u))));
+						s_list * inv, s_sort * inv, (s_fill - s_list - s_sort) * inv, (int64_t)(s_inst / MAX(s_n, 1u)), s_wait * inv));
 				uint32_t skinned = 0;
 				uint32_t multimesh = 0;
 				uint32_t particles = 0;
@@ -3612,7 +3621,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				draw_packets_used.set(0);
 				draw_packets_missed.set(0);
 				s_win = grfc_t6;
-				s_n = s_tot = s_set = s_fill = s_vbd = s_pre = s_preop = s_vbr = s_op = s_post = s_list = s_sort = s_inst = 0;
+				s_n = s_tot = s_set = s_fill = s_vbd = s_pre = s_preop = s_vbr = s_op = s_post = s_list = s_sort = s_inst = s_wait = 0;
 			}
 		}
 	}
