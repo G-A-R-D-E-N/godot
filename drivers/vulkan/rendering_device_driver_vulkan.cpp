@@ -1721,6 +1721,10 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 		logged_functions.vkAllocateMemory = _garden_allocate_memory;
 		allocator_info.pVulkanFunctions = &logged_functions;
 	}
+	if (memory_budget_support && vkGetPhysicalDeviceMemoryProperties2 != nullptr) {
+		logged_functions.vkGetPhysicalDeviceMemoryProperties2KHR = vulkan_query_memory_budget;
+		allocator_info.pVulkanFunctions = &logged_functions;
+	}
 	VkResult err = vmaCreateAllocator(&allocator_info, &allocator);
 	ERR_FAIL_COND_V_MSG(err, ERR_CANT_CREATE, vformat("Couldn't create Vulkan memory allocator (VkResult error %d).", err));
 
@@ -7629,17 +7633,6 @@ uint64_t RenderingDeviceDriverVulkan::get_resource_native_handle(DriverResource 
 }
 
 uint64_t RenderingDeviceDriverVulkan::get_total_memory_used() {
-	const VkPhysicalDeviceMemoryProperties *memory_properties = nullptr;
-	vmaGetMemoryProperties(allocator, &memory_properties);
-
-	VmaBudget *budgets = ALLOCA_ARRAY(VmaBudget, memory_properties->memoryHeapCount);
-	vmaGetHeapBudgets(allocator, budgets);
-
-	uint64_t total_memory_used = 0;
-	for (uint32_t i = 0; i < memory_properties->memoryHeapCount; i++) {
-		total_memory_used += budgets[i].statistics.allocationBytes;
-	}
-
 	static const bool vma_stats = []() -> bool {
 		if (OS::get_singleton() && OS::get_singleton()->has_environment("OPENCW_VMA_STATS")) {
 			String v = OS::get_singleton()->get_environment("OPENCW_VMA_STATS").strip_edges().to_lower();
@@ -7652,6 +7645,10 @@ uint64_t RenderingDeviceDriverVulkan::get_total_memory_used() {
 		const uint64_t now_us = OS::get_singleton()->get_ticks_usec();
 		if (now_us - s_last_vma_us >= 1000000u) {
 			s_last_vma_us = now_us;
+			const VkPhysicalDeviceMemoryProperties *memory_properties = nullptr;
+			vmaGetMemoryProperties(allocator, &memory_properties);
+			VmaBudget *budgets = ALLOCA_ARRAY(VmaBudget, memory_properties->memoryHeapCount);
+			vmaGetHeapBudgets(allocator, budgets);
 			for (uint32_t i = 0; i < memory_properties->memoryHeapCount; i++) {
 				const bool dev_local = (memory_properties->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
 				const double blk_mb = (double)budgets[i].statistics.blockBytes / (1024.0 * 1024.0);
@@ -7666,7 +7663,7 @@ uint64_t RenderingDeviceDriverVulkan::get_total_memory_used() {
 		}
 	}
 
-	return total_memory_used;
+	return vma_get_allocated_bytes(allocator);
 }
 
 uint64_t RenderingDeviceDriverVulkan::get_lazily_memory_used() {

@@ -43,6 +43,9 @@
 
 #include <cstdint>
 
+uint64_t vma_get_allocated_bytes(VmaAllocator p_allocator);
+VKAPI_ATTR void VKAPI_CALL vulkan_query_memory_budget(VkPhysicalDevice p_device, VkPhysicalDeviceMemoryProperties2 *r_properties);
+
 struct VulkanVmaReservePools {
 	VmaPool device_pool = VK_NULL_HANDLE;
 	uint32_t device_type = UINT32_MAX;

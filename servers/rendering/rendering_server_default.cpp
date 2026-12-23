@@ -376,7 +376,11 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	}
 
 	GodotProfileZoneGrouped(_profile_zone, "memory_info");
+	const uint64_t memory_begin = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RSG::utilities->update_memory_info();
+	if (unlikely(timing) && OS::get_singleton()->get_ticks_usec() - memory_begin >= 2000) {
+		print_line(vformat("[GARDEN_DRAW_GAP] memory_info=%.2fms", (double)(OS::get_singleton()->get_ticks_usec() - memory_begin) * 0.001));
+	}
 }
 
 void RenderingServerDefault::_run_post_draw_steps() {
@@ -650,7 +654,12 @@ void RenderingServerDefault::sync() {
 void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	ERR_FAIL_COND_MSG(!Thread::is_main_thread(), "Manually triggering the draw function from the RenderingServer can only be done on the main thread. Call this function from the main thread or use call_deferred().");
 	// Needs to be done before changes is reset to 0, to not force the editor to redraw.
+	static const bool log_gaps = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+	const uint64_t signal_begin = log_gaps ? OS::get_singleton()->get_ticks_usec() : 0;
 	RS::get_singleton()->emit_signal(SNAME("frame_pre_draw"));
+	if (log_gaps && OS::get_singleton()->get_ticks_usec() - signal_begin >= 5000) {
+		print_line(vformat("[GARDEN_DRAW_GAP] frame_pre_draw=%.2fms", (double)(OS::get_singleton()->get_ticks_usec() - signal_begin) * 0.001));
+	}
 	changes = 0;
 	drawn_since_sync = true;
 	_spend_background_free_budget();

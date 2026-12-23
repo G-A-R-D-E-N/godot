@@ -31,8 +31,61 @@
 #include "vulkan_vma_reserve.h"
 
 #include "core/config/project_settings.h"
+#include "core/os/mutex.h"
+#include "core/os/os.h"
+#include "core/os/thread.h"
 #include "core/string/print_string.h"
 #include "core/variant/variant.h"
+
+VKAPI_ATTR void VKAPI_CALL vulkan_query_memory_budget(VkPhysicalDevice p_device, VkPhysicalDeviceMemoryProperties2 *r_properties) {
+	struct Query {
+		Mutex mutex;
+		VkPhysicalDeviceMemoryBudgetPropertiesEXT last = {};
+		uint64_t last_usec = 0;
+		bool running = false;
+		uint32_t calls = 0;
+		uint32_t reused = 0;
+		uint64_t usec = 0;
+		uint64_t worst = 0;
+		uint64_t last_print = 0;
+	};
+	static Query query;
+	static const uint64_t interval = uint64_t(MAX(0, int(GLOBAL_GET("rendering/rendering_device/vulkan/memory_budget_query_interval_ms")))) * 1000;
+	static const bool log = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+	VkPhysicalDeviceMemoryBudgetPropertiesEXT *budget = static_cast<VkPhysicalDeviceMemoryBudgetPropertiesEXT *>(r_properties->pNext);
+	if (budget == nullptr || budget->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT || budget->pNext != nullptr) {
+		vkGetPhysicalDeviceMemoryProperties2(p_device, r_properties);
+		return;
+	}
+	const uint64_t begin = OS::get_singleton()->get_ticks_usec();
+	{
+		MutexLock lock(query.mutex);
+		if (interval > 0 && query.last_usec != 0 && (query.running || begin - query.last_usec < interval)) {
+			*budget = query.last;
+			query.reused++;
+			return;
+		}
+		query.running = true;
+	}
+	vkGetPhysicalDeviceMemoryProperties2(p_device, r_properties);
+	const uint64_t end = OS::get_singleton()->get_ticks_usec();
+	MutexLock lock(query.mutex);
+	query.last = *budget;
+	query.last_usec = end;
+	query.running = false;
+	if (!log) {
+		return;
+	}
+	query.calls++;
+	query.usec += end - begin;
+	query.worst = MAX(query.worst, end - begin);
+	if (end - begin >= 5000 || end - query.last_print >= 1000000) {
+		print_line(vformat("[GARDEN_BUDGET_QUERY] calls=%d ms=%.2f worst_ms=%.2f reused=%d last_on=%s", query.calls, (double)query.usec * 0.001, (double)query.worst * 0.001, query.reused, Thread::is_main_thread() ? "main" : "other"));
+		query.calls = query.reused = 0;
+		query.usec = query.worst = 0;
+		query.last_print = end;
+	}
+}
 
 static void _create_reserve_pool(VmaAllocator p_allocator, const VmaAllocationCreateInfo &p_alloc, VkBufferUsageFlags p_usage, int64_t p_setting_mb, uint32_t p_auto_sixteenths, VmaPool &r_pool, uint32_t &r_type) {
 	VkBufferCreateInfo probe = {};
