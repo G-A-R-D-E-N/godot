@@ -62,6 +62,7 @@ public:
 	static constexpr uint32_t DEFAULT_MAX_CLUSTERS = 524288u;
 	static constexpr uint32_t MAX_LIVE_CLUSTERS = 524288u;
 	static constexpr uint32_t MAX_LIVE_INSTANCES = 65535u;
+	static constexpr uint32_t HW_DRAW_STRIDE = 4u * sizeof(uint32_t);
 
 	struct SceneInputs {
 		RID visible_clusters_buffer;
@@ -89,6 +90,7 @@ public:
 		Size2i viewport_size;
 		bool clear_background_depth = false;
 		RID hiz_texture;
+		Projection hiz_view_proj;
 		Size2i hiz_size;
 		uint32_t hiz_mipmaps = 0;
 	};
@@ -111,16 +113,16 @@ private:
 	};
 
 	struct ClassifyHizUBO {
-		float prev_view_proj[16];
-		float hiz_size_mips[4];
+		float view_proj[16];
+		float size_mips[4];
 	};
 
 	struct ClassifyPushConstant {
 		float view_proj[16];
 		float viewport_and_thresh[4];
 		float camera_pos[4];
-		uint32_t visible_cluster_count;
-		uint32_t max_sw_clusters;
+		uint32_t surface_count;
+		uint32_t pad0;
 		uint32_t max_hw_draws;
 		uint32_t flags;
 	};
@@ -228,14 +230,15 @@ private:
 	RID material_tile_list_buffer;
 	RID material_dispatch_indirect_buffer;
 	RID resolve_frame_ubo;
-	RID classify_hiz_ubo;
+	RID classify_hiz_ubo[2];
+	RID recheck_buffer;
+	RID recheck_dispatch_buffer;
+	ObjectID pyramid_owner;
+	Projection pyramid_view_proj;
 	RID nearest_hiz_sampler;
 	RID live_clusters_buffer;
 	RID live_surfaces_buffer;
-	RID live_meshlets_buffer;
 	RID live_instances_buffer;
-	RID live_vertices_buffer;
-	RID live_triangles_buffer;
 	RID dummy_rgba8_tex;
 	RID dummy_rg16f_tex;
 	RID shadow_sampler;
@@ -259,11 +262,10 @@ private:
 		float model_matrix[16];
 		float scale_and_flags[4];
 	};
-	LocalVector<PendingClusterRefGpu> pending_clusters;
 	LocalVector<PendingClusterRefGpu> pending_surfaces;
 	LocalVector<PendingInstanceDescGpu> pending_instances;
 	uint32_t pending_surface_count = 0;
-	uint32_t pending_cluster_total = 0;
+	uint64_t pending_cluster_total = 0;
 	VisbufMaterialTable material_table;
 	SceneInputs live_frame_inputs;
 	FrameParams live_frame_params;
@@ -307,7 +309,7 @@ private:
 			key_count = 0;
 		}
 	};
-	CachedPassSet cached_classify_set;
+	CachedPassSet cached_classify_set[2];
 	CachedPassSet cached_sw_set;
 	CachedPassSet cached_hw_set;
 	CachedPassSet cached_hw_opaque_set;
@@ -316,8 +318,6 @@ private:
 	CachedPassSet cached_resolve_set;
 
 	uint64_t telemetry_frames = 0;
-	uint64_t telemetry_hw_clusters = 0;
-	uint64_t telemetry_sw_clusters = 0;
 	uint64_t telemetry_depth_exports = 0;
 
 	static void _store_projection(const Projection &p_proj, float r_out[16]);
@@ -329,10 +329,10 @@ private:
 	void _ensure_empty_hw_framebuffer(const Size2i &p_viewport_size);
 	RID _ensure_depth_export_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
 	RID _ensure_hw_rop_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
-	void _ensure_live_proxy_buffers();
-	bool _populate_live_scene_batch(RenderDataRD *p_render_data, const FrameParams &p_frame, SceneInputs &r_inputs, uint32_t &r_hw_count, uint32_t &r_sw_count);
+	void _ensure_live_buffers();
 	void _log_telemetry(const Size2i &p_viewport_size);
 	void _reset_indirect_counters();
+	void _print_last_stats();
 	void _free_work_buffers();
 	void _init_compute_shaders();
 	void _init_graphics_shaders();
@@ -354,14 +354,13 @@ public:
 	bool ensure_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, const Size2i &p_viewport_size);
 	void clear_visbuf(Ref<RenderSceneBuffersRD> p_render_buffers);
 
-	void classify_clusters(const SceneInputs &p_inputs, const FrameParams &p_frame);
+	void classify_clusters(const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look = false);
 	void rasterize_sw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame);
-	bool rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame);
+	bool rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look = false);
 	void export_depth(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, const FrameParams &p_frame);
 	void classify_tiles(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame);
 	void resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets);
 
-	static void render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers);
 	static bool can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers);
 	static void begin_live_frame();
 	static void drop_live_submissions();
@@ -376,9 +375,6 @@ public:
 	static bool execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth = false);
 	static void execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, const float p_fog_color_density[4] = nullptr, const float p_fog_params[4] = nullptr, bool p_separate_specular = false);
 	static void shutdown_singleton();
-
-	void execute_frame(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets);
-	void execute_from_render_data(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers);
 };
 
 }

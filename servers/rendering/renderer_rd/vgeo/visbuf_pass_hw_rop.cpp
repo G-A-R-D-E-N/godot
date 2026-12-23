@@ -65,7 +65,7 @@ RID VisbufPass::_ensure_hw_rop_framebuffer(Ref<RenderSceneBuffersRD> p_render_bu
 	return hw_rop_framebuffer;
 }
 
-bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame) {
+bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look) {
 	const bool hw_rop = _use_hw_rop();
 	if (!initialized || (!hw_rop && !use_int64_atomics) || p_inputs.visible_cluster_count == 0 || p_inputs.material_table_buffer.is_null() || material_table.get_hw_bindless_uniform_set().is_null()) {
 		return false;
@@ -138,13 +138,17 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	RD::DrawListID dl = RD::INVALID_ID;
 	if (hw_rop) {
 		static const Vector<Color> clear_colors = { Color(0.0f, 0.0f, 0.0f, 0.0f) };
-		const BitField<RD::DrawFlags> draw_flags = p_frame.clear_background_depth
-				? BitField<RD::DrawFlags>(RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_DEPTH)
-				: BitField<RD::DrawFlags>(RD::DRAW_CLEAR_COLOR_0);
+		BitField<RD::DrawFlags> draw_flags = RD::DRAW_DEFAULT_ALL;
+		if (!p_second_look) {
+			draw_flags = p_frame.clear_background_depth
+					? BitField<RD::DrawFlags>(RD::DRAW_CLEAR_COLOR_0 | RD::DRAW_CLEAR_DEPTH)
+					: BitField<RD::DrawFlags>(RD::DRAW_CLEAR_COLOR_0);
+		}
 		dl = rd->draw_list_begin(target_fb, draw_flags, clear_colors, 0.0f);
 	} else {
 		dl = rd->draw_list_begin(target_fb, RD::DRAW_IGNORE_ALL);
 	}
+	const uint32_t first_draw = p_second_look ? max_clusters_capacity * HW_DRAW_STRIDE : 0u;
 	const bool indirect_cnt = rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT);
 	auto emit_draw = [&](RID p_pipe, RID p_us0, RID p_us1, RID p_draw_buf, uint32_t p_count_off) {
 		rd->draw_list_bind_render_pipeline(dl, p_pipe);
@@ -154,16 +158,16 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 		}
 		rd->draw_list_set_push_constant(dl, &pc, sizeof(pc));
 		if (indirect_cnt) {
-			rd->draw_list_draw_indirect_count(dl, false, p_draw_buf, 0, hw_draw_count_buffer, p_count_off, p_inputs.visible_cluster_count, 4 * sizeof(uint32_t));
+			rd->draw_list_draw_indirect_count(dl, false, p_draw_buf, first_draw, hw_draw_count_buffer, p_count_off, p_inputs.visible_cluster_count, HW_DRAW_STRIDE);
 		} else {
-			rd->draw_list_draw_indirect(dl, false, p_draw_buf, 0, p_inputs.visible_cluster_count, 4 * sizeof(uint32_t));
+			rd->draw_list_draw_indirect(dl, false, p_draw_buf, first_draw, p_inputs.visible_cluster_count, HW_DRAW_STRIDE);
 		}
 	};
-	// Byte offset of HwDrawCountBuffer::alpha_count in vgeo_classify.glsl.
-	static constexpr uint32_t HW_ALPHA_DRAW_COUNT_OFFSET = 2u * sizeof(uint32_t);
+	const uint32_t count_offset = (p_second_look ? 3u : 0u) * sizeof(uint32_t);
+	const uint32_t alpha_count_offset = (p_second_look ? 14u : 2u) * sizeof(uint32_t);
 	if (hw_rop) {
-		emit_draw(opaque_pipeline, opaque_us, RID(), hw_indirect_draws_buffer, 0);
-		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_alpha_indirect_draws_buffer, HW_ALPHA_DRAW_COUNT_OFFSET);
+		emit_draw(opaque_pipeline, opaque_us, RID(), hw_indirect_draws_buffer, count_offset);
+		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_alpha_indirect_draws_buffer, alpha_count_offset);
 	} else {
 		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_indirect_draws_buffer, 0);
 	}
@@ -237,7 +241,7 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 		return false;
 	}
 	const uint64_t total_clusters = uint64_t(inst_count) * uint64_t(p_meshlet_count);
-	if (singleton->pending_cluster_total + total_clusters > MAX_LIVE_CLUSTERS) {
+	if (get_lod_error_px() <= 0.0f && singleton->pending_cluster_total + total_clusters > MAX_LIVE_CLUSTERS) {
 		return false;
 	}
 	uint32_t base_inst = UINT32_MAX;
@@ -272,7 +276,7 @@ bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p
 	for (uint32_t i = 0; i < inst_count; i++) {
 		dst_surf[i] = { p_meshlet_offset, base_inst + i, p_meshlet_count, mat_id };
 	}
-	singleton->pending_cluster_total += uint32_t(total_clusters);
+	singleton->pending_cluster_total += total_clusters;
 	singleton->pending_surface_count++;
 	return true;
 }

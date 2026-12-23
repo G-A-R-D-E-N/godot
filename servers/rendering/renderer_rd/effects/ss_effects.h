@@ -135,7 +135,7 @@ public:
 	void build_lighting_source_mipmaps(Ref<RenderSceneBuffersRD> p_render_buffers, CopyEffects &p_copy_effects);
 
 	static bool is_unified_hiz_enabled();
-	bool build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_force_rebuild = false);
+	bool build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_force_rebuild = false, bool p_depth_is_finished = true);
 
 	/* SS Downsampler */
 

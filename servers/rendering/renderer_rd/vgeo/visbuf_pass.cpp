@@ -106,6 +106,10 @@ float VisbufPass::get_lod_error_px() {
 }
 
 bool VisbufPass::is_live_hiz_enabled() {
+	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
+	if (live_switches) {
+		return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_live_hiz");
+	}
 	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_LIVE_HIZ", "rendering/occlusion/visbuf_live_hiz", false);
 	return enabled;
 }
@@ -277,7 +281,9 @@ void VisbufPass::initialize() {
 	_init_graphics_shaders();
 
 	resolve_frame_ubo = rd->uniform_buffer_create(sizeof(ResolveFrameUBO));
-	classify_hiz_ubo = rd->uniform_buffer_create(sizeof(ClassifyHizUBO));
+	for (RID &ubo : classify_hiz_ubo) {
+		ubo = rd->uniform_buffer_create(sizeof(ClassifyHizUBO));
+	}
 	RD::TextureFormat tf_rgba8;
 	tf_rgba8.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 	tf_rgba8.width = 1;
@@ -329,13 +335,13 @@ void VisbufPass::_free_work_buffers() {
 		&material_tile_list_buffer,
 		&material_dispatch_indirect_buffer,
 		&resolve_frame_ubo,
-		&classify_hiz_ubo,
+		&classify_hiz_ubo[0],
+		&classify_hiz_ubo[1],
+		&recheck_buffer,
+		&recheck_dispatch_buffer,
 		&live_clusters_buffer,
 		&live_surfaces_buffer,
-		&live_meshlets_buffer,
 		&live_instances_buffer,
-		&live_vertices_buffer,
-		&live_triangles_buffer,
 	};
 	for (RID *buf : buffers) {
 		if (buf->is_valid()) {
@@ -384,7 +390,8 @@ void VisbufPass::_free_work_buffers() {
 	}
 	hw_rop_payload_texture = RID();
 	hw_rop_depth_texture = RID();
-	cached_classify_set.reset();
+	cached_classify_set[0].reset();
+	cached_classify_set[1].reset();
 	cached_sw_set.reset();
 	cached_hw_set.reset();
 	cached_hw_opaque_set.reset();
@@ -402,7 +409,6 @@ void VisbufPass::cleanup() {
 	}
 	_free_work_buffers();
 	material_table.cleanup();
-	pending_clusters.clear();
 	pending_instances.clear();
 	pending_surface_count = 0;
 	live_depth_ready = false;
@@ -467,11 +473,19 @@ void VisbufPass::_ensure_cluster_buffers(uint32_t p_cluster_capacity) {
 	if (hw_draw_count_buffer.is_valid()) {
 		rd->free_rid(hw_draw_count_buffer);
 	}
+	if (recheck_buffer.is_valid()) {
+		rd->free_rid(recheck_buffer);
+	}
+	if (recheck_dispatch_buffer.is_valid()) {
+		rd->free_rid(recheck_dispatch_buffer);
+	}
 
 	sw_cluster_queue_buffer = rd->storage_buffer_create(target * sizeof(uint32_t));
 	sw_dispatch_indirect_buffer = rd->storage_buffer_create(4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-	hw_indirect_draws_buffer = rd->storage_buffer_create(target * 4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-	hw_alpha_indirect_draws_buffer = rd->storage_buffer_create(target * 4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	hw_indirect_draws_buffer = rd->storage_buffer_create(2 * target * HW_DRAW_STRIDE, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	hw_alpha_indirect_draws_buffer = rd->storage_buffer_create(2 * target * HW_DRAW_STRIDE, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	recheck_buffer = rd->storage_buffer_create(target * sizeof(PendingClusterRefGpu));
+	recheck_dispatch_buffer = rd->storage_buffer_create(4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	hw_draw_count_buffer = rd->storage_buffer_create(16 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	max_clusters_capacity = target;
 }
@@ -558,7 +572,7 @@ void VisbufPass::_log_telemetry(const Size2i &p_viewport_size) {
 				p_viewport_size.height,
 				int64_t(telemetry_frames),
 				int64_t(pending_surface_count),
-				int64_t(pending_clusters.size()),
+				int64_t(pending_cluster_total),
 				int64_t(material_table.get_material_count()),
 				material_table.get_bindless_uniform_set().is_valid() ? 1 : 0,
 				live_frame_params.sun_intensity,
@@ -649,67 +663,73 @@ void VisbufPass::_reset_indirect_counters() {
 		uint32_t sw_init[4] = { 0u, 1u, 1u, 0u };
 		rd->buffer_update(sw_dispatch_indirect_buffer, 0, sizeof(sw_init), sw_init);
 	}
+	const uint32_t recheck_init[4] = { 0u, 1u, 1u, 0u };
+	rd->buffer_update(recheck_dispatch_buffer, 0, sizeof(recheck_init), recheck_init);
 	rd->buffer_clear(hw_draw_count_buffer, 0, 16 * sizeof(uint32_t));
 	if (!rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT) && hw_indirect_draws_buffer.is_valid() && max_clusters_capacity > 0) {
-		rd->buffer_clear(hw_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
+		rd->buffer_clear(hw_indirect_draws_buffer, 0, 2 * max_clusters_capacity * HW_DRAW_STRIDE);
 		if (hw_alpha_indirect_draws_buffer.is_valid()) {
-			rd->buffer_clear(hw_alpha_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
+			rd->buffer_clear(hw_alpha_indirect_draws_buffer, 0, 2 * max_clusters_capacity * HW_DRAW_STRIDE);
 		}
 	}
 }
 
-void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParams &p_frame) {
-	if (!initialized || p_inputs.visible_cluster_count == 0) {
+void VisbufPass::_print_last_stats() {
+	Vector<uint8_t> raw = RD::get_singleton()->buffer_get_data(hw_draw_count_buffer, 0, 16 * sizeof(uint32_t));
+	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
+	if (raw.size() < int(16 * sizeof(uint32_t)) || !pool) {
 		return;
 	}
-	_ensure_cluster_buffers(p_inputs.visible_cluster_count);
-	static bool s_stats_pending = false;
-	static uint64_t s_stats_last_us = 0;
-	bool collect_stats = false;
-	if (unlikely(is_stats_enabled()) && OS::get_singleton()) {
-		if (s_stats_pending && hw_draw_count_buffer.is_valid()) {
-			s_stats_pending = false;
-			Vector<uint8_t> raw = RD::get_singleton()->buffer_get_data(hw_draw_count_buffer, 0, 16 * sizeof(uint32_t));
-			if (raw.size() >= int(16 * sizeof(uint32_t))) {
-				const uint32_t *st = reinterpret_cast<const uint32_t *>(raw.ptr());
-				uint32_t tot_s = 0, ov_s = 0;
-				uint64_t tot_t = 0, ov_t = 0;
-				if (VisbufGeometryPool *gp = VisbufGeometryPool::get_singleton_if_exists()) {
-					gp->get_dag_overflow_stats(tot_s, ov_s, tot_t, ov_t);
-					print_line(vformat("[GARDEN_VGEO_TREES] build_ms=%.1f clusters=%d full_detail_clusters=%d gpu_mb=%.1f lod_error_px=%.2f", gp->get_dag_build_usec() / 1000.0, gp->get_meshlet_count(), gp->get_dag_full_detail_clusters(), gp->get_gpu_bytes() / 1048576.0, get_lod_error_px()));
-				}
-				print_line(vformat("[GARDEN_VGEO_STATS] sub=%d drop_lod=%d drop_frust=%d drop_hiz=%d drawn=%d hw_op=%d hw_al=%d tris=%d refused=%d cand_lt8px=%d cand_tri_lt1px=%d cand_c_lt1px=%d dag_ov_surf=%d/%d dag_ov_tris=%d/%d",
-						(int)st[4], (int)st[5], (int)st[6], (int)st[7], (int)st[8], (int)st[0], (int)st[2], (int)st[9], (int)st[10],
-						(int)st[11], (int)st[12], (int)st[13], (int)ov_s, (int)tot_s, (int64_t)ov_t, (int64_t)tot_t));
-			}
-		}
-		const uint64_t now_us = OS::get_singleton()->get_ticks_usec();
-		if (now_us - s_stats_last_us >= 1000000u) {
-			s_stats_last_us = now_us;
-			collect_stats = true;
-			s_stats_pending = true;
-		}
+	const uint32_t *st = reinterpret_cast<const uint32_t *>(raw.ptr());
+	uint32_t surfaces = 0;
+	uint32_t stuck_surfaces = 0;
+	uint64_t full_tris = 0;
+	uint64_t root_tris = 0;
+	pool->get_dag_stats(surfaces, stuck_surfaces, full_tris, root_tris);
+	print_line(vformat("[GARDEN_VGEO_TREES] build_ms=%.1f surfaces_built=%d stuck=%d full_tris=%d root_tris=%d surfaces_held=%d no_room=%d clusters=%d full_detail_clusters=%d used_mb=%.1f gpu_mb=%.1f holes=%d lod_error_px=%.2f",
+			pool->get_dag_build_usec() / 1000.0, surfaces, stuck_surfaces, full_tris, root_tris, pool->get_surface_count(), pool->get_refused_surface_count(), pool->get_meshlet_count(), pool->get_dag_full_detail_clusters(),
+			pool->get_used_bytes() / 1048576.0, pool->get_gpu_bytes() / 1048576.0, pool->get_hole_count(), get_lod_error_px()));
+	print_line(vformat("[GARDEN_VGEO_STATS] sub=%d drop_lod=%d drop_frust=%d drop_hiz=%d drawn=%d hw_op=%d hw_al=%d tris=%d refused=%d cand_lt8px=%d cand_tri_lt1px=%d cand_c_lt1px=%d rechecked=%d second_op=%d second_al=%d surfaces=%d instances=%d listed=%d",
+			st[4], st[5], st[6], st[7], st[8], st[0], st[2], st[9], st[10], st[11], st[12], st[13], st[15], st[3], st[14], pending_surfaces.size(), pending_instances.size(), pending_cluster_total));
+}
+
+void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look) {
+	if (!initialized || p_inputs.live_surface_count == 0) {
+		return;
 	}
-	_reset_indirect_counters();
 	RD *rd = RD::get_singleton();
 	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(usc);
 
-	ClassifyHizUBO hiz_ubo = {};
-	_store_projection(p_frame.prev_view_proj, hiz_ubo.prev_view_proj);
-	const bool hiz_ready = p_frame.hiz_texture.is_valid() && p_frame.hiz_size.width > 0 && p_frame.hiz_size.height > 0 && p_frame.hiz_mipmaps > 0;
-	hiz_ubo.hiz_size_mips[0] = float(MAX(p_frame.hiz_size.width, 1));
-	hiz_ubo.hiz_size_mips[1] = float(MAX(p_frame.hiz_size.height, 1));
-	hiz_ubo.hiz_size_mips[2] = hiz_ready ? float(p_frame.hiz_mipmaps) : 0.0f;
-	hiz_ubo.hiz_size_mips[3] = 0.0f;
-	rd->buffer_update(classify_hiz_ubo, 0, sizeof(hiz_ubo), &hiz_ubo);
+	static bool collects_stats = false;
+	if (!p_second_look) {
+		_ensure_cluster_buffers(MAX_LIVE_CLUSTERS);
+		static uint64_t last_stats_usec = 0;
+		if (collects_stats) {
+			_print_last_stats();
+			collects_stats = false;
+		}
+		if (unlikely(is_stats_enabled()) && OS::get_singleton()->get_ticks_usec() - last_stats_usec >= 1000000u) {
+			last_stats_usec = OS::get_singleton()->get_ticks_usec();
+			collects_stats = true;
+		}
+		_reset_indirect_counters();
+	}
 
-	const RID hiz_tex_rid = hiz_ready ? p_frame.hiz_texture : dummy_rg16f_tex;
-	const bool gpu_expand = (p_inputs.live_surface_count > 0 && p_inputs.live_surfaces_buffer.is_valid());
-	const RID surf_buf_rid = gpu_expand ? p_inputs.live_surfaces_buffer : p_inputs.visible_clusters_buffer;
-	const RID c_keys[8] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.instance_desc_buffer, sw_cluster_queue_buffer, hw_indirect_draws_buffer, hiz_tex_rid, surf_buf_rid, hw_alpha_indirect_draws_buffer };
-	RID classify_us = cached_classify_set.set;
-	if (!cached_classify_set.matches(c_keys, 8, rd)) {
+	const bool has_pyramid = p_frame.hiz_texture.is_valid() && p_frame.hiz_size.width > 0 && p_frame.hiz_size.height > 0 && p_frame.hiz_mipmaps > 0;
+	ClassifyHizUBO hiz_ubo = {};
+	_store_projection(p_frame.hiz_view_proj, hiz_ubo.view_proj);
+	hiz_ubo.size_mips[0] = float(MAX(p_frame.hiz_size.width, 1));
+	hiz_ubo.size_mips[1] = float(MAX(p_frame.hiz_size.height, 1));
+	hiz_ubo.size_mips[2] = has_pyramid ? float(p_frame.hiz_mipmaps) : 0.0f;
+	rd->buffer_update(classify_hiz_ubo[p_second_look], 0, sizeof(hiz_ubo), &hiz_ubo);
+
+	const RID pyramid = has_pyramid ? p_frame.hiz_texture : dummy_rg16f_tex;
+	const RID dispatch_out = p_second_look ? sw_dispatch_indirect_buffer : recheck_dispatch_buffer;
+	const RID c_keys[8] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.instance_desc_buffer, hw_indirect_draws_buffer, pyramid, p_inputs.live_surfaces_buffer, dispatch_out, recheck_buffer };
+	CachedPassSet &cached_set = cached_classify_set[p_second_look];
+	RID classify_us = cached_set.set;
+	if (!cached_set.matches(c_keys, 8, rd)) {
 		RID shader = classify_shader.version_get_shader(classify_version, 0);
 		RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_inputs.visible_clusters_buffer);
 		RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_inputs.meshlet_desc_buffer);
@@ -718,12 +738,14 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 		RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, sw_dispatch_indirect_buffer);
 		RD::Uniform u5(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, hw_indirect_draws_buffer);
 		RD::Uniform u6(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, hw_draw_count_buffer);
-		RD::Uniform u7(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, nearest_hiz_sampler, hiz_tex_rid);
-		RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, classify_hiz_ubo);
-		RD::Uniform u9(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, surf_buf_rid);
+		RD::Uniform u7(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 7, nearest_hiz_sampler, pyramid);
+		RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, classify_hiz_ubo[p_second_look]);
+		RD::Uniform u9(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, p_inputs.live_surfaces_buffer);
 		RD::Uniform u10(RD::UNIFORM_TYPE_STORAGE_BUFFER, 10, hw_alpha_indirect_draws_buffer);
-		classify_us = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8, u9, u10);
-		cached_classify_set.store(classify_us, c_keys, 8);
+		RD::Uniform u11(RD::UNIFORM_TYPE_STORAGE_BUFFER, 11, recheck_buffer);
+		RD::Uniform u12(RD::UNIFORM_TYPE_STORAGE_BUFFER, 12, dispatch_out);
+		classify_us = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12);
+		cached_set.store(classify_us, c_keys, 8);
 	}
 
 	ClassifyPushConstant pc = {};
@@ -736,17 +758,19 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.camera_pos[1] = float(p_frame.camera_position.y);
 	pc.camera_pos[2] = float(p_frame.camera_position.z);
 	pc.camera_pos[3] = get_lod_error_px();
-	const uint32_t expand_groups = MIN(p_inputs.live_surface_count, 65535u);
-	pc.visible_cluster_count = gpu_expand ? expand_groups : p_inputs.visible_cluster_count;
-	pc.max_sw_clusters = max_clusters_capacity;
-	pc.max_hw_draws = MIN(MIN(max_clusters_capacity, MAX_LIVE_CLUSTERS), p_inputs.visible_cluster_count);
-	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (gpu_expand ? 2u : 0u) | (_use_hw_rop() ? 4u : 0u) | (collect_stats ? 8u : 0u);
+	pc.surface_count = p_inputs.live_surface_count;
+	pc.max_hw_draws = max_clusters_capacity;
+	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (_use_hw_rop() ? 4u : 0u) | (collects_stats ? 8u : 0u) | (p_second_look ? 16u : 0u);
 
 	RD::ComputeListID cl = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(cl, classify_pipeline);
 	rd->compute_list_bind_uniform_set(cl, classify_us, 0);
 	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-	rd->compute_list_dispatch(cl, gpu_expand ? expand_groups : ((p_inputs.visible_cluster_count + 63u) / 64u), 1u, 1u);
+	if (p_second_look) {
+		rd->compute_list_dispatch_indirect(cl, recheck_dispatch_buffer, 0);
+	} else {
+		rd->compute_list_dispatch(cl, p_inputs.live_surface_count, 1u, 1u);
+	}
 	rd->compute_list_end();
 }
 

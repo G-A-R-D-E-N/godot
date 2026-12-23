@@ -4035,6 +4035,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_hybrid", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_draw_surfaces", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_lod_error_px", PROPERTY_HINT_RANGE, "0,64,0.1"), 0.0);
+	GLOBAL_DEF("rendering/occlusion/visbuf_live_hiz", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_lock_open_edges", true);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_pool_limit_mb", PROPERTY_HINT_RANGE, "64,4096,64"), 512);
 	GLOBAL_DEF("rendering/occlusion/visbuf_sw_raster", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_sw_threshold_px", PROPERTY_HINT_RANGE, "1.0,64.0,0.5"), 8.0f);
 

@@ -34,9 +34,9 @@ layout(set = 0, binding = 5, std430) writeonly buffer HwIndirectDrawBuffer {
 
 layout(set = 0, binding = 6, std430) buffer HwDrawCountBuffer {
 	uint count;
-	uint pad0;
+	uint slot_count;
 	uint alpha_count;
-	uint pad2;
+	uint second_count;
 	uint stat_submitted;
 	uint stat_dropped_lod;
 	uint stat_dropped_frustum;
@@ -47,15 +47,15 @@ layout(set = 0, binding = 6, std430) buffer HwDrawCountBuffer {
 	uint stat_sw_cand_clusters_lt8px;
 	uint stat_sw_cand_tris_lt1px;
 	uint stat_sw_cand_clusters_tri_lt1px;
-	uint stat_pad0;
-	uint stat_pad1;
+	uint second_alpha_count;
+	uint recheck_count;
 } hw_draw_count;
 
 layout(set = 0, binding = 7) uniform sampler2D hiz_pyramid;
 
 layout(set = 0, binding = 8, std140) uniform ClassifyHizUBO {
-	mat4 prev_view_proj;
-	vec4 hiz_size_mips;
+	mat4 view_proj;
+	vec4 size_mips;
 } hiz_ubo;
 
 layout(set = 0, binding = 9, std430) readonly buffer LiveSurfacesBuffer {
@@ -66,17 +66,35 @@ layout(set = 0, binding = 10, std430) writeonly buffer HwAlphaIndirectDrawBuffer
 	HwIndirectDrawCmd draws[];
 } hw_alpha_draws;
 
+layout(set = 0, binding = 11, std430) buffer RecheckBuffer {
+	VisbufClusterRef clusters[];
+} recheck;
+
+layout(set = 0, binding = 12, std430) buffer RecheckDispatchBuffer {
+	uint x;
+	uint y;
+	uint z;
+	uint pad0;
+} recheck_dispatch;
+
 layout(push_constant, std430) uniform Params {
 	mat4 view_proj;
 	vec4 viewport_and_thresh;
 	vec4 camera_pos;
-	uint visible_cluster_count;
-	uint max_sw_clusters;
+	uint surface_count;
+	uint pad0;
 	uint max_hw_draws;
 	uint flags;
 } params;
 
+#define FLAG_SW_RASTER 1u
+#define FLAG_SPLIT_ALPHA 4u
+#define FLAG_COLLECT_STATS 8u
+#define FLAG_SECOND_LOOK 16u
+
 shared vec4 s_frustum_planes[6];
+shared bool s_surface_in_view;
+shared float s_min_parent_error;
 
 void vgeo_init_frustum_planes() {
 	if (gl_LocalInvocationID.x < 6u) {
@@ -162,43 +180,117 @@ void vgeo_record_drawn_stats(MeshletDesc p_meshlet, vec3 p_world_center, float p
 	}
 }
 
-void process_cluster(VisbufClusterRef cref, bool p_write_out) {
-	MeshletDesc m = meshlet_descs.meshlets[cref.meshlet_index];
-	if (m.triangle_count == 0u || m.vertex_count == 0u) {
+bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
+	if (hiz_ubo.size_mips.z < 0.5) {
+		return false;
+	}
+	vec2 uv_min = vec2(1e9);
+	vec2 uv_max = vec2(-1e9);
+	float nearest_z = 0.0;
+	vec4 center = hiz_ubo.view_proj * vec4(p_world_center, 1.0);
+	vec4 dx = hiz_ubo.view_proj[0] * p_world_radius;
+	vec4 dy = hiz_ubo.view_proj[1] * p_world_radius;
+	vec4 dz = hiz_ubo.view_proj[2] * p_world_radius;
+	for (int i = 0; i < 8; i++) {
+		vec4 corner = center + (((i & 1) != 0) ? dx : -dx) + (((i & 2) != 0) ? dy : -dy) + (((i & 4) != 0) ? dz : -dz);
+		if (corner.w <= 1e-4) {
+			return false;
+		}
+		vec3 ndc = corner.xyz / corner.w;
+		uv_min = min(uv_min, ndc.xy * 0.5 + 0.5);
+		uv_max = max(uv_max, ndc.xy * 0.5 + 0.5);
+		nearest_z = max(nearest_z, ndc.z);
+	}
+	if (nearest_z >= 1.0) {
+		return false;
+	}
+	uv_min = clamp(uv_min, vec2(0.0), vec2(1.0));
+	uv_max = clamp(uv_max, vec2(0.0), vec2(1.0));
+	vec2 rect_px = (uv_max - uv_min) * hiz_ubo.size_mips.xy;
+	float mip = clamp(ceil(log2(max(max(rect_px.x, rect_px.y), 1.0))), 0.0, hiz_ubo.size_mips.z - 1.0);
+	float farthest = min(
+			min(textureLod(hiz_pyramid, uv_min, mip).g, textureLod(hiz_pyramid, vec2(uv_max.x, uv_min.y), mip).g),
+			min(textureLod(hiz_pyramid, vec2(uv_min.x, uv_max.y), mip).g, textureLod(hiz_pyramid, uv_max, mip).g));
+	return nearest_z < farthest * 0.9999;
+}
+
+void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, MeshletInstanceDesc p_inst, vec3 p_world_center, float p_world_radius) {
+	bool collect_stats = (params.flags & FLAG_COLLECT_STATS) != 0u;
+	bool second_look = (params.flags & FLAG_SECOND_LOOK) != 0u;
+	uint slot = atomicAdd(hw_draw_count.slot_count, 1u);
+	if (slot >= params.max_hw_draws) {
+		if (collect_stats) {
+			atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
+		}
 		return;
 	}
-	bool collect_stats = (params.flags & 8u) != 0u;
+	p_cref.visible_cluster_id = slot;
+	visible_clusters.clusters[slot] = p_cref;
+	vgeo_record_drawn_stats(p_meshlet, p_world_center, p_world_radius, collect_stats);
+
+	uint hw_flags = uint(p_inst.scale_and_flags.w + 0.5);
+	if ((params.flags & FLAG_SW_RASTER) != 0u && (hw_flags & 3u) == 0u && vgeo_estimate_max_tri_px(p_meshlet, p_inst, p_world_center, p_world_radius) <= params.viewport_and_thresh.z) {
+		uint dst = atomicAdd(sw_dispatch.cmd.x, 1u);
+		sw_queue.cluster_slots[dst] = slot;
+		return;
+	}
+
+	bool double_sided = p_inst.scale_and_flags.y > 0.5;
+	HwIndirectDrawCmd draw_cmd;
+	draw_cmd.vertex_count = p_meshlet.triangle_count * (double_sided ? 6u : 3u);
+	draw_cmd.instance_count = 1u;
+	draw_cmd.first_vertex = 0u;
+	draw_cmd.first_instance = slot;
+	bool needs_discard = p_inst.scale_and_flags.z < 0.999 || (hw_flags & 1u) != 0u;
+	uint first_draw = second_look ? params.max_hw_draws : 0u;
+	if ((params.flags & FLAG_SPLIT_ALPHA) != 0u && needs_discard) {
+		uint idx = second_look ? atomicAdd(hw_draw_count.second_alpha_count, 1u) : atomicAdd(hw_draw_count.alpha_count, 1u);
+		hw_alpha_draws.draws[first_draw + idx] = draw_cmd;
+	} else {
+		uint idx = second_look ? atomicAdd(hw_draw_count.second_count, 1u) : atomicAdd(hw_draw_count.count, 1u);
+		hw_draws.draws[first_draw + idx] = draw_cmd;
+	}
+}
+
+void vgeo_look_again(VisbufClusterRef p_cref) {
+	MeshletDesc m = meshlet_descs.meshlets[p_cref.meshlet_index];
+	MeshletInstanceDesc inst = instance_descs.instances[p_cref.instance_index];
+	vec3 world_center = (inst.model_matrix * vec4(m.bound_sphere.xyz, 1.0)).xyz;
+	float world_radius = m.bound_sphere.w * max(inst.scale_and_flags.x, 1e-4);
+	if (vgeo_is_hidden(world_center, world_radius)) {
+		if ((params.flags & FLAG_COLLECT_STATS) != 0u) {
+			atomicAdd(hw_draw_count.stat_dropped_hiz, 1u);
+		}
+		return;
+	}
+	vgeo_draw_cluster(p_cref, m, inst, world_center, world_radius);
+}
+
+void vgeo_process_cluster(VisbufClusterRef p_cref, MeshletDesc m, MeshletInstanceDesc inst) {
+	if (m.triangle_count == 0u) {
+		return;
+	}
+	bool collect_stats = (params.flags & FLAG_COLLECT_STATS) != 0u;
 	if (collect_stats) {
 		atomicAdd(hw_draw_count.stat_submitted, 1u);
 	}
 
-	MeshletInstanceDesc inst = instance_descs.instances[cref.instance_index];
 	float inst_scale = max(inst.scale_and_flags.x, 1e-4);
 	float lod_error_px = params.camera_pos.w;
+	bool chosen;
 	if (lod_error_px <= 0.0) {
-		if (m.lod_error > 0.0) {
-			if (collect_stats) {
-				atomicAdd(hw_draw_count.stat_dropped_lod, 1u);
-			}
-			return;
-		}
+		chosen = m.lod_error <= 0.0;
 	} else {
-		vec3 self_wcenter = (inst.model_matrix * vec4(m.lod_bounds.xyz, 1.0)).xyz;
-		float self_px = vgeo_project_lod_error(self_wcenter, m.lod_bounds.w * inst_scale, m.lod_error * inst_scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
-		if (self_px > lod_error_px) {
-			if (collect_stats) {
-				atomicAdd(hw_draw_count.stat_dropped_lod, 1u);
-			}
-			return;
+		vec3 self_center = (inst.model_matrix * vec4(m.lod_bounds.xyz, 1.0)).xyz;
+		vec3 parent_center = (inst.model_matrix * vec4(m.parent_lod_bounds.xyz, 1.0)).xyz;
+		chosen = vgeo_project_lod_error(self_center, m.lod_bounds.w * inst_scale, m.lod_error * inst_scale, params.camera_pos.xyz, params.viewport_and_thresh.w) <= lod_error_px &&
+				vgeo_project_lod_error(parent_center, m.parent_lod_bounds.w * inst_scale, m.parent_error * inst_scale, params.camera_pos.xyz, params.viewport_and_thresh.w) > lod_error_px;
+	}
+	if (!chosen) {
+		if (collect_stats) {
+			atomicAdd(hw_draw_count.stat_dropped_lod, 1u);
 		}
-		vec3 parent_wcenter = (inst.model_matrix * vec4(m.parent_lod_bounds.xyz, 1.0)).xyz;
-		float parent_px = vgeo_project_lod_error(parent_wcenter, m.parent_lod_bounds.w * inst_scale, m.parent_error * inst_scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
-		if (parent_px <= lod_error_px) {
-			if (collect_stats) {
-				atomicAdd(hw_draw_count.stat_dropped_lod, 1u);
-			}
-			return;
-		}
+		return;
 	}
 
 	vec3 world_center = (inst.model_matrix * vec4(m.bound_sphere.xyz, 1.0)).xyz;
@@ -210,179 +302,62 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 		return;
 	}
 
-	bool double_sided = inst.scale_and_flags.y > 0.5;
-
-	if (hiz_ubo.hiz_size_mips.z > 0.5) {
-		vec2 uv_min = vec2(1e9);
-		vec2 uv_max = vec2(-1e9);
-		float max_z = 0.0;
-		bool all_front = true;
-		vec4 c0 = hiz_ubo.prev_view_proj * vec4(world_center, 1.0);
-		vec4 dx = hiz_ubo.prev_view_proj[0] * world_radius;
-		vec4 dy = hiz_ubo.prev_view_proj[1] * world_radius;
-		vec4 dz = hiz_ubo.prev_view_proj[2] * world_radius;
-		for (int cx = -1; cx <= 1; cx += 2) {
-			vec4 px = c0 + float(cx) * dx;
-			for (int cy = -1; cy <= 1; cy += 2) {
-				vec4 pxy = px + float(cy) * dy;
-				for (int cz = -1; cz <= 1; cz += 2) {
-					vec4 pc = pxy + float(cz) * dz;
-					if (pc.w <= 1e-4) {
-						all_front = false;
-						break;
-					}
-					vec3 ndc = pc.xyz / pc.w;
-					vec2 uv = ndc.xy * 0.5 + 0.5;
-					uv_min = min(uv_min, uv);
-					uv_max = max(uv_max, uv);
-					max_z = max(max_z, ndc.z);
-				}
-				if (!all_front) {
-					break;
-				}
-			}
-			if (!all_front) {
-				break;
-			}
-		}
-		if (all_front && uv_min.x > 0.01 && uv_min.y > 0.01 && uv_max.x < 0.99 && uv_max.y < 0.99 && max_z < 1.0) {
-			vec2 rect_px = (uv_max - uv_min) * hiz_ubo.hiz_size_mips.xy;
-			float mip = clamp(ceil(log2(max(max(rect_px.x, rect_px.y), 1.0))), 0.0, hiz_ubo.hiz_size_mips.z - 1.0);
-			float z00 = textureLod(hiz_pyramid, vec2(uv_min.x, uv_min.y), mip).g;
-			float z10 = textureLod(hiz_pyramid, vec2(uv_max.x, uv_min.y), mip).g;
-			float z01 = textureLod(hiz_pyramid, vec2(uv_min.x, uv_max.y), mip).g;
-			float z11 = textureLod(hiz_pyramid, vec2(uv_max.x, uv_max.y), mip).g;
-			float occ_z = min(min(z00, z10), min(z01, z11));
-			if (max_z < occ_z - 1e-4) {
-				if (collect_stats) {
-					atomicAdd(hw_draw_count.stat_dropped_hiz, 1u);
-				}
-				return;
-			}
-		}
-	}
-
-	bool sw_enabled = (params.flags & 1u) != 0u;
-	bool split_earlyz = (params.flags & 4u) != 0u;
-	bool needs_discard = (inst.scale_and_flags.z < 0.999) || ((uint(inst.scale_and_flags.w + 0.5) & 1u) != 0u);
-	if (!sw_enabled && p_write_out) {
-		if (split_earlyz && needs_discard) {
-			uint aidx = atomicAdd(hw_draw_count.alpha_count, 1u);
-			if (aidx < params.max_hw_draws) {
-				uint out_slot = params.max_hw_draws - 1u - aidx;
-				cref.visible_cluster_id = out_slot;
-				visible_clusters.clusters[out_slot] = cref;
-				HwIndirectDrawCmd draw_cmd;
-				draw_cmd.vertex_count = m.triangle_count * (double_sided ? 6u : 3u);
-				draw_cmd.instance_count = 1u;
-				draw_cmd.first_vertex = 0u;
-				draw_cmd.first_instance = out_slot;
-				hw_alpha_draws.draws[aidx] = draw_cmd;
-				vgeo_record_drawn_stats(m, world_center, world_radius, collect_stats);
-			} else if (collect_stats) {
-				atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
-			}
-		} else {
-			uint hw_idx = atomicAdd(hw_draw_count.count, 1u);
-			if (hw_idx < params.max_hw_draws) {
-				cref.visible_cluster_id = hw_idx;
-				visible_clusters.clusters[hw_idx] = cref;
-				HwIndirectDrawCmd draw_cmd;
-				draw_cmd.vertex_count = m.triangle_count * (double_sided ? 6u : 3u);
-				draw_cmd.instance_count = 1u;
-				draw_cmd.first_vertex = 0u;
-				draw_cmd.first_instance = hw_idx;
-				hw_draws.draws[hw_idx] = draw_cmd;
-				vgeo_record_drawn_stats(m, world_center, world_radius, collect_stats);
-			} else if (collect_stats) {
-				atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
-			}
-		}
-		return;
-	}
-
-	uint out_slot = cref.visible_cluster_id;
-	if (p_write_out) {
-		out_slot = atomicAdd(hw_draw_count.pad0, 1u);
-		if (out_slot >= params.max_hw_draws) {
-			if (collect_stats) {
-				atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
-			}
-			return;
-		}
-		cref.visible_cluster_id = out_slot;
-		visible_clusters.clusters[out_slot] = cref;
-	}
-
-	bool force_hw = (uint(inst.scale_and_flags.w + 0.5) & 3u) != 0u;
-	bool fits_sw_limits = (m.vertex_count <= VGEO_VISBUF_MAX_VERTICES) && (m.triangle_count <= VGEO_VISBUF_MAX_TRIANGLES);
-	if (sw_enabled && !force_hw && fits_sw_limits) {
-		float est_tri_px = vgeo_estimate_max_tri_px(m, inst, world_center, world_radius);
-		if (est_tri_px <= params.viewport_and_thresh.z) {
-			uint dst = atomicAdd(sw_dispatch.cmd.x, 1u);
-			if (dst < params.max_sw_clusters) {
-				sw_queue.cluster_slots[dst] = out_slot;
-				vgeo_record_drawn_stats(m, world_center, world_radius, collect_stats);
-			} else if (collect_stats) {
-				atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
+	if (vgeo_is_hidden(world_center, world_radius)) {
+		uint idx = atomicAdd(hw_draw_count.recheck_count, 1u);
+		if (idx < params.max_hw_draws) {
+			recheck.clusters[idx] = p_cref;
+			if ((idx & 63u) == 0u) {
+				atomicAdd(recheck_dispatch.x, 1u);
 			}
 			return;
 		}
 	}
+	vgeo_draw_cluster(p_cref, m, inst, world_center, world_radius);
+}
 
-	if (split_earlyz && needs_discard) {
-		uint aidx = atomicAdd(hw_draw_count.alpha_count, 1u);
-		if (aidx < params.max_hw_draws) {
-			HwIndirectDrawCmd draw_cmd;
-			draw_cmd.vertex_count = m.triangle_count * (double_sided ? 6u : 3u);
-			draw_cmd.instance_count = 1u;
-			draw_cmd.first_vertex = 0u;
-			draw_cmd.first_instance = out_slot;
-			hw_alpha_draws.draws[aidx] = draw_cmd;
-			vgeo_record_drawn_stats(m, world_center, world_radius, collect_stats);
-		} else if (collect_stats) {
-			atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
-		}
-		return;
+void vgeo_init_surface(VisbufClusterRef p_surface) {
+	if (gl_LocalInvocationID.x == 0u) {
+		vec4 sphere = meshlet_descs.meshlets[p_surface.meshlet_index].surface_sphere;
+		MeshletInstanceDesc inst = instance_descs.instances[p_surface.instance_index];
+		float inst_scale = max(inst.scale_and_flags.x, 1e-4);
+		vec3 center = (inst.model_matrix * vec4(sphere.xyz, 1.0)).xyz;
+		float radius = sphere.w * inst_scale;
+		s_surface_in_view = vgeo_sphere_in_frustum(center, radius * 1.25 + 1.0);
+		float nearest = length(center - params.camera_pos.xyz) - radius;
+		s_min_parent_error = max(params.camera_pos.w * nearest * 0.999 / (params.viewport_and_thresh.w * inst_scale), 0.0);
 	}
-
-	uint hw_idx = atomicAdd(hw_draw_count.count, 1u);
-	if (hw_idx < params.max_hw_draws) {
-		HwIndirectDrawCmd draw_cmd;
-		draw_cmd.vertex_count = m.triangle_count * (double_sided ? 6u : 3u);
-		draw_cmd.instance_count = 1u;
-		draw_cmd.first_vertex = 0u;
-		draw_cmd.first_instance = out_slot;
-		hw_draws.draws[hw_idx] = draw_cmd;
-		vgeo_record_drawn_stats(m, world_center, world_radius, collect_stats);
-	} else if (collect_stats) {
-		atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
-	}
+	memoryBarrierShared();
+	barrier();
 }
 
 void main() {
-	vgeo_init_frustum_planes();
-	if ((params.flags & 2u) != 0u) {
-		uint surf_idx = gl_WorkGroupID.x;
-		if (surf_idx >= params.visible_cluster_count) {
-			return;
-		}
-		VisbufClusterRef s = live_surfaces.surfaces[surf_idx];
-		uint m_cnt = s.visible_cluster_id;
-		for (uint m = gl_LocalInvocationID.x; m < m_cnt; m += 64u) {
-			VisbufClusterRef cref;
-			cref.meshlet_index = s.meshlet_index + m;
-			cref.instance_index = s.instance_index;
-			cref.visible_cluster_id = 0u;
-			cref.material_id = s.material_id;
-			process_cluster(cref, true);
+	if ((params.flags & FLAG_SECOND_LOOK) != 0u) {
+		uint idx = gl_GlobalInvocationID.x;
+		if (idx < min(hw_draw_count.recheck_count, params.max_hw_draws)) {
+			vgeo_look_again(recheck.clusters[idx]);
 		}
 		return;
 	}
 
-	uint slot = gl_GlobalInvocationID.x;
-	if (slot >= params.visible_cluster_count) {
+	vgeo_init_frustum_planes();
+	uint surf_idx = min(gl_WorkGroupID.x, params.surface_count - 1u);
+	VisbufClusterRef s = live_surfaces.surfaces[surf_idx];
+	vgeo_init_surface(s);
+	if (!s_surface_in_view) {
 		return;
 	}
-	process_cluster(visible_clusters.clusters[slot], false);
+	uint m_cnt = s.visible_cluster_id;
+	MeshletInstanceDesc inst = instance_descs.instances[s.instance_index];
+	for (uint m = gl_LocalInvocationID.x; m < m_cnt; m += 64u) {
+		VisbufClusterRef cref;
+		cref.meshlet_index = s.meshlet_index + m;
+		cref.instance_index = s.instance_index;
+		cref.visible_cluster_id = 0u;
+		cref.material_id = s.material_id;
+		MeshletDesc desc = meshlet_descs.meshlets[cref.meshlet_index];
+		if (desc.parent_error < s_min_parent_error) {
+			break;
+		}
+		vgeo_process_cluster(cref, desc, inst);
+	}
 }

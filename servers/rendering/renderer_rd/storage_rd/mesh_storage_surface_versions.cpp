@@ -33,16 +33,20 @@
 
 using namespace RendererRD;
 
+void MeshStorage::_mesh_surface_release_clusters(Mesh::Surface &r_surface) {
+	if (r_surface.visbuf_meshlet_count > 0) {
+		if (VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists()) {
+			pool->unregister_surface(r_surface.visbuf_meshlet_offset, r_surface.visbuf_meshlet_count);
+		}
+		r_surface.visbuf_meshlet_count = 0;
+	}
+	r_surface.visbuf_meshlet_offset = 0;
+}
+
 void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
 
-	if (s.visbuf_meshlet_count > 0) {
-		if (VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists()) {
-			pool->unregister_surface(s.visbuf_meshlet_offset, s.visbuf_meshlet_count);
-		}
-		s.visbuf_meshlet_count = 0;
-	}
-	s.visbuf_meshlet_offset = 0;
+	_mesh_surface_release_clusters(s);
 
 	if (s.vertex_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.vertex_buffer);

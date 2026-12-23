@@ -32,6 +32,7 @@
 
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
+#include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "servers/rendering/rendering_server_types.h"
@@ -54,7 +55,7 @@ struct VisbufResidentVertexGpu {
 
 struct VisbufMeshletDescGpu {
 	float bound_sphere[4];
-	float normal_cone[4];
+	float surface_sphere[4];
 	float lod_bounds[4];
 	float parent_lod_bounds[4];
 	uint32_t vertex_offset;
@@ -70,20 +71,59 @@ struct VisbufMeshletDescGpu {
 static_assert(sizeof(VisbufResidentVertexGpu) == 32, "VisbufResidentVertexGpu must be 32 bytes for std430.");
 static_assert(sizeof(VisbufMeshletDescGpu) == 96, "VisbufMeshletDescGpu must be 96 bytes for std430.");
 
+class VisbufRangeList {
+	struct Range {
+		uint32_t from;
+		uint32_t count;
+	};
+	LocalVector<Range> holes;
+	uint32_t end = 0;
+	uint32_t used = 0;
+
+public:
+	uint32_t take(uint32_t p_count, uint32_t p_limit);
+	void give_back(uint32_t p_from, uint32_t p_count);
+	uint32_t get_end() const { return end; }
+	uint32_t get_used() const { return used; }
+	uint32_t get_hole_count() const { return holes.size(); }
+};
+
 class VisbufGeometryPool {
 	static constexpr uint32_t MAX_MESHLET_VERTS = 64u;
 	static constexpr uint32_t MAX_MESHLET_TRIS = 124u;
 	static constexpr uint32_t MAX_POOL_MESHLETS = 2097152u;
 
-	LocalVector<VisbufResidentVertexGpu> vertices;
-	LocalVector<uint8_t> triangle_bytes;
-	LocalVector<VisbufMeshletDescGpu> meshlets;
-	uint32_t active_meshlets = 0;
+	struct PackedSurface {
+		LocalVector<VisbufResidentVertexGpu> vertices;
+		LocalVector<uint8_t> triangle_bytes;
+		LocalVector<VisbufMeshletDescGpu> meshlets;
 
-	uint32_t uploaded_vertices = 0;
-	uint32_t uploaded_tri_bytes = 0;
-	uint32_t uploaded_meshlets = 0;
-	std::atomic<bool> uploads_dirty = { false };
+		uint64_t get_bytes() const {
+			return uint64_t(vertices.size()) * sizeof(VisbufResidentVertexGpu) + triangle_bytes.size() + uint64_t(meshlets.size()) * sizeof(VisbufMeshletDescGpu);
+		}
+	};
+
+	struct SurfaceRange {
+		uint32_t vertex_offset = 0;
+		uint32_t vertex_count = 0;
+		uint32_t triangle_offset = 0;
+		uint32_t triangle_bytes = 0;
+		uint32_t meshlet_offset = 0;
+		uint32_t meshlet_count = 0;
+	};
+
+	struct PendingUpload {
+		SurfaceRange range;
+		PackedSurface data;
+	};
+
+	VisbufRangeList vertex_ranges;
+	VisbufRangeList triangle_ranges;
+	VisbufRangeList meshlet_ranges;
+	HashMap<uint32_t, SurfaceRange> surface_ranges;
+	LocalVector<PendingUpload> pending_uploads;
+	uint64_t last_drain_usec = 0;
+	uint32_t refused_surfaces = 0;
 
 	uint32_t gpu_vertex_capacity = 0;
 	uint32_t gpu_tri_byte_capacity = 0;
@@ -99,20 +139,22 @@ class VisbufGeometryPool {
 	Mutex async_mutex;
 	LocalVector<AsyncBuildJob *> in_flight_jobs;
 	LocalVector<AsyncBuildJob *> completed_jobs;
+	std::atomic<bool> uploads_dirty = { false };
 	std::atomic<bool> has_completed = { false };
 	std::atomic<bool> shutting_down = { false };
 	std::atomic<uint32_t> next_job_token = { 1u };
 	std::atomic<uint32_t> dag_total_surfaces = { 0u };
-	std::atomic<uint32_t> dag_overflow_surfaces = { 0u };
+	std::atomic<uint32_t> dag_stuck_surfaces = { 0u };
 	std::atomic<uint64_t> dag_total_tris = { 0u };
-	std::atomic<uint64_t> dag_overflow_tris = { 0u };
+	std::atomic<uint64_t> dag_root_tris = { 0u };
 	std::atomic<uint64_t> dag_build_usec = { 0u };
 	std::atomic<uint64_t> dag_full_detail_clusters = { 0u };
 	static Mutex singleton_mutex;
 	static VisbufGeometryPool *singleton;
 
-	void _ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t p_needed, uint32_t p_elem_size, uint32_t &r_uploaded);
-	bool _commit_job_locked(const AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
+	bool _ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t p_needed, uint32_t p_elem_size);
+	bool _commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
+	static void _pack_surface(AsyncBuildJob &p_job);
 	static void _async_build_worker(void *p_userdata);
 
 public:
@@ -129,7 +171,7 @@ public:
 	~VisbufGeometryPool();
 
 	bool enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t &r_pending_token);
-	void drain_completed_builds(const CommitTarget &p_target, uint32_t p_max_commits = 16u);
+	void drain_completed_builds(const CommitTarget &p_target);
 	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count);
 	void flush_uploads();
 	void cleanup();
@@ -137,18 +179,23 @@ public:
 	RID get_vertex_buffer() const { return vertex_buffer; }
 	RID get_triangle_buffer() const { return triangle_buffer; }
 	RID get_meshlet_buffer() const { return meshlet_buffer; }
-	uint32_t get_meshlet_count() const { return meshlets.size(); }
+	uint32_t get_meshlet_count() const { return meshlet_ranges.get_used(); }
+	uint32_t get_surface_count() const { return surface_ranges.size(); }
+	uint32_t get_refused_surface_count() const { return refused_surfaces; }
+	uint32_t get_hole_count() const { return vertex_ranges.get_hole_count(); }
 	uint64_t get_dag_build_usec() const { return dag_build_usec.load(std::memory_order_relaxed); }
 	uint64_t get_dag_full_detail_clusters() const { return dag_full_detail_clusters.load(std::memory_order_relaxed); }
 	uint64_t get_gpu_bytes() const {
 		return uint64_t(gpu_vertex_capacity) * sizeof(VisbufResidentVertexGpu) + gpu_tri_byte_capacity + uint64_t(gpu_meshlet_capacity) * sizeof(VisbufMeshletDescGpu);
 	}
-	const LocalVector<VisbufMeshletDescGpu> &get_meshlets() const { return meshlets; }
-	void get_dag_overflow_stats(uint32_t &r_total_surf, uint32_t &r_over_surf, uint64_t &r_total_tris, uint64_t &r_over_tris) const {
+	uint64_t get_used_bytes() const {
+		return uint64_t(vertex_ranges.get_used()) * sizeof(VisbufResidentVertexGpu) + triangle_ranges.get_used() + uint64_t(meshlet_ranges.get_used()) * sizeof(VisbufMeshletDescGpu);
+	}
+	void get_dag_stats(uint32_t &r_total_surf, uint32_t &r_stuck_surf, uint64_t &r_total_tris, uint64_t &r_root_tris) const {
 		r_total_surf = dag_total_surfaces.load(std::memory_order_relaxed);
-		r_over_surf = dag_overflow_surfaces.load(std::memory_order_relaxed);
+		r_stuck_surf = dag_stuck_surfaces.load(std::memory_order_relaxed);
 		r_total_tris = dag_total_tris.load(std::memory_order_relaxed);
-		r_over_tris = dag_overflow_tris.load(std::memory_order_relaxed);
+		r_root_tris = dag_root_tris.load(std::memory_order_relaxed);
 	}
 };
 

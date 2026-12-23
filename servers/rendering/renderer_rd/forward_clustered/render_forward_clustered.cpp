@@ -3029,9 +3029,6 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			ss_effects->build_unified_hiz(rb, true);
 		}
 	}
-	if (!visbuf_active) {
-		RendererRD::VisbufPass::render_scene_hook(p_render_data, rb);
-	}
 
 	const uint64_t grfc_t_wait0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RD::get_singleton()->buffer_write_tasks_wait();

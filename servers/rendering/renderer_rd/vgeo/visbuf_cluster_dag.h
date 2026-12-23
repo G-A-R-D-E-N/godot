@@ -42,9 +42,10 @@ struct VisbufClusterDagConfig {
 	uint32_t max_verts = 64u;
 	uint32_t max_tris = 124u;
 	uint32_t target_group_size = 4u;
-	uint32_t max_levels = 8u;
-	uint32_t max_dag_clusters = 512u;
+	uint32_t max_levels = 24u;
+	uint32_t min_group_triangles = 8u;
 	float simplify_ratio = 0.5f;
+	bool lock_open_edges = true;
 };
 
 class VisbufClusterDag {
@@ -57,7 +58,6 @@ public:
 		LocalVector<uint32_t> vertices;
 		LocalVector<uint8_t> triangles;
 		float bound_sphere[4] = {};
-		float normal_cone[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 		float lod_bounds[4] = {};
 		float parent_lod_bounds[4] = {};
 		float lod_error = 0.0f;

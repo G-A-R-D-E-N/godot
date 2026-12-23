@@ -36,6 +36,7 @@ TEST_FORCE_LINK(test_visbuf_cluster_dag)
 
 #include "core/templates/hash_map.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 
 #include <cmath>
 #include <cstring>
@@ -43,6 +44,7 @@ TEST_FORCE_LINK(test_visbuf_cluster_dag)
 namespace TestVisbufClusterDag {
 
 using RendererRD::VisbufClusterDag;
+using RendererRD::VisbufRangeList;
 using RendererRD::VisbufResidentVertexGpu;
 
 static void _build_uv_sphere(uint32_t p_rings, uint32_t p_sectors, float p_radius,
@@ -226,6 +228,104 @@ TEST_CASE("[VisbufClusterDag] Multi-level DAG monotonicity, shared group bounds,
 		}
 	}
 	CHECK(far_active < near_active);
+}
+
+TEST_CASE("[VisbufClusterDag] A large surface still gets coarse levels") {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	_build_uv_sphere(200u, 300u, 5.0f, verts, indices);
+
+	VisbufClusterDag::Result dag;
+	CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag));
+	CHECK(dag.lod0_count > 512u);
+	uint32_t root_triangles = 0;
+	for (const VisbufClusterDag::Cluster &c : dag.clusters) {
+		if (c.parent_error >= VisbufClusterDag::ROOT_PARENT_ERROR) {
+			root_triangles += c.triangles.size() / 3u;
+		}
+	}
+	CHECK(root_triangles * 50u < indices.size() / 3u);
+}
+
+TEST_CASE("[VisbufClusterDag] Free ranges are joined and used again") {
+	VisbufRangeList ranges;
+	const uint32_t a = ranges.take(100u, 1000u);
+	const uint32_t b = ranges.take(50u, 1000u);
+	const uint32_t c = ranges.take(30u, 1000u);
+	const uint32_t d = ranges.take(20u, 1000u);
+	CHECK(a == 0u);
+	CHECK(b == 100u);
+	CHECK(c == 150u);
+	CHECK(d == 180u);
+	CHECK(ranges.get_end() == 200u);
+
+	ranges.give_back(a, 100u);
+	ranges.give_back(c, 30u);
+	CHECK(ranges.get_hole_count() == 2u);
+	CHECK(ranges.take(25u, 1000u) == c);
+	ranges.give_back(c, 25u);
+	CHECK(ranges.get_hole_count() == 2u);
+	ranges.give_back(b, 50u);
+	CHECK(ranges.get_hole_count() == 1u);
+	CHECK(ranges.get_used() == 20u);
+	CHECK(ranges.take(180u, 1000u) == 0u);
+	CHECK(ranges.get_hole_count() == 0u);
+	CHECK(ranges.take(801u, 1000u) == UINT32_MAX);
+	CHECK(ranges.get_end() == 200u);
+
+	ranges.give_back(d, 20u);
+	CHECK(ranges.get_end() == 180u);
+	ranges.give_back(0u, 180u);
+	CHECK(ranges.get_end() == 0u);
+	CHECK(ranges.get_used() == 0u);
+	CHECK(ranges.get_hole_count() == 0u);
+}
+
+TEST_CASE("[VisbufClusterDag] Many mixed takes and returns never overlap") {
+	VisbufRangeList ranges;
+	LocalVector<uint8_t> taken;
+	taken.resize_initialized(20000u);
+	struct Held {
+		uint32_t from;
+		uint32_t count;
+	};
+	LocalVector<Held> held;
+	uint32_t seed = 12345u;
+	uint32_t overlaps = 0u;
+	uint32_t expected_used = 0u;
+	for (uint32_t step = 0; step < 20000u; step++) {
+		seed = seed * 1664525u + 1013904223u;
+		const uint32_t pick = seed >> 8u;
+		if (held.size() < 200u && ((pick & 1u) != 0u || held.is_empty())) {
+			const uint32_t count = 1u + (pick >> 1u) % 90u;
+			const uint32_t from = ranges.take(count, taken.size());
+			if (from == UINT32_MAX) {
+				continue;
+			}
+			for (uint32_t i = from; i < from + count; i++) {
+				overlaps += taken[i];
+				taken[i] = 1u;
+			}
+			held.push_back({ from, count });
+			expected_used += count;
+		} else {
+			const uint32_t index = (pick >> 1u) % held.size();
+			const Held h = held[index];
+			for (uint32_t i = h.from; i < h.from + h.count; i++) {
+				taken[i] = 0u;
+			}
+			ranges.give_back(h.from, h.count);
+			held.remove_at_unordered(index);
+			expected_used -= h.count;
+		}
+	}
+	CHECK(overlaps == 0u);
+	CHECK(ranges.get_used() == expected_used);
+	for (const Held &h : held) {
+		ranges.give_back(h.from, h.count);
+	}
+	CHECK(ranges.get_end() == 0u);
+	CHECK(ranges.get_hole_count() == 0u);
 }
 
 } // namespace TestVisbufClusterDag

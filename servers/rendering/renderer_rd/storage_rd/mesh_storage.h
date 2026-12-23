@@ -301,6 +301,7 @@ private:
 	};
 	void _mesh_instance_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, MeshInstance::Surface *mis, const SurfaceVersionKey &p_key, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format);
 	void _mesh_surface_clear(Mesh *p_mesh, int p_surface);
+	static void _mesh_surface_release_clusters(Mesh::Surface &r_surface);
 
 	void _mesh_instance_clear(MeshInstance *mi);
 	void _mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint32_t p_surface);

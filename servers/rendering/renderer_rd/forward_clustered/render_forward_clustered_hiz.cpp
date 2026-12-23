@@ -115,9 +115,6 @@ bool RenderForwardClustered::_should_build_unified_hiz(RenderDataRD *p_render_da
 	if (_compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH)) {
 		return true;
 	}
-	if (RendererRD::VisbufPass::is_live_hiz_enabled() && RendererRD::VisbufPass::has_live_submissions()) {
-		return true;
-	}
 	return GLOBAL_GET_CACHED(bool, "rendering/occlusion_culling/unified_hiz_for_indirect_draws") && _has_indirect_opaque_surfaces(p_depth_pass_mode, false);
 }
 

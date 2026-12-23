@@ -67,8 +67,7 @@ struct SimplifyGroupContext {
 };
 
 static void _compute_cluster_bounds(const VisbufResidentVertexGpu *p_vertices, uint32_t p_vertex_count,
-		const LocalVector<uint32_t> &p_local_verts, const LocalVector<uint8_t> &p_local_tris,
-		float r_sphere[4], float r_cone[4]) {
+		const LocalVector<uint32_t> &p_local_verts, const LocalVector<uint8_t> &p_local_tris, float r_sphere[4]) {
 	LocalVector<uint32_t> global_tris;
 	global_tris.resize(p_local_tris.size());
 	for (uint32_t i = 0; i < p_local_tris.size(); i++) {
@@ -81,17 +80,6 @@ static void _compute_cluster_bounds(const VisbufResidentVertexGpu *p_vertices, u
 	r_sphere[1] = b.center[1];
 	r_sphere[2] = b.center[2];
 	r_sphere[3] = MAX(b.radius, 0.01f);
-	if (b.cone_cutoff < 0.999f) {
-		r_cone[0] = b.cone_axis[0];
-		r_cone[1] = b.cone_axis[1];
-		r_cone[2] = b.cone_axis[2];
-		r_cone[3] = b.cone_cutoff;
-	} else {
-		r_cone[0] = 0.0f;
-		r_cone[1] = 0.0f;
-		r_cone[2] = 0.0f;
-		r_cone[3] = 1.0f;
-	}
 }
 
 static constexpr uint32_t ATTRIBUTE_COUNT = 9u;
@@ -127,7 +115,7 @@ static uint32_t _slice_meshlets(const MeshView &p_mesh, const uint32_t *p_indice
 		c.triangles.resize(ml.triangle_count * 3u);
 		memcpy(c.triangles.ptr(), mlet_tris.ptr() + ml.triangle_offset, ml.triangle_count * 3u);
 
-		_compute_cluster_bounds(p_mesh.vertices, p_mesh.vertex_count, c.vertices, c.triangles, c.bound_sphere, c.normal_cone);
+		_compute_cluster_bounds(p_mesh.vertices, p_mesh.vertex_count, c.vertices, c.triangles, c.bound_sphere);
 		if (p_params.shared_lod_bounds) {
 			memcpy(c.lod_bounds, p_params.shared_lod_bounds, 4u * sizeof(float));
 		} else {
@@ -147,17 +135,18 @@ static uint32_t _slice_meshlets(const MeshView &p_mesh, const uint32_t *p_indice
 
 static void _build_level_boundary_locks(const LocalVector<VisbufClusterDag::Cluster> &p_all_clusters,
 		const LocalVector<uint32_t> &p_level_indices, const LocalVector<unsigned int> &p_part_ids,
-		uint32_t p_vertex_count, LocalVector<uint8_t> &r_vertex_lock) {
+		const LocalVector<unsigned int> &p_same_position, LocalVector<uint8_t> &r_vertex_lock) {
+	const uint32_t vertex_count = p_same_position.size();
 	LocalVector<uint32_t> owner;
-	owner.resize(p_vertex_count);
-	for (uint32_t v = 0; v < p_vertex_count; v++) {
+	owner.resize(vertex_count);
+	for (uint32_t v = 0; v < vertex_count; v++) {
 		owner[v] = UINT32_MAX;
 	}
 	for (uint32_t li = 0; li < p_level_indices.size(); li++) {
 		const VisbufClusterDag::Cluster &c = p_all_clusters[p_level_indices[li]];
 		const uint32_t gid = p_part_ids[li];
 		for (uint32_t vi = 0; vi < c.vertices.size(); vi++) {
-			const uint32_t gv = c.vertices[vi];
+			const uint32_t gv = p_same_position[c.vertices[vi]];
 			if (owner[gv] == UINT32_MAX) {
 				owner[gv] = gid;
 			} else if (owner[gv] != gid) {
@@ -165,9 +154,9 @@ static void _build_level_boundary_locks(const LocalVector<VisbufClusterDag::Clus
 			}
 		}
 	}
-	r_vertex_lock.resize(p_vertex_count);
-	for (uint32_t v = 0; v < p_vertex_count; v++) {
-		r_vertex_lock[v] = (owner[v] == BOUNDARY_SENTINEL) ? 1u : 0u;
+	r_vertex_lock.resize(vertex_count);
+	for (uint32_t v = 0; v < vertex_count; v++) {
+		r_vertex_lock[v] = (owner[p_same_position[v]] == BOUNDARY_SENTINEL) ? uint8_t(meshopt_SimplifyVertex_Lock) : 0u;
 	}
 }
 
@@ -208,7 +197,7 @@ static float _world_size_per_uv(const LocalVector<VisbufResidentVertexGpu> &p_ve
 	return (uv_area > 1e-12 && world_area > 1e-12) ? float(Math::sqrt(world_area / uv_area)) : 0.0f;
 }
 
-static void _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &p_ctx,
+static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &p_ctx,
 		const LocalVector<uint32_t> &p_members,
 		LocalVector<VisbufClusterDag::Cluster> &r_all_clusters,
 		LocalVector<uint32_t> &r_next_level_indices) {
@@ -238,8 +227,8 @@ static void _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 			}
 		}
 	}
-	if (group_local_indices.size() < 6u || local_verts.size() < 3u) {
-		return;
+	if (group_local_indices.size() <= p_ctx.config->min_group_triangles * 3u || local_verts.size() < 3u) {
+		return false;
 	}
 
 	const uint32_t target_tris = MAX(1u, uint32_t(float(group_local_indices.size() / 3u) * p_ctx.config->simplify_ratio));
@@ -279,14 +268,21 @@ static void _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 		}
 	}
 
-	const size_t out_indices = meshopt_simplifyWithAttributes(
-			simplified_local.ptr(), group_local_indices.ptr(), group_local_indices.size(),
-			&local_verts[0].px, local_verts.size(), VERTEX_STRIDE,
-			local_attributes.ptr(), sizeof(float) * ATTRIBUTE_COUNT, attr_weights, ATTRIBUTE_COUNT,
-			local_lock.ptr(), target_indices, 1e6f, meshopt_SimplifyLockBorder, &rel_error);
-
-	if (out_indices < 3u || out_indices >= (group_local_indices.size() * 85u) / 100u) {
-		return;
+	const size_t enough_indices = (group_local_indices.size() * 85u) / 100u;
+	const unsigned int edge_options = p_ctx.config->lock_open_edges ? meshopt_SimplifyLockBorder : 0;
+	size_t out_indices = 0;
+	for (const unsigned int seam_options : { 0u, unsigned(meshopt_SimplifyPermissive) }) {
+		out_indices = meshopt_simplifyWithAttributes(
+				simplified_local.ptr(), group_local_indices.ptr(), group_local_indices.size(),
+				&local_verts[0].px, local_verts.size(), VERTEX_STRIDE,
+				local_attributes.ptr(), sizeof(float) * ATTRIBUTE_COUNT, attr_weights, ATTRIBUTE_COUNT,
+				local_lock.ptr(), target_indices, 1e6f, edge_options | seam_options, &rel_error);
+		if (out_indices < enough_indices) {
+			break;
+		}
+	}
+	if (out_indices < 3u || out_indices >= enough_indices) {
+		return false;
 	}
 
 	const float world_err = rel_error * local_scale;
@@ -308,7 +304,7 @@ static void _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 	const uint32_t parent_count = _slice_meshlets(
 			local_mesh, simplified_local.ptr(), uint32_t(out_indices), slice_params, r_all_clusters);
 	if (parent_count == 0u) {
-		return;
+		return false;
 	}
 	for (uint32_t pi = 0; pi < parent_count; pi++) {
 		VisbufClusterDag::Cluster &parent = r_all_clusters[parent_start + pi];
@@ -326,6 +322,7 @@ static void _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 	for (uint32_t pi = 0; pi < parent_count; pi++) {
 		r_next_level_indices.push_back(parent_start + pi);
 	}
+	return true;
 }
 
 } // namespace
@@ -365,54 +362,63 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 		current_level[i] = i;
 	}
 
+	LocalVector<unsigned int> same_position;
+	same_position.resize(p_vertex_count);
+	meshopt_generatePositionRemap(same_position.ptr(), &p_vertices[0].px, p_vertex_count, VERTEX_STRIDE);
+
 	uint32_t next_group_id = 1u;
-	if (lod0_count <= cfg.max_dag_clusters) {
-		for (uint32_t level = 0; level + 1u < cfg.max_levels && current_level.size() > 2u; level++) {
-			LocalVector<uint32_t> flat_indices;
-			LocalVector<unsigned int> cluster_counts;
-			cluster_counts.resize(current_level.size());
-			for (uint32_t li = 0; li < current_level.size(); li++) {
-				const Cluster &c = r_result.clusters[current_level[li]];
-				cluster_counts[li] = c.triangles.size();
-				const uint32_t base = flat_indices.size();
-				flat_indices.resize(base + c.triangles.size());
-				for (uint32_t ti = 0; ti < c.triangles.size(); ti++) {
-					flat_indices[base + ti] = c.vertices[c.triangles[ti]];
-				}
+	for (uint32_t level = 0; level + 1u < cfg.max_levels; level++) {
+		LocalVector<uint32_t> flat_indices;
+		LocalVector<unsigned int> cluster_counts;
+		cluster_counts.resize(current_level.size());
+		for (uint32_t li = 0; li < current_level.size(); li++) {
+			const Cluster &c = r_result.clusters[current_level[li]];
+			cluster_counts[li] = c.triangles.size();
+			const uint32_t base = flat_indices.size();
+			flat_indices.resize(base + c.triangles.size());
+			for (uint32_t ti = 0; ti < c.triangles.size(); ti++) {
+				flat_indices[base + ti] = c.vertices[c.triangles[ti]];
 			}
-
-			LocalVector<unsigned int> part_ids;
-			part_ids.resize(current_level.size());
-			const size_t part_count = meshopt_partitionClusters(
-					part_ids.ptr(), flat_indices.ptr(), flat_indices.size(),
-					cluster_counts.ptr(), current_level.size(),
-					&p_vertices[0].px, p_vertex_count, VERTEX_STRIDE,
-					MAX(cfg.target_group_size, 2u));
-
-			LocalVector<uint8_t> vertex_lock;
-			_build_level_boundary_locks(r_result.clusters, current_level, part_ids, p_vertex_count, vertex_lock);
-
-			LocalVector<LocalVector<uint32_t>> groups;
-			groups.resize(part_count);
-			for (uint32_t li = 0; li < current_level.size(); li++) {
-				groups[part_ids[li]].push_back(current_level[li]);
-			}
-
-			LocalVector<uint32_t> next_level;
-			for (size_t g = 0; g < part_count; g++) {
-				if (groups[g].is_empty()) {
-					continue;
-				}
-				const SimplifyGroupContext ctx = { &vertex_lock, &cfg, level + 1u, next_group_id++ };
-				_simplify_group(full_mesh, ctx, groups[g], r_result.clusters, next_level);
-			}
-
-			if (next_level.is_empty()) {
-				break;
-			}
-			current_level = std::move(next_level);
-			r_result.level_count = level + 2u;
 		}
+
+		LocalVector<unsigned int> part_ids;
+		part_ids.resize(current_level.size());
+		const size_t part_count = meshopt_partitionClusters(
+				part_ids.ptr(), flat_indices.ptr(), flat_indices.size(),
+				cluster_counts.ptr(), current_level.size(),
+				&p_vertices[0].px, p_vertex_count, VERTEX_STRIDE,
+				MAX(cfg.target_group_size, 2u));
+
+		LocalVector<uint8_t> vertex_lock;
+		_build_level_boundary_locks(r_result.clusters, current_level, part_ids, same_position, vertex_lock);
+
+		LocalVector<LocalVector<uint32_t>> groups;
+		groups.resize(part_count);
+		for (uint32_t li = 0; li < current_level.size(); li++) {
+			groups[part_ids[li]].push_back(current_level[li]);
+		}
+
+		LocalVector<uint32_t> next_level;
+		bool any_simplified = false;
+		for (size_t g = 0; g < part_count; g++) {
+			if (groups[g].is_empty()) {
+				continue;
+			}
+			const SimplifyGroupContext ctx = { &vertex_lock, &cfg, level + 1u, next_group_id++ };
+			if (_simplify_group(full_mesh, ctx, groups[g], r_result.clusters, next_level)) {
+				any_simplified = true;
+			} else {
+				for (uint32_t stuck : groups[g]) {
+					next_level.push_back(stuck);
+				}
+			}
+		}
+
+		if (!any_simplified) {
+			break;
+		}
+		current_level = std::move(next_level);
+		r_result.level_count = level + 2u;
 	}
 
 	uint32_t roots = 0u;

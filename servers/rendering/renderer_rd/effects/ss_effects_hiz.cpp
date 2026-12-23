@@ -293,7 +293,7 @@ void SSEffects::_ensure_unified_half_normal_roughness(Ref<RenderSceneBuffersRD> 
 	}
 }
 
-bool SSEffects::build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_force_rebuild) {
+bool SSEffects::build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bool p_force_rebuild, bool p_depth_is_finished) {
 	if (!is_unified_hiz_enabled() || p_render_buffers.is_null() || !p_render_buffers->has_depth_texture()) {
 		return false;
 	}
@@ -365,6 +365,7 @@ bool SSEffects::build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bo
 	RD::get_singleton()->draw_command_end_label();
 
 	p_render_buffers->set_hiz_metadata(size, mipmaps, view_count, true);
+	wanted.valid = p_depth_is_finished;
 	if (wanted.frame != UINT64_MAX) {
 		s_unified_hiz_cache = wanted;
 	}

@@ -7,7 +7,7 @@
 
 struct MeshletDesc {
 	vec4 bound_sphere;
-	vec4 normal_cone;
+	vec4 surface_sphere;
 	vec4 lod_bounds;
 	vec4 parent_lod_bounds;
 	uint vertex_offset;
