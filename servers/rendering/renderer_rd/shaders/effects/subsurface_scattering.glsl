@@ -132,7 +132,7 @@ vec3 sss_sanitize_rgb(vec3 p_v) {
 	return mix(clamp(p_v, vec3(0.0), vec3(65000.0)), vec3(0.0), bad);
 }
 
-void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 inv_two_sigma2, float growth, float log_growth, int taps, float jitter, vec2 gather_shift) {
+void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 px_step, vec3 inv_two_sigma2_log2e, float growth, float log_growth, int taps, float jitter, vec2 gather_shift) {
 	float x = RADIUS_START_PX * exp(log_growth * jitter);
 	for (int i = 0; i < taps; i++, x *= growth) {
 		vec2 at = uv + x * px_step;
@@ -146,7 +146,7 @@ void do_filter_radius(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 
 		if (any(isnan(color.rgb)) || any(isinf(color.rgb))) {
 			continue;
 		}
-		vec3 w = exp(-x * x * inv_two_sigma2) * (x * log_growth);
+		vec3 w = exp2(-x * x * inv_two_sigma2_log2e) * (x * log_growth);
 		color_accum += color.rgb * w;
 		divisor += w;
 	}
@@ -185,18 +185,16 @@ void main() {
 		return;
 	}
 
-	vec2 inv_screen_size = 1.0 / vec2(params.screen_size);
-	vec2 uv = (vec2(ssC) + 0.5) * inv_screen_size;
-
-	// Fetch color of current pixel:
-	vec4 base_color = texture(source_image, uv);
+	vec4 base_color = texelFetch(source_image, ssC, 0);
 	base_color.rgb = sss_sanitize_rgb(base_color.rgb);
 	float strength = abs(base_color.a);
 
 	if (strength > 0.0) {
+		vec2 inv_screen_size = 1.0 / vec2(params.screen_size);
+		vec2 uv = (vec2(ssC) + 0.5) * inv_screen_size;
 		vec2 dir = params.vertical ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
 
-		float depth = texture(source_depth, uv).r * 2.0 - 1.0;
+		float depth = texelFetch(source_depth, ssC, 0).r * 2.0 - 1.0;
 		float depth_scale;
 
 		if (params.orthogonal) {
@@ -210,7 +208,7 @@ void main() {
 
 		float scale = mix(params.scale, depth_scale, params.depth_scale);
 
-		vec3 radius = texture(source_radius, uv).rgb;
+		vec3 radius = textureLod(source_radius, uv, 0.0).rgb;
 		float radius_max = max(radius.r, max(radius.g, radius.b));
 		if (radius_max > 0.0) {
 			float unit_uv = (params.vertical ? params.unit_uv_y : params.unit_uv_x) / (params.orthogonal ? 1.0 : depth);
@@ -227,11 +225,11 @@ void main() {
 				vec2 noise_pos = (params.vertical ? vec2(ssC.yx) + 17.0 : vec2(ssC)) + 5.588238 * float(params.frame);
 				float jitter = interleaved_gradient_noise(noise_pos);
 				vec3 sigma_px = max(radius * px_per_unit, vec3(1e-5));
-				vec3 inv_two_sigma2 = 0.5 / (sigma_px * sigma_px);
+				vec3 inv_two_sigma2_log2e = (0.5 * 1.44269504) / (sigma_px * sigma_px);
 				vec3 radius_divisor = vec3(1.0);
 				vec3 radius_color = base_color.rgb;
-				do_filter_radius(radius_color, radius_divisor, uv, px_step, inv_two_sigma2, growth, log_growth, taps, jitter, gather_shift);
-				do_filter_radius(radius_color, radius_divisor, uv, -px_step, inv_two_sigma2, growth, log_growth, taps, fract(jitter + 0.5), gather_shift);
+				do_filter_radius(radius_color, radius_divisor, uv, px_step, inv_two_sigma2_log2e, growth, log_growth, taps, jitter, gather_shift);
+				do_filter_radius(radius_color, radius_divisor, uv, -px_step, inv_two_sigma2_log2e, growth, log_growth, taps, fract(jitter + 0.5), gather_shift);
 				base_color.rgb = sss_sanitize_rgb(mix(base_color.rgb, radius_color / radius_divisor, strength));
 			}
 			imageStore(dest_image, ssC, base_color);

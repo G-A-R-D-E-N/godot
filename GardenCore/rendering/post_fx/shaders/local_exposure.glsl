@@ -70,13 +70,13 @@ void main() {
 	for (int j = 0; j < 4; j++) {
 		int corner_y = origin.y + 2 * j + 1;
 		if (corner_y > params.source_size.y) {
-			continue;
+			break;
 		}
 		float uv_y = float(corner_y) * pixel.y;
 		for (int i = 0; i < 4; i++) {
 			int corner_x = origin.x + 2 * i + 1;
 			if (corner_x > params.source_size.x) {
-				continue;
+				break;
 			}
 			vec3 rgb = textureLod(source_color, vec2(float(corner_x) * pixel.x, uv_y), 0.0).rgb;
 			float y = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
@@ -119,7 +119,7 @@ void main() {
 			}
 			float l = texelFetch(source_log, ivec2(x, y), 0).r;
 			float p = clamp((l - LOG_MIN) * inv_log_span - 0.5, 0.0, float(GRID_DEPTH - 1));
-			int low = int(floor(p));
+			int low = int(p);
 			int high = min(low + 1, GRID_DEPTH - 1);
 			float f = p - float(low);
 			float wf = w * f;
@@ -142,12 +142,17 @@ void main() {
 		return;
 	}
 	float sigma = max(params.sigma, 0.05);
-	float neg_inv_two_sigma_sq = -0.5 / (sigma * sigma);
+	float e1 = exp(-0.5 / (sigma * sigma));
+	float e2 = e1 * e1;
+	float w2 = e2 * e2;
+	float w3 = w2 * w2 * e1;
+	float w4 = w2 * w2;
+	w4 *= w4;
+	float weights[BLUR_RADIUS] = float[BLUR_RADIUS](e1, w2, w3, w4);
 	vec2 total = texelFetch(source_grid, cell, 0).rg;
-	float norm = 1.0;
+	float norm = 1.0 + 2.0 * (e1 + w2 + w3 + w4);
 	for (int i = 1; i <= BLUR_RADIUS; i++) {
-		float w = exp(float(i * i) * neg_inv_two_sigma_sq);
-		norm += 2.0 * w;
+		float w = weights[i - 1];
 		ivec3 step_v = params.axis * i;
 		ivec3 at_neg = cell - step_v;
 		if (all(greaterThanEqual(at_neg, ivec3(0))) && all(lessThan(at_neg, size))) {

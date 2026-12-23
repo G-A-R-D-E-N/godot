@@ -108,7 +108,8 @@ void main() {
 
 #ifdef MODE_GLOW
 	vec3 tonemap_col = vec3(0.0);
-	if (bool(params.flags & FLAG_GLOW_FIRST_PASS)) {
+	bool is_first_pass = bool(params.flags & FLAG_GLOW_FIRST_PASS);
+	if (is_first_pass) {
 		// Tonemap initial samples to reduce weight of fireflies: https://graphicrants.blogspot.com/2013/12/tone-mapping.html
 		float exposure_gain = params.glow_exposure;
 #ifdef GLOW_USE_AUTO_EXPOSURE
@@ -127,7 +128,6 @@ void main() {
 	}
 	const float kernel[5] = { 0.2026, 0.1790, 0.1240, 0.0672, 0.0285 };
 #else
-	// Simpler blur uses SIGMA2 for the gaussian kernel for a stronger effect.
 	const float kernel[4] = { 0.214607, 0.189879, 0.131514, 0.071303 };
 #endif
 	local_cache[dest_index] = taps[0];
@@ -137,25 +137,24 @@ void main() {
 	memoryBarrierShared();
 	barrier();
 
-	// Horizontal pass. Needs to copy into 8x16 chunk of local memory so vertical pass has full resolution
 	uint read_index = gl_LocalInvocationID.x + gl_LocalInvocationID.y * 32 + 4;
-	vec4 color_top = local_cache[read_index] * kernel[0];
-	color_top += (local_cache[read_index + 1] + local_cache[read_index - 1]) * kernel[1];
-	color_top += (local_cache[read_index + 2] + local_cache[read_index - 2]) * kernel[2];
-	color_top += (local_cache[read_index + 3] + local_cache[read_index - 3]) * kernel[3];
+	vec4 color_top = local_cache[read_index] * kernel[0] +
+			(local_cache[read_index + 1] + local_cache[read_index - 1]) * kernel[1] +
+			(local_cache[read_index + 2] + local_cache[read_index - 2]) * kernel[2] +
+			(local_cache[read_index + 3] + local_cache[read_index - 3]) * kernel[3];
 #ifdef MODE_GLOW
 	color_top += (local_cache[read_index + 4] + local_cache[read_index - 4]) * kernel[4];
 #endif // MODE_GLOW
 
-	vec4 color_bottom = local_cache[read_index + 16] * kernel[0];
-	color_bottom += (local_cache[read_index + 17] + local_cache[read_index + 15]) * kernel[1];
-	color_bottom += (local_cache[read_index + 18] + local_cache[read_index + 14]) * kernel[2];
-	color_bottom += (local_cache[read_index + 19] + local_cache[read_index + 13]) * kernel[3];
+	uint read_bottom = read_index + 16;
+	vec4 color_bottom = local_cache[read_bottom] * kernel[0] +
+			(local_cache[read_bottom + 1] + local_cache[read_bottom - 1]) * kernel[1] +
+			(local_cache[read_bottom + 2] + local_cache[read_bottom - 2]) * kernel[2] +
+			(local_cache[read_bottom + 3] + local_cache[read_bottom - 3]) * kernel[3];
 #ifdef MODE_GLOW
-	color_bottom += (local_cache[read_index + 20] + local_cache[read_index + 12]) * kernel[4];
+	color_bottom += (local_cache[read_bottom + 4] + local_cache[read_bottom - 4]) * kernel[4];
 #endif // MODE_GLOW
 
-	// rotate samples to take advantage of cache coherency
 	uint write_index = gl_LocalInvocationID.y * 2 + gl_LocalInvocationID.x * 16;
 
 	temp_cache[write_index] = color_top;
@@ -164,35 +163,27 @@ void main() {
 	memoryBarrierShared();
 	barrier();
 
-	// If destination outside of texture, can stop doing work now
 	if (any(greaterThanEqual(pos, params.section.zw))) {
 		return;
 	}
 
-	// Vertical pass
 	uint index = gl_LocalInvocationID.y + gl_LocalInvocationID.x * 16 + 4;
-	vec4 color = temp_cache[index] * kernel[0];
-	color += (temp_cache[index + 1] + temp_cache[index - 1]) * kernel[1];
-	color += (temp_cache[index + 2] + temp_cache[index - 2]) * kernel[2];
-	color += (temp_cache[index + 3] + temp_cache[index - 3]) * kernel[3];
+	vec4 color = temp_cache[index] * kernel[0] +
+			(temp_cache[index + 1] + temp_cache[index - 1]) * kernel[1] +
+			(temp_cache[index + 2] + temp_cache[index - 2]) * kernel[2] +
+			(temp_cache[index + 3] + temp_cache[index - 3]) * kernel[3];
 #ifdef MODE_GLOW
 	color += (temp_cache[index + 4] + temp_cache[index - 4]) * kernel[4];
-#endif // MODE_GLOW
 
-#ifdef MODE_GLOW
-	if (bool(params.flags & FLAG_GLOW_FIRST_PASS)) {
-		// Undo tonemap to restore range: https://graphicrants.blogspot.com/2013/12/tone-mapping.html
+	if (is_first_pass) {
 		color.rgb = max(color.rgb, vec3(0.0));
 		color *= 1.0 / max(1.0 - dot(color.rgb, tonemap_col), 1e-5);
-	}
-
-	color *= params.glow_strength;
-
-	if (bool(params.flags & FLAG_GLOW_FIRST_PASS)) {
+		color *= params.glow_strength;
 		float max_value = max(color.r, max(color.g, color.b));
 		float feedback = max(smoothstep(params.glow_hdr_threshold, params.glow_hdr_threshold + max(params.glow_hdr_scale, 1e-5), max_value), params.glow_bloom);
-
 		color = min(max(color * feedback, vec4(0.0)), vec4(params.glow_luminance_cap));
+	} else {
+		color *= params.glow_strength;
 	}
 #endif // MODE_GLOW
 	imageStore(dest_buffer, pos + params.target, color);

@@ -951,33 +951,28 @@ vec3 screen_space_dither(vec2 frag_coord, float bit_alignment_diviser) {
 	return (dither.rgb - 0.5) * (1.0 / bit_alignment_diviser);
 }
 
-float local_exposure_gain(vec3 p_exposed, vec2 p_uv, float p_exposure) {
-	float scale = max(p_exposure, 1e-20);
-	float luminance = dot(p_exposed, vec3(0.2126, 0.7152, 0.0722)) / scale;
+float local_exposure_gain(vec3 p_unexposed, vec2 p_uv, float p_exposure) {
+	float luminance = dot(p_unexposed, vec3(0.2126, 0.7152, 0.0722));
 	float own = log2(luminance > LOCAL_LUMINANCE_FLOOR ? min(luminance, LOCAL_LUMINANCE_CEILING) : LOCAL_LUMINANCE_FLOOR);
 	float base;
 	if (local_exposure.method == 0u) {
 		vec2 cell = textureLod(source_local_grid, vec3(p_uv, (own - LOCAL_LOG_MIN) * (1.0 / (LOCAL_LOG_MAX - LOCAL_LOG_MIN))), 0.0).rg;
 		base = cell.g > 1e-4 ? cell.r / cell.g : own;
-		if (local_exposure.wide_blend > 0.0) {
-			float wide = textureLod(source_local_wide, p_uv, 0.0).r;
-			base = mix(base, wide, local_exposure.wide_blend);
+		if (local_exposure.wide_blend != 0.0) {
+			base = mix(base, textureLod(source_local_wide, p_uv, 0.0).r, local_exposure.wide_blend);
 		}
 	} else {
 		float wide = textureLod(source_local_wide, p_uv, 0.0).r;
 		float er = max(local_exposure.edge_range, 1e-4);
-		float edge = smoothstep(er, 2.0 * er, abs(own - wide));
-		base = mix(wide, own, edge);
+		base = mix(wide, own, smoothstep(er, 2.0 * er, abs(own - wide)));
 	}
-	float log_scale = log2(scale);
-	float pivot = local_exposure.pivot_log;
+	float stops;
 	if (local_exposure.pivot_source == 1u) {
 		float median = textureLod(source_local_median, vec2(0.5), 0.0).r;
-		if (median >= LOCAL_LOG_MIN && median < LOCAL_LOG_MAX) {
-			pivot = median + log_scale + local_exposure.pivot_offset;
-		}
+		stops = (median >= LOCAL_LOG_MIN && median < LOCAL_LOG_MAX) ? (base - median - local_exposure.pivot_offset) : (base + log2(max(p_exposure, 1e-20)) - local_exposure.pivot_log);
+	} else {
+		stops = base + log2(max(p_exposure, 1e-20)) - local_exposure.pivot_log;
 	}
-	float stops = base + log_scale - pivot;
 	float shift = 0.0;
 	if (stops < 0.0) {
 		if (local_exposure.max_lift > 0.0) {
@@ -1007,12 +1002,12 @@ void main() {
 		exposure *= 1.0 / ((isnan(exposure_denom) || isinf(exposure_denom)) ? 1.0 : max(exposure_denom, 1e-6));
 	}
 
-	color.rgb *= exposure;
-
 	float local_gain = 1.0;
 	if (bool(params.flags & FLAG_USE_LOCAL_EXPOSURE)) {
 		local_gain = local_exposure_gain(color.rgb, uv_interp, exposure);
 	}
+
+	color.rgb *= exposure;
 
 	// Single-pass FXAA and pre-tonemap glow.
 	if (bool(params.flags & FLAG_USE_FXAA)) {

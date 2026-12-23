@@ -96,7 +96,7 @@ void main() {
 				p = (log2(y) - MIN_LOG2) * (1.0 / BIN_WIDTH) - 0.5;
 			}
 			p = clamp(p, 0.0, float(BINS - 1));
-			uint bin = min(uint(floor(p)), uint(BINS - 1));
+			uint bin = uint(p);
 			uint upper = uint(floor((p - float(bin)) * float(TENT_STEPS) + 0.5));
 			if (upper < TENT_STEPS) {
 				atomicAdd(local_bins[bin], weight * (TENT_STEPS - upper));

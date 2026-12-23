@@ -42,8 +42,10 @@ void get_sample(float depth, vec3 normal, float roughness, ivec2 pixel_pos, ivec
 	}
 
 	const vec3 rec709_luminance_weights = vec3(0.2126, 0.7152, 0.0722);
-	color.rgb *= inv_exposure / max(1.0 - dot(color.rgb, rec709_luminance_weights), 1e-4);
-	color.rgb = clamp(color.rgb, vec3(0.0), vec3(65000.0));
+	if (any(notEqual(color.rgb, vec3(0.0)))) {
+		color.rgb *= inv_exposure / max(1.0 - dot(color.rgb, rec709_luminance_weights), 1e-4);
+		color.rgb = clamp(color.rgb, vec3(0.0), vec3(65000.0));
+	}
 	color.a = clamp(color.a, 0.0, 1.0);
 
 	const float DEPTH_FACTOR = 2048.0;
@@ -64,6 +66,10 @@ void main() {
 	}
 
 	float depth = texelFetch(source_depth, pixel_pos, 0).x;
+	if (depth <= 0.0) {
+		imageStore(output_color, pixel_pos, vec4(0.0));
+		return;
+	}
 	vec4 normal_roughness = texelFetch(source_normal_roughness, pixel_pos, 0);
 	vec3 normal_raw = normal_roughness.xyz * 2.0 - 1.0;
 	float normal_len2 = dot(normal_raw, normal_raw);

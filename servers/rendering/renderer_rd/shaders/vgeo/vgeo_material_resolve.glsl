@@ -285,10 +285,12 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 	}
 	float final_sh = mix(1.0, sh, resolve_frame.shadow_params.x);
 	if (final_sh > 0.0 && resolve_frame.cloud_shadow_params.x > 0.0) {
-		vec2 cs_uv = vec2(dot(resolve_frame.cloud_shadow_u.xyz, view_pos), dot(resolve_frame.cloud_shadow_v.xyz, view_pos)) + vec2(resolve_frame.cloud_shadow_u.w, resolve_frame.cloud_shadow_v.w);
-		float cs_trans = pow(textureLod(sampler2D(cloud_shadow_texture, linear_repeat_sampler), cs_uv, 0.0).r, resolve_frame.cloud_shadow_params.y);
 		float cs_below = clamp(-dot(resolve_frame.cloud_shadow_plane, vec4(view_pos, 1.0)), 0.0, 1.0);
-		final_sh *= mix(1.0, cs_trans, resolve_frame.cloud_shadow_params.x * cs_below);
+		if (cs_below > 0.0) {
+			vec2 cs_uv = vec2(dot(resolve_frame.cloud_shadow_u.xyz, view_pos), dot(resolve_frame.cloud_shadow_v.xyz, view_pos)) + vec2(resolve_frame.cloud_shadow_u.w, resolve_frame.cloud_shadow_v.w);
+			float cs_trans = pow(textureLod(sampler2D(cloud_shadow_texture, linear_repeat_sampler), cs_uv, 0.0).r, resolve_frame.cloud_shadow_params.y);
+			final_sh *= mix(1.0, cs_trans, resolve_frame.cloud_shadow_params.x * cs_below);
+		}
 	}
 	return final_sh;
 }
@@ -306,25 +308,27 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, vec
 
 	vec3 direct = vec3(0.0);
 	if (ndl > 0.0) {
-		vec3 h = normalize(l + v);
-		float ndh = max(dot(n, h), 0.0);
-
-		float a = max(p_roughness * p_roughness, 0.02);
-		float a2 = a * a;
-		float ndh2 = ndh * ndh;
-		float d_denom = max(1.0 - ndh2, 0.0) + ndh2 * a2;
-		float ggx_v = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
-		float ggx_l = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
-		float dv = (0.5 * a2) / ((3.14159265 * d_denom * d_denom + 1e-6) * max(ggx_v + ggx_l, 1e-4));
-
-		float f_hv = 1.0 - max(dot(h, v), 0.0);
-		float f_hv2 = f_hv * f_hv;
-		float f_hv5 = f_hv2 * f_hv2 * f_hv;
-		vec3 fresnel = f0 + (mix(vec3(sw), vec3(1.0), p_metallic) - f0) * f_hv5;
-		vec3 diffuse = (1.0 - p_metallic) * (1.0 - fresnel) * p_albedo * (1.0 / 3.14159265);
-
 		float shadow = sample_directional_shadow(p_world_pos, n);
-		direct = (diffuse + fresnel * dv) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
+		if (shadow > 0.0) {
+			vec3 h = normalize(l + v);
+			float ndh = max(dot(n, h), 0.0);
+
+			float a = max(p_roughness * p_roughness, 0.02);
+			float a2 = a * a;
+			float ndh2 = ndh * ndh;
+			float d_denom = max(1.0 - ndh2, 0.0) + ndh2 * a2;
+			float ggx_v = ndl * sqrt(ndv * ndv * (1.0 - a2) + a2);
+			float ggx_l = ndv * sqrt(ndl * ndl * (1.0 - a2) + a2);
+			float dv = (0.5 * a2) / ((3.14159265 * d_denom * d_denom + 1e-6) * max(ggx_v + ggx_l, 1e-4));
+
+			float f_hv = 1.0 - max(dot(h, v), 0.0);
+			float f_hv2 = f_hv * f_hv;
+			float f_hv5 = f_hv2 * f_hv2 * f_hv;
+			vec3 fresnel = f0 + (mix(vec3(sw), vec3(1.0), p_metallic) - f0) * f_hv5;
+			vec3 diffuse = (1.0 - p_metallic) * (1.0 - fresnel) * p_albedo * (1.0 / 3.14159265);
+
+			direct = (diffuse + fresnel * dv) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
+		}
 	}
 
 	vec3 ambient_light = resolve_frame.ambient_color_mix.rgb;
@@ -500,8 +504,10 @@ void main() {
 	}
 
 	vec3 to_cam = resolve_frame.camera_pos_exposure.xyz - world_pos;
-	float cam_dist = length(to_cam);
-	vec3 view_dir = to_cam * (1.0 / max(cam_dist, 1e-6));
+	float cam_dist_sq = dot(to_cam, to_cam);
+	float inv_cam_dist = inversesqrt(max(cam_dist_sq, 1e-12));
+	float cam_dist = cam_dist_sq * inv_cam_dist;
+	vec3 view_dir = to_cam * inv_cam_dist;
 	if (inst.scale_and_flags.y > 0.5 && dot(world_normal, to_cam) < 0.0) {
 		world_normal = -world_normal;
 	}
@@ -511,24 +517,26 @@ void main() {
 	vec3 clamped_albedo = clamp(albedo, vec3(0.0), vec3(1.0));
 	vec3 shaded = shade_pbr_surface(clamped_albedo, world_normal, world_pos, view_dir, roughness, metallic, ao, mat.metallic_roughness_emissive.w);
 	if (resolve_frame.fog_color_density.w > 0.0) {
-		vec3 fog_col = resolve_frame.fog_color_density.rgb;
-		if (resolve_frame.fog_params.x > 0.0 && resolve_frame.radiance_params.w > 0.5) {
-			vec2 fog_uv = vec3_to_oct_with_border(-view_dir, resolve_frame.radiance_params.xy);
-#ifdef USE_RADIANCE_OCTMAP_ARRAY
-			vec3 sky_fog = textureLod(sampler2DArray(radiance_octmap, clamp_linear_sampler), vec3(fog_uv, 1.0), 0.0).rgb;
-#else
-			vec3 sky_fog = textureLod(sampler2D(radiance_octmap, clamp_linear_sampler), fog_uv, 1.0).rgb;
-#endif
-			fog_col = mix(fog_col, sky_fog, resolve_frame.fog_params.x);
-		}
 		float fog_amt = 0.0;
 		if (resolve_frame.fog_params.w > 0.0) {
 			float fz = smoothstep(resolve_frame.fog_params.y, resolve_frame.fog_params.z, cam_dist);
-			fog_amt = pow(fz, resolve_frame.fog_params.w) * resolve_frame.fog_color_density.w;
+			fog_amt = fz > 0.0 ? pow(fz, resolve_frame.fog_params.w) * resolve_frame.fog_color_density.w : 0.0;
 		} else {
 			fog_amt = 1.0 - exp(min(0.0, -cam_dist * resolve_frame.fog_color_density.w));
 		}
-		shaded = mix(shaded, fog_col, clamp(fog_amt, 0.0, 1.0));
+		if (fog_amt > 0.0) {
+			vec3 fog_col = resolve_frame.fog_color_density.rgb;
+			if (resolve_frame.fog_params.x > 0.0 && resolve_frame.radiance_params.w > 0.5) {
+				vec2 fog_uv = vec3_to_oct_with_border(-view_dir, resolve_frame.radiance_params.xy);
+#ifdef USE_RADIANCE_OCTMAP_ARRAY
+				vec3 sky_fog = textureLod(sampler2DArray(radiance_octmap, clamp_linear_sampler), vec3(fog_uv, 1.0), 0.0).rgb;
+#else
+				vec3 sky_fog = textureLod(sampler2D(radiance_octmap, clamp_linear_sampler), fog_uv, 1.0).rgb;
+#endif
+				fog_col = mix(fog_col, sky_fog, resolve_frame.fog_params.x);
+			}
+			shaded = mix(shaded, fog_col, min(fog_amt, 1.0));
+		}
 	}
 	imageStore(out_color, pixel, vec4(shaded, 1.0));
 
