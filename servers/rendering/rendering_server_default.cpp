@@ -30,6 +30,7 @@
 
 #include "rendering_server_default.h"
 
+#include "core/config/project_settings.h"
 #include "core/object/callable_mp.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
@@ -123,6 +124,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 
 	GodotProfileZoneGrouped(_profile_zone, "canvas_render->update");
 	RSG::canvas_render->update();
+	const uint64_t gd_t4b = unlikely(garden_draw_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "rasterizer->end_frame");
 	RSG::rasterizer->end_frame(p_swap_buffers);
@@ -149,14 +151,15 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	if (unlikely(garden_draw_stall_usec > 0)) {
 		const uint64_t gd_t6 = OS::get_singleton()->get_ticks_usec();
 		if ((gd_t6 - gd_t0) >= garden_draw_stall_usec) {
-			print_line(vformat("[GARDEN_DRAW_STALL] total=%.2fms begin=%.2fms scene_upd=%.2fms probes=%.2fms vp=%.2fms end=%.2fms post=%.2fms",
+			print_line(vformat("[GARDEN_DRAW_STALL] total=%.2fms begin=%.2fms scene_upd=%.2fms probes=%.2fms vp=%.2fms end=%.2fms post=%.2fms of_end_canvas=%.2fms",
 					(double)(gd_t6 - gd_t0) * 0.001,
 					(double)(gd_t1 - gd_t0) * 0.001,
 					(double)(gd_t2 - gd_t1) * 0.001,
 					(double)(gd_t3 - gd_t2) * 0.001,
 					(double)(gd_t4 - gd_t3) * 0.001,
 					(double)(gd_t5 - gd_t4) * 0.001,
-					(double)(gd_t6 - gd_t5) * 0.001));
+					(double)(gd_t6 - gd_t5) * 0.001,
+					(double)(gd_t4b - gd_t4) * 0.001));
 		}
 	}
 
@@ -319,6 +322,7 @@ void RenderingServerDefault::finish() {
 	if (create_thread) {
 		command_queue.push(this, &RenderingServerDefault::_finish);
 		command_queue.push(this, &RenderingServerDefault::_thread_exit);
+		command_queue.wake_pump();
 		if (server_task_id != WorkerThreadPool::INVALID_TASK_ID) {
 			WorkerThreadPool::get_singleton()->wait_for_task_completion(server_task_id);
 			server_task_id = WorkerThreadPool::INVALID_TASK_ID;
@@ -459,7 +463,11 @@ void RenderingServerDefault::_thread_loop() {
 	DisplayServer::get_singleton()->gl_window_make_current(DisplayServerEnums::MAIN_WINDOW_ID); // Move GL to this thread.
 
 	while (!exit) {
+		const uint64_t sync_log_t0 = unlikely(CommandQueueSyncLog::is_enabled()) ? CommandQueueSyncLog::now_ns() : 0;
 		WorkerThreadPool::get_singleton()->yield();
+		if (unlikely(sync_log_t0 != 0)) {
+			CommandQueueSyncLog::record_pump_idle(CommandQueueSyncLog::now_ns() - sync_log_t0);
+		}
 		command_queue.flush_all();
 	}
 
@@ -477,9 +485,13 @@ void RenderingServerDefault::set_physics_interpolation_enabled(bool p_enabled) {
 
 void RenderingServerDefault::sync() {
 	if (create_thread) {
+		CommandQueueSyncLog::call_name = "frame_end_sync";
 		command_queue.sync();
 	} else {
 		command_queue.flush_all(); // Flush all pending from other threads.
+	}
+	if (unlikely(CommandQueueSyncLog::is_enabled()) && Thread::is_main_thread()) {
+		CommandQueueSyncLog::frame_mark();
 	}
 }
 
@@ -490,6 +502,7 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	changes = 0;
 	if (create_thread) {
 		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);
+		command_queue.wake_pump();
 	} else {
 		_draw(p_present, frame_step);
 	}
@@ -513,6 +526,7 @@ RenderingServerDefault::RenderingServerDefault(bool p_create_thread) {
 
 	create_thread = p_create_thread;
 	command_queue.set_debug_name("rendering");
+	command_queue.set_wake_batch_bytes(MAX(0, (int)GLOBAL_GET("rendering/driver/threads/command_wake_batch_kb")) * 1024);
 }
 
 RenderingServerDefault::~RenderingServerDefault() {

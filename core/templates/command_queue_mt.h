@@ -34,6 +34,7 @@
 #include "core/os/condition_variable.h"
 #include "core/os/mutex.h"
 #include "core/os/os.h"
+#include "core/templates/command_queue_sync_log.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/tuple.h"
 #include "core/typedefs.h"
@@ -117,6 +118,7 @@ class CommandQueueMT {
 	uint32_t sync_awaiters = 0;
 	WorkerThreadPool::TaskID pump_task_id = WorkerThreadPool::INVALID_TASK_ID;
 	uint64_t flush_read_ptr = 0;
+	uint32_t wake_batch_bytes = 0;
 	std::atomic<bool> pending{ false };
 
 	template <typename T, typename... Args>
@@ -135,10 +137,13 @@ class CommandQueueMT {
 
 	template <typename T, bool NeedsSync, typename... Args>
 	_FORCE_INLINE_ void _push_internal(MutexLock<BinaryMutex> &p_lock, Args &&...p_args) {
+		const uint64_t size_before = command_mem.size();
 		create_command<T>(std::forward<Args>(p_args)...);
 
 		if (pump_task_id != WorkerThreadPool::INVALID_TASK_ID) {
-			WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
+			if (NeedsSync || wake_batch_bytes == 0 || size_before / wake_batch_bytes != command_mem.size() / wake_batch_bytes) {
+				WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
+			}
 		}
 
 		if constexpr (NeedsSync) {
@@ -184,9 +189,11 @@ class CommandQueueMT {
 
 		static const bool diag_flush = []() -> bool {
 			String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-			return !env.is_empty();
+			return env.to_float() > 0.0 && env.to_float() <= 20.0;
 		}();
 		const uint64_t fl_t0 = unlikely(diag_flush) ? OS::get_singleton()->get_ticks_usec() : 0;
+		const uint64_t sync_log_t0 = unlikely(CommandQueueSyncLog::is_enabled()) ? CommandQueueSyncLog::now_ns() : 0;
+		uint64_t sync_log_commands = 0;
 		uint64_t fl_cmds = 0;
 		uint64_t fl_bytes = 0;
 		uint64_t fl_max_us = 0;
@@ -222,6 +229,10 @@ class CommandQueueMT {
 			}
 
 			flush_read_ptr += size;
+			sync_log_commands++;
+		}
+		if (unlikely(sync_log_t0 != 0)) {
+			CommandQueueSyncLog::record_flush(CommandQueueSyncLog::now_ns() - sync_log_t0, sync_log_commands);
 		}
 		uint64_t fl_dt = 0;
 		if (unlikely(diag_flush) && fl_cmds > 0u) {
@@ -244,12 +255,18 @@ class CommandQueueMT {
 	}
 
 	_FORCE_INLINE_ void _wait_for_sync(MutexLock<BinaryMutex> &p_lock) {
+		const char *sync_log_call = CommandQueueSyncLog::call_name;
+		CommandQueueSyncLog::call_name = nullptr;
+		const uint64_t sync_log_t0 = unlikely(CommandQueueSyncLog::is_enabled()) ? CommandQueueSyncLog::now_ns() : 0;
 		sync_awaiters++;
 		uint32_t sync_head_goal = sync_tail;
 		do {
 			sync_cond_var.wait(p_lock);
 		} while (sync_head < sync_head_goal);
 		sync_awaiters--;
+		if (unlikely(sync_log_t0 != 0)) {
+			CommandQueueSyncLog::record_wait(debug_name, sync_log_call, CommandQueueSyncLog::now_ns() - sync_log_t0);
+		}
 		_prevent_sync_wraparound();
 	}
 
@@ -258,11 +275,17 @@ class CommandQueueMT {
 public:
 	template <typename T, typename M, typename... Args>
 	void push(T *p_instance, M p_method, Args &&...p_args) {
-		MutexLock lock(mutex);
-		// Standard command, no sync.
-		using CommandType = Command<T, M, false, Args...>;
-		static_assert(sizeof(CommandType) <= MAX_COMMAND_SIZE);
-		_push_internal<CommandType, false>(lock, p_instance, p_method, std::forward<Args>(p_args)...);
+		const uint64_t sync_log_t0 = unlikely(CommandQueueSyncLog::is_enabled()) ? CommandQueueSyncLog::now_ns() : 0;
+		{
+			MutexLock lock(mutex);
+			// Standard command, no sync.
+			using CommandType = Command<T, M, false, Args...>;
+			static_assert(sizeof(CommandType) <= MAX_COMMAND_SIZE);
+			_push_internal<CommandType, false>(lock, p_instance, p_method, std::forward<Args>(p_args)...);
+		}
+		if (unlikely(sync_log_t0 != 0)) {
+			CommandQueueSyncLog::record_push(CommandQueueSyncLog::now_ns() - sync_log_t0);
+		}
 	}
 
 	template <typename T, typename M, typename... Args>
@@ -302,6 +325,18 @@ public:
 		ERR_FAIL_COND(pump_task_id == WorkerThreadPool::INVALID_TASK_ID);
 		WorkerThreadPool::get_singleton()->wait_for_task_completion(pump_task_id);
 		_flush();
+	}
+
+	void set_wake_batch_bytes(uint32_t p_bytes) {
+		MutexLock lock(mutex);
+		wake_batch_bytes = p_bytes;
+	}
+
+	void wake_pump() {
+		MutexLock lock(mutex);
+		if (wake_batch_bytes != 0 && pump_task_id != WorkerThreadPool::INVALID_TASK_ID && !command_mem.is_empty()) {
+			WorkerThreadPool::get_singleton()->notify_yield_over(pump_task_id);
+		}
 	}
 
 	void set_pump_task_id(WorkerThreadPool::TaskID p_task_id) {

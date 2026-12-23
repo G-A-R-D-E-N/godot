@@ -268,6 +268,7 @@ public:
 	virtual RID texture_get_rd_texture(RID p_texture, bool p_srgb) const override {
 		if (ASYNC_COND_PUSH_AND_RET) {
 			RID ret;
+			CommandQueueSyncLog::call_name = "texture_get_rd_texture_for_export";
 			command_queue.push_and_ret(server_name, &ServerName::texture_get_rd_texture_for_export, &ret, p_texture, p_srgb);
 			SYNC_DEBUG
 			MAIN_THREAD_SYNC_CHECK
@@ -1282,6 +1283,7 @@ public:
 			p_callable.call();
 		} else {
 			command_queue.push(this, &RenderingServerDefault::_call_on_render_thread, p_callable);
+			command_queue.wake_pump();
 		}
 	}
 
