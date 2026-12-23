@@ -1480,6 +1480,7 @@ Error RenderingDevice::driver_callback_add(RDD::DriverCallback p_callback, void 
 					if (!buffer) {
 						ERR_FAIL_V_MSG(ERR_INVALID_PARAMETER, vformat("Argument %d is not a valid buffer of any type.", i));
 					}
+					_check_transfer_worker_buffer(buffer);
 					if (_buffer_make_mutable(buffer, cr.rid)) {
 						draw_graph.add_synchronization();
 					}
@@ -1844,6 +1845,8 @@ uint64_t RenderingDevice::buffer_get_device_address(RID p_buffer) {
 	Buffer *buffer = _get_buffer_from_owner(p_buffer);
 	ERR_FAIL_NULL_V_MSG(buffer, 0, "Buffer argument is not a valid buffer of any type.");
 	ERR_FAIL_COND_V_MSG(!buffer->usage.has_flag(RDD::BUFFER_USAGE_DEVICE_ADDRESS_BIT), 0, "Buffer was not created with device address flag.");
+
+	_check_transfer_worker_buffer(buffer);
 
 	return driver->buffer_get_device_address(buffer->driver_id);
 }
@@ -9390,7 +9393,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	upload_staging_buffers.max_size *= 1024 * 1024;
 	upload_staging_buffers.max_size = MAX(upload_staging_buffers.max_size, upload_staging_buffers.block_size * 4);
 
-	clear_zeros_from_bytes = uint64_t(MAX(0, int(GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/clear_zeros_from_kb", PROPERTY_HINT_RANGE, "0,1048576,1,or_greater,suffix:KiB"), 0)))) * 1024;
+	clear_zeros_from_bytes = uint64_t(MAX(0, int(GLOBAL_GET("rendering/rendering_device/staging_buffer/clear_zeros_from_kb")))) * 1024;
 	if (!driver->api_trait_get(RDD::API_TRAIT_BUFFER_CLEARS_WITH_COPY_ENGINE)) {
 		clear_zeros_from_bytes = 0;
 	}
