@@ -354,6 +354,17 @@ void reject_duplicate_scene_paths(std::vector<SceneEmitJob> &r_jobs) {
 
 } // namespace
 
+bool emit_material_resources(const SceneSpec &p_spec, RsrcDocument &r_doc, EmitIndexMap &r_map, String &r_error) {
+	r_map.material_int_idx.assign(p_spec.materials.size(), -1);
+	EmitCtx ctx{ p_spec, r_doc, r_map, std::vector<uint8_t>(p_spec.materials.size(), 0), std::vector<uint8_t>(p_spec.meshes.size(), 0), 0 };
+	for (size_t i = 0; i < p_spec.materials.size(); i++) {
+		if (!emit_material(ctx, i, r_error)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 bool emit_scene_rsrc_bytes(const SceneSpec &p_spec, std::vector<uint8_t> &r_out, String &r_error) {
 	if (p_spec.nodes.empty()) {
 		r_error = "scene spec has no nodes";

@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "baker_scene_spec.h"
+
 #include "core/math/transform_3d.h"
 #include "core/string/ustring.h"
 #include "core/variant/variant.h"
@@ -46,12 +48,20 @@ struct NpcBoneSpec {
 	Transform3D rest_transform;
 };
 
+struct NpcShapeSpec {
+	bool hidden = false;
+	bool dismember_cap = false;
+	int32_t material_index = -1;
+	std::vector<std::pair<String, Variant>> node_metadata;
+};
+
 struct NpcPartMeshData {
 	String name;
 	String material_path;
 	String bgsm_override;
 	bool is_head_part = false;
 	float body_weight = 0.0f;
+	NpcShapeSpec shape;
 
 	PackedVector3Array positions;
 	PackedVector3Array normals;
@@ -76,6 +86,7 @@ struct NpcRigSceneData {
 	float scale = 1.0f;
 	std::vector<std::pair<String, Variant>> node_metadata;
 	std::vector<NpcBoneSpec> bones;
+	std::vector<MaterialSpec> materials;
 	std::vector<NpcPartMeshData> parts;
 };
 
