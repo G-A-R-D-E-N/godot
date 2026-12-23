@@ -1540,10 +1540,25 @@ PackedStringArray ArrayMesh::_get_blend_shape_names() const {
 	return sarr;
 }
 
-SafeNumeric<uint64_t> ArrayMesh::SurfaceCopy::total_bytes;
+BinaryMutex ArrayMesh::SurfaceCopy::mutex;
+SelfList<ArrayMesh::SurfaceCopy>::List ArrayMesh::SurfaceCopy::kept;
+uint64_t ArrayMesh::SurfaceCopy::total_bytes = 0;
+
+bool ArrayMesh::SurfaceCopy::read(RenderingServerTypes::SurfaceData &r_data) const {
+	MutexLock lock(mutex);
+	if (!element.in_list()) {
+		return false;
+	}
+	r_data = data;
+	return true;
+}
 
 ArrayMesh::SurfaceCopy::~SurfaceCopy() {
-	total_bytes.sub(bytes);
+	MutexLock lock(mutex);
+	if (element.in_list()) {
+		kept.remove(&element);
+		total_bytes -= bytes;
+	}
 }
 
 Ref<ArrayMesh::SurfaceCopy> ArrayMesh::_copy_surface(const RenderingServerTypes::SurfaceData &p_data) {
@@ -1556,28 +1571,41 @@ Ref<ArrayMesh::SurfaceCopy> ArrayMesh::_copy_surface(const RenderingServerTypes:
 		bytes += lod.index_data.size();
 	}
 	const uint64_t budget = uint64_t(MAX(0, GLOBAL_GET_CACHED(int, "rendering/limits/mesh/kept_surfaces_budget_mb"))) * 1024 * 1024;
-	if (bytes > max_bytes || SurfaceCopy::total_bytes.get() + bytes > budget) {
+	if (bytes > max_bytes || bytes > budget) {
 		return Ref<SurfaceCopy>();
 	}
 	Ref<SurfaceCopy> copy;
 	copy.instantiate();
 	copy->data = p_data;
 	copy->bytes = bytes;
-	SurfaceCopy::total_bytes.add(bytes);
+	LocalVector<RenderingServerTypes::SurfaceData> dropped;
+	{
+		MutexLock lock(SurfaceCopy::mutex);
+		SurfaceCopy::kept.add_last(&copy->element);
+		SurfaceCopy::total_bytes += bytes;
+		while (SurfaceCopy::total_bytes > budget) {
+			SurfaceCopy *oldest = SurfaceCopy::kept.first()->self();
+			SurfaceCopy::kept.remove(&oldest->element);
+			SurfaceCopy::total_bytes -= oldest->bytes;
+			dropped.push_back(RenderingServerTypes::SurfaceData());
+			SWAP(dropped[dropped.size() - 1], oldest->data);
+		}
+	}
 	return copy;
 }
 
 RenderingServerTypes::SurfaceData ArrayMesh::_get_surface_data(int p_surface) const {
-	if (surfaces[p_surface].copy.is_valid()) {
-		return surfaces[p_surface].copy->data;
+	RenderingServerTypes::SurfaceData data;
+	if (surfaces[p_surface].copy.is_valid() && surfaces[p_surface].copy->read(data)) {
+		return data;
 	}
 	static const bool log_reads = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 	if (likely(!log_reads)) {
 		return RS::get_singleton()->mesh_get_surface(mesh, p_surface);
 	}
 	const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
-	RenderingServerTypes::SurfaceData data = RS::get_singleton()->mesh_get_surface(mesh, p_surface);
-	print_line(vformat("[GARDEN_MESH_READ] ms=%.2f vertices=%d kb=%d surface=%d kept_mb=%.1f path=%s", (OS::get_singleton()->get_ticks_usec() - start_usec) / 1000.0, data.vertex_count, (data.vertex_data.size() + data.attribute_data.size() + data.skin_data.size() + data.index_data.size()) / 1024, p_surface, SurfaceCopy::total_bytes.get() / 1048576.0, get_path()));
+	data = RS::get_singleton()->mesh_get_surface(mesh, p_surface);
+	print_line(vformat("[GARDEN_MESH_READ] ms=%.2f vertices=%d kb=%d surface=%d kept_mb=%.1f path=%s", (OS::get_singleton()->get_ticks_usec() - start_usec) / 1000.0, data.vertex_count, (data.vertex_data.size() + data.attribute_data.size() + data.skin_data.size() + data.index_data.size()) / 1024, p_surface, SurfaceCopy::total_bytes / 1048576.0, get_path()));
 	return data;
 }
 

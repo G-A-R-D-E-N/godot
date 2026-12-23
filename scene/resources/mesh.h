@@ -33,6 +33,8 @@
 #include "core/io/resource.h"
 #include "core/math/face3.h"
 #include "core/math/triangle_mesh.h"
+#include "core/os/mutex.h"
+#include "core/templates/self_list.h"
 #include "core/variant/typed_array.h"
 #include "scene/resources/material.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -314,10 +316,17 @@ private:
 		GDSOFTCLASS(SurfaceCopy, RefCounted);
 
 	public:
-		static SafeNumeric<uint64_t> total_bytes;
+		static BinaryMutex mutex;
+		static SelfList<SurfaceCopy>::List kept;
+		static uint64_t total_bytes;
+		SelfList<SurfaceCopy> element;
 		RenderingServerTypes::SurfaceData data;
 		uint64_t bytes = 0;
 
+		bool read(RenderingServerTypes::SurfaceData &r_data) const;
+
+		SurfaceCopy() :
+				element(this) {}
 		~SurfaceCopy();
 	};
 
