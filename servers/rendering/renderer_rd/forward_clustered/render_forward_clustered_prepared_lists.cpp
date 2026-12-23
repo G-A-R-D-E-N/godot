@@ -277,7 +277,7 @@ void RenderForwardClustered::_start_prepared_lists() {
 		list.learned.clear();
 		list.elements = opaque.elements.ptr();
 		list.element_info = opaque.element_info.ptr();
-		list.element_count = opaque.elements.size();
+		list.element_count = &list == &prepared_lists[PREPARED_PASS_COLOR] ? MIN(opaque.elements.size(), scene_state.skin_from) : opaque.elements.size();
 		list.chunk_count = 0;
 		list.params = list.last_params;
 		list.multimesh_motion_vectors = mesh_storage->has_any_multimesh_motion_vectors();

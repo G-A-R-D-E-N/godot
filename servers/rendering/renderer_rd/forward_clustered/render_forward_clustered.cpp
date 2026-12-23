@@ -2401,6 +2401,24 @@ bool RenderForwardClustered::_is_sss_below_half_pixel(const GeometryInstanceForw
 	return nearest_depth > 0.0 && 3.0 * largest_radius * pixels_at_one_meter <= 0.5 * nearest_depth;
 }
 
+void RenderForwardClustered::_move_skin_to_end() {
+	thread_local LocalVector<GeometryInstanceSurfaceDataCache *> skin;
+	skin.clear();
+	LocalVector<GeometryInstanceSurfaceDataCache *> &elements = render_list[RENDER_LIST_OPAQUE].elements;
+	uint32_t others = 0;
+	for (GeometryInstanceSurfaceDataCache *surf : elements) {
+		if (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS)) {
+			skin.push_back(surf);
+		} else {
+			elements[others++] = surf;
+		}
+	}
+	scene_state.skin_from = others;
+	for (GeometryInstanceSurfaceDataCache *surf : skin) {
+		elements[others++] = surf;
+	}
+}
+
 void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written) {
 	ERR_FAIL_COND(p_render_buffers.is_null());
 
@@ -2678,6 +2696,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		render_list[RENDER_LIST_OPAQUE].sort_by_key_from_last_order(merge_across_depth);
 	} else {
 		render_list[RENDER_LIST_OPAQUE].sort_by_key(merge_across_depth);
+	}
+	scene_state.skin_from = UINT32_MAX;
+	if (scene_state.used_sss && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !scene_state.used_opaque_stencil && !using_motion_pass && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart")) {
+		_move_skin_to_end();
 	}
 	render_list[RENDER_LIST_MOTION].sort_by_key(merge_across_depth);
 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
@@ -3061,7 +3083,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	// Shadow pass can change the base uniform set samplers.
 	_update_render_base_uniform_set();
 
-	uint32_t opaque_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, true, using_motion_pass);
+	const uint32_t opaque_count = render_list[RENDER_LIST_OPAQUE].elements.size();
+	const bool draws_skin_apart = scene_state.skin_from < opaque_count && using_sss && !load_color && !visbuf_active;
+	uint32_t opaque_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, true, using_motion_pass || draws_skin_apart);
 
 	RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);
 
@@ -3087,6 +3111,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 
 			uint32_t opaque_color_pass_flags = using_motion_pass ? (color_pass_flags & ~uint32_t(COLOR_PASS_FLAG_MOTION_VECTORS)) : color_pass_flags;
+			const uint32_t skin_color_pass_flags = opaque_color_pass_flags;
+			if (draws_skin_apart) {
+				opaque_color_pass_flags &= ~uint32_t(COLOR_PASS_FLAG_SEPARATE_SPECULAR | COLOR_PASS_FLAG_SSS_RADIUS);
+			}
 			uint32_t opaque_color_attachments = 1;
 			RID opaque_framebuffer = rb_data.is_valid() ? rb_data->get_color_pass_fb(opaque_color_pass_flags, &opaque_color_attachments) : color_framebuffer;
 			while (!load_color && uint32_t(c.size()) < opaque_color_attachments) {
@@ -3104,11 +3132,23 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				RENDER_TIMESTAMP("Render Opaque Pass");
 				grfc_t_vbr1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 			}
-			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, PASS_MODE_COLOR, opaque_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
+			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), draws_skin_apart ? scene_state.skin_from : opaque_count, reverse_cull, PASS_MODE_COLOR, opaque_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
 			if (prepare_lists) {
 				render_list_params.prepared = &prepared_lists[PREPARED_PASS_COLOR];
 			}
 			_render_list_with_draw_list(&render_list_params, opaque_framebuffer, opaque_draw_flags, c, 0.0f, 0u, p_render_data->render_region);
+			if (draws_skin_apart) {
+				RENDER_TIMESTAMP("Render Skin Pass");
+				RenderListParameters skin_params = render_list_params;
+				skin_params.elements += scene_state.skin_from;
+				skin_params.element_info += scene_state.skin_from;
+				skin_params.element_count = opaque_count - scene_state.skin_from;
+				skin_params.element_offset = scene_state.skin_from;
+				skin_params.color_pass_flags = skin_color_pass_flags;
+				skin_params.prepared = nullptr;
+				const Vector<Color> skin_clear = { Color(0, 0, 0, 0), Color(0, 0, 0, 0), Color(0, 0, 0, 0) };
+				_render_list_with_draw_list(&skin_params, rb_data->get_color_pass_fb(skin_color_pass_flags), RD::DrawFlags(RD::DRAW_CLEAR_COLOR_1 | RD::DRAW_CLEAR_COLOR_2), skin_clear, 0.0f, 0u, p_render_data->render_region);
+			}
 			grfc_t_op1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 		}
 

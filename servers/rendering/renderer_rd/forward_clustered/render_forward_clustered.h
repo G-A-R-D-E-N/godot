@@ -529,6 +529,7 @@ private:
 		bool transparent_ssr = false;
 		bool used_sss = false;
 		bool used_sss_radius = false;
+		uint32_t skin_from = UINT32_MAX;
 		bool used_lightmap = false;
 		bool used_opaque_stencil = false;
 
@@ -719,6 +720,7 @@ private:
 	uint64_t prepared_frames = 0;
 	uint64_t instance_count_changes = 0;
 	void _start_prepared_lists();
+	void _move_skin_to_end();
 	void _finish_prepared_lists(bool p_cancel);
 	static void _run_prepared_lists(void *p_self);
 	static void _prepare_chunk(PreparedList &p_list, uint32_t p_chunk);
