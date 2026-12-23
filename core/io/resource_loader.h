@@ -250,7 +250,13 @@ private:
 
 	static HashMap<String, ThreadLoadTask> thread_load_tasks;
 	static HashMap<WorkerThreadPool::TaskID, Ref<LoadToken>> native_load_tasks;
-	static HashMap<int, String> thread_waiting_on;
+	struct ThreadWait {
+		String path;
+		bool passive = false;
+	};
+	static constexpr int NO_CYCLE_BREAKER = INT32_MIN;
+	static HashMap<int, ThreadWait> thread_waiting_on;
+	static void _restore_thread_wait(int p_thread_index, const ThreadWait &p_wait);
 	static int _get_loading_thread_key();
 	static int _pick_cycle_breaker(int p_a, int p_b);
 	static LocalVector<int> yielders;

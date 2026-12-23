@@ -342,11 +342,19 @@ int ResourceLoader::_pick_cycle_breaker(int p_a, int p_b) {
 	return MIN(p_a, p_b);
 }
 
+void ResourceLoader::_restore_thread_wait(int p_thread_index, const ThreadWait &p_wait) {
+	if (p_wait.path.is_empty()) {
+		thread_waiting_on.erase(p_thread_index);
+	} else {
+		thread_waiting_on[p_thread_index] = p_wait;
+	}
+}
+
 void ResourceLoader::_run_load_task(void *p_userdata) {
 	ThreadLoadTask &load_task = *(ThreadLoadTask *)p_userdata;
 	Ref<LoadToken> load_token(load_task.load_token);
 	const int thread_index = _get_loading_thread_key();
-	String thread_waiting_on_backup;
+	ThreadWait thread_waiting_on_backup;
 
 	bool wait = false;
 	{
@@ -363,12 +371,12 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				thread_waiting_on_backup = thread_waiting_on[thread_index];
 			}
 
-			thread_waiting_on[thread_index] = load_task.local_path;
+			thread_waiting_on[thread_index] = { load_task.local_path, false };
 			wait = true;
 		} else {
 			load_task.started_load = true;
 			load_task.thread_index = thread_index;
-			const String *outer_wait = thread_waiting_on.getptr(thread_index);
+			const ThreadWait *outer_wait = thread_waiting_on.getptr(thread_index);
 			if (outer_wait) {
 				thread_waiting_on_backup = *outer_wait;
 				thread_waiting_on.erase(thread_index);
@@ -406,19 +414,22 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			// we are ultimately waiting for.
 			if (progress_blocked) {
 				while (true) {
-					String *waiting_on_path = thread_waiting_on.getptr(current_thread);
-					if (!waiting_on_path) {
+					const ThreadWait *thread_wait = thread_waiting_on.getptr(current_thread);
+					if (!thread_wait) {
 						break;
 					}
 
-					waiting_on_task = thread_load_tasks.getptr(*waiting_on_path);
+					waiting_on_task = thread_load_tasks.getptr(thread_wait->path);
 					if (!waiting_on_task) {
 						// Path might be remapped, and someone might be waiting on the
 						// remapped path.
-						waiting_on_task = thread_load_tasks.getptr(_path_remap(*waiting_on_path));
+						waiting_on_task = thread_load_tasks.getptr(_path_remap(thread_wait->path));
 						if (!waiting_on_task) {
 							break;
 						}
+					}
+					if (waiting_on_task->status != THREAD_LOAD_IN_PROGRESS) {
+						break;
 					}
 
 					// Record the cycle so we can determine whether we should be the one
@@ -429,10 +440,17 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 					// We made it back to us, we're in a cycle.
 					if (next_thread == thread_index || chain.has(next_thread)) {
 						cycle_detected = true;
-						cycle_breaker = next_thread;
+						cycle_breaker = NO_CYCLE_BREAKER;
 						const int64_t cycle_start = chain.find(next_thread);
+						if (cycle_start < 0) {
+							chain.push_back(next_thread);
+						}
 						for (uint32_t i = cycle_start < 0 ? 0 : (uint32_t)cycle_start; i < chain.size(); i++) {
-							cycle_breaker = _pick_cycle_breaker(cycle_breaker, chain[i]);
+							const ThreadWait *member = thread_waiting_on.getptr(chain[i]);
+							if (member && member->passive) {
+								continue;
+							}
+							cycle_breaker = cycle_breaker == NO_CYCLE_BREAKER ? chain[i] : _pick_cycle_breaker(cycle_breaker, chain[i]);
 						}
 						break;
 					}
@@ -515,11 +533,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 			if (cleaning_tasks) {
 				load_task.status = THREAD_LOAD_FAILED;
 			}
-			if (thread_waiting_on_backup.is_empty()) {
-				thread_waiting_on.erase(thread_index);
-			} else {
-				thread_waiting_on[thread_index] = thread_waiting_on_backup;
-			}
+			_restore_thread_wait(thread_index, thread_waiting_on_backup);
 			return;
 		}
 
@@ -655,7 +669,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	}
 	load_task.need_wait = false;
 
-	if (!thread_waiting_on_backup.is_empty()) {
+	if (!thread_waiting_on_backup.path.is_empty()) {
 		thread_waiting_on[thread_index] = thread_waiting_on_backup;
 	}
 
@@ -1058,8 +1072,21 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 				load_task_ptr = &thread_load_tasks[load_token->local_path];
 			}
 
+			const uint64_t wait_start = OS::get_singleton()->get_ticks_usec();
+			bool wait_reported = false;
 			while (load_task_ptr->status == THREAD_LOAD_IN_PROGRESS) {
+				String report;
+				if (unlikely(!wait_reported && OS::get_singleton()->get_ticks_usec() - wait_start > 10000000)) {
+					wait_reported = true;
+					report = vformat("The main thread waits for more than 10 seconds for '%s', which thread %d loads.", load_task_ptr->local_path, load_task_ptr->thread_index);
+					for (const KeyValue<int, ThreadWait> &E : thread_waiting_on) {
+						report += vformat(" Thread %d waits for '%s'.", E.key, E.value.path);
+					}
+				}
 				thread_load_lock.temp_unlock();
+				if (unlikely(!report.is_empty())) {
+					WARN_PRINT(report);
+				}
 				bool exit = !_progress_main_thread_wait();
 				OS::get_singleton()->delay_usec(1000);
 				if (MessageQueue::get_singleton()) {
@@ -1165,6 +1192,10 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 					load_task.cond_var = memnew(ConditionVariable);
 				}
 				load_task.awaiters_count++;
+				const int thread_index = _get_loading_thread_key();
+				const ThreadWait *outer_wait = thread_waiting_on.getptr(thread_index);
+				const ThreadWait outer_wait_backup = outer_wait ? *outer_wait : ThreadWait();
+				thread_waiting_on[thread_index] = { load_task.local_path, true };
 				const uint64_t wait_start = OS::get_singleton()->get_ticks_usec();
 				bool wait_reported = false;
 				do {
@@ -1178,10 +1209,14 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 					}
 					if (unlikely(!wait_reported && load_task.need_wait && OS::get_singleton()->get_ticks_usec() - wait_start > 2000000)) {
 						wait_reported = true;
-						WARN_PRINT(vformat("Waiting for more than 2 seconds for '%s', which thread %d loads. Loaded by the waiting thread %d: '%s'.", load_task.local_path, (int64_t)load_task.thread_id, (int64_t)Thread::get_caller_id(), curr_load_task ? curr_load_task->local_path : String()));
+						const String report = vformat("Waiting for more than 2 seconds for '%s', which thread %d loads. Loaded by the waiting thread %d: '%s'.", load_task.local_path, (int64_t)load_task.thread_id, (int64_t)Thread::get_caller_id(), curr_load_task ? curr_load_task->local_path : String());
+						p_thread_load_lock.temp_unlock();
+						WARN_PRINT(report);
+						p_thread_load_lock.temp_relock();
 					}
 					DEV_ASSERT(thread_load_tasks.has(p_load_token.local_path) && p_load_token.get_reference_count());
 				} while (load_task.need_wait);
+				_restore_thread_wait(thread_index, outer_wait_backup);
 				load_task.awaiters_count--;
 				if (load_task.awaiters_count == 0) {
 					memdelete(load_task.cond_var);
@@ -1905,7 +1940,7 @@ thread_local SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG>::TLSData SafeBina
 SafeBinaryMutex<ResourceLoader::BINARY_MUTEX_TAG> ResourceLoader::thread_load_mutex;
 HashMap<String, ResourceLoader::ThreadLoadTask> ResourceLoader::thread_load_tasks;
 HashMap<WorkerThreadPool::TaskID, Ref<ResourceLoader::LoadToken>> ResourceLoader::native_load_tasks;
-HashMap<int, String> ResourceLoader::thread_waiting_on;
+HashMap<int, ResourceLoader::ThreadWait> ResourceLoader::thread_waiting_on;
 LocalVector<int> ResourceLoader::yielders;
 BinaryMutex ResourceLoader::main_thread_connections_mutex;
 LocalVector<ResourceLoader::MainThreadConnections> ResourceLoader::main_thread_connections;
