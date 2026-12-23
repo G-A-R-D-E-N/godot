@@ -1071,7 +1071,7 @@ void LightStorage::update_light_buffers(RenderDataRD *p_render_data, const Paged
 				light_data.color[1] = linear_col.g;
 				light_data.color[2] = linear_col.b;
 
-				if (skip_dark_directional_lights && !(p_using_shadows && light->shadow) && (light_data.energy == 0.0f || (light_data.color[0] == 0.0f && light_data.color[1] == 0.0f && light_data.color[2] == 0.0f))) {
+				if (skip_dark_directional_lights && r_directional_light_count > 0 && !light->shadow && (light_data.energy == 0.0f || (light_data.color[0] == 0.0f && light_data.color[1] == 0.0f && light_data.color[2] == 0.0f))) {
 					continue;
 				}
 
