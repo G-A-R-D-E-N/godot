@@ -6605,10 +6605,9 @@ void RenderingDevice::draw_list_draw_indirect(DrawListID p_list, bool p_use_indi
 			continue; // Nothing expected by this pipeline.
 		}
 		if (!draw_list.state.sets[i].bound) {
-			draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
-
 			UniformSet *uniform_set = draw_list.state.sets[i].uniform_set_ptr;
 			ERR_FAIL_NULL(uniform_set);
+			draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
 			_uniform_set_update_shared(uniform_set);
 			_uniform_set_update_clears(uniform_set);
 
@@ -6714,10 +6713,9 @@ void RenderingDevice::draw_list_draw_indirect_count(DrawListID p_list, bool p_us
 			continue;
 		}
 		if (!draw_list.state.sets[i].bound) {
-			draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
-
 			UniformSet *uniform_set = draw_list.state.sets[i].uniform_set_ptr;
 			ERR_FAIL_NULL(uniform_set);
+			draw_graph.add_draw_list_bind_uniform_set(draw_list.state.pipeline_shader_driver_id, draw_list.state.sets[i].uniform_set_driver_id, i);
 			_uniform_set_update_shared(uniform_set);
 			_uniform_set_update_clears(uniform_set);
 
