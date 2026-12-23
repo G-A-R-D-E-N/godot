@@ -69,6 +69,7 @@ public:
 
 	virtual RSE::InstanceType get_base_type(RID p_rid) const override;
 	virtual bool free(RID p_rid) override;
+	bool _free(RID p_rid);
 
 	/* DEPENDENCIES */
 

@@ -90,6 +90,65 @@ RSE::InstanceType Utilities::get_base_type(RID p_rid) const {
 }
 
 bool Utilities::free(RID p_rid) {
+	static const bool measure = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+	if (likely(!measure)) {
+		return _free(p_rid);
+	}
+	enum FreeKind {
+		KIND_MATERIAL,
+		KIND_SHADER,
+		KIND_TEXTURE,
+		KIND_MESH,
+		KIND_MULTIMESH,
+		KIND_LIGHT,
+		KIND_OTHER,
+		KIND_MAX
+	};
+	static const char *names[KIND_MAX] = { "material", "shader", "texture", "mesh", "multimesh", "light", "other" };
+	static uint32_t counts[KIND_MAX] = {};
+	static uint64_t used[KIND_MAX] = {};
+	static uint64_t worst[KIND_MAX] = {};
+	static uint64_t last_print_usec = 0;
+	FreeKind kind = KIND_OTHER;
+	if (MaterialStorage::get_singleton()->owns_material(p_rid)) {
+		kind = KIND_MATERIAL;
+	} else if (MaterialStorage::get_singleton()->owns_shader(p_rid)) {
+		kind = KIND_SHADER;
+	} else if (TextureStorage::get_singleton()->owns_texture(p_rid)) {
+		kind = KIND_TEXTURE;
+	} else if (MeshStorage::get_singleton()->owns_mesh(p_rid)) {
+		kind = KIND_MESH;
+	} else if (MeshStorage::get_singleton()->owns_multimesh(p_rid)) {
+		kind = KIND_MULTIMESH;
+	} else if (LightStorage::get_singleton()->owns_light(p_rid)) {
+		kind = KIND_LIGHT;
+	}
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	const bool freed = _free(p_rid);
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	if (!freed) {
+		return false;
+	}
+	counts[kind]++;
+	used[kind] += now - start;
+	worst[kind] = MAX(worst[kind], now - start);
+	if (now - last_print_usec >= 1000000) {
+		String line;
+		for (int i = 0; i < KIND_MAX; i++) {
+			if (counts[i] > 0) {
+				line += vformat(" %s=%d/%.2fms/%dus", names[i], (int)counts[i], (double)used[i] * 0.001, (int)worst[i]);
+			}
+			counts[i] = 0;
+			used[i] = 0;
+			worst[i] = 0;
+		}
+		print_line("[GARDEN_FREE_KIND]" + line);
+		last_print_usec = now;
+	}
+	return true;
+}
+
+bool Utilities::_free(RID p_rid) {
 	if (RendererRD::LightStorage::get_singleton()->free(p_rid)) {
 		return true;
 	} else if (RendererRD::MaterialStorage::get_singleton()->free(p_rid)) {

@@ -97,7 +97,7 @@ class RenderingServerDefault : public RenderingServer {
 		uint32_t freed = 0;
 		uint32_t steps = 0;
 	};
-	static constexpr uint32_t BACKGROUND_FREE_MAX_COUNT = 20000;
+	static constexpr uint32_t BACKGROUND_FREE_MAX_COUNT = 5000;
 	static constexpr uint64_t BACKGROUND_FREE_MAX_AGE_USEC = 2000000;
 	BinaryMutex background_free_mutex;
 	LocalVector<BackgroundFree> background_free_queue;
