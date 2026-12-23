@@ -18,53 +18,41 @@ params;
 
 #define HALF_PI 1.5707963267948966
 
+shared vec3 s_normals[9][9];
+
+vec3 fetch_unit_normal(ivec2 p_coord, ivec2 p_max) {
+	vec3 n = texelFetch(source_normal, clamp(p_coord, ivec2(0), p_max), 0).xyz * 2.0 - 1.0;
+	float len2 = dot(n, n);
+	return len2 > 1e-12 ? n * inversesqrt(len2) : vec3(0.0, 0.0, 1.0);
+}
+
 void main() {
-	// Pixel being shaded
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 lid = ivec2(gl_LocalInvocationID.xy);
+	ivec2 normal_max = textureSize(source_normal, 0) - ivec2(1);
+
+	s_normals[lid.y][lid.x] = fetch_unit_normal(pos, normal_max);
+	if (lid.x == 7) {
+		s_normals[lid.y][8] = fetch_unit_normal(pos + ivec2(1, 0), normal_max);
+	}
+	if (lid.y == 7) {
+		s_normals[8][lid.x] = fetch_unit_normal(pos + ivec2(0, 1), normal_max);
+	}
+	if (lid.x == 7 && lid.y == 7) {
+		s_normals[8][8] = fetch_unit_normal(pos + ivec2(1, 1), normal_max);
+	}
+	memoryBarrierShared();
+	barrier();
+
 	if (any(greaterThanEqual(pos, params.screen_size))) {
 		return;
 	}
 
-	ivec2 normal_max = textureSize(source_normal, 0) - ivec2(1);
-	vec3 normal_accum = vec3(0.0);
-	for (int i = 0; i <= 1; i++) {
-		for (int j = 0; j <= 1; j++) {
-			vec3 n = texelFetch(source_normal, clamp(pos + ivec2(i, j), ivec2(0), normal_max), 0).xyz * 2.0 - 1.0;
-			float len2 = dot(n, n);
-			normal_accum += len2 > 1e-12 ? n * inversesqrt(len2) : vec3(0.0, 0.0, 1.0);
-		}
-	}
-
-	normal_accum *= 0.25;
-
-	float r = length(normal_accum);
-
-	float limit;
-
-	if (r < 1.0) {
-		float threshold = 0.4;
-
-		/*
-		//Formula from Filament, does not make sense to me.
-
-		float r2 = r * r;
-		float kappa = (3.0f * r - r * r2) / (1.0f - r2);
-		float variance = 0.25f / kappa;
-		limit = sqrt(min(2.0f * variance, threshold * threshold));
-		*/
-		/*
-		//Formula based on probability distribution graph
-
-		float width = acos(max(0.0,r)); // convert to angle (width)
-		float roughness = pow(width,1.7)*0.854492; //approximate (crappy) formula to convert to roughness
-		limit = min(sqrt(roughness), threshold); //convert to perceptual roughness and apply threshold
-		*/
-
-		limit = min(pow(acos(clamp(r, 0.0, 1.0)) * (1.0 / HALF_PI), params.curve * 0.5), threshold);
-
-		//limit = 0.5;
-	} else {
-		limit = 0.0;
+	vec3 normal_accum = (s_normals[lid.y][lid.x] + s_normals[lid.y][lid.x + 1] + s_normals[lid.y + 1][lid.x] + s_normals[lid.y + 1][lid.x + 1]) * 0.25;
+	float r2 = dot(normal_accum, normal_accum);
+	float limit = 0.0;
+	if (r2 < 1.0) {
+		limit = min(pow(acos(clamp(sqrt(r2), 0.0, 1.0)) * (1.0 / HALF_PI), params.curve * 0.5), 0.4);
 	}
 
 	imageStore(dest_roughness, pos, vec4(limit));

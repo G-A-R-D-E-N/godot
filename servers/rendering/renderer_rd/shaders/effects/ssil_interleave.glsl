@@ -46,7 +46,7 @@ vec4 unpack_edges(float p_packed_val) {
 
 void main() {
 	ivec2 ssC = ivec2(gl_GlobalInvocationID.xy);
-	if (any(greaterThanEqual(ssC, ivec2(1.0 / params.pixel_size)))) { //too large, do nothing
+	if (any(greaterThanEqual(ssC, imageSize(dest_image)))) {
 		return;
 	}
 
@@ -67,34 +67,31 @@ void main() {
 
 	vec4 edgesLRTB = unpack_edges(imageLoad(source_edges, center_coord).r);
 
-	// convert index shifts to sampling offsets
-	float fmx = float(mx);
-	float fmy = float(my);
-
-	// in case of an edge, push sampling offsets away from the edge (towards pixel center)
-	float fmxe = (edgesLRTB.y - edgesLRTB.x);
-	float fmye = (edgesLRTB.w - edgesLRTB.z);
-
-	// calculate final sampling offsets and sample using bilinear filter
-	vec2 uv_horizontal = (base_pos + vec2(fmx + fmxe - 0.5, 0.5 - fmy)) * params.pixel_size;
-	vec4 color_horizontal = textureLod(source_texture, vec3(uv_horizontal, index_horizontal), 0.0);
-	vec2 uv_vertical = (base_pos + vec2(0.5 - fmx, fmy - 0.5 + fmye)) * params.pixel_size;
-	vec4 color_vertical = textureLod(source_texture, vec3(uv_vertical, index_vertical), 0.0);
-	vec2 uv_diagonal = (base_pos + vec2(fmx - 0.5 + fmxe, fmy - 0.5 + fmye)) * params.pixel_size;
-	vec4 color_diagonal = textureLod(source_texture, vec3(uv_diagonal, index_diagonal), 0.0);
-
-	// reduce weight for samples near edge - if the edge is on both sides, weight goes to 0
 	vec4 blendWeights;
 	blendWeights.x = 1.0;
 	blendWeights.y = (edgesLRTB.x + edgesLRTB.y) * 0.5;
 	blendWeights.z = (edgesLRTB.z + edgesLRTB.w) * 0.5;
 	blendWeights.w = (blendWeights.y + blendWeights.z) * 0.5;
 
-	// calculate weighted average
-	float blendWeightsSum = dot(blendWeights, vec4(1.0, 1.0, 1.0, 1.0));
-	color += color_horizontal * blendWeights.y;
-	color += color_vertical * blendWeights.z;
-	color += color_diagonal * blendWeights.w;
+	float fmx = float(mx);
+	float fmy = float(my);
+	float fmxe = (edgesLRTB.y - edgesLRTB.x);
+	float fmye = (edgesLRTB.w - edgesLRTB.z);
+
+	if (blendWeights.y > 0.0) {
+		vec2 uv_horizontal = (base_pos + vec2(fmx + fmxe - 0.5, 0.5 - fmy)) * params.pixel_size;
+		color += textureLod(source_texture, vec3(uv_horizontal, index_horizontal), 0.0) * blendWeights.y;
+	}
+	if (blendWeights.z > 0.0) {
+		vec2 uv_vertical = (base_pos + vec2(0.5 - fmx, fmy - 0.5 + fmye)) * params.pixel_size;
+		color += textureLod(source_texture, vec3(uv_vertical, index_vertical), 0.0) * blendWeights.z;
+	}
+	if (blendWeights.w > 0.0) {
+		vec2 uv_diagonal = (base_pos + vec2(fmx - 0.5 + fmxe, fmy - 0.5 + fmye)) * params.pixel_size;
+		color += textureLod(source_texture, vec3(uv_diagonal, index_diagonal), 0.0) * blendWeights.w;
+	}
+
+	float blendWeightsSum = blendWeights.x + blendWeights.y + blendWeights.z + blendWeights.w;
 	color *= 1.0 / blendWeightsSum;
 
 	imageStore(dest_image, ssC, color);

@@ -43,6 +43,10 @@ params;
 
 shared uint group_max;
 shared uint group_quarters;
+shared uint s_index;
+shared uint s_slot;
+shared uvec3 s_brick;
+shared uvec3 s_slot_base;
 
 float shape_falloff(uint p_index, uvec3 p_lattice) {
 	vec3 p = vec3(p_lattice) * instances.data[p_index].origin_voxel.w;
@@ -55,6 +59,9 @@ float shape_falloff(uint p_index, uvec3 p_lattice) {
 		float r2 = dot(d, d);
 		if (r2 >= 1.0) {
 			return 0.0;
+		}
+		if (edge <= 0.0) {
+			return 1.0;
 		}
 		float e = clamp(edge / max(min(half_size.x, min(half_size.y, half_size.z)), 1.0e-4), 0.0, 1.0);
 		falloff = e > 0.0 ? (1.0 - smoothstep(1.0 - e, 1.0, sqrt(r2))) : 1.0;
@@ -86,15 +93,21 @@ void main() {
 	if (gl_LocalInvocationIndex == 0u) {
 		group_max = 0u;
 		group_quarters = 0u;
+		uvec2 job = jobs.data[job_index];
+		s_index = job.x;
+		uvec4 bricks = instances.data[job.x].bricks;
+		s_brick = media_unlinear(job.y, bricks.xyz);
+		uint slot = pages.data[bricks.w + job.y];
+		s_slot = slot;
+		s_slot_base = slot != MEDIA_EMPTY_SLOT ? media_slot_coord(slot, params.atlas_bricks.xyz) * MEDIA_BRICK_SAMPLES : uvec3(0u);
 	}
+	memoryBarrierShared();
 	barrier();
 
-	uvec2 job = jobs.data[job_index];
-	uint index = job.x;
-	uvec3 bricks = instances.data[index].bricks.xyz;
+	uint index = s_index;
 	uvec3 lattice_dims = instances.data[index].lattice.xyz;
-	uvec3 brick = media_unlinear(job.y, bricks);
-	uint slot = pages.data[instances.data[index].bricks.w + job.y];
+	uvec3 brick = s_brick;
+	uint slot = s_slot;
 	uvec3 l = gl_LocalInvocationID;
 	uvec3 g = min(brick * MEDIA_BRICK_CELLS + l, lattice_dims - 1u);
 
@@ -115,12 +128,12 @@ void main() {
 		density *= noise;
 		heat *= noise;
 	}
-	density = max(density * instances.data[index].shape.x, 0.0);
-	heat = max(heat * instances.data[index].shape.x, 0.0);
+	float scale = instances.data[index].shape.x;
+	density = max(density * scale, 0.0);
+	heat = max(heat * scale, 0.0);
 
 	if (slot != MEDIA_EMPTY_SLOT) {
-		uvec3 base = media_slot_coord(slot, params.atlas_bricks.xyz) * MEDIA_BRICK_SAMPLES;
-		imageStore(atlas, ivec3(base + l), vec4(density, heat, 0.0, 0.0));
+		imageStore(atlas, ivec3(s_slot_base + l), vec4(density, heat, 0.0, 0.0));
 	}
 
 	if (density > 0.0) {
