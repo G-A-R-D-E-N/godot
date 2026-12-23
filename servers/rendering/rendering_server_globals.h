@@ -66,6 +66,8 @@ struct RenderFrameTimes {
 	};
 	bool enabled = false;
 	uint32_t frames = 0;
+	uint32_t cull_instances = 0;
+	uint32_t cull_chunks = 0;
 	uint64_t usec[PART_MAX] = {};
 	uint64_t last_draw_end = 0;
 	uint64_t last_print = 0;

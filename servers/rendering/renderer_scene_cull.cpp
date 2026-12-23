@@ -3777,6 +3777,8 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.visibility_range_scale = p_camera_data->visibility_range_scale;
 		const uint32_t active_cull_threads = MIN((uint32_t)scene_cull_result_threads.size(), MAX(1u, (uint32_t)((cull_to + 2047u) / 2048u)));
 		cull_data.cull_threads = active_cull_threads;
+		RSG::frame_times.cull_instances = cull_to;
+		RSG::frame_times.cull_chunks = active_cull_threads;
 #ifdef DEBUG_CULL_TIME
 		uint64_t time_from = OS::get_singleton()->get_ticks_usec();
 #endif

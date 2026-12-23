@@ -3491,6 +3491,22 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 						(double)(grfc_t6 - s_win) * 0.001, (int)s_n,
 						s_tot * inv, s_set * inv, s_fill * inv, s_vbd * inv, s_pre * inv, s_preop * inv, s_vbr * inv, s_op * inv, s_post * inv,
 						(int)render_list[RENDER_LIST_OPAQUE].elements.size()));
+				uint32_t skinned = 0;
+				uint32_t multimesh = 0;
+				uint32_t particles = 0;
+				uint32_t merged = 0;
+				for (const GeometryInstanceSurfaceDataCache *surf : render_list[RENDER_LIST_OPAQUE].elements) {
+					skinned += surf->owner->mesh_instance.is_valid();
+					multimesh += surf->owner->data->base_type == RSE::INSTANCE_MULTIMESH;
+					particles += surf->owner->data->base_type == RSE::INSTANCE_PARTICLES;
+				}
+				for (const RenderElementInfo &info : render_list[RENDER_LIST_OPAQUE].element_info) {
+					merged += info.repeat > 1;
+				}
+				print_line(vformat("[GARDEN_OPAQUE_KINDS] opaque=%d skinned=%d multimesh=%d particles=%d merged_runs=%d motion=%d alpha=%d depth_pass=%d depth_mode=%d unified_hiz=%d visbuf=%d",
+						(int64_t)render_list[RENDER_LIST_OPAQUE].elements.size(), skinned, multimesh, particles, merged,
+						(int64_t)render_list[RENDER_LIST_MOTION].elements.size(), (int64_t)render_list[RENDER_LIST_ALPHA].elements.size(),
+						int(depth_pre_pass), int(depth_pass_mode), int(using_unified_hiz), int(visbuf_active)));
 				s_win = grfc_t6;
 				s_n = s_tot = s_set = s_fill = s_vbd = s_pre = s_preop = s_vbr = s_op = s_post = 0;
 			}
