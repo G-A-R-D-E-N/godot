@@ -109,6 +109,7 @@ TEST_CASE("[ShadowCache] Visibility-range static casters stay cached and invalid
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
 		uint8_t static_shadow_cached_cascades = 0;
+		uint32_t static_shadow_spread_id = 0;
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb;
 		AABB prev_transformed_aabb;
@@ -228,6 +229,7 @@ TEST_CASE("[ShadowCache] Settled dynamic caster promotes back to static and re-d
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
 		uint8_t static_shadow_cached_cascades = 0;
+		uint32_t static_shadow_spread_id = 0;
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(2.0, 2.0, 2.0));
 		AABB prev_transformed_aabb;
@@ -305,6 +307,7 @@ TEST_CASE("[ShadowCache] Per-cascade range-end routing caches long-range buildin
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
 		uint8_t static_shadow_cached_cascades = 0;
+		uint32_t static_shadow_spread_id = 0;
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(4.0, 4.0, 4.0));
 		void *visibility_parent = nullptr;
@@ -397,6 +400,7 @@ TEST_CASE("[ShadowCache] Masked visibility-transition invalidation skips far cas
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
 		uint8_t static_shadow_cached_cascades = 0;
+		uint32_t static_shadow_spread_id = 0;
 		FakeGeom *base_data = nullptr;
 		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(4.0, 4.0, 4.0));
 		void *visibility_parent = nullptr;
@@ -442,6 +446,7 @@ TEST_CASE("[ShadowCache] Skinned and particle instances without cached cascades 
 		FakeScenario *scenario = nullptr;
 		RID skeleton;
 		uint8_t static_shadow_cached_cascades = 0;
+		uint32_t static_shadow_spread_id = 0;
 		AABB transformed_aabb;
 		AABB prev_transformed_aabb;
 		uint64_t static_shadow_last_mutated_frame = 0;
