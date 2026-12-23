@@ -1317,7 +1317,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					scene_state.used_lightmap = true;
 				}
 
-				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING) {
+				if ((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING) && !((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS) && _is_sss_below_half_pixel(inst, p_render_data))) {
 					scene_state.used_sss = true;
 				}
 				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS) {
@@ -2365,6 +2365,20 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 		RD::get_singleton()->draw_command_end_label();
 	}
 #endif
+}
+
+bool RenderForwardClustered::_is_sss_below_half_pixel(const GeometryInstanceForwardClustered *p_instance, const RenderDataRD *p_render_data) const {
+	const float largest_radius = GLOBAL_GET_CACHED(float, "rendering/environment/subsurface_scattering/largest_radius");
+	const RenderSceneDataRD *scene_data = p_render_data->scene_data;
+	if (largest_radius <= 0.0f || scene_data->cam_orthogonal || scene_data->view_count > 1 || p_render_data->render_buffers.is_null()) {
+		return false;
+	}
+	const Vector3 forward = -scene_data->cam_transform.basis.get_column(Vector3::AXIS_Z).normalized();
+	const AABB &bounds = p_instance->transformed_aabb;
+	const real_t nearest_depth = forward.dot(bounds.get_center() - scene_data->cam_transform.origin) - forward.abs().dot(bounds.size) * 0.5;
+	const Size2 size = p_render_data->render_buffers->get_internal_size();
+	const real_t pixels_at_one_meter = 0.5 * MAX(Math::abs(scene_data->cam_projection.columns[0][0]) * size.x, Math::abs(scene_data->cam_projection.columns[1][1]) * size.y);
+	return nearest_depth > 0.0 && 3.0 * largest_radius * pixels_at_one_meter <= 0.5 * nearest_depth;
 }
 
 void RenderForwardClustered::_process_sss(Ref<RenderSceneBuffersRD> p_render_buffers, const Projection &p_camera, uint32_t p_taa_frame, bool p_sss_radius_written) {

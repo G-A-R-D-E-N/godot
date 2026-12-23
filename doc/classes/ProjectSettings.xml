@@ -3160,6 +3160,9 @@
 		<member name="rendering/environment/ssgi/traced/thickness" type="float" setter="" getter="" default="0.5">
 			Assumed thickness in meters of surfaces in the depth buffer for the traced backend. A ray passing further behind a surface than this does not hit it.
 		</member>
+		<member name="rendering/environment/subsurface_scattering/largest_radius" type="float" setter="" getter="" default="0.0">
+			The largest [code]SSS_RADIUS[/code] that any material of the project writes, in meters. If greater than [code]0.0[/code], the subsurface scattering pass is skipped while every material that writes [code]SSS_RADIUS[/code] is so far away that this radius covers less than half a pixel, where the pass has no effect. If [code]0.0[/code], the pass runs whenever such a material is in view.
+		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale" type="float" setter="" getter="" default="0.01">
 			Scales the depth over which the subsurface scattering effect is applied. A high value may allow light to scatter into a part of the mesh or another mesh that is close in screen space but far in depth. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_scale].
 			[b]Note:[/b] This property is only read when the project starts. To set the subsurface scattering depth scale at runtime, call [method RenderingServer.sub_surface_scattering_set_scale] instead.
@@ -4098,6 +4101,9 @@
 		<member name="rendering/rendering_device/vulkan/memory_reserve_mb" type="int" setter="" getter="" default="-1">
 			Amount of video memory (in MiB) to allocate at startup for buffers and sampled textures. Allocating new video memory blocks while rendering can stall the GPU for tens of milliseconds on some platforms; reserved blocks are reused instead. [code]-1[/code] reserves one quarter of the video memory heap on GPUs with at least 10 GiB of video memory, and nothing on smaller GPUs. [code]0[/code] disables the reserve. The reserve never exceeds half of the heap.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/scaling_3d/skip_pass_at_same_size" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], viewports with bilinear or nearest 3D scaling and FXAA or SMAA do not copy the picture through an extra scaling pass while the 3D resolution equals the viewport size.
 		</member>
 		<member name="rendering/scaling_3d/fsr_sharpness" type="float" setter="" getter="" default="0.2">
 			Determines how sharp the upscaled image will be when using the FSR upscaling mode. Sharpness halves with every whole number. Values go from 0.0 (sharpest) to 2.0. Values above 2.0 won't make a visible difference.
