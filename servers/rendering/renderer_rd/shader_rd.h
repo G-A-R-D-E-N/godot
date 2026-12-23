@@ -176,6 +176,7 @@ private:
 	LocalVector<RetiredLazyPrecompileSlots> lazy_precompile_retired;
 	LocalVector<int> lazy_precompile_variants;
 	LocalVector<uint8_t> lazy_precompile_registered;
+	LocalVector<uint8_t> lazy_precompile_requested;
 
 	RID_Owner<Version, true> version_owner;
 	Mutex versions_mutex;
@@ -330,7 +331,8 @@ public:
 	bool version_free(RID p_version);
 
 	void set_per_variant_lazy(bool p_enable) { per_variant_lazy = p_enable; }
-	void register_lazy_precompile_variant(int p_variant);
+	void register_lazy_precompile_variant(int p_variant, bool p_requested = true);
+	Vector<int> get_lazy_precompile_variants(bool p_only_requested);
 	bool version_is_variant_precompiling(RID p_version, int p_variant);
 	bool version_poll_or_start_variant(RID p_version, int p_variant);
 	static uint64_t get_lazy_variants_finished() { return lazy_variants_finished.load(std::memory_order_acquire); }

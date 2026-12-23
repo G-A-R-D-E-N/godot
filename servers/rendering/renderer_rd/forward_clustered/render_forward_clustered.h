@@ -152,6 +152,12 @@ public:
 
 		RID render_sdfgi_uniform_set;
 
+		struct SSSRadiusWait {
+			uint64_t start_msec = 0;
+			uint64_t next_check_msec = 0;
+			bool over = false;
+		} sss_radius_wait;
+
 		void ensure_specular();
 		void ensure_sss_radius();
 		bool has_specular() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SPECULAR); }
@@ -807,19 +813,19 @@ private:
 	GlobalPipelineData global_pipeline_data_required = {};
 	GlobalPipelineData global_pipeline_data_remembered = {};
 
-	bool sss_radius_pipelines_ready = false;
-	uint32_t sss_radius_waited_frames = 0;
-	static constexpr uint32_t SSS_RADIUS_LONGEST_WAIT_FRAMES = 1200;
-	bool _are_sss_radius_pipelines_ready();
+	static constexpr uint64_t SSS_RADIUS_LONGEST_WAIT_MSEC = 30000;
+	static constexpr uint64_t SSS_RADIUS_CHECK_INTERVAL_MSEC = 33;
+	bool _are_sss_radius_pipelines_ready(RenderBufferDataForwardClustered *p_rb_data, uint32_t p_color_pass_flags);
 
 	bool remember_pipeline_features = false;
-	uint32_t pipeline_features_stored = 0;
-	uint32_t pipeline_features_frames = 0;
-	static constexpr uint32_t FRAMES_BEFORE_FEATURES_ARE_FORGOTTEN = 1000;
+	String pipeline_features_stored;
+	uint64_t first_view_msec = 0;
+	static constexpr uint64_t MSEC_BEFORE_FEATURES_ARE_FORGOTTEN = 600000;
+	static constexpr const char *PIPELINE_FEATURES_FORMAT = "features-1";
 	static uint32_t _get_rememberable_pipeline_features();
 	GlobalPipelineData _get_wanted_pipeline_data() const;
 	void _load_remembered_pipeline_features();
-	void _store_pipeline_features(uint32_t p_features);
+	void _store_pipeline_features(bool p_forget_unused);
 
 	struct SurfacePipelineCacheKey {
 		uint64_t global_key = 0;

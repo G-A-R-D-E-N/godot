@@ -84,16 +84,33 @@ static bool _write_single_variant_cache_payload(const Ref<FileAccess> &p_file, c
 	return ok && p_file->get_error() == OK;
 }
 
-void ShaderRD::register_lazy_precompile_variant(int p_variant) {
+void ShaderRD::register_lazy_precompile_variant(int p_variant, bool p_requested) {
 	if (p_variant < 0 || p_variant >= variant_defines.size() || !variants_enabled[p_variant]) {
 		return;
 	}
 	MutexLock lock(lazy_precompile_mutex);
-	if (uint32_t(p_variant) >= lazy_precompile_registered.size() || lazy_precompile_registered[p_variant]) {
+	if (uint32_t(p_variant) >= lazy_precompile_registered.size()) {
+		return;
+	}
+	if (p_requested) {
+		lazy_precompile_requested[p_variant] = 1;
+	}
+	if (lazy_precompile_registered[p_variant]) {
 		return;
 	}
 	lazy_precompile_registered[p_variant] = 1;
 	lazy_precompile_variants.push_back(p_variant);
+}
+
+Vector<int> ShaderRD::get_lazy_precompile_variants(bool p_only_requested) {
+	Vector<int> variants;
+	MutexLock lock(lazy_precompile_mutex);
+	for (uint32_t i = 0; i < lazy_precompile_registered.size(); i++) {
+		if (p_only_requested ? lazy_precompile_requested[i] : lazy_precompile_registered[i]) {
+			variants.push_back(i);
+		}
+	}
+	return variants;
 }
 
 void ShaderRD::_initialize_lazy_version(Version *p_version, bool p_start_async) {

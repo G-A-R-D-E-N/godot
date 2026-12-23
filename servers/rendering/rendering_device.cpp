@@ -9559,7 +9559,8 @@ void RenderingDevice::_make_room_for_new_pipelines() {
 	const bool base_leaves_no_room = pipeline_cache_base_size / (1024 * 1024) + join_mb >= limit_mb;
 	const String new_path = _get_new_pipeline_cache_path();
 	Ref<DirAccess> dir = DirAccess::create_for_path(pipeline_cache_file_path);
-	if (dir.is_null() || !dir->file_exists(new_path)) {
+	const bool saved = base_leaves_no_room && _save_pipeline_cache_file();
+	if (dir.is_null() || (!saved && !dir->file_exists(new_path))) {
 		return;
 	}
 	if (base_leaves_no_room) {

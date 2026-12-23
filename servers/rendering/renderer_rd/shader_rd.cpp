@@ -1124,6 +1124,7 @@ void ShaderRD::initialize(const Vector<VariantDefine> &p_variant_defines, const 
 		variants_enabled.push_back(true);
 		variant_to_group.push_back(p_variant_defines[i].group);
 		lazy_precompile_registered.push_back(0);
+		lazy_precompile_requested.push_back(0);
 
 		// Map variant array index to group id, so we can iterate over groups later.
 		if (!group_to_variant_map.has(p_variant_defines[i].group)) {
