@@ -295,7 +295,7 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 	return final_sh;
 }
 
-vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, vec3 p_view_dir, float p_roughness, float p_metallic, float p_ao, float p_spec_weight) {
+vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_geo_normal, vec3 p_world_pos, vec3 p_view_dir, float p_roughness, float p_metallic, float p_ao, float p_spec_weight) {
 	vec3 n = p_world_normal;
 	vec3 l = resolve_frame.sun_dir_intensity.xyz;
 	vec3 v = p_view_dir;
@@ -308,7 +308,7 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, vec
 
 	vec3 direct = vec3(0.0);
 	if (ndl > 0.0) {
-		float shadow = sample_directional_shadow(p_world_pos, n);
+		float shadow = sample_directional_shadow(p_world_pos, p_geo_normal);
 		if (shadow > 0.0) {
 			vec3 h = normalize(l + v);
 			float ndh = max(dot(n, h), 0.0);
@@ -346,13 +346,23 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, vec
 	}
 	if (resolve_frame.radiance_params.w > 0.5 && (sw > 0.001 || p_metallic > 0.001)) {
 		vec3 refl = reflect(-v, n);
+		refl = mix(refl, n, p_roughness * p_roughness);
+		float horizon = min(1.0 + dot(refl, p_geo_normal), 1.0);
 		vec2 ref_uv = vec3_to_oct_with_border(refl, resolve_frame.radiance_params.xy);
-		float ref_lod = clamp(p_roughness, 0.0, 1.0) * resolve_frame.radiance_params.z;
 #ifdef USE_RADIANCE_OCTMAP_ARRAY
-		vec3 rad_spec = textureLod(sampler2DArray(radiance_octmap, clamp_linear_sampler), vec3(ref_uv, ref_lod), 0.0).rgb;
+		float roughness_lod;
+		float blend = modf(sqrt(clamp(p_roughness, 0.0, 1.0)) * resolve_frame.radiance_params.z, roughness_lod);
+		vec3 rad_a = textureLod(sampler2DArray(radiance_octmap, clamp_linear_sampler), vec3(ref_uv, roughness_lod), 0.0).rgb;
+		vec3 rad_spec = rad_a;
+		if (blend > 0.0) {
+			vec3 rad_b = textureLod(sampler2DArray(radiance_octmap, clamp_linear_sampler), vec3(ref_uv, min(roughness_lod + 1.0, resolve_frame.radiance_params.z)), 0.0).rgb;
+			rad_spec = mix(rad_a, rad_b, blend);
+		}
 #else
+		float ref_lod = sqrt(clamp(p_roughness, 0.0, 1.0)) * resolve_frame.radiance_params.z;
 		vec3 rad_spec = textureLod(sampler2D(radiance_octmap, clamp_linear_sampler), ref_uv, ref_lod).rgb;
 #endif
+		rad_spec *= horizon * horizon;
 		float f_nv = 1.0 - ndv;
 		float f_nv2 = f_nv * f_nv;
 		float f_nv5 = f_nv2 * f_nv2 * f_nv;
@@ -413,6 +423,7 @@ void main() {
 	vec2 pixel_ndc = ((vec2(pixel) + 0.5) * resolve_frame.viewport_params.zw) * 2.0 - 1.0;
 	vec3 world_pos = vec3(0.0);
 	vec3 world_normal = vec3(0.0, 1.0, 0.0);
+	vec3 geo_normal = vec3(0.0, 1.0, 0.0);
 	vec3 albedo = vec3(0.0);
 	float roughness = 0.5;
 	float metallic = 0.0;
@@ -464,6 +475,7 @@ void main() {
 			vec3 ln1 = vgeo_unpack_oct_snorm16(v1.normal_oct);
 			vec3 ln2 = vgeo_unpack_oct_snorm16(v2.normal_oct);
 			world_normal = normalize(nrm_mat * (ln0 * bc.bary.x + ln1 * bc.bary.y + ln2 * bc.bary.z));
+			geo_normal = world_normal;
 			vec3 dnrm_dx = m3 * (ln0 * bc.dbary_dx.x + ln1 * bc.dbary_dx.y + ln2 * bc.dbary_dx.z);
 			vec3 dnrm_dy = m3 * (ln0 * bc.dbary_dy.x + ln1 * bc.dbary_dy.y + ln2 * bc.dbary_dy.z);
 			normal_var = clamp((dot(dnrm_dx, dnrm_dx) + dot(dnrm_dy, dnrm_dy)) * (inv_scale * inv_scale), 0.0, 1.0);
@@ -540,6 +552,9 @@ void main() {
 			if (inst.scale_and_flags.y > 0.5 && dot(world_normal, to_cam) < 0.0) {
 				world_normal = -world_normal;
 			}
+			if (inst.scale_and_flags.y > 0.5 && dot(geo_normal, to_cam) < 0.0) {
+				geo_normal = -geo_normal;
+			}
 			s_nrm[ly][lx] = vec4(world_normal, float(cref.instance_index + 1u));
 		}
 	}
@@ -566,7 +581,7 @@ void main() {
 	roughness = clamp(sqrt(roughness * roughness + min(max(normal_var * 0.5, nm_var * 0.5), 0.36)), 0.08, 1.0);
 	metallic = clamp(metallic, 0.0, 1.0);
 
-	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, world_pos, view_dir, roughness, metallic, ao, spec_weight);
+	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, geo_normal, world_pos, view_dir, roughness, metallic, ao, spec_weight);
 	if (resolve_frame.fog_color_density.w > 0.0) {
 		float fog_amt = 0.0;
 		if (resolve_frame.fog_params.w > 0.0) {
