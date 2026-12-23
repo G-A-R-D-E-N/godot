@@ -619,11 +619,11 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 		thread_load_mutex.lock();
 	}
 
-	if (load_task.resource.is_null() && final_res.is_valid()) {
+	if (load_task.resource.is_null()) {
 		load_task.resource = final_res;
+		load_task.error = load_err;
 	}
 	load_task.progress = 1.0;
-	load_task.error = load_task.resource.is_valid() ? OK : load_err;
 
 	if (cleaning_tasks || load_task.error != OK) {
 		load_task.status = THREAD_LOAD_FAILED;
