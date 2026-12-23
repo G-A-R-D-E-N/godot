@@ -583,8 +583,10 @@ void main() {
 					if ((mat.flags & 8u) != 0u) {
 						nm_xy.y = -nm_xy.y;
 					}
-					float nm_z = sqrt(max(1.0 - dot(nm_xy, nm_xy), 0.0));
-					world_normal = normalize(T * nm_xy.x + B * nm_xy.y + world_normal * nm_z);
+					vec3 nm = vec3(nm_xy, sqrt(max(1.0 - dot(nm_xy, nm_xy), 0.0)));
+					float normal_scale = unpackHalf2x16(mat.extra_flags).y;
+					nm = normalize(normal_scale < 1.0 ? mix(vec3(0.0, 0.0, 1.0), nm, normal_scale) : vec3(nm.xy * normal_scale, nm.z));
+					world_normal = normalize(T * nm.x + B * nm.y + world_normal * nm.z);
 				}
 			}
 

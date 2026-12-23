@@ -59,6 +59,7 @@ public:
 	static constexpr uint32_t MAX_BINDLESS_TEXTURES = 8192u;
 	static constexpr uint32_t MAX_MATERIALS = 16384u;
 	static constexpr uint32_t INVALID_TEX_INDEX = 0xFFFFFFFFu;
+	static constexpr uint64_t TEXTURE_RETRY_INTERVAL_USEC = 2000000u;
 
 	static constexpr uint32_t MAT_FLAG_HAS_ALBEDO_TEX = 1u << 0;
 	static constexpr uint32_t MAT_FLAG_HAS_NORMAL_TEX = 1u << 1;
@@ -69,12 +70,25 @@ public:
 	static constexpr uint32_t MAT_EXTRA_SPEC_PACKING_2 = 1u << 1;
 	static constexpr uint32_t MAT_EXTRA_USE_SPEC_WEIGHT_RANGE = 1u << 2;
 	static constexpr uint32_t MAT_EXTRA_COMPAT_F0 = 1u << 3;
+	static constexpr uint32_t MAT_EXTRA_ISOTROPIC_ALPHA = 1u << 4;
+	static constexpr uint32_t MAT_EXTRA_NORMAL_SCALE_SHIFT = 16u;
+
+	enum RejectReason {
+		REJECT_UNSUPPORTED,
+		REJECT_TEXTURE_NOT_READY,
+		REJECT_OPACITY_RANGE,
+		REJECT_BASE_WEIGHT_TEXTURE,
+		REJECT_MAX,
+	};
 
 private:
 	LocalVector<VisbufMaterialDescGpu> materials;
 	LocalVector<uint32_t> material_versions;
 	HashMap<RID, uint32_t> material_to_id;
 	HashMap<RID, uint32_t> rejected_materials;
+	LocalVector<RID> texture_retry_materials;
+	uint64_t texture_retry_usec = 0;
+	uint32_t reject_counts[REJECT_MAX] = {};
 	uint64_t last_material_epoch = 0;
 	uint64_t reclaim_epoch = 0;
 	bool material_epoch_changed = true;
@@ -102,7 +116,8 @@ private:
 	RID hw_bindless_shader;
 
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
-	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, bool p_uses_vertex = false);
+	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, bool p_uses_vertex, bool p_alpha_clip, RejectReason &r_reason);
+	void _reject_material(RID p_material_rid, uint32_t p_version, RejectReason p_reason);
 	void _mark_hw_bindless_if_needed(const VisbufMaterialDescGpu &p_desc, bool p_alpha_clip);
 	bool _reclaim_dead_textures();
 
@@ -118,6 +133,7 @@ public:
 	RID get_bindless_uniform_set() const { return bindless_uniform_set; }
 	RID get_hw_bindless_uniform_set() const { return hw_bindless_uniform_set.is_valid() ? hw_bindless_uniform_set : bindless_uniform_set; }
 	uint32_t get_material_count() const { return materials.size(); }
+	uint32_t get_reject_count(RejectReason p_reason) const { return reject_counts[p_reason]; }
 	bool is_material_bindless_ready(uint32_t p_mat_id, bool p_alpha_clip) const;
 	bool material_has_depth_offset(uint32_t p_mat_id) const { return p_mat_id < materials.size() && (materials[p_mat_id].flags >> 24u) != 0u; }
 	uint64_t get_current_epoch() const { return last_material_epoch; }

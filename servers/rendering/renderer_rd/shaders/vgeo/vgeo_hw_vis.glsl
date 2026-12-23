@@ -149,7 +149,15 @@ void main() {
 		float a = float((mat.flags >> 16u) & 0xFFu) * (1.0 / 255.0);
 		if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < 8192u) {
 			vec2 suv = v_uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
-			a *= texture(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv).a;
+			if ((mat.extra_flags & 16u) != 0u) {
+				vec2 tex_size = vec2(textureSize(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), 0));
+				vec2 suv_dx = dFdx(suv) * tex_size;
+				vec2 suv_dy = dFdy(suv) * tex_size;
+				float alpha_lod = 0.5 * log2(max(max(dot(suv_dx, suv_dx), dot(suv_dy, suv_dy)), 1e-8));
+				a *= textureLod(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv, alpha_lod).a;
+			} else {
+				a *= texture(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv).a;
+			}
 		}
 		float thresh = float((mat.flags >> 8u) & 0xFFu) * (1.0 / 255.0);
 		if (a < thresh) {

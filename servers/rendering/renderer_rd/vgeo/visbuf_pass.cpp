@@ -547,7 +547,7 @@ void VisbufPass::_log_telemetry(const Size2i &p_viewport_size) {
 		return;
 	}
 	if (telemetry_frames == 1 || (telemetry_frames % 120) == 0) {
-		print_line(vformat("VGEO_VISBUF_TELEMETRY active=1 atomic64=%d sw_raster=%d size=%dx%d frames=%d live_surf=%d live_clusters=%d live_mats=%d bindless=%d sun_e=%.3f amb=%.3f sh_en=%.0f sh_op=%.2f splits=%.0f/%.0f/%.0f/%.0f far=%d depth_exports=%d",
+		print_line(vformat("VGEO_VISBUF_TELEMETRY active=1 atomic64=%d sw_raster=%d size=%dx%d frames=%d live_surf=%d live_clusters=%d live_mats=%d bindless=%d sun_e=%.3f amb=%.3f sh_en=%.0f sh_op=%.2f splits=%.0f/%.0f/%.0f/%.0f far=%d depth_exports=%d rejected=%d/%d/%d/%d",
 				use_int64_atomics ? 1 : 0,
 				is_visbuf_sw_raster_enabled() ? 1 : 0,
 				p_viewport_size.width,
@@ -566,7 +566,11 @@ void VisbufPass::_log_telemetry(const Size2i &p_viewport_size) {
 				live_resolve_ubo.shadow_split_offsets[2],
 				live_resolve_ubo.shadow_split_offsets[3],
 				live_far_shadow_buffer.is_valid() ? 1 : 0,
-				int64_t(telemetry_depth_exports)));
+				int64_t(telemetry_depth_exports),
+				material_table.get_reject_count(VisbufMaterialTable::REJECT_UNSUPPORTED),
+				material_table.get_reject_count(VisbufMaterialTable::REJECT_TEXTURE_NOT_READY),
+				material_table.get_reject_count(VisbufMaterialTable::REJECT_OPACITY_RANGE),
+				material_table.get_reject_count(VisbufMaterialTable::REJECT_BASE_WEIGHT_TEXTURE)));
 	}
 }
 

@@ -30,6 +30,7 @@
 
 #include "visbuf_pass.h"
 
+#include "core/config/project_settings.h"
 #include "servers/rendering/renderer_geometry_instance.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/light_storage.h"
@@ -37,6 +38,8 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
+#include "servers/rendering/rendering_server_globals.h"
+#include "servers/rendering/storage/utilities.h"
 
 using namespace RendererRD;
 
@@ -530,7 +533,7 @@ void VisbufPass::render_scene_hook(RenderDataRD *p_render_data, Ref<RenderSceneB
 }
 
 bool VisbufPass::can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers) {
-	if (!is_visbuf_hybrid_enabled() || p_render_buffers.is_null() || p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
+	if (!is_visbuf_hybrid_enabled() || !GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_draw_surfaces") || p_render_buffers.is_null() || p_render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED) {
 		return false;
 	}
 	const Size2i sz = p_render_buffers->get_internal_size();
@@ -612,7 +615,7 @@ bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_m
 }
 
 bool VisbufPass::has_live_submissions() {
-	return singleton && !singleton->pending_surfaces.is_empty();
+	return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_draw_surfaces") && singleton && !singleton->pending_surfaces.is_empty();
 }
 
 uint32_t VisbufPass::get_live_pending_surfaces_count() {
@@ -706,14 +709,17 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	frame.sun_color.a = CLAMP(float(amb.color.x + amb.color.y + amb.color.z) * (1.0f / 3.0f) * MAX(amb.sky_energy, 0.25f) * exp_norm, 0.02f, 2.0f);
 
 	rd->draw_command_begin_label("VGeo VisBuf Live Depth");
+	RENDER_TIMESTAMP("VisBuf Classify");
 	singleton->clear_visbuf(p_render_buffers);
 	singleton->classify_clusters(inputs, frame);
+	RENDER_TIMESTAMP("VisBuf Visibility");
 	singleton->rasterize_sw(p_render_buffers, inputs, frame);
 	const bool hw_ran = singleton->rasterize_hw(p_render_buffers, inputs, frame);
 	if (p_clear_depth && singleton->_use_hw_rop() && !hw_ran) {
 		rd->draw_command_end_label();
 		return false;
 	}
+	RENDER_TIMESTAMP("VisBuf Depth Export");
 	singleton->export_depth(p_render_buffers, p_depth_framebuffer, frame);
 	rd->draw_command_end_label();
 
@@ -814,6 +820,7 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 
 	RD *rd = RD::get_singleton();
 	rd->draw_command_begin_label("VGeo VisBuf Live Resolve");
+	RENDER_TIMESTAMP("VisBuf Resolve");
 	if (singleton->live_frame_inputs.active_bucket_count > 1u) {
 		singleton->classify_tiles(p_render_buffers, singleton->live_frame_inputs, singleton->live_frame_params);
 	}

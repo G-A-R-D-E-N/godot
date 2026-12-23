@@ -222,6 +222,7 @@ void RenderForwardClustered::_restore_visbuf_surfaces_to_opaque_list() {
 	if (visbuf_submitted_surfaces.is_empty()) {
 		return;
 	}
+	_finish_prepared_lists(true);
 	RD::get_singleton()->buffer_write_tasks_wait();
 	RenderList &rl = render_list[RENDER_LIST_OPAQUE];
 	for (uint32_t i = 0; i < visbuf_submitted_surfaces.size(); i++) {
@@ -256,6 +257,8 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 		}
 		if (p_needs_pre_resolve) {
 			_post_prepass_render(p_render_data, p_using_gi);
+		}
+		if (p_needs_pre_resolve || visbuf_ran) {
 			RENDER_TIMESTAMP("Render Depth Pre-Pass");
 		}
 	}
@@ -263,6 +266,7 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 }
 
 void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular) {
+	RENDER_TIMESTAMP("VisBuf Colour Clear");
 	RD::get_singleton()->draw_list_begin(p_opaque_fb, r_draw_flags, p_clear, 0.0f, 0u, p_render_data->render_region);
 	RD::get_singleton()->draw_list_end();
 	r_draw_flags = RD::DRAW_DEFAULT_ALL;
