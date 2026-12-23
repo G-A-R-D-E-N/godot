@@ -120,6 +120,7 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 	ubo.taa_jitter[0] = taa_jitter.x;
 	ubo.taa_jitter[1] = taa_jitter.y;
 	ubo.taa_frame_count = taa_frame_count;
+	ubo.transition_frame = transition_frame;
 
 	ubo.z_far = z_far;
 	ubo.z_near = z_near;

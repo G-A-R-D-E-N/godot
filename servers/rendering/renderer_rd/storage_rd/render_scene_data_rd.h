@@ -46,6 +46,7 @@ public:
 	Projection cam_projection;
 	Vector2 taa_jitter;
 	float taa_frame_count = 0.0f;
+	float transition_frame = 0.0f;
 	uint32_t camera_visible_layers;
 	bool cam_orthogonal = false;
 	bool flip_y = false;
@@ -178,7 +179,7 @@ private:
 		float ambient_light_color_energy[4];
 
 		float reflection_color[3];
-		uint32_t pad;
+		float transition_frame;
 
 		float ambient_color_sky_mix;
 		float fog_density;

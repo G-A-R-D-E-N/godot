@@ -348,6 +348,9 @@ public:
 		float range_begin_margin = 0.0f;
 		float range_end_margin = 0.0f;
 		float children_fade_alpha = 1.0f;
+		float change_alpha = 1.0f;
+		float change_hold = 0.0f;
+		uint64_t change_frame = 0;
 	};
 
 	class VisibilityArray : public BinSortedArray<InstanceVisibilityData> {
@@ -1175,6 +1178,7 @@ public:
 	bool cull_caller_helps = false;
 	void _finish_cull_group(WorkerThreadPool::GroupID p_group) const;
 	bool dithered_instance_fade = false;
+	bool change_fade_used = false;
 	bool directional_shadow_static_cache_enabled = false;
 
 	mutable RID_Owner<Instance, true> instance_owner{ 65536, 4194304 };
@@ -1325,11 +1329,13 @@ public:
 		const Projection *camera_matrix;
 		uint64_t visibility_viewport_mask;
 		float visibility_range_scale = 1.0f;
+		float change_fade_step = 0.0f;
 		uint32_t cull_threads = 1;
 	};
 
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);
 	void _scene_cull(CullData &cull_data, InstanceCullResult &cull_result, uint64_t p_from, uint64_t p_to);
+	_FORCE_INLINE_ bool _visibility_change_fade(InstanceVisibilityData &r_vis_data, bool p_in_range, const CullData &p_cull_data, uint64_t p_frame);
 	_FORCE_INLINE_ bool _visibility_parent_check(const CullData &p_cull_data, const InstanceData &p_instance_data);
 
 	bool _render_reflection_probe_step(Instance *p_instance, int p_step);

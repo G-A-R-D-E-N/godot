@@ -1744,6 +1744,10 @@ void RendererSceneRenderRD::render_scene(const Ref<RenderSceneBuffers> &p_render
 		scene_data.camera_visible_layers = p_camera_data->visible_layers;
 		scene_data.taa_jitter = p_camera_data->taa_jitter;
 		scene_data.taa_frame_count = p_camera_data->taa_frame_count;
+		scene_data.transition_frame = p_camera_data->taa_frame_count;
+		if (p_camera_data->taa_jitter == Vector2() && !p_reflection_probe.is_valid() && GLOBAL_GET_CACHED(bool, "rendering/visibility/dithered_fade_without_taa")) {
+			scene_data.transition_frame = float(RSG::rasterizer->get_frame_number() & 255);
+		}
 		scene_data.main_cam_transform = p_camera_data->main_transform;
 		scene_data.visibility_range_scale = p_camera_data->visibility_range_scale;
 		scene_data.flip_y = !p_reflection_probe.is_valid();

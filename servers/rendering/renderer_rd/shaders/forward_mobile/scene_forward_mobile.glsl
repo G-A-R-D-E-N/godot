@@ -1303,7 +1303,7 @@ void main() {
 #CODE : FRAGMENT
 	}
 
-	if (sc_dithered_instance_fade() && dithered_instance_fade_noise(gl_FragCoord.xy + vec2(scene_data_block.data.taa_frame_count * 5.588238)) >= float(instances.data[draw_call.instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0)) {
+	if (sc_dithered_instance_fade() && dithered_instance_fade_noise(gl_FragCoord.xy + vec2(scene_data_block.data.transition_frame * 5.588238)) >= float(instances.data[draw_call.instance_index].flags >> INSTANCE_FLAGS_FADE_SHIFT) / float(255.0)) {
 		discard;
 	}
 

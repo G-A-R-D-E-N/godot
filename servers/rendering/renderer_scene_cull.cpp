@@ -3160,6 +3160,29 @@ int RendererSceneCull::_visibility_range_check(InstanceVisibilityData &r_vis_dat
 	}
 }
 
+bool RendererSceneCull::_visibility_change_fade(InstanceVisibilityData &r_vis_data, bool p_in_range, const CullData &p_cull_data, uint64_t p_frame) {
+	const float step = p_cull_data.change_fade_step;
+	if (likely(step <= 0.0f) || r_vis_data.fade_mode != RSE::VISIBILITY_RANGE_FADE_DISABLED) {
+		return p_in_range;
+	}
+	if (r_vis_data.change_frame != p_frame) {
+		const bool seen_last_frame = r_vis_data.change_frame + 1 == p_frame;
+		r_vis_data.change_frame = p_frame;
+		if (!seen_last_frame) {
+			r_vis_data.change_alpha = p_in_range ? 1.0f : 0.0f;
+			r_vis_data.change_hold = p_in_range ? 1.0f : 0.0f;
+		} else if (p_in_range) {
+			r_vis_data.change_alpha = MIN(1.0f, r_vis_data.change_alpha + step);
+			r_vis_data.change_hold = 1.0f;
+		} else if (r_vis_data.change_hold > 0.0f) {
+			r_vis_data.change_hold -= step;
+		} else {
+			r_vis_data.change_alpha = MAX(0.0f, r_vis_data.change_alpha - step);
+		}
+	}
+	return r_vis_data.change_alpha > 0.0f;
+}
+
 bool RendererSceneCull::_visibility_parent_check(const CullData &p_cull_data, const InstanceData &p_instance_data) {
 	if (p_instance_data.parent_array_index == -1) {
 		return true;
@@ -3260,7 +3283,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 #define HIDDEN_BY_VISIBILITY_CHECKS (visibility_flags == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE || visibility_flags == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN)
 #define LAYER_CHECK (visible_layers & idata.layer_mask)
 #define IN_FRUSTUM(f) (scenario->instance_aabbs[i].in_frustum(f))
-#define VIS_RANGE_CHECK ((idata.visibility_index == -1) || _visibility_range_check<false>(scenario->instance_visibility[idata.visibility_index], cull_data.cam_transform.origin, cull_data.visibility_viewport_mask, cull_data.visibility_range_scale) == 0)
+#define VIS_RANGE_CHECK ((idata.visibility_index == -1) || _visibility_change_fade(scenario->instance_visibility[idata.visibility_index], _visibility_range_check<false>(scenario->instance_visibility[idata.visibility_index], cull_data.cam_transform.origin, cull_data.visibility_viewport_mask, cull_data.visibility_range_scale) == 0, cull_data, frame_number))
 #define VIS_PARENT_CHECK (_visibility_parent_check(cull_data, idata))
 #define VIS_CHECK (visibility_check < 0 ? (visibility_check = (visibility_flags != InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK || (VIS_RANGE_CHECK && VIS_PARENT_CHECK))) : visibility_check)
 #define OCCLUSION_CULLED (has_occlusion && (idata.flags & InstanceData::FLAG_IGNORE_OCCLUSION_CULLING) == 0 && cull_data.occlusion_buffer->is_occluded(scenario->instance_aabbs[i].bounds, cull_data.cam_transform.origin, inv_cam_transform, *cull_data.camera_matrix, z_near, is_orthogonal, idata.occlusion_timeout))
@@ -3364,6 +3387,8 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 							fade = cull_data.scenario->instance_visibility[parent_idx].children_fade_alpha;
 						}
 						idata.instance_geometry->set_parent_fade_alpha(fade);
+					} else if (unlikely(change_fade_used) && idata.visibility_index != -1) {
+						idata.instance_geometry->set_parent_fade_alpha(cull_data.change_fade_step > 0.0f ? Math::smoothstep(0.0f, 1.0f, scenario->instance_visibility[idata.visibility_index].change_alpha) : 1.0f);
 					}
 
 					if (geometry_instance_pair_mask & (1 << RSE::INSTANCE_LIGHT) && (idata.flags & InstanceData::FLAG_GEOM_LIGHTING_DIRTY)) {
@@ -3856,6 +3881,11 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.camera_matrix = &p_camera_data->main_projection;
 		cull_data.visibility_viewport_mask = scenario->viewport_visibility_masks.has(p_viewport) ? scenario->viewport_visibility_masks[p_viewport] : 0;
 		cull_data.visibility_range_scale = p_camera_data->visibility_range_scale;
+		const float change_fade_seconds = dithered_instance_fade && cull_data.visibility_viewport_mask != 0 && render_reflection_probe == nullptr ? GLOBAL_GET_CACHED(float, "rendering/visibility/range_change_fade_seconds") : 0.0f;
+		if (change_fade_seconds > 0.0f) {
+			cull_data.change_fade_step = MIN(float(RSG::rasterizer->get_frame_delta_time()), 0.05f) / change_fade_seconds;
+			change_fade_used = true;
+		}
 		const uint32_t active_cull_threads = MIN((uint32_t)scene_cull_result_threads.size(), MAX(1u, (uint32_t)((cull_to + 2047u) / 2048u)));
 		cull_data.cull_threads = active_cull_threads;
 		RSG::frame_times.cull_instances = MAX(RSG::frame_times.cull_instances, uint32_t(cull_to));
