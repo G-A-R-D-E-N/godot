@@ -1080,8 +1080,11 @@ void RendererSceneCull::instance_set_surface_override_material(RID p_instance, i
 	ERR_FAIL_NULL(instance);
 
 	if (instance->base_type == RSE::INSTANCE_MESH) {
-		//may not have been updated yet, may also have not been set yet. When updated will be correcte, worst case
 		instance->materials.resize(MAX(p_surface + 1, RSG::mesh_storage->mesh_get_surface_count(instance->base)));
+	} else if (instance->base_type == RSE::INSTANCE_MULTIMESH) {
+		RID mesh = RSG::mesh_storage->multimesh_get_mesh(instance->base);
+		int sc = mesh.is_valid() ? RSG::mesh_storage->mesh_get_surface_count(mesh) : 0;
+		instance->materials.resize(MAX(p_surface + 1, sc));
 	}
 
 	ERR_FAIL_INDEX(p_surface, instance->materials.size());
@@ -4466,12 +4469,16 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 		}
 
 		if (p_instance->base_type == RSE::INSTANCE_MESH) {
-			//remove materials no longer used and un-own them
-
 			int new_mat_count = RSG::mesh_storage->mesh_get_surface_count(p_instance->base);
 			p_instance->materials.resize(new_mat_count);
 
 			_instance_update_mesh_instance(p_instance);
+		} else if (p_instance->base_type == RSE::INSTANCE_MULTIMESH) {
+			RID mesh = RSG::mesh_storage->multimesh_get_mesh(p_instance->base);
+			if (mesh.is_valid()) {
+				int new_mat_count = RSG::mesh_storage->mesh_get_surface_count(mesh);
+				p_instance->materials.resize(new_mat_count);
+			}
 		}
 
 		if (p_instance->base_type == RSE::INSTANCE_PARTICLES) {
@@ -4539,8 +4546,9 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 						bool cast_shadows = false;
 
 						int sc = RSG::mesh_storage->mesh_get_surface_count(mesh);
+						int ovr_count = p_instance->materials.size();
 						for (int i = 0; i < sc; i++) {
-							RID mat = RSG::mesh_storage->mesh_surface_get_material(mesh, i);
+							RID mat = (i < ovr_count && p_instance->materials[i].is_valid()) ? p_instance->materials[i] : RSG::mesh_storage->mesh_surface_get_material(mesh, i);
 
 							if (!mat.is_valid()) {
 								cast_shadows = true;
@@ -4750,8 +4758,21 @@ bool RendererSceneCull::free(RID p_rid) {
 		if (instance->update_item.in_list()) {
 			_instance_update_list.remove(&instance->update_item);
 		}
+		static const bool diag_free = []() -> bool {
+			String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+			return !env.is_empty();
+		}();
+		const uint64_t fd0 = unlikely(diag_free) ? OS::get_singleton()->get_ticks_usec() : 0;
+		uint32_t fd_cnt = 0;
 		while (_instance_update_list.first()) {
 			_update_dirty_instance(_instance_update_list.first()->self());
+			fd_cnt++;
+		}
+		if (unlikely(diag_free) && fd_cnt > 0u) {
+			const uint64_t fdt = OS::get_singleton()->get_ticks_usec() - fd0;
+			if (fdt >= 2000u) {
+				print_line(vformat("[GARDEN_FREE_DRAIN] ms=%.2f n=%d", (double)fdt * 0.001, (int)fd_cnt));
+			}
 		}
 
 		instance_geometry_set_lightmap(p_rid, RID(), Rect2(), 0);
