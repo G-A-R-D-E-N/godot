@@ -73,7 +73,13 @@ private:
 		{
 			MutexLock lock(compiled_queue_mutex);
 			for (const Pair<uint32_t, RID> &pair : compiled_queue) {
-				hash_map[pair.first] = pair.second;
+				if (hash_map.has(pair.first)) {
+					if (pair.second.is_valid() && hash_map[pair.first] != pair.second && RD::get_singleton()) {
+						RD::get_singleton()->free_rid(pair.second);
+					}
+				} else {
+					hash_map[pair.first] = pair.second;
+				}
 				hashes_added.push_back(pair.first);
 			}
 
@@ -195,14 +201,14 @@ public:
 		compilation_tasks.insert(p_key_hash, task_id);
 	}
 
-	void wait_for_pipeline(uint32_t p_key_hash, RSE::PipelineSource p_source = RSE::PIPELINE_SOURCE_MAX) {
+	bool wait_for_pipeline(uint32_t p_key_hash, RSE::PipelineSource p_source = RSE::PIPELINE_SOURCE_MAX) {
 		WorkerThreadPool::TaskID task_id_to_wait = WorkerThreadPool::INVALID_TASK_ID;
 
 		{
 			MutexLock local_lock(local_mutex);
 			if (!compilation_set.has(p_key_hash)) {
 				// The pipeline was never submitted, we can't wait for it.
-				return;
+				return true;
 			}
 
 			HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(p_key_hash);
@@ -220,7 +226,12 @@ public:
 				pipe_stall_ms = v.is_empty() ? 0 : MAX(1, v.to_int());
 			}
 			uint64_t wait_t0 = unlikely(pipe_stall_ms > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
-			WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id_to_wait);
+			Error wait_err = WorkerThreadPool::get_singleton()->wait_for_task_completion(task_id_to_wait);
+			if (wait_err == ERR_BUSY) {
+				MutexLock local_lock(local_mutex);
+				compilation_tasks.insert(p_key_hash, task_id_to_wait);
+				return false;
+			}
 			if (unlikely(pipe_stall_ms > 0)) {
 				double wait_ms = (OS::get_singleton()->get_ticks_usec() - wait_t0) * 0.001;
 				if (wait_ms >= 2.0) {
@@ -228,6 +239,7 @@ public:
 				}
 			}
 		}
+		return true;
 	}
 
 	void set_debug_name(const String &p_name) {
@@ -260,7 +272,9 @@ public:
 			compile_pipeline(p_key, p_key_hash, p_source, p_wait_for_compilation);
 
 			if (p_wait_for_compilation) {
-				wait_for_pipeline(p_key_hash, p_source);
+				if (!wait_for_pipeline(p_key_hash, p_source)) {
+					(creation_object->*creation_function)(p_key);
+				}
 				_add_new_pipelines_to_map();
 
 				e = hash_map.getptr(p_key_hash);

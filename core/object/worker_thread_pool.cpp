@@ -533,9 +533,28 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 				}
 			}
 
-			if (p_caller_pool_thread->pool->task_queue.first()) {
+			if (p_caller_pool_thread->has_pump_task) {
+				if (p_task != ThreadData::YIELDING && p_task->task_elem.in_list()) {
+					bool from_low = false;
+					if (p_task->low_priority) {
+						for (SelfList<Task> *E = low_priority_task_queue.first(); E; E = E->next()) {
+							if (E == &p_task->task_elem) {
+								from_low = true;
+								break;
+							}
+						}
+					}
+					if (from_low) {
+						low_priority_task_queue.remove(&p_task->task_elem);
+						low_priority_threads_used++;
+					} else {
+						task_queue.remove(&p_task->task_elem);
+					}
+					task_to_process = p_task;
+				}
+			} else if (p_caller_pool_thread->pool->task_queue.first()) {
 				task_to_process = task_queue.first()->self();
-				if ((p_task == ThreadData::YIELDING || p_caller_pool_thread->has_pump_task == true) && task_to_process->is_pump_task) {
+				if (p_task == ThreadData::YIELDING && task_to_process->is_pump_task) {
 					task_to_process = nullptr;
 					_notify_threads(p_caller_pool_thread, 1, 0);
 				} else {
