@@ -34,6 +34,8 @@
 #include "core/io/resource_loader_constants.h"
 #include "core/object/gdvirtual.gen.h"
 #include "core/object/worker_thread_pool.h"
+#include "core/os/mutex.h"
+#include "core/os/semaphore.h"
 #include "core/os/thread.h"
 
 namespace CoreBind {
@@ -225,6 +227,16 @@ private:
 	static void _run_load_task(void *p_userdata);
 	static void _run_load_task_native(void *p_userdata);
 	static void _connect_changed(Ref<Resource> p_source, const Callable &p_callable, uint32_t p_flags);
+
+	struct MainThreadConnections {
+		const LocalVector<ThreadLoadTask::ResourceChangedConnection> *connections = nullptr;
+		const Semaphore *done = nullptr;
+	};
+	static BinaryMutex main_thread_connections_mutex;
+	static LocalVector<MainThreadConnections> main_thread_connections;
+	static void _connect_on_main_thread(const LocalVector<ThreadLoadTask::ResourceChangedConnection> &p_connections);
+	static void _flush_main_thread_connections();
+	static void _progress_main_thread_wait();
 	static bool _clear_finished_load_tasks();
 
 	static thread_local bool import_thread;

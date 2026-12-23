@@ -480,6 +480,7 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 				status = load_task.status;
 				thread_load_mutex.unlock();
 			} else if (wait) {
+				_progress_main_thread_wait();
 				// Forward progress is being made, just wait for task completion.
 				// If we are not currently blocked more dependencies might block later,
 				// so we cannot yield or wait on a task.
@@ -658,6 +659,46 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 	curr_load_task = curr_load_task_backup;
 
 	print_verbose(vformat("Completed load for: '%s' remapped '%s' at thread %d", load_task.local_path, remapped_path, thread_index));
+}
+
+void ResourceLoader::_connect_on_main_thread(const LocalVector<ThreadLoadTask::ResourceChangedConnection> &p_connections) {
+	for (const ThreadLoadTask::ResourceChangedConnection &rcc : p_connections) {
+		if (rcc.callable.is_valid()) {
+			rcc.source->connect_changed(rcc.callable, rcc.flags);
+		}
+	}
+}
+
+void ResourceLoader::_flush_main_thread_connections() {
+	LocalVector<MainThreadConnections> pending;
+	{
+		MutexLock lock(main_thread_connections_mutex);
+		if (main_thread_connections.is_empty()) {
+			return;
+		}
+		SWAP(pending, main_thread_connections);
+	}
+	for (const MainThreadConnections &entry : pending) {
+		_connect_on_main_thread(*entry.connections);
+		entry.done->post();
+	}
+}
+
+void ResourceLoader::_progress_main_thread_wait() {
+	if (!Thread::is_main_thread()) {
+		return;
+	}
+	_flush_main_thread_connections();
+	if (!RenderingServer::get_singleton()) {
+		return;
+	}
+	ThreadLoadTask *curr_load_task_backup = curr_load_task;
+	int load_nesting_backup = load_nesting;
+	curr_load_task = nullptr;
+	load_nesting = 0;
+	_ensure_load_progress();
+	load_nesting = load_nesting_backup;
+	curr_load_task = curr_load_task_backup;
 }
 
 void ResourceLoader::_connect_changed(Ref<Resource> p_source, const Callable &p_callable, uint32_t p_flags) {
@@ -1095,7 +1136,14 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 				}
 				load_task.awaiters_count++;
 				do {
-					load_task.cond_var->wait(p_thread_load_lock);
+					if (Thread::is_main_thread()) {
+						p_thread_load_lock.temp_unlock();
+						_progress_main_thread_wait();
+						OS::get_singleton()->delay_usec(1000);
+						p_thread_load_lock.temp_relock();
+					} else {
+						load_task.cond_var->wait(p_thread_load_lock);
+					}
 					DEV_ASSERT(thread_load_tasks.has(p_load_token.local_path) && p_load_token.get_reference_count());
 				} while (load_task.need_wait);
 				load_task.awaiters_count--;
@@ -1143,22 +1191,23 @@ Ref<Resource> ResourceLoader::_load_complete_inner(LoadToken &p_load_token, Erro
 			// A leaf task being awaited => Propagate the resource changed connections.
 			if (Thread::is_main_thread()) {
 				// On the main thread it's safe to migrate the connections to the standard signal mechanism.
-				for (const ThreadLoadTask::ResourceChangedConnection &rcc : connections) {
-					if (rcc.callable.is_valid()) {
-						rcc.source->connect_changed(rcc.callable, rcc.flags);
-					}
-				}
+				_connect_on_main_thread(connections);
 			} else {
 				// On non-main threads, we have to queue and call it done when processed.
 				if (!connections.is_empty()) {
-					for (const ThreadLoadTask::ResourceChangedConnection &rcc : connections) {
-						if (rcc.callable.is_valid()) {
-							MessageQueue::get_main_singleton()->push_callable(callable_mp(rcc.source, &Resource::connect_changed).bind(rcc.callable, rcc.flags));
+					if (import_thread) {
+						for (const ThreadLoadTask::ResourceChangedConnection &rcc : connections) {
+							if (rcc.callable.is_valid()) {
+								MessageQueue::get_main_singleton()->push_callable(callable_mp(rcc.source, &Resource::connect_changed).bind(rcc.callable, rcc.flags));
+							}
 						}
-					}
-					if (!import_thread) { // Main thread is blocked by initial resource reimport, do not wait.
-						CoreBind::Semaphore done;
-						MessageQueue::get_main_singleton()->push_callable(callable_mp(&done, &CoreBind::Semaphore::post).bind(1));
+					} else {
+						Semaphore done;
+						{
+							MutexLock lock(main_thread_connections_mutex);
+							main_thread_connections.push_back({ &connections, &done });
+						}
+						MessageQueue::get_main_singleton()->push_callable(callable_mp_static(&ResourceLoader::_flush_main_thread_connections));
 						done.wait();
 					}
 				}
@@ -1817,6 +1866,8 @@ HashMap<String, ResourceLoader::ThreadLoadTask> ResourceLoader::thread_load_task
 HashMap<WorkerThreadPool::TaskID, Ref<ResourceLoader::LoadToken>> ResourceLoader::native_load_tasks;
 HashMap<int, String> ResourceLoader::thread_waiting_on;
 LocalVector<int> ResourceLoader::yielders;
+BinaryMutex ResourceLoader::main_thread_connections_mutex;
+LocalVector<ResourceLoader::MainThreadConnections> ResourceLoader::main_thread_connections;
 
 bool ResourceLoader::cleaning_tasks = false;
 
