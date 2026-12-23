@@ -37,6 +37,7 @@ TEST_FORCE_LINK(test_visbuf_cluster_dag)
 #include "core/templates/hash_map.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_tree_file.h"
 
 #include <cmath>
 #include <cstring>
@@ -46,6 +47,11 @@ namespace TestVisbufClusterDag {
 using RendererRD::VisbufClusterDag;
 using RendererRD::VisbufRangeList;
 using RendererRD::VisbufResidentVertexGpu;
+using RendererRD::VisbufTreeCluster;
+using RendererRD::VisbufTreeFile;
+using RendererRD::VisbufTreeHead;
+using RendererRD::VisbufTreePackEntry;
+using RendererRD::VisbufTreePackHead;
 
 static void _build_uv_sphere(uint32_t p_rings, uint32_t p_sectors, float p_radius,
 		LocalVector<VisbufResidentVertexGpu> &r_verts, LocalVector<uint32_t> &r_indices) {
@@ -399,6 +405,126 @@ TEST_CASE("[VisbufClusterDag] Lost surface counts as error") {
 	}
 	CHECK(too_small[0] > 0u);
 	CHECK(too_small[1] == 0u);
+}
+
+static void _build_two_surface_tree(VisbufClusterDag::Result &r_dag, LocalVector<VisbufTreeFile::SetSurface> &r_surfaces, uint32_t &r_triangles) {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	_build_uv_sphere(36u, 56u, 5.0f, verts, indices);
+	const uint32_t single_count = verts.size();
+	LocalVector<uint32_t> surface;
+	surface.resize(single_count * 2u);
+	for (uint32_t v = 0; v < single_count; v++) {
+		const VisbufResidentVertexGpu copy = verts[v];
+		verts.push_back(copy);
+		surface[v] = 0u;
+		surface[single_count + v] = 1u;
+	}
+	for (uint32_t i = 0; i < indices.size(); i++) {
+		indices[i] += (i / 3u) % 7u < 3u ? 0u : single_count;
+	}
+	VisbufClusterDag::Config config;
+	config.lock_open_edges = false;
+	config.lost_area_weight = 1.0f;
+	config.vertex_surface = surface.ptr();
+	CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), r_dag, config));
+	r_surfaces.resize(2u);
+	for (uint32_t s = 0; s < 2u; s++) {
+		r_surfaces[s].mesh_surface = s * 3u;
+		r_surfaces[s].source_vertices = single_count;
+		r_surfaces[s].source_triangles = s + 1u;
+		r_surfaces[s].first_vertex = s * single_count;
+	}
+	r_triangles = indices.size() / 3u;
+}
+
+TEST_CASE("[VisbufTreeFile] A set is written, read back and passes its check") {
+	VisbufClusterDag::Result dag;
+	LocalVector<VisbufTreeFile::SetSurface> surfaces;
+	uint32_t triangles = 0u;
+	_build_two_surface_tree(dag, surfaces, triangles);
+	const uint8_t set_hash[16] = { 1, 2, 3 };
+	LocalVector<uint8_t> bytes;
+	CHECK(VisbufTreeFile::write_set(dag, surfaces, set_hash, 77u, bytes));
+	LocalVector<VisbufTreeFile::View> blocks;
+	REQUIRE(VisbufTreeFile::open_set(bytes.ptr(), bytes.size(), blocks));
+	REQUIRE(blocks.size() == 2u);
+	CHECK(VisbufTreeFile::check_set(blocks) == nullptr);
+	CHECK(blocks[1].head->mesh_surface == 3u);
+	CHECK(blocks[1].head->source_triangles == 2u);
+	CHECK(blocks[0].head->clusters + blocks[1].head->clusters == dag.clusters.size());
+	uint32_t finest = 0u;
+	for (const VisbufTreeFile::View &block : blocks) {
+		for (uint32_t i = 0; i < block.head->clusters; i++) {
+			finest += block.clusters[i].lod_error == 0.0f ? block.clusters[i].triangle_count : 0u;
+		}
+	}
+	CHECK(finest == triangles);
+
+	CHECK_FALSE(VisbufTreeFile::open_set(bytes.ptr(), bytes.size() - 16u, blocks));
+	CHECK_FALSE(VisbufTreeFile::open_set(bytes.ptr(), reinterpret_cast<const VisbufTreeHead *>(bytes.ptr())->total_size, blocks));
+	const LocalVector<uint8_t> good = bytes;
+	reinterpret_cast<VisbufTreeHead *>(bytes.ptr())->version++;
+	CHECK_FALSE(VisbufTreeFile::open_set(bytes.ptr(), bytes.size(), blocks));
+	surfaces[1].first_vertex = 0u;
+	LocalVector<uint8_t> refused;
+	CHECK_FALSE(VisbufTreeFile::write_set(dag, surfaces, set_hash, 77u, refused));
+
+	uint32_t found = 0u;
+	for (uint32_t fault = 0; fault < 6u; fault++) {
+		bytes = good;
+		REQUIRE(VisbufTreeFile::open_set(bytes.ptr(), bytes.size(), blocks));
+		VisbufTreeCluster *clusters = const_cast<VisbufTreeCluster *>(blocks[0].clusters);
+		const uint32_t last = blocks[0].head->clusters - 1u;
+		switch (fault) {
+			case 0:
+				clusters[last].parent_error *= 0.999f;
+				break;
+			case 1:
+				clusters[last].parent_lod_bounds[0] += 0.001f;
+				break;
+			case 2:
+				SWAP(clusters[0], clusters[last]);
+				break;
+			case 3:
+				const_cast<uint8_t *>(blocks[0].triangles)[clusters[last].triangle_start] = 200u;
+				break;
+			case 4:
+				clusters[0].vertex_start = blocks[0].head->vertex_numbers;
+				break;
+			case 5:
+				memset(const_cast<uint8_t *>(blocks[0].vertex_numbers), 0xFF, 2u);
+				break;
+		}
+		found += VisbufTreeFile::check_set(blocks) != nullptr ? 1u : 0u;
+	}
+	CHECK(found == 6u);
+}
+
+TEST_CASE("[VisbufTreeFile] The index finds every set and nothing else") {
+	LocalVector<VisbufTreePackEntry> entries;
+	for (uint32_t i = 0; i < 500u; i++) {
+		VisbufTreePackEntry entry = {};
+		const uint32_t mixed = i * 2654435761u;
+		memcpy(entry.mesh_key, &mixed, sizeof(mixed));
+		entry.start = i;
+		entries.push_back(entry);
+	}
+	VisbufTreePackHead head;
+	VisbufTreeFile::write_pack_index(entries, 32u, 99u, head);
+	CHECK(head.set_count == 500u);
+	uint32_t found = 0u;
+	for (uint32_t i = 0; i < 600u; i++) {
+		uint8_t key[16] = {};
+		const uint32_t mixed = i * 2654435761u;
+		memcpy(key, &mixed, sizeof(mixed));
+		const VisbufTreePackEntry *entry = VisbufTreeFile::find_set(entries.ptr(), entries.size(), key);
+		found += entry && entry->start == i ? 1u : 0u;
+		if (i >= 500u) {
+			CHECK(entry == nullptr);
+		}
+	}
+	CHECK(found == 500u);
 }
 
 TEST_CASE("[VisbufClusterDag] Free ranges are joined and used again") {

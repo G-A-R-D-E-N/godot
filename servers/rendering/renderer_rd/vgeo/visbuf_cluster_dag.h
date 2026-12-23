@@ -53,6 +53,7 @@ struct VisbufClusterDagConfig {
 class VisbufClusterDag {
 public:
 	static constexpr float ROOT_PARENT_ERROR = 1e30f;
+	static constexpr uint32_t REDUCER_VERSION = 1u;
 
 	using Config = VisbufClusterDagConfig;
 
