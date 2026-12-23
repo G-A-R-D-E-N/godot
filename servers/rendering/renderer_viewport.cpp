@@ -808,6 +808,18 @@ DisplayServerEnums::WindowID RendererViewport::_get_containing_window(Viewport *
 	return DisplayServerEnums::INVALID_WINDOW_ID;
 }
 
+void RendererViewport::prepare_occlusion() {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/occlusion_culling/prepare_on_workers")) {
+		return;
+	}
+	for (Viewport *vp : active_viewports) {
+		if (vp->use_occlusion_culling && !vp->occlusion_buffer_dirty && !vp->disable_3d && !vp->use_xr && vp->view_count == 1 && vp->update_mode != RSE::VIEWPORT_UPDATE_DISABLED && vp->last_pass == draw_viewports_pass) {
+			RSG::scene->prepare_occlusion(vp->camera, vp->self, vp->internal_size);
+			return;
+		}
+	}
+}
+
 void RendererViewport::draw_viewports(bool p_swap_buffers) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "prepare viewports");
 	timestamp_vp_map.clear();

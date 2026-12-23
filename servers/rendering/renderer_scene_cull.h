@@ -1323,6 +1323,8 @@ public:
 	void render_empty_scene(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, RID p_shadow_atlas, float p_window_output_max_value);
 
 	static float zoom_visibility_range_scale(const Projection &p_projection, bool p_orthogonal, float p_reference_fov, float p_max_scale);
+	bool _camera_update_projections(Camera *camera, Size2 p_viewport_size);
+	virtual void prepare_occlusion(RID p_camera, RID p_viewport, Size2 p_viewport_size) override;
 	void render_camera(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, uint32_t p_jitter_phase_count, float p_screen_mesh_lod_threshold, RID p_shadow_atlas, float p_window_output_max_value, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void update_dirty_instances() const;
 	bool _add_ready_instances() const;

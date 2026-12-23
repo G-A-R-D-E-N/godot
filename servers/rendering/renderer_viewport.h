@@ -334,6 +334,7 @@ public:
 
 	void handle_timestamp(String p_timestamp, uint64_t p_cpu_time, uint64_t p_gpu_time);
 
+	void prepare_occlusion();
 	void draw_viewports(bool p_swap_buffers);
 
 	bool free(RID p_rid);

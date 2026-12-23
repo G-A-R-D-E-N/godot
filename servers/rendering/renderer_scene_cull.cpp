@@ -2905,6 +2905,47 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 	// Normal camera
 	Transform3D transform = camera->transform;
 	bool vaspect = camera->vaspect;
+	const bool is_orthogonal = _camera_update_projections(camera, p_viewport_size);
+
+	if (camera->projections.size() == 1) {
+		camera_data.set_camera(transform * camera->offsets[0], camera->projections[0], is_orthogonal, vaspect, jitter, taa_frame_count, camera->visible_layers);
+	} else if (camera->projections.size() == 2) {
+		camera_data.set_multiview_camera(transform, camera->offsets, camera->projections, is_orthogonal, vaspect, camera->visible_layers);
+	} else {
+		ERR_FAIL_MSG("Unsupported camera setup.");
+	}
+
+	if (GLOBAL_GET_CACHED(bool, "rendering/visibility/zoom_aware_ranges")) {
+		camera_data.visibility_range_scale = zoom_visibility_range_scale(camera_data.main_projection, camera_data.is_orthogonal, GLOBAL_GET_CACHED(float, "rendering/visibility/zoom_reference_fov"), GLOBAL_GET_CACHED(float, "rendering/visibility/zoom_max_scale"));
+	}
+
+	RID environment = _render_get_environment(p_camera, p_scenario);
+	RID compositor = _render_get_compositor(p_camera, p_scenario);
+
+	static const uint64_t garden_vp_stall_usec = []() -> uint64_t {
+		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+		return env.is_empty() ? 0 : 4000;
+	}();
+	const uint64_t gvp_t0 = unlikely(garden_vp_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	RENDER_TIMESTAMP("Update Occlusion Buffer")
+
+	RendererSceneOcclusionCull::get_singleton()->buffer_update(p_viewport, camera_data.main_transform, camera_data.main_projection, camera_data.is_orthogonal);
+	const uint64_t gvp_t1 = unlikely(garden_vp_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+
+	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, debug_draw_mode != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED, r_render_info);
+	if (unlikely(garden_vp_stall_usec > 0)) {
+		const uint64_t gvp_t2 = OS::get_singleton()->get_ticks_usec();
+		if ((gvp_t2 - gvp_t0) >= garden_vp_stall_usec) {
+			print_line(vformat("[GARDEN_VP_STALL] total=%.2fms occ=%.2fms render_scene=%.2fms",
+					(double)(gvp_t2 - gvp_t0) * 0.001,
+					(double)(gvp_t1 - gvp_t0) * 0.001,
+					(double)(gvp_t2 - gvp_t1) * 0.001));
+		}
+	}
+#endif
+}
+
+bool RendererSceneCull::_camera_update_projections(Camera *camera, Size2 p_viewport_size) {
 	bool is_orthogonal = false;
 
 	switch (camera->type) {
@@ -2960,42 +3001,16 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 		is_orthogonal |= projection.is_orthogonal();
 	}
 
-	if (camera->projections.size() == 1) {
-		camera_data.set_camera(transform * camera->offsets[0], camera->projections[0], is_orthogonal, vaspect, jitter, taa_frame_count, camera->visible_layers);
-	} else if (camera->projections.size() == 2) {
-		camera_data.set_multiview_camera(transform, camera->offsets, camera->projections, is_orthogonal, vaspect, camera->visible_layers);
-	} else {
-		ERR_FAIL_MSG("Unsupported camera setup.");
+	return is_orthogonal;
+}
+
+void RendererSceneCull::prepare_occlusion(RID p_camera, RID p_viewport, Size2 p_viewport_size) {
+	Camera *camera = camera_owner.get_or_null(p_camera);
+	if (camera == nullptr || camera->type == Camera::XR) {
+		return;
 	}
-
-	if (GLOBAL_GET_CACHED(bool, "rendering/visibility/zoom_aware_ranges")) {
-		camera_data.visibility_range_scale = zoom_visibility_range_scale(camera_data.main_projection, camera_data.is_orthogonal, GLOBAL_GET_CACHED(float, "rendering/visibility/zoom_reference_fov"), GLOBAL_GET_CACHED(float, "rendering/visibility/zoom_max_scale"));
-	}
-
-	RID environment = _render_get_environment(p_camera, p_scenario);
-	RID compositor = _render_get_compositor(p_camera, p_scenario);
-
-	static const uint64_t garden_vp_stall_usec = []() -> uint64_t {
-		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
-		return env.is_empty() ? 0 : 4000;
-	}();
-	const uint64_t gvp_t0 = unlikely(garden_vp_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
-	RENDER_TIMESTAMP("Update Occlusion Buffer")
-
-	RendererSceneOcclusionCull::get_singleton()->buffer_update(p_viewport, camera_data.main_transform, camera_data.main_projection, camera_data.is_orthogonal);
-	const uint64_t gvp_t1 = unlikely(garden_vp_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
-
-	_render_scene(&camera_data, p_render_buffers, environment, camera->attributes, compositor, camera->visible_layers, p_scenario, p_viewport, p_shadow_atlas, RID(), -1, p_screen_mesh_lod_threshold, p_window_output_max_value, debug_draw_mode != RSE::VIEWPORT_DEBUG_DRAW_UNSHADED, r_render_info);
-	if (unlikely(garden_vp_stall_usec > 0)) {
-		const uint64_t gvp_t2 = OS::get_singleton()->get_ticks_usec();
-		if ((gvp_t2 - gvp_t0) >= garden_vp_stall_usec) {
-			print_line(vformat("[GARDEN_VP_STALL] total=%.2fms occ=%.2fms render_scene=%.2fms",
-					(double)(gvp_t2 - gvp_t0) * 0.001,
-					(double)(gvp_t1 - gvp_t0) * 0.001,
-					(double)(gvp_t2 - gvp_t1) * 0.001));
-		}
-	}
-#endif
+	const bool is_orthogonal = _camera_update_projections(camera, p_viewport_size);
+	RendererSceneOcclusionCull::get_singleton()->buffer_prepare(p_viewport, camera->transform * camera->offsets[0], camera->projections[0], is_orthogonal);
 }
 
 float RendererSceneCull::zoom_visibility_range_scale(const Projection &p_projection, bool p_orthogonal, float p_reference_fov, float p_max_scale) {

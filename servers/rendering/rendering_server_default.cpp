@@ -213,6 +213,9 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	}
 #endif // XR_DISABLED
 
+	GodotProfileZoneGrouped(_profile_zone, "viewport->prepare_occlusion");
+	RSG::viewport->prepare_occlusion();
+
 	GodotProfileZoneGrouped(_profile_zone, "scene->update");
 	RSG::scene->update();
 	const uint64_t gd_t2 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;

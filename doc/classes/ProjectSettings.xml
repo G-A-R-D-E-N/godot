@@ -3844,6 +3844,9 @@
 			The number of occlusion rays traced per CPU thread. Higher values will result in more accurate occlusion culling, at the cost of higher CPU usage. The occlusion culling buffer's pixel count is roughly equal to [code]occlusion_rays_per_thread * number_of_logical_cpu_cores[/code], so it will depend on the system's CPU. Therefore, CPUs with fewer cores will use a lower resolution to attempt keeping performance costs even across devices. See also [member rendering/occlusion_culling/bvh_build_quality].
 			[b]Note:[/b] This property is only read when the project starts. To adjust the number of occlusion rays traced per thread at runtime, use [method RenderingServer.viewport_set_occlusion_rays_per_thread].
 		</member>
+		<member name="rendering/occlusion_culling/prepare_on_workers" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], worker threads begin with the occlusion culling buffer of the first 3D viewport at the start of the frame, while the scene is still being updated, so the thread that renders does not have to wait for it later. Changes to occluders take effect one frame later.
+		</member>
 		<member name="rendering/occlusion_culling/unified_hiz_for_indirect_draws" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the depth pyramid is built whenever a mesh surface with indirect draws is visible. If [code]false[/code], it is only built when an effect that reads it is active, and the second indirect depth pass is skipped when it is not built.
 		</member>
