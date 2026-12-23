@@ -2104,6 +2104,7 @@ public:
 	String get_device_api_name() const;
 	String get_device_api_version() const;
 	String get_device_pipeline_cache_uuid() const;
+	String get_pipeline_features_file_path() const { return pipeline_cache_file_path.is_empty() ? String() : pipeline_cache_file_path.get_basename() + ".features"; }
 
 	DriverWorkarounds get_driver_workarounds() const;
 

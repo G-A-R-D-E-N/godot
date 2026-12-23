@@ -3776,6 +3776,9 @@
 		<member name="rendering/limits/forward_renderer/precompile_color_without_motion_vectors" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], opaque surfaces always compile a color pipeline without motion vectors in advance. If [code]false[/code], it is only compiled once a view without motion vectors has been rendered.
 		</member>
+		<member name="rendering/limits/forward_renderer/remember_pipeline_features" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the rendering features that a session used, such as separate specular light or a subsurface scattering radius, are stored next to the pipeline cache. The next session prepares pipelines for them from the start, instead of preparing them again in the first frame that uses such a feature. A feature that a session no longer uses is forgotten when that session ends.
+		</member>
 		<member name="rendering/limits/global_shader_variables/buffer_size" type="int" setter="" getter="" default="65536">
 			The maximum number of uniforms that can be used by the global shader uniform buffer. Each item takes up one slot. In other words, a single uniform float and a uniform vec4 will take the same amount of space in the buffer.
 			[b]Note:[/b] When using the Compatibility renderer, most mobile devices (and all web exports) will be limited to a maximum size of 1024 due to hardware constraints.

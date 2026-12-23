@@ -32,6 +32,7 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "servers/rendering/renderer_rd/environment/fog.h"
 #ifdef MODULE_GARDENCORE_ENABLED
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
@@ -2756,6 +2757,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	if (using_separate_specular || global_surface_data.sss_used) {
 		global_pipeline_data_required.use_separate_specular = true;
 	}
+	if (!is_reflection_probe) {
+		pipeline_features_frames++;
+	}
 
 	// Update the compiled pipelines if any of the requirements have changed.
 	_update_dirty_geometry_pipelines();
@@ -5068,6 +5072,68 @@ void RenderForwardClustered::_update_global_pipeline_data_requirements_from_proj
 	global_pipeline_data_required.texture_samples = RenderSceneBuffersRD::msaa_to_samples(RenderSceneBuffersRD::get_nearest_supported_msaa_3d(RSE::ViewportMSAA(msaa_3d_mode), _render_buffers_can_be_storage()));
 }
 
+uint32_t RenderForwardClustered::_get_rememberable_pipeline_features() {
+	GlobalPipelineData features = {};
+	features.use_reflection_probes = true;
+	features.use_separate_specular = true;
+	features.use_motion_vectors = true;
+	features.use_normal_and_roughness = true;
+	features.use_lightmaps = true;
+	features.use_voxelgi = true;
+	features.use_sdfgi = true;
+	features.use_shadow_cubemaps = true;
+	features.use_shadow_dual_paraboloid = true;
+	features.used_source_combos = 7;
+	features.use_sss_radius = true;
+	features.use_pt_signals = true;
+	features.use_color_without_motion = true;
+	return features.key;
+}
+
+RenderForwardClustered::GlobalPipelineData RenderForwardClustered::_get_wanted_pipeline_data() const {
+	GlobalPipelineData wanted = global_pipeline_data_required;
+	wanted.key |= global_pipeline_data_remembered.key;
+	return wanted;
+}
+
+void RenderForwardClustered::_load_remembered_pipeline_features() {
+	const String path = RD::get_singleton()->get_pipeline_features_file_path();
+	if (path.is_empty() || !FileAccess::exists(path)) {
+		return;
+	}
+	const PackedStringArray parts = FileAccess::get_file_as_string(path).strip_edges().split(" ", false);
+	if (parts.size() != 2 || parts[0] != "features-1") {
+		return;
+	}
+	global_pipeline_data_remembered.key = uint32_t(parts[1].to_int()) & _get_rememberable_pipeline_features();
+	pipeline_features_stored = global_pipeline_data_remembered.key;
+
+	const GlobalPipelineData &remembered = global_pipeline_data_remembered;
+	if (remembered.use_separate_specular || remembered.use_motion_vectors || remembered.use_lightmaps || remembered.use_voxelgi || remembered.use_pt_signals) {
+		scene_shader.enable_advanced_shader_group();
+	}
+	if (remembered.use_sss_radius) {
+		scene_shader.enable_sss_radius_shader_group(false);
+	}
+	for (uint32_t source_combo = 1; source_combo < 4; source_combo++) {
+		if (remembered.used_source_combos & (1u << (source_combo - 1))) {
+			scene_shader.enable_lighting_sources_shader_group(source_combo & 1, source_combo & 2, false);
+		}
+	}
+}
+
+void RenderForwardClustered::_store_pipeline_features(uint32_t p_features) {
+	const uint32_t features = p_features & _get_rememberable_pipeline_features();
+	const String path = RD::get_singleton()->get_pipeline_features_file_path();
+	if (features == pipeline_features_stored || path.is_empty()) {
+		return;
+	}
+	Ref<FileAccess> f = FileAccess::open(path, FileAccess::WRITE);
+	if (f.is_valid() && f->store_string("features-1 " + itos(features) + "\n")) {
+		pipeline_features_stored = features;
+	}
+}
+
 void RenderForwardClustered::_update_global_pipeline_data_requirements_from_light_storage() {
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
 	global_pipeline_data_required.use_shadow_cubemaps = light_storage->get_shadow_cubemaps_used();
@@ -5904,20 +5970,24 @@ void RenderForwardClustered::_update_dirty_geometry_pipelines() {
 		MutexLock cache_lock(surface_pipeline_cache_mutex);
 		pending_surface_pipeline_cache.clear();
 	}
-	if (global_pipeline_data_required.key != global_pipeline_data_compiled.key) {
+	const GlobalPipelineData global_pipeline_data_wanted = _get_wanted_pipeline_data();
+	if (global_pipeline_data_wanted.key != global_pipeline_data_compiled.key) {
 		if (unlikely(OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0)) {
-			print_line(vformat("[GARDEN_PIPE_FEATURES] %d -> %d", (int64_t)global_pipeline_data_compiled.key, (int64_t)global_pipeline_data_required.key));
+			print_line(vformat("[GARDEN_PIPE_FEATURES] %d -> %d", (int64_t)global_pipeline_data_compiled.key, (int64_t)global_pipeline_data_wanted.key));
 		}
 		// Go through the entire list of surfaces and compile pipelines for everything again.
 		for (GeometryInstanceSurfaceDataCache &surface_cache : geometry_surface_compilation_all_list) {
-			const bool ready = _mesh_generate_all_pipelines_for_surface_cache(&surface_cache, global_pipeline_data_required);
+			const bool ready = _mesh_generate_all_pipelines_for_surface_cache(&surface_cache, global_pipeline_data_wanted);
 			surface_cache.compilation_dirty_element.remove_from_list();
 			if (!ready) {
 				geometry_surface_compilation_retry_list.add(&surface_cache.compilation_dirty_element);
 			}
 		}
 
-		global_pipeline_data_compiled.key = global_pipeline_data_required.key;
+		global_pipeline_data_compiled.key = global_pipeline_data_wanted.key;
+		if (remember_pipeline_features) {
+			_store_pipeline_features(global_pipeline_data_wanted.key);
+		}
 	} else {
 		if (geometry_surface_compilation_retry_list.first() != nullptr && variants_finished != geometry_surface_retry_generation) {
 			while (geometry_surface_compilation_retry_list.first() != nullptr) {
@@ -6104,7 +6174,7 @@ void RenderForwardClustered::mesh_generate_pipelines(RID p_mesh, bool p_backgrou
 		surface.uses_transparent = material->shader_data->uses_alpha_pass();
 		surface.uses_depth = surface.uses_opaque || (surface.uses_transparent && material->shader_data->uses_depth_in_alpha_pass());
 		surface.can_use_lightmap = mesh_storage->mesh_surface_get_format(mesh_surface) & RSE::ARRAY_FORMAT_TEX_UV2;
-		_mesh_compile_pipelines_for_surface(surface, global_pipeline_data_required, RSE::PIPELINE_SOURCE_MESH, nullptr);
+		_mesh_compile_pipelines_for_surface(surface, _get_wanted_pipeline_data(), RSE::PIPELINE_SOURCE_MESH, nullptr);
 	}
 }
 
@@ -6343,6 +6413,10 @@ RenderForwardClustered::RenderForwardClustered() {
 
 	_update_shader_quality_settings();
 	_update_global_pipeline_data_requirements_from_project();
+	remember_pipeline_features = GLOBAL_GET("rendering/limits/forward_renderer/remember_pipeline_features");
+	if (remember_pipeline_features) {
+		_load_remembered_pipeline_features();
+	}
 
 	taa = memnew(RendererRD::TAA);
 	fsr2_effect = memnew(RendererRD::FSR2Effect);
@@ -6358,6 +6432,9 @@ RenderForwardClustered::RenderForwardClustered() {
 
 RenderForwardClustered::~RenderForwardClustered() {
 	scene_shader.shutting_down.store(true, std::memory_order_release);
+	if (remember_pipeline_features && pipeline_features_frames >= FRAMES_BEFORE_FEATURES_ARE_FORGOTTEN) {
+		_store_pipeline_features(global_pipeline_data_required.key);
+	}
 	while (geometry_surface_compilation_dirty_list.first()) {
 		geometry_surface_compilation_dirty_list.first()->remove_from_list();
 	}

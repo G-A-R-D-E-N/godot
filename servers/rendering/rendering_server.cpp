@@ -3966,6 +3966,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/limits/forward_renderer/read_ahead", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/portable_compressed/max_size", PROPERTY_HINT_RANGE, "0,16384,1,suffix:px"), 0);
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
+	GLOBAL_DEF_RST("rendering/limits/forward_renderer/remember_pipeline_features", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/precompile_color_without_motion_vectors", true);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/append_new_casters", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms", PROPERTY_HINT_RANGE, "0,2000,1,suffix:ms"), 0);

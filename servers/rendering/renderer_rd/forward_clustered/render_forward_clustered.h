@@ -805,6 +805,16 @@ private:
 
 	GlobalPipelineData global_pipeline_data_compiled = {};
 	GlobalPipelineData global_pipeline_data_required = {};
+	GlobalPipelineData global_pipeline_data_remembered = {};
+
+	bool remember_pipeline_features = false;
+	uint32_t pipeline_features_stored = 0;
+	uint32_t pipeline_features_frames = 0;
+	static constexpr uint32_t FRAMES_BEFORE_FEATURES_ARE_FORGOTTEN = 1000;
+	static uint32_t _get_rememberable_pipeline_features();
+	GlobalPipelineData _get_wanted_pipeline_data() const;
+	void _load_remembered_pipeline_features();
+	void _store_pipeline_features(uint32_t p_features);
 
 	struct SurfacePipelineCacheKey {
 		uint64_t global_key = 0;
