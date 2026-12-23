@@ -572,6 +572,22 @@ private:
 	static_assert(std::is_trivially_destructible_v<RenderElementInfo>);
 	static_assert(std::is_trivially_constructible_v<RenderElementInfo>);
 
+	struct DrawPacketList {
+		uint32_t id = 0;
+		uint32_t pass_mode = 0;
+		uint32_t color_pass_flags = 0;
+		uint32_t view_count = 0;
+		uint32_t specialization[3] = {};
+		RD::FramebufferFormatID framebuffer_format = 0;
+		bool reverse_cull = false;
+		bool wireframe = false;
+		bool directional_soft_shadow = false;
+	};
+	LocalVector<DrawPacketList> draw_packet_lists;
+	uint32_t draw_packet_last_id = 0;
+	bool draw_packet_cache = false;
+	uint32_t _get_draw_packet_list_id(const RenderListParameters *p_params, RD::FramebufferFormatID p_framebuffer_format);
+
 	template <PassMode p_pass_mode, uint32_t p_color_pass_flags = 0>
 	_FORCE_INLINE_ void _render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
 	void _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
@@ -652,6 +668,14 @@ private:
 			uint8_t flags = 0;
 		};
 		mutable FastVertexCache fast_va[2];
+
+		struct DrawPacket {
+			uint64_t key = 0;
+			uint64_t pipeline_generation = 0;
+			RID pipeline;
+			RID vertex_array;
+		};
+		mutable DrawPacket draw_packets[2];
 		RID index_array_lod0;
 		RID index_array_shadow_lod0;
 		mutable uint32_t indirect_gen = 0;

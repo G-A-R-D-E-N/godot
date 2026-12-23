@@ -318,6 +318,7 @@ public:
 		uint64_t last_pass = 0;
 		uint32_t index = 0;
 		uint64_t pipeline_generation = 0;
+		void clear_pipelines();
 
 		_FORCE_INLINE_ bool uses_alpha_pass() const {
 			bool has_read_screen_alpha = uses_screen_texture || uses_depth_texture || uses_back_depth_texture || uses_normal_texture;

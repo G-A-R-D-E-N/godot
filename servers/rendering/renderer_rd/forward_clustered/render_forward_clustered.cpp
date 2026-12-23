@@ -379,6 +379,38 @@ void RenderForwardClustered::update() {
 
 /// RENDERING ///
 
+uint32_t RenderForwardClustered::_get_draw_packet_list_id(const RenderListParameters *p_params, RD::FramebufferFormatID p_framebuffer_format) {
+	if (!draw_packet_cache || p_params->indirect_pass2_only || p_params->use_material_feedback || get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_DISABLED) {
+		return 0;
+	}
+	const SceneShaderForwardClustered::ShaderSpecialization &spec = p_params->base_specialization;
+	for (const DrawPacketList &list : draw_packet_lists) {
+		if (list.pass_mode == uint32_t(p_params->pass_mode) && list.color_pass_flags == p_params->color_pass_flags && list.view_count == p_params->view_count &&
+				list.specialization[0] == spec.packed_0 && list.specialization[1] == spec.packed_1 && list.specialization[2] == spec.packed_2 &&
+				list.framebuffer_format == p_framebuffer_format && list.reverse_cull == p_params->reverse_cull && list.wireframe == p_params->force_wireframe &&
+				list.directional_soft_shadow == p_params->use_directional_soft_shadow) {
+			return list.id;
+		}
+	}
+	if (draw_packet_lists.size() >= 64) {
+		draw_packet_lists.clear();
+	}
+	DrawPacketList list;
+	list.id = ++draw_packet_last_id;
+	list.pass_mode = p_params->pass_mode;
+	list.color_pass_flags = p_params->color_pass_flags;
+	list.view_count = p_params->view_count;
+	list.specialization[0] = spec.packed_0;
+	list.specialization[1] = spec.packed_1;
+	list.specialization[2] = spec.packed_2;
+	list.framebuffer_format = p_framebuffer_format;
+	list.reverse_cull = p_params->reverse_cull;
+	list.wireframe = p_params->force_wireframe;
+	list.directional_soft_shadow = p_params->use_directional_soft_shadow;
+	draw_packet_lists.push_back(list);
+	return list.id;
+}
+
 template <RenderForwardClustered::PassMode p_pass_mode, uint32_t p_color_pass_flags>
 void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
@@ -436,6 +468,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	RendererForwardClusteredFastPath::PipelineLookupCache<SceneShaderForwardClustered::ShaderData, SceneShaderForwardClustered::ShaderSpecialization, RSE::PrimitiveType, RD::PolygonCullMode, RD::VertexFormatID> pipe_cache;
 	pipeline_key.framebuffer_format_id = framebuffer_format;
 	pipeline_key.wireframe = p_params->force_wireframe;
+
+	constexpr bool packet_pass = p_pass_mode == PASS_MODE_COLOR || p_pass_mode == PASS_MODE_DEPTH || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_VOXEL_GI || p_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS_PT_SIGNALS;
+	constexpr uint32_t packet_slot = p_pass_mode == PASS_MODE_COLOR ? 1 : 0;
+	const uint64_t packet_list_key = packet_pass ? uint64_t(_get_draw_packet_list_id(p_params, framebuffer_format)) << 32 : 0;
+	static const bool packet_check = !OS::get_singleton()->get_environment("GARDEN_PACKET_CHECK").is_empty();
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		const GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
@@ -498,6 +535,29 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		//request a redraw if one of the shaders uses TIME
 		if (shader->uses_time) {
 			should_request_redraw = true;
+		}
+
+		uint64_t packet_key = 0;
+		bool packet_hit = false;
+		if constexpr (packet_pass) {
+			if (packet_list_key != 0) {
+				constexpr uint32_t element_bits = 0x3F00;
+				constexpr uint32_t owner_bits = INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA;
+				packet_key = packet_list_key | (uint64_t(surf->owner->base_flags & owner_bits) << 4) | (element_info.value & element_bits) | uint64_t(surf->owner->mirror);
+				const GeometryInstanceSurfaceDataCache::DrawPacket &packet = surf->draw_packets[packet_slot];
+				packet_hit = packet.key == packet_key && packet.pipeline_generation == shader->pipeline_generation && surf->indirect_gen == indirect_gen;
+				if (likely(packet_hit && !packet_check)) {
+					const RID packet_index_array = likely(element_info.lod_index == 0) ? (p_pass_mode == PASS_MODE_DEPTH ? surf->index_array_shadow_lod0 : surf->index_array_lod0) : mesh_storage->mesh_surface_get_index_array(mesh_surface, element_info.lod_index);
+					RendererForwardClusteredFastPath::fill_motion_vector_offsets(particles_storage, mesh_storage, surf, any_mm_mv, INSTANCE_DATA_FLAG_PARTICLES, INSTANCE_DATA_FLAG_MULTIMESH, push_constant);
+					uint32_t packet_instance_count = surf->owner->instance_count > 1 ? surf->owner->instance_count : element_info.repeat;
+					if (unlikely(surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_PARTICLE_TRAILS)) {
+						packet_instance_count /= surf->owner->trail_steps;
+					}
+					fast_batch.push({ packet.vertex_array, packet_index_array, packet.pipeline, surf->owner->transforms_uniform_set, material_uniform_set, {}, packet_instance_count, uint8_t(packet_index_array.is_valid() ? 1 : 0) }, &push_constant);
+					i += element_info.repeat - 1;
+					continue;
+				}
+			}
 		}
 
 		// Determine the cull variant.
@@ -692,6 +752,27 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 			bool indirect = bool(surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT);
 			const bool has_mesh_indirect = RendererForwardClusteredFastPath::resolve_surface_indirect(mesh_storage, surf, indirect_gen, shadow_pass, p_params->indirect_pass2_only);
+
+			if constexpr (packet_pass) {
+				if (packet_list_key != 0) {
+					const bool storable = !emulate_point_size && !indirect && !has_mesh_indirect && !pipeline_key.ubershader && !surf->owner->mesh_instance.is_valid();
+					GeometryInstanceSurfaceDataCache::DrawPacket &packet = surf->draw_packets[packet_slot];
+					if (unlikely(packet_hit)) {
+						static uint64_t packets_checked = 0;
+						packets_checked++;
+						if (!storable || packet.pipeline != active_pipeline_rd || packet.vertex_array != vertex_array_rd) {
+							ERR_PRINT(vformat("[GARDEN_PACKET_CHECK] wrong packet: pass=%d storable=%d pipeline_same=%d vertex_array_same=%d shader=%s", int(p_pass_mode), int(storable), int(packet.pipeline == active_pipeline_rd), int(packet.vertex_array == vertex_array_rd), shader->path));
+						}
+						if (packets_checked % 1000000 == 0) {
+							print_line(vformat("[GARDEN_PACKET_CHECK] packets compared: %d", (int64_t)packets_checked));
+						}
+					}
+					packet.key = storable ? packet_key : 0;
+					packet.pipeline_generation = shader->pipeline_generation;
+					packet.pipeline = active_pipeline_rd;
+					packet.vertex_array = vertex_array_rd;
+				}
+			}
 
 			if (likely(!emulate_point_size && !indirect && !has_mesh_indirect && !pipeline_key.ubershader)) {
 				fast_batch.push({ vertex_array_rd, index_array_rd, active_pipeline_rd, xforms_uniform_set, material_uniform_set, {}, instance_count, uint8_t(index_array_rd.is_valid() ? 1 : 0) }, &push_constant);
@@ -6131,6 +6212,7 @@ RenderForwardClustered::RenderForwardClustered() {
 	/* SCENE SHADER */
 
 	dithered_instance_fade = GLOBAL_GET("rendering/visibility/dithered_instance_fade");
+	draw_packet_cache = GLOBAL_DEF_RST("rendering/limits/forward_renderer/draw_packet_cache", false);
 
 	{
 		String defines;
