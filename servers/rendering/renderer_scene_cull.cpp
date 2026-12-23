@@ -1906,6 +1906,9 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		}
 	}
 
+	if (unlikely(update_times)) {
+		update_times->tree_begin = OS::get_singleton()->get_ticks_usec();
+	}
 	if (!p_instance->indexer_id.is_valid()) {
 		if (!_adding_ready_instances && !p_instance->was_in_scene && p_instance->base_type != RSE::INSTANCE_PARTICLES && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
 			if (!p_instance->pipeline_wait_item.in_list()) {
@@ -2040,6 +2043,12 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	pair.pair_allocator = &pair_allocator;
 	pair.pair_pass = pair_pass;
 	pair.pair_mask = 0;
+	if (GLOBAL_GET_CACHED(bool, "rendering/limits/spatial_indexer/keep_unchanged_pairs")) {
+		pair.candidates = &pair_candidates;
+	}
+	if (unlikely(update_times)) {
+		update_times->pair_begin = OS::get_singleton()->get_ticks_usec();
+	}
 
 	if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
 		pair.pair_mask |= 1 << RSE::INSTANCE_LIGHT;
@@ -2085,6 +2094,12 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	}
 
 	pair.pair();
+	if (unlikely(update_times)) {
+		for (const SelfList<InstancePair> *E = p_instance->pairs.first(); E; E = E->next()) {
+			update_times->pairs++;
+		}
+		update_times->found = pair.found;
+	}
 
 	p_instance->prev_transformed_aabb = p_instance->transformed_aabb;
 }
@@ -4755,7 +4770,10 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 	const uint64_t t2 = unlikely(diag_split) ? OS::get_singleton()->get_ticks_usec() : 0;
 	_instance_update_list.remove(&p_instance->update_item);
 
+	UpdateTimes parts;
+	update_times = unlikely(diag_split) ? &parts : nullptr;
 	_update_instance(p_instance);
+	update_times = nullptr;
 
 	p_instance->teleported = false;
 	p_instance->update_aabb = false;
@@ -4774,7 +4792,57 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 		s_deps += (t2 - t1);
 		s_upd += (t3 - t2);
 		s_n++;
+		enum UpdateKind {
+			KIND_LIGHT,
+			KIND_SKINNED,
+			KIND_MESH,
+			KIND_MULTIMESH,
+			KIND_PARTICLES,
+			KIND_OTHER,
+			KIND_MAX,
+		};
+		struct KindTimes {
+			uint32_t n = 0;
+			uint32_t moved = 0;
+			uint64_t head = 0;
+			uint64_t tree = 0;
+			uint64_t pair = 0;
+			uint64_t pairs = 0;
+			uint32_t wrong = 0;
+		};
+		static KindTimes s_kinds[KIND_MAX];
+		static const char *kind_names[KIND_MAX] = { "light", "skinned", "mesh", "multimesh", "particles", "other" };
+		UpdateKind kind = KIND_OTHER;
+		if (p_instance->base_type == RSE::INSTANCE_LIGHT) {
+			kind = KIND_LIGHT;
+		} else if (p_instance->base_type == RSE::INSTANCE_MESH) {
+			kind = p_instance->mesh_instance.is_valid() ? KIND_SKINNED : KIND_MESH;
+		} else if (p_instance->base_type == RSE::INSTANCE_MULTIMESH) {
+			kind = KIND_MULTIMESH;
+		} else if (p_instance->base_type == RSE::INSTANCE_PARTICLES) {
+			kind = KIND_PARTICLES;
+		}
+		KindTimes &k = s_kinds[kind];
+		k.n++;
+		if (parts.pair_begin != 0) {
+			k.moved++;
+			k.head += parts.tree_begin - t2;
+			k.tree += parts.pair_begin - parts.tree_begin;
+			k.pair += t3 - parts.pair_begin;
+			k.pairs += parts.pairs;
+			k.wrong += parts.pairs != parts.found;
+		} else {
+			k.head += t3 - t2;
+		}
 		if (t3 - s_win >= 1000000u) {
+			String kinds;
+			for (int i = 0; i < KIND_MAX; i++) {
+				if (s_kinds[i].n > 0) {
+					kinds += vformat(" | %s n=%d moved=%d head=%.2f tree=%.2f pair=%.2f pairs=%d wrong=%d", kind_names[i], s_kinds[i].n, s_kinds[i].moved, (double)s_kinds[i].head * 0.001, (double)s_kinds[i].tree * 0.001, (double)s_kinds[i].pair * 0.001, (int64_t)s_kinds[i].pairs, s_kinds[i].wrong);
+				}
+				s_kinds[i] = KindTimes();
+			}
+			print_line(vformat("[GARDEN_DIRTY_KIND] ms per second%s", kinds));
 			print_line(vformat("[GARDEN_DIRTY_SPLIT] win_ms=%.0f n=%d aabb=%.2fms deps=%.2fms upd=%.2fms",
 					(double)(t3 - s_win) * 0.001, (int)s_n, (double)s_aabb * 0.001, (double)s_deps * 0.001, (double)s_upd * 0.001));
 			s_win = t3;

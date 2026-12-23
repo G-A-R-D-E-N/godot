@@ -434,6 +434,14 @@ public:
 	};
 
 	mutable PagedAllocator<InstancePair> pair_allocator;
+	mutable LocalVector<Instance *> pair_candidates;
+	struct UpdateTimes {
+		uint64_t tree_begin = 0;
+		uint64_t pair_begin = 0;
+		uint32_t pairs = 0;
+		uint32_t found = 0;
+	};
+	mutable UpdateTimes *update_times = nullptr;
 
 	struct InstanceBaseData {
 		virtual ~InstanceBaseData() {}
@@ -889,6 +897,8 @@ public:
 		uint32_t pair_mask;
 		uint64_t pair_pass;
 		bool skip_non_shadow_lights = false;
+		LocalVector<Instance *> *candidates = nullptr;
+		uint32_t found = 0;
 
 		_FORCE_INLINE_ bool operator()(void *p_data) {
 			Instance *p_instance = (Instance *)p_data;
@@ -898,6 +908,11 @@ public:
 					return false;
 				}
 				p_instance->pair_check = pair_pass;
+				found++;
+				if (candidates) {
+					candidates->push_back(p_instance);
+					return false;
+				}
 				InstancePair *pair = pair_allocator->alloc();
 				pair->a = instance;
 				pair->b = p_instance;
@@ -912,6 +927,33 @@ public:
 			}
 			if (bvh2) {
 				bvh2->aabb_query(instance->transformed_aabb, *this);
+			}
+			if (candidates) {
+				SelfList<InstancePair> *E = instance->pairs.first();
+				while (E) {
+					SelfList<InstancePair> *next = E->next();
+					InstancePair *pair = E->self();
+					Instance *other_instance = instance == pair->a ? pair->b : pair->a;
+					if (other_instance->pair_check != pair_pass) {
+						_instance_unpair(instance, other_instance);
+						pair_allocator->free(pair);
+					} else {
+						other_instance->pair_check = 0;
+					}
+					E = next;
+				}
+				for (Instance *other_instance : *candidates) {
+					if (other_instance->pair_check == pair_pass) {
+						_instance_pair(instance, other_instance);
+						InstancePair *pair = pair_allocator->alloc();
+						pair->a = instance;
+						pair->b = other_instance;
+						pair->a->pairs.add(&pair->list_a);
+						pair->b->pairs.add(&pair->list_b);
+					}
+				}
+				candidates->clear();
+				return;
 			}
 			while (instance->pairs.first()) {
 				InstancePair *pair = instance->pairs.first()->self();

@@ -31,6 +31,7 @@
 #pragma once
 
 #include <cstdint>
+#include <typeinfo>
 
 class CommandQueueSyncLog {
 	static bool _read_enabled();
@@ -47,5 +48,6 @@ public:
 	static void record_push(uint64_t p_ns);
 	static void record_pump_idle(uint64_t p_ns);
 	static void record_flush(uint64_t p_ns, uint64_t p_commands);
+	static void record_kind(const std::type_info *p_type, uint64_t p_count, uint64_t p_usec);
 	static void frame_mark();
 };

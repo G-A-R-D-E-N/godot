@@ -53,7 +53,18 @@ struct CommandQueueWaitStat {
 	}
 };
 
+struct CommandQueueKindStat {
+	const char *name = nullptr;
+	uint64_t count = 0;
+	uint64_t usec = 0;
+
+	bool operator<(const CommandQueueKindStat &p_other) const {
+		return usec > p_other.usec;
+	}
+};
+
 static BinaryMutex sync_log_mutex;
+static HashMap<const void *, CommandQueueKindStat> sync_log_kinds;
 static HashMap<String, CommandQueueWaitStat> sync_log_waits;
 static std::atomic<uint64_t> sync_log_main_pushes{ 0 };
 static std::atomic<uint64_t> sync_log_main_push_ns{ 0 };
@@ -106,6 +117,14 @@ void CommandQueueSyncLog::record_flush(uint64_t p_ns, uint64_t p_commands) {
 	sync_log_flush_commands.fetch_add(p_commands, std::memory_order_relaxed);
 }
 
+void CommandQueueSyncLog::record_kind(const std::type_info *p_type, uint64_t p_count, uint64_t p_usec) {
+	MutexLock lock(sync_log_mutex);
+	CommandQueueKindStat &stat = sync_log_kinds[p_type];
+	stat.name = p_type->name();
+	stat.count += p_count;
+	stat.usec += p_usec;
+}
+
 void CommandQueueSyncLog::frame_mark() {
 	const uint64_t now = now_ns();
 	if (sync_log_window_start_ns == 0) {
@@ -118,14 +137,20 @@ void CommandQueueSyncLog::frame_mark() {
 	}
 
 	LocalVector<CommandQueueWaitStat> stats;
+	LocalVector<CommandQueueKindStat> kinds;
 	{
 		MutexLock lock(sync_log_mutex);
 		for (const KeyValue<String, CommandQueueWaitStat> &entry : sync_log_waits) {
 			stats.push_back(entry.value);
 		}
 		sync_log_waits.clear();
+		for (const KeyValue<const void *, CommandQueueKindStat> &entry : sync_log_kinds) {
+			kinds.push_back(entry.value);
+		}
+		sync_log_kinds.clear();
 	}
 	stats.sort();
+	kinds.sort();
 
 	const double window_ms = (double)window_ns * 1e-6;
 	print_line(vformat("[RS_SYNC] win_ms=%.0f frames=%d main_push=%d main_push_ms=%.2f other_push=%d pump_idle_ms=%.2f pump_wakes=%d flush_ms=%.2f flush_cmds=%d",
@@ -135,6 +160,9 @@ void CommandQueueSyncLog::frame_mark() {
 			(double)sync_log_flush_ns.exchange(0) * 1e-6, (int64_t)sync_log_flush_commands.exchange(0)));
 	for (uint32_t i = 0; i < MIN(stats.size(), 12u); i++) {
 		print_line(vformat("[RS_SYNC_CALL] %s calls=%d wait_ms=%.2f max_ms=%.2f", stats[i].name, (int64_t)stats[i].calls, (double)stats[i].ns * 1e-6, (double)stats[i].max_ns * 1e-6));
+	}
+	for (uint32_t i = 0; i < MIN(kinds.size(), 12u); i++) {
+		print_line(vformat("[RS_SYNC_KIND] per_frame=%.2f us_per_frame=%.2f %s", (double)kinds[i].count / (double)sync_log_frames, (double)kinds[i].usec / (double)sync_log_frames, String(kinds[i].name).replace("struct CommandQueueMT::", "").replace(" __ptr64", "").replace("__cdecl ", "")));
 	}
 	sync_log_window_start_ns = now;
 	sync_log_frames = 0;

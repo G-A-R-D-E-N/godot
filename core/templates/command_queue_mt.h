@@ -194,6 +194,7 @@ class CommandQueueMT {
 			return env.to_float() > 0.0 && env.to_float() <= 20.0;
 		}();
 		const uint64_t fl_t0 = unlikely(diag_flush) ? OS::get_singleton()->get_ticks_usec() : 0;
+		const bool time_commands = unlikely(diag_flush || CommandQueueSyncLog::is_enabled());
 		const uint64_t sync_log_t0 = unlikely(CommandQueueSyncLog::is_enabled()) ? CommandQueueSyncLog::now_ns() : 0;
 		uint64_t sync_log_commands = 0;
 		uint64_t fl_cmds = 0;
@@ -217,12 +218,12 @@ class CommandQueueMT {
 			memcpy(cmd_local_mem, (char *)cmd_original, size);
 
 			lock.temp_unlock();
-			const uint64_t c0 = unlikely(diag_flush) ? OS::get_singleton()->get_ticks_usec() : 0;
+			const uint64_t c0 = unlikely(time_commands) ? OS::get_singleton()->get_ticks_usec() : 0;
 			cmd_local->call();
 			const bool needs_sync = cmd_local->sync;
-			const std::type_info *fl_type = unlikely(diag_flush) ? &typeid(*cmd_local) : nullptr;
+			const std::type_info *fl_type = unlikely(time_commands) ? &typeid(*cmd_local) : nullptr;
 			cmd_local->~CommandBase();
-			if (unlikely(diag_flush)) {
+			if (unlikely(time_commands)) {
 				const uint64_t cdt = OS::get_singleton()->get_ticks_usec() - c0;
 				if (cdt > fl_max_us) {
 					fl_max_us = cdt;
@@ -251,6 +252,12 @@ class CommandQueueMT {
 		}
 		if (unlikely(sync_log_t0 != 0)) {
 			CommandQueueSyncLog::record_flush(CommandQueueSyncLog::now_ns() - sync_log_t0, sync_log_commands);
+			for (const FlushKind &kind : fl_kinds) {
+				if (kind.count == 0) {
+					break;
+				}
+				CommandQueueSyncLog::record_kind(kind.type, kind.count, kind.usec);
+			}
 		}
 		uint64_t fl_dt = 0;
 		if (unlikely(diag_flush) && fl_cmds > 0u) {

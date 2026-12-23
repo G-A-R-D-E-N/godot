@@ -3803,6 +3803,9 @@
 		<member name="rendering/limits/spatial_indexer/caller_helps_workers" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the thread that renders the scene takes part in threaded culling instead of only waiting for the worker threads. Culling then also finishes while all worker threads are busy with other tasks, such as loading.
 		</member>
+		<member name="rendering/limits/spatial_indexer/keep_unchanged_pairs" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an object that moves keeps its links to the lights and volumes it still touches, and only links that begin or end are changed. The result is the same as rebuilding all links on every move, which is the default.
+		</member>
 		<member name="rendering/limits/spatial_indexer/threaded_cull_minimum_instances" type="int" setter="" getter="" default="1000">
 			The minimum number of instances that must be present in a scene to enable culling computations on multiple threads. If a scene has fewer instances than this number, culling is done on a single thread.
 		</member>
