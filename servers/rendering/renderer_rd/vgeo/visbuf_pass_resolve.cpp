@@ -577,7 +577,7 @@ bool VisbufPass::try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_m
 		return false;
 	}
 	const uint32_t mat_id = (p_cached_mat_id != UINT32_MAX) ? p_cached_mat_id : singleton->material_table.get_or_register_material(p_material_rid, false, p_alpha_clip);
-	if (mat_id == UINT32_MAX) {
+	if (mat_id == UINT32_MAX || !singleton->material_table.is_material_bindless_ready(mat_id, p_alpha_clip)) {
 		return false;
 	}
 	const uint32_t hw_flags = (p_alpha_clip ? 1u : 0u) | (singleton->material_table.material_has_depth_offset(mat_id) ? 2u : 0u);
@@ -766,6 +766,8 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 			singleton->live_resolve_ubo.cloud_shadow_params[0] = cs_tex.is_valid() ? cs_str : 0.0f;
 			singleton->live_resolve_ubo.cloud_shadow_params[1] = cs_exp;
 		}
+		singleton->live_resolve_ubo.cloud_shadow_params[2] = float(p_render_data->scene_data->taa_jitter.x);
+		singleton->live_resolve_ubo.cloud_shadow_params[3] = float(p_render_data->scene_data->taa_jitter.y);
 		const RenderSceneDataRD::AmbientState &amb = p_render_data->scene_data->get_current_ambient();
 		singleton->live_resolve_ubo.ambient_color_mix[0] = float(amb.color.x);
 		singleton->live_resolve_ubo.ambient_color_mix[1] = float(amb.color.y);

@@ -72,12 +72,17 @@ private:
 	bool material_epoch_changed = true;
 
 	LocalVector<RID> texture_rids;
+	LocalVector<uint8_t> texture_resolve_uploaded;
+	LocalVector<uint8_t> texture_hw_alpha;
 	LocalVector<uint32_t> free_texture_slots;
 	HashMap<RID, uint32_t> texture_to_slot;
 
 	uint32_t uploaded_materials = 0;
 	uint32_t dirty_material_min = UINT32_MAX;
+	uint32_t resolve_uploaded_textures = 0;
 	uint32_t hw_uploaded_textures = 0;
+	uint64_t last_bindless_rebuild_usec = 0;
+	bool bindless_slot_reused = false;
 	bool bindless_dirty = true;
 	bool hw_bindless_dirty = true;
 
@@ -91,7 +96,7 @@ private:
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
 	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, bool p_uses_vertex = false);
 	void _mark_hw_bindless_if_needed(const VisbufMaterialDescGpu &p_desc, bool p_alpha_clip);
-	void _reclaim_dead_textures();
+	bool _reclaim_dead_textures();
 
 public:
 	~VisbufMaterialTable();
@@ -105,6 +110,7 @@ public:
 	RID get_bindless_uniform_set() const { return bindless_uniform_set; }
 	RID get_hw_bindless_uniform_set() const { return hw_bindless_uniform_set.is_valid() ? hw_bindless_uniform_set : bindless_uniform_set; }
 	uint32_t get_material_count() const { return materials.size(); }
+	bool is_material_bindless_ready(uint32_t p_mat_id, bool p_alpha_clip) const;
 	bool material_has_depth_offset(uint32_t p_mat_id) const { return p_mat_id < materials.size() && (materials[p_mat_id].flags >> 24u) != 0u; }
 	uint64_t get_current_epoch() const { return last_material_epoch; }
 };

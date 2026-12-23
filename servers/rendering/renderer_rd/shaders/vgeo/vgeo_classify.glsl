@@ -157,6 +157,9 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 
 	vec3 world_center = (inst.model_matrix * vec4(m.bound_sphere.xyz, 1.0)).xyz;
 	float world_radius = m.bound_sphere.w * inst_scale;
+	if (!vgeo_sphere_in_frustum(world_center, world_radius * 1.25 + 1.0)) {
+		return;
+	}
 
 	bool double_sided = inst.scale_and_flags.y > 0.5;
 

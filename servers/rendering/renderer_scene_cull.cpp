@@ -4672,13 +4672,16 @@ void RendererSceneCull::update() {
 	}();
 	const uint64_t gu_t0 = unlikely(garden_upd_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
-	uint32_t rid_count = scenario_owner.get_rid_count();
-	RID *rids = (RID *)alloca(sizeof(RID) * rid_count);
-	scenario_owner.fill_owned_buffer(rids);
-	for (uint32_t i = 0; i < rid_count; i++) {
-		Scenario *s = scenario_owner.get_or_null(rids[i]);
-		s->indexers[Scenario::INDEXER_GEOMETRY].optimize_incremental(indexer_update_iterations);
-		s->indexers[Scenario::INDEXER_VOLUMES].optimize_incremental(indexer_update_iterations);
+	static uint32_t garden_bvh_opt_tick = 0;
+	if ((garden_bvh_opt_tick++ & 3u) == 0u) {
+		uint32_t rid_count = scenario_owner.get_rid_count();
+		RID *rids = (RID *)alloca(sizeof(RID) * rid_count);
+		scenario_owner.fill_owned_buffer(rids);
+		for (uint32_t i = 0; i < rid_count; i++) {
+			Scenario *s = scenario_owner.get_or_null(rids[i]);
+			s->indexers[Scenario::INDEXER_GEOMETRY].optimize_incremental(indexer_update_iterations);
+			s->indexers[Scenario::INDEXER_VOLUMES].optimize_incremental(indexer_update_iterations);
+		}
 	}
 	const uint64_t gu_t1 = unlikely(garden_upd_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	scene_render->update();

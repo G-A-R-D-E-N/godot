@@ -423,8 +423,12 @@ void main() {
 	vec3 world_pos = wp0 * bc.bary.x + wp1 * bc.bary.y + wp2 * bc.bary.z;
 
 	mat3 m3 = mat3(inst.model_matrix);
+	float c0_sq = dot(m3[0], m3[0]);
+	float c1_sq = dot(m3[1], m3[1]);
+	float c2_sq = dot(m3[2], m3[2]);
 	float m3_det = determinant(m3);
-	mat3 nrm_mat = (abs(m3_det) > 1e-12) ? transpose(inverse(m3)) : m3;
+	bool non_uniform = (abs(c0_sq - c1_sq) + abs(c0_sq - c2_sq)) > (c0_sq * 1e-3);
+	mat3 nrm_mat = (non_uniform && abs(m3_det) > 1e-12) ? transpose(inverse(m3)) : m3;
 	float inv_scale = 1.0 / max(inst.scale_and_flags.x, 1e-4);
 	vec3 ln0 = vgeo_unpack_oct_snorm16(v0.normal_oct);
 	vec3 ln1 = vgeo_unpack_oct_snorm16(v1.normal_oct);
@@ -541,7 +545,8 @@ void main() {
 	if ((params.output_flags & 2u) != 0u) {
 		vec4 prev_clip = resolve_frame.prev_view_proj * vec4(world_pos, 1.0);
 		vec2 prev_ndc = prev_clip.xy / max(prev_clip.w, 1e-6);
-		vec2 velocity = (pixel_ndc - prev_ndc) * 0.5;
+		vec2 curr_ndc = pixel_ndc - resolve_frame.cloud_shadow_params.zw;
+		vec2 velocity = (prev_ndc - curr_ndc) * 0.5;
 		imageStore(out_velocity, pixel, vec4(velocity, 0.0, 0.0));
 	}
 	if ((params.output_flags & 4u) != 0u) {
