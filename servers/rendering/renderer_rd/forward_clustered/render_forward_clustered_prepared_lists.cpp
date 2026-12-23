@@ -86,7 +86,11 @@ _FORCE_INLINE_ bool RenderForwardClustered::_prepare_element(const PreparedList 
 	if ((owner->base_flags & (INSTANCE_DATA_FLAG_PARTICLES | INSTANCE_DATA_FLAG_MULTIMESH_INDIRECT)) || (p_list.multimesh_motion_vectors && (owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH))) {
 		return false;
 	}
-	if (surf->indirect_gen != p_list.indirect_generation || (surf->indirect_flags & 5u)) {
+	if (surf->indirect_gen != p_list.indirect_generation) {
+		return false;
+	}
+	std::atomic_thread_fence(std::memory_order_acquire);
+	if (surf->indirect_flags & 5u) {
 		return false;
 	}
 	SceneShaderForwardClustered::ShaderData *shader = shadow_material ? surf->shader_shadow : surf->shader;
@@ -220,13 +224,18 @@ void RenderForwardClustered::_prepare_chunk(PreparedList &p_list, uint32_t p_chu
 	chunk.uses_time = uses_time;
 	if (p_list.encode) {
 		RD *rd = RD::get_singleton();
-		rd->encode_fast_draws_begin(chunk.encoding);
-		uint32_t next = 0;
-		for (uint32_t s = 0; s < slow_count; s++) {
-			rd->encode_fast_draws(items, next, chunk.slow[s], TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, PreparedList::PUSH_SIZE, chunk.encoding);
-			next = chunk.slow[s] + 1u;
+		if (rd->encode_fast_draws_begin(chunk.encoding, p_list.encode_without_materials)) {
+			uint32_t next = 0;
+			bool complete = true;
+			for (uint32_t s = 0; s < slow_count && complete; s++) {
+				complete = rd->encode_fast_draws(items, next, chunk.slow[s], TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, PreparedList::PUSH_SIZE, chunk.encoding);
+				next = chunk.slow[s] + 1u;
+			}
+			if (complete) {
+				rd->encode_fast_draws(items, next, count, TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, PreparedList::PUSH_SIZE, chunk.encoding);
+			}
+			rd->encode_fast_draws_end();
 		}
-		rd->encode_fast_draws(items, next, count, TRANSFORMS_UNIFORM_SET, MATERIAL_UNIFORM_SET, PreparedList::PUSH_SIZE, chunk.encoding);
 	}
 }
 
@@ -252,6 +261,7 @@ void RenderForwardClustered::_start_prepared_lists() {
 	const RenderList &opaque = render_list[RENDER_LIST_OPAQUE];
 	const RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	const bool encode = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/encode_lists_on_worker") && RD::get_singleton()->can_encode_fast_draws();
+	const bool encode_without_materials = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/encode_draws_without_materials");
 	bool any = false;
 
 	ERR_FAIL_COND(prepared_task_count != 0);
@@ -275,6 +285,7 @@ void RenderForwardClustered::_start_prepared_lists() {
 		list.emulate_point_size = scene_shader.emulate_point_size;
 		list.instance_count_changes = instance_count_changes;
 		list.encode = encode;
+		list.encode_without_materials = encode_without_materials;
 		list.checking = checking;
 		list.comparing = false;
 		list.cancelled.store(false, std::memory_order_relaxed);
@@ -331,10 +342,13 @@ void RenderForwardClustered::_finish_prepared_lists(bool p_cancel) {
 		const uint64_t now = OS::get_singleton()->get_ticks_usec();
 		if (now - prepared_log_usec > 1000000u) {
 			const double per_frame = 1.0 / double(prepared_frames);
+			uint32_t waits = 0;
+			uint32_t longest_wait = 0;
+			RD::get_singleton()->take_encoding_waits(waits, longest_wait);
 			for (PreparedList &list : prepared_lists) {
-				print_line(vformat("[GARDEN_PREPARED] pass=%d frames=%d ready=%.1f taken=%.1f late=%.2f items=%.0f slow=%.0f other_pass=%d submit_us=%.0f slow_us=%.0f copied=%.0f runs=%.1f outdated=%d pipelines=%d checked=%d wrong=%d",
+				print_line(vformat("[GARDEN_PREPARED] pass=%d frames=%d ready=%.1f taken=%.1f late=%.2f items=%.0f slow=%.0f other_pass=%d submit_us=%.0f slow_us=%.0f copied=%.0f runs=%.1f outdated=%d pipelines=%d checked=%d wrong=%d changes_held=%d longest_us=%d",
 						int(list.last_params.pass_mode), (int64_t)prepared_frames, list.stat_ready * per_frame, list.stat_taken * per_frame, list.stat_late * per_frame, list.stat_items * per_frame, list.stat_slow * per_frame, (int64_t)list.stat_wrong_params,
-						list.stat_submit_usec * per_frame, list.stat_slow_usec * per_frame, list.stat_copied * per_frame, list.stat_runs * per_frame, (int64_t)list.stat_outdated, (int64_t)list.pipelines.size(), (int64_t)list.stat_checked, (int64_t)list.stat_wrong));
+						list.stat_submit_usec * per_frame, list.stat_slow_usec * per_frame, list.stat_copied * per_frame, list.stat_runs * per_frame, (int64_t)list.stat_outdated, (int64_t)list.pipelines.size(), (int64_t)list.stat_checked, (int64_t)list.stat_wrong, (int64_t)waits, (int64_t)longest_wait));
 				list.stat_ready = list.stat_taken = list.stat_late = list.stat_items = list.stat_slow = list.stat_wrong_params = list.stat_submit_usec = list.stat_slow_usec = list.stat_copied = list.stat_runs = list.stat_outdated = 0;
 			}
 			prepared_log_usec = now;

@@ -212,7 +212,34 @@ private:
 	bool driver_honors_pipeline_barriers = true;
 	uint32_t driver_max_bound_uniform_sets = MAX_UNIFORM_SETS;
 	uint64_t driver_shader_change_invalidation = 0;
+	uint8_t draw_resource_readers_line_begin[64] = {};
+	std::atomic<uint32_t> draw_resource_readers = { 0 };
+	uint8_t draw_resource_readers_line_end[64] = {};
+	std::atomic<uint32_t> draw_resource_writers = { 0 };
 	std::atomic<uint64_t> draw_resource_changes = { 1 };
+	std::atomic<uint32_t> draw_resource_waits = { 0 };
+	std::atomic<uint32_t> draw_resource_longest_wait_usec = { 0 };
+
+	void _wait_for_draw_resource_readers();
+	class DrawResourceChange {
+		RenderingDevice *rd = nullptr;
+
+	public:
+		_FORCE_INLINE_ explicit DrawResourceChange(RenderingDevice *p_rd) :
+				rd(p_rd) {
+			rd->draw_resource_writers.fetch_add(1, std::memory_order_seq_cst);
+			if (unlikely(rd->draw_resource_readers.load(std::memory_order_seq_cst) != 0)) {
+				rd->_wait_for_draw_resource_readers();
+			}
+			rd->draw_resource_changes.fetch_add(1, std::memory_order_release);
+		}
+		_FORCE_INLINE_ ~DrawResourceChange() {
+			rd->draw_resource_writers.fetch_sub(1, std::memory_order_release);
+		}
+		DrawResourceChange(const DrawResourceChange &) = delete;
+		DrawResourceChange &operator=(const DrawResourceChange &) = delete;
+	};
+
 	// When true, the final draw call that copies our offscreen result into the Swapchain is put into its
 	// own cmd buffer, so that the whole rendering can start early instead of having to wait for the
 	// swapchain semaphore to be signaled (which causes bubbles).
@@ -1680,12 +1707,15 @@ public:
 	};
 	struct FastDrawEncoding {
 		uint64_t resource_changes = 0;
+		bool without_material_set = false;
 		LocalVector<FastDrawRun> runs;
 		RDG::EncodedDraws draws;
 	};
 	bool can_encode_fast_draws() const;
-	void encode_fast_draws_begin(FastDrawEncoding &r_encoding) const;
-	void encode_fast_draws(const FastDrawItem *p_items, uint32_t p_from, uint32_t p_to, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size, FastDrawEncoding &r_encoding);
+	bool encode_fast_draws_begin(FastDrawEncoding &r_encoding, bool p_without_material_set);
+	bool encode_fast_draws(const FastDrawItem *p_items, uint32_t p_from, uint32_t p_to, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size, FastDrawEncoding &r_encoding);
+	void encode_fast_draws_end();
+	void take_encoding_waits(uint32_t &r_waits, uint32_t &r_longest_usec);
 	bool draw_list_use_encoding(const FastDrawEncoding &p_encoding, bool p_check_only = false);
 	uint32_t draw_list_submit_fast_run(DrawListID p_list, const FastDrawItem *p_items, const FastDrawEncoding &p_encoding, uint32_t p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size);
 	uint32_t draw_list_check_fast_run(DrawListID p_list, const FastDrawItem *p_items, const FastDrawEncoding &p_encoding, uint32_t p_run, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size);

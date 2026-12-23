@@ -8131,9 +8131,9 @@ bool RenderingDevice::_vertex_array_make_mutable(VertexArray *p_vertex_array, RI
 		return false;
 	} else {
 		// Vertex array is aware of the buffer but it isn't being tracked.
+		DrawResourceChange change(this);
 		p_vertex_array->draw_trackers.push_back(p_resource_tracker);
 		p_vertex_array->untracked_buffers.erase(p_resource_id);
-		draw_resource_changes++;
 		return true;
 	}
 }
@@ -8144,8 +8144,8 @@ bool RenderingDevice::_index_array_make_mutable(IndexArray *p_index_array, RDG::
 		return false;
 	} else {
 		// Index array should assign the tracker from the buffer.
+		DrawResourceChange change(this);
 		p_index_array->draw_tracker = p_resource_tracker;
-		draw_resource_changes++;
 		return true;
 	}
 }
@@ -8157,10 +8157,10 @@ bool RenderingDevice::_uniform_set_make_mutable(UniformSet *p_uniform_set, RID p
 		return false;
 	} else {
 		// Uniform set has seen the resource but hasn't added its tracker yet.
+		DrawResourceChange change(this);
 		p_uniform_set->draw_trackers.push_back(p_resource_tracker);
 		p_uniform_set->draw_trackers_usage.push_back(E->value);
 		p_uniform_set->untracked_usage.remove(E);
-		draw_resource_changes++;
 		return true;
 	}
 }
@@ -8285,8 +8285,8 @@ void RenderingDevice::_free_internal(RID p_id) {
 		frames[frame].buffers_to_dispose_of.push_back(*vertex_buffer);
 		vertex_buffer_owner.free(p_id);
 	} else if (vertex_array_owner.owns(p_id)) {
+		DrawResourceChange change(this);
 		vertex_array_owner.free(p_id);
-		draw_resource_changes++;
 	} else if (index_buffer_owner.owns(p_id)) {
 		IndexBuffer *index_buffer = index_buffer_owner.get_or_null(p_id);
 		_check_transfer_worker_buffer(index_buffer);
@@ -8295,8 +8295,8 @@ void RenderingDevice::_free_internal(RID p_id) {
 		frames[frame].buffers_to_dispose_of.push_back(*index_buffer);
 		index_buffer_owner.free(p_id);
 	} else if (index_array_owner.owns(p_id)) {
+		DrawResourceChange change(this);
 		index_array_owner.free(p_id);
-		draw_resource_changes++;
 	} else if (shader_owner.owns(p_id)) {
 		Shader *shader = shader_owner.get_or_null(p_id);
 		if (shader->driver_id) { // Not placeholder?
@@ -8328,17 +8328,21 @@ void RenderingDevice::_free_internal(RID p_id) {
 		UniformSet *uniform_set = uniform_set_owner.get_or_null(p_id);
 		frames[frame].uniform_sets_to_dispose_of.push_back(uniform_set->driver_id);
 		_invalidate_cached_uniform_set(p_id);
-		uniform_set_owner.free(p_id);
-		draw_resource_changes++;
+		const InvalidationCallback invalidated_callback = uniform_set->invalidated_callback;
+		void *invalidated_callback_userdata = uniform_set->invalidated_callback_userdata;
+		{
+			DrawResourceChange change(this);
+			uniform_set_owner.free(p_id);
+		}
 
-		if (uniform_set->invalidated_callback != nullptr) {
-			uniform_set->invalidated_callback(uniform_set->invalidated_callback_userdata);
+		if (invalidated_callback != nullptr) {
+			invalidated_callback(invalidated_callback_userdata);
 		}
 	} else if (render_pipeline_owner.owns(p_id)) {
 		RenderPipeline *pipeline = render_pipeline_owner.get_or_null(p_id);
 		frames[frame].render_pipelines_to_dispose_of.push_back(*pipeline);
+		DrawResourceChange change(this);
 		render_pipeline_owner.free(p_id);
-		draw_resource_changes++;
 	} else if (compute_pipeline_owner.owns(p_id)) {
 		ComputePipeline *pipeline = compute_pipeline_owner.get_or_null(p_id);
 		frames[frame].compute_pipelines_to_dispose_of.push_back(*pipeline);
@@ -8456,16 +8460,18 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 		frames[frame].uniform_sets_to_dispose_of.push_back(us->driver_id);
 
 		// Copy new data in.
-		us->driver_id = new_us->driver_id;
-		us->format = new_us->format;
-		us->attachable_textures = new_us->attachable_textures;
-		us->draw_trackers = new_us->draw_trackers;
-		us->draw_trackers_usage = new_us->draw_trackers_usage;
-		us->untracked_usage = new_us->untracked_usage;
-		us->shared_textures_to_update = new_us->shared_textures_to_update;
-		us->pending_clear_textures = new_us->pending_clear_textures;
-		us->bound_uniforms = new_us->bound_uniforms;
-		draw_resource_changes++;
+		{
+			DrawResourceChange change(this);
+			us->driver_id = new_us->driver_id;
+			us->format = new_us->format;
+			us->attachable_textures = new_us->attachable_textures;
+			us->draw_trackers = new_us->draw_trackers;
+			us->draw_trackers_usage = new_us->draw_trackers_usage;
+			us->untracked_usage = new_us->untracked_usage;
+			us->shared_textures_to_update = new_us->shared_textures_to_update;
+			us->pending_clear_textures = new_us->pending_clear_textures;
+			us->bound_uniforms = new_us->bound_uniforms;
+		}
 
 		// Replace old texture dependency with new.
 		_replace_dependency(us_rid, p_old_texture, p_new_texture);

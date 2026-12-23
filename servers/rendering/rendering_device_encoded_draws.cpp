@@ -28,8 +28,11 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "core/os/os.h"
 #include "core/templates/prefetch.h"
 #include "servers/rendering/rendering_device.h"
+
+#include <thread>
 
 bool RenderingDevice::can_encode_fast_draws() const {
 #ifdef DEBUG_ENABLED
@@ -39,15 +42,51 @@ bool RenderingDevice::can_encode_fast_draws() const {
 #endif
 }
 
-void RenderingDevice::encode_fast_draws_begin(FastDrawEncoding &r_encoding) const {
-	r_encoding.resource_changes = draw_resource_changes.load(std::memory_order_acquire);
-	r_encoding.runs.clear();
-	r_encoding.draws.clear();
+void RenderingDevice::_wait_for_draw_resource_readers() {
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	uint32_t spins = 0;
+	while (draw_resource_readers.load(std::memory_order_seq_cst) != 0) {
+		if (++spins > 256) {
+			std::this_thread::yield();
+		}
+	}
+	const uint32_t waited = uint32_t(MIN(OS::get_singleton()->get_ticks_usec() - start, uint64_t(UINT32_MAX)));
+	draw_resource_waits.fetch_add(1, std::memory_order_relaxed);
+	uint32_t longest = draw_resource_longest_wait_usec.load(std::memory_order_relaxed);
+	while (longest < waited && !draw_resource_longest_wait_usec.compare_exchange_weak(longest, waited, std::memory_order_relaxed)) {
+	}
 }
 
-void RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_from, uint32_t p_to, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size, FastDrawEncoding &r_encoding) {
+void RenderingDevice::take_encoding_waits(uint32_t &r_waits, uint32_t &r_longest_usec) {
+	r_waits = draw_resource_waits.exchange(0, std::memory_order_relaxed);
+	r_longest_usec = draw_resource_longest_wait_usec.exchange(0, std::memory_order_relaxed);
+}
+
+bool RenderingDevice::encode_fast_draws_begin(FastDrawEncoding &r_encoding, bool p_without_material_set) {
+	r_encoding.resource_changes = 0;
+	r_encoding.without_material_set = p_without_material_set;
+	r_encoding.runs.clear();
+	r_encoding.draws.clear();
+	draw_resource_readers.fetch_add(1, std::memory_order_seq_cst);
+	if (unlikely(draw_resource_writers.load(std::memory_order_seq_cst) != 0)) {
+		encode_fast_draws_end();
+		return false;
+	}
+	r_encoding.resource_changes = draw_resource_changes.load(std::memory_order_acquire);
+	return true;
+}
+
+void RenderingDevice::encode_fast_draws_end() {
+	draw_resource_readers.fetch_sub(1, std::memory_order_release);
+}
+
+bool RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_from, uint32_t p_to, uint32_t p_xforms_set_index, uint32_t p_material_set_index, uint32_t p_push_size, FastDrawEncoding &r_encoding) {
 	static constexpr uint32_t AHEAD = 8;
 	const uint32_t set_index[2] = { p_xforms_set_index, p_material_set_index };
+	const uint32_t last_needed_set = r_encoding.without_material_set ? p_xforms_set_index : MAX(p_xforms_set_index, p_material_set_index);
+	const auto expected_format = [&set_index](const RenderPipeline *p_pipeline, uint32_t p_set) -> uint32_t {
+		return set_index[p_set] < uint32_t(p_pipeline->set_formats.size()) ? p_pipeline->set_formats[set_index[p_set]] : 0u;
+	};
 	struct BoundSet {
 		RID rid;
 		const UniformSet *set = nullptr;
@@ -67,14 +106,18 @@ void RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_
 		const VertexArray *vertex_array = vertex_array_owner.get_or_null(first.vertex_array);
 		const IndexArray *index_array = first.use_indices ? index_array_owner.get_or_null(first.index_array) : nullptr;
 		BoundSet sets[2];
-		if (pipeline && vertex_array && index_array && p_push_size > 0 && uint32_t(pipeline->set_formats.size()) > MAX(set_index[0], set_index[1])) {
+		if (pipeline && vertex_array && index_array && p_push_size > 0 && uint32_t(pipeline->set_formats.size()) > last_needed_set) {
 			const RID first_sets[2] = { first.xforms_uniform_set, first.material_uniform_set };
 			for (uint32_t k = 0; k < 2; k++) {
 				sets[k].set = first_sets[k].is_valid() ? uniform_set_owner.get_or_null(first_sets[k]) : nullptr;
 				sets[k].rid = sets[k].set ? first_sets[k] : RID();
-				sets[k].bound = pipeline->set_formats[set_index[k]] != 0;
+				sets[k].bound = expected_format(pipeline, k) != 0;
 			}
 			for (uint32_t i = at + 1; i < p_to; i++) {
+				if (unlikely(draw_resource_writers.load(std::memory_order_relaxed) != 0)) {
+					r_encoding.resource_changes = 0;
+					return false;
+				}
 				const FastDrawItem &item = p_items[i];
 				const FastDrawItem &before = p_items[i - 1];
 				if (i + AHEAD < p_to) {
@@ -132,7 +175,7 @@ void RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_
 						for (uint32_t k = 0; k < 2; k++) {
 							if (set_index[k] >= changed) {
 								next_sets[k].bound = false;
-								dirty |= next_formats[set_index[k]] != 0 ? (1u << k) : 0u;
+								dirty |= expected_format(next_pipeline, k) != 0 ? (1u << k) : 0u;
 							}
 						}
 					}
@@ -156,7 +199,7 @@ void RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_
 						dirty |= 1u << k;
 						usable = next.set != nullptr;
 					}
-					if (usable && (dirty & (1u << k)) && next_pipeline->set_formats[set_index[k]] != 0) {
+					if (usable && (dirty & (1u << k)) && expected_format(next_pipeline, k) != 0) {
 						usable = next.set != nullptr && !next.set->has_dynamic_buffers && next.set->shared_textures_to_update.is_empty() && next.set->pending_clear_textures.is_empty();
 						next.bound = true;
 						bind |= 1u << k;
@@ -217,6 +260,7 @@ void RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_
 			r_encoding.runs.push_back(run);
 		}
 	}
+	return true;
 }
 
 bool RenderingDevice::draw_list_use_encoding(const FastDrawEncoding &p_encoding, bool p_check_only) {
@@ -249,6 +293,8 @@ void RenderingDevice::_set_fast_run_state(const FastDrawItem &p_last, const Fast
 			state.pipeline_shader_layout_hash = pipeline->shader_layout_hash;
 		}
 	}
+	const RenderPipeline *run_pipeline = render_pipeline_owner.get_or_null(state.pipeline);
+	const uint32_t used_sets = run_pipeline ? uint32_t(run_pipeline->set_formats.size()) : 0u;
 	const uint32_t set_index[2] = { p_xforms_set_index, p_material_set_index };
 	const RID set_rids[2] = { p_run.xforms_uniform_set, p_run.material_uniform_set };
 	for (uint32_t k = 0; k < 2; k++) {
@@ -261,7 +307,7 @@ void RenderingDevice::_set_fast_run_state(const FastDrawItem &p_last, const Fast
 			set_state.uniform_set = set_rids[k];
 			set_state.uniform_set_ptr = uniform_set;
 		}
-		set_state.bound = set_state.pipeline_expected_format != 0;
+		set_state.bound = set_index[k] < used_sets && set_state.pipeline_expected_format != 0;
 	}
 }
 
@@ -305,9 +351,10 @@ uint32_t RenderingDevice::draw_list_check_fast_run(DrawListID p_list, const Fast
 	wrong += state.pipeline != expected.pipeline || state.pipeline_shader != expected.pipeline_shader || state.pipeline_shader_driver_id != expected.pipeline_shader_driver_id || state.pipeline_shader_layout_hash != expected.pipeline_shader_layout_hash || state.pipeline_push_constant_size != expected.pipeline_push_constant_size;
 	wrong += state.vertex_array != expected.vertex_array || state.index_array != expected.index_array || draw_list.validation.vertex_array_size != expected_vertex_count || draw_list.validation.index_array_count != expected_index_count;
 	wrong += state.set_count != expected.set_count || state.dirty_sets_mask != expected.dirty_sets_mask;
-	for (uint32_t i = 0; i < expected.set_count; i++) {
+	for (uint32_t i = 0; i < MAX(expected.set_count, p_material_set_index + 1u); i++) {
 		const ListSetState &a = state.sets[i];
 		const ListSetState &b = expected.sets[i];
+		wrong += a.bound != b.bound && i >= expected.set_count;
 		wrong += a.pipeline_expected_format != b.pipeline_expected_format || (b.pipeline_expected_format != 0 && (a.bound != b.bound || a.uniform_set != b.uniform_set || a.uniform_set_driver_id != b.uniform_set_driver_id || a.uniform_set_format != b.uniform_set_format || a.uniform_set_ptr != b.uniform_set_ptr));
 	}
 	draw_list.state = expected;

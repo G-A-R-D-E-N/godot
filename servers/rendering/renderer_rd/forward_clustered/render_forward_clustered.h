@@ -666,6 +666,7 @@ private:
 		bool multimesh_motion_vectors = false;
 		bool emulate_point_size = false;
 		bool encode = false;
+		bool encode_without_materials = false;
 		int checking = 0;
 		bool comparing = false;
 		uint32_t compare_expected = 0;

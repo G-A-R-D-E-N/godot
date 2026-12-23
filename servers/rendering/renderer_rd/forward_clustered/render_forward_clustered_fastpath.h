@@ -33,6 +33,7 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/sort_array.h"
 
+#include <atomic>
 #include <cstdint>
 
 namespace RendererForwardClusteredFastPath {
@@ -412,6 +413,7 @@ _FORCE_INLINE_ bool resolve_surface_indirect(TMeshStorage *p_ms, TSurf *p_surf, 
 		p_surf->indirect_flags = (p_ms->mesh_surface_has_indirect_draw(p_surf->surface) ? 1u : 0u) |
 				(p_ms->mesh_surface_has_indirect_draw_pass2(p_surf->surface) ? 2u : 0u) |
 				((p_surf->surface_shadow && p_ms->mesh_surface_has_indirect_draw_shadow(p_surf->surface_shadow)) ? 4u : 0u);
+		std::atomic_thread_fence(std::memory_order_release);
 		p_surf->indirect_gen = p_gen;
 	}
 	if (p_shadow_pass) {
