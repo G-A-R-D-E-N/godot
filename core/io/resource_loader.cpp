@@ -485,8 +485,8 @@ void ResourceLoader::_run_load_task(void *p_userdata) {
 						break;
 					}
 
-					if (chain.size() > thread_load_tasks.size()) {
-						ERR_PRINT(vformat("chain.size() > thread_load_tasks.size() for '%s' on thread %d",
+					if (chain.size() > thread_waiting_on.size()) {
+						ERR_PRINT(vformat("chain.size() > thread_waiting_on.size() for '%s' on thread %d",
 								load_task.local_path, thread_index));
 						cycle_detected = true;
 						break;
@@ -1107,6 +1107,9 @@ Ref<Resource> ResourceLoader::load_threaded_get(const String &p_path, Error *r_e
 			bool wait_reported = false;
 			bool only_passive = false;
 			while (load_task_ptr->status == THREAD_LOAD_IN_PROGRESS && !_wait_would_lead_back(*load_task_ptr, thread_index, only_passive)) {
+				if (load_nesting > 0 && !load_task_ptr->started_load) {
+					break;
+				}
 				String report;
 				if (unlikely(!wait_reported && OS::get_singleton()->get_ticks_usec() - wait_start > 10000000)) {
 					wait_reported = true;
