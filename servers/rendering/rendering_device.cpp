@@ -8682,6 +8682,7 @@ void RenderingDevice::_frame_end_report() {
 			print_line(vformat("[GARDEN_PICTURE_AGE] f=%d waited=%d avg_ms=%.3f worst_ms=%.3f", (int64_t)t.frames, (int64_t)t.age_frames, (double)t.age_sum * 0.001 / (double)t.age_frames, (double)t.age_worst * 0.001));
 			t.age_sum = t.age_worst = t.age_frames = 0;
 		}
+		_frame_span_report();
 		print_line(vformat("[GARDEN_END_WORST] ms transfer_lock=%.3f", (double)t.lock_worst * 0.001) + _frame_end_list(t.worst, 0.001));
 		if (frame_end_thread.frames > 0) {
 			FrameEndThread &own = frame_end_thread;
@@ -8924,6 +8925,9 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	driver->begin_segment(frame, frames_drawn++);
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_begin");
 	driver->command_buffer_begin(frames[frame].command_buffer);
+	if (unlikely(_frame_end_timing_enabled()) && is_main_instance) {
+		_frame_span_begin(frame);
+	}
 
 	// Reset the graph.
 	GodotProfileZoneGrouped(_profile_zone, "draw_graph.begin");
@@ -9057,6 +9061,61 @@ void RenderingDevice::_frame_end_thread_stop() {
 	}
 }
 
+void RenderingDevice::_frame_span_begin(uint32_t p_frame) {
+	Frame &f = frames[p_frame];
+	FrameSpanTimes &t = frame_span_times;
+	if (!f.span_pool) {
+		f.span_pool = driver->timestamp_query_pool_create(2);
+	} else if (f.span_begun) {
+		uint64_t stamps[2] = {};
+		driver->timestamp_query_pool_get_results(f.span_pool, 2, stamps);
+		const int64_t begin = driver->timestamp_query_result_to_time(stamps[0]);
+		const int64_t end = driver->timestamp_query_result_to_time(stamps[1]);
+		const bool valid = begin > 0 && end > begin && f.span_submit_usec != 0;
+		if (valid) {
+			const int64_t submit = int64_t(f.span_submit_usec) * 1000;
+			t.clock_offset_now = MIN(t.clock_offset_now, begin - submit);
+			if (t.last_end != 0 && t.clock_offset != INT64_MAX) {
+				const int64_t last_end = t.last_end;
+				const int64_t submitted = MIN(submit + t.clock_offset, begin);
+				t.busy += end - begin;
+				t.idle_thread += MAX(submitted - last_end, int64_t(0));
+				t.idle_other += MAX(begin - MAX(submitted, last_end), int64_t(0));
+				t.queued += MAX(last_end - submitted, int64_t(0));
+				t.late += submitted > last_end;
+				t.frames++;
+				if (f.span_seen_usec != 0) {
+					const int64_t seen_after = int64_t(f.span_seen_usec) * 1000 + t.clock_offset - end;
+					t.seen_after += MAX(seen_after, int64_t(0));
+					t.seen_after_least = MIN(t.seen_after_least, seen_after);
+					t.seen++;
+				}
+			}
+		}
+		t.last_end = valid ? end : 0;
+	}
+	f.span_begun = true;
+	f.span_submit_usec = 0;
+	f.span_seen_usec = 0;
+	driver->command_timestamp_query_pool_reset(f.command_buffer, f.span_pool, 2);
+	driver->command_timestamp_write(f.command_buffer, f.span_pool, 0);
+}
+
+void RenderingDevice::_frame_span_report() {
+	FrameSpanTimes &t = frame_span_times;
+	if (t.frames > 0) {
+		const double scale = 0.000001 / t.frames;
+		print_line(vformat("[GARDEN_CARD_SPAN] f=%d avg_ms card=%.3f idle_for_thread=%.3f idle_other=%.3f in_line=%.3f late=%d seen_after_end=%.3f least=%.3f seen=%d",
+				(int64_t)t.frames, (double)t.busy * scale, (double)t.idle_thread * scale, (double)t.idle_other * scale, (double)t.queued * scale, (int64_t)t.late,
+				t.seen > 0 ? (double)t.seen_after * 0.000001 / t.seen : 0.0, t.seen > 0 ? (double)t.seen_after_least * 0.000001 : 0.0, (int64_t)t.seen));
+	}
+	const int64_t clock_offset = t.clock_offset_now;
+	const int64_t last_end = t.last_end;
+	t = FrameSpanTimes();
+	t.clock_offset = clock_offset;
+	t.last_end = last_end;
+}
+
 void RenderingDevice::_end_frame() {
 	_replay_frame(draw_graph, frame, _finish_recording());
 }
@@ -9101,6 +9160,9 @@ void RenderingDevice::_replay_frame(RDG &p_graph, uint32_t p_frame, RDD::Command
 	p_graph.end(reorder_commands, full_barriers, command_buffer, frames[p_frame].command_buffer_pool);
 	if (on_render_thread) {
 		_frame_end_step(FrameEndTimes::STEP_GRAPH);
+	}
+	if (unlikely(frames[p_frame].span_begun)) {
+		driver->command_timestamp_write(command_buffer, frames[p_frame].span_pool, 1);
 	}
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_end");
 	driver->command_buffer_end(command_buffer);
@@ -9184,6 +9246,9 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 			: RDD::SemaphoreID(nullptr);
 	const bool present_swap_chain = frame_can_present && !separate_present_queue;
 
+	if (unlikely(frames[p_frame].span_begun)) {
+		frames[p_frame].span_submit_usec = OS::get_singleton()->get_ticks_usec();
+	}
 	execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
 	// Indicate the fence has been signaled so the next time the frame's contents need to be
 	// used, the CPU needs to wait on the work to be completed.
@@ -9212,6 +9277,7 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 		if (unlikely(wait_begin != 0)) {
 			const uint64_t wait_end = OS::get_singleton()->get_ticks_usec();
 			if (wait_end - wait_begin >= 20) {
+				frames[p_frame].span_seen_usec = wait_end;
 				const uint64_t age = wait_end - frames[p_frame].input_usec;
 				frame_end_times.age_sum += age;
 				frame_end_times.age_worst = MAX(frame_end_times.age_worst, age);
@@ -10113,6 +10179,9 @@ void RenderingDevice::finalize() {
 		_free_pending_resources(f);
 		driver->command_pool_free(frames[i].command_pool);
 		driver->timestamp_query_pool_free(frames[i].timestamp_pool);
+		if (frames[i].span_pool) {
+			driver->timestamp_query_pool_free(frames[i].span_pool);
+		}
 		driver->semaphore_free(frames[i].semaphore);
 		driver->fence_free(frames[i].fence);
 

@@ -2006,6 +2006,10 @@ private:
 		RDD::FenceID fence;
 		bool fence_signaled = false;
 		uint64_t input_usec = 0;
+		RDD::QueryPoolID span_pool;
+		bool span_begun = false;
+		uint64_t span_submit_usec = 0;
+		uint64_t span_seen_usec = 0;
 
 		// Semaphores the frame must wait on before executing the command buffer.
 		LocalVector<RDD::SemaphoreID> semaphores_to_wait_on;
@@ -2100,6 +2104,23 @@ public:
 		uint64_t not_held_frames = 0;
 		uint64_t not_held_usec = 0;
 	} frame_end_times;
+
+	struct FrameSpanTimes {
+		uint64_t last_end = 0;
+		int64_t clock_offset = INT64_MAX;
+		int64_t clock_offset_now = INT64_MAX;
+		uint64_t busy = 0;
+		uint64_t idle_thread = 0;
+		uint64_t idle_other = 0;
+		uint64_t queued = 0;
+		uint64_t seen_after = 0;
+		int64_t seen_after_least = INT64_MAX;
+		uint32_t frames = 0;
+		uint32_t seen = 0;
+		uint32_t late = 0;
+	} frame_span_times;
+	void _frame_span_begin(uint32_t p_frame);
+	void _frame_span_report();
 	static bool _frame_end_timing_enabled();
 	void _frame_end_step(FrameEndTimes::Step p_step);
 	void _frame_end_report();
