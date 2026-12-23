@@ -137,10 +137,7 @@ struct RenderingDeviceGraph::DrawListSplitState {
 	Slice line_width;
 	Slice blend_constants;
 	Slice push_constant;
-	bool set_valid[MAX_SETS] = {};
-	RDD::ShaderID set_shader[MAX_SETS] = {};
-	RDD::UniformSetID set_id[MAX_SETS] = {};
-	uint32_t set_dynamic_offsets[MAX_SETS] = {};
+	Slice set_bind[MAX_SETS];
 
 	static _FORCE_INLINE_ uint32_t instruction_size(const RenderingDeviceGraph::DrawListInstruction *p_inst) {
 		using DLI = RenderingDeviceGraph::DrawListInstruction;
@@ -218,21 +215,23 @@ struct RenderingDeviceGraph::DrawListSplitState {
 		append_aligned(r_out, p_data + pipeline.offset, pipeline.size);
 		append_aligned(r_out, p_data + vb.offset, vb.size);
 		append_aligned(r_out, p_data + ib.offset, ib.size);
-		for (uint32_t s = 0; s < MAX_SETS; s++) {
-			if (!set_valid[s]) {
+		Slice binds[MAX_SETS];
+		uint32_t bind_count = 0;
+		for (const Slice &bind : set_bind) {
+			uint32_t pos = bind_count;
+			while (pos > 0 && binds[pos - 1].offset > bind.offset) {
+				pos--;
+			}
+			if (bind.size == 0 || (pos > 0 && binds[pos - 1].offset == bind.offset)) {
 				continue;
 			}
-			const uint32_t sz = sizeof(RenderingDeviceGraph::DrawListBindUniformSetsInstruction) + sizeof(RDD::UniformSetID);
-			const uint32_t aligned = (sz + 7u) & ~7u;
-			const uint32_t base = r_out.size();
-			r_out.resize(base + aligned);
-			auto *inst = reinterpret_cast<RenderingDeviceGraph::DrawListBindUniformSetsInstruction *>(r_out.ptr() + base);
-			inst->type = RenderingDeviceGraph::DrawListInstruction::TYPE_BIND_UNIFORM_SETS;
-			inst->shader = set_shader[s];
-			inst->first_set_index = s;
-			inst->set_count = 1;
-			inst->dynamic_offsets_mask = set_dynamic_offsets[s];
-			inst->uniform_set_ids()[0] = set_id[s];
+			for (uint32_t i = bind_count++; i > pos; i--) {
+				binds[i] = binds[i - 1];
+			}
+			binds[pos] = bind;
+		}
+		for (uint32_t i = 0; i < bind_count; i++) {
+			append_aligned(r_out, p_data + binds[i].offset, binds[i].size);
 		}
 		append_aligned(r_out, p_data + push_constant.offset, push_constant.size);
 	}
@@ -277,15 +276,11 @@ struct RenderingDeviceGraph::DrawListSplitState {
 					break;
 				case DLI::TYPE_BIND_UNIFORM_SETS: {
 					const auto *u = reinterpret_cast<const RenderingDeviceGraph::DrawListBindUniformSetsInstruction *>(inst);
-					if ((u->dynamic_offsets_mask != 0 && u->set_count > 1) || u->first_set_index + u->set_count > MAX_SETS) {
+					if (u->first_set_index + u->set_count > MAX_SETS) {
 						return 0;
 					}
 					for (uint32_t k = 0; k < u->set_count; k++) {
-						uint32_t s = u->first_set_index + k;
-						st.set_valid[s] = true;
-						st.set_shader[s] = u->shader;
-						st.set_id[s] = u->uniform_set_ids()[k];
-						st.set_dynamic_offsets[s] = u->dynamic_offsets_mask;
+						st.set_bind[u->first_set_index + k] = { cur, sz };
 					}
 				} break;
 				case DLI::TYPE_CLEAR_ATTACHMENTS:
