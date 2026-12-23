@@ -37,6 +37,18 @@ layout(set = 0, binding = 6, std430) buffer HwDrawCountBuffer {
 	uint pad0;
 	uint alpha_count;
 	uint pad2;
+	uint stat_submitted;
+	uint stat_dropped_lod;
+	uint stat_dropped_frustum;
+	uint stat_dropped_hiz;
+	uint stat_drawn;
+	uint stat_triangles_drawn;
+	uint stat_draws_refused_full;
+	uint stat_sw_cand_clusters_lt8px;
+	uint stat_sw_cand_tris_lt1px;
+	uint stat_sw_cand_clusters_tri_lt1px;
+	uint stat_pad0;
+	uint stat_pad1;
 } hw_draw_count;
 
 layout(set = 0, binding = 7) uniform sampler2D hiz_pyramid;
@@ -129,10 +141,35 @@ float vgeo_estimate_max_tri_px(MeshletDesc p_meshlet, MeshletInstanceDesc p_inst
 	return cluster_diameter_px / max(tri_sqrt * 0.5, 1.0);
 }
 
+void vgeo_record_drawn_stats(MeshletDesc p_meshlet, vec3 p_world_center, float p_world_radius, bool p_collect_stats) {
+	if (!p_collect_stats) {
+		return;
+	}
+	atomicAdd(hw_draw_count.stat_drawn, 1u);
+	atomicAdd(hw_draw_count.stat_triangles_drawn, p_meshlet.triangle_count);
+	vec4 clip = params.view_proj * vec4(p_world_center, 1.0);
+	if (clip.w > p_world_radius + 1e-4) {
+		float cluster_diameter_px = (2.0 * p_world_radius * params.viewport_and_thresh.w) / clip.w;
+		if (cluster_diameter_px < 8.0) {
+			atomicAdd(hw_draw_count.stat_sw_cand_clusters_lt8px, 1u);
+		}
+		float tri_sqrt = sqrt(max(float(p_meshlet.triangle_count), 1.0));
+		float est_tri_px = cluster_diameter_px / max(tri_sqrt * 0.5, 1.0);
+		if (est_tri_px < 1.0) {
+			atomicAdd(hw_draw_count.stat_sw_cand_tris_lt1px, p_meshlet.triangle_count);
+			atomicAdd(hw_draw_count.stat_sw_cand_clusters_tri_lt1px, 1u);
+		}
+	}
+}
+
 void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 	MeshletDesc m = meshlet_descs.meshlets[cref.meshlet_index];
 	if (m.triangle_count == 0u || m.vertex_count == 0u) {
 		return;
+	}
+	bool collect_stats = (params.flags & 8u) != 0u;
+	if (collect_stats) {
+		atomicAdd(hw_draw_count.stat_submitted, 1u);
 	}
 
 	MeshletInstanceDesc inst = instance_descs.instances[cref.instance_index];
@@ -140,17 +177,26 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 	float lod_error_px = params.camera_pos.w;
 	if (lod_error_px <= 0.0) {
 		if (m.lod_error > 0.0) {
+			if (collect_stats) {
+				atomicAdd(hw_draw_count.stat_dropped_lod, 1u);
+			}
 			return;
 		}
 	} else {
 		vec3 self_wcenter = (inst.model_matrix * vec4(m.lod_bounds.xyz, 1.0)).xyz;
 		float self_px = vgeo_project_lod_error(self_wcenter, m.lod_bounds.w * inst_scale, m.lod_error * inst_scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
 		if (self_px > lod_error_px) {
+			if (collect_stats) {
+				atomicAdd(hw_draw_count.stat_dropped_lod, 1u);
+			}
 			return;
 		}
 		vec3 parent_wcenter = (inst.model_matrix * vec4(m.parent_lod_bounds.xyz, 1.0)).xyz;
 		float parent_px = vgeo_project_lod_error(parent_wcenter, m.parent_lod_bounds.w * inst_scale, m.parent_error * inst_scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
 		if (parent_px <= lod_error_px) {
+			if (collect_stats) {
+				atomicAdd(hw_draw_count.stat_dropped_lod, 1u);
+			}
 			return;
 		}
 	}
@@ -158,6 +204,9 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 	vec3 world_center = (inst.model_matrix * vec4(m.bound_sphere.xyz, 1.0)).xyz;
 	float world_radius = m.bound_sphere.w * inst_scale;
 	if (!vgeo_sphere_in_frustum(world_center, world_radius * 1.25 + 1.0)) {
+		if (collect_stats) {
+			atomicAdd(hw_draw_count.stat_dropped_frustum, 1u);
+		}
 		return;
 	}
 
@@ -205,6 +254,9 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 			float z11 = textureLod(hiz_pyramid, vec2(uv_max.x, uv_max.y), mip).g;
 			float occ_z = min(min(z00, z10), min(z01, z11));
 			if (max_z < occ_z - 1e-4) {
+				if (collect_stats) {
+					atomicAdd(hw_draw_count.stat_dropped_hiz, 1u);
+				}
 				return;
 			}
 		}
@@ -226,6 +278,9 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 				draw_cmd.first_vertex = 0u;
 				draw_cmd.first_instance = out_slot;
 				hw_alpha_draws.draws[aidx] = draw_cmd;
+				vgeo_record_drawn_stats(m, world_center, world_radius, collect_stats);
+			} else if (collect_stats) {
+				atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
 			}
 		} else {
 			uint hw_idx = atomicAdd(hw_draw_count.count, 1u);
@@ -238,6 +293,9 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 				draw_cmd.first_vertex = 0u;
 				draw_cmd.first_instance = hw_idx;
 				hw_draws.draws[hw_idx] = draw_cmd;
+				vgeo_record_drawn_stats(m, world_center, world_radius, collect_stats);
+			} else if (collect_stats) {
+				atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
 			}
 		}
 		return;
@@ -247,6 +305,9 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 	if (p_write_out) {
 		out_slot = atomicAdd(hw_draw_count.pad0, 1u);
 		if (out_slot >= params.max_hw_draws) {
+			if (collect_stats) {
+				atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
+			}
 			return;
 		}
 		cref.visible_cluster_id = out_slot;
@@ -261,6 +322,9 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 			uint dst = atomicAdd(sw_dispatch.cmd.x, 1u);
 			if (dst < params.max_sw_clusters) {
 				sw_queue.cluster_slots[dst] = out_slot;
+				vgeo_record_drawn_stats(m, world_center, world_radius, collect_stats);
+			} else if (collect_stats) {
+				atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
 			}
 			return;
 		}
@@ -275,6 +339,9 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 			draw_cmd.first_vertex = 0u;
 			draw_cmd.first_instance = out_slot;
 			hw_alpha_draws.draws[aidx] = draw_cmd;
+			vgeo_record_drawn_stats(m, world_center, world_radius, collect_stats);
+		} else if (collect_stats) {
+			atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
 		}
 		return;
 	}
@@ -287,6 +354,9 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 		draw_cmd.first_vertex = 0u;
 		draw_cmd.first_instance = out_slot;
 		hw_draws.draws[hw_idx] = draw_cmd;
+		vgeo_record_drawn_stats(m, world_center, world_radius, collect_stats);
+	} else if (collect_stats) {
+		atomicAdd(hw_draw_count.stat_draws_refused_full, 1u);
 	}
 }
 

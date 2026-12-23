@@ -345,6 +345,8 @@ public:
 	static bool is_visbuf_sw_raster_enabled();
 	static float get_sw_threshold_px();
 	static float get_lod_error_px();
+	static bool is_live_hiz_enabled();
+	static bool is_stats_enabled();
 
 	void initialize();
 	void cleanup();

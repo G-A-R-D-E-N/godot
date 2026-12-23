@@ -7530,6 +7530,32 @@ uint64_t RenderingDeviceDriverVulkan::get_total_memory_used() {
 		total_memory_used += budgets[i].statistics.allocationBytes;
 	}
 
+	static const bool vma_stats = []() -> bool {
+		if (OS::get_singleton() && OS::get_singleton()->has_environment("OPENCW_VMA_STATS")) {
+			String v = OS::get_singleton()->get_environment("OPENCW_VMA_STATS").strip_edges().to_lower();
+			return v == "1" || v == "true" || v == "on";
+		}
+		return false;
+	}();
+	if (unlikely(vma_stats) && OS::get_singleton()) {
+		static uint64_t s_last_vma_us = 0;
+		const uint64_t now_us = OS::get_singleton()->get_ticks_usec();
+		if (now_us - s_last_vma_us >= 1000000u) {
+			s_last_vma_us = now_us;
+			for (uint32_t i = 0; i < memory_properties->memoryHeapCount; i++) {
+				const bool dev_local = (memory_properties->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
+				const double blk_mb = (double)budgets[i].statistics.blockBytes / (1024.0 * 1024.0);
+				const double alloc_mb = (double)budgets[i].statistics.allocationBytes / (1024.0 * 1024.0);
+				const double unused_mb = blk_mb - alloc_mb;
+				const double usage_mb = (double)budgets[i].usage / (1024.0 * 1024.0);
+				const double budget_mb = (double)budgets[i].budget / (1024.0 * 1024.0);
+				print_line(vformat("[GARDEN_VMA_HEAP] h=%d dev=%d blk_mb=%.1f alloc_mb=%.1f unused_mb=%.1f usage_mb=%.1f budget_mb=%.1f allocs=%d blks=%d",
+						(int)i, dev_local ? 1 : 0, blk_mb, alloc_mb, unused_mb, usage_mb, budget_mb,
+						(int)budgets[i].statistics.allocationCount, (int)budgets[i].statistics.blockCount));
+			}
+		}
+	}
+
 	return total_memory_used;
 }
 

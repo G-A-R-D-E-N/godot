@@ -34,6 +34,7 @@
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 
 using namespace RendererRD;
 
@@ -98,6 +99,16 @@ float VisbufPass::get_lod_error_px() {
 		return 0.0f;
 	}();
 	return err_px;
+}
+
+bool VisbufPass::is_live_hiz_enabled() {
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_LIVE_HIZ", "rendering/occlusion/visbuf_live_hiz", false);
+	return enabled;
+}
+
+bool VisbufPass::is_stats_enabled() {
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_STATS", "rendering/occlusion/visbuf_stats", false);
+	return enabled;
 }
 
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {
@@ -457,7 +468,7 @@ void VisbufPass::_ensure_cluster_buffers(uint32_t p_cluster_capacity) {
 	sw_dispatch_indirect_buffer = rd->storage_buffer_create(4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	hw_indirect_draws_buffer = rd->storage_buffer_create(target * 4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	hw_alpha_indirect_draws_buffer = rd->storage_buffer_create(target * 4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-	hw_draw_count_buffer = rd->storage_buffer_create(4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	hw_draw_count_buffer = rd->storage_buffer_create(16 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	max_clusters_capacity = target;
 }
 
@@ -630,7 +641,7 @@ void VisbufPass::_reset_indirect_counters() {
 		uint32_t sw_init[4] = { 0u, 1u, 1u, 0u };
 		rd->buffer_update(sw_dispatch_indirect_buffer, 0, sizeof(sw_init), sw_init);
 	}
-	rd->buffer_clear(hw_draw_count_buffer, 0, 4 * sizeof(uint32_t));
+	rd->buffer_clear(hw_draw_count_buffer, 0, 16 * sizeof(uint32_t));
 	if (!rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT) && hw_indirect_draws_buffer.is_valid() && max_clusters_capacity > 0) {
 		rd->buffer_clear(hw_indirect_draws_buffer, 0, max_clusters_capacity * 4 * sizeof(uint32_t));
 		if (hw_alpha_indirect_draws_buffer.is_valid()) {
@@ -644,6 +655,32 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 		return;
 	}
 	_ensure_cluster_buffers(p_inputs.visible_cluster_count);
+	static bool s_stats_pending = false;
+	static uint64_t s_stats_last_us = 0;
+	bool collect_stats = false;
+	if (unlikely(is_stats_enabled()) && OS::get_singleton()) {
+		if (s_stats_pending && hw_draw_count_buffer.is_valid()) {
+			s_stats_pending = false;
+			Vector<uint8_t> raw = RD::get_singleton()->buffer_get_data(hw_draw_count_buffer, 0, 16 * sizeof(uint32_t));
+			if (raw.size() >= int(16 * sizeof(uint32_t))) {
+				const uint32_t *st = reinterpret_cast<const uint32_t *>(raw.ptr());
+				uint32_t tot_s = 0, ov_s = 0;
+				uint64_t tot_t = 0, ov_t = 0;
+				if (VisbufGeometryPool *gp = VisbufGeometryPool::get_singleton_if_exists()) {
+					gp->get_dag_overflow_stats(tot_s, ov_s, tot_t, ov_t);
+				}
+				print_line(vformat("[GARDEN_VGEO_STATS] sub=%d drop_lod=%d drop_frust=%d drop_hiz=%d drawn=%d hw_op=%d hw_al=%d tris=%d refused=%d cand_lt8px=%d cand_tri_lt1px=%d cand_c_lt1px=%d dag_ov_surf=%d/%d dag_ov_tris=%lld/%lld",
+						(int)st[4], (int)st[5], (int)st[6], (int)st[7], (int)st[8], (int)st[0], (int)st[2], (int)st[9], (int)st[10],
+						(int)st[11], (int)st[12], (int)st[13], (int)ov_s, (int)tot_s, (long long)ov_t, (long long)tot_t));
+			}
+		}
+		const uint64_t now_us = OS::get_singleton()->get_ticks_usec();
+		if (now_us - s_stats_last_us >= 1000000u) {
+			s_stats_last_us = now_us;
+			collect_stats = true;
+			s_stats_pending = true;
+		}
+	}
 	_reset_indirect_counters();
 	RD *rd = RD::get_singleton();
 	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
@@ -694,7 +731,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.visible_cluster_count = gpu_expand ? expand_groups : p_inputs.visible_cluster_count;
 	pc.max_sw_clusters = max_clusters_capacity;
 	pc.max_hw_draws = MIN(MIN(max_clusters_capacity, MAX_LIVE_CLUSTERS), p_inputs.visible_cluster_count);
-	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (gpu_expand ? 2u : 0u) | (_use_hw_rop() ? 4u : 0u);
+	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (gpu_expand ? 2u : 0u) | (_use_hw_rop() ? 4u : 0u) | (collect_stats ? 8u : 0u);
 
 	RD::ComputeListID cl = rd->compute_list_begin();
 	rd->compute_list_bind_compute_pipeline(cl, classify_pipeline);

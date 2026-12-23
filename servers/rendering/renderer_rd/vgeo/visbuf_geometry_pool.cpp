@@ -343,6 +343,15 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 				job->src_verts.ptr(), job->src_verts.size(),
 				job->src_indices.ptr(), job->src_indices.size(),
 				job->dag, dag_cfg);
+		if (job->built) {
+			const uint64_t tris = uint64_t(job->src_indices.size()) / 3u;
+			pool->dag_total_surfaces.fetch_add(1u, std::memory_order_relaxed);
+			pool->dag_total_tris.fetch_add(tris, std::memory_order_relaxed);
+			if (job->dag.lod0_count > dag_cfg.max_dag_clusters) {
+				pool->dag_overflow_surfaces.fetch_add(1u, std::memory_order_relaxed);
+				pool->dag_overflow_tris.fetch_add(tris, std::memory_order_relaxed);
+			}
+		}
 	}
 	MutexLock alock(pool->async_mutex);
 	if (!pool->shutting_down.load(std::memory_order_acquire)) {
