@@ -155,7 +155,7 @@ bool test_invalid_inputs() {
 	return true;
 }
 
-bool test_hair_bake() {
+bool test_hair_bake(const std::string &p_texel_span) {
 	std::vector<uint8_t> rgba(4 * 4 * 4, 255);
 	for (size_t i = 0; i < 16; i++) {
 		rgba[i * 4 + 0] = 200;
@@ -167,7 +167,7 @@ bool test_hair_bake() {
 			"\"width\":4,\"height\":4,\"rgba_base64\":\"" + b64_encode(rgba.data(), rgba.size()) + "\"," +
 			"\"positions\":[0.0,0.0,0.0, 0.05,0.0,0.0, 0.05,0.15,0.0, 0.0,0.15,0.0]," +
 			"\"normals\":[0.0,0.0,1.0, 0.0,0.0,1.0, 0.0,0.0,1.0, 0.0,0.0,1.0]," +
-			"\"texels\":[0.0,0.0, 4.0,0.0, 4.0,4.0, 0.0,4.0]," +
+			"\"texels\":[0.0,0.0, " + p_texel_span + ",0.0, " + p_texel_span + "," + p_texel_span + ", 0.0," + p_texel_span + "]," +
 			"\"uvs\":[0.0,0.0, 1.0,0.0, 1.0,1.0, 0.0,1.0]," +
 			"\"indices\":[0,1,2, 0,2,3]," +
 			"\"guide_points\":4,\"strand_points\":4,\"budget\":32}";
@@ -267,7 +267,7 @@ bool test_npc_rig_batch() {
 } // namespace
 
 int main() {
-	if (!test_invalid_inputs() || !test_hair_bake() || !test_skin_tint_batch() || !test_npc_rig_batch()) {
+	if (!test_invalid_inputs() || !test_hair_bake("4.0") || !test_hair_bake("3000.0") || !test_skin_tint_batch() || !test_npc_rig_batch()) {
 		return 1;
 	}
 	std::printf("PASS: garden_baker_smoke_rigs_hair\n");

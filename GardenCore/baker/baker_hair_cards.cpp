@@ -246,7 +246,7 @@ int select_orient(const CardSurface &p_s, const std::vector<int32_t> &p_tris, co
 	return along_y ? (root_low ? 0 : 1) : (root_low ? 2 : 3);
 }
 
-bool raster_card_alpha(const CardSurface &p_s, Card &r_card, int &r_nw, int &r_nh, std::vector<float> &r_alpha) {
+bool measure_card_raster(const CardSurface &p_s, Card &r_card, int &r_nw, int &r_nh) {
 	double pmin = std::numeric_limits<double>::max(), pmax = std::numeric_limits<double>::lowest();
 	double qmin = std::numeric_limits<double>::max(), qmax = std::numeric_limits<double>::lowest();
 	r_card.q.resize(r_card.tris.size() * 3);
@@ -264,21 +264,18 @@ bool raster_card_alpha(const CardSurface &p_s, Card &r_card, int &r_nw, int &r_n
 	r_card.q0 = int(std::floor(qmin));
 	r_nw = std::max(1, int(std::ceil(pmax)) - r_card.p0);
 	r_nh = std::max(1, int(std::ceil(qmax)) - r_card.q0);
-	if (int64_t(r_nw) * int64_t(r_nh) > k_max_raster_texels) {
-		return false;
+	return int64_t(r_nw) * int64_t(r_nh) <= k_max_raster_texels;
+}
+
+void fill_raster_column(const CardSurface &p_s, const Card &p_card, int p_i, std::vector<float> &r_column) {
+	for (size_t j = 0; j < r_column.size(); j++) {
+		const Vec2d tx = to_tex(p_card.orient, p_card.p0 + p_i + 0.5, p_card.q0 + int(j) + 0.5);
+		r_column[j] = p_s.alpha_at(tx.x, tx.y);
 	}
-	r_alpha.resize(size_t(r_nw) * size_t(r_nh));
-	for (int j = 0; j < r_nh; j++) {
-		for (int i = 0; i < r_nw; i++) {
-			const Vec2d tx = to_tex(r_card.orient, r_card.p0 + i + 0.5, r_card.q0 + j + 0.5);
-			r_alpha[size_t(j) * size_t(r_nw) + size_t(i)] = p_s.alpha_at(tx.x, tx.y);
-		}
-	}
-	return true;
 }
 
 struct AlphaRaster {
-	const std::vector<float> &alpha;
+	const CardSurface &surface;
 	int nw = 0;
 	int nh = 0;
 	double cut = 0.25;
@@ -291,20 +288,17 @@ struct ColumnResult {
 	double sum = 0.0;
 };
 
-ColumnResult scan_single_column(const AlphaRaster &p_r, int p_i) {
+ColumnResult scan_single_column(const std::vector<float> &p_left, const std::vector<float> &p_mid, const std::vector<float> &p_right, double p_cut) {
 	ColumnResult res;
-	for (int j = 0; j < p_r.nh; j++) {
-		const size_t idx = size_t(j) * size_t(p_r.nw) + size_t(p_i);
-		const float v = p_r.alpha[idx];
+	for (size_t j = 0; j < p_mid.size(); j++) {
+		const float v = p_mid[j];
 		res.sum += v;
-		const float l = p_i > 0 ? p_r.alpha[idx - 1] : 0.0f;
-		const float r = p_i + 1 < p_r.nw ? p_r.alpha[idx + 1] : 0.0f;
-		if (std::max({ v, l, r }) <= p_r.cut) {
+		if (std::max({ v, p_left[j], p_right[j] }) <= p_cut) {
 			continue;
 		}
 		res.count++;
-		res.first = res.first < 0 ? j : res.first;
-		res.last = j;
+		res.first = res.first < 0 ? int(j) : res.first;
+		res.last = int(j);
 	}
 	return res;
 }
@@ -314,8 +308,17 @@ bool scan_card_columns(Card &r_card, const AlphaRaster &p_r, std::vector<double>
 	r_card.last.assign(size_t(p_r.nw), 0);
 	r_col_sum.assign(size_t(p_r.nw), 0.0);
 	r_cs = ColumnScanState{};
+	std::vector<float> left(size_t(p_r.nh), 0.0f), mid(left), right(left);
+	fill_raster_column(p_r.surface, r_card, 0, mid);
 	for (int i = 0; i < p_r.nw; i++) {
-		const ColumnResult col = scan_single_column(p_r, i);
+		if (i + 1 < p_r.nw) {
+			fill_raster_column(p_r.surface, r_card, i + 1, right);
+		} else {
+			std::fill(right.begin(), right.end(), 0.0f);
+		}
+		const ColumnResult col = scan_single_column(left, mid, right, p_r.cut);
+		left.swap(mid);
+		mid.swap(right);
 		r_cs.total += col.sum;
 		if (col.count < 2) {
 			continue;
@@ -496,14 +499,13 @@ bool analyse_card(const CardInput &p_in, const std::vector<int32_t> &p_tris, int
 	r_out.tris = p_tris;
 	r_out.orient = select_orient(s, p_tris, p_in.skin);
 	int nw = 0, nh = 0;
-	std::vector<float> alpha;
-	if (!raster_card_alpha(s, r_out, nw, nh, alpha)) {
+	if (!measure_card_raster(s, r_out, nw, nh)) {
 		r_st.too_big++;
 		return false;
 	}
 	std::vector<double> col_sum;
 	ColumnScanState cs;
-	const AlphaRaster raster{ alpha, nw, nh, opt.alpha_cut };
+	const AlphaRaster raster{ s, nw, nh, opt.alpha_cut };
 	if (!scan_card_columns(r_out, raster, col_sum, cs)) {
 		r_st.no_hair++;
 		return false;
