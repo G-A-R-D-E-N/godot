@@ -3967,6 +3967,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/append_new_casters", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms", PROPERTY_HINT_RANGE, "0,2000,1,suffix:ms"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_spread_frames", PROPERTY_HINT_RANGE, "0,16,1"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/time/background_free_budget_usec", PROPERTY_HINT_RANGE, "0,20000,1,suffix:us"), 0);
+	GLOBAL_DEF_RST("rendering/driver/threads/send_material_parameters_together", false);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/driver/threads/command_wake_batch_kb", PROPERTY_HINT_RANGE, "0,1024,1,suffix:KiB"), 0);
 	GLOBAL_DEF("rendering/occlusion/unified_hiz", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_hybrid", false);

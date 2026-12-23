@@ -506,6 +506,7 @@ public:
 	ShaderData *material_get_shader_data(RID p_material);
 
 	virtual void material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) override;
+	virtual void material_set_params(RID p_material, const RenderingServerTypes::MaterialParams &p_params) override;
 	virtual Variant material_get_param(RID p_material, const StringName &p_param) const override;
 	_FORCE_INLINE_ uint32_t material_get_visbuf_version(RID p_material) const {
 		const Material *material = material_owner.get_or_null(p_material);

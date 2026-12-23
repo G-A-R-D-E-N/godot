@@ -507,6 +507,30 @@ void ShaderMaterial::_check_material_rid() const {
 
 		_set_material(RS::get_singleton()->material_create_from_shader(next_pass_rid, get_render_priority(), shader_rid));
 
+		static const bool send_together = GLOBAL_GET("rendering/driver/threads/send_material_parameters_together");
+		if (send_together) {
+			RenderingServerTypes::MaterialParams params;
+			params.resize(param_cache.size());
+			Pair<StringName, Variant> *w = params.ptrw();
+			int count = 0;
+			for (const KeyValue<StringName, Variant> &param : param_cache) {
+				Variant value = param.value;
+				if (value.get_type() == Variant::OBJECT) {
+					const RID tex_rid = value;
+					if (tex_rid.is_null()) {
+						continue;
+					}
+					value = tex_rid;
+				}
+				w[count++] = Pair<StringName, Variant>(param.key, value);
+			}
+			if (count > 0) {
+				params.resize(count);
+				RS::get_singleton()->material_set_params(_get_material(), params);
+			}
+			return;
+		}
+
 		for (KeyValue<StringName, Variant> param : param_cache) {
 			if (param.value.get_type() == Variant::OBJECT) {
 				RID tex_rid = param.value;

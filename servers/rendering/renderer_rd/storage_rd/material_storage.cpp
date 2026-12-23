@@ -2679,6 +2679,39 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 	}
 }
 
+void MaterialStorage::material_set_params(RID p_material, const RenderingServerTypes::MaterialParams &p_params) {
+	Material *material = material_owner.get_or_null(p_material);
+	ERR_FAIL_NULL(material);
+
+	bool changed = false;
+	for (const Pair<StringName, Variant> &param : p_params) {
+		const Variant::Type type = param.second.get_type();
+		if (type == Variant::NIL) {
+			changed = material->params.erase(param.first) || changed;
+			continue;
+		}
+		ERR_CONTINUE(type == Variant::OBJECT);
+		Variant *existing = material->params.getptr(param.first);
+		if (existing == nullptr) {
+			material->params.insert(param.first, param.second);
+		} else if (type <= Variant::RID && existing->get_type() == type && existing->hash_compare(param.second)) {
+			continue;
+		} else {
+			*existing = param.second;
+		}
+		changed = true;
+	}
+	if (!changed) {
+		return;
+	}
+	material->visbuf_version++;
+	if (material->data) {
+		material->data->visbuf_mat_epoch = 0;
+	}
+	garden_ray_scene_material_changed(p_material);
+	_material_queue_update(material, true, true);
+}
+
 Variant MaterialStorage::material_get_param(RID p_material, const StringName &p_param) const {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL_V(material, Variant());

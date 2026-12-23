@@ -361,6 +361,7 @@ public:
 	FUNC2(material_set_shader, RID, RID)
 
 	FUNC3(material_set_param, RID, const StringName &, const Variant &)
+	FUNC2(material_set_params, RID, const RenderingServerTypes::MaterialParams &)
 	FUNC2RC(Variant, material_get_param, RID, const StringName &)
 
 	FUNC2(material_set_render_priority, RID, int)
