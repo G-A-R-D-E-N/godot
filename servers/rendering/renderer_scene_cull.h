@@ -492,6 +492,9 @@ public:
 		AABB aabb;
 		AABB transformed_aabb;
 		AABB prev_transformed_aabb;
+		AABB pair_aabb;
+		bool pair_aabb_valid = false;
+		_FORCE_INLINE_ const AABB &get_pair_aabb() const { return pair_aabb_valid ? pair_aabb : transformed_aabb; }
 		uint64_t static_shadow_last_mutated_frame = 0;
 		uint8_t static_shadow_cached_cascades = 0;
 		uint32_t static_shadow_spread_id = 0;
@@ -904,7 +907,7 @@ public:
 		_FORCE_INLINE_ bool operator()(void *p_data) {
 			Instance *p_instance = (Instance *)p_data;
 
-			if (instance != p_instance && (pair_mask & (1 << p_instance->base_type)) && instance->transformed_aabb.intersects(p_instance->transformed_aabb)) {
+			if (instance != p_instance && (pair_mask & (1 << p_instance->base_type)) && instance->get_pair_aabb().intersects(p_instance->get_pair_aabb())) {
 				if (skip_non_shadow_lights && p_instance->base_type == RSE::INSTANCE_LIGHT && !static_cast<const InstanceLightData *>(p_instance->base_data)->pair_needs_geometry) {
 					return false;
 				}
@@ -924,10 +927,10 @@ public:
 
 		void pair() {
 			if (bvh) {
-				bvh->aabb_query(instance->transformed_aabb, *this);
+				bvh->aabb_query(instance->get_pair_aabb(), *this);
 			}
 			if (bvh2) {
-				bvh2->aabb_query(instance->transformed_aabb, *this);
+				bvh2->aabb_query(instance->get_pair_aabb(), *this);
 			}
 			if (candidates) {
 				SelfList<InstancePair> *E = instance->pairs.first();
@@ -1226,6 +1229,7 @@ public:
 	virtual void mesh_generate_pipelines(RID p_mesh, bool p_background_compilation);
 	virtual uint32_t get_pipeline_compilations(RSE::PipelineSource p_source);
 
+	void _check_light_pairs(const Instance *p_light) const;
 	_FORCE_INLINE_ void _update_instance(Instance *p_instance) const;
 	_FORCE_INLINE_ void _update_instance_aabb(Instance *p_instance) const;
 	_FORCE_INLINE_ void _update_dirty_instance(Instance *p_instance) const;

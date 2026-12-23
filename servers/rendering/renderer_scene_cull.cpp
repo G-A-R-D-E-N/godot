@@ -1733,6 +1733,36 @@ void RendererSceneCull::instance_geometry_get_shader_parameter_list(RID p_instan
 	instance->instance_uniforms.get_property_list(*p_parameters);
 }
 
+void RendererSceneCull::_check_light_pairs(const Instance *p_light) const {
+	if (!static_cast<const InstanceLightData *>(p_light->base_data)->pair_needs_geometry) {
+		return;
+	}
+	struct CountTouched {
+		const Instance *light = nullptr;
+		uint64_t pass = 0;
+		uint32_t touched = 0;
+		uint32_t linked = 0;
+		_FORCE_INLINE_ bool operator()(void *p_data) {
+			const Instance *geometry = static_cast<const Instance *>(p_data);
+			if (geometry->transformed_aabb.intersects(light->transformed_aabb)) {
+				touched++;
+				linked += geometry->pair_check == pass;
+			}
+			return false;
+		}
+	};
+	CountTouched count;
+	count.light = p_light;
+	count.pass = ++pair_pass;
+	for (const SelfList<InstancePair> *E = p_light->pairs.first(); E; E = E->next()) {
+		Instance *other = E->self()->a == p_light ? E->self()->b : E->self()->a;
+		other->pair_check = pair_pass;
+	}
+	p_light->scenario->indexers[Scenario::INDEXER_GEOMETRY].aabb_query(p_light->transformed_aabb, count);
+	update_times->found = count.touched;
+	update_times->pairs = count.linked;
+}
+
 void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	p_instance->version++;
 
@@ -1905,6 +1935,25 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 			bvh_aabb.quantize(quantize_size);
 		}
 	}
+
+	const float light_margin = p_instance->base_type == RSE::INSTANCE_LIGHT && (geometry_instance_pair_mask & (1 << RSE::INSTANCE_LIGHT)) == 0 ? GLOBAL_GET_CACHED(float, "rendering/limits/spatial_indexer/light_pair_margin") : 0.0f;
+	if (light_margin > 0.0f) {
+		const bool size_kept = p_instance->pair_aabb.get_longest_axis_size() <= p_instance->transformed_aabb.get_longest_axis_size() + light_margin * 4.0f;
+		if (p_instance->indexer_id.is_valid() && p_instance->pair_aabb_valid && size_kept && !light_bake_mode_changed && p_instance->pair_aabb.encloses(p_instance->transformed_aabb)) {
+			p_instance->scenario->instance_aabbs[p_instance->array_index] = InstanceBounds(p_instance->transformed_aabb);
+			if (p_instance->visibility_index != -1) {
+				p_instance->scenario->instance_visibility[p_instance->visibility_index].bounds = p_instance->transformed_aabb;
+			}
+			p_instance->prev_transformed_aabb = p_instance->transformed_aabb;
+			if (unlikely(update_times) && (p_instance->version & 15) == 0) {
+				_check_light_pairs(p_instance);
+			}
+			return;
+		}
+		p_instance->pair_aabb = p_instance->transformed_aabb.grow(light_margin);
+		bvh_aabb = p_instance->pair_aabb;
+	}
+	p_instance->pair_aabb_valid = light_margin > 0.0f;
 
 	if (unlikely(update_times)) {
 		update_times->tree_begin = OS::get_singleton()->get_ticks_usec();
@@ -2124,6 +2173,7 @@ void RendererSceneCull::_unpair_instance(Instance *p_instance) {
 	}
 
 	p_instance->indexer_id = DynamicBVH::ID();
+	p_instance->pair_aabb_valid = false;
 
 	//replace this by last
 	int32_t swap_with_index = p_instance->scenario->instance_data.size() - 1;
@@ -4825,6 +4875,7 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 			uint64_t pair = 0;
 			uint64_t pairs = 0;
 			uint32_t wrong = 0;
+			uint64_t checked = 0;
 		};
 		static KindTimes s_kinds[KIND_MAX];
 		static const char *kind_names[KIND_MAX] = { "light", "skinned", "mesh", "multimesh", "particles", "other" };
@@ -4851,15 +4902,16 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 			k.tree += parts.pair_begin - parts.tree_begin;
 			k.pair += parts.pair_end - parts.pair_begin;
 			k.pairs += parts.pairs;
-			k.wrong += parts.pairs != parts.found;
 		} else {
 			k.head += t3 - t2;
+			k.checked += parts.found;
 		}
+		k.wrong += parts.pairs != parts.found;
 		if (t3 - s_win >= 1000000u) {
 			String kinds;
 			for (int i = 0; i < KIND_MAX; i++) {
 				if (s_kinds[i].n > 0) {
-					kinds += vformat(" | %s n=%d moved=%d head=%.2f tree=%.2f pair=%.2f pairs=%d wrong=%d", kind_names[i], s_kinds[i].n, s_kinds[i].moved, (double)s_kinds[i].head * 0.001, (double)s_kinds[i].tree * 0.001, (double)s_kinds[i].pair * 0.001, (int64_t)s_kinds[i].pairs, s_kinds[i].wrong);
+					kinds += vformat(" | %s n=%d moved=%d head=%.2f tree=%.2f pair=%.2f pairs=%d checked=%d wrong=%d", kind_names[i], s_kinds[i].n, s_kinds[i].moved, (double)s_kinds[i].head * 0.001, (double)s_kinds[i].tree * 0.001, (double)s_kinds[i].pair * 0.001, (int64_t)s_kinds[i].pairs, (int64_t)s_kinds[i].checked, s_kinds[i].wrong);
 				}
 				s_kinds[i] = KindTimes();
 			}

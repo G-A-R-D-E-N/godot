@@ -3806,6 +3806,9 @@
 		<member name="rendering/limits/spatial_indexer/keep_unchanged_pairs" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], an object that moves keeps its links to the lights and volumes it still touches, and only links that begin or end are changed. The links are the same as after rebuilding all of them on every move, which is the default. Only their order can differ, which matters when an object touches more probes, decals or voxel GI volumes than the renderer can use.
 		</member>
+		<member name="rendering/limits/spatial_indexer/light_pair_margin" type="float" setter="" getter="" default="0.0">
+			If greater than [code]0.0[/code], omni, spot and area lights look for the objects around them in a box that is larger by this margin (in meters) on every side. As long as a light stays inside that box, it can move without searching for its objects again. This makes flickering lights that move a little in every frame much cheaper. The lighting itself doesn't change. Has no effect with renderers that keep a list of lights per object, such as Mobile.
+		</member>
 		<member name="rendering/limits/spatial_indexer/threaded_cull_minimum_instances" type="int" setter="" getter="" default="1000">
 			The minimum number of instances that must be present in a scene to enable culling computations on multiple threads. If a scene has fewer instances than this number, culling is done on a single thread.
 		</member>
@@ -3837,11 +3840,11 @@
 		<member name="rendering/occlusion_culling/embree_threads" type="int" setter="" getter="" default="2">
 			The number of threads Embree uses to rebuild the occluder BVH in the background after occluders have changed. Higher values finish the rebuild sooner, but the threads compete with rendering for the CPU.
 		</member>
-		<member name="rendering/occlusion_culling/jitter_projection" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], the projection used for rendering the occlusion buffer will be jittered. This can help prevent objects being incorrectly culled when visible through small gaps.
-		</member>
 		<member name="rendering/occlusion_culling/front_faces_only" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], an occluder triangle only hides things from viewers who see its front side (clockwise winding). Occluders made from the triangles of rendered meshes then hide exactly what the rendered mesh covers, even if it has only one side.
+		</member>
+		<member name="rendering/occlusion_culling/jitter_projection" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the projection used for rendering the occlusion buffer will be jittered. This can help prevent objects being incorrectly culled when visible through small gaps.
 		</member>
 		<member name="rendering/occlusion_culling/occlusion_rays_per_thread" type="int" setter="" getter="" default="512">
 			The number of occlusion rays traced per CPU thread. Higher values will result in more accurate occlusion culling, at the cost of higher CPU usage. The occlusion culling buffer's pixel count is roughly equal to [code]occlusion_rays_per_thread * number_of_logical_cpu_cores[/code], so it will depend on the system's CPU. Therefore, CPUs with fewer cores will use a lower resolution to attempt keeping performance costs even across devices. See also [member rendering/occlusion_culling/bvh_build_quality].
