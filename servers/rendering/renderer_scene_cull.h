@@ -528,7 +528,7 @@ public:
 		SelfList<Instance> pipeline_wait_item;
 		uint64_t pipeline_wait_start_msec = 0;
 		bool pipeline_wait_reported = false;
-		bool was_in_scene = false;
+		std::atomic<bool> was_in_scene = { false };
 
 		AABB *custom_aabb = nullptr; // <Zylann> would using aabb directly with a bool be better?
 		float extra_margin;
@@ -680,6 +680,12 @@ public:
 	mutable SelfList<Instance>::List _instance_pipeline_wait_list;
 	mutable uint32_t _instances_waiting_logged = 0;
 	mutable bool _adding_ready_instances = false;
+	mutable BinaryMutex _waiting_bounds_mutex;
+	mutable LocalVector<AABB> _waiting_bounds;
+	mutable uint64_t _last_instance_update_usec = 0;
+	mutable uint64_t _new_instances_budget_usec = 1500;
+	bool _add_at_once(const Instance *p_instance) const;
+	void _publish_waiting_bounds() const;
 	void _instance_queue_update(Instance *p_instance, bool p_update_aabb, bool p_update_dependencies = false) const;
 
 	struct InstanceGeometryData : public InstanceBaseData {
@@ -1191,6 +1197,8 @@ public:
 	virtual void instance_geometry_set_transparency(RID p_instance, float p_transparency);
 
 	virtual void instance_teleport(RID p_instance);
+	virtual bool instance_waits_for_pipelines(RID p_instance) const;
+	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const;
 
 	virtual void instance_set_custom_aabb(RID p_instance, AABB p_aabb);
 

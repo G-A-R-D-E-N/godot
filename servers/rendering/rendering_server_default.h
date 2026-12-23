@@ -1043,6 +1043,13 @@ public:
 
 	FUNC1(instance_teleport, RID)
 
+	virtual bool instance_waits_for_pipelines(RID p_instance) const override {
+		return RSG::scene->instance_waits_for_pipelines(p_instance);
+	}
+	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const override {
+		return RSG::scene->count_instances_waiting_for_pipelines(p_box);
+	}
+
 	FUNC2(instance_set_custom_aabb, RID, AABB)
 
 	FUNC2(instance_attach_skeleton, RID, RID)

@@ -43,6 +43,30 @@
 
 #define PRINT_PIPELINE_COMPILATION_KEYS 0
 
+struct PipelineQueueTimes {
+	static uint64_t now() {
+		static const bool enabled = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+		return unlikely(enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
+	}
+
+	static void add(uint64_t p_waited_usec, uint64_t p_built_usec) {
+		static BinaryMutex mutex;
+		static uint64_t count = 0, waited = 0, worst_waited = 0, built = 0, worst_built = 0, printed_usec = 0;
+		MutexLock lock(mutex);
+		count++;
+		waited += p_waited_usec;
+		worst_waited = MAX(worst_waited, p_waited_usec);
+		built += p_built_usec;
+		worst_built = MAX(worst_built, p_built_usec);
+		const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
+		if (now_usec - printed_usec >= 1000000) {
+			print_line(vformat("[GARDEN_PIPE_QUEUE] n=%d waited_ms avg=%.1f worst=%.1f built_ms avg=%.1f worst=%.1f", (int64_t)count, waited / 1000.0 / count, worst_waited / 1000.0, built / 1000.0 / count, worst_built / 1000.0));
+			count = waited = worst_waited = built = worst_built = 0;
+			printed_usec = now_usec;
+		}
+	}
+};
+
 template <typename Key, typename CreationClass, typename CreationFunction>
 class PipelineHashMapRD {
 private:
@@ -64,6 +88,7 @@ private:
 	struct BackgroundCompilation {
 		Key key;
 		uint32_t key_hash = 0;
+		uint64_t queued_usec = 0;
 	};
 
 	bool _add_new_pipelines_to_map() {
@@ -129,7 +154,15 @@ private:
 			return;
 		}
 
+		_compile_queued_pipeline(p_compilation);
+	}
+
+	void _compile_queued_pipeline(BackgroundCompilation p_compilation) {
+		const uint64_t start_usec = p_compilation.queued_usec == 0 ? 0 : OS::get_singleton()->get_ticks_usec();
 		(creation_object->*creation_function)(p_compilation.key);
+		if (unlikely(start_usec != 0)) {
+			PipelineQueueTimes::add(start_usec - p_compilation.queued_usec, OS::get_singleton()->get_ticks_usec() - start_usec);
+		}
 	}
 
 public:
@@ -193,9 +226,9 @@ public:
 		// Queue a background compilation task.
 		WorkerThreadPool::TaskID task_id;
 		if (p_high_priority) {
-			task_id = WorkerThreadPool::get_singleton()->add_template_task(creation_object, creation_function, p_key, true, "PipelineCompilation");
+			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now() }, true, "PipelineCompilation");
 		} else {
-			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_background_pipeline, BackgroundCompilation{ p_key, p_key_hash }, false, "PipelineCompilation");
+			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_background_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now() }, false, "PipelineCompilation");
 		}
 		compilation_tasks.insert(p_key_hash, task_id);
 	}

@@ -784,6 +784,8 @@ public:
 	virtual void instance_set_visible(RID p_instance, bool p_visible) = 0;
 
 	virtual void instance_teleport(RID p_instance) = 0;
+	virtual bool instance_waits_for_pipelines(RID p_instance) const = 0;
+	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const = 0;
 
 	virtual void instance_set_custom_aabb(RID p_instance, AABB aabb) = 0;
 

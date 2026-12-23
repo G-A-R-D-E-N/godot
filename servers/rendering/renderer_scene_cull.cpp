@@ -1959,7 +1959,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		update_times->tree_begin = OS::get_singleton()->get_ticks_usec();
 	}
 	if (!p_instance->indexer_id.is_valid()) {
-		if (!_adding_ready_instances && !p_instance->was_in_scene && p_instance->base_type != RSE::INSTANCE_PARTICLES && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
+		if (!_adding_ready_instances && !p_instance->was_in_scene && p_instance->base_type != RSE::INSTANCE_PARTICLES && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready") && !_add_at_once(p_instance)) {
 			if (!p_instance->pipeline_wait_item.in_list()) {
 				p_instance->pipeline_wait_start_msec = OS::get_singleton()->get_ticks_msec();
 				p_instance->pipeline_wait_reported = false;
@@ -1968,8 +1968,8 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 			p_instance->prev_transformed_aabb = p_instance->transformed_aabb;
 			return;
 		}
+		p_instance->was_in_scene = true;
 		if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
-			p_instance->was_in_scene = true;
 			p_instance->indexer_id = p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY].insert(bvh_aabb, p_instance);
 			invalidate_static_shadow_on_bvh_insert<Instance, InstanceData, InstanceGeometryData>(p_instance);
 		} else {
@@ -4943,10 +4943,12 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 void RendererSceneCull::update_dirty_instances() const {
 	const uint64_t inst_t0 = OS::get_singleton() ? OS::get_singleton()->get_ticks_usec() : 0;
 	uint32_t inst_processed = 0;
+	_new_instances_budget_usec = GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/add_at_once_above_size") > 0.0f ? CLAMP((inst_t0 - _last_instance_update_usec) / 20, 1500u, 20000u) : 1500u;
+	_last_instance_update_usec = inst_t0;
 	SelfList<Instance>::List deferred_new_instances;
 	while (_instance_update_list.first()) {
 		Instance *inst = _instance_update_list.first()->self();
-		if (inst_processed >= 64u && !inst->indexer_id.is_valid() && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH) && OS::get_singleton() && (OS::get_singleton()->get_ticks_usec() - inst_t0) >= 1500u) {
+		if (inst_processed >= 64u && !inst->indexer_id.is_valid() && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH) && OS::get_singleton() && (OS::get_singleton()->get_ticks_usec() - inst_t0) >= _new_instances_budget_usec) {
 			_instance_update_list.remove(&inst->update_item);
 			deferred_new_instances.add(&inst->update_item);
 			continue;
@@ -4965,6 +4967,40 @@ void RendererSceneCull::update_dirty_instances() const {
 	if (_instance_pipeline_wait_list.first() != nullptr && _add_ready_instances()) {
 		RSG::utilities->update_dirty_resources();
 	}
+	_publish_waiting_bounds();
+}
+
+bool RendererSceneCull::_add_at_once(const Instance *p_instance) const {
+	const float size = GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/add_at_once_above_size");
+	return size > 0.0f && (p_instance->object_id.is_null() || p_instance->transformed_aabb.get_longest_axis_size() > size);
+}
+
+void RendererSceneCull::_publish_waiting_bounds() const {
+	if (_instance_pipeline_wait_list.first() == nullptr && _waiting_bounds.is_empty()) {
+		return;
+	}
+	MutexLock lock(_waiting_bounds_mutex);
+	_waiting_bounds.clear();
+	for (const SelfList<Instance> *E = _instance_pipeline_wait_list.first(); E != nullptr; E = E->next()) {
+		_waiting_bounds.push_back(E->self()->transformed_aabb);
+	}
+}
+
+bool RendererSceneCull::instance_waits_for_pipelines(RID p_instance) const {
+	if (!instance_owner.owns(p_instance)) {
+		return false;
+	}
+	const Instance *instance = instance_owner.get_address_unchecked(p_instance);
+	return instance->self != p_instance || !instance->was_in_scene;
+}
+
+int RendererSceneCull::count_instances_waiting_for_pipelines(const AABB &p_box) const {
+	MutexLock lock(_waiting_bounds_mutex);
+	int count = 0;
+	for (const AABB &bounds : _waiting_bounds) {
+		count += p_box.intersects_inclusive(bounds);
+	}
+	return count;
 }
 
 void RendererSceneCull::_update_captures_around(const Instance *p_instance) const {
@@ -4996,7 +5032,7 @@ bool RendererSceneCull::_add_ready_instances() const {
 	SelfList<Instance> *next = nullptr;
 	for (SelfList<Instance> *E = _instance_pipeline_wait_list.first(); E != nullptr; E = next) {
 		next = E->next();
-		if (added >= 64u && (OS::get_singleton()->get_ticks_usec() - start_usec) >= 1500u) {
+		if (added >= 64u && (OS::get_singleton()->get_ticks_usec() - start_usec) >= _new_instances_budget_usec) {
 			break;
 		}
 		Instance *inst = E->self();
@@ -5009,7 +5045,7 @@ bool RendererSceneCull::_add_ready_instances() const {
 			if (unlikely(log_waiting && !inst->pipeline_wait_reported && now_msec - inst->pipeline_wait_start_msec > 1000u)) {
 				inst->pipeline_wait_reported = true;
 				const Vector3 center = inst->transformed_aabb.get_center();
-				print_line(vformat("[GARDEN_OBJECT_WAITS] over 1 s for its shaders: %s at (%.1f, %.1f, %.1f) object=%d", inst->base_type == RSE::INSTANCE_MESH ? RSG::mesh_storage->mesh_get_path(inst->base) : String("no mesh"), center.x, center.y, center.z, (int64_t)(uint64_t)inst->object_id));
+				print_line(vformat("[GARDEN_OBJECT_WAITS] over 1 s for its %s: %s at (%.1f, %.1f, %.1f) object=%d", inst->update_item.in_list() ? "update" : "shaders", inst->base_type == RSE::INSTANCE_MESH ? RSG::mesh_storage->mesh_get_path(inst->base) : String("no mesh"), center.x, center.y, center.z, (int64_t)(uint64_t)inst->object_id));
 			}
 			waiting++;
 			continue;

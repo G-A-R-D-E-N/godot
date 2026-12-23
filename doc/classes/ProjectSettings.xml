@@ -3767,6 +3767,9 @@
 			Decreasing this value may improve GPU performance on certain setups, even if the maximum number of clustered elements is never reached in the project.
 			[b]Note:[/b] This setting is only effective when using the Forward+ rendering method, not Mobile and Compatibility.
 		</member>
+		<member name="rendering/limits/forward_renderer/add_at_once_above_size" type="float" setter="" getter="" default="20.0">
+			If greater than [code]0.0[/code] and [member rendering/limits/forward_renderer/add_objects_when_pipelines_ready] is [code]true[/code], instances whose bounds are longer than this size (in meters), and instances that no object is attached to, are added to the scene without waiting for their pipelines. This avoids holes where a new instance replaces an old one, such as terrain tiles.
+		</member>
 		<member name="rendering/limits/forward_renderer/add_objects_when_pipelines_ready" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a new mesh, multimesh or particle instance is added to the scene once all of its pipelines have been compiled in the background. Instances whose pipelines are already available are added in the same frame. A specialized shader variant that is drawn for the first time is compiled in the background as well, and the ubershader is used until it is ready. If [code]false[/code], the renderer waits for a missing pipeline or shader variant the first time it is drawn.
 		</member>
