@@ -91,13 +91,20 @@ bool RenderForwardClustered::_has_indirect_opaque_surfaces(PassMode p_depth_pass
 		return false;
 	}
 	const uint32_t count = render_list[RENDER_LIST_OPAQUE].elements.size();
-	for (uint32_t i = 0; i < count; i++) {
-		GeometryInstanceSurfaceDataCache *el = render_list[RENDER_LIST_OPAQUE].elements[i];
-		void *ms = (p_depth_pass_mode == PASS_MODE_DEPTH) ? el->surface_shadow : el->surface;
-		if (!ms) {
-			continue;
+	GeometryInstanceSurfaceDataCache *const *elements = render_list[RENDER_LIST_OPAQUE].elements.ptr();
+	const bool use_shadow = (p_depth_pass_mode == PASS_MODE_DEPTH);
+	if (p_pass2_only) {
+		for (uint32_t i = 0; i < count; i++) {
+			void *ms = use_shadow ? elements[i]->surface_shadow : elements[i]->surface;
+			if (ms && mesh_storage->mesh_surface_has_indirect_draw_pass2(ms)) {
+				return true;
+			}
 		}
-		if (p_pass2_only ? mesh_storage->mesh_surface_has_indirect_draw_pass2(ms) : (mesh_storage->mesh_surface_has_indirect_draw(ms) || mesh_storage->mesh_surface_has_indirect_draw_pass2(ms))) {
+		return false;
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		void *ms = use_shadow ? elements[i]->surface_shadow : elements[i]->surface;
+		if (ms && (mesh_storage->mesh_surface_has_indirect_draw(ms) || mesh_storage->mesh_surface_has_indirect_draw_pass2(ms))) {
 			return true;
 		}
 	}
@@ -186,20 +193,25 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 		return false;
 	}
 	const SceneShaderForwardClustered::ShaderData *sd = p_surf->shader;
-	const bool double_sided = (sd->cull_mode == RSE::CULL_MODE_DISABLED);
-	const bool alpha_clip = sd->uses_alpha_clip || sd->uses_discard;
+	uint32_t mat_id = p_surf->material->visbuf_mat_id;
+	const bool mat_cached = (p_surf->material->visbuf_mat_epoch == p_visbuf_epoch);
+	if (mat_cached && mat_id == UINT32_MAX) {
+		return false;
+	}
 	uint32_t vb_off = 0, vb_cnt = 0;
 	if (!p_mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, vb_off, vb_cnt)) {
 		return false;
 	}
-	uint32_t mat_id = p_surf->material->visbuf_mat_id;
-	if (p_surf->material->visbuf_mat_epoch != p_visbuf_epoch) {
-		mat_id = RendererRD::VisbufPass::resolve_live_material_id(p_surf->material->get_self(), sd->uses_vertex, alpha_clip);
+	const bool double_sided = (sd->cull_mode == RSE::CULL_MODE_DISABLED);
+	const bool alpha_clip = sd->uses_alpha_clip || sd->uses_discard;
+	const RID mat_rid = p_surf->material->get_self();
+	if (!mat_cached) {
+		mat_id = RendererRD::VisbufPass::resolve_live_material_id(mat_rid, sd->uses_vertex, alpha_clip);
 		p_surf->material->visbuf_mat_id = mat_id;
 		p_surf->material->visbuf_mat_epoch = p_visbuf_epoch;
-	}
-	if (mat_id == UINT32_MAX) {
-		return false;
+		if (mat_id == UINT32_MAX) {
+			return false;
+		}
 	}
 	const float eff_fade = p_inst->dithered_fade_cache ? p_fade_alpha : 1.0f;
 	bool submitted = false;
@@ -209,9 +221,9 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 		if (mm_ptr == nullptr || mm_cnt > 2048u) {
 			return false;
 		}
-		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id);
+		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, mm_ptr, mm_cnt, mm_stride, mat_rid, double_sided, eff_fade, alpha_clip, mat_id);
 	} else {
-		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id);
+		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, mat_rid, double_sided, eff_fade, alpha_clip, mat_id);
 	}
 	if (submitted) {
 		visbuf_submitted_surfaces.push_back(p_surf);

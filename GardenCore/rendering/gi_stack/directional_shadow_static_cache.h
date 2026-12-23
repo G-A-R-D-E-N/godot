@@ -236,7 +236,7 @@ inline bool all_directional_shadows_cached(const RenderDataT *p_render_data) {
 }
 
 struct StaticShadowInvalidationLog {
-	static constexpr uint32_t RING_SIZE = 64;
+	static constexpr uint32_t RING_SIZE = 2048;
 
 	struct Entry {
 		uint64_t version = 0;

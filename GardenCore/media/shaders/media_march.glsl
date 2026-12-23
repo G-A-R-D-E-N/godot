@@ -1751,17 +1751,25 @@ void media_reactive_write(ivec2 p_pixel, float p_cover) {
 }
 #endif
 
+#if defined(MODE_UPSAMPLE) || defined(MODE_MARCH_LOW) || (!defined(MODE_AMBIENT) && !defined(MODE_LAMP_PICK) && !defined(MODE_MULTISCATTER))
+layout(push_constant, std430) uniform DispatchOffset {
+	uvec4 group_offset;
+}
+dispatch_offset;
+#endif
+
 #if defined(MODE_UPSAMPLE)
 
 void main() {
+	uvec2 wg = gl_WorkGroupID.xy + dispatch_offset.group_offset.xy;
 	vec2 halo = vec2(float(params.march_low.z)) * params.pixel_size;
-	vec2 tile_min_uv = vec2(gl_WorkGroupID.xy * 8u) * params.pixel_size - halo;
-	vec2 tile_max_uv = vec2(gl_WorkGroupID.xy * 8u + 8u) * params.pixel_size + halo;
+	vec2 tile_min_uv = vec2(wg * 8u) * params.pixel_size - halo;
+	vec2 tile_max_uv = vec2(wg * 8u + 8u) * params.pixel_size + halo;
 	media_tile_cull(tile_min_uv, tile_max_uv);
 	if (s_tile_any == 0u) {
 		return;
 	}
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 pixel = ivec2(wg * 8u + gl_LocalInvocationID.xy);
 	if (any(greaterThanEqual(uvec2(pixel), params.screen_size))) {
 		return;
 	}
@@ -1816,10 +1824,11 @@ void main() {
 #elif defined(MODE_MARCH_LOW)
 
 void main() {
-	vec2 tile_min_uv = vec2(gl_WorkGroupID.xy * 8u * params.march_low.z) * params.pixel_size;
-	vec2 tile_max_uv = vec2((gl_WorkGroupID.xy * 8u + 8u) * params.march_low.z) * params.pixel_size;
+	uvec2 wg = gl_WorkGroupID.xy + dispatch_offset.group_offset.xy;
+	vec2 tile_min_uv = vec2(wg * 8u * params.march_low.z) * params.pixel_size;
+	vec2 tile_max_uv = vec2((wg * 8u + 8u) * params.march_low.z) * params.pixel_size;
 	media_tile_cull(tile_min_uv, tile_max_uv);
-	ivec2 low = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 low = ivec2(wg * 8u + gl_LocalInvocationID.xy);
 	if (any(greaterThanEqual(uvec2(low), params.march_low.xy))) {
 		return;
 	}
@@ -1848,13 +1857,14 @@ void main() {
 #else
 
 void main() {
-	vec2 tile_min_uv = vec2(gl_WorkGroupID.xy * 8u) * params.pixel_size;
-	vec2 tile_max_uv = vec2(gl_WorkGroupID.xy * 8u + 8u) * params.pixel_size;
+	uvec2 wg = gl_WorkGroupID.xy + dispatch_offset.group_offset.xy;
+	vec2 tile_min_uv = vec2(wg * 8u) * params.pixel_size;
+	vec2 tile_max_uv = vec2(wg * 8u + 8u) * params.pixel_size;
 	media_tile_cull(tile_min_uv, tile_max_uv);
 	if (s_tile_any == 0u) {
 		return;
 	}
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 pixel = ivec2(wg * 8u + gl_LocalInvocationID.xy);
 	if (any(greaterThanEqual(uvec2(pixel), params.screen_size))) {
 		return;
 	}

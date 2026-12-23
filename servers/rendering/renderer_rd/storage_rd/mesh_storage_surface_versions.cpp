@@ -42,6 +42,7 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 		}
 		s.visbuf_meshlet_count = 0;
 	}
+	s.visbuf_meshlet_offset = 0;
 
 	if (s.vertex_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.vertex_buffer);
@@ -175,4 +176,49 @@ const float *MeshStorage::multimesh_get_visbuf_xforms(RID p_multimesh, uint32_t 
 		return (uint32_t(mm->data_cache.size()) >= need) ? (mm->data_cache.ptr() + mm->motion_vectors_current_offset * r_stride) : nullptr;
 	}
 	return (mm->visbuf_buffer_copy.size() >= r_count * r_stride) ? mm->visbuf_buffer_copy.ptr() : nullptr;
+}
+
+void MeshStorage::drain_visbuf_completed_builds() {
+	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
+	MeshStorage *ms = get_singleton();
+	if (!pool || !ms) {
+		return;
+	}
+	VisbufGeometryPool::CommitTarget target;
+	target.userdata = ms;
+	target.is_token_valid = [](void *p_ud, RID p_mesh, uint32_t p_token) -> bool {
+		if (p_token == 0) {
+			return false;
+		}
+		const Mesh *mesh = static_cast<MeshStorage *>(p_ud)->mesh_owner.get_or_null(p_mesh);
+		if (!mesh) {
+			return false;
+		}
+		for (uint32_t i = 0; i < mesh->surface_count; i++) {
+			const Mesh::Surface *s = mesh->surfaces[i];
+			if (s && s->visbuf_meshlet_count == 0 && s->visbuf_meshlet_offset == p_token) {
+				return true;
+			}
+		}
+		return false;
+	};
+	target.commit = [](void *p_ud, RID p_mesh, uint32_t p_token, uint32_t p_offset, uint32_t p_count) -> bool {
+		if (p_token == 0 || p_count == 0) {
+			return false;
+		}
+		Mesh *mesh = static_cast<MeshStorage *>(p_ud)->mesh_owner.get_or_null(p_mesh);
+		if (!mesh) {
+			return false;
+		}
+		for (uint32_t i = 0; i < mesh->surface_count; i++) {
+			Mesh::Surface *s = mesh->surfaces[i];
+			if (s && s->visbuf_meshlet_count == 0 && s->visbuf_meshlet_offset == p_token) {
+				s->visbuf_meshlet_offset = p_offset;
+				s->visbuf_meshlet_count = p_count;
+				return true;
+			}
+		}
+		return false;
+	};
+	pool->drain_completed_builds(target);
 }

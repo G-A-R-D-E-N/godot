@@ -299,9 +299,9 @@ SSEffects::SSEffects() {
 		gtao_modes.push_back("\n#define MODE_MAIN\n#define XE_GTAO_COMPUTE_BENT_NORMALS\n");
 		gtao_modes.push_back("\n#define MODE_DENOISE\n");
 		gtao_modes.push_back("\n#define MODE_DENOISE\n#define XE_GTAO_COMPUTE_BENT_NORMALS\n");
-		gtao_modes.push_back("\n#define MODE_RESOLVE\n");
+		gtao_modes.push_back("\n#define MODE_DENOISE\n#define MODE_DENOISE_RESOLVE\n");
 		gtao_modes.push_back("\n#define MODE_RESOLVE\n#define HALF_SIZE\n");
-		gtao_modes.push_back("\n#define MODE_RESOLVE\n#define XE_GTAO_COMPUTE_BENT_NORMALS\n");
+		gtao_modes.push_back("\n#define MODE_DENOISE\n#define MODE_DENOISE_RESOLVE\n#define XE_GTAO_COMPUTE_BENT_NORMALS\n");
 		gtao_modes.push_back("\n#define MODE_RESOLVE\n#define HALF_SIZE\n#define XE_GTAO_COMPUTE_BENT_NORMALS\n");
 
 		gtao.shader.initialize(gtao_modes);
@@ -1891,52 +1891,48 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	}
 
 	const int denoise_passes = MAX(1, p_settings.denoise_passes);
+	RID bent_normal = bent_normals ? p_render_buffers->get_texture_slice(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL, p_view, 0) : RID();
+	auto bind_final_outputs = [&](RID p_shader) {
+		RD::Uniform u_ao(RD::UNIFORM_TYPE_IMAGE, 0, ao_final);
+		RID set = bent_normals ? uniform_set_cache->get_cache(p_shader, 1, u_ao, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, bent_normal)) : uniform_set_cache->get_cache(p_shader, 1, u_ao);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, set, 1);
+	};
 	{
-		const GTAOMode mode = bent_normals ? GTAO_DENOISE_BENT : GTAO_DENOISE;
-		RID shader = gtao.shader.version_get_shader(gtao.shader_version, mode);
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[mode].get_rid());
-
+		const GTAOMode denoise_mode = bent_normals ? GTAO_DENOISE_BENT : GTAO_DENOISE;
+		RID denoise_shader = gtao.shader.version_get_shader(gtao.shader_version, denoise_mode);
+		if (denoise_passes > 1 || half_size) {
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[denoise_mode].get_rid());
+		}
 		for (int i = 0; i < denoise_passes; i++) {
+			const bool final_resolve = !half_size && i == denoise_passes - 1;
+			const GTAOMode pass_mode = final_resolve ? (bent_normals ? GTAO_DENOISE_FINAL_BENT : GTAO_DENOISE_FINAL) : denoise_mode;
+			RID shader = final_resolve ? gtao.shader.version_get_shader(gtao.shader_version, pass_mode) : denoise_shader;
+			if (final_resolve) {
+				RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[pass_mode].get_rid());
+			}
 			RD::Uniform u_term(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, terms[i % 2]);
 			RD::Uniform u_edges(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, gtao.point_sampler, edges);
-			RD::Uniform u_output(RD::UNIFORM_TYPE_IMAGE, 0, terms[(i + 1) % 2]);
-
 			push_constant.final_apply = i == denoise_passes - 1;
 			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_term, u_edges), 0);
-			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_output), 1);
+			if (final_resolve) {
+				bind_final_outputs(shader);
+			} else {
+				RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 0, terms[(i + 1) % 2])), 1);
+			}
 			RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
 			RD::get_singleton()->compute_list_dispatch_threads(compute_list, (work_size.x + 1) / 2, work_size.y, 1);
-			RD::get_singleton()->compute_list_add_barrier(compute_list);
+			if (!final_resolve) {
+				RD::get_singleton()->compute_list_add_barrier(compute_list);
+			}
 		}
 	}
 
-	{
-		GTAOMode mode = half_size ? GTAO_RESOLVE_HALF : GTAO_RESOLVE;
-		if (bent_normals) {
-			mode = half_size ? GTAO_RESOLVE_HALF_BENT : GTAO_RESOLVE_BENT;
-		}
+	if (half_size) {
+		const GTAOMode mode = bent_normals ? GTAO_RESOLVE_HALF_BENT : GTAO_RESOLVE_HALF;
 		RID shader = gtao.shader.version_get_shader(gtao.shader_version, mode);
-
-		thread_local LocalVector<RD::Uniform> u_inputs;
-		u_inputs.clear();
-		u_inputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, terms[denoise_passes % 2]));
-		if (half_size) {
-			u_inputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, gtao.point_sampler, working_depth));
-			u_inputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, working_normal));
-			u_inputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, gtao.point_sampler, depth_texture));
-			u_inputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_normal_buffer));
-		}
-
-		thread_local LocalVector<RD::Uniform> u_outputs;
-		u_outputs.clear();
-		u_outputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 0, ao_final));
-		if (bent_normals) {
-			u_outputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, p_render_buffers->get_texture_slice(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL, p_view, 0)));
-		}
-
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[mode].get_rid());
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader, 0, u_inputs), 0);
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader, 1, u_outputs), 1);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, terms[denoise_passes % 2]), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, gtao.point_sampler, working_depth), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, working_normal), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, gtao.point_sampler, depth_texture), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_normal_buffer)), 0);
+		bind_final_outputs(shader);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, full_size.x, full_size.y, 1);
 	}

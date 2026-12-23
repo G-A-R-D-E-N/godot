@@ -30,15 +30,7 @@
 
 #include "rendering_device_graph.h"
 #include "servers/rendering/rendering_device_graph_mesh.h"
-
-#if defined(_MSC_VER) && (defined(_M_IX86) || (defined(_M_X64) && !defined(_M_ARM64EC)))
-#include <xmmintrin.h>
-#define RDG_PREFETCH(ptr) _mm_prefetch(reinterpret_cast<const char *>(ptr), _MM_HINT_T0)
-#elif defined(__GNUC__) || defined(__clang__)
-#define RDG_PREFETCH(ptr) __builtin_prefetch((ptr), 0, 3)
-#else
-#define RDG_PREFETCH(ptr) ((void)0)
-#endif
+#include "servers/rendering/rendering_device_graph_prefetch.h"
 
 #define PRINT_RENDER_GRAPH 0
 #define FORCE_FULL_ACCESS_BITS 0
@@ -2082,32 +2074,6 @@ void RenderingDeviceGraph::add_raytracing_list_uniform_set_prepare_for_use(RDD::
 	instruction->shader = p_shader;
 	instruction->uniform_set = p_uniform_set;
 	instruction->set_index = set_index;
-}
-
-void RenderingDeviceGraph::add_raytracing_list_usage(ResourceTracker *p_tracker, ResourceUsage p_usage) {
-	DEV_ASSERT(p_tracker != nullptr);
-
-	p_tracker->reset_if_outdated(tracking_frame);
-
-	if (p_tracker->raytracing_list_index != raytracing_instruction_list.index) {
-		raytracing_instruction_list.command_trackers.push_back(p_tracker);
-		raytracing_instruction_list.command_tracker_usages.push_back(p_usage);
-		p_tracker->raytracing_list_index = raytracing_instruction_list.index;
-		p_tracker->raytracing_list_usage = p_usage;
-	}
-#ifdef DEV_ENABLED
-	else if (p_tracker->raytracing_list_usage != p_usage) {
-		ERR_FAIL_MSG(vformat("Tracker can't have more than one type of usage in the same raytracing list. Raytracing list usage is %d and the requested usage is %d.", p_tracker->raytracing_list_usage, p_usage));
-	}
-#endif
-}
-
-void RenderingDeviceGraph::add_raytracing_list_usages(VectorView<ResourceTracker *> p_trackers, VectorView<ResourceUsage> p_usages) {
-	DEV_ASSERT(p_trackers.size() == p_usages.size());
-
-	for (uint32_t i = 0; i < p_trackers.size(); i++) {
-		add_raytracing_list_usage(p_trackers[i], p_usages[i]);
-	}
 }
 
 void RenderingDeviceGraph::add_raytracing_list_end() {

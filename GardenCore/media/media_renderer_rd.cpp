@@ -33,6 +33,7 @@
 #include "GardenCore/rendering/gi_stack/ddgi.h"
 #include "GardenCore/rendering/gi_stack/ray_scene.h"
 #include "GardenCore/rendering/gi_stack/surfel_gi.h"
+#include "media_dispatch_bounds.h"
 #include "media_screen_rect.h"
 
 #include "core/config/project_settings.h"
@@ -574,6 +575,7 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	Vector<Plane> frustum = p_view.projection.get_projection_planes(Transform3D());
 	uint32_t max_bricks = 0;
 	uint32_t in_frustum_count = 0;
+	float union_rect[4] = { 1.0f, 1.0f, 0.0f, 0.0f };
 	for (uint32_t k = 0; k < candidates.size() && view_instances.size() < settings.max_view_instances; k++) {
 		uint32_t i = candidates[k].index;
 		max_bricks = MAX(max_bricks, uint32_t(allocations[i].bricks.x) * uint32_t(allocations[i].bricks.y) * uint32_t(allocations[i].bricks.z));
@@ -601,6 +603,10 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 		}
 		if (in_frustum) {
 			in_frustum_count++;
+			union_rect[0] = MIN(union_rect[0], v.screen_rect[0]);
+			union_rect[1] = MIN(union_rect[1], v.screen_rect[1]);
+			union_rect[2] = MAX(union_rect[2], v.screen_rect[2]);
+			union_rect[3] = MAX(union_rect[3], v.screen_rect[3]);
 		}
 		v.flags[0] = in_frustum ? VIEW_IN_FRUSTUM : 0u;
 		Vector3 bound_centre = box_view.get_center();
@@ -919,20 +925,26 @@ void MediaRendererRD::render(const RendererRD::MediaFrameView &p_view) {
 	rd->compute_list_end();
 	RD::get_singleton()->draw_command_end_label();
 
-	auto dispatch_screen = [&](Span<char> p_label, MarchVariant p_variant, Size2i p_size) {
+	auto dispatch_screen = [&](Span<char> p_label, MarchVariant p_variant, MediaGroupRect p_rect) {
+		if (p_rect.is_empty()) {
+			return;
+		}
+		uint32_t push[4] = { p_rect.gx0, p_rect.gy0, 0u, 0u };
 		rd->draw_command_begin_label(p_label);
 		RD::ComputeListID screen_list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(screen_list, march_pipelines[p_variant].get_rid());
 		rd->compute_list_bind_uniform_set(screen_list, cache->get_cache_vec(march_shader->version_get_shader(march_version, p_variant), 0, uniforms), 0);
-		rd->compute_list_dispatch(screen_list, Math::division_round_up(uint32_t(p_size.x), 8u), Math::division_round_up(uint32_t(p_size.y), 8u), 1);
+		rd->compute_list_set_push_constant(screen_list, push, sizeof(push));
+		rd->compute_list_dispatch(screen_list, p_rect.gxc, p_rect.gyc, 1);
 		rd->compute_list_end();
 		rd->draw_command_end_label();
 	};
+	MediaGroupRect screen_groups = MediaGroupRect::from_uv_rect(union_rect, p_view.size, march_low ? int(downscale) + 1 : 1);
 	if (march_low) {
-		dispatch_screen("Garden Media March", MARCH_VARIANT_MARCH_LOW, low_size);
-		dispatch_screen("Garden Media Upsample", MARCH_VARIANT_UPSAMPLE, p_view.size);
+		dispatch_screen("Garden Media March", MARCH_VARIANT_MARCH_LOW, screen_groups.to_low_res(downscale, params.march_low[3], low_size));
+		dispatch_screen("Garden Media Upsample", MARCH_VARIANT_UPSAMPLE, screen_groups);
 	} else {
-		dispatch_screen("Garden Media March", MARCH_VARIANT_MARCH, p_view.size);
+		dispatch_screen("Garden Media March", MARCH_VARIANT_MARCH, screen_groups);
 	}
 }
 

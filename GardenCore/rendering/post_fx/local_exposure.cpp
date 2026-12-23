@@ -250,7 +250,7 @@ RID LocalExposure::process(RID p_source_texture, const Size2i p_source_size, Ref
 	}
 
 	const RID base_grid = p_settings.temporal_alpha < 1.0 ? result : p_buffers->grid[0];
-	{
+	if (p_settings.compute_wide) {
 		RID wide_shader = shader.version_get_shader(shader_version, MODE_WIDE);
 		RD::Uniform u_wide_source = _make_sampler_tex(0, nearest_sampler, base_grid);
 		RD::Uniform u_wide_dest(RD::UNIFORM_TYPE_IMAGE, 0, p_buffers->wide);
