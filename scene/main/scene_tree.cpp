@@ -39,6 +39,7 @@ STATIC_ASSERT_INCOMPLETE_TYPE(class, RenderingServer);
 #include "core/io/resource_loader.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "core/object/script_language.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
 #include "core/profiling/profiling.h"
@@ -693,6 +694,47 @@ void SceneTree::iteration_end() {
 	}
 }
 
+static uint64_t _garden_stall_usec() {
+	static const uint64_t usec = MAX(0.0, OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float()) * 1000.0;
+	return usec;
+}
+
+struct GardenSlowCall {
+	String name;
+	uint64_t usec = 0;
+	bool operator<(const GardenSlowCall &p_other) const { return usec > p_other.usec; }
+};
+
+static LocalVector<GardenSlowCall> garden_slow_calls;
+
+static void _garden_note_slow_call(const String &p_name, uint64_t p_usec) {
+	for (GardenSlowCall &call : garden_slow_calls) {
+		if (call.name == p_name) {
+			call.usec += p_usec;
+			return;
+		}
+	}
+	garden_slow_calls.push_back({ p_name, p_usec });
+}
+
+static void _garden_note_slow_node(const Node *p_node, uint64_t p_usec, bool p_physics) {
+	if (p_usec < 100 || !Thread::is_main_thread()) {
+		return;
+	}
+	const Ref<Script> script = p_node->get_script();
+	_garden_note_slow_call(String(p_physics ? "physics " : "") + (script.is_valid() ? script->get_path() : p_node->get_class()), p_usec);
+}
+
+static String _garden_take_slow_calls() {
+	garden_slow_calls.sort();
+	String text;
+	for (uint32_t i = 0; i < MIN(6u, garden_slow_calls.size()); i++) {
+		text += vformat(" | %.2fms %s", (double)garden_slow_calls[i].usec / 1000.0, garden_slow_calls[i].name);
+	}
+	garden_slow_calls.clear();
+	return text;
+}
+
 bool SceneTree::process(double p_time) {
 	// First pass of scene tree fixed timestep interpolation.
 	if (get_scene_tree_fti().is_enabled()) {
@@ -722,14 +764,7 @@ bool SceneTree::process(double p_time) {
 
 	MessageQueue::get_singleton()->flush(); //small little hack
 
-	static const uint64_t garden_stall_usec = []() -> uint64_t {
-		String env = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS");
-		if (env.is_empty()) {
-			return 0;
-		}
-		double ms = env.to_float();
-		return ms > 0.0 ? (uint64_t)(ms * 1000.0) : 0;
-	}();
+	const uint64_t garden_stall_usec = _garden_stall_usec();
 	const uint64_t t0 = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	flush_transform_notifications();
 
@@ -756,6 +791,7 @@ bool SceneTree::process(double p_time) {
 	_flush_delete_queue();
 	if (unlikely(garden_stall_usec > 0)) {
 		const uint64_t t4 = OS::get_singleton()->get_ticks_usec();
+		const String slow_calls = _garden_take_slow_calls();
 		if (t4 - t0 >= garden_stall_usec) {
 			print_line(vformat("[GARDEN_STALL_PROC] total=%.2fms scripts=%.2fms msg_xform=%.2fms timers=%.2fms delq=%.2fms(n=%d)",
 					(double)(t4 - t0) / 1000.0,
@@ -763,7 +799,8 @@ bool SceneTree::process(double p_time) {
 					(double)(t2 - t1) / 1000.0,
 					(double)(t3 - t2) / 1000.0,
 					(double)(t4 - t3) / 1000.0,
-					delq_count));
+					delq_count) +
+					slow_calls);
 		}
 	}
 
@@ -1238,7 +1275,12 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
 	// When reading this function, keep in mind that this code must work in a way where
 	// if any node is removed, this needs to continue working.
 
+	const bool time_calls = _garden_stall_usec() > 0;
+	const uint64_t flush_begin = unlikely(time_calls) ? OS::get_singleton()->get_ticks_usec() : 0;
 	p_group->call_queue.flush(); // Flush messages before processing.
+	if (unlikely(time_calls) && Thread::is_main_thread()) {
+		_garden_note_slow_call("deferred calls before", OS::get_singleton()->get_ticks_usec() - flush_begin);
+	}
 
 	Vector<Node *> &nodes = p_physics ? p_group->physics_nodes : p_group->nodes;
 	if (nodes.is_empty()) {
@@ -1275,6 +1317,7 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
 			continue;
 		}
 
+		const uint64_t node_begin = unlikely(time_calls) ? OS::get_singleton()->get_ticks_usec() : 0;
 		if (p_physics) {
 			if (n->is_physics_processing_internal()) {
 				n->notification(Node::NOTIFICATION_INTERNAL_PHYSICS_PROCESS);
@@ -1290,9 +1333,16 @@ void SceneTree::_process_group(ProcessGroup *p_group, bool p_physics) {
 				n->notification(Node::NOTIFICATION_PROCESS);
 			}
 		}
+		if (unlikely(time_calls) && !nodes_removed_on_group_call.has(n)) {
+			_garden_note_slow_node(n, OS::get_singleton()->get_ticks_usec() - node_begin, p_physics);
+		}
 	}
 
+	const uint64_t last_flush_begin = unlikely(time_calls) ? OS::get_singleton()->get_ticks_usec() : 0;
 	p_group->call_queue.flush(); // Flush messages also after processing (for potential deferred calls).
+	if (unlikely(time_calls) && Thread::is_main_thread()) {
+		_garden_note_slow_call("deferred calls after", OS::get_singleton()->get_ticks_usec() - last_flush_begin);
+	}
 }
 
 void SceneTree::_process_groups_thread(uint32_t p_index, bool p_physics) {
