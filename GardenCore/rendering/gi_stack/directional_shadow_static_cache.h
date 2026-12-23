@@ -148,9 +148,9 @@ struct DirectionalCascadeCache {
 		if (shadow_mode != p_args.shadow_mode || atlas_generation != p_args.atlas_generation || scenario_static_version != p_args.scenario_version || effective_caster_mask != p_args.effective_caster_mask) {
 			return false;
 		}
-		if (light_basis.get_column(0).dot(p_args.light_basis.get_column(0)) <= 0.999999 ||
-				light_basis.get_column(1).dot(p_args.light_basis.get_column(1)) <= 0.999999 ||
-				light_basis.get_column(2).dot(p_args.light_basis.get_column(2)) <= 0.999999) {
+		if (light_basis.get_column(0).dot(p_args.light_basis.get_column(0)) <= 0.999985 ||
+				light_basis.get_column(1).dot(p_args.light_basis.get_column(1)) <= 0.999985 ||
+				light_basis.get_column(2).dot(p_args.light_basis.get_column(2)) <= 0.999985) {
 			return false;
 		}
 		return p_args.x_min >= x_min && p_args.x_max <= x_max && p_args.y_min >= y_min && p_args.y_max <= y_max && p_args.z_min >= z_min_cam && p_args.z_max <= z_max;
@@ -204,7 +204,7 @@ struct DirectionalCascadeCache {
 		shadow_texel_size = p_args.texel_size;
 		bias_scale = p_args.z_max - p_args.z_min_cam;
 		uv_scale = p_args.uv_scale;
-		invalidation_cooldown_frames = 24;
+		invalidation_cooldown_frames = 64;
 	}
 };
 
