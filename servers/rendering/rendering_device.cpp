@@ -5936,7 +5936,8 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 		}
 	}
 
-	if (unlikely(test_present_every > 1) && test_kept_framebuffer && test_kept_swap_chain == it->value) {
+	const bool test_keep = unlikely(test_present_every > 1) && p_screen == DisplayServerEnums::MAIN_WINDOW_ID;
+	if (test_keep && test_kept_framebuffer && test_kept_swap_chain == it->value && !context->surface_get_needs_resize(context->surface_get_from_window(p_screen))) {
 		screen_framebuffers[p_screen] = test_kept_framebuffer;
 		test_kept_frames++;
 		if (test_kept_frames >= test_present_every) {
@@ -5970,7 +5971,7 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 
 	// Store the framebuffer that will be used next to draw to this screen.
 	screen_framebuffers[p_screen] = framebuffer;
-	if (unlikely(test_present_every > 1)) {
+	if (test_keep) {
 		test_kept_frames = 1;
 		test_kept_swap_chain = it->value;
 		test_kept_framebuffer = framebuffer;
@@ -6056,6 +6057,10 @@ Error RenderingDevice::screen_free(DisplayServerEnums::WindowID p_screen) {
 	const DisplayServerEnums::WindowID screen = it->key;
 	const RDD::SwapChainID swap_chain = it->value;
 	driver->swap_chain_free(swap_chain);
+	if (test_kept_swap_chain == swap_chain) {
+		test_kept_swap_chain = RDD::SwapChainID();
+		test_kept_framebuffer = RDD::FramebufferID();
+	}
 	screen_framebuffers.erase(screen);
 	screen_swap_chains.erase(screen);
 
