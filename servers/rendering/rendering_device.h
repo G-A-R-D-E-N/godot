@@ -1271,6 +1271,7 @@ private:
 	bool pipeline_cache_enabled = false;
 	size_t pipeline_cache_size = 0;
 	bool pipeline_cache_over_limit = false;
+	void _make_room_for_new_pipelines();
 	String pipeline_cache_file_path;
 	size_t pipeline_cache_base_size = 0;
 	bool pipeline_cache_new_apart = false;
