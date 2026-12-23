@@ -807,6 +807,11 @@ private:
 	GlobalPipelineData global_pipeline_data_required = {};
 	GlobalPipelineData global_pipeline_data_remembered = {};
 
+	bool sss_radius_pipelines_ready = false;
+	uint32_t sss_radius_waited_frames = 0;
+	static constexpr uint32_t SSS_RADIUS_LONGEST_WAIT_FRAMES = 1200;
+	bool _are_sss_radius_pipelines_ready();
+
 	bool remember_pipeline_features = false;
 	uint32_t pipeline_features_stored = 0;
 	uint32_t pipeline_features_frames = 0;

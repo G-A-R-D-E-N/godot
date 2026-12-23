@@ -2717,9 +2717,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		using_separate_specular = true;
 		color_pass_flags |= COLOR_PASS_FLAG_SEPARATE_SPECULAR;
 		if (using_sss && scene_state.used_sss_radius) {
-			color_pass_flags |= COLOR_PASS_FLAG_SSS_RADIUS;
 			scene_shader.enable_sss_radius_shader_group(p_render_data->scene_data->view_count > 1);
 			global_pipeline_data_required.use_sss_radius = true;
+			if (_are_sss_radius_pipelines_ready()) {
+				color_pass_flags |= COLOR_PASS_FLAG_SSS_RADIUS;
+			}
 		}
 		color_framebuffer = rb_data->get_color_pass_fb(color_pass_flags);
 	}
@@ -5070,6 +5072,30 @@ void RenderForwardClustered::_update_global_pipeline_data_requirements_from_proj
 	global_pipeline_data_required.use_16_bit_shadows = directional_shadow_16_bits || positional_shadow_16_bits;
 	global_pipeline_data_required.use_32_bit_shadows = !directional_shadow_16_bits || !positional_shadow_16_bits;
 	global_pipeline_data_required.texture_samples = RenderSceneBuffersRD::msaa_to_samples(RenderSceneBuffersRD::get_nearest_supported_msaa_3d(RSE::ViewportMSAA(msaa_3d_mode), _render_buffers_can_be_storage()));
+}
+
+bool RenderForwardClustered::_are_sss_radius_pipelines_ready() {
+	if (sss_radius_pipelines_ready || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
+		return true;
+	}
+	if (++sss_radius_waited_frames < SSS_RADIUS_LONGEST_WAIT_FRAMES) {
+		if (!global_pipeline_data_compiled.use_sss_radius) {
+			return false;
+		}
+		{
+			MutexLock cache_lock(surface_pipeline_cache_mutex);
+			pending_surface_pipeline_cache.clear();
+		}
+		bool all_ready = true;
+		for (GeometryInstanceSurfaceDataCache *surface_cache : render_list[RENDER_LIST_OPAQUE].elements) {
+			all_ready = _mesh_generate_all_pipelines_for_surface_cache(surface_cache, global_pipeline_data_compiled) && all_ready;
+		}
+		if (!all_ready) {
+			return false;
+		}
+	}
+	sss_radius_pipelines_ready = true;
+	return true;
 }
 
 uint32_t RenderForwardClustered::_get_rememberable_pipeline_features() {
