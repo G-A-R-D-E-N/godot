@@ -188,7 +188,8 @@ bool decode_uncompressed_level(const BcDecodeRequest &p_req, std::vector<uint8_t
 	if (is_r8) {
 		r_rgba8.resize(texels * 4u);
 		for (size_t i = 0; i < texels; i++) {
-			std::memset(r_rgba8.data() + i * 4, p_req.blocks[i], 3);
+			std::memset(r_rgba8.data() + i * 4, p_req.grey ? p_req.blocks[i] : 0, 3);
+			r_rgba8[i * 4] = p_req.blocks[i];
 			r_rgba8[i * 4 + 3] = 255;
 		}
 	} else {
@@ -483,6 +484,7 @@ bool parse_dds_header(const uint8_t *p_bytes, size_t p_size, ParsedDdsHeader &r_
 		if (!map_legacy_to_dxgi(p_bytes, dxgi)) {
 			return false;
 		}
+		r_out.grey = dxgi == 61u;
 	} else if (std::memcmp(p_bytes + 84, "DX10", 4) == 0) {
 		if (p_size < 148u) {
 			return false;
@@ -624,7 +626,7 @@ bool load_dds_mip_rgba8_from_bytes(
 	if (off > p_dds_size || lvl_bytes > p_dds_size - off) {
 		return false;
 	}
-	const BcDecodeRequest dec_req{ hdr.godot_format, p_dds_bytes + off, static_cast<size_t>(lvl_bytes), r_width, r_height, hdr.signed_rgtc, hdr.swap_rb };
+	const BcDecodeRequest dec_req{ hdr.godot_format, p_dds_bytes + off, static_cast<size_t>(lvl_bytes), r_width, r_height, hdr.signed_rgtc, hdr.swap_rb, hdr.grey };
 	return decode_bc_level_to_rgba8(dec_req, r_rgba8);
 }
 
@@ -638,7 +640,7 @@ bool decode_dds_level_rgba8(const uint8_t *p_bytes, size_t p_size, const ParsedD
 	if (off > p_size || lvl_bytes > p_size - off) {
 		return false;
 	}
-	const BcDecodeRequest req{ p_hdr.godot_format, p_bytes + off, static_cast<size_t>(lvl_bytes), r_w, r_h, p_hdr.signed_rgtc, p_hdr.swap_rb };
+	const BcDecodeRequest req{ p_hdr.godot_format, p_bytes + off, static_cast<size_t>(lvl_bytes), r_w, r_h, p_hdr.signed_rgtc, p_hdr.swap_rb, p_hdr.grey };
 	return decode_bc_level_to_rgba8(req, r_rgba8);
 }
 

@@ -52,6 +52,7 @@ struct ParsedDdsHeader {
 	bool signed_rgtc = false;
 	bool full_chain = false;
 	bool swap_rb = false;
+	bool grey = false;
 };
 
 struct BcDecodeRequest {
@@ -62,6 +63,7 @@ struct BcDecodeRequest {
 	int height = 0;
 	bool signed_rgtc = false;
 	bool swap_rb = false;
+	bool grey = false;
 };
 
 struct GiThumbnailRequest {

@@ -261,6 +261,9 @@ TEST_CASE("[GardenTextureBaker] parse_dds_header accepts uncompressed BGRA8, RGB
 	CHECK(hdr.godot_format == Image::FORMAT_R8);
 	CHECK(hdr.block_bytes == 1);
 	CHECK_FALSE(hdr.swap_rb);
+	CHECK(hdr.grey);
+	REQUIRE(GardenBaker::load_dds_mip_rgba8_from_bytes(r8.ptr(), r8.size(), 32, w, h, px));
+	CHECK(px[1] == 200);
 
 	const uint32_t dxgi_cases[5][3] = {
 		{ 28u, Image::FORMAT_RGBA8, 0u },
@@ -279,6 +282,7 @@ TEST_CASE("[GardenTextureBaker] parse_dds_header accepts uncompressed BGRA8, RGB
 		CHECK(hdr.godot_format == static_cast<int>(c[1]));
 		CHECK(hdr.swap_rb == (c[2] != 0u));
 		CHECK(hdr.data_offset == 148);
+		CHECK_FALSE(hdr.grey);
 	}
 
 	const uint32_t no_alpha_masks[4] = { 0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0u };
