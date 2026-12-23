@@ -332,6 +332,15 @@ void RenderSceneDataRD::update_ubo(RID p_uniform_buffer, RSE::ViewportDebugDraw 
 			current_ambient.sky_energy = ubo.ambient_light_color_energy[3] * ubo.IBL_exposure_normalization;
 		}
 	}
+	if (ubo.flags & SCENE_DATA_FLAGS_USE_REFLECTION_CUBEMAP) {
+		for (int i = 0; i < 3; i++) {
+			current_ambient.mirror_light[i] = ubo.ambient_light_color_energy[3] * ubo.IBL_exposure_normalization;
+		}
+		current_ambient.mirror_light[3] = 1.0f;
+	} else if (ubo.flags & SCENE_DATA_FLAGS_USE_REFLECTION_COLOR) {
+		memcpy(current_ambient.mirror_light, ubo.reflection_color, 3 * sizeof(float));
+		current_ambient.mirror_light[3] = 2.0f;
+	}
 	RD::get_singleton()->buffer_update(uniform_buffer, 0, calculate_motion_vectors ? sizeof(UBODATA) : sizeof(UBO), &ubo);
 }
 

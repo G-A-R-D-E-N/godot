@@ -81,13 +81,13 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	const int active = _active_variant();
 	const RID vis_tex_a = hw_rop ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32);
 	const RID vis_tex_b = (hw_rop || use_int64_atomics) ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32);
-	const RID hw_keys[8] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.instance_desc_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, vis_tex_a, vis_tex_b, p_inputs.material_table_buffer };
+	const RID hw_keys[8] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, vis_tex_a, vis_tex_b, p_inputs.material_table_buffer };
 	RID uniform_set = cached_hw_set.set;
 	if (!cached_hw_set.matches(hw_keys, 8, rd)) {
 		RID shader = hw_vis_shader.version_get_shader(hw_vis_version, active);
 		RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_inputs.visible_clusters_buffer);
 		RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_inputs.meshlet_desc_buffer);
-		RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.instance_desc_buffer);
+		RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.placements_buffer);
 		RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.resident_vertex_buffer);
 		RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.packed_triangles_buffer);
 		RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
@@ -120,13 +120,13 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	if (hw_rop) {
 		opaque_pipeline = hw_vis_opaque_pipeline.get_render_pipeline(RD::INVALID_ID, fb_fmt);
 		ERR_FAIL_COND_V(opaque_pipeline.is_null(), false);
-		const RID op_keys[6] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.instance_desc_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer };
+		const RID op_keys[6] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer };
 		opaque_us = cached_hw_opaque_set.set;
 		if (!cached_hw_opaque_set.matches(op_keys, 6, rd)) {
 			RID op_shader = hw_vis_shader.version_get_shader(hw_vis_version, ATOMIC_VARIANT_MAX);
 			RD::Uniform u0(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, p_inputs.visible_clusters_buffer);
 			RD::Uniform u1(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, p_inputs.meshlet_desc_buffer);
-			RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.instance_desc_buffer);
+			RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.placements_buffer);
 			RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.resident_vertex_buffer);
 			RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.packed_triangles_buffer);
 			RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
@@ -163,8 +163,8 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 			rd->draw_list_draw_indirect(dl, false, p_draw_buf, first_draw, p_inputs.visible_cluster_count, HW_DRAW_STRIDE);
 		}
 	};
-	const uint32_t count_offset = (p_second_look ? 3u : 0u) * sizeof(uint32_t);
-	const uint32_t alpha_count_offset = (p_second_look ? 14u : 2u) * sizeof(uint32_t);
+	const uint32_t count_offset = (p_second_look ? 1u : 0u) * sizeof(uint32_t);
+	const uint32_t alpha_count_offset = (p_second_look ? 3u : 2u) * sizeof(uint32_t);
 	if (hw_rop) {
 		emit_draw(opaque_pipeline, opaque_us, RID(), hw_indirect_draws_buffer, count_offset);
 		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_alpha_indirect_draws_buffer, alpha_count_offset);
@@ -218,65 +218,127 @@ void VisbufPass::export_depth(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_
 	telemetry_depth_exports++;
 }
 
-bool VisbufPass::try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, RID p_multimesh_rid, RID p_material_rid, bool p_double_sided, float p_fade_alpha, bool p_alpha_clip, uint32_t p_cached_mat_id, uint32_t *r_inst_idx, uint32_t *r_inst_key) {
-	if (!singleton || p_meshlet_count == 0 || p_multimesh_rid.is_null()) {
+VisbufPass::PlacementGpu VisbufPass::_make_placement(const Transform3D &p_xform) {
+	PlacementGpu placement = {};
+	for (int row = 0; row < 3; row++) {
+		for (int column = 0; column < 3; column++) {
+			placement.rows[row][column] = p_xform.basis.rows[row][column];
+		}
+		placement.rows[row][3] = p_xform.origin[row];
+	}
+	const Basis squared = p_xform.basis.transposed() * p_xform.basis;
+	real_t largest = 0.0;
+	for (int row = 0; row < 3; row++) {
+		largest = MAX(largest, squared.rows[row].abs().dot(Vector3(1, 1, 1)));
+	}
+	placement.scale = MAX(float(Math::sqrt(largest)), 1e-4f);
+	placement.mirrored = p_xform.basis.determinant() < 0.0 ? 1u : 0u;
+	return placement;
+}
+
+void VisbufPass::release_placements(Placements &r_placements) {
+	if (singleton && r_placements.count > 0) {
+		singleton->placement_ranges.give_back(r_placements.from, r_placements.count);
+	}
+	r_placements = Placements();
+}
+
+bool VisbufPass::_update_placements(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh) {
+	MeshStorage *mesh_storage = MeshStorage::get_singleton();
+	const uint32_t version = p_multimesh.is_valid() ? mesh_storage->multimesh_get_visbuf_xform_version(p_multimesh) : 0u;
+	if (!r_placements.moved && r_placements.multimesh_version == version) {
+		return r_placements.count > 0;
+	}
+
+	uint32_t count = 1;
+	uint32_t stride = 0;
+	const float *xforms = nullptr;
+	if (p_multimesh.is_valid()) {
+		count = 0;
+		xforms = mesh_storage->multimesh_get_visbuf_xforms(p_multimesh, count, stride);
+		if (!xforms) {
+			count = 0;
+		}
+	}
+	if (count != r_placements.count) {
+		release_placements(r_placements);
+		if (count > 0) {
+			r_placements.from = placement_ranges.take(count, UINT32_MAX / sizeof(PlacementGpu));
+			ERR_FAIL_COND_V(r_placements.from == UINT32_MAX, false);
+			r_placements.count = count;
+		}
+	}
+	r_placements.moved = false;
+	r_placements.multimesh_version = version;
+	if (count == 0) {
 		return false;
 	}
-	MeshStorage *ms = MeshStorage::get_singleton();
-	if (!ms) {
-		return false;
-	}
-	const uint32_t mat_id = (p_cached_mat_id != UINT32_MAX) ? p_cached_mat_id : singleton->material_table.get_or_register_material(p_material_rid, false, p_alpha_clip);
-	if (mat_id == UINT32_MAX || !singleton->material_table.is_material_bindless_ready(mat_id, p_alpha_clip)) {
-		return false;
-	}
-	const uint32_t hw_flags = (p_alpha_clip ? 1u : 0u) | (singleton->material_table.material_has_depth_offset(mat_id) ? 2u : 0u);
-	const uint32_t inst_key = (p_double_sided ? 1u : 0u) | (hw_flags << 1u);
-	const float clamped_fade = CLAMP(p_fade_alpha, 0.0f, 1.0f);
-	const float ds_flag = p_double_sided ? 1.0f : 0.0f;
-	const float clip_flag = float(hw_flags);
-	uint32_t inst_count = 0;
-	const float *baked_descs = ms->multimesh_get_visbuf_baked_descs(p_multimesh_rid, p_parent_xform, inst_count);
-	if (!baked_descs || inst_count == 0) {
-		return false;
-	}
-	const uint64_t total_clusters = uint64_t(inst_count) * uint64_t(p_meshlet_count);
-	if (get_lod_error_px() <= 0.0f && singleton->pending_cluster_total + total_clusters > MAX_LIVE_CLUSTERS) {
-		return false;
-	}
-	uint32_t base_inst = UINT32_MAX;
-	if (r_inst_idx && r_inst_key && *r_inst_idx != UINT32_MAX && *r_inst_key == inst_key) {
-		base_inst = *r_inst_idx;
+
+	if (!placement_uploads.is_empty() && placement_uploads[placement_uploads.size() - 1].from + placement_uploads[placement_uploads.size() - 1].count == r_placements.from) {
+		placement_uploads[placement_uploads.size() - 1].count += count;
 	} else {
-		if (singleton->pending_instances.size() + inst_count > MAX_LIVE_INSTANCES) {
-			return false;
-		}
-		base_inst = singleton->pending_instances.size();
-		singleton->pending_instances.resize(base_inst + inst_count);
-		PendingInstanceDescGpu *dst_inst = singleton->pending_instances.ptr() + base_inst;
-		memcpy(dst_inst, baked_descs, uint64_t(inst_count) * sizeof(PendingInstanceDescGpu));
-		if (inst_key != 0u || clamped_fade != 1.0f) {
-			for (uint32_t i = 0; i < inst_count; i++) {
-				dst_inst[i].scale_and_flags[1] = ds_flag;
-				dst_inst[i].scale_and_flags[2] = clamped_fade;
-				dst_inst[i].scale_and_flags[3] = clip_flag;
-			}
-		}
-		if (r_inst_idx && r_inst_key && *r_inst_idx == UINT32_MAX) {
-			*r_inst_idx = base_inst;
-			*r_inst_key = inst_key;
-		}
+		placement_uploads.push_back({ r_placements.from, count });
 	}
-	const uint32_t base_surf = singleton->pending_surfaces.size();
-	if (base_surf + inst_count > MAX_LIVE_INSTANCES) {
+	LocalVector<PlacementGpu> &data = placement_upload_data;
+	const uint32_t first = data.size();
+	data.resize(first + count);
+	if (!xforms) {
+		data[first] = _make_placement(p_xform);
+		return true;
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		const float *d = xforms + i * stride;
+		const Transform3D local(Basis(d[0], d[1], d[2], d[4], d[5], d[6], d[8], d[9], d[10]), Vector3(d[3], d[7], d[11]));
+		data[first + i] = _make_placement(p_xform * local);
+	}
+	return true;
+}
+
+bool VisbufPass::_flush_placements() {
+	if (placement_uploads.is_empty()) {
+		return true;
+	}
+	if (!VisbufGeometryPool::ensure_gpu_buffer(placements_buffer, placements_capacity, placement_ranges.get_end(), sizeof(PlacementGpu), 131072u)) {
 		return false;
 	}
-	singleton->pending_surfaces.resize(base_surf + inst_count);
-	PendingClusterRefGpu *dst_surf = singleton->pending_surfaces.ptr() + base_surf;
-	for (uint32_t i = 0; i < inst_count; i++) {
-		dst_surf[i] = { p_meshlet_offset, base_inst + i, p_meshlet_count, mat_id };
+	RD *rd = RD::get_singleton();
+	uint32_t first = 0;
+	for (const PlacementUpload &upload : placement_uploads) {
+		if (upload.from < placements_capacity) {
+			const uint32_t count = MIN(upload.count, placements_capacity - upload.from);
+			rd->buffer_update(placements_buffer, upload.from * uint32_t(sizeof(PlacementGpu)), count * uint32_t(sizeof(PlacementGpu)), placement_upload_data.ptr() + first);
+		}
+		first += upload.count;
+	}
+	placements_written += first;
+	placement_uploads.clear();
+	placement_upload_data.clear();
+	return true;
+}
+
+bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha) {
+	if (!singleton || p_meshlet_count == 0) {
+		return false;
+	}
+	const uint32_t placement_count = p_multimesh.is_valid() ? MeshStorage::get_singleton()->multimesh_get_instances_to_draw(p_multimesh) : 1u;
+	const uint64_t total_clusters = uint64_t(placement_count) * uint64_t(p_meshlet_count);
+	const uint64_t least_drawn = get_lod_error_px() > 0.0f ? uint64_t(placement_count) : total_clusters;
+	if (singleton->pending_least_drawn + least_drawn > MAX_LIVE_CLUSTERS || !singleton->_update_placements(r_placements, p_xform, p_multimesh)) {
+		return false;
+	}
+	SurfaceBatchGpu batch = {};
+	batch.meshlet_offset = p_meshlet_offset;
+	batch.meshlet_count = p_meshlet_count;
+	batch.material_id = p_material_id;
+	batch.draw_flags = (p_double_sided ? 1u : 0u) | (p_alpha_clip ? 2u : 0u) | (singleton->material_table.material_has_depth_offset(p_material_id) ? 4u : 0u) |
+			(uint32_t(Math::round(CLAMP(p_fade_alpha, 0.0f, 1.0f) * 65535.0f)) << 8u);
+	for (uint32_t first = 0; first < r_placements.count; first += BATCH_PLACEMENTS) {
+		batch.placement_offset = r_placements.from + first;
+		batch.placement_count = MIN(r_placements.count - first, BATCH_PLACEMENTS);
+		singleton->pending_batches.push_back(batch);
 	}
 	singleton->pending_cluster_total += total_clusters;
+	singleton->pending_least_drawn += least_drawn;
 	singleton->pending_surface_count++;
 	return true;
 }

@@ -42,6 +42,7 @@
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_tile_classify.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_material_table.h"
 
 #define RB_SCOPE_VISBUF SNAME("rb_visbuf")
@@ -59,21 +60,29 @@ class VisbufPass {
 public:
 	static constexpr uint32_t TILE_SIZE = 8u;
 	static constexpr uint32_t MAX_MATERIAL_BUCKETS = 64u;
-	static constexpr uint32_t DEFAULT_MAX_CLUSTERS = 524288u;
 	static constexpr uint32_t MAX_LIVE_CLUSTERS = 524288u;
-	static constexpr uint32_t MAX_LIVE_INSTANCES = 65535u;
+	static constexpr uint32_t MAX_PIECES = 262144u;
+	static constexpr uint32_t BATCH_PLACEMENTS = 64u;
+	static constexpr uint32_t COUNTER_COUNT = 20u;
 	static constexpr uint32_t HW_DRAW_STRIDE = 4u * sizeof(uint32_t);
+
+	struct Placements {
+		uint32_t from = 0;
+		uint32_t count = 0;
+		uint32_t multimesh_version = 0;
+		bool moved = true;
+	};
 
 	struct SceneInputs {
 		RID visible_clusters_buffer;
-		RID live_surfaces_buffer;
+		RID batches_buffer;
 		RID meshlet_desc_buffer;
-		RID instance_desc_buffer;
+		RID placements_buffer;
 		RID resident_vertex_buffer;
 		RID packed_triangles_buffer;
 		RID material_table_buffer;
 		uint32_t visible_cluster_count = 0;
-		uint32_t live_surface_count = 0;
+		uint32_t batch_count = 0;
 		uint32_t material_count = 0;
 		uint32_t active_bucket_count = MAX_MATERIAL_BUCKETS;
 	};
@@ -102,6 +111,7 @@ public:
 		RID albedo_texture;
 		RID depth_framebuffer;
 		bool separate_specular = false;
+		bool clear_alpha = false;
 	};
 
 private:
@@ -112,18 +122,26 @@ private:
 		ATOMIC_VARIANT_MAX = 3,
 	};
 
+	enum ClassifyStep {
+		STEP_OBJECTS,
+		STEP_PIECES,
+		STEP_CLUSTERS,
+		STEP_MAX,
+	};
+
 	struct ClassifyHizUBO {
 		float view_proj[16];
 		float size_mips[4];
+		float frustum[6][4];
 	};
 
 	struct ClassifyPushConstant {
 		float view_proj[16];
 		float viewport_and_thresh[4];
 		float camera_pos[4];
-		uint32_t surface_count;
-		uint32_t pad0;
-		uint32_t max_hw_draws;
+		uint32_t batch_count;
+		uint32_t max_pieces;
+		uint32_t max_clusters;
 		uint32_t flags;
 	};
 
@@ -168,6 +186,7 @@ private:
 		float sun_view_dir[4];
 		float ambient_color_mix[4];
 		float radiance_params[4];
+		float mirror_light[4];
 		float cloud_shadow_u[4];
 		float cloud_shadow_v[4];
 		float cloud_shadow_plane[4];
@@ -178,6 +197,13 @@ private:
 		float viewport_params[4];
 		float fog_color_density[4];
 		float fog_params[4];
+		float sun_filter[4];
+		float sun_filter_pixel[4];
+		float surface_params[4];
+		float sun_filter_kernel[128];
+		float fog_height[4];
+		float aerial_haze[4];
+		float volume_haze[4];
 	};
 
 	struct MaterialResolvePushConstant {
@@ -186,7 +212,7 @@ private:
 		uint32_t visible_cluster_count;
 		uint32_t material_count;
 		uint32_t output_flags;
-		uint32_t pad0;
+		uint32_t feedback_pixel;
 		uint32_t pad1;
 		uint32_t pad2;
 	};
@@ -198,7 +224,7 @@ private:
 
 	VgeoClassifyShaderRD classify_shader;
 	RID classify_version;
-	RID classify_pipeline;
+	RID classify_pipelines[STEP_MAX];
 
 	VgeoSwRasterShaderRD sw_raster_shader;
 	RID sw_raster_version;
@@ -231,41 +257,73 @@ private:
 	RID material_dispatch_indirect_buffer;
 	RID resolve_frame_ubo;
 	RID classify_hiz_ubo[2];
-	RID recheck_buffer;
-	RID recheck_dispatch_buffer;
+	RID pieces_buffer;
+	RID pieces_dispatch_buffer[2];
+	RID hidden_objects_buffer;
+	RID hidden_objects_dispatch_buffer;
+	RID hidden_clusters_buffer;
+	RID hidden_clusters_dispatch_buffer;
 	ObjectID pyramid_owner;
 	Projection pyramid_view_proj;
 	RID nearest_hiz_sampler;
 	RID live_clusters_buffer;
-	RID live_surfaces_buffer;
-	RID live_instances_buffer;
+	RID batches_buffer;
+	uint32_t batches_capacity = 0;
+	RID placements_buffer;
+	uint32_t placements_capacity = 0;
 	RID dummy_rgba8_tex;
 	RID dummy_rg16f_tex;
+	RID dummy_feedback_buffer;
 	RID shadow_sampler;
 	RID clamp_linear_sampler;
 	RID live_sky_sh_buffer;
 	RID live_shadow_atlas;
 	RID live_radiance_texture;
+	RID live_dfg_texture;
+	RID live_aerial_texture;
+	RID live_volume_texture;
+	RID live_water_mask;
 	RID live_far_shadow_buffer;
 	RID live_far_shadow_textures[4];
 	RID live_cloud_shadow_texture;
 	bool use_radiance_octmap_array = false;
 	ResolveFrameUBO live_resolve_ubo = {};
 
-	struct PendingClusterRefGpu {
+	struct ClusterRefGpu {
 		uint32_t meshlet_index;
-		uint32_t instance_index;
-		uint32_t visible_cluster_id;
+		uint32_t placement_index;
+		uint32_t draw_flags;
 		uint32_t material_id;
 	};
-	struct PendingInstanceDescGpu {
-		float model_matrix[16];
-		float scale_and_flags[4];
+	struct SurfaceBatchGpu {
+		uint32_t meshlet_offset;
+		uint32_t meshlet_count;
+		uint32_t placement_offset;
+		uint32_t placement_count;
+		uint32_t material_id;
+		uint32_t draw_flags;
+		uint32_t pad[2];
 	};
-	LocalVector<PendingClusterRefGpu> pending_surfaces;
-	LocalVector<PendingInstanceDescGpu> pending_instances;
+	struct PlacementGpu {
+		float rows[3][4];
+		float scale;
+		uint32_t mirrored;
+		uint32_t pad[2];
+	};
+	struct PlacementUpload {
+		uint32_t from;
+		uint32_t count;
+	};
+	LocalVector<SurfaceBatchGpu> pending_batches;
+	VisbufRangeList placement_ranges;
+	LocalVector<PlacementUpload> placement_uploads;
+	LocalVector<PlacementGpu> placement_upload_data;
+	uint64_t placements_written = 0;
 	uint32_t pending_surface_count = 0;
 	uint64_t pending_cluster_total = 0;
+	uint64_t pending_least_drawn = 0;
+	float crowd_error_scale = 1.0f;
+	uint32_t crowd_check_frame = 0;
 	VisbufMaterialTable material_table;
 	SceneInputs live_frame_inputs;
 	FrameParams live_frame_params;
@@ -283,7 +341,7 @@ private:
 
 	struct CachedPassSet {
 		RID set;
-		RID keys[22];
+		RID keys[27];
 		uint32_t key_count = 0;
 
 		bool matches(const RID *p_keys, uint32_t p_count, RD *p_rd) const {
@@ -309,7 +367,7 @@ private:
 			key_count = 0;
 		}
 	};
-	CachedPassSet cached_classify_set[2];
+	CachedPassSet cached_classify_set[STEP_MAX][2];
 	CachedPassSet cached_sw_set;
 	CachedPassSet cached_hw_set;
 	CachedPassSet cached_hw_opaque_set;
@@ -324,12 +382,17 @@ private:
 	bool _probe_int64_image_atomics() const;
 	bool _use_hw_rop() const { return !is_visbuf_sw_raster_enabled(); }
 	int _active_variant() const { return _use_hw_rop() ? ATOMIC_VARIANT_HW_ROP : (use_int64_atomics ? ATOMIC_VARIANT_R64 : ATOMIC_VARIANT_R32_PAIR); }
-	void _ensure_cluster_buffers(uint32_t p_cluster_capacity);
+	void _ensure_cluster_buffers();
 	void _ensure_tile_buffers(const Size2i &p_viewport_size);
 	void _ensure_empty_hw_framebuffer(const Size2i &p_viewport_size);
 	RID _ensure_depth_export_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
 	RID _ensure_hw_rop_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
-	void _ensure_live_buffers();
+	bool _update_placements(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh);
+	bool _flush_placements();
+	void _coarsen_when_crowded();
+	static void _use_drawn_count(const Vector<uint8_t> &p_data);
+	static PlacementGpu _make_placement(const Transform3D &p_xform);
+	void _run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
 	void _log_telemetry(const Size2i &p_viewport_size);
 	void _reset_indirect_counters();
 	void _print_last_stats();
@@ -346,6 +409,7 @@ public:
 	static float get_sw_threshold_px();
 	static float get_lod_error_px();
 	static bool is_live_hiz_enabled();
+	static bool draws_after_nodes();
 	static bool is_stats_enabled();
 
 	void initialize();
@@ -364,16 +428,26 @@ public:
 	static bool can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers);
 	static void begin_live_frame();
 	static void drop_live_submissions();
-	static bool try_submit_live_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_xform, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false, uint32_t p_cached_mat_id = UINT32_MAX, uint32_t *r_inst_idx = nullptr, uint32_t *r_inst_key = nullptr);
-	static bool try_submit_live_multimesh(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, const Transform3D &p_parent_xform, RID p_multimesh_rid, RID p_material_rid, bool p_double_sided = false, float p_fade_alpha = 1.0f, bool p_alpha_clip = false, uint32_t p_cached_mat_id = UINT32_MAX, uint32_t *r_inst_idx = nullptr, uint32_t *r_inst_key = nullptr);
+	static void release_placements(Placements &r_placements);
+	static bool try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha);
 	static uint64_t get_live_material_epoch();
 	static uint32_t resolve_live_material_id(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false);
+	static uint32_t get_live_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip);
 	static bool has_live_submissions();
-	static uint32_t get_live_pending_surfaces_count();
-	static uint32_t get_live_pending_instances_count();
 	static bool is_hw_rop_active();
 	static bool execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth = false);
-	static void execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, const float p_fog_color_density[4] = nullptr, const float p_fog_params[4] = nullptr, bool p_separate_specular = false);
+	struct HazeInputs {
+		float color_density[4] = {};
+		float params[4] = { 0.0f, 0.0f, 0.0f, -1.0f };
+		float height[4] = {};
+		float aerial[4] = {};
+		float volume[4] = {};
+		RID aerial_texture;
+		RID volume_texture;
+		RID water_mask;
+	};
+
+	static void execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, RID p_dfg_texture, const HazeInputs &p_haze, bool p_separate_specular = false, bool p_clear_alpha = false);
 	static void shutdown_singleton();
 };
 

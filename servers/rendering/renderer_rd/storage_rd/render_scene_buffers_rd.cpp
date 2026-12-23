@@ -121,6 +121,8 @@ void RenderSceneBuffersRD::update_samplers() {
 		computed_mipmap_bias -= 0.25;
 	}
 
+	sampler_mipmap_bias = computed_mipmap_bias;
+
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 	material_storage->samplers_rd_free(samplers);
 	samplers = material_storage->samplers_rd_allocate(computed_mipmap_bias, anisotropic_filtering_level);

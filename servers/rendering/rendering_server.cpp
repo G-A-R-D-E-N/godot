@@ -3410,6 +3410,8 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::VISIBILITY_RANGE_FADE_SELF);
 	BIND_ENUM_CONSTANT(RSE::VISIBILITY_RANGE_FADE_DEPENDENCIES);
 
+	ClassDB::bind_method(D_METHOD("mesh_surfaces_get_cluster_states", "meshes", "surfaces", "materials"), &RenderingServer::mesh_surfaces_get_cluster_states);
+
 	/* Bake 3D Object */
 
 	ClassDB::bind_method(D_METHOD("bake_render_uv2", "base", "material_overrides", "image_size"), &RenderingServer::bake_render_uv2);
@@ -4036,6 +4038,9 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_draw_surfaces", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_lod_error_px", PROPERTY_HINT_RANGE, "0,64,0.1"), 0.0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_live_hiz", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_after_nodes", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_tree_pack", "");
+	GLOBAL_DEF("rendering/occlusion/visbuf_tree_pack_names_root", "res://Converted");
 	GLOBAL_DEF("rendering/occlusion/visbuf_lock_open_edges", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_pool_limit_mb", PROPERTY_HINT_RANGE, "64,4096,64"), 512);
 	GLOBAL_DEF("rendering/occlusion/visbuf_sw_raster", false);

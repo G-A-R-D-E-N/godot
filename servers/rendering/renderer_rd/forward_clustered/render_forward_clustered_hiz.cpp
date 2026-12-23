@@ -31,6 +31,7 @@
 #include "render_forward_clustered.h"
 #include "core/config/project_settings.h"
 #include "core/os/os.h"
+#include "servers/rendering/renderer_rd/environment/fog.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_pass.h"
 
@@ -179,11 +180,11 @@ void RenderForwardClustered::_finalize_unified_hiz(RenderDataRD *p_render_data, 
 	}
 }
 
-bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch, uint32_t &r_vb_inst_idx, uint32_t &r_vb_inst_key) {
+bool RenderForwardClustered::_try_submit_visbuf_surface(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch) {
 	if ((p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) || !p_inst->mesh_instance.is_null() || (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES)) {
 		return false;
 	}
-	if (p_surf->material == nullptr || p_surf->shader == nullptr || !p_surf->shader->visbuf_eligible || p_surf->material->material_feedback_rid.is_valid()) {
+	if (p_surf->material == nullptr || p_surf->shader == nullptr || !p_surf->shader->visbuf_eligible || p_surf->drawn_in_passes) {
 		return false;
 	}
 	const SceneShaderForwardClustered::ShaderData *sd = p_surf->shader;
@@ -203,16 +204,67 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 		return false;
 	}
 	const float eff_fade = p_inst->dithered_fade_cache ? p_fade_alpha : 1.0f;
-	bool submitted = false;
-	if (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) {
-		submitted = RendererRD::VisbufPass::try_submit_live_multimesh(vb_off, vb_cnt, p_inst->transform, p_inst->data->base, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id, &r_vb_inst_idx, &r_vb_inst_key);
-	} else {
-		submitted = RendererRD::VisbufPass::try_submit_live_surface(vb_off, vb_cnt, p_inst->transform, p_surf->material->get_self(), double_sided, eff_fade, alpha_clip, mat_id, &r_vb_inst_idx, &r_vb_inst_key);
-	}
+	const RID multimesh = (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID();
+	const bool submitted = RendererRD::VisbufPass::try_submit_surface(p_inst->visbuf_placements, p_inst->transform, multimesh, vb_off, vb_cnt, mat_id, double_sided, alpha_clip, eff_fade);
 	if (submitted) {
 		visbuf_submitted_surfaces.push_back(p_surf);
 	}
 	return submitted;
+}
+
+PackedInt32Array RenderForwardClustered::mesh_surfaces_get_cluster_states(const TypedArray<RID> &p_meshes, const PackedInt32Array &p_surfaces, const TypedArray<RID> &p_materials) {
+	using Table = RendererRD::VisbufMaterialTable;
+	PackedInt32Array states;
+	ERR_FAIL_COND_V(p_meshes.size() != p_surfaces.size() || p_meshes.size() != p_materials.size(), states);
+	states.resize(p_meshes.size());
+	int32_t *states_ptr = states.ptrw();
+	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
+	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
+	const bool path_on = RendererRD::VisbufPass::is_visbuf_hybrid_enabled();
+	for (int i = 0; i < states.size(); i++) {
+		states_ptr[i] = Table::STATE_PATH_OFF;
+		if (!path_on) {
+			continue;
+		}
+		const RID mesh = p_meshes[i];
+		const int surface_index = p_surfaces[i];
+		uint32_t surface_count = 0;
+		if (mesh_storage->owns_mesh(mesh)) {
+			mesh_storage->mesh_get_surface_count_and_materials(mesh, surface_count);
+		}
+		if (surface_index < 0 || uint32_t(surface_index) >= surface_count) {
+			states_ptr[i] = Table::STATE_MESH_REFUSED;
+			continue;
+		}
+		void *surface = mesh_storage->mesh_get_surface(mesh, uint32_t(surface_index));
+		uint32_t offset = 0;
+		uint32_t count = 0;
+		const bool ready = mesh_storage->mesh_surface_get_visbuf_meshlets(surface, offset, count);
+		if (!ready && !mesh_storage->mesh_surface_waits_for_visbuf_meshlets(surface)) {
+			states_ptr[i] = Table::STATE_MESH_REFUSED;
+			continue;
+		}
+		RID material = p_materials[i];
+		if (material.is_null()) {
+			material = mesh_storage->mesh_surface_get_material(mesh, surface_index);
+		}
+		if (material.is_null()) {
+			material = scene_shader.default_material;
+		}
+		SceneShaderForwardClustered::MaterialData *data = static_cast<SceneShaderForwardClustered::MaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_3D));
+		if (data == nullptr || !data->shader_data->is_valid() || !data->shader_data->visbuf_eligible || data->shader_data->uses_sss || data->shader_data->stencil_enabled) {
+			states_ptr[i] = Table::STATE_SHADER_REFUSED;
+			continue;
+		}
+		const SceneShaderForwardClustered::ShaderData *shader = data->shader_data;
+		if (data->next_pass.is_valid()) {
+			states_ptr[i] = Table::STATE_MATERIAL_REFUSED + Table::REJECT_NEXT_PASS;
+			continue;
+		}
+		const uint32_t state = RendererRD::VisbufPass::get_live_material_state(material, shader->uses_vertex, shader->uses_alpha_clip || shader->uses_discard);
+		states_ptr[i] = state == Table::STATE_TAKEN && !ready ? uint32_t(Table::STATE_TREE_NOT_READY) : state;
+	}
+	return states;
 }
 
 void RenderForwardClustered::_restore_visbuf_surfaces_to_opaque_list() {
@@ -232,7 +284,7 @@ void RenderForwardClustered::_restore_visbuf_surfaces_to_opaque_list() {
 	_update_render_base_uniform_set();
 }
 
-bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active) {
+bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active, bool p_nodes_are_drawn) {
 	if (p_needs_pre_resolve) {
 		RENDER_TIMESTAMP("GI + Render Depth Pre-Pass (Parallel)");
 	} else {
@@ -240,8 +292,8 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 	}
 	bool visbuf_ran = false;
 	if (p_needs_pre_resolve || p_visbuf_active) {
-		const bool fuse_depth_clear = p_visbuf_active && !p_needs_pre_resolve && p_clear.is_empty() && RendererRD::VisbufPass::is_hw_rop_active();
-		if (!fuse_depth_clear) {
+		const bool fuse_depth_clear = !p_nodes_are_drawn && p_visbuf_active && !p_needs_pre_resolve && p_clear.is_empty() && RendererRD::VisbufPass::is_hw_rop_active();
+		if (!fuse_depth_clear && !p_nodes_are_drawn) {
 			RD::get_singleton()->draw_list_begin(p_depth_fb, RD::DRAW_CLEAR_ALL, p_clear, 0.0f);
 			RD::get_singleton()->draw_list_end();
 		}
@@ -263,7 +315,7 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 	return visbuf_ran;
 }
 
-void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular) {
+void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_clear_alpha) {
 	RENDER_TIMESTAMP("VisBuf Colour Clear");
 	RD::get_singleton()->draw_list_begin(p_opaque_fb, r_draw_flags, p_clear, 0.0f, 0u, p_render_data->render_region);
 	RD::get_singleton()->draw_list_end();
@@ -280,19 +332,43 @@ void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data
 			}
 		}
 	}
-	float fog_cd[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-	float fog_pr[4] = { 0.0f, 0.0f, 0.0f, -1.0f };
+	RendererRD::VisbufPass::HazeInputs haze;
+	if (p_render_data->water_fog_mask.is_valid() && RD::get_singleton()->texture_is_valid(p_render_data->water_fog_mask)) {
+		haze.water_mask = p_render_data->water_fog_mask;
+	}
+	const bool aerial_on = scene_state.ubo.aerial_perspective_enabled;
 	if (is_environment(p_render_data->environment) && environment_get_fog_enabled(p_render_data->environment)) {
 		const RID env = p_render_data->environment;
 		const Color fc = environment_get_fog_light_color(env).srgb_to_linear() * environment_get_fog_light_energy(env);
-		fog_cd[0] = fc.r;
-		fog_cd[1] = fc.g;
-		fog_cd[2] = fc.b;
-		fog_cd[3] = environment_get_fog_density(env);
-		fog_pr[0] = environment_get_fog_aerial_perspective(env);
-		fog_pr[1] = environment_get_fog_depth_begin(env);
-		fog_pr[2] = environment_get_fog_depth_end(env);
-		fog_pr[3] = (environment_get_fog_mode(env) == RSE::ENV_FOG_MODE_DEPTH) ? environment_get_fog_depth_curve(env) : -1.0f;
+		const float z_far = p_render_data->scene_data->z_far;
+		const float fog_end = environment_get_fog_depth_end(env) > 0.0f ? environment_get_fog_depth_end(env) : z_far;
+		haze.color_density[0] = fc.r;
+		haze.color_density[1] = fc.g;
+		haze.color_density[2] = fc.b;
+		haze.color_density[3] = environment_get_fog_density(env);
+		haze.params[0] = aerial_on ? 0.0f : environment_get_fog_aerial_perspective(env);
+		haze.params[1] = MIN(environment_get_fog_depth_begin(env), fog_end - 0.001f);
+		haze.params[2] = fog_end;
+		haze.params[3] = environment_get_fog_mode(env) == RSE::ENV_FOG_MODE_DEPTH ? environment_get_fog_depth_curve(env) : -1.0f;
+		haze.height[0] = environment_get_fog_height(env);
+		haze.height[1] = environment_get_fog_height_density(env);
+		haze.height[2] = environment_get_fog_sun_scatter(env);
+		haze.height[3] = 1.0f;
+		haze.volume[3] = z_far;
 	}
-	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), nr_tex, vel_tex, sh_buf, p_radiance_texture, fog_cd, fog_pr, p_separate_specular);
+	if (aerial_on) {
+		haze.aerial_texture = _get_aerial_perspective_texture(p_render_data->environment);
+		haze.aerial[0] = scene_state.ubo.aerial_perspective_inv_distance;
+		haze.aerial[1] = scene_state.ubo.aerial_perspective_exposure;
+		haze.aerial[2] = float(RD::get_singleton()->texture_get_format(haze.aerial_texture).depth);
+	}
+	haze.aerial[3] = fog_use_legacy_blending_get() ? 1.0f : 0.0f;
+	if (scene_state.ubo.volumetric_fog_enabled) {
+		Ref<RendererRD::Fog::VolumetricFog> fog = p_rb->get_custom_data(RB_SCOPE_FOG);
+		haze.volume_texture = fog->fog_map;
+		haze.volume[0] = scene_state.ubo.volumetric_fog_inv_length;
+		haze.volume[1] = scene_state.ubo.volumetric_fog_detail_spread;
+		haze.volume[2] = 1.0f;
+	}
+	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), nr_tex, vel_tex, sh_buf, p_radiance_texture, dfg_lut.texture, haze, p_separate_specular, p_clear_alpha);
 }

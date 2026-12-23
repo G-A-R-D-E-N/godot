@@ -101,6 +101,7 @@ public:
 		Vector3 color;
 		float sky_mix = 0.0f;
 		float sky_energy = 0.0f;
+		float mirror_light[4] = {};
 	};
 	const AmbientState &get_current_ambient() const { return current_ambient; }
 

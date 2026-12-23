@@ -25,9 +25,9 @@ layout(set = 0, binding = 2, std430) readonly buffer MeshletDescBuffer {
 	MeshletDesc meshlets[];
 } meshlet_descs;
 
-layout(set = 0, binding = 3, std430) readonly buffer InstanceDescBuffer {
-	MeshletInstanceDesc instances[];
-} instance_descs;
+layout(set = 0, binding = 3, std430) readonly buffer PlacementsBuffer {
+	VisbufPlacement items[];
+} placements;
 
 layout(set = 0, binding = 4, std430) readonly buffer ResidentVertexBuffer {
 	ResidentVertex vertices[];
@@ -185,11 +185,11 @@ void main() {
 	uint slot = sw_queue.cluster_slots[queue_idx];
 	VisbufClusterRef cref = visible_clusters.clusters[slot];
 	MeshletDesc m = meshlet_descs.meshlets[cref.meshlet_index];
-	MeshletInstanceDesc inst = instance_descs.instances[cref.instance_index];
+	VisbufPlacement placement = placements.items[cref.placement_index];
 
 	if (tid < m.vertex_count) {
 		ResidentVertex rv = resident_vertices.vertices[m.vertex_offset + tid];
-		vec4 world_pos = inst.model_matrix * vec4(rv.px, rv.py, rv.pz, 1.0);
+		vec4 world_pos = vec4(vgeo_place(placement, vec3(rv.px, rv.py, rv.pz)), 1.0);
 		vec4 clip = params.view_proj * world_pos;
 		if (clip.w > 1e-5) {
 			vec3 ndc = clip.xyz / clip.w;
@@ -207,14 +207,17 @@ void main() {
 	memoryBarrierShared();
 	barrier();
 
-	bool double_sided = inst.scale_and_flags.y > 0.5;
-	float fade_alpha = inst.scale_and_flags.z;
+	bool double_sided = (cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) != 0u;
+	float fade_alpha = vgeo_get_fade(cref.draw_flags);
 	for (uint tri = tid; tri < m.triangle_count; tri += 64u) {
 		uint base = m.triangle_offset + tri * 3u;
 		uvec3 idx = uvec3(
 				read_tri_index(base + 0u),
 				read_tri_index(base + 1u),
 				read_tri_index(base + 2u));
-		rasterize_triangle(idx, cref.visible_cluster_id, tri, double_sided, fade_alpha);
+		if (placement.mirrored != 0u) {
+			idx = idx.xzy;
+		}
+		rasterize_triangle(idx, slot, tri, double_sided, fade_alpha);
 	}
 }

@@ -3396,6 +3396,20 @@ bool LightStorage::get_shadow_dual_paraboloid_used() const {
 	return shadow_dual_paraboloid_used;
 }
 
+LightStorage::DirectionalFilter LightStorage::get_primary_directional_filter(uint32_t p_count) const {
+	DirectionalFilter filter;
+	if (p_count == 0 || !directional_lights) {
+		return filter;
+	}
+	filter.radius = directional_lights[0].soft_shadow_scale;
+	filter.specular = directional_lights[0].specular;
+	filter.blend_splits = directional_lights[0].blend_splits;
+	for (uint32_t i = 0; p_count > 1 && i < p_count; i++) {
+		filter.shadowed_lights += directional_lights[i].shadow_opacity > 0.001f ? 1 : 0;
+	}
+	return filter;
+}
+
 bool LightStorage::get_primary_directional_shadow_data(uint32_t p_count, float r_matrices[4][16], float r_splits[4], float r_bias[4], float r_normal_bias[4], float &r_opacity, float &r_fade_from, float &r_fade_to, float r_cloud_u[4], float r_cloud_v[4], float r_cloud_plane[4], float &r_cloud_strength, float &r_cloud_exp, RID &r_cloud_tex) const {
 	if (p_count == 0 || !directional_lights) {
 		return false;

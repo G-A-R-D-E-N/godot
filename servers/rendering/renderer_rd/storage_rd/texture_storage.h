@@ -101,6 +101,7 @@ public:
 
 private:
 	friend class LightStorage;
+	friend class VisbufMaterialTable;
 	friend class MaterialStorage;
 
 	static TextureStorage *singleton;

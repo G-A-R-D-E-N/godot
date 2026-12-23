@@ -50,16 +50,22 @@ struct VisbufMaterialDescGpu {
 	float specular_weight_range[2];
 	uint32_t spec_tex_index;
 	uint32_t extra_flags;
+	uint32_t feedback_index;
+	float specular_ior_min;
+	float metalness_min;
+	uint32_t pad;
 };
 
-static_assert(sizeof(VisbufMaterialDescGpu) == 96, "VisbufMaterialDescGpu must be 96 bytes for std430.");
+static_assert(sizeof(VisbufMaterialDescGpu) == 112, "VisbufMaterialDescGpu must be 112 bytes for std430.");
 
 class VisbufMaterialTable {
 public:
-	static constexpr uint32_t MAX_BINDLESS_TEXTURES = 8192u;
+	static constexpr uint32_t MAX_BINDLESS_TEXTURES = 16384u;
 	static constexpr uint32_t MAX_MATERIALS = 16384u;
 	static constexpr uint32_t INVALID_TEX_INDEX = 0xFFFFFFFFu;
 	static constexpr uint64_t TEXTURE_RETRY_INTERVAL_USEC = 2000000u;
+	static constexpr uint64_t MATERIAL_SWEEP_USEC = 500000u;
+	static constexpr uint64_t STREAMED_SWEEP_USEC = 20000u;
 
 	static constexpr uint32_t MAT_FLAG_HAS_ALBEDO_TEX = 1u << 0;
 	static constexpr uint32_t MAT_FLAG_HAS_NORMAL_TEX = 1u << 1;
@@ -69,8 +75,9 @@ public:
 	static constexpr uint32_t MAT_EXTRA_HAS_SPEC_TEX = 1u << 0;
 	static constexpr uint32_t MAT_EXTRA_SPEC_PACKING_2 = 1u << 1;
 	static constexpr uint32_t MAT_EXTRA_USE_SPEC_WEIGHT_RANGE = 1u << 2;
-	static constexpr uint32_t MAT_EXTRA_COMPAT_F0 = 1u << 3;
 	static constexpr uint32_t MAT_EXTRA_ISOTROPIC_ALPHA = 1u << 4;
+	static constexpr uint32_t MAT_EXTRA_NO_SKY_MIRROR = 1u << 5;
+	static constexpr uint32_t MAT_EXTRA_SPECULAR_ADDS = 1u << 6;
 	static constexpr uint32_t MAT_EXTRA_NORMAL_SCALE_SHIFT = 16u;
 
 	enum RejectReason {
@@ -78,12 +85,30 @@ public:
 		REJECT_TEXTURE_NOT_READY,
 		REJECT_OPACITY_RANGE,
 		REJECT_BASE_WEIGHT_TEXTURE,
+		REJECT_NEXT_PASS,
+		REJECT_TABLE_FULL,
 		REJECT_MAX,
+	};
+
+	enum SurfaceState {
+		STATE_TAKEN,
+		STATE_TREE_NOT_READY,
+		STATE_PATH_OFF,
+		STATE_MESH_REFUSED,
+		STATE_SHADER_REFUSED,
+		STATE_MATERIAL_REFUSED,
 	};
 
 private:
 	LocalVector<VisbufMaterialDescGpu> materials;
 	LocalVector<uint32_t> material_versions;
+	LocalVector<RID> material_rids;
+	LocalVector<RID> material_feedback;
+	LocalVector<uint32_t> free_material_ids;
+	uint32_t streamed_materials = 0;
+	uint64_t material_sweep_usec = 0;
+	uint32_t material_sweep_at = 0;
+	RID feedback_buffer;
 	HashMap<RID, uint32_t> material_to_id;
 	HashMap<RID, uint32_t> rejected_materials;
 	LocalVector<RID> texture_retry_materials;
@@ -100,48 +125,64 @@ private:
 
 	LocalVector<RID> texture_rids;
 	LocalVector<TextureSource> texture_sources;
-	LocalVector<uint8_t> texture_resolve_uploaded;
-	LocalVector<uint8_t> texture_hw_alpha;
 	LocalVector<uint32_t> free_texture_slots;
+	LocalVector<uint32_t> changed_texture_slots;
+	LocalVector<uint32_t> doubled_texture_slots;
 	HashMap<RID, uint32_t> texture_to_slot;
 
 	uint32_t uploaded_materials = 0;
 	uint32_t dirty_material_min = UINT32_MAX;
-	uint32_t resolve_uploaded_textures = 0;
-	uint32_t hw_uploaded_textures = 0;
-	uint64_t last_bindless_rebuild_usec = 0;
-	bool bindless_slot_reused = false;
-	bool bindless_dirty = true;
-	bool hw_bindless_dirty = true;
+	uint32_t dirty_material_max = 0;
+	struct TextureListCopy {
+		RID set;
+		uint64_t last_frame = 0;
+		LocalVector<uint32_t> pending;
+	};
+	struct TextureList {
+		LocalVector<TextureListCopy> copies;
+		uint32_t current = 0;
+		RID shader;
+		RID get_set() const { return copies.is_empty() ? RID() : copies[current].set; }
+	};
+	TextureList resolve_list;
+	TextureList hw_list;
 
 	RID material_buffer;
 	RID linear_sampler;
-	RID bindless_uniform_set;
-	RID bindless_shader;
-	RID hw_bindless_uniform_set;
-	RID hw_bindless_shader;
-
+	float sampler_bias = 0.0f;
+	uint32_t sampler_anisotropy = 4;
+	uint64_t sampler_change_frame = 0;
+	static RID _get_rd_texture(RID p_texture, bool p_srgb);
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
 	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, bool p_uses_vertex, bool p_alpha_clip, RejectReason &r_reason);
 	void _reject_material(RID p_material_rid, uint32_t p_version, RejectReason p_reason);
-	void _mark_hw_bindless_if_needed(const VisbufMaterialDescGpu &p_desc, bool p_alpha_clip);
-	bool _reclaim_dead_textures();
+	void _mark_material_dirty(uint32_t p_id);
+	void _set_material_feedback(uint32_t p_id);
+	void _sweep_materials();
+	void _collect_lost_textures();
+	bool _write_texture_slots(TextureListCopy &r_copy, bool p_all);
+	bool _create_texture_list_copy(TextureList &r_list);
+	bool _prepare_texture_list(TextureList &r_list, RID p_shader);
+	static void _free_texture_list(TextureList &r_list);
 
 public:
 	~VisbufMaterialTable();
 
 	void begin_frame();
-	bool needs_flush() const;
+	void set_texture_filter(float p_mipmap_bias, uint32_t p_anisotropy_level);
+	uint32_t get_texture_count() const { return texture_rids.size() - free_texture_slots.size(); }
 	uint32_t get_or_register_material(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false);
+	uint32_t get_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip);
 	bool flush_and_prepare(RID p_resolve_shader, RID p_hw_shader = RID());
 	void cleanup();
 
 	RID get_material_buffer() const { return material_buffer; }
-	RID get_bindless_uniform_set() const { return bindless_uniform_set; }
-	RID get_hw_bindless_uniform_set() const { return hw_bindless_uniform_set.is_valid() ? hw_bindless_uniform_set : bindless_uniform_set; }
+	RID get_feedback_buffer() const { return feedback_buffer; }
+	RID get_bindless_uniform_set() const { return resolve_list.get_set(); }
+	RID get_hw_bindless_uniform_set() const { return hw_list.get_set(); }
 	uint32_t get_material_count() const { return materials.size(); }
+	uint32_t get_free_material_count() const { return free_material_ids.size(); }
 	uint32_t get_reject_count(RejectReason p_reason) const { return reject_counts[p_reason]; }
-	bool is_material_bindless_ready(uint32_t p_mat_id, bool p_alpha_clip) const;
 	bool material_has_depth_offset(uint32_t p_mat_id) const { return p_mat_id < materials.size() && (materials[p_mat_id].flags >> 24u) != 0u; }
 	uint64_t get_current_epoch() const { return last_material_epoch; }
 };

@@ -1266,8 +1266,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		}
 		static constexpr uint32_t VB_SKIP = GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA | GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS | GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_BACK_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
 		const bool vb_inst_ok = visbuf_live && !debug_overdraw && !uses_lightmap && !(p_using_motion_pass && uses_motion) && (fade_alpha >= FADE_ALPHA_PASS_THRESHOLD || (inst->dithered_fade_cache && !dots_move));
-		uint32_t vb_inst_idx = UINT32_MAX;
-		uint32_t vb_inst_key = UINT32_MAX;
 
 		while (surf) {
 			surf->sort.uses_forward_gi = 0;
@@ -1275,7 +1273,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			surf->uses_lightmap_specular = false;
 
 			if (vb_inst_ok && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && (surf->flags & (VB_SKIP | (p_using_motion_pass ? GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR : 0u))) == 0) {
-				if (_try_submit_visbuf_surface(inst, surf, fade_alpha, mesh_storage, visbuf_epoch, vb_inst_idx, vb_inst_key)) {
+				if (_try_submit_visbuf_surface(inst, surf, fade_alpha, mesh_storage, visbuf_epoch)) {
 					surf->sort.lod_index = 0;
 					surf->sort.depth_layer = depth_layer;
 					surf->color_pass_inclusion_mask = 0;
@@ -3008,19 +3006,30 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	if (depth_pre_pass) {
 		bool needs_pre_resolve = _needs_post_prepass_render(p_render_data, using_sdfgi || using_voxelgi || using_ddgi);
 		grfc_t_vbd0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
-		visbuf_active = _prepare_depth_prepass_visbuf(p_render_data, rb, depth_framebuffer, depth_pass_clear, needs_pre_resolve, using_sdfgi || using_voxelgi || using_ddgi, visbuf_active);
+		const bool nodes_first = visbuf_active && !needs_pre_resolve && RendererRD::VisbufPass::draws_after_nodes();
+		if (!nodes_first) {
+			visbuf_active = _prepare_depth_prepass_visbuf(p_render_data, rb, depth_framebuffer, depth_pass_clear, needs_pre_resolve, using_sdfgi || using_voxelgi || using_ddgi, visbuf_active);
+		}
 		grfc_t_vbd1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 		RD::get_singleton()->draw_command_begin_label("Render Depth Pre-Pass");
 
-		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data);
-
 		bool finish_depth = using_ssao || using_ssil || using_sdfgi || using_voxelgi || using_ddgi || using_direct_lights || using_unified_hiz || ce_pre_opaque_resolved_depth || ce_post_opaque_resolved_depth;
-		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
-		if (prepare_lists) {
-			render_list_params.prepared = &prepared_lists[PREPARED_PASS_DEPTH];
+		auto draw_nodes = [&](BitField<RD::DrawFlags> p_flags) {
+			RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data);
+			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
+			if (prepare_lists) {
+				render_list_params.prepared = &prepared_lists[PREPARED_PASS_DEPTH];
+			}
+			_render_list_with_draw_list(&render_list_params, depth_framebuffer, p_flags, depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
+		};
+		draw_nodes((needs_pre_resolve || (visbuf_active && !nodes_first)) ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL);
+		if (nodes_first) {
+			visbuf_active = _prepare_depth_prepass_visbuf(p_render_data, rb, depth_framebuffer, depth_pass_clear, false, false, true, true);
+			if (!visbuf_active) {
+				draw_nodes(RD::DRAW_CLEAR_ALL);
+			}
 		}
-		_render_list_with_draw_list(&render_list_params, depth_framebuffer, RD::DrawFlags((needs_pre_resolve || visbuf_active) ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL), depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
 
 		RD::get_singleton()->draw_command_end_label();
 
@@ -3151,7 +3160,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 			if (visbuf_active) {
 				grfc_t_vbr0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
-				_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_framebuffer, opaque_draw_flags, c, radiance_texture, using_separate_specular);
+				_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_framebuffer, opaque_draw_flags, c, radiance_texture, using_separate_specular, using_motion_pass);
 				RENDER_TIMESTAMP("Render Opaque Pass");
 				grfc_t_vbr1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 			}
@@ -5611,6 +5620,7 @@ void RenderForwardClustered::_geometry_instance_add_surface(GeometryInstanceForw
 
 	ERR_FAIL_NULL(material);
 
+	GeometryInstanceSurfaceDataCache *const caches_before = ginstance->surface_caches;
 	_geometry_instance_add_surface_with_material_chain(ginstance, p_surface, material, m_src, p_mesh);
 
 	if (ginstance->data->material_overlay.is_valid()) {
@@ -5623,6 +5633,11 @@ void RenderForwardClustered::_geometry_instance_add_surface(GeometryInstanceForw
 			}
 
 			_geometry_instance_add_surface_with_material_chain(ginstance, p_surface, material, m_src, p_mesh);
+		}
+	}
+	if (ginstance->surface_caches != caches_before && ginstance->surface_caches->next != caches_before) {
+		for (GeometryInstanceSurfaceDataCache *cache = ginstance->surface_caches; cache != caches_before; cache = cache->next) {
+			cache->drawn_in_passes = true;
 		}
 	}
 }
@@ -6344,6 +6359,7 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::set_transform(con
 		prev_transform = transform;
 	}
 
+	visbuf_placements.moved = true;
 	RenderGeometryInstanceBase::set_transform(p_transform, p_aabb, p_transformed_aabb);
 }
 
@@ -6379,6 +6395,7 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::set_lightmap_capt
 void RenderForwardClustered::geometry_instance_free(RenderGeometryInstance *p_geometry_instance) {
 	GeometryInstanceForwardClustered *ginstance = static_cast<GeometryInstanceForwardClustered *>(p_geometry_instance);
 	ERR_FAIL_NULL(ginstance);
+	RendererRD::VisbufPass::release_placements(ginstance->visbuf_placements);
 	if (ginstance->lightmap_sh != nullptr) {
 		geometry_instance_lightmap_sh.free(ginstance->lightmap_sh);
 	}

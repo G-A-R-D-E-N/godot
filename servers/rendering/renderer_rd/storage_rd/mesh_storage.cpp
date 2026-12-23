@@ -526,9 +526,12 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 
 	s->material = new_surface.material;
 
-	mesh->surfaces = (Mesh::Surface **)memrealloc(mesh->surfaces, sizeof(Mesh::Surface *) * (mesh->surface_count + 1));
-	mesh->surfaces[mesh->surface_count] = s;
-	mesh->surface_count++;
+	{
+		MutexLock lock(mesh_surfaces_mutex);
+		mesh->surfaces = (Mesh::Surface **)memrealloc(mesh->surfaces, sizeof(Mesh::Surface *) * (mesh->surface_count + 1));
+		mesh->surfaces[mesh->surface_count] = s;
+		mesh->surface_count++;
+	}
 
 #ifdef MODULE_GARDENCORE_ENABLED
 	if (!s->buffers_failed) {
@@ -536,7 +539,8 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	}
 #endif
 	if (!s->buffers_failed && mesh->blend_shape_count == 0 && VisbufPass::is_visbuf_hybrid_enabled()) {
-		VisbufGeometryPool::get_singleton()->enqueue_surface_async(p_surface, p_mesh, s->visbuf_meshlet_offset);
+		MutexLock lock(mesh_surfaces_mutex);
+		VisbufGeometryPool::get_singleton()->enqueue_surface_async(p_surface, p_mesh, mesh->surface_count - 1, mesh->path, s->visbuf_meshlet_offset);
 	}
 
 	for (MeshInstance *mi : mesh->instances) {
@@ -979,6 +983,9 @@ void MeshStorage::mesh_set_path(RID p_mesh, const String &p_path) {
 	ERR_FAIL_NULL(mesh);
 
 	mesh->path = p_path;
+	if (VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists()) {
+		pool->name_mesh(p_mesh, p_path);
+	}
 }
 
 String MeshStorage::mesh_get_path(RID p_mesh) const {
@@ -1762,7 +1769,6 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RSE
 	//print_line("allocate, elements: " + itos(p_instances) + " 2D: " + itos(p_transform_format == RSE::MULTIMESH_TRANSFORM_2D) + " colors " + itos(multimesh->uses_colors) + " data " + itos(multimesh->uses_custom_data) + " stride " + itos(multimesh->stride_cache) + " total size " + itos(multimesh->stride_cache * multimesh->instances));
 	multimesh->data_cache = Vector<float>();
 	multimesh->visbuf_buffer_copy.clear();
-	multimesh->visbuf_baked_descs.clear();
 	multimesh->visbuf_xform_version++;
 	multimesh->aabb = AABB();
 	multimesh->aabb_dirty = false;

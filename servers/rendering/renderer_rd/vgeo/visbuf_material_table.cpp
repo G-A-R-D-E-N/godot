@@ -35,6 +35,12 @@
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_device.h"
 
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+#include "modules/texture_streaming/texture_streaming.h"
+#endif
+
 using namespace RendererRD;
 
 namespace {
@@ -75,12 +81,8 @@ VisbufMaterialTable::~VisbufMaterialTable() {
 void VisbufMaterialTable::cleanup() {
 	RD *rd = RD::get_singleton();
 	if (rd) {
-		if (bindless_uniform_set.is_valid() && rd->uniform_set_is_valid(bindless_uniform_set)) {
-			rd->free_rid(bindless_uniform_set);
-		}
-		if (hw_bindless_uniform_set.is_valid() && rd->uniform_set_is_valid(hw_bindless_uniform_set)) {
-			rd->free_rid(hw_bindless_uniform_set);
-		}
+		_free_texture_list(resolve_list);
+		_free_texture_list(hw_list);
 		if (linear_sampler.is_valid()) {
 			rd->free_rid(linear_sampler);
 		}
@@ -88,14 +90,17 @@ void VisbufMaterialTable::cleanup() {
 			rd->free_rid(material_buffer);
 		}
 	}
-	bindless_uniform_set = RID();
-	bindless_shader = RID();
-	hw_bindless_uniform_set = RID();
-	hw_bindless_shader = RID();
+	resolve_list = TextureList();
+	hw_list = TextureList();
 	linear_sampler = RID();
 	material_buffer = RID();
 	materials.clear();
 	material_versions.clear();
+	material_rids.clear();
+	material_feedback.clear();
+	free_material_ids.clear();
+	streamed_materials = 0;
+	feedback_buffer = RID();
 	material_to_id.clear();
 	rejected_materials.clear();
 	texture_retry_materials.clear();
@@ -104,18 +109,21 @@ void VisbufMaterialTable::cleanup() {
 	material_epoch_changed = true;
 	texture_rids.clear();
 	texture_sources.clear();
-	texture_resolve_uploaded.clear();
-	texture_hw_alpha.clear();
 	free_texture_slots.clear();
+	changed_texture_slots.clear();
+	doubled_texture_slots.clear();
 	texture_to_slot.clear();
 	uploaded_materials = 0;
 	dirty_material_min = UINT32_MAX;
-	resolve_uploaded_textures = 0;
-	hw_uploaded_textures = 0;
-	last_bindless_rebuild_usec = 0;
-	bindless_slot_reused = false;
-	bindless_dirty = true;
-	hw_bindless_dirty = true;
+	dirty_material_max = 0;
+}
+
+RID VisbufMaterialTable::_get_rd_texture(RID p_texture, bool p_srgb) {
+	const TextureStorage::Texture *texture = TextureStorage::get_singleton()->get_texture(p_texture);
+	if (texture == nullptr) {
+		return RID();
+	}
+	return p_srgb && texture->rd_texture_srgb.is_valid() ? texture->rd_texture_srgb : texture->rd_texture;
 }
 
 uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
@@ -126,7 +134,7 @@ uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
 	if (!ts) {
 		return INVALID_TEX_INDEX;
 	}
-	const RID rd_tex = ts->texture_get_rd_texture(p_tex_rid, p_srgb);
+	const RID rd_tex = _get_rd_texture(p_tex_rid, p_srgb);
 	RD *rd = RD::get_singleton();
 	if (rd_tex.is_null() || !rd || !rd->texture_is_valid(rd_tex)) {
 		return INVALID_TEX_INDEX;
@@ -134,29 +142,25 @@ uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
 	if (const uint32_t *existing = texture_to_slot.getptr(rd_tex)) {
 		return *existing;
 	}
+	const RD::TextureFormat format = rd->texture_get_format(rd_tex);
+	if (format.texture_type != RD::TEXTURE_TYPE_2D || !(format.usage_bits & RD::TEXTURE_USAGE_SAMPLING_BIT)) {
+		return INVALID_TEX_INDEX;
+	}
 	uint32_t slot = INVALID_TEX_INDEX;
-	if (texture_rids.size() < MAX_BINDLESS_TEXTURES) {
-		slot = texture_rids.size();
-		texture_rids.push_back(rd_tex);
-		texture_sources.push_back({ p_tex_rid, p_srgb });
-		texture_resolve_uploaded.push_back(0);
-		texture_hw_alpha.push_back(0);
-	} else if (!free_texture_slots.is_empty()) {
+	if (!free_texture_slots.is_empty()) {
 		slot = free_texture_slots[free_texture_slots.size() - 1];
 		free_texture_slots.resize(free_texture_slots.size() - 1);
 		texture_rids[slot] = rd_tex;
 		texture_sources[slot] = { p_tex_rid, p_srgb };
-		texture_resolve_uploaded[slot] = 0;
-		texture_hw_alpha[slot] = 0;
-		bindless_slot_reused = true;
+	} else if (texture_rids.size() < MAX_BINDLESS_TEXTURES) {
+		slot = texture_rids.size();
+		texture_rids.push_back(rd_tex);
+		texture_sources.push_back({ p_tex_rid, p_srgb });
 	} else {
 		return INVALID_TEX_INDEX;
 	}
 	texture_to_slot.insert(rd_tex, slot);
-	bindless_dirty = true;
-	if (slot < hw_uploaded_textures) {
-		hw_bindless_dirty = true;
-	}
+	changed_texture_slots.push_back(slot);
 	return slot;
 }
 
@@ -205,7 +209,7 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		sdesc.base_color_factor[2] = lin.b;
 		sdesc.base_color_factor[3] = 1.0f;
 		sdesc.metallic_roughness_emissive[0] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("metallic")), 0.0f), 0.0f, 1.0f);
-		sdesc.metallic_roughness_emissive[1] = CLAMP(_read_float(std_rough_v, 0.5f), 0.04f, 1.0f);
+		sdesc.metallic_roughness_emissive[1] = CLAMP(_read_float(std_rough_v, 0.5f), 0.0f, 1.0f);
 		sdesc.metallic_roughness_emissive[2] = 1.0f;
 		sdesc.metallic_roughness_emissive[3] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular")), 0.5f) * 2.0f, 0.0f, 1.0f);
 		sdesc.uv_scale_offset[0] = 1.0f;
@@ -232,6 +236,7 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		sdesc.specular_color_ior[1] = 1.0f;
 		sdesc.specular_color_ior[2] = 1.0f;
 		sdesc.specular_color_ior[3] = 1.5f;
+		sdesc.specular_ior_min = 1.5f;
 		sdesc.specular_weight_range[0] = 0.0f;
 		sdesc.specular_weight_range[1] = 1.0f;
 		sdesc.spec_tex_index = INVALID_TEX_INDEX;
@@ -276,6 +281,7 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	if (_read_float(ms->material_get_declared_param(p_material_rid, SNAME("emission_luminance")), 0.0f) > 0.001f ||
 			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("transmission_weight")), 0.0f) > 0.001f ||
 			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("subsurface_weight")), 0.0f) > 0.001f ||
+			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("coat_weight")), 0.0f) > 0.001f ||
 			depth_off > 0.0255f ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_emission_mask_texture")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_alpha")).booleanize() ||
@@ -341,13 +347,17 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	}
 
 	desc.metallic_roughness_emissive[0] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("base_metalness")), 0.0f), 0.0f, 1.0f);
-	desc.metallic_roughness_emissive[1] = CLAMP(_read_float(rough_v, 0.3f), 0.04f, 1.0f);
+	desc.metallic_roughness_emissive[1] = CLAMP(_read_float(rough_v, 0.3f), 0.0f, 1.0f);
 	desc.metallic_roughness_emissive[2] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("ambient_occlusion_strength")), 1.0f), 0.0f, 1.0f);
-	desc.metallic_roughness_emissive[3] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular_weight")), 1.0f), 0.0f, 2.0f);
+	desc.metallic_roughness_emissive[3] = MAX(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular_weight")), 1.0f), 0.0f);
 	const float spec_ior = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular_ior")), 1.5f), 0.0f, 3.0f);
 	desc.specular_color_ior[3] = spec_ior;
-	if (spec_ior <= 0.001f) {
-		desc.extra_flags |= MAT_EXTRA_COMPAT_F0;
+	desc.specular_ior_min = spec_ior;
+	if (!ms->material_get_declared_param(p_material_rid, SNAME("indirect_specular_enabled")).booleanize()) {
+		desc.extra_flags |= MAT_EXTRA_NO_SKY_MIRROR;
+	}
+	if (ms->material_get_declared_param(p_material_rid, SNAME("specular_adds_to_diffuse")).booleanize()) {
+		desc.extra_flags |= MAT_EXTRA_SPECULAR_ADDS;
 	}
 	const bool has_spec_tex = ms->material_get_declared_param(p_material_rid, SNAME("use_specular_color_ior_texture")).booleanize();
 	if (has_spec_tex) {
@@ -362,11 +372,9 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		}
 		const Variant ior_range_v = ms->material_get_declared_param(p_material_rid, SNAME("specular_ior_texture_range"));
 		if (ior_range_v.get_type() == Variant::VECTOR2) {
-			const Vector2 ir = ior_range_v;
-			if (ir.x <= 0.001f && ir.y <= 0.001f) {
-				desc.specular_color_ior[3] = 0.0f;
-				desc.extra_flags |= MAT_EXTRA_COMPAT_F0;
-			}
+			const Vector2 ior_range = ior_range_v;
+			desc.specular_ior_min = float(ior_range.x);
+			desc.specular_color_ior[3] = float(ior_range.y);
 		}
 	}
 	Color spec_col(1.0f, 1.0f, 1.0f, 1.0f);
@@ -383,27 +391,28 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		const Variant sw_range_v = ms->material_get_declared_param(p_material_rid, SNAME("specular_weight_texture_range"));
 		if (sw_range_v.get_type() == Variant::VECTOR2) {
 			const Vector2 swr = sw_range_v;
-			desc.specular_weight_range[0] = CLAMP(float(swr.x), 0.0f, 2.0f);
-			desc.specular_weight_range[1] = CLAMP(float(swr.y), 0.0f, 2.0f);
+			desc.specular_weight_range[0] = MAX(float(swr.x), 0.0f);
+			desc.specular_weight_range[1] = MAX(float(swr.y), 0.0f);
 			desc.extra_flags |= MAT_EXTRA_USE_SPEC_WEIGHT_RANGE;
 		}
 	}
 	desc.base_color_factor[3] = 0.0f;
-	if (use_tex_ranges) {
+	if (use_tex_ranges && ms->material_get_declared_param(p_material_rid, SNAME("use_roughness_metalness_occlusion_specular_weight_texture")).booleanize()) {
 		desc.flags |= (1u << 6);
 		const Variant r_range_v = ms->material_get_declared_param(p_material_rid, SNAME("specular_roughness_texture_range"));
 		if (r_range_v.get_type() == Variant::VECTOR2) {
 			const Vector2 rr = r_range_v;
-			desc.base_color_factor[3] = CLAMP(float(rr.x), 0.04f, 1.0f);
-			desc.metallic_roughness_emissive[1] = CLAMP(float(rr.y), 0.04f, 1.0f);
+			desc.base_color_factor[3] = CLAMP(float(rr.x), 0.0f, 1.0f);
+			desc.metallic_roughness_emissive[1] = CLAMP(float(rr.y), 0.0f, 1.0f);
 		} else {
-			desc.base_color_factor[3] = 0.04f;
+			desc.base_color_factor[3] = 0.0f;
 			desc.metallic_roughness_emissive[1] = 1.0f;
 		}
 		const Variant m_range_v = ms->material_get_declared_param(p_material_rid, SNAME("base_metalness_texture_range"));
 		if (m_range_v.get_type() == Variant::VECTOR2) {
 			const Vector2 mr = m_range_v;
 			desc.metallic_roughness_emissive[0] = CLAMP(float(mr.y), 0.0f, 1.0f);
+			desc.metalness_min = CLAMP(float(mr.x), 0.0f, 1.0f);
 		} else {
 			desc.metallic_roughness_emissive[0] = 1.0f;
 		}
@@ -494,18 +503,34 @@ void VisbufMaterialTable::_reject_material(RID p_material_rid, uint32_t p_versio
 	rejected_materials.insert(p_material_rid, p_version);
 	if (p_reason == REJECT_TEXTURE_NOT_READY) {
 		texture_retry_materials.push_back(p_material_rid);
+		if (free_texture_slots.is_empty() && texture_rids.size() >= MAX_BINDLESS_TEXTURES) {
+			p_reason = REJECT_TABLE_FULL;
+		}
 	}
 	reject_counts[p_reason]++;
 	static const bool log = !OS::get_singleton()->get_environment("OPENCW_VISBUF_REJECTS").is_empty();
 	if (unlikely(log)) {
-		static const char *names[REJECT_MAX] = { "unsupported", "texture not ready", "opacity range", "base weight texture" };
+		static const char *names[REJECT_MAX] = { "unsupported", "texture not ready", "opacity range", "base weight texture", "next pass", "table full" };
 		const RID tex = _read_rid(MaterialStorage::get_singleton()->material_get_declared_param(p_material_rid, SNAME("base_color_opacity_texture")));
 		print_line(vformat("[GARDEN_VISBUF_REJECT] %s | %s", names[p_reason], tex.is_valid() ? TextureStorage::get_singleton()->texture_get_path(tex) : String("no colour texture")));
 	}
 }
 
-bool VisbufMaterialTable::needs_flush() const {
-	return bindless_dirty || hw_bindless_dirty || bindless_slot_reused || (bindless_uniform_set.is_valid() && !RD::get_singleton()->uniform_set_is_valid(bindless_uniform_set));
+void VisbufMaterialTable::set_texture_filter(float p_mipmap_bias, uint32_t p_anisotropy_level) {
+	RD *rd = RD::get_singleton();
+	if (sampler_bias == p_mipmap_bias && sampler_anisotropy == p_anisotropy_level) {
+		return;
+	}
+	if (linear_sampler.is_valid()) {
+		if (rd->get_frames_drawn() < sampler_change_frame + 60u) {
+			return;
+		}
+		rd->free_rid(linear_sampler);
+		linear_sampler = RID();
+	}
+	sampler_change_frame = rd->get_frames_drawn();
+	sampler_bias = p_mipmap_bias;
+	sampler_anisotropy = p_anisotropy_level;
 }
 
 void VisbufMaterialTable::begin_frame() {
@@ -520,59 +545,78 @@ void VisbufMaterialTable::begin_frame() {
 			reclaim_epoch++;
 		}
 	}
-	RD *rd = RD::get_singleton();
-	if (rd && bindless_uniform_set.is_valid() && !rd->uniform_set_is_valid(bindless_uniform_set)) {
-		bindless_uniform_set = RID();
-		if (_reclaim_dead_textures()) {
-			bindless_dirty = true;
-			hw_bindless_dirty = true;
-		}
-	}
+	_collect_lost_textures();
+	_sweep_materials();
 	const uint64_t cur_epoch = 1u + reclaim_epoch;
 	material_epoch_changed = (cur_epoch != last_material_epoch);
 	last_material_epoch = cur_epoch;
 }
 
-bool VisbufMaterialTable::is_material_bindless_ready(uint32_t p_mat_id, bool p_alpha_clip) const {
-	if (!bindless_dirty && !hw_bindless_dirty && !bindless_slot_reused) {
-		return true;
-	}
-	if (p_mat_id >= materials.size()) {
-		return false;
-	}
-	if (bindless_uniform_set.is_null()) {
-		return true;
-	}
-	if (bindless_slot_reused) {
-		return false;
-	}
-	const VisbufMaterialDescGpu &m = materials[p_mat_id];
-	if ((m.flags & MAT_FLAG_HAS_ALBEDO_TEX) != 0u && (m.albedo_tex_index >= texture_resolve_uploaded.size() || texture_resolve_uploaded[m.albedo_tex_index] != 1)) {
-		return false;
-	}
-	if ((m.flags & MAT_FLAG_HAS_NORMAL_TEX) != 0u && (m.normal_tex_index >= texture_resolve_uploaded.size() || texture_resolve_uploaded[m.normal_tex_index] != 1)) {
-		return false;
-	}
-	if ((m.flags & MAT_FLAG_HAS_ORM_TEX) != 0u && (m.orm_tex_index >= texture_resolve_uploaded.size() || texture_resolve_uploaded[m.orm_tex_index] != 1)) {
-		return false;
-	}
-	if ((m.extra_flags & MAT_EXTRA_HAS_SPEC_TEX) != 0u && (m.spec_tex_index >= texture_resolve_uploaded.size() || texture_resolve_uploaded[m.spec_tex_index] != 1)) {
-		return false;
-	}
-	if (p_alpha_clip && (m.flags & MAT_FLAG_HAS_ALBEDO_TEX) != 0u && (m.albedo_tex_index >= texture_hw_alpha.size() || texture_hw_alpha[m.albedo_tex_index] != 2)) {
-		return false;
-	}
-	return true;
+void VisbufMaterialTable::_mark_material_dirty(uint32_t p_id) {
+	dirty_material_min = MIN(dirty_material_min, p_id);
+	dirty_material_max = MAX(dirty_material_max, p_id + 1u);
 }
 
-void VisbufMaterialTable::_mark_hw_bindless_if_needed(const VisbufMaterialDescGpu &p_desc, bool p_alpha_clip) {
-	if (p_alpha_clip && (p_desc.flags & MAT_FLAG_HAS_ALBEDO_TEX) != 0u && p_desc.albedo_tex_index < texture_hw_alpha.size()) {
-		if (texture_hw_alpha[p_desc.albedo_tex_index] == 0) {
-			texture_hw_alpha[p_desc.albedo_tex_index] = 1;
-			hw_bindless_dirty = true;
-		} else if (texture_hw_alpha[p_desc.albedo_tex_index] == 1) {
-			hw_bindless_dirty = true;
+void VisbufMaterialTable::_set_material_feedback(uint32_t p_id) {
+	materials[p_id].feedback_index = UINT32_MAX;
+	RID feedback;
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	const MaterialStorage::MaterialData *data = MaterialStorage::get_singleton()->material_get_data(material_rids[p_id], MaterialStorage::SHADER_TYPE_3D);
+	if (data != nullptr && data->material_feedback_rid.is_valid()) {
+		feedback = data->material_feedback_rid;
+		materials[p_id].feedback_index = TextureStreaming::get_singleton()->feedback_buffer_material_index(feedback);
+	}
+#endif
+	streamed_materials += uint32_t(feedback.is_valid()) - uint32_t(material_feedback[p_id].is_valid());
+	material_feedback[p_id] = feedback;
+}
+
+void VisbufMaterialTable::_sweep_materials() {
+	RID current_buffer;
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	if (streamed_materials > 0) {
+		current_buffer = TextureStreaming::get_singleton()->feedback_buffer_get_uniform_rid();
+	}
+#endif
+	feedback_buffer = current_buffer;
+	const uint32_t count = materials.size();
+	if (count == 0u) {
+		return;
+	}
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	const uint64_t round_usec = feedback_buffer.is_valid() ? STREAMED_SWEEP_USEC : MATERIAL_SWEEP_USEC;
+	const uint64_t passed_usec = MIN(now - material_sweep_usec, round_usec);
+	const uint32_t rows = MIN(uint32_t(uint64_t(count) * passed_usec / round_usec) + 1u, count);
+	material_sweep_usec = now;
+	const MaterialStorage *ms = MaterialStorage::get_singleton();
+	for (uint32_t i = 0; i < rows; i++) {
+		const uint32_t id = material_sweep_at < count ? material_sweep_at : 0u;
+		material_sweep_at = id + 1u;
+		if (material_rids[id].is_null()) {
+			continue;
 		}
+		if (ms->material_get_visbuf_version(material_rids[id]) == 0u) {
+			material_to_id.erase(material_rids[id]);
+			rejected_materials.erase(material_rids[id]);
+			streamed_materials -= uint32_t(material_feedback[id].is_valid());
+			material_rids[id] = RID();
+			material_feedback[id] = RID();
+			material_versions[id] = 0;
+			materials[id].albedo_tex_index = INVALID_TEX_INDEX;
+			materials[id].normal_tex_index = INVALID_TEX_INDEX;
+			materials[id].orm_tex_index = INVALID_TEX_INDEX;
+			materials[id].spec_tex_index = INVALID_TEX_INDEX;
+			materials[id].feedback_index = UINT32_MAX;
+			free_material_ids.push_back(id);
+			continue;
+		}
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+		const uint32_t last_index = materials[id].feedback_index;
+		_set_material_feedback(id);
+		if (materials[id].feedback_index != last_index) {
+			_mark_material_dirty(id);
+		}
+#endif
 	}
 }
 
@@ -591,7 +635,6 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 	if (const uint32_t *existing = material_to_id.getptr(p_material_rid)) {
 		const uint32_t id = *existing;
 		if (material_versions[id] == cur_ver) {
-			_mark_hw_bindless_if_needed(materials[id], p_alpha_clip);
 			return id;
 		}
 		if (const uint32_t *rej_ver = rejected_materials.getptr(p_material_rid)) {
@@ -608,8 +651,8 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 		rejected_materials.erase(p_material_rid);
 		materials[id] = desc;
 		material_versions[id] = cur_ver;
-		dirty_material_min = MIN(dirty_material_min, id);
-		_mark_hw_bindless_if_needed(desc, p_alpha_clip);
+		_set_material_feedback(id);
+		_mark_material_dirty(id);
 		return id;
 	}
 	if (const uint32_t *rej_ver = rejected_materials.getptr(p_material_rid)) {
@@ -617,7 +660,8 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 			return UINT32_MAX;
 		}
 	}
-	if (materials.size() >= MAX_MATERIALS) {
+	if (free_material_ids.is_empty() && materials.size() >= MAX_MATERIALS) {
+		reject_counts[REJECT_TABLE_FULL]++;
 		return UINT32_MAX;
 	}
 	VisbufMaterialDescGpu desc = {};
@@ -627,20 +671,38 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 		return UINT32_MAX;
 	}
 	rejected_materials.erase(p_material_rid);
-	const uint32_t id = materials.size();
-	materials.push_back(desc);
-	material_versions.push_back(cur_ver);
+	uint32_t id = materials.size();
+	if (free_material_ids.is_empty()) {
+		materials.push_back(desc);
+		material_versions.push_back(cur_ver);
+		material_rids.push_back(p_material_rid);
+		material_feedback.push_back(RID());
+	} else {
+		id = free_material_ids[free_material_ids.size() - 1];
+		free_material_ids.resize(free_material_ids.size() - 1);
+		materials[id] = desc;
+		material_versions[id] = cur_ver;
+		material_rids[id] = p_material_rid;
+		material_feedback[id] = RID();
+	}
+	_set_material_feedback(id);
+	_mark_material_dirty(id);
 	material_to_id.insert(p_material_rid, id);
-	_mark_hw_bindless_if_needed(desc, p_alpha_clip);
 	return id;
 }
 
-static void _rebuild_bindless_set(RD *p_rd, RID &r_set, RID &r_shader, const Vector<RD::Uniform> &p_uniforms, RID p_target_shader) {
-	if (r_set.is_valid() && p_rd->uniform_set_is_valid(r_set)) {
-		p_rd->free_rid(r_set);
+uint32_t VisbufMaterialTable::get_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip) {
+	if (get_or_register_material(p_material_rid, p_uses_vertex, p_alpha_clip) != UINT32_MAX) {
+		return STATE_TAKEN;
 	}
-	r_set = p_rd->uniform_set_create(p_uniforms, p_target_shader, 1);
-	r_shader = p_target_shader;
+	VisbufMaterialDescGpu desc = {};
+	RejectReason reason = REJECT_UNSUPPORTED;
+	if (_extract_material_desc(p_material_rid, desc, p_uses_vertex, p_alpha_clip, reason)) {
+		reason = REJECT_TABLE_FULL;
+	} else if (reason == REJECT_TEXTURE_NOT_READY && free_texture_slots.is_empty() && texture_rids.size() >= MAX_BINDLESS_TEXTURES) {
+		reason = REJECT_TABLE_FULL;
+	}
+	return STATE_MATERIAL_REFUSED + reason;
 }
 
 static bool _clear_dead_tex_ref(uint32_t &r_index, uint32_t &r_flags, uint32_t p_flag_bit, const bool *p_dead, uint32_t p_live_count) {
@@ -652,53 +714,193 @@ static bool _clear_dead_tex_ref(uint32_t &r_index, uint32_t &r_flags, uint32_t p
 	return false;
 }
 
-bool VisbufMaterialTable::_reclaim_dead_textures() {
+void VisbufMaterialTable::_collect_lost_textures() {
 	RD *rd = RD::get_singleton();
 	TextureStorage *ts = TextureStorage::get_singleton();
 	if (!rd || !ts) {
-		return false;
+		return;
 	}
-	const uint32_t live_count = MIN(texture_rids.size(), MAX_BINDLESS_TEXTURES);
-	bool dead[MAX_BINDLESS_TEXTURES] = {};
+	thread_local LocalVector<RID> lost;
+	lost.clear();
+	const bool can_update = rd->uniform_sets_can_update_textures();
+	bool lists_whole = true;
+	for (TextureList *list : { &resolve_list, &hw_list }) {
+		for (const TextureListCopy &copy : list->copies) {
+			if (rd->uniform_set_has_lost_textures(copy.set)) {
+				rd->uniform_set_take_lost_textures(copy.set, lost);
+			}
+			lists_whole = lists_whole && (can_update || rd->uniform_set_is_valid(copy.set));
+		}
+	}
+	if (can_update && !resolve_list.copies.is_empty()) {
+		for (const uint32_t slot : changed_texture_slots) {
+			if (texture_rids[slot].is_valid() && !rd->texture_is_valid(texture_rids[slot])) {
+				lost.push_back(texture_rids[slot]);
+			}
+		}
+	} else if (can_update || !lists_whole || !changed_texture_slots.is_empty()) {
+		for (const RID &texture : texture_rids) {
+			if (texture.is_valid() && !rd->texture_is_valid(texture)) {
+				lost.push_back(texture);
+			}
+		}
+	}
+	if (lost.is_empty()) {
+		return;
+	}
+	static bool dead[MAX_BINDLESS_TEXTURES];
+	memset(dead, 0, sizeof(dead));
 	bool any_dead = false;
-	for (uint32_t i = 0; i < live_count; i++) {
-		if (texture_rids[i].is_valid() && !rd->texture_is_valid(texture_rids[i])) {
-			texture_to_slot.erase(texture_rids[i]);
-			const RID replacement = ts->owns_texture(texture_sources[i].texture) ? ts->texture_get_rd_texture(texture_sources[i].texture, texture_sources[i].srgb) : RID();
-			if (replacement.is_valid() && rd->texture_is_valid(replacement)) {
-				texture_rids[i] = replacement;
-				if (!texture_to_slot.has(replacement)) {
-					texture_to_slot.insert(replacement, i);
-				}
+	const auto refresh_slot = [&](uint32_t p_slot) {
+		const TextureSource &source = texture_sources[p_slot];
+		const RID replacement = _get_rd_texture(source.texture, source.srgb);
+		if (replacement == texture_rids[p_slot]) {
+			return;
+		}
+		changed_texture_slots.push_back(p_slot);
+		if (replacement.is_valid() && rd->texture_is_valid(replacement)) {
+			texture_rids[p_slot] = replacement;
+			if (texture_to_slot.has(replacement)) {
+				doubled_texture_slots.push_back(p_slot);
+			} else {
+				texture_to_slot.insert(replacement, p_slot);
+			}
+			return;
+		}
+		texture_rids[p_slot] = RID();
+		texture_sources[p_slot] = TextureSource();
+		free_texture_slots.push_back(p_slot);
+		dead[p_slot] = true;
+		any_dead = true;
+	};
+	for (const RID &texture : lost) {
+		HashMap<RID, uint32_t>::Iterator E = texture_to_slot.find(texture);
+		if (E) {
+			const uint32_t slot = E->value;
+			texture_to_slot.remove(E);
+			refresh_slot(slot);
+		}
+		for (uint32_t i = 0; i < doubled_texture_slots.size();) {
+			const uint32_t slot = doubled_texture_slots[i];
+			if (texture_rids[slot] != texture) {
+				i++;
 				continue;
 			}
-			texture_rids[i] = RID();
-			texture_resolve_uploaded[i] = 0;
-			texture_hw_alpha[i] = 0;
-			free_texture_slots.push_back(i);
-			dead[i] = true;
-			any_dead = true;
+			doubled_texture_slots.remove_at_unordered(i);
+			refresh_slot(slot);
 		}
 	}
 	if (!any_dead) {
-		return false;
+		return;
 	}
 	bool any_material_changed = false;
 	for (uint32_t mi = 0; mi < materials.size(); mi++) {
 		VisbufMaterialDescGpu &m = materials[mi];
-		bool changed = _clear_dead_tex_ref(m.albedo_tex_index, m.flags, MAT_FLAG_HAS_ALBEDO_TEX, dead, live_count);
-		changed |= _clear_dead_tex_ref(m.normal_tex_index, m.flags, MAT_FLAG_HAS_NORMAL_TEX, dead, live_count);
-		changed |= _clear_dead_tex_ref(m.orm_tex_index, m.flags, MAT_FLAG_HAS_ORM_TEX, dead, live_count);
-		changed |= _clear_dead_tex_ref(m.spec_tex_index, m.extra_flags, MAT_EXTRA_HAS_SPEC_TEX, dead, live_count);
+		bool changed = _clear_dead_tex_ref(m.albedo_tex_index, m.flags, MAT_FLAG_HAS_ALBEDO_TEX, dead, MAX_BINDLESS_TEXTURES);
+		changed |= _clear_dead_tex_ref(m.normal_tex_index, m.flags, MAT_FLAG_HAS_NORMAL_TEX, dead, MAX_BINDLESS_TEXTURES);
+		changed |= _clear_dead_tex_ref(m.orm_tex_index, m.flags, MAT_FLAG_HAS_ORM_TEX, dead, MAX_BINDLESS_TEXTURES);
+		changed |= _clear_dead_tex_ref(m.spec_tex_index, m.extra_flags, MAT_EXTRA_HAS_SPEC_TEX, dead, MAX_BINDLESS_TEXTURES);
 		if (changed) {
 			material_versions[mi] = 0;
-			dirty_material_min = MIN(dirty_material_min, mi);
+			_mark_material_dirty(mi);
 			any_material_changed = true;
 		}
 	}
 	if (any_material_changed) {
 		reclaim_epoch++;
 	}
+}
+
+void VisbufMaterialTable::_free_texture_list(TextureList &r_list) {
+	RD *rd = RD::get_singleton();
+	for (const TextureListCopy &copy : r_list.copies) {
+		if (rd->uniform_set_is_valid(copy.set)) {
+			rd->free_rid(copy.set);
+		}
+	}
+	r_list.copies.clear();
+	r_list.current = 0;
+}
+
+bool VisbufMaterialTable::_write_texture_slots(TextureListCopy &r_copy, bool p_all) {
+	const RID default_white = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+	thread_local LocalVector<uint32_t> slots;
+	thread_local LocalVector<RID> textures;
+	slots.clear();
+	textures.clear();
+	const uint32_t count = p_all ? texture_rids.size() : r_copy.pending.size();
+	for (uint32_t i = 0; i < count; i++) {
+		const uint32_t slot = p_all ? i : r_copy.pending[i];
+		slots.push_back(slot);
+		textures.push_back(texture_rids[slot].is_valid() ? texture_rids[slot] : default_white);
+	}
+	if (count > 0 && !RD::get_singleton()->uniform_set_update_textures(r_copy.set, 1, slots, textures)) {
+		return false;
+	}
+	r_copy.pending.clear();
+	return true;
+}
+
+bool VisbufMaterialTable::_create_texture_list_copy(TextureList &r_list) {
+	RD *rd = RD::get_singleton();
+	const RID default_white = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+	static const bool can_update = rd->uniform_sets_can_update_textures();
+	Vector<RID> textures;
+	textures.resize(MAX_BINDLESS_TEXTURES);
+	RID *textures_ptr = textures.ptrw();
+	for (uint32_t i = 0; i < MAX_BINDLESS_TEXTURES; i++) {
+		textures_ptr[i] = !can_update && i < texture_rids.size() && texture_rids[i].is_valid() ? texture_rids[i] : default_white;
+	}
+	Vector<RD::Uniform> uniforms;
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 0, linear_sampler));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, textures));
+	TextureListCopy copy;
+	copy.set = rd->uniform_set_create(uniforms, r_list.shader, 1);
+	if (copy.set.is_null()) {
+		return false;
+	}
+	if (can_update && (!rd->uniform_set_keep_without_textures(copy.set) || !_write_texture_slots(copy, true))) {
+		rd->free_rid(copy.set);
+		return false;
+	}
+	r_list.current = r_list.copies.size();
+	r_list.copies.push_back(copy);
+	return true;
+}
+
+bool VisbufMaterialTable::_prepare_texture_list(TextureList &r_list, RID p_shader) {
+	RD *rd = RD::get_singleton();
+	bool stale = r_list.shader != p_shader;
+	for (const TextureListCopy &copy : r_list.copies) {
+		stale = stale || !rd->uniform_set_is_valid(copy.set);
+	}
+	if (stale || (!r_list.copies.is_empty() && !r_list.copies[r_list.current].pending.is_empty() && !rd->uniform_sets_can_update_textures())) {
+		_free_texture_list(r_list);
+		r_list.shader = p_shader;
+	}
+	const uint64_t now = rd->get_frames_drawn();
+	if (r_list.copies.is_empty()) {
+		if (!_create_texture_list_copy(r_list)) {
+			return false;
+		}
+	} else if (!r_list.copies[r_list.current].pending.is_empty()) {
+		uint32_t oldest = 0;
+		for (uint32_t i = 1; i < r_list.copies.size(); i++) {
+			if (r_list.copies[i].last_frame < r_list.copies[oldest].last_frame) {
+				oldest = i;
+			}
+		}
+		if (r_list.copies[oldest].last_frame + rd->get_frame_delay() <= now) {
+			if (!_write_texture_slots(r_list.copies[oldest], false)) {
+				_free_texture_list(r_list);
+				return false;
+			}
+			r_list.current = oldest;
+		} else if (!_create_texture_list_copy(r_list)) {
+			return false;
+		}
+	}
+	r_list.copies[r_list.current].last_frame = now;
 	return true;
 }
 
@@ -707,46 +909,22 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shade
 		return false;
 	}
 	RD *rd = RD::get_singleton();
-	TextureStorage *ts = TextureStorage::get_singleton();
-	if (!rd || !ts) {
+	if (!rd || !TextureStorage::get_singleton()) {
 		return false;
 	}
-
-	const bool resolve_set_valid = bindless_uniform_set.is_valid() && rd->uniform_set_is_valid(bindless_uniform_set);
-	const bool hw_set_valid = hw_bindless_uniform_set.is_valid() && rd->uniform_set_is_valid(hw_bindless_uniform_set);
-	if (!resolve_set_valid) {
-		bindless_uniform_set = RID();
-	}
-	if (!hw_set_valid) {
-		hw_bindless_uniform_set = RID();
-	}
-	const uint32_t cur_live_count = MIN(texture_rids.size(), MAX_BINDLESS_TEXTURES);
-	const uint32_t pending_tex = cur_live_count > resolve_uploaded_textures ? (cur_live_count - resolve_uploaded_textures) : 0u;
-	const uint64_t now_usec = OS::get_singleton() ? OS::get_singleton()->get_ticks_usec() : 0u;
-	const bool coalesce_ready = (now_usec - last_bindless_rebuild_usec) >= 500000u || pending_tex >= 512u || bindless_slot_reused;
-	const bool must_resolve = !resolve_set_valid || bindless_shader != p_resolve_shader || bindless_slot_reused;
-	const bool must_hw = p_hw_shader.is_valid() && (!hw_set_valid || hw_bindless_shader != p_hw_shader);
-	bool need_resolve = must_resolve || (bindless_dirty && coalesce_ready);
-	bool need_hw = p_hw_shader.is_valid() && (must_hw || (hw_bindless_dirty && coalesce_ready));
-	if (need_resolve || need_hw) {
-		if (_reclaim_dead_textures()) {
-			need_resolve = true;
-			if (p_hw_shader.is_valid()) {
-				need_hw = true;
-			}
-		}
-	}
+	_collect_lost_textures();
 
 	if (material_buffer.is_null()) {
 		material_buffer = rd->storage_buffer_create(MAX_MATERIALS * sizeof(VisbufMaterialDescGpu));
 		uploaded_materials = 0;
 	}
 	const uint32_t upload_from = MIN(uploaded_materials, dirty_material_min);
-	if (upload_from < materials.size()) {
-		const uint32_t count = materials.size() - upload_from;
-		rd->buffer_update(material_buffer, uint64_t(upload_from) * sizeof(VisbufMaterialDescGpu), uint64_t(count) * sizeof(VisbufMaterialDescGpu), materials.ptr() + upload_from);
+	const uint32_t upload_to = uploaded_materials < materials.size() ? materials.size() : dirty_material_max;
+	if (upload_from < upload_to) {
+		rd->buffer_update(material_buffer, uint64_t(upload_from) * sizeof(VisbufMaterialDescGpu), uint64_t(upload_to - upload_from) * sizeof(VisbufMaterialDescGpu), materials.ptr() + upload_from);
 		uploaded_materials = materials.size();
 		dirty_material_min = UINT32_MAX;
+		dirty_material_max = 0;
 	}
 
 	if (linear_sampler.is_null()) {
@@ -757,62 +935,19 @@ bool VisbufMaterialTable::flush_and_prepare(RID p_resolve_shader, RID p_hw_shade
 		ss.repeat_u = RD::SAMPLER_REPEAT_MODE_REPEAT;
 		ss.repeat_v = RD::SAMPLER_REPEAT_MODE_REPEAT;
 		ss.repeat_w = RD::SAMPLER_REPEAT_MODE_REPEAT;
-		ss.use_anisotropy = true;
-		ss.anisotropy_max = 16.0f;
+		ss.lod_bias = sampler_bias;
+		ss.use_anisotropy = sampler_anisotropy > 0u;
+		ss.anisotropy_max = float(1u << sampler_anisotropy);
 		linear_sampler = rd->sampler_create(ss);
 	}
 
-	if (need_resolve || need_hw) {
-		const RID default_white = ts->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
-		const uint32_t live_count = MIN(texture_rids.size(), MAX_BINDLESS_TEXTURES);
-		Vector<RID> tex_ids;
-		tex_ids.resize(MAX_BINDLESS_TEXTURES);
-		RID *dst = tex_ids.ptrw();
-
-		if (need_resolve) {
-			for (uint32_t i = 0; i < live_count; i++) {
-				if (texture_rids[i].is_valid()) {
-					dst[i] = texture_rids[i];
-					texture_resolve_uploaded[i] = 1;
-				} else {
-					dst[i] = default_white;
-					texture_resolve_uploaded[i] = 0;
-				}
+	for (TextureList *list : { &resolve_list, &hw_list }) {
+		for (TextureListCopy &copy : list->copies) {
+			for (const uint32_t slot : changed_texture_slots) {
+				copy.pending.push_back(slot);
 			}
-			for (uint32_t i = live_count; i < MAX_BINDLESS_TEXTURES; i++) {
-				dst[i] = default_white;
-			}
-			Vector<RD::Uniform> uniforms;
-			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 0, linear_sampler));
-			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, tex_ids));
-			_rebuild_bindless_set(rd, bindless_uniform_set, bindless_shader, uniforms, p_resolve_shader);
-			resolve_uploaded_textures = live_count;
-			bindless_dirty = false;
-			bindless_slot_reused = false;
-		}
-		if (need_hw) {
-			for (uint32_t i = 0; i < live_count; i++) {
-				if (texture_hw_alpha[i] != 0 && texture_rids[i].is_valid()) {
-					dst[i] = texture_rids[i];
-					texture_hw_alpha[i] = 2;
-				} else {
-					dst[i] = default_white;
-				}
-			}
-			for (uint32_t i = live_count; i < MAX_BINDLESS_TEXTURES; i++) {
-				dst[i] = default_white;
-			}
-			Vector<RD::Uniform> hw_uniforms;
-			hw_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 0, linear_sampler));
-			hw_uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 1, tex_ids));
-			_rebuild_bindless_set(rd, hw_bindless_uniform_set, hw_bindless_shader, hw_uniforms, p_hw_shader);
-			hw_uploaded_textures = live_count;
-			hw_bindless_dirty = false;
-		}
-		if (need_resolve || need_hw) {
-			last_bindless_rebuild_usec = now_usec;
 		}
 	}
-
-	return bindless_uniform_set.is_valid() && rd->uniform_set_is_valid(bindless_uniform_set) && (p_hw_shader.is_null() || (hw_bindless_uniform_set.is_valid() && rd->uniform_set_is_valid(hw_bindless_uniform_set)));
+	changed_texture_slots.clear();
+	return _prepare_texture_list(resolve_list, p_resolve_shader) && (p_hw_shader.is_null() || _prepare_texture_list(hw_list, p_hw_shader));
 }

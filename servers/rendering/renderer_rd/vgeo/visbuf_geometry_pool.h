@@ -71,6 +71,8 @@ struct VisbufMeshletDescGpu {
 static_assert(sizeof(VisbufResidentVertexGpu) == 32, "VisbufResidentVertexGpu must be 32 bytes for std430.");
 static_assert(sizeof(VisbufMeshletDescGpu) == 96, "VisbufMeshletDescGpu must be 96 bytes for std430.");
 
+class VisbufTreePack;
+
 class VisbufRangeList {
 	struct Range {
 		uint32_t from;
@@ -139,6 +141,9 @@ class VisbufGeometryPool {
 	Mutex async_mutex;
 	LocalVector<AsyncBuildJob *> in_flight_jobs;
 	LocalVector<AsyncBuildJob *> completed_jobs;
+	LocalVector<AsyncBuildJob *> nameless_jobs;
+	std::atomic<bool> has_nameless = { false };
+	VisbufTreePack *tree_pack = nullptr;
 	std::atomic<bool> uploads_dirty = { false };
 	std::atomic<bool> has_completed = { false };
 	std::atomic<bool> shutting_down = { false };
@@ -149,13 +154,16 @@ class VisbufGeometryPool {
 	std::atomic<uint64_t> dag_root_tris = { 0u };
 	std::atomic<uint64_t> dag_build_usec = { 0u };
 	std::atomic<uint64_t> dag_full_detail_clusters = { 0u };
+	std::atomic<uint32_t> saved_trees = { 0u };
+	std::atomic<uint32_t> unfit_trees = { 0u };
 	static Mutex singleton_mutex;
 	static VisbufGeometryPool *singleton;
 
-	bool _ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t p_needed, uint32_t p_elem_size);
 	bool _commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
 	static void _pack_surface(AsyncBuildJob &p_job);
 	static void _async_build_worker(void *p_userdata);
+	bool _take_saved_tree(AsyncBuildJob &p_job);
+	void _start_job_locked(AsyncBuildJob *p_job);
 
 public:
 	struct CommitTarget {
@@ -164,16 +172,19 @@ public:
 		bool (*commit)(void *p_userdata, RID p_mesh, uint32_t p_token, uint32_t p_offset, uint32_t p_count) = nullptr;
 	};
 
+	static bool ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t p_needed, uint32_t p_elem_size, uint32_t p_start_cap);
 	static VisbufGeometryPool *get_singleton();
 	static VisbufGeometryPool *get_singleton_if_exists() { return singleton; }
 	static void shutdown_singleton();
 
+	VisbufGeometryPool();
 	~VisbufGeometryPool();
 
-	bool enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t &r_pending_token);
+	bool enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t p_surface_index, const String &p_mesh_path, uint32_t &r_pending_token);
+	void name_mesh(RID p_mesh_rid, const String &p_mesh_path);
 	void drain_completed_builds(const CommitTarget &p_target);
 	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count);
-	void flush_uploads();
+	bool flush_uploads();
 	void cleanup();
 
 	RID get_vertex_buffer() const { return vertex_buffer; }
@@ -185,6 +196,8 @@ public:
 	uint32_t get_hole_count() const { return vertex_ranges.get_hole_count(); }
 	uint64_t get_dag_build_usec() const { return dag_build_usec.load(std::memory_order_relaxed); }
 	uint64_t get_dag_full_detail_clusters() const { return dag_full_detail_clusters.load(std::memory_order_relaxed); }
+	uint32_t get_saved_tree_count() const { return saved_trees.load(std::memory_order_relaxed); }
+	uint32_t get_unfit_tree_count() const { return unfit_trees.load(std::memory_order_relaxed); }
 	uint64_t get_gpu_bytes() const {
 		return uint64_t(gpu_vertex_capacity) * sizeof(VisbufResidentVertexGpu) + gpu_tri_byte_capacity + uint64_t(gpu_meshlet_capacity) * sizeof(VisbufMeshletDescGpu);
 	}

@@ -20,10 +20,37 @@ struct MeshletDesc {
 	uint page_id;
 };
 
-struct MeshletInstanceDesc {
-	mat4 model_matrix;
-	vec4 scale_and_flags;
+struct VisbufPlacement {
+	vec4 rows[3];
+	float scale;
+	uint mirrored;
+	uint pad0;
+	uint pad1;
 };
+
+struct VisbufSurfaceBatch {
+	uint meshlet_offset;
+	uint meshlet_count;
+	uint placement_offset;
+	uint placement_count;
+	uint material_id;
+	uint draw_flags;
+	uint pad0;
+	uint pad1;
+};
+
+#define VGEO_DRAW_DOUBLE_SIDED 1u
+#define VGEO_DRAW_ALPHA_CLIP 2u
+#define VGEO_DRAW_DEPTH_OFFSET 4u
+
+float vgeo_get_fade(uint p_draw_flags) {
+	return float((p_draw_flags >> 8u) & 0xFFFFu) * (1.0 / 65535.0);
+}
+
+vec3 vgeo_place(VisbufPlacement p_placement, vec3 p_local) {
+	vec4 v = vec4(p_local, 1.0);
+	return vec3(dot(p_placement.rows[0], v), dot(p_placement.rows[1], v), dot(p_placement.rows[2], v));
+}
 
 struct ResidentVertex {
 	float px;
@@ -38,8 +65,8 @@ struct ResidentVertex {
 
 struct VisbufClusterRef {
 	uint meshlet_index;
-	uint instance_index;
-	uint visible_cluster_id;
+	uint placement_index;
+	uint draw_flags;
 	uint material_id;
 };
 
@@ -69,7 +96,13 @@ struct VisbufMaterialDesc {
 	vec2 specular_weight_range;
 	uint spec_tex_index;
 	uint extra_flags;
+	uint feedback_index;
+	float specular_ior_min;
+	float metalness_min;
+	uint pad0;
 };
+
+#define VGEO_MAX_TEXTURES 16384
 
 struct VisbufBarycentrics {
 	vec3 bary;
