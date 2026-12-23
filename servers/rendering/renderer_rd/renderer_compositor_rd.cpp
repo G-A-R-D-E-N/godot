@@ -46,6 +46,11 @@
 #endif
 
 void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) {
+	static const bool leave_window_alone = OS::get_singleton()->get_environment("GARDEN_NO_WINDOW_PICTURE") == "1";
+	if (unlikely(leave_window_alone)) {
+		return;
+	}
+
 	Error err = RD::get_singleton()->screen_prepare_for_drawing(p_screen);
 	if (err != OK) {
 		// Window is minimized and does not have valid swapchain, skip drawing without printing errors.

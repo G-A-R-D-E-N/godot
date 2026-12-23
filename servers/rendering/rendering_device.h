@@ -216,6 +216,7 @@ private:
 	// own cmd buffer, so that the whole rendering can start early instead of having to wait for the
 	// swapchain semaphore to be signaled (which causes bubbles).
 	bool split_swapchain_into_its_own_cmd_buffer = true;
+	bool window_waits_at_copy = false;
 	uint32_t gpu_copy_count = 0;
 	uint32_t direct_copy_count = 0;
 	uint32_t copy_bytes_count = 0;
@@ -1940,6 +1941,7 @@ private:
 		// Signaled by the command buffer submission. Must wait on this fence before beginning command recording for the frame.
 		RDD::FenceID fence;
 		bool fence_signaled = false;
+		uint64_t input_usec = 0;
 
 		// Semaphores the frame must wait on before executing the command buffer.
 		LocalVector<RDD::SemaphoreID> semaphores_to_wait_on;
@@ -2026,6 +2028,10 @@ public:
 		uint64_t worst[STEP_MAX] = {};
 		uint64_t window_start = 0;
 		uint64_t frames = 0;
+		uint64_t input_usec = 0;
+		uint64_t age_sum = 0;
+		uint64_t age_worst = 0;
+		uint64_t age_frames = 0;
 	} frame_end_times;
 	static bool _frame_end_timing_enabled();
 	void _frame_end_step(FrameEndTimes::Step p_step);
@@ -2169,6 +2175,7 @@ public:
 
 	void make_current();
 	void finish_frame_end_thread();
+	void set_frame_input_usec(uint64_t p_usec) { frame_end_times.input_usec = p_usec; }
 
 	RenderingDevice();
 	~RenderingDevice();

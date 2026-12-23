@@ -194,6 +194,11 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	times.enabled = split_enabled;
 	const bool timing = garden_draw_stall_usec > 0 || split_enabled;
 	const uint64_t gd_t0 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
+#ifdef RD_ENABLED
+	if (unlikely(draw_input_usec != 0) && RD::get_singleton()) {
+		RD::get_singleton()->set_frame_input_usec(draw_input_usec);
+	}
+#endif
 	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
 	RSG::rasterizer->begin_frame(frame_step);
 	const uint64_t gd_t1 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
@@ -666,6 +671,7 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	}
 	changes = 0;
 	drawn_since_sync = true;
+	draw_input_usec = log_gaps ? Engine::get_singleton()->get_frame_ticks() : 0;
 	_spend_background_free_budget();
 	if (create_thread) {
 		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);

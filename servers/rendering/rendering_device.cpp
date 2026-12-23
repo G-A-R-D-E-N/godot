@@ -8635,6 +8635,10 @@ void RenderingDevice::_frame_end_report() {
 	}
 	if (now - t.window_start >= 1000000) {
 		print_line(vformat("[GARDEN_END_SPLIT] f=%d avg_ms", (int64_t)t.frames) + _frame_end_list(t.sum, 0.001 / (double)t.frames));
+		if (t.age_frames > 0) {
+			print_line(vformat("[GARDEN_PICTURE_AGE] f=%d waited=%d avg_ms=%.3f worst_ms=%.3f", (int64_t)t.frames, (int64_t)t.age_frames, (double)t.age_sum * 0.001 / (double)t.age_frames, (double)t.age_worst * 0.001));
+			t.age_sum = t.age_worst = t.age_frames = 0;
+		}
 		print_line(vformat("[GARDEN_END_WORST] ms transfer_lock=%.3f", (double)t.lock_worst * 0.001) + _frame_end_list(t.worst, 0.001));
 		if (frame_end_thread.frames > 0) {
 			FrameEndThread &own = frame_end_thread;
@@ -8662,6 +8666,7 @@ void RenderingDevice::swap_buffers(bool p_present) {
 
 	if (unlikely(_frame_end_timing_enabled()) && is_main_instance) {
 		frame_end_times.mark = OS::get_singleton()->get_ticks_usec();
+		frames[frame].input_usec = frame_end_times.input_usec;
 	}
 
 	GodotProfileZoneGroupedFirst(_profile_zone, "_end_frame");
@@ -9108,6 +9113,10 @@ void RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap
 			// Semaphores always need to be signaled if it's not the last command buffer.
 		}
 
+		if (window_waits_at_copy && i == 0 && command_buffer_count > 1) {
+			driver->command_queue_keep_image_waits(main_queue);
+		}
+
 		driver->command_queue_execute_and_present(main_queue, wait_semaphores, command_buffer,
 				signal_semaphore ? signal_semaphore : VectorView<RDD::SemaphoreID>(), signal_fence,
 				swap_chains);
@@ -9154,8 +9163,19 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 
 	if (frames[p_frame].fence_signaled) {
 		GodotProfileZoneGroupedFirst(_profile_zone, "driver->fence_wait");
+		const uint64_t wait_begin = unlikely(frames[p_frame].input_usec != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 		driver->fence_wait(frames[p_frame].fence);
 		frames[p_frame].fence_signaled = false;
+		if (unlikely(wait_begin != 0)) {
+			const uint64_t wait_end = OS::get_singleton()->get_ticks_usec();
+			if (wait_end - wait_begin >= 20) {
+				const uint64_t age = wait_end - frames[p_frame].input_usec;
+				frame_end_times.age_sum += age;
+				frame_end_times.age_worst = MAX(frame_end_times.age_worst, age);
+				frame_end_times.age_frames++;
+			}
+			frames[p_frame].input_usec = 0;
+		}
 		_frame_end_step(FrameEndTimes::STEP_FENCE);
 		if (p_finish_downloads) {
 			_finish_downloads(p_frame);
@@ -9494,6 +9514,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	if (is_main_instance && frames.size() > 1 && main_queue == present_queue && driver->get_api_name() == "Vulkan") {
 		frame_end_thread.live_switch = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
 		frame_end_thread.enabled = GLOBAL_GET("rendering/rendering_device/graph/end_frame_on_own_thread");
+		window_waits_at_copy = split_swapchain_into_its_own_cmd_buffer && bool(GLOBAL_GET("rendering/rendering_device/vsync/wait_for_window_image_at_copy"));
 #ifndef XR_DISABLED
 		if ((frame_end_thread.enabled || frame_end_thread.live_switch) && (XRServer::get_xr_mode() == XRServer::XRMODE_ON || (XRServer::get_xr_mode() == XRServer::XRMODE_DEFAULT && ProjectSettings::get_singleton()->has_setting("xr/openxr/enabled") && bool(GLOBAL_GET("xr/openxr/enabled"))))) {
 			frame_end_thread.live_switch = false;

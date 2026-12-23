@@ -3432,13 +3432,17 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 
 	{
 		MutexLock lock(command_queue->semaphores_mutex);
-		for (uint32_t i = 0; i < command_queue->pending_semaphores_for_execute.size(); i++) {
-			VkSemaphore wait_semaphore = command_queue->image_semaphores[command_queue->pending_semaphores_for_execute[i]];
-			wait_semaphores.push_back(wait_semaphore);
-			wait_semaphores_stages.push_back(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
-		}
+		if (command_queue->keep_image_waits) {
+			command_queue->keep_image_waits = false;
+		} else {
+			for (uint32_t i = 0; i < command_queue->pending_semaphores_for_execute.size(); i++) {
+				VkSemaphore wait_semaphore = command_queue->image_semaphores[command_queue->pending_semaphores_for_execute[i]];
+				wait_semaphores.push_back(wait_semaphore);
+				wait_semaphores_stages.push_back(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+			}
 
-		command_queue->pending_semaphores_for_execute.clear();
+			command_queue->pending_semaphores_for_execute.clear();
+		}
 	}
 
 	for (uint32_t i = 0; i < p_wait_semaphores.size(); i++) {
@@ -3599,6 +3603,12 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 	}
 
 	return OK;
+}
+
+void RenderingDeviceDriverVulkan::command_queue_keep_image_waits(CommandQueueID p_cmd_queue) {
+	CommandQueue *command_queue = (CommandQueue *)(p_cmd_queue.id);
+	MutexLock lock(command_queue->semaphores_mutex);
+	command_queue->keep_image_waits = true;
 }
 
 void RenderingDeviceDriverVulkan::command_queue_free(CommandQueueID p_cmd_queue) {
@@ -4138,6 +4148,10 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	view_create_info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
 	view_create_info.subresourceRange.levelCount = 1;
 	view_create_info.subresourceRange.layerCount = 1;
+
+	if (OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0) {
+		print_line(vformat("[GARDEN_WINDOW] vsync=%s present_mode=%d images=%d (asked %d) size=%dx%d", present_mode_name, (int)present_mode, image_count, desired_swapchain_images, extent.width, extent.height));
+	}
 
 	swap_chain->image_views.reserve(image_count);
 
