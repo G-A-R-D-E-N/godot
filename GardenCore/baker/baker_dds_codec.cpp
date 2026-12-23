@@ -443,12 +443,6 @@ void fix_signed_rgtc_inplace(uint8_t *p_data, size_t p_size, int p_godot_format)
 	}
 }
 
-void swap_rb_inplace(uint8_t *p_data, size_t p_size) {
-	for (size_t off = 0; off + 4 <= p_size; off += 4) {
-		std::swap(p_data[off], p_data[off + 2]);
-	}
-}
-
 uint64_t dds_block_level_bytes(int p_width, int p_height, int p_block_bytes) {
 	if (p_block_bytes <= 4) {
 		return static_cast<uint64_t>(std::max(1, p_width)) * static_cast<uint64_t>(std::max(1, p_height)) * static_cast<uint64_t>(p_block_bytes);

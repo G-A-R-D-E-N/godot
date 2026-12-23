@@ -37,6 +37,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace GardenBaker {
@@ -82,7 +83,11 @@ struct GiThumbnailOut {
 
 bool bake_format_for_godot(int p_godot_format, BakeFormat &r_bake_format);
 void fix_signed_rgtc_inplace(uint8_t *p_data, size_t p_size, int p_godot_format);
-void swap_rb_inplace(uint8_t *p_data, size_t p_size);
+inline void swap_rb_inplace(uint8_t *p_data, size_t p_size) {
+	for (size_t off = 0; off + 4 <= p_size; off += 4) {
+		std::swap(p_data[off], p_data[off + 2]);
+	}
+}
 
 uint64_t dds_block_level_bytes(int p_width, int p_height, int p_block_bytes);
 uint64_t dds_block_chain_bytes(int p_orig_w, int p_orig_h, int p_skip, int p_levels, int p_block_bytes);
