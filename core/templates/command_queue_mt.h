@@ -223,12 +223,9 @@ class CommandQueueMT {
 
 			flush_read_ptr += size;
 		}
+		uint64_t fl_dt = 0;
 		if (unlikely(diag_flush) && fl_cmds > 0u) {
-			const uint64_t fl_dt = OS::get_singleton()->get_ticks_usec() - fl_t0;
-			if (fl_dt >= 5000u) {
-				print_line(vformat("[GARDEN_RS_FLUSH] ms=%.2f cmds=%d bytes=%d max_cmd=%.2fms",
-						(double)fl_dt * 0.001, (int)fl_cmds, (int)fl_bytes, (double)fl_max_us * 0.001));
-			}
+			fl_dt = OS::get_singleton()->get_ticks_usec() - fl_t0;
 		}
 
 		command_mem.clear();
@@ -238,6 +235,12 @@ class CommandQueueMT {
 		_prevent_sync_wraparound();
 
 		flushing = false;
+		if (unlikely(fl_dt >= 5000u)) {
+			lock.temp_unlock();
+			print_line(vformat("[GARDEN_CMDQ_FLUSH] q=%s ms=%.2f cmds=%d bytes=%d max_cmd=%.2fms",
+					debug_name, (double)fl_dt * 0.001, (int)fl_cmds, (int)fl_bytes, (double)fl_max_us * 0.001));
+			lock.temp_relock();
+		}
 	}
 
 	_FORCE_INLINE_ void _wait_for_sync(MutexLock<BinaryMutex> &p_lock) {
@@ -304,6 +307,11 @@ public:
 	void set_pump_task_id(WorkerThreadPool::TaskID p_task_id) {
 		MutexLock lock(mutex);
 		pump_task_id = p_task_id;
+	}
+
+	const char *debug_name = "cmdq";
+	void set_debug_name(const char *p_name) {
+		debug_name = p_name ? p_name : "cmdq";
 	}
 
 	CommandQueueMT() {

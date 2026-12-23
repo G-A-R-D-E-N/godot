@@ -512,6 +512,7 @@ RenderingServerDefault::RenderingServerDefault(bool p_create_thread) {
 	RenderingServer::init();
 
 	create_thread = p_create_thread;
+	command_queue.set_debug_name("rendering");
 }
 
 RenderingServerDefault::~RenderingServerDefault() {

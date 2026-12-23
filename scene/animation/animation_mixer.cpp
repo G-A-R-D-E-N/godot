@@ -2181,8 +2181,8 @@ void AnimationMixer::advance(double p_time) {
 		}
 		s_calls++;
 		if (a1 - s_win_start >= 1000000u) {
-			print_line(vformat("[GARDEN_ANIM_ADV] calls=%d total=%.2fms avg=%.1fus max=%.1fus",
-					(int)s_calls, (double)s_sum_us * 0.001, (double)s_sum_us / (double)MAX(s_calls, 1u), (double)s_max_us));
+			print_line(vformat("[GARDEN_ANIM_ADV] win_ms=%.0f calls=%d total=%.2fms avg=%.1fus max=%.1fus",
+					(double)(a1 - s_win_start) * 0.001, (int)s_calls, (double)s_sum_us * 0.001, (double)s_sum_us / (double)MAX(s_calls, 1u), (double)s_max_us));
 			s_win_start = a1;
 			s_sum_us = 0;
 			s_max_us = 0;

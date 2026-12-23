@@ -4684,8 +4684,8 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 		s_upd += (t3 - t2);
 		s_n++;
 		if (t3 - s_win >= 1000000u) {
-			print_line(vformat("[GARDEN_DIRTY_SPLIT] n=%d aabb=%.2fms deps=%.2fms upd=%.2fms",
-					(int)s_n, (double)s_aabb * 0.001, (double)s_deps * 0.001, (double)s_upd * 0.001));
+			print_line(vformat("[GARDEN_DIRTY_SPLIT] win_ms=%.0f n=%d aabb=%.2fms deps=%.2fms upd=%.2fms",
+					(double)(t3 - s_win) * 0.001, (int)s_n, (double)s_aabb * 0.001, (double)s_deps * 0.001, (double)s_upd * 0.001));
 			s_win = t3;
 			s_aabb = 0;
 			s_deps = 0;
