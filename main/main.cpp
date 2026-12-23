@@ -2151,6 +2151,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		} else {
 			int worker_threads = GLOBAL_GET("threading/worker_pool/max_threads");
 			float low_priority_ratio = GLOBAL_GET("threading/worker_pool/low_priority_thread_ratio");
+			WorkerThreadPool::set_waiting_threads_help_groups(GLOBAL_GET("threading/worker_pool/waiting_threads_help_groups"));
 			WorkerThreadPool::get_singleton()->init(worker_threads, low_priority_ratio);
 		}
 #else

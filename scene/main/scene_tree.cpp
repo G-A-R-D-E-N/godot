@@ -1367,7 +1367,7 @@ void SceneTree::_process(bool p_physics) {
 
 				if (using_threads) {
 					WorkerThreadPool::GroupID id = WorkerThreadPool::get_singleton()->add_template_group_task(this, &SceneTree::_process_groups_thread, p_physics, local_process_group_cache.size(), -1, true);
-					WorkerThreadPool::get_singleton()->wait_for_group_task_completion(id);
+					WorkerThreadPool::get_singleton()->wait_for_group_task_completion_without_help(id);
 				}
 			}
 

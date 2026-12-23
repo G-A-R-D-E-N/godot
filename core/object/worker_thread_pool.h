@@ -73,6 +73,7 @@ private:
 		void (*native_group_func)(void *, uint32_t) = nullptr;
 		void *native_func_userdata = nullptr;
 		BaseTemplateUserdata *template_userdata = nullptr;
+		String description;
 	};
 
 	struct Task {
@@ -92,6 +93,8 @@ private:
 		bool low_priority = false;
 		BaseTemplateUserdata *template_userdata = nullptr;
 		int pool_thread_index = -1;
+		const std::type_info *userdata_type = nullptr;
+		bool is_native = false;
 
 		void free_template_userdata();
 		Task() :
@@ -125,6 +128,7 @@ private:
 		bool has_pump_task : 1; // Threads can only have one pump task.
 		Task *current_task = nullptr;
 		Task *awaited_task = nullptr; // Null if not awaiting the condition variable, or special value (YIELDING).
+		uint64_t task_started_usec = 0;
 		ConditionVariable cond_var;
 		WorkerThreadPool *pool = nullptr;
 
@@ -180,7 +184,12 @@ private:
 
 	static void _thread_function(void *p_user);
 
+	static constexpr uint64_t LONG_WAIT_USEC = 10000;
+	static bool waiting_threads_help_groups;
+
 	void _process_group_elements(Group *p_group);
+	void _wait_and_report(const Semaphore &p_semaphore, const char *p_kind, const String &p_description, bool p_progress_main_thread);
+	String _describe_running_tasks() const;
 	void _process_task(Task *p_task);
 
 	void _post_tasks(Task **p_tasks, uint32_t p_count, bool p_high_priority, MutexLock<BinaryMutex> &p_lock, bool p_pump_task);
@@ -284,6 +293,9 @@ public:
 	void wait_for_group_task_completion_bind(GroupID p_group);
 	static void set_main_thread_wait_callback(void (*p_callback)()) { main_thread_wait_callback = p_callback; }
 	void help_and_wait_for_group_task_completion(GroupID p_group);
+	void wait_for_group_task_completion_without_help(GroupID p_group, bool p_progress_main_thread = false);
+	static void set_waiting_threads_help_groups(bool p_enabled) { waiting_threads_help_groups = p_enabled; }
+	void report_long_wait(const char *p_kind, uint64_t p_waited_usec) const;
 
 	_FORCE_INLINE_ int get_thread_count() const {
 #ifdef THREADS_ENABLED

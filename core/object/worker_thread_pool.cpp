@@ -49,6 +49,7 @@ void WorkerThreadPool::Task::free_template_userdata() {
 }
 
 WorkerThreadPool *WorkerThreadPool::singleton = nullptr;
+bool WorkerThreadPool::waiting_threads_help_groups = false;
 
 #ifdef THREADS_ENABLED
 thread_local WorkerThreadPool::UnlockableLocks WorkerThreadPool::unlockable_locks[MAX_UNLOCKABLE_LOCKS];
@@ -82,7 +83,9 @@ void WorkerThreadPool::_process_group_elements(Group *p_group) {
 		memdelete(p_group->template_userdata);
 	}
 
+	Callable finished_callable;
 	if (do_post) {
+		SWAP(finished_callable, p_group->callable);
 		p_group->done_semaphore.post();
 		p_group->completed.set_to(true);
 	}
@@ -93,6 +96,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 	int pool_thread_index = thread_ids[Thread::get_caller_id()];
 	ThreadData &curr_thread = threads[pool_thread_index];
 	Task *prev_task = nullptr; // In case this is recursively called.
+	uint64_t prev_task_started_usec = 0;
 	bool prev_has_pump_task = false;
 
 	bool safe_for_nodes_backup = is_current_thread_safe_for_nodes();
@@ -112,7 +116,9 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 		task_mutex.lock();
 		p_task->pool_thread_index = pool_thread_index;
 		prev_task = curr_thread.current_task;
+		prev_task_started_usec = curr_thread.task_started_usec;
 		curr_thread.current_task = p_task;
+		curr_thread.task_started_usec = OS::get_singleton()->get_ticks_usec();
 		prev_has_pump_task = curr_thread.has_pump_task;
 		curr_thread.has_pump_task = prev_has_pump_task || p_task->is_pump_task;
 		if (p_task->pending_notify_yield_over) {
@@ -159,6 +165,7 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 #ifdef THREADS_ENABLED
 	{
 		curr_thread.current_task = prev_task;
+		curr_thread.task_started_usec = prev_task_started_usec;
 		curr_thread.has_pump_task = prev_has_pump_task;
 		if (low_priority) {
 			low_priority_threads_used--;
@@ -232,14 +239,14 @@ void WorkerThreadPool::_post_tasks(Task **p_tasks, uint32_t p_count, bool p_high
 		return;
 	}
 
-	while (runlevel == RUNLEVEL_EXIT_LANGUAGES) {
+	ThreadData *caller_pool_thread = thread_ids.has(Thread::get_caller_id()) ? &threads[thread_ids[Thread::get_caller_id()]] : nullptr;
+
+	while (runlevel == RUNLEVEL_EXIT_LANGUAGES && (caller_pool_thread == nullptr || caller_pool_thread->exited_languages)) {
 		control_cond_var.wait(p_lock);
 	}
 
 	uint32_t to_process = 0;
 	uint32_t to_promote = 0;
-
-	ThreadData *caller_pool_thread = thread_ids.has(Thread::get_caller_id()) ? &threads[thread_ids[Thread::get_caller_id()]] : nullptr;
 
 	for (uint32_t i = 0; i < p_count; i++) {
 		p_tasks[i]->low_priority = !p_high_priority;
@@ -372,6 +379,8 @@ WorkerThreadPool::TaskID WorkerThreadPool::_add_task(const Callable &p_callable,
 	task->description = p_description;
 	task->template_userdata = p_template_userdata;
 	task->is_pump_task = p_pump_task;
+	task->userdata_type = p_template_userdata ? &typeid(*p_template_userdata) : nullptr;
+	task->is_native = p_func != nullptr;
 	tasks.insert(id, task);
 
 #ifdef THREADS_ENABLED
@@ -496,8 +505,9 @@ Error WorkerThreadPool::wait_for_task_completion(TaskID p_task_id, bool p_progre
 			task_allocator.free(task);
 		}
 	} else {
+		const String description = task->description;
 		task_mutex.unlock();
-		_wait_for_semaphore(task->done_semaphore, p_progress_main_thread);
+		_wait_and_report(task->done_semaphore, "task", description, p_progress_main_thread);
 		task_mutex.lock();
 		task->waiting_user--;
 		if (task->waiting_pool == 0 && task->waiting_user == 0) {
@@ -749,6 +759,7 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
 	group->native_group_func = p_func;
 	group->native_func_userdata = p_userdata;
 	group->template_userdata = p_elements > 0 ? p_template_userdata : nullptr;
+	group->description = p_description;
 
 	Task **tasks_posted = nullptr;
 	if (p_elements == 0) {
@@ -765,6 +776,8 @@ WorkerThreadPool::GroupID WorkerThreadPool::_add_group_task(const Callable &p_ca
 		for (int i = 0; i < p_tasks; i++) {
 			Task *task = task_allocator.alloc();
 			task->description = p_description;
+			task->userdata_type = p_template_userdata ? &typeid(*p_template_userdata) : nullptr;
+			task->is_native = p_func != nullptr;
 			task->group = group;
 			tasks_posted[i] = task;
 			// No task ID is used.
@@ -803,6 +816,59 @@ bool WorkerThreadPool::is_group_task_completed(GroupID p_group) const {
 	return (*groupp)->completed.is_set();
 }
 
+String WorkerThreadPool::_describe_running_tasks() const {
+	String text;
+	MutexLock lock(task_mutex);
+	const uint64_t now = OS::get_singleton()->get_ticks_usec();
+	for (const ThreadData &th : threads) {
+		text += vformat(" | %d:", (int)th.index);
+		const Task *task = th.current_task;
+		if (!task) {
+			text += "idle";
+			continue;
+		}
+		if (!task->description.is_empty()) {
+			text += task->description;
+		} else if (task->userdata_type) {
+			text += String(task->userdata_type->name()).get_slicec(',', 0);
+		} else {
+			text += task->is_native ? "native" : "script";
+		}
+		text += vformat(" %.1fms%s%s", (double)(now - th.task_started_usec) / 1000.0, task->low_priority ? " low" : "", th.awaited_task ? " waiting" : "");
+	}
+	int queued = 0;
+	for (const SelfList<Task> *E = task_queue.first(); E; E = E->next()) {
+		queued++;
+	}
+	int queued_low = 0;
+	for (const SelfList<Task> *E = low_priority_task_queue.first(); E; E = E->next()) {
+		queued_low++;
+	}
+	return vformat("queued=%d queued_low=%d%s", queued, queued_low, text);
+}
+
+void WorkerThreadPool::_wait_and_report(const Semaphore &p_semaphore, const char *p_kind, const String &p_description, bool p_progress_main_thread) {
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	if (p_progress_main_thread) {
+		_wait_for_semaphore(p_semaphore, true);
+		report_long_wait(p_kind, OS::get_singleton()->get_ticks_usec() - start);
+		return;
+	}
+	if (likely(p_semaphore.wait_for_usec(LONG_WAIT_USEC))) {
+		return;
+	}
+	const String running = _describe_running_tasks();
+	p_semaphore.wait();
+	print_line(vformat("[GARDEN_POOL_WAIT] ms=%.1f thread=%d for=%s name=%s at_10ms: %s", (double)(OS::get_singleton()->get_ticks_usec() - start) / 1000.0, (int64_t)Thread::get_caller_id(), p_kind, p_description, running));
+}
+
+void WorkerThreadPool::report_long_wait(const char *p_kind, uint64_t p_waited_usec) const {
+	if (likely(p_waited_usec < LONG_WAIT_USEC)) {
+		return;
+	}
+	print_line(vformat("[GARDEN_POOL_WAIT] ms=%.1f thread=%d for=%s at_end: %s", (double)p_waited_usec / 1000.0, (int64_t)Thread::get_caller_id(), p_kind, _describe_running_tasks()));
+}
+
 void WorkerThreadPool::help_and_wait_for_group_task_completion(GroupID p_group) {
 #ifdef THREADS_ENABLED
 	Group *group = nullptr;
@@ -812,9 +878,15 @@ void WorkerThreadPool::help_and_wait_for_group_task_completion(GroupID p_group) 
 		ERR_FAIL_NULL_MSG(groupp, "Invalid Group ID.");
 		group = *groupp;
 	}
+	if (this == singleton) {
+		_unlock_unlockable_mutexes();
+	}
 	_process_group_elements(group);
+	if (this == singleton) {
+		_lock_unlockable_mutexes();
+	}
 #endif
-	wait_for_group_task_completion(p_group);
+	wait_for_group_task_completion_without_help(p_group);
 }
 
 void WorkerThreadPool::wait_for_group_task_completion_bind(GroupID p_group) {
@@ -822,6 +894,24 @@ void WorkerThreadPool::wait_for_group_task_completion_bind(GroupID p_group) {
 }
 
 void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group, bool p_progress_main_thread) {
+#ifdef THREADS_ENABLED
+	if (waiting_threads_help_groups) {
+		bool is_native = false;
+		{
+			MutexLock task_lock(task_mutex);
+			Group **groupp = groups.getptr(p_group);
+			is_native = groupp && ((*groupp)->native_group_func || (*groupp)->template_userdata);
+		}
+		if (is_native) {
+			help_and_wait_for_group_task_completion(p_group);
+			return;
+		}
+	}
+#endif
+	wait_for_group_task_completion_without_help(p_group, p_progress_main_thread);
+}
+
+void WorkerThreadPool::wait_for_group_task_completion_without_help(GroupID p_group, bool p_progress_main_thread) {
 #ifdef THREADS_ENABLED
 	task_mutex.lock();
 	Group **groupp = groups.getptr(p_group);
@@ -836,7 +926,7 @@ void WorkerThreadPool::wait_for_group_task_completion(GroupID p_group, bool p_pr
 		if (this == singleton) {
 			_unlock_unlockable_mutexes();
 		}
-		_wait_for_semaphore(group->done_semaphore, p_progress_main_thread);
+		_wait_and_report(group->done_semaphore, "group", group->description, p_progress_main_thread);
 		if (this == singleton) {
 			_lock_unlockable_mutexes();
 		}

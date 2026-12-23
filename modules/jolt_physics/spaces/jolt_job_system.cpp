@@ -152,6 +152,12 @@ void JoltJobSystem::FreeJob(JPH::JobSystem::Job *p_job) {
 	Job::push_completed(static_cast<Job *>(p_job));
 }
 
+void JoltJobSystem::WaitForJobs(Barrier *p_barrier) {
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	JPH::JobSystemWithBarrier::WaitForJobs(p_barrier);
+	WorkerThreadPool::get_singleton()->report_long_wait("physics", OS::get_singleton()->get_ticks_usec() - start);
+}
+
 void JoltJobSystem::_reclaim_jobs() {
 	while (Job *job = Job::pop_completed()) {
 		jobs.DestructObject(job);
