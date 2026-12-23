@@ -5044,6 +5044,8 @@ bool Main::iteration() {
 		return ms > 0.0 ? (uint64_t)(ms * 1000.0) : 0;
 	}();
 	uint64_t garden_phys_total_usec = 0;
+	uint64_t garden_phys_scripts_usec = 0;
+	uint64_t garden_phys_step_usec = 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "physics");
 	const uint64_t garden_phys_start = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
@@ -5078,7 +5080,10 @@ bool Main::iteration() {
 #endif // PHYSICS_2D_DISABLED
 
 		GodotProfileZoneGrouped(_physics_zone, "physics_process");
-		if (OS::get_singleton()->get_main_loop()->physics_process(physics_step * time_scale)) {
+		const uint64_t garden_scripts_begin = OS::get_singleton()->get_ticks_usec();
+		const bool garden_wants_exit = OS::get_singleton()->get_main_loop()->physics_process(physics_step * time_scale);
+		garden_phys_scripts_usec += OS::get_singleton()->get_ticks_usec() - garden_scripts_begin;
+		if (garden_wants_exit) {
 #ifndef PHYSICS_3D_DISABLED
 			PhysicsServer3D::get_singleton()->end_sync();
 #endif // PHYSICS_3D_DISABLED
@@ -5112,7 +5117,9 @@ bool Main::iteration() {
 #ifndef PHYSICS_3D_DISABLED
 		GodotProfileZoneGrouped(_profile_zone, "3D physics");
 		PhysicsServer3D::get_singleton()->end_sync();
+		const uint64_t garden_step_begin = OS::get_singleton()->get_ticks_usec();
 		PhysicsServer3D::get_singleton()->step(physics_step * time_scale);
+		garden_phys_step_usec += OS::get_singleton()->get_ticks_usec() - garden_step_begin;
 #endif // PHYSICS_3D_DISABLED
 
 #ifndef PHYSICS_2D_DISABLED
@@ -5207,11 +5214,13 @@ bool Main::iteration() {
 		const uint64_t garden_end = OS::get_singleton()->get_ticks_usec();
 		const uint64_t total_usec = garden_end - ticks;
 		if (total_usec >= garden_stall_usec) {
-			print_line(vformat("[GARDEN_STALL] frame=%d total=%.2fms phys=%.2fms(%d) proc=%.2fms msg=%.2fms nav=%.2fms rs_sync=%.2fms draw=%.2fms tail=%.2fms",
+			print_line(vformat("[GARDEN_STALL] frame=%d total=%.2fms phys=%.2fms(%d scripts=%.2f step=%.2f) proc=%.2fms msg=%.2fms nav=%.2fms rs_sync=%.2fms draw=%.2fms tail=%.2fms",
 					(int64_t)Engine::get_singleton()->_process_frames,
 					(double)total_usec / 1000.0,
 					(double)garden_phys_total_usec / 1000.0,
 					advance.physics_steps,
+					(double)garden_phys_scripts_usec / 1000.0,
+					(double)garden_phys_step_usec / 1000.0,
 					(double)(garden_after_proc - process_begin) / 1000.0,
 					(double)(garden_after_msg - garden_after_proc) / 1000.0,
 					(double)(garden_after_nav - garden_after_msg) / 1000.0,

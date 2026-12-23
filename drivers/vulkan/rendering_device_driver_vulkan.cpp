@@ -32,7 +32,9 @@
 
 #include "core/config/engine.h"
 #include "core/config/project_settings.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/os/os.h"
+#include "core/os/thread.h"
 #include "core/templates/fixed_vector.h"
 #include "drivers/vulkan/vulkan_hooks.h"
 
@@ -1665,6 +1667,16 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	return OK;
 }
 
+static VKAPI_ATTR VkResult VKAPI_CALL _garden_allocate_memory(VkDevice p_device, const VkMemoryAllocateInfo *p_info, const VkAllocationCallbacks *p_callbacks, VkDeviceMemory *r_memory) {
+	const uint64_t start = OS::get_singleton()->get_ticks_usec();
+	const VkResult err = vkAllocateMemory(p_device, p_info, p_callbacks, r_memory);
+	const uint64_t end = OS::get_singleton()->get_ticks_usec();
+	print_line(vformat("[GARDEN_GPU_BLOCK] mb=%.1f type=%d took=%.2fms result=%d thread=%s at=%.3fs",
+			(double)p_info->allocationSize / 1048576.0, (int)p_info->memoryTypeIndex, (double)(end - start) * 0.001, (int)err,
+			Thread::is_main_thread() ? String("main") : "pool " + itos(WorkerThreadPool::get_singleton()->get_thread_index()), (double)end * 0.000001));
+	return err;
+}
+
 Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 	VmaAllocatorCreateInfo allocator_info = {};
 	allocator_info.physicalDevice = physical_device;
@@ -1684,6 +1696,11 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 	// See GH-125146 for context.
 	if (physical_device_properties.vendorID == RenderingContextDriver::Vendor::VENDOR_AMD && physical_device_properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
 		allocator_info.flags |= VMA_ALLOCATOR_CREATE_IGNORE_MAX_MEMORY_ALLOCATION_COUNT_BIT;
+	}
+	VmaVulkanFunctions logged_functions = {};
+	if (OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0) {
+		logged_functions.vkAllocateMemory = _garden_allocate_memory;
+		allocator_info.pVulkanFunctions = &logged_functions;
 	}
 	VkResult err = vmaCreateAllocator(&allocator_info, &allocator);
 	ERR_FAIL_COND_V_MSG(err, ERR_CANT_CREATE, vformat("Couldn't create Vulkan memory allocator (VkResult error %d).", err));

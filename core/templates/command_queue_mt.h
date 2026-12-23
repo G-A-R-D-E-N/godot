@@ -39,6 +39,8 @@
 #include "core/templates/tuple.h"
 #include "core/typedefs.h"
 
+#include <typeinfo>
+
 class CommandQueueMT {
 	static const size_t MAX_COMMAND_SIZE = 1024;
 
@@ -197,6 +199,13 @@ class CommandQueueMT {
 		uint64_t fl_cmds = 0;
 		uint64_t fl_bytes = 0;
 		uint64_t fl_max_us = 0;
+		struct FlushKind {
+			const std::type_info *type = nullptr;
+			uint32_t count = 0;
+			uint64_t usec = 0;
+		};
+		static constexpr uint32_t FLUSH_KINDS = 64;
+		FlushKind fl_kinds[FLUSH_KINDS];
 
 		while (flush_read_ptr < command_mem.size()) {
 			uint64_t size = *(uint64_t *)&command_mem[flush_read_ptr];
@@ -210,6 +219,7 @@ class CommandQueueMT {
 			const uint64_t c0 = unlikely(diag_flush) ? OS::get_singleton()->get_ticks_usec() : 0;
 			cmd_local->call();
 			const bool needs_sync = cmd_local->sync;
+			const std::type_info *fl_type = unlikely(diag_flush) ? &typeid(*cmd_local) : nullptr;
 			cmd_local->~CommandBase();
 			if (unlikely(diag_flush)) {
 				const uint64_t cdt = OS::get_singleton()->get_ticks_usec() - c0;
@@ -218,6 +228,13 @@ class CommandQueueMT {
 				}
 				fl_cmds++;
 				fl_bytes += size;
+				uint32_t kind = 0;
+				while (kind + 1 < FLUSH_KINDS && fl_kinds[kind].type != nullptr && fl_kinds[kind].type != fl_type) {
+					kind++;
+				}
+				fl_kinds[kind].type = fl_type;
+				fl_kinds[kind].count++;
+				fl_kinds[kind].usec += cdt;
 			}
 			lock.temp_relock();
 
@@ -250,6 +267,19 @@ class CommandQueueMT {
 			lock.temp_unlock();
 			print_line(vformat("[GARDEN_CMDQ_FLUSH] q=%s ms=%.2f cmds=%d bytes=%d max_cmd=%.2fms",
 					debug_name, (double)fl_dt * 0.001, (int)fl_cmds, (int)fl_bytes, (double)fl_max_us * 0.001));
+			for (int shown = 0; shown < 6; shown++) {
+				FlushKind *best = nullptr;
+				for (FlushKind &kind : fl_kinds) {
+					if (kind.count > 0 && (best == nullptr || kind.usec > best->usec)) {
+						best = &kind;
+					}
+				}
+				if (best == nullptr) {
+					break;
+				}
+				print_line(vformat("[GARDEN_CMDQ_KIND] n=%d ms=%.2f %s", (int)best->count, (double)best->usec * 0.001, best->type->name()));
+				best->count = 0;
+			}
 			lock.temp_relock();
 		}
 	}
