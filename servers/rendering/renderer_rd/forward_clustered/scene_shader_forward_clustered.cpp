@@ -30,6 +30,8 @@
 
 #include "scene_shader_forward_clustered.h"
 
+#include "core/os/os.h"
+
 #include "core/config/project_settings.h"
 #include "core/math/math_defs.h"
 #include "servers/rendering/renderer_rd/renderer_compositor_rd.h"
@@ -179,7 +181,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 
 	Error err = OK;
 	{
-		MutexLock lock(SceneShaderForwardClustered::singleton_mutex);
+		MutexLock lock(SceneShaderForwardClustered::compiler_mutex);
 		err = SceneShaderForwardClustered::singleton->compiler.compile(RSE::SHADER_SPATIAL, code, &actions, path, gen_code);
 	}
 
@@ -661,10 +663,26 @@ void SceneShaderForwardClustered::MaterialData::set_next_pass(RID p_pass) {
 
 bool SceneShaderForwardClustered::MaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
 	if (shader_data->version.is_valid()) {
+		static const bool diag_mat = []() -> bool {
+			String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
+			return !env.is_empty();
+		}();
+		const uint64_t t0 = unlikely(diag_mat) ? OS::get_singleton()->get_ticks_usec() : 0;
 		RID shader_rid = SceneShaderForwardClustered::singleton->shader.version_get_shader(shader_data->version, 0);
+		const uint64_t t1 = unlikely(diag_mat) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 		MutexLock lock(SceneShaderForwardClustered::singleton_mutex);
-		return update_parameters_uniform_set(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, uniform_set, shader_rid, SceneShaderForwardClustered::MATERIAL_UNIFORM_SET, true, true);
+		const uint64_t t2 = unlikely(diag_mat) ? OS::get_singleton()->get_ticks_usec() : 0;
+		const bool ret = update_parameters_uniform_set(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, uniform_set, shader_rid, SceneShaderForwardClustered::MATERIAL_UNIFORM_SET, true, true);
+		if (unlikely(diag_mat)) {
+			const uint64_t t3 = OS::get_singleton()->get_ticks_usec();
+			if ((t3 - t0) >= 5000u) {
+				print_line(vformat("[GARDEN_MAT_SLOW] total=%.2fms ver=%.2fms lock=%.2fms uset=%.2fms shader=%s rid=%d",
+						(double)(t3 - t0) * 0.001, (double)(t1 - t0) * 0.001, (double)(t2 - t1) * 0.001, (double)(t3 - t2) * 0.001,
+						shader_data->path.is_empty() ? String("<inline>") : shader_data->path, (int64_t)get_self().get_id()));
+			}
+		}
+		return ret;
 	} else {
 		return false;
 	}
@@ -683,6 +701,7 @@ RendererRD::MaterialStorage::MaterialData *SceneShaderForwardClustered::_create_
 
 SceneShaderForwardClustered *SceneShaderForwardClustered::singleton = nullptr;
 Mutex SceneShaderForwardClustered::singleton_mutex;
+Mutex SceneShaderForwardClustered::compiler_mutex;
 
 SceneShaderForwardClustered::SceneShaderForwardClustered() {
 	// there should be only one of these, contained within our RenderFM singleton.

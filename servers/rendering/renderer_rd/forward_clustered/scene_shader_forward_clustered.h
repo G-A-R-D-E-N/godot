@@ -41,6 +41,7 @@ class SceneShaderForwardClustered {
 private:
 	static SceneShaderForwardClustered *singleton;
 	static Mutex singleton_mutex;
+	static Mutex compiler_mutex;
 
 public:
 	enum {
