@@ -1280,7 +1280,10 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 						if (all_recorded) {
 							driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, RDD::COMMAND_BUFFER_TYPE_SECONDARY, draw_list_command->region, clear_values);
 							for (uint32_t s = 0; s < draw_list_command->secondary_count; s++) {
-								driver->command_buffer_execute_secondary(r_command_buffer, frames[frame].secondary_command_buffers[draw_list_command->secondary_indices[s]].command_buffer);
+								const SecondaryCommandBuffer &sec = frames[frame].secondary_command_buffers[draw_list_command->secondary_indices[s]];
+								if (!sec.empty) {
+									driver->command_buffer_execute_secondary(r_command_buffer, sec.command_buffer);
+								}
 							}
 							driver->command_end_render_pass(r_command_buffer);
 						} else {
@@ -2443,7 +2446,8 @@ void RenderingDeviceGraph::add_draw_list_end() {
 	uint32_t trackers_count = framebuffer_cache != nullptr ? framebuffer_cache->trackers.size() : 0;
 	uint32_t trackers_and_ops_size = (sizeof(ResourceTracker *) + sizeof(RDD::AttachmentLoadOp) + sizeof(RDD::AttachmentStoreOp)) * trackers_count;
 	uint32_t instruction_data_size = draw_instruction_list.data.size();
-	uint32_t command_size = sizeof(RecordedDrawListCommand) + clear_values_size + trackers_and_ops_size + instruction_data_size;
+	const bool record_early = framebuffer_cache != nullptr && !draw_instruction_list.split_cmd_buffer && !draw_instruction_list.has_subpasses && early_secondary_recording && instruction_data_size >= early_secondary_min_bytes && _get_early_secondary_slots() > 0;
+	uint32_t command_size = sizeof(RecordedDrawListCommand) + clear_values_size + trackers_and_ops_size + (record_early ? 0 : instruction_data_size);
 	RecordedDrawListCommand *command = static_cast<RecordedDrawListCommand *>(_allocate_command(command_size, command_index));
 	command->type = RecordedCommand::TYPE_DRAW_LIST;
 	command->self_stages = draw_instruction_list.stages;
@@ -2458,6 +2462,7 @@ void RenderingDeviceGraph::add_draw_list_end() {
 #endif
 	command->split_cmd_buffer = draw_instruction_list.split_cmd_buffer;
 	command->has_subpasses = draw_instruction_list.has_subpasses;
+	command->early_instruction_data = nullptr;
 	command->secondary_count = 0;
 	for (uint32_t s = 0; s < RecordedDrawListCommand::MAX_SECONDARY_PER_DRAW_LIST; s++) {
 		command->secondary_indices[s] = -1;
@@ -2506,7 +2511,11 @@ void RenderingDeviceGraph::add_draw_list_end() {
 		clear_values[i] = draw_instruction_list.attachment_clear_values[i];
 	}
 
-	memcpy(command->instruction_data(), draw_instruction_list.data.ptr(), instruction_data_size);
+	if (record_early) {
+		_record_draw_list_early(command);
+	} else {
+		memcpy(command->instruction_data(), draw_instruction_list.data.ptr(), instruction_data_size);
+	}
 	_add_command_to_graph(draw_instruction_list.command_trackers.ptr(), draw_instruction_list.command_tracker_usages.ptr(), draw_instruction_list.command_trackers.size(), command_index, command);
 }
 

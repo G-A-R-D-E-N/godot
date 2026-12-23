@@ -447,6 +447,7 @@ private:
 		bool has_subpasses = false;
 		int32_t secondary_indices[MAX_SECONDARY_PER_DRAW_LIST] = { -1, -1, -1, -1 };
 		uint8_t secondary_count = 0;
+		uint8_t *early_instruction_data = nullptr;
 
 		_FORCE_INLINE_ RDD::RenderPassClearValue *clear_values() {
 			return reinterpret_cast<RDD::RenderPassClearValue *>(&this[1]);
@@ -481,11 +482,11 @@ private:
 		}
 
 		_FORCE_INLINE_ uint8_t *instruction_data() {
-			return reinterpret_cast<uint8_t *>(&store_ops()[trackers_count]);
+			return early_instruction_data != nullptr ? early_instruction_data : reinterpret_cast<uint8_t *>(&store_ops()[trackers_count]);
 		}
 
 		_FORCE_INLINE_ const uint8_t *instruction_data() const {
-			return reinterpret_cast<const uint8_t *>(&store_ops()[trackers_count]);
+			return early_instruction_data != nullptr ? early_instruction_data : reinterpret_cast<const uint8_t *>(&store_ops()[trackers_count]);
 		}
 	};
 
@@ -845,12 +846,18 @@ private:
 		RDD::RenderPassID render_pass;
 		RDD::FramebufferID framebuffer;
 		WorkerThreadPool::TaskID task;
+		uint32_t chunk_index = 0;
+		uint32_t chunk_count = 1;
 		bool recorded = false;
+		bool empty = false;
 	};
 
 	struct Frame {
+		static constexpr uint32_t MAX_EARLY_DRAW_LISTS = 16;
 		TightLocalVector<SecondaryCommandBuffer> secondary_command_buffers;
 		uint32_t secondary_command_buffers_used = 0;
+		LocalVector<uint8_t> early_draw_lists[MAX_EARLY_DRAW_LISTS];
+		uint32_t early_draw_lists_used = 0;
 	};
 
 	RDD *driver = nullptr;
@@ -868,6 +875,9 @@ private:
 	LocalVector<uint32_t> command_label_offsets;
 	int32_t command_label_index = -1;
 	DrawInstructionList draw_instruction_list;
+	bool early_secondary_recording = false;
+	uint32_t early_secondary_min_bytes = 0;
+	uint32_t early_secondary_chunk_bytes = 0;
 	ComputeInstructionList compute_instruction_list;
 	RaytracingInstructionList raytracing_instruction_list;
 	uint32_t command_count = 0;
@@ -920,6 +930,9 @@ private:
 	void _add_draw_list_begin(FramebufferCache *p_framebuffer_cache, RDD::RenderPassID p_render_pass, RDD::FramebufferID p_framebuffer, Rect2i p_region, VectorView<AttachmentOperation> p_attachment_operations, VectorView<RDD::RenderPassClearValue> p_attachment_clear_values, BitField<RDD::PipelineStageBits> p_stages, uint32_t p_breadcrumb, bool p_split_cmd_buffer);
 	static void _run_secondary_command_buffer_task_static(void *p_userdata);
 	void _run_secondary_command_buffer_task(SecondaryCommandBuffer *p_secondary);
+	bool _record_secondary_command_buffer(SecondaryCommandBuffer *p_secondary);
+	uint32_t _get_early_secondary_slots() const;
+	void _record_draw_list_early(RecordedDrawListCommand *p_draw_list_command);
 	struct DrawListSplitState;
 	void _dispatch_secondary_draw_lists(const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RunDrawListCallback p_run_cb, ResolveDrawListRpFbCallback p_resolve_cb);
 	void _wait_for_secondary_command_buffer_tasks();
@@ -935,7 +948,7 @@ private:
 public:
 	RenderingDeviceGraph();
 	~RenderingDeviceGraph();
-	void initialize(RDD *p_driver, RenderPassCreationFunction p_render_pass_creation_function, uint32_t p_frame_count, RDD::CommandQueueFamilyID p_secondary_command_queue_family, uint32_t p_secondary_command_buffers_per_frame);
+	void initialize(RDD *p_driver, RenderPassCreationFunction p_render_pass_creation_function, uint32_t p_frame_count, RDD::CommandQueueFamilyID p_secondary_command_queue_family, uint32_t p_secondary_command_buffers_per_frame, bool p_early_secondary_recording);
 	void finalize();
 	void begin_frame(uint32_t p_frame);
 	void begin();

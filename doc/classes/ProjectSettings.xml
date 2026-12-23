@@ -3955,6 +3955,17 @@
 			If [code]true[/code], the Forward+ renderer will fall back to Vulkan if Direct3D 12 (on Windows) or Metal (on macOS x86_64) are not supported. The fallback is always attempted regardless of this setting if Direct3D 12 (Windows) or Metal (macOS) driver support was disabled at compile time.
 			[b]Note:[/b] This setting is implemented on Windows and macOS.
 		</member>
+		<member name="rendering/rendering_device/graph/early_secondary_chunk_kb" type="int" setter="" getter="" default="128">
+			Size of recorded draw commands (in kibibytes) that one worker thread writes to its command buffer when [member rendering/rendering_device/graph/early_secondary_recording] is enabled. A bigger draw list is cut into up to four parts of about this size.
+		</member>
+		<member name="rendering/rendering_device/graph/early_secondary_min_kb" type="int" setter="" getter="" default="64">
+			Smallest draw list (in kibibytes of recorded draw commands) that is handed to worker threads as soon as it is complete when [member rendering/rendering_device/graph/early_secondary_recording] is enabled. Smaller draw lists are recorded at the end of the frame.
+		</member>
+		<member name="rendering/rendering_device/graph/early_secondary_recording" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a big draw list is written to its command buffers by worker threads as soon as it is complete, while the rendering thread goes on with the next part of the frame. If [code]false[/code], all draw lists are written at the end of the frame.
+			This shortens the end of the frame when the scene has big draw lists and worker threads are free. The rendered image is the same.
+			[b]Note:[/b] This setting is only effective for the main rendering device when using the Vulkan driver.
+		</member>
 		<member name="rendering/rendering_device/pipeline_cache/enable" type="bool" setter="" getter="" default="true">
 			Enable the pipeline cache that is saved to disk if the graphics API supports it.
 			[b]Note:[/b] This property is unable to control the pipeline caching the GPU driver itself does. Only turn this off along with deleting the contents of the driver's cache if you wish to simulate the experience a user will get when starting the game for the first time.
