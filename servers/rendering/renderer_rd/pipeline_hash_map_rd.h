@@ -58,6 +58,8 @@ private:
 	HashSet<uint32_t> compilation_set;
 	HashMap<uint32_t, WorkerThreadPool::TaskID> compilation_tasks;
 	Mutex local_mutex;
+	String debug_name;
+	std::atomic<bool> shutting_down = { false };
 
 	struct BackgroundCompilation {
 		Key key;
@@ -136,11 +138,17 @@ public:
 	void compile_pipeline(const Key &p_key, uint32_t p_key_hash, RSE::PipelineSource p_source, bool p_high_priority) {
 		DEV_ASSERT((creation_object != nullptr) && (creation_function != nullptr) && "Creation object and function was not set before attempting to compile a pipeline.");
 
+		if (shutting_down.load(std::memory_order_acquire)) {
+			return;
+		}
 		if (!p_high_priority && RD::is_background_pipeline_compilation_abandoned()) {
 			return;
 		}
 
 		MutexLock local_lock(local_mutex);
+		if (shutting_down.load(std::memory_order_acquire)) {
+			return;
+		}
 		if (compilation_set.has(p_key_hash)) {
 			// Check if the pipeline was already submitted.
 			return;
@@ -187,7 +195,7 @@ public:
 		compilation_tasks.insert(p_key_hash, task_id);
 	}
 
-	void wait_for_pipeline(uint32_t p_key_hash) {
+	void wait_for_pipeline(uint32_t p_key_hash, RSE::PipelineSource p_source = RSE::PIPELINE_SOURCE_MAX) {
 		WorkerThreadPool::TaskID task_id_to_wait = WorkerThreadPool::INVALID_TASK_ID;
 
 		{
@@ -216,10 +224,22 @@ public:
 			if (unlikely(pipe_stall_ms > 0)) {
 				double wait_ms = (OS::get_singleton()->get_ticks_usec() - wait_t0) * 0.001;
 				if (wait_ms >= 2.0) {
-					print_line(vformat("[GARDEN_PIPE_WAIT] ms=%.2f hash=%d", wait_ms, (int64_t)p_key_hash));
+					print_line(vformat("[GARDEN_PIPE_WAIT] ms=%.2f hash=%d src=%d shader=%s", wait_ms, (int64_t)p_key_hash, (int)p_source, debug_name));
 				}
 			}
 		}
+	}
+
+	void set_debug_name(const String &p_name) {
+		debug_name = p_name;
+	}
+
+	void shutdown_pipelines() {
+		{
+			MutexLock local_lock(local_mutex);
+			shutting_down.store(true, std::memory_order_release);
+		}
+		clear_pipelines();
 	}
 
 	// Retrieve a pipeline. It'll return an empty pipeline if it's not available yet, but it'll be guaranteed to succeed if 'wait for compilation' is true and stall as necessary. Source is just an optional number to aid debugging.
@@ -240,7 +260,7 @@ public:
 			compile_pipeline(p_key, p_key_hash, p_source, p_wait_for_compilation);
 
 			if (p_wait_for_compilation) {
-				wait_for_pipeline(p_key_hash);
+				wait_for_pipeline(p_key_hash, p_source);
 				_add_new_pipelines_to_map();
 
 				e = hash_map.getptr(p_key_hash);

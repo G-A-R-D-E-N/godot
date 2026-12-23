@@ -355,6 +355,8 @@ public:
 		bool is_shader_variant_precompiling(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) const;
 		uint64_t get_vertex_input_mask(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader);
 		bool is_variant_ready(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader);
+		bool poll_or_start_variant(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader);
+		virtual void set_path_hint(const String &p_hint) override;
 		RD::PolygonCullMode get_cull_mode_from_cull_variant(CullVariant p_cull_variant);
 		bool is_valid() const;
 
@@ -364,6 +366,7 @@ public:
 	};
 
 	SelfList<ShaderData>::List shader_list;
+	std::atomic<bool> shutting_down = { false };
 
 	RendererRD::MaterialStorage::ShaderData *_create_shader_func();
 	static RendererRD::MaterialStorage::ShaderData *_create_shader_funcs() {
