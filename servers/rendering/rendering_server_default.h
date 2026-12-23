@@ -107,6 +107,7 @@ class RenderingServerDefault : public RenderingServer {
 	std::atomic<bool> background_free_enabled{ false };
 	bool background_free_stopped = false;
 	bool drawn_since_sync = false;
+	uint64_t last_sync_free_frame = UINT64_MAX;
 	BackgroundFreeStats background_free_stats;
 
 	void _queue_background_free(RID p_rid);

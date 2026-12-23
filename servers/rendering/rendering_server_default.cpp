@@ -94,7 +94,7 @@ void RenderingServerDefault::_spend_background_free_budget() {
 	}
 	if (create_thread) {
 		command_queue.push(this, &RenderingServerDefault::_run_background_frees, frees, budget);
-	} else {
+	} else if (!CommandQueueMT::is_flushing_on_this_thread()) {
 		command_queue.flush_if_pending();
 		_run_background_frees(frees, budget);
 	}
@@ -629,7 +629,9 @@ void RenderingServerDefault::set_physics_interpolation_enabled(bool p_enabled) {
 
 void RenderingServerDefault::sync() {
 	if (Thread::is_main_thread()) {
-		if (!drawn_since_sync) {
+		const uint64_t frame = Engine::get_singleton()->get_process_frames();
+		if (!drawn_since_sync && frame != last_sync_free_frame) {
+			last_sync_free_frame = frame;
 			_spend_background_free_budget();
 		}
 		drawn_since_sync = false;

@@ -347,6 +347,10 @@ public:
 		_flush();
 	}
 
+	static bool is_flushing_on_this_thread() {
+		return flushing;
+	}
+
 	void sync() {
 		MutexLock lock(mutex);
 		_sync_internal(lock);
