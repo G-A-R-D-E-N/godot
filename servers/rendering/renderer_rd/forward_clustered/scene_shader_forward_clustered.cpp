@@ -247,7 +247,9 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	ubo_offsets = gen_code.uniform_offsets;
 	texture_uniforms = gen_code.texture_uniforms;
 
-	clear_pipelines();
+	pipeline_hash_map.clear_pipelines();
+	static SafeNumeric<uint64_t> next_pipeline_generation(1);
+	pipeline_generation = next_pipeline_generation.increment();
 
 	// If any form of Alpha Antialiasing is enabled, set the blend mode to alpha to coverage.
 	if (alpha_antialiasing_mode != ALPHA_ANTIALIASING_OFF) {
@@ -641,12 +643,6 @@ bool SceneShaderForwardClustered::ShaderData::is_valid() const {
 	} else {
 		return false;
 	}
-}
-
-void SceneShaderForwardClustered::ShaderData::clear_pipelines() {
-	static SafeNumeric<uint64_t> next_pipeline_generation(1);
-	pipeline_hash_map.clear_pipelines();
-	pipeline_generation = next_pipeline_generation.increment();
 }
 
 SceneShaderForwardClustered::ShaderData::ShaderData() :
@@ -1190,7 +1186,7 @@ void SceneShaderForwardClustered::set_default_specialization(const ShaderSpecial
 	default_specialization = p_specialization;
 
 	for (ShaderData &shader_data : shader_list) {
-		shader_data.clear_pipelines();
+		shader_data.pipeline_hash_map.clear_pipelines();
 	}
 }
 

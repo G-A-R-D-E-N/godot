@@ -3961,7 +3961,6 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/occlusion_culling/caller_helps_workers", true);
 	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_for_indirect_draws", true);
 	GLOBAL_DEF("rendering/limits/forward_renderer/merge_draws_across_depth", false);
-	GLOBAL_DEF_RST("rendering/limits/forward_renderer/draw_packet_cache", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/instance_data_on_worker", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/sort_from_last_order", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/portable_compressed/max_size", PROPERTY_HINT_RANGE, "0,16384,1,suffix:px"), 0);
