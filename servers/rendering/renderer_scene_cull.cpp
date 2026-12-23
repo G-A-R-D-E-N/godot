@@ -871,6 +871,7 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 		instance->scenario->instances.remove(&instance->scenario_item);
 
 		if (instance->indexer_id.is_valid()) {
+			instance->known_until_frame = RSG::rasterizer->get_frame_number() + 2;
 			_unpair_instance(instance);
 		}
 
@@ -4834,6 +4835,7 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 	}
 
 	const uint64_t t2 = unlikely(diag_split) ? OS::get_singleton()->get_ticks_usec() : 0;
+	p_instance->put_off_since_usec = 0;
 	_instance_update_list.remove(&p_instance->update_item);
 
 	UpdateTimes parts;
@@ -4948,26 +4950,85 @@ void RendererSceneCull::update_dirty_instances() const {
 	_new_instances_budget_usec = waits_for_pipelines && GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/add_at_once_above_size") > 0.0f ? CLAMP((inst_t0 - _last_instance_update_usec) / 20, 1500u, 20000u) : 1500u;
 	_new_instances_budget_usec = MAX(_new_instances_budget_usec, _least_new_instances_budget_usec);
 	_last_instance_update_usec = inst_t0;
-	SelfList<Instance>::List deferred_new_instances;
-	while (_instance_update_list.first()) {
-		Instance *inst = _instance_update_list.first()->self();
-		if (inst_processed >= 64u && !inst->indexer_id.is_valid() && !inst->was_in_scene && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH) && OS::get_singleton() && (OS::get_singleton()->get_ticks_usec() - inst_t0) >= _new_instances_budget_usec) {
-			_instance_update_list.remove(&inst->update_item);
-			deferred_new_instances.add(&inst->update_item);
-			if (waits_for_pipelines && inst->scenario != nullptr && inst->visible) {
-				if (inst->update_aabb) {
-					_update_instance_aabb(inst);
-				}
-				_deferred_bounds.push_back(inst->transform.xform(inst->aabb));
+	static const bool log_put_off = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	SelfList<Instance>::List new_instances;
+	SelfList<Instance>::List new_unseen_instances;
+	const auto update_known_instances = [&]() {
+		while (_instance_update_list.first()) {
+			Instance *inst = _instance_update_list.first()->self();
+			if (!inst->indexer_id.is_valid() && !inst->was_in_scene && !inst->pipeline_wait_item.in_list() && inst->known_until_frame < frame && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH)) {
+				_instance_update_list.remove(&inst->update_item);
+				(inst->visible && inst->scenario != nullptr ? new_instances : new_unseen_instances).add(&inst->update_item);
+				continue;
 			}
-			continue;
+			if (unlikely(log_put_off) && inst_processed >= 64u && !inst->indexer_id.is_valid() && inst->visible && inst->scenario != nullptr && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH) && OS::get_singleton()->get_ticks_usec() - inst_t0 >= _new_instances_budget_usec) {
+				_put_off_log.shown_again_late++;
+			}
+			_update_dirty_instance(inst);
+			inst_processed++;
+		}
+	};
+	update_known_instances();
+	const uint64_t new_t0 = OS::get_singleton()->get_ticks_usec();
+	uint32_t new_added = 0;
+	while (SelfList<Instance> *E = new_instances.first()) {
+		if (new_added >= LEAST_NEW_INSTANCES && OS::get_singleton()->get_ticks_usec() - new_t0 >= _new_instances_budget_usec) {
+			break;
+		}
+		Instance *inst = E->self();
+		new_instances.remove(E);
+		_instance_update_list.add(E);
+		if (inst->put_off_since_usec > 0u) {
+			_put_off_log.longest_usec = MAX(_put_off_log.longest_usec, new_t0 - inst->put_off_since_usec);
 		}
 		_update_dirty_instance(inst);
-		inst_processed++;
+		new_added++;
 	}
-	while (SelfList<Instance> *D = deferred_new_instances.first()) {
-		deferred_new_instances.remove(D);
-		_instance_update_list.add(D);
+	while (SelfList<Instance> *E = new_unseen_instances.first()) {
+		if (OS::get_singleton()->get_ticks_usec() - new_t0 >= _new_instances_budget_usec) {
+			break;
+		}
+		new_unseen_instances.remove(E);
+		_instance_update_list.add(E);
+		_update_dirty_instance(E->self());
+	}
+	if (unlikely(log_put_off) && new_added > 0u) {
+		const uint64_t work_usec = OS::get_singleton()->get_ticks_usec() - new_t0;
+		if (work_usec > _put_off_log.most_work_usec) {
+			_put_off_log.most_work_usec = work_usec;
+			_put_off_log.most_work_objects = new_added;
+		}
+	}
+	update_known_instances();
+	while (SelfList<Instance> *E = new_unseen_instances.first()) {
+		new_unseen_instances.remove(E);
+		_instance_update_list.add(E);
+	}
+	uint32_t put_off = 0;
+	while (SelfList<Instance> *E = new_instances.first()) {
+		Instance *inst = E->self();
+		new_instances.remove(E);
+		_instance_update_list.add(E);
+		inst->put_off_since_usec = inst->put_off_since_usec > 0u ? inst->put_off_since_usec : inst_t0;
+		put_off++;
+		if (waits_for_pipelines) {
+			if (inst->update_aabb) {
+				_update_instance_aabb(inst);
+			}
+			_deferred_bounds.push_back(inst->transform.xform(inst->aabb));
+		}
+	}
+	if (unlikely(log_put_off)) {
+		_put_off_log.most_in_picture = MAX(_put_off_log.most_in_picture, put_off);
+		_put_off_log.pictures += put_off > 0u ? 1u : 0u;
+		if (inst_t0 - _put_off_log.printed_usec >= 1000000u) {
+			if (_put_off_log.pictures > 0u || _put_off_log.shown_again_late > 0u || _put_off_log.most_work_usec > 0u) {
+				print_line(vformat("[GARDEN_PUT_OFF] new objects waiting now=%d most in one picture=%d pictures with waiting=%d longest wait=%.1f ms, most work in one picture=%.2f ms for %d new objects, shown again when the time was used up=%d", put_off, _put_off_log.most_in_picture, _put_off_log.pictures, _put_off_log.longest_usec * 0.001, _put_off_log.most_work_usec * 0.001, _put_off_log.most_work_objects, _put_off_log.shown_again_late));
+			}
+			_put_off_log = PutOffLog();
+			_put_off_log.printed_usec = inst_t0;
+		}
 	}
 
 	// Update dirty resources after dirty instances as instance updates may affect resources.

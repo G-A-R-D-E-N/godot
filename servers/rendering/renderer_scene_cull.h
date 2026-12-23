@@ -529,6 +529,8 @@ public:
 		uint64_t pipeline_wait_start_msec = 0;
 		bool pipeline_wait_reported = false;
 		std::atomic<bool> was_in_scene = { false };
+		uint64_t put_off_since_usec = 0;
+		uint64_t known_until_frame = 0;
 
 		AABB *custom_aabb = nullptr; // <Zylann> would using aabb directly with a bool be better?
 		float extra_margin;
@@ -678,6 +680,17 @@ public:
 
 	mutable SelfList<Instance>::List _instance_update_list;
 	mutable SelfList<Instance>::List _instance_pipeline_wait_list;
+	static constexpr uint32_t LEAST_NEW_INSTANCES = 32u;
+	struct PutOffLog {
+		uint64_t printed_usec = 0;
+		uint64_t longest_usec = 0;
+		uint64_t most_work_usec = 0;
+		uint32_t most_work_objects = 0;
+		uint32_t most_in_picture = 0;
+		uint32_t pictures = 0;
+		uint32_t shown_again_late = 0;
+	};
+	mutable PutOffLog _put_off_log;
 	mutable uint32_t _instances_waiting_logged = 0;
 	mutable bool _adding_ready_instances = false;
 	mutable BinaryMutex _waiting_bounds_mutex;
