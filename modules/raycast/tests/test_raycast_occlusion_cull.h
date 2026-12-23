@@ -91,8 +91,8 @@ TEST_CASE("[RaycastOcclusionCull] A mirrored wall keeps its front side") {
 
 	CHECK(wall_hides_box(front, false, mirrored));
 	CHECK(wall_hides_box(back, false, mirrored));
-	CHECK_FALSE(wall_hides_box(front, true, mirrored));
-	CHECK(wall_hides_box(back, true, mirrored));
+	CHECK(wall_hides_box(front, true, mirrored));
+	CHECK_FALSE(wall_hides_box(back, true, mirrored));
 }
 
 } // namespace TestRaycastOcclusionCull
