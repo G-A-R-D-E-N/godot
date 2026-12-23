@@ -75,6 +75,7 @@ struct GiThumbnailRequest {
 	int mip_count = 1;
 	int block_bytes = 0;
 	bool signed_rgtc = false;
+	bool grey = false;
 };
 
 struct GiThumbnailOut {

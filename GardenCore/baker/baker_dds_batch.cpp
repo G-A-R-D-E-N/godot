@@ -61,6 +61,7 @@ struct DdsBatchItem {
 	int block_bytes = 0;
 	int mip_count = 0;
 	bool rebuilt_linear_mips = false;
+	bool grey = false;
 	GiThumbnailOut thumb;
 
 	std::vector<uint8_t> block_chain;
@@ -127,6 +128,7 @@ bool load_and_slice_dds_chain(DdsBatchItem &r_item, bool &r_use_mips) {
 	r_item.width = top_w;
 	r_item.height = top_h;
 	r_item.godot_format = hdr.godot_format;
+	r_item.grey = hdr.grey;
 	r_item.block_bytes = hdr.block_bytes;
 	r_item.mip_count = r_use_mips ? levels : 1;
 	r_item.mip0_bytes = mip0_bytes;
@@ -272,6 +274,7 @@ void pack_single_dds_item(DdsBatchItem &r_item, const Vector<BakeJobResult> &p_b
 			r_item.mip_count,
 			r_item.block_bytes,
 			false,
+			r_item.grey,
 		};
 		extract_gi_thumbnail(treq, r_item.thumb);
 	}
