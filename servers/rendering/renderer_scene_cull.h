@@ -34,6 +34,7 @@
 
 #include "core/math/dynamic_bvh.h"
 #include "core/math/transform_interpolator.h"
+#include "core/object/worker_thread_pool.h"
 #include "core/templates/bin_sorted_array.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/paged_allocator.h"
@@ -514,6 +515,8 @@ public:
 		SelfList<Instance> update_item;
 		SelfList<Instance> pipeline_wait_item;
 		uint64_t pipeline_wait_start_msec = 0;
+		bool pipeline_wait_reported = false;
+		bool was_in_scene = false;
 
 		AABB *custom_aabb = nullptr; // <Zylann> would using aabb directly with a bool be better?
 		float extra_margin;
@@ -1113,6 +1116,8 @@ public:
 	RendererSceneRender::RenderSDFGIUpdateData sdfgi_update_data;
 
 	uint32_t thread_cull_threshold = 200;
+	bool cull_caller_helps = false;
+	void _finish_cull_group(WorkerThreadPool::GroupID p_group) const;
 	bool dithered_instance_fade = false;
 	bool directional_shadow_static_cache_enabled = false;
 
@@ -1276,7 +1281,8 @@ public:
 	static float zoom_visibility_range_scale(const Projection &p_projection, bool p_orthogonal, float p_reference_fov, float p_max_scale);
 	void render_camera(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_camera, RID p_scenario, RID p_viewport, Size2 p_viewport_size, uint32_t p_jitter_phase_count, float p_screen_mesh_lod_threshold, RID p_shadow_atlas, float p_window_output_max_value, RenderingServerTypes::RenderInfo *r_render_info = nullptr);
 	void update_dirty_instances() const;
-	bool _add_ready_instances(uint64_t p_start_usec) const;
+	bool _add_ready_instances() const;
+	void _update_captures_around(const Instance *p_instance) const;
 
 	void render_particle_colliders();
 	virtual void render_probes();

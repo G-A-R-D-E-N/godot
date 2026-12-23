@@ -864,6 +864,7 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
+	instance->was_in_scene = false;
 
 	if (instance->scenario) {
 		invalidate_static_shadow_for_instance<InstanceData>(instance->scenario, instance);
@@ -1906,15 +1907,17 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 	}
 
 	if (!p_instance->indexer_id.is_valid()) {
-		if (!_adding_ready_instances && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
+		if (!_adding_ready_instances && !p_instance->was_in_scene && p_instance->base_type != RSE::INSTANCE_PARTICLES && ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
 			if (!p_instance->pipeline_wait_item.in_list()) {
 				p_instance->pipeline_wait_start_msec = OS::get_singleton()->get_ticks_msec();
+				p_instance->pipeline_wait_reported = false;
 				_instance_pipeline_wait_list.add_last(&p_instance->pipeline_wait_item);
 			}
 			p_instance->prev_transformed_aabb = p_instance->transformed_aabb;
 			return;
 		}
 		if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
+			p_instance->was_in_scene = true;
 			p_instance->indexer_id = p_instance->scenario->indexers[Scenario::INDEXER_GEOMETRY].insert(bvh_aabb, p_instance);
 			invalidate_static_shadow_on_bvh_insert<Instance, InstanceData, InstanceGeometryData>(p_instance);
 		} else {
@@ -3084,6 +3087,14 @@ bool RendererSceneCull::_visibility_parent_check(const CullData &p_cull_data, co
 	return ((parent_flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_NEEDS_CHECK) == InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE) || (parent_flags & InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
 }
 
+void RendererSceneCull::_finish_cull_group(WorkerThreadPool::GroupID p_group) const {
+	if (cull_caller_helps) {
+		WorkerThreadPool::get_singleton()->help_and_wait_for_group_task_completion(p_group);
+	} else {
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(p_group);
+	}
+}
+
 void RendererSceneCull::_scene_cull_threaded(uint32_t p_thread, CullData *cull_data) {
 	uint32_t cull_total = cull_data->scenario->instance_data.size();
 	uint32_t total_threads = cull_data->cull_threads;
@@ -3139,6 +3150,12 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 		}
 	}
 
+	uint8_t redrawn_cascades = 0;
+	if (shadow_count > 0) {
+		for (uint32_t k = 0; k < cull_state->shadows[0].cascade_count && k < 8; k++) {
+			redrawn_cascades |= cull_state->shadows[0].cascades[k].static_cache_rebuild ? uint8_t(1u << k) : uint8_t(0);
+		}
+	}
 	const uint8_t spread_adopt_bit = shadow_count > 0 && cull_state->spread.adopt_cascade >= 0 ? uint8_t(1u << cull_state->spread.adopt_cascade) : uint8_t(0);
 	const uint32_t spread_adopt_id = cull_state->spread.adopt_id;
 	const bool spread_draw = shadow_count > 0 && cull_state->spread.draw_cascade >= 0;
@@ -3152,6 +3169,9 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 		if (unlikely(spread_adopt_bit != 0)) {
 			uint8_t &cached_cascades = idata.instance->static_shadow_cached_cascades;
 			cached_cascades = idata.instance->static_shadow_spread_id == spread_adopt_id ? uint8_t(cached_cascades | spread_adopt_bit) : uint8_t(cached_cascades & ~spread_adopt_bit);
+		}
+		if (unlikely(redrawn_cascades != 0) && (idata.visibility_index != -1 || idata.parent_array_index != -1)) {
+			idata.instance->static_shadow_cached_cascades &= uint8_t(~redrawn_cascades);
 		}
 		uint32_t visibility_flags = idata.flags & (InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN_CLOSE_RANGE | InstanceData::FLAG_VISIBILITY_DEPENDENCY_HIDDEN | InstanceData::FLAG_VISIBILITY_DEPENDENCY_FADE_CHILDREN);
 		int32_t visibility_check = -1;
@@ -3667,13 +3687,14 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 			if (visibility_cull_data.cull_count > thread_cull_threshold) {
 				WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &RendererSceneCull::_visibility_cull_threaded, &visibility_cull_data, WorkerThreadPool::get_singleton()->get_thread_count(), -1, true, SNAME("VisibilityCullInstances"));
-				WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+				_finish_cull_group(group_task);
 			} else {
 				_visibility_cull(visibility_cull_data, visibility_cull_data.cull_offset, visibility_cull_data.cull_offset + visibility_cull_data.cull_count);
 			}
 		}
 	}
 
+	const uint64_t grs_t_visibility = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	RENDER_TIMESTAMP("Cull 3D Scene");
 
 	//rasterizer->set_camera(p_camera_data->main_transform, p_camera_data.main_projection, p_camera_data.is_orthogonal);
@@ -3741,6 +3762,8 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 
 	scene_cull_result.clear(cull.shadow_count, cull.sdfgi.region_count);
 
+	const uint64_t grs_t_setup = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
+	uint64_t grs_t_cull = 0;
 	{
 		uint64_t cull_from = 0;
 		uint64_t cull_to = scenario->instance_data.size();
@@ -3769,7 +3792,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 			}
 
 			WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &RendererSceneCull::_scene_cull_threaded, &cull_data, active_cull_threads, -1, true, SNAME("RenderCullInstances"));
-			WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+			_finish_cull_group(group_task);
 
 			for (uint32_t t = 0; t < active_cull_threads; t++) {
 				scene_cull_result.append_from(scene_cull_result_threads[t], cull.shadow_count, cull.sdfgi.region_count);
@@ -3787,6 +3810,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		print_line("time taken: " + rtos(time_avg / time_count));
 #endif
 
+		grs_t_cull = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 		if (scene_cull_result.mesh_instances.size()) {
 			for (uint64_t i = 0; i < scene_cull_result.mesh_instances.size(); i++) {
 				RSG::mesh_storage->mesh_instance_check_for_update(scene_cull_result.mesh_instances[i]);
@@ -3795,6 +3819,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		}
 	}
 
+	const uint64_t grs_t_meshes = unlikely(garden_rs_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 	//render shadows
 
 	max_shadows_used = 0;
@@ -4049,9 +4074,14 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 	if (unlikely(garden_rs_stall_usec > 0)) {
 		const uint64_t grs_t_end = OS::get_singleton()->get_ticks_usec();
 		if ((grs_t_end - grs_t0) >= garden_rs_stall_usec) {
-			print_line(vformat("[GARDEN_RS_STALL] total=%.2fms pre_rs=%.2fms rs_render=%.2fms shd_passes=%d geom=%d",
+			print_line(vformat("[GARDEN_RS_STALL] total=%.2fms pre_rs=%.2fms (visibility=%.2f setup=%.2f cull=%.2f meshes=%.2f lights=%.2f) rs_render=%.2fms shd_passes=%d geom=%d",
 					(double)(grs_t_end - grs_t0) * 0.001,
 					(double)(grs_t_pre_rs - grs_t0) * 0.001,
+					(double)(grs_t_visibility - grs_t0) * 0.001,
+					(double)(grs_t_setup - grs_t_visibility) * 0.001,
+					(double)(grs_t_cull - grs_t_setup) * 0.001,
+					(double)(grs_t_meshes - grs_t_cull) * 0.001,
+					(double)(grs_t_pre_rs - grs_t_meshes) * 0.001,
 					(double)(grs_t_end - grs_t_pre_rs) * 0.001,
 					(int64_t)max_shadows_used,
 					(int64_t)scene_cull_result.geometry_instances.size()));
@@ -4769,12 +4799,32 @@ void RendererSceneCull::update_dirty_instances() const {
 	// Update dirty resources after dirty instances as instance updates may affect resources.
 	RSG::utilities->update_dirty_resources();
 
-	if (_instance_pipeline_wait_list.first() != nullptr && _add_ready_instances(inst_t0)) {
+	if (_instance_pipeline_wait_list.first() != nullptr && _add_ready_instances()) {
 		RSG::utilities->update_dirty_resources();
 	}
 }
 
-bool RendererSceneCull::_add_ready_instances(uint64_t p_start_usec) const {
+void RendererSceneCull::_update_captures_around(const Instance *p_instance) const {
+	struct MarkCapture {
+		const RendererSceneCull *cull;
+		_FORCE_INLINE_ bool operator()(void *p_data) {
+			Instance *volume = (Instance *)p_data;
+			if (volume->base_type == RSE::INSTANCE_REFLECTION_PROBE) {
+				volume->scenario->instance_data[volume->array_index].flags |= InstanceData::FLAG_REFLECTION_PROBE_DIRTY;
+			} else if (volume->base_type == RSE::INSTANCE_PARTICLES_COLLISION && RSG::particles_storage->particles_collision_is_heightfield(volume->base)) {
+				cull->heightfield_particle_colliders_update_list.insert(volume);
+			}
+			return false;
+		}
+	};
+	MarkCapture mark;
+	mark.cull = this;
+	p_instance->scenario->indexers[Scenario::INDEXER_VOLUMES].aabb_query(p_instance->transformed_aabb, mark);
+}
+
+bool RendererSceneCull::_add_ready_instances() const {
+	const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
+	scene_render->begin_pipelines_ready_checks();
 	uint32_t added = 0;
 	uint32_t waiting = 0;
 	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
@@ -4782,7 +4832,7 @@ bool RendererSceneCull::_add_ready_instances(uint64_t p_start_usec) const {
 	SelfList<Instance> *next = nullptr;
 	for (SelfList<Instance> *E = _instance_pipeline_wait_list.first(); E != nullptr; E = next) {
 		next = E->next();
-		if (added >= 64u && (OS::get_singleton()->get_ticks_usec() - p_start_usec) >= 1500u) {
+		if (added >= 64u && (OS::get_singleton()->get_ticks_usec() - start_usec) >= 1500u) {
 			break;
 		}
 		Instance *inst = E->self();
@@ -4792,11 +4842,22 @@ bool RendererSceneCull::_add_ready_instances(uint64_t p_start_usec) const {
 		}
 		InstanceGeometryData *geom = static_cast<InstanceGeometryData *>(inst->base_data);
 		if (inst->update_item.in_list() || (!geom->geometry_instance->are_pipelines_ready() && now_msec - inst->pipeline_wait_start_msec < 30000u)) {
+			if (unlikely(!inst->pipeline_wait_reported && now_msec - inst->pipeline_wait_start_msec > 1000u)) {
+				inst->pipeline_wait_reported = true;
+				const Vector3 center = inst->transformed_aabb.get_center();
+				print_line(vformat("[GARDEN_OBJECT_WAITS] over 1 s for its shaders: %s at (%.1f, %.1f, %.1f) object=%d", inst->base_type == RSE::INSTANCE_MESH ? RSG::mesh_storage->mesh_get_path(inst->base) : String("no mesh"), center.x, center.y, center.z, (int64_t)(uint64_t)inst->object_id));
+			}
 			waiting++;
 			continue;
 		}
 		_instance_pipeline_wait_list.remove(E);
 		_update_instance(inst);
+		if (unlikely(inst->pipeline_wait_reported)) {
+			print_line(vformat("[GARDEN_OBJECT_WAITS] added after %d ms, object=%d", (int64_t)(now_msec - inst->pipeline_wait_start_msec), (int64_t)(uint64_t)inst->object_id));
+		}
+		if (now_msec > inst->pipeline_wait_start_msec && inst->indexer_id.is_valid()) {
+			_update_captures_around(inst);
+		}
 		added++;
 	}
 	_adding_ready_instances = false;
@@ -4999,6 +5060,7 @@ RendererSceneCull::RendererSceneCull() {
 
 	indexer_update_iterations = GLOBAL_GET("rendering/limits/spatial_indexer/update_iterations_per_frame");
 	thread_cull_threshold = GLOBAL_GET("rendering/limits/spatial_indexer/threaded_cull_minimum_instances");
+	cull_caller_helps = GLOBAL_GET("rendering/limits/spatial_indexer/caller_helps_workers");
 	thread_cull_threshold = MAX(thread_cull_threshold, (uint32_t)WorkerThreadPool::get_singleton()->get_thread_count()); //make sure there is at least one thread per CPU
 	RendererSceneOcclusionCull::HZBuffer::occlusion_jitter_enabled = GLOBAL_GET("rendering/occlusion_culling/jitter_projection");
 	dithered_instance_fade = GLOBAL_GET("rendering/visibility/dithered_instance_fade");
