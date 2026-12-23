@@ -281,6 +281,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 					times.usec[i] = 0;
 				}
 				line += vformat(" cull_instances=%d cull_chunks=%d", times.cull_instances, times.cull_chunks);
+				times.cull_instances = times.cull_chunks = 0;
 				print_line(line);
 				times.frames = 0;
 				times.last_print = gd_t6;

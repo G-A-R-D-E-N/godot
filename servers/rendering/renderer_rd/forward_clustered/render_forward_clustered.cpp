@@ -3575,17 +3575,18 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				uint32_t skinned = 0;
 				uint32_t multimesh = 0;
 				uint32_t particles = 0;
-				uint32_t merged = 0;
+				uint32_t draws = 0;
 				for (const GeometryInstanceSurfaceDataCache *surf : render_list[RENDER_LIST_OPAQUE].elements) {
 					skinned += surf->owner->mesh_instance.is_valid();
 					multimesh += surf->owner->data->base_type == RSE::INSTANCE_MULTIMESH;
 					particles += surf->owner->data->base_type == RSE::INSTANCE_PARTICLES;
 				}
-				for (const RenderElementInfo &info : render_list[RENDER_LIST_OPAQUE].element_info) {
-					merged += info.repeat > 1;
+				const LocalVector<RenderElementInfo> &infos = render_list[RENDER_LIST_OPAQUE].element_info;
+				for (uint32_t i = 0; i < infos.size(); i += MAX(1u, uint32_t(infos[i].repeat))) {
+					draws++;
 				}
-				print_line(vformat("[GARDEN_OPAQUE_KINDS] opaque=%d skinned=%d multimesh=%d particles=%d merged_runs=%d motion=%d alpha=%d depth_pass=%d depth_mode=%d unified_hiz=%d visbuf=%d",
-						(int64_t)render_list[RENDER_LIST_OPAQUE].elements.size(), skinned, multimesh, particles, merged,
+				print_line(vformat("[GARDEN_OPAQUE_KINDS] opaque=%d skinned=%d multimesh=%d particles=%d draws=%d motion=%d alpha=%d depth_pass=%d depth_mode=%d unified_hiz=%d visbuf=%d",
+						(int64_t)render_list[RENDER_LIST_OPAQUE].elements.size(), skinned, multimesh, particles, draws,
 						(int64_t)render_list[RENDER_LIST_MOTION].elements.size(), (int64_t)render_list[RENDER_LIST_ALPHA].elements.size(),
 						int(depth_pre_pass), int(depth_pass_mode), int(using_unified_hiz), int(visbuf_active)));
 				s_win = grfc_t6;
@@ -6212,7 +6213,7 @@ RenderForwardClustered::RenderForwardClustered() {
 	/* SCENE SHADER */
 
 	dithered_instance_fade = GLOBAL_GET("rendering/visibility/dithered_instance_fade");
-	draw_packet_cache = GLOBAL_DEF_RST("rendering/limits/forward_renderer/draw_packet_cache", false);
+	draw_packet_cache = GLOBAL_GET("rendering/limits/forward_renderer/draw_packet_cache");
 
 	{
 		String defines;

@@ -1265,6 +1265,8 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 				}
 
 				if (framebuffer && render_pass) {
+					const uint64_t replay_start = unlikely(draw_list_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
+					const uint64_t replay_wait = draw_list_times.wait_usec;
 					if (draw_list_command->secondary_count > 0) {
 						bool all_recorded = true;
 						for (uint32_t s = 0; s < draw_list_command->secondary_count; s++) {
@@ -1296,13 +1298,12 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 							driver->command_end_render_pass(r_command_buffer);
 						}
 					} else {
-						const uint64_t inline_start = unlikely(draw_list_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 						driver->command_begin_render_pass(r_command_buffer, render_pass, framebuffer, draw_list_command->command_buffer_type, draw_list_command->region, clear_values);
 						_run_draw_list_command(r_command_buffer, draw_list_command->instruction_data(), draw_list_command->instruction_data_size);
 						driver->command_end_render_pass(r_command_buffer);
-						if (unlikely(draw_list_times.enabled)) {
-							draw_list_times.inline_usec += OS::get_singleton()->get_ticks_usec() - inline_start;
-						}
+					}
+					if (unlikely(draw_list_times.enabled)) {
+						draw_list_times.replay_usec += OS::get_singleton()->get_ticks_usec() - replay_start - (draw_list_times.wait_usec - replay_wait);
 					}
 				}
 			} break;
@@ -2536,7 +2537,7 @@ void RenderingDeviceGraph::add_draw_list_end() {
 	uint32_t trackers_count = framebuffer_cache != nullptr ? framebuffer_cache->trackers.size() : 0;
 	uint32_t trackers_and_ops_size = (sizeof(ResourceTracker *) + sizeof(RDD::AttachmentLoadOp) + sizeof(RDD::AttachmentStoreOp)) * trackers_count;
 	uint32_t instruction_data_size = draw_instruction_list.data.size();
-	const bool record_early = framebuffer_cache != nullptr && !draw_instruction_list.split_cmd_buffer && !draw_instruction_list.has_subpasses && _can_record_draw_list_early(instruction_data_size);
+	const bool record_early = framebuffer_cache != nullptr && !draw_instruction_list.split_cmd_buffer && !draw_instruction_list.has_subpasses && early_secondary_recording && instruction_data_size >= early_secondary_min_bytes && _get_early_secondary_slots() > 0;
 	uint32_t command_size = sizeof(RecordedDrawListCommand) + clear_values_size + trackers_and_ops_size + (record_early ? 0 : instruction_data_size);
 	RecordedDrawListCommand *command = static_cast<RecordedDrawListCommand *>(_allocate_command(command_size, command_index));
 	command->type = RecordedCommand::TYPE_DRAW_LIST;
@@ -2613,6 +2614,7 @@ void RenderingDeviceGraph::add_draw_list_end() {
 		draw_list_times.lists++;
 		draw_list_times.bytes += instruction_data_size;
 		if (instruction_data_size >= 16384 && draw_list_times.sizes_used < DrawListTimes::MAX_SIZES) {
+			draw_list_times.sizes_early[draw_list_times.sizes_used] = record_early;
 			draw_list_times.sizes[draw_list_times.sizes_used++] = instruction_data_size;
 		}
 	}
@@ -2966,7 +2968,11 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			commands_sorted.sort();
 			auto run_dl_cb = [](RenderingDeviceGraph *p_g, RDD::CommandBufferID p_cb, const uint8_t *p_data, uint32_t p_sz) { p_g->_run_draw_list_command(p_cb, p_data, p_sz); };
 			auto res_rp_cb = [](RenderingDeviceGraph *p_g, const RecordedDrawListCommand *p_dl, RDD::RenderPassID &r_rp, RDD::FramebufferID &r_fb) { p_g->_get_draw_list_render_pass_and_framebuffer(p_dl, r_rp, r_fb); };
+			const uint64_t dispatch_start = unlikely(draw_list_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 			_dispatch_secondary_draw_lists(commands_sorted.ptr(), command_count, run_dl_cb, res_rp_cb);
+			if (unlikely(draw_list_times.enabled)) {
+				draw_list_times.dispatch_usec += OS::get_singleton()->get_ticks_usec() - dispatch_start;
+			}
 			if (unlikely(garden_rdg_prof)) {
 				grdg_sort_us = OS::get_singleton()->get_ticks_usec() - gs0;
 			}
@@ -3023,7 +3029,11 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 		} else {
 			auto run_dl_cb = [](RenderingDeviceGraph *p_g, RDD::CommandBufferID p_cb, const uint8_t *p_data, uint32_t p_sz) { p_g->_run_draw_list_command(p_cb, p_data, p_sz); };
 			auto res_rp_cb = [](RenderingDeviceGraph *p_g, const RecordedDrawListCommand *p_dl, RDD::RenderPassID &r_rp, RDD::FramebufferID &r_fb) { p_g->_get_draw_list_render_pass_and_framebuffer(p_dl, r_rp, r_fb); };
+			const uint64_t dispatch_start = unlikely(draw_list_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 			_dispatch_secondary_draw_lists(commands_sorted.ptr(), command_count, run_dl_cb, res_rp_cb);
+			if (unlikely(draw_list_times.enabled)) {
+				draw_list_times.dispatch_usec += OS::get_singleton()->get_ticks_usec() - dispatch_start;
+			}
 			for (uint32_t i = 0; i < command_count; i++) {
 				_group_barriers_for_render_commands(r_command_buffer, &commands_sorted[i], 1, p_full_barriers);
 				_run_render_commands(i, &commands_sorted[i], 1, r_command_buffer, r_command_buffer_pool, current_label_index, current_label_level);
