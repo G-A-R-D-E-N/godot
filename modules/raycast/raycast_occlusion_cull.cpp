@@ -319,6 +319,7 @@ void RaycastOcclusionCull::scenario_remove_instance(RID p_scenario, RID p_instan
 				occluder->users.erase(InstanceID(p_scenario, p_instance));
 			}
 
+			instance.occluder = RID();
 			scenario.removed_instances.push_back(p_instance);
 			instance.removed = true;
 		}
