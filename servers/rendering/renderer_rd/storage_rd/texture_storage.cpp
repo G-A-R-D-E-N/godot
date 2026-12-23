@@ -38,6 +38,12 @@
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/rendering_server_globals.h"
 
+#include "modules/modules_enabled.gen.h"
+
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+#include "modules/texture_streaming/texture_streaming.h"
+#endif
+
 using namespace RendererRD;
 
 ///////////////////////////////////////////////////////////////////////////
@@ -829,6 +835,7 @@ void TextureStorage::canvas_texture_set_channel(RID p_canvas_texture, RSE::Canva
 		} break;
 	}
 	ct->clear_cache();
+	_keep_streamed_texture_full(p_texture);
 }
 
 void TextureStorage::canvas_texture_set_shading_parameters(RID p_canvas_texture, const Color &p_specular_color, float p_shininess) {
@@ -866,6 +873,7 @@ TextureStorage::CanvasTextureInfo TextureStorage::canvas_texture_get_info(RID p_
 		if (!t->canvas_texture) {
 			t->canvas_texture = memnew(CanvasTexture);
 			t->canvas_texture->diffuse = p_texture;
+			_keep_streamed_texture_full(p_texture);
 		}
 
 		ct = t->canvas_texture;
@@ -2152,9 +2160,23 @@ void TextureStorage::texture_replace_compatible(RID p_texture, RID p_by_texture)
 	Vector<RID> proxies_to_update = tex->proxies;
 	Vector<RID> proxies_to_redirect = by_tex->proxies;
 
+	const RID streaming_state = tex->streaming_state;
+	const bool streaming_kept_full = tex->streaming_kept_full;
+	const bool external_writes = tex->external_writes;
+	const int width_2d = tex->width_2d;
+	const int height_2d = tex->height_2d;
+	const String path = tex->path;
 	const uint64_t previous_data_version = tex->data_version;
 	*tex = *by_tex;
 	tex->data_version = previous_data_version + 1;
+	tex->streaming_state = streaming_state;
+	if (streaming_state.is_valid()) {
+		tex->streaming_kept_full = streaming_kept_full;
+		tex->external_writes = external_writes;
+		tex->width_2d = width_2d;
+		tex->height_2d = height_2d;
+		tex->path = path;
+	}
 
 	tex->proxies = proxies_to_update; //restore proxies, so they can be updated
 
@@ -2185,6 +2207,18 @@ void TextureStorage::texture_replace_compatible(RID p_texture, RID p_by_texture)
 	texture_owner.free(p_by_texture);
 
 	decal_atlas_mark_dirty_on_texture(p_texture);
+	area_light_atlas_mark_dirty_on_texture(p_texture);
+}
+
+void TextureStorage::_keep_streamed_texture_full(RID p_texture) const {
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	Texture *tex = texture_owner.get_or_null(p_texture);
+	TextureStreaming *streaming = TextureStreaming::get_singleton();
+	if (tex != nullptr && tex->streaming_state.is_valid() && !tex->streaming_kept_full && streaming != nullptr && streaming->keeps_unmeasured_full()) {
+		tex->streaming_kept_full = true;
+		streaming->texture_keep_full(tex->streaming_state);
+	}
+#endif
 }
 
 void TextureStorage::texture_set_size_override(RID p_texture, int p_width, int p_height) {
@@ -2375,6 +2409,9 @@ RID TextureStorage::texture_get_rd_texture(RID p_texture, bool p_srgb) const {
 	if (!tex) {
 		return RID();
 	}
+	if (unlikely(tex->streaming_state.is_valid())) {
+		_keep_streamed_texture_full(p_texture);
+	}
 
 	return (p_srgb && tex->rd_texture_srgb.is_valid()) ? tex->rd_texture_srgb : tex->rd_texture;
 }
@@ -2396,6 +2433,7 @@ bool TextureStorage::texture_has_external_writes(RID p_texture) const {
 uint64_t TextureStorage::texture_get_native_handle(RID p_texture, bool p_srgb) const {
 	Texture *tex = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL_V(tex, 0);
+	_keep_streamed_texture_full(p_texture);
 	const RID rd = p_srgb && tex->rd_texture_srgb.is_valid() ? tex->rd_texture_srgb : tex->rd_texture;
 	const uint64_t handle = RD::get_singleton()->get_driver_resource(RD::DRIVER_RESOURCE_TEXTURE, rd);
 	Texture *base = _texture_get_base(tex);
@@ -3783,6 +3821,7 @@ void TextureStorage::texture_add_to_area_light_atlas(RID p_texture) {
 		t.users = 1;
 		area_light_atlas.textures[p_texture] = t;
 		area_light_atlas.dirty = true;
+		_keep_streamed_texture_full(p_texture);
 	} else {
 		AreaLightAtlas::Texture *t = area_light_atlas.textures.getptr(p_texture);
 		t->users++;
@@ -4201,6 +4240,7 @@ void TextureStorage::texture_add_to_decal_atlas(RID p_texture, bool p_panorama_t
 		t.panorama_to_dp_users = p_panorama_to_dp ? 1 : 0;
 		decal_atlas.textures[p_texture] = t;
 		decal_atlas.dirty = true;
+		_keep_streamed_texture_full(p_texture);
 	} else {
 		DecalAtlas::Texture *t = decal_atlas.textures.getptr(p_texture);
 		t->users++;
@@ -5567,4 +5607,5 @@ void TextureStorage::texture_2d_attach_streaming_state(RID p_texture, RID p_stre
 	Texture *tex = texture_owner.get_or_null(p_texture);
 	ERR_FAIL_NULL_MSG(tex, "Invalid texture RID.");
 	tex->streaming_state = p_streaming_state;
+	tex->streaming_kept_full = false;
 }

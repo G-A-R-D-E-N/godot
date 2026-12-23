@@ -1112,6 +1112,12 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 	}
 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
+	if (!measures_texture_size && !material_feedback_textures.is_empty() && TextureStreaming::get_singleton()->keeps_unmeasured_full()) {
+		for (const RID &state : material_feedback_textures) {
+			TextureStreaming::get_singleton()->texture_keep_full(state);
+		}
+		material_feedback_textures.clear();
+	}
 	if (material_feedback_rid.is_valid() || !material_feedback_textures.is_empty()) {
 		material_feedback_rid = TextureStreaming::get_singleton()->material_set_textures(material_feedback_rid, material_feedback_textures);
 	}

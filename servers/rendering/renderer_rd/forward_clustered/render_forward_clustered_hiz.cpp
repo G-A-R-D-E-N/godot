@@ -186,7 +186,7 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(const GeometryInstanceFo
 	if ((p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) || !p_inst->mesh_instance.is_null() || (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES)) {
 		return false;
 	}
-	if (p_surf->material == nullptr || p_surf->shader == nullptr || !p_surf->shader->visbuf_eligible) {
+	if (p_surf->material == nullptr || p_surf->shader == nullptr || !p_surf->shader->visbuf_eligible || p_surf->material->material_feedback_rid.is_valid()) {
 		return false;
 	}
 	const SceneShaderForwardClustered::ShaderData *sd = p_surf->shader;

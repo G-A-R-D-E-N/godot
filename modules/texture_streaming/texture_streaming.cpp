@@ -128,7 +128,7 @@ void TextureStreaming::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("flush_completed"));
 }
 
-RID TextureStreaming::texture_configure_streaming(RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod, int p_max_lod, Callable p_reload_callable) {
+RID TextureStreaming::texture_configure_streaming(RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod, int p_max_lod, Callable p_reload_callable, int p_loaded_mip) {
 	ERR_FAIL_COND_V(p_texture.is_null(), RID());
 	ERR_FAIL_COND_V(p_width == 0, RID());
 	ERR_FAIL_COND_V(p_height == 0, RID());
@@ -145,7 +145,7 @@ RID TextureStreaming::texture_configure_streaming(RID p_texture, Image::Format p
 	state.min_lod_override = uint8_t(CLAMP(p_min_lod, int(LOD_NO_OVERRIDE), int(MAX_LOD_OVERRIDE)));
 	state.max_lod_override = uint8_t(CLAMP(p_max_lod, int(LOD_NO_OVERRIDE), int(MAX_LOD_OVERRIDE)));
 	state.reload_callable = p_reload_callable;
-	state.current_mip.store(INVALID_MIP, std::memory_order_relaxed);
+	state.current_mip.store(p_loaded_mip >= 0 ? uint8_t(MIN(p_loaded_mip, int(MAX_LOD_LEVEL))) : INVALID_MIP, std::memory_order_relaxed);
 	state.pending_reload_mip.store(INVALID_MIP, std::memory_order_relaxed);
 	state.requested_tick_msec = 0;
 
@@ -209,6 +209,21 @@ void TextureStreaming::_texture_update_impl(RID p_rid, int p_width, int p_height
 	}
 }
 
+void TextureStreaming::texture_keep_full(RID p_rid) {
+	if (feedback_buffer_thread.is_started()) {
+		command_queue.push_internal("_texture_keep_full_impl", this, &TextureStreaming::_texture_keep_full_impl, p_rid);
+	} else {
+		_texture_keep_full_impl(p_rid);
+	}
+}
+
+void TextureStreaming::_texture_keep_full_impl(RID p_rid) {
+	StreamingState *state = streaming_info_owner.get_or_null(p_rid);
+	if (state) {
+		state->keep_full = true;
+	}
+}
+
 RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures) {
 	ERR_NOT_ON_RENDER_THREAD_V(RID());
 	MutexLock lock(material_mutex);
@@ -246,6 +261,8 @@ void TextureStreaming::register_project_settings() {
 	// Inactivity decay: time per mip level of decay in milliseconds.
 	// The first decay happens after one rate period. Set to 0 to disable decay.
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/inactivity_decay_rate_ms", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 5000);
+	GLOBAL_DEF_RST("rendering/textures/streaming/portable_compressed", false);
+	GLOBAL_DEF_RST("rendering/textures/streaming/keep_unmeasured_full", true);
 }
 
 TextureStreaming::TextureStreaming() {
@@ -253,6 +270,8 @@ TextureStreaming::TextureStreaming() {
 
 	// Load initial settings.
 	setting_streaming_is_enabled = GLOBAL_GET("rendering/textures/streaming/enabled");
+	setting_portable_compressed = GLOBAL_GET("rendering/textures/streaming/portable_compressed");
+	setting_keep_unmeasured_full = GLOBAL_GET("rendering/textures/streaming/keep_unmeasured_full");
 	setting_max_ops_per_second = GLOBAL_GET("rendering/textures/streaming/max_ops_per_second");
 	setting_min_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/min_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
 	setting_max_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/max_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
@@ -608,6 +627,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 
 	// Phase 1: Build candidate list with initial target mip levels.
 	uint64_t total_requested_bytes = 0;
+	uint32_t full_count = 0;
 	for (uint32_t i = 0; i < buffers.size(); i++) {
 		StreamingState *state = streaming_info_owner.get_or_null(buffers[i]);
 		if (!state || state->removing.load(std::memory_order_relaxed)) {
@@ -638,6 +658,11 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 				selected_min_lod = texture_min_lod;
 				selected_max_lod = texture_min_lod;
 			}
+		}
+		const uint8_t loaded_lod = selected_max_lod;
+		if (state->keep_full) {
+			selected_max_lod = selected_min_lod;
+			full_count++;
 		}
 
 		uint8_t raw_request_mip = state->feedback_mip;
@@ -673,6 +698,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		candidate.state = state;
 		candidate.min_lod = selected_min_lod;
 		candidate.max_lod = selected_max_lod;
+		candidate.loaded_lod = loaded_lod;
 		candidate.target_mip = initial_target;
 		candidate.inactivity_msec = msecs_since_request;
 
@@ -749,6 +775,8 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 
 	// Phase 3: Apply fitted mip levels and queue reloads on the I/O thread.
 	uint64_t memory = 0;
+	uint32_t waiting_count = 0;
+	uint32_t sharp_count = 0;
 	for (uint32_t i = 0; i < fit_candidates.size(); i++) {
 		FitCandidate &candidate = fit_candidates[i];
 		StreamingState *state = candidate.state;
@@ -760,15 +788,17 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 
 		uint8_t cur = state->current_mip.load(std::memory_order_relaxed);
 		if (cur == INVALID_MIP) {
-			state->current_mip.store(candidate.max_lod, std::memory_order_relaxed);
-			cur = candidate.max_lod;
+			state->current_mip.store(candidate.loaded_lod, std::memory_order_relaxed);
+			cur = candidate.loaded_lod;
 		}
 
 		memory += state->get_bytes_at_mip(cur);
+		waiting_count += cur > candidate.target_mip;
+		sharp_count += cur == candidate.min_lod;
 
 		// Queue a reload if the current mip still differs from fit_mip.
 		// Use candidate.target_mip directly — this thread is the sole writer of fit_mip.
-		if (cur != candidate.target_mip) {
+		if (cur != candidate.target_mip && state->failed_reloads.load(std::memory_order_relaxed) < MAX_FAILED_RELOADS) {
 			uint8_t old_pending = state->pending_reload_mip.exchange(candidate.target_mip, std::memory_order_relaxed);
 			if (old_pending == INVALID_MIP) {
 				io_command_queue.push_internal("_do_texture_reload", this, &TextureStreaming::_do_texture_reload, candidate.state_rid);
@@ -777,6 +807,15 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 	}
 
 	texture_streaming_total_memory.store(memory, std::memory_order_relaxed);
+
+	static const bool report = OS::get_singleton()->has_environment("GARDEN_FRAME_STALL_MS");
+	if (report && p_ticks_msec - last_report_msec >= 1000) {
+		last_report_msec = p_ticks_msec;
+		const uint32_t reloads = reloads_done.exchange(0);
+		const uint64_t usec = reload_usec.exchange(0);
+		print_line(vformat("[GARDEN_TEX_STREAM] textures=%d kept_full=%d sharp=%d waiting=%d memory_mb=%d reloads=%d reload_ms=%.1f",
+				(int64_t)fit_candidates.size(), (int64_t)full_count, (int64_t)sharp_count, (int64_t)waiting_count, (int64_t)(memory >> 20), (int64_t)reloads, (double)usec / 1000.0));
+	}
 }
 
 void TextureStreaming::_texture_reload_thread_func(void *p_udata) {
@@ -848,11 +887,20 @@ void TextureStreaming::_do_texture_reload(RID p_state_rid) {
 		}
 		reloading_state = p_state_rid;
 	}
-	state->reload_callable.call(next_mip);
+	const uint64_t reload_begin = OS::get_singleton()->get_ticks_usec();
+	const Variant result = state->reload_callable.call(next_mip);
+	const bool failed = result.get_type() == Variant::BOOL && !bool(result);
+	reload_usec += OS::get_singleton()->get_ticks_usec() - reload_begin;
+	reloads_done++;
 
 	MutexLock<BinaryMutex> lock(reload_mutex);
 	reloading_state = RID();
 	reload_done.notify_all();
+	if (failed) {
+		state->failed_reloads.fetch_add(1, std::memory_order_relaxed);
+		return;
+	}
+	state->failed_reloads.store(0, std::memory_order_relaxed);
 	state->current_mip.store(next_mip, std::memory_order_relaxed);
 
 	// If we haven't reached the target yet, requeue to keep stepping.

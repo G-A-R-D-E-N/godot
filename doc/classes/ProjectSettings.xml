@@ -4223,6 +4223,9 @@
 			For example, with the default value of [code]5000[/code] ms, a texture that hasn't been visible for 10 seconds will have its quality reduced by 2 mipmap levels.
 			Set to [code]0[/code] to disable inactivity decay entirely, keeping textures at their last requested resolution indefinitely.
 		</member>
+		<member name="rendering/textures/streaming/keep_unmeasured_full" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], only textures that are used by materials whose shader writes [code]STREAMING_LOD[/code] can be loaded at a smaller size. Textures of other materials, decals, light projectors, area lights and canvas items keep their full size.
+		</member>
 		<member name="rendering/textures/streaming/max_lod" type="int" setter="" getter="" default="3">
 			The maximum LOD (mipmap level) that streamed textures can load. Lower values allow higher resolution textures but use more VRAM. Valid values are [code]0[/code] (full resolution) to [code]13[/code] (lowest resolution).
 		</member>
@@ -4237,6 +4240,9 @@
 		</member>
 		<member name="rendering/textures/streaming/min_lod" type="int" setter="" getter="" default="0">
 			The minimum LOD (mipmap level) that streamed textures start at when loaded. Higher values result in lower initial resolution and faster loading. Valid values are [code]0[/code] (full resolution) to [code]13[/code] (lowest resolution).
+		</member>
+		<member name="rendering/textures/streaming/portable_compressed" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and [member rendering/textures/streaming/enabled] is on, VRAM-compressed [PortableCompressedTexture2D] resources with mipmaps that are loaded from their own file take part in texture streaming like [StreamedTexture2D].
 		</member>
 		<member name="rendering/textures/vram_compression/cache_gpu_compressor" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the GPU texture compressor will cache the local RenderingDevice and its resources (shaders and pipelines), making subsequent imports faster at the cost of increased memory usage.

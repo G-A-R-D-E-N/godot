@@ -203,6 +203,7 @@ private:
 		CanvasTexture *canvas_texture = nullptr;
 
 		RID streaming_state;
+		bool streaming_kept_full = false;
 
 		uint64_t data_version = 0;
 		bool external_writes = false;
@@ -753,6 +754,7 @@ public:
 	virtual void decal_set_fade(RID p_decal, float p_above, float p_below) override;
 	virtual void decal_set_normal_fade(RID p_decal, float p_fade) override;
 
+	void _keep_streamed_texture_full(RID p_texture) const;
 	void decal_atlas_mark_dirty_on_texture(RID p_texture);
 	void decal_atlas_mark_draw_on_texture(RID p_texture);
 	void decal_atlas_remove_texture(RID p_texture);

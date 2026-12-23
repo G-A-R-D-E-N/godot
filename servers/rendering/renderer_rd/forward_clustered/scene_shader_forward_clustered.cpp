@@ -68,6 +68,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	preserve_temporal_alpha = false;
 	uses_depth_prepass_alpha = false;
 	uses_discard = false;
+	uses_streaming_lod = false;
 	uses_roughness = false;
 	uses_normal = false;
 	uses_tangent = false;
@@ -140,6 +141,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	actions.usage_flag_pointers["SSS_TRANSMITTANCE_DEPTH"] = &uses_transmittance;
 
 	actions.usage_flag_pointers["DISCARD"] = &uses_discard;
+	actions.usage_flag_pointers["STREAMING_LOD"] = &uses_streaming_lod;
 	actions.usage_flag_pointers["TIME"] = &uses_time;
 	actions.usage_flag_pointers["ROUGHNESS"] = &uses_roughness;
 	actions.usage_flag_pointers["NORMAL"] = &uses_normal;
@@ -678,6 +680,7 @@ bool SceneShaderForwardClustered::MaterialData::update_parameters(const HashMap<
 
 		MutexLock lock(SceneShaderForwardClustered::singleton_mutex);
 		const uint64_t t2 = unlikely(diag_mat) ? OS::get_singleton()->get_ticks_usec() : 0;
+		measures_texture_size = shader_data->uses_streaming_lod;
 		const bool ret = update_parameters_uniform_set(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, uniform_set, shader_rid, SceneShaderForwardClustered::MATERIAL_UNIFORM_SET, true, true);
 		if (unlikely(diag_mat)) {
 			const uint64_t t3 = OS::get_singleton()->get_ticks_usec();

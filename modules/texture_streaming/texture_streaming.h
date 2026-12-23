@@ -53,6 +53,7 @@ class TextureStreaming : public Object {
 
 	// Sentinel value indicating no valid mip level (uninitialized or no feedback)
 	static constexpr uint8_t INVALID_MIP = 255;
+	static constexpr uint8_t MAX_FAILED_RELOADS = 3;
 
 public:
 	static constexpr uint8_t MIN_LOD_LEVEL = 0;
@@ -327,10 +328,12 @@ private:
 		std::atomic<uint8_t> current_mip = INVALID_MIP; // The current mip level that has been set
 		std::atomic<uint8_t> pending_reload_mip = INVALID_MIP; // Mip level queued for reload (INVALID_MIP = none pending)
 		std::atomic<bool> removing{ false };
+		std::atomic<uint8_t> failed_reloads = 0;
 
 		// NOTE: All atomic operations on these fields use memory_order_relaxed.
 		// Ordering is provided by the command-queue mutexes, not by the atomics themselves.
 		uint64_t requested_tick_msec = 0;
+		bool keep_full = false;
 
 		// Helper to get the number of mip levels for this texture
 		_FORCE_INLINE_ uint8_t get_mip_count() const {
@@ -361,7 +364,9 @@ private:
 			current_mip = p_other.current_mip.load(std::memory_order_relaxed);
 			pending_reload_mip = p_other.pending_reload_mip.load(std::memory_order_relaxed);
 			removing = p_other.removing.load(std::memory_order_relaxed);
+			failed_reloads = p_other.failed_reloads.load(std::memory_order_relaxed);
 			requested_tick_msec = p_other.requested_tick_msec;
+			keep_full = p_other.keep_full;
 		}
 
 		float smoothed_mip = 15.0f; // Start at max mip (lowest quality)
@@ -420,6 +425,11 @@ private:
 	uint8_t setting_max_lod = 3; // Worst quality mip level - 3 ≈ 128px for 8K texture
 	uint32_t setting_max_ops_per_second = 500; // 60 fps would be ~8 ops/frame
 	uint64_t setting_inactivity_decay_rate_ms = 5000; // Time per mip level of decay (ms)
+	bool setting_portable_compressed = false;
+	bool setting_keep_unmeasured_full = true;
+	std::atomic<uint32_t> reloads_done = 0;
+	std::atomic<uint64_t> reload_usec = 0;
+	uint64_t last_report_msec = 0;
 	uint32_t setting_budget_mb_override = UINT32_MAX;
 	uint8_t setting_min_lod_override = UINT8_MAX;
 	uint8_t setting_max_lod_override = UINT8_MAX;
@@ -446,6 +456,7 @@ private:
 		StreamingState *state = nullptr; // Pointer to the texture's streaming state (nullptr = exhausted/skip)
 		uint8_t min_lod = MIN_LOD_LEVEL; // Best quality mip level allowed
 		uint8_t max_lod = MAX_LOD_LEVEL; // Worst quality mip level allowed
+		uint8_t loaded_lod = MAX_LOD_LEVEL;
 		uint8_t target_mip = 0; // Current target mip level (adjusted during budget fitting)
 		uint64_t inactivity_msec = 0; // Time since last shader request for this texture
 		uint64_t bytes = 0; // Memory footprint at target_mip (updated as target changes)
@@ -535,6 +546,7 @@ private:
 	void _texture_remove_drain_feedback(RID p_rid);
 	void _texture_remove_drain_io(RID p_rid);
 	void _texture_remove_free(RID p_rid);
+	void _texture_keep_full_impl(RID p_rid);
 
 	void _process_material_feedback_buffer(MaterialFeedbackBuffer *p_mb, uint64_t p_ticks_msec);
 
@@ -561,9 +573,13 @@ public:
 	RID feedback_buffer_get_uniform_rid();
 
 	// Texture API - safe from any thread
-	RID texture_configure_streaming(RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod = 0, int p_max_lod = 0, Callable p_reload_callable = Callable());
+	RID texture_configure_streaming(RID p_texture, Image::Format p_format, int p_width, int p_height, int p_min_lod = 0, int p_max_lod = 0, Callable p_reload_callable = Callable(), int p_loaded_mip = -1);
 	void texture_update(RID p_rid, int p_width, int p_height, int p_min_lod, int p_max_lod);
 	void texture_remove(RID p_rid);
+	void texture_keep_full(RID p_rid);
+	uint32_t get_initial_mip() const { return MAX(_get_system_min_lod(), _get_system_max_lod()); }
+	bool streams_portable_compressed() const { return setting_portable_compressed && feedback_buffer_thread.is_started(); }
+	bool keeps_unmeasured_full() const { return setting_keep_unmeasured_full; }
 
 	// Material API
 	RID material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures);
