@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/config/project_settings.h"
 #include "core/object/worker_thread_pool.h"
 #include "core/os/mutex.h"
 #include "core/os/os.h"
@@ -47,6 +48,11 @@ struct PipelineQueueTimes {
 	static uint64_t now() {
 		static const bool enabled = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
 		return unlikely(enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
+	}
+
+	static bool needed_first() {
+		static const bool enabled = GLOBAL_GET("rendering/limits/forward_renderer/needed_pipelines_first");
+		return enabled;
 	}
 
 	struct Kind {
@@ -241,6 +247,9 @@ public:
 		WorkerThreadPool::TaskID task_id;
 		if (p_high_priority) {
 			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_queued_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), true }, true, "PipelineCompilation");
+			if (PipelineQueueTimes::needed_first()) {
+				WorkerThreadPool::get_singleton()->move_task_to_front(task_id);
+			}
 		} else {
 			task_id = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineHashMapRD::_compile_background_pipeline, BackgroundCompilation{ p_key, p_key_hash, PipelineQueueTimes::now(), false }, false, "PipelineCompilation");
 		}

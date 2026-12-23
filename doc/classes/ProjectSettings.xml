@@ -3779,6 +3779,9 @@
 		<member name="rendering/limits/forward_renderer/merge_draws_across_depth" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], opaque instances of the same mesh, material and detail level are drawn together even if they are at different distances from the camera. This lowers the number of draw calls, but instances are only sorted front to back within each such group.
 		</member>
+		<member name="rendering/limits/forward_renderer/needed_pipelines_first" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the general shader variants that an object needs before it can be drawn are compiled before all other tasks in the queue of the [WorkerThreadPool]. Specialized variants, which only replace the general ones later, keep their low priority.
+		</member>
 		<member name="rendering/limits/forward_renderer/precompile_color_without_motion_vectors" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], opaque surfaces always compile a color pipeline without motion vectors in advance. If [code]false[/code], it is only compiled once a view without motion vectors has been rendered.
 		</member>

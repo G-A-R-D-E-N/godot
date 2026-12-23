@@ -270,6 +270,7 @@ public:
 	TaskID add_task_bind(const Callable &p_action, bool p_high_priority = false, const String &p_description = String());
 
 	bool is_task_completed(TaskID p_task_id) const;
+	void move_task_to_front(TaskID p_task_id);
 	Error wait_for_task_completion(TaskID p_task_id, bool p_progress_main_thread = false);
 	Error wait_for_task_completion_bind(TaskID p_task_id);
 	Error wait_for_task_completion_or_run_inline(TaskID p_task_id);

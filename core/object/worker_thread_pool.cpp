@@ -422,6 +422,16 @@ WorkerThreadPool::TaskID WorkerThreadPool::add_task_bind(const Callable &p_actio
 	return _add_task(p_action, nullptr, nullptr, nullptr, p_high_priority, p_description, false);
 }
 
+void WorkerThreadPool::move_task_to_front(TaskID p_task_id) {
+	MutexLock task_lock(task_mutex);
+	Task **task = tasks.getptr(p_task_id);
+	if (task == nullptr || (*task)->low_priority || !(*task)->task_elem.in_list()) {
+		return;
+	}
+	task_queue.remove(&(*task)->task_elem);
+	task_queue.add(&(*task)->task_elem);
+}
+
 bool WorkerThreadPool::is_task_completed(TaskID p_task_id) const {
 	MutexLock task_lock(task_mutex);
 	const Task *const *taskp = tasks.getptr(p_task_id);

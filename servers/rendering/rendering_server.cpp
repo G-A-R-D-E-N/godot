@@ -4009,6 +4009,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/forward_renderer/prepare_lists_tasks", PROPERTY_HINT_RANGE, "1,4,1"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/portable_compressed/max_size", PROPERTY_HINT_RANGE, "0,16384,1,suffix:px"), 0);
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
+	GLOBAL_DEF_RST("rendering/limits/forward_renderer/needed_pipelines_first", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/forward_renderer/add_at_once_above_size", PROPERTY_HINT_RANGE, "0,1000,0.1,or_greater,suffix:m"), 20.0);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/remember_pipeline_features", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/precompile_color_without_motion_vectors", true);
