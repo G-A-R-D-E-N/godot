@@ -116,6 +116,7 @@ private:
 		Thread thread;
 		bool signaled : 1;
 		bool yield_is_over : 1;
+		uint32_t yields_over = 0;
 		bool pre_exited_languages : 1;
 		bool exited_languages : 1;
 		bool has_pump_task : 1; // Threads can only have one pump task.
@@ -226,8 +227,13 @@ private:
 	static uint32_t _thread_enter_unlock_allowance_zone(THREADING_NAMESPACE::unique_lock<THREADING_NAMESPACE::mutex> &p_ulock);
 #endif
 
+	void _notify_thread_yield_over_locked(ThreadData &p_thread_data);
 	void _lock_unlockable_mutexes();
 	void _unlock_unlockable_mutexes();
+
+	static inline void (*main_thread_wait_callback)() = nullptr;
+	static void _progress_main_thread_wait();
+	static void _wait_for_semaphore(const Semaphore &p_semaphore, bool p_progress_main_thread);
 	void _complete_single_task_locked(Task *p_task, uint32_t p_exclude_waiting_users);
 
 protected:
@@ -248,11 +254,13 @@ public:
 	TaskID add_task_bind(const Callable &p_action, bool p_high_priority = false, const String &p_description = String());
 
 	bool is_task_completed(TaskID p_task_id) const;
-	Error wait_for_task_completion(TaskID p_task_id);
+	Error wait_for_task_completion(TaskID p_task_id, bool p_progress_main_thread = false);
+	Error wait_for_task_completion_bind(TaskID p_task_id);
 	Error wait_for_task_completion_or_run_inline(TaskID p_task_id);
 
 	void yield();
 	void notify_yield_over(TaskID p_task_id);
+	void notify_thread_yield_over(int p_thread_index);
 
 	template <typename C, typename M, typename U>
 	GroupID add_template_group_task(C *p_instance, M p_method, U p_userdata, int p_elements, int p_tasks = -1, bool p_high_priority = false, const String &p_description = String()) {
@@ -267,7 +275,9 @@ public:
 	GroupID add_group_task(const Callable &p_action, int p_elements, int p_tasks = -1, bool p_high_priority = false, const String &p_description = String());
 	uint32_t get_group_processed_element_count(GroupID p_group) const;
 	bool is_group_task_completed(GroupID p_group) const;
-	void wait_for_group_task_completion(GroupID p_group);
+	void wait_for_group_task_completion(GroupID p_group, bool p_progress_main_thread = false);
+	void wait_for_group_task_completion_bind(GroupID p_group);
+	static void set_main_thread_wait_callback(void (*p_callback)()) { main_thread_wait_callback = p_callback; }
 
 	_FORCE_INLINE_ int get_thread_count() const {
 #ifdef THREADS_ENABLED

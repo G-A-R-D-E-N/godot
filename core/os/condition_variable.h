@@ -64,6 +64,11 @@ public:
 		condition.wait(p_lock.mutex._get_lock());
 	}
 
+	template <int Tag>
+	_ALWAYS_INLINE_ void wait_for_usec(const MutexLock<SafeBinaryMutex<Tag>> &p_lock, uint64_t p_usec) const {
+		condition.wait_for(p_lock.mutex._get_lock(), std::chrono::microseconds(p_usec));
+	}
+
 	_ALWAYS_INLINE_ void notify_one() const {
 		condition.notify_one();
 	}
@@ -79,6 +84,8 @@ class ConditionVariable {
 public:
 	template <typename BinaryMutexT>
 	void wait(const MutexLock<BinaryMutexT> &p_lock) const {}
+	template <typename BinaryMutexT>
+	void wait_for_usec(const MutexLock<BinaryMutexT> &p_lock, uint64_t p_usec) const {}
 	void notify_one() const {}
 	void notify_all() const {}
 };

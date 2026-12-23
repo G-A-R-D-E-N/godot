@@ -34,6 +34,8 @@
 #include "core/io/resource_loader_constants.h"
 #include "core/object/gdvirtual.gen.h"
 #include "core/object/worker_thread_pool.h"
+#include "core/os/mutex.h"
+#include "core/os/semaphore.h"
 #include "core/os/thread.h"
 
 namespace CoreBind {
@@ -225,6 +227,17 @@ private:
 	static void _run_load_task(void *p_userdata);
 	static void _run_load_task_native(void *p_userdata);
 	static void _connect_changed(Ref<Resource> p_source, const Callable &p_callable, uint32_t p_flags);
+
+	struct MainThreadConnections {
+		const LocalVector<ThreadLoadTask::ResourceChangedConnection> *connections = nullptr;
+		const Semaphore *done = nullptr;
+	};
+	static BinaryMutex main_thread_connections_mutex;
+	static LocalVector<MainThreadConnections> main_thread_connections;
+	static void _connect_on_main_thread(const LocalVector<ThreadLoadTask::ResourceChangedConnection> &p_connections);
+	static void _flush_main_thread_connections();
+	static bool _progress_main_thread_wait();
+	static void _progress_main_thread_pool_wait();
 	static bool _clear_finished_load_tasks();
 
 	static thread_local bool import_thread;
@@ -232,12 +245,54 @@ private:
 	static thread_local HashMap<int, HashMap<String, Ref<Resource>>> res_ref_overrides; // Outermost key is nesting level.
 	static thread_local ThreadLoadTask *curr_load_task;
 
+	struct RunningLoad {
+		const ThreadLoadTask *task = nullptr;
+		const RunningLoad *outer = nullptr;
+		WorkerThreadPool::TaskID pool_task = WorkerThreadPool::INVALID_TASK_ID;
+	};
+	static thread_local const RunningLoad *running_loads;
+	static thread_local int loads_on_stack;
+	static bool _is_running_on_this_stack(const ThreadLoadTask &p_task);
+
+	class UnrelatedWorkScope {
+		ThreadLoadTask *curr_load_task_backup = curr_load_task;
+		const RunningLoad *running_loads_backup = running_loads;
+		int load_nesting_backup = load_nesting;
+		HashMap<int, HashMap<String, Ref<Resource>>> res_ref_overrides_backup = std::move(res_ref_overrides);
+
+	public:
+		UnrelatedWorkScope() {
+			curr_load_task = nullptr;
+			running_loads = nullptr;
+			load_nesting = 0;
+		}
+		~UnrelatedWorkScope() {
+			DEV_ASSERT(load_nesting == 0);
+			curr_load_task = curr_load_task_backup;
+			running_loads = running_loads_backup;
+			load_nesting = load_nesting_backup;
+			res_ref_overrides = std::move(res_ref_overrides_backup);
+		}
+	};
+
 	static SafeBinaryMutex<BINARY_MUTEX_TAG> thread_load_mutex;
 	friend SafeBinaryMutex<BINARY_MUTEX_TAG> &_get_res_loader_mutex();
 
 	static HashMap<String, ThreadLoadTask> thread_load_tasks;
 	static HashMap<WorkerThreadPool::TaskID, Ref<LoadToken>> native_load_tasks;
-	static HashMap<int, String> thread_waiting_on;
+	struct ThreadWait {
+		String path;
+		bool passive = false;
+		ThreadLoadTask *unregistered_task = nullptr;
+	};
+	static ThreadWait _make_thread_wait(ThreadLoadTask &p_task, bool p_passive);
+	static ThreadLoadTask *_get_awaited_task(const ThreadWait &p_wait);
+	static bool _wait_would_lead_back(const ThreadLoadTask &p_task, int p_thread_index, bool &r_only_passive);
+	static constexpr int NO_CYCLE_BREAKER = INT32_MIN;
+	static HashMap<int, ThreadWait> thread_waiting_on;
+	static void _restore_thread_wait(int p_thread_index, const ThreadWait &p_wait);
+	static int _get_loading_thread_key();
+	static int _pick_cycle_breaker(int p_a, int p_b);
 	static LocalVector<int> yielders;
 	static bool cleaning_tasks;
 
