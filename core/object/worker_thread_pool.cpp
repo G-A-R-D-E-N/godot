@@ -847,7 +847,17 @@ String WorkerThreadPool::_describe_running_tasks() const {
 	return vformat("queued=%d queued_low=%d%s", queued, queued_low, text);
 }
 
+static bool _reports_long_waits() {
+	static const bool enabled = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+	return enabled;
+}
+
 void WorkerThreadPool::_wait_and_report(const Semaphore &p_semaphore, const char *p_kind, const String &p_description, bool p_progress_main_thread) {
+	if (likely(!_reports_long_waits())) {
+		_wait_for_semaphore(p_semaphore, p_progress_main_thread);
+		return;
+	}
+#ifdef THREADS_ENABLED
 	const uint64_t start = OS::get_singleton()->get_ticks_usec();
 	if (p_progress_main_thread) {
 		_wait_for_semaphore(p_semaphore, true);
@@ -860,10 +870,13 @@ void WorkerThreadPool::_wait_and_report(const Semaphore &p_semaphore, const char
 	const String running = _describe_running_tasks();
 	p_semaphore.wait();
 	print_line(vformat("[GARDEN_POOL_WAIT] ms=%.1f thread=%d for=%s name=%s at_10ms: %s", (double)(OS::get_singleton()->get_ticks_usec() - start) / 1000.0, (int64_t)Thread::get_caller_id(), p_kind, p_description, running));
+#else
+	_wait_for_semaphore(p_semaphore, p_progress_main_thread);
+#endif
 }
 
 void WorkerThreadPool::report_long_wait(const char *p_kind, uint64_t p_waited_usec) const {
-	if (likely(p_waited_usec < LONG_WAIT_USEC)) {
+	if (likely(p_waited_usec < LONG_WAIT_USEC || !_reports_long_waits())) {
 		return;
 	}
 	print_line(vformat("[GARDEN_POOL_WAIT] ms=%.1f thread=%d for=%s at_end: %s", (double)p_waited_usec / 1000.0, (int64_t)Thread::get_caller_id(), p_kind, _describe_running_tasks()));
