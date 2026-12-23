@@ -72,21 +72,18 @@ namespace Godot
             DisposeGodotObjects(godotObjects);
             DrainShutdownRegistrations();
 
-            foreach (WeakReference<IDisposable> item in OtherInstances.Keys)
+            foreach (IDisposable self in LivingDisposables())
             {
                 try
                 {
-                    if (item.TryGetTarget(out IDisposable? self))
+                    ShutdownDisposalDepth++;
+                    try
                     {
-                        ShutdownDisposalDepth++;
-                        try
-                        {
-                            self.Dispose();
-                        }
-                        finally
-                        {
-                            ShutdownDisposalDepth--;
-                        }
+                        self.Dispose();
+                    }
+                    finally
+                    {
+                        ShutdownDisposalDepth--;
                     }
                 }
                 catch (Exception e)
@@ -112,6 +109,8 @@ namespace Godot
         [ThreadStatic] private static int FinalizerAdmissionDepth;
         [ThreadStatic] private static List<WeakReference<GodotObject>>? PendingFinalizerKeys;
         [ThreadStatic] private static int ShutdownDisposalDepth;
+
+        internal static bool DisposingForShutdown => ShutdownDisposalDepth > 0;
 
         private static List<GodotObject> BeginFinalizerShutdown(out HashSet<WeakReference<GodotObject>> seen)
         {
@@ -264,8 +263,74 @@ namespace Godot
         private static ConcurrentDictionary<WeakReference<GodotObject>, byte> GodotObjectInstances { get; } =
             new();
 
-        private static ConcurrentDictionary<WeakReference<IDisposable>, byte> OtherInstances { get; } =
-            new();
+        private sealed class WeakSlots
+        {
+            private readonly object _gate = new();
+            private GCHandle[] _handles = new GCHandle[256];
+            private int[] _free = new int[256];
+            private int _freeCount;
+            private int _used;
+
+            public int Add(object target)
+            {
+                lock (_gate)
+                {
+                    if (_freeCount > 0)
+                    {
+                        int slot = _free[--_freeCount];
+                        _handles[slot].Target = target;
+                        return slot;
+                    }
+                    if (_used == _handles.Length)
+                    {
+                        System.Array.Resize(ref _handles, _used * 2);
+                        System.Array.Resize(ref _free, _used * 2);
+                    }
+                    _handles[_used] = GCHandle.Alloc(target, GCHandleType.Weak);
+                    return _used++;
+                }
+            }
+
+            public void Remove(int slot)
+            {
+                lock (_gate)
+                {
+                    _handles[slot].Target = null;
+                    _free[_freeCount++] = slot;
+                }
+            }
+
+            public void AppendLiving(List<IDisposable> living)
+            {
+                lock (_gate)
+                {
+                    for (int i = 0; i < _used; i++)
+                    {
+                        if (_handles[i].Target is IDisposable self)
+                            living.Add(self);
+                    }
+                }
+            }
+        }
+
+        private const int SlotTableBits = 3;
+        private static readonly WeakSlots[] OtherInstances = CreateSlotTables();
+
+        private static WeakSlots[] CreateSlotTables()
+        {
+            var tables = new WeakSlots[1 << SlotTableBits];
+            for (int i = 0; i < tables.Length; i++)
+                tables[i] = new WeakSlots();
+            return tables;
+        }
+
+        private static List<IDisposable> LivingDisposables()
+        {
+            var living = new List<IDisposable>();
+            foreach (WeakSlots table in OtherInstances)
+                table.AppendLiving(living);
+            return living;
+        }
 
         public static void RegisterGodotObject(GodotObject godotObject, out WeakReference<GodotObject>? weakReferenceToSelf)
         {
@@ -284,11 +349,10 @@ namespace Godot
             }
         }
 
-        public static WeakReference<IDisposable> RegisterDisposable(IDisposable disposable)
+        public static int RegisterDisposable(IDisposable disposable)
         {
-            var weakReferenceToSelf = new WeakReference<IDisposable>(disposable);
-            OtherInstances.TryAdd(weakReferenceToSelf, 0);
-            return weakReferenceToSelf;
+            int table = System.Environment.CurrentManagedThreadId & (OtherInstances.Length - 1);
+            return ((OtherInstances[table].Add(disposable) << SlotTableBits) | table) + 1;
         }
 
         public static void UnregisterGodotObject(GodotObject godotObject, WeakReference<GodotObject> weakReferenceToSelf)
@@ -297,10 +361,47 @@ namespace Godot
                 throw new ArgumentException("Godot Object not registered.", nameof(weakReferenceToSelf));
         }
 
-        public static void UnregisterDisposable(WeakReference<IDisposable> weakReference)
+        public static void UnregisterDisposable(ref int trackerSlot)
         {
-            if (!OtherInstances.TryRemove(weakReference, out _))
-                throw new ArgumentException("Disposable not registered.", nameof(weakReference));
+            int value = Interlocked.Exchange(ref trackerSlot, 0) - 1;
+            if (value >= 0)
+                OtherInstances[value & (OtherInstances.Length - 1)].Remove(value >> SlotTableBits);
+        }
+    }
+
+    internal sealed class SharedByText<T>(int sets) where T : class
+    {
+        private sealed record Entry(string Text, T Value);
+
+        private readonly Entry?[] _entries = new Entry?[sets * 2];
+        private readonly int[] _seenOnce = new int[4096];
+
+        public T? Find(string text, out int hash)
+        {
+            hash = text.GetHashCode();
+            int slot = (hash & (sets - 1)) * 2;
+            Entry? entry = Volatile.Read(ref _entries[slot]);
+            if (entry != null && entry.Text == text)
+                return entry.Value;
+            entry = Volatile.Read(ref _entries[slot + 1]);
+            return entry != null && entry.Text == text ? entry.Value : null;
+        }
+
+        public bool IsSecondUse(int hash)
+        {
+            ref int seen = ref _seenOnce[(hash >> 7) & (_seenOnce.Length - 1)];
+            if (seen == hash)
+                return true;
+            seen = hash;
+            return false;
+        }
+
+        public void Keep(string text, int hash, T value)
+        {
+            int slot = (hash & (sets - 1)) * 2;
+            if (_entries[slot] != null && (_entries[slot + 1] == null || hash < 0))
+                slot++;
+            Volatile.Write(ref _entries[slot], new Entry(text, value));
         }
     }
 }

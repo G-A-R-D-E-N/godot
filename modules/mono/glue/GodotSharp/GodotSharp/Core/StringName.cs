@@ -17,7 +17,29 @@ namespace Godot
     {
         internal godot_string_name.movable NativeValue;
 
-        private WeakReference<IDisposable>? _weakReferenceToSelf;
+        private int _trackerSlot;
+        private string? _sharedText;
+
+        private const int SharedMaxLength = 128;
+        private static readonly SharedByText<StringName> SharedNames = new(8192);
+
+        private bool IsKeptShared => _sharedText != null && !DisposablesTracker.DisposingForShutdown;
+
+        private static StringName Shared(string? text)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length > SharedMaxLength || DisposablesTracker.ShuttingDown)
+                return new StringName(text!);
+            StringName? known = SharedNames.Find(text, out int hash);
+            if (known != null)
+                return known;
+            var name = new StringName(text);
+            if (SharedNames.IsSecondUse(hash))
+            {
+                name._sharedText = text;
+                SharedNames.Keep(text, hash, name);
+            }
+            return name;
+        }
 
         ~StringName()
         {
@@ -29,28 +51,27 @@ namespace Godot
         /// </summary>
         public void Dispose()
         {
+            if (IsKeptShared)
+                return;
             Dispose(true);
             GC.SuppressFinalize(this);
         }
 
         public void Dispose(bool disposing)
         {
-            if (!disposing && DisposablesTracker.ShuttingDown)
+            if (disposing ? IsKeptShared : DisposablesTracker.ShuttingDown)
                 return;
 
             // Always dispose `NativeValue` even if disposing is true
             NativeValue.DangerousSelfRef.Dispose();
 
-            if (_weakReferenceToSelf != null)
-            {
-                DisposablesTracker.UnregisterDisposable(_weakReferenceToSelf);
-            }
+            DisposablesTracker.UnregisterDisposable(ref _trackerSlot);
         }
 
         private StringName(godot_string_name nativeValueToOwn)
         {
             NativeValue = (godot_string_name.movable)nativeValueToOwn;
-            _weakReferenceToSelf = DisposablesTracker.RegisterDisposable(this);
+            _trackerSlot = DisposablesTracker.RegisterDisposable(this);
         }
 
         // Explicit name to make it very clear
@@ -73,7 +94,7 @@ namespace Godot
             if (!string.IsNullOrEmpty(name))
             {
                 NativeValue = (godot_string_name.movable)NativeFuncs.godotsharp_string_name_new_from_string(name);
-                _weakReferenceToSelf = DisposablesTracker.RegisterDisposable(this);
+                _trackerSlot = DisposablesTracker.RegisterDisposable(this);
             }
         }
 
@@ -81,7 +102,7 @@ namespace Godot
         /// Converts a string to a <see cref="StringName"/>.
         /// </summary>
         /// <param name="from">The string to convert.</param>
-        public static implicit operator StringName(string from) => new StringName(from);
+        public static implicit operator StringName(string from) => Shared(from);
 
         /// <summary>
         /// Converts a <see cref="StringName"/> to a string.
@@ -98,6 +119,8 @@ namespace Godot
         {
             if (IsEmpty)
                 return string.Empty;
+            if (_sharedText != null)
+                return _sharedText;
 
             var src = (godot_string_name)NativeValue;
             NativeFuncs.godotsharp_string_name_as_string(out godot_string dest, src);
