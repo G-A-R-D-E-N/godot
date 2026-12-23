@@ -89,8 +89,8 @@ RSE::InstanceType Utilities::get_base_type(RID p_rid) const {
 	return RSE::INSTANCE_NONE;
 }
 
-bool Utilities::can_free_later(RID p_rid) const {
-	return MaterialStorage::get_singleton()->owns_material(p_rid) || TextureStorage::get_singleton()->owns_texture(p_rid) || MeshStorage::get_singleton()->owns_mesh(p_rid) || MeshStorage::get_singleton()->owns_multimesh(p_rid) || MaterialStorage::get_singleton()->owns_shader(p_rid);
+bool Utilities::can_free_later(RID p_rid, bool p_with_textures) const {
+	return MaterialStorage::get_singleton()->owns_material(p_rid) || (p_with_textures && TextureStorage::get_singleton()->owns_texture(p_rid)) || MeshStorage::get_singleton()->owns_mesh(p_rid) || MeshStorage::get_singleton()->owns_multimesh(p_rid) || MaterialStorage::get_singleton()->owns_shader(p_rid);
 }
 
 bool Utilities::free(RID p_rid) {

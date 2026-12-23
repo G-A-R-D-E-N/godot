@@ -88,6 +88,7 @@ uint64_t RenderingServerDefault::_mark_background_frees() {
 void RenderingServerDefault::_spend_background_free_budget() {
 	const uint64_t budget = (background_free_stopped || Engine::get_singleton()->is_editor_hint()) ? 0 : MAX(0, GLOBAL_GET_CACHED(int, "rendering/limits/time/background_free_budget_usec"));
 	background_free_enabled.store(budget > 0, std::memory_order_relaxed);
+	background_free_from_main.store(budget > 0 && GLOBAL_GET_CACHED(bool, "rendering/limits/time/background_free_from_main_thread"), std::memory_order_relaxed);
 	const uint64_t frees = _mark_background_frees();
 	if (frees == 0) {
 		return;
@@ -469,6 +470,7 @@ void RenderingServerDefault::init() {
 
 void RenderingServerDefault::finish() {
 	background_free_enabled.store(false);
+	background_free_from_main.store(false);
 	const uint64_t background_frees = _mark_background_frees();
 	if (create_thread) {
 		command_queue.push(this, &RenderingServerDefault::_run_background_frees, background_frees, (uint64_t)0);
