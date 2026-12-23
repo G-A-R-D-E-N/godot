@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/object/worker_thread_pool.h"
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid_owner.h"
@@ -171,8 +172,12 @@ private:
 	HashMap<RID, RaycastHZBuffer> buffers;
 	RSE::ViewportOcclusionCullingBuildQuality build_quality;
 	bool _jitter_enabled = false;
+	int _embree_threads = 2;
+	bool _caller_helps = true;
 
 	void _init_embree();
+	static uint64_t _stall_ticks();
+	static void _finish_group(WorkerThreadPool::GroupID p_group);
 	Vector2 _get_jitter(const Rect2 &p_viewport_rect, const Size2i &p_buffer_size);
 
 public:

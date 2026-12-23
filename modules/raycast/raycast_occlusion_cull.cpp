@@ -107,7 +107,7 @@ void RaycastOcclusionCull::RaycastHZBuffer::update_camera_rays(const Transform3D
 	debug_tex_range = td.z_far;
 
 	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &RaycastHZBuffer::_camera_rays_threaded, &td, td.thread_count, -1, true, SNAME("RaycastOcclusionCullUpdateCamera"));
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	RaycastOcclusionCull::_finish_group(group_task);
 }
 
 void RaycastOcclusionCull::RaycastHZBuffer::_camera_rays_threaded(uint32_t p_thread, const CameraRayThreadData *p_data) {
@@ -353,7 +353,7 @@ void RaycastOcclusionCull::Scenario::_update_dirty_instance(int p_idx, RID *p_in
 		td.vertex_count = vertices_size;
 		td.thread_count = WorkerThreadPool::get_singleton()->get_thread_count();
 		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &Scenario::_transform_vertices_thread, &td, td.thread_count, -1, true, SNAME("RaycastOcclusionCull"));
-		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+		_finish_group(group_task);
 
 	} else {
 		_transform_vertices_range(read_ptr, write_ptr, occ_inst->xform, 0, vertices_size);
@@ -399,8 +399,25 @@ void RaycastOcclusionCull::Scenario::free() {
 	}
 }
 
+uint64_t RaycastOcclusionCull::_stall_ticks() {
+	static const bool enabled = []() -> bool {
+		return OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+	}();
+	return unlikely(enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
+}
+
+void RaycastOcclusionCull::_finish_group(WorkerThreadPool::GroupID p_group) {
+	if (raycast_singleton->_caller_helps) {
+		WorkerThreadPool::get_singleton()->help_and_wait_for_group_task_completion(p_group);
+	} else {
+		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(p_group);
+	}
+}
+
 void RaycastOcclusionCull::Scenario::_commit_scene(void *p_ud) {
 	Scenario *scenario = (Scenario *)p_ud;
+	const uint64_t commit_t0 = _stall_ticks();
+	uint64_t commit_triangles = 0;
 	int commit_idx = 1 - (scenario->current_scene_idx);
 	RTCScene &next_scene = scenario->ebr_scene[commit_idx];
 	if (next_scene) {
@@ -416,8 +433,12 @@ void RaycastOcclusionCull::Scenario::_commit_scene(void *p_ud) {
 		rtcCommitGeometry(geom);
 		rtcAttachGeometry(next_scene, geom);
 		rtcReleaseGeometry(geom);
+		commit_triangles += cg.triangle_count;
 	}
 	rtcCommitScene(next_scene);
+	if (unlikely(commit_t0 != 0)) {
+		print_line(vformat("[GARDEN_OCC_COMMIT] ms=%.2f geoms=%d tris=%d threads=%d", (double)(_stall_ticks() - commit_t0) * 0.001, (int64_t)scenario->pending_geoms.size(), (int64_t)commit_triangles, raycast_singleton->_embree_threads));
+	}
 	scenario->commit_done = true;
 }
 
@@ -448,7 +469,7 @@ void RaycastOcclusionCull::Scenario::update() {
 	if (dirty_instances_array.size() >= 64) {
 		// Lots of instances, use per-instance threading
 		WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &Scenario::_update_dirty_instance_thread, dirty_instances_array.ptr(), dirty_instances_array.size(), -1, true, SNAME("RaycastOcclusionCullUpdate"));
-		WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+		_finish_group(group_task);
 
 	} else {
 		// Few instances, use threading on the vertex transforms
@@ -510,7 +531,7 @@ void RaycastOcclusionCull::Scenario::raycast(CameraRayTile *r_rays, const uint32
 	td.masks = p_valid_masks;
 
 	WorkerThreadPool::GroupID group_task = WorkerThreadPool::get_singleton()->add_template_group_task(this, &Scenario::_raycast, &td, p_tile_count, -1, true, SNAME("RaycastOcclusionCullRaycast"));
-	WorkerThreadPool::get_singleton()->wait_for_group_task_completion(group_task);
+	_finish_group(group_task);
 }
 
 ////////////////////////////////////////////////////////
@@ -613,7 +634,10 @@ void RaycastOcclusionCull::buffer_update(RID p_buffer, const Transform3D &p_cam_
 	}
 
 	Scenario &scenario = scenarios[buffer.scenario_rid];
+	const uint64_t t0 = _stall_ticks();
+	const uint32_t dirty_count = scenario.dirty_instances_array.size();
 	scenario.update();
+	const uint64_t t1 = _stall_ticks();
 
 	Rect2 vp_rect = _get_viewport_rect(p_cam_projection);
 	Vector2 bottom_left = vp_rect.position;
@@ -621,10 +645,18 @@ void RaycastOcclusionCull::buffer_update(RID p_buffer, const Transform3D &p_cam_
 	Vector3 near_bottom_left = Vector3(bottom_left.x, bottom_left.y, -p_cam_projection.get_z_near());
 
 	buffer.update_camera_rays(p_cam_transform, near_bottom_left, vp_rect.get_size(), p_cam_projection.get_z_far(), p_cam_orthogonal);
+	const uint64_t t2 = _stall_ticks();
 
 	scenario.raycast(buffer.camera_rays, buffer.camera_ray_masks, buffer.camera_rays_tile_count);
+	const uint64_t t3 = _stall_ticks();
 	buffer.sort_rays(-p_cam_transform.basis.get_column(2), p_cam_orthogonal);
 	buffer.update_mips();
+	if (unlikely(t0 != 0)) {
+		const uint64_t t4 = _stall_ticks();
+		if (t4 - t0 >= 1500) {
+			print_line(vformat("[GARDEN_OCC_STALL] total=%.2fms update=%.2fms dirty=%d rays=%.2fms cast=%.2fms sort_mips=%.2fms committing=%d", (double)(t4 - t0) * 0.001, (double)(t1 - t0) * 0.001, dirty_count, (double)(t2 - t1) * 0.001, (double)(t3 - t2) * 0.001, (double)(t4 - t3) * 0.001, scenario.commit_done ? 0 : 1));
+		}
+	}
 }
 
 RaycastOcclusionCull::HZBuffer *RaycastOcclusionCull::buffer_get_ptr(RID p_buffer) {
@@ -659,7 +691,8 @@ void RaycastOcclusionCull::_init_embree() {
 	_MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
 #endif
 
-	String settings = vformat("threads=%d", MAX(1, OS::get_singleton()->get_processor_count() - 2));
+	_embree_threads = CLAMP((int)GLOBAL_GET("rendering/occlusion_culling/embree_threads"), 1, MAX(1, OS::get_singleton()->get_processor_count() - 2));
+	String settings = vformat("threads=%d", _embree_threads);
 	ebr_device = rtcNewDevice(settings.utf8().ptr());
 }
 
@@ -667,6 +700,7 @@ RaycastOcclusionCull::RaycastOcclusionCull() {
 	raycast_singleton = this;
 	int default_quality = GLOBAL_GET("rendering/occlusion_culling/bvh_build_quality");
 	_jitter_enabled = GLOBAL_GET("rendering/occlusion_culling/jitter_projection");
+	_caller_helps = GLOBAL_GET("rendering/occlusion_culling/caller_helps_workers");
 	build_quality = RSE::ViewportOcclusionCullingBuildQuality(default_quality);
 }
 
