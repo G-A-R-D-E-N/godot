@@ -9632,6 +9632,11 @@ void RenderingDevice::_keep_new_pipelines_apart() {
 void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	ERR_FAIL_COND(!pipeline_cache_enabled);
 
+	static const bool save_while_running = GLOBAL_GET("rendering/rendering_device/pipeline_cache/save_while_running");
+	if (!p_closing && !save_while_running) {
+		return;
+	}
+
 	if (p_closing) {
 		WorkerThreadPool::TaskID running_save = WorkerThreadPool::INVALID_TASK_ID;
 		{

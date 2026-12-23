@@ -4023,6 +4023,10 @@
 		<member name="rendering/rendering_device/pipeline_cache/save_chunk_size_mb" type="float" setter="" getter="" default="3.0">
 			Determines at which interval pipeline cache is saved to disk. The lower the value, the more often it is saved.
 		</member>
+		<member name="rendering/rendering_device/pipeline_cache/save_while_running" type="bool" setter="" getter="" default="true">
+			If [code]false[/code], the pipeline cache is only saved when the project closes. The size of the cache is then not asked after every new pipeline, and no copy of the whole cache is made while the project runs. With a large cache both can hold up frames.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
 		<member name="rendering/rendering_device/staging_buffer/block_size_kb" type="int" setter="" getter="" default="256">
 			The size of a block allocated in the staging buffers. Staging buffers are the intermediate resources the engine uses to upload or download data to the GPU. This setting determines the max amount of data that can be transferred in a copy operation. Increasing this will result in faster data transfers at the cost of extra memory.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.
