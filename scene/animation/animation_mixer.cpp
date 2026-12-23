@@ -29,6 +29,8 @@
 /**************************************************************************/
 
 #include "animation_mixer.h"
+
+#include "core/os/os.h"
 #include "animation_mixer.compat.inc"
 
 #include "core/config/engine.h"
