@@ -380,7 +380,7 @@ void RenderForwardClustered::update() {
 /// RENDERING ///
 
 uint32_t RenderForwardClustered::_get_draw_packet_list_id(const RenderListParameters *p_params, RD::FramebufferFormatID p_framebuffer_format) {
-	if (!draw_packet_cache || p_params->indirect_pass2_only || p_params->use_material_feedback || get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_DISABLED) {
+	if (!draw_packet_cache || p_params->indirect_pass2_only || get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_DISABLED) {
 		return 0;
 	}
 	const SceneShaderForwardClustered::ShaderSpecialization &spec = p_params->base_specialization;
@@ -473,6 +473,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	constexpr uint32_t packet_slot = p_pass_mode == PASS_MODE_COLOR ? 1 : 0;
 	const uint64_t packet_list_key = packet_pass ? uint64_t(_get_draw_packet_list_id(p_params, framebuffer_format)) << 32 : 0;
 	static const bool packet_check = !OS::get_singleton()->get_environment("GARDEN_PACKET_CHECK").is_empty();
+	uint32_t packets_used = 0;
+	uint32_t packets_missed = 0;
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		const GeometryInstanceSurfaceDataCache *surf = p_params->elements[i];
@@ -543,9 +545,11 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			if (packet_list_key != 0) {
 				constexpr uint32_t element_bits = 0x3F00;
 				constexpr uint32_t owner_bits = INSTANCE_DATA_FLAG_MULTIMESH | INSTANCE_DATA_FLAG_MULTIMESH_FORMAT_2D | INSTANCE_DATA_FLAG_MULTIMESH_HAS_COLOR | INSTANCE_DATA_FLAG_MULTIMESH_HAS_CUSTOM_DATA;
-				packet_key = packet_list_key | (uint64_t(surf->owner->base_flags & owner_bits) << 4) | (element_info.value & element_bits) | uint64_t(surf->owner->mirror);
+				packet_key = packet_list_key | (uint64_t(surf->owner->base_flags & owner_bits) << 4) | (element_info.value & element_bits) | (uint64_t(p_params->use_material_feedback && surf->material->material_feedback_rid.is_valid()) << 1) | uint64_t(surf->owner->mirror);
 				const GeometryInstanceSurfaceDataCache::DrawPacket &packet = surf->draw_packets[packet_slot];
 				packet_hit = packet.key == packet_key && packet.pipeline_generation == shader->pipeline_generation && surf->indirect_gen == indirect_gen;
+				packets_used += packet_hit;
+				packets_missed += !packet_hit;
 				if (likely(packet_hit && !packet_check)) {
 					const RID packet_index_array = likely(element_info.lod_index == 0) ? (p_pass_mode == PASS_MODE_DEPTH ? surf->index_array_shadow_lod0 : surf->index_array_lod0) : mesh_storage->mesh_surface_get_index_array(mesh_surface, element_info.lod_index);
 					RendererForwardClusteredFastPath::fill_motion_vector_offsets(particles_storage, mesh_storage, surf, any_mm_mv, INSTANCE_DATA_FLAG_PARTICLES, INSTANCE_DATA_FLAG_MULTIMESH, push_constant);
@@ -831,6 +835,10 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	}
 
 	fast_batch.flush(rd, draw_list);
+	if (packets_used + packets_missed > 0) {
+		draw_packets_used.add(packets_used);
+		draw_packets_missed.add(packets_missed);
+	}
 
 	// Make the actual redraw request
 	if (should_request_redraw) {
@@ -3596,10 +3604,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				for (uint32_t i = 0; i < infos.size(); i += MAX(1u, uint32_t(infos[i].repeat))) {
 					draws++;
 				}
-				print_line(vformat("[GARDEN_OPAQUE_KINDS] opaque=%d skinned=%d multimesh=%d particles=%d draws=%d motion=%d alpha=%d depth_pass=%d depth_mode=%d unified_hiz=%d visbuf=%d",
+				print_line(vformat("[GARDEN_OPAQUE_KINDS] opaque=%d skinned=%d multimesh=%d particles=%d draws=%d motion=%d alpha=%d depth_pass=%d depth_mode=%d unified_hiz=%d visbuf=%d packets_used=%d packets_missed=%d",
 						(int64_t)render_list[RENDER_LIST_OPAQUE].elements.size(), skinned, multimesh, particles, draws,
 						(int64_t)render_list[RENDER_LIST_MOTION].elements.size(), (int64_t)render_list[RENDER_LIST_ALPHA].elements.size(),
-						int(depth_pre_pass), int(depth_pass_mode), int(using_unified_hiz), int(visbuf_active)));
+						int(depth_pre_pass), int(depth_pass_mode), int(using_unified_hiz), int(visbuf_active),
+						(int64_t)(draw_packets_used.get() / MAX(s_n, 1u)), (int64_t)(draw_packets_missed.get() / MAX(s_n, 1u))));
+				draw_packets_used.set(0);
+				draw_packets_missed.set(0);
 				s_win = grfc_t6;
 				s_n = s_tot = s_set = s_fill = s_vbd = s_pre = s_preop = s_vbr = s_op = s_post = s_list = s_sort = s_inst = 0;
 			}

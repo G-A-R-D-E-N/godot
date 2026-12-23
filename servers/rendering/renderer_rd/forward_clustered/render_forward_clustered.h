@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "core/templates/safe_refcount.h"
 #include "GardenCore/rendering/garden_render_hooks.h"
 #include "GardenCore/rendering/gi_stack/directional_shadow_static_cache.h"
 
@@ -586,6 +587,8 @@ private:
 	LocalVector<DrawPacketList> draw_packet_lists;
 	uint32_t draw_packet_last_id = 0;
 	bool draw_packet_cache = false;
+	SafeNumeric<uint64_t> draw_packets_used;
+	SafeNumeric<uint64_t> draw_packets_missed;
 	uint32_t _get_draw_packet_list_id(const RenderListParameters *p_params, RD::FramebufferFormatID p_framebuffer_format);
 
 	template <PassMode p_pass_mode, uint32_t p_color_pass_flags = 0>
