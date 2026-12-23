@@ -583,6 +583,7 @@ private:
 			bool flip_cull;
 
 			uint32_t uniform_buffer_index;
+			int32_t visbuf_round = -1;
 		};
 
 		LocalVector<ShadowPass> shadow_passes;
@@ -1230,6 +1231,8 @@ protected:
 	void _run_pass2_depth_prepass(const Pass2PrepassContext &p_ctx);
 	void _finalize_unified_hiz(RenderDataRD *p_render_data, bool p_depth_pre_pass, bool p_using_unified_hiz, bool p_resolved_depth);
 	LocalVector<GeometryInstanceSurfaceDataCache *> visbuf_submitted_surfaces;
+	LocalVector<GeometryInstanceSurfaceDataCache *> visbuf_shadow_surfaces;
+	bool visbuf_shadow_open = false;
 
 	using ClusterContext = RenderBufferDataForwardClustered::ClusterContext;
 
@@ -1327,6 +1330,8 @@ protected:
 	void _note_normal_draw(const GeometryInstanceForwardClustered *p_inst, const GeometryInstanceSurfaceDataCache *p_surf, bool p_instance_fits, bool p_flags_fit);
 	void _print_normal_draw_notes();
 	bool _try_submit_visbuf_surface(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch);
+	bool _try_submit_visbuf_shadow(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, const RendererRD::MeshStorage *p_mesh_storage);
+	int32_t _end_visbuf_shadow_round(const RenderSceneDataRD &p_light_view, const Size2i &p_size, bool p_flip_cull, bool p_use_pancake);
 	void _restore_visbuf_surfaces_to_opaque_list();
 	bool _prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active, bool p_look_again_later = false);
 	void _execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_clear_alpha);

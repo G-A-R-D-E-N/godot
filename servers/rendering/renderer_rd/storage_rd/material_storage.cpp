@@ -2749,6 +2749,7 @@ void MaterialStorage::_note_visbuf_change(Material *p_material) {
 	p_material->visbuf_version++;
 	if (p_material->data) {
 		p_material->data->visbuf_mat_epoch = 0;
+		p_material->data->visbuf_shadow_epoch = 0;
 	}
 	if (visbuf_notes_changes.load(std::memory_order_relaxed)) {
 		visbuf_changes_lock.lock();

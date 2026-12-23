@@ -59,6 +59,8 @@
 namespace RendererRD {
 
 class VisbufPass {
+	friend class VisbufShadowView;
+
 public:
 	static constexpr uint32_t TILE_SIZE = 8u;
 	static constexpr uint32_t MAX_MATERIAL_BUCKETS = 64u;

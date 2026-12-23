@@ -113,6 +113,8 @@ public:
 		bool measures_texture_size = false;
 		mutable uint32_t visbuf_mat_id = UINT32_MAX;
 		mutable uint64_t visbuf_mat_epoch = 0;
+		mutable uint32_t visbuf_shadow_id = UINT32_MAX;
+		mutable uint64_t visbuf_shadow_epoch = 0;
 		_FORCE_INLINE_ RID get_self() const { return self; }
 
 	private:

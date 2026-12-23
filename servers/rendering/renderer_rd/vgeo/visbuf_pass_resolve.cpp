@@ -352,6 +352,7 @@ void VisbufPass::drop_live_submissions() {
 		singleton->pending_surface_count = 0;
 		singleton->pending_cluster_total = 0;
 		singleton->pending_least_drawn = 0;
+		singleton->live_depth_ready = false;
 	}
 }
 
