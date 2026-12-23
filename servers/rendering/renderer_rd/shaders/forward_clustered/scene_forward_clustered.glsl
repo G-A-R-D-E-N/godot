@@ -1226,7 +1226,11 @@ vec4 fog_process(vec3 vertex) {
 	}
 
 	if (abs(scene_data_block.data.fog_height_density) >= 0.0001) {
-		float y = dot(scene_data_block.data.inv_view_matrix[1], vec4(vertex, 1.0));
+		float camera_y = scene_data_block.data.inv_view_matrix[1].w;
+#ifdef USE_DOUBLE_PRECISION
+		camera_y = -camera_y;
+#endif
+		float y = dot(scene_data_block.data.inv_view_matrix[1].xyz, vertex) + camera_y;
 		float y_dist = y - scene_data_block.data.fog_height;
 		float vfog_amount = 1.0 - exp(min(0.0, y_dist * scene_data_block.data.fog_height_density));
 		fog_amount = max(vfog_amount, fog_amount);
