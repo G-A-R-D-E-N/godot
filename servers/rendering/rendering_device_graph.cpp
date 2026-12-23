@@ -2581,7 +2581,7 @@ void RenderingDeviceGraph::add_draw_list_end() {
 				load_ops[i] = RDD::ATTACHMENT_LOAD_OP_CLEAR;
 			} else if (i < attachment_op_count && draw_instruction_list.attachment_operations[i] == ATTACHMENT_OPERATION_IGNORE) {
 				load_ops[i] = RDD::ATTACHMENT_LOAD_OP_DONT_CARE;
-			} else if (resource_tracker->is_discardable) {
+			} else if (resource_tracker->is_discardable && !keep_discardable_attachments) {
 				bool resource_has_parent = resource_tracker->parent != nullptr;
 				ResourceTracker *search_tracker = resource_has_parent ? resource_tracker->parent : resource_tracker;
 				search_tracker->reset_if_outdated(tracking_frame);
@@ -2591,7 +2591,7 @@ void RenderingDeviceGraph::add_draw_list_end() {
 				load_ops[i] = RDD::ATTACHMENT_LOAD_OP_LOAD;
 			}
 
-			store_ops[i] = resource_tracker->is_discardable ? attachment_store_op_dont_care : RDD::ATTACHMENT_STORE_OP_STORE;
+			store_ops[i] = resource_tracker->is_discardable && !keep_discardable_attachments ? attachment_store_op_dont_care : RDD::ATTACHMENT_STORE_OP_STORE;
 		} else {
 			load_ops[i] = RDD::ATTACHMENT_LOAD_OP_DONT_CARE;
 			store_ops[i] = RDD::ATTACHMENT_STORE_OP_DONT_CARE;

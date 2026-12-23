@@ -2021,6 +2021,15 @@ private:
 		// This must have the same size of the transfer worker pool.
 		TightLocalVector<RDD::SemaphoreID> transfer_worker_semaphores;
 
+		struct Part {
+			RDD::CommandPoolID command_pool;
+			RDD::CommandBufferID command_buffer;
+			RDD::SemaphoreID done;
+			TightLocalVector<RDD::SemaphoreID> transfer_worker_semaphores;
+		};
+		TightLocalVector<Part> parts;
+		uint32_t parts_sent = 0;
+
 		// Extra command buffer pool used for driver workarounds or to reduce GPU bubbles by
 		// splitting the final render pass to the swapchain into its own cmd buffer.
 		RDG::CommandBufferPool command_buffer_pool;
@@ -2112,6 +2121,8 @@ public:
 		uint64_t busy = 0;
 		uint64_t idle_thread = 0;
 		uint64_t idle_other = 0;
+		uint64_t idle_between = 0;
+		uint32_t parts = 0;
 		uint64_t queued = 0;
 		uint64_t seen_after = 0;
 		int64_t seen_after_least = INT64_MAX;
@@ -2127,7 +2138,7 @@ public:
 	static String _frame_end_list(const uint64_t *p_usec, double p_scale);
 	void _begin_frame(bool p_presented = false, bool p_mid_frame = false);
 	RDD::CommandBufferID _finish_recording();
-	void _replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer);
+	void _replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer, uint32_t p_span_stamp = 1);
 	void _end_frame();
 	void _execute_frame(uint32_t p_frame, bool p_present);
 
@@ -2137,6 +2148,9 @@ public:
 		Semaphore done;
 		RDG graph;
 		RDD::CommandBufferID command_buffer;
+		LocalVector<RDD::SemaphoreID> part_waits;
+		RDD::SemaphoreID part_done;
+		uint32_t part = 0;
 		uint32_t frame = 0;
 		bool present = false;
 		bool exit = false;
@@ -2153,6 +2167,12 @@ public:
 		uint64_t join_worst = 0;
 		uint32_t frames = 0;
 	} frame_end_thread;
+	static constexpr uint32_t MAX_FRAME_PARTS = 2;
+	uint32_t frame_parts_mode = 0;
+	uint32_t frame_parts_max = 0;
+	bool _frame_part_buffers_create(Frame &r_frame);
+	void _frame_part_buffers_free(Frame &r_frame);
+	void _execute_frame_part();
 	static void _frame_end_thread_main(void *p_device);
 	bool _frame_end_hand_over(bool p_present);
 	void _frame_end_join();
@@ -2263,6 +2283,12 @@ public:
 
 	void make_current();
 	void finish_frame_end_thread();
+	enum FramePartEnd {
+		FRAME_PART_EARLY_DEPTH,
+		FRAME_PART_SHADOWS,
+		FRAME_PART_COLOR,
+	};
+	void send_frame_part(FramePartEnd p_end);
 	void set_frame_input_usec(uint64_t p_usec) { frame_end_times.input_usec = p_usec; }
 
 	RenderingDevice();

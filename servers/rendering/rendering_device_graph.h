@@ -938,6 +938,7 @@ private:
 	int32_t command_synchronization_index = -1;
 	bool command_synchronization_pending = false;
 	bool driver_callback_recorded = false;
+	bool keep_discardable_attachments = false;
 	BarrierGroup barrier_group;
 	bool driver_honors_barriers : 1;
 	bool driver_buffer_clears_with_copy_engine : 1;
@@ -1007,9 +1008,11 @@ public:
 	void hand_over(RenderingDeviceGraph &r_replay);
 	void take_back(RenderingDeviceGraph &r_replay);
 	_FORCE_INLINE_ bool has_driver_callback() const { return driver_callback_recorded; }
+	_FORCE_INLINE_ bool has_commands() const { return command_count > 0; }
+	void set_keep_discardable_attachments(bool p_keep) { keep_discardable_attachments = p_keep; }
 	void set_draw_list_times_owner(Thread::ID p_owner) { draw_list_times.owner = p_owner; }
 	void finalize();
-	void begin_frame(uint32_t p_frame);
+	void begin_frame(uint32_t p_frame, bool p_new_picture = true);
 	void begin();
 	void add_blas_build(RDD::AccelerationStructureID p_blas, RDD::BufferID p_scratch_buffer, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers, bool p_update = false);
 	void add_tlas_build(RDD::AccelerationStructureID p_tlas, RDD::BufferID p_scratch_buffer, RDD::BufferID p_instance_buffer, uint32_t p_instance_offset, uint32_t p_instance_count, ResourceTracker *p_dst_tracker, VectorView<ResourceTracker *> p_src_trackers);

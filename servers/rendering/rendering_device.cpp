@@ -8912,6 +8912,10 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 		GodotProfileZoneGrouped(_profile_zone, "driver->command_pool_reset");
 		bool reset = driver->command_pool_reset(frames[frame].command_pool);
 		ERR_FAIL_COND(!reset);
+		for (Frame::Part &part : frames[frame].parts) {
+			reset = driver->command_pool_reset(part.command_pool);
+			ERR_FAIL_COND(!reset);
+		}
 	}
 
 	if (p_presented) {
@@ -8925,14 +8929,17 @@ void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	driver->begin_segment(frame, frames_drawn++);
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_begin");
 	driver->command_buffer_begin(frames[frame].command_buffer);
-	if (unlikely(_frame_end_timing_enabled()) && is_main_instance) {
+	if (p_mid_frame && frames[frame].parts_sent > 0) {
+		frames[frame].span_begun = false;
+	} else if (unlikely(_frame_end_timing_enabled()) && is_main_instance) {
 		_frame_span_begin(frame);
 	}
 
 	// Reset the graph.
 	GodotProfileZoneGrouped(_profile_zone, "draw_graph.begin");
 	if (!p_mid_frame) {
-		draw_graph.begin_frame(frame);
+		frames[frame].parts_sent = 0;
+		draw_graph.begin_frame(frame * (frame_parts_max + 1));
 	}
 	draw_graph.begin();
 	_frame_end_step(FrameEndTimes::STEP_BEGIN);
@@ -9000,8 +9007,13 @@ void RenderingDevice::_frame_end_thread_main(void *p_device) {
 		}
 		const bool timed = unlikely(t.handed_over != 0);
 		t.begin = timed ? OS::get_singleton()->get_ticks_usec() : 0;
-		device->_replay_frame(t.graph, t.frame, t.command_buffer);
-		device->_execute_frame(t.frame, t.present);
+		if (t.part_done) {
+			device->_replay_frame(t.graph, t.frame, t.command_buffer, 2 + t.part * 2);
+			device->_execute_frame_part();
+		} else {
+			device->_replay_frame(t.graph, t.frame, t.command_buffer);
+			device->_execute_frame(t.frame, t.present);
+		}
 		t.end = timed ? OS::get_singleton()->get_ticks_usec() : 0;
 		t.done.post();
 	}
@@ -9012,6 +9024,7 @@ bool RenderingDevice::_frame_end_hand_over(bool p_present) {
 	_frame_end_join();
 	if (unlikely(t.live_switch)) {
 		t.enabled = GLOBAL_GET("rendering/rendering_device/graph/end_frame_on_own_thread");
+		frame_parts_mode = frame_parts_max > 0 ? int(GLOBAL_GET("rendering/rendering_device/graph/send_frame_in_parts")) : 0;
 	}
 	if (!t.enabled || !t.thread.is_started() || draw_graph.has_driver_callback()) {
 		return false;
@@ -9025,6 +9038,91 @@ bool RenderingDevice::_frame_end_hand_over(bool p_present) {
 	t.pending = true;
 	t.start.post();
 	return true;
+}
+
+void RenderingDevice::send_frame_part(FramePartEnd p_end) {
+	ERR_RENDER_THREAD_GUARD();
+	if (frame_parts_mode == 0) {
+		return;
+	}
+	const bool wanted = p_end == FRAME_PART_EARLY_DEPTH ? frame_parts_mode == 1 : (p_end == FRAME_PART_SHADOWS ? frame_parts_mode >= 2 : frame_parts_mode == 3);
+	FrameEndThread &t = frame_end_thread;
+	Frame &f = frames[frame];
+	if (!wanted || f.parts_sent >= f.parts.size() || !t.enabled || !t.thread.is_started() || !draw_graph.has_commands() || draw_graph.has_driver_callback() || draw_list.active || compute_list.active || raytracing_list.active) {
+		return;
+	}
+
+	_frame_end_join();
+	Frame::Part &part = f.parts[f.parts_sent];
+	t.command_buffer = _finish_recording();
+	t.part_waits = f.semaphores_to_wait_on;
+	f.semaphores_to_wait_on.clear();
+	t.part_done = part.done;
+	t.part = f.parts_sent;
+	t.frame = frame;
+	t.present = false;
+	t.handed_over = 0;
+	draw_graph.hand_over(t.graph);
+	t.pending = true;
+	t.start.post();
+
+	SWAP(f.command_pool, part.command_pool);
+	SWAP(f.command_buffer, part.command_buffer);
+	SWAP(f.transfer_worker_semaphores, part.transfer_worker_semaphores);
+	f.semaphores_to_wait_on.push_back(part.done);
+	f.parts_sent++;
+	driver->command_buffer_begin(f.command_buffer);
+	if (unlikely(f.span_begun)) {
+		driver->command_timestamp_write(f.command_buffer, f.span_pool, 1 + f.parts_sent * 2);
+	}
+	draw_graph.begin_frame(frame * (frame_parts_max + 1) + f.parts_sent, false);
+	draw_graph.begin();
+}
+
+void RenderingDevice::_execute_frame_part() {
+	FrameEndThread &t = frame_end_thread;
+	if (unlikely(frames[t.frame].span_begun) && t.part == 0) {
+		frames[t.frame].span_submit_usec = OS::get_singleton()->get_ticks_usec();
+	}
+	driver->command_queue_execute_and_present(main_queue, t.part_waits, t.command_buffer, t.part_done, RDD::FenceID(), {});
+	t.part_done = RDD::SemaphoreID();
+}
+
+bool RenderingDevice::_frame_part_buffers_create(Frame &r_frame) {
+	r_frame.parts.resize(frame_parts_max);
+	for (Frame::Part &part : r_frame.parts) {
+		part.command_pool = driver->command_pool_create(main_queue_family, RDD::COMMAND_BUFFER_TYPE_PRIMARY);
+		part.command_buffer = part.command_pool ? driver->command_buffer_create(part.command_pool) : RDD::CommandBufferID();
+		part.done = driver->semaphore_create();
+		if (!part.command_buffer || !part.done) {
+			return false;
+		}
+		part.transfer_worker_semaphores.resize(transfer_worker_pool_max_size);
+		for (RDD::SemaphoreID &semaphore : part.transfer_worker_semaphores) {
+			semaphore = driver->semaphore_create();
+			if (!semaphore) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+void RenderingDevice::_frame_part_buffers_free(Frame &r_frame) {
+	for (Frame::Part &part : r_frame.parts) {
+		if (part.command_pool) {
+			driver->command_pool_free(part.command_pool);
+		}
+		if (part.done) {
+			driver->semaphore_free(part.done);
+		}
+		for (RDD::SemaphoreID &semaphore : part.transfer_worker_semaphores) {
+			if (semaphore) {
+				driver->semaphore_free(semaphore);
+			}
+		}
+	}
+	r_frame.parts.clear();
 }
 
 void RenderingDevice::_frame_end_join() {
@@ -9065,10 +9163,10 @@ void RenderingDevice::_frame_span_begin(uint32_t p_frame) {
 	Frame &f = frames[p_frame];
 	FrameSpanTimes &t = frame_span_times;
 	if (!f.span_pool) {
-		f.span_pool = driver->timestamp_query_pool_create(2);
+		f.span_pool = driver->timestamp_query_pool_create(2 + frame_parts_max * 2);
 	} else if (f.span_begun) {
-		uint64_t stamps[2] = {};
-		driver->timestamp_query_pool_get_results(f.span_pool, 2, stamps);
+		uint64_t stamps[2 + MAX_FRAME_PARTS * 2] = {};
+		driver->timestamp_query_pool_get_results(f.span_pool, 2 + f.parts_sent * 2, stamps);
 		const int64_t begin = driver->timestamp_query_result_to_time(stamps[0]);
 		const int64_t end = driver->timestamp_query_result_to_time(stamps[1]);
 		const bool valid = begin > 0 && end > begin && f.span_submit_usec != 0;
@@ -9079,6 +9177,12 @@ void RenderingDevice::_frame_span_begin(uint32_t p_frame) {
 				const int64_t last_end = t.last_end;
 				const int64_t submitted = MIN(submit + t.clock_offset, begin);
 				t.busy += end - begin;
+				for (uint32_t i = 0; i < f.parts_sent; i++) {
+					const int64_t part_end = driver->timestamp_query_result_to_time(stamps[2 + i * 2]);
+					const int64_t next_begin = driver->timestamp_query_result_to_time(stamps[3 + i * 2]);
+					t.idle_between += MAX(next_begin - part_end, int64_t(0));
+					t.parts++;
+				}
 				t.idle_thread += MAX(submitted - last_end, int64_t(0));
 				t.idle_other += MAX(begin - MAX(submitted, last_end), int64_t(0));
 				t.queued += MAX(last_end - submitted, int64_t(0));
@@ -9097,7 +9201,7 @@ void RenderingDevice::_frame_span_begin(uint32_t p_frame) {
 	f.span_begun = true;
 	f.span_submit_usec = 0;
 	f.span_seen_usec = 0;
-	driver->command_timestamp_query_pool_reset(f.command_buffer, f.span_pool, 2);
+	driver->command_timestamp_query_pool_reset(f.command_buffer, f.span_pool, 2 + frame_parts_max * 2);
 	driver->command_timestamp_write(f.command_buffer, f.span_pool, 0);
 }
 
@@ -9105,8 +9209,8 @@ void RenderingDevice::_frame_span_report() {
 	FrameSpanTimes &t = frame_span_times;
 	if (t.frames > 0) {
 		const double scale = 0.000001 / t.frames;
-		print_line(vformat("[GARDEN_CARD_SPAN] f=%d avg_ms card=%.3f idle_for_thread=%.3f idle_other=%.3f in_line=%.3f late=%d seen_after_end=%.3f least=%.3f seen=%d",
-				(int64_t)t.frames, (double)t.busy * scale, (double)t.idle_thread * scale, (double)t.idle_other * scale, (double)t.queued * scale, (int64_t)t.late,
+		print_line(vformat("[GARDEN_CARD_SPAN] f=%d avg_ms card=%.3f idle_between=%.3f parts=%d idle_for_thread=%.3f idle_other=%.3f in_line=%.3f late=%d seen_after_end=%.3f least=%.3f seen=%d",
+				(int64_t)t.frames, (double)(t.busy - MIN(t.busy, t.idle_between)) * scale, (double)t.idle_between * scale, (int64_t)t.parts, (double)t.idle_thread * scale, (double)t.idle_other * scale, (double)t.queued * scale, (int64_t)t.late,
 				t.seen > 0 ? (double)t.seen_after * 0.000001 / t.seen : 0.0, t.seen > 0 ? (double)t.seen_after_least * 0.000001 : 0.0, (int64_t)t.seen));
 	}
 	const int64_t clock_offset = t.clock_offset == INT64_MAX ? t.clock_offset_now : MIN(t.clock_offset + 20000, t.clock_offset_now);
@@ -9144,7 +9248,7 @@ RDD::CommandBufferID RenderingDevice::_finish_recording() {
 	return command_buffer;
 }
 
-void RenderingDevice::_replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer) {
+void RenderingDevice::_replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer, uint32_t p_span_stamp) {
 	RDD::CommandBufferID command_buffer = p_command_buffer;
 	const bool on_render_thread = &p_graph == &draw_graph;
 
@@ -9162,7 +9266,7 @@ void RenderingDevice::_replay_frame(RDG &p_graph, uint32_t p_frame, RDD::Command
 		_frame_end_step(FrameEndTimes::STEP_GRAPH);
 	}
 	if (unlikely(frames[p_frame].span_begun)) {
-		driver->command_timestamp_write(command_buffer, frames[p_frame].span_pool, 1);
+		driver->command_timestamp_write(command_buffer, frames[p_frame].span_pool, p_span_stamp);
 	}
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_end");
 	driver->command_buffer_end(command_buffer);
@@ -9246,7 +9350,7 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 			: RDD::SemaphoreID(nullptr);
 	const bool present_swap_chain = frame_can_present && !separate_present_queue;
 
-	if (unlikely(frames[p_frame].span_begun)) {
+	if (unlikely(frames[p_frame].span_begun) && frames[p_frame].span_submit_usec == 0) {
 		frames[p_frame].span_submit_usec = OS::get_singleton()->get_ticks_usec();
 	}
 	execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
@@ -9617,7 +9721,26 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	driver_shader_change_invalidation = driver->api_trait_get(RDD::API_TRAIT_SHADER_CHANGE_INVALIDATION);
 	uint32_t secondary_count = (driver_honors_pipeline_barriers && !driver->api_trait_get(RDD::API_TRAIT_BUFFERS_REQUIRE_TRANSITIONS) && driver->get_api_name() == "Vulkan") ? 16 : SECONDARY_COMMAND_BUFFERS_PER_FRAME;
 	const bool early_secondary_recording = is_main_instance && bool(GLOBAL_GET("rendering/rendering_device/graph/early_secondary_recording"));
-	draw_graph.initialize(driver, &_render_pass_create_from_graph, frames.size(), main_queue_family, early_secondary_recording ? secondary_count * 2 : secondary_count, early_secondary_recording);
+	if (is_main_instance && frames.size() > 1 && main_queue == present_queue && driver_honors_pipeline_barriers && driver->get_api_name() == "Vulkan" && !driver->get_driver_workarounds().avoid_compute_after_draw) {
+		frame_parts_mode = MAX(0, int(GLOBAL_GET("rendering/rendering_device/graph/send_frame_in_parts")));
+		if (frame_parts_mode > 0 || !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty()) {
+			frame_parts_max = MAX_FRAME_PARTS;
+			for (Frame &f : frames) {
+				if (!_frame_part_buffers_create(f)) {
+					frame_parts_max = 0;
+					break;
+				}
+			}
+			if (frame_parts_max == 0) {
+				frame_parts_mode = 0;
+				for (Frame &f : frames) {
+					_frame_part_buffers_free(f);
+				}
+			}
+		}
+		draw_graph.set_keep_discardable_attachments(frame_parts_max > 0);
+	}
+	draw_graph.initialize(driver, &_render_pass_create_from_graph, frames.size() * (frame_parts_max + 1), main_queue_family, early_secondary_recording ? secondary_count * 2 : secondary_count, early_secondary_recording);
 	draw_graph.begin();
 
 	if (is_main_instance && frames.size() > 1 && main_queue == present_queue && driver->get_api_name() == "Vulkan") {
@@ -10178,6 +10301,7 @@ void RenderingDevice::finalize() {
 		int f = (frame + i) % frames.size();
 		_free_pending_resources(f);
 		driver->command_pool_free(frames[i].command_pool);
+		_frame_part_buffers_free(frames[i]);
 		driver->timestamp_query_pool_free(frames[i].timestamp_pool);
 		if (frames[i].span_pool) {
 			driver->timestamp_query_pool_free(frames[i].span_pool);

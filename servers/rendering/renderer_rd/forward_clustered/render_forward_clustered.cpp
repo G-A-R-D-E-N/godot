@@ -3011,6 +3011,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		_run_pass2_depth_prepass(prepass_ctx);
 	}
 
+	const bool sends_parts = depth_pre_pass && !is_reflection_probe && rb_data.is_valid();
+	if (sends_parts) {
+		RD::get_singleton()->send_frame_part(RD::FRAME_PART_EARLY_DEPTH);
+	}
+
 	RID normal_roughness_views[RendererSceneRender::MAX_RENDER_VIEWS];
 	RID voxel_gi_views[RendererSceneRender::MAX_RENDER_VIEWS];
 
@@ -3028,6 +3033,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 	const uint64_t grfc_t3 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 	_pre_opaque_render(p_render_data, using_ssao, using_ssil, using_ssr, using_sscs, using_sdfgi || using_voxelgi || using_ddgi, normal_roughness_views, voxel_gi_views, using_direct_lights && depth_pre_pass);
+	if (sends_parts) {
+		RD::get_singleton()->send_frame_part(RD::FRAME_PART_SHADOWS);
+	}
 	const uint64_t grfc_t4 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	base_specialization.use_far_shadow = light_storage->has_far_shadow();
@@ -3136,6 +3144,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	if (prepare_lists) {
 		_finish_prepared_lists(true);
 		prepared_lists_guard.renderer = nullptr;
+	}
+	if (sends_parts) {
+		RD::get_singleton()->send_frame_part(RD::FRAME_PART_COLOR);
 	}
 	{
 		if (ce_post_opaque_resolved_color) {

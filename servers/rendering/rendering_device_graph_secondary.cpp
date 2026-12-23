@@ -136,11 +136,14 @@ void RenderingDeviceGraph::finalize() {
 	frames.clear();
 }
 
-void RenderingDeviceGraph::begin_frame(uint32_t p_frame) {
+void RenderingDeviceGraph::begin_frame(uint32_t p_frame, bool p_new_picture) {
 	if (!frames.is_empty()) {
 		frame = p_frame % frames.size();
 		frames[frame].secondary_command_buffers_used = 0;
 		frames[frame].early_draw_lists_used = 0;
+	}
+	if (!p_new_picture) {
+		return;
 	}
 	if (unlikely(early_secondary_live_switch)) {
 		early_secondary_recording = GLOBAL_GET("rendering/rendering_device/graph/early_secondary_recording");
