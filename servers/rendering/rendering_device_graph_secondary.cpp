@@ -220,6 +220,7 @@ struct RenderingDeviceGraph::DrawListSplitState {
 		Slice binds[MAX_SETS];
 		uint32_t bind_count = 0;
 		for (const Slice &bind : set_bind) {
+			append_aligned(r_out, p_data + bind.offset, bind.size);
 			uint32_t pos = bind_count;
 			while (pos > 0 && binds[pos - 1].offset > bind.offset) {
 				pos--;
