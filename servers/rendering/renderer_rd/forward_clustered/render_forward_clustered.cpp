@@ -439,6 +439,8 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 	pipeline_key.wireframe = p_params->force_wireframe;
 	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
 	const bool start_variants_in_background = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
+	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
+	const bool draw_with_ubershader = unlikely(live_switches) && bool(ProjectSettings::get_singleton()->get_setting("garden_test/draw_with_ubershader", false));
 
 	for (uint32_t i = p_from_element; i < p_to_element; i++) {
 		if (read_ahead) {
@@ -629,7 +631,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 		}
 
 		const bool specialized_variant_missing = start_variants_in_background ? !shader->poll_or_start_variant(pipeline_key.version, pipeline_key.color_pass_flags, false) : shader->is_shader_variant_precompiling(pipeline_key.version, pipeline_key.color_pass_flags, false);
-		pipeline_key.ubershader = specialized_variant_missing ? 1 : 0;
+		pipeline_key.ubershader = specialized_variant_missing || draw_with_ubershader ? 1 : 0;
 
 		bool emulate_point_size = shader->uses_point_size && scene_shader.emulate_point_size;
 
