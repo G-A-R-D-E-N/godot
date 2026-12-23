@@ -144,6 +144,7 @@ void Performance::_bind_methods() {
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 	BIND_ENUM_CONSTANT(RENDER_STREAMING_TEXTURE_MEM_USED);
 #endif
+	BIND_ENUM_CONSTANT(TIME_RENDER_THREAD_WAIT);
 	BIND_ENUM_CONSTANT(MONITOR_MAX);
 
 	BIND_ENUM_CONSTANT(MONITOR_TYPE_QUANTITY);
@@ -242,6 +243,7 @@ String Performance::get_monitor_name(Monitor p_monitor) const {
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 		PNAME("video/streaming_texture_mem_used"),
 #endif
+		PNAME("time/render_thread_wait"),
 	};
 	static_assert(std_size(names) == MONITOR_MAX);
 
@@ -260,6 +262,8 @@ double Performance::get_monitor(Monitor p_monitor) const {
 			return _physics_process_time;
 		case TIME_NAVIGATION_PROCESS:
 			return _navigation_process_time;
+		case TIME_RENDER_THREAD_WAIT:
+			return _render_thread_wait_time;
 		case MEMORY_STATIC:
 			return Memory::get_mem_usage();
 		case MEMORY_STATIC_MAX:
@@ -547,6 +551,7 @@ Performance::MonitorType Performance::get_monitor_type(Monitor p_monitor) const 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
 		MONITOR_TYPE_MEMORY,
 #endif // MODULE_TEXTURE_STREAMING_ENABLED
+		MONITOR_TYPE_TIME,
 	};
 	static_assert((sizeof(types) / sizeof(MonitorType)) == MONITOR_MAX);
 

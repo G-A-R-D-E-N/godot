@@ -5170,7 +5170,9 @@ bool Main::iteration() {
 	const uint64_t garden_after_nav = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::sync");
+	const uint64_t render_wait_begin = OS::get_singleton()->get_ticks_usec();
 	RenderingServer::get_singleton()->sync(); //sync if still drawing from previous frames.
+	performance->set_render_thread_wait_time(RenderingServer::get_singleton()->is_on_render_thread() ? 0.0 : USEC_TO_SEC(OS::get_singleton()->get_ticks_usec() - render_wait_begin));
 	const uint64_t garden_after_sync = unlikely(garden_stall_usec > 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	GodotProfileZoneGrouped(_profile_zone, "RenderingServer::draw");
