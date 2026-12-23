@@ -528,6 +528,9 @@ SSEffects::SSEffects() {
 		sss_modes.push_back("\n#define USE_11_SAMPLES\n");
 		sss_modes.push_back("\n#define USE_17_SAMPLES\n");
 		sss_modes.push_back("\n#define USE_25_SAMPLES\n");
+		sss_modes.push_back("\n#define USE_11_SAMPLES\n#define USE_TILES\n");
+		sss_modes.push_back("\n#define USE_17_SAMPLES\n#define USE_TILES\n");
+		sss_modes.push_back("\n#define USE_25_SAMPLES\n#define USE_TILES\n");
 
 		sss.shader.initialize(sss_modes);
 
@@ -535,6 +538,14 @@ SSEffects::SSEffects() {
 
 		for (int i = 0; i < SUBSURFACE_SCATTERING_MODE_MAX; i++) {
 			sss.pipelines[i].create_compute_pipeline(sss.shader.version_get_shader(sss.shader_version, i));
+		}
+
+		Vector<String> tiles_modes;
+		tiles_modes.push_back("");
+		sss.tiles_shader.initialize(tiles_modes);
+		sss.tiles_shader_version = sss.tiles_shader.version_create();
+		if (GLOBAL_GET("rendering/environment/subsurface_scattering/only_touched_tiles")) {
+			_sss_create_tile_pipelines();
 		}
 	}
 	_register_hiz_callback(true);
@@ -758,10 +769,16 @@ SSEffects::~SSEffects() {
 
 	{
 		// Cleanup Subsurface scattering
-		for (int i = 0; i < SUBSURFACE_SCATTERING_MODE_MAX; i++) {
-			sss.pipelines[i].free();
+		for (PipelineDeferredRD &pipeline : sss.pipelines) {
+			pipeline.free();
+		}
+		sss.tiles_pipeline.free();
+		if (sss.tiles_buffer.is_valid()) {
+			RD::get_singleton()->free_rid(sss.tiles_buffer);
+			RD::get_singleton()->free_rid(sss.tiles_groups_buffer);
 		}
 
+		sss.tiles_shader.version_free(sss.tiles_shader_version);
 		sss.shader.version_free(sss.shader_version);
 	}
 
@@ -2955,6 +2972,35 @@ void SSEffects::sss_set_scale(float p_scale, float p_depth_scale) {
 	sss_depth_scale = p_depth_scale;
 }
 
+void SSEffects::_sss_create_tile_pipelines() {
+	if (sss.tiles_ready) {
+		return;
+	}
+	sss.tiles_ready = true;
+	for (int i = SUBSURFACE_SCATTERING_MODE_MAX; i < SUBSURFACE_SCATTERING_MODE_MAX * 2; i++) {
+		sss.pipelines[i].create_compute_pipeline(sss.shader.version_get_shader(sss.shader_version, i));
+	}
+	sss.tiles_pipeline.create_compute_pipeline(sss.tiles_shader.version_get_shader(sss.tiles_shader_version, 0));
+}
+
+void SSEffects::_sss_reset_tiles(const Size2i &p_tiles) {
+	_sss_create_tile_pipelines();
+	const uint32_t tile_count = uint32_t(p_tiles.x) * uint32_t(p_tiles.y);
+	if (tile_count > sss.tiles_buffer_tiles) {
+		if (sss.tiles_buffer.is_valid()) {
+			RD::get_singleton()->free_rid(sss.tiles_buffer);
+		}
+		sss.tiles_buffer = RD::get_singleton()->storage_buffer_create((1 + tile_count) * sizeof(uint32_t));
+		sss.tiles_buffer_tiles = tile_count;
+	}
+	const uint32_t no_groups[4] = { 0, 0, 1, 0 };
+	if (sss.tiles_groups_buffer.is_null()) {
+		sss.tiles_groups_buffer = RD::get_singleton()->storage_buffer_create(sizeof(no_groups), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	}
+	RD::get_singleton()->buffer_update(sss.tiles_buffer, 0, sizeof(uint32_t), &no_groups[0]);
+	RD::get_singleton()->buffer_update(sss.tiles_groups_buffer, 0, sizeof(no_groups), no_groups);
+}
+
 void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_radius, const Projection &p_camera, const Size2i &p_screen_size, uint32_t p_taa_frame) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
@@ -2974,8 +3020,30 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 	p.normal /= p.d;
 	float unit_size = p.normal.x;
 
+	const bool use_tiles = GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/only_touched_tiles");
+	const Size2i tiles((p_screen_size.x + 7) / 8, (p_screen_size.y + 7) / 8);
+	if (use_tiles) {
+		_sss_reset_tiles(tiles);
+		RD::get_singleton()->texture_clear(intermediate, Color(0, 0, 0, 0), 0, 1, 0, 1);
+	}
+
 	{ //scale color and depth to half
 		RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
+
+		if (use_tiles) {
+			SubSurfaceScatteringTilesPushConstant tiles_push_constant = {};
+			tiles_push_constant.screen_size[0] = p_screen_size.x;
+			tiles_push_constant.screen_size[1] = p_screen_size.y;
+			tiles_push_constant.row_groups = SSS_TILE_ROW_GROUPS;
+			RID tiles_shader = sss.tiles_shader.version_get_shader(sss.tiles_shader_version, 0);
+			RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sss.tiles_pipeline.get_rid());
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(tiles_shader, 0, RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_diffuse)), 0);
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(tiles_shader, 1, RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, sss.tiles_buffer), RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 1, sss.tiles_groups_buffer)), 1);
+			RD::get_singleton()->compute_list_set_push_constant(compute_list, &tiles_push_constant, sizeof(SubSurfaceScatteringTilesPushConstant));
+			RD::get_singleton()->compute_list_dispatch_threads(compute_list, tiles.x, tiles.y, 1);
+			RD::get_singleton()->compute_list_end();
+			compute_list = RD::get_singleton()->compute_list_begin();
+		}
 
 		sss.push_constant.camera_z_far = p_camera.get_z_far();
 		sss.push_constant.camera_z_near = p_camera.get_z_near();
@@ -2990,8 +3058,12 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 		sss.push_constant.unit_uv_y = float(0.5 * Math::abs(p_camera.columns[1][1]));
 		sss.push_constant.frame = p_taa_frame;
 
-		RID shader = sss.shader.version_get_shader(sss.shader_version, sss_quality - 1);
-		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sss.pipelines[sss_quality - 1].get_rid());
+		const int mode = sss_quality - 1 + (use_tiles ? int(SUBSURFACE_SCATTERING_MODE_MAX) : 0);
+		RID shader = sss.shader.version_get_shader(sss.shader_version, mode);
+		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, sss.pipelines[mode].get_rid());
+		if (use_tiles) {
+			RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 4, RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 0, sss.tiles_buffer)), 4);
+		}
 
 		RD::Uniform u_diffuse_with_sampler(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_diffuse);
 		RD::Uniform u_diffuse(RD::UNIFORM_TYPE_IMAGE, 0, p_diffuse);
@@ -3009,7 +3081,11 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &sss.push_constant, sizeof(SubSurfaceScatteringPushConstant));
 
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_screen_size.width, p_screen_size.height, 1);
+		if (use_tiles) {
+			RD::get_singleton()->compute_list_dispatch_indirect(compute_list, sss.tiles_groups_buffer, 0);
+		} else {
+			RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_screen_size.width, p_screen_size.height, 1);
+		}
 
 		RD::get_singleton()->compute_list_add_barrier(compute_list);
 
@@ -3023,7 +3099,11 @@ void SSEffects::sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffer
 		sss.push_constant.vertical = true;
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &sss.push_constant, sizeof(SubSurfaceScatteringPushConstant));
 
-		RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_screen_size.width, p_screen_size.height, 1);
+		if (use_tiles) {
+			RD::get_singleton()->compute_list_dispatch_indirect(compute_list, sss.tiles_groups_buffer, 0);
+		} else {
+			RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_screen_size.width, p_screen_size.height, 1);
+		}
 
 		RD::get_singleton()->compute_list_end();
 	}

@@ -109,6 +109,16 @@ layout(rgba16f, set = 1, binding = 0) uniform restrict writeonly image2D dest_im
 layout(set = 2, binding = 0) uniform sampler2D source_depth;
 layout(set = 3, binding = 0) uniform sampler2D source_radius;
 
+#ifdef USE_TILES
+const uint TILE_ROW_GROUPS = 32768;
+
+layout(set = 4, binding = 0, std430) restrict readonly buffer Tiles {
+	uint count;
+	uint data[];
+}
+tiles;
+#endif
+
 const int RADIUS_TAPS_MIN = 4;
 #ifdef USE_25_SAMPLES
 const int RADIUS_TAPS_MAX = 32;
@@ -179,7 +189,16 @@ void do_filter(inout vec3 color_accum, inout vec3 divisor, vec2 uv, vec2 step, b
 
 void main() {
 	// Pixel being shaded
+#ifdef USE_TILES
+	uint tile_index = gl_WorkGroupID.y * TILE_ROW_GROUPS + gl_WorkGroupID.x;
+	if (tile_index >= tiles.count) {
+		return;
+	}
+	uint tile = tiles.data[tile_index];
+	ivec2 ssC = ivec2(tile & 0xFFFF, tile >> 16) * 8 + ivec2(gl_LocalInvocationID.xy);
+#else
 	ivec2 ssC = ivec2(gl_GlobalInvocationID.xy);
+#endif
 
 	if (any(greaterThanEqual(ssC, params.screen_size))) { //too large, do nothing
 		return;

@@ -3166,6 +3166,9 @@
 		<member name="rendering/environment/subsurface_scattering/largest_radius" type="float" setter="" getter="" default="0.0">
 			The largest [code]SSS_RADIUS[/code] that any material of the project writes, in meters. If greater than [code]0.0[/code], the subsurface scattering pass is skipped while every material that writes [code]SSS_RADIUS[/code] is so far away that this radius covers less than half a pixel, where the pass has no effect. If [code]0.0[/code], the pass runs whenever such a material is in view. A material that writes [code]SSS_RADIUS[/code] must write an [code]SSS_STRENGTH[/code] of [code]0.0[/code] wherever its radius is [code]0.0[/code], otherwise these pixels lose their blur at a distance.
 		</member>
+		<member name="rendering/environment/subsurface_scattering/only_touched_tiles" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], subsurface scattering only works on the 8×8 pixel tiles that show a material with subsurface scattering, instead of copying the whole screen twice. The picture is the same. Only available in the Forward+ renderer.
+		</member>
 		<member name="rendering/environment/subsurface_scattering/subsurface_scattering_depth_scale" type="float" setter="" getter="" default="0.01">
 			Scales the depth over which the subsurface scattering effect is applied. A high value may allow light to scatter into a part of the mesh or another mesh that is close in screen space but far in depth. See also [member rendering/environment/subsurface_scattering/subsurface_scattering_scale].
 			[b]Note:[/b] This property is only read when the project starts. To set the subsurface scattering depth scale at runtime, call [method RenderingServer.sub_surface_scattering_set_scale] instead.

@@ -54,6 +54,7 @@
 #include "servers/rendering/renderer_rd/shaders/effects/ssil_importance_map.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/ssil_interleave.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/effects/subsurface_scattering.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/effects/subsurface_scattering_tiles.glsl.gen.h"
 
 #define RB_SCOPE_SSLF SNAME("rb_sslf")
 #define RB_SCOPE_SSDS SNAME("rb_ssds")
@@ -997,12 +998,31 @@ private:
 		uint32_t frame;
 	};
 
+	struct SubSurfaceScatteringTilesPushConstant {
+		int32_t screen_size[2];
+		uint32_t row_groups;
+		uint32_t pad;
+	};
+
+	static constexpr uint32_t SSS_TILE_ROW_GROUPS = 32768;
+
 	struct SubSurfaceScattering {
 		SubSurfaceScatteringPushConstant push_constant;
 		SubsurfaceScatteringShaderRD shader;
 		RID shader_version;
-		PipelineDeferredRD pipelines[SUBSURFACE_SCATTERING_MODE_MAX];
+		PipelineDeferredRD pipelines[SUBSURFACE_SCATTERING_MODE_MAX * 2];
+
+		SubsurfaceScatteringTilesShaderRD tiles_shader;
+		RID tiles_shader_version;
+		PipelineDeferredRD tiles_pipeline;
+		RID tiles_buffer;
+		RID tiles_groups_buffer;
+		uint32_t tiles_buffer_tiles = 0;
+		bool tiles_ready = false;
 	} sss;
+
+	void _sss_create_tile_pipelines();
+	void _sss_reset_tiles(const Size2i &p_tiles);
 };
 
 } // namespace RendererRD
