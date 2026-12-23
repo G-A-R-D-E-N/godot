@@ -126,6 +126,8 @@ public:
 	void set_shader_parameter(const StringName &p_param, const Variant &p_value);
 	Variant get_shader_parameter(const StringName &p_param) const;
 	Ref<ShaderMaterial> duplicate_with_shader(const Ref<Shader> &p_shader, const TypedArray<StringName> &p_uniforms) const;
+	int64_t get_look_hash() const;
+	bool has_same_look(const Ref<ShaderMaterial> &p_other) const;
 
 	virtual Shader::Mode get_shader_mode() const override;
 
