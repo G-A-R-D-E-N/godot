@@ -4951,7 +4951,7 @@ void RendererSceneCull::update_dirty_instances() const {
 	SelfList<Instance>::List deferred_new_instances;
 	while (_instance_update_list.first()) {
 		Instance *inst = _instance_update_list.first()->self();
-		if (inst_processed >= 64u && !inst->indexer_id.is_valid() && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH) && OS::get_singleton() && (OS::get_singleton()->get_ticks_usec() - inst_t0) >= _new_instances_budget_usec) {
+		if (inst_processed >= 64u && !inst->indexer_id.is_valid() && !inst->was_in_scene && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH) && OS::get_singleton() && (OS::get_singleton()->get_ticks_usec() - inst_t0) >= _new_instances_budget_usec) {
 			_instance_update_list.remove(&inst->update_item);
 			deferred_new_instances.add(&inst->update_item);
 			if (waits_for_pipelines && inst->scenario != nullptr && inst->visible) {
