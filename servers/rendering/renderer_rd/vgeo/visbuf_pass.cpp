@@ -95,7 +95,7 @@ float VisbufPass::get_lod_error_px() {
 		if (ProjectSettings::get_singleton() && ProjectSettings::get_singleton()->has_setting("rendering/occlusion/visbuf_lod_error_px")) {
 			return CLAMP(float(ProjectSettings::get_singleton()->get_setting("rendering/occlusion/visbuf_lod_error_px")), 0.0f, 64.0f);
 		}
-		return 1.0f;
+		return 0.0f;
 	}();
 	return err_px;
 }
@@ -693,7 +693,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	const uint32_t expand_groups = MIN(p_inputs.live_surface_count, 65535u);
 	pc.visible_cluster_count = gpu_expand ? expand_groups : p_inputs.visible_cluster_count;
 	pc.max_sw_clusters = max_clusters_capacity;
-	pc.max_hw_draws = MIN(max_clusters_capacity, p_inputs.visible_cluster_count);
+	pc.max_hw_draws = MIN(MIN(max_clusters_capacity, MAX_LIVE_CLUSTERS), p_inputs.visible_cluster_count);
 	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (gpu_expand ? 2u : 0u) | (_use_hw_rop() ? 4u : 0u);
 
 	RD::ComputeListID cl = rd->compute_list_begin();

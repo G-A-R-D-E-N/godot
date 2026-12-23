@@ -157,23 +157,8 @@ void process_cluster(VisbufClusterRef cref, bool p_write_out) {
 
 	vec3 world_center = (inst.model_matrix * vec4(m.bound_sphere.xyz, 1.0)).xyz;
 	float world_radius = m.bound_sphere.w * inst_scale;
-	if (!vgeo_sphere_in_frustum(world_center, world_radius)) {
-		return;
-	}
 
 	bool double_sided = inst.scale_and_flags.y > 0.5;
-	if (!double_sided && m.normal_cone.w < 0.999) {
-		mat3 m3 = mat3(inst.model_matrix);
-		if (determinant(m3) > 0.0) {
-			mat3 nrm_mat = transpose(inverse(m3));
-			vec3 world_axis = normalize(nrm_mat * m.normal_cone.xyz);
-			vec3 to_center = world_center - params.camera_pos.xyz;
-			float dist = length(to_center);
-			if (dot(to_center, world_axis) >= m.normal_cone.w * dist + world_radius) {
-				return;
-			}
-		}
-	}
 
 	if (hiz_ubo.hiz_size_mips.z > 0.5) {
 		vec2 uv_min = vec2(1e9);

@@ -114,48 +114,32 @@ VisbufBarycentrics vgeo_compute_barycentrics(vec4 p_clip0, vec4 p_clip1, vec4 p_
 	res.dbary_dy = vec3(0.0);
 	res.valid = false;
 
-	if (p_clip0.w <= 1e-6 || p_clip1.w <= 1e-6 || p_clip2.w <= 1e-6) {
+	vec3 c0 = p_clip0.xyw;
+	vec3 c1 = p_clip1.xyw;
+	vec3 c2 = p_clip2.xyw;
+
+	vec3 n0 = cross(c1, c2);
+	vec3 n1 = cross(c2, c0);
+	vec3 n2 = cross(c0, c1);
+
+	vec3 p = vec3(p_pixel_ndc, 1.0);
+	vec3 e = vec3(dot(n0, p), dot(n1, p), dot(n2, p));
+	float sum_e = e.x + e.y + e.z;
+	if (abs(sum_e) <= 1e-12) {
 		return res;
 	}
-
-	vec3 inv_w = vec3(1.0 / p_clip0.w, 1.0 / p_clip1.w, 1.0 / p_clip2.w);
-	vec2 ndc0 = p_clip0.xy * inv_w.x;
-	vec2 ndc1 = p_clip1.xy * inv_w.y;
-	vec2 ndc2 = p_clip2.xy * inv_w.z;
-
-	float det = (ndc1.x - ndc0.x) * (ndc2.y - ndc0.y) - (ndc2.x - ndc0.x) * (ndc1.y - ndc0.y);
-	if (abs(det) <= 1e-12) {
-		return res;
-	}
-	float inv_det = 1.0 / det;
-
-	vec3 d_lambda_dx = vec3(ndc1.y - ndc2.y, ndc2.y - ndc0.y, ndc0.y - ndc1.y) * inv_det;
-	vec3 d_lambda_dy = vec3(ndc2.x - ndc1.x, ndc0.x - ndc2.x, ndc1.x - ndc0.x) * inv_det;
-
-	vec2 p0 = p_pixel_ndc - ndc2;
-	vec2 p1 = p_pixel_ndc - ndc0;
-	float l0 = d_lambda_dx.x * p0.x + d_lambda_dy.x * p0.y;
-	float l1 = d_lambda_dx.y * p1.x + d_lambda_dy.y * p1.y;
-	float l2 = 1.0 - l0 - l1;
-	vec3 lambda = vec3(l0, l1, l2);
-
-	vec3 w_bary = lambda * inv_w;
-	float sum_w = w_bary.x + w_bary.y + w_bary.z;
-	if (abs(sum_w) <= 1e-12) {
-		return res;
-	}
-	float inv_sum_w = 1.0 / sum_w;
-	vec3 bary = w_bary * inv_sum_w;
+	float inv_sum_e = 1.0 / sum_e;
+	vec3 bary = e * inv_sum_e;
 
 	vec2 ndc_step = 2.0 * p_inv_viewport;
-	vec3 dw_dx = d_lambda_dx * inv_w * ndc_step.x;
-	vec3 dw_dy = d_lambda_dy * inv_w * ndc_step.y;
-	float dsum_dx = dw_dx.x + dw_dx.y + dw_dx.z;
-	float dsum_dy = dw_dy.x + dw_dy.y + dw_dy.z;
+	vec3 de_dx = vec3(n0.x, n1.x, n2.x) * ndc_step.x;
+	vec3 de_dy = vec3(n0.y, n1.y, n2.y) * ndc_step.y;
+	float dsum_dx = de_dx.x + de_dx.y + de_dx.z;
+	float dsum_dy = de_dy.x + de_dy.y + de_dy.z;
 
 	res.bary = bary;
-	res.dbary_dx = (dw_dx - bary * dsum_dx) * inv_sum_w;
-	res.dbary_dy = (dw_dy - bary * dsum_dy) * inv_sum_w;
+	res.dbary_dx = (de_dx - bary * dsum_dx) * inv_sum_e;
+	res.dbary_dy = (de_dy - bary * dsum_dy) * inv_sum_e;
 	res.valid = true;
 	return res;
 }

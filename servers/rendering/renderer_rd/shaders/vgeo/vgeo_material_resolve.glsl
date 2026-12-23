@@ -257,7 +257,12 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal) {
 		vec4 coord = resolve_frame.shadow_matrices[c] * v;
 		coord /= coord.w;
 		if (all(greaterThanEqual(coord.xy, vec2(0.0))) && all(lessThanEqual(coord.xy, vec2(1.0)))) {
-			sh = texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy, coord.z));
+			vec2 texel = 1.0 / max(vec2(textureSize(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), 0)), vec2(1.0));
+			float s0 = texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(-0.5, -0.5) * texel, coord.z));
+			float s1 = texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(0.5, -0.5) * texel, coord.z));
+			float s2 = texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(-0.5, 0.5) * texel, coord.z));
+			float s3 = texture(sampler2DShadow(directional_shadow_atlas, directional_shadow_sampler), vec3(coord.xy + vec2(0.5, 0.5) * texel, coord.z));
+			sh = (s0 + s1 + s2 + s3) * 0.25;
 		}
 	}
 	float fade_from = abs(resolve_frame.shadow_params.y);
@@ -417,14 +422,16 @@ void main() {
 
 	vec3 world_pos = wp0 * bc.bary.x + wp1 * bc.bary.y + wp2 * bc.bary.z;
 
-	mat3 nrm_mat = mat3(inst.model_matrix);
+	mat3 m3 = mat3(inst.model_matrix);
+	float m3_det = determinant(m3);
+	mat3 nrm_mat = (abs(m3_det) > 1e-12) ? transpose(inverse(m3)) : m3;
 	float inv_scale = 1.0 / max(inst.scale_and_flags.x, 1e-4);
 	vec3 ln0 = vgeo_unpack_oct_snorm16(v0.normal_oct);
 	vec3 ln1 = vgeo_unpack_oct_snorm16(v1.normal_oct);
 	vec3 ln2 = vgeo_unpack_oct_snorm16(v2.normal_oct);
 	vec3 world_normal = normalize(nrm_mat * (ln0 * bc.bary.x + ln1 * bc.bary.y + ln2 * bc.bary.z));
-	vec3 dnrm_dx = nrm_mat * (ln0 * bc.dbary_dx.x + ln1 * bc.dbary_dx.y + ln2 * bc.dbary_dx.z);
-	vec3 dnrm_dy = nrm_mat * (ln0 * bc.dbary_dy.x + ln1 * bc.dbary_dy.y + ln2 * bc.dbary_dy.z);
+	vec3 dnrm_dx = m3 * (ln0 * bc.dbary_dx.x + ln1 * bc.dbary_dx.y + ln2 * bc.dbary_dx.z);
+	vec3 dnrm_dy = m3 * (ln0 * bc.dbary_dy.x + ln1 * bc.dbary_dy.y + ln2 * bc.dbary_dy.z);
 	float normal_var = clamp((dot(dnrm_dx, dnrm_dx) + dot(dnrm_dy, dnrm_dy)) * (inv_scale * inv_scale), 0.0, 1.0);
 
 	vec2 uv0 = vec2(v0.u, v0.v);
@@ -478,10 +485,10 @@ void main() {
 		vec3 lt0 = vgeo_unpack_oct_tan15(v0.tangent_oct_sign, sign_w);
 		vec3 lt1 = vgeo_unpack_oct_tan15(v1.tangent_oct_sign, tan_s1);
 		vec3 lt2 = vgeo_unpack_oct_tan15(v2.tangent_oct_sign, tan_s2);
-		vec3 world_tan = nrm_mat * (lt0 * bc.bary.x + lt1 * bc.bary.y + lt2 * bc.bary.z);
+		vec3 world_tan = m3 * (lt0 * bc.bary.x + lt1 * bc.bary.y + lt2 * bc.bary.z);
 		if (dot(world_tan, world_tan) > 1e-10) {
 			vec3 T = normalize(world_tan - world_normal * dot(world_normal, world_tan));
-			vec3 B = cross(world_normal, T) * sign_w;
+			vec3 B = cross(world_normal, T) * ((m3_det < 0.0) ? -sign_w : sign_w);
 			vec2 nm_xy = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.normal_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rg * 2.0 - 1.0;
 			if ((mat.flags & 8u) != 0u) {
 				nm_xy.y = -nm_xy.y;
@@ -499,7 +506,7 @@ void main() {
 	if (inst.scale_and_flags.y > 0.5 && dot(world_normal, to_cam) < 0.0) {
 		world_normal = -world_normal;
 	}
-	roughness = clamp(sqrt(roughness * roughness + normal_var * 0.25), 0.04, 1.0);
+	roughness = clamp(sqrt(roughness * roughness + normal_var * 0.5), 0.08, 1.0);
 	metallic = clamp(metallic, 0.0, 1.0);
 
 	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, world_pos, view_dir, roughness, metallic, ao, mat.metallic_roughness_emissive.w);

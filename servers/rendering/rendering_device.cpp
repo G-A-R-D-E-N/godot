@@ -4789,9 +4789,14 @@ RID RenderingDevice::uniform_set_create(const VectorView<RD::Uniform> &p_uniform
 					}
 				}
 
+				const uint32_t tex_id_count = uniform.get_id_count();
+				if (tex_id_count > 32) {
+					driver_uniform.ids.reserve(tex_id_count);
+					untracked_usage.reserve(MIN(tex_id_count, 8192u));
+				}
 				RID last_tex_rid;
 				RDD::TextureID last_driver_id;
-				for (uint32_t j = 0; j < uniform.get_id_count(); j++) {
+				for (uint32_t j = 0; j < tex_id_count; j++) {
 					RID texture_id = uniform.get_id(j);
 					if (texture_id == last_tex_rid && last_tex_rid.is_valid()) {
 						driver_uniform.ids.push_back(last_driver_id);

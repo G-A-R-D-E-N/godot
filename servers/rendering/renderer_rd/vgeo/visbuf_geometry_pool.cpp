@@ -131,7 +131,7 @@ void VisbufGeometryPool::_ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_
 	}
 	RD *rd = RD::get_singleton();
 	ERR_FAIL_NULL(rd);
-	const uint32_t min_cap = (p_elem_size == 1u) ? 2097152u : ((p_elem_size <= 32u) ? 262144u : 16384u);
+	const uint32_t min_cap = (p_elem_size == 1u) ? 67108864u : ((p_elem_size <= 32u) ? 8388608u : 262144u);
 	uint32_t new_cap = MAX(r_cap, min_cap);
 	while (new_cap < p_needed) {
 		new_cap = new_cap * 2u;
