@@ -86,6 +86,7 @@ static void _compute_cluster_bounds(const VisbufResidentVertexGpu *p_vertices, u
 }
 
 static constexpr uint32_t ATTRIBUTE_COUNT = 9u;
+static constexpr uint32_t LAYER_ATTRIBUTE_COUNT = 6u;
 
 static double _triangle_area(const VisbufResidentVertexGpu &p_a, const VisbufResidentVertexGpu &p_b, const VisbufResidentVertexGpu &p_c) {
 	const Vector3 ab(p_b.px - p_a.px, p_b.py - p_a.py, p_b.pz - p_a.pz);
@@ -313,7 +314,59 @@ static void _compute_group_sphere(const LocalVector<VisbufClusterDag::Cluster> &
 	r_sphere[3] = MAX(sb.radius, 0.01f);
 }
 
-static float _world_size_per_uv(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const LocalVector<uint32_t> &p_indices) {
+static double _get_visible_loss(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const LocalVector<uint32_t> &p_before, const uint32_t *p_after, size_t p_after_count, double p_share_weight) {
+	LocalVector<uint32_t> piece;
+	piece.resize(p_vertices.size());
+	HashMap<uint64_t, uint32_t> first_at;
+	for (uint32_t v = 0; v < p_vertices.size(); v++) {
+		uint32_t words[3];
+		memcpy(words, &p_vertices[v].px, sizeof(words));
+		uint64_t key = 14695981039346656037ull;
+		for (const uint32_t word : words) {
+			key = (key ^ word) * 1099511628211ull;
+			key ^= key >> 29u;
+		}
+		const uint32_t *found = first_at.getptr(key);
+		piece[v] = found ? *found : v;
+		if (!found) {
+			first_at.insert(key, v);
+		}
+	}
+	const auto find = [&piece](uint32_t p_vertex) {
+		while (piece[p_vertex] != p_vertex) {
+			piece[p_vertex] = piece[piece[p_vertex]];
+			p_vertex = piece[p_vertex];
+		}
+		return p_vertex;
+	};
+	for (uint32_t i = 0; i + 2u < p_before.size(); i += 3u) {
+		const uint32_t root = find(p_before[i]);
+		piece[find(p_before[i + 1u])] = root;
+		piece[find(p_before[i + 2u])] = root;
+	}
+	LocalVector<double> areas;
+	areas.resize(p_vertices.size() * 2u);
+	for (double &area : areas) {
+		area = 0.0;
+	}
+	for (uint32_t i = 0; i + 2u < p_before.size(); i += 3u) {
+		areas[find(p_before[i]) * 2u] += _triangle_area(p_vertices[p_before[i]], p_vertices[p_before[i + 1u]], p_vertices[p_before[i + 2u]]);
+	}
+	for (size_t i = 0; i + 2u < p_after_count; i += 3u) {
+		areas[find(p_after[i]) * 2u + 1u] += _triangle_area(p_vertices[p_after[i]], p_vertices[p_after[i + 1u]], p_vertices[p_after[i + 2u]]);
+	}
+	double loss = 0.0;
+	for (uint32_t v = 0; v < p_vertices.size(); v++) {
+		const double before = areas[v * 2u];
+		const double lost = before - areas[v * 2u + 1u];
+		if (lost > 0.0) {
+			loss += lost * MIN(1.0, p_share_weight * lost / before);
+		}
+	}
+	return loss;
+}
+
+static float _world_size_per_uv(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const LocalVector<uint32_t> &p_indices, bool p_skip_unmapped = false) {
 	double world_area = 0.0;
 	double uv_area = 0.0;
 	for (uint32_t i = 0; i + 2u < p_indices.size(); i += 3u) {
@@ -322,8 +375,12 @@ static float _world_size_per_uv(const LocalVector<VisbufResidentVertexGpu> &p_ve
 		const VisbufResidentVertexGpu &c = p_vertices[p_indices[i + 2u]];
 		const Vector3 ab(b.px - a.px, b.py - a.py, b.pz - a.pz);
 		const Vector3 ac(c.px - a.px, c.py - a.py, c.pz - a.pz);
+		const double mapped = Math::abs(double(b.u - a.u) * double(c.v - a.v) - double(c.u - a.u) * double(b.v - a.v));
+		if (p_skip_unmapped && mapped <= 0.0) {
+			continue;
+		}
 		world_area += ab.cross(ac).length();
-		uv_area += Math::abs(double(b.u - a.u) * double(c.v - a.v) - double(c.u - a.u) * double(b.v - a.v));
+		uv_area += mapped;
 	}
 	return (uv_area > 1e-12 && world_area > 1e-12) ? float(Math::sqrt(world_area / uv_area)) : 0.0f;
 }
@@ -348,6 +405,7 @@ static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 	float max_child_error = 0.0f;
 	double source_area = 0.0;
 	LocalVector<uint32_t> local_surface;
+	LocalVector<VisbufResidentVertexGpu> local_layer;
 
 	for (uint32_t i = 0; i < p_members.size(); i++) {
 		const VisbufClusterDag::Cluster &c = r_all_clusters[p_members[i]];
@@ -365,6 +423,9 @@ static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 				local_verts.push_back(p_mesh.vertices[gv]);
 				local_to_global.push_back(gv);
 				local_lock.push_back((*p_ctx.vertex_lock)[gv]);
+				if (p_ctx.config->layer_vertices) {
+					local_layer.push_back(p_ctx.config->layer_vertices[gv]);
+				}
 				if (p_ctx.config->vertex_surface) {
 					local_surface.push_back(p_ctx.config->vertex_surface[gv]);
 				}
@@ -381,14 +442,15 @@ static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 	LocalVector<uint32_t> simplified_local;
 	simplified_local.resize(group_local_indices.size());
 	const float local_scale = MAX(meshopt_simplifyScale(&local_verts[0].px, local_verts.size(), VERTEX_STRIDE), 1e-4f);
-	float attr_weights[ATTRIBUTE_COUNT] = { 0.5f, 0.5f, 0.5f };
+	const uint32_t attribute_count = ATTRIBUTE_COUNT + (local_layer.is_empty() ? 0u : LAYER_ATTRIBUTE_COUNT);
+	float attr_weights[ATTRIBUTE_COUNT + LAYER_ATTRIBUTE_COUNT] = { 0.5f, 0.5f, 0.5f };
 	attr_weights[3] = attr_weights[4] = _world_size_per_uv(local_verts, group_local_indices) / local_scale;
 	float rel_error = 0.0f;
 
 	LocalVector<float> local_attributes;
-	local_attributes.resize(local_verts.size() * ATTRIBUTE_COUNT);
+	local_attributes.resize(local_verts.size() * attribute_count);
 	for (uint32_t i = 0; i < local_verts.size(); i++) {
-		float *attributes = &local_attributes[i * ATTRIBUTE_COUNT];
+		float *attributes = &local_attributes[i * attribute_count];
 		const uint32_t packed = local_verts[i].normal_oct;
 		const float ox = CLAMP(float(int16_t(packed & 0xFFFFu)) / 32767.0f, -1.0f, 1.0f);
 		const float oy = CLAMP(float(int16_t(packed >> 16u)) / 32767.0f, -1.0f, 1.0f);
@@ -412,6 +474,18 @@ static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 			attr_weights[5] = attr_weights[6] = attr_weights[7] = attr_weights[8] = 0.5f;
 		}
 	}
+	if (!local_layer.is_empty()) {
+		attr_weights[9] = attr_weights[10] = _world_size_per_uv(local_layer, group_local_indices, true) / local_scale;
+		attr_weights[11] = attr_weights[12] = attr_weights[13] = attr_weights[14] = 0.5f;
+		for (uint32_t i = 0; i < local_layer.size(); i++) {
+			float *attributes = &local_attributes[i * attribute_count + ATTRIBUTE_COUNT];
+			attributes[0] = local_layer[i].u;
+			attributes[1] = local_layer[i].v;
+			for (uint32_t c = 0; c < 4u; c++) {
+				attributes[2u + c] = float((local_layer[i].color_rgba8 >> (c * 8u)) & 0xFFu) / 255.0f;
+			}
+		}
+	}
 
 	const size_t enough_indices = (group_local_indices.size() * 85u) / 100u;
 	const unsigned int edge_options = p_ctx.config->lock_open_edges ? meshopt_SimplifyLockBorder : 0;
@@ -420,7 +494,7 @@ static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 		out_indices = meshopt_simplifyWithAttributes(
 				simplified_local.ptr(), group_local_indices.ptr(), group_local_indices.size(),
 				&local_verts[0].px, local_verts.size(), VERTEX_STRIDE,
-				local_attributes.ptr(), sizeof(float) * ATTRIBUTE_COUNT, attr_weights, ATTRIBUTE_COUNT,
+				local_attributes.ptr(), sizeof(float) * attribute_count, attr_weights, attribute_count,
 				local_lock.ptr(), target_indices, 1e6f, edge_options | seam_options, &rel_error);
 		if (out_indices < enough_indices) {
 			break;
@@ -431,7 +505,13 @@ static bool _simplify_group(const MeshView &p_mesh, const SimplifyGroupContext &
 	}
 
 	const double kept_area = _area_of(local_verts, simplified_local.ptr(), out_indices);
-	const float lost_area_error = p_ctx.config->lost_area_weight * float(Math::sqrt(MAX(source_area - kept_area, 0.0)));
+	const double all_loss = MAX(source_area - kept_area, 0.0);
+	double visible_loss = all_loss;
+	if (p_ctx.config->lost_share_weight > 0.0f && source_area > 0.0) {
+		const double share_weight = p_ctx.config->lost_share_weight;
+		visible_loss = MAX(_get_visible_loss(local_verts, group_local_indices, simplified_local.ptr(), out_indices, share_weight), all_loss * MIN(1.0, share_weight * all_loss / source_area));
+	}
+	const float lost_area_error = p_ctx.config->lost_area_weight * float(Math::sqrt(visible_loss));
 	const float world_err = MAX(rel_error * local_scale, lost_area_error);
 	const float eps = MAX(1e-5f, max_child_error * 1e-4f);
 	const float group_error = MAX(max_child_error, world_err) + eps;
@@ -537,6 +617,8 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 	_protect_surface_seams(same_position, cfg.vertex_surface, seam);
 
 	uint32_t next_group_id = 1u;
+	uint32_t group_size = MAX(cfg.target_group_size, 2u);
+	const uint32_t largest_group = cfg.fills_groups ? MAX(group_size, MAX_GROUP_CLUSTERS) : group_size;
 	for (uint32_t level = 0; level + 1u < cfg.max_levels; level++) {
 		LocalVector<uint32_t> flat_indices;
 		LocalVector<unsigned int> cluster_counts;
@@ -558,7 +640,7 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 				part_ids.ptr(), flat_indices.ptr(), flat_indices.size(),
 				cluster_counts.ptr(), current_level.size(),
 				&p_vertices[0].px, p_vertex_count, VERTEX_STRIDE,
-				MAX(cfg.target_group_size, 2u));
+				group_size);
 
 		LocalVector<uint8_t> vertex_lock;
 		_build_level_boundary_locks(r_result.clusters, current_level, part_ids, same_position, seam, vertex_lock);
@@ -590,11 +672,21 @@ bool VisbufClusterDag::build(const VisbufResidentVertexGpu *p_vertices, uint32_t
 			}
 		}
 
-		if (!any_simplified) {
+		uint64_t triangles_left = 0u;
+		for (const uint32_t index : next_level) {
+			triangles_left += r_result.clusters[index].triangles.size() / 3u;
+		}
+		const bool is_stuck = triangles_left * 4u > uint64_t(flat_indices.size() / 3u) * 3u;
+		if (!any_simplified && group_size >= largest_group) {
 			break;
 		}
-		current_level = std::move(next_level);
-		r_result.level_count = level + 2u;
+		if (is_stuck) {
+			group_size = MIN(group_size * 2u, largest_group);
+		}
+		if (any_simplified) {
+			current_level = std::move(next_level);
+			r_result.level_count = level + 2u;
+		}
 	}
 
 	uint32_t roots = 0u;

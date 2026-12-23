@@ -46,7 +46,7 @@ uint32_t VisbufTreeFile::View::get_vertex(uint32_t p_index) const {
 }
 
 uint64_t VisbufTreeFile::hash_settings(const VisbufClusterDag::Config &p_config) {
-	uint32_t words[10] = {
+	uint32_t words[11] = {
 		VERSION,
 		VisbufClusterDag::REDUCER_VERSION,
 		p_config.max_verts,
@@ -54,10 +54,11 @@ uint64_t VisbufTreeFile::hash_settings(const VisbufClusterDag::Config &p_config)
 		p_config.target_group_size,
 		p_config.max_levels,
 		p_config.min_group_triangles,
-		uint32_t(p_config.lock_open_edges) | (uint32_t(p_config.vertex_surface != nullptr) << 1u),
+		uint32_t(p_config.lock_open_edges) | (uint32_t(p_config.vertex_surface != nullptr) << 1u) | (uint32_t(p_config.fills_groups) << 2u),
 	};
 	memcpy(&words[8], &p_config.simplify_ratio, sizeof(float));
 	memcpy(&words[9], &p_config.lost_area_weight, sizeof(float));
+	memcpy(&words[10], &p_config.lost_share_weight, sizeof(float));
 	uint64_t hash = 14695981039346656037ull;
 	for (uint32_t word : words) {
 		for (uint32_t shift = 0; shift < 32u; shift += 8u) {

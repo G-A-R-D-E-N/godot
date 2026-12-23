@@ -37,6 +37,7 @@ TEST_FORCE_LINK(test_visbuf_cluster_dag)
 #include "core/templates/hash_map.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_layer_merge.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_tree_file.h"
 
 #include <cmath>
@@ -45,6 +46,7 @@ TEST_FORCE_LINK(test_visbuf_cluster_dag)
 namespace TestVisbufClusterDag {
 
 using RendererRD::VisbufClusterDag;
+using RendererRD::VisbufLayerMerge;
 using RendererRD::VisbufRangeList;
 using RendererRD::VisbufResidentVertexGpu;
 using RendererRD::VisbufTreeCluster;
@@ -468,6 +470,205 @@ TEST_CASE("[VisbufClusterDag] Two materials in one tree keep their seam closed")
 		open_apart += _count_open_edges(verts.ptr(), apart[1], error, uses_apart, positions_apart);
 	}
 	CHECK(open_apart > 0u);
+}
+
+static float _find_smallest_step(const VisbufClusterDag::Result &p_dag) {
+	float smallest = VisbufClusterDag::ROOT_PARENT_ERROR;
+	for (const VisbufClusterDag::Cluster &c : p_dag.clusters) {
+		smallest = c.lod_error > 0.0f ? MIN(smallest, c.lod_error) : smallest;
+	}
+	return smallest;
+}
+
+static uint32_t _build_sphere_with_skin(LocalVector<VisbufResidentVertexGpu> &r_verts, LocalVector<uint32_t> &r_indices, LocalVector<uint32_t> &r_surface) {
+	_build_uv_sphere(36u, 56u, 5.0f, r_verts, r_indices);
+	for (uint32_t r = 0; r <= 36u; r++) {
+		VisbufResidentVertexGpu *ring = &r_verts[r * 57u];
+		for (uint32_t s = 0; s <= 56u; s++) {
+			ring[s].px = (r % 36u == 0u) ? 0.0f : ring[s % 56u].px;
+			ring[s].pz = (r % 36u == 0u) ? 0.0f : ring[s % 56u].pz;
+		}
+	}
+	const uint32_t body_verts = r_verts.size();
+	const uint32_t body_indices = r_indices.size();
+	r_surface.resize(body_verts * 2u);
+	for (uint32_t v = 0; v < body_verts; v++) {
+		VisbufResidentVertexGpu skin = r_verts[v];
+		skin.u = skin.u * 3.0f + 0.25f;
+		skin.v *= 2.0f;
+		r_verts.push_back(skin);
+		r_surface[v] = 0u;
+		r_surface[body_verts + v] = 1u;
+	}
+	for (uint32_t i = 0; i < body_indices; i += 3u) {
+		if (r_verts[r_indices[i]].py + r_verts[r_indices[i + 1u]].py + r_verts[r_indices[i + 2u]].py > 0.0f) {
+			for (const uint32_t turn : { 1u, 2u, 0u }) {
+				r_indices.push_back(r_indices[i + turn] + body_verts);
+			}
+		}
+	}
+	return body_indices / 3u;
+}
+
+static uint64_t _get_place_key(const VisbufResidentVertexGpu *p_verts, const VisbufClusterDag::Cluster &p_cluster, uint32_t p_first) {
+	uint64_t keys[3];
+	for (uint32_t k = 0; k < 3u; k++) {
+		keys[k] = 14695981039346656037ull;
+		uint32_t words[3];
+		memcpy(words, &p_verts[p_cluster.vertices[p_cluster.triangles[p_first + k]]].px, sizeof(words));
+		for (const uint32_t word : words) {
+			keys[k] = (keys[k] ^ word) * 1099511628211ull;
+			keys[k] ^= keys[k] >> 29u;
+		}
+	}
+	const uint32_t first = keys[0] < keys[1] ? (keys[0] < keys[2] ? 0u : 2u) : (keys[1] < keys[2] ? 1u : 2u);
+	return (keys[first] * 31u + keys[(first + 1u) % 3u]) * 1099511628211ull + keys[(first + 2u) % 3u];
+}
+
+TEST_CASE("[VisbufLayerMerge] A skin on top of a body shrinks with it and stays on it") {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	LocalVector<uint32_t> surface;
+	const uint32_t body_triangles = _build_sphere_with_skin(verts, indices, surface);
+	VisbufClusterDag::Config config;
+	config.lock_open_edges = false;
+	config.lost_area_weight = 1.0f;
+	config.vertex_surface = surface.ptr();
+	VisbufClusterDag::Result apart;
+	VisbufClusterDag::Result dag;
+	CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), apart, config));
+	CHECK(VisbufLayerMerge::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag, config));
+	CHECK(_count_full_detail_triangles(dag) == indices.size() / 3u);
+
+	uint32_t mixed = 0u;
+	uint32_t twice = 0u;
+	uint32_t roots[2] = {};
+	for (const VisbufClusterDag::Cluster &c : dag.clusters) {
+		for (uint32_t v = 0; v < c.vertices.size(); v++) {
+			mixed += surface[c.vertices[v]] != c.surface ? 1u : 0u;
+			for (uint32_t w = 0; w < v; w++) {
+				twice += c.vertices[v] == c.vertices[w] ? 1u : 0u;
+			}
+		}
+		roots[0] += c.parent_error >= VisbufClusterDag::ROOT_PARENT_ERROR ? c.triangles.size() / 3u : 0u;
+	}
+	for (const VisbufClusterDag::Cluster &c : apart.clusters) {
+		roots[1] += c.parent_error >= VisbufClusterDag::ROOT_PARENT_ERROR ? c.triangles.size() / 3u : 0u;
+	}
+	CHECK(mixed == 0u);
+	CHECK(twice == 0u);
+	CHECK(roots[0] * 4u < roots[1]);
+
+	for (const float error : { 0.0f, 0.02f, 0.05f, 0.2f, 0.5f, 1.0f, 3.0f }) {
+		HashMap<uint64_t, uint32_t> body;
+		uint32_t body_count = 0u;
+		uint32_t skin_count = 0u;
+		uint32_t loose = 0u;
+		for (const uint32_t wanted : { 0u, 1u }) {
+			for (const VisbufClusterDag::Cluster &c : dag.clusters) {
+				if (c.surface != wanted || c.lod_error > error || c.parent_error <= error) {
+					continue;
+				}
+				for (uint32_t t = 0; t < c.triangles.size(); t += 3u) {
+					const uint64_t key = _get_place_key(verts.ptr(), c, t);
+					if (wanted == 0u) {
+						body.insert(key, 1u);
+						body_count++;
+					} else {
+						loose += body.has(key) ? 0u : 1u;
+						skin_count++;
+					}
+				}
+			}
+		}
+		CHECK(loose == 0u);
+		CHECK(skin_count > 0u);
+		CHECK(skin_count < body_count);
+		CHECK(body_count <= body_triangles);
+	}
+}
+
+TEST_CASE("[VisbufLayerMerge] Without layers the tree is the same as before") {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	_build_uv_sphere(24u, 40u, 2.0f, verts, indices);
+	LocalVector<uint32_t> surface;
+	surface.resize(verts.size());
+	for (uint32_t &number : surface) {
+		number = 0u;
+	}
+	VisbufClusterDag::Config config;
+	config.vertex_surface = surface.ptr();
+	VisbufClusterDag::Result plain;
+	VisbufClusterDag::Result dag;
+	CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), plain, config));
+	CHECK(VisbufLayerMerge::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag, config));
+	REQUIRE(plain.clusters.size() == dag.clusters.size());
+	uint32_t different = 0u;
+	for (uint32_t i = 0; i < plain.clusters.size(); i++) {
+		const VisbufClusterDag::Cluster &a = plain.clusters[i];
+		const VisbufClusterDag::Cluster &b = dag.clusters[i];
+		different += a.vertices.size() != b.vertices.size() || a.triangles.size() != b.triangles.size() || a.lod_error != b.lod_error || a.parent_error != b.parent_error ? 1u : 0u;
+	}
+	CHECK(different == 0u);
+}
+
+TEST_CASE("[VisbufClusterDag] Larger groups get further once a level is stuck") {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	_build_uv_sphere(60u, 90u, 5.0f, verts, indices);
+	LocalVector<uint32_t> surface;
+	surface.resize(verts.size());
+	for (uint32_t v = 0; v < verts.size(); v++) {
+		surface[v] = v % 91u < 45u ? 0u : 1u;
+	}
+	LocalVector<uint32_t> kept;
+	for (uint32_t i = 0; i < indices.size(); i += 3u) {
+		if (surface[indices[i]] == surface[indices[i + 1u]] && surface[indices[i]] == surface[indices[i + 2u]]) {
+			for (uint32_t k = 0; k < 3u; k++) {
+				kept.push_back(indices[i + k]);
+			}
+		}
+	}
+	VisbufClusterDag::Config config;
+	config.vertex_surface = surface.ptr();
+	uint32_t roots[2] = {};
+	for (const bool fills : { false, true }) {
+		config.fills_groups = fills;
+		VisbufClusterDag::Result dag;
+		CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), kept.ptr(), kept.size(), dag, config));
+		CHECK(_count_full_detail_triangles(dag) == kept.size() / 3u);
+		for (const VisbufClusterDag::Cluster &c : dag.clusters) {
+			CHECK(c.parent_error > c.lod_error);
+			roots[fills ? 1 : 0] += c.parent_error >= VisbufClusterDag::ROOT_PARENT_ERROR ? c.triangles.size() / 3u : 0u;
+		}
+	}
+	CHECK(roots[1] <= roots[0]);
+}
+
+TEST_CASE("[VisbufClusterDag] Smoothing a body costs less than losing whole pieces") {
+	LocalVector<VisbufResidentVertexGpu> verts;
+	LocalVector<uint32_t> indices;
+	_build_uv_sphere(60u, 90u, 5.0f, verts, indices);
+	LocalVector<VisbufResidentVertexGpu> loose_verts;
+	LocalVector<uint32_t> loose_indices;
+	_build_loose_triangles(4000u, 5.0f, 0.3f, loose_verts, loose_indices);
+	float body[2] = {};
+	float loose[2] = {};
+	for (const uint32_t shares : { 0u, 1u }) {
+		VisbufClusterDag::Config config;
+		config.lock_open_edges = false;
+		config.lost_area_weight = 1.0f;
+		config.lost_share_weight = shares == 0u ? 0.0f : 4.0f;
+		VisbufClusterDag::Result dag;
+		CHECK(VisbufClusterDag::build(verts.ptr(), verts.size(), indices.ptr(), indices.size(), dag, config));
+		body[shares] = _find_smallest_step(dag);
+		VisbufClusterDag::Result pieces;
+		CHECK(VisbufClusterDag::build(loose_verts.ptr(), loose_verts.size(), loose_indices.ptr(), loose_indices.size(), pieces, config));
+		loose[shares] = _find_smallest_step(pieces);
+	}
+	CHECK(body[1] < body[0] * 0.5f);
+	CHECK(loose[1] > loose[0] * 0.8f);
 }
 
 TEST_CASE("[VisbufClusterDag] Lost surface counts as error") {

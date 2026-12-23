@@ -47,18 +47,22 @@ struct VisbufClusterDagConfig {
 	uint32_t min_group_triangles = 8u;
 	float simplify_ratio = 0.5f;
 	bool lock_open_edges = true;
+	float lost_share_weight = 0.0f;
+	bool fills_groups = false;
 	float lost_area_weight = 0.0f;
 	const uint32_t *vertex_surface = nullptr;
+	const VisbufResidentVertexGpu *layer_vertices = nullptr;
 	const std::atomic<bool> *stop = nullptr;
 };
 
 class VisbufClusterDag {
 public:
 	static constexpr float ROOT_PARENT_ERROR = 1e30f;
-	static constexpr uint32_t REDUCER_VERSION = 1u;
+	static constexpr uint32_t REDUCER_VERSION = 2u;
 	static constexpr uint32_t MAX_SLICE_TRIANGLES = 65536u;
 	static constexpr uint32_t SLICE_PART_TRIANGLES = 16384u;
 	static constexpr float MAX_POSITION = 1e6f;
+	static constexpr uint32_t MAX_GROUP_CLUSTERS = 32u;
 
 	using Config = VisbufClusterDagConfig;
 
