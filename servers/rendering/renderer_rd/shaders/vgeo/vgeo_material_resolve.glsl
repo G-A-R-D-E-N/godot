@@ -357,7 +357,13 @@ vec3 shade_pbr_surface(vec3 p_albedo, vec3 p_world_normal, vec3 p_world_pos, vec
 	return (direct + ambient) * resolve_frame.camera_pos_exposure.w;
 }
 
+shared vec4 s_nrm[VGEO_VISBUF_TILE_SIZE][VGEO_VISBUF_TILE_SIZE];
+
 void main() {
+	uint lx = gl_LocalInvocationID.x;
+	uint ly = gl_LocalInvocationID.y;
+	s_nrm[ly][lx] = vec4(0.0);
+
 	uvec2 tile_coord;
 	if ((params.output_flags & 8u) != 0u) {
 		tile_coord = gl_WorkGroupID.xy;
@@ -367,153 +373,193 @@ void main() {
 		tile_coord = uvec2(packed_tile & 0xFFFFu, packed_tile >> 16u);
 	}
 	ivec2 pixel = ivec2(tile_coord * VGEO_VISBUF_TILE_SIZE + gl_LocalInvocationID.xy);
-
 	ivec2 vp_size = ivec2(resolve_frame.viewport_params.xy);
-	if (any(greaterThanEqual(pixel, vp_size))) {
-		return;
-	}
 
+	bool valid_px = !any(greaterThanEqual(pixel, vp_size));
 	uint payload = 0u;
-	if (!fetch_vis_payload(pixel, payload)) {
-		return;
+	if (valid_px && !fetch_vis_payload(pixel, payload)) {
+		valid_px = false;
 	}
 
-	uint cluster_slot = vgeo_unpack_cluster_id(payload);
-	uint tri_id = vgeo_unpack_tri_id(payload);
-	if (cluster_slot >= params.visible_cluster_count) {
-		return;
+	uint cluster_slot = 0u;
+	uint tri_id = 0u;
+	if (valid_px) {
+		cluster_slot = vgeo_unpack_cluster_id(payload);
+		tri_id = vgeo_unpack_tri_id(payload);
+		if (cluster_slot >= params.visible_cluster_count) {
+			valid_px = false;
+		}
 	}
 
-	VisbufClusterRef cref = visible_clusters.clusters[cluster_slot];
-	MeshletDesc m = meshlet_descs.meshlets[cref.meshlet_index];
-	uint mat_id_raw = (cref.material_id != 0xFFFFFFFFu) ? cref.material_id : m.material_id;
-	uint mat_bucket = (cref.material_id != 0xFFFFFFFFu) ? 0u : (m.material_id & 63u);
-	if (mat_bucket != params.material_bucket || tri_id >= m.triangle_count) {
-		return;
+	VisbufClusterRef cref;
+	MeshletDesc m;
+	uint mat_id_raw = 0u;
+	if (valid_px) {
+		cref = visible_clusters.clusters[cluster_slot];
+		m = meshlet_descs.meshlets[cref.meshlet_index];
+		mat_id_raw = (cref.material_id != 0xFFFFFFFFu) ? cref.material_id : m.material_id;
+		uint mat_bucket = (cref.material_id != 0xFFFFFFFFu) ? 0u : (m.material_id & 63u);
+		if (mat_bucket != params.material_bucket || tri_id >= m.triangle_count) {
+			valid_px = false;
+		}
 	}
-
-	MeshletInstanceDesc inst = instance_descs.instances[cref.instance_index];
-	uint base = m.triangle_offset + tri_id * 3u;
-	ResidentVertex v0 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 0u)];
-	ResidentVertex v1 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 1u)];
-	ResidentVertex v2 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 2u)];
-
-	uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
-	VisbufMaterialDesc mat = material_table.materials[mat_idx];
-	vec3 wp0 = (inst.model_matrix * vec4(v0.px, v0.py, v0.pz, 1.0)).xyz;
-	vec3 wp1 = (inst.model_matrix * vec4(v1.px, v1.py, v1.pz, 1.0)).xyz;
-	vec3 wp2 = (inst.model_matrix * vec4(v2.px, v2.py, v2.pz, 1.0)).xyz;
-	float depth_off = float(mat.flags >> 24u) * 0.0001;
-	if (depth_off > 0.0) {
-		wp0 = mix(wp0, resolve_frame.camera_pos_exposure.xyz, depth_off);
-		wp1 = mix(wp1, resolve_frame.camera_pos_exposure.xyz, depth_off);
-		wp2 = mix(wp2, resolve_frame.camera_pos_exposure.xyz, depth_off);
-	}
-
-	vec4 c0 = resolve_frame.view_proj * vec4(wp0, 1.0);
-	vec4 c1 = resolve_frame.view_proj * vec4(wp1, 1.0);
-	vec4 c2 = resolve_frame.view_proj * vec4(wp2, 1.0);
 
 	vec2 pixel_ndc = ((vec2(pixel) + 0.5) * resolve_frame.viewport_params.zw) * 2.0 - 1.0;
-	VisbufBarycentrics bc = vgeo_compute_barycentrics(c0, c1, c2, pixel_ndc, resolve_frame.viewport_params.zw);
-	if (!bc.valid) {
+	vec3 world_pos = vec3(0.0);
+	vec3 world_normal = vec3(0.0, 1.0, 0.0);
+	vec3 albedo = vec3(0.0);
+	float roughness = 0.5;
+	float metallic = 0.0;
+	float ao = 1.0;
+	float normal_var = 0.0;
+	float cam_dist = 0.0;
+	vec3 view_dir = vec3(0.0, 0.0, 1.0);
+	float spec_weight = 1.0;
+
+	if (valid_px) {
+		MeshletInstanceDesc inst = instance_descs.instances[cref.instance_index];
+		uint base = m.triangle_offset + tri_id * 3u;
+		ResidentVertex v0 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 0u)];
+		ResidentVertex v1 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 1u)];
+		ResidentVertex v2 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 2u)];
+
+		uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
+		VisbufMaterialDesc mat = material_table.materials[mat_idx];
+		spec_weight = mat.metallic_roughness_emissive.w;
+		vec3 wp0 = (inst.model_matrix * vec4(v0.px, v0.py, v0.pz, 1.0)).xyz;
+		vec3 wp1 = (inst.model_matrix * vec4(v1.px, v1.py, v1.pz, 1.0)).xyz;
+		vec3 wp2 = (inst.model_matrix * vec4(v2.px, v2.py, v2.pz, 1.0)).xyz;
+		float depth_off = float(mat.flags >> 24u) * 0.0001;
+		if (depth_off > 0.0) {
+			wp0 = mix(wp0, resolve_frame.camera_pos_exposure.xyz, depth_off);
+			wp1 = mix(wp1, resolve_frame.camera_pos_exposure.xyz, depth_off);
+			wp2 = mix(wp2, resolve_frame.camera_pos_exposure.xyz, depth_off);
+		}
+
+		vec4 c0 = resolve_frame.view_proj * vec4(wp0, 1.0);
+		vec4 c1 = resolve_frame.view_proj * vec4(wp1, 1.0);
+		vec4 c2 = resolve_frame.view_proj * vec4(wp2, 1.0);
+
+		VisbufBarycentrics bc = vgeo_compute_barycentrics(c0, c1, c2, pixel_ndc, resolve_frame.viewport_params.zw);
+		if (!bc.valid) {
+			valid_px = false;
+		} else {
+			world_pos = wp0 * bc.bary.x + wp1 * bc.bary.y + wp2 * bc.bary.z;
+
+			mat3 m3 = mat3(inst.model_matrix);
+			float c0_sq = dot(m3[0], m3[0]);
+			float c1_sq = dot(m3[1], m3[1]);
+			float c2_sq = dot(m3[2], m3[2]);
+			float m3_det = determinant(m3);
+			bool non_uniform = (abs(c0_sq - c1_sq) + abs(c0_sq - c2_sq)) > (c0_sq * 1e-3);
+			mat3 nrm_mat = (non_uniform && abs(m3_det) > 1e-12) ? transpose(inverse(m3)) : m3;
+			float inv_scale = 1.0 / max(inst.scale_and_flags.x, 1e-4);
+			vec3 ln0 = vgeo_unpack_oct_snorm16(v0.normal_oct);
+			vec3 ln1 = vgeo_unpack_oct_snorm16(v1.normal_oct);
+			vec3 ln2 = vgeo_unpack_oct_snorm16(v2.normal_oct);
+			world_normal = normalize(nrm_mat * (ln0 * bc.bary.x + ln1 * bc.bary.y + ln2 * bc.bary.z));
+			vec3 dnrm_dx = m3 * (ln0 * bc.dbary_dx.x + ln1 * bc.dbary_dx.y + ln2 * bc.dbary_dx.z);
+			vec3 dnrm_dy = m3 * (ln0 * bc.dbary_dy.x + ln1 * bc.dbary_dy.y + ln2 * bc.dbary_dy.z);
+			normal_var = clamp((dot(dnrm_dx, dnrm_dx) + dot(dnrm_dy, dnrm_dy)) * (inv_scale * inv_scale), 0.0, 1.0);
+
+			vec2 uv0 = vec2(v0.u, v0.v);
+			vec2 uv1 = vec2(v1.u, v1.v);
+			vec2 uv2 = vec2(v2.u, v2.v);
+			vec2 uv = uv0 * bc.bary.x + uv1 * bc.bary.y + uv2 * bc.bary.z;
+			vec2 duv_dx = uv0 * bc.dbary_dx.x + uv1 * bc.dbary_dx.y + uv2 * bc.dbary_dx.z;
+			vec2 duv_dy = uv0 * bc.dbary_dy.x + uv1 * bc.dbary_dy.y + uv2 * bc.dbary_dy.z;
+
+			vec2 scaled_uv = uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
+			vec2 scaled_duv_dx = duv_dx * mat.uv_scale_offset.xy;
+			vec2 scaled_duv_dy = duv_dy * mat.uv_scale_offset.xy;
+
+			albedo = mat.base_color_factor.rgb;
+			if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < 8192u) {
+				vec3 tex_col = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rgb;
+				albedo *= tex_col;
+			}
+			if ((mat.flags & 32u) != 0u) {
+				vec3 vc = unpackUnorm4x8(v0.color_rgba8).rgb * bc.bary.x +
+						unpackUnorm4x8(v1.color_rgba8).rgb * bc.bary.y +
+						unpackUnorm4x8(v2.color_rgba8).rgb * bc.bary.z;
+				if ((mat.flags & 128u) != 0u) {
+					vc = mix(vc / 12.92, pow((vc + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), vc));
+				}
+				albedo *= vc;
+			}
+
+			roughness = mat.metallic_roughness_emissive.y;
+			metallic = mat.metallic_roughness_emissive.x;
+			ao = 1.0;
+			if ((mat.flags & 4u) != 0u && mat.orm_tex_index < 8192u) {
+				vec4 orm = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.orm_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy);
+				float r_sample = orm.r;
+				float m_sample = (mat.flags & 16u) != 0u ? 0.0 : orm.g;
+				float ao_sample = (mat.flags & 16u) != 0u ? 1.0 : orm.b;
+				if ((mat.flags & 64u) != 0u) {
+					roughness = mix(mat.base_color_factor.a, mat.metallic_roughness_emissive.y, r_sample);
+					metallic = mat.metallic_roughness_emissive.x * m_sample;
+				} else {
+					roughness = mat.metallic_roughness_emissive.y * r_sample;
+					metallic = mat.metallic_roughness_emissive.x * m_sample;
+				}
+				ao = mix(1.0, ao_sample, mat.metallic_roughness_emissive.z);
+			}
+
+			if ((mat.flags & 2u) != 0u && mat.normal_tex_index < 8192u) {
+				float sign_w;
+				float tan_s1;
+				float tan_s2;
+				vec3 lt0 = vgeo_unpack_oct_tan15(v0.tangent_oct_sign, sign_w);
+				vec3 lt1 = vgeo_unpack_oct_tan15(v1.tangent_oct_sign, tan_s1);
+				vec3 lt2 = vgeo_unpack_oct_tan15(v2.tangent_oct_sign, tan_s2);
+				vec3 world_tan = m3 * (lt0 * bc.bary.x + lt1 * bc.bary.y + lt2 * bc.bary.z);
+				if (dot(world_tan, world_tan) > 1e-10) {
+					vec3 T = normalize(world_tan - world_normal * dot(world_normal, world_tan));
+					vec3 B = cross(world_normal, T) * ((m3_det < 0.0) ? -sign_w : sign_w);
+					vec2 nm_xy = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.normal_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rg * 2.0 - 1.0;
+					if ((mat.flags & 8u) != 0u) {
+						nm_xy.y = -nm_xy.y;
+					}
+					float nm_z = sqrt(max(1.0 - dot(nm_xy, nm_xy), 0.0));
+					world_normal = normalize(T * nm_xy.x + B * nm_xy.y + world_normal * nm_z);
+				}
+			}
+
+			vec3 to_cam = resolve_frame.camera_pos_exposure.xyz - world_pos;
+			float cam_dist_sq = dot(to_cam, to_cam);
+			float inv_cam_dist = inversesqrt(max(cam_dist_sq, 1e-12));
+			cam_dist = cam_dist_sq * inv_cam_dist;
+			view_dir = to_cam * inv_cam_dist;
+			if (inst.scale_and_flags.y > 0.5 && dot(world_normal, to_cam) < 0.0) {
+				world_normal = -world_normal;
+			}
+			s_nrm[ly][lx] = vec4(world_normal, 1.0);
+		}
+	}
+
+	memoryBarrierShared();
+	barrier();
+
+	if (!valid_px) {
 		return;
 	}
 
-	vec3 world_pos = wp0 * bc.bary.x + wp1 * bc.bary.y + wp2 * bc.bary.z;
-
-	mat3 m3 = mat3(inst.model_matrix);
-	float c0_sq = dot(m3[0], m3[0]);
-	float c1_sq = dot(m3[1], m3[1]);
-	float c2_sq = dot(m3[2], m3[2]);
-	float m3_det = determinant(m3);
-	bool non_uniform = (abs(c0_sq - c1_sq) + abs(c0_sq - c2_sq)) > (c0_sq * 1e-3);
-	mat3 nrm_mat = (non_uniform && abs(m3_det) > 1e-12) ? transpose(inverse(m3)) : m3;
-	float inv_scale = 1.0 / max(inst.scale_and_flags.x, 1e-4);
-	vec3 ln0 = vgeo_unpack_oct_snorm16(v0.normal_oct);
-	vec3 ln1 = vgeo_unpack_oct_snorm16(v1.normal_oct);
-	vec3 ln2 = vgeo_unpack_oct_snorm16(v2.normal_oct);
-	vec3 world_normal = normalize(nrm_mat * (ln0 * bc.bary.x + ln1 * bc.bary.y + ln2 * bc.bary.z));
-	vec3 dnrm_dx = m3 * (ln0 * bc.dbary_dx.x + ln1 * bc.dbary_dx.y + ln2 * bc.dbary_dx.z);
-	vec3 dnrm_dy = m3 * (ln0 * bc.dbary_dy.x + ln1 * bc.dbary_dy.y + ln2 * bc.dbary_dy.z);
-	float normal_var = clamp((dot(dnrm_dx, dnrm_dx) + dot(dnrm_dy, dnrm_dy)) * (inv_scale * inv_scale), 0.0, 1.0);
-
-	vec2 uv0 = vec2(v0.u, v0.v);
-	vec2 uv1 = vec2(v1.u, v1.v);
-	vec2 uv2 = vec2(v2.u, v2.v);
-	vec2 uv = uv0 * bc.bary.x + uv1 * bc.bary.y + uv2 * bc.bary.z;
-	vec2 duv_dx = uv0 * bc.dbary_dx.x + uv1 * bc.dbary_dx.y + uv2 * bc.dbary_dx.z;
-	vec2 duv_dy = uv0 * bc.dbary_dy.x + uv1 * bc.dbary_dy.y + uv2 * bc.dbary_dy.z;
-
-	vec2 scaled_uv = uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
-	vec2 scaled_duv_dx = duv_dx * mat.uv_scale_offset.xy;
-	vec2 scaled_duv_dy = duv_dy * mat.uv_scale_offset.xy;
-
-	vec3 albedo = mat.base_color_factor.rgb;
-	if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < 8192u) {
-		vec3 tex_col = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rgb;
-		albedo *= tex_col;
+	vec4 nx = s_nrm[ly][lx ^ 1u];
+	vec4 ny = s_nrm[ly ^ 1u][lx];
+	float nm_var = 0.0;
+	if (nx.w > 0.5) {
+		vec3 dnx = nx.xyz - world_normal;
+		nm_var = max(nm_var, dot(dnx, dnx));
 	}
-	if ((mat.flags & 32u) != 0u) {
-		vec3 vc = unpackUnorm4x8(v0.color_rgba8).rgb * bc.bary.x +
-				unpackUnorm4x8(v1.color_rgba8).rgb * bc.bary.y +
-				unpackUnorm4x8(v2.color_rgba8).rgb * bc.bary.z;
-		if ((mat.flags & 128u) != 0u) {
-			vc = mix(vc / 12.92, pow((vc + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), vc));
-		}
-		albedo *= vc;
+	if (ny.w > 0.5) {
+		vec3 dny = ny.xyz - world_normal;
+		nm_var = max(nm_var, dot(dny, dny));
 	}
-
-	float roughness = mat.metallic_roughness_emissive.y;
-	float metallic = mat.metallic_roughness_emissive.x;
-	float ao = 1.0;
-	if ((mat.flags & 4u) != 0u && mat.orm_tex_index < 8192u) {
-		vec4 orm = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.orm_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy);
-		float r_sample = orm.r;
-		float m_sample = (mat.flags & 16u) != 0u ? 0.0 : orm.g;
-		float ao_sample = (mat.flags & 16u) != 0u ? 1.0 : orm.b;
-		if ((mat.flags & 64u) != 0u) {
-			roughness = mix(mat.base_color_factor.a, mat.metallic_roughness_emissive.y, r_sample);
-			metallic = mat.metallic_roughness_emissive.x * m_sample;
-		} else {
-			roughness = mat.metallic_roughness_emissive.y * r_sample;
-			metallic = mat.metallic_roughness_emissive.x * m_sample;
-		}
-		ao = mix(1.0, ao_sample, mat.metallic_roughness_emissive.z);
-	}
-
-	if ((mat.flags & 2u) != 0u && mat.normal_tex_index < 8192u) {
-		float sign_w;
-		float tan_s1;
-		float tan_s2;
-		vec3 lt0 = vgeo_unpack_oct_tan15(v0.tangent_oct_sign, sign_w);
-		vec3 lt1 = vgeo_unpack_oct_tan15(v1.tangent_oct_sign, tan_s1);
-		vec3 lt2 = vgeo_unpack_oct_tan15(v2.tangent_oct_sign, tan_s2);
-		vec3 world_tan = m3 * (lt0 * bc.bary.x + lt1 * bc.bary.y + lt2 * bc.bary.z);
-		if (dot(world_tan, world_tan) > 1e-10) {
-			vec3 T = normalize(world_tan - world_normal * dot(world_normal, world_tan));
-			vec3 B = cross(world_normal, T) * ((m3_det < 0.0) ? -sign_w : sign_w);
-			vec2 nm_xy = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.normal_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rg * 2.0 - 1.0;
-			if ((mat.flags & 8u) != 0u) {
-				nm_xy.y = -nm_xy.y;
-			}
-			float nm_z = sqrt(max(1.0 - dot(nm_xy, nm_xy), 0.0));
-			world_normal = normalize(T * nm_xy.x + B * nm_xy.y + world_normal * nm_z);
-		}
-	}
-
-	vec3 to_cam = resolve_frame.camera_pos_exposure.xyz - world_pos;
-	float cam_dist_sq = dot(to_cam, to_cam);
-	float inv_cam_dist = inversesqrt(max(cam_dist_sq, 1e-12));
-	float cam_dist = cam_dist_sq * inv_cam_dist;
-	vec3 view_dir = to_cam * inv_cam_dist;
-	if (inst.scale_and_flags.y > 0.5 && dot(world_normal, to_cam) < 0.0) {
-		world_normal = -world_normal;
-	}
-	roughness = clamp(sqrt(roughness * roughness + normal_var * 0.5), 0.08, 1.0);
+	roughness = clamp(sqrt(roughness * roughness + min(max(normal_var * 0.5, nm_var * 0.5), 0.36)), 0.08, 1.0);
 	metallic = clamp(metallic, 0.0, 1.0);
 
-	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, world_pos, view_dir, roughness, metallic, ao, mat.metallic_roughness_emissive.w);
+	vec3 shaded = shade_pbr_surface(clamp(albedo, vec3(0.0), vec3(1.0)), world_normal, world_pos, view_dir, roughness, metallic, ao, spec_weight);
 	if (resolve_frame.fog_color_density.w > 0.0) {
 		float fog_amt = 0.0;
 		if (resolve_frame.fog_params.w > 0.0) {
@@ -539,8 +585,8 @@ void main() {
 	imageStore(out_color, pixel, vec4(shaded, 1.0));
 
 	if ((params.output_flags & 1u) != 0u) {
-		vec2 oct_nrm = vgeo_oct_encode_normal(world_normal);
-		imageStore(out_normal_roughness, pixel, vec4(oct_nrm, roughness, 1.0));
+		vec3 view_nrm = normalize(mat3(resolve_frame.view_matrix) * world_normal);
+		imageStore(out_normal_roughness, pixel, vec4(view_nrm * 0.5 + 0.5, roughness * (127.0 / 255.0)));
 	}
 	if ((params.output_flags & 2u) != 0u) {
 		vec4 prev_clip = resolve_frame.prev_view_proj * vec4(world_pos, 1.0);

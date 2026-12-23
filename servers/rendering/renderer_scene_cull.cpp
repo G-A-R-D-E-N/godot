@@ -4657,8 +4657,22 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 }
 
 void RendererSceneCull::update_dirty_instances() const {
+	const uint64_t inst_t0 = OS::get_singleton() ? OS::get_singleton()->get_ticks_usec() : 0;
+	uint32_t inst_processed = 0;
+	SelfList<Instance>::List deferred_new_instances;
 	while (_instance_update_list.first()) {
-		_update_dirty_instance(_instance_update_list.first()->self());
+		Instance *inst = _instance_update_list.first()->self();
+		if (inst_processed >= 64u && !inst->indexer_id.is_valid() && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH) && OS::get_singleton() && (OS::get_singleton()->get_ticks_usec() - inst_t0) >= 1500u) {
+			_instance_update_list.remove(&inst->update_item);
+			deferred_new_instances.add(&inst->update_item);
+			continue;
+		}
+		_update_dirty_instance(inst);
+		inst_processed++;
+	}
+	while (SelfList<Instance> *D = deferred_new_instances.first()) {
+		deferred_new_instances.remove(D);
+		_instance_update_list.add(D);
 	}
 
 	// Update dirty resources after dirty instances as instance updates may affect resources.
