@@ -352,6 +352,7 @@ TEST_CASE("[ShadowCache] In-range visibility_range_end caster bakes statically a
 	struct FakeCascade {
 		bool static_cache_hit = false;
 		bool static_cache_rebuild = false;
+		bool static_cache_append = false;
 	};
 	LocalVector<int> st;
 	LocalVector<int> dy;
@@ -363,6 +364,13 @@ TEST_CASE("[ShadowCache] In-range visibility_range_end caster bakes statically a
 	CHECK(st.size() == 1);
 	CHECK(dy.size() == 0);
 	CHECK(cached_mask == 0x02);
+
+	FakeCascade append_cc{ true, false, true };
+	uint8_t append_mask = 0;
+	route_directional_shadow_caster(append_cc, false, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 8, &vis }, []() { return true; }, []() { return true; }, &append_mask, 0x02);
+	CHECK(st.size() == 2);
+	CHECK(dy.size() == 0);
+	CHECK(append_mask == 0x02);
 
 	FakeCascade hit_cc{ true, false };
 	route_directional_shadow_caster(hit_cc, true, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x02);
