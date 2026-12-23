@@ -3998,6 +3998,12 @@
 			Enable the pipeline cache that is saved to disk if the graphics API supports it.
 			[b]Note:[/b] This property is unable to control the pipeline caching the GPU driver itself does. Only turn this off along with deleting the contents of the driver's cache if you wish to simulate the experience a user will get when starting the game for the first time.
 		</member>
+		<member name="rendering/rendering_device/pipeline_cache/join_new_at_mb" type="int" setter="" getter="" default="256">
+			The size in MiB at which the separate file with new pipelines is joined into the main pipeline cache file when the application quits. Only used if [member rendering/rendering_device/pipeline_cache/keep_new_apart] is [code]true[/code].
+		</member>
+		<member name="rendering/rendering_device/pipeline_cache/keep_new_apart" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the pipeline cache file of earlier sessions is only read, and pipelines that are not in it are collected and saved in a second, small file. This avoids collecting and writing a large file again for every few new pipelines. Only supported by the Vulkan driver, and only used if the driver supports pipeline creation cache control.
+		</member>
 		<member name="rendering/rendering_device/pipeline_cache/max_size_mb" type="int" setter="" getter="" default="2048">
 			The largest pipeline cache file, in mebibytes, that is loaded when the project starts. The cache keeps every pipeline it has ever stored, including those of earlier versions of the project, so the file only grows. A file larger than this limit is ignored and replaced by a new cache, which may result in stuttering until the pipelines in use have been compiled again. The limit applies to loading only: a run always saves its whole cache, and prints a warning when the cache grows past the limit. If one run alone compiles more than the limit, every start discards the file, so raise the value. Set to [code]0[/code] to disable the limit.
 			[b]Note:[/b] The check on the file uses the value the project starts with. The warning uses the value at the time of each save.

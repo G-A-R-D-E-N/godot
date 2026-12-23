@@ -619,10 +619,30 @@ private:
 	struct PipelineCache {
 		PipelineCacheHeader header = {};
 		VkPipelineCache vk_cache = VK_NULL_HANDLE;
+		VkPipelineCache vk_new_cache = VK_NULL_HANDLE;
 	};
 
 	static int caching_instance_count;
 	PipelineCache pipelines_cache;
+	VkPipelineCache _pipeline_cache_from_data(const Vector<uint8_t> &p_data);
+	_FORCE_INLINE_ VkPipelineCache _pipeline_cache_to_save() const { return pipelines_cache.vk_new_cache != VK_NULL_HANDLE ? pipelines_cache.vk_new_cache : pipelines_cache.vk_cache; }
+
+	template <typename CreateInfo, typename Create>
+	_FORCE_INLINE_ VkResult _create_pipeline_from_stores(CreateInfo &r_create_info, Create p_create, bool *r_was_new = nullptr) {
+		if (pipelines_cache.vk_new_cache != VK_NULL_HANDLE) {
+			r_create_info.flags |= VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT;
+			const VkResult err = p_create(pipelines_cache.vk_cache);
+			r_create_info.flags &= ~VkPipelineCreateFlags(VK_PIPELINE_CREATE_FAIL_ON_PIPELINE_COMPILE_REQUIRED_BIT);
+			if (err != VK_PIPELINE_COMPILE_REQUIRED) {
+				return err;
+			}
+			if (r_was_new != nullptr) {
+				*r_was_new = true;
+			}
+			return p_create(pipelines_cache.vk_new_cache);
+		}
+		return p_create(pipelines_cache.vk_cache);
+	}
 	String pipeline_cache_id;
 	HashMap<uint64_t, bool> has_comp_alpha;
 
@@ -639,6 +659,8 @@ public:
 	virtual void pipeline_cache_free() override final;
 	virtual size_t pipeline_cache_query_size() override final;
 	virtual Vector<uint8_t> pipeline_cache_serialize() override final;
+	virtual bool pipeline_cache_keep_new_apart(const Vector<uint8_t> &p_data) override final;
+	virtual bool pipeline_cache_join_new() override final;
 
 	/*******************/
 	/**** RENDERING ****/

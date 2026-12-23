@@ -9414,6 +9414,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		if (pipeline_cache_enabled) {
 			pipeline_cache_size = driver->pipeline_cache_query_size();
 			print_verbose(vformat("Startup PSO cache (%.1f MiB)", pipeline_cache_size / (1024.0f * 1024.0f)));
+			_keep_new_pipelines_apart();
 		}
 	}
 
@@ -9443,6 +9444,24 @@ Vector<uint8_t> RenderingDevice::_load_pipeline_cache() {
 	}
 }
 
+void RenderingDevice::_keep_new_pipelines_apart() {
+	static constexpr size_t SMALLEST_BASE = 16 * 1024 * 1024;
+	if (!(bool)GLOBAL_GET("rendering/rendering_device/pipeline_cache/keep_new_apart") || pipeline_cache_size < SMALLEST_BASE) {
+		return;
+	}
+	Vector<uint8_t> new_data;
+	const String new_path = _get_new_pipeline_cache_path();
+	if (FileAccess::exists(new_path)) {
+		Error file_error;
+		new_data = FileAccess::get_file_as_bytes(new_path, &file_error);
+	}
+	if (driver->pipeline_cache_keep_new_apart(new_data)) {
+		pipeline_cache_new_apart = true;
+		pipeline_cache_base_size = pipeline_cache_size;
+		pipeline_cache_size = driver->pipeline_cache_query_size();
+	}
+}
+
 void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	ERR_FAIL_COND(!pipeline_cache_enabled);
 
@@ -9468,11 +9487,29 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	}
 
 	{
+		static const bool feedback = !OS::get_singleton()->get_environment("GARDEN_PIPE_FEEDBACK").is_empty();
+		const uint64_t size_start = unlikely(feedback) ? OS::get_singleton()->get_ticks_usec() : 0;
 		size_t new_pipelines_cache_size = driver->pipeline_cache_query_size();
+		if (unlikely(feedback)) {
+			const uint64_t size_usec = OS::get_singleton()->get_ticks_usec() - size_start;
+			static uint64_t size_total = 0;
+			static uint64_t size_longest = 0;
+			static uint32_t size_questions = 0;
+			size_total += size_usec;
+			size_longest = MAX(size_longest, size_usec);
+			if (++size_questions % 50 == 0 || p_closing || size_usec >= 1000) {
+				print_line(vformat("[GARDEN_PIPE_FILE] size questions=%d total_ms=%.2f longest_ms=%.2f this_ms=%.2f bytes=%d apart=%d", (int64_t)size_questions, size_total / 1000.0, size_longest / 1000.0, size_usec / 1000.0, (int64_t)new_pipelines_cache_size, int64_t(pipeline_cache_new_apart)));
+			}
+		}
 		ERR_FAIL_COND(!new_pipelines_cache_size);
 		const int64_t max_size_mb = GLOBAL_GET("rendering/rendering_device/pipeline_cache/max_size_mb");
-		if (new_pipelines_cache_size > UINT32_MAX || (max_size_mb > 0 && new_pipelines_cache_size / (1024 * 1024) >= (uint64_t)max_size_mb)) {
+		const size_t whole_size = new_pipelines_cache_size + pipeline_cache_base_size;
+		if (whole_size > UINT32_MAX || (max_size_mb > 0 && whole_size / (1024 * 1024) >= (uint64_t)max_size_mb)) {
 			pipeline_cache_over_limit = true;
+			if (pipeline_cache_new_apart) {
+				WARN_PRINT(vformat("The pipeline cache has grown to %d MiB, past rendering/rendering_device/pipeline_cache/max_size_mb (%d MiB). Both files are kept as they are and nothing more is saved in this session.", (int64_t)(whole_size / (1024 * 1024)), max_size_mb));
+				return;
+			}
 			Ref<DirAccess> dir = DirAccess::create_for_path(pipeline_cache_file_path);
 			if (dir.is_valid()) {
 				dir->remove(pipeline_cache_file_path);
@@ -9489,6 +9526,17 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 	}
 
 	if (p_closing) {
+		const uint64_t join_mb = GLOBAL_GET("rendering/rendering_device/pipeline_cache/join_new_at_mb");
+		if (pipeline_cache_new_apart && pipeline_cache_size / (1024 * 1024) >= join_mb && driver->pipeline_cache_join_new()) {
+			pipeline_cache_new_apart = false;
+			if (_save_pipeline_cache_file()) {
+				Ref<DirAccess> dir = DirAccess::create_for_path(pipeline_cache_file_path);
+				if (dir.is_valid()) {
+					dir->remove(_get_new_pipeline_cache_path());
+				}
+			}
+			return;
+		}
 		_save_pipeline_cache(this);
 	} else {
 		pipeline_cache_save_task = WorkerThreadPool::get_singleton()->add_native_task(&_save_pipeline_cache, this, false, "PipelineCacheSave");
@@ -9496,21 +9544,24 @@ void RenderingDevice::update_pipeline_cache(bool p_closing) {
 }
 
 void RenderingDevice::_save_pipeline_cache(void *p_data) {
-	RenderingDevice *self = static_cast<RenderingDevice *>(p_data);
+	static_cast<RenderingDevice *>(p_data)->_save_pipeline_cache_file();
+}
 
+bool RenderingDevice::_save_pipeline_cache_file() {
 	const uint64_t cache_start = OS::get_singleton()->get_ticks_usec();
-	Vector<uint8_t> cache_blob = self->driver->pipeline_cache_serialize();
+	Vector<uint8_t> cache_blob = driver->pipeline_cache_serialize();
 	const uint64_t cache_serialized = OS::get_singleton()->get_ticks_usec();
 
 	if (cache_blob.is_empty()) {
-		return;
+		return false;
 	}
 
-	remove_stale_pipeline_cache_temps(self->pipeline_cache_file_path, (uint64_t)OS::get_singleton()->get_unix_time());
+	const String cache_path = pipeline_cache_new_apart ? _get_new_pipeline_cache_path() : pipeline_cache_file_path;
+	remove_stale_pipeline_cache_temps(cache_path, (uint64_t)OS::get_singleton()->get_unix_time());
 
-	const String temp_path = self->pipeline_cache_file_path + "." + itos(OS::get_singleton()->get_process_id()) + ".tmp";
+	const String temp_path = cache_path + "." + itos(OS::get_singleton()->get_process_id()) + ".tmp";
 	Ref<DirAccess> dir = DirAccess::create_for_path(temp_path);
-	ERR_FAIL_COND(dir.is_null());
+	ERR_FAIL_COND_V(dir.is_null(), false);
 	bool written = false;
 	{
 		Ref<FileAccess> f = FileAccess::open(temp_path, FileAccess::WRITE, nullptr);
@@ -9520,15 +9571,16 @@ void RenderingDevice::_save_pipeline_cache(void *p_data) {
 			written = written && f->get_error() == OK;
 		}
 	}
-	if (!written || dir->rename(temp_path, self->pipeline_cache_file_path) != OK) {
+	if (!written || dir->rename(temp_path, cache_path) != OK) {
 		dir->remove(temp_path);
-		WARN_PRINT(vformat("Couldn't save the pipeline cache to '%s'. The previous file is kept.", self->pipeline_cache_file_path));
-		return;
+		WARN_PRINT(vformat("Couldn't save the pipeline cache to '%s'. The previous file is kept.", cache_path));
+		return false;
 	}
 	print_verbose(vformat("Updated PSO cache (%.1f MiB)", cache_blob.size() / (1024.0f * 1024.0f)));
 	if (!OS::get_singleton()->get_environment("GARDEN_PIPE_FEEDBACK").is_empty()) {
-		print_line(vformat("[GARDEN_PIPE_FILE] saved bytes=%d collect_ms=%.1f write_ms=%.1f", (int64_t)cache_blob.size(), (cache_serialized - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_serialized) / 1000.0));
+		print_line(vformat("[GARDEN_PIPE_FILE] saved bytes=%d collect_ms=%.1f write_ms=%.1f apart=%d", (int64_t)cache_blob.size(), (cache_serialized - cache_start) / 1000.0, (OS::get_singleton()->get_ticks_usec() - cache_serialized) / 1000.0, int64_t(pipeline_cache_new_apart)));
 	}
+	return true;
 }
 
 template <typename T>

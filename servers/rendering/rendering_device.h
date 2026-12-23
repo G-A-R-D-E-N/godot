@@ -1272,6 +1272,8 @@ private:
 	size_t pipeline_cache_size = 0;
 	bool pipeline_cache_over_limit = false;
 	String pipeline_cache_file_path;
+	size_t pipeline_cache_base_size = 0;
+	bool pipeline_cache_new_apart = false;
 	WorkerThreadPool::TaskID pipeline_cache_save_task = WorkerThreadPool::INVALID_TASK_ID;
 
 	struct BufferWriteTask {
@@ -1281,7 +1283,10 @@ private:
 	LocalVector<BufferWriteTask> buffer_write_tasks;
 
 	Vector<uint8_t> _load_pipeline_cache();
+	String _get_new_pipeline_cache_path() const { return pipeline_cache_file_path.get_basename() + ".new.cache"; }
+	void _keep_new_pipelines_apart();
 	static void _save_pipeline_cache(void *p_data);
+	bool _save_pipeline_cache_file();
 
 	struct ComputePipeline {
 		RID shader;

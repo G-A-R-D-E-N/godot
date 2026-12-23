@@ -5503,13 +5503,7 @@ void RenderingDeviceDriverVulkan::command_bind_push_constants(CommandBufferID p_
 
 int RenderingDeviceDriverVulkan::caching_instance_count = 0;
 
-bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p_data) {
-	if (caching_instance_count) {
-		WARN_PRINT("There's already a RenderingDeviceDriverVulkan instance doing PSO caching. Only one can at the same time. This one won't.");
-		return false;
-	}
-	caching_instance_count++;
-
+VkPipelineCache RenderingDeviceDriverVulkan::_pipeline_cache_from_data(const Vector<uint8_t> &p_data) {
 	const uint8_t *initial_data = nullptr;
 	size_t initial_size = 0;
 	if (!p_data.is_empty()) {
@@ -5542,11 +5536,41 @@ bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p
 	cache_info.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO;
 	cache_info.initialDataSize = initial_size;
 	cache_info.pInitialData = initial_data;
-	VkResult err = vkCreatePipelineCache(vk_device, &cache_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_CACHE), &pipelines_cache.vk_cache);
+	VkPipelineCache cache = VK_NULL_HANDLE;
+	VkResult err = vkCreatePipelineCache(vk_device, &cache_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_CACHE), &cache);
 	if (err != VK_SUCCESS) {
 		WARN_PRINT("vkCreatePipelinecache failed with error " + itos(err) + ".");
+		return VK_NULL_HANDLE;
+	}
+	return cache;
+}
+
+bool RenderingDeviceDriverVulkan::pipeline_cache_create(const Vector<uint8_t> &p_data) {
+	if (caching_instance_count) {
+		WARN_PRINT("There's already a RenderingDeviceDriverVulkan instance doing PSO caching. Only one can at the same time. This one won't.");
 		return false;
 	}
+	caching_instance_count++;
+	pipelines_cache.vk_cache = _pipeline_cache_from_data(p_data);
+	return pipelines_cache.vk_cache != VK_NULL_HANDLE;
+}
+
+bool RenderingDeviceDriverVulkan::pipeline_cache_keep_new_apart(const Vector<uint8_t> &p_data) {
+	if (!pipeline_cache_control_support || pipelines_cache.vk_cache == VK_NULL_HANDLE || pipelines_cache.vk_new_cache != VK_NULL_HANDLE) {
+		return false;
+	}
+	pipelines_cache.vk_new_cache = _pipeline_cache_from_data(p_data);
+	return pipelines_cache.vk_new_cache != VK_NULL_HANDLE;
+}
+
+bool RenderingDeviceDriverVulkan::pipeline_cache_join_new() {
+	if (pipelines_cache.vk_new_cache == VK_NULL_HANDLE) {
+		return false;
+	}
+	const VkResult err = vkMergePipelineCaches(vk_device, pipelines_cache.vk_cache, 1, &pipelines_cache.vk_new_cache);
+	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, false, vformat("Couldn't join the Vulkan pipeline caches (VkResult error %d).", err));
+	vkDestroyPipelineCache(vk_device, pipelines_cache.vk_new_cache, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_CACHE));
+	pipelines_cache.vk_new_cache = VK_NULL_HANDLE;
 	return true;
 }
 
@@ -5555,6 +5579,10 @@ void RenderingDeviceDriverVulkan::pipeline_cache_free() {
 
 	vkDestroyPipelineCache(vk_device, pipelines_cache.vk_cache, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_CACHE));
 	pipelines_cache.vk_cache = VK_NULL_HANDLE;
+	if (pipelines_cache.vk_new_cache != VK_NULL_HANDLE) {
+		vkDestroyPipelineCache(vk_device, pipelines_cache.vk_new_cache, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE_CACHE));
+		pipelines_cache.vk_new_cache = VK_NULL_HANDLE;
+	}
 
 	DEV_ASSERT(caching_instance_count > 0);
 	caching_instance_count--;
@@ -5564,7 +5592,7 @@ size_t RenderingDeviceDriverVulkan::pipeline_cache_query_size() {
 	DEV_ASSERT(pipelines_cache.vk_cache);
 
 	size_t data_size = 0;
-	VkResult err = vkGetPipelineCacheData(vk_device, pipelines_cache.vk_cache, &data_size, nullptr);
+	VkResult err = vkGetPipelineCacheData(vk_device, _pipeline_cache_to_save(), &data_size, nullptr);
 	ERR_FAIL_COND_V_MSG(err, 0, vformat("Couldn't get Vulkan pipeline cache data (VkResult error %d).", err));
 
 	return data_size;
@@ -5582,7 +5610,7 @@ Vector<uint8_t> RenderingDeviceDriverVulkan::pipeline_cache_serialize() {
 		}
 		ERR_FAIL_COND_V_MSG(!PipelineCacheHeader::fits(data_size), Vector<uint8_t>(), vformat("The Vulkan pipeline cache holds %d bytes, more than its file header can describe (4 GiB). It is not saved.", (uint64_t)data_size));
 		ERR_FAIL_COND_V_MSG(buffer.resize(data_size + sizeof(PipelineCacheHeader)) != OK, Vector<uint8_t>(), "Couldn't allocate the buffer for the Vulkan pipeline cache. It is not saved.");
-		VkResult err = vkGetPipelineCacheData(vk_device, pipelines_cache.vk_cache, &data_size, buffer.ptrw() + sizeof(PipelineCacheHeader));
+		VkResult err = vkGetPipelineCacheData(vk_device, _pipeline_cache_to_save(), &data_size, buffer.ptrw() + sizeof(PipelineCacheHeader));
 		if (err == VK_SUCCESS) {
 			buffer.resize(data_size + sizeof(PipelineCacheHeader));
 			PipelineCacheHeader *header = (PipelineCacheHeader *)buffer.ptrw();
@@ -6513,7 +6541,8 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	}
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
-	VkResult err = vkCreateGraphicsPipelines(vk_device, pipelines_cache.vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline);
+	bool was_new = false;
+	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateGraphicsPipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); }, &was_new);
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 
 	if (unlikely(feedback_enabled)) {
@@ -6522,9 +6551,9 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 		for (uint32_t i = 0; i < p_specialization_constants.size(); i++) {
 			constants_hash = hash_murmur3_one_32(p_specialization_constants[i].int_value, hash_murmur3_one_32(p_specialization_constants[i].constant_id, constants_hash));
 		}
-		print_line(vformat("[GARDEN_PIPE_CREATE] rewrite_ms=%.2f driver_ms=%.2f hit=%d valid=%d code=%d code_kb=%d constants=%d formats=%d at_ms=%d shader=%s",
+		print_line(vformat("[GARDEN_PIPE_CREATE] rewrite_ms=%.2f driver_ms=%.2f hit=%d valid=%d second_store=%d code=%d code_kb=%d constants=%d formats=%d at_ms=%d shader=%s",
 				(driver_start - rewrite_start) / 1000.0, (driver_end - driver_start) / 1000.0,
-				(creation_feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) != 0, (creation_feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) != 0,
+				int64_t((creation_feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) != 0), int64_t((creation_feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT) != 0), int64_t(was_new),
 				(int64_t)hash_fmix32(rewrite_hash), (int64_t)(rewrite_bytes / 1024), (int64_t)hash_fmix32(constants_hash), (int64_t)p_color_attachments.size(), (int64_t)(driver_end / 1000), shader_info->name));
 	}
 
@@ -6987,7 +7016,7 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::raytracing_pipeline_creat
 	pipeline_create_info.maxPipelineRayRecursionDepth = p_max_trace_recursion_depth;
 
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
-	VkResult err = device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, pipelines_cache.vk_cache, 1, &pipeline_create_info, nullptr, &vk_pipeline);
+	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, p_cache, 1, &pipeline_create_info, nullptr, &vk_pipeline); });
 	ERR_FAIL_COND_V_MSG(err, RaytracingPipelineID(), vformat("Couldn't create Vulkan raytracing pipelines (VkResult error %d).", err));
 
 	return RaytracingPipelineID(vk_pipeline);
@@ -7078,7 +7107,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
-	VkResult err = vkCreateComputePipelines(vk_device, pipelines_cache.vk_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline);
+	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateComputePipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 
 	ERR_FAIL_COND_V_MSG(err, PipelineID(), vformat("Couldn't create Vulkan compute pipelines (VkResult error %d).", err));

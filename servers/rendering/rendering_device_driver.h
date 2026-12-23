@@ -611,6 +611,8 @@ public:
 	virtual size_t pipeline_cache_query_size() = 0;
 	// Must be thread-safe with respect to concurrent pipeline creation without holding RenderingDevice::_thread_safe_.
 	virtual Vector<uint8_t> pipeline_cache_serialize() = 0;
+	virtual bool pipeline_cache_keep_new_apart(const Vector<uint8_t> &p_data) { return false; }
+	virtual bool pipeline_cache_join_new() { return false; }
 
 	/*******************/
 	/**** RENDERING ****/
