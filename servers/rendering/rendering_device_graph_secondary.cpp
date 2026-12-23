@@ -63,6 +63,7 @@ void RenderingDeviceGraph::initialize(RDD *p_driver, RenderPassCreationFunction 
 	driver_textures_require_layout_transitions = driver->api_trait_get(RDD::API_TRAIT_TEXTURES_REQUIRE_LAYOUT_TRANSITIONS);
 
 	early_secondary_recording = p_early_secondary_recording && p_secondary_command_buffers_per_frame > 0;
+	early_secondary_live_switch = early_secondary_recording && !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
 	early_secondary_min_bytes = uint32_t(MAX(1, int(GLOBAL_GET("rendering/rendering_device/graph/early_secondary_min_kb")))) * 1024;
 	early_secondary_chunk_bytes = uint32_t(MAX(1, int(GLOBAL_GET("rendering/rendering_device/graph/early_secondary_chunk_kb")))) * 1024;
 	draw_list_times.enabled = !OS::get_singleton()->get_environment("GARDEN_END_PROF").is_empty();
@@ -89,6 +90,9 @@ void RenderingDeviceGraph::begin_frame(uint32_t p_frame) {
 		frame = p_frame % frames.size();
 		frames[frame].secondary_command_buffers_used = 0;
 		frames[frame].early_draw_lists_used = 0;
+	}
+	if (unlikely(early_secondary_live_switch)) {
+		early_secondary_recording = GLOBAL_GET("rendering/rendering_device/graph/early_secondary_recording");
 	}
 	if (unlikely(draw_list_times.enabled)) {
 		_print_draw_list_times();

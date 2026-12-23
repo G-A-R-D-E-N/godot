@@ -1667,13 +1667,24 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	return OK;
 }
 
+struct GardenAllocRequest {
+	const char *kind = "other";
+	uint64_t size = 0;
+	uint32_t width = 0;
+	uint32_t height = 0;
+	uint32_t format = 0;
+	uint32_t usage = 0;
+};
+static thread_local GardenAllocRequest garden_alloc_request;
+
 static VKAPI_ATTR VkResult VKAPI_CALL _garden_allocate_memory(VkDevice p_device, const VkMemoryAllocateInfo *p_info, const VkAllocationCallbacks *p_callbacks, VkDeviceMemory *r_memory) {
 	const uint64_t start = OS::get_singleton()->get_ticks_usec();
 	const VkResult err = vkAllocateMemory(p_device, p_info, p_callbacks, r_memory);
 	const uint64_t end = OS::get_singleton()->get_ticks_usec();
-	print_line(vformat("[GARDEN_GPU_BLOCK] mb=%.1f type=%d took=%.2fms result=%d thread=%s at=%.3fs",
+	print_line(vformat("[GARDEN_GPU_BLOCK] mb=%.1f type=%d took=%.2fms result=%d thread=%s at=%.3fs frame=%d for=%s kb=%d size=%dx%d format=%d usage=0x%x",
 			(double)p_info->allocationSize / 1048576.0, (int)p_info->memoryTypeIndex, (double)(end - start) * 0.001, (int)err,
-			Thread::is_main_thread() ? String("main") : "pool " + itos(WorkerThreadPool::get_singleton()->get_thread_index()), (double)end * 0.000001));
+			Thread::is_main_thread() ? String("main") : "pool " + itos(WorkerThreadPool::get_singleton()->get_thread_index()), (double)end * 0.000001, (int64_t)Engine::get_singleton()->get_process_frames(),
+			garden_alloc_request.kind, (int64_t)(garden_alloc_request.size / 1024), (int)garden_alloc_request.width, (int)garden_alloc_request.height, (int)garden_alloc_request.format, (int64_t)garden_alloc_request.usage));
 	return err;
 }
 
@@ -2191,6 +2202,7 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 	VkBuffer vk_buffer = VK_NULL_HANDLE;
 	VmaAllocation allocation = nullptr;
 	VmaAllocationInfo alloc_info = {};
+	garden_alloc_request = { p_allocation_type == MEMORY_ALLOCATION_TYPE_GPU ? "buffer" : (p_allocation_type == MEMORY_ALLOCATION_TYPE_CPU ? "staging" : "mappable"), p_size, 0, 0, 0, (uint32_t)create_info.usage };
 
 	if (!Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled()) {
 		alloc_create_info.preferredFlags &= ~vma_flags_to_remove;
@@ -2559,6 +2571,7 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	VkImage vk_image = VK_NULL_HANDLE;
 	VmaAllocation allocation = nullptr;
 	VmaAllocationInfo alloc_info = {};
+	garden_alloc_request = { "texture", image_size, p_format.width, p_format.height, (uint32_t)p_format.format, (uint32_t)create_info.usage };
 
 	if (!Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled()) {
 		alloc_create_info.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;

@@ -2431,7 +2431,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		return env == "1" || env == "true" || env == "on";
 	}();
 	const bool grfc_time = (garden_rfc_stall_usec > 0) || garden_rcpu_split;
+	static const bool garden_live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
+	if (unlikely(garden_live_switches)) {
+		draw_packet_cache = GLOBAL_GET("rendering/limits/forward_renderer/draw_packet_cache");
+	}
 	const uint64_t grfc_t0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
+	uint64_t grfc_t_list = 0, grfc_t_sort = 0;
 	uint64_t grfc_t_vbd0 = 0, grfc_t_vbd1 = 0, grfc_t_vbr0 = 0, grfc_t_vbr1 = 0, grfc_t_op1 = 0;
 	scene_state.used_uniform_buffer_count = 0;
 	scene_state.transparent_ssr = false;
@@ -2669,10 +2674,12 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 	const uint64_t grfc_t1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 	_fill_render_list(RENDER_LIST_OPAQUE, p_render_data, PASS_MODE_COLOR, using_sdfgi, using_sdfgi || using_voxelgi || using_ddgi, using_motion_pass);
+	grfc_t_list = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 	const bool merge_across_depth = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/merge_draws_across_depth");
 	render_list[RENDER_LIST_OPAQUE].sort_by_key(merge_across_depth);
 	render_list[RENDER_LIST_MOTION].sort_by_key(merge_across_depth);
 	render_list[RENDER_LIST_ALPHA].sort_by_reverse_depth_and_priority();
+	grfc_t_sort = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	int *render_info = p_render_data->render_info ? p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE] : (int *)nullptr;
 	_fill_instance_data(RENDER_LIST_OPAQUE, render_info);
@@ -3548,7 +3555,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					(double)(grfc_t6 - grfc_t4) * 0.001));
 		}
 		if (garden_rcpu_split && !is_reflection_probe) {
-			static uint64_t s_win = 0, s_n = 0, s_tot = 0, s_set = 0, s_fill = 0, s_vbd = 0, s_pre = 0, s_preop = 0, s_vbr = 0, s_op = 0, s_post = 0;
+			static uint64_t s_win = 0, s_n = 0, s_tot = 0, s_set = 0, s_fill = 0, s_vbd = 0, s_pre = 0, s_preop = 0, s_vbr = 0, s_op = 0, s_post = 0, s_list = 0, s_sort = 0, s_inst = 0;
 			if (s_win == 0) {
 				s_win = grfc_t6;
 			}
@@ -3559,6 +3566,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			s_tot += (grfc_t6 - grfc_t0);
 			s_set += (grfc_t1 - grfc_t0);
 			s_fill += (grfc_t2 - grfc_t1);
+			s_list += (grfc_t_list - grfc_t1);
+			s_sort += (grfc_t_sort - grfc_t_list);
+			s_inst += p_render_data->instances->size();
 			s_vbd += vbd_us;
 			s_pre += (pre_tot >= vbd_us) ? (pre_tot - vbd_us) : 0;
 			s_preop += (grfc_t4 - grfc_t3);
@@ -3568,10 +3578,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			s_n++;
 			if (grfc_t6 - s_win >= 1000000u) {
 				const double inv = 0.001 / (double)MAX(s_n, 1u);
-				print_line(vformat("[GARDEN_RCPU_SPLIT] win_ms=%.0f f=%d tot=%.3f setup=%.3f fill=%.3f vbd=%.3f pre=%.3f preop=%.3f vbr=%.3f op=%.3f post=%.3f op_el=%d",
+				print_line(vformat("[GARDEN_RCPU_SPLIT] win_ms=%.0f f=%d tot=%.3f setup=%.3f fill=%.3f vbd=%.3f pre=%.3f preop=%.3f vbr=%.3f op=%.3f post=%.3f op_el=%d fill_list=%.3f fill_sort=%.3f fill_data=%.3f instances=%d",
 						(double)(grfc_t6 - s_win) * 0.001, (int)s_n,
 						s_tot * inv, s_set * inv, s_fill * inv, s_vbd * inv, s_pre * inv, s_preop * inv, s_vbr * inv, s_op * inv, s_post * inv,
-						(int)render_list[RENDER_LIST_OPAQUE].elements.size()));
+						(int)render_list[RENDER_LIST_OPAQUE].elements.size(),
+						s_list * inv, s_sort * inv, (s_fill - s_list - s_sort) * inv, (int64_t)(s_inst / MAX(s_n, 1u))));
 				uint32_t skinned = 0;
 				uint32_t multimesh = 0;
 				uint32_t particles = 0;
@@ -3590,7 +3601,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 						(int64_t)render_list[RENDER_LIST_MOTION].elements.size(), (int64_t)render_list[RENDER_LIST_ALPHA].elements.size(),
 						int(depth_pre_pass), int(depth_pass_mode), int(using_unified_hiz), int(visbuf_active)));
 				s_win = grfc_t6;
-				s_n = s_tot = s_set = s_fill = s_vbd = s_pre = s_preop = s_vbr = s_op = s_post = 0;
+				s_n = s_tot = s_set = s_fill = s_vbd = s_pre = s_preop = s_vbr = s_op = s_post = s_list = s_sort = s_inst = 0;
 			}
 		}
 	}

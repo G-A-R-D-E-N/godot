@@ -900,6 +900,7 @@ private:
 	DrawInstructionList draw_instruction_list;
 	DrawListTimes draw_list_times;
 	bool early_secondary_recording = false;
+	bool early_secondary_live_switch = false;
 	uint32_t early_secondary_min_bytes = 0;
 	uint32_t early_secondary_chunk_bytes = 0;
 	ComputeInstructionList compute_instruction_list;
