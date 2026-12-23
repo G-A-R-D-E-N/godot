@@ -310,6 +310,17 @@ class ArrayMesh : public Mesh {
 	Ref<ArrayMesh> shadow_mesh;
 
 private:
+	class SurfaceCopy : public RefCounted {
+		GDSOFTCLASS(SurfaceCopy, RefCounted);
+
+	public:
+		static SafeNumeric<uint64_t> total_bytes;
+		RenderingServerTypes::SurfaceData data;
+		uint64_t bytes = 0;
+
+		~SurfaceCopy();
+	};
+
 	struct Surface {
 		uint64_t format = 0;
 		int array_length = 0;
@@ -319,8 +330,11 @@ private:
 		String name;
 		AABB aabb;
 		Ref<Material> material;
+		Ref<SurfaceCopy> copy;
 		bool is_2d = false;
 	};
+	static Ref<SurfaceCopy> _copy_surface(const RenderingServerTypes::SurfaceData &p_data);
+	RenderingServerTypes::SurfaceData _get_surface_data(int p_surface) const;
 	Vector<Surface> surfaces;
 	mutable RID mesh;
 	AABB aabb;

@@ -30,8 +30,10 @@
 
 #include "mesh.h"
 
+#include "core/config/project_settings.h"
 #include "core/math/convex_hull.h"
 #include "core/object/class_db.h"
+#include "core/os/os.h"
 #include "core/templates/pair.h"
 #include "scene/resources/surface_tool.h"
 #include "servers/rendering/rendering_server.h"
@@ -1538,6 +1540,47 @@ PackedStringArray ArrayMesh::_get_blend_shape_names() const {
 	return sarr;
 }
 
+SafeNumeric<uint64_t> ArrayMesh::SurfaceCopy::total_bytes;
+
+ArrayMesh::SurfaceCopy::~SurfaceCopy() {
+	total_bytes.sub(bytes);
+}
+
+Ref<ArrayMesh::SurfaceCopy> ArrayMesh::_copy_surface(const RenderingServerTypes::SurfaceData &p_data) {
+	const uint64_t max_bytes = uint64_t(MAX(0, GLOBAL_GET_CACHED(int, "rendering/limits/mesh/kept_surface_max_kb"))) * 1024;
+	if (max_bytes == 0 || (p_data.format & (uint64_t(RSE::ARRAY_FLAG_FORMAT_VERSION_MASK) << RSE::ARRAY_FLAG_FORMAT_VERSION_SHIFT)) != uint64_t(RSE::ARRAY_FLAG_FORMAT_CURRENT_VERSION)) {
+		return Ref<SurfaceCopy>();
+	}
+	uint64_t bytes = uint64_t(p_data.vertex_data.size()) + p_data.attribute_data.size() + p_data.skin_data.size() + p_data.index_data.size() + p_data.blend_shape_data.size();
+	for (const RenderingServerTypes::SurfaceData::LOD &lod : p_data.lods) {
+		bytes += lod.index_data.size();
+	}
+	const uint64_t budget = uint64_t(MAX(0, GLOBAL_GET_CACHED(int, "rendering/limits/mesh/kept_surfaces_budget_mb"))) * 1024 * 1024;
+	if (bytes > max_bytes || SurfaceCopy::total_bytes.get() + bytes > budget) {
+		return Ref<SurfaceCopy>();
+	}
+	Ref<SurfaceCopy> copy;
+	copy.instantiate();
+	copy->data = p_data;
+	copy->bytes = bytes;
+	SurfaceCopy::total_bytes.add(bytes);
+	return copy;
+}
+
+RenderingServerTypes::SurfaceData ArrayMesh::_get_surface_data(int p_surface) const {
+	if (surfaces[p_surface].copy.is_valid()) {
+		return surfaces[p_surface].copy->data;
+	}
+	static const bool log_reads = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+	if (likely(!log_reads)) {
+		return RS::get_singleton()->mesh_get_surface(mesh, p_surface);
+	}
+	const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
+	RenderingServerTypes::SurfaceData data = RS::get_singleton()->mesh_get_surface(mesh, p_surface);
+	print_line(vformat("[GARDEN_MESH_READ] ms=%.2f vertices=%d kb=%d surface=%d kept_mb=%.1f path=%s", (OS::get_singleton()->get_ticks_usec() - start_usec) / 1000.0, data.vertex_count, (data.vertex_data.size() + data.attribute_data.size() + data.skin_data.size() + data.index_data.size()) / 1024, p_surface, SurfaceCopy::total_bytes.get() / 1048576.0, get_path()));
+	return data;
+}
+
 Array ArrayMesh::_get_surfaces() const {
 	if (mesh.is_null()) {
 		return Array();
@@ -1545,7 +1588,7 @@ Array ArrayMesh::_get_surfaces() const {
 
 	Array ret;
 	for (int i = 0; i < surfaces.size(); i++) {
-		RenderingServerTypes::SurfaceData surface = RS::get_singleton()->mesh_get_surface(mesh, i);
+		RenderingServerTypes::SurfaceData surface = _get_surface_data(i);
 		Dictionary data;
 		data["format"] = surface.format;
 		data["primitive"] = surface.primitive;
@@ -1742,6 +1785,7 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 		s.primitive = PrimitiveType(surface_data[i].primitive);
 		s.array_length = surface_data[i].vertex_count;
 		s.index_array_length = surface_data[i].index_count;
+		s.copy = _copy_surface(surface_data[i]);
 
 		surfaces.push_back(s);
 	}
@@ -1821,9 +1865,6 @@ void ArrayMesh::add_surface(BitField<ArrayFormat> p_format, PrimitiveType p_prim
 	s.index_array_length = p_index_count;
 	s.format = p_format;
 
-	surfaces.push_back(s);
-	_recompute_aabb();
-
 	RenderingServerTypes::SurfaceData sd;
 	sd.format = p_format;
 	sd.primitive = RSE::PrimitiveType(p_primitive);
@@ -1838,6 +1879,10 @@ void ArrayMesh::add_surface(BitField<ArrayFormat> p_format, PrimitiveType p_prim
 	sd.bone_aabbs = p_bone_aabbs;
 	sd.lods = p_lods;
 	sd.uv_scale = p_uv_scale;
+
+	s.copy = _copy_surface(sd);
+	surfaces.push_back(s);
+	_recompute_aabb();
 
 	RenderingServer::get_singleton()->mesh_add_surface(mesh, sd);
 
@@ -1870,7 +1915,7 @@ void ArrayMesh::add_surface_from_arrays(PrimitiveType p_primitive, const Array &
 
 Array ArrayMesh::surface_get_arrays(int p_surface) const {
 	ERR_FAIL_INDEX_V(p_surface, surfaces.size(), Array());
-	return RenderingServer::get_singleton()->mesh_surface_get_arrays(mesh, p_surface);
+	return RenderingServer::get_singleton()->mesh_create_arrays_from_surface_data(_get_surface_data(p_surface));
 }
 
 TypedArray<Array> ArrayMesh::surface_get_blend_shape_arrays(int p_surface) const {
@@ -2007,18 +2052,21 @@ String ArrayMesh::surface_get_name(int p_idx) const {
 
 void ArrayMesh::surface_update_vertex_region(int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
 	ERR_FAIL_INDEX(p_surface, surfaces.size());
+	surfaces.write[p_surface].copy.unref();
 	RS::get_singleton()->mesh_surface_update_vertex_region(mesh, p_surface, p_offset, p_data);
 	emit_changed();
 }
 
 void ArrayMesh::surface_update_attribute_region(int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
 	ERR_FAIL_INDEX(p_surface, surfaces.size());
+	surfaces.write[p_surface].copy.unref();
 	RS::get_singleton()->mesh_surface_update_attribute_region(mesh, p_surface, p_offset, p_data);
 	emit_changed();
 }
 
 void ArrayMesh::surface_update_skin_region(int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
 	ERR_FAIL_INDEX(p_surface, surfaces.size());
+	surfaces.write[p_surface].copy.unref();
 	RS::get_singleton()->mesh_surface_update_skin_region(mesh, p_surface, p_offset, p_data);
 	emit_changed();
 }
