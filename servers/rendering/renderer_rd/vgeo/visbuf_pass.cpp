@@ -36,6 +36,7 @@
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_placement_tree.h"
 
 using namespace RendererRD;
 
@@ -125,6 +126,11 @@ bool VisbufPass::is_stats_enabled() {
 	return enabled;
 }
 
+bool VisbufPass::is_placement_tree_enabled() {
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_PLACEMENT_TREE", "rendering/occlusion/visbuf_placement_tree", false);
+	return enabled;
+}
+
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {
 	for (int col = 0; col < 4; col++) {
 		for (int row = 0; row < 4; row++) {
@@ -147,9 +153,16 @@ bool VisbufPass::_probe_int64_image_atomics() const {
 }
 
 VisbufPass::VisbufPass() {
+	if (is_placement_tree_enabled() && RD::get_singleton()) {
+		placement_tree = memnew(VisbufPlacementTree);
+	}
 }
 
 VisbufPass::~VisbufPass() {
+	if (placement_tree) {
+		memdelete(placement_tree);
+		placement_tree = nullptr;
+	}
 	cleanup();
 }
 
@@ -516,7 +529,7 @@ void VisbufPass::_ensure_cluster_buffers() {
 	hw_draw_count_buffer = rd->storage_buffer_create(COUNTER_COUNT * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	live_clusters_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(ClusterRefGpu));
 	pieces_buffer = rd->storage_buffer_create(2 * MAX_PIECES * sizeof(ClusterRefGpu));
-	hidden_objects_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * 2 * sizeof(uint32_t));
+	hidden_objects_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * (is_placement_tree_enabled() ? 4 : 2) * sizeof(uint32_t));
 	hidden_clusters_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(ClusterRefGpu));
 	for (RID *args : { &pieces_dispatch_buffer[0], &pieces_dispatch_buffer[1], &hidden_objects_dispatch_buffer, &hidden_clusters_dispatch_buffer }) {
 		*args = rd->storage_buffer_create(dispatch_args_size, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
@@ -733,6 +746,9 @@ void VisbufPass::_print_last_stats() {
 	print_line(vformat("[GARDEN_VGEO_STATS] objects=%d objects_out_of_view=%d objects_hidden=%d objects_looked_again=%d tested=%d out_of_view=%d hidden=%d looked_again=%d drawn=%d tris=%d opaque=%d+%d alpha=%d+%d pieces=%d+%d refused=%d without_piece=%d batches=%d placements=%d placements_written=%d listed=%d kept=%d kept_slots=%d",
 			st[9], st[10], st[11], st[7], st[12], st[13], st[14], st[8], st[15], st[16], st[0], st[1], st[2], st[3], st[5], st[6], st[17], st[18],
 			pending_batches.size(), placement_ranges.get_used(), placements_written, _get_listed_clusters(), draws_kept ? kept_count : 0u, kept_batches.size()));
+	if (placement_tree) {
+		placement_tree->print_stats();
+	}
 }
 
 void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data) {
@@ -808,6 +824,8 @@ void VisbufPass::_run_classify_step(const SceneInputs &p_inputs, const FramePara
 		rd->compute_list_dispatch_indirect(list, hidden_clusters_dispatch_buffer, 0);
 	} else if (p_second_look) {
 		rd->compute_list_dispatch_indirect(list, hidden_objects_dispatch_buffer, 0);
+	} else if (p_push_constant.flags & CLASSIFY_LISTED_COPIES) {
+		rd->compute_list_dispatch_indirect(list, placement_tree->get_listed_dispatch_buffer(), 0);
 	} else {
 		rd->compute_list_dispatch(list, 64u, (p_inputs.batch_count + 63u) / 64u, 1u);
 	}
@@ -815,7 +833,7 @@ void VisbufPass::_run_classify_step(const SceneInputs &p_inputs, const FramePara
 }
 
 void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look) {
-	if (!initialized || p_inputs.batch_count == 0) {
+	if (!initialized || (p_inputs.batch_count == 0 && !p_inputs.uses_placement_tree)) {
 		return;
 	}
 	RD *rd = RD::get_singleton();
@@ -858,7 +876,12 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.max_clusters = max_clusters_capacity;
 	pc.flags = (is_visbuf_sw_raster_enabled() ? 1u : 0u) | (_use_hw_rop() ? 4u : 0u) | (collects_stats ? 8u : 0u) | (p_second_look ? 16u : 0u);
 
-	_run_classify_step(p_inputs, p_frame, STEP_OBJECTS, p_second_look, pc);
+	if (p_inputs.uses_placement_tree) {
+		_cull_placement_tree(p_inputs, p_frame, p_second_look, pc);
+	}
+	if (p_second_look || p_inputs.batch_count > 0) {
+		_run_classify_step(p_inputs, p_frame, STEP_OBJECTS, p_second_look, pc);
+	}
 	_run_classify_step(p_inputs, p_frame, STEP_PIECES, p_second_look, pc);
 	if (p_second_look) {
 		_run_classify_step(p_inputs, p_frame, STEP_CLUSTERS, p_second_look, pc);
