@@ -31,6 +31,7 @@
 #include "baker_npc_rig_scene.h"
 
 #include "baker_mesh_packer.h"
+#include "baker_scene_emitter.h"
 
 #include "core/config/project_settings.h"
 #include "core/io/dir_access.h"
@@ -43,7 +44,6 @@
 #include <atomic>
 #include <cmath>
 #include <string>
-#include <unordered_map>
 
 #ifdef WINDOWS_ENABLED
 #ifndef WIN32_LEAN_AND_MEAN
@@ -117,7 +117,7 @@ String format_transform3d(const Transform3D &p_xf) {
 			format_float(o.x), format_float(o.y), format_float(o.z));
 }
 
-void append_rsrc_value(StringBuilder &r_sb, const RsrcValue &p_val) {
+void append_rsrc_value(StringBuilder &r_sb, const RsrcValue &p_val, const RsrcDocument &p_doc) {
 	if (p_val.kind == RsrcValue::VARIANT) {
 		String encoded;
 		VariantWriter::write_to_string(p_val.variant, encoded, false);
@@ -126,9 +126,9 @@ void append_rsrc_value(StringBuilder &r_sb, const RsrcValue &p_val) {
 	}
 	if (p_val.kind == RsrcValue::REF) {
 		if (p_val.ref.kind == RsrcRef::EXTERNAL) {
-			r_sb.append(vformat("ExtResource(\"mat_%d\")", p_val.ref.index));
+			r_sb.append(vformat("ExtResource(\"mat_%d\")", p_val.ref.index + 1));
 		} else if (p_val.ref.kind == RsrcRef::INTERNAL) {
-			r_sb.append(vformat("SubResource(\"%d\")", p_val.ref.index));
+			r_sb.append(vformat("SubResource(\"%s\")", p_doc.int_resources[static_cast<size_t>(p_val.ref.index)].local_id));
 		} else {
 			r_sb.append("null");
 		}
@@ -140,7 +140,7 @@ void append_rsrc_value(StringBuilder &r_sb, const RsrcValue &p_val) {
 			if (i > 0) {
 				r_sb.append(", ");
 			}
-			append_rsrc_value(r_sb, p_val.array_items[i]);
+			append_rsrc_value(r_sb, p_val.array_items[i], p_doc);
 		}
 		r_sb.append("]");
 		return;
@@ -150,48 +150,55 @@ void append_rsrc_value(StringBuilder &r_sb, const RsrcValue &p_val) {
 		if (i > 0) {
 			r_sb.append(",\n");
 		}
-		append_rsrc_value(r_sb, p_val.dict_items[i].first);
+		append_rsrc_value(r_sb, p_val.dict_items[i].first, p_doc);
 		r_sb.append(": ");
-		append_rsrc_value(r_sb, p_val.dict_items[i].second);
+		append_rsrc_value(r_sb, p_val.dict_items[i].second, p_doc);
 	}
 	r_sb.append("\n}");
 }
 
-void collect_ext_materials(
-		const std::vector<NpcPartMeshData> &p_parts,
-		std::vector<String> &r_ext_materials,
-		std::unordered_map<std::string, int> &r_mat_to_ext_id) {
-	for (const NpcPartMeshData &part : p_parts) {
-		const String mat = !part.material_path.is_empty() ? part.material_path : part.bgsm_override;
-		if (mat.is_empty()) {
-			continue;
-		}
-		const std::string key = mat.utf8().get_data();
-		if (r_mat_to_ext_id.find(key) == r_mat_to_ext_id.end()) {
-			const int id = static_cast<int>(r_ext_materials.size()) + 1;
-			r_ext_materials.push_back(mat);
-			r_mat_to_ext_id[key] = id;
-		}
+RsrcRef part_material_ref(const NpcPartMeshData &p_part, const EmitIndexMap &p_map, RsrcDocument &r_doc) {
+	const int32_t idx = p_part.shape.material_index;
+	if (idx >= 0 && static_cast<size_t>(idx) < p_map.material_int_idx.size()) {
+		return RsrcRef::internal(p_map.material_int_idx[static_cast<size_t>(idx)]);
 	}
+	const String mat = !p_part.material_path.is_empty() ? p_part.material_path : p_part.bgsm_override;
+	return mat.is_empty() ? RsrcRef::empty() : RsrcRef::external(r_doc.add_ext_resource("Material", mat));
 }
 
-void emit_ext_materials(StringBuilder &r_sb, const std::vector<String> &p_ext_materials) {
-	for (size_t i = 0; i < p_ext_materials.size(); i++) {
-		r_sb.append(vformat("[ext_resource type=\"Material\" path=\"%s\" id=\"mat_%d\"]\n",
-				escape_tscn_string(p_ext_materials[i]), static_cast<int>(i + 1)));
+void emit_ext_resources(StringBuilder &r_sb, const RsrcDocument &p_doc) {
+	for (size_t i = 0; i < p_doc.ext_resources.size(); i++) {
+		const RsrcExtResource &ext = p_doc.ext_resources[i];
+		r_sb.append(vformat("[ext_resource type=\"%s\" path=\"%s\" id=\"mat_%d\"]\n",
+				escape_tscn_string(ext.type), escape_tscn_string(ext.path), static_cast<int>(i + 1)));
 	}
-	if (!p_ext_materials.empty()) {
+	if (!p_doc.ext_resources.empty()) {
 		r_sb.append("\n");
 	}
 }
 
-int find_part_material_id(const NpcPartMeshData &p_part, const std::unordered_map<std::string, int> &p_mat_to_ext_id) {
-	const String mat = !p_part.material_path.is_empty() ? p_part.material_path : p_part.bgsm_override;
-	if (mat.is_empty()) {
-		return -1;
+void emit_material_subresources(StringBuilder &r_sb, const RsrcDocument &p_doc) {
+	for (const RsrcIntResource &res : p_doc.int_resources) {
+		r_sb.append(vformat("[sub_resource type=\"%s\" id=\"%s\"]\n", res.type, res.local_id));
+		for (const auto &prop : res.properties) {
+			r_sb.append(prop.first);
+			r_sb.append(" = ");
+			append_rsrc_value(r_sb, prop.second, p_doc);
+			r_sb.append("\n");
+		}
+		r_sb.append("\n");
 	}
-	const auto it = p_mat_to_ext_id.find(mat.utf8().get_data());
-	return (it != p_mat_to_ext_id.end()) ? it->second : -1;
+}
+
+void append_metadata(StringBuilder &r_sb, const std::vector<std::pair<String, Variant>> &p_metadata) {
+	for (const auto &kv : p_metadata) {
+		if (kv.first.is_empty()) {
+			continue;
+		}
+		String encoded;
+		VariantWriter::write_to_string(kv.second, encoded, false);
+		r_sb.append(vformat("metadata/%s = %s\n", kv.first, encoded));
+	}
 }
 
 void emit_skin_subresource(StringBuilder &r_sb, const String &p_id, const NpcPartMeshData &p_part) {
@@ -210,7 +217,8 @@ bool emit_mesh_subresource(
 		StringBuilder &r_sb,
 		const String &p_id,
 		const NpcPartMeshData &p_part,
-		int p_mat_ext_id,
+		const RsrcRef &p_mat_ref,
+		const RsrcDocument &p_doc,
 		String &r_error) {
 	MeshSurfaceSpec surf;
 	surf.primitive = 3;
@@ -224,9 +232,8 @@ bool emit_mesh_subresource(
 	surf.indices = p_part.indices;
 	surf.name = p_part.name;
 
-	const RsrcRef mat_ref = (p_mat_ext_id > 0) ? RsrcRef::external(p_mat_ext_id) : RsrcRef::empty();
 	RsrcValue surf_dict;
-	if (!pack_array_mesh_surface(surf, mat_ref, surf_dict, r_error)) {
+	if (!pack_array_mesh_surface(surf, p_mat_ref, surf_dict, r_error)) {
 		return false;
 	}
 
@@ -234,7 +241,7 @@ bool emit_mesh_subresource(
 	r_sb.append("resource_name = \"");
 	r_sb.append(escape_tscn_string(p_part.name));
 	r_sb.append("\"\n_surfaces = [");
-	append_rsrc_value(r_sb, surf_dict);
+	append_rsrc_value(r_sb, surf_dict, p_doc);
 	r_sb.append("]\n\n");
 	return true;
 }
@@ -256,14 +263,7 @@ void emit_root_node(StringBuilder &r_sb, const NpcRigSceneData &p_rig) {
 	if (!p_rig.skeleton_path.is_empty()) {
 		r_sb.append(vformat("metadata/skeleton_path = \"%s\"\n", escape_tscn_string(p_rig.skeleton_path)));
 	}
-	for (const auto &kv : p_rig.node_metadata) {
-		if (kv.first.is_empty()) {
-			continue;
-		}
-		String encoded;
-		VariantWriter::write_to_string(kv.second, encoded, false);
-		r_sb.append(vformat("metadata/%s = %s\n", kv.first, encoded));
-	}
+	append_metadata(r_sb, p_rig.node_metadata);
 	r_sb.append("\n");
 }
 
@@ -289,7 +289,8 @@ void emit_part_mesh_instance(
 		StringBuilder &r_sb,
 		size_t p_index,
 		const NpcPartMeshData &p_part,
-		int p_mat_ext_id,
+		const RsrcRef &p_mat_ref,
+		const RsrcDocument &p_doc,
 		HashSet<String> &r_used_names) {
 	const String base_name = sanitize_node_name(p_part.name, vformat("Part_%d", static_cast<int>(p_index)));
 	const String node_name = make_unique_node_name(base_name, r_used_names);
@@ -299,14 +300,20 @@ void emit_part_mesh_instance(
 		r_sb.append(vformat("skin = SubResource(\"skin_%d\")\n", static_cast<int>(p_index)));
 	}
 	r_sb.append("skeleton = NodePath(\"..\")\n");
-	if (p_mat_ext_id > 0) {
-		r_sb.append(vformat("surface_material_override/0 = ExtResource(\"mat_%d\")\n", p_mat_ext_id));
+	if (p_mat_ref.kind != RsrcRef::EMPTY) {
+		r_sb.append("surface_material_override/0 = ");
+		append_rsrc_value(r_sb, RsrcValue::from_ref(p_mat_ref), p_doc);
+		r_sb.append("\n");
 	}
 	if (p_part.is_head_part) {
 		r_sb.append("metadata/is_head_part = true\n");
 	}
 	if (std::fabs(p_part.body_weight) > 1e-5f) {
 		r_sb.append(vformat("metadata/body_weight = %s\n", format_float(p_part.body_weight)));
+	}
+	append_metadata(r_sb, p_part.shape.node_metadata);
+	if (p_part.shape.dismember_cap) {
+		r_sb.append("visible = false\nmetadata/dismember_cap = true\n");
 	}
 	r_sb.append("\n");
 }
@@ -368,21 +375,30 @@ bool emit_npc_rig_tscn(const NpcRigSceneData &p_rig, String &r_tscn, String &r_e
 		return false;
 	}
 
-	std::vector<String> ext_materials;
-	std::unordered_map<std::string, int> mat_to_ext_id;
-	collect_ext_materials(p_rig.parts, ext_materials, mat_to_ext_id);
+	SceneSpec material_spec;
+	material_spec.materials = p_rig.materials;
+	RsrcDocument doc;
+	EmitIndexMap map;
+	if (!emit_material_resources(material_spec, doc, map, r_error)) {
+		return false;
+	}
+	std::vector<RsrcRef> mat_refs;
+	mat_refs.reserve(p_rig.parts.size());
+	for (const NpcPartMeshData &part : p_rig.parts) {
+		mat_refs.push_back(part_material_ref(part, map, doc));
+	}
 
 	StringBuilder sb;
 	sb.append("[gd_scene format=3]\n\n");
-	emit_ext_materials(sb, ext_materials);
+	emit_ext_resources(sb, doc);
+	emit_material_subresources(sb, doc);
 
 	for (size_t i = 0; i < p_rig.parts.size(); i++) {
 		const NpcPartMeshData &part = p_rig.parts[i];
 		if (!part.skin_bone_names.empty()) {
 			emit_skin_subresource(sb, vformat("skin_%d", static_cast<int>(i)), part);
 		}
-		const int mat_id = find_part_material_id(part, mat_to_ext_id);
-		if (!emit_mesh_subresource(sb, vformat("mesh_%d", static_cast<int>(i)), part, mat_id, r_error)) {
+		if (!emit_mesh_subresource(sb, vformat("mesh_%d", static_cast<int>(i)), part, mat_refs[i], doc, r_error)) {
 			return false;
 		}
 	}
@@ -391,8 +407,7 @@ bool emit_npc_rig_tscn(const NpcRigSceneData &p_rig, String &r_tscn, String &r_e
 	emit_skeleton_node(sb, p_rig.bones);
 	HashSet<String> used_part_names;
 	for (size_t i = 0; i < p_rig.parts.size(); i++) {
-		const int mat_id = find_part_material_id(p_rig.parts[i], mat_to_ext_id);
-		emit_part_mesh_instance(sb, i, p_rig.parts[i], mat_id, used_part_names);
+		emit_part_mesh_instance(sb, i, p_rig.parts[i], mat_refs[i], doc, used_part_names);
 	}
 
 	r_tscn = sb.as_string();

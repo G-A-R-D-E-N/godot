@@ -4115,7 +4115,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/occlusion/visbuf_compact_geometry", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_sw_raster", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_sw_threshold_px", PROPERTY_HINT_RANGE, "1.0,64.0,0.5"), 8.0f);
-
+	GLOBAL_DEF("rendering/occlusion/visbuf_dag_cache", true);
 	GLOBAL_DEF_RST("rendering/visibility/dithered_instance_fade", false);
 	GLOBAL_DEF("rendering/visibility/blended_instance_fade", false);
 	GLOBAL_DEF("rendering/visibility/dithered_fade_without_taa", false);

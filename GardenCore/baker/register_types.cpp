@@ -68,6 +68,9 @@ void uninitialize_garden_texture_baker_module(ModuleInitializationLevel p_level)
 			memdelete(_garden_texture_baker_singleton);
 			_garden_texture_baker_singleton = nullptr;
 		}
-		GardenBaker::close_all_loose_cache_sessions();
+	}
+
+	if (p_level == MODULE_INITIALIZATION_LEVEL_CORE) {
+		GardenBaker::clear_loose_cache_sessions();
 	}
 }

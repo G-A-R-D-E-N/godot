@@ -328,7 +328,7 @@ VisbufBarycentrics vgeo_compute_barycentrics(vec4 p_clip0, vec4 p_clip1, vec4 p_
 }
 
 vec2 vgeo_oct_encode_normal(vec3 p_n) {
-	vec3 n = p_n / (abs(p_n.x) + abs(p_n.y) + abs(p_n.z) + 1e-6);
+	vec3 n = p_n * (1.0 / (abs(p_n.x) + abs(p_n.y) + abs(p_n.z) + 1e-6));
 	vec2 enc = n.xy;
 	if (n.z < 0.0) {
 		vec2 s = vec2(enc.x >= 0.0 ? 1.0 : -1.0, enc.y >= 0.0 ? 1.0 : -1.0);
@@ -339,10 +339,9 @@ vec2 vgeo_oct_encode_normal(vec3 p_n) {
 
 vec3 vgeo_oct_decode_unit(vec2 p_e) {
 	vec3 v = vec3(p_e, 1.0 - abs(p_e.x) - abs(p_e.y));
-	if (v.z < 0.0) {
-		vec2 s = vec2(v.x >= 0.0 ? 1.0 : -1.0, v.y >= 0.0 ? 1.0 : -1.0);
-		v.xy = (1.0 - abs(v.yx)) * s;
-	}
+	float t = max(-v.z, 0.0);
+	v.x += v.x >= 0.0 ? -t : t;
+	v.y += v.y >= 0.0 ? -t : t;
 	return normalize(v);
 }
 

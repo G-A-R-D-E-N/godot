@@ -229,6 +229,7 @@ void prepare_linear_mips_item(const PreparedBatch &p_batch, int p_idx, BakeJobRe
 	r_prep.mip_flags = MIP_FLAG_SRGB;
 	r_prep.gpu_mip_gen = false;
 	r_prep.use_rdo = false;
+	r_prep.skip_top_level_encode = lm.skip_top_level_encode;
 	r_prep.total_rgba8_texels = static_cast<uint32_t>(cm.rgba8_texels);
 	r_prep.total_bc_bytes = static_cast<uint32_t>(cm.bc_bytes);
 	pack_mips_into_contiguous_rgba8(mips_rgba8, r_prep.total_rgba8_texels, r_prep.rgba8_chain);

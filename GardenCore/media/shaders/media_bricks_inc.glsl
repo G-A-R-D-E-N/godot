@@ -48,7 +48,11 @@ struct MediaViewInstance {
 #define MEDIA_VIEW_IN_FRUSTUM 1u
 
 uvec3 media_slot_coord(uint p_slot, uvec3 p_atlas_bricks) {
-	return uvec3(p_slot % p_atlas_bricks.x, (p_slot / p_atlas_bricks.x) % p_atlas_bricks.y, p_slot / (p_atlas_bricks.x * p_atlas_bricks.y));
+	uint qx = p_slot / p_atlas_bricks.x;
+	uint x = p_slot - qx * p_atlas_bricks.x;
+	uint z = qx / p_atlas_bricks.y;
+	uint y = qx - z * p_atlas_bricks.y;
+	return uvec3(x, y, z);
 }
 
 uint media_linear(uvec3 p_coord, uvec3 p_dims) {
@@ -56,7 +60,11 @@ uint media_linear(uvec3 p_coord, uvec3 p_dims) {
 }
 
 uvec3 media_unlinear(uint p_index, uvec3 p_dims) {
-	return uvec3(p_index % p_dims.x, (p_index / p_dims.x) % p_dims.y, p_index / (p_dims.x * p_dims.y));
+	uint qx = p_index / p_dims.x;
+	uint x = p_index - qx * p_dims.x;
+	uint z = qx / p_dims.y;
+	uint y = qx - z * p_dims.y;
+	return uvec3(x, y, z);
 }
 
 vec3 media_box_point(MediaViewInstance p_vi, vec3 p_view) {
@@ -90,15 +98,22 @@ float media_value_noise(vec3 p) {
 	vec3 f = p - i;
 	vec3 u = f * f * (3.0 - 2.0 * f);
 	uvec3 b = uvec3(ivec3(i) + ivec3(1 << 20));
-	float n000 = media_hash(b);
-	float n100 = media_hash(b + uvec3(1, 0, 0));
-	float n010 = media_hash(b + uvec3(0, 1, 0));
-	float n110 = media_hash(b + uvec3(1, 1, 0));
-	float n001 = media_hash(b + uvec3(0, 0, 1));
-	float n101 = media_hash(b + uvec3(1, 0, 1));
-	float n011 = media_hash(b + uvec3(0, 1, 1));
-	float n111 = media_hash(b + uvec3(1, 1, 1));
-	return mix(mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y), mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y), u.z);
+	const uvec3 k = uvec3(1597334673u, 3812015801u, 2798796415u);
+	uvec3 b0 = b * k;
+	uvec3 b1 = b0 + k;
+	uint y0z0 = b0.y ^ b0.z;
+	uint y1z0 = b1.y ^ b0.z;
+	uint y0z1 = b0.y ^ b1.z;
+	uint y1z1 = b1.y ^ b1.z;
+	float n000 = float(((b0.x ^ y0z0) * 1597334673u) >> 8u);
+	float n100 = float(((b1.x ^ y0z0) * 1597334673u) >> 8u);
+	float n010 = float(((b0.x ^ y1z0) * 1597334673u) >> 8u);
+	float n110 = float(((b1.x ^ y1z0) * 1597334673u) >> 8u);
+	float n001 = float(((b0.x ^ y0z1) * 1597334673u) >> 8u);
+	float n101 = float(((b1.x ^ y0z1) * 1597334673u) >> 8u);
+	float n011 = float(((b0.x ^ y1z1) * 1597334673u) >> 8u);
+	float n111 = float(((b1.x ^ y1z1) * 1597334673u) >> 8u);
+	return mix(mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y), mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y), u.z) * (1.0 / 16777216.0);
 }
 
 float media_fbm(vec3 p) {
@@ -109,7 +124,7 @@ float media_fbm(vec3 p) {
 		p = p * 2.03 + vec3(17.1, 9.7, 3.3);
 		amp *= 0.5;
 	}
-	return sum / 0.9375;
+	return sum * (1.0 / 0.9375);
 }
 
 #endif

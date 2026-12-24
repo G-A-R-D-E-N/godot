@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "baker_scene_nodes.h"
 #include "baker_scene_spec.h"
 
 #include "GardenCore/gpak/gpak_writer.h"
@@ -43,6 +44,8 @@ namespace GardenBaker {
 // Thread-safe; never touches RenderingServer, PhysicsServer, Node, or SceneTree.
 bool emit_scene_rsrc_bytes(const SceneSpec &p_spec, std::vector<uint8_t> &r_out, String &r_error);
 bool emit_scene_rsrc_bytes(const SceneSpec &p_spec, PackedByteArray &r_out, String &r_error);
+
+bool emit_material_resources(const SceneSpec &p_spec, RsrcDocument &r_doc, EmitIndexMap &r_map, String &r_error);
 
 Array execute_mesh_scenes_batch(const Array &p_specs, const Ref<GpakWriter> &p_writer);
 

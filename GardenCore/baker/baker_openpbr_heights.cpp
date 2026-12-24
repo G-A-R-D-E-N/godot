@@ -249,19 +249,26 @@ bool decode_dds_normal_bytes(const uint8_t *p_bytes, size_t p_size, HeightBatchI
 			skip++;
 		}
 	}
-	const int w = std::max(1, hdr.orig_width >> skip);
-	const int h = std::max(1, hdr.orig_height >> skip);
+	int w = std::max(1, hdr.orig_width >> skip);
+	int h = std::max(1, hdr.orig_height >> skip);
+	const bool shrink_uncompressed = r_item.dds_max_dim > 0 && hdr.block_bytes <= 4 && std::max(w, h) > r_item.dds_max_dim;
+	if (shrink_uncompressed && !decode_dds_capped_rgba8(p_bytes, p_size, r_item.dds_max_dim, w, h, r_rgba)) {
+		return fail_item(r_item, HEIGHT_UNUSABLE, "failed to decode DDS normal map");
+	}
 	r_item.width = w;
 	r_item.height = h;
 	if (!is_pow2_pos(w) || !is_pow2_pos(h) || std::min(w, h) < r_item.min_dim) {
 		return fail_item(r_item, HEIGHT_UNUSABLE, "normal map dimensions are not power-of-two or below min_dim");
+	}
+	if (shrink_uncompressed) {
+		return true;
 	}
 	const uint64_t off = static_cast<uint64_t>(hdr.data_offset) + dds_block_chain_bytes(hdr.orig_width, hdr.orig_height, 0, skip, hdr.block_bytes);
 	const uint64_t lvl_bytes = dds_block_level_bytes(w, h, hdr.block_bytes);
 	if (off + lvl_bytes > static_cast<uint64_t>(p_size)) {
 		return fail_item(r_item, HEIGHT_UNUSABLE, "DDS normal mip payload truncated");
 	}
-	const BcDecodeRequest dec_req{ hdr.godot_format, p_bytes + off, static_cast<size_t>(lvl_bytes), w, h, hdr.signed_rgtc };
+	const BcDecodeRequest dec_req{ hdr.godot_format, p_bytes + off, static_cast<size_t>(lvl_bytes), w, h, hdr.signed_rgtc, hdr.swap_rb, hdr.grey };
 	if (!decode_bc_level_to_rgba8(dec_req, r_rgba)) {
 		return fail_item(r_item, HEIGHT_UNUSABLE, "failed to decode DDS normal map");
 	}

@@ -357,7 +357,7 @@ void record_bc_encode_pass(const DispatchContext &p_ctx) {
 			if (format_to_bc_shader(job.format) != groups[g].shader) {
 				continue;
 			}
-			for (int k = 0; k < job.mip_count; k++) {
+			for (int k = job.skip_top_level_encode ? 1 : 0; k < job.mip_count; k++) {
 				const BcEncodePushConstants pc = make_bc_push_constants(job, lay.mips[k]);
 				p_ctx.rd->compute_list_set_push_constant(p_ctx.cl, &pc, sizeof(pc));
 				p_ctx.rd->compute_list_dispatch(p_ctx.cl, (pc.blocks_x + 7u) / 8u, (pc.blocks_y + 7u) / 8u, 1u);
@@ -415,6 +415,10 @@ bool readback_and_slice_wave(
 		}
 		if (job.total_bc_bytes > 0) {
 			std::memcpy(res.data.ptrw(), packed_ptr + lay.bc_byte_base, static_cast<size_t>(job.total_bc_bytes));
+		}
+		if (job.skip_top_level_encode) {
+			const uint32_t top_bytes = std::min(format_mip_byte_size(job.width, job.height, job.format), job.total_bc_bytes);
+			std::memset(res.data.ptrw(), 0, static_cast<size_t>(top_bytes));
 		}
 	}
 	return true;

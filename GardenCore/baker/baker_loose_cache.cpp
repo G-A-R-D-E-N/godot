@@ -37,20 +37,32 @@
 #include "core/templates/hash_map.h"
 
 #include <memory>
+#include <utility>
 
 namespace GardenBaker {
 namespace {
 
 // Radicle assets handle over loose roots only (no archives). A session is not shared across threads.
+// abi_owner MUST stay declared before assets so assets.reset() runs before the shared ABI/DLL ref drops.
 struct LooseCacheSession {
 	Mutex mutex;
+	std::shared_ptr<const RadicleAbi> abi_owner;
 	RadicleAssetsGuard assets;
 	HashMap<String, String> path_cache;
 };
 
-Mutex g_sessions_mutex;
-int64_t g_next_session_id = 1;
-HashMap<int64_t, std::shared_ptr<LooseCacheSession>> g_sessions;
+using SessionMap = HashMap<int64_t, std::shared_ptr<LooseCacheSession>>;
+
+struct SessionRegistry {
+	Mutex mutex;
+	int64_t next_session_id = 1;
+	SessionMap sessions;
+};
+
+SessionRegistry &get_session_registry() {
+	static SessionRegistry registry;
+	return registry;
+}
 
 } // namespace
 
@@ -108,7 +120,7 @@ String locate_single_key(LooseCacheSession &r_session, const String &p_raw) {
 } // namespace
 
 int64_t open_loose_cache_session(const String &p_radicle_lib_path, const PackedStringArray &p_roots) {
-	const RadicleAbi *abi = nullptr;
+	std::shared_ptr<const RadicleAbi> abi;
 	String error;
 	if (!acquire_radicle_abi(p_radicle_lib_path, abi, error)) {
 		ERR_PRINT(vformat("loose cache: %s", error));
@@ -131,20 +143,23 @@ int64_t open_loose_cache_session(const String &p_radicle_lib_path, const PackedS
 	}
 
 	auto session = std::make_shared<LooseCacheSession>();
-	session->assets.abi = abi;
+	session->assets.abi = abi.get();
+	session->abi_owner = std::move(abi);
 	session->assets.reset(assets);
 
-	MutexLock lock(g_sessions_mutex);
-	const int64_t id = g_next_session_id++;
-	g_sessions.insert(id, session);
+	SessionRegistry &registry = get_session_registry();
+	MutexLock lock(registry.mutex);
+	const int64_t id = registry.next_session_id++;
+	registry.sessions.insert(id, session);
 	return id;
 }
 
 String locate_loose_cached(int64_t p_session_id, const PackedStringArray &p_rel_paths) {
 	std::shared_ptr<LooseCacheSession> session;
 	{
-		MutexLock lock(g_sessions_mutex);
-		auto *found = g_sessions.getptr(p_session_id);
+		SessionRegistry &registry = get_session_registry();
+		MutexLock lock(registry.mutex);
+		auto *found = registry.sessions.getptr(p_session_id);
 		if (!found) {
 			return String();
 		}
@@ -161,16 +176,30 @@ String locate_loose_cached(int64_t p_session_id, const PackedStringArray &p_rel_
 }
 
 void close_loose_cache_session(int64_t p_session_id) {
-	MutexLock lock(g_sessions_mutex);
-	g_sessions.erase(p_session_id);
+	std::shared_ptr<LooseCacheSession> to_destroy;
+	{
+		SessionRegistry &registry = get_session_registry();
+		MutexLock lock(registry.mutex);
+		auto *found = registry.sessions.getptr(p_session_id);
+		if (!found) {
+			return;
+		}
+		to_destroy = std::move(*found);
+		registry.sessions.erase(p_session_id);
+	}
 }
 
-void close_all_loose_cache_sessions() {
-	MutexLock lock(g_sessions_mutex);
-	if (!g_sessions.is_empty()) {
-		print_verbose(vformat("loose cache: closing %d sessions left open at quit", (int64_t)g_sessions.size()));
-		g_sessions.clear();
+void clear_loose_cache_sessions() {
+	SessionMap to_destroy;
+	{
+		SessionRegistry &registry = get_session_registry();
+		MutexLock lock(registry.mutex);
+		if (registry.sessions.is_empty()) {
+			return;
+		}
+		to_destroy = std::move(registry.sessions);
 	}
+	// Destroy sessions and free the backing table outside the mutex.
 }
 
 } // namespace GardenBaker

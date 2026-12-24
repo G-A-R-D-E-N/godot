@@ -201,6 +201,153 @@ TEST_CASE("[GardenTextureBaker] bake_dds_batch_to_gpak handles sRGB linear mips,
 	CHECK(std::memcmp(stex.ptr(), "GSTF", 4) == 0);
 }
 
+static PackedByteArray build_bitmask_dds(int p_w, int p_h, int p_mips, uint32_t p_flags, uint32_t p_bits, const uint32_t p_masks[4], const std::vector<uint8_t> &p_payload) {
+	PackedByteArray out = build_legacy_dds(p_w, p_h, p_mips, "\0\0\0\0", p_payload);
+	uint8_t *b = out.ptrw();
+	encode_uint32(p_flags, b + 80);
+	encode_uint32(p_bits, b + 88);
+	for (int i = 0; i < 4; i++) {
+		encode_uint32(p_masks[i], b + 92 + i * 4);
+	}
+	return out;
+}
+
+static PackedByteArray make_bgra8_dds(int p_w, int p_h, int p_mips) {
+	std::vector<uint8_t> payload;
+	for (int k = 0; k < p_mips; k++) {
+		const int texels = std::max(1, p_w >> k) * std::max(1, p_h >> k);
+		for (int i = 0; i < texels; i++) {
+			payload.insert(payload.end(), { 10, 20, 30, static_cast<uint8_t>(40 + k) });
+		}
+	}
+	const uint32_t masks[4] = { 0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0xFF000000u };
+	return build_bitmask_dds(p_w, p_h, p_mips, 0x41u, 32u, masks, payload);
+}
+
+static PackedByteArray make_r8_dds(int p_size, int p_mips) {
+	std::vector<uint8_t> payload;
+	for (int k = 0; k < p_mips; k++) {
+		const int side = std::max(1, p_size >> k);
+		payload.insert(payload.end(), static_cast<size_t>(side * side), static_cast<uint8_t>(200 + k));
+	}
+	const uint32_t masks[4] = { 0xFFu, 0u, 0u, 0u };
+	return build_bitmask_dds(p_size, p_size, p_mips, 0x20000u, 8u, masks, payload);
+}
+
+TEST_CASE("[GardenTextureBaker] parse_dds_header accepts uncompressed BGRA8, RGBA8 and R8") {
+	const PackedByteArray bgra = make_bgra8_dds(32, 32, 6);
+	GardenBaker::ParsedDdsHeader hdr;
+	REQUIRE(GardenBaker::parse_dds_header(bgra.ptr(), bgra.size(), hdr));
+	CHECK(hdr.godot_format == Image::FORMAT_RGBA8);
+	CHECK(hdr.swap_rb);
+	CHECK(hdr.full_chain);
+	CHECK(GardenBaker::dds_block_chain_bytes(32, 32, 0, 6, hdr.block_bytes) == 5460u);
+	CHECK(GardenBaker::dds_block_chain_bytes(4, 32, 0, 6, hdr.block_bytes) == 700u);
+
+	int w = 0;
+	int h = 0;
+	std::vector<uint8_t> px;
+	REQUIRE(GardenBaker::load_dds_mip_rgba8_from_bytes(bgra.ptr(), bgra.size(), 16, w, h, px));
+	CHECK(w == 16);
+	CHECK(h == 16);
+	REQUIRE(px.size() == 1024u);
+	CHECK(px[0] == 30);
+	CHECK(px[1] == 20);
+	CHECK(px[2] == 10);
+	CHECK(px[3] == 41);
+
+	const PackedByteArray r8 = make_r8_dds(32, 1);
+	REQUIRE(GardenBaker::parse_dds_header(r8.ptr(), r8.size(), hdr));
+	CHECK(hdr.godot_format == Image::FORMAT_R8);
+	CHECK(hdr.block_bytes == 1);
+	CHECK_FALSE(hdr.swap_rb);
+	CHECK(hdr.grey);
+	REQUIRE(GardenBaker::load_dds_mip_rgba8_from_bytes(r8.ptr(), r8.size(), 32, w, h, px));
+	CHECK(px[1] == 200);
+
+	const uint32_t dxgi_cases[5][3] = {
+		{ 28u, Image::FORMAT_RGBA8, 0u },
+		{ 29u, Image::FORMAT_RGBA8, 0u },
+		{ 61u, Image::FORMAT_R8, 0u },
+		{ 87u, Image::FORMAT_RGBA8, 1u },
+		{ 91u, Image::FORMAT_RGBA8, 1u },
+	};
+	for (const uint32_t *c : dxgi_cases) {
+		PackedByteArray dx10 = build_legacy_dds(4, 4, 1, "DX10", std::vector<uint8_t>(20 + 64, 0));
+		uint8_t *b = dx10.ptrw();
+		encode_uint32(c[0], b + 128);
+		encode_uint32(3u, b + 132);
+		encode_uint32(1u, b + 140);
+		REQUIRE(GardenBaker::parse_dds_header(dx10.ptr(), dx10.size(), hdr));
+		CHECK(hdr.godot_format == static_cast<int>(c[1]));
+		CHECK(hdr.swap_rb == (c[2] != 0u));
+		CHECK(hdr.data_offset == 148);
+		CHECK_FALSE(hdr.grey);
+	}
+
+	const uint32_t no_alpha_masks[4] = { 0x00FF0000u, 0x0000FF00u, 0x000000FFu, 0u };
+	const PackedByteArray bgrx = build_bitmask_dds(4, 4, 1, 0x40u, 32u, no_alpha_masks, std::vector<uint8_t>(64, 0));
+	CHECK_FALSE(GardenBaker::parse_dds_header(bgrx.ptr(), bgrx.size(), hdr));
+}
+
+TEST_CASE("[GardenTextureBaker] bake_dds_batch_to_gpak bakes uncompressed BGRA8 and R8") {
+	GardenTextureBaker baker;
+
+	const PackedByteArray inputs[5] = {
+		make_bgra8_dds(32, 32, 6),
+		make_bgra8_dds(32, 32, 6),
+		make_bgra8_dds(32, 32, 1),
+		make_r8_dds(32, 1),
+		make_r8_dds(32, 6),
+	};
+	const bool srgb[5] = { false, true, true, false, true };
+	Array specs;
+	for (int i = 0; i < 5; i++) {
+		Dictionary s;
+		s["dds_bytes"] = inputs[i];
+		s["srgb"] = srgb[i];
+		specs.push_back(s);
+	}
+
+	const Array res = baker.bake_dds_batch_to_gpak(specs, Ref<GpakWriter>());
+	REQUIRE(res.size() == 5);
+	for (int i = 0; i < 5; i++) {
+		const Dictionary r = res[i];
+		REQUIRE(bool(r["ok"]) == true);
+		const PackedByteArray stex = r["stex_bytes"];
+		REQUIRE(stex.size() > 36);
+		CHECK(std::memcmp(stex.ptr(), "GSTF", 4) == 0);
+	}
+
+	for (int i = 0; i < 3; i++) {
+		const Dictionary r = res[i];
+		CHECK(int(r["godot_format"]) == Image::FORMAT_RGBA8);
+		CHECK(bool(r["rebuilt_linear_mips"]) == (i > 0));
+		const PackedByteArray thumb = r["thumb_rgba8"];
+		REQUIRE(thumb.size() == 16 * 16 * 4);
+		CHECK(Math::abs(int(thumb[0]) - 30) <= 1);
+		CHECK(Math::abs(int(thumb[1]) - 20) <= 1);
+		CHECK(Math::abs(int(thumb[2]) - 10) <= 1);
+	}
+	CHECK(int(PackedByteArray(Dictionary(res[0])["thumb_rgba8"])[3]) == 41);
+
+	const Dictionary r8_partial = res[3];
+	CHECK(int(r8_partial["godot_format"]) == Image::FORMAT_RGBA8);
+	const PackedByteArray partial_thumb = r8_partial["thumb_rgba8"];
+	REQUIRE(partial_thumb.size() == 16 * 16 * 4);
+	CHECK(int(partial_thumb[0]) == 200);
+	CHECK(int(partial_thumb[1]) == 200);
+	CHECK(int(partial_thumb[2]) == 200);
+
+	const Dictionary r8_full = res[4];
+	CHECK(int(r8_full["godot_format"]) == Image::FORMAT_RGBA8);
+	CHECK(bool(r8_full["rebuilt_linear_mips"]) == true);
+	const PackedByteArray full_thumb = r8_full["thumb_rgba8"];
+	REQUIRE(full_thumb.size() == 16 * 16 * 4);
+	CHECK(Math::abs(int(full_thumb[0]) - 200) <= 1);
+	CHECK(full_thumb[1] == full_thumb[0]);
+}
+
 TEST_CASE("[GardenTextureBaker] detect_hex_lattice_batch classifies flat, periodic, stochastic, and slab-joint normals") {
 	GardenTextureBaker baker;
 

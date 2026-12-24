@@ -58,7 +58,7 @@ void UniformSetCacheRD::_invalidate(Cache *p_cache) {
 		p_cache->prev->next = p_cache->next;
 	} else {
 		// At beginning of table
-		uint32_t table_idx = p_cache->hash % HASH_TABLE_SIZE;
+		uint32_t table_idx = p_cache->hash & HASH_TABLE_MASK;
 		hash_table[table_idx] = p_cache->next;
 	}
 
@@ -85,7 +85,7 @@ void UniformSetCacheRD::texture_replaced_in_uniform_set(void *p_cache_userdata, 
 	if (found->prev) {
 		found->prev->next = found->next;
 	} else {
-		uint32_t old_table_idx = found->hash % HASH_TABLE_SIZE;
+		uint32_t old_table_idx = found->hash & HASH_TABLE_MASK;
 		hash_table[old_table_idx] = found->next;
 	}
 	if (found->next) {
@@ -113,7 +113,7 @@ void UniformSetCacheRD::texture_replaced_in_uniform_set(void *p_cache_userdata, 
 	found->hash = h;
 
 	// Insert into new hash bucket.
-	uint32_t new_table_idx = h % HASH_TABLE_SIZE;
+	uint32_t new_table_idx = h & HASH_TABLE_MASK;
 	found->prev = nullptr;
 	found->next = hash_table[new_table_idx];
 	if (hash_table[new_table_idx]) {

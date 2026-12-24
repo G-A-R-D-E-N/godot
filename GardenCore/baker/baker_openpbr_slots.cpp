@@ -170,12 +170,19 @@ bool decode_dds_top_rgba8(const CommonSpec &p_spec, DdsTopResult &r_out) {
 		r_out.error = "DDS payload truncated";
 		return false;
 	}
-	if (!decode_bc_level_to_rgba8({ hdr.godot_format, raw + off, static_cast<size_t>(lvl), top_w, top_h, hdr.signed_rgtc }, r_out.rgba8)) {
+	if (!decode_bc_level_to_rgba8({ hdr.godot_format, raw + off, static_cast<size_t>(lvl), top_w, top_h, hdr.signed_rgtc, hdr.swap_rb, hdr.grey }, r_out.rgba8)) {
 		r_out.error = "failed to decode DDS top mip";
 		return false;
 	}
 	r_out.width = top_w;
 	r_out.height = top_h;
+	if (hdr.godot_format == static_cast<int>(Image::FORMAT_RGTC_RG) && !hdr.signed_rgtc && hdr.full_chain && top_w % 4 == 0 && top_h % 4 == 0) {
+		const uint64_t chain = dds_block_chain_bytes(top_w, top_h, 0, compute_mip_count(top_w, top_h), hdr.block_bytes);
+		if (chain <= raw_len - off) {
+			r_out.bc5_offset = static_cast<size_t>(off);
+			r_out.bc5_bytes = static_cast<size_t>(chain);
+		}
+	}
 	return true;
 }
 
@@ -195,24 +202,28 @@ void run_group_or_serial(void (*p_cb)(void *, uint32_t), void *p_ctx, int p_coun
 }
 
 bool pack_output_stex(TextureOutput &r_out, const CommonSpec &p_c, const Vector<BakeJobResult> &p_res) {
-	if (r_out.job_idx < 0) {
+	const bool direct = !r_out.direct_data.is_empty();
+	if (!direct && r_out.job_idx < 0) {
 		return true;
 	}
-	if (r_out.job_idx >= p_res.size() || p_res[r_out.job_idx].status != OK || p_res[r_out.job_idx].data.is_empty()) {
+	if (!direct && (r_out.job_idx >= p_res.size() || p_res[r_out.job_idx].status != OK || p_res[r_out.job_idx].data.is_empty())) {
 		r_out.error = "texture bake job failed";
 		return false;
 	}
-	const BakeJobResult &res = p_res[r_out.job_idx];
+	const Vector<uint8_t> &data = direct ? r_out.direct_data : p_res[r_out.job_idx].data;
+	const int width = direct ? r_out.width : p_res[r_out.job_idx].width;
+	const int height = direct ? r_out.height : p_res[r_out.job_idx].height;
 	std::vector<uint8_t> buf;
-	const GpakStexPackRequest req{ r_out.godot_format, res.width, res.height, res.data.ptr(),
-		static_cast<uint64_t>(res.data.size()), p_c.streaming_min, p_c.streaming_max, p_c.zstd_level };
+	const GpakStexPackRequest req{ r_out.godot_format, width, height, data.ptr(),
+		static_cast<uint64_t>(data.size()), p_c.streaming_min, p_c.streaming_max, p_c.zstd_level };
 	if (gpak_pack_stex_v2(req, buf) != OK || r_out.stex_bytes.resize(static_cast<int64_t>(buf.size())) != OK) {
 		r_out.error = "GSTF v2 packing failed";
 		return false;
 	}
 	std::memcpy(r_out.stex_bytes.ptrw(), buf.data(), buf.size());
-	r_out.width = res.width;
-	r_out.height = res.height;
+	r_out.width = width;
+	r_out.height = height;
+	r_out.direct_data.clear();
 	r_out.ready = true;
 	return true;
 }
@@ -359,6 +370,19 @@ bool emit_slot_outputs(const String &p_base, const DdsTopResult &p_dec, bool p_g
 	return init_slot_out(s_in, p_bufs.spec, r_it.spec_out, r_it.error);
 }
 
+bool rewrite_bc5_chain(const uint8_t *p_src, size_t p_len, TextureOutput &r_out) {
+	if (r_out.direct_data.resize(static_cast<int64_t>(p_len)) != OK) {
+		return false;
+	}
+	uint8_t *dst = r_out.direct_data.ptrw();
+	for (size_t off = 0; off < p_len; off += 16u) {
+		invert_bc4_block(p_src + off + 8u, dst + off);
+		std::memcpy(dst + off + 8u, p_src + off, 8u);
+	}
+	r_out.job.pack.channel_sources.clear();
+	return true;
+}
+
 void prepare_slot_item(SlotItem &r_it) {
 	const String base = compute_texture_key(r_it.common.smooth_spec_rel_path);
 	DdsTopResult dec;
@@ -381,6 +405,11 @@ void prepare_slot_item(SlotItem &r_it) {
 		return;
 	}
 	r_it.ok = emit_slot_outputs(base, dec, grey, bufs, r_it);
+	const bool rewrite = r_it.ok && dec.bc5_bytes > 0 && tint == nullptr && r_it.smoothness == 1.0f && r_it.common.rdo_lambda <= 0.0f;
+	if (rewrite && !rewrite_bc5_chain(r_it.common.inline_dds.ptr() + dec.bc5_offset, dec.bc5_bytes, r_it.rough_out)) {
+		r_it.ok = false;
+		r_it.error = "out of memory rewriting BC5 slot blocks";
+	}
 }
 
 void slot_pack_cb(void *p_ud, uint32_t p_i) {

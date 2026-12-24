@@ -86,6 +86,17 @@ int compute_size_cap_skip(const ParsedDdsHeader &p_hdr, int p_max_dim) {
 	return skip;
 }
 
+void expand_luminance_to_rgba8(DdsBatchItem &r_item) {
+	std::vector<uint8_t> rgba(r_item.block_chain.size() * 4, 255);
+	for (size_t i = 0; i < r_item.block_chain.size(); i++) {
+		std::memset(rgba.data() + i * 4, r_item.block_chain[i], 3);
+	}
+	r_item.block_chain.swap(rgba);
+	r_item.godot_format = Image::FORMAT_RGBA8;
+	r_item.block_bytes = 4;
+	r_item.mip0_bytes *= 4;
+}
+
 bool load_and_slice_dds_chain(DdsBatchItem &r_item, bool &r_use_mips) {
 	if (r_item.dds_bytes.is_empty()) {
 		r_item.error = "missing dds_bytes";
@@ -134,6 +145,12 @@ bool load_and_slice_dds_chain(DdsBatchItem &r_item, bool &r_use_mips) {
 	if (hdr.signed_rgtc) {
 		fix_signed_rgtc_inplace(r_item.block_chain.data(), r_item.block_chain.size(), hdr.godot_format);
 	}
+	if (hdr.swap_rb) {
+		swap_rb_inplace(r_item.block_chain.data(), r_item.block_chain.size());
+	}
+	if (hdr.grey) {
+		expand_luminance_to_rgba8(r_item);
+	}
 	return true;
 }
 
@@ -174,6 +191,7 @@ void prepare_srgb_linear_mip_job(DdsBatchItem &r_item, BakeFormat p_bake_fmt) {
 	r_item.baker_job.linear_mips.height = r_item.height;
 	r_item.baker_job.linear_mips.mip_count = r_item.mip_count;
 	r_item.baker_job.linear_mips.format = p_bake_fmt;
+	r_item.baker_job.linear_mips.skip_top_level_encode = true;
 }
 
 bool setup_partial_mip_rebuild(DdsBatchItem &r_item, BakeFormat p_bake_fmt) {
@@ -188,6 +206,10 @@ bool setup_partial_mip_rebuild(DdsBatchItem &r_item, BakeFormat p_bake_fmt) {
 		r_item.godot_format = Image::FORMAT_DXT5;
 		r_item.block_bytes = 16;
 		p_bake_fmt = FORMAT_BC3;
+	}
+	if (r_item.godot_format == Image::FORMAT_R8) {
+		r_item.godot_format = Image::FORMAT_RGTC_R;
+		r_item.block_bytes = 8;
 	}
 	Vector<uint8_t> src_buf;
 	if (src_buf.resize(static_cast<int64_t>(mip0_rgba.size())) != OK) {
@@ -223,7 +245,7 @@ void prepare_single_dds_item(DdsBatchItem &r_item) {
 		r_item.ok = setup_partial_mip_rebuild(r_item, bake_fmt);
 		return;
 	}
-	if (r_item.srgb && can_bake && (r_item.width >= 2 || r_item.height >= 2)) {
+	if (r_item.srgb && can_bake && r_item.godot_format != Image::FORMAT_R8 && (r_item.width >= 2 || r_item.height >= 2)) {
 		prepare_srgb_linear_mip_job(r_item, bake_fmt);
 	}
 	r_item.ok = true;

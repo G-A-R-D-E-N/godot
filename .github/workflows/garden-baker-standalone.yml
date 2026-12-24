@@ -1,0 +1,180 @@
+name: Standalone garden_baker (CMake)
+
+on:
+  pull_request:
+    paths:
+      - "GardenCore/baker/**"
+      - "GardenCore/baker_standalone/**"
+      - "GardenCore/gpak/gpak_format.h"
+      - "GardenCore/gpak/gpak_writer_core.*"
+      - ".github/workflows/garden-baker-standalone.yml"
+  push:
+    branches: [main]
+    paths:
+      - "GardenCore/baker/**"
+      - "GardenCore/baker_standalone/**"
+      - "GardenCore/gpak/gpak_format.h"
+      - "GardenCore/gpak/gpak_writer_core.*"
+      - ".github/workflows/garden-baker-standalone.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    name: Build & smoke-test libgarden_baker.so (ubuntu-latest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure
+        run: |
+          cmake -S GardenCore/baker_standalone -B build-baker \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGARDEN_BAKER_BUILD_SMOKE=ON \
+            -DGARDEN_BAKER_DOUBLE_PRECISION=ON
+
+      - name: Build
+        run: cmake --build build-baker --parallel
+
+      - name: Verify exported C API symbols
+        run: |
+          nm -D --defined-only build-baker/libgarden_baker.so | tee build-baker/symbols.txt
+          for sym in \
+            garden_baker_abi_version \
+            garden_baker_free_string \
+            garden_baker_free_bytes \
+            garden_baker_pack_audio_batch \
+            garden_baker_pack_resources_batch \
+            garden_baker_pack_animations_v1 \
+            garden_baker_compile_animations_v1 \
+            garden_baker_dds_bake_batch_v1 \
+            garden_baker_nif_convert_batch_v1 \
+            garden_baker_openpbr_pack_v1 \
+            garden_baker_detect_hex_lattice_batch_v1 \
+            garden_baker_bake_mesh_scenes_batch_v1 \
+            garden_baker_bake_vertex_occlusion_batch_v1 \
+            garden_baker_nif_batch_capabilities_v1 \
+            garden_baker_terrain_lod_bake_v1 \
+            garden_baker_cell_compile_batch_v1 \
+            garden_baker_worldspace_bake_v1 \
+            garden_baker_hlod_bake_v1 \
+            garden_baker_hair_bake_v1 \
+            garden_baker_skin_tint_batch_v1 \
+            garden_baker_npc_rig_batch_v1 \
+            garden_baker_hair_scalp_cap_v1 \
+            garden_baker_hair_skin_project_v1 \
+            garden_baker_skin_scatter_v1 \
+            garden_baker_skin_weld_v1 \
+            garden_baker_cloth_bake_v1 \
+            garden_baker_inject_rig_tints_tscn_v1 \
+            garden_baker_pack_rig_gpak_v1 \
+            garden_baker_far_shadow_raster_v1 \
+            garden_baker_impostor_bake_v1 \
+            garden_baker_proxy_bake_v1 \
+            garden_baker_ambient_occlusion_v1 \
+            garden_baker_water_fft_cpu_v1 \
+            garden_baker_detail_mask_bake_v1 \
+            garden_baker_cubemap_sun_bake_v1 \
+            garden_baker_exterior_cell_refs_v1 \
+            garden_baker_worldspace_batch_v1 \
+            garden_baker_scenery_geometry_v1 \
+            garden_baker_navmesh_tscn_v1 \
+            garden_baker_exterior_static_tscn_v1; do
+            grep -q " T ${sym}$" build-baker/symbols.txt
+          done
+
+      - name: Run smoke test
+        run: |
+          ./build-baker/garden_baker_smoke
+          ./build-baker/garden_baker_smoke_meshes
+          ./build-baker/garden_baker_smoke_meshes_gaps
+          ./build-baker/garden_baker_smoke_world
+          ./build-baker/garden_baker_smoke_rigs_hair
+          ./build-baker/garden_baker_smoke_rigs_hair_gaps
+          ./build-baker/garden_baker_smoke_world_gaps
+
+  build-windows-mingw:
+    name: Build & verify garden_baker.dll (MinGW-w64 x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install MinGW-w64 toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 mingw-w64-tools
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix
+          x86_64-w64-mingw32-gcc -v 2>&1 | grep '^Thread model:' | grep -q posix
+          x86_64-w64-mingw32-g++ -v 2>&1 | grep '^Thread model:' | grep -q posix
+
+      - name: Configure
+        run: |
+          cmake -S GardenCore/baker_standalone -B build-baker-win \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/GardenCore/baker_standalone/cmake/mingw-w64-x86_64.cmake" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGARDEN_BAKER_BUILD_SMOKE=OFF \
+            -DGARDEN_BAKER_DOUBLE_PRECISION=ON
+
+      - name: Build
+        run: cmake --build build-baker-win --parallel
+
+      - name: Verify exported C API symbols and runtime DLL imports
+        run: |
+          set -euo pipefail
+          test -f build-baker-win/garden_baker.dll
+          x86_64-w64-mingw32-objdump -p build-baker-win/garden_baker.dll > build-baker-win/objdump.txt
+          grep -E 'DLL Name:' build-baker-win/objdump.txt | tee build-baker-win/dll_deps.txt
+          if grep -iE 'libgcc|libstdc\+\+|libwinpthread|libzstd' build-baker-win/dll_deps.txt; then
+            echo "::error::Unexpected MinGW/runtime DLL dependency in garden_baker.dll"
+            exit 1
+          fi
+          for sym in \
+            garden_baker_abi_version \
+            garden_baker_free_string \
+            garden_baker_free_bytes \
+            garden_baker_pack_audio_batch \
+            garden_baker_pack_resources_batch \
+            garden_baker_pack_animations_v1 \
+            garden_baker_compile_animations_v1 \
+            garden_baker_dds_bake_batch_v1 \
+            garden_baker_nif_convert_batch_v1 \
+            garden_baker_openpbr_pack_v1 \
+            garden_baker_detect_hex_lattice_batch_v1 \
+            garden_baker_bake_mesh_scenes_batch_v1 \
+            garden_baker_bake_vertex_occlusion_batch_v1 \
+            garden_baker_nif_batch_capabilities_v1 \
+            garden_baker_terrain_lod_bake_v1 \
+            garden_baker_cell_compile_batch_v1 \
+            garden_baker_worldspace_bake_v1 \
+            garden_baker_hlod_bake_v1 \
+            garden_baker_hair_bake_v1 \
+            garden_baker_skin_tint_batch_v1 \
+            garden_baker_npc_rig_batch_v1 \
+            garden_baker_hair_scalp_cap_v1 \
+            garden_baker_hair_skin_project_v1 \
+            garden_baker_skin_scatter_v1 \
+            garden_baker_skin_weld_v1 \
+            garden_baker_cloth_bake_v1 \
+            garden_baker_inject_rig_tints_tscn_v1 \
+            garden_baker_pack_rig_gpak_v1 \
+            garden_baker_far_shadow_raster_v1 \
+            garden_baker_impostor_bake_v1 \
+            garden_baker_proxy_bake_v1 \
+            garden_baker_ambient_occlusion_v1 \
+            garden_baker_water_fft_cpu_v1 \
+            garden_baker_detail_mask_bake_v1 \
+            garden_baker_cubemap_sun_bake_v1 \
+            garden_baker_exterior_cell_refs_v1 \
+            garden_baker_worldspace_batch_v1 \
+            garden_baker_scenery_geometry_v1 \
+            garden_baker_navmesh_tscn_v1 \
+            garden_baker_exterior_static_tscn_v1; do
+            grep -qE "^[[:space:]]+\[[[:space:]]*[0-9]+\][[:space:]]+(\+base\[[[:space:]]*[0-9]+\][[:space:]]+[0-9a-fA-F]+[[:space:]]+)?${sym}[[:space:]]*$" build-baker-win/objdump.txt || {
+              echo "::error::Missing exported symbol: ${sym}"
+              exit 1
+            }
+          done

@@ -76,9 +76,6 @@ public:
 			closest_point = closest_point - p_cam_position;
 			float min_depth = Math::sqrt((double)closest_point.x * (double)closest_point.x + (double)closest_point.y * (double)closest_point.y + (double)closest_point.z * (double)closest_point.z);
 
-			Vector2 rect_min = Vector2(FLT_MAX, FLT_MAX);
-			Vector2 rect_max = Vector2(FLT_MIN, FLT_MIN);
-
 			const Vector3 base_view = p_cam_inv_transform.xform(Vector3(p_bounds[0], p_bounds[1], p_bounds[2]));
 			const Vector3 dx = p_cam_inv_transform.basis.get_column(0) * (p_bounds[3] - p_bounds[0]);
 			const Vector3 dy = p_cam_inv_transform.basis.get_column(1) * (p_bounds[4] - p_bounds[1]);
@@ -94,25 +91,37 @@ public:
 				base_view + dx + dy + dz,
 			};
 
+			Vector2 ndc_min = Vector2(FLT_MAX, FLT_MAX);
+			Vector2 ndc_max = Vector2(-1.0f, -1.0f);
+			bool clipped = false;
+			const Vector4 *cols = p_cam_projection.columns;
 			for (int j = 0; j < 8; j++) {
 				const Vector3 &view = corners_view[j];
 				if (p_is_orthogonal) {
 					min_depth = MIN(min_depth, -view.z);
 				}
 				if (-view.z < 0.0) {
-					rect_min = Vector2(0.0f, 0.0f);
-					rect_max = Vector2(1.0f, 1.0f);
+					clipped = true;
 					break;
 				}
 
-				Vector3 projected = p_cam_projection.xform(view);
-				Vector2 normalized = Vector2(projected.x * 0.5f + 0.5f, projected.y * 0.5f + 0.5f);
-				rect_min = rect_min.min(normalized);
-				rect_max = rect_max.max(normalized);
+				const real_t inv_w = real_t(1.0) / (cols[0][3] * view.x + cols[1][3] * view.y + cols[2][3] * view.z + cols[3][3]);
+				const Vector2 ndc(
+						(cols[0][0] * view.x + cols[1][0] * view.y + cols[2][0] * view.z + cols[3][0]) * inv_w,
+						(cols[0][1] * view.x + cols[1][1] * view.y + cols[2][1] * view.z + cols[3][1]) * inv_w);
+				ndc_min = ndc_min.min(ndc);
+				ndc_max = ndc_max.max(ndc);
 			}
 
-			rect_max = rect_max.minf(1);
-			rect_min = rect_min.maxf(0);
+			Vector2 rect_min;
+			Vector2 rect_max;
+			if (clipped) {
+				rect_min = Vector2(0.0f, 0.0f);
+				rect_max = Vector2(1.0f, 1.0f);
+			} else {
+				rect_min = (ndc_min * 0.5f + Vector2(0.5f, 0.5f)).maxf(0);
+				rect_max = (ndc_max * 0.5f + Vector2(0.5f, 0.5f)).minf(1);
+			}
 
 			int mip_count = mips.size();
 
@@ -142,10 +151,11 @@ public:
 				}
 
 				visible = false;
+				const float *mip = mips[lod];
 				for (int y = miny; y <= maxy; y++) {
+					const float *row = mip + y * w;
 					for (int x = minx; x <= maxx; x++) {
-						float depth = mips[lod][y * w + x];
-						if (depth > min_depth) {
+						if (row[x] > min_depth) {
 							visible = true;
 							break;
 						}

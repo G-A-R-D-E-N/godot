@@ -616,15 +616,16 @@ layout(set = 1, binding = 43, std430) buffer restrict readonly SkySHBuffer {
 sky_sh;
 
 vec3 sky_sh_ambient(vec3 n) {
-	n /= max(length(n), 1e-6);
+	float n_len2 = dot(n, n);
+	n *= n_len2 > 1e-12 ? inversesqrt(n_len2) : 1e6;
 	vec3 band0 = sky_sh.coefficients[0].rgb * 0.282095;
-	vec3 band1 = (sky_sh.coefficients[1].rgb * n.y + sky_sh.coefficients[2].rgb * n.z + sky_sh.coefficients[3].rgb * n.x) * 0.488603;
-	vec3 band2 = sky_sh.coefficients[4].rgb * (1.092548 * n.x * n.y);
-	band2 += sky_sh.coefficients[5].rgb * (1.092548 * n.y * n.z);
-	band2 += sky_sh.coefficients[6].rgb * (0.315392 * (3.0 * n.z * n.z - 1.0));
-	band2 += sky_sh.coefficients[7].rgb * (1.092548 * n.x * n.z);
-	band2 += sky_sh.coefficients[8].rgb * (0.546274 * (n.x * n.x - n.y * n.y));
-	return max(band0 + band1 * (2.0 / 3.0) + band2 * 0.25, vec3(0.0));
+	vec3 band1 = (sky_sh.coefficients[1].rgb * n.y + sky_sh.coefficients[2].rgb * n.z + sky_sh.coefficients[3].rgb * n.x) * (0.488603 * (2.0 / 3.0));
+	vec3 band2 = sky_sh.coefficients[4].rgb * ((1.092548 * 0.25) * n.x * n.y);
+	band2 += sky_sh.coefficients[5].rgb * ((1.092548 * 0.25) * n.y * n.z);
+	band2 += sky_sh.coefficients[6].rgb * ((0.315392 * 0.25) * (3.0 * n.z * n.z - 1.0));
+	band2 += sky_sh.coefficients[7].rgb * ((1.092548 * 0.25) * n.x * n.z);
+	band2 += sky_sh.coefficients[8].rgb * ((0.546274 * 0.25) * (n.x * n.x - n.y * n.y));
+	return max(band0 + band1 + band2, vec3(0.0));
 }
 
 #ifdef USE_MULTIVIEW
@@ -648,11 +649,7 @@ float display_exposure_value() {
 }
 
 vec4 normal_roughness_compatibility(vec4 p_normal_roughness) {
-	float roughness = p_normal_roughness.w;
-	if (roughness > 0.5) {
-		roughness = 1.0 - roughness;
-	}
-	roughness /= (127.0 / 255.0);
+	float roughness = min(p_normal_roughness.w, 1.0 - p_normal_roughness.w) * (255.0 / 127.0);
 	return vec4(normalize(p_normal_roughness.xyz * 2.0 - 1.0) * 0.5 + 0.5, roughness);
 }
 
