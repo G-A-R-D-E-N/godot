@@ -4112,6 +4112,10 @@
 			If [code]true[/code], only the last part of a frame, the copy of the finished picture into the window, waits until the window has a free image. The rest of the frame starts at once. If [code]false[/code], all color passes of the frame wait for that image, so the GPU can stand idle at the start of a frame. The picture is the same in both cases.
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver.
 		</member>
+		<member name="rendering/rendering_device/vulkan/cluster_rays" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the Vulkan driver asks for [code]VK_NV_cluster_acceleration_structure[/code] and [code]VK_NV_partitioned_acceleration_structure[/code], so that ray tracing structures can be built from small triangle clusters and single instances can be moved without a rebuild of the whole top level. On devices without these extensions nothing changes. The command line argument [code]--cluster-rays[/code] turns this on for one start.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
 		<member name="rendering/rendering_device/vulkan/mappable_memory_reserve_mb" type="int" setter="" getter="" default="-1">
 			Amount of host-visible video memory (in MiB) to allocate at startup for buffers that are created outside the rendering thread on devices with Resizable BAR. Allocating new video memory blocks while rendering can stall the GPU for tens of milliseconds on some platforms; reserved blocks are reused instead. [code]-1[/code] reserves one sixteenth of the video memory heap on GPUs with at least 10 GiB of video memory, and nothing on smaller GPUs. [code]0[/code] disables the reserve. The reserve never exceeds half of the heap.
 			[b]Note:[/b] Changing this property requires a restart to take effect.

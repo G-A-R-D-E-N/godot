@@ -574,6 +574,7 @@ void Main::print_help(const char *p_binary) {
 	print_help_option("--rendering-driver <driver>", "Rendering driver (depends on display driver).\n");
 	print_help_option("--gpu-index <device_index>", "Use a specific GPU (only available on the Forward+/Mobile renderers; run with --verbose to get a list of available devices).\n");
 	print_help_option("--disable-mesh-shaders", "Disable Vulkan hardware mesh shaders (VK_EXT_mesh_shader) and fall back to MDI compute culling.\n");
+	print_help_option("--cluster-rays", "Enable Vulkan cluster and partitioned acceleration structures (VK_NV_cluster_acceleration_structure, VK_NV_partitioned_acceleration_structure) if the GPU supports them.\n");
 	print_help_option("--text-driver <driver>", "Text driver (used for font rendering, bidirectional support and shaping).\n");
 	print_help_option("--tablet-driver <driver>", "Pen tablet input driver.\n");
 	print_help_option("--headless", "Enable headless mode (--display-driver headless --audio-driver Dummy). Useful for servers and with --script.\n");
@@ -1177,7 +1178,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 				forwardable_cli_arguments[CLI_SCOPE_PROJECT].push_back(next_arg);
 			}
 		}
-		if (arg == "--disable-mesh-shaders") {
+		if (arg == "--disable-mesh-shaders" || arg == "--cluster-rays") {
 			forwardable_cli_arguments[CLI_SCOPE_TOOL].push_back(arg);
 			forwardable_cli_arguments[CLI_SCOPE_PROJECT].push_back(arg);
 		}
@@ -1333,6 +1334,8 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			Engine::singleton->use_validation_layers = true;
 		} else if (arg == "--disable-mesh-shaders") {
 			Engine::singleton->disable_mesh_shaders = true;
+		} else if (arg == "--cluster-rays") {
+			Engine::singleton->cluster_rays = true;
 #ifdef DEBUG_ENABLED
 		} else if (arg == "--gpu-abort") {
 			Engine::singleton->abort_on_gpu_errors = true;
