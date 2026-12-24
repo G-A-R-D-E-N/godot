@@ -9,6 +9,7 @@
 #define OWN_LIGHT_BOUNCE_SOURCE (1u << 24)
 #define OWN_LIGHT_MIRROR_SOURCE (1u << 25)
 #define OWN_LIGHT_SKIP_COVERED (1u << 26)
+#define OWN_LIGHT_FULL_HIGHLIGHTS (1u << 27)
 
 #define MAX_VIEWS 2
 #include "../decal_data_inc.glsl"

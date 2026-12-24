@@ -410,7 +410,11 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 		dielectric = vec3(clamp(p.specular_weight * r0 * r0, 0.0, 0.99999));
 	}
 	float specular = clamp(2.5 * sqrt(max(dielectric.r, max(dielectric.g, dielectric.b))), 0.0, 1.0);
-	vec3 f0 = mix(vec3(0.16 * specular * specular), diffuse_albedo, p.metallic);
+	vec3 dielectric_f0 = vec3(0.16 * specular * specular);
+	if ((params.output_flags & OWN_LIGHT_FULL_HIGHLIGHTS) != 0u && !p.engine_sky) {
+		dielectric_f0 = p.compat_f0 ? dielectric : p.specular_color * dielectric;
+	}
+	vec3 f0 = mix(dielectric_f0, diffuse_albedo, p.metallic);
 	bool has_decal = has_switch(OWN_LIGHT_DECALS) && !p.engine_sky && own_decal_coverage > 0.0;
 	vec3 base_albedo = vec3(0.0);
 	vec3 decaled_albedo = vec3(0.0);
@@ -418,7 +422,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 		base_albedo = own_base_albedo * (p.compat_f0 && !p.specular_adds ? vec3(1.0) - dielectric : vec3(1.0));
 		decaled_albedo = p.albedo + (base_albedo - own_base_albedo) * own_base_share;
 		diffuse_albedo = decaled_albedo;
-		f0 = mix(vec3(0.16 * specular * specular), decaled_albedo, p.metallic);
+		f0 = mix(dielectric_f0, decaled_albedo, p.metallic);
 	}
 
 	vec2 dfg_terms = textureLod(sampler2D(dfg, clamp_linear_sampler), vec2(ndv, 1.0 - p.filtered_roughness), 0.0).rg;

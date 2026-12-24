@@ -462,6 +462,9 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 		r_inputs.output_flags |= Pass::OWN_LIGHT_SKIP_COVERED;
 		scene_depth = p_rb->get_depth_texture();
 	}
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_full_highlights")) {
+		r_inputs.output_flags |= Pass::OWN_LIGHT_FULL_HIGHLIGHTS;
+	}
 
 	const RID black = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 	RID bounced = black;
