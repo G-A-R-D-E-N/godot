@@ -372,6 +372,7 @@ public:
 
 		virtual bool is_animated() const;
 		virtual bool casts_shadows() const;
+		virtual bool ignores_depth() const { return depth_test != DEPTH_TEST_ENABLED; }
 		virtual bool blends_additively() const;
 		virtual bool uses_alpha_discard() const;
 		virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const;

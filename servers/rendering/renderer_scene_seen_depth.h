@@ -43,7 +43,10 @@ public:
 	static constexpr uint32_t MAX_PICTURES_OLD = 5;
 	static constexpr float MAX_MOVED = 1.0f;
 	static constexpr float MAX_SPEED = 40.0f;
-	static constexpr float MAX_TURNED_PIXELS = 4.0f;
+	static constexpr float MAX_TURNED_PIXELS = 0.01f;
+	static constexpr float MAX_SECONDS_OLD = 0.01f;
+	static constexpr float NEAR_THINGS_SPEED = 3.0f;
+	static constexpr float NEAREST_WHILE_TURNING = 2.5f;
 
 	enum Kind {
 		KIND_OBJECTS = 1,
@@ -85,6 +88,7 @@ private:
 	bool turned = false;
 	float slack = 0.0f;
 	float nearest_allowed = 0.0f;
+	float nearest_while_turning = 0.0f;
 
 	SafeNumeric<uint32_t> asked;
 	SafeNumeric<uint32_t> hidden;

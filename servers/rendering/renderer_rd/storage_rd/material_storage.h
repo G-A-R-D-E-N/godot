@@ -83,6 +83,7 @@ public:
 		virtual void set_code(const String &p_Code) = 0;
 		virtual bool is_animated() const = 0;
 		virtual bool casts_shadows() const = 0;
+		virtual bool ignores_depth() const { return false; }
 		virtual bool blends_additively() const;
 		virtual bool uses_alpha_discard() const;
 		virtual RenderingServerTypes::ShaderNativeSourceCode get_native_source_code() const = 0;
@@ -558,6 +559,7 @@ public:
 
 	virtual bool material_is_animated(RID p_material) override;
 	virtual bool material_casts_shadows(RID p_material) override;
+	virtual bool material_ignores_depth(RID p_material) override;
 	virtual RSE::CullMode material_get_cull_mode(RID p_material) const override;
 	Variant material_get_declared_param(RID p_material, const StringName &p_param) const;
 	bool material_declares_param(RID p_material, const StringName &p_param) const;
