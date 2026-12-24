@@ -157,6 +157,7 @@ void VisbufGeometryPool::_join_step_tree_locked(const VisbufStepsPackEntry &p_sa
 			step_trees[r_range.tree].step = 0u;
 			step_trees[r_range.tree].is_mixed = true;
 			step_choice->chooser.set_step(r_range.tree, 0u, true);
+			trees_with_new_error.push_back(r_range.tree);
 		}
 	} else {
 		if (free_step_trees.is_empty()) {
@@ -211,7 +212,7 @@ float VisbufGeometryPool::add_step_user(uint32_t p_meshlet_offset, void *p_surfa
 	}
 	StepTree &tree = step_trees[range->tree];
 	tree.users.push_back({ p_surface, range->tree_surface });
-	return tree.steps.errors[range->step];
+	return tree.steps.errors[tree.step];
 }
 
 void VisbufGeometryPool::_read_steps_worker(void *p_userdata) {
@@ -388,6 +389,30 @@ bool VisbufGeometryPool::prepare_steps() {
 	return any_uploaded;
 }
 
+void VisbufGeometryPool::_set_tree_clusters_locked(const StepTree &p_tree, uint32_t p_surface, uint32_t p_old_offset, SetClusters p_set_clusters) {
+	const SurfaceRange &range = surface_ranges[p_tree.offsets[p_surface]];
+	const float tree_error = p_tree.steps.errors[p_tree.step];
+	for (const StepUser &user : p_tree.users) {
+		if (user.tree_surface == p_surface) {
+			p_set_clusters(user.surface, range.meshlet_offset, range.meshlet_count, tree_error);
+		}
+	}
+	VisbufPass::change_kept_clusters(p_old_offset, range.meshlet_offset, range.meshlet_count, tree_error);
+}
+
+void VisbufGeometryPool::even_tree_errors(SetClusters p_set_clusters) {
+	MutexLock lock(pool_mutex);
+	for (uint32_t index : trees_with_new_error) {
+		const StepTree &tree = step_trees[index];
+		for (uint32_t s = 0; s < tree.offsets.size(); s++) {
+			if (tree.offsets[s] != UINT32_MAX) {
+				_set_tree_clusters_locked(tree, s, tree.offsets[s], p_set_clusters);
+			}
+		}
+	}
+	trees_with_new_error.clear();
+}
+
 void VisbufGeometryPool::apply_steps(SetClusters p_set_clusters) {
 	MutexLock lock(pool_mutex);
 	const uint64_t frame = RSG::rasterizer->get_frame_number();
@@ -399,21 +424,26 @@ void VisbufGeometryPool::apply_steps(SetClusters p_set_clusters) {
 		}
 		StepTree &tree = step_trees[change.tree];
 		if (tree.change == &change) {
-			const float tree_error = tree.steps.errors[change.step];
-			uint32_t coarsest_step = change.step;
-			bool is_mixed = false;
+			tree.step = change.step;
+			tree.is_mixed = false;
+			for (uint32_t s = 0; s < tree.offsets.size(); s++) {
+				if (tree.offsets[s] != UINT32_MAX && change.ranges[s].meshlet_count == 0u) {
+					const uint32_t left_step = surface_ranges[tree.offsets[s]].step;
+					tree.step = MIN(tree.step, left_step);
+					tree.is_mixed = tree.is_mixed || left_step != change.step;
+				}
+			}
 			for (uint32_t s = 0; s < tree.offsets.size(); s++) {
 				const uint32_t old_offset = tree.offsets[s];
 				SurfaceRange &range = change.ranges[s];
 				if (old_offset == UINT32_MAX) {
 					continue;
 				}
-				const SurfaceRange old_range = surface_ranges[old_offset];
 				if (range.meshlet_count == 0u) {
-					coarsest_step = MIN(coarsest_step, old_range.step);
-					is_mixed = is_mixed || old_range.step != change.step;
+					_set_tree_clusters_locked(tree, s, old_offset, p_set_clusters);
 					continue;
 				}
+				const SurfaceRange old_range = surface_ranges[old_offset];
 				range.users = old_range.users;
 				surface_ranges.erase(old_offset);
 				ranges_by_content.erase(old_range.key);
@@ -421,17 +451,10 @@ void VisbufGeometryPool::apply_steps(SetClusters p_set_clusters) {
 				ranges_by_content.insert(range.key, range.meshlet_offset);
 				retired_ranges.push_back({ old_range, frame });
 				tree.offsets[s] = range.meshlet_offset;
-				for (const StepUser &user : tree.users) {
-					if (user.tree_surface == s) {
-						p_set_clusters(user.surface, range.meshlet_offset, range.meshlet_count, tree_error);
-					}
-				}
-				VisbufPass::change_kept_clusters(old_offset, range.meshlet_offset, range.meshlet_count, tree_error);
+				_set_tree_clusters_locked(tree, s, old_offset, p_set_clusters);
 				range = SurfaceRange();
 			}
-			tree.step = coarsest_step;
-			tree.is_mixed = is_mixed;
-			step_choice->chooser.set_step(change.tree, coarsest_step, is_mixed);
+			step_choice->chooser.set_step(change.tree, tree.step, tree.is_mixed);
 		}
 		_drop_step_change_locked(i);
 	}
@@ -490,4 +513,5 @@ void VisbufGeometryPool::_clear_steps() {
 	free_step_trees.clear();
 	step_trees_by_front.clear();
 	retired_ranges.clear();
+	trees_with_new_error.clear();
 }

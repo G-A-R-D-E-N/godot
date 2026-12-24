@@ -336,14 +336,15 @@ void MeshStorage::drain_visbuf_completed_builds() {
 	if (!pool || !ms) {
 		return;
 	}
+	const VisbufGeometryPool::SetClusters set_clusters = [](void *p_surface, uint32_t p_offset, uint32_t p_count, float p_tree_error) {
+		Mesh::Surface *s = static_cast<Mesh::Surface *>(p_surface);
+		s->visbuf_meshlet_offset = p_offset;
+		s->visbuf_meshlet_count = p_count;
+		s->visbuf_tree_error = p_tree_error;
+	};
 	if (pool->prepare_steps()) {
 		MutexLock lock(ms->mesh_surfaces_mutex);
-		pool->apply_steps([](void *p_surface, uint32_t p_offset, uint32_t p_count, float p_tree_error) {
-			Mesh::Surface *s = static_cast<Mesh::Surface *>(p_surface);
-			s->visbuf_meshlet_offset = p_offset;
-			s->visbuf_meshlet_count = p_count;
-			s->visbuf_tree_error = p_tree_error;
-		});
+		pool->apply_steps(set_clusters);
 	}
 	VisbufGeometryPool::CommitTarget target;
 	target.userdata = ms;
@@ -393,4 +394,8 @@ void MeshStorage::drain_visbuf_completed_builds() {
 		return false;
 	};
 	pool->drain_completed_builds(target);
+	if (pool->has_new_tree_errors()) {
+		MutexLock lock(ms->mesh_surfaces_mutex);
+		pool->even_tree_errors(set_clusters);
+	}
 }

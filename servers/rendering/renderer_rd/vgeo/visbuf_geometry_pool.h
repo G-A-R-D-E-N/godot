@@ -182,6 +182,7 @@ class VisbufGeometryPool {
 	LocalVector<uint32_t> free_step_trees;
 	HashMap<uint64_t, uint32_t> step_trees_by_front;
 	LocalVector<StepChange *> step_changes;
+	LocalVector<uint32_t> trees_with_new_error;
 	LocalVector<RetiredRange> retired_ranges;
 
 	VisbufRangeList vertex_ranges;
@@ -272,6 +273,7 @@ public:
 private:
 	void _finish_job(AsyncBuildJob *p_job, const CommitTarget &p_target);
 	uint64_t _retry_waiting_jobs(const CommitTarget &p_target, uint64_t p_byte_budget);
+	void _set_tree_clusters_locked(const StepTree &p_tree, uint32_t p_surface, uint32_t p_old_offset, SetClusters p_set_clusters);
 
 public:
 	static uint32_t pack_normal_tangent(const VisbufResidentVertexGpu &p_vertex);
@@ -295,6 +297,8 @@ public:
 	float add_step_user(uint32_t p_meshlet_offset, void *p_surface);
 	bool prepare_steps();
 	void apply_steps(SetClusters p_set_clusters);
+	bool has_new_tree_errors() const { return !trees_with_new_error.is_empty(); }
+	void even_tree_errors(SetClusters p_set_clusters);
 
 	bool get_surface_sphere(uint32_t p_meshlet_offset, float r_sphere[4]) const;
 	bool flush_uploads();
