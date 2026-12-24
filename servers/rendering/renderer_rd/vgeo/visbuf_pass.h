@@ -164,6 +164,12 @@ public:
 		float camera_low[4];
 	};
 
+	struct PictureViewGpu {
+		ViewGpu view;
+		uint32_t cut_bits = 0;
+		uint32_t pad[3] = {};
+	};
+
 	enum OwnLightParts {
 		OWN_LIGHT_PART_LAMPS = 1,
 		OWN_LIGHT_PART_OCCLUSION = 2,

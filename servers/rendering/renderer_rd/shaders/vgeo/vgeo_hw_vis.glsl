@@ -46,6 +46,7 @@ layout(set = 0, binding = 7, std430) readonly buffer MaterialTableBuffer {
 
 layout(set = 0, binding = 8, std140) uniform ClusterViewUBO {
 	VisbufView data;
+	uint cut_bits;
 } cluster_view;
 
 layout(set = 0, binding = 9, std430) readonly buffer DrawSlotsBuffer {
@@ -101,7 +102,7 @@ void main() {
 #ifndef USE_HW_ROP_OPAQUE
 	v_fade_alpha = vgeo_get_fade(cref.draw_flags);
 	v_mat_id = cref.material_id;
-	v_alpha_clip = (cref.draw_flags & VGEO_DRAW_ALPHA_CLIP) | (vgeo_get_fade_step(cluster_view.data) << 8u);
+	v_alpha_clip = (cref.draw_flags & VGEO_DRAW_ALPHA_CLIP) | (vgeo_get_fade_step(cluster_view.data) << 8u) | cluster_view.cut_bits;
 	v_uv_alpha = vec3(vgeo_unpack_uv(packed_vertex, m), vgeo_get_vertex_alpha(packed_vertex.color_rgba8));
 #endif
 }

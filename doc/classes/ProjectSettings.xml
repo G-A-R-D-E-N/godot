@@ -4028,6 +4028,9 @@
 			If [code]true[/code], clusters keep their positions and other vertex values in a smaller format, which uses about a third of the video memory.
 			[b]Note:[/b] This property is only read when the project starts.
 		</member>
+		<member name="rendering/occlusion/visbuf_cut_mip_back" type="float" setter="" getter="" default="0.0">
+			How many mipmap levels coarser the cluster renderer reads the alpha of cut out surfaces while temporal anti-aliasing is on. [code]0.5[/code] cancels the sharper level that temporal anti-aliasing asks for. Shadows are not changed.
+		</member>
 		<member name="rendering/occlusion/visbuf_debug_view" type="int" setter="" getter="" default="0">
 			Shows clusters, triangles or detail steps of the cluster renderer in different colors.
 		</member>
@@ -4126,6 +4129,9 @@
 		</member>
 		<member name="rendering/occlusion/visbuf_smallest_object_px" type="float" setter="" getter="" default="0.0">
 			Surfaces drawn as clusters whose bounding sphere covers fewer points of the picture than this value are left out of the main view. Many small surfaces next to each other can form one large thing, so values above [code]1.0[/code] can take visible parts out of far buildings. If [code]0.0[/code], nothing is left out.
+		</member>
+		<member name="rendering/occlusion/visbuf_soft_cut" type="float" setter="" getter="" default="0.0">
+			Width in pixels of the soft edge of cut out surfaces in the cluster renderer, such as leaves. The edge is drawn as dots that change every frame, so that temporal anti-aliasing can average them. Only used while temporal anti-aliasing is on. Shadows are not changed. [code]0.0[/code] cuts hard.
 		</member>
 		<member name="rendering/occlusion/visbuf_spread_new_trees" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the rendering thread spends at most about an eighth of a frame on taking over finished cluster trees, and one long frame does not make the next frame catch up at once. Finer steps get what new clusters leave of 1 MB per frame, but at least 256 KB. Their data is freed on a worker thread. Surfaces that wait longer for their clusters are drawn with their mesh until then.
