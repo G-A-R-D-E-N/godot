@@ -220,6 +220,7 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(GeometryInstanceForwardC
 		if (row == UINT32_MAX) {
 			return false;
 		}
+		cluster_draw.bins[bin].is_submitted = true;
 	}
 	const bool submitted = RendererRD::VisbufPass::try_submit_surface(p_inst->visbuf_placements, p_inst->transform, multimesh, vb_off, vb_cnt, mat_id, double_sided, alpha_clip, eff_fade, row, bin);
 	if (submitted) {
@@ -272,7 +273,7 @@ void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClus
 }
 
 void RenderForwardClustered::_print_normal_draw_notes() {
-	String text = vformat("[GARDEN_VGEO_NORMAL_WAY] clusters=%d kept=%d normal=%d opaque_list=%d see_through_list=%d", visbuf_submitted_surfaces.size(), cluster_list.surfaces, normal_draw_notes.surfaces, render_list[RENDER_LIST_OPAQUE].elements.size(), render_list[RENDER_LIST_ALPHA].elements.size());
+	String text = vformat("[GARDEN_VGEO_NORMAL_WAY] clusters=%d kept=%d normal=%d opaque_list=%d see_through_list=%d materials=%d materials_out_of_view=%d", visbuf_submitted_surfaces.size(), cluster_list.surfaces, normal_draw_notes.surfaces, render_list[RENDER_LIST_OPAQUE].elements.size(), render_list[RENDER_LIST_ALPHA].elements.size(), cluster_draw.order.size(), cluster_draw.skipped_bins);
 	for (const KeyValue<String, uint32_t> &entry : normal_draw_notes.reasons) {
 		text += vformat(" %s=%d", entry.key, entry.value);
 	}

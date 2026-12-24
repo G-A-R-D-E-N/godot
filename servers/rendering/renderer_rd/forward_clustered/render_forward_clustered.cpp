@@ -3047,6 +3047,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	bool visbuf_active = !is_reflection_probe && !use_msaa && p_render_data->scene_data->view_count == 1 && depth_pre_pass && RendererRD::VisbufPass::has_live_submissions();
 	if (cluster_draw.context != nullptr) {
 		visbuf_active = _can_draw_clusters(rb_data.ptr(), use_msaa || !depth_pre_pass ? RID() : depth_framebuffer, depth_pass_mode, color_pass_flags & ~cluster_motion_flags) && visbuf_active;
+		if (visbuf_active && cluster_draw.mode == CLUSTERS_NORMAL_SHADER) {
+			_skip_bins_out_of_view(p_render_data->scene_data);
+		}
 	}
 	if (!visbuf_active && _has_cluster_surfaces()) {
 		_restore_visbuf_surfaces_to_opaque_list();

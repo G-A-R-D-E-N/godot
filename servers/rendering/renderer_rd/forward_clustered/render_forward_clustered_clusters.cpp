@@ -311,10 +311,42 @@ void RenderForwardClustered::_use_kept_bins() {
 	for (uint32_t i = 0; i < cluster_draw.bins.size(); i++) {
 		ClusterDraw::Bin &bin = cluster_draw.bins[i];
 		if (bin.kept_surfaces > 0) {
+			bin.is_submitted = false;
 			RendererRD::VisbufPass::set_bin(i);
 			_use_cluster_bin(i);
 		}
 	}
+}
+
+void RenderForwardClustered::_skip_bins_out_of_view(const RenderSceneDataRD *p_scene_data) {
+	cluster_draw.skipped_bins = 0;
+	if (!GLOBAL_GET_CACHED(bool, "rendering/occlusion/cluster_skip_materials_out_of_view")) {
+		return;
+	}
+	const Vector<Plane> planes = p_scene_data->cam_projection.get_projection_planes(p_scene_data->cam_transform);
+	auto is_in_view = [&](const AABB &p_box) {
+		for (int i = 0; i < planes.size(); i++) {
+			const Vector3 nearest = p_box.get_support(-planes[i].normal);
+			if (i != Projection::PLANE_FAR && planes[i].distance_to(nearest) > 0.1 + 0.002 * nearest.distance_to(p_scene_data->cam_transform.origin)) {
+				return false;
+			}
+		}
+		return true;
+	};
+	LocalVector<uint64_t> &order = cluster_draw.order;
+	uint32_t count = 0;
+	for (uint32_t i = 0; i < order.size(); i++) {
+		const ClusterDraw::Bin &bin = cluster_draw.bins[uint32_t(order[i])];
+		bool in_view = bin.is_submitted || bin.has_too_many;
+		for (uint32_t j = 0; j < bin.watched.size() && !in_view; j++) {
+			in_view = is_in_view(bin.watched[j].box);
+		}
+		if (in_view) {
+			order[count++] = order[i];
+		}
+	}
+	cluster_draw.skipped_bins = order.size() - count;
+	order.resize(MAX(count, 1u));
 }
 
 uint32_t RenderForwardClustered::_update_cluster_row(GeometryInstanceSurfaceDataCache *p_surf, uint32_t p_feedback_index) {
@@ -556,7 +588,14 @@ void RenderForwardClustered::_keep_in_cluster_list(GeometryInstanceForwardCluste
 		surf->in_cluster_list = true;
 		if (cluster_draw.mode == CLUSTERS_NORMAL_SHADER) {
 			surf->kept_bin = surf->material->cluster_bin;
-			cluster_draw.bins[surf->kept_bin].kept_surfaces++;
+			ClusterDraw::Bin &bin = cluster_draw.bins[surf->kept_bin];
+			bin.kept_surfaces++;
+			bin.has_too_many = bin.has_too_many || bin.watched.size() == ClusterDraw::MAX_WATCHED;
+			if (bin.has_too_many) {
+				bin.watched.clear();
+			} else {
+				bin.watched.push_back({ p_inst, p_inst->transformed_aabb });
+			}
 		}
 	}
 	visbuf_submitted_surfaces.resize(p_first_surface);
@@ -585,7 +624,14 @@ void RenderForwardClustered::_leave_cluster_list(GeometryInstanceForwardClustere
 	for (GeometryInstanceSurfaceDataCache *surf = p_inst->surface_caches; surf; surf = surf->next) {
 		surf->in_cluster_list = false;
 		if (surf->kept_bin != UINT32_MAX) {
-			cluster_draw.bins[surf->kept_bin].kept_surfaces--;
+			ClusterDraw::Bin &bin = cluster_draw.bins[surf->kept_bin];
+			bin.kept_surfaces--;
+			for (uint32_t i = 0; i < bin.watched.size(); i++) {
+				if (bin.watched[i].instance == p_inst) {
+					bin.watched.remove_at_unordered(i);
+					break;
+				}
+			}
 			surf->kept_bin = UINT32_MAX;
 		}
 	}

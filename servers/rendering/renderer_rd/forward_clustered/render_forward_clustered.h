@@ -1243,6 +1243,11 @@ protected:
 	};
 
 	struct ClusterDraw {
+		static constexpr uint32_t MAX_WATCHED = 16u;
+		struct Watched {
+			const GeometryInstanceForwardClustered *instance;
+			AABB box;
+		};
 		struct Bin {
 			SceneShaderForwardClustered::ShaderData *shader = nullptr;
 			RID uniform_set;
@@ -1250,6 +1255,9 @@ protected:
 			bool has_feedback = false;
 			SceneShaderForwardClustered::MaterialData *material = nullptr;
 			uint32_t kept_surfaces = 0;
+			LocalVector<Watched> watched;
+			bool has_too_many = false;
+			bool is_submitted = false;
 		};
 		struct Upload {
 			uint32_t from;
@@ -1269,6 +1277,7 @@ protected:
 		LocalVector<SceneState::InstanceData> upload_data;
 		RID rows_buffer;
 		uint32_t rows_capacity = 0;
+		uint32_t skipped_bins = 0;
 	} cluster_draw;
 
 	struct ClusterList {
@@ -1293,6 +1302,7 @@ protected:
 	void _drop_unkept_bins();
 	void _use_cluster_bin(uint32_t p_bin);
 	void _use_kept_bins();
+	void _skip_bins_out_of_view(const RenderSceneDataRD *p_scene_data);
 	void _keep_in_cluster_list(GeometryInstanceForwardClustered *p_inst, uint32_t p_first_surface, uint32_t p_first_batch, uint64_t p_primitives);
 	void _leave_cluster_list(GeometryInstanceForwardClustered *p_inst);
 	void _empty_cluster_list();
