@@ -38,6 +38,7 @@
 #define FLT_MAX 32767.0
 #define RPC_9 0.11111111111
 #define RPC_16 0.0625
+#define RPC_64 0.015625
 
 #define DISOCCLUSION_SCALE 0.01 // Scale the weight of this pixel calculated as (change in velocity - threshold) * scale.
 
@@ -59,11 +60,16 @@ layout(set = 0, binding = 6) uniform sampler2D reactive_buffer;
 layout(rgba8, set = 0, binding = 7) uniform restrict writeonly image2D rejected_buffer;
 #endif
 layout(set = 0, binding = 8) uniform sampler2D water_reactivity;
+layout(set = 0, binding = 9) uniform sampler2D average_luminance;
 
 layout(push_constant, std430) uniform Params {
 	vec2 resolution;
 	float disocclusion_threshold; // 0.1 / max(params.resolution.x, params.resolution.y)
 	float variance_dynamic;
+	float exposure_scale;
+	uint nearest_motion;
+	uint pad0;
+	uint pad1;
 }
 params;
 
@@ -103,6 +109,39 @@ vec3 reinhard_inverse(vec3 sdr) {
 	return min(sdr / max(1.0 - sdr, vec3(1e-5)), vec3(65504.0));
 }
 
+float picture_exposure = 1.0;
+
+void load_picture_exposure() {
+	if (params.exposure_scale > 0.0) {
+		float average = texelFetch(average_luminance, ivec2(0), 0).r;
+		if (average > 0.0 && !isinf(average)) {
+			picture_exposure = clamp(params.exposure_scale / average, 1e-4, 1e6);
+		}
+	}
+}
+
+vec3 expose(vec3 hdr) {
+	hdr *= picture_exposure;
+	float peak = max(hdr.r, max(hdr.g, hdr.b));
+	float limit = params.exposure_scale > 0.0 ? FLT_MAX : 65504.0;
+	return peak > limit ? hdr * (limit / peak) : hdr;
+}
+
+vec3 compress(vec3 hdr) {
+	if (params.exposure_scale > 0.0) {
+		return hdr / (1.0 + max(hdr.r, max(hdr.g, hdr.b)));
+	}
+	return reinhard(hdr);
+}
+
+vec3 expand(vec3 sdr) {
+	if (params.exposure_scale > 0.0) {
+		vec3 hdr = sdr / max(1.0 - max(sdr.r, max(sdr.g, sdr.b)), 1e-5);
+		return sanitize_hdr(hdr / picture_exposure);
+	}
+	return sanitize_hdr(reinhard_inverse(sdr));
+}
+
 float get_depth(ivec2 thread_id) {
 	return texelFetch(depth_buffer, thread_id, 0).r;
 }
@@ -132,7 +171,7 @@ void store_color_depth(uvec2 group_thread_id, ivec2 thread_id) {
 	// out of bounds clamp
 	thread_id = clamp(thread_id, ivec2(0, 0), ivec2(params.resolution) - ivec2(1, 1));
 
-	store_color(group_thread_id, sanitize_hdr(imageLoad(color_buffer, thread_id).rgb));
+	store_color(group_thread_id, expose(sanitize_hdr(imageLoad(color_buffer, thread_id).rgb)));
 	store_depth(group_thread_id, get_depth(thread_id));
 }
 
@@ -376,9 +415,24 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 #else
 	vec2 velocity = imageLoad(velocity_buffer, ivec2(pos_screen)).xy;
 #endif
+	vec2 velocity_own = velocity;
+	vec2 velocity_closest = vec2(0.0);
+#ifdef GARDEN_TAA
+	velocity_closest = velocity_front.xy;
+#else
+	get_closest_pixel_velocity_3x3(pos_group, pos_group_top_left, velocity_closest);
+#endif
+	if (any(isnan(velocity_closest)) || any(isinf(velocity_closest))) {
+		velocity_closest = vec2(0.0);
+	} else if (params.nearest_motion != 0u) {
+		velocity = velocity_closest;
+	}
 	bool vel_ok = !(any(isnan(velocity)) || any(isinf(velocity)));
 	if (!vel_ok) {
 		velocity = vec2(0.0);
+	}
+	if (params.nearest_motion == 0u) {
+		velocity_own = velocity;
 	}
 
 	// Get reprojected uv
@@ -387,21 +441,12 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	// Get input color
 	vec3 color_input = load_color(pos_group);
 
-	vec3 color_history = vel_ok ? sanitize_hdr(sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution, inv_res).rgb) : color_input;
+	vec3 color_history = vel_ok ? expose(sanitize_hdr(sample_catmull_rom_9(tex_history, uv_reprojected, params.resolution, inv_res).rgb)) : color_input;
 #ifdef MODE_REJECTED_HISTORY
 	vec3 history_unclipped = color_history;
 #endif
 
 	// Clip history to the neighbourhood of the current sample (fixes a lot of the ghosting).
-	vec2 velocity_closest = vec2(0.0); // This is best done by using the velocity with the closest depth.
-#ifdef GARDEN_TAA
-	velocity_closest = velocity_front.xy;
-#else
-	get_closest_pixel_velocity_3x3(pos_group, pos_group_top_left, velocity_closest);
-#endif
-	if (any(isnan(velocity_closest)) || any(isinf(velocity_closest))) {
-		velocity_closest = vec2(0.0);
-	}
 	color_history = clip_history_3x3(pos_group, color_history, velocity_closest);
 
 	float reactive_raw = texelFetch(reactive_buffer, ivec2(pos_screen), 0).r;
@@ -416,9 +461,9 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 
 		// Increase blend factor when there is disocclusion (fixes a lot of the remaining ghosting).
 #ifdef GARDEN_TAA
-		float factor_disocclusion = get_factor_garden_disocclusion(uv_reprojected, velocity, mask, velocity_mask_id.w);
+		float factor_disocclusion = get_factor_garden_disocclusion(uv_reprojected, velocity_own, mask, velocity_mask_id.w);
 #else
-		float factor_disocclusion = get_factor_disocclusion(uv_reprojected, velocity);
+		float factor_disocclusion = get_factor_disocclusion(uv_reprojected, velocity_own);
 #endif
 
 		// Add to the blend factor
@@ -433,8 +478,8 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	vec3 color_resolved = vec3(0.0);
 	{
 		// Tonemap
-		color_history = reinhard(color_history);
-		color_input = reinhard(color_input);
+		color_history = compress(color_history);
+		color_input = compress(color_input);
 
 		// Reduce flickering
 		float lum_color = luminance(color_input);
@@ -447,6 +492,9 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 #endif
 		diff = mix(diff, 1.0, reactive);
 		blend_factor = mix(0.0, blend_factor, diff);
+		if (params.exposure_scale > 0.0) {
+			blend_factor = max(blend_factor, RPC_64);
+		}
 
 		float water_react_raw = textureLod(water_reactivity, uv, 0.0).r;
 		float water_react = (isnan(water_react_raw) || isinf(water_react_raw)) ? 1.0 : clamp(water_react_raw, 0.0, 1.0);
@@ -456,13 +504,14 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 		color_resolved = mix(color_history, color_input, blend_factor);
 
 		// Inverse tonemap
-		color_resolved = sanitize_hdr(reinhard_inverse(color_resolved));
+		color_resolved = expand(color_resolved);
 	}
 
 	return color_resolved;
 }
 
 void main() {
+	load_picture_exposure();
 	populate_group_shared_memory(gl_WorkGroupID.xy, gl_LocalInvocationIndex);
 
 	// Out of bounds check

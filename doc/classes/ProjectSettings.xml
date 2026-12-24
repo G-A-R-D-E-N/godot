@@ -2930,6 +2930,14 @@
 			If [code]true[/code], temporal antialiasing keeps one history texture instead of two. The new picture is written to the blur texture that glow and screen-reading materials use, then copied to the history. This saves one color texture of the size of the 3D picture (16 MiB at 1920×1080) and costs one more copy per frame. Two history textures are still used while the blur texture does not exist or has another size, for example with FSR 2. Can be changed at run-time.
 			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
 		</member>
+		<member name="rendering/anti_aliasing/quality/taa_nearest_motion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal antialiasing fetches the previous picture with the motion of the nearest surface in the 3×3 pixels around each pixel, instead of the motion of the pixel itself. Thin things in front of a far background keep their smooth edge while the camera moves. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
+		<member name="rendering/anti_aliasing/quality/taa_use_exposure" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal antialiasing weighs the new and the previous picture after multiplying both by the exposure that tonemapping uses. Without it, small bright dots in a dark scene with a strong exposure stay far above white after averaging and flicker. The history is stored without the exposure, so it stays valid while the exposure changes. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
+		</member>
 		<member name="rendering/anti_aliasing/quality/temporal_transition_metadata" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the 3D velocity buffer uses the [code]RGBA16F[/code] format instead of [code]RG16F[/code]. Red and green keep the motion vector; blue holds a transition mask and alpha a logical object ID, which spatial shaders write with the fragment built-ins [code]TEMPORAL_MASK[/code] and [code]TEMPORAL_ID[/code] (both [code skip-lint]float[/code]). Draws that use [member rendering/visibility/dithered_instance_fade] default to a mask of [code]1.0[/code], all other draws to [code]0.0[/code]; the ID defaults to [code]0.0[/code], meaning unknown. Use whole numbers from [code]1[/code] to [code]2048[/code] for IDs, which half floats store exactly. The shader preprocessor defines [code]TEMPORAL_METADATA_AVAILABLE[/code] in engines that have these built-ins.
 			[member rendering/anti_aliasing/quality/garden_taa] reads the mask and ID. FSR 2 and MetalFX ignore them.
