@@ -352,7 +352,7 @@ void RenderForwardClustered::_drop_unkept_bins() {
 }
 
 void RenderForwardClustered::_use_kept_bins() {
-	bool any_renumbered = false;
+	uint32_t to_leave = 0;
 	for (uint32_t i = 0; i < cluster_draw.bins.size(); i++) {
 		ClusterDraw::Bin &bin = cluster_draw.bins[i];
 		if (bin.kept_surfaces > 0) {
@@ -360,16 +360,18 @@ void RenderForwardClustered::_use_kept_bins() {
 			RendererRD::VisbufPass::set_bin(i);
 			_use_cluster_bin(i);
 			bin.is_renumbered = bin.feedback_index != UINT32_MAX && bin.feedback_index != bin.kept_feedback_index;
-			any_renumbered = any_renumbered || bin.is_renumbered;
+			to_leave += bin.is_renumbered ? bin.kept_surfaces : 0u;
 		}
 	}
-	for (uint32_t i = any_renumbered ? cluster_list.instances.size() : 0; i > 0; i--) {
+	for (uint32_t i = cluster_list.instances.size(); i > 0 && to_leave > 0; i--) {
 		GeometryInstanceForwardClustered *inst = cluster_list.instances[i - 1];
+		uint32_t leaving = 0;
 		for (const GeometryInstanceSurfaceDataCache *surf = inst->surface_caches; surf; surf = surf->next) {
-			if (surf->kept_bin != UINT32_MAX && cluster_draw.bins[surf->kept_bin].is_renumbered) {
-				_leave_cluster_list(inst);
-				break;
-			}
+			leaving += surf->kept_bin != UINT32_MAX && cluster_draw.bins[surf->kept_bin].is_renumbered ? 1u : 0u;
+		}
+		if (leaving > 0) {
+			to_leave -= MIN(to_leave, leaving);
+			_leave_cluster_list(inst);
 		}
 	}
 }
