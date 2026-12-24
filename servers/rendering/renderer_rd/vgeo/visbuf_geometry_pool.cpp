@@ -1059,15 +1059,21 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 		has_nameless.store(!nameless_jobs.is_empty(), std::memory_order_release);
 		async_mutex.unlock();
 	}
+	const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
 	const bool any_completed = has_completed.load(std::memory_order_acquire);
 	if (!any_completed && waiting_jobs.is_empty()) {
+		last_drain_usec = now_usec;
 		return;
 	}
 	static constexpr uint64_t UPLOAD_BYTES_PER_USEC = 512u;
 	static constexpr uint64_t MIN_UPLOAD_BYTES = 1048576u;
 	static constexpr uint64_t MAX_UPLOAD_BYTES = 33554432u;
-	const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
-	const uint64_t byte_budget = CLAMP((now_usec - last_drain_usec) * UPLOAD_BYTES_PER_USEC, MIN_UPLOAD_BYTES, MAX_UPLOAD_BYTES);
+	static constexpr uint64_t USEC_PER_JOB = 32u;
+	static constexpr uint64_t MIN_JOBS = 32u;
+	static constexpr uint64_t MAX_JOBS = 1024u;
+	const uint64_t elapsed_usec = now_usec - last_drain_usec;
+	const uint64_t byte_budget = CLAMP(elapsed_usec * UPLOAD_BYTES_PER_USEC, MIN_UPLOAD_BYTES, MAX_UPLOAD_BYTES);
+	const uint64_t job_budget = CLAMP(elapsed_usec / USEC_PER_JOB, MIN_JOBS, MAX_JOBS);
 	const uint64_t previous_drain_usec = last_drain_usec;
 	last_drain_usec = now_usec;
 	uint64_t batch_bytes = _retry_waiting_jobs(p_target, byte_budget);
@@ -1085,7 +1091,7 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 	{
 		uint32_t kept = 0;
 		for (AsyncBuildJob *job : completed_jobs) {
-			if (batch_bytes >= byte_budget || (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID && !wtp->is_task_completed(job->task_id))) {
+			if (batch_bytes >= byte_budget || batch.size() >= job_budget || (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID && !wtp->is_task_completed(job->task_id))) {
 				completed_jobs[kept++] = job;
 				continue;
 			}
