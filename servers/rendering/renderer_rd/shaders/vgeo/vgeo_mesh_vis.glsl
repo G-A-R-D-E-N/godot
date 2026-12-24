@@ -202,7 +202,7 @@ void main() {
 #ifndef USE_HW_ROP_OPAQUE
 		v_fade_alpha[v] = vgeo_get_fade(cref.draw_flags);
 		v_mat_id[v] = cref.material_id;
-		v_alpha_clip[v] = cref.draw_flags & VGEO_DRAW_ALPHA_CLIP;
+		v_alpha_clip[v] = (cref.draw_flags & VGEO_DRAW_ALPHA_CLIP) | (vgeo_get_fade_step(cluster_view.data) << 8u);
 		uint vertex_place = vgeo_find_vertex(packed_triangles.packed_bytes, m, v);
 		PackedVertex packed_vertex = vgeo_load_vertex(resident_vertices.vertices, vertex_place, m);
 		v_uv_alpha[v] = vec3(vgeo_unpack_uv(packed_vertex, m), vgeo_get_vertex_alpha(packed_vertex.color_rgba8));

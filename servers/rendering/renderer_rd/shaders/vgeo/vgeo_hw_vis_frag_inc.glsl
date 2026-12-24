@@ -44,17 +44,10 @@ layout(set = 1, binding = 1) uniform texture2D bindless_textures[VGEO_MAX_TEXTUR
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
-	if (v_fade_alpha < 0.999) {
-		const float bayer[16] = float[16](
-				0.0 / 16.0, 8.0 / 16.0, 2.0 / 16.0, 10.0 / 16.0,
-				12.0 / 16.0, 4.0 / 16.0, 14.0 / 16.0, 6.0 / 16.0,
-				3.0 / 16.0, 11.0 / 16.0, 1.0 / 16.0, 9.0 / 16.0,
-				15.0 / 16.0, 7.0 / 16.0, 13.0 / 16.0, 5.0 / 16.0);
-		if (bayer[((pixel.y & 3) << 2) | (pixel.x & 3)] >= v_fade_alpha) {
-			discard;
-		}
+	if (v_fade_alpha < 0.999 && vgeo_is_faded_away(pixel, v_fade_alpha, v_alpha_clip >> 8u)) {
+		discard;
 	}
-	if (v_alpha_clip != 0u) {
+	if ((v_alpha_clip & VGEO_DRAW_ALPHA_CLIP) != 0u) {
 		VisbufMaterialDesc mat = material_table.materials[v_mat_id];
 		float a = float((mat.flags >> 16u) & 0xFFu) * (1.0 / 255.0);
 		if ((mat.extra_flags & VGEO_MATERIAL_VERTEX_ALPHA) != 0u) {
