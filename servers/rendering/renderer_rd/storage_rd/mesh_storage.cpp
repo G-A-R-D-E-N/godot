@@ -389,7 +389,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	const BitField<RD::BufferCreationBits> as_storage_flag = (use_as_storage || requested_storage_buffer) ? RD::BUFFER_CREATION_AS_STORAGE_BIT : 0;
 	const BitField<RD::BufferCreationBits> requested_storage_flag = requested_storage_buffer ? RD::BUFFER_CREATION_AS_STORAGE_BIT : 0;
 	static const bool share_equal_buffers = GLOBAL_GET("rendering/limits/meshes/share_equal_buffers");
-	s->shares_buffers = share_equal_buffers && !use_as_storage && !requested_storage_buffer;
+	s->shares_buffers = share_equal_buffers && !use_as_storage && !requested_storage_buffer && !(new_surface.format & RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE);
 
 	if (new_surface.vertex_data.size()) {
 		// If we have an uncompressed surface that contains normals, but not tangents, we need to differentiate the array
@@ -601,7 +601,9 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
-	_own_surface_buffer(*mesh->surfaces[p_surface], mesh->surfaces[p_surface]->vertex_buffer, SURFACE_BUFFER_VERTEX);
+	if (!_own_surface_buffer(mesh, *mesh->surfaces[p_surface], mesh->surfaces[p_surface]->vertex_buffer, SURFACE_BUFFER_VERTEX)) {
+		return;
+	}
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
 	_mesh_surface_release_clusters(*mesh->surfaces[p_surface]);
 	_notify_cluster_data_changed(mesh->dependency);
@@ -619,7 +621,9 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
-	_own_surface_buffer(*mesh->surfaces[p_surface], mesh->surfaces[p_surface]->attribute_buffer, SURFACE_BUFFER_VERTEX);
+	if (!_own_surface_buffer(mesh, *mesh->surfaces[p_surface], mesh->surfaces[p_surface]->attribute_buffer, SURFACE_BUFFER_VERTEX)) {
+		return;
+	}
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->attribute_buffer, p_offset, data_size, r);
 	_mesh_surface_release_clusters(*mesh->surfaces[p_surface]);
 	_notify_cluster_data_changed(mesh->dependency);
@@ -654,7 +658,9 @@ void RendererRD::MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p
 	uint64_t data_size = p_data.size();
 	const uint8_t *r = p_data.ptr();
 
-	_own_surface_buffer(*mesh->surfaces[p_surface], mesh->surfaces[p_surface]->index_buffer, mesh->surfaces[p_surface]->vertex_count <= 65536 && mesh->surfaces[p_surface]->vertex_count > 0 ? SURFACE_BUFFER_INDEX_16 : SURFACE_BUFFER_INDEX_32);
+	if (!_own_surface_buffer(mesh, *mesh->surfaces[p_surface], mesh->surfaces[p_surface]->index_buffer, mesh->surfaces[p_surface]->vertex_count <= 65536 && mesh->surfaces[p_surface]->vertex_count > 0 ? SURFACE_BUFFER_INDEX_16 : SURFACE_BUFFER_INDEX_32)) {
+		return;
+	}
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->index_buffer, p_offset, data_size, r);
 }
 
@@ -2326,7 +2332,10 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 	ERR_FAIL_COND(p_buffer.size() != (multimesh->instances * (int)multimesh->stride_cache));
 
 	bool uses_motion_vectors = (RSG::viewport->get_num_viewports_with_motion_vectors() > 0) || (RendererCompositorStorage::get_singleton()->get_num_compositor_effects_with_motion_vectors() > 0);
-	if (uses_motion_vectors && multimesh->buffer_set) {
+	const uint64_t frame_now = RSG::rasterizer->get_frame_number();
+	if (!multimesh->buffer_set) {
+		multimesh->first_fill_frame = frame_now;
+	} else if (uses_motion_vectors && multimesh->first_fill_frame != frame_now) {
 		_multimesh_enable_motion_vectors(multimesh);
 	}
 
