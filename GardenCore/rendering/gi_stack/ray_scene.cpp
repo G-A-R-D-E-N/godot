@@ -235,6 +235,7 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 	MeshStorage *mesh_storage = MeshStorage::get_singleton();
 	const bool collect_instance_names = !ray_scene_instance_table_printed && GLOBAL_GET("rendering/global_illumination/ray_scene/print_instances");
 	instances.clear();
+	placed_instances.clear();
 	instance_mesh_names.clear();
 	instance_mesh_positions.clear();
 	materials.clear();
@@ -440,6 +441,11 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 			instance_mesh_positions.push_back(geometry->transform.origin);
 		}
 		instances.push_back(instance);
+		PlacedInstance placed_instance;
+		placed_instance.owner = geometry;
+		memcpy(placed_instance.world_to_object, instance.world_to_object, sizeof(instance.world_to_object));
+		placed_instance.box = mesh->aabb;
+		placed_instances.push_back(placed_instance);
 		signature = hash_murmur3_buffer(&instance, sizeof(Instance), signature);
 
 		uint32_t scene_hash = hash_murmur3_one_64(mesh_rid.get_id());
@@ -485,11 +491,11 @@ void RayScene::update(const PagedArray<RenderGeometryInstance *> &p_instances, c
 
 	_poll_room_grid();
 	const bool emitters_dirty = !triangle_emitters_built || rebuilt || emitter_state != triangle_emitter_state;
-	if (emitters_dirty) {
+	if (emitters_dirty && _emitter_inputs_changed(emitter_sources, tlas_instance_order)) {
 		_update_triangle_emitters(emitter_sources, tlas_instance_order);
-		triangle_emitter_state = emitter_state;
 		triangle_emitters_built = true;
 	}
+	triangle_emitter_state = emitter_state;
 	if (emitters_dirty || emission_state != triangle_emitter_emission_state) {
 		triangle_emitter_emission_state = emission_state;
 		triangle_emitter_generation++;

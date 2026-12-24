@@ -4064,6 +4064,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/skip_additive_surfaces", true);
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/release_blas_build_data", true);
 	GLOBAL_DEF("rendering/global_illumination/ray_scene/compact_blas", true);
+	GLOBAL_DEF("rendering/global_illumination/ray_scene/update_only_changes", true);
+	GLOBAL_DEF_INTERNAL("rendering/global_illumination/ray_scene/debug_check_changes", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/skinned_instances", PROPERTY_HINT_RANGE, "0,256,1"), 16);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/global_illumination/ray_scene/skinned_distance", PROPERTY_HINT_RANGE, "0,500,0.5,suffix:m"), 40.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/global_illumination/ray_scene/skinned_rebuild_interval", PROPERTY_HINT_RANGE, "1,600,1"), 30);

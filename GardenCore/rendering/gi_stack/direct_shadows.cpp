@@ -480,7 +480,7 @@ bool DirectShadows::prepare_lamps(const FrameInput &p_input, DirectLightTable &p
 	lamps_dump_request = GLOBAL_GET("rendering/global_illumination/direct/dump_request");
 	if (p_input.frame != moved_frame) {
 		moved_frame = p_input.frame;
-		ray_scene->collect_moved_instances(moved_signature, moved_anchor, moved_known, moved);
+		ray_scene->collect_moved_instances(moved);
 		p_table.mark_moved(moved);
 	}
 	struct Shells : public DirectLightTable::ShellResolver {
