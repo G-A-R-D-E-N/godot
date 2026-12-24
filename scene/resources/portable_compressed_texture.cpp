@@ -37,6 +37,7 @@
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
 #include "core/os/os.h"
+#include "core/os/thread.h"
 #include "scene/resources/bit_map.h"
 #include "servers/rendering/rendering_server.h"
 
@@ -63,7 +64,8 @@ static PortableCompressedTexture2D::CompressionMode get_expected_compression_mod
 	ERR_FAIL_V(PortableCompressedTexture2D::COMPRESSION_MODE_LOSSLESS);
 }
 
-static bool pack_raw_image(const Ref<Image> &p_image) {
+static bool pack_raw_image(const Ref<Image> &p_image, const String &p_path) {
+	const uint64_t from_usec = OS::get_singleton()->get_ticks_usec();
 	const int64_t size = p_image->get_data_size();
 	const uint8_t *data = p_image->ptr();
 	Image::UsedChannels channels = Image::USED_CHANNELS_RGB;
@@ -75,6 +77,7 @@ static bool pack_raw_image(const Ref<Image> &p_image) {
 		channels = alpha == 255 ? Image::USED_CHANNELS_RGB : Image::USED_CHANNELS_RGBA;
 	}
 	Image::_image_compress_bc_func(p_image.ptr(), channels);
+	print_line(vformat("[GARDEN_PACKED] %dx%d in %.1f ms on_main=%d path=%s", p_image->get_width(), p_image->get_height(), (OS::get_singleton()->get_ticks_usec() - from_usec) * 0.001, int(Thread::is_main_thread()), p_path));
 	return p_image->is_compressed();
 }
 
@@ -176,7 +179,7 @@ void PortableCompressedTexture2D::_apply_data(const Vector<uint8_t> &p_data, boo
 #endif
 			const int64_t skipped_bytes = skipped_mipmaps > 0 ? Image::get_image_mipmap_offset(size.width, size.height, format, skipped_mipmaps) : 0;
 			image.instantiate(int(size.width) >> skipped_mipmaps, int(size.height) >> skipped_mipmaps, mipmaps, format, p_data.slice(HEADER_SIZE + skipped_bytes));
-			if (packs_raw && image->get_format() == format && pack_raw_image(image)) {
+			if (packs_raw && image->get_format() == format && pack_raw_image(image, get_path())) {
 				format = image->get_format();
 			}
 		} break;
