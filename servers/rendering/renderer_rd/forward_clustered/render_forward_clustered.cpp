@@ -4584,7 +4584,11 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 
 void RenderForwardClustered::_render_shadow_process() {
 	RenderingDevice *rd = RenderingDevice::get_singleton();
-	if (!render_list[RENDER_LIST_SECONDARY].elements.is_empty() && scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
+	const uint32_t element_count = render_list[RENDER_LIST_SECONDARY].elements.size();
+	if (element_count > 0 && SceneState::fits_instance_buffers()) {
+		scene_state.upload_kept_instance_data(RENDER_LIST_SECONDARY, element_count);
+	}
+	if (element_count > 0 && scene_state.instance_buffer[RENDER_LIST_SECONDARY].get_size(0u) > 0u) {
 		rd->buffer_flush(scene_state.instance_buffer[RENDER_LIST_SECONDARY]._get(0u));
 	}
 

@@ -553,6 +553,7 @@ private:
 
 		MultiUmaBuffer<1u> instance_buffer[RENDER_LIST_MAX] = { MultiUmaBuffer<1u>("RENDER_LIST_OPAQUE"), MultiUmaBuffer<1u>("RENDER_LIST_MOTION"), MultiUmaBuffer<1u>("RENDER_LIST_FADE"), MultiUmaBuffer<1u>("RENDER_LIST_ALPHA"), MultiUmaBuffer<1u>("RENDER_LIST_SECONDARY") };
 		InstanceData *curr_gpu_ptr[RENDER_LIST_MAX] = {};
+		LocalVector<InstanceData> kept_instance_data;
 
 		LightmapCaptureData *lightmap_captures = nullptr;
 		uint32_t max_lightmap_captures;
@@ -600,6 +601,8 @@ private:
 		LocalVector<ShadowPass> shadow_passes;
 		ShadowStaticCacheOverride shadow_cache_override;
 
+		static bool fits_instance_buffers();
+		void upload_kept_instance_data(RenderListType p_render_list, uint32_t p_element_count);
 		void grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, bool p_append);
 	} scene_state;
 

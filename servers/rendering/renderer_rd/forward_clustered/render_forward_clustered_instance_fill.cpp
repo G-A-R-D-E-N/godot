@@ -41,8 +41,28 @@
 
 using namespace RendererSceneRenderImplementation;
 
+bool RenderForwardClustered::SceneState::fits_instance_buffers() {
+	static const bool fits = GLOBAL_GET("rendering/limits/forward_renderer/fit_instance_buffers");
+	return fits;
+}
+
+void RenderForwardClustered::SceneState::upload_kept_instance_data(RenderListType p_render_list, uint32_t p_element_count) {
+	ERR_FAIL_COND(p_element_count == 0 || p_element_count > kept_instance_data.size());
+	grow_instance_buffer(p_render_list, p_element_count, false);
+	curr_gpu_ptr[p_render_list] = reinterpret_cast<InstanceData *>(instance_buffer[p_render_list].map_raw_for_upload(0u));
+	ERR_FAIL_NULL(curr_gpu_ptr[p_render_list]);
+	memcpy(curr_gpu_ptr[p_render_list], kept_instance_data.ptr(), p_element_count * sizeof(InstanceData));
+}
+
 void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_render_list, uint32_t p_req_element_count, bool p_append) {
 	if (p_req_element_count > 0) {
+		if (fits_instance_buffers()) {
+			DEV_ASSERT(!p_append);
+			const uint32_t places = FittedUmaSizes::round_up(p_req_element_count, INSTANCE_DATA_BUFFER_MIN_SIZE);
+			instance_buffer[p_render_list].prepare_for_map_fitted(places * sizeof(SceneState::InstanceData), MultiUmaBufferType::STORAGE);
+			curr_gpu_ptr[p_render_list] = nullptr;
+			return;
+		}
 		if (instance_buffer[p_render_list].get_size(0u) < p_req_element_count * sizeof(SceneState::InstanceData)) {
 			instance_buffer[p_render_list].uninit();
 			uint32_t new_size = Math::nearest_power_of_2_templated(MAX(uint64_t(INSTANCE_DATA_BUFFER_MIN_SIZE), p_req_element_count));
@@ -247,11 +267,16 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	if (p_render_list == RENDER_LIST_OPAQUE) {
 		RenderingDevice::get_singleton()->buffer_write_tasks_wait();
 	}
-	scene_state.grow_instance_buffer(p_render_list, p_offset + element_total, p_offset != 0u);
-	if (!scene_state.curr_gpu_ptr[p_render_list] && element_total > 0u) {
-		element_total += p_offset;
-		p_offset = 0u;
-		scene_state.curr_gpu_ptr[p_render_list] = reinterpret_cast<SceneState::InstanceData *>(scene_state.instance_buffer[p_render_list].map_raw_for_upload(0u));
+	const bool keeps_data = !p_update_buffer && SceneState::fits_instance_buffers();
+	if (keeps_data) {
+		scene_state.kept_instance_data.resize(p_offset + element_total);
+	} else {
+		scene_state.grow_instance_buffer(p_render_list, p_offset + element_total, p_offset != 0u);
+		if (!scene_state.curr_gpu_ptr[p_render_list] && element_total > 0u) {
+			element_total += p_offset;
+			p_offset = 0u;
+			scene_state.curr_gpu_ptr[p_render_list] = reinterpret_cast<SceneState::InstanceData *>(scene_state.instance_buffer[p_render_list].map_raw_for_upload(0u));
+		}
 	}
 
 	if (p_render_info) {
@@ -263,7 +288,7 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 	const void *prev_feedback_material = nullptr;
 	uint32_t prev_feedback_index = UINT32_MAX;
 #endif
-	SceneState::InstanceData *gpu_ptr = scene_state.curr_gpu_ptr[p_render_list] + p_offset;
+	SceneState::InstanceData *gpu_ptr = (keeps_data ? scene_state.kept_instance_data.ptr() : scene_state.curr_gpu_ptr[p_render_list]) + p_offset;
 	InstanceSurfaceBounds bounds;
 
 	static constexpr uint32_t MIN_WORKER_ELEMENTS = 256;

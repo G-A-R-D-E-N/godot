@@ -3869,6 +3869,10 @@
 			If [code]true[/code], several worker threads sort the visible objects into the render lists. This shortens the work of the rendering thread in scenes with many objects. The picture is the same in both cases.
 			[b]Note:[/b] Only used by the Forward+ renderer.
 		</member>
+		<member name="rendering/limits/forward_renderer/fit_instance_buffers" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], every render list of a frame gets a video memory buffer of its own size. If [code]false[/code], the shadow lists of all lights get a buffer that is as large as the longest list so far, rounded up to a power of two. This saves video memory in scenes where several lights cast shadows. The picture is the same in both cases.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Forward+ renderer.
+		</member>
 		<member name="rendering/limits/forward_renderer/instance_data_on_worker" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a worker thread writes the transforms and other values of the drawn objects while the rendering thread carries on. The picture is the same in both cases.
 			[b]Note:[/b] Only used by the Forward+ renderer.
