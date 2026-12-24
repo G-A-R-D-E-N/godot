@@ -1158,6 +1158,16 @@ private:
 		void wait_for_turn(GeometryInstanceForwardClustered *p_instance);
 		void move_to(RenderList *p_lists, uint32_t *r_taken, const uint32_t *p_until) const;
 	};
+	struct FillTimes {
+		bool enabled = false;
+		uint32_t changed_objects = 0;
+		uint32_t left_kept = 0;
+		uint32_t in_turn = 0;
+		uint64_t changed_usec = 0;
+		uint64_t pipelines_usec = 0;
+		uint64_t kept_usec = 0;
+		uint64_t loop_usec = 0;
+	} fill_times;
 	static constexpr uint32_t MAX_FILL_PARTS = 16;
 	static constexpr uint32_t MIN_INSTANCES_PER_FILL_PART = 96;
 	FillPart fill_parts[MAX_FILL_PARTS];

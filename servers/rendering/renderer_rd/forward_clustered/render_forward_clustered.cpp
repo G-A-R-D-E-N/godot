@@ -1113,7 +1113,12 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	const uint32_t own_motion_flags = GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR | (scene_state.motion_from_depth ? GeometryInstanceSurfaceDataCache::FLAG_USES_TEMPORAL_REACTIVE : 0);
 	const uint64_t visbuf_epoch = visbuf_live ? RendererRD::VisbufPass::get_live_material_epoch() * 2 + (cluster_draw.mode == CLUSTERS_NORMAL_SHADER ? 1 : 0) : 0;
 	const uint32_t cluster_features = (p_using_opaque_gi ? uint32_t(INSTANCE_DATA_FLAG_USE_GI_BUFFERS) : 0u) | (p_using_sdfgi ? uint32_t(INSTANCE_DATA_FLAG_USE_SDFGI) : 0u) | (needs_motion ? uint32_t(INSTANCE_DATA_FLAGS_DYNAMIC) : 0u);
+	const uint64_t kept_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const uint32_t kept_before = cluster_list.instances.size();
 	const bool keeps_clusters = p_render_list == RENDER_LIST_OPAQUE && !p_append && _use_cluster_list(visbuf_live && !debug_overdraw, cluster_features);
+	const uint64_t loop_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
+	fill_times.left_kept += kept_before - cluster_list.instances.size();
+	fill_times.kept_usec += loop_from_usec - kept_from_usec;
 	const bool notes_normal_draws = visbuf_live && unlikely(RendererRD::VisbufPass::is_stats_enabled()) && OS::get_singleton()->get_ticks_usec() - normal_draw_notes.printed_usec >= 1000000u;
 
 	if (!p_append) {
@@ -1480,6 +1485,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				fill_instance(turn.instance, nullptr);
 			}
 			part.move_to(render_list, taken, nullptr);
+			fill_times.in_turn += part.turns.size();
 			whole.used |= part.used;
 			whole.primitives += part.primitives;
 		}
@@ -1490,6 +1496,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		fill_instance(get_instance(i), nullptr);
 	}
 
+	fill_times.loop_usec += unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() - loop_from_usec : 0;
 	if (p_render_data->render_info && (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_SECONDARY)) {
 		p_render_data->render_info->info[p_render_list == RENDER_LIST_OPAQUE ? RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE : RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += whole.primitives;
 	}
@@ -2598,6 +2605,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}();
 	const bool grfc_time = (garden_rfc_stall_usec > 0) || garden_rcpu_split;
 	const uint64_t grfc_t0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
+	fill_times = FillTimes();
+	fill_times.enabled = grfc_time;
 	uint64_t grfc_t_list = 0, grfc_t_sort = 0;
 	uint64_t grfc_t_vbd0 = 0, grfc_t_vbd1 = 0, grfc_t_vbr0 = 0, grfc_t_vbr1 = 0, grfc_t_op1 = 0, grfc_t_alpha0 = 0, grfc_t_alpha1 = 0;
 	scene_state.used_uniform_buffer_count = 0;
@@ -2881,6 +2890,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_fill_instance_data(RENDER_LIST_MOTION, render_info);
 	_fill_instance_data(RENDER_LIST_FADE, render_info);
 	const uint64_t grfc_t2 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
+	const FillTimes fill_before_shadows = fill_times;
+	fill_times = FillTimes();
+	fill_times.enabled = grfc_time;
 
 	RD::get_singleton()->draw_command_end_label();
 
@@ -3855,6 +3867,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					(double)(grfc_t3 - grfc_t2) * 0.001,
 					(double)(grfc_t4 - grfc_t3) * 0.001,
 					(double)(grfc_t6 - grfc_t4) * 0.001));
+			print_line(vformat("[GARDEN_FILL_SPLIT] changed=%d in %.2fms pipelines=%.2fms kept=%.2fms left=%d loop=%.2fms objects=%d in_turn=%d | shadows: changed=%d in %.2fms pipelines=%.2fms loop=%.2fms",
+					fill_before_shadows.changed_objects, fill_before_shadows.changed_usec * 0.001, fill_before_shadows.pipelines_usec * 0.001, fill_before_shadows.kept_usec * 0.001, fill_before_shadows.left_kept, fill_before_shadows.loop_usec * 0.001, (int64_t)p_render_data->instances->size(), fill_before_shadows.in_turn,
+					fill_times.changed_objects, fill_times.changed_usec * 0.001, fill_times.pipelines_usec * 0.001, fill_times.loop_usec * 0.001));
 		}
 		if (garden_rcpu_split && !is_reflection_probe) {
 			static uint64_t s_win = 0, s_n = 0, s_tot = 0, s_set = 0, s_fill = 0, s_vbd = 0, s_pre = 0, s_preop = 0, s_vbr = 0, s_op = 0, s_post = 0, s_list = 0, s_sort = 0, s_inst = 0, s_wait = 0, s_alpha = 0, s_before_alpha = 0;
@@ -6429,11 +6444,18 @@ bool RenderForwardClustered::_mesh_generate_all_pipelines_for_surface_cache(Geom
 }
 
 void RenderForwardClustered::_update_dirty_geometry_instances() {
+	const uint64_t from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 	while (geometry_instance_dirty_list.first()) {
+		fill_times.changed_objects++;
 		_geometry_instance_update(geometry_instance_dirty_list.first()->self());
 	}
+	const uint64_t changed_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	_update_dirty_geometry_pipelines();
+	if (unlikely(fill_times.enabled)) {
+		fill_times.changed_usec += changed_usec - from_usec;
+		fill_times.pipelines_usec += OS::get_singleton()->get_ticks_usec() - changed_usec;
+	}
 }
 
 void RenderForwardClustered::_update_dirty_geometry_pipelines() {
