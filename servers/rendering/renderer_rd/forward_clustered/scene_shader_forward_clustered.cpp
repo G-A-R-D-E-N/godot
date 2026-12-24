@@ -395,11 +395,11 @@ uint16_t SceneShaderForwardClustered::ShaderData::_get_shader_version(PipelineVe
 		} break;
 		case PIPELINE_VERSION_CLUSTER_DEPTH_NORMAL_ROUGHNESS:
 			return SHADER_VERSION_CLUSTER_DEPTH_NORMAL_ROUGHNESS;
-		case PIPELINE_VERSION_CLUSTER_COLOR:
-			if (p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_SSS_RADIUS) {
-				return SHADER_VERSION_CLUSTER_COLOR_SSS_RADIUS;
-			}
-			return (p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_SEPARATE_SPECULAR) ? SHADER_VERSION_CLUSTER_COLOR_SEPARATE_SPECULAR : SHADER_VERSION_CLUSTER_COLOR;
+		case PIPELINE_VERSION_CLUSTER_COLOR: {
+			const uint32_t output = (p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_SSS_RADIUS) ? 2 : ((p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_SEPARATE_SPECULAR) ? 1 : 0);
+			const uint32_t sources = ((p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_BOUNCE_SOURCE) ? 1 : 0) | ((p_color_pass_flags & PIPELINE_COLOR_PASS_FLAG_REFLECTION_SOURCE) ? 2 : 0);
+			return SHADER_VERSION_CLUSTER_COLOR + output + sources * 3;
+		}
 		default: {
 			DEV_ASSERT(false && "Unknown pipeline version.");
 			return 0;
@@ -840,14 +840,14 @@ void SceneShaderForwardClustered::init(const String p_defines) {
 			shader_versions.push_back(ShaderRD::VariantDefine(group, version, false));
 		}
 
-		static const char *cluster_defines[SHADER_VERSION_MAX - SHADER_VERSION_CLUSTER_FIRST] = {
-			"\n#define CLUSTER_DRAW\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_NORMAL_ROUGHNESS\n",
-			"\n#define CLUSTER_DRAW\n",
-			"\n#define CLUSTER_DRAW\n#define MODE_SEPARATE_SPECULAR\n",
-			"\n#define CLUSTER_DRAW\n#define MODE_SEPARATE_SPECULAR\n#define SSS_RADIUS_OUTPUT\n",
-		};
-		for (const char *defines : cluster_defines) {
-			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_CLUSTER, defines, false));
+		shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_CLUSTER, "\n#define CLUSTER_DRAW\n#define MODE_RENDER_DEPTH\n#define MODE_RENDER_NORMAL_ROUGHNESS\n", false));
+		for (int i = 0; i < SHADER_VERSION_MAX - SHADER_VERSION_CLUSTER_COLOR; i++) {
+			String version = "\n#define CLUSTER_DRAW\n";
+			version += i % 3 > 0 ? "#define MODE_SEPARATE_SPECULAR\n" : "";
+			version += i % 3 > 1 ? "#define SSS_RADIUS_OUTPUT\n" : "";
+			version += (i / 3) & 1 ? "#define MODE_BOUNCE_SOURCE\n" : "";
+			version += (i / 3) & 2 ? "#define MODE_REFLECTION_SOURCE\n" : "";
+			shader_versions.push_back(ShaderRD::VariantDefine(SHADER_GROUP_CLUSTER, version, false));
 		}
 
 		Vector<uint64_t> dynamic_buffers;

@@ -48,6 +48,8 @@ using namespace RendererSceneRenderImplementation;
 
 uint32_t RenderForwardClustered::_get_cluster_pipeline_flags(uint32_t p_color_pass_flags) {
 	return ((p_color_pass_flags & COLOR_PASS_FLAG_SEPARATE_SPECULAR) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SEPARATE_SPECULAR : 0) |
+			((p_color_pass_flags & COLOR_PASS_FLAG_BOUNCE_SOURCE) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_BOUNCE_SOURCE : 0) |
+			((p_color_pass_flags & COLOR_PASS_FLAG_REFLECTION_SOURCE) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_REFLECTION_SOURCE : 0) |
 			((p_color_pass_flags & COLOR_PASS_FLAG_SSS_RADIUS) ? SceneShaderForwardClustered::PIPELINE_COLOR_PASS_FLAG_SSS_RADIUS : 0);
 }
 
@@ -93,15 +95,9 @@ void RenderForwardClustered::_begin_cluster_draw(const RenderDataRD *p_render_da
 	cluster_draw.context = &p_rb_data->cluster_context;
 	cluster_draw.mode = draws_now ? CLUSTERS_OFF : CLUSTERS_RESOLVE;
 	scene_shader.enable_cluster_shader_group();
-	const uint32_t unsupported = COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_MULTIVIEW | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE | COLOR_PASS_FLAG_TRANSPARENT;
+	const uint32_t unsupported = COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_MULTIVIEW | COLOR_PASS_FLAG_TRANSPARENT;
 	if (p_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) {
 		WARN_PRINT_ONCE("The Normal Shader mode of rendering/occlusion/cluster_draw_mode does not work with motion vectors and MSAA together. Clusters are drawn as separate objects.");
-	}
-	if (p_color_pass_flags & COLOR_PASS_FLAG_BOUNCE_SOURCE) {
-		WARN_PRINT_ONCE("The Normal Shader mode of rendering/occlusion/cluster_draw_mode does not work with SSIL yet. Clusters are drawn as separate objects.");
-	}
-	if (p_color_pass_flags & COLOR_PASS_FLAG_REFLECTION_SOURCE) {
-		WARN_PRINT_ONCE("The Normal Shader mode of rendering/occlusion/cluster_draw_mode does not work with SSR yet. Clusters are drawn as separate objects.");
 	}
 	if (!cluster_draw.context->depth_fits || (p_color_pass_flags & unsupported) || get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_DISABLED || p_render_data->scene_data->cam_transform.basis.determinant() < 0) {
 		return;
