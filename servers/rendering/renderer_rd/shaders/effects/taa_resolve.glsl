@@ -451,6 +451,7 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	if (params.spread_memory > 0.0 && in_screen) {
 		float kept = texelFetch(tex_history, clamp_reprojected_coord(uv_reprojected), 0).a;
 		remembered_spread = (1.0 / clamp(kept, 0.5, 1.0) - 1.0) * (1.0 - factor_disocclusion);
+		remembered_spread *= 1.0 - smoothstep(0.5, 2.0, length((velocity - velocity_own) * params.resolution));
 #ifdef GARDEN_TAA
 		remembered_spread *= 1.0 - mask;
 #endif
