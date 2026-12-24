@@ -1,6 +1,7 @@
 #define OWN_LIGHT_LAMPS (1u << 16)
 #define OWN_LIGHT_OCCLUSION (1u << 17)
 #define OWN_LIGHT_DECALS (1u << 18)
+#define OWN_LIGHT_PROBES (1u << 19)
 #define OWN_LIGHT_NORMALS_ONLY (1u << 20)
 
 #define MAX_VIEWS 2
@@ -11,6 +12,9 @@
 
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS (1u << 4)
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS (1u << 5)
+#define SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_PROBES (1u << 10)
+#define SCREEN_SPACE_EFFECTS_FLAGS_UNIFIED_LOOKUP (1u << 13)
+#define SCREEN_SPACE_EFFECTS_FLAGS_HORIZON_GEOMETRIC (1u << 14)
 #define SHADING_FLAGS_SKIP_UNLIT_SURFACES (1u << 0)
 
 layout(set = 0, binding = 30, std140) uniform OwnLightUniforms {
@@ -329,4 +333,39 @@ void own_decals(vec3 p_geo_normal, inout vec3 r_albedo, inout vec3 r_normal, ino
 		}
 	}
 	own_decal_emission *= scene_data_block.data.emissive_exposure_normalization;
+}
+
+void own_probe_light(ShadedSurface p, inout vec3 r_ambient_light, out vec4 r_mirror) {
+	r_mirror = vec4(0.0);
+	uint offset = own_cluster_offset(4u);
+	uvec4 range = own_cluster_range(offset);
+	if (range.z >= range.w) {
+		return;
+	}
+	mat3 to_view = mat3(resolve_frame.view_matrix);
+	vec3 normal = to_view * p.normal;
+	bool unified_lookup = (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_UNIFIED_LOOKUP) != 0u;
+	bool horizon_geometric = (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_HORIZON_GEOMETRIC) != 0u;
+	float bend = p.filtered_roughness * p.filtered_roughness;
+	vec3 ref_vec = mix(normalize(reflect(to_view * -p.view, normal)), normal, unified_lookup ? bend : bend * bend);
+	vec4 ambient_accum = vec4(0.0);
+	for (uint i = range.z; i < range.w; i++) {
+		uint mask = own_cluster_mask(offset, i, range);
+		while (mask != 0u && (r_mirror.a < 1.0 || ambient_accum.a < 1.0)) {
+			uint bit = uint(findMSB(mask));
+			mask &= ~(1u << bit);
+			uint index = 32u * i + bit;
+			if ((reflections.data[index].mask & own_layers) != 0u) {
+				reflection_process(index, own_vertex, ref_vec, normal, p.filtered_roughness, r_ambient_light, ambient_accum, r_mirror);
+			}
+		}
+	}
+	r_ambient_light = r_ambient_light * max(1.0 - ambient_accum.a, 0.0) + ambient_accum.rgb;
+	if ((implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_PROBES) == 0u) {
+		r_mirror = vec4(0.0);
+	}
+	if (unified_lookup || horizon_geometric) {
+		float horizon = min(1.0 + dot(ref_vec, horizon_geometric ? to_view * p.geo_normal : normal), 1.0);
+		r_mirror.rgb *= horizon * horizon;
+	}
 }

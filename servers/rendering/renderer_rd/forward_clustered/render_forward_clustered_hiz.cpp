@@ -453,6 +453,9 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 		if ((parts & Pass::OWN_LIGHT_PART_DECALS) && (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_HAS_DECALS)) {
 			r_inputs.output_flags |= Pass::OWN_LIGHT_DECALS;
 		}
+		if ((parts & Pass::OWN_LIGHT_PART_PROBES) && (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_HAS_REFLECTION_PROBES)) {
+			r_inputs.output_flags |= Pass::OWN_LIGHT_PROBES;
+		}
 	}
 
 	RID shadow_atlas = !p_normals_only && p_render_data->shadow_atlas.is_valid() ? light_storage->shadow_atlas_get_texture(p_render_data->shadow_atlas) : RID();

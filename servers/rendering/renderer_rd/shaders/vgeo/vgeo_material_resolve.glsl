@@ -459,11 +459,16 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 		ambient_light = mix(ambient_light, rad_amb * resolve_frame.sun_color_ambient.a, resolve_frame.ambient_color_mix.a);
 	}
 
+	vec4 probe_mirror = vec4(0.0);
+	if ((params.output_flags & OWN_LIGHT_PROBES) != 0u) {
+		own_probe_light(p, ambient_light, probe_mirror);
+	}
+
 	vec3 gloss = vec3(1.0 - p.roughness);
 	vec3 dielectric_sky = dielectric + (max(gloss, dielectric) - dielectric) * fv5;
 	vec3 metal_sky = p.albedo + (max(gloss, p.albedo) - p.albedo) * fv5;
 	vec3 ambient = ambient_light * p.albedo * (p.specular_adds || p.engine_sky ? vec3(1.0) : vec3(1.0) - dielectric_sky) * ((1.0 - p.metallic) * open_share);
-	if (resolve_frame.mirror_light.w > 0.5 && !p.no_sky_mirror) {
+	if ((resolve_frame.mirror_light.w > 0.5 || probe_mirror.a > 0.0) && !p.no_sky_mirror) {
 		vec3 refl = reflect(-v, n);
 		refl = mix(refl, n, p.filtered_roughness * p.filtered_roughness);
 		float horizon = min(1.0 + dot(refl, (params.output_flags & 64u) != 0u ? p.geo_normal : n), 1.0);
@@ -471,10 +476,12 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 		if ((params.output_flags & OWN_LIGHT_DECALS) != 0u && !p.engine_sky) {
 			weight = mix(weight, energy * ((clamp(50.0 * f0.g, p.metallic, 1.0) - f0) * dfg_terms.r + f0 * dfg_terms.g), own_decal_coverage);
 		}
+		vec3 open_weight = weight;
 		const bool has_bent_normals = own_has_bent_normals();
 		weight *= has_bent_normals ? 1.0 : clamp(pow(ndv + p.occlusion, exp2(-16.0 * p.filtered_roughness * p.filtered_roughness - 1.0)) - 1.0 + p.occlusion, 0.0, 1.0);
 		if (p.engine_sky) {
 			weight = energy * ((clamp(50.0 * f0.g, p.metallic, 1.0) - f0) * dfg_terms.r + f0 * dfg_terms.g);
+			open_weight = weight;
 			if ((params.output_flags & 1024u) != 0u && !has_bent_normals) {
 				vec3 seen_light = (params.output_flags & OWN_LIGHT_OCCLUSION) != 0u ? ambient_light * open_share : ambient_light;
 				float seen = min(dot(seen_light, vec3(0.3, 0.59, 0.11)) * 8.0, 1.0);
@@ -487,6 +494,10 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 		vec3 mirrored = resolve_frame.mirror_light.rgb;
 		if (resolve_frame.mirror_light.w < 1.5) {
 			mirrored *= sky_mirror_light(refl, p.filtered_roughness) * (horizon * horizon);
+		}
+		if (probe_mirror.a > 0.0) {
+			mirrored *= resolve_frame.mirror_light.w > 0.5 ? max(1.0 - probe_mirror.a, 0.0) : 0.0;
+			ambient += probe_mirror.rgb * open_weight;
 		}
 		ambient += mirrored * weight;
 	}
@@ -804,7 +815,7 @@ void main() {
 			float inv_cam_dist = inversesqrt(max(cam_dist_sq, 1e-12));
 			cam_dist = cam_dist_sq * inv_cam_dist;
 			view_dir = to_cam * inv_cam_dist;
-			if ((params.output_flags & (OWN_LIGHT_LAMPS | OWN_LIGHT_DECALS)) != 0u) {
+			if ((params.output_flags & (OWN_LIGHT_LAMPS | OWN_LIGHT_DECALS | OWN_LIGHT_PROBES)) != 0u) {
 				own_light_begin(cref.batch_index, vec2(pixel) + 0.5, -to_cam, (wp1 - wp0) * bc.dbary_dx.y + (wp2 - wp0) * bc.dbary_dx.z, (wp1 - wp0) * bc.dbary_dy.y + (wp2 - wp0) * bc.dbary_dy.z);
 			}
 			if ((params.output_flags & OWN_LIGHT_DECALS) != 0u) {
