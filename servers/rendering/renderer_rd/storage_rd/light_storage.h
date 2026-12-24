@@ -1345,7 +1345,7 @@ public:
 	_FORCE_INLINE_ RID directional_shadow_get_static_fb() { return directional_shadow.static_atlas.fb; }
 	virtual uint64_t directional_shadow_get_static_atlas_generation() const override { return directional_shadow.static_atlas.generation; }
 	virtual RID directional_shadow_get_static_atlas_owner() const override { return directional_shadow.static_atlas.owner; }
-	virtual bool directional_shadow_claim_static_atlas(RID p_light_instance, RID p_viewport, uint32_t p_scene_objects, uint64_t p_frame) override { return directional_shadow.static_atlas.claim(p_light_instance, p_viewport, directional_shadow.light_count, p_scene_objects, p_frame); }
+	virtual bool directional_shadow_claim_static_atlas(RID p_light_instance, RID p_viewport, RSE::LightDirectionalShadowMode p_shadow_mode, uint32_t p_scene_objects, uint32_t p_pixels, uint64_t p_frame) override { return directional_shadow.static_atlas.claim(p_light_instance, p_viewport, p_shadow_mode, directional_shadow.light_count, p_scene_objects, p_pixels, p_frame); }
 
 	_FORCE_INLINE_ int directional_shadow_get_size() {
 		return directional_shadow.size;

@@ -67,6 +67,7 @@ struct DirectionalShadowCacheContext {
 	const StaticShadowInvalidationLog *invalidation = nullptr;
 	uint32_t visible_layers = 0;
 	uint32_t scene_objects = 0;
+	uint32_t pixels = 0;
 	uint64_t frame = 0;
 	bool enabled = false;
 };
@@ -914,8 +915,10 @@ struct DirectionalShadowStaticAtlas {
 	uint64_t generation = 0;
 	RID owner;
 	RID owner_viewport;
+	RSE::LightDirectionalShadowMode owner_shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL;
 	int owner_light_count = 0;
 	uint32_t owner_objects = 0;
+	uint32_t owner_pixels = 0;
 	uint64_t owner_frame = 0;
 
 	void invalidate() {
@@ -923,17 +926,20 @@ struct DirectionalShadowStaticAtlas {
 		owner = RID();
 	}
 
-	bool claim(RID p_light_instance, RID p_viewport, int p_light_count, uint32_t p_objects, uint64_t p_frame) {
-		if (owner.is_valid() && owner_viewport != p_viewport && p_frame - owner_frame <= OWNER_KEEPS_FRAMES && p_objects / 2 <= owner_objects) {
+	bool claim(RID p_light_instance, RID p_viewport, RSE::LightDirectionalShadowMode p_shadow_mode, int p_light_count, uint32_t p_objects, uint32_t p_pixels, uint64_t p_frame) {
+		const bool is_larger = p_objects / 2 > owner_objects || (p_objects >= owner_objects && p_pixels / 2 > owner_pixels);
+		if (owner.is_valid() && owner_viewport != p_viewport && p_frame - owner_frame <= OWNER_KEEPS_FRAMES && !is_larger) {
 			return false;
 		}
-		if (owner != p_light_instance || owner_viewport != p_viewport || owner_light_count != p_light_count) {
+		if (owner != p_light_instance || owner_viewport != p_viewport || owner_shadow_mode != p_shadow_mode || owner_light_count != p_light_count) {
 			invalidate();
 			owner = p_light_instance;
 			owner_viewport = p_viewport;
+			owner_shadow_mode = p_shadow_mode;
 			owner_light_count = p_light_count;
 		}
 		owner_objects = p_objects;
+		owner_pixels = p_pixels;
 		owner_frame = p_frame;
 		return true;
 	}
@@ -980,7 +986,7 @@ struct DirectionalShadowStaticAtlas {
 	}
 };
 
-inline DirectionalShadowCacheContext make_directional_shadow_cache_context(RID p_viewport, StaticShadowInvalidationLog *p_invalidation, uint32_t p_visible_layers, uint32_t p_scene_objects, uint64_t p_frame, bool p_enabled) {
+inline DirectionalShadowCacheContext make_directional_shadow_cache_context(RID p_viewport, StaticShadowInvalidationLog *p_invalidation, uint32_t p_visible_layers, uint32_t p_scene_objects, uint32_t p_pixels, uint64_t p_frame, bool p_enabled) {
 	if (p_invalidation) {
 		p_invalidation->seal_frame();
 	}
@@ -989,6 +995,7 @@ inline DirectionalShadowCacheContext make_directional_shadow_cache_context(RID p
 	ctx.invalidation = p_invalidation;
 	ctx.visible_layers = p_visible_layers;
 	ctx.scene_objects = p_scene_objects;
+	ctx.pixels = p_pixels;
 	ctx.frame = p_frame;
 	ctx.enabled = p_enabled && p_invalidation != nullptr;
 	return ctx;
@@ -1053,7 +1060,7 @@ struct DirectionalShadowLightCacheSession {
 
 	template <typename LightDataT, typename LightStorageT>
 	DirectionalShadowLightCacheSession(const DirectionalShadowCacheContext &p_ctx, const DirectionalShadowSessionKey &p_key, LightDataT *p_light, LightStorageT *p_light_storage) {
-		active = p_ctx.enabled && p_key.shadow_index == 0 && p_ctx.invalidation != nullptr && p_light_storage->directional_shadow_claim_static_atlas(p_light->instance, p_ctx.viewport, p_ctx.scene_objects, p_ctx.frame);
+		active = p_ctx.enabled && p_key.shadow_index == 0 && p_ctx.invalidation != nullptr && p_light_storage->directional_shadow_claim_static_atlas(p_light->instance, p_ctx.viewport, p_key.shadow_mode, p_ctx.scene_objects, p_ctx.pixels, p_ctx.frame);
 		if (!active) {
 			return;
 		}

@@ -900,6 +900,12 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 				if (light->D) {
 					instance->scenario->directional_lights.erase(light->D);
 					light->D = nullptr;
+					for (DirectionalCascadeCache &cache : light->cascade_cache) {
+						cache.valid = false;
+					}
+					if (light->spread_redraw.cascade >= 0) {
+						light->spread_redraw.cancel(&instance->scenario->static_shadow_invalidation);
+					}
 				}
 			} break;
 			case RSE::INSTANCE_REFLECTION_PROBE: {
@@ -3123,6 +3129,7 @@ void RendererSceneCull::render_camera(const Ref<RenderSceneBuffers> &p_render_bu
 	Transform3D transform = camera->transform;
 	bool vaspect = camera->vaspect;
 	const bool is_orthogonal = _camera_update_projections(camera, p_viewport_size);
+	view_pixels = uint32_t(p_viewport_size.width * p_viewport_size.height);
 
 	if (camera->projections.size() == 1) {
 		camera_data.set_camera(transform * camera->offsets[0], camera->projections[0], is_orthogonal, vaspect, jitter, taa_frame_count, camera->visible_layers);
@@ -4097,7 +4104,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		RSG::light_storage->set_directional_shadow_count(lights_with_shadow.size());
 
 		for (int i = 0; i < lights_with_shadow.size(); i++) {
-			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, make_directional_shadow_cache_context(p_viewport, scenario ? &scenario->static_shadow_invalidation : nullptr, p_visible_layers, scenario ? scenario->instance_data.size() : 0, RSG::rasterizer->get_frame_number(), directional_shadow_static_cache_enabled && scene_render->directional_shadow_static_cache_supported() && !render_reflection_probe && p_viewport.is_valid() && scenario != nullptr));
+			_light_instance_setup_directional_shadow(i, lights_with_shadow[i], p_camera_data->main_transform, p_camera_data->main_projection, p_camera_data->is_orthogonal, p_camera_data->vaspect, make_directional_shadow_cache_context(p_viewport, scenario ? &scenario->static_shadow_invalidation : nullptr, p_visible_layers, scenario ? scenario->instance_data.size() : 0, view_pixels, RSG::rasterizer->get_frame_number(), directional_shadow_static_cache_enabled && scene_render->directional_shadow_static_cache_supported() && !render_reflection_probe && p_viewport.is_valid() && scenario != nullptr));
 		}
 	}
 

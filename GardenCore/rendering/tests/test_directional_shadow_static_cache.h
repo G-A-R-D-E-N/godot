@@ -657,7 +657,7 @@ TEST_CASE("[ShadowCache] A change redraws only its own tiles, a new caster is ad
 	struct FakeStorage {
 		uint64_t directional_shadow_get_static_atlas_generation() { return 0; }
 		RID directional_shadow_get_static_atlas_owner() { return RID(); }
-		bool directional_shadow_claim_static_atlas(RID, RID, uint32_t, uint64_t) { return true; }
+		bool directional_shadow_claim_static_atlas(RID, RID, RSE::LightDirectionalShadowMode, uint32_t, uint32_t, uint64_t) { return true; }
 	};
 	StaticShadowInvalidationLog log;
 	FakeLight light;
@@ -834,27 +834,48 @@ TEST_CASE("[ShadowCache] A small second view does not take the kept shadow of a 
 	const RID world_view = RID::from_uint64(2);
 	const RID small_sun = RID::from_uint64(3);
 	const RID small_view = RID::from_uint64(4);
+	const RSE::LightDirectionalShadowMode splits = RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS;
 	DirectionalShadowStaticAtlas atlas;
 
-	CHECK(atlas.claim(small_sun, small_view, 3, 20, 1));
-	CHECK(atlas.claim(world_sun, world_view, 1, 80000, 1));
+	CHECK(atlas.claim(small_sun, small_view, splits, 3, 20, 260000, 1));
+	CHECK(atlas.claim(world_sun, world_view, splits, 1, 80000, 2000000, 1));
 	const uint64_t kept = atlas.generation;
 	for (uint64_t frame = 2; frame < 200; frame++) {
-		CHECK_FALSE(atlas.claim(small_sun, small_view, 3, 20, frame));
-		CHECK(atlas.claim(world_sun, world_view, 1, 80000, frame));
+		CHECK_FALSE(atlas.claim(small_sun, small_view, splits, 3, 20, 260000, frame));
+		CHECK(atlas.claim(world_sun, world_view, splits, 1, 80000, 2000000, frame));
 	}
 	CHECK(atlas.generation == kept);
 	CHECK(atlas.owner == world_sun);
 
-	CHECK(atlas.claim(world_sun, world_view, 2, 80000, 200));
+	CHECK(atlas.claim(world_sun, world_view, splits, 2, 80000, 2000000, 200));
 	CHECK(atlas.generation == kept + 1);
 
-	CHECK(atlas.claim(small_sun, world_view, 2, 80000, 201));
+	CHECK(atlas.claim(small_sun, world_view, splits, 2, 80000, 2000000, 201));
 	CHECK(atlas.generation == kept + 2);
 
-	CHECK_FALSE(atlas.claim(small_sun, small_view, 3, 20, 201 + DirectionalShadowStaticAtlas::OWNER_KEEPS_FRAMES));
-	CHECK(atlas.claim(small_sun, small_view, 3, 20, 202 + DirectionalShadowStaticAtlas::OWNER_KEEPS_FRAMES));
+	CHECK_FALSE(atlas.claim(small_sun, small_view, splits, 3, 20, 260000, 201 + DirectionalShadowStaticAtlas::OWNER_KEEPS_FRAMES));
+	CHECK(atlas.claim(small_sun, small_view, splits, 3, 20, 260000, 202 + DirectionalShadowStaticAtlas::OWNER_KEEPS_FRAMES));
 	CHECK(atlas.owner_viewport == small_view);
+}
+
+TEST_CASE("[ShadowCache] The largest view of one world gets the kept shadow, whoever asks first") {
+	const RID sun = RID::from_uint64(1);
+	const RID large_view = RID::from_uint64(2);
+	const RID small_view = RID::from_uint64(3);
+	const RSE::LightDirectionalShadowMode splits = RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS;
+	DirectionalShadowStaticAtlas atlas;
+
+	CHECK(atlas.claim(sun, small_view, splits, 1, 80000, 260000, 1));
+	CHECK(atlas.claim(sun, large_view, splits, 1, 80000, 2000000, 1));
+	const uint64_t kept = atlas.generation;
+	for (uint64_t frame = 2; frame < 100; frame++) {
+		CHECK_FALSE(atlas.claim(sun, small_view, splits, 1, 80000, 260000, frame));
+		CHECK(atlas.claim(sun, large_view, splits, 1, 80000, 2000000, frame));
+	}
+	CHECK(atlas.generation == kept);
+
+	CHECK(atlas.claim(sun, large_view, RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS, 1, 80000, 2000000, 100));
+	CHECK(atlas.generation == kept + 1);
 }
 
 } // namespace TestDirectionalShadowStaticCache
