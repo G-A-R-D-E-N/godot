@@ -4329,11 +4329,71 @@ void RenderForwardClustered::_render_shadow_begin() {
 	// because _fill_instance_data will do that if it detects p_offset == 0u.
 }
 
+struct SunTileCount {
+	enum Why {
+		WHY_TYPE,
+		WHY_SHADER,
+		WHY_NUMBER,
+		WHY_ADOPTED,
+		WHY_REBUILD,
+		WHY_MAX,
+	};
+	struct Zone {
+		uint32_t passes = 0;
+		uint32_t whole = 0;
+		uint64_t copied = 0;
+		uint64_t drawn = 0;
+		uint64_t casters = 0;
+		uint64_t moved_by_shader = 0;
+		uint32_t why[WHY_MAX] = {};
+	};
+	Zone zones[DirectionalShadowLiveTiles::CASCADES];
+	uint64_t begin = 0;
+	int zone = 0;
+
+	static bool is_on() {
+		static const bool on = !OS::get_singleton()->get_environment("GARDEN_SUN_TILES").is_empty();
+		return on;
+	}
+	void because(Why p_why) {
+		zones[zone].why[p_why]++;
+	}
+	void end_pass(uint64_t p_copied, uint64_t p_drawn) {
+		Zone &z = zones[zone];
+		z.passes++;
+		z.whole += p_copied == DirectionalShadowLiveTiles::ALL;
+		for (uint64_t t = p_copied; t != 0; t &= t - 1) {
+			z.copied++;
+		}
+		for (uint64_t t = p_drawn; t != 0; t &= t - 1) {
+			z.drawn++;
+		}
+		const uint64_t now = OS::get_singleton()->get_ticks_usec();
+		if (now - begin < 2000000) {
+			return;
+		}
+		begin = now;
+		String text = "[GARDEN_SUN_TILES]";
+		for (int i = 0; i < DirectionalShadowLiveTiles::CASCADES; i++) {
+			Zone &c = zones[i];
+			if (c.passes > 0) {
+				const double n = c.passes;
+				text += vformat(" zone%d passes=%d whole=%d copied=%.1f drawn=%.1f casters=%.1f by_shader=%.1f why(type=%d shader=%d number=%d adopted=%d rebuild=%d)", i, c.passes, c.whole, c.copied / n, c.drawn / n, c.casters / n, c.moved_by_shader / n, c.why[0], c.why[1], c.why[2], c.why[3], c.why[4]);
+			}
+			c = Zone();
+		}
+		print_line(text);
+	}
+};
+
+static SunTileCount sun_tile_count;
+
 uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<RenderGeometryInstance *> &p_casters, const Projection &p_camera, const Transform3D &p_to_light) const {
 	uint64_t tiles = 0;
 	for (uint64_t i = 0; i < p_casters.size() && tiles != DirectionalShadowLiveTiles::ALL; i++) {
 		const GeometryInstanceForwardClustered *inst = static_cast<const GeometryInstanceForwardClustered *>(p_casters[i]);
 		if (inst->data->base_type != RSE::INSTANCE_MESH && inst->data->base_type != RSE::INSTANCE_MULTIMESH) {
+			sun_tile_count.because(SunTileCount::WHY_TYPE);
 			return DirectionalShadowLiveTiles::ALL;
 		}
 		real_t margin = 0.25;
@@ -4344,6 +4404,7 @@ uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<Rende
 				continue;
 			}
 			if (shader->uses_position || shader->writes_modelview_or_projection || shader->uses_point_size) {
+				sun_tile_count.because(SunTileCount::WHY_SHADER);
 				return DirectionalShadowLiveTiles::ALL;
 			}
 			if (shader->uses_vertex) {
@@ -4351,7 +4412,13 @@ uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<Rende
 				reach = DirectionalShadowLiveTiles::VERTEX_REACH;
 			}
 		}
-		tiles |= DirectionalShadowLiveTiles::get_box_tiles(p_camera, p_to_light, inst->transformed_aabb.grow(reach), margin);
+		const uint64_t own_tiles = DirectionalShadowLiveTiles::get_box_tiles(p_camera, p_to_light, inst->transformed_aabb.grow(reach), margin);
+		tiles |= own_tiles;
+		sun_tile_count.zones[sun_tile_count.zone].casters++;
+		sun_tile_count.zones[sun_tile_count.zone].moved_by_shader += margin > 0.25;
+		if (own_tiles == DirectionalShadowLiveTiles::ALL) {
+			sun_tile_count.because(SunTileCount::WHY_NUMBER);
+		}
 	}
 	return tiles;
 }
@@ -4368,7 +4435,9 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 	const Projection camera = light_storage->light_instance_get_shadow_camera(p_shadow.light, p_shadow.pass);
 	const Transform3D to_light = light_storage->light_instance_get_shadow_transform(p_shadow.light, p_shadow.pass).affine_inverse();
 	uint64_t &stale = live.stale[p_shadow.pass];
+	sun_tile_count.zone = p_shadow.pass;
 	if (p_adopted || p_shadow.static_cache_rebuild) {
+		sun_tile_count.because(p_adopted ? SunTileCount::WHY_ADOPTED : SunTileCount::WHY_REBUILD);
 		stale = DirectionalShadowLiveTiles::ALL;
 	} else if (p_shadow.static_cache_tiles.has_area()) {
 		stale |= DirectionalShadowLiveTiles::get_rect_tiles(p_shadow.static_cache_tiles);
@@ -4381,6 +4450,9 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 		stale = _get_shadow_caster_tiles(p_shadow.instances, camera, to_light);
 		stale = MAX(stale, uint64_t(1));
 		shadow.tiles = DirectionalShadowLiveTiles::get_enclosing_rect(stale);
+	}
+	if (unlikely(SunTileCount::is_on())) {
+		sun_tile_count.end_pass(shadow.copy_tiles, p_shadow.instances.size() > 0 ? stale : 0);
 	}
 }
 
