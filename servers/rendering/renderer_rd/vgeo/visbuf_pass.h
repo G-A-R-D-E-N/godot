@@ -157,11 +157,13 @@ public:
 	enum OwnLightParts {
 		OWN_LIGHT_PART_LAMPS = 1,
 		OWN_LIGHT_PART_OCCLUSION = 2,
+		OWN_LIGHT_PART_DECALS = 4,
 	};
 
 	enum OwnLightFlags {
 		OWN_LIGHT_LAMPS = 1 << 16,
 		OWN_LIGHT_OCCLUSION = 1 << 17,
+		OWN_LIGHT_DECALS = 1 << 18,
 		OWN_LIGHT_NORMALS_ONLY = 1 << 20,
 	};
 

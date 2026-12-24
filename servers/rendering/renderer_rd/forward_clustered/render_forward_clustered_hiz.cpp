@@ -450,6 +450,9 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 		if ((parts & Pass::OWN_LIGHT_PART_LAMPS) && (numbers.has_area_lights || (ubo.ss_effects_flags & (SCREEN_SPACE_EFFECTS_FLAGS_HAS_OMNI_LIGHTS | SCREEN_SPACE_EFFECTS_FLAGS_HAS_SPOT_LIGHTS)))) {
 			r_inputs.output_flags |= Pass::OWN_LIGHT_LAMPS;
 		}
+		if ((parts & Pass::OWN_LIGHT_PART_DECALS) && (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_HAS_DECALS)) {
+			r_inputs.output_flags |= Pass::OWN_LIGHT_DECALS;
+		}
 	}
 
 	RID shadow_atlas = !p_normals_only && p_render_data->shadow_atlas.is_valid() ? light_storage->shadow_atlas_get_texture(p_render_data->shadow_atlas) : RID();
@@ -461,6 +464,7 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	const RID contact_shadows = !p_normals_only && p_rb->has_texture(RB_SCOPE_SSCS, RB_SSCS) ? p_rb->get_texture(RB_SCOPE_SSCS, RB_SSCS) : black_layers;
 	const RendererRD::MaterialStorage::Samplers samplers = p_rb->get_samplers();
 	const RID projector_sampler = samplers.get_sampler(RSE::CanvasItemTextureFilter(int(light_projectors_get_filter()) + 1), RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	const RID decal_sampler = samplers.get_sampler(RSE::CanvasItemTextureFilter(int(decals_get_filter()) + 1), RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
 	LocalVector<RD::Uniform> &uniforms = r_inputs.uniforms;
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 31, scene_state.uniform_buffers[p_uniform_buffer_index]));
@@ -468,14 +472,15 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 33, light_storage->get_spot_light_buffer()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 34, light_storage->get_area_light_buffer()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 35, light_storage->get_reflection_probe_buffer()));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 36, texture_storage->get_decal_buffer()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 37, has_cluster ? p_render_data->cluster_buffer : scene_shader.default_vec4_xform_buffer));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 38, shadow_atlas));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 39, texture_storage->area_light_atlas_get_texture()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 40, texture_storage->texture_get_rd_texture(ltc.lut1_texture)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 41, texture_storage->texture_get_rd_texture(ltc.lut2_texture)));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 42, Vector<RID>({ texture_storage->decal_atlas_get_texture_srgb(), occlusion, bent_normal, scene_depth })));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 42, Vector<RID>({ texture_storage->decal_atlas_get_texture_srgb(), occlusion, bent_normal, scene_depth, texture_storage->decal_atlas_get_texture() })));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 43, Vector<RID>({ reflection_atlas.is_valid() ? reflection_atlas : black_layers, contact_shadows })));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 44, Vector<RID>({ scene_shader.shadow_sampler, projector_sampler })));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 44, Vector<RID>({ scene_shader.shadow_sampler, projector_sampler, decal_sampler })));
 }
 
 void RenderForwardClustered::_write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index) {

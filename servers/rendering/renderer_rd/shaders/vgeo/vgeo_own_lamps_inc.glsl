@@ -1,8 +1,10 @@
 #define OWN_LIGHT_LAMPS (1u << 16)
 #define OWN_LIGHT_OCCLUSION (1u << 17)
+#define OWN_LIGHT_DECALS (1u << 18)
 #define OWN_LIGHT_NORMALS_ONLY (1u << 20)
 
 #define MAX_VIEWS 2
+#include "../decal_data_inc.glsl"
 #include "../half_inc.glsl"
 #include "../light_data_inc.glsl"
 #include "../scene_data_inc.glsl"
@@ -46,6 +48,10 @@ layout(set = 0, binding = 35, std430) restrict readonly buffer ReflectionProbeDa
 	ReflectionData data[];
 } reflections;
 
+layout(set = 0, binding = 36, std430) restrict readonly buffer Decals {
+	DecalData data[];
+} decals;
+
 layout(set = 0, binding = 37, std430) restrict readonly buffer ClusterBuffer {
 	uint data[];
 } cluster_buffer;
@@ -54,9 +60,9 @@ layout(set = 0, binding = 38) uniform texture2D shadow_atlas;
 layout(set = 0, binding = 39) uniform texture2D area_light_atlas;
 layout(set = 0, binding = 40) uniform texture2D ltc_lut1;
 layout(set = 0, binding = 41) uniform texture2D ltc_lut2;
-layout(set = 0, binding = 42) uniform texture2D own_textures[4];
+layout(set = 0, binding = 42) uniform texture2D own_textures[5];
 layout(set = 0, binding = 43) uniform texture2DArray own_layered_textures[2];
-layout(set = 0, binding = 44) uniform sampler own_samplers[2];
+layout(set = 0, binding = 44) uniform sampler own_samplers[3];
 
 layout(set = 0, binding = 45, std430) restrict readonly buffer SurfaceBatches {
 	VisbufSurfaceBatch items[];
@@ -66,10 +72,12 @@ layout(set = 0, binding = 45, std430) restrict readonly buffer SurfaceBatches {
 #define ao_buffer own_textures[1]
 #define bent_normal_buffer own_textures[2]
 #define scene_depth_buffer own_textures[3]
+#define decal_atlas own_textures[4]
 #define reflection_atlas own_layered_textures[0]
 #define sscs_buffer own_layered_textures[1]
 #define shadow_sampler own_samplers[0]
 #define light_projector_sampler own_samplers[1]
+#define decal_sampler own_samplers[2]
 #define SAMPLER_NEAREST_CLAMP clamp_linear_sampler
 #define SAMPLER_LINEAR_CLAMP clamp_linear_sampler
 #define SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP clamp_linear_sampler
@@ -83,6 +91,10 @@ bool sc_use_light_projector() {
 
 bool sc_use_light_soft_shadows() {
 	return bitfieldExtract(implementation_data.shader_choices, 2, 1) != 0u;
+}
+
+bool sc_decal_use_mipmaps() {
+	return bitfieldExtract(implementation_data.shader_choices, 4, 1) != 0u;
 }
 
 bool sc_projector_use_mipmaps() {
@@ -125,6 +137,8 @@ uint own_layers = 0u;
 vec3 own_vertex = vec3(0.0);
 vec3 own_vertex_ddx = vec3(0.0);
 vec3 own_vertex_ddy = vec3(0.0);
+float own_decal_coverage = 0.0;
+vec3 own_decal_emission = vec3(0.0);
 
 #define LIGHT_FRAG_COORD own_frag_coord
 #define LIGHT_BURLEY_CHOICE own_burley
@@ -255,4 +269,64 @@ float own_bent_occlusion(ShadedSurface p, vec2 p_frag_coord) {
 	vec3 bent = textureLod(sampler2D(bent_normal_buffer, clamp_linear_sampler), p_frag_coord * resolve_frame.viewport_params.zw, 0.0).xyz * 2.0 - 1.0;
 	bent = dot(bent, bent) > 0.0 ? normalize(bent) : normal;
 	return specular_occlusion_cone(p.occlusion, p.filtered_roughness, bent, reflect(to_view * -p.view, normal));
+}
+
+vec4 own_decal_texel(texture2D p_atlas, vec2 p_uv, vec2 p_ddx, vec2 p_ddy, vec4 p_rect) {
+	vec2 uv = p_uv * p_rect.zw + p_rect.xy;
+	return sc_decal_use_mipmaps() ? textureGrad(sampler2D(p_atlas, decal_sampler), uv, p_ddx * p_rect.zw, p_ddy * p_rect.zw) : textureLod(sampler2D(p_atlas, decal_sampler), uv, 0.0);
+}
+
+void own_decals(vec3 p_geo_normal, inout vec3 r_albedo, inout vec3 r_normal, inout float r_roughness, inout float r_metallic, inout float r_ao) {
+	uint offset = own_cluster_offset(3u);
+	uvec4 range = own_cluster_range(offset);
+	for (uint i = range.z; i < range.w; i++) {
+		uint mask = own_cluster_mask(offset, i, range);
+		while (mask != 0u) {
+			uint bit = uint(findMSB(mask));
+			mask &= ~(1u << bit);
+			uint index = 32u * i + bit;
+			if ((decals.data[index].mask & own_layers) == 0u) {
+				continue;
+			}
+			vec3 uv_local = (decals.data[index].xform * vec4(own_vertex, 1.0)).xyz;
+			if (any(lessThan(uv_local, vec3(0.0, -1.0, 0.0))) || any(greaterThan(uv_local, vec3(1.0)))) {
+				continue;
+			}
+
+			mat3 to_view = mat3(resolve_frame.view_matrix);
+			float fade = pow(1.0 - abs(uv_local.y), uv_local.y > 0.0 ? decals.data[index].upper_fade : decals.data[index].lower_fade);
+			if (decals.data[index].normal_fade > 0.0) {
+				fade *= smoothstep(decals.data[index].normal_fade, 1.0, dot(to_view * p_geo_normal, decals.data[index].normal) * 0.5 + 0.5);
+			}
+			vec2 ddx = (decals.data[index].xform * vec4(own_vertex_ddx, 0.0)).xz;
+			vec2 ddy = (decals.data[index].xform * vec4(own_vertex_ddy, 0.0)).xz;
+
+			if (decals.data[index].albedo_rect != vec4(0.0)) {
+				vec4 decal_albedo = own_decal_texel(decal_atlas_srgb, uv_local.xz, ddx, ddy, decals.data[index].albedo_rect) * decals.data[index].modulate;
+				decal_albedo.a *= fade;
+				r_albedo = mix(r_albedo, decal_albedo.rgb, decal_albedo.a * decals.data[index].albedo_mix);
+				own_decal_coverage = mix(own_decal_coverage, 1.0, decal_albedo.a);
+
+				if (decals.data[index].normal_rect != vec4(0.0)) {
+					vec3 decal_normal = own_decal_texel(decal_atlas, uv_local.xz, ddx, ddy, decals.data[index].normal_rect).xyz;
+					decal_normal.xy = decal_normal.xy * vec2(2.0, -2.0) - vec2(1.0, -1.0);
+					decal_normal.z = sqrt(max(0.0, 1.0 - dot(decal_normal.xy, decal_normal.xy)));
+					decal_normal = (decals.data[index].normal_xform * decal_normal.xzy).xyz;
+					r_normal = normalize(mix(r_normal, transpose(to_view) * decal_normal, decal_albedo.a));
+				}
+
+				if (decals.data[index].orm_rect != vec4(0.0)) {
+					vec3 decal_orm = own_decal_texel(decal_atlas, uv_local.xz, ddx, ddy, decals.data[index].orm_rect).xyz;
+					r_ao = mix(r_ao, decal_orm.r, decal_albedo.a);
+					r_roughness = mix(r_roughness, decal_orm.g, decal_albedo.a);
+					r_metallic = mix(r_metallic, decal_orm.b, decal_albedo.a);
+				}
+			}
+
+			if (decals.data[index].emission_rect != vec4(0.0)) {
+				own_decal_emission += own_decal_texel(decal_atlas_srgb, uv_local.xz, ddx, ddy, decals.data[index].emission_rect).xyz * decals.data[index].modulate.rgb * (decals.data[index].emission_energy * fade);
+			}
+		}
+	}
+	own_decal_emission *= scene_data_block.data.emissive_exposure_normalization;
 }
