@@ -49,10 +49,6 @@ layout(set = 0, binding = 7, std430) readonly buffer MaterialTableBuffer {
 	VisbufMaterialDesc materials[];
 } material_table;
 
-layout(set = 0, binding = 8, std430) readonly buffer MaterialTileListBuffer {
-	uint packed_tiles[];
-} material_tile_list;
-
 layout(set = 0, binding = 9, std140) uniform ResolveFrameUniforms {
 	mat4 view_proj;
 	mat4 prev_view_proj;
@@ -133,14 +129,10 @@ layout(set = 1, binding = 0) uniform sampler linear_repeat_sampler;
 layout(set = 1, binding = 1) uniform texture2D bindless_textures[VGEO_MAX_TEXTURES];
 
 layout(push_constant, std430) uniform Params {
-	uint material_bucket;
-	uint max_tiles_per_bucket;
 	uint visible_cluster_count;
 	uint material_count;
 	uint output_flags;
 	uint feedback_pixel;
-	uint pad1;
-	uint pad2;
 } params;
 
 layout(constant_id = 0) const uint sc_known_switches = 0u;
@@ -662,15 +654,7 @@ void main() {
 	uint ly = gl_LocalInvocationID.y;
 	s_nrm[ly][lx] = vec4(0.0);
 
-	uvec2 tile_coord;
-	if ((params.output_flags & 8u) != 0u) {
-		tile_coord = gl_WorkGroupID.xy;
-	} else {
-		uint tile_slot = params.material_bucket * params.max_tiles_per_bucket + gl_WorkGroupID.x;
-		uint packed_tile = material_tile_list.packed_tiles[tile_slot];
-		tile_coord = uvec2(packed_tile & 0xFFFFu, packed_tile >> 16u);
-	}
-	ivec2 pixel = ivec2(tile_coord * VGEO_VISBUF_TILE_SIZE + gl_LocalInvocationID.xy);
+	ivec2 pixel = ivec2(gl_WorkGroupID.xy * VGEO_VISBUF_TILE_SIZE + gl_LocalInvocationID.xy);
 	ivec2 vp_size = ivec2(resolve_frame.viewport_params.xy);
 
 	bool valid_px = !any(greaterThanEqual(pixel, vp_size));
@@ -696,8 +680,7 @@ void main() {
 		cref = visible_clusters.clusters[cluster_slot];
 		m = vgeo_load_meshlet(meshlet_descs.meshlets[cref.meshlet_index]);
 		mat_id_raw = (cref.material_id != 0xFFFFFFFFu) ? cref.material_id : m.material_id;
-		uint mat_bucket = (cref.material_id != 0xFFFFFFFFu) ? 0u : (m.material_id & 63u);
-		if (mat_bucket != params.material_bucket || tri_id >= m.triangle_count) {
+		if (tri_id >= m.triangle_count) {
 			valid_px = false;
 		}
 	}

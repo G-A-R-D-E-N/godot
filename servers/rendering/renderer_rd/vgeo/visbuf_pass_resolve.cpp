@@ -62,64 +62,6 @@ static void _store_transform_col_major(const Transform3D &p_xform, float r_out[1
 
 }
 
-void VisbufPass::classify_tiles(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame) {
-	if (!initialized || p_inputs.visible_cluster_count == 0) {
-		return;
-	}
-	RD *rd = RD::get_singleton();
-	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
-	ERR_FAIL_NULL(usc);
-
-	uint32_t mat_init[MAX_MATERIAL_BUCKETS * 4];
-	for (uint32_t b = 0; b < MAX_MATERIAL_BUCKETS; b++) {
-		mat_init[b * 4 + 0] = 0u;
-		mat_init[b * 4 + 1] = 1u;
-		mat_init[b * 4 + 2] = 1u;
-		mat_init[b * 4 + 3] = 0u;
-	}
-	rd->buffer_update(material_dispatch_indirect_buffer, 0, sizeof(mat_init), mat_init);
-
-	const int active = _active_variant();
-	const bool single_vis_tex = _use_hw_rop() || use_int64_atomics;
-	const RID vis_tex_a = p_render_buffers->get_texture(RB_SCOPE_VISBUF, _use_hw_rop() ? RB_VISBUF_PAYLOAD32 : (use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32));
-	const RID vis_tex_b = single_vis_tex ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32);
-	const RID tile_keys[6] = { vis_tex_a, vis_tex_b, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, tile_material_masks_buffer, material_tile_list_buffer };
-	RID uniform_set = cached_tile_set.set;
-	if (!cached_tile_set.matches(tile_keys, 6, rd)) {
-		RID shader = tile_classify_shader.version_get_shader(tile_classify_version, active);
-		RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.visible_clusters_buffer);
-		RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.meshlet_desc_buffer);
-		RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, tile_material_masks_buffer);
-		RD::Uniform u5(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, material_tile_list_buffer);
-		RD::Uniform u6(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, material_dispatch_indirect_buffer);
-		if (single_vis_tex) {
-			RD::Uniform u0(RD::UNIFORM_TYPE_IMAGE, 0, vis_tex_a);
-			uniform_set = usc->get_cache(shader, 0, u0, u2, u3, u4, u5, u6);
-		} else {
-			RD::Uniform u0(RD::UNIFORM_TYPE_IMAGE, 0, vis_tex_a);
-			RD::Uniform u1(RD::UNIFORM_TYPE_IMAGE, 1, vis_tex_b);
-			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6);
-		}
-		cached_tile_set.store(uniform_set, tile_keys, 6);
-	}
-
-	const uint32_t total_tiles = uint32_t(allocated_tile_grid.width) * uint32_t(allocated_tile_grid.height);
-	TileClassifyPushConstant pc = {};
-	pc.viewport_size[0] = p_frame.viewport_size.width;
-	pc.viewport_size[1] = p_frame.viewport_size.height;
-	pc.tile_grid_size[0] = uint32_t(allocated_tile_grid.width);
-	pc.tile_grid_size[1] = uint32_t(allocated_tile_grid.height);
-	pc.max_tiles_per_bucket = total_tiles;
-	pc.visible_cluster_count = p_inputs.visible_cluster_count;
-
-	RD::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, tile_classify_pipelines[active]);
-	rd->compute_list_bind_uniform_set(cl, uniform_set, 0);
-	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-	rd->compute_list_dispatch(cl, uint32_t(allocated_tile_grid.width), uint32_t(allocated_tile_grid.height), 1u);
-	rd->compute_list_end();
-}
-
 void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets) {
 	if (!initialized || p_inputs.visible_cluster_count == 0 || p_targets.color_texture.is_null()) {
 		return;
@@ -242,7 +184,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	const RID vis_tex_a = p_render_buffers->get_texture(RB_SCOPE_VISBUF, _use_hw_rop() ? RB_VISBUF_PAYLOAD32 : (use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32));
 	const RID vis_tex_b = single_vis_tex ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32);
 	const RID instance_params_buffer = MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer();
-	LocalVector<RID> r_keys = { vis_tex_a, vis_tex_b, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer, material_tile_list_buffer, p_targets.color_texture, nr_tex, vel_tex, alb_tex, sh_atlas, sh_buf, rad_tex, fs_buf, fs_tex[0], fs_tex[1], fs_tex[2], fs_tex[3], cloud_tex, live_dfg_texture, live_aerial_texture, live_volume_texture, feedback_buffer, water_mask, instance_params_buffer, p_inputs.batches_buffer, own_surface_textures[0], own_surface_textures[1], own_surface_textures[2], own_surface_textures[3] };
+	LocalVector<RID> r_keys = { vis_tex_a, vis_tex_b, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer, p_targets.color_texture, nr_tex, vel_tex, alb_tex, sh_atlas, sh_buf, rad_tex, fs_buf, fs_tex[0], fs_tex[1], fs_tex[2], fs_tex[3], cloud_tex, live_dfg_texture, live_aerial_texture, live_volume_texture, feedback_buffer, water_mask, instance_params_buffer, p_inputs.batches_buffer, own_surface_textures[0], own_surface_textures[1], own_surface_textures[2], own_surface_textures[3] };
 	for (const RD::Uniform &uniform : live_own_light.uniforms) {
 		for (uint32_t i = 0; i < uniform.get_id_count(); i++) {
 			r_keys.push_back(uniform.get_id(i));
@@ -257,7 +199,6 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 		RD::Uniform u5(RD::UNIFORM_TYPE_STORAGE_BUFFER, 5, p_inputs.resident_vertex_buffer);
 		RD::Uniform u6(RD::UNIFORM_TYPE_STORAGE_BUFFER, 6, p_inputs.packed_triangles_buffer);
 		RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
-		RD::Uniform u8(RD::UNIFORM_TYPE_STORAGE_BUFFER, 8, material_tile_list_buffer);
 		RD::Uniform u9(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 9, resolve_frame_ubo);
 		RD::Uniform u10(RD::UNIFORM_TYPE_IMAGE, 10, p_targets.color_texture);
 		RD::Uniform u11(RD::UNIFORM_TYPE_IMAGE, 11, nr_tex);
@@ -287,7 +228,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 		RD::Uniform u51(RD::UNIFORM_TYPE_TEXTURE, 51, own_surface_textures[2]);
 		RD::Uniform u52(RD::UNIFORM_TYPE_TEXTURE, 52, own_surface_textures[3]);
 
-		LocalVector<RD::Uniform> uniforms = { u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20, u21, u22, u23, u24, u25, u26, u27, u28, u29, u46, u47, u48, u49, u50, u51, u52 };
+		LocalVector<RD::Uniform> uniforms = { u2, u3, u4, u5, u6, u7, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20, u21, u22, u23, u24, u25, u26, u27, u28, u29, u46, u47, u48, u49, u50, u51, u52 };
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 0, vis_tex_a));
 		if (!single_vis_tex) {
 			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, vis_tex_b));
@@ -299,10 +240,6 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 		uniform_set = usc->get_cache_vec(shader, 0, uniforms);
 		cached_set.store(uniform_set, r_keys.ptr(), r_keys.size());
 	}
-
-	const uint32_t total_tiles = uint32_t(allocated_tile_grid.width) * uint32_t(allocated_tile_grid.height);
-	const uint32_t buckets = MIN(p_inputs.active_bucket_count, MAX_MATERIAL_BUCKETS);
-	const bool direct_grid = (buckets <= 1u);
 
 	RID pipeline = material_resolve_pipelines[active];
 	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_resolve_variants")) {
@@ -317,29 +254,13 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	rd->compute_list_bind_compute_pipeline(cl, pipeline);
 	rd->compute_list_bind_uniform_set(cl, uniform_set, 0);
 	rd->compute_list_bind_uniform_set(cl, material_table.get_bindless_uniform_set(), 1);
-	if (direct_grid) {
-		MaterialResolvePushConstant pc = {};
-		pc.material_bucket = 0u;
-		pc.max_tiles_per_bucket = total_tiles;
-		pc.visible_cluster_count = p_inputs.visible_cluster_count;
-		pc.material_count = p_inputs.material_count;
-		pc.output_flags = output_flags | 8u;
-		pc.feedback_pixel = uint32_t(rd->get_frames_drawn() * 7u) & 15u;
-		rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-		rd->compute_list_dispatch(cl, uint32_t(allocated_tile_grid.width), uint32_t(allocated_tile_grid.height), 1u);
-	} else {
-		for (uint32_t bucket = 0; bucket < buckets; bucket++) {
-			MaterialResolvePushConstant pc = {};
-			pc.material_bucket = bucket;
-			pc.max_tiles_per_bucket = total_tiles;
-			pc.visible_cluster_count = p_inputs.visible_cluster_count;
-			pc.material_count = p_inputs.material_count;
-			pc.output_flags = output_flags;
-			pc.feedback_pixel = uint32_t(rd->get_frames_drawn() * 7u) & 15u;
-			rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
-			rd->compute_list_dispatch_indirect(cl, material_dispatch_indirect_buffer, bucket * 4 * sizeof(uint32_t));
-		}
-	}
+	MaterialResolvePushConstant pc = {};
+	pc.visible_cluster_count = p_inputs.visible_cluster_count;
+	pc.material_count = p_inputs.material_count;
+	pc.output_flags = output_flags;
+	pc.feedback_pixel = uint32_t(rd->get_frames_drawn() * 7u) & 15u;
+	rd->compute_list_set_push_constant(cl, &pc, sizeof(pc));
+	rd->compute_list_dispatch(cl, uint32_t(allocated_tile_grid.width), uint32_t(allocated_tile_grid.height), 1u);
 	rd->compute_list_end();
 }
 
@@ -500,7 +421,6 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	inputs.first_batch = singleton->draws_kept && !singleton->placement_tree_used ? 0u : singleton->kept_batches.size();
 	inputs.batch_count = singleton->kept_batches.size() + singleton->outside_batches.size() + singleton->pending_batches.size() - inputs.first_batch;
 	inputs.material_count = singleton->material_table.get_material_count();
-	inputs.active_bucket_count = 1u;
 
 	FrameParams frame;
 	const Projection cam_proj = p_render_data->scene_data->get_cam_projection();
@@ -715,9 +635,6 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 	rd->draw_command_begin_label("VGeo VisBuf Live Resolve");
 	const bool normals_only = p_own_light.output_flags & OWN_LIGHT_NORMALS_ONLY;
 	RENDER_TIMESTAMP(normals_only ? "VisBuf Normals" : "VisBuf Resolve");
-	if (singleton->live_frame_inputs.active_bucket_count > 1u) {
-		singleton->classify_tiles(p_render_buffers, singleton->live_frame_inputs, singleton->live_frame_params);
-	}
 	singleton->resolve_materials(p_render_buffers, singleton->live_frame_inputs, singleton->live_frame_params, targets);
 	rd->draw_command_end_label();
 	if (!normals_only) {

@@ -1387,7 +1387,6 @@ public:
 		float change_fade_step = 0.0f;
 		uint32_t cull_threads = 1;
 		bool skips_cluster_list = false;
-		bool passes_over_kept = false;
 		uint32_t last_depth_types = 0;
 	};
 

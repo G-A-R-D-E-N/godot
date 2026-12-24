@@ -44,7 +44,6 @@
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_mesh_args.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_mesh_vis.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_sw_raster.glsl.gen.h"
-#include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_tile_classify.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
@@ -68,7 +67,6 @@ class VisbufPass {
 
 public:
 	static constexpr uint32_t TILE_SIZE = 8u;
-	static constexpr uint32_t MAX_MATERIAL_BUCKETS = 64u;
 	static constexpr uint32_t MAX_LIVE_CLUSTERS = 524288u;
 	static constexpr uint32_t MAX_LISTED_PLACEMENTS = 1048576u;
 	static constexpr uint32_t MAX_PIECES = 262144u;
@@ -113,7 +111,6 @@ public:
 		uint32_t first_batch = 0;
 		uint32_t batch_count = 0;
 		uint32_t material_count = 0;
-		uint32_t active_bucket_count = MAX_MATERIAL_BUCKETS;
 		bool uses_placement_tree = false;
 	};
 
@@ -290,15 +287,6 @@ private:
 		uint32_t pad0;
 	};
 
-	struct TileClassifyPushConstant {
-		int32_t viewport_size[2];
-		uint32_t tile_grid_size[2];
-		uint32_t max_tiles_per_bucket;
-		uint32_t visible_cluster_count;
-		uint32_t pad0;
-		uint32_t pad1;
-	};
-
 	struct ResolveFrameUBO {
 		float view_proj[16];
 		float prev_view_proj[16];
@@ -340,14 +328,10 @@ private:
 	};
 
 	struct MaterialResolvePushConstant {
-		uint32_t material_bucket;
-		uint32_t max_tiles_per_bucket;
 		uint32_t visible_cluster_count;
 		uint32_t material_count;
 		uint32_t output_flags;
 		uint32_t feedback_pixel;
-		uint32_t pad1;
-		uint32_t pad2;
 	};
 
 	bool initialized = false;
@@ -392,10 +376,6 @@ private:
 	RID depth_export_version;
 	PipelineCacheRD depth_export_pipelines[ATOMIC_VARIANT_MAX];
 
-	VgeoTileClassifyShaderRD tile_classify_shader;
-	RID tile_classify_version;
-	RID tile_classify_pipelines[ATOMIC_VARIANT_MAX];
-
 	VgeoMaterialResolveShaderRD material_resolve_shader;
 	RID material_resolve_version;
 	RID material_resolve_pipelines[ATOMIC_VARIANT_MAX];
@@ -414,9 +394,6 @@ private:
 	RID draw_slots_buffer;
 	RID draw_lists_dispatch_buffer;
 	RID hw_draw_count_buffer;
-	RID tile_material_masks_buffer;
-	RID material_tile_list_buffer;
-	RID material_dispatch_indirect_buffer;
 	RID resolve_frame_ubo;
 	RID own_light_ubo;
 	RID own_surface_ubo;
@@ -602,7 +579,6 @@ private:
 	CachedPassSet cached_mesh_args_set;
 	CachedPassSet cached_mesh_sets[2];
 	CachedPassSet cached_export_set;
-	CachedPassSet cached_tile_set;
 	CachedPassSet cached_resolve_set;
 	CachedPassSet cached_normals_set;
 
@@ -614,7 +590,6 @@ private:
 	bool _use_hw_rop() const { return !use_int64_atomics || !is_visbuf_sw_raster_enabled(); }
 	int _active_variant() const { return _use_hw_rop() ? ATOMIC_VARIANT_HW_ROP : (use_int64_atomics ? ATOMIC_VARIANT_R64 : ATOMIC_VARIANT_R32_PAIR); }
 	void _ensure_cluster_buffers();
-	void _ensure_tile_buffers(const Size2i &p_viewport_size);
 	void _ensure_empty_hw_framebuffer(const Size2i &p_viewport_size);
 	RID _ensure_depth_export_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
 	RID _ensure_hw_rop_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
@@ -687,7 +662,6 @@ public:
 	void rasterize_sw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame);
 	bool rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look = false);
 	void export_depth(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, const FrameParams &p_frame);
-	void classify_tiles(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame);
 	void resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets);
 
 	static bool can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers);

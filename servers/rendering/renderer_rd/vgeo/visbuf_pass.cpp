@@ -222,14 +222,6 @@ void VisbufPass::_init_compute_shaders() {
 	atomic_modes.push_back("\n");
 	atomic_modes.push_back("\n#define USE_INT64_ATOMIC\n");
 
-	const bool use_tile_subgroup = (rd->limit_get(RD::LIMIT_SUBGROUP_IN_SHADERS) & RD::SHADER_STAGE_COMPUTE_BIT) != 0 &&
-			(rd->limit_get(RD::LIMIT_SUBGROUP_OPERATIONS) & (RD::SUBGROUP_BASIC_BIT | RD::SUBGROUP_ARITHMETIC_BIT)) == (RD::SUBGROUP_BASIC_BIT | RD::SUBGROUP_ARITHMETIC_BIT);
-	const String sg_define = use_tile_subgroup ? "\n#define USE_SUBGROUP_REDUCE\n" : "\n";
-	Vector<String> tile_modes;
-	tile_modes.push_back(sg_define);
-	tile_modes.push_back(sg_define + "#define USE_INT64_ATOMIC\n");
-	tile_modes.push_back(sg_define + "#define USE_HW_ROP\n");
-
 	use_radiance_octmap_array = RendererSceneRenderRD::get_singleton() && RendererSceneRenderRD::get_singleton()->is_using_radiance_octmap_array();
 	String oct_define = use_radiance_octmap_array ? "\n#define USE_RADIANCE_OCTMAP_ARRAY\n" : "\n";
 #ifdef REAL_T_IS_DOUBLE
@@ -241,24 +233,20 @@ void VisbufPass::_init_compute_shaders() {
 	resolve_modes.push_back(oct_define + "#define USE_HW_ROP\n");
 
 	sw_raster_shader.initialize(atomic_modes, get_geometry_defines());
-	tile_classify_shader.initialize(tile_modes, get_geometry_defines());
 	material_resolve_shader.initialize(resolve_modes, get_geometry_defines());
 
 	if (!use_int64_atomics) {
 		sw_raster_shader.set_variant_enabled(ATOMIC_VARIANT_R64, false);
-		tile_classify_shader.set_variant_enabled(ATOMIC_VARIANT_R64, false);
 		material_resolve_shader.set_variant_enabled(ATOMIC_VARIANT_R64, false);
 	}
 
 	sw_raster_version = sw_raster_shader.version_create();
-	tile_classify_version = tile_classify_shader.version_create();
 	material_resolve_version = material_resolve_shader.version_create();
 
 	const int active = _active_variant();
 	if (!_use_hw_rop()) {
 		sw_raster_pipelines[active] = rd->compute_pipeline_create(sw_raster_shader.version_get_shader(sw_raster_version, active));
 	}
-	tile_classify_pipelines[active] = rd->compute_pipeline_create(tile_classify_shader.version_get_shader(tile_classify_version, active));
 	material_resolve_pipelines[active] = rd->compute_pipeline_create(material_resolve_shader.version_get_shader(material_resolve_version, active));
 	material_resolve_variants.set_creation_object_and_function(this, &VisbufPass::_create_resolve_variant);
 }
@@ -423,9 +411,6 @@ void VisbufPass::_free_work_buffers() {
 		&draw_slots_buffer,
 		&draw_lists_dispatch_buffer,
 		&hw_draw_count_buffer,
-		&tile_material_masks_buffer,
-		&material_tile_list_buffer,
-		&material_dispatch_indirect_buffer,
 		&resolve_frame_ubo,
 		&own_light_ubo,
 		&own_surface_ubo,
@@ -516,7 +501,6 @@ void VisbufPass::_free_work_buffers() {
 	cached_hw_set.reset();
 	cached_hw_opaque_set.reset();
 	cached_export_set.reset();
-	cached_tile_set.reset();
 	cached_resolve_set.reset();
 	cached_normals_set.reset();
 	max_clusters_capacity = 0;
@@ -541,7 +525,6 @@ void VisbufPass::cleanup() {
 	for (int i = 0; i < ATOMIC_VARIANT_MAX; i++) {
 		depth_export_pipelines[i].clear();
 		sw_raster_pipelines[i] = RID();
-		tile_classify_pipelines[i] = RID();
 		material_resolve_pipelines[i] = RID();
 	}
 	for (int i = 0; i < 2; i++) {
@@ -580,10 +563,6 @@ void VisbufPass::cleanup() {
 		depth_export_shader.version_free(depth_export_version);
 		depth_export_version = RID();
 	}
-	if (tile_classify_version.is_valid()) {
-		tile_classify_shader.version_free(tile_classify_version);
-		tile_classify_version = RID();
-	}
 	material_resolve_variants.clear_pipelines();
 	if (material_resolve_version.is_valid()) {
 		material_resolve_shader.version_free(material_resolve_version);
@@ -618,32 +597,6 @@ void VisbufPass::_ensure_cluster_buffers() {
 		*args = rd->storage_buffer_create(dispatch_args_size, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	}
 	max_clusters_capacity = MAX_LIVE_CLUSTERS;
-}
-
-void VisbufPass::_ensure_tile_buffers(const Size2i &p_viewport_size) {
-	Size2i grid((p_viewport_size.width + int(TILE_SIZE) - 1) / int(TILE_SIZE),
-			(p_viewport_size.height + int(TILE_SIZE) - 1) / int(TILE_SIZE));
-	if (grid == allocated_tile_grid && tile_material_masks_buffer.is_valid()) {
-		return;
-	}
-	RD *rd = RD::get_singleton();
-	ERR_FAIL_NULL(rd);
-
-	if (tile_material_masks_buffer.is_valid()) {
-		rd->free_rid(tile_material_masks_buffer);
-	}
-	if (material_tile_list_buffer.is_valid()) {
-		rd->free_rid(material_tile_list_buffer);
-	}
-	if (material_dispatch_indirect_buffer.is_valid()) {
-		rd->free_rid(material_dispatch_indirect_buffer);
-	}
-
-	const uint32_t total_tiles = uint32_t(MAX(grid.width, 1)) * uint32_t(MAX(grid.height, 1));
-	tile_material_masks_buffer = rd->storage_buffer_create(total_tiles * 2 * sizeof(uint32_t));
-	material_tile_list_buffer = rd->storage_buffer_create(total_tiles * MAX_MATERIAL_BUCKETS * sizeof(uint32_t));
-	material_dispatch_indirect_buffer = rd->storage_buffer_create(MAX_MATERIAL_BUCKETS * 4 * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
-	allocated_tile_grid = grid;
 }
 
 void VisbufPass::_ensure_empty_hw_framebuffer(const Size2i &p_viewport_size) {
@@ -757,7 +710,8 @@ bool VisbufPass::ensure_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, cons
 		}
 	}
 
-	_ensure_tile_buffers(p_viewport_size);
+	allocated_tile_grid = Size2i((p_viewport_size.width + int(TILE_SIZE) - 1) / int(TILE_SIZE),
+			(p_viewport_size.height + int(TILE_SIZE) - 1) / int(TILE_SIZE));
 	if (!_use_hw_rop()) {
 		_ensure_empty_hw_framebuffer(p_viewport_size);
 	}

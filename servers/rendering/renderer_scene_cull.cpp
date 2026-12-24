@@ -3450,7 +3450,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 	KeptCullBlocks &kept_cull = scenario->kept_cull;
 	KeptCullBlocks::Skip kept_skip = KeptCullBlocks::SKIP_NONE;
-	if (cull_data.passes_over_kept && !has_ray_scene && sdfgi_region_count == 0 && spread_adopt_bit == 0) {
+	if (cull_data.skips_cluster_list && !has_ray_scene && sdfgi_region_count == 0 && spread_adopt_bit == 0) {
 		kept_skip = shadow_count == 0 || (all_dir_cascades_cached && !spread_draw) ? KeptCullBlocks::SKIP_SETTLED : KeptCullBlocks::SKIP_NEVER_CASTS;
 	}
 
@@ -4086,7 +4086,6 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.cam_transform = p_camera_data->main_transform;
 		cull_data.visible_layers = p_visible_layers;
 		cull_data.skips_cluster_list = scene_render->begin_cluster_list(p_render_buffers, p_scenario, p_visible_layers, p_reflection_probe);
-		cull_data.passes_over_kept = cull_data.skips_cluster_list && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_skip_kept_in_cull");
 		cull_data.render_reflection_probe = render_reflection_probe;
 		cull_data.occlusion_buffer = RendererSceneOcclusionCull::get_singleton()->buffer_get_ptr(p_viewport);
 		cull_data.camera_matrix = &p_camera_data->main_projection;

@@ -1,7 +1,6 @@
 #define VGEO_VISBUF_MAX_VERTICES 64u
 #define VGEO_VISBUF_MAX_TRIANGLES 128u
 #define VGEO_VISBUF_TILE_SIZE 8u
-#define VGEO_VISBUF_MAX_MAT_BUCKETS 64u
 #define VGEO_VISBUF_SUBPIXEL_BITS 8
 #define VGEO_BIN_SIZE_CLASSES 4u
 #define VGEO_BIN_TRIANGLE_STEP 32u
@@ -52,7 +51,6 @@ struct MeshletDesc {
 
 #define StoredVertex uint
 #define vgeo_get_triangle_count(m_stored) (((m_stored).counts >> 7u) & 127u)
-#define vgeo_get_material_id(m_stored) 0u
 #else
 struct MeshletDesc {
 	vec4 bound_sphere;
@@ -75,7 +73,6 @@ struct MeshletDesc {
 #define StoredVertex PackedVertex
 #define vgeo_load_meshlet(m_stored) (m_stored)
 #define vgeo_get_triangle_count(m_stored) (m_stored).triangle_count
-#define vgeo_get_material_id(m_stored) (m_stored).material_id
 #endif
 
 struct VisbufPlacement {

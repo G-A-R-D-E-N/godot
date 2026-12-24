@@ -4048,9 +4048,6 @@
 		<member name="rendering/occlusion/visbuf_skip_covered_pixels" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the pass that lights the mesh clusters leaves out the pixels where another opaque object, such as terrain, a plant or a person, is in front of the whole cluster triangle and is drawn over it later. A triangle that reaches in front of the other object is still lit. Has no effect while an opaque material with a stencil mode is visible. Only available in the Forward+ renderer.
 		</member>
-		<member name="rendering/occlusion/visbuf_skip_kept_in_cull" type="bool" setter="" getter="" default="true">
-			If [code]true[/code], culling on the CPU skips objects that are only drawn from clusters and whose shadow is kept.
-		</member>
 		<member name="rendering/occlusion/visbuf_sw_raster" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], small clusters are drawn by a compute shader instead of the rasterizer of the GPU.
 			[b]Note:[/b] This property is only read when the project starts.
