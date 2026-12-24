@@ -29,6 +29,8 @@
 /**************************************************************************/
 
 #include "mesh_storage.h"
+
+#include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_pass.h"
 
