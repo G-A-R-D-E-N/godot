@@ -902,10 +902,8 @@ TextureStorage::CanvasTextureInfo TextureStorage::canvas_texture_get_info(RID p_
 			t = get_texture(ct->diffuse);
 			if (!t) {
 				ctc.diffuse = texture_rd_get_default(DEFAULT_RD_TEXTURE_WHITE);
-				ct->size_cache = Size2i(1, 1);
 			} else {
 				ctc.diffuse = t->rd_texture_srgb.is_valid() && p_use_srgb && !p_texture_is_data ? t->rd_texture_srgb : t->rd_texture;
-				ct->size_cache = Size2i(t->width_2d, t->height_2d);
 				if (t->render_target) {
 					t->render_target->was_used = true;
 				}
@@ -944,7 +942,8 @@ TextureStorage::CanvasTextureInfo TextureStorage::canvas_texture_get_info(RID p_
 	res.normal = ctc.normal;
 	res.specular = ctc.specular;
 	res.sampler = material_storage->sampler_rd_get_default(filter, repeat);
-	res.size = ct->size_cache;
+	const Texture *diffuse = get_texture(ct->diffuse);
+	res.size = diffuse ? Size2i(diffuse->width_2d, diffuse->height_2d) : Size2i(1, 1);
 	res.specular_color = ct->specular_color;
 	res.use_normal = ct->use_normal_cache;
 	res.use_specular = ct->use_specular_cache;

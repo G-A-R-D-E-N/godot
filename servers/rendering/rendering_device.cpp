@@ -8799,7 +8799,7 @@ bool RenderingDevice::texture_take_contents(RID p_texture, RID p_view, RID p_fro
 			return false;
 		}
 	}
-	if (p_view.is_valid() && (to_textures[0]->owner != p_texture || from_textures[0]->owner != p_from_texture)) {
+	if (to_textures[1]->owner.is_valid() || from_textures[1]->owner.is_valid() || (p_view.is_valid() && (to_textures[0]->owner != p_texture || from_textures[0]->owner != p_from_texture))) {
 		return false;
 	}
 
