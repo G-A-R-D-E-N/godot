@@ -46,7 +46,7 @@ public:
 	TAA();
 	~TAA();
 
-	void process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_format, float p_z_near, float p_z_far, bool p_garden, bool p_reset, bool p_rejected_history, const RID *p_reactivity = nullptr, RID p_average_luminance = RID(), float p_exposure_scale = 0.0f);
+	void process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_format, float p_z_near, float p_z_far, bool p_garden, bool p_reset, bool p_rejected_history, const RID *p_reactivity = nullptr, RID p_average_luminance = RID(), float p_exposure_scale = 0.0f, float p_time_step = 0.0f);
 	static RID rejected_history_texture(Ref<RenderSceneBuffersRD> p_render_buffers, uint32_t p_view);
 
 private:
@@ -58,7 +58,7 @@ private:
 		float exposure_scale;
 		uint32_t nearest_motion;
 		float spread_memory;
-		uint32_t pad;
+		float step_ratio;
 	};
 
 	TaaResolveShaderRD taa_shader;
@@ -68,10 +68,14 @@ private:
 	RID rejected_pipeline;
 	RID garden_rejected_pipeline;
 	int rejected_variant = 1;
-	HashMap<ObjectID, bool> history_flip;
+	struct History {
+		bool flip = false;
+		float time_step = 0.0f;
+	};
+	HashMap<ObjectID, History> histories;
 
 	static bool _can_write_to_blur_texture(const Ref<RenderSceneBuffersRD> &p_render_buffers, RD::DataFormat p_format);
-	void resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_prev_velocity, RID p_history, RID p_reactive, Size2 p_resolution, float p_z_near, float p_z_far, bool p_garden, RID p_rejected, RID p_reactivity, RID p_average_luminance, float p_exposure_scale);
+	void resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_prev_velocity, RID p_history, RID p_reactive, Size2 p_resolution, float p_z_near, float p_z_far, bool p_garden, RID p_rejected, RID p_reactivity, RID p_average_luminance, float p_exposure_scale, float p_step_ratio);
 };
 
 } // namespace RendererRD

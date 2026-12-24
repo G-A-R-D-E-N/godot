@@ -69,7 +69,7 @@ layout(push_constant, std430) uniform Params {
 	float exposure_scale;
 	uint nearest_motion;
 	float spread_memory;
-	uint pad0;
+	float step_ratio;
 }
 params;
 
@@ -365,7 +365,7 @@ float get_factor_disocclusion(vec2 uv_reprojected, vec2 velocity) {
 		return 1.0;
 	}
 	vec2 velocity_texels = velocity * params.resolution;
-	vec2 prev_velocity_texels = velocity_previous * params.resolution;
+	vec2 prev_velocity_texels = velocity_previous * params.resolution * params.step_ratio;
 	float disocclusion = length(prev_velocity_texels - velocity_texels) - params.disocclusion_threshold;
 	return clamp(disocclusion * DISOCCLUSION_SCALE, 0.0, 1.0);
 }
@@ -382,7 +382,7 @@ float get_factor_garden_disocclusion(vec2 uv_reprojected, vec2 velocity, float m
 	if (any(isnan(velocity)) || any(isinf(velocity)) || any(isnan(prev_vel_id.xy)) || any(isinf(prev_vel_id.xy))) {
 		return 1.0 - mask;
 	}
-	float disocclusion = length((prev_vel_id.xy - velocity) * params.resolution) - params.disocclusion_threshold;
+	float disocclusion = length((prev_vel_id.xy * params.step_ratio - velocity) * params.resolution) - params.disocclusion_threshold;
 	return clamp(disocclusion * DISOCCLUSION_SCALE, 0.0, 1.0) * (1.0 - mask);
 }
 #endif
