@@ -2305,10 +2305,11 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 
 		for (uint32_t i = 0; i < p_render_data->directional_shadows.size(); i++) {
 			const RenderShadowData &rs = p_render_data->render_shadows[p_render_data->directional_shadows[i]];
-			const bool adopts = rs.static_cache_adopt && !rs.static_cache_rebuild && light_storage->ensure_directional_shadow_static_atlas() && light_storage->ensure_directional_shadow_spread_atlas();
+			const bool adopts = rs.static_cache_adopt && !rs.static_cache_rebuild && light_storage->ensure_directional_shadow_static_atlas() && light_storage->ensure_directional_shadow_spread_atlas(rs.light);
 			if (adopts) {
 				static const PagedArray<RenderGeometryInstance *> no_instances;
 				scene_state.shadow_cache_override = { RID(), light_storage->directional_shadow_get_spread_texture(), light_storage->directional_shadow_get_static_texture() };
+				scene_state.shadow_cache_override.one_zone = true;
 				_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, no_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
 			}
 			scene_state.shadow_cache_override = prepare_directional_shadow_static_overlay(rs, light_storage, [&](const ShadowStaticCacheOverride &p_ov) {
@@ -2319,10 +2320,11 @@ void RenderForwardClustered::_pre_opaque_render(RenderDataRD *p_render_data, boo
 			_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, i == p_render_data->directional_shadows.size() - 1, false, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
 			scene_state.shadow_cache_override = ShadowStaticCacheOverride();
 		}
-		if (spread_shadow >= 0 && light_storage->ensure_directional_shadow_spread_atlas()) {
+		if (spread_shadow >= 0 && light_storage->ensure_directional_shadow_spread_atlas(p_render_data->render_shadows[spread_shadow].light)) {
 			const RenderShadowData &rs = p_render_data->render_shadows[spread_shadow];
 			scene_state.shadow_cache_override.override_fb = light_storage->directional_shadow_get_spread_fb();
 			scene_state.shadow_cache_override.transform_pass = RendererSceneRender::MAX_DIRECTIONAL_LIGHT_CASCADES;
+			scene_state.shadow_cache_override.one_zone = true;
 			_render_shadow_pass(rs.light, p_render_data->shadow_atlas, rs.pass, rs.static_instances, lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, false, false, rs.spread_slice == 0, p_render_data->render_info, viewport_size, p_render_data->scene_data->cam_transform, p_render_data->scene_data->visibility_range_scale);
 			scene_state.shadow_cache_override = ShadowStaticCacheOverride();
 		}
@@ -4194,6 +4196,9 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 		atlas_rect_norm.position /= directional_shadow_size;
 		atlas_rect_norm.size /= directional_shadow_size;
 		light_storage->light_instance_set_directional_shadow_atlas_rect(p_light, p_pass, atlas_rect_norm);
+		if (scene_state.shadow_cache_override.one_zone && scene_state.shadow_cache_override.override_fb.is_valid()) {
+			atlas_rect.position = Point2i();
+		}
 
 		zfar = RSG::light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
 
@@ -4475,6 +4480,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 		shadow_pass.framebuffer = p_framebuffer;
 		shadow_pass.copy_from_tex = scene_state.shadow_cache_override.copy_from_tex;
 		shadow_pass.copy_to_tex = scene_state.shadow_cache_override.copy_to_tex;
+		shadow_pass.copies_one_zone = scene_state.shadow_cache_override.one_zone;
 		shadow_pass.clear_depth = p_begin || p_clear_region;
 		shadow_pass.rect = p_rect;
 		_limit_shadow_pass_to_tiles(shadow_pass);
@@ -4565,6 +4571,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 		shadow_pass.framebuffer = p_framebuffer;
 		shadow_pass.copy_from_tex = scene_state.shadow_cache_override.copy_from_tex;
 		shadow_pass.copy_to_tex = scene_state.shadow_cache_override.copy_to_tex;
+		shadow_pass.copies_one_zone = scene_state.shadow_cache_override.one_zone;
 		shadow_pass.clear_depth = p_begin || p_clear_region;
 		shadow_pass.rect = p_rect;
 		_limit_shadow_pass_to_tiles(shadow_pass);

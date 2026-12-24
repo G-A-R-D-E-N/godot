@@ -58,6 +58,7 @@ struct ShadowStaticCacheOverride {
 	Rect2i tiles;
 	uint64_t copy_tiles = UINT64_MAX;
 	bool copy_together = false;
+	bool one_zone = false;
 };
 
 struct StaticShadowInvalidationLog;
@@ -433,7 +434,7 @@ inline void copy_static_shadow_if_needed(const ShadowPassT &p_pass, RDT *p_rd) {
 		p_rd->texture_copy(
 				p_pass.copy_from_tex,
 				p_pass.copy_to_tex,
-				Vector3(p_pass.rect.position.x, p_pass.rect.position.y, 0),
+				p_pass.copies_one_zone ? Vector3() : Vector3(p_pass.rect.position.x, p_pass.rect.position.y, 0),
 				Vector3(p_pass.rect.position.x, p_pass.rect.position.y, 0),
 				Vector3(p_pass.rect.size.x, p_pass.rect.size.y, 1),
 				0, 0, 0, 0);
@@ -921,6 +922,7 @@ struct DirectionalShadowStaticAtlas {
 
 	RID depth;
 	RID fb;
+	Size2i size;
 	uint64_t generation = 0;
 	RID owner;
 	RID owner_viewport;
@@ -980,13 +982,14 @@ struct DirectionalShadowStaticAtlas {
 	}
 
 	template <typename RDT>
-	bool ensure(RDT *p_rd, int p_size, typename RDT::DataFormat p_format, uint32_t p_usage_bits) {
-		if (depth.is_valid() && fb.is_valid()) {
+	bool ensure(RDT *p_rd, const Size2i &p_size, typename RDT::DataFormat p_format, uint32_t p_usage_bits) {
+		if (depth.is_valid() && fb.is_valid() && size.x >= p_size.x && size.y >= p_size.y) {
 			return true;
 		}
-		if (p_size <= 0) {
+		if (p_size.x <= 0 || p_size.y <= 0) {
 			return false;
 		}
+		size = p_size;
 		if (depth.is_valid()) {
 			p_rd->free_rid(depth);
 			depth = RID();
@@ -994,8 +997,8 @@ struct DirectionalShadowStaticAtlas {
 		}
 		typename RDT::TextureFormat tf;
 		tf.format = p_format;
-		tf.width = p_size;
-		tf.height = p_size;
+		tf.width = p_size.x;
+		tf.height = p_size.y;
 		tf.usage_bits = p_usage_bits | RDT::TEXTURE_USAGE_CAN_COPY_FROM_BIT;
 		depth = p_rd->texture_create(tf, typename RDT::TextureView());
 		if (depth.is_valid()) {

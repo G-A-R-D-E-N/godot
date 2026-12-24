@@ -3230,7 +3230,7 @@ void LightStorage::update_directional_shadow_atlas() {
 bool LightStorage::ensure_shadow_atlas_static_atlas(RID p_atlas) {
 	ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(p_atlas);
 	ERR_FAIL_NULL_V(shadow_atlas, false);
-	return shadow_atlas->static_atlas.ensure(RD::get_singleton(), shadow_atlas->size, get_shadow_atlas_depth_format(shadow_atlas->use_16_bits), get_shadow_atlas_depth_usage_bits());
+	return shadow_atlas->static_atlas.ensure(RD::get_singleton(), Size2i(shadow_atlas->size, shadow_atlas->size), get_shadow_atlas_depth_format(shadow_atlas->use_16_bits), get_shadow_atlas_depth_usage_bits());
 }
 
 bool LightStorage::shadow_atlas_is_light_static_valid(RID p_atlas, RID p_light_instance, uint64_t p_static_version) {
@@ -3259,11 +3259,14 @@ void LightStorage::shadow_atlas_set_light_static_version(RID p_atlas, RID p_ligh
 }
 
 bool LightStorage::ensure_directional_shadow_static_atlas() {
-	return directional_shadow.static_atlas.ensure(RD::get_singleton(), directional_shadow.size, get_shadow_atlas_depth_format(directional_shadow.use_16_bits), get_shadow_atlas_depth_usage_bits());
+	return directional_shadow.static_atlas.ensure(RD::get_singleton(), Size2i(directional_shadow.size, directional_shadow.size), get_shadow_atlas_depth_format(directional_shadow.use_16_bits), get_shadow_atlas_depth_usage_bits());
 }
 
-bool LightStorage::ensure_directional_shadow_spread_atlas() {
-	return directional_shadow.spread_atlas.ensure(RD::get_singleton(), directional_shadow.size, get_shadow_atlas_depth_format(directional_shadow.use_16_bits), get_shadow_atlas_depth_usage_bits());
+bool LightStorage::ensure_directional_shadow_spread_atlas(RID p_light_instance) {
+	const RSE::LightDirectionalShadowMode mode = light_directional_get_shadow_mode(light_instance_get_base_light(p_light_instance));
+	const int size = directional_shadow.size;
+	const Size2i zone(mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS ? size / 2 : size, mode == RSE::LIGHT_DIRECTIONAL_SHADOW_ORTHOGONAL ? size : size / 2);
+	return directional_shadow.spread_atlas.ensure(RD::get_singleton(), zone, get_shadow_atlas_depth_format(directional_shadow.use_16_bits), get_shadow_atlas_depth_usage_bits());
 }
 
 void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits) {

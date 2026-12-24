@@ -1331,7 +1331,7 @@ public:
 	Rect2i get_directional_shadow_rect();
 	void update_directional_shadow_atlas();
 	bool ensure_directional_shadow_static_atlas();
-	bool ensure_directional_shadow_spread_atlas();
+	bool ensure_directional_shadow_spread_atlas(RID p_light_instance);
 	_FORCE_INLINE_ RID directional_shadow_get_spread_texture() { return directional_shadow.spread_atlas.depth; }
 	_FORCE_INLINE_ RID directional_shadow_get_spread_fb() { return directional_shadow.spread_atlas.fb; }
 
