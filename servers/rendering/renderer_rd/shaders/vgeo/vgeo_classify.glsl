@@ -20,10 +20,16 @@ layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
 	VisbufPlacement items[];
 } placements;
 
+#ifdef USE_SW_QUEUE
 layout(set = 0, binding = 3, std430) buffer SwClusterQueueBuffer {
 	uint count;
 	uint cluster_slots[];
 } sw_queue;
+#else
+layout(set = 0, binding = 3, std430) writeonly buffer SwClusterQueueBuffer {
+	uint cluster_slots[];
+} sw_queue;
+#endif
 
 layout(set = 0, binding = 4, std430) buffer SwDispatchIndirectBuffer {
 	SwDispatchIndirectCmd cmd;
@@ -227,6 +233,7 @@ void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_ce
 		atomicAdd(counters.draws[needs_discard * 2u + look], 1u);
 	}
 
+#ifdef USE_SW_QUEUE
 	if ((params.flags & FLAG_SW_RASTER) != 0u && (p_cref.draw_flags & (VGEO_DRAW_ALPHA_CLIP | VGEO_DRAW_DEPTH_OFFSET)) == 0u && vgeo_is_small_enough_for_compute(p_meshlet, p_center, p_radius)) {
 		uint dst = atomicAdd(sw_queue.count, 1u);
 		sw_queue.cluster_slots[dst] = slot;
@@ -237,6 +244,7 @@ void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_ce
 		visible_clusters.clusters[slot] = p_cref;
 		return;
 	}
+#endif
 
 	uint kind = (p_cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) + ((params.flags & FLAG_SPLIT_ALPHA) != 0u ? needs_discard * 2u : 2u);
 	uint list = kind * VGEO_DRAW_SIZE_CLASSES + min((max(p_meshlet.triangle_count, 1u) - 1u) / VGEO_DRAW_TRIANGLE_STEP, VGEO_DRAW_SIZE_CLASSES - 1u);

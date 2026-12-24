@@ -71,7 +71,7 @@ public:
 	static constexpr uint32_t MAX_LIVE_CLUSTERS = 524288u;
 	static constexpr uint32_t MAX_PIECES = 262144u;
 	static constexpr uint32_t BATCH_PLACEMENTS = 64u;
-	static constexpr uint32_t COUNTER_COUNT = 21u;
+	static constexpr uint32_t COUNTER_COUNT = 20u;
 	static constexpr uint32_t HW_DRAW_STRIDE = 4u * sizeof(uint32_t);
 	static constexpr uint32_t DRAW_SIZE_CLASSES = 8u;
 	static constexpr uint32_t DRAW_TRIANGLE_STEP = 16u;
@@ -528,6 +528,7 @@ private:
 	void _sort_into_bins(const SceneInputs &p_inputs);
 	void _sort_draw_lists(const SceneInputs &p_inputs, bool p_second_look);
 	void _log_telemetry(const Size2i &p_viewport_size);
+	static uint32_t _get_counters_size() { return (COUNTER_COUNT + (is_compact_geometry_enabled() ? 1u : 0u)) * uint32_t(sizeof(uint32_t)); }
 	void _reset_indirect_counters();
 	void _print_last_stats();
 	void _free_work_buffers();

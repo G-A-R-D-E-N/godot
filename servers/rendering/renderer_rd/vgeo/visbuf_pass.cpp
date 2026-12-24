@@ -193,7 +193,7 @@ void VisbufPass::_init_compute_shaders() {
 	classify_steps.push_back("\n#define STEP_OBJECTS\n");
 	classify_steps.push_back("\n#define STEP_PIECES\n");
 	classify_steps.push_back("\n#define STEP_CLUSTERS\n");
-	classify_shader.initialize(classify_steps, get_geometry_defines());
+	classify_shader.initialize(classify_steps, get_geometry_defines() + (_use_hw_rop() ? "" : "\n#define USE_SW_QUEUE\n"));
 	classify_version = classify_shader.version_create();
 	for (int step = 0; step < STEP_MAX; step++) {
 		classify_pipelines[step] = rd->compute_pipeline_create(classify_shader.version_get_shader(classify_version, step));
@@ -565,13 +565,13 @@ void VisbufPass::_ensure_cluster_buffers() {
 	if (!_use_hw_rop()) {
 		sw_cluster_queue_buffer = rd->storage_buffer_create((MAX_LIVE_CLUSTERS + 1u) * sizeof(uint32_t));
 	} else {
-		sw_cluster_queue_buffer = rd->storage_buffer_create(2u * sizeof(uint32_t));
+		sw_cluster_queue_buffer = rd->storage_buffer_create(sizeof(uint32_t));
 	}
 	sw_dispatch_indirect_buffer = rd->storage_buffer_create(dispatch_args_size, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	draw_lists_buffer = rd->storage_buffer_create(DRAW_LISTS_HEADER + 2 * DRAW_LISTS * HW_DRAW_STRIDE, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	draw_lists_dispatch_buffer = rd->storage_buffer_create(dispatch_args_size, {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	draw_slots_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(uint32_t));
-	hw_draw_count_buffer = rd->storage_buffer_create(COUNTER_COUNT * sizeof(uint32_t), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
+	hw_draw_count_buffer = rd->storage_buffer_create(_get_counters_size(), {}, RD::STORAGE_BUFFER_USAGE_DISPATCH_INDIRECT);
 	live_clusters_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * sizeof(ClusterRefGpu));
 	pieces_buffer = rd->storage_buffer_create(2 * MAX_PIECES * sizeof(ClusterRefGpu));
 	hidden_objects_buffer = rd->storage_buffer_create(MAX_LIVE_CLUSTERS * (is_placement_tree_enabled() ? 4 : 2) * sizeof(uint32_t));
@@ -770,7 +770,7 @@ void VisbufPass::_reset_indirect_counters() {
 	const uint32_t rows_of_64[4] = { 64u, 0u, 1u, 0u };
 	rd->buffer_update(pieces_dispatch_buffer[0], 0, sizeof(rows_of_64), rows_of_64);
 	rd->buffer_update(pieces_dispatch_buffer[1], 0, sizeof(rows_of_64), rows_of_64);
-	rd->buffer_clear(hw_draw_count_buffer, 0, COUNTER_COUNT * sizeof(uint32_t));
+	rd->buffer_clear(hw_draw_count_buffer, 0, _get_counters_size());
 	uint32_t lists[DRAW_LISTS_HEADER / sizeof(uint32_t) + 2 * DRAW_LISTS * 4u] = {};
 	for (uint32_t i = 0; i < 2 * DRAW_LISTS; i++) {
 		lists[DRAW_LISTS_HEADER / sizeof(uint32_t) + i * 4u] = (i % DRAW_SIZE_CLASSES + 1u) * DRAW_TRIANGLE_STEP * 3u;
@@ -779,9 +779,9 @@ void VisbufPass::_reset_indirect_counters() {
 }
 
 void VisbufPass::_print_last_stats() {
-	Vector<uint8_t> raw = RD::get_singleton()->buffer_get_data(hw_draw_count_buffer, 0, COUNTER_COUNT * sizeof(uint32_t));
+	Vector<uint8_t> raw = RD::get_singleton()->buffer_get_data(hw_draw_count_buffer, 0, _get_counters_size());
 	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
-	if (raw.size() < int(COUNTER_COUNT * sizeof(uint32_t)) || !pool) {
+	if (raw.size() < int(_get_counters_size()) || !pool) {
 		return;
 	}
 	const uint32_t *st = reinterpret_cast<const uint32_t *>(raw.ptr());
