@@ -166,7 +166,7 @@ _FORCE_INLINE_ bool RenderForwardClustered::_prepare_element(const PreparedList 
 
 	r_uses_time = r_uses_time || shader->uses_time;
 	r_item.vertex_array = vertices.vertex_array_rd;
-	r_item.index_array = likely(info.lod_index == 0) ? (shadow_material ? surf->index_array_shadow_lod0 : surf->index_array_lod0) : RendererRD::MeshStorage::get_singleton()->mesh_surface_get_index_array(mesh_surface, info.lod_index);
+	r_item.index_array = likely(info.lod_index == 0) ? RendererForwardClusteredFastPath::get_lod0_index_array(RendererRD::MeshStorage::get_singleton(), surf, shadow_material) : RendererRD::MeshStorage::get_singleton()->mesh_surface_get_index_array(mesh_surface, info.lod_index);
 	r_item.pipeline = r_last_pipeline;
 	r_item.xforms_uniform_set = owner->transforms_uniform_set;
 	r_item.material_uniform_set = shadow_material ? surf->material_uniform_set_shadow : surf->material_uniform_set;

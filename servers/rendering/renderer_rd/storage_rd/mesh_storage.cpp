@@ -393,6 +393,22 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	static const bool share_equal_buffers = GLOBAL_GET("rendering/limits/meshes/share_equal_buffers");
 	s->shares_buffers = share_equal_buffers && !use_as_storage && !requested_storage_buffer && !(new_surface.format & RSE::ARRAY_FLAG_USE_DYNAMIC_UPDATE);
 
+	const bool is_index_16 = new_surface.vertex_count <= 65536 && new_surface.vertex_count > 0;
+	const bool index_fits = uint32_t(new_surface.index_data.size()) == new_surface.index_count * (is_index_16 ? 2u : 4u);
+	static const bool make_buffers_when_used = GLOBAL_GET("rendering/limits/meshes/make_buffers_when_used");
+	if (make_buffers_when_used && s->shares_buffers && index_fits && new_surface.primitive == RSE::PRIMITIVE_TRIANGLES && VisbufPass::is_visbuf_hybrid_enabled()) {
+		s->waiting = memnew(WaitingBuffers);
+		s->waiting->lods.resize(new_surface.lods.size());
+		s->waits_for_buffers.store(true, std::memory_order_relaxed);
+	}
+	const auto make_buffer = [&](SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, BitField<RD::BufferCreationBits> p_flags, WaitingBuffer *r_waiting) {
+		if (r_waiting) {
+			*r_waiting = _hold_buffer_bytes(p_kind, p_data);
+			return RID();
+		}
+		return _create_surface_buffer(p_kind, p_data, p_flags, s->shares_buffers);
+	};
+
 	if (new_surface.vertex_data.size()) {
 		// If we have an uncompressed surface that contains normals, but not tangents, we need to differentiate the array
 		// from a compressed array in the shader. To do so, we allow the normal to read 4 components out of the buffer
@@ -405,16 +421,16 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 			Vector<uint8_t> new_vertex_data;
 			new_vertex_data.resize_initialized(new_surface.vertex_data.size() + sizeof(uint16_t) * 2);
 			memcpy(new_vertex_data.ptrw(), new_surface.vertex_data.ptr(), new_surface.vertex_data.size());
-			s->vertex_buffer = _create_surface_buffer(SURFACE_BUFFER_VERTEX, new_vertex_data, as_storage_flag, s->shares_buffers);
+			s->vertex_buffer = make_buffer(SURFACE_BUFFER_VERTEX, new_vertex_data, as_storage_flag, s->waiting ? &s->waiting->vertex : nullptr);
 			s->vertex_buffer_size = new_vertex_data.size();
 		} else {
-			s->vertex_buffer = _create_surface_buffer(SURFACE_BUFFER_VERTEX, new_surface.vertex_data, as_storage_flag, s->shares_buffers);
+			s->vertex_buffer = make_buffer(SURFACE_BUFFER_VERTEX, new_surface.vertex_data, as_storage_flag, s->waiting ? &s->waiting->vertex : nullptr);
 			s->vertex_buffer_size = new_surface.vertex_data.size();
 		}
 	}
 
 	if (new_surface.attribute_data.size()) {
-		s->attribute_buffer = _create_surface_buffer(SURFACE_BUFFER_VERTEX, new_surface.attribute_data, requested_storage_flag, s->shares_buffers);
+		s->attribute_buffer = make_buffer(SURFACE_BUFFER_VERTEX, new_surface.attribute_data, requested_storage_flag, s->waiting ? &s->waiting->attribute : nullptr);
 		s->attribute_buffer_size = new_surface.attribute_data.size();
 	}
 	if (new_surface.skin_data.size()) {
@@ -429,23 +445,24 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	}
 
 	if (new_surface.index_count) {
-		bool is_index_16 = new_surface.vertex_count <= 65536 && new_surface.vertex_count > 0;
-
 		const SurfaceBufferKind index_kind = is_index_16 ? SURFACE_BUFFER_INDEX_16 : SURFACE_BUFFER_INDEX_32;
-		const bool index_fits = uint32_t(new_surface.index_data.size()) == new_surface.index_count * (is_index_16 ? 2u : 4u);
-		s->index_buffer = index_fits ? _create_surface_buffer(index_kind, new_surface.index_data, requested_storage_flag, s->shares_buffers) : RD::get_singleton()->index_buffer_create(new_surface.index_count, is_index_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, new_surface.index_data, false, requested_storage_flag);
+		s->index_buffer = index_fits ? make_buffer(index_kind, new_surface.index_data, requested_storage_flag, s->waiting ? &s->waiting->index : nullptr) : RD::get_singleton()->index_buffer_create(new_surface.index_count, is_index_16 ? RD::INDEX_BUFFER_FORMAT_UINT16 : RD::INDEX_BUFFER_FORMAT_UINT32, new_surface.index_data, false, requested_storage_flag);
 		s->index_buffer_size = new_surface.index_data.size();
 		s->index_count = new_surface.index_count;
-		s->index_array = RD::get_singleton()->index_array_create(s->index_buffer, 0, s->index_count);
+		if (!s->waiting) {
+			s->index_array = RD::get_singleton()->index_array_create(s->index_buffer, 0, s->index_count);
+		}
 		if (new_surface.lods.size()) {
 			s->lods = memnew_arr(Mesh::Surface::LOD, new_surface.lods.size());
 			s->lod_count = new_surface.lods.size();
 
 			for (int i = 0; i < new_surface.lods.size(); i++) {
 				uint32_t indices = new_surface.lods[i].index_data.size() / (is_index_16 ? 2 : 4);
-				s->lods[i].index_buffer = _create_surface_buffer(index_kind, new_surface.lods[i].index_data, 0, s->shares_buffers);
+				s->lods[i].index_buffer = make_buffer(index_kind, new_surface.lods[i].index_data, 0, s->waiting ? &s->waiting->lods[i] : nullptr);
 				s->lods[i].index_buffer_size = new_surface.lods[i].index_data.size();
-				s->lods[i].index_array = RD::get_singleton()->index_array_create(s->lods[i].index_buffer, 0, indices);
+				if (!s->waiting) {
+					s->lods[i].index_array = RD::get_singleton()->index_array_create(s->lods[i].index_buffer, 0, indices);
+				}
 				s->lods[i].edge_length = new_surface.lods[i].edge_length;
 				s->lods[i].index_count = indices;
 			}
@@ -475,7 +492,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	}
 
 	const MeshSurfaceBufferCheck buffers = mesh_surface_check_buffers(*s);
-	if (!buffers.complete()) {
+	if (!s->waiting && !buffers.complete()) {
 		_free_surface_arrays(*s);
 		mesh_surface_release_buffers(*s, [this](RID p_buffer) { _free_surface_buffer(p_buffer); });
 		s->buffers_failed = true;
@@ -599,6 +616,7 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	if (mesh->surfaces[p_surface]->buffers_failed) {
 		return;
 	}
+	_need_surface_buffers(mesh->surfaces[p_surface]);
 	ERR_FAIL_COND(mesh->surfaces[p_surface]->vertex_buffer.is_null());
 
 	uint64_t data_size = p_data.size();
@@ -619,6 +637,7 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	if (mesh->surfaces[p_surface]->buffers_failed) {
 		return;
 	}
+	_need_surface_buffers(mesh->surfaces[p_surface]);
 	ERR_FAIL_COND(mesh->surfaces[p_surface]->attribute_buffer.is_null());
 
 	uint64_t data_size = p_data.size();
@@ -655,6 +674,7 @@ void RendererRD::MeshStorage::mesh_surface_update_index_region(RID p_mesh, int p
 	if (mesh->surfaces[p_surface]->buffers_failed) {
 		return;
 	}
+	_need_surface_buffers(mesh->surfaces[p_surface]);
 	ERR_FAIL_COND(mesh->surfaces[p_surface]->index_buffer.is_null());
 
 	uint64_t data_size = p_data.size();
@@ -680,6 +700,7 @@ void RendererRD::MeshStorage::mesh_surface_add_lods(RID p_mesh, int p_surface, c
 	const Mesh *shadow = mesh_owner.get_or_null(mesh->shadow_mesh);
 	ERR_FAIL_COND_MSG(shadow && shadow != mesh && (uint32_t)p_surface < shadow->surface_count && !shadow->surfaces[p_surface]->buffers_failed && shadow->surfaces[p_surface]->lod_count != (uint32_t)p_lods.size(), "Set the same number of LODs on the shadow mesh first.");
 
+	_need_surface_buffers(s);
 	const bool given_16 = p_max_index <= 65535;
 	const bool surface_16 = s->vertex_count <= 65536;
 	Mesh::Surface::LOD *lods = memnew_arr(Mesh::Surface::LOD, p_lods.size());
@@ -718,6 +739,7 @@ RID MeshStorage::mesh_surface_get_vertex_buffer_rd_rid(RID p_mesh, int p_surface
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
+	_need_surface_buffers(mesh->surfaces[p_surface]);
 	return mesh->surfaces[p_surface]->vertex_buffer;
 }
 
@@ -725,6 +747,7 @@ RID MeshStorage::mesh_surface_get_attribute_buffer_rd_rid(RID p_mesh, int p_surf
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
+	_need_surface_buffers(mesh->surfaces[p_surface]);
 	return mesh->surfaces[p_surface]->attribute_buffer;
 }
 
@@ -739,6 +762,7 @@ RID MeshStorage::mesh_surface_get_index_buffer_rd_rid(RID p_mesh, int p_surface)
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL_V(mesh, RID());
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RID());
+	_need_surface_buffers(mesh->surfaces[p_surface]);
 	return mesh->surfaces[p_surface]->index_buffer;
 }
 
@@ -823,6 +847,7 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RenderingServerTypes::SurfaceData());
 
 	Mesh::Surface &s = *mesh->surfaces[p_surface];
+	_need_surface_buffers(&s);
 
 	RenderingServerTypes::SurfaceData sd;
 	sd.format = s.format;

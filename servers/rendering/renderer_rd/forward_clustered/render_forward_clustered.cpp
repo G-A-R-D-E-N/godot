@@ -712,7 +712,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 
 		if (pipeline_valid) {
 			if (!emulate_point_size) {
-				index_array_rd = likely(element_info.lod_index == 0) ? ((shadow_pass || p_pass_mode == PASS_MODE_DEPTH) ? surf->index_array_shadow_lod0 : surf->index_array_lod0) : mesh_storage->mesh_surface_get_index_array(mesh_surface, element_info.lod_index);
+				index_array_rd = likely(element_info.lod_index == 0) ? RendererForwardClusteredFastPath::get_lod0_index_array(mesh_storage, surf, shadow_pass || p_pass_mode == PASS_MODE_DEPTH) : mesh_storage->mesh_surface_get_index_array(mesh_surface, element_info.lod_index);
 			} else {
 				index_array_rd = RID();
 			}

@@ -1744,9 +1744,8 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 		allocator_info.pVulkanFunctions = &logged_functions;
 	}
 	const bool shows_window = frame_count > 1;
-	if (!shows_window) {
-		allocator_info.preferredLargeHeapBlockSize = 32 * 1024 * 1024;
-	}
+	const VkDeviceSize block_size = VkDeviceSize(shows_window ? CLAMP(int(GLOBAL_GET("rendering/rendering_device/vulkan/memory_block_size_mb")), 32, 1024) : 32) * 1024 * 1024;
+	allocator_info.preferredLargeHeapBlockSize = block_size;
 	VkResult err = vmaCreateAllocator(&allocator_info, &allocator);
 	ERR_FAIL_COND_V_MSG(err, ERR_CANT_CREATE, vformat("Couldn't create Vulkan memory allocator (VkResult error %d).", err));
 
@@ -1793,7 +1792,7 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 	}
 
 	if (shows_window) {
-		vma_reserve_pools.initialize(allocator, device_local_host_visible_host_coherent_memory_support);
+		vma_reserve_pools.initialize(allocator, device_local_host_visible_host_coherent_memory_support, block_size);
 	}
 
 	return OK;

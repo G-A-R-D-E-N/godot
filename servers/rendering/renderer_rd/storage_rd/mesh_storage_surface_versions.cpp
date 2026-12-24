@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
+#include "servers/rendering/renderer_rd/storage_rd/mesh_surface_buffers.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 
 #define XXH_INLINE_ALL
@@ -57,25 +58,97 @@ RID MeshStorage::_create_surface_buffer(SurfaceBufferKind p_kind, const Vector<u
 	if (!p_share || p_data.is_empty()) {
 		return _create_buffer(p_kind, p_data, p_data.size(), p_flags);
 	}
-	const BufferContent content = _get_buffer_content(p_kind, p_data);
+	return _create_shared_buffer(_get_buffer_content(p_kind, p_data), p_data, p_flags);
+}
+
+RID MeshStorage::_create_shared_buffer(const BufferContent &p_content, const Vector<uint8_t> &p_data, BitField<RD::BufferCreationBits> p_flags) {
 	{
 		MutexLock lock(shared_buffers_mutex);
-		if (const RID *held = buffers_by_content.getptr(content)) {
+		if (const RID *held = buffers_by_content.getptr(p_content)) {
 			shared_buffers[*held].users++;
 			shared_buffer_uses++;
-			shared_buffer_bytes += content.size;
+			shared_buffer_bytes += p_content.size;
 			return *held;
 		}
 	}
-	const RID made = _create_buffer(p_kind, p_data, p_data.size(), p_flags);
+	const RID made = _create_buffer(SurfaceBufferKind(p_content.kind), p_data, p_data.size(), p_flags);
 	if (made.is_valid()) {
 		MutexLock lock(shared_buffers_mutex);
-		if (!buffers_by_content.has(content)) {
-			buffers_by_content.insert(content, made);
-			shared_buffers.insert(made, { content, 1u });
+		if (!buffers_by_content.has(p_content)) {
+			buffers_by_content.insert(p_content, made);
+			shared_buffers.insert(made, { p_content, 1u });
 		}
 	}
 	return made;
+}
+
+MeshStorage::WaitingBuffer MeshStorage::_hold_buffer_bytes(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data) {
+	WaitingBuffer waiting;
+	if (p_data.is_empty()) {
+		return waiting;
+	}
+	waiting.content = _get_buffer_content(p_kind, p_data);
+	MutexLock lock(shared_buffers_mutex);
+	HeldBytes *held = held_bytes_by_content.getptr(waiting.content);
+	if (!held) {
+		held = &held_bytes_by_content.insert(waiting.content, { p_data, 0u })->value;
+	}
+	held->users++;
+	waiting.bytes = held->bytes;
+	return waiting;
+}
+
+void MeshStorage::_drop_waiting_buffers(Mesh::Surface &r_surface) {
+	if (!r_surface.waiting) {
+		return;
+	}
+	{
+		MutexLock lock(shared_buffers_mutex);
+		const auto drop = [&](const WaitingBuffer &p_waiting) {
+			if (p_waiting.bytes.is_empty()) {
+				return;
+			}
+			HeldBytes *held = held_bytes_by_content.getptr(p_waiting.content);
+			if (held && --held->users == 0u) {
+				held_bytes_by_content.erase(p_waiting.content);
+			}
+		};
+		drop(r_surface.waiting->vertex);
+		drop(r_surface.waiting->attribute);
+		drop(r_surface.waiting->index);
+		for (const WaitingBuffer &lod : r_surface.waiting->lods) {
+			drop(lod);
+		}
+	}
+	memdelete(r_surface.waiting);
+	r_surface.waiting = nullptr;
+}
+
+void MeshStorage::_make_waiting_buffers(Mesh::Surface &r_surface) {
+	MutexLock lock(waiting_buffers_mutex);
+	if (!r_surface.waits_for_buffers.load(std::memory_order_relaxed)) {
+		return;
+	}
+	const auto make = [&](const WaitingBuffer &p_waiting) {
+		return p_waiting.bytes.is_empty() ? RID() : _create_shared_buffer(p_waiting.content, p_waiting.bytes, 0);
+	};
+	const auto make_array = [](RID p_buffer, uint32_t p_count) {
+		return p_buffer.is_valid() ? RD::get_singleton()->index_array_create(p_buffer, 0, p_count) : RID();
+	};
+	r_surface.vertex_buffer = make(r_surface.waiting->vertex);
+	r_surface.attribute_buffer = make(r_surface.waiting->attribute);
+	r_surface.index_buffer = make(r_surface.waiting->index);
+	r_surface.index_array = make_array(r_surface.index_buffer, r_surface.index_count);
+	for (uint32_t i = 0; i < r_surface.lod_count; i++) {
+		r_surface.lods[i].index_buffer = make(r_surface.waiting->lods[i]);
+		r_surface.lods[i].index_array = make_array(r_surface.lods[i].index_buffer, r_surface.lods[i].index_count);
+	}
+	_drop_waiting_buffers(r_surface);
+	const MeshSurfaceBufferCheck buffers = mesh_surface_check_buffers(r_surface);
+	r_surface.waits_for_buffers.store(false, std::memory_order_release);
+	if (unlikely(!buffers.complete())) {
+		ERR_PRINT_ONCE(vformat("The %s buffer of a mesh surface could not be created at its first use. The surface will not be drawn.", buffers.first_missing));
+	}
 }
 
 void MeshStorage::_free_surface_buffer(RID p_buffer) {
@@ -170,7 +243,11 @@ void MeshStorage::print_shared_buffers() {
 	for (const KeyValue<RID, SharedBuffer> &held : shared_buffers) {
 		held_bytes += held.value.content.size;
 	}
-	print_line(vformat("[GARDEN_MESH_SHARE] buffers=%d held_mb=%.1f more_uses=%d saved_mb=%.1f", shared_buffers.size(), double(held_bytes) / 1048576.0, shared_buffer_uses, double(shared_buffer_bytes) / 1048576.0));
+	uint64_t waiting_bytes = 0;
+	for (const KeyValue<BufferContent, HeldBytes> &held : held_bytes_by_content) {
+		waiting_bytes += held.key.size;
+	}
+	print_line(vformat("[GARDEN_MESH_SHARE] buffers=%d held_mb=%.1f more_uses=%d saved_mb=%.1f waiting=%d waiting_mb=%.1f", shared_buffers.size(), double(held_bytes) / 1048576.0, shared_buffer_uses, double(shared_buffer_bytes) / 1048576.0, held_bytes_by_content.size(), double(waiting_bytes) / 1048576.0));
 }
 
 void MeshStorage::_mesh_surface_release_clusters(Mesh::Surface &r_surface) {
@@ -188,6 +265,7 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
 
 	_mesh_surface_release_clusters(s);
+	_drop_waiting_buffers(s);
 	_free_surface_arrays(s);
 
 	if (s.vertex_buffer.is_valid()) {
@@ -225,6 +303,7 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 }
 
 void MeshStorage::_mesh_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
+	_need_surface_buffers(s);
 	s->version_lock.lock();
 
 	uint32_t inline_count = s->inline_version_count.load(std::memory_order_relaxed);

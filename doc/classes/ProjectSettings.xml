@@ -3885,6 +3885,10 @@
 		<member name="rendering/limits/mesh/kept_surfaces_budget_mb" type="int" setter="" getter="" default="256">
 			The most system memory that all copies kept by [member rendering/limits/mesh/kept_surface_max_kb] use together.
 		</member>
+		<member name="rendering/limits/meshes/make_buffers_when_used" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and clusters are on (see [member rendering/occlusion/visbuf_hybrid]), a mesh surface keeps its vertex, attribute and index data in normal memory until a draw, a shadow or a read needs them on the graphics card. Surfaces that are only drawn as clusters then take no second copy of their data in video memory. The first use of a surface takes slightly longer.
+			[b]Note:[/b] This property is only read when the project starts. It only works with [member rendering/limits/meshes/share_equal_buffers] and the Forward+ renderer. Surfaces with skinning or blend shapes always get their buffers at once.
+		</member>
 		<member name="rendering/limits/meshes/share_equal_buffers" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], mesh surfaces with exactly the same vertex, attribute or index data use one buffer on the graphics card. This saves memory and loading time when many mesh files hold the same model. A surface gets its own copy when its data is changed with [method RenderingServer.mesh_surface_update_vertex_region] or a similar method. Surfaces with skinning, blend shapes or [constant Mesh.ARRAY_FLAG_USE_STORAGE_BUFFER] always have their own buffers.
 			[b]Note:[/b] This property is only read when the project starts. It is only supported by the Forward+ and Mobile renderers.
@@ -4336,6 +4340,10 @@
 		</member>
 		<member name="rendering/rendering_device/vulkan/memory_budget_query_interval_ms" type="int" setter="" getter="" default="0">
 			Shortest time in milliseconds between two questions to the graphics driver about the video memory budget. Between them the last answer is used again. The question can wait for the operating system. With [code]0[/code] the driver is asked after every 30 memory operations.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/rendering_device/vulkan/memory_block_size_mb" type="int" setter="" getter="" default="256">
+			Size (in MiB) of the blocks in which video memory is taken from the driver. Smaller blocks leave less empty video memory behind when the use goes up and down, for example with texture streaming. Larger blocks are taken less often. Resources larger than half a block get their own memory.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/rendering_device/vulkan/memory_reserve_mb" type="int" setter="" getter="" default="-1">

@@ -427,8 +427,14 @@ _FORCE_INLINE_ void init_surface_fast_fields(TMeshStorage *p_ms, TSurf *p_sd) {
 	const uint64_t f = p_ms->mesh_surface_get_format(p_sd->surface);
 	const uint64_t h = f ^ (f >> 16) ^ (f >> 32) ^ (f >> 48);
 	p_sd->surface_format_hash = uint8_t((h ^ (h >> 8)) & 0xFFu);
-	p_sd->index_array_lod0 = p_ms->mesh_surface_get_index_array(p_sd->surface, 0);
-	p_sd->index_array_shadow_lod0 = p_ms->mesh_surface_get_index_array(p_sd->surface_shadow, 0);
+	p_sd->index_array_lod0 = p_ms->mesh_surface_waits_for_buffers(p_sd->surface) ? RID() : p_ms->mesh_surface_get_index_array(p_sd->surface, 0);
+	p_sd->index_array_shadow_lod0 = p_ms->mesh_surface_waits_for_buffers(p_sd->surface_shadow) ? RID() : p_ms->mesh_surface_get_index_array(p_sd->surface_shadow, 0);
+}
+
+template <typename TMeshStorage, typename TSurf>
+_FORCE_INLINE_ RID get_lod0_index_array(TMeshStorage *p_ms, const TSurf *p_surf, bool p_shadow) {
+	const RID index_array = p_shadow ? p_surf->index_array_shadow_lod0 : p_surf->index_array_lod0;
+	return likely(index_array.is_valid()) ? index_array : p_ms->mesh_surface_get_index_array(p_shadow ? p_surf->surface_shadow : p_surf->surface, 0);
 }
 
 template <typename TParticlesStorage, typename TMeshStorage, typename TSurf, typename TPush>

@@ -77,6 +77,7 @@ private:
 	RID mesh_default_rd_buffers[DEFAULT_RD_BUFFER_MAX];
 
 	struct MeshInstance;
+	struct WaitingBuffers;
 
 	struct Mesh {
 		struct Surface {
@@ -190,6 +191,8 @@ private:
 
 			bool buffers_failed = false;
 			bool shares_buffers = false;
+			std::atomic<bool> waits_for_buffers{ false };
+			WaitingBuffers *waiting = nullptr;
 			static constexpr uint32_t INLINE_VERSION_COUNT = 2;
 			std::atomic<uint32_t> inline_version_count{ 0 };
 			Version inline_versions[INLINE_VERSION_COUNT];
@@ -244,7 +247,26 @@ private:
 		uint32_t users = 1;
 	};
 
+	struct WaitingBuffer {
+		BufferContent content;
+		Vector<uint8_t> bytes;
+	};
+
+	struct WaitingBuffers {
+		WaitingBuffer vertex;
+		WaitingBuffer attribute;
+		WaitingBuffer index;
+		LocalVector<WaitingBuffer> lods;
+	};
+
+	struct HeldBytes {
+		Vector<uint8_t> bytes;
+		uint32_t users = 0;
+	};
+
+	BinaryMutex waiting_buffers_mutex;
 	BinaryMutex shared_buffers_mutex;
+	HashMap<BufferContent, HeldBytes> held_bytes_by_content;
 	HashMap<BufferContent, RID> buffers_by_content;
 	HashMap<RID, SharedBuffer> shared_buffers;
 	uint64_t shared_buffer_bytes = 0;
@@ -253,6 +275,15 @@ private:
 	static BufferContent _get_buffer_content(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data);
 	static RID _create_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, uint32_t p_size, BitField<RD::BufferCreationBits> p_flags);
 	RID _create_surface_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, BitField<RD::BufferCreationBits> p_flags, bool p_share);
+	RID _create_shared_buffer(const BufferContent &p_content, const Vector<uint8_t> &p_data, BitField<RD::BufferCreationBits> p_flags);
+	WaitingBuffer _hold_buffer_bytes(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data);
+	void _drop_waiting_buffers(Mesh::Surface &r_surface);
+	void _make_waiting_buffers(Mesh::Surface &r_surface);
+	_FORCE_INLINE_ void _need_surface_buffers(Mesh::Surface *p_surface) const {
+		if (unlikely(p_surface->waits_for_buffers.load(std::memory_order_acquire))) {
+			singleton->_make_waiting_buffers(*p_surface);
+		}
+	}
 	void _free_surface_buffer(RID p_buffer);
 	bool _own_surface_buffer(Mesh *p_mesh, Mesh::Surface &r_surface, RID &r_buffer, SurfaceBufferKind p_kind);
 	void _free_surface_arrays(Mesh::Surface &r_surface);
@@ -617,6 +648,10 @@ public:
 		return s && !s->buffers_failed;
 	}
 
+	_FORCE_INLINE_ bool mesh_surface_waits_for_buffers(const void *p_surface) const {
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->waits_for_buffers.load(std::memory_order_acquire);
+	}
+
 	_FORCE_INLINE_ bool has_any_multimesh_motion_vectors() const {
 		return any_multimesh_motion_vectors;
 	}
@@ -736,6 +771,7 @@ public:
 
 	_FORCE_INLINE_ RID mesh_surface_get_index_array(void *p_surface, uint32_t p_lod) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		_need_surface_buffers(s);
 
 		if (p_lod == 0) {
 			return s->index_array;

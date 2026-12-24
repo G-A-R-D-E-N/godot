@@ -53,7 +53,7 @@ struct VulkanVmaReservePools {
 	VmaPool mappable_pool = VK_NULL_HANDLE;
 	uint32_t mappable_type = UINT32_MAX;
 
-	void initialize(VmaAllocator p_allocator, bool p_mappable_supported);
+	void initialize(VmaAllocator p_allocator, bool p_mappable_supported, VkDeviceSize p_block_size);
 	void destroy(VmaAllocator p_allocator);
 
 	VmaPool pool_for_device_buffer(VmaAllocator p_allocator, const VkBufferCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc) const;
