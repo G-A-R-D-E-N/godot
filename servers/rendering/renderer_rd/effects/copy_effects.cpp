@@ -100,7 +100,6 @@ CopyEffects::CopyEffects(BitField<RasterEffects> p_raster_effects) {
 		copy_modes.push_back("\n#define MODE_LINEARIZE_DEPTH_COPY\n");
 		copy_modes.push_back("\n#define MODE_OCTMAP_TO_PANORAMA\n");
 		copy_modes.push_back("\n#define MODE_OCTMAP_ARRAY_TO_PANORAMA\n");
-		copy_modes.push_back("\n#define MODE_MIPMAP_CHAIN\n");
 
 		copy.shader.initialize(copy_modes);
 		memset(&copy.push_constant, 0, sizeof(CopyPushConstant));
@@ -987,51 +986,6 @@ void CopyEffects::make_mipmap(RID p_source_rd_texture, RID p_dest_texture, const
 	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 3, u_dest_texture), 3);
 	RD::get_singleton()->compute_list_set_push_constant(compute_list, &copy.push_constant, sizeof(CopyPushConstant));
 	RD::get_singleton()->compute_list_dispatch_threads(compute_list, p_size.width, p_size.height, 1);
-	RD::get_singleton()->compute_list_end();
-}
-
-void CopyEffects::make_mipmaps(RID p_source_rd_texture, const Vector<RID> &p_levels, const Size2i &p_first_level_size, bool p_fill_first_level) {
-	const int count = p_levels.size() - 1;
-	ERR_FAIL_COND_MSG(raster_effects.has_flag(RASTER_EFFECT_COPY), "Can't use the compute version of the make_mipmap shader.");
-	ERR_FAIL_COND(count < 1 || count > MOST_MIPMAPS_AT_ONCE);
-
-	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
-	ERR_FAIL_NULL(uniform_set_cache);
-	MaterialStorage *material_storage = MaterialStorage::get_singleton();
-	ERR_FAIL_NULL(material_storage);
-
-	Vector<RID> levels = p_levels;
-	if (!p_fill_first_level) {
-		levels.write[0] = p_levels[count];
-	}
-	while (levels.size() <= MOST_MIPMAPS_AT_ONCE) {
-		levels.push_back(p_levels[count]);
-	}
-	const Size2i size = (p_first_level_size / 2).maxi(1);
-	const Size2i groups_of = p_fill_first_level ? (p_first_level_size + Size2i(1, 1)) / 2 : size;
-
-	memset(&copy.push_constant, 0, sizeof(CopyPushConstant));
-	copy.push_constant.section[0] = count;
-	copy.push_constant.section[2] = size.width;
-	copy.push_constant.section[3] = size.height;
-	if (p_fill_first_level) {
-		copy.push_constant.target[0] = p_first_level_size.width;
-		copy.push_constant.target[1] = p_first_level_size.height;
-	}
-
-	RID default_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
-	RD::Uniform u_source_rd_texture(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, default_sampler, p_source_rd_texture);
-	RD::Uniform u_dest_textures(RD::UNIFORM_TYPE_IMAGE, 0, levels);
-
-	RID shader = copy.shader.version_get_shader(copy.shader_version, COPY_MODE_MIPMAP_CHAIN);
-	ERR_FAIL_COND(shader.is_null());
-
-	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
-	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, copy.pipelines[COPY_MODE_MIPMAP_CHAIN].get_rid());
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_source_rd_texture), 0);
-	RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 3, u_dest_textures), 3);
-	RD::get_singleton()->compute_list_set_push_constant(compute_list, &copy.push_constant, sizeof(CopyPushConstant));
-	RD::get_singleton()->compute_list_dispatch_threads(compute_list, groups_of.width, groups_of.height, 1);
 	RD::get_singleton()->compute_list_end();
 }
 

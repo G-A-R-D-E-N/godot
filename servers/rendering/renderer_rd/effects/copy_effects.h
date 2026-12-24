@@ -122,7 +122,6 @@ private:
 		COPY_MODE_LINEARIZE_DEPTH,
 		COPY_MODE_OCTMAP_TO_PANORAMA,
 		COPY_MODE_OCTMAP_ARRAY_TO_PANORAMA,
-		COPY_MODE_MIPMAP_CHAIN,
 		COPY_MODE_MAX,
 
 	};
@@ -383,8 +382,6 @@ public:
 	void gaussian_glow_upsample_raster(RID p_source_rd_texture, RID p_dest_texture, RID p_blend_texture, float p_luminance_multiplier, const Size2i &p_source_size, const Size2i &p_dest_size, float p_level, float p_base_strength, bool p_use_debanding);
 
 	void make_mipmap(RID p_source_rd_texture, RID p_dest_texture, const Size2i &p_size);
-	static constexpr int MOST_MIPMAPS_AT_ONCE = 4;
-	void make_mipmaps(RID p_source_rd_texture, const Vector<RID> &p_levels, const Size2i &p_first_level_size, bool p_fill_first_level);
 	void make_mipmap_raster(RID p_source_rd_texture, RID p_dest_texture, const Size2i &p_size);
 
 	void set_color(RID p_dest_texture, const Color &p_color, const Rect2i &p_region, bool p_8bit_dst = false);

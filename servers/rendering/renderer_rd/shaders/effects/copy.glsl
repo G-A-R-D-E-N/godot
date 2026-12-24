@@ -60,34 +60,8 @@ layout(set = 1, binding = 0) uniform sampler2D source_auto_exposure;
 layout(r32f, set = 3, binding = 0) uniform restrict writeonly image2D dest_buffer;
 #elif defined(DST_IMAGE_8BIT)
 layout(rgba8, set = 3, binding = 0) uniform restrict writeonly image2D dest_buffer;
-#elif defined(MODE_MIPMAP_CHAIN)
-layout(rgba16f, set = 3, binding = 0) uniform restrict writeonly image2D dest_levels[5];
 #else
 layout(rgba16f, set = 3, binding = 0) uniform restrict writeonly image2D dest_buffer;
-#endif
-
-#ifdef MODE_MIPMAP_CHAIN
-shared vec4 level_cache[64];
-
-vec4 mean_of_four(vec4 p_sum) {
-	vec4 color = p_sum / 4.0;
-	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isinf(color));
-	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isnan(color));
-	return vec4(unpackHalf2x16(packHalf2x16(color.rg)), unpackHalf2x16(packHalf2x16(color.ba)));
-}
-
-#define MAKE_LEVEL(m_level, m_step) \
-	memoryBarrierShared(); \
-	barrier(); \
-	if (params.section.x >= m_level && ((gl_LocalInvocationID.x | gl_LocalInvocationID.y) & (2u * m_step - 1u)) == 0u) { \
-		ivec2 level_pos = pos >> (m_level - 1); \
-		bool inside = all(lessThan(level_pos, max(params.section.zw >> (m_level - 1), ivec2(1)))); \
-		vec4 color = mean_of_four(level_cache[index] + level_cache[index + 8u * m_step] + level_cache[index + m_step] + level_cache[index + 9u * m_step]); \
-		level_cache[index] = inside ? color : vec4(0.0); \
-		if (inside) { \
-			imageStore(dest_levels[m_level], level_pos, color); \
-		} \
-	}
 #endif
 
 #ifdef MODE_GAUSSIAN_BLUR
@@ -99,7 +73,7 @@ void main() {
 	// Pixel being shaded
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
 
-#if !defined(MODE_GAUSSIAN_BLUR) && !defined(MODE_MIPMAP_CHAIN)
+#ifndef MODE_GAUSSIAN_BLUR // Gaussian blur needs the extra threads
 	if (any(greaterThanEqual(pos, params.section.zw))) { //too large, do nothing
 		return;
 	}
@@ -117,31 +91,6 @@ void main() {
 	color = mix(color, vec4(100.0, 100.0, 100.0, 1.0), isnan(color));
 
 	imageStore(dest_buffer, pos + params.target, color);
-#endif
-
-#ifdef MODE_MIPMAP_CHAIN
-
-	ivec2 base_pos = pos << 1;
-	const ivec2 offsets[4] = ivec2[4](ivec2(0, 0), ivec2(0, 1), ivec2(1, 0), ivec2(1, 1));
-	vec4 sum = vec4(0.0);
-	for (int i = 0; i < 4; i++) {
-		ivec2 from = base_pos + offsets[i];
-		vec4 texel = texelFetch(source_color, from, 0);
-		if (all(lessThan(from, params.target))) {
-			imageStore(dest_levels[0], from, texel);
-		}
-		sum += texel;
-	}
-	uint index = gl_LocalInvocationIndex;
-	bool inside_first = all(lessThan(pos, params.section.zw));
-	vec4 first = mean_of_four(sum);
-	level_cache[index] = inside_first ? first : vec4(0.0);
-	if (inside_first) {
-		imageStore(dest_levels[1], pos, first);
-	}
-	MAKE_LEVEL(2, 1u)
-	MAKE_LEVEL(3, 2u)
-	MAKE_LEVEL(4, 4u)
 #endif
 
 #ifdef MODE_GAUSSIAN_BLUR
