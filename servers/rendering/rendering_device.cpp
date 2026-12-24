@@ -297,7 +297,8 @@ Vector<uint8_t> RenderingDevice::shader_compile_spirv_from_source(ShaderStage p_
 #ifdef MODULE_GLSLANG_ENABLED
 		case ShaderLanguage::SHADER_LANGUAGE_GLSL: {
 			ShaderLanguageVersion language_version = driver->get_shader_container_format().get_shader_language_version();
-			ShaderSpirvVersion spirv_version = driver->get_shader_container_format().get_shader_spirv_version(p_stage);
+			const bool reads_mesh_stage = p_stage == SHADER_STAGE_FRAGMENT && p_source_code.contains("GL_EXT_mesh_shader");
+			ShaderSpirvVersion spirv_version = driver->get_shader_container_format().get_shader_spirv_version(reads_mesh_stage ? SHADER_STAGE_MESH : p_stage);
 			return compile_glslang_shader(p_stage, ShaderIncludeDB::parse_include_files(p_source_code), language_version, spirv_version, r_error);
 		}
 #endif

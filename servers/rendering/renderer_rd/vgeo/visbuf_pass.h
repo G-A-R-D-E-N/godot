@@ -40,6 +40,8 @@
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_draw_lists.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_hw_vis.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_material_resolve.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_mesh_args.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_mesh_vis.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_sw_raster.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_tile_classify.glsl.gen.h"
 #include "servers/rendering/renderer_rd/storage_rd/render_data_rd.h"
@@ -207,9 +209,17 @@ private:
 	};
 
 	struct SwRasterPushConstant {
-		float view_proj[16];
 		float viewport_params[4];
-		uint32_t sw_cluster_count;
+	};
+
+	struct HwVisPushConstant {
+		float half_viewport[2];
+		uint32_t first_list;
+		uint32_t pad0;
+	};
+
+	struct MeshArgsPushConstant {
+		uint32_t look;
 		uint32_t pad0;
 		uint32_t pad1;
 		uint32_t pad2;
@@ -298,6 +308,16 @@ private:
 	VgeoDrawListsShaderRD draw_lists_shader;
 	RID draw_lists_version;
 	RID draw_lists_pipelines[2];
+
+	VgeoMeshVisShaderRD mesh_vis_shader;
+	RID mesh_vis_version;
+	PipelineCacheRD mesh_vis_pipelines[2];
+	PipelineCacheRD mesh_vis_opaque_pipelines[2];
+	VgeoMeshArgsShaderRD mesh_args_shader;
+	RID mesh_args_version;
+	RID mesh_args_pipeline;
+	RID mesh_draw_args_buffer;
+	bool mesh_shaders_ready = false;
 
 	VgeoDepthExportShaderRD depth_export_shader;
 	RID depth_export_version;
@@ -466,6 +486,8 @@ private:
 	CachedPassSet cached_sw_set;
 	CachedPassSet cached_hw_set;
 	CachedPassSet cached_hw_opaque_set;
+	CachedPassSet cached_mesh_args_set;
+	CachedPassSet cached_mesh_sets[2];
 	CachedPassSet cached_export_set;
 	CachedPassSet cached_tile_set;
 	CachedPassSet cached_resolve_set;
@@ -475,7 +497,7 @@ private:
 
 	static void _store_projection(const Projection &p_proj, float r_out[16]);
 	bool _probe_int64_image_atomics() const;
-	bool _use_hw_rop() const { return !is_visbuf_sw_raster_enabled(); }
+	bool _use_hw_rop() const { return !use_int64_atomics || !is_visbuf_sw_raster_enabled(); }
 	int _active_variant() const { return _use_hw_rop() ? ATOMIC_VARIANT_HW_ROP : (use_int64_atomics ? ATOMIC_VARIANT_R64 : ATOMIC_VARIANT_R32_PAIR); }
 	void _ensure_cluster_buffers();
 	void _ensure_tile_buffers(const Size2i &p_viewport_size);
@@ -500,6 +522,13 @@ private:
 	void _free_work_buffers();
 	void _init_compute_shaders();
 	void _init_graphics_shaders();
+	void _reset_sw_queue();
+	static HwVisPushConstant _make_hw_vis_push_constant(const Size2i &p_viewport_size, uint32_t p_first_list);
+	void _init_mesh_shaders();
+	void _free_mesh_shaders();
+	RID _get_mesh_uniform_set(int p_pass, int p_variant, RID p_visbuf_texture, const SceneInputs &p_inputs);
+	void _write_mesh_draw_args(bool p_second_look);
+	bool _rasterize_mesh(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_framebuffer, const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look);
 
 public:
 	VisbufPass();
@@ -507,6 +536,7 @@ public:
 
 	static bool is_visbuf_hybrid_enabled();
 	static bool is_visbuf_sw_raster_enabled();
+	static bool is_visbuf_mesh_shaders_enabled();
 	static float get_sw_threshold_px();
 	static float get_lod_error_px();
 	static bool is_live_hiz_enabled();
