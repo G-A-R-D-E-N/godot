@@ -1983,7 +1983,11 @@ private:
 	Error _copy_from_readback(RDD::BufferID p_source, const LocalVector<Buffer *> &p_buffers, const LocalVector<uint64_t> &p_offsets, LocalVector<Vector<uint8_t>> &r_data);
 	void _wait_for_buffer_upload(const Buffer *p_buffer);
 
+	static constexpr uint32_t LARGE_TRANSFER_SIZE = 8 * 1024 * 1024;
+	static constexpr uint32_t LARGE_TRANSFER_BUFFER_SIZE = 64 * 1024 * 1024;
+
 	TightLocalVector<TransferWorker *> transfer_worker_pool;
+	uint32_t large_transfer_workers = 0;
 	uint32_t transfer_worker_pool_size = 0;
 	uint32_t transfer_worker_pool_max_size = 1;
 	TightLocalVector<uint64_t> transfer_worker_operation_used_by_draw;
@@ -1993,6 +1997,8 @@ private:
 	BinaryMutex transfer_worker_pool_texture_barriers_mutex;
 	ConditionVariable transfer_worker_pool_condition;
 
+	TransferWorker *_create_transfer_worker();
+	Error _create_large_transfer_workers(uint32_t p_count);
 	TransferWorker *_acquire_transfer_worker(uint32_t p_transfer_size, uint32_t p_required_align, uint32_t &r_staging_offset);
 	void _release_transfer_worker(TransferWorker *p_transfer_worker);
 	void _end_transfer_worker(TransferWorker *p_transfer_worker);

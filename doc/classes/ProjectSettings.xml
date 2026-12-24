@@ -4293,6 +4293,10 @@
 		<member name="rendering/rendering_device/staging_buffer/clear_zeros_from_kb" type="int" setter="" getter="" default="0">
 			Vertex, index and storage buffers of at least this size whose initial data is all zero are cleared by the GPU instead of receiving the zeros as an upload, and they are placed in regular GPU memory. [code]0[/code] always uploads. Has no effect on drivers that cannot clear buffers on a copy queue (Direct3D 12). Requires a restart.
 		</member>
+		<member name="rendering/rendering_device/staging_buffer/large_upload_buffers" type="int" setter="" getter="" default="0">
+			The number of 64 MiB upload buffers in system memory that are created when the project starts. Uploads of new textures and buffers between 8 MiB and 64 MiB then only use these and wait until one of them is free. With [code]0[/code], a large upload can create a new buffer of its size at any time, which can hold up the GPU for several tens of milliseconds on some systems.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
 		<member name="rendering/rendering_device/staging_buffer/max_size_mb" type="int" setter="" getter="" default="128">
 			The maximum amount of memory allowed to be used by staging buffers. If the amount of data being uploaded or downloaded exceeds this amount, the GPU will stall and wait for previous frames to finish.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this value at run-time.

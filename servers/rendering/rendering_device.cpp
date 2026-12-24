@@ -7969,6 +7969,31 @@ static uint32_t _get_alignment_offset(uint32_t p_offset, uint32_t p_required_ali
 	return alignment_offset;
 }
 
+RenderingDevice::TransferWorker *RenderingDevice::_create_transfer_worker() {
+	TransferWorker *transfer_worker = memnew(TransferWorker);
+	transfer_worker->command_fence = driver->fence_create();
+	transfer_worker->command_pool = driver->command_pool_create(transfer_queue_family, RDD::COMMAND_BUFFER_TYPE_PRIMARY);
+	transfer_worker->command_buffer = driver->command_buffer_create(transfer_worker->command_pool);
+	transfer_worker->index = transfer_worker_pool_size;
+	transfer_worker_pool[transfer_worker->index] = transfer_worker;
+	transfer_worker_operation_used_by_draw[transfer_worker->index] = 0;
+	transfer_worker_pool_size++;
+	return transfer_worker;
+}
+
+Error RenderingDevice::_create_large_transfer_workers(uint32_t p_count) {
+	MutexLock pool_lock(transfer_worker_pool_mutex);
+	for (uint32_t i = 0; i < p_count; i++) {
+		TransferWorker *transfer_worker = _create_transfer_worker();
+		transfer_worker->staging_buffer = driver->buffer_create(LARGE_TRANSFER_BUFFER_SIZE, RDD::BUFFER_USAGE_TRANSFER_FROM_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
+		ERR_FAIL_COND_V(!transfer_worker->staging_buffer, ERR_CANT_CREATE);
+		transfer_worker->staging_buffer_size_allocated = LARGE_TRANSFER_BUFFER_SIZE;
+		transfer_worker_pool_available_list.push_back(transfer_worker->index);
+	}
+	large_transfer_workers = p_count;
+	return OK;
+}
+
 RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint32_t p_transfer_size, uint32_t p_required_align, uint32_t &r_staging_offset) {
 	// Find the first worker that is not currently executing anything and has enough size for the transfer.
 	// If no workers are available, we make a new one. If we're not allowed to make new ones, we wait until one of them is available.
@@ -7979,15 +8004,31 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 	{
 		MutexLock pool_lock(transfer_worker_pool_mutex);
 
+		const bool is_large = large_transfer_workers > 0 && p_transfer_size > LARGE_TRANSFER_SIZE && p_transfer_size <= LARGE_TRANSFER_BUFFER_SIZE;
+		const auto is_candidate = [&](uint32_t p_worker_index) {
+			return (p_worker_index < large_transfer_workers) == is_large;
+		};
+		const auto has_candidate = [&]() {
+			for (uint32_t worker_index : transfer_worker_pool_available_list) {
+				if (is_candidate(worker_index)) {
+					return true;
+				}
+			}
+			return false;
+		};
+
 		// If no workers are available and we've reached the max pool capacity, wait until one of them becomes available.
-		bool transfer_worker_pool_full = transfer_worker_pool_size >= transfer_worker_pool_max_size;
-		while (transfer_worker_pool_available_list.is_empty() && transfer_worker_pool_full) {
+		bool transfer_worker_pool_full = is_large || transfer_worker_pool_size >= transfer_worker_pool_max_size;
+		while (transfer_worker_pool_full && !has_candidate()) {
 			transfer_worker_pool_condition.wait(pool_lock);
 		}
 
 		// Look at all available workers first.
 		for (uint32_t i = 0; i < transfer_worker_pool_available_list.size(); i++) {
 			uint32_t worker_index = transfer_worker_pool_available_list[i];
+			if (!is_candidate(worker_index)) {
+				continue;
+			}
 			TransferWorker *candidate_worker = transfer_worker_pool[worker_index];
 			candidate_worker->thread_mutex.lock();
 
@@ -8043,16 +8084,7 @@ RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint3
 			DEV_ASSERT(!transfer_worker_pool_full && "A transfer worker should never be created when the pool is full.");
 
 			// No existing worker was picked, we create a new one.
-			uint32_t transfer_worker_index = transfer_worker_pool_size;
-			++transfer_worker_pool_size;
-
-			transfer_worker = memnew(TransferWorker);
-			transfer_worker->command_fence = driver->fence_create();
-			transfer_worker->command_pool = driver->command_pool_create(transfer_queue_family, RDD::COMMAND_BUFFER_TYPE_PRIMARY);
-			transfer_worker->command_buffer = driver->command_buffer_create(transfer_worker->command_pool);
-			transfer_worker->index = transfer_worker_index;
-			transfer_worker_pool[transfer_worker_index] = transfer_worker;
-			transfer_worker_operation_used_by_draw[transfer_worker_index] = 0;
+			transfer_worker = _create_transfer_worker();
 			transfer_worker->thread_mutex.lock();
 		}
 	}
@@ -8115,7 +8147,11 @@ void RenderingDevice::_release_transfer_worker(TransferWorker *p_transfer_worker
 	transfer_worker_pool_mutex.lock();
 	transfer_worker_pool_available_list.push_back(p_transfer_worker->index);
 	transfer_worker_pool_mutex.unlock();
-	transfer_worker_pool_condition.notify_one();
+	if (large_transfer_workers > 0) {
+		transfer_worker_pool_condition.notify_all();
+	} else {
+		transfer_worker_pool_condition.notify_one();
+	}
 }
 
 void RenderingDevice::_end_transfer_worker(TransferWorker *p_transfer_worker) {
@@ -8266,6 +8302,7 @@ void RenderingDevice::_free_transfer_workers() {
 	}
 
 	transfer_worker_pool_size = 0;
+	large_transfer_workers = 0;
 
 	if (static_readback.command_pool) {
 		driver->fence_free(static_readback.fence);
@@ -10047,6 +10084,12 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	clear_zeros_from_bytes = uint64_t(MAX(0, int(GLOBAL_GET("rendering/rendering_device/staging_buffer/clear_zeros_from_kb")))) * 1024;
 	if (!driver->api_trait_get(RDD::API_TRAIT_BUFFER_CLEARS_WITH_COPY_ENGINE)) {
 		clear_zeros_from_bytes = 0;
+	}
+
+	if (is_main_instance) {
+		const int large_upload_buffers = GLOBAL_GET("rendering/rendering_device/staging_buffer/large_upload_buffers");
+		const Error large_err = _create_large_transfer_workers(CLAMP(large_upload_buffers, 0, int(transfer_worker_pool_max_size) - 1));
+		ERR_FAIL_COND_V(large_err != OK, large_err);
 	}
 
 	// Copy the sizes to the download staging buffers.
