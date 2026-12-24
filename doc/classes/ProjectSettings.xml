@@ -3722,6 +3722,9 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the last split of a directional light with two shadow splits is not blended into a third split that does not exist. If [code]false[/code], the last tenth of its distance is mixed with an unrelated part of the shadow map.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/copy_changed_tiles" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], only the parts of the kept directional shadow that differ from the map in use are copied into it: the parts drawn again in this frame, and the parts that held moving objects in the frame before. If [code]false[/code], every split is copied as a whole in every frame. Only used with one directional light and four splits.
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/fade_by_distance" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], directional shadows fade out by the distance to the camera instead of the depth in view direction. The place where the shadow ends then stays the same while the camera turns.
 		</member>

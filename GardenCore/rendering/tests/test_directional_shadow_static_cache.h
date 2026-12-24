@@ -563,6 +563,67 @@ TEST_CASE("[ShadowCache] A changed box marks every tile it touches and tiles are
 	CHECK_FALSE(inside(Vector3(-30.0, -30.0, 0.0)));
 }
 
+TEST_CASE("[ShadowCache] Only the tiles of the shown map that differ from the kept map are copied") {
+	const real_t half = 80.0;
+	DirectionalCascadeCache cc = make_cascade(half, -100.0, 100.0, 1);
+	Projection camera;
+	camera.set_orthogonal(-half, half, -half, half, 0.0, 200.0);
+	const Transform3D to_light = Transform3D(Basis(), Vector3(0.0, 0.0, 100.0)).affine_inverse();
+	const AABB boxes[] = {
+		AABB(Vector3(-70.0, -75.0, 0.0), Vector3(20.0, 5.0, 5.0)),
+		AABB(Vector3(-75.0, 5.0, 0.0), Vector3(5.0, 5.0, 5.0)),
+		AABB(Vector3(33.0, -41.0, -10.0), Vector3(30.0, 12.0, 3.0)),
+		AABB(Vector3(-500.0, -500.0, -10.0), Vector3(1000.0, 1000.0, 10.0)),
+		AABB(Vector3(200.0, 0.0, 0.0), Vector3(5.0, 5.0, 5.0)),
+	};
+	for (const AABB &box : boxes) {
+		CHECK(DirectionalShadowLiveTiles::get_box_tiles(camera, to_light, box, 0.0) == cc.get_tiles(box));
+	}
+	CHECK(DirectionalShadowLiveTiles::get_box_tiles(camera, to_light, AABB(Vector3(-79.0, -79.0, 0.0), Vector3(17.0, 1.0, 1.0)), 0.25) == 3);
+	CHECK(DirectionalShadowLiveTiles::get_box_tiles(camera, to_light, AABB(Vector3(NAN, 0.0, 0.0), Vector3(1.0, 1.0, 1.0)), 0.25) == UINT64_MAX);
+	CHECK(DirectionalShadowLiveTiles::get_enclosing_rect(0) == Rect2i());
+	CHECK(DirectionalShadowLiveTiles::get_enclosing_rect((uint64_t(1) << 9) | (uint64_t(1) << 30)) == Rect2i(1, 1, 6, 3));
+
+	DirectionalShadowLiveTiles live;
+	for (int i = 0; i < DirectionalShadowLiveTiles::CASCADES; i++) {
+		CHECK(live.take(i) == UINT64_MAX);
+	}
+	int whole = 0;
+	for (int i = 0; i < 128; i++) {
+		live.stale[2] = 5;
+		const uint64_t tiles = live.take(2);
+		CHECK((tiles == 5 || tiles == UINT64_MAX));
+		CHECK(live.stale[2] == 0);
+		whole += tiles == UINT64_MAX ? 1 : 0;
+	}
+	CHECK(whole == 2);
+	live.mark_all();
+	CHECK(live.take(1) == UINT64_MAX);
+
+	struct Pass {
+		Rect2i rect;
+		Rect2i viewport;
+		uint64_t copy_tiles = UINT64_MAX;
+	};
+	Pass pass;
+	pass.rect = Rect2i(1024, 0, 1024, 1024);
+	LocalVector<Rect2i> parts;
+	add_shadow_copy_parts(pass, parts);
+	CHECK(parts.size() == 1);
+	CHECK(parts[0] == pass.rect);
+	parts.clear();
+	pass.viewport = pass.rect;
+	pass.rect = Rect2i(1024, 0, 128, 128);
+	pass.copy_tiles = 0;
+	add_shadow_copy_parts(pass, parts);
+	CHECK(parts.is_empty());
+	pass.copy_tiles = (uint64_t(3) << 9) | (uint64_t(1) << 63);
+	add_shadow_copy_parts(pass, parts);
+	CHECK(parts.size() == 2);
+	CHECK(parts[0] == Rect2i(1024 + 128, 128, 256, 128));
+	CHECK(parts[1] == Rect2i(1024 + 7 * 128, 7 * 128, 128, 128));
+}
+
 TEST_CASE("[ShadowCache] A change redraws only its own tiles, a new caster is added without clearing") {
 	struct FakeCascade {
 		Vector<Plane> frustum;

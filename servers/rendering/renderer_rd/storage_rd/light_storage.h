@@ -530,6 +530,7 @@ private:
 		RID fb;
 		DirectionalShadowStaticAtlas static_atlas;
 		DirectionalShadowStaticAtlas spread_atlas;
+		DirectionalShadowLiveTiles live_tiles;
 
 		int light_count = 0;
 		int size = 0;
@@ -1337,6 +1338,8 @@ public:
 		return directional_shadow.depth;
 	}
 
+	_FORCE_INLINE_ DirectionalShadowLiveTiles &directional_shadow_get_live_tiles() { return directional_shadow.live_tiles; }
+	_FORCE_INLINE_ int directional_shadow_get_count() const { return directional_shadow.light_count; }
 	_FORCE_INLINE_ RID directional_shadow_get_static_texture() { return directional_shadow.static_atlas.depth; }
 	_FORCE_INLINE_ RID directional_shadow_get_static_fb() { return directional_shadow.static_atlas.fb; }
 	virtual uint64_t directional_shadow_get_static_atlas_generation() const override { return directional_shadow.static_atlas.generation; }

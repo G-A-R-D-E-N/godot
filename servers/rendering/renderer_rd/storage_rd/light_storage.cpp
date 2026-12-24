@@ -3223,6 +3223,7 @@ void LightStorage::update_directional_shadow_atlas() {
 		Vector<RID> fb_tex;
 		fb_tex.push_back(directional_shadow.depth);
 		directional_shadow.fb = RD::get_singleton()->framebuffer_create(fb_tex);
+		directional_shadow.live_tiles.mark_all();
 	}
 }
 
@@ -3288,6 +3289,7 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 void LightStorage::set_directional_shadow_count(int p_count) {
 	if (directional_shadow.light_count != p_count) {
 		directional_shadow.static_atlas.invalidate();
+		directional_shadow.live_tiles.mark_all();
 	}
 	directional_shadow.light_count = p_count;
 	directional_shadow.current_light = 0;

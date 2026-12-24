@@ -3503,6 +3503,51 @@ Error RenderingDevice::texture_copy(RID p_from_texture, RID p_to_texture, const 
 	return OK;
 }
 
+Error RenderingDevice::texture_copy_parts(RID p_from_texture, RID p_to_texture, const LocalVector<Rect2i> &p_parts) {
+	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
+
+	Texture *src_tex = texture_owner.get_or_null(p_from_texture);
+	Texture *dst_tex = texture_owner.get_or_null(p_to_texture);
+	ERR_FAIL_NULL_V(src_tex, ERR_INVALID_PARAMETER);
+	ERR_FAIL_NULL_V(dst_tex, ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V_MSG(src_tex->bound || dst_tex->bound, ERR_INVALID_PARAMETER, "Textures can't be copied while a draw list that uses one of them as part of a framebuffer is being created.");
+	ERR_FAIL_COND_V(!(src_tex->usage_flags & TEXTURE_USAGE_CAN_COPY_FROM_BIT) || !(dst_tex->usage_flags & TEXTURE_USAGE_CAN_COPY_TO_BIT), ERR_INVALID_PARAMETER);
+	ERR_FAIL_COND_V(src_tex->format != dst_tex->format || src_tex->width != dst_tex->width || src_tex->height != dst_tex->height, ERR_INVALID_PARAMETER);
+
+	const Rect2i whole(0, 0, src_tex->width, src_tex->height);
+	LocalVector<RDD::TextureCopyRegion> regions;
+	regions.reserve(p_parts.size());
+	for (const Rect2i &part : p_parts) {
+		ERR_FAIL_COND_V(!part.has_area() || !whole.encloses(part), ERR_INVALID_PARAMETER);
+		RDD::TextureCopyRegion region;
+		region.src_subresources.aspect = src_tex->read_aspect_flags;
+		region.src_subresources.mipmap = 0;
+		region.src_subresources.base_layer = 0;
+		region.src_subresources.layer_count = 1;
+		region.src_offset = Vector3i(part.position.x, part.position.y, 0);
+		region.dst_subresources = region.src_subresources;
+		region.dst_offset = region.src_offset;
+		region.size = Vector3i(part.size.x, part.size.y, 1);
+		regions.push_back(region);
+	}
+	if (regions.is_empty()) {
+		return OK;
+	}
+
+	_texture_check_pending_clear(p_from_texture, src_tex);
+	_texture_check_pending_clear(p_to_texture, dst_tex);
+	_check_transfer_worker_texture(src_tex);
+	_check_transfer_worker_texture(dst_tex);
+	_texture_update_shared_fallback(p_to_texture, dst_tex, true);
+	const bool src_made_mutable = _texture_make_mutable(src_tex, p_from_texture);
+	const bool dst_made_mutable = _texture_make_mutable(dst_tex, p_to_texture);
+	if (src_made_mutable || dst_made_mutable) {
+		draw_graph.add_synchronization();
+	}
+	draw_graph.add_texture_copy(src_tex->driver_id, src_tex->draw_tracker, dst_tex->driver_id, dst_tex->draw_tracker, regions);
+	return OK;
+}
+
 Error RenderingDevice::texture_resolve_multisample(RID p_from_texture, RID p_to_texture) {
 	ERR_RENDER_THREAD_GUARD_V(ERR_UNAVAILABLE);
 

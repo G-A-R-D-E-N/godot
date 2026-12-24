@@ -42,6 +42,7 @@
 #include "core/os/os.h"
 #include "core/os/spin_lock.h"
 #include "core/string/print_string.h"
+#include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "core/templates/vector.h"
 #include "servers/rendering/rendering_server_enums.h"
@@ -55,6 +56,8 @@ struct ShadowStaticCacheOverride {
 	bool force_dual_paraboloid = false;
 	int transform_pass = -1;
 	Rect2i tiles;
+	uint64_t copy_tiles = UINT64_MAX;
+	bool copy_together = false;
 };
 
 struct StaticShadowInvalidationLog;
@@ -346,6 +349,73 @@ struct DirectionalCascadeCache {
 	}
 };
 
+struct DirectionalShadowLiveTiles {
+	static constexpr uint64_t ALL = UINT64_MAX;
+	static constexpr int CASCADES = 4;
+	static constexpr uint32_t FULL_COPY_INTERVAL = 64;
+
+	uint64_t stale[CASCADES] = { ALL, ALL, ALL, ALL };
+	uint32_t copies[CASCADES] = { 0, 16, 32, 48 };
+
+	void mark_all() {
+		for (uint64_t &tiles : stale) {
+			tiles = ALL;
+		}
+	}
+
+	uint64_t take(int p_cascade) {
+		uint64_t tiles = stale[p_cascade];
+		if (++copies[p_cascade] % FULL_COPY_INTERVAL == 0) {
+			tiles = ALL;
+		}
+		stale[p_cascade] = 0;
+		return tiles;
+	}
+
+	static uint64_t get_rect_tiles(const Rect2i &p_tiles) {
+		uint64_t tiles = 0;
+		for (int y = p_tiles.position.y; y < p_tiles.get_end().y; y++) {
+			for (int x = p_tiles.position.x; x < p_tiles.get_end().x; x++) {
+				tiles |= uint64_t(1) << (y * DirectionalCascadeCache::TILES_PER_SIDE + x);
+			}
+		}
+		return tiles;
+	}
+
+	static Rect2i get_enclosing_rect(uint64_t p_tiles) {
+		Rect2i rect;
+		for (int i = 0; i < DirectionalCascadeCache::TILES_PER_SIDE * DirectionalCascadeCache::TILES_PER_SIDE; i++) {
+			if ((p_tiles & (uint64_t(1) << i)) != 0) {
+				const Rect2i tile(i % DirectionalCascadeCache::TILES_PER_SIDE, i / DirectionalCascadeCache::TILES_PER_SIDE, 1, 1);
+				rect = rect.has_area() ? rect.merge(tile) : tile;
+			}
+		}
+		return rect;
+	}
+
+	static uint64_t get_box_tiles(const Projection &p_camera, const Transform3D &p_to_light, const AABB &p_aabb, real_t p_margin) {
+		const AABB box = p_to_light.xform(p_aabb);
+		const Vector3 end = box.get_end();
+		int from[2];
+		int to[2];
+		for (int i = 0; i < 2; i++) {
+			const real_t a = (box.position[i] * p_camera.columns[i][i] + p_camera.columns[3][i] + real_t(1.0)) * real_t(0.5) * DirectionalCascadeCache::TILES_PER_SIDE;
+			const real_t b = (end[i] * p_camera.columns[i][i] + p_camera.columns[3][i] + real_t(1.0)) * real_t(0.5) * DirectionalCascadeCache::TILES_PER_SIDE;
+			const real_t low = MIN(a, b) - p_margin;
+			const real_t high = MAX(a, b) + p_margin;
+			if (!Math::is_finite(low) || !Math::is_finite(high)) {
+				return ALL;
+			}
+			if (high < 0 || low >= DirectionalCascadeCache::TILES_PER_SIDE) {
+				return 0;
+			}
+			from[i] = int(MAX(Math::floor(low), real_t(0)));
+			to[i] = int(MIN(Math::floor(high), real_t(DirectionalCascadeCache::TILES_PER_SIDE - 1)));
+		}
+		return get_rect_tiles(Rect2i(from[0], from[1], to[0] - from[0] + 1, to[1] - from[1] + 1));
+	}
+};
+
 inline void invalidate_directional_cascade_cache(DirectionalCascadeCache p_caches[4]) {
 	for (int i = 0; i < 4; i++) {
 		p_caches[i].valid = false;
@@ -362,6 +432,19 @@ inline void copy_static_shadow_if_needed(const ShadowPassT &p_pass, RDT *p_rd) {
 				Vector3(p_pass.rect.position.x, p_pass.rect.position.y, 0),
 				Vector3(p_pass.rect.size.x, p_pass.rect.size.y, 1),
 				0, 0, 0, 0);
+	}
+}
+
+template <typename ShadowPassT>
+inline void add_shadow_copy_parts(const ShadowPassT &p_pass, LocalVector<Rect2i> &r_parts) {
+	const Rect2i &map = p_pass.viewport.has_area() ? p_pass.viewport : p_pass.rect;
+	if (p_pass.copy_tiles == DirectionalShadowLiveTiles::ALL) {
+		r_parts.push_back(map);
+		return;
+	}
+	uint64_t tiles = p_pass.copy_tiles;
+	while (tiles != 0) {
+		r_parts.push_back(DirectionalCascadeCache::get_tile_pixels(DirectionalCascadeCache::take_tiles(tiles, DirectionalCascadeCache::TILES_PER_SIDE * DirectionalCascadeCache::TILES_PER_SIDE), map));
 	}
 }
 
