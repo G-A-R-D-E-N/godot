@@ -1062,6 +1062,7 @@ struct DirectionalShadowLightCacheSession {
 	int spread_msec = 0;
 	int tiles_per_frame = 0;
 	mutable bool part_drawn = false;
+	mutable int part_turn = -1;
 	uint32_t added_interval_ms = 0;
 	int range_end_interval_ms = -1;
 	uint32_t rebuilt_mask = 0;
@@ -1173,17 +1174,19 @@ struct DirectionalShadowLightCacheSession {
 		if (part_drawn || any_rebuilt) {
 			return false;
 		}
-		if (spread->last_part != p_cascade) {
-			return true;
-		}
-		const int splits = shadow_mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS ? 4 : (shadow_mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS ? 2 : 1);
-		for (int i = 0; i < splits; i++) {
-			if (i != p_cascade && caches[i].has_waiting_parts()) {
-				spread->last_part = -1;
-				return false;
+		if (part_turn < 0) {
+			const int splits = shadow_mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS ? 4 : (shadow_mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS ? 2 : 1);
+			part_turn = p_cascade;
+			for (int i = 1; i <= splits; i++) {
+				const int split = (spread->last_part + i) % splits;
+				if (split == p_cascade || (split > p_cascade && caches[split].has_waiting_parts())) {
+					part_turn = split;
+					break;
+				}
 			}
+			spread->last_part = part_turn;
 		}
-		return true;
+		return p_cascade >= part_turn;
 	}
 
 	template <typename CascadeT>

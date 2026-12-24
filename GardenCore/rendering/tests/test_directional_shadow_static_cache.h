@@ -733,6 +733,58 @@ TEST_CASE("[ShadowCache] A change redraws only its own tiles, a new caster is ad
 	CHECK_FALSE(draw_frame(20.0));
 }
 
+TEST_CASE("[ShadowCache] Splits that always have waiting parts take turns, and one that cannot draw holds up nobody") {
+	struct FakeLight {
+		RID instance;
+		DirectionalCascadeCache cascade_cache[4];
+		DirectionalShadowSpreadRedraw spread_redraw;
+	};
+	struct FakeStorage {
+		uint64_t directional_shadow_get_static_atlas_generation() { return 0; }
+		RID directional_shadow_get_static_atlas_owner() { return RID(); }
+		bool directional_shadow_claim_static_atlas(RID, RID, RSE::LightDirectionalShadowMode, uint32_t, uint32_t, uint64_t) { return true; }
+	};
+	FakeLight light;
+	FakeStorage storage;
+	for (DirectionalCascadeCache &cache : light.cascade_cache) {
+		cache.valid = true;
+		cache.changed_tiles = UINT64_MAX;
+	}
+	int drawn[4] = {};
+	const auto draw_frames = [&](int p_frames, int p_blocked_split) {
+		for (int &count : drawn) {
+			count = 0;
+		}
+		for (int frame = 0; frame < p_frames; frame++) {
+			DirectionalShadowLightCacheSession session(DirectionalShadowCacheContext(), DirectionalShadowSessionKey(), &light, &storage);
+			session.shadow_mode = RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS;
+			session.caches = light.cascade_cache;
+			session.spread = &light.spread_redraw;
+			for (int split = 0; split < 4; split++) {
+				if (split != p_blocked_split && light.cascade_cache[split].has_waiting_parts() && session.may_draw_part(split)) {
+					session.part_drawn = true;
+					light.spread_redraw.last_part = split;
+					drawn[split]++;
+				}
+			}
+			CHECK(session.part_drawn);
+		}
+	};
+	draw_frames(40, -1);
+	for (int split = 0; split < 4; split++) {
+		CHECK(drawn[split] == 10);
+	}
+	draw_frames(30, 1);
+	CHECK(drawn[0] == 10);
+	CHECK(drawn[2] == 10);
+	CHECK(drawn[3] == 10);
+	light.cascade_cache[0].changed_tiles = 0;
+	light.cascade_cache[1].changed_tiles = 0;
+	light.cascade_cache[2].changed_tiles = 0;
+	draw_frames(10, -1);
+	CHECK(drawn[3] == 10);
+}
+
 TEST_CASE("[ShadowCache] A spread redraw takes more frames when frames are short and never fewer than the set number") {
 	DirectionalShadowSpreadRedraw spread;
 	CHECK(spread.get_slice_count(8, 60) == 8);
