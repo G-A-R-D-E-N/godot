@@ -88,6 +88,7 @@ int32_t RenderForwardClustered::_end_visbuf_shadow_round(const RenderSceneDataRD
 		light.drawn_part = Rect2(Vector2(tiles.position) / side, Vector2(tiles.size) / side);
 	}
 	light.least_batches = MAX(GLOBAL_GET_CACHED(int, "rendering/occlusion/visbuf_shadow_least_objects"), 0);
+	light.is_kept = scene_state.shadow_cache_override.override_fb.is_valid();
 	light.flips_winding = p_flip_cull;
 	light.flattens_near_casters = p_use_pancake;
 	const int32_t round = RendererRD::VisbufShadowView::end_round(light);

@@ -50,6 +50,7 @@ public:
 		Size2i size;
 		Rect2 drawn_part = Rect2(0, 0, 1, 1);
 		uint32_t least_batches = 0;
+		bool is_kept = false;
 		bool flips_winding = false;
 		bool flattens_near_casters = false;
 	};

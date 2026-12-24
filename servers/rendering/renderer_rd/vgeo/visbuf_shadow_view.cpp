@@ -237,10 +237,11 @@ int32_t VisbufShadowView::end_round(const Light &p_light) {
 		round.main_camera[axis] = float(picture.camera_position[axis]);
 	}
 	round.pixel_scale = picture.proj_scale_y;
-	round.picture_error_px = VisbufPass::get_lod_error_px();
+	const float picture_error_px = VisbufPass::get_lod_error_px();
 	const real_t texels = Math::abs(p_light.projection.columns[0][0]) * real_t(p_light.size.width);
 	const float error_texels = CLAMP(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_shadow_error_texels"), 0.0f, 4.0f);
-	round.shadow_error = texels > 0.0 && round.picture_error_px > 0.0f ? float(2.0 / texels) * error_texels : 0.0f;
+	round.shadow_error = texels > 0.0 && picture_error_px > 0.0f ? float(2.0 / texels) * error_texels : 0.0f;
+	round.picture_error_px = p_light.is_kept && round.shadow_error > 0.0f ? 0.0f : picture_error_px;
 	round.flags = (p_light.flips_winding ? ROUND_FLIP_WINDING : 0u) | (p_light.flattens_near_casters ? ROUND_PANCAKE : 0u);
 	round.first_batch = taken.batches;
 	round.batch_count = open.batches;
