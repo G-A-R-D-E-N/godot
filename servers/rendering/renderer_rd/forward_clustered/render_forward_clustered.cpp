@@ -6937,6 +6937,9 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::pair_voxel_gi_ins
 	} else {
 		voxel_gi_instances[1] = RID();
 	}
+	if (can_sdfgi != wants_sdfgi()) {
+		_mark_dirty();
+	}
 }
 
 void RenderForwardClustered::GeometryInstanceForwardClustered::set_softshadow_projector_pairing(bool p_softshadow, bool p_projector) {
