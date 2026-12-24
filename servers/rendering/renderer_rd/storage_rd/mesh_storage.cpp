@@ -563,8 +563,16 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	}
 #endif
 	if (!s->buffers_failed && mesh->blend_shape_count == 0 && VisbufPass::is_visbuf_hybrid_enabled()) {
-		MutexLock lock(mesh_surfaces_mutex);
-		VisbufGeometryPool::get_singleton()->enqueue_surface_async(p_surface, p_mesh, mesh->surface_count - 1, mesh->path, mesh->aabb, s->visbuf_meshlet_offset);
+		VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton();
+		const uint32_t token = pool->reserve_token();
+		{
+			MutexLock lock(mesh_surfaces_mutex);
+			s->visbuf_meshlet_offset = token;
+		}
+		if (!pool->enqueue_surface_async(p_surface, p_mesh, mesh->surface_count - 1, mesh->path, mesh->aabb, token)) {
+			MutexLock lock(mesh_surfaces_mutex);
+			s->visbuf_meshlet_offset = 0;
+		}
 	}
 
 	for (MeshInstance *mi : mesh->instances) {

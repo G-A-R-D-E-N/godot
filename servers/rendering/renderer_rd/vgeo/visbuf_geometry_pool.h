@@ -193,6 +193,9 @@ class VisbufGeometryPool {
 	uint32_t shared_surfaces = 0;
 	LocalVector<PendingUpload> pending_uploads;
 	uint64_t last_drain_usec = 0;
+	uint32_t naming_misses = 0;
+	uint32_t drain_misses = 0;
+	bool _lock_jobs_unless_busy(uint32_t &r_misses);
 	uint32_t dropped_surfaces = 0;
 
 	uint32_t vertex_size = sizeof(VisbufPackedVertexGpu);
@@ -285,7 +288,8 @@ public:
 	VisbufGeometryPool();
 	~VisbufGeometryPool();
 
-	bool enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t p_surface_index, const String &p_mesh_path, const AABB &p_mesh_aabb, uint32_t &r_pending_token);
+	bool enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t p_surface_index, const String &p_mesh_path, const AABB &p_mesh_aabb, uint32_t p_token);
+	uint32_t reserve_token();
 	void name_mesh(RID p_mesh_rid, const String &p_mesh_path);
 	void drain_completed_builds(const CommitTarget &p_target);
 	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, void *p_surface);
