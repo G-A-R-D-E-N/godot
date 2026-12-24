@@ -3588,6 +3588,7 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		device_queue.submit_mutex.lock();
 		err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
 		device_queue.submit_mutex.unlock();
+		vulkan_log_driver_memory(physical_device, allocator, "submit", itos(int64_t(p_cmd_queue.id)));
 
 		if (err == VK_ERROR_DEVICE_LOST) {
 			print_lost_device_info();
@@ -5095,6 +5096,7 @@ VkDescriptorPool RenderingDeviceDriverVulkan::_descriptor_set_pool_create(const 
 
 	VkDescriptorPool vk_pool = VK_NULL_HANDLE;
 	VkResult res = vkCreateDescriptorPool(vk_device, &descriptor_set_pool_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DESCRIPTOR_POOL), &vk_pool);
+	vulkan_log_driver_memory(physical_device, allocator, "descriptor pool", String());
 	if (res) {
 		ERR_FAIL_COND_V_MSG(res, VK_NULL_HANDLE, vformat("Couldn't create Vulkan descriptor pool (VkResult error %d).", res));
 	}
@@ -6806,6 +6808,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	bool was_new = false;
 	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateGraphicsPipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); }, &was_new);
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
+	vulkan_log_driver_memory(physical_device, allocator, "pipeline", shader_info->name);
 
 	if (unlikely(feedback_enabled)) {
 		const uint64_t driver_end = OS::get_singleton()->get_ticks_usec();
@@ -7373,6 +7376,7 @@ RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
 	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateComputePipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
+	vulkan_log_driver_memory(physical_device, allocator, "pipeline", shader_info->name);
 
 	ERR_FAIL_COND_V_MSG(err, PipelineID(), vformat("Couldn't create Vulkan compute pipelines (VkResult error %d).", err));
 

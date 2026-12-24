@@ -64,6 +64,43 @@ void vma_print_memory_table(VmaAllocator p_allocator, VmaPool p_device_pool, Vma
 	}
 }
 
+bool vulkan_logs_driver_memory() {
+	static const bool logs = !OS::get_singleton()->get_environment("GARDEN_DRIVER_MEMORY").is_empty();
+	return logs;
+}
+
+void vulkan_log_driver_memory(VkPhysicalDevice p_device, VmaAllocator p_allocator, const char *p_after, const String &p_name) {
+	if (likely(!vulkan_logs_driver_memory())) {
+		return;
+	}
+	static const double step_mb = MAX(OS::get_singleton()->get_environment("GARDEN_DRIVER_MEMORY").to_float(), 1.0);
+	static Mutex mutex;
+	static double last_mb = 0.0;
+	static uint32_t pipelines = 0;
+	static uint32_t pools = 0;
+	MutexLock lock(mutex);
+	pipelines += p_after[0] == 'p';
+	pools += p_after[0] == 'd';
+	VkPhysicalDeviceMemoryBudgetPropertiesEXT budget = {};
+	budget.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT;
+	VkPhysicalDeviceMemoryProperties2 properties = {};
+	properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2;
+	properties.pNext = &budget;
+	vkGetPhysicalDeviceMemoryProperties2(p_device, &properties);
+	uint64_t blocks = 0;
+	if (p_allocator != nullptr) {
+		VmaBudget budgets[VK_MAX_MEMORY_HEAPS] = {};
+		vmaGetHeapBudgets(p_allocator, budgets);
+		blocks = budgets[0].statistics.blockBytes;
+	}
+	const double driver_mb = (double(budget.heapUsage[0]) - double(blocks)) / 1048576.0;
+	if (Math::abs(driver_mb - last_mb) < step_mb) {
+		return;
+	}
+	print_line(vformat("[GARDEN_DRIVER_STEP] mb=%.1f step=%.1f after=%s pipelines=%d pools=%d at_ms=%d name=%s", driver_mb, driver_mb - last_mb, p_after, pipelines, pools, int64_t(OS::get_singleton()->get_ticks_msec()), p_name));
+	last_mb = driver_mb;
+}
+
 VKAPI_ATTR void VKAPI_CALL vulkan_query_memory_budget(VkPhysicalDevice p_device, VkPhysicalDeviceMemoryProperties2 *r_properties) {
 	struct Query {
 		Mutex mutex;
