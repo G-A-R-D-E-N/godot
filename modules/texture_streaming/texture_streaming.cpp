@@ -170,6 +170,7 @@ void TextureStreaming::texture_remove(RID p_rid) {
 	if (feedback_buffer_thread.is_started()) {
 		command_queue.push_internal("_texture_remove_drain_feedback", this, &TextureStreaming::_texture_remove_drain_feedback, p_rid);
 	} else {
+		MutexLock<BinaryMutex> material_lock(material_mutex);
 		streaming_info_owner.free(p_rid);
 	}
 }
@@ -184,6 +185,7 @@ void TextureStreaming::_texture_remove_drain_io(RID p_rid) {
 
 void TextureStreaming::_texture_remove_free(RID p_rid) {
 	MutexLock<BinaryMutex> lock(reload_mutex);
+	MutexLock<BinaryMutex> material_lock(material_mutex);
 	if (streaming_info_owner.owns(p_rid)) {
 		streaming_info_owner.free(p_rid);
 	}
@@ -223,8 +225,8 @@ void TextureStreaming::_texture_keep_full_impl(RID p_rid) {
 }
 
 void TextureStreaming::_count_users(const Vector<RID> &p_textures, int p_change) {
-	for (const RID &texture : p_textures) {
-		StreamingState *state = streaming_info_owner.get_or_null(texture);
+	for (int i = 0; i < p_textures.size(); i++) {
+		StreamingState *state = p_textures.find(p_textures[i]) == i ? streaming_info_owner.get_or_null(p_textures[i]) : nullptr;
 		if (state) {
 			state->materials.fetch_add(p_change, std::memory_order_relaxed);
 		}
@@ -262,9 +264,9 @@ RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID
 		return RID();
 	}
 
+	_count_users(p_textures, 1);
 	_count_users(info->textures, -1);
 	info->textures = p_textures;
-	_count_users(p_textures, 1);
 
 	return p_feedback_rid;
 }
@@ -701,7 +703,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		}
 
 		uint8_t raw_request_mip = state->feedback_mip;
-		state->request_mip = state->update(raw_request_mip, p_ticks_msec, 1.0f / setting_level_fall_msec);
+		state->request_mip = state->update(raw_request_mip, p_ticks_msec, 1.0f / (setting_budget_enabled ? setting_level_fall_msec : 20000));
 		uint8_t desired_mip = CLAMP(state->request_mip, selected_min_lod, selected_max_lod);
 		if (state->requested_tick_msec == 0) {
 			desired_mip = MIN(desired_mip, MAX(selected_min_lod, setting_unseen_lod));
@@ -722,7 +724,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		}
 
 		// Apply inactivity decay.
-		if (setting_inactivity_decay_rate_ms > 0 && !setting_budget_enabled) {
+		if (setting_inactivity_decay_rate_ms > 0 && !setting_budget_enabled && !keeps_level(state->materials.load(std::memory_order_relaxed), setting_keep_level_from_materials)) {
 			const uint32_t decay_mips = uint32_t(msecs_since_request / setting_inactivity_decay_rate_ms);
 			if (decay_mips > 0) {
 				// Increase target mip (reduce quality) by decay amount, clamped to max_lod

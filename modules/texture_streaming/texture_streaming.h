@@ -102,7 +102,7 @@ public:
 		static constexpr bool is_recent(uint64_t p_msec, uint64_t p_ticks_msec) { return p_msec > 0 && p_msec + WINDOW_MSEC > p_ticks_msec; }
 		bool swapped_again(uint64_t p_ticks_msec) const { return is_recent(previous_msec, p_ticks_msec); }
 		bool was_coarsened(uint64_t p_ticks_msec) const { return is_recent(coarser_msec, p_ticks_msec); }
-		bool got_finer_within(uint64_t p_msec, uint64_t p_ticks_msec) const { return finer_msec > 0 && p_ticks_msec < finer_msec + p_msec; }
+		bool got_finer_within(uint64_t p_msec, uint64_t p_ticks_msec) const { return p_msec > 0 && finer_msec > 0 && p_ticks_msec < finer_msec + p_msec; }
 
 		int record(uint8_t p_level, uint64_t p_ticks_msec) {
 			const int levels = level == INVALID_MIP ? 0 : int(p_level) - int(level);

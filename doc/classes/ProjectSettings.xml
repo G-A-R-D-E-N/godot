@@ -4493,6 +4493,7 @@
 		</member>
 		<member name="rendering/textures/streaming/level_fall_msec" type="int" setter="" getter="" default="20000">
 			The time (in milliseconds) after which a texture that is seen from farther away than before asks for the next coarser mipmap level. Lower values let the streaming system tell sooner which textures are loaded finer than the view needs, so that these are reduced first when [member rendering/textures/streaming/memory_budget_mb] is exceeded.
+			[b]Note:[/b] Has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
 		</member>
 		<member name="rendering/textures/streaming/level_hysteresis" type="float" setter="" getter="" default="0.0">
 			The share of a mipmap level by which a visible texture must be past the border between two levels before it asks for the other one. Higher values save operations and memory for textures near a border, but such textures can be drawn slightly softer, by at most this share of a level. With [code]0.0[/code], a texture asks for the next level right at the border.
