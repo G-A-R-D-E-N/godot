@@ -188,7 +188,9 @@ public:
 		uint32_t multi_bounce;
 		uint32_t suns;
 		float ss_exposure;
-		float pad[3];
+		float mirror_level_bias;
+		uint32_t opens_engine_mirror;
+		float pad;
 	};
 
 	struct OwnLightInputs {

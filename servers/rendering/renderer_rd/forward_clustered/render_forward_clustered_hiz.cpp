@@ -463,6 +463,8 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	RID mirror_source = bounce_source;
 	RID exposure_texture;
 	numbers.ss_exposure = _get_screen_space_exposure(p_render_data, exposure_texture);
+	numbers.mirror_level_bias = p_rb->get_sampler_mipmap_bias();
+	numbers.opens_engine_mirror = is_using_physical_light_units() && (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES) ? 1u : 0u;
 	if (!p_normals_only && (parts & Pass::OWN_LIGHT_PART_SCREEN) && ss_effects) {
 		const Ref<RenderBufferDataForwardClustered> rb_data = p_rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
 		const RID bounced_light = (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL) ? ss_effects->ssil_get_output(p_rb, rb_data->ss_effects_data.ssil) : RID();

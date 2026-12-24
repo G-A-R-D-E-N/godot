@@ -19,20 +19,22 @@ layout(set = 0, binding = 50) uniform texture2D ice_texture;
 layout(set = 0, binding = 51) uniform texture2D puddle_texture;
 layout(set = 0, binding = 52) uniform texture2D roof_texture;
 
-vec3 own_glow(VisbufMaterialDesc p_mat, uint p_batch, vec2 p_uv, vec2 p_duv_dx, vec2 p_duv_dy) {
+vec4 own_glow(VisbufMaterialDesc p_mat, uint p_batch, vec2 p_uv, vec2 p_duv_dx, vec2 p_duv_dy) {
 	vec3 color = p_mat.emission_color_min.rgb;
 	float strength = p_mat.emission_max;
 	float scale = own_surface.glow.x;
+	float bounce = own_surface.glow.z * (float(p_mat.instance_params >> 20u) / 4095.0);
 	if ((p_mat.extra_flags & 128u) == 0u) {
 		scale *= own_surface.glow.y;
 	}
-	if ((p_mat.instance_params & 0xFFFFFFu) != 0xFFFFFFu) {
+	if ((p_mat.instance_params & 0xFFFFFu) != 0xFFFFFu) {
 		uint first = surface_batches.items[p_batch].instance_row;
 		if (first != 0xFFFFFFFFu) {
-			uvec3 at = (uvec3(p_mat.instance_params) >> uvec3(0u, 8u, 16u)) & 0xFFu;
-			scale *= at.x != 0xFFu ? instance_params.data[first + at.x].x : 1.0;
-			scale *= at.y != 0xFFu ? instance_params.data[first + at.y].x : 1.0;
-			vec4 placed = at.z != 0xFFu ? instance_params.data[first + at.z] : vec4(0.0);
+			uvec4 at = (uvec4(p_mat.instance_params) >> uvec4(0u, 5u, 10u, 15u)) & 31u;
+			scale *= at.x != 31u ? instance_params.data[first + at.x].x : 1.0;
+			scale *= at.y != 31u ? instance_params.data[first + at.y].x : 1.0;
+			bounce *= at.w != 31u ? instance_params.data[first + at.w].x : 1.0;
+			vec4 placed = at.z != 31u ? instance_params.data[first + at.z] : vec4(0.0);
 			color = placed.a > 0.0 ? placed.rgb : color;
 		}
 	}
@@ -41,7 +43,7 @@ vec3 own_glow(VisbufMaterialDesc p_mat, uint p_batch, vec2 p_uv, vec2 p_duv_dx, 
 		color *= tex.rgb;
 		strength = mix(p_mat.emission_color_min.w, strength, tex.a);
 	}
-	return color * (strength * scale);
+	return vec4(color * (strength * scale), bounce);
 }
 
 float own_hash21(vec2 p) {

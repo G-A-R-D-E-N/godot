@@ -75,10 +75,13 @@ static RID _read_rid(const Variant &p_val) {
 
 static uint32_t _pack_instance_params(RID p_material) {
 	const MaterialStorage *ms = MaterialStorage::get_singleton();
-	const uint32_t scale = uint32_t(ms->material_get_instance_float_index(p_material, SNAME("oc_emission_scale"))) & 0xFFu;
-	const uint32_t flicker = uint32_t(ms->material_get_instance_float_index(p_material, SNAME("oc_emission_flicker"))) & 0xFFu;
-	const uint32_t color = uint32_t(ms->material_get_instance_vec4_index(p_material, SNAME("oc_emission_color"))) & 0xFFu;
-	return scale | (flicker << 8u) | (color << 16u);
+	static_assert(ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES < 31);
+	const uint32_t scale = uint32_t(ms->material_get_instance_float_index(p_material, SNAME("oc_emission_scale"))) & 31u;
+	const uint32_t flicker = uint32_t(ms->material_get_instance_float_index(p_material, SNAME("oc_emission_flicker"))) & 31u;
+	const uint32_t color = uint32_t(ms->material_get_instance_vec4_index(p_material, SNAME("oc_emission_color"))) & 31u;
+	const uint32_t bounce = uint32_t(ms->material_get_instance_float_index(p_material, SNAME("oc_emission_bounce"))) & 31u;
+	const float bounce_weight = CLAMP(_read_float(ms->material_get_declared_param(p_material, SNAME("emission_bounce_weight")), 1.0f), 0.0f, 1.0f);
+	return scale | (flicker << 5u) | (color << 10u) | (bounce << 15u) | (uint32_t(Math::round(bounce_weight * 4095.0f)) << 20u);
 }
 
 } // namespace

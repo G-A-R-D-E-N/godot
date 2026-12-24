@@ -525,7 +525,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 		if (p.engine_sky) {
 			weight = energy * ((clamp(50.0 * f0.g, p.metallic, 1.0) - f0) * dfg_terms.r + f0 * dfg_terms.g);
 			open_weight = weight;
-			if ((params.output_flags & 1024u) != 0u && !has_bent_normals) {
+			if ((params.output_flags & 1024u) != 0u && !has_bent_normals && !implementation_data.opens_engine_mirror) {
 				float seen = min(dot(ambient_light * seen_share, vec3(0.3, 0.59, 0.11)) * 8.0, 1.0);
 				weight *= max(min((1.0 - p.filtered_roughness) * p.metallic * seen * 10.0, 1.0), seen);
 			}
@@ -714,7 +714,7 @@ void main() {
 	bool no_sky_mirror = false;
 	bool engine_sky = false;
 	bool burley = false;
-	vec3 glow = vec3(0.0);
+	vec4 glow = vec4(0.0, 0.0, 0.0, own_surface.glow.z);
 
 	if (valid_px) {
 		VisbufPlacement placement = placements.items[cref.placement_index];
@@ -728,7 +728,7 @@ void main() {
 
 		uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
 		VisbufMaterialDesc mat = material_table.materials[mat_idx];
-		if ((params.output_flags & OWN_LIGHT_NORMALS_ONLY) != 0u) {
+		if ((params.output_flags & (OWN_LIGHT_NORMALS_ONLY | (1u << 22u))) == OWN_LIGHT_NORMALS_ONLY) {
 			mat.flags &= ~33u;
 			mat.extra_flags &= ~1u;
 		}
@@ -975,12 +975,12 @@ void main() {
 	vec3 emitted = own_decal_emission;
 	vec4 haze = vec4(0.0, 0.0, 0.0, 1.0);
 	if (debug_view == 0u) {
-		emitted += glow;
+		emitted += glow.rgb;
 		haze = scene_haze((vec2(pixel) + 0.5) * resolve_frame.viewport_params.zw, world_pos, -view_dir, cam_dist);
 	}
 	shaded += emitted;
 	if ((params.output_flags & OWN_LIGHT_BOUNCE_SOURCE) != 0u) {
-		imageStore(out_bounce_source, pixel, vec4(own_bounce_source + emitted * (engine_sky ? 1.0 : own_surface.glow.z), -own_vertex.z));
+		imageStore(out_bounce_source, pixel, vec4(own_bounce_source + emitted * (engine_sky ? 1.0 : glow.a), -own_vertex.z));
 	}
 	if ((params.output_flags & OWN_LIGHT_MIRROR_SOURCE) != 0u) {
 		imageStore(out_mirror_source, pixel, vec4(shaded + own_hidden_mirror, -own_vertex.z));

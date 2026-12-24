@@ -38,6 +38,8 @@ layout(set = 0, binding = 30, std140) uniform OwnLightUniforms {
 	bool multi_bounce;
 	uint suns;
 	float ss_exposure;
+	float mirror_level_bias;
+	bool opens_engine_mirror;
 } implementation_data;
 
 layout(set = 0, binding = 31, std140) uniform SceneDataBlock {
@@ -376,7 +378,7 @@ vec4 own_screen_mirror(float p_roughness, vec2 p_frag_coord) {
 	vec2 screen_uv = p_frag_coord * resolve_frame.viewport_params.zw;
 	bool resolves = (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR) != 0u;
 	float level = resolves ? textureLod(sampler2D(ssr_mip_level_buffer, clamp_linear_sampler), screen_uv, 0.0).x * 14.0 : 0.0;
-	vec4 light = textureLod(sampler2D(ssr_buffer, clamp_linear_sampler), screen_uv, level);
+	vec4 light = textureLod(sampler2D(ssr_buffer, clamp_linear_sampler), screen_uv, level + implementation_data.mirror_level_bias);
 	if (resolves) {
 		light.rgb *= max(texelFetch(sampler2D(ss_exposure_texture, clamp_linear_sampler), ivec2(0), 0).r, 1e-6) / (max(1.0 - dot(light.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4) * implementation_data.ss_exposure);
 	}
