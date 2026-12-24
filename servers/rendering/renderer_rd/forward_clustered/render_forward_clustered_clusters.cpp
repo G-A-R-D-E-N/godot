@@ -63,7 +63,7 @@ void RenderForwardClustered::_set_cluster_context(ClusterContext &r_context, Clu
 }
 
 bool RenderForwardClustered::_clusters_want_motion_from_depth(const Ref<RenderSceneBuffersRD> &p_rb) {
-	return RendererRD::VisbufPass::is_visbuf_hybrid_enabled() && GLOBAL_GET_CACHED(int, "rendering/occlusion/cluster_draw_mode") == 1 && GLOBAL_GET_CACHED(int, "rendering/occlusion/visbuf_debug_view") == 0 && !RendererRD::VisbufPass::is_visbuf_sw_raster_enabled() && p_rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && p_rb->get_view_count() == 1;
+	return RendererRD::VisbufPass::is_visbuf_hybrid_enabled() && p_rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && p_rb->get_view_count() == 1;
 }
 
 void RenderForwardClustered::_begin_cluster_draw(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_rb_data, uint32_t p_color_pass_flags) {
