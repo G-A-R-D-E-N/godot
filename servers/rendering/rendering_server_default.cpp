@@ -347,10 +347,11 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 			print_frame_profile_ticks_from = OS::get_singleton()->get_ticks_usec();
 		}
 		double total_time = 0.0;
+		static const bool print_groups = !OS::get_singleton()->get_environment("GARDEN_GPU_PROFILE_GROUPS").is_empty();
 
 		for (int i = 0; i < frame_profile.size() - 1; i++) {
 			String name = frame_profile[i].name;
-			if (name[0] == '<' || name[0] == '>') {
+			if (!print_groups && (name[0] == '<' || name[0] == '>')) {
 				continue;
 			}
 
@@ -372,7 +373,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 		if (ticks_elapsed > 1000000) {
 			print_line("GPU PROFILE (total " + rtos(total_time) + "ms): ");
 
-			float print_threshold = 0.01;
+			const float print_threshold = print_groups ? 0.001 : 0.01;
 			for (const KeyValue<String, float> &E : print_gpu_profile_task_time) {
 				double time = E.value / double(print_frame_profile_frame_count);
 				if (time > print_threshold) {
