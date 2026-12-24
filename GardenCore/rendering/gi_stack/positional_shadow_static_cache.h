@@ -47,10 +47,7 @@ inline bool is_positional_dynamic_shadow_caster(const InstanceT *p_instance) {
 	if (p_instance->base_data && static_cast<const GeomDataT *>(p_instance->base_data)->material_is_animated) {
 		return true;
 	}
-	if (p_instance->scenario && p_instance->array_index >= 0 && (p_instance->scenario->instance_data[p_instance->array_index].flags & InstanceDataT::FLAG_DYNAMIC_SHADOW_CASTER)) {
-		return true;
-	}
-	return false;
+	return p_instance->moved_in_scenario;
 }
 
 template <typename InstanceT, typename InstanceDataT, typename GeomDataT>
@@ -89,6 +86,20 @@ inline void mark_paired_lights_shadow_dirty_for_geom(const InstanceT *p_geom, co
 			light->make_shadow_dirty();
 		} else {
 			light->make_static_shadow_dirty();
+		}
+	}
+}
+
+template <typename InstanceT, typename InstanceDataT, typename GeomDataT, typename LightDataT>
+inline void note_positional_shadow_caster_moves(InstanceT *p_instance) {
+	if (p_instance->moved_in_scenario || !p_instance->scenario || p_instance->array_index < 0 || !p_instance->base_data || !((1u << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK)) {
+		return;
+	}
+	const bool was_kept = !is_positional_dynamic_shadow_caster<InstanceT, InstanceDataT, GeomDataT>(p_instance) && geom_casts_positional_shadow<InstanceT, InstanceDataT, GeomDataT>(p_instance);
+	p_instance->moved_in_scenario = true;
+	if (was_kept) {
+		for (const InstanceT *light : static_cast<const GeomDataT *>(p_instance->base_data)->lights) {
+			static_cast<LightDataT *>(light->base_data)->make_static_shadow_dirty();
 		}
 	}
 }

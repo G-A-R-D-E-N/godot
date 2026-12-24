@@ -36,13 +36,15 @@
 
 namespace TestPositionalShadowStaticCache {
 
+struct FakeScenario;
+struct FakeInstance;
+
 struct FakeGeom {
 	bool can_cast_shadows = true;
 	bool material_is_animated = false;
 	int geometry_instance = 0;
+	LocalVector<FakeInstance *> lights;
 };
-
-struct FakeScenario;
 
 struct FakeInstance {
 	RSE::InstanceType base_type = RSE::INSTANCE_MESH;
@@ -54,12 +56,11 @@ struct FakeInstance {
 	RID skeleton;
 	RID mesh_instance;
 	FakeScenario *scenario = nullptr;
-	FakeGeom *base_data = nullptr;
+	void *base_data = nullptr;
+	bool moved_in_scenario = false;
 };
 
 struct FakeInstanceData {
-	enum { FLAG_DYNAMIC_SHADOW_CASTER = (1 << 28) };
-	uint32_t flags = 0;
 	static bool casts_raster_shadow(bool p_can, bool p_no_raster) { return p_can && !p_no_raster; }
 };
 
@@ -127,6 +128,35 @@ TEST_CASE("[PositionalShadowCache] Dynamic casters dirty dynamic shadow only whi
 	CHECK(light.dyn_dirty == 2);
 	CHECK(light.static_dirty == 1);
 	CHECK(light.static_shadow_version == 2);
+}
+
+TEST_CASE("[PositionalShadowCache] The first move of a kept caster drops the kept layer of its lamps") {
+	FakeScenario sc;
+	sc.instance_data.resize(1);
+	FakeLightData light;
+	FakeInstance lamp;
+	lamp.base_type = RSE::INSTANCE_LIGHT;
+	lamp.base_data = &light;
+	FakeGeom geom{ true, false, 1 };
+	geom.lights.push_back(&lamp);
+	FakeInstance door;
+	door.scenario = &sc;
+	door.base_data = &geom;
+
+	door.array_index = -1;
+	note_positional_shadow_caster_moves<FakeInstance, FakeInstanceData, FakeGeom, FakeLightData>(&door);
+	CHECK_FALSE(is_positional_dynamic_shadow_caster<FakeInstance, FakeInstanceData, FakeGeom>(&door));
+	CHECK(light.static_dirty == 0);
+
+	door.array_index = 0;
+	note_positional_shadow_caster_moves<FakeInstance, FakeInstanceData, FakeGeom, FakeLightData>(&door);
+	CHECK(is_positional_dynamic_shadow_caster<FakeInstance, FakeInstanceData, FakeGeom>(&door));
+	CHECK(light.static_dirty == 1);
+	CHECK(light.static_shadow_version == 2);
+
+	note_positional_shadow_caster_moves<FakeInstance, FakeInstanceData, FakeGeom, FakeLightData>(&door);
+	mark_positional_light_shadow_dirty_for_geom<FakeInstance, FakeInstanceData, FakeGeom>(&door, &light);
+	CHECK(light.static_dirty == 1);
 }
 
 TEST_CASE("[PositionalShadowCache] Caster collection routes static vs dynamic cleanly across rebuild and hit") {

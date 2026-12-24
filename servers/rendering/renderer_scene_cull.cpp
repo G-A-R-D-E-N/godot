@@ -944,6 +944,7 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 		}
 
 		instance->scenario = nullptr;
+		instance->moved_in_scenario = false;
 	}
 
 	if (p_scenario.is_valid()) {
@@ -1168,6 +1169,7 @@ void RendererSceneCull::instance_set_transform(RID p_instance, const Transform3D
 
 #endif
 	instance->transform = p_transform;
+	note_positional_shadow_caster_moves<Instance, InstanceData, InstanceGeometryData, InstanceLightData>(instance);
 	mark_dynamic_shadow_caster_on_transform<Instance, InstanceData>(instance, RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
 	_visit_kept_again(instance);
 	_instance_queue_update(instance, true);
@@ -1191,6 +1193,7 @@ void RendererSceneCull::instance_set_blend_shape_weight(RID p_instance, int p_sh
 	if (instance->mesh_instance.is_valid()) {
 		RSG::mesh_storage->mesh_instance_set_blend_shape_weight(instance->mesh_instance, p_shape, p_weight);
 	}
+	note_positional_shadow_caster_moves<Instance, InstanceData, InstanceGeometryData, InstanceLightData>(instance);
 	mark_dynamic_shadow_caster_on_transform<Instance, InstanceData>(instance, RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
 	_visit_kept_again(instance);
 
@@ -1537,7 +1540,7 @@ void RendererSceneCull::instance_geometry_set_flag(RID p_instance, RSE::Instance
 			}
 
 			if (((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && instance->base_data && static_cast<InstanceGeometryData *>(instance->base_data)->can_cast_shadows) {
-				mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, static_cast<InstanceGeometryData *>(instance->base_data)->lights);
+				mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(instance, static_cast<InstanceGeometryData *>(instance->base_data)->lights, true);
 			}
 
 			instance->no_raster_shadow = p_enabled;
@@ -1948,7 +1951,9 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 		const AABB light_world_aabb = instance_xform->xform(p_instance->aabb);
 		RSG::light_storage->light_instance_set_transform(light->instance, *instance_xform);
 		RSG::light_storage->light_instance_set_aabb(light->instance, light_world_aabb);
-		if (!light->static_shadow_bounds_valid || light->static_shadow_xform != *instance_xform || light->static_shadow_aabb != light_world_aabb) {
+		const uint64_t light_version = RSG::light_storage->light_get_version(p_instance->base);
+		if (!light->static_shadow_bounds_valid || light->static_shadow_light_version != light_version || light->static_shadow_xform != *instance_xform || light->static_shadow_aabb != light_world_aabb) {
+			light->static_shadow_light_version = light_version;
 			light->static_shadow_xform = *instance_xform;
 			light->static_shadow_aabb = light_world_aabb;
 			light->static_shadow_bounds_valid = true;
@@ -2847,7 +2852,9 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 			bool any_mesh_checked = false;
 			bool static_hit = false;
 			bool static_rebuild = false;
-			query_positional_static_shadow_state(RSG::light_storage, p_shadow_atlas, light->instance, light->static_shadow_version, static_hit, static_rebuild);
+			if (scene_render->directional_shadow_static_cache_supported()) {
+				query_positional_static_shadow_state(RSG::light_storage, p_shadow_atlas, light->instance, light->static_shadow_version, static_hit, static_rebuild);
+			}
 			const bool want_cube = shadow_mode != RSE::LIGHT_OMNI_SHADOW_DUAL_PARABOLOID && RSG::light_storage->light_instances_can_render_shadow_cube();
 			static const bool omni_reb_dbg = getenv("GARDEN_SHADOW_DEBUG") != nullptr;
 			if (unlikely(omni_reb_dbg && static_rebuild)) {
@@ -3019,7 +3026,9 @@ bool RendererSceneCull::_light_instance_update_shadow(Instance *p_instance, cons
 			bool any_mesh_checked = false;
 			bool static_hit = false;
 			bool static_rebuild = false;
-			query_positional_static_shadow_state(RSG::light_storage, p_shadow_atlas, light->instance, light->static_shadow_version, static_hit, static_rebuild);
+			if (scene_render->directional_shadow_static_cache_supported()) {
+				query_positional_static_shadow_state(RSG::light_storage, p_shadow_atlas, light->instance, light->static_shadow_version, static_hit, static_rebuild);
+			}
 			auto is_particle_inactive = [](RID p_base) { return RSG::particles_storage->particles_is_inactive(p_base); };
 			auto check_mesh_update = [&](const Instance *p_inst) {
 				if (p_inst->mesh_instance.is_valid()) {
@@ -5169,6 +5178,9 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 				geom->can_cast_shadows = can_cast_shadows;
 			}
 
+			if (is_animated != geom->material_is_animated) {
+				mark_paired_lights_shadow_dirty_for_geom<Instance, InstanceData, InstanceGeometryData, HashSet<Instance *>, InstanceLightData>(nullptr, geom->lights);
+			}
 			geom->material_is_animated = is_animated;
 			geom->material_ignores_depth = ignores_depth;
 			if (p_instance->scenario && p_instance->array_index >= 0) {
