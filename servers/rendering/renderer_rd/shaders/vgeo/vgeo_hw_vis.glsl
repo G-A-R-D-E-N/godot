@@ -57,7 +57,7 @@ layout(location = 0) flat out uint v_vis_payload;
 layout(location = 1) flat out float v_fade_alpha;
 layout(location = 2) flat out uint v_mat_id;
 layout(location = 3) flat out uint v_alpha_clip;
-layout(location = 4) out vec2 v_uv;
+layout(location = 4) out vec3 v_uv_alpha;
 #endif
 
 uint read_tri_index(uint p_byte_offset) {
@@ -80,7 +80,7 @@ void main() {
 		v_fade_alpha = 0.0;
 		v_mat_id = 0u;
 		v_alpha_clip = 0u;
-		v_uv = vec2(0.0);
+		v_uv_alpha = vec3(0.0);
 #endif
 		return;
 	}
@@ -105,7 +105,7 @@ void main() {
 	v_fade_alpha = vgeo_get_fade(cref.draw_flags);
 	v_mat_id = cref.material_id;
 	v_alpha_clip = cref.draw_flags & VGEO_DRAW_ALPHA_CLIP;
-	v_uv = vgeo_unpack_uv(packed_vertex, m);
+	v_uv_alpha = vec3(vgeo_unpack_uv(packed_vertex, m), vgeo_get_vertex_alpha(packed_vertex.color_rgba8));
 #endif
 }
 

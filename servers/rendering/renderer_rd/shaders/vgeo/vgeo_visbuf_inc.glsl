@@ -50,12 +50,17 @@ struct VisbufSurfaceBatch {
 #define VGEO_DRAW_DOUBLE_SIDED 1u
 #define VGEO_DRAW_ALPHA_CLIP 2u
 #define VGEO_DRAW_DEPTH_OFFSET 4u
+#define VGEO_MATERIAL_VERTEX_ALPHA 512u
 
 #define VGEO_DEPTH_RANK_MASK 63u
 
 #define VGEO_DRAW_SIZE_CLASSES 8u
 #define VGEO_DRAW_TRIANGLE_STEP 16u
 #define VGEO_DRAW_LISTS (4u * VGEO_DRAW_SIZE_CLASSES)
+
+float vgeo_get_vertex_alpha(uint p_color) {
+	return float(p_color >> 24u) * (1.0 / 255.0);
+}
 
 float vgeo_get_fade(uint p_draw_flags) {
 	return float((p_draw_flags >> 8u) & 0xFFFFu) * (1.0 / 65535.0);

@@ -80,6 +80,7 @@ public:
 	static constexpr uint32_t MAT_EXTRA_SPECULAR_ADDS = 1u << 6;
 	static constexpr uint32_t MAT_EXTRA_ENGINE_SKY = 1u << 7;
 	static constexpr uint32_t MAT_EXTRA_BURLEY = 1u << 8;
+	static constexpr uint32_t MAT_EXTRA_VERTEX_ALPHA = 1u << 9;
 	static constexpr uint32_t MAT_EXTRA_NORMAL_SCALE_SHIFT = 16u;
 
 	enum RejectReason {

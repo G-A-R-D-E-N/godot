@@ -209,7 +209,8 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 			return false;
 		}
 		const String shader_code = ms->material_get_shader_code(p_material_rid);
-		if (shader_code.contains("triplanar_texture(") || shader_code.contains("*= COLOR")) {
+		const bool tinted_by_vertices = shader_code.contains("*= COLOR");
+		if (shader_code.contains("triplanar_texture(") || (tinted_by_vertices && !p_traits.depth_only)) {
 			return false;
 		}
 		static const char *OTHER_LIGHTING[] = { "specular_disabled", "specular_toon", "diffuse_toon", "diffuse_lambert_wrap", "ambient_light_disabled", "shadows_disabled", "vertex_lighting", "fog_disabled", "specular_occlusion_" };
@@ -260,7 +261,7 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		sdesc.specular_weight_range[0] = 0.0f;
 		sdesc.specular_weight_range[1] = 1.0f;
 		sdesc.spec_tex_index = INVALID_TEX_INDEX;
-		sdesc.extra_flags = normal_scale | MAT_EXTRA_ENGINE_SKY | (burley_allowed && shader_code.contains("diffuse_burley") ? MAT_EXTRA_BURLEY : 0u);
+		sdesc.extra_flags = normal_scale | MAT_EXTRA_ENGINE_SKY | (burley_allowed && shader_code.contains("diffuse_burley") ? MAT_EXTRA_BURLEY : 0u) | (tinted_by_vertices ? MAT_EXTRA_VERTEX_ALPHA : 0u);
 		const RID alb_tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("texture_albedo")));
 		if (alb_tex.is_valid()) {
 			const uint32_t slot = _register_texture(alb_tex, true);
@@ -299,7 +300,6 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	}
 	const float depth_off = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("depth_offset")), 0.0f), 0.0f, 1.0f);
 	if (depth_off > 0.0255f ||
-			ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_alpha")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("base_color_opacity_custom0")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("hex_lattice")).get_type() != Variant::NIL ||
 			ms->material_get_declared_param(p_material_rid, SNAME("layer_count")).get_type() != Variant::NIL ||
@@ -346,6 +346,9 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	desc.specular_weight_range[1] = 1.0f;
 	desc.spec_tex_index = INVALID_TEX_INDEX;
 	desc.extra_flags = normal_scale | MAT_EXTRA_ISOTROPIC_ALPHA;
+	if (ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_alpha")).booleanize()) {
+		desc.extra_flags |= MAT_EXTRA_VERTEX_ALPHA;
+	}
 
 	const bool has_albedo_tex = has_albedo_v.booleanize();
 	const bool use_tex_ranges = ms->material_get_declared_param(p_material_rid, SNAME("use_texture_ranges")).booleanize();

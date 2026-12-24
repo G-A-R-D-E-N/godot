@@ -64,7 +64,7 @@ layout(location = 0) perprimitiveEXT flat out uint v_vis_payload[];
 layout(location = 1) flat out float v_fade_alpha[];
 layout(location = 2) flat out uint v_mat_id[];
 layout(location = 3) flat out uint v_alpha_clip[];
-layout(location = 4) out vec2 v_uv[];
+layout(location = 4) out vec3 v_uv_alpha[];
 #endif
 
 #define GROUP_SIZE uint(MESH_GROUP_SIZE)
@@ -195,7 +195,8 @@ void main() {
 		v_fade_alpha[v] = vgeo_get_fade(cref.draw_flags);
 		v_mat_id[v] = cref.material_id;
 		v_alpha_clip[v] = cref.draw_flags & VGEO_DRAW_ALPHA_CLIP;
-		v_uv[v] = vgeo_unpack_uv(resident_vertices.vertices[m.vertex_offset + v], m);
+		PackedVertex packed_vertex = resident_vertices.vertices[m.vertex_offset + v];
+		v_uv_alpha[v] = vec3(vgeo_unpack_uv(packed_vertex, m), vgeo_get_vertex_alpha(packed_vertex.color_rgba8));
 #endif
 	}
 

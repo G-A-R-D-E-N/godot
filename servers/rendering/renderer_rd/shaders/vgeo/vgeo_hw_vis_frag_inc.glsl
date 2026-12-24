@@ -24,7 +24,7 @@ layout(location = 0) VGEO_TRIANGLE_IN uint v_vis_payload;
 layout(location = 1) flat in float v_fade_alpha;
 layout(location = 2) flat in uint v_mat_id;
 layout(location = 3) flat in uint v_alpha_clip;
-layout(location = 4) in vec2 v_uv;
+layout(location = 4) in vec3 v_uv_alpha;
 
 #ifdef USE_HW_ROP
 layout(location = 0) out uint out_payload;
@@ -57,8 +57,11 @@ void main() {
 	if (v_alpha_clip != 0u) {
 		VisbufMaterialDesc mat = material_table.materials[v_mat_id];
 		float a = float((mat.flags >> 16u) & 0xFFu) * (1.0 / 255.0);
+		if ((mat.extra_flags & VGEO_MATERIAL_VERTEX_ALPHA) != 0u) {
+			a *= v_uv_alpha.z;
+		}
 		if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < uint(VGEO_MAX_TEXTURES)) {
-			vec2 suv = v_uv * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
+			vec2 suv = v_uv_alpha.xy * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
 			if ((mat.extra_flags & 16u) != 0u) {
 				vec2 tex_size = vec2(textureSize(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), 0));
 				vec2 suv_dx = dFdx(suv) * tex_size;

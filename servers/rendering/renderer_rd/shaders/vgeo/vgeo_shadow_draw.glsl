@@ -41,7 +41,7 @@ layout(push_constant, std430) uniform Params {
 
 #ifdef USE_CUT_OUT
 layout(location = 0) flat out uint v_material_id;
-layout(location = 1) out vec2 v_uv;
+layout(location = 1) out vec3 v_uv_alpha;
 #endif
 
 void main() {
@@ -68,7 +68,7 @@ void main() {
 	}
 #ifdef USE_CUT_OUT
 	v_material_id = cref.material_id;
-	v_uv = vgeo_unpack_uv(vertex, meshlet);
+	v_uv_alpha = vec3(vgeo_unpack_uv(vertex, meshlet), vgeo_get_vertex_alpha(vertex.color_rgba8));
 #endif
 }
 
@@ -89,7 +89,7 @@ void main() {
 #include "vgeo_visbuf_inc.glsl"
 
 layout(location = 0) flat in uint v_material_id;
-layout(location = 1) in vec2 v_uv;
+layout(location = 1) in vec3 v_uv_alpha;
 
 layout(set = 0, binding = 6, std430) readonly buffer MaterialTableBuffer {
 	VisbufMaterialDesc items[];
@@ -101,9 +101,12 @@ layout(set = 1, binding = 1) uniform texture2D bindless_textures[VGEO_MAX_TEXTUR
 void main() {
 	VisbufMaterialDesc material = materials.items[v_material_id];
 	float alpha = float((material.flags >> 16u) & 0xFFu) * (1.0 / 255.0);
+	if ((material.extra_flags & VGEO_MATERIAL_VERTEX_ALPHA) != 0u) {
+		alpha *= v_uv_alpha.z;
+	}
 	if ((material.flags & 1u) != 0u && material.albedo_tex_index < uint(VGEO_MAX_TEXTURES)) {
 		uint texture_index = material.albedo_tex_index;
-		vec2 uv = v_uv * material.uv_scale_offset.xy + material.uv_scale_offset.zw;
+		vec2 uv = v_uv_alpha.xy * material.uv_scale_offset.xy + material.uv_scale_offset.zw;
 		if ((material.extra_flags & 16u) != 0u) {
 			vec2 texture_size = vec2(textureSize(sampler2D(bindless_textures[nonuniformEXT(texture_index)], linear_repeat_sampler), 0));
 			vec2 step_x = dFdx(uv) * texture_size;
