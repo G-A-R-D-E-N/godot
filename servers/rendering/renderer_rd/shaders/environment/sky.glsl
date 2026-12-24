@@ -262,18 +262,18 @@ void main() {
 	half_res_color = textureLod(sampler2DArray(half_res, SAMPLER_LINEAR_CLAMP), vec3(uv, ViewIndex), 0.0) / params.luminance_multiplier;
 #else
 	half_res_color = textureLod(sampler2D(half_res, SAMPLER_LINEAR_CLAMP), uv, 0.0) / params.luminance_multiplier;
-#endif // USE_MULTIVIEW
-#endif // USES_HALF_RES_COLOR
+#endif
+#endif
 
 #ifdef USES_QUARTER_RES_COLOR
 #ifdef USE_MULTIVIEW
 	quarter_res_color = textureLod(sampler2DArray(quarter_res, SAMPLER_LINEAR_CLAMP), vec3(uv, ViewIndex), 0.0) / params.luminance_multiplier;
 #else
 	quarter_res_color = textureLod(sampler2D(quarter_res, SAMPLER_LINEAR_CLAMP), uv, 0.0) / params.luminance_multiplier;
-#endif // USE_MULTIVIEW
-#endif // USES_QUARTER_RES_COLOR
+#endif
+#endif
 
-#endif //USE_CUBEMAP_PASS
+#endif
 
 	{
 #CODE : SKY

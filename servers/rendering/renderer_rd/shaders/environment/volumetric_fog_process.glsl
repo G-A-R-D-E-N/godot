@@ -583,7 +583,7 @@ void main() {
 
 							vec3 local_vert = (omni_lights.data[light_index].shadow_matrix * vec4(view_pos, 1.0)).xyz;
 
-							float shadow_len = length(local_vert); //need to remember shadow len from here
+							float shadow_len = length(local_vert);
 							vec3 shadow_sample = safe_normalize(local_vert);
 
 							if (shadow_sample.z >= 0.0) {

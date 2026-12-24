@@ -950,8 +950,6 @@ vec3 screen_space_dither(vec2 frag_coord, float bit_alignment_diviser) {
 	vec3 dither = vec3(dot(vec2(171.0, 231.0), frag_coord));
 	dither.rgb = fract(dither.rgb / vec3(103.0, 71.0, 97.0));
 
-	// Subtract 0.5 to avoid slightly brightening the whole viewport.
-	// Use a dither strength of 100% rather than the 37.5% suggested by the original source.
 	return (dither.rgb - 0.5) / bit_alignment_diviser;
 }
 

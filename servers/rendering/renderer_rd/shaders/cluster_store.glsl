@@ -84,14 +84,13 @@ void main() {
 				uint orig_index = render_elements.data[index].original_index;
 				uint orig_index_plus1 = orig_index + 1u;
 				uint slice_base = dst_offset + params.max_cluster_element_count_div_32;
-				//store this index in the Z slices by setting the relevant bit
 				for (uint i = from_z; i < to_z; i++) {
 					uint slice_ofs = slice_base + i;
 
 					uint minmax = cluster_store.data[slice_ofs];
 
 					if (minmax == 0) {
-						minmax = 0xFFFF; //min 0, max 0xFFFF
+						minmax = 0xFFFF;
 					}
 
 					uint elem_min = min(orig_index, minmax & 0xFFFF);
