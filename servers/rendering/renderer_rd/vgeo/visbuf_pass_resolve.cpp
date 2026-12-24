@@ -327,7 +327,11 @@ bool VisbufPass::can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers) 
 	return singleton->material_resolve_pipelines[singleton->_active_variant()].is_valid();
 }
 
-void VisbufPass::begin_live_frame() {
+float VisbufPass::_get_proj_scale_y(const RenderDataRD *p_render_data, const Size2i &p_internal_size) {
+	return float(p_internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
+}
+
+void VisbufPass::begin_live_frame(const RenderDataRD *p_render_data, bool p_leads) {
 	if (!is_visbuf_hybrid_enabled()) {
 		return;
 	}
@@ -344,6 +348,15 @@ void VisbufPass::begin_live_frame() {
 	singleton->live_depth_ready = false;
 	singleton->_flush_placements();
 	singleton->material_table.begin_frame();
+	VisbufStepChooser::View &step_view = singleton->step_view;
+	for (int axis = 0; axis < 3; axis++) {
+		step_view.camera[axis] = float(p_render_data->scene_data->cam_transform.origin[axis]);
+	}
+	step_view.error_per_meter = MAX(get_lod_error_px(), 0.0f) / MAX(_get_proj_scale_y(p_render_data, p_render_data->render_buffers->get_internal_size()), 1e-4f);
+	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
+	if (p_leads && pool && pool->get_step_chooser()) {
+		pool->choose_steps(step_view);
+	}
 	MeshStorage::drain_visbuf_completed_builds();
 }
 
@@ -451,7 +464,7 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	frame.projection = cam_proj;
 	frame.cam_transform = p_render_data->scene_data->cam_transform;
 	frame.camera_position = frame.cam_transform.origin;
-	frame.proj_scale_y = float(internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
+	frame.proj_scale_y = _get_proj_scale_y(p_render_data, internal_size);
 	frame.exposure = 1.0f;
 	frame.viewport_size = internal_size;
 	frame.clear_background_depth = p_clear_depth;

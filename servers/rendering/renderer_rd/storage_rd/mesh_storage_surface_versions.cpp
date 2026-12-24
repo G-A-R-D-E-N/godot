@@ -176,11 +176,12 @@ void MeshStorage::print_shared_buffers() {
 void MeshStorage::_mesh_surface_release_clusters(Mesh::Surface &r_surface) {
 	if (r_surface.visbuf_meshlet_count > 0) {
 		if (VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists()) {
-			pool->unregister_surface(r_surface.visbuf_meshlet_offset, r_surface.visbuf_meshlet_count);
+			pool->unregister_surface(r_surface.visbuf_meshlet_offset, r_surface.visbuf_meshlet_count, &r_surface);
 		}
 		r_surface.visbuf_meshlet_count = 0;
 	}
 	r_surface.visbuf_meshlet_offset = 0;
+	r_surface.visbuf_tree_error = 0.0f;
 }
 
 void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
@@ -335,6 +336,15 @@ void MeshStorage::drain_visbuf_completed_builds() {
 	if (!pool || !ms) {
 		return;
 	}
+	if (pool->prepare_steps()) {
+		MutexLock lock(ms->mesh_surfaces_mutex);
+		pool->apply_steps([](void *p_surface, uint32_t p_offset, uint32_t p_count, float p_tree_error) {
+			Mesh::Surface *s = static_cast<Mesh::Surface *>(p_surface);
+			s->visbuf_meshlet_offset = p_offset;
+			s->visbuf_meshlet_count = p_count;
+			s->visbuf_tree_error = p_tree_error;
+		});
+	}
 	VisbufGeometryPool::CommitTarget target;
 	target.userdata = ms;
 	target.is_token_valid = [](void *p_ud, RID p_mesh, uint32_t p_token) -> bool {
@@ -376,6 +386,7 @@ void MeshStorage::drain_visbuf_completed_builds() {
 			if (s && s->visbuf_meshlet_count == 0 && s->visbuf_meshlet_offset == p_token) {
 				s->visbuf_meshlet_offset = p_offset;
 				s->visbuf_meshlet_count = p_count;
+				s->visbuf_tree_error = p_count > 0 ? VisbufGeometryPool::get_singleton()->add_step_user(p_offset, s) : 0.0f;
 				return true;
 			}
 		}

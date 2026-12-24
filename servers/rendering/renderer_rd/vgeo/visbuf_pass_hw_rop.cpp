@@ -255,6 +255,11 @@ void VisbufPass::release_placements(Placements &r_placements) {
 	r_placements = Placements();
 }
 
+static Transform3D _get_copy_xform(const float *p_values) {
+	const float *d = p_values;
+	return Transform3D(Basis(d[0], d[1], d[2], d[4], d[5], d[6], d[8], d[9], d[10]), Vector3(d[3], d[7], d[11]));
+}
+
 bool VisbufPass::_update_placements(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh) {
 	MeshStorage *mesh_storage = MeshStorage::get_singleton();
 	const uint32_t version = p_multimesh.is_valid() ? mesh_storage->multimesh_get_visbuf_xform_version(p_multimesh) : 0u;
@@ -299,9 +304,7 @@ bool VisbufPass::_update_placements(Placements &r_placements, const Transform3D 
 		return true;
 	}
 	for (uint32_t i = 0; i < count; i++) {
-		const float *d = xforms + i * stride;
-		const Transform3D local(Basis(d[0], d[1], d[2], d[4], d[5], d[6], d[8], d[9], d[10]), Vector3(d[3], d[7], d[11]));
-		data[first + i] = make_placement(p_xform * local);
+		data[first + i] = make_placement(p_xform * _get_copy_xform(xforms + i * stride));
 	}
 	return true;
 }
@@ -313,11 +316,17 @@ bool VisbufPass::_flush_placements() {
 	if (!VisbufGeometryPool::ensure_gpu_buffer(placements_buffer, placements_capacity, placement_ranges.get_end(), sizeof(PlacementGpu), 131072u)) {
 		return false;
 	}
+	static_assert(sizeof(PlacementGpu) == sizeof(VisbufStepChooser::Placement));
+	const VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
+	VisbufStepChooser *step_chooser = pool ? pool->get_step_chooser() : nullptr;
 	RD *rd = RD::get_singleton();
 	uint32_t first = 0;
 	for (const PlacementUpload &upload : placement_uploads) {
 		if (placement_tree) {
 			placement_tree->note_placements(upload.from, placement_upload_data.ptr() + first, upload.count);
+		}
+		if (step_chooser) {
+			step_chooser->note_placements(upload.from, placement_upload_data.ptr() + first, upload.count);
 		}
 		if (upload.from < placements_capacity) {
 			const uint32_t count = MIN(upload.count, placements_capacity - upload.from);
@@ -329,6 +338,48 @@ bool VisbufPass::_flush_placements() {
 	placement_uploads.clear();
 	placement_upload_data.clear();
 	return true;
+}
+
+bool VisbufPass::has_fine_step(Placements *r_used, const Transform3D &p_xform, RID p_multimesh, const AABB &p_box, float p_scale, uint32_t p_meshlet_offset, float p_tree_error) {
+	const VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
+	if (!singleton || !pool || !pool->get_step_chooser()) {
+		return true;
+	}
+	const VisbufStepChooser::View &view = singleton->step_view;
+	const Vector3 camera(view.camera[0], view.camera[1], view.camera[2]);
+	const real_t distance = camera.distance_to(camera.clamp(p_box.position, p_box.position + p_box.size));
+	bool is_fine = p_tree_error <= 0.0f || (p_multimesh.is_null() && p_tree_error * MAX(Math::abs(p_scale), 1e-4f) <= distance * view.error_per_meter);
+	const bool notes_use = r_used && pool->collects_step_uses();
+	if (is_fine && !notes_use) {
+		return true;
+	}
+	VisbufStepChooser::Copies copies;
+	bool lacks_room = false;
+	if (!pool->find_step_tree(p_meshlet_offset, copies, lacks_room)) {
+		return true;
+	}
+	if (notes_use && singleton->_update_placements(*r_used, p_xform, p_multimesh)) {
+		copies.from = r_used->from;
+		copies.count = r_used->count;
+		pool->get_step_chooser()->see_once(copies);
+	}
+	if (is_fine || lacks_room) {
+		return true;
+	}
+	uint32_t count = 1;
+	uint32_t stride = 0;
+	const float *xforms = p_multimesh.is_valid() ? MeshStorage::get_singleton()->multimesh_get_visbuf_xforms(p_multimesh, count, stride) : nullptr;
+	if (p_multimesh.is_valid() && !xforms) {
+		return true;
+	}
+	is_fine = true;
+	for (uint32_t i = 0; i < count && is_fine; i++) {
+		const PlacementGpu placement = make_placement(xforms ? p_xform * _get_copy_xform(xforms + i * stride) : p_xform);
+		VisbufStepChooser::Placement values;
+		memcpy(&values, &placement, sizeof(values));
+		is_fine = p_tree_error * VisbufStepChooser::SAFETY <= VisbufStepChooser::get_allowed_error(values, copies.sphere, view);
+	}
+	return is_fine;
 }
 
 bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, float p_tree_error, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha, uint32_t p_instance_row, uint32_t p_bin) {

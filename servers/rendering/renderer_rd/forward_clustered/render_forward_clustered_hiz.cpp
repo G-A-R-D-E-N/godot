@@ -207,6 +207,9 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(GeometryInstanceForwardC
 	}
 	const float eff_fade = p_inst->dithered_fade_cache ? p_fade_alpha : 1.0f;
 	const RID multimesh = (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID();
+	if (!RendererRD::VisbufPass::has_fine_step(&p_inst->visbuf_placements, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, vb_off, tree_error)) {
+		return false;
+	}
 	uint32_t bin = 0;
 	uint32_t row = 0;
 	if (normal_shader) {
@@ -235,6 +238,7 @@ void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClus
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	const SceneShaderForwardClustered::ShaderData *shader = p_surf->shader;
 	const bool normal_shader = cluster_draw.mode == CLUSTERS_NORMAL_SHADER;
+	const RID multimesh = (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID();
 	String reason;
 	uint32_t offset = 0;
 	uint32_t count = 0;
@@ -262,7 +266,9 @@ void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClus
 	} else if (p_surf->material->visbuf_mat_id == UINT32_MAX) {
 		const uint32_t state = RendererRD::VisbufPass::get_live_material_state(p_surf->material->get_self(), shader->uses_vertex, shader->uses_alpha_clip || shader->uses_discard, normal_shader);
 		reason = "material_" + itos(int64_t(state) - int64_t(Table::STATE_MATERIAL_REFUSED));
-	} else if (normal_shader && !_mesh_fits_cluster_draw(shader, mesh_storage->mesh_surface_get_format(p_surf->surface), (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID())) {
+	} else if (!RendererRD::VisbufPass::has_fine_step(nullptr, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, offset, tree_error)) {
+		reason = "step_waiting";
+	} else if (normal_shader && !_mesh_fits_cluster_draw(shader, mesh_storage->mesh_surface_get_format(p_surf->surface), multimesh)) {
 		reason = "mesh_data";
 	} else if (normal_shader && p_surf->material->cluster_bin == UINT32_MAX) {
 		reason = "shader_waiting";
