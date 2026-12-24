@@ -396,7 +396,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 	const bool is_index_16 = new_surface.vertex_count <= 65536 && new_surface.vertex_count > 0;
 	const bool index_fits = uint32_t(new_surface.index_data.size()) == new_surface.index_count * (is_index_16 ? 2u : 4u);
 	static const bool make_buffers_when_used = GLOBAL_GET("rendering/limits/meshes/make_buffers_when_used");
-	if (make_buffers_when_used && s->shares_buffers && index_fits && new_surface.primitive == RSE::PRIMITIVE_TRIANGLES && VisbufPass::is_visbuf_hybrid_enabled()) {
+	if (make_buffers_when_used && s->shares_buffers && new_surface.index_count > 0 && index_fits && new_surface.primitive == RSE::PRIMITIVE_TRIANGLES && VisbufPass::is_visbuf_hybrid_enabled()) {
 		s->waiting = memnew(WaitingBuffers);
 		s->waiting->lods.resize(new_surface.lods.size());
 		s->waits_for_buffers.store(true, std::memory_order_relaxed);

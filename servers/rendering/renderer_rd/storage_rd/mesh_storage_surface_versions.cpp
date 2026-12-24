@@ -162,10 +162,12 @@ void MeshStorage::_make_waiting_buffers(Mesh::Surface &r_surface) {
 	}
 	_drop_waiting_buffers(r_surface);
 	const MeshSurfaceBufferCheck buffers = mesh_surface_check_buffers(r_surface);
-	r_surface.waits_for_buffers.store(false, std::memory_order_release);
 	if (unlikely(!buffers.complete())) {
+		_free_surface_arrays(r_surface);
+		r_surface.buffers_failed = true;
 		ERR_PRINT_ONCE(vformat("The %s buffer of a mesh surface could not be created at its first use. The surface will not be drawn.", buffers.first_missing));
 	}
+	r_surface.waits_for_buffers.store(false, std::memory_order_release);
 }
 
 void MeshStorage::_free_surface_buffer(RID p_buffer) {
