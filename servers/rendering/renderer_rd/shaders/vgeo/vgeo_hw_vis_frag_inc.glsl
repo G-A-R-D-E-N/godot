@@ -44,11 +44,11 @@ layout(set = 1, binding = 1) uniform texture2D bindless_textures[VGEO_MAX_TEXTUR
 
 void main() {
 	ivec2 pixel = ivec2(gl_FragCoord.xy);
-	if (v_fade_alpha < 0.999 && vgeo_is_faded_away(pixel, v_fade_alpha, v_alpha_clip >> 8u)) {
-		discard;
-	}
+	bool gone = v_fade_alpha < 0.999 && vgeo_is_faded_away(pixel, v_fade_alpha, v_alpha_clip >> 8u);
 	if ((v_alpha_clip & VGEO_DRAW_ALPHA_CLIP) != 0u) {
 		VisbufMaterialDesc mat = material_table.materials[v_mat_id];
+		float soften = float((v_alpha_clip >> 16u) & 0xFFu) * (1.0 / 32.0);
+		float mip_back = float(v_alpha_clip >> 24u) * (1.0 / 64.0);
 		float a = float((mat.flags >> 16u) & 0xFFu) * (1.0 / 255.0);
 		if ((mat.extra_flags & VGEO_MATERIAL_VERTEX_ALPHA) != 0u) {
 			a *= v_uv_alpha.z;
@@ -60,15 +60,22 @@ void main() {
 				vec2 suv_dx = dFdx(suv) * tex_size;
 				vec2 suv_dy = dFdy(suv) * tex_size;
 				float alpha_lod = 0.5 * log2(max(max(dot(suv_dx, suv_dx), dot(suv_dy, suv_dy)), 1e-8));
-				a *= textureLod(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv, alpha_lod).a;
+				a *= textureLod(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv, alpha_lod + mip_back).a;
 			} else {
-				a *= texture(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv).a;
+				a *= texture(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv, mip_back).a;
 			}
 		}
 		float thresh = float((mat.flags >> 8u) & 0xFFu) * (1.0 / 255.0);
-		if (a < thresh) {
-			discard;
+		if (soften > 0.0 && thresh > 0.0) {
+			float width = clamp(fwidth(a) * soften, 0.001, max(2.0 * min(thresh, 1.0 - thresh), 0.001));
+			float cover = (a - thresh + 0.0005) / width + 0.5;
+			gone = gone || cover <= vgeo_get_dot(pixel, v_alpha_clip >> 8u) + 1.0 / 32.0;
+		} else {
+			gone = gone || a < thresh;
 		}
+	}
+	if (gone) {
+		discard;
 	}
 #ifdef USE_HW_ROP
 	out_payload = v_vis_payload + 1u;

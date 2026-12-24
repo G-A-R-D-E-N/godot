@@ -191,6 +191,8 @@ void MeshStorage::_make_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_par
 		if (!(waiting_parts & p_parts)) {
 			return;
 		}
+	} else {
+		r_surface.waiting->failed_parts = 0;
 	}
 	const bool makes_parts = r_surface.waiting->makes_parts;
 	const uint32_t parts = makes_parts ? waiting_parts & p_parts : waiting_parts;

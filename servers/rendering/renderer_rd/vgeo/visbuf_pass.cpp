@@ -368,7 +368,7 @@ void VisbufPass::initialize() {
 	for (RID &ubo : classify_hiz_ubo) {
 		ubo = rd->uniform_buffer_create(sizeof(ClassifyHizUBO));
 	}
-	view_ubo = rd->uniform_buffer_create(sizeof(ViewGpu));
+	view_ubo = rd->uniform_buffer_create(sizeof(PictureViewGpu));
 	RD::TextureFormat tf_rgba8;
 	tf_rgba8.format = RD::DATA_FORMAT_R8G8B8A8_UNORM;
 	tf_rgba8.width = 1;

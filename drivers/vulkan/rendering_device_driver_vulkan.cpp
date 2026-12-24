@@ -2118,6 +2118,9 @@ Error RenderingDeviceDriverVulkan::initialize(uint32_t p_device_index, uint32_t 
 
 	max_descriptor_sets_per_pool = GLOBAL_GET("rendering/rendering_device/vulkan/max_descriptors_per_pool");
 	max_descriptor_sets_per_grown_pool = GLOBAL_GET("rendering/rendering_device/vulkan/max_descriptors_per_grown_pool");
+	if (physical_device_properties.apiVersion >= VK_API_VERSION_1_1 && vkTrimCommandPool != nullptr) {
+		trim_command_pools_msec = GLOBAL_GET("rendering/rendering_device/vulkan/trim_command_pools_msec");
+	}
 
 #if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
 	breadcrumb_buffer = buffer_create(2u * sizeof(uint32_t) * BREADCRUMB_BUFFER_ENTRIES, BufferUsageBits::BUFFER_USAGE_TRANSFER_TO_BIT, MemoryAllocationType::MEMORY_ALLOCATION_TYPE_CPU, UINT64_MAX);
@@ -3764,6 +3767,7 @@ RDD::CommandPoolID RenderingDeviceDriverVulkan::command_pool_create(CommandQueue
 	CommandPool *command_pool = memnew(CommandPool);
 	command_pool->vk_command_pool = vk_command_pool;
 	command_pool->buffer_type = p_cmd_buffer_type;
+	command_pool->trimmed_msec = OS::get_singleton()->get_ticks_msec();
 	return CommandPoolID(command_pool);
 }
 
@@ -3771,6 +3775,13 @@ bool RenderingDeviceDriverVulkan::command_pool_reset(CommandPoolID p_cmd_pool) {
 	DEV_ASSERT(p_cmd_pool);
 
 	CommandPool *command_pool = (CommandPool *)(p_cmd_pool.id);
+	if (trim_command_pools_msec > 0) {
+		const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+		if (now_msec - command_pool->trimmed_msec >= trim_command_pools_msec) {
+			command_pool->trimmed_msec = now_msec;
+			vkTrimCommandPool(vk_device, command_pool->vk_command_pool, 0);
+		}
+	}
 	VkResult err = vkResetCommandPool(vk_device, command_pool->vk_command_pool, 0);
 	ERR_FAIL_COND_V_MSG(err, false, vformat("Couldn't reset Vulkan command pool (VkResult error %d).", err));
 

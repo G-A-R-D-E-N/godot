@@ -127,10 +127,14 @@ uint vgeo_get_fade_step(VisbufView p_view) {
 	return uint(fract(p_view.camera_high.w) * 16.0) * 7u;
 }
 
-bool vgeo_is_faded_away(ivec2 p_pixel, float p_fade, uint p_step) {
+float vgeo_get_dot(ivec2 p_pixel, uint p_step) {
 	const uint order[16] = uint[16](0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u);
 	uint place = (order[((p_pixel.y & 3) << 2) | (p_pixel.x & 3)] + p_step) & 15u;
-	return float(place) * (1.0 / 16.0) >= p_fade;
+	return float(place) * (1.0 / 16.0);
+}
+
+bool vgeo_is_faded_away(ivec2 p_pixel, float p_fade, uint p_step) {
+	return vgeo_get_dot(p_pixel, p_step) >= p_fade;
 }
 
 vec3 vgeo_place(VisbufPlacement p_placement, vec3 p_local) {

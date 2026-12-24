@@ -57,7 +57,8 @@ private:
 		float variance_dynamic;
 		float exposure_scale;
 		uint32_t nearest_motion;
-		uint32_t pad[2];
+		float spread_memory;
+		uint32_t pad;
 	};
 
 	TaaResolveShaderRD taa_shader;

@@ -68,8 +68,8 @@ layout(push_constant, std430) uniform Params {
 	float variance_dynamic;
 	float exposure_scale;
 	uint nearest_motion;
+	float spread_memory;
 	uint pad0;
-	uint pad1;
 }
 params;
 
@@ -110,6 +110,7 @@ vec3 reinhard_inverse(vec3 sdr) {
 }
 
 float picture_exposure = 1.0;
+float spread_out = 0.0;
 
 void load_picture_exposure() {
 	if (params.exposure_scale > 0.0) {
@@ -307,7 +308,7 @@ vec3 clip_aabb(vec3 aabb_min, vec3 aabb_max, vec3 p, vec3 q) {
 }
 
 // Clip history to the neighbourhood of the current sample
-vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest) {
+vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest, float remembered_spread) {
 	// Sample a 3x3 neighbourhood
 	vec3 s1 = load_color(group_pos + kOffsets3x3[0]);
 	vec3 s2 = load_color(group_pos + kOffsets3x3[1]);
@@ -324,7 +325,9 @@ vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest
 	vec3 color_avg2 = ((s1 * s1) + (s2 * s2) + (s3 * s3) + (s4 * s4) + (s5 * s5) + (s6 * s6) + (s7 * s7) + (s8 * s8) + (s9 * s9)) * RPC_9;
 	// Use variance clipping as described in https://developer.download.nvidia.com/gameworks/events/GDC2016/msalvi_temporal_supersampling.pdf
 	float box_size = mix(0.0f, params.variance_dynamic, smoothstep(0.02f, 0.0f, length(velocity_closest)));
-	vec3 dev = sqrt(abs(color_avg2 - (color_avg * color_avg))) * box_size;
+	vec3 spread = sqrt(abs(color_avg2 - (color_avg * color_avg)));
+	spread_out = max(dot(spread, vec3(0.299, 0.587, 0.114)), remembered_spread);
+	vec3 dev = max(spread, vec3(remembered_spread)) * box_size;
 	vec3 color_min = color_avg - dev;
 	vec3 color_max = color_avg + dev;
 
@@ -438,6 +441,18 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	// Get reprojected uv
 	vec2 uv_reprojected = uv + velocity;
 
+	bool in_screen = vel_ok && all(greaterThanEqual(uv_reprojected, vec2(0.0))) && all(lessThanEqual(uv_reprojected, vec2(1.0)));
+#ifdef GARDEN_TAA
+	float factor_disocclusion = get_factor_garden_disocclusion(uv_reprojected, velocity_own, mask, velocity_mask_id.w);
+#else
+	float factor_disocclusion = get_factor_disocclusion(uv_reprojected, velocity_own);
+#endif
+	float remembered_spread = 0.0;
+	if (params.spread_memory > 0.0 && in_screen && factor_disocclusion <= 0.0) {
+		float kept = texelFetch(tex_history, clamp_reprojected_coord(uv_reprojected), 0).a;
+		remembered_spread = (1.0 / clamp(kept, 0.05, 1.0) - 1.0) * params.spread_memory;
+	}
+
 	// Get input color
 	vec3 color_input = load_color(pos_group);
 
@@ -447,7 +462,7 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 #endif
 
 	// Clip history to the neighbourhood of the current sample (fixes a lot of the ghosting).
-	color_history = clip_history_3x3(pos_group, color_history, velocity_closest);
+	color_history = clip_history_3x3(pos_group, color_history, velocity_closest, remembered_spread);
 
 	float reactive_raw = texelFetch(reactive_buffer, ivec2(pos_screen), 0).r;
 	float reactive = (isnan(reactive_raw) || isinf(reactive_raw)) ? 1.0 : clamp(reactive_raw, 0.0, 1.0);
@@ -456,17 +471,9 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	float blend_factor = RPC_16; // We want to be able to accumulate as many jitter samples as we generated, that is, 16.
 	{
 		// If re-projected UV is out of screen, converge to current color immediately.
-		bool in_screen = vel_ok && all(greaterThanEqual(uv_reprojected, vec2(0.0))) && all(lessThanEqual(uv_reprojected, vec2(1.0)));
 		float factor_screen = in_screen ? 0.0 : 1.0;
 
 		// Increase blend factor when there is disocclusion (fixes a lot of the remaining ghosting).
-#ifdef GARDEN_TAA
-		float factor_disocclusion = get_factor_garden_disocclusion(uv_reprojected, velocity_own, mask, velocity_mask_id.w);
-#else
-		float factor_disocclusion = get_factor_disocclusion(uv_reprojected, velocity_own);
-#endif
-
-		// Add to the blend factor
 		blend_factor = clamp(blend_factor + factor_screen + factor_disocclusion, 0.0, 1.0);
 #ifdef MODE_REJECTED_HISTORY
 		store_rejected_history(pos_screen, uv_reprojected, factor_screen, factor_disocclusion, reactive, color_input, history_unclipped, color_history);
@@ -526,5 +533,5 @@ void main() {
 	const vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5f) * inv_res;
 
 	vec3 result = temporal_antialiasing(pos_group_top_left, pos_group, pos_screen, uv, inv_res, history_buffer);
-	imageStore(output_buffer, ivec2(gl_GlobalInvocationID.xy), vec4(result, 1.0));
+	imageStore(output_buffer, ivec2(gl_GlobalInvocationID.xy), vec4(result, params.spread_memory > 0.0 ? 1.0 / (1.0 + spread_out) : 1.0));
 }
