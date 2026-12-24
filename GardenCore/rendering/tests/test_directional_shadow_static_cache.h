@@ -733,7 +733,7 @@ TEST_CASE("[ShadowCache] A change redraws only its own tiles, a new caster is ad
 	CHECK_FALSE(draw_frame(20.0));
 }
 
-TEST_CASE("[ShadowCache] Splits that always have waiting parts take turns, and one that cannot draw holds up nobody") {
+TEST_CASE("[ShadowCache] Splits that always have waiting parts take turns, and one that cannot draw does not stop the others") {
 	struct FakeLight {
 		RID instance;
 		DirectionalCascadeCache cascade_cache[4];

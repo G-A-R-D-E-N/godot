@@ -275,6 +275,8 @@ void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClus
 		reason = "material_" + itos(int64_t(state) - int64_t(Table::STATE_MATERIAL_REFUSED));
 	} else if (!RendererRD::VisbufPass::has_fine_step(nullptr, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, offset, tree_error)) {
 		reason = "step_waiting";
+	} else if (shader->reads_color && multimesh.is_valid() && mesh_storage->multimesh_uses_colors(multimesh)) {
+		reason = "copy_colors";
 	} else if (normal_shader && !_mesh_fits_cluster_draw(shader, mesh_storage->mesh_surface_get_format(p_surf->surface), multimesh)) {
 		reason = "mesh_data";
 	} else if (normal_shader && p_surf->material->cluster_bin == UINT32_MAX) {
