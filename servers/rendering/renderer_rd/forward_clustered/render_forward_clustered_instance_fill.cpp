@@ -59,7 +59,8 @@ void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_r
 		if (fits_instance_buffers()) {
 			DEV_ASSERT(!p_append);
 			const uint32_t places = FittedUmaSizes::round_up(p_req_element_count, INSTANCE_DATA_BUFFER_MIN_SIZE);
-			instance_buffer[p_render_list].prepare_for_map_fitted(places * sizeof(SceneState::InstanceData), MultiUmaBufferType::STORAGE);
+			static const bool one_copy = GLOBAL_GET("rendering/limits/forward_renderer/keep_one_copy_of_instance_buffers");
+			instance_buffer[p_render_list].prepare_for_map_fitted(places * sizeof(SceneState::InstanceData), MultiUmaBufferType::STORAGE, one_copy);
 			curr_gpu_ptr[p_render_list] = nullptr;
 			return;
 		}

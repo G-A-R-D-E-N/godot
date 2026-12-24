@@ -3889,6 +3889,10 @@
 			If [code]true[/code], a worker thread writes the transforms and other values of the drawn objects while the rendering thread carries on. The picture is the same in both cases.
 			[b]Note:[/b] Only used by the Forward+ renderer.
 		</member>
+		<member name="rendering/limits/forward_renderer/keep_one_copy_of_instance_buffers" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and [member rendering/limits/forward_renderer/fit_instance_buffers] is [code]true[/code], a render list keeps one copy in video memory and its buffer is used again once the GPU is done with it. If [code]false[/code], every buffer keeps one copy per frame in flight, also when its list is only drawn once in a while. The picture is the same in both cases.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Forward+ renderer on Vulkan.
+		</member>
 		<member name="rendering/limits/forward_renderer/merge_draws_across_depth" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], opaque instances of the same mesh, material and detail level are drawn together even if they are at different distances from the camera. This lowers the number of draw calls, but instances are only sorted front to back within each such group.
 		</member>
@@ -4430,6 +4434,10 @@
 		</member>
 		<member name="rendering/rendering_device/vulkan/mappable_memory_reserve_mb" type="int" setter="" getter="" default="-1">
 			Amount of host-visible video memory (in MiB) to allocate at startup for buffers that are created outside the rendering thread on devices with Resizable BAR. Allocating new video memory blocks while rendering can stall the GPU for tens of milliseconds on some platforms; reserved blocks are reused instead. [code]-1[/code] reserves one sixteenth of the video memory heap on GPUs with at least 10 GiB of video memory, and nothing on smaller GPUs. [code]0[/code] disables the reserve. The reserve never exceeds half of the heap.
+			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/rendering_device/vulkan/max_descriptors_per_grown_pool" type="int" setter="" getter="" default="0">
+			The largest number of descriptor sets in one pool. The first pools of a kind hold [member rendering/rendering_device/vulkan/max_descriptors_per_pool] sets, later ones a quarter of the sets that already exist, up to this number. The driver takes at least 64 KiB of video memory per pool, so many small pools waste memory in scenes with many materials. If [code]0[/code], pools do not grow. Pools for a single frame never grow.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
 		</member>
 		<member name="rendering/rendering_device/vulkan/max_descriptors_per_pool" type="int" setter="" getter="" default="64">

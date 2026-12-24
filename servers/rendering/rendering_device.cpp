@@ -1917,6 +1917,9 @@ RID RenderingDevice::storage_buffer_create(uint32_t p_size_bytes, Span<uint8_t> 
 	buffer.usage = (RDD::BUFFER_USAGE_TRANSFER_FROM_BIT | RDD::BUFFER_USAGE_TRANSFER_TO_BIT | RDD::BUFFER_USAGE_STORAGE_BIT);
 	if (p_creation_bits.has_flag(BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT)) {
 		buffer.usage.set_flag(RDD::BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT);
+		if (p_creation_bits.has_flag(BUFFER_CREATION_ONE_PERSISTENT_COPY_BIT)) {
+			buffer.usage.set_flag(RDD::BUFFER_USAGE_ONE_PERSISTENT_COPY_BIT);
+		}
 
 		// This is a precaution: Persistent buffers are meant for frequent CPU -> GPU transfers.
 		// Writing to this buffer from GPU might cause sync issues if both CPU & GPU try to write at the
@@ -9265,6 +9268,10 @@ void RenderingDevice::_free_pending_resources(int p_frame) {
 
 uint32_t RenderingDevice::get_frame_delay() const {
 	return frames.size();
+}
+
+bool RenderingDevice::supports_one_persistent_copy() const {
+	return driver->api_trait_get(RDD::API_TRAIT_ONE_PERSISTENT_COPY) != 0;
 }
 
 void RenderingDevice::print_memory_by_kind() {

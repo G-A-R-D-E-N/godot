@@ -936,6 +936,7 @@ public:
 		BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT = (1 << 2),
 		BUFFER_CREATION_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT = (1 << 3),
 		BUFFER_CREATION_MICROMAP_BUILD_INPUT_READ_ONLY_BIT = (1 << 4),
+		BUFFER_CREATION_ONE_PERSISTENT_COPY_BIT = (1 << 5),
 	};
 
 	enum StorageBufferUsage {
@@ -2352,6 +2353,7 @@ public:
 	void swap_buffers(bool p_present);
 
 	uint32_t get_frame_delay() const;
+	bool supports_one_persistent_copy() const;
 
 	void submit();
 	void sync();

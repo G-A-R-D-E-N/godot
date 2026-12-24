@@ -135,4 +135,38 @@ TEST_CASE("[FittedUmaSizes] The list of sizes follows the number of buffers") {
 	CHECK(fitted.find_largest_too_small(4097, 1) == FittedUmaSizes::NONE);
 }
 
+TEST_CASE("[FittedUmaSizes] A buffer with one copy rests until the GPU is done with it") {
+	FittedUmaSizes fitted;
+	fitted.frames_in_use = 3;
+	HashMap<uint32_t, uint64_t> last_used;
+	uint32_t seed = 54321;
+	for (uint64_t frame = 3; frame < 2000; frame++) {
+		seed = seed * 1664525 + 1013904223;
+		const uint32_t lists = 1 + (seed >> 16) % 5;
+		for (uint32_t i = 0; i < lists; i++) {
+			seed = seed * 1664525 + 1013904223;
+			const uint32_t size = FittedUmaSizes::round_up((seed >> 8) % ((seed & 64) ? 160000 : 6000), 4096);
+			const uint32_t slot = take(fitted, size, frame);
+			CHECK(fitted.sizes[slot] >= size);
+			if (last_used.has(slot)) {
+				CHECK(last_used[slot] + 3 <= frame);
+			}
+			last_used[slot] = frame;
+		}
+	}
+}
+
+TEST_CASE("[FittedUmaSizes] A long list that is rarely drawn costs one copy of it") {
+	FittedUmaSizes fitted;
+	fitted.frames_in_use = 3;
+	const uint32_t longest = FittedUmaSizes::round_up(152116, 4096);
+	for (uint64_t frame = 0; frame < 300; frame++) {
+		take(fitted, 4096, frame);
+		if (frame % 50 == 0) {
+			take(fitted, longest, frame);
+		}
+	}
+	CHECK(total(fitted) == longest + 3 * 4096);
+}
+
 } // namespace TestFittedUmaSizes

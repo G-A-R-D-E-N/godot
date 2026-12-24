@@ -2117,6 +2117,7 @@ Error RenderingDeviceDriverVulkan::initialize(uint32_t p_device_index, uint32_t 
 	ERR_FAIL_COND_V_MSG(err != OK, err, "Couldn't initialize Vulkan pipeline cache. This may be caused by an incompatible or outdated graphics driver.");
 
 	max_descriptor_sets_per_pool = GLOBAL_GET("rendering/rendering_device/vulkan/max_descriptors_per_pool");
+	max_descriptor_sets_per_grown_pool = GLOBAL_GET("rendering/rendering_device/vulkan/max_descriptors_per_grown_pool");
 
 #if defined(DEBUG_ENABLED) || defined(DEV_ENABLED)
 	breadcrumb_buffer = buffer_create(2u * sizeof(uint32_t) * BREADCRUMB_BUFFER_ENTRIES, BufferUsageBits::BUFFER_USAGE_TRANSFER_TO_BIT, MemoryAllocationType::MEMORY_ALLOCATION_TYPE_CPU, UINT64_MAX);
@@ -2191,8 +2192,10 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 	p_size = STEPIFY(p_size, alignment);
 
 	const size_t original_size = p_size;
+	const uint32_t persistent_copies = p_usage.has_flag(BUFFER_USAGE_ONE_PERSISTENT_COPY_BIT) ? 1 : frame_count;
+	p_usage.clear_flag(BUFFER_USAGE_ONE_PERSISTENT_COPY_BIT);
 	if (p_usage.has_flag(BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT)) {
-		p_size = p_size * frame_count;
+		p_size = p_size * persistent_copies;
 	}
 	VkBufferCreateInfo create_info = {};
 	create_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
@@ -2300,6 +2303,7 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 #endif
 		dyn_buffer->frame_idx = 0u;
 		dyn_buffer->persistent_ptr = (uint8_t *)persistent_ptr;
+		dyn_buffer->copies = persistent_copies;
 	} else {
 		buf_info = VersatileResource::allocate<BufferInfo>(resources_allocator);
 	}
@@ -2378,7 +2382,7 @@ uint8_t *RenderingDeviceDriverVulkan::buffer_persistent_map_advance(BufferID p_b
 	ERR_FAIL_COND_V_MSG(buf_info->last_frame_mapped == p_frames_drawn, nullptr, "Buffers with BUFFER_USAGE_DYNAMIC_PERSISTENT_BIT must only be mapped once per frame. Otherwise there could be race conditions with the GPU. Amalgamate all data uploading into one map(), use an extra buffer, or remove the bit.");
 	buf_info->last_frame_mapped = p_frames_drawn;
 #endif
-	buf_info->frame_idx = (buf_info->frame_idx + 1u) % frame_count;
+	buf_info->frame_idx = (buf_info->frame_idx + 1u) % buf_info->copies;
 	return buf_info->persistent_ptr + buf_info->frame_idx * buf_info->size;
 }
 
@@ -4991,12 +4995,14 @@ void RenderingDeviceDriverVulkan::shader_destroy_modules(ShaderID p_shader) {
 /*********************/
 /**** UNIFORM SET ****/
 /*********************/
-uint32_t RenderingDeviceDriverVulkan::_descriptor_set_pool_capacity(const DescriptorSetPoolKey &p_key) const {
-	return p_key.uniform_type[UNIFORM_TYPE_TEXTURE] >= LARGE_TEXTURE_ARRAY ? MIN(max_descriptor_sets_per_pool, LARGE_TEXTURE_ARRAY_SETS_PER_POOL) : max_descriptor_sets_per_pool;
+uint32_t RenderingDeviceDriverVulkan::_descriptor_set_pool_capacity(const DescriptorSetPoolKey &p_key, uint32_t p_sets_in_use) const {
+	if (p_key.uniform_type[UNIFORM_TYPE_TEXTURE] >= LARGE_TEXTURE_ARRAY) {
+		return MIN(max_descriptor_sets_per_pool, LARGE_TEXTURE_ARRAY_SETS_PER_POOL);
+	}
+	return CLAMP(p_sets_in_use / 4u, max_descriptor_sets_per_pool, MAX(max_descriptor_sets_per_pool, max_descriptor_sets_per_grown_pool));
 }
 
-VkDescriptorPool RenderingDeviceDriverVulkan::_descriptor_set_pool_create(const DescriptorSetPoolKey &p_key, bool p_linear_pool) {
-	const uint32_t sets_per_pool = _descriptor_set_pool_capacity(p_key);
+VkDescriptorPool RenderingDeviceDriverVulkan::_descriptor_set_pool_create(const DescriptorSetPoolKey &p_key, bool p_linear_pool, uint32_t p_sets_per_pool) {
 	// Here comes more vulkan API strangeness.
 	VkDescriptorPoolSize *vk_sizes = ALLOCA_ARRAY(VkDescriptorPoolSize, UNIFORM_TYPE_MAX);
 	uint32_t vk_sizes_count = 0;
@@ -5005,84 +5011,84 @@ VkDescriptorPool RenderingDeviceDriverVulkan::_descriptor_set_pool_create(const 
 		if (p_key.uniform_type[UNIFORM_TYPE_SAMPLER]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_SAMPLER;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_SAMPLER] * sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_SAMPLER] * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE] * sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE] * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_TEXTURE]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_TEXTURE] * sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_TEXTURE] * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_IMAGE]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_IMAGE] * sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_IMAGE] * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_TEXTURE_BUFFER] || p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE_BUFFER]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER;
-			curr_vk_size->descriptorCount = (p_key.uniform_type[UNIFORM_TYPE_TEXTURE_BUFFER] + p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE_BUFFER]) * sets_per_pool;
+			curr_vk_size->descriptorCount = (p_key.uniform_type[UNIFORM_TYPE_TEXTURE_BUFFER] + p_key.uniform_type[UNIFORM_TYPE_SAMPLER_WITH_TEXTURE_BUFFER]) * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_IMAGE_BUFFER]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_IMAGE_BUFFER] * sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_IMAGE_BUFFER] * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER] * sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER] * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC] * sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_UNIFORM_BUFFER_DYNAMIC] * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER] * sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER] * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC] * sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_STORAGE_BUFFER_DYNAMIC] * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_INPUT_ATTACHMENT]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_INPUT_ATTACHMENT] * sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_INPUT_ATTACHMENT] * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
 		if (p_key.uniform_type[UNIFORM_TYPE_ACCELERATION_STRUCTURE]) {
 			*curr_vk_size = {};
 			curr_vk_size->type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
-			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_ACCELERATION_STRUCTURE] * sets_per_pool;
+			curr_vk_size->descriptorCount = p_key.uniform_type[UNIFORM_TYPE_ACCELERATION_STRUCTURE] * p_sets_per_pool;
 			curr_vk_size++;
 			vk_sizes_count++;
 		}
@@ -5096,7 +5102,7 @@ VkDescriptorPool RenderingDeviceDriverVulkan::_descriptor_set_pool_create(const 
 	} else {
 		descriptor_set_pool_create_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT; // Can't think how somebody may NOT need this flag.
 	}
-	descriptor_set_pool_create_info.maxSets = sets_per_pool;
+	descriptor_set_pool_create_info.maxSets = p_sets_per_pool;
 	descriptor_set_pool_create_info.poolSizeCount = vk_sizes_count;
 	descriptor_set_pool_create_info.pPoolSizes = vk_sizes;
 
@@ -5111,9 +5117,9 @@ VkDescriptorPool RenderingDeviceDriverVulkan::_descriptor_set_pool_create(const 
 }
 
 void RenderingDeviceDriverVulkan::_descriptor_set_pool_unreference(DescriptorSetPools::Iterator p_pool_sets_it, VkDescriptorPool p_vk_descriptor_pool, int p_linear_pool_index) {
-	HashMap<VkDescriptorPool, uint32_t>::Iterator pool_rcs_it = p_pool_sets_it->value.find(p_vk_descriptor_pool);
-	pool_rcs_it->value--;
-	if (pool_rcs_it->value == 0) {
+	HashMap<VkDescriptorPool, DescriptorPoolSets>::Iterator pool_rcs_it = p_pool_sets_it->value.find(p_vk_descriptor_pool);
+	pool_rcs_it->value.used--;
+	if (pool_rcs_it->value.used == 0) {
 		vkDestroyDescriptorPool(vk_device, p_vk_descriptor_pool, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DESCRIPTOR_POOL));
 		p_pool_sets_it->value.erase(p_vk_descriptor_pool);
 		if (p_pool_sets_it->value.is_empty()) {
@@ -5369,9 +5375,9 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 	DescriptorSetPools::Iterator pool_sets_it = linear_pool ? linear_descriptor_set_pools[p_linear_pool_index].find(pool_key) : descriptor_set_pools.find(pool_key);
 	if (!pool_sets_it) {
 		if (linear_pool) {
-			pool_sets_it = linear_descriptor_set_pools[p_linear_pool_index].insert(pool_key, HashMap<VkDescriptorPool, uint32_t>());
+			pool_sets_it = linear_descriptor_set_pools[p_linear_pool_index].insert(pool_key, HashMap<VkDescriptorPool, DescriptorPoolSets>());
 		} else {
-			pool_sets_it = descriptor_set_pools.insert(pool_key, HashMap<VkDescriptorPool, uint32_t>());
+			pool_sets_it = descriptor_set_pools.insert(pool_key, HashMap<VkDescriptorPool, DescriptorPoolSets>());
 		}
 	}
 
@@ -5382,9 +5388,11 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 	descriptor_set_allocate_info.pSetLayouts = &shader_info->vk_descriptor_set_layouts[p_set_index];
 
 	VkDescriptorSet vk_descriptor_set = VK_NULL_HANDLE;
-	const uint32_t pool_capacity = _descriptor_set_pool_capacity(pool_key);
-	for (KeyValue<VkDescriptorPool, uint32_t> &E : pool_sets_it->value) {
-		if (E.value < pool_capacity) {
+	uint32_t sets_in_use = 0;
+	uint32_t created_capacity = 0;
+	for (KeyValue<VkDescriptorPool, DescriptorPoolSets> &E : pool_sets_it->value) {
+		sets_in_use += E.value.used;
+		if (E.value.used < E.value.capacity) {
 			descriptor_set_allocate_info.descriptorPool = E.key;
 			VkResult res = vkAllocateDescriptorSets(vk_device, &descriptor_set_allocate_info, &vk_descriptor_set);
 
@@ -5402,7 +5410,8 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 
 	// Create a new pool when no allocations could be made from the existing pools.
 	if (vk_descriptor_set == VK_NULL_HANDLE) {
-		descriptor_set_allocate_info.descriptorPool = _descriptor_set_pool_create(pool_key, linear_pool);
+		created_capacity = _descriptor_set_pool_capacity(pool_key, linear_pool ? 0 : sets_in_use);
+		descriptor_set_allocate_info.descriptorPool = _descriptor_set_pool_create(pool_key, linear_pool, created_capacity);
 		VkResult res = vkAllocateDescriptorSets(vk_device, &descriptor_set_allocate_info, &vk_descriptor_set);
 
 		// All errors are unexpected at this stage.
@@ -5413,7 +5422,9 @@ RDD::UniformSetID RenderingDeviceDriverVulkan::uniform_set_create(VectorView<Bou
 	}
 
 	DEV_ASSERT(descriptor_set_allocate_info.descriptorPool != VK_NULL_HANDLE && vk_descriptor_set != VK_NULL_HANDLE);
-	pool_sets_it->value[descriptor_set_allocate_info.descriptorPool]++;
+	DescriptorPoolSets &pool_sets = pool_sets_it->value[descriptor_set_allocate_info.descriptorPool];
+	pool_sets.used++;
+	pool_sets.capacity = MAX(pool_sets.capacity, created_capacity);
 
 	for (uint32_t i = 0; i < writes_amount; i++) {
 		vk_writes[i].dstSet = vk_descriptor_set;
@@ -5519,10 +5530,10 @@ void RenderingDeviceDriverVulkan::linear_uniform_set_pools_reset(int p_linear_po
 		DescriptorSetPools::Iterator curr_pool = pools_to_reset.begin();
 
 		while (curr_pool != pools_to_reset.end()) {
-			HashMap<VkDescriptorPool, uint32_t>::Iterator curr_pair = curr_pool->value.begin();
+			HashMap<VkDescriptorPool, DescriptorPoolSets>::Iterator curr_pair = curr_pool->value.begin();
 			while (curr_pair != curr_pool->value.end()) {
 				vkResetDescriptorPool(vk_device, curr_pair->key, 0);
-				curr_pair->value = 0;
+				curr_pair->value.used = 0;
 				++curr_pair;
 			}
 			++curr_pool;
@@ -8080,6 +8091,8 @@ uint64_t RenderingDeviceDriverVulkan::api_trait_get(ApiTrait p_trait) {
 			return raytracing_capabilities.shader_group_handle_alignment;
 		case API_TRAIT_SHADER_GROUP_BASE_ALIGNMENT:
 			return raytracing_capabilities.shader_group_base_alignment;
+		case API_TRAIT_ONE_PERSISTENT_COPY:
+			return 1;
 		default:
 			return RenderingDeviceDriver::api_trait_get(p_trait);
 	}
@@ -8212,6 +8225,7 @@ RenderingDeviceDriverVulkan::RenderingDeviceDriverVulkan(RenderingContextDriverV
 
 	context_driver = p_context_driver;
 	max_descriptor_sets_per_pool = GLOBAL_GET("rendering/rendering_device/vulkan/max_descriptors_per_pool");
+	max_descriptor_sets_per_grown_pool = GLOBAL_GET("rendering/rendering_device/vulkan/max_descriptors_per_grown_pool");
 }
 
 RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
@@ -8231,8 +8245,8 @@ RenderingDeviceDriverVulkan::~RenderingDeviceDriverVulkan() {
 
 	// Destroy linearly allocated descriptor pools.
 	for (KeyValue<int, DescriptorSetPools> &pool_map : linear_descriptor_set_pools) {
-		for (KeyValue<DescriptorSetPoolKey, HashMap<VkDescriptorPool, uint32_t>> pools : pool_map.value) {
-			for (KeyValue<VkDescriptorPool, uint32_t> descriptor_pool : pools.value) {
+		for (KeyValue<DescriptorSetPoolKey, HashMap<VkDescriptorPool, DescriptorPoolSets>> pools : pool_map.value) {
+			for (KeyValue<VkDescriptorPool, DescriptorPoolSets> descriptor_pool : pools.value) {
 				vkDestroyDescriptorPool(vk_device, descriptor_pool.key, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DESCRIPTOR_POOL));
 			}
 		}

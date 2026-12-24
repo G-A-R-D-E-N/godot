@@ -281,6 +281,7 @@ public:
 
 	struct BufferDynamicInfo : BufferInfo {
 		uint8_t *persistent_ptr = nullptr;
+		uint32_t copies = 1;
 #ifdef DEBUG_ENABLED
 		// For tracking that a persistent buffer isn't mapped twice in the same frame.
 		uint64_t last_frame_mapped = 0;
@@ -570,16 +571,22 @@ private:
 		}
 	};
 
-	using DescriptorSetPools = RBMap<DescriptorSetPoolKey, HashMap<VkDescriptorPool, uint32_t>>;
+	struct DescriptorPoolSets {
+		uint32_t used = 0;
+		uint32_t capacity = 0;
+	};
+
+	using DescriptorSetPools = RBMap<DescriptorSetPoolKey, HashMap<VkDescriptorPool, DescriptorPoolSets>>;
 	DescriptorSetPools descriptor_set_pools;
 	uint32_t max_descriptor_sets_per_pool = 0;
+	uint32_t max_descriptor_sets_per_grown_pool = 0;
 
 	HashMap<int, DescriptorSetPools> linear_descriptor_set_pools;
 	bool linear_descriptor_pools_enabled = true;
 	static constexpr uint32_t LARGE_TEXTURE_ARRAY = 1024u;
 	static constexpr uint32_t LARGE_TEXTURE_ARRAY_SETS_PER_POOL = 4u;
-	uint32_t _descriptor_set_pool_capacity(const DescriptorSetPoolKey &p_key) const;
-	VkDescriptorPool _descriptor_set_pool_create(const DescriptorSetPoolKey &p_key, bool p_linear_pool);
+	uint32_t _descriptor_set_pool_capacity(const DescriptorSetPoolKey &p_key, uint32_t p_sets_in_use) const;
+	VkDescriptorPool _descriptor_set_pool_create(const DescriptorSetPoolKey &p_key, bool p_linear_pool, uint32_t p_sets_per_pool);
 	void _descriptor_set_pool_unreference(DescriptorSetPools::Iterator p_pool_sets_it, VkDescriptorPool p_vk_descriptor_pool, int p_linear_pool_index);
 
 	// Global flag to toggle usage of immutable sampler when creating pipeline layouts.

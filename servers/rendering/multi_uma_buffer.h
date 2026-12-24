@@ -119,6 +119,7 @@ struct FittedUmaSizes {
 
 	LocalVector<uint32_t> sizes;
 	LocalVector<uint64_t> used_frames;
+	uint32_t frames_in_use = 1;
 
 	static uint32_t round_up(uint32_t p_elements, uint32_t p_min_elements) {
 		const uint32_t elements = MAX(p_elements, p_min_elements);
@@ -135,10 +136,14 @@ struct FittedUmaSizes {
 		}
 	}
 
+	bool is_free(uint32_t p_slot, uint64_t p_frame) const {
+		return used_frames[p_slot] == UINT64_MAX || used_frames[p_slot] + frames_in_use <= p_frame;
+	}
+
 	uint32_t find_fitting(uint32_t p_size, uint64_t p_frame) const {
 		uint32_t best = NONE;
 		for (uint32_t i = 0; i < sizes.size(); i++) {
-			if (used_frames[i] == p_frame || sizes[i] < p_size || sizes[i] / MAX_TIMES_TOO_LARGE > p_size) {
+			if (!is_free(i, p_frame) || sizes[i] < p_size || sizes[i] / MAX_TIMES_TOO_LARGE > p_size) {
 				continue;
 			}
 			if (best == NONE || sizes[i] < sizes[best]) {
@@ -151,7 +156,7 @@ struct FittedUmaSizes {
 	uint32_t find_largest_too_small(uint32_t p_size, uint64_t p_frame) const {
 		uint32_t best = NONE;
 		for (uint32_t i = 0; i < sizes.size(); i++) {
-			if (used_frames[i] != p_frame && sizes[i] < p_size && (best == NONE || sizes[i] > sizes[best])) {
+			if (is_free(i, p_frame) && sizes[i] < p_size && (best == NONE || sizes[i] > sizes[best])) {
 				best = i;
 			}
 		}
@@ -355,14 +360,14 @@ class MultiUmaBuffer : public MultiUmaBufferBase {
 	bool can_upload[NUM_BUFFERS] = {};
 #endif
 
-	void push() {
+	void push(BitField<RD::BufferCreationBits> p_creation_bits = RD::BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT) {
 		RenderingDevice *rd = RD::RenderingDevice::get_singleton();
 		for (uint32_t i = 0u; i < NUM_BUFFERS; ++i) {
 			const BufferInfo &info = buffer_info[i];
 			RID buffer;
 			switch (info.type) {
 				case MultiUmaBufferType::STORAGE:
-					buffer = rd->storage_buffer_create(info.size_bytes, Vector<uint8_t>(), BitField<RenderingDevice::StorageBufferUsage>(), RD::BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT);
+					buffer = rd->storage_buffer_create(info.size_bytes, Vector<uint8_t>(), BitField<RenderingDevice::StorageBufferUsage>(), p_creation_bits);
 					break;
 				case MultiUmaBufferType::VERTEX:
 					buffer = rd->vertex_buffer_create(info.size_bytes, Vector<uint8_t>(), RD::BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT);
@@ -449,7 +454,7 @@ public:
 		return !p_append;
 	}
 
-	void prepare_for_map_fitted(uint32_t p_size_bytes, MultiUmaBufferType p_type) {
+	void prepare_for_map_fitted(uint32_t p_size_bytes, MultiUmaBufferType p_type, bool p_one_copy = false) {
 		static_assert(NUM_BUFFERS == 1u);
 		RenderingDevice *rd = RD::RenderingDevice::get_singleton();
 		last_frame_mapped = rd->get_frames_drawn();
@@ -457,10 +462,16 @@ public:
 		buffer_info[0].size_bytes = p_size_bytes;
 		buffer_info[0].type = p_type;
 
+		const bool one_copy = p_one_copy && p_type == MultiUmaBufferType::STORAGE && rd->supports_one_persistent_copy();
+		fitted.frames_in_use = one_copy ? rd->get_frame_delay() : 1;
 		bool create = false;
 		curr_idx = fitted.take(p_size_bytes, last_frame_mapped, create);
 		if (create) {
-			push();
+			BitField<RD::BufferCreationBits> creation_bits = RD::BUFFER_CREATION_DYNAMIC_PERSISTENT_BIT;
+			if (one_copy) {
+				creation_bits.set_flag(RD::BUFFER_CREATION_ONE_PERSISTENT_COPY_BIT);
+			}
+			push(creation_bits);
 			if (curr_idx < buffers.size() - 1) {
 				rd->free_rid(buffers[curr_idx]);
 				buffers[curr_idx] = buffers[buffers.size() - 1];

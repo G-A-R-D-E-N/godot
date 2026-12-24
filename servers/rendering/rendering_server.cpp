@@ -4031,6 +4031,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/limits/forward_renderer/instance_data_on_worker", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/fill_lists_on_workers", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/fit_instance_buffers", false);
+	GLOBAL_DEF_RST("rendering/limits/forward_renderer/keep_one_copy_of_instance_buffers", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/sort_from_last_order", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/read_ahead", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/prepare_lists_on_worker", false);
