@@ -1134,6 +1134,36 @@ private:
 
 	RenderList render_list[RENDER_LIST_MAX];
 
+	struct FillPart {
+		enum {
+			USES_LIGHTMAP = 1 << 0,
+			USES_SSS = 1 << 1,
+			USES_SSS_RADIUS = 1 << 2,
+			USES_SCREEN_TEXTURE = 1 << 3,
+			USES_NORMAL_TEXTURE = 1 << 4,
+			USES_DEPTH_TEXTURE = 1 << 5,
+			USES_BACK_DEPTH_TEXTURE = 1 << 6,
+			USES_OPAQUE_STENCIL = 1 << 7,
+		};
+		struct Turn {
+			GeometryInstanceForwardClustered *instance = nullptr;
+			uint32_t surfaces_before[RENDER_LIST_MAX] = {};
+		};
+		LocalVector<GeometryInstanceSurfaceDataCache *> surfaces[RENDER_LIST_MAX];
+		LocalVector<Turn> turns;
+		uint32_t used = 0;
+		uint64_t primitives = 0;
+
+		void clear();
+		void wait_for_turn(GeometryInstanceForwardClustered *p_instance);
+		void move_to(RenderList *p_lists, uint32_t *r_taken, const uint32_t *p_until) const;
+	};
+	static constexpr uint32_t MAX_FILL_PARTS = 16;
+	static constexpr uint32_t MIN_INSTANCES_PER_FILL_PART = 96;
+	FillPart fill_parts[MAX_FILL_PARTS];
+	static uint32_t _get_fill_part_count(uint32_t p_instances);
+	bool _can_try_clusters(const GeometryInstanceSurfaceDataCache *p_surf) const;
+
 	virtual void _update_shader_quality_settings() override;
 
 	/* Effects */

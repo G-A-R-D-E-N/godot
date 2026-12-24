@@ -180,14 +180,18 @@ void RenderForwardClustered::_finalize_unified_hiz(RenderDataRD *p_render_data, 
 	}
 }
 
+bool RenderForwardClustered::_can_try_clusters(const GeometryInstanceSurfaceDataCache *p_surf) const {
+	return p_surf->material != nullptr && p_surf->shader != nullptr && (cluster_draw.mode == CLUSTERS_NORMAL_SHADER ? p_surf->shader->cluster_eligible : p_surf->shader->visbuf_eligible) && !p_surf->drawn_in_passes;
+}
+
 bool RenderForwardClustered::_try_submit_visbuf_surface(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch) {
 	if ((p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) || !p_inst->mesh_instance.is_null() || (p_inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES)) {
 		return false;
 	}
-	const bool normal_shader = cluster_draw.mode == CLUSTERS_NORMAL_SHADER;
-	if (p_surf->material == nullptr || p_surf->shader == nullptr || !(normal_shader ? p_surf->shader->cluster_eligible : p_surf->shader->visbuf_eligible) || p_surf->drawn_in_passes) {
+	if (!_can_try_clusters(p_surf)) {
 		return false;
 	}
+	const bool normal_shader = cluster_draw.mode == CLUSTERS_NORMAL_SHADER;
 	const SceneShaderForwardClustered::ShaderData *sd = p_surf->shader;
 	const bool double_sided = (sd->cull_mode == RSE::CULL_MODE_DISABLED);
 	const bool alpha_clip = sd->uses_alpha_clip || sd->uses_discard;

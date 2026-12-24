@@ -57,6 +57,44 @@ void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_r
 	}
 }
 
+void RenderForwardClustered::FillPart::clear() {
+	for (LocalVector<GeometryInstanceSurfaceDataCache *> &list : surfaces) {
+		list.clear();
+	}
+	turns.clear();
+	used = 0;
+	primitives = 0;
+}
+
+void RenderForwardClustered::FillPart::wait_for_turn(GeometryInstanceForwardClustered *p_instance) {
+	Turn turn;
+	turn.instance = p_instance;
+	for (int i = 0; i < RENDER_LIST_MAX; i++) {
+		turn.surfaces_before[i] = surfaces[i].size();
+	}
+	turns.push_back(turn);
+}
+
+void RenderForwardClustered::FillPart::move_to(RenderList *p_lists, uint32_t *r_taken, const uint32_t *p_until) const {
+	for (int i = 0; i < RENDER_LIST_MAX; i++) {
+		const uint32_t until = p_until ? p_until[i] : surfaces[i].size();
+		if (until > r_taken[i]) {
+			LocalVector<GeometryInstanceSurfaceDataCache *> &elements = p_lists[i].elements;
+			const uint32_t first = elements.size();
+			elements.resize(first + until - r_taken[i]);
+			memcpy(elements.ptr() + first, surfaces[i].ptr() + r_taken[i], sizeof(GeometryInstanceSurfaceDataCache *) * (until - r_taken[i]));
+			r_taken[i] = until;
+		}
+	}
+}
+
+uint32_t RenderForwardClustered::_get_fill_part_count(uint32_t p_instances) {
+	if (!GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/fill_lists_on_workers")) {
+		return 1;
+	}
+	return CLAMP(p_instances / MIN_INSTANCES_PER_FILL_PART, 1u, MAX_FILL_PARTS);
+}
+
 void RenderForwardClustered::RenderList::sort_by_key_from_last_order(bool p_depth_last) {
 	static const bool check = !OS::get_singleton()->get_environment("GARDEN_SORT_CHECK").is_empty();
 	if (unlikely(check)) {

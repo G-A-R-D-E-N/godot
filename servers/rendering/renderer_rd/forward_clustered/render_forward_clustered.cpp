@@ -1138,7 +1138,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		return likely(p_index < culled_count) ? static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[p_index]) : cluster_list.missed_in_cull[p_index - culled_count];
 	};
 	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
-	for (int i = 0; i < instance_count; i++) {
+	const auto read_next = [&](int i) {
 		if (read_ahead) {
 			if (i + 8 < instance_count) {
 				prefetch_read(get_instance(i + 8), offsetof(GeometryInstanceForwardClustered, dirty_list_element));
@@ -1159,8 +1159,14 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				}
 			}
 		}
-		GeometryInstanceForwardClustered *inst = get_instance(i);
-
+	};
+	FillPart whole;
+	const auto add_surface = [&](FillPart *p_part, RenderListType p_list, GeometryInstanceSurfaceDataCache *p_surface) {
+		(p_part ? p_part->surfaces[p_list] : render_list[p_list].elements).push_back(p_surface);
+	};
+	static constexpr uint32_t VB_SKIP = GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA | GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS | GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_BACK_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
+	const auto fill_instance = [&](GeometryInstanceForwardClustered *inst, FillPart *p_part) {
+		FillPart &fill = p_part ? *p_part : whole;
 		Vector3 center = inst->transform.origin;
 		if (cam_orthogonal) {
 			if (inst->use_aabb_center) {
@@ -1189,7 +1195,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 		const uint32_t fade_byte = uint32_t(fade_alpha * 255.0);
 		if (dither_fill && fade_byte == 0) {
-			continue;
+			return;
 		}
 		flags = (flags & ~INSTANCE_DATA_FLAGS_FADE_MASK) | (fade_byte << INSTANCE_DATA_FLAGS_FADE_SHIFT);
 		inst->dithered_fade_cache = dither_fill && fade_byte < 255;
@@ -1293,7 +1299,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			inst->prev_transform = inst->transform;
 			inst->transform_status = GeometryInstanceForwardClustered::TransformStatus::NONE;
 		}
-		static constexpr uint32_t VB_SKIP = GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA | GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS | GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_BACK_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
 		const bool vb_inst_ok = visbuf_live && !debug_overdraw && !uses_lightmap && !(needs_motion && is_dynamic) && (fade_alpha >= FADE_ALPHA_PASS_THRESHOLD || (inst->dithered_fade_cache && !dots_move));
 
 		const uint32_t first_cluster_surface = visbuf_submitted_surfaces.size();
@@ -1316,7 +1321,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					surf->color_pass_inclusion_mask = 0;
 					if (p_render_data->render_info) {
 						const uint32_t primitives = _indices_to_primitives(surf->primitive, mesh_storage->mesh_surface_get_vertices_drawn_count(surf->surface)) * inst->instance_count;
-						p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += primitives;
+						fill.primitives += primitives;
 						cluster_primitives += primitives;
 					}
 					surf = surf->next;
@@ -1342,11 +1347,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				if (p_render_data->render_info) {
 					indices = _indices_to_primitives(surf->primitive, indices);
 					indices *= inst->instance_count;
-					if (p_render_list == RENDER_LIST_OPAQUE) { //opaque
-						p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += indices;
-					} else if (p_render_list == RENDER_LIST_SECONDARY) { //shadow
-						p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += indices;
-					}
+					fill.primitives += indices;
 				}
 			} else {
 				surf->sort.lod_index = 0;
@@ -1355,11 +1356,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					uint32_t to_draw = mesh_storage->mesh_surface_get_vertices_drawn_count(surf->surface);
 					to_draw = _indices_to_primitives(surf->primitive, to_draw);
 					to_draw *= inst->instance_count;
-					if (p_render_list == RENDER_LIST_OPAQUE) { //opaque
-						p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += to_draw;
-					} else if (p_render_list == RENDER_LIST_SECONDARY) { //shadow
-						p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += to_draw;
-					}
+					fill.primitives += to_draw;
 				}
 			}
 
@@ -1372,20 +1369,20 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				}
 
 				if (dithered_surface && blends_fades && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
-					render_list[RENDER_LIST_FADE].add_element(surf);
+					add_surface(p_part, RENDER_LIST_FADE, surf);
 				} else if (!force_alpha && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
-					rl->add_element(surf);
+					add_surface(p_part, p_render_list, surf);
 				}
 
 				if (force_alpha || (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA)) {
 					surf->color_pass_inclusion_mask = COLOR_PASS_FLAG_TRANSPARENT;
-					render_list[RENDER_LIST_ALPHA].add_element(surf);
+					add_surface(p_part, RENDER_LIST_ALPHA, surf);
 					if (uses_gi) {
 						surf->sort.uses_forward_gi = 1;
 					}
 				} else if (p_using_motion_pass && (uses_motion || (surf->flags & own_motion_flags))) {
 					surf->color_pass_inclusion_mask = COLOR_PASS_FLAG_MOTION_VECTORS;
-					render_list[RENDER_LIST_MOTION].add_element(surf);
+					add_surface(p_part, RENDER_LIST_MOTION, surf);
 				} else {
 					surf->color_pass_inclusion_mask = 0;
 				}
@@ -1393,41 +1390,41 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				if (uses_lightmap) {
 					surf->sort.uses_lightmap = 1;
 					surf->uses_lightmap_specular = uses_lightmap_specular;
-					scene_state.used_lightmap = true;
+					fill.used |= FillPart::USES_LIGHTMAP;
 				}
 
 				if ((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING) && !((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS) && _is_sss_below_half_pixel(inst, p_render_data))) {
-					scene_state.used_sss = true;
+					fill.used |= FillPart::USES_SSS;
 				}
 				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS) {
-					scene_state.used_sss_radius = true;
+					fill.used |= FillPart::USES_SSS_RADIUS;
 				}
 				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE) {
-					scene_state.used_screen_texture = true;
+					fill.used |= FillPart::USES_SCREEN_TEXTURE;
 				}
 				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE) {
-					scene_state.used_normal_texture = true;
+					fill.used |= FillPart::USES_NORMAL_TEXTURE;
 				}
 				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE) {
-					scene_state.used_depth_texture = true;
+					fill.used |= FillPart::USES_DEPTH_TEXTURE;
 				}
 				if (surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_BACK_DEPTH_TEXTURE) {
-					scene_state.used_back_depth_texture = true;
+					fill.used |= FillPart::USES_BACK_DEPTH_TEXTURE;
 				}
 				if ((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL) && !force_alpha && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE))) {
-					scene_state.used_opaque_stencil = true;
+					fill.used |= FillPart::USES_OPAQUE_STENCIL;
 				}
 			} else if (p_pass_mode == PASS_MODE_SHADOW || p_pass_mode == PASS_MODE_SHADOW_DP) {
 				if ((surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_SHADOW) && !(visbuf_shadow_open && _try_submit_visbuf_shadow(inst, surf, mesh_storage))) {
-					rl->add_element(surf);
+					add_surface(p_part, p_render_list, surf);
 				}
 			} else if (p_pass_mode == PASS_MODE_DEPTH_MATERIAL) {
 				if (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE | GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA)) {
-					rl->add_element(surf);
+					add_surface(p_part, p_render_list, surf);
 				}
 			} else {
 				if (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) {
-					rl->add_element(surf);
+					add_surface(p_part, p_render_list, surf);
 				}
 			}
 
@@ -1439,7 +1436,71 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		if (keeps_clusters && visbuf_submitted_surfaces.size() > first_cluster_surface && fade_alpha == 1.0f && !is_dynamic && inst->transform_status == GeometryInstanceForwardClustered::TransformStatus::NONE && !inst->voxel_gi_instances[0].is_valid() && inst->lightmap_instance.is_null()) {
 			_keep_in_cluster_list(inst, first_cluster_surface, first_cluster_batch, cluster_primitives);
 		}
+	};
+
+	int filled = 0;
+	const uint32_t part_count = visbuf_shadow_open || notes_normal_draws ? 1u : _get_fill_part_count(culled_count);
+	if (part_count > 1) {
+		const auto waits_for_turn = [&](const GeometryInstanceForwardClustered *p_inst) {
+			if (p_inst->lightmap_sh && p_inst->lightmap_instance.is_null()) {
+				return true;
+			}
+			if (!visbuf_live || !p_inst->mesh_instance.is_null()) {
+				return false;
+			}
+			for (const GeometryInstanceSurfaceDataCache *surf = p_inst->surface_caches; surf; surf = surf->next) {
+				if (!(surf->flags & VB_SKIP) && !(keeps_clusters && surf->in_cluster_list) && _can_try_clusters(surf)) {
+					return true;
+				}
+			}
+			return false;
+		};
+		const auto fill_part = [&](uint32_t p_index) {
+			FillPart &part = fill_parts[p_index];
+			part.clear();
+			const int to = int(uint64_t(culled_count) * (p_index + 1) / part_count);
+			for (int i = int(uint64_t(culled_count) * p_index / part_count); i < to; i++) {
+				read_next(i);
+				GeometryInstanceForwardClustered *inst = get_instance(i);
+				if (waits_for_turn(inst)) {
+					part.wait_for_turn(inst);
+				} else {
+					fill_instance(inst, &part);
+				}
+			}
+		};
+		using FillPartFunction = decltype(fill_part);
+		WorkerThreadPool *pool = WorkerThreadPool::get_singleton();
+		pool->help_and_wait_for_group_task_completion(pool->add_native_group_task([](void *p_function, uint32_t p_index) { (*static_cast<FillPartFunction *>(p_function))(p_index); }, const_cast<void *>(static_cast<const void *>(&fill_part)), part_count, MIN(part_count - 1, 3u), true));
+		for (uint32_t i = 0; i < part_count; i++) {
+			FillPart &part = fill_parts[i];
+			uint32_t taken[RENDER_LIST_MAX] = {};
+			for (const FillPart::Turn &turn : part.turns) {
+				part.move_to(render_list, taken, turn.surfaces_before);
+				fill_instance(turn.instance, nullptr);
+			}
+			part.move_to(render_list, taken, nullptr);
+			whole.used |= part.used;
+			whole.primitives += part.primitives;
+		}
+		filled = culled_count;
 	}
+	for (int i = filled; i < instance_count; i++) {
+		read_next(i);
+		fill_instance(get_instance(i), nullptr);
+	}
+
+	if (p_render_data->render_info && (p_render_list == RENDER_LIST_OPAQUE || p_render_list == RENDER_LIST_SECONDARY)) {
+		p_render_data->render_info->info[p_render_list == RENDER_LIST_OPAQUE ? RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE : RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += whole.primitives;
+	}
+	scene_state.used_lightmap = scene_state.used_lightmap || (whole.used & FillPart::USES_LIGHTMAP);
+	scene_state.used_sss = scene_state.used_sss || (whole.used & FillPart::USES_SSS);
+	scene_state.used_sss_radius = scene_state.used_sss_radius || (whole.used & FillPart::USES_SSS_RADIUS);
+	scene_state.used_screen_texture = scene_state.used_screen_texture || (whole.used & FillPart::USES_SCREEN_TEXTURE);
+	scene_state.used_normal_texture = scene_state.used_normal_texture || (whole.used & FillPart::USES_NORMAL_TEXTURE);
+	scene_state.used_depth_texture = scene_state.used_depth_texture || (whole.used & FillPart::USES_DEPTH_TEXTURE);
+	scene_state.used_back_depth_texture = scene_state.used_back_depth_texture || (whole.used & FillPart::USES_BACK_DEPTH_TEXTURE);
+	scene_state.used_opaque_stencil = scene_state.used_opaque_stencil || (whole.used & FillPart::USES_OPAQUE_STENCIL);
 
 	if (p_render_list == RENDER_LIST_OPAQUE && !p_append) {
 		cluster_list.missed_in_cull.clear();
