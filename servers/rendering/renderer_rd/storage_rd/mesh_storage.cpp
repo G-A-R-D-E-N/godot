@@ -847,7 +847,6 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 	ERR_FAIL_UNSIGNED_INDEX_V((uint32_t)p_surface, mesh->surface_count, RenderingServerTypes::SurfaceData());
 
 	Mesh::Surface &s = *mesh->surfaces[p_surface];
-	_need_surface_buffers(&s);
 
 	RenderingServerTypes::SurfaceData sd;
 	sd.format = s.format;
@@ -860,31 +859,36 @@ RenderingServerTypes::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int 
 	sd.mesh_to_skeleton_xform = s.mesh_to_skeleton_xform;
 	sd.lods.resize(s.lod_count);
 
-	LocalVector<RID> buffers;
-	LocalVector<Vector<uint8_t> *> targets;
-	auto read_buffer = [&](RID p_buffer, Vector<uint8_t> &r_target) {
-		if (p_buffer.is_valid()) {
-			buffers.push_back(p_buffer);
-			targets.push_back(&r_target);
-		}
-	};
-	read_buffer(s.vertex_buffer, sd.vertex_data);
-	read_buffer(s.attribute_buffer, sd.attribute_data);
-	read_buffer(s.skin_buffer, sd.skin_data);
-	if (sd.index_count) {
-		read_buffer(s.index_buffer, sd.index_data);
-	}
 	RenderingServerTypes::SurfaceData::LOD *lods = sd.lods.ptrw();
 	for (uint32_t i = 0; i < s.lod_count; i++) {
 		lods[i].edge_length = s.lods[i].edge_length;
-		read_buffer(s.lods[i].index_buffer, lods[i].index_data);
 	}
-	read_buffer(s.blend_shape_buffer, sd.blend_shape_data);
 
-	LocalVector<Vector<uint8_t>> contents;
-	RD::get_singleton()->buffer_get_data_multiple(buffers, contents);
-	for (uint32_t i = 0; i < contents.size(); i++) {
-		*targets[i] = contents[i];
+	if (!singleton->_get_waiting_buffer_bytes(s, sd)) {
+		LocalVector<RID> buffers;
+		LocalVector<Vector<uint8_t> *> targets;
+		auto read_buffer = [&](RID p_buffer, Vector<uint8_t> &r_target) {
+			if (p_buffer.is_valid()) {
+				buffers.push_back(p_buffer);
+				targets.push_back(&r_target);
+			}
+		};
+		read_buffer(s.vertex_buffer, sd.vertex_data);
+		read_buffer(s.attribute_buffer, sd.attribute_data);
+		read_buffer(s.skin_buffer, sd.skin_data);
+		if (sd.index_count) {
+			read_buffer(s.index_buffer, sd.index_data);
+		}
+		for (uint32_t i = 0; i < s.lod_count; i++) {
+			read_buffer(s.lods[i].index_buffer, lods[i].index_data);
+		}
+		read_buffer(s.blend_shape_buffer, sd.blend_shape_data);
+
+		LocalVector<Vector<uint8_t>> contents;
+		RD::get_singleton()->buffer_get_data_multiple(buffers, contents);
+		for (uint32_t i = 0; i < contents.size(); i++) {
+			*targets[i] = contents[i];
+		}
 	}
 
 	if (!sd.vertex_data.is_empty()) {

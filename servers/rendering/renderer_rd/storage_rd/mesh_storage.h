@@ -279,6 +279,7 @@ private:
 	WaitingBuffer _hold_buffer_bytes(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data);
 	void _drop_waiting_buffers(Mesh::Surface &r_surface);
 	void _make_waiting_buffers(Mesh::Surface &r_surface);
+	bool _get_waiting_buffer_bytes(const Mesh::Surface &p_surface, RenderingServerTypes::SurfaceData &r_data);
 	_FORCE_INLINE_ void _need_surface_buffers(Mesh::Surface *p_surface) const {
 		if (unlikely(p_surface->waits_for_buffers.load(std::memory_order_acquire))) {
 			singleton->_make_waiting_buffers(*p_surface);

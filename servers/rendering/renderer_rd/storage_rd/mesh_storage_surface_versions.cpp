@@ -124,6 +124,23 @@ void MeshStorage::_drop_waiting_buffers(Mesh::Surface &r_surface) {
 	r_surface.waiting = nullptr;
 }
 
+bool MeshStorage::_get_waiting_buffer_bytes(const Mesh::Surface &p_surface, RenderingServerTypes::SurfaceData &r_data) {
+	if (!p_surface.waits_for_buffers.load(std::memory_order_acquire)) {
+		return false;
+	}
+	MutexLock lock(waiting_buffers_mutex);
+	if (!p_surface.waits_for_buffers.load(std::memory_order_relaxed)) {
+		return false;
+	}
+	r_data.vertex_data = p_surface.waiting->vertex.bytes;
+	r_data.attribute_data = p_surface.waiting->attribute.bytes;
+	r_data.index_data = p_surface.waiting->index.bytes;
+	for (uint32_t i = 0; i < p_surface.lod_count; i++) {
+		r_data.lods.write[i].index_data = p_surface.waiting->lods[i].bytes;
+	}
+	return true;
+}
+
 void MeshStorage::_make_waiting_buffers(Mesh::Surface &r_surface) {
 	MutexLock lock(waiting_buffers_mutex);
 	if (!r_surface.waits_for_buffers.load(std::memory_order_relaxed)) {
