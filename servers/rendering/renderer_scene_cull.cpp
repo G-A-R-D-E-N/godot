@@ -1161,6 +1161,7 @@ void RendererSceneCull::instance_set_transform(RID p_instance, const Transform3D
 #endif
 	instance->transform = p_transform;
 	mark_dynamic_shadow_caster_on_transform<Instance, InstanceData>(instance, RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
+	_visit_kept_again(instance);
 	_instance_queue_update(instance, true);
 }
 
@@ -1183,6 +1184,7 @@ void RendererSceneCull::instance_set_blend_shape_weight(RID p_instance, int p_sh
 		RSG::mesh_storage->mesh_instance_set_blend_shape_weight(instance->mesh_instance, p_shape, p_weight);
 	}
 	mark_dynamic_shadow_caster_on_transform<Instance, InstanceData>(instance, RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
+	_visit_kept_again(instance);
 
 	_instance_queue_update(instance, false, false);
 }
@@ -1568,6 +1570,7 @@ void RendererSceneCull::instance_geometry_set_cast_shadows_setting(RID p_instanc
 		} else {
 			idata.flags &= ~InstanceData::FLAG_CAST_SHADOWS_ONLY;
 		}
+		_visit_kept_again(instance);
 
 		bump_static_shadow_on_visibility<Instance, InstanceData>(instance, true);
 	}
@@ -1709,6 +1712,12 @@ void RendererSceneCull::_take_out_of_cluster_list(Instance *p_instance) {
 	}
 }
 
+void RendererSceneCull::_visit_kept_again(const Instance *p_instance) {
+	if (p_instance->scenario && p_instance->array_index >= 0) {
+		p_instance->scenario->kept_cull.forget(p_instance->array_index);
+	}
+}
+
 bool RendererSceneCull::instance_can_stay_in_cluster_list(RID p_instance) const {
 	const Instance *instance = instance_owner.get_or_null(p_instance);
 	if (instance == nullptr || instance->scenario == nullptr || instance->array_index < 0 || instance->visibility_parent) {
@@ -1725,6 +1734,7 @@ void RendererSceneCull::instance_set_in_cluster_list(RID p_instance, bool p_list
 	}
 	uint32_t &flags = instance->scenario->instance_data[instance->array_index].flags;
 	flags = p_listed ? flags | InstanceData::FLAG_IN_CLUSTER_LIST : flags & ~uint32_t(InstanceData::FLAG_IN_CLUSTER_LIST);
+	_visit_kept_again(instance);
 }
 
 void RendererSceneCull::_update_instance_visibility_dependencies(Instance *p_instance) const {
@@ -2212,6 +2222,7 @@ void RendererSceneCull::_update_instance(Instance *p_instance) const {
 
 		p_instance->scenario->instance_data.push_back(idata);
 		p_instance->scenario->instance_aabbs.push_back(InstanceBounds(p_instance->transformed_aabb));
+		p_instance->scenario->kept_cull.make_room(p_instance->scenario->instance_data.size());
 		_update_instance_visibility_dependencies(p_instance);
 	} else {
 		if ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) {
@@ -2321,6 +2332,8 @@ void RendererSceneCull::_unpair_instance(Instance *p_instance) {
 
 	//replace this by last
 	int32_t swap_with_index = p_instance->scenario->instance_data.size() - 1;
+	p_instance->scenario->kept_cull.forget(p_instance->array_index);
+	p_instance->scenario->kept_cull.forget(swap_with_index);
 	if (swap_with_index != p_instance->array_index) {
 		Instance *swapped_instance = p_instance->scenario->instance_data[swap_with_index].instance;
 		swapped_instance->array_index = p_instance->array_index; //swap
@@ -3356,8 +3369,9 @@ void RendererSceneCull::_finish_cull_group(WorkerThreadPool::GroupID p_group) co
 void RendererSceneCull::_scene_cull_threaded(uint32_t p_thread, CullData *cull_data) {
 	uint32_t cull_total = cull_data->scenario->instance_data.size();
 	uint32_t total_threads = cull_data->cull_threads;
-	uint32_t cull_from = p_thread * cull_total / total_threads;
-	uint32_t cull_to = (p_thread + 1 == total_threads) ? cull_total : ((p_thread + 1) * cull_total / total_threads);
+	const uint32_t block_start = ~(KeptCullBlocks::BLOCK_SIZE - 1);
+	uint32_t cull_from = (p_thread * cull_total / total_threads) & block_start;
+	uint32_t cull_to = (p_thread + 1 == total_threads) ? cull_total : (((p_thread + 1) * cull_total / total_threads) & block_start);
 
 	_scene_cull(*cull_data, scene_cull_result_threads[p_thread], cull_from, cull_to);
 }
@@ -3422,7 +3436,13 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 	const uint32_t spread_slice = cull_state->spread.slice;
 	const uint32_t spread_slice_count = MAX(1u, cull_state->spread.slice_count);
 
-	for (uint64_t i = p_from; i < p_to; i++) {
+	KeptCullBlocks &kept_cull = scenario->kept_cull;
+	KeptCullBlocks::Skip kept_skip = KeptCullBlocks::SKIP_NONE;
+	if (cull_data.passes_over_kept && !has_ray_scene && sdfgi_region_count == 0 && spread_adopt_bit == 0) {
+		kept_skip = shadow_count == 0 || (all_dir_cascades_cached && !spread_draw) ? KeptCullBlocks::SKIP_SETTLED : KeptCullBlocks::SKIP_NEVER_CASTS;
+	}
+
+	for (uint64_t i = kept_cull.next_to_visit(p_from, p_to, kept_skip); i < p_to; i = kept_cull.next_to_visit(i + 1, p_to, kept_skip)) {
 		bool mesh_visible = false;
 
 		InstanceData &idata = scenario->instance_data[i];
@@ -3794,7 +3814,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 				if (vis_ok) {
 					const bool skip_static_vis_hit = all_dir_cascades_cached && !popped_in && !promoted_this_frame &&
 							!(idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW)) &&
-							(idata.visibility_index == -1 || !is_range_end_only_visibility(idata.instance));
+							(idata.visibility_index == -1 || !follow_range_ends || !is_range_end_only_visibility(idata.instance));
 					if (!skip_static_vis_hit) {
 					const InstanceBounds &sb = scenario->instance_aabbs[i];
 					const bool range_end_only = (idata.visibility_index != -1) && is_range_end_only_visibility(idata.instance);
@@ -3895,6 +3915,10 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 
 		if (mesh_visible && cull_data.scenario->instance_data[i].flags & InstanceData::FLAG_USES_MESH_INSTANCE) {
 			cull_result.mesh_instances.push_back(cull_data.scenario->instance_data[i].instance->mesh_instance);
+		}
+
+		if (kept_skip != KeptCullBlocks::SKIP_NONE && (idata.flags & InstanceData::FLAG_IN_CLUSTER_LIST)) {
+			kept_cull.learn(i, InstanceData::casts_raster_shadow(idata.flags), idata.flags & (InstanceData::FLAG_DYNAMIC_SHADOW_CASTER | InstanceData::FLAG_ALWAYS_DYNAMIC_SHADOW));
 		}
 	}
 }
@@ -4041,6 +4065,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.cam_transform = p_camera_data->main_transform;
 		cull_data.visible_layers = p_visible_layers;
 		cull_data.skips_cluster_list = scene_render->begin_cluster_list(p_render_buffers, p_scenario, p_visible_layers, p_reflection_probe);
+		cull_data.passes_over_kept = cull_data.skips_cluster_list && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_skip_kept_in_cull");
 		cull_data.render_reflection_probe = render_reflection_probe;
 		cull_data.occlusion_buffer = RendererSceneOcclusionCull::get_singleton()->buffer_get_ptr(p_viewport);
 		cull_data.camera_matrix = &p_camera_data->main_projection;
@@ -5015,6 +5040,7 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 				}
 			}
 			handle_static_shadow_dependency_update<Instance, InstanceData>(p_instance, is_animated, RSG::rasterizer ? RSG::rasterizer->get_frame_number() : 0);
+			_visit_kept_again(p_instance);
 
 			if (p_instance->instance_uniforms.materials_finish(p_instance->self)) {
 				geom->geometry_instance->set_instance_shader_uniforms_offset(p_instance->instance_uniforms.location());

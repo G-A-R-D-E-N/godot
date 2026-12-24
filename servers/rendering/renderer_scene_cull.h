@@ -44,6 +44,7 @@
 #include "core/templates/self_list.h"
 #include "servers/rendering/instance_uniforms.h"
 #include "servers/rendering/renderer_scene_cull_frustum.h"
+#include "servers/rendering/renderer_scene_cull_kept.h"
 #include "servers/rendering/renderer_scene_occlusion_cull.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_method.h"
@@ -403,6 +404,7 @@ public:
 
 		PagedArray<InstanceBounds> instance_aabbs;
 		PagedArray<InstanceData> instance_data;
+		KeptCullBlocks kept_cull;
 		VisibilityArray instance_visibility;
 
 		Scenario() {
@@ -1252,6 +1254,7 @@ public:
 	virtual bool instance_can_stay_in_cluster_list(RID p_instance) const override;
 	virtual void instance_set_in_cluster_list(RID p_instance, bool p_listed) override;
 	static void _take_out_of_cluster_list(Instance *p_instance);
+	static void _visit_kept_again(const Instance *p_instance);
 	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const;
 	virtual void set_new_instances_budget(int p_usec);
 
@@ -1380,6 +1383,7 @@ public:
 		float change_fade_step = 0.0f;
 		uint32_t cull_threads = 1;
 		bool skips_cluster_list = false;
+		bool passes_over_kept = false;
 	};
 
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);
