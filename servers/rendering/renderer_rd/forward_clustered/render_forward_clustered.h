@@ -155,12 +155,14 @@ public:
 
 		RID render_sdfgi_uniform_set;
 
-		struct SSSRadiusWait {
+		struct VariantWait {
 			uint64_t waited_msec = 0;
 			uint64_t last_msec = 0;
 			uint64_t next_check_msec = 0;
 			bool over = false;
-		} sss_radius_wait;
+		};
+		VariantWait sss_radius_wait;
+		VariantWait separate_specular_wait;
 
 		struct ClusterContext {
 			RD::FramebufferFormatID depth_format = RD::INVALID_ID;
@@ -1007,10 +1009,10 @@ private:
 	GlobalPipelineData global_pipeline_data_required = {};
 	GlobalPipelineData global_pipeline_data_remembered = {};
 
-	static constexpr uint64_t SSS_RADIUS_LONGEST_WAIT_MSEC = 30000;
-	static constexpr uint64_t SSS_RADIUS_LONGEST_STEP_MSEC = 1000;
-	static constexpr uint64_t SSS_RADIUS_CHECK_INTERVAL_MSEC = 33;
-	bool _are_sss_radius_pipelines_ready(RenderBufferDataForwardClustered *p_rb_data);
+	static constexpr uint64_t LONGEST_VARIANT_WAIT_MSEC = 30000;
+	static constexpr uint64_t LONGEST_VARIANT_WAIT_STEP_MSEC = 1000;
+	static constexpr uint64_t VARIANT_CHECK_INTERVAL_MSEC = 33;
+	bool _are_opaque_variants_ready(RenderBufferDataForwardClustered::VariantWait &r_wait, bool p_requested, const char *p_name);
 
 	bool remember_pipeline_features = false;
 	String pipeline_features_stored;

@@ -2959,12 +2959,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		WARN_PRINT_ONCE("Sub-surface scattering is not supported in viewports with a transparent background. Disabling SSS in transparent viewport.");
 		using_sss = false;
 	}
+	if (using_sss && !using_separate_specular && !ce_needs_separate_specular) {
+		global_pipeline_data_required.use_separate_specular = true;
+		using_sss = _are_opaque_variants_ready(rb_data->separate_specular_wait, global_pipeline_data_compiled.use_separate_specular, "separate specular");
+	}
 
 	bool sss_radius_ready = false;
 	if (scene_state.used_sss_radius && !using_separate_specular && rb_data.is_valid() && !is_reflection_probe && !p_render_data->transparent_bg && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED) {
 		scene_shader.enable_sss_radius_shader_group(p_render_data->scene_data->view_count > 1);
 		global_pipeline_data_required.use_sss_radius = true;
-		sss_radius_ready = _are_sss_radius_pipelines_ready(rb_data.ptr());
+		sss_radius_ready = _are_opaque_variants_ready(rb_data->sss_radius_wait, global_pipeline_data_compiled.use_sss_radius, "sss radius");
 	}
 
 	if ((using_sss || ce_needs_separate_specular) && !using_separate_specular) {
@@ -5508,19 +5512,18 @@ void RenderForwardClustered::_update_global_pipeline_data_requirements_from_proj
 	global_pipeline_data_required.texture_samples = RenderSceneBuffersRD::msaa_to_samples(RenderSceneBuffersRD::get_nearest_supported_msaa_3d(RSE::ViewportMSAA(msaa_3d_mode), _render_buffers_can_be_storage()));
 }
 
-bool RenderForwardClustered::_are_sss_radius_pipelines_ready(RenderBufferDataForwardClustered *p_rb_data) {
-	RenderBufferDataForwardClustered::SSSRadiusWait &wait = p_rb_data->sss_radius_wait;
-	if (wait.over || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
+bool RenderForwardClustered::_are_opaque_variants_ready(RenderBufferDataForwardClustered::VariantWait &r_wait, bool p_requested, const char *p_name) {
+	if (r_wait.over || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
 		return true;
 	}
 	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
-	wait.waited_msec += MIN(now_msec - wait.last_msec, SSS_RADIUS_LONGEST_STEP_MSEC);
-	wait.last_msec = now_msec;
-	if (wait.waited_msec < SSS_RADIUS_LONGEST_WAIT_MSEC) {
-		if (!global_pipeline_data_compiled.use_sss_radius || now_msec < wait.next_check_msec) {
+	r_wait.waited_msec += MIN(now_msec - r_wait.last_msec, LONGEST_VARIANT_WAIT_STEP_MSEC);
+	r_wait.last_msec = now_msec;
+	if (r_wait.waited_msec < LONGEST_VARIANT_WAIT_MSEC) {
+		if (!p_requested || now_msec < r_wait.next_check_msec) {
 			return false;
 		}
-		wait.next_check_msec = now_msec + SSS_RADIUS_CHECK_INTERVAL_MSEC;
+		r_wait.next_check_msec = now_msec + VARIANT_CHECK_INTERVAL_MSEC;
 		begin_pipelines_ready_checks();
 
 		bool all_ready = true;
@@ -5531,9 +5534,9 @@ bool RenderForwardClustered::_are_sss_radius_pipelines_ready(RenderBufferDataFor
 			return false;
 		}
 	}
-	wait.over = true;
+	r_wait.over = true;
 	if (unlikely(OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0)) {
-		print_line(vformat("[GARDEN_SSS_RADIUS] on after %d ms, %d opaque elements in view", (int64_t)wait.waited_msec, (int64_t)render_list[RENDER_LIST_OPAQUE].elements.size()));
+		print_line(vformat("[GARDEN_VARIANT_WAIT] %s on after %d ms, %d opaque elements in view", p_name, (int64_t)r_wait.waited_msec, (int64_t)render_list[RENDER_LIST_OPAQUE].elements.size()));
 	}
 	return true;
 }
