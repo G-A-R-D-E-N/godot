@@ -4049,7 +4049,7 @@
 			The largest difference, in points of the shadow map, between the drawn level of a cluster and the full detail in directional shadows. [code]0.0[/code] uses the mesh LOD threshold. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
 		</member>
 		<member name="rendering/occlusion/visbuf_shadow_least_objects" type="int" setter="" getter="" default="16">
-			A part of a directional shadow map whose objects fill fewer groups than this value is drawn the normal way, because clusters cost a fixed amount per part. One object, or up to 64 copies of a [MultiMesh], fill one group. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
+			A part of a directional shadow map whose surfaces fill fewer groups than this value is drawn the normal way, because clusters cost a fixed amount per part. One surface of an object, or of up to 64 copies of a [MultiMesh], fills one group. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
 		</member>
 		<member name="rendering/occlusion/visbuf_shadows" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], directional shadows of surfaces in the cluster renderer are also drawn from clusters.
@@ -4294,6 +4294,9 @@
 		<member name="rendering/rendering_device/pipeline_cache/save_while_running" type="bool" setter="" getter="" default="true">
 			If [code]false[/code], the pipeline cache is only saved when the project closes. The size of the cache is then not asked after every new pipeline, and no copy of the whole cache is made while the project runs. With a large cache both can hold up frames.
 			[b]Note:[/b] Changing this property requires a restart to take effect.
+		</member>
+		<member name="rendering/rendering_device/replace_texture_contents" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a texture that texture streaming loads again in another size keeps its identity and only its contents change. The uniform sets that use it do not have to be searched and entered again one by one, which takes most of the time when hundreds of materials share a texture. If [code]false[/code], the new texture replaces the old one in every uniform set.
 		</member>
 		<member name="rendering/rendering_device/staging_buffer/block_size_kb" type="int" setter="" getter="" default="256">
 			The size of a block allocated in the staging buffers. Staging buffers are the intermediate resources the engine uses to upload or download data to the GPU. This setting determines the max amount of data that can be transferred in a copy operation. Increasing this will result in faster data transfers at the cost of extra memory.

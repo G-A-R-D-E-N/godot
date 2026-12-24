@@ -4974,7 +4974,7 @@ void RenderingDevice::uniform_sets_make_recently_bound() {
 	ReplacedTextureLog &log = replaced_texture_log;
 	log.usec += OS::get_singleton()->get_ticks_usec() - begin_usec;
 	if (unlikely(log_replaced) && log.textures > 0 && begin_usec - log.printed_usec >= 1000000u) {
-		print_line(vformat("[GARDEN_TEXTURE_SWAPS] textures=%d sets_waiting=%d sets_made=%d ms=%.2f", log.textures, log.sets_waiting, log.sets_made, double(log.usec) / 1000.0));
+		print_line(vformat("[GARDEN_TEXTURE_SWAPS] textures=%d users=%d sets_waiting=%d sets_made=%d ms=%.2f", log.textures, log.users, log.sets_waiting, log.sets_made, double(log.usec) / 1000.0));
 		log = ReplacedTextureLog();
 		log.printed_usec = begin_usec;
 	}
@@ -8696,6 +8696,7 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 
 	const bool make_at_bind = GLOBAL_GET_CACHED(bool, "rendering/rendering_device/make_replaced_sets_when_bound");
 	const uint64_t begin_usec = OS::get_singleton()->get_ticks_usec();
+	replaced_texture_log.users += dependent_uniform_sets.size();
 	for (const RID &us_rid : dependent_uniform_sets) {
 		UniformSet *us = uniform_set_owner.get_or_null(us_rid);
 		ERR_CONTINUE(!us);
@@ -8745,6 +8746,83 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 	free_rid(p_old_texture);
 
 	frames_pending_resources_for_processing = uint32_t(frames.size());
+}
+
+void RenderingDevice::_texture_renew_users(RID p_texture, RID p_except) {
+	const HashSet<RID> *users = dependency_map.getptr(p_texture);
+	if (users == nullptr) {
+		return;
+	}
+	const bool make_at_bind = GLOBAL_GET_CACHED(bool, "rendering/rendering_device/make_replaced_sets_when_bound");
+	LocalVector<RID> others;
+	for (const RID &user : *users) {
+		UniformSet *us = uniform_set_owner.get_or_null(user);
+		if (us == nullptr || us->keeps_without_textures || us->bound_uniforms.is_empty() || !make_at_bind) {
+			others.push_back(user);
+		} else {
+			_uniform_set_wait_for_bind(user, us);
+		}
+	}
+	replaced_texture_log.users += users->size();
+	for (const RID &user : others) {
+		users = dependency_map.getptr(p_texture);
+		if (user == p_except || users == nullptr || !users->has(user) || _uniform_set_lose_texture(user, p_texture)) {
+			continue;
+		}
+		UniformSet *us = uniform_set_owner.get_or_null(user);
+		if (us != nullptr && !us->bound_uniforms.is_empty()) {
+			_uniform_set_wait_for_bind(user, us);
+			uniform_sets_to_make.push_back(user);
+		} else {
+			free_rid(user);
+		}
+	}
+}
+
+bool RenderingDevice::texture_take_contents(RID p_texture, RID p_view, RID p_from_texture, RID p_from_view) {
+	_THREAD_SAFE_METHOD_
+	ERR_FAIL_COND_V(p_texture == p_from_texture, false);
+
+	const RID to[2] = { p_view, p_texture };
+	const RID from[2] = { p_from_view, p_from_texture };
+	Texture *to_textures[2] = {};
+	Texture *from_textures[2] = {};
+	for (int i = 0; i < 2; i++) {
+		if (i == 0 && to[i].is_null() && from[i].is_null()) {
+			continue;
+		}
+		to_textures[i] = texture_owner.get_or_null(to[i]);
+		from_textures[i] = texture_owner.get_or_null(from[i]);
+		const HashSet<RID> *from_users = dependency_map.getptr(from[i]);
+		const uint32_t expected_users = i == 1 && p_from_view.is_valid() ? 1 : 0;
+		if (to_textures[i] == nullptr || from_textures[i] == nullptr || to_textures[i]->type != from_textures[i]->type || (from_users != nullptr && from_users->size() != expected_users)) {
+			return false;
+		}
+	}
+	if (p_view.is_valid() && (to_textures[0]->owner != p_texture || from_textures[0]->owner != p_from_texture)) {
+		return false;
+	}
+
+	const uint64_t begin_usec = OS::get_singleton()->get_ticks_usec();
+	{
+		DrawResourceChange change(this);
+		for (int i = 0; i < 2; i++) {
+			if (to_textures[i] != nullptr) {
+				_texture_renew_users(to[i], p_view);
+				SWAP(*to_textures[i], *from_textures[i]);
+				SWAP(to_textures[i]->owner, from_textures[i]->owner);
+			}
+		}
+	}
+	replaced_texture_log.textures++;
+	replaced_texture_log.usec += OS::get_singleton()->get_ticks_usec() - begin_usec;
+
+	if (p_from_view.is_valid()) {
+		free_rid(p_from_view);
+	}
+	free_rid(p_from_texture);
+	frames_pending_resources_for_processing = uint32_t(frames.size());
+	return true;
 }
 
 // The full list of resources that can be named is in the VkObjectType enum.

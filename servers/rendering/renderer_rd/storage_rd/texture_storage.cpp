@@ -2196,16 +2196,21 @@ void TextureStorage::texture_replace_compatible(RID p_texture, RID p_by_texture)
 		texture_proxy_update(proxies_to_redirect[i], p_texture);
 	}
 
-	// Replace RD-level textures: patches uniform sets and defers old resources.
-	if (old_rd_texture_srgb.is_valid() && old_rd_texture_srgb != new_rd_texture_srgb) {
-		if (new_rd_texture_srgb.is_valid()) {
-			RD::get_singleton()->texture_replace_rid(old_rd_texture_srgb, new_rd_texture_srgb);
-		} else {
-			RD::get_singleton()->free_rid(old_rd_texture_srgb);
+	if (proxies_to_update.is_empty() && proxies_to_redirect.is_empty() && old_rd_texture != new_rd_texture && GLOBAL_GET_CACHED(bool, "rendering/rendering_device/replace_texture_contents") && RD::get_singleton()->texture_take_contents(old_rd_texture, old_rd_texture_srgb, new_rd_texture, new_rd_texture_srgb)) {
+		tex->rd_texture = old_rd_texture;
+		tex->rd_texture_srgb = old_rd_texture_srgb;
+	} else {
+		// Replace RD-level textures: patches uniform sets and defers old resources.
+		if (old_rd_texture_srgb.is_valid() && old_rd_texture_srgb != new_rd_texture_srgb) {
+			if (new_rd_texture_srgb.is_valid()) {
+				RD::get_singleton()->texture_replace_rid(old_rd_texture_srgb, new_rd_texture_srgb);
+			} else {
+				RD::get_singleton()->free_rid(old_rd_texture_srgb);
+			}
 		}
-	}
-	if (old_rd_texture != new_rd_texture) {
-		RD::get_singleton()->texture_replace_rid(old_rd_texture, new_rd_texture);
+		if (old_rd_texture != new_rd_texture) {
+			RD::get_singleton()->texture_replace_rid(old_rd_texture, new_rd_texture);
+		}
 	}
 
 	//delete last, so proxies can be updated

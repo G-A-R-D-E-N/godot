@@ -1253,6 +1253,7 @@ private:
 	static constexpr uint64_t RECENTLY_BOUND_FRAMES = 8;
 	struct ReplacedTextureLog {
 		uint32_t textures = 0;
+		uint32_t users = 0;
 		uint32_t sets_waiting = 0;
 		uint32_t sets_made = 0;
 		uint64_t usec = 0;
@@ -1272,6 +1273,7 @@ private:
 
 	void _uniform_set_update_shared(UniformSet *p_uniform_set);
 	bool _uniform_set_lose_texture(RID p_uniform_set, RID p_texture);
+	void _texture_renew_users(RID p_texture, RID p_except);
 	void _uniform_set_update_clears(UniformSet *p_uniform_set);
 
 public:
@@ -2298,6 +2300,7 @@ public:
 
 	void free_rid(RID p_rid);
 	void texture_replace_rid(RID p_old_texture, RID p_new_texture);
+	bool texture_take_contents(RID p_texture, RID p_view, RID p_from_texture, RID p_from_view);
 	void uniform_sets_make_recently_bound();
 #ifndef DISABLE_DEPRECATED
 	[[deprecated("Use `free_rid()` instead.")]] void free(RID p_rid) {

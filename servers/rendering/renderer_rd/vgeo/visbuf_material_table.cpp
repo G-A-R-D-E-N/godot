@@ -1046,16 +1046,25 @@ void VisbufMaterialTable::_collect_lost_textures() {
 		dead[p_slot] = true;
 		any_dead = true;
 	};
+	const auto has_new_contents = [&](RID p_texture, uint32_t p_slot) {
+		if (!rd->texture_is_valid(p_texture) || _get_rd_texture(texture_sources[p_slot].texture, texture_sources[p_slot].srgb) != p_texture) {
+			return false;
+		}
+		if (!changed_texture_slots.has(p_slot)) {
+			changed_texture_slots.push_back(p_slot);
+		}
+		return true;
+	};
 	for (const RID &texture : lost) {
 		HashMap<RID, uint32_t>::Iterator E = texture_to_slot.find(texture);
-		if (E) {
+		if (E && !has_new_contents(texture, E->value)) {
 			const uint32_t slot = E->value;
 			texture_to_slot.remove(E);
 			refresh_slot(slot);
 		}
 		for (uint32_t i = 0; i < doubled_texture_slots.size();) {
 			const uint32_t slot = doubled_texture_slots[i];
-			if (texture_rids[slot] != texture) {
+			if (texture_rids[slot] != texture || has_new_contents(texture, slot)) {
 				i++;
 				continue;
 			}
