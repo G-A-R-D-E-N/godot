@@ -4519,6 +4519,9 @@
 		<member name="rendering/textures/portable_compressed/max_size" type="int" setter="" getter="" default="0">
 			The largest width or height in pixels that a VRAM-compressed [PortableCompressedTexture2D] with mipmaps keeps in video memory. Larger mipmap levels are skipped when the texture is loaded. The size reported by the texture does not change. If [code]0[/code], textures are always loaded at full size.
 		</member>
+		<member name="rendering/textures/portable_compressed/pack_raw_data" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a [PortableCompressedTexture2D] that is marked as S3TC but holds uncompressed pixels is compressed while it is loaded. Such files are written by an engine that has no S3TC compressor. This needs a quarter to an eighth of the video memory and some time on the thread that loads the texture.
+		</member>
 		<member name="rendering/textures/streaming/coarsen_unseen_at_once" type="bool" setter="" getter="" default="false">
 			If [code]true[/code] and [member rendering/textures/streaming/memory_budget_mb] is exceeded, textures that are no longer visible are reduced to their lowest allowed resolution in one operation, the ones that have not been visible for the longest time first, before any visible texture is reduced. They get their resolution back only once they are visible again, as with [member rendering/textures/streaming/sharpen_only_in_view]. If [code]false[/code], textures are reduced by one mipmap level at a time, which can take several operations for the same texture.
 			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].

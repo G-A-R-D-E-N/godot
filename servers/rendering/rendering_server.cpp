@@ -4036,6 +4036,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/limits/forward_renderer/encode_draws_without_materials", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/limits/forward_renderer/prepare_lists_tasks", PROPERTY_HINT_RANGE, "1,4,1"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/portable_compressed/max_size", PROPERTY_HINT_RANGE, "0,16384,1,suffix:px"), 0);
+	GLOBAL_DEF("rendering/textures/portable_compressed/pack_raw_data", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/needed_pipelines_first", false);
 	GLOBAL_DEF_RST("rendering/limits/meshes/share_equal_buffers", true);

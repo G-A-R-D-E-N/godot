@@ -63,6 +63,21 @@ static PortableCompressedTexture2D::CompressionMode get_expected_compression_mod
 	ERR_FAIL_V(PortableCompressedTexture2D::COMPRESSION_MODE_LOSSLESS);
 }
 
+static bool pack_raw_image(const Ref<Image> &p_image) {
+	const int64_t size = p_image->get_data_size();
+	const uint8_t *data = p_image->ptr();
+	Image::UsedChannels channels = Image::USED_CHANNELS_RGB;
+	if (p_image->get_format() == Image::FORMAT_RGBA8) {
+		uint8_t alpha = 255;
+		for (int64_t i = 3; i < size; i += 4) {
+			alpha &= data[i];
+		}
+		channels = alpha == 255 ? Image::USED_CHANNELS_RGB : Image::USED_CHANNELS_RGBA;
+	}
+	Image::_image_compress_bc_func(p_image.ptr(), channels);
+	return p_image->is_compressed();
+}
+
 void PortableCompressedTexture2D::_set_data(const Vector<uint8_t> &p_data) {
 	_apply_data(p_data, texture.is_null());
 }
@@ -150,8 +165,9 @@ void PortableCompressedTexture2D::_apply_data(const Vector<uint8_t> &p_data, boo
 				}
 			}
 			uint32_t skipped_mipmaps = first_mip;
+			const bool packs_raw = compression_mode == COMPRESSION_MODE_S3TC && (format == Image::FORMAT_RGB8 || format == Image::FORMAT_RGBA8) && (width & 3) == 0 && (height & 3) == 0 && Image::_image_compress_bc_func != nullptr && GLOBAL_GET_CACHED(bool, "rendering/textures/portable_compressed/pack_raw_data");
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
-			if (p_can_stream && first_mip < last_mip && _find_in_file(p_data)) {
+			if (!packs_raw && p_can_stream && first_mip < last_mip && _find_in_file(p_data)) {
 				streams = true;
 				skipped_mipmaps = CLAMP(TextureStreaming::get_singleton()->get_initial_mip(), first_mip, last_mip);
 				streamed_file.mip = skipped_mipmaps;
@@ -160,6 +176,9 @@ void PortableCompressedTexture2D::_apply_data(const Vector<uint8_t> &p_data, boo
 #endif
 			const int64_t skipped_bytes = skipped_mipmaps > 0 ? Image::get_image_mipmap_offset(size.width, size.height, format, skipped_mipmaps) : 0;
 			image.instantiate(int(size.width) >> skipped_mipmaps, int(size.height) >> skipped_mipmaps, mipmaps, format, p_data.slice(HEADER_SIZE + skipped_bytes));
+			if (packs_raw && image->get_format() == format && pack_raw_image(image)) {
+				format = image->get_format();
+			}
 		} break;
 	}
 	ERR_FAIL_COND(image.is_null());
