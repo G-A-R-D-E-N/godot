@@ -865,10 +865,13 @@ TEST_CASE("[ShadowCache] The largest view of one world gets the kept shadow, who
 	const RSE::LightDirectionalShadowMode splits = RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS;
 	DirectionalShadowStaticAtlas atlas;
 
-	CHECK(atlas.claim(sun, small_view, splits, 1, 80000, 260000, 1));
-	CHECK(atlas.claim(sun, large_view, splits, 1, 80000, 2000000, 1));
+	const uint64_t taken_at = DirectionalShadowStaticAtlas::STEADY_FRAMES;
+	for (uint64_t frame = 1; frame <= taken_at; frame++) {
+		CHECK(atlas.claim(sun, small_view, splits, 1, 80000, 260000, frame));
+		CHECK(atlas.claim(sun, large_view, splits, 1, 80000, 2000000, frame) == (frame == taken_at));
+	}
 	const uint64_t kept = atlas.generation;
-	for (uint64_t frame = 2; frame < 100; frame++) {
+	for (uint64_t frame = taken_at + 1; frame < 100; frame++) {
 		CHECK_FALSE(atlas.claim(sun, small_view, splits, 1, 80000, 260000, frame));
 		CHECK(atlas.claim(sun, large_view, splits, 1, 80000, 2000000, frame));
 	}
@@ -876,6 +879,40 @@ TEST_CASE("[ShadowCache] The largest view of one world gets the kept shadow, who
 
 	CHECK(atlas.claim(sun, large_view, RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS, 1, 80000, 2000000, 100));
 	CHECK(atlas.generation == kept + 1);
+}
+
+TEST_CASE("[ShadowCache] A large view that draws only now and then leaves the kept shadow where it is") {
+	const RID sun = RID::from_uint64(1);
+	const RID main_view = RID::from_uint64(2);
+	const RID photo = RID::from_uint64(3);
+	const RSE::LightDirectionalShadowMode splits = RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS;
+	DirectionalShadowStaticAtlas atlas;
+
+	CHECK(atlas.claim(sun, main_view, splits, 1, 80000, 900000, 1));
+	const uint64_t kept = atlas.generation;
+	for (uint64_t frame = 2; frame < 200; frame++) {
+		if (frame % 10 < 2) {
+			CHECK_FALSE(atlas.claim(sun, photo, splits, 1, 80000, 4000000, frame));
+		}
+		CHECK(atlas.claim(sun, main_view, splits, 1, 80000, 900000, frame));
+	}
+	CHECK(atlas.generation == kept);
+}
+
+TEST_CASE("[ShadowCache] Stopping the spread redraw of one sun leaves that of another sun alone") {
+	StaticShadowInvalidationLog log;
+	DirectionalShadowSpreadRedraw first;
+	first.id = 1;
+	first.cascade = 0;
+	DirectionalShadowSpreadRedraw second;
+	second.id = 2;
+	second.cascade = 0;
+	log.active_spread_id = second.id;
+	first.cancel(&log);
+	CHECK(first.cascade == -1);
+	CHECK(log.active_spread_id == second.id);
+	second.cancel(&log);
+	CHECK(log.active_spread_id == 0);
 }
 
 } // namespace TestDirectionalShadowStaticCache

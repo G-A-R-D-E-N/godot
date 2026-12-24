@@ -627,7 +627,9 @@ struct DirectionalShadowSpreadRedraw {
 
 	void cancel(const StaticShadowInvalidationLog *p_log) {
 		cascade = -1;
-		p_log->active_spread_id = 0;
+		if (p_log->active_spread_id == id) {
+			p_log->active_spread_id = 0;
+		}
 	}
 };
 
@@ -909,6 +911,7 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 
 struct DirectionalShadowStaticAtlas {
 	static constexpr uint64_t OWNER_KEEPS_FRAMES = 30;
+	static constexpr int STEADY_FRAMES = 3;
 
 	RID depth;
 	RID fb;
@@ -920,6 +923,20 @@ struct DirectionalShadowStaticAtlas {
 	uint32_t owner_objects = 0;
 	uint32_t owner_pixels = 0;
 	uint64_t owner_frame = 0;
+	RID larger_viewport;
+	uint64_t larger_frame = 0;
+	int larger_frames = 0;
+
+	bool is_drawn_steadily(RID p_viewport, uint64_t p_frame) {
+		if (larger_viewport != p_viewport || p_frame - larger_frame > 1) {
+			larger_viewport = p_viewport;
+			larger_frames = 1;
+		} else if (p_frame != larger_frame) {
+			larger_frames++;
+		}
+		larger_frame = p_frame;
+		return larger_frames >= STEADY_FRAMES;
+	}
 
 	void invalidate() {
 		generation++;
@@ -927,9 +944,11 @@ struct DirectionalShadowStaticAtlas {
 	}
 
 	bool claim(RID p_light_instance, RID p_viewport, RSE::LightDirectionalShadowMode p_shadow_mode, int p_light_count, uint32_t p_objects, uint32_t p_pixels, uint64_t p_frame) {
-		const bool is_larger = p_objects / 2 > owner_objects || (p_objects >= owner_objects && p_pixels / 2 > owner_pixels);
-		if (owner.is_valid() && owner_viewport != p_viewport && p_frame - owner_frame <= OWNER_KEEPS_FRAMES && !is_larger) {
-			return false;
+		if (owner.is_valid() && owner_viewport != p_viewport && p_frame - owner_frame <= OWNER_KEEPS_FRAMES && p_objects / 2 <= owner_objects) {
+			const bool has_more_pixels = p_objects >= owner_objects && p_pixels / 2 > owner_pixels;
+			if (!has_more_pixels || !is_drawn_steadily(p_viewport, p_frame)) {
+				return false;
+			}
 		}
 		if (owner != p_light_instance || owner_viewport != p_viewport || owner_shadow_mode != p_shadow_mode || owner_light_count != p_light_count) {
 			invalidate();
