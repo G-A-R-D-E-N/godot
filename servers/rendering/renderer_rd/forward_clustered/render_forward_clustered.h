@@ -46,6 +46,7 @@
 #include "servers/rendering/renderer_rd/renderer_scene_render_rd.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/best_fit_normal.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/forward_clustered/integrate_dfg.glsl.gen.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_bin_order.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_pass.h"
 
 #include "modules/modules_enabled.gen.h"
@@ -1243,11 +1244,6 @@ protected:
 	};
 
 	struct ClusterDraw {
-		static constexpr uint32_t MAX_WATCHED = 16u;
-		struct Watched {
-			const GeometryInstanceForwardClustered *instance;
-			AABB box;
-		};
 		struct Bin {
 			SceneShaderForwardClustered::ShaderData *shader = nullptr;
 			RID uniform_set;
@@ -1255,8 +1251,7 @@ protected:
 			bool has_feedback = false;
 			SceneShaderForwardClustered::MaterialData *material = nullptr;
 			uint32_t kept_surfaces = 0;
-			LocalVector<Watched> watched;
-			bool has_too_many = false;
+			RendererRD::VisbufBinBoxes kept_boxes;
 			bool is_submitted = false;
 		};
 		struct Upload {
@@ -1271,7 +1266,9 @@ protected:
 		SceneShaderForwardClustered::ShaderSpecialization next_specialization = {};
 		LocalVector<Bin> bins;
 		LocalVector<uint32_t> free_bins;
-		LocalVector<uint64_t> order;
+		RendererRD::VisbufBinOrder order;
+		LocalVector<uint64_t> drawn;
+		uint64_t ready_context = 0;
 		RendererRD::VisbufRangeList rows;
 		LocalVector<Upload> uploads;
 		LocalVector<SceneState::InstanceData> upload_data;
