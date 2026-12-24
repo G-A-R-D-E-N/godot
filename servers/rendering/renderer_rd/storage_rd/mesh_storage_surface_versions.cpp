@@ -98,76 +98,165 @@ MeshStorage::WaitingBuffer MeshStorage::_hold_buffer_bytes(SurfaceBufferKind p_k
 	return waiting;
 }
 
-void MeshStorage::_drop_waiting_buffers(Mesh::Surface &r_surface) {
+void MeshStorage::_hold_vertex_bytes(Mesh::Surface &r_surface, const Vector<uint8_t> &p_data) {
+	uint32_t position_stride = 0;
+	_mesh_surface_generate_vertex_format(r_surface.format, 0, false, false, false, position_stride);
+	const int64_t position_bytes = int64_t(position_stride) * r_surface.vertex_count;
+	if (!r_surface.waiting->makes_parts || !(r_surface.format & RSE::ARRAY_FORMAT_NORMAL) || position_bytes >= p_data.size()) {
+		r_surface.waiting->vertex = _hold_buffer_bytes(SURFACE_BUFFER_VERTEX, p_data);
+		return;
+	}
+	r_surface.waiting->vertex = _hold_buffer_bytes(SURFACE_BUFFER_VERTEX, p_data.slice(0, position_bytes));
+	r_surface.waiting->normal = _hold_buffer_bytes(SURFACE_BUFFER_VERTEX, p_data.slice(position_bytes));
+}
+
+void MeshStorage::_drop_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_parts) {
 	if (!r_surface.waiting) {
 		return;
 	}
+	WaitingBuffers &waiting = *r_surface.waiting;
 	{
 		MutexLock lock(shared_buffers_mutex);
-		const auto drop = [&](const WaitingBuffer &p_waiting) {
-			if (p_waiting.bytes.is_empty()) {
+		const auto drop = [&](WaitingBuffer &r_waiting) {
+			if (r_waiting.bytes.is_empty()) {
 				return;
 			}
-			HeldBytes *held = held_bytes_by_content.getptr(p_waiting.content);
+			r_waiting.bytes = Vector<uint8_t>();
+			HeldBytes *held = held_bytes_by_content.getptr(r_waiting.content);
 			if (held && --held->users == 0u) {
-				held_bytes_by_content.erase(p_waiting.content);
+				held_bytes_by_content.erase(r_waiting.content);
 			}
 		};
-		drop(r_surface.waiting->vertex);
-		drop(r_surface.waiting->attribute);
-		drop(r_surface.waiting->index);
-		for (const WaitingBuffer &lod : r_surface.waiting->lods) {
-			drop(lod);
+		if (p_parts & SURFACE_PART_SHAPE) {
+			drop(waiting.vertex);
+			drop(waiting.index);
+			for (WaitingBuffer &lod : waiting.lods) {
+				drop(lod);
+			}
+		}
+		if (p_parts & SURFACE_PART_NORMAL) {
+			drop(waiting.normal);
+		}
+		if (p_parts & SURFACE_PART_ATTRIBUTE) {
+			drop(waiting.attribute);
 		}
 	}
-	memdelete(r_surface.waiting);
-	r_surface.waiting = nullptr;
+	if ((r_surface.waiting_parts.load(std::memory_order_relaxed) & ~p_parts) == 0u) {
+		memdelete(r_surface.waiting);
+		r_surface.waiting = nullptr;
+	}
 }
 
-bool MeshStorage::_get_waiting_buffer_bytes(const Mesh::Surface &p_surface, RenderingServerTypes::SurfaceData &r_data) {
-	if (!p_surface.waits_for_buffers.load(std::memory_order_acquire)) {
-		return false;
+uint32_t MeshStorage::_get_waiting_buffer_bytes(const Mesh::Surface &p_surface, RenderingServerTypes::SurfaceData &r_data, Vector<uint8_t> &r_normals) {
+	if (!p_surface.waiting_parts.load(std::memory_order_acquire)) {
+		return 0;
 	}
 	MutexLock lock(waiting_buffers_mutex);
-	if (!p_surface.waits_for_buffers.load(std::memory_order_relaxed)) {
-		return false;
+	const uint32_t parts = p_surface.waiting_parts.load(std::memory_order_relaxed);
+	if (parts & SURFACE_PART_SHAPE) {
+		r_data.vertex_data = p_surface.waiting->vertex.bytes;
+		r_data.index_data = p_surface.waiting->index.bytes;
+		for (uint32_t i = 0; i < p_surface.lod_count; i++) {
+			r_data.lods.write[i].index_data = p_surface.waiting->lods[i].bytes;
+		}
 	}
-	r_data.vertex_data = p_surface.waiting->vertex.bytes;
-	r_data.attribute_data = p_surface.waiting->attribute.bytes;
-	r_data.index_data = p_surface.waiting->index.bytes;
-	for (uint32_t i = 0; i < p_surface.lod_count; i++) {
-		r_data.lods.write[i].index_data = p_surface.waiting->lods[i].bytes;
+	if (parts & SURFACE_PART_NORMAL) {
+		r_normals = p_surface.waiting->normal.bytes;
 	}
-	return true;
+	if (parts & SURFACE_PART_ATTRIBUTE) {
+		r_data.attribute_data = p_surface.waiting->attribute.bytes;
+	}
+	return parts;
 }
 
-void MeshStorage::_make_waiting_buffers(Mesh::Surface &r_surface) {
+uint32_t MeshStorage::_get_parts_of_inputs(uint64_t p_input_mask) {
+	constexpr uint64_t ATTRIBUTES = RSE::ARRAY_FORMAT_COLOR | RSE::ARRAY_FORMAT_TEX_UV | RSE::ARRAY_FORMAT_TEX_UV2 | RSE::ARRAY_FORMAT_CUSTOM0 | RSE::ARRAY_FORMAT_CUSTOM1 | RSE::ARRAY_FORMAT_CUSTOM2 | RSE::ARRAY_FORMAT_CUSTOM3;
+	uint32_t parts = SURFACE_PART_SHAPE;
+	parts |= (p_input_mask & RSE::ARRAY_FORMAT_NORMAL) ? uint32_t(SURFACE_PART_NORMAL) : 0u;
+	parts |= (p_input_mask & ATTRIBUTES) ? uint32_t(SURFACE_PART_ATTRIBUTE) : 0u;
+	return parts;
+}
+
+void MeshStorage::_make_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_parts) {
 	MutexLock lock(waiting_buffers_mutex);
-	if (!r_surface.waits_for_buffers.load(std::memory_order_relaxed)) {
+	const uint32_t waiting_parts = r_surface.waiting_parts.load(std::memory_order_relaxed);
+	if (!(waiting_parts & p_parts)) {
 		return;
 	}
+	const bool makes_parts = r_surface.waiting->makes_parts;
+	const uint32_t parts = makes_parts ? waiting_parts & p_parts : waiting_parts;
+	uint32_t made = parts;
 	const auto make = [&](const WaitingBuffer &p_waiting) {
 		return p_waiting.bytes.is_empty() ? RID() : _create_shared_buffer(p_waiting.content, p_waiting.bytes, 0);
 	};
 	const auto make_array = [](RID p_buffer, uint32_t p_count) {
 		return p_buffer.is_valid() ? RD::get_singleton()->index_array_create(p_buffer, 0, p_count) : RID();
 	};
-	r_surface.vertex_buffer = make(r_surface.waiting->vertex);
-	r_surface.attribute_buffer = make(r_surface.waiting->attribute);
-	r_surface.index_buffer = make(r_surface.waiting->index);
-	r_surface.index_array = make_array(r_surface.index_buffer, r_surface.index_count);
-	for (uint32_t i = 0; i < r_surface.lod_count; i++) {
-		r_surface.lods[i].index_buffer = make(r_surface.waiting->lods[i]);
-		r_surface.lods[i].index_array = make_array(r_surface.lods[i].index_buffer, r_surface.lods[i].index_count);
+	if (parts & SURFACE_PART_SHAPE) {
+		r_surface.vertex_buffer = make(r_surface.waiting->vertex);
+		r_surface.index_buffer = make(r_surface.waiting->index);
+		r_surface.index_array = make_array(r_surface.index_buffer, r_surface.index_count);
+		for (uint32_t i = 0; i < r_surface.lod_count; i++) {
+			r_surface.lods[i].index_buffer = make(r_surface.waiting->lods[i]);
+			r_surface.lods[i].index_array = make_array(r_surface.lods[i].index_buffer, r_surface.lods[i].index_count);
+		}
 	}
-	_drop_waiting_buffers(r_surface);
+	if (parts & SURFACE_PART_NORMAL) {
+		r_surface.normal_buffer = make(r_surface.waiting->normal);
+		made &= r_surface.normal_buffer.is_null() ? ~uint32_t(SURFACE_PART_NORMAL) : UINT32_MAX;
+	}
+	if (parts & SURFACE_PART_ATTRIBUTE) {
+		r_surface.attribute_buffer = make(r_surface.waiting->attribute);
+		made &= makes_parts && r_surface.attribute_buffer.is_null() ? ~uint32_t(SURFACE_PART_ATTRIBUTE) : UINT32_MAX;
+	}
+	const uint32_t left = waiting_parts & ~made;
+	_drop_waiting_buffers(r_surface, made);
 	const MeshSurfaceBufferCheck buffers = mesh_surface_check_buffers(r_surface);
-	if (unlikely(!buffers.complete())) {
+	const uint32_t not_wanted_yet = (left & SURFACE_PART_ATTRIBUTE) ? 1u : 0u;
+	if (unlikely(buffers.made + not_wanted_yet != buffers.wanted)) {
 		_free_surface_arrays(r_surface);
 		r_surface.buffers_failed = true;
 		ERR_PRINT_ONCE(vformat("The %s buffer of a mesh surface could not be created at its first use. The surface will not be drawn.", buffers.first_missing));
+	} else if (unlikely(made != parts)) {
+		ERR_PRINT_ONCE("The normals or the attributes of a mesh surface could not be created at their first use. The surface will not be drawn by shaders that read them.");
 	}
-	r_surface.waits_for_buffers.store(false, std::memory_order_release);
+	r_surface.waiting_parts.store(left, std::memory_order_release);
+}
+
+bool MeshStorage::_join_vertex_buffer(Mesh *p_mesh, Mesh::Surface &r_surface) {
+	_need_surface_buffers(&r_surface, SURFACE_PARTS_ALL);
+	if (r_surface.normal_buffer.is_null()) {
+		return !(r_surface.waiting_parts.load(std::memory_order_relaxed) & SURFACE_PART_NORMAL);
+	}
+	uint32_t position_stride = 0;
+	_mesh_surface_generate_vertex_format(r_surface.format, 0, false, false, false, position_stride);
+	const uint32_t position_bytes = position_stride * r_surface.vertex_count;
+	const RID joined = _create_buffer(SURFACE_BUFFER_VERTEX, Vector<uint8_t>(), r_surface.vertex_buffer_size, 0);
+	ERR_FAIL_COND_V(joined.is_null(), false);
+	if (RD::get_singleton()->buffer_copy(r_surface.vertex_buffer, joined, 0, 0, position_bytes) != OK || RD::get_singleton()->buffer_copy(r_surface.normal_buffer, joined, 0, position_bytes, r_surface.vertex_buffer_size - position_bytes) != OK) {
+		RD::get_singleton()->free_rid(joined);
+		return false;
+	}
+	_free_surface_arrays(r_surface);
+	_free_surface_buffer(r_surface.vertex_buffer);
+	_free_surface_buffer(r_surface.normal_buffer);
+	r_surface.vertex_buffer = joined;
+	r_surface.normal_buffer = RID();
+	_note_surface_arrays_changed(p_mesh, r_surface);
+	return true;
+}
+
+void MeshStorage::_note_surface_arrays_changed(Mesh *p_mesh, Mesh::Surface &r_surface) {
+	if (r_surface.index_buffer.is_valid()) {
+		r_surface.index_array = RD::get_singleton()->index_array_create(r_surface.index_buffer, 0, r_surface.index_count);
+		for (uint32_t i = 0; i < r_surface.lod_count; i++) {
+			r_surface.lods[i].index_array = RD::get_singleton()->index_array_create(r_surface.lods[i].index_buffer, 0, r_surface.lods[i].index_count);
+		}
+	}
+	p_mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
+	for (Mesh *owner : p_mesh->shadow_owners) {
+		owner->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
+	}
 }
 
 void MeshStorage::_free_surface_buffer(RID p_buffer) {
@@ -212,16 +301,7 @@ bool MeshStorage::_own_surface_buffer(Mesh *p_mesh, Mesh::Surface &r_surface, RI
 	const RID before = r_buffer;
 	r_buffer = own;
 	_free_surface_buffer(before);
-	if (r_surface.index_buffer.is_valid()) {
-		r_surface.index_array = RD::get_singleton()->index_array_create(r_surface.index_buffer, 0, r_surface.index_count);
-		for (uint32_t i = 0; i < r_surface.lod_count; i++) {
-			r_surface.lods[i].index_array = RD::get_singleton()->index_array_create(r_surface.lods[i].index_buffer, 0, r_surface.lods[i].index_count);
-		}
-	}
-	p_mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
-	for (Mesh *owner : p_mesh->shadow_owners) {
-		owner->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
-	}
+	_note_surface_arrays_changed(p_mesh, r_surface);
 	return true;
 }
 
@@ -290,6 +370,9 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	if (s.vertex_buffer.is_valid()) {
 		_free_surface_buffer(s.vertex_buffer);
 	}
+	if (s.normal_buffer.is_valid()) {
+		_free_surface_buffer(s.normal_buffer);
+	}
 	if (s.attribute_buffer.is_valid()) {
 		_free_surface_buffer(s.attribute_buffer);
 	}
@@ -322,7 +405,7 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 }
 
 void MeshStorage::_mesh_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
-	_need_surface_buffers(s);
+	_need_surface_buffers(s, _get_parts_of_inputs(p_input_mask));
 	s->version_lock.lock();
 
 	uint32_t inline_count = s->inline_version_count.load(std::memory_order_relaxed);
@@ -364,7 +447,7 @@ void MeshStorage::_mesh_surface_get_vertex_arrays_and_format_slow(Mesh::Surface 
 }
 
 void MeshStorage::_mesh_instance_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, MeshInstance::Surface *mis, const SurfaceVersionKey &p_key, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
-	_need_surface_buffers(s);
+	_need_surface_buffers(s, _get_parts_of_inputs(p_key.input_mask));
 	s->version_lock.lock();
 
 	uint32_t inline_count = mis->inline_version_count.load(std::memory_order_relaxed);

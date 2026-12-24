@@ -3922,6 +3922,10 @@
 		<member name="rendering/limits/mesh/kept_surfaces_budget_mb" type="int" setter="" getter="" default="256">
 			The most system memory that all copies kept by [member rendering/limits/mesh/kept_surface_max_kb] use together.
 		</member>
+		<member name="rendering/limits/meshes/make_buffer_parts_when_used" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], [member rendering/limits/meshes/make_buffers_when_used] works for each part of a mesh surface: its shape (positions and indices), its normals and tangents, and its other vertex attributes. A surface that is drawn as clusters and only needed for a shadow without clusters then only takes video memory for its shape.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/limits/meshes/make_buffers_when_used" type="bool" setter="" getter="" default="false">
 			If [code]true[/code] and clusters are on (see [member rendering/occlusion/visbuf_hybrid]), a mesh surface keeps its vertex, attribute and index data in normal memory until a draw, a shadow or a read needs them on the graphics card. Surfaces that are only drawn as clusters then take no second copy of their data in video memory. The first use of a surface takes slightly longer.
 			[b]Note:[/b] This property is only read when the project starts. It only works with [member rendering/limits/meshes/share_equal_buffers] and the Forward+ renderer. Surfaces with skinning or blend shapes always get their buffers at once.

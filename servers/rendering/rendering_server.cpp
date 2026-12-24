@@ -4041,6 +4041,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/limits/forward_renderer/add_objects_when_pipelines_ready", false);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/needed_pipelines_first", false);
 	GLOBAL_DEF_RST("rendering/limits/meshes/share_equal_buffers", true);
+	GLOBAL_DEF_RST("rendering/limits/meshes/make_buffer_parts_when_used", false);
 	GLOBAL_DEF_RST("rendering/limits/meshes/make_buffers_when_used", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/limits/forward_renderer/add_at_once_above_size", PROPERTY_HINT_RANGE, "0,1000,0.1,or_greater,suffix:m"), 20.0);
 	GLOBAL_DEF_RST("rendering/limits/forward_renderer/remember_pipeline_features", false);

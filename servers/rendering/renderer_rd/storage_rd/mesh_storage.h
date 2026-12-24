@@ -86,6 +86,7 @@ private:
 
 			uint32_t vertex_count = 0;
 			RID vertex_buffer;
+			RID normal_buffer;
 			uint32_t vertex_buffer_size = 0;
 
 			RID attribute_buffer;
@@ -192,7 +193,7 @@ private:
 
 			bool buffers_failed = false;
 			bool shares_buffers = false;
-			std::atomic<bool> waits_for_buffers{ false };
+			std::atomic<uint32_t> waiting_parts{ 0 };
 			WaitingBuffers *waiting = nullptr;
 			static constexpr uint32_t INLINE_VERSION_COUNT = 2;
 			std::atomic<uint32_t> inline_version_count{ 0 };
@@ -254,8 +255,17 @@ private:
 		Vector<uint8_t> bytes;
 	};
 
+	enum SurfacePart : uint32_t {
+		SURFACE_PART_SHAPE = 1,
+		SURFACE_PART_NORMAL = 2,
+		SURFACE_PART_ATTRIBUTE = 4,
+		SURFACE_PARTS_ALL = 7,
+	};
+
 	struct WaitingBuffers {
+		bool makes_parts = false;
 		WaitingBuffer vertex;
+		WaitingBuffer normal;
 		WaitingBuffer attribute;
 		WaitingBuffer index;
 		LocalVector<WaitingBuffer> lods;
@@ -279,17 +289,21 @@ private:
 	RID _create_surface_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, BitField<RD::BufferCreationBits> p_flags, bool p_share);
 	RID _create_shared_buffer(const BufferContent &p_content, const Vector<uint8_t> &p_data, BitField<RD::BufferCreationBits> p_flags);
 	WaitingBuffer _hold_buffer_bytes(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data);
-	void _drop_waiting_buffers(Mesh::Surface &r_surface);
-	void _make_waiting_buffers(Mesh::Surface &r_surface);
-	bool _get_waiting_buffer_bytes(const Mesh::Surface &p_surface, RenderingServerTypes::SurfaceData &r_data);
-	_FORCE_INLINE_ void _need_surface_buffers(Mesh::Surface *p_surface) const {
-		if (unlikely(p_surface->waits_for_buffers.load(std::memory_order_acquire))) {
-			singleton->_make_waiting_buffers(*p_surface);
+	void _hold_vertex_bytes(Mesh::Surface &r_surface, const Vector<uint8_t> &p_data);
+	void _drop_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_parts = SURFACE_PARTS_ALL);
+	void _make_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_parts);
+	uint32_t _get_waiting_buffer_bytes(const Mesh::Surface &p_surface, RenderingServerTypes::SurfaceData &r_data, Vector<uint8_t> &r_normals);
+	bool _join_vertex_buffer(Mesh *p_mesh, Mesh::Surface &r_surface);
+	static uint32_t _get_parts_of_inputs(uint64_t p_input_mask);
+	_FORCE_INLINE_ void _need_surface_buffers(Mesh::Surface *p_surface, uint32_t p_parts) const {
+		if (unlikely(p_surface->waiting_parts.load(std::memory_order_acquire) & p_parts)) {
+			singleton->_make_waiting_buffers(*p_surface, p_parts);
 		}
 	}
 	void _free_surface_buffer(RID p_buffer);
 	bool _own_surface_buffer(Mesh *p_mesh, Mesh::Surface &r_surface, RID &r_buffer, SurfaceBufferKind p_kind);
 	void _free_surface_arrays(Mesh::Surface &r_surface);
+	void _note_surface_arrays_changed(Mesh *p_mesh, Mesh::Surface &r_surface);
 
 	/* Mesh Instance API */
 
@@ -653,8 +667,11 @@ public:
 		return s && !s->buffers_failed;
 	}
 
+	_FORCE_INLINE_ bool mesh_surface_lacks_inputs(const void *p_surface, uint64_t p_input_mask) const {
+		return (reinterpret_cast<const Mesh::Surface *>(p_surface)->waiting_parts.load(std::memory_order_acquire) & _get_parts_of_inputs(p_input_mask)) != 0u;
+	}
 	_FORCE_INLINE_ bool mesh_surface_waits_for_buffers(const void *p_surface) const {
-		return reinterpret_cast<const Mesh::Surface *>(p_surface)->waits_for_buffers.load(std::memory_order_acquire);
+		return reinterpret_cast<const Mesh::Surface *>(p_surface)->waiting_parts.load(std::memory_order_acquire) & SURFACE_PART_SHAPE;
 	}
 
 	_FORCE_INLINE_ bool has_any_multimesh_motion_vectors() const {
@@ -776,7 +793,7 @@ public:
 
 	_FORCE_INLINE_ RID mesh_surface_get_index_array(void *p_surface, uint32_t p_lod) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
-		_need_surface_buffers(s);
+		_need_surface_buffers(s, SURFACE_PART_SHAPE);
 
 		if (p_lod == 0) {
 			return s->index_array;
