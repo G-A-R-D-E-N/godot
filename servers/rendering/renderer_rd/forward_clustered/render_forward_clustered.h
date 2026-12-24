@@ -1316,6 +1316,8 @@ protected:
 			uint32_t kept_surfaces = 0;
 			RendererRD::VisbufBinBoxes kept_boxes;
 			bool is_submitted = false;
+			uint32_t kept_feedback_index = UINT32_MAX;
+			bool is_renumbered = false;
 		};
 		struct Upload {
 			uint32_t from;

@@ -352,12 +352,24 @@ void RenderForwardClustered::_drop_unkept_bins() {
 }
 
 void RenderForwardClustered::_use_kept_bins() {
+	bool any_renumbered = false;
 	for (uint32_t i = 0; i < cluster_draw.bins.size(); i++) {
 		ClusterDraw::Bin &bin = cluster_draw.bins[i];
 		if (bin.kept_surfaces > 0) {
 			bin.is_submitted = false;
 			RendererRD::VisbufPass::set_bin(i);
 			_use_cluster_bin(i);
+			bin.is_renumbered = bin.feedback_index != UINT32_MAX && bin.feedback_index != bin.kept_feedback_index;
+			any_renumbered = any_renumbered || bin.is_renumbered;
+		}
+	}
+	for (uint32_t i = any_renumbered ? cluster_list.instances.size() : 0; i > 0; i--) {
+		GeometryInstanceForwardClustered *inst = cluster_list.instances[i - 1];
+		for (const GeometryInstanceSurfaceDataCache *surf = inst->surface_caches; surf; surf = surf->next) {
+			if (surf->kept_bin != UINT32_MAX && cluster_draw.bins[surf->kept_bin].is_renumbered) {
+				_leave_cluster_list(inst);
+				break;
+			}
 		}
 	}
 }
@@ -652,6 +664,7 @@ void RenderForwardClustered::_keep_in_cluster_list(GeometryInstanceForwardCluste
 			surf->kept_bin = surf->material->cluster_bin;
 			ClusterDraw::Bin &bin = cluster_draw.bins[surf->kept_bin];
 			bin.kept_surfaces++;
+			bin.kept_feedback_index = bin.feedback_index;
 			bin.kept_boxes.add(p_inst->transformed_aabb);
 		}
 	}
