@@ -111,6 +111,44 @@ DirectShadows::DirectShadows() {
 #else
 	defines = "\n#define RAY_SCENE_BLAS_STACK_SIZE 64\n#define RAY_SCENE_TLAS_STACK_SIZE 64\n";
 #endif
+	params_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(Params));
+	counter_buffer = RD::get_singleton()->storage_buffer_create(COUNTER_BYTES);
+	emitter_hit_hist = RD::get_singleton()->storage_buffer_create((EMITTER_HIT_INSTANCES + 1) * 16 * uint32_t(sizeof(uint32_t)));
+	_reset_emitter_hit_hist();
+	RD::TextureFormat format;
+	format.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
+	format.width = 1;
+	format.height = 1;
+	format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT;
+	debug_unused = RD::get_singleton()->texture_create(format, RD::TextureView());
+	RD::get_singleton()->set_resource_name(debug_unused, "Direct Shadows Unused Debug");
+	RD::TextureFormat record_format;
+	record_format.format = RD::DATA_FORMAT_R32G32_UINT;
+	record_format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
+	record_format.width = 1;
+	record_format.height = 1;
+	record_format.array_layers = 1;
+	record_format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
+	Vector<uint8_t> zero;
+	zero.resize_initialized(8);
+	resampled_dummy = RD::get_singleton()->texture_create(record_format, RD::TextureView(), Vector<Vector<uint8_t>>{ zero });
+	RD::get_singleton()->set_resource_name(resampled_dummy, "Direct Resampled Dummy");
+	lamp_buffer_capacity = 4096;
+	lamp_buffer = RD::get_singleton()->storage_buffer_create(lamp_buffer_capacity);
+	RD::get_singleton()->set_resource_name(lamp_buffer, "Direct Shadows Lamps");
+	lamp_dummy = RD::get_singleton()->storage_buffer_create(sizeof(DirectLightTable::GpuSlot));
+	RD::get_singleton()->set_resource_name(lamp_dummy, "Direct Shadows Lamps Dummy");
+	emitter_dummy = RD::get_singleton()->storage_buffer_create(8 * sizeof(float));
+	RD::get_singleton()->set_resource_name(emitter_dummy, "Direct Shadows Emitter Samples Dummy");
+	tier_unused = unused_storage_texture(RD::DATA_FORMAT_R8_UINT, "Direct Shadows Unused Tier");
+	depth_unused = unused_storage_texture(RD::DATA_FORMAT_R32_SFLOAT, "Direct Shadows Unused Depth");
+	normal_unused = unused_storage_texture(RD::DATA_FORMAT_R32_UINT, "Direct Shadows Unused Normal");
+}
+
+void DirectShadows::_ensure_shaders() {
+	if (shader_version.is_valid()) {
+		return;
+	}
 	shader.initialize(_trace_modes(), defines);
 	shader_version = shader.version_create();
 	for (int i = 0; i < TRACE_MAX; i++) {
@@ -157,38 +195,6 @@ DirectShadows::DirectShadows() {
 	if (!quarter_valid) {
 		WARN_PRINT("Direct shadows: the quarter-resolution shaders could not be made, so trace_resolution Quarter and trace_resolution_resampled Half run at Full.");
 	}
-	params_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(Params));
-	counter_buffer = RD::get_singleton()->storage_buffer_create(COUNTER_BYTES);
-	emitter_hit_hist = RD::get_singleton()->storage_buffer_create((EMITTER_HIT_INSTANCES + 1) * 16 * uint32_t(sizeof(uint32_t)));
-	_reset_emitter_hit_hist();
-	RD::TextureFormat format;
-	format.format = RD::DATA_FORMAT_R16G16B16A16_SFLOAT;
-	format.width = 1;
-	format.height = 1;
-	format.usage_bits = RD::TEXTURE_USAGE_STORAGE_BIT;
-	debug_unused = RD::get_singleton()->texture_create(format, RD::TextureView());
-	RD::get_singleton()->set_resource_name(debug_unused, "Direct Shadows Unused Debug");
-	RD::TextureFormat record_format;
-	record_format.format = RD::DATA_FORMAT_R32G32_UINT;
-	record_format.texture_type = RD::TEXTURE_TYPE_2D_ARRAY;
-	record_format.width = 1;
-	record_format.height = 1;
-	record_format.array_layers = 1;
-	record_format.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_UPDATE_BIT;
-	Vector<uint8_t> zero;
-	zero.resize_initialized(8);
-	resampled_dummy = RD::get_singleton()->texture_create(record_format, RD::TextureView(), Vector<Vector<uint8_t>>{ zero });
-	RD::get_singleton()->set_resource_name(resampled_dummy, "Direct Resampled Dummy");
-	lamp_buffer_capacity = 4096;
-	lamp_buffer = RD::get_singleton()->storage_buffer_create(lamp_buffer_capacity);
-	RD::get_singleton()->set_resource_name(lamp_buffer, "Direct Shadows Lamps");
-	lamp_dummy = RD::get_singleton()->storage_buffer_create(sizeof(DirectLightTable::GpuSlot));
-	RD::get_singleton()->set_resource_name(lamp_dummy, "Direct Shadows Lamps Dummy");
-	emitter_dummy = RD::get_singleton()->storage_buffer_create(8 * sizeof(float));
-	RD::get_singleton()->set_resource_name(emitter_dummy, "Direct Shadows Emitter Samples Dummy");
-	tier_unused = unused_storage_texture(RD::DATA_FORMAT_R8_UINT, "Direct Shadows Unused Tier");
-	depth_unused = unused_storage_texture(RD::DATA_FORMAT_R32_SFLOAT, "Direct Shadows Unused Depth");
-	normal_unused = unused_storage_texture(RD::DATA_FORMAT_R32_UINT, "Direct Shadows Unused Normal");
 }
 
 DirectShadows::~DirectShadows() {

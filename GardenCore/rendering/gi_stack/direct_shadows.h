@@ -280,6 +280,7 @@ private:
 	Size2i largest_size_before;
 
 	static Vector<String> _trace_modes();
+	void _ensure_shaders();
 	bool _ensure_hw();
 	bool _ensure_quarter_hw(bool p_external);
 	bool _ensure_half();

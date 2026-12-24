@@ -57,6 +57,7 @@ bool DirectShadows::process(const FrameInput &p_input, DirectLightTable &p_table
 	if (!ray_scene || !ray_scene->is_ready()) {
 		return false;
 	}
+	_ensure_shaders();
 	const bool hardware = ray_scene->uses_hardware();
 	if (hardware && !_ensure_hw()) {
 		ray_scene->refuse_hardware("the direct shadow shader or its pipeline could not be made");
