@@ -889,6 +889,7 @@ void main() {
 				OwnPlace at;
 				at.position = world_pos;
 				at.geo_normal = geo_normal;
+				at.view = view_dir;
 				at.position_dx = (wp1 - wp0) * bc.dbary_dx.y + (wp2 - wp0) * bc.dbary_dx.z;
 				at.position_dy = (wp1 - wp0) * bc.dbary_dy.y + (wp2 - wp0) * bc.dbary_dy.z;
 				float turned_scale = seen_from_behind ? -inv_scale : inv_scale;

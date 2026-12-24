@@ -122,6 +122,19 @@ vec4 own_ice_sample(vec2 p_xz, vec2 p_dx, vec2 p_dy) {
 	return vec4(bend, mix(s0.b, s1.b, w * 0.45), max(s0.a, s1.a * (0.45 + 0.55 * w)));
 }
 
+float own_snow_glitter(vec2 p_xz, vec3 p_view, float p_distance) {
+	float near = 1.0 - smoothstep(4.5, 16.0, p_distance);
+	if (near <= 0.01) {
+		return 0.0;
+	}
+	vec2 cell = floor(p_xz * 26.0);
+	vec2 rnd = own_hash22(cell);
+	float point = 1.0 - smoothstep(0.14, 0.34, length(fract(p_xz * 26.0) - (0.2 + 0.6 * rnd)));
+	vec3 facet = normalize(vec3((rnd.x - 0.5) * 1.35, 0.78, (rnd.y - 0.5) * 1.35));
+	float flash = smoothstep(0.84, 0.98, dot(facet, normalize(p_view + vec3(0.0, 0.45, 0.0))));
+	return near * point * flash * step(0.76, own_hash21(cell + vec2(3.1, 7.7)));
+}
+
 float own_puddle_sample(vec2 p_xz, vec2 p_dx, vec2 p_dy) {
 	mat2 t1 = OWN_TURN_ICE * 0.088;
 	float p0 = textureGrad(sampler2D(puddle_texture, linear_repeat_sampler), p_xz * 0.145, p_dx * 0.145, p_dy * 0.145).r;
@@ -218,6 +231,7 @@ struct OwnSurface {
 struct OwnPlace {
 	vec3 position;
 	vec3 geo_normal;
+	vec3 view;
 	vec3 position_dx;
 	vec3 position_dy;
 	vec3 normal_dx;
@@ -381,12 +395,13 @@ void own_weather(inout OwnSurface s, OwnPlace p_at) {
 				s.normal = normalize(mix(s.normal, normalize(vec3(bend.x, 1.0, bend.y)), snow * 0.82 * drift_fade));
 			}
 			float crest = smoothstep(0.20, 0.80, height);
-			s.albedo = mix(s.albedo, mix(vec3(0.68, 0.77, 0.88), vec3(0.93, 0.96, 0.99), crest), snow);
+			float glitter = own_snow_glitter(xz, p_at.view, p_at.distance);
+			s.albedo = mix(s.albedo, mix(vec3(0.68, 0.77, 0.88), vec3(0.93, 0.96, 0.99), crest) + vec3(0.22, 0.25, 0.30) * (glitter * (0.45 + 0.55 * crest)), snow);
 			s.metallic = mix(s.metallic, 0.0, snow);
-			s.roughness = mix(s.roughness, has_textures ? clamp(snow_look.w, 0.38, 0.92) : mix(0.86, 0.74, crest), snow);
+			s.roughness = mix(s.roughness, mix(has_textures ? clamp(snow_look.w, 0.38, 0.92) : mix(0.86, 0.74, crest), 0.08, glitter), snow);
 			s.specular_ior = mix(s.specular_ior, 1.31, snow);
-			s.specular_weight = mix(s.specular_weight, 0.32, snow);
-			coat_weight = mix(coat_weight, 0.0, snow);
+			s.specular_weight = mix(s.specular_weight, mix(0.32, 1.0, glitter), snow);
+			coat_weight = mix(coat_weight, glitter * 0.85, snow);
 		}
 	}
 
