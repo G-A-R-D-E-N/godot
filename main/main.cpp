@@ -2157,7 +2157,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 			float low_priority_ratio = GLOBAL_GET("threading/worker_pool/low_priority_thread_ratio");
 			WorkerThreadPool::set_waiting_threads_help_groups(GLOBAL_GET("threading/worker_pool/waiting_threads_help_groups"));
 			const int frame_cores = GLOBAL_GET("threading/worker_pool/cores_kept_for_frame");
-			WorkerThreadPool::set_low_priority_off_frame_cores(frame_cores > 0 && OS::get_singleton()->keep_frame_cores_free(frame_cores, GLOBAL_GET("threading/worker_pool/cores_kept_from_all_threads")));
+			WorkerThreadPool::set_low_priority_off_frame_cores(frame_cores != 0 && OS::get_singleton()->keep_frame_cores_free(frame_cores, GLOBAL_GET("threading/worker_pool/cores_kept_from_all_threads")));
 			WorkerThreadPool::get_singleton()->init(worker_threads, low_priority_ratio);
 		}
 #else

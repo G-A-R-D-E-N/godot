@@ -193,6 +193,9 @@ void WorkerThreadPool::_process_task(Task *p_task) {
 void WorkerThreadPool::_thread_function(void *p_user) {
 	ThreadData *thread_data = (ThreadData *)p_user;
 	Thread::set_name(vformat("WorkerThread %d", thread_data->index));
+	if (low_priority_off_frame_cores) {
+		OS::get_singleton()->set_thread_off_frame_cores(false);
+	}
 
 	while (true) {
 		Task *task_to_process = nullptr;
