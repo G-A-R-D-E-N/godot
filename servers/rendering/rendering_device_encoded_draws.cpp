@@ -65,6 +65,7 @@ void RenderingDevice::take_encoding_waits(uint32_t &r_waits, uint32_t &r_longest
 bool RenderingDevice::encode_fast_draws_begin(FastDrawEncoding &r_encoding, bool p_without_material_set) {
 	r_encoding.resource_changes = 0;
 	r_encoding.without_material_set = p_without_material_set;
+	r_encoding.bound_sets.clear();
 	r_encoding.runs.clear();
 	r_encoding.draws.clear();
 	draw_resource_readers.fetch_add(1, std::memory_order_seq_cst);
@@ -89,7 +90,7 @@ bool RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_
 	};
 	struct BoundSet {
 		RID rid;
-		const UniformSet *set = nullptr;
+		UniformSet *set = nullptr;
 		bool bound = false;
 	};
 
@@ -111,7 +112,7 @@ bool RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_
 			for (uint32_t k = 0; k < 2; k++) {
 				sets[k].set = first_sets[k].is_valid() ? uniform_set_owner.get_or_null(first_sets[k]) : nullptr;
 				sets[k].rid = sets[k].set ? first_sets[k] : RID();
-				sets[k].bound = expected_format(pipeline, k) != 0;
+				sets[k].bound = expected_format(pipeline, k) != 0 && !(sets[k].set && sets[k].set->waits_for_bind);
 			}
 			for (uint32_t i = at + 1; i < p_to; i++) {
 				if (unlikely(draw_resource_writers.load(std::memory_order_relaxed) != 0)) {
@@ -200,7 +201,7 @@ bool RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_
 						usable = next.set != nullptr;
 					}
 					if (usable && (dirty & (1u << k)) && expected_format(next_pipeline, k) != 0) {
-						usable = next.set != nullptr && !next.set->has_dynamic_buffers && next.set->shared_textures_to_update.is_empty() && next.set->pending_clear_textures.is_empty();
+						usable = next.set != nullptr && !next.set->waits_for_bind && !next.set->has_dynamic_buffers && next.set->shared_textures_to_update.is_empty() && next.set->pending_clear_textures.is_empty();
 						next.bound = true;
 						bind |= 1u << k;
 					}
@@ -226,7 +227,8 @@ bool RenderingDevice::encode_fast_draws(const FastDrawItem *p_items, uint32_t p_
 				}
 				for (uint32_t k = 0; k < 2; k++) {
 					if (bind & (1u << k)) {
-						const UniformSet *set = next_sets[k].set;
+						UniformSet *set = next_sets[k].set;
+						r_encoding.bound_sets.push_back(set);
 						for (int t = 0; t < set->draw_trackers.size(); t++) {
 							RDG::encode_usage(r_encoding.draws, set->draw_trackers[t], set->draw_trackers_usage[t]);
 						}
@@ -268,6 +270,11 @@ bool RenderingDevice::draw_list_use_encoding(const FastDrawEncoding &p_encoding,
 		return false;
 	}
 	if (!p_check_only) {
+		if (frames_drawn % (RECENTLY_BOUND_FRAMES / 2) == 0) {
+			for (UniformSet *set : p_encoding.bound_sets) {
+				set->last_bound_frame = frames_drawn;
+			}
+		}
 		draw_graph.add_draw_list_encoded_usages(p_encoding.draws);
 	}
 	return true;

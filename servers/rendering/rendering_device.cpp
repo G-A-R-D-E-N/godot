@@ -4872,6 +4872,70 @@ void RenderingDevice::_uniform_set_update_clears(UniformSet *p_uniform_set) {
 }
 
 RID RenderingDevice::uniform_set_create(const VectorView<RD::Uniform> &p_uniforms, RID p_shader, uint32_t p_shader_set, bool p_linear_pool) {
+	return _uniform_set_make(p_uniforms, p_shader, p_shader_set, p_linear_pool, RID());
+}
+
+bool RenderingDevice::_uniform_set_make_again(RID p_uniform_set, const UniformSet *p_set) {
+	_THREAD_SAFE_METHOD_
+
+	const VectorView<Uniform> uniforms(p_set->bound_uniforms.ptr(), p_set->bound_uniforms.size());
+	replaced_texture_log.sets_made++;
+	const bool made = _uniform_set_make(uniforms, p_set->shader_id, p_set->shader_set, p_set->is_linear_pool, p_uniform_set) == p_uniform_set;
+	if (unlikely(!made)) {
+		uniform_sets_to_make.push_back(p_uniform_set);
+	}
+	return made;
+}
+
+void RenderingDevice::_uniform_set_make_again_or_free(RID p_uniform_set, const UniformSet *p_set) {
+	if (!_uniform_set_make_again(p_uniform_set, p_set)) {
+		free_rid(p_uniform_set);
+	}
+}
+
+void RenderingDevice::_uniform_set_wait_for_bind(RID p_uniform_set, UniformSet *p_set) {
+	if (p_set->waits_for_bind) {
+		return;
+	}
+	frames[frame].uniform_sets_to_dispose_of.push_back(p_set->driver_id);
+	p_set->driver_id = RDD::UniformSetID();
+	p_set->attachable_textures.clear();
+	p_set->draw_trackers.clear();
+	p_set->draw_trackers_usage.clear();
+	p_set->untracked_usage.clear();
+	p_set->shared_textures_to_update.clear();
+	p_set->pending_clear_textures.clear();
+	p_set->waits_for_bind = true;
+	replaced_texture_log.sets_waiting++;
+	if (p_set->last_bound_frame + RECENTLY_BOUND_FRAMES >= frames_drawn) {
+		uniform_sets_to_make.push_back(p_uniform_set);
+	}
+}
+
+void RenderingDevice::uniform_sets_make_recently_bound() {
+	_THREAD_SAFE_METHOD_
+
+	const uint64_t begin_usec = OS::get_singleton()->get_ticks_usec();
+	for (uint32_t i = 0, count = uniform_sets_to_make.size(); i < count; i++) {
+		const RID uniform_set = uniform_sets_to_make[i];
+		const UniformSet *us = uniform_set_owner.get_or_null(uniform_set);
+		if (us != nullptr && us->waits_for_bind) {
+			_uniform_set_make_again_or_free(uniform_set, us);
+		}
+	}
+	uniform_sets_to_make.clear();
+
+	static const bool log_replaced = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+	ReplacedTextureLog &log = replaced_texture_log;
+	log.usec += OS::get_singleton()->get_ticks_usec() - begin_usec;
+	if (unlikely(log_replaced) && log.textures > 0 && begin_usec - log.printed_usec >= 1000000u) {
+		print_line(vformat("[GARDEN_TEXTURE_SWAPS] textures=%d sets_waiting=%d sets_made=%d ms=%.2f", log.textures, log.sets_waiting, log.sets_made, double(log.usec) / 1000.0));
+		log = ReplacedTextureLog();
+		log.printed_usec = begin_usec;
+	}
+}
+
+RID RenderingDevice::_uniform_set_make(const VectorView<RD::Uniform> &p_uniforms, RID p_shader, uint32_t p_shader_set, bool p_linear_pool, RID p_made_again) {
 	_THREAD_SAFE_METHOD_
 
 	ERR_FAIL_COND_V(p_uniforms.size() == 0, RID());
@@ -5312,6 +5376,20 @@ RID RenderingDevice::uniform_set_create(const VectorView<RD::Uniform> &p_uniform
 
 	RDD::UniformSetID driver_uniform_set = driver->uniform_set_create(driver_uniforms, shader->driver_id, p_shader_set, p_linear_pool ? frame : -1);
 	ERR_FAIL_COND_V(!driver_uniform_set, RID());
+
+	if (p_made_again.is_valid()) {
+		UniformSet *us = uniform_set_owner.get_or_null(p_made_again);
+		const DrawResourceChange change(this, true);
+		us->driver_id = driver_uniform_set;
+		us->attachable_textures = attachable_textures;
+		us->draw_trackers = draw_trackers;
+		us->draw_trackers_usage = draw_trackers_usage;
+		us->untracked_usage = untracked_usage;
+		us->shared_textures_to_update = shared_textures_to_update;
+		us->pending_clear_textures = pending_clear_textures;
+		us->waits_for_bind = false;
+		return p_made_again;
+	}
 
 	UniformSet uniform_set;
 	uniform_set.driver_id = driver_uniform_set;
@@ -6475,6 +6553,7 @@ void RenderingDevice::draw_list_bind_uniform_set(DrawListID p_list, RID p_unifor
 
 	UniformSet *uniform_set = uniform_set_owner.get_or_null(p_uniform_set);
 	ERR_FAIL_NULL(uniform_set);
+	ERR_FAIL_COND(!_uniform_set_get_ready(p_uniform_set, uniform_set));
 
 	if (p_index > draw_list.state.set_count) {
 		draw_list.state.set_count = p_index;
@@ -7319,6 +7398,7 @@ void RenderingDevice::raytracing_list_bind_uniform_set(RaytracingListID p_list, 
 
 	UniformSet *uniform_set = uniform_set_owner.get_or_null(p_uniform_set);
 	ERR_FAIL_NULL(uniform_set);
+	ERR_FAIL_COND(!_uniform_set_get_ready(p_uniform_set, uniform_set));
 
 #ifdef DEBUG_ENABLED
 	// Validate the acceleration structures.
@@ -7597,6 +7677,7 @@ void RenderingDevice::compute_list_bind_uniform_set(ComputeListID p_list, RID p_
 
 	UniformSet *uniform_set = uniform_set_owner.get_or_null(p_uniform_set);
 	ERR_FAIL_NULL(uniform_set);
+	ERR_FAIL_COND(!_uniform_set_get_ready(p_uniform_set, uniform_set));
 
 	if (p_index > compute_list.state.set_count) {
 		compute_list.state.set_count = p_index;
@@ -8446,7 +8527,9 @@ void RenderingDevice::_free_internal(RID p_id) {
 		storage_buffer_owner.free(p_id);
 	} else if (uniform_set_owner.owns(p_id)) {
 		UniformSet *uniform_set = uniform_set_owner.get_or_null(p_id);
-		frames[frame].uniform_sets_to_dispose_of.push_back(uniform_set->driver_id);
+		if (uniform_set->driver_id) {
+			frames[frame].uniform_sets_to_dispose_of.push_back(uniform_set->driver_id);
+		}
 		_invalidate_cached_uniform_set(p_id);
 		const InvalidationCallback invalidated_callback = uniform_set->invalidated_callback;
 		void *invalidated_callback_userdata = uniform_set->invalidated_callback_userdata;
@@ -8529,8 +8612,8 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 		}
 	}
 
-	// For each dependent uniform set, re-create its driver-level descriptor set
-	// with the new texture, then queue the old descriptor set for deferred deletion.
+	const bool make_at_bind = GLOBAL_GET_CACHED(bool, "rendering/rendering_device/make_replaced_sets_when_bound");
+	const uint64_t begin_usec = OS::get_singleton()->get_ticks_usec();
 	for (const RID &us_rid : dependent_uniform_sets) {
 		UniformSet *us = uniform_set_owner.get_or_null(us_rid);
 		ERR_CONTINUE(!us);
@@ -8539,95 +8622,43 @@ void RenderingDevice::texture_replace_rid(RID p_old_texture, RID p_new_texture) 
 			continue;
 		}
 
-		if (us->bound_uniforms.is_empty()) {
-			// This uniform set wasn't created with stored bindings so it can't be patched.
+		const Shader *shader = shader_owner.get_or_null(us->shader_id);
+		if (us->bound_uniforms.is_empty() || !shader || !shader->driver_id) {
 			free_rid(us_rid);
 			continue;
 		}
 
-		Shader *shader = shader_owner.get_or_null(us->shader_id);
-		if (!shader || !shader->driver_id) {
-			// Shader is gone; the uniform set is orphaned. Free like normal.
-			free_rid(us_rid);
-			continue;
-		}
-
-		// Patch the bound uniforms.
-		bool patched = false;
-		for (uint32_t i = 0; i < us->bound_uniforms.size(); i++) {
-			Uniform &u = us->bound_uniforms[i];
-			uint32_t id_count = u.get_id_count();
-			for (uint32_t j = 0; j < id_count; j++) {
-				if (u.get_id(j) == p_old_texture) {
-					u.set_id(j, p_new_texture);
-					patched = true;
-				}
-			}
-		}
-
-		if (!patched) {
-			// This set didn't actually reference the old texture. Skip.
-			continue;
-		}
-
-		VectorView<Uniform> uniforms_view(us->bound_uniforms.ptr(), us->bound_uniforms.size());
-		RID new_us_rid = uniform_set_create(uniforms_view, us->shader_id, us->shader_set, us->is_linear_pool);
-
-		if (new_us_rid.is_null()) {
-			ERR_PRINT("Failed to re-create uniform set during texture replacement.");
-			continue;
-		}
-
-		UniformSet *new_us = uniform_set_owner.get_or_null(new_us_rid);
-		ERR_CONTINUE(!new_us);
-
-		frames[frame].uniform_sets_to_dispose_of.push_back(us->driver_id);
-
-		// Copy new data in.
 		{
 			DrawResourceChange change(this);
-			us->driver_id = new_us->driver_id;
-			us->format = new_us->format;
-			us->attachable_textures = new_us->attachable_textures;
-			us->draw_trackers = new_us->draw_trackers;
-			us->draw_trackers_usage = new_us->draw_trackers_usage;
-			us->untracked_usage = new_us->untracked_usage;
-			us->shared_textures_to_update = new_us->shared_textures_to_update;
-			us->pending_clear_textures = new_us->pending_clear_textures;
-			us->bound_uniforms = new_us->bound_uniforms;
+			bool patched = false;
+			for (Uniform &u : us->bound_uniforms) {
+				const uint32_t id_count = u.get_id_count();
+				for (uint32_t j = 0; j < id_count; j++) {
+					if (u.get_id(j) == p_old_texture) {
+						u.set_id(j, p_new_texture);
+						patched = true;
+					}
+				}
+			}
+			if (!patched) {
+				continue;
+			}
+			_uniform_set_wait_for_bind(us_rid, us);
 		}
 
-		// Replace old texture dependency with new.
 		_replace_dependency(us_rid, p_old_texture, p_new_texture);
 
-		// Update the UniformSetCacheRD entry if this set was created through the cache.
 		UniformSetCacheRD *const uniform_set_cache = UniformSetCacheRD::get_singleton();
 		if (uniform_set_cache->is_cache_invalidation_callback(us->invalidated_callback)) {
 			uniform_set_cache->texture_replaced_in_uniform_set(us->invalidated_callback_userdata, p_old_texture, p_new_texture);
 		}
 
-		// Since the real driver id is used by the original set, clear the temporary set's driver id.
-		new_us->driver_id = RDD::UniformSetID();
-
-		// Remove its dependency entries and free the temporary RID.
-		HashMap<RID, HashSet<RID>>::Iterator rev_it = reverse_dependency_map.find(new_us_rid);
-		if (rev_it) {
-			for (const RID &dep_on : rev_it->value) {
-				HashSet<RID> *fwd = dependency_map.getptr(dep_on);
-				if (fwd) {
-					fwd->erase(new_us_rid);
-				}
-			}
-			reverse_dependency_map.remove(rev_it);
+		if (!make_at_bind) {
+			_uniform_set_make_again_or_free(us_rid, us);
 		}
-		HashMap<RID, HashSet<RID>>::Iterator fwd_it = dependency_map.find(new_us_rid);
-		if (fwd_it) {
-			dependency_map.remove(fwd_it);
-		}
-
-		_invalidate_cached_uniform_set(new_us_rid);
-		uniform_set_owner.free(new_us_rid);
 	}
+	replaced_texture_log.textures++;
+	replaced_texture_log.usec += OS::get_singleton()->get_ticks_usec() - begin_usec;
 
 	free_rid(p_old_texture);
 
@@ -8667,8 +8698,10 @@ void RenderingDevice::set_resource_name(RID p_id, const String &p_name) {
 		Buffer *storage_buffer = storage_buffer_owner.get_or_null(p_id);
 		driver->set_object_name(RDD::OBJECT_TYPE_BUFFER, storage_buffer->driver_id, p_name);
 	} else if (uniform_set_owner.owns(p_id)) {
-		UniformSet *uniform_set = uniform_set_owner.get_or_null(p_id);
-		driver->set_object_name(RDD::OBJECT_TYPE_UNIFORM_SET, uniform_set->driver_id, p_name);
+		const UniformSet *uniform_set = uniform_set_owner.get_or_null(p_id);
+		if (uniform_set->driver_id) {
+			driver->set_object_name(RDD::OBJECT_TYPE_UNIFORM_SET, uniform_set->driver_id, p_name);
+		}
 	} else if (render_pipeline_owner.owns(p_id)) {
 		RenderPipeline *pipeline = render_pipeline_owner.get_or_null(p_id);
 		driver->set_object_name(RDD::OBJECT_TYPE_PIPELINE, pipeline->driver_id, p_name);
@@ -10292,6 +10325,7 @@ uint64_t RenderingDevice::get_driver_resource(DriverResource p_resource, RID p_r
 		case DRIVER_RESOURCE_UNIFORM_SET: {
 			UniformSet *uniform_set = uniform_set_owner.get_or_null(p_rid);
 			ERR_FAIL_NULL_V(uniform_set, 0);
+			ERR_FAIL_COND_V(!_uniform_set_get_ready(p_rid, uniform_set), 0);
 
 			driver_id = uniform_set->driver_id.id;
 		} break;
