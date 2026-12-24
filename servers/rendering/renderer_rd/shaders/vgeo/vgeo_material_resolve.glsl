@@ -639,12 +639,12 @@ void main() {
 	if (valid_px) {
 		VisbufPlacement placement = placements.items[cref.placement_index];
 		bool double_sided = (cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) != 0u;
-		uint corner0 = vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 0u);
-		uint corner1 = vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 1u);
-		uint corner2 = vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 2u);
-		ResidentVertex v0 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, m, corner0), m);
-		ResidentVertex v1 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, m, corner1), m);
-		ResidentVertex v2 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, m, corner2), m);
+		uint corner0 = vgeo_find_vertex(packed_triangles.packed_bytes, m, vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 0u));
+		uint corner1 = vgeo_find_vertex(packed_triangles.packed_bytes, m, vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 1u));
+		uint corner2 = vgeo_find_vertex(packed_triangles.packed_bytes, m, vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 2u));
+		ResidentVertex v0 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner0, m), m);
+		ResidentVertex v1 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner1, m), m);
+		ResidentVertex v2 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, corner2, m), m);
 
 		uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
 		VisbufMaterialDesc mat = material_table.materials[mat_idx];

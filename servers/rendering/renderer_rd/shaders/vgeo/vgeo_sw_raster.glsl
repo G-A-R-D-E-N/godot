@@ -173,8 +173,9 @@ void main() {
 	VisbufPlacement placement = placements.items[cref.placement_index];
 
 	if (tid < m.vertex_count) {
-		vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vgeo_unpack_position(vgeo_load_vertex(resident_vertices.vertices, m, tid), m), 1.0);
-		clip.z += clip.z * float(cref.material_id & VGEO_DEPTH_RANK_MASK) * cluster_view.data.camera_low.w;
+		uint vertex_place = vgeo_find_vertex(packed_triangles.packed_bytes, m, tid);
+		vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vgeo_unpack_position(vgeo_load_vertex(resident_vertices.vertices, vertex_place, m), m), 1.0);
+		clip.z *= vgeo_get_depth_rank(cluster_view.data, cref.placement_index, cref.material_id);
 		bool valid = clip.w > 0.0;
 		vec2 subpixels = valid ? vgeo_get_subpixels(clip, params.viewport_params.xy * 0.5) : vec2(0.0);
 		valid = valid && all(lessThan(abs(subpixels), vec2(VGEO_SUBPIXEL_LIMIT)));

@@ -78,7 +78,7 @@ public:
 	static constexpr uint32_t USUAL_POSITION_BITS = 16u;
 	static constexpr uint32_t MOST_POSITION_BITS = 21u;
 	static constexpr double COARSEST_USUAL_STEP = 1.0 / 262144.0;
-	static constexpr uint32_t TANGENT_TURNS = 512u;
+	static constexpr uint32_t MOST_SHARED_VERTICES = 65536u;
 	static constexpr uint32_t NO_CONE = 255u;
 
 	struct Packed {
@@ -87,7 +87,7 @@ public:
 		LocalVector<VisbufCompactMeshletGpu> meshlets;
 	};
 
-	static void pack(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const LocalVector<uint8_t> &p_triangle_bytes,
+	static void pack(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const LocalVector<uint32_t> &p_numbers, const LocalVector<uint8_t> &p_triangle_bytes,
 			const LocalVector<VisbufMeshletDescGpu> &p_meshlets, const AABB &p_mesh_aabb, Packed &r_packed);
 
 	static uint32_t get_vertex_count(const VisbufCompactMeshletGpu &p_meshlet) { return p_meshlet.counts & 127u; }
@@ -100,7 +100,8 @@ public:
 	static void get_bound_sphere(const VisbufCompactMeshletGpu &p_meshlet, float r_sphere[4]);
 
 	static uint32_t unpack_corner(const uint32_t *p_triangle_words, const VisbufCompactMeshletGpu &p_meshlet, uint32_t p_triangle, uint32_t p_corner);
-	static VisbufCompactVertex unpack_vertex(const uint32_t *p_vertex_words, const VisbufCompactMeshletGpu &p_meshlet, uint32_t p_vertex);
+	static uint32_t find_vertex(const uint32_t *p_triangle_words, const VisbufCompactMeshletGpu &p_meshlet, uint32_t p_vertex);
+	static VisbufCompactVertex unpack_vertex(const Packed &p_packed, const VisbufCompactMeshletGpu &p_meshlet, uint32_t p_vertex);
 	static bool faces_away(const VisbufCompactMeshletGpu &p_meshlet, const Vector3 &p_local_camera);
 };
 

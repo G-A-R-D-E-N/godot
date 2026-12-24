@@ -199,7 +199,7 @@ class VisbufGeometryPool {
 
 	static uint64_t _get_limit_bytes();
 	bool _commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
-	static void _pack_vertices(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const AABB &p_mesh_aabb, PackedSurface &r_out);
+	static void _pack_vertices(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const LocalVector<uint32_t> &p_numbers, const AABB &p_mesh_aabb, PackedSurface &r_out);
 	static void _pack_surface(AsyncBuildJob &p_job);
 	static ContentKey _get_content_key(const PackedSurface &p_data);
 	static void _async_build_worker(void *p_userdata);
@@ -219,7 +219,7 @@ private:
 
 public:
 
-	static uint32_t pack_normal_tangent(const VisbufResidentVertexGpu &p_vertex, uint32_t p_turns);
+	static uint32_t pack_normal_tangent(const VisbufResidentVertexGpu &p_vertex);
 	static bool ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t p_needed, uint32_t p_elem_size, uint32_t p_start_cap);
 	static VisbufGeometryPool *get_singleton();
 	static VisbufGeometryPool *get_singleton_if_exists() { return singleton; }

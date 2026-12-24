@@ -36,6 +36,7 @@ TEST_FORCE_LINK(test_visbuf_compact_geometry)
 
 #include "core/math/aabb.h"
 #include "core/math/math_funcs.h"
+#include "core/templates/hash_set.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_compact_geometry.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
@@ -53,8 +54,11 @@ using RendererRD::VisbufResidentVertexGpu;
 
 struct Source {
 	LocalVector<VisbufResidentVertexGpu> vertices;
+	LocalVector<uint32_t> numbers;
 	LocalVector<uint8_t> triangles;
 	LocalVector<VisbufMeshletDescGpu> meshlets;
+
+	const VisbufResidentVertexGpu &get_vertex(uint32_t p_meshlet, uint32_t p_vertex) const { return vertices[numbers[meshlets[p_meshlet].vertex_offset + p_vertex]]; }
 };
 
 static uint32_t _encode_normal(const Vector3 &p_normal) {
@@ -81,19 +85,28 @@ static VisbufResidentVertexGpu _make_vertex(const Vector3 &p_position, const Vec
 	return vertex;
 }
 
-static void _add_cluster(Source &r_source, const LocalVector<VisbufResidentVertexGpu> &p_vertices, const uint8_t *p_corners, uint32_t p_triangle_count) {
+static void _add_numbered_cluster(Source &r_source, const LocalVector<uint32_t> &p_numbers, const uint8_t *p_corners, uint32_t p_triangle_count) {
 	VisbufMeshletDescGpu desc = {};
-	desc.vertex_offset = r_source.vertices.size();
+	desc.vertex_offset = r_source.numbers.size();
 	desc.triangle_offset = r_source.triangles.size();
-	desc.vertex_count = p_vertices.size();
+	desc.vertex_count = p_numbers.size();
 	desc.triangle_count = p_triangle_count;
-	for (const VisbufResidentVertexGpu &vertex : p_vertices) {
-		r_source.vertices.push_back(vertex);
+	for (uint32_t number : p_numbers) {
+		r_source.numbers.push_back(number);
 	}
 	for (uint32_t i = 0; i < ((p_triangle_count * 3u + 3u) & ~3u); i++) {
 		r_source.triangles.push_back(i < p_triangle_count * 3u ? p_corners[i] : uint8_t(0));
 	}
 	r_source.meshlets.push_back(desc);
+}
+
+static void _add_cluster(Source &r_source, const LocalVector<VisbufResidentVertexGpu> &p_vertices, const uint8_t *p_corners, uint32_t p_triangle_count) {
+	LocalVector<uint32_t> numbers;
+	for (const VisbufResidentVertexGpu &vertex : p_vertices) {
+		numbers.push_back(r_source.vertices.size());
+		r_source.vertices.push_back(vertex);
+	}
+	_add_numbered_cluster(r_source, numbers, p_corners, p_triangle_count);
 }
 
 static Source _make_ball(float p_radius) {
@@ -136,12 +149,9 @@ static Source _make_ball(float p_radius) {
 			vertex.color_rgba8 = 0x80402010u;
 		}
 	}
+	source.vertices = vertices;
 	for (const VisbufClusterDag::Cluster &cluster : dag.clusters) {
-		LocalVector<VisbufResidentVertexGpu> own;
-		for (uint32_t index : cluster.vertices) {
-			own.push_back(vertices[index]);
-		}
-		_add_cluster(source, own, cluster.triangles.ptr(), cluster.triangles.size() / 3u);
+		_add_numbered_cluster(source, cluster.vertices, cluster.triangles.ptr(), cluster.triangles.size() / 3u);
 		VisbufMeshletDescGpu &desc = source.meshlets[source.meshlets.size() - 1u];
 		memcpy(desc.bound_sphere, cluster.bound_sphere, sizeof(desc.bound_sphere));
 		memcpy(desc.lod_bounds, cluster.lod_bounds, sizeof(desc.lod_bounds));
@@ -154,7 +164,7 @@ static Source _make_ball(float p_radius) {
 
 static VisbufCompactGeometry::Packed _pack(const Source &p_source, const AABB &p_aabb) {
 	VisbufCompactGeometry::Packed packed;
-	VisbufCompactGeometry::pack(p_source.vertices, p_source.triangles, p_source.meshlets, p_aabb, packed);
+	VisbufCompactGeometry::pack(p_source.vertices, p_source.numbers, p_source.triangles, p_source.meshlets, p_aabb, packed);
 	REQUIRE(packed.meshlets.size() == p_source.meshlets.size());
 	return packed;
 }
@@ -184,7 +194,6 @@ TEST_CASE("[VisbufCompactGeometry] Positions, uvs, normals and tangents stay wit
 	uint32_t wrong_corners = 0;
 	uint32_t wrong_color_marks = 0;
 	uint32_t wrong_bits = 0;
-	uint32_t colored_clusters = 0;
 	for (uint32_t mi = 0; mi < packed.meshlets.size(); mi++) {
 		const VisbufMeshletDescGpu &old_meshlet = source.meshlets[mi];
 		const VisbufCompactMeshletGpu &meshlet = packed.meshlets[mi];
@@ -197,10 +206,9 @@ TEST_CASE("[VisbufCompactGeometry] Positions, uvs, normals and tangents stay wit
 			const uint32_t bits = VisbufCompactGeometry::get_position_bits(meshlet, k);
 			wrong_bits += bits < VisbufCompactGeometry::LEAST_POSITION_BITS || bits > VisbufCompactGeometry::MOST_POSITION_BITS ? 1u : 0u;
 		}
-		bool colored = false;
 		for (uint32_t i = 0; i < old_meshlet.vertex_count; i++) {
-			const VisbufResidentVertexGpu &old_vertex = source.vertices[old_meshlet.vertex_offset + i];
-			const VisbufCompactVertex vertex = VisbufCompactGeometry::unpack_vertex(packed.vertex_words.ptr(), meshlet, i);
+			const VisbufResidentVertexGpu &old_vertex = source.get_vertex(mi, i);
+			const VisbufCompactVertex vertex = VisbufCompactGeometry::unpack_vertex(packed, meshlet, i);
 			const float position[3] = { old_vertex.px, old_vertex.py, old_vertex.pz };
 			double normal[3];
 			double new_normal[3];
@@ -222,10 +230,8 @@ TEST_CASE("[VisbufCompactGeometry] Positions, uvs, normals and tangents stay wit
 			}
 			wrong_signs += (vertex.tangent_sign > 0.0f) != ((old_vertex.tangent_oct_sign & 0x80000000u) != 0u) ? 1u : 0u;
 			wrong_colors += vertex.color_rgba8 != old_vertex.color_rgba8 ? 1u : 0u;
-			colored = colored || old_vertex.color_rgba8 != 0xFFFFFFFFu;
 		}
-		wrong_color_marks += VisbufCompactGeometry::has_color(meshlet) != colored ? 1u : 0u;
-		colored_clusters += colored ? 1u : 0u;
+		wrong_color_marks += VisbufCompactGeometry::has_color(meshlet) ? 0u : 1u;
 		for (uint32_t c = 0; c < old_meshlet.triangle_count * 3u; c++) {
 			wrong_corners += VisbufCompactGeometry::unpack_corner(packed.triangle_words.ptr(), meshlet, c / 3u, c % 3u) != source.triangles[old_meshlet.triangle_offset + c] ? 1u : 0u;
 		}
@@ -244,10 +250,21 @@ TEST_CASE("[VisbufCompactGeometry] Positions, uvs, normals and tangents stay wit
 	CHECK(wrong_corners == 0u);
 	CHECK(wrong_color_marks == 0u);
 	CHECK(wrong_bits == 0u);
-	CHECK(colored_clusters > 0u);
-	CHECK(colored_clusters < packed.meshlets.size());
-	CHECK(packed.vertex_words.size() * 4u < source.vertices.size() * 20u);
-	CHECK(packed.triangle_words.size() * 4u < source.triangles.size());
+	HashSet<uint32_t> used;
+	for (uint32_t number : source.numbers) {
+		used.insert(number);
+	}
+	CHECK(packed.vertex_words.size() == used.size() * 5u);
+	CHECK(packed.triangle_words.size() * 4u < source.triangles.size() + source.numbers.size() * 2u + source.meshlets.size() * 2u);
+
+	Source white = source;
+	for (VisbufResidentVertexGpu &vertex : white.vertices) {
+		vertex.color_rgba8 = 0xFFFFFFFFu;
+	}
+	const VisbufCompactGeometry::Packed packed_white = _pack(white, _get_ball_box(2.5f));
+	CHECK(packed_white.vertex_words.size() == used.size() * 4u);
+	CHECK_FALSE(VisbufCompactGeometry::has_color(packed_white.meshlets[0]));
+	CHECK(VisbufCompactGeometry::unpack_vertex(packed_white, packed_white.meshlets[0], 0).color_rgba8 == 0xFFFFFFFFu);
 }
 
 TEST_CASE("[VisbufCompactGeometry] Equal points stay equal in every cluster and surface of a model") {
@@ -262,8 +279,8 @@ TEST_CASE("[VisbufCompactGeometry] Equal points stay equal in every cluster and 
 	for (uint32_t mi = 0; mi < packed.meshlets.size(); mi++) {
 		const VisbufMeshletDescGpu &old_meshlet = ball.meshlets[mi];
 		for (uint32_t i = 0; i < old_meshlet.vertex_count; i++) {
-			const VisbufResidentVertexGpu &old_vertex = ball.vertices[old_meshlet.vertex_offset + i];
-			const VisbufCompactVertex vertex = VisbufCompactGeometry::unpack_vertex(packed.vertex_words.ptr(), packed.meshlets[mi], i);
+			const VisbufResidentVertexGpu &old_vertex = ball.get_vertex(mi, i);
+			const VisbufCompactVertex vertex = VisbufCompactGeometry::unpack_vertex(packed, packed.meshlets[mi], i);
 			bool found = false;
 			for (uint32_t s = 0; s < seen.size() && !found; s++) {
 				if (memcmp(&seen[s].px, &old_vertex.px, 3u * sizeof(float)) == 0) {
@@ -284,16 +301,46 @@ TEST_CASE("[VisbufCompactGeometry] Equal points stay equal in every cluster and 
 	Source part;
 	LocalVector<VisbufResidentVertexGpu> corner_vertices;
 	for (uint32_t i = 0; i < 3u; i++) {
-		corner_vertices.push_back(ball.vertices[ball.meshlets[0].vertex_offset + i]);
+		corner_vertices.push_back(ball.get_vertex(0, i));
 	}
 	const uint8_t corners[3] = { 0, 1, 2 };
 	_add_cluster(part, corner_vertices, corners, 1u);
 	const VisbufCompactGeometry::Packed packed_part = _pack(part, box);
 	for (uint32_t i = 0; i < 3u; i++) {
-		const VisbufCompactVertex whole = VisbufCompactGeometry::unpack_vertex(packed.vertex_words.ptr(), packed.meshlets[0], i);
-		const VisbufCompactVertex single = VisbufCompactGeometry::unpack_vertex(packed_part.vertex_words.ptr(), packed_part.meshlets[0], i);
+		const VisbufCompactVertex whole = VisbufCompactGeometry::unpack_vertex(packed, packed.meshlets[0], i);
+		const VisbufCompactVertex single = VisbufCompactGeometry::unpack_vertex(packed_part, packed_part.meshlets[0], i);
 		CHECK(memcmp(whole.position, single.position, sizeof(whole.position)) == 0);
 	}
+}
+
+TEST_CASE("[VisbufCompactGeometry] A surface with more corners than two bytes can count is split and stays whole") {
+	Source source;
+	const uint8_t corners[3] = { 0, 1, 2 };
+	const uint32_t cluster_count = 1200u;
+	for (uint32_t i = 0; i < 70000u; i++) {
+		source.vertices.push_back(_make_vertex(Vector3(double(i % 300u) * 0.25 - 30.0, double(i / 300u) * 0.25, double(i % 7u)), Vector3(0, 0, 1), float(i % 300u) * 0.5f - 40.0f, float(i / 300u) * 0.5f));
+	}
+	for (uint32_t ci = 0; ci < cluster_count; ci++) {
+		LocalVector<uint32_t> numbers;
+		for (uint32_t i = 0; i < 64u; i++) {
+			numbers.push_back((ci * 58u + i) % source.vertices.size());
+		}
+		_add_numbered_cluster(source, numbers, corners, 1u);
+	}
+	const VisbufCompactGeometry::Packed packed = _pack(source, AABB(Vector3(-30.0, 0.0, 0.0), Vector3(75.0, 59.0, 6.0)));
+	uint32_t blocks = 1;
+	uint32_t wrong = 0;
+	for (uint32_t mi = 0; mi < packed.meshlets.size(); mi++) {
+		blocks += mi > 0u && packed.meshlets[mi].vertex_offset != packed.meshlets[mi - 1u].vertex_offset ? 1u : 0u;
+		for (uint32_t i = 0; i < 64u; i++) {
+			const VisbufResidentVertexGpu &old_vertex = source.get_vertex(mi, i);
+			const VisbufCompactVertex vertex = VisbufCompactGeometry::unpack_vertex(packed, packed.meshlets[mi], i);
+			wrong += vertex.position[0] != old_vertex.px || vertex.position[1] != old_vertex.py || vertex.position[2] != old_vertex.pz || vertex.uv[0] != old_vertex.u || vertex.uv[1] != old_vertex.v ? 1u : 0u;
+		}
+	}
+	CHECK(blocks == 2u);
+	CHECK(wrong == 0u);
+	CHECK(packed.vertex_words.size() < (source.vertices.size() + 128u) * 4u);
 }
 
 TEST_CASE("[VisbufCompactGeometry] Wide clusters keep the fine step") {
@@ -312,7 +359,7 @@ TEST_CASE("[VisbufCompactGeometry] Wide clusters keep the fine step") {
 		const double step = VisbufCompactGeometry::get_position_step(packed.meshlets[0]);
 		CHECK(step <= MAX(VisbufCompactGeometry::COARSEST_USUAL_STEP, double(size) * 2.01 / 2097150.0));
 		for (uint32_t i = 0; i < 4u; i++) {
-			const VisbufCompactVertex vertex = VisbufCompactGeometry::unpack_vertex(packed.vertex_words.ptr(), packed.meshlets[0], i);
+			const VisbufCompactVertex vertex = VisbufCompactGeometry::unpack_vertex(packed, packed.meshlets[0], i);
 			CHECK(Math::abs(double(vertex.position[0]) - double(vertices[i].px)) <= step * 0.5001);
 			CHECK(Math::abs(double(vertex.position[1]) - double(vertices[i].py)) <= step * 0.5001);
 			CHECK(vertex.position[2] == 0.0f);
@@ -335,8 +382,8 @@ TEST_CASE("[VisbufCompactGeometry] Surfaces with growing boxes and neighbouring 
 		const VisbufCompactGeometry::Packed grown = _pack(source, _get_ball_box(3.95f));
 		CHECK(VisbufCompactGeometry::get_position_step(first.meshlets[0]) == VisbufCompactGeometry::get_position_step(grown.meshlets[0]));
 		for (uint32_t i = 0; i < 3u; i++) {
-			const VisbufCompactVertex a = VisbufCompactGeometry::unpack_vertex(first.vertex_words.ptr(), first.meshlets[0], i);
-			const VisbufCompactVertex b = VisbufCompactGeometry::unpack_vertex(grown.vertex_words.ptr(), grown.meshlets[0], i);
+			const VisbufCompactVertex a = VisbufCompactGeometry::unpack_vertex(first, first.meshlets[0], i);
+			const VisbufCompactVertex b = VisbufCompactGeometry::unpack_vertex(grown, grown.meshlets[0], i);
 			CHECK(memcmp(a.position, b.position, sizeof(a.position)) == 0);
 			CHECK(2.0 * Math::abs(double(a.position[0]) - double(vertices[i].px)) <= VisbufCompactGeometry::COARSEST_USUAL_STEP);
 		}
@@ -356,7 +403,7 @@ TEST_CASE("[VisbufCompactGeometry] Spheres hold their clusters and cones never h
 		float sphere[4];
 		VisbufCompactGeometry::get_bound_sphere(meshlet, sphere);
 		for (uint32_t i = 0; i < vertex_count; i++) {
-			const VisbufCompactVertex vertex = VisbufCompactGeometry::unpack_vertex(packed.vertex_words.ptr(), meshlet, i);
+			const VisbufCompactVertex vertex = VisbufCompactGeometry::unpack_vertex(packed, meshlet, i);
 			points.push_back(Vector3(vertex.position[0], vertex.position[1], vertex.position[2]));
 			outside += points[i].distance_to(Vector3(sphere[0], sphere[1], sphere[2])) > sphere[3] ? 1u : 0u;
 		}

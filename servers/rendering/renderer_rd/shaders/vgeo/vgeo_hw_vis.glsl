@@ -84,14 +84,16 @@ void main() {
 	}
 
 	uint local_vtx = vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, corner);
-	PackedVertex packed_vertex = vgeo_load_vertex(resident_vertices.vertices, m, local_vtx);
+	uint vertex_place = vgeo_find_vertex(packed_triangles.packed_bytes, m, local_vtx);
+	PackedVertex packed_vertex = vgeo_load_vertex(resident_vertices.vertices, vertex_place, m);
 
 	float pull = 1.0;
 	if ((cref.draw_flags & VGEO_DRAW_DEPTH_OFFSET) != 0u && cref.material_id != 0xFFFFFFFFu) {
 		pull = vgeo_get_pull(material_table.materials[cref.material_id].flags >> 24u);
 	}
-	gl_Position = vgeo_project_vertex(placement, cluster_view.data, vgeo_unpack_position(packed_vertex, m), pull);
-	gl_Position.z += gl_Position.z * float(cref.material_id & VGEO_DEPTH_RANK_MASK) * cluster_view.data.camera_low.w;
+	precise vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vgeo_unpack_position(packed_vertex, m), pull);
+	precise float clip_z = clip.z * vgeo_get_depth_rank(cluster_view.data, cref.placement_index, cref.material_id);
+	gl_Position = vec4(clip.xy, clip_z, clip.w);
 #ifdef USE_INT64_ATOMIC
 	gl_Position = vgeo_snap_clip(gl_Position, params.half_viewport);
 #endif

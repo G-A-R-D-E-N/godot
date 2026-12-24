@@ -477,7 +477,8 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	frame.sun_color.a = CLAMP(float(amb.color.x + amb.color.y + amb.color.z) * (1.0f / 3.0f) * MAX(amb.sky_energy, 0.25f) * exp_norm, 0.02f, 2.0f);
 
 	ViewGpu view = make_view(frame.projection, frame.cam_transform);
-	view.camera_low[3] = singleton->pending_bin_draws.is_empty() ? MAX(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_equal_depth_step"), 0.0f) * 1e-7f : 0.0f;
+	view.camera_high[3] = singleton->pending_bin_draws.is_empty() ? 63.0f : 7.0f;
+	view.camera_low[3] = MAX(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_equal_depth_step"), 0.0f) * 1e-7f;
 	rd->buffer_update(singleton->view_ubo, 0, sizeof(view), &view);
 
 	rd->draw_command_begin_label("VGeo VisBuf Live Depth");

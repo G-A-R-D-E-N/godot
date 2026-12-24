@@ -60,7 +60,8 @@ void main() {
 	}
 
 	uint local_vertex = vgeo_load_corner(triangles.words, meshlet, triangle_index, corner);
-	PackedVertex vertex = vgeo_load_vertex(vertices.items, meshlet, local_vertex);
+	uint vertex_place = vgeo_find_vertex(triangles.words, meshlet, local_vertex);
+	PackedVertex vertex = vgeo_load_vertex(vertices.items, vertex_place, meshlet);
 	gl_Position = vgeo_project_vertex(placement, rounds.items[params.round_index].view, vgeo_unpack_position(vertex, meshlet), 1.0);
 	if ((flags & VGEO_SHADOW_PANCAKE) != 0u) {
 		gl_Position.z = min(gl_Position.z, 0.9999);

@@ -151,6 +151,7 @@ void main() {
 		pull = vgeo_get_pull(material_table.materials[cref.material_id].flags >> 24u);
 	}
 
+	float depth_rank = vgeo_get_depth_rank(cluster_view.data, cref.placement_index, cref.material_id);
 	uint tid = gl_LocalInvocationIndex;
 	if (tid == 0u) {
 		for (uint i = 0u; i < 4u; i++) {
@@ -158,9 +159,11 @@ void main() {
 		}
 	}
 	for (uint v = tid; v < vertex_count; v += GROUP_SIZE) {
-		PackedVertex packed_vertex = vgeo_load_vertex(resident_vertices.vertices, m, v);
-		vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vgeo_unpack_position(packed_vertex, m), pull);
-		clip.z += clip.z * float(cref.material_id & VGEO_DEPTH_RANK_MASK) * cluster_view.data.camera_low.w;
+		uint vertex_place = vgeo_find_vertex(packed_triangles.packed_bytes, m, v);
+		PackedVertex packed_vertex = vgeo_load_vertex(resident_vertices.vertices, vertex_place, m);
+		precise vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vgeo_unpack_position(packed_vertex, m), pull);
+		precise float clip_z = clip.z * depth_rank;
+		clip = vec4(clip.xy, clip_z, clip.w);
 #ifdef USE_INT64_ATOMIC
 		clip = vgeo_snap_clip(clip, params.half_viewport);
 #endif
@@ -192,7 +195,8 @@ void main() {
 		v_fade_alpha[v] = vgeo_get_fade(cref.draw_flags);
 		v_mat_id[v] = cref.material_id;
 		v_alpha_clip[v] = cref.draw_flags & VGEO_DRAW_ALPHA_CLIP;
-		PackedVertex packed_vertex = vgeo_load_vertex(resident_vertices.vertices, m, v);
+		uint vertex_place = vgeo_find_vertex(packed_triangles.packed_bytes, m, v);
+		PackedVertex packed_vertex = vgeo_load_vertex(resident_vertices.vertices, vertex_place, m);
 		v_uv_alpha[v] = vec3(vgeo_unpack_uv(packed_vertex, m), vgeo_get_vertex_alpha(packed_vertex.color_rgba8));
 #endif
 	}

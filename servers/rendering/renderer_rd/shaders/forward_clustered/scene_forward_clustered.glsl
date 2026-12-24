@@ -844,7 +844,8 @@ void main() {
 		corner = 3u - corner;
 	}
 	uint local_vertex = vgeo_load_corner(cluster_triangles.packed_bytes, meshlet, triangle_index, corner);
-	ResidentVertex resident = vgeo_unpack_vertex(vgeo_load_vertex(cluster_vertices.items, meshlet, local_vertex), meshlet);
+	uint vertex_place = vgeo_find_vertex(cluster_triangles.packed_bytes, meshlet, local_vertex);
+	ResidentVertex resident = vgeo_unpack_vertex(vgeo_load_vertex(cluster_vertices.items, vertex_place, meshlet), meshlet);
 
 	uint instance_index = cluster.instance_row;
 	instance_index_interp = instance_index;
@@ -878,7 +879,8 @@ void main() {
 #endif
 			screen_position);
 	precise vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vertex, vgeo_get_pull(cluster.draw_flags >> 24u));
-	gl_Position = clip;
+	precise float clip_z = clip.z * vgeo_get_depth_rank(cluster_view.data, cluster.placement_index, 0u);
+	gl_Position = vec4(clip.xy, clip_z, clip.w);
 }
 #else
 void main() {
