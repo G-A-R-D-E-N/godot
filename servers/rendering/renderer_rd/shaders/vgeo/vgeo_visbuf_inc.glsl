@@ -53,6 +53,10 @@ struct VisbufSurfaceBatch {
 
 #define VGEO_DEPTH_RANK_MASK 63u
 
+#define VGEO_DRAW_SIZE_CLASSES 8u
+#define VGEO_DRAW_TRIANGLE_STEP 16u
+#define VGEO_DRAW_LISTS (4u * VGEO_DRAW_SIZE_CLASSES)
+
 float vgeo_get_fade(uint p_draw_flags) {
 	return float((p_draw_flags >> 8u) & 0xFFFFu) * (1.0 / 65535.0);
 }

@@ -28,9 +28,10 @@ layout(set = 0, binding = 4, std430) buffer SwDispatchIndirectBuffer {
 	SwDispatchIndirectCmd cmd;
 } sw_dispatch;
 
-layout(set = 0, binding = 5, std430) writeonly buffer HwIndirectDrawBuffer {
-	HwIndirectDrawCmd draws[];
-} hw_draws;
+layout(set = 0, binding = 5, std430) buffer DrawListsBuffer {
+	uvec4 ends;
+	HwIndirectDrawCmd draws[2 * VGEO_DRAW_LISTS];
+} draw_lists;
 
 layout(set = 0, binding = 6, std430) buffer CountersBuffer {
 	uint draws[4];
@@ -81,10 +82,6 @@ layout(set = 0, binding = 16, std430) buffer HiddenObjectsDispatchBuffer {
 	uint pad0;
 } hidden_objects_dispatch;
 #endif
-
-layout(set = 0, binding = 10, std430) writeonly buffer HwAlphaIndirectDrawBuffer {
-	HwIndirectDrawCmd draws[];
-} hw_alpha_draws;
 
 layout(set = 0, binding = 11, std430) buffer HiddenClustersBuffer {
 	VisbufClusterRef items[];
@@ -206,30 +203,27 @@ void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_ce
 		}
 		return;
 	}
-	visible_clusters.clusters[slot] = p_cref;
+	uint look = vgeo_get_look();
+	uint needs_discard = (p_cref.draw_flags & VGEO_DRAW_ALPHA_CLIP) != 0u || vgeo_get_fade(p_cref.draw_flags) < 0.999 ? 1u : 0u;
 	if (vgeo_collects_stats()) {
 		atomicAdd(counters.stat_drawn, 1u);
 		atomicAdd(counters.stat_triangles, p_meshlet.triangle_count);
+		atomicAdd(counters.draws[needs_discard * 2u + look], 1u);
 	}
 
 	if ((params.flags & FLAG_SW_RASTER) != 0u && (p_cref.draw_flags & (VGEO_DRAW_ALPHA_CLIP | VGEO_DRAW_DEPTH_OFFSET)) == 0u && vgeo_is_small_enough_for_compute(p_meshlet, p_center, p_radius)) {
 		uint dst = atomicAdd(sw_dispatch.cmd.x, 1u);
 		sw_queue.cluster_slots[dst] = slot;
+		p_cref.draw_flags |= 0xFF000000u;
+		visible_clusters.clusters[slot] = p_cref;
 		return;
 	}
 
-	HwIndirectDrawCmd draw_cmd;
-	draw_cmd.vertex_count = p_meshlet.triangle_count * ((p_cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) != 0u ? 6u : 3u);
-	draw_cmd.instance_count = 1u;
-	draw_cmd.first_vertex = 0u;
-	draw_cmd.first_instance = slot;
-	uint look = vgeo_get_look();
-	bool needs_discard = (p_cref.draw_flags & VGEO_DRAW_ALPHA_CLIP) != 0u || vgeo_get_fade(p_cref.draw_flags) < 0.999;
-	if ((params.flags & FLAG_SPLIT_ALPHA) != 0u && needs_discard) {
-		hw_alpha_draws.draws[look * params.max_clusters + atomicAdd(counters.draws[2u + look], 1u)] = draw_cmd;
-	} else {
-		hw_draws.draws[look * params.max_clusters + atomicAdd(counters.draws[look], 1u)] = draw_cmd;
-	}
+	uint kind = (p_cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) + ((params.flags & FLAG_SPLIT_ALPHA) != 0u ? needs_discard * 2u : 2u);
+	uint list = kind * VGEO_DRAW_SIZE_CLASSES + min((max(p_meshlet.triangle_count, 1u) - 1u) / VGEO_DRAW_TRIANGLE_STEP, VGEO_DRAW_SIZE_CLASSES - 1u);
+	atomicAdd(draw_lists.draws[look * VGEO_DRAW_LISTS + list].instance_count, 1u);
+	p_cref.draw_flags |= list << 24u;
+	visible_clusters.clusters[slot] = p_cref;
 }
 
 #ifdef STEP_CLUSTERS

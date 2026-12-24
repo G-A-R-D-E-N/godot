@@ -37,6 +37,7 @@
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_bin.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_classify.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_depth_export.glsl.gen.h"
+#include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_draw_lists.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_hw_vis.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_material_resolve.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_sw_raster.glsl.gen.h"
@@ -66,6 +67,10 @@ public:
 	static constexpr uint32_t BATCH_PLACEMENTS = 64u;
 	static constexpr uint32_t COUNTER_COUNT = 20u;
 	static constexpr uint32_t HW_DRAW_STRIDE = 4u * sizeof(uint32_t);
+	static constexpr uint32_t DRAW_SIZE_CLASSES = 8u;
+	static constexpr uint32_t DRAW_TRIANGLE_STEP = 16u;
+	static constexpr uint32_t DRAW_LISTS = 4u * DRAW_SIZE_CLASSES;
+	static constexpr uint32_t DRAW_LISTS_HEADER = 4u * sizeof(uint32_t);
 	static constexpr uint32_t MAX_BINS = 4096u;
 	static constexpr uint32_t BIN_SIZE_CLASSES = 4u;
 	static constexpr uint32_t BIN_TRIANGLE_STEP = 32u;
@@ -168,6 +173,13 @@ private:
 	struct BinPushConstant {
 		uint32_t max_clusters;
 		uint32_t draw_count;
+		uint32_t pad0;
+		uint32_t pad1;
+	};
+
+	struct DrawListsPushConstant {
+		uint32_t look;
+		uint32_t max_clusters;
 		uint32_t pad0;
 		uint32_t pad1;
 	};
@@ -278,8 +290,12 @@ private:
 
 	VgeoHwVisShaderRD hw_vis_shader;
 	RID hw_vis_version;
-	PipelineCacheRD hw_vis_pipelines[ATOMIC_VARIANT_MAX];
-	PipelineCacheRD hw_vis_opaque_pipeline;
+	PipelineCacheRD hw_vis_pipelines[2];
+	PipelineCacheRD hw_vis_opaque_pipelines[2];
+
+	VgeoDrawListsShaderRD draw_lists_shader;
+	RID draw_lists_version;
+	RID draw_lists_pipelines[2];
 
 	VgeoDepthExportShaderRD depth_export_shader;
 	RID depth_export_version;
@@ -295,8 +311,9 @@ private:
 
 	RID sw_cluster_queue_buffer;
 	RID sw_dispatch_indirect_buffer;
-	RID hw_indirect_draws_buffer;
-	RID hw_alpha_indirect_draws_buffer;
+	RID draw_lists_buffer;
+	RID draw_slots_buffer;
+	RID draw_lists_dispatch_buffer;
 	RID hw_draw_count_buffer;
 	RID tile_material_masks_buffer;
 	RID material_tile_list_buffer;
@@ -442,6 +459,7 @@ private:
 	};
 	CachedPassSet cached_classify_set[STEP_MAX][2];
 	CachedPassSet cached_bin_sets[BIN_STEP_MAX];
+	CachedPassSet cached_draw_lists_sets[2];
 	CachedPassSet cached_draw_set;
 	CachedPassSet cached_sw_set;
 	CachedPassSet cached_hw_set;
@@ -473,6 +491,7 @@ private:
 	static void _use_drawn_count(const Vector<uint8_t> &p_data);
 	void _run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
 	void _sort_into_bins(const SceneInputs &p_inputs);
+	void _sort_draw_lists(const SceneInputs &p_inputs, bool p_second_look);
 	void _log_telemetry(const Size2i &p_viewport_size);
 	void _reset_indirect_counters();
 	void _print_last_stats();

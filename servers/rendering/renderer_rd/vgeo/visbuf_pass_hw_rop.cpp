@@ -83,6 +83,7 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	const RID vis_tex_a = hw_rop ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32);
 	const RID vis_tex_b = (hw_rop || use_int64_atomics) ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32);
 	const RID hw_keys[9] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, vis_tex_a, vis_tex_b, p_inputs.material_table_buffer, view_ubo };
+	const RD::Uniform u9(RD::UNIFORM_TYPE_STORAGE_BUFFER, 9, draw_slots_buffer);
 	RID uniform_set = cached_hw_set.set;
 	if (!cached_hw_set.matches(hw_keys, 9, rd)) {
 		RID shader = hw_vis_shader.version_get_shader(hw_vis_version, active);
@@ -94,27 +95,21 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 		RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
 		RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, view_ubo);
 		if (hw_rop) {
-			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u7, u8);
+			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u7, u8, u9);
 		} else if (use_int64_atomics) {
 			RD::Uniform u5(RD::UNIFORM_TYPE_IMAGE, 5, vis_tex_a);
-			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u7, u8);
+			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u7, u8, u9);
 		} else {
 			RD::Uniform u5(RD::UNIFORM_TYPE_IMAGE, 5, vis_tex_a);
 			RD::Uniform u6(RD::UNIFORM_TYPE_IMAGE, 6, vis_tex_b);
-			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8);
+			uniform_set = usc->get_cache(shader, 0, u0, u1, u2, u3, u4, u5, u6, u7, u8, u9);
 		}
 		cached_hw_set.store(uniform_set, hw_keys, 9);
 	}
 
 	RD::FramebufferFormatID fb_fmt = rd->framebuffer_get_format(target_fb);
-	RID pipeline = hw_vis_pipelines[active].get_render_pipeline(RD::INVALID_ID, fb_fmt);
-	ERR_FAIL_COND_V(pipeline.is_null(), false);
-
-	RID opaque_pipeline;
 	RID opaque_us;
 	if (hw_rop) {
-		opaque_pipeline = hw_vis_opaque_pipeline.get_render_pipeline(RD::INVALID_ID, fb_fmt);
-		ERR_FAIL_COND_V(opaque_pipeline.is_null(), false);
 		const RID op_keys[7] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer, view_ubo };
 		opaque_us = cached_hw_opaque_set.set;
 		if (!cached_hw_opaque_set.matches(op_keys, 7, rd)) {
@@ -126,10 +121,17 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 			RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.packed_triangles_buffer);
 			RD::Uniform u7(RD::UNIFORM_TYPE_STORAGE_BUFFER, 7, p_inputs.material_table_buffer);
 			RD::Uniform u8(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 8, view_ubo);
-			opaque_us = usc->get_cache(op_shader, 0, u0, u1, u2, u3, u4, u7, u8);
+			opaque_us = usc->get_cache(op_shader, 0, u0, u1, u2, u3, u4, u7, u8, u9);
 			cached_hw_opaque_set.store(opaque_us, op_keys, 7);
 		}
 	}
+
+	RID pipelines[4];
+	for (int kind = hw_rop ? 0 : 2; kind < 4; kind++) {
+		pipelines[kind] = (kind >= 2 ? hw_vis_pipelines : hw_vis_opaque_pipelines)[kind & 1].get_render_pipeline(RD::INVALID_ID, fb_fmt);
+		ERR_FAIL_COND_V(pipelines[kind].is_null(), false);
+	}
+	_sort_draw_lists(p_inputs, p_second_look);
 
 	RD::DrawListID dl = RD::INVALID_ID;
 	if (hw_rop) {
@@ -144,27 +146,15 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	} else {
 		dl = rd->draw_list_begin(target_fb, RD::DRAW_IGNORE_ALL);
 	}
-	const uint32_t first_draw = p_second_look ? max_clusters_capacity * HW_DRAW_STRIDE : 0u;
-	const bool indirect_cnt = rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT);
-	auto emit_draw = [&](RID p_pipe, RID p_us0, RID p_us1, RID p_draw_buf, uint32_t p_count_off) {
-		rd->draw_list_bind_render_pipeline(dl, p_pipe);
-		rd->draw_list_bind_uniform_set(dl, p_us0, 0);
-		if (p_us1.is_valid()) {
-			rd->draw_list_bind_uniform_set(dl, p_us1, 1);
+	const uint32_t first_list = p_second_look ? DRAW_LISTS : 0u;
+	for (int kind = hw_rop ? 0 : 2; kind < 4; kind++) {
+		const bool alpha = kind >= 2;
+		rd->draw_list_bind_render_pipeline(dl, pipelines[kind]);
+		rd->draw_list_bind_uniform_set(dl, alpha ? uniform_set : opaque_us, 0);
+		if (alpha) {
+			rd->draw_list_bind_uniform_set(dl, material_table.get_hw_bindless_uniform_set(), 1);
 		}
-		if (indirect_cnt) {
-			rd->draw_list_draw_indirect_count(dl, false, p_draw_buf, first_draw, hw_draw_count_buffer, p_count_off, p_inputs.visible_cluster_count, HW_DRAW_STRIDE);
-		} else {
-			rd->draw_list_draw_indirect(dl, false, p_draw_buf, first_draw, p_inputs.visible_cluster_count, HW_DRAW_STRIDE);
-		}
-	};
-	const uint32_t count_offset = (p_second_look ? 1u : 0u) * sizeof(uint32_t);
-	const uint32_t alpha_count_offset = (p_second_look ? 3u : 2u) * sizeof(uint32_t);
-	if (hw_rop) {
-		emit_draw(opaque_pipeline, opaque_us, RID(), hw_indirect_draws_buffer, count_offset);
-		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_alpha_indirect_draws_buffer, alpha_count_offset);
-	} else {
-		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_indirect_draws_buffer, 0);
+		rd->draw_list_draw_indirect(dl, false, draw_lists_buffer, DRAW_LISTS_HEADER + (first_list + kind * DRAW_SIZE_CLASSES) * HW_DRAW_STRIDE, DRAW_SIZE_CLASSES, HW_DRAW_STRIDE);
 	}
 	rd->draw_list_end();
 	return true;

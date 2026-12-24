@@ -38,6 +38,10 @@ layout(set = 0, binding = 8, std140) uniform ClusterViewUBO {
 	VisbufView data;
 } cluster_view;
 
+layout(set = 0, binding = 9, std430) readonly buffer DrawSlotsBuffer {
+	uint items[];
+} draw_slots;
+
 layout(location = 0) flat out uint v_vis_payload;
 #ifndef USE_HW_ROP_OPAQUE
 layout(location = 1) flat out float v_fade_alpha;
@@ -52,17 +56,25 @@ uint read_tri_index(uint p_byte_offset) {
 }
 
 void main() {
-	uint slot = uint(gl_InstanceIndex);
-	uint raw_tri = uint(gl_VertexIndex) / 3u;
+	uint slot = draw_slots.items[gl_InstanceIndex];
+	uint tri_id = uint(gl_VertexIndex) / 3u;
 	uint corner = uint(gl_VertexIndex) % 3u;
 
 	VisbufClusterRef cref = visible_clusters.clusters[slot];
 	MeshletDesc m = meshlet_descs.meshlets[cref.meshlet_index];
 	VisbufPlacement placement = placements.items[cref.placement_index];
-	bool back_copy = raw_tri >= m.triangle_count;
-	uint tri_id = back_copy ? (raw_tri - m.triangle_count) : raw_tri;
-	bool flip_winding = back_copy != vgeo_is_mirrored(placement);
-	if (flip_winding && corner > 0u) {
+	if (tri_id >= m.triangle_count) {
+		gl_Position = vec4(-2.0, -2.0, 0.0, 1.0);
+		v_vis_payload = 0u;
+#ifndef USE_HW_ROP_OPAQUE
+		v_fade_alpha = 0.0;
+		v_mat_id = 0u;
+		v_alpha_clip = 0u;
+		v_uv = vec2(0.0);
+#endif
+		return;
+	}
+	if (vgeo_is_mirrored(placement) && corner > 0u) {
 		corner = 3u - corner;
 	}
 
