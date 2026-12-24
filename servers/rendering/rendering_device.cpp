@@ -8983,6 +8983,59 @@ uint32_t RenderingDevice::get_frame_delay() const {
 	return frames.size();
 }
 
+void RenderingDevice::print_memory_by_kind() {
+	_THREAD_SAFE_METHOD_
+
+	struct Kind {
+		String name;
+		uint64_t bytes = 0;
+		uint32_t count = 0;
+		bool operator<(const Kind &p_other) const { return bytes > p_other.bytes; }
+	};
+	HashMap<String, Kind> kinds;
+	uint64_t total_bytes = 0;
+	const auto add = [&](const String &p_name, uint64_t p_bytes) {
+		Kind &kind = kinds[p_name];
+		kind.name = p_name;
+		kind.bytes += p_bytes;
+		kind.count++;
+		total_bytes += p_bytes;
+	};
+	for (const RID &rid : texture_owner.get_owned_list()) {
+		const Texture *texture = texture_owner.get_or_null(rid);
+		if (texture == nullptr || texture->owner.is_valid() || !texture->driver_id) {
+			continue;
+		}
+		add(vformat("texture %dx%dx%d layers=%d mips=%d %s usage=%d", texture->width, texture->height, texture->depth, texture->layers, texture->mipmaps, FORMAT_NAMES[texture->format], texture->usage_flags), driver->texture_get_allocation_size(texture->driver_id));
+	}
+	const auto add_buffer = [&](const char *p_type, const Buffer *p_buffer) {
+		if (p_buffer != nullptr && p_buffer->driver_id) {
+			add(p_buffer->size >= 4194304u ? vformat("%s of %.1f MB", p_type, p_buffer->size / 1048576.0) : vformat("%s below 4 MB", p_type), p_buffer->size);
+		}
+	};
+	for (const RID &rid : vertex_buffer_owner.get_owned_list()) {
+		add_buffer("vertex buffer", vertex_buffer_owner.get_or_null(rid));
+	}
+	for (const RID &rid : index_buffer_owner.get_owned_list()) {
+		add_buffer("index buffer", index_buffer_owner.get_or_null(rid));
+	}
+	for (const RID &rid : storage_buffer_owner.get_owned_list()) {
+		add_buffer("storage buffer", storage_buffer_owner.get_or_null(rid));
+	}
+	for (const RID &rid : uniform_buffer_owner.get_owned_list()) {
+		add_buffer("uniform buffer", uniform_buffer_owner.get_or_null(rid));
+	}
+	LocalVector<Kind> sorted;
+	for (const KeyValue<String, Kind> &entry : kinds) {
+		sorted.push_back(entry.value);
+	}
+	sorted.sort();
+	print_line(vformat("[GARDEN_GPU_KIND] total_mb=%.1f kinds=%d", total_bytes / 1048576.0, sorted.size()));
+	for (uint32_t i = 0; i < MIN(sorted.size(), 60u); i++) {
+		print_line(vformat("[GARDEN_GPU_KIND] mb=%.1f count=%d %s", sorted[i].bytes / 1048576.0, sorted[i].count, sorted[i].name));
+	}
+}
+
 uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 	switch (p_type) {
 		case MEMORY_BUFFERS: {
@@ -9009,6 +9062,12 @@ uint64_t RenderingDevice::get_memory_usage(MemoryType p_type) const {
 
 void RenderingDevice::_begin_frame(bool p_presented, bool p_mid_frame) {
 	GodotProfileZoneGroupedFirst(_profile_zone, "_stall_for_frame");
+	static const bool prints_kinds = OS::get_singleton()->get_environment("OPENCW_VMA_STATS") == "1";
+	static uint64_t next_usec = 20000000u;
+	if (unlikely(prints_kinds) && this == singleton && OS::get_singleton()->get_ticks_usec() >= next_usec) {
+		next_usec = OS::get_singleton()->get_ticks_usec() + 20000000u;
+		print_memory_by_kind();
+	}
 	// Before writing to this frame, wait for it to be finished.
 	const bool finish_downloads_last = frame_end_thread.pending;
 	_stall_for_frame(frame, !finish_downloads_last);

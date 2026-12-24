@@ -1,0 +1,190 @@
+/**************************************************************************/
+/*  visbuf_pass_kept.cpp                                                  */
+/**************************************************************************/
+/*                         This file is part of:                          */
+/*                             GODOT ENGINE                               */
+/*                        https://godotengine.org                         */
+/**************************************************************************/
+/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
+/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
+/*                                                                        */
+/* Permission is hereby granted, free of charge, to any person obtaining  */
+/* a copy of this software and associated documentation files (the        */
+/* "Software"), to deal in the Software without restriction, including    */
+/* without limitation the rights to use, copy, modify, merge, publish,    */
+/* distribute, sublicense, and/or sell copies of the Software, and to     */
+/* permit persons to whom the Software is furnished to do so, subject to  */
+/* the following conditions:                                              */
+/*                                                                        */
+/* The above copyright notice and this permission notice shall be         */
+/* included in all copies or substantial portions of the Software.        */
+/*                                                                        */
+/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
+/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
+/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
+/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
+/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
+/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
+/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
+/**************************************************************************/
+
+#include "visbuf_pass.h"
+
+#include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+
+using namespace RendererRD;
+
+void VisbufPass::_count_kept_batch(const SurfaceBatchGpu &p_batch, bool p_added) {
+	const uint64_t clusters = uint64_t(p_batch.placement_count) * p_batch.meshlet_count;
+	if (kept_material_users.size() <= p_batch.material_id) {
+		kept_material_users.resize_initialized(p_batch.material_id + 1u);
+		kept_material_offsets.resize_initialized(p_batch.material_id + 1u);
+	}
+	if (p_added) {
+		kept_count++;
+		kept_cluster_total += clusters;
+		kept_placement_total += p_batch.placement_count;
+		kept_material_users[p_batch.material_id]++;
+		kept_material_offsets[p_batch.material_id] = (p_batch.draw_flags & 4u) != 0u;
+	} else {
+		kept_count--;
+		kept_cluster_total -= clusters;
+		kept_placement_total -= p_batch.placement_count;
+		kept_material_users[p_batch.material_id]--;
+	}
+}
+
+bool VisbufPass::keep_batches(KeptBatches &r_kept, uint32_t p_first_pending) {
+	if (!singleton) {
+		return false;
+	}
+	VisbufPass &pass = *singleton;
+	const uint32_t end = pass.pending_batches.size();
+	uint64_t clusters = 0;
+	uint64_t placements = 0;
+	for (uint32_t i = p_first_pending; i < end; i++) {
+		placements += pass.pending_batches[i].placement_count;
+		clusters += uint64_t(pass.pending_batches[i].placement_count) * pass.pending_batches[i].meshlet_count;
+	}
+	const uint64_t least = get_lod_error_px() > 0.0f ? placements : clusters;
+	if (pass._get_least_kept() + least > MAX_LIVE_CLUSTERS / 4u * 3u) {
+		return false;
+	}
+	if (pass.kept_count == 0u) {
+		MaterialStorage::get_singleton()->visbuf_note_changes(true);
+		pass.kept_material_epoch = pass.material_table.get_current_epoch();
+	}
+	for (uint32_t i = p_first_pending; i < end; i++) {
+		uint32_t slot = pass.kept_batches.size();
+		if (pass.free_kept_batches.is_empty()) {
+			pass.kept_batches.push_back(pass.pending_batches[i]);
+			pass.kept_next.push_back(r_kept.first);
+		} else {
+			slot = pass.free_kept_batches[pass.free_kept_batches.size() - 1u];
+			pass.free_kept_batches.resize(pass.free_kept_batches.size() - 1u);
+			pass.kept_batches[slot] = pass.pending_batches[i];
+			pass.kept_next[slot] = r_kept.first;
+		}
+		r_kept.first = slot;
+		r_kept.count++;
+		pass.changed_kept_batches.push_back(slot);
+		pass._count_kept_batch(pass.kept_batches[slot], true);
+	}
+	pass.pending_batches.resize(p_first_pending);
+	pass.pending_cluster_total -= MIN(clusters, pass.pending_cluster_total);
+	pass.pending_least_drawn -= MIN(least, pass.pending_least_drawn);
+	return true;
+}
+
+void VisbufPass::release_batches(KeptBatches &r_kept) {
+	if (singleton) {
+		VisbufPass &pass = *singleton;
+		uint32_t slot = r_kept.first;
+		for (uint32_t i = 0; i < r_kept.count; i++) {
+			pass._count_kept_batch(pass.kept_batches[slot], false);
+			pass.kept_batches[slot] = SurfaceBatchGpu();
+			pass.free_kept_batches.push_back(slot);
+			pass.changed_kept_batches.push_back(slot);
+			slot = pass.kept_next[slot];
+		}
+		if (pass.kept_count == 0u) {
+			pass.kept_batches.clear();
+			pass.kept_next.clear();
+			pass.free_kept_batches.clear();
+			pass.changed_kept_batches.clear();
+			MaterialStorage::get_singleton()->visbuf_note_changes(false);
+		}
+	}
+	r_kept = KeptBatches();
+}
+
+bool VisbufPass::take_kept_lacks_room() {
+	const bool lacks_room = singleton && singleton->kept_lacks_room;
+	if (lacks_room) {
+		singleton->kept_lacks_room = false;
+	}
+	return lacks_room;
+}
+
+void VisbufPass::draw_kept_batches(bool p_enabled) {
+	if (singleton) {
+		singleton->draws_kept = p_enabled;
+	}
+}
+
+void VisbufPass::find_changed_kept_materials(LocalVector<uint32_t> &r_materials) {
+	r_materials.clear();
+	if (!has_kept_batches()) {
+		return;
+	}
+	VisbufPass &pass = *singleton;
+	MaterialStorage::get_singleton()->visbuf_take_changed_materials(pass.changed_materials);
+	const auto check = [&](uint32_t p_id) {
+		if (p_id < pass.kept_material_users.size() && pass.kept_material_users[p_id] > 0u && (!pass.material_table.refresh_material(p_id) || pass.material_table.material_has_depth_offset(p_id) != pass.kept_material_offsets[p_id])) {
+			r_materials.push_back(p_id);
+		}
+	};
+	if (pass.kept_material_epoch != pass.material_table.get_current_epoch()) {
+		pass.kept_material_epoch = pass.material_table.get_current_epoch();
+		for (uint32_t id = 0; id < pass.kept_material_users.size(); id++) {
+			check(id);
+		}
+		return;
+	}
+	for (const RID &material : pass.changed_materials) {
+		check(pass.material_table.find_material(material));
+	}
+}
+
+bool VisbufPass::uses_material(const KeptBatches &p_kept, const LocalVector<uint32_t> &p_materials) {
+	uint32_t slot = p_kept.first;
+	for (uint32_t i = 0; i < p_kept.count; i++) {
+		if (p_materials.has(singleton->kept_batches[slot].material_id)) {
+			return true;
+		}
+		slot = singleton->kept_next[slot];
+	}
+	return false;
+}
+
+bool VisbufPass::_upload_batches() {
+	const uint32_t kept_end = kept_batches.size();
+	if (!VisbufGeometryPool::ensure_gpu_buffer(batches_buffer, batches_capacity, kept_end + pending_batches.size(), sizeof(SurfaceBatchGpu), 32768u)) {
+		return false;
+	}
+	RD *rd = RD::get_singleton();
+	changed_kept_batches.sort();
+	for (uint32_t i = 0; i < changed_kept_batches.size();) {
+		const uint32_t from = changed_kept_batches[i];
+		uint32_t to = from;
+		while (i < changed_kept_batches.size() && changed_kept_batches[i] <= to + 64u) {
+			to = changed_kept_batches[i++];
+		}
+		rd->buffer_update(batches_buffer, from * uint32_t(sizeof(SurfaceBatchGpu)), (to - from + 1u) * uint32_t(sizeof(SurfaceBatchGpu)), kept_batches.ptr() + from);
+	}
+	changed_kept_batches.clear();
+	if (!pending_batches.is_empty()) {
+		rd->buffer_update(batches_buffer, kept_end * uint32_t(sizeof(SurfaceBatchGpu)), pending_batches.size() * uint32_t(sizeof(SurfaceBatchGpu)), pending_batches.ptr());
+	}
+	return true;
+}

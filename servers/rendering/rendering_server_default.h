@@ -411,6 +411,15 @@ public:
 
 	virtual RID mesh_create_from_surfaces(const Vector<RenderingServerTypes::SurfaceData> &p_surfaces, int p_blend_shape_count = 0) override {
 		RID mesh = RSG::mesh_storage->mesh_allocate();
+		AABB whole_aabb;
+		for (int i = 0; i < p_surfaces.size(); i++) {
+			whole_aabb = i == 0 ? p_surfaces[i].aabb : whole_aabb.merge(p_surfaces[i].aabb);
+		}
+		const auto with_whole_aabb = [&](int p_index) {
+			RenderingServerTypes::SurfaceData surface = p_surfaces[p_index];
+			surface.whole_mesh_aabb = whole_aabb;
+			return surface;
+		};
 
 		bool using_server_thread = Thread::get_caller_id() == server_thread;
 		if (using_server_thread || RSG::rasterizer->can_create_resources_async()) {
@@ -420,14 +429,14 @@ public:
 			RSG::mesh_storage->mesh_initialize(mesh);
 			RSG::mesh_storage->mesh_set_blend_shape_count(mesh, p_blend_shape_count);
 			for (int i = 0; i < p_surfaces.size(); i++) {
-				RSG::mesh_storage->mesh_add_surface(mesh, p_surfaces[i]);
+				RSG::mesh_storage->mesh_add_surface(mesh, with_whole_aabb(i));
 			}
 			RSG::scene->mesh_generate_pipelines(mesh, using_server_thread);
 		} else {
 			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_initialize, mesh);
 			command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_set_blend_shape_count, mesh, p_blend_shape_count);
 			for (int i = 0; i < p_surfaces.size(); i++) {
-				command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_add_surface, mesh, p_surfaces[i]);
+				command_queue.push(RSG::mesh_storage, &RendererMeshStorage::mesh_add_surface, mesh, with_whole_aabb(i));
 			}
 			command_queue.push(RSG::scene, &RenderingMethod::mesh_generate_pipelines, mesh, true);
 		}

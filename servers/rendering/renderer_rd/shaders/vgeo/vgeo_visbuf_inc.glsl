@@ -12,6 +12,8 @@ struct MeshletDesc {
 	vec4 surface_sphere;
 	vec4 lod_bounds;
 	vec4 parent_lod_bounds;
+	vec4 position_grid;
+	vec4 uv_range;
 	uint vertex_offset;
 	uint triangle_offset;
 	uint vertex_count;
@@ -48,6 +50,8 @@ struct VisbufSurfaceBatch {
 #define VGEO_DRAW_DOUBLE_SIDED 1u
 #define VGEO_DRAW_ALPHA_CLIP 2u
 #define VGEO_DRAW_DEPTH_OFFSET 4u
+
+#define VGEO_DEPTH_RANK_MASK 63u
 
 float vgeo_get_fade(uint p_draw_flags) {
 	return float((p_draw_flags >> 8u) & 0xFFFFu) * (1.0 / 65535.0);
@@ -91,14 +95,20 @@ vec4 vgeo_project_vertex(VisbufPlacement p_placement, VisbufView p_view, vec3 p_
 	return clip;
 }
 
+struct PackedVertex {
+	uint position_low;
+	uint position_high;
+	uint normal_tangent;
+	uint uv;
+	uint color_rgba8;
+};
+
 struct ResidentVertex {
-	float px;
-	float py;
-	float pz;
-	uint normal_oct;
-	float u;
-	float v;
-	uint tangent_oct_sign;
+	vec3 position;
+	vec3 normal;
+	vec3 tangent;
+	float tangent_sign;
+	vec2 uv;
 	uint color_rgba8;
 };
 
@@ -249,12 +259,29 @@ vec3 vgeo_oct_decode_unit(vec2 p_e) {
 	return normalize(v);
 }
 
-vec3 vgeo_unpack_oct_snorm16(uint p_packed) {
-	return vgeo_oct_decode_unit(unpackSnorm2x16(p_packed));
+vec3 vgeo_unpack_position(PackedVertex p_vertex, MeshletDesc p_meshlet) {
+	uvec3 steps = uvec3(p_vertex.position_low & 0x1FFFFFu, (p_vertex.position_low >> 21u) | ((p_vertex.position_high & 0x3FFu) << 11u), (p_vertex.position_high >> 10u) & 0x1FFFFFu);
+	precise vec3 position = p_meshlet.position_grid.xyz + vec3(steps) * p_meshlet.position_grid.w;
+	return position;
 }
 
-vec3 vgeo_unpack_oct_tan15(uint p_packed, out float r_sign) {
-	vec2 e = vec2(float(p_packed & 0x7FFFu), float((p_packed >> 15u) & 0x7FFFu)) * (2.0 / 32766.0) - 1.0;
-	r_sign = (p_packed & 0x80000000u) != 0u ? 1.0 : -1.0;
-	return vgeo_oct_decode_unit(e);
+vec2 vgeo_unpack_uv(PackedVertex p_vertex, MeshletDesc p_meshlet) {
+	return p_meshlet.uv_range.xy + vec2(p_vertex.uv & 0xFFFFu, p_vertex.uv >> 16u) * p_meshlet.uv_range.zw;
+}
+
+ResidentVertex vgeo_unpack_vertex(PackedVertex p_vertex, MeshletDesc p_meshlet) {
+	ResidentVertex vertex;
+	vertex.position = vgeo_unpack_position(p_vertex, p_meshlet);
+	vec2 oct = (vec2(p_vertex.normal_tangent & 2047u, (p_vertex.normal_tangent >> 11u) & 2047u) - 1023.0) * (1.0 / 1023.0);
+	float side = 1.0 - abs(oct.x) - abs(oct.y) > -0.5 / 1023.0 ? 1.0 : -1.0;
+	vec3 n = vgeo_oct_decode_unit(oct);
+	float a = -1.0 / (side + n.z);
+	float b = n.x * n.y * a;
+	float angle = float(p_vertex.normal_tangent >> 22u) * (6.28318530717958647692 / 1024.0);
+	vertex.normal = n;
+	vertex.tangent = vec3(1.0 + side * n.x * n.x * a, side * b, -side * n.x) * cos(angle) + vec3(b, side + n.y * n.y * a, -n.y) * sin(angle);
+	vertex.tangent_sign = (p_vertex.position_high & 0x80000000u) != 0u ? 1.0 : -1.0;
+	vertex.uv = vgeo_unpack_uv(p_vertex, p_meshlet);
+	vertex.color_rgba8 = p_vertex.color_rgba8;
+	return vertex;
 }

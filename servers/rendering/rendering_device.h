@@ -2244,6 +2244,7 @@ public:
 	};
 
 	uint64_t get_memory_usage(MemoryType p_type) const;
+	void print_memory_by_kind();
 
 	RenderingDevice *create_local_device();
 

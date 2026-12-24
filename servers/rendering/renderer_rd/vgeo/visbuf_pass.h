@@ -77,6 +77,11 @@ public:
 		bool moved = true;
 	};
 
+	struct KeptBatches {
+		uint32_t first = UINT32_MAX;
+		uint32_t count = 0;
+	};
+
 	struct SceneInputs {
 		RID visible_clusters_buffer;
 		RID batches_buffer;
@@ -86,6 +91,7 @@ public:
 		RID packed_triangles_buffer;
 		RID material_table_buffer;
 		uint32_t visible_cluster_count = 0;
+		uint32_t first_batch = 0;
 		uint32_t batch_count = 0;
 		uint32_t material_count = 0;
 		uint32_t active_bucket_count = MAX_MATERIAL_BUCKETS;
@@ -180,6 +186,10 @@ private:
 		uint32_t max_pieces;
 		uint32_t max_clusters;
 		uint32_t flags;
+		uint32_t first_batch;
+		uint32_t pad0;
+		uint32_t pad1;
+		uint32_t pad2;
 	};
 
 	struct SwRasterPushConstant {
@@ -371,6 +381,19 @@ private:
 	uint32_t pending_surface_count = 0;
 	uint64_t pending_cluster_total = 0;
 	uint64_t pending_least_drawn = 0;
+	LocalVector<SurfaceBatchGpu> kept_batches;
+	LocalVector<uint32_t> kept_next;
+	LocalVector<uint32_t> free_kept_batches;
+	LocalVector<uint32_t> changed_kept_batches;
+	LocalVector<uint32_t> kept_material_users;
+	LocalVector<bool> kept_material_offsets;
+	bool kept_lacks_room = false;
+	HashSet<RID> changed_materials;
+	uint64_t kept_material_epoch = 0;
+	uint32_t kept_count = 0;
+	uint64_t kept_cluster_total = 0;
+	uint64_t kept_placement_total = 0;
+	bool draws_kept = false;
 	float crowd_error_scale = 1.0f;
 	uint32_t crowd_check_frame = 0;
 	VisbufMaterialTable material_table;
@@ -440,6 +463,11 @@ private:
 	RID _ensure_hw_rop_framebuffer(Ref<RenderSceneBuffersRD> p_render_buffers);
 	bool _update_placements(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh);
 	bool _flush_placements();
+	bool _upload_batches();
+	void _count_kept_batch(const SurfaceBatchGpu &p_batch, bool p_added);
+	uint64_t _get_least_kept() const { return get_lod_error_px() > 0.0f ? kept_placement_total : kept_cluster_total; }
+	uint32_t _get_listed_batches() const { return pending_batches.size() + (draws_kept ? kept_count : 0u); }
+	uint64_t _get_listed_clusters() const { return pending_cluster_total + (draws_kept ? kept_cluster_total : 0u); }
 	void _coarsen_when_crowded();
 	static void _use_drawn_count(const Vector<uint8_t> &p_data);
 	void _run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
@@ -481,7 +509,16 @@ public:
 	static void drop_live_submissions();
 	static void release_placements(Placements &r_placements);
 	static bool try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha, uint32_t p_instance_row = 0, uint32_t p_bin = 0);
-	static uint32_t add_bin(bool p_double_sided);
+	static uint32_t get_pending_batch_count() { return singleton ? singleton->pending_batches.size() : 0u; }
+	static bool keep_batches(KeptBatches &r_kept, uint32_t p_first_pending);
+	static void release_batches(KeptBatches &r_kept);
+	static void draw_kept_batches(bool p_enabled);
+	static bool take_kept_lacks_room();
+	static bool has_kept_batches() { return singleton && singleton->kept_count > 0; }
+	static bool draws_kept_batches() { return has_kept_batches() && singleton->draws_kept; }
+	static void find_changed_kept_materials(LocalVector<uint32_t> &r_materials);
+	static bool uses_material(const KeptBatches &p_kept, const LocalVector<uint32_t> &p_materials);
+	static bool set_bin(uint32_t p_bin, bool p_double_sided);
 	static RID get_bin_draw_set(RID p_shader, uint32_t p_set, RID p_instance_rows);
 	static void draw_bin(RD::DrawListID p_draw_list, uint32_t p_bin);
 	static uint64_t get_live_material_epoch();

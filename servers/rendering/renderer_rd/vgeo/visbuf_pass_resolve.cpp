@@ -158,6 +158,10 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	if (GLOBAL_GET_CACHED(bool, "rendering/reflections/horizon_geometric")) {
 		output_flags |= 64u;
 	}
+	static const bool specular_occlusion = GLOBAL_GET("rendering/reflections/specular_occlusion/enabled");
+	if (specular_occlusion && (GLOBAL_GET_CACHED(int, "rendering/reflections/provider_mask") & 16) != 0) {
+		output_flags |= 1024u;
+	}
 	output_flags |= CLAMP(GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_debug_view"), 0u, 3u) << 8u;
 	RID water_mask = live_water_mask;
 	if (water_mask.is_valid()) {
@@ -333,6 +337,7 @@ void VisbufPass::begin_live_frame() {
 	singleton->pending_surface_count = 0;
 	singleton->pending_cluster_total = 0;
 	singleton->pending_least_drawn = 0;
+	singleton->draws_kept = false;
 	singleton->live_depth_ready = false;
 	singleton->_flush_placements();
 	singleton->material_table.begin_frame();
@@ -341,6 +346,7 @@ void VisbufPass::begin_live_frame() {
 
 void VisbufPass::drop_live_submissions() {
 	if (singleton) {
+		singleton->draws_kept = false;
 		singleton->pending_batches.clear();
 		singleton->pending_bin_draws.clear();
 		singleton->pending_surface_count = 0;
@@ -370,7 +376,7 @@ uint32_t VisbufPass::get_live_material_state(RID p_material_rid, bool p_uses_ver
 }
 
 bool VisbufPass::has_live_submissions() {
-	return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_draw_surfaces") && singleton && !singleton->pending_batches.is_empty();
+	return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_draw_surfaces") && singleton && singleton->_get_listed_batches() > 0u;
 }
 
 bool VisbufPass::is_hw_rop_active() {
@@ -378,7 +384,7 @@ bool VisbufPass::is_hw_rop_active() {
 }
 
 bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth) {
-	if (!singleton || singleton->pending_batches.is_empty() || !p_render_data || !p_render_data->scene_data || p_render_buffers.is_null() || p_depth_framebuffer.is_null()) {
+	if (!singleton || singleton->_get_listed_batches() == 0u || !p_render_data || !p_render_data->scene_data || p_render_buffers.is_null() || p_depth_framebuffer.is_null()) {
 		return false;
 	}
 	const Size2i internal_size = p_render_buffers->get_internal_size();
@@ -401,10 +407,9 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	}
 
 	RD *rd = RD::get_singleton();
-	if (!VisbufGeometryPool::ensure_gpu_buffer(singleton->batches_buffer, singleton->batches_capacity, singleton->pending_batches.size(), sizeof(SurfaceBatchGpu), 32768u)) {
+	if (!singleton->_upload_batches()) {
 		return false;
 	}
-	rd->buffer_update(singleton->batches_buffer, 0, singleton->pending_batches.size() * sizeof(SurfaceBatchGpu), singleton->pending_batches.ptr());
 
 	SceneInputs inputs;
 	inputs.visible_clusters_buffer = singleton->live_clusters_buffer;
@@ -414,8 +419,9 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	inputs.resident_vertex_buffer = pool->get_vertex_buffer();
 	inputs.packed_triangles_buffer = pool->get_triangle_buffer();
 	inputs.material_table_buffer = singleton->material_table.get_material_buffer();
-	inputs.visible_cluster_count = uint32_t(MIN(singleton->pending_cluster_total, uint64_t(MAX_LIVE_CLUSTERS)));
-	inputs.batch_count = singleton->pending_batches.size();
+	inputs.visible_cluster_count = uint32_t(MIN(singleton->_get_listed_clusters(), uint64_t(MAX_LIVE_CLUSTERS)));
+	inputs.first_batch = singleton->draws_kept ? 0u : singleton->kept_batches.size();
+	inputs.batch_count = singleton->kept_batches.size() + singleton->pending_batches.size() - inputs.first_batch;
 	inputs.material_count = singleton->material_table.get_material_count();
 	inputs.active_bucket_count = 1u;
 
@@ -460,7 +466,8 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	const float exp_norm = p_render_data->scene_data->get_current_exposure_normalization();
 	frame.sun_color.a = CLAMP(float(amb.color.x + amb.color.y + amb.color.z) * (1.0f / 3.0f) * MAX(amb.sky_energy, 0.25f) * exp_norm, 0.02f, 2.0f);
 
-	const ViewGpu view = make_view(frame.projection, frame.cam_transform);
+	ViewGpu view = make_view(frame.projection, frame.cam_transform);
+	view.camera_low[3] = singleton->pending_bin_draws.is_empty() ? MAX(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_equal_depth_step"), 0.0f) * 1e-7f : 0.0f;
 	rd->buffer_update(singleton->view_ubo, 0, sizeof(view), &view);
 
 	rd->draw_command_begin_label("VGeo VisBuf Live Depth");

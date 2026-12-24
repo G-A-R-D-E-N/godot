@@ -272,7 +272,7 @@ void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClus
 }
 
 void RenderForwardClustered::_print_normal_draw_notes() {
-	String text = vformat("[GARDEN_VGEO_NORMAL_WAY] clusters=%d normal=%d opaque_list=%d see_through_list=%d", visbuf_submitted_surfaces.size(), normal_draw_notes.surfaces, render_list[RENDER_LIST_OPAQUE].elements.size(), render_list[RENDER_LIST_ALPHA].elements.size());
+	String text = vformat("[GARDEN_VGEO_NORMAL_WAY] clusters=%d kept=%d normal=%d opaque_list=%d see_through_list=%d", visbuf_submitted_surfaces.size(), cluster_list.surfaces, normal_draw_notes.surfaces, render_list[RENDER_LIST_OPAQUE].elements.size(), render_list[RENDER_LIST_ALPHA].elements.size());
 	for (const KeyValue<String, uint32_t> &entry : normal_draw_notes.reasons) {
 		text += vformat(" %s=%d", entry.key, entry.value);
 	}
@@ -303,7 +303,7 @@ PackedInt32Array RenderForwardClustered::mesh_surfaces_get_cluster_states(const 
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 	const bool path_on = RendererRD::VisbufPass::is_visbuf_hybrid_enabled();
-	const bool normal_shader = GLOBAL_GET_CACHED(int, "rendering/occlusion/cluster_draw_mode") == 1 && GLOBAL_GET_CACHED(int, "rendering/occlusion/visbuf_debug_view") == 0;
+	const bool normal_shader = GLOBAL_GET_CACHED(int, "rendering/occlusion/cluster_draw_mode") == 1 && GLOBAL_GET_CACHED(int, "rendering/occlusion/visbuf_debug_view") == 0 && !RendererRD::VisbufPass::is_visbuf_sw_raster_enabled();
 	for (int i = 0; i < states.size(); i++) {
 		states_ptr[i] = Table::STATE_PATH_OFF;
 		if (!path_on) {
@@ -356,15 +356,17 @@ PackedInt32Array RenderForwardClustered::mesh_surfaces_get_cluster_states(const 
 }
 
 void RenderForwardClustered::_restore_visbuf_surfaces_to_opaque_list() {
-	if (visbuf_submitted_surfaces.is_empty()) {
+	if (!_has_cluster_surfaces()) {
 		return;
 	}
 	_finish_prepared_lists(true);
 	RD::get_singleton()->buffer_write_tasks_wait();
 	RenderList &rl = render_list[RENDER_LIST_OPAQUE];
-	for (uint32_t i = 0; i < visbuf_submitted_surfaces.size(); i++) {
-		rl.add_element(visbuf_submitted_surfaces[i]);
+	for (GeometryInstanceSurfaceDataCache *surf : visbuf_submitted_surfaces) {
+		surf->owner->flags_cache &= ~uint32_t(INSTANCE_DATA_FLAG_FADE_BLENDED);
+		rl.add_element(surf);
 	}
+	_draw_cluster_list_as_nodes();
 	rl.sort_by_key();
 	scene_state.skin_from = UINT32_MAX;
 	visbuf_submitted_surfaces.clear();

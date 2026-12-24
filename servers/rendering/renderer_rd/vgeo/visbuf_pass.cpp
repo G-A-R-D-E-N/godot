@@ -448,6 +448,7 @@ void VisbufPass::cleanup() {
 	pending_bin_draws.clear();
 	pending_surface_count = 0;
 	pending_least_drawn = 0;
+	draws_kept = false;
 	live_depth_ready = false;
 
 	for (int i = 0; i < ATOMIC_VARIANT_MAX; i++) {
@@ -605,7 +606,7 @@ void VisbufPass::_log_telemetry(const Size2i &p_viewport_size) {
 				p_viewport_size.height,
 				int64_t(telemetry_frames),
 				int64_t(pending_surface_count),
-				int64_t(pending_cluster_total),
+				int64_t(_get_listed_clusters()),
 				int64_t(material_table.get_material_count()),
 				material_table.get_bindless_uniform_set().is_valid() ? 1 : 0,
 				live_frame_params.sun_intensity,
@@ -729,9 +730,9 @@ void VisbufPass::_print_last_stats() {
 	print_line(vformat("[GARDEN_VGEO_TREES] build_ms=%.1f surfaces_built=%d from_pack=%d unfit=%d stuck=%d full_tris=%d root_tris=%d surfaces_held=%d no_room=%d clusters=%d full_detail_clusters=%d used_mb=%.1f gpu_mb=%.1f holes=%d lod_error_px=%.2f %s",
 			pool->get_dag_build_usec() / 1000.0, surfaces, pool->get_saved_tree_count(), pool->get_unfit_tree_count(), stuck_surfaces, full_tris, root_tris, pool->get_surface_count(), pool->get_refused_surface_count(), pool->get_meshlet_count(), pool->get_dag_full_detail_clusters(),
 			pool->get_used_bytes() / 1048576.0, pool->get_gpu_bytes() / 1048576.0, pool->get_hole_count(), get_lod_error_px(), pool->describe_open_jobs()));
-	print_line(vformat("[GARDEN_VGEO_STATS] objects=%d objects_out_of_view=%d objects_hidden=%d objects_looked_again=%d tested=%d out_of_view=%d hidden=%d looked_again=%d drawn=%d tris=%d opaque=%d+%d alpha=%d+%d pieces=%d+%d refused=%d without_piece=%d batches=%d placements=%d placements_written=%d listed=%d",
+	print_line(vformat("[GARDEN_VGEO_STATS] objects=%d objects_out_of_view=%d objects_hidden=%d objects_looked_again=%d tested=%d out_of_view=%d hidden=%d looked_again=%d drawn=%d tris=%d opaque=%d+%d alpha=%d+%d pieces=%d+%d refused=%d without_piece=%d batches=%d placements=%d placements_written=%d listed=%d kept=%d kept_slots=%d",
 			st[9], st[10], st[11], st[7], st[12], st[13], st[14], st[8], st[15], st[16], st[0], st[1], st[2], st[3], st[5], st[6], st[17], st[18],
-			pending_batches.size(), placement_ranges.get_used(), placements_written, pending_cluster_total));
+			pending_batches.size(), placement_ranges.get_used(), placements_written, _get_listed_clusters(), draws_kept ? kept_count : 0u, kept_batches.size()));
 }
 
 void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data) {
@@ -749,7 +750,7 @@ void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data) {
 }
 
 void VisbufPass::_coarsen_when_crowded() {
-	const bool may_crowd = pending_cluster_total > MAX_LIVE_CLUSTERS && get_lod_error_px() > 0.0f;
+	const bool may_crowd = _get_listed_clusters() > MAX_LIVE_CLUSTERS && get_lod_error_px() > 0.0f;
 	if (!may_crowd) {
 		crowd_error_scale = 1.0f;
 	} else if ((crowd_check_frame++ % 4u) == 0u) {
@@ -851,6 +852,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.camera_pos[1] = float(p_frame.camera_position.y);
 	pc.camera_pos[2] = float(p_frame.camera_position.z);
 	pc.camera_pos[3] = get_lod_error_px() * crowd_error_scale;
+	pc.first_batch = p_inputs.first_batch;
 	pc.batch_count = p_inputs.batch_count;
 	pc.max_pieces = MAX_PIECES;
 	pc.max_clusters = max_clusters_capacity;

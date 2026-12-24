@@ -245,6 +245,7 @@ void RendererSceneCull::_instance_pair(Instance *p_A, Instance *p_B) {
 			if (geom->projector_count == 1) {
 				InstanceData &idata = A->scenario->instance_data[A->array_index];
 				idata.flags |= InstanceData::FLAG_GEOM_PROJECTOR_SOFTSHADOW_DIRTY;
+				_take_out_of_cluster_list(A);
 			}
 		}
 
@@ -253,6 +254,7 @@ void RendererSceneCull::_instance_pair(Instance *p_A, Instance *p_B) {
 			if (geom->softshadow_count == 1) {
 				InstanceData &idata = A->scenario->instance_data[A->array_index];
 				idata.flags |= InstanceData::FLAG_GEOM_PROJECTOR_SOFTSHADOW_DIRTY;
+				_take_out_of_cluster_list(A);
 			}
 		}
 
@@ -320,6 +322,7 @@ void RendererSceneCull::_instance_pair(Instance *p_A, Instance *p_B) {
 		if (A->scenario && A->array_index >= 0) {
 			InstanceData &idata = A->scenario->instance_data[A->array_index];
 			idata.flags |= InstanceData::FLAG_GEOM_VOXEL_GI_DIRTY;
+			_take_out_of_cluster_list(A);
 		}
 
 	} else if (B->base_type == RSE::INSTANCE_VOXEL_GI && A->base_type == RSE::INSTANCE_LIGHT) {
@@ -375,6 +378,7 @@ void RendererSceneCull::_instance_unpair(Instance *p_A, Instance *p_B) {
 			if (geom->projector_count == 0) {
 				InstanceData &idata = A->scenario->instance_data[A->array_index];
 				idata.flags |= InstanceData::FLAG_GEOM_PROJECTOR_SOFTSHADOW_DIRTY;
+				_take_out_of_cluster_list(A);
 			}
 		}
 
@@ -388,6 +392,7 @@ void RendererSceneCull::_instance_unpair(Instance *p_A, Instance *p_B) {
 			if (geom->softshadow_count == 0) {
 				InstanceData &idata = A->scenario->instance_data[A->array_index];
 				idata.flags |= InstanceData::FLAG_GEOM_PROJECTOR_SOFTSHADOW_DIRTY;
+				_take_out_of_cluster_list(A);
 			}
 		}
 
@@ -449,6 +454,7 @@ void RendererSceneCull::_instance_unpair(Instance *p_A, Instance *p_B) {
 		if (A->scenario && A->array_index >= 0) {
 			InstanceData &idata = A->scenario->instance_data[A->array_index];
 			idata.flags |= InstanceData::FLAG_GEOM_VOXEL_GI_DIRTY;
+			_take_out_of_cluster_list(A);
 		}
 
 	} else if (B->base_type == RSE::INSTANCE_VOXEL_GI && A->base_type == RSE::INSTANCE_LIGHT) {
@@ -762,6 +768,7 @@ void RendererSceneCull::instance_set_base(RID p_instance, RID p_base) {
 
 				ERR_FAIL_NULL(geom->geometry_instance);
 
+				geom->geometry_instance->set_instance(instance->self);
 				geom->geometry_instance->set_skeleton(instance->skeleton);
 				geom->geometry_instance->set_material_override(instance->material_override);
 				geom->geometry_instance->set_material_overlay(instance->material_overlay);
@@ -872,6 +879,7 @@ void RendererSceneCull::instance_set_scenario(RID p_instance, RID p_scenario) {
 		instance->scenario->instances.remove(&instance->scenario_item);
 
 		if (instance->indexer_id.is_valid()) {
+			instance->known_until_frame = RSG::rasterizer->get_frame_number() + 2;
 			_unpair_instance(instance);
 		}
 
@@ -1316,6 +1324,7 @@ void RendererSceneCull::instance_set_extra_visibility_margin(RID p_instance, rea
 void RendererSceneCull::instance_set_ignore_culling(RID p_instance, bool p_enabled) {
 	Instance *instance = instance_owner.get_or_null(p_instance);
 	ERR_FAIL_NULL(instance);
+	_take_out_of_cluster_list(instance);
 	instance->ignore_all_culling = p_enabled;
 
 	if (instance->scenario && instance->array_index >= 0) {
@@ -1405,6 +1414,8 @@ void RendererSceneCull::instance_geometry_set_flag(RID p_instance, RSE::Instance
 	ERR_FAIL_NULL(instance);
 
 	//ERR_FAIL_COND(((1 << instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK));
+
+	_take_out_of_cluster_list(instance);
 
 	switch (p_flags) {
 		case RSE::INSTANCE_FLAG_USE_BAKED_LIGHT: {
@@ -1692,7 +1703,32 @@ bool RendererSceneCull::_update_instance_visibility_depth(Instance *p_instance) 
 	return cycle_detected;
 }
 
+void RendererSceneCull::_take_out_of_cluster_list(Instance *p_instance) {
+	if (((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && p_instance->base_data) {
+		static_cast<InstanceGeometryData *>(p_instance->base_data)->geometry_instance->leave_cluster_list();
+	}
+}
+
+bool RendererSceneCull::instance_can_stay_in_cluster_list(RID p_instance) const {
+	const Instance *instance = instance_owner.get_or_null(p_instance);
+	if (instance == nullptr || instance->scenario == nullptr || instance->array_index < 0 || instance->visibility_parent) {
+		return false;
+	}
+	const InstanceData &idata = instance->scenario->instance_data[instance->array_index];
+	return idata.visibility_index == -1 && idata.parent_array_index == -1 && InstanceData::can_stay_in_cluster_list(idata.flags);
+}
+
+void RendererSceneCull::instance_set_in_cluster_list(RID p_instance, bool p_listed) {
+	const Instance *instance = instance_owner.get_or_null(p_instance);
+	if (instance == nullptr || instance->scenario == nullptr || instance->array_index < 0) {
+		return;
+	}
+	uint32_t &flags = instance->scenario->instance_data[instance->array_index].flags;
+	flags = p_listed ? flags | InstanceData::FLAG_IN_CLUSTER_LIST : flags & ~uint32_t(InstanceData::FLAG_IN_CLUSTER_LIST);
+}
+
 void RendererSceneCull::_update_instance_visibility_dependencies(Instance *p_instance) const {
+	_take_out_of_cluster_list(p_instance);
 	bool is_geometry_instance = ((1 << p_instance->base_type) & RSE::INSTANCE_GEOMETRY_MASK) && p_instance->base_data;
 	bool has_visibility_range = p_instance->visibility_range_begin > 0.0 || p_instance->visibility_range_end > 0.0;
 	bool needs_visibility_cull = has_visibility_range && is_geometry_instance && p_instance->array_index != -1;
@@ -2265,6 +2301,7 @@ void RendererSceneCull::_unpair_instance(Instance *p_instance) {
 	if (!p_instance->indexer_id.is_valid()) {
 		return; //nothing to do
 	}
+	_take_out_of_cluster_list(p_instance);
 
 	while (p_instance->pairs.first()) {
 		InstancePair *pair = p_instance->pairs.first()->self();
@@ -3355,6 +3392,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 	Scenario *const scenario = cull_data.scenario;
 	Cull *const cull_state = cull_data.cull;
 	const uint32_t visible_layers = cull_data.visible_layers;
+	const uint32_t skipped_in_camera = cull_data.skips_cluster_list ? uint32_t(InstanceData::FLAG_IN_CLUSTER_LIST) : 0u;
 	const bool has_ray_scene = cull_state->ray_scene_region.has_volume();
 	const uint32_t shadow_count = cull_state->shadow_count;
 	const uint32_t sdfgi_region_count = cull_state->sdfgi.region_count;
@@ -3419,7 +3457,7 @@ void RendererSceneCull::_scene_cull(CullData &cull_data, InstanceCullResult &cul
 				}
 			}
 
-			if (InstanceData::draws_in_camera(idata.flags) && ((LAYER_CHECK && IN_FRUSTUM(cull_state->frustum) && VIS_CHECK && !OCCLUSION_CULLED) || (idata.flags & InstanceData::FLAG_IGNORE_ALL_CULLING))) {
+			if (!(idata.flags & skipped_in_camera) && InstanceData::draws_in_camera(idata.flags) && ((LAYER_CHECK && IN_FRUSTUM(cull_state->frustum) && VIS_CHECK && !OCCLUSION_CULLED) || (idata.flags & InstanceData::FLAG_IGNORE_ALL_CULLING))) {
 				uint32_t base_type = idata.flags & InstanceData::FLAG_BASE_TYPE_MASK;
 				if (base_type == RSE::INSTANCE_LIGHT) {
 					cull_result.lights.push_back(idata.instance);
@@ -4001,6 +4039,7 @@ void RendererSceneCull::_render_scene(const RendererSceneRender::CameraData *p_c
 		cull_data.shadow_atlas = using_shadows ? p_shadow_atlas : RID();
 		cull_data.cam_transform = p_camera_data->main_transform;
 		cull_data.visible_layers = p_visible_layers;
+		cull_data.skips_cluster_list = scene_render->begin_cluster_list(p_render_buffers, p_scenario, p_visible_layers, p_reflection_probe);
 		cull_data.render_reflection_probe = render_reflection_probe;
 		cull_data.occlusion_buffer = RendererSceneOcclusionCull::get_singleton()->buffer_get_ptr(p_viewport);
 		cull_data.camera_matrix = &p_camera_data->main_projection;
@@ -4995,6 +5034,7 @@ void RendererSceneCull::_update_dirty_instance(Instance *p_instance) const {
 	}
 
 	const uint64_t t2 = unlikely(diag_split) ? OS::get_singleton()->get_ticks_usec() : 0;
+	p_instance->put_off_since_usec = 0;
 	_instance_update_list.remove(&p_instance->update_item);
 
 	UpdateTimes parts;
@@ -5109,26 +5149,85 @@ void RendererSceneCull::update_dirty_instances() const {
 	_new_instances_budget_usec = waits_for_pipelines && GLOBAL_GET_CACHED(float, "rendering/limits/forward_renderer/add_at_once_above_size") > 0.0f ? CLAMP((inst_t0 - _last_instance_update_usec) / 20, 1500u, 20000u) : 1500u;
 	_new_instances_budget_usec = MAX(_new_instances_budget_usec, _least_new_instances_budget_usec);
 	_last_instance_update_usec = inst_t0;
-	SelfList<Instance>::List deferred_new_instances;
-	while (_instance_update_list.first()) {
-		Instance *inst = _instance_update_list.first()->self();
-		if (inst_processed >= 64u && !inst->indexer_id.is_valid() && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH) && OS::get_singleton() && (OS::get_singleton()->get_ticks_usec() - inst_t0) >= _new_instances_budget_usec) {
-			_instance_update_list.remove(&inst->update_item);
-			deferred_new_instances.add(&inst->update_item);
-			if (waits_for_pipelines && inst->scenario != nullptr && inst->visible) {
-				if (inst->update_aabb) {
-					_update_instance_aabb(inst);
-				}
-				_deferred_bounds.push_back(inst->transform.xform(inst->aabb));
+	static const bool log_put_off = OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").to_float() > 0.0;
+	const uint64_t frame = RSG::rasterizer->get_frame_number();
+	SelfList<Instance>::List new_instances;
+	SelfList<Instance>::List new_unseen_instances;
+	const auto update_known_instances = [&]() {
+		while (_instance_update_list.first()) {
+			Instance *inst = _instance_update_list.first()->self();
+			if (!inst->indexer_id.is_valid() && !inst->was_in_scene && !inst->pipeline_wait_item.in_list() && inst->known_until_frame < frame && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH)) {
+				_instance_update_list.remove(&inst->update_item);
+				(inst->visible && inst->scenario != nullptr ? new_instances : new_unseen_instances).add(&inst->update_item);
+				continue;
 			}
-			continue;
+			if (unlikely(log_put_off) && inst_processed >= 64u && !inst->indexer_id.is_valid() && inst->visible && inst->scenario != nullptr && (inst->base_type == RSE::INSTANCE_MESH || inst->base_type == RSE::INSTANCE_MULTIMESH) && OS::get_singleton()->get_ticks_usec() - inst_t0 >= _new_instances_budget_usec) {
+				_put_off_log.shown_again_late++;
+			}
+			_update_dirty_instance(inst);
+			inst_processed++;
+		}
+	};
+	update_known_instances();
+	const uint64_t new_t0 = OS::get_singleton()->get_ticks_usec();
+	uint32_t new_added = 0;
+	while (SelfList<Instance> *E = new_instances.first()) {
+		if (new_added >= LEAST_NEW_INSTANCES && OS::get_singleton()->get_ticks_usec() - new_t0 >= _new_instances_budget_usec) {
+			break;
+		}
+		Instance *inst = E->self();
+		new_instances.remove(E);
+		_instance_update_list.add(E);
+		if (inst->put_off_since_usec > 0u) {
+			_put_off_log.longest_usec = MAX(_put_off_log.longest_usec, new_t0 - inst->put_off_since_usec);
 		}
 		_update_dirty_instance(inst);
-		inst_processed++;
+		new_added++;
 	}
-	while (SelfList<Instance> *D = deferred_new_instances.first()) {
-		deferred_new_instances.remove(D);
-		_instance_update_list.add(D);
+	while (SelfList<Instance> *E = new_unseen_instances.first()) {
+		if (OS::get_singleton()->get_ticks_usec() - new_t0 >= _new_instances_budget_usec) {
+			break;
+		}
+		new_unseen_instances.remove(E);
+		_instance_update_list.add(E);
+		_update_dirty_instance(E->self());
+	}
+	if (unlikely(log_put_off) && new_added > 0u) {
+		const uint64_t work_usec = OS::get_singleton()->get_ticks_usec() - new_t0;
+		if (work_usec > _put_off_log.most_work_usec) {
+			_put_off_log.most_work_usec = work_usec;
+			_put_off_log.most_work_objects = new_added;
+		}
+	}
+	update_known_instances();
+	while (SelfList<Instance> *E = new_unseen_instances.first()) {
+		new_unseen_instances.remove(E);
+		_instance_update_list.add(E);
+	}
+	uint32_t put_off = 0;
+	while (SelfList<Instance> *E = new_instances.first()) {
+		Instance *inst = E->self();
+		new_instances.remove(E);
+		_instance_update_list.add(E);
+		inst->put_off_since_usec = inst->put_off_since_usec > 0u ? inst->put_off_since_usec : inst_t0;
+		put_off++;
+		if (waits_for_pipelines) {
+			if (inst->update_aabb) {
+				_update_instance_aabb(inst);
+			}
+			_deferred_bounds.push_back(inst->transform.xform(inst->aabb));
+		}
+	}
+	if (unlikely(log_put_off)) {
+		_put_off_log.most_in_picture = MAX(_put_off_log.most_in_picture, put_off);
+		_put_off_log.pictures += put_off > 0u ? 1u : 0u;
+		if (inst_t0 - _put_off_log.printed_usec >= 1000000u) {
+			if (_put_off_log.pictures > 0u || _put_off_log.shown_again_late > 0u || _put_off_log.most_work_usec > 0u) {
+				print_line(vformat("[GARDEN_PUT_OFF] new objects waiting now=%d most in one picture=%d pictures with waiting=%d longest wait=%.1f ms, most work in one picture=%.2f ms for %d new objects, shown again when the time was used up=%d", put_off, _put_off_log.most_in_picture, _put_off_log.pictures, _put_off_log.longest_usec * 0.001, _put_off_log.most_work_usec * 0.001, _put_off_log.most_work_objects, _put_off_log.shown_again_late));
+			}
+			_put_off_log = PutOffLog();
+			_put_off_log.printed_usec = inst_t0;
+		}
 	}
 
 	// Update dirty resources after dirty instances as instance updates may affect resources.

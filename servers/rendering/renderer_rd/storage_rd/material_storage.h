@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/os/spin_lock.h"
+#include "core/templates/hash_set.h"
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
@@ -344,6 +346,10 @@ private:
 	SelfList<Material>::List material_update_list;
 	Mutex material_update_list_mutex;
 	std::atomic<uint64_t> visbuf_material_epoch = { 1 };
+	std::atomic<bool> visbuf_notes_changes = { false };
+	SpinLock visbuf_changes_lock;
+	HashSet<RID> visbuf_changed_materials;
+	void _note_visbuf_change(Material *p_material);
 
 	static void _material_uniform_set_erased(void *p_material);
 
@@ -535,6 +541,8 @@ public:
 		const Material *material = material_owner.get_or_null(p_material);
 		return material ? material->visbuf_version : 0u;
 	}
+	void visbuf_note_changes(bool p_enabled);
+	void visbuf_take_changed_materials(HashSet<RID> &r_materials);
 	_FORCE_INLINE_ uint64_t get_visbuf_material_epoch() const {
 		return visbuf_material_epoch.load(std::memory_order_relaxed);
 	}
@@ -547,6 +555,7 @@ public:
 	virtual bool material_casts_shadows(RID p_material) override;
 	virtual RSE::CullMode material_get_cull_mode(RID p_material) const override;
 	Variant material_get_declared_param(RID p_material, const StringName &p_param) const;
+	String material_get_shader_code(RID p_material) const;
 	int32_t material_get_instance_float_index(RID p_material, const StringName &p_param) const;
 	int32_t material_get_instance_vec4_index(RID p_material, const StringName &p_param) const;
 

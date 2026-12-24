@@ -2435,6 +2435,7 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 
 	for (Material *E : shader->owners) {
 		Material *material = E;
+		_note_visbuf_change(material);
 		material->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MATERIAL);
 		_material_queue_update(material, true, true);
 	}
@@ -2517,6 +2518,11 @@ Variant MaterialStorage::material_get_declared_param(RID p_material, const Strin
 		return *value;
 	}
 	return material->shader->data->get_default_parameter(p_param);
+}
+
+String MaterialStorage::material_get_shader_code(RID p_material) const {
+	Material *material = material_owner.get_or_null(p_material);
+	return material && material->shader ? material->shader->code : String();
 }
 
 int32_t MaterialStorage::material_get_instance_float_index(RID p_material, const StringName &p_param) const {
@@ -2739,6 +2745,32 @@ MaterialStorage::ShaderData *MaterialStorage::material_get_shader_data(RID p_mat
 	return nullptr;
 }
 
+void MaterialStorage::_note_visbuf_change(Material *p_material) {
+	p_material->visbuf_version++;
+	if (p_material->data) {
+		p_material->data->visbuf_mat_epoch = 0;
+	}
+	if (visbuf_notes_changes.load(std::memory_order_relaxed)) {
+		visbuf_changes_lock.lock();
+		visbuf_changed_materials.insert(p_material->self);
+		visbuf_changes_lock.unlock();
+	}
+}
+
+void MaterialStorage::visbuf_note_changes(bool p_enabled) {
+	visbuf_changes_lock.lock();
+	visbuf_changed_materials.clear();
+	visbuf_notes_changes.store(p_enabled, std::memory_order_relaxed);
+	visbuf_changes_lock.unlock();
+}
+
+void MaterialStorage::visbuf_take_changed_materials(HashSet<RID> &r_materials) {
+	r_materials.clear();
+	visbuf_changes_lock.lock();
+	SWAP(r_materials, visbuf_changed_materials);
+	visbuf_changes_lock.unlock();
+}
+
 void MaterialStorage::material_set_param(RID p_material, const StringName &p_param, const Variant &p_value) {
 	Material *material = material_owner.get_or_null(p_material);
 	ERR_FAIL_NULL(material);
@@ -2767,10 +2799,7 @@ void MaterialStorage::material_set_param(RID p_material, const StringName &p_par
 	if (unlikely(set_log.enabled)) {
 		set_log.changed[p_param]++;
 	}
-	material->visbuf_version++;
-	if (material->data) {
-		material->data->visbuf_mat_epoch = 0;
-	}
+	_note_visbuf_change(material);
 	garden_ray_scene_material_changed(p_material);
 
 	if (material->shader && material->shader->data) { //shader is valid
@@ -2809,10 +2838,7 @@ void MaterialStorage::material_set_params(RID p_material, const RenderingServerT
 	if (!changed) {
 		return;
 	}
-	material->visbuf_version++;
-	if (material->data) {
-		material->data->visbuf_mat_epoch = 0;
-	}
+	_note_visbuf_change(material);
 	garden_ray_scene_material_changed(p_material);
 	_material_queue_update(material, true, true);
 }

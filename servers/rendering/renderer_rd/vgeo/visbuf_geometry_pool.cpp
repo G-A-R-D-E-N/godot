@@ -57,6 +57,7 @@ struct VisbufGeometryPool::AsyncBuildJob {
 	uint64_t since_usec = 0;
 	const VisbufTreePackEntry *saved_tree = nullptr;
 	RenderingServerTypes::SurfaceData surface;
+	AABB mesh_aabb;
 	LocalVector<VisbufResidentVertexGpu> src_verts;
 	LocalVector<uint32_t> src_indices;
 	VisbufClusterDag::Result dag;
@@ -197,6 +198,10 @@ String VisbufGeometryPool::describe_open_jobs() {
 
 void VisbufGeometryPool::cleanup() {
 	print_line("[GARDEN_VGEO_JOBS] At the end: " + describe_open_jobs());
+	print_line(vformat("[GARDEN_VGEO_POOL] At the end: used_mb=%.1f taken_mb=%.1f vertices_mb=%.1f of %.1f triangles_mb=%.1f of %.1f clusters_mb=%.1f of %.1f", get_used_bytes() / 1048576.0, get_gpu_bytes() / 1048576.0,
+			vertex_ranges.get_used() * double(sizeof(VisbufPackedVertexGpu)) / 1048576.0, gpu_vertex_capacity * double(sizeof(VisbufPackedVertexGpu)) / 1048576.0,
+			triangle_ranges.get_used() / 1048576.0, gpu_tri_byte_capacity / 1048576.0,
+			meshlet_ranges.get_used() * double(sizeof(VisbufMeshletDescGpu)) / 1048576.0, gpu_meshlet_capacity * double(sizeof(VisbufMeshletDescGpu)) / 1048576.0));
 	shutting_down.store(true, std::memory_order_release);
 	LocalVector<AsyncBuildJob *> jobs_to_wait;
 	{
@@ -262,7 +267,7 @@ bool VisbufGeometryPool::ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t
 	const uint32_t max_cap = UINT32_MAX / p_elem_size;
 	uint64_t new_cap = MAX(r_cap, p_start_cap);
 	while (new_cap < p_needed) {
-		new_cap += new_cap / 2u;
+		new_cap += MIN(new_cap / 2u, MOST_GROWTH_BYTES / p_elem_size);
 	}
 	new_cap = MIN(new_cap, uint64_t(max_cap)) & ~uint64_t(3);
 	const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
@@ -418,6 +423,124 @@ static void _compute_surface_sphere(const LocalVector<VisbufClusterDag::Cluster>
 	r_sphere[3] = whole.radius * 1.001f;
 }
 
+static uint32_t _pack_normal_tangent(const VisbufResidentVertexGpu &p_vertex) {
+	const float nx = MAX(float(int16_t(p_vertex.normal_oct & 0xFFFFu)) / 32767.0f, -1.0f);
+	const float ny = MAX(float(int16_t(p_vertex.normal_oct >> 16u)) / 32767.0f, -1.0f);
+	const int32_t ox = CLAMP(int32_t(Math::round(nx * 1023.0f)), -1023, 1023);
+	const int32_t oy = CLAMP(int32_t(Math::round(ny * 1023.0f)), -1023, 1023);
+	const auto unfold = [](float p_x, float p_y) {
+		Vector3 v(p_x, p_y, 1.0f - Math::abs(p_x) - Math::abs(p_y));
+		if (v.z < 0.0f) {
+			v.x = (1.0f - Math::abs(p_y)) * (p_x >= 0.0f ? 1.0f : -1.0f);
+			v.y = (1.0f - Math::abs(p_x)) * (p_y >= 0.0f ? 1.0f : -1.0f);
+		}
+		return v.normalized();
+	};
+	const Vector3 n = unfold(ox / 1023.0f, oy / 1023.0f);
+	const Vector3 t = unfold(float(p_vertex.tangent_oct_sign & 0x7FFFu) * (2.0f / 32766.0f) - 1.0f, float((p_vertex.tangent_oct_sign >> 15u) & 0x7FFFu) * (2.0f / 32766.0f) - 1.0f);
+	const double side = Math::abs(ox) + Math::abs(oy) <= 1023 ? 1.0 : -1.0;
+	const double a = -1.0 / (side + n.z);
+	const double b = n.x * n.y * a;
+	const Vector3 across(1.0 + side * n.x * n.x * a, side * b, -side * n.x);
+	const Vector3 along(b, side + n.y * n.y * a, -n.y);
+	const double angle = Math::atan2(double(t.dot(along)), double(t.dot(across)));
+	const uint32_t turn = uint32_t(int32_t(Math::round(angle * (1024.0 / Math::TAU))) & 1023);
+	return uint32_t(ox + 1023) | (uint32_t(oy + 1023) << 11u) | (turn << 22u);
+}
+
+static double _get_grid_step(double p_extent, double p_farthest, double p_most_steps) {
+	static constexpr double MOST_EXACT_STEPS = 8388608.0;
+	const double needed = MAX(p_extent / p_most_steps, p_farthest / MOST_EXACT_STEPS);
+	return Math::pow(2.0, Math::ceil(Math::log2(MAX(needed, 1e-9))));
+}
+
+void VisbufGeometryPool::_pack_vertices(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const AABB &p_mesh_aabb, PackedSurface &r_out) {
+	static constexpr double MOST_STEPS = 2097150.0;
+	static constexpr double MOST_UV_STEPS = 65534.0;
+	static constexpr double ROOM = 1.001;
+	double low[3] = { DBL_MAX, DBL_MAX, DBL_MAX };
+	double high[3] = { -DBL_MAX, -DBL_MAX, -DBL_MAX };
+	for (const VisbufResidentVertexGpu &v : p_vertices) {
+		const float position[3] = { v.px, v.py, v.pz };
+		for (uint32_t k = 0; k < 3u; k++) {
+			low[k] = MIN(low[k], double(position[k]));
+			high[k] = MAX(high[k], double(position[k]));
+		}
+	}
+	double extent = 0.0;
+	double farthest = 0.0;
+	for (uint32_t k = 0; k < 3u; k++) {
+		extent = MAX(extent, MAX(high[k] - low[k], double(p_mesh_aabb.size[k]) * ROOM));
+		farthest = MAX(farthest, MAX(MAX(Math::abs(low[k]), Math::abs(high[k])), MAX(Math::abs(double(p_mesh_aabb.position[k])), Math::abs(double(p_mesh_aabb.position[k] + p_mesh_aabb.size[k]))) * ROOM));
+	}
+	const double step = _get_grid_step(extent, farthest, MOST_STEPS);
+	double base[3];
+	for (uint32_t k = 0; k < 3u; k++) {
+		base[k] = Math::floor(low[k] / step);
+	}
+	double uv_extent = 0.0;
+	double uv_farthest = 0.0;
+	LocalVector<Vector2> uv_lows;
+	uv_lows.resize(r_out.meshlets.size());
+	r_out.vertices.resize(p_vertices.size());
+	for (uint32_t mi = 0; mi < r_out.meshlets.size(); mi++) {
+		VisbufMeshletDescGpu &desc = r_out.meshlets[mi];
+		for (uint32_t k = 0; k < 3u; k++) {
+			desc.position_grid[k] = float(base[k] * step);
+		}
+		desc.position_grid[3] = float(step);
+		double uv_low[2] = { DBL_MAX, DBL_MAX };
+		double uv_high[2] = { -DBL_MAX, -DBL_MAX };
+		for (uint32_t i = 0; i < desc.vertex_count; i++) {
+			const VisbufResidentVertexGpu &v = p_vertices[desc.vertex_offset + i];
+			const float uv[2] = { v.u, v.v };
+			for (uint32_t k = 0; k < 2u; k++) {
+				if (Math::is_finite(uv[k])) {
+					uv_low[k] = MIN(uv_low[k], double(uv[k]));
+					uv_high[k] = MAX(uv_high[k], double(uv[k]));
+				}
+			}
+		}
+		for (uint32_t k = 0; k < 2u; k++) {
+			if (uv_high[k] < uv_low[k]) {
+				uv_low[k] = uv_high[k] = 0.0;
+			}
+			uv_lows[mi][k] = uv_low[k];
+			uv_extent = MAX(uv_extent, uv_high[k] - uv_low[k]);
+			uv_farthest = MAX(uv_farthest, MAX(Math::abs(uv_low[k]), Math::abs(uv_high[k])));
+		}
+	}
+	const double uv_step = _get_grid_step(uv_extent, uv_farthest, MOST_UV_STEPS);
+	for (uint32_t mi = 0; mi < r_out.meshlets.size(); mi++) {
+		VisbufMeshletDescGpu &desc = r_out.meshlets[mi];
+		double uv_base[2];
+		for (uint32_t k = 0; k < 2u; k++) {
+			uv_base[k] = Math::floor(double(uv_lows[mi][k]) / uv_step);
+			desc.uv_range[k] = float(uv_base[k] * uv_step);
+			desc.uv_range[2u + k] = float(uv_step);
+		}
+		for (uint32_t i = 0; i < desc.vertex_count; i++) {
+			const VisbufResidentVertexGpu &v = p_vertices[desc.vertex_offset + i];
+			VisbufPackedVertexGpu &packed = r_out.vertices[desc.vertex_offset + i];
+			const float position[3] = { v.px, v.py, v.pz };
+			uint32_t steps[3];
+			for (uint32_t k = 0; k < 3u; k++) {
+				steps[k] = uint32_t(CLAMP(Math::round(double(position[k]) / step) - base[k], 0.0, 2097151.0));
+			}
+			packed.position_low = steps[0] | (steps[1] << 21u);
+			packed.position_high = (steps[1] >> 11u) | (steps[2] << 10u) | (v.tangent_oct_sign & 0x80000000u);
+			packed.normal_tangent = _pack_normal_tangent(v);
+			const float uv[2] = { v.u, v.v };
+			uint32_t uv_steps[2];
+			for (uint32_t k = 0; k < 2u; k++) {
+				uv_steps[k] = Math::is_finite(uv[k]) ? uint32_t(CLAMP(Math::round(double(uv[k]) / uv_step) - uv_base[k], 0.0, 65535.0)) : 0u;
+			}
+			packed.uv = uv_steps[0] | (uv_steps[1] << 16u);
+			packed.color_rgba8 = v.color_rgba8;
+		}
+	}
+}
+
 void VisbufGeometryPool::_pack_surface(AsyncBuildJob &p_job) {
 	const LocalVector<VisbufClusterDag::Cluster> &clusters = p_job.dag.clusters;
 	struct ByParentError {
@@ -442,7 +565,8 @@ void VisbufGeometryPool::_pack_surface(AsyncBuildJob &p_job) {
 	float surface_sphere[4];
 	_compute_surface_sphere(clusters, surface_sphere);
 	PackedSurface &out = p_job.packed;
-	out.vertices.resize(vertex_total);
+	LocalVector<VisbufResidentVertexGpu> vertices;
+	vertices.resize(vertex_total);
 	out.triangle_bytes.resize_initialized(triangle_total);
 	out.meshlets.resize(clusters.size());
 	uint32_t vertex_offset = 0;
@@ -450,7 +574,7 @@ void VisbufGeometryPool::_pack_surface(AsyncBuildJob &p_job) {
 	for (uint32_t ci = 0; ci < clusters.size(); ci++) {
 		const VisbufClusterDag::Cluster &c = clusters[order[ci]];
 		for (uint32_t v = 0; v < c.vertices.size(); v++) {
-			out.vertices[vertex_offset + v] = p_job.src_verts[c.vertices[v]];
+			vertices[vertex_offset + v] = p_job.src_verts[c.vertices[v]];
 		}
 		memcpy(out.triangle_bytes.ptr() + triangle_offset, c.triangles.ptr(), c.triangles.size());
 
@@ -469,6 +593,7 @@ void VisbufGeometryPool::_pack_surface(AsyncBuildJob &p_job) {
 		vertex_offset += c.vertices.size();
 		triangle_offset += (c.triangles.size() + 3u) & ~3u;
 	}
+	_pack_vertices(vertices, p_job.mesh_aabb, out);
 }
 
 bool VisbufGeometryPool::_take_saved_tree(AsyncBuildJob &p_job) {
@@ -487,14 +612,15 @@ bool VisbufGeometryPool::_take_saved_tree(AsyncBuildJob &p_job) {
 	out.meshlets.resize(head.clusters);
 	out.triangle_bytes.resize_initialized(head.triangle_bytes);
 	memcpy(out.triangle_bytes.ptr(), view.triangles, head.triangle_bytes);
-	out.vertices.resize(head.vertex_numbers);
+	LocalVector<VisbufResidentVertexGpu> vertices;
+	vertices.resize(head.vertex_numbers);
 	bool usable = true;
 	for (uint32_t v = 0; v < head.vertex_numbers; v++) {
 		const uint32_t number = view.get_vertex(v);
 		if (number < source_vertices) {
-			out.vertices[v] = p_job.src_verts[number];
+			vertices[v] = p_job.src_verts[number];
 		} else if (number - source_vertices < head.extra_vertices) {
-			out.vertices[v] = view.extra[number - source_vertices];
+			vertices[v] = view.extra[number - source_vertices];
 		} else {
 			usable = false;
 			break;
@@ -527,6 +653,7 @@ bool VisbufGeometryPool::_take_saved_tree(AsyncBuildJob &p_job) {
 		unfit_trees.fetch_add(1u, std::memory_order_relaxed);
 		return false;
 	}
+	_pack_vertices(vertices, p_job.mesh_aabb, out);
 	saved_trees.fetch_add(1u, std::memory_order_relaxed);
 	dag_total_surfaces.fetch_add(1u, std::memory_order_relaxed);
 	dag_total_tris.fetch_add(head.source_triangles, std::memory_order_relaxed);
@@ -548,7 +675,7 @@ bool VisbufGeometryPool::_commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_me
 	if (get_used_bytes() + data.get_bytes() > _get_limit_bytes()) {
 		return false;
 	}
-	range.vertex_offset = vertex_ranges.take(range.vertex_count, UINT32_MAX / sizeof(VisbufResidentVertexGpu));
+	range.vertex_offset = vertex_ranges.take(range.vertex_count, UINT32_MAX / sizeof(VisbufPackedVertexGpu));
 	range.triangle_offset = triangle_ranges.take(range.triangle_bytes, UINT32_MAX);
 	range.meshlet_offset = meshlet_ranges.take(range.meshlet_count, MAX_POOL_MESHLETS);
 	if (range.vertex_offset == UINT32_MAX || range.triangle_offset == UINT32_MAX || range.meshlet_offset == UINT32_MAX) {
@@ -665,7 +792,7 @@ void VisbufGeometryPool::name_mesh(RID p_mesh_rid, const String &p_mesh_path) {
 	has_nameless.store(!nameless_jobs.is_empty(), std::memory_order_release);
 }
 
-bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t p_surface_index, const String &p_mesh_path, uint32_t &r_pending_token) {
+bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t p_surface_index, const String &p_mesh_path, const AABB &p_mesh_aabb, uint32_t &r_pending_token) {
 	r_pending_token = 0;
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	if (!wtp || shutting_down.load(std::memory_order_acquire)) {
@@ -686,6 +813,7 @@ bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::Surfa
 	job->mesh_rid = p_mesh_rid;
 	job->token = token;
 	job->surface = p_surface;
+	job->mesh_aabb = p_surface.whole_mesh_aabb.has_surface() ? p_surface.whole_mesh_aabb : p_mesh_aabb;
 	job->surface_index = p_surface_index;
 	job->mesh_path = p_mesh_path;
 	job->vertex_count = p_surface.vertex_count;
@@ -856,15 +984,19 @@ bool VisbufGeometryPool::flush_uploads() {
 		triangle_end = MAX(triangle_end, upload.range.triangle_offset + upload.range.triangle_bytes);
 		meshlet_end = MAX(meshlet_end, upload.range.meshlet_offset + upload.range.meshlet_count);
 	}
-	const bool fits = ensure_gpu_buffer(vertex_buffer, gpu_vertex_capacity, vertex_end, sizeof(VisbufResidentVertexGpu), 2097152u) &&
-			ensure_gpu_buffer(triangle_buffer, gpu_tri_byte_capacity, triangle_end, sizeof(uint8_t), 16777216u) &&
-			ensure_gpu_buffer(meshlet_buffer, gpu_meshlet_capacity, meshlet_end, sizeof(VisbufMeshletDescGpu), 131072u);
+	static const uint64_t start_bytes = uint64_t(MAX(int(GLOBAL_GET("rendering/occlusion/visbuf_pool_start_mb")), 0)) << 20u;
+	const uint32_t vertex_start = MAX(2097152u, uint32_t(start_bytes * 64u / 100u / sizeof(VisbufPackedVertexGpu)));
+	const uint32_t triangle_start = MAX(16777216u, uint32_t(start_bytes * 27u / 100u));
+	const uint32_t meshlet_start = MAX(131072u, uint32_t(start_bytes * 9u / 100u / sizeof(VisbufMeshletDescGpu)));
+	const bool fits = ensure_gpu_buffer(vertex_buffer, gpu_vertex_capacity, vertex_end, sizeof(VisbufPackedVertexGpu), vertex_start) &&
+			ensure_gpu_buffer(triangle_buffer, gpu_tri_byte_capacity, triangle_end, sizeof(uint8_t), triangle_start) &&
+			ensure_gpu_buffer(meshlet_buffer, gpu_meshlet_capacity, meshlet_end, sizeof(VisbufMeshletDescGpu), meshlet_start);
 	if (!fits) {
 		ERR_PRINT_ONCE("The graphics card has no memory left for cluster geometry.");
 		return false;
 	}
 	for (const PendingUpload &upload : pending_uploads) {
-		rd->buffer_update(vertex_buffer, upload.range.vertex_offset * uint32_t(sizeof(VisbufResidentVertexGpu)), upload.range.vertex_count * uint32_t(sizeof(VisbufResidentVertexGpu)), upload.data.vertices.ptr());
+		rd->buffer_update(vertex_buffer, upload.range.vertex_offset * uint32_t(sizeof(VisbufPackedVertexGpu)), upload.range.vertex_count * uint32_t(sizeof(VisbufPackedVertexGpu)), upload.data.vertices.ptr());
 		rd->buffer_update(triangle_buffer, upload.range.triangle_offset, upload.range.triangle_bytes, upload.data.triangle_bytes.ptr());
 		rd->buffer_update(meshlet_buffer, upload.range.meshlet_offset * uint32_t(sizeof(VisbufMeshletDescGpu)), upload.range.meshlet_count * uint32_t(sizeof(VisbufMeshletDescGpu)), upload.data.meshlets.ptr());
 	}

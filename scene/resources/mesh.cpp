@@ -1781,7 +1781,12 @@ void ArrayMesh::_set_surfaces(const Array &p_surfaces) {
 	if (mesh.is_valid()) {
 		//if mesh exists, it needs to be updated
 		RS::get_singleton()->mesh_clear(mesh);
+		AABB whole_aabb;
 		for (int i = 0; i < surface_data.size(); i++) {
+			whole_aabb = i == 0 ? surface_data[i].aabb : whole_aabb.merge(surface_data[i].aabb);
+		}
+		for (int i = 0; i < surface_data.size(); i++) {
+			surface_data.write[i].whole_mesh_aabb = whole_aabb;
 			RS::get_singleton()->mesh_add_surface(mesh, surface_data[i]);
 		}
 	} else {

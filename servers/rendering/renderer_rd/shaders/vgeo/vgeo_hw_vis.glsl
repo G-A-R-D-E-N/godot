@@ -23,7 +23,7 @@ layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
 } placements;
 
 layout(set = 0, binding = 3, std430) readonly buffer ResidentVertexBuffer {
-	ResidentVertex vertices[];
+	PackedVertex vertices[];
 } resident_vertices;
 
 layout(set = 0, binding = 4, std430) readonly buffer PackedTrianglesBuffer {
@@ -67,19 +67,20 @@ void main() {
 	}
 
 	uint local_vtx = read_tri_index(m.triangle_offset + tri_id * 3u + corner);
-	ResidentVertex rv = resident_vertices.vertices[m.vertex_offset + local_vtx];
+	PackedVertex packed_vertex = resident_vertices.vertices[m.vertex_offset + local_vtx];
 
 	float pull = 1.0;
 	if ((cref.draw_flags & VGEO_DRAW_DEPTH_OFFSET) != 0u && cref.material_id != 0xFFFFFFFFu) {
 		pull -= float(material_table.materials[cref.material_id].flags >> 24u) * 0.0001;
 	}
-	gl_Position = vgeo_project_vertex(placement, cluster_view.data, vec3(rv.px, rv.py, rv.pz), pull);
+	gl_Position = vgeo_project_vertex(placement, cluster_view.data, vgeo_unpack_position(packed_vertex, m), pull);
+	gl_Position.z += gl_Position.z * float(cref.material_id & VGEO_DEPTH_RANK_MASK) * cluster_view.data.camera_low.w;
 	v_vis_payload = vgeo_pack_payload32(slot, tri_id);
 #ifndef USE_HW_ROP_OPAQUE
 	v_fade_alpha = vgeo_get_fade(cref.draw_flags);
 	v_mat_id = cref.material_id;
 	v_alpha_clip = cref.draw_flags & VGEO_DRAW_ALPHA_CLIP;
-	v_uv = vec2(rv.u, rv.v);
+	v_uv = vgeo_unpack_uv(packed_vertex, m);
 #endif
 }
 

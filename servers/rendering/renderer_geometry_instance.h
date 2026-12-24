@@ -43,6 +43,9 @@ public:
 
 	virtual void _mark_dirty() = 0;
 
+	virtual void set_instance(RID p_instance) {}
+	virtual void leave_cluster_list() {}
+
 	virtual void set_skeleton(RID p_skeleton) = 0;
 	virtual void set_material_override(RID p_override) = 0;
 	virtual void set_material_overlay(RID p_overlay) = 0;

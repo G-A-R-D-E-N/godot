@@ -92,6 +92,9 @@ void RenderGeometryInstanceBase::set_lod_bias(float p_lod_bias) {
 }
 
 void RenderGeometryInstanceBase::set_layer_mask(uint32_t p_layer_mask) {
+	if (layer_mask != p_layer_mask) {
+		leave_cluster_list();
+	}
 	layer_mask = p_layer_mask;
 }
 
@@ -114,10 +117,12 @@ void RenderGeometryInstanceBase::set_change_fade_alpha(float p_alpha) {
 
 void RenderGeometryInstanceBase::set_transparency(float p_transparency) {
 	force_alpha = CLAMP(1.0 - p_transparency, 0, 1);
+	leave_cluster_list();
 }
 
 void RenderGeometryInstanceBase::set_fade_group(uint8_t p_group) {
 	fade_group = p_group;
+	leave_cluster_list();
 }
 
 float RenderGeometryInstanceBase::get_fade_alpha(const Vector3 &p_origin, float p_distance_scale, bool p_range_fade, bool p_change_fade) const {

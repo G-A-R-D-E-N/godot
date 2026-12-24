@@ -104,6 +104,8 @@ public:
 
 	virtual void instance_teleport(RID p_instance) = 0;
 	virtual bool instance_waits_for_pipelines(RID p_instance) const = 0;
+	virtual bool instance_can_stay_in_cluster_list(RID p_instance) const { return false; }
+	virtual void instance_set_in_cluster_list(RID p_instance, bool p_listed) {}
 	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const = 0;
 	virtual void set_new_instances_budget(int p_usec) = 0;
 

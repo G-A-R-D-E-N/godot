@@ -290,7 +290,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 			!uses_world_coordinates && !uses_screen_texture && !uses_depth_texture && !uses_back_depth_texture &&
 			!uses_normal_texture && !uses_transmittance && !uses_particle_trails && !uses_point_size;
 	visbuf_eligible = draws_as_clusters && !unshaded && !uses_vertex_time;
-	cluster_eligible = draws_as_clusters && !(uses_vertex && uses_vertex_time) && !uses_z_clip_scale && !reads_draw_index && !reads_instance_custom && !reads_bones;
+	cluster_eligible = draws_as_clusters && !(uses_vertex && uses_vertex_time) && !(alpha_clip && (uses_vertex_time || uses_fragment_time)) && !uses_z_clip_scale && !reads_draw_index && !reads_instance_custom && !reads_bones;
 }
 
 bool SceneShaderForwardClustered::ShaderData::is_animated() const {

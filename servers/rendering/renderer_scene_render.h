@@ -59,6 +59,7 @@ public:
 	virtual RenderGeometryInstance *geometry_instance_create(RID p_base) = 0;
 	virtual void geometry_instance_free(RenderGeometryInstance *p_geometry_instance) = 0;
 	virtual uint32_t geometry_instance_get_pair_mask() = 0;
+	virtual bool begin_cluster_list(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, uint32_t p_visible_layers, RID p_reflection_probe) { return false; }
 
 	/* Lights matched up to Geometry Instances */
 	virtual uint32_t get_max_lights_total() = 0;

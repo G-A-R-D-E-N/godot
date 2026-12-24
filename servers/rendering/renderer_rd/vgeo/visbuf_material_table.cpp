@@ -30,6 +30,7 @@
 
 #include "visbuf_material_table.h"
 
+#include "core/config/project_settings.h"
 #include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
@@ -98,6 +99,7 @@ void VisbufMaterialTable::cleanup() {
 	material_versions.clear();
 	material_rids.clear();
 	material_feedback.clear();
+	material_traits.clear();
 	free_material_ids.clear();
 	blank_material = UINT32_MAX;
 	streamed_materials = 0;
@@ -201,6 +203,14 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 				ms->material_get_declared_param(p_material_rid, SNAME("grow")).get_type() != Variant::NIL) {
 			return false;
 		}
+		const String shader_code = ms->material_get_shader_code(p_material_rid);
+		static const char *OTHER_LIGHTING[] = { "specular_disabled", "specular_toon", "diffuse_toon", "diffuse_lambert_wrap", "ambient_light_disabled", "shadows_disabled", "vertex_lighting", "fog_disabled", "specular_occlusion_", "triplanar_texture(", "*= COLOR" };
+		for (const char *mode : OTHER_LIGHTING) {
+			if (shader_code.contains(mode)) {
+				return false;
+			}
+		}
+		static const bool burley_allowed = !bool(GLOBAL_GET("rendering/shading/overrides/force_lambert_over_burley"));
 		VisbufMaterialDescGpu sdesc = {};
 		Color col(1.0f, 1.0f, 1.0f, 1.0f);
 		_read_color(std_albedo_v, col);
@@ -212,7 +222,8 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		sdesc.metallic_roughness_emissive[0] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("metallic")), 0.0f), 0.0f, 1.0f);
 		sdesc.metallic_roughness_emissive[1] = CLAMP(_read_float(std_rough_v, 0.5f), 0.0f, 1.0f);
 		sdesc.metallic_roughness_emissive[2] = 1.0f;
-		sdesc.metallic_roughness_emissive[3] = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular")), 0.5f) * 2.0f, 0.0f, 1.0f);
+		const float std_specular = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("specular")), 0.5f), 0.0f, 1.0f);
+		sdesc.metallic_roughness_emissive[3] = 4.0f * std_specular * std_specular;
 		sdesc.uv_scale_offset[0] = 1.0f;
 		sdesc.uv_scale_offset[1] = 1.0f;
 		sdesc.uv_scale_offset[2] = 0.0f;
@@ -241,7 +252,7 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		sdesc.specular_weight_range[0] = 0.0f;
 		sdesc.specular_weight_range[1] = 1.0f;
 		sdesc.spec_tex_index = INVALID_TEX_INDEX;
-		sdesc.extra_flags = normal_scale;
+		sdesc.extra_flags = normal_scale | MAT_EXTRA_ENGINE_SKY | (burley_allowed && shader_code.contains("diffuse_burley") ? MAT_EXTRA_BURLEY : 0u);
 		const RID alb_tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("texture_albedo")));
 		if (alb_tex.is_valid()) {
 			const uint32_t slot = _register_texture(alb_tex, true);
@@ -652,6 +663,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 		rejected_materials.erase(p_material_rid);
 		materials[id] = desc;
 		material_versions[id] = cur_ver;
+		material_traits[id] = { p_uses_vertex, p_alpha_clip };
 		_set_material_feedback(id);
 		_mark_material_dirty(id);
 		return id;
@@ -678,6 +690,7 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 		material_versions.push_back(cur_ver);
 		material_rids.push_back(p_material_rid);
 		material_feedback.push_back(RID());
+		material_traits.push_back(ShaderTraits());
 	} else {
 		id = free_material_ids[free_material_ids.size() - 1];
 		free_material_ids.resize(free_material_ids.size() - 1);
@@ -686,25 +699,51 @@ uint32_t VisbufMaterialTable::get_or_register_material(RID p_material_rid, bool 
 		material_rids[id] = p_material_rid;
 		material_feedback[id] = RID();
 	}
+	material_traits[id] = { p_uses_vertex, p_alpha_clip };
 	_set_material_feedback(id);
 	_mark_material_dirty(id);
 	material_to_id.insert(p_material_rid, id);
 	return id;
 }
 
+uint32_t VisbufMaterialTable::find_material(RID p_material_rid) const {
+	const uint32_t *id = material_to_id.getptr(p_material_rid);
+	return id ? *id : UINT32_MAX;
+}
+
+bool VisbufMaterialTable::refresh_material(uint32_t p_id) {
+	if (p_id == blank_material) {
+		return true;
+	}
+	const ShaderTraits traits = material_traits[p_id];
+	return get_or_register_material(material_rids[p_id], traits.uses_vertex, traits.alpha_clip) == p_id;
+}
+
 uint32_t VisbufMaterialTable::get_blank_material() {
-	if (blank_material == UINT32_MAX && materials.size() < MAX_MATERIALS) {
-		blank_material = materials.size();
+	if (blank_material == UINT32_MAX && (!free_material_ids.is_empty() || materials.size() < MAX_MATERIALS)) {
 		VisbufMaterialDescGpu desc = {};
 		desc.albedo_tex_index = INVALID_TEX_INDEX;
 		desc.normal_tex_index = INVALID_TEX_INDEX;
 		desc.orm_tex_index = INVALID_TEX_INDEX;
 		desc.spec_tex_index = INVALID_TEX_INDEX;
 		desc.feedback_index = UINT32_MAX;
-		materials.push_back(desc);
-		material_versions.push_back(0);
-		material_rids.push_back(RID());
-		material_feedback.push_back(RID());
+		if (free_material_ids.is_empty()) {
+			blank_material = materials.size();
+			materials.push_back(desc);
+			material_versions.push_back(0);
+			material_rids.push_back(RID());
+			material_feedback.push_back(RID());
+			material_traits.push_back(ShaderTraits());
+		} else {
+			blank_material = free_material_ids[free_material_ids.size() - 1];
+			free_material_ids.resize(free_material_ids.size() - 1);
+			materials[blank_material] = desc;
+			material_versions[blank_material] = 0;
+			material_rids[blank_material] = RID();
+			material_feedback[blank_material] = RID();
+			material_traits[blank_material] = ShaderTraits();
+		}
+		_mark_material_dirty(blank_material);
 	}
 	return blank_material;
 }

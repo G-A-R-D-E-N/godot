@@ -540,7 +540,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 #endif
 	if (!s->buffers_failed && mesh->blend_shape_count == 0 && VisbufPass::is_visbuf_hybrid_enabled()) {
 		MutexLock lock(mesh_surfaces_mutex);
-		VisbufGeometryPool::get_singleton()->enqueue_surface_async(p_surface, p_mesh, mesh->surface_count - 1, mesh->path, s->visbuf_meshlet_offset);
+		VisbufGeometryPool::get_singleton()->enqueue_surface_async(p_surface, p_mesh, mesh->surface_count - 1, mesh->path, mesh->aabb, s->visbuf_meshlet_offset);
 	}
 
 	for (MeshInstance *mi : mesh->instances) {
@@ -578,6 +578,12 @@ RSE::BlendShapeMode MeshStorage::mesh_get_blend_shape_mode(RID p_mesh) const {
 	return mesh->blend_shape_mode;
 }
 
+static void _notify_cluster_data_changed(Dependency &p_dependency) {
+	if (VisbufPass::has_kept_batches()) {
+		p_dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_CLUSTER_DATA);
+	}
+}
+
 void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
 	ERR_FAIL_COND(p_data.is_empty());
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
@@ -592,6 +598,7 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	const uint8_t *r = p_data.ptr();
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->vertex_buffer, p_offset, data_size, r);
 	_mesh_surface_release_clusters(*mesh->surfaces[p_surface]);
+	_notify_cluster_data_changed(mesh->dependency);
 }
 
 void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -608,6 +615,7 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 	const uint8_t *r = p_data.ptr();
 	RD::get_singleton()->buffer_update(mesh->surfaces[p_surface]->attribute_buffer, p_offset, data_size, r);
 	_mesh_surface_release_clusters(*mesh->surfaces[p_surface]);
+	_notify_cluster_data_changed(mesh->dependency);
 }
 
 void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int p_offset, const Vector<uint8_t> &p_data) {
@@ -2107,6 +2115,7 @@ void MeshStorage::_multimesh_instance_set_transform(RID p_multimesh, int p_index
 		dataptr[11] = p_transform.origin.z;
 	}
 	multimesh->visbuf_xform_version++;
+	_notify_cluster_data_changed(multimesh->dependency);
 
 	_multimesh_mark_dirty(multimesh, p_index, true);
 }
@@ -2337,6 +2346,7 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 			multimesh->visbuf_buffer_copy.clear();
 		}
 		multimesh->visbuf_xform_version++;
+		_notify_cluster_data_changed(multimesh->dependency);
 	}
 
 	if (multimesh->data_cache.size()) {

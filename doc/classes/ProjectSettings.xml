@@ -4222,6 +4222,7 @@
 			The time (in milliseconds) per mipmap level of quality decay for textures that are no longer visible. When a streamed texture is not requested by the feedback system (e.g., it's off-screen or occluded), its resolution will gradually decrease by one mipmap level for each interval of this duration.
 			For example, with the default value of [code]5000[/code] ms, a texture that hasn't been visible for 10 seconds will have its quality reduced by 2 mipmap levels.
 			Set to [code]0[/code] to disable inactivity decay entirely, keeping textures at their last requested resolution indefinitely.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]true[/code]. Textures then keep their resolution until the budget is reached, and the ones that have not been visible for the longest time are reduced first.
 		</member>
 		<member name="rendering/textures/streaming/keep_unmeasured_full" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], only textures that are used by materials whose shader writes [code]STREAMING_LOD[/code] can be loaded at a smaller size. Textures of other materials, decals, light projectors, area lights and canvas items keep their full size.
@@ -4243,6 +4244,9 @@
 		</member>
 		<member name="rendering/textures/streaming/portable_compressed" type="bool" setter="" getter="" default="false">
 			If [code]true[/code] and [member rendering/textures/streaming/enabled] is on, VRAM-compressed [PortableCompressedTexture2D] resources with mipmaps that are loaded from their own file take part in texture streaming like [StreamedTexture2D].
+		</member>
+		<member name="rendering/textures/streaming/unseen_lod" type="int" setter="" getter="" default="13">
+			The LOD (mipmap level) that streamed textures are loaded at while they have not been visible yet. Textures that are visible are always loaded first. Lower values make objects look sharp sooner when they come into view, at the cost of more memory. The default value of [code]13[/code] keeps unseen textures at [member rendering/textures/streaming/max_lod].
 		</member>
 		<member name="rendering/textures/vram_compression/cache_gpu_compressor" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the GPU texture compressor will cache the local RenderingDevice and its resources (shaders and pipelines), making subsequent imports faster at the cost of increased memory usage.

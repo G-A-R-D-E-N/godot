@@ -44,7 +44,7 @@ layout(set = 2, binding = 2, std430) restrict readonly buffer ClusterPlacements 
 cluster_placements;
 
 layout(set = 2, binding = 3, std430) restrict readonly buffer ClusterVertices {
-	ResidentVertex items[];
+	PackedVertex items[];
 }
 cluster_vertices;
 
@@ -849,22 +849,21 @@ void main() {
 	}
 	uint byte_offset = meshlet.triangle_offset + triangle_index * 3u + corner;
 	uint local_vertex = (cluster_triangles.packed_bytes[byte_offset >> 2u] >> ((byte_offset & 3u) * 8u)) & 0xFFu;
-	ResidentVertex resident = cluster_vertices.items[meshlet.vertex_offset + local_vertex];
+	ResidentVertex resident = vgeo_unpack_vertex(cluster_vertices.items[meshlet.vertex_offset + local_vertex], meshlet);
 
 	uint instance_index = cluster.instance_row;
 	instance_index_interp = instance_index;
 	cluster_front_interp = flip_winding ? 0u : 1u;
 
 	color_attrib = unpackUnorm4x8(resident.color_rgba8);
-	uv_attrib = vec2(resident.u, resident.v);
-	vec3 vertex = vec3(resident.px, resident.py, resident.pz);
+	uv_attrib = resident.uv;
+	vec3 vertex = resident.position;
 #if defined(NORMAL_USED) || defined(TANGENT_USED)
-	vec3 normal = vgeo_unpack_oct_snorm16(resident.normal_oct);
+	vec3 normal = resident.normal;
 #endif
 #ifdef TANGENT_USED
-	float binormal_sign;
-	vec3 tangent = vgeo_unpack_oct_tan15(resident.tangent_oct_sign, binormal_sign);
-	vec3 binormal = normalize(cross(normal, tangent) * binormal_sign);
+	vec3 tangent = resident.tangent;
+	vec3 binormal = normalize(cross(normal, tangent) * resident.tangent_sign);
 #endif
 
 	vec4 screen_position;
@@ -1658,9 +1657,13 @@ void fragment_shader(in SceneData scene_data) {
 	float dithered_fade_alpha = alpha_highp;
 	bool fade_blended = sc_dithered_instance_fade() && bool(instances.data[instance_index].flags & INSTANCE_FLAGS_FADE_BLENDED);
 
+#ifdef CLUSTER_DRAW
+	alpha_highp = 1.0;
+#else
 	if (sc_dithered_instance_fade()) {
 		alpha_highp = 1.0;
 	}
+#endif
 
 #ifdef TANGENT_USED
 	vec3 binormal = binormal_interp;

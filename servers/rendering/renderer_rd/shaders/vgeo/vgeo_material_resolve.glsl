@@ -38,7 +38,7 @@ layout(set = 0, binding = 4, std430) readonly buffer PlacementsBuffer {
 } placements;
 
 layout(set = 0, binding = 5, std430) readonly buffer ResidentVertexBuffer {
-	ResidentVertex vertices[];
+	PackedVertex vertices[];
 } resident_vertices;
 
 layout(set = 0, binding = 6, std430) readonly buffer PackedTrianglesBuffer {
@@ -384,12 +384,17 @@ struct ShadedSurface {
 	bool compat_f0;
 	bool specular_adds;
 	bool no_sky_mirror;
+	bool engine_sky;
+	bool burley;
 };
 
 vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	vec3 n = p.normal;
 	vec3 v = p.view;
 	float ndv = clamp(dot(n, v), 0.0001, 1.0);
+	float fv = 1.0 - ndv;
+	float fv2 = fv * fv;
+	float fv5 = fv2 * fv2 * fv;
 
 	vec3 dielectric;
 	vec3 diffuse_albedo = p.albedo;
@@ -404,16 +409,18 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	float specular = clamp(2.5 * sqrt(max(dielectric.r, max(dielectric.g, dielectric.b))), 0.0, 1.0);
 	vec3 f0 = mix(vec3(0.16 * specular * specular), diffuse_albedo, p.metallic);
 
+	vec2 dfg_terms = textureLod(sampler2D(dfg, clamp_linear_sampler), vec2(ndv, 1.0 - p.filtered_roughness), 0.0).rg;
+	vec3 energy = vec3(1.0) + f0 * (1.0 / dfg_terms.g - 1.0);
 	vec3 direct = vec3(0.0);
 	vec3 l = resolve_frame.sun_dir_intensity.xyz;
 	float ndl = min(dot(n, l), 1.0);
 	if (ndl > 0.0) {
 		float shadow = sample_directional_shadow(p.position, p.geo_normal, p_frag_coord);
 		if (shadow > 0.0) {
-			vec3 energy = vec3(1.0) + f0 * (1.0 / textureLod(sampler2D(dfg, clamp_linear_sampler), vec2(ndv, 1.0 - p.filtered_roughness), 0.0).g - 1.0);
 			vec3 h = normalize(l + v);
 			float ndh = clamp(dot(n, h), 0.0, 1.0);
-			float fl = 1.0 - clamp(dot(l, h), 0.0, 1.0);
+			float ldh = clamp(dot(l, h), 0.0, 1.0);
+			float fl = 1.0 - ldh;
 			float fl2 = fl * fl;
 			float alpha = clamp(p.filtered_roughness, 0.045, 1.0);
 			alpha *= alpha;
@@ -423,6 +430,12 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 			vec3 fresnel = f0 + (vec3(clamp(dot(f0, vec3(16.5)), p.metallic, 1.0)) - f0) * (fl2 * fl2 * fl);
 			vec3 mirror = energy * fresnel * min(k * k * (1.0 / 3.14159265), 65504.0) * min(g, 65504.0) * resolve_frame.surface_params.z;
 			vec3 diffuse = diffuse_albedo * ((1.0 - p.metallic) * (1.0 / 3.14159265));
+			if (p.burley) {
+				float grazing = 2.0 * ldh * ldh * p.filtered_roughness - 0.5;
+				float nl = 1.0 - ndl;
+				float nl2 = nl * nl;
+				diffuse *= (1.0 + grazing * fv5) * (1.0 + grazing * nl2 * nl2 * nl);
+			}
 			direct = (diffuse + mirror) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
 		}
 	}
@@ -440,19 +453,23 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 		ambient_light = mix(ambient_light, rad_amb * resolve_frame.sun_color_ambient.a, resolve_frame.ambient_color_mix.a);
 	}
 
-	float fv = 1.0 - ndv;
-	float fv2 = fv * fv;
-	float fv5 = fv2 * fv2 * fv;
 	vec3 gloss = vec3(1.0 - p.roughness);
 	vec3 dielectric_sky = dielectric + (max(gloss, dielectric) - dielectric) * fv5;
 	vec3 metal_sky = p.albedo + (max(gloss, p.albedo) - p.albedo) * fv5;
-	vec3 ambient = ambient_light * p.albedo * (p.specular_adds ? vec3(1.0) : vec3(1.0) - dielectric_sky) * ((1.0 - p.metallic) * p.occlusion);
+	vec3 ambient = ambient_light * p.albedo * (p.specular_adds || p.engine_sky ? vec3(1.0) : vec3(1.0) - dielectric_sky) * ((1.0 - p.metallic) * p.occlusion);
 	if (resolve_frame.mirror_light.w > 0.5 && !p.no_sky_mirror) {
 		vec3 refl = reflect(-v, n);
 		refl = mix(refl, n, p.filtered_roughness * p.filtered_roughness);
 		float horizon = min(1.0 + dot(refl, (params.output_flags & 64u) != 0u ? p.geo_normal : n), 1.0);
 		vec3 weight = mix(p.compat_f0 ? dielectric_sky : p.specular_color * dielectric_sky, min(p.specular_weight * metal_sky, vec3(1.0)), p.metallic);
 		weight *= clamp(pow(ndv + p.occlusion, exp2(-16.0 * p.filtered_roughness * p.filtered_roughness - 1.0)) - 1.0 + p.occlusion, 0.0, 1.0);
+		if (p.engine_sky) {
+			weight = energy * ((clamp(50.0 * f0.g, p.metallic, 1.0) - f0) * dfg_terms.r + f0 * dfg_terms.g);
+			if ((params.output_flags & 1024u) != 0u) {
+				float seen = min(dot(ambient_light, vec3(0.3, 0.59, 0.11)) * 8.0, 1.0);
+				weight *= max(min((1.0 - p.filtered_roughness) * p.metallic * seen * 10.0, 1.0), seen);
+			}
+		}
 		vec3 mirrored = resolve_frame.mirror_light.rgb;
 		if (resolve_frame.mirror_light.w < 1.5) {
 			mirrored *= sky_mirror_light(refl, p.filtered_roughness) * (horizon * horizon);
@@ -621,14 +638,16 @@ void main() {
 	bool compat_f0 = false;
 	bool specular_adds = false;
 	bool no_sky_mirror = false;
+	bool engine_sky = false;
+	bool burley = false;
 
 	if (valid_px) {
 		VisbufPlacement placement = placements.items[cref.placement_index];
 		bool double_sided = (cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) != 0u;
 		uint base = m.triangle_offset + tri_id * 3u;
-		ResidentVertex v0 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 0u)];
-		ResidentVertex v1 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 1u)];
-		ResidentVertex v2 = resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 2u)];
+		ResidentVertex v0 = vgeo_unpack_vertex(resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 0u)], m);
+		ResidentVertex v1 = vgeo_unpack_vertex(resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 1u)], m);
+		ResidentVertex v2 = vgeo_unpack_vertex(resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 2u)], m);
 
 		uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
 		VisbufMaterialDesc mat = material_table.materials[mat_idx];
@@ -636,9 +655,11 @@ void main() {
 		spec_color = mat.specular_color_ior.rgb;
 		specular_adds = (mat.extra_flags & 64u) != 0u;
 		no_sky_mirror = (mat.extra_flags & 32u) != 0u;
-		vec3 wp0 = vgeo_place(placement, vec3(v0.px, v0.py, v0.pz));
-		vec3 wp1 = vgeo_place(placement, vec3(v1.px, v1.py, v1.pz));
-		vec3 wp2 = vgeo_place(placement, vec3(v2.px, v2.py, v2.pz));
+		engine_sky = (mat.extra_flags & 128u) != 0u;
+		burley = (mat.extra_flags & 256u) != 0u;
+		vec3 wp0 = vgeo_place(placement, v0.position);
+		vec3 wp1 = vgeo_place(placement, v1.position);
+		vec3 wp2 = vgeo_place(placement, v2.position);
 		float depth_off = float(mat.flags >> 24u) * 0.0001;
 		if (depth_off > 0.0) {
 			wp0 = mix(wp0, resolve_frame.camera_pos_exposure.xyz, depth_off);
@@ -664,9 +685,9 @@ void main() {
 			bool non_uniform = (abs(c0_sq - c1_sq) + abs(c0_sq - c2_sq)) > (c0_sq * 1e-3);
 			mat3 nrm_mat = (non_uniform && abs(m3_det) > 1e-12) ? transpose(inverse(m3)) : m3;
 			float inv_scale = 1.0 / max(vgeo_get_scale(placement), 1e-4);
-			vec3 ln0 = vgeo_unpack_oct_snorm16(v0.normal_oct);
-			vec3 ln1 = vgeo_unpack_oct_snorm16(v1.normal_oct);
-			vec3 ln2 = vgeo_unpack_oct_snorm16(v2.normal_oct);
+			vec3 ln0 = v0.normal;
+			vec3 ln1 = v1.normal;
+			vec3 ln2 = v2.normal;
 			world_normal = normalize(nrm_mat * (ln0 * bc.bary.x + ln1 * bc.bary.y + ln2 * bc.bary.z));
 			bool seen_from_behind = double_sided && dot(cross(wp2 - wp0, wp1 - wp0), resolve_frame.camera_pos_exposure.xyz - wp0) < 0.0;
 			if (seen_from_behind) {
@@ -677,9 +698,9 @@ void main() {
 			vec3 dnrm_dy = m3 * (ln0 * bc.dbary_dy.x + ln1 * bc.dbary_dy.y + ln2 * bc.dbary_dy.z);
 			normal_var = clamp((dot(dnrm_dx, dnrm_dx) + dot(dnrm_dy, dnrm_dy)) * (inv_scale * inv_scale), 0.0, 1.0);
 
-			vec2 uv0 = vec2(v0.u, v0.v);
-			vec2 uv1 = vec2(v1.u, v1.v);
-			vec2 uv2 = vec2(v2.u, v2.v);
+			vec2 uv0 = v0.uv;
+			vec2 uv1 = v1.uv;
+			vec2 uv2 = v2.uv;
 			vec2 uv = uv0 * bc.bary.x + uv1 * bc.bary.y + uv2 * bc.bary.z;
 			vec2 duv_dx = uv0 * bc.dbary_dx.x + uv1 * bc.dbary_dx.y + uv2 * bc.dbary_dx.z;
 			vec2 duv_dy = uv0 * bc.dbary_dy.x + uv1 * bc.dbary_dy.y + uv2 * bc.dbary_dy.z;
@@ -741,13 +762,8 @@ void main() {
 			}
 
 			if ((mat.flags & 2u) != 0u && mat.normal_tex_index < uint(VGEO_MAX_TEXTURES)) {
-				float sign_w;
-				float tan_s1;
-				float tan_s2;
-				vec3 lt0 = vgeo_unpack_oct_tan15(v0.tangent_oct_sign, sign_w);
-				vec3 lt1 = vgeo_unpack_oct_tan15(v1.tangent_oct_sign, tan_s1);
-				vec3 lt2 = vgeo_unpack_oct_tan15(v2.tangent_oct_sign, tan_s2);
-				vec3 world_tan = m3 * (lt0 * bc.bary.x + lt1 * bc.bary.y + lt2 * bc.bary.z);
+				float sign_w = v0.tangent_sign;
+				vec3 world_tan = m3 * (v0.tangent * bc.bary.x + v1.tangent * bc.bary.y + v2.tangent * bc.bary.z);
 				world_tan -= world_normal * dot(world_normal, world_tan);
 				if (dot(world_tan, world_tan) > 1e-10) {
 					vec3 T = normalize(world_tan);
@@ -758,7 +774,7 @@ void main() {
 					}
 					vec3 nm = vec3(nm_xy, sqrt(max(1.0 - dot(nm_xy, nm_xy), 0.0)));
 					float normal_scale = unpackHalf2x16(mat.extra_flags).y;
-					nm = normalize(normal_scale < 1.0 ? mix(vec3(0.0, 0.0, 1.0), nm, normal_scale) : vec3(nm.xy * normal_scale, nm.z));
+					nm = normalize(normal_scale < 1.0 || engine_sky ? mix(vec3(0.0, 0.0, 1.0), nm, normal_scale) : vec3(nm.xy * normal_scale, nm.z));
 					world_normal = normalize(T * nm.x + B * nm.y + world_normal * nm.z);
 				}
 			}
@@ -811,6 +827,8 @@ void main() {
 	surface.compat_f0 = compat_f0;
 	surface.specular_adds = specular_adds;
 	surface.no_sky_mirror = no_sky_mirror;
+	surface.engine_sky = engine_sky;
+	surface.burley = burley;
 	uint debug_view = (params.output_flags >> 8u) & 3u;
 	if (debug_view != 0u) {
 		surface.albedo = debug_view_color(debug_view, cref, m, tri_id);

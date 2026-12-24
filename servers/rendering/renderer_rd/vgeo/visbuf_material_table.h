@@ -78,6 +78,8 @@ public:
 	static constexpr uint32_t MAT_EXTRA_ISOTROPIC_ALPHA = 1u << 4;
 	static constexpr uint32_t MAT_EXTRA_NO_SKY_MIRROR = 1u << 5;
 	static constexpr uint32_t MAT_EXTRA_SPECULAR_ADDS = 1u << 6;
+	static constexpr uint32_t MAT_EXTRA_ENGINE_SKY = 1u << 7;
+	static constexpr uint32_t MAT_EXTRA_BURLEY = 1u << 8;
 	static constexpr uint32_t MAT_EXTRA_NORMAL_SCALE_SHIFT = 16u;
 
 	enum RejectReason {
@@ -104,6 +106,11 @@ private:
 	LocalVector<uint32_t> material_versions;
 	LocalVector<RID> material_rids;
 	LocalVector<RID> material_feedback;
+	struct ShaderTraits {
+		bool uses_vertex = false;
+		bool alpha_clip = false;
+	};
+	LocalVector<ShaderTraits> material_traits;
 	LocalVector<uint32_t> free_material_ids;
 	uint32_t blank_material = UINT32_MAX;
 	uint32_t streamed_materials = 0;
@@ -175,6 +182,8 @@ public:
 	uint32_t get_or_register_material(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false);
 	uint32_t get_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip);
 	uint32_t get_blank_material();
+	uint32_t find_material(RID p_material_rid) const;
+	bool refresh_material(uint32_t p_id);
 	bool flush_and_prepare(RID p_resolve_shader, RID p_hw_shader = RID());
 	void cleanup();
 

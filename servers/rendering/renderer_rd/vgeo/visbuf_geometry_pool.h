@@ -54,11 +54,21 @@ struct VisbufResidentVertexGpu {
 	uint32_t color_rgba8;
 };
 
+struct VisbufPackedVertexGpu {
+	uint32_t position_low;
+	uint32_t position_high;
+	uint32_t normal_tangent;
+	uint32_t uv;
+	uint32_t color_rgba8;
+};
+
 struct VisbufMeshletDescGpu {
 	float bound_sphere[4];
 	float surface_sphere[4];
 	float lod_bounds[4];
 	float parent_lod_bounds[4];
+	float position_grid[4];
+	float uv_range[4];
 	uint32_t vertex_offset;
 	uint32_t triangle_offset;
 	uint32_t vertex_count;
@@ -69,8 +79,9 @@ struct VisbufMeshletDescGpu {
 	uint32_t page_id;
 };
 
-static_assert(sizeof(VisbufResidentVertexGpu) == 32, "VisbufResidentVertexGpu must be 32 bytes for std430.");
-static_assert(sizeof(VisbufMeshletDescGpu) == 96, "VisbufMeshletDescGpu must be 96 bytes for std430.");
+static_assert(sizeof(VisbufResidentVertexGpu) == 32, "VisbufResidentVertexGpu must stay 32 bytes, saved cluster trees hold it.");
+static_assert(sizeof(VisbufPackedVertexGpu) == 20, "VisbufPackedVertexGpu must be 20 bytes for std430.");
+static_assert(sizeof(VisbufMeshletDescGpu) == 128, "VisbufMeshletDescGpu must be 128 bytes for std430.");
 
 class VisbufTreePack;
 
@@ -95,14 +106,15 @@ class VisbufGeometryPool {
 	static constexpr uint32_t MAX_MESHLET_VERTS = 64u;
 	static constexpr uint32_t MAX_MESHLET_TRIS = 124u;
 	static constexpr uint32_t MAX_POOL_MESHLETS = 2097152u;
+	static constexpr uint64_t MOST_GROWTH_BYTES = 134217728u;
 
 	struct PackedSurface {
-		LocalVector<VisbufResidentVertexGpu> vertices;
+		LocalVector<VisbufPackedVertexGpu> vertices;
 		LocalVector<uint8_t> triangle_bytes;
 		LocalVector<VisbufMeshletDescGpu> meshlets;
 
 		uint64_t get_bytes() const {
-			return uint64_t(vertices.size()) * sizeof(VisbufResidentVertexGpu) + triangle_bytes.size() + uint64_t(meshlets.size()) * sizeof(VisbufMeshletDescGpu);
+			return uint64_t(vertices.size()) * sizeof(VisbufPackedVertexGpu) + triangle_bytes.size() + uint64_t(meshlets.size()) * sizeof(VisbufMeshletDescGpu);
 		}
 	};
 
@@ -166,6 +178,7 @@ class VisbufGeometryPool {
 
 	static uint64_t _get_limit_bytes();
 	bool _commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
+	static void _pack_vertices(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const AABB &p_mesh_aabb, PackedSurface &r_out);
 	static void _pack_surface(AsyncBuildJob &p_job);
 	static void _async_build_worker(void *p_userdata);
 	bool _take_saved_tree(AsyncBuildJob &p_job);
@@ -192,7 +205,7 @@ public:
 	VisbufGeometryPool();
 	~VisbufGeometryPool();
 
-	bool enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t p_surface_index, const String &p_mesh_path, uint32_t &r_pending_token);
+	bool enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t p_surface_index, const String &p_mesh_path, const AABB &p_mesh_aabb, uint32_t &r_pending_token);
 	void name_mesh(RID p_mesh_rid, const String &p_mesh_path);
 	void drain_completed_builds(const CommitTarget &p_target);
 	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count);
@@ -213,10 +226,10 @@ public:
 	uint32_t get_saved_tree_count() const { return saved_trees.load(std::memory_order_relaxed); }
 	uint32_t get_unfit_tree_count() const { return unfit_trees.load(std::memory_order_relaxed); }
 	uint64_t get_gpu_bytes() const {
-		return uint64_t(gpu_vertex_capacity) * sizeof(VisbufResidentVertexGpu) + gpu_tri_byte_capacity + uint64_t(gpu_meshlet_capacity) * sizeof(VisbufMeshletDescGpu);
+		return uint64_t(gpu_vertex_capacity) * sizeof(VisbufPackedVertexGpu) + gpu_tri_byte_capacity + uint64_t(gpu_meshlet_capacity) * sizeof(VisbufMeshletDescGpu);
 	}
 	uint64_t get_used_bytes() const {
-		return uint64_t(vertex_ranges.get_used()) * sizeof(VisbufResidentVertexGpu) + triangle_ranges.get_used() + uint64_t(meshlet_ranges.get_used()) * sizeof(VisbufMeshletDescGpu);
+		return uint64_t(vertex_ranges.get_used()) * sizeof(VisbufPackedVertexGpu) + triangle_ranges.get_used() + uint64_t(meshlet_ranges.get_used()) * sizeof(VisbufMeshletDescGpu);
 	}
 	void get_dag_stats(uint32_t &r_total_surf, uint32_t &r_stuck_surf, uint64_t &r_total_tris, uint64_t &r_root_tris) const {
 		r_total_surf = dag_total_surfaces.load(std::memory_order_relaxed);

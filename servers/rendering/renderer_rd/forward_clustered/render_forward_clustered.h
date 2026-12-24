@@ -823,6 +823,8 @@ private:
 		uint32_t surface_index = 0;
 		bool uses_lightmap_specular = false;
 		bool drawn_in_passes = false;
+		bool in_cluster_list = false;
+		uint32_t kept_bin = UINT32_MAX;
 		uint8_t surface_format_hash = 0;
 		uint32_t color_pass_inclusion_mask = 0;
 		uint32_t sorted_position = UINT32_MAX;
@@ -892,6 +894,13 @@ private:
 		GeometryInstanceSurfaceDataCache *surface_caches = nullptr;
 		SelfList<GeometryInstanceForwardClustered> dirty_list_element;
 		RendererRD::VisbufPass::Placements visbuf_placements;
+		RendererRD::VisbufPass::KeptBatches kept_batches;
+		RID instance;
+		uint32_t kept_index = UINT32_MAX;
+		uint32_t kept_surfaces = 0;
+		uint64_t kept_primitives = 0;
+		bool skipped_in_cull = false;
+		bool cluster_list_refused = false;
 		uint32_t transform_version = 0;
 		bool pipelines_ready = false;
 
@@ -899,6 +908,8 @@ private:
 				dirty_list_element(this) {}
 
 		virtual void _mark_dirty() override;
+		virtual void set_instance(RID p_instance) override { instance = p_instance; }
+		virtual void leave_cluster_list() override;
 		virtual bool are_pipelines_ready() override;
 
 		virtual void set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) override;
@@ -1219,6 +1230,8 @@ protected:
 			RID uniform_set;
 			uint32_t feedback_index = UINT32_MAX;
 			bool has_feedback = false;
+			SceneShaderForwardClustered::MaterialData *material = nullptr;
+			uint32_t kept_surfaces = 0;
 		};
 		struct Upload {
 			uint32_t from;
@@ -1228,6 +1241,7 @@ protected:
 		uint64_t list = 0;
 		ClusterContext *context = nullptr;
 		LocalVector<Bin> bins;
+		LocalVector<uint32_t> free_bins;
 		LocalVector<uint64_t> order;
 		RendererRD::VisbufRangeList rows;
 		LocalVector<Upload> uploads;
@@ -1235,6 +1249,34 @@ protected:
 		RID rows_buffer;
 		uint32_t rows_capacity = 0;
 	} cluster_draw;
+
+	struct ClusterList {
+		LocalVector<GeometryInstanceForwardClustered *> instances;
+		LocalVector<GeometryInstanceForwardClustered *> missed_in_cull;
+		LocalVector<uint32_t> changed_materials;
+		ObjectID render_buffers;
+		RID scenario;
+		uint32_t visible_layers = 0;
+		uint32_t features = 0;
+		uint64_t last_frame = 0;
+		uint64_t emptied_frame = 0;
+		uint64_t pixels = 0;
+		uint32_t surfaces = 0;
+		uint64_t primitives = 0;
+		bool in_view = false;
+		bool culled_without = false;
+	} cluster_list;
+
+	virtual bool begin_cluster_list(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, uint32_t p_visible_layers, RID p_reflection_probe) override;
+	bool _use_cluster_list(bool p_can_keep, uint32_t p_features);
+	void _drop_unkept_bins();
+	void _use_cluster_bin(uint32_t p_bin);
+	void _use_kept_bins();
+	void _keep_in_cluster_list(GeometryInstanceForwardClustered *p_inst, uint32_t p_first_surface, uint32_t p_first_batch, uint64_t p_primitives);
+	void _leave_cluster_list(GeometryInstanceForwardClustered *p_inst);
+	void _empty_cluster_list();
+	void _draw_cluster_list_as_nodes();
+	bool _has_cluster_surfaces() const { return !visbuf_submitted_surfaces.is_empty() || RendererRD::VisbufPass::draws_kept_batches(); }
 
 	static uint32_t _get_cluster_pipeline_flags(uint32_t p_color_pass_flags);
 	static void _set_cluster_context(ClusterContext &r_context, ClusterContext p_new);
@@ -1246,8 +1288,9 @@ protected:
 	uint32_t _update_cluster_row(GeometryInstanceSurfaceDataCache *p_surf, uint32_t p_feedback_index);
 	void _release_cluster_row(GeometryInstanceSurfaceDataCache *p_surf);
 	bool _flush_cluster_rows();
+	void _learn_cluster_lighting(const SceneShaderForwardClustered::ShaderSpecialization &p_specialization);
 	bool _can_draw_clusters(RenderBufferDataForwardClustered *p_rb_data, RID p_depth_framebuffer, PassMode p_depth_pass_mode, uint32_t p_color_pass_flags);
-	void _draw_clusters(RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear, RID p_render_pass_uniform_set, const Rect2 &p_region, bool p_color);
+	bool _draw_clusters(RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear, RID p_render_pass_uniform_set, const Rect2 &p_region, bool p_color);
 	void _draw_clusters_in_color(RID p_framebuffer, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_render_pass_uniform_set, const Rect2 &p_region, SceneShaderForwardClustered::ShaderSpecialization p_specialization);
 
 	struct NormalDrawNotes {

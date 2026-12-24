@@ -273,7 +273,8 @@ public:
 		// Store instance pointer as well as common instance processing information,
 		// to make processing more cache friendly.
 		enum Flags : uint32_t {
-			FLAG_BASE_TYPE_MASK = 0xFF,
+			FLAG_BASE_TYPE_MASK = 0x0F,
+			FLAG_IN_CLUSTER_LIST = (1 << 4),
 			FLAG_CAST_SHADOWS = (1 << 8),
 			FLAG_CAST_SHADOWS_ONLY = (1 << 9),
 			FLAG_REDRAW_IF_VISIBLE = (1 << 10),
@@ -301,8 +302,14 @@ public:
 			FLAG_ALWAYS_DYNAMIC_SHADOW = (1u << 31),
 		};
 
+		static_assert(RSE::INSTANCE_MAX <= FLAG_BASE_TYPE_MASK + 1);
+
 		static constexpr bool draws_in_camera(uint32_t p_flags) {
 			return !(p_flags & FLAG_RAY_SCENE_ONLY);
+		}
+
+		static constexpr bool can_stay_in_cluster_list(uint32_t p_flags) {
+			return !(p_flags & (FLAG_CAST_SHADOWS_ONLY | FLAG_REDRAW_IF_VISIBLE | FLAG_LIGHTMAP_CAPTURE | FLAG_USES_MESH_INSTANCE | FLAG_IGNORE_ALL_CULLING | FLAG_RAY_SCENE_ONLY));
 		}
 
 		static constexpr bool enters_ray_scene(uint32_t p_flags) {
@@ -535,6 +542,8 @@ public:
 		uint64_t pipeline_wait_start_msec = 0;
 		bool pipeline_wait_reported = false;
 		std::atomic<bool> was_in_scene = { false };
+		uint64_t put_off_since_usec = 0;
+		uint64_t known_until_frame = 0;
 
 		AABB *custom_aabb = nullptr; // <Zylann> would using aabb directly with a bool be better?
 		float extra_margin;
@@ -565,6 +574,9 @@ public:
 				case Dependency::DEPENDENCY_CHANGED_AABB: {
 					singleton->_instance_queue_update(instance, true, false);
 
+				} break;
+				case Dependency::DEPENDENCY_CHANGED_CLUSTER_DATA: {
+					RendererSceneCull::_take_out_of_cluster_list(instance);
 				} break;
 				case Dependency::DEPENDENCY_CHANGED_MULTIMESH_VISIBLE_INSTANCES:
 				case Dependency::DEPENDENCY_CHANGED_MATERIAL: {
@@ -684,6 +696,17 @@ public:
 
 	mutable SelfList<Instance>::List _instance_update_list;
 	mutable SelfList<Instance>::List _instance_pipeline_wait_list;
+	static constexpr uint32_t LEAST_NEW_INSTANCES = 32u;
+	struct PutOffLog {
+		uint64_t printed_usec = 0;
+		uint64_t longest_usec = 0;
+		uint64_t most_work_usec = 0;
+		uint32_t most_work_objects = 0;
+		uint32_t most_in_picture = 0;
+		uint32_t pictures = 0;
+		uint32_t shown_again_late = 0;
+	};
+	mutable PutOffLog _put_off_log;
 	mutable uint32_t _instances_waiting_logged = 0;
 	mutable bool _adding_ready_instances = false;
 	mutable BinaryMutex _waiting_bounds_mutex;
@@ -1226,6 +1249,9 @@ public:
 
 	virtual void instance_teleport(RID p_instance);
 	virtual bool instance_waits_for_pipelines(RID p_instance) const;
+	virtual bool instance_can_stay_in_cluster_list(RID p_instance) const override;
+	virtual void instance_set_in_cluster_list(RID p_instance, bool p_listed) override;
+	static void _take_out_of_cluster_list(Instance *p_instance);
 	virtual int count_instances_waiting_for_pipelines(const AABB &p_box) const;
 	virtual void set_new_instances_budget(int p_usec);
 
@@ -1353,6 +1379,7 @@ public:
 		float visibility_range_scale = 1.0f;
 		float change_fade_step = 0.0f;
 		uint32_t cull_threads = 1;
+		bool skips_cluster_list = false;
 	};
 
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);

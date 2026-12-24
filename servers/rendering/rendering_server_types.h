@@ -96,6 +96,7 @@ struct SurfaceData {
 	uint32_t index_count = 0;
 
 	AABB aabb;
+	AABB whole_mesh_aabb;
 	struct LOD {
 		float edge_length = 0.0f;
 		Vector<uint8_t> index_data;

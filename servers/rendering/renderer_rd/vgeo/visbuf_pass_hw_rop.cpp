@@ -337,7 +337,12 @@ bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D 
 	const uint32_t placement_count = p_multimesh.is_valid() ? MeshStorage::get_singleton()->multimesh_get_instances_to_draw(p_multimesh) : 1u;
 	const uint64_t total_clusters = uint64_t(placement_count) * uint64_t(p_meshlet_count);
 	const uint64_t least_drawn = get_lod_error_px() > 0.0f ? uint64_t(placement_count) : total_clusters;
-	if (singleton->pending_least_drawn + least_drawn > MAX_LIVE_CLUSTERS || !singleton->_update_placements(r_placements, p_xform, p_multimesh)) {
+	const uint64_t least_pending = singleton->pending_least_drawn + least_drawn;
+	if (least_pending + (singleton->draws_kept ? singleton->_get_least_kept() : 0u) > MAX_LIVE_CLUSTERS) {
+		singleton->kept_lacks_room = singleton->kept_lacks_room || least_pending <= MAX_LIVE_CLUSTERS;
+		return false;
+	}
+	if (!singleton->_update_placements(r_placements, p_xform, p_multimesh)) {
 		return false;
 	}
 	SurfaceBatchGpu batch = {};
@@ -359,15 +364,18 @@ bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D 
 	return true;
 }
 
-uint32_t VisbufPass::add_bin(bool p_double_sided) {
-	if (!singleton || singleton->pending_bin_draws.size() >= MAX_BINS * BIN_SIZE_CLASSES) {
-		return UINT32_MAX;
+bool VisbufPass::set_bin(uint32_t p_bin, bool p_double_sided) {
+	if (!singleton || p_bin >= MAX_BINS) {
+		return false;
 	}
-	const uint32_t bin = singleton->pending_bin_draws.size() / BIN_SIZE_CLASSES;
+	LocalVector<BinDrawGpu> &draws = singleton->pending_bin_draws;
+	if (draws.size() < (p_bin + 1u) * BIN_SIZE_CLASSES) {
+		draws.resize_initialized((p_bin + 1u) * BIN_SIZE_CLASSES);
+	}
 	for (uint32_t size_class = 0; size_class < BIN_SIZE_CLASSES; size_class++) {
-		singleton->pending_bin_draws.push_back({ (size_class + 1u) * BIN_TRIANGLE_STEP * (p_double_sided ? 6u : 3u), 0u, 0u, 0u });
+		draws[p_bin * BIN_SIZE_CLASSES + size_class] = { (size_class + 1u) * BIN_TRIANGLE_STEP * (p_double_sided ? 6u : 3u), 0u, 0u, 0u };
 	}
-	return bin;
+	return true;
 }
 
 RID VisbufPass::get_bin_draw_set(RID p_shader, uint32_t p_set, RID p_instance_rows) {

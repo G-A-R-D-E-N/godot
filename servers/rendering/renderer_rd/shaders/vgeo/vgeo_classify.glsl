@@ -111,6 +111,10 @@ layout(push_constant, std430) uniform Params {
 	uint max_pieces;
 	uint max_clusters;
 	uint flags;
+	uint first_batch;
+	uint pad0;
+	uint pad1;
+	uint pad2;
 } params;
 
 #define FLAG_SW_RASTER 1u
@@ -402,8 +406,9 @@ void main() {
 		}
 		return;
 	}
-	uint batch = gl_WorkGroupID.y * 64u + gl_WorkGroupID.x;
-	if (batch < params.batch_count && gl_LocalInvocationID.x < batches.items[batch].placement_count) {
+	uint row = gl_WorkGroupID.y * 64u + gl_WorkGroupID.x;
+	uint batch = params.first_batch + row;
+	if (row < params.batch_count && gl_LocalInvocationID.x < batches.items[batch].placement_count) {
 		vgeo_test_object(batch, batches.items[batch].placement_offset + gl_LocalInvocationID.x);
 	}
 }

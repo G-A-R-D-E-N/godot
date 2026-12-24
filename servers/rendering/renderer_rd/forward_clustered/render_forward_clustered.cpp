@@ -1094,6 +1094,8 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	RenderList *rl = &render_list[p_render_list];
 	_update_dirty_geometry_instances();
 	const uint64_t visbuf_epoch = visbuf_live ? RendererRD::VisbufPass::get_live_material_epoch() * 2 + (cluster_draw.mode == CLUSTERS_NORMAL_SHADER ? 1 : 0) : 0;
+	const uint32_t cluster_features = (p_using_opaque_gi ? uint32_t(INSTANCE_DATA_FLAG_USE_GI_BUFFERS) : 0u) | (p_using_sdfgi ? uint32_t(INSTANCE_DATA_FLAG_USE_SDFGI) : 0u) | (p_using_motion_pass ? uint32_t(INSTANCE_DATA_FLAGS_DYNAMIC) : 0u);
+	const bool keeps_clusters = p_render_list == RENDER_LIST_OPAQUE && !p_append && _use_cluster_list(visbuf_live && !debug_overdraw, cluster_features);
 	const bool notes_normal_draws = visbuf_live && unlikely(RendererRD::VisbufPass::is_stats_enabled()) && OS::get_singleton()->get_ticks_usec() - normal_draw_notes.printed_usec >= 1000000u;
 
 	if (!p_append) {
@@ -1106,23 +1108,29 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		}
 	}
 
+	const uint64_t cluster_list_primitives = keeps_clusters ? cluster_list.primitives : 0u;
+
 	//fill list
 
-	const int instance_count = (int)p_render_data->instances->size();
+	const int culled_count = (int)p_render_data->instances->size();
+	const int instance_count = culled_count + (p_render_list == RENDER_LIST_OPAQUE && !p_append ? (int)cluster_list.missed_in_cull.size() : 0);
+	auto get_instance = [&](int p_index) {
+		return likely(p_index < culled_count) ? static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[p_index]) : cluster_list.missed_in_cull[p_index - culled_count];
+	};
 	const bool read_ahead = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/read_ahead");
 	for (int i = 0; i < instance_count; i++) {
 		if (read_ahead) {
 			if (i + 8 < instance_count) {
-				prefetch_read(static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[i + 8]), offsetof(GeometryInstanceForwardClustered, dirty_list_element));
+				prefetch_read(get_instance(i + 8), offsetof(GeometryInstanceForwardClustered, dirty_list_element));
 			}
 			if (i + 5 < instance_count) {
-				const GeometryInstanceSurfaceDataCache *first = static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[i + 5])->surface_caches;
+				const GeometryInstanceSurfaceDataCache *first = get_instance(i + 5)->surface_caches;
 				if (first) {
 					prefetch_read(first, offsetof(GeometryInstanceSurfaceDataCache, compilation_dirty_element));
 				}
 			}
 			if (i + 2 < instance_count) {
-				const GeometryInstanceSurfaceDataCache *first = static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[i + 2])->surface_caches;
+				const GeometryInstanceSurfaceDataCache *first = get_instance(i + 2)->surface_caches;
 				if (first) {
 					mesh_storage->mesh_surface_read_ahead(first->surface);
 					if (first->next) {
@@ -1131,7 +1139,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				}
 			}
 		}
-		GeometryInstanceForwardClustered *inst = static_cast<GeometryInstanceForwardClustered *>((*p_render_data->instances)[i]);
+		GeometryInstanceForwardClustered *inst = get_instance(i);
 
 		Vector3 center = inst->transform.origin;
 		if (cam_orthogonal) {
@@ -1156,6 +1164,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		bool uses_lightmap_specular = false;
 		bool uses_gi = false;
 		bool uses_motion = false;
+		bool is_dynamic = false;
 		const float fade_alpha = inst->get_fade_alpha(fade_origin, fade_scale, range_fade, change_fade);
 
 		const uint32_t fade_byte = uint32_t(fade_alpha * 255.0);
@@ -1246,7 +1255,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 				bool has_mesh_instance = inst->mesh_instance.is_valid();
 				bool uses_particles = inst->base_flags & INSTANCE_DATA_FLAG_PARTICLES;
 				bool is_multimesh_with_motion = !uses_particles && (inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) && mesh_storage->_multimesh_uses_motion_vectors_offsets(inst->data->base);
-				bool is_dynamic = transform_changed || has_mesh_instance || uses_particles || is_multimesh_with_motion;
+				is_dynamic = transform_changed || has_mesh_instance || uses_particles || is_multimesh_with_motion;
 				if (p_pass_mode == PASS_MODE_COLOR && p_using_motion_pass) {
 					uses_motion = is_dynamic;
 				} else if (is_dynamic) {
@@ -1268,7 +1277,15 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		static constexpr uint32_t VB_SKIP = GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA | GeometryInstanceSurfaceDataCache::FLAG_USES_SUBSURFACE_SCATTERING | GeometryInstanceSurfaceDataCache::FLAG_USES_SSS_RADIUS | GeometryInstanceSurfaceDataCache::FLAG_USES_SCREEN_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_NORMAL_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_BACK_DEPTH_TEXTURE | GeometryInstanceSurfaceDataCache::FLAG_USES_STENCIL;
 		const bool vb_inst_ok = visbuf_live && !debug_overdraw && !uses_lightmap && !(p_using_motion_pass && uses_motion) && (fade_alpha >= FADE_ALPHA_PASS_THRESHOLD || (inst->dithered_fade_cache && !dots_move));
 
+		const uint32_t first_cluster_surface = visbuf_submitted_surfaces.size();
+		const uint32_t first_cluster_batch = keeps_clusters ? RendererRD::VisbufPass::get_pending_batch_count() : 0u;
+		uint64_t cluster_primitives = 0;
+
 		while (surf) {
+			if (keeps_clusters && surf->in_cluster_list) {
+				surf = surf->next;
+				continue;
+			}
 			surf->sort.uses_forward_gi = 0;
 			surf->sort.uses_lightmap = 0;
 			surf->uses_lightmap_specular = false;
@@ -1279,7 +1296,9 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 					surf->sort.depth_layer = depth_layer;
 					surf->color_pass_inclusion_mask = 0;
 					if (p_render_data->render_info) {
-						p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _indices_to_primitives(surf->primitive, mesh_storage->mesh_surface_get_vertices_drawn_count(surf->surface)) * inst->instance_count;
+						const uint32_t primitives = _indices_to_primitives(surf->primitive, mesh_storage->mesh_surface_get_vertices_drawn_count(surf->surface)) * inst->instance_count;
+						p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += primitives;
+						cluster_primitives += primitives;
 					}
 					surf = surf->next;
 					continue;
@@ -1392,6 +1411,18 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			surf->sort.depth_layer = depth_layer;
 
 			surf = surf->next;
+		}
+
+		if (keeps_clusters && visbuf_submitted_surfaces.size() > first_cluster_surface && fade_alpha == 1.0f && !is_dynamic && inst->transform_status == GeometryInstanceForwardClustered::TransformStatus::NONE && !inst->voxel_gi_instances[0].is_valid() && inst->lightmap_instance.is_null()) {
+			_keep_in_cluster_list(inst, first_cluster_surface, first_cluster_batch, cluster_primitives);
+		}
+	}
+
+	if (p_render_list == RENDER_LIST_OPAQUE && !p_append) {
+		cluster_list.missed_in_cull.clear();
+		cluster_list.culled_without = false;
+		if (keeps_clusters && p_render_data->render_info) {
+			p_render_data->render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_VISIBLE][RSE::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += cluster_list_primitives;
 		}
 	}
 
@@ -2734,7 +2765,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 	scene_state.skin_from = UINT32_MAX;
 	const RSE::EnvironmentBG background = is_environment(p_render_data->environment) ? environment_get_background(p_render_data->environment) : RSE::ENV_BG_CLEAR_COLOR;
-	if (scene_state.used_sss && visbuf_submitted_surfaces.is_empty() && background != RSE::ENV_BG_KEEP && background != RSE::ENV_BG_CANVAS && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !scene_state.used_opaque_stencil && !using_motion_pass && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart")) {
+	if (scene_state.used_sss && !_has_cluster_surfaces() && background != RSE::ENV_BG_KEEP && background != RSE::ENV_BG_CANVAS && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !scene_state.used_opaque_stencil && !using_motion_pass && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart")) {
 		_move_skin_to_end();
 	}
 	render_list[RENDER_LIST_MOTION].sort_by_key(merge_across_depth);
@@ -3016,7 +3047,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	if (cluster_draw.mode != CLUSTERS_RESOLVE) {
 		visbuf_active = _can_draw_clusters(rb_data.ptr(), use_msaa || !depth_pre_pass ? RID() : depth_framebuffer, depth_pass_mode, color_pass_flags & ~cluster_motion_flags) && visbuf_active;
 	}
-	if (!visbuf_active && !visbuf_submitted_surfaces.is_empty()) {
+	if (!visbuf_active && _has_cluster_surfaces()) {
 		_restore_visbuf_surfaces_to_opaque_list();
 	}
 
@@ -3117,6 +3148,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	base_specialization.use_direct_shadow = direct_shadow_factors.is_valid();
 	base_specialization.use_direct_resampled = direct_resampled.is_valid();
 	base_specialization.use_direct_emitters = direct_emitter_samples.is_valid();
+	if (cluster_draw.context != nullptr && !(visbuf_active && cluster_draw.mode == CLUSTERS_NORMAL_SHADER)) {
+		_learn_cluster_lighting(base_specialization);
+	}
 	if (current_cluster_builder) {
 		base_specialization.cluster_has_area_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT) != 0;
 	}
@@ -3182,7 +3216,9 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			if (visbuf_active) {
 				grfc_t_vbr0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 				if (cluster_draw.mode == CLUSTERS_NORMAL_SHADER) {
-					_draw_clusters_in_color(opaque_framebuffer, opaque_draw_flags, c, rp_uniform_set, p_render_data->render_region, base_specialization);
+					SceneShaderForwardClustered::ShaderSpecialization cluster_specialization = base_specialization;
+					cluster_specialization.use_directional_soft_shadows = p_render_data->directional_light_soft_shadows;
+					_draw_clusters_in_color(opaque_framebuffer, opaque_draw_flags, c, rp_uniform_set, p_render_data->render_region, cluster_specialization);
 				} else {
 					_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_framebuffer, opaque_draw_flags, c, radiance_texture, using_separate_specular, using_motion_pass);
 				}
@@ -5304,6 +5340,7 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::_mark_dirty() {
 		surface_caches = nullptr;
 		return;
 	}
+	leave_cluster_list();
 	if (dirty_list_element.in_list()) {
 		return;
 	}
@@ -6343,6 +6380,10 @@ void RenderForwardClustered::_geometry_instance_dependency_changed(Dependency::D
 				ginstance->instance_count = RendererRD::MeshStorage::get_singleton()->multimesh_get_instances_to_draw(ginstance->data->base);
 				singleton->instance_count_changes++;
 			}
+			ginstance->leave_cluster_list();
+		} break;
+		case Dependency::DEPENDENCY_CHANGED_CLUSTER_DATA: {
+			static_cast<GeometryInstanceForwardClustered *>(p_tracker->userdata)->leave_cluster_list();
 		} break;
 		default: {
 			//rest of notifications of no interest
@@ -6387,6 +6428,7 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::set_transform(con
 		prev_transform = transform;
 	}
 
+	leave_cluster_list();
 	visbuf_placements.moved = true;
 	transform_version++;
 	RenderGeometryInstanceBase::set_transform(p_transform, p_aabb, p_transformed_aabb);
@@ -6424,6 +6466,8 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::set_lightmap_capt
 void RenderForwardClustered::geometry_instance_free(RenderGeometryInstance *p_geometry_instance) {
 	GeometryInstanceForwardClustered *ginstance = static_cast<GeometryInstanceForwardClustered *>(p_geometry_instance);
 	ERR_FAIL_NULL(ginstance);
+	ginstance->leave_cluster_list();
+	cluster_list.missed_in_cull.erase(ginstance);
 	RendererRD::VisbufPass::release_placements(ginstance->visbuf_placements);
 	if (ginstance->lightmap_sh != nullptr) {
 		geometry_instance_lightmap_sh.free(ginstance->lightmap_sh);
