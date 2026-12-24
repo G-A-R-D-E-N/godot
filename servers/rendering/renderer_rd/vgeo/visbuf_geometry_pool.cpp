@@ -860,7 +860,7 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 								job->src_indices.ptr(), job->src_indices.size(),
 								job->dag, dag_cfg));
 		if (!is_saved && (job->dag.fault || job->dag.dropped_triangles > 0u)) {
-			print_line(vformat("[GARDEN_VGEO_REFUSED] Surface %d of '%s' (%d vertices): %s, %d triangles left out.", job->surface_index, job->mesh_path, job->src_verts.size(), job->dag.fault ? String("no cluster tree, ") + job->dag.fault : String("cluster tree built"), job->dag.dropped_triangles));
+			print_verbose(vformat("[GARDEN_VGEO_REFUSED] Surface %d of '%s' (%d vertices): %s, %d triangles left out.", job->surface_index, job->mesh_path, job->src_verts.size(), job->dag.fault ? String("no cluster tree, ") + job->dag.fault : String("cluster tree built"), job->dag.dropped_triangles));
 		}
 		if (job->built && !is_saved) {
 			_pack_surface(*job);

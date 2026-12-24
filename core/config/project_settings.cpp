@@ -1871,7 +1871,7 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "gui/common/auto_focus_strategy", PROPERTY_HINT_ENUM, "Legacy,Balloon"), 0);
 
 #ifdef RD_ENABLED
-	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/frame_queue_size", PROPERTY_HINT_RANGE, "2,3,1"), 3);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/frame_queue_size", PROPERTY_HINT_RANGE, "2,3,1"), 2);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/swapchain_image_count", PROPERTY_HINT_RANGE, "2,4,1"), 3);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/test_present_every", PROPERTY_HINT_RANGE, "1,16,1"), 1);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/wait_for_window_image_at_copy", false);
@@ -1900,6 +1900,7 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/mappable_memory_reserve_mb", PROPERTY_HINT_RANGE, "-1,16384,1"), -1);
 	GLOBAL_DEF_RST("rendering/rendering_device/vulkan/high_queue_priority", false);
 	GLOBAL_DEF_RST("rendering/rendering_device/vulkan/fill_memory_gaps_first", false);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/separate_images_from_kb", PROPERTY_HINT_RANGE, "0,65536,1,suffix:KiB"), 0);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/trim_command_pools_msec", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 0);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/memory_block_size_mb", PROPERTY_HINT_RANGE, "32,1024,1,suffix:MiB"), 256);
 

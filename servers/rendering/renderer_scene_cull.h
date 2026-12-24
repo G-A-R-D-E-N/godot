@@ -521,6 +521,7 @@ public:
 		bool pair_aabb_valid = false;
 		_FORCE_INLINE_ const AABB &get_pair_aabb() const { return pair_aabb_valid ? pair_aabb : transformed_aabb; }
 		uint64_t static_shadow_last_mutated_frame = 0;
+		bool moved_in_scenario = false;
 		StaticShadowState parked_static_shadow;
 		_FORCE_INLINE_ const StaticShadowState &static_shadow_state() const { return array_index >= 0 ? scenario->instance_data[array_index].static_shadow : parked_static_shadow; }
 
@@ -825,6 +826,7 @@ public:
 		uint64_t static_shadow_version = 1;
 		Transform3D static_shadow_xform;
 		AABB static_shadow_aabb;
+		uint64_t static_shadow_light_version = 0;
 		bool static_shadow_bounds_valid = false;
 
 	private:
@@ -1337,6 +1339,7 @@ public:
 				real_t shadow_texel_size;
 				real_t bias_scale;
 				real_t range_begin;
+				real_t short_by = 0;
 				Vector2 uv_scale;
 				bool static_cache_hit = false;
 				bool static_cache_rebuild = false;

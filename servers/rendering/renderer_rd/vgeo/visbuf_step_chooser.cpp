@@ -32,6 +32,7 @@
 
 #include "core/math/math_funcs.h"
 
+#include <cfloat>
 #include <cstring>
 
 using namespace RendererRD;

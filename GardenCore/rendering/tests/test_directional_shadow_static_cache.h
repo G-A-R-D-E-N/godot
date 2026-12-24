@@ -648,6 +648,7 @@ TEST_CASE("[ShadowCache] A change redraws only its own tiles, a new caster is ad
 		real_t shadow_texel_size = 0;
 		real_t bias_scale = 0;
 		real_t range_begin = 0;
+		real_t short_by = 0;
 		Vector2 uv_scale;
 		bool static_cache_hit = false;
 		bool static_cache_rebuild = false;
@@ -838,6 +839,13 @@ TEST_CASE("[ShadowCache] A spread redraw takes as many frames as its casters nee
 	CHECK(spread.get_slice_count_for_casters(0, 2500, 24) == 1);
 	CHECK(spread.get_slice_count_for_casters(3, 0, 8) == 8);
 	CHECK(spread.get_slice_count_for_casters(3, 1, 24) == DirectionalShadowSpreadRedraw::MAX_SLICES);
+	spread.wants = 0b0001;
+	spread.wanted = 0b1001;
+	spread.last_cascade = 0;
+	CHECK_FALSE(spread.is_next(0));
+	CHECK(spread.is_next(3));
+	spread.last_cascade = 3;
+	CHECK(spread.is_next(0));
 }
 
 TEST_CASE("[ShadowCache] A spread redraw takes more frames when frames are short and never fewer than the set number") {

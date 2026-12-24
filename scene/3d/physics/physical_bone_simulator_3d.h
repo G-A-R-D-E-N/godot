@@ -81,6 +81,8 @@ public:
 #ifndef DISABLE_DEPRECATED
 	bool is_compat = false;
 	bool is_idle_compat_simulator() const { return is_compat && !simulating && bound_physical_bone_count == 0u; }
+#else
+	bool is_idle_compat_simulator() const { return false; }
 #endif // _DISABLE_DEPRECATED
 	bool is_simulating_physics() const;
 

@@ -605,11 +605,11 @@ void SceneShaderForwardClustered::ShaderData::_create_pipeline(PipelineKey p_pip
 	RID shader_rid = get_shader_variant(p_pipeline_key.version, p_pipeline_key.color_pass_flags, p_pipeline_key.ubershader);
 	ERR_FAIL_COND(shader_rid.is_null());
 
-	static const bool names_pipelines = !OS::get_singleton()->get_environment("GARDEN_DRIVER_MEMORY").is_empty();
+	static const bool names_pipelines = !OS::get_singleton()->get_environment("GARDEN_DRIVER_MEMORY").is_empty() || !OS::get_singleton()->get_environment("GARDEN_PIPELINE_SIZES").is_empty();
 	const uint64_t made_from_usec = names_pipelines ? OS::get_singleton()->get_ticks_usec() : 0;
 	RID pipeline = RD::get_singleton()->render_pipeline_create(shader_rid, p_pipeline_key.framebuffer_format_id, p_pipeline_key.vertex_format_id, primitive_rd, raster_state, multisample_state, depth_stencil_state, blend_state, 0, 0, specialization_constants);
 	if (unlikely(names_pipelines)) {
-		print_line(vformat("[GARDEN_PIPELINE_MADE] at_ms=%d ms=%.1f version=%d flags=%d uber=%s constants=%x shader=%s code=%x length=%d", int64_t(OS::get_singleton()->get_ticks_msec()), double(OS::get_singleton()->get_ticks_usec() - made_from_usec) / 1000.0, int64_t(p_pipeline_key.version), int64_t(p_pipeline_key.color_pass_flags), p_pipeline_key.ubershader ? "yes" : "no", int64_t(p_pipeline_key.shader_specialization.packed_0), path, int64_t(code.hash()), code.length()));
+		print_line(vformat("[GARDEN_PIPELINE_MADE] thread=%d at_ms=%d ms=%.1f version=%d flags=%d uber=%s constants=%x shader=%s code=%x length=%d", int64_t(Thread::get_caller_id()), int64_t(OS::get_singleton()->get_ticks_msec()), double(OS::get_singleton()->get_ticks_usec() - made_from_usec) / 1000.0, int64_t(p_pipeline_key.version), int64_t(p_pipeline_key.color_pass_flags), p_pipeline_key.ubershader ? "yes" : "no", int64_t(p_pipeline_key.shader_specialization.packed_0), path, int64_t(code.hash()), code.length()));
 	}
 	ERR_FAIL_COND(pipeline.is_null());
 
@@ -661,17 +661,6 @@ uint64_t SceneShaderForwardClustered::ShaderData::get_vertex_input_mask(Pipeline
 	}
 
 	return input_mask;
-}
-
-bool SceneShaderForwardClustered::ShaderData::is_variant_ready(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader) {
-	uint16_t shader_version = _get_shader_version(p_pipeline_version, p_color_pass_flags, p_ubershader);
-	if (vertex_input_masks[shader_version].load(std::memory_order_relaxed) != 0) {
-		return true;
-	}
-	if (version.is_null() || !SceneShaderForwardClustered::singleton) {
-		return false;
-	}
-	return SceneShaderForwardClustered::singleton->shader.version_is_variant_ready(version, shader_version);
 }
 
 void SceneShaderForwardClustered::ShaderData::set_path_hint(const String &p_hint) {

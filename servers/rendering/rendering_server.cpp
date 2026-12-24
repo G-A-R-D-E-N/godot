@@ -4002,6 +4002,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/anti_aliasing/quality/history_reset_serial", 0);
 	GLOBAL_DEF("rendering/anti_aliasing/cas/enabled", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/cas/sharpness", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/cas/amount", PROPERTY_HINT_RANGE, "0,1,0.01"), 1.0);
 
 	{
 		String mode_hints;
@@ -4056,7 +4057,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/lights_and_shadows/skip_unlit_surfaces", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/skip_dark_directional_lights", false);
 	GLOBAL_DEF("rendering/environment/fog/avoid_unneeded_lookups", false);
-	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits", false);
+	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits", true);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/append_new_casters", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/fade_by_distance", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/zones_around_camera", false);
@@ -4081,14 +4082,14 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_hybrid", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_draw_surfaces", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_keep_surfaces", true);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_lod_error_px", PROPERTY_HINT_RANGE, "0,64,0.1"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_lod_error_px", PROPERTY_HINT_RANGE, "0,64,0.1"), 1.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_smallest_object_px", PROPERTY_HINT_RANGE, "0,16,0.1"), 0.0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_spread_new_trees", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_equal_depth_step", PROPERTY_HINT_RANGE, "0,10,0.1"), 3.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_soft_cut", PROPERTY_HINT_RANGE, "0,4,0.05"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_cut_keep_thin", PROPERTY_HINT_RANGE, "0,1,0.05"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_cut_mip_back", PROPERTY_HINT_RANGE, "0,2,0.05"), 0.0);
-	GLOBAL_DEF("rendering/occlusion/visbuf_live_hiz", false);
+	GLOBAL_DEF("rendering/occlusion/visbuf_live_hiz", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_hiz_without_copy", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_reflections_share_hiz", false);
 	GLOBAL_DEF("rendering/occlusion/cluster_skip_materials_out_of_view", true);
@@ -4122,7 +4123,6 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/occlusion/visbuf_compact_geometry", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_sw_raster", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_sw_threshold_px", PROPERTY_HINT_RANGE, "1.0,64.0,0.5"), 8.0f);
-	GLOBAL_DEF("rendering/occlusion/visbuf_dag_cache", true);
 	GLOBAL_DEF_RST("rendering/visibility/dithered_instance_fade", false);
 	GLOBAL_DEF("rendering/visibility/blended_instance_fade", false);
 	GLOBAL_DEF("rendering/visibility/dithered_fade_without_taa", false);

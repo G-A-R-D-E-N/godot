@@ -387,7 +387,6 @@ public:
 		uint64_t get_known_vertex_input_mask(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags) const {
 			return vertex_input_masks[_get_shader_version(p_pipeline_version, p_color_pass_flags, false)].load(std::memory_order_relaxed);
 		}
-		bool is_variant_ready(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader);
 		bool poll_or_start_variant(PipelineVersion p_pipeline_version, uint32_t p_color_pass_flags, bool p_ubershader);
 		virtual void set_path_hint(const String &p_hint) override;
 		RD::PolygonCullMode get_cull_mode_from_cull_variant(CullVariant p_cull_variant);
