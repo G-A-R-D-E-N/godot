@@ -63,6 +63,7 @@ struct VisbufGeometryPool::AsyncBuildJob {
 	VisbufClusterDag::Result dag;
 	PackedSurface packed;
 	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
+	uint32_t in_flight_index = 0;
 	bool built = false;
 };
 
@@ -771,8 +772,12 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 }
 
 void VisbufGeometryPool::_start_job_locked(AsyncBuildJob *p_job) {
+	p_job->in_flight_index = in_flight_jobs.size();
 	in_flight_jobs.push_back(p_job);
 	p_job->task_id = WorkerThreadPool::get_singleton()->add_native_task(&_async_build_worker, p_job, false, "VisbufClusterDagBuild");
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_trees_before_pipelines")) {
+		WorkerThreadPool::get_singleton()->move_task_to_front(p_job->task_id);
+	}
 }
 
 void VisbufGeometryPool::name_mesh(RID p_mesh_rid, const String &p_mesh_path) {
@@ -930,12 +935,9 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 			}
 			batch.push_back(job);
 			batch_bytes += job->packed.get_bytes();
-			for (uint32_t j = 0; j < in_flight_jobs.size(); j++) {
-				if (in_flight_jobs[j] == job) {
-					in_flight_jobs[j] = in_flight_jobs[in_flight_jobs.size() - 1];
-					in_flight_jobs.resize(in_flight_jobs.size() - 1);
-					break;
-				}
+			if (job->in_flight_index < in_flight_jobs.size() && in_flight_jobs[job->in_flight_index] == job) {
+				in_flight_jobs[in_flight_jobs.size() - 1]->in_flight_index = job->in_flight_index;
+				in_flight_jobs.remove_at_unordered(job->in_flight_index);
 			}
 		}
 		completed_jobs.resize(kept);

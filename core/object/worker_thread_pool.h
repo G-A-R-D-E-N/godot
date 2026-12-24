@@ -91,6 +91,7 @@ private:
 		uint32_t waiting_pool = 0;
 		uint32_t waiting_user = 0;
 		bool low_priority = false;
+		bool waits_for_low_priority_thread = false;
 		BaseTemplateUserdata *template_userdata = nullptr;
 		int pool_thread_index = -1;
 		const std::type_info *userdata_type = nullptr;

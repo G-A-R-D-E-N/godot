@@ -267,6 +267,7 @@ void WorkerThreadPool::_post_tasks(Task **p_tasks, uint32_t p_count, bool p_high
 		} else {
 			// Too many threads using low priority, must go to queue.
 			low_priority_task_queue.add_last(&p_tasks[i]->task_elem);
+			p_tasks[i]->waits_for_low_priority_thread = true;
 			to_promote++;
 		}
 	}
@@ -354,6 +355,7 @@ bool WorkerThreadPool::_try_promote_low_priority_task() {
 	if (low_priority_task_queue.first()) {
 		Task *low_prio_task = low_priority_task_queue.first()->self();
 		low_priority_task_queue.remove(low_priority_task_queue.first());
+		low_prio_task->waits_for_low_priority_thread = false;
 		task_queue.add_last(&low_prio_task->task_elem);
 		low_priority_threads_used++;
 		if (runlevel == RUNLEVEL_PRE_EXIT_LANGUAGES && !low_priority_task_queue.first()) {
@@ -425,11 +427,12 @@ WorkerThreadPool::TaskID WorkerThreadPool::add_task_bind(const Callable &p_actio
 void WorkerThreadPool::move_task_to_front(TaskID p_task_id) {
 	MutexLock task_lock(task_mutex);
 	Task **task = tasks.getptr(p_task_id);
-	if (task == nullptr || (*task)->low_priority || !(*task)->task_elem.in_list()) {
+	if (task == nullptr || !(*task)->task_elem.in_list() || ((*task)->low_priority && !(*task)->waits_for_low_priority_thread)) {
 		return;
 	}
-	task_queue.remove(&(*task)->task_elem);
-	task_queue.add(&(*task)->task_elem);
+	SelfList<Task>::List &queue = (*task)->waits_for_low_priority_thread ? low_priority_task_queue : task_queue;
+	queue.remove(&(*task)->task_elem);
+	queue.add(&(*task)->task_elem);
 }
 
 bool WorkerThreadPool::is_task_completed(TaskID p_task_id) const {
@@ -628,6 +631,7 @@ void WorkerThreadPool::_wait_collaboratively(ThreadData *p_caller_pool_thread, T
 					}
 					if (from_low) {
 						low_priority_task_queue.remove(&p_task->task_elem);
+						p_task->waits_for_low_priority_thread = false;
 						p_task->low_priority = false;
 					} else {
 						task_queue.remove(&p_task->task_elem);
