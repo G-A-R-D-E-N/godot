@@ -63,7 +63,7 @@ public:
 	static constexpr uint32_t MAX_BINDLESS_TEXTURES = 16384u;
 	static constexpr uint32_t MAX_MATERIALS = 16384u;
 	static constexpr uint32_t INVALID_TEX_INDEX = 0xFFFFFFFFu;
-	static constexpr uint64_t TEXTURE_RETRY_INTERVAL_USEC = 2000000u;
+	static constexpr uint64_t TEXTURE_RETRY_INTERVAL_USEC = 100000u;
 	static constexpr uint64_t MATERIAL_SWEEP_USEC = 500000u;
 	static constexpr uint64_t STREAMED_SWEEP_USEC = 20000u;
 
