@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "baker_cluster_trees.h"
 #include "baker_nif_batch_types.h"
 #include "baker_nif_collision.h"
 #include "baker_nif_geom.h"
@@ -95,6 +96,9 @@ struct NifBatchJob {
 	uint64_t bytes_written = 0;
 	PackedByteArray out_bytes;
 	NifConvertStats stats;
+	bool wants_cluster_trees = false;
+	std::vector<ClusterTree> cluster_trees;
+	String cluster_tree_error;
 };
 
 inline bool validate_part_pieces(const PreparedPart &p_part, String &r_error) {

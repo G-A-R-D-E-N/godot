@@ -10,7 +10,12 @@
 
 add_library(garden_meshopt STATIC
 	"${REPO_ROOT}/thirdparty/meshoptimizer/allocator.cpp"
+	"${REPO_ROOT}/thirdparty/meshoptimizer/clusterizer.cpp"
+	"${REPO_ROOT}/thirdparty/meshoptimizer/indexgenerator.cpp"
+	"${REPO_ROOT}/thirdparty/meshoptimizer/meshletutils.cpp"
+	"${REPO_ROOT}/thirdparty/meshoptimizer/partition.cpp"
 	"${REPO_ROOT}/thirdparty/meshoptimizer/simplifier.cpp"
+	"${REPO_ROOT}/thirdparty/meshoptimizer/spatialorder.cpp"
 )
 target_compile_features(garden_meshopt PRIVATE cxx_std_17)
 target_include_directories(garden_meshopt PUBLIC "${REPO_ROOT}/thirdparty/meshoptimizer")
@@ -52,6 +57,13 @@ if(GARDEN_BAKER_BUILD_SMOKE)
 		"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_nif_geom_lods.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_nif_geom_unwrap.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_string.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_md5.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/compat/compat_io.cpp"
+		"${REPO_ROOT}/GardenCore/baker/baker_cluster_limits.cpp"
+		"${REPO_ROOT}/GardenCore/baker/baker_cluster_trees.cpp"
+		"${REPO_ROOT}/servers/rendering/renderer_rd/vgeo/visbuf_cluster_dag.cpp"
+		"${REPO_ROOT}/servers/rendering/renderer_rd/vgeo/visbuf_layer_merge.cpp"
+		"${REPO_ROOT}/servers/rendering/renderer_rd/vgeo/visbuf_tree_file.cpp"
 	)
 	target_compile_features(garden_baker_smoke_meshes_gaps PRIVATE cxx_std_17)
 	target_include_directories(garden_baker_smoke_meshes_gaps PRIVATE

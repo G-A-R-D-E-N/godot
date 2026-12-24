@@ -48,4 +48,6 @@ public:
 		Error update(const uint8_t *p_src, size_t p_len);
 		Error finish(uint8_t r_hash[32]);
 	};
+
+	static Error md5(const uint8_t *p_src, size_t p_src_len, unsigned char r_hash[16]);
 };

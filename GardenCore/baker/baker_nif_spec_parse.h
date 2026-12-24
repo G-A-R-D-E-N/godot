@@ -291,6 +291,10 @@ inline Dictionary make_result_dict(const NifBatchJob &p_j, bool p_return_bytes) 
 	d["skinned_shapes"] = p_j.stats.skinned_shapes;
 	d["skin_vertices_moved"] = p_j.stats.skin_vertices_moved;
 	d["skin_complete"] = p_j.stats.skin_complete;
+	if (p_j.wants_cluster_trees) {
+		d["cluster_trees"] = static_cast<int64_t>(p_j.cluster_trees.size());
+		d["cluster_tree_error"] = p_j.cluster_tree_error;
+	}
 	if (p_return_bytes) {
 		d["scn_bytes"] = p_j.out_bytes;
 	}

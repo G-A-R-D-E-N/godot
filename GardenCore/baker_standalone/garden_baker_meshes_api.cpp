@@ -228,7 +228,7 @@ int32_t garden_baker_nif_convert_batch_v1(const char *p_request_json, char **r_r
 			set_result_json(r_result_json, GardenBakerCApi::make_error_json(err));
 			return open_rc;
 		}
-		const Array results = GardenBaker::execute_nif_batch_to_gpak(String(req["radicle_lib_path"]), specs, writer);
+		const Array results = GardenBaker::execute_nif_batch_to_gpak(String(req["radicle_lib_path"]), specs, writer, { wopts.cluster_tree_path, wopts.cluster_tree_names_root });
 		return finish_and_emit_json(std::string(), results, writer, r_result_json);
 	} catch (const std::exception &e) {
 		set_error_noexcept(r_result_json, e.what());

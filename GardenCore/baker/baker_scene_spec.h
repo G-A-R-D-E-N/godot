@@ -83,6 +83,7 @@ struct MaterialSpec {
 	std::vector<SpecExtRef> textures;
 	std::vector<std::pair<String, SpecValue>> properties;
 	std::vector<std::pair<String, SpecValue>> meta;
+	Vector3 tree_color = Vector3(0.5, 0.5, 0.5);
 };
 
 struct MeshSpec {

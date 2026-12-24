@@ -307,6 +307,7 @@ int32_t garden_baker_nif_batch_capabilities_v1(const char *p_request_json, char 
 		json.append(",\"nif_batch_geometry_passes_supported\":").append(geom_ok ? "true" : "false");
 		json.append(",\"mesh_lods_supported\":").append(lods_ok ? "true" : "false");
 		json.append(",\"lightmap_unwrap_supported\":").append(unwrap_ok ? "true" : "false");
+		json.append(",\"cluster_trees_supported\":true");
 		json.append(",\"meshoptimizer_linked\":").append(lods_ok ? "true" : "false");
 		json.append(",\"xatlas_linked\":").append(unwrap_ok ? "true" : "false");
 		json.append(",\"hex_lattice_supported\":true");

@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include "baker_cluster_trees.h"
 #include "baker_nif_batch_types.h"
 #include "baker_radicle_abi.h"
 
@@ -46,6 +47,7 @@ namespace GardenBaker {
 Array execute_nif_batch_to_gpak(
 		const String &p_radicle_lib_path,
 		const Array &p_specs,
-		const Ref<GpakWriter> &p_writer = Ref<GpakWriter>());
+		const Ref<GpakWriter> &p_writer = Ref<GpakWriter>(),
+		const ClusterTreeOutput &p_cluster_trees = ClusterTreeOutput());
 
 } // namespace GardenBaker

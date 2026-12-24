@@ -321,13 +321,14 @@ bool store_nif_scene_bytes(NifBatchJob &r_job, PackedByteArray &&p_bytes, GpakWr
 }
 #endif
 
-void process_single_nif_job(const RadicleAbi &p_abi, NifBatchJob &r_job, GpakWriter *p_writer) {
+void process_single_nif_job(const RadicleAbi &p_abi, NifBatchJob &r_job, GpakWriter *p_writer, const ClusterTreeOutput &p_cluster_trees) {
 	if (r_job.fallback || !r_job.error.is_empty()) {
 		return;
 	}
 #if !GARDEN_NIF_HAS_SCENE_EMITTER
 	(void)p_abi;
 	(void)p_writer;
+	(void)p_cluster_trees;
 	r_job.fallback = true;
 	r_job.error = "baker_scene_emitter not linked in this build";
 	return;
@@ -345,6 +346,10 @@ void process_single_nif_job(const RadicleAbi &p_abi, NifBatchJob &r_job, GpakWri
 		return;
 	}
 	r_job.ok = store_nif_scene_bytes(r_job, std::move(scn_bytes), p_writer);
+	r_job.wants_cluster_trees = p_cluster_trees.is_wanted();
+	if (r_job.ok && r_job.wants_cluster_trees && !build_cluster_trees(scene, p_cluster_trees.names_root, r_job.cluster_trees, r_job.cluster_tree_error)) {
+		r_job.cluster_trees.clear();
+	}
 #endif
 }
 
@@ -352,11 +357,12 @@ struct NifPoolCtx {
 	const RadicleAbi *abi = nullptr;
 	NifBatchJob *jobs = nullptr;
 	GpakWriter *writer = nullptr;
+	const ClusterTreeOutput *cluster_trees = nullptr;
 };
 
 void nif_pool_cb(void *p_ud, uint32_t p_idx) {
 	NifPoolCtx *ctx = static_cast<NifPoolCtx *>(p_ud);
-	process_single_nif_job(*ctx->abi, ctx->jobs[p_idx], ctx->writer);
+	process_single_nif_job(*ctx->abi, ctx->jobs[p_idx], ctx->writer, *ctx->cluster_trees);
 }
 
 bool can_use_nif_worker_pool(int p_count) {
@@ -366,6 +372,23 @@ bool can_use_nif_worker_pool(int p_count) {
 	}
 	return wtp->get_caller_task_id() == WorkerThreadPool::INVALID_TASK_ID &&
 			wtp->get_caller_group_id() == WorkerThreadPool::INVALID_TASK_ID;
+}
+
+void store_cluster_trees(std::vector<NifBatchJob> &r_jobs, const String &p_path) {
+	std::vector<ClusterTree> trees;
+	for (NifBatchJob &job : r_jobs) {
+		for (ClusterTree &tree : job.cluster_trees) {
+			trees.push_back(std::move(tree));
+		}
+	}
+	const Error error = write_cluster_tree_pack(p_path, trees);
+	if (error == OK) {
+		return;
+	}
+	for (NifBatchJob &job : r_jobs) {
+		job.cluster_trees.clear();
+		job.cluster_tree_error = vformat("cluster tree pack cannot be written (%d)", static_cast<int>(error));
+	}
 }
 
 void reject_duplicate_nif_paths(std::vector<NifBatchJob> &r_jobs) {
@@ -396,7 +419,8 @@ void reject_duplicate_nif_paths(std::vector<NifBatchJob> &r_jobs) {
 Array execute_nif_batch_to_gpak(
 		const String &p_radicle_lib_path,
 		const Array &p_specs,
-		const Ref<GpakWriter> &p_writer) {
+		const Ref<GpakWriter> &p_writer,
+		const ClusterTreeOutput &p_cluster_trees) {
 	const int count = p_specs.size();
 	Array out;
 	if (count == 0) {
@@ -430,15 +454,19 @@ Array execute_nif_batch_to_gpak(
 	}
 	if (abi_ok) {
 		if (can_use_nif_worker_pool(count)) {
-			NifPoolCtx ctx{ abi, jobs.data(), writer_ptr };
+			NifPoolCtx ctx{ abi, jobs.data(), writer_ptr, &p_cluster_trees };
 			WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 			WorkerThreadPool::GroupID gid = wtp->add_native_group_task(&nif_pool_cb, &ctx, count, -1, true, "GardenNifBake");
 			wtp->wait_for_group_task_completion(gid);
 		} else {
 			for (int i = 0; i < count; i++) {
-				process_single_nif_job(*abi, jobs[static_cast<size_t>(i)], writer_ptr);
+				process_single_nif_job(*abi, jobs[static_cast<size_t>(i)], writer_ptr, p_cluster_trees);
 			}
 		}
+	}
+
+	if (p_cluster_trees.is_wanted()) {
+		store_cluster_trees(jobs, p_cluster_trees.pack_path);
 	}
 
 	out.resize(count);

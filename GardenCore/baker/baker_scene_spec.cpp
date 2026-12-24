@@ -177,6 +177,11 @@ bool parse_material_spec(const Dictionary &p_d, MaterialSpec &r_mat, SceneEmitJo
 		return false;
 	}
 	r_mat.shader_path = String(p_d.get("shader_path", String()));
+	const Variant tree_color = p_d.get("tree_color", Variant());
+	if (tree_color.get_type() == Variant::ARRAY && Array(tree_color).size() == 3) {
+		const Array color = tree_color;
+		r_mat.tree_color = Vector3(double(color[0]), double(color[1]), double(color[2]));
+	}
 	r_mat.shader_type = String(p_d.get("shader_type", String("Shader")));
 	r_mat.shader_uid = int64_t(p_d.get("shader_uid", int64_t(-1)));
 	r_mat.render_priority = int32_t(p_d.get("render_priority", 0));

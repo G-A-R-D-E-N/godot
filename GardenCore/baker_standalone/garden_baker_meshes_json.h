@@ -43,6 +43,8 @@ struct WriterOptions {
 	String mount_prefix;
 	bool is_delta = false;
 	int zstd_level = 3;
+	String cluster_tree_path;
+	String cluster_tree_names_root;
 };
 
 bool parse_request_object(const char *p_json, Dictionary &r_req, std::string &r_err);

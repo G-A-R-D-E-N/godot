@@ -36,6 +36,8 @@ baker_sources = [
     "baker_audio_codec.cpp",
     "baker_audio_pcm.cpp",
     "baker_cloth_batch.cpp",
+    "baker_cluster_limits.cpp",
+    "baker_cluster_trees.cpp",
     "baker_cpu_backend.cpp",
     "baker_cpu_bc.cpp",
     "baker_cpu_bc_dxt.cpp",

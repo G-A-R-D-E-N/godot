@@ -333,6 +333,8 @@ bool extract_writer_options(const Dictionary &p_req, WriterOptions &r_opts, std:
 	r_opts.mount_prefix = String(p_req.get("mount_prefix", String()));
 	r_opts.is_delta = bool(p_req.get("is_delta", false));
 	r_opts.zstd_level = int(p_req.get("zstd_level", 3));
+	r_opts.cluster_tree_path = String(p_req.get("cluster_tree_path", String()));
+	r_opts.cluster_tree_names_root = String(p_req.get("cluster_tree_names_root", String()));
 	return true;
 }
 

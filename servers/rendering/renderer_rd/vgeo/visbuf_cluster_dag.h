@@ -33,6 +33,7 @@
 #include "core/templates/local_vector.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 
+#include <atomic>
 #include <cfloat>
 #include <cstdint>
 
@@ -42,14 +43,26 @@ struct VisbufClusterDagConfig {
 	uint32_t max_verts = 64u;
 	uint32_t max_tris = 124u;
 	uint32_t target_group_size = 4u;
-	uint32_t max_levels = 8u;
-	uint32_t max_dag_clusters = 512u;
+	uint32_t max_levels = 24u;
+	uint32_t min_group_triangles = 8u;
 	float simplify_ratio = 0.5f;
+	bool lock_open_edges = true;
+	float lost_share_weight = 0.0f;
+	bool fills_groups = false;
+	float lost_area_weight = 0.0f;
+	const uint32_t *vertex_surface = nullptr;
+	const VisbufResidentVertexGpu *layer_vertices = nullptr;
+	const std::atomic<bool> *stop = nullptr;
 };
 
 class VisbufClusterDag {
 public:
 	static constexpr float ROOT_PARENT_ERROR = 1e30f;
+	static constexpr uint32_t REDUCER_VERSION = 2u;
+	static constexpr uint32_t MAX_SLICE_TRIANGLES = 65536u;
+	static constexpr uint32_t SLICE_PART_TRIANGLES = 16384u;
+	static constexpr float MAX_POSITION = 1e6f;
+	static constexpr uint32_t MAX_GROUP_CLUSTERS = 32u;
 
 	using Config = VisbufClusterDagConfig;
 
@@ -57,7 +70,6 @@ public:
 		LocalVector<uint32_t> vertices;
 		LocalVector<uint8_t> triangles;
 		float bound_sphere[4] = {};
-		float normal_cone[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 		float lod_bounds[4] = {};
 		float parent_lod_bounds[4] = {};
 		float lod_error = 0.0f;
@@ -65,6 +77,8 @@ public:
 		uint32_t lod_level = 0u;
 		uint32_t group_id = 0u;
 		uint32_t parent_group_id = UINT32_MAX;
+		uint32_t surface = 0u;
+		float source_area = 0.0f;
 	};
 
 	struct Result {
@@ -72,6 +86,8 @@ public:
 		uint32_t level_count = 0u;
 		uint32_t lod0_count = 0u;
 		uint32_t root_count = 0u;
+		uint32_t dropped_triangles = 0u;
+		const char *fault = nullptr;
 	};
 
 	static bool build(const VisbufResidentVertexGpu *p_vertices, uint32_t p_vertex_count,

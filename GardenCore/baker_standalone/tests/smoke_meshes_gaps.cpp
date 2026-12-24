@@ -30,6 +30,9 @@
 
 #include "garden_baker_meshes_gaps.h"
 
+#include "GardenCore/baker/baker_cluster_trees.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_tree_file.h"
+
 #include "core/os/memory.h"
 #include "scene/resources/3d/importer_mesh.h"
 #include "scene/resources/surface_tool.h"
@@ -37,6 +40,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -104,7 +109,8 @@ int test_capabilities() {
 			expect_contains("caps_geom", out, "\"nif_batch_geometry_passes_supported\":true") &&
 			expect_contains("caps_lods", out, "\"mesh_lods_supported\":true") &&
 			expect_contains("caps_unwrap", out, "\"lightmap_unwrap_supported\":true") &&
-			expect_contains("caps_scenery", out, "\"scenery_geometry_linked\":true");
+			expect_contains("caps_scenery", out, "\"scenery_geometry_linked\":true") &&
+			expect_contains("caps_trees", out, "\"cluster_trees_supported\":true");
 	garden_baker_free_string(out);
 	return ok ? 0 : 1;
 }
@@ -271,6 +277,78 @@ int test_real_xatlas_unwrap() {
 	return 0;
 }
 
+GardenBaker::MeshSurfaceSpec make_bumpy_sheet(int p_side, int p_material) {
+	GardenBaker::MeshSurfaceSpec sheet;
+	sheet.primitive = 3;
+	sheet.material_index = p_material;
+	for (int y = 0; y <= p_side; y++) {
+		for (int x = 0; x <= p_side; x++) {
+			sheet.vertices.push_back(Vector3(x * 0.1, 0.05 * ((x * 7 + y * 3) % 5), y * 0.1));
+			sheet.normals.push_back(Vector3(0, 1, 0));
+		}
+	}
+	for (int y = 0; y < p_side; y++) {
+		for (int x = 0; x < p_side; x++) {
+			const int at = y * (p_side + 1) + x;
+			for (const int corner : { at, at + 1, at + p_side + 1, at + 1, at + p_side + 2, at + p_side + 1 }) {
+				sheet.indices.push_back(corner);
+			}
+		}
+	}
+	return sheet;
+}
+
+int test_cluster_trees() {
+	using namespace RendererRD;
+	constexpr int SIDE = 40;
+	GardenBaker::SceneSpec scene;
+	scene.virtual_path = "meshes/sheet.scn";
+	scene.materials.resize(2);
+	scene.materials[0].shader_path = "res://shaders/wall.gdshader";
+	scene.materials[1].shader_path = "res://shaders/wall_blend.gdshader";
+	scene.meshes.resize(3);
+	scene.meshes[0].surfaces = { make_bumpy_sheet(4, 1), make_bumpy_sheet(SIDE, 0) };
+	scene.meshes[1].surfaces = { make_bumpy_sheet(4, 1) };
+	scene.meshes[2].surfaces = { make_bumpy_sheet(4, 0) };
+	scene.nodes.resize(3);
+	for (int i = 0; i < 3; i++) {
+		scene.nodes[i].mesh_index = i;
+		scene.nodes[i].visible = i != 2;
+	}
+	std::vector<GardenBaker::ClusterTree> trees;
+	String error;
+	if (!GardenBaker::build_cluster_trees(scene, "res://Converted/", trees, error)) {
+		std::fprintf(stderr, "FAIL trees_build: %s\n", error.utf8().get_data());
+		return 1;
+	}
+	if (trees.size() != 1 || trees[0].mesh_path != String("res://Converted/meshes/sheet.scn::ArrayMesh_0") || trees[0].source_triangles != SIDE * SIDE * 2) {
+		std::fprintf(stderr, "FAIL trees_choice: %d trees\n", static_cast<int>(trees.size()));
+		return 1;
+	}
+	LocalVector<VisbufTreeFile::View> blocks;
+	if (!VisbufTreeFile::open_set(trees[0].bytes.data(), trees[0].bytes.size(), blocks) || VisbufTreeFile::check_set(blocks) != nullptr) {
+		std::fprintf(stderr, "FAIL trees_read_back\n");
+		return 1;
+	}
+	const String path = "smoke_cluster_trees.gvp";
+	if (GardenBaker::write_cluster_tree_pack(path, trees) != OK) {
+		std::fprintf(stderr, "FAIL trees_write\n");
+		return 1;
+	}
+	std::ifstream file("smoke_cluster_trees.gvp", std::ios::binary);
+	const std::string pack((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+	file.close();
+	const size_t start = sizeof(VisbufTreePackHead) + sizeof(VisbufTreePackEntry);
+	const bool kept = pack.size() == start + trees[0].bytes.size() && std::memcmp(pack.data() + start, trees[0].bytes.data(), trees[0].bytes.size()) == 0;
+	std::remove("smoke_cluster_trees.gvp");
+	std::remove("smoke_cluster_trees_names.txt");
+	if (!kept) {
+		std::fprintf(stderr, "FAIL trees_pack: %d bytes\n", static_cast<int>(pack.size()));
+		return 1;
+	}
+	return 0;
+}
+
 } // namespace
 
 int main() {
@@ -278,6 +356,9 @@ int main() {
 		return 1;
 	}
 	if (test_real_lods() != 0 || test_real_xatlas_unwrap() != 0) {
+		return 1;
+	}
+	if (test_cluster_trees() != 0) {
 		return 1;
 	}
 	std::printf("garden_baker_smoke_meshes_gaps: ALL PASSED\n");
