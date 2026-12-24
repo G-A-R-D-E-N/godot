@@ -75,6 +75,9 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	if (target_fb.is_null()) {
 		return false;
 	}
+	if (mesh_shaders_ready && _rasterize_mesh(p_render_buffers, target_fb, p_inputs, p_frame, p_second_look)) {
+		return true;
+	}
 	RD *rd = RD::get_singleton();
 	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL_V(usc, false);
@@ -147,12 +150,16 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 		dl = rd->draw_list_begin(target_fb, RD::DRAW_IGNORE_ALL);
 	}
 	const uint32_t first_list = p_second_look ? DRAW_LISTS : 0u;
+	const HwVisPushConstant push_constant = _make_hw_vis_push_constant(p_frame.viewport_size, first_list);
 	for (int kind = hw_rop ? 0 : 2; kind < 4; kind++) {
 		const bool alpha = kind >= 2;
 		rd->draw_list_bind_render_pipeline(dl, pipelines[kind]);
 		rd->draw_list_bind_uniform_set(dl, alpha ? uniform_set : opaque_us, 0);
 		if (alpha) {
 			rd->draw_list_bind_uniform_set(dl, material_table.get_hw_bindless_uniform_set(), 1);
+		}
+		if (!hw_rop) {
+			rd->draw_list_set_push_constant(dl, &push_constant, sizeof(push_constant));
 		}
 		rd->draw_list_draw_indirect(dl, false, draw_lists_buffer, DRAW_LISTS_HEADER + (first_list + kind * DRAW_SIZE_CLASSES) * HW_DRAW_STRIDE, DRAW_SIZE_CLASSES, HW_DRAW_STRIDE);
 	}

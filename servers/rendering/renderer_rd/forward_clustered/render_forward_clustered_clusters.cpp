@@ -76,7 +76,11 @@ void RenderForwardClustered::_begin_cluster_draw(const RenderDataRD *p_render_da
 		return;
 	}
 	const bool own_lighting_only = GLOBAL_GET_CACHED(int, "rendering/occlusion/visbuf_debug_view") > 0 || RendererRD::VisbufPass::is_visbuf_sw_raster_enabled();
-	cluster_draw.changes_mode = _change_cluster_mode(p_rb_data->cluster_change, !own_lighting_only && GLOBAL_GET_CACHED(int, "rendering/occlusion/cluster_draw_mode") == 1, own_lighting_only);
+	const bool wants_normal_shader = GLOBAL_GET_CACHED(int, "rendering/occlusion/cluster_draw_mode") == 1;
+	if (wants_normal_shader && RendererRD::VisbufPass::is_visbuf_sw_raster_enabled()) {
+		WARN_PRINT_ONCE("rendering/occlusion/visbuf_sw_raster does not work with the Normal Shader mode of rendering/occlusion/cluster_draw_mode. Clusters keep their own lighting.");
+	}
+	cluster_draw.changes_mode = _change_cluster_mode(p_rb_data->cluster_change, !own_lighting_only && wants_normal_shader, own_lighting_only);
 	const bool draws_now = p_rb_data->cluster_change.mode == RenderBufferDataForwardClustered::ClusterChange::MODE_NORMAL_SHADER;
 	if (!draws_now && !cluster_draw.changes_mode) {
 		return;
