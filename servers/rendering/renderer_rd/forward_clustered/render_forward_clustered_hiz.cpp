@@ -438,6 +438,8 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	numbers.ssao_ao_affect = ubo.ssao_ao_affect;
 	static const bool multi_bounce = GLOBAL_GET("rendering/lights_and_shadows/multi_bounce_occlusion/enabled");
 	numbers.multi_bounce = multi_bounce ? 1u : 0u;
+	RID other_clouds;
+	numbers.suns = light_storage->get_other_directional_lights(p_render_data->directional_light_count, other_clouds) | (light_storage->get_primary_directional_index(p_render_data->directional_light_count) << 8);
 
 	RID occlusion = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	RID bent_normal = occlusion;
@@ -490,9 +492,10 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 39, texture_storage->area_light_atlas_get_texture()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 40, texture_storage->texture_get_rd_texture(ltc.lut1_texture)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 41, texture_storage->texture_get_rd_texture(ltc.lut2_texture)));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 42, Vector<RID>({ texture_storage->decal_atlas_get_texture_srgb(), occlusion, bent_normal, scene_depth, texture_storage->decal_atlas_get_texture() })));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 42, Vector<RID>({ texture_storage->decal_atlas_get_texture_srgb(), occlusion, bent_normal, scene_depth, texture_storage->decal_atlas_get_texture(), other_clouds.is_valid() ? other_clouds : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE) })));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 43, Vector<RID>({ reflection_atlas.is_valid() ? reflection_atlas : black_layers, contact_shadows })));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 44, Vector<RID>({ scene_shader.shadow_sampler, projector_sampler, decal_sampler })));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 45, light_storage->get_directional_light_buffer()));
 }
 
 void RenderForwardClustered::_write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index) {

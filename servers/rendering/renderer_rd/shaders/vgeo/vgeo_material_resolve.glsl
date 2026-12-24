@@ -304,6 +304,9 @@ float cloud_shadow(vec3 p_view_pos) {
 	return mix(1.0, transmittance, resolve_frame.cloud_shadow_params.x * below);
 }
 
+uint own_main_sun();
+float own_sun_contact_shadow(uint p_index, float p_shadow);
+
 float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal, vec2 p_frag_coord) {
 	vec3 view_pos = (resolve_frame.view_matrix * vec4(p_world_pos, 1.0)).xyz;
 	if (resolve_frame.shadow_params.w < 0.5) {
@@ -336,7 +339,8 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal, vec2 p_fr
 	float fade_from = abs(resolve_frame.shadow_params.y);
 	float fade_to = max(abs(resolve_frame.shadow_params.z), fade_from + 0.001);
 	float fade = smoothstep(fade_from, fade_to, (uint(resolve_frame.sun_filter.w) & 4u) != 0u ? length(view_pos) : depth_z);
-	if (far_shadow.slot_of_light[0].x == 0 && far_shadow.slots[0].level_count > 0u) {
+	uint main_sun = own_main_sun();
+	if (far_shadow.slot_of_light[main_sun >> 2u][main_sun & 3u] == 0 && far_shadow.slots[0].level_count > 0u) {
 		vec3 offset = p_world_pos - resolve_frame.camera_pos_exposure.xyz;
 		float world_y = offset.y + far_shadow.slots[0].eye_y;
 		float all_casters = fade > 0.0 ? far_shadow_visibility(offset, world_y, p_world_normal, false) : 1.0;
@@ -345,6 +349,7 @@ float sample_directional_shadow(vec3 p_world_pos, vec3 p_world_normal, vec2 p_fr
 	} else {
 		sh = mix(sh, 1.0, fade);
 	}
+	sh = own_sun_contact_shadow(main_sun, sh);
 	float final_sh = mix(1.0, sh, resolve_frame.shadow_params.x);
 	return final_sh > 0.0 ? final_sh * cloud_shadow(view_pos) : 0.0;
 }
@@ -422,7 +427,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	vec3 direct = vec3(0.0);
 	vec3 l = resolve_frame.sun_dir_intensity.xyz;
 	float ndl = min(dot(n, l), 1.0);
-	if (ndl > 0.0) {
+	if (ndl > 0.0 && own_main_sun_reaches()) {
 		float shadow = sample_directional_shadow(p.position, p.geo_normal, p_frag_coord);
 		if (shadow > 0.0) {
 			vec3 h = normalize(l + v);
@@ -448,6 +453,9 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 		}
 	}
 
+	if ((implementation_data.suns & 0xFFu) != 0u) {
+		direct += own_other_suns(p, f0, energy, diffuse_albedo);
+	}
 	if ((params.output_flags & OWN_LIGHT_LAMPS) != 0u) {
 		direct += own_lamp_light(p, f0, energy, diffuse_albedo);
 	}
@@ -545,6 +553,7 @@ vec4 simple_fog(vec3 p_world_pos, vec3 p_ray, float p_view_depth, float p_distan
 		s *= s;
 		s *= s;
 		fog_color += resolve_frame.sun_color_ambient.rgb * resolve_frame.sun_dir_intensity.w * cloud_shadow(vec3(0.0)) * (s * s) * resolve_frame.fog_height.z;
+		fog_color += own_other_sun_haze(mat3(resolve_frame.view_matrix) * p_ray) * resolve_frame.fog_height.z;
 	}
 	float fog_amount;
 	if (resolve_frame.fog_params.w > 0.0) {

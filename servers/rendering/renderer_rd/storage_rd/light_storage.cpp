@@ -3398,16 +3398,46 @@ bool LightStorage::get_shadow_dual_paraboloid_used() const {
 	return shadow_dual_paraboloid_used;
 }
 
+static float _directional_strength(const float p_color[3], float p_energy) {
+	return p_energy * MAX(p_color[0], MAX(p_color[1], p_color[2]));
+}
+
+uint32_t LightStorage::get_primary_directional_index(uint32_t p_count) const {
+	uint32_t primary = 0;
+	for (uint32_t i = 1; directional_lights && i < p_count; i++) {
+		if (_directional_strength(directional_lights[i].color, directional_lights[i].energy) > _directional_strength(directional_lights[primary].color, directional_lights[primary].energy)) {
+			primary = i;
+		}
+	}
+	return primary;
+}
+
+uint32_t LightStorage::get_other_directional_lights(uint32_t p_count, RID &r_cloud_texture) const {
+	const uint32_t primary = get_primary_directional_index(p_count);
+	uint32_t others = 0;
+	for (uint32_t i = 0; directional_lights && i < p_count; i++) {
+		if (i == primary || _directional_strength(directional_lights[i].color, directional_lights[i].energy) == 0.0f) {
+			continue;
+		}
+		others |= 1U << i;
+		if (r_cloud_texture.is_null() && directional_lights[i].cloud_shadow_strength > 0.0f) {
+			r_cloud_texture = directional_cloud_shadow_textures[i];
+		}
+	}
+	return others;
+}
+
 LightStorage::DirectionalFilter LightStorage::get_primary_directional_filter(uint32_t p_count) const {
 	DirectionalFilter filter;
 	if (p_count == 0 || !directional_lights) {
 		return filter;
 	}
-	filter.radius = directional_lights[0].soft_shadow_scale;
-	filter.specular = directional_lights[0].specular;
-	filter.blend_splits = directional_lights[0].blend_splits;
-	filter.split_blend_start = directional_lights[0].split_blend_start;
-	filter.fade_by_distance = directional_lights[0].fade_by_distance;
+	const uint32_t primary = get_primary_directional_index(p_count);
+	filter.radius = directional_lights[primary].soft_shadow_scale;
+	filter.specular = directional_lights[primary].specular;
+	filter.blend_splits = directional_lights[primary].blend_splits;
+	filter.split_blend_start = directional_lights[primary].split_blend_start;
+	filter.fade_by_distance = directional_lights[primary].fade_by_distance;
 	for (uint32_t i = 0; p_count > 1 && i < p_count; i++) {
 		filter.shadowed_lights += directional_lights[i].shadow_opacity > 0.001f ? 1 : 0;
 	}
@@ -3418,7 +3448,8 @@ bool LightStorage::get_primary_directional_shadow_data(uint32_t p_count, float r
 	if (p_count == 0 || !directional_lights) {
 		return false;
 	}
-	const DirectionalLightData &d = directional_lights[0];
+	const uint32_t primary = get_primary_directional_index(p_count);
+	const DirectionalLightData &d = directional_lights[primary];
 	memcpy(r_matrices, d.shadow_matrices, sizeof(d.shadow_matrices));
 	memcpy(r_splits, d.shadow_split_offsets, sizeof(d.shadow_split_offsets));
 	memcpy(r_bias, d.shadow_bias, sizeof(d.shadow_bias));
@@ -3431,6 +3462,6 @@ bool LightStorage::get_primary_directional_shadow_data(uint32_t p_count, float r
 	r_fade_to = d.fade_to;
 	r_cloud_strength = d.cloud_shadow_strength;
 	r_cloud_exp = d.cloud_shadow_exponent;
-	r_cloud_tex = directional_cloud_shadow_textures[0];
+	r_cloud_tex = directional_cloud_shadow_textures[primary];
 	return d.shadow_opacity > 0.001f;
 }

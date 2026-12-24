@@ -181,7 +181,7 @@ public:
 		float ssao_light_affect;
 		float ssao_ao_affect;
 		uint32_t multi_bounce;
-		uint32_t pad;
+		uint32_t suns;
 	};
 
 	struct OwnLightInputs {

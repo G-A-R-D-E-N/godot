@@ -29,7 +29,7 @@ layout(set = 0, binding = 30, std140) uniform OwnLightUniforms {
 	float ssao_light_affect;
 	float ssao_ao_affect;
 	bool multi_bounce;
-	uint pad;
+	uint suns;
 } implementation_data;
 
 layout(set = 0, binding = 31, std140) uniform SceneDataBlock {
@@ -64,15 +64,19 @@ layout(set = 0, binding = 38) uniform texture2D shadow_atlas;
 layout(set = 0, binding = 39) uniform texture2D area_light_atlas;
 layout(set = 0, binding = 40) uniform texture2D ltc_lut1;
 layout(set = 0, binding = 41) uniform texture2D ltc_lut2;
-layout(set = 0, binding = 42) uniform texture2D own_textures[5];
+layout(set = 0, binding = 42) uniform texture2D own_textures[6];
 layout(set = 0, binding = 43) uniform texture2DArray own_layered_textures[2];
 layout(set = 0, binding = 44) uniform sampler own_samplers[3];
+layout(set = 0, binding = 45, std140) uniform DirectionalLights {
+	DirectionalLightData data[8];
+} directional_lights;
 
 #define decal_atlas_srgb own_textures[0]
 #define ao_buffer own_textures[1]
 #define bent_normal_buffer own_textures[2]
 #define scene_depth_buffer own_textures[3]
 #define decal_atlas own_textures[4]
+#define other_sun_clouds own_textures[5]
 #define reflection_atlas own_layered_textures[0]
 #define sscs_buffer own_layered_textures[1]
 #define shadow_sampler own_samplers[0]
@@ -211,6 +215,112 @@ vec3 own_lamp_light(ShadedSurface p, vec3 p_f0, vec3 p_energy, vec3 p_diffuse_al
 		}
 	}
 	return diffuse_light * p_diffuse_albedo * (1.0 - p.metallic) + specular_light;
+}
+
+uint own_main_sun() {
+	return bitfieldExtract(implementation_data.suns, 8, 3);
+}
+
+bool own_main_sun_reaches() {
+	return (directional_lights.data[own_main_sun()].mask & own_layers) != 0u;
+}
+
+float own_sun_contact_shadow(uint p_index, float p_shadow) {
+	uint layer = directional_lights.data[p_index].sscs_index;
+	if (p_shadow <= 0.0 || layer == 0xFFFFFFFFu || (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS) == 0u) {
+		return p_shadow;
+	}
+	return min(p_shadow, textureLod(sampler2DArray(sscs_buffer, clamp_linear_sampler), vec3(own_frag_coord.xy * resolve_frame.viewport_params.zw, float(layer)), 0.0).r);
+}
+
+float own_other_sun_tap(uint p_index, uint p_cascade, vec3 p_normal_bias, float p_blur) {
+	vec4 v = vec4(own_vertex + directional_lights.data[p_index].direction * directional_lights.data[p_index].shadow_bias[p_cascade] + p_normal_bias * directional_lights.data[p_index].shadow_normal_bias[p_cascade], 1.0);
+	vec4 coord;
+	if (p_cascade == 0u) {
+		coord = directional_lights.data[p_index].shadow_matrix1 * v;
+	} else if (p_cascade == 1u) {
+		coord = directional_lights.data[p_index].shadow_matrix2 * v;
+	} else if (p_cascade == 2u) {
+		coord = directional_lights.data[p_index].shadow_matrix3 * v;
+	} else {
+		coord = directional_lights.data[p_index].shadow_matrix4 * v;
+	}
+	coord /= coord.w;
+	uint shadowed = uint(resolve_frame.sun_filter_pixel.w);
+	vec2 atlas_size = vec2(shadowed <= 1u ? 1.0 : (shadowed <= 4u ? 0.5 : 0.25), shadowed <= 2u ? 1.0 : 0.5);
+	vec2 pixel = resolve_frame.sun_filter_pixel.xy;
+	vec4 bounds = directional_shadow_pcf_bounds(coord.xy, directional_lights.data[p_index].shadow_split_offsets, p_cascade, atlas_size, pixel);
+	return sample_directional_pcf_shadow(directional_shadow_atlas, pixel * directional_lights.data[p_index].soft_shadow_scale * p_blur, coord, bounds, scene_data_block.data.taa_frame_count);
+}
+
+float own_other_sun_shadow(uint p_index, vec3 p_geo_normal) {
+	float shadow = 1.0;
+	if (directional_lights.data[p_index].shadow_opacity > 0.001) {
+		float fade = smoothstep(directional_lights.data[p_index].fade_from, directional_lights.data[p_index].fade_to, directional_lights.data[p_index].fade_by_distance != 0u ? -length(own_vertex) : own_vertex.z);
+		if (fade < 1.0) {
+			float depth_z = -own_vertex.z;
+			vec3 light_dir = directional_lights.data[p_index].direction;
+			vec3 normal_bias = p_geo_normal * (1.0 - max(0.0, dot(light_dir, -p_geo_normal)));
+			normal_bias -= light_dir * dot(light_dir, normal_bias);
+			vec4 ends = directional_lights.data[p_index].shadow_split_offsets;
+			uint cascade = depth_z < ends.x ? 0u : (depth_z < ends.y ? 1u : (depth_z < ends.z ? 2u : 3u));
+			bool blends = directional_lights.data[p_index].blend_splits;
+			shadow = own_other_sun_tap(p_index, cascade, normal_bias, blends ? 1.0 : ends.x / ends[cascade]);
+			if (blends && cascade < 3u && (cascade != 1u || ends.z > 0.0 || (uint(resolve_frame.sun_filter.w) & 2u) == 0u)) {
+				float next = smoothstep(ends[cascade] * directional_lights.data[p_index].split_blend_start, ends[cascade], depth_z);
+				if (next > 0.0) {
+					shadow = mix(shadow, own_other_sun_tap(p_index, cascade + 1u, normal_bias, 1.0), next);
+				}
+			}
+			shadow = mix(shadow, 1.0, fade);
+		}
+		shadow = mix(1.0, own_sun_contact_shadow(p_index, shadow), directional_lights.data[p_index].shadow_opacity);
+	}
+	if (shadow > 0.0 && directional_lights.data[p_index].cloud_shadow_strength > 0.0) {
+		vec2 uv = vec2(dot(directional_lights.data[p_index].cloud_shadow_u.xyz, own_vertex), dot(directional_lights.data[p_index].cloud_shadow_v.xyz, own_vertex)) + vec2(directional_lights.data[p_index].cloud_shadow_u.w, directional_lights.data[p_index].cloud_shadow_v.w);
+		float below = clamp(-dot(directional_lights.data[p_index].cloud_shadow_plane, vec4(own_vertex, 1.0)), 0.0, 1.0);
+		float through = pow(textureLod(sampler2D(other_sun_clouds, linear_repeat_sampler), uv, 0.0).r, directional_lights.data[p_index].cloud_shadow_exponent);
+		shadow *= mix(1.0, through, directional_lights.data[p_index].cloud_shadow_strength * below);
+	}
+	return shadow;
+}
+
+vec3 own_other_suns(ShadedSurface p, vec3 p_f0, vec3 p_energy, vec3 p_diffuse_albedo) {
+	mat3 to_view = mat3(resolve_frame.view_matrix);
+	vec3 normal = to_view * p.normal;
+	vec3 geo_normal = normalize(to_view * p.geo_normal);
+	vec3 view = to_view * p.view;
+	vec2 screen_uv = own_frag_coord.xy * resolve_frame.viewport_params.zw;
+	vec3 diffuse_light = vec3(0.0);
+	vec3 specular_light = vec3(0.0);
+	float alpha = 1.0;
+	own_burley = p.burley;
+	uint left = implementation_data.suns & 0xFFu;
+	while (left != 0u) {
+		uint index = uint(findLSB(left));
+		left &= left - 1u;
+		if ((directional_lights.data[index].mask & own_layers) == 0u || dot(normal, directional_lights.data[index].direction) <= 0.0) {
+			continue;
+		}
+		float shadow = own_other_sun_shadow(index, geo_normal);
+		if (shadow > 0.0) {
+			light_compute(normal, directional_lights.data[index].direction, view, 0.0, directional_lights.data[index].color * directional_lights.data[index].energy, true, shadow, p_f0, p.filtered_roughness, p.metallic, directional_lights.data[index].specular, p.albedo, alpha, screen_uv, p_energy, diffuse_light, specular_light);
+		}
+	}
+	return diffuse_light * p_diffuse_albedo * (1.0 - p.metallic) + specular_light;
+}
+
+vec3 own_other_sun_haze(vec3 p_view_ray) {
+	vec3 light = vec3(0.0);
+	uint left = implementation_data.suns & 0xFFu;
+	while (left != 0u) {
+		uint index = uint(findLSB(left));
+		left &= left - 1u;
+		float s = max(dot(p_view_ray, directional_lights.data[index].direction), 0.0);
+		s *= s;
+		light += directional_lights.data[index].color * (directional_lights.data[index].energy * s * s);
+	}
+	return light;
 }
 
 bool own_is_visible(ivec2 p_pixel, vec4 p_clip) {
