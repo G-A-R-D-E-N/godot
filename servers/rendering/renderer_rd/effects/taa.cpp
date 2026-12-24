@@ -90,6 +90,7 @@ void TAA::resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_pr
 	push_constant.variance_dynamic = CLAMP(base_variance * variance_scale, base_variance_min, base_variance_max); // Variance dynamically scales based on resolution
 	push_constant.exposure_scale = p_exposure_scale;
 	push_constant.nearest_motion = GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_nearest_motion") ? 1 : 0;
+	push_constant.spread_memory = p_exposure_scale > 0.0f ? CLAMP(GLOBAL_GET_CACHED(float, "rendering/anti_aliasing/quality/taa_spread_memory"), 0.0f, 0.98f) : 0.0f;
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rejected ? (garden ? garden_rejected_pipeline : rejected_pipeline) : (garden ? garden_pipeline : pipeline));
@@ -191,7 +192,7 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 			RID taa_write = keeps_one ? p_render_buffers->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, v, 0) : p_render_buffers->get_texture_slice(write_scope, RB_TAA_HISTORY, v, 0);
 			RID reactive = p_render_buffers->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE) ? p_render_buffers->get_reactive_buffer(false, v) : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
 			resolve(internal_texture, taa_write, depth_texture, velocity_buffer, taa_prev_velocity, taa_history, reactive, Size2(internal_size.x, internal_size.y), p_z_near, p_z_far, p_garden, rejected, p_reactivity ? p_reactivity[v] : RID(), p_average_luminance, p_exposure_scale);
-			copy_effects->copy_to_rect(taa_write, internal_texture, Rect2(0, 0, internal_size.x, internal_size.y));
+			copy_effects->copy_to_rect(taa_write, internal_texture, Rect2(0, 0, internal_size.x, internal_size.y), false, false, false, false, true);
 			if (keeps_one) {
 				copy_effects->copy_to_rect(taa_write, p_render_buffers->get_texture_slice(SNAME("taa"), RB_TAA_HISTORY, v, 0), Rect2(0, 0, internal_size.x, internal_size.y));
 			}
@@ -199,7 +200,7 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 			if (rejected.is_valid()) {
 				RD::get_singleton()->texture_clear(p_render_buffers->get_texture(RB_SCOPE_REJECTED_HISTORY, RB_REJECTED), Color(1, 1, 1, 1), 0, 1, v, 1);
 			}
-			copy_effects->copy_to_rect(internal_texture, taa_history, Rect2(0, 0, internal_size.x, internal_size.y));
+			copy_effects->copy_to_rect(internal_texture, taa_history, Rect2(0, 0, internal_size.x, internal_size.y), false, false, false, false, true);
 		}
 
 		copy_effects->copy_to_rect(velocity_buffer, taa_prev_velocity, Rect2(0, 0, internal_size.x, internal_size.y));

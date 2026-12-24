@@ -3996,6 +3996,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/anti_aliasing/quality/garden_taa", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_keep_one_history", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_nearest_motion", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/quality/taa_spread_memory", PROPERTY_HINT_RANGE, "0,0.98,0.01"), 0.0);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_use_exposure", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/history_reset_serial", 0);
 	GLOBAL_DEF("rendering/anti_aliasing/cas/enabled", false);
