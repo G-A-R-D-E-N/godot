@@ -142,6 +142,15 @@ bool VisbufPass::is_placement_tree_enabled() {
 	return enabled;
 }
 
+bool VisbufPass::is_compact_geometry_enabled() {
+	static const bool enabled = _read_bool_env_or_setting("OPENCW_VISBUF_COMPACT_GEOMETRY", "rendering/occlusion/visbuf_compact_geometry", false);
+	return enabled;
+}
+
+String VisbufPass::get_geometry_defines() {
+	return is_compact_geometry_enabled() ? "\n#define VGEO_COMPACT_GEOMETRY\n" : "";
+}
+
 void VisbufPass::_store_projection(const Projection &p_proj, float r_out[16]) {
 	for (int col = 0; col < 4; col++) {
 		for (int row = 0; row < 4; row++) {
@@ -184,13 +193,13 @@ void VisbufPass::_init_compute_shaders() {
 	classify_steps.push_back("\n#define STEP_OBJECTS\n");
 	classify_steps.push_back("\n#define STEP_PIECES\n");
 	classify_steps.push_back("\n#define STEP_CLUSTERS\n");
-	classify_shader.initialize(classify_steps);
+	classify_shader.initialize(classify_steps, get_geometry_defines());
 	classify_version = classify_shader.version_create();
 	for (int step = 0; step < STEP_MAX; step++) {
 		classify_pipelines[step] = rd->compute_pipeline_create(classify_shader.version_get_shader(classify_version, step));
 	}
 
-	bin_shader.initialize({ "\n#define STEP_PREPARE\n", "\n#define STEP_COUNT\n", "\n#define STEP_OFFSETS\n", "\n#define STEP_SORT\n" });
+	bin_shader.initialize({ "\n#define STEP_PREPARE\n", "\n#define STEP_COUNT\n", "\n#define STEP_OFFSETS\n", "\n#define STEP_SORT\n" }, get_geometry_defines());
 	bin_version = bin_shader.version_create();
 
 	draw_lists_shader.initialize({ "\n#define STEP_OFFSETS\n", "\n" });
@@ -218,9 +227,9 @@ void VisbufPass::_init_compute_shaders() {
 	resolve_modes.push_back(oct_define + "#define USE_INT64_ATOMIC\n");
 	resolve_modes.push_back(oct_define + "#define USE_HW_ROP\n");
 
-	sw_raster_shader.initialize(atomic_modes);
-	tile_classify_shader.initialize(tile_modes);
-	material_resolve_shader.initialize(resolve_modes);
+	sw_raster_shader.initialize(atomic_modes, get_geometry_defines());
+	tile_classify_shader.initialize(tile_modes, get_geometry_defines());
+	material_resolve_shader.initialize(resolve_modes, get_geometry_defines());
 
 	if (!use_int64_atomics) {
 		sw_raster_shader.set_variant_enabled(ATOMIC_VARIANT_R64, false);
@@ -249,7 +258,7 @@ void VisbufPass::_init_graphics_shaders() {
 	hw_modes.push_back("\n#define USE_HW_ROP\n");
 	hw_modes.push_back("\n#define USE_HW_ROP\n#define USE_HW_ROP_OPAQUE\n");
 
-	hw_vis_shader.initialize(hw_modes);
+	hw_vis_shader.initialize(hw_modes, get_geometry_defines());
 	depth_export_shader.initialize(atomic_modes);
 
 	if (!use_int64_atomics) {
@@ -787,6 +796,9 @@ void VisbufPass::_print_last_stats() {
 	print_line(vformat("[GARDEN_VGEO_STATS] objects=%d objects_out_of_view=%d objects_hidden=%d objects_looked_again=%d tested=%d out_of_view=%d hidden=%d looked_again=%d drawn=%d tris=%d opaque=%d+%d alpha=%d+%d pieces=%d+%d refused=%d without_piece=%d batches=%d placements=%d placements_written=%d listed=%d kept=%d kept_slots=%d",
 			st[9], st[10], st[11], st[7], st[12], st[13], st[14], st[8], st[15], st[16], st[0], st[1], st[2], st[3], st[5], st[6], st[17], st[18],
 			pending_batches.size(), placement_ranges.get_used(), placements_written, _get_listed_clusters(), draws_kept ? kept_count : 0u, kept_batches.size()));
+	if (is_compact_geometry_enabled()) {
+		print_line(vformat("[GARDEN_VGEO_CONES] faces_away=%d", st[20]));
+	}
 	if (placement_tree) {
 		placement_tree->print_stats();
 	}
@@ -932,6 +944,9 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.max_pieces = MAX_PIECES;
 	pc.max_clusters = max_clusters_capacity;
 	pc.flags = (_use_hw_rop() ? 4u : 1u) | (collects_stats ? 8u : 0u) | (p_second_look ? 16u : 0u);
+	if (is_compact_geometry_enabled() && !p_frame.projection.is_orthogonal() && p_frame.cam_transform.basis.determinant() > 0.0) {
+		pc.flags |= 32u;
+	}
 
 	if (p_inputs.uses_placement_tree) {
 		_cull_placement_tree(p_inputs, p_frame, p_second_look, pc);

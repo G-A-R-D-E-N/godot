@@ -31,7 +31,7 @@ layout(set = 0, binding = 2, std430) readonly buffer VisibleClustersBuffer {
 } visible_clusters;
 
 layout(set = 0, binding = 3, std430) readonly buffer MeshletDescBuffer {
-	MeshletDesc meshlets[];
+	StoredMeshlet meshlets[];
 } meshlet_descs;
 
 layout(set = 0, binding = 4, std430) writeonly buffer TileMaterialMaskBuffer {
@@ -116,7 +116,7 @@ void main() {
 			uint cluster_slot = vgeo_unpack_cluster_id(payload);
 			if (cluster_slot < params.visible_cluster_count) {
 				VisbufClusterRef cref = visible_clusters.clusters[cluster_slot];
-				uint mat_bucket = (cref.material_id != 0xFFFFFFFFu) ? 0u : (meshlet_descs.meshlets[cref.meshlet_index].material_id & 63u);
+				uint mat_bucket = (cref.material_id != 0xFFFFFFFFu) ? 0u : (vgeo_get_material_id(meshlet_descs.meshlets[cref.meshlet_index]) & 63u);
 				if (mat_bucket < 32u) {
 					local_lo = 1u << mat_bucket;
 				} else {

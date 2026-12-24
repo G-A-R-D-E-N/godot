@@ -59,7 +59,7 @@ void VisbufPass::_init_mesh_shaders() {
 	modes.push_back("\n#define USE_INT64_ATOMIC\n");
 	modes.push_back("\n#define USE_HW_ROP\n");
 	modes.push_back("\n#define USE_HW_ROP\n#define USE_HW_ROP_OPAQUE\n");
-	mesh_vis_shader.initialize(modes, vformat("\n#define MESH_GROUP_SIZE %d\n", group_size));
+	mesh_vis_shader.initialize(modes, get_geometry_defines() + vformat("\n#define MESH_GROUP_SIZE %d\n", group_size));
 
 	const bool hw_rop = _use_hw_rop();
 	const int active = _active_variant();

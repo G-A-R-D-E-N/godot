@@ -44,7 +44,7 @@ VisbufShadowView::VisbufShadowView() {
 	Vector<String> steps;
 	steps.push_back("\n#define STEP_OBJECTS\n");
 	steps.push_back("\n#define STEP_PIECES\n");
-	classify_shader.initialize(steps);
+	classify_shader.initialize(steps, VisbufPass::get_geometry_defines());
 	classify_version = classify_shader.version_create();
 	for (int step = 0; step < STEP_MAX; step++) {
 		classify_pipelines[step] = rd->compute_pipeline_create(classify_shader.version_get_shader(classify_version, step));
@@ -53,7 +53,7 @@ VisbufShadowView::VisbufShadowView() {
 	Vector<String> surfaces;
 	surfaces.push_back("\n");
 	surfaces.push_back("\n#define USE_CUT_OUT\n");
-	draw_shader.initialize(surfaces);
+	draw_shader.initialize(surfaces, VisbufPass::get_geometry_defines());
 	draw_version = draw_shader.version_create();
 	RD::PipelineRasterizationState raster_state;
 	raster_state.cull_mode = RD::POLYGON_CULL_BACK;

@@ -21,7 +21,7 @@ layout(set = 0, binding = 0, std430) readonly buffer VisibleClustersBuffer {
 } visible_clusters;
 
 layout(set = 0, binding = 1, std430) readonly buffer MeshletDescBuffer {
-	MeshletDesc meshlets[];
+	StoredMeshlet meshlets[];
 } meshlet_descs;
 
 layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
@@ -29,7 +29,7 @@ layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
 } placements;
 
 layout(set = 0, binding = 3, std430) readonly buffer ResidentVertexBuffer {
-	PackedVertex vertices[];
+	StoredVertex vertices[];
 } resident_vertices;
 
 layout(set = 0, binding = 4, std430) readonly buffer PackedTrianglesBuffer {
@@ -73,14 +73,11 @@ shared vec4 s_clip[VGEO_VISBUF_MAX_VERTICES];
 shared vec2 s_pixel[VGEO_VISBUF_MAX_VERTICES];
 shared uint s_drawn[4];
 
-uint read_tri_index(uint p_byte_offset) {
-	uint word = packed_triangles.packed_bytes[p_byte_offset >> 2u];
-	return (word >> ((p_byte_offset & 3u) * 8u)) & 0xFFu;
-}
-
 uvec3 read_triangle(MeshletDesc p_meshlet, uint p_tri, bool p_mirrored) {
-	uint base = p_meshlet.triangle_offset + p_tri * 3u;
-	uvec3 idx = uvec3(read_tri_index(base), read_tri_index(base + 1u), read_tri_index(base + 2u));
+	uvec3 idx = uvec3(
+			vgeo_load_corner(packed_triangles.packed_bytes, p_meshlet, p_tri, 0u),
+			vgeo_load_corner(packed_triangles.packed_bytes, p_meshlet, p_tri, 1u),
+			vgeo_load_corner(packed_triangles.packed_bytes, p_meshlet, p_tri, 2u));
 	return p_mirrored ? idx.xzy : idx;
 }
 
@@ -142,7 +139,7 @@ void main() {
 
 	uint slot = draw_slots.items[item];
 	VisbufClusterRef cref = visible_clusters.clusters[slot];
-	MeshletDesc m = meshlet_descs.meshlets[cref.meshlet_index];
+	MeshletDesc m = vgeo_load_meshlet(meshlet_descs.meshlets[cref.meshlet_index]);
 	VisbufPlacement placement = placements.items[cref.placement_index];
 	bool mirrored = vgeo_is_mirrored(placement);
 	bool double_sided = (cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) != 0u;
@@ -161,7 +158,7 @@ void main() {
 		}
 	}
 	for (uint v = tid; v < vertex_count; v += GROUP_SIZE) {
-		PackedVertex packed_vertex = resident_vertices.vertices[m.vertex_offset + v];
+		PackedVertex packed_vertex = vgeo_load_vertex(resident_vertices.vertices, m, v);
 		vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vgeo_unpack_position(packed_vertex, m), pull);
 		clip.z += clip.z * float(cref.material_id & VGEO_DEPTH_RANK_MASK) * cluster_view.data.camera_low.w;
 #ifdef USE_INT64_ATOMIC
@@ -195,7 +192,7 @@ void main() {
 		v_fade_alpha[v] = vgeo_get_fade(cref.draw_flags);
 		v_mat_id[v] = cref.material_id;
 		v_alpha_clip[v] = cref.draw_flags & VGEO_DRAW_ALPHA_CLIP;
-		v_uv[v] = vgeo_unpack_uv(resident_vertices.vertices[m.vertex_offset + v], m);
+		v_uv[v] = vgeo_unpack_uv(vgeo_load_vertex(resident_vertices.vertices, m, v), m);
 #endif
 	}
 

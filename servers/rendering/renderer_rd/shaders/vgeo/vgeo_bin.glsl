@@ -32,7 +32,7 @@ layout(set = 0, binding = 3, std430) readonly buffer VisibleClustersBuffer {
 } visible_clusters;
 
 layout(set = 0, binding = 4, std430) readonly buffer MeshletDescBuffer {
-	MeshletDesc meshlets[];
+	StoredMeshlet meshlets[];
 } meshlet_descs;
 
 layout(set = 0, binding = 5, std430) readonly buffer SurfaceBatchesBuffer {
@@ -82,7 +82,7 @@ void main() {
 		return;
 	}
 	VisbufClusterRef cref = visible_clusters.clusters[slot];
-	uint size_class = min((max(meshlet_descs.meshlets[cref.meshlet_index].triangle_count, 1u) - 1u) / VGEO_BIN_TRIANGLE_STEP, VGEO_BIN_SIZE_CLASSES - 1u);
+	uint size_class = min((max(vgeo_get_triangle_count(meshlet_descs.meshlets[cref.meshlet_index]), 1u) - 1u) / VGEO_BIN_TRIANGLE_STEP, VGEO_BIN_SIZE_CLASSES - 1u);
 	uint draw = batches.items[cref.batch_index].bin * VGEO_BIN_SIZE_CLASSES + size_class;
 	if (draw >= params.draw_count) {
 		return;

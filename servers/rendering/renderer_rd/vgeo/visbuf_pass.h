@@ -71,7 +71,7 @@ public:
 	static constexpr uint32_t MAX_LIVE_CLUSTERS = 524288u;
 	static constexpr uint32_t MAX_PIECES = 262144u;
 	static constexpr uint32_t BATCH_PLACEMENTS = 64u;
-	static constexpr uint32_t COUNTER_COUNT = 20u;
+	static constexpr uint32_t COUNTER_COUNT = 21u;
 	static constexpr uint32_t HW_DRAW_STRIDE = 4u * sizeof(uint32_t);
 	static constexpr uint32_t DRAW_SIZE_CLASSES = 8u;
 	static constexpr uint32_t DRAW_TRIANGLE_STEP = 16u;
@@ -554,6 +554,8 @@ public:
 	static bool looks_again_after_nodes();
 	static bool is_stats_enabled();
 	static bool is_placement_tree_enabled();
+	static bool is_compact_geometry_enabled();
+	static String get_geometry_defines();
 
 	void initialize();
 	void cleanup();

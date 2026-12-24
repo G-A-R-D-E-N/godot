@@ -25,7 +25,7 @@ layout(set = 0, binding = 1, std430) readonly buffer VisibleClustersBuffer {
 } visible_clusters;
 
 layout(set = 0, binding = 2, std430) readonly buffer MeshletDescBuffer {
-	MeshletDesc meshlets[];
+	StoredMeshlet meshlets[];
 } meshlet_descs;
 
 layout(set = 0, binding = 3, std430) readonly buffer PlacementsBuffer {
@@ -33,7 +33,7 @@ layout(set = 0, binding = 3, std430) readonly buffer PlacementsBuffer {
 } placements;
 
 layout(set = 0, binding = 4, std430) readonly buffer ResidentVertexBuffer {
-	PackedVertex vertices[];
+	StoredVertex vertices[];
 } resident_vertices;
 
 layout(set = 0, binding = 5, std430) readonly buffer PackedTrianglesBuffer {
@@ -58,11 +58,6 @@ layout(push_constant, std430) uniform Params {
 shared float s_depth[VGEO_VISBUF_MAX_VERTICES];
 shared ivec2 s_fixed_xy[VGEO_VISBUF_MAX_VERTICES];
 shared uint s_vert_valid[VGEO_VISBUF_MAX_VERTICES];
-
-uint read_tri_index(uint p_byte_offset) {
-	uint word = packed_triangles.packed_bytes[p_byte_offset >> 2u];
-	return (word >> ((p_byte_offset & 3u) * 8u)) & 0xFFu;
-}
 
 void write_visbuf_pixel(ivec2 p_pixel, float p_depth, uint p_visible_cluster_id, uint p_tri_id) {
 #ifdef USE_INT64_ATOMIC
@@ -174,11 +169,11 @@ void main() {
 	uint tid = gl_LocalInvocationID.x;
 	uint slot = sw_queue.cluster_slots[queue_idx];
 	VisbufClusterRef cref = visible_clusters.clusters[slot];
-	MeshletDesc m = meshlet_descs.meshlets[cref.meshlet_index];
+	MeshletDesc m = vgeo_load_meshlet(meshlet_descs.meshlets[cref.meshlet_index]);
 	VisbufPlacement placement = placements.items[cref.placement_index];
 
 	if (tid < m.vertex_count) {
-		vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vgeo_unpack_position(resident_vertices.vertices[m.vertex_offset + tid], m), 1.0);
+		vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vgeo_unpack_position(vgeo_load_vertex(resident_vertices.vertices, m, tid), m), 1.0);
 		clip.z += clip.z * float(cref.material_id & VGEO_DEPTH_RANK_MASK) * cluster_view.data.camera_low.w;
 		bool valid = clip.w > 0.0;
 		vec2 subpixels = valid ? vgeo_get_subpixels(clip, params.viewport_params.xy * 0.5) : vec2(0.0);
@@ -195,11 +190,10 @@ void main() {
 	bool mirrored = vgeo_is_mirrored(placement);
 	float fade_alpha = vgeo_get_fade(cref.draw_flags);
 	for (uint tri = tid; tri < m.triangle_count; tri += 64u) {
-		uint base = m.triangle_offset + tri * 3u;
 		uvec3 idx = uvec3(
-				read_tri_index(base + 0u),
-				read_tri_index(base + 1u),
-				read_tri_index(base + 2u));
+				vgeo_load_corner(packed_triangles.packed_bytes, m, tri, 0u),
+				vgeo_load_corner(packed_triangles.packed_bytes, m, tri, 1u),
+				vgeo_load_corner(packed_triangles.packed_bytes, m, tri, 2u));
 		if (mirrored) {
 			idx = idx.xzy;
 		}

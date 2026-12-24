@@ -3,4 +3,4 @@ from misc.utility.scons_hints import *
 
 Import("env")
 
-env.add_source_files(env.servers_sources, ["visbuf_pass.cpp", "visbuf_pass_hw_rop.cpp", "visbuf_pass_kept.cpp", "visbuf_pass_mesh.cpp", "visbuf_pass_resolve.cpp", "visbuf_shadow_view.cpp", "visbuf_geometry_pool.cpp", "visbuf_cluster_dag.cpp", "visbuf_tree_file.cpp", "visbuf_tree_pack.cpp", "visbuf_material_table.cpp", "visbuf_placement_tree.cpp"])
+env.add_source_files(env.servers_sources, ["visbuf_pass.cpp", "visbuf_pass_hw_rop.cpp", "visbuf_pass_kept.cpp", "visbuf_pass_mesh.cpp", "visbuf_pass_resolve.cpp", "visbuf_shadow_view.cpp", "visbuf_geometry_pool.cpp", "visbuf_compact_geometry.cpp", "visbuf_cluster_dag.cpp", "visbuf_tree_file.cpp", "visbuf_tree_pack.cpp", "visbuf_material_table.cpp", "visbuf_placement_tree.cpp"])
