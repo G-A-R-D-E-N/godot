@@ -108,7 +108,7 @@ class VisbufGeometryPool {
 	static constexpr uint32_t MAX_MESHLET_VERTS = 64u;
 	static constexpr uint32_t MAX_MESHLET_TRIS = 124u;
 	static constexpr uint32_t MAX_POOL_MESHLETS = 2097152u;
-	static constexpr uint64_t MOST_GROWTH_BYTES = 134217728u;
+	static constexpr uint64_t MOST_GROWTH_BYTES = 33554432u;
 
 	struct ContentKey {
 		uint64_t part[2] = {};

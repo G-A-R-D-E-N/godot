@@ -364,6 +364,7 @@ void MeshStorage::_mesh_surface_get_vertex_arrays_and_format_slow(Mesh::Surface 
 }
 
 void MeshStorage::_mesh_instance_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, MeshInstance::Surface *mis, const SurfaceVersionKey &p_key, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
+	_need_surface_buffers(s);
 	s->version_lock.lock();
 
 	uint32_t inline_count = mis->inline_version_count.load(std::memory_order_relaxed);
