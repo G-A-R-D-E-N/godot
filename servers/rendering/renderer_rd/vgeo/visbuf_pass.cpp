@@ -978,6 +978,7 @@ void VisbufPass::classify_clusters(const SceneInputs &p_inputs, const FrameParam
 	pc.batch_count = p_inputs.batch_count;
 	pc.max_pieces = MAX_PIECES;
 	pc.max_clusters = max_clusters_capacity;
+	pc.smallest_object_px = p_frame.projection.is_orthogonal() ? 0.0f : MAX(GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_smallest_object_px"), 0.0f);
 	pc.flags = (_use_hw_rop() ? 4u : 1u) | (collects_stats ? 8u : 0u) | (p_second_look ? 16u : 0u) | (near_first ? 32u : 0u) | (mesh_lists_used ? 128u : 0u);
 	if (is_compact_geometry_enabled() && !p_frame.projection.is_orthogonal() && p_frame.cam_transform.basis.determinant() > 0.0) {
 		pc.flags |= 64u;

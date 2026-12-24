@@ -139,7 +139,7 @@ layout(push_constant, std430) uniform Params {
 	uint flags;
 	uint first_batch;
 	uint copy_bits;
-	uint pad1;
+	float smallest_object_px;
 	uint pad2;
 } params;
 
@@ -412,7 +412,8 @@ void vgeo_test_object(uint p_batch, uint p_placement) {
 		if (vgeo_collects_stats()) {
 			atomicAdd(counters.stat_objects, 1u);
 		}
-		if (!vgeo_sphere_in_frustum(center, radius * 1.25 + 1.0)) {
+		bool too_small = 2.0 * radius * params.viewport_and_thresh.w < params.smallest_object_px * distance(center, params.camera_pos.xyz);
+		if (too_small || !vgeo_sphere_in_frustum(center, radius * 1.25 + 1.0)) {
 			if (vgeo_collects_stats()) {
 				atomicAdd(counters.stat_objects_out_of_view, 1u);
 			}

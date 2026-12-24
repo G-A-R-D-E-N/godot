@@ -260,7 +260,7 @@ private:
 		uint32_t flags;
 		uint32_t first_batch;
 		uint32_t copy_bits;
-		uint32_t pad1;
+		float smallest_object_px;
 		uint32_t pad2;
 	};
 
