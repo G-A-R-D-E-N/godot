@@ -3044,7 +3044,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	Pass2PrepassContext prepass_ctx = { p_render_data, rb, rb_data, depth_pass_mode, depth_framebuffer, samplers, depth_prepass_uniform_buffer_index, reverse_cull, is_multiview, use_msaa, using_voxelgi, using_unified_hiz, texture_multisamples[msaa], base_specialization };
 
 	bool visbuf_active = !is_reflection_probe && !use_msaa && p_render_data->scene_data->view_count == 1 && depth_pre_pass && RendererRD::VisbufPass::has_live_submissions();
-	if (cluster_draw.mode != CLUSTERS_RESOLVE) {
+	if (cluster_draw.context != nullptr) {
 		visbuf_active = _can_draw_clusters(rb_data.ptr(), use_msaa || !depth_pre_pass ? RID() : depth_framebuffer, depth_pass_mode, color_pass_flags & ~cluster_motion_flags) && visbuf_active;
 	}
 	if (!visbuf_active && _has_cluster_surfaces()) {
@@ -3141,7 +3141,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	base_specialization.use_direct_resampled = direct_resampled.is_valid();
 	base_specialization.use_direct_emitters = direct_emitter_samples.is_valid();
 	if (cluster_draw.context != nullptr && !(visbuf_active && cluster_draw.mode == CLUSTERS_NORMAL_SHADER)) {
-		_learn_cluster_lighting(base_specialization);
+		rb_data->cluster_change.lighting = base_specialization;
 	}
 	if (current_cluster_builder) {
 		base_specialization.cluster_has_area_light = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT) != 0;
@@ -3210,7 +3210,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				if (cluster_draw.mode == CLUSTERS_NORMAL_SHADER) {
 					SceneShaderForwardClustered::ShaderSpecialization cluster_specialization = base_specialization;
 					cluster_specialization.use_directional_soft_shadows = p_render_data->directional_light_soft_shadows;
-					_draw_clusters_in_color(opaque_framebuffer, opaque_draw_flags, c, rp_uniform_set, p_render_data->render_region, cluster_specialization);
+					_draw_clusters_in_color(rb_data.ptr(), opaque_framebuffer, opaque_draw_flags, c, rp_uniform_set, p_render_data->render_region, cluster_specialization);
 				} else {
 					_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_framebuffer, opaque_draw_flags, c, radiance_texture, using_separate_specular, using_motion_pass);
 				}

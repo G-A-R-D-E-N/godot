@@ -175,6 +175,21 @@ public:
 			}
 		} cluster_context;
 
+		struct ClusterChange {
+			enum Mode {
+				MODE_NONE,
+				MODE_OWN_LIGHTING,
+				MODE_NORMAL_SHADER,
+			};
+			Mode mode = MODE_NONE;
+			uint64_t mode_wait_msec = 0;
+			uint64_t lighting_wait_msec = 0;
+			uint32_t materials_checked = 0;
+			bool materials_ready = true;
+			bool ready = false;
+			SceneShaderForwardClustered::ShaderSpecialization lighting = {};
+		} cluster_change;
+
 		void ensure_specular();
 		void ensure_sss_radius();
 		bool has_specular() const { return render_buffers->has_texture(RB_SCOPE_FORWARD_CLUSTERED, RB_TEX_SPECULAR); }
@@ -1238,8 +1253,11 @@ protected:
 			uint32_t count;
 		};
 		ClusterDrawMode mode = CLUSTERS_RESOLVE;
+		bool changes_mode = false;
+		bool lighting_known = false;
 		uint64_t list = 0;
 		ClusterContext *context = nullptr;
+		SceneShaderForwardClustered::ShaderSpecialization next_specialization = {};
 		LocalVector<Bin> bins;
 		LocalVector<uint32_t> free_bins;
 		LocalVector<uint64_t> order;
@@ -1283,15 +1301,18 @@ protected:
 	static bool _mesh_fits_cluster_draw(const SceneShaderForwardClustered::ShaderData *p_shader, uint64_t p_format, RID p_multimesh);
 	static uint32_t _get_cluster_material_id(const SceneShaderForwardClustered::ShaderData *p_shader, const SceneShaderForwardClustered::MaterialData *p_material);
 	void _begin_cluster_draw(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_rb_data, uint32_t p_color_pass_flags);
-	bool _prepare_cluster_pipelines(SceneShaderForwardClustered::ShaderData *p_shader, bool p_material_feedback, bool p_wait);
+	static bool _change_cluster_mode(RenderBufferDataForwardClustered::ClusterChange &r_change, bool p_normal_shader, bool p_at_once);
+	void _prepare_cluster_mode(RenderBufferDataForwardClustered::ClusterChange &r_change);
+	void _change_cluster_lighting(RenderBufferDataForwardClustered::ClusterChange &r_change);
+	static RID _get_cluster_color_pipeline(SceneShaderForwardClustered::ShaderData *p_shader, bool p_material_feedback, const ClusterContext &p_context, const SceneShaderForwardClustered::ShaderSpecialization &p_specialization);
+	bool _prepare_cluster_pipelines(SceneShaderForwardClustered::ShaderData *p_shader, bool p_material_feedback);
 	uint32_t _get_cluster_bin(const GeometryInstanceSurfaceDataCache *p_surf);
 	uint32_t _update_cluster_row(GeometryInstanceSurfaceDataCache *p_surf, uint32_t p_feedback_index);
 	void _release_cluster_row(GeometryInstanceSurfaceDataCache *p_surf);
 	bool _flush_cluster_rows();
-	void _learn_cluster_lighting(const SceneShaderForwardClustered::ShaderSpecialization &p_specialization);
 	bool _can_draw_clusters(RenderBufferDataForwardClustered *p_rb_data, RID p_depth_framebuffer, PassMode p_depth_pass_mode, uint32_t p_color_pass_flags);
 	bool _draw_clusters(RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags, const Vector<Color> &p_clear, RID p_render_pass_uniform_set, const Rect2 &p_region, bool p_color);
-	void _draw_clusters_in_color(RID p_framebuffer, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_render_pass_uniform_set, const Rect2 &p_region, SceneShaderForwardClustered::ShaderSpecialization p_specialization);
+	void _draw_clusters_in_color(RenderBufferDataForwardClustered *p_rb_data, RID p_framebuffer, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_render_pass_uniform_set, const Rect2 &p_region, const SceneShaderForwardClustered::ShaderSpecialization &p_specialization);
 
 	struct NormalDrawNotes {
 		uint64_t printed_usec = 0;

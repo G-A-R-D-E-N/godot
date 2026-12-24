@@ -367,6 +367,14 @@ uint32_t VisbufPass::get_blank_material_id() {
 	return singleton ? singleton->material_table.get_blank_material() : UINT32_MAX;
 }
 
+uint32_t VisbufPass::get_live_material_count() {
+	return singleton ? singleton->material_table.get_material_count() : 0;
+}
+
+RID VisbufPass::get_live_material(uint32_t p_material_id) {
+	return singleton ? singleton->material_table.get_material(p_material_id) : RID();
+}
+
 bool VisbufPass::has_depth_offset(uint32_t p_material_id) {
 	return singleton && singleton->material_table.material_has_depth_offset(p_material_id);
 }
