@@ -203,7 +203,14 @@ void VulkanVmaReservePools::initialize(VmaAllocator p_allocator, bool p_mappable
 	VmaAllocationCreateInfo device_alloc = {};
 	device_alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 	device_alloc.preferredFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-	_create_reserve_pool(p_allocator, device_alloc, VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, int64_t(GLOBAL_GET("rendering/rendering_device/vulkan/memory_reserve_mb")), 4, p_block_size, device_pool, device_type);
+	const VkBufferUsageFlags device_usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT;
+	const int64_t reserve_mb = GLOBAL_GET("rendering/rendering_device/vulkan/memory_reserve_mb");
+	image_min_size = VkDeviceSize(MAX(0, int(GLOBAL_GET("rendering/rendering_device/vulkan/separate_images_from_kb")))) * 1024;
+	const uint32_t shares = image_min_size > 0 ? 2 : 1;
+	_create_reserve_pool(p_allocator, device_alloc, device_usage, reserve_mb < 0 ? reserve_mb : reserve_mb / shares, 4 / shares, p_block_size, device_pool, device_type);
+	if (image_min_size > 0) {
+		_create_reserve_pool(p_allocator, device_alloc, device_usage, reserve_mb < 0 ? reserve_mb : reserve_mb / shares, 4 / shares, p_block_size, image_pool, image_type);
+	}
 	if (p_mappable_supported) {
 		VmaAllocationCreateInfo mappable_alloc = {};
 		mappable_alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
@@ -223,6 +230,10 @@ void VulkanVmaReservePools::destroy(VmaAllocator p_allocator) {
 		vmaDestroyPool(p_allocator, mappable_pool);
 		mappable_pool = VK_NULL_HANDLE;
 	}
+	if (image_pool != VK_NULL_HANDLE) {
+		vmaDestroyPool(p_allocator, image_pool);
+		image_pool = VK_NULL_HANDLE;
+	}
 }
 
 VmaPool VulkanVmaReservePools::pool_for_device_buffer(VmaAllocator p_allocator, const VkBufferCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc) const {
@@ -238,7 +249,7 @@ VmaPool VulkanVmaReservePools::pool_for_mappable_buffer(VmaAllocator p_allocator
 	return _match_buffer_pool(p_allocator, p_create_info, probe, mappable_pool, mappable_type);
 }
 
-VmaPool VulkanVmaReservePools::pool_for_device_image(VmaAllocator p_allocator, const VkImageCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc) const {
+VmaPool VulkanVmaReservePools::pool_for_device_image(VmaAllocator p_allocator, const VkImageCreateInfo &p_create_info, const VmaAllocationCreateInfo &p_alloc, VkDeviceSize p_size) const {
 	if (device_pool == VK_NULL_HANDLE) {
 		return VK_NULL_HANDLE;
 	}
@@ -246,7 +257,7 @@ VmaPool VulkanVmaReservePools::pool_for_device_image(VmaAllocator p_allocator, c
 	probe.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
 	uint32_t mem_type_index = UINT32_MAX;
 	if (vmaFindMemoryTypeIndexForImageInfo(p_allocator, &p_create_info, &probe, &mem_type_index) == VK_SUCCESS && mem_type_index == device_type) {
-		return device_pool;
+		return image_pool != VK_NULL_HANDLE && p_size >= image_min_size ? image_pool : device_pool;
 	}
 	return VK_NULL_HANDLE;
 }

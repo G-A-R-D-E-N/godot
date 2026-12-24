@@ -2631,7 +2631,7 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 		vmaFindMemoryTypeIndexForImageInfo(allocator, &create_info, &alloc_create_info, &mem_type_index);
 		alloc_create_info.pool = small_allocs_pools[mem_type_index];
 	} else if (!(p_format.usage_bits & (TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | TEXTURE_USAGE_INPUT_ATTACHMENT_BIT | TEXTURE_USAGE_VRS_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT | TEXTURE_USAGE_TRANSIENT_BIT | TEXTURE_USAGE_CPU_READ_BIT))) {
-		alloc_create_info.pool = vma_reserve_pools.pool_for_device_image(allocator, create_info, alloc_create_info);
+		alloc_create_info.pool = vma_reserve_pools.pool_for_device_image(allocator, create_info, alloc_create_info, image_size);
 	} else if (memory_strategy != 0 && image_size >= OWN_MEMORY_MIN_SIZE) {
 		alloc_create_info.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 	}
