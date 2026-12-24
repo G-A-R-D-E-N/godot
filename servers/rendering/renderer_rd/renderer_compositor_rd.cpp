@@ -150,6 +150,7 @@ void RendererCompositorRD::begin_frame(double frame_step) {
 	if (unlikely(prints_textures) && OS::get_singleton()->get_ticks_usec() >= next_print_usec) {
 		next_print_usec = OS::get_singleton()->get_ticks_usec() + 60000000u;
 		texture_storage->print_plain_textures();
+		mesh_storage->print_shared_buffers();
 	}
 }
 

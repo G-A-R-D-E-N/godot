@@ -31,7 +31,155 @@
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 
+#define XXH_INLINE_ALL
+#include "thirdparty/zstd/common/xxhash.h"
+
 using namespace RendererRD;
+
+MeshStorage::BufferContent MeshStorage::_get_buffer_content(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data) {
+	const XXH128_hash_t digest = XXH3_128bits(p_data.ptr(), p_data.size());
+	BufferContent content;
+	content.part[0] = digest.low64;
+	content.part[1] = digest.high64;
+	content.size = p_data.size();
+	content.kind = p_kind;
+	return content;
+}
+
+RID MeshStorage::_create_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, uint32_t p_size, BitField<RD::BufferCreationBits> p_flags) {
+	if (p_kind == SURFACE_BUFFER_VERTEX) {
+		return RD::get_singleton()->vertex_buffer_create(p_size, p_data, p_flags);
+	}
+	const bool wide = p_kind == SURFACE_BUFFER_INDEX_32;
+	return RD::get_singleton()->index_buffer_create(p_size / (wide ? 4 : 2), wide ? RD::INDEX_BUFFER_FORMAT_UINT32 : RD::INDEX_BUFFER_FORMAT_UINT16, p_data, false, p_flags);
+}
+
+RID MeshStorage::_create_surface_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, BitField<RD::BufferCreationBits> p_flags, bool p_share) {
+	if (!p_share || p_data.is_empty()) {
+		return _create_buffer(p_kind, p_data, p_data.size(), p_flags);
+	}
+	const BufferContent content = _get_buffer_content(p_kind, p_data);
+	const auto take_held = [&]() -> RID {
+		const RID *held = buffers_by_content.getptr(content);
+		if (!held) {
+			return RID();
+		}
+		shared_buffers[*held].users++;
+		shared_buffer_uses++;
+		shared_buffer_bytes += content.size;
+		return *held;
+	};
+	{
+		MutexLock lock(shared_buffers_mutex);
+		const RID held = take_held();
+		if (held.is_valid()) {
+			return held;
+		}
+	}
+	const RID made = _create_buffer(p_kind, p_data, p_data.size(), p_flags);
+	if (made.is_null()) {
+		return made;
+	}
+	RID held;
+	{
+		MutexLock lock(shared_buffers_mutex);
+		held = take_held();
+		if (held.is_null()) {
+			buffers_by_content.insert(content, made);
+			shared_buffers.insert(made, { content, 1u });
+			return made;
+		}
+	}
+	RD::get_singleton()->free_rid(made);
+	return held;
+}
+
+void MeshStorage::_free_surface_buffer(RID p_buffer) {
+	{
+		MutexLock lock(shared_buffers_mutex);
+		if (SharedBuffer *held = shared_buffers.getptr(p_buffer)) {
+			if (held->users > 1u) {
+				held->users--;
+				shared_buffer_uses--;
+				shared_buffer_bytes -= held->content.size;
+				return;
+			}
+			buffers_by_content.erase(held->content);
+			shared_buffers.erase(p_buffer);
+		}
+	}
+	RD::get_singleton()->free_rid(p_buffer);
+}
+
+void MeshStorage::_own_surface_buffer(Mesh::Surface &r_surface, RID &r_buffer, SurfaceBufferKind p_kind) {
+	uint32_t size = 0;
+	{
+		MutexLock lock(shared_buffers_mutex);
+		SharedBuffer *held = shared_buffers.getptr(r_buffer);
+		if (!held) {
+			return;
+		}
+		if (held->users == 1u) {
+			buffers_by_content.erase(held->content);
+			shared_buffers.erase(r_buffer);
+			return;
+		}
+		size = held->content.size;
+	}
+	const RID own = _create_buffer(p_kind, Vector<uint8_t>(), size, 0);
+	ERR_FAIL_COND(own.is_null());
+	RD::get_singleton()->buffer_copy(r_buffer, own, 0, 0, size);
+	_free_surface_arrays(r_surface);
+	const RID before = r_buffer;
+	r_buffer = own;
+	_free_surface_buffer(before);
+	if (r_surface.index_buffer.is_valid()) {
+		r_surface.index_array = RD::get_singleton()->index_array_create(r_surface.index_buffer, 0, r_surface.index_count);
+		for (uint32_t i = 0; i < r_surface.lod_count; i++) {
+			r_surface.lods[i].index_array = RD::get_singleton()->index_array_create(r_surface.lods[i].index_buffer, 0, r_surface.lods[i].index_count);
+		}
+	}
+}
+
+void MeshStorage::_free_surface_arrays(Mesh::Surface &r_surface) {
+	if (!r_surface.shares_buffers) {
+		return;
+	}
+	const auto free_array = [](RID &r_array) {
+		if (r_array.is_valid()) {
+			RD::get_singleton()->free_rid(r_array);
+			r_array = RID();
+		}
+	};
+	r_surface.version_lock.lock();
+	const uint32_t inline_count = r_surface.inline_version_count.load(std::memory_order_relaxed);
+	r_surface.inline_version_count.store(0, std::memory_order_release);
+	for (uint32_t i = 0; i < inline_count; i++) {
+		free_array(r_surface.inline_versions[i].vertex_array);
+	}
+	for (uint32_t i = 0; i < r_surface.version_count; i++) {
+		free_array(r_surface.versions[i].vertex_array);
+	}
+	r_surface.version_count = 0;
+	if (r_surface.versions) {
+		memfree(r_surface.versions);
+		r_surface.versions = nullptr;
+	}
+	r_surface.version_lock.unlock();
+	free_array(r_surface.index_array);
+	for (uint32_t i = 0; i < r_surface.lod_count; i++) {
+		free_array(r_surface.lods[i].index_array);
+	}
+}
+
+void MeshStorage::print_shared_buffers() {
+	MutexLock lock(shared_buffers_mutex);
+	uint64_t held_bytes = 0;
+	for (const KeyValue<RID, SharedBuffer> &held : shared_buffers) {
+		held_bytes += held.value.content.size;
+	}
+	print_line(vformat("[GARDEN_MESH_SHARE] buffers=%d held_mb=%.1f more_uses=%d saved_mb=%.1f", shared_buffers.size(), double(held_bytes) / 1048576.0, shared_buffer_uses, double(shared_buffer_bytes) / 1048576.0));
+}
 
 void MeshStorage::_mesh_surface_release_clusters(Mesh::Surface &r_surface) {
 	if (r_surface.visbuf_meshlet_count > 0) {
@@ -47,12 +195,13 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	Mesh::Surface &s = *p_mesh->surfaces[p_surface];
 
 	_mesh_surface_release_clusters(s);
+	_free_surface_arrays(s);
 
 	if (s.vertex_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.vertex_buffer);
+		_free_surface_buffer(s.vertex_buffer);
 	}
 	if (s.attribute_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.attribute_buffer);
+		_free_surface_buffer(s.attribute_buffer);
 	}
 	if (s.skin_buffer.is_valid()) {
 		RD::get_singleton()->free_rid(s.skin_buffer);
@@ -63,13 +212,13 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 	}
 
 	if (s.index_buffer.is_valid()) {
-		RD::get_singleton()->free_rid(s.index_buffer);
+		_free_surface_buffer(s.index_buffer);
 	}
 
 	if (s.lod_count) {
 		for (uint32_t j = 0; j < s.lod_count; j++) {
 			if (s.lods[j].index_buffer.is_valid()) {
-				RD::get_singleton()->free_rid(s.lods[j].index_buffer);
+				_free_surface_buffer(s.lods[j].index_buffer);
 			}
 		}
 		memdelete_arr(s.lods);
