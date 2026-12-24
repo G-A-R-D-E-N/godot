@@ -251,7 +251,7 @@ void VisbufCompactGeometry::pack(const LocalVector<VisbufResidentVertexGpu> &p_v
 	r_packed.vertex_words.reserve(p_vertices.size() * (colored ? 5u : 4u));
 	r_packed.triangle_words.reserve((p_numbers.size() + 1u) / 2u + p_triangle_bytes.size() / 5u + p_meshlets.size() * 2u);
 	r_packed.meshlets.resize(p_meshlets.size());
-	for (uint32_t mi = p_meshlets.size(); mi-- > 0u;) {
+	for (uint32_t mi = 0; mi < p_meshlets.size(); mi++) {
 		const VisbufMeshletDescGpu &source = p_meshlets[mi];
 		const uint32_t vertex_count = source.vertex_count;
 		const uint32_t *numbers = p_numbers.ptr() + source.vertex_offset;
