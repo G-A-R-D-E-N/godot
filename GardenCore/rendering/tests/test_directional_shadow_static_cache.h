@@ -356,6 +356,7 @@ TEST_CASE("[ShadowCache] In-range visibility_range_end caster bakes statically a
 		bool static_cache_hit = false;
 		bool static_cache_rebuild = false;
 		bool static_cache_append = false;
+		real_t split = 45.0;
 	};
 	LocalVector<int> st;
 	LocalVector<int> dy;
@@ -376,14 +377,18 @@ TEST_CASE("[ShadowCache] In-range visibility_range_end caster bakes statically a
 	CHECK(append_mask == 0x02);
 
 	FakeCascade hit_cc{ true, false };
-	route_directional_shadow_caster(hit_cc, true, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x02);
+	route_directional_shadow_caster(hit_cc, false, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x02);
 	CHECK(dy.size() == 0);
 
-	route_directional_shadow_caster(hit_cc, true, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x04);
+	const bool missing_on_hit = is_range_end_caster_missing_from_static(hit_cc, &inst, 20.0);
+	CHECK(missing_on_hit);
+	route_directional_shadow_caster(hit_cc, missing_on_hit, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x04);
 	CHECK(dy.size() == 1);
 
-	route_directional_shadow_caster(hit_cc, false, DirectionalShadowRouteTarget<LocalVector<int>, int>{ &st, &dy, 7, &vis }, []() { return true; }, []() { return true; }, &cached_mask, 0x04);
-	CHECK(dy.size() == 2);
+	CHECK_FALSE(is_range_end_caster_missing_from_static(rebuild_cc, &inst, 20.0));
+	CHECK(is_range_end_caster_missing_from_static(rebuild_cc, &inst, 74.0));
+	CHECK_FALSE(is_range_end_caster_missing_from_static(append_cc, &inst, 20.0));
+	CHECK(st.size() == 2);
 }
 
 TEST_CASE("[ShadowCache] Masked visibility-transition invalidation skips far cascades where caster is dynamic") {
@@ -436,6 +441,74 @@ TEST_CASE("[ShadowCache] Masked visibility-transition invalidation skips far cas
 	CHECK(sc.static_shadow_invalidation.affects_cascade(c0.scenario_static_version, c0, 0));
 	CHECK_FALSE(sc.static_shadow_invalidation.affects_cascade(c2.scenario_static_version, c2, 2));
 	CHECK_FALSE(sc.static_shadow_invalidation.affects_cascade(c3.scenario_static_version, c3, 3));
+}
+
+TEST_CASE("[ShadowCache] Crossing the range end marks only the caster and waits for the redraw interval") {
+	struct FakeGeom { bool material_is_animated = false; };
+	struct FakeScenario { StaticShadowInvalidationLog static_shadow_invalidation; };
+	struct FakeInst {
+		RID skeleton;
+		uint8_t static_shadow_cached_cascades = 0x01;
+		uint32_t static_shadow_spread_id = 0;
+		FakeGeom *base_data = nullptr;
+		AABB transformed_aabb = AABB(Vector3(1.0, 1.0, 0.0), Vector3(4.0, 4.0, 4.0));
+		void *visibility_parent = nullptr;
+		float visibility_range_begin = 0.0f;
+		float visibility_range_end = 34.0f;
+	};
+	struct FakeData {
+		enum { FLAG_BASE_TYPE_MASK = 0xFF, FLAG_DYNAMIC_SHADOW_CASTER = (1 << 28), FLAG_STATIC_SHADOW_VIS_HIDDEN = (1 << 29) };
+		uint32_t flags = RSE::INSTANCE_MESH;
+		FakeInst *instance = nullptr;
+	};
+	using Log = StaticShadowInvalidationLog;
+	FakeScenario sc;
+	Log &log = sc.static_shadow_invalidation;
+	FakeInst inst;
+	FakeData data;
+	data.instance = &inst;
+	uint8_t *cached = &inst.static_shadow_cached_cascades;
+	const DirectionalCascadeCache near_cascade = make_cascade(10.0, -10.0, 10.0, log.version);
+	DirectionalCascadeCache elsewhere = make_cascade(110.0, 90.0, 110.0, log.version);
+	elsewhere.x_min = 90.0;
+	const uint64_t start = log.version;
+
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeData, FakeGeom>(data, &sc, true, true, 40.0, 0x00, cached, false));
+	CHECK(log.version == start);
+	CHECK(*cached == 0x01);
+
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeData, FakeGeom>(data, &sc, true, true, 40.0, 0x00, cached, true));
+	log.seal_frame();
+	CHECK(log.change_since(start, near_cascade, 0) == Log::CHANGE_RANGE_LEFT);
+	CHECK(log.change_since(start, near_cascade, 1) == Log::CHANGE_NONE);
+	CHECK(log.change_since(start, elsewhere, 0) == Log::CHANGE_NONE);
+	CHECK(*cached == 0);
+
+	const uint64_t after_leaving = log.version;
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeData, FakeGeom>(data, &sc, false, true, 40.0, 0x00, cached, true));
+	CHECK((data.flags & FakeData::FLAG_STATIC_SHADOW_VIS_HIDDEN) == 0);
+	CHECK(log.version == after_leaving);
+
+	*cached = 0x02;
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeData, FakeGeom>(data, &sc, true, true, 40.0, 0x00, cached, true));
+	log.seal_frame();
+	CHECK(log.change_since(after_leaving, near_cascade, 1) == Log::CHANGE_RANGE_LEFT);
+
+	data.flags &= ~uint32_t(FakeData::FLAG_STATIC_SHADOW_VIS_HIDDEN);
+	inst.static_shadow_spread_id = 7;
+	log.active_spread_id = 7;
+	const uint64_t in_spread = log.version;
+	CHECK_FALSE(sync_static_shadow_visibility_transition<FakeData, FakeGeom>(data, &sc, true, true, 40.0, 0x00, cached, true));
+	log.seal_frame();
+	CHECK(log.change_since(in_spread, near_cascade, 3) == Log::CHANGE_RANGE_LEFT);
+
+	CHECK(Log::redraw_interval_ms(Log::CHANGE_RANGE_LEFT, 0, 250) == 250);
+	CHECK(Log::redraw_interval_ms(Log::CHANGE_RANGE_LEFT | Log::CHANGE_RANGE_ENTERED, 400, 250) == 400);
+	CHECK(Log::redraw_interval_ms(Log::CHANGE_INSERTS | Log::CHANGE_RANGE_LEFT, 100, 250) == 100);
+	CHECK(Log::redraw_interval_ms(Log::CHANGE_OTHER | Log::CHANGE_RANGE_LEFT, 100, 250) == 0);
+	CHECK(Log::only_added(Log::CHANGE_INSERTS | Log::CHANGE_RANGE_ENTERED));
+	CHECK_FALSE(Log::only_added(Log::CHANGE_INSERTS | Log::CHANGE_RANGE_LEFT));
+	CHECK_FALSE(Log::only_added(Log::CHANGE_NONE));
 }
 
 TEST_CASE("[ShadowCache] Skinned and particle instances without cached cascades do not invalidate static shadows") {
