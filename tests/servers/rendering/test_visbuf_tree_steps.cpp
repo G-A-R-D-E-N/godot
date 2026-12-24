@@ -51,7 +51,9 @@ using RendererRD::VisbufCompactMeshletGpu;
 using RendererRD::VisbufMeshletDescGpu;
 using RendererRD::VisbufResidentVertexGpu;
 using RendererRD::VisbufStepsPackEntry;
+using RendererRD::VisbufStepsHead;
 using RendererRD::VisbufStepsPart;
+using RendererRD::VisbufStepsStep;
 using RendererRD::VisbufTreeSteps;
 
 struct CoarseFirst {
@@ -267,6 +269,20 @@ TEST_CASE("[VisbufTreeSteps] Damaged data is refused") {
 	part.first_meshlet++;
 	CHECK_FALSE(VisbufTreeSteps::open_front(written.front.ptr(), written.front.size(), view));
 	part.first_meshlet--;
+
+	REQUIRE(view.head->step_count > 1u);
+	VisbufStepsHead &head = const_cast<VisbufStepsHead &>(*view.head);
+	VisbufStepsStep &step = const_cast<VisbufStepsStep &>(view.steps[head.step_count - 1u]);
+	const auto move_last_step = [&](uint64_t p_bytes) {
+		head.back_bytes += p_bytes;
+		step.start += p_bytes;
+		for (uint32_t p = step.first_part; p < head.part_count; p++) {
+			const_cast<VisbufStepsPart &>(view.parts[p]).start += p_bytes;
+		}
+	};
+	move_last_step(16u);
+	CHECK_FALSE(VisbufTreeSteps::open_front(written.front.ptr(), written.front.size(), view));
+	move_last_step(uint64_t(0) - 16u);
 	REQUIRE(VisbufTreeSteps::open_front(written.front.ptr(), written.front.size(), view));
 
 	const VisbufCompactMeshletGpu &meshlet = *VisbufTreeSteps::get_meshlets(written.back.ptr() + part.start);

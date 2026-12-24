@@ -271,12 +271,14 @@ bool VisbufTreeSteps::open_front(const uint8_t *p_front, uint64_t p_size, View &
 	r_view.steps = reinterpret_cast<const VisbufStepsStep *>(r_view.surfaces + head.surface_count);
 	r_view.parts = reinterpret_cast<const VisbufStepsPart *>(r_view.steps + head.step_count);
 	uint32_t next_part = 0;
+	uint64_t next_back = 0;
 	for (uint32_t i = 0; i < head.step_count; i++) {
 		const VisbufStepsStep &step = r_view.steps[i];
 		const uint64_t size = i == 0u ? p_size : head.back_bytes;
-		if (step.first_part != next_part || step.part_count > head.part_count - next_part || step.start > size || step.byte_count > size - step.start) {
+		if (step.first_part != next_part || step.part_count > head.part_count - next_part || step.start > size || step.byte_count > size - step.start || (i > 0u && step.start != next_back)) {
 			return false;
 		}
+		next_back = i > 0u ? step.start + step.byte_count : 0u;
 		next_part += step.part_count;
 		uint64_t at = step.start;
 		for (uint32_t p = step.first_part; p < next_part; p++) {
