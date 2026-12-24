@@ -2617,7 +2617,8 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 	if (scene_data->view_count > 1 || p_render_data->render_buffers->get_msaa_3d() != RSE::VIEWPORT_MSAA_DISABLED || p_render_data->render_region != Rect2i() || !GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/only_skin_region")) {
 		return Rect2i();
 	}
-	constexpr real_t margin = 0.05;
+	constexpr real_t least_margin = 0.05;
+	constexpr real_t blend_shape_margin = 0.15;
 	constexpr real_t large_area = 0.25;
 	const Transform3D to_view = scene_data->cam_transform.affine_inverse();
 	thread_local LocalVector<AABB> boxes;
@@ -2631,6 +2632,8 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 		if ((type != RSE::INSTANCE_MESH && type != RSE::INSTANCE_MULTIMESH) || surf->shader->uses_position || surf->shader->writes_modelview_or_projection || surf->shader->uses_point_size) {
 			return Rect2i();
 		}
+		const bool bends = type == RSE::INSTANCE_MESH && inst->data->skeleton.is_valid() && mesh_storage->mesh_get_blend_shape_count(inst->data->base) > 0;
+		const real_t margin = bends ? blend_shape_margin : least_margin;
 		boxes.clear();
 		boxes.push_back(inst->transformed_aabb.grow(margin));
 		Rect2 on_screen;
@@ -2652,13 +2655,13 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 		region = found ? region.merge(on_screen) : on_screen;
 		found = true;
 	}
+	const Size2i size = p_render_data->render_buffers->get_internal_size();
 	if (!found) {
-		return Rect2i(0, 0, 8, 8);
+		return Rect2i(Point2i(), Size2i(8, 8).min(size));
 	}
 	if (scene_data->flip_y) {
 		region.position.y = -region.get_end().y;
 	}
-	const Size2i size = p_render_data->render_buffers->get_internal_size();
 	const Point2i from = Point2i((region.position * 0.5 + Vector2(0.5, 0.5)) * Vector2(size) - Vector2(4.0, 4.0)).maxi(0) / 8 * 8;
 	const Point2i to = ((Point2i((region.get_end() * 0.5 + Vector2(0.5, 0.5)) * Vector2(size) + Vector2(5.0, 5.0)) + Point2i(7, 7)) / 8 * 8).min(size);
 	const Rect2i pixels(from, to - from);
