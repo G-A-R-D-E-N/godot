@@ -215,6 +215,10 @@ public:
 		real_t bounds[6];
 		_ALWAYS_INLINE_ InstanceBounds() {}
 
+		_ALWAYS_INLINE_ explicit InstanceBounds(const real_t p_bounds[6]) {
+			memcpy(bounds, p_bounds, sizeof(bounds));
+		}
+
 		_ALWAYS_INLINE_ InstanceBounds(const AABB &p_aabb) {
 			bounds[0] = p_aabb.position.x;
 			bounds[1] = p_aabb.position.y;
@@ -406,6 +410,12 @@ public:
 		PagedArray<InstanceBounds> instance_aabbs;
 		PagedArray<InstanceData> instance_data;
 		KeptCullBlocks kept_cull;
+
+		void set_bounds(uint64_t p_index, const InstanceBounds &p_bounds) {
+			instance_aabbs[p_index] = p_bounds;
+			kept_cull.take_bounds(p_index, p_bounds.bounds);
+		}
+
 		VisibilityArray instance_visibility;
 
 		Scenario() {
@@ -1195,6 +1205,7 @@ public:
 	};
 
 	InstanceCullResult scene_cull_result;
+	LocalVector<uint32_t> cull_part_starts;
 	LocalVector<InstanceCullResult> scene_cull_result_threads;
 	LocalVector<RID> visible_particles;
 
@@ -1385,11 +1396,13 @@ public:
 		uint64_t visibility_viewport_mask;
 		float visibility_range_scale = 1.0f;
 		float change_fade_step = 0.0f;
-		uint32_t cull_threads = 1;
 		bool skips_cluster_list = false;
+		KeptCullBlocks::Skip kept_skip = KeptCullBlocks::SKIP_NONE;
 		uint32_t last_depth_types = 0;
 	};
 
+	static bool _are_all_sun_shadows_kept(const Cull &p_cull);
+	uint64_t _choose_objects_to_visit(CullData &r_cull_data, bool p_groups_first);
 	void _scene_cull_threaded(uint32_t p_thread, CullData *cull_data);
 	void _scene_cull(CullData &cull_data, InstanceCullResult &cull_result, uint64_t p_from, uint64_t p_to);
 	_FORCE_INLINE_ bool _visibility_change_fade(InstanceVisibilityData &r_vis_data, bool p_has_parent, bool p_in_range, const CullData &p_cull_data, uint64_t p_frame);
