@@ -639,6 +639,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	}
 #endif
 	_register_requested_device_extension(VK_EXT_DEVICE_FAULT_EXTENSION_NAME, false);
+	if (vulkan_logs_pipeline_sizes()) {
+		_register_requested_device_extension(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME, false);
+	}
 	_register_requested_device_extension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, false);
 
 	{
@@ -1529,6 +1532,14 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		create_info_next = &device_fault_features;
 	}
 
+	VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pipeline_size_features = {};
+	if (enabled_device_extension_names.has(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)) {
+		pipeline_size_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_EXECUTABLE_PROPERTIES_FEATURES_KHR;
+		pipeline_size_features.pNext = create_info_next;
+		pipeline_size_features.pipelineExecutableInfo = VK_TRUE;
+		create_info_next = &pipeline_size_features;
+	}
+
 #if defined(VK_TRACK_DEVICE_MEMORY)
 	VkDeviceDeviceMemoryReportCreateInfoEXT memory_report_info = {};
 	if (device_memory_report_support) {
@@ -2314,6 +2325,12 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 	buf_info->allocation.handle = allocation;
 	buf_info->allocation.size = alloc_info.size;
 	buf_info->size = original_size;
+	if (unlikely(vulkan_traces_memory())) {
+		VkMemoryRequirements requirements = {};
+		vkGetBufferMemoryRequirements(vk_device, vk_buffer, &requirements);
+		const uint32_t dedicated = (alloc_create_info.flags & VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT) != 0 ? 4 : 0;
+		vulkan_trace_memory(allocation, &alloc_info, uint32_t(requirements.alignment), 1 | dedicated | (alloc_create_info.pool != VK_NULL_HANDLE ? 8 : 0));
+	}
 
 	return BufferID(buf_info);
 }
@@ -2345,6 +2362,9 @@ void RenderingDeviceDriverVulkan::buffer_free(BufferID p_buffer) {
 		vmaUnmapMemory(allocator, buf_info->allocation.handle);
 	}
 
+	if (unlikely(vulkan_traces_memory())) {
+		vulkan_trace_memory(buf_info->allocation.handle, nullptr, 0, 0);
+	}
 	if (!Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled()) {
 		vmaDestroyBuffer(allocator, buf_info->vk_buffer, buf_info->allocation.handle);
 	} else {
@@ -2721,6 +2741,12 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 	tex_info->transient = (p_format.usage_bits & TEXTURE_USAGE_TRANSIENT_BIT) != 0;
 #endif
 	vmaGetAllocationInfo(allocator, tex_info->allocation.handle, &tex_info->allocation.info);
+	if (unlikely(vulkan_traces_memory())) {
+		VkMemoryRequirements requirements = {};
+		vkGetImageMemoryRequirements(vk_device, vk_image, &requirements);
+		const uint32_t dedicated = (alloc_create_info.flags & VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT) != 0 ? 4 : 0;
+		vulkan_trace_memory(allocation, &alloc_info, uint32_t(requirements.alignment), 2 | dedicated | (alloc_create_info.pool != VK_NULL_HANDLE ? 8 : 0));
+	}
 
 #if PRINT_NATIVE_COMMANDS
 	print_line(vformat("vkCreateImageView: 0x%uX for 0x%uX", uint64_t(vk_image_view), uint64_t(vk_image)));
@@ -2880,6 +2906,9 @@ void RenderingDeviceDriverVulkan::texture_free(TextureID p_texture) {
 	TextureInfo *tex_info = (TextureInfo *)p_texture.id;
 	vkDestroyImageView(vk_device, tex_info->vk_view, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_IMAGE_VIEW));
 	if (tex_info->allocation.handle) {
+		if (unlikely(vulkan_traces_memory())) {
+			vulkan_trace_memory(tex_info->allocation.handle, nullptr, 0, 0);
+		}
 		if (!Engine::get_singleton()->is_extra_gpu_memory_tracking_enabled()) {
 			vmaDestroyImage(allocator, tex_info->vk_view_create_info.image, tex_info->allocation.handle);
 		} else {
@@ -6816,6 +6845,10 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	uint64_t pipeline_start_time = OS::get_singleton()->get_ticks_usec();
 #endif
 
+	const bool logs_pipeline_size = vulkan_logs_pipeline_sizes() && enabled_device_extension_names.has(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+	if (unlikely(logs_pipeline_size)) {
+		pipeline_create_info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+	}
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	VkPipelineCreationFeedback creation_feedback = {};
@@ -6837,6 +6870,9 @@ RDD::PipelineID RenderingDeviceDriverVulkan::render_pipeline_create(
 	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateGraphicsPipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); }, &was_new);
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 	vulkan_log_driver_memory(physical_device, allocator, "pipeline", shader_info->name);
+	if (unlikely(logs_pipeline_size)) {
+		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name);
+	}
 
 	if (unlikely(feedback_enabled)) {
 		const uint64_t driver_end = OS::get_singleton()->get_ticks_usec();
@@ -7399,12 +7435,19 @@ RDD::PipelineID RenderingDeviceDriverVulkan::compute_pipeline_create(ShaderID p_
 		pipeline_create_info.stage.pSpecializationInfo = specialization_info;
 	}
 
+	const bool logs_pipeline_size = vulkan_logs_pipeline_sizes() && enabled_device_extension_names.has(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
+	if (unlikely(logs_pipeline_size)) {
+		pipeline_create_info.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
+	}
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_LOCK
 	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return vkCreateComputePipelines(vk_device, p_cache, 1, &pipeline_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_PIPELINE), &vk_pipeline); });
 	POWERVR_ROGUE_SHADER_CRASH_WORKAROUND_MUTEX_UNLOCK
 	vulkan_log_driver_memory(physical_device, allocator, "pipeline", shader_info->name);
+	if (unlikely(logs_pipeline_size)) {
+		vulkan_log_pipeline_size(vk_device, vk_pipeline, shader_info->name);
+	}
 
 	ERR_FAIL_COND_V_MSG(err, PipelineID(), vformat("Couldn't create Vulkan compute pipelines (VkResult error %d).", err));
 

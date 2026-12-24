@@ -31,10 +31,12 @@
 #include "vulkan_vma_reserve.h"
 
 #include "core/config/project_settings.h"
+#include "core/io/file_access.h"
 #include "core/os/mutex.h"
 #include "core/os/os.h"
 #include "core/os/thread.h"
 #include "core/string/print_string.h"
+#include "core/templates/local_vector.h"
 #include "core/variant/variant.h"
 
 static String _vma_statistics_text(const VmaDetailedStatistics &p_statistics) {
@@ -67,6 +69,88 @@ void vma_print_memory_table(VmaAllocator p_allocator, VmaPool p_device_pool, Vma
 bool vulkan_logs_driver_memory() {
 	static const bool logs = !OS::get_singleton()->get_environment("GARDEN_DRIVER_MEMORY").is_empty();
 	return logs;
+}
+
+bool vulkan_traces_memory() {
+	static const bool traces = !OS::get_singleton()->get_environment("GARDEN_MEMORY_TRACE").is_empty();
+	return traces;
+}
+
+void vulkan_trace_memory(VmaAllocation p_allocation, const VmaAllocationInfo *p_info, uint32_t p_alignment, uint32_t p_kind) {
+	struct Record {
+		uint64_t allocation = 0;
+		uint64_t size = 0;
+		uint32_t msec = 0;
+		uint32_t alignment = 0;
+		uint32_t kind = 0;
+		uint32_t type = 0;
+	};
+	static Mutex mutex;
+	static Ref<FileAccess> &file = *memnew(Ref<FileAccess>(FileAccess::open(OS::get_singleton()->get_environment("GARDEN_MEMORY_TRACE"), FileAccess::WRITE)));
+	static LocalVector<Record> &records = *memnew(LocalVector<Record>);
+	Record record;
+	record.allocation = uint64_t(p_allocation);
+	record.msec = uint32_t(OS::get_singleton()->get_ticks_msec());
+	record.alignment = p_alignment;
+	record.kind = p_kind;
+	if (p_info != nullptr) {
+		record.size = p_info->size;
+		record.type = p_info->memoryType;
+	}
+	MutexLock lock(mutex);
+	records.push_back(record);
+	if (records.size() >= 4096) {
+		if (file.is_valid()) {
+			file->store_buffer(reinterpret_cast<const uint8_t *>(records.ptr()), records.size() * sizeof(Record));
+			file->flush();
+		}
+		records.clear();
+	}
+}
+
+bool vulkan_logs_pipeline_sizes() {
+	static const bool logs = !OS::get_singleton()->get_environment("GARDEN_PIPELINE_SIZES").is_empty();
+	return logs;
+}
+
+void vulkan_log_pipeline_size(VkDevice p_device, VkPipeline p_pipeline, const String &p_name) {
+	if (p_pipeline == VK_NULL_HANDLE || vkGetPipelineExecutablePropertiesKHR == nullptr || vkGetPipelineExecutableStatisticsKHR == nullptr) {
+		return;
+	}
+	VkPipelineInfoKHR pipeline_info = {};
+	pipeline_info.sType = VK_STRUCTURE_TYPE_PIPELINE_INFO_KHR;
+	pipeline_info.pipeline = p_pipeline;
+	uint32_t count = 0;
+	vkGetPipelineExecutablePropertiesKHR(p_device, &pipeline_info, &count, nullptr);
+	LocalVector<VkPipelineExecutablePropertiesKHR> programs;
+	programs.resize(count);
+	for (VkPipelineExecutablePropertiesKHR &program : programs) {
+		program = {};
+		program.sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_PROPERTIES_KHR;
+	}
+	vkGetPipelineExecutablePropertiesKHR(p_device, &pipeline_info, &count, programs.ptr());
+	for (uint32_t i = 0; i < count; i++) {
+		VkPipelineExecutableInfoKHR info = {};
+		info.sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_INFO_KHR;
+		info.pipeline = p_pipeline;
+		info.executableIndex = i;
+		uint32_t value_count = 0;
+		vkGetPipelineExecutableStatisticsKHR(p_device, &info, &value_count, nullptr);
+		LocalVector<VkPipelineExecutableStatisticKHR> values;
+		values.resize(value_count);
+		for (VkPipelineExecutableStatisticKHR &value : values) {
+			value = {};
+			value.sType = VK_STRUCTURE_TYPE_PIPELINE_EXECUTABLE_STATISTIC_KHR;
+		}
+		vkGetPipelineExecutableStatisticsKHR(p_device, &info, &value_count, values.ptr());
+		String line;
+		for (uint32_t j = 0; j < value_count; j++) {
+			const VkPipelineExecutableStatisticKHR &value = values[j];
+			const bool is_real = value.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_FLOAT64_KHR;
+			line += " | " + String(value.name) + "=" + (is_real ? rtos(value.value.f64) : itos(value.format == VK_PIPELINE_EXECUTABLE_STATISTIC_FORMAT_BOOL32_KHR ? int64_t(value.value.b32) : value.value.i64));
+		}
+		print_line(vformat("[GARDEN_PIPELINE_SIZE] thread=%d name=%s part=%s stages=%x", int64_t(Thread::get_caller_id()), p_name, String(programs[i].name), int64_t(programs[i].stages)) + line);
+	}
 }
 
 void vulkan_log_driver_memory(VkPhysicalDevice p_device, VmaAllocator p_allocator, const char *p_after, const String &p_name) {
