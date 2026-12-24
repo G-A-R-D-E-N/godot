@@ -364,6 +364,8 @@ float VisbufPass::_get_proj_scale_y(const RenderDataRD *p_render_data, const Siz
 	return float(p_internal_size.height) * 0.5f * Math::abs(p_render_data->scene_data->cam_projection.columns[1][1]);
 }
 
+static uint64_t last_live_frame = 0;
+
 void VisbufPass::begin_live_frame(const RenderDataRD *p_render_data, bool p_leads) {
 	if (!is_visbuf_hybrid_enabled()) {
 		return;
@@ -391,6 +393,17 @@ void VisbufPass::begin_live_frame(const RenderDataRD *p_render_data, bool p_lead
 		pool->choose_steps(step_view);
 	}
 	MeshStorage::drain_visbuf_completed_builds();
+	last_live_frame = RSG::rasterizer->get_frame_number();
+}
+
+void VisbufPass::take_builds_without_live_frame() {
+	if (!is_visbuf_hybrid_enabled() || RSG::rasterizer->get_frame_number() <= last_live_frame + 1u) {
+		return;
+	}
+	MeshStorage::drain_visbuf_completed_builds();
+	if (VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists()) {
+		pool->flush_uploads();
+	}
 }
 
 void VisbufPass::drop_live_submissions() {

@@ -386,6 +386,7 @@ void RenderForwardClustered::update() {
 	RendererSceneRenderRD::update();
 	_update_global_pipeline_data_requirements_from_project();
 	_update_global_pipeline_data_requirements_from_light_storage();
+	RendererRD::VisbufPass::take_builds_without_live_frame();
 }
 
 /// RENDERING ///

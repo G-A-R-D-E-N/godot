@@ -663,6 +663,7 @@ public:
 	~VisbufPass();
 
 	static bool is_visbuf_hybrid_enabled();
+	static void take_builds_without_live_frame();
 	static bool is_visbuf_sw_raster_enabled();
 	static bool is_visbuf_mesh_shaders_enabled();
 	static bool is_mesh_lists_direct_enabled();
