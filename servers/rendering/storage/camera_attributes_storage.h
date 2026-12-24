@@ -145,6 +145,7 @@ public:
 	float camera_attributes_get_auto_exposure_highlight_adaptation_time(RID p_camera_attributes);
 	float camera_attributes_get_auto_exposure_highlight_release_time(RID p_camera_attributes);
 	uint64_t camera_attributes_get_auto_exposure_version(RID p_camera_attributes);
+	uint32_t camera_attributes_get_auto_exposure_settings_hash(RID p_camera_attributes);
 
 	_FORCE_INLINE_ bool camera_attributes_uses_auto_exposure(RID p_camera_attributes) {
 		CameraAttributes *cam_attributes = camera_attributes_owner.get_or_null(p_camera_attributes);

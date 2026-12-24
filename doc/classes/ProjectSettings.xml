@@ -3024,6 +3024,9 @@
 		<member name="rendering/environment/defaults/default_environment" type="String" setter="" getter="" default="&quot;&quot;">
 			[Environment] that will be used as a fallback environment in case a scene does not specify its own environment. The default environment is loaded in at scene load time regardless of whether you have set an environment or not. If you do not rely on the fallback environment, you do not need to set this property.
 		</member>
+		<member name="rendering/environment/exposure/measure_every_second_picture_above_fps" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], auto exposure measures the brightness only in every second frame while the frame rate is above this value. The next measurement uses the time of both frames, so the exposure adapts at the same speed and is at most one frame old. The brightness is always measured after a camera cut, after the scene buffers are created, and in frames where a setting of auto exposure has changed. If [code]0[/code], it is measured in every frame.
+		</member>
 		<member name="rendering/environment/fog/avoid_unneeded_lookups" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the water fog mask is only read when one was set, and the number of slices of the aerial perspective texture is looked up once per pass instead of once per pixel. The picture does not change. Only used by the Forward+ renderer.
 		</member>
