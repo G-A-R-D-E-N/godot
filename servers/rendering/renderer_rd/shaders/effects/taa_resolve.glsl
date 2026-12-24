@@ -326,8 +326,8 @@ vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest
 	// Use variance clipping as described in https://developer.download.nvidia.com/gameworks/events/GDC2016/msalvi_temporal_supersampling.pdf
 	float box_size = mix(0.0f, params.variance_dynamic, smoothstep(0.02f, 0.0f, length(velocity_closest)));
 	vec3 spread = sqrt(abs(color_avg2 - (color_avg * color_avg)));
-	spread_out = max(dot(spread, vec3(0.299, 0.587, 0.114)), remembered_spread);
-	vec3 dev = max(spread, vec3(remembered_spread)) * box_size;
+	spread_out = mix(dot(spread, vec3(0.299, 0.587, 0.114)), remembered_spread, params.spread_memory);
+	vec3 dev = (params.spread_memory > 0.0 ? max(spread, vec3(spread_out)) : spread) * box_size;
 	vec3 color_min = color_avg - dev;
 	vec3 color_max = color_avg + dev;
 
@@ -450,7 +450,10 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	float remembered_spread = 0.0;
 	if (params.spread_memory > 0.0 && in_screen && factor_disocclusion <= 0.0) {
 		float kept = texelFetch(tex_history, clamp_reprojected_coord(uv_reprojected), 0).a;
-		remembered_spread = (1.0 / clamp(kept, 0.05, 1.0) - 1.0) * params.spread_memory;
+		remembered_spread = 1.0 / clamp(kept, 1.0 / 3.0, 1.0) - 1.0;
+#ifdef GARDEN_TAA
+		remembered_spread *= 1.0 - mask;
+#endif
 	}
 
 	// Get input color
