@@ -7,6 +7,56 @@
 #define VGEO_BIN_TRIANGLE_STEP 32u
 #define VGEO_VISBUF_SUBPIXEL_SCALE 256.0
 
+#ifdef VGEO_COMPACT_GEOMETRY
+#define VGEO_HAS_CONES
+
+struct StoredMeshlet {
+	vec4 lod_bounds;
+	vec4 parent_lod_bounds;
+	vec4 surface_sphere;
+	float lod_error;
+	float parent_error;
+	uint bound_center;
+	float bound_radius;
+	uint vertex_offset;
+	uint triangle_offset;
+	uint counts;
+	uint base_x_step;
+	uint base_y_uv_step;
+	uint base_z_cone_sine;
+	uint uv_base_x_cone_x;
+	uint uv_base_y_cone_y;
+};
+
+struct MeshletDesc {
+	vec4 bound_sphere;
+	vec4 surface_sphere;
+	vec4 lod_bounds;
+	vec4 parent_lod_bounds;
+	vec4 cone;
+	uvec3 position_bits;
+	uint position_offset;
+	ivec3 position_base;
+	float position_step;
+	ivec2 uv_base;
+	float uv_step;
+	uint position_stride;
+	uint color_offset;
+	uint color_stride;
+	uint color_fill;
+	uint vertex_offset;
+	uint triangle_offset;
+	uint vertex_count;
+	uint triangle_count;
+	float lod_error;
+	float parent_error;
+	uint material_id;
+};
+
+#define StoredVertex uint
+#define vgeo_get_triangle_count(m_stored) (((m_stored).counts >> 7u) & 127u)
+#define vgeo_get_material_id(m_stored) 0u
+#else
 struct MeshletDesc {
 	vec4 bound_sphere;
 	vec4 surface_sphere;
@@ -23,6 +73,13 @@ struct MeshletDesc {
 	uint material_id;
 	uint page_id;
 };
+
+#define StoredMeshlet MeshletDesc
+#define StoredVertex PackedVertex
+#define vgeo_load_meshlet(m_stored) (m_stored)
+#define vgeo_get_triangle_count(m_stored) (m_stored).triangle_count
+#define vgeo_get_material_id(m_stored) (m_stored).material_id
+#endif
 
 struct VisbufPlacement {
 	vec4 rows[3];
@@ -110,6 +167,15 @@ vec4 vgeo_project_vertex(VisbufPlacement p_placement, VisbufView p_view, vec3 p_
 	return clip;
 }
 
+#ifdef VGEO_COMPACT_GEOMETRY
+struct PackedVertex {
+	uvec3 position_words;
+	uint position_shift;
+	uint normal_tangent;
+	uint uv;
+	uint color_rgba8;
+};
+#else
 struct PackedVertex {
 	uint position_low;
 	uint position_high;
@@ -117,6 +183,7 @@ struct PackedVertex {
 	uint uv;
 	uint color_rgba8;
 };
+#endif
 
 struct ResidentVertex {
 	vec3 position;
@@ -274,6 +341,116 @@ vec3 vgeo_oct_decode_unit(vec2 p_e) {
 	return normalize(v);
 }
 
+void vgeo_unpack_frame(uint p_packed, float p_angle, out vec3 r_normal, out vec3 r_tangent) {
+	vec2 oct = (vec2(p_packed & 2047u, (p_packed >> 11u) & 2047u) - 1023.0) * (1.0 / 1023.0);
+	float side = 1.0 - abs(oct.x) - abs(oct.y) > -0.5 / 1023.0 ? 1.0 : -1.0;
+	vec3 n = vgeo_oct_decode_unit(oct);
+	float a = -1.0 / (side + n.z);
+	float b = n.x * n.y * a;
+	r_normal = n;
+	r_tangent = vec3(1.0 + side * n.x * n.x * a, side * b, -side * n.x) * cos(p_angle) + vec3(b, side + n.y * n.y * a, -n.y) * sin(p_angle);
+}
+
+#ifdef VGEO_COMPACT_GEOMETRY
+uint vgeo_pick_bits(uvec3 p_words, uint p_first, uint p_count) {
+	uint word = p_first >> 5u;
+	uint shift = p_first & 31u;
+	return ((p_words[word] >> shift) | ((p_words[min(word + 1u, 2u)] << 1u) << (31u - shift))) & ((1u << p_count) - 1u);
+}
+
+uint vgeo_get_position_word(uint p_offset, uint p_stride, uint p_vertex, uint p_word) {
+	uint first = p_vertex * p_stride;
+	return p_offset + min((first >> 5u) + p_word, (first + p_stride - 1u) >> 5u);
+}
+
+#define vgeo_load_corner(m_words, m_meshlet, m_triangle, m_corner) \
+	vgeo_pick_bits(uvec3(m_words[(m_meshlet).triangle_offset + (((m_triangle) * 18u + (m_corner) * 6u) >> 5u)], \
+						   m_words[(m_meshlet).triangle_offset + (((m_triangle) * 18u + (m_corner) * 6u + 5u) >> 5u)], 0u), \
+			((m_triangle) * 18u + (m_corner) * 6u) & 31u, 6u)
+
+#define vgeo_load_vertex(m_words, m_meshlet, m_vertex) \
+	PackedVertex(uvec3(m_words[vgeo_get_position_word((m_meshlet).position_offset, (m_meshlet).position_stride, m_vertex, 0u)], \
+						 m_words[vgeo_get_position_word((m_meshlet).position_offset, (m_meshlet).position_stride, m_vertex, 1u)], \
+						 m_words[vgeo_get_position_word((m_meshlet).position_offset, (m_meshlet).position_stride, m_vertex, 2u)]), \
+			((m_vertex) * (m_meshlet).position_stride) & 31u, \
+			m_words[(m_meshlet).vertex_offset + (m_vertex) * 2u], \
+			m_words[(m_meshlet).vertex_offset + (m_vertex) * 2u + 1u], \
+			m_words[(m_meshlet).color_offset + (m_vertex) * (m_meshlet).color_stride] | (m_meshlet).color_fill)
+
+MeshletDesc vgeo_load_meshlet(StoredMeshlet p_stored) {
+	MeshletDesc meshlet;
+	uvec3 bits = (uvec3(p_stored.counts) >> uvec3(14u, 19u, 24u)) & uvec3(31u);
+	bool has_color = (p_stored.counts & 0x20000000u) != 0u;
+	uint vertex_count = p_stored.counts & 127u;
+	ivec3 base = ivec3(uvec3(p_stored.base_x_step, p_stored.base_y_uv_step, p_stored.base_z_cone_sine) << 8u) >> 8;
+	float position_step = uintBitsToFloat((p_stored.base_x_step >> 24u) << 23u);
+	vec3 center = vec3(uvec3(p_stored.bound_center, p_stored.bound_center >> 10u, p_stored.bound_center >> 20u) & uvec3(1023u)) * (1.0 / 1023.0);
+	uint cone_sine = p_stored.base_z_cone_sine >> 24u;
+	vec2 cone_oct = (vec2(p_stored.uv_base_x_cone_x >> 24u, p_stored.uv_base_y_cone_y >> 24u) - 127.0) * (1.0 / 127.0);
+
+	meshlet.bound_sphere = vec4((vec3(base) + center * vec3((uvec3(1u) << bits) - uvec3(1u))) * position_step, p_stored.bound_radius);
+	meshlet.surface_sphere = p_stored.surface_sphere;
+	meshlet.lod_bounds = p_stored.lod_bounds;
+	meshlet.parent_lod_bounds = p_stored.parent_lod_bounds;
+	meshlet.cone = vec4(vgeo_oct_decode_unit(cone_oct), cone_sine == 255u ? 2.0 : float(cone_sine) * (1.0 / 254.0));
+	meshlet.position_bits = bits;
+	meshlet.position_offset = p_stored.vertex_offset + vertex_count * (has_color ? 3u : 2u);
+	meshlet.position_base = base;
+	meshlet.position_step = position_step;
+	meshlet.uv_base = ivec2(uvec2(p_stored.uv_base_x_cone_x, p_stored.uv_base_y_cone_y) << 8u) >> 8;
+	meshlet.uv_step = uintBitsToFloat((p_stored.base_y_uv_step >> 24u) << 23u);
+	meshlet.position_stride = bits.x + bits.y + bits.z;
+	meshlet.color_offset = p_stored.vertex_offset + (has_color ? vertex_count * 2u : 0u);
+	meshlet.color_stride = has_color ? 1u : 0u;
+	meshlet.color_fill = has_color ? 0u : 0xFFFFFFFFu;
+	meshlet.vertex_offset = p_stored.vertex_offset;
+	meshlet.triangle_offset = p_stored.triangle_offset;
+	meshlet.vertex_count = vertex_count;
+	meshlet.triangle_count = vgeo_get_triangle_count(p_stored);
+	meshlet.lod_error = p_stored.lod_error;
+	meshlet.parent_error = p_stored.parent_error;
+	meshlet.material_id = 0u;
+	return meshlet;
+}
+
+bool vgeo_faces_away(MeshletDesc p_meshlet, VisbufPlacement p_placement, vec3 p_camera) {
+	mat3 turn = transpose(mat3(p_placement.rows[0].xyz, p_placement.rows[1].xyz, p_placement.rows[2].xyz));
+	if (p_meshlet.cone.w > 1.0 || abs(determinant(turn)) < 1e-12) {
+		return false;
+	}
+	mat3 back = inverse(turn);
+	vec3 seen_from = abs(p_camera);
+	float slack = max(max(seen_from.x, seen_from.y), seen_from.z) * 5e-7 * sqrt(dot(back[0], back[0]) + dot(back[1], back[1]) + dot(back[2], back[2]));
+	vec3 away = p_meshlet.bound_sphere.xyz - back * (p_camera - vec3(p_placement.rows[0].w, p_placement.rows[1].w, p_placement.rows[2].w));
+	return dot(away, p_meshlet.cone.xyz) >= p_meshlet.cone.w * length(away) + p_meshlet.bound_sphere.w + slack;
+}
+
+vec3 vgeo_unpack_position(PackedVertex p_vertex, MeshletDesc p_meshlet) {
+	uvec3 bits = p_meshlet.position_bits;
+	uvec3 steps = uvec3(vgeo_pick_bits(p_vertex.position_words, p_vertex.position_shift, bits.x), vgeo_pick_bits(p_vertex.position_words, p_vertex.position_shift + bits.x, bits.y), vgeo_pick_bits(p_vertex.position_words, p_vertex.position_shift + bits.x + bits.y, bits.z));
+	precise vec3 position = vec3(p_meshlet.position_base + ivec3(steps)) * p_meshlet.position_step;
+	return position;
+}
+
+vec2 vgeo_unpack_uv(PackedVertex p_vertex, MeshletDesc p_meshlet) {
+	return vec2(p_meshlet.uv_base + ivec2(p_vertex.uv & 0xFFFFu, p_vertex.uv >> 16u)) * p_meshlet.uv_step;
+}
+
+ResidentVertex vgeo_unpack_vertex(PackedVertex p_vertex, MeshletDesc p_meshlet) {
+	ResidentVertex vertex;
+	vertex.position = vgeo_unpack_position(p_vertex, p_meshlet);
+	vgeo_unpack_frame(p_vertex.normal_tangent, float((p_vertex.normal_tangent >> 22u) & 511u) * (6.28318530717958647692 / 512.0), vertex.normal, vertex.tangent);
+	vertex.tangent_sign = (p_vertex.normal_tangent & 0x80000000u) != 0u ? 1.0 : -1.0;
+	vertex.uv = vgeo_unpack_uv(p_vertex, p_meshlet);
+	vertex.color_rgba8 = p_vertex.color_rgba8;
+	return vertex;
+}
+#else
+#define vgeo_load_corner(m_words, m_meshlet, m_triangle, m_corner) \
+	vgeo_read_packed_u8((m_meshlet).triangle_offset + (m_triangle) * 3u + (m_corner), m_words[((m_meshlet).triangle_offset + (m_triangle) * 3u + (m_corner)) >> 2u], 0u)
+
+#define vgeo_load_vertex(m_vertices, m_meshlet, m_vertex) m_vertices[(m_meshlet).vertex_offset + (m_vertex)]
+
 vec3 vgeo_unpack_position(PackedVertex p_vertex, MeshletDesc p_meshlet) {
 	uvec3 steps = uvec3(p_vertex.position_low & 0x1FFFFFu, (p_vertex.position_low >> 21u) | ((p_vertex.position_high & 0x3FFu) << 11u), (p_vertex.position_high >> 10u) & 0x1FFFFFu);
 	precise vec3 position = p_meshlet.position_grid.xyz + vec3(steps) * p_meshlet.position_grid.w;
@@ -287,16 +464,10 @@ vec2 vgeo_unpack_uv(PackedVertex p_vertex, MeshletDesc p_meshlet) {
 ResidentVertex vgeo_unpack_vertex(PackedVertex p_vertex, MeshletDesc p_meshlet) {
 	ResidentVertex vertex;
 	vertex.position = vgeo_unpack_position(p_vertex, p_meshlet);
-	vec2 oct = (vec2(p_vertex.normal_tangent & 2047u, (p_vertex.normal_tangent >> 11u) & 2047u) - 1023.0) * (1.0 / 1023.0);
-	float side = 1.0 - abs(oct.x) - abs(oct.y) > -0.5 / 1023.0 ? 1.0 : -1.0;
-	vec3 n = vgeo_oct_decode_unit(oct);
-	float a = -1.0 / (side + n.z);
-	float b = n.x * n.y * a;
-	float angle = float(p_vertex.normal_tangent >> 22u) * (6.28318530717958647692 / 1024.0);
-	vertex.normal = n;
-	vertex.tangent = vec3(1.0 + side * n.x * n.x * a, side * b, -side * n.x) * cos(angle) + vec3(b, side + n.y * n.y * a, -n.y) * sin(angle);
+	vgeo_unpack_frame(p_vertex.normal_tangent, float(p_vertex.normal_tangent >> 22u) * (6.28318530717958647692 / 1024.0), vertex.normal, vertex.tangent);
 	vertex.tangent_sign = (p_vertex.position_high & 0x80000000u) != 0u ? 1.0 : -1.0;
 	vertex.uv = vgeo_unpack_uv(p_vertex, p_meshlet);
 	vertex.color_rgba8 = p_vertex.color_rgba8;
 	return vertex;
 }
+#endif

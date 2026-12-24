@@ -435,8 +435,9 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	inputs.packed_triangles_buffer = pool->get_triangle_buffer();
 	inputs.material_table_buffer = singleton->material_table.get_material_buffer();
 	inputs.visible_cluster_count = uint32_t(MIN(singleton->_get_listed_clusters(), uint64_t(MAX_LIVE_CLUSTERS)));
-	inputs.first_batch = singleton->draws_kept ? 0u : singleton->kept_batches.size();
-	inputs.batch_count = singleton->kept_batches.size() + singleton->pending_batches.size() - inputs.first_batch;
+	inputs.uses_placement_tree = singleton->placement_tree_used;
+	inputs.first_batch = singleton->draws_kept && !singleton->placement_tree_used ? 0u : singleton->kept_batches.size();
+	inputs.batch_count = singleton->kept_batches.size() + singleton->outside_batches.size() + singleton->pending_batches.size() - inputs.first_batch;
 	inputs.material_count = singleton->material_table.get_material_count();
 	inputs.active_bucket_count = 1u;
 

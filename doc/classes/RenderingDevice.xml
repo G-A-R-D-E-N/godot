@@ -2865,6 +2865,12 @@
 		<constant name="SUPPORTS_RASTERIZATION_RATE_MAP" value="14" enum="Features">
 			Support for rasterization rate maps. The current implementation targets Metal on Apple platforms. This allows for foveated rendering, which is used by the visionOS XR module.
 		</constant>
+		<constant name="SUPPORTS_CLUSTER_ACCELERATION_STRUCTURE" value="22" enum="Features">
+			Support for acceleration structures that are built from triangle clusters. Only available with the Vulkan driver, on devices with [code]VK_NV_cluster_acceleration_structure[/code], and if [member ProjectSettings.rendering/rendering_device/vulkan/cluster_rays] is [code]true[/code].
+		</constant>
+		<constant name="SUPPORTS_PARTITIONED_ACCELERATION_STRUCTURE" value="23" enum="Features">
+			Support for partitioned top level acceleration structures. Only available with the Vulkan driver, on devices with [code]VK_NV_partitioned_acceleration_structure[/code], and if [member ProjectSettings.rendering/rendering_device/vulkan/cluster_rays] is [code]true[/code].
+		</constant>
 		<constant name="LIMIT_MAX_BOUND_UNIFORM_SETS" value="0" enum="Limit">
 			Maximum number of uniform sets that can be bound at a given time.
 		</constant>

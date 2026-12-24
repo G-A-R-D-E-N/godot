@@ -13,7 +13,7 @@ layout(set = 0, binding = 0, std430) readonly buffer ClustersBuffer {
 } clusters;
 
 layout(set = 0, binding = 1, std430) readonly buffer MeshletDescBuffer {
-	MeshletDesc items[];
+	StoredMeshlet items[];
 } meshlets;
 
 layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
@@ -21,7 +21,7 @@ layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
 } placements;
 
 layout(set = 0, binding = 3, std430) readonly buffer ResidentVertexBuffer {
-	PackedVertex items[];
+	StoredVertex items[];
 } vertices;
 
 layout(set = 0, binding = 4, std430) readonly buffer PackedTrianglesBuffer {
@@ -48,7 +48,7 @@ void main() {
 	uint raw_triangle = uint(gl_VertexIndex) / 3u;
 	uint corner = uint(gl_VertexIndex) % 3u;
 	VisbufClusterRef cref = clusters.items[gl_InstanceIndex];
-	MeshletDesc meshlet = meshlets.items[cref.meshlet_index];
+	MeshletDesc meshlet = vgeo_load_meshlet(meshlets.items[cref.meshlet_index]);
 	VisbufPlacement placement = placements.items[cref.placement_index];
 	uint flags = rounds.items[params.round_index].flags;
 
@@ -59,9 +59,8 @@ void main() {
 		corner = 3u - corner;
 	}
 
-	uint byte_offset = meshlet.triangle_offset + triangle_index * 3u + corner;
-	uint local_vertex = (triangles.words[byte_offset >> 2u] >> ((byte_offset & 3u) * 8u)) & 0xFFu;
-	PackedVertex vertex = vertices.items[meshlet.vertex_offset + local_vertex];
+	uint local_vertex = vgeo_load_corner(triangles.words, meshlet, triangle_index, corner);
+	PackedVertex vertex = vgeo_load_vertex(vertices.items, meshlet, local_vertex);
 	gl_Position = vgeo_project_vertex(placement, rounds.items[params.round_index].view, vgeo_unpack_position(vertex, meshlet), 1.0);
 	if ((flags & VGEO_SHADOW_PANCAKE) != 0u) {
 		gl_Position.z = min(gl_Position.z, 0.9999);

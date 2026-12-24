@@ -30,7 +30,7 @@ layout(set = 0, binding = 2, std430) readonly buffer VisibleClustersBuffer {
 } visible_clusters;
 
 layout(set = 0, binding = 3, std430) readonly buffer MeshletDescBuffer {
-	MeshletDesc meshlets[];
+	StoredMeshlet meshlets[];
 } meshlet_descs;
 
 layout(set = 0, binding = 4, std430) readonly buffer PlacementsBuffer {
@@ -38,7 +38,7 @@ layout(set = 0, binding = 4, std430) readonly buffer PlacementsBuffer {
 } placements;
 
 layout(set = 0, binding = 5, std430) readonly buffer ResidentVertexBuffer {
-	PackedVertex vertices[];
+	StoredVertex vertices[];
 } resident_vertices;
 
 layout(set = 0, binding = 6, std430) readonly buffer PackedTrianglesBuffer {
@@ -142,11 +142,6 @@ layout(push_constant, std430) uniform Params {
 	uint pad1;
 	uint pad2;
 } params;
-
-uint read_tri_index(uint p_byte_offset) {
-	uint word = packed_triangles.packed_bytes[p_byte_offset >> 2u];
-	return (word >> ((p_byte_offset & 3u) * 8u)) & 0xFFu;
-}
 
 bool fetch_vis_payload(ivec2 p_pixel, out uint r_payload) {
 #ifdef USE_HW_ROP
@@ -613,7 +608,7 @@ void main() {
 	uint mat_id_raw = 0u;
 	if (valid_px) {
 		cref = visible_clusters.clusters[cluster_slot];
-		m = meshlet_descs.meshlets[cref.meshlet_index];
+		m = vgeo_load_meshlet(meshlet_descs.meshlets[cref.meshlet_index]);
 		mat_id_raw = (cref.material_id != 0xFFFFFFFFu) ? cref.material_id : m.material_id;
 		uint mat_bucket = (cref.material_id != 0xFFFFFFFFu) ? 0u : (m.material_id & 63u);
 		if (mat_bucket != params.material_bucket || tri_id >= m.triangle_count) {
@@ -644,10 +639,12 @@ void main() {
 	if (valid_px) {
 		VisbufPlacement placement = placements.items[cref.placement_index];
 		bool double_sided = (cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) != 0u;
-		uint base = m.triangle_offset + tri_id * 3u;
-		ResidentVertex v0 = vgeo_unpack_vertex(resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 0u)], m);
-		ResidentVertex v1 = vgeo_unpack_vertex(resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 1u)], m);
-		ResidentVertex v2 = vgeo_unpack_vertex(resident_vertices.vertices[m.vertex_offset + read_tri_index(base + 2u)], m);
+		uint corner0 = vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 0u);
+		uint corner1 = vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 1u);
+		uint corner2 = vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, 2u);
+		ResidentVertex v0 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, m, corner0), m);
+		ResidentVertex v1 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, m, corner1), m);
+		ResidentVertex v2 = vgeo_unpack_vertex(vgeo_load_vertex(resident_vertices.vertices, m, corner2), m);
 
 		uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
 		VisbufMaterialDesc mat = material_table.materials[mat_idx];

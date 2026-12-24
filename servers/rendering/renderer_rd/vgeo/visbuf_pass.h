@@ -60,6 +60,8 @@
 
 namespace RendererRD {
 
+class VisbufPlacementTree;
+
 class VisbufPass {
 	friend class VisbufShadowView;
 
@@ -80,6 +82,7 @@ public:
 	static constexpr uint32_t MAX_BINS = 4096u;
 	static constexpr uint32_t BIN_SIZE_CLASSES = 4u;
 	static constexpr uint32_t BIN_TRIANGLE_STEP = 32u;
+	static constexpr uint32_t CLASSIFY_LISTED_COPIES = 1u << 30u;
 
 	struct Placements {
 		uint32_t from = 0;
@@ -106,6 +109,7 @@ public:
 		uint32_t batch_count = 0;
 		uint32_t material_count = 0;
 		uint32_t active_bucket_count = MAX_MATERIAL_BUCKETS;
+		bool uses_placement_tree = false;
 	};
 
 	struct FrameParams {
@@ -429,6 +433,10 @@ private:
 	LocalVector<uint32_t> kept_material_users;
 	LocalVector<bool> kept_material_offsets;
 	bool kept_lacks_room = false;
+	VisbufPlacementTree *placement_tree = nullptr;
+	bool placement_tree_used = false;
+	LocalVector<SurfaceBatchGpu> outside_batches;
+	uint32_t outside_from = UINT32_MAX;
 	HashSet<RID> changed_materials;
 	uint64_t kept_material_epoch = 0;
 	uint32_t kept_count = 0;
@@ -516,9 +524,13 @@ private:
 	void _coarsen_when_crowded();
 	static void _use_drawn_count(const Vector<uint8_t> &p_data);
 	void _run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
+	void _place_in_tree(uint32_t p_slot);
+	void _prepare_placement_tree();
+	void _cull_placement_tree(const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look, ClassifyPushConstant p_push_constant);
 	void _sort_into_bins(const SceneInputs &p_inputs);
 	void _sort_draw_lists(const SceneInputs &p_inputs, bool p_second_look);
 	void _log_telemetry(const Size2i &p_viewport_size);
+	static uint32_t _get_counters_size() { return (COUNTER_COUNT + (is_compact_geometry_enabled() ? 1u : 0u)) * uint32_t(sizeof(uint32_t)); }
 	void _reset_indirect_counters();
 	void _print_last_stats();
 	void _free_work_buffers();
@@ -544,6 +556,9 @@ public:
 	static bool is_live_hiz_enabled();
 	static bool looks_again_after_nodes();
 	static bool is_stats_enabled();
+	static bool is_placement_tree_enabled();
+	static bool is_compact_geometry_enabled();
+	static String get_geometry_defines();
 
 	void initialize();
 	void cleanup();

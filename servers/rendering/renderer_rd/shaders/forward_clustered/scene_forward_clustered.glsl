@@ -34,7 +34,7 @@ layout(set = 2, binding = 0, std430) restrict readonly buffer SortedClusters {
 sorted_clusters;
 
 layout(set = 2, binding = 1, std430) restrict readonly buffer ClusterMeshlets {
-	MeshletDesc items[];
+	StoredMeshlet items[];
 }
 cluster_meshlets;
 
@@ -44,7 +44,7 @@ layout(set = 2, binding = 2, std430) restrict readonly buffer ClusterPlacements 
 cluster_placements;
 
 layout(set = 2, binding = 3, std430) restrict readonly buffer ClusterVertices {
-	PackedVertex items[];
+	StoredVertex items[];
 }
 cluster_vertices;
 
@@ -831,7 +831,7 @@ void _unpack_vertex_attributes(vec4 p_vertex_in, vec3 p_compressed_aabb_position
 #ifdef CLUSTER_DRAW
 void main() {
 	VisbufSortedCluster cluster = sorted_clusters.items[gl_InstanceIndex];
-	MeshletDesc meshlet = cluster_meshlets.items[cluster.meshlet_index];
+	MeshletDesc meshlet = vgeo_load_meshlet(cluster_meshlets.items[cluster.meshlet_index]);
 	uint triangle_index = uint(gl_VertexIndex) / 3u;
 	uint corner = uint(gl_VertexIndex) % 3u;
 	if (triangle_index >= meshlet.triangle_count) {
@@ -843,9 +843,8 @@ void main() {
 	if (mirrored && corner > 0u) {
 		corner = 3u - corner;
 	}
-	uint byte_offset = meshlet.triangle_offset + triangle_index * 3u + corner;
-	uint local_vertex = (cluster_triangles.packed_bytes[byte_offset >> 2u] >> ((byte_offset & 3u) * 8u)) & 0xFFu;
-	ResidentVertex resident = vgeo_unpack_vertex(cluster_vertices.items[meshlet.vertex_offset + local_vertex], meshlet);
+	uint local_vertex = vgeo_load_corner(cluster_triangles.packed_bytes, meshlet, triangle_index, corner);
+	ResidentVertex resident = vgeo_unpack_vertex(vgeo_load_vertex(cluster_vertices.items, meshlet, local_vertex), meshlet);
 
 	uint instance_index = cluster.instance_row;
 	instance_index_interp = instance_index;

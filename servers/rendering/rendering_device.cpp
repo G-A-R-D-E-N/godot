@@ -356,6 +356,9 @@ void RenderingDevice::_blas_remove_tlas_dependencies(AccelerationStructure *p_bl
 }
 
 void RenderingDevice::_tlas_remove_blas_dependencies(AccelerationStructure *p_tlas, RID p_tlas_id) {
+	p_tlas->bottom_level_buffers.clear();
+	cluster_rays_top_levels.erase(p_tlas_id);
+
 	for (RID id : p_tlas->acceleration_structure_dependencies) {
 		AccelerationStructure *blas = acceleration_structure_owner.get_or_null(id);
 		ERR_FAIL_NULL(blas);
@@ -682,6 +685,11 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 	for (uint32_t i = 0; i < p_instances.size(); i++) {
 		const AccelerationStructureInstance &rd_instance = p_instances[i];
 		if (!rd_instance.blas.is_valid()) {
+			if (rd_instance.bottom_level_address != 0) {
+				const Buffer *bottom_level_buffer = storage_buffer_owner.get_or_null(rd_instance.bottom_level_buffer);
+				ERR_FAIL_COND_V_MSG(bottom_level_buffer == nullptr || !bottom_level_buffer->usage.has_flag(RDD::BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT), ERR_INVALID_PARAMETER, "Instance " + itos(i) + " has a bottom level address without the buffer that holds it.");
+				ERR_FAIL_COND_V_MSG(!tlas->ray_query_only && !rd_instance.hit_sbt_range, ERR_INVALID_PARAMETER, "Instance " + itos(i) + " has an invalid hit shader binding table range.");
+			}
 			continue;
 		}
 		ERR_FAIL_COND_V_MSG(!tlas->ray_query_only && !rd_instance.hit_sbt_range, ERR_INVALID_PARAMETER, "Instance " + itos(i) + " has an invalid hit shader binding table range.");
@@ -767,6 +775,14 @@ Error RenderingDevice::tlas_build(RID p_tlas, Span<AccelerationStructureInstance
 				if (blas->draw_tracker != nullptr) {
 					draw_trackers.push_back(blas->draw_tracker);
 				}
+			}
+		} else if (rd_instance.bottom_level_address != 0) {
+			rdd_instance.bottom_level_address = rd_instance.bottom_level_address;
+
+			if (!tlas->bottom_level_buffers.has(rd_instance.bottom_level_buffer)) {
+				tlas->bottom_level_buffers.insert(rd_instance.bottom_level_buffer);
+				cluster_rays_top_levels.insert(p_tlas);
+				draw_trackers.push_back(storage_buffer_owner.get_or_null(rd_instance.bottom_level_buffer)->draw_tracker);
 			}
 		}
 
@@ -8423,6 +8439,7 @@ void RenderingDevice::_free_internal(RID p_id) {
 	} else if (storage_buffer_owner.owns(p_id)) {
 		Buffer *storage_buffer = storage_buffer_owner.get_or_null(p_id);
 		_check_transfer_worker_buffer(storage_buffer);
+		_cluster_rays_forget_buffer(p_id);
 
 		RDG::resource_tracker_free(storage_buffer->draw_tracker);
 		frames[frame].buffers_to_dispose_of.push_back(*storage_buffer);
@@ -11326,6 +11343,8 @@ void RenderingDevice::_bind_methods() {
 	BIND_ENUM_CONSTANT(SUPPORTS_HDR_OUTPUT);
 	BIND_ENUM_CONSTANT(SUPPORTS_RASTERIZATION_RATE_MAP);
 	BIND_ENUM_CONSTANT(SUPPORTS_MESH_SHADERS);
+	BIND_ENUM_CONSTANT(SUPPORTS_CLUSTER_ACCELERATION_STRUCTURE);
+	BIND_ENUM_CONSTANT(SUPPORTS_PARTITIONED_ACCELERATION_STRUCTURE);
 
 	BIND_ENUM_CONSTANT(LIMIT_MAX_BOUND_UNIFORM_SETS);
 	BIND_ENUM_CONSTANT(LIMIT_MAX_FRAMEBUFFER_COLOR_ATTACHMENTS);

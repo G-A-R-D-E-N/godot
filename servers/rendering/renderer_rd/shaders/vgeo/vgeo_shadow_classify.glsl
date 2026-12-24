@@ -15,7 +15,7 @@ layout(set = 0, binding = 0, std430) writeonly buffer ClustersBuffer {
 } clusters;
 
 layout(set = 0, binding = 1, std430) readonly buffer MeshletDescBuffer {
-	MeshletDesc items[];
+	StoredMeshlet items[];
 } meshlets;
 
 layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
@@ -101,7 +101,7 @@ void shadow_test_cluster(VisbufClusterRef p_cref) {
 	if (shadow_collects_stats()) {
 		atomicAdd(stats.tested, 1u);
 	}
-	MeshletDesc meshlet = meshlets.items[p_cref.meshlet_index];
+	MeshletDesc meshlet = vgeo_load_meshlet(meshlets.items[p_cref.meshlet_index]);
 	VisbufPlacement placement = placements.items[p_cref.placement_index];
 	float scale = vgeo_get_scale(placement);
 	if (!shadow_is_fine_enough(vgeo_place(placement, meshlet.lod_bounds.xyz), meshlet.lod_bounds.w * scale, meshlet.lod_error * scale) ||

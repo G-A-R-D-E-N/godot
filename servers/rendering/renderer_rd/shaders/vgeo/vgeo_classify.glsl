@@ -13,17 +13,23 @@ layout(set = 0, binding = 0, std430) writeonly buffer VisibleClustersBuffer {
 } visible_clusters;
 
 layout(set = 0, binding = 1, std430) readonly buffer MeshletDescBuffer {
-	MeshletDesc meshlets[];
+	StoredMeshlet meshlets[];
 } meshlet_descs;
 
 layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
 	VisbufPlacement items[];
 } placements;
 
+#ifdef USE_SW_QUEUE
 layout(set = 0, binding = 3, std430) buffer SwClusterQueueBuffer {
 	uint count;
 	uint cluster_slots[];
 } sw_queue;
+#else
+layout(set = 0, binding = 3, std430) writeonly buffer SwClusterQueueBuffer {
+	uint cluster_slots[];
+} sw_queue;
+#endif
 
 layout(set = 0, binding = 4, std430) buffer SwDispatchIndirectBuffer {
 	SwDispatchIndirectCmd cmd;
@@ -50,6 +56,10 @@ layout(set = 0, binding = 6, std430) buffer CountersBuffer {
 	uint stat_triangles;
 	uint stat_refused;
 	uint stat_without_piece;
+	uint listed_objects;
+#ifdef VGEO_HAS_CONES
+	uint stat_faces_away;
+#endif
 } counters;
 
 layout(set = 0, binding = 7) uniform sampler2D hiz_pyramid;
@@ -120,6 +130,8 @@ layout(push_constant, std430) uniform Params {
 #define FLAG_COLLECT_STATS 8u
 #define FLAG_SECOND_LOOK 16u
 #define FLAG_NEAR_FIRST 32u
+#define FLAG_TEST_CONES 64u
+#define FLAG_LISTED_COPIES 0x40000000u
 
 #define SW_MAX_EXTENT_PX 120.0
 
@@ -222,6 +234,7 @@ void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_ce
 		atomicAdd(counters.draws[needs_discard * 2u + look], 1u);
 	}
 
+#ifdef USE_SW_QUEUE
 	if ((params.flags & FLAG_SW_RASTER) != 0u && (p_cref.draw_flags & (VGEO_DRAW_ALPHA_CLIP | VGEO_DRAW_DEPTH_OFFSET)) == 0u && vgeo_is_small_enough_for_compute(p_meshlet, p_center, p_radius)) {
 		uint dst = atomicAdd(sw_queue.count, 1u);
 		sw_queue.cluster_slots[dst] = slot;
@@ -232,6 +245,7 @@ void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_ce
 		visible_clusters.clusters[slot] = p_cref;
 		return;
 	}
+#endif
 
 	uint kind = (p_cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) + ((params.flags & FLAG_SPLIT_ALPHA) != 0u ? needs_discard * 2u : 2u);
 	uint distance_step = 0u;
@@ -252,7 +266,7 @@ void main() {
 		return;
 	}
 	VisbufClusterRef cref = hidden_clusters.items[index];
-	MeshletDesc meshlet = meshlet_descs.meshlets[cref.meshlet_index];
+	MeshletDesc meshlet = vgeo_load_meshlet(meshlet_descs.meshlets[cref.meshlet_index]);
 	VisbufPlacement placement = placements.items[cref.placement_index];
 	vec3 center = vgeo_place(placement, meshlet.bound_sphere.xyz);
 	float radius = meshlet.bound_sphere.w * vgeo_get_scale(placement);
@@ -266,7 +280,7 @@ void main() {
 }
 #else
 void vgeo_test_cluster(VisbufClusterRef p_cref) {
-	MeshletDesc meshlet = meshlet_descs.meshlets[p_cref.meshlet_index];
+	MeshletDesc meshlet = vgeo_load_meshlet(meshlet_descs.meshlets[p_cref.meshlet_index]);
 	if (vgeo_collects_stats()) {
 		atomicAdd(counters.stat_clusters, 1u);
 	}
@@ -293,6 +307,14 @@ void vgeo_test_cluster(VisbufClusterRef p_cref) {
 		}
 		return;
 	}
+#ifdef VGEO_HAS_CONES
+	if ((params.flags & FLAG_TEST_CONES) != 0u && (p_cref.draw_flags & VGEO_DRAW_DOUBLE_SIDED) == 0u && vgeo_faces_away(meshlet, placement, params.camera_pos.xyz)) {
+		if (vgeo_collects_stats()) {
+			atomicAdd(counters.stat_faces_away, 1u);
+		}
+		return;
+	}
+#endif
 	if ((p_cref.draw_flags & VGEO_DRAW_DEPTH_OFFSET) == 0u && vgeo_is_hidden(center, radius)) {
 		if (vgeo_get_look() == 1u) {
 			if (vgeo_collects_stats()) {
@@ -415,6 +437,14 @@ void main() {
 		uint index = gl_GlobalInvocationID.x;
 		if (index < min(counters.hidden_objects, params.max_clusters)) {
 			uvec2 object = hidden_objects.items[index];
+			vgeo_test_object(object.x, object.y);
+		}
+		return;
+	}
+	if ((params.flags & FLAG_LISTED_COPIES) != 0u) {
+		uint index = gl_GlobalInvocationID.x;
+		if (index < min(counters.listed_objects, params.max_clusters)) {
+			uvec2 object = hidden_objects.items[params.max_clusters + index];
 			vgeo_test_object(object.x, object.y);
 		}
 		return;
