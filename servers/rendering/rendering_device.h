@@ -225,13 +225,13 @@ private:
 		RenderingDevice *rd = nullptr;
 
 	public:
-		_FORCE_INLINE_ explicit DrawResourceChange(RenderingDevice *p_rd) :
+		_FORCE_INLINE_ explicit DrawResourceChange(RenderingDevice *p_rd, bool p_keeps_encodings = false) :
 				rd(p_rd) {
 			rd->draw_resource_writers.fetch_add(1, std::memory_order_seq_cst);
 			if (unlikely(rd->draw_resource_readers.load(std::memory_order_seq_cst) != 0)) {
 				rd->_wait_for_draw_resource_readers();
 			}
-			rd->draw_resource_changes.fetch_add(1, std::memory_order_release);
+			rd->draw_resource_changes.fetch_add(p_keeps_encodings ? 0 : 1, std::memory_order_release);
 		}
 		_FORCE_INLINE_ ~DrawResourceChange() {
 			rd->draw_resource_writers.fetch_sub(1, std::memory_order_release);
@@ -1243,9 +1243,31 @@ private:
 		bool is_linear_pool = false;
 		bool keeps_without_textures = false;
 		bool has_dynamic_buffers = false;
+		bool waits_for_bind = false;
+		uint64_t last_bound_frame = 0;
 	};
 
 	RID_Owner<UniformSet, true> uniform_set_owner;
+
+	static constexpr uint64_t RECENTLY_BOUND_FRAMES = 8;
+	struct ReplacedTextureLog {
+		uint32_t textures = 0;
+		uint32_t sets_waiting = 0;
+		uint32_t sets_made = 0;
+		uint64_t usec = 0;
+		uint64_t printed_usec = 0;
+	};
+	LocalVector<RID> uniform_sets_to_make;
+	ReplacedTextureLog replaced_texture_log;
+
+	RID _uniform_set_make(const VectorView<Uniform> &p_uniforms, RID p_shader, uint32_t p_shader_set, bool p_linear_pool, RID p_made_again);
+	bool _uniform_set_make_again(RID p_uniform_set, const UniformSet *p_set);
+	void _uniform_set_make_again_or_free(RID p_uniform_set, const UniformSet *p_set);
+	void _uniform_set_wait_for_bind(RID p_uniform_set, UniformSet *p_set);
+	_FORCE_INLINE_ bool _uniform_set_get_ready(RID p_uniform_set, UniformSet *p_set) {
+		p_set->last_bound_frame = frames_drawn;
+		return likely(!p_set->waits_for_bind) || _uniform_set_make_again(p_uniform_set, p_set);
+	}
 
 	void _uniform_set_update_shared(UniformSet *p_uniform_set);
 	bool _uniform_set_lose_texture(RID p_uniform_set, RID p_texture);
@@ -1779,6 +1801,7 @@ public:
 	struct FastDrawEncoding {
 		uint64_t resource_changes = 0;
 		bool without_material_set = false;
+		LocalVector<UniformSet *> bound_sets;
 		LocalVector<FastDrawRun> runs;
 		RDG::EncodedDraws draws;
 	};
@@ -2268,6 +2291,7 @@ public:
 
 	void free_rid(RID p_rid);
 	void texture_replace_rid(RID p_old_texture, RID p_new_texture);
+	void uniform_sets_make_recently_bound();
 #ifndef DISABLE_DEPRECATED
 	[[deprecated("Use `free_rid()` instead.")]] void free(RID p_rid) {
 		free_rid(p_rid);

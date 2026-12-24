@@ -131,6 +131,7 @@ public:
 		RID uniform_buffer[2]; // 0: linear buffer; 1: sRGB buffer.
 		Vector<RID> texture_cache;
 		uint64_t content = 0;
+		const LocalVector<StringName> *changed_params = nullptr;
 	};
 
 	struct SetLog {
@@ -143,6 +144,8 @@ public:
 		uint32_t live_sets = 0;
 		uint32_t data_written = 0;
 		uint32_t data_equal = 0;
+		uint32_t checked = 0;
+		uint32_t wrong = 0;
 		HashMap<StringName, uint32_t> changed;
 		HashMap<StringName, uint32_t> unchanged;
 		uint64_t usec = 0;
@@ -329,6 +332,8 @@ private:
 		uint32_t shader_id = 0;
 		bool uniform_dirty = false;
 		bool texture_dirty = false;
+		bool all_params_changed = false;
+		LocalVector<StringName> changed_params;
 		HashMap<StringName, Variant> params;
 		uint32_t visbuf_version = 1;
 		int32_t priority = 0;
@@ -347,7 +352,6 @@ private:
 
 	SelfList<Material>::List material_update_list;
 	Mutex material_update_list_mutex;
-	std::atomic<uint64_t> visbuf_material_epoch = { 1 };
 	std::atomic<bool> visbuf_notes_changes = { false };
 	SpinLock visbuf_changes_lock;
 	HashSet<RID> visbuf_changed_materials;
@@ -527,7 +531,7 @@ public:
 
 	bool owns_material(RID p_rid) { return material_owner.owns(p_rid); }
 
-	void _material_queue_update(Material *material, bool p_uniform, bool p_texture);
+	void _material_queue_update(Material *material, bool p_uniform, bool p_texture, const StringName &p_only_param = StringName());
 	void _update_queued_materials();
 
 	virtual RID material_allocate() override;
@@ -547,9 +551,6 @@ public:
 	void visbuf_look_up_again(RID p_material);
 	void visbuf_note_changes(bool p_enabled);
 	void visbuf_take_changed_materials(HashSet<RID> &r_materials);
-	_FORCE_INLINE_ uint64_t get_visbuf_material_epoch() const {
-		return visbuf_material_epoch.load(std::memory_order_relaxed);
-	}
 
 	virtual void material_set_next_pass(RID p_material, RID p_next_material) override;
 	RID material_get_next_pass(RID p_material) const;

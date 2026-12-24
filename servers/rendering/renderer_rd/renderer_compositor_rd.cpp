@@ -143,6 +143,7 @@ void RendererCompositorRD::begin_frame(double frame_step) {
 		time = Math::fmod(time, time_roll_over);
 	}
 
+	RD::get_singleton()->uniform_sets_make_recently_bound();
 	canvas->set_time(time);
 	scene->set_time(time, frame_step);
 	static const bool prints_textures = OS::get_singleton()->get_environment("OPENCW_VMA_STATS") == "1";

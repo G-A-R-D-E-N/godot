@@ -156,7 +156,7 @@ public:
 	static bool try_submit_surface(VisbufPass::Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, float p_tree_error, uint32_t p_material_id, bool p_double_sided, bool p_cut_out);
 	static int32_t end_round(const Light &p_light);
 	static void classify_rounds();
-	static void draw_round(int32_t p_round, RID p_framebuffer, const Rect2i &p_rect, const Rect2i &p_viewport = Rect2i());
+	static void draw_round(int32_t p_round, RID p_framebuffer, const Rect2i &p_rect, const Rect2i &p_viewport);
 	static void shutdown_singleton();
 };
 

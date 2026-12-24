@@ -148,7 +148,7 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 
 		if (item.xforms_uniform_set.is_valid() && (draw_list.state.sets[p_xforms_set_index].uniform_set != item.xforms_uniform_set || !draw_list.state.sets[p_xforms_set_index].bound)) {
 			UniformSet *us = uniform_set_owner.get_or_null(item.xforms_uniform_set);
-			if (likely(us != nullptr)) {
+			if (likely(us != nullptr && _uniform_set_get_ready(item.xforms_uniform_set, us))) {
 				if (p_xforms_set_index > draw_list.state.set_count) {
 					draw_list.state.set_count = p_xforms_set_index;
 				}
@@ -163,7 +163,7 @@ void RenderingDevice::draw_list_submit_fast_batch(DrawListID p_list, const FastD
 
 		if (item.material_uniform_set.is_valid() && (draw_list.state.sets[p_material_set_index].uniform_set != item.material_uniform_set || !draw_list.state.sets[p_material_set_index].bound)) {
 			UniformSet *us = uniform_set_owner.get_or_null(item.material_uniform_set);
-			if (likely(us != nullptr)) {
+			if (likely(us != nullptr && _uniform_set_get_ready(item.material_uniform_set, us))) {
 				if (p_material_set_index > draw_list.state.set_count) {
 					draw_list.state.set_count = p_material_set_index;
 				}
@@ -237,7 +237,7 @@ bool RenderingDevice::draw_list_try_bind_uniform_set(DrawListID p_list, RID p_un
 			"Attempting to bind a descriptor set (" + itos(p_index) + ") greater than what the hardware supports (" + itos(driver_max_bound_uniform_sets) + ").");
 #endif
 	UniformSet *uniform_set = uniform_set_owner.get_or_null(p_uniform_set);
-	if (unlikely(uniform_set == nullptr)) {
+	if (unlikely(uniform_set == nullptr || !_uniform_set_get_ready(p_uniform_set, uniform_set))) {
 		return false;
 	}
 	if (p_index > draw_list.state.set_count) {
