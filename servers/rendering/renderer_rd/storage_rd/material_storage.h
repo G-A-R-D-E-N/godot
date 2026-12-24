@@ -558,6 +558,7 @@ public:
 	virtual bool material_casts_shadows(RID p_material) override;
 	virtual RSE::CullMode material_get_cull_mode(RID p_material) const override;
 	Variant material_get_declared_param(RID p_material, const StringName &p_param) const;
+	bool material_declares_param(RID p_material, const StringName &p_param) const;
 	String material_get_shader_code(RID p_material) const;
 	int32_t material_get_instance_float_index(RID p_material, const StringName &p_param) const;
 	int32_t material_get_instance_vec4_index(RID p_material, const StringName &p_param) const;

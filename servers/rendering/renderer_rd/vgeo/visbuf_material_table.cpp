@@ -405,6 +405,13 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		desc.extra_flags |= MAT_EXTRA_VERTEX_ALPHA;
 	}
 
+	if (ms->material_declares_param(p_material_rid, SNAME("weather_surface_wetness"))) {
+		desc.extra_flags |= MAT_EXTRA_WEATHER;
+	}
+	if (ms->material_declares_param(p_material_rid, SNAME("leaf_through"))) {
+		desc.extra_flags |= MAT_EXTRA_NO_PUDDLES;
+	}
+
 	const bool has_albedo_tex = has_albedo_v.booleanize();
 	const bool use_tex_ranges = ms->material_get_declared_param(p_material_rid, SNAME("use_texture_ranges")).booleanize();
 	float base_w = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("base_weight")), 1.0f), 0.0f, 1.0f);

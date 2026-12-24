@@ -2528,6 +2528,11 @@ Variant MaterialStorage::material_get_declared_param(RID p_material, const Strin
 	return material->shader->data->get_default_parameter(p_param);
 }
 
+bool MaterialStorage::material_declares_param(RID p_material, const StringName &p_param) const {
+	const Material *material = material_owner.get_or_null(p_material);
+	return material && material->shader && material->shader->data && material->shader->data->uniforms.has(p_param);
+}
+
 String MaterialStorage::material_get_shader_code(RID p_material) const {
 	Material *material = material_owner.get_or_null(p_material);
 	return material && material->shader ? material->shader->code : String();

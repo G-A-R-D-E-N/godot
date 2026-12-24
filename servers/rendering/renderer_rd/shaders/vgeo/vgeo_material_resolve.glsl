@@ -792,6 +792,28 @@ void main() {
 			float inv_cam_dist = inversesqrt(max(cam_dist_sq, 1e-12));
 			cam_dist = cam_dist_sq * inv_cam_dist;
 			view_dir = to_cam * inv_cam_dist;
+			if ((params.output_flags & (1u << 22u)) != 0u && (mat.extra_flags & 4096u) != 0u) {
+				OwnPlace at;
+				at.position = world_pos;
+				at.geo_normal = geo_normal;
+				at.position_dx = (wp1 - wp0) * bc.dbary_dx.y + (wp2 - wp0) * bc.dbary_dx.z;
+				at.position_dy = (wp1 - wp0) * bc.dbary_dy.y + (wp2 - wp0) * bc.dbary_dy.z;
+				float turned_scale = seen_from_behind ? -inv_scale : inv_scale;
+				at.normal_dx = (dnrm_dx - geo_normal * dot(geo_normal, dnrm_dx)) * turned_scale;
+				at.normal_dy = (dnrm_dy - geo_normal * dot(geo_normal, dnrm_dy)) * turned_scale;
+				at.occlusion = ao;
+				at.distance = cam_dist;
+				at.allow_puddles = (mat.extra_flags & 8192u) == 0u;
+				OwnSurface own = OwnSurface(albedo, world_normal, roughness, metallic, spec_weight, spec_ior);
+				own_weather(own, at);
+				albedo = own.albedo;
+				world_normal = own.normal;
+				roughness = own.roughness;
+				metallic = own.metallic;
+				spec_weight = own.specular_weight;
+				spec_ior = own.specular_ior;
+				compat_f0 = spec_ior < 0.0001;
+			}
 			s_nrm[ly][lx] = vec4(world_normal, float(cref.placement_index + 1u));
 		}
 	}

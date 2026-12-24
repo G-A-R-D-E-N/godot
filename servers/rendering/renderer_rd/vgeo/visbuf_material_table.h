@@ -92,6 +92,8 @@ public:
 	static constexpr uint32_t MAT_EXTRA_VERTEX_ALPHA = 1u << 9;
 	static constexpr uint32_t MAT_EXTRA_HAS_EMISSION_TEX = 1u << 10;
 	static constexpr uint32_t MAT_EXTRA_HAS_BASE_WEIGHT_TEX = 1u << 11;
+	static constexpr uint32_t MAT_EXTRA_WEATHER = 1u << 12;
+	static constexpr uint32_t MAT_EXTRA_NO_PUDDLES = 1u << 13;
 	static constexpr uint32_t MAT_EXTRA_NORMAL_SCALE_SHIFT = 16u;
 
 	static constexpr uint32_t LIGHT_PART_GLOW = 16u;

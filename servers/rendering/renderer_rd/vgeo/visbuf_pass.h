@@ -280,6 +280,10 @@ private:
 
 	struct OwnSurfaceUBO {
 		float glow[4];
+		float weather[4];
+		float weather_more[4];
+		float roof_rect[4];
+		float fall_velocity[4];
 	};
 
 	struct MaterialResolvePushConstant {
@@ -352,6 +356,8 @@ private:
 	RID material_dispatch_indirect_buffer;
 	RID resolve_frame_ubo;
 	RID own_surface_ubo;
+	RID own_surface_textures[4];
+	uint32_t own_surface_flags = 0;
 	RID classify_hiz_ubo[2];
 	RID view_ubo;
 	RID pieces_buffer;
