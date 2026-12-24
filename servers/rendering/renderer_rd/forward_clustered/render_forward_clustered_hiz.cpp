@@ -388,7 +388,7 @@ void RenderForwardClustered::_restore_visbuf_surfaces_to_opaque_list() {
 	_update_render_base_uniform_set();
 }
 
-bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active, bool p_look_again_later) {
+bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active, bool p_look_again_later, bool p_pyramid_without_copy) {
 	if (p_needs_pre_resolve) {
 		RENDER_TIMESTAMP("GI + Render Depth Pre-Pass (Parallel)");
 	} else {
@@ -402,7 +402,7 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 			RD::get_singleton()->draw_list_end();
 		}
 		if (p_visbuf_active) {
-			visbuf_ran = RendererRD::VisbufPass::execute_depth_pass(p_render_data, p_rb, p_depth_fb, fuse_depth_clear, p_look_again_later);
+			visbuf_ran = RendererRD::VisbufPass::execute_depth_pass(p_render_data, p_rb, p_depth_fb, fuse_depth_clear, p_look_again_later, p_pyramid_without_copy);
 			if (!visbuf_ran) {
 				_restore_visbuf_surfaces_to_opaque_list();
 			} else {

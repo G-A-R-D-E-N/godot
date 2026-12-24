@@ -35,6 +35,41 @@ layout(push_constant, std430) uniform Params {
 }
 params;
 
+#ifdef MODE_FROM_DEPTH
+#define SOURCE_RANGE xx
+#else
+#define SOURCE_RANGE xy
+#endif
+
+#ifdef MODE_TAIL
+#ifdef MODE_TILES
+ivec2 tile_start() {
+	return ivec2(gl_WorkGroupID.xy) * 8;
+}
+
+ivec2 tile_reach(int p_step) {
+	return ivec2((16 >> p_step) - 1);
+}
+
+ivec2 tile_owned(int p_step) {
+	ivec2 last_tile = max(params.screen_size >> 3, ivec2(1)) - ivec2(1);
+	return ivec2(8 >> p_step) + ivec2(equal(ivec2(gl_WorkGroupID.xy), last_tile)) * ((8 >> p_step) - 1);
+}
+#else
+ivec2 tile_start() {
+	return ivec2(0);
+}
+
+ivec2 tile_reach(int p_step) {
+	return ivec2(16);
+}
+
+ivec2 tile_owned(int p_step) {
+	return ivec2(16);
+}
+#endif
+#endif
+
 #ifdef MODE_MINMAX
 void run_minmax(ivec2 pixel_pos) {
 #ifdef MODE_COPY
@@ -45,14 +80,16 @@ void run_minmax(ivec2 pixel_pos) {
 	imageStore(dest, pixel_pos, vec4(d, d, 0.0, 0.0));
 #elif defined(MODE_TAIL)
 	ivec2 lx_ly = ivec2(gl_LocalInvocationID.xy);
+	ivec2 cur_start = tile_start();
+	ivec2 cur_pos = cur_start + lx_ly;
 	ivec2 cur_size = params.screen_size;
 	ivec2 src_size = textureSize(source, 0);
 	ivec2 src_max = max(src_size - ivec2(1), ivec2(0));
 	bool src_odd_x = (src_size.x & 1) != 0 && src_size.x > 1;
 	bool src_odd_y = (src_size.y & 1) != 0 && src_size.y > 1;
 	vec2 depth = vec2(0.0, 1.0);
-	if (all(lessThan(lx_ly, cur_size))) {
-		ivec2 base = lx_ly * 2;
+	if (all(lessThan(lx_ly, tile_reach(0))) && all(lessThan(cur_pos, cur_size))) {
+		ivec2 base = cur_pos * 2;
 		vec2 s00 = texelFetch(source, min(base + ivec2(0, 0), src_max), 0).xy;
 		vec2 s10 = texelFetch(source, min(base + ivec2(1, 0), src_max), 0).xy;
 		vec2 s01 = texelFetch(source, min(base + ivec2(0, 1), src_max), 0).xy;
@@ -75,7 +112,9 @@ void run_minmax(ivec2 pixel_pos) {
 			depth.x = max(depth.x, s22.x);
 			depth.y = min(depth.y, s22.y);
 		}
-		imageStore(dest, lx_ly, vec4(depth, 0.0, 0.0));
+		if (all(lessThan(lx_ly, tile_owned(0)))) {
+			imageStore(dest, cur_pos, vec4(depth, 0.0, 0.0));
+		}
 	}
 	s_depth[lx_ly.y][lx_ly.x] = depth;
 	memoryBarrierShared();
@@ -89,48 +128,53 @@ void run_minmax(ivec2 pixel_pos) {
 		ivec2 prev_size = cur_size;
 		ivec2 prev_max = max(prev_size - ivec2(1), ivec2(0));
 		cur_size = max(ivec2(1), prev_size >> 1);
+		ivec2 prev_start = cur_start;
+		cur_start = prev_start >> 1;
+		cur_pos = cur_start + lx_ly;
 		bool odd_x = (prev_size.x & 1) != 0 && prev_size.x > 1;
 		bool odd_y = (prev_size.y & 1) != 0 && prev_size.y > 1;
 		vec2 next_d = vec2(0.0, 1.0);
-		if (all(lessThan(lx_ly, cur_size))) {
-			ivec2 b = lx_ly * 2;
-			ivec2 b00 = min(b, prev_max);
-			ivec2 b10 = min(b + ivec2(1, 0), prev_max);
-			ivec2 b01 = min(b + ivec2(0, 1), prev_max);
-			ivec2 b11 = min(b + ivec2(1, 1), prev_max);
+		if (all(lessThan(lx_ly, tile_reach(s))) && all(lessThan(cur_pos, cur_size))) {
+			ivec2 b = cur_pos * 2;
+			ivec2 b00 = min(b, prev_max) - prev_start;
+			ivec2 b10 = min(b + ivec2(1, 0), prev_max) - prev_start;
+			ivec2 b01 = min(b + ivec2(0, 1), prev_max) - prev_start;
+			ivec2 b11 = min(b + ivec2(1, 1), prev_max) - prev_start;
 			vec2 a = s_depth[b00.y][b00.x];
 			vec2 b_v = s_depth[b10.y][b10.x];
 			vec2 c = s_depth[b01.y][b01.x];
 			vec2 d = s_depth[b11.y][b11.x];
 			next_d = vec2(max(max(a.x, b_v.x), max(c.x, d.x)), min(min(a.y, b_v.y), min(c.y, d.y)));
 			if (odd_x) {
-				ivec2 b20 = min(b + ivec2(2, 0), prev_max);
-				ivec2 b21 = min(b + ivec2(2, 1), prev_max);
+				ivec2 b20 = min(b + ivec2(2, 0), prev_max) - prev_start;
+				ivec2 b21 = min(b + ivec2(2, 1), prev_max) - prev_start;
 				vec2 s20 = s_depth[b20.y][b20.x];
 				vec2 s21 = s_depth[b21.y][b21.x];
 				next_d.x = max(next_d.x, max(s20.x, s21.x));
 				next_d.y = min(next_d.y, min(s20.y, s21.y));
 			}
 			if (odd_y) {
-				ivec2 b02 = min(b + ivec2(0, 2), prev_max);
-				ivec2 b12 = min(b + ivec2(1, 2), prev_max);
+				ivec2 b02 = min(b + ivec2(0, 2), prev_max) - prev_start;
+				ivec2 b12 = min(b + ivec2(1, 2), prev_max) - prev_start;
 				vec2 s02 = s_depth[b02.y][b02.x];
 				vec2 s12 = s_depth[b12.y][b12.x];
 				next_d.x = max(next_d.x, max(s02.x, s12.x));
 				next_d.y = min(next_d.y, min(s02.y, s12.y));
 			}
 			if (odd_x && odd_y) {
-				ivec2 b22 = min(b + ivec2(2, 2), prev_max);
+				ivec2 b22 = min(b + ivec2(2, 2), prev_max) - prev_start;
 				vec2 s22 = s_depth[b22.y][b22.x];
 				next_d.x = max(next_d.x, s22.x);
 				next_d.y = min(next_d.y, s22.y);
 			}
-			if (s == 1) {
-				imageStore(dest2, lx_ly, vec4(next_d, 0.0, 0.0));
-			} else if (s == 2) {
-				imageStore(dest3, lx_ly, vec4(next_d, 0.0, 0.0));
-			} else {
-				imageStore(dest4, lx_ly, vec4(next_d, 0.0, 0.0));
+			if (all(lessThan(lx_ly, tile_owned(s)))) {
+				if (s == 1) {
+					imageStore(dest2, cur_pos, vec4(next_d, 0.0, 0.0));
+				} else if (s == 2) {
+					imageStore(dest3, cur_pos, vec4(next_d, 0.0, 0.0));
+				} else {
+					imageStore(dest4, cur_pos, vec4(next_d, 0.0, 0.0));
+				}
 			}
 		}
 		memoryBarrierShared();
@@ -144,10 +188,10 @@ void run_minmax(ivec2 pixel_pos) {
 	vec2 depth = vec2(0.0, 1.0);
 	if (in_bounds) {
 		ivec2 base = pixel_pos * 2;
-		vec2 s00 = texelFetch(source, base + ivec2(0, 0), 0).xy;
-		vec2 s10 = texelFetch(source, base + ivec2(1, 0), 0).xy;
-		vec2 s01 = texelFetch(source, base + ivec2(0, 1), 0).xy;
-		vec2 s11 = texelFetch(source, base + ivec2(1, 1), 0).xy;
+		vec2 s00 = texelFetch(source, base + ivec2(0, 0), 0).SOURCE_RANGE;
+		vec2 s10 = texelFetch(source, base + ivec2(1, 0), 0).SOURCE_RANGE;
+		vec2 s01 = texelFetch(source, base + ivec2(0, 1), 0).SOURCE_RANGE;
+		vec2 s11 = texelFetch(source, base + ivec2(1, 1), 0).SOURCE_RANGE;
 		depth.x = max(max(s00.x, s10.x), max(s01.x, s11.x));
 		depth.y = min(min(s00.y, s10.y), min(s01.y, s11.y));
 		imageStore(dest, pixel_pos, vec4(depth, 0.0, 0.0));
@@ -178,30 +222,30 @@ void run_minmax(ivec2 pixel_pos) {
 
 	ivec2 src_max = max(textureSize(source, 0) - ivec2(1), ivec2(0));
 	ivec2 base = pixel_pos * 2;
-	vec2 s00 = texelFetch(source, min(base + ivec2(0, 0), src_max), 0).xy;
-	vec2 s10 = texelFetch(source, min(base + ivec2(1, 0), src_max), 0).xy;
-	vec2 s01 = texelFetch(source, min(base + ivec2(0, 1), src_max), 0).xy;
-	vec2 s11 = texelFetch(source, min(base + ivec2(1, 1), src_max), 0).xy;
+	vec2 s00 = texelFetch(source, min(base + ivec2(0, 0), src_max), 0).SOURCE_RANGE;
+	vec2 s10 = texelFetch(source, min(base + ivec2(1, 0), src_max), 0).SOURCE_RANGE;
+	vec2 s01 = texelFetch(source, min(base + ivec2(0, 1), src_max), 0).SOURCE_RANGE;
+	vec2 s11 = texelFetch(source, min(base + ivec2(1, 1), src_max), 0).SOURCE_RANGE;
 	vec2 depth = vec2(
 			max(max(s00.x, s10.x), max(s01.x, s11.x)),
 			min(min(s00.y, s10.y), min(s01.y, s11.y)));
 
 #ifdef MODE_ODD_WIDTH
-	vec2 s20 = texelFetch(source, min(base + ivec2(2, 0), src_max), 0).xy;
-	vec2 s21 = texelFetch(source, min(base + ivec2(2, 1), src_max), 0).xy;
+	vec2 s20 = texelFetch(source, min(base + ivec2(2, 0), src_max), 0).SOURCE_RANGE;
+	vec2 s21 = texelFetch(source, min(base + ivec2(2, 1), src_max), 0).SOURCE_RANGE;
 	depth.x = max(depth.x, max(s20.x, s21.x));
 	depth.y = min(depth.y, min(s20.y, s21.y));
 #endif
 
 #ifdef MODE_ODD_HEIGHT
-	vec2 s02 = texelFetch(source, min(base + ivec2(0, 2), src_max), 0).xy;
-	vec2 s12 = texelFetch(source, min(base + ivec2(1, 2), src_max), 0).xy;
+	vec2 s02 = texelFetch(source, min(base + ivec2(0, 2), src_max), 0).SOURCE_RANGE;
+	vec2 s12 = texelFetch(source, min(base + ivec2(1, 2), src_max), 0).SOURCE_RANGE;
 	depth.x = max(depth.x, max(s02.x, s12.x));
 	depth.y = min(depth.y, min(s02.y, s12.y));
 #endif
 
 #if defined(MODE_ODD_WIDTH) && defined(MODE_ODD_HEIGHT)
-	vec2 s22 = texelFetch(source, min(base + ivec2(2, 2), src_max), 0).xy;
+	vec2 s22 = texelFetch(source, min(base + ivec2(2, 2), src_max), 0).SOURCE_RANGE;
 	depth.x = max(depth.x, s22.x);
 	depth.y = min(depth.y, s22.y);
 #endif

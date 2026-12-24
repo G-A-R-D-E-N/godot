@@ -428,13 +428,15 @@ bool VisbufPass::is_hw_rop_active() {
 }
 
 static void _use_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_proj, VisbufPass::FrameParams &r_frame) {
-	r_frame.hiz_texture = p_render_buffers->get_hiz_texture(0);
-	r_frame.hiz_size = p_render_buffers->get_hiz_size();
-	r_frame.hiz_mipmaps = p_render_buffers->get_hiz_mipmaps();
+	const RD::TextureFormat format = p_render_buffers->get_texture_format(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ);
+	r_frame.hiz_texture = p_render_buffers->get_texture_slice(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ, 0, 0, 1, format.mipmaps);
+	r_frame.hiz_size = Size2i(format.width, format.height);
+	r_frame.hiz_mipmaps = format.mipmaps;
+	r_frame.hiz_first_mip = p_render_buffers->has_hiz_pyramid() ? 0u : 1u;
 	r_frame.hiz_view_proj = p_view_proj;
 }
 
-bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth, bool p_look_again_later) {
+bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth, bool p_look_again_later, bool p_pyramid_without_copy) {
 	if (!singleton || singleton->_get_listed_batches() == 0u || !p_render_data || !p_render_data->scene_data || p_render_buffers.is_null() || p_depth_framebuffer.is_null()) {
 		return false;
 	}
@@ -492,10 +494,11 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	frame.viewport_size = internal_size;
 	frame.clear_background_depth = p_clear_depth;
 	const bool looks_twice = VisbufPass::is_live_hiz_enabled();
-	if (looks_twice && singleton->pyramid_owner == p_render_buffers->get_instance_id() && p_render_buffers->has_hiz_pyramid()) {
+	if (looks_twice && singleton->pyramid_owner == p_render_buffers->get_instance_id() && p_render_buffers->has_texture(RB_SCOPE_UNIFIED_HIZ, RB_TEX_HIZ)) {
 		_use_pyramid(p_render_buffers, singleton->pyramid_view_proj, frame);
 	}
 	singleton->pyramid_owner = ObjectID();
+	singleton->pyramid_without_copy = p_pyramid_without_copy;
 
 	Vector3 sun_view_dir;
 	Color sun_col;
@@ -551,7 +554,7 @@ void VisbufPass::finish_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneB
 		RENDER_TIMESTAMP("VisBuf Second Look");
 		singleton->export_depth(p_render_buffers, p_depth_framebuffer, frame);
 		SSEffects *ss_effects = SSEffects::get_singleton();
-		if (ss_effects && ss_effects->build_unified_hiz(p_render_buffers, true, false)) {
+		if (ss_effects && ss_effects->build_unified_hiz(p_render_buffers, true, false, singleton->pyramid_without_copy)) {
 			singleton->pyramid_owner = p_render_buffers->get_instance_id();
 			singleton->pyramid_view_proj = frame.view_proj;
 			p_render_buffers->set_hiz_prev_view_proj(0, p_render_data->scene_data->view_projection[0] * Projection(p_render_data->scene_data->cam_transform.affine_inverse()));
