@@ -483,7 +483,9 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		const Vector3 he = ba.size * real_t(0.5);
 		s->active_bone_aabbs.push_back({ j, ba.position + he, he });
 	}
-	_link_bones(new_surface, *s);
+	if (GLOBAL_GET("rendering/environment/subsurface_scattering/only_skin_region")) {
+		_link_bones(new_surface, *s);
+	}
 
 	s->uv_scale = new_surface.uv_scale;
 
@@ -1072,7 +1074,8 @@ void MeshStorage::_link_bones(const RenderingServerTypes::SurfaceData &p_data, M
 	const auto link = [&](const Vector<uint8_t> &p_indices, uint32_t p_corners) {
 		const uint16_t *indices_16 = (const uint16_t *)p_indices.ptr();
 		const uint32_t *indices_32 = (const uint32_t *)p_indices.ptr();
-		for (uint32_t i = 0; i + 2 < p_corners; i += 3) {
+		const uint32_t corners = p_indices.is_empty() ? p_corners : MIN(p_corners, uint32_t(p_indices.size() / (is_index_16 ? 2 : 4)));
+		for (uint32_t i = 0; i + 2 < corners; i += 3) {
 			for (uint64_t &word : used) {
 				word = 0;
 			}
