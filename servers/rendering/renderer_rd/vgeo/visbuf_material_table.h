@@ -136,6 +136,7 @@ private:
 	uint32_t blank_material = UINT32_MAX;
 	uint32_t streamed_materials = 0;
 	uint64_t material_sweep_usec = 0;
+	uint64_t material_sweep_passed_usec = 0;
 	uint32_t material_sweep_at = 0;
 	RID feedback_buffer;
 	struct KnownMaterials {

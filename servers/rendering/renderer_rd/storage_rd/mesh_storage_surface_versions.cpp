@@ -491,7 +491,14 @@ void MeshStorage::drain_visbuf_completed_builds() {
 		}
 		return false;
 	};
+	const bool locks_once = VisbufGeometryPool::spreads_new_trees() && pool->has_finished_trees();
+	if (locks_once) {
+		ms->mesh_surfaces_mutex.lock();
+	}
 	pool->drain_completed_builds(target);
+	if (locks_once) {
+		ms->mesh_surfaces_mutex.unlock();
+	}
 	if (pool->has_new_tree_errors()) {
 		MutexLock lock(ms->mesh_surfaces_mutex);
 		pool->even_tree_errors(set_clusters);

@@ -328,12 +328,17 @@ void VisbufGeometryPool::_drop_step_change_locked(uint32_t p_index) {
 	if (step_trees[change->tree].change == change) {
 		step_trees[change->tree].change = nullptr;
 	}
+	if (spreads_new_trees()) {
+		leftovers.steps.push_back(std::move(change->surfaces));
+	}
 	memdelete(change);
 	step_changes.remove_at(p_index);
 }
 
 bool VisbufGeometryPool::prepare_steps() {
 	static constexpr uint64_t UPLOAD_BYTES = 4194304u;
+	static constexpr uint64_t UPLOAD_BYTES_SPREAD = 1048576u;
+	static constexpr uint64_t MIN_UPLOAD_BYTES = 262144u;
 	if (!step_choice || !flush_uploads()) {
 		return false;
 	}
@@ -353,6 +358,10 @@ bool VisbufGeometryPool::prepare_steps() {
 	_start_step_changes_locked();
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	uint64_t budget = UPLOAD_BYTES;
+	if (spreads_new_trees()) {
+		budget = MAX(UPLOAD_BYTES_SPREAD - MIN(flushed_bytes, UPLOAD_BYTES_SPREAD), MIN_UPLOAD_BYTES);
+	}
+	flushed_bytes = 0;
 	bool any_uploaded = false;
 	for (uint32_t i = 0; i < step_changes.size();) {
 		StepChange &change = *step_changes[i];

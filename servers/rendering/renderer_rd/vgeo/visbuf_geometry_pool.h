@@ -209,6 +209,20 @@ class VisbufGeometryPool {
 	RID meshlet_buffer;
 
 	struct AsyncBuildJob;
+	struct Leftovers {
+		LocalVector<AsyncBuildJob *> jobs;
+		LocalVector<LocalVector<PendingUpload>> uploads;
+		LocalVector<LocalVector<PackedSurface>> steps;
+	};
+	Leftovers leftovers;
+	Leftovers leftovers_in_work;
+	WorkerThreadPool::TaskID leftovers_task = WorkerThreadPool::INVALID_TASK_ID;
+	uint64_t usual_usec = 0;
+	uint64_t flushed_bytes = 0;
+	float usec_per_job = 4.0f;
+	static void _free_leftovers_task(void *p_pool);
+	void _drop_job(AsyncBuildJob *p_job);
+	void _free_leftovers();
 
 	mutable Mutex pool_mutex;
 	Mutex async_mutex;
@@ -302,6 +316,9 @@ public:
 	bool prepare_steps();
 	void apply_steps(SetClusters p_set_clusters);
 	bool has_new_tree_errors() const { return !trees_with_new_error.is_empty(); }
+	bool has_finished_trees() const { return has_completed.load(std::memory_order_acquire) || !waiting_jobs.is_empty(); }
+	static bool spreads_new_trees();
+	static uint64_t get_spread_usec(uint64_t p_passed_usec, uint64_t p_last_usec) { return MIN(p_passed_usec, MAX(p_last_usec, uint64_t(500)) * 2u); }
 	void even_tree_errors(SetClusters p_set_clusters);
 
 	bool get_surface_sphere(uint32_t p_meshlet_offset, float r_sphere[4]) const;

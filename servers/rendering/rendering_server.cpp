@@ -4053,6 +4053,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_keep_surfaces", true);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_lod_error_px", PROPERTY_HINT_RANGE, "0,64,0.1"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_smallest_object_px", PROPERTY_HINT_RANGE, "0,16,0.1"), 0.0);
+	GLOBAL_DEF("rendering/occlusion/visbuf_spread_new_trees", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_equal_depth_step", PROPERTY_HINT_RANGE, "0,10,0.1"), 3.0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_live_hiz", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_hiz_without_copy", false);

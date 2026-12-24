@@ -4051,6 +4051,9 @@
 		<member name="rendering/occlusion/visbuf_smallest_object_px" type="float" setter="" getter="" default="0.0">
 			Surfaces drawn as clusters whose bounding sphere covers fewer points of the picture than this value are left out of the main view. Many small surfaces next to each other can form one large thing, so values above [code]1.0[/code] can take visible parts out of far buildings. If [code]0.0[/code], nothing is left out.
 		</member>
+		<member name="rendering/occlusion/visbuf_spread_new_trees" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the rendering thread spends at most about an eighth of a frame on taking over finished cluster trees, and one long frame does not make the next frame catch up at once. New clusters and finer steps share one upload limit of 1 MB per frame, and their data is freed on a worker thread. Surfaces that wait longer for their clusters are drawn with their mesh until then.
+		</member>
 		<member name="rendering/occlusion/visbuf_sw_raster" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], small clusters are drawn by a compute shader instead of the rasterizer of the GPU.
 			[b]Note:[/b] This property is only read when the project starts.

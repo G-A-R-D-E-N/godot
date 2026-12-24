@@ -249,6 +249,12 @@ void VisbufGeometryPool::cleanup() {
 		}
 		memdelete(job);
 	}
+	if (wtp && leftovers_task != WorkerThreadPool::INVALID_TASK_ID) {
+		wtp->wait_for_task_completion(leftovers_task);
+		leftovers_task = WorkerThreadPool::INVALID_TASK_ID;
+	}
+	leftovers_in_work = std::move(leftovers);
+	_free_leftovers_task(this);
 	shutting_down.store(false, std::memory_order_release);
 
 	MutexLock lock(pool_mutex);
@@ -968,10 +974,47 @@ bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::Surfa
 	return true;
 }
 
+bool VisbufGeometryPool::spreads_new_trees() {
+	return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_spread_new_trees");
+}
+
+void VisbufGeometryPool::_free_leftovers_task(void *p_pool) {
+	Leftovers &left = static_cast<VisbufGeometryPool *>(p_pool)->leftovers_in_work;
+	for (AsyncBuildJob *job : left.jobs) {
+		memdelete(job);
+	}
+	left = Leftovers();
+}
+
+void VisbufGeometryPool::_drop_job(AsyncBuildJob *p_job) {
+	if (spreads_new_trees()) {
+		leftovers.jobs.push_back(p_job);
+	} else {
+		memdelete(p_job);
+	}
+}
+
+void VisbufGeometryPool::_free_leftovers() {
+	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
+	if (leftovers_task != WorkerThreadPool::INVALID_TASK_ID) {
+		if (!wtp->is_task_completed(leftovers_task)) {
+			return;
+		}
+		wtp->wait_for_task_completion(leftovers_task);
+		leftovers_task = WorkerThreadPool::INVALID_TASK_ID;
+	}
+	if (leftovers.jobs.is_empty() && leftovers.uploads.is_empty() && leftovers.steps.is_empty()) {
+		return;
+	}
+	leftovers_in_work = std::move(leftovers);
+	leftovers = Leftovers();
+	leftovers_task = wtp->add_native_task(&VisbufGeometryPool::_free_leftovers_task, this, true, SNAME("FreeClusterBuildData"));
+}
+
 void VisbufGeometryPool::_finish_job(AsyncBuildJob *p_job, const CommitTarget &p_target) {
 	static constexpr uint64_t MAX_WAITING_BYTES = 536870912u;
 	if (!p_target.is_token_valid(p_target.userdata, p_job->mesh_rid, p_job->token)) {
-		memdelete(p_job);
+		_drop_job(p_job);
 		return;
 	}
 	uint32_t offset = 0;
@@ -994,7 +1037,7 @@ void VisbufGeometryPool::_finish_job(AsyncBuildJob *p_job, const CommitTarget &p
 	if (!p_target.commit(p_target.userdata, p_job->mesh_rid, p_job->token, offset, count) && count > 0u) {
 		unregister_surface(offset, count, nullptr);
 	}
-	memdelete(p_job);
+	_drop_job(p_job);
 }
 
 uint64_t VisbufGeometryPool::_retry_waiting_jobs(const CommitTarget &p_target, uint64_t p_byte_budget) {
@@ -1060,6 +1103,10 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 		async_mutex.unlock();
 	}
 	const uint64_t now_usec = OS::get_singleton()->get_ticks_usec();
+	const bool spreads = spreads_new_trees();
+	const uint64_t elapsed_usec = spreads ? get_spread_usec(now_usec - last_drain_usec, usual_usec) : now_usec - last_drain_usec;
+	usual_usec = elapsed_usec;
+	_free_leftovers();
 	const bool any_completed = has_completed.load(std::memory_order_acquire);
 	if (!any_completed && waiting_jobs.is_empty()) {
 		last_drain_usec = now_usec;
@@ -1070,10 +1117,11 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 	static constexpr uint64_t MAX_UPLOAD_BYTES = 33554432u;
 	static constexpr uint64_t USEC_PER_JOB = 32u;
 	static constexpr uint64_t MIN_JOBS = 32u;
+	static constexpr uint64_t MIN_JOBS_SPREAD = 8u;
 	static constexpr uint64_t MAX_JOBS = 1024u;
-	const uint64_t elapsed_usec = now_usec - last_drain_usec;
+	static constexpr float PART_OF_PICTURE = 0.125f;
 	const uint64_t byte_budget = CLAMP(elapsed_usec * UPLOAD_BYTES_PER_USEC, MIN_UPLOAD_BYTES, MAX_UPLOAD_BYTES);
-	const uint64_t job_budget = CLAMP(elapsed_usec / USEC_PER_JOB, MIN_JOBS, MAX_JOBS);
+	const uint64_t job_budget = spreads ? CLAMP(uint64_t(elapsed_usec * PART_OF_PICTURE / usec_per_job), MIN_JOBS_SPREAD, MAX_JOBS) : CLAMP(elapsed_usec / USEC_PER_JOB, MIN_JOBS, MAX_JOBS);
 	const uint64_t previous_drain_usec = last_drain_usec;
 	last_drain_usec = now_usec;
 	uint64_t batch_bytes = _retry_waiting_jobs(p_target, byte_budget);
@@ -1108,6 +1156,7 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 		}
 		async_mutex.unlock();
 	}
+	const uint64_t batch_from_usec = OS::get_singleton()->get_ticks_usec();
 	for (uint32_t i = 0; i < batch.size(); i++) {
 		AsyncBuildJob *job = batch[i];
 		if (wtp && job->task_id != WorkerThreadPool::INVALID_TASK_ID) {
@@ -1115,6 +1164,10 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 			job->task_id = WorkerThreadPool::INVALID_TASK_ID;
 		}
 		_finish_job(job, p_target);
+	}
+	if (!batch.is_empty()) {
+		const float batch_usec_per_job = float(OS::get_singleton()->get_ticks_usec() - batch_from_usec) / batch.size();
+		usec_per_job = MAX(Math::lerp(usec_per_job, batch_usec_per_job, 0.25f), 0.5f);
 	}
 }
 
@@ -1203,8 +1256,14 @@ bool VisbufGeometryPool::flush_uploads() {
 		rd->buffer_update(vertex_buffer, upload.range.vertex_offset * vertex_size, upload.range.vertex_count * vertex_size, vertex_data);
 		rd->buffer_update(triangle_buffer, upload.range.triangle_offset, upload.range.triangle_bytes, triangle_data);
 		rd->buffer_update(meshlet_buffer, upload.range.meshlet_offset * meshlet_size, upload.range.meshlet_count * meshlet_size, meshlet_data);
+		flushed_bytes += uint64_t(upload.range.vertex_count) * vertex_size + upload.range.triangle_bytes + uint64_t(upload.range.meshlet_count) * meshlet_size;
 	}
-	pending_uploads.clear();
+	if (spreads_new_trees()) {
+		leftovers.uploads.push_back(std::move(pending_uploads));
+		pending_uploads = LocalVector<PendingUpload>();
+	} else {
+		pending_uploads.clear();
+	}
 	uploads_dirty.store(false, std::memory_order_relaxed);
 	return true;
 }
