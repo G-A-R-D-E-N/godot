@@ -4067,6 +4067,9 @@
 			Start size (in MiB) of the cluster corners in video memory. If [code]0[/code], the size is 64 percent of [member rendering/occlusion/visbuf_pool_start_mb].
 			[b]Note:[/b] This property is only read when the project starts.
 		</member>
+		<member name="rendering/occlusion/visbuf_reflections_share_hiz" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], half-size screen-space reflections use the depth pyramid that was built for the second look of the mesh clusters instead of a new one. Clusters that this second look finds are missing in the pyramid for one frame, as they are in the picture of the frame before that the reflections show. Together with [member rendering/occlusion/visbuf_hiz_without_copy], the full-size level of the pyramid is left out in such frames.
+		</member>
 		<member name="rendering/occlusion/visbuf_resolve_variants" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the pass that lights the mesh clusters uses a pipeline made for the features that the current frame needs, such as decals, reflection probes or wet surfaces, instead of testing them for every pixel. Each pipeline is compiled in the background when its combination of features is first seen. The general pipeline is used until then, so no frame waits. The picture is the same. Only available in the Forward+ renderer.
 		</member>

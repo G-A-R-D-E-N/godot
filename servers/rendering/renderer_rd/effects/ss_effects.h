@@ -277,6 +277,7 @@ public:
 
 	/* Screen Space Reflection */
 	void ssr_set_half_size(bool p_half_size);
+	bool ssr_is_half_size() const { return ssr_half_size; }
 
 	struct SSRRenderBuffers {
 		Size2i size;

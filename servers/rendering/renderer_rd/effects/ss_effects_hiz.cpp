@@ -46,6 +46,7 @@ namespace {
 
 static DepthPyramidCacheEntry s_last_hiz_pyramid;
 static DepthPyramidCacheEntry s_unified_hiz_cache;
+static DepthPyramidCacheEntry s_first_look_hiz;
 static DepthPyramidCacheEntry s_half_normal_cache;
 
 static DepthPyramidCacheEntry::Scope _scope_from_context(const StringName &p_context) {
@@ -114,6 +115,20 @@ static bool _unified_texture_matches(const Ref<RenderSceneBuffersRD> &p_render_b
 			fmt.height == (uint32_t)p_size.height &&
 			fmt.array_layers == p_view_count &&
 			fmt.mipmaps == p_mipmaps;
+}
+
+static DepthPyramidCacheEntry _make_unified_entry(const Ref<RenderSceneBuffersRD> &p_render_buffers, uint32_t p_mipmaps) {
+	DepthPyramidCacheEntry entry;
+	entry.frame = RSG::rasterizer ? RSG::rasterizer->get_frame_number() : UINT64_MAX;
+	entry.buffers_ptr = reinterpret_cast<uintptr_t>(p_render_buffers.ptr());
+	entry.view_count = p_render_buffers->get_view_count();
+	entry.depth_slice0 = p_render_buffers->get_depth_texture(0);
+	entry.size = p_render_buffers->get_internal_size();
+	entry.mipmaps = p_mipmaps;
+	entry.half_size = false;
+	entry.valid = true;
+	entry.scope = DepthPyramidCacheEntry::SCOPE_UNIFIED;
+	return entry;
 }
 
 static bool _ss_effects_refresh_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers) {
@@ -315,16 +330,7 @@ bool SSEffects::build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bo
 	}
 
 	const uint32_t mipmaps = _unified_hiz_mipmaps(size);
-	DepthPyramidCacheEntry wanted;
-	wanted.frame = RSG::rasterizer ? RSG::rasterizer->get_frame_number() : UINT64_MAX;
-	wanted.buffers_ptr = reinterpret_cast<uintptr_t>(p_render_buffers.ptr());
-	wanted.view_count = view_count;
-	wanted.depth_slice0 = p_render_buffers->get_depth_texture(0);
-	wanted.size = size;
-	wanted.mipmaps = mipmaps;
-	wanted.half_size = false;
-	wanted.valid = true;
-	wanted.scope = DepthPyramidCacheEntry::SCOPE_UNIFIED;
+	DepthPyramidCacheEntry wanted = _make_unified_entry(p_render_buffers, mipmaps);
 
 	if (!p_force_rebuild && wanted.frame != UINT64_MAX && s_unified_hiz_cache.matches(wanted) && p_render_buffers->has_hiz_pyramid()) {
 		return true;
@@ -374,6 +380,8 @@ bool SSEffects::build_unified_hiz(Ref<RenderSceneBuffersRD> p_render_buffers, bo
 	wanted.valid = p_depth_is_finished && !from_depth;
 	if (wanted.frame != UINT64_MAX) {
 		s_unified_hiz_cache = wanted;
+		s_first_look_hiz = wanted;
+		s_first_look_hiz.valid = !p_depth_is_finished;
 	}
 	return true;
 }
@@ -439,8 +447,11 @@ DepthPyramidBinding SSEffects::_build_depth_pyramid(Ref<RenderSceneBuffersRD> p_
 
 	RID nearest_sampler = material_storage->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_NEAREST_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
-	if (is_unified_hiz_enabled() && build_unified_hiz(p_render_buffers, false)) {
-		const uint32_t unified_mips = p_render_buffers->get_hiz_mipmaps();
+	const uint32_t all_mips = _unified_hiz_mipmaps(p_render_buffers->get_internal_size());
+	const bool share_first_look = p_half_size && p_context == RB_SCOPE_SSR && is_unified_hiz_enabled() && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_reflections_share_hiz") &&
+			s_first_look_hiz.frame != UINT64_MAX && s_first_look_hiz.matches(_make_unified_entry(p_render_buffers, all_mips)) && p_render_buffers->has_texture(RB_SCOPE_UNIFIED_HIZ, RB_HIZ);
+	if (share_first_look || (is_unified_hiz_enabled() && build_unified_hiz(p_render_buffers, false))) {
+		const uint32_t unified_mips = share_first_look ? all_mips : p_render_buffers->get_hiz_mipmaps();
 		const uint32_t base_mip = (p_half_size && unified_mips > 1) ? 1u : 0u;
 		if (unified_mips >= base_mip + p_mipmaps &&
 				p_render_buffers->get_texture_slice_size(RB_SCOPE_UNIFIED_HIZ, RB_HIZ, base_mip) == p_size) {
