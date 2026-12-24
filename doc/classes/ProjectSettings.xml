@@ -4034,6 +4034,9 @@
 			If [code]true[/code], clusters keep their positions and other vertex values in a smaller format, which uses about a third of the video memory.
 			[b]Note:[/b] This property is only read when the project starts.
 		</member>
+		<member name="rendering/occlusion/visbuf_cut_keep_thin" type="float" setter="" getter="" default="0.0">
+			How far cut out surfaces of the cluster renderer that are drawn smaller than their texture keep parts thinner than a pixel, such as twigs. At [code]1.0[/code] such a part covers as many dots as its alpha says instead of vanishing below the cut. Only used while temporal anti-aliasing is on. Shadows are not changed.
+		</member>
 		<member name="rendering/occlusion/visbuf_cut_mip_back" type="float" setter="" getter="" default="0.0">
 			How many mipmap levels coarser the cluster renderer reads the alpha of cut out surfaces while temporal anti-aliasing is on. [code]0.5[/code] cancels the sharper level that temporal anti-aliasing asks for. Shadows are not changed.
 		</member>
