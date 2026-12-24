@@ -432,6 +432,8 @@ private:
 	std::atomic<uint32_t> reloads_done = 0;
 	std::atomic<uint64_t> reload_usec = 0;
 	uint64_t last_report_msec = 0;
+	void _report_coarse_textures();
+	void _print_coarse_textures(const Array &p_textures);
 	uint32_t setting_budget_mb_override = UINT32_MAX;
 	uint8_t setting_min_lod_override = UINT8_MAX;
 	uint8_t setting_max_lod_override = UINT8_MAX;

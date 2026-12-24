@@ -42,6 +42,7 @@
 #include "core/variant/variant.h"
 #include "servers/display/display_server.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/renderer_rd/storage_rd/texture_storage.h"
 #include "servers/rendering/rendering_server.h"
 
 // Helper macros for code outside of the rendering server, but that is
@@ -830,6 +831,85 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		const uint64_t usec = reload_usec.exchange(0);
 		print_line(vformat("[GARDEN_TEX_STREAM] textures=%d kept_full=%d sharp=%d waiting=%d memory_mb=%d reloads=%d reload_ms=%.1f",
 				(int64_t)fit_candidates.size(), (int64_t)full_count, (int64_t)sharp_count, (int64_t)waiting_count, (int64_t)(memory >> 20), (int64_t)reloads, (double)usec / 1000.0));
+		_report_coarse_textures();
+	}
+}
+
+void TextureStreaming::_report_coarse_textures() {
+	static const uint32_t names_wanted = (uint32_t)MAX((int64_t)0, OS::get_singleton()->get_environment("GARDEN_TEX_COARSE_NAMES").to_int());
+
+	struct Coarse {
+		const FitCandidate *candidate = nullptr;
+		const char *reason = nullptr;
+		uint8_t wanted = 0;
+		uint8_t loaded = 0;
+
+		bool operator<(const Coarse &p_other) const {
+			const int gap = loaded - wanted;
+			const int other_gap = p_other.loaded - p_other.wanted;
+			return gap != other_gap ? gap > other_gap : candidate->state_rid < p_other.candidate->state_rid;
+		}
+	};
+	LocalVector<Coarse> coarse;
+	uint32_t seen = 0;
+	uint32_t held_by_level = 0;
+	uint32_t held_by_budget = 0;
+	uint32_t failed = 0;
+	uint32_t on_the_way = 0;
+	uint64_t missing_bytes = 0;
+	for (const FitCandidate &candidate : fit_candidates) {
+		const StreamingState *state = candidate.state;
+		if (!state || state->requested_tick_msec == 0 || candidate.inactivity_msec > IN_VIEW_MSEC) {
+			continue;
+		}
+		seen++;
+		Coarse entry;
+		entry.candidate = &candidate;
+		entry.wanted = state->request_mip;
+		entry.loaded = state->current_mip.load(std::memory_order_relaxed);
+		if (entry.loaded <= entry.wanted) {
+			continue;
+		}
+		if (state->failed_reloads.load(std::memory_order_relaxed) >= MAX_FAILED_RELOADS) {
+			entry.reason = "reading failed";
+			failed++;
+		} else if (entry.loaded > candidate.target_mip) {
+			entry.reason = "on the way";
+			on_the_way++;
+		} else if (candidate.target_mip > candidate.min_lod) {
+			entry.reason = "budget";
+			held_by_budget++;
+		} else {
+			entry.reason = "sharpest level allowed";
+			held_by_level++;
+		}
+		missing_bytes += state->get_bytes_at_mip(entry.wanted) - state->get_bytes_at_mip(entry.loaded);
+		coarse.push_back(entry);
+	}
+	print_line(vformat("[GARDEN_TEX_COARSE] seen=%d too_coarse=%d sharpest_level_allowed=%d budget=%d failed=%d on_the_way=%d missing_mb=%d level=%d to %d budget_mb=%d",
+			(int64_t)seen, (int64_t)coarse.size(), (int64_t)held_by_level, (int64_t)held_by_budget, (int64_t)failed, (int64_t)on_the_way, (int64_t)(missing_bytes >> 20),
+			(int64_t)_get_system_min_lod(), (int64_t)_get_system_max_lod(), setting_budget_enabled ? (int64_t)_get_memory_budget_mb() : (int64_t)-1));
+	if (names_wanted == 0 || coarse.is_empty()) {
+		return;
+	}
+
+	coarse.sort();
+	Array textures;
+	for (uint32_t i = 0; i < MIN(names_wanted, coarse.size()); i++) {
+		const StreamingState *state = coarse[i].candidate->state;
+		textures.push_back(state->texture);
+		textures.push_back(vformat("%dx%d loaded=%d wanted=%d (%s)", state->width, state->height, coarse[i].loaded, coarse[i].wanted, coarse[i].reason));
+	}
+	RS::get_singleton()->call_on_render_thread(callable_mp(this, &TextureStreaming::_print_coarse_textures).bind(textures));
+}
+
+void TextureStreaming::_print_coarse_textures(const Array &p_textures) {
+	const RendererRD::TextureStorage *storage = RendererRD::TextureStorage::get_singleton();
+	for (int i = 0; i + 1 < p_textures.size(); i += 2) {
+		const RID texture = p_textures[i];
+		if (storage->owns_texture(texture)) {
+			print_line(vformat("[GARDEN_TEX_COARSE] %s %s", String(p_textures[i + 1]), storage->texture_get_path(texture)));
+		}
 	}
 }
 
