@@ -35,7 +35,6 @@
 #include "servers/rendering/renderer_rd/storage_rd/render_scene_buffers_rd.h"
 
 #define RB_SCOPE_CAMERA_MOTION_BLUR SNAME("rb_camera_motion_blur")
-#define RB_BLURRED SNAME("blurred")
 
 namespace RendererRD {
 

@@ -510,6 +510,18 @@ void RenderSceneBuffersRD::clear_context(const StringName &p_context) {
 	}
 }
 
+RID RenderSceneBuffersRD::get_work_texture(const StringName &p_own_context, const Size2i &p_size) {
+	const StringName work = SNAME("work");
+	const bool shares_blur = can_be_storage && has_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0) && get_texture_slice_size(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, 0) == p_size;
+	if (has_texture(p_own_context, work) && (shares_blur || get_texture_slice_size(p_own_context, work, 0) != p_size)) {
+		clear_context(p_own_context);
+	}
+	if (shares_blur) {
+		return get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, 0, 0);
+	}
+	return create_texture(p_own_context, work, get_base_data_format(), RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, p_size, 1, 1);
+}
+
 // Allocate shared buffers
 void RenderSceneBuffersRD::allocate_blur_textures() {
 	if (has_texture(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0)) {

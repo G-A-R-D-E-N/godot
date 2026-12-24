@@ -258,6 +258,7 @@ public:
 	void clear_context(const StringName &p_context);
 
 	// Allocate shared buffers
+	RID get_work_texture(const StringName &p_own_context, const Size2i &p_size);
 	void allocate_blur_textures();
 
 	// Custom data

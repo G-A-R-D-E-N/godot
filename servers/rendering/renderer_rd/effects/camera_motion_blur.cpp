@@ -116,13 +116,7 @@ RID CameraMotionBlur::process(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_
 
 	const RD::DataFormat format = p_render_buffers->get_base_data_format();
 	ERR_FAIL_COND_V(format != RD::DATA_FORMAT_R16G16B16A16_SFLOAT, RID());
-	if (p_render_buffers->has_texture(RB_SCOPE_CAMERA_MOTION_BLUR, RB_BLURRED) && p_render_buffers->get_texture_slice_size(RB_SCOPE_CAMERA_MOTION_BLUR, RB_BLURRED, 0) != p_size) {
-		p_render_buffers->clear_context(RB_SCOPE_CAMERA_MOTION_BLUR);
-	}
-	if (!p_render_buffers->has_texture(RB_SCOPE_CAMERA_MOTION_BLUR, RB_BLURRED)) {
-		p_render_buffers->create_texture(RB_SCOPE_CAMERA_MOTION_BLUR, RB_BLURRED, format, RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT, RD::TEXTURE_SAMPLES_1, p_size, 1, 1);
-	}
-	const RID blurred = p_render_buffers->get_texture_slice(RB_SCOPE_CAMERA_MOTION_BLUR, RB_BLURRED, 0, 0);
+	const RID blurred = p_render_buffers->get_work_texture(RB_SCOPE_CAMERA_MOTION_BLUR, p_size);
 
 	Projection correction;
 	correction.set_depth_correction(true, true, false);
