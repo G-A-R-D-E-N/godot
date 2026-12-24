@@ -70,11 +70,13 @@ layout(set = 0, binding = 8, std140) uniform ClassifyViewUBO {
 	vec4 frustum[6];
 } hiz_ubo;
 
-#ifdef STEP_OBJECTS
+#ifndef STEP_CLUSTERS
 layout(set = 0, binding = 9, std430) readonly buffer SurfaceBatchesBuffer {
 	VisbufSurfaceBatch items[];
 } batches;
+#endif
 
+#ifdef STEP_OBJECTS
 layout(set = 0, binding = 12, std430) buffer PiecesDispatchBuffer {
 	uint x;
 	uint y;
@@ -286,15 +288,16 @@ void vgeo_test_cluster(VisbufClusterRef p_cref) {
 	}
 	VisbufPlacement placement = placements.items[p_cref.placement_index];
 	float max_error_px = params.camera_pos.w;
+	float tree_error = batches.items[p_cref.batch_index].tree_error;
 	if (max_error_px <= 0.0) {
-		if (meshlet.lod_error > 0.0) {
+		if (meshlet.lod_error > tree_error || (tree_error > 0.0 && meshlet.parent_error <= tree_error)) {
 			return;
 		}
 	} else {
 		float scale = vgeo_get_scale(placement);
 		float error_px = vgeo_project_lod_error(vgeo_place(placement, meshlet.lod_bounds.xyz), meshlet.lod_bounds.w * scale, meshlet.lod_error * scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
 		float parent_error_px = vgeo_project_lod_error(vgeo_place(placement, meshlet.parent_lod_bounds.xyz), meshlet.parent_lod_bounds.w * scale, meshlet.parent_error * scale, params.camera_pos.xyz, params.viewport_and_thresh.w);
-		if (error_px > max_error_px || parent_error_px <= max_error_px) {
+		if ((error_px > max_error_px && meshlet.lod_error > tree_error) || parent_error_px <= max_error_px || meshlet.parent_error <= tree_error) {
 			return;
 		}
 	}

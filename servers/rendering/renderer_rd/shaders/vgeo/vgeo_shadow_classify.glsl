@@ -86,8 +86,8 @@ bool shadow_is_in_view(vec3 p_center, float p_radius) {
 	return true;
 }
 
-bool shadow_is_fine_enough(vec3 p_center, float p_radius, float p_error) {
-	if (p_error <= rounds.items[params.round_index].shadow_error) {
+bool shadow_is_fine_enough(vec3 p_center, float p_radius, float p_error, float p_tree_error) {
+	if (p_error <= max(rounds.items[params.round_index].shadow_error, p_tree_error)) {
 		return true;
 	}
 	if (p_error >= 5e29) {
@@ -104,8 +104,9 @@ void shadow_test_cluster(VisbufClusterRef p_cref) {
 	MeshletDesc meshlet = vgeo_load_meshlet(meshlets.items[p_cref.meshlet_index]);
 	VisbufPlacement placement = placements.items[p_cref.placement_index];
 	float scale = vgeo_get_scale(placement);
-	if (!shadow_is_fine_enough(vgeo_place(placement, meshlet.lod_bounds.xyz), meshlet.lod_bounds.w * scale, meshlet.lod_error * scale) ||
-			shadow_is_fine_enough(vgeo_place(placement, meshlet.parent_lod_bounds.xyz), meshlet.parent_lod_bounds.w * scale, meshlet.parent_error * scale)) {
+	float tree_error = batches.items[p_cref.batch_index].tree_error * scale;
+	if (!shadow_is_fine_enough(vgeo_place(placement, meshlet.lod_bounds.xyz), meshlet.lod_bounds.w * scale, meshlet.lod_error * scale, tree_error) ||
+			shadow_is_fine_enough(vgeo_place(placement, meshlet.parent_lod_bounds.xyz), meshlet.parent_lod_bounds.w * scale, meshlet.parent_error * scale, tree_error)) {
 		return;
 	}
 	if (!shadow_is_in_view(vgeo_place(placement, meshlet.bound_sphere.xyz), meshlet.bound_sphere.w * scale)) {

@@ -186,6 +186,58 @@ TEST_CASE("[VisbufTreeSteps] Every step is a closed front part and all steps giv
 	CHECK(view.steps[0].byte_count * 4u < written.back.size());
 }
 
+static bool _is_fine_enough(const float p_bounds[4], float p_error, float p_tree_error, const Vector3 &p_camera, float p_error_per_meter) {
+	if (p_error <= p_tree_error) {
+		return true;
+	}
+	const double distance = (Vector3(p_bounds[0], p_bounds[1], p_bounds[2]) - p_camera).length() - p_bounds[3];
+	return p_error < 5e29f && distance > 1e-4 && p_error <= p_error_per_meter * distance;
+}
+
+TEST_CASE("[VisbufTreeSteps] With some steps loaded the choice still covers the whole model once") {
+	LocalVector<VisbufTreeSteps::Surface> surfaces;
+	surfaces.push_back(_make_hills(150u, 0.5f, 3.0f));
+	const Written written = _write(surfaces);
+	const uint32_t step_count = written.view.head->step_count;
+	REQUIRE(step_count > 2u);
+	uint32_t covered_badly = 0;
+	uint32_t coarse_triangles = 0;
+	uint32_t fine_triangles = 0;
+	for (uint32_t step = 0; step < step_count; step++) {
+		const float tree_error = written.view.steps[step].error;
+		LocalVector<VisbufCompactGeometry::Packed> loaded;
+		REQUIRE(VisbufTreeSteps::join_steps(written.view, written.front.ptr(), written.back.ptr(), step + 1u, loaded));
+		const VisbufCompactGeometry::Packed &part = loaded[0];
+		for (float error_per_meter : { 0.0f, 0.0005f, 0.004f, 0.03f }) {
+			for (const Vector3 &camera : { Vector3(10, 4, 10), Vector3(-60, 20, 30), Vector3(900, 50, 900) }) {
+				double area = 0.0;
+				uint32_t triangles = 0;
+				for (const VisbufCompactMeshletGpu &meshlet : part.meshlets) {
+					if (!_is_fine_enough(meshlet.lod_bounds, meshlet.lod_error, tree_error, camera, error_per_meter) || _is_fine_enough(meshlet.parent_lod_bounds, meshlet.parent_error, tree_error, camera, error_per_meter)) {
+						continue;
+					}
+					for (uint32_t t = 0; t < VisbufCompactGeometry::get_triangle_count(meshlet); t++) {
+						float corners[3][3];
+						for (uint32_t c = 0; c < 3u; c++) {
+							memcpy(corners[c], VisbufCompactGeometry::unpack_vertex(part, meshlet, VisbufCompactGeometry::unpack_corner(part.triangle_words.ptr(), meshlet, t, c)).position, sizeof(corners[c]));
+						}
+						area += 0.5 * (double(corners[1][0] - corners[0][0]) * double(corners[2][2] - corners[0][2]) - double(corners[2][0] - corners[0][0]) * double(corners[1][2] - corners[0][2]));
+						triangles++;
+					}
+				}
+				covered_badly += Math::abs(area - 75.0 * 75.0) > 0.5 ? 1u : 0u;
+				if (error_per_meter == 0.0f) {
+					coarse_triangles = step == 0u ? triangles : coarse_triangles;
+					fine_triangles = triangles;
+				}
+			}
+		}
+	}
+	CHECK(covered_badly == 0u);
+	CHECK(fine_triangles == 45000u);
+	CHECK(coarse_triangles * 4u < fine_triangles);
+}
+
 TEST_CASE("[VisbufTreeSteps] A small model is one piece") {
 	LocalVector<VisbufTreeSteps::Surface> surfaces;
 	surfaces.push_back(_make_hills(20u, 0.5f, 1.0f));

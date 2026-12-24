@@ -331,7 +331,7 @@ bool VisbufPass::_flush_placements() {
 	return true;
 }
 
-bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha, uint32_t p_instance_row, uint32_t p_bin) {
+bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, float p_tree_error, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha, uint32_t p_instance_row, uint32_t p_bin) {
 	if (!singleton || p_meshlet_count == 0) {
 		return false;
 	}
@@ -354,6 +354,7 @@ bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D 
 			(uint32_t(Math::round(CLAMP(p_fade_alpha, 0.0f, 1.0f) * 65535.0f)) << 8u);
 	batch.instance_row = p_instance_row;
 	batch.bin = p_bin;
+	batch.tree_error = p_tree_error;
 	for (uint32_t first = 0; first < r_placements.count; first += BATCH_PLACEMENTS) {
 		batch.placement_offset = r_placements.from + first;
 		batch.placement_count = MIN(r_placements.count - first, BATCH_PLACEMENTS);

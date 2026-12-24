@@ -400,7 +400,9 @@ private:
 		uint32_t draw_flags;
 		uint32_t instance_row;
 		uint32_t bin;
+		float tree_error;
 	};
+	static_assert(sizeof(SurfaceBatchGpu) == 36, "SurfaceBatchGpu must be 36 bytes for std430.");
 	struct SortedClusterGpu {
 		uint32_t meshlet_index;
 		uint32_t placement_index;
@@ -577,7 +579,7 @@ public:
 	static void begin_live_frame();
 	static void drop_live_submissions();
 	static void release_placements(Placements &r_placements);
-	static bool try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha, uint32_t p_instance_row = 0, uint32_t p_bin = 0);
+	static bool try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, float p_tree_error, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha, uint32_t p_instance_row = 0, uint32_t p_bin = 0);
 	static uint32_t get_pending_batch_count() { return singleton ? singleton->pending_batches.size() : 0u; }
 	static bool keep_batches(KeptBatches &r_kept, uint32_t p_first_pending);
 	static void release_batches(KeptBatches &r_kept);

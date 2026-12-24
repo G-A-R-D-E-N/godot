@@ -99,6 +99,7 @@ struct VisbufSurfaceBatch {
 	uint draw_flags;
 	uint instance_row;
 	uint bin;
+	float tree_error;
 };
 
 #define VGEO_DRAW_DOUBLE_SIDED 1u
