@@ -1043,6 +1043,20 @@ _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primi
 	static const uint32_t subtractor[RSE::PRIMITIVE_MAX] = { 0, 0, 1, 0, 2 };
 	return (p_indices - subtractor[p_primitive]) / divisor[p_primitive];
 }
+bool RenderForwardClustered::_is_left_out(const GeometryInstanceSurfaceDataCache *p_surf, const Vector<String> &p_kinds) {
+	for (const String &kind : p_kinds) {
+		const bool matches = kind == "skinned" ? p_surf->owner->mesh_instance.is_valid()
+				: kind == "multimesh"		   ? (p_surf->owner->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) != 0
+				: kind == "cutout"			   ? p_surf->shader && (p_surf->shader->uses_alpha_clip || p_surf->shader->uses_discard)
+				: kind == "seethrough"		   ? (p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) != 0
+											   : p_surf->shader && p_surf->shader->path.contains(kind);
+		if (matches) {
+			return true;
+		}
+	}
+	return false;
+}
+
 void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_sdfgi, bool p_using_opaque_gi, bool p_using_motion_pass, bool p_append, ShadowFade p_shadow_fade) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	uint64_t frame = RSG::rasterizer->get_frame_number();
@@ -1109,6 +1123,8 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 		}
 	}
 
+	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
+	const Vector<String> left_out = unlikely(live_switches) && p_pass_mode == PASS_MODE_COLOR ? String(ProjectSettings::get_singleton()->get_setting("garden_test/leave_out", "")).split(",", false) : Vector<String>();
 	const uint64_t cluster_list_primitives = keeps_clusters ? cluster_list.primitives : 0u;
 
 	//fill list
@@ -1308,6 +1324,10 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 
 			if (unlikely(notes_normal_draws)) {
 				_note_normal_draw(inst, surf, vb_inst_ok, (surf->flags & (VB_SKIP | (p_using_motion_pass ? GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR : 0u))) == 0);
+			}
+			if (unlikely(!left_out.is_empty()) && _is_left_out(surf, left_out)) {
+				surf = surf->next;
+				continue;
 			}
 
 			// LOD
@@ -3841,10 +3861,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				}
 				print_line(vformat("[GARDEN_TRIANGLES] drawn=%d full_detail=%d without_lods=%d skinned=%d indirect_draws=%d", (int64_t)drawn, (int64_t)full_detail, (int64_t)without_lods, (int64_t)skinned_drawn, indirect) + heaviest);
 				using Surface = GeometryInstanceSurfaceDataCache;
-				static const uint32_t reader_flags[4] = { Surface::FLAG_USES_SUBSURFACE_SCATTERING, Surface::FLAG_USES_SCREEN_TEXTURE, Surface::FLAG_USES_DEPTH_TEXTURE, Surface::FLAG_USES_BACK_DEPTH_TEXTURE };
-				static const char *reader_names[4] = { "skin_light", "screen_copy", "depth_copy", "back_faces" };
+				static const uint32_t reader_flags[5] = { Surface::FLAG_USES_SUBSURFACE_SCATTERING, Surface::FLAG_USES_SCREEN_TEXTURE, Surface::FLAG_USES_DEPTH_TEXTURE, Surface::FLAG_USES_BACK_DEPTH_TEXTURE, UINT32_MAX };
+				static const char *reader_names[5] = { "skin_light", "screen_copy", "depth_copy", "back_faces", "all" };
 				String readers;
-				for (int k = 0; k < 4; k++) {
+				for (int k = 0; k < 5; k++) {
 					HashMap<String, Pair<uint32_t, float>> by_shader;
 					for (RenderListType list : { RENDER_LIST_OPAQUE, RENDER_LIST_MOTION, RENDER_LIST_ALPHA }) {
 						for (const Surface *surf : render_list[list].elements) {

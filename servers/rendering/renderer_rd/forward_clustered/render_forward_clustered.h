@@ -1338,6 +1338,7 @@ protected:
 	} normal_draw_notes;
 
 	void _note_normal_draw(const GeometryInstanceForwardClustered *p_inst, const GeometryInstanceSurfaceDataCache *p_surf, bool p_instance_fits, bool p_flags_fit);
+	static bool _is_left_out(const GeometryInstanceSurfaceDataCache *p_surf, const Vector<String> &p_kinds);
 	void _print_normal_draw_notes();
 	bool _try_submit_visbuf_surface(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, float p_fade_alpha, RendererRD::MeshStorage *p_mesh_storage, uint64_t p_visbuf_epoch);
 	bool _try_submit_visbuf_shadow(GeometryInstanceForwardClustered *p_inst, GeometryInstanceSurfaceDataCache *p_surf, const RendererRD::MeshStorage *p_mesh_storage);
