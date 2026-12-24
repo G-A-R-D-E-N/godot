@@ -125,6 +125,7 @@ class VisbufGeometryPool {
 		uint32_t triangle_bytes = 0;
 		uint32_t meshlet_offset = 0;
 		uint32_t meshlet_count = 0;
+		float sphere[4] = {};
 	};
 
 	struct PendingUpload {
@@ -209,6 +210,7 @@ public:
 	void name_mesh(RID p_mesh_rid, const String &p_mesh_path);
 	void drain_completed_builds(const CommitTarget &p_target);
 	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count);
+	bool get_surface_sphere(uint32_t p_meshlet_offset, float r_sphere[4]) const;
 	bool flush_uploads();
 	void cleanup();
 	String describe_open_jobs();

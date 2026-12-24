@@ -50,6 +50,7 @@ layout(set = 0, binding = 6, std430) buffer CountersBuffer {
 	uint stat_triangles;
 	uint stat_refused;
 	uint stat_without_piece;
+	uint listed_objects;
 } counters;
 
 layout(set = 0, binding = 7) uniform sampler2D hiz_pyramid;
@@ -119,6 +120,7 @@ layout(push_constant, std430) uniform Params {
 #define FLAG_SPLIT_ALPHA 4u
 #define FLAG_COLLECT_STATS 8u
 #define FLAG_SECOND_LOOK 16u
+#define FLAG_LISTED_COPIES 0x40000000u
 
 #define SW_MAX_EXTENT_PX 120.0
 
@@ -409,6 +411,14 @@ void main() {
 		uint index = gl_GlobalInvocationID.x;
 		if (index < min(counters.hidden_objects, params.max_clusters)) {
 			uvec2 object = hidden_objects.items[index];
+			vgeo_test_object(object.x, object.y);
+		}
+		return;
+	}
+	if ((params.flags & FLAG_LISTED_COPIES) != 0u) {
+		uint index = gl_GlobalInvocationID.x;
+		if (index < min(counters.listed_objects, params.max_clusters)) {
+			uvec2 object = hidden_objects.items[params.max_clusters + index];
 			vgeo_test_object(object.x, object.y);
 		}
 		return;

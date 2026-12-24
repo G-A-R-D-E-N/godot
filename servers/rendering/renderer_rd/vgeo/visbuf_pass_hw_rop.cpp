@@ -33,6 +33,7 @@
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/uniform_set_cache_rd.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_placement_tree.h"
 
 using namespace RendererRD;
 
@@ -315,6 +316,9 @@ bool VisbufPass::_flush_placements() {
 	RD *rd = RD::get_singleton();
 	uint32_t first = 0;
 	for (const PlacementUpload &upload : placement_uploads) {
+		if (placement_tree) {
+			placement_tree->note_placements(upload.from, placement_upload_data.ptr() + first, upload.count);
+		}
 		if (upload.from < placements_capacity) {
 			const uint32_t count = MIN(upload.count, placements_capacity - upload.from);
 			rd->buffer_update(placements_buffer, upload.from * uint32_t(sizeof(PlacementGpu)), count * uint32_t(sizeof(PlacementGpu)), placement_upload_data.ptr() + first);

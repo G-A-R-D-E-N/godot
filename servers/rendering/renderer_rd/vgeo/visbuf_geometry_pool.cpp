@@ -694,6 +694,7 @@ bool VisbufGeometryPool::_commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_me
 		data.meshlets[i].vertex_offset += range.vertex_offset;
 		data.meshlets[i].triangle_offset += range.triangle_offset;
 	}
+	memcpy(range.sphere, data.meshlets[0].surface_sphere, sizeof(range.sphere));
 	surface_ranges.insert(range.meshlet_offset, range);
 	pending_uploads.push_back({ range, std::move(data) });
 	uploads_dirty.store(true, std::memory_order_release);
@@ -965,6 +966,16 @@ void VisbufGeometryPool::unregister_surface(uint32_t p_meshlet_offset, uint32_t 
 	triangle_ranges.give_back(range.triangle_offset, range.triangle_bytes);
 	meshlet_ranges.give_back(range.meshlet_offset, range.meshlet_count);
 	surface_ranges.erase(p_meshlet_offset);
+}
+
+bool VisbufGeometryPool::get_surface_sphere(uint32_t p_meshlet_offset, float r_sphere[4]) const {
+	MutexLock lock(pool_mutex);
+	const SurfaceRange *range = surface_ranges.getptr(p_meshlet_offset);
+	if (range == nullptr) {
+		return false;
+	}
+	memcpy(r_sphere, range->sphere, sizeof(range->sphere));
+	return true;
 }
 
 bool VisbufGeometryPool::flush_uploads() {

@@ -30,7 +30,9 @@
 
 #include "visbuf_pass.h"
 
+#include "core/config/project_settings.h"
 #include "servers/rendering/renderer_rd/storage_rd/material_storage.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_placement_tree.h"
 
 using namespace RendererRD;
 
@@ -89,6 +91,9 @@ bool VisbufPass::keep_batches(KeptBatches &r_kept, uint32_t p_first_pending) {
 		r_kept.count++;
 		pass.changed_kept_batches.push_back(slot);
 		pass._count_kept_batch(pass.kept_batches[slot], true);
+		if (pass.placement_tree) {
+			pass._place_in_tree(slot);
+		}
 	}
 	pass.pending_batches.resize(p_first_pending);
 	pass.pending_cluster_total -= MIN(clusters, pass.pending_cluster_total);
@@ -102,6 +107,9 @@ void VisbufPass::release_batches(KeptBatches &r_kept) {
 		uint32_t slot = r_kept.first;
 		for (uint32_t i = 0; i < r_kept.count; i++) {
 			pass._count_kept_batch(pass.kept_batches[slot], false);
+			if (pass.placement_tree) {
+				pass.placement_tree->release(slot);
+			}
 			pass.kept_batches[slot] = SurfaceBatchGpu();
 			pass.free_kept_batches.push_back(slot);
 			pass.changed_kept_batches.push_back(slot);
@@ -167,9 +175,62 @@ bool VisbufPass::uses_material(const KeptBatches &p_kept, const LocalVector<uint
 	return false;
 }
 
+void VisbufPass::_place_in_tree(uint32_t p_slot) {
+	const SurfaceBatchGpu &batch = kept_batches[p_slot];
+	float sphere[4] = {};
+	const bool can_hide = (batch.draw_flags & 4u) == 0u;
+	const bool fits = can_hide && VisbufGeometryPool::get_singleton()->get_surface_sphere(batch.meshlet_offset, sphere);
+	placement_tree->keep(p_slot, fits ? sphere : nullptr, batch.placement_offset, batch.placement_count);
+}
+
+void VisbufPass::_prepare_placement_tree() {
+	if (placement_tree && !GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_keep_surfaces")) {
+		WARN_PRINT_ONCE("rendering/occlusion/visbuf_placement_tree needs rendering/occlusion/visbuf_keep_surfaces. Every placed copy is tested on its own.");
+	}
+	placement_tree_used = placement_tree && draws_kept && placement_tree->prepare();
+	if (!placement_tree_used) {
+		outside_batches.clear();
+		outside_from = UINT32_MAX;
+		return;
+	}
+	if (placement_tree->take_outside_changed() || outside_from == UINT32_MAX) {
+		outside_batches.clear();
+		for (const uint32_t slot : placement_tree->get_outside()) {
+			outside_batches.push_back(kept_batches[slot]);
+		}
+		outside_from = UINT32_MAX;
+	}
+}
+
+void VisbufPass::_cull_placement_tree(const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look, ClassifyPushConstant p_push_constant) {
+	VisbufPlacementTree::CullInputs cull;
+	cull.view_ubo = classify_hiz_ubo[p_second_look];
+	cull.pyramid = p_frame.hiz_mipmaps > 0 ? p_frame.hiz_texture : dummy_rg16f_tex;
+	cull.pyramid_sampler = nearest_hiz_sampler;
+	cull.counters_buffer = hw_draw_count_buffer;
+	cull.hidden_objects_buffer = hidden_objects_buffer;
+	cull.hidden_objects_dispatch_buffer = hidden_objects_dispatch_buffer;
+	cull.view_proj = p_push_constant.view_proj;
+	cull.viewport_size[0] = p_push_constant.viewport_and_thresh[0];
+	cull.viewport_size[1] = p_push_constant.viewport_and_thresh[1];
+	cull.proj_scale_y = p_push_constant.viewport_and_thresh[3];
+	for (int axis = 0; axis < 3; axis++) {
+		cull.camera_pos[axis] = p_push_constant.camera_pos[axis];
+	}
+	cull.max_copies = p_push_constant.max_clusters;
+	cull.collects_stats = (p_push_constant.flags & 8u) != 0u;
+	placement_tree->cull(cull, p_second_look);
+	if (!p_second_look) {
+		p_push_constant.flags |= CLASSIFY_LISTED_COPIES;
+		_run_classify_step(p_inputs, p_frame, STEP_OBJECTS, false, p_push_constant);
+	}
+}
+
 bool VisbufPass::_upload_batches() {
+	_prepare_placement_tree();
 	const uint32_t kept_end = kept_batches.size();
-	if (!VisbufGeometryPool::ensure_gpu_buffer(batches_buffer, batches_capacity, kept_end + pending_batches.size(), sizeof(SurfaceBatchGpu), 32768u)) {
+	const uint32_t pending_from = kept_end + outside_batches.size();
+	if (!VisbufGeometryPool::ensure_gpu_buffer(batches_buffer, batches_capacity, pending_from + pending_batches.size(), sizeof(SurfaceBatchGpu), 32768u)) {
 		return false;
 	}
 	RD *rd = RD::get_singleton();
@@ -183,8 +244,12 @@ bool VisbufPass::_upload_batches() {
 		rd->buffer_update(batches_buffer, from * uint32_t(sizeof(SurfaceBatchGpu)), (to - from + 1u) * uint32_t(sizeof(SurfaceBatchGpu)), kept_batches.ptr() + from);
 	}
 	changed_kept_batches.clear();
+	if (outside_from != kept_end && !outside_batches.is_empty()) {
+		rd->buffer_update(batches_buffer, kept_end * uint32_t(sizeof(SurfaceBatchGpu)), outside_batches.size() * uint32_t(sizeof(SurfaceBatchGpu)), outside_batches.ptr());
+	}
+	outside_from = placement_tree_used ? kept_end : UINT32_MAX;
 	if (!pending_batches.is_empty()) {
-		rd->buffer_update(batches_buffer, kept_end * uint32_t(sizeof(SurfaceBatchGpu)), pending_batches.size() * uint32_t(sizeof(SurfaceBatchGpu)), pending_batches.ptr());
+		rd->buffer_update(batches_buffer, pending_from * uint32_t(sizeof(SurfaceBatchGpu)), pending_batches.size() * uint32_t(sizeof(SurfaceBatchGpu)), pending_batches.ptr());
 	}
 	return true;
 }
