@@ -9966,6 +9966,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 	if (is_main_instance && frames.size() > 1 && main_queue == present_queue && driver->get_api_name() == "Vulkan") {
 		frame_end_thread.live_switch = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
 		frame_end_thread.enabled = GLOBAL_GET("rendering/rendering_device/graph/end_frame_on_own_thread");
+		split_swapchain_into_its_own_cmd_buffer = GLOBAL_GET("rendering/rendering_device/vsync/copy_to_window_on_its_own");
 		window_waits_at_copy = split_swapchain_into_its_own_cmd_buffer && bool(GLOBAL_GET("rendering/rendering_device/vsync/wait_for_window_image_at_copy"));
 		test_present_every = MAX(1, int(GLOBAL_GET("rendering/rendering_device/vsync/test_present_every")));
 #ifndef XR_DISABLED

@@ -4125,6 +4125,10 @@
 			[b]Note:[/b] Changes to this setting will only be applied on startup or when the swapchain is recreated (e.g. when setting the V-Sync mode).
 			[b]Note:[/b] Some platforms may restrict the actual value.
 		</member>
+		<member name="rendering/rendering_device/vsync/copy_to_window_on_its_own" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], the copy of the finished picture into the window is sent to the GPU as a separate piece of work after the rest of the frame. If [code]false[/code], it is sent together with the frame, which saves the GPU one hand-over per frame, but all color passes of the frame then wait until the window has a free image. The picture is the same in both cases.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver.
+		</member>
 		<member name="rendering/rendering_device/vsync/wait_for_window_image_at_copy" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], only the last part of a frame, the copy of the finished picture into the window, waits until the window has a free image. The rest of the frame starts at once. If [code]false[/code], all color passes of the frame wait for that image, so the GPU can stand idle at the start of a frame. The picture is the same in both cases.
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver.
