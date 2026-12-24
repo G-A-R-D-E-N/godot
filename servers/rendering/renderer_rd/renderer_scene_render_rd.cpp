@@ -661,6 +661,17 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 		buffers.half_texture[1] = rb->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, 0, 1);
 
 		if (can_use_storage) {
+			buffers.luminance_texture = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+			if (GLOBAL_GET_CACHED(bool, "rendering/camera/depth_of_field/limit_highlights")) {
+				buffers.highlight_exposure = p_render_data->environment.is_valid() ? environment_get_exposure(p_render_data->environment) : 1.0;
+				const RID luminance_texture = RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) ? luminance->get_current_luminance_buffer(rb) : RID();
+				if (luminance_texture.is_valid()) {
+					buffers.luminance_texture = luminance_texture;
+					buffers.highlight_exposure *= RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes);
+				} else {
+					buffers.highlight_exposure *= rb->get_luminance_multiplier();
+				}
+			}
 			for (uint32_t i = 0; i < rb->get_view_count(); i++) {
 				buffers.base_texture = use_upscaled_texture ? rb->get_upscaled_texture(i) : rb->get_internal_texture(i);
 				buffers.depth_texture = rb->get_depth_texture(i);

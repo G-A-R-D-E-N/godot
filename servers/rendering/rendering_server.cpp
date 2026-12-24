@@ -3877,6 +3877,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/depth_of_field/depth_of_field_bokeh_shape", PROPERTY_HINT_ENUM, "Box (Fast),Hexagon (Average),Circle (Slowest)"), 1);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/depth_of_field/depth_of_field_bokeh_quality", PROPERTY_HINT_ENUM, "Very Low (Fastest),Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF("rendering/camera/depth_of_field/depth_of_field_use_jitter", false);
+	GLOBAL_DEF("rendering/camera/depth_of_field/limit_highlights", false);
 
 	GLOBAL_DEF("rendering/camera/motion_blur/enabled", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/camera/motion_blur/shutter_milliseconds", PROPERTY_HINT_RANGE, "0.5,50,0.1,suffix:ms"), 8.3);

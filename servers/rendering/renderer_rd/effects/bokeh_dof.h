@@ -68,7 +68,8 @@ private:
 
 		float blur_size_near;
 		float blur_size_far;
-		uint32_t pad[2];
+		float highlight_exposure;
+		uint32_t pad;
 	};
 
 	enum BokehMode {
@@ -101,6 +102,9 @@ public:
 		RID depth_texture;
 		RID secondary_texture;
 		RID half_texture[2];
+
+		RID luminance_texture;
+		float highlight_exposure = 0.0;
 
 		// raster only
 		RID base_fb;
