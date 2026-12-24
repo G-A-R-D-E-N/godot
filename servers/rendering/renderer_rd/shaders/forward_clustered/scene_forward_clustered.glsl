@@ -878,7 +878,7 @@ void main() {
 			placement.low_origin_scale.xyz,
 #endif
 			screen_position);
-	precise vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vertex, 1.0);
+	precise vec4 clip = vgeo_project_vertex(placement, cluster_view.data, vertex, vgeo_get_pull(cluster.draw_flags >> 24u));
 	gl_Position = clip;
 }
 #else

@@ -151,7 +151,7 @@ void main() {
 
 	float pull = 1.0;
 	if ((cref.draw_flags & VGEO_DRAW_DEPTH_OFFSET) != 0u && cref.material_id != 0xFFFFFFFFu) {
-		pull -= float(material_table.materials[cref.material_id].flags >> 24u) * 0.0001;
+		pull = vgeo_get_pull(material_table.materials[cref.material_id].flags >> 24u);
 	}
 
 	uint tid = gl_LocalInvocationIndex;

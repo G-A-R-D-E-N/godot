@@ -64,6 +64,10 @@ float vgeo_get_vertex_alpha(uint p_color) {
 	return float(p_color >> 24u) * (1.0 / 255.0);
 }
 
+float vgeo_get_pull(uint p_depth_offset) {
+	return 1.0 - float(p_depth_offset) * 0.0001;
+}
+
 float vgeo_get_fade(uint p_draw_flags) {
 	return float((p_draw_flags >> 8u) & 0xFFFFu) * (1.0 / 65535.0);
 }

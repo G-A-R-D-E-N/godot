@@ -93,7 +93,7 @@ void main() {
 
 	float pull = 1.0;
 	if ((cref.draw_flags & VGEO_DRAW_DEPTH_OFFSET) != 0u && cref.material_id != 0xFFFFFFFFu) {
-		pull -= float(material_table.materials[cref.material_id].flags >> 24u) * 0.0001;
+		pull = vgeo_get_pull(material_table.materials[cref.material_id].flags >> 24u);
 	}
 	gl_Position = vgeo_project_vertex(placement, cluster_view.data, vgeo_unpack_position(packed_vertex, m), pull);
 	gl_Position.z += gl_Position.z * float(cref.material_id & VGEO_DEPTH_RANK_MASK) * cluster_view.data.camera_low.w;

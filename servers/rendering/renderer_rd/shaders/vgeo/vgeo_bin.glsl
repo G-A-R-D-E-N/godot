@@ -44,6 +44,10 @@ layout(set = 0, binding = 5, std430) readonly buffer SurfaceBatchesBuffer {
 layout(set = 0, binding = 6, std430) writeonly buffer SortedClustersBuffer {
 	VisbufSortedCluster items[];
 } sorted_clusters;
+
+layout(set = 0, binding = 7, std430) readonly buffer MaterialTableBuffer {
+	VisbufMaterialDesc materials[];
+} material_table;
 #endif
 
 layout(push_constant, std430) uniform Params {
@@ -89,7 +93,8 @@ void main() {
 	}
 	uint index = atomicAdd(bin_draws.items[draw].instance_count, 1u);
 #ifdef STEP_SORT
-	sorted_clusters.items[bin_draws.items[draw].first_instance + index] = VisbufSortedCluster(cref.meshlet_index, cref.placement_index, batches.items[cref.batch_index].instance_row, cref.draw_flags);
+	uint depth_offset = (cref.draw_flags & VGEO_DRAW_DEPTH_OFFSET) != 0u && cref.material_id != 0xFFFFFFFFu ? material_table.materials[cref.material_id].flags >> 24u : 0u;
+	sorted_clusters.items[bin_draws.items[draw].first_instance + index] = VisbufSortedCluster(cref.meshlet_index, cref.placement_index, batches.items[cref.batch_index].instance_row, (cref.draw_flags & 0xFFFFFFu) | (depth_offset << 24u));
 #endif
 }
 #endif

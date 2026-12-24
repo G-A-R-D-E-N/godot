@@ -962,10 +962,10 @@ void VisbufPass::_sort_into_bins(const SceneInputs &p_inputs) {
 	BinPushConstant push_constant = {};
 	push_constant.max_clusters = max_clusters_capacity;
 	push_constant.draw_count = pending_bin_draws.size();
-	const RID keys[3] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.batches_buffer };
+	const RID keys[4] = { p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.batches_buffer, p_inputs.material_table_buffer };
 	for (int step = 0; step < BIN_STEP_MAX; step++) {
 		CachedPassSet &cached_set = cached_bin_sets[step];
-		if (!cached_set.matches(keys, 3, rd)) {
+		if (!cached_set.matches(keys, 4, rd)) {
 			LocalVector<RD::Uniform> uniforms;
 			auto add_buffer = [&](int p_binding, RID p_buffer) { uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, p_binding, p_buffer)); };
 			add_buffer(0, hw_draw_count_buffer);
@@ -980,8 +980,9 @@ void VisbufPass::_sort_into_bins(const SceneInputs &p_inputs) {
 			}
 			if (step == BIN_SORT) {
 				add_buffer(6, sorted_clusters_buffer);
+				add_buffer(7, p_inputs.material_table_buffer);
 			}
-			cached_set.store(UniformSetCacheRD::get_singleton()->get_cache_vec(bin_shader.version_get_shader(bin_version, step), 0, uniforms), keys, 3);
+			cached_set.store(UniformSetCacheRD::get_singleton()->get_cache_vec(bin_shader.version_get_shader(bin_version, step), 0, uniforms), keys, 4);
 		}
 		const RD::ComputeListID list = rd->compute_list_begin();
 		rd->compute_list_bind_compute_pipeline(list, bin_pipelines[step]);
