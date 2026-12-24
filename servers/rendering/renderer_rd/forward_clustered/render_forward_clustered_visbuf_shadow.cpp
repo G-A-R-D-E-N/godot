@@ -47,7 +47,8 @@ bool RenderForwardClustered::_try_submit_visbuf_shadow(GeometryInstanceForwardCl
 	}
 	uint32_t meshlet_offset = 0;
 	uint32_t meshlet_count = 0;
-	if (!p_mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, meshlet_offset, meshlet_count)) {
+	float tree_error = 0.0f;
+	if (!p_mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, meshlet_offset, meshlet_count, tree_error)) {
 		return false;
 	}
 	uint32_t material_id = needs_material ? p_surf->material->visbuf_shadow_id : RendererRD::VisbufPass::get_blank_material_id();
@@ -62,7 +63,11 @@ bool RenderForwardClustered::_try_submit_visbuf_shadow(GeometryInstanceForwardCl
 	}
 	const bool double_sided = shader->cull_mode == RSE::CULL_MODE_DISABLED || (p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS);
 	const RID multimesh = (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID();
-	if (!RendererRD::VisbufShadowView::try_submit_surface(p_inst->visbuf_placements, p_inst->transform, multimesh, meshlet_offset, meshlet_count, material_id, double_sided, cut_out)) {
+	const bool is_cached_map = scene_state.shadow_cache_override.override_fb.is_valid();
+	if ((is_cached_map || p_inst->kept_index == UINT32_MAX) && !RendererRD::VisbufPass::has_fine_step(&p_inst->visbuf_placements, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, meshlet_offset, tree_error)) {
+		return false;
+	}
+	if (!RendererRD::VisbufShadowView::try_submit_surface(p_inst->visbuf_placements, p_inst->transform, multimesh, meshlet_offset, meshlet_count, tree_error, material_id, double_sided, cut_out)) {
 		return false;
 	}
 	visbuf_shadow_surfaces.push_back(p_surf);

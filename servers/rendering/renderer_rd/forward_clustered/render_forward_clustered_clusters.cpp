@@ -601,7 +601,7 @@ bool RenderForwardClustered::_use_cluster_list(bool p_can_keep, uint32_t p_featu
 	const bool keeps = p_can_keep && cluster_draw.mode != CLUSTERS_OFF && GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_keep_surfaces");
 	const bool normal_shader = cluster_draw.mode == CLUSTERS_NORMAL_SHADER;
 	const uint32_t features = p_features | (RendererRD::VisbufPass::get_lod_error_px() > 0.0f ? 1u : 0u) | (normal_shader ? 1u << 31 : 0u);
-	if (!keeps || list.features != features || list.lacks_shaders) {
+	if (!keeps || list.features != features || list.lacks_shaders || RendererRD::VisbufPass::has_too_many_kept()) {
 		list.lacks_shaders = false;
 		_empty_cluster_list();
 		list.features = features;

@@ -58,6 +58,10 @@ struct VisbufGeometryPool::AsyncBuildJob {
 	std::atomic<uint64_t> started_usec = { 0u };
 	uint64_t since_usec = 0;
 	const VisbufTreePackEntry *saved_tree = nullptr;
+	const VisbufStepsPackEntry *saved_steps = nullptr;
+	VisbufStepChooser::Steps steps;
+	uint32_t tree_surface = 0;
+	uint32_t tree_surface_count = 0;
 	RenderingServerTypes::SurfaceData surface;
 	AABB mesh_aabb;
 	LocalVector<VisbufResidentVertexGpu> src_verts;
@@ -166,8 +170,13 @@ VisbufGeometryPool::VisbufGeometryPool() {
 		if (!tree_pack->open(path, GLOBAL_GET("rendering/occlusion/visbuf_tree_pack_names_root"))) {
 			memdelete(tree_pack);
 			tree_pack = nullptr;
+		} else if (tree_pack->has_steps() && !VisbufPass::is_compact_geometry_enabled()) {
+			ERR_PRINT(vformat("The cluster trees in '%s' need rendering/occlusion/visbuf_compact_geometry. They are not used.", path));
+			memdelete(tree_pack);
+			tree_pack = nullptr;
 		}
 		print_verbose(vformat("[GARDEN_VGEO_PACK] sets=%d", tree_pack ? tree_pack->get_set_count() : 0u));
+		_open_steps();
 	}
 }
 
@@ -231,6 +240,7 @@ void VisbufGeometryPool::cleanup() {
 	waiting_jobs.clear();
 	waiting_tokens.clear();
 	waiting_bytes = 0;
+	_clear_steps();
 	WorkerThreadPool *wtp = WorkerThreadPool::get_singleton();
 	for (uint32_t i = 0; i < jobs_to_wait.size(); i++) {
 		AsyncBuildJob *job = jobs_to_wait[i];
@@ -675,6 +685,56 @@ bool VisbufGeometryPool::_take_saved_tree(AsyncBuildJob &p_job) {
 	return true;
 }
 
+VisbufGeometryPool::ContentKey VisbufGeometryPool::_get_step_key(const VisbufStepsPackEntry &p_saved, uint32_t p_surface, uint32_t p_step) {
+	ContentKey key;
+	key.part[0] = (p_saved.front << 20u) | (p_surface << 4u) | p_step;
+	key.part[1] = VisbufTreeSteps::PACK_MAGIC;
+	return key;
+}
+
+bool VisbufGeometryPool::_take_saved_steps(AsyncBuildJob &p_job) {
+	const VisbufStepsPackEntry &saved = *p_job.saved_steps;
+	LocalVector<uint8_t> front;
+	VisbufTreeSteps::View view;
+	if (!tree_pack->read_front(saved, front, view)) {
+		return false;
+	}
+	uint32_t surface = 0;
+	while (surface < view.head->surface_count && view.surfaces[surface].mesh_surface != p_job.surface_index) {
+		surface++;
+	}
+	if (surface == view.head->surface_count) {
+		return false;
+	}
+	const VisbufStepsSurface &about = view.surfaces[surface];
+	const uint32_t source_corners = p_job.surface.index_count > 0 ? p_job.surface.index_count : p_job.surface.vertex_count;
+	if (about.source_vertices != p_job.vertex_count || about.source_triangles != source_corners / 3u) {
+		unfit_trees.fetch_add(1u, std::memory_order_relaxed);
+		return false;
+	}
+	LocalVector<VisbufCompactGeometry::Packed> surfaces;
+	if (!VisbufTreeSteps::join_steps(view, front.ptr(), nullptr, 1u, surfaces)) {
+		return false;
+	}
+	p_job.packed.compact = std::move(surfaces[surface]);
+	p_job.packed.key = _get_step_key(saved, surface, 0u);
+	p_job.tree_surface = surface;
+	p_job.tree_surface_count = view.head->surface_count;
+	p_job.steps.count = view.head->step_count;
+	uint32_t total_bytes = 0;
+	for (uint32_t i = 0; i < view.head->step_count; i++) {
+		total_bytes += view.steps[i].byte_count;
+		p_job.steps.errors[i] = view.steps[i].error;
+		p_job.steps.total_bytes[i] = total_bytes;
+	}
+	saved_trees.fetch_add(1u, std::memory_order_relaxed);
+	dag_total_surfaces.fetch_add(1u, std::memory_order_relaxed);
+	dag_total_tris.fetch_add(about.source_triangles, std::memory_order_relaxed);
+	dag_root_tris.fetch_add(about.root_triangles, std::memory_order_relaxed);
+	dag_full_detail_clusters.fetch_add(about.full_detail_meshlets, std::memory_order_relaxed);
+	return true;
+}
+
 uint64_t VisbufGeometryPool::_get_limit_bytes() {
 	return uint64_t(MAX(GLOBAL_GET_CACHED(int32_t, "rendering/occlusion/visbuf_pool_limit_mb"), 0)) << 20u;
 }
@@ -698,9 +758,54 @@ VisbufGeometryPool::ContentKey VisbufGeometryPool::_get_content_key(const Packed
 	return key;
 }
 
+bool VisbufGeometryPool::_take_range_locked(PackedSurface &r_data, SurfaceRange &r_range) {
+	r_range.key = r_data.key;
+	r_range.vertex_count = r_data.get_vertex_count();
+	r_range.triangle_bytes = r_data.get_triangle_byte_count();
+	r_range.meshlet_count = r_data.get_meshlet_count();
+	if (get_used_bytes() + r_data.get_bytes() > _get_limit_bytes()) {
+		return false;
+	}
+	r_range.vertex_offset = vertex_ranges.take(r_range.vertex_count, UINT32_MAX / vertex_size);
+	r_range.triangle_offset = triangle_ranges.take(r_range.triangle_bytes, UINT32_MAX);
+	r_range.meshlet_offset = meshlet_ranges.take(r_range.meshlet_count, MAX_POOL_MESHLETS);
+	if (r_range.vertex_offset == UINT32_MAX || r_range.triangle_offset == UINT32_MAX || r_range.meshlet_offset == UINT32_MAX) {
+		_give_back_locked(r_range);
+		return false;
+	}
+	for (uint32_t i = 0; i < r_data.meshlets.size(); i++) {
+		r_data.meshlets[i].vertex_offset += r_range.vertex_offset;
+		r_data.meshlets[i].triangle_offset += r_range.triangle_offset;
+	}
+	for (VisbufCompactMeshletGpu &meshlet : r_data.compact.meshlets) {
+		meshlet.vertex_offset += r_range.vertex_offset;
+		meshlet.triangle_offset += r_range.triangle_offset / uint32_t(sizeof(uint32_t));
+	}
+	memcpy(r_range.sphere, r_data.meshlets.is_empty() ? r_data.compact.meshlets[0].surface_sphere : r_data.meshlets[0].surface_sphere, sizeof(r_range.sphere));
+	return true;
+}
+
+void VisbufGeometryPool::_give_back_locked(const SurfaceRange &p_range) {
+	if (p_range.vertex_offset != UINT32_MAX) {
+		vertex_ranges.give_back(p_range.vertex_offset, p_range.vertex_count);
+	}
+	if (p_range.triangle_offset != UINT32_MAX) {
+		triangle_ranges.give_back(p_range.triangle_offset, p_range.triangle_bytes);
+	}
+	if (p_range.meshlet_offset != UINT32_MAX) {
+		meshlet_ranges.give_back(p_range.meshlet_offset, p_range.meshlet_count);
+	}
+}
+
 bool VisbufGeometryPool::_commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count) {
 	PackedSurface &data = p_job.packed;
-	if (const uint32_t *same = ranges_by_content.getptr(data.key)) {
+	const bool has_steps = p_job.steps.count > 1u;
+	const uint32_t *same = ranges_by_content.getptr(data.key);
+	if (const uint32_t *tree = has_steps ? step_trees_by_front.getptr(p_job.saved_steps->front) : nullptr) {
+		const uint32_t &held_offset = step_trees[*tree].offsets[p_job.tree_surface];
+		same = held_offset != UINT32_MAX ? &held_offset : nullptr;
+	}
+	if (same) {
 		SurfaceRange &held = surface_ranges[*same];
 		held.users++;
 		shared_surfaces++;
@@ -709,37 +814,13 @@ bool VisbufGeometryPool::_commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_me
 		return true;
 	}
 	SurfaceRange range;
-	range.key = data.key;
-	range.vertex_count = data.get_vertex_count();
-	range.triangle_bytes = data.get_triangle_byte_count();
-	range.meshlet_count = data.get_meshlet_count();
-	if (get_used_bytes() + data.get_bytes() > _get_limit_bytes()) {
+	if (!_take_range_locked(data, range)) {
 		return false;
 	}
-	range.vertex_offset = vertex_ranges.take(range.vertex_count, UINT32_MAX / vertex_size);
-	range.triangle_offset = triangle_ranges.take(range.triangle_bytes, UINT32_MAX);
-	range.meshlet_offset = meshlet_ranges.take(range.meshlet_count, MAX_POOL_MESHLETS);
-	if (range.vertex_offset == UINT32_MAX || range.triangle_offset == UINT32_MAX || range.meshlet_offset == UINT32_MAX) {
-		if (range.vertex_offset != UINT32_MAX) {
-			vertex_ranges.give_back(range.vertex_offset, range.vertex_count);
-		}
-		if (range.triangle_offset != UINT32_MAX) {
-			triangle_ranges.give_back(range.triangle_offset, range.triangle_bytes);
-		}
-		if (range.meshlet_offset != UINT32_MAX) {
-			meshlet_ranges.give_back(range.meshlet_offset, range.meshlet_count);
-		}
-		return false;
+	if (has_steps) {
+		range.tree_surface = p_job.tree_surface;
+		_join_step_tree_locked(*p_job.saved_steps, p_job.steps, p_job.tree_surface_count, range);
 	}
-	for (uint32_t i = 0; i < data.meshlets.size(); i++) {
-		data.meshlets[i].vertex_offset += range.vertex_offset;
-		data.meshlets[i].triangle_offset += range.triangle_offset;
-	}
-	for (VisbufCompactMeshletGpu &meshlet : data.compact.meshlets) {
-		meshlet.vertex_offset += range.vertex_offset;
-		meshlet.triangle_offset += range.triangle_offset / uint32_t(sizeof(uint32_t));
-	}
-	memcpy(range.sphere, data.meshlets.is_empty() ? data.compact.meshlets[0].surface_sphere : data.meshlets[0].surface_sphere, sizeof(range.sphere));
 	surface_ranges.insert(range.meshlet_offset, range);
 	ranges_by_content.insert(range.key, range.meshlet_offset);
 	pending_uploads.push_back({ range, std::move(data) });
@@ -761,8 +842,9 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 		dag_cfg.stop = &pool->shutting_down;
 		const uint64_t start_usec = OS::get_singleton()->get_ticks_usec();
 		job->started_usec.store(start_usec, std::memory_order_relaxed);
-		const bool has_geometry = _extract_surface_geometry(job->surface, job->src_verts, job->src_indices);
-		const bool is_saved = has_geometry && job->saved_tree != nullptr && pool->_take_saved_tree(*job);
+		const bool has_steps = job->saved_steps != nullptr && pool->_take_saved_steps(*job);
+		const bool has_geometry = !has_steps && _extract_surface_geometry(job->surface, job->src_verts, job->src_indices);
+		const bool is_saved = has_steps || (has_geometry && job->saved_tree != nullptr && pool->_take_saved_tree(*job));
 		job->built = is_saved ||
 				(has_geometry &&
 						VisbufClusterDag::build(
@@ -804,7 +886,7 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 				print_line(vformat("[GARDEN_VGEO_TREE] tris=%d verts=%d clusters=%d roots=%d root_tris=%d size=%.3f top_error=%.4f levels:%s", tris, job->src_verts.size(), job->dag.clusters.size(), job->dag.root_count, root_tris, job->surface.aabb.size.length(), top_error, levels));
 			}
 		}
-		if (job->built) {
+		if (job->built && !has_steps) {
 			job->packed.key = _get_content_key(job->packed);
 		}
 		job->surface = RenderingServerTypes::SurfaceData();
@@ -834,12 +916,14 @@ void VisbufGeometryPool::name_mesh(RID p_mesh_rid, const String &p_mesh_path) {
 		return;
 	}
 	const VisbufTreePackEntry *saved_tree = tree_pack->find(p_mesh_path);
+	const VisbufStepsPackEntry *saved_steps = tree_pack->find_steps(p_mesh_path);
 	MutexLock alock(async_mutex);
 	for (uint32_t i = nameless_jobs.size(); i > 0u; i--) {
 		AsyncBuildJob *job = nameless_jobs[i - 1u];
 		if (job->mesh_rid == p_mesh_rid) {
 			nameless_jobs.remove_at_unordered(i - 1u);
 			job->saved_tree = saved_tree;
+			job->saved_steps = saved_steps;
 			_start_job_locked(job);
 		}
 	}
@@ -872,6 +956,7 @@ bool VisbufGeometryPool::enqueue_surface_async(const RenderingServerTypes::Surfa
 	job->mesh_path = p_mesh_path;
 	job->vertex_count = p_surface.vertex_count;
 	job->saved_tree = tree_pack ? tree_pack->find(p_mesh_path) : nullptr;
+	job->saved_steps = tree_pack ? tree_pack->find_steps(p_mesh_path) : nullptr;
 	r_pending_token = token;
 	MutexLock alock(async_mutex);
 	if (tree_pack && p_mesh_path.is_empty()) {
@@ -908,7 +993,7 @@ void VisbufGeometryPool::_finish_job(AsyncBuildJob *p_job, const CommitTarget &p
 		dropped_surfaces += uint32_t(!has_room);
 	}
 	if (!p_target.commit(p_target.userdata, p_job->mesh_rid, p_job->token, offset, count) && count > 0u) {
-		unregister_surface(offset, count);
+		unregister_surface(offset, count, nullptr);
 	}
 	memdelete(p_job);
 }
@@ -1004,13 +1089,22 @@ void VisbufGeometryPool::drain_completed_builds(const CommitTarget &p_target) {
 	}
 }
 
-void VisbufGeometryPool::unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count) {
+void VisbufGeometryPool::unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, void *p_surface) {
 	if (p_meshlet_count == 0) {
 		return;
 	}
 	MutexLock lock(pool_mutex);
 	SurfaceRange *found = surface_ranges.getptr(p_meshlet_offset);
 	ERR_FAIL_NULL(found);
+	if (found->tree != VisbufStepChooser::NO_TREE) {
+		LocalVector<StepUser> &users = step_trees[found->tree].users;
+		for (uint32_t i = 0; i < users.size(); i++) {
+			if (users[i].surface == p_surface) {
+				users.remove_at_unordered(i);
+				break;
+			}
+		}
+	}
 	if (found->users > 1u) {
 		found->users--;
 		shared_surfaces--;
@@ -1018,10 +1112,11 @@ void VisbufGeometryPool::unregister_surface(uint32_t p_meshlet_offset, uint32_t 
 	}
 	const SurfaceRange range = *found;
 	ranges_by_content.erase(range.key);
-	vertex_ranges.give_back(range.vertex_offset, range.vertex_count);
-	triangle_ranges.give_back(range.triangle_offset, range.triangle_bytes);
-	meshlet_ranges.give_back(range.meshlet_offset, range.meshlet_count);
+	_give_back_locked(range);
 	surface_ranges.erase(p_meshlet_offset);
+	if (range.tree != VisbufStepChooser::NO_TREE) {
+		_leave_step_tree_locked(range);
+	}
 }
 
 bool VisbufGeometryPool::get_surface_sphere(uint32_t p_meshlet_offset, float r_sphere[4]) const {
@@ -1032,6 +1127,16 @@ bool VisbufGeometryPool::get_surface_sphere(uint32_t p_meshlet_offset, float r_s
 	}
 	memcpy(r_sphere, range->sphere, sizeof(range->sphere));
 	return true;
+}
+
+bool VisbufGeometryPool::_make_buffer_room_locked(uint32_t p_vertex_end, uint32_t p_triangle_end, uint32_t p_meshlet_end) {
+	static const uint64_t start_bytes = uint64_t(MAX(int(GLOBAL_GET("rendering/occlusion/visbuf_pool_start_mb")), 0)) << 20u;
+	const uint32_t vertex_start = MAX(41943040u / vertex_size, uint32_t(start_bytes * 64u / 100u / vertex_size));
+	const uint32_t triangle_start = MAX(16777216u, uint32_t(start_bytes * 27u / 100u));
+	const uint32_t meshlet_start = MAX(131072u, uint32_t(start_bytes * 9u / 100u / meshlet_size));
+	return ensure_gpu_buffer(vertex_buffer, gpu_vertex_capacity, p_vertex_end, vertex_size, vertex_start) &&
+			ensure_gpu_buffer(triangle_buffer, gpu_tri_byte_capacity, p_triangle_end, sizeof(uint8_t), triangle_start) &&
+			ensure_gpu_buffer(meshlet_buffer, gpu_meshlet_capacity, p_meshlet_end, meshlet_size, meshlet_start);
 }
 
 bool VisbufGeometryPool::flush_uploads() {
@@ -1049,13 +1154,7 @@ bool VisbufGeometryPool::flush_uploads() {
 		triangle_end = MAX(triangle_end, upload.range.triangle_offset + upload.range.triangle_bytes);
 		meshlet_end = MAX(meshlet_end, upload.range.meshlet_offset + upload.range.meshlet_count);
 	}
-	static const uint64_t start_bytes = uint64_t(MAX(int(GLOBAL_GET("rendering/occlusion/visbuf_pool_start_mb")), 0)) << 20u;
-	const uint32_t vertex_start = MAX(41943040u / vertex_size, uint32_t(start_bytes * 64u / 100u / vertex_size));
-	const uint32_t triangle_start = MAX(16777216u, uint32_t(start_bytes * 27u / 100u));
-	const uint32_t meshlet_start = MAX(131072u, uint32_t(start_bytes * 9u / 100u / meshlet_size));
-	const bool fits = ensure_gpu_buffer(vertex_buffer, gpu_vertex_capacity, vertex_end, vertex_size, vertex_start) &&
-			ensure_gpu_buffer(triangle_buffer, gpu_tri_byte_capacity, triangle_end, sizeof(uint8_t), triangle_start) &&
-			ensure_gpu_buffer(meshlet_buffer, gpu_meshlet_capacity, meshlet_end, meshlet_size, meshlet_start);
+	const bool fits = _make_buffer_room_locked(vertex_end, triangle_end, meshlet_end);
 	if (!fits) {
 		ERR_PRINT_ONCE("The graphics card has no memory left for cluster geometry.");
 		return false;

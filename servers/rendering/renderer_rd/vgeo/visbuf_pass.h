@@ -449,7 +449,9 @@ private:
 		uint32_t draw_flags;
 		uint32_t instance_row;
 		uint32_t bin;
+		float tree_error;
 	};
+	static_assert(sizeof(SurfaceBatchGpu) == 36, "SurfaceBatchGpu must be 36 bytes for std430.");
 	struct SortedClusterGpu {
 		uint32_t meshlet_index;
 		uint32_t placement_index;
@@ -480,6 +482,14 @@ private:
 	LocalVector<uint32_t> kept_next;
 	LocalVector<uint32_t> free_kept_batches;
 	LocalVector<uint32_t> changed_kept_batches;
+	struct KeptLink {
+		uint32_t last = UINT32_MAX;
+		uint32_t next = UINT32_MAX;
+		bool is_linked = false;
+	};
+	LocalVector<KeptLink> kept_links;
+	HashMap<uint32_t, uint32_t> kept_by_clusters;
+	VisbufStepChooser::View step_view;
 	LocalVector<uint32_t> kept_material_users;
 	LocalVector<bool> kept_material_offsets;
 	bool kept_lacks_room = false;
@@ -576,6 +586,9 @@ private:
 	static void _use_drawn_count(const Vector<uint8_t> &p_data);
 	void _run_classify_step(const SceneInputs &p_inputs, const FrameParams &p_frame, ClassifyStep p_step, bool p_second_look, const ClassifyPushConstant &p_push_constant);
 	void _place_in_tree(uint32_t p_slot);
+	void _link_kept_batch(uint32_t p_slot);
+	void _unlink_kept_batch(uint32_t p_slot);
+	static float _get_proj_scale_y(const RenderDataRD *p_render_data, const Size2i &p_internal_size);
 	void _prepare_placement_tree();
 	void _cull_placement_tree(const SceneInputs &p_inputs, const FrameParams &p_frame, bool p_second_look, ClassifyPushConstant p_push_constant);
 	void _sort_into_bins(const SceneInputs &p_inputs);
@@ -625,15 +638,18 @@ public:
 	void resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, const SceneInputs &p_inputs, const FrameParams &p_frame, const ResolveTargets &p_targets);
 
 	static bool can_run_live_frame(Ref<RenderSceneBuffersRD> p_render_buffers);
-	static void begin_live_frame();
+	static void begin_live_frame(const RenderDataRD *p_render_data, bool p_leads);
 	static void drop_live_submissions();
 	static void release_placements(Placements &r_placements);
-	static bool try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha, uint32_t p_instance_row = 0, uint32_t p_bin = 0);
+	static bool try_submit_surface(Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, float p_tree_error, uint32_t p_material_id, bool p_double_sided, bool p_alpha_clip, float p_fade_alpha, uint32_t p_instance_row = 0, uint32_t p_bin = 0);
+	static bool has_fine_step(Placements *r_used, const Transform3D &p_xform, RID p_multimesh, const AABB &p_box, float p_scale, uint32_t p_meshlet_offset, float p_tree_error);
+	static void change_kept_clusters(uint32_t p_old_offset, uint32_t p_offset, uint32_t p_count, float p_tree_error);
 	static uint32_t get_pending_batch_count() { return singleton ? singleton->pending_batches.size() : 0u; }
 	static bool keep_batches(KeptBatches &r_kept, uint32_t p_first_pending);
 	static void release_batches(KeptBatches &r_kept);
 	static void draw_kept_batches(bool p_enabled);
 	static bool take_kept_lacks_room();
+	static bool has_too_many_kept() { return singleton && singleton->_get_least_kept() > MAX_LIVE_CLUSTERS; }
 	static bool has_kept_batches() { return singleton && singleton->kept_count > 0; }
 	static bool draws_kept_batches() { return has_kept_batches() && singleton->draws_kept; }
 	static void find_changed_kept_materials(LocalVector<uint32_t> &r_materials);

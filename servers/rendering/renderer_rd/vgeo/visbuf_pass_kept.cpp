@@ -93,6 +93,7 @@ bool VisbufPass::keep_batches(KeptBatches &r_kept, uint32_t p_first_pending) {
 		if (pass.placement_tree) {
 			pass._place_in_tree(slot);
 		}
+		pass._link_kept_batch(slot);
 	}
 	pass.pending_batches.resize(p_first_pending);
 	pass.pending_cluster_total -= MIN(clusters, pass.pending_cluster_total);
@@ -109,6 +110,7 @@ void VisbufPass::release_batches(KeptBatches &r_kept) {
 			if (pass.placement_tree) {
 				pass.placement_tree->release(slot);
 			}
+			pass._unlink_kept_batch(slot);
 			pass.kept_batches[slot] = SurfaceBatchGpu();
 			pass.free_kept_batches.push_back(slot);
 			pass.changed_kept_batches.push_back(slot);
@@ -119,10 +121,87 @@ void VisbufPass::release_batches(KeptBatches &r_kept) {
 			pass.kept_next.clear();
 			pass.free_kept_batches.clear();
 			pass.changed_kept_batches.clear();
+			pass.kept_links.clear();
+			pass.kept_by_clusters.clear();
 			MaterialStorage::get_singleton()->visbuf_note_changes(false);
 		}
 	}
 	r_kept = KeptBatches();
+}
+
+void VisbufPass::_link_kept_batch(uint32_t p_slot) {
+	const SurfaceBatchGpu &batch = kept_batches[p_slot];
+	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
+	VisbufStepChooser::Copies copies;
+	bool lacks_room = false;
+	if (!pool || !pool->get_step_chooser() || !pool->find_step_tree(batch.meshlet_offset, copies, lacks_room)) {
+		return;
+	}
+	copies.from = batch.placement_offset;
+	copies.count = batch.placement_count;
+	pool->get_step_chooser()->keep(p_slot, copies);
+	if (kept_links.size() < kept_batches.size()) {
+		kept_links.resize_initialized(kept_batches.size());
+	}
+	const uint32_t *first = kept_by_clusters.getptr(batch.meshlet_offset);
+	KeptLink &link = kept_links[p_slot];
+	link.is_linked = true;
+	link.last = UINT32_MAX;
+	link.next = first ? *first : UINT32_MAX;
+	if (first) {
+		kept_links[*first].last = p_slot;
+	}
+	kept_by_clusters.insert(batch.meshlet_offset, p_slot);
+}
+
+void VisbufPass::_unlink_kept_batch(uint32_t p_slot) {
+	if (p_slot >= kept_links.size() || !kept_links[p_slot].is_linked) {
+		return;
+	}
+	const KeptLink link = kept_links[p_slot];
+	kept_links[p_slot] = KeptLink();
+	if (link.next != UINT32_MAX) {
+		kept_links[link.next].last = link.last;
+	}
+	if (link.last != UINT32_MAX) {
+		kept_links[link.last].next = link.next;
+	} else if (link.next != UINT32_MAX) {
+		kept_by_clusters.insert(kept_batches[p_slot].meshlet_offset, link.next);
+	} else {
+		kept_by_clusters.erase(kept_batches[p_slot].meshlet_offset);
+	}
+	if (VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists()) {
+		if (pool->get_step_chooser()) {
+			pool->get_step_chooser()->release(p_slot);
+		}
+	}
+}
+
+void VisbufPass::change_kept_clusters(uint32_t p_old_offset, uint32_t p_offset, uint32_t p_count, float p_tree_error) {
+	const uint32_t *found = singleton ? singleton->kept_by_clusters.getptr(p_old_offset) : nullptr;
+	if (!found) {
+		return;
+	}
+	VisbufPass &pass = *singleton;
+	const uint32_t first = *found;
+	uint32_t last = first;
+	for (uint32_t slot = first; slot != UINT32_MAX; slot = pass.kept_links[slot].next) {
+		SurfaceBatchGpu &batch = pass.kept_batches[slot];
+		pass._count_kept_batch(batch, false);
+		batch.meshlet_offset = p_offset;
+		batch.meshlet_count = p_count;
+		batch.tree_error = p_tree_error;
+		pass._count_kept_batch(batch, true);
+		pass.changed_kept_batches.push_back(slot);
+		last = slot;
+	}
+	pass.kept_by_clusters.erase(p_old_offset);
+	if (const uint32_t *others = pass.kept_by_clusters.getptr(p_offset)) {
+		pass.kept_links[last].next = *others;
+		pass.kept_links[*others].last = last;
+	}
+	pass.kept_by_clusters.insert(p_offset, first);
+	pass.outside_from = UINT32_MAX;
 }
 
 bool VisbufPass::take_kept_lacks_room() {

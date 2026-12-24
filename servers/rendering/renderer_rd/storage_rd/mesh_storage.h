@@ -179,6 +179,7 @@ private:
 			uint32_t indirect_stride_pass2 = 0;
 			uint32_t visbuf_meshlet_offset = 0;
 			uint32_t visbuf_meshlet_count = 0;
+			float visbuf_tree_error = 0.0f;
 
 			RID indirect_buffer_shadow;
 			uint32_t indirect_offset_shadow = 0;
@@ -669,13 +670,14 @@ public:
 		r_stride = s->indirect_stride_shadow;
 	}
 
-	_FORCE_INLINE_ bool mesh_surface_get_visbuf_meshlets(void *p_surface, uint32_t &r_offset, uint32_t &r_count) const {
+	_FORCE_INLINE_ bool mesh_surface_get_visbuf_meshlets(void *p_surface, uint32_t &r_offset, uint32_t &r_count, float &r_tree_error) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 		if (!s || s->visbuf_meshlet_count == 0) {
 			return false;
 		}
 		r_offset = s->visbuf_meshlet_offset;
 		r_count = s->visbuf_meshlet_count;
+		r_tree_error = s->visbuf_tree_error;
 		return true;
 	}
 	_FORCE_INLINE_ bool mesh_surface_waits_for_visbuf_meshlets(void *p_surface) const {

@@ -153,7 +153,7 @@ bool VisbufShadowView::begin_round() {
 	return singleton->rounds.size() < MAX_ROUNDS;
 }
 
-bool VisbufShadowView::try_submit_surface(VisbufPass::Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, uint32_t p_material_id, bool p_double_sided, bool p_cut_out) {
+bool VisbufShadowView::try_submit_surface(VisbufPass::Placements &r_placements, const Transform3D &p_xform, RID p_multimesh, uint32_t p_meshlet_offset, uint32_t p_meshlet_count, float p_tree_error, uint32_t p_material_id, bool p_double_sided, bool p_cut_out) {
 	VisbufPass *pass = VisbufPass::singleton;
 	if (p_meshlet_count == 0 || (p_cut_out && !pass->material_table.is_material_on_card(p_material_id)) || !pass->_update_placements(r_placements, p_xform, p_multimesh)) {
 		singleton->refused_surfaces++;
@@ -175,6 +175,7 @@ bool VisbufShadowView::try_submit_surface(VisbufPass::Placements &r_placements, 
 	batch.meshlet_count = p_meshlet_count;
 	batch.material_id = p_material_id;
 	batch.draw_flags = (p_double_sided ? 1u : 0u) | (p_cut_out ? 2u : 0u);
+	batch.tree_error = p_tree_error;
 	for (uint32_t first = 0; first < r_placements.count; first += VisbufPass::BATCH_PLACEMENTS) {
 		batch.placement_offset = r_placements.from + first;
 		batch.placement_count = MIN(r_placements.count - first, VisbufPass::BATCH_PLACEMENTS);

@@ -37,6 +37,7 @@
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_compact_geometry.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_step_chooser.h"
 #include "servers/rendering/rendering_server_types.h"
 
 #include <atomic>
@@ -142,12 +143,47 @@ class VisbufGeometryPool {
 		uint32_t users = 1;
 		ContentKey key;
 		float sphere[4] = {};
+		uint32_t tree = VisbufStepChooser::NO_TREE;
+		uint32_t tree_surface = 0;
+		uint32_t step = 0;
 	};
 
 	struct PendingUpload {
 		SurfaceRange range;
 		PackedSurface data;
 	};
+
+	struct StepChange;
+	struct StepChoice;
+
+	struct StepUser {
+		void *surface;
+		uint32_t tree_surface;
+	};
+
+	struct StepTree {
+		const VisbufStepsPackEntry *saved = nullptr;
+		VisbufStepChooser::Steps steps;
+		uint32_t step = 0;
+		bool is_mixed = false;
+		LocalVector<uint32_t> offsets;
+		LocalVector<StepUser> users;
+		StepChange *change = nullptr;
+		bool lacks_room = false;
+	};
+
+	struct RetiredRange {
+		SurfaceRange range;
+		uint64_t frame;
+	};
+
+	StepChoice *step_choice = nullptr;
+	LocalVector<StepTree> step_trees;
+	LocalVector<uint32_t> free_step_trees;
+	HashMap<uint64_t, uint32_t> step_trees_by_front;
+	LocalVector<StepChange *> step_changes;
+	LocalVector<uint32_t> trees_with_new_error;
+	LocalVector<RetiredRange> retired_ranges;
 
 	VisbufRangeList vertex_ranges;
 	VisbufRangeList triangle_ranges;
@@ -204,9 +240,30 @@ class VisbufGeometryPool {
 	static ContentKey _get_content_key(const PackedSurface &p_data);
 	static void _async_build_worker(void *p_userdata);
 	bool _take_saved_tree(AsyncBuildJob &p_job);
+	bool _take_saved_steps(AsyncBuildJob &p_job);
+	static ContentKey _get_step_key(const VisbufStepsPackEntry &p_saved, uint32_t p_surface, uint32_t p_step);
 	void _start_job_locked(AsyncBuildJob *p_job);
+	bool _take_range_locked(PackedSurface &r_data, SurfaceRange &r_range);
+	void _give_back_locked(const SurfaceRange &p_range);
+	bool _make_buffer_room_locked(uint32_t p_vertex_end, uint32_t p_triangle_end, uint32_t p_meshlet_end);
+
+	static void _read_steps_worker(void *p_userdata);
+	static void _choose_steps_worker(void *p_userdata);
+	StepTree *_find_step_tree_locked(const VisbufStepChooser::Change &p_change);
+	void _join_step_tree_locked(const VisbufStepsPackEntry &p_saved, const VisbufStepChooser::Steps &p_steps, uint32_t p_surface_count, SurfaceRange &r_range);
+	void _leave_step_tree_locked(const SurfaceRange &p_range);
+	void _use_step_choice_locked();
+	void _start_step_changes_locked();
+	bool _take_step_ranges_locked(StepChange &r_change);
+	uint64_t _upload_step_locked(StepChange &r_change, uint64_t p_budget);
+	void _drop_step_change_locked(uint32_t p_index);
+	void _print_steps_locked();
+	void _open_steps();
+	void _clear_steps();
 
 public:
+	typedef void (*SetClusters)(void *p_surface, uint32_t p_offset, uint32_t p_count, float p_tree_error);
+
 	struct CommitTarget {
 		void *userdata = nullptr;
 		bool (*is_token_valid)(void *p_userdata, RID p_mesh, uint32_t p_token) = nullptr;
@@ -216,9 +273,9 @@ public:
 private:
 	void _finish_job(AsyncBuildJob *p_job, const CommitTarget &p_target);
 	uint64_t _retry_waiting_jobs(const CommitTarget &p_target, uint64_t p_byte_budget);
+	void _set_tree_clusters_locked(const StepTree &p_tree, uint32_t p_surface, uint32_t p_old_offset, SetClusters p_set_clusters);
 
 public:
-
 	static uint32_t pack_normal_tangent(const VisbufResidentVertexGpu &p_vertex);
 	static bool ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t p_needed, uint32_t p_elem_size, uint32_t p_start_cap);
 	static VisbufGeometryPool *get_singleton();
@@ -231,7 +288,18 @@ public:
 	bool enqueue_surface_async(const RenderingServerTypes::SurfaceData &p_surface, RID p_mesh_rid, uint32_t p_surface_index, const String &p_mesh_path, const AABB &p_mesh_aabb, uint32_t &r_pending_token);
 	void name_mesh(RID p_mesh_rid, const String &p_mesh_path);
 	void drain_completed_builds(const CommitTarget &p_target);
-	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count);
+	void unregister_surface(uint32_t p_meshlet_offset, uint32_t p_meshlet_count, void *p_surface);
+
+	VisbufStepChooser *get_step_chooser() const;
+	void choose_steps(const VisbufStepChooser::View &p_view);
+	bool collects_step_uses() const;
+	bool find_step_tree(uint32_t p_meshlet_offset, VisbufStepChooser::Copies &r_copies, bool &r_lacks_room) const;
+	float add_step_user(uint32_t p_meshlet_offset, void *p_surface);
+	bool prepare_steps();
+	void apply_steps(SetClusters p_set_clusters);
+	bool has_new_tree_errors() const { return !trees_with_new_error.is_empty(); }
+	void even_tree_errors(SetClusters p_set_clusters);
+
 	bool get_surface_sphere(uint32_t p_meshlet_offset, float r_sphere[4]) const;
 	bool flush_uploads();
 	void cleanup();

@@ -192,7 +192,8 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(GeometryInstanceForwardC
 	const bool double_sided = (sd->cull_mode == RSE::CULL_MODE_DISABLED);
 	const bool alpha_clip = sd->uses_alpha_clip || sd->uses_discard;
 	uint32_t vb_off = 0, vb_cnt = 0;
-	if (!p_mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, vb_off, vb_cnt)) {
+	float tree_error = 0.0f;
+	if (!p_mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, vb_off, vb_cnt, tree_error)) {
 		return false;
 	}
 	uint32_t mat_id = p_surf->material->visbuf_mat_id;
@@ -206,6 +207,9 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(GeometryInstanceForwardC
 	}
 	const float eff_fade = p_inst->dithered_fade_cache ? p_fade_alpha : 1.0f;
 	const RID multimesh = (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID();
+	if (!RendererRD::VisbufPass::has_fine_step(&p_inst->visbuf_placements, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, vb_off, tree_error)) {
+		return false;
+	}
 	uint32_t bin = p_inst->layer_mask;
 	uint32_t row = uint32_t(p_inst->shader_uniforms_offset);
 	if (normal_shader) {
@@ -222,7 +226,7 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(GeometryInstanceForwardC
 		}
 		cluster_draw.bins[bin].is_submitted = true;
 	}
-	const bool submitted = RendererRD::VisbufPass::try_submit_surface(p_inst->visbuf_placements, p_inst->transform, multimesh, vb_off, vb_cnt, mat_id, double_sided, alpha_clip, eff_fade, row, bin);
+	const bool submitted = RendererRD::VisbufPass::try_submit_surface(p_inst->visbuf_placements, p_inst->transform, multimesh, vb_off, vb_cnt, tree_error, mat_id, double_sided, alpha_clip, eff_fade, row, bin);
 	if (submitted) {
 		visbuf_submitted_surfaces.push_back(p_surf);
 	}
@@ -234,9 +238,11 @@ void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClus
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	const SceneShaderForwardClustered::ShaderData *shader = p_surf->shader;
 	const bool normal_shader = cluster_draw.mode == CLUSTERS_NORMAL_SHADER;
+	const RID multimesh = (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID();
 	String reason;
 	uint32_t offset = 0;
 	uint32_t count = 0;
+	float tree_error = 0.0f;
 	if (p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_PASS_ALPHA) {
 		reason = "see_through";
 	} else if (!p_inst->mesh_instance.is_null()) {
@@ -251,7 +257,7 @@ void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClus
 		reason = "shader";
 	} else if (p_surf->drawn_in_passes) {
 		reason = "own_passes";
-	} else if (!mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, offset, count)) {
+	} else if (!mesh_storage->mesh_surface_get_visbuf_meshlets(p_surf->surface, offset, count, tree_error)) {
 		if (mesh_storage->mesh_surface_waits_for_cluster_room(p_surf->surface)) {
 			reason = "no_memory";
 		} else {
@@ -260,7 +266,9 @@ void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClus
 	} else if (p_surf->material->visbuf_mat_id == UINT32_MAX) {
 		const uint32_t state = RendererRD::VisbufPass::get_live_material_state(p_surf->material->get_self(), shader->uses_vertex, shader->uses_alpha_clip || shader->uses_discard, normal_shader);
 		reason = "material_" + itos(int64_t(state) - int64_t(Table::STATE_MATERIAL_REFUSED));
-	} else if (normal_shader && !_mesh_fits_cluster_draw(shader, mesh_storage->mesh_surface_get_format(p_surf->surface), (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID())) {
+	} else if (!RendererRD::VisbufPass::has_fine_step(nullptr, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, offset, tree_error)) {
+		reason = "step_waiting";
+	} else if (normal_shader && !_mesh_fits_cluster_draw(shader, mesh_storage->mesh_surface_get_format(p_surf->surface), multimesh)) {
 		reason = "mesh_data";
 	} else if (normal_shader && p_surf->material->cluster_bin == UINT32_MAX) {
 		reason = "shader_waiting";
@@ -323,7 +331,8 @@ PackedInt32Array RenderForwardClustered::mesh_surfaces_get_cluster_states(const 
 		void *surface = mesh_storage->mesh_get_surface(mesh, uint32_t(surface_index));
 		uint32_t offset = 0;
 		uint32_t count = 0;
-		const bool ready = mesh_storage->mesh_surface_get_visbuf_meshlets(surface, offset, count);
+		float tree_error = 0.0f;
+		const bool ready = mesh_storage->mesh_surface_get_visbuf_meshlets(surface, offset, count, tree_error);
 		if (!ready && (!mesh_storage->mesh_surface_waits_for_visbuf_meshlets(surface) || mesh_storage->mesh_surface_waits_for_cluster_room(surface))) {
 			states_ptr[i] = Table::STATE_MESH_REFUSED;
 			continue;
