@@ -1313,6 +1313,7 @@ protected:
 	static void _set_cluster_context(ClusterContext &r_context, ClusterContext p_new);
 	static bool _mesh_fits_cluster_draw(const SceneShaderForwardClustered::ShaderData *p_shader, uint64_t p_format, RID p_multimesh);
 	static uint32_t _get_cluster_material_id(const SceneShaderForwardClustered::ShaderData *p_shader, const SceneShaderForwardClustered::MaterialData *p_material);
+	static bool _clusters_want_motion_from_depth(const Ref<RenderSceneBuffersRD> &p_rb);
 	void _begin_cluster_draw(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_rb_data, uint32_t p_color_pass_flags);
 	static bool _change_cluster_mode(RenderBufferDataForwardClustered::ClusterChange &r_change, bool p_normal_shader, bool p_at_once);
 	void _prepare_cluster_mode(RenderBufferDataForwardClustered::ClusterChange &r_change);

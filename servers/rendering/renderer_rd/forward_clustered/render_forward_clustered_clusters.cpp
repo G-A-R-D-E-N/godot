@@ -60,6 +60,10 @@ void RenderForwardClustered::_set_cluster_context(ClusterContext &r_context, Clu
 	r_context = p_new;
 }
 
+bool RenderForwardClustered::_clusters_want_motion_from_depth(const Ref<RenderSceneBuffersRD> &p_rb) {
+	return RendererRD::VisbufPass::is_visbuf_hybrid_enabled() && GLOBAL_GET_CACHED(int, "rendering/occlusion/cluster_draw_mode") == 1 && GLOBAL_GET_CACHED(int, "rendering/occlusion/visbuf_debug_view") == 0 && !RendererRD::VisbufPass::is_visbuf_sw_raster_enabled() && p_rb->get_msaa_3d() == RSE::VIEWPORT_MSAA_DISABLED && p_rb->get_view_count() == 1;
+}
+
 void RenderForwardClustered::_begin_cluster_draw(const RenderDataRD *p_render_data, RenderBufferDataForwardClustered *p_rb_data, uint32_t p_color_pass_flags) {
 	static uint64_t next_list = 0;
 	cluster_draw.list = ++next_list;
@@ -89,6 +93,15 @@ void RenderForwardClustered::_begin_cluster_draw(const RenderDataRD *p_render_da
 	cluster_draw.mode = draws_now ? CLUSTERS_OFF : CLUSTERS_RESOLVE;
 	scene_shader.enable_cluster_shader_group();
 	const uint32_t unsupported = COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_MULTIVIEW | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE | COLOR_PASS_FLAG_TRANSPARENT;
+	if (p_color_pass_flags & COLOR_PASS_FLAG_MOTION_VECTORS) {
+		WARN_PRINT_ONCE("The Normal Shader mode of rendering/occlusion/cluster_draw_mode does not work with motion vectors and MSAA together. Clusters are drawn as separate objects.");
+	}
+	if (p_color_pass_flags & COLOR_PASS_FLAG_BOUNCE_SOURCE) {
+		WARN_PRINT_ONCE("The Normal Shader mode of rendering/occlusion/cluster_draw_mode does not work with SSIL yet. Clusters are drawn as separate objects.");
+	}
+	if (p_color_pass_flags & COLOR_PASS_FLAG_REFLECTION_SOURCE) {
+		WARN_PRINT_ONCE("The Normal Shader mode of rendering/occlusion/cluster_draw_mode does not work with SSR yet. Clusters are drawn as separate objects.");
+	}
 	if (!cluster_draw.context->depth_fits || (p_color_pass_flags & unsupported) || get_debug_draw_mode() != RSE::VIEWPORT_DEBUG_DRAW_DISABLED || p_render_data->scene_data->cam_transform.basis.determinant() < 0) {
 		return;
 	}
