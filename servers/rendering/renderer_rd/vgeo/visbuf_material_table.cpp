@@ -671,7 +671,16 @@ void VisbufMaterialTable::_reject_material(RID p_material_rid, uint32_t p_versio
 	if (unlikely(log)) {
 		static const char *names[REJECT_MAX] = { "unsupported", "texture not ready", "opacity range", "base weight texture", "next pass", "table full" };
 		const RID tex = _read_rid(MaterialStorage::get_singleton()->material_get_declared_param(p_material_rid, SNAME("base_color_opacity_texture")));
-		print_line(vformat("[GARDEN_VISBUF_REJECT] %s | %s", names[p_reason], tex.is_valid() ? TextureStorage::get_singleton()->texture_get_path(tex) : String("no colour texture")));
+		static const char *inputs[] = { "transmission_weight", "subsurface_weight", "coat_weight", "flake_coverage", "depth_offset", "emission_luminance", "base_color_opacity_custom0", "use_coat_color_roughness_texture", "use_fuzz_color_weight_texture", "use_thin_film_weight_thickness_ior_thin_walled_texture", "use_diffuse_roughness_anisotropy_base_weight_coat_weight_texture", "use_coat_normal_texture", "hex_lattice", "layer_count", "flora_top", "strand_count", "cloth_positions", "albedo", "texture_heightmap", "distance_fade_min", "grow", "texture_roughness", "texture_metallic", "texture_orm", "texture_ambient_occlusion", "texture_detail_albedo", "texture_detail_mask", "texture_detail_normal", "rim", "clearcoat", "anisotropy_ratio", "backlight", "subsurface_scattering_strength" };
+		String used;
+		for (const char *input : inputs) {
+			const Variant value = MaterialStorage::get_singleton()->material_get_declared_param(p_material_rid, input);
+			if (value.get_type() != Variant::NIL && value.booleanize()) {
+				used += vformat(" %s=%s", input, value.is_num() || value.get_type() == Variant::BOOL ? String(value) : String("set"));
+			}
+		}
+		const String code = MaterialStorage::get_singleton()->material_get_shader_code(p_material_rid);
+		print_line(vformat("[GARDEN_VISBUF_REJECT] %s | %s | shader %d %s |%s", names[p_reason], tex.is_valid() ? TextureStorage::get_singleton()->texture_get_path(tex) : String("no colour texture"), int64_t(code.length()), code.get_slicec('\n', 1).left(120), used));
 	}
 }
 
