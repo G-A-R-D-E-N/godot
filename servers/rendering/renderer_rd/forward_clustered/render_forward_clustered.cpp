@@ -1141,8 +1141,6 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 	const Vector<String> left_out = unlikely(live_switches) && p_pass_mode == PASS_MODE_COLOR ? String(ProjectSettings::get_singleton()->get_setting("garden_test/leave_out", "")).split(",", false) : Vector<String>();
 	const uint64_t cluster_list_primitives = keeps_clusters ? cluster_list.primitives : 0u;
 
-	//fill list
-
 	const int culled_count = (int)p_render_data->instances->size();
 	const int instance_count = culled_count + (p_render_list == RENDER_LIST_OPAQUE && !p_append ? (int)cluster_list.missed_in_cull.size() : 0);
 	auto get_instance = [&](int p_index) {
