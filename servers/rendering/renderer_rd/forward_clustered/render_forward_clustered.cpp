@@ -2579,62 +2579,66 @@ void RenderForwardClustered::_move_skin_to_end() {
 	}
 }
 
-struct BoxOnScreen {
-	Vector2 from = Vector2(Math::INF, Math::INF);
-	Vector2 to = Vector2(-Math::INF, -Math::INF);
-	Vector2 behind_from = Vector2(Math::INF, Math::INF);
-	Vector2 behind_to = Vector2(-Math::INF, -Math::INF);
+struct BoxInView {
+	Vector3 corners[8];
 
-	BoxOnScreen() {}
-	BoxOnScreen(const Projection &p_projection, const Transform3D &p_to_view, const AABB &p_box) {
+	BoxInView() {}
+	BoxInView(const Projection &p_projection, const Transform3D &p_to_view, const AABB &p_box) {
 		for (int i = 0; i < 8; i++) {
 			const Vector3 corner = p_to_view.xform(p_box.get_endpoint(i));
 			const Vector4 clip = p_projection.xform(Vector4(corner.x, corner.y, corner.z, 1.0));
-			const real_t w = Math::abs(clip.w) < CMP_EPSILON ? CMP_EPSILON : clip.w;
-			const Vector2 at = Vector2(clip.x, clip.y) / w;
-			if (w > 0.0) {
-				from = from.min(at);
-				to = to.max(at);
-			} else {
-				behind_from = behind_from.min(at);
-				behind_to = behind_to.max(at);
-			}
+			corners[i] = Vector3(clip.x, clip.y, clip.w);
 		}
 	}
 
-	bool get_hull(const BoxOnScreen &p_other, Rect2 &r_hull) const {
-		Vector2 least = from.min(p_other.from);
-		Vector2 most = to.max(p_other.to);
-		const Vector2 least_behind = behind_from.min(p_other.behind_from);
-		const Vector2 most_behind = behind_to.max(p_other.behind_to);
-		if (least.x > most.x) {
-			return false;
+	bool get_hull(const BoxInView &p_other, real_t p_near, Rect2 &r_hull) const {
+		const BoxInView *boxes[2] = { this, &p_other };
+		const int count = this == &p_other ? 1 : 2;
+		Vector2 least(Math::INF, Math::INF);
+		Vector2 most(-Math::INF, -Math::INF);
+		const auto add = [&least, &most](real_t p_x, real_t p_y, real_t p_w) {
+			const Vector2 at = Vector2(p_x, p_y) / p_w;
+			least = least.min(at);
+			most = most.max(at);
+		};
+		for (int a = 0; a < count; a++) {
+			for (const Vector3 &seen : boxes[a]->corners) {
+				if (seen.z < p_near) {
+					continue;
+				}
+				add(seen.x, seen.y, seen.z);
+				for (int b = 0; b < count; b++) {
+					for (const Vector3 &hidden : boxes[b]->corners) {
+						if (hidden.z < p_near) {
+							const Vector3 cut = hidden.lerp(seen, (p_near - hidden.z) / (seen.z - hidden.z));
+							add(cut.x, cut.y, p_near);
+						}
+					}
+				}
+			}
 		}
-		for (int axis = 0; axis < 2; axis++) {
-			const bool opens_below = most_behind[axis] > least[axis];
-			const bool opens_above = least_behind[axis] < most[axis];
-			least[axis] = opens_below ? -1.0 : MAX(least[axis], -1.0);
-			most[axis] = opens_above ? 1.0 : MIN(most[axis], 1.0);
-		}
+		least = least.maxf(-1.0);
+		most = most.minf(1.0);
 		r_hull = Rect2(least, most - least);
 		return least.x < most.x && least.y < most.y;
 	}
 };
 
-static bool _get_boxes_on_screen(const Projection &p_projection, const Transform3D &p_to_view, const LocalVector<AABB> &p_boxes, const LocalVector<AABB> &p_rest_boxes, Rect2 &r_on_screen) {
-	thread_local LocalVector<BoxOnScreen> on_screen;
-	on_screen.clear();
+static bool _get_boxes_on_screen(const Projection &p_projection, real_t p_near, const Transform3D &p_to_view, const LocalVector<AABB> &p_boxes, const LocalVector<AABB> &p_rest_boxes, Rect2 &r_on_screen) {
+	thread_local LocalVector<BoxInView> in_view;
+	in_view.clear();
 	for (const AABB &box : p_boxes) {
-		on_screen.push_back(BoxOnScreen(p_projection, p_to_view, box));
+		in_view.push_back(BoxInView(p_projection, p_to_view, box));
 	}
+	const real_t near = p_projection.is_orthogonal() ? 0.0 : MAX(p_near * 0.99, real_t(CMP_EPSILON));
 	bool found = false;
-	for (uint32_t i = 0; i < on_screen.size(); i++) {
-		for (uint32_t j = i; j < on_screen.size(); j++) {
+	for (uint32_t i = 0; i < in_view.size(); i++) {
+		for (uint32_t j = i; j < in_view.size(); j++) {
 			if (i != j && !p_rest_boxes[i].intersects_inclusive(p_rest_boxes[j])) {
 				continue;
 			}
 			Rect2 hull;
-			if (on_screen[i].get_hull(on_screen[j], hull)) {
+			if (in_view[i].get_hull(in_view[j], near, hull)) {
 				r_on_screen = found ? r_on_screen.merge(hull) : hull;
 				found = true;
 			}
@@ -2669,7 +2673,7 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 		boxes.clear();
 		boxes.push_back(inst->transformed_aabb.grow(margin));
 		Rect2 on_screen;
-		if (!_get_boxes_on_screen(scene_data->cam_projection, to_view, boxes, rest_boxes, on_screen) || (found && region.encloses(on_screen))) {
+		if (!_get_boxes_on_screen(scene_data->cam_projection, scene_data->z_near, to_view, boxes, rest_boxes, on_screen) || (found && region.encloses(on_screen))) {
 			continue;
 		}
 		if (type == RSE::INSTANCE_MESH && on_screen.get_area() > large_area && mesh_storage->mesh_surface_get_bone_aabbs(inst->data->base, surf->surface_index, inst->data->skeleton, boxes, rest_boxes)) {
@@ -2680,7 +2684,7 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 			for (AABB &box : boxes) {
 				box.grow_by(reach);
 			}
-			if (!_get_boxes_on_screen(scene_data->cam_projection, to_view * inst->transform, boxes, rest_boxes, on_screen)) {
+			if (!_get_boxes_on_screen(scene_data->cam_projection, scene_data->z_near, to_view * inst->transform, boxes, rest_boxes, on_screen)) {
 				continue;
 			}
 		}
