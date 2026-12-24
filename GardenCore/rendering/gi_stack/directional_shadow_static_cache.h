@@ -162,9 +162,6 @@ struct DirectionalCascadeCache {
 	}
 
 	static Rect2i take_tiles(uint64_t &r_tiles, int p_most) {
-		if (r_tiles == 0) {
-			return Rect2i();
-		}
 		int first = 0;
 		while ((r_tiles & (uint64_t(1) << first)) == 0) {
 			first++;
@@ -1018,7 +1015,8 @@ struct DirectionalShadowLightCacheSession {
 		if (spread->last_part != p_cascade) {
 			return true;
 		}
-		for (int i = 0; i < 4; i++) {
+		const int splits = shadow_mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_4_SPLITS ? 4 : (shadow_mode == RSE::LIGHT_DIRECTIONAL_SHADOW_PARALLEL_2_SPLITS ? 2 : 1);
+		for (int i = 0; i < splits; i++) {
 			if (i != p_cascade && caches[i].has_waiting_parts()) {
 				spread->last_part = -1;
 				return false;
