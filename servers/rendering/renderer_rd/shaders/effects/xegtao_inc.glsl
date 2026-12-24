@@ -177,6 +177,24 @@ mat3 XeGTAO_RotFromToMatrix(vec3 from, vec3 to) {
 	return mtx;
 }
 
+vec3 XeGTAO_NormalFromDepth(const uvec2 pixCoord, const GTAOConstants consts, sampler2D sourceViewspaceDepth) {
+	vec4 valuesUL = textureGather(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, 0);
+	vec4 valuesBR = textureGatherOffset(sourceViewspaceDepth, vec2(pixCoord) * consts.ViewportPixelSize, ivec2(1, 1), 0);
+	const vec2 screen_position = (vec2(pixCoord) + vec2(0.5)) * consts.ViewportPixelSize;
+	const vec2 pixel = consts.ViewportPixelSize;
+	vec4 edges = XeGTAO_CalculateEdges(valuesUL.y, valuesUL.x, valuesBR.z, valuesUL.z, valuesBR.x);
+
+	vec3 center = XeGTAO_ComputeViewspacePosition(screen_position, valuesUL.y, consts);
+	vec3 left = normalize(XeGTAO_ComputeViewspacePosition(screen_position - vec2(pixel.x, 0.0), valuesUL.x, consts) - center);
+	vec3 right = normalize(XeGTAO_ComputeViewspacePosition(screen_position + vec2(pixel.x, 0.0), valuesBR.z, consts) - center);
+	vec3 top = normalize(XeGTAO_ComputeViewspacePosition(screen_position - vec2(0.0, pixel.y), valuesUL.z, consts) - center);
+	vec3 bottom = normalize(XeGTAO_ComputeViewspacePosition(screen_position + vec2(0.0, pixel.y), valuesBR.x, consts) - center);
+
+	vec4 accepted = clamp(vec4(edges.x * edges.z, edges.z * edges.y, edges.y * edges.w, edges.w * edges.x) + 0.01, 0.0, 1.0);
+	vec3 normal = accepted.x * cross(left, top) + accepted.y * cross(top, right) + accepted.z * cross(right, bottom) + accepted.w * cross(bottom, left);
+	return normalize(normal + vec3(0.0, 0.0, -1e-6));
+}
+
 void XeGTAO_MainPass(const uvec2 pixCoord, float sliceCount, float stepsPerSlice, const vec2 localNoise, vec3 viewspaceNormal, const GTAOConstants consts,
 		sampler2D sourceViewspaceDepth, out uint outWorkingAOTerm, out float outWorkingEdges) {
 	vec2 normalizedScreenPos = (vec2(pixCoord) + vec2(0.5)) * consts.ViewportPixelSize;

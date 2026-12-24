@@ -236,6 +236,7 @@ public:
 		int denoise_passes = 2;
 		bool half_size = true;
 		bool bent_normals = false;
+		bool normals_from_depth = false;
 		uint32_t noise_index = 0;
 
 		Size2i full_screen_size;
@@ -620,6 +621,10 @@ private:
 		GTAO_RESOLVE_HALF,
 		GTAO_DENOISE_FINAL_BENT,
 		GTAO_RESOLVE_HALF_BENT,
+		GTAO_PREFILTER_DEPTH_NORMALS,
+		GTAO_PREFILTER_HALF_DEPTH_NORMALS,
+		GTAO_MAIN_DEPTH_NORMALS,
+		GTAO_RESOLVE_HALF_DEPTH_NORMALS,
 		GTAO_MAX
 	};
 

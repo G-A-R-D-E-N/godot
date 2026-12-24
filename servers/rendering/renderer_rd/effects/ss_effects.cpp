@@ -303,6 +303,10 @@ SSEffects::SSEffects() {
 		gtao_modes.push_back("\n#define MODE_RESOLVE\n#define HALF_SIZE\n");
 		gtao_modes.push_back("\n#define MODE_DENOISE\n#define MODE_DENOISE_RESOLVE\n#define XE_GTAO_COMPUTE_BENT_NORMALS\n");
 		gtao_modes.push_back("\n#define MODE_RESOLVE\n#define HALF_SIZE\n#define XE_GTAO_COMPUTE_BENT_NORMALS\n");
+		gtao_modes.push_back("\n#define MODE_PREFILTER\n#define DEPTH_NORMALS\n");
+		gtao_modes.push_back("\n#define MODE_PREFILTER\n#define HALF_SIZE\n#define DEPTH_NORMALS\n");
+		gtao_modes.push_back("\n#define MODE_MAIN\n#define DEPTH_NORMALS\n");
+		gtao_modes.push_back("\n#define MODE_RESOLVE\n#define HALF_SIZE\n#define DEPTH_NORMALS\n");
 
 		gtao.shader.initialize(gtao_modes);
 		gtao.shader_version = gtao.shader.version_create();
@@ -1814,6 +1818,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	const Size2i full_size = p_settings.full_screen_size;
 	const bool half_size = p_gtao_buffers.half_size;
 	const bool bent_normals = p_gtao_buffers.bent_normals;
+	const bool normals_from_depth = p_settings.normals_from_depth && !bent_normals;
 
 	GTAOPushConstant push_constant;
 	memset(&push_constant, 0, sizeof(GTAOPushConstant));
@@ -1875,7 +1880,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	RD::get_singleton()->draw_command_begin_label("Process GTAO");
 
 	{
-		const GTAOMode mode = half_size ? GTAO_PREFILTER_HALF : GTAO_PREFILTER;
+		const GTAOMode mode = normals_from_depth ? (half_size ? GTAO_PREFILTER_HALF_DEPTH_NORMALS : GTAO_PREFILTER_DEPTH_NORMALS) : (half_size ? GTAO_PREFILTER_HALF : GTAO_PREFILTER);
 		RID shader = gtao.shader.version_get_shader(gtao.shader_version, mode);
 
 		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, depth_texture);
@@ -1886,10 +1891,12 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		for (uint32_t i = 0; i < GTAO_DEPTH_MIPMAPS; i++) {
 			u_outputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, i, p_render_buffers->get_texture_slice(RB_SCOPE_GTAO, RB_GTAO_DEPTH, p_view, i)));
 		}
-		u_outputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, working_normal));
+		if (!normals_from_depth) {
+			u_outputs.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 5, working_normal));
+		}
 
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[mode].get_rid());
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_depth, u_normal), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, normals_from_depth ? uniform_set_cache->get_cache(shader, 0, u_depth) : uniform_set_cache->get_cache(shader, 0, u_depth, u_normal), 0);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache_vec(shader, 1, u_outputs), 1);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, (work_size.x + 1) / 2, (work_size.y + 1) / 2, 1);
@@ -1897,7 +1904,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	}
 
 	{
-		const GTAOMode mode = bent_normals ? GTAO_MAIN_BENT : GTAO_MAIN;
+		const GTAOMode mode = bent_normals ? GTAO_MAIN_BENT : (normals_from_depth ? GTAO_MAIN_DEPTH_NORMALS : GTAO_MAIN);
 		RID shader = gtao.shader.version_get_shader(gtao.shader_version, mode);
 
 		RD::Uniform u_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, working_depth);
@@ -1906,7 +1913,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 		RD::Uniform u_edges(RD::UNIFORM_TYPE_IMAGE, 1, edges);
 
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[mode].get_rid());
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, u_depth, u_normal), 0);
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, normals_from_depth ? uniform_set_cache->get_cache(shader, 0, u_depth) : uniform_set_cache->get_cache(shader, 0, u_depth, u_normal), 0);
 		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 1, u_term, u_edges), 1);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, work_size.x, work_size.y, 1);
@@ -1951,10 +1958,14 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 	}
 
 	if (half_size) {
-		const GTAOMode mode = bent_normals ? GTAO_RESOLVE_HALF_BENT : GTAO_RESOLVE_HALF;
+		const GTAOMode mode = bent_normals ? GTAO_RESOLVE_HALF_BENT : (normals_from_depth ? GTAO_RESOLVE_HALF_DEPTH_NORMALS : GTAO_RESOLVE_HALF);
 		RID shader = gtao.shader.version_get_shader(gtao.shader_version, mode);
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gtao.pipelines[mode].get_rid());
-		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, uniform_set_cache->get_cache(shader, 0, RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, terms[denoise_passes % 2]), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, gtao.point_sampler, working_depth), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, working_normal), RD::Uniform(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, gtao.point_sampler, depth_texture), RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_normal_buffer)), 0);
+		RD::Uniform u_term(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 0, gtao.point_sampler, terms[denoise_passes % 2]);
+		RD::Uniform u_working_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 1, gtao.point_sampler, working_depth);
+		RD::Uniform u_source_depth(RD::UNIFORM_TYPE_SAMPLER_WITH_TEXTURE, 3, gtao.point_sampler, depth_texture);
+		RID inputs = normals_from_depth ? uniform_set_cache->get_cache(shader, 0, u_term, u_working_depth, u_source_depth) : uniform_set_cache->get_cache(shader, 0, u_term, u_working_depth, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, working_normal), u_source_depth, RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 4, p_normal_buffer));
+		RD::get_singleton()->compute_list_bind_uniform_set(compute_list, inputs, 0);
 		bind_final_outputs(shader);
 		RD::get_singleton()->compute_list_set_push_constant(compute_list, &push_constant, sizeof(GTAOPushConstant));
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, full_size.x, full_size.y, 1);

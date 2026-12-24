@@ -3052,6 +3052,9 @@
 		<member name="rendering/environment/gtao/half_size" type="bool" setter="" getter="" default="true" keywords="resolution">
 			If [code]true[/code], GTAO is computed at half resolution from its own depth pyramid and upsampled with depth and normal aware weights. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
 		</member>
+		<member name="rendering/environment/gtao/normals_from_depth" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], GTAO derives surface directions from its own depth pyramid instead of requesting the normal buffer. This avoids rendering the normal buffer when nothing else needs it, at the cost of ignoring normal map detail. Has no effect while [member rendering/environment/gtao/bent_normals] is enabled. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
+		</member>
 		<member name="rendering/environment/gtao/slices" type="int" setter="" getter="" default="3">
 			Number of horizon slices per pixel used by GTAO. Only used when [member rendering/environment/ao/backend] is [code]GTAO[/code].
 		</member>

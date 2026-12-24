@@ -3896,6 +3896,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/gtao/slices", PROPERTY_HINT_RANGE, "1,16,1"), 3);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/gtao/steps", PROPERTY_HINT_RANGE, "1,16,1"), 3);
 	GLOBAL_DEF("rendering/environment/gtao/half_size", true);
+	GLOBAL_DEF("rendering/environment/gtao/normals_from_depth", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/gtao/denoise_passes", PROPERTY_HINT_RANGE, "0,4,1"), 2);
 	GLOBAL_DEF("rendering/environment/gtao/bent_normals", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/gtao/thin_occluder_compensation", PROPERTY_HINT_RANGE, "0.0,0.7,0.01"), 0.0);

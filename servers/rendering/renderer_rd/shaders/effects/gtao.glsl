@@ -22,14 +22,18 @@ params;
 #ifdef MODE_PREFILTER
 
 layout(set = 0, binding = 0) uniform sampler2D source_depth;
+#ifndef DEPTH_NORMALS
 layout(rgba8, set = 0, binding = 1) uniform restrict readonly image2D source_normal;
+#endif
 
 layout(r32f, set = 1, binding = 0) uniform restrict writeonly image2D dest_depth0;
 layout(r32f, set = 1, binding = 1) uniform restrict writeonly image2D dest_depth1;
 layout(r32f, set = 1, binding = 2) uniform restrict writeonly image2D dest_depth2;
 layout(r32f, set = 1, binding = 3) uniform restrict writeonly image2D dest_depth3;
 layout(r32f, set = 1, binding = 4) uniform restrict writeonly image2D dest_depth4;
+#ifndef DEPTH_NORMALS
 layout(r32ui, set = 1, binding = 5) uniform restrict writeonly uimage2D dest_normal;
+#endif
 
 shared float scratch_depths[8][8];
 
@@ -37,12 +41,26 @@ float prefilter_view_depth(ivec2 p_pixel) {
 	return XeGTAO_ClampDepth(XeGTAO_ScreenSpaceToViewSpaceDepth(texelFetch(source_depth, p_pixel, 0).x, params.consts));
 }
 
+#ifndef DEPTH_NORMALS
 uint prefilter_normal(ivec2 p_pixel) {
 	vec3 normal = normalize(imageLoad(source_normal, p_pixel).xyz * 2.0 - 1.0);
 	return XeGTAO_FLOAT3_to_R11G11B10_UNORM(vec3(normal.xy, -normal.z) * 0.5 + 0.5);
 }
+#endif
 
 float prefilter_texel(ivec2 p_texel, out uint r_normal) {
+#ifdef DEPTH_NORMALS
+	r_normal = 0u;
+#ifdef HALF_SIZE
+	vec4 footprint = textureGather(source_depth, vec2(p_texel * 2 + 1) * params.full_pixel_size, 0);
+	for (int i = 0; i < 4; i++) {
+		footprint[i] = XeGTAO_ClampDepth(XeGTAO_ScreenSpaceToViewSpaceDepth(footprint[i], params.consts));
+	}
+	return XeGTAO_DepthMIPFilter(footprint.w, footprint.z, footprint.x, footprint.y, params.consts);
+#else
+	return prefilter_view_depth(min(p_texel, params.full_size - ivec2(1)));
+#endif
+#else
 	ivec2 source_max = params.full_size - ivec2(1);
 #ifdef HALF_SIZE
 	ivec2 footprint[4];
@@ -65,12 +83,15 @@ float prefilter_texel(ivec2 p_texel, out uint r_normal) {
 	r_normal = prefilter_normal(pixel);
 	return prefilter_view_depth(pixel);
 #endif
+#endif
 }
 
 void store_mip0(ivec2 p_texel, float p_depth, uint p_normal) {
 	if (all(lessThan(p_texel, params.consts.ViewportSize))) {
 		imageStore(dest_depth0, p_texel, vec4(p_depth));
+#ifndef DEPTH_NORMALS
 		imageStore(dest_normal, p_texel, uvec4(p_normal));
+#endif
 	}
 }
 
@@ -152,7 +173,9 @@ void main() {
 #ifdef MODE_MAIN
 
 layout(set = 0, binding = 0) uniform sampler2D source_working_depth;
+#ifndef DEPTH_NORMALS
 layout(r32ui, set = 0, binding = 1) uniform restrict readonly uimage2D source_working_normal;
+#endif
 
 layout(r32ui, set = 1, binding = 0) uniform restrict writeonly uimage2D dest_ao_term;
 layout(r8, set = 1, binding = 1) uniform restrict writeonly image2D dest_edges;
@@ -163,7 +186,11 @@ void main() {
 		return;
 	}
 
+#ifdef DEPTH_NORMALS
+	vec3 viewspace_normal = XeGTAO_NormalFromDepth(pix_coord, params.consts, source_working_depth);
+#else
 	vec3 viewspace_normal = normalize(XeGTAO_R11G11B10_UNORM_to_FLOAT3(imageLoad(source_working_normal, ivec2(pix_coord)).x) * 2.0 - 1.0);
+#endif
 	vec2 local_noise = XeGTAO_SpatioTemporalNoise(pix_coord, uint(params.consts.NoiseIndex));
 
 	uint ao_term;
@@ -231,9 +258,11 @@ void main() {
 
 layout(set = 0, binding = 0) uniform usampler2D source_ao_term;
 layout(set = 0, binding = 1) uniform sampler2D source_working_depth;
+#ifndef DEPTH_NORMALS
 layout(r32ui, set = 0, binding = 2) uniform restrict readonly uimage2D source_working_normal;
-layout(set = 0, binding = 3) uniform sampler2D source_depth;
 layout(rgba8, set = 0, binding = 4) uniform restrict readonly image2D source_normal;
+#endif
+layout(set = 0, binding = 3) uniform sampler2D source_depth;
 const float GTAO_UPSAMPLE_DEPTH_SIGMA = 0.02;
 
 layout(r8, set = 1, binding = 0) uniform restrict writeonly image2D dest_ao;
@@ -259,8 +288,10 @@ void main() {
 	}
 
 	float reference_z = XeGTAO_ScreenSpaceToViewSpaceDepth(texelFetch(source_depth, pixel, 0).x, params.consts);
+#ifndef DEPTH_NORMALS
 	vec3 reference_normal = normalize(imageLoad(source_normal, pixel).xyz * 2.0 - 1.0);
 	reference_normal.z = -reference_normal.z;
+#endif
 
 	vec2 source_position = (vec2(pixel) + 0.5) * params.full_pixel_size * vec2(params.consts.ViewportSize) - 0.5;
 	ivec2 base = ivec2(floor(source_position));
@@ -270,6 +301,15 @@ void main() {
 	AOTermType sum = AOTermType(0.0);
 	float weight_sum = 0.0;
 	float neg_inv_depth_sigma = -1.0 / max(reference_z * GTAO_UPSAMPLE_DEPTH_SIGMA, 1e-6);
+#ifdef DEPTH_NORMALS
+	vec2 gather_position = vec2(base + ivec2(1)) * params.consts.ViewportPixelSize;
+	vec4 tap_z = textureGather(source_working_depth, gather_position, 0);
+	vec4 tap_term = vec4(textureGather(source_ao_term, gather_position, 0)) / 255.0;
+	vec4 bilinear = vec4((1.0 - fraction.x) * fraction.y, fraction.x * fraction.y, fraction.x * (1.0 - fraction.y), (1.0 - fraction.x) * (1.0 - fraction.y));
+	vec4 weight = bilinear * exp(abs(tap_z - reference_z) * neg_inv_depth_sigma);
+	sum = dot(tap_term, weight);
+	weight_sum = dot(weight, vec4(1.0));
+#else
 	for (int y = 0; y <= 1; y++) {
 		for (int x = 0; x <= 1; x++) {
 			ivec2 tap = clamp(base + ivec2(x, y), ivec2(0), work_max);
@@ -283,6 +323,7 @@ void main() {
 			weight_sum += weight;
 		}
 	}
+#endif
 
 	AOTermType term = weight_sum > 1e-5 ? sum / weight_sum : resolve_term(clamp(ivec2(round(source_position)), ivec2(0), work_max));
 

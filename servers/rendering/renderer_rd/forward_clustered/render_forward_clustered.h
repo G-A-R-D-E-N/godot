@@ -1236,6 +1236,7 @@ private:
 
 	/* Render Scene */
 	int _ssao_backend(const Projection &p_projection) const;
+	bool _ssao_needs_normals(const Projection &p_projection) const;
 	RID _get_aerial_perspective_texture(RID p_environment) const;
 	void _process_ssao(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_environment, const RID *p_normal_buffers, const Projection *p_projections, float p_taa_frame_count);
 	float _get_screen_space_exposure(const RenderDataRD *p_render_data, RID &r_exposure_texture);

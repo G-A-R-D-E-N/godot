@@ -1771,6 +1771,10 @@ int RenderForwardClustered::_ssao_backend(const Projection &p_projection) const 
 	return p_projection.is_orthogonal() ? 0 : GLOBAL_GET_CACHED(int, "rendering/environment/ao/backend");
 }
 
+bool RenderForwardClustered::_ssao_needs_normals(const Projection &p_projection) const {
+	return _ssao_backend(p_projection) != 1 || !GLOBAL_GET_CACHED(bool, "rendering/environment/gtao/normals_from_depth") || GLOBAL_GET_CACHED(bool, "rendering/environment/gtao/bent_normals");
+}
+
 RID RenderForwardClustered::_get_aerial_perspective_texture(RID p_environment) const {
 	RID texture = environment_get_aerial_perspective_texture(p_environment);
 	return texture.is_valid() ? RendererRD::TextureStorage::get_singleton()->texture_get_rd_texture(texture) : RID();
@@ -1835,6 +1839,7 @@ void RenderForwardClustered::_process_ssao(Ref<RenderSceneBuffersRD> p_render_bu
 		gtao_settings.denoise_passes = MAX(0, GLOBAL_GET_CACHED(int, "rendering/environment/gtao/denoise_passes"));
 		gtao_settings.half_size = GLOBAL_GET_CACHED(bool, "rendering/environment/gtao/half_size");
 		gtao_settings.bent_normals = GLOBAL_GET_CACHED(bool, "rendering/environment/gtao/bent_normals");
+		gtao_settings.normals_from_depth = !_ssao_needs_normals(p_projections[0]);
 		gtao_settings.noise_index = uint32_t(p_taa_frame_count);
 		gtao_settings.full_screen_size = p_render_buffers->get_internal_size();
 
@@ -3033,7 +3038,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					using_sdfgi ||
 					using_ddgi ||
 					using_direct_lights ||
-					environment_get_ssao_enabled(p_render_data->environment) ||
+					(environment_get_ssao_enabled(p_render_data->environment) && _ssao_needs_normals(p_render_data->scene_data->view_projection[0])) ||
 					using_ssil ||
 					using_sscs ||
 					ce_needs_normal_roughness ||
@@ -3295,7 +3300,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (visbuf_active && cluster_draw.mode == CLUSTERS_NORMAL_SHADER && depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS) {
 			RENDER_TIMESTAMP("Render Cluster Normals");
 			_draw_clusters(depth_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data), p_render_data->render_region, false);
-		} else if (visbuf_active && (using_ssao || using_ssil || using_ssr) && cluster_draw.mode == CLUSTERS_RESOLVE) {
+		} else if (visbuf_active && depth_pass_mode != PASS_MODE_DEPTH && (using_ssao || using_ssil || using_ssr) && cluster_draw.mode == CLUSTERS_RESOLVE) {
 			_write_visbuf_normals(p_render_data, rb, rb_data, depth_prepass_uniform_buffer_index);
 		}
 
