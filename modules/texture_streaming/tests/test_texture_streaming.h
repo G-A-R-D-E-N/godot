@@ -43,4 +43,25 @@ TEST_CASE("[TextureStreaming] Textures in view keep one rank, longer unseen ones
 	CHECK(TextureStreaming::rank_unseen(8000) == TextureStreaming::rank_unseen(9000));
 }
 
+TEST_CASE("[TextureStreaming] The swap history knows repeated swaps and textures that come back finer") {
+	TextureStreaming::SwapHistory history;
+	CHECK(history.record(3, 1000) == 0);
+	CHECK(history.record(3, 1030) == 0);
+	CHECK_FALSE(history.was_coarsened(1030));
+
+	CHECK(history.record(1, 2000) == -2);
+	CHECK_FALSE(history.was_coarsened(2000));
+	CHECK_FALSE(history.swapped_again(2000));
+
+	CHECK(history.record(2, 5000) == 1);
+	CHECK(history.swapped_again(5000));
+	CHECK(history.record(1, 6000) == -1);
+	CHECK(history.was_coarsened(6000));
+
+	const uint64_t window = TextureStreaming::SwapHistory::WINDOW_MSEC;
+	CHECK(history.was_coarsened(5000 + window - 1));
+	CHECK_FALSE(history.was_coarsened(5000 + window));
+	CHECK_FALSE(history.swapped_again(5000 + window));
+}
+
 } // namespace TestTextureStreaming

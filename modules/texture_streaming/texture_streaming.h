@@ -65,6 +65,32 @@ public:
 		return rank;
 	}
 
+	struct SwapHistory {
+		static constexpr uint64_t WINDOW_MSEC = 20000;
+
+		uint64_t last_msec = 0;
+		uint64_t previous_msec = 0;
+		uint64_t coarser_msec = 0;
+		uint8_t level = INVALID_MIP;
+
+		static constexpr bool is_recent(uint64_t p_msec, uint64_t p_ticks_msec) { return p_msec > 0 && p_msec + WINDOW_MSEC > p_ticks_msec; }
+		bool swapped_again(uint64_t p_ticks_msec) const { return is_recent(previous_msec, p_ticks_msec); }
+		bool was_coarsened(uint64_t p_ticks_msec) const { return is_recent(coarser_msec, p_ticks_msec); }
+
+		int record(uint8_t p_level, uint64_t p_ticks_msec) {
+			const int levels = level == INVALID_MIP ? 0 : int(p_level) - int(level);
+			level = p_level;
+			if (levels != 0) {
+				previous_msec = last_msec;
+				last_msec = p_ticks_msec;
+			}
+			if (levels > 0) {
+				coarser_msec = p_ticks_msec;
+			}
+			return levels;
+		}
+	};
+
 	static constexpr uint8_t MIN_LOD_LEVEL = 0;
 	static constexpr uint8_t MAX_LOD_LEVEL = 13;
 
@@ -343,6 +369,7 @@ private:
 		// Ordering is provided by the command-queue mutexes, not by the atomics themselves.
 		uint64_t requested_tick_msec = 0;
 		bool keep_full = false;
+		SwapHistory swap_history;
 
 		// Helper to get the number of mip levels for this texture
 		_FORCE_INLINE_ uint8_t get_mip_count() const {
@@ -441,6 +468,17 @@ private:
 	std::atomic<uint32_t> reloads_done = 0;
 	std::atomic<uint64_t> reload_usec = 0;
 	uint64_t last_report_msec = 0;
+	struct SwapCounts {
+		uint32_t finer = 0;
+		uint32_t coarser = 0;
+		uint32_t levels = 0;
+		uint32_t back_finer = 0;
+		uint32_t unseen_finer = 0;
+		uint32_t unseen_coarser = 0;
+		uint32_t small = 0;
+	};
+	SwapCounts swap_counts;
+	void _report_swaps(uint64_t p_ticks_msec, uint32_t p_queued, uint64_t p_requested_bytes, uint64_t p_fitted_bytes);
 	void _report_coarse_textures();
 	void _print_coarse_textures(const Array &p_textures);
 	uint32_t setting_budget_mb_override = UINT32_MAX;
@@ -475,6 +513,7 @@ private:
 		uint64_t bytes = 0; // Memory footprint at target_mip (updated as target changes)
 	};
 	LocalVector<FitCandidate> fit_candidates; // Reused across _feedback_buffer_process calls to reduce allocations
+	void _count_swap(const FitCandidate &p_candidate, uint8_t p_current, uint64_t p_ticks_msec);
 
 	struct FitCandidateComparator {
 		_FORCE_INLINE_ bool operator()(const FitCandidate *p_a, const FitCandidate *p_b) const {
