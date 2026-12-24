@@ -223,6 +223,8 @@ struct OwnPlace {
 	float occlusion;
 	float distance;
 	bool allow_puddles;
+	float bare_ior;
+	vec2 coat;
 };
 
 void own_weather(inout OwnSurface s, OwnPlace p_at) {
@@ -245,8 +247,9 @@ void own_weather(inout OwnSurface s, OwnPlace p_at) {
 	float dielectric = 1.0 - clamp(s.metallic, 0.0, 1.0);
 	float dry_rough = s.roughness;
 	float porosity = clamp(dry_rough * 0.85 + 0.15, 0.0, 1.0) * dielectric;
-	float coat_weight = 0.0;
-	float coat_ior = 1.6;
+	s.specular_ior = p_at.bare_ior;
+	float coat_weight = p_at.coat.x;
+	float coat_ior = p_at.coat.y;
 
 	float wet = clamp(own_surface.weather.x, 0.0, 1.0) * mix(0.22, 1.0, smoothstep(-0.12, 0.45, world_n.y)) * shelter;
 	if (wet > 0.001) {
@@ -259,8 +262,11 @@ void own_weather(inout OwnSurface s, OwnPlace p_at) {
 			s.roughness = mix(s.roughness, wet_target_rough, film * mix(0.78, 0.45, porous_matte));
 			s.specular_ior = mix(s.specular_ior, 1.33, film * dielectric * mix(0.75, 0.35, porous_matte));
 			s.specular_weight = max(s.specular_weight, mix(s.specular_weight, 1.0, film * dielectric * (1.0 - 0.55 * porous_matte)));
-			coat_weight = film * mix(0.62, 0.08, porous_matte) * mix(1.0, 0.45, sloped_drain);
-			coat_ior = 1.33;
+			float water_coat = film * mix(0.62, 0.08, porous_matte) * mix(1.0, 0.45, sloped_drain);
+			if (water_coat > coat_weight) {
+				coat_weight = mix(coat_weight, 1.0, water_coat);
+				coat_ior = 1.33;
+			}
 			float smooth_w = clamp(film * mix(0.42, 0.18, porous_matte), 0.0, 0.82) * smoothstep(0.38, 0.78, dry_rough) * dielectric;
 			s.normal = normalize(mix(world_n, geo_n, smooth_w * 0.38));
 		}

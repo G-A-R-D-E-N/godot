@@ -32,6 +32,7 @@
 
 #include "core/math/color.h"
 #include "core/math/vector2.h"
+#include "core/string/ustring.h"
 #include "core/templates/hash_map.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
@@ -94,9 +95,12 @@ public:
 	static constexpr uint32_t MAT_EXTRA_HAS_BASE_WEIGHT_TEX = 1u << 11;
 	static constexpr uint32_t MAT_EXTRA_WEATHER = 1u << 12;
 	static constexpr uint32_t MAT_EXTRA_NO_PUDDLES = 1u << 13;
+	static constexpr uint32_t MAT_EXTRA_FULL_WEATHER = 1u << 14;
+	static constexpr uint32_t MAT_EXTRA_COATED = 1u << 15;
 	static constexpr uint32_t MAT_EXTRA_NORMAL_SCALE_SHIFT = 16u;
 
 	static constexpr uint32_t LIGHT_PART_GLOW = 16u;
+	static constexpr uint32_t LIGHT_PART_WET = 32u;
 
 	enum RejectReason {
 		REJECT_UNSUPPORTED,
@@ -145,6 +149,12 @@ private:
 	uint64_t last_material_epoch = 0;
 	uint64_t reclaim_epoch = 0;
 	uint32_t light_parts = 0;
+	bool water_shown = false;
+	struct ShaderCode {
+		String code;
+		bool full = false;
+	};
+	HashMap<const char32_t *, ShaderCode> known_code;
 	bool material_epoch_changed = true;
 
 	struct TextureSource {
@@ -183,6 +193,7 @@ private:
 	uint64_t sampler_change_frame = 0;
 	static RID _get_rd_texture(RID p_texture, bool p_srgb);
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
+	bool _is_full_shader(RID p_material_rid);
 	bool _set_emission(VisbufMaterialDescGpu &r_desc, const Color &p_color, const Vector2 &p_strength, RID p_texture, RejectReason &r_reason);
 	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, const ShaderTraits &p_traits, RejectReason &r_reason);
 	void _reject_material(RID p_material_rid, uint32_t p_version, bool p_depth_only, RejectReason p_reason);

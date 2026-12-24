@@ -117,6 +117,7 @@ void VisbufMaterialTable::cleanup() {
 		known.rejected.clear();
 	}
 	texture_retry_materials.clear();
+	known_code.clear();
 	last_material_epoch = 0;
 	reclaim_epoch = 0;
 	material_epoch_changed = true;
@@ -175,6 +176,16 @@ uint32_t VisbufMaterialTable::_register_texture(RID p_tex_rid, bool p_srgb) {
 	texture_to_slot.insert(rd_tex, slot);
 	changed_texture_slots.push_back(slot);
 	return slot;
+}
+
+bool VisbufMaterialTable::_is_full_shader(RID p_material_rid) {
+	const String code = MaterialStorage::get_singleton()->material_get_shader_code(p_material_rid);
+	if (const ShaderCode *known = known_code.getptr(code.ptr())) {
+		return known->full;
+	}
+	const bool full = code.contains("v_opbr_terms");
+	known_code.insert(code.ptr(), { code, full });
+	return full;
 }
 
 bool VisbufMaterialTable::_set_emission(VisbufMaterialDescGpu &r_desc, const Color &p_color, const Vector2 &p_strength, RID p_texture, RejectReason &r_reason) {
@@ -347,8 +358,13 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	const bool has_weight_tex = !p_traits.depth_only && ms->material_get_declared_param(p_material_rid, SNAME("use_diffuse_roughness_anisotropy_base_weight_coat_weight_texture")).booleanize();
 	const float coat_weight = p_traits.depth_only ? 0.0f : _read_float(ms->material_get_declared_param(p_material_rid, SNAME("coat_weight")), 0.0f);
 	const bool has_subsurface = !p_traits.depth_only && _read_float(ms->material_get_declared_param(p_material_rid, SNAME("subsurface_weight")), 0.0f) > 0.001f;
-	if ((has_weight_tex || has_subsurface || coat_weight > 0.001f) && ms->material_get_shader_code(p_material_rid).contains("v_opbr_terms")) {
+	const bool full_shader = !p_traits.depth_only && _is_full_shader(p_material_rid);
+	if ((has_weight_tex || has_subsurface || coat_weight > 0.001f) && full_shader) {
 		r_reason = has_weight_tex ? REJECT_BASE_WEIGHT_TEXTURE : REJECT_UNSUPPORTED;
+		return false;
+	}
+	const bool has_weather = ms->material_declares_param(p_material_rid, SNAME("weather_surface_wetness"));
+	if (full_shader && has_weather && water_shown) {
 		return false;
 	}
 	if (p_traits.uses_vertex && ms->material_get_declared_param(p_material_rid, SNAME("depth_offset")).get_type() == Variant::NIL) {
@@ -405,8 +421,8 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		desc.extra_flags |= MAT_EXTRA_VERTEX_ALPHA;
 	}
 
-	if (ms->material_declares_param(p_material_rid, SNAME("weather_surface_wetness"))) {
-		desc.extra_flags |= MAT_EXTRA_WEATHER;
+	if (has_weather) {
+		desc.extra_flags |= MAT_EXTRA_WEATHER | (full_shader ? MAT_EXTRA_FULL_WEATHER : 0u);
 	}
 	if (ms->material_declares_param(p_material_rid, SNAME("leaf_through"))) {
 		desc.extra_flags |= MAT_EXTRA_NO_PUDDLES;
@@ -436,6 +452,9 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 			desc.base_weight_range = uint32_t(Math::make_half_float(float(range.x))) | (uint32_t(Math::make_half_float(float(range.y))) << 16u);
 			base_w = 1.0f;
 		}
+	}
+	if (!(desc.extra_flags & MAT_EXTRA_HAS_BASE_WEIGHT_TEX)) {
+		desc.base_weight_range = Math::make_half_float(base_w);
 	}
 	if (has_albedo_tex && use_tex_ranges) {
 		Color tint(1.0f, 1.0f, 1.0f, 1.0f);
@@ -492,6 +511,9 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 			return false;
 		}
 		const float coat_ior = MAX(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("coat_ior")), 1.6f), 0.0001f);
+		desc.extra_flags |= MAT_EXTRA_COATED;
+		desc.base_weight_tex_index = uint32_t(Math::make_half_float(MIN(most_coat, 1.0f))) | (uint32_t(Math::make_half_float(coat_ior)) << 16u);
+		desc.base_weight_range |= uint32_t(Math::make_half_float(desc.specular_ior_min)) << 16u;
 		const float under_coat = MAX(desc.specular_ior_min / coat_ior, coat_ior / desc.specular_ior_min);
 		desc.specular_ior_min = Math::lerp(desc.specular_ior_min, under_coat, MIN(most_coat, 1.0f));
 		desc.specular_color_ior[3] = desc.specular_ior_min;
@@ -686,12 +708,33 @@ void VisbufMaterialTable::begin_frame() {
 			reclaim_epoch++;
 		}
 	}
-	const uint32_t parts = GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & LIGHT_PART_GLOW;
+	const uint32_t all_parts = GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts");
+	const uint32_t parts = all_parts & LIGHT_PART_GLOW;
 	if (parts != light_parts) {
 		light_parts = parts;
 		known_materials[0].rejected.clear();
 		for (uint32_t &version : material_versions) {
 			version = 0;
+		}
+		reclaim_epoch++;
+	}
+	float water = 0.0f;
+	if (all_parts & LIGHT_PART_WET) {
+		const MaterialStorage *ms = MaterialStorage::get_singleton();
+		water = MAX(water, _read_float(ms->global_shader_parameter_get_shown(SNAME("weather_surface_wetness")), 0.0f));
+		water = MAX(water, _read_float(ms->global_shader_parameter_get_shown(SNAME("weather_puddle_level")), 0.0f));
+		water = MAX(water, _read_float(ms->global_shader_parameter_get_shown(SNAME("weather_surface_ice")), 0.0f));
+	}
+	if ((water > (water_shown ? 0.002f : 0.01f)) != water_shown) {
+		water_shown = !water_shown;
+		if (water_shown) {
+			for (uint32_t i = 0; i < materials.size(); i++) {
+				if (materials[i].extra_flags & MAT_EXTRA_FULL_WEATHER) {
+					material_versions[i] = 0;
+				}
+			}
+		} else {
+			known_materials[0].rejected.clear();
 		}
 		reclaim_epoch++;
 	}

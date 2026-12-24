@@ -720,9 +720,11 @@ void main() {
 				vec3 tex_col = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rgb;
 				albedo *= tex_col;
 			}
+			float base_weight = unpackHalf2x16(mat.base_weight_range).x;
 			if ((mat.extra_flags & 2048u) != 0u && mat.base_weight_tex_index < uint(VGEO_MAX_TEXTURES)) {
 				vec2 weight_range = unpackHalf2x16(mat.base_weight_range);
-				albedo *= mix(weight_range.x, weight_range.y, textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.base_weight_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).b);
+				base_weight = mix(weight_range.x, weight_range.y, textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.base_weight_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).b);
+				albedo *= base_weight;
 			}
 			if ((mat.flags & 32u) != 0u) {
 				vec3 vc = unpackUnorm4x8(v0.color_rgba8).rgb * bc.bary.x +
@@ -804,9 +806,12 @@ void main() {
 				at.occlusion = ao;
 				at.distance = cam_dist;
 				at.allow_puddles = (mat.extra_flags & 8192u) == 0u;
-				OwnSurface own = OwnSurface(albedo, world_normal, roughness, metallic, spec_weight, spec_ior);
+				bool coated = (mat.extra_flags & 32768u) != 0u;
+				at.bare_ior = coated ? unpackHalf2x16(mat.base_weight_range).y : spec_ior;
+				at.coat = coated ? unpackHalf2x16(mat.base_weight_tex_index) : vec2(0.0, 1.6);
+				OwnSurface own = OwnSurface(albedo / max(base_weight, 1e-4), world_normal, roughness, metallic, spec_weight, spec_ior);
 				own_weather(own, at);
-				albedo = own.albedo;
+				albedo = own.albedo * base_weight;
 				world_normal = own.normal;
 				roughness = own.roughness;
 				metallic = own.metallic;

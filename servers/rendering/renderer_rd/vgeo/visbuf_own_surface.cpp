@@ -36,7 +36,6 @@
 
 using namespace RendererRD;
 
-static constexpr uint32_t LIGHT_PART_WET = 32u;
 static constexpr uint32_t FLAG_WEATHER = 1u << 22;
 
 static float _read_shown_float(const StringName &p_name, float p_default) {
@@ -47,9 +46,9 @@ static float _read_shown_float(const StringName &p_name, float p_default) {
 static RID _read_shown_texture(const StringName &p_name) {
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
 	const RID source = MaterialStorage::get_singleton()->global_shader_parameter_get_shown(p_name);
-	const TextureStorage::Texture *texture = source.is_valid() ? texture_storage->get_texture(source) : nullptr;
-	if (texture && texture->rd_texture.is_valid() && RD::get_singleton()->texture_is_valid(texture->rd_texture)) {
-		return texture->rd_texture;
+	const RID shown = texture_storage->texture_get_rd_texture(source);
+	if (shown.is_valid() && RD::get_singleton()->texture_is_valid(shown)) {
+		return shown;
 	}
 	return texture_storage->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 }
@@ -60,7 +59,7 @@ void VisbufPass::_update_own_surface(float p_exposure_normalization) {
 	ubo.glow[1] = _read_shown_float(SNAME("openpbr_emission_scale"), 1.0f);
 
 	own_surface_flags = 0u;
-	if (GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & LIGHT_PART_WET) {
+	if (GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & VisbufMaterialTable::LIGHT_PART_WET) {
 		ubo.weather[0] = _read_shown_float(SNAME("weather_surface_wetness"), 0.0f);
 		ubo.weather[1] = _read_shown_float(SNAME("weather_puddle_level"), 0.0f);
 		ubo.weather[2] = _read_shown_float(SNAME("weather_snow_depth"), 0.0f);
