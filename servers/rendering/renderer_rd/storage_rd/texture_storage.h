@@ -171,6 +171,7 @@ private:
 
 		int height_2d;
 		int width_2d;
+		bool size_overridden = false;
 
 		struct BufferSlice3D {
 			Size2i size;

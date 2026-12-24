@@ -2164,6 +2164,7 @@ void TextureStorage::texture_replace_compatible(RID p_texture, RID p_by_texture)
 	const RID streaming_state = tex->streaming_state;
 	const bool streaming_kept_full = tex->streaming_kept_full;
 	const bool external_writes = tex->external_writes;
+	const bool size_overridden = tex->size_overridden;
 	const int width_2d = tex->width_2d;
 	const int height_2d = tex->height_2d;
 	const String path = tex->path;
@@ -2174,9 +2175,12 @@ void TextureStorage::texture_replace_compatible(RID p_texture, RID p_by_texture)
 	if (streaming_state.is_valid()) {
 		tex->streaming_kept_full = streaming_kept_full;
 		tex->external_writes = external_writes;
+		tex->path = path;
+	}
+	if (size_overridden) {
+		tex->size_overridden = true;
 		tex->width_2d = width_2d;
 		tex->height_2d = height_2d;
-		tex->path = path;
 	}
 
 	tex->proxies = proxies_to_update; //restore proxies, so they can be updated
@@ -2229,6 +2233,7 @@ void TextureStorage::texture_set_size_override(RID p_texture, int p_width, int p
 
 	tex->width_2d = p_width;
 	tex->height_2d = p_height;
+	tex->size_overridden = true;
 }
 
 void TextureStorage::texture_set_path(RID p_texture, const String &p_path) {
