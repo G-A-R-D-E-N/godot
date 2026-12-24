@@ -2579,70 +2579,52 @@ void RenderForwardClustered::_move_skin_to_end() {
 	}
 }
 
-struct BoxInView {
-	Vector3 corners[8];
-
-	BoxInView() {}
-	BoxInView(const Projection &p_projection, const Transform3D &p_to_view, const AABB &p_box) {
+static bool _get_boxes_on_screen(const Projection &p_projection, real_t p_near, const Transform3D &p_to_view, const LocalVector<AABB> &p_boxes, const LocalVector<AABB> &p_rest_boxes, Rect2 &r_on_screen) {
+	const real_t near_w = p_projection.is_orthogonal() ? 0.0 : MAX(p_near * 0.99, real_t(CMP_EPSILON));
+	thread_local LocalVector<Vector3> corners;
+	thread_local LocalVector<Vector3> seen;
+	thread_local LocalVector<Vector3> hidden;
+	corners.clear();
+	for (const AABB &box : p_boxes) {
 		for (int i = 0; i < 8; i++) {
-			const Vector3 corner = p_to_view.xform(p_box.get_endpoint(i));
+			const Vector3 corner = p_to_view.xform(box.get_endpoint(i));
 			const Vector4 clip = p_projection.xform(Vector4(corner.x, corner.y, corner.z, 1.0));
-			corners[i] = Vector3(clip.x, clip.y, clip.w);
+			corners.push_back(Vector3(clip.x, clip.y, clip.w));
 		}
 	}
-
-	bool get_hull(const BoxInView &p_other, real_t p_near, Rect2 &r_hull) const {
-		const BoxInView *boxes[2] = { this, &p_other };
-		const int count = this == &p_other ? 1 : 2;
+	bool found = false;
+	for (uint32_t i = 0; i < p_boxes.size(); i++) {
+		seen.clear();
+		hidden.clear();
+		for (uint32_t j = 0; j < p_boxes.size(); j++) {
+			if (i != j && !p_rest_boxes[i].intersects_inclusive(p_rest_boxes[j])) {
+				continue;
+			}
+			for (uint32_t k = j * 8; k < j * 8 + 8; k++) {
+				(corners[k].z < near_w ? hidden : seen).push_back(corners[k]);
+			}
+		}
 		Vector2 least(Math::INF, Math::INF);
 		Vector2 most(-Math::INF, -Math::INF);
-		const auto add = [&least, &most](real_t p_x, real_t p_y, real_t p_w) {
-			const Vector2 at = Vector2(p_x, p_y) / p_w;
+		for (const Vector3 &from : seen) {
+			const Vector2 at = Vector2(from.x, from.y) / from.z;
 			least = least.min(at);
 			most = most.max(at);
-		};
-		for (int a = 0; a < count; a++) {
-			for (const Vector3 &seen : boxes[a]->corners) {
-				if (seen.z < p_near) {
-					continue;
-				}
-				add(seen.x, seen.y, seen.z);
-				for (int b = 0; b < count; b++) {
-					for (const Vector3 &hidden : boxes[b]->corners) {
-						if (hidden.z < p_near) {
-							const Vector3 cut = hidden.lerp(seen, (p_near - hidden.z) / (seen.z - hidden.z));
-							add(cut.x, cut.y, p_near);
-						}
-					}
-				}
+			for (const Vector3 &to : hidden) {
+				const Vector3 cut = to.lerp(from, (near_w - to.z) / (from.z - to.z));
+				const Vector2 cut_at = Vector2(cut.x, cut.y) / near_w;
+				least = least.min(cut_at);
+				most = most.max(cut_at);
 			}
 		}
 		least = least.maxf(-1.0);
 		most = most.minf(1.0);
-		r_hull = Rect2(least, most - least);
-		return least.x < most.x && least.y < most.y;
-	}
-};
-
-static bool _get_boxes_on_screen(const Projection &p_projection, real_t p_near, const Transform3D &p_to_view, const LocalVector<AABB> &p_boxes, const LocalVector<AABB> &p_rest_boxes, Rect2 &r_on_screen) {
-	thread_local LocalVector<BoxInView> in_view;
-	in_view.clear();
-	for (const AABB &box : p_boxes) {
-		in_view.push_back(BoxInView(p_projection, p_to_view, box));
-	}
-	const real_t near = p_projection.is_orthogonal() ? 0.0 : MAX(p_near * 0.99, real_t(CMP_EPSILON));
-	bool found = false;
-	for (uint32_t i = 0; i < in_view.size(); i++) {
-		for (uint32_t j = i; j < in_view.size(); j++) {
-			if (i != j && !p_rest_boxes[i].intersects_inclusive(p_rest_boxes[j])) {
-				continue;
-			}
-			Rect2 hull;
-			if (in_view[i].get_hull(in_view[j], near, hull)) {
-				r_on_screen = found ? r_on_screen.merge(hull) : hull;
-				found = true;
-			}
+		if (least.x >= most.x || least.y >= most.y) {
+			continue;
 		}
+		const Rect2 hull(least, most - least);
+		r_on_screen = found ? r_on_screen.merge(hull) : hull;
+		found = true;
 	}
 	return found;
 }
