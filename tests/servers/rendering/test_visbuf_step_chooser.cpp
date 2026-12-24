@@ -148,6 +148,27 @@ TEST_CASE("[VisbufStepChooser] The nearest copy decides, and unknown trees stay"
 	CHECK(changes.is_empty());
 }
 
+TEST_CASE("[VisbufStepChooser] A tree with surfaces at different steps is always reported") {
+	Chooser chooser;
+	const Chooser::Placement placement = _place(9000.0f, 1.0f);
+	chooser.note_placements(0u, &placement, 1u);
+	chooser.add_tree(0u, 640u, _make_steps(), 3u);
+	chooser.keep(0u, _copies(0u, 0u, 1u));
+	chooser.set_step(0u, 0u, true);
+
+	LocalVector<Chooser::Change> changes;
+	chooser.choose(_look_from(0.0f, SECOND), changes);
+	REQUIRE(changes.size() == 1u);
+	CHECK(changes[0].step == 0u);
+	chooser.choose(_look_from(8989.0f, SECOND), changes);
+	REQUIRE(changes.size() == 1u);
+	CHECK(changes[0].step == 3u);
+
+	chooser.set_step(0u, 0u);
+	chooser.choose(_look_from(0.0f, SECOND), changes);
+	CHECK(changes.is_empty());
+}
+
 TEST_CASE("[VisbufStepChooser] Without room the farthest trees go coarser first") {
 	Chooser chooser;
 	const Chooser::Placement placements[2] = { _place(20.0f, 1.0f), _place(110.0f, 1.0f) };

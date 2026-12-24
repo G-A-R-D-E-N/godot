@@ -38,12 +38,12 @@ using namespace RendererRD;
 
 void VisbufStepChooser::add_tree(uint32_t p_tree, uint64_t p_front, const Steps &p_steps, uint32_t p_step) {
 	MutexLock lock(notes_mutex);
-	notes.trees.push_back({ p_tree, p_step, p_front, p_steps });
+	notes.trees.push_back({ p_tree, p_step, p_front, p_steps, false });
 }
 
-void VisbufStepChooser::set_step(uint32_t p_tree, uint32_t p_step) {
+void VisbufStepChooser::set_step(uint32_t p_tree, uint32_t p_step, bool p_is_mixed) {
 	MutexLock lock(notes_mutex);
-	notes.trees.push_back({ p_tree, p_step, 0u, Steps() });
+	notes.trees.push_back({ p_tree, p_step, 0u, Steps(), p_is_mixed });
 }
 
 void VisbufStepChooser::remove_tree(uint32_t p_tree) {
@@ -82,6 +82,7 @@ void VisbufStepChooser::_use_notes(const Notes &p_notes) {
 			trees[note.tree] = Tree();
 		} else {
 			trees[note.tree].step = note.step;
+			trees[note.tree].is_mixed = note.is_mixed;
 			trees[note.tree].coarser_since = 0;
 		}
 	}
@@ -175,7 +176,7 @@ void VisbufStepChooser::choose(const View &p_view, LocalVector<Change> &r_change
 		if (tree.allowed_error < FLT_MAX) {
 			change.step = pick_next_step(tree.steps, tree.step, tree.allowed_error, p_view.now_usec, tree.coarser_since);
 		}
-		if (change.step > tree.step && p_view.now_usec < tree.lowered_until) {
+		if (change.step > tree.step && !tree.is_mixed && p_view.now_usec < tree.lowered_until) {
 			change.step = tree.step;
 			change.lacks_room = true;
 		}
@@ -199,7 +200,7 @@ void VisbufStepChooser::choose(const View &p_view, LocalVector<Change> &r_change
 		}
 	}
 	for (const Change &change : order) {
-		if (change.lacks_room || change.step != trees[change.tree].step) {
+		if (change.lacks_room || change.step != trees[change.tree].step || trees[change.tree].is_mixed) {
 			r_changes.push_back(change);
 		}
 	}

@@ -49,6 +49,7 @@ struct VisbufGeometryPool::StepChange {
 	LocalVector<SurfaceRange> ranges;
 	uint64_t uploaded_bytes = 0;
 	bool is_read = false;
+	bool is_still_wanted = true;
 	bool is_uploaded = false;
 	WorkerThreadPool::TaskID task_id = WorkerThreadPool::INVALID_TASK_ID;
 };
@@ -122,6 +123,9 @@ void VisbufGeometryPool::_use_step_choice_locked() {
 	choice.trees_without_room.clear();
 	choice.queue.clear();
 	choice.queue_at = 0;
+	for (StepChange *under_way : step_changes) {
+		under_way->is_still_wanted = under_way->step > step_trees[under_way->tree].step;
+	}
 	const bool is_full = choice.view.used_bytes > choice.view.most_bytes;
 	for (bool takes_coarser : { is_full, !is_full }) {
 		for (const VisbufStepChooser::Change &change : choice.changes) {
@@ -130,9 +134,18 @@ void VisbufGeometryPool::_use_step_choice_locked() {
 				tree->lacks_room = true;
 				choice.trees_without_room.push_back(change.tree);
 			}
-			if (tree && change.step != tree->step && (change.step < tree->step) == takes_coarser) {
+			if (tree && tree->change && change.step <= tree->change->step) {
+				tree->change->is_still_wanted = true;
+			}
+			if (tree && (change.step != tree->step || tree->is_mixed) && (change.step <= tree->step) == takes_coarser) {
 				choice.queue.push_back(change);
 			}
+		}
+	}
+	for (const StepChange *under_way : step_changes) {
+		StepTree &tree = step_trees[under_way->tree];
+		if (tree.change == under_way && !under_way->is_still_wanted) {
+			tree.change = nullptr;
 		}
 	}
 }
@@ -142,7 +155,8 @@ void VisbufGeometryPool::_join_step_tree_locked(const VisbufStepsPackEntry &p_sa
 		r_range.tree = *known;
 		if (step_trees[r_range.tree].step != 0u) {
 			step_trees[r_range.tree].step = 0u;
-			step_choice->chooser.set_step(r_range.tree, 0u);
+			step_trees[r_range.tree].is_mixed = true;
+			step_choice->chooser.set_step(r_range.tree, 0u, true);
 		}
 	} else {
 		if (free_step_trees.is_empty()) {
@@ -225,7 +239,7 @@ void VisbufGeometryPool::_start_step_changes_locked() {
 	while (step_changes.size() < MOST_CHANGES && choice.queue_at < choice.queue.size()) {
 		const VisbufStepChooser::Change &wanted = choice.queue[choice.queue_at++];
 		StepTree *tree = _find_step_tree_locked(wanted);
-		if (!tree || tree->change || tree->step == wanted.step) {
+		if (!tree || tree->change || (tree->step == wanted.step && !tree->is_mixed)) {
 			continue;
 		}
 		StepChange *change = memnew(StepChange);
@@ -387,6 +401,7 @@ void VisbufGeometryPool::apply_steps(SetClusters p_set_clusters) {
 		if (tree.change == &change) {
 			const float tree_error = tree.steps.errors[change.step];
 			uint32_t coarsest_step = change.step;
+			bool is_mixed = false;
 			for (uint32_t s = 0; s < tree.offsets.size(); s++) {
 				const uint32_t old_offset = tree.offsets[s];
 				SurfaceRange &range = change.ranges[s];
@@ -396,6 +411,7 @@ void VisbufGeometryPool::apply_steps(SetClusters p_set_clusters) {
 				const SurfaceRange old_range = surface_ranges[old_offset];
 				if (range.meshlet_count == 0u) {
 					coarsest_step = MIN(coarsest_step, old_range.step);
+					is_mixed = is_mixed || old_range.step != change.step;
 					continue;
 				}
 				range.users = old_range.users;
@@ -414,7 +430,8 @@ void VisbufGeometryPool::apply_steps(SetClusters p_set_clusters) {
 				range = SurfaceRange();
 			}
 			tree.step = coarsest_step;
-			step_choice->chooser.set_step(change.tree, coarsest_step);
+			tree.is_mixed = is_mixed;
+			step_choice->chooser.set_step(change.tree, coarsest_step, is_mixed);
 		}
 		_drop_step_change_locked(i);
 	}

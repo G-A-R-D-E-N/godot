@@ -165,6 +165,7 @@ class VisbufGeometryPool {
 		const VisbufStepsPackEntry *saved = nullptr;
 		VisbufStepChooser::Steps steps;
 		uint32_t step = 0;
+		bool is_mixed = false;
 		LocalVector<uint32_t> offsets;
 		LocalVector<StepUser> users;
 		StepChange *change = nullptr;

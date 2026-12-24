@@ -83,6 +83,7 @@ private:
 		Steps steps;
 		uint64_t front = 0;
 		uint32_t step = 0;
+		bool is_mixed = false;
 		float allowed_error = 0.0f;
 		uint64_t coarser_since = 0;
 		uint64_t lowered_until = 0;
@@ -93,6 +94,7 @@ private:
 		uint32_t step;
 		uint64_t front;
 		Steps steps;
+		bool is_mixed;
 	};
 
 	struct SlotNote {
@@ -124,7 +126,7 @@ private:
 
 public:
 	void add_tree(uint32_t p_tree, uint64_t p_front, const Steps &p_steps, uint32_t p_step);
-	void set_step(uint32_t p_tree, uint32_t p_step);
+	void set_step(uint32_t p_tree, uint32_t p_step, bool p_is_mixed = false);
 	void remove_tree(uint32_t p_tree);
 	void note_placements(uint32_t p_from, const void *p_placements, uint32_t p_count);
 	void keep(uint32_t p_slot, const Copies &p_copies);
