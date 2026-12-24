@@ -69,6 +69,10 @@ public:
 		return p_holds_unseen && p_inactivity_msec >= IN_VIEW_MSEC ? p_fitted : MIN(p_wanted, p_fitted);
 	}
 
+	static int wanted_level(float p_level, int p_held, float p_hysteresis) {
+		return CLAMP(p_held, int(Math::floor(p_level - p_hysteresis)), int(Math::floor(p_level + p_hysteresis)));
+	}
+
 	struct UnseenTexture {
 		uint32_t rank = 0;
 		uint32_t index = 0;
@@ -484,6 +488,7 @@ private:
 	bool setting_keep_unmeasured_full = true;
 	bool setting_sharpen_only_in_view = false;
 	bool setting_coarsen_unseen_at_once = false;
+	float setting_level_hysteresis = 0.0f;
 	std::atomic<uint32_t> reloads_done = 0;
 	std::atomic<uint64_t> reload_usec = 0;
 	uint64_t last_report_msec = 0;

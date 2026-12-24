@@ -270,6 +270,7 @@ void TextureStreaming::register_project_settings() {
 	GLOBAL_DEF_RST("rendering/textures/streaming/keep_unmeasured_full", true);
 	GLOBAL_DEF("rendering/textures/streaming/sharpen_only_in_view", false);
 	GLOBAL_DEF("rendering/textures/streaming/coarsen_unseen_at_once", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/textures/streaming/level_hysteresis", PROPERTY_HINT_RANGE, "0,0.5,0.01"), 0.0);
 }
 
 TextureStreaming::TextureStreaming() {
@@ -288,6 +289,7 @@ TextureStreaming::TextureStreaming() {
 	setting_unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
 	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
 	setting_coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
+	setting_level_hysteresis = CLAMP(float(GLOBAL_GET("rendering/textures/streaming/level_hysteresis")), 0.0f, 0.5f);
 
 	ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &TextureStreaming::_on_settings_changed));
 
@@ -320,6 +322,7 @@ void TextureStreaming::_on_settings_changed() {
 	setting_unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
 	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
 	setting_coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
+	setting_level_hysteresis = CLAMP(float(GLOBAL_GET("rendering/textures/streaming/level_hysteresis")), 0.0f, 0.5f);
 }
 
 void TextureStreaming::_start_streaming() {
@@ -544,6 +547,7 @@ void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer 
 
 	// Distribute feedback to materials and their associated textures
 	const uint32_t *p_data = (uint32_t *)data_ptr;
+	const float hysteresis = setting_level_hysteresis;
 	{
 		MutexLock lock(material_mutex);
 		const uint32_t measured = MIN(p_mb->rid_map.size(), uint32_t(p_mb->data.size() / 4));
@@ -582,7 +586,7 @@ void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer 
 
 				// Guard against invalid values that would cause undefined behavior in log2.
 				// If texel_coverage is <= 0, request highest quality (mip 0).
-				int required_mip = (texel_coverage > 0.0f) ? int(Math::floor(Math::log2(texel_coverage))) : 0;
+				int required_mip = (texel_coverage > 0.0f) ? wanted_level(Math::log2(texel_coverage), state->fit_mip.load(std::memory_order_relaxed), hysteresis) : 0;
 
 				// Clamp to valid mip range for this texture.
 				uint8_t clamped_mip = uint8_t(CLAMP(required_mip, 0, int(state->get_mip_count()) - 1));

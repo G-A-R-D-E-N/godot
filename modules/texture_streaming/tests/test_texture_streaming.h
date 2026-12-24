@@ -52,6 +52,22 @@ TEST_CASE("[TextureStreaming] Only textures in view get finer when unseen ones a
 	CHECK(TextureStreaming::start_level(3, 1, 0, true) == 1);
 }
 
+TEST_CASE("[TextureStreaming] A texture changes its level only when it is past the border by the hysteresis") {
+	const int not_loaded = 255;
+	for (const float level : { -1.5f, 0.0f, 0.9f, 1.0f, 2.99f }) {
+		CHECK(TextureStreaming::wanted_level(level, 0, 0.0f) == int(Math::floor(level)));
+		CHECK(TextureStreaming::wanted_level(level, not_loaded, 0.0f) == int(Math::floor(level)));
+	}
+
+	CHECK(TextureStreaming::wanted_level(1.9f, 2, 0.25f) == 2);
+	CHECK(TextureStreaming::wanted_level(1.9f, not_loaded, 0.25f) == 2);
+	CHECK(TextureStreaming::wanted_level(1.7f, 2, 0.25f) == 1);
+	CHECK(TextureStreaming::wanted_level(1.9f, 1, 0.25f) == 1);
+	CHECK(TextureStreaming::wanted_level(2.1f, 1, 0.25f) == 1);
+	CHECK(TextureStreaming::wanted_level(2.3f, 1, 0.25f) == 2);
+	CHECK(TextureStreaming::wanted_level(0.2f, 3, 0.25f) == 0);
+}
+
 TEST_CASE("[TextureStreaming] The longest unseen texture gives up its sharpness first, then the one that frees most") {
 	TextureStreaming::UnseenTexture old_small;
 	old_small.rank = TextureStreaming::rank_unseen(16000);
