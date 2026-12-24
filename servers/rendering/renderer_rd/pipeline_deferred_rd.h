@@ -30,6 +30,8 @@
 
 #pragma once
 
+#include "core/config/project_settings.h"
+#include "core/os/os.h"
 #include "servers/rendering/rendering_device.h"
 
 // Helper class for automatically deferring compilation of a pipeline to a background task.
@@ -54,6 +56,7 @@ protected:
 	};
 
 	RID pipeline;
+	CreationParameters *waiting = nullptr;
 	WorkerThreadPool::TaskID task = WorkerThreadPool::INVALID_TASK_ID;
 
 	void _create(const CreationParameters &c) {
@@ -66,7 +69,26 @@ protected:
 
 	void _start(const CreationParameters &c) {
 		free();
+		if (GLOBAL_GET_CACHED(bool, "rendering/rendering_device/make_effect_programs_on_first_use")) {
+			waiting = memnew(CreationParameters(c));
+			return;
+		}
 		task = WorkerThreadPool::get_singleton()->add_template_task(this, &PipelineDeferredRD::_create, c, true, "PipelineCompilation");
+	}
+
+	void _make_waiting() {
+		if (waiting == nullptr) {
+			return;
+		}
+		static const bool logs = !OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty();
+		const uint64_t start = logs ? OS::get_singleton()->get_ticks_usec() : 0;
+		_create(*waiting);
+		memdelete(waiting);
+		waiting = nullptr;
+		if (unlikely(logs)) {
+			const uint64_t end = OS::get_singleton()->get_ticks_usec();
+			print_line(vformat("[GARDEN_FIRST_USE] at_ms=%d ms=%.2f", end / 1000, double(end - start) * 0.001));
+		}
 	}
 
 	void _wait() {
@@ -83,7 +105,7 @@ public:
 
 	~PipelineDeferredRD() {
 #ifdef DEV_ENABLED
-		ERR_FAIL_COND_MSG(pipeline.is_valid(), "'free()' must be called manually before deconstruction and before the corresponding shader is freed.");
+		ERR_FAIL_COND_MSG(pipeline.is_valid() || waiting != nullptr, "'free()' must be called manually before deconstruction and before the corresponding shader is freed.");
 #endif
 	}
 
@@ -114,11 +136,16 @@ public:
 
 	RID get_rid() {
 		_wait();
+		_make_waiting();
 		return pipeline;
 	}
 
 	void free() {
 		_wait();
+		if (waiting != nullptr) {
+			memdelete(waiting);
+			waiting = nullptr;
+		}
 
 		if (pipeline.is_valid()) {
 #ifdef DEV_ENABLED

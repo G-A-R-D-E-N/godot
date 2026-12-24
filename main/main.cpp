@@ -2424,6 +2424,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		GLOBAL_DEF_RST("rendering/rendering_device/fallback_to_opengl3", true);
 		GLOBAL_DEF_RST("rendering/rendering_device/graph/early_secondary_recording", false);
 		GLOBAL_DEF_RST("rendering/rendering_device/graph/end_frame_on_own_thread", false);
+		GLOBAL_DEF("rendering/rendering_device/make_effect_programs_on_first_use", false);
 		GLOBAL_DEF("rendering/rendering_device/make_replaced_sets_when_bound", true);
 		GLOBAL_DEF("rendering/rendering_device/replace_texture_contents", false);
 		GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/graph/send_frame_in_parts", PROPERTY_HINT_ENUM, "Off,After Early Depth,After Shadows,After Shadows and Color"), 0);
