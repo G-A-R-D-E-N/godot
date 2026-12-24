@@ -1876,6 +1876,7 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vsync/test_present_every", PROPERTY_HINT_RANGE, "1,16,1"), 1);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/wait_for_window_image_at_copy", false);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_on_own_queue", false);
+	GLOBAL_DEF_RST("rendering/rendering_device/vsync/present_through_dxgi", false);
 	GLOBAL_DEF_RST("rendering/rendering_device/vsync/copy_to_window_on_its_own", true);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/block_size_kb", PROPERTY_HINT_RANGE, "4,2048,1,or_greater"), 256);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/staging_buffer/large_upload_buffers", PROPERTY_HINT_RANGE, "0,8,1,or_greater"), 0);

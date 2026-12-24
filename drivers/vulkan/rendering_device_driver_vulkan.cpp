@@ -624,6 +624,11 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	// can and will fill the validation layers with useless info otherwise if not enabled.
 	_register_requested_device_extension(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME, false);
 
+	if (VulkanDxgiPresent::is_wanted()) {
+		_register_requested_device_extension(VulkanDxgiPresent::MEMORY_EXTENSION, false);
+		_register_requested_device_extension(VulkanDxgiPresent::SEMAPHORE_EXTENSION, false);
+	}
+
 	if (Engine::get_singleton()->is_generate_spirv_debug_info_enabled()) {
 		_register_requested_device_extension(VK_KHR_SHADER_NON_SEMANTIC_INFO_EXTENSION_NAME, true);
 	}
@@ -1453,6 +1458,8 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		vulkan_1_2_features.vulkanMemoryModel = vulkan_memory_model_support && vulkan_memory_model_device_scope_support;
 		vulkan_1_2_features.vulkanMemoryModelDeviceScope = vulkan_memory_model_support && vulkan_memory_model_device_scope_support;
 		vulkan_1_2_features.drawIndirectCount = draw_indirect_count_support;
+		dxgi_present_support = VulkanDxgiPresent::is_wanted() && enabled_device_extension_names.has(VulkanDxgiPresent::MEMORY_EXTENSION) && enabled_device_extension_names.has(VulkanDxgiPresent::SEMAPHORE_EXTENSION);
+		vulkan_1_2_features.timelineSemaphore = dxgi_present_support;
 		create_info_next = &vulkan_1_2_features;
 	} else {
 		shader_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES_KHR;
@@ -3465,8 +3472,10 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 
 	thread_local LocalVector<VkSemaphore> wait_semaphores;
 	thread_local LocalVector<VkPipelineStageFlags> wait_semaphores_stages;
+	thread_local LocalVector<uint64_t> wait_values;
 	wait_semaphores.clear();
 	wait_semaphores_stages.clear();
+	wait_values.clear();
 
 	{
 		MutexLock lock(command_queue->semaphores_mutex);
@@ -3480,6 +3489,14 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 			}
 
 			command_queue->pending_semaphores_for_execute.clear();
+
+			for (const Pair<VkSemaphore, uint64_t> &wait : command_queue->pending_timeline_waits) {
+				wait_values.resize_initialized(wait_semaphores.size());
+				wait_semaphores.push_back(wait.first);
+				wait_semaphores_stages.push_back(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
+				wait_values.push_back(wait.second);
+			}
+			command_queue->pending_timeline_waits.clear();
 		}
 	}
 
@@ -3505,13 +3522,24 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		pending_flushes_mutex.unlock();
 	}
 
-	if (p_cmd_buffers.size() > 0) {
+	thread_local LocalVector<SwapChain *> window_swap_chains;
+	window_swap_chains.clear();
+	for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
+		SwapChain *swap_chain = (SwapChain *)(p_swap_chains[i].id);
+		if (swap_chain->dxgi_present == nullptr) {
+			window_swap_chains.push_back(swap_chain);
+		}
+	}
+
+	if (p_cmd_buffers.size() > 0 || window_swap_chains.size() < p_swap_chains.size()) {
 		thread_local LocalVector<VkCommandBuffer> command_buffers;
 		thread_local LocalVector<VkSemaphore> present_semaphores;
 		thread_local LocalVector<VkSemaphore> signal_semaphores;
 		command_buffers.clear();
 		present_semaphores.clear();
 		signal_semaphores.clear();
+		thread_local LocalVector<uint64_t> signal_values;
+		signal_values.clear();
 
 		for (uint32_t i = 0; i < p_cmd_buffers.size(); i++) {
 			const CommandBufferInfo *command_buffer = (const CommandBufferInfo *)(p_cmd_buffers[i].id);
@@ -3524,6 +3552,12 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 
 		for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
 			const SwapChain *swap_chain = (const SwapChain *)(p_swap_chains[i].id);
+			if (swap_chain->dxgi_present != nullptr) {
+				signal_values.resize_initialized(signal_semaphores.size());
+				signal_semaphores.push_back(swap_chain->dxgi_present->get_semaphore());
+				signal_values.push_back(swap_chain->dxgi_present->get_signal_value());
+				continue;
+			}
 			VkSemaphore semaphore = swap_chain->present_semaphores[swap_chain->image_index];
 			present_semaphores.push_back(semaphore);
 			signal_semaphores.push_back(semaphore);
@@ -3538,6 +3572,18 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		submit_info.pCommandBuffers = command_buffers.ptr();
 		submit_info.signalSemaphoreCount = signal_semaphores.size();
 		submit_info.pSignalSemaphores = signal_semaphores.ptr();
+
+		VkTimelineSemaphoreSubmitInfo timeline_info = {};
+		if (!wait_values.is_empty() || !signal_values.is_empty()) {
+			wait_values.resize_initialized(wait_semaphores.size());
+			signal_values.resize_initialized(signal_semaphores.size());
+			timeline_info.sType = VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO;
+			timeline_info.waitSemaphoreValueCount = wait_values.size();
+			timeline_info.pWaitSemaphoreValues = wait_values.ptr();
+			timeline_info.signalSemaphoreValueCount = signal_values.size();
+			timeline_info.pSignalSemaphoreValues = signal_values.ptr();
+			submit_info.pNext = &timeline_info;
+		}
 
 		device_queue.submit_mutex.lock();
 		err = vkQueueSubmit(device_queue.queue, 1, &submit_info, vk_fence);
@@ -3567,15 +3613,24 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		}
 	}
 
-	if (p_swap_chains.size() > 0) {
+	for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
+		SwapChain *swap_chain = (SwapChain *)(p_swap_chains[i].id);
+		if (swap_chain->dxgi_present != nullptr) {
+			if (!swap_chain->dxgi_present->present(swap_chain->image_index)) {
+				context_driver->surface_set_needs_resize(swap_chain->surface, true);
+			}
+			swap_chain->image_index = UINT_MAX;
+		}
+	}
+
+	if (window_swap_chains.size() > 0) {
 		thread_local LocalVector<VkSwapchainKHR> swapchains;
 		thread_local LocalVector<uint32_t> image_indices;
 		thread_local LocalVector<VkResult> results;
 		swapchains.clear();
 		image_indices.clear();
 
-		for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
-			SwapChain *swap_chain = (SwapChain *)(p_swap_chains[i].id);
+		for (const SwapChain *swap_chain : window_swap_chains) {
 			swapchains.push_back(swap_chain->vk_swapchain);
 			DEV_ASSERT(swap_chain->image_index < swap_chain->images.size());
 			image_indices.push_back(swap_chain->image_index);
@@ -3592,10 +3647,10 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 		present_info.pImageIndices = image_indices.ptr();
 		present_info.pResults = results.ptr();
 
-		const uint32_t own_family = ((const SwapChain *)(p_swap_chains[0].id))->own_present_family;
+		const uint32_t own_family = window_swap_chains[0]->own_present_family;
 		Queue &present_queue = own_family != UINT32_MAX ? queue_families[own_family][0] : device_queue;
-		for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
-			((SwapChain *)(p_swap_chains[i].id))->last_present_queue = &present_queue;
+		for (SwapChain *swap_chain : window_swap_chains) {
+			swap_chain->last_present_queue = &present_queue;
 		}
 		present_queue.submit_mutex.lock();
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
@@ -3612,8 +3667,8 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 
 		// Set the index to an invalid value. If any of the swap chains returned out of date, indicate it should be resized the next time it's acquired.
 		bool any_result_is_out_of_date = false;
-		for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
-			SwapChain *swap_chain = (SwapChain *)(p_swap_chains[i].id);
+		for (uint32_t i = 0; i < window_swap_chains.size(); i++) {
+			SwapChain *swap_chain = window_swap_chains[i];
 			swap_chain->image_index = UINT_MAX;
 			if (results[i] == VK_ERROR_OUT_OF_DATE_KHR) {
 				context_driver->surface_set_needs_resize(swap_chain->surface, true);
@@ -3932,6 +3987,10 @@ void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
 	}
 	swap_chain->own_present_family = UINT32_MAX;
 
+	if (swap_chain->dxgi_present != nullptr) {
+		swap_chain->dxgi_present->release_images();
+	}
+
 	if (swap_chain->vk_swapchain != VK_NULL_HANDLE) {
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
 		if (swappy_frame_pacer_enable) {
@@ -3962,6 +4021,43 @@ void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
 	}
 
 	swap_chain->present_semaphores.clear();
+}
+
+void RenderingDeviceDriverVulkan::_free_dxgi_present(SwapChain *p_swap_chain) {
+	if (p_swap_chain->dxgi_present == nullptr) {
+		return;
+	}
+	if (p_swap_chain->dxgi_command_queue != nullptr) {
+		const VkSemaphore semaphore = p_swap_chain->dxgi_present->get_semaphore();
+		MutexLock lock(p_swap_chain->dxgi_command_queue->semaphores_mutex);
+		LocalVector<Pair<VkSemaphore, uint64_t>> &waits = p_swap_chain->dxgi_command_queue->pending_timeline_waits;
+		for (uint32_t i = waits.size(); i > 0; i--) {
+			if (waits[i - 1].first == semaphore) {
+				waits.remove_at_unordered(i - 1);
+			}
+		}
+		p_swap_chain->dxgi_command_queue = nullptr;
+	}
+	memdelete(p_swap_chain->dxgi_present);
+	p_swap_chain->dxgi_present = nullptr;
+}
+
+bool RenderingDeviceDriverVulkan::_resize_dxgi_present(SwapChain *p_swap_chain, VkExtent2D p_extent, uint32_t p_images, VkPresentModeKHR p_present_mode, bool p_opaque) {
+	const RenderingContextDriverVulkan::Surface *surface = (const RenderingContextDriverVulkan::Surface *)(p_swap_chain->surface);
+	const bool fits = dxgi_present_support && p_opaque && !p_swap_chain->dxgi_present_failed && VulkanDxgiPresent::fits(p_swap_chain->format, p_swap_chain->color_space);
+	if (fits && p_swap_chain->dxgi_present == nullptr) {
+		const RenderingContextDriverVulkan::Functions &functions = context_driver->functions_get();
+		p_swap_chain->dxgi_present = VulkanDxgiPresent::create(physical_device, vk_device, functions.GetDeviceProcAddr, functions.GetPhysicalDeviceProperties2, surface->window);
+	}
+	if (fits && p_swap_chain->dxgi_present != nullptr && p_swap_chain->dxgi_present->resize(p_extent.width, p_extent.height, p_swap_chain->format, p_images, p_present_mode)) {
+		return true;
+	}
+	if (fits) {
+		p_swap_chain->dxgi_present_failed = true;
+		WARN_PRINT("Finished frames cannot be handed to this window through DXGI. Vulkan hands them over itself.");
+	}
+	_free_dxgi_present(p_swap_chain);
+	return false;
 }
 
 RenderingDeviceDriver::SwapChainID RenderingDeviceDriverVulkan::swap_chain_create(RenderingContextDriver::SurfaceID p_surface) {
@@ -4126,7 +4222,8 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 	swap_create_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
 	uint32_t sharing_families[2] = { command_queue->queue_family, 0 };
-	if (GLOBAL_GET("rendering/rendering_device/vsync/present_on_own_queue")) {
+	const bool uses_dxgi = _resize_dxgi_present(swap_chain, extent, desired_swapchain_images, present_mode, composite_alpha == VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR);
+	if (!uses_dxgi && GLOBAL_GET("rendering/rendering_device/vsync/present_on_own_queue")) {
 		for (uint32_t i = 0; i < queue_families.size() && swap_chain->own_present_family == UINT32_MAX; i++) {
 			const VkQueueFlags flags = queue_family_properties[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT);
 			if (i != command_queue->queue_family && flags == VK_QUEUE_COMPUTE_BIT && !queue_families[i].is_empty() && context_driver->queue_family_supports_present(physical_device, i, swap_chain->surface)) {
@@ -4159,10 +4256,12 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	swap_create_info.compositeAlpha = composite_alpha;
 	swap_create_info.presentMode = present_mode;
 	swap_create_info.clipped = true;
-	err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+	if (!uses_dxgi) {
+		err = device_functions.CreateSwapchainKHR(vk_device, &swap_create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_SWAPCHAIN_KHR), &swap_chain->vk_swapchain);
+	}
 	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan swapchain (VkResult error %d).", err));
 	if (!OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS").is_empty()) {
-		print_line(vformat("[GARDEN_WINDOW] images=%d format=%d color_space=%d present_mode=%d size=%dx%d own_queue_family=%d", (int64_t)desired_swapchain_images, (int64_t)swap_chain->format, (int64_t)swap_chain->color_space, (int64_t)present_mode, (int64_t)extent.width, (int64_t)extent.height, (int64_t)(int32_t)swap_chain->own_present_family));
+		print_line(vformat("[GARDEN_WINDOW] images=%d format=%d color_space=%d present_mode=%d size=%dx%d own_queue_family=%d dxgi=%s", (int64_t)desired_swapchain_images, (int64_t)swap_chain->format, (int64_t)swap_chain->color_space, (int64_t)present_mode, (int64_t)extent.width, (int64_t)extent.height, (int64_t)(int32_t)swap_chain->own_present_family, uses_dxgi));
 	}
 
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
@@ -4196,12 +4295,20 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 #endif
 
 	uint32_t image_count = 0;
-	err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, nullptr);
-	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
+	if (uses_dxgi) {
+		image_count = swap_chain->dxgi_present->get_image_count();
+		swap_chain->images.resize(image_count);
+		for (uint32_t i = 0; i < image_count; i++) {
+			swap_chain->images[i] = swap_chain->dxgi_present->get_image(i);
+		}
+	} else {
+		err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, nullptr);
+		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
 
-	swap_chain->images.resize(image_count);
-	err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, swap_chain->images.ptr());
-	ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
+		swap_chain->images.resize(image_count);
+		err = device_functions.GetSwapchainImagesKHR(vk_device, swap_chain->vk_swapchain, &image_count, swap_chain->images.ptr());
+		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't get Vulkan swapchain images (VkResult error %d).", err));
+	}
 
 	VkImageViewCreateInfo view_create_info = {};
 	view_create_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -4242,7 +4349,7 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
 	attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
 	attachment.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-	attachment.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+	attachment.finalLayout = uses_dxgi ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 
 	VkAttachmentReference2KHR color_reference = {};
 	color_reference.sType = VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2_KHR;
@@ -4289,6 +4396,7 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 		framebuffer->vk_framebuffer = vk_framebuffer;
 		framebuffer->swap_chain_image = swap_chain->images[i];
 		framebuffer->swap_chain_image_subresource_range = view_create_info.subresourceRange;
+		framebuffer->dxgi_queue_family = uses_dxgi ? command_queue->queue_family : UINT32_MAX;
 		swap_chain->framebuffers.push_back(RDD::FramebufferID(framebuffer));
 	}
 
@@ -4315,10 +4423,24 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 
 	CommandQueue *command_queue = (CommandQueue *)(p_cmd_queue.id);
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
-	if ((swap_chain->vk_swapchain == VK_NULL_HANDLE) || context_driver->surface_get_needs_resize(swap_chain->surface)) {
+	const bool uses_dxgi = swap_chain->dxgi_present != nullptr && swap_chain->framebuffers.size() > 0;
+	if ((swap_chain->vk_swapchain == VK_NULL_HANDLE && !uses_dxgi) || context_driver->surface_get_needs_resize(swap_chain->surface)) {
 		// The surface does not have a valid swap chain or it indicates it requires a resize.
 		r_resize_required = true;
 		return FramebufferID();
+	}
+
+	if (uses_dxgi) {
+		swap_chain->dxgi_command_queue = command_queue;
+		swap_chain->image_index = swap_chain->dxgi_present->take_next_image();
+		const uint64_t free_at = swap_chain->dxgi_present->get_wait_value(swap_chain->image_index);
+		if (free_at > 0) {
+			MutexLock lock(command_queue->semaphores_mutex);
+			command_queue->pending_timeline_waits.push_back({ swap_chain->dxgi_present->get_semaphore(), free_at });
+		}
+		Framebuffer *framebuffer = (Framebuffer *)(swap_chain->framebuffers[swap_chain->image_index].id);
+		framebuffer->swap_chain_acquired = true;
+		return swap_chain->framebuffers[swap_chain->image_index];
 	}
 
 	VkResult err;
@@ -4492,6 +4614,7 @@ void RenderingDeviceDriverVulkan::swap_chain_free(SwapChainID p_swap_chain) {
 
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
 	_swap_chain_release(swap_chain);
+	_free_dxgi_present(swap_chain);
 
 	memdelete(swap_chain);
 }
@@ -6016,6 +6139,19 @@ void RenderingDeviceDriverVulkan::command_end_render_pass(CommandBufferID p_cmd_
 		}
 	} else {
 		vkCmdEndRenderPass(command_buffer->vk_command_buffer);
+	}
+
+	if (command_buffer->active_framebuffer->dxgi_queue_family != UINT32_MAX) {
+		VkImageMemoryBarrier image_barrier = {};
+		image_barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+		image_barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+		image_barrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+		image_barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+		image_barrier.srcQueueFamilyIndex = command_buffer->active_framebuffer->dxgi_queue_family;
+		image_barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+		image_barrier.image = command_buffer->active_framebuffer->swap_chain_image;
+		image_barrier.subresourceRange = command_buffer->active_framebuffer->swap_chain_image_subresource_range;
+		vkCmdPipelineBarrier(command_buffer->vk_command_buffer, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &image_barrier);
 	}
 
 	command_buffer->active_render_pass = nullptr;

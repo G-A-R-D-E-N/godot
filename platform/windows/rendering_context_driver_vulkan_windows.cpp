@@ -65,6 +65,7 @@ RenderingContextDriver::SurfaceID RenderingContextDriverVulkanWindows::surface_c
 
 	Surface *surface = memnew(Surface);
 	surface->vk_surface = vk_surface;
+	surface->window = wpd->window;
 	return SurfaceID(surface);
 }
 

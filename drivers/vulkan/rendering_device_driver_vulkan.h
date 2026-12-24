@@ -37,6 +37,7 @@
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
 #include "drivers/vulkan/vulkan_atomic64_ext.h"
 #include "drivers/vulkan/vulkan_cluster_rays_ext.h"
+#include "drivers/vulkan/vulkan_dxgi_present.h"
 #include "drivers/vulkan/vulkan_mesh_shader_ext.h"
 #include "drivers/vulkan/vulkan_omm_types.h"
 #include "drivers/vulkan/vulkan_ser_types.h"
@@ -173,6 +174,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	RenderingShaderContainerFormatVulkan shader_container_format;
 	bool buffer_device_address_support = false;
 	bool draw_indirect_count_support = false;
+	bool dxgi_present_support = false;
 	bool memory_budget_support = false;
 	bool vulkan_memory_model_support = false;
 	bool vulkan_memory_model_device_scope_support = false;
@@ -405,6 +407,7 @@ private:
 		LocalVector<uint32_t> pending_semaphores_for_fence;
 		LocalVector<uint32_t> free_image_semaphores;
 		LocalVector<Pair<Fence *, uint32_t>> image_semaphores_for_fences;
+		LocalVector<Pair<VkSemaphore, uint64_t>> pending_timeline_waits;
 		BinaryMutex semaphores_mutex;
 		uint32_t queue_family = 0;
 		uint32_t queue_index = 0;
@@ -467,6 +470,9 @@ private:
 		int pre_transform_rotation_degrees = 0;
 		uint32_t image_index = 0;
 		uint32_t own_present_family = UINT32_MAX;
+		VulkanDxgiPresent *dxgi_present = nullptr;
+		bool dxgi_present_failed = false;
+		CommandQueue *dxgi_command_queue = nullptr;
 		Queue *last_present_queue = nullptr;
 #ifdef ANDROID_ENABLED
 		uint64_t refresh_duration = 0;
@@ -475,6 +481,8 @@ private:
 
 	bool _determine_swap_chain_format(RenderingContextDriver::SurfaceID p_surface, VkFormat &r_format, VkColorSpaceKHR &r_color_space, RDD::ColorSpace &r_rdd_color_space);
 	void _swap_chain_release(SwapChain *p_swap_chain);
+	void _free_dxgi_present(SwapChain *p_swap_chain);
+	bool _resize_dxgi_present(SwapChain *p_swap_chain, VkExtent2D p_extent, uint32_t p_images, VkPresentModeKHR p_present_mode, bool p_opaque);
 
 public:
 	virtual SwapChainID swap_chain_create(RenderingContextDriver::SurfaceID p_surface) override final;
@@ -502,6 +510,7 @@ private:
 		// Only filled in by a framebuffer created by a swap chain. Unused otherwise.
 		VkImage swap_chain_image = VK_NULL_HANDLE;
 		VkImageSubresourceRange swap_chain_image_subresource_range = {};
+		uint32_t dxgi_queue_family = UINT32_MAX;
 		bool swap_chain_acquired = false;
 	};
 

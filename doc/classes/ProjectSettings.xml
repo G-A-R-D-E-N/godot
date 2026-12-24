@@ -4326,6 +4326,11 @@
 			If [code]true[/code], finished frames are handed to the window on a second queue of the GPU, if it has one that supports this. The next frame then does not have to wait for the hand-over.
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver.
 		</member>
+		<member name="rendering/rendering_device/vsync/present_through_dxgi" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], finished frames are handed to the window through DXGI, the way Direct3D programs do it, instead of through a Vulkan swapchain. The GPU then waits for a free image of the engine's own instead of an image of the window, which helps when the window is composed by the desktop. Falls back to a Vulkan swapchain when the window is transparent, uses HDR output, or the graphics driver cannot share images with Direct3D 11.
+			While this is in use, [member rendering/rendering_device/vsync/present_on_own_queue] has no effect.
+			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver on Windows.
+		</member>
 		<member name="rendering/rendering_device/vsync/swapchain_image_count" type="int" setter="" getter="" default="3">
 			The number of images the swapchain will consist of (back buffers + front buffer).
 			[code]2[/code] corresponds to double-buffering and [code]3[/code] to triple-buffering.
