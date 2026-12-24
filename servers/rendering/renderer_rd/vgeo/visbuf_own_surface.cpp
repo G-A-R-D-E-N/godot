@@ -36,8 +36,6 @@
 
 using namespace RendererRD;
 
-static constexpr uint32_t FLAG_WEATHER = 1u << 22;
-
 static float _read_shown_float(const StringName &p_name, float p_default) {
 	const Variant value = MaterialStorage::get_singleton()->global_shader_parameter_get_shown(p_name);
 	return value.is_num() ? float(value) : p_default;
@@ -68,7 +66,7 @@ void VisbufPass::_update_own_surface(float p_exposure_normalization) {
 		ubo.weather_more[1] = _read_shown_float(SNAME("weather_surface_ice"), 0.0f);
 	}
 	if (ubo.weather[0] > 0.0f || ubo.weather[1] > 0.0f || ubo.weather[2] > 0.0f || ubo.weather_more[1] > 0.0f) {
-		own_surface_flags = FLAG_WEATHER;
+		own_surface_flags = OWN_LIGHT_WEATHER;
 		ubo.weather_more[0] = _read_shown_float(SNAME("weather_surface_time"), 0.0f);
 		ubo.weather_more[2] = _read_shown_float(SNAME("weather_surface_pbr_ready"), 0.0f);
 		ubo.weather_more[3] = _read_shown_float(SNAME("weather_precip_occlusion_enabled"), 0.0f);

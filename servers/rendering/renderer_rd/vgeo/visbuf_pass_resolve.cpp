@@ -303,8 +303,17 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	const uint32_t buckets = MIN(p_inputs.active_bucket_count, MAX_MATERIAL_BUCKETS);
 	const bool direct_grid = (buckets <= 1u);
 
+	RID pipeline = material_resolve_pipelines[active];
+	if (GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_resolve_variants")) {
+		const uint32_t switches = output_flags & RESOLVE_VARIANT_SWITCHES;
+		const RID variant = material_resolve_variants.get_pipeline({ shader, switches }, switches, false, RSE::PIPELINE_SOURCE_SPECIALIZATION);
+		if (variant.is_valid()) {
+			pipeline = variant;
+		}
+	}
+
 	RD::ComputeListID cl = rd->compute_list_begin();
-	rd->compute_list_bind_compute_pipeline(cl, material_resolve_pipelines[active]);
+	rd->compute_list_bind_compute_pipeline(cl, pipeline);
 	rd->compute_list_bind_uniform_set(cl, uniform_set, 0);
 	rd->compute_list_bind_uniform_set(cl, material_table.get_bindless_uniform_set(), 1);
 	if (direct_grid) {

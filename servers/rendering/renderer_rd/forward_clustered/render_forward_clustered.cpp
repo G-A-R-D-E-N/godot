@@ -2860,7 +2860,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 	scene_state.skin_from = UINT32_MAX;
 	const RSE::EnvironmentBG background = is_environment(p_render_data->environment) ? environment_get_background(p_render_data->environment) : RSE::ENV_BG_CLEAR_COLOR;
-	if (scene_state.used_sss && !_has_cluster_surfaces() && background != RSE::ENV_BG_KEEP && background != RSE::ENV_BG_CANVAS && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !_is_variant_wait_running(rb_data->separate_specular_wait) && !scene_state.used_opaque_stencil && !using_motion_pass && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart")) {
+	if (scene_state.used_sss && (!_has_cluster_surfaces() || cluster_draw.mode == CLUSTERS_RESOLVE) && background != RSE::ENV_BG_KEEP && background != RSE::ENV_BG_CANVAS && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !_is_variant_wait_running(rb_data->separate_specular_wait) && !scene_state.used_opaque_stencil && !using_motion_pass && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart")) {
 		_move_skin_to_end();
 	}
 	render_list[RENDER_LIST_MOTION].sort_by_key(merge_across_depth);
@@ -3271,7 +3271,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	_update_render_base_uniform_set();
 
 	const uint32_t opaque_count = render_list[RENDER_LIST_OPAQUE].elements.size();
-	const bool draws_skin_apart = scene_state.skin_from < opaque_count && using_sss && !load_color && !visbuf_active;
+	const bool draws_skin_apart = scene_state.skin_from < opaque_count && using_sss && !load_color && (!visbuf_active || cluster_draw.mode == CLUSTERS_RESOLVE);
 	uint32_t opaque_pass_uniform_buffer_index = _setup_environment(p_render_data, is_reflection_probe, screen_size, screen_size, p_default_bg_color, true, using_upscaling || draws_skin_apart);
 
 	RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, p_render_data, is_multiview, radiance_texture, samplers, opaque_pass_uniform_buffer_index, true);

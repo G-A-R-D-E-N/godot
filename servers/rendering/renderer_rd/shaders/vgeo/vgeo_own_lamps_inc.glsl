@@ -4,9 +4,11 @@
 #define OWN_LIGHT_PROBES (1u << 19)
 #define OWN_LIGHT_NORMALS_ONLY (1u << 20)
 #define OWN_LIGHT_BOUNCE (1u << 21)
+#define OWN_LIGHT_WEATHER (1u << 22)
 #define OWN_LIGHT_SCREEN_MIRROR (1u << 23)
 #define OWN_LIGHT_BOUNCE_SOURCE (1u << 24)
 #define OWN_LIGHT_MIRROR_SOURCE (1u << 25)
+#define OWN_LIGHT_SKIP_COVERED (1u << 26)
 
 #define MAX_VIEWS 2
 #include "../decal_data_inc.glsl"
@@ -349,6 +351,16 @@ vec3 own_other_sun_haze(vec3 p_view_ray) {
 
 bool own_is_visible(ivec2 p_pixel, vec4 p_clip) {
 	return p_clip.z >= texelFetch(sampler2D(scene_depth_buffer, clamp_linear_sampler), p_pixel, 0).r * p_clip.w * 0.999;
+}
+
+bool own_is_covered(ivec2 p_pixel, vec4 p_corner0, vec4 p_corner1, vec4 p_corner2) {
+	float slack = 0.002 + 2e-6 * dot(abs(resolve_frame.camera_pos_exposure.xyz), vec3(1.0));
+	vec3 to_viewer = vec3(resolve_frame.view_matrix[0].z, resolve_frame.view_matrix[1].z, resolve_frame.view_matrix[2].z);
+	vec4 moved = resolve_frame.view_proj * vec4(to_viewer * slack, 0.0);
+	float seen_depth = max(texelFetch(sampler2D(scene_depth_buffer, clamp_linear_sampler), p_pixel, 0).r - 1.2e-7, 0.0) * 0.999;
+	vec3 z = vec3(p_corner0.z, p_corner1.z, p_corner2.z) + moved.z;
+	vec3 w = vec3(p_corner0.w, p_corner1.w, p_corner2.w) + moved.w;
+	return all(lessThan(z, seen_depth * w));
 }
 
 float own_occlusion(vec2 p_frag_coord) {

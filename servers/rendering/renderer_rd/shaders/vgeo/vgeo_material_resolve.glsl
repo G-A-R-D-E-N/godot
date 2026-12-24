@@ -143,6 +143,13 @@ layout(push_constant, std430) uniform Params {
 	uint pad2;
 } params;
 
+layout(constant_id = 0) const uint sc_known_switches = 0u;
+layout(constant_id = 1) const uint sc_switches = 0u;
+
+bool has_switch(uint p_flag) {
+	return ((sc_known_switches & p_flag) != 0u ? sc_switches & p_flag : params.output_flags & p_flag) != 0u;
+}
+
 #include "vgeo_own_surface_inc.glsl"
 
 bool fetch_vis_payload(ivec2 p_pixel, out uint r_payload) {
@@ -412,7 +419,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	}
 	float specular = clamp(2.5 * sqrt(max(dielectric.r, max(dielectric.g, dielectric.b))), 0.0, 1.0);
 	vec3 f0 = mix(vec3(0.16 * specular * specular), diffuse_albedo, p.metallic);
-	bool has_decal = (params.output_flags & OWN_LIGHT_DECALS) != 0u && !p.engine_sky && own_decal_coverage > 0.0;
+	bool has_decal = has_switch(OWN_LIGHT_DECALS) && !p.engine_sky && own_decal_coverage > 0.0;
 	vec3 base_albedo = vec3(0.0);
 	vec3 decaled_albedo = vec3(0.0);
 	if (has_decal) {
@@ -470,7 +477,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	}
 	vec3 seen_share = open_share;
 	vec4 bounced = vec4(0.0);
-	if ((params.output_flags & OWN_LIGHT_BOUNCE) != 0u) {
+	if (has_switch(OWN_LIGHT_BOUNCE)) {
 		bounced = own_bounced_light(p_frag_coord);
 		if ((implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES) != 0u) {
 			open_share = own_ambient_occlusion(min(p.occlusion, 1.0 - bounced.a), p.albedo);
@@ -493,7 +500,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	}
 
 	vec4 probe_mirror = vec4(0.0);
-	if ((params.output_flags & OWN_LIGHT_PROBES) != 0u) {
+	if (has_switch(OWN_LIGHT_PROBES)) {
 		own_probe_light(p, ambient_light, probe_mirror);
 	}
 
@@ -502,7 +509,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	vec3 metal_albedo = has_decal ? own_base_albedo : p.albedo;
 	vec3 metal_sky = metal_albedo + (max(gloss, metal_albedo) - metal_albedo) * fv5;
 	vec3 base_weight = (has_decal ? own_base_albedo : p.albedo) * (p.specular_adds || p.engine_sky ? vec3(1.0) : vec3(1.0) - dielectric_sky) * (1.0 - (has_decal ? own_base_metallic : p.metallic));
-	if ((params.output_flags & OWN_LIGHT_BOUNCE_SOURCE) != 0u) {
+	if (has_switch(OWN_LIGHT_BOUNCE_SOURCE)) {
 		own_bounce_source = p.engine_sky ? own_direct_diffuse : own_direct_diffuse / clamp(base_weight / max(diffuse_albedo, vec3(1e-3)), vec3(0.25), vec3(1.0));
 	}
 	vec3 ambient_weight = base_weight;
@@ -510,7 +517,7 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 		ambient_weight = base_weight * (1.0 - own_decal_coverage) + (decaled_albedo - base_albedo * (1.0 - own_decal_coverage)) * (1.0 - p.metallic);
 	}
 	vec3 ambient = (ambient_light * open_share + bounced.rgb) * ambient_weight;
-	const bool has_screen_mirror = (params.output_flags & OWN_LIGHT_SCREEN_MIRROR) != 0u;
+	const bool has_screen_mirror = has_switch(OWN_LIGHT_SCREEN_MIRROR);
 	if ((resolve_frame.mirror_light.w > 0.5 || probe_mirror.a > 0.0 || has_screen_mirror) && (!p.no_sky_mirror || has_decal)) {
 		vec3 refl = reflect(-v, n);
 		refl = mix(refl, n, p.filtered_roughness * p.filtered_roughness);
@@ -715,6 +722,7 @@ void main() {
 	bool engine_sky = false;
 	bool burley = false;
 	vec4 glow = vec4(0.0, 0.0, 0.0, own_surface.glow.z);
+	bool covered = false;
 
 	if (valid_px) {
 		VisbufPlacement placement = placements.items[cref.placement_index];
@@ -728,7 +736,7 @@ void main() {
 
 		uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
 		VisbufMaterialDesc mat = material_table.materials[mat_idx];
-		if ((params.output_flags & (OWN_LIGHT_NORMALS_ONLY | (1u << 22u))) == OWN_LIGHT_NORMALS_ONLY) {
+		if (has_switch(OWN_LIGHT_NORMALS_ONLY) && !has_switch(OWN_LIGHT_WEATHER)) {
 			mat.flags &= ~33u;
 			mat.extra_flags &= ~1u;
 		}
@@ -751,6 +759,7 @@ void main() {
 		vec4 c0 = resolve_frame.view_proj * vec4(wp0, 1.0);
 		vec4 c1 = resolve_frame.view_proj * vec4(wp1, 1.0);
 		vec4 c2 = resolve_frame.view_proj * vec4(wp2, 1.0);
+		covered = (params.output_flags & OWN_LIGHT_SKIP_COVERED) != 0u && own_is_covered(pixel, c0, c1, c2);
 
 		VisbufBarycentrics bc = vgeo_compute_barycentrics(c0, c1, c2, pixel_ndc, resolve_frame.viewport_params.zw);
 		if (!bc.valid) {
@@ -876,7 +885,7 @@ void main() {
 			cam_dist = cam_dist_sq * inv_cam_dist;
 			view_dir = to_cam * inv_cam_dist;
 			own_light_begin(cref.batch_index, vec2(pixel) + 0.5, -to_cam, (wp1 - wp0) * bc.dbary_dx.y + (wp2 - wp0) * bc.dbary_dx.z, (wp1 - wp0) * bc.dbary_dy.y + (wp2 - wp0) * bc.dbary_dy.z);
-			if ((params.output_flags & (1u << 22u)) != 0u && (mat.extra_flags & 4096u) != 0u) {
+			if (has_switch(OWN_LIGHT_WEATHER) && (mat.extra_flags & 4096u) != 0u) {
 				OwnPlace at;
 				at.position = world_pos;
 				at.geo_normal = geo_normal;
@@ -901,7 +910,7 @@ void main() {
 				spec_ior = own.specular_ior;
 				compat_f0 = spec_ior < 0.0001;
 			}
-			if ((params.output_flags & OWN_LIGHT_DECALS) != 0u) {
+			if (has_switch(OWN_LIGHT_DECALS)) {
 				own_decals(geo_normal, albedo, world_normal, roughness, metallic, ao);
 			}
 			s_nrm[ly][lx] = vec4(world_normal, float(cref.placement_index + 1u));
@@ -911,7 +920,7 @@ void main() {
 	memoryBarrierShared();
 	barrier();
 
-	if (!valid_px) {
+	if (!valid_px || covered) {
 		return;
 	}
 
@@ -949,7 +958,7 @@ void main() {
 	surface.no_sky_mirror = no_sky_mirror;
 	surface.engine_sky = engine_sky;
 	surface.burley = burley;
-	uint debug_view = (params.output_flags >> 8u) & 3u;
+	uint debug_view = (has_switch(256u) ? 1u : 0u) | (has_switch(512u) ? 2u : 0u);
 	if (debug_view != 0u) {
 		surface.albedo = debug_view_color(debug_view, cref, m, tri_id);
 		surface.normal = geo_normal;
@@ -962,7 +971,7 @@ void main() {
 	}
 	roughness = surface.filtered_roughness;
 	metallic = surface.metallic;
-	if ((params.output_flags & OWN_LIGHT_NORMALS_ONLY) != 0u) {
+	if (has_switch(OWN_LIGHT_NORMALS_ONLY)) {
 		if (own_is_visible(pixel, resolve_frame.view_proj * vec4(world_pos, 1.0))) {
 			imageStore(out_normal_roughness, pixel, vec4(normalize(mat3(resolve_frame.view_matrix) * world_normal) * 0.5 + 0.5, roughness * (127.0 / 255.0)));
 		}
@@ -979,10 +988,10 @@ void main() {
 		haze = scene_haze((vec2(pixel) + 0.5) * resolve_frame.viewport_params.zw, world_pos, -view_dir, cam_dist);
 	}
 	shaded += emitted;
-	if ((params.output_flags & OWN_LIGHT_BOUNCE_SOURCE) != 0u) {
+	if (has_switch(OWN_LIGHT_BOUNCE_SOURCE)) {
 		imageStore(out_bounce_source, pixel, vec4(own_bounce_source + emitted * (engine_sky ? 1.0 : glow.a), -own_vertex.z));
 	}
-	if ((params.output_flags & OWN_LIGHT_MIRROR_SOURCE) != 0u) {
+	if (has_switch(OWN_LIGHT_MIRROR_SOURCE)) {
 		imageStore(out_mirror_source, pixel, vec4(shaded + own_hidden_mirror, -own_vertex.z));
 	}
 	shaded = shaded * haze.a + haze.rgb;

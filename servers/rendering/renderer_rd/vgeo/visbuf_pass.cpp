@@ -260,6 +260,23 @@ void VisbufPass::_init_compute_shaders() {
 	}
 	tile_classify_pipelines[active] = rd->compute_pipeline_create(tile_classify_shader.version_get_shader(tile_classify_version, active));
 	material_resolve_pipelines[active] = rd->compute_pipeline_create(material_resolve_shader.version_get_shader(material_resolve_version, active));
+	material_resolve_variants.set_creation_object_and_function(this, &VisbufPass::_create_resolve_variant);
+}
+
+void VisbufPass::_create_resolve_variant(ResolveVariantKey p_key) {
+	Vector<RD::PipelineSpecializationConstant> constants;
+	RD::PipelineSpecializationConstant constant;
+	constant.type = RD::PIPELINE_SPECIALIZATION_CONSTANT_TYPE_INT;
+	constant.constant_id = 0;
+	constant.int_value = RESOLVE_VARIANT_SWITCHES;
+	constants.push_back(constant);
+	constant.constant_id = 1;
+	constant.int_value = p_key.switches;
+	constants.push_back(constant);
+	const RID pipeline = RD::get_singleton()->compute_pipeline_create(p_key.shader, constants);
+	if (pipeline.is_valid()) {
+		material_resolve_variants.add_compiled_pipeline(p_key.switches, pipeline);
+	}
 }
 
 void VisbufPass::_init_graphics_shaders() {
@@ -567,6 +584,7 @@ void VisbufPass::cleanup() {
 		tile_classify_shader.version_free(tile_classify_version);
 		tile_classify_version = RID();
 	}
+	material_resolve_variants.clear_pipelines();
 	if (material_resolve_version.is_valid()) {
 		material_resolve_shader.version_free(material_resolve_version);
 		material_resolve_version = RID();

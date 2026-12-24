@@ -3173,7 +3173,7 @@
 			The largest [code]SSS_RADIUS[/code] that any material of the project writes, in meters. If greater than [code]0.0[/code], the subsurface scattering pass is skipped while every material that writes [code]SSS_RADIUS[/code] is so far away that this radius covers less than half a pixel, where the pass has no effect. If [code]0.0[/code], the pass runs whenever such a material is in view. A material that writes [code]SSS_RADIUS[/code] must write an [code]SSS_STRENGTH[/code] of [code]0.0[/code] wherever its radius is [code]0.0[/code], otherwise these pixels lose their blur at a distance.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/draw_skin_apart" type="bool" setter="" getter="" default="false">
-			If [code]true[/code], only the surfaces with subsurface scattering are drawn into separate diffuse and specular targets, in a render pass of their own after all other opaque surfaces. If [code]false[/code], one visible surface with subsurface scattering makes the whole opaque pass write both targets, which takes longer on the GPU. Not used together with temporal upscaling, screen-space reflections, screen-space indirect lighting or compositor effects that need the specular target. Only available in the Forward+ renderer.
+			If [code]true[/code], only the surfaces with subsurface scattering are drawn into separate diffuse and specular targets, in a render pass of their own after all other opaque surfaces. If [code]false[/code], one visible surface with subsurface scattering makes the whole opaque pass write both targets, which takes longer on the GPU. Not used together with temporal upscaling, screen-space reflections, screen-space indirect lighting, compositor effects that need the specular target or clusters drawn with the Normal Shader mode of [code]rendering/occlusion/cluster_draw_mode[/code]. Only available in the Forward+ renderer.
 		</member>
 		<member name="rendering/environment/subsurface_scattering/only_touched_tiles" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], subsurface scattering only works on the 8×8 pixel tiles that show a material with subsurface scattering, instead of copying the whole screen twice. The picture is the same. Only available in the Forward+ renderer.
@@ -4011,11 +4011,17 @@
 			The video memory that is reserved at the start for the geometry of the cluster renderer. A value close to what the project needs avoids pauses while the memory grows.
 			[b]Note:[/b] This property is only read when the project starts.
 		</member>
+		<member name="rendering/occlusion/visbuf_resolve_variants" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the pass that lights the mesh clusters uses a pipeline made for the features that the current frame needs, such as decals, reflection probes or wet surfaces, instead of testing them for every pixel. Each pipeline is compiled in the background when its combination of features is first seen. The general pipeline is used until then, so no frame waits. The picture is the same. Only available in the Forward+ renderer.
+		</member>
 		<member name="rendering/occlusion/visbuf_shadow_error_texels" type="float" setter="" getter="" default="0.0">
 			The largest difference, in points of the shadow map, between the drawn level of a cluster and the full detail in directional shadows. [code]0.0[/code] uses the mesh LOD threshold. Only used if [member rendering/occlusion/visbuf_shadows] is [code]true[/code].
 		</member>
 		<member name="rendering/occlusion/visbuf_shadows" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], directional shadows of surfaces in the cluster renderer are also drawn from clusters.
+		</member>
+		<member name="rendering/occlusion/visbuf_skip_covered_pixels" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the pass that lights the mesh clusters leaves out the pixels where another opaque object, such as terrain, a plant or a person, is in front of the whole cluster triangle and is drawn over it later. A triangle that reaches in front of the other object is still lit. Has no effect while an opaque material with a stencil mode is visible. Only available in the Forward+ renderer.
 		</member>
 		<member name="rendering/occlusion/visbuf_skip_kept_in_cull" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], culling on the CPU skips objects that are only drawn from clusters and whose shadow is kept.
