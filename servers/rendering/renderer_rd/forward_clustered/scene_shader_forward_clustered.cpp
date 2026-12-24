@@ -733,6 +733,7 @@ bool SceneShaderForwardClustered::MaterialData::update_parameters(const HashMap<
 		MutexLock lock(SceneShaderForwardClustered::singleton_mutex);
 		const uint64_t t2 = unlikely(diag_mat) ? OS::get_singleton()->get_ticks_usec() : 0;
 		measures_texture_size = shader_data->uses_streaming_lod;
+		cuts_out = shader_data->uses_alpha_discard();
 		const bool ret = update_parameters_uniform_set(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, uniform_set, shader_rid, SceneShaderForwardClustered::MATERIAL_UNIFORM_SET, true, true);
 		if (unlikely(diag_mat)) {
 			const uint64_t t3 = OS::get_singleton()->get_ticks_usec();

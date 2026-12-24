@@ -69,7 +69,7 @@ layout(push_constant, std430) uniform Params {
 	float exposure_scale;
 	uint nearest_motion;
 	float spread_memory;
-	uint pad0;
+	float step_ratio;
 }
 params;
 
@@ -326,8 +326,8 @@ vec3 clip_history_3x3(uvec2 group_pos, vec3 color_history, vec2 velocity_closest
 	// Use variance clipping as described in https://developer.download.nvidia.com/gameworks/events/GDC2016/msalvi_temporal_supersampling.pdf
 	float box_size = mix(0.0f, params.variance_dynamic, smoothstep(0.02f, 0.0f, length(velocity_closest)));
 	vec3 spread = sqrt(abs(color_avg2 - (color_avg * color_avg)));
-	spread_out = max(dot(spread, vec3(0.299, 0.587, 0.114)), remembered_spread);
-	vec3 dev = max(spread, vec3(remembered_spread)) * box_size;
+	spread_out = mix(dot(spread, vec3(0.299, 0.587, 0.114)), remembered_spread, params.spread_memory);
+	vec3 dev = (params.spread_memory > 0.0 ? max(spread, vec3(spread_out)) : spread) * box_size;
 	vec3 color_min = color_avg - dev;
 	vec3 color_max = color_avg + dev;
 
@@ -365,7 +365,7 @@ float get_factor_disocclusion(vec2 uv_reprojected, vec2 velocity) {
 		return 1.0;
 	}
 	vec2 velocity_texels = velocity * params.resolution;
-	vec2 prev_velocity_texels = velocity_previous * params.resolution;
+	vec2 prev_velocity_texels = velocity_previous * params.resolution * params.step_ratio;
 	float disocclusion = length(prev_velocity_texels - velocity_texels) - params.disocclusion_threshold;
 	return clamp(disocclusion * DISOCCLUSION_SCALE, 0.0, 1.0);
 }
@@ -382,7 +382,7 @@ float get_factor_garden_disocclusion(vec2 uv_reprojected, vec2 velocity, float m
 	if (any(isnan(velocity)) || any(isinf(velocity)) || any(isnan(prev_vel_id.xy)) || any(isinf(prev_vel_id.xy))) {
 		return 1.0 - mask;
 	}
-	float disocclusion = length((prev_vel_id.xy - velocity) * params.resolution) - params.disocclusion_threshold;
+	float disocclusion = length((prev_vel_id.xy * params.step_ratio - velocity) * params.resolution) - params.disocclusion_threshold;
 	return clamp(disocclusion * DISOCCLUSION_SCALE, 0.0, 1.0) * (1.0 - mask);
 }
 #endif
@@ -448,9 +448,12 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 	float factor_disocclusion = get_factor_disocclusion(uv_reprojected, velocity_own);
 #endif
 	float remembered_spread = 0.0;
-	if (params.spread_memory > 0.0 && in_screen && factor_disocclusion <= 0.0) {
+	if (params.spread_memory > 0.0 && in_screen) {
 		float kept = texelFetch(tex_history, clamp_reprojected_coord(uv_reprojected), 0).a;
-		remembered_spread = (1.0 / clamp(kept, 0.05, 1.0) - 1.0) * params.spread_memory;
+		remembered_spread = (1.0 / clamp(kept, 0.5, 1.0) - 1.0) * (1.0 - factor_disocclusion);
+#ifdef GARDEN_TAA
+		remembered_spread *= 1.0 - mask;
+#endif
 	}
 
 	// Get input color

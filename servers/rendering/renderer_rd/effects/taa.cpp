@@ -64,7 +64,7 @@ TAA::~TAA() {
 	taa_shader.version_free(shader_version);
 }
 
-void TAA::resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_prev_velocity, RID p_history, RID p_reactive, Size2 p_resolution, float p_z_near, float p_z_far, bool p_garden, RID p_rejected, RID p_reactivity, RID p_average_luminance, float p_exposure_scale) {
+void TAA::resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_prev_velocity, RID p_history, RID p_reactive, Size2 p_resolution, float p_z_near, float p_z_far, bool p_garden, RID p_rejected, RID p_reactivity, RID p_average_luminance, float p_exposure_scale, float p_step_ratio) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
@@ -91,6 +91,7 @@ void TAA::resolve(RID p_frame, RID p_temp, RID p_depth, RID p_velocity, RID p_pr
 	push_constant.exposure_scale = p_exposure_scale;
 	push_constant.nearest_motion = GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_nearest_motion") ? 1 : 0;
 	push_constant.spread_memory = p_exposure_scale > 0.0f ? CLAMP(GLOBAL_GET_CACHED(float, "rendering/anti_aliasing/quality/taa_spread_memory"), 0.0f, 0.98f) : 0.0f;
+	push_constant.step_ratio = p_step_ratio;
 
 	RD::ComputeListID compute_list = RD::get_singleton()->compute_list_begin();
 	RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, rejected ? (garden ? garden_rejected_pipeline : rejected_pipeline) : (garden ? garden_pipeline : pipeline));
@@ -134,7 +135,7 @@ bool TAA::_can_write_to_blur_texture(const Ref<RenderSceneBuffersRD> &p_render_b
 	return blur.format == p_format && (blur.usage_bits & RD::TEXTURE_USAGE_STORAGE_BIT) && int(blur.width) == size.x && int(blur.height) == size.y;
 }
 
-void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_format, float p_z_near, float p_z_far, bool p_garden, bool p_reset, bool p_rejected_history, const RID *p_reactivity, RID p_average_luminance, float p_exposure_scale) {
+void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_format, float p_z_near, float p_z_far, bool p_garden, bool p_reset, bool p_rejected_history, const RID *p_reactivity, RID p_average_luminance, float p_exposure_scale, float p_time_step) {
 	CopyEffects *copy_effects = CopyEffects::get_singleton();
 
 	uint32_t view_count = p_render_buffers->get_view_count();
@@ -151,22 +152,26 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 	}
 
 	ObjectID rb_id = p_render_buffers->get_instance_id();
-	if (history_flip.size() > 64) {
+	if (histories.size() > 64) {
 		LocalVector<ObjectID> stale;
-		for (const KeyValue<ObjectID, bool> &E : history_flip) {
+		for (const KeyValue<ObjectID, History> &E : histories) {
 			if (ObjectDB::get_instance(E.key) == nullptr) {
 				stale.push_back(E.key);
 			}
 		}
 		for (ObjectID id : stale) {
-			history_flip.erase(id);
+			histories.erase(id);
 		}
 	}
-	bool &flip = history_flip[rb_id];
+	History &kept = histories[rb_id];
+	bool &flip = kept.flip;
 	if (just_allocated || p_reset) {
 		flip = false;
 	}
 	const bool resolves = !just_allocated && !p_reset;
+	const bool evens_motion = GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/taa_even_motion") && resolves && p_time_step > 0.0f && kept.time_step > 0.0f;
+	const float step_ratio = evens_motion ? CLAMP(p_time_step / kept.time_step, 0.05f, 20.0f) : 1.0f;
+	kept.time_step = p_time_step;
 	const bool keeps_one = _can_write_to_blur_texture(p_render_buffers, p_format);
 	const bool has_second = p_render_buffers->has_texture(RB_SCOPE_TAA_SECOND, RB_TAA_HISTORY);
 	if (keeps_one && has_second && !flip) {
@@ -191,7 +196,7 @@ void TAA::process(Ref<RenderSceneBuffersRD> p_render_buffers, RD::DataFormat p_f
 			RID depth_texture = p_render_buffers->get_depth_texture(v);
 			RID taa_write = keeps_one ? p_render_buffers->get_texture_slice(RB_SCOPE_BUFFERS, RB_TEX_BLUR_0, v, 0) : p_render_buffers->get_texture_slice(write_scope, RB_TAA_HISTORY, v, 0);
 			RID reactive = p_render_buffers->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE) ? p_render_buffers->get_reactive_buffer(false, v) : TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
-			resolve(internal_texture, taa_write, depth_texture, velocity_buffer, taa_prev_velocity, taa_history, reactive, Size2(internal_size.x, internal_size.y), p_z_near, p_z_far, p_garden, rejected, p_reactivity ? p_reactivity[v] : RID(), p_average_luminance, p_exposure_scale);
+			resolve(internal_texture, taa_write, depth_texture, velocity_buffer, taa_prev_velocity, taa_history, reactive, Size2(internal_size.x, internal_size.y), p_z_near, p_z_far, p_garden, rejected, p_reactivity ? p_reactivity[v] : RID(), p_average_luminance, p_exposure_scale, step_ratio);
 			copy_effects->copy_to_rect(taa_write, internal_texture, Rect2(0, 0, internal_size.x, internal_size.y), false, false, false, false, true);
 			if (keeps_one) {
 				copy_effects->copy_to_rect(taa_write, p_render_buffers->get_texture_slice(SNAME("taa"), RB_TAA_HISTORY, v, 0), Rect2(0, 0, internal_size.x, internal_size.y));

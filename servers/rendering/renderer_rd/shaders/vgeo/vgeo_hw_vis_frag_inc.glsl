@@ -49,25 +49,30 @@ void main() {
 		VisbufMaterialDesc mat = material_table.materials[v_mat_id];
 		float soften = float((v_alpha_clip >> 16u) & 0xFFu) * (1.0 / 32.0);
 		float mip_back = float(v_alpha_clip >> 24u) * (1.0 / 64.0);
+		float keep_thin = float((v_alpha_clip >> 2u) & 0x3Fu) * (1.0 / 63.0);
+		float alpha_lod = 0.0;
 		float a = float((mat.flags >> 16u) & 0xFFu) * (1.0 / 255.0);
 		if ((mat.extra_flags & VGEO_MATERIAL_VERTEX_ALPHA) != 0u) {
 			a *= v_uv_alpha.z;
 		}
 		if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < uint(VGEO_MAX_TEXTURES)) {
 			vec2 suv = v_uv_alpha.xy * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
-			if ((mat.extra_flags & 16u) != 0u) {
+			if ((mat.extra_flags & 16u) != 0u || keep_thin > 0.0) {
 				vec2 tex_size = vec2(textureSize(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), 0));
 				vec2 suv_dx = dFdx(suv) * tex_size;
 				vec2 suv_dy = dFdy(suv) * tex_size;
-				float alpha_lod = 0.5 * log2(max(max(dot(suv_dx, suv_dx), dot(suv_dy, suv_dy)), 1e-8));
+				alpha_lod = 0.5 * log2(max(max(dot(suv_dx, suv_dx), dot(suv_dy, suv_dy)), 1e-8));
+			}
+			if ((mat.extra_flags & 16u) != 0u) {
 				a *= textureLod(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv, alpha_lod + mip_back).a;
 			} else {
 				a *= texture(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), suv, mip_back).a;
 			}
 		}
 		float thresh = float((mat.flags >> 8u) & 0xFFu) * (1.0 / 255.0);
-		if (soften > 0.0 && thresh > 0.0) {
-			float width = clamp(fwidth(a) * soften, 0.001, max(2.0 * min(thresh, 1.0 - thresh), 0.001));
+		if (soften + keep_thin > 0.0 && thresh > 0.0) {
+			float widest = max(2.0 * min(thresh, 1.0 - thresh), 0.001);
+			float width = max(clamp(fwidth(a) * soften, 0.001, widest), widest * keep_thin * clamp(alpha_lod, 0.0, 1.0));
 			float cover = (a - thresh + 0.0005) / width + 0.5;
 			gone = gone || cover <= vgeo_get_dot(pixel, v_alpha_clip >> 8u) + 1.0 / 32.0;
 		} else {

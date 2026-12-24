@@ -3978,7 +3978,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				}
 				exposure_scale *= average_luminance.is_valid() ? RSG::camera_attributes->camera_attributes_get_auto_exposure_scale(p_render_data->camera_attributes) : rb->get_luminance_multiplier();
 			}
-			taa->process(rb, rb->get_base_data_format(), p_render_data->scene_data->z_near, p_render_data->scene_data->z_far, GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/garden_taa"), reset_history || p_render_data->water_reset_history, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_REJECTED_HISTORY, p_render_data->water_temporal_reactivity, average_luminance, exposure_scale);
+			taa->process(rb, rb->get_base_data_format(), p_render_data->scene_data->z_near, p_render_data->scene_data->z_far, GLOBAL_GET_CACHED(bool, "rendering/anti_aliasing/quality/garden_taa"), reset_history || p_render_data->water_reset_history, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_REJECTED_HISTORY, p_render_data->water_temporal_reactivity, average_luminance, exposure_scale, float(time_step));
 			RD::get_singleton()->draw_command_end_label();
 		}
 	}

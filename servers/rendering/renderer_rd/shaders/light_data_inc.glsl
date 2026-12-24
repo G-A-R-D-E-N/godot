@@ -99,3 +99,7 @@ struct DirectionalLightData {
 	float cloud_shadow_pad;
 	vec4 cloud_shadow_plane;
 };
+
+float directional_zone_depth(uint p_flags, vec3 p_vertex) {
+	return (p_flags & 2u) != 0u ? length(p_vertex) : -p_vertex.z;
+}

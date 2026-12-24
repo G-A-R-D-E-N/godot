@@ -791,6 +791,55 @@ TEST_CASE("[ShadowCache] Splits that always have waiting parts take turns, and o
 	CHECK(drawn[3] == 10);
 }
 
+TEST_CASE("[ShadowCache] Zones around the camera stay valid when the light turns far from the origin") {
+	const Vector3 camera(1600.0, 0.0, 1600.0);
+	const real_t reach = 11.5;
+	const real_t size = reach + DirectionalCascadeCache::get_round_slack(reach);
+	DirectionalCascadeStoreArgs drawn;
+	drawn.light_basis = Basis::from_euler(Vector3(-0.8, 0.3, 0.0));
+	drawn.x_min = drawn.light_basis.get_column(0).dot(camera) - size;
+	drawn.x_max = drawn.x_min + size * 2.0;
+	drawn.y_min = drawn.light_basis.get_column(1).dot(camera) - size;
+	drawn.y_max = drawn.y_min + size * 2.0;
+	drawn.z_min_cam = drawn.light_basis.get_column(2).dot(camera) - size;
+	drawn.z_max = drawn.z_min_cam + size * 2.0;
+	DirectionalCascadeCache cache;
+	cache.store(drawn);
+
+	DirectionalCascadeMatchArgs args;
+	args.light_basis = Basis::from_euler(Vector3(-0.8, 0.3 + Math::deg_to_rad(0.2), 0.0));
+	args.center = camera;
+	args.reach = reach;
+	args.x_min = args.light_basis.get_column(0).dot(camera) - reach;
+	args.x_max = args.x_min + reach * 2.0;
+	args.y_min = args.light_basis.get_column(1).dot(camera) - reach;
+	args.y_max = args.y_min + reach * 2.0;
+	args.z_min = args.light_basis.get_column(2).dot(camera) - reach;
+	args.z_max = args.z_min + reach * 2.0;
+	CHECK(cache.matches(args));
+	args.reach = 0.0;
+	CHECK_FALSE(cache.matches(args));
+
+	args.reach = reach;
+	args.center = camera + Vector3(4.0, 0.0, 0.0);
+	CHECK_FALSE(cache.matches(args));
+	args.redraw_can_wait = true;
+	CHECK(cache.matches(args));
+	args.center = camera + Vector3(20.0, 0.0, 0.0);
+	CHECK_FALSE(cache.matches(args));
+}
+
+TEST_CASE("[ShadowCache] A spread redraw takes as many frames as its casters need") {
+	DirectionalShadowSpreadRedraw spread;
+	CHECK(spread.get_slice_count_for_casters(3, 2500, 24) == 24);
+	spread.casters[3] = 60000;
+	spread.casters[0] = 300;
+	CHECK(spread.get_slice_count_for_casters(3, 2500, 24) == 24);
+	CHECK(spread.get_slice_count_for_casters(0, 2500, 24) == 1);
+	CHECK(spread.get_slice_count_for_casters(3, 0, 8) == 8);
+	CHECK(spread.get_slice_count_for_casters(3, 1, 24) == DirectionalShadowSpreadRedraw::MAX_SLICES);
+}
+
 TEST_CASE("[ShadowCache] A spread redraw takes more frames when frames are short and never fewer than the set number") {
 	DirectionalShadowSpreadRedraw spread;
 	CHECK(spread.get_slice_count(8, 60) == 8);

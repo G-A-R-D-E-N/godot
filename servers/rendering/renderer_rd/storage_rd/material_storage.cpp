@@ -860,11 +860,11 @@ void MaterialStorage::SetLog::print() {
 }
 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
-void MaterialStorage::MaterialData::_set_feedback_textures(const Vector<RID> &p_textures) {
+void MaterialStorage::MaterialData::_set_feedback_textures(const Vector<RID> &p_textures, const Vector<RID> &p_cut_out_textures) {
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	const RID last_feedback = material_feedback_rid;
 	RID renumbered;
-	material_feedback_rid = TextureStreaming::get_singleton()->material_set_textures(last_feedback, p_textures, self, renumbered);
+	material_feedback_rid = TextureStreaming::get_singleton()->material_set_textures(last_feedback, p_textures, p_cut_out_textures, self, renumbered);
 	if (material_feedback_rid != last_feedback) {
 		material_storage->visbuf_note_feedback_change(self);
 	}
@@ -923,6 +923,7 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 	bool uses_global_textures = false;
 	global_textures_pass++;
 	Vector<RID> material_feedback_textures;
+	Vector<RID> cut_out_feedback_textures;
 
 	for (int i = 0, k = 0; i < p_texture_uniforms.size(); i++) {
 		const StringName &uniform_name = p_texture_uniforms[i].name;
@@ -1034,6 +1035,9 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 					rd_texture = (srgb && tex->rd_texture_srgb.is_valid()) ? tex->rd_texture_srgb : tex->rd_texture;
 					if (tex->streaming_state.is_valid()) {
 						material_feedback_textures.push_back(tex->streaming_state);
+						if (cuts_out && p_texture_uniforms[i].use_color) {
+							cut_out_feedback_textures.push_back(tex->streaming_state);
+						}
 					}
 #ifdef TOOLS_ENABLED
 					if (tex->detect_3d_callback && p_3d_material) {
@@ -1078,9 +1082,10 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 			TextureStreaming::get_singleton()->texture_keep_full(state);
 		}
 		material_feedback_textures.clear();
+		cut_out_feedback_textures.clear();
 	}
 	if (material_feedback_rid.is_valid() || !material_feedback_textures.is_empty()) {
-		_set_feedback_textures(material_feedback_textures);
+		_set_feedback_textures(material_feedback_textures, cut_out_feedback_textures);
 	}
 #endif
 

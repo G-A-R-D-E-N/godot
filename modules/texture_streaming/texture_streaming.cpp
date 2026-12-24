@@ -224,16 +224,16 @@ void TextureStreaming::_texture_keep_full_impl(RID p_rid) {
 	}
 }
 
-void TextureStreaming::_count_users(const Vector<RID> &p_textures, int p_change) {
+void TextureStreaming::_count_users(const Vector<RID> &p_textures, std::atomic<uint32_t> StreamingState::*p_counter, int p_change) {
 	for (int i = 0; i < p_textures.size(); i++) {
 		StreamingState *state = p_textures.find(p_textures[i]) == i ? streaming_info_owner.get_or_null(p_textures[i]) : nullptr;
 		if (state) {
-			state->materials.fetch_add(p_change, std::memory_order_relaxed);
+			(state->*p_counter).fetch_add(p_change, std::memory_order_relaxed);
 		}
 	}
 }
 
-RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures, RID p_owner, RID &r_renumbered_owner) {
+RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures, const Vector<RID> &p_cut_out_textures, RID p_owner, RID &r_renumbered_owner) {
 	ERR_NOT_ON_RENDER_THREAD_V(RID());
 	MutexLock lock(material_mutex);
 
@@ -252,7 +252,8 @@ RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID
 	ERR_FAIL_NULL_V(info, RID());
 
 	if (p_textures.is_empty()) {
-		_count_users(info->textures, -1);
+		_count_users(info->textures, &StreamingState::materials, -1);
+		_count_users(info->cut_out_textures, &StreamingState::cut_out_materials, -1);
 		const uint32_t index = material_info_owner.get_index(p_feedback_rid);
 		material_info_owner.free(p_feedback_rid);
 		const uint32_t last_index = material_info_owner.get_count();
@@ -264,9 +265,12 @@ RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID
 		return RID();
 	}
 
-	_count_users(p_textures, 1);
-	_count_users(info->textures, -1);
+	_count_users(p_textures, &StreamingState::materials, 1);
+	_count_users(info->textures, &StreamingState::materials, -1);
+	_count_users(p_cut_out_textures, &StreamingState::cut_out_materials, 1);
+	_count_users(info->cut_out_textures, &StreamingState::cut_out_materials, -1);
 	info->textures = p_textures;
+	info->cut_out_textures = p_cut_out_textures;
 
 	return p_feedback_rid;
 }
@@ -301,6 +305,7 @@ void TextureStreaming::register_project_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/keep_finer_level_msec", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/level_fall_msec", PROPERTY_HINT_RANGE, "100,60000,100,or_greater"), 20000);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/hold_coarsened_level_msec", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 0);
+	GLOBAL_DEF("rendering/textures/streaming/prefer_cut_outs", false);
 }
 
 TextureStreaming::TextureStreaming() {
@@ -325,6 +330,7 @@ TextureStreaming::TextureStreaming() {
 	setting_keep_finer_level_msec = GLOBAL_GET("rendering/textures/streaming/keep_finer_level_msec");
 	setting_level_fall_msec = MAX(1u, uint32_t(GLOBAL_GET("rendering/textures/streaming/level_fall_msec")));
 	setting_hold_coarsened_level_msec = GLOBAL_GET("rendering/textures/streaming/hold_coarsened_level_msec");
+	setting_prefer_cut_outs = GLOBAL_GET("rendering/textures/streaming/prefer_cut_outs");
 	setting_budget_grows = GLOBAL_GET("rendering/textures/streaming/memory_budget_grows");
 	setting_budget_least_mb = MAX(1, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_least_mb")));
 	setting_budget_most_mb = MAX(0, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_most_mb")));
@@ -367,6 +373,7 @@ void TextureStreaming::_on_settings_changed() {
 	setting_keep_finer_level_msec = GLOBAL_GET("rendering/textures/streaming/keep_finer_level_msec");
 	setting_level_fall_msec = MAX(1u, uint32_t(GLOBAL_GET("rendering/textures/streaming/level_fall_msec")));
 	setting_hold_coarsened_level_msec = GLOBAL_GET("rendering/textures/streaming/hold_coarsened_level_msec");
+	setting_prefer_cut_outs = GLOBAL_GET("rendering/textures/streaming/prefer_cut_outs");
 	setting_free_largest_first = GLOBAL_GET("rendering/textures/streaming/free_largest_first");
 	setting_budget_grows = GLOBAL_GET("rendering/textures/streaming/memory_budget_grows");
 	setting_budget_least_mb = MAX(1, int(GLOBAL_GET("rendering/textures/streaming/memory_budget_least_mb")));
@@ -787,51 +794,59 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 				assigned_bytes = _coarsen_unseen(assigned_bytes, budget_low, p_ticks_msec);
 			}
 
-			// Build heap of reducible candidates.
-			reduction_heap.clear();
-			reduction_heap.reserve(fit_candidates.size());
-			for (uint32_t i = 0; i < fit_candidates.size(); i++) {
-				if (fit_candidates[i].state && fit_candidates[i].target_mip < fit_candidates[i].max_lod && !keeps_level(fit_candidates[i].state->materials.load(std::memory_order_relaxed), setting_keep_level_from_materials)) {
-					reduction_heap.push_back(&fit_candidates[i]);
-				}
-			}
-
-			// Create max-heap (least important texture at top).
-			SortArray<FitCandidate *, FitCandidateComparator> heap_sorter{};
-			heap_sorter.make_heap(0, reduction_heap.size(), reduction_heap.ptr());
-
-			int64_t heap_size = reduction_heap.size();
-			while (assigned_bytes > budget_low && heap_size > 0) {
-				heap_sorter.pop_heap(0, heap_size, reduction_heap.ptr());
-				heap_size--;
-				FitCandidate *best = reduction_heap[heap_size];
-
-				if (!best->state || best->target_mip >= best->max_lod) {
+			for (bool keeps_cut_outs : { true, false }) {
+				if (assigned_bytes <= budget_low || (keeps_cut_outs && !setting_prefer_cut_outs)) {
 					continue;
 				}
-
-				// Reduce texture by one mip level.
-				uint8_t previous_mip = best->target_mip;
-				uint8_t increased_mip = MIN(best->max_lod, uint8_t(previous_mip + 1));
-				if (increased_mip == previous_mip) {
-					// Already at minimum quality - mark exhausted and continue
-					best->state = nullptr;
-					continue;
+				// Build heap of reducible candidates.
+				reduction_heap.clear();
+				reduction_heap.reserve(fit_candidates.size());
+				for (uint32_t i = 0; i < fit_candidates.size(); i++) {
+					if (fit_candidates[i].state && fit_candidates[i].target_mip < fit_candidates[i].max_lod && !keeps_level(fit_candidates[i].state->materials.load(std::memory_order_relaxed), setting_keep_level_from_materials)) {
+						reduction_heap.push_back(&fit_candidates[i]);
+					}
 				}
 
-				uint64_t previous_bytes = best->bytes;
-				uint64_t new_bytes = best->state->get_bytes_at_mip(increased_mip);
-				best->target_mip = increased_mip;
-				best->bytes = new_bytes;
+				// Create max-heap (least important texture at top).
+				SortArray<FitCandidate *, FitCandidateComparator> heap_sorter{};
+				heap_sorter.make_heap(0, reduction_heap.size(), reduction_heap.ptr());
 
-				ERR_FAIL_COND(new_bytes > previous_bytes);
-				assigned_bytes -= (previous_bytes - new_bytes);
+				int64_t heap_size = reduction_heap.size();
+				while (assigned_bytes > budget_low && heap_size > 0) {
+					heap_sorter.pop_heap(0, heap_size, reduction_heap.ptr());
+					heap_size--;
+					FitCandidate *best = reduction_heap[heap_size];
 
-				// Re-insert candidate if still reducible.
-				if (best->target_mip < best->max_lod) {
-					reduction_heap[heap_size] = best;
-					heap_size++;
-					heap_sorter.push_heap(0, heap_size - 1, 0, best, reduction_heap.ptr());
+					if (!best->state || best->target_mip >= best->max_lod) {
+						continue;
+					}
+					if (keeps_cut_outs && coarsens_later(best->state->cut_out_materials.load(std::memory_order_relaxed), best->target_mip, CLAMP(best->state->request_mip, best->min_lod, best->max_lod), best->inactivity_msec)) {
+						continue;
+					}
+
+					// Reduce texture by one mip level.
+					uint8_t previous_mip = best->target_mip;
+					uint8_t increased_mip = MIN(best->max_lod, uint8_t(previous_mip + 1));
+					if (increased_mip == previous_mip) {
+						// Already at minimum quality - mark exhausted and continue
+						best->state = nullptr;
+						continue;
+					}
+
+					uint64_t previous_bytes = best->bytes;
+					uint64_t new_bytes = best->state->get_bytes_at_mip(increased_mip);
+					best->target_mip = increased_mip;
+					best->bytes = new_bytes;
+
+					ERR_FAIL_COND(new_bytes > previous_bytes);
+					assigned_bytes -= (previous_bytes - new_bytes);
+
+					// Re-insert candidate if still reducible.
+					if (best->target_mip < best->max_lod) {
+						reduction_heap[heap_size] = best;
+						heap_size++;
+						heap_sorter.push_heap(0, heap_size - 1, 0, best, reduction_heap.ptr());
+					}
 				}
 			}
 
@@ -882,7 +897,8 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			request.state = candidate.state_rid;
 			const uint64_t unseen_msec = state->keep_full ? 0 : (state->requested_tick_msec == 0 ? UINT64_MAX : candidate.inactivity_msec);
 			const uint64_t freed_bytes = setting_free_largest_first && candidate.target_mip > cur ? state->get_bytes_at_mip(cur) - state->get_bytes_at_mip(candidate.target_mip) : 0;
-			request.rank = rank_reload(cur, candidate.target_mip, unseen_msec, free_memory_first, freed_bytes);
+			const bool is_preferred = setting_prefer_cut_outs && state->cut_out_materials.load(std::memory_order_relaxed) > 0;
+			request.rank = rank_reload(cur, candidate.target_mip, unseen_msec, free_memory_first, freed_bytes, is_preferred);
 			new_reloads.push_back(request);
 		}
 	}
@@ -937,7 +953,8 @@ uint64_t TextureStreaming::_coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p
 		const uint64_t coarsest_bytes = candidate.state->get_bytes_at_mip(candidate.max_lod);
 		if (coarsest_bytes < candidate.bytes) {
 			UnseenTexture unseen;
-			unseen.rank = candidate.state->swap_history.got_finer_within(setting_keep_finer_level_msec, p_ticks_msec) ? 0 : rank_unseen(candidate.inactivity_msec);
+			const bool goes_last = setting_prefer_cut_outs && candidate.state->cut_out_materials.load(std::memory_order_relaxed) > 0;
+			unseen.rank = goes_last || candidate.state->swap_history.got_finer_within(setting_keep_finer_level_msec, p_ticks_msec) ? 0 : rank_unseen(candidate.inactivity_msec);
 			unseen.index = i;
 			unseen.saved_bytes = candidate.bytes - coarsest_bytes;
 			unseen_textures.push_back(unseen);
@@ -1019,6 +1036,9 @@ void TextureStreaming::_report_coarse_textures(uint64_t p_ticks_msec) {
 	uint32_t for_long = 0;
 	uint32_t far_off_for_long = 0;
 	uint64_t missing_bytes = 0;
+	uint32_t cut_outs = 0;
+	uint32_t coarse_cut_outs = 0;
+	uint64_t cut_out_bytes = 0;
 	for (const FitCandidate &candidate : fit_candidates) {
 		const StreamingState *state = candidate.state;
 		if (!state || state->requested_tick_msec == 0 || candidate.inactivity_msec > IN_VIEW_MSEC) {
@@ -1029,6 +1049,11 @@ void TextureStreaming::_report_coarse_textures(uint64_t p_ticks_msec) {
 		entry.candidate = &candidate;
 		entry.wanted = state->request_mip;
 		entry.loaded = state->current_mip.load(std::memory_order_relaxed);
+		if (state->cut_out_materials.load(std::memory_order_relaxed) > 0) {
+			cut_outs++;
+			coarse_cut_outs += entry.loaded > entry.wanted;
+			cut_out_bytes += state->get_bytes_at_mip(entry.wanted);
+		}
 		if (entry.loaded <= entry.wanted) {
 			continue;
 		}
@@ -1053,10 +1078,10 @@ void TextureStreaming::_report_coarse_textures(uint64_t p_ticks_msec) {
 		missing_bytes += state->get_bytes_at_mip(entry.wanted) - state->get_bytes_at_mip(entry.loaded);
 		coarse.push_back(entry);
 	}
-	print_line(vformat("[GARDEN_TEX_COARSE] seen=%d too_coarse=%d sharpest_level_allowed=%d budget=%d failed=%d on_the_way=%d missing_mb=%d level=%d to %d budget_mb=%d two_levels=%d over_2s=%d two_levels_over_2s=%d",
+	print_line(vformat("[GARDEN_TEX_COARSE] seen=%d too_coarse=%d sharpest_level_allowed=%d budget=%d failed=%d on_the_way=%d missing_mb=%d level=%d to %d budget_mb=%d two_levels=%d over_2s=%d two_levels_over_2s=%d cut_outs=%d cut_outs_too_coarse=%d cut_outs_wanted_mb=%d",
 			(int64_t)seen, (int64_t)coarse.size(), (int64_t)held_by_level, (int64_t)held_by_budget, (int64_t)failed, (int64_t)on_the_way, (int64_t)(missing_bytes >> 20),
 			(int64_t)_get_system_min_lod(), (int64_t)_get_system_max_lod(), setting_budget_enabled ? (int64_t)_get_memory_budget_mb() : (int64_t)-1,
-			(int64_t)far_off, (int64_t)for_long, (int64_t)far_off_for_long));
+			(int64_t)far_off, (int64_t)for_long, (int64_t)far_off_for_long, (int64_t)cut_outs, (int64_t)coarse_cut_outs, (int64_t)(cut_out_bytes >> 20)));
 	if (names_wanted == 0 || coarse.is_empty()) {
 		return;
 	}
@@ -1081,7 +1106,7 @@ void TextureStreaming::_print_coarse_textures(const Array &p_textures) {
 	}
 }
 
-uint32_t TextureStreaming::rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first, uint64_t p_freed_bytes) {
+uint32_t TextureStreaming::rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first, uint64_t p_freed_bytes, bool p_is_preferred) {
 	const bool sharpens = p_target < p_current;
 	uint32_t gain = sharpens ? p_current - p_target : p_target - p_current;
 	if (!sharpens && p_freed_bytes > 0) {
@@ -1091,7 +1116,8 @@ uint32_t TextureStreaming::rank_reload(uint8_t p_current, uint8_t p_target, uint
 		}
 	}
 	const uint32_t seen = p_inactivity_msec < IN_VIEW_MSEC ? 1 : 0;
-	return (sharpens != p_free_memory_first ? 1u << 16 : 0u) | ((sharpens ? seen : 1 - seen) << 8) | gain;
+	const uint32_t first = p_is_preferred && sharpens && seen ? 1u << 17 : 0u;
+	return first | (sharpens != p_free_memory_first ? 1u << 16 : 0u) | ((sharpens ? seen : 1 - seen) << 8) | gain;
 }
 
 void TextureStreaming::_order_reloads() {

@@ -461,7 +461,8 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	if (p_render_buffers->get_use_taa() || RSE::scaling_3d_mode_type(p_render_buffers->get_scaling_3d_mode()) == RSE::VIEWPORT_SCALING_3D_TYPE_TEMPORAL) {
 		const float soft_cut = GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_soft_cut");
 		const float cut_mip_back = GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_cut_mip_back");
-		picture_view.cut_bits = (uint32_t(CLAMP(soft_cut * 32.0f + 0.5f, 0.0f, 255.0f)) << 16) | (uint32_t(CLAMP(cut_mip_back * 64.0f + 0.5f, 0.0f, 255.0f)) << 24);
+		const float cut_keep_thin = GLOBAL_GET_CACHED(float, "rendering/occlusion/visbuf_cut_keep_thin");
+		picture_view.cut_bits = (uint32_t(CLAMP(cut_keep_thin * 63.0f + 0.5f, 0.0f, 63.0f)) << 2) | (uint32_t(CLAMP(soft_cut * 32.0f + 0.5f, 0.0f, 255.0f)) << 16) | (uint32_t(CLAMP(cut_mip_back * 64.0f + 0.5f, 0.0f, 255.0f)) << 24);
 	}
 	rd->buffer_update(singleton->view_ubo, 0, sizeof(picture_view), &picture_view);
 
@@ -584,7 +585,7 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 			ubo.sun_filter[0] = filter.radius;
 			ubo.sun_filter[1] = float(scene_render->directional_soft_shadow_samples_get());
 			ubo.sun_filter[2] = p_render_data->scene_data->taa_frame_count;
-			ubo.sun_filter[3] = float((filter.blend_splits ? 1u : 0u) | (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits") || GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/split_blend_part") > 0.1f ? 2u : 0u) | (filter.fade_by_distance ? 4u : 0u));
+			ubo.sun_filter[3] = float((filter.blend_splits ? 1u : 0u) | (GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits") || GLOBAL_GET_CACHED(float, "rendering/lights_and_shadows/directional_shadow/split_blend_part") > 0.1f ? 2u : 0u) | (filter.fade_by_distance ? 4u : 0u) | (filter.round_zones ? 8u : 0u));
 			ubo.sun_view_dir[3] = filter.split_blend_start;
 			ubo.sun_filter_pixel[0] = p_render_data->scene_data->directional_shadow_pixel_size.x;
 			ubo.sun_filter_pixel[1] = p_render_data->scene_data->directional_shadow_pixel_size.y;

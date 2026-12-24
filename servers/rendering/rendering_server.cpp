@@ -3995,6 +3995,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST("rendering/anti_aliasing/quality/temporal_transition_metadata", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/garden_taa", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_keep_one_history", false);
+	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_even_motion", false);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_nearest_motion", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/quality/taa_spread_memory", PROPERTY_HINT_RANGE, "0,0.98,0.01"), 0.0);
 	GLOBAL_DEF("rendering/anti_aliasing/quality/taa_use_exposure", false);
@@ -4058,6 +4059,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/blend_only_existing_splits", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/append_new_casters", false);
 	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/fade_by_distance", false);
+	GLOBAL_DEF("rendering/lights_and_shadows/directional_shadow/zones_around_camera", false);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/redraw_spread_casters", PROPERTY_HINT_RANGE, "0,100000,1,or_greater"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/split_blend_part", PROPERTY_HINT_RANGE, "0.01,1.0,0.01"), 0.1);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/static_cache_sun_turn_degrees", PROPERTY_HINT_RANGE, "0.01,1.0,0.001,degrees"), 0.314);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/directional_shadow/least_view_angle", PROPERTY_HINT_RANGE, "0,170,0.1,degrees"), 0.0);
@@ -4083,6 +4086,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion/visbuf_spread_new_trees", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_equal_depth_step", PROPERTY_HINT_RANGE, "0,10,0.1"), 3.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_soft_cut", PROPERTY_HINT_RANGE, "0,4,0.05"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_cut_keep_thin", PROPERTY_HINT_RANGE, "0,1,0.05"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_cut_mip_back", PROPERTY_HINT_RANGE, "0,2,0.05"), 0.0);
 	GLOBAL_DEF("rendering/occlusion/visbuf_live_hiz", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_hiz_without_copy", false);

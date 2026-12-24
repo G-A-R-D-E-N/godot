@@ -94,7 +94,7 @@ public:
 		}
 	};
 
-	static uint32_t rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first, uint64_t p_freed_bytes = 0);
+	static uint32_t rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first, uint64_t p_freed_bytes = 0, bool p_is_preferred = false);
 
 	struct BudgetRoom {
 		uint64_t least_mb = 0;
@@ -132,6 +132,10 @@ public:
 			return before_mb;
 		}
 		return MIN(wanted_mb, before_mb + BUDGET_RISE_MB);
+	}
+
+	static constexpr bool coarsens_later(uint32_t p_cut_out_materials, uint8_t p_level, uint8_t p_wanted, uint64_t p_inactivity_msec) {
+		return p_cut_out_materials > 0 && p_level >= p_wanted && p_inactivity_msec < IN_VIEW_MSEC;
 	}
 
 	static constexpr bool keeps_level(uint32_t p_materials, uint32_t p_from_materials) {
@@ -442,6 +446,7 @@ private:
 		std::atomic<bool> removing{ false };
 		std::atomic<uint8_t> failed_reloads = 0;
 		std::atomic<uint32_t> materials = 0;
+		std::atomic<uint32_t> cut_out_materials = 0;
 
 		// NOTE: All atomic operations on these fields use memory_order_relaxed.
 		// Ordering is provided by the command-queue mutexes, not by the atomics themselves.
@@ -538,6 +543,7 @@ private:
 
 	struct MaterialInfo {
 		Vector<RID> textures;
+		Vector<RID> cut_out_textures;
 	};
 	RID_IndexedOwner<MaterialInfo> material_info_owner;
 
@@ -567,6 +573,7 @@ private:
 	uint32_t setting_keep_finer_level_msec = 0;
 	uint32_t setting_level_fall_msec = 20000;
 	uint32_t setting_hold_coarsened_level_msec = 0;
+	bool setting_prefer_cut_outs = false;
 	std::atomic<uint32_t> reloads_done = 0;
 	std::atomic<uint64_t> reload_usec = 0;
 	uint64_t last_report_msec = 0;
@@ -617,7 +624,7 @@ private:
 	};
 	LocalVector<FitCandidate> fit_candidates; // Reused across _feedback_buffer_process calls to reduce allocations
 	LocalVector<UnseenTexture> unseen_textures;
-	void _count_users(const Vector<RID> &p_textures, int p_change);
+	void _count_users(const Vector<RID> &p_textures, std::atomic<uint32_t> StreamingState::*p_counter, int p_change);
 	uint64_t _coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes, uint64_t p_ticks_msec);
 	void _count_swap(const FitCandidate &p_candidate, uint8_t p_current, uint64_t p_ticks_msec);
 
@@ -759,7 +766,7 @@ public:
 	bool keeps_unmeasured_full() const { return setting_keep_unmeasured_full; }
 
 	// Material API
-	RID material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures, RID p_owner, RID &r_renumbered_owner);
+	RID material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures, const Vector<RID> &p_cut_out_textures, RID p_owner, RID &r_renumbered_owner);
 
 	// Status API
 	uint64_t get_memory_budget_bytes_used();

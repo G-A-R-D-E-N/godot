@@ -2926,6 +2926,9 @@
 			Sets the sensitivity to edges when using SMAA for antialiasing. Lower values will catch more edges, at a potentially higher performance cost.
 			[b]Note:[/b] This property is only read when the project starts. There is currently no way to change this setting at run-time.
 		</member>
+		<member name="rendering/anti_aliasing/quality/taa_even_motion" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], temporal anti-aliasing takes the length of the frames into account when it compares the motion of two frames. A single long frame then no longer looks like a sudden change of motion and does not drop the history.
+		</member>
 		<member name="rendering/anti_aliasing/quality/taa_keep_one_history" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], temporal antialiasing keeps one history texture instead of two. The new picture is written to the blur texture that glow and screen-reading materials use, then copied to the history. This saves one color texture of the size of the 3D picture (16 MiB at 1920×1080) and costs one more copy per frame. Two history textures are still used while the blur texture does not exist or has another size, for example with FSR 2. Can be changed at run-time.
 			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
@@ -2935,7 +2938,7 @@
 			[b]Note:[/b] Only supported in the Forward+ rendering method, with [member rendering/anti_aliasing/quality/use_taa] or [member Viewport.use_taa].
 		</member>
 		<member name="rendering/anti_aliasing/quality/taa_spread_memory" type="float" setter="" getter="" default="0.0">
-			How much of the brightness spread around a pixel temporal anti-aliasing remembers from one frame to the next. With [code]0.9[/code], things thinner than a pixel, such as twigs and wires, stay in the picture when single frames miss them. Higher values can leave short trails behind moving objects. Only used with [member rendering/anti_aliasing/quality/taa_use_exposure]. [code]0.0[/code] remembers nothing.
+			How slowly temporal anti-aliasing forgets the usual brightness spread around a pixel. With [code]0.9[/code], things thinner than a pixel, such as twigs and wires, stay in the picture when single frames miss them. Can leave short trails behind moving objects. Only used with [member rendering/anti_aliasing/quality/taa_use_exposure]. [code]0.0[/code] remembers nothing.
 		</member>
 		<member name="rendering/anti_aliasing/quality/taa_use_exposure" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], temporal antialiasing weighs the new and the previous picture after multiplying both by the exposure that tonemapping uses. Without it, small bright dots in a dark scene with a strong exposure stay far above white after averaging and flicker. The history is stored without the exposure, so it stays valid while the exposure changes. Can be changed at run-time.
@@ -3790,6 +3793,9 @@
 		<member name="rendering/lights_and_shadows/directional_shadow/redraw_changed_tiles" type="int" setter="" getter="" default="0">
 			The kept part of a directional shadow split is divided into 64 tiles. When an object that casts a shadow disappears or changes, only the tiles it touches are drawn again, at most this many of them in one frame. New objects are added to the kept shadow without clearing it. With [code]0[/code] the whole split is drawn again in one frame, which can make that frame many times longer in a large scene.
 		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/redraw_spread_casters" type="int" setter="" getter="" default="0">
+			If greater than [code]0[/code], a spread redraw of a cached directional shadow split draws about this many objects per frame. A split with few objects is then complete after a few frames, a split with many objects takes up to 64 frames. The number of objects is taken from the last spread redraw of the split; before the first one, [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] is used. Has no effect if [member rendering/lights_and_shadows/directional_shadow/redraw_spread_frames] is [code]0[/code].
+		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/redraw_spread_frames" type="int" setter="" getter="" default="0">
 			If greater than [code]0[/code], a redraw of a cached directional shadow split is spread over this many frames. The new map is drawn next to the current one and takes its place once it is complete. If [code]0[/code], the whole split is redrawn in one frame.
 		</member>
@@ -3823,6 +3829,9 @@
 		</member>
 		<member name="rendering/lights_and_shadows/directional_shadow/static_cache_sun_turn_degrees" type="float" setter="" getter="" default="0.314">
 			How far a [DirectionalLight3D] can turn, in degrees, before its kept shadow map is drawn again. Lower values let the shadows follow a slowly moving sun in smaller steps, but draw them more often. Only used if [member rendering/lights_and_shadows/directional_shadow/static_cache_enabled] is [code]true[/code].
+		</member>
+		<member name="rendering/lights_and_shadows/directional_shadow/zones_around_camera" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], each directional shadow split covers a sphere around the camera instead of a part of its view, and the split is chosen by the distance from the camera instead of the depth. A cached shadow map then stays valid when the camera turns. Without this, a quick turn leaves the cached area of every split, and all of them are redrawn in a single frame. Only used in the Forward+ renderer, for perspective cameras, and if [member rendering/lights_and_shadows/directional_shadow/fade_by_distance] is [code]true[/code].
 		</member>
 		<member name="rendering/lights_and_shadows/multi_bounce_occlusion/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], approximates local multi-bounce global illumination in ambient occlusion by integrating albedo information.
@@ -4030,6 +4039,9 @@
 		<member name="rendering/occlusion/visbuf_compact_geometry" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], clusters keep their positions and other vertex values in a smaller format, which uses about a third of the video memory.
 			[b]Note:[/b] This property is only read when the project starts.
+		</member>
+		<member name="rendering/occlusion/visbuf_cut_keep_thin" type="float" setter="" getter="" default="0.0">
+			How far cut out surfaces of the cluster renderer that are drawn smaller than their texture keep parts thinner than a pixel, such as twigs. At [code]1.0[/code] such a part covers as many dots as its alpha says instead of vanishing below the cut. Only used while temporal anti-aliasing is on. Shadows are not changed.
 		</member>
 		<member name="rendering/occlusion/visbuf_cut_mip_back" type="float" setter="" getter="" default="0.0">
 			How many mipmap levels coarser the cluster renderer reads the alpha of cut out surfaces while temporal anti-aliasing is on. [code]0.5[/code] cancels the sharper level that temporal anti-aliasing asks for. Shadows are not changed.
@@ -4642,6 +4654,9 @@
 		</member>
 		<member name="rendering/textures/streaming/portable_compressed" type="bool" setter="" getter="" default="false">
 			If [code]true[/code] and [member rendering/textures/streaming/enabled] is on, VRAM-compressed [PortableCompressedTexture2D] resources with mipmaps that are loaded from their own file take part in texture streaming like [StreamedTexture2D].
+		</member>
+		<member name="rendering/textures/streaming/prefer_cut_outs" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the color textures of materials with alpha scissor or [code]discard[/code] are sharpened before other textures, and while they are visible they keep the detail they ask for until all other textures are as coarse as they may get. Coarse holes in leaves and fences are far more visible than a slightly softer wall, since their edges turn into steps that flicker while the camera moves. The memory budget does not change.
 		</member>
 		<member name="rendering/textures/streaming/sharpen_only_in_view" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], a texture whose resolution was reduced to stay within [member rendering/textures/streaming/memory_budget_mb] gets its resolution back only once it is visible again. If [code]false[/code], it can also get it back while it is not visible, whenever the budget has room for a moment, and lose it again shortly after.
