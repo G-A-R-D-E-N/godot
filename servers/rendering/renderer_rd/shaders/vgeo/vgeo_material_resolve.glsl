@@ -383,6 +383,8 @@ struct ShadedSurface {
 	bool burley;
 };
 
+#include "vgeo_own_lamps_inc.glsl"
+
 vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	vec3 n = p.normal;
 	vec3 v = p.view;
@@ -433,6 +435,10 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 			}
 			direct = (diffuse + mirror) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
 		}
+	}
+
+	if ((params.output_flags & OWN_LIGHT_LAMPS) != 0u) {
+		direct += own_lamp_light(p, f0, energy, diffuse_albedo);
 	}
 
 	vec3 ambient_light = resolve_frame.ambient_color_mix.rgb;
@@ -781,6 +787,9 @@ void main() {
 			float inv_cam_dist = inversesqrt(max(cam_dist_sq, 1e-12));
 			cam_dist = cam_dist_sq * inv_cam_dist;
 			view_dir = to_cam * inv_cam_dist;
+			if ((params.output_flags & OWN_LIGHT_LAMPS) != 0u) {
+				own_light_begin(cref.batch_index, vec2(pixel) + 0.5, -to_cam, (wp1 - wp0) * bc.dbary_dx.y + (wp2 - wp0) * bc.dbary_dx.z, (wp1 - wp0) * bc.dbary_dy.y + (wp2 - wp0) * bc.dbary_dy.z);
+			}
 			s_nrm[ly][lx] = vec4(world_normal, float(cref.placement_index + 1u));
 		}
 	}

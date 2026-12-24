@@ -4053,6 +4053,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/occlusion/visbuf_shadow_error_texels", PROPERTY_HINT_RANGE, "0,4,0.05"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_debug_view", PROPERTY_HINT_ENUM, "Disabled,Clusters,Triangles,Detail Steps"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/cluster_draw_mode", PROPERTY_HINT_ENUM, "Own Lighting,Normal Shader"), 0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/occlusion/visbuf_own_light_parts", PROPERTY_HINT_FLAGS, "Lamps,Occlusion,Decals,Probes,Glow,Wet"), 63);
 	GLOBAL_DEF("rendering/occlusion/visbuf_look_again_after_nodes", true);
 	GLOBAL_DEF("rendering/occlusion/visbuf_near_first", false);
 	GLOBAL_DEF("rendering/occlusion/visbuf_trees_before_pipelines", true);

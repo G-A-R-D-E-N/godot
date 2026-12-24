@@ -4,6 +4,10 @@
 
 #include "area_lights_inc.glsl"
 
+#ifndef LIGHT_FRAG_COORD
+#define LIGHT_FRAG_COORD gl_FragCoord
+#endif
+
 // This annotation macro must be placed before any loops that rely on specialization constants as their upper bound.
 // Drivers may choose to unroll these loops based on the possible range of the value that can be deduced from the
 // spec constant, which can lead to their code generation taking a much longer time than desired.
@@ -240,6 +244,9 @@ void light_compute(hvec3 N, hvec3 L, hvec3 V, half A, hvec3 light_color, bool is
 #elif defined(DIFFUSE_BURLEY)
 			{
 				half FD90_minus_1 = half(2.0) * cLdotH * cLdotH * roughness - half(0.5);
+#ifdef LIGHT_BURLEY_CHOICE
+				FD90_minus_1 = LIGHT_BURLEY_CHOICE ? FD90_minus_1 : half(0.0);
+#endif
 				half FdV = half(1.0) + FD90_minus_1 * SchlickFresnel(cNdotV);
 				half FdL = half(1.0) + FD90_minus_1 * SchlickFresnel(cNdotL);
 				diffuse_brdf_NL = half(1.0 / M_PI) * FdV * FdL * cNdotL;
@@ -341,7 +348,7 @@ half sample_directional_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec
 
 	mat2 disk_rotation;
 	{
-		float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
+		float r = quick_hash(LIGHT_FRAG_COORD.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 		float sr = sin(r);
 		float cr = cos(r);
 		disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
@@ -373,7 +380,7 @@ half sample_pcf_shadow(texture2D shadow, vec2 shadow_pixel_size, vec3 coord, vec
 
 	mat2 disk_rotation;
 	{
-		float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
+		float r = quick_hash(LIGHT_FRAG_COORD.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 		float sr = sin(r);
 		float cr = cos(r);
 		disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
@@ -409,7 +416,7 @@ half sample_omni_pcf_shadow(texture2D shadow, float blur_scale, vec2 coord, vec4
 
 	mat2 disk_rotation;
 	{
-		float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
+		float r = quick_hash(LIGHT_FRAG_COORD.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 		float sr = sin(r);
 		float cr = cos(r);
 		disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
@@ -453,7 +460,7 @@ half sample_directional_soft_shadow(texture2D shadow, vec3 pssm_coord, vec2 tex_
 
 	mat2 disk_rotation;
 	{
-		float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
+		float r = quick_hash(LIGHT_FRAG_COORD.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 		float sr = sin(r);
 		float cr = cos(r);
 		disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
@@ -529,7 +536,7 @@ half sample_directional_thin_caster_shadow(texture2D shadow, vec3 pssm_coord, ve
 		blocker_sum += dot(blocker, d);
 	}
 
-	float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
+	float r = quick_hash(LIGHT_FRAG_COORD.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 	float cr = cos(r), sr = sin(r);
 	mat2 disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
 	float penumbra_per_depth = max(z_range * penumbra_scale, 1e-6);
@@ -610,7 +617,7 @@ void direct_own_load(ivec2 p_pixel) {
 }
 
 bool direct_shadow_factor(uint p_flags, vec3 p_color, bool p_use_rest, inout half r_shadow) {
-	ivec2 pixel = ivec2(gl_FragCoord.xy);
+	ivec2 pixel = ivec2(LIGHT_FRAG_COORD.xy);
 	if (sc_use_direct_resampled()) {
 		if (direct_tail_layer == -2) {
 			r_shadow = half(1.0);
@@ -738,7 +745,7 @@ void light_process_omni(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 			mat2 disk_rotation;
 			{
-				float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
+				float r = quick_hash(LIGHT_FRAG_COORD.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 				float sr = sin(r);
 				float cr = cos(r);
 				disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
@@ -1080,7 +1087,7 @@ void light_process_spot(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 			mat2 disk_rotation;
 			{
-				float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
+				float r = quick_hash(LIGHT_FRAG_COORD.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 				float sr = sin(r);
 				float cr = cos(r);
 				disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
@@ -1344,7 +1351,7 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 
 			mat2 disk_rotation;
 			{
-				float r = quick_hash(gl_FragCoord.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
+				float r = quick_hash(LIGHT_FRAG_COORD.xy + vec2(taa_frame_count * 5.588238)) * 2.0 * M_PI;
 				float sr = sin(r);
 				float cr = cos(r);
 				disk_rotation = mat2(vec2(cr, -sr), vec2(sr, cr));
@@ -1761,7 +1768,7 @@ half blur_shadow(half shadow) {
 		interp_shadow = -4.0; // technically anything below -4 will do but just to make sure
 	}
 
-	uvec2 fc2 = uvec2(gl_FragCoord.xy);
+	uvec2 fc2 = uvec2(LIGHT_FRAG_COORD.xy);
 	interp_shadow -= dFdx(interp_shadow) * (float(fc2.x & 1) - 0.5);
 	interp_shadow -= dFdy(interp_shadow) * (float(fc2.y & 1) - 0.5);
 

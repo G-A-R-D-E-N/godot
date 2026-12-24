@@ -222,6 +222,9 @@ void VisbufPass::_init_compute_shaders() {
 
 	use_radiance_octmap_array = RendererSceneRenderRD::get_singleton() && RendererSceneRenderRD::get_singleton()->is_using_radiance_octmap_array();
 	String oct_define = use_radiance_octmap_array ? "\n#define USE_RADIANCE_OCTMAP_ARRAY\n" : "\n";
+#ifdef REAL_T_IS_DOUBLE
+	oct_define += "#define USE_DOUBLE_PRECISION\n";
+#endif
 	Vector<String> resolve_modes;
 	resolve_modes.push_back(oct_define);
 	resolve_modes.push_back(oct_define + "#define USE_INT64_ATOMIC\n");
@@ -339,6 +342,7 @@ void VisbufPass::initialize() {
 	_init_mesh_shaders();
 
 	resolve_frame_ubo = rd->uniform_buffer_create(sizeof(ResolveFrameUBO));
+	own_light_ubo = rd->uniform_buffer_create(sizeof(OwnLightUBO));
 	for (RID &ubo : classify_hiz_ubo) {
 		ubo = rd->uniform_buffer_create(sizeof(ClassifyHizUBO));
 	}
@@ -395,6 +399,7 @@ void VisbufPass::_free_work_buffers() {
 		&material_tile_list_buffer,
 		&material_dispatch_indirect_buffer,
 		&resolve_frame_ubo,
+		&own_light_ubo,
 		&classify_hiz_ubo[0],
 		&classify_hiz_ubo[1],
 		&view_ubo,
