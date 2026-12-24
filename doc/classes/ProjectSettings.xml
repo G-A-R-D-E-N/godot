@@ -3792,6 +3792,11 @@
 			The [url=https://en.wikipedia.org/wiki/Bounding_volume_hierarchy]Bounding Volume Hierarchy[/url] quality to use when rendering the occlusion culling buffer. Higher values will result in more accurate occlusion culling, at the cost of higher CPU usage. See also [member rendering/occlusion_culling/occlusion_rays_per_thread].
 			[b]Note:[/b] This property is only read when the project starts. To adjust the BVH build quality at runtime, use [method RenderingServer.viewport_set_occlusion_culling_build_quality].
 		</member>
+		<member name="rendering/occlusion_culling/front_faces_only" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], an occluder triangle only hides objects from viewers who see its front side (clockwise winding). Use this if occluders are made from the triangles of rendered one-sided meshes, which can be seen through from behind. If [code]false[/code], occluder triangles hide objects from both sides.
+			[b]Note:[/b] The faces of [BoxOccluder3D] and [SphereOccluder3D] point inward, so with this setting they only hide what is behind their far side. [QuadOccluder3D] only hides objects from viewers on its local +Z side, [PolygonOccluder3D] only from viewers on its local -Z side.
+			[b]Note:[/b] This property is only read when the project starts.
+		</member>
 		<member name="rendering/occlusion_culling/jitter_projection" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], the projection used for rendering the occlusion buffer will be jittered. This can help prevent objects being incorrectly culled when visible through small gaps.
 		</member>

@@ -361,6 +361,11 @@ void RaycastOcclusionCull::Scenario::_update_dirty_instance(int p_idx, RID *p_in
 
 	occ_inst->indices.resize(occ->indices.size());
 	memcpy(occ_inst->indices.ptr(), occ->indices.ptr(), occ->indices.size() * sizeof(int32_t));
+	if (raycast_singleton->_front_faces_only && occ_inst->xform.basis.determinant() < 0) {
+		for (uint32_t i = 2; i < occ_inst->indices.size(); i += 3) {
+			SWAP(occ_inst->indices[i - 1], occ_inst->indices[i]);
+		}
+	}
 }
 
 void RaycastOcclusionCull::Scenario::_transform_vertices_thread(uint32_t p_thread, TransformThreadData *p_data) {
@@ -482,6 +487,20 @@ void RaycastOcclusionCull::Scenario::update() {
 	commit_thread->start(&Scenario::_commit_scene, this);
 }
 
+static void _drop_back_faces(const RTCFilterFunctionNArguments *p_args) {
+	for (unsigned int i = 0; i < p_args->N; i++) {
+		if (p_args->valid[i] == 0) {
+			continue;
+		}
+		const float along_ray = RTCRayN_dir_x(p_args->ray, p_args->N, i) * RTCHitN_Ng_x(p_args->hit, p_args->N, i) +
+				RTCRayN_dir_y(p_args->ray, p_args->N, i) * RTCHitN_Ng_y(p_args->hit, p_args->N, i) +
+				RTCRayN_dir_z(p_args->ray, p_args->N, i) * RTCHitN_Ng_z(p_args->hit, p_args->N, i);
+		if (along_ray < 0.0f) {
+			p_args->valid[i] = 0;
+		}
+	}
+}
+
 void RaycastOcclusionCull::Scenario::_raycast(uint32_t p_idx, const RaycastThreadData *p_raycast_data) const {
 	RTCRayQueryContext context;
 	rtcInitRayQueryContext(&context);
@@ -489,6 +508,10 @@ void RaycastOcclusionCull::Scenario::_raycast(uint32_t p_idx, const RaycastThrea
 	rtcInitIntersectArguments(&args);
 	args.flags = RTC_RAY_QUERY_FLAG_COHERENT;
 	args.context = &context;
+	if (raycast_singleton->_front_faces_only) {
+		args.flags = (RTCRayQueryFlags)(RTC_RAY_QUERY_FLAG_COHERENT | RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER);
+		args.filter = _drop_back_faces;
+	}
 	rtcIntersect16((const int *)&p_raycast_data->masks[p_idx * TILE_RAYS], ebr_scene[current_scene_idx], &p_raycast_data->rays[p_idx], &args);
 }
 
@@ -664,6 +687,7 @@ RaycastOcclusionCull::RaycastOcclusionCull() {
 	raycast_singleton = this;
 	int default_quality = GLOBAL_GET("rendering/occlusion_culling/bvh_build_quality");
 	_jitter_enabled = GLOBAL_GET("rendering/occlusion_culling/jitter_projection");
+	_front_faces_only = GLOBAL_GET("rendering/occlusion_culling/front_faces_only");
 	build_quality = RSE::ViewportOcclusionCullingBuildQuality(default_quality);
 }
 
