@@ -68,10 +68,6 @@ layout(set = 0, binding = 42) uniform texture2D own_textures[5];
 layout(set = 0, binding = 43) uniform texture2DArray own_layered_textures[2];
 layout(set = 0, binding = 44) uniform sampler own_samplers[3];
 
-layout(set = 0, binding = 45, std430) restrict readonly buffer SurfaceBatches {
-	VisbufSurfaceBatch items[];
-} surface_batches;
-
 #define decal_atlas_srgb own_textures[0]
 #define ao_buffer own_textures[1]
 #define bent_normal_buffer own_textures[2]
@@ -156,7 +152,7 @@ float own_base_share = 1.0;
 void own_light_begin(uint p_batch, vec2 p_frag_coord, vec3 p_from_camera, vec3 p_ddx, vec3 p_ddy) {
 	mat3 to_view = mat3(resolve_frame.view_matrix);
 	own_frag_coord = vec4(p_frag_coord, 0.0, 1.0);
-	own_layers = surface_batches.items[p_batch].instance_row;
+	own_layers = surface_batches.items[p_batch].bin;
 	own_vertex = to_view * p_from_camera;
 	own_vertex_ddx = to_view * p_ddx;
 	own_vertex_ddy = to_view * p_ddy;

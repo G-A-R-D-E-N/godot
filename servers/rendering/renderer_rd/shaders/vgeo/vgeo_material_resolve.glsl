@@ -143,6 +143,8 @@ layout(push_constant, std430) uniform Params {
 	uint pad2;
 } params;
 
+#include "vgeo_own_surface_inc.glsl"
+
 bool fetch_vis_payload(ivec2 p_pixel, out uint r_payload) {
 #ifdef USE_HW_ROP
 	uint raw = imageLoad(visbuf_payload_u32, p_pixel).r;
@@ -685,6 +687,7 @@ void main() {
 	bool no_sky_mirror = false;
 	bool engine_sky = false;
 	bool burley = false;
+	vec3 glow = vec3(0.0);
 
 	if (valid_px) {
 		VisbufPlacement placement = placements.items[cref.placement_index];
@@ -771,6 +774,12 @@ void main() {
 				vec3 tex_col = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rgb;
 				albedo *= tex_col;
 			}
+			float base_weight = unpackHalf2x16(mat.base_weight_range).x;
+			if ((mat.extra_flags & 2048u) != 0u && mat.base_weight_tex_index < uint(VGEO_MAX_TEXTURES)) {
+				vec2 weight_range = unpackHalf2x16(mat.base_weight_range);
+				base_weight = mix(weight_range.x, weight_range.y, textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.base_weight_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).b);
+				albedo *= base_weight;
+			}
 			if ((mat.flags & 32u) != 0u) {
 				vec3 vc = unpackUnorm4x8(v0.color_rgba8).rgb * bc.bary.x +
 						unpackUnorm4x8(v1.color_rgba8).rgb * bc.bary.y +
@@ -830,6 +839,10 @@ void main() {
 				}
 			}
 
+			if ((mat.extra_flags & 8u) != 0u) {
+				glow = own_glow(mat, cref.batch_index, scaled_uv, scaled_duv_dx, scaled_duv_dy);
+			}
+
 			vec3 to_cam = resolve_frame.camera_pos_exposure.xyz - world_pos;
 			float cam_dist_sq = dot(to_cam, to_cam);
 			float inv_cam_dist = inversesqrt(max(cam_dist_sq, 1e-12));
@@ -837,6 +850,31 @@ void main() {
 			view_dir = to_cam * inv_cam_dist;
 			if ((params.output_flags & (OWN_LIGHT_LAMPS | OWN_LIGHT_DECALS | OWN_LIGHT_PROBES)) != 0u) {
 				own_light_begin(cref.batch_index, vec2(pixel) + 0.5, -to_cam, (wp1 - wp0) * bc.dbary_dx.y + (wp2 - wp0) * bc.dbary_dx.z, (wp1 - wp0) * bc.dbary_dy.y + (wp2 - wp0) * bc.dbary_dy.z);
+			}
+			if ((params.output_flags & (1u << 22u)) != 0u && (mat.extra_flags & 4096u) != 0u) {
+				OwnPlace at;
+				at.position = world_pos;
+				at.geo_normal = geo_normal;
+				at.position_dx = (wp1 - wp0) * bc.dbary_dx.y + (wp2 - wp0) * bc.dbary_dx.z;
+				at.position_dy = (wp1 - wp0) * bc.dbary_dy.y + (wp2 - wp0) * bc.dbary_dy.z;
+				float turned_scale = seen_from_behind ? -inv_scale : inv_scale;
+				at.normal_dx = (dnrm_dx - geo_normal * dot(geo_normal, dnrm_dx)) * turned_scale;
+				at.normal_dy = (dnrm_dy - geo_normal * dot(geo_normal, dnrm_dy)) * turned_scale;
+				at.occlusion = ao;
+				at.distance = cam_dist;
+				at.allow_puddles = (mat.extra_flags & 8192u) == 0u;
+				bool coated = (mat.extra_flags & 32768u) != 0u;
+				at.bare_ior = coated ? unpackHalf2x16(mat.base_weight_range).y : spec_ior;
+				at.coat = coated ? unpackHalf2x16(mat.base_weight_tex_index) : vec2(0.0, 1.6);
+				OwnSurface own = OwnSurface(albedo / max(base_weight, 1e-4), world_normal, roughness, metallic, spec_weight, spec_ior);
+				own_weather(own, at);
+				albedo = own.albedo * base_weight;
+				world_normal = own.normal;
+				roughness = own.roughness;
+				metallic = own.metallic;
+				spec_weight = own.specular_weight;
+				spec_ior = own.specular_ior;
+				compat_f0 = spec_ior < 0.0001;
 			}
 			if ((params.output_flags & OWN_LIGHT_DECALS) != 0u) {
 				own_decals(geo_normal, albedo, world_normal, roughness, metallic, ao);
@@ -914,6 +952,7 @@ void main() {
 	}
 	vec4 haze = vec4(0.0, 0.0, 0.0, 1.0);
 	if (debug_view == 0u) {
+		shaded += glow;
 		haze = scene_haze((vec2(pixel) + 0.5) * resolve_frame.viewport_params.zw, world_pos, -view_dir, cam_dist);
 	}
 	shaded = shaded * haze.a + haze.rgb;

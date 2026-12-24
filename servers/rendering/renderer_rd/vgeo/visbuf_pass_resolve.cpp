@@ -134,7 +134,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 		return;
 	}
 
-	uint32_t output_flags = 0u;
+	uint32_t output_flags = own_surface_flags;
 	RID nr_tex = p_targets.normal_roughness_texture;
 	if (nr_tex.is_valid()) {
 		output_flags |= 1u;
@@ -232,7 +232,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	if (cloud_tex.is_null() && TextureStorage::get_singleton()) {
 		cloud_tex = TextureStorage::get_singleton()->texture_rd_get_default(TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 	}
-	if (sh_atlas.is_null() || shadow_sampler.is_null() || clamp_linear_sampler.is_null() || sh_buf.is_null() || rad_tex.is_null() || fs_tex[0].is_null() || cloud_tex.is_null() || live_dfg_texture.is_null() || live_aerial_texture.is_null() || live_volume_texture.is_null()) {
+	if (sh_atlas.is_null() || shadow_sampler.is_null() || clamp_linear_sampler.is_null() || sh_buf.is_null() || rad_tex.is_null() || fs_tex[0].is_null() || cloud_tex.is_null() || live_dfg_texture.is_null() || live_aerial_texture.is_null() || live_volume_texture.is_null() || own_surface_textures[0].is_null()) {
 		WARN_PRINT_ONCE("A light texture was missing after the cluster depth was drawn. The clusters stay unlit in this picture.");
 		return;
 	}
@@ -240,7 +240,8 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	const bool single_vis_tex = _use_hw_rop() || use_int64_atomics;
 	const RID vis_tex_a = p_render_buffers->get_texture(RB_SCOPE_VISBUF, _use_hw_rop() ? RB_VISBUF_PAYLOAD32 : (use_int64_atomics ? RB_VISBUF_64 : RB_VISBUF_DEPTH32));
 	const RID vis_tex_b = single_vis_tex ? RID() : p_render_buffers->get_texture(RB_SCOPE_VISBUF, RB_VISBUF_PAYLOAD32);
-	LocalVector<RID> r_keys = { vis_tex_a, vis_tex_b, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer, material_tile_list_buffer, p_targets.color_texture, nr_tex, vel_tex, alb_tex, sh_atlas, sh_buf, rad_tex, fs_buf, fs_tex[0], fs_tex[1], fs_tex[2], fs_tex[3], cloud_tex, live_dfg_texture, live_aerial_texture, live_volume_texture, feedback_buffer, water_mask, p_inputs.batches_buffer };
+	const RID instance_params_buffer = MaterialStorage::get_singleton()->global_shader_uniforms_get_storage_buffer();
+	LocalVector<RID> r_keys = { vis_tex_a, vis_tex_b, p_inputs.visible_clusters_buffer, p_inputs.meshlet_desc_buffer, p_inputs.placements_buffer, p_inputs.resident_vertex_buffer, p_inputs.packed_triangles_buffer, p_inputs.material_table_buffer, material_tile_list_buffer, p_targets.color_texture, nr_tex, vel_tex, alb_tex, sh_atlas, sh_buf, rad_tex, fs_buf, fs_tex[0], fs_tex[1], fs_tex[2], fs_tex[3], cloud_tex, live_dfg_texture, live_aerial_texture, live_volume_texture, feedback_buffer, water_mask, instance_params_buffer, p_inputs.batches_buffer, own_surface_textures[0], own_surface_textures[1], own_surface_textures[2], own_surface_textures[3] };
 	for (const RD::Uniform &uniform : live_own_light.uniforms) {
 		for (uint32_t i = 0; i < uniform.get_id_count(); i++) {
 			r_keys.push_back(uniform.get_id(i));
@@ -277,14 +278,20 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 		RD::Uniform u27(RD::UNIFORM_TYPE_TEXTURE, 27, live_volume_texture);
 		RD::Uniform u28(RD::UNIFORM_TYPE_STORAGE_BUFFER, 28, feedback_buffer);
 		RD::Uniform u29(RD::UNIFORM_TYPE_TEXTURE, 29, water_mask);
+		RD::Uniform u46(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 46, own_surface_ubo);
+		RD::Uniform u47(RD::UNIFORM_TYPE_STORAGE_BUFFER, 47, instance_params_buffer);
+		RD::Uniform u48(RD::UNIFORM_TYPE_STORAGE_BUFFER, 48, p_inputs.batches_buffer);
+		RD::Uniform u49(RD::UNIFORM_TYPE_TEXTURE, 49, own_surface_textures[0]);
+		RD::Uniform u50(RD::UNIFORM_TYPE_TEXTURE, 50, own_surface_textures[1]);
+		RD::Uniform u51(RD::UNIFORM_TYPE_TEXTURE, 51, own_surface_textures[2]);
+		RD::Uniform u52(RD::UNIFORM_TYPE_TEXTURE, 52, own_surface_textures[3]);
 
-		LocalVector<RD::Uniform> uniforms = { u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20, u21, u22, u23, u24, u25, u26, u27, u28, u29 };
+		LocalVector<RD::Uniform> uniforms = { u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20, u21, u22, u23, u24, u25, u26, u27, u28, u29, u46, u47, u48, u49, u50, u51, u52 };
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 0, vis_tex_a));
 		if (!single_vis_tex) {
 			uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 1, vis_tex_b));
 		}
 		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 30, own_light_ubo));
-		uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_STORAGE_BUFFER, 45, p_inputs.batches_buffer));
 		for (const RD::Uniform &uniform : live_own_light.uniforms) {
 			uniforms.push_back(uniform);
 		}
@@ -654,6 +661,7 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 			haze_ubo.aerial_haze[k] = p_haze.aerial[k];
 			haze_ubo.volume_haze[k] = p_haze.volume[k];
 		}
+		singleton->_update_own_surface(exp_n);
 	}
 
 	ResolveTargets targets;
