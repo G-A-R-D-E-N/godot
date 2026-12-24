@@ -70,6 +70,7 @@ public:
 	static constexpr uint32_t TILE_SIZE = 8u;
 	static constexpr uint32_t MAX_MATERIAL_BUCKETS = 64u;
 	static constexpr uint32_t MAX_LIVE_CLUSTERS = 524288u;
+	static constexpr uint32_t MAX_LISTED_PLACEMENTS = 1048576u;
 	static constexpr uint32_t MAX_PIECES = 262144u;
 	static constexpr uint32_t BATCH_PLACEMENTS = 64u;
 	static constexpr uint32_t COUNTER_COUNT = 20u;
@@ -626,6 +627,7 @@ private:
 	bool _upload_batch_orders(uint32_t p_kept_end);
 	void _count_kept_batch(const SurfaceBatchGpu &p_batch, bool p_added);
 	uint64_t _get_least_kept() const { return get_lod_error_px() > 0.0f ? kept_placement_total : kept_cluster_total; }
+	uint32_t _get_list_room() const { return get_lod_error_px() > 0.0f && !placement_tree ? MAX_LISTED_PLACEMENTS : MAX_LIVE_CLUSTERS; }
 	uint32_t _get_listed_batches() const { return pending_batches.size() + (draws_kept ? kept_count : 0u); }
 	uint64_t _get_listed_clusters() const { return pending_cluster_total + (draws_kept ? kept_cluster_total : 0u); }
 	void _coarsen_when_crowded();
@@ -699,7 +701,7 @@ public:
 	static void release_batches(KeptBatches &r_kept);
 	static void draw_kept_batches(bool p_enabled);
 	static bool take_kept_lacks_room();
-	static bool has_too_many_kept() { return singleton && singleton->_get_least_kept() > MAX_LIVE_CLUSTERS; }
+	static bool has_too_many_kept() { return singleton && singleton->_get_least_kept() > singleton->_get_list_room(); }
 	static bool has_kept_batches() { return singleton && singleton->kept_count > 0; }
 	static bool draws_kept_batches() { return has_kept_batches() && singleton->draws_kept; }
 	static void find_changed_kept_materials(LocalVector<uint32_t> &r_materials);

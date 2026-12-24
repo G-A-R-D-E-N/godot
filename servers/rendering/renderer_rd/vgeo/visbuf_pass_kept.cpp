@@ -69,7 +69,7 @@ bool VisbufPass::keep_batches(KeptBatches &r_kept, uint32_t p_first_pending) {
 		clusters += uint64_t(pass.pending_batches[i].placement_count) * pass.pending_batches[i].meshlet_count;
 	}
 	const uint64_t least = get_lod_error_px() > 0.0f ? placements : clusters;
-	if (pass._get_least_kept() + least > MAX_LIVE_CLUSTERS / 4u * 3u) {
+	if (pass._get_least_kept() + least > pass._get_list_room() / 4u * 3u) {
 		return false;
 	}
 	if (pass.kept_count == 0u) {

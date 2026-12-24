@@ -396,8 +396,9 @@ bool VisbufPass::try_submit_surface(Placements &r_placements, const Transform3D 
 	const uint64_t total_clusters = uint64_t(placement_count) * uint64_t(p_meshlet_count);
 	const uint64_t least_drawn = get_lod_error_px() > 0.0f ? uint64_t(placement_count) : total_clusters;
 	const uint64_t least_pending = singleton->pending_least_drawn + least_drawn;
-	if (least_pending + (singleton->draws_kept ? singleton->_get_least_kept() : 0u) > MAX_LIVE_CLUSTERS) {
-		singleton->kept_lacks_room = singleton->kept_lacks_room || least_pending <= MAX_LIVE_CLUSTERS;
+	const uint64_t room = singleton->_get_list_room();
+	if (least_pending + (singleton->draws_kept ? singleton->_get_least_kept() : 0u) > room) {
+		singleton->kept_lacks_room = singleton->kept_lacks_room || least_pending <= room;
 		return false;
 	}
 	if (!singleton->_update_placements(r_placements, p_xform, p_multimesh)) {
