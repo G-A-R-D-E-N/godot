@@ -399,7 +399,7 @@ _FORCE_INLINE_ VertexCacheResult<TVertexFormat> resolve_cached_va(TMeshStorage *
 	RID va;
 	TVertexFormat vf;
 	p_ms->mesh_surface_get_vertex_arrays_and_format(p_key.mesh_surface, p_key.input_mask, p_key.mv, p_key.pt, va, vf);
-	fva.surface = p_key.mesh_surface;
+	fva.surface = likely(va.is_valid()) ? p_key.mesh_surface : nullptr;
 	fva.input_mask = p_key.input_mask;
 	fva.flags = flags;
 	fva.vertex_array_rd = va;

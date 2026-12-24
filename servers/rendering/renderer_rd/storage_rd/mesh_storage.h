@@ -264,6 +264,7 @@ private:
 
 	struct WaitingBuffers {
 		bool makes_parts = false;
+		uint64_t next_draw_try_msec = 0;
 		WaitingBuffer vertex;
 		WaitingBuffer normal;
 		WaitingBuffer attribute;
@@ -291,7 +292,7 @@ private:
 	WaitingBuffer _hold_buffer_bytes(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data);
 	void _hold_vertex_bytes(Mesh::Surface &r_surface, const Vector<uint8_t> &p_data);
 	void _drop_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_parts = SURFACE_PARTS_ALL);
-	void _make_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_parts);
+	void _make_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_parts, bool p_for_draw = false);
 	uint32_t _get_waiting_buffer_bytes(const Mesh::Surface &p_surface, RenderingServerTypes::SurfaceData &r_data, Vector<uint8_t> &r_normals);
 	bool _join_vertex_buffer(Mesh *p_mesh, Mesh::Surface &r_surface);
 	static uint32_t _get_parts_of_inputs(uint64_t p_input_mask);
@@ -670,6 +671,7 @@ public:
 	_FORCE_INLINE_ bool mesh_surface_lacks_inputs(const void *p_surface, uint64_t p_input_mask) const {
 		return (reinterpret_cast<const Mesh::Surface *>(p_surface)->waiting_parts.load(std::memory_order_acquire) & _get_parts_of_inputs(p_input_mask)) != 0u;
 	}
+
 	_FORCE_INLINE_ bool mesh_surface_waits_for_buffers(const void *p_surface) const {
 		return reinterpret_cast<const Mesh::Surface *>(p_surface)->waiting_parts.load(std::memory_order_acquire) & SURFACE_PART_SHAPE;
 	}

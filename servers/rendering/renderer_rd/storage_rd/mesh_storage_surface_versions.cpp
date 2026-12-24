@@ -28,6 +28,7 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
+#include "core/os/os.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_storage.h"
 #include "servers/rendering/renderer_rd/storage_rd/mesh_surface_buffers.h"
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
@@ -177,10 +178,15 @@ uint32_t MeshStorage::_get_parts_of_inputs(uint64_t p_input_mask) {
 	return parts;
 }
 
-void MeshStorage::_make_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_parts) {
+void MeshStorage::_make_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_parts, bool p_for_draw) {
 	MutexLock lock(waiting_buffers_mutex);
 	const uint32_t waiting_parts = r_surface.waiting_parts.load(std::memory_order_relaxed);
 	if (!(waiting_parts & p_parts)) {
+		return;
+	}
+	constexpr uint64_t DRAW_RETRY_MSEC = 5000;
+	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
+	if (p_for_draw && now_msec < r_surface.waiting->next_draw_try_msec) {
 		return;
 	}
 	const bool makes_parts = r_surface.waiting->makes_parts;
@@ -218,7 +224,8 @@ void MeshStorage::_make_waiting_buffers(Mesh::Surface &r_surface, uint32_t p_par
 		r_surface.buffers_failed = true;
 		ERR_PRINT_ONCE(vformat("The %s buffer of a mesh surface could not be created at its first use. The surface will not be drawn.", buffers.first_missing));
 	} else if (unlikely(made != parts)) {
-		ERR_PRINT_ONCE("The normals or the attributes of a mesh surface could not be created at their first use. The surface will not be drawn by shaders that read them.");
+		r_surface.waiting->next_draw_try_msec = now_msec + DRAW_RETRY_MSEC;
+		ERR_PRINT_ONCE("The normals or the attributes of a mesh surface could not be created at their first use. The surface is not drawn by shaders that read them until there is room again.");
 	}
 	r_surface.waiting_parts.store(left, std::memory_order_release);
 }
@@ -405,7 +412,15 @@ void MeshStorage::_mesh_surface_clear(Mesh *p_mesh, int p_surface) {
 }
 
 void MeshStorage::_mesh_surface_get_vertex_arrays_and_format_slow(Mesh::Surface *s, uint64_t p_input_mask, bool p_input_motion_vectors, bool p_point_size_emulated, RID &r_vertex_array_rd, RD::VertexFormatID &r_vertex_format) {
-	_need_surface_buffers(s, _get_parts_of_inputs(p_input_mask));
+	if (unlikely(mesh_surface_lacks_inputs(s, p_input_mask))) {
+		_make_waiting_buffers(*s, _get_parts_of_inputs(p_input_mask), true);
+	}
+	if (unlikely(mesh_surface_lacks_inputs(s, p_input_mask))) {
+		uint32_t position_stride = 0;
+		r_vertex_format = _mesh_surface_generate_vertex_format(s->format, p_input_mask, false, p_input_motion_vectors, p_point_size_emulated, position_stride);
+		r_vertex_array_rd = RID();
+		return;
+	}
 	s->version_lock.lock();
 
 	uint32_t inline_count = s->inline_version_count.load(std::memory_order_relaxed);
