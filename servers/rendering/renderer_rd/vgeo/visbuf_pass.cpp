@@ -116,8 +116,8 @@ bool VisbufPass::is_live_hiz_enabled() {
 	return enabled;
 }
 
-bool VisbufPass::draws_after_nodes() {
-	return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_after_nodes") && is_live_hiz_enabled();
+bool VisbufPass::looks_again_after_nodes() {
+	return GLOBAL_GET_CACHED(bool, "rendering/occlusion/visbuf_look_again_after_nodes") && is_live_hiz_enabled() && is_hw_rop_active();
 }
 
 bool VisbufPass::is_stats_enabled() {

@@ -3054,29 +3054,21 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	if (depth_pre_pass) {
 		bool needs_pre_resolve = _needs_post_prepass_render(p_render_data, using_sdfgi || using_voxelgi || using_ddgi);
 		grfc_t_vbd0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
-		const bool nodes_first = visbuf_active && !needs_pre_resolve && RendererRD::VisbufPass::draws_after_nodes();
-		if (!nodes_first) {
-			visbuf_active = _prepare_depth_prepass_visbuf(p_render_data, rb, depth_framebuffer, depth_pass_clear, needs_pre_resolve, using_sdfgi || using_voxelgi || using_ddgi, visbuf_active);
-		}
+		const bool look_again_later = visbuf_active && !needs_pre_resolve && RendererRD::VisbufPass::looks_again_after_nodes();
+		visbuf_active = _prepare_depth_prepass_visbuf(p_render_data, rb, depth_framebuffer, depth_pass_clear, needs_pre_resolve, using_sdfgi || using_voxelgi || using_ddgi, visbuf_active, look_again_later);
 		grfc_t_vbd1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 		RD::get_singleton()->draw_command_begin_label("Render Depth Pre-Pass");
 
 		bool finish_depth = using_ssao || using_ssil || using_sdfgi || using_voxelgi || using_ddgi || using_direct_lights || using_unified_hiz || ce_pre_opaque_resolved_depth || ce_post_opaque_resolved_depth;
-		auto draw_nodes = [&](BitField<RD::DrawFlags> p_flags) {
-			RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data);
-			RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
-			if (prepare_lists) {
-				render_list_params.prepared = &prepared_lists[PREPARED_PASS_DEPTH];
-			}
-			_render_list_with_draw_list(&render_list_params, depth_framebuffer, p_flags, depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
-		};
-		draw_nodes((needs_pre_resolve || (visbuf_active && !nodes_first)) ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL);
-		if (nodes_first) {
-			visbuf_active = _prepare_depth_prepass_visbuf(p_render_data, rb, depth_framebuffer, depth_pass_clear, false, false, true, true);
-			if (!visbuf_active) {
-				draw_nodes(RD::DRAW_CLEAR_ALL);
-			}
+		RID rp_uniform_set = _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data);
+		RenderListParameters render_list_params(render_list[RENDER_LIST_OPAQUE].elements.ptr(), render_list[RENDER_LIST_OPAQUE].element_info.ptr(), render_list[RENDER_LIST_OPAQUE].elements.size(), reverse_cull, depth_pass_mode, 0, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
+		if (prepare_lists) {
+			render_list_params.prepared = &prepared_lists[PREPARED_PASS_DEPTH];
+		}
+		_render_list_with_draw_list(&render_list_params, depth_framebuffer, (needs_pre_resolve || visbuf_active) ? RD::DRAW_DEFAULT_ALL : RD::DRAW_CLEAR_ALL, depth_pass_clear, 0.0f, 0u, p_render_data->render_region);
+		if (look_again_later && visbuf_active) {
+			RendererRD::VisbufPass::finish_depth_pass(p_render_data, rb, depth_framebuffer);
 		}
 		if (visbuf_active && cluster_draw.mode == CLUSTERS_NORMAL_SHADER && depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS) {
 			RENDER_TIMESTAMP("Render Cluster Normals");
@@ -3086,7 +3078,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		RD::get_singleton()->draw_command_end_label();
 
 		_resolve_depth_prepass_msaa(prepass_ctx, finish_depth);
-		if (using_unified_hiz) {
+		if (using_unified_hiz && !(look_again_later && visbuf_active)) {
 			ss_effects->build_unified_hiz(rb, true);
 		}
 	}

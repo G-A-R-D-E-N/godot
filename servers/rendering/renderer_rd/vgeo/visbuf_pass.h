@@ -400,6 +400,7 @@ private:
 	SceneInputs live_frame_inputs;
 	FrameParams live_frame_params;
 	bool live_depth_ready = false;
+	bool look_again_waits = false;
 
 	static VisbufPass *singleton;
 
@@ -488,7 +489,7 @@ public:
 	static float get_sw_threshold_px();
 	static float get_lod_error_px();
 	static bool is_live_hiz_enabled();
-	static bool draws_after_nodes();
+	static bool looks_again_after_nodes();
 	static bool is_stats_enabled();
 
 	void initialize();
@@ -528,7 +529,8 @@ public:
 	static uint32_t get_live_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip);
 	static bool has_live_submissions();
 	static bool is_hw_rop_active();
-	static bool execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth = false);
+	static bool execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth = false, bool p_look_again_later = false);
+	static void finish_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer);
 	struct HazeInputs {
 		float color_density[4] = {};
 		float params[4] = { 0.0f, 0.0f, 0.0f, -1.0f };

@@ -383,7 +383,14 @@ bool VisbufPass::is_hw_rop_active() {
 	return singleton && singleton->initialized && singleton->_use_hw_rop();
 }
 
-bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth) {
+static void _use_pyramid(const Ref<RenderSceneBuffersRD> &p_render_buffers, const Projection &p_view_proj, VisbufPass::FrameParams &r_frame) {
+	r_frame.hiz_texture = p_render_buffers->get_hiz_texture(0);
+	r_frame.hiz_size = p_render_buffers->get_hiz_size();
+	r_frame.hiz_mipmaps = p_render_buffers->get_hiz_mipmaps();
+	r_frame.hiz_view_proj = p_view_proj;
+}
+
+bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer, bool p_clear_depth, bool p_look_again_later) {
 	if (!singleton || singleton->_get_listed_batches() == 0u || !p_render_data || !p_render_data->scene_data || p_render_buffers.is_null() || p_depth_framebuffer.is_null()) {
 		return false;
 	}
@@ -440,14 +447,8 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	frame.viewport_size = internal_size;
 	frame.clear_background_depth = p_clear_depth;
 	const bool looks_twice = VisbufPass::is_live_hiz_enabled() && singleton->_use_hw_rop();
-	auto use_pyramid = [&](const Projection &p_view_proj) {
-		frame.hiz_texture = p_render_buffers->get_hiz_texture(0);
-		frame.hiz_size = p_render_buffers->get_hiz_size();
-		frame.hiz_mipmaps = p_render_buffers->get_hiz_mipmaps();
-		frame.hiz_view_proj = p_view_proj;
-	};
 	if (looks_twice && singleton->pyramid_owner == p_render_buffers->get_instance_id() && p_render_buffers->has_hiz_pyramid()) {
-		use_pyramid(singleton->pyramid_view_proj);
+		_use_pyramid(p_render_buffers, singleton->pyramid_view_proj, frame);
 	}
 	singleton->pyramid_owner = ObjectID();
 
@@ -481,18 +482,39 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 		rd->draw_command_end_label();
 		return false;
 	}
-	if (looks_twice && hw_ran) {
+	rd->draw_command_end_label();
+
+	singleton->live_frame_inputs = inputs;
+	singleton->live_frame_params = frame;
+	singleton->live_depth_ready = true;
+	singleton->look_again_waits = looks_twice && hw_ran;
+	if (!p_look_again_later) {
+		finish_depth_pass(p_render_data, p_render_buffers, p_depth_framebuffer);
+	}
+	return true;
+}
+
+void VisbufPass::finish_depth_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_depth_framebuffer) {
+	ERR_FAIL_COND(!singleton || !singleton->live_depth_ready);
+	const SceneInputs &inputs = singleton->live_frame_inputs;
+	FrameParams &frame = singleton->live_frame_params;
+	RD *rd = RD::get_singleton();
+	rd->draw_command_begin_label("VGeo VisBuf Live Depth End");
+	if (singleton->look_again_waits) {
+		singleton->look_again_waits = false;
 		RENDER_TIMESTAMP("VisBuf Second Look");
 		SSEffects *ss_effects = SSEffects::get_singleton();
 		if (ss_effects && ss_effects->build_unified_hiz(p_render_buffers, true, false)) {
 			singleton->pyramid_owner = p_render_buffers->get_instance_id();
 			singleton->pyramid_view_proj = frame.view_proj;
 			p_render_buffers->set_hiz_prev_view_proj(0, p_render_data->scene_data->view_projection[0] * Projection(p_render_data->scene_data->cam_transform.affine_inverse()));
-			use_pyramid(frame.view_proj);
+			_use_pyramid(p_render_buffers, frame.view_proj, frame);
 		} else {
 			frame.hiz_mipmaps = 0;
 		}
+		RENDER_TIMESTAMP("VisBuf Classify Again");
 		singleton->classify_clusters(inputs, frame, true);
+		RENDER_TIMESTAMP("VisBuf Visibility Again");
 		singleton->rasterize_hw(p_render_buffers, inputs, frame, true);
 	}
 	if (!singleton->pending_bin_draws.is_empty()) {
@@ -502,11 +524,6 @@ bool VisbufPass::execute_depth_pass(RenderDataRD *p_render_data, Ref<RenderScene
 	RENDER_TIMESTAMP("VisBuf Depth Export");
 	singleton->export_depth(p_render_buffers, p_depth_framebuffer, frame);
 	rd->draw_command_end_label();
-
-	singleton->live_frame_inputs = inputs;
-	singleton->live_frame_params = frame;
-	singleton->live_depth_ready = true;
-	return true;
 }
 
 void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, RID p_dfg_texture, const HazeInputs &p_haze, bool p_separate_specular, bool p_clear_alpha) {
