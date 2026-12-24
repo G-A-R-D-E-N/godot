@@ -3874,6 +3874,9 @@
 			[b]Note:[/b] [member rendering/mesh_lod/lod_change/threshold_pixels] does not affect [GeometryInstance3D] visibility ranges (also known as "manual" LOD or hierarchical LOD).
 			[b]Note:[/b] This property is only read when the project starts. To adjust the automatic LOD threshold at runtime, set [member Viewport.mesh_lod_threshold] on the root [Viewport].
 		</member>
+		<member name="rendering/occlusion/visbuf_resolve_variants" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the pass that lights the mesh clusters uses a pipeline made for the features that the current frame needs, such as decals, reflection probes or wet surfaces, instead of testing them for every pixel. Each pipeline is compiled in the background when its combination of features is first seen. The general pipeline is used until then, so no frame waits. The picture is the same. Only available in the Forward+ renderer.
+		</member>
 		<member name="rendering/occlusion_culling/bvh_build_quality" type="int" setter="" getter="" default="2">
 			The [url=https://en.wikipedia.org/wiki/Bounding_volume_hierarchy]Bounding Volume Hierarchy[/url] quality to use when rendering the occlusion culling buffer. Higher values will result in more accurate occlusion culling, at the cost of higher CPU usage. See also [member rendering/occlusion_culling/occlusion_rays_per_thread].
 			[b]Note:[/b] This property is only read when the project starts. To adjust the BVH build quality at runtime, use [method RenderingServer.viewport_set_occlusion_culling_build_quality].

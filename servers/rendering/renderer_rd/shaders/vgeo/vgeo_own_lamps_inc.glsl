@@ -4,6 +4,7 @@
 #define OWN_LIGHT_PROBES (1u << 19)
 #define OWN_LIGHT_NORMALS_ONLY (1u << 20)
 #define OWN_LIGHT_BOUNCE (1u << 21)
+#define OWN_LIGHT_WEATHER (1u << 22)
 #define OWN_LIGHT_SCREEN_MIRROR (1u << 23)
 #define OWN_LIGHT_BOUNCE_SOURCE (1u << 24)
 #define OWN_LIGHT_MIRROR_SOURCE (1u << 25)

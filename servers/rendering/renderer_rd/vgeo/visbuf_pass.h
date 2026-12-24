@@ -34,6 +34,7 @@
 #include "core/math/vector3.h"
 #include "core/templates/rid.h"
 #include "servers/rendering/renderer_rd/pipeline_cache_rd.h"
+#include "servers/rendering/renderer_rd/pipeline_hash_map_rd.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_bin.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_classify.glsl.gen.h"
 #include "servers/rendering/renderer_rd/shaders/vgeo/vgeo_depth_export.glsl.gen.h"
@@ -169,6 +170,7 @@ public:
 		OWN_LIGHT_PROBES = 1 << 19,
 		OWN_LIGHT_NORMALS_ONLY = 1 << 20,
 		OWN_LIGHT_BOUNCE = 1 << 21,
+		OWN_LIGHT_WEATHER = 1 << 22,
 		OWN_LIGHT_SCREEN_MIRROR = 1 << 23,
 		OWN_LIGHT_BOUNCE_SOURCE = 1 << 24,
 		OWN_LIGHT_MIRROR_SOURCE = 1 << 25,
@@ -390,6 +392,14 @@ private:
 	RID material_resolve_version;
 	RID material_resolve_pipelines[ATOMIC_VARIANT_MAX];
 
+	static constexpr uint32_t RESOLVE_DEBUG_VIEW_BITS = 3u << 8;
+	static constexpr uint32_t RESOLVE_VARIANT_SWITCHES = OWN_LIGHT_DECALS | OWN_LIGHT_PROBES | OWN_LIGHT_NORMALS_ONLY | OWN_LIGHT_BOUNCE | OWN_LIGHT_WEATHER | OWN_LIGHT_SCREEN_MIRROR | OWN_LIGHT_BOUNCE_SOURCE | OWN_LIGHT_MIRROR_SOURCE | RESOLVE_DEBUG_VIEW_BITS;
+	struct ResolveVariantKey {
+		RID shader;
+		uint32_t switches = 0;
+	};
+	PipelineHashMapRD<ResolveVariantKey, VisbufPass, void (VisbufPass::*)(ResolveVariantKey)> material_resolve_variants;
+
 	RID sw_cluster_queue_buffer;
 	RID sw_dispatch_indirect_buffer;
 	RID draw_lists_buffer;
@@ -608,6 +618,7 @@ private:
 	void _print_last_stats();
 	void _free_work_buffers();
 	void _init_compute_shaders();
+	void _create_resolve_variant(ResolveVariantKey p_key);
 	void _init_graphics_shaders();
 	void _reset_sw_queue();
 	static HwVisPushConstant _make_hw_vis_push_constant(const Size2i &p_viewport_size, uint32_t p_first_list);
