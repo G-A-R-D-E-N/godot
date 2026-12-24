@@ -490,6 +490,8 @@ public:
 	static bool is_live_hiz_enabled();
 	static bool draws_after_nodes();
 	static bool is_stats_enabled();
+	static bool is_compact_geometry_enabled();
+	static String get_geometry_defines();
 
 	void initialize();
 	void cleanup();

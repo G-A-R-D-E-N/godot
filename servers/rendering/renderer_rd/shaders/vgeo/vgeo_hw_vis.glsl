@@ -15,7 +15,7 @@ layout(set = 0, binding = 0, std430) readonly buffer VisibleClustersBuffer {
 } visible_clusters;
 
 layout(set = 0, binding = 1, std430) readonly buffer MeshletDescBuffer {
-	MeshletDesc meshlets[];
+	StoredMeshlet meshlets[];
 } meshlet_descs;
 
 layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
@@ -23,7 +23,7 @@ layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
 } placements;
 
 layout(set = 0, binding = 3, std430) readonly buffer ResidentVertexBuffer {
-	PackedVertex vertices[];
+	StoredVertex vertices[];
 } resident_vertices;
 
 layout(set = 0, binding = 4, std430) readonly buffer PackedTrianglesBuffer {
@@ -46,18 +46,13 @@ layout(location = 3) flat out uint v_alpha_clip;
 layout(location = 4) out vec2 v_uv;
 #endif
 
-uint read_tri_index(uint p_byte_offset) {
-	uint word = packed_triangles.packed_bytes[p_byte_offset >> 2u];
-	return (word >> ((p_byte_offset & 3u) * 8u)) & 0xFFu;
-}
-
 void main() {
 	uint slot = uint(gl_InstanceIndex);
 	uint raw_tri = uint(gl_VertexIndex) / 3u;
 	uint corner = uint(gl_VertexIndex) % 3u;
 
 	VisbufClusterRef cref = visible_clusters.clusters[slot];
-	MeshletDesc m = meshlet_descs.meshlets[cref.meshlet_index];
+	MeshletDesc m = vgeo_load_meshlet(meshlet_descs.meshlets[cref.meshlet_index]);
 	VisbufPlacement placement = placements.items[cref.placement_index];
 	bool back_copy = raw_tri >= m.triangle_count;
 	uint tri_id = back_copy ? (raw_tri - m.triangle_count) : raw_tri;
@@ -66,8 +61,8 @@ void main() {
 		corner = 3u - corner;
 	}
 
-	uint local_vtx = read_tri_index(m.triangle_offset + tri_id * 3u + corner);
-	PackedVertex packed_vertex = resident_vertices.vertices[m.vertex_offset + local_vtx];
+	uint local_vtx = vgeo_load_corner(packed_triangles.packed_bytes, m, tri_id, corner);
+	PackedVertex packed_vertex = vgeo_load_vertex(resident_vertices.vertices, m, local_vtx);
 
 	float pull = 1.0;
 	if ((cref.draw_flags & VGEO_DRAW_DEPTH_OFFSET) != 0u && cref.material_id != 0xFFFFFFFFu) {

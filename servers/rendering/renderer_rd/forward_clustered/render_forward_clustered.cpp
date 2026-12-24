@@ -6624,7 +6624,7 @@ RenderForwardClustered::RenderForwardClustered() {
 	dithered_instance_fade = GLOBAL_GET("rendering/visibility/dithered_instance_fade");
 
 	{
-		String defines;
+		String defines = RendererRD::VisbufPass::get_geometry_defines();
 		defines += "\n#define MAX_ROUGHNESS_LOD " + itos(get_roughness_layers() - 1) + ".0\n";
 		if (is_using_radiance_octmap_array()) {
 			defines += "\n#define USE_RADIANCE_OCTMAP_ARRAY \n";

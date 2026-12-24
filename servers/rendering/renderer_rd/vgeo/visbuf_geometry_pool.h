@@ -36,6 +36,7 @@
 #include "core/templates/hash_set.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/rid.h"
+#include "servers/rendering/renderer_rd/vgeo/visbuf_compact_geometry.h"
 #include "servers/rendering/rendering_server_types.h"
 
 #include <atomic>
@@ -112,9 +113,14 @@ class VisbufGeometryPool {
 		LocalVector<VisbufPackedVertexGpu> vertices;
 		LocalVector<uint8_t> triangle_bytes;
 		LocalVector<VisbufMeshletDescGpu> meshlets;
+		VisbufCompactGeometry::Packed compact;
 
+		uint32_t get_vertex_count() const { return vertices.size() + compact.vertex_words.size(); }
+		uint32_t get_triangle_byte_count() const { return triangle_bytes.size() + compact.triangle_words.size() * uint32_t(sizeof(uint32_t)); }
+		uint32_t get_meshlet_count() const { return meshlets.size() + compact.meshlets.size(); }
 		uint64_t get_bytes() const {
-			return uint64_t(vertices.size()) * sizeof(VisbufPackedVertexGpu) + triangle_bytes.size() + uint64_t(meshlets.size()) * sizeof(VisbufMeshletDescGpu);
+			return uint64_t(vertices.size()) * sizeof(VisbufPackedVertexGpu) + uint64_t(compact.vertex_words.size()) * sizeof(uint32_t) + get_triangle_byte_count() +
+					uint64_t(meshlets.size()) * sizeof(VisbufMeshletDescGpu) + uint64_t(compact.meshlets.size()) * sizeof(VisbufCompactMeshletGpu);
 		}
 	};
 
@@ -140,6 +146,8 @@ class VisbufGeometryPool {
 	uint64_t last_drain_usec = 0;
 	uint32_t dropped_surfaces = 0;
 
+	uint32_t vertex_size = sizeof(VisbufPackedVertexGpu);
+	uint32_t meshlet_size = sizeof(VisbufMeshletDescGpu);
 	uint32_t gpu_vertex_capacity = 0;
 	uint32_t gpu_tri_byte_capacity = 0;
 	uint32_t gpu_meshlet_capacity = 0;
@@ -197,6 +205,7 @@ private:
 
 public:
 
+	static uint32_t pack_normal_tangent(const VisbufResidentVertexGpu &p_vertex, uint32_t p_turns);
 	static bool ensure_gpu_buffer(RID &r_buf, uint32_t &r_cap, uint32_t p_needed, uint32_t p_elem_size, uint32_t p_start_cap);
 	static VisbufGeometryPool *get_singleton();
 	static VisbufGeometryPool *get_singleton_if_exists() { return singleton; }
@@ -226,10 +235,10 @@ public:
 	uint32_t get_saved_tree_count() const { return saved_trees.load(std::memory_order_relaxed); }
 	uint32_t get_unfit_tree_count() const { return unfit_trees.load(std::memory_order_relaxed); }
 	uint64_t get_gpu_bytes() const {
-		return uint64_t(gpu_vertex_capacity) * sizeof(VisbufPackedVertexGpu) + gpu_tri_byte_capacity + uint64_t(gpu_meshlet_capacity) * sizeof(VisbufMeshletDescGpu);
+		return uint64_t(gpu_vertex_capacity) * vertex_size + gpu_tri_byte_capacity + uint64_t(gpu_meshlet_capacity) * meshlet_size;
 	}
 	uint64_t get_used_bytes() const {
-		return uint64_t(vertex_ranges.get_used()) * sizeof(VisbufPackedVertexGpu) + triangle_ranges.get_used() + uint64_t(meshlet_ranges.get_used()) * sizeof(VisbufMeshletDescGpu);
+		return uint64_t(vertex_ranges.get_used()) * vertex_size + triangle_ranges.get_used() + uint64_t(meshlet_ranges.get_used()) * meshlet_size;
 	}
 	void get_dag_stats(uint32_t &r_total_surf, uint32_t &r_stuck_surf, uint64_t &r_total_tris, uint64_t &r_root_tris) const {
 		r_total_surf = dag_total_surfaces.load(std::memory_order_relaxed);
