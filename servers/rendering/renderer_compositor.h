@@ -58,6 +58,7 @@ protected:
 	static RendererCompositor *(*_create_func)();
 	bool back_end = false;
 	static bool low_end;
+	double unscaled_time = 0.0;
 
 public:
 	static RendererCompositor *create();
@@ -78,6 +79,8 @@ public:
 
 	virtual void initialize() = 0;
 	virtual void begin_frame(double frame_step) = 0;
+	void advance_unscaled_time(double p_step) { unscaled_time += p_step; }
+	double get_unscaled_time() const { return unscaled_time; }
 
 	virtual void blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) = 0;
 

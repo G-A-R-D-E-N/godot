@@ -182,7 +182,7 @@ void RenderingServerDefault::request_frame_drawn_callback(const Callable &p_call
 	frame_drawn_callbacks.push_back(p_callable);
 }
 
-void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
+void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step, double p_unscaled_step) {
 	static const uint64_t garden_draw_stall_usec = []() -> uint64_t {
 		String env = OS::get_singleton() ? OS::get_singleton()->get_environment("GARDEN_FRAME_STALL_MS") : String();
 		if (env.is_empty()) {
@@ -201,6 +201,7 @@ void RenderingServerDefault::_draw(bool p_swap_buffers, double frame_step) {
 	}
 #endif
 	GodotProfileZoneGroupedFirst(_profile_zone, "rasterizer->begin_frame");
+	RSG::rasterizer->advance_unscaled_time(p_unscaled_step);
 	RSG::rasterizer->begin_frame(frame_step);
 	const uint64_t gd_t1 = unlikely(timing) ? OS::get_singleton()->get_ticks_usec() : 0;
 
@@ -677,11 +678,12 @@ void RenderingServerDefault::draw(bool p_present, double frame_step) {
 	drawn_since_sync = true;
 	draw_input_usec = log_gaps ? Engine::get_singleton()->get_frame_ticks() : 0;
 	_spend_background_free_budget();
+	const double unscaled_step = Engine::get_singleton()->get_process_step();
 	if (create_thread) {
-		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step);
+		command_queue.push(this, &RenderingServerDefault::_draw, p_present, frame_step, unscaled_step);
 		command_queue.wake_pump();
 	} else {
-		_draw(p_present, frame_step);
+		_draw(p_present, frame_step, unscaled_step);
 	}
 }
 
