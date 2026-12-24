@@ -406,7 +406,7 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 	return visbuf_ran;
 }
 
-void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, uint32_t p_uniform_buffer_index, RendererRD::VisbufPass::OwnLightInputs &r_inputs) const {
+void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, uint32_t p_uniform_buffer_index, bool p_normals_only, RendererRD::VisbufPass::OwnLightInputs &r_inputs) const {
 	using Pass = RendererRD::VisbufPass;
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
@@ -425,8 +425,26 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	numbers.ss_effects_flags = ubo.ss_effects_flags;
 	numbers.shading_flags = ubo.shading_flags;
 	numbers.shader_choices = choices.packed_0;
+	numbers.ssao_light_affect = ubo.ssao_light_affect;
+	numbers.ssao_ao_affect = ubo.ssao_ao_affect;
+	static const bool multi_bounce = GLOBAL_GET("rendering/lights_and_shadows/multi_bounce_occlusion/enabled");
+	numbers.multi_bounce = multi_bounce ? 1u : 0u;
 
-	const bool has_cluster = p_render_data->cluster_buffer.is_valid() && current_cluster_builder != nullptr;
+	RID occlusion = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
+	RID bent_normal = occlusion;
+	RID scene_depth = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
+	if (p_normals_only) {
+		r_inputs.output_flags = Pass::OWN_LIGHT_NORMALS_ONLY;
+		scene_depth = p_rb->get_depth_texture();
+	} else if ((parts & Pass::OWN_LIGHT_PART_OCCLUSION) && (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO)) {
+		r_inputs.output_flags |= Pass::OWN_LIGHT_OCCLUSION;
+		occlusion = p_rb->get_texture(RB_SCOPE_SSAO, RB_FINAL);
+		if (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS) {
+			bent_normal = p_rb->get_texture(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL);
+		}
+	}
+
+	const bool has_cluster = !p_normals_only && p_render_data->cluster_buffer.is_valid() && current_cluster_builder != nullptr;
 	if (has_cluster) {
 		numbers.has_area_lights = current_cluster_builder->get_cluster_count_by_type(ClusterBuilderRD::ELEMENT_TYPE_AREA_LIGHT) != 0 ? 1u : 0u;
 		if ((parts & Pass::OWN_LIGHT_PART_LAMPS) && (numbers.has_area_lights || (ubo.ss_effects_flags & (SCREEN_SPACE_EFFECTS_FLAGS_HAS_OMNI_LIGHTS | SCREEN_SPACE_EFFECTS_FLAGS_HAS_SPOT_LIGHTS)))) {
@@ -434,13 +452,13 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 		}
 	}
 
-	RID shadow_atlas = p_render_data->shadow_atlas.is_valid() ? light_storage->shadow_atlas_get_texture(p_render_data->shadow_atlas) : RID();
+	RID shadow_atlas = !p_normals_only && p_render_data->shadow_atlas.is_valid() ? light_storage->shadow_atlas_get_texture(p_render_data->shadow_atlas) : RID();
 	if (shadow_atlas.is_null()) {
 		shadow_atlas = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_DEPTH);
 	}
 	const RID black_layers = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK);
-	RID reflection_atlas = p_render_data->reflection_atlas.is_valid() ? light_storage->reflection_atlas_get_texture(p_render_data->reflection_atlas) : RID();
-	const RID contact_shadows = p_rb->has_texture(RB_SCOPE_SSCS, RB_SSCS) ? p_rb->get_texture(RB_SCOPE_SSCS, RB_SSCS) : black_layers;
+	RID reflection_atlas = !p_normals_only && p_render_data->reflection_atlas.is_valid() ? light_storage->reflection_atlas_get_texture(p_render_data->reflection_atlas) : RID();
+	const RID contact_shadows = !p_normals_only && p_rb->has_texture(RB_SCOPE_SSCS, RB_SSCS) ? p_rb->get_texture(RB_SCOPE_SSCS, RB_SSCS) : black_layers;
 	const RendererRD::MaterialStorage::Samplers samplers = p_rb->get_samplers();
 	const RID projector_sampler = samplers.get_sampler(RSE::CanvasItemTextureFilter(int(light_projectors_get_filter()) + 1), RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
 
@@ -455,9 +473,18 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 39, texture_storage->area_light_atlas_get_texture()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 40, texture_storage->texture_get_rd_texture(ltc.lut1_texture)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 41, texture_storage->texture_get_rd_texture(ltc.lut2_texture)));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 42, Vector<RID>({ texture_storage->decal_atlas_get_texture_srgb() })));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 42, Vector<RID>({ texture_storage->decal_atlas_get_texture_srgb(), occlusion, bent_normal, scene_depth })));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 43, Vector<RID>({ reflection_atlas.is_valid() ? reflection_atlas : black_layers, contact_shadows })));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 44, Vector<RID>({ scene_shader.shadow_sampler, projector_sampler })));
+}
+
+void RenderForwardClustered::_write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index) {
+	if (!(GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & RendererRD::VisbufPass::OWN_LIGHT_PART_OCCLUSION) || !p_rb_data->has_normal_roughness()) {
+		return;
+	}
+	RendererRD::VisbufPass::OwnLightInputs own_light;
+	_fill_own_light_inputs(p_render_data, p_rb, p_uniform_buffer_index, true, own_light);
+	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), p_rb_data->get_normal_roughness(0), RID(), default_sky_sh_buffer, RID(), dfg_lut.texture, RendererRD::VisbufPass::HazeInputs(), own_light);
 }
 
 void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_clear_alpha) {
@@ -516,6 +543,6 @@ void RenderForwardClustered::_execute_visbuf_resolve(RenderDataRD *p_render_data
 		haze.volume[2] = 1.0f;
 	}
 	RendererRD::VisbufPass::OwnLightInputs own_light;
-	_fill_own_light_inputs(p_render_data, p_rb, p_uniform_buffer_index, own_light);
+	_fill_own_light_inputs(p_render_data, p_rb, p_uniform_buffer_index, false, own_light);
 	RendererRD::VisbufPass::execute_resolve_pass(p_render_data, p_rb, p_rb->get_internal_texture(0), nr_tex, vel_tex, sh_buf, p_radiance_texture, dfg_lut.texture, haze, own_light, p_separate_specular, p_clear_alpha);
 }

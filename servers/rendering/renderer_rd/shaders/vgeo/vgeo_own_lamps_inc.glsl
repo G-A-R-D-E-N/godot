@@ -1,4 +1,6 @@
 #define OWN_LIGHT_LAMPS (1u << 16)
+#define OWN_LIGHT_OCCLUSION (1u << 17)
+#define OWN_LIGHT_NORMALS_ONLY (1u << 20)
 
 #define MAX_VIEWS 2
 #include "../half_inc.glsl"
@@ -6,6 +8,7 @@
 #include "../scene_data_inc.glsl"
 
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS (1u << 4)
+#define SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS (1u << 5)
 #define SHADING_FLAGS_SKIP_UNLIT_SURFACES (1u << 0)
 
 layout(set = 0, binding = 30, std140) uniform OwnLightUniforms {
@@ -17,6 +20,10 @@ layout(set = 0, binding = 30, std140) uniform OwnLightUniforms {
 	uint shading_flags;
 	uint shader_choices;
 	bool has_area_lights;
+	float ssao_light_affect;
+	float ssao_ao_affect;
+	bool multi_bounce;
+	uint pad;
 } implementation_data;
 
 layout(set = 0, binding = 31, std140) uniform SceneDataBlock {
@@ -47,7 +54,7 @@ layout(set = 0, binding = 38) uniform texture2D shadow_atlas;
 layout(set = 0, binding = 39) uniform texture2D area_light_atlas;
 layout(set = 0, binding = 40) uniform texture2D ltc_lut1;
 layout(set = 0, binding = 41) uniform texture2D ltc_lut2;
-layout(set = 0, binding = 42) uniform texture2D own_textures[1];
+layout(set = 0, binding = 42) uniform texture2D own_textures[4];
 layout(set = 0, binding = 43) uniform texture2DArray own_layered_textures[2];
 layout(set = 0, binding = 44) uniform sampler own_samplers[2];
 
@@ -56,6 +63,9 @@ layout(set = 0, binding = 45, std430) restrict readonly buffer SurfaceBatches {
 } surface_batches;
 
 #define decal_atlas_srgb own_textures[0]
+#define ao_buffer own_textures[1]
+#define bent_normal_buffer own_textures[2]
+#define scene_depth_buffer own_textures[3]
 #define reflection_atlas own_layered_textures[0]
 #define sscs_buffer own_layered_textures[1]
 #define shadow_sampler own_samplers[0]
@@ -184,4 +194,65 @@ vec3 own_lamp_light(ShadedSurface p, vec3 p_f0, vec3 p_energy, vec3 p_diffuse_al
 		}
 	}
 	return diffuse_light * p_diffuse_albedo * (1.0 - p.metallic) + specular_light;
+}
+
+bool own_is_visible(ivec2 p_pixel, vec4 p_clip) {
+	return p_clip.z >= texelFetch(sampler2D(scene_depth_buffer, clamp_linear_sampler), p_pixel, 0).r * p_clip.w * 0.999;
+}
+
+float own_occlusion(vec2 p_frag_coord) {
+	return textureLod(sampler2D(ao_buffer, clamp_linear_sampler), p_frag_coord * resolve_frame.viewport_params.zw, 0.0).r;
+}
+
+float own_direct_occlusion(float p_ao) {
+	return mix(1.0, p_ao, mix(0.0, max(0.0, implementation_data.ssao_light_affect), implementation_data.ssao_ao_affect));
+}
+
+vec3 own_ambient_occlusion(float p_ao, vec3 p_albedo) {
+	vec3 x = vec3(p_ao);
+	if (!implementation_data.multi_bounce) {
+		return x;
+	}
+	vec3 a = vec3(2.0404) * p_albedo - vec3(0.3324);
+	vec3 b = vec3(-4.7951) * p_albedo + vec3(0.6417);
+	vec3 c = vec3(2.7552) * p_albedo + vec3(0.6903);
+	return max(x, ((x * a + b) * x + c) * x);
+}
+
+bool own_has_bent_normals() {
+	const uint wanted = OWN_LIGHT_OCCLUSION | 1024u;
+	return (params.output_flags & wanted) == wanted && (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS) != 0u;
+}
+
+float specular_occlusion_cone(float p_ao, float p_roughness, vec3 p_bent_normal, vec3 p_reflection) {
+	float cos_a_v = sqrt(1.0 - clamp(p_ao, 0.0, 1.0));
+	float limited_roughness = max(p_roughness, 0.01);
+	float cos_a_s = exp2((-log(10.0) / log(2.0)) * limited_roughness * limited_roughness);
+	float cos_b = dot(p_bent_normal, p_reflection);
+
+	float r1 = acos(clamp(cos_a_v, -1.0, 1.0));
+	float r2 = acos(clamp(cos_a_s, -1.0, 1.0));
+	float d = acos(clamp(cos_b, -1.0, 1.0));
+	float area = 0.0;
+
+	if (d <= max(r1, r2) - min(r1, r2)) {
+		area = M_TAU - M_TAU * max(cos_a_v, cos_a_s);
+	} else if (d >= r1 + r2) {
+		area = 0.0;
+	} else {
+		float delta = abs(r1 - r2);
+		float x = 1.0 - clamp((d - delta) / (r1 + r2 - delta), 0.0, 1.0);
+		area = smoothstep(0.0, 1.0, x);
+		area *= M_TAU - M_TAU * max(cos_a_v, cos_a_s);
+	}
+
+	return area / (M_TAU * (1.0 - cos_a_s));
+}
+
+float own_bent_occlusion(ShadedSurface p, vec2 p_frag_coord) {
+	mat3 to_view = mat3(resolve_frame.view_matrix);
+	vec3 normal = to_view * p.normal;
+	vec3 bent = textureLod(sampler2D(bent_normal_buffer, clamp_linear_sampler), p_frag_coord * resolve_frame.viewport_params.zw, 0.0).xyz * 2.0 - 1.0;
+	bent = dot(bent, bent) > 0.0 ? normalize(bent) : normal;
+	return specular_occlusion_cone(p.occlusion, p.filtered_roughness, bent, reflect(to_view * -p.view, normal));
 }

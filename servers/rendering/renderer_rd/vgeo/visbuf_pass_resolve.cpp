@@ -207,6 +207,10 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 	rd->buffer_update(resolve_frame_ubo, 0, sizeof(ubo), &ubo);
 
 	output_flags |= live_own_light.output_flags;
+	const bool normals_only = output_flags & OWN_LIGHT_NORMALS_ONLY;
+	if (normals_only) {
+		output_flags &= ~32u;
+	}
 	rd->buffer_update(own_light_ubo, 0, sizeof(OwnLightUBO), &live_own_light.numbers);
 
 	RID sh_atlas = live_shadow_atlas;
@@ -242,8 +246,9 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 			r_keys.push_back(uniform.get_id(i));
 		}
 	}
-	RID uniform_set = cached_resolve_set.set;
-	if (!cached_resolve_set.matches(r_keys.ptr(), r_keys.size(), rd)) {
+	CachedPassSet &cached_set = normals_only ? cached_normals_set : cached_resolve_set;
+	RID uniform_set = cached_set.set;
+	if (!cached_set.matches(r_keys.ptr(), r_keys.size(), rd)) {
 		RD::Uniform u2(RD::UNIFORM_TYPE_STORAGE_BUFFER, 2, p_inputs.visible_clusters_buffer);
 		RD::Uniform u3(RD::UNIFORM_TYPE_STORAGE_BUFFER, 3, p_inputs.meshlet_desc_buffer);
 		RD::Uniform u4(RD::UNIFORM_TYPE_STORAGE_BUFFER, 4, p_inputs.placements_buffer);
@@ -284,7 +289,7 @@ void VisbufPass::resolve_materials(Ref<RenderSceneBuffersRD> p_render_buffers, c
 			uniforms.push_back(uniform);
 		}
 		uniform_set = usc->get_cache_vec(shader, 0, uniforms);
-		cached_resolve_set.store(uniform_set, r_keys.ptr(), r_keys.size());
+		cached_set.store(uniform_set, r_keys.ptr(), r_keys.size());
 	}
 
 	const uint32_t total_tiles = uint32_t(allocated_tile_grid.width) * uint32_t(allocated_tile_grid.height);
@@ -660,13 +665,16 @@ void VisbufPass::execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSce
 
 	RD *rd = RD::get_singleton();
 	rd->draw_command_begin_label("VGeo VisBuf Live Resolve");
-	RENDER_TIMESTAMP("VisBuf Resolve");
+	const bool normals_only = p_own_light.output_flags & OWN_LIGHT_NORMALS_ONLY;
+	RENDER_TIMESTAMP(normals_only ? "VisBuf Normals" : "VisBuf Resolve");
 	if (singleton->live_frame_inputs.active_bucket_count > 1u) {
 		singleton->classify_tiles(p_render_buffers, singleton->live_frame_inputs, singleton->live_frame_params);
 	}
 	singleton->resolve_materials(p_render_buffers, singleton->live_frame_inputs, singleton->live_frame_params, targets);
 	rd->draw_command_end_label();
-	singleton->_log_telemetry(singleton->live_frame_params.viewport_size);
+	if (!normals_only) {
+		singleton->_log_telemetry(singleton->live_frame_params.viewport_size);
+	}
 }
 
 void VisbufPass::shutdown_singleton() {

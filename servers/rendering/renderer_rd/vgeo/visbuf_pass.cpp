@@ -487,6 +487,7 @@ void VisbufPass::_free_work_buffers() {
 	cached_export_set.reset();
 	cached_tile_set.reset();
 	cached_resolve_set.reset();
+	cached_normals_set.reset();
 	max_clusters_capacity = 0;
 	allocated_tile_grid = Size2i();
 	empty_hw_fb_size = Size2i();

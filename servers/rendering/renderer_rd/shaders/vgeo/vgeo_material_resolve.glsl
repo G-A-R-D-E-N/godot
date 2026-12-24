@@ -440,6 +440,11 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	if ((params.output_flags & OWN_LIGHT_LAMPS) != 0u) {
 		direct += own_lamp_light(p, f0, energy, diffuse_albedo);
 	}
+	vec3 open_share = vec3(p.occlusion);
+	if ((params.output_flags & OWN_LIGHT_OCCLUSION) != 0u) {
+		direct *= own_direct_occlusion(p.occlusion);
+		open_share = own_ambient_occlusion(p.occlusion, p.albedo);
+	}
 
 	vec3 ambient_light = resolve_frame.ambient_color_mix.rgb;
 	if (sky_sh.meta.z == 1u) {
@@ -457,19 +462,24 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	vec3 gloss = vec3(1.0 - p.roughness);
 	vec3 dielectric_sky = dielectric + (max(gloss, dielectric) - dielectric) * fv5;
 	vec3 metal_sky = p.albedo + (max(gloss, p.albedo) - p.albedo) * fv5;
-	vec3 ambient = ambient_light * p.albedo * (p.specular_adds || p.engine_sky ? vec3(1.0) : vec3(1.0) - dielectric_sky) * ((1.0 - p.metallic) * p.occlusion);
+	vec3 ambient = ambient_light * p.albedo * (p.specular_adds || p.engine_sky ? vec3(1.0) : vec3(1.0) - dielectric_sky) * ((1.0 - p.metallic) * open_share);
 	if (resolve_frame.mirror_light.w > 0.5 && !p.no_sky_mirror) {
 		vec3 refl = reflect(-v, n);
 		refl = mix(refl, n, p.filtered_roughness * p.filtered_roughness);
 		float horizon = min(1.0 + dot(refl, (params.output_flags & 64u) != 0u ? p.geo_normal : n), 1.0);
 		vec3 weight = mix(p.compat_f0 ? dielectric_sky : p.specular_color * dielectric_sky, min(p.specular_weight * metal_sky, vec3(1.0)), p.metallic);
-		weight *= clamp(pow(ndv + p.occlusion, exp2(-16.0 * p.filtered_roughness * p.filtered_roughness - 1.0)) - 1.0 + p.occlusion, 0.0, 1.0);
+		const bool has_bent_normals = own_has_bent_normals();
+		weight *= has_bent_normals ? 1.0 : clamp(pow(ndv + p.occlusion, exp2(-16.0 * p.filtered_roughness * p.filtered_roughness - 1.0)) - 1.0 + p.occlusion, 0.0, 1.0);
 		if (p.engine_sky) {
 			weight = energy * ((clamp(50.0 * f0.g, p.metallic, 1.0) - f0) * dfg_terms.r + f0 * dfg_terms.g);
-			if ((params.output_flags & 1024u) != 0u) {
-				float seen = min(dot(ambient_light, vec3(0.3, 0.59, 0.11)) * 8.0, 1.0);
+			if ((params.output_flags & 1024u) != 0u && !has_bent_normals) {
+				vec3 seen_light = (params.output_flags & OWN_LIGHT_OCCLUSION) != 0u ? ambient_light * open_share : ambient_light;
+				float seen = min(dot(seen_light, vec3(0.3, 0.59, 0.11)) * 8.0, 1.0);
 				weight *= max(min((1.0 - p.filtered_roughness) * p.metallic * seen * 10.0, 1.0), seen);
 			}
+		}
+		if (has_bent_normals) {
+			weight *= own_bent_occlusion(p, p_frag_coord);
 		}
 		vec3 mirrored = resolve_frame.mirror_light.rgb;
 		if (resolve_frame.mirror_light.w < 1.5) {
@@ -654,6 +664,10 @@ void main() {
 
 		uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
 		VisbufMaterialDesc mat = material_table.materials[mat_idx];
+		if ((params.output_flags & OWN_LIGHT_NORMALS_ONLY) != 0u) {
+			mat.flags &= ~33u;
+			mat.extra_flags &= ~1u;
+		}
 		spec_weight = mat.metallic_roughness_emissive.w;
 		spec_color = mat.specular_color_ior.rgb;
 		specular_adds = (mat.extra_flags & 64u) != 0u;
@@ -847,6 +861,15 @@ void main() {
 	}
 	roughness = surface.filtered_roughness;
 	metallic = surface.metallic;
+	if ((params.output_flags & OWN_LIGHT_NORMALS_ONLY) != 0u) {
+		if (own_is_visible(pixel, resolve_frame.view_proj * vec4(world_pos, 1.0))) {
+			imageStore(out_normal_roughness, pixel, vec4(normalize(mat3(resolve_frame.view_matrix) * world_normal) * 0.5 + 0.5, roughness * (127.0 / 255.0)));
+		}
+		return;
+	}
+	if ((params.output_flags & OWN_LIGHT_OCCLUSION) != 0u) {
+		surface.occlusion = min(surface.occlusion, own_occlusion(vec2(pixel) + 0.5));
+	}
 	vec3 shaded = shade_pbr_surface(surface, vec2(pixel) + 0.5);
 	vec4 haze = vec4(0.0, 0.0, 0.0, 1.0);
 	if (debug_view == 0u) {

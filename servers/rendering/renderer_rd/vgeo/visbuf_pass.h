@@ -156,10 +156,13 @@ public:
 
 	enum OwnLightParts {
 		OWN_LIGHT_PART_LAMPS = 1,
+		OWN_LIGHT_PART_OCCLUSION = 2,
 	};
 
 	enum OwnLightFlags {
 		OWN_LIGHT_LAMPS = 1 << 16,
+		OWN_LIGHT_OCCLUSION = 1 << 17,
+		OWN_LIGHT_NORMALS_ONLY = 1 << 20,
 	};
 
 	struct OwnLightUBO {
@@ -171,6 +174,10 @@ public:
 		uint32_t shading_flags;
 		uint32_t shader_choices;
 		uint32_t has_area_lights;
+		float ssao_light_affect;
+		float ssao_ao_affect;
+		uint32_t multi_bounce;
+		uint32_t pad;
 	};
 
 	struct OwnLightInputs {
@@ -528,6 +535,7 @@ private:
 	CachedPassSet cached_export_set;
 	CachedPassSet cached_tile_set;
 	CachedPassSet cached_resolve_set;
+	CachedPassSet cached_normals_set;
 
 	uint64_t telemetry_frames = 0;
 	uint64_t telemetry_depth_exports = 0;
