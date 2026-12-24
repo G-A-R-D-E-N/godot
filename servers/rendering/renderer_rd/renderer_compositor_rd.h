@@ -116,9 +116,6 @@ protected:
 	} blit;
 
 	HashMap<RID, RID> render_target_descriptors;
-	LocalVector<RID> window_copies;
-	uint32_t next_window_copy = 0;
-	RID _copy_for_window_queue(RID p_picture);
 
 	double time = 0.0;
 	double delta = 0.0;

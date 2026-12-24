@@ -6155,7 +6155,7 @@ Error RenderingDevice::screen_create(DisplayServerEnums::WindowID p_screen) {
 	return OK;
 }
 
-Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p_screen, bool p_may_draw_apart) {
+Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p_screen) {
 	_THREAD_SAFE_METHOD_
 
 	_frame_end_join();
@@ -6189,10 +6189,8 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 		return OK;
 	}
 
-	const bool apart = p_may_draw_apart && window_queue && !test_keep && screen_swap_chains.size() == 1 && GLOBAL_GET_CACHED(bool, "rendering/rendering_device/vsync/copy_to_window_on_own_queue");
-	const RDD::CommandQueueID drawing_queue = apart ? window_queue : main_queue;
 	bool resize_required = false;
-	RDD::FramebufferID framebuffer = driver->swap_chain_acquire_framebuffer(drawing_queue, it->value, resize_required);
+	RDD::FramebufferID framebuffer = driver->swap_chain_acquire_framebuffer(main_queue, it->value, resize_required);
 	if (resize_required) {
 		// Flush everything so nothing can be using the swap chain before resizing it.
 		_flush_and_stall_for_all_frames();
@@ -6203,7 +6201,7 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 			return err;
 		}
 
-		framebuffer = driver->swap_chain_acquire_framebuffer(drawing_queue, it->value, resize_required);
+		framebuffer = driver->swap_chain_acquire_framebuffer(main_queue, it->value, resize_required);
 	}
 
 	if (framebuffer.id == 0) {
@@ -6222,7 +6220,6 @@ Error RenderingDevice::screen_prepare_for_drawing(DisplayServerEnums::WindowID p
 		return OK;
 	}
 	frames[frame].swap_chains_to_present.push_back(it->value);
-	frames[frame].window_apart = apart;
 
 	return OK;
 }
@@ -9525,16 +9522,12 @@ void RenderingDevice::_replay_frame(RDG &p_graph, uint32_t p_frame, RDD::Command
 	constexpr bool full_barriers = (RENDER_GRAPH_FULL_BARRIERS == 1);
 #endif
 
-	RDG::CommandBufferPool &buffer_pool = frames[p_frame].command_buffer_pool;
-	buffer_pool.window_apart = frames[p_frame].window_apart;
-	buffer_pool.end_stamp_pool = frames[p_frame].span_begun ? frames[p_frame].span_pool : RDD::QueryPoolID();
-	buffer_pool.end_stamp_index = p_span_stamp;
 	GodotProfileZoneGroupedFirst(_profile_zone, "draw_graph.end");
-	p_graph.end(reorder_commands, full_barriers, command_buffer, buffer_pool);
+	p_graph.end(reorder_commands, full_barriers, command_buffer, frames[p_frame].command_buffer_pool);
 	if (on_render_thread) {
 		_frame_end_step(FrameEndTimes::STEP_GRAPH);
 	}
-	if (unlikely(frames[p_frame].span_begun) && buffer_pool.window_buffer < 0) {
+	if (unlikely(frames[p_frame].span_begun)) {
 		driver->command_timestamp_write(command_buffer, frames[p_frame].span_pool, p_span_stamp);
 	}
 	GodotProfileZoneGrouped(_profile_zone, "driver->command_buffer_end");
@@ -9607,28 +9600,6 @@ void RenderingDevice::execute_chained_cmds(uint32_t p_frame, bool p_present_swap
 	frames[p_frame].semaphores_to_wait_on.clear();
 }
 
-void RenderingDevice::_execute_frame_window_apart(uint32_t p_frame, bool p_present) {
-	Frame &f = frames[p_frame];
-	RDG::CommandBufferPool &buffer_pool = f.command_buffer_pool;
-	const int32_t used = buffer_pool.buffers_used;
-	const int32_t window = buffer_pool.window_buffer;
-	const RDD::SemaphoreID picture_done = buffer_pool.semaphores[window];
-	for (int32_t i = -1; i < used; i++) {
-		if (i == window) {
-			driver->command_queue_execute_and_present(window_queue, picture_done, buffer_pool.buffers[i], {}, f.window_fence, p_present ? VectorView<RDD::SwapChainID>(f.swap_chains_to_present) : VectorView<RDD::SwapChainID>());
-			f.window_fence_signaled = true;
-			continue;
-		}
-		const bool before_window = i + 1 == window;
-		const bool last = i + 1 == used || (before_window && window + 1 == used);
-		driver->command_queue_execute_and_present(main_queue, f.semaphores_to_wait_on, i < 0 ? f.command_buffer : buffer_pool.buffers[i],
-				before_window ? picture_done : VectorView<RDD::SemaphoreID>(), last ? f.fence : RDD::FenceID(), {});
-		f.semaphores_to_wait_on.clear();
-	}
-	buffer_pool.buffers_used = 0;
-	buffer_pool.window_buffer = -1;
-}
-
 void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	// Check whether this frame should present the swap chains and in which queue.
 	const bool frame_can_present = p_present && !frames[p_frame].swap_chains_to_present.is_empty();
@@ -9644,13 +9615,7 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	if (unlikely(frames[p_frame].span_begun) && frames[p_frame].span_submit_usec == 0) {
 		frames[p_frame].span_submit_usec = OS::get_singleton()->get_ticks_usec();
 	}
-	if (frames[p_frame].command_buffer_pool.window_buffer >= 0) {
-		_execute_frame_window_apart(p_frame, present_swap_chain);
-		frames[p_frame].window_apart = false;
-	} else {
-		execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
-		frames[p_frame].window_apart = frames[p_frame].window_apart && !p_present;
-	}
+	execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
 	// Indicate the fence has been signaled so the next time the frame's contents need to be
 	// used, the CPU needs to wait on the work to be completed.
 	frames[p_frame].fence_signaled = true;
@@ -9675,10 +9640,6 @@ void RenderingDevice::_stall_for_frame(uint32_t p_frame, bool p_finish_downloads
 		const uint64_t wait_begin = unlikely(frames[p_frame].input_usec != 0) ? OS::get_singleton()->get_ticks_usec() : 0;
 		driver->fence_wait(frames[p_frame].fence);
 		frames[p_frame].fence_signaled = false;
-		if (frames[p_frame].window_fence_signaled) {
-			driver->fence_wait(frames[p_frame].window_fence);
-			frames[p_frame].window_fence_signaled = false;
-		}
 		if (unlikely(wait_begin != 0)) {
 			const uint64_t wait_end = OS::get_singleton()->get_ticks_usec();
 			if (wait_end - wait_begin >= 20) {
@@ -10053,14 +10014,6 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 		split_swapchain_into_its_own_cmd_buffer = GLOBAL_GET("rendering/rendering_device/vsync/copy_to_window_on_its_own");
 		window_waits_at_copy = split_swapchain_into_its_own_cmd_buffer && bool(GLOBAL_GET("rendering/rendering_device/vsync/wait_for_window_image_at_copy"));
 		test_present_every = MAX(1, int(GLOBAL_GET("rendering/rendering_device/vsync/test_present_every")));
-		if (split_swapchain_into_its_own_cmd_buffer && (frame_end_thread.live_switch || bool(GLOBAL_GET("rendering/rendering_device/vsync/copy_to_window_on_own_queue")))) {
-			window_queue = driver->command_queue_create(main_queue_family);
-			for (Frame &f : frames) {
-				f.window_fence = driver->fence_create();
-				ERR_FAIL_COND_V(!f.window_fence, FAILED);
-			}
-			ERR_FAIL_COND_V(!window_queue, FAILED);
-		}
 #ifndef XR_DISABLED
 		if ((frame_end_thread.enabled || frame_end_thread.live_switch) && (XRServer::get_xr_mode() == XRServer::XRMODE_ON || (XRServer::get_xr_mode() == XRServer::XRMODE_DEFAULT && ProjectSettings::get_singleton()->has_setting("xr/openxr/enabled") && bool(GLOBAL_GET("xr/openxr/enabled"))))) {
 			frame_end_thread.live_switch = false;
@@ -10622,9 +10575,6 @@ void RenderingDevice::finalize() {
 		}
 		driver->semaphore_free(frames[i].semaphore);
 		driver->fence_free(frames[i].fence);
-		if (frames[i].window_fence) {
-			driver->fence_free(frames[i].window_fence);
-		}
 
 		RDG::CommandBufferPool &buffer_pool = frames[i].command_buffer_pool;
 		for (uint32_t j = 0; j < buffer_pool.buffers.size(); j++) {
@@ -10679,11 +10629,6 @@ void RenderingDevice::finalize() {
 		}
 
 		present_queue = RDD::CommandQueueID();
-	}
-
-	if (window_queue) {
-		driver->command_queue_free(window_queue);
-		window_queue = RDD::CommandQueueID();
 	}
 
 	if (transfer_queue) {
