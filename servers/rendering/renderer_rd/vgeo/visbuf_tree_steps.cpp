@@ -333,10 +333,6 @@ const char *VisbufTreeSteps::check_set(const View &p_view, const uint8_t *p_fron
 			return "a surface is not complete after the last step";
 		}
 	}
-	LocalVector<uint32_t> vertex_ends;
-	LocalVector<uint32_t> meshlet_ends;
-	vertex_ends.resize_initialized(head.surface_count);
-	meshlet_ends.resize_initialized(head.surface_count);
 	for (uint32_t i = 0; i < head.step_count; i++) {
 		const VisbufStepsStep &step = p_view.steps[i];
 		if ((i > 0u && !(step.error < p_view.steps[i - 1u].error)) || (i + 1u == head.step_count) != (step.error == 0.0f)) {
