@@ -4002,6 +4002,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/anti_aliasing/quality/history_reset_serial", 0);
 	GLOBAL_DEF("rendering/anti_aliasing/cas/enabled", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/cas/sharpness", PROPERTY_HINT_RANGE, "0,1,0.01"), 0.0);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/anti_aliasing/cas/amount", PROPERTY_HINT_RANGE, "0,1,0.01"), 1.0);
 
 	{
 		String mode_hints;

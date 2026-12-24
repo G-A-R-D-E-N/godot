@@ -48,7 +48,7 @@ layout(push_constant, std430) uniform Params {
 	vec2 source_size;
 	vec2 dest_size;
 	float sharpness;
-	float pad1;
+	float amount;
 	float pad2;
 	float pad3;
 }
@@ -91,13 +91,14 @@ void cas_pass(AU2 ip) {
 	AF3 color = AF3(0.0);
 #ifdef MODE_SCALE
 	CasFilter(color.r, color.g, color.b, ip, cas_const0, cas_const1, false);
-	AF1 alpha = textureLod(source_image, (AF2(ip) + AF2(0.5)) * inv_dest_size, 0.0).a;
+	AF4 plain = textureLod(source_image, (AF2(ip) + AF2(0.5)) * inv_dest_size, 0.0);
 #else
 	CasFilter(color.r, color.g, color.b, ip, cas_const0, cas_const1, true);
 	ASU2 lp = ASU2(ip) - tile_origin;
-	AF1 alpha = s_tile[lp.y][lp.x].a;
+	AF4 plain = s_tile[lp.y][lp.x];
+	plain.rgb = sqrt(plain.rgb);
 #endif
-	imageStore(dest_image, ASU2(ip), AF4(sqrt(color), alpha));
+	imageStore(dest_image, ASU2(ip), AF4(mix(plain.rgb, sqrt(color), params.amount), plain.a));
 }
 
 void main() {

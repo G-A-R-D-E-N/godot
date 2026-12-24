@@ -2891,6 +2891,9 @@
 			[b]Note:[/b] [Control] nodes are snapped to the nearest pixel by default. This is controlled by [member gui/common/snap_controls_to_pixels].
 			[b]Note:[/b] It is not recommended to use this setting together with [member rendering/2d/snap/snap_2d_transforms_to_pixel], as movement may appear even less smooth. Prefer only enabling that setting instead.
 		</member>
+		<member name="rendering/anti_aliasing/cas/amount" type="float" setter="" getter="" default="1.0">
+			How much of the result of [member rendering/anti_aliasing/cas/enabled] is mixed into the unsharpened picture. [code]1.0[/code] shows only the sharpened picture. Even with [member rendering/anti_aliasing/cas/sharpness] at [code]0.0[/code] the filter roughly doubles fine contrast, so lower values give a gentler sharpening. Can be changed at run-time.
+		</member>
 		<member name="rendering/anti_aliasing/cas/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], AMD FidelityFX Contrast Adaptive Sharpening (CAS) runs after tonemapping and screen-space antialiasing. It sharpens each pixel by an amount that adapts to the local contrast, so edges that are already sharp ring less. When the 3D scene renders below the viewport size with bilinear scaling, CAS also performs the upscale, up to 4 times the pixel count. Can be changed at run-time.
 			[b]Note:[/b] Only supported in the Forward+ rendering method. CAS does not run when [member Viewport.scaling_3d_mode] is FSR 1.0 (which sharpens with its own RCAS pass) or MetalFX spatial, when the viewport uses [member Viewport.use_hdr_2d], when the 3D scene renders above the viewport size or below a quarter of its pixel count, or when the viewport is smaller than 8 pixels on either side.
