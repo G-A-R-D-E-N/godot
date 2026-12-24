@@ -5830,9 +5830,6 @@ void RenderForwardClustered::_update_global_pipeline_data_requirements_from_ligh
 void RenderForwardClustered::_geometry_instance_add_surface_with_material(GeometryInstanceForwardClustered *ginstance, uint32_t p_surface, SceneShaderForwardClustered::MaterialData *p_material, uint32_t p_material_id, uint32_t p_shader_id, RID p_mesh) {
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	if (!mesh_storage->mesh_surface_has_buffers(mesh_storage->mesh_get_surface(p_mesh, p_surface))) {
-		if (ginstance->data->dirty_dependencies) {
-			RSG::utilities->base_update_dependency(p_mesh, &ginstance->data->dependency_tracker);
-		}
 		return;
 	}
 	uint32_t flags = 0;
@@ -5936,10 +5933,6 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material(Geomet
 	sdcache->primitive = mesh_storage->mesh_surface_get_primitive(sdcache->surface);
 	sdcache->surface_index = p_surface;
 
-	if (ginstance->data->dirty_dependencies) {
-		RSG::utilities->base_update_dependency(p_mesh, &ginstance->data->dependency_tracker);
-	}
-
 	//shadow
 	sdcache->shader_shadow = material_shadow->shader_data;
 	sdcache->material_uniform_set_shadow = material_shadow->uniform_set;
@@ -5997,9 +5990,6 @@ void RenderForwardClustered::_geometry_instance_add_surface_with_material_chain(
 		if (!material || !material->shader_data->is_valid()) {
 			break;
 		}
-		if (ginstance->data->dirty_dependencies) {
-			material_storage->material_update_dependency(next_pass, &ginstance->data->dependency_tracker);
-		}
 		_geometry_instance_add_surface_with_material(ginstance, p_surface, material, next_pass.get_local_index(), material_storage->material_get_shader_id(next_pass), p_mesh);
 	}
 }
@@ -6013,17 +6003,16 @@ void RenderForwardClustered::_geometry_instance_add_surface(GeometryInstanceForw
 	SceneShaderForwardClustered::MaterialData *material = nullptr;
 
 	if (m_src.is_valid()) {
+		if (ginstance->data->dirty_dependencies && material_storage->owns_material(m_src)) {
+			material_storage->material_update_dependency(m_src, &ginstance->data->dependency_tracker);
+		}
 		material = static_cast<SceneShaderForwardClustered::MaterialData *>(material_storage->material_get_data(m_src, RendererRD::MaterialStorage::SHADER_TYPE_3D));
 		if (!material || !material->shader_data->is_valid()) {
 			material = nullptr;
 		}
 	}
 
-	if (material) {
-		if (ginstance->data->dirty_dependencies) {
-			material_storage->material_update_dependency(m_src, &ginstance->data->dependency_tracker);
-		}
-	} else {
+	if (!material) {
 		material = static_cast<SceneShaderForwardClustered::MaterialData *>(material_storage->material_get_data(scene_shader.default_material, RendererRD::MaterialStorage::SHADER_TYPE_3D));
 		m_src = scene_shader.default_material;
 	}
@@ -6035,13 +6024,12 @@ void RenderForwardClustered::_geometry_instance_add_surface(GeometryInstanceForw
 
 	if (ginstance->data->material_overlay.is_valid()) {
 		m_src = ginstance->data->material_overlay;
+		if (ginstance->data->dirty_dependencies && material_storage->owns_material(m_src)) {
+			material_storage->material_update_dependency(m_src, &ginstance->data->dependency_tracker);
+		}
 
 		material = static_cast<SceneShaderForwardClustered::MaterialData *>(material_storage->material_get_data(m_src, RendererRD::MaterialStorage::SHADER_TYPE_3D));
 		if (material && material->shader_data->is_valid()) {
-			if (ginstance->data->dirty_dependencies) {
-				material_storage->material_update_dependency(m_src, &ginstance->data->dependency_tracker);
-			}
-
 			_geometry_instance_add_surface_with_material_chain(ginstance, p_surface, material, m_src, p_mesh);
 		}
 	}
@@ -6059,6 +6047,7 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
 
 	if (ginstance->data->dirty_dependencies) {
 		ginstance->data->dependency_tracker.update_begin();
+		RSG::utilities->base_update_dependency(ginstance->data->base, &ginstance->data->dependency_tracker);
 	}
 
 	//add geometry for drawing
@@ -6120,6 +6109,9 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
 				RID mesh = particles_storage->particles_get_draw_pass_mesh(ginstance->data->base, j);
 				if (!mesh.is_valid()) {
 					continue;
+				}
+				if (ginstance->data->dirty_dependencies) {
+					RSG::utilities->base_update_dependency(mesh, &ginstance->data->dependency_tracker);
 				}
 
 				const RID *materials = nullptr;
@@ -6199,13 +6191,7 @@ void RenderForwardClustered::_geometry_instance_update(RenderGeometryInstance *p
 	}
 
 	ginstance->store_transform_cache = store_transform;
-	ginstance->can_sdfgi = false;
-
-	if (!RendererRD::LightStorage::get_singleton()->lightmap_instance_is_valid(ginstance->lightmap_instance)) {
-		if (ginstance->voxel_gi_instances[0].is_null() && (ginstance->data->use_baked_light || ginstance->data->use_dynamic_gi)) {
-			ginstance->can_sdfgi = true;
-		}
-	}
+	ginstance->can_sdfgi = ginstance->wants_sdfgi();
 
 	if (ginstance->data->dirty_dependencies) {
 		ginstance->data->dependency_tracker.update_end();
@@ -6764,8 +6750,31 @@ RenderGeometryInstance *RenderForwardClustered::geometry_instance_create(RID p_b
 	ginstance->data->dependency_tracker.deleted_callback = _geometry_instance_dependency_deleted;
 
 	ginstance->_mark_dirty();
+	ginstance->data->dirty_dependencies = true;
 
 	return ginstance;
+}
+
+bool RenderForwardClustered::GeometryInstanceForwardClustered::wants_sdfgi() const {
+	return !RendererRD::LightStorage::get_singleton()->lightmap_instance_is_valid(lightmap_instance) && voxel_gi_instances[0].is_null() && (data->use_baked_light || data->use_dynamic_gi);
+}
+
+bool RenderForwardClustered::GeometryInstanceForwardClustered::has_surface_materials(const Vector<RID> &p_materials) const {
+	const Vector<RID> &now = data->surface_materials;
+	for (int i = 0; i < MAX(now.size(), p_materials.size()); i++) {
+		if ((i < now.size() ? now[i] : RID()) != (i < p_materials.size() ? p_materials[i] : RID())) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void RenderForwardClustered::GeometryInstanceForwardClustered::set_surface_materials(const Vector<RID> &p_materials) {
+	if (data->base_type == RSE::INSTANCE_PARTICLES || !has_surface_materials(p_materials) || (!dirty_list_element.in_list() && can_sdfgi != wants_sdfgi())) {
+		RenderGeometryInstanceBase::set_surface_materials(p_materials);
+		return;
+	}
+	leave_cluster_list();
 }
 
 void RenderForwardClustered::GeometryInstanceForwardClustered::set_transform(const Transform3D &p_transform, const AABB &p_aabb, const AABB &p_transformed_aabb) {
@@ -6933,7 +6942,15 @@ void RenderForwardClustered::GeometryInstanceForwardClustered::pair_voxel_gi_ins
 void RenderForwardClustered::GeometryInstanceForwardClustered::set_softshadow_projector_pairing(bool p_softshadow, bool p_projector) {
 	using_projectors = p_projector;
 	using_softshadows = p_softshadow;
-	_mark_dirty();
+	if (can_sdfgi != wants_sdfgi()) {
+		_mark_dirty();
+		return;
+	}
+	leave_cluster_list();
+	for (GeometryInstanceSurfaceDataCache *surf = surface_caches; surf; surf = surf->next) {
+		surf->sort.uses_projector = p_projector;
+		surf->sort.uses_softshadow = p_softshadow;
+	}
 }
 
 void RenderForwardClustered::_update_shader_quality_settings() {

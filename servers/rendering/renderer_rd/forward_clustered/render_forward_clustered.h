@@ -949,6 +949,9 @@ private:
 		virtual void pair_voxel_gi_instances(const RID *p_voxel_gi_instances, uint32_t p_voxel_gi_instance_count) override;
 
 		virtual void set_softshadow_projector_pairing(bool p_softshadow, bool p_projector) override;
+		virtual void set_surface_materials(const Vector<RID> &p_materials) override;
+		bool has_surface_materials(const Vector<RID> &p_materials) const;
+		bool wants_sdfgi() const;
 	};
 
 	// These are not used in the Forward+ path, it has different light clustering tech.
