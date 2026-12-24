@@ -3101,7 +3101,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (visbuf_active && cluster_draw.mode == CLUSTERS_NORMAL_SHADER && depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS) {
 			RENDER_TIMESTAMP("Render Cluster Normals");
 			_draw_clusters(depth_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data), p_render_data->render_region, false);
-		} else if (visbuf_active && using_ssao && cluster_draw.mode == CLUSTERS_RESOLVE) {
+		} else if (visbuf_active && (using_ssao || using_ssil || using_ssr) && cluster_draw.mode == CLUSTERS_RESOLVE) {
 			_write_visbuf_normals(p_render_data, rb, rb_data, depth_prepass_uniform_buffer_index);
 		}
 

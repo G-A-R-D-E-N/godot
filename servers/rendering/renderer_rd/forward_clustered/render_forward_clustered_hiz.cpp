@@ -415,7 +415,7 @@ bool RenderForwardClustered::_prepare_depth_prepass_visbuf(RenderDataRD *p_rende
 	return visbuf_ran;
 }
 
-void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, uint32_t p_uniform_buffer_index, bool p_normals_only, RendererRD::VisbufPass::OwnLightInputs &r_inputs) const {
+void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, uint32_t p_uniform_buffer_index, bool p_normals_only, RendererRD::VisbufPass::OwnLightInputs &r_inputs) {
 	using Pass = RendererRD::VisbufPass;
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::LightStorage *light_storage = RendererRD::LightStorage::get_singleton();
@@ -452,6 +452,40 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 		occlusion = p_rb->get_texture(RB_SCOPE_SSAO, RB_FINAL);
 		if (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS) {
 			bent_normal = p_rb->get_texture(RB_SCOPE_GTAO, RB_GTAO_BENT_NORMAL);
+		}
+	}
+
+	const RID black = texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+	RID bounced = black;
+	RID screen_mirror = black;
+	RID mirror_levels = black;
+	RID bounce_source = p_rb->get_internal_texture(0);
+	RID mirror_source = bounce_source;
+	RID exposure_texture;
+	numbers.ss_exposure = _get_screen_space_exposure(p_render_data, exposure_texture);
+	if (!p_normals_only && (parts & Pass::OWN_LIGHT_PART_SCREEN) && ss_effects) {
+		const Ref<RenderBufferDataForwardClustered> rb_data = p_rb->get_custom_data(RB_SCOPE_FORWARD_CLUSTERED);
+		const RID bounced_light = (ubo.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL) ? ss_effects->ssil_get_output(p_rb, rb_data->ss_effects_data.ssil) : RID();
+		if (bounced_light.is_valid()) {
+			r_inputs.output_flags |= Pass::OWN_LIGHT_BOUNCE;
+			bounced = bounced_light;
+		}
+		const uint32_t mirror_flags = SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR | SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_SSR;
+		const RID mirrored_light = (ubo.ss_effects_flags & mirror_flags) == mirror_flags ? ss_effects->ssr_get_output(p_rb, rb_data->ss_effects_data.ssr) : RID();
+		if (mirrored_light.is_valid()) {
+			r_inputs.output_flags |= Pass::OWN_LIGHT_SCREEN_MIRROR;
+			screen_mirror = mirrored_light;
+			if (p_rb->has_texture(RB_SCOPE_SSR, RB_MIP_LEVEL)) {
+				mirror_levels = p_rb->get_texture(RB_SCOPE_SSR, RB_MIP_LEVEL);
+			}
+		}
+		if (p_rb->has_texture(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE)) {
+			r_inputs.output_flags |= Pass::OWN_LIGHT_BOUNCE_SOURCE;
+			bounce_source = p_rb->get_texture_slice(RB_SCOPE_BOUNCE_SOURCE, RB_SOURCE, 0, 0);
+		}
+		if (p_rb->has_texture(RB_SCOPE_REFLECTION_SOURCE, RB_SOURCE)) {
+			r_inputs.output_flags |= Pass::OWN_LIGHT_MIRROR_SOURCE;
+			mirror_source = p_rb->get_texture_slice(RB_SCOPE_REFLECTION_SOURCE, RB_SOURCE, 0, 0);
 		}
 	}
 
@@ -492,14 +526,16 @@ void RenderForwardClustered::_fill_own_light_inputs(const RenderDataRD *p_render
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 39, texture_storage->area_light_atlas_get_texture()));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 40, texture_storage->texture_get_rd_texture(ltc.lut1_texture)));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 41, texture_storage->texture_get_rd_texture(ltc.lut2_texture)));
-	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 42, Vector<RID>({ texture_storage->decal_atlas_get_texture_srgb(), occlusion, bent_normal, scene_depth, texture_storage->decal_atlas_get_texture(), other_clouds.is_valid() ? other_clouds : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE) })));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 42, Vector<RID>({ texture_storage->decal_atlas_get_texture_srgb(), occlusion, bent_normal, scene_depth, texture_storage->decal_atlas_get_texture(), other_clouds.is_valid() ? other_clouds : texture_storage->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE), bounced, screen_mirror, mirror_levels, exposure_texture })));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 43, Vector<RID>({ reflection_atlas.is_valid() ? reflection_atlas : black_layers, contact_shadows })));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 44, Vector<RID>({ scene_shader.shadow_sampler, projector_sampler, decal_sampler })));
 	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_UNIFORM_BUFFER, 45, light_storage->get_directional_light_buffer()));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 53, bounce_source));
+	uniforms.push_back(RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 54, mirror_source));
 }
 
 void RenderForwardClustered::_write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index) {
-	if (!(GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & RendererRD::VisbufPass::OWN_LIGHT_PART_OCCLUSION) || !p_rb_data->has_normal_roughness()) {
+	if (!(GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & (RendererRD::VisbufPass::OWN_LIGHT_PART_OCCLUSION | RendererRD::VisbufPass::OWN_LIGHT_PART_SCREEN)) || !p_rb_data->has_normal_roughness()) {
 		return;
 	}
 	RendererRD::VisbufPass::OwnLightInputs own_light;

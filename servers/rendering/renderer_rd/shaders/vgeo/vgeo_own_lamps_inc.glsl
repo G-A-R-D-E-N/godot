@@ -3,6 +3,10 @@
 #define OWN_LIGHT_DECALS (1u << 18)
 #define OWN_LIGHT_PROBES (1u << 19)
 #define OWN_LIGHT_NORMALS_ONLY (1u << 20)
+#define OWN_LIGHT_BOUNCE (1u << 21)
+#define OWN_LIGHT_SCREEN_MIRROR (1u << 23)
+#define OWN_LIGHT_BOUNCE_SOURCE (1u << 24)
+#define OWN_LIGHT_MIRROR_SOURCE (1u << 25)
 
 #define MAX_VIEWS 2
 #include "../decal_data_inc.glsl"
@@ -10,8 +14,11 @@
 #include "../light_data_inc.glsl"
 #include "../scene_data_inc.glsl"
 
+#define SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR (1u << 3)
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_SSCS (1u << 4)
 #define SCREEN_SPACE_EFFECTS_FLAGS_USE_BENT_NORMALS (1u << 5)
+#define SCREEN_SPACE_EFFECTS_FLAGS_STOCHASTIC_SSR (1u << 6)
+#define SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES (1u << 7)
 #define SCREEN_SPACE_EFFECTS_FLAGS_REFLECT_PROBES (1u << 10)
 #define SCREEN_SPACE_EFFECTS_FLAGS_UNIFIED_LOOKUP (1u << 13)
 #define SCREEN_SPACE_EFFECTS_FLAGS_HORIZON_GEOMETRIC (1u << 14)
@@ -30,6 +37,7 @@ layout(set = 0, binding = 30, std140) uniform OwnLightUniforms {
 	float ssao_ao_affect;
 	bool multi_bounce;
 	uint suns;
+	float ss_exposure;
 } implementation_data;
 
 layout(set = 0, binding = 31, std140) uniform SceneDataBlock {
@@ -64,12 +72,15 @@ layout(set = 0, binding = 38) uniform texture2D shadow_atlas;
 layout(set = 0, binding = 39) uniform texture2D area_light_atlas;
 layout(set = 0, binding = 40) uniform texture2D ltc_lut1;
 layout(set = 0, binding = 41) uniform texture2D ltc_lut2;
-layout(set = 0, binding = 42) uniform texture2D own_textures[6];
+layout(set = 0, binding = 42) uniform texture2D own_textures[10];
 layout(set = 0, binding = 43) uniform texture2DArray own_layered_textures[2];
 layout(set = 0, binding = 44) uniform sampler own_samplers[3];
 layout(set = 0, binding = 45, std140) uniform DirectionalLights {
 	DirectionalLightData data[8];
 } directional_lights;
+
+layout(rgba16f, set = 0, binding = 53) uniform writeonly image2D out_bounce_source;
+layout(rgba16f, set = 0, binding = 54) uniform writeonly image2D out_mirror_source;
 
 #define decal_atlas_srgb own_textures[0]
 #define ao_buffer own_textures[1]
@@ -77,6 +88,10 @@ layout(set = 0, binding = 45, std140) uniform DirectionalLights {
 #define scene_depth_buffer own_textures[3]
 #define decal_atlas own_textures[4]
 #define other_sun_clouds own_textures[5]
+#define ssil_buffer own_textures[6]
+#define ssr_buffer own_textures[7]
+#define ssr_mip_level_buffer own_textures[8]
+#define ss_exposure_texture own_textures[9]
 #define reflection_atlas own_layered_textures[0]
 #define sscs_buffer own_layered_textures[1]
 #define shadow_sampler own_samplers[0]
@@ -146,6 +161,9 @@ vec3 own_decal_emission = vec3(0.0);
 vec3 own_base_albedo = vec3(0.0);
 float own_base_metallic = 0.0;
 float own_base_share = 1.0;
+vec3 own_direct_diffuse = vec3(0.0);
+vec3 own_bounce_source = vec3(0.0);
+vec3 own_hidden_mirror = vec3(0.0);
 
 #define LIGHT_FRAG_COORD own_frag_coord
 #define LIGHT_BURLEY_CHOICE own_burley
@@ -214,7 +232,9 @@ vec3 own_lamp_light(ShadedSurface p, vec3 p_f0, vec3 p_energy, vec3 p_diffuse_al
 			}
 		}
 	}
-	return diffuse_light * p_diffuse_albedo * (1.0 - p.metallic) + specular_light;
+	diffuse_light *= p_diffuse_albedo * (1.0 - p.metallic);
+	own_direct_diffuse += diffuse_light;
+	return diffuse_light + specular_light;
 }
 
 uint own_main_sun() {
@@ -307,7 +327,9 @@ vec3 own_other_suns(ShadedSurface p, vec3 p_f0, vec3 p_energy, vec3 p_diffuse_al
 			light_compute(normal, directional_lights.data[index].direction, view, 0.0, directional_lights.data[index].color * directional_lights.data[index].energy, true, shadow, p_f0, p.filtered_roughness, p.metallic, directional_lights.data[index].specular, p.albedo, alpha, screen_uv, p_energy, diffuse_light, specular_light);
 		}
 	}
-	return diffuse_light * p_diffuse_albedo * (1.0 - p.metallic) + specular_light;
+	diffuse_light *= p_diffuse_albedo * (1.0 - p.metallic);
+	own_direct_diffuse += diffuse_light;
+	return diffuse_light + specular_light;
 }
 
 vec3 own_other_sun_haze(vec3 p_view_ray) {
@@ -344,6 +366,24 @@ vec3 own_ambient_occlusion(float p_ao, vec3 p_albedo) {
 	vec3 b = vec3(-4.7951) * p_albedo + vec3(0.6417);
 	vec3 c = vec3(2.7552) * p_albedo + vec3(0.6903);
 	return max(x, ((x * a + b) * x + c) * x);
+}
+
+vec4 own_bounced_light(vec2 p_frag_coord) {
+	return max(textureLod(sampler2D(ssil_buffer, clamp_linear_sampler), p_frag_coord * resolve_frame.viewport_params.zw, 0.0), vec4(0.0));
+}
+
+vec4 own_screen_mirror(float p_roughness, vec2 p_frag_coord) {
+	vec2 screen_uv = p_frag_coord * resolve_frame.viewport_params.zw;
+	bool resolves = (implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_RESOLVE_SSR) != 0u;
+	float level = resolves ? textureLod(sampler2D(ssr_mip_level_buffer, clamp_linear_sampler), screen_uv, 0.0).x * 14.0 : 0.0;
+	vec4 light = textureLod(sampler2D(ssr_buffer, clamp_linear_sampler), screen_uv, level);
+	if (resolves) {
+		light.rgb *= max(texelFetch(sampler2D(ss_exposure_texture, clamp_linear_sampler), ivec2(0), 0).r, 1e-6) / (max(1.0 - dot(light.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4) * implementation_data.ss_exposure);
+	}
+	if ((implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_STOCHASTIC_SSR) == 0u) {
+		light *= smoothstep(0.0, 1.0, 1.0 - clamp((p_roughness - 0.6) / (0.7 - 0.6), 0.0, 1.0));
+	}
+	return light;
 }
 
 bool own_has_bent_normals() {

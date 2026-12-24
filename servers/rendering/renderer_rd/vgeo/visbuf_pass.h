@@ -159,6 +159,7 @@ public:
 		OWN_LIGHT_PART_OCCLUSION = 2,
 		OWN_LIGHT_PART_DECALS = 4,
 		OWN_LIGHT_PART_PROBES = 8,
+		OWN_LIGHT_PART_SCREEN = 64,
 	};
 
 	enum OwnLightFlags {
@@ -167,6 +168,10 @@ public:
 		OWN_LIGHT_DECALS = 1 << 18,
 		OWN_LIGHT_PROBES = 1 << 19,
 		OWN_LIGHT_NORMALS_ONLY = 1 << 20,
+		OWN_LIGHT_BOUNCE = 1 << 21,
+		OWN_LIGHT_SCREEN_MIRROR = 1 << 23,
+		OWN_LIGHT_BOUNCE_SOURCE = 1 << 24,
+		OWN_LIGHT_MIRROR_SOURCE = 1 << 25,
 	};
 
 	struct OwnLightUBO {
@@ -182,6 +187,8 @@ public:
 		float ssao_ao_affect;
 		uint32_t multi_bounce;
 		uint32_t suns;
+		float ss_exposure;
+		float pad[3];
 	};
 
 	struct OwnLightInputs {

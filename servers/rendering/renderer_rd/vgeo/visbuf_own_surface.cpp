@@ -57,6 +57,7 @@ void VisbufPass::_update_own_surface(float p_exposure_normalization) {
 	OwnSurfaceUBO ubo = {};
 	ubo.glow[0] = p_exposure_normalization;
 	ubo.glow[1] = _read_shown_float(SNAME("openpbr_emission_scale"), 1.0f);
+	ubo.glow[2] = _read_shown_float(SNAME("openpbr_field_bounce"), 0.0f);
 
 	own_surface_flags = 0u;
 	if (GLOBAL_GET_CACHED(uint32_t, "rendering/occlusion/visbuf_own_light_parts") & VisbufMaterialTable::LIGHT_PART_WET) {

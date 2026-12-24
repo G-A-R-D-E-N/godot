@@ -449,7 +449,9 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 				float nl2 = nl * nl;
 				diffuse *= (1.0 + grazing * fv5) * (1.0 + grazing * nl2 * nl2 * nl);
 			}
-			direct = (diffuse + mirror) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
+			vec3 sun_light = resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
+			direct = (diffuse + mirror) * sun_light;
+			own_direct_diffuse = diffuse * sun_light;
 		}
 	}
 
@@ -461,8 +463,20 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	}
 	vec3 open_share = vec3(p.occlusion);
 	if ((params.output_flags & OWN_LIGHT_OCCLUSION) != 0u) {
-		direct *= own_direct_occlusion(p.occlusion);
+		float direct_share = own_direct_occlusion(p.occlusion);
+		direct *= direct_share;
+		own_direct_diffuse *= direct_share;
 		open_share = own_ambient_occlusion(p.occlusion, p.albedo);
+	}
+	vec3 seen_share = open_share;
+	vec4 bounced = vec4(0.0);
+	if ((params.output_flags & OWN_LIGHT_BOUNCE) != 0u) {
+		bounced = own_bounced_light(p_frag_coord);
+		if ((implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_LIGHTING_SOURCES) != 0u) {
+			open_share = own_ambient_occlusion(min(p.occlusion, 1.0 - bounced.a), p.albedo);
+		} else {
+			open_share *= 1.0 - bounced.a;
+		}
 	}
 
 	vec3 ambient_light = resolve_frame.ambient_color_mix.rgb;
@@ -487,12 +501,17 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	vec3 dielectric_sky = dielectric + (max(gloss, dielectric) - dielectric) * fv5;
 	vec3 metal_albedo = has_decal ? own_base_albedo : p.albedo;
 	vec3 metal_sky = metal_albedo + (max(gloss, metal_albedo) - metal_albedo) * fv5;
-	vec3 ambient = ambient_light * p.albedo * (p.specular_adds || p.engine_sky ? vec3(1.0) : vec3(1.0) - dielectric_sky) * ((1.0 - p.metallic) * open_share);
-	if (has_decal) {
-		vec3 base_weight = own_base_albedo * (p.specular_adds ? vec3(1.0) : vec3(1.0) - dielectric_sky) * (1.0 - own_base_metallic);
-		ambient = ambient_light * open_share * (base_weight * (1.0 - own_decal_coverage) + (decaled_albedo - base_albedo * (1.0 - own_decal_coverage)) * (1.0 - p.metallic));
+	vec3 base_weight = (has_decal ? own_base_albedo : p.albedo) * (p.specular_adds || p.engine_sky ? vec3(1.0) : vec3(1.0) - dielectric_sky) * (1.0 - (has_decal ? own_base_metallic : p.metallic));
+	if ((params.output_flags & OWN_LIGHT_BOUNCE_SOURCE) != 0u) {
+		own_bounce_source = p.engine_sky ? own_direct_diffuse : own_direct_diffuse / clamp(base_weight / max(diffuse_albedo, vec3(1e-3)), vec3(0.25), vec3(1.0));
 	}
-	if ((resolve_frame.mirror_light.w > 0.5 || probe_mirror.a > 0.0) && (!p.no_sky_mirror || has_decal)) {
+	vec3 ambient_weight = base_weight;
+	if (has_decal) {
+		ambient_weight = base_weight * (1.0 - own_decal_coverage) + (decaled_albedo - base_albedo * (1.0 - own_decal_coverage)) * (1.0 - p.metallic);
+	}
+	vec3 ambient = (ambient_light * open_share + bounced.rgb) * ambient_weight;
+	const bool has_screen_mirror = (params.output_flags & OWN_LIGHT_SCREEN_MIRROR) != 0u;
+	if ((resolve_frame.mirror_light.w > 0.5 || probe_mirror.a > 0.0 || has_screen_mirror) && (!p.no_sky_mirror || has_decal)) {
 		vec3 refl = reflect(-v, n);
 		refl = mix(refl, n, p.filtered_roughness * p.filtered_roughness);
 		float horizon = min(1.0 + dot(refl, (params.output_flags & 64u) != 0u ? p.geo_normal : n), 1.0);
@@ -507,23 +526,28 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 			weight = energy * ((clamp(50.0 * f0.g, p.metallic, 1.0) - f0) * dfg_terms.r + f0 * dfg_terms.g);
 			open_weight = weight;
 			if ((params.output_flags & 1024u) != 0u && !has_bent_normals) {
-				vec3 seen_light = (params.output_flags & OWN_LIGHT_OCCLUSION) != 0u ? ambient_light * open_share : ambient_light;
-				float seen = min(dot(seen_light, vec3(0.3, 0.59, 0.11)) * 8.0, 1.0);
+				float seen = min(dot(ambient_light * seen_share, vec3(0.3, 0.59, 0.11)) * 8.0, 1.0);
 				weight *= max(min((1.0 - p.filtered_roughness) * p.metallic * seen * 10.0, 1.0), seen);
 			}
 		}
 		if (has_bent_normals) {
 			weight *= own_bent_occlusion(p, p_frag_coord);
 		}
-		vec3 mirrored = resolve_frame.mirror_light.rgb;
-		if (resolve_frame.mirror_light.w < 1.5) {
-			mirrored *= sky_mirror_light(refl, p.filtered_roughness) * (horizon * horizon);
+		vec3 mirrored = vec3(0.0);
+		if (resolve_frame.mirror_light.w > 0.5) {
+			mirrored = resolve_frame.mirror_light.rgb;
+			if (resolve_frame.mirror_light.w < 1.5) {
+				mirrored *= sky_mirror_light(refl, p.filtered_roughness) * (horizon * horizon);
+			}
+			mirrored *= weight * max(1.0 - probe_mirror.a, 0.0);
 		}
-		if (probe_mirror.a > 0.0) {
-			mirrored *= resolve_frame.mirror_light.w > 0.5 ? max(1.0 - probe_mirror.a, 0.0) : 0.0;
-			ambient += probe_mirror.rgb * open_weight;
+		mirrored += probe_mirror.rgb * open_weight;
+		ambient += mirrored;
+		if (has_screen_mirror) {
+			vec4 on_screen = own_screen_mirror(p.filtered_roughness, p_frag_coord);
+			own_hidden_mirror = mirrored * on_screen.a - on_screen.rgb * open_weight;
+			ambient -= own_hidden_mirror;
 		}
-		ambient += mirrored * weight;
 	}
 	return (direct + ambient) * resolve_frame.camera_pos_exposure.w;
 }
@@ -948,13 +972,18 @@ void main() {
 		surface.occlusion = min(surface.occlusion, own_occlusion(vec2(pixel) + 0.5));
 	}
 	vec3 shaded = shade_pbr_surface(surface, vec2(pixel) + 0.5);
-	if ((params.output_flags & OWN_LIGHT_DECALS) != 0u) {
-		shaded += own_decal_emission;
-	}
+	vec3 emitted = own_decal_emission;
 	vec4 haze = vec4(0.0, 0.0, 0.0, 1.0);
 	if (debug_view == 0u) {
-		shaded += glow;
+		emitted += glow;
 		haze = scene_haze((vec2(pixel) + 0.5) * resolve_frame.viewport_params.zw, world_pos, -view_dir, cam_dist);
+	}
+	shaded += emitted;
+	if ((params.output_flags & OWN_LIGHT_BOUNCE_SOURCE) != 0u) {
+		imageStore(out_bounce_source, pixel, vec4(own_bounce_source + emitted * (engine_sky ? 1.0 : own_surface.glow.z), -own_vertex.z));
+	}
+	if ((params.output_flags & OWN_LIGHT_MIRROR_SOURCE) != 0u) {
+		imageStore(out_mirror_source, pixel, vec4(shaded + own_hidden_mirror, -own_vertex.z));
 	}
 	shaded = shaded * haze.a + haze.rgb;
 	imageStore(out_color, pixel, vec4(shaded, (params.output_flags & 16u) != 0u ? 0.0 : 1.0));
