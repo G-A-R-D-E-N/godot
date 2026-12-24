@@ -4010,6 +4010,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/occlusion_culling/unified_hiz_for_indirect_draws", true);
 	GLOBAL_DEF("rendering/limits/forward_renderer/merge_draws_across_depth", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/instance_data_on_worker", false);
+	GLOBAL_DEF("rendering/limits/forward_renderer/screen_texture_sizes_at_once", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/fill_lists_on_workers", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/sort_from_last_order", false);
 	GLOBAL_DEF("rendering/limits/forward_renderer/read_ahead", false);

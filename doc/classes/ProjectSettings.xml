@@ -3868,6 +3868,9 @@
 		<member name="rendering/limits/forward_renderer/remember_pipeline_features" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], the rendering features that a session used, such as separate specular light or a subsurface scattering radius, are stored next to the pipeline cache, together with the shader variants it used. The next session prepares pipelines and shader variants for them from the start, instead of preparing them in the first frame that uses such a feature. A feature that a session of at least ten minutes no longer uses is forgotten when that session ends.
 		</member>
+		<member name="rendering/limits/forward_renderer/screen_texture_sizes_at_once" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the copy of the picture that shaders read through [code]hint_screen_texture[/code] and its smaller sizes are made in groups of four sizes in one compute step, instead of one step for each size. The picture is the same. Only the Forward+ and Mobile renderers with compute support use this.
+		</member>
 		<member name="rendering/limits/forward_renderer/sort_from_last_order" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], render lists are sorted starting from the order of the previous frame, which is faster when little has changed. The order after sorting is the same in both cases.
 			[b]Note:[/b] Only used by the Forward+ renderer.
