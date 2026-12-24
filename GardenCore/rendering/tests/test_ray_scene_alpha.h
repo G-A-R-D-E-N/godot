@@ -2862,6 +2862,16 @@ TEST_CASE("[RayScene] Proxy textures follow source data version updates") {
 #endif
 }
 
+TEST_CASE("[RayScene] A cut-out marked while alpha is off still rebuilds its hardware mesh on the switch") {
+	const uint32_t mark = 1u << RayScene::MATERIAL_ALPHA_SHIFT;
+	const uint32_t slot = RayScene::alpha_slot_flags(mark, false);
+	CHECK(slot == 0u);
+	const uint64_t split = RayScene::alpha_split_bits(0u, slot, mark);
+	CHECK(RayScene::hw_split_stale(1u, false, true, split));
+	CHECK(RayScene::hw_split_stale(1u, true, false, split));
+	CHECK_FALSE(RayScene::hw_split_stale(1u, false, false, split));
+}
+
 } // namespace TestRaySceneAlpha
 
 #endif
