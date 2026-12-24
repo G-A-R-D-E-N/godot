@@ -47,7 +47,7 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 	r_hit.posed_normal = vec3(0.0);
 	r_hit.posed_bary = vec2(0.0);
 #endif
-	if (ray_scene.instance_count == 0u) {
+	if (ray_scene.instance_count == 0u || !(p_t_max >= 0.0) || !ray_scene_finite(p_origin) || !ray_scene_finite(p_direction) || p_direction == vec3(0.0)) {
 		return false;
 	}
 
@@ -64,7 +64,7 @@ bool ray_scene_trace_masked_near(vec3 p_origin, vec3 p_direction, float p_t_max,
 #endif
 
 	bool has_blend_instances = ray_scene_hw_remap.data[RAY_SCENE_HW_BLEND_INSTANCES] != 0u;
-	float near_backface = min(p_near_backface, p_t_max);
+	float near_backface = clamp(p_near_backface, 0.0, p_t_max);
 	rayQueryEXT query;
 	uint pass = near_backface > 0.0 ? (p_any ? RAY_SCENE_HW_SINGLE_PASS : 0u) : 1u;
 	while (true) {
