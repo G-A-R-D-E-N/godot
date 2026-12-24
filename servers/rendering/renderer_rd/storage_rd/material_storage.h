@@ -121,6 +121,8 @@ public:
 	private:
 		friend class MaterialStorage;
 
+		void _set_feedback_textures(const Vector<RID> &p_textures);
+
 		RID self;
 		List<RID>::Element *global_buffer_E = nullptr;
 		List<RID>::Element *global_texture_E = nullptr;

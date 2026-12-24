@@ -464,6 +464,7 @@ private:
 	RID_Owner<MaterialFeedbackBuffer, true> feedback_buffer_owner;
 	struct NumberedMaterial {
 		RID material;
+		RID owner;
 		uint64_t from_turn = 0;
 	};
 	LocalVector<NumberedMaterial> numbered_materials;
@@ -685,7 +686,7 @@ public:
 	bool keeps_unmeasured_full() const { return setting_keep_unmeasured_full; }
 
 	// Material API
-	RID material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures);
+	RID material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures, RID p_owner, RID &r_renumbered_owner);
 
 	// Status API
 	uint64_t get_memory_budget_bytes_used();

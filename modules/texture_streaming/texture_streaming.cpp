@@ -222,7 +222,7 @@ void TextureStreaming::_texture_keep_full_impl(RID p_rid) {
 	}
 }
 
-RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures) {
+RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID> &p_textures, RID p_owner, RID &r_renumbered_owner) {
 	ERR_NOT_ON_RENDER_THREAD_V(RID());
 	MutexLock lock(material_mutex);
 
@@ -233,7 +233,7 @@ RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID
 		if (index >= numbered_materials.size()) {
 			numbered_materials.resize(index + 1);
 		}
-		numbered_materials[index] = { p_feedback_rid, feedback_turn };
+		numbered_materials[index] = { p_feedback_rid, p_owner, MAX(feedback_turn, numbered_materials[index].from_turn) };
 	} else {
 		info = material_info_owner.get_or_null(p_feedback_rid);
 	}
@@ -241,7 +241,14 @@ RID TextureStreaming::material_set_textures(RID p_feedback_rid, const Vector<RID
 	ERR_FAIL_NULL_V(info, RID());
 
 	if (p_textures.is_empty()) {
+		const uint32_t index = material_info_owner.get_index(p_feedback_rid);
 		material_info_owner.free(p_feedback_rid);
+		const uint32_t last_index = material_info_owner.get_count();
+		if (index != last_index) {
+			r_renumbered_owner = numbered_materials[last_index].owner;
+			numbered_materials[index] = { numbered_materials[last_index].material, r_renumbered_owner, feedback_turn + 1 };
+		}
+		numbered_materials[last_index] = { RID(), RID(), feedback_turn + 1 };
 		return RID();
 	}
 

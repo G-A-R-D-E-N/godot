@@ -859,6 +859,21 @@ void MaterialStorage::SetLog::print() {
 	usec = 0;
 }
 
+#ifdef MODULE_TEXTURE_STREAMING_ENABLED
+void MaterialStorage::MaterialData::_set_feedback_textures(const Vector<RID> &p_textures) {
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	const RID last_feedback = material_feedback_rid;
+	RID renumbered;
+	material_feedback_rid = TextureStreaming::get_singleton()->material_set_textures(last_feedback, p_textures, self, renumbered);
+	if (material_feedback_rid != last_feedback) {
+		material_storage->visbuf_note_feedback_change(self);
+	}
+	if (renumbered.is_valid()) {
+		material_storage->visbuf_note_feedback_change(renumbered);
+	}
+}
+#endif
+
 MaterialStorage::MaterialData::~MaterialData() {
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
 	if (content != 0) {
@@ -884,12 +899,8 @@ MaterialStorage::MaterialData::~MaterialData() {
 	}
 
 #ifdef MODULE_TEXTURE_STREAMING_ENABLED
-	TextureStreaming *texture_streaming = TextureStreaming::get_singleton();
-	if (material_feedback_rid.is_valid() && texture_streaming != nullptr) {
-		Vector<RID> empty_textures;
-		texture_streaming->material_set_textures(material_feedback_rid, empty_textures);
-		material_feedback_rid = RID();
-		material_storage->visbuf_note_feedback_change(self);
+	if (material_feedback_rid.is_valid() && TextureStreaming::get_singleton() != nullptr) {
+		_set_feedback_textures(Vector<RID>());
 	}
 #endif
 
@@ -1069,11 +1080,7 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 		material_feedback_textures.clear();
 	}
 	if (material_feedback_rid.is_valid() || !material_feedback_textures.is_empty()) {
-		const RID last_feedback = material_feedback_rid;
-		material_feedback_rid = TextureStreaming::get_singleton()->material_set_textures(material_feedback_rid, material_feedback_textures);
-		if (material_feedback_rid != last_feedback) {
-			material_storage->visbuf_note_feedback_change(self);
-		}
+		_set_feedback_textures(material_feedback_textures);
 	}
 #endif
 
