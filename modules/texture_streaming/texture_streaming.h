@@ -88,6 +88,44 @@ public:
 
 	static uint32_t rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first, uint64_t p_freed_bytes = 0);
 
+	struct BudgetRoom {
+		uint64_t least_mb = 0;
+		uint64_t usual_mb = 0;
+		uint64_t most_mb = 0;
+		uint64_t keep_free_mb = 0;
+		uint64_t card_mb = 0;
+		uint64_t used_mb = 0;
+		uint64_t textures_mb = 0;
+	};
+
+	static constexpr uint64_t BUDGET_RISE_MB = 256;
+	static constexpr uint64_t BUDGET_IGNORED_MB = 64;
+
+	static constexpr uint64_t budget_for_room(const BudgetRoom &p_room, uint64_t p_before_mb) {
+		const uint64_t before_mb = p_before_mb > 0 ? p_before_mb : p_room.usual_mb;
+		if (p_room.card_mb == 0) {
+			return p_room.usual_mb;
+		}
+		const uint64_t others_mb = p_room.used_mb > p_room.textures_mb ? p_room.used_mb - p_room.textures_mb : 0;
+		const uint64_t room_mb = p_room.card_mb > others_mb ? p_room.card_mb - others_mb : 0;
+		uint64_t wanted_mb = 0;
+		bool is_limit = false;
+		if (room_mb > p_room.usual_mb + p_room.keep_free_mb) {
+			const uint64_t most_mb = MAX(p_room.usual_mb, p_room.most_mb);
+			wanted_mb = MIN(room_mb - p_room.keep_free_mb, most_mb);
+			is_limit = wanted_mb == most_mb;
+		} else {
+			const uint64_t least_mb = MIN(p_room.least_mb, p_room.usual_mb);
+			wanted_mb = CLAMP(room_mb, least_mb, p_room.usual_mb);
+			is_limit = wanted_mb == least_mb || wanted_mb == p_room.usual_mb;
+		}
+		const uint64_t change_mb = wanted_mb > before_mb ? wanted_mb - before_mb : before_mb - wanted_mb;
+		if (change_mb <= BUDGET_IGNORED_MB && !is_limit) {
+			return before_mb;
+		}
+		return MIN(wanted_mb, before_mb + BUDGET_RISE_MB);
+	}
+
 	static constexpr bool keeps_level(uint32_t p_materials, uint32_t p_from_materials) {
 		return p_from_materials > 0 && p_materials >= p_from_materials;
 	}
@@ -498,6 +536,13 @@ private:
 	bool setting_streaming_is_enabled = true;
 	uint32_t setting_budget_mb = 512;
 	bool setting_budget_enabled = false;
+	bool setting_budget_grows = false;
+	uint32_t setting_budget_least_mb = 256;
+	uint32_t setting_budget_most_mb = 4096;
+	uint32_t setting_budget_keep_free_mb = 1024;
+	uint32_t setting_budget_card_mb = 0;
+	uint32_t grown_budget_mb = 0;
+	uint64_t last_budget_msec = 0;
 	uint8_t setting_min_lod = MIN_LOD_LEVEL; // Best quality mip level - 0 = full resolution
 	uint8_t setting_max_lod = 3; // Worst quality mip level - 3 ≈ 128px for 8K texture
 	uint32_t setting_max_ops_per_second = 500; // 60 fps would be ~8 ops/frame
@@ -538,7 +583,8 @@ private:
 		setting_max_lod_override = UINT8_MAX;
 	}
 
-	_FORCE_INLINE_ uint32_t _get_memory_budget_mb() const { return setting_budget_mb_override != UINT32_MAX ? setting_budget_mb_override : setting_budget_mb; }
+	void _update_grown_budget(uint64_t p_ticks_msec);
+	_FORCE_INLINE_ uint32_t _get_memory_budget_mb() const { return setting_budget_mb_override != UINT32_MAX ? setting_budget_mb_override : (setting_budget_grows && grown_budget_mb > 0 ? grown_budget_mb : setting_budget_mb); }
 	_FORCE_INLINE_ uint8_t _get_system_min_lod() const { return setting_min_lod_override != UINT8_MAX ? setting_min_lod_override : setting_min_lod; }
 	_FORCE_INLINE_ uint8_t _get_system_max_lod() const { return setting_max_lod_override != UINT8_MAX ? setting_max_lod_override : setting_max_lod; }
 

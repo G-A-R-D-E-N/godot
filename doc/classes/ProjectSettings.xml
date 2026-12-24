@@ -4533,11 +4533,27 @@
 		<member name="rendering/textures/streaming/max_ops_per_second" type="int" setter="" getter="" default="200">
 			The maximum number of texture streaming operations (loading/unloading mipmaps) per second. Higher values allow faster adaptation to scene changes but may impact performance.
 		</member>
+		<member name="rendering/textures/streaming/memory_budget_card_mb" type="int" setter="" getter="" default="0">
+			The amount of video memory (in MiB) that [member rendering/textures/streaming/memory_budget_grows] assumes at most, to see how a project behaves on a graphics card with less memory. [code]0[/code] uses what the system allows the project to use.
+		</member>
 		<member name="rendering/textures/streaming/memory_budget_enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], limits the maximum VRAM allocated for streamed textures to the value specified in [member rendering/textures/streaming/memory_budget_mb]. If exceeded, the system reduces the resolution of textures to stay within budget.
 		</member>
+		<member name="rendering/textures/streaming/memory_budget_grows" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the budget for streamed textures follows the free video memory. While the graphics card has more memory than the project needs, the budget is what everything else leaves, minus [member rendering/textures/streaming/memory_budget_keep_free_mb], and at most [member rendering/textures/streaming/memory_budget_most_mb]. While it has too little for [member rendering/textures/streaming/memory_budget_mb], the budget is what fits, and at least [member rendering/textures/streaming/memory_budget_least_mb]. It is measured every second, rises by at most 256 MiB each time and falls at once.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code], or if the graphics driver does not report how much memory is free.
+		</member>
+		<member name="rendering/textures/streaming/memory_budget_keep_free_mb" type="int" setter="" getter="" default="1024">
+			The video memory (in MiB) that [member rendering/textures/streaming/memory_budget_grows] leaves free for everything that is not a streamed texture.
+		</member>
+		<member name="rendering/textures/streaming/memory_budget_least_mb" type="int" setter="" getter="" default="256">
+			The smallest budget (in MiB) that [member rendering/textures/streaming/memory_budget_grows] gives to streamed textures on a graphics card with too little memory. With a very small budget even the coarsest levels of all textures no longer fit.
+		</member>
 		<member name="rendering/textures/streaming/memory_budget_mb" type="int" setter="" getter="" default="512">
 			The maximum VRAM (in megabytes) allocated for streamed textures. If exceeded, the system reduces the resolution of less important textures to stay within budget.
+		</member>
+		<member name="rendering/textures/streaming/memory_budget_most_mb" type="int" setter="" getter="" default="4096">
+			The largest budget (in MiB) that [member rendering/textures/streaming/memory_budget_grows] gives to streamed textures.
 		</member>
 		<member name="rendering/textures/streaming/min_lod" type="int" setter="" getter="" default="0">
 			The minimum LOD (mipmap level) that streamed textures start at when loaded. Higher values result in lower initial resolution and faster loading. Valid values are [code]0[/code] (full resolution) to [code]13[/code] (lowest resolution).

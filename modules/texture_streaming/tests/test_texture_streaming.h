@@ -141,4 +141,73 @@ TEST_CASE("[TextureStreaming] Textures that free the most memory are reduced fir
 	CHECK(TextureStreaming::rank_reload(4, 0, 0, false, 4096 * kib) == TextureStreaming::rank_reload(4, 0, 0, false));
 }
 
+TEST_CASE("[TextureStreaming] The budget follows the free memory of the card") {
+	TextureStreaming::BudgetRoom room;
+	room.least_mb = 256;
+	room.usual_mb = 512;
+	room.most_mb = 4096;
+	room.keep_free_mb = 1024;
+
+	SUBCASE("A card with just enough memory stays at the usual budget") {
+		room.card_mb = 5600;
+		room.used_mb = 4900;
+		room.textures_mb = 500;
+		CHECK(TextureStreaming::budget_for_room(room, 0) == 512);
+		CHECK(TextureStreaming::budget_for_room(room, 512) == 512);
+	}
+	SUBCASE("A driver that reports nothing changes nothing") {
+		CHECK(TextureStreaming::budget_for_room(room, 0) == 512);
+		CHECK(TextureStreaming::budget_for_room(room, 2000) == 512);
+	}
+	SUBCASE("A card with too little memory gets what fits, never less than the least") {
+		room.card_mb = 3700;
+		room.used_mb = 3800;
+		room.textures_mb = 500;
+		CHECK(TextureStreaming::budget_for_room(room, 0) == 400);
+		room.used_mb = 3700;
+		room.textures_mb = 400;
+		CHECK(TextureStreaming::budget_for_room(room, 400) == 400);
+		room.used_mb = 5000;
+		CHECK(TextureStreaming::budget_for_room(room, 400) == 256);
+		room.used_mb = 3000;
+		room.textures_mb = 256;
+		CHECK(TextureStreaming::budget_for_room(room, 256) == 512);
+	}
+	SUBCASE("A large card rises step by step up to the limit and stays there") {
+		room.card_mb = 31000;
+		uint64_t budget = 512;
+		int steps = 0;
+		while (budget < 4096 && steps < 100) {
+			const uint64_t before = budget;
+			room.used_mb = 4500 + budget;
+			room.textures_mb = budget;
+			budget = TextureStreaming::budget_for_room(room, budget);
+			CHECK(budget > before);
+			CHECK(budget <= before + TextureStreaming::BUDGET_RISE_MB);
+			steps++;
+		}
+		CHECK(steps == 14);
+		CHECK(TextureStreaming::budget_for_room(room, 4096) == 4096);
+	}
+	SUBCASE("The textures count as room, whatever they hold now") {
+		room.card_mb = 8000;
+		room.used_mb = 6000;
+		room.textures_mb = 1000;
+		CHECK(TextureStreaming::budget_for_room(room, 1976) == 1976);
+		room.used_mb = 7000;
+		room.textures_mb = 2000;
+		CHECK(TextureStreaming::budget_for_room(room, 1976) == 1976);
+	}
+	SUBCASE("When something else needs memory the budget falls at once, small changes are ignored") {
+		room.card_mb = 8000;
+		room.used_mb = 7050;
+		room.textures_mb = 2000;
+		CHECK(TextureStreaming::budget_for_room(room, 1976) == 1976);
+		room.used_mb = 7500;
+		CHECK(TextureStreaming::budget_for_room(room, 1976) == 1476);
+		room.used_mb = 9500;
+		CHECK(TextureStreaming::budget_for_room(room, 1976) == 500);
+	}
+}
+
 } // namespace TestTextureStreaming
