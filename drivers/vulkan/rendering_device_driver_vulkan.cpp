@@ -650,6 +650,9 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	}
 
 	_register_requested_device_extension(VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME, false);
+	if (GLOBAL_GET("rendering/rendering_device/vulkan/high_queue_priority")) {
+		_register_requested_device_extension(VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME, false);
+	}
 
 	uint32_t device_extension_count = 0;
 	VkResult err = vkEnumerateDeviceExtensionProperties(physical_device, nullptr, &device_extension_count, nullptr);
@@ -1405,6 +1408,8 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 	VkQueueFlags queue_flags_mask = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
 	const uint32_t max_queue_count_per_family = 1;
 	static const float queue_priorities[max_queue_count_per_family] = {};
+	static const VkDeviceQueueGlobalPriorityCreateInfoKHR high_priority = { VK_STRUCTURE_TYPE_DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR, nullptr, VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR };
+	const bool wants_high_priority = enabled_device_extension_names.has(VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME);
 	for (uint32_t i = 0; i < queue_family_count; i++) {
 		if ((queue_family_properties[i].queueFlags & queue_flags_mask) == 0) {
 			// We ignore creating queues in families that don't support any of the operations we require.
@@ -1416,6 +1421,7 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 		create_info.queueFamilyIndex = i;
 		create_info.queueCount = MIN(queue_family_properties[i].queueCount, max_queue_count_per_family);
 		create_info.pQueuePriorities = queue_priorities;
+		create_info.pNext = wants_high_priority ? &high_priority : nullptr;
 		r_queue_create_info.push_back(create_info);
 
 		// Prepare the vectors where the queues will be filled out.
@@ -1633,6 +1639,15 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 		ERR_FAIL_COND_V_MSG(!device_created, ERR_CANT_CREATE, "Couldn't create a Vulkan device through the VulkanHooks singleton.");
 	} else {
 		VkResult err = vkCreateDevice(physical_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE), &vk_device);
+		if (err == VK_ERROR_NOT_PERMITTED_KHR) {
+			WARN_PRINT("The graphics driver does not allow a high queue priority. The normal priority is used.");
+			LocalVector<VkDeviceQueueCreateInfo> normal_queues(p_queue_create_info);
+			for (VkDeviceQueueCreateInfo &queue : normal_queues) {
+				queue.pNext = nullptr;
+			}
+			create_info.pQueueCreateInfos = normal_queues.ptr();
+			err = vkCreateDevice(physical_device, &create_info, VKC::get_allocation_callbacks(VK_OBJECT_TYPE_DEVICE), &vk_device);
+		}
 		ERR_FAIL_COND_V_MSG(err != VK_SUCCESS, ERR_CANT_CREATE, vformat("Couldn't create Vulkan device (VkResult error %d).", err));
 	}
 
