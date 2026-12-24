@@ -253,7 +253,7 @@ private:
 	static RID _create_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, uint32_t p_size, BitField<RD::BufferCreationBits> p_flags);
 	RID _create_surface_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, BitField<RD::BufferCreationBits> p_flags, bool p_share);
 	void _free_surface_buffer(RID p_buffer);
-	void _own_surface_buffer(Mesh::Surface &r_surface, RID &r_buffer, SurfaceBufferKind p_kind);
+	bool _own_surface_buffer(Mesh *p_mesh, Mesh::Surface &r_surface, RID &r_buffer, SurfaceBufferKind p_kind);
 	void _free_surface_arrays(Mesh::Surface &r_surface);
 
 	/* Mesh Instance API */
@@ -361,6 +361,7 @@ private:
 		AABB custom_aabb;
 		bool aabb_dirty = false;
 		bool buffer_set = false;
+		uint64_t first_fill_frame = UINT64_MAX;
 		bool indirect = false;
 		bool motion_vectors_enabled = false;
 		uint32_t motion_vectors_current_offset = 0;

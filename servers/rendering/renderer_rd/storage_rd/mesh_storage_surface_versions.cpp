@@ -37,10 +37,9 @@
 using namespace RendererRD;
 
 MeshStorage::BufferContent MeshStorage::_get_buffer_content(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data) {
-	const XXH128_hash_t digest = XXH3_128bits(p_data.ptr(), p_data.size());
 	BufferContent content;
-	content.part[0] = digest.low64;
-	content.part[1] = digest.high64;
+	content.part[0] = XXH64(p_data.ptr(), p_data.size(), 0);
+	content.part[1] = XXH64(p_data.ptr(), p_data.size(), 0x9E3779B97F4A7C15ULL);
 	content.size = p_data.size();
 	content.kind = p_kind;
 	return content;
@@ -59,39 +58,24 @@ RID MeshStorage::_create_surface_buffer(SurfaceBufferKind p_kind, const Vector<u
 		return _create_buffer(p_kind, p_data, p_data.size(), p_flags);
 	}
 	const BufferContent content = _get_buffer_content(p_kind, p_data);
-	const auto take_held = [&]() -> RID {
-		const RID *held = buffers_by_content.getptr(content);
-		if (!held) {
-			return RID();
-		}
-		shared_buffers[*held].users++;
-		shared_buffer_uses++;
-		shared_buffer_bytes += content.size;
-		return *held;
-	};
 	{
 		MutexLock lock(shared_buffers_mutex);
-		const RID held = take_held();
-		if (held.is_valid()) {
-			return held;
+		if (const RID *held = buffers_by_content.getptr(content)) {
+			shared_buffers[*held].users++;
+			shared_buffer_uses++;
+			shared_buffer_bytes += content.size;
+			return *held;
 		}
 	}
 	const RID made = _create_buffer(p_kind, p_data, p_data.size(), p_flags);
-	if (made.is_null()) {
-		return made;
-	}
-	RID held;
-	{
+	if (made.is_valid()) {
 		MutexLock lock(shared_buffers_mutex);
-		held = take_held();
-		if (held.is_null()) {
+		if (!buffers_by_content.has(content)) {
 			buffers_by_content.insert(content, made);
 			shared_buffers.insert(made, { content, 1u });
-			return made;
 		}
 	}
-	RD::get_singleton()->free_rid(made);
-	return held;
+	return made;
 }
 
 void MeshStorage::_free_surface_buffer(RID p_buffer) {
@@ -111,24 +95,27 @@ void MeshStorage::_free_surface_buffer(RID p_buffer) {
 	RD::get_singleton()->free_rid(p_buffer);
 }
 
-void MeshStorage::_own_surface_buffer(Mesh::Surface &r_surface, RID &r_buffer, SurfaceBufferKind p_kind) {
+bool MeshStorage::_own_surface_buffer(Mesh *p_mesh, Mesh::Surface &r_surface, RID &r_buffer, SurfaceBufferKind p_kind) {
 	uint32_t size = 0;
 	{
 		MutexLock lock(shared_buffers_mutex);
 		SharedBuffer *held = shared_buffers.getptr(r_buffer);
 		if (!held) {
-			return;
+			return true;
 		}
 		if (held->users == 1u) {
 			buffers_by_content.erase(held->content);
 			shared_buffers.erase(r_buffer);
-			return;
+			return true;
 		}
 		size = held->content.size;
 	}
 	const RID own = _create_buffer(p_kind, Vector<uint8_t>(), size, 0);
-	ERR_FAIL_COND(own.is_null());
-	RD::get_singleton()->buffer_copy(r_buffer, own, 0, 0, size);
+	ERR_FAIL_COND_V(own.is_null(), false);
+	if (RD::get_singleton()->buffer_copy(r_buffer, own, 0, 0, size) != OK) {
+		RD::get_singleton()->free_rid(own);
+		return false;
+	}
 	_free_surface_arrays(r_surface);
 	const RID before = r_buffer;
 	r_buffer = own;
@@ -139,6 +126,11 @@ void MeshStorage::_own_surface_buffer(Mesh::Surface &r_surface, RID &r_buffer, S
 			r_surface.lods[i].index_array = RD::get_singleton()->index_array_create(r_surface.lods[i].index_buffer, 0, r_surface.lods[i].index_count);
 		}
 	}
+	p_mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
+	for (Mesh *owner : p_mesh->shadow_owners) {
+		owner->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
+	}
+	return true;
 }
 
 void MeshStorage::_free_surface_arrays(Mesh::Surface &r_surface) {

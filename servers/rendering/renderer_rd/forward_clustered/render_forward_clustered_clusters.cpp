@@ -169,7 +169,6 @@ bool RenderForwardClustered::_change_cluster_mode(RenderBufferDataForwardCluster
 	r_change.mode = wanted;
 	r_change.mode_wait_msec = 0;
 	r_change.lighting_wait_msec = 0;
-	r_change.least_wait_msec = 0;
 	return false;
 }
 
@@ -178,9 +177,10 @@ void RenderForwardClustered::_leave_normal_shader_mode(RenderBufferDataForwardCl
 		return;
 	}
 	print_verbose(vformat("Clusters keep their own lighting until the normal shaders are ready, %d surfaces wait.", cluster_draw.waiting_surfaces));
-	r_change = RenderBufferDataForwardClustered::ClusterChange();
 	r_change.mode = RenderBufferDataForwardClustered::ClusterChange::MODE_OWN_LIGHTING;
-	r_change.least_wait_msec = 1000;
+	r_change.mode_wait_msec = 0;
+	r_change.lighting_wait_msec = 0;
+	r_change.least_wait_msec = CLAMP(r_change.least_wait_msec * 2, 1000u, 16000u);
 }
 
 void RenderForwardClustered::_prepare_cluster_mode(RenderBufferDataForwardClustered::ClusterChange &r_change) {
@@ -501,8 +501,9 @@ bool RenderForwardClustered::_can_draw_clusters(RenderBufferDataForwardClustered
 			is_waiting = is_waiting || bin.shader->cluster_pipelines[bin.has_feedback].is_waiting;
 		}
 	}
-	cluster_list.lacks_shaders = cluster_list.lacks_shaders || !all_ready;
-	cluster_draw.waiting_surfaces += is_waiting ? visbuf_submitted_surfaces.size() + cluster_list.surfaces : 0u;
+	const bool draws_list = RendererRD::VisbufPass::draws_kept_batches();
+	cluster_list.lacks_shaders = cluster_list.lacks_shaders || (draws_list && !all_ready);
+	cluster_draw.waiting_surfaces += is_waiting ? visbuf_submitted_surfaces.size() + (draws_list ? cluster_list.surfaces : 0u) : 0u;
 	if (cluster_draw.waiting_surfaces > ClusterDraw::MOST_WAITING_SURFACES) {
 		_leave_normal_shader_mode(change);
 	}
