@@ -240,6 +240,8 @@ private:
 	DirectShadowsResolveShaderRD half_resolve_shader;
 	RID half_resolve_shader_version;
 	bool quarter_valid = false;
+	bool quarter_tried[2] = {};
+	bool quarter_trace_valid[2] = {};
 	bool quarter_hw_tried[2] = {};
 	bool quarter_hw_valid[2] = {};
 	bool half_tried = false;
@@ -281,6 +283,8 @@ private:
 
 	static Vector<String> _trace_modes();
 	void _ensure_shaders();
+	void _ensure_trace();
+	bool _ensure_quarter(bool p_external);
 	bool _ensure_hw();
 	bool _ensure_quarter_hw(bool p_external);
 	bool _ensure_half();

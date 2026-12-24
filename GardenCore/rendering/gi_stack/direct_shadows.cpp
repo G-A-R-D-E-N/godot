@@ -146,13 +146,8 @@ DirectShadows::DirectShadows() {
 }
 
 void DirectShadows::_ensure_shaders() {
-	if (shader_version.is_valid()) {
+	if (filter_shader_version.is_valid()) {
 		return;
-	}
-	shader.initialize(_trace_modes(), defines);
-	shader_version = shader.version_create();
-	for (int i = 0; i < TRACE_MAX; i++) {
-		pipeline[i].create_compute_pipeline(shader.version_get_shader(shader_version, i));
 	}
 	Vector<String> filter_modes;
 	filter_modes.push_back("\n#define MODE_CLAMP\n");
@@ -164,9 +159,6 @@ void DirectShadows::_ensure_shaders() {
 	for (int i = 0; i < FILTER_MAX; i++) {
 		filter_pipeline[i].create_compute_pipeline(filter_shader.version_get_shader(filter_shader_version, i));
 	}
-	quarter_shader.initialize(quarter_trace_modes(false), defines);
-	quarter_shader_version = quarter_shader.version_create();
-	quarter_valid = quarter_shader.version_is_valid(quarter_shader_version);
 	Vector<String> quarter_filter_modes;
 	quarter_filter_modes.push_back("\n#define MODE_CLAMP\n#define QUARTER\n");
 	quarter_filter_modes.push_back("\n#define MODE_FIRST\n#define QUARTER\n");
@@ -174,19 +166,17 @@ void DirectShadows::_ensure_shaders() {
 	quarter_filter_modes.push_back("\n#define MODE_FIRST\n#define FIRST_FINAL\n#define QUARTER\n");
 	quarter_filter_shader.initialize(quarter_filter_modes);
 	quarter_filter_shader_version = quarter_filter_shader.version_create();
-	quarter_valid = quarter_valid && quarter_filter_shader.version_is_valid(quarter_filter_shader_version);
+	quarter_valid = quarter_filter_shader.version_is_valid(quarter_filter_shader_version);
 	Vector<String> resolve_modes;
 	resolve_modes.push_back("\n");
 	resolve_shader.initialize(resolve_modes);
 	resolve_shader_version = resolve_shader.version_create();
 	quarter_valid = quarter_valid && resolve_shader.version_is_valid(resolve_shader_version);
 	if (quarter_valid) {
-		quarter_pipeline[false].create_compute_pipeline(quarter_shader.version_get_shader(quarter_shader_version, 0));
 		for (int i = QUARTER_CLAMP; i <= QUARTER_FIRST_FINAL; i++) {
 			quarter_filter_pipeline[i].create_compute_pipeline(quarter_filter_shader.version_get_shader(quarter_filter_shader_version, i));
 		}
 		resolve_pipeline[false].create_compute_pipeline(resolve_shader.version_get_shader(resolve_shader_version, 0));
-		quarter_valid = quarter_pipeline[false].get_rid().is_valid();
 		for (int i = QUARTER_CLAMP; quarter_valid && i <= QUARTER_FIRST_FINAL; i++) {
 			quarter_valid = quarter_filter_pipeline[i].get_rid().is_valid();
 		}
@@ -195,6 +185,39 @@ void DirectShadows::_ensure_shaders() {
 	if (!quarter_valid) {
 		WARN_PRINT("Direct shadows: the quarter-resolution shaders could not be made, so trace_resolution Quarter and trace_resolution_resampled Half run at Full.");
 	}
+}
+
+void DirectShadows::_ensure_trace() {
+	if (shader_version.is_valid()) {
+		return;
+	}
+	shader.initialize(_trace_modes(), defines);
+	shader_version = shader.version_create();
+	for (int i = 0; i < TRACE_MAX; i++) {
+		pipeline[i].create_compute_pipeline(shader.version_get_shader(shader_version, i));
+	}
+}
+
+bool DirectShadows::_ensure_quarter(bool p_external) {
+	bool &valid = quarter_trace_valid[p_external];
+	if (quarter_tried[p_external]) {
+		return valid;
+	}
+	quarter_tried[p_external] = true;
+	DirectShadowsShaderRD &trace_shader = p_external ? half_shader : quarter_shader;
+	RID &version = p_external ? half_shader_version : quarter_shader_version;
+	trace_shader.initialize(quarter_trace_modes(p_external), defines);
+	version = trace_shader.version_create();
+	valid = trace_shader.version_is_valid(version);
+	if (valid) {
+		quarter_pipeline[p_external].create_compute_pipeline(trace_shader.version_get_shader(version, 0));
+		valid = quarter_pipeline[p_external].get_rid().is_valid();
+	}
+	if (!valid) {
+		WARN_PRINT(p_external ? "Direct shadows: the resampled half-resolution ray shader could not be made, so trace_resolution_resampled Half runs at Full."
+							  : "Direct shadows: the quarter-resolution ray shader could not be made, so trace_resolution Quarter runs at Full.");
+	}
+	return valid;
 }
 
 DirectShadows::~DirectShadows() {
@@ -347,27 +370,22 @@ bool DirectShadows::_ensure_half() {
 	if (!quarter_valid) {
 		return false;
 	}
-	half_shader.initialize(quarter_trace_modes(true), defines);
-	half_shader_version = half_shader.version_create();
-	half_valid = half_shader.version_is_valid(half_shader_version);
 	Vector<String> half_filter_modes;
 	half_filter_modes.push_back("\n#define MODE_FIRST\n#define FIRST_FINAL\n#define QUARTER\n#define EXTERNAL_ENTRIES\n");
 	half_filter_modes.push_back("\n#define MODE_SECOND\n#define QUARTER\n#define EXTERNAL_ENTRIES\n");
 	half_filter_shader.initialize(half_filter_modes);
 	half_filter_shader_version = half_filter_shader.version_create();
-	half_valid = half_valid && half_filter_shader.version_is_valid(half_filter_shader_version);
+	half_valid = half_filter_shader.version_is_valid(half_filter_shader_version);
 	Vector<String> half_resolve_modes;
 	half_resolve_modes.push_back("\n#define EXTERNAL_ENTRIES\n");
 	half_resolve_shader.initialize(half_resolve_modes);
 	half_resolve_shader_version = half_resolve_shader.version_create();
 	half_valid = half_valid && half_resolve_shader.version_is_valid(half_resolve_shader_version);
 	if (half_valid) {
-		quarter_pipeline[true].create_compute_pipeline(half_shader.version_get_shader(half_shader_version, 0));
 		for (int i = QUARTER_FIRST_FINAL_EXTERNAL; i < QUARTER_MAX; i++) {
 			quarter_filter_pipeline[i].create_compute_pipeline(half_filter_shader.version_get_shader(half_filter_shader_version, i - QUARTER_FIRST_FINAL_EXTERNAL));
 		}
 		resolve_pipeline[true].create_compute_pipeline(half_resolve_shader.version_get_shader(half_resolve_shader_version, 0));
-		half_valid = quarter_pipeline[true].get_rid().is_valid();
 		for (int i = QUARTER_FIRST_FINAL_EXTERNAL; half_valid && i < QUARTER_MAX; i++) {
 			half_valid = quarter_filter_pipeline[i].get_rid().is_valid();
 		}
