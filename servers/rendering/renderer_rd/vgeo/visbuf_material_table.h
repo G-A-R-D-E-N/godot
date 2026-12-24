@@ -224,6 +224,7 @@ public:
 	void cleanup();
 
 	RID get_material_buffer() const { return material_buffer; }
+	RID get_material_rid(uint32_t p_mat_id) const { return p_mat_id < material_rids.size() ? material_rids[p_mat_id] : RID(); }
 	RID get_feedback_buffer() const { return feedback_buffer; }
 	RID get_bindless_uniform_set() const { return resolve_list.get_set(); }
 	RID get_hw_bindless_uniform_set() const { return hw_list.get_set(); }

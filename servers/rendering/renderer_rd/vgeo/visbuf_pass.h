@@ -637,6 +637,7 @@ private:
 	static uint32_t _get_counters_size() { return (COUNTER_COUNT + (is_compact_geometry_enabled() ? 1u : 0u)) * uint32_t(sizeof(uint32_t)); }
 	void _reset_indirect_counters();
 	void _print_last_stats();
+	void _print_cluster_materials(uint32_t p_count);
 	void _free_work_buffers();
 	void _init_compute_shaders();
 	void _create_resolve_variant(ResolveVariantKey p_key);

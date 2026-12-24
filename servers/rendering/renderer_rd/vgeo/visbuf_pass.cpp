@@ -791,6 +791,48 @@ void VisbufPass::_reset_indirect_counters() {
 	}
 }
 
+void VisbufPass::_print_cluster_materials(uint32_t p_count) {
+	const uint32_t count = MIN(p_count, MAX_LIVE_CLUSTERS);
+	if (count == 0) {
+		return;
+	}
+	const Vector<uint8_t> raw = RD::get_singleton()->buffer_get_data(live_clusters_buffer, 0, count * sizeof(ClusterRefGpu));
+	if (raw.size() < int(count * sizeof(ClusterRefGpu))) {
+		return;
+	}
+	struct Entry {
+		uint32_t material = 0;
+		uint32_t clusters = 0;
+		uint32_t cut_out = 0;
+		uint32_t fading = 0;
+		bool operator<(const Entry &p_other) const { return clusters > p_other.clusters; }
+	};
+	HashMap<uint32_t, Entry> found;
+	const uint32_t *words = reinterpret_cast<const uint32_t *>(raw.ptr());
+	const uint32_t step = sizeof(ClusterRefGpu) / sizeof(uint32_t);
+	for (uint32_t i = 0; i < count; i++) {
+		const uint32_t flags = words[i * step + 2u];
+		Entry &entry = found[words[i * step + 3u]];
+		entry.material = words[i * step + 3u];
+		entry.clusters++;
+		entry.cut_out += (flags & 2u) ? 1u : 0u;
+		entry.fading += ((flags >> 8u) & 0xFFFFu) < 65469u ? 1u : 0u;
+	}
+	LocalVector<Entry> entries;
+	for (const KeyValue<uint32_t, Entry> &E : found) {
+		entries.push_back(E.value);
+	}
+	entries.sort();
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	for (const Entry &entry : entries) {
+		const RID material = material_table.get_material_rid(entry.material);
+		const Variant texture = material.is_valid() ? material_storage->material_get_param(material, "base_color_opacity_texture") : Variant();
+		print_line(vformat("[GARDEN_CLUSTER_MATERIAL] clusters=%d cut_out=%d fading=%d id=%d threshold=%s texture=%s", entry.clusters, entry.cut_out, entry.fading, entry.material,
+				material.is_valid() ? String(material_storage->material_get_param(material, "alpha_scissor_threshold")) : String(), texture.get_type() == Variant::RID && texture_storage->owns_texture(texture) ? texture_storage->texture_get_path(texture) : String("none")));
+	}
+}
+
 void VisbufPass::_print_last_stats() {
 	Vector<uint8_t> raw = RD::get_singleton()->buffer_get_data(hw_draw_count_buffer, 0, _get_counters_size());
 	VisbufGeometryPool *pool = VisbufGeometryPool::get_singleton_if_exists();
@@ -809,6 +851,10 @@ void VisbufPass::_print_last_stats() {
 	print_line(vformat("[GARDEN_VGEO_STATS] objects=%d objects_out_of_view=%d objects_hidden=%d objects_looked_again=%d tested=%d out_of_view=%d hidden=%d looked_again=%d drawn=%d tris=%d opaque=%d+%d alpha=%d+%d pieces=%d+%d refused=%d without_piece=%d batches=%d placements=%d placements_written=%d listed=%d kept=%d kept_slots=%d mesh_shaders=%d",
 			st[9], st[10], st[11], st[7], st[12], st[13], st[14], st[8], st[15], st[16], st[0], st[1], st[2], st[3], st[5], st[6], st[17], st[18],
 			pending_batches.size(), placement_ranges.get_used(), placements_written, _get_listed_clusters(), draws_kept ? kept_count : 0u, kept_batches.size(), mesh_shaders_ready ? 1 : 0));
+	static const bool lists_materials = !OS::get_singleton()->get_environment("GARDEN_CLUSTER_MATERIALS").is_empty();
+	if (lists_materials) {
+		_print_cluster_materials(st[4]);
+	}
 	if (is_compact_geometry_enabled()) {
 		print_line(vformat("[GARDEN_VGEO_CONES] faces_away=%d", st[20]));
 	}
