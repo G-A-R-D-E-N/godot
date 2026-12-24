@@ -358,6 +358,7 @@ struct DirectionalShadowLiveTiles {
 	static constexpr uint32_t FULL_COPY_INTERVAL = 64;
 	static constexpr real_t POSE_REACH = 0.5;
 	static constexpr real_t VERTEX_REACH = 2.0;
+	static constexpr real_t VERTEX_SPREAD = 6.0;
 
 	uint64_t stale[CASCADES] = { ALL, ALL, ALL, ALL };
 	uint32_t copies[CASCADES] = { 0, 16, 32, 48 };
@@ -396,6 +397,11 @@ struct DirectionalShadowLiveTiles {
 			}
 		}
 		return rect;
+	}
+
+	static real_t get_vertex_margin(const Projection &p_camera) {
+		const real_t tiles_per_meter = MAX(Math::abs(p_camera.columns[0][0]), Math::abs(p_camera.columns[1][1])) * real_t(0.5) * DirectionalCascadeCache::TILES_PER_SIDE;
+		return real_t(0.25) + MIN(real_t(1.0), VERTEX_SPREAD * tiles_per_meter);
 	}
 
 	static uint64_t get_box_tiles(const Projection &p_camera, const Transform3D &p_to_light, const AABB &p_aabb, real_t p_margin) {

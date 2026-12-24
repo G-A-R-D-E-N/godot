@@ -4347,7 +4347,7 @@ uint64_t RenderForwardClustered::_get_shadow_caster_tiles(const PagedArray<Rende
 				return DirectionalShadowLiveTiles::ALL;
 			}
 			if (shader->uses_vertex) {
-				margin = 1.25;
+				margin = DirectionalShadowLiveTiles::get_vertex_margin(p_camera);
 				reach = DirectionalShadowLiveTiles::VERTEX_REACH;
 			}
 		}
@@ -4379,7 +4379,7 @@ void RenderForwardClustered::_update_live_shadow_tiles(const RenderShadowData &p
 	shadow.copy_together = true;
 	if (p_shadow.instances.size() > 0) {
 		stale = _get_shadow_caster_tiles(p_shadow.instances, camera, to_light);
-		stale = stale == 0 ? DirectionalShadowLiveTiles::ALL : stale;
+		stale = MAX(stale, uint64_t(1));
 		shadow.tiles = DirectionalShadowLiveTiles::get_enclosing_rect(stale);
 	}
 }

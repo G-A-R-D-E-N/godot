@@ -582,6 +582,12 @@ TEST_CASE("[ShadowCache] Only the tiles of the shown map that differ from the ke
 	CHECK(DirectionalShadowLiveTiles::get_box_tiles(camera, to_light, AABB(Vector3(-79.0, -79.0, 0.0), Vector3(17.0, 1.0, 1.0)), 0.25) == 3);
 	CHECK(DirectionalShadowLiveTiles::get_box_tiles(camera, to_light, AABB(Vector3(NAN, 0.0, 0.0), Vector3(1.0, 1.0, 1.0)), 0.25) == UINT64_MAX);
 	CHECK(DirectionalShadowLiveTiles::get_enclosing_rect(0) == Rect2i());
+	Projection near_camera;
+	near_camera.set_orthogonal(-10.0, 10.0, -10.0, 10.0, 0.0, 100.0);
+	CHECK(DirectionalShadowLiveTiles::get_vertex_margin(near_camera) == doctest::Approx(1.25));
+	Projection far_camera;
+	far_camera.set_orthogonal(-240.0, 240.0, -240.0, 240.0, 0.0, 100.0);
+	CHECK(DirectionalShadowLiveTiles::get_vertex_margin(far_camera) == doctest::Approx(0.35));
 	CHECK(DirectionalShadowLiveTiles::get_enclosing_rect((uint64_t(1) << 9) | (uint64_t(1) << 30)) == Rect2i(1, 1, 6, 3));
 
 	DirectionalShadowLiveTiles live;
