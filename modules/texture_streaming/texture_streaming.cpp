@@ -290,6 +290,7 @@ void TextureStreaming::register_project_settings() {
 	GLOBAL_DEF_RST("rendering/textures/streaming/keep_unmeasured_full", true);
 	GLOBAL_DEF("rendering/textures/streaming/sharpen_only_in_view", false);
 	GLOBAL_DEF("rendering/textures/streaming/coarsen_unseen_at_once", false);
+	GLOBAL_DEF("rendering/textures/streaming/free_largest_first", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/textures/streaming/level_hysteresis", PROPERTY_HINT_RANGE, "0,0.5,0.01"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/keep_level_from_materials", PROPERTY_HINT_RANGE, "0,10000,1,or_greater"), 0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/keep_finer_level_msec", PROPERTY_HINT_RANGE, "0,60000,100,or_greater"), 0);
@@ -312,6 +313,7 @@ TextureStreaming::TextureStreaming() {
 	setting_unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
 	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
 	setting_coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
+	setting_free_largest_first = GLOBAL_GET("rendering/textures/streaming/free_largest_first");
 	setting_level_hysteresis = CLAMP(float(GLOBAL_GET("rendering/textures/streaming/level_hysteresis")), 0.0f, 0.5f);
 	setting_keep_level_from_materials = GLOBAL_GET("rendering/textures/streaming/keep_level_from_materials");
 	setting_keep_finer_level_msec = GLOBAL_GET("rendering/textures/streaming/keep_finer_level_msec");
@@ -352,6 +354,7 @@ void TextureStreaming::_on_settings_changed() {
 	setting_keep_level_from_materials = GLOBAL_GET("rendering/textures/streaming/keep_level_from_materials");
 	setting_keep_finer_level_msec = GLOBAL_GET("rendering/textures/streaming/keep_finer_level_msec");
 	setting_level_fall_msec = MAX(1u, uint32_t(GLOBAL_GET("rendering/textures/streaming/level_fall_msec")));
+	setting_free_largest_first = GLOBAL_GET("rendering/textures/streaming/free_largest_first");
 }
 
 void TextureStreaming::_start_streaming() {
@@ -851,7 +854,8 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			ReloadRequest request;
 			request.state = candidate.state_rid;
 			const uint64_t unseen_msec = state->keep_full ? 0 : (state->requested_tick_msec == 0 ? UINT64_MAX : candidate.inactivity_msec);
-			request.rank = _rank_reload(cur, candidate.target_mip, unseen_msec, free_memory_first);
+			const uint64_t freed_bytes = setting_free_largest_first && candidate.target_mip > cur ? state->get_bytes_at_mip(cur) - state->get_bytes_at_mip(candidate.target_mip) : 0;
+			request.rank = rank_reload(cur, candidate.target_mip, unseen_msec, free_memory_first, freed_bytes);
 			new_reloads.push_back(request);
 		}
 	}
@@ -1014,11 +1018,17 @@ void TextureStreaming::_print_coarse_textures(const Array &p_textures) {
 	}
 }
 
-uint32_t TextureStreaming::_rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first) {
+uint32_t TextureStreaming::rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first, uint64_t p_freed_bytes) {
 	const bool sharpens = p_target < p_current;
-	const uint32_t gap = sharpens ? p_current - p_target : p_target - p_current;
+	uint32_t gain = sharpens ? p_current - p_target : p_target - p_current;
+	if (!sharpens && p_freed_bytes > 0) {
+		gain = 0;
+		for (uint64_t bytes = p_freed_bytes; bytes > 0; bytes >>= 1) {
+			gain++;
+		}
+	}
 	const uint32_t seen = p_inactivity_msec < IN_VIEW_MSEC ? 1 : 0;
-	return (sharpens != p_free_memory_first ? 1u << 16 : 0u) | ((sharpens ? seen : 1 - seen) << 8) | gap;
+	return (sharpens != p_free_memory_first ? 1u << 16 : 0u) | ((sharpens ? seen : 1 - seen) << 8) | gain;
 }
 
 void TextureStreaming::_order_reloads() {

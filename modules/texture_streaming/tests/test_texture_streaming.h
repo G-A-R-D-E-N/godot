@@ -129,4 +129,16 @@ TEST_CASE("[TextureStreaming] Only textures of enough materials keep their level
 	CHECK(TextureStreaming::keeps_level(500, 500));
 }
 
+TEST_CASE("[TextureStreaming] Textures that free the most memory are reduced first when their size is given") {
+	const uint64_t kib = 1024;
+	const uint64_t unseen = 5000;
+	CHECK(TextureStreaming::rank_reload(0, 4, unseen, true) > TextureStreaming::rank_reload(0, 1, unseen, true));
+	CHECK(TextureStreaming::rank_reload(0, 1, unseen, true, 4096 * kib) > TextureStreaming::rank_reload(0, 4, unseen, true, 40 * kib));
+	CHECK(TextureStreaming::rank_reload(0, 4, unseen, true, 40 * kib) > TextureStreaming::rank_reload(0, 4, 0, true, 4096 * kib));
+
+	CHECK(TextureStreaming::rank_reload(4, 3, unseen, false) > TextureStreaming::rank_reload(0, 4, unseen, false, UINT64_MAX));
+	CHECK(TextureStreaming::rank_reload(0, 4, 0, true, 1) > TextureStreaming::rank_reload(4, 0, 0, true));
+	CHECK(TextureStreaming::rank_reload(4, 0, 0, false, 4096 * kib) == TextureStreaming::rank_reload(4, 0, 0, false));
+}
+
 } // namespace TestTextureStreaming

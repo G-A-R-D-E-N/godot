@@ -4480,6 +4480,10 @@
 		<member name="rendering/textures/streaming/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables texture streaming. This system dynamically loads and unloads texture mipmaps based on visibility, reducing VRAM usage. Useful for projects with many large textures.
 		</member>
+		<member name="rendering/textures/streaming/free_largest_first" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], textures that are to be reduced are reduced in the order of the memory that this frees, the largest first. The memory in use then falls below [member rendering/textures/streaming/memory_budget_mb] with fewer operations, and more of the operations that [member rendering/textures/streaming/max_ops_per_second] allows are left for textures that are to become sharper. If [code]false[/code], the ones that lose the most mipmap levels are reduced first, even if they are small.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
+		</member>
 		<member name="rendering/textures/streaming/inactivity_decay_rate_ms" type="int" setter="" getter="" default="5000">
 			The time (in milliseconds) per mipmap level of quality decay for textures that are no longer visible. When a streamed texture is not requested by the feedback system (e.g., it's off-screen or occluded), its resolution will gradually decrease by one mipmap level for each interval of this duration.
 			For example, with the default value of [code]5000[/code] ms, a texture that hasn't been visible for 10 seconds will have its quality reduced by 2 mipmap levels.

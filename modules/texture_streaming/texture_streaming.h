@@ -86,6 +86,8 @@ public:
 		}
 	};
 
+	static uint32_t rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first, uint64_t p_freed_bytes = 0);
+
 	static constexpr bool keeps_level(uint32_t p_materials, uint32_t p_from_materials) {
 		return p_from_materials > 0 && p_materials >= p_from_materials;
 	}
@@ -504,6 +506,7 @@ private:
 	bool setting_keep_unmeasured_full = true;
 	bool setting_sharpen_only_in_view = false;
 	bool setting_coarsen_unseen_at_once = false;
+	bool setting_free_largest_first = false;
 	float setting_level_hysteresis = 0.0f;
 	uint32_t setting_keep_level_from_materials = 0;
 	uint32_t setting_keep_finer_level_msec = 0;
@@ -620,7 +623,6 @@ private:
 	uint32_t reload_order_at = 0;
 	bool reload_step_queued = false;
 
-	static uint32_t _rank_reload(uint8_t p_current, uint8_t p_target, uint64_t p_inactivity_msec, bool p_free_memory_first);
 	void _order_reloads();
 	bool _reload_next();
 	void _reload_step();
