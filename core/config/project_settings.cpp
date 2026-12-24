@@ -1898,6 +1898,7 @@ ProjectSettings::ProjectSettings() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/memory_reserve_mb", PROPERTY_HINT_RANGE, "-1,65536,1"), -1);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/mappable_memory_reserve_mb", PROPERTY_HINT_RANGE, "-1,16384,1"), -1);
 	GLOBAL_DEF_RST("rendering/rendering_device/vulkan/high_queue_priority", false);
+	GLOBAL_DEF_RST("rendering/rendering_device/vulkan/fill_memory_gaps_first", false);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/rendering_device/vulkan/memory_block_size_mb", PROPERTY_HINT_RANGE, "32,1024,1,suffix:MiB"), 256);
 
 	GLOBAL_DEF_RST("rendering/rendering_device/d3d12/max_resource_descriptors", 65536);

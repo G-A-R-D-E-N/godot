@@ -176,6 +176,8 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	bool draw_indirect_count_support = false;
 	bool dxgi_present_support = false;
 	bool memory_budget_support = false;
+	static constexpr uint32_t OWN_MEMORY_MIN_SIZE = 4 * 1024 * 1024;
+	VmaAllocationCreateFlags memory_strategy = 0;
 	bool vulkan_memory_model_support = false;
 	bool vulkan_memory_model_device_scope_support = false;
 	VulkanAtomic64Ext::Capabilities atomic64_caps;

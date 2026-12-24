@@ -1768,6 +1768,7 @@ Error RenderingDeviceDriverVulkan::_initialize_allocator() {
 	const bool shows_window = frame_count > 1;
 	const VkDeviceSize block_size = VkDeviceSize(shows_window ? CLAMP(int(GLOBAL_GET("rendering/rendering_device/vulkan/memory_block_size_mb")), 32, 1024) : 32) * 1024 * 1024;
 	allocator_info.preferredLargeHeapBlockSize = block_size;
+	memory_strategy = GLOBAL_GET("rendering/rendering_device/vulkan/fill_memory_gaps_first") ? VMA_ALLOCATION_CREATE_STRATEGY_MIN_MEMORY_BIT : 0;
 	VkResult err = vmaCreateAllocator(&allocator_info, &allocator);
 	ERR_FAIL_COND_V_MSG(err, ERR_CANT_CREATE, vformat("Couldn't create Vulkan memory allocator (VkResult error %d).", err));
 
@@ -2256,6 +2257,8 @@ RDD::BufferID RenderingDeviceDriverVulkan::buffer_create(uint64_t p_size, BitFie
 		} break;
 	}
 
+	alloc_create_info.flags |= memory_strategy;
+
 	VkBuffer vk_buffer = VK_NULL_HANDLE;
 	VmaAllocation allocation = nullptr;
 	VmaAllocationInfo alloc_info = {};
@@ -2622,7 +2625,10 @@ RDD::TextureID RenderingDeviceDriverVulkan::texture_create(const TextureFormat &
 		alloc_create_info.pool = small_allocs_pools[mem_type_index];
 	} else if (!(p_format.usage_bits & (TEXTURE_USAGE_COLOR_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | TEXTURE_USAGE_INPUT_ATTACHMENT_BIT | TEXTURE_USAGE_VRS_ATTACHMENT_BIT | TEXTURE_USAGE_DEPTH_RESOLVE_ATTACHMENT_BIT | TEXTURE_USAGE_TRANSIENT_BIT | TEXTURE_USAGE_CPU_READ_BIT))) {
 		alloc_create_info.pool = vma_reserve_pools.pool_for_device_image(allocator, create_info, alloc_create_info);
+	} else if (memory_strategy != 0 && image_size >= OWN_MEMORY_MIN_SIZE) {
+		alloc_create_info.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
 	}
+	alloc_create_info.flags |= memory_strategy;
 
 	// Create.
 
