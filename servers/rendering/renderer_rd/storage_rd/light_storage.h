@@ -533,6 +533,7 @@ private:
 		DirectionalShadowLiveTiles live_tiles;
 
 		int light_count = 0;
+		int drawn_light_count = 0;
 		int size = 0;
 		bool use_16_bits = true;
 		int current_light = 0;
@@ -1344,7 +1345,7 @@ public:
 	_FORCE_INLINE_ RID directional_shadow_get_static_fb() { return directional_shadow.static_atlas.fb; }
 	virtual uint64_t directional_shadow_get_static_atlas_generation() const override { return directional_shadow.static_atlas.generation; }
 	virtual RID directional_shadow_get_static_atlas_owner() const override { return directional_shadow.static_atlas.owner; }
-	virtual void directional_shadow_set_static_atlas_owner(RID p_light_instance) override { directional_shadow.static_atlas.owner = p_light_instance; }
+	virtual bool directional_shadow_claim_static_atlas(RID p_light_instance, RID p_viewport, uint32_t p_scene_objects, uint64_t p_frame) override { return directional_shadow.static_atlas.claim(p_light_instance, p_viewport, directional_shadow.light_count, p_scene_objects, p_frame); }
 
 	_FORCE_INLINE_ int directional_shadow_get_size() {
 		return directional_shadow.size;

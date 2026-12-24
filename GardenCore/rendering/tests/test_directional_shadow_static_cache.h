@@ -657,6 +657,7 @@ TEST_CASE("[ShadowCache] A change redraws only its own tiles, a new caster is ad
 	struct FakeStorage {
 		uint64_t directional_shadow_get_static_atlas_generation() { return 0; }
 		RID directional_shadow_get_static_atlas_owner() { return RID(); }
+		bool directional_shadow_claim_static_atlas(RID, RID, uint32_t, uint64_t) { return true; }
 	};
 	StaticShadowInvalidationLog log;
 	FakeLight light;
@@ -826,6 +827,34 @@ TEST_CASE("[ShadowCache] Skinned and particle instances without cached cascades 
 	invalidate_static_shadow_for_instance<FakeInstanceData>(&empty_scenario, &uncached_empty, true);
 	empty_scenario.static_shadow_invalidation.seal_frame();
 	CHECK(empty_scenario.static_shadow_invalidation.affects_cascade(c1.scenario_static_version, c1));
+}
+
+TEST_CASE("[ShadowCache] A small second view does not take the kept shadow of a large one") {
+	const RID world_sun = RID::from_uint64(1);
+	const RID world_view = RID::from_uint64(2);
+	const RID small_sun = RID::from_uint64(3);
+	const RID small_view = RID::from_uint64(4);
+	DirectionalShadowStaticAtlas atlas;
+
+	CHECK(atlas.claim(small_sun, small_view, 3, 20, 1));
+	CHECK(atlas.claim(world_sun, world_view, 1, 80000, 1));
+	const uint64_t kept = atlas.generation;
+	for (uint64_t frame = 2; frame < 200; frame++) {
+		CHECK_FALSE(atlas.claim(small_sun, small_view, 3, 20, frame));
+		CHECK(atlas.claim(world_sun, world_view, 1, 80000, frame));
+	}
+	CHECK(atlas.generation == kept);
+	CHECK(atlas.owner == world_sun);
+
+	CHECK(atlas.claim(world_sun, world_view, 2, 80000, 200));
+	CHECK(atlas.generation == kept + 1);
+
+	CHECK(atlas.claim(small_sun, world_view, 2, 80000, 201));
+	CHECK(atlas.generation == kept + 2);
+
+	CHECK_FALSE(atlas.claim(small_sun, small_view, 3, 20, 201 + DirectionalShadowStaticAtlas::OWNER_KEEPS_FRAMES));
+	CHECK(atlas.claim(small_sun, small_view, 3, 20, 202 + DirectionalShadowStaticAtlas::OWNER_KEEPS_FRAMES));
+	CHECK(atlas.owner_viewport == small_view);
 }
 
 } // namespace TestDirectionalShadowStaticCache

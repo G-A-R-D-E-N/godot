@@ -3287,9 +3287,9 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 }
 
 void LightStorage::set_directional_shadow_count(int p_count) {
-	if (directional_shadow.light_count != p_count) {
-		directional_shadow.static_atlas.invalidate();
+	if (p_count > 0 && directional_shadow.drawn_light_count != p_count) {
 		directional_shadow.live_tiles.mark_all();
+		directional_shadow.drawn_light_count = p_count;
 	}
 	directional_shadow.light_count = p_count;
 	directional_shadow.current_light = 0;

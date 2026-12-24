@@ -66,6 +66,8 @@ struct DirectionalShadowCacheContext {
 	RID viewport;
 	const StaticShadowInvalidationLog *invalidation = nullptr;
 	uint32_t visible_layers = 0;
+	uint32_t scene_objects = 0;
+	uint64_t frame = 0;
 	bool enabled = false;
 };
 
@@ -417,12 +419,6 @@ struct DirectionalShadowLiveTiles {
 		return get_rect_tiles(Rect2i(from[0], from[1], to[0] - from[0] + 1, to[1] - from[1] + 1));
 	}
 };
-
-inline void invalidate_directional_cascade_cache(DirectionalCascadeCache p_caches[4]) {
-	for (int i = 0; i < 4; i++) {
-		p_caches[i].valid = false;
-	}
-}
 
 template <typename ShadowPassT, typename RDT>
 inline void copy_static_shadow_if_needed(const ShadowPassT &p_pass, RDT *p_rd) {
@@ -911,14 +907,35 @@ inline bool sync_static_shadow_visibility_transition(InstanceDataT &r_idata, Sce
 }
 
 struct DirectionalShadowStaticAtlas {
+	static constexpr uint64_t OWNER_KEEPS_FRAMES = 30;
+
 	RID depth;
 	RID fb;
 	uint64_t generation = 0;
 	RID owner;
+	RID owner_viewport;
+	int owner_light_count = 0;
+	uint32_t owner_objects = 0;
+	uint64_t owner_frame = 0;
 
 	void invalidate() {
 		generation++;
 		owner = RID();
+	}
+
+	bool claim(RID p_light_instance, RID p_viewport, int p_light_count, uint32_t p_objects, uint64_t p_frame) {
+		if (owner.is_valid() && owner_viewport != p_viewport && p_frame - owner_frame <= OWNER_KEEPS_FRAMES && p_objects / 2 <= owner_objects) {
+			return false;
+		}
+		if (owner != p_light_instance || owner_viewport != p_viewport || owner_light_count != p_light_count) {
+			invalidate();
+			owner = p_light_instance;
+			owner_viewport = p_viewport;
+			owner_light_count = p_light_count;
+		}
+		owner_objects = p_objects;
+		owner_frame = p_frame;
+		return true;
 	}
 
 	template <typename RDT>
@@ -963,7 +980,7 @@ struct DirectionalShadowStaticAtlas {
 	}
 };
 
-inline DirectionalShadowCacheContext make_directional_shadow_cache_context(RID p_viewport, StaticShadowInvalidationLog *p_invalidation, uint32_t p_visible_layers, bool p_enabled) {
+inline DirectionalShadowCacheContext make_directional_shadow_cache_context(RID p_viewport, StaticShadowInvalidationLog *p_invalidation, uint32_t p_visible_layers, uint32_t p_scene_objects, uint64_t p_frame, bool p_enabled) {
 	if (p_invalidation) {
 		p_invalidation->seal_frame();
 	}
@@ -971,6 +988,8 @@ inline DirectionalShadowCacheContext make_directional_shadow_cache_context(RID p
 	ctx.viewport = p_viewport;
 	ctx.invalidation = p_invalidation;
 	ctx.visible_layers = p_visible_layers;
+	ctx.scene_objects = p_scene_objects;
+	ctx.frame = p_frame;
 	ctx.enabled = p_enabled && p_invalidation != nullptr;
 	return ctx;
 }
@@ -1034,7 +1053,7 @@ struct DirectionalShadowLightCacheSession {
 
 	template <typename LightDataT, typename LightStorageT>
 	DirectionalShadowLightCacheSession(const DirectionalShadowCacheContext &p_ctx, const DirectionalShadowSessionKey &p_key, LightDataT *p_light, LightStorageT *p_light_storage) {
-		active = p_ctx.enabled && p_key.shadow_index == 0 && p_ctx.invalidation != nullptr;
+		active = p_ctx.enabled && p_key.shadow_index == 0 && p_ctx.invalidation != nullptr && p_light_storage->directional_shadow_claim_static_atlas(p_light->instance, p_ctx.viewport, p_ctx.scene_objects, p_ctx.frame);
 		if (!active) {
 			return;
 		}
@@ -1054,9 +1073,6 @@ struct DirectionalShadowLightCacheSession {
 		append_inserts = GLOBAL_GET_CACHED(bool, "rendering/lights_and_shadows/directional_shadow/append_new_casters");
 		added_interval_ms = GLOBAL_GET_CACHED(uint32_t, "rendering/lights_and_shadows/directional_shadow/added_redraw_interval_ms");
 		range_end_interval_ms = GLOBAL_GET_CACHED(int, "rendering/lights_and_shadows/directional_shadow/range_end_redraw_interval_ms");
-		if (atlas_owner != light_instance) {
-			invalidate_directional_cascade_cache(caches);
-		}
 	}
 
 	static bool log_redraws() {
@@ -1302,13 +1318,6 @@ struct DirectionalShadowLightCacheSession {
 		any_rebuilt = true;
 		rebuilt_mask |= 1u << p_rec.split_idx;
 		spread->last_redraw_msec[p_rec.split_idx & 7] = OS::get_singleton()->get_ticks_msec();
-	}
-
-	template <typename LightStorageT>
-	void finish(LightStorageT *p_light_storage) const {
-		if (any_rebuilt) {
-			p_light_storage->directional_shadow_set_static_atlas_owner(light_instance);
-		}
 	}
 };
 
