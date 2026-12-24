@@ -1169,6 +1169,11 @@ private:
 		uint64_t pipelines_usec = 0;
 		uint64_t kept_usec = 0;
 		uint64_t loop_usec = 0;
+		uint32_t shadow_surfaces = 0;
+		uint64_t shadow_fill_usec = 0;
+		uint64_t shadow_sort_usec = 0;
+		uint64_t shadow_data_usec = 0;
+		uint64_t shadow_draw_usec = 0;
 	} fill_times;
 	static constexpr uint32_t MAX_FILL_PARTS = 16;
 	static constexpr uint32_t MIN_INSTANCES_PER_FILL_PART = 96;

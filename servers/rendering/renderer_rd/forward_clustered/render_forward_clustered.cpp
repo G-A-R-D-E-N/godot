@@ -3871,9 +3871,10 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					(double)(grfc_t3 - grfc_t2) * 0.001,
 					(double)(grfc_t4 - grfc_t3) * 0.001,
 					(double)(grfc_t6 - grfc_t4) * 0.001));
-			print_line(vformat("[GARDEN_FILL_SPLIT] changed=%d in %.2fms pipelines=%.2fms kept=%.2fms left=%d loop=%.2fms objects=%d in_turn=%d | shadows: changed=%d in %.2fms pipelines=%.2fms loop=%.2fms",
+			print_line(vformat("[GARDEN_FILL_SPLIT] changed=%d in %.2fms pipelines=%.2fms kept=%.2fms left=%d loop=%.2fms objects=%d in_turn=%d | shadows: changed=%d in %.2fms pipelines=%.2fms loop=%.2fms surfaces=%d fill=%.2fms sort=%.2fms data=%.2fms draw=%.2fms",
 					fill_before_shadows.changed_objects, fill_before_shadows.changed_usec * 0.001, fill_before_shadows.pipelines_usec * 0.001, fill_before_shadows.kept_usec * 0.001, fill_before_shadows.left_kept, fill_before_shadows.loop_usec * 0.001, (int64_t)p_render_data->instances->size(), fill_before_shadows.in_turn,
-					fill_times.changed_objects, fill_times.changed_usec * 0.001, fill_times.pipelines_usec * 0.001, fill_times.loop_usec * 0.001));
+					fill_times.changed_objects, fill_times.changed_usec * 0.001, fill_times.pipelines_usec * 0.001, fill_times.loop_usec * 0.001,
+					fill_times.shadow_surfaces, fill_times.shadow_fill_usec * 0.001, fill_times.shadow_sort_usec * 0.001, fill_times.shadow_data_usec * 0.001, fill_times.shadow_draw_usec * 0.001));
 		}
 		if (garden_rcpu_split && !is_reflection_probe) {
 			static uint64_t s_win = 0, s_n = 0, s_tot = 0, s_set = 0, s_fill = 0, s_vbd = 0, s_pre = 0, s_preop = 0, s_vbr = 0, s_op = 0, s_post = 0, s_list = 0, s_sort = 0, s_inst = 0, s_wait = 0, s_alpha = 0, s_before_alpha = 0;
@@ -4259,6 +4260,7 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	PassMode pass_mode = p_use_dp ? PASS_MODE_SHADOW_DP : PASS_MODE_SHADOW;
 
 	uint32_t render_list_from = render_list[RENDER_LIST_SECONDARY].elements.size();
+	const uint64_t fill_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 	visbuf_shadow_open = p_shadow_fade == SHADOW_FADE_FULL && !p_use_dp && RendererRD::VisbufShadowView::begin_round();
 	_fill_render_list(RENDER_LIST_SECONDARY, &render_data, pass_mode, false, false, false, true, p_shadow_fade);
 	if (visbuf_shadow_open) {
@@ -4268,8 +4270,16 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	uint32_t render_list_size = render_list[RENDER_LIST_SECONDARY].elements.size() - render_list_from;
 	normal_draw_notes.shadow_lists++;
 	normal_draw_notes.shadow_surfaces += render_list_size;
+	const uint64_t sort_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 	render_list[RENDER_LIST_SECONDARY].sort_by_shadow_key_range(render_list_from, render_list_size);
+	const uint64_t data_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 	_fill_instance_data(RENDER_LIST_SECONDARY, p_render_info ? p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW] : (int *)nullptr, render_list_from, render_list_size, false, true);
+	if (unlikely(fill_times.enabled)) {
+		fill_times.shadow_surfaces += render_list_size;
+		fill_times.shadow_fill_usec += sort_from_usec - fill_from_usec;
+		fill_times.shadow_sort_usec += data_from_usec - sort_from_usec;
+		fill_times.shadow_data_usec += OS::get_singleton()->get_ticks_usec() - data_from_usec;
+	}
 
 	{
 		//regular forward for now
@@ -4334,6 +4344,7 @@ void RenderForwardClustered::_render_shadow_end() {
 	uint32_t sh_elems = 0;
 
 	RD::get_singleton()->draw_command_begin_label("Shadow Render");
+	const uint64_t draw_from_usec = unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	for (SceneState::ShadowPass &shadow_pass : scene_state.shadow_passes) {
 		copy_static_shadow_if_needed(shadow_pass, RD::get_singleton());
@@ -4348,6 +4359,7 @@ void RenderForwardClustered::_render_shadow_end() {
 	}
 
 	RD::get_singleton()->draw_command_end_label();
+	fill_times.shadow_draw_usec += unlikely(fill_times.enabled) ? OS::get_singleton()->get_ticks_usec() - draw_from_usec : 0;
 	if (unlikely(garden_rcpu_split)) {
 		const uint64_t sh_t1 = OS::get_singleton()->get_ticks_usec();
 		static uint64_t s_win = 0, s_n = 0, s_us = 0, s_p = 0, s_el = 0;
