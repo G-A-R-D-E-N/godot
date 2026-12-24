@@ -3270,7 +3270,7 @@ bool LightStorage::ensure_directional_shadow_spread_atlas(RID p_light_instance) 
 }
 
 void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits) {
-	p_size = Math::nearest_power_of_2_templated(p_size);
+	p_size = p_size > 4096 ? (p_size + 1023) / 1024 * 1024 : Math::nearest_power_of_2_templated(p_size);
 
 	if (directional_shadow.size == p_size && directional_shadow.use_16_bits == p_16_bits) {
 		return;
