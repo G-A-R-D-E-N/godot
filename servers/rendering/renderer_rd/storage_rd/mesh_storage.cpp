@@ -483,6 +483,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RenderingServerTypes::Surfa
 		const Vector3 he = ba.size * real_t(0.5);
 		s->active_bone_aabbs.push_back({ j, ba.position + he, he });
 	}
+	_link_bones(new_surface, *s);
 
 	s->uv_scale = new_surface.uv_scale;
 
@@ -942,8 +943,11 @@ AABB MeshStorage::mesh_get_aabb(RID p_mesh, RID p_skeleton) {
 	Skeleton *skeleton = skeleton_owner.get_or_null(p_skeleton);
 
 	// A mesh can be shared by multiple skeletons and we need to avoid using the AABB from a different skeleton.
-	if (!skeleton || skeleton->size == 0 || (mesh->skeleton_aabb_version == skeleton->version && mesh->skeleton_aabb_rid == p_skeleton)) {
+	if (!skeleton || skeleton->size == 0) {
 		return mesh->aabb;
+	}
+	if (mesh->skeleton_aabb_version == skeleton->version && mesh->skeleton_aabb_rid == p_skeleton) {
+		return mesh->skeleton_aabb;
 	}
 
 	AABB aabb;
@@ -1035,14 +1039,75 @@ AABB MeshStorage::mesh_get_aabb(RID p_mesh, RID p_skeleton) {
 		}
 	}
 
-	mesh->aabb = aabb;
-
+	mesh->skeleton_aabb = aabb;
 	mesh->skeleton_aabb_version = skeleton->version;
 	mesh->skeleton_aabb_rid = p_skeleton;
 	return aabb;
 }
 
-bool MeshStorage::mesh_surface_get_bone_aabbs(RID p_mesh, uint32_t p_surface, RID p_skeleton, LocalVector<AABB> &r_aabbs, LocalVector<AABB> &r_rest_aabbs) const {
+void MeshStorage::_link_bones(const RenderingServerTypes::SurfaceData &p_data, Mesh::Surface &r_surface) {
+	r_surface.linked_bones.clear();
+	const uint32_t bone_count = r_surface.active_bone_aabbs.size();
+	const uint32_t weight_count = (p_data.format & RSE::ARRAY_FLAG_USE_8_BONE_WEIGHTS) ? 8 : 4;
+	const uint32_t vertex_count = p_data.vertex_count;
+	if (bone_count == 0 || p_data.primitive != RSE::PRIMITIVE_TRIANGLES || uint64_t(p_data.skin_data.size()) < uint64_t(vertex_count) * weight_count * 2 * sizeof(uint16_t)) {
+		return;
+	}
+	LocalVector<int32_t> places;
+	places.resize(p_data.bone_aabbs.size());
+	for (int32_t &place : places) {
+		place = -1;
+	}
+	for (uint32_t i = 0; i < bone_count; i++) {
+		places[r_surface.active_bone_aabbs[i].bone] = int32_t(i);
+	}
+	const uint32_t words = (bone_count + 63) / 64;
+	r_surface.linked_bones.resize_initialized(bone_count * words);
+	LocalVector<uint64_t> used;
+	LocalVector<uint64_t> last_used;
+	used.resize_initialized(words);
+	last_used.resize_initialized(words);
+	const uint16_t *skin = (const uint16_t *)p_data.skin_data.ptr();
+	const bool is_index_16 = vertex_count <= 65536 && vertex_count > 0;
+	const auto link = [&](const Vector<uint8_t> &p_indices, uint32_t p_corners) {
+		const uint16_t *indices_16 = (const uint16_t *)p_indices.ptr();
+		const uint32_t *indices_32 = (const uint32_t *)p_indices.ptr();
+		for (uint32_t i = 0; i + 2 < p_corners; i += 3) {
+			for (uint64_t &word : used) {
+				word = 0;
+			}
+			for (uint32_t j = i; j < i + 3; j++) {
+				const uint32_t vertex = p_indices.is_empty() ? j : (is_index_16 ? indices_16[j] : indices_32[j]);
+				if (vertex >= vertex_count) {
+					continue;
+				}
+				const uint16_t *bones = skin + uint64_t(vertex) * weight_count * 2;
+				for (uint32_t k = 0; k < weight_count; k++) {
+					if (bones[weight_count + k] != 0 && bones[k] < places.size() && places[bones[k]] >= 0) {
+						used[places[bones[k]] / 64] |= uint64_t(1) << (places[bones[k]] % 64);
+					}
+				}
+			}
+			if (memcmp(used.ptr(), last_used.ptr(), words * sizeof(uint64_t)) == 0) {
+				continue;
+			}
+			memcpy(last_used.ptr(), used.ptr(), words * sizeof(uint64_t));
+			for (uint32_t bone = 0; bone < bone_count; bone++) {
+				if ((used[bone / 64] >> (bone % 64)) & 1) {
+					for (uint32_t word = 0; word < words; word++) {
+						r_surface.linked_bones[bone * words + word] |= used[word];
+					}
+				}
+			}
+		}
+	};
+	link(p_data.index_data, p_data.index_count > 0 ? p_data.index_count : vertex_count);
+	for (const RenderingServerTypes::SurfaceData::LOD &lod : p_data.lods) {
+		link(lod.index_data, lod.index_data.size() / (is_index_16 ? 2 : 4));
+	}
+}
+
+bool MeshStorage::mesh_surface_get_bone_aabbs(RID p_mesh, uint32_t p_surface, RID p_skeleton, LocalVector<AABB> &r_aabbs, const uint64_t *&r_linked_bones) const {
 	const Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	const Skeleton *skeleton = skeleton_owner.get_or_null(p_skeleton);
 	if (!mesh || !skeleton || skeleton->size == 0 || skeleton->use_2d || mesh->custom_aabb != AABB() || mesh->blend_shape_count > 0 || p_surface >= mesh->surface_count) {
@@ -1053,13 +1118,11 @@ bool MeshStorage::mesh_surface_get_bone_aabbs(RID p_mesh, uint32_t p_surface, RI
 		return false;
 	}
 	r_aabbs.clear();
-	r_rest_aabbs.clear();
+	r_linked_bones = surface.linked_bones.is_empty() ? nullptr : surface.linked_bones.ptr();
 	for (const Mesh::Surface::ActiveBoneAABB &bone : surface.active_bone_aabbs) {
 		const float *d = skeleton->data.ptr() + bone.bone * 12;
 		const Transform3D pose(d[0], d[1], d[2], d[4], d[5], d[6], d[8], d[9], d[10], d[3], d[7], d[11]);
-		const AABB rest(bone.center - bone.half_extents, bone.half_extents * 2.0);
-		const AABB box = pose.xform(rest);
-		r_rest_aabbs.push_back(rest.grow(0.001));
+		const AABB box = pose.xform(AABB(bone.center - bone.half_extents, bone.half_extents * 2.0));
 		r_aabbs.push_back(surface.mesh_to_skeleton_is_identity ? box : surface.skeleton_to_mesh_xform.xform(box));
 	}
 	return true;

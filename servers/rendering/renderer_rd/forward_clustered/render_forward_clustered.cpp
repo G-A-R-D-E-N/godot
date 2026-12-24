@@ -2579,7 +2579,7 @@ void RenderForwardClustered::_move_skin_to_end() {
 	}
 }
 
-static bool _get_boxes_on_screen(const Projection &p_projection, real_t p_near, const Transform3D &p_to_view, const LocalVector<AABB> &p_boxes, const LocalVector<AABB> &p_rest_boxes, Rect2 &r_on_screen) {
+static bool _get_boxes_on_screen(const Projection &p_projection, real_t p_near, const Transform3D &p_to_view, const LocalVector<AABB> &p_boxes, const uint64_t *p_linked_boxes, Rect2 &r_on_screen) {
 	const real_t near_w = p_projection.is_orthogonal() ? 0.0 : MAX(p_near * 0.99, real_t(CMP_EPSILON));
 	thread_local LocalVector<Vector3> corners;
 	thread_local LocalVector<Vector3> seen;
@@ -2592,12 +2592,13 @@ static bool _get_boxes_on_screen(const Projection &p_projection, real_t p_near, 
 			corners.push_back(Vector3(clip.x, clip.y, clip.w));
 		}
 	}
+	const uint32_t words = (p_boxes.size() + 63) / 64;
 	bool found = false;
 	for (uint32_t i = 0; i < p_boxes.size(); i++) {
 		seen.clear();
 		hidden.clear();
 		for (uint32_t j = 0; j < p_boxes.size(); j++) {
-			if (i != j && !p_rest_boxes[i].intersects_inclusive(p_rest_boxes[j])) {
+			if (i != j && p_linked_boxes != nullptr && !((p_linked_boxes[i * words + j / 64] >> (j % 64)) & 1)) {
 				continue;
 			}
 			for (uint32_t k = j * 8; k < j * 8 + 8; k++) {
@@ -2639,7 +2640,6 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 	constexpr real_t large_area = 0.25;
 	const Transform3D to_view = scene_data->cam_transform.affine_inverse();
 	thread_local LocalVector<AABB> boxes;
-	thread_local LocalVector<AABB> rest_boxes;
 	RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	Rect2 region;
 	bool found = false;
@@ -2650,23 +2650,24 @@ Rect2i RenderForwardClustered::_get_skin_region(const RenderDataRD *p_render_dat
 		if ((type != RSE::INSTANCE_MESH && type != RSE::INSTANCE_MULTIMESH) || surf->shader->uses_position || surf->shader->writes_modelview_or_projection || surf->shader->uses_point_size) {
 			return Rect2i();
 		}
-		const bool bends = type == RSE::INSTANCE_MESH && inst->data->skeleton.is_valid() && mesh_storage->mesh_get_blend_shape_count(inst->data->base) > 0;
+		const bool bends = type == RSE::INSTANCE_MESH && mesh_storage->mesh_get_blend_shape_count(inst->data->base) > 0;
 		const real_t margin = bends ? blend_shape_margin : least_margin;
+		const AABB posed = type == RSE::INSTANCE_MESH ? mesh_storage->mesh_get_aabb(inst->data->base, inst->data->skeleton) : mesh_storage->multimesh_get_aabb(inst->data->base);
 		boxes.clear();
-		boxes.push_back(inst->transformed_aabb.grow(margin));
+		boxes.push_back(inst->transformed_aabb.merge(inst->transform.xform(posed)).grow(margin));
 		Rect2 on_screen;
-		if (!_get_boxes_on_screen(scene_data->cam_projection, scene_data->z_near, to_view, boxes, rest_boxes, on_screen) || (found && region.encloses(on_screen))) {
+		if (!_get_boxes_on_screen(scene_data->cam_projection, scene_data->z_near, to_view, boxes, nullptr, on_screen) || (found && region.encloses(on_screen))) {
 			continue;
 		}
-		if (type == RSE::INSTANCE_MESH && on_screen.get_area() > large_area && mesh_storage->mesh_surface_get_bone_aabbs(inst->data->base, surf->surface_index, inst->data->skeleton, boxes, rest_boxes)) {
+		const uint64_t *linked_bones = nullptr;
+		if (type == RSE::INSTANCE_MESH && on_screen.get_area() > large_area && mesh_storage->mesh_surface_get_bone_aabbs(inst->data->base, surf->surface_index, inst->data->skeleton, boxes, linked_bones)) {
 			const Vector3 scale = inst->transform.basis.get_scale_abs();
-			const AABB posed = mesh_storage->mesh_get_aabb(inst->data->base, inst->data->skeleton);
 			const Vector3 extra = (posed.position - inst->data->aabb.position).max(inst->data->aabb.get_end() - posed.get_end()).maxf(0.0);
 			const real_t reach = MAX(extra.x, MAX(extra.y, extra.z)) + margin / MAX(MIN(scale.x, MIN(scale.y, scale.z)), real_t(CMP_EPSILON));
 			for (AABB &box : boxes) {
 				box.grow_by(reach);
 			}
-			if (!_get_boxes_on_screen(scene_data->cam_projection, scene_data->z_near, to_view * inst->transform, boxes, rest_boxes, on_screen)) {
+			if (!_get_boxes_on_screen(scene_data->cam_projection, scene_data->z_near, to_view * inst->transform, boxes, linked_bones, on_screen)) {
 				continue;
 			}
 		}
