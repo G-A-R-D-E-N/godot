@@ -31,6 +31,7 @@
 #include "visbuf_geometry_pool.h"
 
 #include "core/config/project_settings.h"
+#include "core/crypto/crypto_core.h"
 #include "core/math/math_funcs.h"
 #include "core/os/os.h"
 #include "core/templates/sort_array.h"
@@ -253,6 +254,8 @@ void VisbufGeometryPool::cleanup() {
 	triangle_ranges = VisbufRangeList();
 	meshlet_ranges = VisbufRangeList();
 	surface_ranges.clear();
+	ranges_by_content.clear();
+	shared_surfaces = 0;
 	pending_uploads.clear();
 	gpu_vertex_capacity = 0;
 	gpu_tri_byte_capacity = 0;
@@ -667,9 +670,33 @@ uint64_t VisbufGeometryPool::_get_limit_bytes() {
 	return uint64_t(MAX(GLOBAL_GET_CACHED(int32_t, "rendering/occlusion/visbuf_pool_limit_mb"), 0)) << 20u;
 }
 
+VisbufGeometryPool::ContentKey VisbufGeometryPool::_get_content_key(const PackedSurface &p_data) {
+	const uint64_t counts[3] = { p_data.vertices.size(), p_data.triangle_bytes.size(), p_data.meshlets.size() };
+	CryptoCore::MD5Context md5;
+	md5.start();
+	md5.update(reinterpret_cast<const uint8_t *>(counts), sizeof(counts));
+	md5.update(reinterpret_cast<const uint8_t *>(p_data.vertices.ptr()), p_data.vertices.size() * sizeof(VisbufPackedVertexGpu));
+	md5.update(p_data.triangle_bytes.ptr(), p_data.triangle_bytes.size());
+	md5.update(reinterpret_cast<const uint8_t *>(p_data.meshlets.ptr()), p_data.meshlets.size() * sizeof(VisbufMeshletDescGpu));
+	uint8_t digest[16];
+	md5.finish(digest);
+	ContentKey key;
+	memcpy(key.part, digest, sizeof(key.part));
+	return key;
+}
+
 bool VisbufGeometryPool::_commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count) {
 	PackedSurface &data = p_job.packed;
+	if (const uint32_t *same = ranges_by_content.getptr(data.key)) {
+		SurfaceRange &held = surface_ranges[*same];
+		held.users++;
+		shared_surfaces++;
+		r_meshlet_offset = held.meshlet_offset;
+		r_meshlet_count = held.meshlet_count;
+		return true;
+	}
 	SurfaceRange range;
+	range.key = data.key;
 	range.vertex_count = data.vertices.size();
 	range.triangle_bytes = data.triangle_bytes.size();
 	range.meshlet_count = data.meshlets.size();
@@ -696,6 +723,7 @@ bool VisbufGeometryPool::_commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_me
 		data.meshlets[i].triangle_offset += range.triangle_offset;
 	}
 	surface_ranges.insert(range.meshlet_offset, range);
+	ranges_by_content.insert(range.key, range.meshlet_offset);
 	pending_uploads.push_back({ range, std::move(data) });
 	uploads_dirty.store(true, std::memory_order_release);
 	r_meshlet_offset = range.meshlet_offset;
@@ -757,6 +785,9 @@ void VisbufGeometryPool::_async_build_worker(void *p_userdata) {
 				}
 				print_line(vformat("[GARDEN_VGEO_TREE] tris=%d verts=%d clusters=%d roots=%d root_tris=%d size=%.3f top_error=%.4f levels:%s", tris, job->src_verts.size(), job->dag.clusters.size(), job->dag.root_count, root_tris, job->surface.aabb.size.length(), top_error, levels));
 			}
+		}
+		if (job->built) {
+			job->packed.key = _get_content_key(job->packed);
 		}
 		job->surface = RenderingServerTypes::SurfaceData();
 		job->src_verts.reset();
@@ -960,9 +991,15 @@ void VisbufGeometryPool::unregister_surface(uint32_t p_meshlet_offset, uint32_t 
 		return;
 	}
 	MutexLock lock(pool_mutex);
-	const SurfaceRange *found = surface_ranges.getptr(p_meshlet_offset);
+	SurfaceRange *found = surface_ranges.getptr(p_meshlet_offset);
 	ERR_FAIL_NULL(found);
+	if (found->users > 1u) {
+		found->users--;
+		shared_surfaces--;
+		return;
+	}
 	const SurfaceRange range = *found;
+	ranges_by_content.erase(range.key);
 	vertex_ranges.give_back(range.vertex_offset, range.vertex_count);
 	triangle_ranges.give_back(range.triangle_offset, range.triangle_bytes);
 	meshlet_ranges.give_back(range.meshlet_offset, range.meshlet_count);

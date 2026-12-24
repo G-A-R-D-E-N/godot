@@ -108,10 +108,18 @@ class VisbufGeometryPool {
 	static constexpr uint32_t MAX_POOL_MESHLETS = 2097152u;
 	static constexpr uint64_t MOST_GROWTH_BYTES = 134217728u;
 
+	struct ContentKey {
+		uint64_t part[2] = {};
+
+		bool operator==(const ContentKey &p_other) const { return part[0] == p_other.part[0] && part[1] == p_other.part[1]; }
+		uint32_t hash() const { return hash_one_uint64(part[0]); }
+	};
+
 	struct PackedSurface {
 		LocalVector<VisbufPackedVertexGpu> vertices;
 		LocalVector<uint8_t> triangle_bytes;
 		LocalVector<VisbufMeshletDescGpu> meshlets;
+		ContentKey key;
 
 		uint64_t get_bytes() const {
 			return uint64_t(vertices.size()) * sizeof(VisbufPackedVertexGpu) + triangle_bytes.size() + uint64_t(meshlets.size()) * sizeof(VisbufMeshletDescGpu);
@@ -125,6 +133,8 @@ class VisbufGeometryPool {
 		uint32_t triangle_bytes = 0;
 		uint32_t meshlet_offset = 0;
 		uint32_t meshlet_count = 0;
+		uint32_t users = 1;
+		ContentKey key;
 	};
 
 	struct PendingUpload {
@@ -136,6 +146,8 @@ class VisbufGeometryPool {
 	VisbufRangeList triangle_ranges;
 	VisbufRangeList meshlet_ranges;
 	HashMap<uint32_t, SurfaceRange> surface_ranges;
+	HashMap<ContentKey, uint32_t> ranges_by_content;
+	uint32_t shared_surfaces = 0;
 	LocalVector<PendingUpload> pending_uploads;
 	uint64_t last_drain_usec = 0;
 	uint32_t dropped_surfaces = 0;
@@ -180,6 +192,7 @@ class VisbufGeometryPool {
 	bool _commit_job_locked(AsyncBuildJob &p_job, uint32_t &r_meshlet_offset, uint32_t &r_meshlet_count);
 	static void _pack_vertices(const LocalVector<VisbufResidentVertexGpu> &p_vertices, const AABB &p_mesh_aabb, PackedSurface &r_out);
 	static void _pack_surface(AsyncBuildJob &p_job);
+	static ContentKey _get_content_key(const PackedSurface &p_data);
 	static void _async_build_worker(void *p_userdata);
 	bool _take_saved_tree(AsyncBuildJob &p_job);
 	void _start_job_locked(AsyncBuildJob *p_job);
@@ -218,6 +231,7 @@ public:
 	RID get_meshlet_buffer() const { return meshlet_buffer; }
 	uint32_t get_meshlet_count() const { return meshlet_ranges.get_used(); }
 	uint32_t get_surface_count() const { return surface_ranges.size(); }
+	uint32_t get_shared_surface_count() const { return shared_surfaces; }
 	uint32_t get_refused_surface_count() const { return waiting_jobs.size() + dropped_surfaces; }
 	bool waits_for_room(uint32_t p_token) const { return waiting_tokens.has(p_token); }
 	uint32_t get_hole_count() const { return vertex_ranges.get_hole_count(); }
