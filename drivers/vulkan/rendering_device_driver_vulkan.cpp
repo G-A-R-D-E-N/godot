@@ -612,6 +612,10 @@ Error RenderingDeviceDriverVulkan::_initialize_device_extensions() {
 	if (vulkan_mesh_shader_enabled_by_config()) {
 		_register_requested_device_extension(VK_EXT_MESH_SHADER_EXTENSION_NAME, false);
 	}
+	if (vulkan_cluster_rays_enabled_by_config()) {
+		_register_requested_device_extension(VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME, false);
+		_register_requested_device_extension(VK_NV_PARTITIONED_ACCELERATION_STRUCTURE_EXTENSION_NAME, false);
+	}
 	_register_requested_device_extension(VK_NVX_BINARY_IMPORT_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_NVX_IMAGE_VIEW_HANDLE_EXTENSION_NAME, false);
 	_register_requested_device_extension(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME, false);
@@ -1364,6 +1368,17 @@ Error RenderingDeviceDriverVulkan::_check_device_capabilities() {
 	vulkan_mesh_shader_probe_capabilities(physical_device, context_driver->functions_get().GetPhysicalDeviceFeatures2, context_driver->functions_get().GetPhysicalDeviceProperties2, enabled_device_extension_names.has(VK_EXT_MESH_SHADER_EXTENSION_NAME), (physical_device_properties.apiVersion >= VK_API_VERSION_1_2) || enabled_device_extension_names.has(VK_KHR_SPIRV_1_4_EXTENSION_NAME), mesh_shader_capabilities);
 	vulkan_mesh_shader_log_probe(vulkan_mesh_shader_enabled_by_config(), mesh_shader_capabilities);
 
+	VulkanClusterRaysProbeArgs cluster_rays_args;
+	cluster_rays_args.physical_device = physical_device;
+	cluster_rays_args.get_features2 = context_driver->functions_get().GetPhysicalDeviceFeatures2;
+	cluster_rays_args.get_properties2 = context_driver->functions_get().GetPhysicalDeviceProperties2;
+	cluster_rays_args.cluster_extension_enabled = enabled_device_extension_names.has(VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+	cluster_rays_args.partitioned_extension_enabled = enabled_device_extension_names.has(VK_NV_PARTITIONED_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+	cluster_rays_args.acceleration_structures_supported = acceleration_structure_capabilities.acceleration_structure_support && buffer_device_address_support;
+	cluster_rays_args.scratch_alignment = acceleration_structure_capabilities.min_acceleration_structure_scratch_offset_alignment;
+	vulkan_cluster_rays_probe_capabilities(cluster_rays_args, cluster_rays_capabilities);
+	vulkan_cluster_rays_log_probe(vulkan_cluster_rays_enabled_by_config(), cluster_rays_capabilities);
+
 	return OK;
 }
 
@@ -1560,6 +1575,8 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 	ser_device_chain.attach_device_create_pnext(ser_caps, create_info_next);
 	VulkanMeshShaderDeviceChain mesh_shader_device_chain;
 	mesh_shader_device_chain.attach_device_create_pnext(mesh_shader_capabilities, create_info_next);
+	VulkanClusterRaysDeviceChain cluster_rays_device_chain;
+	cluster_rays_device_chain.attach_device_create_pnext(cluster_rays_capabilities, create_info_next);
 
 	VkPhysicalDeviceVulkan11Features vulkan_1_1_features = {};
 	VkPhysicalDevice16BitStorageFeaturesKHR storage_features = {};
@@ -1670,6 +1687,7 @@ Error RenderingDeviceDriverVulkan::_initialize_device(const LocalVector<VkDevice
 
 		_load_opacity_micromap_functions();
 		vulkan_mesh_shader_load_functions(vk_device, functions.GetDeviceProcAddr, mesh_shader_capabilities, device_functions.mesh_shader);
+		vulkan_cluster_rays_load_functions(vk_device, functions.GetDeviceProcAddr, cluster_rays_capabilities, device_functions.cluster_rays);
 	}
 
 	return OK;
@@ -6835,7 +6853,7 @@ void RenderingDeviceDriverVulkan::acceleration_structure_instance_write(uint8_t 
 		const AccelerationStructureInfo *blas_info = (const AccelerationStructureInfo *)p_instance.blas.id;
 		vk_instance.accelerationStructureReference = blas_info->device_address;
 	} else {
-		vk_instance.accelerationStructureReference = 0;
+		vk_instance.accelerationStructureReference = p_instance.bottom_level_address;
 	}
 
 	// Due to VkAccelerationStructureInstanceKHR containing bit fields, the compiler may generate
@@ -7105,6 +7123,8 @@ RDD::RaytracingPipelineID RenderingDeviceDriverVulkan::raytracing_pipeline_creat
 	pipeline_create_info.groupCount = shader_group_count;
 	pipeline_create_info.pGroups = shader_groups;
 	pipeline_create_info.maxPipelineRayRecursionDepth = p_max_trace_recursion_depth;
+	VulkanClusterRaysPipelineChain cluster_rays_pipeline_chain;
+	cluster_rays_pipeline_chain.attach_pipeline_create_pnext(cluster_rays_capabilities, pipeline_create_info.pNext);
 
 	VkPipeline vk_pipeline = VK_NULL_HANDLE;
 	VkResult err = _create_pipeline_from_stores(pipeline_create_info, [&](VkPipelineCache p_cache) { return device_functions.CreateRaytracingPipelinesKHR(vk_device, VK_NULL_HANDLE, p_cache, 1, &pipeline_create_info, nullptr, &vk_pipeline); });
@@ -7959,6 +7979,10 @@ bool RenderingDeviceDriverVulkan::has_feature(Features p_feature) {
 			return device_local_host_visible_host_coherent_memory_support;
 		case SUPPORTS_MESH_SHADERS:
 			return mesh_shader_capabilities.supported;
+		case SUPPORTS_CLUSTER_ACCELERATION_STRUCTURE:
+			return cluster_rays_capabilities.clusters_supported;
+		case SUPPORTS_PARTITIONED_ACCELERATION_STRUCTURE:
+			return cluster_rays_capabilities.partitioned_supported;
 		default:
 			return false;
 	}

@@ -1443,6 +1443,7 @@ private:
 		// --- Top Level ---
 		uint32_t max_instance_count = 0;
 		bool ray_query_only = false;
+		HashSet<RID> bottom_level_buffers;
 
 		struct InstanceBuffer {
 			RDD::BufferID driver_id;
@@ -1516,6 +1517,8 @@ public:
 		HitShaderBindingTableRange hit_sbt_range = 0;
 		BitField<AccelerationStructureInstanceFlagBits> flags = {};
 		RID blas;
+		uint64_t bottom_level_address = 0;
+		RID bottom_level_buffer;
 	};
 
 	Error blas_build(RID p_blas);
@@ -1526,7 +1529,67 @@ public:
 	uint64_t acceleration_structure_get_size_bytes(RID p_acceleration_structure);
 	Error tlas_build(RID p_tlas, Span<AccelerationStructureInstance> p_instances);
 
+	struct ClusterRaysBufferRange {
+		RID buffer;
+		uint32_t offset = 0;
+	};
+
+	struct ClusterRaysBuildBuffers {
+		ClusterRaysBufferRange records;
+		uint32_t records_stride = 0;
+		ClusterRaysBufferRange count;
+		ClusterRaysBufferRange destination;
+		ClusterRaysBufferRange structure_addresses;
+		ClusterRaysBufferRange structure_sizes;
+		ClusterRaysBufferRange scratch;
+		Span<RID> sources;
+	};
+
+	struct ClusterRaysTopLevelBuffers {
+		ClusterRaysBufferRange source;
+		ClusterRaysBufferRange destination;
+		ClusterRaysBufferRange scratch;
+		ClusterRaysBufferRange commands;
+		ClusterRaysBufferRange command_count;
+		uint32_t max_commands = 1;
+		bool command_count_from_buffer = false;
+		Span<RID> sources;
+	};
+
+	ClusterRays::Limits cluster_rays_get_limits() const;
+	ClusterRays::BuildSizes cluster_rays_get_build_sizes(const ClusterRays::BuildInput &p_input) const;
+	ClusterRays::BuildSizes cluster_rays_get_top_level_sizes(const ClusterRays::TopLevelInput &p_input) const;
+	RID cluster_rays_buffer_create(uint32_t p_size_bytes, Span<uint8_t> p_data = {});
+	Error cluster_rays_build(const ClusterRays::BuildInput &p_input, const ClusterRaysBuildBuffers &p_buffers);
+	Error cluster_rays_build_top_level(const ClusterRays::TopLevelInput &p_input, const ClusterRaysTopLevelBuffers &p_buffers);
+	uint64_t acceleration_structure_get_device_address(RID p_acceleration_structure);
+
+	[[nodiscard]] bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::ClusterRecord &p_record, const ClusterRays::BuildInput &p_input) {
+		return driver->cluster_rays_write_record(r_record, p_record, p_input);
+	}
+
+	template <typename T>
+	[[nodiscard]] bool cluster_rays_write_record(uint8_t *r_record, const T &p_record) {
+		return driver->cluster_rays_write_record(r_record, p_record);
+	}
+
 private:
+	struct ClusterRaysUses {
+		LocalVector<RDG::ResourceTracker *> trackers;
+		LocalVector<RDG::ResourceUsage> usages;
+
+		void add(RDG::ResourceTracker *p_tracker, bool p_write);
+	};
+
+	HashSet<RID> cluster_rays_top_levels;
+	HashMap<RID, HashSet<RID>> cluster_rays_cluster_buffers;
+
+	uint64_t _cluster_rays_use_range(const ClusterRaysBufferRange &p_range, uint64_t p_size, uint32_t p_alignment, bool p_structure, bool p_write, ClusterRaysUses &r_uses);
+	bool _cluster_rays_use_sources(Span<RID> p_sources, ClusterRaysUses &r_uses);
+	void _cluster_rays_use_top_levels(RID p_buffer, ClusterRaysUses &r_uses);
+	void _cluster_rays_forget_buffer(RID p_buffer);
+	Error _cluster_rays_check_build(Features p_feature);
+
 	/**********************************/
 	/**** HIT SHADER BINDING TABLE ****/
 	/**********************************/

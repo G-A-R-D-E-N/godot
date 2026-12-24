@@ -36,6 +36,7 @@
 #include "drivers/vulkan/rendering_context_driver_vulkan.h"
 #include "drivers/vulkan/rendering_shader_container_vulkan.h"
 #include "drivers/vulkan/vulkan_atomic64_ext.h"
+#include "drivers/vulkan/vulkan_cluster_rays_ext.h"
 #include "drivers/vulkan/vulkan_mesh_shader_ext.h"
 #include "drivers/vulkan/vulkan_omm_types.h"
 #include "drivers/vulkan/vulkan_ser_types.h"
@@ -145,6 +146,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 		PFN_vkCmdTraceRaysKHR CmdTraceRaysKHR = nullptr;
 		VulkanMicromapFunctions omm;
 		VulkanMeshShaderFunctions mesh_shader;
+		VulkanClusterRaysFunctions cluster_rays;
 	};
 	// Debug marker extensions.
 	VkDebugReportObjectTypeEXT _convert_to_debug_report_objectType(VkObjectType p_object_type);
@@ -183,6 +185,7 @@ class RenderingDeviceDriverVulkan : public RenderingDeviceDriver {
 	RayTracingInvocationReorderMode ser_mode = RAY_TRACING_INVOCATION_REORDER_MODE_NONE;
 	RaytracingCapabilities raytracing_capabilities;
 	VulkanMeshShaderCapabilities mesh_shader_capabilities;
+	VulkanClusterRaysCapabilities cluster_rays_capabilities;
 	bool pipeline_cache_control_support = false;
 	bool device_fault_support = false;
 	bool framebuffer_depth_resolve = false;
@@ -787,6 +790,19 @@ public:
 	virtual QueryPoolID acceleration_structure_size_query_pool_create(uint32_t p_query_count) override final;
 	virtual void acceleration_structure_size_query_pool_free(QueryPoolID p_pool_id) override final;
 	virtual bool acceleration_structure_size_query_get_result(QueryPoolID p_pool_id, uint32_t p_index, uint64_t *r_size) override final;
+
+	virtual uint64_t acceleration_structure_get_device_address(AccelerationStructureID p_acceleration_structure) override final { return p_acceleration_structure ? ((const AccelerationStructureInfo *)p_acceleration_structure.id)->device_address : 0; }
+	virtual ClusterRays::Limits cluster_rays_get_limits() override final { return vulkan_cluster_rays_get_limits(cluster_rays_capabilities); }
+	virtual ClusterRays::BuildSizes cluster_rays_get_build_sizes(const ClusterRays::BuildInput &p_input) override final { return vulkan_cluster_rays_get_build_sizes(cluster_rays_capabilities, device_functions.cluster_rays, vk_device, p_input); }
+	virtual ClusterRays::BuildSizes cluster_rays_get_top_level_sizes(const ClusterRays::TopLevelInput &p_input) override final { return vulkan_cluster_rays_get_top_level_sizes(cluster_rays_capabilities, device_functions.cluster_rays, vk_device, p_input); }
+	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::ClusterRecord &p_record, const ClusterRays::BuildInput &p_input) override final { return vulkan_cluster_rays_write_record(cluster_rays_capabilities, r_record, p_record, p_input); }
+	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::BottomLevelRecord &p_record) override final { return vulkan_cluster_rays_write_record(r_record, p_record); }
+	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::InstanceRecord &p_record) override final { return vulkan_cluster_rays_write_record(r_record, p_record); }
+	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::InstanceBottomLevelRecord &p_record) override final { return vulkan_cluster_rays_write_record(r_record, p_record); }
+	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::PartitionOffsetRecord &p_record) override final { return vulkan_cluster_rays_write_record(r_record, p_record); }
+	virtual bool cluster_rays_write_record(uint8_t *r_record, const ClusterRays::TopLevelCommand &p_record) override final { return vulkan_cluster_rays_write_record(r_record, p_record); }
+	virtual void command_cluster_rays_build(CommandBufferID p_cmd_buffer, const ClusterRays::BuildInput &p_input, const ClusterRays::BuildAddresses &p_addresses) override final { vulkan_cluster_rays_cmd_build(cluster_rays_capabilities, device_functions.cluster_rays, ((const CommandBufferInfo *)p_cmd_buffer.id)->vk_command_buffer, p_input, p_addresses); }
+	virtual void command_cluster_rays_build_top_level(CommandBufferID p_cmd_buffer, const ClusterRays::TopLevelInput &p_input, const ClusterRays::TopLevelAddresses &p_addresses) override final { vulkan_cluster_rays_cmd_build_top_level(cluster_rays_capabilities, device_functions.cluster_rays, ((const CommandBufferInfo *)p_cmd_buffer.id)->vk_command_buffer, p_input, p_addresses); }
 
 private:
 	void _bind_uniform_sets_vk(VkPipelineBindPoint p_bind_point, CommandBufferID p_cmd_buffer, VectorView<UniformSetID> p_uniform_sets, ShaderID p_shader, uint32_t p_first_set_index, uint32_t p_dynamic_offsets);
