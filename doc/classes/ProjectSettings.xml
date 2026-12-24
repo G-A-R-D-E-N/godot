@@ -4480,8 +4480,19 @@
 			Set to [code]0[/code] to disable inactivity decay entirely, keeping textures at their last requested resolution indefinitely.
 			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]true[/code]. Textures then keep their resolution until the budget is reached, and the ones that have not been visible for the longest time are reduced first.
 		</member>
+		<member name="rendering/textures/streaming/keep_finer_level_msec" type="int" setter="" getter="" default="0">
+			The time (in milliseconds) for which a texture that was just loaded at a finer mipmap level keeps it after it left the view. Such textures are reduced after all other textures out of view, and still before any visible texture. This saves operations when the camera turns away and back. With [code]0[/code], the ones that have not been visible for the longest time are always reduced first.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] or [member rendering/textures/streaming/coarsen_unseen_at_once] is [code]false[/code].
+		</member>
+		<member name="rendering/textures/streaming/keep_level_from_materials" type="int" setter="" getter="" default="0">
+			A texture that at least this many materials use is never reduced to save memory, it is only loaded at finer mipmap levels. Every change of its level has to be written to all of these materials, which can take several milliseconds in one frame. With [code]0[/code], all textures can be reduced.
+			[b]Note:[/b] Such textures count towards [member rendering/textures/streaming/memory_budget_mb] and leave less of it for the others.
+		</member>
 		<member name="rendering/textures/streaming/keep_unmeasured_full" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], only textures that are used by materials whose shader writes [code]STREAMING_LOD[/code] can be loaded at a smaller size. Textures of other materials, decals, light projectors, area lights and canvas items keep their full size.
+		</member>
+		<member name="rendering/textures/streaming/level_fall_msec" type="int" setter="" getter="" default="20000">
+			The time (in milliseconds) after which a texture that is seen from farther away than before asks for the next coarser mipmap level. Lower values let the streaming system tell sooner which textures are loaded finer than the view needs, so that these are reduced first when [member rendering/textures/streaming/memory_budget_mb] is exceeded.
 		</member>
 		<member name="rendering/textures/streaming/level_hysteresis" type="float" setter="" getter="" default="0.0">
 			The share of a mipmap level by which a visible texture must be past the border between two levels before it asks for the other one. Higher values save operations and memory for textures near a border, but such textures can be drawn slightly softer, by at most this share of a level. With [code]0.0[/code], a texture asks for the next level right at the border.

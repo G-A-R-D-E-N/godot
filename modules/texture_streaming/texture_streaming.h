@@ -86,17 +86,23 @@ public:
 		}
 	};
 
+	static constexpr bool keeps_level(uint32_t p_materials, uint32_t p_from_materials) {
+		return p_from_materials > 0 && p_materials >= p_from_materials;
+	}
+
 	struct SwapHistory {
 		static constexpr uint64_t WINDOW_MSEC = 20000;
 
 		uint64_t last_msec = 0;
 		uint64_t previous_msec = 0;
 		uint64_t coarser_msec = 0;
+		uint64_t finer_msec = 0;
 		uint8_t level = INVALID_MIP;
 
 		static constexpr bool is_recent(uint64_t p_msec, uint64_t p_ticks_msec) { return p_msec > 0 && p_msec + WINDOW_MSEC > p_ticks_msec; }
 		bool swapped_again(uint64_t p_ticks_msec) const { return is_recent(previous_msec, p_ticks_msec); }
 		bool was_coarsened(uint64_t p_ticks_msec) const { return is_recent(coarser_msec, p_ticks_msec); }
+		bool got_finer_within(uint64_t p_msec, uint64_t p_ticks_msec) const { return finer_msec > 0 && p_ticks_msec < finer_msec + p_msec; }
 
 		int record(uint8_t p_level, uint64_t p_ticks_msec) {
 			const int levels = level == INVALID_MIP ? 0 : int(p_level) - int(level);
@@ -107,6 +113,8 @@ public:
 			}
 			if (levels > 0) {
 				coarser_msec = p_ticks_msec;
+			} else if (levels < 0) {
+				finer_msec = p_ticks_msec;
 			}
 			return levels;
 		}
@@ -385,6 +393,7 @@ private:
 		std::atomic<uint8_t> pending_reload_mip = INVALID_MIP; // Mip level queued for reload (INVALID_MIP = none pending)
 		std::atomic<bool> removing{ false };
 		std::atomic<uint8_t> failed_reloads = 0;
+		std::atomic<uint32_t> materials = 0;
 
 		// NOTE: All atomic operations on these fields use memory_order_relaxed.
 		// Ordering is provided by the command-queue mutexes, not by the atomics themselves.
@@ -422,6 +431,7 @@ private:
 			pending_reload_mip = p_other.pending_reload_mip.load(std::memory_order_relaxed);
 			removing = p_other.removing.load(std::memory_order_relaxed);
 			failed_reloads = p_other.failed_reloads.load(std::memory_order_relaxed);
+			materials = p_other.materials.load(std::memory_order_relaxed);
 			requested_tick_msec = p_other.requested_tick_msec;
 			keep_full = p_other.keep_full;
 		}
@@ -495,6 +505,9 @@ private:
 	bool setting_sharpen_only_in_view = false;
 	bool setting_coarsen_unseen_at_once = false;
 	float setting_level_hysteresis = 0.0f;
+	uint32_t setting_keep_level_from_materials = 0;
+	uint32_t setting_keep_finer_level_msec = 0;
+	uint32_t setting_level_fall_msec = 20000;
 	std::atomic<uint32_t> reloads_done = 0;
 	std::atomic<uint64_t> reload_usec = 0;
 	uint64_t last_report_msec = 0;
@@ -544,7 +557,8 @@ private:
 	};
 	LocalVector<FitCandidate> fit_candidates; // Reused across _feedback_buffer_process calls to reduce allocations
 	LocalVector<UnseenTexture> unseen_textures;
-	uint64_t _coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes);
+	void _count_users(const Vector<RID> &p_textures, int p_change);
+	uint64_t _coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes, uint64_t p_ticks_msec);
 	void _count_swap(const FitCandidate &p_candidate, uint8_t p_current, uint64_t p_ticks_msec);
 
 	struct FitCandidateComparator {

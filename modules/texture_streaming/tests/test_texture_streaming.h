@@ -108,4 +108,25 @@ TEST_CASE("[TextureStreaming] The swap history knows repeated swaps and textures
 	CHECK_FALSE(history.swapped_again(5000 + window));
 }
 
+TEST_CASE("[TextureStreaming] A texture that just got finer keeps its level for the set time") {
+	TextureStreaming::SwapHistory history;
+	history.record(4, 1000);
+	CHECK_FALSE(history.got_finer_within(4000, 1000));
+
+	history.record(1, 2000);
+	CHECK(history.got_finer_within(4000, 2000));
+	CHECK(history.got_finer_within(4000, 5999));
+	CHECK_FALSE(history.got_finer_within(4000, 6000));
+	CHECK_FALSE(history.got_finer_within(0, 2000));
+
+	history.record(4, 7000);
+	CHECK_FALSE(history.got_finer_within(4000, 7000));
+}
+
+TEST_CASE("[TextureStreaming] Only textures of enough materials keep their level, and none do without a limit") {
+	CHECK_FALSE(TextureStreaming::keeps_level(100000, 0));
+	CHECK_FALSE(TextureStreaming::keeps_level(499, 500));
+	CHECK(TextureStreaming::keeps_level(500, 500));
+}
+
 } // namespace TestTextureStreaming
