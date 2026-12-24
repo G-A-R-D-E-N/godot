@@ -851,9 +851,7 @@ void main() {
 			float inv_cam_dist = inversesqrt(max(cam_dist_sq, 1e-12));
 			cam_dist = cam_dist_sq * inv_cam_dist;
 			view_dir = to_cam * inv_cam_dist;
-			if ((params.output_flags & (OWN_LIGHT_LAMPS | OWN_LIGHT_DECALS | OWN_LIGHT_PROBES)) != 0u) {
-				own_light_begin(cref.batch_index, vec2(pixel) + 0.5, -to_cam, (wp1 - wp0) * bc.dbary_dx.y + (wp2 - wp0) * bc.dbary_dx.z, (wp1 - wp0) * bc.dbary_dy.y + (wp2 - wp0) * bc.dbary_dy.z);
-			}
+			own_light_begin(cref.batch_index, vec2(pixel) + 0.5, -to_cam, (wp1 - wp0) * bc.dbary_dx.y + (wp2 - wp0) * bc.dbary_dx.z, (wp1 - wp0) * bc.dbary_dy.y + (wp2 - wp0) * bc.dbary_dy.z);
 			if ((params.output_flags & (1u << 22u)) != 0u && (mat.extra_flags & 4096u) != 0u) {
 				OwnPlace at;
 				at.position = world_pos;
