@@ -7981,17 +7981,17 @@ RenderingDevice::TransferWorker *RenderingDevice::_create_transfer_worker() {
 	return transfer_worker;
 }
 
-Error RenderingDevice::_create_large_transfer_workers(uint32_t p_count) {
+void RenderingDevice::_create_large_transfer_workers(uint32_t p_count) {
 	MutexLock pool_lock(transfer_worker_pool_mutex);
-	for (uint32_t i = 0; i < p_count; i++) {
+	while (large_transfer_workers < p_count) {
+		RDD::BufferID staging_buffer = driver->buffer_create(LARGE_TRANSFER_BUFFER_SIZE, RDD::BUFFER_USAGE_TRANSFER_FROM_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
+		ERR_FAIL_COND_MSG(!staging_buffer, vformat("Only %d of %d large upload buffers could be created.", large_transfer_workers, p_count));
 		TransferWorker *transfer_worker = _create_transfer_worker();
-		transfer_worker->staging_buffer = driver->buffer_create(LARGE_TRANSFER_BUFFER_SIZE, RDD::BUFFER_USAGE_TRANSFER_FROM_BIT, RDD::MEMORY_ALLOCATION_TYPE_CPU, frames_drawn);
-		ERR_FAIL_COND_V(!transfer_worker->staging_buffer, ERR_CANT_CREATE);
+		transfer_worker->staging_buffer = staging_buffer;
 		transfer_worker->staging_buffer_size_allocated = LARGE_TRANSFER_BUFFER_SIZE;
 		transfer_worker_pool_available_list.push_back(transfer_worker->index);
+		large_transfer_workers++;
 	}
-	large_transfer_workers = p_count;
-	return OK;
 }
 
 RenderingDevice::TransferWorker *RenderingDevice::_acquire_transfer_worker(uint32_t p_transfer_size, uint32_t p_required_align, uint32_t &r_staging_offset) {
@@ -10088,8 +10088,7 @@ Error RenderingDevice::initialize(RenderingContextDriver *p_context, DisplayServ
 
 	if (is_main_instance) {
 		const int large_upload_buffers = GLOBAL_GET("rendering/rendering_device/staging_buffer/large_upload_buffers");
-		const Error large_err = _create_large_transfer_workers(CLAMP(large_upload_buffers, 0, int(transfer_worker_pool_max_size) - 1));
-		ERR_FAIL_COND_V(large_err != OK, large_err);
+		_create_large_transfer_workers(CLAMP(large_upload_buffers, 0, int(transfer_worker_pool_max_size) - 1));
 	}
 
 	// Copy the sizes to the download staging buffers.

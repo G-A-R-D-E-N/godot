@@ -1998,7 +1998,7 @@ private:
 	ConditionVariable transfer_worker_pool_condition;
 
 	TransferWorker *_create_transfer_worker();
-	Error _create_large_transfer_workers(uint32_t p_count);
+	void _create_large_transfer_workers(uint32_t p_count);
 	TransferWorker *_acquire_transfer_worker(uint32_t p_transfer_size, uint32_t p_required_align, uint32_t &r_staging_offset);
 	void _release_transfer_worker(TransferWorker *p_transfer_worker);
 	void _end_transfer_worker(TransferWorker *p_transfer_worker);
