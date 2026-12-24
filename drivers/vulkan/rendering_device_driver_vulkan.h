@@ -467,6 +467,7 @@ private:
 		int pre_transform_rotation_degrees = 0;
 		uint32_t image_index = 0;
 		uint32_t own_present_family = UINT32_MAX;
+		Queue *last_present_queue = nullptr;
 #ifdef ANDROID_ENABLED
 		uint64_t refresh_duration = 0;
 #endif

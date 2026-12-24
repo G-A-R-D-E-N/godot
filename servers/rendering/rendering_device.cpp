@@ -9646,10 +9646,11 @@ void RenderingDevice::_execute_frame(uint32_t p_frame, bool p_present) {
 	}
 	if (frames[p_frame].command_buffer_pool.window_buffer >= 0) {
 		_execute_frame_window_apart(p_frame, present_swap_chain);
+		frames[p_frame].window_apart = false;
 	} else {
 		execute_chained_cmds(p_frame, present_swap_chain, frames[p_frame].fence, semaphore);
+		frames[p_frame].window_apart = frames[p_frame].window_apart && !p_present;
 	}
-	frames[p_frame].window_apart = false;
 	// Indicate the fence has been signaled so the next time the frame's contents need to be
 	// used, the CPU needs to wait on the work to be completed.
 	frames[p_frame].fence_signaled = true;

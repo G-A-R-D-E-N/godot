@@ -77,7 +77,7 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
 		return;
 	}
 
-	const bool one_plain_picture = p_amount == 1 && !p_render_targets[0].lens_distortion.apply && !p_render_targets[0].multi_view.use_layer;
+	const bool one_plain_picture = p_amount == 1 && !p_render_targets[0].lens_distortion.apply && !p_render_targets[0].multi_view.use_layer && texture_storage->render_target_get_override_color(p_render_targets[0].render_target).is_null();
 	Error err = RD::get_singleton()->screen_prepare_for_drawing(p_screen, one_plain_picture);
 	if (err != OK) {
 		// Window is minimized and does not have valid swapchain, skip drawing without printing errors.

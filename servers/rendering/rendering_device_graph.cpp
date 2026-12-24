@@ -1155,6 +1155,16 @@ void RenderingDeviceGraph::_next_command_buffer(RDD::CommandBufferID &r_command_
 	driver->command_buffer_begin(r_command_buffer);
 }
 
+void RenderingDeviceGraph::_next_labeled_command_buffer(RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool) {
+	if (command_label_count > 0) {
+		driver->command_end_label(r_command_buffer);
+	}
+	_next_command_buffer(r_command_buffer, r_command_buffer_pool);
+	if (command_label_count > 0) {
+		driver->command_begin_label(r_command_buffer, "Command Graph", Color(1, 1, 1, 1));
+	}
+}
+
 void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, int32_t &r_current_label_index, int32_t &r_current_label_level) {
 	driver->command_group_begin(r_command_buffer);
 	for (uint32_t i = 0; i < p_sorted_commands_count; i++) {
@@ -1234,14 +1244,14 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 				const RecordedDrawListCommand *draw_list_command = reinterpret_cast<const RecordedDrawListCommand *>(command);
 
 				const bool window_apart = draw_list_command->split_cmd_buffer && r_command_buffer_pool.window_apart;
-				if (draw_list_command->split_cmd_buffer) {
-					if (window_apart && r_command_buffer_pool.end_stamp_pool) {
+				if (window_apart) {
+					if (r_command_buffer_pool.end_stamp_pool) {
 						driver->command_timestamp_write(r_command_buffer, r_command_buffer_pool.end_stamp_pool, r_command_buffer_pool.end_stamp_index);
 					}
+					_next_labeled_command_buffer(r_command_buffer, r_command_buffer_pool);
+					r_command_buffer_pool.window_buffer = r_command_buffer_pool.buffers_used - 1;
+				} else if (draw_list_command->split_cmd_buffer) {
 					_next_command_buffer(r_command_buffer, r_command_buffer_pool);
-					if (window_apart) {
-						r_command_buffer_pool.window_buffer = r_command_buffer_pool.buffers_used - 1;
-					}
 				}
 
 				const VectorView clear_values(draw_list_command->clear_values(), draw_list_command->clear_values_count);
@@ -1300,7 +1310,7 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 					}
 				}
 				if (window_apart && (!r_command_buffer_pool.in_last_level || i + 1 < p_sorted_commands_count)) {
-					_next_command_buffer(r_command_buffer, r_command_buffer_pool);
+					_next_labeled_command_buffer(r_command_buffer, r_command_buffer_pool);
 				}
 			} break;
 			case RecordedCommand::TYPE_TEXTURE_CLEAR_COLOR: {

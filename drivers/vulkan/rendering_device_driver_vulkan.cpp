@@ -3580,6 +3580,9 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 
 		const uint32_t own_family = ((const SwapChain *)(p_swap_chains[0].id))->own_present_family;
 		Queue &present_queue = own_family != UINT32_MAX ? queue_families[own_family][0] : device_queue;
+		for (uint32_t i = 0; i < p_swap_chains.size(); i++) {
+			((SwapChain *)(p_swap_chains[i].id))->last_present_queue = &present_queue;
+		}
 		present_queue.submit_mutex.lock();
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
 		if (swappy_frame_pacer_enable) {
@@ -3907,13 +3910,13 @@ void RenderingDeviceDriverVulkan::_swap_chain_release(SwapChain *swap_chain) {
 	swap_chain->image_views.clear();
 	swap_chain->framebuffers.clear();
 
-	if (swap_chain->own_present_family != UINT32_MAX) {
-		Queue &own_queue = queue_families[swap_chain->own_present_family][0];
-		own_queue.submit_mutex.lock();
-		vkQueueWaitIdle(own_queue.queue);
-		own_queue.submit_mutex.unlock();
-		swap_chain->own_present_family = UINT32_MAX;
+	if (swap_chain->last_present_queue) {
+		swap_chain->last_present_queue->submit_mutex.lock();
+		vkQueueWaitIdle(swap_chain->last_present_queue->queue);
+		swap_chain->last_present_queue->submit_mutex.unlock();
+		swap_chain->last_present_queue = nullptr;
 	}
+	swap_chain->own_present_family = UINT32_MAX;
 
 	if (swap_chain->vk_swapchain != VK_NULL_HANDLE) {
 #if defined(SWAPPY_FRAME_PACING_ENABLED)
