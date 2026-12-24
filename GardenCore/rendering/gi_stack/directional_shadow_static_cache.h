@@ -1286,7 +1286,7 @@ struct DirectionalShadowLightCacheSession {
 			spread->wants |= reason ? 1u << (p_q.split_idx & 7) : 0u;
 			if (spread->cascade < 0 && !any_rebuilt) {
 				miss_reason = reason;
-				wants_spread = reason != nullptr && (p_q.reach <= 0 || spread->is_next(p_q.split_idx));
+				wants_spread = reason != nullptr && (p_q.reach <= 0 || r_cascade.short_by > 0 || spread->is_next(p_q.split_idx));
 			}
 		}
 		return true;

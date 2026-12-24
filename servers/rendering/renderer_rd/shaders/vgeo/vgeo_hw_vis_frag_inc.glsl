@@ -79,7 +79,7 @@ void main() {
 				a /= most;
 				a -= 0.05 * spread * (1.0 - a);
 				thresh /= most;
-				width = max(width, spread * max(2.0 * min(thresh, 1.0 - thresh), 0.001));
+				width = max(width / most, spread * max(2.0 * min(thresh, 1.0 - thresh), 0.001));
 			}
 			float cover = (a - thresh + 0.0005) / width + 0.5;
 			gone = gone || cover <= vgeo_get_dot(pixel, v_alpha_clip >> 8u) + 1.0 / 32.0;

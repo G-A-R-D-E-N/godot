@@ -455,6 +455,9 @@ vec3 temporal_antialiasing(uvec2 pos_group_top_left, uvec2 pos_group, uvec2 pos_
 #ifdef GARDEN_TAA
 		remembered_spread *= 1.0 - mask;
 #endif
+		if (isnan(remembered_spread)) {
+			remembered_spread = 0.0;
+		}
 	}
 
 	// Get input color
