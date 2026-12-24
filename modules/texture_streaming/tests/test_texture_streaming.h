@@ -52,6 +52,25 @@ TEST_CASE("[TextureStreaming] Only textures in view get finer when unseen ones a
 	CHECK(TextureStreaming::start_level(3, 1, 0, true) == 1);
 }
 
+TEST_CASE("[TextureStreaming] The longest unseen texture gives up its sharpness first, then the one that frees most") {
+	TextureStreaming::UnseenTexture old_small;
+	old_small.rank = TextureStreaming::rank_unseen(16000);
+	old_small.saved_bytes = 1000;
+	TextureStreaming::UnseenTexture recent_small;
+	recent_small.rank = TextureStreaming::rank_unseen(1000);
+	recent_small.saved_bytes = 1000;
+	TextureStreaming::UnseenTexture recent_large = recent_small;
+	recent_large.saved_bytes = 5000;
+	TextureStreaming::UnseenTexture recent_large_later = recent_large;
+	recent_large_later.index = 1;
+
+	CHECK(old_small < recent_large);
+	CHECK_FALSE(recent_large < old_small);
+	CHECK(recent_large < recent_small);
+	CHECK(recent_large < recent_large_later);
+	CHECK_FALSE(recent_large < recent_large);
+}
+
 TEST_CASE("[TextureStreaming] The swap history knows repeated swaps and textures that come back finer") {
 	TextureStreaming::SwapHistory history;
 	CHECK(history.record(3, 1000) == 0);

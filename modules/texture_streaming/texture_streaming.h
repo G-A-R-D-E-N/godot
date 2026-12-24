@@ -69,6 +69,19 @@ public:
 		return p_holds_unseen && p_inactivity_msec >= IN_VIEW_MSEC ? p_fitted : MIN(p_wanted, p_fitted);
 	}
 
+	struct UnseenTexture {
+		uint32_t rank = 0;
+		uint32_t index = 0;
+		uint64_t saved_bytes = 0;
+
+		bool operator<(const UnseenTexture &p_other) const {
+			if (rank != p_other.rank) {
+				return rank > p_other.rank;
+			}
+			return saved_bytes != p_other.saved_bytes ? saved_bytes > p_other.saved_bytes : index < p_other.index;
+		}
+	};
+
 	struct SwapHistory {
 		static constexpr uint64_t WINDOW_MSEC = 20000;
 
@@ -470,6 +483,7 @@ private:
 	bool setting_portable_compressed = false;
 	bool setting_keep_unmeasured_full = true;
 	bool setting_sharpen_only_in_view = false;
+	bool setting_coarsen_unseen_at_once = false;
 	std::atomic<uint32_t> reloads_done = 0;
 	std::atomic<uint64_t> reload_usec = 0;
 	uint64_t last_report_msec = 0;
@@ -518,6 +532,8 @@ private:
 		uint64_t bytes = 0; // Memory footprint at target_mip (updated as target changes)
 	};
 	LocalVector<FitCandidate> fit_candidates; // Reused across _feedback_buffer_process calls to reduce allocations
+	LocalVector<UnseenTexture> unseen_textures;
+	uint64_t _coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes);
 	void _count_swap(const FitCandidate &p_candidate, uint8_t p_current, uint64_t p_ticks_msec);
 
 	struct FitCandidateComparator {

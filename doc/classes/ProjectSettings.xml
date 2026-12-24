@@ -4233,6 +4233,10 @@
 		<member name="rendering/textures/portable_compressed/max_size" type="int" setter="" getter="" default="0">
 			The largest width or height in pixels that a VRAM-compressed [PortableCompressedTexture2D] with mipmaps keeps in video memory. Larger mipmap levels are skipped when the texture is loaded. The size reported by the texture does not change. If [code]0[/code], textures are always loaded at full size.
 		</member>
+		<member name="rendering/textures/streaming/coarsen_unseen_at_once" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and [member rendering/textures/streaming/memory_budget_mb] is exceeded, textures that are no longer visible are reduced to their lowest allowed resolution in one operation, the ones that have not been visible for the longest time first, before any visible texture is reduced. They get their resolution back only once they are visible again, as with [member rendering/textures/streaming/sharpen_only_in_view]. If [code]false[/code], textures are reduced by one mipmap level at a time, which can take several operations for the same texture.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
+		</member>
 		<member name="rendering/textures/streaming/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables texture streaming. This system dynamically loads and unloads texture mipmaps based on visibility, reducing VRAM usage. Useful for projects with many large textures.
 		</member>

@@ -269,6 +269,7 @@ void TextureStreaming::register_project_settings() {
 	GLOBAL_DEF_RST("rendering/textures/streaming/portable_compressed", false);
 	GLOBAL_DEF_RST("rendering/textures/streaming/keep_unmeasured_full", true);
 	GLOBAL_DEF("rendering/textures/streaming/sharpen_only_in_view", false);
+	GLOBAL_DEF("rendering/textures/streaming/coarsen_unseen_at_once", false);
 }
 
 TextureStreaming::TextureStreaming() {
@@ -286,6 +287,7 @@ TextureStreaming::TextureStreaming() {
 	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
 	setting_unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
 	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
+	setting_coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
 
 	ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &TextureStreaming::_on_settings_changed));
 
@@ -317,6 +319,7 @@ void TextureStreaming::_on_settings_changed() {
 	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
 	setting_unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
 	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
+	setting_coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
 }
 
 void TextureStreaming::_start_streaming() {
@@ -640,7 +643,8 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 	// Phase 1: Build candidate list with initial target mip levels.
 	uint64_t total_requested_bytes = 0;
 	uint32_t full_count = 0;
-	const bool holds_unseen = setting_budget_enabled && setting_sharpen_only_in_view;
+	const bool coarsens_unseen = setting_coarsen_unseen_at_once;
+	const bool holds_unseen = setting_budget_enabled && (setting_sharpen_only_in_view || coarsens_unseen);
 	for (uint32_t i = 0; i < buffers.size(); i++) {
 		StreamingState *state = streaming_info_owner.get_or_null(buffers[i]);
 		if (!state || state->removing.load(std::memory_order_relaxed)) {
@@ -735,6 +739,10 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		const uint64_t budget_low = budget_bytes - (budget_bytes / 20); // -5% = stop reduction
 
 		if (budget_bytes > 0 && assigned_bytes > budget_high) {
+			if (coarsens_unseen) {
+				assigned_bytes = _coarsen_unseen(assigned_bytes, budget_low);
+			}
+
 			// Build heap of reducible candidates.
 			reduction_heap.clear();
 			reduction_heap.reserve(fit_candidates.size());
@@ -844,6 +852,36 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		_report_swaps(p_ticks_msec, queued_count, total_requested_bytes, assigned_bytes);
 		_report_coarse_textures();
 	}
+}
+
+uint64_t TextureStreaming::_coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes) {
+	unseen_textures.clear();
+	for (uint32_t i = 0; i < fit_candidates.size(); i++) {
+		const FitCandidate &candidate = fit_candidates[i];
+		if (candidate.inactivity_msec < IN_VIEW_MSEC || candidate.target_mip >= candidate.max_lod) {
+			continue;
+		}
+		const uint64_t coarsest_bytes = candidate.state->get_bytes_at_mip(candidate.max_lod);
+		if (coarsest_bytes < candidate.bytes) {
+			UnseenTexture unseen;
+			unseen.rank = rank_unseen(candidate.inactivity_msec);
+			unseen.index = i;
+			unseen.saved_bytes = candidate.bytes - coarsest_bytes;
+			unseen_textures.push_back(unseen);
+		}
+	}
+	unseen_textures.sort();
+
+	for (const UnseenTexture &unseen : unseen_textures) {
+		if (p_assigned_bytes <= p_limit_bytes) {
+			break;
+		}
+		FitCandidate &candidate = fit_candidates[unseen.index];
+		candidate.target_mip = candidate.max_lod;
+		candidate.bytes -= unseen.saved_bytes;
+		p_assigned_bytes -= unseen.saved_bytes;
+	}
+	return p_assigned_bytes;
 }
 
 void TextureStreaming::_count_swap(const FitCandidate &p_candidate, uint8_t p_current, uint64_t p_ticks_msec) {
