@@ -1352,7 +1352,9 @@ protected:
 	int32_t _end_visbuf_shadow_round(const RenderSceneDataRD &p_light_view, const Size2i &p_size, bool p_flip_cull, bool p_use_pancake);
 	void _restore_visbuf_surfaces_to_opaque_list();
 	bool _prepare_depth_prepass_visbuf(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, RID p_depth_fb, const Vector<Color> &p_clear, bool p_needs_pre_resolve, bool p_using_gi, bool p_visbuf_active, bool p_look_again_later = false);
-	void _execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_using_motion_pass, bool p_clear_alpha);
+	void _fill_own_light_inputs(const RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, uint32_t p_uniform_buffer_index, bool p_normals_only, RendererRD::VisbufPass::OwnLightInputs &r_inputs) const;
+	void _write_visbuf_normals(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index);
+	void _execute_visbuf_resolve(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_rb, Ref<RenderBufferDataForwardClustered> p_rb_data, uint32_t p_uniform_buffer_index, RID p_opaque_fb, BitField<RD::DrawFlags> &r_draw_flags, const Vector<Color> &p_clear, RID p_radiance_texture, bool p_separate_specular, bool p_using_motion_pass, bool p_clear_alpha);
 	virtual void _render_buffers_debug_draw(const RenderDataRD *p_render_data) override;
 
 	virtual void _render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region, float p_exposure_normalization) override;

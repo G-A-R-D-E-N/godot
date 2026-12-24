@@ -3100,6 +3100,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 		if (visbuf_active && cluster_draw.mode == CLUSTERS_NORMAL_SHADER && depth_pass_mode == PASS_MODE_DEPTH_NORMAL_ROUGHNESS) {
 			RENDER_TIMESTAMP("Render Cluster Normals");
 			_draw_clusters(depth_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), _setup_render_pass_uniform_set(RENDER_LIST_OPAQUE, nullptr, is_multiview, RID(), samplers, depth_prepass_uniform_buffer_index, false, true, p_render_data), p_render_data->render_region, false);
+		} else if (visbuf_active && using_ssao && cluster_draw.mode == CLUSTERS_RESOLVE) {
+			_write_visbuf_normals(p_render_data, rb, rb_data, depth_prepass_uniform_buffer_index);
 		}
 
 		RD::get_singleton()->draw_command_end_label();
@@ -3239,7 +3241,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					cluster_specialization.use_directional_soft_shadows = p_render_data->directional_light_soft_shadows;
 					_draw_clusters_in_color(rb_data.ptr(), opaque_framebuffer, opaque_draw_flags, c, rp_uniform_set, p_render_data->render_region, cluster_specialization);
 				} else {
-					_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_framebuffer, opaque_draw_flags, c, radiance_texture, using_separate_specular, using_motion_pass, using_upscaling);
+					_execute_visbuf_resolve(p_render_data, rb, rb_data, opaque_pass_uniform_buffer_index, opaque_framebuffer, opaque_draw_flags, c, radiance_texture, using_separate_specular, using_motion_pass, using_upscaling);
 				}
 				RENDER_TIMESTAMP("Render Opaque Pass");
 				grfc_t_vbr1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;

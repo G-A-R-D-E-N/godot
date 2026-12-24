@@ -383,6 +383,8 @@ struct ShadedSurface {
 	bool burley;
 };
 
+#include "vgeo_own_lamps_inc.glsl"
+
 vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	vec3 n = p.normal;
 	vec3 v = p.view;
@@ -403,9 +405,25 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 	}
 	float specular = clamp(2.5 * sqrt(max(dielectric.r, max(dielectric.g, dielectric.b))), 0.0, 1.0);
 	vec3 f0 = mix(vec3(0.16 * specular * specular), diffuse_albedo, p.metallic);
+	bool has_decal = (params.output_flags & OWN_LIGHT_DECALS) != 0u && !p.engine_sky && own_decal_coverage > 0.0;
+	vec3 base_albedo = vec3(0.0);
+	vec3 decaled_albedo = vec3(0.0);
+	if (has_decal) {
+		base_albedo = own_base_albedo * (p.compat_f0 && !p.specular_adds ? vec3(1.0) - dielectric : vec3(1.0));
+		decaled_albedo = p.albedo + (base_albedo - own_base_albedo) * own_base_share;
+		f0 = mix(vec3(0.16 * specular * specular), decaled_albedo, p.metallic);
+	}
 
 	vec2 dfg_terms = textureLod(sampler2D(dfg, clamp_linear_sampler), vec2(ndv, 1.0 - p.filtered_roughness), 0.0).rg;
 	vec3 energy = vec3(1.0) + f0 * (1.0 / dfg_terms.g - 1.0);
+	vec3 light_f0 = f0;
+	vec3 light_energy = energy;
+	if (has_decal) {
+		float light_specular = p.compat_f0 ? 0.5 : mix(specular, 0.5, own_decal_coverage);
+		vec3 light_tint = p.compat_f0 ? mix(p.specular_color, vec3(1.0), own_decal_coverage) : vec3(1.0);
+		light_f0 = mix(light_tint * (0.16 * light_specular * light_specular), decaled_albedo, p.metallic);
+		light_energy = vec3(1.0) + light_f0 * (1.0 / dfg_terms.g - 1.0);
+	}
 	vec3 direct = vec3(0.0);
 	vec3 l = resolve_frame.sun_dir_intensity.xyz;
 	float ndl = min(dot(n, l), 1.0);
@@ -422,8 +440,8 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 			float a = ndh * alpha;
 			float k = alpha / (1.0 - ndh * ndh + a * a);
 			float g = 0.5 / mix(2.0 * ndl * ndv, ndl + ndv, alpha);
-			vec3 fresnel = f0 + (vec3(clamp(dot(f0, vec3(16.5)), p.metallic, 1.0)) - f0) * (fl2 * fl2 * fl);
-			vec3 mirror = energy * fresnel * min(k * k * (1.0 / 3.14159265), 65504.0) * min(g, 65504.0) * resolve_frame.surface_params.z;
+			vec3 fresnel = light_f0 + (vec3(clamp(dot(light_f0, vec3(16.5)), p.metallic, 1.0)) - light_f0) * (fl2 * fl2 * fl);
+			vec3 mirror = light_energy * fresnel * min(k * k * (1.0 / 3.14159265), 65504.0) * min(g, 65504.0) * resolve_frame.surface_params.z;
 			vec3 diffuse = diffuse_albedo * ((1.0 - p.metallic) * (1.0 / 3.14159265));
 			if (p.burley) {
 				float grazing = 2.0 * ldh * ldh * p.filtered_roughness - 0.5;
@@ -433,6 +451,15 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 			}
 			direct = (diffuse + mirror) * resolve_frame.sun_color_ambient.rgb * (ndl * resolve_frame.sun_dir_intensity.w * shadow);
 		}
+	}
+
+	if ((params.output_flags & OWN_LIGHT_LAMPS) != 0u) {
+		direct += own_lamp_light(p, light_f0, light_energy, diffuse_albedo);
+	}
+	vec3 open_share = vec3(p.occlusion);
+	if ((params.output_flags & OWN_LIGHT_OCCLUSION) != 0u) {
+		direct *= own_direct_occlusion(p.occlusion);
+		open_share = own_ambient_occlusion(p.occlusion, p.albedo);
 	}
 
 	vec3 ambient_light = resolve_frame.ambient_color_mix.rgb;
@@ -448,26 +475,49 @@ vec3 shade_pbr_surface(ShadedSurface p, vec2 p_frag_coord) {
 		ambient_light = mix(ambient_light, rad_amb * resolve_frame.sun_color_ambient.a, resolve_frame.ambient_color_mix.a);
 	}
 
+	vec4 probe_mirror = vec4(0.0);
+	if ((params.output_flags & OWN_LIGHT_PROBES) != 0u) {
+		own_probe_light(p, ambient_light, probe_mirror);
+	}
+
 	vec3 gloss = vec3(1.0 - p.roughness);
 	vec3 dielectric_sky = dielectric + (max(gloss, dielectric) - dielectric) * fv5;
 	vec3 metal_sky = p.albedo + (max(gloss, p.albedo) - p.albedo) * fv5;
-	vec3 ambient = ambient_light * p.albedo * (p.specular_adds || p.engine_sky ? vec3(1.0) : vec3(1.0) - dielectric_sky) * ((1.0 - p.metallic) * p.occlusion);
-	if (resolve_frame.mirror_light.w > 0.5 && !p.no_sky_mirror) {
+	vec3 ambient = ambient_light * p.albedo * (p.specular_adds || p.engine_sky ? vec3(1.0) : vec3(1.0) - dielectric_sky) * ((1.0 - p.metallic) * open_share);
+	if (has_decal) {
+		vec3 base_weight = own_base_albedo * (p.specular_adds ? vec3(1.0) : vec3(1.0) - dielectric_sky) * (1.0 - own_base_metallic);
+		ambient = ambient_light * open_share * (base_weight * (1.0 - own_decal_coverage) + (decaled_albedo - base_albedo * (1.0 - own_decal_coverage)) * (1.0 - p.metallic));
+	}
+	if ((resolve_frame.mirror_light.w > 0.5 || probe_mirror.a > 0.0) && (!p.no_sky_mirror || has_decal)) {
 		vec3 refl = reflect(-v, n);
 		refl = mix(refl, n, p.filtered_roughness * p.filtered_roughness);
 		float horizon = min(1.0 + dot(refl, (params.output_flags & 64u) != 0u ? p.geo_normal : n), 1.0);
 		vec3 weight = mix(p.compat_f0 ? dielectric_sky : p.specular_color * dielectric_sky, min(p.specular_weight * metal_sky, vec3(1.0)), p.metallic);
-		weight *= clamp(pow(ndv + p.occlusion, exp2(-16.0 * p.filtered_roughness * p.filtered_roughness - 1.0)) - 1.0 + p.occlusion, 0.0, 1.0);
+		if (has_decal) {
+			weight = mix(p.no_sky_mirror ? vec3(0.0) : weight, energy * ((clamp(50.0 * f0.g, p.metallic, 1.0) - f0) * dfg_terms.r + f0 * dfg_terms.g), own_decal_coverage);
+		}
+		vec3 open_weight = weight;
+		const bool has_bent_normals = own_has_bent_normals();
+		weight *= has_bent_normals ? 1.0 : clamp(pow(ndv + p.occlusion, exp2(-16.0 * p.filtered_roughness * p.filtered_roughness - 1.0)) - 1.0 + p.occlusion, 0.0, 1.0);
 		if (p.engine_sky) {
 			weight = energy * ((clamp(50.0 * f0.g, p.metallic, 1.0) - f0) * dfg_terms.r + f0 * dfg_terms.g);
-			if ((params.output_flags & 1024u) != 0u) {
-				float seen = min(dot(ambient_light, vec3(0.3, 0.59, 0.11)) * 8.0, 1.0);
+			open_weight = weight;
+			if ((params.output_flags & 1024u) != 0u && !has_bent_normals) {
+				vec3 seen_light = (params.output_flags & OWN_LIGHT_OCCLUSION) != 0u ? ambient_light * open_share : ambient_light;
+				float seen = min(dot(seen_light, vec3(0.3, 0.59, 0.11)) * 8.0, 1.0);
 				weight *= max(min((1.0 - p.filtered_roughness) * p.metallic * seen * 10.0, 1.0), seen);
 			}
+		}
+		if (has_bent_normals) {
+			weight *= own_bent_occlusion(p, p_frag_coord);
 		}
 		vec3 mirrored = resolve_frame.mirror_light.rgb;
 		if (resolve_frame.mirror_light.w < 1.5) {
 			mirrored *= sky_mirror_light(refl, p.filtered_roughness) * (horizon * horizon);
+		}
+		if (probe_mirror.a > 0.0) {
+			mirrored *= resolve_frame.mirror_light.w > 0.5 ? max(1.0 - probe_mirror.a, 0.0) : 0.0;
+			ambient += probe_mirror.rgb * open_weight;
 		}
 		ambient += mirrored * weight;
 	}
@@ -648,6 +698,10 @@ void main() {
 
 		uint mat_idx = min(mat_id_raw, max(params.material_count, 1u) - 1u);
 		VisbufMaterialDesc mat = material_table.materials[mat_idx];
+		if ((params.output_flags & OWN_LIGHT_NORMALS_ONLY) != 0u) {
+			mat.flags &= ~33u;
+			mat.extra_flags &= ~1u;
+		}
 		spec_weight = mat.metallic_roughness_emissive.w;
 		spec_color = mat.specular_color_ior.rgb;
 		specular_adds = (mat.extra_flags & 64u) != 0u;
@@ -781,6 +835,12 @@ void main() {
 			float inv_cam_dist = inversesqrt(max(cam_dist_sq, 1e-12));
 			cam_dist = cam_dist_sq * inv_cam_dist;
 			view_dir = to_cam * inv_cam_dist;
+			if ((params.output_flags & (OWN_LIGHT_LAMPS | OWN_LIGHT_DECALS | OWN_LIGHT_PROBES)) != 0u) {
+				own_light_begin(cref.batch_index, vec2(pixel) + 0.5, -to_cam, (wp1 - wp0) * bc.dbary_dx.y + (wp2 - wp0) * bc.dbary_dx.z, (wp1 - wp0) * bc.dbary_dy.y + (wp2 - wp0) * bc.dbary_dy.z);
+			}
+			if ((params.output_flags & OWN_LIGHT_DECALS) != 0u) {
+				own_decals(geo_normal, albedo, world_normal, roughness, metallic, ao);
+			}
 			s_nrm[ly][lx] = vec4(world_normal, float(cref.placement_index + 1u));
 		}
 	}
@@ -835,10 +895,23 @@ void main() {
 		surface.metallic = 0.0;
 		surface.occlusion = 1.0;
 		surface.specular_weight = 0.0;
+		own_decal_coverage = 0.0;
 	}
 	roughness = surface.filtered_roughness;
 	metallic = surface.metallic;
+	if ((params.output_flags & OWN_LIGHT_NORMALS_ONLY) != 0u) {
+		if (own_is_visible(pixel, resolve_frame.view_proj * vec4(world_pos, 1.0))) {
+			imageStore(out_normal_roughness, pixel, vec4(normalize(mat3(resolve_frame.view_matrix) * world_normal) * 0.5 + 0.5, roughness * (127.0 / 255.0)));
+		}
+		return;
+	}
+	if ((params.output_flags & OWN_LIGHT_OCCLUSION) != 0u) {
+		surface.occlusion = min(surface.occlusion, own_occlusion(vec2(pixel) + 0.5));
+	}
 	vec3 shaded = shade_pbr_surface(surface, vec2(pixel) + 0.5);
+	if ((params.output_flags & OWN_LIGHT_DECALS) != 0u) {
+		shaded += own_decal_emission;
+	}
 	vec4 haze = vec4(0.0, 0.0, 0.0, 1.0);
 	if (debug_view == 0u) {
 		haze = scene_haze((vec2(pixel) + 0.5) * resolve_frame.viewport_params.zw, world_pos, -view_dir, cam_dist);

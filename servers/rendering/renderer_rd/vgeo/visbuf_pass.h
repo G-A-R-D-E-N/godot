@@ -154,6 +154,42 @@ public:
 		float camera_low[4];
 	};
 
+	enum OwnLightParts {
+		OWN_LIGHT_PART_LAMPS = 1,
+		OWN_LIGHT_PART_OCCLUSION = 2,
+		OWN_LIGHT_PART_DECALS = 4,
+		OWN_LIGHT_PART_PROBES = 8,
+	};
+
+	enum OwnLightFlags {
+		OWN_LIGHT_LAMPS = 1 << 16,
+		OWN_LIGHT_OCCLUSION = 1 << 17,
+		OWN_LIGHT_DECALS = 1 << 18,
+		OWN_LIGHT_PROBES = 1 << 19,
+		OWN_LIGHT_NORMALS_ONLY = 1 << 20,
+	};
+
+	struct OwnLightUBO {
+		uint32_t cluster_shift;
+		uint32_t cluster_width;
+		uint32_t cluster_type_size;
+		uint32_t max_cluster_element_count_div_32;
+		uint32_t ss_effects_flags;
+		uint32_t shading_flags;
+		uint32_t shader_choices;
+		uint32_t has_area_lights;
+		float ssao_light_affect;
+		float ssao_ao_affect;
+		uint32_t multi_bounce;
+		uint32_t pad;
+	};
+
+	struct OwnLightInputs {
+		OwnLightUBO numbers = {};
+		uint32_t output_flags = 0;
+		LocalVector<RD::Uniform> uniforms;
+	};
+
 	static PlacementGpu make_placement(const Transform3D &p_xform);
 	static ViewGpu make_view(const Projection &p_projection, const Transform3D &p_cam_transform);
 
@@ -347,6 +383,7 @@ private:
 	RID material_tile_list_buffer;
 	RID material_dispatch_indirect_buffer;
 	RID resolve_frame_ubo;
+	RID own_light_ubo;
 	RID classify_hiz_ubo[2];
 	RID view_ubo;
 	RID pieces_buffer;
@@ -383,6 +420,7 @@ private:
 	RID live_cloud_shadow_texture;
 	bool use_radiance_octmap_array = false;
 	ResolveFrameUBO live_resolve_ubo = {};
+	OwnLightInputs live_own_light;
 
 	struct ClusterRefGpu {
 		uint32_t meshlet_index;
@@ -463,7 +501,7 @@ private:
 
 	struct CachedPassSet {
 		RID set;
-		RID keys[27];
+		RID keys[64];
 		uint32_t key_count = 0;
 
 		bool matches(const RID *p_keys, uint32_t p_count, RD *p_rd) const {
@@ -501,6 +539,7 @@ private:
 	CachedPassSet cached_export_set;
 	CachedPassSet cached_tile_set;
 	CachedPassSet cached_resolve_set;
+	CachedPassSet cached_normals_set;
 
 	uint64_t telemetry_frames = 0;
 	uint64_t telemetry_depth_exports = 0;
@@ -612,7 +651,7 @@ public:
 		RID water_mask;
 	};
 
-	static void execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, RID p_dfg_texture, const HazeInputs &p_haze, bool p_separate_specular = false, bool p_clear_alpha = false);
+	static void execute_resolve_pass(RenderDataRD *p_render_data, Ref<RenderSceneBuffersRD> p_render_buffers, RID p_color_texture, RID p_normal_roughness_texture, RID p_velocity_texture, RID p_sky_sh_buffer, RID p_radiance_texture, RID p_dfg_texture, const HazeInputs &p_haze, const OwnLightInputs &p_own_light, bool p_separate_specular = false, bool p_clear_alpha = false);
 	static void shutdown_singleton();
 };
 
