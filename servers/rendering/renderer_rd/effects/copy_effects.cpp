@@ -1512,7 +1512,7 @@ void CopyEffects::blend_to_fb(RID p_source_rd_texture, RID p_dest_framebuffer, c
 	RD::get_singleton()->draw_list_end();
 }
 
-void CopyEffects::merge_specular(RID p_dest_framebuffer, RID p_specular, RID p_base, RID p_reflection, uint32_t p_view_count) {
+void CopyEffects::merge_specular(RID p_dest_framebuffer, RID p_specular, RID p_base, RID p_reflection, uint32_t p_view_count, const Rect2i &p_region) {
 	UniformSetCacheRD *uniform_set_cache = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL(uniform_set_cache);
 	MaterialStorage *material_storage = MaterialStorage::get_singleton();
@@ -1522,7 +1522,10 @@ void CopyEffects::merge_specular(RID p_dest_framebuffer, RID p_specular, RID p_b
 
 	RD::get_singleton()->draw_command_begin_label("Merge Specular");
 
-	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dest_framebuffer);
+	RD::DrawListID draw_list = RD::get_singleton()->draw_list_begin(p_dest_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 1.0f, 0, p_region);
+	if (p_region.has_area()) {
+		RD::get_singleton()->draw_list_set_viewport(draw_list, Rect2i(Point2i(), RD::get_singleton()->framebuffer_get_size(p_dest_framebuffer)));
+	}
 
 	int mode;
 	if (p_reflection.is_valid()) {

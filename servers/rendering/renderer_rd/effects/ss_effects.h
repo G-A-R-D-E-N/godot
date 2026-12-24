@@ -328,7 +328,7 @@ public:
 	RSE::SubSurfaceScatteringQuality sss_get_quality() const;
 	void sss_set_scale(float p_scale, float p_depth_scale);
 
-	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_radius, const Projection &p_camera, const Size2i &p_screen_size, uint32_t p_taa_frame);
+	void sub_surface_scattering(Ref<RenderSceneBuffersRD> p_render_buffers, RID p_diffuse, RID p_depth, RID p_radius, const Projection &p_camera, const Size2i &p_screen_size, uint32_t p_taa_frame, const Rect2i &p_region = Rect2i());
 
 	/* Screen Space Shadows */
 	struct SSCSRenderBuffers {
@@ -1002,12 +1002,15 @@ private:
 		float unit_uv_x;
 		float unit_uv_y;
 		uint32_t frame;
+
+		int32_t region_from[2];
+		int32_t region_to[2];
 	};
 
 	struct SubSurfaceScatteringTilesPushConstant {
 		int32_t screen_size[2];
 		uint32_t row_groups;
-		uint32_t pad;
+		uint32_t first_tile;
 	};
 
 	static constexpr uint32_t SSS_TILE_ROW_GROUPS = 32768;
