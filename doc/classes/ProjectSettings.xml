@@ -4236,6 +4236,10 @@
 		<member name="rendering/textures/portable_compressed/max_size" type="int" setter="" getter="" default="0">
 			The largest width or height in pixels that a VRAM-compressed [PortableCompressedTexture2D] with mipmaps keeps in video memory. Larger mipmap levels are skipped when the texture is loaded. The size reported by the texture does not change. If [code]0[/code], textures are always loaded at full size.
 		</member>
+		<member name="rendering/textures/streaming/coarsen_unseen_at_once" type="bool" setter="" getter="" default="false">
+			If [code]true[/code] and [member rendering/textures/streaming/memory_budget_mb] is exceeded, textures that are no longer visible are reduced to their lowest allowed resolution in one operation, the ones that have not been visible for the longest time first, before any visible texture is reduced. They get their resolution back only once they are visible again, as with [member rendering/textures/streaming/sharpen_only_in_view]. If [code]false[/code], textures are reduced by one mipmap level at a time, which can take several operations for the same texture.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
+		</member>
 		<member name="rendering/textures/streaming/enabled" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], enables texture streaming. This system dynamically loads and unloads texture mipmaps based on visibility, reducing VRAM usage. Useful for projects with many large textures.
 		</member>
@@ -4247,6 +4251,9 @@
 		</member>
 		<member name="rendering/textures/streaming/keep_unmeasured_full" type="bool" setter="" getter="" default="true">
 			If [code]true[/code], only textures that are used by materials whose shader writes [code]STREAMING_LOD[/code] can be loaded at a smaller size. Textures of other materials, decals, light projectors, area lights and canvas items keep their full size.
+		</member>
+		<member name="rendering/textures/streaming/level_hysteresis" type="float" setter="" getter="" default="0.0">
+			The share of a mipmap level by which a visible texture must be past the border between two levels before it asks for the other one. Higher values save operations and memory for textures near a border, but such textures can be drawn slightly softer, by at most this share of a level. With [code]0.0[/code], a texture asks for the next level right at the border.
 		</member>
 		<member name="rendering/textures/streaming/max_lod" type="int" setter="" getter="" default="3">
 			The maximum LOD (mipmap level) that streamed textures can load. Lower values allow higher resolution textures but use more VRAM. Valid values are [code]0[/code] (full resolution) to [code]13[/code] (lowest resolution).
@@ -4265,6 +4272,10 @@
 		</member>
 		<member name="rendering/textures/streaming/portable_compressed" type="bool" setter="" getter="" default="false">
 			If [code]true[/code] and [member rendering/textures/streaming/enabled] is on, VRAM-compressed [PortableCompressedTexture2D] resources with mipmaps that are loaded from their own file take part in texture streaming like [StreamedTexture2D].
+		</member>
+		<member name="rendering/textures/streaming/sharpen_only_in_view" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], a texture whose resolution was reduced to stay within [member rendering/textures/streaming/memory_budget_mb] gets its resolution back only once it is visible again. If [code]false[/code], it can also get it back while it is not visible, whenever the budget has room for a moment, and lose it again shortly after.
+			[b]Note:[/b] This has no effect if [member rendering/textures/streaming/memory_budget_enabled] is [code]false[/code].
 		</member>
 		<member name="rendering/textures/streaming/unseen_lod" type="int" setter="" getter="" default="13">
 			The LOD (mipmap level) that streamed textures are loaded at while they have not been visible yet. Textures that are visible are always loaded first. Lower values make objects look sharp sooner when they come into view, at the cost of more memory. The default value of [code]13[/code] keeps unseen textures at [member rendering/textures/streaming/max_lod].

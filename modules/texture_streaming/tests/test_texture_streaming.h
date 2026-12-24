@@ -43,4 +43,69 @@ TEST_CASE("[TextureStreaming] Textures in view keep one rank, longer unseen ones
 	CHECK(TextureStreaming::rank_unseen(8000) == TextureStreaming::rank_unseen(9000));
 }
 
+TEST_CASE("[TextureStreaming] Only textures in view get finer when unseen ones are held") {
+	const uint64_t unseen = TextureStreaming::IN_VIEW_MSEC;
+	CHECK(TextureStreaming::start_level(0, 3, unseen, false) == 0);
+	CHECK(TextureStreaming::start_level(0, 3, unseen, true) == 3);
+	CHECK(TextureStreaming::start_level(0, 3, unseen - 1, true) == 0);
+	CHECK(TextureStreaming::start_level(3, 1, unseen, true) == 1);
+	CHECK(TextureStreaming::start_level(3, 1, 0, true) == 1);
+}
+
+TEST_CASE("[TextureStreaming] A texture changes its level only when it is past the border by the hysteresis") {
+	const int not_loaded = 255;
+	for (const float level : { -1.5f, 0.0f, 0.9f, 1.0f, 2.99f }) {
+		CHECK(TextureStreaming::wanted_level(level, 0, 0.0f) == int(Math::floor(level)));
+		CHECK(TextureStreaming::wanted_level(level, not_loaded, 0.0f) == int(Math::floor(level)));
+	}
+
+	CHECK(TextureStreaming::wanted_level(1.9f, 2, 0.25f) == 2);
+	CHECK(TextureStreaming::wanted_level(1.9f, not_loaded, 0.25f) == 2);
+	CHECK(TextureStreaming::wanted_level(1.7f, 2, 0.25f) == 1);
+	CHECK(TextureStreaming::wanted_level(1.9f, 1, 0.25f) == 1);
+	CHECK(TextureStreaming::wanted_level(2.1f, 1, 0.25f) == 1);
+	CHECK(TextureStreaming::wanted_level(2.3f, 1, 0.25f) == 2);
+	CHECK(TextureStreaming::wanted_level(0.2f, 3, 0.25f) == 0);
+}
+
+TEST_CASE("[TextureStreaming] The longest unseen texture gives up its sharpness first, then the one that frees most") {
+	TextureStreaming::UnseenTexture old_small;
+	old_small.rank = TextureStreaming::rank_unseen(16000);
+	old_small.saved_bytes = 1000;
+	TextureStreaming::UnseenTexture recent_small;
+	recent_small.rank = TextureStreaming::rank_unseen(1000);
+	recent_small.saved_bytes = 1000;
+	TextureStreaming::UnseenTexture recent_large = recent_small;
+	recent_large.saved_bytes = 5000;
+	TextureStreaming::UnseenTexture recent_large_later = recent_large;
+	recent_large_later.index = 1;
+
+	CHECK(old_small < recent_large);
+	CHECK_FALSE(recent_large < old_small);
+	CHECK(recent_large < recent_small);
+	CHECK(recent_large < recent_large_later);
+	CHECK_FALSE(recent_large < recent_large);
+}
+
+TEST_CASE("[TextureStreaming] The swap history knows repeated swaps and textures that come back finer") {
+	TextureStreaming::SwapHistory history;
+	CHECK(history.record(3, 1000) == 0);
+	CHECK(history.record(3, 1030) == 0);
+	CHECK_FALSE(history.was_coarsened(1030));
+
+	CHECK(history.record(1, 2000) == -2);
+	CHECK_FALSE(history.was_coarsened(2000));
+	CHECK_FALSE(history.swapped_again(2000));
+
+	CHECK(history.record(2, 5000) == 1);
+	CHECK(history.swapped_again(5000));
+	CHECK(history.record(1, 6000) == -1);
+	CHECK(history.was_coarsened(6000));
+
+	const uint64_t window = TextureStreaming::SwapHistory::WINDOW_MSEC;
+	CHECK(history.was_coarsened(5000 + window - 1));
+	CHECK_FALSE(history.was_coarsened(5000 + window));
+	CHECK_FALSE(history.swapped_again(5000 + window));
+}
+
 } // namespace TestTextureStreaming

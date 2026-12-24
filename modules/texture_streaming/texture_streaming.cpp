@@ -268,6 +268,9 @@ void TextureStreaming::register_project_settings() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/textures/streaming/unseen_lod", PROPERTY_HINT_RANGE, "0,13,1"), 13);
 	GLOBAL_DEF_RST("rendering/textures/streaming/portable_compressed", false);
 	GLOBAL_DEF_RST("rendering/textures/streaming/keep_unmeasured_full", true);
+	GLOBAL_DEF("rendering/textures/streaming/sharpen_only_in_view", false);
+	GLOBAL_DEF("rendering/textures/streaming/coarsen_unseen_at_once", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/textures/streaming/level_hysteresis", PROPERTY_HINT_RANGE, "0,0.5,0.01"), 0.0);
 }
 
 TextureStreaming::TextureStreaming() {
@@ -284,6 +287,9 @@ TextureStreaming::TextureStreaming() {
 	setting_budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
 	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
 	setting_unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
+	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
+	setting_coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
+	setting_level_hysteresis = CLAMP(float(GLOBAL_GET("rendering/textures/streaming/level_hysteresis")), 0.0f, 0.5f);
 
 	ProjectSettings::get_singleton()->connect("settings_changed", callable_mp(this, &TextureStreaming::_on_settings_changed));
 
@@ -314,6 +320,9 @@ void TextureStreaming::_on_settings_changed() {
 	setting_budget_enabled = GLOBAL_GET("rendering/textures/streaming/memory_budget_enabled");
 	setting_inactivity_decay_rate_ms = GLOBAL_GET("rendering/textures/streaming/inactivity_decay_rate_ms");
 	setting_unseen_lod = uint8_t(CLAMP(int(GLOBAL_GET("rendering/textures/streaming/unseen_lod")), int(MIN_LOD_LEVEL), int(MAX_LOD_LEVEL)));
+	setting_sharpen_only_in_view = GLOBAL_GET("rendering/textures/streaming/sharpen_only_in_view");
+	setting_coarsen_unseen_at_once = GLOBAL_GET("rendering/textures/streaming/coarsen_unseen_at_once");
+	setting_level_hysteresis = CLAMP(float(GLOBAL_GET("rendering/textures/streaming/level_hysteresis")), 0.0f, 0.5f);
 }
 
 void TextureStreaming::_start_streaming() {
@@ -538,6 +547,7 @@ void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer 
 
 	// Distribute feedback to materials and their associated textures
 	const uint32_t *p_data = (uint32_t *)data_ptr;
+	const float hysteresis = setting_level_hysteresis;
 	{
 		MutexLock lock(material_mutex);
 		const uint32_t measured = MIN(p_mb->rid_map.size(), uint32_t(p_mb->data.size() / 4));
@@ -576,7 +586,7 @@ void TextureStreaming::_process_material_feedback_buffer(MaterialFeedbackBuffer 
 
 				// Guard against invalid values that would cause undefined behavior in log2.
 				// If texel_coverage is <= 0, request highest quality (mip 0).
-				int required_mip = (texel_coverage > 0.0f) ? int(Math::floor(Math::log2(texel_coverage))) : 0;
+				int required_mip = (texel_coverage > 0.0f) ? wanted_level(Math::log2(texel_coverage), state->fit_mip.load(std::memory_order_relaxed), hysteresis) : 0;
 
 				// Clamp to valid mip range for this texture.
 				uint8_t clamped_mip = uint8_t(CLAMP(required_mip, 0, int(state->get_mip_count()) - 1));
@@ -637,6 +647,8 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 	// Phase 1: Build candidate list with initial target mip levels.
 	uint64_t total_requested_bytes = 0;
 	uint32_t full_count = 0;
+	const bool coarsens_unseen = setting_coarsen_unseen_at_once;
+	const bool holds_unseen = setting_budget_enabled && (setting_sharpen_only_in_view || coarsens_unseen);
 	for (uint32_t i = 0; i < buffers.size(); i++) {
 		StreamingState *state = streaming_info_owner.get_or_null(buffers[i]);
 		if (!state || state->removing.load(std::memory_order_relaxed)) {
@@ -681,12 +693,14 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			desired_mip = MIN(desired_mip, MAX(selected_min_lod, setting_unseen_lod));
 		}
 
+		const uint64_t msecs_since_request = (state->requested_tick_msec > 0) ? (p_ticks_msec - state->requested_tick_msec) : 0;
+
 		// Only allow improvements freely; reductions happen via budget fitting or decay.
 		uint8_t initial_target;
 		uint8_t cached_fit_mip = state->fit_mip.load(std::memory_order_relaxed);
 		uint8_t cached_current_mip = state->current_mip.load(std::memory_order_relaxed);
 		if (cached_fit_mip < INVALID_MIP && cached_fit_mip >= selected_min_lod && cached_fit_mip <= selected_max_lod) {
-			initial_target = MIN(desired_mip, cached_fit_mip);
+			initial_target = start_level(desired_mip, cached_fit_mip, msecs_since_request, holds_unseen);
 		} else if (cached_current_mip < INVALID_MIP) {
 			initial_target = MIN(desired_mip, cached_current_mip);
 		} else {
@@ -694,7 +708,6 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		}
 
 		// Apply inactivity decay.
-		const uint64_t msecs_since_request = (state->requested_tick_msec > 0) ? (p_ticks_msec - state->requested_tick_msec) : 0;
 		if (setting_inactivity_decay_rate_ms > 0 && !setting_budget_enabled) {
 			const uint32_t decay_mips = uint32_t(msecs_since_request / setting_inactivity_decay_rate_ms);
 			if (decay_mips > 0) {
@@ -730,6 +743,10 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 		const uint64_t budget_low = budget_bytes - (budget_bytes / 20); // -5% = stop reduction
 
 		if (budget_bytes > 0 && assigned_bytes > budget_high) {
+			if (coarsens_unseen) {
+				assigned_bytes = _coarsen_unseen(assigned_bytes, budget_low);
+			}
+
 			// Build heap of reducible candidates.
 			reduction_heap.clear();
 			reduction_heap.reserve(fit_candidates.size());
@@ -786,6 +803,7 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 	}
 
 	// Phase 3: Apply fitted mip levels and queue reloads on the I/O thread.
+	static const bool report = OS::get_singleton()->has_environment("GARDEN_FRAME_STALL_MS");
 	uint64_t memory = 0;
 	const bool free_memory_first = budget_bytes > 0 && texture_streaming_total_memory.load(std::memory_order_relaxed) > budget_bytes + budget_bytes / 10;
 	uint32_t waiting_count = 0;
@@ -804,6 +822,9 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			state->current_mip.store(candidate.loaded_lod, std::memory_order_relaxed);
 			cur = candidate.loaded_lod;
 		}
+		if (report) {
+			_count_swap(candidate, cur, p_ticks_msec);
+		}
 
 		memory += state->get_bytes_at_mip(cur);
 		waiting_count += cur > candidate.target_mip && state->failed_reloads.load(std::memory_order_relaxed) < MAX_FAILED_RELOADS;
@@ -820,20 +841,85 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			new_reloads.push_back(request);
 		}
 	}
+	const uint32_t queued_count = new_reloads.size();
 	_order_reloads();
 
 	texture_streaming_total_memory.store(memory, std::memory_order_relaxed);
 	textures_waiting.store(waiting_count, std::memory_order_relaxed);
 
-	static const bool report = OS::get_singleton()->has_environment("GARDEN_FRAME_STALL_MS");
 	if (report && p_ticks_msec - last_report_msec >= 1000) {
 		last_report_msec = p_ticks_msec;
 		const uint32_t reloads = reloads_done.exchange(0);
 		const uint64_t usec = reload_usec.exchange(0);
 		print_line(vformat("[GARDEN_TEX_STREAM] textures=%d kept_full=%d sharp=%d waiting=%d memory_mb=%d reloads=%d reload_ms=%.1f",
 				(int64_t)fit_candidates.size(), (int64_t)full_count, (int64_t)sharp_count, (int64_t)waiting_count, (int64_t)(memory >> 20), (int64_t)reloads, (double)usec / 1000.0));
+		_report_swaps(p_ticks_msec, queued_count, total_requested_bytes, assigned_bytes);
 		_report_coarse_textures();
 	}
+}
+
+uint64_t TextureStreaming::_coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes) {
+	unseen_textures.clear();
+	for (uint32_t i = 0; i < fit_candidates.size(); i++) {
+		const FitCandidate &candidate = fit_candidates[i];
+		if (candidate.inactivity_msec < IN_VIEW_MSEC || candidate.target_mip >= candidate.max_lod) {
+			continue;
+		}
+		const uint64_t coarsest_bytes = candidate.state->get_bytes_at_mip(candidate.max_lod);
+		if (coarsest_bytes < candidate.bytes) {
+			UnseenTexture unseen;
+			unseen.rank = rank_unseen(candidate.inactivity_msec);
+			unseen.index = i;
+			unseen.saved_bytes = candidate.bytes - coarsest_bytes;
+			unseen_textures.push_back(unseen);
+		}
+	}
+	unseen_textures.sort();
+
+	for (const UnseenTexture &unseen : unseen_textures) {
+		if (p_assigned_bytes <= p_limit_bytes) {
+			break;
+		}
+		FitCandidate &candidate = fit_candidates[unseen.index];
+		candidate.target_mip = candidate.max_lod;
+		candidate.bytes -= unseen.saved_bytes;
+		p_assigned_bytes -= unseen.saved_bytes;
+	}
+	return p_assigned_bytes;
+}
+
+void TextureStreaming::_count_swap(const FitCandidate &p_candidate, uint8_t p_current, uint64_t p_ticks_msec) {
+	static constexpr uint64_t UNSEEN_MSEC = 1000;
+	static constexpr uint64_t SMALL_BYTES = 64 * 1024;
+
+	StreamingState *state = p_candidate.state;
+	const uint8_t previous = state->swap_history.level;
+	const int levels = state->swap_history.record(p_current, p_ticks_msec);
+	if (levels == 0) {
+		return;
+	}
+	const bool finer = levels < 0;
+	const bool unseen = !state->keep_full && (state->requested_tick_msec == 0 || p_candidate.inactivity_msec > UNSEEN_MSEC);
+	swap_counts.finer += finer;
+	swap_counts.coarser += !finer;
+	swap_counts.levels += Math::abs(levels);
+	swap_counts.back_finer += finer && state->swap_history.was_coarsened(p_ticks_msec);
+	swap_counts.unseen_finer += unseen && finer;
+	swap_counts.unseen_coarser += unseen && !finer;
+	swap_counts.small += state->get_bytes_at_mip(MIN(previous, p_current)) - state->get_bytes_at_mip(MAX(previous, p_current)) < SMALL_BYTES;
+}
+
+void TextureStreaming::_report_swaps(uint64_t p_ticks_msec, uint32_t p_queued, uint64_t p_requested_bytes, uint64_t p_fitted_bytes) {
+	uint32_t swapped_again = 0;
+	for (const FitCandidate &candidate : fit_candidates) {
+		swapped_again += candidate.state && candidate.state->swap_history.swapped_again(p_ticks_msec);
+	}
+	const uint32_t swaps = swap_counts.finer + swap_counts.coarser;
+	print_line(vformat("[GARDEN_TEX_CHURN] finer=%d coarser=%d levels_per_swap=%.2f swapped_again_20s=%d back_finer_20s=%d unseen_finer=%d unseen_coarser=%d under_64kb=%d queued=%d requested_mb=%d fitted_mb=%d budget_mb=%d",
+			(int64_t)swap_counts.finer, (int64_t)swap_counts.coarser, swaps > 0 ? double(swap_counts.levels) / swaps : 0.0, (int64_t)swapped_again, (int64_t)swap_counts.back_finer,
+			(int64_t)swap_counts.unseen_finer, (int64_t)swap_counts.unseen_coarser, (int64_t)swap_counts.small, (int64_t)p_queued,
+			(int64_t)(p_requested_bytes >> 20), (int64_t)(p_fitted_bytes >> 20), setting_budget_enabled ? (int64_t)_get_memory_budget_mb() : (int64_t)-1));
+	swap_counts = SwapCounts();
 }
 
 void TextureStreaming::_report_coarse_textures() {

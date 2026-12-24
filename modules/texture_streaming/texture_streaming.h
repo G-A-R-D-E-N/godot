@@ -65,6 +65,53 @@ public:
 		return rank;
 	}
 
+	static constexpr uint8_t start_level(uint8_t p_wanted, uint8_t p_fitted, uint64_t p_inactivity_msec, bool p_holds_unseen) {
+		return p_holds_unseen && p_inactivity_msec >= IN_VIEW_MSEC ? p_fitted : MIN(p_wanted, p_fitted);
+	}
+
+	static int wanted_level(float p_level, int p_held, float p_hysteresis) {
+		return CLAMP(p_held, int(Math::floor(p_level - p_hysteresis)), int(Math::floor(p_level + p_hysteresis)));
+	}
+
+	struct UnseenTexture {
+		uint32_t rank = 0;
+		uint32_t index = 0;
+		uint64_t saved_bytes = 0;
+
+		bool operator<(const UnseenTexture &p_other) const {
+			if (rank != p_other.rank) {
+				return rank > p_other.rank;
+			}
+			return saved_bytes != p_other.saved_bytes ? saved_bytes > p_other.saved_bytes : index < p_other.index;
+		}
+	};
+
+	struct SwapHistory {
+		static constexpr uint64_t WINDOW_MSEC = 20000;
+
+		uint64_t last_msec = 0;
+		uint64_t previous_msec = 0;
+		uint64_t coarser_msec = 0;
+		uint8_t level = INVALID_MIP;
+
+		static constexpr bool is_recent(uint64_t p_msec, uint64_t p_ticks_msec) { return p_msec > 0 && p_msec + WINDOW_MSEC > p_ticks_msec; }
+		bool swapped_again(uint64_t p_ticks_msec) const { return is_recent(previous_msec, p_ticks_msec); }
+		bool was_coarsened(uint64_t p_ticks_msec) const { return is_recent(coarser_msec, p_ticks_msec); }
+
+		int record(uint8_t p_level, uint64_t p_ticks_msec) {
+			const int levels = level == INVALID_MIP ? 0 : int(p_level) - int(level);
+			level = p_level;
+			if (levels != 0) {
+				previous_msec = last_msec;
+				last_msec = p_ticks_msec;
+			}
+			if (levels > 0) {
+				coarser_msec = p_ticks_msec;
+			}
+			return levels;
+		}
+	};
+
 	static constexpr uint8_t MIN_LOD_LEVEL = 0;
 	static constexpr uint8_t MAX_LOD_LEVEL = 13;
 
@@ -343,6 +390,7 @@ private:
 		// Ordering is provided by the command-queue mutexes, not by the atomics themselves.
 		uint64_t requested_tick_msec = 0;
 		bool keep_full = false;
+		SwapHistory swap_history;
 
 		// Helper to get the number of mip levels for this texture
 		_FORCE_INLINE_ uint8_t get_mip_count() const {
@@ -438,9 +486,23 @@ private:
 	uint64_t setting_inactivity_decay_rate_ms = 5000; // Time per mip level of decay (ms)
 	bool setting_portable_compressed = false;
 	bool setting_keep_unmeasured_full = true;
+	bool setting_sharpen_only_in_view = false;
+	bool setting_coarsen_unseen_at_once = false;
+	float setting_level_hysteresis = 0.0f;
 	std::atomic<uint32_t> reloads_done = 0;
 	std::atomic<uint64_t> reload_usec = 0;
 	uint64_t last_report_msec = 0;
+	struct SwapCounts {
+		uint32_t finer = 0;
+		uint32_t coarser = 0;
+		uint32_t levels = 0;
+		uint32_t back_finer = 0;
+		uint32_t unseen_finer = 0;
+		uint32_t unseen_coarser = 0;
+		uint32_t small = 0;
+	};
+	SwapCounts swap_counts;
+	void _report_swaps(uint64_t p_ticks_msec, uint32_t p_queued, uint64_t p_requested_bytes, uint64_t p_fitted_bytes);
 	void _report_coarse_textures();
 	void _print_coarse_textures(const Array &p_textures);
 	uint32_t setting_budget_mb_override = UINT32_MAX;
@@ -475,6 +537,9 @@ private:
 		uint64_t bytes = 0; // Memory footprint at target_mip (updated as target changes)
 	};
 	LocalVector<FitCandidate> fit_candidates; // Reused across _feedback_buffer_process calls to reduce allocations
+	LocalVector<UnseenTexture> unseen_textures;
+	uint64_t _coarsen_unseen(uint64_t p_assigned_bytes, uint64_t p_limit_bytes);
+	void _count_swap(const FitCandidate &p_candidate, uint8_t p_current, uint64_t p_ticks_msec);
 
 	struct FitCandidateComparator {
 		_FORCE_INLINE_ bool operator()(const FitCandidate *p_a, const FitCandidate *p_b) const {
