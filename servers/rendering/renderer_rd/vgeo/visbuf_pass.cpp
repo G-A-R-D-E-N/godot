@@ -752,6 +752,22 @@ void VisbufPass::_print_last_stats() {
 	print_line(vformat("[GARDEN_VGEO_STATS] objects=%d objects_out_of_view=%d objects_hidden=%d objects_looked_again=%d tested=%d out_of_view=%d hidden=%d looked_again=%d drawn=%d tris=%d opaque=%d+%d alpha=%d+%d pieces=%d+%d refused=%d without_piece=%d batches=%d placements=%d placements_written=%d listed=%d kept=%d kept_slots=%d",
 			st[9], st[10], st[11], st[7], st[12], st[13], st[14], st[8], st[15], st[16], st[0], st[1], st[2], st[3], st[5], st[6], st[17], st[18],
 			pending_batches.size(), placement_ranges.get_used(), placements_written, _get_listed_clusters(), draws_kept ? kept_count : 0u, kept_batches.size()));
+	if (pending_bin_draws.is_empty() || bin_draws_buffer.is_null()) {
+		return;
+	}
+	raw = RD::get_singleton()->buffer_get_data(bin_draws_buffer, 0, pending_bin_draws.size() * sizeof(BinDrawGpu));
+	const BinDrawGpu *draws = reinterpret_cast<const BinDrawGpu *>(raw.ptr());
+	uint32_t used_draws = 0;
+	uint32_t used_bins = 0;
+	for (uint32_t bin = 0; bin < raw.size() / (BIN_SIZE_CLASSES * sizeof(BinDrawGpu)); bin++) {
+		uint32_t used = 0;
+		for (uint32_t i = 0; i < BIN_SIZE_CLASSES; i++) {
+			used += draws[bin * BIN_SIZE_CLASSES + i].instance_count > 0u ? 1u : 0u;
+		}
+		used_draws += used;
+		used_bins += used > 0u ? 1u : 0u;
+	}
+	print_line(vformat("[GARDEN_VGEO_BINS] materials=%d with_clusters=%d draws=%d with_clusters=%d", pending_bin_draws.size() / BIN_SIZE_CLASSES, used_bins, pending_bin_draws.size(), used_draws));
 }
 
 void VisbufPass::_use_drawn_count(const Vector<uint8_t> &p_data) {
