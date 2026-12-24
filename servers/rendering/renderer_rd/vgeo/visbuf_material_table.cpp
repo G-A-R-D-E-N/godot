@@ -290,6 +290,7 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		sdesc.specular_weight_range[1] = 1.0f;
 		sdesc.spec_tex_index = INVALID_TEX_INDEX;
 		sdesc.emission_tex_index = INVALID_TEX_INDEX;
+		sdesc.base_weight_tex_index = INVALID_TEX_INDEX;
 		sdesc.instance_params = UINT32_MAX;
 		sdesc.extra_flags = normal_scale | MAT_EXTRA_ENGINE_SKY | (burley_allowed && shader_code.contains("diffuse_burley") ? MAT_EXTRA_BURLEY : 0u) | (tinted_by_vertices ? MAT_EXTRA_VERTEX_ALPHA : 0u);
 		const RID alb_tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("texture_albedo")));
@@ -343,8 +344,11 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		r_desc = sdesc;
 		return true;
 	}
-	if (!p_traits.depth_only && ms->material_get_declared_param(p_material_rid, SNAME("use_diffuse_roughness_anisotropy_base_weight_coat_weight_texture")).booleanize()) {
-		r_reason = REJECT_BASE_WEIGHT_TEXTURE;
+	const bool has_weight_tex = !p_traits.depth_only && ms->material_get_declared_param(p_material_rid, SNAME("use_diffuse_roughness_anisotropy_base_weight_coat_weight_texture")).booleanize();
+	const float coat_weight = p_traits.depth_only ? 0.0f : _read_float(ms->material_get_declared_param(p_material_rid, SNAME("coat_weight")), 0.0f);
+	const bool has_subsurface = !p_traits.depth_only && _read_float(ms->material_get_declared_param(p_material_rid, SNAME("subsurface_weight")), 0.0f) > 0.001f;
+	if ((has_weight_tex || has_subsurface || coat_weight > 0.001f) && ms->material_get_shader_code(p_material_rid).contains("v_opbr_terms")) {
+		r_reason = has_weight_tex ? REJECT_BASE_WEIGHT_TEXTURE : REJECT_UNSUPPORTED;
 		return false;
 	}
 	if (p_traits.uses_vertex && ms->material_get_declared_param(p_material_rid, SNAME("depth_offset")).get_type() == Variant::NIL) {
@@ -361,8 +365,6 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 		return false;
 	}
 	if (!p_traits.depth_only && (_read_float(ms->material_get_declared_param(p_material_rid, SNAME("transmission_weight")), 0.0f) > 0.001f ||
-			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("subsurface_weight")), 0.0f) > 0.001f ||
-			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("coat_weight")), 0.0f) > 0.001f ||
 			_read_float(ms->material_get_declared_param(p_material_rid, SNAME("flake_coverage")), 0.0f) > 0.001f ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_coat_color_roughness_texture")).booleanize() ||
 			ms->material_get_declared_param(p_material_rid, SNAME("use_fuzz_color_weight_texture")).booleanize() ||
@@ -396,6 +398,7 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 	desc.specular_weight_range[1] = 1.0f;
 	desc.spec_tex_index = INVALID_TEX_INDEX;
 	desc.emission_tex_index = INVALID_TEX_INDEX;
+	desc.base_weight_tex_index = INVALID_TEX_INDEX;
 	desc.instance_params = UINT32_MAX;
 	desc.extra_flags = normal_scale | MAT_EXTRA_ISOTROPIC_ALPHA;
 	if (ms->material_get_declared_param(p_material_rid, SNAME("use_vertex_alpha")).booleanize()) {
@@ -404,7 +407,29 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 
 	const bool has_albedo_tex = has_albedo_v.booleanize();
 	const bool use_tex_ranges = ms->material_get_declared_param(p_material_rid, SNAME("use_texture_ranges")).booleanize();
-	const float base_w = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("base_weight")), 1.0f), 0.0f, 1.0f);
+	float base_w = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("base_weight")), 1.0f), 0.0f, 1.0f);
+	float most_coat = coat_weight;
+	if (has_weight_tex) {
+		Vector2 range(0.0f, base_w);
+		if (use_tex_ranges) {
+			const Variant range_v = ms->material_get_declared_param(p_material_rid, SNAME("base_weight_texture_range"));
+			range = range_v.get_type() == Variant::VECTOR2 ? Vector2(range_v) : Vector2(0.0f, 1.0f);
+			const Variant coat_range_v = ms->material_get_declared_param(p_material_rid, SNAME("coat_weight_texture_range"));
+			most_coat = coat_range_v.get_type() == Variant::VECTOR2 ? float(MAX(Vector2(coat_range_v).x, Vector2(coat_range_v).y)) : 1.0f;
+		}
+		const RID tex = _read_rid(ms->material_get_declared_param(p_material_rid, SNAME("diffuse_roughness_anisotropy_base_weight_coat_weight_texture")));
+		base_w = float(range.y);
+		if (tex.is_valid()) {
+			desc.base_weight_tex_index = _register_texture(tex, false);
+			if (desc.base_weight_tex_index == INVALID_TEX_INDEX) {
+				r_reason = REJECT_TEXTURE_NOT_READY;
+				return false;
+			}
+			desc.extra_flags |= MAT_EXTRA_HAS_BASE_WEIGHT_TEX;
+			desc.base_weight_range = uint32_t(Math::make_half_float(float(range.x))) | (uint32_t(Math::make_half_float(float(range.y))) << 16u);
+			base_w = 1.0f;
+		}
+	}
 	if (has_albedo_tex && use_tex_ranges) {
 		Color tint(1.0f, 1.0f, 1.0f, 1.0f);
 		_read_color(ms->material_get_declared_param(p_material_rid, SNAME("base_color_texture_tint")), tint);
@@ -453,6 +478,16 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 			desc.specular_ior_min = float(ior_range.x);
 			desc.specular_color_ior[3] = float(ior_range.y);
 		}
+	}
+	if (most_coat > 0.001f && desc.specular_color_ior[3] >= 0.0001f) {
+		if (has_weight_tex || desc.specular_ior_min != desc.specular_color_ior[3]) {
+			r_reason = has_weight_tex ? REJECT_BASE_WEIGHT_TEXTURE : REJECT_UNSUPPORTED;
+			return false;
+		}
+		const float coat_ior = MAX(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("coat_ior")), 1.6f), 0.0001f);
+		const float under_coat = MAX(desc.specular_ior_min / coat_ior, coat_ior / desc.specular_ior_min);
+		desc.specular_ior_min = Math::lerp(desc.specular_ior_min, under_coat, MIN(most_coat, 1.0f));
+		desc.specular_color_ior[3] = desc.specular_ior_min;
 	}
 	Color spec_col(1.0f, 1.0f, 1.0f, 1.0f);
 	if (has_spec_tex && use_tex_ranges) {
@@ -519,16 +554,21 @@ bool VisbufMaterialTable::_extract_material_desc(RID p_material_rid, VisbufMater
 			return false;
 		}
 	}
-	const float opbr_thresh = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("alpha_scissor_threshold")), 0.5f), 0.0f, 1.0f);
+	float opbr_thresh = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("alpha_scissor_threshold")), 0.5f), 0.0f, 1.0f);
 	float opbr_alpha = CLAMP(_read_float(ms->material_get_declared_param(p_material_rid, SNAME("geometry_opacity")), 1.0f), 0.0f, 1.0f);
 	if (p_traits.alpha_clip && has_albedo_tex && use_tex_ranges) {
 		const Variant opacity_range_v = ms->material_get_declared_param(p_material_rid, SNAME("geometry_opacity_texture_range"));
 		const Vector2 opacity_range = opacity_range_v.get_type() == Variant::VECTOR2 ? Vector2(opacity_range_v) : Vector2(0.0f, 1.0f);
-		if (Math::abs(opacity_range.x) > 0.001f || opacity_range.y < 0.0f || opacity_range.y > 1.0f) {
-			r_reason = REJECT_OPACITY_RANGE;
-			return false;
-		}
 		opbr_alpha = float(opacity_range.y);
+		if (Math::abs(opacity_range.x) > 0.001f || opacity_range.y < 0.0f || opacity_range.y > 1.0f) {
+			const float span = float(opacity_range.y - opacity_range.x);
+			opbr_thresh = span > 0.001f ? (opbr_thresh - float(opacity_range.x)) / span : -1.0f;
+			if (opbr_thresh < 0.0f || opbr_thresh > 1.0f || (desc.extra_flags & MAT_EXTRA_VERTEX_ALPHA) != 0u) {
+				r_reason = REJECT_OPACITY_RANGE;
+				return false;
+			}
+			opbr_alpha = 1.0f;
+		}
 	}
 	desc.flags |= (uint32_t(Math::round(opbr_thresh * 255.0f)) & 0xFFu) << 8u;
 	desc.flags |= (uint32_t(Math::round(opbr_alpha * 255.0f)) & 0xFFu) << 16u;
@@ -711,6 +751,7 @@ void VisbufMaterialTable::_sweep_materials() {
 			materials[id].orm_tex_index = INVALID_TEX_INDEX;
 			materials[id].spec_tex_index = INVALID_TEX_INDEX;
 			materials[id].emission_tex_index = INVALID_TEX_INDEX;
+			materials[id].base_weight_tex_index = INVALID_TEX_INDEX;
 			materials[id].feedback_index = UINT32_MAX;
 			free_material_ids.push_back(id);
 			continue;
@@ -822,6 +863,7 @@ uint32_t VisbufMaterialTable::get_blank_material() {
 		desc.orm_tex_index = INVALID_TEX_INDEX;
 		desc.spec_tex_index = INVALID_TEX_INDEX;
 		desc.emission_tex_index = INVALID_TEX_INDEX;
+		desc.base_weight_tex_index = INVALID_TEX_INDEX;
 		desc.feedback_index = UINT32_MAX;
 		if (free_material_ids.is_empty()) {
 			blank_material = materials.size();
@@ -954,6 +996,7 @@ void VisbufMaterialTable::_collect_lost_textures() {
 		changed |= _clear_dead_tex_ref(m.orm_tex_index, m.flags, MAT_FLAG_HAS_ORM_TEX, dead, MAX_BINDLESS_TEXTURES);
 		changed |= _clear_dead_tex_ref(m.spec_tex_index, m.extra_flags, MAT_EXTRA_HAS_SPEC_TEX, dead, MAX_BINDLESS_TEXTURES);
 		changed |= _clear_dead_tex_ref(m.emission_tex_index, m.extra_flags, MAT_EXTRA_HAS_EMISSION_TEX, dead, MAX_BINDLESS_TEXTURES);
+		changed |= _clear_dead_tex_ref(m.base_weight_tex_index, m.extra_flags, MAT_EXTRA_HAS_BASE_WEIGHT_TEX, dead, MAX_BINDLESS_TEXTURES);
 		if (changed) {
 			material_versions[mi] = 0;
 			_mark_material_dirty(mi);

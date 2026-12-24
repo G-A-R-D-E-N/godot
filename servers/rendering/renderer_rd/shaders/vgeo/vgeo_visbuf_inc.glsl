@@ -234,8 +234,8 @@ struct VisbufMaterialDesc {
 	vec4 emission_color_min;
 	float emission_max;
 	uint instance_params;
-	uint pad0;
-	uint pad1;
+	uint base_weight_tex_index;
+	uint base_weight_range;
 };
 
 #define VGEO_MAX_TEXTURES 16384

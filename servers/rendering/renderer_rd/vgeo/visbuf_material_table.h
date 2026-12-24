@@ -60,7 +60,8 @@ struct VisbufMaterialDescGpu {
 	float emission_min;
 	float emission_max;
 	uint32_t instance_params;
-	uint32_t pad[2];
+	uint32_t base_weight_tex_index;
+	uint32_t base_weight_range;
 };
 
 static_assert(sizeof(VisbufMaterialDescGpu) == 144, "VisbufMaterialDescGpu must be 144 bytes for std430.");
@@ -90,6 +91,7 @@ public:
 	static constexpr uint32_t MAT_EXTRA_BURLEY = 1u << 8;
 	static constexpr uint32_t MAT_EXTRA_VERTEX_ALPHA = 1u << 9;
 	static constexpr uint32_t MAT_EXTRA_HAS_EMISSION_TEX = 1u << 10;
+	static constexpr uint32_t MAT_EXTRA_HAS_BASE_WEIGHT_TEX = 1u << 11;
 	static constexpr uint32_t MAT_EXTRA_NORMAL_SCALE_SHIFT = 16u;
 
 	static constexpr uint32_t LIGHT_PART_GLOW = 16u;

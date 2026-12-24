@@ -720,6 +720,10 @@ void main() {
 				vec3 tex_col = textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.albedo_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).rgb;
 				albedo *= tex_col;
 			}
+			if ((mat.extra_flags & 2048u) != 0u && mat.base_weight_tex_index < uint(VGEO_MAX_TEXTURES)) {
+				vec2 weight_range = unpackHalf2x16(mat.base_weight_range);
+				albedo *= mix(weight_range.x, weight_range.y, textureGrad(sampler2D(bindless_textures[nonuniformEXT(mat.base_weight_tex_index)], linear_repeat_sampler), scaled_uv, scaled_duv_dx, scaled_duv_dy).b);
+			}
 			if ((mat.flags & 32u) != 0u) {
 				vec3 vc = unpackUnorm4x8(v0.color_rgba8).rgb * bc.bary.x +
 						unpackUnorm4x8(v1.color_rgba8).rgb * bc.bary.y +
