@@ -1403,8 +1403,8 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 	queue_families.resize(queue_family_count);
 
 	VkQueueFlags queue_flags_mask = VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT;
-	const uint32_t max_queue_count_per_family = 1;
-	static const float queue_priorities[max_queue_count_per_family] = {};
+	const bool window_queue = bool(GLOBAL_GET("rendering/rendering_device/vsync/copy_to_window_on_own_queue")) || !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
+	static const float queue_priorities[2] = {};
 	for (uint32_t i = 0; i < queue_family_count; i++) {
 		if ((queue_family_properties[i].queueFlags & queue_flags_mask) == 0) {
 			// We ignore creating queues in families that don't support any of the operations we require.
@@ -1414,7 +1414,7 @@ Error RenderingDeviceDriverVulkan::_add_queue_create_info(LocalVector<VkDeviceQu
 		VkDeviceQueueCreateInfo create_info = {};
 		create_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
 		create_info.queueFamilyIndex = i;
-		create_info.queueCount = MIN(queue_family_properties[i].queueCount, max_queue_count_per_family);
+		create_info.queueCount = MIN(queue_family_properties[i].queueCount, window_queue && (queue_family_properties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) ? 2u : 1u);
 		create_info.pQueuePriorities = queue_priorities;
 		r_queue_create_info.push_back(create_info);
 

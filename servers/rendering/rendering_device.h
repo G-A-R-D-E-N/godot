@@ -1426,7 +1426,8 @@ private:
 
 public:
 	Error screen_create(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
-	Error screen_prepare_for_drawing(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID);
+	Error screen_prepare_for_drawing(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID, bool p_may_draw_apart = false);
+	bool screen_draws_apart() const { return frames[frame].window_apart; }
 	int screen_get_width(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	int screen_get_height(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
 	int screen_get_pre_rotation_degrees(DisplayServerEnums::WindowID p_screen = DisplayServerEnums::MAIN_WINDOW_ID) const;
@@ -2044,6 +2045,7 @@ private:
 	RDD::CommandQueueID main_queue;
 	RDD::CommandQueueID transfer_queue;
 	RDD::CommandQueueID present_queue;
+	RDD::CommandQueueID window_queue;
 
 	/**************************/
 	/**** FRAME MANAGEMENT ****/
@@ -2100,6 +2102,9 @@ private:
 		// Signaled by the command buffer submission. Must wait on this fence before beginning command recording for the frame.
 		RDD::FenceID fence;
 		bool fence_signaled = false;
+		RDD::FenceID window_fence;
+		bool window_fence_signaled = false;
+		bool window_apart = false;
 		uint64_t input_usec = 0;
 		RDD::QueryPoolID span_pool;
 		bool span_begun = false;
@@ -2236,6 +2241,7 @@ public:
 	void _replay_frame(RDG &p_graph, uint32_t p_frame, RDD::CommandBufferID p_command_buffer, uint32_t p_span_stamp = 1);
 	void _end_frame();
 	void _execute_frame(uint32_t p_frame, bool p_present);
+	void _execute_frame_window_apart(uint32_t p_frame, bool p_present);
 
 	struct FrameEndThread {
 		Thread thread;

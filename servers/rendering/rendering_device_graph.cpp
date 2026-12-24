@@ -1145,6 +1145,16 @@ void RenderingDeviceGraph::_add_draw_list_begin(FramebufferCache *p_framebuffer_
 	workarounds_state.bound_any_draw_list_pipeline = false;
 }
 
+void RenderingDeviceGraph::_next_command_buffer(RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool) {
+	driver->command_buffer_end(r_command_buffer);
+	while (r_command_buffer_pool.buffers_used >= r_command_buffer_pool.buffers.size()) {
+		r_command_buffer_pool.buffers.push_back(driver->command_buffer_create(r_command_buffer_pool.pool));
+		r_command_buffer_pool.semaphores.push_back(driver->semaphore_create());
+	}
+	r_command_buffer = r_command_buffer_pool.buffers[r_command_buffer_pool.buffers_used++];
+	driver->command_buffer_begin(r_command_buffer);
+}
+
 void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedCommandSort *p_sorted_commands, uint32_t p_sorted_commands_count, RDD::CommandBufferID &r_command_buffer, CommandBufferPool &r_command_buffer_pool, int32_t &r_current_label_index, int32_t &r_current_label_level) {
 	driver->command_group_begin(r_command_buffer);
 	for (uint32_t i = 0; i < p_sorted_commands_count; i++) {
@@ -1207,19 +1217,7 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 					workarounds_state.draw_list_found = false;
 
 					// Create or reuse a command buffer and finish recording the current one.
-					driver->command_buffer_end(r_command_buffer);
-
-					while (r_command_buffer_pool.buffers_used >= r_command_buffer_pool.buffers.size()) {
-						RDD::CommandBufferID command_buffer = driver->command_buffer_create(r_command_buffer_pool.pool);
-						RDD::SemaphoreID command_semaphore = driver->semaphore_create();
-						r_command_buffer_pool.buffers.push_back(command_buffer);
-						r_command_buffer_pool.semaphores.push_back(command_semaphore);
-					}
-
-					// Start recording on the next usable command buffer from the pool.
-					uint32_t command_buffer_index = r_command_buffer_pool.buffers_used++;
-					r_command_buffer = r_command_buffer_pool.buffers[command_buffer_index];
-					driver->command_buffer_begin(r_command_buffer);
+					_next_command_buffer(r_command_buffer, r_command_buffer_pool);
 				}
 
 				const RecordedComputeListCommand *compute_list_command = reinterpret_cast<const RecordedComputeListCommand *>(command);
@@ -1235,21 +1233,15 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 
 				const RecordedDrawListCommand *draw_list_command = reinterpret_cast<const RecordedDrawListCommand *>(command);
 
+				const bool window_apart = draw_list_command->split_cmd_buffer && r_command_buffer_pool.window_apart;
 				if (draw_list_command->split_cmd_buffer) {
-					// Create or reuse a command buffer and finish recording the current one.
-					driver->command_buffer_end(r_command_buffer);
-
-					while (r_command_buffer_pool.buffers_used >= r_command_buffer_pool.buffers.size()) {
-						RDD::CommandBufferID command_buffer = driver->command_buffer_create(r_command_buffer_pool.pool);
-						RDD::SemaphoreID command_semaphore = driver->semaphore_create();
-						r_command_buffer_pool.buffers.push_back(command_buffer);
-						r_command_buffer_pool.semaphores.push_back(command_semaphore);
+					if (window_apart && r_command_buffer_pool.end_stamp_pool) {
+						driver->command_timestamp_write(r_command_buffer, r_command_buffer_pool.end_stamp_pool, r_command_buffer_pool.end_stamp_index);
 					}
-
-					// Start recording on the next usable command buffer from the pool.
-					uint32_t command_buffer_index = r_command_buffer_pool.buffers_used++;
-					r_command_buffer = r_command_buffer_pool.buffers[command_buffer_index];
-					driver->command_buffer_begin(r_command_buffer);
+					_next_command_buffer(r_command_buffer, r_command_buffer_pool);
+					if (window_apart) {
+						r_command_buffer_pool.window_buffer = r_command_buffer_pool.buffers_used - 1;
+					}
 				}
 
 				const VectorView clear_values(draw_list_command->clear_values(), draw_list_command->clear_values_count);
@@ -1306,6 +1298,9 @@ void RenderingDeviceGraph::_run_render_commands(int32_t p_level, const RecordedC
 					if (unlikely(draw_list_times.enabled)) {
 						draw_list_times.replay_usec += OS::get_singleton()->get_ticks_usec() - replay_start - (draw_list_times.wait_usec - replay_wait);
 					}
+				}
+				if (window_apart && (!r_command_buffer_pool.in_last_level || i + 1 < p_sorted_commands_count)) {
+					_next_command_buffer(r_command_buffer, r_command_buffer_pool);
 				}
 			} break;
 			case RecordedCommand::TYPE_TEXTURE_CLEAR_COLOR: {
@@ -2825,6 +2820,7 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 		// No commands have been logged, do nothing.
 		return;
 	}
+	r_command_buffer_pool.in_last_level = false;
 
 	static const bool garden_rdg_prof = OS::get_singleton() && !OS::get_singleton()->get_environment("GARDEN_END_PROF").is_empty();
 	const uint64_t grdg_t0 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
@@ -3019,6 +3015,7 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			const uint64_t gb0 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
 			_group_barriers_for_render_commands(r_command_buffer, level_command_ptr, level_command_count, p_full_barriers);
 			const uint64_t gb1 = unlikely(garden_rdg_prof) ? OS::get_singleton()->get_ticks_usec() : 0;
+			r_command_buffer_pool.in_last_level = true;
 			_run_render_commands(current_level, level_command_ptr, level_command_count, r_command_buffer, r_command_buffer_pool, current_label_index, current_label_level);
 			if (unlikely(garden_rdg_prof)) {
 				const uint64_t gb2 = OS::get_singleton()->get_ticks_usec();
@@ -3040,6 +3037,7 @@ void RenderingDeviceGraph::end(bool p_reorder_commands, bool p_full_barriers, RD
 			}
 			for (uint32_t i = 0; i < command_count; i++) {
 				_group_barriers_for_render_commands(r_command_buffer, &commands_sorted[i], 1, p_full_barriers);
+				r_command_buffer_pool.in_last_level = i + 1 == command_count;
 				_run_render_commands(i, &commands_sorted[i], 1, r_command_buffer, r_command_buffer_pool, current_label_index, current_label_level);
 			}
 		}

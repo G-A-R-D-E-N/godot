@@ -45,16 +45,47 @@
 #include "GardenCore/rendering/pt_denoiser/pt_denoiser_dlss_rr.h"
 #endif
 
+RID RendererCompositorRD::_copy_for_window_queue(RID p_picture) {
+	RD *rd = RD::get_singleton();
+	const RD::TextureFormat picture = rd->texture_get_format(p_picture);
+	RD::TextureFormat wanted;
+	wanted.format = picture.format;
+	wanted.width = picture.width;
+	wanted.height = picture.height;
+	wanted.usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_CAN_COPY_TO_BIT;
+	if (!window_copies.is_empty()) {
+		const RD::TextureFormat made = rd->texture_get_format(window_copies[0]);
+		if (made.format != wanted.format || made.width != wanted.width || made.height != wanted.height) {
+			for (const RID &copy : window_copies) {
+				render_target_descriptors.erase(copy);
+				rd->free_rid(copy);
+			}
+			window_copies.clear();
+		}
+	}
+	while (window_copies.size() < rd->get_frame_delay()) {
+		window_copies.push_back(rd->texture_create(wanted, RD::TextureView()));
+	}
+	next_window_copy = (next_window_copy + 1) % window_copies.size();
+	rd->texture_copy(p_picture, window_copies[next_window_copy], Vector3(), Vector3(), Vector3(wanted.width, wanted.height, 1), 0, 0, 0, 0);
+	return window_copies[next_window_copy];
+}
+
 void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::WindowID p_screen, const RenderingServerTypes::BlitToScreen *p_render_targets, int p_amount) {
 	static const bool leave_window_alone = OS::get_singleton()->get_environment("GARDEN_NO_WINDOW_PICTURE") == "1";
 	if (unlikely(leave_window_alone)) {
 		return;
 	}
 
-	Error err = RD::get_singleton()->screen_prepare_for_drawing(p_screen);
+	const bool one_plain_picture = p_amount == 1 && !p_render_targets[0].lens_distortion.apply && !p_render_targets[0].multi_view.use_layer;
+	Error err = RD::get_singleton()->screen_prepare_for_drawing(p_screen, one_plain_picture);
 	if (err != OK) {
 		// Window is minimized and does not have valid swapchain, skip drawing without printing errors.
 		return;
+	}
+	RID window_copy;
+	if (RD::get_singleton()->screen_draws_apart()) {
+		window_copy = _copy_for_window_queue(texture_storage->render_target_get_rd_texture(p_render_targets[0].render_target));
 	}
 
 	BlitPipelines blit_pipelines = _get_blit_pipelines_for_format(RD::get_singleton()->screen_get_framebuffer_format(p_screen));
@@ -69,7 +100,7 @@ void RendererCompositorRD::blit_render_targets_to_screen(DisplayServerEnums::Win
 	const float reference_multiplier = _compute_reference_multiplier(color_space, reference_luminance, linear_luminance_scale);
 
 	for (int i = 0; i < p_amount; i++) {
-		RID rd_texture = texture_storage->render_target_get_rd_texture(p_render_targets[i].render_target);
+		RID rd_texture = window_copy.is_valid() ? window_copy : texture_storage->render_target_get_rd_texture(p_render_targets[i].render_target);
 		ERR_CONTINUE(rd_texture.is_null());
 
 		BlitMode mode = p_render_targets[i].lens_distortion.apply ? BLIT_MODE_LENS : (p_render_targets[i].multi_view.use_layer ? BLIT_MODE_USE_LAYER : BLIT_MODE_NORMAL);
@@ -212,6 +243,9 @@ void RendererCompositorRD::finalize() {
 
 	//only need to erase these, the rest are erased by cascade
 	blit.shader.version_free(blit.shader_version);
+	for (const RID &copy : window_copies) {
+		RD::get_singleton()->free_rid(copy);
+	}
 	RD::get_singleton()->free_rid(blit.index_buffer);
 	RD::get_singleton()->free_rid(blit.sampler);
 }

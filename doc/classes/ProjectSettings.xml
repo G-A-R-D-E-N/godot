@@ -4310,6 +4310,9 @@
 			If [code]true[/code], the copy of the finished picture into the window is sent to the GPU as a separate piece of work after the rest of the frame. If [code]false[/code], it is sent together with the frame, which saves the GPU one hand-over per frame, but all color passes of the frame then wait until the window has a free image. The picture is the same in both cases.
 			[b]Note:[/b] This property is only read when the project starts. Only used by the Vulkan driver.
 		</member>
+		<member name="rendering/rendering_device/vsync/copy_to_window_on_own_queue" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the finished picture is copied into the window on a second graphics queue, from a copy of the picture. That queue waits until the window has a free image, while the main queue goes on with the next picture. Every picture is still sent to the window. Works with the Vulkan driver, with a single window, and needs [member rendering/rendering_device/vsync/copy_to_window_on_its_own]. The three copies take as much video memory as three window pictures.
+		</member>
 		<member name="rendering/rendering_device/vsync/test_present_every" type="int" setter="" getter="" default="1">
 			Only every frame with this step is shown in the window. Values above [code]1[/code] are only meant for measuring how much time showing a frame takes.
 			[b]Note:[/b] This property is only read when the project starts.
