@@ -2963,6 +2963,22 @@
 		<member name="rendering/camera/depth_of_field/depth_of_field_use_jitter" type="bool" setter="" getter="" default="false">
 			If [code]true[/code], jitters DOF samples to make effect slightly blurrier and hide lines created from low sample rates. This can result in a slightly grainy appearance when used with a low number of samples.
 		</member>
+		<member name="rendering/camera/motion_blur/enabled" type="bool" setter="" getter="" default="false">
+			If [code]true[/code], the picture is blurred along the path that the camera took while the shutter was open. The motion is derived from the depth buffer and the last camera poses, so no motion vectors are needed; objects that move on their own are not blurred. Costs nothing while the camera stands still. Can be changed at run-time.
+			[b]Note:[/b] Only supported in the Forward+ rendering method, without MSAA, with one view and a perspective camera.
+		</member>
+		<member name="rendering/camera/motion_blur/max_height_share" type="float" setter="" getter="" default="0.03">
+			The longest blur of [member rendering/camera/motion_blur/enabled], as a share of the height of the picture.
+		</member>
+		<member name="rendering/camera/motion_blur/samples" type="int" setter="" getter="" default="8">
+			The number of samples that [member rendering/camera/motion_blur/enabled] takes along the path of a pixel.
+		</member>
+		<member name="rendering/camera/motion_blur/sharp_distance" type="float" setter="" getter="" default="1.0">
+			Surfaces nearer to the camera than this stay sharp with [member rendering/camera/motion_blur/enabled], such as an item held in front of the camera. The blur reaches its full length at twice this distance.
+		</member>
+		<member name="rendering/camera/motion_blur/shutter_milliseconds" type="float" setter="" getter="" default="8.3">
+			How long the shutter of [member rendering/camera/motion_blur/enabled] is open. The length of the blur does not depend on the frame rate.
+		</member>
 		<member name="rendering/driver/depth_prepass/disable_for_vendors" type="String" setter="" getter="" default="&quot;PowerVR,Mali,Adreno,Apple&quot;">
 			Disables [member rendering/driver/depth_prepass/enable] conditionally for certain vendors. By default, disables the depth prepass for mobile devices as mobile devices do not benefit from the depth prepass due to their unique architecture.
 		</member>

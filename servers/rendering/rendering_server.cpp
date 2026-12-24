@@ -3869,6 +3869,12 @@ void RenderingServer::init() {
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/depth_of_field/depth_of_field_bokeh_quality", PROPERTY_HINT_ENUM, "Very Low (Fastest),Low (Fast),Medium (Average),High (Slow)"), 1);
 	GLOBAL_DEF("rendering/camera/depth_of_field/depth_of_field_use_jitter", false);
 
+	GLOBAL_DEF("rendering/camera/motion_blur/enabled", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/camera/motion_blur/shutter_milliseconds", PROPERTY_HINT_RANGE, "0.5,50,0.1,suffix:ms"), 8.3);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/camera/motion_blur/max_height_share", PROPERTY_HINT_RANGE, "0.001,0.2,0.001"), 0.03);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/camera/motion_blur/sharp_distance", PROPERTY_HINT_RANGE, "0.05,20,0.01,suffix:m"), 1.0);
+	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/camera/motion_blur/samples", PROPERTY_HINT_RANGE, "2,32,1"), 8);
+
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log", false);
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log_hdr", false);
 	GLOBAL_DEF("rendering/environment/auto_exposure/clamp_adjust", true);

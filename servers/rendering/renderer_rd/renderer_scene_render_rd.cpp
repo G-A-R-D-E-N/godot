@@ -922,6 +922,22 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 	}
 #endif
 
+	if (can_use_effects && can_use_storage && rb->get_view_count() == 1 && !p_use_msaa && !p_render_data->scene_data->cam_orthogonal && GLOBAL_GET_CACHED(bool, "rendering/camera/motion_blur/enabled")) {
+		RENDER_TIMESTAMP("Camera Motion Blur");
+		if (!camera_motion_blur) {
+			camera_motion_blur = memnew(RendererRD::CameraMotionBlur);
+		}
+		RendererRD::CameraMotionBlur::Settings motion_blur;
+		motion_blur.shutter_seconds = GLOBAL_GET_CACHED(double, "rendering/camera/motion_blur/shutter_milliseconds") * 0.001;
+		motion_blur.max_height_share = GLOBAL_GET_CACHED(float, "rendering/camera/motion_blur/max_height_share");
+		motion_blur.sharp_distance = GLOBAL_GET_CACHED(float, "rendering/camera/motion_blur/sharp_distance");
+		motion_blur.samples = GLOBAL_GET_CACHED(uint32_t, "rendering/camera/motion_blur/samples");
+		const RID blurred = camera_motion_blur->process(rb, color_texture, color_size, p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform, time, rb->get_history_reset() || rb->get_history_cut(), motion_blur);
+		if (blurred.is_valid()) {
+			color_texture = blurred;
+		}
+	}
+
 	{
 		RENDER_TIMESTAMP("Tonemap");
 		RD::get_singleton()->draw_command_begin_label("Tonemap");
@@ -2321,6 +2337,9 @@ RendererSceneRenderRD::~RendererSceneRenderRD() {
 	memdelete(forward_id_storage);
 
 	memdelete(bokeh_dof);
+	if (camera_motion_blur) {
+		memdelete(camera_motion_blur);
+	}
 	memdelete(copy_effects);
 	memdelete(debug_effects);
 	memdelete(luminance);
