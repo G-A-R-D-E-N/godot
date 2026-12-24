@@ -108,6 +108,7 @@ void VisbufGeometryPool::choose_steps(const VisbufStepChooser::View &p_view) {
 		choice.view.used_bytes = get_used_bytes() + waiting_bytes;
 	}
 	choice.task_id = wtp->add_native_task(&_choose_steps_worker, step_choice, false, "VisbufStepChoice");
+	wtp->move_task_to_front(choice.task_id);
 }
 
 VisbufGeometryPool::StepTree *VisbufGeometryPool::_find_step_tree_locked(const VisbufStepChooser::Change &p_change) {
