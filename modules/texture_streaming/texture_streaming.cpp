@@ -815,7 +815,8 @@ void TextureStreaming::_feedback_buffer_process(uint64_t p_ticks_msec) {
 			state->pending_reload_mip.store(candidate.target_mip, std::memory_order_relaxed);
 			ReloadRequest request;
 			request.state = candidate.state_rid;
-			request.rank = _rank_reload(cur, candidate.target_mip, state->requested_tick_msec == 0 ? UINT64_MAX : candidate.inactivity_msec, free_memory_first);
+			const uint64_t unseen_msec = state->keep_full ? 0 : (state->requested_tick_msec == 0 ? UINT64_MAX : candidate.inactivity_msec);
+			request.rank = _rank_reload(cur, candidate.target_mip, unseen_msec, free_memory_first);
 			new_reloads.push_back(request);
 		}
 	}
