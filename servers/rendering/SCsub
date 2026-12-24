@@ -42,7 +42,6 @@ if env["rendering_device"]:
     env.add_source_files(env.servers_sources, "rendering_device_graph_encoded_draws.cpp")
     env.add_source_files(env.servers_sources, "rendering_device_graph_mesh.cpp")
     env.add_source_files(env.servers_sources, "rendering_device_graph_secondary.cpp")
-    env.add_source_files(env.servers_sources, "rendering_device_graph_usages.cpp")
     env.add_source_files(env.servers_sources, "rendering_shader_container.cpp")
 
     SConscript("renderer_rd/SCsub")
