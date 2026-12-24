@@ -347,7 +347,6 @@ private:
 
 	SelfList<Material>::List material_update_list;
 	Mutex material_update_list_mutex;
-	std::atomic<uint64_t> visbuf_material_epoch = { 1 };
 	std::atomic<bool> visbuf_notes_changes = { false };
 	SpinLock visbuf_changes_lock;
 	HashSet<RID> visbuf_changed_materials;
@@ -547,9 +546,6 @@ public:
 	void visbuf_look_up_again(RID p_material);
 	void visbuf_note_changes(bool p_enabled);
 	void visbuf_take_changed_materials(HashSet<RID> &r_materials);
-	_FORCE_INLINE_ uint64_t get_visbuf_material_epoch() const {
-		return visbuf_material_epoch.load(std::memory_order_relaxed);
-	}
 
 	virtual void material_set_next_pass(RID p_material, RID p_next_material) override;
 	RID material_get_next_pass(RID p_material) const;

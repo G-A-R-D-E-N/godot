@@ -1014,15 +1014,20 @@ uint64_t VisbufGeometryPool::_retry_waiting_jobs(const CommitTarget &p_target, u
 	for (uint32_t i = 0; i < looks && taken_bytes < p_byte_budget; i++) {
 		waiting_at = waiting_at < waiting_jobs.size() ? waiting_at : 0u;
 		AsyncBuildJob *job = waiting_jobs[waiting_at];
+		bool held = false;
+		{
+			MutexLock lock(pool_mutex);
+			held = ranges_by_content.has(job->packed.key);
+		}
 		const uint64_t bytes = job->packed.get_bytes();
-		if (taken_bytes + bytes > room && p_target.is_token_valid(p_target.userdata, job->mesh_rid, job->token)) {
+		if (!held && taken_bytes + bytes > room && p_target.is_token_valid(p_target.userdata, job->mesh_rid, job->token)) {
 			waiting_at++;
 			continue;
 		}
 		waiting_jobs.remove_at_unordered(waiting_at);
 		waiting_tokens.erase(job->token);
 		waiting_bytes -= bytes;
-		taken_bytes += bytes;
+		taken_bytes += held ? 0u : bytes;
 		_finish_job(job, p_target);
 	}
 	return taken_bytes;
