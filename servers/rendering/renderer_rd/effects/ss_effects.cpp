@@ -1790,11 +1790,12 @@ bool SSEffects::gtao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers
 		return false;
 	}
 
-	if (p_gtao_buffers.half_size != p_settings.half_size || p_gtao_buffers.bent_normals != p_settings.bent_normals || p_gtao_buffers.work_size != work_size) {
+	if (p_gtao_buffers.half_size != p_settings.half_size || p_gtao_buffers.bent_normals != p_settings.bent_normals || p_gtao_buffers.normals_from_depth != p_settings.normals_from_depth || p_gtao_buffers.work_size != work_size) {
 		p_render_buffers->clear_context(RB_SCOPE_GTAO);
 	}
 	p_gtao_buffers.half_size = p_settings.half_size;
 	p_gtao_buffers.bent_normals = p_settings.bent_normals;
+	p_gtao_buffers.normals_from_depth = p_settings.normals_from_depth;
 	p_gtao_buffers.work_size = work_size;
 
 	if (p_render_buffers->has_texture(RB_SCOPE_SSAO, RB_DEINTERLEAVED)) {
@@ -1803,7 +1804,9 @@ bool SSEffects::gtao_allocate_buffers(Ref<RenderSceneBuffersRD> p_render_buffers
 
 	const uint32_t usage_bits = RD::TEXTURE_USAGE_SAMPLING_BIT | RD::TEXTURE_USAGE_STORAGE_BIT;
 	p_render_buffers->create_texture(RB_SCOPE_GTAO, RB_GTAO_DEPTH, RD::DATA_FORMAT_R32_SFLOAT, usage_bits, RD::TEXTURE_SAMPLES_1, work_size, 0, GTAO_DEPTH_MIPMAPS);
-	p_render_buffers->create_texture(RB_SCOPE_GTAO, RB_GTAO_NORMAL, RD::DATA_FORMAT_R32_UINT, usage_bits, RD::TEXTURE_SAMPLES_1, work_size);
+	if (!p_settings.normals_from_depth || p_settings.bent_normals) {
+		p_render_buffers->create_texture(RB_SCOPE_GTAO, RB_GTAO_NORMAL, RD::DATA_FORMAT_R32_UINT, usage_bits, RD::TEXTURE_SAMPLES_1, work_size);
+	}
 	p_render_buffers->create_texture(RB_SCOPE_GTAO, RB_GTAO_TERM, RD::DATA_FORMAT_R32_UINT, usage_bits, RD::TEXTURE_SAMPLES_1, work_size);
 	p_render_buffers->create_texture(RB_SCOPE_GTAO, RB_GTAO_TERM_PONG, RD::DATA_FORMAT_R32_UINT, usage_bits, RD::TEXTURE_SAMPLES_1, work_size);
 	p_render_buffers->create_texture(RB_SCOPE_GTAO, RB_EDGES, RD::DATA_FORMAT_R8_UNORM, usage_bits, RD::TEXTURE_SAMPLES_1, work_size);
@@ -1873,7 +1876,7 @@ void SSEffects::generate_gtao(Ref<RenderSceneBuffersRD> p_render_buffers, GTAORe
 
 	RID depth_texture = p_render_buffers->get_depth_texture(p_view);
 	RID working_depth = p_render_buffers->get_texture_slice(RB_SCOPE_GTAO, RB_GTAO_DEPTH, p_view, 0, 1, GTAO_DEPTH_MIPMAPS);
-	RID working_normal = p_render_buffers->get_texture_slice(RB_SCOPE_GTAO, RB_GTAO_NORMAL, p_view, 0);
+	RID working_normal = normals_from_depth ? RID() : p_render_buffers->get_texture_slice(RB_SCOPE_GTAO, RB_GTAO_NORMAL, p_view, 0);
 	RID edges = p_render_buffers->get_texture_slice(RB_SCOPE_GTAO, RB_EDGES, p_view, 0);
 	RID terms[2] = {
 		p_render_buffers->get_texture_slice(RB_SCOPE_GTAO, RB_GTAO_TERM, p_view, 0),

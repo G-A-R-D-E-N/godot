@@ -224,6 +224,7 @@ public:
 	struct GTAORenderBuffers {
 		bool half_size = false;
 		bool bent_normals = false;
+		bool normals_from_depth = false;
 		Size2i work_size;
 	};
 
