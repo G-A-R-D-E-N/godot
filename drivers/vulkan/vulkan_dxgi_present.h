@@ -33,7 +33,10 @@
 #include <drivers/vulkan/godot_vulkan.h>
 
 class VulkanDxgiPresent {
+public:
 	struct Data;
+
+private:
 	Data *data = nullptr;
 
 	VulkanDxgiPresent() {}
@@ -55,9 +58,11 @@ public:
 	VkImage get_image(uint32_t p_image) const;
 	uint32_t take_next_image();
 
-	VkSemaphore get_semaphore() const;
-	uint64_t get_wait_value(uint32_t p_image) const;
-	uint64_t get_signal_value() const;
+	bool fits_window() const;
+	VkSemaphore get_drawn_semaphore() const;
+	VkSemaphore get_copied_semaphore() const;
+	uint64_t get_picture_to_wait_for(uint32_t p_image) const;
+	uint64_t get_next_picture() const;
 	bool present(uint32_t p_image);
 
 	~VulkanDxgiPresent();

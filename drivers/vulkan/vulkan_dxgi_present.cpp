@@ -60,16 +60,19 @@ struct VulkanDxgiPresent::Data {
 	HWND window = nullptr;
 	PFN_vkGetMemoryWin32HandlePropertiesKHR get_memory_handle_properties = nullptr;
 	PFN_vkImportSemaphoreWin32HandleKHR import_semaphore_handle = nullptr;
-	VkSemaphore semaphore = VK_NULL_HANDLE;
+	VkSemaphore drawn_semaphore = VK_NULL_HANDLE;
+	VkSemaphore copied_semaphore = VK_NULL_HANDLE;
 
 	ComPtr<IDXGIFactory5> factory;
 	ComPtr<ID3D11Device5> device;
 	ComPtr<ID3D11DeviceContext4> context;
-	ComPtr<ID3D11Fence> fence;
+	ComPtr<ID3D11Fence> drawn_fence;
+	ComPtr<ID3D11Fence> copied_fence;
 	ComPtr<IDXGISwapChain1> swap_chain;
 
 	LocalVector<Image> images;
-	uint64_t last_value = 0;
+	uint64_t last_picture = 0;
+	RECT client = {};
 	uint32_t next_image = 0;
 	bool can_tear = false;
 	bool is_lost = false;
@@ -77,6 +80,30 @@ struct VulkanDxgiPresent::Data {
 	UINT present_flags = 0;
 	UINT swap_chain_flags = 0;
 };
+
+static bool _create_shared_fence(const VulkanDxgiPresent::Data &p_data, ComPtr<ID3D11Fence> &r_fence, VkSemaphore &r_semaphore) {
+	HANDLE handle = nullptr;
+	if (FAILED(p_data.device->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&r_fence))) || FAILED(r_fence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &handle))) {
+		return false;
+	}
+	VkSemaphoreTypeCreateInfo type_info = {};
+	type_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+	type_info.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+	VkSemaphoreCreateInfo semaphore_info = {};
+	semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+	semaphore_info.pNext = &type_info;
+	VkResult err = vkCreateSemaphore(p_data.vk_device, &semaphore_info, nullptr, &r_semaphore);
+	if (err == VK_SUCCESS) {
+		VkImportSemaphoreWin32HandleInfoKHR import_info = {};
+		import_info.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR;
+		import_info.semaphore = r_semaphore;
+		import_info.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D11_FENCE_BIT;
+		import_info.handle = handle;
+		err = p_data.import_semaphore_handle(p_data.vk_device, &import_info);
+	}
+	CloseHandle(handle);
+	return err == VK_SUCCESS;
+}
 
 static DXGI_FORMAT _get_dxgi_format(VkFormat p_format) {
 	return p_format == VK_FORMAT_B8G8R8A8_UNORM ? DXGI_FORMAT_B8G8R8A8_UNORM : (p_format == VK_FORMAT_R8G8B8A8_UNORM ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_UNKNOWN);
@@ -97,11 +124,11 @@ VulkanDxgiPresent *VulkanDxgiPresent::create(VkPhysicalDevice p_physical_device,
 }
 
 bool VulkanDxgiPresent::_initialize(VkPhysicalDevice p_physical_device, VkDevice p_device, PFN_vkGetDeviceProcAddr p_get_device_proc, PFN_vkGetPhysicalDeviceProperties2 p_get_properties, void *p_window) {
+	Data &d = *data;
+	d.vk_device = p_device;
 	if (p_window == nullptr || p_get_device_proc == nullptr || p_get_properties == nullptr) {
 		return false;
 	}
-	Data &d = *data;
-	d.vk_device = p_device;
 	d.window = HWND(p_window);
 	d.get_memory_handle_properties = PFN_vkGetMemoryWin32HandlePropertiesKHR(p_get_device_proc(p_device, "vkGetMemoryWin32HandlePropertiesKHR"));
 	d.import_semaphore_handle = PFN_vkImportSemaphoreWin32HandleKHR(p_get_device_proc(p_device, "vkImportSemaphoreWin32HandleKHR"));
@@ -150,27 +177,7 @@ bool VulkanDxgiPresent::_initialize(VkPhysicalDevice p_physical_device, VkDevice
 		dxgi_device->SetMaximumFrameLatency(16);
 	}
 
-	HANDLE fence_handle = nullptr;
-	if (FAILED(d.device->CreateFence(0, D3D11_FENCE_FLAG_SHARED, IID_PPV_ARGS(&d.fence))) || FAILED(d.fence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &fence_handle))) {
-		return false;
-	}
-	VkSemaphoreTypeCreateInfo type_info = {};
-	type_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
-	type_info.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-	VkSemaphoreCreateInfo semaphore_info = {};
-	semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
-	semaphore_info.pNext = &type_info;
-	VkResult err = vkCreateSemaphore(p_device, &semaphore_info, nullptr, &d.semaphore);
-	if (err == VK_SUCCESS) {
-		VkImportSemaphoreWin32HandleInfoKHR import_info = {};
-		import_info.sType = VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR;
-		import_info.semaphore = d.semaphore;
-		import_info.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D11_FENCE_BIT;
-		import_info.handle = fence_handle;
-		err = d.import_semaphore_handle(p_device, &import_info);
-	}
-	CloseHandle(fence_handle);
-	return err == VK_SUCCESS;
+	return _create_shared_fence(d, d.drawn_fence, d.drawn_semaphore) && _create_shared_fence(d, d.copied_fence, d.copied_semaphore);
 }
 
 bool VulkanDxgiPresent::_create_image(uint32_t p_width, uint32_t p_height, VkFormat p_format) {
@@ -248,6 +255,7 @@ bool VulkanDxgiPresent::resize(uint32_t p_width, uint32_t p_height, VkFormat p_f
 	if (d.is_lost) {
 		return false;
 	}
+	GetClientRect(d.window, &d.client);
 	const bool tears = p_present_mode == VK_PRESENT_MODE_IMMEDIATE_KHR && d.can_tear;
 	d.sync_interval = p_present_mode == VK_PRESENT_MODE_FIFO_KHR || p_present_mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? 1 : 0;
 	d.present_flags = tears ? DXGI_PRESENT_ALLOW_TEARING : 0;
@@ -283,14 +291,14 @@ bool VulkanDxgiPresent::resize(uint32_t p_width, uint32_t p_height, VkFormat p_f
 
 void VulkanDxgiPresent::_wait_for_copies() {
 	Data &d = *data;
-	if (d.context == nullptr || d.fence == nullptr || d.last_value == 0) {
+	if (d.last_picture == 0) {
 		return;
 	}
 	d.context->ClearState();
 	d.context->Flush();
 	const HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 	if (event != nullptr) {
-		if (SUCCEEDED(d.fence->SetEventOnCompletion(d.last_value, event))) {
+		if (SUCCEEDED(d.copied_fence->SetEventOnCompletion(d.last_picture, event))) {
 			WaitForSingleObject(event, 2000);
 		}
 		CloseHandle(event);
@@ -325,32 +333,40 @@ uint32_t VulkanDxgiPresent::take_next_image() {
 	return image;
 }
 
-VkSemaphore VulkanDxgiPresent::get_semaphore() const {
-	return data->semaphore;
+bool VulkanDxgiPresent::fits_window() const {
+	RECT client = {};
+	GetClientRect(data->window, &client);
+	return EqualRect(&client, &data->client);
 }
 
-uint64_t VulkanDxgiPresent::get_wait_value(uint32_t p_image) const {
+VkSemaphore VulkanDxgiPresent::get_drawn_semaphore() const {
+	return data->drawn_semaphore;
+}
+
+VkSemaphore VulkanDxgiPresent::get_copied_semaphore() const {
+	return data->copied_semaphore;
+}
+
+uint64_t VulkanDxgiPresent::get_picture_to_wait_for(uint32_t p_image) const {
 	return data->images[p_image].free_at;
 }
 
-uint64_t VulkanDxgiPresent::get_signal_value() const {
-	return data->last_value + 1;
+uint64_t VulkanDxgiPresent::get_next_picture() const {
+	return data->last_picture + 1;
 }
 
 bool VulkanDxgiPresent::present(uint32_t p_image) {
 	Data &d = *data;
-	const uint64_t drawn = d.last_value + 1;
-	const uint64_t copied = d.last_value + 2;
-	d.last_value = copied;
+	const uint64_t picture = ++d.last_picture;
 	Data::Image &image = d.images[p_image];
-	image.free_at = copied;
+	image.free_at = picture;
 	ComPtr<ID3D11Texture2D> target;
 	HRESULT result = d.swap_chain->GetBuffer(0, IID_PPV_ARGS(&target));
+	d.context->Wait(d.drawn_fence.Get(), picture);
 	if (SUCCEEDED(result)) {
-		d.context->Wait(d.fence.Get(), drawn);
 		d.context->CopyResource(target.Get(), image.texture.Get());
 	}
-	d.context->Signal(d.fence.Get(), copied);
+	d.context->Signal(d.copied_fence.Get(), picture);
 	if (SUCCEEDED(result)) {
 		result = d.swap_chain->Present(d.sync_interval, d.present_flags);
 	}
@@ -363,10 +379,8 @@ bool VulkanDxgiPresent::present(uint32_t p_image) {
 
 VulkanDxgiPresent::~VulkanDxgiPresent() {
 	release_images();
-	_wait_for_copies();
-	if (data->semaphore != VK_NULL_HANDLE) {
-		vkDestroySemaphore(data->vk_device, data->semaphore, nullptr);
-	}
+	vkDestroySemaphore(data->vk_device, data->drawn_semaphore, nullptr);
+	vkDestroySemaphore(data->vk_device, data->copied_semaphore, nullptr);
 	data->swap_chain.Reset();
 	if (data->context != nullptr) {
 		data->context->ClearState();
@@ -409,15 +423,23 @@ uint32_t VulkanDxgiPresent::take_next_image() {
 	return 0;
 }
 
-VkSemaphore VulkanDxgiPresent::get_semaphore() const {
+bool VulkanDxgiPresent::fits_window() const {
+	return true;
+}
+
+VkSemaphore VulkanDxgiPresent::get_drawn_semaphore() const {
 	return VK_NULL_HANDLE;
 }
 
-uint64_t VulkanDxgiPresent::get_wait_value(uint32_t p_image) const {
+VkSemaphore VulkanDxgiPresent::get_copied_semaphore() const {
+	return VK_NULL_HANDLE;
+}
+
+uint64_t VulkanDxgiPresent::get_picture_to_wait_for(uint32_t p_image) const {
 	return 0;
 }
 
-uint64_t VulkanDxgiPresent::get_signal_value() const {
+uint64_t VulkanDxgiPresent::get_next_picture() const {
 	return 0;
 }
 

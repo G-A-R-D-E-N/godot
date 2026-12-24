@@ -3554,8 +3554,8 @@ Error RenderingDeviceDriverVulkan::command_queue_execute_and_present(CommandQueu
 			const SwapChain *swap_chain = (const SwapChain *)(p_swap_chains[i].id);
 			if (swap_chain->dxgi_present != nullptr) {
 				signal_values.resize_initialized(signal_semaphores.size());
-				signal_semaphores.push_back(swap_chain->dxgi_present->get_semaphore());
-				signal_values.push_back(swap_chain->dxgi_present->get_signal_value());
+				signal_semaphores.push_back(swap_chain->dxgi_present->get_drawn_semaphore());
+				signal_values.push_back(swap_chain->dxgi_present->get_next_picture());
 				continue;
 			}
 			VkSemaphore semaphore = swap_chain->present_semaphores[swap_chain->image_index];
@@ -4028,7 +4028,7 @@ void RenderingDeviceDriverVulkan::_free_dxgi_present(SwapChain *p_swap_chain) {
 		return;
 	}
 	if (p_swap_chain->dxgi_command_queue != nullptr) {
-		const VkSemaphore semaphore = p_swap_chain->dxgi_present->get_semaphore();
+		const VkSemaphore semaphore = p_swap_chain->dxgi_present->get_copied_semaphore();
 		MutexLock lock(p_swap_chain->dxgi_command_queue->semaphores_mutex);
 		LocalVector<Pair<VkSemaphore, uint64_t>> &waits = p_swap_chain->dxgi_command_queue->pending_timeline_waits;
 		for (uint32_t i = waits.size(); i > 0; i--) {
@@ -4382,8 +4382,8 @@ Error RenderingDeviceDriverVulkan::swap_chain_resize(CommandQueueID p_cmd_queue,
 	fb_create_info.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO;
 	fb_create_info.renderPass = vk_render_pass;
 	fb_create_info.attachmentCount = 1;
-	fb_create_info.width = surface->width;
-	fb_create_info.height = surface->height;
+	fb_create_info.width = extent.width;
+	fb_create_info.height = extent.height;
 	fb_create_info.layers = 1;
 
 	VkFramebuffer vk_framebuffer;
@@ -4424,7 +4424,7 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	CommandQueue *command_queue = (CommandQueue *)(p_cmd_queue.id);
 	SwapChain *swap_chain = (SwapChain *)(p_swap_chain.id);
 	const bool uses_dxgi = swap_chain->dxgi_present != nullptr && swap_chain->framebuffers.size() > 0;
-	if ((swap_chain->vk_swapchain == VK_NULL_HANDLE && !uses_dxgi) || context_driver->surface_get_needs_resize(swap_chain->surface)) {
+	if ((swap_chain->vk_swapchain == VK_NULL_HANDLE && !uses_dxgi) || context_driver->surface_get_needs_resize(swap_chain->surface) || (uses_dxgi && !swap_chain->dxgi_present->fits_window())) {
 		// The surface does not have a valid swap chain or it indicates it requires a resize.
 		r_resize_required = true;
 		return FramebufferID();
@@ -4433,10 +4433,10 @@ RDD::FramebufferID RenderingDeviceDriverVulkan::swap_chain_acquire_framebuffer(C
 	if (uses_dxgi) {
 		swap_chain->dxgi_command_queue = command_queue;
 		swap_chain->image_index = swap_chain->dxgi_present->take_next_image();
-		const uint64_t free_at = swap_chain->dxgi_present->get_wait_value(swap_chain->image_index);
+		const uint64_t free_at = swap_chain->dxgi_present->get_picture_to_wait_for(swap_chain->image_index);
 		if (free_at > 0) {
 			MutexLock lock(command_queue->semaphores_mutex);
-			command_queue->pending_timeline_waits.push_back({ swap_chain->dxgi_present->get_semaphore(), free_at });
+			command_queue->pending_timeline_waits.push_back({ swap_chain->dxgi_present->get_copied_semaphore(), free_at });
 		}
 		Framebuffer *framebuffer = (Framebuffer *)(swap_chain->framebuffers[swap_chain->image_index].id);
 		framebuffer->swap_chain_acquired = true;
