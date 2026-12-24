@@ -34,7 +34,6 @@
 #include "servers/rendering/renderer_rd/vgeo/visbuf_geometry_pool.h"
 
 #include <cfloat>
-#include <climits>
 #include <cstring>
 
 using namespace RendererRD;

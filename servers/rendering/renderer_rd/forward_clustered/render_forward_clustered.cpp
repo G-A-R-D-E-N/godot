@@ -1308,7 +1308,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			surf->sort.uses_lightmap = 0;
 			surf->uses_lightmap_specular = false;
 
-			if (vb_inst_ok && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && (surf->flags & (VB_SKIP | (p_using_motion_pass ? GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR : 0u))) == 0) {
+			if (vb_inst_ok && (surf->flags & (GeometryInstanceSurfaceDataCache::FLAG_PASS_DEPTH | GeometryInstanceSurfaceDataCache::FLAG_PASS_OPAQUE)) && (surf->flags & (VB_SKIP | (p_using_motion_pass ? own_motion_flags : 0u))) == 0) {
 				if (_try_submit_visbuf_surface(inst, surf, fade_alpha, mesh_storage, visbuf_epoch)) {
 					surf->sort.lod_index = 0;
 					surf->sort.depth_layer = depth_layer;
@@ -1324,7 +1324,7 @@ void RenderForwardClustered::_fill_render_list(RenderListType p_render_list, con
 			}
 
 			if (unlikely(notes_normal_draws)) {
-				_note_normal_draw(inst, surf, vb_inst_ok, (surf->flags & (VB_SKIP | (p_using_motion_pass ? GeometryInstanceSurfaceDataCache::FLAG_USES_MOTION_VECTOR : 0u))) == 0);
+				_note_normal_draw(inst, surf, vb_inst_ok, (surf->flags & (VB_SKIP | (p_using_motion_pass ? own_motion_flags : 0u))) == 0);
 			}
 			if (unlikely(!left_out.is_empty()) && _is_left_out(surf, left_out)) {
 				surf = surf->next;
