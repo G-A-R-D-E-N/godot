@@ -152,7 +152,8 @@ void VisbufPass::find_changed_kept_materials(LocalVector<uint32_t> &r_materials)
 		return;
 	}
 	for (const RID &material : pass.changed_materials) {
-		check(pass.material_table.find_material(material));
+		check(pass.material_table.find_material(material, false));
+		check(pass.material_table.find_material(material, true));
 	}
 }
 

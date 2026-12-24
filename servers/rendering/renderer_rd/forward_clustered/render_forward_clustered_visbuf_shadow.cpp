@@ -42,7 +42,7 @@ bool RenderForwardClustered::_try_submit_visbuf_shadow(GeometryInstanceForwardCl
 	}
 	const bool cut_out = shader->uses_alpha_clip || shader->uses_discard;
 	const bool needs_material = cut_out || shader->uses_vertex;
-	if (!(needs_material ? shader->visbuf_eligible : shader->cluster_eligible)) {
+	if (!shader->cluster_eligible) {
 		return false;
 	}
 	uint32_t meshlet_offset = 0;
@@ -53,7 +53,7 @@ bool RenderForwardClustered::_try_submit_visbuf_shadow(GeometryInstanceForwardCl
 	uint32_t material_id = needs_material ? p_surf->material->visbuf_shadow_id : RendererRD::VisbufPass::get_blank_material_id();
 	const uint64_t epoch = RendererRD::VisbufPass::get_live_material_epoch();
 	if (needs_material && p_surf->material->visbuf_shadow_epoch != epoch) {
-		material_id = RendererRD::VisbufPass::resolve_live_material_id(p_surf->material->get_self(), shader->uses_vertex, cut_out);
+		material_id = RendererRD::VisbufPass::resolve_live_material_id(p_surf->material->get_self(), shader->uses_vertex, cut_out, true);
 		p_surf->material->visbuf_shadow_id = material_id;
 		p_surf->material->visbuf_shadow_epoch = epoch;
 	}

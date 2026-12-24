@@ -417,7 +417,7 @@ uint32_t RenderForwardClustered::_get_cluster_material_id(const SceneShaderForwa
 	if (!p_shader->uses_vertex && !alpha_clip) {
 		return RendererRD::VisbufPass::get_blank_material_id();
 	}
-	const uint32_t id = RendererRD::VisbufPass::resolve_live_material_id(p_material->get_self(), p_shader->uses_vertex, alpha_clip);
+	const uint32_t id = RendererRD::VisbufPass::resolve_live_material_id(p_material->get_self(), p_shader->uses_vertex, alpha_clip, true);
 	return RendererRD::VisbufPass::has_depth_offset(id) ? UINT32_MAX : id;
 }
 

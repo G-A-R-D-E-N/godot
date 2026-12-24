@@ -360,8 +360,8 @@ uint64_t VisbufPass::get_live_material_epoch() {
 	return singleton ? singleton->material_table.get_current_epoch() : 0u;
 }
 
-uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip) {
-	return singleton ? singleton->material_table.get_or_register_material(p_material_rid, p_uses_vertex, p_alpha_clip) : UINT32_MAX;
+uint32_t VisbufPass::resolve_live_material_id(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip, bool p_depth_only) {
+	return singleton ? singleton->material_table.get_or_register_material(p_material_rid, p_uses_vertex, p_alpha_clip, p_depth_only) : UINT32_MAX;
 }
 
 uint32_t VisbufPass::get_blank_material_id() {
@@ -380,8 +380,8 @@ bool VisbufPass::has_depth_offset(uint32_t p_material_id) {
 	return singleton && singleton->material_table.material_has_depth_offset(p_material_id);
 }
 
-uint32_t VisbufPass::get_live_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip) {
-	return singleton ? singleton->material_table.get_material_state(p_material_rid, p_uses_vertex, p_alpha_clip) : uint32_t(VisbufMaterialTable::STATE_PATH_OFF);
+uint32_t VisbufPass::get_live_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip, bool p_depth_only) {
+	return singleton ? singleton->material_table.get_material_state(p_material_rid, p_uses_vertex, p_alpha_clip, p_depth_only) : uint32_t(VisbufMaterialTable::STATE_PATH_OFF);
 }
 
 bool VisbufPass::has_live_submissions() {

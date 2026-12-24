@@ -258,7 +258,7 @@ void RenderForwardClustered::_note_normal_draw(const GeometryInstanceForwardClus
 			reason = mesh_storage->mesh_surface_waits_for_visbuf_meshlets(p_surf->surface) ? "tree_waiting" : "no_tree";
 		}
 	} else if (p_surf->material->visbuf_mat_id == UINT32_MAX) {
-		const uint32_t state = RendererRD::VisbufPass::get_live_material_state(p_surf->material->get_self(), shader->uses_vertex, shader->uses_alpha_clip || shader->uses_discard);
+		const uint32_t state = RendererRD::VisbufPass::get_live_material_state(p_surf->material->get_self(), shader->uses_vertex, shader->uses_alpha_clip || shader->uses_discard, normal_shader);
 		reason = "material_" + itos(int64_t(state) - int64_t(Table::STATE_MATERIAL_REFUSED));
 	} else if (normal_shader && !_mesh_fits_cluster_draw(shader, mesh_storage->mesh_surface_get_format(p_surf->surface), (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID())) {
 		reason = "mesh_data";
@@ -350,7 +350,7 @@ PackedInt32Array RenderForwardClustered::mesh_surfaces_get_cluster_states(const 
 			continue;
 		}
 		const bool alpha_clip = shader->uses_alpha_clip || shader->uses_discard;
-		const uint32_t state = normal_shader && !shader->uses_vertex && !alpha_clip ? uint32_t(Table::STATE_TAKEN) : RendererRD::VisbufPass::get_live_material_state(material, shader->uses_vertex, alpha_clip);
+		const uint32_t state = normal_shader && !shader->uses_vertex && !alpha_clip ? uint32_t(Table::STATE_TAKEN) : RendererRD::VisbufPass::get_live_material_state(material, shader->uses_vertex, alpha_clip, normal_shader);
 		states_ptr[i] = state == Table::STATE_TAKEN && !ready ? uint32_t(Table::STATE_TREE_NOT_READY) : state;
 	}
 	return states;

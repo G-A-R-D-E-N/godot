@@ -109,6 +109,7 @@ private:
 	struct ShaderTraits {
 		bool uses_vertex = false;
 		bool alpha_clip = false;
+		bool depth_only = false;
 	};
 	LocalVector<ShaderTraits> material_traits;
 	LocalVector<uint32_t> free_material_ids;
@@ -117,8 +118,11 @@ private:
 	uint64_t material_sweep_usec = 0;
 	uint32_t material_sweep_at = 0;
 	RID feedback_buffer;
-	HashMap<RID, uint32_t> material_to_id;
-	HashMap<RID, uint32_t> rejected_materials;
+	struct KnownMaterials {
+		HashMap<RID, uint32_t> ids;
+		HashMap<RID, uint32_t> rejected;
+	};
+	KnownMaterials known_materials[2];
 	LocalVector<RID> texture_retry_materials;
 	uint64_t texture_retry_usec = 0;
 	uint32_t reject_counts[REJECT_MAX] = {};
@@ -162,8 +166,8 @@ private:
 	uint64_t sampler_change_frame = 0;
 	static RID _get_rd_texture(RID p_texture, bool p_srgb);
 	uint32_t _register_texture(RID p_tex_rid, bool p_srgb);
-	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, bool p_uses_vertex, bool p_alpha_clip, RejectReason &r_reason);
-	void _reject_material(RID p_material_rid, uint32_t p_version, RejectReason p_reason);
+	bool _extract_material_desc(RID p_material_rid, VisbufMaterialDescGpu &r_desc, const ShaderTraits &p_traits, RejectReason &r_reason);
+	void _reject_material(RID p_material_rid, uint32_t p_version, bool p_depth_only, RejectReason p_reason);
 	void _mark_material_dirty(uint32_t p_id);
 	void _set_material_feedback(uint32_t p_id);
 	void _sweep_materials();
@@ -179,10 +183,10 @@ public:
 	void begin_frame();
 	void set_texture_filter(float p_mipmap_bias, uint32_t p_anisotropy_level);
 	uint32_t get_texture_count() const { return texture_rids.size() - free_texture_slots.size(); }
-	uint32_t get_or_register_material(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false);
-	uint32_t get_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip);
+	uint32_t get_or_register_material(RID p_material_rid, bool p_uses_vertex = false, bool p_alpha_clip = false, bool p_depth_only = false);
+	uint32_t get_material_state(RID p_material_rid, bool p_uses_vertex, bool p_alpha_clip, bool p_depth_only = false);
 	uint32_t get_blank_material();
-	uint32_t find_material(RID p_material_rid) const;
+	uint32_t find_material(RID p_material_rid, bool p_depth_only) const;
 	bool refresh_material(uint32_t p_id);
 	bool flush_and_prepare(RID p_resolve_shader, RID p_hw_shader = RID());
 	void cleanup();
