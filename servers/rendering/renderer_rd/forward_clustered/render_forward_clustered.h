@@ -1012,6 +1012,7 @@ private:
 	static constexpr uint64_t LONGEST_VARIANT_WAIT_MSEC = 30000;
 	static constexpr uint64_t LONGEST_VARIANT_WAIT_STEP_MSEC = 1000;
 	static constexpr uint64_t VARIANT_CHECK_INTERVAL_MSEC = 33;
+	static bool _is_variant_wait_running(const RenderBufferDataForwardClustered::VariantWait &p_wait);
 	bool _are_opaque_variants_ready(RenderBufferDataForwardClustered::VariantWait &r_wait, bool p_requested, const char *p_name);
 
 	bool remember_pipeline_features = false;

@@ -2860,7 +2860,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 	scene_state.skin_from = UINT32_MAX;
 	const RSE::EnvironmentBG background = is_environment(p_render_data->environment) ? environment_get_background(p_render_data->environment) : RSE::ENV_BG_CLEAR_COLOR;
-	if (scene_state.used_sss && !_has_cluster_surfaces() && background != RSE::ENV_BG_KEEP && background != RSE::ENV_BG_CANVAS && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !scene_state.used_opaque_stencil && !using_motion_pass && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart")) {
+	if (scene_state.used_sss && !_has_cluster_surfaces() && background != RSE::ENV_BG_KEEP && background != RSE::ENV_BG_CANVAS && ss_effects && ss_effects->sss_get_quality() != RSE::SUB_SURFACE_SCATTERING_QUALITY_DISABLED && rb_data.is_valid() && !is_reflection_probe && !_is_variant_wait_running(rb_data->separate_specular_wait) && !scene_state.used_opaque_stencil && !using_motion_pass && !ce_needs_separate_specular && !p_render_data->transparent_bg && !(color_pass_flags & (COLOR_PASS_FLAG_MOTION_VECTORS | COLOR_PASS_FLAG_BOUNCE_SOURCE | COLOR_PASS_FLAG_REFLECTION_SOURCE)) && GLOBAL_GET_CACHED(bool, "rendering/environment/subsurface_scattering/draw_skin_apart")) {
 		_move_skin_to_end();
 	}
 	render_list[RENDER_LIST_MOTION].sort_by_key(merge_across_depth);
@@ -5524,8 +5524,12 @@ void RenderForwardClustered::_update_global_pipeline_data_requirements_from_proj
 	global_pipeline_data_required.texture_samples = RenderSceneBuffersRD::msaa_to_samples(RenderSceneBuffersRD::get_nearest_supported_msaa_3d(RSE::ViewportMSAA(msaa_3d_mode), _render_buffers_can_be_storage()));
 }
 
+bool RenderForwardClustered::_is_variant_wait_running(const RenderBufferDataForwardClustered::VariantWait &p_wait) {
+	return !p_wait.over && GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready");
+}
+
 bool RenderForwardClustered::_are_opaque_variants_ready(RenderBufferDataForwardClustered::VariantWait &r_wait, bool p_requested, const char *p_name) {
-	if (r_wait.over || !GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/add_objects_when_pipelines_ready")) {
+	if (!_is_variant_wait_running(r_wait)) {
 		return true;
 	}
 	const uint64_t now_msec = OS::get_singleton()->get_ticks_msec();
