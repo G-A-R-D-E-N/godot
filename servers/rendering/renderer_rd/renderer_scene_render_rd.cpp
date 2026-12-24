@@ -775,7 +775,16 @@ void RendererSceneRenderRD::_render_buffers_post_process_and_tonemap(const Rende
 			if (auto_exposure_meter == RSE::AUTO_EXPOSURE_METER_LOG_HISTOGRAM) {
 				WARN_PRINT_ONCE("The log histogram auto-exposure meter needs the compute effects path; using the mean meter.");
 			}
-			luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_limit(p_render_data->camera_attributes), auto_exposure_adaptation, auto_exposure_adaptation_pivot, auto_exposure_light_limit, auto_exposure_hold);
+			RID skip_depth;
+			float near_depth = 0.0f;
+			const double skip_nearer_than = GLOBAL_GET_CACHED(double, "rendering/environment/auto_exposure/skip_nearer_than");
+			const double z_near = p_render_data->scene_data->view_projection[0].get_z_near();
+			const double z_far = p_render_data->scene_data->view_projection[0].get_z_far();
+			if (skip_nearer_than > z_near && skip_nearer_than < z_far && !p_render_data->scene_data->cam_orthogonal) {
+				skip_depth = rb->get_depth_texture(0);
+				near_depth = z_near * (z_far - skip_nearer_than) / (skip_nearer_than * (z_far - z_near));
+			}
+			luminance->luminance_reduction(rb->get_internal_texture(0), rb->get_internal_size(), luminance_buffers, auto_exposure_min_sensitivity, auto_exposure_max_sensitivity, step, set_immediate, RSG::camera_attributes->camera_attributes_get_auto_exposure_highlight_limit(p_render_data->camera_attributes), auto_exposure_adaptation, auto_exposure_adaptation_pivot, auto_exposure_light_limit, auto_exposure_hold, skip_depth, near_depth);
 		}
 		if (auto_exposure_log) {
 			const float luminance_multiplier = rb->get_luminance_multiplier();

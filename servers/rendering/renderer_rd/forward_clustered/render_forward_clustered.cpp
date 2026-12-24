@@ -3838,7 +3838,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		bool compositor_needs_resolved_depth = _compositor_effects_has_flag(p_render_data, RSE::COMPOSITOR_EFFECT_FLAG_ACCESS_RESOLVED_DEPTH, RSE::CompositorEffectCallbackType::COMPOSITOR_EFFECT_CALLBACK_TYPE_POST_TRANSPARENT);
 		bool using_dof = RSG::camera_attributes->camera_attributes_uses_dof(p_render_data->camera_attributes);
-		bool resolve_transparent_depth = (using_taa || using_upscaling || using_dof || compositor_needs_resolved_depth);
+		const bool meter_needs_depth = RSG::camera_attributes->camera_attributes_uses_auto_exposure(p_render_data->camera_attributes) && GLOBAL_GET_CACHED(double, "rendering/environment/auto_exposure/skip_nearer_than") > 0.0;
+		bool resolve_transparent_depth = (using_taa || using_upscaling || using_dof || compositor_needs_resolved_depth || meter_needs_depth);
 		bool resolve_velocity_buffer = (using_taa || using_upscaling || ce_needs_motion_vectors || using_pt_signals_mv) && rb->has_velocity_buffer(true);
 
 		RENDER_TIMESTAMP("Resolve Color");

@@ -61,6 +61,10 @@ private:
 		LUMINANCE_REDUCE_READ,
 		LUMINANCE_REDUCE,
 		LUMINANCE_REDUCE_WRITE,
+		LUMINANCE_REDUCE_SKIP_NEAR_READ,
+		LUMINANCE_REDUCE_SKIP_NEAR,
+		LUMINANCE_REDUCE_SKIP_NEAR_WRITE,
+		LUMINANCE_REDUCE_SKIP_NEAR_LAST,
 		LUMINANCE_REDUCE_MAX
 	};
 
@@ -76,6 +80,8 @@ private:
 		uint32_t final_level;
 		float light_limit;
 		uint32_t hold;
+		float near_depth;
+		uint32_t pad[3];
 	};
 
 	struct LuminanceReduce {
@@ -169,6 +175,7 @@ public:
 
 	public:
 		Vector<RID> reduce;
+		Vector<RID> near_sums;
 		RID current;
 		RID histogram;
 		bool histogram_shift_stale = false;
@@ -184,7 +191,7 @@ public:
 
 	Ref<LuminanceBuffers> get_luminance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers);
 	RID get_current_luminance_buffer(Ref<RenderSceneBuffersRD> p_render_buffers);
-	void luminance_reduction(RID p_source_texture, const Size2i p_source_size, Ref<LuminanceBuffers> p_luminance_buffers, float p_min_luminance, float p_max_luminance, float p_adjust, bool p_set = false, float p_highlight_limit = 0.0, float p_adaptation = 1.0, float p_adaptation_pivot = 0.0, float p_light_limit = 0.0, bool p_hold = false);
+	void luminance_reduction(RID p_source_texture, const Size2i p_source_size, Ref<LuminanceBuffers> p_luminance_buffers, float p_min_luminance, float p_max_luminance, float p_adjust, bool p_set = false, float p_highlight_limit = 0.0, float p_adaptation = 1.0, float p_adaptation_pivot = 0.0, float p_light_limit = 0.0, bool p_hold = false, RID p_depth = RID(), float p_near_depth = 0.0);
 	void luminance_histogram_meter(RID p_source_texture, const Size2i p_source_size, Ref<LuminanceBuffers> p_luminance_buffers, float p_min_luminance, float p_max_luminance, float p_adjust, bool p_set, float p_clip_low, float p_clip_high, float p_center_weight, float p_adaptation = 1.0, float p_adaptation_pivot = 0.0, const HistogramPolicy &p_policy = HistogramPolicy());
 	static int histogram_stride(const Size2i p_size);
 	bool supports_histogram_meter() const { return !prefer_raster_effects; }

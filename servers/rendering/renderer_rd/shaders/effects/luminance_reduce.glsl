@@ -8,7 +8,23 @@
 
 layout(local_size_x = BLOCK_SIZE, local_size_y = BLOCK_SIZE, local_size_z = 1) in;
 
-shared float tmp_data[BLOCK_SIZE * BLOCK_SIZE];
+#ifdef SKIP_NEAR
+#define SUM_TYPE vec3
+#define SUM_FORMAT rgba32f
+#define NEAR_SHARE_LOW 0.2
+#define NEAR_SHARE_HIGH 0.4
+#else
+#define SUM_TYPE float
+#define SUM_FORMAT r32f
+#endif
+
+#if defined(SKIP_NEAR) && !defined(WRITE_LUMINANCE) && !defined(LAST_LEVEL)
+#define DEST_FORMAT rgba32f
+#else
+#define DEST_FORMAT r32f
+#endif
+
+shared SUM_TYPE tmp_data[BLOCK_SIZE * BLOCK_SIZE];
 #ifdef READ_TEXTURE
 shared float s_highlight_cap;
 #endif
@@ -17,15 +33,18 @@ shared float s_highlight_cap;
 
 //use for main texture
 layout(set = 0, binding = 0) uniform sampler2D source_texture;
+#ifdef SKIP_NEAR
+layout(set = 0, binding = 1) uniform sampler2D source_depth;
+#endif
 
 #else
 
 //use for intermediate textures
-layout(r32f, set = 0, binding = 0) uniform restrict readonly image2D source_luminance;
+layout(SUM_FORMAT, set = 0, binding = 0) uniform restrict readonly image2D source_luminance;
 
 #endif
 
-layout(r32f, set = 1, binding = 0) uniform restrict writeonly image2D dest_luminance;
+layout(DEST_FORMAT, set = 1, binding = 0) uniform restrict writeonly image2D dest_luminance;
 
 #if defined(READ_TEXTURE) || defined(WRITE_LUMINANCE)
 layout(set = 2, binding = 0) uniform sampler2D prev_luminance;
@@ -43,6 +62,10 @@ layout(push_constant, std430) uniform Params {
 	uint final_level;
 	float light_limit;
 	uint hold;
+	float near_depth;
+	uint pad0;
+	uint pad1;
+	uint pad2;
 }
 params;
 
@@ -74,13 +97,22 @@ void main() {
 		if (params.highlight_limit > 0.0 && s_highlight_cap >= 0.0) {
 			lum = min(lum, s_highlight_cap);
 		}
+#ifdef SKIP_NEAR
+		tmp_data[t] = texelFetch(source_depth, pos, 0).r > params.near_depth ? vec3(0.0, lum, 1.0) : vec3(lum, 0.0, 0.0);
+#else
 		tmp_data[t] = lum;
+#endif
+#else
+#ifdef SKIP_NEAR
+		vec3 sums = imageLoad(source_luminance, pos).rgb;
+		tmp_data[t] = mix(max(sums, vec3(0.0)), vec3(0.0), bvec3(isnan(sums.x) || isinf(sums.x), isnan(sums.y) || isinf(sums.y), isnan(sums.z) || isinf(sums.z)));
 #else
 		float lum = imageLoad(source_luminance, pos).r;
 		tmp_data[t] = (isnan(lum) || isinf(lum)) ? 0.0 : max(lum, 0.0);
 #endif
+#endif
 	} else {
-		tmp_data[t] = 0.0;
+		tmp_data[t] = SUM_TYPE(0.0);
 	}
 
 	memoryBarrierShared();
@@ -99,7 +131,18 @@ void main() {
 	} while (size >= 1);
 
 	if (t == 0) {
+#ifdef SKIP_NEAR
+		vec3 sums = tmp_data[0] * params.block_scale;
+#if defined(WRITE_LUMINANCE) || defined(LAST_LEVEL)
+		float avg = mix(sums.x / max(1.0 - sums.z, 0.01), sums.x + sums.y, smoothstep(NEAR_SHARE_LOW, NEAR_SHARE_HIGH, sums.z));
+#else
+		imageStore(dest_luminance, ivec2(gl_WorkGroupID.xy), vec4(sums, 0.0));
+		return;
+#endif
+#else
 		float avg = tmp_data[0] * params.block_scale;
+#endif
+#if !defined(SKIP_NEAR) || defined(WRITE_LUMINANCE) || defined(LAST_LEVEL)
 		if (params.final_level != 0u) {
 			avg = luminance_adapt(avg, params.adaptation, params.adaptation_pivot);
 			avg = (isnan(avg) || isinf(avg)) ? params.min_luminance : clamp(avg, params.min_luminance, params.max_luminance);
@@ -120,5 +163,6 @@ void main() {
 		}
 #endif
 		imageStore(dest_luminance, ivec2(gl_WorkGroupID.xy), vec4(avg));
+#endif
 	}
 }

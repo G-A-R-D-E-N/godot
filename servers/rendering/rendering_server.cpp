@@ -3888,6 +3888,7 @@ void RenderingServer::init() {
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log", false);
 	GLOBAL_DEF("rendering/environment/auto_exposure/debug_log_hdr", false);
 	GLOBAL_DEF("rendering/environment/auto_exposure/clamp_adjust", true);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/environment/auto_exposure/skip_nearer_than", PROPERTY_HINT_RANGE, "0,5,0.01,or_greater,suffix:m"), 0.0);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/exposure/measure_every_second_picture_above_fps", PROPERTY_HINT_RANGE, "0,1000,1,or_greater,suffix:FPS"), 0);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/environment/assao/quality", PROPERTY_HINT_ENUM, "Very Low (Fast),Low (Fast),Medium (Average),High (Slow),Ultra (Custom)"), 2);
