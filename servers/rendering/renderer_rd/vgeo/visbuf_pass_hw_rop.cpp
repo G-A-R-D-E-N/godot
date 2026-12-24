@@ -75,6 +75,9 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	if (target_fb.is_null()) {
 		return false;
 	}
+	if (mesh_shaders_ready && _rasterize_mesh(p_render_buffers, target_fb, p_inputs, p_frame, p_second_look)) {
+		return true;
+	}
 	RD *rd = RD::get_singleton();
 	UniformSetCacheRD *usc = UniformSetCacheRD::get_singleton();
 	ERR_FAIL_NULL_V(usc, false);
@@ -146,11 +149,15 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 	}
 	const uint32_t first_draw = p_second_look ? max_clusters_capacity * HW_DRAW_STRIDE : 0u;
 	const bool indirect_cnt = rd->has_feature(RD::SUPPORTS_DRAW_INDIRECT_COUNT);
+	const HwVisPushConstant push_constant = _make_hw_vis_push_constant(p_frame.viewport_size, 0, 0);
 	auto emit_draw = [&](RID p_pipe, RID p_us0, RID p_us1, RID p_draw_buf, uint32_t p_count_off) {
 		rd->draw_list_bind_render_pipeline(dl, p_pipe);
 		rd->draw_list_bind_uniform_set(dl, p_us0, 0);
 		if (p_us1.is_valid()) {
 			rd->draw_list_bind_uniform_set(dl, p_us1, 1);
+		}
+		if (!hw_rop) {
+			rd->draw_list_set_push_constant(dl, &push_constant, sizeof(push_constant));
 		}
 		if (indirect_cnt) {
 			rd->draw_list_draw_indirect_count(dl, false, p_draw_buf, first_draw, hw_draw_count_buffer, p_count_off, p_inputs.visible_cluster_count, HW_DRAW_STRIDE);
@@ -164,7 +171,7 @@ bool VisbufPass::rasterize_hw(Ref<RenderSceneBuffersRD> p_render_buffers, const 
 		emit_draw(opaque_pipeline, opaque_us, RID(), hw_indirect_draws_buffer, count_offset);
 		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_alpha_indirect_draws_buffer, alpha_count_offset);
 	} else {
-		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_indirect_draws_buffer, 0);
+		emit_draw(pipeline, uniform_set, material_table.get_hw_bindless_uniform_set(), hw_indirect_draws_buffer, count_offset);
 	}
 	rd->draw_list_end();
 	return true;

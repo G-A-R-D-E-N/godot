@@ -20,7 +20,8 @@ layout(set = 0, binding = 2, std430) readonly buffer PlacementsBuffer {
 	VisbufPlacement items[];
 } placements;
 
-layout(set = 0, binding = 3, std430) writeonly buffer SwClusterQueueBuffer {
+layout(set = 0, binding = 3, std430) buffer SwClusterQueueBuffer {
+	uint count;
 	uint cluster_slots[];
 } sw_queue;
 
@@ -122,6 +123,8 @@ layout(push_constant, std430) uniform Params {
 #define FLAG_COLLECT_STATS 8u
 #define FLAG_SECOND_LOOK 16u
 
+#define SW_MAX_EXTENT_PX 120.0
+
 #define INLINE_CLUSTERS 6u
 
 bool vgeo_collects_stats() {
@@ -191,11 +194,18 @@ bool vgeo_is_hidden(vec3 p_world_center, float p_world_radius) {
 
 bool vgeo_is_small_enough_for_compute(MeshletDesc p_meshlet, vec3 p_center, float p_radius) {
 	vec4 clip = params.view_proj * vec4(p_center, 1.0);
-	if (clip.w <= p_radius + 1e-4) {
+	vec3 row_x = vec3(params.view_proj[0].x, params.view_proj[1].x, params.view_proj[2].x);
+	vec3 row_y = vec3(params.view_proj[0].y, params.view_proj[1].y, params.view_proj[2].y);
+	vec3 row_w = vec3(params.view_proj[0].w, params.view_proj[1].w, params.view_proj[2].w);
+	float w_reach = p_radius * length(row_w);
+	float nearest_w = clip.w - w_reach;
+	if (nearest_w <= clip.w * 0.01) {
 		return false;
 	}
-	float diameter_px = 2.0 * p_radius * params.viewport_and_thresh.w / clip.w;
-	return diameter_px / max(sqrt(float(p_meshlet.triangle_count)) * 0.5, 1.0) <= params.viewport_and_thresh.z;
+	vec2 reach = p_radius * vec2(length(row_x), length(row_y)) + abs(clip.xy / clip.w) * w_reach;
+	vec2 extent_px = reach / nearest_w * params.viewport_and_thresh.xy;
+	float diameter_px = max(extent_px.x, extent_px.y);
+	return diameter_px <= SW_MAX_EXTENT_PX && diameter_px / max(sqrt(float(p_meshlet.triangle_count)) * 0.5, 1.0) <= params.viewport_and_thresh.z;
 }
 
 void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_center, float p_radius) {
@@ -213,8 +223,11 @@ void vgeo_draw_cluster(VisbufClusterRef p_cref, MeshletDesc p_meshlet, vec3 p_ce
 	}
 
 	if ((params.flags & FLAG_SW_RASTER) != 0u && (p_cref.draw_flags & (VGEO_DRAW_ALPHA_CLIP | VGEO_DRAW_DEPTH_OFFSET)) == 0u && vgeo_is_small_enough_for_compute(p_meshlet, p_center, p_radius)) {
-		uint dst = atomicAdd(sw_dispatch.cmd.x, 1u);
+		uint dst = atomicAdd(sw_queue.count, 1u);
 		sw_queue.cluster_slots[dst] = slot;
+		if ((dst & 63u) == 0u) {
+			atomicAdd(sw_dispatch.cmd.y, 1u);
+		}
 		return;
 	}
 
