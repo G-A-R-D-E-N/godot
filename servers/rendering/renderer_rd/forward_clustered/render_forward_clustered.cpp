@@ -3272,7 +3272,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				motion_vectors_store->process(rb,
 						p_render_data->scene_data->cam_projection, p_render_data->scene_data->cam_transform,
 						p_render_data->scene_data->prev_cam_projection, p_render_data->scene_data->prev_cam_transform);
-				if (motion_from_depth) {
+				if (motion_from_depth && rb->has_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE)) {
 					RD::get_singleton()->texture_clear(rb->get_texture(RB_SCOPE_BUFFERS, RB_TEX_REACTIVE), Color(0, 0, 0, 0), 0, 1, 0, rb->get_view_count());
 				}
 			} else {
