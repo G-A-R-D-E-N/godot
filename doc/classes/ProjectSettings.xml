@@ -3814,6 +3814,10 @@
 			The maximum number of uniforms that can be used by the global shader uniform buffer. Each item takes up one slot. In other words, a single uniform float and a uniform vec4 will take the same amount of space in the buffer.
 			[b]Note:[/b] When using the Compatibility renderer, most mobile devices (and all web exports) will be limited to a maximum size of 1024 due to hardware constraints.
 		</member>
+		<member name="rendering/limits/meshes/share_equal_buffers" type="bool" setter="" getter="" default="true">
+			If [code]true[/code], mesh surfaces with exactly the same vertex, attribute or index data use one buffer on the graphics card. This saves memory and loading time when many mesh files hold the same model. A surface gets its own copy when its data is changed with [method RenderingServer.mesh_surface_update_vertex_region] or a similar method. Surfaces with skinning, blend shapes or [constant Mesh.ARRAY_FLAG_USE_STORAGE_BUFFER] always have their own buffers.
+			[b]Note:[/b] This property is only read when the project starts. It is only supported by the Forward+ and Mobile renderers.
+		</member>
 		<member name="rendering/limits/opengl/max_decals" type="int" setter="" getter="" default="64">
 			Max number of decals that can be rendered in a frame. This is further limited by hardware support. Setting this low will reduce memory usage, may decrease shader compile times, and may result in faster rendering on low-end, mobile, or web devices.
 			[b]Note:[/b] This setting is only effective when using the Compatibility rendering method, not Forward+ and Mobile.

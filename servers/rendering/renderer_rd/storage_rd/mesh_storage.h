@@ -188,6 +188,7 @@ private:
 			uint32_t indirect_stride_shadow = 0;
 
 			bool buffers_failed = false;
+			bool shares_buffers = false;
 			static constexpr uint32_t INLINE_VERSION_COUNT = 2;
 			std::atomic<uint32_t> inline_version_count{ 0 };
 			Version inline_versions[INLINE_VERSION_COUNT];
@@ -221,6 +222,39 @@ private:
 	};
 
 	mutable RID_Owner<Mesh, true> mesh_owner;
+
+	enum SurfaceBufferKind : uint32_t {
+		SURFACE_BUFFER_VERTEX,
+		SURFACE_BUFFER_INDEX_16,
+		SURFACE_BUFFER_INDEX_32,
+	};
+
+	struct BufferContent {
+		uint64_t part[2] = {};
+		uint32_t size = 0;
+		uint32_t kind = SURFACE_BUFFER_VERTEX;
+
+		bool operator==(const BufferContent &p_other) const { return part[0] == p_other.part[0] && part[1] == p_other.part[1] && size == p_other.size && kind == p_other.kind; }
+		uint32_t hash() const { return hash_one_uint64(part[0]); }
+	};
+
+	struct SharedBuffer {
+		BufferContent content;
+		uint32_t users = 1;
+	};
+
+	BinaryMutex shared_buffers_mutex;
+	HashMap<BufferContent, RID> buffers_by_content;
+	HashMap<RID, SharedBuffer> shared_buffers;
+	uint64_t shared_buffer_bytes = 0;
+	uint32_t shared_buffer_uses = 0;
+
+	static BufferContent _get_buffer_content(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data);
+	static RID _create_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, uint32_t p_size, BitField<RD::BufferCreationBits> p_flags);
+	RID _create_surface_buffer(SurfaceBufferKind p_kind, const Vector<uint8_t> &p_data, BitField<RD::BufferCreationBits> p_flags, bool p_share);
+	void _free_surface_buffer(RID p_buffer);
+	void _own_surface_buffer(Mesh::Surface &r_surface, RID &r_buffer, SurfaceBufferKind p_kind);
+	void _free_surface_arrays(Mesh::Surface &r_surface);
 
 	/* Mesh Instance API */
 
@@ -499,6 +533,7 @@ public:
 	virtual RenderingServerTypes::SurfaceData mesh_get_surface(RID p_mesh, int p_surface) const override;
 
 	virtual RID mesh_surface_get_vertex_buffer_rd_rid(RID p_mesh, int p_surface) const override;
+	void print_shared_buffers();
 	virtual RID mesh_surface_get_attribute_buffer_rd_rid(RID p_mesh, int p_surface) const override;
 	virtual RID mesh_surface_get_skin_buffer_rd_rid(RID p_mesh, int p_surface) const override;
 	virtual RID mesh_surface_get_index_buffer_rd_rid(RID p_mesh, int p_surface) const override;

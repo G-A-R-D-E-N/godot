@@ -6786,6 +6786,12 @@
 		<constant name="RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION" value="10" enum="RenderingInfo">
 			Number of pipeline compilations that were triggered to optimize the current scene. These compilations are done in the background and should not cause any stutters whatsoever.
 		</constant>
+		<constant name="RENDERING_INFO_DEVICE_MEM_USED" value="11" enum="RenderingInfo">
+			Memory of the graphics card that this process holds according to the driver (in bytes). This includes the memory the driver needs for itself. Returns [code]0[/code] when the driver does not report it. The question can take several milliseconds, so ask it from a [WorkerThreadPool] task and not in every frame.
+		</constant>
+		<constant name="RENDERING_INFO_DEVICE_MEM_BUDGET" value="12" enum="RenderingInfo">
+			Memory of the graphics card that this process can use before the system starts to move data out (in bytes). Returns [code]0[/code] when the driver does not report it. See the note about time at [constant RENDERING_INFO_DEVICE_MEM_USED].
+		</constant>
 		<constant name="PIPELINE_SOURCE_CANVAS" value="0" enum="PipelineSource">
 			Pipeline compilation that was triggered by the 2D canvas renderer.
 		</constant>

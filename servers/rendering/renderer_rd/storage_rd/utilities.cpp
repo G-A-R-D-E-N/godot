@@ -373,6 +373,10 @@ uint64_t Utilities::get_rendering_info(RSE::RenderingInfo p_info) {
 		return buffer_mem_cache;
 	} else if (p_info == RSE::RENDERING_INFO_VIDEO_MEM_USED) {
 		return total_mem_cache;
+	} else if (p_info == RSE::RENDERING_INFO_DEVICE_MEM_USED) {
+		return RenderingDevice::get_singleton()->get_memory_usage(RenderingDevice::MEMORY_DEVICE_USAGE);
+	} else if (p_info == RSE::RENDERING_INFO_DEVICE_MEM_BUDGET) {
+		return RenderingDevice::get_singleton()->get_memory_usage(RenderingDevice::MEMORY_DEVICE_BUDGET);
 	}
 	return 0;
 }
