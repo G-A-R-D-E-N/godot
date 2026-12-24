@@ -79,6 +79,15 @@ void main() {
 	ivec2 half_size = max(textureSize(source_depth_half, 0), ivec2(1));
 	ivec2 half_max = half_size - ivec2(1);
 	vec2 inv_half_size = 1.0 / vec2(half_size);
+	ivec2 half_base = (pixel_pos - 1) / 2;
+
+	vec4 half_roughness = textureGather(source_normal_roughness_half, vec2(half_base + 1) * inv_half_size, 3);
+	half_roughness = min(half_roughness, vec4(1.0) - half_roughness) * (255.0 / 127.0);
+	if (all(greaterThanEqual(half_roughness, vec4(0.7)))) {
+		imageStore(output_color, pixel_pos, vec4(0.0));
+		return;
+	}
+
 	float inv_exposure = max(texelFetch(source_exposure, ivec2(0, 0), 0).r, 1e-6) / max(params.exposure, 1e-6);
 
 	vec2 half_tex_coord = (pixel_pos + 0.5) * 0.5;
@@ -86,7 +95,6 @@ void main() {
 
 	vec4 color0, color1, color2, color3;
 	float weight0, weight1, weight2, weight3;
-	ivec2 half_base = (pixel_pos - 1) / 2;
 
 	get_sample(depth, normal, roughness, half_base + ivec2(0, 0), half_max, inv_half_size, inv_exposure, color0, weight0);
 	get_sample(depth, normal, roughness, half_base + ivec2(1, 0), half_max, inv_half_size, inv_exposure, color1, weight1);

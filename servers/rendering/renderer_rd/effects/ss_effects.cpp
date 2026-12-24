@@ -2339,9 +2339,11 @@ void SSEffects::screen_space_reflection(Ref<RenderSceneBuffersRD> p_render_buffe
 	RD::get_singleton()->draw_command_begin_label("SSR Roughness Filter");
 
 	RID filter_shader = ssr.filter_shader.version_get_shader(ssr.filter_shader_version, 0);
+	const float widest_blur = 0.5f * 1.25f * MAX(p_ssr_buffers.size.width, p_ssr_buffers.size.height) / 16.0f;
+	const uint32_t filtered_mipmaps = MIN(uint32_t(p_ssr_buffers.mipmaps), uint32_t(Math::ceil(Math::log2(widest_blur + 1.0f))) + 1);
 
 	for (uint32_t v = 0; v < view_count; v++) {
-		for (uint32_t m = 1; m < p_ssr_buffers.mipmaps; m++) {
+		for (uint32_t m = 1; m < filtered_mipmaps; m++) {
 			ScreenSpaceReflectionFilterPushConstant push_constant;
 			push_constant.screen_size[0] = MAX(1, p_ssr_buffers.size.width >> m);
 			push_constant.screen_size[1] = MAX(1, p_ssr_buffers.size.height >> m);
