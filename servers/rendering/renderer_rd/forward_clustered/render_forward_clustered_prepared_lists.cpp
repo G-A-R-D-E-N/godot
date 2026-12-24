@@ -258,7 +258,6 @@ void RenderForwardClustered::_start_prepared_lists() {
 	static const int checking = OS::get_singleton()->get_environment("GARDEN_PREPARE_CHECK").to_int();
 	static const bool live_switches = !OS::get_singleton()->get_environment("GARDEN_LIVE_SWITCHES").is_empty();
 	const bool draw_with_ubershader = unlikely(live_switches) && int(ProjectSettings::get_singleton()->get_setting("garden_test/draw_with_ubershader", 0)) != 0;
-	const RenderList &opaque = render_list[RENDER_LIST_OPAQUE];
 	const RendererRD::MeshStorage *mesh_storage = RendererRD::MeshStorage::get_singleton();
 	const bool encode = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/encode_lists_on_worker") && RD::get_singleton()->can_encode_fast_draws();
 	const bool encode_without_materials = GLOBAL_GET_CACHED(bool, "rendering/limits/forward_renderer/encode_draws_without_materials");
@@ -275,9 +274,10 @@ void RenderForwardClustered::_start_prepared_lists() {
 			list.pipelines[learned.ref] = learned.pipeline;
 		}
 		list.learned.clear();
-		list.elements = opaque.elements.ptr();
-		list.element_info = opaque.element_info.ptr();
-		list.element_count = &list == &prepared_lists[PREPARED_PASS_COLOR] ? MIN(opaque.elements.size(), scene_state.skin_from) : opaque.elements.size();
+		const RenderList &source = render_list[&list == &prepared_lists[PREPARED_PASS_ALPHA] ? RENDER_LIST_ALPHA : RENDER_LIST_OPAQUE];
+		list.elements = source.elements.ptr();
+		list.element_info = source.element_info.ptr();
+		list.element_count = &list == &prepared_lists[PREPARED_PASS_COLOR] ? MIN(source.elements.size(), scene_state.skin_from) : source.elements.size();
 		list.chunk_count = 0;
 		list.params = list.last_params;
 		list.multimesh_motion_vectors = mesh_storage->has_any_multimesh_motion_vectors();

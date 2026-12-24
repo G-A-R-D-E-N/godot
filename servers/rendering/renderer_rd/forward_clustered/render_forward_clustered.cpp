@@ -2536,7 +2536,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	const bool grfc_time = (garden_rfc_stall_usec > 0) || garden_rcpu_split;
 	const uint64_t grfc_t0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 	uint64_t grfc_t_list = 0, grfc_t_sort = 0;
-	uint64_t grfc_t_vbd0 = 0, grfc_t_vbd1 = 0, grfc_t_vbr0 = 0, grfc_t_vbr1 = 0, grfc_t_op1 = 0;
+	uint64_t grfc_t_vbd0 = 0, grfc_t_vbd1 = 0, grfc_t_vbr0 = 0, grfc_t_vbr1 = 0, grfc_t_op1 = 0, grfc_t_alpha0 = 0, grfc_t_alpha1 = 0;
 	scene_state.used_uniform_buffer_count = 0;
 	scene_state.transparent_ssr = false;
 
@@ -2809,13 +2809,13 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			}
 		}
 	} prepared_lists_guard;
+	_fill_instance_data(RENDER_LIST_ALPHA, render_info);
 	if (prepare_lists) {
 		prepared_lists_guard.renderer = this;
 		_start_prepared_lists();
 	}
 	_fill_instance_data(RENDER_LIST_MOTION, render_info);
 	_fill_instance_data(RENDER_LIST_FADE, render_info);
-	_fill_instance_data(RENDER_LIST_ALPHA, render_info);
 	const uint64_t grfc_t2 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 
 	RD::get_singleton()->draw_command_end_label();
@@ -3298,8 +3298,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 	}
 
 	if (prepare_lists) {
-		_finish_prepared_lists(true);
-		prepared_lists_guard.renderer = nullptr;
+		_finish_prepared_lists(false);
 	}
 	if (sends_parts) {
 		RD::get_singleton()->send_frame_part(RD::FRAME_PART_COLOR);
@@ -3598,7 +3597,16 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 
 		RID alpha_framebuffer = rb_data.is_valid() ? rb_data->get_color_pass_fb(transparent_color_pass_flags) : color_only_framebuffer;
 		RenderListParameters render_list_params(render_list[RENDER_LIST_ALPHA].elements.ptr(), render_list[RENDER_LIST_ALPHA].element_info.ptr(), render_list[RENDER_LIST_ALPHA].elements.size(), reverse_cull, PASS_MODE_COLOR, transparent_color_pass_flags, rb_data.is_null(), p_render_data->directional_light_soft_shadows, rp_uniform_set, get_debug_draw_mode() == RSE::VIEWPORT_DEBUG_DRAW_WIREFRAME, Vector2(), p_render_data->scene_data->lod_distance_multiplier, p_render_data->scene_data->screen_mesh_lod_threshold, p_render_data->scene_data->view_count, 0, base_specialization, !is_reflection_probe);
+		if (prepare_lists) {
+			render_list_params.prepared = &prepared_lists[PREPARED_PASS_ALPHA];
+		}
+		grfc_t_alpha0 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
 		_render_list_with_draw_list(&render_list_params, alpha_framebuffer, RD::DRAW_DEFAULT_ALL, Vector<Color>(), 0.0f, 0u, p_render_data->render_region);
+		grfc_t_alpha1 = unlikely(grfc_time) ? OS::get_singleton()->get_ticks_usec() : 0;
+	}
+	if (prepare_lists) {
+		_finish_prepared_lists(true);
+		prepared_lists_guard.renderer = nullptr;
 	}
 
 	RD::get_singleton()->draw_command_end_label();
@@ -3783,7 +3791,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 					(double)(grfc_t6 - grfc_t4) * 0.001));
 		}
 		if (garden_rcpu_split && !is_reflection_probe) {
-			static uint64_t s_win = 0, s_n = 0, s_tot = 0, s_set = 0, s_fill = 0, s_vbd = 0, s_pre = 0, s_preop = 0, s_vbr = 0, s_op = 0, s_post = 0, s_list = 0, s_sort = 0, s_inst = 0, s_wait = 0;
+			static uint64_t s_win = 0, s_n = 0, s_tot = 0, s_set = 0, s_fill = 0, s_vbd = 0, s_pre = 0, s_preop = 0, s_vbr = 0, s_op = 0, s_post = 0, s_list = 0, s_sort = 0, s_inst = 0, s_wait = 0, s_alpha = 0, s_before_alpha = 0;
 			if (s_win == 0) {
 				s_win = grfc_t6;
 			}
@@ -3798,6 +3806,8 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			s_sort += (grfc_t_sort - grfc_t_list);
 			s_inst += p_render_data->instances->size();
 			s_wait += grfc_t_wait1 - grfc_t_wait0;
+			s_alpha += grfc_t_alpha1 - grfc_t_alpha0;
+			s_before_alpha += grfc_t_op1 > 0 ? grfc_t_alpha0 - grfc_t_op1 : 0;
 			s_vbd += vbd_us;
 			s_pre += (pre_tot >= vbd_us) ? (pre_tot - vbd_us) : 0;
 			s_preop += (grfc_t4 - grfc_t3);
@@ -3807,11 +3817,11 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 			s_n++;
 			if (grfc_t6 - s_win >= 1000000u) {
 				const double inv = 0.001 / (double)MAX(s_n, 1u);
-				print_line(vformat("[GARDEN_RCPU_SPLIT] win_ms=%.0f f=%d tot=%.3f setup=%.3f fill=%.3f vbd=%.3f pre=%.3f preop=%.3f vbr=%.3f op=%.3f post=%.3f op_el=%d fill_list=%.3f fill_sort=%.3f fill_data=%.3f instances=%d fill_wait=%.3f",
+				print_line(vformat("[GARDEN_RCPU_SPLIT] win_ms=%.0f f=%d tot=%.3f setup=%.3f fill=%.3f vbd=%.3f pre=%.3f preop=%.3f vbr=%.3f op=%.3f post=%.3f op_el=%d fill_list=%.3f fill_sort=%.3f fill_data=%.3f instances=%d fill_wait=%.3f before_alpha=%.3f alpha=%.3f",
 						(double)(grfc_t6 - s_win) * 0.001, (int)s_n,
 						s_tot * inv, s_set * inv, s_fill * inv, s_vbd * inv, s_pre * inv, s_preop * inv, s_vbr * inv, s_op * inv, s_post * inv,
 						(int)render_list[RENDER_LIST_OPAQUE].elements.size(),
-						s_list * inv, s_sort * inv, (s_fill - s_list - s_sort) * inv, (int64_t)(s_inst / MAX(s_n, 1u)), s_wait * inv));
+						s_list * inv, s_sort * inv, (s_fill - s_list - s_sort) * inv, (int64_t)(s_inst / MAX(s_n, 1u)), s_wait * inv, s_before_alpha * inv, s_alpha * inv));
 				uint32_t skinned = 0;
 				uint32_t multimesh = 0;
 				uint32_t particles = 0;
@@ -3889,7 +3899,7 @@ void RenderForwardClustered::_render_scene(RenderDataRD *p_render_data, const Co
 				}
 				print_line("[GARDEN_PASS_READERS]" + readers);
 				s_win = grfc_t6;
-				s_n = s_tot = s_set = s_fill = s_vbd = s_pre = s_preop = s_vbr = s_op = s_post = s_list = s_sort = s_inst = s_wait = 0;
+				s_n = s_tot = s_set = s_fill = s_vbd = s_pre = s_preop = s_vbr = s_op = s_post = s_list = s_sort = s_inst = s_wait = s_alpha = s_before_alpha = 0;
 			}
 		}
 	}

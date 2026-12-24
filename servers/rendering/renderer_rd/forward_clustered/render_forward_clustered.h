@@ -746,6 +746,7 @@ private:
 	enum PreparedPass {
 		PREPARED_PASS_DEPTH,
 		PREPARED_PASS_COLOR,
+		PREPARED_PASS_ALPHA,
 		PREPARED_PASS_MAX,
 	};
 	PreparedList prepared_lists[PREPARED_PASS_MAX];
