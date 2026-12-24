@@ -275,10 +275,7 @@ float own_bent_occlusion(ShadedSurface p, vec2 p_frag_coord) {
 	return specular_occlusion_cone(p.occlusion, p.filtered_roughness, bent, reflect(to_view * -p.view, normal));
 }
 
-vec4 own_decal_texel(texture2D p_atlas, vec2 p_uv, vec2 p_ddx, vec2 p_ddy, vec4 p_rect) {
-	vec2 uv = p_uv * p_rect.zw + p_rect.xy;
-	return sc_decal_use_mipmaps() ? textureGrad(sampler2D(p_atlas, decal_sampler), uv, p_ddx * p_rect.zw, p_ddy * p_rect.zw) : textureLod(sampler2D(p_atlas, decal_sampler), uv, 0.0);
-}
+#define OWN_DECAL_TEXEL(m_atlas, m_rect) (sc_decal_use_mipmaps() ? textureGrad(sampler2D(m_atlas, decal_sampler), uv_local.xz * m_rect.zw + m_rect.xy, ddx * m_rect.zw, ddy * m_rect.zw) : textureLod(sampler2D(m_atlas, decal_sampler), uv_local.xz * m_rect.zw + m_rect.xy, 0.0))
 
 void own_decals(vec3 p_geo_normal, inout vec3 r_albedo, inout vec3 r_normal, inout float r_roughness, inout float r_metallic, inout float r_ao) {
 	uint offset = own_cluster_offset(3u);
@@ -306,13 +303,13 @@ void own_decals(vec3 p_geo_normal, inout vec3 r_albedo, inout vec3 r_normal, ino
 			vec2 ddy = (decals.data[index].xform * vec4(own_vertex_ddy, 0.0)).xz;
 
 			if (decals.data[index].albedo_rect != vec4(0.0)) {
-				vec4 decal_albedo = own_decal_texel(decal_atlas_srgb, uv_local.xz, ddx, ddy, decals.data[index].albedo_rect) * decals.data[index].modulate;
+				vec4 decal_albedo = OWN_DECAL_TEXEL(decal_atlas_srgb, decals.data[index].albedo_rect) * decals.data[index].modulate;
 				decal_albedo.a *= fade;
 				r_albedo = mix(r_albedo, decal_albedo.rgb, decal_albedo.a * decals.data[index].albedo_mix);
 				own_decal_coverage = mix(own_decal_coverage, 1.0, decal_albedo.a);
 
 				if (decals.data[index].normal_rect != vec4(0.0)) {
-					vec3 decal_normal = own_decal_texel(decal_atlas, uv_local.xz, ddx, ddy, decals.data[index].normal_rect).xyz;
+					vec3 decal_normal = OWN_DECAL_TEXEL(decal_atlas, decals.data[index].normal_rect).xyz;
 					decal_normal.xy = decal_normal.xy * vec2(2.0, -2.0) - vec2(1.0, -1.0);
 					decal_normal.z = sqrt(max(0.0, 1.0 - dot(decal_normal.xy, decal_normal.xy)));
 					decal_normal = (decals.data[index].normal_xform * decal_normal.xzy).xyz;
@@ -320,7 +317,7 @@ void own_decals(vec3 p_geo_normal, inout vec3 r_albedo, inout vec3 r_normal, ino
 				}
 
 				if (decals.data[index].orm_rect != vec4(0.0)) {
-					vec3 decal_orm = own_decal_texel(decal_atlas, uv_local.xz, ddx, ddy, decals.data[index].orm_rect).xyz;
+					vec3 decal_orm = OWN_DECAL_TEXEL(decal_atlas, decals.data[index].orm_rect).xyz;
 					r_ao = mix(r_ao, decal_orm.r, decal_albedo.a);
 					r_roughness = mix(r_roughness, decal_orm.g, decal_albedo.a);
 					r_metallic = mix(r_metallic, decal_orm.b, decal_albedo.a);
@@ -328,7 +325,7 @@ void own_decals(vec3 p_geo_normal, inout vec3 r_albedo, inout vec3 r_normal, ino
 			}
 
 			if (decals.data[index].emission_rect != vec4(0.0)) {
-				own_decal_emission += own_decal_texel(decal_atlas_srgb, uv_local.xz, ddx, ddy, decals.data[index].emission_rect).xyz * decals.data[index].modulate.rgb * (decals.data[index].emission_energy * fade);
+				own_decal_emission += OWN_DECAL_TEXEL(decal_atlas_srgb, decals.data[index].emission_rect).xyz * decals.data[index].modulate.rgb * (decals.data[index].emission_energy * fade);
 			}
 		}
 	}
