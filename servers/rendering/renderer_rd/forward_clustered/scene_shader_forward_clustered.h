@@ -346,6 +346,7 @@ public:
 			uint64_t generation = 0;
 			RID depth_normal_roughness;
 			RID color;
+			bool is_waiting = false;
 		} cluster_pipelines[2];
 
 		_FORCE_INLINE_ bool uses_alpha_pass() const {

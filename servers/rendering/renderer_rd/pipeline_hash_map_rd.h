@@ -267,6 +267,14 @@ public:
 		return task_it == compilation_tasks.end() || WorkerThreadPool::get_singleton()->is_task_completed(task_it->value);
 	}
 
+	void move_pipeline_to_front(uint32_t p_key_hash) {
+		MutexLock local_lock(local_mutex);
+		HashMap<uint32_t, WorkerThreadPool::TaskID>::Iterator task_it = compilation_tasks.find(p_key_hash);
+		if (task_it != compilation_tasks.end()) {
+			WorkerThreadPool::get_singleton()->move_task_to_front(task_it->value);
+		}
+	}
+
 	bool wait_for_pipeline(uint32_t p_key_hash, RSE::PipelineSource p_source = RSE::PIPELINE_SOURCE_MAX) {
 		WorkerThreadPool::TaskID task_id_to_wait = WorkerThreadPool::INVALID_TASK_ID;
 

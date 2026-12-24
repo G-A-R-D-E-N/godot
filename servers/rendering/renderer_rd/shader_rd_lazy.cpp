@@ -359,6 +359,7 @@ bool ShaderRD::version_poll_or_start_variant(RID p_version, int p_variant) {
 				slot,
 				false,
 				SNAME("ShaderLazyPrecompile"));
+		pool->move_task_to_front(slot->task_id);
 		version->extra_lazy_slots.push_back(slot);
 		return false;
 	}

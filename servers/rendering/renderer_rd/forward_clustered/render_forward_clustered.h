@@ -184,6 +184,7 @@ public:
 			Mode mode = MODE_NONE;
 			uint64_t mode_wait_msec = 0;
 			uint64_t lighting_wait_msec = 0;
+			uint32_t least_wait_msec = 0;
 			uint32_t materials_checked = 0;
 			bool materials_ready = true;
 			bool ready = false;
@@ -1244,6 +1245,7 @@ protected:
 
 	struct ClusterDraw {
 		static constexpr uint32_t MAX_WATCHED = 16u;
+		static constexpr uint32_t MOST_WAITING_SURFACES = 1500u;
 		struct Watched {
 			const GeometryInstanceForwardClustered *instance;
 			AABB box;
@@ -1278,6 +1280,7 @@ protected:
 		RID rows_buffer;
 		uint32_t rows_capacity = 0;
 		uint32_t skipped_bins = 0;
+		uint32_t waiting_surfaces = 0;
 	} cluster_draw;
 
 	struct ClusterList {
@@ -1295,6 +1298,7 @@ protected:
 		uint64_t primitives = 0;
 		bool in_view = false;
 		bool culled_without = false;
+		bool lacks_shaders = false;
 	} cluster_list;
 
 	virtual bool begin_cluster_list(const Ref<RenderSceneBuffers> &p_render_buffers, RID p_scenario, uint32_t p_visible_layers, RID p_reflection_probe) override;
@@ -1318,7 +1322,8 @@ protected:
 	static bool _change_cluster_mode(RenderBufferDataForwardClustered::ClusterChange &r_change, bool p_normal_shader, bool p_at_once);
 	void _prepare_cluster_mode(RenderBufferDataForwardClustered::ClusterChange &r_change);
 	void _change_cluster_lighting(RenderBufferDataForwardClustered::ClusterChange &r_change);
-	static RID _get_cluster_color_pipeline(SceneShaderForwardClustered::ShaderData *p_shader, bool p_material_feedback, const ClusterContext &p_context, const SceneShaderForwardClustered::ShaderSpecialization &p_specialization);
+	void _leave_normal_shader_mode(RenderBufferDataForwardClustered::ClusterChange &r_change);
+	static RID _get_cluster_color_pipeline(SceneShaderForwardClustered::ShaderData *p_shader, bool p_material_feedback, const ClusterContext &p_context, const SceneShaderForwardClustered::ShaderSpecialization &p_specialization, bool &r_is_waiting);
 	bool _prepare_cluster_pipelines(SceneShaderForwardClustered::ShaderData *p_shader, bool p_material_feedback);
 	uint32_t _get_cluster_bin(const GeometryInstanceSurfaceDataCache *p_surf);
 	uint32_t _update_cluster_row(GeometryInstanceSurfaceDataCache *p_surf, uint32_t p_feedback_index);
