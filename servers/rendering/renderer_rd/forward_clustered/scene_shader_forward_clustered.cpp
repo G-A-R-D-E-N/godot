@@ -72,6 +72,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	}
 	uses_alpha = false;
 	uses_alpha_clip = false;
+	uses_alpha_hash = false;
 	uses_alpha_antialiasing = false;
 	uses_blend_alpha = false;
 	preserve_temporal_alpha = false;
@@ -141,7 +142,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 
 	actions.usage_flag_pointers["ALPHA"] = &uses_alpha;
 	actions.usage_flag_pointers["ALPHA_SCISSOR_THRESHOLD"] = &uses_alpha_clip;
-	actions.usage_flag_pointers["ALPHA_HASH_SCALE"] = &uses_alpha_clip;
+	actions.usage_flag_pointers["ALPHA_HASH_SCALE"] = &uses_alpha_hash;
 	actions.usage_flag_pointers["ALPHA_ANTIALIASING_EDGE"] = &uses_alpha_antialiasing;
 	actions.usage_flag_pointers["ALPHA_TEXTURE_COORDINATE"] = &uses_alpha_antialiasing;
 	actions.render_mode_flags["depth_prepass_alpha"] = &uses_depth_prepass_alpha;
@@ -233,6 +234,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	}
 	cull_mode = RSE::CullMode(cull_modei);
 	uses_screen_texture_mipmaps = gen_code.uses_screen_texture_mipmaps;
+	uses_alpha_clip |= uses_alpha_hash;
 	uses_screen_texture = gen_code.uses_screen_texture;
 	uses_depth_texture = gen_code.uses_depth_texture;
 	uses_back_depth_texture = gen_code.uses_back_depth_texture;
@@ -285,7 +287,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	const bool alpha_clip = uses_alpha_clip || uses_discard;
 	const bool draws_as_clusters = (cull_mode == RSE::CULL_MODE_BACK || cull_mode == RSE::CULL_MODE_DISABLED) &&
 			depth_draw == DEPTH_DRAW_OPAQUE && depth_test == DEPTH_TEST_ENABLED && blend_mode == BLEND_MODE_MIX &&
-			(!uses_alpha || alpha_clip) && !uses_blend_alpha && !uses_alpha_antialiasing && !uses_depth_prepass_alpha &&
+			(!uses_alpha || alpha_clip) && !uses_alpha_hash && !uses_blend_alpha && !uses_alpha_antialiasing && !uses_depth_prepass_alpha &&
 			!wireframe && !writes_modelview_or_projection && !writes_depth && !uses_position &&
 			!uses_world_coordinates && !uses_screen_texture && !uses_depth_texture && !uses_back_depth_texture &&
 			!uses_normal_texture && !uses_transmittance && !uses_particle_trails && !uses_point_size;

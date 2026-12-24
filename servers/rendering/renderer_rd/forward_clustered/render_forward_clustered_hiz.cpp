@@ -211,6 +211,9 @@ bool RenderForwardClustered::_try_submit_visbuf_surface(GeometryInstanceForwardC
 	}
 	const float eff_fade = p_inst->dithered_fade_cache ? p_fade_alpha : 1.0f;
 	const RID multimesh = (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID();
+	if (sd->reads_color && multimesh.is_valid() && p_mesh_storage->multimesh_uses_colors(multimesh)) {
+		return false;
+	}
 	if (!RendererRD::VisbufPass::has_fine_step(&p_inst->visbuf_placements, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, vb_off, tree_error)) {
 		return false;
 	}
