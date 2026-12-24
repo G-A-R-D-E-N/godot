@@ -55,6 +55,7 @@ void main() {
 		if ((mat.extra_flags & VGEO_MATERIAL_VERTEX_ALPHA) != 0u) {
 			a *= v_uv_alpha.z;
 		}
+		float most = a;
 		if ((mat.flags & 1u) != 0u && mat.albedo_tex_index < uint(VGEO_MAX_TEXTURES)) {
 			vec2 suv = v_uv_alpha.xy * mat.uv_scale_offset.xy + mat.uv_scale_offset.zw;
 			if ((mat.extra_flags & 16u) != 0u || keep_thin > 0.0) {
@@ -72,7 +73,14 @@ void main() {
 		float thresh = float((mat.flags >> 8u) & 0xFFu) * (1.0 / 255.0);
 		if (soften + keep_thin > 0.0 && thresh > 0.0) {
 			float widest = max(2.0 * min(thresh, 1.0 - thresh), 0.001);
-			float width = max(clamp(fwidth(a) * soften, 0.001, widest), widest * keep_thin * clamp(alpha_lod, 0.0, 1.0));
+			float width = clamp(fwidth(a) * soften, 0.001, widest);
+			float spread = keep_thin * clamp(alpha_lod, 0.0, 1.0);
+			if (spread > 0.0 && most > thresh) {
+				a /= most;
+				a -= 0.05 * spread * (1.0 - a);
+				thresh /= most;
+				width = max(width, spread * max(2.0 * min(thresh, 1.0 - thresh), 0.001));
+			}
 			float cover = (a - thresh + 0.0005) / width + 0.5;
 			gone = gone || cover <= vgeo_get_dot(pixel, v_alpha_clip >> 8u) + 1.0 / 32.0;
 		} else {
