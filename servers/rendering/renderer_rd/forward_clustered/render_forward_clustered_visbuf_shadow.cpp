@@ -63,7 +63,8 @@ bool RenderForwardClustered::_try_submit_visbuf_shadow(GeometryInstanceForwardCl
 	}
 	const bool double_sided = shader->cull_mode == RSE::CULL_MODE_DISABLED || (p_surf->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS);
 	const RID multimesh = (p_inst->base_flags & INSTANCE_DATA_FLAG_MULTIMESH) ? p_inst->data->base : RID();
-	if (p_inst->kept_index == UINT32_MAX && !RendererRD::VisbufPass::has_fine_step(&p_inst->visbuf_placements, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, meshlet_offset, tree_error)) {
+	const bool is_cached_map = scene_state.shadow_cache_override.override_fb.is_valid();
+	if ((is_cached_map || p_inst->kept_index == UINT32_MAX) && !RendererRD::VisbufPass::has_fine_step(&p_inst->visbuf_placements, p_inst->transform, multimesh, p_inst->transformed_aabb, p_inst->lod_model_scale, meshlet_offset, tree_error)) {
 		return false;
 	}
 	if (!RendererRD::VisbufShadowView::try_submit_surface(p_inst->visbuf_placements, p_inst->transform, multimesh, meshlet_offset, meshlet_count, tree_error, material_id, double_sided, cut_out)) {

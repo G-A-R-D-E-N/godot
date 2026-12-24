@@ -598,6 +598,7 @@ public:
 	static void release_batches(KeptBatches &r_kept);
 	static void draw_kept_batches(bool p_enabled);
 	static bool take_kept_lacks_room();
+	static bool has_too_many_kept() { return singleton && singleton->_get_least_kept() > MAX_LIVE_CLUSTERS; }
 	static bool has_kept_batches() { return singleton && singleton->kept_count > 0; }
 	static bool draws_kept_batches() { return has_kept_batches() && singleton->draws_kept; }
 	static void find_changed_kept_materials(LocalVector<uint32_t> &r_materials);
